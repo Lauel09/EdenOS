@@ -35,6 +35,8 @@
  *	for the Intel i386 family processors.
  *
  * HISTORY
+ * 11-01-26   Zoe Knox (zoe@pixin.net)
+ *  Adapted to x86_64 and ravynOS
  * 10-Mar-92  Bruce Martin (bmartin@next.com)
  *	Adapted to i386
  * 23-Jan-91  Mike DeMoney (mike@next.com)
@@ -45,7 +47,6 @@
 #define	_ARCH_I386_ASM_HELP_H_
 
 #include	<architecture/i386/reg_help.h>
-
 
 #ifdef	__ASSEMBLER__
 
@@ -60,24 +61,38 @@
 #define	ROUND_TO_STACK(len)				\
 	(((len) + STACK_INCR - 1) / STACK_INCR * STACK_INCR)
 
+
 #ifdef notdef
+#if defined(__i386__)
 #define CALL_MCOUNT						\
 	pushl	%ebp						;\
 	movl	%esp, %ebp					;\
 	.data							;\
-	1: .long 0						;\
+	1: .quad 0						;\
 	.text							;\
 	lea 9b,%edx						;\
-	call mcount						;\
+	calll mcount						;\
 	popl	%ebp						;
+#elif defined(__x86_64__)
+#define CALL_MCOUNT						\
+	pushq	%rbp						;\
+	movq	%rsp, %rbp					;\
+	.data							;\
+	1: .quad 0						;\
+	.text							;\
+	lea 9b,%r13						;\
+	callq mcount						;\
+	popq	%rbp						;
+#endif // __x86_64__
 #else
 #define CALL_MCOUNT
-#endif
+#endif // notdef
 
 /*
  * Prologue for functions that may call other functions.  Saves
  * registers and sets up a C frame.
  */
+#if defined(__i386__)
 #define NESTED_FUNCTION_PROLOGUE(localvarsize)			\
 	.set	__framesize,ROUND_TO_STACK(localvarsize)	;\
 	.set	__nested_function, 1				;\
@@ -87,15 +102,27 @@
 	  movl	%esp, %ebp					;\
 	  subl	$__framesize, %esp				;\
 	.endif							;\
-	pushl	%edi						;\
-	pushl	%esi						;\
-	pushl	%ebx
+	pushq	%edi						;\
+	pushq	%esi						;\
+	pushq	%ebx
+#elif defined(__x86_64__)
+#define NESTED_FUNCTION_PROLOGUE(localvarsize)			\
+	.set	__framesize,ROUND_TO_STACK(localvarsize)	;\
+	.set	__nested_function, 1				;\
+	CALL_MCOUNT						\
+	.if __framesize						;\
+	  pushq	%rbp						;\
+	  movq	%rsp, %rbp					;\
+	  subq	$__framesize, %rsp				;\
+	.endif							;
+#endif // __x86_64__
 
 /*
  * Prologue for functions that do not call other functions.  Does not
  * save registers (this is the functions responsibility).  Does set
  * up a C frame.
  */
+#if defined(__i386__)
 #define LEAF_FUNCTION_PROLOGUE(localvarsize)			\
 	.set	__framesize,ROUND_TO_STACK(localvarsize)	;\
 	.set	__nested_function, 0				;\
@@ -105,13 +132,25 @@
 	  movl	%esp, %ebp					;\
 	  subl	$__framesize, %esp				;\
 	.endif
+#elif defined(__x86_64__)
+#define LEAF_FUNCTION_PROLOGUE(localvarsize)			\
+	.set	__framesize,ROUND_TO_STACK(localvarsize)	;\
+	.set	__nested_function, 0				;\
+	CALL_MCOUNT						\
+	.if __framesize						;\
+	  pushq	%rbp						;\
+	  movq	%rsp, %rbp					;\
+	  subq	$__framesize, %rsp				;\
+	.endif
+#endif // __x86_64__
 
 /*
- * Prologue for any function.
+ * Epilogue for any function.
  *
  * We assume that all Leaf functions will be responsible for saving any
  * local registers they clobber.
  */
+#if defined(__i386__)
 #define FUNCTION_EPILOGUE					\
 	.if __nested_function					;\
 	  popl	%ebx						;\
@@ -123,7 +162,14 @@
 	  popl	%ebp						;\
 	.endif							;\
 	ret
-
+#elif defined(__x86_64__)
+#define FUNCTION_EPILOGUE					\
+	.if __framesize						;\
+	  movq	%rbp, %rsp					;\
+	  popq	%rbp						;\
+	.endif							;\
+	ret
+#endif // __x86_64__
 
 /*
  * Macros for declaring procedures
@@ -268,32 +314,49 @@ name:
  */
 
 #if defined(__DYNAMIC__)
+
+#if defined(__i386__)
 #define PICIFY(var)					\
-	call	1f					; \
+	calll	1f					; \
 1:							; \
 	popl	%edx					; \
-	movl	L ## var ## $non_lazy_ptr-1b(%edx),%edx
+	movl	L##var##$non_lazy_ptr-1b(%edx),%edx
 
 #define CALL_EXTERN_AGAIN(func)	\
 	PICIFY(func)		; \
-	call	%edx
+	call	*%edx
 
 #define NON_LAZY_STUB(var)	\
 .non_lazy_symbol_pointer	; \
-L ## var ## $non_lazy_ptr:	; \
+L##var##$non_lazy_ptr:	; \
 .indirect_symbol var		; \
 .long 0				; \
 .text
+#elif defined(__x86_64__)
+#define PICIFY(var)					\
+	movq	var@GOTPCREL(%rip),%r11
+
+#define CALL_EXTERN_AGAIN(func)	\
+	call	func
+
+#define NON_LAZY_STUB(var)
+#endif // __x86_64__
 
 #define CALL_EXTERN(func)	\
 	CALL_EXTERN_AGAIN(func)	; \
 	NON_LAZY_STUB(func)
 
+#if defined(__i386__)
 #define BRANCH_EXTERN(func)	\
 	PICIFY(func)		; \
-	jmp	%edx		; \
+	jmpl	*%edx		; \
 	NON_LAZY_STUB(func)
+#elif defined(__x86_64__)
+#define BRANCH_EXTERN(func)	\
+	call	func
+#endif
 
+#if defined(__i386__)
 #define PUSH_EXTERN(var)	\
 	PICIFY(var)		; \
 	movl	(%edx),%edx	; \
@@ -306,21 +369,36 @@ L ## var ## $non_lazy_ptr:	; \
 	NON_LAZY_STUB(var)
 
 #define EXTERN_TO_REG(var, reg)				\
-	call	1f					; \
+	callq	1f					; \
 1:							; \
 	popl	%edx					; \
-	movl	L ## var ##$non_lazy_ptr-1b(%edx),reg	; \
+	movl	L##var##$non_lazy_ptr-1b(%edx),reg	; \
 	NON_LAZY_STUB(var)
+#elif defined(__x86_64__)
+#define REG_TO_EXTERN(reg, var)	\
+	PICIFY(var)		; \
+	movq	reg, (%r11)	;
 
-
-#else
-#define BRANCH_EXTERN(func)	jmp	func
-#define PUSH_EXTERN(var)	pushl	var
-#define CALL_EXTERN(func)	call	func
-#define CALL_EXTERN_AGAIN(func)	call	func
-#define REG_TO_EXTERN(reg, var)	movl	reg, var
-#define EXTERN_TO_REG(var, reg)	movl	$ ## var, reg
+#define EXTERN_TO_REG(var, reg)				\
+	PICIFY(var)		; \
+	movq	(%r11), reg
 #endif
+
+#else // !__DYNAMIC__
+
+#define BRANCH_EXTERN(func)	callq	func
+#define PUSH_EXTERN(var)	pushq	var
+#define CALL_EXTERN(func)	callq	func
+#define CALL_EXTERN_AGAIN(func)	callq	func
+#if defined(__i386__)
+#define REG_TO_EXTERN(reg, var)	movq	reg, var
+#define EXTERN_TO_REG(var, reg)	movq	$ ## var, reg
+#elif defined(__x86_64__)
+#define REG_TO_EXTERN(reg, var)	movq	reg, var ## (%rip)
+#define EXTERN_TO_REG(var, reg)	movq	var %% (%rip), reg
+#endif // __x86_64__
+
+#endif // __DYNAMIC__
 
 #endif	/* __ASSEMBLER__ */
 
