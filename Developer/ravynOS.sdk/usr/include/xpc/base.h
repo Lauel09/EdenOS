@@ -18,7 +18,9 @@ __BEGIN_DECLS
 #if __has_include(<xpc/availability.h>)
 #include <xpc/availability.h>
 #else // __has_include(<xpc/availability.h>)
+#ifdef __APPLE__
 #include <Availability.h>
+#endif
 #define __XPC_IOS_SIMULATOR_AVAILABLE_STARTING(version)
 #endif // __has_include(<xpc/availability.h>)
 

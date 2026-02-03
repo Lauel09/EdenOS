@@ -709,10 +709,6 @@ void
 xpc_connection_set_finalizer_f(xpc_connection_t connection,
 	xpc_finalizer_t finalizer);
 
-XPC_EXPORT XPC_NONNULL_ALL
-gid_t
-xpc_connection_get_guid(xpc_connection_t xconn);
-
 __END_DECLS
 
 #endif // __XPC_CONNECTION_H__ 
