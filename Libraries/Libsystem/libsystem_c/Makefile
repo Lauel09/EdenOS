@@ -114,6 +114,8 @@ generateLinkLists:
 	BUILD_ARCHIVES="${ARCHIVES}" \
 	bash ${.CURDIR}/xcodescripts/build_linklists.sh
 
+# -llaunch before -Wl,-upward-lxpc: the seeded CLT libxpc.tbd claims
+# _bootstrap_parent, but only liblaunch exports it at runtime.
 LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-syslibroot,${RAVYN_SDKROOT}/usr/lib \
 	-Wl,-current_version,1353.0.10 -Wl,-compatibility_version,1.0.0 \
@@ -127,6 +129,7 @@ LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} \
 	${.OBJDIR}/vCancelable/libvCancelable.a \
 	${.OBJDIR}/vDarwinExtsn/libvDarwinExtsn.a \
 	${.OBJDIR}/vInode32/libvInode32.a ${.OBJDIR}/vPre1050/libvPre1050.a \
+	-llaunch \
 	-Wl,-upward-lsystem_blocks -Wl,-upward-lxpc -Wl,-upward-ldispatch \
 	-Wl,-upward-lsystem_asl -Wl,-upward-lsystem_info \
 	-Wl,-upward-lsystem_notify -Wl,-upward-lsystem_trace \
@@ -136,7 +139,7 @@ LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-alias_list,${.CURDIR}/xcodescripts/alias.list \
 	-Wl,-order_file,${.CURDIR}/xcodescripts/Libc.order \
 	-lsystem_malloc -lsystem_platform -lsystem_pthread -lsystem_kernel \
-	-lmacho -ldyld -llaunch -lsystem_m -lCrashReporterClient
+	-lmacho -ldyld -lsystem_m -lCrashReporterClient
 
 # FIXME: should also build `debug` variant
 

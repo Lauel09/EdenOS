@@ -67,9 +67,11 @@
 #include <util.h>
 #include <os/assumes.h>
 
+/* audit_session.h defines AU_SESSION_FLAG_IS_INITIAL, which the session setup
+ * below uses even when libauditd (HAVE_LIBAUDITD) is not built. */
+#include <bsm/audit_session.h>
 #if HAVE_LIBAUDITD
 #include <bsm/auditd_lib.h>
-#include <bsm/audit_session.h>
 #endif
 
 #include "bootstrap.h"
@@ -314,9 +316,6 @@ main(int argc, char *const *argv)
 	monitor_networking_state();
 	jobmgr_init(sflag);
 	launchd_runtime_init2();
-	if (getpid() == 1 /* && !job_active(rlcj) */) {
-		init_pre_kevent(sflag);
-	}
 	sleep(1);
 	launchd_runtime();
 }

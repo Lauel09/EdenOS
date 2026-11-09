@@ -40,6 +40,9 @@ MK_WERROR=no
 # both and to clear MH_TWOLEVEL. launchd is linked with -flat_namespace so
 # dyld resolves _vproc_*/_xpc_* symbols from the re-exported libraries at boot.
 LDFLAGS+= -lSystem -Wl,-flat_namespace -undefined dynamic_lookup
+# runtime.c's 128-bit timebase division emits ___udivti3; libSystem does not
+# export it, so use the real clang runtime like Apple's own binaries do.
+LDADD+= ${RAVYN_SDKROOT}/usr/lib/libclang_rt.osx.a
 
 helper.h launchd_helperServer.h: ${.CURDIR}/helper.defs
 	mig ${MIG_FLAGS} -user /dev/null -server /dev/null -header helper.h \
@@ -64,7 +67,8 @@ SRCS= jobServer.c mach_excServer.c internalServer.c
 SRCS+= job_forwardUser.c  job_replyUser.c job_replyServer.c notifyServer.c
 SRCS+= internalUser.c
 SRCS+= launchd.c core.c kill2.c ktrace.c ipc.c log.c runtime.c
-SRCS+= init.c
+# D9b: the single-user shell is launchctl's job now.  Nothing else calls into
+# init/init.c, so leave it out and drop its audit/OpenBSM-only symbols.
 # Nothing beyond the libSystem umbrella (sysroot libSystem.B re-exports
 # dispatch/pthread/xpc, and the audit syscalls live in libsystem_kernel).
 # Apple's /sbin/launchd additionally links libbsm; OpenBSM is in-tree, so
@@ -72,7 +76,10 @@ SRCS+= init.c
 # bsm_wrappers.c: au_to_* token builders and the BSM errno table are
 # pulled by audit_write/audit_submit).
 .PATH: ${.CURDIR}/../../../Libraries/openbsm/libbsm
+# bsm_wrappers/bsm_token reference these OpenBSM implementations: au_open/
+# au_write/au_close (audit records) and au_domain/socket_type conversion.
 SRCS+= bsm_wrappers.c bsm_token.c bsm_errno.c
+SRCS+= bsm_audit.c bsm_domain.c bsm_socket_type.c
 # For <config/config.h> (OpenBSM's build selection) and <compat/...> fallbacks.
 CFLAGS+= -I${.CURDIR}/../../../Libraries/openbsm
 

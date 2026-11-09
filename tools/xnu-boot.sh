@@ -6,7 +6,7 @@
 # Usage: tools/xnu-boot.sh [--kernel PATH] [--root-dir PATH] [--no-root]
 #                          [--secs N] [--cpu MODEL] [--gdb] [--no-build]
 #                          [--boot-args STRING] [--serial-input FILE]
-#                          [--out DIR]
+#                          [--test-job PLIST] [--out DIR]
 #   --kernel PATH    Mach-O kernel (default ../build/sysroot/System/Library/Kernels/kernel)
 #   --root-dir PATH  Directory to stage into Apple_HFS root.img (default: minimal / + sysroot userland)
 #   --no-root        Omit the HFS+ root disk (stop at IOFindBSDRoot)
@@ -21,6 +21,8 @@
 #   --serial-input FILE
 #                    after the shell prompt appears in serial.log, send each
 #                    line of FILE to the serial console about one second apart
+#   --test-job PLIST install a launchd plist (D9b gate) into
+#                    /System/Library/LaunchDaemons; not staged by default
 #   --out DIR        work directory (default out/arena/boot)
 #
 # Files left in --out: serial.log (COM1), qemu-int.log (QEMU -d int,cpu_reset), root.img.
@@ -40,6 +42,7 @@ BUILD=1
 OUT="$ROOT/out/arena/boot"
 BOOT_ARGS=""
 SERIAL_INPUT=""
+TEST_JOB=""
 FW=${QEMU_FW_DIR:-/opt/homebrew/share/qemu}
 
 while [ $# -gt 0 ]; do
@@ -53,6 +56,7 @@ while [ $# -gt 0 ]; do
         --no-build) BUILD=0; shift ;;
         --boot-args) BOOT_ARGS=$2; shift 2 ;;
         --serial-input) SERIAL_INPUT=$2; shift 2 ;;
+        --test-job) TEST_JOB=$2; shift 2 ;;
         --out) OUT=$2; shift 2 ;;
         -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
         *) echo "xnu-boot: unknown option $1" >&2; exit 2 ;;
@@ -66,6 +70,9 @@ done
 if [ -n "$SERIAL_INPUT" ]; then
     [ -f "$SERIAL_INPUT" ] || { echo "xnu-boot: no such --serial-input file: $SERIAL_INPUT" >&2; exit 2; }
     command -v python3 >/dev/null 2>&1 || { echo "xnu-boot: --serial-input needs python3" >&2; exit 2; }
+fi
+if [ -n "$TEST_JOB" ]; then
+    [ -f "$TEST_JOB" ] || { echo "xnu-boot: no such --test-job plist: $TEST_JOB" >&2; exit 2; }
 fi
 
 if [ "$BUILD" = 1 ]; then
@@ -115,6 +122,8 @@ if [ "$USE_ROOT" = 1 ]; then
             "$ROOT_STAGE/private/var/run" \
             "$ROOT_STAGE/private/tmp" \
             "$ROOT_STAGE/System/Library/Frameworks" \
+            "$ROOT_STAGE/System/Library/CoreServices" \
+            "$ROOT_STAGE/System/Library/LaunchDaemons" \
             "$ROOT_STAGE/Library"
         chmod 1777 "$ROOT_STAGE/private/tmp"
         ln -s private/etc "$ROOT_STAGE/etc"
@@ -135,6 +144,18 @@ if [ "$USE_ROOT" = 1 ]; then
             mkdir -p "$ROOT_STAGE/System/Library/Frameworks"
             cp -RP "$SYSROOT/System/Library/Frameworks/CoreFoundation.framework" \
                 "$ROOT_STAGE/System/Library/Frameworks/"
+        fi
+        # D9b: launchctl links IOKit and reads SystemVersion.plist early in
+        # system_specific_bootstrap().
+        if [ -d "$SYSROOT/System/Library/Frameworks/IOKit.framework" ]; then
+            mkdir -p "$ROOT_STAGE/System/Library/Frameworks"
+            cp -RP "$SYSROOT/System/Library/Frameworks/IOKit.framework" \
+                "$ROOT_STAGE/System/Library/Frameworks/"
+        fi
+        if [ -f "$SYSROOT/System/Library/CoreServices/SystemVersion.plist" ]; then
+            mkdir -p "$ROOT_STAGE/System/Library/CoreServices"
+            cp -f "$SYSROOT/System/Library/CoreServices/SystemVersion.plist" \
+                "$ROOT_STAGE/System/Library/CoreServices/"
         fi
         # The staged executables must not reference a library the image
         # lacks: symaudit's MISSING LIBS section must be empty.
@@ -158,6 +179,11 @@ if [ "$USE_ROOT" = 1 ]; then
             fi
             echo "xnu-boot: userland audit clean ($(printf '%s\n' "$audit" | sed -n 's/^images: //p') images)"
         fi
+    fi
+    if [ -n "$TEST_JOB" ]; then
+        mkdir -p "$ROOT_STAGE/System/Library/LaunchDaemons"
+        cp -f "$TEST_JOB" "$ROOT_STAGE/System/Library/LaunchDaemons/$(basename "$TEST_JOB")"
+        echo "xnu-boot: staged test job /System/Library/LaunchDaemons/$(basename "$TEST_JOB")"
     fi
     ROOT_IMG="$OUT/root.img"
     python3 "$ROOT/tools/image/hfs.py" build -o "$ROOT_IMG" --root "$ROOT_STAGE"

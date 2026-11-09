@@ -24,12 +24,27 @@ MAN = ${.CURDIR}/zlib.3
 ZINC=
 ZINCOUT=-I.
 
-all: lib${LIB}.a 
+# IOKit.framework (and therefore /bin/launchctl) loads /usr/lib/libz.1.dylib.
+# Build the real dylib from the same PIC objects as the archive; the SDK had
+# only a .tbd stub, which is enough to link but not to run.
+SHAREDLIB = lib${LIB}.1.dylib
+
+all: lib${LIB}.a ${SHAREDLIB}
 	$(AR) $(ARFLAGS) $@ $(OBJS)
 	-@ ($(RANLIB) $@ || true) >/dev/null 2>&1
 	mkdir -p ${RAVYN_SDKROOT}/usr/lib ${RAVYN_SDKROOT}/usr/share/man/man3
 	cp -f ${.OBJDIR}/lib${LIB}.a ${RAVYN_SDKROOT}/usr/lib/
 	cp -f ${MAN} ${RAVYN_SDKROOT}/usr/share/man/man3/
+
+${SHAREDLIB}: ${OBJS}
+	${CC} -shared -dylib -o ${.TARGET} \
+	  --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  -fuse-ld=${LD} -Wl,-install_name,/usr/lib/libz.1.dylib \
+	  -Wl,-current_version,1.2.12 -Wl,-compatibility_version,1.0.0 \
+	  ${OBJS} -lSystem
+	mkdir -p ${RAVYN_SDKROOT}/usr/lib ${SYSROOT_DIR}/usr/lib
+	cp -f ${.TARGET} ${RAVYN_SDKROOT}/usr/lib/
+	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/
 
 match.o: match.S
 	$(CPP) match.S > _match.s

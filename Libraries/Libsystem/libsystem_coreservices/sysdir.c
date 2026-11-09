@@ -25,6 +25,7 @@
 
 
 #include "sysdir.h"
+#include <NSSystemDirectories.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -224,6 +225,27 @@ sysdir_get_next_search_path_enumeration(
     }
 
     return next_state;
+}
+
+/*
+ * Pre-sysdir wrappers.  Apple's libsystem_info exports these names; launchctl
+ * uses them to enumerate /System/Library and /Library LaunchDaemons.  The NS
+ * and sysdir enumerations have identical values (NSSystemDirectories.h and
+ * sysdir.h), so these are direct casts, not substitutes.
+ */
+NSSearchPathEnumerationState
+NSStartSearchPathEnumeration(NSSearchPathDirectory dir,
+    NSSearchPathDomainMask domainMask)
+{
+    return sysdir_start_search_path_enumeration(
+        (sysdir_search_path_directory_t)dir,
+        (sysdir_search_path_domain_mask_t)domainMask);
+}
+
+NSSearchPathEnumerationState
+NSGetNextSearchPathEnumeration(NSSearchPathEnumerationState state, char *path)
+{
+    return sysdir_get_next_search_path_enumeration(state, path);
 }
 
 
