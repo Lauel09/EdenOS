@@ -146,7 +146,8 @@ LDFLAGS = -Wl,-dylib -fexceptions -Wl,-init,___CFInitialize \
 	-Wl,-sectcreate,__UNICODE,__properties,${.CURDIR}/CFUniCharPropertyDatabase.data \
 	-Wl,-sectcreate,__UNICODE,__data,${.CURDIR}/${unicode_data_file_name} \
 	-Wl,-segprot,__UNICODE,r,r \
-	-lSystem -L${RAVYN_SDKROOT}/usr/lib -lobjc \
+	-F${RAVYN_SDKROOT}/System/Library/Frameworks -framework System \
+	-L${RAVYN_SDKROOT}/usr/lib -licucore -lobjc \
 	${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Libraries/llvm_target/compiler-rt/lib/ravynos/libclang_rt.osx.a
 SUBDIR =
 
@@ -164,6 +165,8 @@ ${FRAMEWORK}.framework.dSYM: ${FRAMEWORK}
 fmwk-install-hook:
 	mkdir -p ${RAVYN_SDKROOT}/System/Library/Frameworks \
 	  ${SYSROOT_DIR}/System/Library/Frameworks
+	rm -rf ${RAVYN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework \
+	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${RAVYN_SDKROOT}/System/Library/Frameworks
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks
 
