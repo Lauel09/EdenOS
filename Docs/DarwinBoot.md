@@ -2119,3 +2119,45 @@ Fixes, each committed separately:
 Open defects (do not treat D7 as "real randomness"): the `_ccrng` stub
 returns zeros instead of entropy, and libsystem_c's `_ccrng_uniform`
 always returns 0. Both need a real RNG after D7.
+
+### 2026-11-09 — D8 GATE PASSED (serial input, real `ls /`, read-write root)
+
+Did: made COM1 bidirectional and scriptable. `tools/xnu-boot.sh` now starts
+QEMU with `-chardev socket,id=s0,path=$OUT/serial.sock,server=on,wait=off,logfile=$OUT/serial.log`
+plus `-serial chardev:s0`, so `serial.log` is still written with no client, and
+`--serial-input FILE` waits for a line starting `# ` in that log before sending
+each line about one second apart through the socket. Staging now copies every
+executable from `bin/`, `usr/bin/` and `sbin/` plus all of `usr/lib/` (the
+complete dylib/dyld closure), and aborts before boot if `tools/symaudit.py`
+reports a non-empty MISSING LIBS section (50 images loaded, MISSING LIBS empty;
+UNRESOLVED stayed at the pre-existing 17 from `Docs/PostD7Plan.md` §4).
+
+Remount needed no source fix. `mount_hfs` already exposes `-o update`
+(`MOPT_UPDATE`) and `mount_hfs -o update /dev/disk1s1 /` upgraded `/` to
+read-write with no HFS/devfs/kernel change, so no new mount tool was needed.
+
+Gate output (verbatim, `out/arena/boot/serial.log:406-414`):
+```
+echo D8-INPUT-OK
+D8-INPUT-OK
+# ls /
+Library	System	bin	dev	etc	private	sbin	tmp	usr	var
+# /sbin/mount_hfs -o update /dev/disk1s1 /
+com.apple.launchd                1        com.apple.launchd                                                1         MIG request.
+# echo d8 > /private/tmp/d8
+# cat /private/tmp/d8
+d8
+```
+The `MIG request.` line is the known launchd debug interleave from D7; it did
+not disturb the commands. The write succeeds only because the remount upgraded
+the root, and `d8` reads back from `/private/tmp/d8`.
+
+Cites: `tools/xnu-boot.sh:128-152` (staging + library audit), `:173-174`
+(QEMU chardev serial), `:189-249` (prompt wait + sender);
+`BSD/sbin/mount_hfs/mount_hfs.c:100` (`MOPT_UPDATE`), `:600` (`MNT_UPDATE`
+branch), `:680` (`mount()` call); `tools/symaudit.py:57`.
+Commits: `182ecaed70` bidirectional serial + `--serial-input`;
+`03829677e3` full userland staging + symaudit; `30df9b3187` prompt match when
+launchd text follows it. Boots used: 1.
+Next: D9 — Apple bootstrap route (`launchctl bootstrap -S System -s`), then
+disable the `init_pre_kevent()` call again.
