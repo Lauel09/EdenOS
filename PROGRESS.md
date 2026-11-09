@@ -55,6 +55,7 @@ Build XNU + userland on the macOS host, and boot ravynOS to a shell in QEMU.
 - `Docs/PROGRESS-archive.md` — full history and changelog (everything removed from this file)
 
 ## Recent changes
+- 2026-11-09: tracked tree complete — 679 SDK headers committed (`7b558b070b`); launchd MIG output + dyld `glue.d` gitignored (`28891e052e`). Clean-clone SDK diff clean; launchd differs only by ignored generated files.
 - 2026-11-09: D7 GATE PASSED — launchd[1] single-user mode → real `/bin/sh` prompt on serial. Fixes: ccrng corecrypto ABI; `-llaunch` before `-lxpc` in notify/asl; libxpc MIG `xpc_pipe_try_receive`; launchd `init_pre_kevent` console path; stage `libedit.dylib` (`b9bbed58c7`, `f7fb73723d`, `9c8fde74b4`, `ae36f65eae`, `f4d468b0e6`)
 - 2026-11-06: `bmake Libraries` PASSED (exit 0; all 24 libsystem dylibs + dyld + zlib, `$DARWIN_EXTSN` variants intact). Fixes: SDK `os/assumes.h`/`os/base_private.h` staged from Libsystem; `__DARWIN_ALIAS_STARTING` passthrough restored in `sys/cdefs.h` (Developer SDK + kernel copy); libsyscall `mach/mach.h` staged into SDK. Loader: optional ESP `\boot-args` file + `tools/xnu-boot.sh --boot-args` for the single-user milestone
 - 2026-11-05: Boot-spirit policy agreed — launchd-faithful track only (`boot-args=-s` single-user shell; no static init/busybox substitutes), spirit-convergence items deferred (kernelcache, `boot-uuid`, GPT, shared cache); upstream = ravynsoft `darwin` branch, same Darwin-base effort
