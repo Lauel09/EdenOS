@@ -106,3 +106,16 @@ __pycache__/
 
 # Remote-model loop outputs (tools/arena-run.sh, tools/xnu-boot.sh)
 /out/arena/
+
+# MIG output left in the source tree when launchd's rules run there
+# (BSD/sbin/launchd/Makefile:44-59); the build regenerates it.
+/BSD/sbin/launchd/helper.h
+/BSD/sbin/launchd/job.h
+/BSD/sbin/launchd/jobServer.c
+/BSD/sbin/launchd/jobServer.h
+/BSD/sbin/launchd/jobUser.c
+/BSD/sbin/launchd/launchd_helperServer.h
+
+# Compiler -MMD dependency file from a dyld build run
+# (Libraries/dyld/testing/build_ninja.py:404).
+/Libraries/dyld/glue.d
