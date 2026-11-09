@@ -5,7 +5,8 @@
 #
 # Usage: tools/xnu-boot.sh [--kernel PATH] [--root-dir PATH] [--no-root]
 #                          [--secs N] [--cpu MODEL] [--gdb] [--no-build]
-#                          [--boot-args STRING] [--out DIR]
+#                          [--boot-args STRING] [--serial-input FILE]
+#                          [--out DIR]
 #   --kernel PATH    Mach-O kernel (default ../build/sysroot/System/Library/Kernels/kernel)
 #   --root-dir PATH  Directory to stage into Apple_HFS root.img (default: minimal / + sysroot userland)
 #   --no-root        Omit the HFS+ root disk (stop at IOFindBSDRoot)
@@ -17,6 +18,9 @@
 #   --boot-args STR  extra kernel args (e.g. "-s" for Apple single-user shell),
 #                    staged as \boot-args on the ESP; the loader appends them
 #                    to its built-in defaults
+#   --serial-input FILE
+#                    after the shell prompt appears in serial.log, send each
+#                    line of FILE to the serial console about one second apart
 #   --out DIR        work directory (default out/arena/boot)
 #
 # Files left in --out: serial.log (COM1), qemu-int.log (QEMU -d int,cpu_reset), root.img.
@@ -35,6 +39,7 @@ GDB=0
 BUILD=1
 OUT="$ROOT/out/arena/boot"
 BOOT_ARGS=""
+SERIAL_INPUT=""
 FW=${QEMU_FW_DIR:-/opt/homebrew/share/qemu}
 
 while [ $# -gt 0 ]; do
@@ -47,8 +52,9 @@ while [ $# -gt 0 ]; do
         --gdb) GDB=1; shift ;;
         --no-build) BUILD=0; shift ;;
         --boot-args) BOOT_ARGS=$2; shift 2 ;;
+        --serial-input) SERIAL_INPUT=$2; shift 2 ;;
         --out) OUT=$2; shift 2 ;;
-        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
         *) echo "xnu-boot: unknown option $1" >&2; exit 2 ;;
     esac
 done
@@ -57,6 +63,10 @@ done
 for f in "$FW/edk2-x86_64-code.fd" "$FW/edk2-i386-vars.fd"; do
     [ -f "$f" ] || { echo "xnu-boot: missing firmware $f (set QEMU_FW_DIR)" >&2; exit 2; }
 done
+if [ -n "$SERIAL_INPUT" ]; then
+    [ -f "$SERIAL_INPUT" ] || { echo "xnu-boot: no such --serial-input file: $SERIAL_INPUT" >&2; exit 2; }
+    command -v python3 >/dev/null 2>&1 || { echo "xnu-boot: --serial-input needs python3" >&2; exit 2; }
+fi
 
 if [ "$BUILD" = 1 ]; then
     "$ROOT/tools/bootloader/build.sh" -q
@@ -140,7 +150,8 @@ if [ -n "$ROOT_IMG" ]; then
     set -- "$@" -drive format=raw,file="$ROOT_IMG"
 fi
 set -- "$@" \
-    -serial file:"$OUT/serial.log" \
+    -chardev socket,id=s0,path="$OUT/serial.sock",server=on,wait=off,logfile="$OUT/serial.log" \
+    -serial chardev:s0 \
     -d int,cpu_reset -D "$OUT/qemu-int.log"
 
 if [ "$GDB" = 1 ]; then
@@ -153,12 +164,78 @@ if [ "$GDB" = 1 ]; then
 else
     "$@" &
     qpid=$!
+    input_pid=""
+    if [ -n "$SERIAL_INPUT" ]; then
+        python3 - "$OUT/serial.sock" "$OUT/serial.log" "$SERIAL_INPUT" "$SECS" <<'PY' &
+import re, socket, sys, time
+
+sock_path, log_path, script, timeout = sys.argv[1:5]
+timeout = float(timeout)
+lines = []
+with open(script, "r", encoding="utf-8", errors="replace") as f:
+    for raw in f:
+        line = raw.rstrip("\r\n")
+        if line.strip() and not line.lstrip().startswith("#"):
+            lines.append(line)
+
+# Wait for the real shell prompt ("# " at the start of a line) in serial.log.
+prompt = re.compile(rb"(^|\n)#[ \t]*\r?(\n|$)")
+deadline = time.time() + timeout
+seen = False
+while time.time() < deadline:
+    try:
+        with open(log_path, "rb") as f:
+            data = f.read()
+    except OSError:
+        data = b""
+    if prompt.search(data):
+        seen = True
+        break
+    time.sleep(0.25)
+if not seen:
+    sys.exit("serial-input: no shell prompt within %gs" % timeout)
+
+sock = None
+while time.time() < deadline:
+    try:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.connect(sock_path)
+        break
+    except OSError:
+        if sock is not None:
+            sock.close()
+        sock = None
+        time.sleep(0.1)
+if sock is None:
+    sys.exit("serial-input: cannot connect to %s" % sock_path)
+
+for line in lines:
+    sock.sendall(line.encode("utf-8") + b"\n")
+    time.sleep(1.0)
+
+# Stay connected until QEMU exits so the socket backend stays open.
+sock.settimeout(1.0)
+while True:
+    try:
+        if not sock.recv(65536):
+            break
+    except socket.timeout:
+        pass
+    except OSError:
+        break
+PY
+        input_pid=$!
+    fi
     i=0
     while [ "$i" -lt "$SECS" ] && kill -0 "$qpid" 2>/dev/null; do
         sleep 1; i=$((i + 1))
     done
     kill "$qpid" 2>/dev/null || true
     wait "$qpid" 2>/dev/null || true
+    if [ -n "$input_pid" ]; then
+        kill "$input_pid" 2>/dev/null || true
+        wait "$input_pid" 2>/dev/null || true
+    fi
     echo "xnu-boot: QEMU ran ${i}s"
 fi
 
