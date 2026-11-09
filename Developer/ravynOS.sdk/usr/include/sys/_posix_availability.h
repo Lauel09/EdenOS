@@ -1,0 +1,3 @@
+#ifndef _SYS__POSIX_AVAILABILITY_H_
+#define _SYS__POSIX_AVAILABILITY_H_
+#endif
