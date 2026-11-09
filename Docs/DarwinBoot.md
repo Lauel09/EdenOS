@@ -2161,3 +2161,57 @@ Commits: `182ecaed70` bidirectional serial + `--serial-input`;
 launchd text follows it. Boots used: 1.
 Next: D9 — Apple bootstrap route (`launchctl bootstrap -S System -s`), then
 disable the `init_pre_kevent()` call again.
+
+### 2026-11-09 — D9a GATE PASSED (ICU + CoreFoundation parse a plist in the guest)
+
+Did: enabled ICU as a real cross build and built CoreFoundation. A Darwin
+arm64 host building the x86_64 target now builds ICU's host tools natively and
+points the target configure at them with `--with-cross-build`
+(`Libraries/ICU/Makefile:23`). The target configure gets an explicit `CPP`
+(`:41`) and unsets `MACOSX_DEPLOYMENT_TARGET` so clang does not see the
+deployment target twice. ICU uses the shipped little-endian archive
+`Libraries/ICU/source/data/in/icudt78l.dat` via
+`--with-data-packaging=library`, and builds with `--disable-renaming` so
+`/usr/lib/libicucore.A.dylib` exports unversioned symbols like Apple's
+(`:16`; `uconfig.h:91` defaults `U_DISABLE_RENAMING` to 1 on Apple).
+Apple's `udatpg.cpp:42` rename is now gated on renaming being enabled.
+
+`nm -gU ../build/sysroot/usr/lib/libicucore.A.dylib` shows `_ucnv_open`,
+`_ucol_open` and `_u_strToUTF8` with no `_78` suffix, and
+`otool -D` reports `/usr/lib/libicucore.A.dylib`. CoreFoundation links the
+SDK System umbrella (whose dylib re-exports `liblaunch`) plus `libicucore`
+(`Frameworks/CoreFoundation/Makefile:149`) and installs to
+`/System/Library/Frameworks/CoreFoundation.framework` in both the SDK and
+`../build/sysroot` (`:165`). `bmake world` now builds ICU, CoreFoundation and
+the guest probe only (`Makefile:49`, `:187`); the other frameworks stay
+deferred (`Frameworks/Makefile:5`).
+
+The probe `tools/tests/cftest.c` embeds an XML plist, parses it with
+`CFPropertyListCreateWithData`, reads `CFTestString`/`CFTestInteger`, and
+exits nonzero on any failure. It lives at `/usr/local/bin/cftest`; staging now
+includes `usr/local/bin`, CoreFoundation and the ICU libraries in `usr/lib`
+(`tools/xnu-boot.sh:127-140`). `tools/symaudit.py` with
+`/usr/local/bin/cftest /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation`
+reports 32 images, MISSING LIBS empty, and the same 7 pre-existing unresolved
+symbols as `/bin/sh`. The same probe built against real macOS prints the same
+line (`CF-PLIST-OK ravynos-d9a 42`, exit 0).
+
+Gate output (verbatim, `out/arena/boot/serial.log:405-409`):
+```
+# /usr/local/bin/cftest
+CF-PLIST-OK ravynos-d9a 42
+# echo CFTEST-EXIT=$?
+CFTEST-EXIT=0
+```
+No panic appears in `serial.log`; the shell and launchd continue after the
+test. The QEMU `-d int` log contains the usual user-mode demand-paging faults
+and the early-boot kernel exception, neither of which panicked.
+
+Cites: `Libraries/Makefile:14-19` (ICU in `SUBDIR` + libc++/compiler-rt
+ordering), `Libraries/ICU/Makefile:16`, `:23`, `:41` (cross build, data,
+CPP), `Frameworks/CoreFoundation/Makefile:149` (System + ICU link),
+`Makefile:49`, `:187` (world + cftest), `tools/xnu-boot.sh:127-140`
+(staging + audit), `tools/tests/cftest.c:1`.
+Commit: `e1a5b4b623`. Boots used: 1.
+Next: D9b — build Apple's `BSD/old-launchd/support/launchctl.c`, disable
+`init_pre_kevent()`, and load jobs from plists. Not started.
