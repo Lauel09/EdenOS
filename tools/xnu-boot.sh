@@ -121,16 +121,36 @@ if [ "$USE_ROOT" = 1 ]; then
         ln -s private/var "$ROOT_STAGE/var"
         ln -s private/tmp "$ROOT_STAGE/tmp"
         SYSROOT="$BUILD_DIR/sysroot"
-        for rel in sbin/launchd bin/sh usr/lib/dyld usr/lib/libSystem.B.dylib usr/lib/libSystem.dylib usr/lib/libc++.1.dylib usr/lib/libobjc.A.dylib usr/lib/libobjc-trampolines.dylib usr/lib/libedit.dylib usr/lib/system/liblaunch.dylib usr/lib/system/libxpc.dylib usr/lib/system/libcommonCrypto.dylib; do
-            if [ -e "$SYSROOT/$rel" ] || [ -L "$SYSROOT/$rel" ]; then
-                cp -RP "$SYSROOT/$rel" "$ROOT_STAGE/$rel"
-            fi
+        # D8: stage the whole single-user userland, not a hand-picked list.
+        # Every executable in bin/, usr/bin/ and sbin/ runs in the guest, so
+        # all three trees go in as-is; usr/lib supplies the complete library
+        # closure (dylibs + the dyld loader) for them.
+        for rel in bin usr/bin sbin usr/lib; do
+            [ -d "$SYSROOT/$rel" ] || continue
+            mkdir -p "$ROOT_STAGE/$rel"
+            cp -RP "$SYSROOT/$rel/." "$ROOT_STAGE/$rel/"
         done
-        if [ -d "$SYSROOT/usr/lib/system" ]; then
-            for dylib in "$SYSROOT/usr/lib/system"/*.dylib; do
-                [ -e "$dylib" ] || [ -L "$dylib" ] || continue
-                cp -RP "$dylib" "$ROOT_STAGE/usr/lib/system/"
+        # The staged executables must not reference a library the image
+        # lacks: symaudit's MISSING LIBS section must be empty.
+        audit_roots=""
+        for rel in bin usr/bin sbin; do
+            [ -d "$ROOT_STAGE/$rel" ] || continue
+            for f in "$ROOT_STAGE/$rel"/*; do
+                [ -f "$f" ] || continue
+                case $(file -b "$f") in
+                    Mach-O*) audit_roots="$audit_roots /$rel/$(basename "$f")" ;;
+                esac
             done
+        done
+        if [ -n "$audit_roots" ] && [ -f "$ROOT/tools/symaudit.py" ] && command -v otool >/dev/null 2>&1; then
+            audit=$(python3 -I "$ROOT/tools/symaudit.py" "$SYSROOT" $audit_roots)
+            missing=$(printf '%s\n' "$audit" | awk '/^MISSING LIBS:/{f=1;next}/^UNRESOLVED/{f=0}f&&NF')
+            if [ -n "$missing" ]; then
+                echo "xnu-boot: staged userland has MISSING LIBS:" >&2
+                printf '%s\n' "$missing" >&2
+                exit 1
+            fi
+            echo "xnu-boot: userland audit clean ($(printf '%s\n' "$audit" | sed -n 's/^images: //p') images)"
         fi
     fi
     ROOT_IMG="$OUT/root.img"
