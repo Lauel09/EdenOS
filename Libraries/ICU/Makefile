@@ -6,36 +6,49 @@ CFLAGS =--sysroot=${RAVYN_SDKROOT} -fuse-ld=${LD} \
 CXXFLAGS =-std=gnu++17 --sysroot=${RAVYN_SDKROOT} -fuse-ld=${LD} \
 	-mmacos-version-min=${MACOS_VERSION_MIN}
 LDFLAGS =--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-fuse-ld=${LD} -licudata -lc++ \
+	-fuse-ld=${LD}
+# Libraries for the merged libicucore link only.  They cannot be in LDFLAGS:
+# configure's compiler probes run before libicudata.dylib exists.
+ICU_LINK_LIBS = -L${.OBJDIR}/target/lib -licudata -lc++ \
 	${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Libraries/llvm_target/compiler-rt/lib/ravynos/libclang_rt.osx.a
 
-EXTRA_FLAGS = --prefix=/usr --localstatedir=/var --sysconfdir=/etc
+# Apple ships /usr/lib/libicucore.A.dylib with unversioned symbol names, so
+# build with renaming disabled to match its ABI (nm -gU must show no _78
+# suffix).  Use the shipped little-endian data archive; data-packaging=library
+# links it into libicudata.dylib instead of regenerating it from CLDR sources.
+EXTRA_FLAGS = --prefix=/usr --localstatedir=/var --sysconfdir=/etc \
+	--disable-renaming --disable-samples --disable-tests --disable-extras \
+	--with-data-packaging=library
 
-.if "${.MAKE.OS}" != "Darwin"
+# A cross build needs host ICU tools (genrb, pkgdata, ...).  This includes a
+# Darwin host whose architecture differs from the target (arm64 host building
+# x86_64), not just non-Darwin hosts.
+.if "${.MAKE.OS}" != "Darwin" || "${TARGET_ARCH}" != "${MACHINE}"
+NEED_NATIVE_BUILD = yes
 CFG_GUESS != sh ${.CURDIR}/source/config.guess
 EXTRA_FLAGS += --with-cross-build=${.OBJDIR}/native \
-	--host=${CpuArch}-apple-darwin --build=${CFG_GUESS} \
-	--disable-samples --disable-tests --disable-extras
-.elif "${CpuArch}" != "arm64"
-CFG_GUESS != sh ${.CURDIR}/source/config.guess
-EXTRA_FLAGS += --host=${CpuArch}-apple-darwin --build=${CFG_GUESS} \
-	--disable-samples --disable-tests --disable-extras
+	--host=${CpuArch}-apple-darwin --build=${CFG_GUESS}
 .endif
 
 all: libicucore.A.dylib
 
 lib${LIB}.a: ${.CURDIR}/Makefile
-.if "${.MAKE.OS}" != "Darwin"
+.if defined(NEED_NATIVE_BUILD)
 	mkdir -p ${.OBJDIR}/native
-	cd ${.OBJDIR}/native; ${.CURDIR}/source/configure \
+	cd ${.OBJDIR}/native; CC=${HOST_CC} CXX=${HOST_CXX} \
+	  ${.CURDIR}/source/configure --disable-renaming \
+	  --disable-samples --disable-tests --disable-extras \
 	  && MAKEFLAGS="" ${GMAKE}
 .endif
 	mkdir -p ${.OBJDIR}/target
-	cd ${.OBJDIR}/target; ICU_CROSS_BUILD=1 SDKROOT=${RAVYN_SDKROOT} \
+	cd ${.OBJDIR}/target; unset MACOSX_DEPLOYMENT_TARGET; \
+	  ICU_CROSS_BUILD=1 SDKROOT=${RAVYN_SDKROOT} \
 	  CFLAGS="${CFLAGS}" CXXFLAGS="${CXXFLAGS}" LDFLAGS="${LDFLAGS}" \
-	  CC=${CC} CXX=${CXX} LD=${LD} AR=${AR} STRIP=${STRIP} MAKEFLAGS="" \
+	  CC=${CC} CXX=${CXX} CPP="${CC} -E" LD=${LD} AR=${AR} \
+	  STRIP=${STRIP} MAKEFLAGS="" \
 	  ${.CURDIR}/source/runConfigureICU MacOSX ${EXTRA_FLAGS}
-	MAKEFLAGS="" ${GMAKE} -C ${.OBJDIR}/target
+	unset MACOSX_DEPLOYMENT_TARGET; MAKEFLAGS="" \
+	  ${GMAKE} -C ${.OBJDIR}/target
 
 libicucore.A.dylib: lib${LIB}.a
 	${TOOLS}/install_name_tool -id /usr/lib/libicudata.dylib \
@@ -44,12 +57,12 @@ libicucore.A.dylib: lib${LIB}.a
 	  -Wl,-install_name,/usr/lib/${.TARGET} \
 	  -Wl,-current_version,78.3 -Wl,-compatibility_version,1 \
 	  $$(find ${.OBJDIR}/target/common ${.OBJDIR}/target/i18n \
-	  ${.OBJDIR}/target/io -name '*.o') ${LDFLAGS}
+	  ${.OBJDIR}/target/io -name '*.o') ${LDFLAGS} ${ICU_LINK_LIBS}
 .for dir in ${RAVYN_SDKROOT} ${SYSROOT_DIR}
-	mkdir -p ${dir}/usr/lib ${dir}/usr/include
+	mkdir -p ${dir}/usr/lib ${dir}/usr/include/unicode
 	cp -f ${.OBJDIR}/${.TARGET} ${dir}/usr/lib/
 	ln -sf ${.TARGET} ${dir}/usr/lib/libicucore.dylib
-	cp -fd ${.OBJDIR}/target/lib/libicudata* ${dir}/usr/lib/
-	cp -Rf ${.CURDIR}/source/i18n/unicode ${.CURDIR}/source/i18n/*.h \
-	  ${dir}/usr/include
+	cp -RPf ${.OBJDIR}/target/lib/libicudata* ${dir}/usr/lib/
+	cp -Rf ${.CURDIR}/source/common/unicode/. ${dir}/usr/include/unicode/
+	cp -Rf ${.CURDIR}/source/i18n/unicode/. ${dir}/usr/include/unicode/
 .endfor

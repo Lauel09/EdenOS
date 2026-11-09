@@ -124,16 +124,22 @@ if [ "$USE_ROOT" = 1 ]; then
         # D8: stage the whole single-user userland, not a hand-picked list.
         # Every executable in bin/, usr/bin/ and sbin/ runs in the guest, so
         # all three trees go in as-is; usr/lib supplies the complete library
-        # closure (dylibs + the dyld loader) for them.
-        for rel in bin usr/bin sbin usr/lib; do
+        # closure (dylibs + the dyld loader) for them.  D9a adds usr/local/bin
+        # (cftest) and the CoreFoundation framework; ICU lives in usr/lib.
+        for rel in bin usr/bin sbin usr/local/bin usr/lib; do
             [ -d "$SYSROOT/$rel" ] || continue
             mkdir -p "$ROOT_STAGE/$rel"
             cp -RP "$SYSROOT/$rel/." "$ROOT_STAGE/$rel/"
         done
+        if [ -d "$SYSROOT/System/Library/Frameworks/CoreFoundation.framework" ]; then
+            mkdir -p "$ROOT_STAGE/System/Library/Frameworks"
+            cp -RP "$SYSROOT/System/Library/Frameworks/CoreFoundation.framework" \
+                "$ROOT_STAGE/System/Library/Frameworks/"
+        fi
         # The staged executables must not reference a library the image
         # lacks: symaudit's MISSING LIBS section must be empty.
         audit_roots=""
-        for rel in bin usr/bin sbin; do
+        for rel in bin usr/bin sbin usr/local/bin; do
             [ -d "$ROOT_STAGE/$rel" ] || continue
             for f in "$ROOT_STAGE/$rel"/*; do
                 [ -f "$f" ] || continue

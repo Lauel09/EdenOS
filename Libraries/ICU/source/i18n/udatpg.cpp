@@ -39,7 +39,9 @@
 #define CAP_M             ((UChar)0x004D)
 #define FALSE             0
 #define TRUE              1
+#if !U_DISABLE_RENAMING
 #define u_isWhitespace U_ICU_ENTRY_POINT_RENAME(u_isWhitespace)
+#endif
 
 U_STABLE UBool U_EXPORT2
 u_isWhitespace(UChar32 c);

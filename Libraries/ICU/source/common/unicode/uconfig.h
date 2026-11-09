@@ -89,7 +89,12 @@
  * @internal
  */
 #ifndef U_DISABLE_RENAMING
+#if defined(__APPLE__)
+/* Apple ships ICU with unversioned symbols (/usr/lib/libicucore.A.dylib). */
+#define U_DISABLE_RENAMING 1
+#else
 #define U_DISABLE_RENAMING 0
+#endif
 #endif
 
 /**

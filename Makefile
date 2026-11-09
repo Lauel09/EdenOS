@@ -46,7 +46,8 @@ MAKEOBJDIRPREFIX = ${ROOT_BINARY_DIR}
 #  Top level targets
 # ------------------------------------------------------------------------
 
-world: version Developer Kernel Libraries/libfirehose_kernel Libraries BSD
+world: version Developer Kernel Libraries/libfirehose_kernel Libraries BSD \
+	Frameworks cftest
 
 # ------------------------------------------------------------------------
 
@@ -165,7 +166,7 @@ SYSROOT_DIR = ${ROOT_BINARY_DIR}/sysroot
 
 TARGET_TRIPLE = ${CpuArch}-apple-darwin${DARWIN_MAJOR}
 
-SUBDIR ?= Developer .WAIT Kernel Libraries BSD  # Frameworks deferred (needs ICU, deferred in Libraries)
+SUBDIR ?= Developer .WAIT Kernel Libraries BSD Frameworks
 
 .export ROOT_SOURCE_DIR ROOT_BINARY_DIR TARGET_ARCH ARCH_CONFIGS KERNEL_CONFIGS \
 	PROD_VERSION PROD_FAMILY CFLAGS DEVEL DARWIN_VERSION \
@@ -180,5 +181,19 @@ SUBDIR ?= Developer .WAIT Kernel Libraries BSD  # Frameworks deferred (needs ICU
 
 version:
 	${MAKE} -C ${.CURDIR}/SystemLibrary SystemVersion.plist
+
+# D9a: CoreFoundation consumes ICU, and the guest test links against the
+# framework after it has been installed into the sysroot.
+Frameworks: Libraries
+
+CFTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/cftest.c
+${SYSROOT_DIR}/usr/local/bin/cftest: ${CFTEST_SRC} Frameworks
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${CC} -fconstant-cfstrings -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} \
+	  -F${SYSROOT_DIR}/System/Library/Frameworks \
+	  -o ${.TARGET} ${CFTEST_SRC} -framework CoreFoundation
+
+cftest: ${SYSROOT_DIR}/usr/local/bin/cftest
 
 .include "./BSD/share/mk/bsd.subdir.mk"
