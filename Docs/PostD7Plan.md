@@ -41,9 +41,10 @@ Existing conflicts with the policy, each needing a real replacement:
 | Item | Conflict | Replaced by |
 |---|---|---|
 | `ccrng` zero-fill and `_ccrng_uniform` returning 0 | Fake success | Real entropy, before D10 daemons |
-| `init_pre_kevent()` shell route | Not Apple's launchctl route | D9b |
-| JSON `launchctl` + jansson | Not Apple's plist format | **Dropped**; Apple's plist `launchctl` in D9b |
-| `-undefined dynamic_lookup` in launchd | Hides missing symbols | Zero audit results, then remove the flag |
+| `init_pre_kevent()` shell route | Not Apple's launchctl route | **Removed** (`b465a5e817`); D9b gate still blocked in launchd job exec |
+| JSON `launchctl` + jansson | Not Apple's plist format | **Dropped**; Apple's plist `launchctl` now builds as `/bin/launchctl` |
+| `-undefined dynamic_lookup` in launchd | Hides missing symbols | D9b audit shows launchd zero unresolved; flag still present |
+| `init/init.c` audit path | Duplicated launchctl's route | **Removed from SRCS** (`b465a5e817`) |
 
 ## 3. Proposed milestones
 

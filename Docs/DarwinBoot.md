@@ -2215,3 +2215,52 @@ CPP), `Frameworks/CoreFoundation/Makefile:149` (System + ICU link),
 Commit: `e1a5b4b623`. Boots used: 1.
 Next: D9b — build Apple's `BSD/old-launchd/support/launchctl.c`, disable
 `init_pre_kevent()`, and load jobs from plists. Not started.
+
+### 2026-11-09 — D9b progress: Apple launchctl builds; gate blocked in launchd job exec
+
+Did: replaced the JSON `launchctl` with Apple's
+`BSD/old-launchd/support/launchctl.c` as `/bin/launchctl` (`b465a5e817`),
+removed `init_pre_kevent()`/`init.c` from launchd, and fixed every build
+gap on this path: CoreFoundation private headers, the System.framework
+`__DARWIN_ALIAS_STARTING` copy, `_bootstrap_parent` link order,
+`xpc_strerror`, `NSStart/NSGetNextSearchPathEnumeration`, `malloc_size`,
+OpenBSM `au_*`, `___udivti3`, a real `libz.1.dylib`, and IOKit's Foundation
+dependency. Added `tools/tests/org.ravyn.d9b.plist` and `--test-job`
+staging for IOKit.framework and SystemVersion.plist. Separately made QEMU
+run under `taskpolicy -b` by default, moved `-d int` behind `--trace`, and
+added `--stop-on` (`78bd574eab`).
+
+Evidence: `bmake world` exits 0; symaudit with `/bin/launchctl /sbin/launchd`
+reports 36 images, `MISSING LIBS:` empty, launchd zero unresolved, and
+`_bootstrap_parent`, `_xpc_strerror`, `_sallocx`, `___udivti3` gone. The
+guest still fails before the shell (verbatim, `out/arena/boot/serial.log`):
+
+```
+com.apple.launchd  1  *** launchd[1] has started up in single-user mode. ***
+com.apple.launchctl.System  0  Kickstarting job
+com.apple.launchctl.System  0  Started as PID: 2
+com.apple.launchctl.System  2  Uncorking the fork().
+com.apple.launchctl.System  2  Job exited cleanly.
+com.apple.launchctl.System  2  Exited with code: 1
+```
+
+No `D9B-SHELL-OK`, no `#` prompt, no `D9B-PLIST-OK`, no panic. Six boots
+were used against five planned: the sixth tested a `bootstrap_init()` call
+in `runtime_fork()` and hung before `Started as PID: 2`, so it was reverted.
+
+Reading: the failure is before `/bin/launchctl` reaches `main` (no output
+from a constructor or `/dev/console` trace). launchd forks PID 2, the child
+takes `job_start_child()`'s `POSIX_SPAWN_SETEXEC` path, and the parent sees
+exit 1. The two candidates are `_vproc_post_fork_ping()` (liblaunch sends to
+the cached `bootstrap_port`) and the kernel SETEXEC path. The addendum's
+user-mode spin at `0x1027…0x1029…`, stack `0x70000178cfxx`, was not tied to
+a process/function; `libdispatch` symbols are the closest match, but this is
+not proven.
+
+Cites: `BSD/bin/launchctl/Makefile`; `BSD/sbin/launchd/launchd.c:314-321`;
+`BSD/sbin/launchd/Makefile:63-75`; `BSD/sbin/launchd/core.c:4500-4527,
+4823-4834`; `Libraries/Libsystem/liblaunch/libvproc.c:480-494`;
+`tools/xnu-boot.sh`; `tools/tests/org.ravyn.d9b.plist`.
+Commits: `b465a5e817` (D9b build/route), `78bd574eab` (CPU/trace/stop-on).
+Next: fix the launchd child exec path (SETEXEC or `_vproc_post_fork_ping`),
+then re-run the D9b gate with `--stop-on D9B-PLIST-OK`.
