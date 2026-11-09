@@ -46,8 +46,11 @@ MAKEOBJDIRPREFIX = ${ROOT_BINARY_DIR}
 #  Top level targets
 # ------------------------------------------------------------------------
 
-world: version Developer Kernel Libraries/libfirehose_kernel Libraries BSD \
-	Frameworks cftest
+# D9b: BSD builds /bin/launchctl, which links CoreFoundation and IOKit, so
+# Frameworks (CoreFoundation) must finish before BSD.  Frameworks itself
+# depends on Libraries (see below).
+world: version Developer Kernel Libraries/libfirehose_kernel Libraries \
+	Frameworks BSD cftest
 
 # ------------------------------------------------------------------------
 
@@ -187,9 +190,11 @@ version:
 Frameworks: Libraries
 
 CFTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/cftest.c
+# ${CC} is the host compiler here (the top level does not inherit the subdir
+# toolchain override); cftest is an x86_64 guest binary.
 ${SYSROOT_DIR}/usr/local/bin/cftest: ${CFTEST_SRC} Frameworks
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
-	${CC} -fconstant-cfstrings -mmacos-version-min=${MACOS_VERSION_MIN} \
+	${TOOLS}/clang -fconstant-cfstrings -mmacos-version-min=${MACOS_VERSION_MIN} \
 	  --sysroot=${RAVYN_SDKROOT} \
 	  -F${SYSROOT_DIR}/System/Library/Frameworks \
 	  -o ${.TARGET} ${CFTEST_SRC} -framework CoreFoundation

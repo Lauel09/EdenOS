@@ -1,4 +1,7 @@
 MK_WERROR = no
+# IOKitUser's .m/.mm sources use CF/objc runtime only; do not append
+# -framework Foundation, which is not built until the Foundation milestone.
+MK_OBJC_RUNTIME = no
 FRAMEWORK = IOKit
 FMWK_VERSION = A
 INFO_PLIST = Info.plist

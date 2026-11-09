@@ -1,0 +1,3 @@
+echo D9B-SHELL-OK
+/sbin/mount_hfs -o update /dev/disk1s1 /
+exit

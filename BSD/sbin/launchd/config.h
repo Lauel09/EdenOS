@@ -21,7 +21,9 @@
 #define HAVE_SANDBOX 0
 #endif
 
-#define HAVE_LIBAUDITD !TARGET_OS_EMBEDDED
+/* D9b: libauditd is not built in this sysroot yet (D10).  Keep its
+ * audit_quick_start/stop calls out rather than leave them unresolved. */
+#define HAVE_LIBAUDITD 0
 
 #if !TARGET_OS_EMBEDDED && __has_include(<systemstats/systemstats.h>)
 #define HAVE_SYSTEMSTATS 1

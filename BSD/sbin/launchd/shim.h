@@ -120,13 +120,9 @@ typedef enum {
 
 int      setiopolicy_np(int, int, int);
 
-extern size_t sallocx(void *, int);
-static inline size_t
-malloc_size(void * ptr)
-{
-
-	return (sallocx(ptr, 0));
-}
+/* D9b: FreeBSD's sallocx() is not in this sysroot; the same measurement is
+ * libSystem's malloc_size() (declared in malloc/malloc.h). */
+#include <malloc/malloc.h>
 
 /* domain.defs */
 kern_return_t
