@@ -6,11 +6,12 @@
 # Usage: tools/xnu-boot.sh [--kernel PATH] [--root-dir PATH] [--no-root]
 #                          [--secs N] [--cpu MODEL] [--gdb] [--no-build]
 #                          [--boot-args STRING] [--serial-input FILE]
-#                          [--test-job PLIST] [--out DIR]
+#                          [--test-job PLIST] [--fast] [--trace]
+#                          [--stop-on REGEX] [--out DIR]
 #   --kernel PATH    Mach-O kernel (default ../build/sysroot/System/Library/Kernels/kernel)
 #   --root-dir PATH  Directory to stage into Apple_HFS root.img (default: minimal / + sysroot userland)
 #   --no-root        Omit the HFS+ root disk (stop at IOFindBSDRoot)
-#   --secs N         let QEMU run N seconds, then kill it (default 25)
+#   --secs N         let QEMU run N seconds, then kill it (default 60)
 #   --cpu MODEL      QEMU -cpu model (default Penryn: XNU checks for an Intel vendor)
 #   --gdb            start QEMU halted with a gdbstub on :1234 and wait for it to
 #                    exit; attach with the lldb line printed below
@@ -23,9 +24,13 @@
 #                    line of FILE to the serial console about one second apart
 #   --test-job PLIST install a launchd plist (D9b gate) into
 #                    /System/Library/LaunchDaemons; not staged by default
+#   --fast           do not put QEMU on efficiency cores (taskpolicy -b)
+#   --trace          enable QEMU -d int,cpu_reset (only for fault debugging)
+#   --stop-on REGEX  kill QEMU as soon as serial.log matches REGEX
 #   --out DIR        work directory (default out/arena/boot)
 #
-# Files left in --out: serial.log (COM1), qemu-int.log (QEMU -d int,cpu_reset), root.img.
+# Files left in --out: serial.log (COM1), root.img, and qemu-int.log only with
+# --trace.  QEMU runs under `taskpolicy -b` by default to keep the host cool.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -35,7 +40,7 @@ EXT_SRC="$BUILD_DIR/sysroot/System/Library/Extensions"
 HFS_ENC_SRC="$BUILD_DIR$ROOT/Kernel/Extensions/hfs/hfs_encodings/hfs_encodings.kext"
 ROOT_DIR_OPT=""
 USE_ROOT=1
-SECS=25
+SECS=60
 CPU=Penryn
 GDB=0
 BUILD=1
@@ -43,6 +48,9 @@ OUT="$ROOT/out/arena/boot"
 BOOT_ARGS=""
 SERIAL_INPUT=""
 TEST_JOB=""
+FAST=0
+TRACE=0
+STOP_ON=""
 FW=${QEMU_FW_DIR:-/opt/homebrew/share/qemu}
 
 while [ $# -gt 0 ]; do
@@ -57,8 +65,11 @@ while [ $# -gt 0 ]; do
         --boot-args) BOOT_ARGS=$2; shift 2 ;;
         --serial-input) SERIAL_INPUT=$2; shift 2 ;;
         --test-job) TEST_JOB=$2; shift 2 ;;
+        --fast) FAST=1; shift ;;
+        --trace) TRACE=1; shift ;;
+        --stop-on) STOP_ON=$2; shift 2 ;;
         --out) OUT=$2; shift 2 ;;
-        -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
         *) echo "xnu-boot: unknown option $1" >&2; exit 2 ;;
     esac
 done
@@ -203,8 +214,13 @@ if [ -n "$ROOT_IMG" ]; then
 fi
 set -- "$@" \
     -chardev socket,id=s0,path="$OUT/serial.sock",server=on,wait=off,logfile="$OUT/serial.log" \
-    -serial chardev:s0 \
-    -d int,cpu_reset -D "$OUT/qemu-int.log"
+    -serial chardev:s0
+if [ "$TRACE" = 1 ]; then
+    set -- "$@" -d int,cpu_reset -D "$OUT/qemu-int.log"
+fi
+if [ "$FAST" = 0 ] && command -v taskpolicy >/dev/null 2>&1; then
+    set -- taskpolicy -b "$@"
+fi
 
 if [ "$GDB" = 1 ]; then
     echo "xnu-boot: QEMU halted, gdbstub on localhost:1234. In another terminal:"
@@ -281,9 +297,17 @@ PY
         input_pid=$!
     fi
     i=0
+    stopped_on=""
     while [ "$i" -lt "$SECS" ] && kill -0 "$qpid" 2>/dev/null; do
+        if [ -n "$STOP_ON" ] && grep -a -q -E "$STOP_ON" "$OUT/serial.log" 2>/dev/null; then
+            stopped_on=1
+            break
+        fi
         sleep 1; i=$((i + 1))
     done
+    if [ -n "$stopped_on" ]; then
+        echo "xnu-boot: --stop-on matched: $STOP_ON"
+    fi
     kill "$qpid" 2>/dev/null || true
     wait "$qpid" 2>/dev/null || true
     if [ -n "$input_pid" ]; then
