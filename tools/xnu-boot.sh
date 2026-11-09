@@ -198,8 +198,10 @@ with open(script, "r", encoding="utf-8", errors="replace") as f:
         if line.strip() and not line.lstrip().startswith("#"):
             lines.append(line)
 
-# Wait for the real shell prompt ("# " at the start of a line) in serial.log.
-prompt = re.compile(rb"(^|\n)#[ \t]*\r?(\n|$)")
+# Wait for the real shell prompt in serial.log. launchd debug lines can be
+# appended to the same line after the prompt (runtime.c:1191), so accept any
+# line that *starts* with "# ".
+prompt = re.compile(rb"(^|\n)#[ \t]")
 deadline = time.time() + timeout
 seen = False
 while time.time() < deadline:
