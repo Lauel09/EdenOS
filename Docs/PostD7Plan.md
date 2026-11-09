@@ -30,10 +30,10 @@ Not yet proved or still incomplete:
 
 - **Compatibility policy** (`Docs/DarwinBoot.md`, agreed 2026-11-09, permanent):
   Apple's observable behavior is the spec; x86_64 PCs; ABI baseline macOS 10.15.
-- Port the existing `BSD/bin/launchctl` and vendor jansson (MIT) as a logged
-  temporary step only. It speaks JSON, while Apple's format is plists, so real
-  plist support is required before D9 counts as converged. Apple's older
-  launchctl in `BSD/old-launchd` needs CoreFoundation, which is deferred.
+- **Dropped:** the existing `BSD/bin/launchctl` (JSON) and its vendored
+  jansson dependency. They do not speak Apple's plist format and cannot prove
+  launchd compatibility; D9b uses Apple's `BSD/old-launchd/support/launchctl.c`
+  instead. D9a built the ICU and CoreFoundation prerequisites.
 - Push `fork/darwin-dev` to `origin` for backup.
 
 Existing conflicts with the policy, each needing a real replacement:
@@ -41,8 +41,8 @@ Existing conflicts with the policy, each needing a real replacement:
 | Item | Conflict | Replaced by |
 |---|---|---|
 | `ccrng` zero-fill and `_ccrng_uniform` returning 0 | Fake success | Real entropy, before D10 daemons |
-| `init_pre_kevent()` shell route | Not Apple's launchctl route | D9 |
-| JSON `launchctl` | Not Apple's plist format | Plist support, D9 onward |
+| `init_pre_kevent()` shell route | Not Apple's launchctl route | D9b |
+| JSON `launchctl` + jansson | Not Apple's plist format | **Dropped**; Apple's plist `launchctl` in D9b |
 | `-undefined dynamic_lookup` in launchd | Hides missing symbols | Zero audit results, then remove the flag |
 
 ## 3. Proposed milestones
@@ -53,10 +53,11 @@ output is pasted into a run-log.
 | # | Milestone | Gate |
 |---|---|---|
 | D8 | Usable single-user shell | Commands sent over serial run; `ls /` works; root remounted read-write; a written file reads back |
-| D9 | Apple bootstrap route | `launchctl bootstrap -S System -s` gives the shell, the `init_pre_kevent()` call is disabled again, and jobs load from plists |
+| D9a | ICU + CoreFoundation | ICU builds as `/usr/lib/libicucore.A.dylib` with unversioned symbols; CoreFoundation parses an XML plist in the guest (`CF-PLIST-OK`) |
+| D9b | Apple launchctl | `launchctl bootstrap -S System -s` gives the shell, the `init_pre_kevent()` call is disabled again, and jobs load from plists |
 | D10 | Minimal multi-user | Real entropy; `/etc/bootstrap` runs; `notifyd` and `syslogd` start from launchd plists and survive |
 | D11 | Real XPC | A small client and server exchange messages through launchd over Mach |
-| D12 | Frameworks | ICU, then CoreFoundation, then Foundation build and a test tool runs in the guest |
+| D12 | Frameworks | Foundation (and the rest) build now that ICU/CoreFoundation exist; a Foundation test tool runs in the guest |
 | D13 | Graphics | WindowServer draws through `IOGOPFramebuffer` and receives IOHID input |
 
 Apple-convergence items stay as listed in boot-spirit item 4: kernelcache,
@@ -75,6 +76,11 @@ python3 -I tools/symaudit.py "$(cd ../build/sysroot; pwd)" \
 ```
 
 Result on 2026-11-09: 17 unresolved.
+
+D9a re-run with `/usr/local/bin/cftest` and CoreFoundation: 32 images,
+MISSING LIBS empty, and the same 7 unresolved symbols as `/bin/sh` (the
+`libdyld` corecrypto entry and `_bootstrap_parent`), so the new path adds
+nothing.
 
 | Symbols | Used by | Reached when | Fix |
 |---|---|---|---|
@@ -96,7 +102,7 @@ Goal: reach zero, then remove `-undefined dynamic_lookup` from
 | XPC is minimal | `xpc_pipe_routine_reply` returns `EPIPE`; receive handles MIG only | D11, with a test before any daemon depends on it |
 | Normal boot is empty | No `notifyd`, `syslogd`, `configd`, or launchd plists in the sysroot; `usr/sbin` and `usr/libexec` empty | D10, smallest daemon set first |
 | Predictable randomness | `ccrng` zero-fills; `_ccrng_uniform` always returns 0 | XNU `getentropy` before any daemon or network work |
-| GUI is FreeBSD-bound | `WindowServer.m` imports `BSDFramebuffer.h`, `kvm.h`, `linux/input.h`, `login_cap.h`; top-level `Makefile` defers Frameworks behind ICU | D12 then D13; port display and input layers separately |
+| GUI is FreeBSD-bound | `WindowServer.m` imports `BSDFramebuffer.h`, `kvm.h`, `linux/input.h`, `login_cap.h`; only CoreFoundation is enabled in `Frameworks/` after D9a | D12 then D13; port display and input layers separately |
 | Driver gaps | No networking kext source; `IOUSBFamily` and `RavynXHCIPort` have source but are not built; PS/2 has only the controller kext | Add a QEMU NIC driver; confirm keyboard input before D13 |
 | Slow guest (*not measured*) | x86_64 on an arm64 host runs under TCG, and every process binds about 30 dylibs with no shared cache | Try `-accel tcg,thread=multi,tb-size=512`; measure process launch; use an x86 KVM runner for CI |
 | Clean clones may not build | 679 untracked files under `Developer/ravynOS.sdk`; its Makefile copies `usr/` into the build SDK; samples match `BSD/include` byte for byte | Classify, then commit or generate them; prove with a clean clone |
