@@ -181,14 +181,25 @@ if [ "$USE_ROOT" = 1 ]; then
             done
         done
         if [ -n "$audit_roots" ] && [ -f "$ROOT/tools/symaudit.py" ] && command -v otool >/dev/null 2>&1; then
-            audit=$(python3 -I "$ROOT/tools/symaudit.py" "$SYSROOT" $audit_roots)
-            missing=$(printf '%s\n' "$audit" | awk '/^MISSING LIBS:/{f=1;next}/^UNRESOLVED/{f=0}f&&NF')
+            if audit=$(python3 -I "$ROOT/tools/symaudit.py" "$SYSROOT" $audit_roots); then
+                audit_rc=0
+            else
+                audit_rc=$?
+            fi
+            missing=$(printf '%s\n' "$audit" | awk '/^MISSING LIBS:/{f=1;next}/^LOAD-TIME/{f=0}f&&NF')
             if [ -n "$missing" ]; then
                 echo "xnu-boot: staged userland has MISSING LIBS:" >&2
                 printf '%s\n' "$missing" >&2
                 exit 1
             fi
+            if [ "$audit_rc" -ne 0 ]; then
+                echo "xnu-boot: staged userland has unresolved load-time symbols:" >&2
+                printf '%s\n' "$audit" | awk '/^LOAD-TIME/{f=1;print;next}/^LAZY/{f=0}f' >&2
+                exit 1
+            fi
+            lazy=$(printf '%s\n' "$audit" | awk '/^LAZY UNRESOLVED/{print;exit}')
             echo "xnu-boot: userland audit clean ($(printf '%s\n' "$audit" | sed -n 's/^images: //p') images)"
+            [ -z "$lazy" ] || echo "xnu-boot: $lazy (call-time only)"
         fi
     fi
     if [ -n "$TEST_JOB" ]; then
