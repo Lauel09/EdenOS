@@ -36,3 +36,20 @@ Boots used `tools/xnu-boot.sh --boot-args -s` (loader adds `-v debug=0x8 serial=
 | Job/app | Capture dyld/stderr through the existing `StandardErrorPath`; report exit status and `os_reason` in the launchd record | a missing dylib names the dylib on console and in system.log |
 | syslogd | Start syslogd before daemons in the multi-user bootstrap; keep the klog source and rotation | boot-time kernel lines are in system.log, not only in the 16 KB ring |
 | Loader | On any load/kext/handoff failure print stage, file and reason; keep the current `RAVYNOS-*` markers | a bad kernel/kext names the failing file and stage |
+
+## Session 2 result (2026-11-11)
+
+Both P0 gaps are closed without kernel source changes:
+
+- Loader defaults add `atm_diagnostic_config=0x20000000`, enabling legacy ATM logging so `/dev/klog` serves `msgbuf`.
+- `/sbin/dmesg` (`BSD/sbin/dmesg`) reads the buffer with `proc_kmsgbuf()`.
+- syslogd loops `_vprocmgr_log_drain(..., launchd_callback)`; launchd returns an empty reply when its queue is empty so later records are still delivered.
+
+Gate: multi-user boot with the segfaulting job. `system.log` contained the kernel exception lines and:
+
+```
+com.apple.launchd[1] (org.audit.segv[6]): Job appears to have crashed: Segmentation fault: 11
+kernel[0]: Failed to send exception EXC_CORPSE_NOTIFY. error code: 5 for pid 6
+```
+
+`/sbin/dmesg` printed the boot log and the same exception. Evidence: `out/audit2/logs/boot5-serial.log`. Remaining: P1/P2 gaps above (dyld stderr, malformed plists, non-panic identity, boot verdict).
