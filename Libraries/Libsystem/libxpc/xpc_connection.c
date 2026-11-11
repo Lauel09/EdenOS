@@ -53,6 +53,8 @@ xpc_connection_create(const char *name, dispatch_queue_t targetq)
 	}
 
 	memset(conn, 0, sizeof(struct xpc_connection));
+	conn->xc_obj.xo_xpc_type = _XPC_TYPE_CONNECTION;
+	conn->xc_obj.xo_refcnt = 1;
 	conn->xc_last_id = 1;
 	TAILQ_INIT(&conn->xc_peers);
 	TAILQ_INIT(&conn->xc_pending);
@@ -65,8 +67,12 @@ xpc_connection_create(const char *name, dispatch_queue_t targetq)
 	asprintf(&qname, "com.ravynos.xpc.connection.recvq.%p", conn);
 	conn->xc_recv_queue = dispatch_queue_create(qname, NULL);
 
-	/* Create target queue */
-	conn->xc_target_queue = targetq ? targetq : dispatch_get_main_queue();
+	/* Target queue: as on macOS, the default is a private serial queue, not
+	 * the main queue (a sync send from the main thread would deadlock, and a
+	 * server's handlers would depend on the main queue draining). */
+	asprintf(&qname, "com.ravynos.xpc.connection.targetq.%p", conn);
+	conn->xc_default_target_queue = dispatch_queue_create(qname, NULL);
+	conn->xc_target_queue = targetq ? targetq : conn->xc_default_target_queue;
 
 	/* Receive queue is initially suspended */
 	dispatch_suspend(conn->xc_recv_queue);
@@ -126,7 +132,7 @@ xpc_connection_set_target_queue(xpc_connection_t xconn,
 
 	debugf("connection=%p", xconn);
 	conn = (struct xpc_connection *)xconn;
-	conn->xc_target_queue = targetq;	
+	conn->xc_target_queue = targetq ? targetq : conn->xc_default_target_queue;
 }
 
 void
@@ -197,13 +203,19 @@ xpc_connection_send_message(xpc_connection_t xconn,
 	conn = (struct xpc_connection *)xconn;
 	if (conn->xc_flags & XPC_CONNECTION_INVALID_STATE)
 		return;		/* discarded; the event handler got the error */
-	id = xpc_dictionary_get_uint64(message, XPC_SEQID);
+	if (((struct xpc_object *)message)->xo_flags & _XPC_IS_REPLY)
+		id = ((struct xpc_object *)message)->xo_wire_id;
+	else
+		id = xpc_dictionary_get_uint64(message, XPC_SEQID);
 
 	if (id == 0)
 		id = XPC_CONNECTION_NEXT_ID(conn);
 
+	/* The caller may release the message as soon as this returns. */
+	xpc_retain(message);
 	dispatch_async(conn->xc_send_queue, ^{
 		xpc_send(xconn, message, id);
+		xpc_release(message);
 	});
 }
 
@@ -224,12 +236,14 @@ xpc_connection_send_message_with_reply(xpc_connection_t xconn,
 	}
 	call = malloc(sizeof(struct xpc_pending_call));
 	call->xp_id = XPC_CONNECTION_NEXT_ID(conn);
-	call->xp_handler = handler;
+	call->xp_handler = (xpc_handler_t)Block_copy(handler);
 	call->xp_queue = targetq;
 	TAILQ_INSERT_TAIL(&conn->xc_pending, call, xp_link);
 
+	xpc_retain(message);
 	dispatch_async(conn->xc_send_queue, ^{
 		xpc_send(xconn, message, call->xp_id);
+		xpc_release(message);
 	});
 
 }
@@ -469,10 +483,12 @@ xpc_connection_dispatch_callback(struct xpc_connection *conn,
 
 	TAILQ_FOREACH(call, &conn->xc_pending, xp_link) {
 		if (call->xp_id == id) {
-			dispatch_async(conn->xc_target_queue, ^{
+			dispatch_async(call->xp_queue ? call->xp_queue :
+			    conn->xc_target_queue, ^{
 			    call->xp_handler(result);
 			    TAILQ_REMOVE(&conn->xc_pending, call,
 				xp_link);
+			    Block_release(call->xp_handler);
 			    free(call);
 			});
 			return;

@@ -50,7 +50,7 @@ MAKEOBJDIRPREFIX = ${ROOT_BINARY_DIR}
 # Frameworks (CoreFoundation) must finish before BSD.  Frameworks itself
 # depends on Libraries (see below).
 world: version Developer Kernel Libraries/libfirehose_kernel Libraries \
-	Frameworks BSD cftest rngtest
+	Frameworks BSD cftest rngtest xpctest
 
 # ------------------------------------------------------------------------
 
@@ -209,5 +209,14 @@ ${SYSROOT_DIR}/usr/local/bin/rngtest: ${RNGTEST_SRC} Libraries
 	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${RNGTEST_SRC}
 
 rngtest: ${SYSROOT_DIR}/usr/local/bin/rngtest
+
+# D11: an XPC client and server exchange messages through launchd.
+XPCTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/xpctest.c
+${SYSROOT_DIR}/usr/local/bin/xpctest: ${XPCTEST_SRC} Libraries
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -fblocks -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${XPCTEST_SRC}
+
+xpctest: ${SYSROOT_DIR}/usr/local/bin/xpctest
 
 .include "./BSD/share/mk/bsd.subdir.mk"

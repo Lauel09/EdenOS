@@ -134,6 +134,11 @@ xpc_unpack(void *buf, size_t size)
 void
 xpc_object_destroy(struct xpc_object *xo)
 {
+	/* Connections are not freed yet: dispatch sources and queued handler
+	 * blocks may still reference them (needs cancel/drain, as on macOS). */
+	if (xo->xo_xpc_type == _XPC_TYPE_CONNECTION)
+		return;
+
 	if (xo->xo_xpc_type == _XPC_TYPE_DICTIONARY)
 		xpc_dictionary_destroy(xo);
 
@@ -417,6 +422,10 @@ xpc_pipe_receive(xpc_port_t local, xpc_port_t *remote, xpc_object_t *result,
 
 	if (*result == NULL)
 		return (-1);
+
+	/* Remember where it came from: xpc_dictionary_create_reply() needs it. */
+	((struct xpc_object *)*result)->xo_flags |= _XPC_FROM_WIRE;
+	((struct xpc_object *)*result)->xo_wire_id = header->id;
 
 	free(buffer);
 	return (ret);

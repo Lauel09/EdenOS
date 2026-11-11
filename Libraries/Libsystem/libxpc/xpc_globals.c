@@ -30,7 +30,8 @@ const char *const xpc_error_key_description_value
  * Everything is initialized statically: libxpc must not have a static
  * initializer (dyld refuses one in an image that does not link libSystem,
  * which a libSystem member cannot), and Apple's libxpc has none either.
- * Each error dictionary holds one pair, XPCErrorDescription -> string, with
+ * Errors are XPC_TYPE_ERROR objects with dictionary storage (the dictionary
+ * getters work on them, as on macOS).  Each holds one pair, XPCErrorDescription -> string, with
  * its TAILQ links spelled out.
  */
 #define IMMORTAL_HDR(type, size) \
@@ -57,7 +58,7 @@ struct xpc_object xpc_bool_false_obj __asm__("__xpc_bool_false") = {
 		    .tqe_prev = &var.xo_u.dict.tqh_first },			\
 	};								\
 	struct xpc_object var = {						\
-		IMMORTAL_HDR(_XPC_TYPE_DICTIONARY, 1),				\
+		IMMORTAL_HDR(_XPC_TYPE_ERROR, 1),				\
 		.xo_u.dict = { .tqh_first = &var##_pair,			\
 		    .tqh_last = &var##_pair.xo_link.tqe_next },			\
 	}

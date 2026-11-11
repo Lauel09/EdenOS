@@ -65,6 +65,11 @@
 #define _XPC_TYPE_MAX			_XPC_TYPE_DOUBLE
 
 #define	XPC_SEQID		"XPC sequence number"
+
+/* msgpack extension types for XPC values msgpack cannot keep distinct. */
+#define XPC_MPACK_EXT_INT64	1
+#define XPC_MPACK_EXT_DATE	2
+#define XPC_MPACK_EXT_UUID	3
 #define	XPC_PROTOCOL_VERSION	1
 
 struct xpc_object;
@@ -114,6 +119,7 @@ struct xpc_frame_header {
 
 #define _XPC_FROM_WIRE 0x1
 #define _XPC_IMMORTAL 0x2
+#define _XPC_IS_REPLY 0x4	/* from xpc_dictionary_create_reply() */
 /* xc_flags bit (above the public XPC_CONNECTION_MACH_SERVICE_* flags): the
  * named service was not found. */
 #define XPC_CONNECTION_INVALID_STATE	(1ULL << 62)	/* exported global object: never freed */
@@ -127,6 +133,8 @@ struct xpc_object {
 	audit_token_t *		xo_audit_token;
 #endif
 	TAILQ_ENTRY(xpc_object) xo_link;
+	uint64_t		xo_wire_id;	/* received message: its sequence id;
+						 * reply: the request's id */
 };
 
 struct xpc_dict_pair {
@@ -154,6 +162,7 @@ struct xpc_credentials {
 };
 
 struct xpc_connection {
+	struct xpc_object	xc_obj;		/* first: xpc_get_type() == XPC_TYPE_CONNECTION */
 	const char *		xc_name;
 	xpc_port_t		xc_local_port;
     xpc_port_t		xc_remote_port;
@@ -162,6 +171,7 @@ struct xpc_connection {
 	dispatch_queue_t	xc_send_queue;
 	dispatch_queue_t	xc_recv_queue;
 	dispatch_queue_t	xc_target_queue;
+	dispatch_queue_t	xc_default_target_queue;
 	int			xc_suspend_count;
 	int			xc_transaction_count;
 	uint64_t		xc_flags;

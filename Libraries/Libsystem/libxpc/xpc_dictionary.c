@@ -32,9 +32,27 @@
 #include "mpack.h"
 
 static struct xpc_object *
-mpack2xpc_extension(int8_t type, const char *data)
+mpack2xpc_extension(int8_t type, const char *data, size_t len)
 {
+	int64_t v;
 
+	switch (type) {
+	case XPC_MPACK_EXT_INT64:
+		if (len != sizeof(v))
+			return (NULL);
+		memcpy(&v, data, sizeof(v));
+		return (xpc_int64_create(v));
+	case XPC_MPACK_EXT_DATE:
+		if (len != sizeof(v))
+			return (NULL);
+		memcpy(&v, data, sizeof(v));
+		return (xpc_date_create(v));
+	case XPC_MPACK_EXT_UUID:
+		if (len != sizeof(uuid_t))
+			return (NULL);
+		return (xpc_uuid_create((const unsigned char *)data));
+	}
+	return (NULL);
 }
 
 struct xpc_object *
@@ -75,6 +93,8 @@ mpack2xpc(const mpack_node_t node)
 		break;
 
 	case mpack_type_bin:
+		xotmp = xpc_data_create(mpack_node_data(node),
+		    mpack_node_data_len(node));
 		break;
 
 	case mpack_type_array:
@@ -82,7 +102,7 @@ mpack2xpc(const mpack_node_t node)
 		for (i = 0; i < mpack_node_array_length(node); i++) {
 			xpc_object_t item = mpack2xpc(
 			    mpack_node_array_at(node, i));
-			xpc_array_append_value(item, xotmp);
+			xpc_array_append_value(xotmp, item);
 		}
 		break;
 
@@ -99,7 +119,7 @@ mpack2xpc(const mpack_node_t node)
 
 	case mpack_type_ext:
 		xotmp = mpack2xpc_extension(mpack_node_exttype(node),
-		    mpack_node_data(node));
+		    mpack_node_data(node), mpack_node_data_len(node));
 		break;
 
 	default:
@@ -132,7 +152,7 @@ xpc2mpack(mpack_writer_t *writer, xpc_object_t obj)
 		    xpc2mpack(writer, v);
 		    return ((bool)true);
 		});
-		mpack_finish_map(writer);
+		mpack_finish_array(writer);
 		break;
 
 	case _XPC_TYPE_NULL:
@@ -143,12 +163,28 @@ xpc2mpack(mpack_writer_t *writer, xpc_object_t obj)
 		mpack_write_bool(writer, xpc_bool_get_value(obj));
 		break;
 
-	case _XPC_TYPE_INT64:
-		mpack_write_i64(writer, xpc_int64_get_value(obj));
+	case _XPC_TYPE_INT64: {
+		/* msgpack writes non-negative ints in unsigned form; XPC keeps
+		 * int64 and uint64 distinct, so int64 travels as an extension. */
+		int64_t v = xpc_int64_get_value(obj);
+		mpack_write_ext(writer, XPC_MPACK_EXT_INT64, (const char *)&v, sizeof(v));
+		break;
+	}
+
+	case _XPC_TYPE_DATE: {
+		int64_t v = xpc_date_get_value(obj);
+		mpack_write_ext(writer, XPC_MPACK_EXT_DATE, (const char *)&v, sizeof(v));
+		break;
+	}
+
+	case _XPC_TYPE_DATA:
+		mpack_write_bin(writer, xpc_data_get_bytes_ptr(obj),
+		    (uint32_t)xpc_data_get_length(obj));
 		break;
 
 	case _XPC_TYPE_DOUBLE:
 		mpack_write_double(writer, xpc_double_get_value(obj));
+		break;
 
 	case _XPC_TYPE_UINT64:
 		mpack_write_u64(writer, xpc_uint64_get_value(obj));
@@ -159,6 +195,8 @@ xpc2mpack(mpack_writer_t *writer, xpc_object_t obj)
 		break;
 
 	case _XPC_TYPE_UUID:
+		mpack_write_ext(writer, XPC_MPACK_EXT_UUID,
+		    (const char *)xpc_uuid_get_bytes(obj), sizeof(uuid_t));
 		break;
 	}
 }
@@ -184,11 +222,20 @@ xpc_dictionary_create_reply(xpc_object_t original)
 {
 	struct xpc_object *xo_orig;
 
+	struct xpc_object *reply;
+
 	xo_orig = original;
 	if ((xo_orig->xo_flags & _XPC_FROM_WIRE) == 0)
 		return (NULL);
 
-	return xpc_dictionary_create(NULL, NULL, 0);
+	/* The reply travels under the request's sequence id, which is how the
+	 * sender's xpc_connection_send_message_with_reply() matches it. */
+	reply = xpc_dictionary_create(NULL, NULL, 0);
+	if (reply != NULL) {
+		reply->xo_flags |= _XPC_IS_REPLY;
+		reply->xo_wire_id = xo_orig->xo_wire_id;
+	}
+	return (reply);
 }
 
 #ifdef MACH
