@@ -27,6 +27,11 @@ MIG_FLAGS= ${BASE_INCLUDE} 	${DEFINES}
 CFLAGS= ${MIG_FLAGS}  -D__MigTypeCheck -nostdinc --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -isystem ${RAVYN_SDKROOT}/usr/include -include ${.CURDIR}/../../include/sys/mach/availability_stub.h
 CFLAGS+= -I${.CURDIR}/../../contrib/openbsm -I${.CURDIR}/../../lib/liblaunch -I${.CURDIR}/../../../BSD/old-launchd/liblaunch
 CFLAGS+= -fPIC -DHAVE_INTTYPES_H
+# The SDK now ships sandbox.h/quarantine.h, but the declarations launchd uses
+# (SANDBOX_NAMED, qtn_proc_init_with_data) are not in this ABI yet.  The
+# pre-D9b binary was built before those headers existed; keep the same features
+# off so launchd still builds.
+CFLAGS+= -DHAVE_SANDBOX=0 -DHAVE_QUARANTINE=0
 
 DEBUG_FLAGS+= -g -O0
 MK_WERROR=no

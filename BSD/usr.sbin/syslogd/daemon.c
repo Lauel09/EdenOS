@@ -1340,6 +1340,9 @@ launchd_log_drain_thread(void *arg)
 		if (_vprocmgr_log_drain(NULL, NULL, launchd_callback) != NULL) {
 			/* launchd is not reachable yet; do not spin. */
 			sleep(1);
+		} else {
+			/* launchd returns an empty reply when its queue is empty. */
+			usleep(200000);
 		}
 	}
 
