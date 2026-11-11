@@ -97,7 +97,9 @@ xpc_connection_create_mach_service(const char *name, dispatch_queue_t targetq,
 	}
 
 	if (transport->xt_lookup(name, &conn->xc_local_port, &conn->xc_remote_port) != 0) {
-		return (NULL);
+		/* As on macOS, a missing service still yields a connection; its
+		 * handlers get XPC_ERROR_CONNECTION_INVALID. */
+		conn->xc_flags |= XPC_CONNECTION_INVALID_STATE;
 	}
 
 	return ((xpc_connection_t)conn);
@@ -144,7 +146,8 @@ xpc_connection_suspend(xpc_connection_t xconn)
 	struct xpc_connection *conn;
 
 	conn = (struct xpc_connection *)xconn;
-	dispatch_suspend(conn->xc_recv_source);
+	if (conn->xc_recv_source != NULL)
+		dispatch_suspend(conn->xc_recv_source);
 }
 
 void
@@ -155,6 +158,18 @@ xpc_connection_resume(xpc_connection_t xconn)
 
 	debugf("connection=%p", xconn);
 	conn = (struct xpc_connection *)xconn;
+
+	if (conn->xc_flags & XPC_CONNECTION_INVALID_STATE) {
+		xpc_handler_t handler = conn->xc_handler;
+		dispatch_resume(conn->xc_recv_queue);
+		if (handler != NULL) {
+			dispatch_async(conn->xc_target_queue ? conn->xc_target_queue :
+			    dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+				handler(XPC_ERROR_CONNECTION_INVALID);
+			});
+		}
+		return;
+	}
 
 	/* Create dispatch source for top-level connection */
 	if (conn->xc_flags & XPC_CONNECTION_MACH_SERVICE_LISTENER) {
@@ -180,6 +195,8 @@ xpc_connection_send_message(xpc_connection_t xconn,
 	uint64_t id;
 
 	conn = (struct xpc_connection *)xconn;
+	if (conn->xc_flags & XPC_CONNECTION_INVALID_STATE)
+		return;		/* discarded; the event handler got the error */
 	id = xpc_dictionary_get_uint64(message, XPC_SEQID);
 
 	if (id == 0)
@@ -198,6 +215,13 @@ xpc_connection_send_message_with_reply(xpc_connection_t xconn,
 	struct xpc_pending_call *call;
 
 	conn = (struct xpc_connection *)xconn;
+	if (conn->xc_flags & XPC_CONNECTION_INVALID_STATE) {
+		dispatch_async(targetq ? targetq :
+		    dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+			handler(XPC_ERROR_CONNECTION_INVALID);
+		});
+		return;
+	}
 	call = malloc(sizeof(struct xpc_pending_call));
 	call->xp_id = XPC_CONNECTION_NEXT_ID(conn);
 	call->xp_handler = handler;
@@ -323,16 +347,20 @@ xpc_main(xpc_connection_handler_t handler)
 	dispatch_main();
 }
 
+/* As on macOS, XPC transactions are launchd (vproc) transactions. */
+extern void _vproc_transaction_begin(void);
+extern void _vproc_transaction_end(void);
+
 void
 xpc_transaction_begin(void)
 {
-
+	_vproc_transaction_begin();
 }
 
 void
 xpc_transaction_end(void)
 {
-
+	_vproc_transaction_end();
 }
 
 static void

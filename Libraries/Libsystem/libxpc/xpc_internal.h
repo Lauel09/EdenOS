@@ -113,6 +113,10 @@ struct xpc_frame_header {
 };
 
 #define _XPC_FROM_WIRE 0x1
+#define _XPC_IMMORTAL 0x2
+/* xc_flags bit (above the public XPC_CONNECTION_MACH_SERVICE_* flags): the
+ * named service was not found. */
+#define XPC_CONNECTION_INVALID_STATE	(1ULL << 62)	/* exported global object: never freed */
 struct xpc_object {
 	uint8_t			xo_xpc_type;
 	uint16_t		xo_flags;

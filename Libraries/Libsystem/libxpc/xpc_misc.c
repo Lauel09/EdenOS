@@ -149,6 +149,8 @@ xpc_retain(xpc_object_t obj)
 	struct xpc_object *xo;
 
 	xo = obj;
+	if (xo == NULL || (xo->xo_flags & _XPC_IMMORTAL))
+		return (obj);
 	atomic_fetch_add(&xo->xo_refcnt, 1);
 	return (obj);
 }
@@ -159,6 +161,8 @@ xpc_release(xpc_object_t obj)
 	struct xpc_object *xo;
 
 	xo = obj;
+	if (xo == NULL || (xo->xo_flags & _XPC_IMMORTAL))
+		return;
 	if (atomic_fetch_add(&xo->xo_refcnt, -1) > 1)
 		return;
 

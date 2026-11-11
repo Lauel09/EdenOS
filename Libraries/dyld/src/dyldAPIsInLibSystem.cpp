@@ -1392,28 +1392,39 @@ static vproc_err_t stub_vproc_swap_integer(vproc_t vp, vproc_gsk_t key, int64_t 
 }
 static vswapproc swapProc = stub_vproc_swap_integer;
 
-/* Real ABI (corecrypto/ccrng.h): ccrng(int *error) returns struct ccrng_state *;
- * its first member is int (*generate)(struct ccrng_state *, size_t, void *).
- * libsystem_c's arc4random calls ccrng(&err) and ccrng_generate(rng, len, buf). */
+/* corecrypto's ccrng() ABI (corecrypto/ccrng.h): returns a struct ccrng_state *
+ * whose first member is int (*generate)(struct ccrng_state *, size_t, void *).
+ * libsystem_c's arc4random binds _ccrng here.  There is no userland
+ * corecrypto yet, so the generator draws from the kernel CSPRNG through
+ * getentropy(2), which XNU limits to 256 bytes per call (randomdev.c). */
+extern "C" int getentropy(void *buffer, size_t size);
+
 typedef int (*ccrng_fill_fn)(void *rng, size_t outlen, void *out);
-static int ccrng_fill_stub(void *rng, size_t outlen, void *out)
+static int ccrng_getentropy_generate(void *rng, size_t outlen, void *out)
 {
-    if (out != NULL && outlen > 0)
-        memset(out, 0, outlen);
+    (void)rng;
+    unsigned char *p = (unsigned char *)out;
+    while (outlen > 0) {
+        size_t n = outlen > 256 ? 256 : outlen;
+        if (getentropy(p, n) != 0)
+            return -1;          /* report failure; never hand back zeros */
+        p += n;
+        outlen -= n;
+    }
     return 0;
 }
 
-struct ccrng_state_stub {
+struct ccrng_getentropy_state {
     ccrng_fill_fn generate;
 };
 
-static struct ccrng_state_stub dummy_rng = { ccrng_fill_stub };
+static struct ccrng_getentropy_state kernel_rng = { ccrng_getentropy_generate };
 
 extern "C" void *ccrng(int *error)
 {
     if (error != NULL)
         *error = 0;
-    return &dummy_rng; /* non-NULL ptr to {generate}; zeros, not real entropy */
+    return &kernel_rng;
 }
 
 static bool isLaunchdOwned()

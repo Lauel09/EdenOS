@@ -152,7 +152,7 @@ if [ "$USE_ROOT" = 1 ]; then
         # all three trees go in as-is; usr/lib supplies the complete library
         # closure (dylibs + the dyld loader) for them.  D9a adds usr/local/bin
         # (cftest) and the CoreFoundation framework; ICU lives in usr/lib.
-        for rel in bin usr/bin sbin usr/local/bin usr/lib; do
+        for rel in bin usr/bin sbin usr/sbin usr/local/bin usr/lib; do
             [ -d "$SYSROOT/$rel" ] || continue
             mkdir -p "$ROOT_STAGE/$rel"
             cp -RP "$SYSROOT/$rel/." "$ROOT_STAGE/$rel/"
@@ -169,6 +169,15 @@ if [ "$USE_ROOT" = 1 ]; then
             cp -RP "$SYSROOT/System/Library/Frameworks/IOKit.framework" \
                 "$ROOT_STAGE/System/Library/Frameworks/"
         fi
+        # D10: daemons' launchd plists and their /etc configuration.
+        if [ -d "$SYSROOT/System/Library/LaunchDaemons" ]; then
+            cp -RP "$SYSROOT/System/Library/LaunchDaemons/." \
+                "$ROOT_STAGE/System/Library/LaunchDaemons/"
+        fi
+        if [ -d "$SYSROOT/private/etc" ]; then
+            cp -RP "$SYSROOT/private/etc/." "$ROOT_STAGE/private/etc/"
+        fi
+        mkdir -p "$ROOT_STAGE/private/var/log/asl" "$ROOT_STAGE/private/var/db"
         if [ -f "$SYSROOT/System/Library/CoreServices/SystemVersion.plist" ]; then
             mkdir -p "$ROOT_STAGE/System/Library/CoreServices"
             cp -f "$SYSROOT/System/Library/CoreServices/SystemVersion.plist" \
@@ -177,7 +186,7 @@ if [ "$USE_ROOT" = 1 ]; then
         # The staged executables must not reference a library the image
         # lacks: symaudit's MISSING LIBS section must be empty.
         audit_roots=""
-        for rel in bin usr/bin sbin usr/local/bin; do
+        for rel in bin usr/bin sbin usr/sbin usr/local/bin; do
             [ -d "$ROOT_STAGE/$rel" ] || continue
             for f in "$ROOT_STAGE/$rel"/*; do
                 [ -f "$f" ] || continue

@@ -1586,38 +1586,3 @@ vproc_swap_integer(struct vproc_s *vp, unsigned int key,
 	return NULL;
 }
 
-/*
- * Stub for _ccrng (CommonCrypto random).  libsystem_c.dylib references this
- * symbol at bootstrap but libcommonCrypto.dylib is not loaded as a dependency.
- * With -flat_namespace the stub defined here satisfies the reference.
- * Fills the buffer with zeros; adequate for early boot before real RNG is
- * available.
- */
-/*
- * Real ABI (corecrypto/ccrng.h): ccrng(int *error) returns struct ccrng_state *;
- * its first member is int (*generate)(struct ccrng_state *, size_t, void *).
- * libsystem_c's arc4random calls ccrng(&err) and ccrng_generate(rng, len, buf).
- */
-typedef int (*ccrng_fill_fn)(void *rng, size_t outlen, void *out);
-static int ccrng_fill_stub(void *rng, size_t outlen, void *out)
-{
-	if (out != NULL && outlen > 0) {
-		memset(out, 0, outlen);
-	}
-	return 0;
-}
-
-struct ccrng_state_stub {
-	ccrng_fill_fn generate;
-};
-
-static struct ccrng_state_stub dummy_rng = { ccrng_fill_stub };
-
-void *
-ccrng(int *error)
-{
-	if (error != NULL) {
-		*error = 0;
-	}
-	return &dummy_rng; /* non-NULL ptr to {generate}; zeros, not real entropy */
-}
