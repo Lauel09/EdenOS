@@ -81,7 +81,7 @@ typedef char * SEL;
 #endif
 extern id objc_msgSend(id, SEL, ...);
 
-#define CFTYPE_IS_OBJC(obj) (obj && *(uintptr_t *)obj == \
+#define CFTYPE_IS_OBJC(obj) (obj && *(uintptr_t *)obj && *(uintptr_t *)obj == \
     __CFRuntimeObjCClassTable[(*((uintptr_t *)obj+1) & 0xff00) >> 8])
 #define CFTYPE_OBJC_FUNCDISPATCH0(rettype, obj, sel) \
     if (CFTYPE_IS_OBJC(obj)) \
@@ -424,6 +424,10 @@ void _CFRuntimeSetInstanceTypeID(CFTypeRef cf, CFTypeID newTypeID) {
 
 CF_PRIVATE void _CFRuntimeSetInstanceTypeIDAndIsa(CFTypeRef cf, CFTypeID newTypeID) {
     _CFRuntimeSetInstanceTypeID(cf, newTypeID);
+    // As in Apple's CF: static instances (kCFBooleanTrue, kCFNull, ...) get
+    // the isa for their type here.  Leaving it 0 made CFTYPE_IS_OBJC() treat
+    // them as ObjC objects and objc_msgSend() a nil class.
+    ((CFRuntimeBase *)cf)->_cfisa = __CFISAForTypeID(newTypeID);
 }
 
 
