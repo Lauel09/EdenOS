@@ -2379,3 +2379,33 @@ Defects fixed on the way (`f8ffcd1500`, `06673f76b9`):
 Not covered: a boot without `-s` (needs Apple's `fsck`/`mount`; launchctl's
 `do_potential_fsck()` halts without them), `aslmanager`, and launchd's
 `NOTE_REVOKE` console reopen (launchd's own log stays silent after `exit`).
+
+### 2026-11-11 — D11 GATE PASSED (XPC client and server through launchd)
+
+Command: `tools/xnu-boot.sh --boot-args -s --secs 300 --stop-on '^D11-END'
+--serial-input tools/tests/d11-serial.txt --test-job
+tools/tests/org.ravyn.xpctest.plist`. The shell loads the plist (MachServices
+`org.ravyn.xpctest`); `xpctest client` uses only the public XPC API. Audit:
+64 images, load-time 0; QEMU ran 142s; no crash or panic. Verbatim from
+`out/arena/boot/serial-d11-gate.log`:
+
+```
+xpctest: round-1 sum=42 server-pid=7
+xpctest: round-2 sum=82 server-pid=7
+xpctest: round-3 sum=122 server-pid=7
+XPCTEST-OK
+```
+
+launchd started the server on the first lookup (launch on demand), the
+server checked in, and each request got its own reply. Fixes (`6e383566a1`):
+the default target queue was the main queue (handlers never ran); connections
+had no xpc object header; replies carried no request id and requests were not
+marked as received; messages were freed before the async send; reply blocks
+were not copied; the wire format turned int64 into uint64, dropped dates,
+UUIDs and data, closed arrays as maps, and let doubles fall through into a
+second value; the ext decoder was empty. D10 re-run with this libxpc: passes.
+
+Remaining XPC gaps (for apps, not this gate): released connections are never
+freed (no cancel/drain yet); no `xpc_main`/XPC services bundles; no
+`launch_activate_socket`; the transport is still the NextBSD mach.c framing,
+not Apple's wire format, so it only talks to itself.
