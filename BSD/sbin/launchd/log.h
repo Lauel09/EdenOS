@@ -37,9 +37,17 @@ struct launchd_syslog_attr {
  */
 #define LOG_PERF 0x5252615d
 #define LOG_APPLEONLY 0x4141504c
-#ifdef notyet
+/* Our FreeBSD-derived <sys/syslog.h> defines LOG_CONSOLE as the openlog()
+ * option 0x02 (LOG_CONS is its alias).  launchd uses LOG_CONSOLE as a
+ * priority flag, as Apple's does: with 0x02, launchd_vsyslog() echoed DEBUG,
+ * INFO, ERR and CRIT to the console and cleared bit 1 of every priority
+ * (DEBUG became NOTICE, ERR became ALERT).  Keep the openlog() option as
+ * LOG_CONS.
+ */
+#undef LOG_CONSOLE
+#undef LOG_CONS
+#define LOG_CONS 0x02
 #define LOG_CONSOLE (1 << 31)
-#endif
 __attribute__((visibility("default")))
 __attribute__((used))
 extern bool
