@@ -2264,3 +2264,56 @@ Cites: `BSD/bin/launchctl/Makefile`; `BSD/sbin/launchd/launchd.c:314-321`;
 Commits: `b465a5e817` (D9b build/route), `78bd574eab` (CPU/trace/stop-on).
 Next: fix the launchd child exec path (SETEXEC or `_vproc_post_fork_ping`),
 then re-run the D9b gate with `--stop-on D9B-PLIST-OK`.
+
+### 2026-11-11 — D9b GATE PASSED (Apple launchctl shell; a plist job loads and runs)
+
+Command: `tools/xnu-boot.sh --boot-args -s --secs 240 --stop-on '^D9B-LOADED'
+--serial-input tools/tests/d9b-serial.txt --test-job
+tools/tests/org.ravyn.d9b.plist`. Audit: 57 images, `MISSING LIBS:` empty,
+load-time unresolved 0, 86 lazy (warning). QEMU ran 142s. Verbatim from
+`out/arena/boot/serial-d9b-10.log` (launchd debug lines trimmed):
+
+```
+# echo D9B-SHELL-OK
+D9B-SHELL-OK
+# /bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.d9b.plist
+com.apple.launchd  1  com.apple.launchd  1  System: Importing org.ravyn.d9b.
+com.apple.launchd  1  org.ravyn.d9b  0  Started as PID: 6
+com.apple.launchd  1  org.ravyn.d9b  6  Post fork ping.
+com.apple.launchd  1  org.ravyn.d9b  6  Program changed
+D9B-PLIST-OK
+com.apple.launchd  1  org.ravyn.d9b  6  Job exited cleanly.
+-	0	org.ravyn.d9b
+# echo D9B-LOADED
+D9B-LOADED
+```
+
+No panic. Six defects were between the 2026-11-09 attempt and this pass:
+
+1. **`bootstrap_port` was never set** (`d222386cb1`): `_libxpc_initializer`
+   and `xpc_atfork_child` were empty, so the forked job's
+   `_vproc_post_fork_ping()` sent to `MACH_PORT_NULL` and launchd exited the
+   child with 1. They now read `TASK_BOOTSTRAP_PORT`.
+2. **IOKit lacked `_gIOHIDDebugConfig`** (`2fc716d8c8`), the only load-time
+   bind among IOKit's unresolved imports; dyld aborted `/bin/launchctl`.
+   symaudit now fails on load-time gaps (`6330c3c6f1`, `9e342d52ac`).
+3. **launchd spun in `waitpid(-1, WNOWAIT)`** (`5fe9a5bf25`): a
+   FreeBSD-era reaper thread; XNU returns `EINVAL` for `WNOWAIT`, so one
+   thread used the CPU for the whole boot. XNU reaps orphans itself.
+4. **CF static instances had isa 0** (`9b44558d71`):
+   `CFGetTypeID(kCFBooleanTrue)` was sent to `objc_msgSend` on a nil class,
+   crashing launchctl in `CF2launch_data` on `<true/>`.
+5. **liblaunch freed the `launch_msg` request twice** (`ef65903394`): the
+   MIG `dealloc` send already consumed it, so the second free unmapped the
+   reply the kernel had placed at that address.
+6. **Observability, not a bug:** after the single-user shell (a session
+   leader on `/dev/console`) exits, XNU revokes the console, so launchd's
+   and launchctl's console descriptors go dead. This is Apple behavior. The
+   earlier "hang after `exit`" was silence, so the gate now loads the plist
+   from the live shell. Found with `--gdbstub` + `tools/kstacks.py`
+   (`4bba8fcc68`): after `exit`, `allproc` held only launchd and the kernel.
+
+Not covered: the `exit` → `load -D all` multi-user path. Its output goes to
+dead descriptors until syslogd runs (D10). Root also needs `fsck`/`mount`
+for a non-`-s` boot (`do_potential_fsck()` halts without them).
+Boots used today: 10 (DeepSeek 3, Claude 7, including 4 for diagnosis).

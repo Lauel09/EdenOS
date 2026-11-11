@@ -14,12 +14,10 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
   single-user mode and execs `/bin/sh`; `--serial-input` drives the console;
   `/` remounts read-write. **D9a passed:** CoreFoundation parses an XML plist
   in the guest (`CF-PLIST-OK ravynos-d9a 42`, `CFTEST-EXIT=0`).
-- **D9b partial (blocked):** Apple's `old-launchd/support/launchctl.c` now
-  builds as `/bin/launchctl`; `init_pre_kevent()` and `init.c` are gone;
-  symaudit on `/bin/launchctl` + `/sbin/launchd` is 36 images, MISSING LIBS
-  empty, launchd zero unresolved. The guest gate still fails: launchd starts
-  `com.apple.launchctl.System` as PID 2, but the job exits 1 before any
-  launchctl output and no shell appears (see `Docs/DarwinBoot.md` D9b).
+- **D9b passed (2026-11-11):** Apple's `launchctl` is the system
+  bootstrapper; `-s` gives the shell; `launchctl load` of a plist runs the job
+  (`D9B-PLIST-OK`, `launchctl list` shows it with status 0). launchd's spin
+  thread is gone.
 - **Deferred:** Foundation and the remaining Frameworks; kernelcache,
   `boot-uuid`, GPT root, shared cache.
 - **Open defects:** `_ccrng` zero-fills and `_ccrng_uniform` returns 0 (real
@@ -27,14 +25,18 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
   the launchctl path (D12).
 
 ## Next steps
-1. **D9b:** find why `job_start_child()`'s SETEXEC/`_vproc_post_fork_ping()`
-   path exits 1 before `/bin/launchctl` reaches `main`; then re-run the gate.
-2. **Real entropy** before D10 daemons.
-3. **Root tooling:** `fsck_hfs`, `newfs_hfs`, generic `mount`/`fsck`.
+1. **D10 prerequisites:** real entropy (`_ccrng`); `fsck`/`mount` (or a
+   justified skip) so a non-`-s` boot passes `do_potential_fsck()`.
+2. **D10:** syslogd and notifyd from launchd plists, so the post-`exit`
+   bootstrap path has a log (console fds are revoked when the `-s` shell exits).
+3. **D11 XPC, D12 Foundation** per `Docs/PostD7Plan.md`.
 
 ## Key commands
 - Build: `bmake world` / `tools/macbuild.sh --target-arch x86_64`
 - Boot: `tools/xnu-boot.sh --boot-args -s --serial-input FILE`
+- One component: `MAKESYSPATH=$PWD/BSD/share/mk SUBDIR=<dir> bmake all`
+  (env, not a make argument; `all` stages into the sysroot; never `install`)
+- Kernel stacks: `--gdbstub`, then `tools/kstacks.py` (see its header)
 - Audit: `python3 -I tools/symaudit.py ../build/sysroot ROOT...`
 
 ## Pointers
@@ -43,6 +45,9 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
 - `Docs/PROGRESS-archive.md` — history
 
 ## Recent changes
+- 2026-11-11: D9b GATE PASSED — bootstrap_port, IOKit `_gIOHIDDebugConfig`,
+  launchd WNOWAIT spin, CF static-instance isa, liblaunch double free
+  (`d222386cb1` … `4bba8fcc68`); symaudit fails on load-time gaps.
 - 2026-11-09: D9b partial — Apple launchctl builds, init.c removed, symaudit
   clean (`b465a5e817`); QEMU CPU/heat controls (`78bd574eab`). Gate blocked:
   `com.apple.launchctl.System` exits 1 before exec.
