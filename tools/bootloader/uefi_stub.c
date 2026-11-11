@@ -1802,11 +1802,39 @@ static int write_bootinfo(EFI_BOOT_SERVICES *bs)
 /* ---------------------------------------------------------------------- */
 #define XNU_RANDOM_SEED_SIZE 64u
 
+/* EFI_RNG_PROTOCOL (UEFI 2.4+), the source Apple's boot.efi uses.  OVMF backs
+ * it with virtio-rng (host entropy) or RDRAND. */
+static void fill_random_seed_cpu(UINT8 out[XNU_RANDOM_SEED_SIZE]);
+typedef struct EFI_RNG_PROTOCOL EFI_RNG_PROTOCOL;
+struct EFI_RNG_PROTOCOL {
+    EFI_STATUS (EFIAPI *GetInfo)(EFI_RNG_PROTOCOL *This, UINTN *ListSize, EFI_GUID *List);
+    EFI_STATUS (EFIAPI *GetRNG)(EFI_RNG_PROTOCOL *This, EFI_GUID *Algorithm,
+                               UINTN Length, UINT8 *Value);
+};
+static EFI_GUID gRngProtocolGuid = {
+    0x3152bca5, 0xeade, 0x433d, { 0x86, 0x2e, 0xc0, 0x1c, 0xdc, 0x29, 0x1f, 0x44 }
+};
+
 /* Populate 64 bytes for /chosen/random-seed (Kernel/xnu/osfmk/prng/prng_random.c:56-65,
- * Kernel/xnu/pexpert/gen/pe_gen.c:141-172).  Uses RDRAND when CPUID.1:ECX[30]
- * advertises it, with a SplitMix64-mixed RDTSC fallback for CPUs without RDRAND
- * (such as QEMU -cpu Penryn). */
-static void fill_random_seed(UINT8 out[XNU_RANDOM_SEED_SIZE])
+ * Kernel/xnu/pexpert/gen/pe_gen.c:141-172).  Order: EFI_RNG_PROTOCOL, then
+ * RDRAND when CPUID.1:ECX[30] advertises it, then a SplitMix64-mixed RDTSC
+ * fallback.  The fallback is NOT entropy under QEMU TCG (the early TSC is the
+ * same every boot), so the source used is printed. */
+static void fill_random_seed(EFI_BOOT_SERVICES *bs, UINT8 out[XNU_RANDOM_SEED_SIZE])
+{
+    EFI_RNG_PROTOCOL *rng = 0;
+
+    if (bs != 0 &&
+        bs->LocateProtocol(&gRngProtocolGuid, 0, (void **)&rng) == EFI_SUCCESS &&
+        rng != 0 &&
+        rng->GetRNG(rng, 0, XNU_RANDOM_SEED_SIZE, out) == EFI_SUCCESS) {
+        say("loader: random-seed from EFI_RNG_PROTOCOL\n");
+        return;
+    }
+    fill_random_seed_cpu(out);
+}
+
+static void fill_random_seed_cpu(UINT8 out[XNU_RANDOM_SEED_SIZE])
 {
     UINT32 eax = 1, ebx = 0, ecx = 0, edx = 0;
     int have_rdrand;
@@ -1850,6 +1878,8 @@ static void fill_random_seed(UINT8 out[XNU_RANDOM_SEED_SIZE])
     for (i = 0; i < XNU_RANDOM_SEED_SIZE; i++) {
         nonzero |= out[i];
     }
+    say(have_rdrand ? "loader: random-seed from RDRAND\n"
+                    : "loader: WARNING random-seed from RDTSC only (no EFI_RNG/RDRAND)\n");
     if (!nonzero) {
         out[0] = 1;
     }
@@ -2094,7 +2124,7 @@ static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
     }
     buf = gBootDataStage + XNU_BD_DT_OFF;
     bs->SetMem(buf, (UINTN)XNU_BD_DT_CAP, 0);
-    fill_random_seed(seed);
+    fill_random_seed(bs, seed);
     p = buf;
 
 #define WU32(x) do { *(UINT32 *)p = (x); p += 4; } while (0)
