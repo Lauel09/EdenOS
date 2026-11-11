@@ -10,6 +10,7 @@
 
 #include <mach/mach.h>
 #include <mach/message.h>
+#include <mach/mig_errors.h>
 
 #include "xpc/launchd.h"
 
@@ -195,12 +196,36 @@ xpc_pipe_try_receive(mach_port_t ipc_port_set, xpc_object_t *request,
 		goto out;
 	}
 
-	if (demux(req, rep)) {
-		mr = mach_msg(rep, MACH_SEND_MSG, rep->msgh_size, 0,
-		    MACH_PORT_NULL, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
-		ret = (mr == MACH_MSG_SUCCESS) ? 0 : EINVAL;
-	} else {
-		ret = EINVAL;
+	/*
+	 * Reply the way mach_msg_server_once() does (libsyscall/mach/mach_msg.c).
+	 * MIG_NO_REPLY means the routine kept the reply right to answer later
+	 * (launchd_log_drain parks syslogd's request this way); sending here
+	 * would consume that send-once right and the deferred reply would fail.
+	 * Notifications carry no reply port, so there is nothing to send.
+	 */
+	ret = demux(req, rep) ? 0 : EINVAL;
+
+	if (!(rep->msgh_bits & MACH_MSGH_BITS_COMPLEX)) {
+		kern_return_t rc = ((mig_reply_error_t *)rep)->RetCode;
+
+		if (rc == MIG_NO_REPLY) {
+			rep->msgh_remote_port = MACH_PORT_NULL;
+		} else if (rc != KERN_SUCCESS) {
+			/* Destroy the request but not the reply port MIG moved. */
+			req->msgh_remote_port = MACH_PORT_NULL;
+			mach_msg_destroy(req);
+		}
+	}
+
+	if (rep->msgh_remote_port != MACH_PORT_NULL) {
+		mach_msg_option_t opt = MACH_SEND_MSG;
+
+		if (MACH_MSGH_BITS_REMOTE(rep->msgh_bits) != MACH_MSG_TYPE_MOVE_SEND_ONCE)
+			opt |= MACH_SEND_TIMEOUT;
+		mr = mach_msg(rep, opt, rep->msgh_size, 0, MACH_PORT_NULL,
+		    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+		if (mr == MACH_SEND_INVALID_DEST || mr == MACH_SEND_TIMED_OUT)
+			mach_msg_destroy(rep);
 	}
 
 out:
