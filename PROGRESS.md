@@ -23,6 +23,9 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
   bootstrap and stay up.
 - **D11 passed (2026-11-11):** an XPC client and a launchd-started server
   exchange request/reply messages over Mach with the public API.
+- **D12 passed (2026-11-11):** Foundation and CoreServices build; `fdntest`
+  (strings, collections, files, plists, dates, exceptions) and `mathtest`
+  pass in the guest; the clock comes from the RTC.
 - **Deferred:** Foundation and the remaining Frameworks; kernelcache,
   `boot-uuid`, GPT root, shared cache.
 - **Open defects:** no `fsck`/`mount` (non-`-s` boot halts); launchd's
@@ -30,9 +33,10 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
   (IOKit/CF internals).
 
 ## Next steps
-1. **D12:** Foundation builds; a Foundation test tool runs in the guest.
-2. **Root tooling:** Apple `fsck`/`mount`/`fsck_hfs` for a plain boot.
-3. **XPC:** connection cancel/free, `xpc_main`, Apple wire format.
+1. **Toll-free bridging:** Apple's CF_IS_OBJC predicate and returning
+   dispatch results (CF functions on Foundation objects).
+2. **Root tooling:** Apple `fsck`/`mount`/`fsck_hfs` for a non-`-s` boot.
+3. **D13 graphics:** CoreGraphics (Onyx2D, OpenGL), CFNetwork, WindowServer.
 
 ## Key commands
 - Build: `bmake world` / `tools/macbuild.sh --target-arch x86_64`
@@ -48,6 +52,9 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
 - `Docs/PROGRESS-archive.md` — history
 
 ## Recent changes
+- 2026-11-11: D12 GATE PASSED — msun libm, setjmp, CF retain of ObjC
+  objects, RTC calendar, Foundation alloc/NSCFString/exception fixes
+  (`a80d73547d` … `0246a7c38e`).
 - 2026-11-11: D11 GATE PASSED — libxpc queues, reply ids, retained sends,
   typed wire format (`6e383566a1`).
 - 2026-11-11: D10 GATE PASSED — RNG, sysdir, libnotify probes, libxpc
@@ -59,6 +66,3 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
 - 2026-11-09: D9b partial — Apple launchctl builds, init.c removed, symaudit
   clean (`b465a5e817`); QEMU CPU/heat controls (`78bd574eab`). Gate blocked:
   `com.apple.launchctl.System` exits 1 before exec.
-- 2026-11-09: D9a GATE PASSED — ICU 78 + CoreFoundation build for x86_64,
-  ABI checked with `nm -gU`, plist test in the guest. One boot; commit
-  `e1a5b4b623`.
