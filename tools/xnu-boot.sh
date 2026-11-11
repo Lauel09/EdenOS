@@ -23,7 +23,7 @@
 #                    after the shell prompt appears in serial.log, send each
 #                    line of FILE to the serial console about one second apart
 #   --test-job PLIST install a launchd plist (D9b gate) into
-#                    /System/Library/LaunchDaemons; not staged by default
+#                    /System/Library/LaunchDaemons; repeatable; not staged by default
 #   --fast           do not put QEMU on efficiency cores (taskpolicy -b)
 #   --trace          enable QEMU -d int,cpu_reset (only for fault debugging)
 #   --gdbstub        open a QEMU monitor on $OUT/monitor.sock; send it
@@ -69,7 +69,7 @@ while [ $# -gt 0 ]; do
         --no-build) BUILD=0; shift ;;
         --boot-args) BOOT_ARGS=$2; shift 2 ;;
         --serial-input) SERIAL_INPUT=$2; shift 2 ;;
-        --test-job) TEST_JOB=$2; shift 2 ;;
+        --test-job) TEST_JOB="$TEST_JOB $2"; shift 2 ;;
         --fast) FAST=1; shift ;;
         --trace) TRACE=1; shift ;;
         --gdbstub) GDBSTUB=1; shift ;;
@@ -88,9 +88,9 @@ if [ -n "$SERIAL_INPUT" ]; then
     [ -f "$SERIAL_INPUT" ] || { echo "xnu-boot: no such --serial-input file: $SERIAL_INPUT" >&2; exit 2; }
     command -v python3 >/dev/null 2>&1 || { echo "xnu-boot: --serial-input needs python3" >&2; exit 2; }
 fi
-if [ -n "$TEST_JOB" ]; then
-    [ -f "$TEST_JOB" ] || { echo "xnu-boot: no such --test-job plist: $TEST_JOB" >&2; exit 2; }
-fi
+for job in $TEST_JOB; do
+    [ -f "$job" ] || { echo "xnu-boot: no such --test-job plist: $job" >&2; exit 2; }
+done
 
 if [ "$BUILD" = 1 ]; then
     "$ROOT/tools/bootloader/build.sh" -q
@@ -222,8 +222,10 @@ if [ "$USE_ROOT" = 1 ]; then
     fi
     if [ -n "$TEST_JOB" ]; then
         mkdir -p "$ROOT_STAGE/System/Library/LaunchDaemons"
-        cp -f "$TEST_JOB" "$ROOT_STAGE/System/Library/LaunchDaemons/$(basename "$TEST_JOB")"
-        echo "xnu-boot: staged test job /System/Library/LaunchDaemons/$(basename "$TEST_JOB")"
+        for job in $TEST_JOB; do
+            cp -f "$job" "$ROOT_STAGE/System/Library/LaunchDaemons/$(basename "$job")"
+            echo "xnu-boot: staged test job /System/Library/LaunchDaemons/$(basename "$job")"
+        done
     fi
     ROOT_IMG="$OUT/root.img"
     python3 "$ROOT/tools/image/hfs.py" build -o "$ROOT_IMG" --root "$ROOT_STAGE"
