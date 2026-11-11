@@ -4,6 +4,14 @@
 > `PROGRESS.md`; the active plan is `Docs/DarwinBoot.md`. The "ACTIVE PLAN"
 > banner below (2026-10-31) predates D6 — the D1→D6 chain is now complete.
 
+## Recent changes moved from PROGRESS.md (2026-11-11)
+- 2026-11-11: D9b GATE PASSED — bootstrap_port, IOKit `_gIOHIDDebugConfig`,
+  launchd WNOWAIT spin, CF static-instance isa, liblaunch double free
+  (`d222386cb1` … `4bba8fcc68`); symaudit fails on load-time gaps.
+- 2026-11-09: D9b partial — Apple launchctl builds, init.c removed, symaudit
+  clean (`b465a5e817`); QEMU CPU/heat controls (`78bd574eab`). Gate blocked:
+  `com.apple.launchctl.System` exits 1 before exec.
+
 **Last updated:** 2026-11-03 (rev 36 — the `#UD 0xB0000` blocker does not reproduce locally with current media; two real loader/image defects fixed and boot-verified)
 **Workspace:** `/path/to/test-ravyn-os`
 **Mission:** Improve the RavynOS codebase from our own fork, developed macOS-first on this MacBook (Apple Silicon, macOS 26.3.1), with a **portable** pipeline (macOS + Linux) from source → bootable IMG/ISO → automated boot verdict, and need-driven reverse engineering with [rea](https://github.com/morluto/rea) on this machine when a gap justifies it.

@@ -29,29 +29,25 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
 - **Deferred:** Foundation and the remaining Frameworks; kernelcache,
   `boot-uuid`, GPT root, shared cache.
 - **Open defects:** no `fsck`/`mount` (non-`-s` boot halts); launchd's
-  console is not reopened after the `-s` shell exits; 86 lazy symaudit gaps
+  console is not reopened after the `-s` shell exits; a job doing
+  `kill -SEGV $$` stops the multi-user bootstrap; 86 lazy symaudit gaps
   (IOKit/CF internals).
 
-## Handoff — error reporting fixes (2026-11-11)
-Both P0 gaps are fixed; no kernel source changes.
-- Loader default boot-args now include `atm_diagnostic_config=0x20000000`,
-  so `/dev/klog` serves `msgbuf`.
-- `/sbin/dmesg` (`BSD/sbin/dmesg`) reads it through `proc_kmsgbuf()`.
-- syslogd runs a `_vprocmgr_log_drain` thread; launchd returns an empty reply
-  when its queue is empty, so delivery repeats instead of stopping after the
-  first batch.
+## Handoff — error reporting session 3 (2026-11-11)
+launchd → syslogd delivery now uses Apple's parked drain reply.
+- libxpc honours `MIG_NO_REPLY` (`025cc828a4`).
+- launchd's `LOG_CONSOLE` was the SDK's `0x02`, which rewrote priorities
+  (DEBUG→NOTICE, ERR→ALERT) and fed debug records into a drain loop that
+  kept syslogd at 100% CPU (`c022fdd5b0`).
+- Polling workaround reverted (`05164782a5`).
 
-Gate: multi-user boot with the segfaulting job. `system.log` now has kernel
-lines plus `com.apple.launchd[1] (org.audit.segv[6]): Job appears to have
-crashed: Segmentation fault: 11`, and `/sbin/dmesg` prints the boot log and the
-same exception. Evidence: `out/audit2/logs/boot5-serial.log`.
-
-Commits: `2287ce5c08`, `77012ae668`, `61f2eaeadc`, `8b0ce5cbd4`.
-Next: P1 gaps — dyld stderr, malformed-plist reporting, non-panic exception
-identity.
+Gate: `tools/tests/logdrain-serial.txt` + `org.ravyn.logdrain.*`; late
+records arrive, syslogd idle, system.log 20 lines. D10/D11 pass. Details:
+`Docs/ErrorReporting.md` §Session 3.
 
 ## Next steps
-1. **Error reporting P1:** dyld stderr, malformed-plist reporting and
+1. **Error reporting P1:** the `kill -SEGV $$` bootstrap stall; one clear
+   console line per job failure; dyld stderr; malformed-plist reporting;
    non-panic exception identity.
 2. **Toll-free bridging:** Apple's CF_IS_OBJC predicate and returning
    dispatch results (CF functions on Foundation objects).
@@ -73,6 +69,8 @@ identity.
 - `Docs/PROGRESS-archive.md` — history
 
 ## Recent changes
+- 2026-11-11: error reporting session 3 — libxpc MIG_NO_REPLY, launchd
+  LOG_CONSOLE, parked log drain (`025cc828a4` … `05164782a5`).
 - 2026-11-11: error reporting P0 — legacy ATM klog, `/sbin/dmesg`,
   launchd→syslogd drain (`2287ce5c08`, `77012ae668`, `61f2eaeadc`,
   `8b0ce5cbd4`).
@@ -84,9 +82,3 @@ identity.
 - 2026-11-11: D10 GATE PASSED — RNG, sysdir, libnotify probes, libxpc
   globals/invalid connections, libbsm, syslogd/notifyd (`f8ffcd1500`,
   `06673f76b9`).
-- 2026-11-11: D9b GATE PASSED — bootstrap_port, IOKit `_gIOHIDDebugConfig`,
-  launchd WNOWAIT spin, CF static-instance isa, liblaunch double free
-  (`d222386cb1` … `4bba8fcc68`); symaudit fails on load-time gaps.
-- 2026-11-09: D9b partial — Apple launchctl builds, init.c removed, symaudit
-  clean (`b465a5e817`); QEMU CPU/heat controls (`78bd574eab`). Gate blocked:
-  `com.apple.launchctl.System` exits 1 before exec.

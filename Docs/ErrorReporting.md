@@ -43,7 +43,7 @@ Both P0 gaps are closed without kernel source changes:
 
 - Loader defaults add `atm_diagnostic_config=0x20000000`, enabling legacy ATM logging so `/dev/klog` serves `msgbuf`.
 - `/sbin/dmesg` (`BSD/sbin/dmesg`) reads the buffer with `proc_kmsgbuf()`.
-- syslogd loops `_vprocmgr_log_drain(..., launchd_callback)`; launchd returns an empty reply when its queue is empty so later records are still delivered.
+- syslogd loops `_vprocmgr_log_drain(..., launchd_callback)`. (Session 2 made launchd reply empty and syslogd poll; session 3 replaced that with Apple's parked reply.)
 
 Gate: multi-user boot with the segfaulting job. `system.log` contained the kernel exception lines and:
 
@@ -53,3 +53,15 @@ kernel[0]: Failed to send exception EXC_CORPSE_NOTIFY. error code: 5 for pid 6
 ```
 
 `/sbin/dmesg` printed the boot log and the same exception. Evidence: `out/audit2/logs/boot5-serial.log`. Remaining: P1/P2 gaps above (dyld stderr, malformed plists, non-panic identity, boot verdict).
+
+## Session 3 result (2026-11-11)
+
+Root causes behind "only the first batch arrives" and syslogd at 100% CPU:
+
+- **libxpc dropped parked replies.** `xpc_pipe_try_receive` sent the reply even when the routine returned `MIG_NO_REPLY`, consuming the reply right launchd had kept (`025cc828a4`). This also affected `spawn2`, unload via `send_signal` and `look_up2` forwarding.
+- **launchd's log priorities were corrupted.** `LOG_CONSOLE` was the SDK's openlog option `0x02`, not Apple's `1 << 31`. DEBUG was logged as NOTICE, ERR as ALERT, CRIT as EMERG; DEBUG/INFO/ERR/CRIT went to the console but WARNING did not (`c022fdd5b0`). Promoted debug records fed back into the drain.
+- The polling workaround is reverted; a debug `syslog("result=%d")` is gone (`05164782a5`).
+
+Gate (`tools/tests/logdrain-serial.txt`, `org.ravyn.logdrain.{exit,report}.plist`): a record logged 15 s after the first batch reaches `system.log` (`Exited with code: 3`); syslogd CPU 7.67 → 7.73 s over ~12 s (HEAD: 25 → 50 s); `system.log` 20 lines (HEAD: ~130 debug lines); launchd console echo 2 lines (HEAD: 38). D10 and D11 gates still pass. Evidence: `out/err3/logs/`.
+
+Found, not fixed: a job doing `kill -SEGV $$` from `/bin/sh` stops the multi-user bootstrap (no job output at all; reproduces on HEAD). launchd still logs `Job exited cleanly` before `Job appears to have crashed`.
