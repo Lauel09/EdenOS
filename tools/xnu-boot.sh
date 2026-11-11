@@ -234,7 +234,8 @@ set -- qemu-system-x86_64 -machine q35 -cpu "$CPU" -m 2048 \
     -display none -no-reboot -no-shutdown \
     -drive if=pflash,format=raw,readonly=on,file="$FW/edk2-x86_64-code.fd" \
     -drive if=pflash,format=raw,file="$OUT/vars.fd" \
-    -drive format=raw,file=fat:rw:"$OUT/fat"
+    -drive format=raw,file=fat:rw:"$OUT/fat" \
+    -device virtio-rng-pci
 if [ -n "$ROOT_IMG" ]; then
     set -- "$@" -drive format=raw,file="$ROOT_IMG"
 fi
