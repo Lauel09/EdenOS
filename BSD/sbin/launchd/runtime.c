@@ -94,12 +94,10 @@ static int bulk_kev_i;
 static int bulk_kev_cnt;
 
 static pthread_t kqueue_demand_thread;
-static pthread_t waitpid_thread;
 
 static void mportset_callback(void);
 static kq_callback kqmportset_callback = (kq_callback)mportset_callback;
 static void *kqueue_demand_loop(void *arg);
-static void *waitpid_loop(void *arg);
 
 boolean_t launchd_internal_demux(mach_msg_header_t *Request, mach_msg_header_t *Reply);
 static void launchd_runtime2(mach_msg_size_t msg_size);
@@ -257,8 +255,6 @@ launchd_runtime_init(void)
 	os_assert_zero(pthread_create(&kqueue_demand_thread, NULL, kqueue_demand_loop, NULL));
 	os_assert_zero(pthread_detach(kqueue_demand_thread));
 
-	os_assert_zero(pthread_create(&waitpid_thread, NULL, waitpid_loop, NULL));
-	os_assert_zero(pthread_detach(waitpid_thread));
 
 #ifdef notyet
 	(void)posix_assumes_zero(sysctlbyname("vfs.generic.noremotehang", NULL, NULL, &p, sizeof(p)));
@@ -641,19 +637,6 @@ kqueue_demand_loop(void *arg __attribute__((unused)))
 	}
 
 	return NULL;
-}
-
-void *
-waitpid_loop(void *arg __attribute__((unused)))
-{
-	pid_t pid;
-
-	for (;;) {
-		if ((pid = waitpid(-1, (int *) 0, WNOWAIT)) != -1)
-			jobmgr_reap_pid(root_jobmgr, pid);
-	}
-
-	return (NULL);
 }
 
 kern_return_t
