@@ -18,18 +18,19 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
   bootstrapper; `-s` gives the shell; `launchctl load` of a plist runs the job
   (`D9B-PLIST-OK`, `launchctl list` shows it with status 0). launchd's spin
   thread is gone.
+- **D10 passed (2026-11-11):** kernel-seeded entropy (`EFI_RNG_PROTOCOL`),
+  `syslogd` and `notifyd` start from launchd plists in the multi-user
+  bootstrap and stay up.
 - **Deferred:** Foundation and the remaining Frameworks; kernelcache,
   `boot-uuid`, GPT root, shared cache.
-- **Open defects:** `_ccrng` zero-fills and `_ccrng_uniform` returns 0 (real
-  RNG before D10). Remaining symaudit entries are IOKit/CF internals outside
-  the launchctl path (D12).
+- **Open defects:** no `fsck`/`mount` (non-`-s` boot halts); launchd's
+  console is not reopened after the `-s` shell exits; 86 lazy symaudit gaps
+  (IOKit/CF internals).
 
 ## Next steps
-1. **D10 prerequisites:** real entropy (`_ccrng`); `fsck`/`mount` (or a
-   justified skip) so a non-`-s` boot passes `do_potential_fsck()`.
-2. **D10:** syslogd and notifyd from launchd plists, so the post-`exit`
-   bootstrap path has a log (console fds are revoked when the `-s` shell exits).
-3. **D11 XPC, D12 Foundation** per `Docs/PostD7Plan.md`.
+1. **D11:** real XPC — a client and server exchange messages through launchd.
+2. **D12:** Foundation builds; a Foundation test tool runs in the guest.
+3. **Root tooling:** Apple `fsck`/`mount`/`fsck_hfs` for a plain boot.
 
 ## Key commands
 - Build: `bmake world` / `tools/macbuild.sh --target-arch x86_64`
@@ -45,6 +46,9 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
 - `Docs/PROGRESS-archive.md` — history
 
 ## Recent changes
+- 2026-11-11: D10 GATE PASSED — RNG, sysdir, libnotify probes, libxpc
+  globals/invalid connections, libbsm, syslogd/notifyd (`f8ffcd1500`,
+  `06673f76b9`).
 - 2026-11-11: D9b GATE PASSED — bootstrap_port, IOKit `_gIOHIDDebugConfig`,
   launchd WNOWAIT spin, CF static-instance isa, liblaunch double free
   (`d222386cb1` … `4bba8fcc68`); symaudit fails on load-time gaps.
@@ -56,5 +60,3 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
   `e1a5b4b623`.
 - 2026-11-09: D8 GATE PASSED — socket serial + `--serial-input`, full userland
   staging, writable root (`182ecaed70`, `03829677e3`, `30df9b3187`).
-- 2026-11-09: D7 GATE PASSED — launchd single-user → real `/bin/sh`
-  (`b9bbed58c7` … `f4d468b0e6`).

@@ -2317,3 +2317,65 @@ Not covered: the `exit` → `load -D all` multi-user path. Its output goes to
 dead descriptors until syslogd runs (D10). Root also needs `fsck`/`mount`
 for a non-`-s` boot (`do_potential_fsck()` halts without them).
 Boots used today: 10 (DeepSeek 3, Claude 7, including 4 for diagnosis).
+
+### 2026-11-11 — D10 GATE PASSED (real entropy; syslogd and notifyd from plists)
+
+Command: `tools/xnu-boot.sh --boot-args -s --secs 360 --stop-on '^D10-DONE'
+--serial-input tools/tests/d10-serial.txt --test-job
+tools/tests/org.ravyn.d10.plist`. The shell remounts `/` read-write, runs
+`rngtest` twice and exits; launchd's own `com.apple.launchctl.System` then
+does the multi-user bootstrap (`load -D all`). `org.ravyn.d10` reports on a
+freshly opened `/dev/console` (the shell's exit revokes the old one). Audit:
+63 images, load-time 0. QEMU ran 165s, no crash, no panic. Verbatim from
+`out/arena/boot/serial-d10-gate.log`:
+
+```
+D10-REPORT-1
+PID	Status	Label
+7	-	org.ravyn.d10
+8	-	com.apple.syslogd
+10	-	com.apple.notifyd
+2	-	com.apple.launchctl.System
+D10-REPORT-2            (30 s later)
+    1 Ss   /sbin/launchd -s
+    8 Ss   /usr/sbin/syslogd
+   10 Ss   /usr/sbin/notifyd
+D10-DONE
+```
+
+Entropy (`serial-seed-1.log`, `serial-seed-2.log`, commit `06673f76b9`):
+
+```
+loader: random-seed from EFI_RNG_PROTOCOL
+rng: a=ff738faa b=7ba327b1 k=c79dba56 uniform16-distinct=15     (boot 1)
+rng: a=0e22ab06 b=59e656db k=fb7b4d1f uniform16-distinct=16     (boot 2)
+```
+
+Defects fixed on the way (`f8ffcd1500`, `06673f76b9`):
+
+1. **Zero RNG:** `ccrng()` (libdyld) filled zeros and `ccrng_uniform()`
+   returned 0. Now `getentropy(2)`-backed with rejection sampling.
+2. **Fixed kernel seed:** no RDRAND on Penryn and a repeatable TCG TSC gave
+   every boot the same `/chosen/random-seed`. The loader uses
+   `EFI_RNG_PROTOCOL` (OVMF + `virtio-rng-pci`), as boot.efi does.
+3. **`load -D all` found nothing:** libsystem_coreservices' sysdir returned
+   0 together with the last path (Apple returns non-zero per path), and its
+   internal 0x8000 flag collided with `NSAllDomainsMask`. Rewritten with an
+   explicit state; host test in `sysdir.c` (`-DTEST`).
+4. **libnotify probes were real calls:** `-DNOTIFY_CHECK=notify_check` made
+   `NOTIFY_CHECK(token, *check)` recurse with a value as the pointer, and
+   `NOTIFY_POST` posted twice. `notify_probes.h` is now the disabled form.
+5. **libxpc:** missing services returned a NULL connection (Apple returns one
+   that reports `XPC_ERROR_CONNECTION_INVALID`); the error and bool globals
+   were zero-size placeholders. Both fixed; `os_transaction` and real
+   vproc-backed `xpc_transaction_begin/end` added.
+6. **Link-time honesty:** the seeded macOS `libSystem.tbd` (liblaunch folded
+   into libxpc) is removed once the real umbrella is linked, so new programs
+   link two-level against what exists.
+7. New libraries: `libbsm.0.dylib` (OpenBSM plus Apple's `audit_token_to_*`),
+   `libsystem_sandbox` (no sandbox exists: checks answer "allowed"),
+   `libquarantine` (no Quarantine.kext: apply returns `ENOTSUP`).
+
+Not covered: a boot without `-s` (needs Apple's `fsck`/`mount`; launchctl's
+`do_potential_fsck()` halts without them), `aslmanager`, and launchd's
+`NOTE_REVOKE` console reopen (launchd's own log stays silent after `exit`).
