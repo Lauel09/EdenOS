@@ -32,11 +32,31 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
   console is not reopened after the `-s` shell exits; 86 lazy symaudit gaps
   (IOKit/CF internals).
 
+## Handoff — error reporting audit (2026-11-11)
+Session 1 audited the six boot faults. No code or kernel changes. Full table,
+ranked gaps and per-layer fix sessions: `Docs/ErrorReporting.md`; serial
+evidence in `out/audit/logs/`.
+
+Findings: kernel `printf` goes to `msgbuf`, but `/dev/klog` reads the ASL
+buffer and there is no `dmesg`, so boot/crash kernel output never reaches
+`system.log`. launchd queues its own records and syslogd never drains them, so
+job crashes, exit codes and bad plists are invisible there; only
+`launchctl list` shows `-11`/`-6`. Missing-dylib text is discarded with child
+stderr. The panic path is already good: symbolized backtrace, process name and
+kext list on the console.
+
+Session 2 should start at the kernel layer: stage `dmesg` (existing
+`proc_kmsgbuf`), enlarge `msgbuf`, and make `/dev/klog` expose `msgbuf`.
+**Ask before any kernel edit.** Then fix launchd→syslogd draining, malformed
+plist reporting and dyld stderr capture.
+
 ## Next steps
-1. **Toll-free bridging:** Apple's CF_IS_OBJC predicate and returning
+1. **Error reporting session 2:** kernel `dmesg`/klog first (ask before
+   kernel changes), then launchd/syslogd forwarding.
+2. **Toll-free bridging:** Apple's CF_IS_OBJC predicate and returning
    dispatch results (CF functions on Foundation objects).
-2. **Root tooling:** Apple `fsck`/`mount`/`fsck_hfs` for a non-`-s` boot.
-3. **D13 graphics:** CoreGraphics (Onyx2D, OpenGL), CFNetwork, WindowServer.
+3. **Root tooling:** Apple `fsck`/`mount`/`fsck_hfs` for a non-`-s` boot.
+4. **D13 graphics:** CoreGraphics (Onyx2D, OpenGL), CFNetwork, WindowServer.
 
 ## Key commands
 - Build: `bmake world` / `tools/macbuild.sh --target-arch x86_64`
@@ -48,6 +68,7 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
 
 ## Pointers
 - `Docs/DarwinBoot.md` — run logs, compatibility and boot-spirit policies
+- `Docs/ErrorReporting.md` — error-reporting audit and fix plan
 - `Docs/PostD7Plan.md` — D8–D13, symbol audit, risk register
 - `Docs/PROGRESS-archive.md` — history
 
