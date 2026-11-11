@@ -45,6 +45,10 @@ Existing conflicts with the policy, each needing a real replacement:
 | JSON `launchctl` + jansson | Not Apple's plist format | **Dropped**; Apple's plist `launchctl` now builds as `/bin/launchctl` |
 | `-undefined dynamic_lookup` in launchd | Hides missing symbols | D9b audit shows launchd zero unresolved; flag still present |
 | `init/init.c` audit path | Duplicated launchctl's route | **Removed from SRCS** (`b465a5e817`) |
+| IOKit links `-flat_namespace -undefined,warning` (`Kernel/IOKitUser/Makefile:291`) | Link errors become boot errors; dyld aborted `/bin/launchctl` on `_gIOHIDDebugConfig` | Two-level namespace plus `-undefined error` |
+| 40 lazy IOKit imports: `IOCreatePlugInInterfaceForService`/`IODestroyPlugInInterface`; `IOHIDEvent`/`IOHIDServiceClient`/`IOHIDEventSystemClient` and private HID helpers; `_CFXPC*`, `___CFRunLoopSetOptionsReason`, `_CFURLResourceIsReachable`; `_CC_SHA256_*`; `_getdirentries_is_not_available_when_64_bit_inodes_are_in_effect` (`IOCFURLAccess.c:407`) | Lazy binds fail only when called, but those paths are untested | Provide real implementations or remove the call paths |
+| libdyld lazy imports: `_cc_clear`, `_ccdigest_*`, `_ccsha*_di` | Corecrypto used by digest paths, likely the shared cache | Userland corecrypto before enabling the shared cache |
+| Empty stubs in `Libraries/Libsystem/stubs.c`: libtrace, libSC_info, cc_atfork, keymgr | Initializers/atfork hooks are no-ops, not Apple behavior | Needs real implementation or a written justification |
 
 ## 3. Proposed milestones
 
