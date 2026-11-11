@@ -17,6 +17,7 @@ def load(install):
     p = root + install
     i = Img(); i.path = p; i.install = install; i.missing = not os.path.exists(p)
     i.deps = []; i.reexports = []; i.exports = set(); i.undef = []
+    i.loadtime = set(); i.lazy = set()
     imgs[install] = i
     if i.missing: return i
     l = run('otool', '-l', p).splitlines()
@@ -37,6 +38,21 @@ def load(install):
         m2 = re.search(r'\(__\w+,__\w+\).*external (?:\[\w+\] )?(\S+)|\(indirect\).*external (\S+)|\(absolute\).*external (\S+)', line)
         if m2 and 'non-external' not in line:
             i.exports.add(m2.group(1) or m2.group(2) or m2.group(3))
+    # dyld_info -fixups lists the binds dyld must satisfy before the image
+    # runs (__got / __nl_symbol_ptr, and chained non-lazy binds) separately
+    # from calls bound on first use (__la_symbol_ptr).  An unresolved lazy
+    # import only crashes if that call is made; an unresolved non-lazy bind
+    # kills the process at load, so only the latter is a gate failure.
+    for line in run('dyld_info', '-fixups', p).splitlines():
+        m = re.match(r'\s*(\S+)\s+(\S+)\s+0x[0-9A-Fa-f]+\s+(\S+)\s+(\S+)', line)
+        if not m:
+            continue
+        sec, typ, tgt = m.group(2), m.group(3), m.group(4)
+        sym = tgt.rsplit('/', 1)[-1]
+        if 'lazy' in typ or sec == '__la_symbol_ptr':
+            i.lazy.add(sym)
+        elif typ == 'bind' or 'got' in sec or sec == '__nl_symbol_ptr':
+            i.loadtime.add(sym)
     for d, _ in i.deps:
         load(d)
     return i
@@ -60,7 +76,13 @@ for k, i in sorted(imgs.items()):
         who = [short(x.install) for x in imgs.values() if any(d == k for d, _ in x.deps)]
         print(' ', k, '<-', ','.join(who)[:200])
 
-bad = collections.defaultdict(list)
+loadbad = collections.defaultdict(list)
+lazybad = collections.defaultdict(list)
+# A flat-namespace image (launchctl) inherits the undefined names of the
+# libraries it loads (IOKit), but the bind happens in the library's fixups.
+# Classify by the strongest evidence for the name anywhere in the closure.
+loadsyms = set().union(*(i.loadtime for i in imgs.values()))
+lazysyms = set().union(*(i.lazy for i in imgs.values()))
 weakbad = 0
 for k, i in sorted(imgs.items()):
     if i.missing: continue
@@ -88,10 +110,28 @@ for k, i in sorted(imgs.items()):
             if weak: weakbad += 1
             else:
                 where = [short(x.install) for x in imgs.values() if sym in x.exports]
-                bad[short(k)].append((sym, frm, where[:2]))
+                entry = (sym, frm, where[:2])
+                # Symbols absent from every fixup table are conservatively
+                # treated as load-time: do not hide a bind we cannot classify.
+                if sym in lazysyms and sym not in loadsyms:
+                    lazybad[short(k)].append(entry)
+                else:
+                    loadbad[short(k)].append(entry)
 
-print('UNRESOLVED (non-weak):', sum(len(v) for v in bad.values()), ' weak-unresolved:', weakbad)
-for k, v in sorted(bad.items(), key=lambda t: -len(t[1])):
+loadn = sum(len(v) for v in loadbad.values())
+lazyn = sum(len(v) for v in lazybad.values())
+
+print('LOAD-TIME UNRESOLVED (non-weak):', loadn)
+for k, v in sorted(loadbad.items(), key=lambda t: -len(t[1])):
     print(f'  {k}: {len(v)}')
     for sym, frm, where in sorted(v)[:40]:
         print(f'     {sym}  (from {frm})' + (f'  [exists in {where}]' if where else ''))
+
+print('LAZY UNRESOLVED (warning):', lazyn, ' weak-unresolved:', weakbad)
+for k, v in sorted(lazybad.items(), key=lambda t: -len(t[1])):
+    print(f'  {k}: {len(v)}')
+    for sym, frm, where in sorted(v)[:15]:
+        print(f'     {sym}  (from {frm})' + (f'  [exists in {where}]' if where else ''))
+
+if loadn:
+    sys.exit(1)
