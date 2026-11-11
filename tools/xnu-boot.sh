@@ -26,6 +26,10 @@
 #                    /System/Library/LaunchDaemons; not staged by default
 #   --fast           do not put QEMU on efficiency cores (taskpolicy -b)
 #   --trace          enable QEMU -d int,cpu_reset (only for fault debugging)
+#   --gdbstub        open a QEMU monitor on $OUT/monitor.sock; send it
+#                    `gdbserver tcp:127.0.0.1:1234` once the guest is where you
+#                    want it, then attach lldb (see tools/kstacks.py).  A gdbstub
+#                    open from power-on stalls the boot during kext loading.
 #   --stop-on REGEX  kill QEMU as soon as serial.log matches REGEX
 #   --out DIR        work directory (default out/arena/boot)
 #
@@ -50,6 +54,7 @@ SERIAL_INPUT=""
 TEST_JOB=""
 FAST=0
 TRACE=0
+GDBSTUB=0
 STOP_ON=""
 FW=${QEMU_FW_DIR:-/opt/homebrew/share/qemu}
 
@@ -67,9 +72,10 @@ while [ $# -gt 0 ]; do
         --test-job) TEST_JOB=$2; shift 2 ;;
         --fast) FAST=1; shift ;;
         --trace) TRACE=1; shift ;;
+        --gdbstub) GDBSTUB=1; shift ;;
         --stop-on) STOP_ON=$2; shift 2 ;;
         --out) OUT=$2; shift 2 ;;
-        -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,37p' "$0"; exit 0 ;;
         *) echo "xnu-boot: unknown option $1" >&2; exit 2 ;;
     esac
 done
@@ -216,18 +222,23 @@ echo "xnu-boot: kernel $(shasum -a 256 "$KERNEL" | cut -c1-16) $(ls -l "$KERNEL"
 echo "xnu-boot: loader $(shasum -a 256 "$OUT/fat/EFI/BOOT/BOOTX64.EFI" | cut -c1-16), kext_bundles $kext_count, cpu $CPU"
 
 set -- qemu-system-x86_64 -machine q35 -cpu "$CPU" -m 2048 \
-    -display none -monitor none -no-reboot -no-shutdown \
+    -display none -no-reboot -no-shutdown \
     -drive if=pflash,format=raw,readonly=on,file="$FW/edk2-x86_64-code.fd" \
     -drive if=pflash,format=raw,file="$OUT/vars.fd" \
     -drive format=raw,file=fat:rw:"$OUT/fat"
 if [ -n "$ROOT_IMG" ]; then
     set -- "$@" -drive format=raw,file="$ROOT_IMG"
 fi
+[ "$GDBSTUB" = 1 ] || set -- "$@" -monitor none
 set -- "$@" \
     -chardev socket,id=s0,path="$OUT/serial.sock",server=on,wait=off,logfile="$OUT/serial.log" \
     -serial chardev:s0
 if [ "$TRACE" = 1 ]; then
     set -- "$@" -d int,cpu_reset -D "$OUT/qemu-int.log"
+fi
+if [ "$GDBSTUB" = 1 ] && [ "$GDB" = 0 ]; then
+    rm -f "$OUT/monitor.sock"
+    set -- "$@" -monitor unix:"$OUT/monitor.sock",server=on,wait=off
 fi
 if [ "$FAST" = 0 ] && command -v taskpolicy >/dev/null 2>&1; then
     set -- taskpolicy -b "$@"
