@@ -120,7 +120,6 @@ static struct passwd *pwent = NULL;
     NSMutableArray *result=[NSMutableArray array];
     int             i;
 
-printf("posix arguments - %d args\n", NSProcessInfoArgc);
     for(i=0;i<NSProcessInfoArgc;i++) {
         NSString *s = [NSString stringWithCString:NSProcessInfoArgv[i]]; 
         [result addObject:s];

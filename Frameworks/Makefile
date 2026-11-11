@@ -2,12 +2,13 @@
 #  RAVYNOS BUILD SYSTEM - Frameworks
 # ------------------------------------------------------------------------
 
-# D9a builds CoreFoundation only.  The rest depend on Foundation/AppKit or
-# frameworks that are still deferred; add them back one at a time.
+# D9a built CoreFoundation; D12 adds CoreServices (with CFNetwork's public
+# headers as its subframework) and Foundation.  The rest depend on AppKit or
+# graphics frameworks that are still deferred; add them back one at a time.
 SUBDIR = CoreFoundation
+SUBDIR += CoreServices
+SUBDIR += Foundation
 #SUBDIR += CFNetwork
-#SUBDIR += Foundation
-#SUBDIR += CoreServices
 #SUBDIR += Onyx2D
 #SUBDIR += CoreGraphics
 #SUBDIR += OpenGL
@@ -16,6 +17,7 @@ SUBDIR = CoreFoundation
 
 all: ${SUBDIR}
 
-#Foundation: CoreFoundation
+SUBDIR_DEPEND_CoreServices = CoreFoundation
+SUBDIR_DEPEND_Foundation = CoreFoundation CoreServices
 
 .include <bsd.subdir.mk>

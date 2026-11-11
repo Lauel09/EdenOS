@@ -178,9 +178,10 @@ const char * const *NSProcessInfoArgv=NULL;
 }
 
 -(NSArray *)arguments {
-   Class cls = objc_lookUpClass("NSPlatform_posix");
+   /* -arguments is an instance method of the platform object; sending it to
+    * the NSPlatform_posix class object went through forwarding and crashed. */
    if(_arguments==nil){
-    _arguments=[[cls arguments] retain];
+    _arguments=[[[NSPlatform currentPlatform] arguments] retain];
    }
 
    return _arguments;

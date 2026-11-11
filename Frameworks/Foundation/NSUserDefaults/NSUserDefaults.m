@@ -121,7 +121,7 @@ NSString * const NSUserDefaultsDidChangeNotification=@"NSUserDefaultsDidChangeNo
    [self registerProcessNameDefaults];
 
     NSMutableDictionary *dict = [NSMutableDictionary new];
-    [dict addEntriesWithDictionary:[_domains objectForKey:NSGlobalDomain]];
+    [dict addEntriesFromDictionary:[_domains objectForKey:NSGlobalDomain]];
     [_domains setObject:dict forKey:NSGlobalDomain];
     
     const char *lstr = [[[[NSLocale currentLocale] localeIdentifier]

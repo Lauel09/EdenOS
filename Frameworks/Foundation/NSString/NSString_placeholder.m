@@ -16,6 +16,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSRaiseException.h>
 
 #import "NSStringEncoder.h"
+#include <CoreFoundation/CFString.h>
+#include <CoreFoundation/CFStringEncodingExt.h>
 #import "NSString_placeholder.h"
 #import "NSString_cString.h"
 #import "NSString_unicode.h"
@@ -52,6 +54,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - initWithBytes:(const void *)bytes length:(NSUInteger)length encoding:(NSStringEncoding)encoding
 {
     NSDeallocateObject(self);
+
+    /* CoreFoundation knows the real byte encodings; let it decode. */
+    CFStringEncoding cfEncoding = CFStringConvertNSStringEncodingToEncoding(encoding);
+    if (cfEncoding != kCFStringEncodingInvalidId) {
+        CFStringRef s = CFStringCreateWithBytes(NULL, (const UInt8 *)bytes,
+            (CFIndex)length, cfEncoding, encoding == NSUnicodeStringEncoding);
+        return (NSString_placeholder *)s;	/* nil if the bytes do not decode */
+    }
 
     if (encoding == defaultEncoding()) {
         return (NSString_placeholder *)NSCFStringNewWithBytes(NULL, bytes, length);
