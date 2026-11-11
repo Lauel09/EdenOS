@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>org.ravyn.d10</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>exec &gt; /dev/console 2&gt;&amp;1; /bin/sleep 20; echo D10-REPORT-1; /bin/launchctl list; /bin/ps axo pid,ppid,stat,command; /bin/sleep 30; echo D10-REPORT-2; /bin/ps axo pid,stat,command; echo D10-DONE</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+</dict>
+</plist>

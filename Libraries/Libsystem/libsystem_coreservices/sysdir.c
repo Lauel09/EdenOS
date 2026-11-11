@@ -33,8 +33,6 @@
 #include <limits.h>
 #include <unistd.h>
 
-#define ITER_ALL_DOMAINS    0x80000000
-#define ITER_ALL_APPS       0x40000000
 
 static const char* _base_paths[__SYSDIR_DIRECTORY_MAX] = {
     "NULL",
@@ -82,27 +80,6 @@ sysdir_get_next_search_path_enumeration(
 
 
 
-static sysdir_search_path_domain_mask_t
-_next_domain(sysdir_search_path_domain_mask_t domain)
-{
-    int all_domains = domain & 0x8000;
-    sysdir_search_path_domain_mask_t next = 0;
-
-    if (!all_domains)
-        return 0; /* there is no next domain */
-
-    domain &= 0x000F;
-    switch (domain) {
-        case SYSDIR_DOMAIN_MASK_USER:
-            next = SYSDIR_DOMAIN_MASK_LOCAL | all_domains; break;
-        case SYSDIR_DOMAIN_MASK_LOCAL:
-            next = SYSDIR_DOMAIN_MASK_NETWORK | all_domains; break;
-        case SYSDIR_DOMAIN_MASK_NETWORK:
-            next = SYSDIR_DOMAIN_MASK_SYSTEM | all_domains; break;
-        default: break;
-    }
-    return next;
-}
 
 static char*
 _domain_path(sysdir_search_path_domain_mask_t mask)
@@ -141,14 +118,56 @@ _prepend_next_root(char* path)
 }
     
 
+/*
+ * Enumeration state (opaque to callers; non-zero while entries remain):
+ *   bits  0-7   directory (including the ALL_* expansions, 100/101)
+ *   bits 16-19  domains still to visit (user, local, network, system bits)
+ *   bits 20-23  position inside an ALL_* expansion
+ *   bit  31     "last entry already returned"
+ * Only the four real domain bits of the caller's mask matter, so masks such
+ * as NSAllDomainsMask & ~NSUserDomainMask (launchctl's "-D all") work.
+ * Domain-major order: each domain yields every directory of an expansion.
+ */
+#define ST_DIR(s)       ((sysdir_search_path_directory_t)((s) & 0xFF))
+#define ST_DOMAINS(s)   (((s) >> 16) & 0xF)
+#define ST_SUB(s)       (((s) >> 20) & 0xF)
+#define ST_DONE         0x80000000u
+#define ST_MAKE(d, m, sub) ((sysdir_search_path_enumeration_state) \
+        ((unsigned)(d) | ((unsigned)(m) << 16) | ((unsigned)(sub) << 20)))
+
+static const sysdir_search_path_directory_t _all_apps[] = {
+    SYSDIR_DIRECTORY_APPLICATION, SYSDIR_DIRECTORY_ADMIN_APPLICATION,
+    SYSDIR_DIRECTORY_DEVELOPER_APPLICATION, SYSDIR_DIRECTORY_DEMO_APPLICATION,
+};
+static const sysdir_search_path_directory_t _all_libs[] = {
+    SYSDIR_DIRECTORY_LIBRARY, SYSDIR_DIRECTORY_DEVELOPER,
+};
+
+static int
+_has_entry(sysdir_search_path_directory_t dir, sysdir_search_path_domain_mask_t domain)
+{
+    if (dir == SYSDIR_DIRECTORY_USER)
+        return domain != SYSDIR_DOMAIN_MASK_USER;
+    if (domain != SYSDIR_DOMAIN_MASK_USER &&
+        (dir == SYSDIR_DIRECTORY_DOCUMENT || dir == SYSDIR_DIRECTORY_DESKTOP ||
+         dir == SYSDIR_DIRECTORY_AUTOSAVED_INFORMATION ||
+         dir == SYSDIR_DIRECTORY_DOWNLOADS || dir == SYSDIR_DIRECTORY_MOVIES ||
+         dir == SYSDIR_DIRECTORY_MUSIC || dir == SYSDIR_DIRECTORY_PICTURES ||
+         dir == SYSDIR_DIRECTORY_SHARED_PUBLIC))
+        return 0;
+    return 1;
+}
+
 sysdir_search_path_enumeration_state
 sysdir_start_search_path_enumeration(
         sysdir_search_path_directory_t dir,
         sysdir_search_path_domain_mask_t domain_mask)
 {
-    if (domain_mask == SYSDIR_DOMAIN_MASK_ALL)
-        return ITER_ALL_DOMAINS | (SYSDIR_DOMAIN_MASK_USER << 16) | dir;
-    return (domain_mask << 16) | dir;
+    unsigned domains = (unsigned)domain_mask & 0xF;
+
+    if (domains == 0 || dir <= 0 || dir >= __SYSDIR_DIRECTORY_MAX)
+        return 0;
+    return ST_MAKE(dir, domains, 0);
 }
 
 sysdir_search_path_enumeration_state
@@ -156,75 +175,53 @@ sysdir_get_next_search_path_enumeration(
         sysdir_search_path_enumeration_state state,
         char* path)
 {
-    sysdir_search_path_enumeration_state next_state = 0; /* end of search */
-    sysdir_search_path_directory_t dir = (state & 0xFFFF);
-    sysdir_search_path_domain_mask_t domain_mask = (state & 0xFFFF0000) >> 16;
-    int has_entry = 1;
-    sysdir_search_path_enumeration_state state_flags = 0;
-    
     if (path)
-        memset(path, 0, PATH_MAX);
+        path[0] = '\0';
 
-    if ((domain_mask == SYSDIR_DOMAIN_MASK_USER && dir == SYSDIR_DIRECTORY_USER)
-        || ((domain_mask & 0x000f) != SYSDIR_DOMAIN_MASK_USER
-         && (dir == SYSDIR_DIRECTORY_DOCUMENT ||
-             dir == SYSDIR_DIRECTORY_DESKTOP ||
-             dir == SYSDIR_DIRECTORY_AUTOSAVED_INFORMATION ||
-             dir == SYSDIR_DIRECTORY_DOWNLOADS ||
-             dir == SYSDIR_DIRECTORY_MOVIES ||
-             dir == SYSDIR_DIRECTORY_MUSIC ||
-             dir == SYSDIR_DIRECTORY_PICTURES ||
-             dir == SYSDIR_DIRECTORY_SHARED_PUBLIC))) {
-        has_entry = 0;
-    }
-    else if (dir == SYSDIR_DIRECTORY_ALL_APPLICATIONS) {
-        dir = SYSDIR_DIRECTORY_APPLICATION;
-        domain_mask = SYSDIR_DOMAIN_MASK_USER | ITER_ALL_DOMAINS >> 16
-            | ITER_ALL_APPS >> 16;
-        state_flags = ITER_ALL_APPS|ITER_ALL_DOMAINS;
-    }
-    else if (dir == SYSDIR_DIRECTORY_ALL_LIBRARIES) {
-        dir = SYSDIR_DIRECTORY_LIBRARY;
-        domain_mask = SYSDIR_DOMAIN_MASK_ALL;
-    } else {
-        state_flags = (state & 0xF0000000);
-    }
+    while (state != 0 && !(state & ST_DONE)) {
+        sysdir_search_path_directory_t dir = ST_DIR(state);
+        unsigned domains = ST_DOMAINS(state), sub = ST_SUB(state), nsub = 0;
+        sysdir_search_path_directory_t actual = dir;
+        sysdir_search_path_domain_mask_t cur;
+        sysdir_search_path_enumeration_state next;
 
-    if (path && has_entry) {
-        int path_len = _prepend_next_root(path);
-        char* p = _domain_path(domain_mask);
-        if (p) {
-            strncat(path, p, PATH_MAX - path_len - 1);
-            path_len += strlen(p);
+        if (domains == 0)
+            break;
+        cur = (sysdir_search_path_domain_mask_t)(domains & (~domains + 1));
+        if (dir == SYSDIR_DIRECTORY_ALL_APPLICATIONS) {
+            nsub = sizeof(_all_apps) / sizeof(_all_apps[0]);
+            actual = _all_apps[sub];
+        } else if (dir == SYSDIR_DIRECTORY_ALL_LIBRARIES) {
+            nsub = sizeof(_all_libs) / sizeof(_all_libs[0]);
+            actual = _all_libs[sub];
         }
-        if (path_len + 1 < PATH_MAX - 1)
-            path[path_len++] = '/';
-        strncat(path, _base_paths[dir], PATH_MAX - path_len - 1);
-    }
 
-    sysdir_search_path_domain_mask_t next_domain = _next_domain(domain_mask);
-    if (next_domain) {
-        next_state = next_domain << 16 | state_flags | dir;
-    }
-    else if (state_flags & ITER_ALL_APPS) {
-        switch (dir) {
-            case SYSDIR_DIRECTORY_APPLICATION:
-                next_state = ITER_ALL_DOMAINS | SYSDIR_DOMAIN_MASK_USER << 16
-                    | SYSDIR_DIRECTORY_DEMO_APPLICATION | ITER_ALL_APPS;
-                break;
-            case SYSDIR_DIRECTORY_DEMO_APPLICATION:
-                next_state = ITER_ALL_DOMAINS | SYSDIR_DOMAIN_MASK_USER << 16
-                    | SYSDIR_DIRECTORY_DEVELOPER_APPLICATION | ITER_ALL_APPS;
-                break;
-            case SYSDIR_DIRECTORY_DEVELOPER_APPLICATION:
-                next_state = ITER_ALL_DOMAINS | SYSDIR_DOMAIN_MASK_USER << 16
-                    | SYSDIR_DIRECTORY_ADMIN_APPLICATION | ITER_ALL_APPS;
-                break;
-            default: break;
+        if (nsub && sub + 1 < nsub)
+            next = ST_MAKE(dir, domains, sub + 1);
+        else if (domains & ~(unsigned)cur)
+            next = ST_MAKE(dir, domains & ~(unsigned)cur, 0);
+        else
+            next = 0;
+
+        if (_has_entry(actual, cur)) {
+            if (path) {
+                int path_len = _prepend_next_root(path);
+                path[path_len] = '\0';
+                char* p = _domain_path(cur);
+                if (p) {
+                    strncat(path, p, PATH_MAX - path_len - 1);
+                    path_len += strlen(p);
+                }
+                if (path_len + 1 < PATH_MAX - 1)
+                    path[path_len++] = '/';
+                path[path_len] = '\0';
+                strncat(path, _base_paths[actual], PATH_MAX - path_len - 1);
+            }
+            return next ? next : (ST_DONE | dir);
         }
+        state = next;
     }
-
-    return next_state;
+    return 0;
 }
 
 /*
@@ -252,64 +249,52 @@ NSGetNextSearchPathEnumeration(NSSearchPathEnumerationState state, char *path)
 #if TEST
 #include <assert.h>
 
-int main(int argc, char** argv)
+/* Apple's loop: every non-zero return carries a path. */
+static int
+collect(sysdir_search_path_directory_t dir, sysdir_search_path_domain_mask_t mask,
+        char out[][PATH_MAX], int max)
 {
     char path[PATH_MAX];
-    sysdir_search_path_enumeration_state state = 0;
-    sysdir_search_path_directory_t dir = 0;
-    sysdir_search_path_domain_mask_t domain = 0;
-
-    printf("T1: get applications directories - ");
-    state = sysdir_start_search_path_enumeration(SYSDIR_DIRECTORY_APPLICATION,
-                                                 SYSDIR_DOMAIN_MASK_ALL);
-    assert(state == 0x80010001);
-    
-    do {
-        state = sysdir_get_next_search_path_enumeration(state, path);
-        printf("%s ", path);
-        assert(state & ITER_ALL_DOMAINS || state == 0);
-    } while(state != 0);
-    printf("\n");
-
-
-    printf("T2: get desktop directories - ");
-    state = sysdir_start_search_path_enumeration(SYSDIR_DIRECTORY_DESKTOP,
-                                                 SYSDIR_DOMAIN_MASK_ALL);
-    assert(state == 0x8001000C);
-    
-    do {
-        state = sysdir_get_next_search_path_enumeration(state, path);
-        printf("%s ", path);
-        assert(state & ITER_ALL_DOMAINS || state == 0);
-    } while(state != 0);
-    printf("\n");
-
-
-    printf("T3: get system library directories - ");
-    state = sysdir_start_search_path_enumeration(SYSDIR_DIRECTORY_LIBRARY,
-                                                 SYSDIR_DOMAIN_MASK_SYSTEM);    
-    state = sysdir_get_next_search_path_enumeration(state, path);
-    printf("%s ", path);
-    assert(state == 0);
-    printf("\n");
-
-    printf("T4: get user cache directories - ");
-    state = sysdir_start_search_path_enumeration(SYSDIR_DIRECTORY_CACHES,
-                                                 SYSDIR_DOMAIN_MASK_USER);    
-    state = sysdir_get_next_search_path_enumeration(state, path);
-    printf("%s ", path);
-    assert(state == 0);
-    printf("\n");
-
-    printf("T5: get all application directories - ");
-    state = sysdir_start_search_path_enumeration(SYSDIR_DIRECTORY_ALL_APPLICATIONS,
-                                                 SYSDIR_DOMAIN_MASK_ALL);
-    do {
-        state = sysdir_get_next_search_path_enumeration(state, path);
-        printf("%s ", path);
-        assert(state & ITER_ALL_DOMAINS || state == 0);
-    } while(state != 0);
-    printf("\n");
+    int n = 0;
+    sysdir_search_path_enumeration_state st = sysdir_start_search_path_enumeration(dir, mask);
+    while ((st = sysdir_get_next_search_path_enumeration(st, path)) != 0) {
+        assert(path[0] != '\0');
+        if (n < max)
+            strcpy(out[n], path);
+        n++;
+    }
+    return n;
 }
 
+int main(int argc, char** argv)
+{
+    char p[8][PATH_MAX];
+    int n;
+
+    n = collect(SYSDIR_DIRECTORY_LIBRARY, SYSDIR_DOMAIN_MASK_SYSTEM, p, 8);
+    assert(n == 1 && strcmp(p[0], "/System/Library") == 0);
+
+    n = collect(SYSDIR_DIRECTORY_LIBRARY,
+        SYSDIR_DOMAIN_MASK_LOCAL | SYSDIR_DOMAIN_MASK_SYSTEM, p, 8);
+    for (int i = 0; i < n && i < 8; i++)
+        printf("local|system: %s\n", p[i]);
+    assert(n == 2 && strcmp(p[0], "/Library") == 0 &&
+        strcmp(p[1], "/System/Library") == 0);
+
+    /* launchctl "-D all" for the System session: NSAllDomainsMask & ~User. */
+    n = collect(SYSDIR_DIRECTORY_LIBRARY, 0xFFFE, p, 8);
+    assert(n == 3 && strcmp(p[0], "/Library") == 0 &&
+        strcmp(p[1], "/Network/Library") == 0 &&
+        strcmp(p[2], "/System/Library") == 0);
+
+    n = collect(SYSDIR_DIRECTORY_DESKTOP, SYSDIR_DOMAIN_MASK_SYSTEM, p, 8);
+    assert(n == 0);
+
+    n = collect(SYSDIR_DIRECTORY_APPLICATION, SYSDIR_DOMAIN_MASK_ALL, p, 8);
+    for (int i = 0; i < n && i < 8; i++)
+        printf("%s\n", p[i]);
+    assert(n >= 3);
+    printf("sysdir tests passed\n");
+    return 0;
+}
 #endif

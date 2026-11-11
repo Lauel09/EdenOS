@@ -1,15 +1,19 @@
 SUBDIR =
 MK_WERROR = no
+# os_transaction.m is plain ObjC on libobjc; do not pull in Foundation.
+MK_OBJC_RUNTIME = no
 LIB = xpc
 SRCS = mpack.c \
 	xpc_array.c \
 	xpc_connection.c \
 	xpc_dictionary.c \
 	xpc_misc.c \
+	xpc_globals.c \
 	xpc_pipe.c \
 	xpc_type.c \
 	xpc_runtime.c \
-	transports/mach.c
+	transports/mach.c \
+	os_transaction.m
 
 SLF = /System/Library/Frameworks
 CFLAGS = -DXPC_DEBUG -DMACH -D__APPLE__ -g -O0 -fblocks \
@@ -39,6 +43,8 @@ ${.OBJDIR}/lib${LIB}.dylib: lib${LIB}.a
 	${CC} -fuse-ld=${LD} -shared -dylib -o ${.TARGET} \
 	  -Wl,-force_load,${.OBJDIR}/lib${LIB}.a ${LDFLAGS}
 	mkdir -p ${RAVYN_SDKROOT}/usr/lib/system ${SYSROOT_DIR}/usr/lib/system
+	mkdir -p ${RAVYN_SDKROOT}/usr/include/os
+	cp -f ${.CURDIR}/os/transaction_private.h ${RAVYN_SDKROOT}/usr/include/os/
 	cp -f ${.TARGET} ${RAVYN_SDKROOT}/usr/lib/system/
 	rm -f ${RAVYN_SDKROOT}/usr/lib/system/libxpc.tbd
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/system/

@@ -50,7 +50,7 @@ MAKEOBJDIRPREFIX = ${ROOT_BINARY_DIR}
 # Frameworks (CoreFoundation) must finish before BSD.  Frameworks itself
 # depends on Libraries (see below).
 world: version Developer Kernel Libraries/libfirehose_kernel Libraries \
-	Frameworks BSD cftest
+	Frameworks BSD cftest rngtest
 
 # ------------------------------------------------------------------------
 
@@ -200,5 +200,14 @@ ${SYSROOT_DIR}/usr/local/bin/cftest: ${CFTEST_SRC} Frameworks
 	  -o ${.TARGET} ${CFTEST_SRC} -framework CoreFoundation
 
 cftest: ${SYSROOT_DIR}/usr/local/bin/cftest
+
+# D10: arc4random/getentropy draw real kernel entropy in the guest.
+RNGTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/rngtest.c
+${SYSROOT_DIR}/usr/local/bin/rngtest: ${RNGTEST_SRC} Libraries
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${RNGTEST_SRC}
+
+rngtest: ${SYSROOT_DIR}/usr/local/bin/rngtest
 
 .include "./BSD/share/mk/bsd.subdir.mk"

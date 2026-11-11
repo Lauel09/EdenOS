@@ -87,17 +87,20 @@ def kstacks(debugger, command, result, internal_dict):
         out.append("== pid %d %s p_stat=%d" % (pid, comm, stat))
         task = pd.GetChildMemberWithName("task").Cast(task_ptr_type)
         if task.GetValueAsUnsigned():
-            head = task.Dereference().GetChildMemberWithName("threads")
-            head_addr = head.GetLoadAddress()
-            nxt = head.GetChildMemberWithName("next").GetValueAsUnsigned()
+            task_t = task.GetType().GetPointeeType()
+            th_off = [task_t.GetFieldAtIndex(k).GetOffsetInBytes()
+                      for k in range(task_t.GetNumberOfFields())
+                      if task_t.GetFieldAtIndex(k).GetName() == "threads"][0]
+            head_addr = task.GetValueAsUnsigned() + th_off
+            nxt = _u64(process, head_addr)
             nthr = 0
             while nxt and nxt != head_addr and nthr < 64:
                 nthr += 1
-                th = target.CreateValueFromAddress("t", lldb.SBAddress(nxt - tt_off, target), thread_type)
+                th = target.CreateValueFromAddress("t", lldb.SBAddress(nxt, target), thread_type)
                 state = th.GetChildMemberWithName("state").GetValueAsUnsigned()
                 wev = th.GetChildMemberWithName("wait_event").GetValueAsUnsigned()
                 ks = th.GetChildMemberWithName("kernel_stack").GetValueAsUnsigned()
-                out.append("  thread 0x%x state=0x%x wait_event=%s" % (nxt - tt_off, state, _sym(target, wev) if wev else "0"))
+                out.append("  thread 0x%x state=0x%x wait_event=%s" % (nxt, state, _sym(target, wev) if wev else "0"))
                 if ks:
                     iks = ks + kss - tks_type.GetByteSize() + machine_off
                     kv = target.CreateValueFromAddress("k", lldb.SBAddress(iks, target), ks_type)
@@ -112,7 +115,8 @@ def kstacks(debugger, command, result, internal_dict):
                         if not ret:
                             break
                         out.append("    " + _sym(target, ret))
-                nxt = _u64(process, nxt)
+                # XNU queue_enter() links element pointers, not chain fields.
+                nxt = _u64(process, nxt + tt_off)
         p = pd.GetChildMemberWithName("p_list").GetChildMemberWithName("le_next")
     result.AppendMessage("\n".join(out))
 
