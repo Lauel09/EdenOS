@@ -28,6 +28,7 @@
 #include <IOKit/system.h>
 #include <IOKit/IORegistryEntry.h>
 #include <IOKit/IODeviceTreeSupport.h>
+#include <IOKit/rtc/IORTCController.h>
 #include <IOKit/platform/ApplePlatformExpert.h>
 #include <IOKit/pci/IOPCIDevice.h>
 #include <IOKit/pci/IOPCIConfigurator.h>
@@ -696,3 +697,29 @@ IOReturn ACPIPlatformExpert::handleInterrupt(void *refCon, IOService *nub, int s
     return ret;
 }
 
+
+
+/* The RTC driver (ACPIRTC) publishes itself as the "IORTC" resource. */
+static IORTC *
+copyRTC(void)
+{
+    IOService *resources = IOService::getResourceService();
+    if (resources == NULL)
+        return NULL;
+    return OSDynamicCast(IORTC, resources->getProperty("IORTC"));
+}
+
+long
+ACPIPlatformExpert::getGMTTimeOfDay( void )
+{
+    IORTC *rtc = copyRTC();
+    return rtc ? rtc->getGMTTimeOfDay() : 0;
+}
+
+void
+ACPIPlatformExpert::setGMTTimeOfDay( long secs )
+{
+    IORTC *rtc = copyRTC();
+    if (rtc)
+        rtc->setGMTTimeOfDay(secs);
+}

@@ -63,17 +63,32 @@ void iokit_post_constructor_init(void);
 #include <kern/clock.h>
 #include <sys/time.h>
 
+/*
+ * ravynOS: under emulation the ACPI platform expert can publish IORTC after
+ * the 30 s wait below, and the calendar then stayed at 1970.  If the RTC was
+ * not there in time, set the calendar again once it is published.
+ */
+static bool
+IOKitLateRTCHandler(void * target __unused, void * refCon __unused,
+    IOService * newService __unused, IONotifier * notifier)
+{
+	clock_initialize_calendar();
+	notifier->remove();
+	return true;
+}
+
 void
 IOKitInitializeTime( void )
 {
 	mach_timespec_t         t;
+	IOService *             rtc = NULL;
 
 	t.tv_sec = 30;
 	t.tv_nsec = 0;
 
 // RTC is not present on this target
 #ifndef BCM2837
-	IOService::waitForService(
+	rtc = IOService::waitForService(
 		IOService::resourceMatching("IORTC"), &t );
 #endif
 #if defined(__i386__) || defined(__x86_64__)
@@ -82,6 +97,14 @@ IOKitInitializeTime( void )
 #endif
 
 	clock_initialize_calendar();
+
+#ifndef BCM2837
+	if (rtc == NULL) {
+		IOService::addMatchingNotification(gIOPublishNotification,
+		    IOService::resourceMatching("IORTC"),
+		    &IOKitLateRTCHandler, NULL, NULL, 0);
+	}
+#endif
 }
 
 void

@@ -191,6 +191,11 @@ protected:
                                          bool enable);
 
     virtual const char * deleteList( void );
+
+    /* The calendar clock: XNU's IOKitInitializeTime() reads it through the
+     * platform expert, whose default returns 0 (boots started in 1970). */
+    virtual long getGMTTimeOfDay( void ) APPLE_KEXT_OVERRIDE;
+    virtual void setGMTTimeOfDay( long secs ) APPLE_KEXT_OVERRIDE;
     virtual const char * excludeList( void );
 
 public:
