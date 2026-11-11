@@ -530,8 +530,14 @@ CFStringRef CFCopyTypeIDDescription(CFTypeID type) {
 
 static CFTypeRef _CFRetain(CFTypeRef cf, Boolean tryR);
 
+extern id objc_retain(id);
+extern void objc_release(id);
+
 CFTypeRef CFRetain(CFTypeRef cf) {
     if (NULL == cf) { CRSetCrashLogMessage("*** CFRetain() called with NULL ***"); HALT; }
+    /* An ObjC object in a CF container keeps its ObjC retain count; bumping
+     * CF bits in its ivars left NSMutableDictionary values unretained. */
+    if (__CFIsObjCObject(cf)) return (CFTypeRef)objc_retain((id)cf);
     if (cf) __CFGenericAssertIsCF(cf);
     return _CFRetain(cf, false);
 }
@@ -545,6 +551,7 @@ static void _CFRelease(CFTypeRef cf);
 
 void CFRelease(CFTypeRef cf) {
     if (NULL == cf) { CRSetCrashLogMessage("*** CFRelease() called with NULL ***"); HALT; }
+    if (__CFIsObjCObject(cf)) { objc_release((id)cf); return; }
 #if 0
     void **addrs[2] = {&&start, &&end};
     start:;
@@ -669,8 +676,29 @@ static uint64_t __CFGetFullRetainCount(CFTypeRef cf) {
 #endif
 }
 
+static CFIndex __CFGetRetainCountGuts(CFTypeRef cf);
+
 CFIndex CFGetRetainCount(CFTypeRef cf) {
     if (NULL == cf) { CRSetCrashLogMessage("*** CFGetRetainCount() called with NULL ***"); HALT; }
+    if (__CFIsObjCObject(cf)) return (CFIndex)((NSUInteger (*)(id, SEL))objc_msgSend)((id)cf, @selector(retainCount));
+    return __CFGetRetainCountGuts(cf);
+}
+
+/* For the bridged ObjC classes (NSCFString): CF's own count, no ObjC
+ * dispatch, as Apple's CF provides. */
+CF_EXPORT CFTypeRef _CFNonObjCRetain(CFTypeRef cf) {
+    return _CFRetain(cf, false);
+}
+
+CF_EXPORT void _CFNonObjCRelease(CFTypeRef cf) {
+    _CFRelease(cf);
+}
+
+CF_EXPORT CFIndex _CFNonObjCGetRetainCount(CFTypeRef cf) {
+    return __CFGetRetainCountGuts(cf);
+}
+
+static CFIndex __CFGetRetainCountGuts(CFTypeRef cf) {
     uint32_t cfinfo = *(uint32_t *)&(((CFRuntimeBase *)cf)->_cfinfo);
     if (cfinfo & 0x800000) { // custom ref counting for object
         CFTypeID typeID = (cfinfo >> 8) & 0x03FF; // mask up to 0x0FFF
@@ -712,6 +740,8 @@ Boolean CFEqual(CFTypeRef cf1, CFTypeRef cf2) {
     if (NULL == cf1) { CRSetCrashLogMessage("*** CFEqual() called with NULL first argument ***"); HALT; }
     if (NULL == cf2) { CRSetCrashLogMessage("*** CFEqual() called with NULL second argument ***"); HALT; }
     if (cf1 == cf2) return true;
+    if (__CFIsObjCObject(cf1)) return (Boolean)((BOOL (*)(id, SEL, id))objc_msgSend)((id)cf1, @selector(isEqual:), (id)cf2);
+    if (__CFIsObjCObject(cf2)) return (Boolean)((BOOL (*)(id, SEL, id))objc_msgSend)((id)cf2, @selector(isEqual:), (id)cf1);
     CFTYPE_OBJC_FUNCDISPATCH1(Boolean, cf1, isEqual:, cf2);
     CFTYPE_OBJC_FUNCDISPATCH1(Boolean, cf2, isEqual:, cf1);
     __CFGenericAssertIsCF(cf1);
@@ -725,6 +755,7 @@ Boolean CFEqual(CFTypeRef cf1, CFTypeRef cf2) {
 
 CFHashCode CFHash(CFTypeRef cf) {
     if (NULL == cf) { CRSetCrashLogMessage("*** CFHash() called with NULL ***"); HALT; }
+    if (__CFIsObjCObject(cf)) return (CFHashCode)((NSUInteger (*)(id, SEL))objc_msgSend)((id)cf, @selector(hash));
     CFTYPE_OBJC_FUNCDISPATCH0(CFHashCode, cf, hash);
     __CFGenericAssertIsCF(cf);
     CFHashCode (*hash)(CFTypeRef cf) = __CFRuntimeClassTable[__CFGenericTypeID_inline(cf)]->hash; 

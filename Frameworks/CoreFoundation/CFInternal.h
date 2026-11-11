@@ -587,6 +587,30 @@ extern uintptr_t __CFRuntimeObjCClassTable[__CFRuntimeClassTableSize];
 #define CF_IS_OBJC(typeID, obj) (obj && (*(uintptr_t *)obj) \
     && (typeID < __CFRuntimeClassTableSize) \
     && (*(uintptr_t *)obj == __CFRuntimeObjCClassTable[typeID]))
+/*
+ * True when cf is an Objective-C object rather than a CF instance -- Apple's
+ * sense of "is ObjC".  A CF instance is a CFSTR constant, a static instance
+ * whose isa is not set yet, or an object whose isa is its type's CF class or
+ * bridged ObjC class.  Anything else (an NSObject, whose cfinfo ivar holds
+ * type ID 0; a Foundation class that is not toll-free bridged; a tagged
+ * pointer) is ObjC and must get -retain/-release/-hash/-isEqual:.
+ * NOTE: CF_IS_OBJC above still uses the older, inverted test, and
+ * CF_OBJC_FUNCDISPATCHV drops the message result; see PostD7Plan.md.
+ */
+extern int __CFConstantStringClassReference[];
+CF_INLINE Boolean __CFIsObjCObject(const void *cf) {
+    if (cf == NULL) return false;
+    if ((uintptr_t)cf & 1) return true;	/* tagged pointer */
+    uintptr_t isa = *(const uintptr_t *)cf;
+    if (isa == 0 || isa == (uintptr_t)&__CFConstantStringClassReference) return false;
+    uint32_t info = *(const uint32_t *)&(((const CFRuntimeBase *)cf)->_cfinfo);
+    CFTypeID t = (info >> 8) & 0x03FF;
+    if (t == 0 || t >= __CFRuntimeClassTableSize) return true;
+    if (isa == __CFRuntimeObjCClassTable[t]) return false;
+    if (isa == (uintptr_t)_CFRuntimeGetClassWithTypeID(t)) return false;
+    return true;
+}
+
 #define __CFISAForTypeID(t) (t < __CFRuntimeClassTableSize \
     ? __CFRuntimeObjCClassTable[t] \
         ? (uintptr_t)__CFRuntimeObjCClassTable[t] \
