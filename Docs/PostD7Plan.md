@@ -41,7 +41,7 @@ Existing conflicts with the policy, each needing a real replacement:
 | Item | Conflict | Replaced by |
 |---|---|---|
 | `ccrng` zero-fill and `_ccrng_uniform` returning 0 | Fake success | Real entropy, before D10 daemons |
-| `init_pre_kevent()` shell route | Not Apple's launchctl route | **Removed** (`b465a5e817`); D9b gate still blocked in launchd job exec |
+| `init_pre_kevent()` shell route | Not Apple's launchctl route | **Removed** (`b465a5e817`); D9b gate passed 2026-11-11 |
 | JSON `launchctl` + jansson | Not Apple's plist format | **Dropped**; Apple's plist `launchctl` now builds as `/bin/launchctl` |
 | `-undefined dynamic_lookup` in launchd | Hides missing symbols | D9b audit shows launchd zero unresolved; flag still present |
 | `init/init.c` audit path | Duplicated launchctl's route | **Removed from SRCS** (`b465a5e817`) |
@@ -49,6 +49,8 @@ Existing conflicts with the policy, each needing a real replacement:
 | 40 lazy IOKit imports: `IOCreatePlugInInterfaceForService`/`IODestroyPlugInInterface`; `IOHIDEvent`/`IOHIDServiceClient`/`IOHIDEventSystemClient` and private HID helpers; `_CFXPC*`, `___CFRunLoopSetOptionsReason`, `_CFURLResourceIsReachable`; `_CC_SHA256_*`; `_getdirentries_is_not_available_when_64_bit_inodes_are_in_effect` (`IOCFURLAccess.c:407`) | Lazy binds fail only when called, but those paths are untested | Provide real implementations or remove the call paths |
 | libdyld lazy imports: `_cc_clear`, `_ccdigest_*`, `_ccsha*_di` | Corecrypto used by digest paths, likely the shared cache | Userland corecrypto before enabling the shared cache |
 | Empty stubs in `Libraries/Libsystem/stubs.c`: libtrace, libSC_info, cc_atfork, keymgr | Initializers/atfork hooks are no-ops, not Apple behavior | Needs real implementation or a written justification |
+| launchd `waitpid_loop()` (`waitpid(-1, WNOWAIT)` thread) | FreeBSD-era addition; `EINVAL` on XNU, spun all boot | **Removed** (`5fe9a5bf25`); XNU reaps orphans, launchd reaps jobs from `EVFILT_PROC` |
+| liblaunch `launch_msg` over MIG `ipc_request` | Not Apple's 842 socket transport | Kept (launchd serves it); double free fixed (`ef65903394`); revisit with D11 XPC |
 
 ## 3. Proposed milestones
 
