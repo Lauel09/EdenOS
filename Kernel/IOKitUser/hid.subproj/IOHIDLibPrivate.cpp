@@ -49,6 +49,10 @@ CF_INLINE AbsoluteTime __CFUInt64ToAbsoluteTime(uint64_t x) {
 
 extern "C" CFArrayRef IOHIDElementGetChildren(IOHIDElementRef element);
 
+/* IOKit's own copy of the HID debug mask.  The kext defines a different
+ * symbol for its private use; user space needs this one at load time. */
+extern "C" uint32_t gIOHIDDebugConfig = 0;
+
 void _IOObjectCFRelease(        CFAllocatorRef          allocator  __unused, 
                                 const void *            value)
 {
