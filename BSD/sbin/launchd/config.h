@@ -3,10 +3,12 @@
 
 #include <TargetConditionals.h>
 
+#ifndef HAVE_QUARANTINE
 #if __has_include(<quarantine.h>)
 #define HAVE_QUARANTINE 1
 #else
 #define HAVE_QUARANTINE 0
+#endif
 #endif
 
 #if __has_include(<responsibility.h>)
@@ -15,10 +17,12 @@
 #define HAVE_RESPONSIBILITY 0
 #endif
 
+#ifndef HAVE_SANDBOX
 #if __has_include(<sandbox.h>)
 #define HAVE_SANDBOX 1
 #else
 #define HAVE_SANDBOX 0
+#endif
 #endif
 
 /* D9b: libauditd is not built in this sysroot yet (D10).  Keep its
