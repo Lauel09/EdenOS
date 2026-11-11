@@ -938,6 +938,13 @@ launch_msg_internal(launch_data_t d)
 		&reply_fdsCnt,
 		0);
 
+	/* job.defs declares `request : pointer_t, dealloc`, so the send handed
+	 * the region to the kernel.  Freeing it again below unmapped whatever
+	 * the kernel placed there next -- the reply -- and launchctl faulted
+	 * on the response.  (A send that fails before copyin leaks it instead.)
+	 */
+	request = 0;
+
 	if (kr != KERN_SUCCESS)
 		goto out_bad;
 
@@ -958,13 +965,22 @@ launch_msg_internal(launch_data_t d)
 
 	size_t dataoff = 0;
 	size_t fdoff = 0;
-	ldreply = launch_data_unpack((void *)reply, replyCnt, in_fds, nfds, &dataoff, &fdoff);
-	if (!ldreply) {
+	launch_data_t unpacked = launch_data_unpack((void *)reply, replyCnt, in_fds, nfds, &dataoff, &fdoff);
+	if (!unpacked) {
 		fprintf(stderr, "Invalid legacy IPC reply passed.");
+		mig_deallocate(reply, replyCnt);
 		goto out_bad;
 	}
 
-	mig_deallocate(request, requestCnt);
+	/* The unpacked tree lives inside the reply region.  Return a malloc'd
+	 * copy, as Apple's liblaunch does (launch_data_copy() of the received
+	 * message), so callers can launch_data_free() it; then drop the region.
+	 */
+	ldreply = launch_data_copy(unpacked);
+	mig_deallocate(reply, replyCnt);
+	if (reply_fds && reply_fdsCnt) {
+		mig_deallocate((vm_address_t)reply_fds, reply_fdsCnt);
+	}
 
 	return (ldreply);
 
