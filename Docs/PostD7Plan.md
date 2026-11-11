@@ -51,6 +51,9 @@ Existing conflicts with the policy, each needing a real replacement:
 | Empty stubs in `Libraries/Libsystem/stubs.c`: libtrace, libSC_info, cc_atfork, keymgr | Initializers/atfork hooks are no-ops, not Apple behavior | Needs real implementation or a written justification |
 | launchd `waitpid_loop()` (`waitpid(-1, WNOWAIT)` thread) | FreeBSD-era addition; `EINVAL` on XNU, spun all boot | **Removed** (`5fe9a5bf25`); XNU reaps orphans, launchd reaps jobs from `EVFILT_PROC` |
 | liblaunch `launch_msg` over MIG `ipc_request` | Not Apple's 842 socket transport | Kept (launchd serves it); double free fixed (`ef65903394`); revisit with D11 XPC |
+| CF `CF_IS_OBJC` / `CF_OBJC_FUNCDISPATCHV` | Inverted test (only NSCFString counts as ObjC) and the dispatched result is dropped; CF functions on Foundation-only objects read them as CF | Retain/release/hash/equal fixed (`0d477b9908`); full toll-free bridging needs Apple's predicate plus the CF-private selectors on Foundation classes |
+| CFNetwork, CoreGraphics | Headers only in the SDK (Foundation's public headers include them) | Build CFNetwork (Security, Kerberos) and CoreGraphics (Onyx2D, OpenGL) for D13 |
+| libm `ilogb(0)` | msun returns FreeBSD's `FP_ILOGB0` (-INT_MAX); math.h states macOS's INT_MIN | Make msun use macOS's values |
 
 ## 3. Proposed milestones
 

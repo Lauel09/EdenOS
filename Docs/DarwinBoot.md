@@ -2409,3 +2409,56 @@ Remaining XPC gaps (for apps, not this gate): released connections are never
 freed (no cancel/drain yet); no `xpc_main`/XPC services bundles; no
 `launch_activate_socket`; the transport is still the NextBSD mach.c framing,
 not Apple's wire format, so it only talks to itself.
+
+### 2026-11-11 — D12 GATE PASSED (Foundation builds; a Foundation tool runs in the guest)
+
+Command: `tools/xnu-boot.sh --boot-args -s --secs 300 --stop-on '^D12-END'
+--serial-input tools/tests/d12-serial.txt`. Audit: 69 images, load-time 0.
+QEMU ran 96s; no crash, no panic. Verbatim from the gate log:
+
+```
+pow=1448.154688 exp=2.718282 sin=0.841471 log=2.302585 cbrt=3.000000 modf=0.75/3.00 round=0 up=3.0 restored=0
+fdn: string       ok   ravyn-42-3.50
+fdn: case         ok   RAVYN-42-3.50
+fdn: split        ok   (
+fdn: dict         ok
+fdn: sort         ok   apple,fig,pear
+fdn: data         ok
+fdn: file         ok   ravyn-42-3.50
+fdn: plist        ok
+fdn: date         ok   2026-11-11 15:53:26 +0000
+fdn: exception    ok
+fdn: process      ok   fdntest
+FDN-OK
+FDNTEST-EXIT=0
+```
+
+(Host clock at the end of the run: 15:52:50 UTC.) D10 and D11 gates re-run
+with the same libraries: both pass, no crash.
+
+Each defect was found in the guest and fixed at its source:
+
+1. **libm was fake** (`a80d73547d`): every function was
+   `__builtin_<name>()`, which recurses; now FreeBSD msun plus macOS entry
+   points, Apple-ABI `fenv_t`/`_FE_DFL_ENV`, and a C99 `math.h`.
+2. **setjmp never returned** (`10a28b2fce`): `BRANCH_EXTERN` was `call`;
+   setjmp fell into longjmp. Every `@try` hung.
+3. **CF retained ObjC objects as CF objects** (`0d477b9908`): container
+   values were freed early. CFRetain/Release/Hash/Equal now forward ObjC
+   objects; `_CFNonObjC*` added for NSCFString.
+4. **No calendar time** (`7ba780f701`): the ACPI platform expert never asked
+   the RTC; boots began in 1970. Also re-set when IORTC is published late
+   (that late path has not yet fired in a test boot).
+5. **Foundation** (`9899461b5e`): `+alloc` skipped class clusters;
+   NSCFString parsed CF internals wrongly and had no-op retain/release;
+   `[NSString alloc]` made an untyped NSCFString; `-arguments` sent to a
+   class; `-forwardInvocation:` re-sent messages; a selector typo; `-raise`
+   over-released and logged every exception.
+6. **Image** (`0246a7c38e`): `/etc/master.passwd`, `/etc/passwd`; all
+   frameworks staged; seeded `libobjc.tbd` removed so links see the real
+   runtime.
+
+Known gaps (Docs/PostD7Plan.md): CF_IS_OBJC is still inverted and
+CF_OBJC_FUNCDISPATCHV discards results (toll-free bridging is one-way);
+CFNetwork and CoreGraphics ship headers only; `FP_ILOGB0` follows macOS while
+msun returns FreeBSD's value.
