@@ -42,6 +42,7 @@
 #include <uuid/uuid.h>
 #include <asl_private.h>
 #include <os/transaction_private.h>
+#include <vproc_priv.h>
 #include "daemon.h"
 
 #define LIST_SIZE_DELTA 256
@@ -1320,6 +1321,52 @@ asl_input_parse(const char *in, int len, char *rhost, uint32_t source)
 }
 
 #if !TARGET_OS_SIMULATOR
+void launchd_callback(struct timeval *when, pid_t from_pid, pid_t about_pid,
+    uid_t sender_uid, gid_t sender_gid, int priority, const char *from_name,
+    const char *about_name, const char *session_name, const char *msg);
+
+/*
+ * launchd keeps its own log records until a logger asks for them.  syslogd is
+ * that logger: drain the queue forever and feed each record through
+ * launchd_callback(), exactly as Apple's syslogd does.  With no records the
+ * MIG call parks until launchd has something to return.
+ */
+static void *
+launchd_log_drain_thread(void *arg)
+{
+	(void)arg;
+
+	for (;;) {
+		if (_vprocmgr_log_drain(NULL, NULL, launchd_callback) != NULL) {
+			/* launchd is not reachable yet; do not spin. */
+			sleep(1);
+		}
+	}
+
+	return NULL;
+}
+
+void
+launchd_log_drain_init(void)
+{
+	pthread_t t;
+	pthread_attr_t attr;
+
+	if (global.launchd_enabled == 0) {
+		return;
+	}
+
+	if (pthread_attr_init(&attr) != 0) {
+		return;
+	}
+
+	(void)pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+	if (pthread_create(&t, &attr, launchd_log_drain_thread, NULL) != 0) {
+		asldebug("launchd log drain thread creation failed\n");
+	}
+	(void)pthread_attr_destroy(&attr);
+}
+
 void
 launchd_callback(struct timeval *when, pid_t from_pid, pid_t about_pid, uid_t sender_uid, gid_t sender_gid, int priority, const char *from_name, const char *about_name, const char *session_name, const char *msg)
 {

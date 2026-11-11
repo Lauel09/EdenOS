@@ -107,6 +107,10 @@ int asl_action_close(void);
 static int activate_asl_action = 1;
 
 #if !TARGET_OS_SIMULATOR
+void launchd_log_drain_init(void);
+#endif
+
+#if !TARGET_OS_SIMULATOR
 /* Interactive Module */
 int remote_init(void);
 int remote_reset(void);
@@ -731,6 +735,12 @@ main(int argc, const char *argv[])
 	/* go to work */
 	asldebug("starting work queue\n");
 	dispatch_resume(global.work_queue);
+
+#if !TARGET_OS_SIMULATOR
+	asldebug("starting launchd log drain\n");
+	launchd_log_drain_init();
+#endif
+
 	dispatch_main();
 
 	/* NOTREACHED */
