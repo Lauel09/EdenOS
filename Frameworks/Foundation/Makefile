@@ -344,11 +344,13 @@ CXXFLAGS = -DTARGET_OS_BRIDGE=0 ${CFLAGS:N*-std=*}
 ACFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN}
 
 # We need to link this manually to avoid chicken & egg issue with ld wanting
-# to link against Foundation and libobjc :)
+# to link against Foundation and libobjc :)  Like macOS's Foundation, this
+# re-exports libobjc and CoreFoundation (clients of @"" need CF's
+# __CFConstantStringClassReference through -framework Foundation alone).
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -Wl,-current_version,1677.104.0 \
 	-Wl,-compatibility_version,300.0.0 -Xlinker -reexport-lobjc \
-	-F${RAVYN_SDKROOT}/System/Library/Frameworks -framework CoreFoundation \
-	-lSystem
+	-F${RAVYN_SDKROOT}/System/Library/Frameworks \
+	-Wl,-reexport_framework,CoreFoundation -lSystem
 
 .for file in NSProcessInfo NSStringsFileParser NSData NSNumberFormatter
 CFLAGS.${file}.o = -I${.CURDIR}/NSString
@@ -360,10 +362,20 @@ CFLAGS.forwarding.o = -I${ROOT_SOURCE_DIR}/Libraries/objc4 \
         -include${.CURDIR:H}/CoreFoundation/ForFoundationOnly.h
 SUBDIR =
 
+# NSGeometry.h imports <CoreGraphics/CGGeometry.h>, as Apple's does.  The
+# CoreGraphics library needs Onyx2D/OpenGL (D13); until it builds, the SDK
+# carries just the headers Foundation's public API includes.
+CG_SDK_HEADERS = CGGeometry.h CoreGraphicsExport.h
+CG_SDK_DIR = ${RAVYN_SDKROOT}/System/Library/Frameworks/CoreGraphics.framework/Headers
+
 fmwk-install-hook:
 .for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
 	mkdir -p ${dir}
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
+.endfor
+	mkdir -p ${CG_SDK_DIR}
+.for h in ${CG_SDK_HEADERS}
+	[ -f ${CG_SDK_DIR}/${h} ] || cp -f ${.CURDIR:H}/CoreGraphics/${h} ${CG_SDK_DIR}/
 .endfor
 
 .include <rvn.framework.mk>

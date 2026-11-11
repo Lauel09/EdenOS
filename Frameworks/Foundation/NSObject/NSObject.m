@@ -79,9 +79,10 @@ BOOL NSObjectIsKindOfClass(id object,Class kindOf) {
    return NSAllocateObject(self, 0, zone);
 }
 
-+(id)alloc {
-    return NSAllocateObject(self, 0, NULL);
-}
+/* No +alloc here: the runtime's +alloc is [self allocWithZone:nil], which
+ * class clusters (NSData, NSString, NSArray ...) override to return their
+ * concrete subclass.  An +alloc that called NSAllocateObject(self) directly
+ * handed out abstract instances ([NSMutableData new] -> abstract -length). */
 
 + (NSMethodSignature *) methodSignatureForSelector:(SEL) sel
 {
@@ -116,10 +117,6 @@ BOOL NSObjectIsKindOfClass(id object,Class kindOf) {
 		format:@"Class %s: no such selector: %s", 
 		class_getName(cls), sel_getName(sel)];
 	return nil;
-}
-
--(id)alloc {
-    return NSAllocateObject(self, 0, NULL);
 }
 
 +(NSInteger)version {
@@ -177,10 +174,9 @@ extern id NSObjCForward_stret(id self, SEL _cmd, ...);
 }
 
 -(void)forwardInvocation:(NSInvocation *)invocation {
-    id target = [invocation target];
-    SEL sel = [invocation selector];
-    printf("target %p %s sel %p %s\n", target, object_getClassName(target), sel, sel_getName(sel));
-    [invocation invoke];
+    /* NSObject's default, as on macOS: nobody handled the message.
+     * (Re-invoking it here sent the same unknown message again.) */
+    [self doesNotRecognizeSelector:[invocation selector]];
 }
 
 -(id)forwardSelector:(SEL)selector arguments:(void *)arguments {

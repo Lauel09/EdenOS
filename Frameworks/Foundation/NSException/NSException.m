@@ -159,13 +159,10 @@ id _NSRaiseException(id exception) {
    }
    [_callStack release];
    _callStack=[[NSThread callStackReturnAddresses] retain];
-   NSArray *stackTrace = [NSThread callStackSymbols];
-   NSCLog("%s: %s\n", [_name UTF8String], [_reason UTF8String]);
-   for(int i = 0; i < [stackTrace count]; ++i)
-    NSCLog("  %u. %s", i, [[stackTrace objectAtIndex:i] UTF8String]);
-   NSCLog("");
-   [stackTrace release];
-   //NSRaiseException(_name, self, nil, _reason);
+   /* As on macOS, raising does not log: a caught exception is silent and an
+    * uncaught one is reported by the uncaught-exception path.  (This used to
+    * print every exception and then release the autoreleased
+    * +callStackSymbols array it did not own.) */
    objc_exception_throw(self);
 }
 

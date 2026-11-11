@@ -118,6 +118,9 @@ ${.OBJDIR}/libobjc.A.dylib: lib${LIB}.a ${.OBJDIR}/libobjc-trampolines.dylib ${C
 	cp -f ${.TARGET} ${RAVYN_SDKROOT}/usr/lib/
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/
 	ln -sf libobjc.A.dylib ${RAVYN_SDKROOT}/usr/lib/libobjc.dylib
+	# The seeded macOS libobjc.tbd lacks this runtime's exports (NSObject's
+	# cfinfo ivar, lookUpImpOrForward); link against the real dylib.
+	rm -f ${RAVYN_SDKROOT}/usr/lib/libobjc.tbd ${RAVYN_SDKROOT}/usr/lib/libobjc.A.tbd
 	ln -sf libobjc.A.dylib ${SYSROOT_DIR}/usr/lib/libobjc.dylib
 
 #add_executable(objcdt STATIC

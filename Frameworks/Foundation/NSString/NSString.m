@@ -75,8 +75,11 @@ extern unichar *NSBytesToUnicode(const char *, NSUInteger, NSStringEncoding,
 @implementation NSString
 
 +allocWithZone:(NSZone *)zone {
+   /* A placeholder, like Apple's NSPlaceholderString: every initializer
+    * frees it and returns the real (CF) string.  A raw NSCFString here had
+    * no CF type ID, so retaining it before -init recursed forever. */
    if(self==objc_lookUpClass("NSString"))
-    return NSAllocateObject(objc_lookUpClass("NSCFString"),0,NULL);
+    return NSAllocateObject(objc_lookUpClass("NSString_placeholder"),0,NULL);
 
    return NSAllocateObject(self,0,zone);
 }

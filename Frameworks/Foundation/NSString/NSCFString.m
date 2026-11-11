@@ -35,30 +35,28 @@ extern char *NSUnicodeToUTF8(const unichar *,NSUInteger,BOOL,NSUInteger *,NSZone
 
 @implementation NSCFString
 
+/*
+ * CF builds the string (UTF-16 kept as UTF-16, 8-bit text decoded with its
+ * real encoding).  These used to copy NSUnicodeToUTF8() output -- whose
+ * length counts the NUL terminator -- into a hand-made 8-bit CFString, so
+ * every such string was one character too long and non-ASCII text was
+ * misread as CF's 8-bit encoding.
+ */
 NSString *NSCFStringNewWithCharacters(NSZone *zone, const unichar *characters,
-        NSUInteger length, BOOL lossy)
+        NSUInteger length, BOOL freeWhenDone)
 {
-    NSUInteger reslen;
-    char *bytes = NSUnicodeToUTF8(characters, length, YES, &reslen, NULL, YES);
-    NSString *string = NSCFStringNewWithBytes(zone, (const char *)bytes, reslen);
+    NSString *string = (NSString *)CFStringCreateWithCharacters(NULL,
+        (const UniChar *)characters, (CFIndex)length);
+    if (freeWhenDone)
+        NSZoneFree(NULL, (void *)characters);
     return string;
 }
 
 NSString *NSCFStringNewWithBytes(NSZone *zone, const char *bytes,
          NSUInteger length)
 {
-    NSCFString *self = NSAllocateObject([NSCFString class], 
-            length * sizeof(char), zone);
-    if (self) {
-        self->variants.notInlineImmutable1.length = length;
-        self->variants.notInlineImmutable1.bytes = self->bytes;
-        for (int i = 0; i < length; i++)
-            self->bytes[i] = ((unsigned char *)bytes)[i];
-        // cfinfo immutable, not inline, don't free, 8bit, no length byte, no NULL byte
-        self->cfinfo[CF_INFO_BITS] = kNSCFDoNotFree;
-        self->cfinfo[CF_RC_BITS] = 1;
-    }
-    return self;
+    return (NSString *)CFStringCreateWithBytes(NULL, (const UInt8 *)bytes,
+        (CFIndex)length, kCFStringEncodingUTF8, false);
 }
 
 NSUInteger NSGetCFStringWithMaxLength(const unichar *characters, 
@@ -92,25 +90,60 @@ NSUInteger NSGetCFStringWithMaxLength(const unichar *characters,
     return result;
 }
 
--copy {
-    return self;
+/*
+ * NSCFString instances are CFStrings: their lifetime is CF's reference
+ * count, as with Apple's __NSCFString.  These used to be no-ops (strings
+ * were immortal), which was harmless only while Foundation built its own
+ * fake CFStrings; real ones are freed by CF when their count reaches zero, so
+ * an un-retained -copy followed by CFRelease() freed strings still in use.
+ */
+/* A real CFString carries CFString's type ID in its cfinfo; anything else
+ * of this class (an object from NSAllocateObject) is counted by the ObjC
+ * runtime, or CFRetain would hand it straight back here. */
+static inline BOOL isCFString(NSCFString *s) {
+    uint32_t info = *(uint32_t *)s->cfinfo;
+    return ((info >> 8) & 0x3FF) == (uint32_t)CFStringGetTypeID();
 }
 
--copyWithZone:(NSZone *)zone {
-    return self;
-}
+extern CFTypeRef _CFNonObjCRetain(CFTypeRef cf);
+extern void _CFNonObjCRelease(CFTypeRef cf);
+extern CFIndex _CFNonObjCGetRetainCount(CFTypeRef cf);
 
 -retain {
+    if (!isCFString(self))
+        return [super retain];
+    _CFNonObjCRetain((CFTypeRef)self);
     return self;
 }
 
 - (oneway void)release
 {
+    if (!isCFString(self)) {
+        [super release];
+        return;
+    }
+    _CFNonObjCRelease((CFTypeRef)self);
 }
 
+-(NSUInteger)retainCount {
+    if (!isCFString(self))
+        return [super retainCount];
+    return (NSUInteger)_CFNonObjCGetRetainCount((CFTypeRef)self);
+}
 
--autorelease {
-    return self;
+-copyWithZone:(NSZone *)zone {
+    if (!(self->cfinfo[CF_INFO_BITS] & kNSCFMutable))
+        return [self retain];
+    /* Mutable: an immutable snapshot (CFStringCreateCopy would dispatch back
+     * to -copy, so copy the characters through the non-dispatching getter). */
+    NSUInteger length = [self length];
+    unichar *buffer = NSZoneMalloc(NULL, (length ? length : 1) * sizeof(unichar));
+    [self getCharacters:buffer range:NSMakeRange(0, length)];
+    return NSCFStringNewWithCharacters(NULL, buffer, length, YES);
+}
+
+-copy {
+    return [self copyWithZone:NULL];
 }
 
 -(void)dealloc {
@@ -124,73 +157,45 @@ NSUInteger NSGetCFStringWithMaxLength(const unichar *characters,
     return NSCFStringNewWithCharacters(NULL, characters, length, freeWhenDone);
 }
 
--(NSUInteger)length {
-    uint8_t infobits = self->cfinfo[CF_INFO_BITS];
+/*
+ * The primitives use CoreFoundation's own non-dispatching accessors, as
+ * Apple's __NSCFString does (CFString.c: "This one is for NSCFString").  They
+ * used to re-parse CF's private string layout here and got it wrong: lengths
+ * were masked to 8 bits, length-byte strings were read from the wrong offset,
+ * and CF-made substrings came back one character long with a trailing NUL.
+ */
+extern CFIndex _CFStringGetLength2(CFStringRef str);
+extern int _CFStringCheckAndGetCharacterAtIndex(CFStringRef str, CFIndex idx, UniChar *ch);
+extern int _CFStringCheckAndGetCharacters(CFStringRef str, CFRange range, UniChar *buffer);
 
-    if (infobits & kNSCFHasLength) {
-        return (self->variants.inline1.length & 0xff);
-    } else if (infobits & kNSCFHasNull) {
-        if (infobits & kNSCFUnichar) {
-            uint16_t *ch = self->variants.notInlineImmutable1.bytes;
-            NSUInteger len = 0;
-            while (*ch++)
-                len++;
-            return len;
-        } else {
-            uint8_t *ch = self->variants.notInlineImmutable1.bytes;
-            NSUInteger len = 0;
-            while (*ch++)
-                len++;
-            return len;
-        }
-    }
-    return (self->variants.notInlineImmutable1.length & 0xff);
+-(NSUInteger)length {
+    return (NSUInteger)_CFStringGetLength2((CFStringRef)self);
 }
 
 -(unichar)characterAtIndex:(NSUInteger)location {
-    if (location >= [self length]) {
-        NSRaiseException(NSRangeException, self, _cmd, 
-            @"index %d beyond length %d", location,[self length]);
+    UniChar ch = 0;
+
+    if (location >= [self length] ||
+        _CFStringCheckAndGetCharacterAtIndex((CFStringRef)self, (CFIndex)location, &ch) != 0) {
+        NSRaiseException(NSRangeException, self, _cmd,
+            @"index %d beyond length %d", location, [self length]);
     }
-    unichar buffer[1];
-    [self getCharacters:buffer range:NSMakeRange(location, 1)];
-    return buffer[0];
+    return ch;
 }
 
 -(NSStringEncoding)fastestEncoding {
-    return NSUTF8StringEncoding;
+    return [self _encodingCantBeStoredInEightBitCFString] ?
+        NSUnicodeStringEncoding : NSUTF8StringEncoding;
 }
 
+/* "Fast" means no conversion; NULL tells the caller (CFStringGetCStringPtr,
+ * CFStringGetCharactersPtr) to copy instead, which the API allows. */
 -(const char *)_fastCStringContents:(BOOL)getContents {
-    uint8_t infobits = self->cfinfo[CF_INFO_BITS];
-    const char *p;
-    NSUInteger reslen;
-
-    if (infobits & kNSCFHasLength)
-        p = (const char *)(&self->variants.notInlineImmutable1.bytes);
-    else
-        p = (const char *)(self->variants.notInlineImmutable1.bytes);
-
-    if (infobits & kNSCFUnichar)
-        return NSUnicodeToUTF8(p, [self length], YES, &reslen, NULL, YES);
-    else
-        return p;
+    return NULL;
 }
 
 -(unichar *)_fastCharacterContents {
-    uint8_t infobits = self->cfinfo[CF_INFO_BITS];
-    const char *p;
-    NSUInteger reslen;
-
-    if (infobits & kNSCFHasLength)
-        p = (const char *)(&self->variants.notInlineImmutable1.bytes);
-    else
-        p = (const char *)(self->variants.notInlineImmutable1.bytes);
-
-    if (infobits & kNSCFUnichar)
-        return (unichar *)p;
-    else
-        return NSUTF8ToUnicode(p, [self length], &reslen, NULL);
+    return NULL;
 }
 
 -(BOOL)_encodingCantBeStoredInEightBitCFString {
@@ -206,41 +211,15 @@ NSUInteger NSGetCFStringWithMaxLength(const unichar *characters,
 }
 
 -(void)getCharacters:(unichar *)buffer range:(NSRange)range {
-    NSInteger i = 0, loc = range.location, len = range.length;
-    unichar *uch = 0;
-    unsigned char *ch = 0;
-
     if (!buffer)
         return;
 
-    if (NSMaxRange(range) > [self length]) {
+    if (NSMaxRange(range) > [self length] ||
+        _CFStringCheckAndGetCharacters((CFStringRef)self,
+            CFRangeMake((CFIndex)range.location, (CFIndex)range.length), buffer) != 0) {
         NSRaiseException(NSRangeException, self, _cmd,
             @"range %@ beyond length %d",
             NSStringFromRange(range), [self length]);
-    }
-
-    uint8_t infobits = self->cfinfo[CF_INFO_BITS];
-    if (infobits & kNSCFHasLength)
-        loc++;
-
-    memset(buffer, 0, len * sizeof(unichar));
-
-    switch (infobits & ED_MASK) {
-        case 0x00: {
-            ch = (unsigned char *)&(self->variants.notInlineImmutable1.bytes);
-            break;
-        }
-        default: {
-            ch = (unsigned char *)self->variants.notInlineImmutable1.bytes;
-        }
-    }
-
-    if (infobits & kNSCFUnichar) { // unicode 16-bit chars
-        for (i = 0; i < len; i++)
-            buffer[i] = ((unichar *)ch)[i + loc];
-    } else { // 8-bit UTF8 or ASCII
-        for (i = 0; i < len; i++) 
-            buffer[i] = ch[i + loc];
     }
 }
 
