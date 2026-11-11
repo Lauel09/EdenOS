@@ -1,330 +1,152 @@
 /*
- * Minimal math.h for ravynOS
- * Copyright (C) 2026 Zoe Knox <zoe@pixin.net>
- *
- * Permission is hereby granted, free of charge, to any person obtaining a copy
- * of this software and associated documentation files (the "Software"), to deal
- * in the Software without restriction, including without limitation the rights
- * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
- * copies of the Software, and to permit persons to whom the Software is
- * furnished to do so, subject to the following conditions:
- *
- * The above copyright notice and this permission notice shall be included in
- * all copies or substantial portions of the Software.
- *
- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
- * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
- * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
- * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
- * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
- * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
- * THE SOFTWARE.
+ * <math.h> for ravynOS (x86_64), compatible with macOS's: same FP_* values,
+ * classification as type-generic macros (compiler builtins, so nothing is
+ * imported), math_errhandling via __math_errhandling(), and the macOS
+ * extensions (__sincos_stret, __exp10, __sinpi ...).  Implemented by
+ * libsystem_m (FreeBSD msun + Libraries/Libsystem/libsystem_m/apple_libm.c).
  */
-
+#ifndef __MATH_H__
+#define __MATH_H__
 #ifndef _MATH_H_
 #define _MATH_H_
-
-#include <limits.h>
-#include <stdlib.h>
-
-#if FLT_EVAL_METHOD == 1
-  typedef double float_t;
-  typedef double double_t;
-#else
-  #if FLT_EVAL_METHOD == 2
-    typedef long double float_t;
-    typedef long double double_t;
-  #else
-    typedef float float_t;
-    typedef double double_t;
-  #endif
 #endif
 
-/* Make sure these stay compatible with macOS */
-#define FP_NAN          1
-#define FP_INFINITE     2
-#define FP_ZERO         3
-#define FP_NORMAL       4
-#define FP_SUBNORMAL    5
-#define FP_SUPERNORMAL  6
-
-#define HUGE_VAL    __builtin_huge_val()
-#define HUGE_VALF   __builtin_huge_valf()
-#define HUGE_VALL   __builtin_huge_vall()
-#define NAN         __builtin_nanf("0x7fc00000")
-#define INFINITY    HUGE_VALF
-
-#define M_PI        3.14159265358979323846
-#define M_PI_2      1.57079632679489661923
-#define M_PI_4      0.785398163397448309616
-
-
-#ifndef __cplusplus
-#ifndef bool
-typedef _Bool bool;
-#endif
-#endif
+#include <sys/cdefs.h>
 
 __BEGIN_DECLS
 
-extern bool signbit(double __x);
-extern int fpclassify(double __x);
-extern bool isfinite(double __x);
-extern bool isinf(double __x);
-extern bool isnan(double __x);
-extern bool isnormal(double __x);
-extern bool isgreater(double __x, double __y);
-extern bool isgreaterequal(double __x, double __y);
-extern bool isless(double __x, double __y);
-extern bool islessequal(double __x, double __y);
-extern bool islessgreater(double __x, double __y);
-extern bool isunordered(double __x, double __y);
+#if !defined(__FLT_EVAL_METHOD__) || __FLT_EVAL_METHOD__ == 0
+typedef float	float_t;
+typedef double	double_t;
+#elif __FLT_EVAL_METHOD__ == 1
+typedef double	float_t;
+typedef double	double_t;
+#else
+typedef long double float_t;
+typedef long double double_t;
+#endif
 
-extern float acosf(float __x);
-extern double acos(double __x);
-extern long double acosl(long double __x);
+#define HUGE_VAL	__builtin_huge_val()
+#define HUGE_VALF	__builtin_huge_valf()
+#define HUGE_VALL	__builtin_huge_vall()
+#define NAN		__builtin_nanf("0x7fc00000")
+#define INFINITY	HUGE_VALF
 
-extern float asinf(float __x);
-extern double asin(double __x);
-extern long double asinl(long double __x);
+#define FP_NAN		1
+#define FP_INFINITE	2
+#define FP_ZERO		3
+#define FP_NORMAL	4
+#define FP_SUBNORMAL	5
+#define FP_SUPERNORMAL	6
 
-extern float atanf(float __x);
-extern double atan(double __x);
-extern long double atanl(long double __x);
+#define FP_ILOGB0	(-2147483647 - 1)
+#define FP_ILOGBNAN	(-2147483647 - 1)
 
-extern float atan2f(float __y, float __x);
-extern double atan2(double __x, double __y);
-extern long double atan2l(long double __y, long double __x);
+#define MATH_ERRNO	1
+#define MATH_ERREXCEPT	2
+extern int __math_errhandling(void);
+#define math_errhandling (__math_errhandling())
 
-extern float ceilf(float __x);
-extern double ceil(double __x);
-extern long double ceill(long double __x);
+#define fpclassify(x)	__builtin_fpclassify(FP_NAN, FP_INFINITE, FP_NORMAL, \
+			    FP_SUBNORMAL, FP_ZERO, (x))
+#define isnormal(x)	__builtin_isnormal(x)
+#define isfinite(x)	__builtin_isfinite(x)
+#define isinf(x)	__builtin_isinf_sign(x) != 0
+#define isnan(x)	__builtin_isnan(x)
+#define signbit(x)	__builtin_signbit(x)
 
-extern float cosf(float __x);
-extern double cos(double __x);
-extern long double cosl(long double __x);
+#define isgreater(x, y)		__builtin_isgreater((x), (y))
+#define isgreaterequal(x, y)	__builtin_isgreaterequal((x), (y))
+#define isless(x, y)		__builtin_isless((x), (y))
+#define islessequal(x, y)	__builtin_islessequal((x), (y))
+#define islessgreater(x, y)	__builtin_islessgreater((x), (y))
+#define isunordered(x, y)	__builtin_isunordered((x), (y))
 
-extern float coshf(float __x);
-extern double cosh(double __x);
-extern long double coshl(long double __x);
+#define __MATH_DECL3(name) \
+	extern float name##f(float); extern double name(double); \
+	extern long double name##l(long double);
+#define __MATH_DECL3_2(name) \
+	extern float name##f(float, float); extern double name(double, double); \
+	extern long double name##l(long double, long double);
 
-extern float expf(float __x);
-extern double exp(double __x);
-extern long double expl(long double __x);
+__MATH_DECL3(acos) __MATH_DECL3(asin) __MATH_DECL3(atan) __MATH_DECL3_2(atan2)
+__MATH_DECL3(cos) __MATH_DECL3(sin) __MATH_DECL3(tan)
+__MATH_DECL3(acosh) __MATH_DECL3(asinh) __MATH_DECL3(atanh)
+__MATH_DECL3(cosh) __MATH_DECL3(sinh) __MATH_DECL3(tanh)
+__MATH_DECL3(exp) __MATH_DECL3(exp2) __MATH_DECL3(expm1)
+__MATH_DECL3(log) __MATH_DECL3(log10) __MATH_DECL3(log2) __MATH_DECL3(log1p)
+__MATH_DECL3(logb) __MATH_DECL3(fabs) __MATH_DECL3(cbrt) __MATH_DECL3(sqrt)
+__MATH_DECL3_2(hypot) __MATH_DECL3_2(pow)
+__MATH_DECL3(erf) __MATH_DECL3(erfc) __MATH_DECL3(lgamma) __MATH_DECL3(tgamma)
+__MATH_DECL3(ceil) __MATH_DECL3(floor) __MATH_DECL3(nearbyint) __MATH_DECL3(rint)
+__MATH_DECL3(round) __MATH_DECL3(trunc)
+__MATH_DECL3_2(fmod) __MATH_DECL3_2(remainder) __MATH_DECL3_2(copysign)
+__MATH_DECL3_2(nextafter) __MATH_DECL3_2(fdim) __MATH_DECL3_2(fmax) __MATH_DECL3_2(fmin)
 
-extern float fabsf(float __x);
-extern double fabs(double __x);
-extern long double fabsl(long double __x);
+extern float frexpf(float, int *); extern double frexp(double, int *);
+extern long double frexpl(long double, int *);
+extern int ilogbf(float); extern int ilogb(double); extern int ilogbl(long double);
+extern float ldexpf(float, int); extern double ldexp(double, int);
+extern long double ldexpl(long double, int);
+extern float modff(float, float *); extern double modf(double, double *);
+extern long double modfl(long double, long double *);
+extern float scalbnf(float, int); extern double scalbn(double, int);
+extern long double scalbnl(long double, int);
+extern float scalblnf(float, long); extern double scalbln(double, long);
+extern long double scalblnl(long double, long);
+extern long lrintf(float); extern long lrint(double); extern long lrintl(long double);
+extern long long llrintf(float); extern long long llrint(double);
+extern long long llrintl(long double);
+extern long lroundf(float); extern long lround(double); extern long lroundl(long double);
+extern long long llroundf(float); extern long long llround(double);
+extern long long llroundl(long double);
+extern float remquof(float, float, int *); extern double remquo(double, double, int *);
+extern long double remquol(long double, long double, int *);
+extern float nanf(const char *); extern double nan(const char *);
+extern long double nanl(const char *);
+extern float nexttowardf(float, long double); extern double nexttoward(double, long double);
+extern long double nexttowardl(long double, long double);
+extern float fmaf(float, float, float); extern double fma(double, double, double);
+extern long double fmal(long double, long double, long double);
 
-extern float floorf(float __x);
-extern double floor(double __x);
-extern long double floorl(long double __x);
+/* macOS extensions */
+extern float __exp10f(float); extern double __exp10(double);
+extern float __cospif(float); extern double __cospi(double);
+extern float __sinpif(float); extern double __sinpi(double);
+extern float __tanpif(float); extern double __tanpi(double);
+struct __float2 { float __sinval; float __cosval; };
+struct __double2 { double __sinval; double __cosval; };
+extern struct __float2 __sincosf_stret(float);
+extern struct __double2 __sincos_stret(double);
+extern struct __float2 __sincospif_stret(float);
+extern struct __double2 __sincospi_stret(double);
 
-extern float fmodf(float __x, float __y);
-extern double fmod(double __x, double __y);
-extern long double fmodl(long double __x, long double __y);
-
-extern float frexpf(float __x, int* __e);
-extern double frexp(double __x, int* __e);
-extern long double frexpl(long double __x, int* __e);
-
-extern float ldexpf(float __x, int __e);
-extern double ldexp(double __x, int __e);
-extern long double ldexpl(long double __x, int __e);
-
-extern float logf(float __x);
-extern double log(double __x);
-extern long double logl(long double __x);
-
-extern float log10f(float __x);
-extern double log10(double __x);
-extern long double log10l(long double __x);
-
-extern float modff(float __x, float* __y);
-extern double modf(double __x, double* __y);
-extern long double modfl(long double __x, long double* __y);
-
-extern float powf(float __x, float __y);
-extern double pow(double __x, double __y);
-extern long double powl(long double __x, long double __y);
-
-extern float sinf(float __x);
-extern double sin(double __x);
-extern long double sinl(long double __x);
-
-extern float sinhf(float __x);
-extern double sinh(double __x);
-extern long double sinhl(long double __x);
-
-extern float sqrtf(float __x);
-extern double sqrt(double __x);
-extern long double sqrtl(long double __x);
-
-extern float tanf(float __x);
-extern double tan(double __x);
-extern long double tanl(long double __x);
-
-extern float tanhf(float __x);
-extern double tanh(double __x);
-extern long double tanhl(long double __x);
-
-extern float acoshf(float __x);
-extern double acosh(double __x);
-extern long double acoshl(long double __x);
-
-extern float asinhf(float __x);
-extern double asinh(double __x);
-extern long double asinhl(long double __x);
-
-extern float atanhf(float __x);
-extern double atanh(double __x);
-extern long double atanhl(long double __x);
-
-extern float cbrtf(float __x);
-extern double cbrt(double __x);
-extern long double cbrtl(long double __x);
-
-//extern double copysignf(float __x, float __y);
-extern double copysign(double __x, double __y);
-extern long double copysignl(long double __x, long double __y);
-
-extern float erff(float __x);
-extern double erf(double __x);
-extern long double erfl(long double __x);
-
-extern float erfcf(float __x);
-extern double erfc(double __x);
-extern long double erfcl(long double __x);
-
-extern float exp2f(float __x);
-extern double exp2(double __x);
-extern long double exp2l(long double __x);
-
-extern float expm1f(float __x);
-extern double expm1(double __x);
-extern long double expm1l(long double __x);
-
-extern float fdimf(float __x, float __y);
-extern double fdim(double __x, double __y);
-extern long double fdiml(long double __x, long double __y);
-
-extern float fmaf(float __x, float __y, float __z);
-extern double fma(double __x, double __y, double __z);
-extern long double fmal(long double __x, long double __y, long double __z);
-
-extern float fmaxf(float __x, float __y);
-extern double fmax(double __x, double __y);
-extern long double fmaxl(long double __x, long double __y);
-
-extern float fminf(float __x, float __y);
-extern double fmin(double __x, double __y);
-extern long double fminl(long double __x, long double __y);
-
-extern float hypotf(float __x, float __y);
-extern double hypot(double __x, double __y);
-extern long double hypotl(long double __x, long double __y);
-
-extern int ilogbf(float __x);
-//extern double ilogb(double __x);
-extern int ilogbl(long double __x);
-
-extern float lgammaf(float __x);
-extern double lgamma(double __x);
-extern long double lgammal(long double __x);
-
-extern long long llrintf(float __x);
-extern long long llrint(double __x);
-extern long long llrintl(long double __x);
-
-extern long long llroundf(float __x);
-extern long long llround(double __x);
-extern long long llroundl(long double __x);
-
-extern float log1pf(float __x);
-extern double log1p(double __x);
-extern long double log1pl(long double __x);
-
-extern float log2f(float __x);
-extern double log2(double __x);
-extern long double log2l(long double __x);
-
-extern float logbf(float __x);
-extern double logb(double __x);
-extern long double logbl(long double __x);
-
-extern long lrintf(float __x);
-extern long lrint(double __x);
-extern long lrintl(long double __x);
-
-extern long lroundf(float __x);
-extern long lround(double __x);
-extern long lroundl(long double __x);
-
-float nanf(const char * __s);
-double nan(const char * __s);
-long double nanl(const char * __s);
-
-extern  float nearbyintf(float __x);
-extern double nearbyint(double __x);
-extern long double nearbyintl(long double __x);
-
-extern float nextafterf(float __x, float __y);
-extern double nextafter(double __x, double __y);
-extern long double nextafterl(long double __x, long double __y);
-
-extern float nexttowardf(float __x, long double __y);
-extern double nexttoward(double __x, long double __y);
-extern long double nexttowardl(long double __x, long double __y);
-
-extern float remainderf(float __x, float __y);
-extern double remainder(double __x, double __y);
-extern long double remainderl(long double __x, long double __y);
-
-extern float remquof(float __x, float __y, int* __z);
-extern double remquo(double __x, double __y, int* __z);
-extern long double remquol(long double __x, long double __y, int* __z);
-
-extern float rintf(float __x);
-extern double rint(double __x);
-extern long double rintl(long double __x);
-
-extern float roundf(float __x);
-extern double round(double __x);
-extern long double roundl(long double __x);
-
-extern float scalblnf(float __x, long __y);
-extern double scalbln(double __x, long __y);
-extern long double scalblnl(long double __x, long __y);
-
-extern float scalbnf(float __x, int __y);
-extern double scalbn(double __x, int __y);
-extern long double scalbnl(long double __x, int __y);
-
-extern float tgammaf(float __x);
-extern double tgamma(double __x);
-extern long double tgammal(long double __x);
-
-extern float truncf(float __x);
-extern double trunc(double __x);
-extern long double truncl(long double __x);
-
-typedef struct {
-    double sin;
-    double cos;
-} __sincos_stret_f64_t;
-
-typedef struct {
-    float sin;
-    float cos;
-} __sincos_stret_f32_t;
-
-__sincos_stret_f64_t __sincos_stret(double x);
-
-__attribute__((vector_size(16)))
-typedef float __v4sf;
-
-__v4sf __sincosf_stret(float x);
+#if !defined(_ANSI_SOURCE) && !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
+#define M_E		2.71828182845904523536028747135266250
+#define M_LOG2E		1.44269504088896340735992468100189214
+#define M_LOG10E	0.434294481903251827651128918916605082
+#define M_LN2		0.693147180559945309417232121458176568
+#define M_LN10		2.30258509299404568401799145468436421
+#define M_PI		3.14159265358979323846264338327950288
+#define M_PI_2		1.57079632679489661923132169163975144
+#define M_PI_4		0.785398163397448309615660845819875721
+#define M_1_PI		0.318309886183790671537767526745028724
+#define M_2_PI		0.636619772367581343075535053490057448
+#define M_2_SQRTPI	1.12837916709551257389615890312154517
+#define M_SQRT2		1.41421356237309504880168872420969808
+#define M_SQRT1_2	0.707106781186547524400844362104849039
+#define MAXFLOAT	0x1.fffffep+127f
+#define FP_SNAN		FP_NAN
+#define FP_QNAN		FP_NAN
+extern int signgam;
+extern double j0(double); extern double j1(double); extern double jn(int, double);
+extern double y0(double); extern double y1(double); extern double yn(int, double);
+extern double scalb(double, double);
+extern double gamma(double);
+extern double drem(double, double);
+extern int finite(double);
+extern double significand(double);
+#endif
 
 __END_DECLS
-
-#endif /* _MATH_H_ */
+#endif /* __MATH_H__ */
