@@ -32,27 +32,27 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
   console is not reopened after the `-s` shell exits; 86 lazy symaudit gaps
   (IOKit/CF internals).
 
-## Handoff — error reporting audit (2026-11-11)
-Session 1 audited the six boot faults. No code or kernel changes. Full table,
-ranked gaps and per-layer fix sessions: `Docs/ErrorReporting.md`; serial
-evidence in `out/audit/logs/`.
+## Handoff — error reporting fixes (2026-11-11)
+Both P0 gaps are fixed; no kernel source changes.
+- Loader default boot-args now include `atm_diagnostic_config=0x20000000`,
+  so `/dev/klog` serves `msgbuf`.
+- `/sbin/dmesg` (`BSD/sbin/dmesg`) reads it through `proc_kmsgbuf()`.
+- syslogd runs a `_vprocmgr_log_drain` thread; launchd returns an empty reply
+  when its queue is empty, so delivery repeats instead of stopping after the
+  first batch.
 
-Findings: kernel `printf` goes to `msgbuf`, but `/dev/klog` reads the ASL
-buffer and there is no `dmesg`, so boot/crash kernel output never reaches
-`system.log`. launchd queues its own records and syslogd never drains them, so
-job crashes, exit codes and bad plists are invisible there; only
-`launchctl list` shows `-11`/`-6`. Missing-dylib text is discarded with child
-stderr. The panic path is already good: symbolized backtrace, process name and
-kext list on the console.
+Gate: multi-user boot with the segfaulting job. `system.log` now has kernel
+lines plus `com.apple.launchd[1] (org.audit.segv[6]): Job appears to have
+crashed: Segmentation fault: 11`, and `/sbin/dmesg` prints the boot log and the
+same exception. Evidence: `out/audit2/logs/boot5-serial.log`.
 
-Session 2 should start at the kernel layer: stage `dmesg` (existing
-`proc_kmsgbuf`), enlarge `msgbuf`, and make `/dev/klog` expose `msgbuf`.
-**Ask before any kernel edit.** Then fix launchd→syslogd draining, malformed
-plist reporting and dyld stderr capture.
+Commits: `2287ce5c08`, `77012ae668`, `61f2eaeadc`, `8b0ce5cbd4`.
+Next: P1 gaps — dyld stderr, malformed-plist reporting, non-panic exception
+identity.
 
 ## Next steps
-1. **Error reporting session 2:** kernel `dmesg`/klog first (ask before
-   kernel changes), then launchd/syslogd forwarding.
+1. **Error reporting P1:** dyld stderr, malformed-plist reporting and
+   non-panic exception identity.
 2. **Toll-free bridging:** Apple's CF_IS_OBJC predicate and returning
    dispatch results (CF functions on Foundation objects).
 3. **Root tooling:** Apple `fsck`/`mount`/`fsck_hfs` for a non-`-s` boot.
@@ -73,6 +73,9 @@ plist reporting and dyld stderr capture.
 - `Docs/PROGRESS-archive.md` — history
 
 ## Recent changes
+- 2026-11-11: error reporting P0 — legacy ATM klog, `/sbin/dmesg`,
+  launchd→syslogd drain (`2287ce5c08`, `77012ae668`, `61f2eaeadc`,
+  `8b0ce5cbd4`).
 - 2026-11-11: D12 GATE PASSED — msun libm, setjmp, CF retain of ObjC
   objects, RTC calendar, Foundation alloc/NSCFString/exception fixes
   (`a80d73547d` … `0246a7c38e`).
