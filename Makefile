@@ -50,7 +50,7 @@ MAKEOBJDIRPREFIX = ${ROOT_BINARY_DIR}
 # Frameworks (CoreFoundation) must finish before BSD.  Frameworks itself
 # depends on Libraries (see below).
 world: version Developer Kernel Libraries/libfirehose_kernel Libraries \
-	Frameworks BSD cftest rngtest xpctest
+	Frameworks BSD cftest rngtest xpctest mathtest fdntest
 
 # ------------------------------------------------------------------------
 
@@ -218,5 +218,22 @@ ${SYSROOT_DIR}/usr/local/bin/xpctest: ${XPCTEST_SRC} Libraries
 	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${XPCTEST_SRC}
 
 xpctest: ${SYSROOT_DIR}/usr/local/bin/xpctest
+
+# D12: libm (msun) and a Foundation tool in the guest.
+MATHTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/mathtest.c
+${SYSROOT_DIR}/usr/local/bin/mathtest: ${MATHTEST_SRC} Libraries
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -fno-builtin -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${MATHTEST_SRC}
+
+mathtest: ${SYSROOT_DIR}/usr/local/bin/mathtest
+
+FDNTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/fdntest.m
+${SYSROOT_DIR}/usr/local/bin/fdntest: ${FDNTEST_SRC} Frameworks
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -fobjc-exceptions -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${FDNTEST_SRC} -framework Foundation
+
+fdntest: ${SYSROOT_DIR}/usr/local/bin/fdntest
 
 .include "./BSD/share/mk/bsd.subdir.mk"

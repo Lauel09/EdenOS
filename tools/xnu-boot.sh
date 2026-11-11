@@ -157,17 +157,14 @@ if [ "$USE_ROOT" = 1 ]; then
             mkdir -p "$ROOT_STAGE/$rel"
             cp -RP "$SYSROOT/$rel/." "$ROOT_STAGE/$rel/"
         done
-        if [ -d "$SYSROOT/System/Library/Frameworks/CoreFoundation.framework" ]; then
+        # Every framework the build installed (CoreFoundation, IOKit since
+        # D9b, Foundation and CoreServices since D12).
+        if [ -d "$SYSROOT/System/Library/Frameworks" ]; then
             mkdir -p "$ROOT_STAGE/System/Library/Frameworks"
-            cp -RP "$SYSROOT/System/Library/Frameworks/CoreFoundation.framework" \
-                "$ROOT_STAGE/System/Library/Frameworks/"
-        fi
-        # D9b: launchctl links IOKit and reads SystemVersion.plist early in
-        # system_specific_bootstrap().
-        if [ -d "$SYSROOT/System/Library/Frameworks/IOKit.framework" ]; then
-            mkdir -p "$ROOT_STAGE/System/Library/Frameworks"
-            cp -RP "$SYSROOT/System/Library/Frameworks/IOKit.framework" \
-                "$ROOT_STAGE/System/Library/Frameworks/"
+            for fw in "$SYSROOT/System/Library/Frameworks"/*.framework; do
+                [ -d "$fw" ] || continue
+                cp -RP "$fw" "$ROOT_STAGE/System/Library/Frameworks/"
+            done
         fi
         # D10: daemons' launchd plists and their /etc configuration.
         if [ -d "$SYSROOT/System/Library/LaunchDaemons" ]; then
@@ -177,7 +174,13 @@ if [ "$USE_ROOT" = 1 ]; then
         if [ -d "$SYSROOT/private/etc" ]; then
             cp -RP "$SYSROOT/private/etc/." "$ROOT_STAGE/private/etc/"
         fi
-        mkdir -p "$ROOT_STAGE/private/var/log/asl" "$ROOT_STAGE/private/var/db"
+        mkdir -p "$ROOT_STAGE/private/var/log/asl" "$ROOT_STAGE/private/var/db" \
+            "$ROOT_STAGE/private/var/root" "$ROOT_STAGE/private/var/empty"
+        # D12: user and group databases (getpwuid() for NSHomeDirectory etc.).
+        for f in master.passwd passwd group; do
+            [ -f "$ROOT/BSD/etc/$f" ] && cp -f "$ROOT/BSD/etc/$f" "$ROOT_STAGE/private/etc/$f"
+        done
+        chmod 600 "$ROOT_STAGE/private/etc/master.passwd" 2>/dev/null || true
         if [ -f "$SYSROOT/System/Library/CoreServices/SystemVersion.plist" ]; then
             mkdir -p "$ROOT_STAGE/System/Library/CoreServices"
             cp -f "$SYSROOT/System/Library/CoreServices/SystemVersion.plist" \
