@@ -352,8 +352,11 @@ L##var##$non_lazy_ptr:	; \
 	jmpl	*%edx		; \
 	NON_LAZY_STUB(func)
 #elif defined(__x86_64__)
+/* A branch, as in the macOS SDK: setjmp tail-jumps to __setjmp so that its
+ * return goes to setjmp's caller.  "call" here made setjmp fall through
+ * into siglongjmp and loop forever (every @try/NS_DURING hung). */
 #define BRANCH_EXTERN(func)	\
-	call	func
+	jmp	func
 #endif
 
 #if defined(__i386__)
@@ -386,7 +389,7 @@ L##var##$non_lazy_ptr:	; \
 
 #else // !__DYNAMIC__
 
-#define BRANCH_EXTERN(func)	callq	func
+#define BRANCH_EXTERN(func)	jmp	func
 #define PUSH_EXTERN(var)	pushq	var
 #define CALL_EXTERN(func)	callq	func
 #define CALL_EXTERN_AGAIN(func)	callq	func
