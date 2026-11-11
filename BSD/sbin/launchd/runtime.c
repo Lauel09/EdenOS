@@ -1136,8 +1136,6 @@ launchd_runtime2(mach_msg_size_t msg_size)
 
 		int result;
 		result = xpc_pipe_try_receive(ipc_port_set, &request, &recvp, launchd_mig_demux, msg_size, 0);
-		if (result != 1)
-			syslog(LOG_ERR, "result=%d", result);
 		if (result == 0 && request) {
 			boolean_t handled = false;
 			time_of_mach_msg_return = runtime_get_opaque_time();
