@@ -2225,9 +2225,11 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
     ba->Version = kBootArgsVersion;
     ba->efiMode = kBootArgsEfiMode64;
     /* CommandLine: built-in default plus any extra args staged from the
-     * ESP \boot-args file (Apple's NVRAM boot-args analogue). */
+     * ESP \boot-args file (Apple's NVRAM boot-args analogue).
+     * atm_diagnostic_config=0x20000000 sets ATM_ENABLE_LEGACY_LOGGING so
+     * /dev/klog serves msgbuf (kernel printf), not the ASL-only buffer. */
     {
-        const char *cmd = "-v debug=0x8 serial=3 keepsyms=1";
+        const char *cmd = "-v debug=0x8 serial=3 keepsyms=1 atm_diagnostic_config=0x20000000";
         UINTN i = 0;
         while (cmd[i] && i < BOOT_LINE_LENGTH - 1) {
             ba->CommandLine[i] = cmd[i];
