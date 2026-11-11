@@ -383,19 +383,13 @@ launchd_log_forward(uid_t forward_uid, gid_t forward_gid, vm_offset_t inval, mac
 kern_return_t
 launchd_log_drain(mach_port_t srp, vm_offset_t *outval, mach_msg_type_number_t *outvalCnt)
 {
-	/*
-	 * Return an empty reply when there is nothing queued.  Keeping a pending
-	 * reply port here delivered only the first batch: once the queue went
-	 * empty, the stored send-once right could go stale and later records
-	 * never reached syslogd.  syslogd polls this call, so an empty reply lets
-	 * it come back for the next record without a long-lived reply port.
-	 */
-	(void)srp;
+	(void)os_assumes_zero(launchd_drain_reply_port);
 
-	if (_launchd_logq_cnt == 0 || launchd_shutting_down) {
-		*outval = 0;
-		*outvalCnt = 0;
-		return KERN_SUCCESS;
+	if ((_launchd_logq_cnt == 0) || launchd_shutting_down) {
+		launchd_drain_reply_port = srp;
+		(void)os_assumes_zero(launchd_mport_notify_req(launchd_drain_reply_port, MACH_NOTIFY_DEAD_NAME));
+
+		return MIG_NO_REPLY;
 	}
 
 	return _launchd_log_pack(outval, outvalCnt);
