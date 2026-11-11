@@ -21,6 +21,8 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
 - **D10 passed (2026-11-11):** kernel-seeded entropy (`EFI_RNG_PROTOCOL`),
   `syslogd` and `notifyd` start from launchd plists in the multi-user
   bootstrap and stay up.
+- **D11 passed (2026-11-11):** an XPC client and a launchd-started server
+  exchange request/reply messages over Mach with the public API.
 - **Deferred:** Foundation and the remaining Frameworks; kernelcache,
   `boot-uuid`, GPT root, shared cache.
 - **Open defects:** no `fsck`/`mount` (non-`-s` boot halts); launchd's
@@ -28,9 +30,9 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
   (IOKit/CF internals).
 
 ## Next steps
-1. **D11:** real XPC — a client and server exchange messages through launchd.
-2. **D12:** Foundation builds; a Foundation test tool runs in the guest.
-3. **Root tooling:** Apple `fsck`/`mount`/`fsck_hfs` for a plain boot.
+1. **D12:** Foundation builds; a Foundation test tool runs in the guest.
+2. **Root tooling:** Apple `fsck`/`mount`/`fsck_hfs` for a plain boot.
+3. **XPC:** connection cancel/free, `xpc_main`, Apple wire format.
 
 ## Key commands
 - Build: `bmake world` / `tools/macbuild.sh --target-arch x86_64`
@@ -46,6 +48,8 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
 - `Docs/PROGRESS-archive.md` — history
 
 ## Recent changes
+- 2026-11-11: D11 GATE PASSED — libxpc queues, reply ids, retained sends,
+  typed wire format (`6e383566a1`).
 - 2026-11-11: D10 GATE PASSED — RNG, sysdir, libnotify probes, libxpc
   globals/invalid connections, libbsm, syslogd/notifyd (`f8ffcd1500`,
   `06673f76b9`).
@@ -58,5 +62,3 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
 - 2026-11-09: D9a GATE PASSED — ICU 78 + CoreFoundation build for x86_64,
   ABI checked with `nm -gU`, plist test in the guest. One boot; commit
   `e1a5b4b623`.
-- 2026-11-09: D8 GATE PASSED — socket serial + `--serial-input`, full userland
-  staging, writable root (`182ecaed70`, `03829677e3`, `30df9b3187`).
