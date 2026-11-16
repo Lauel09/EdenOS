@@ -27,24 +27,22 @@
 #define JOBSCMD 21
 #define KILLCMD 22
 #define LOCALCMD 23
-#define PRINTFCMD 24
-#define PWDCMD 25
-#define READCMD 26
-#define RETURNCMD 27
-#define SETCMD 28
-#define SETVARCMD 29
-#define SHIFTCMD 30
-#define TESTCMD 31
-#define TIMESCMD 32
-#define TRAPCMD 33
-#define TRUECMD 34
-#define TYPECMD 35
-#define ULIMITCMD 36
-#define UMASKCMD 37
-#define UNALIASCMD 38
-#define UNSETCMD 39
-#define WAITCMD 40
-#define WORDEXPCMD 41
+#define PWDCMD 24
+#define READCMD 25
+#define RETURNCMD 26
+#define SETCMD 27
+#define SETVARCMD 28
+#define SHIFTCMD 29
+#define TIMESCMD 30
+#define TRAPCMD 31
+#define TRUECMD 32
+#define TYPECMD 33
+#define ULIMITCMD 34
+#define UMASKCMD 35
+#define UNALIASCMD 36
+#define UNSETCMD 37
+#define WAITCMD 38
+#define WORDEXPCMD 39
 
 #define BUILTIN_SPECIAL 0x80
 
@@ -75,14 +73,12 @@ int jobidcmd(int, char **);
 int jobscmd(int, char **);
 int killcmd(int, char **);
 int localcmd(int, char **);
-int printfcmd(int, char **);
 int pwdcmd(int, char **);
 int readcmd(int, char **);
 int returncmd(int, char **);
 int setcmd(int, char **);
 int setvarcmd(int, char **);
 int shiftcmd(int, char **);
-int testcmd(int, char **);
 int timescmd(int, char **);
 int trapcmd(int, char **);
 int truecmd(int, char **);
@@ -104,9 +100,7 @@ safe_builtin_always(int idx)
 	    idx == JOBIDCMD || 
 	    idx == JOBSCMD || 
 	    idx == KILLCMD || 
-	    idx == PRINTFCMD || 
 	    idx == PWDCMD || 
-	    idx == TESTCMD || 
 	    idx == TIMESCMD || 
 	    idx == TRUECMD || 
 	    idx == TYPECMD)

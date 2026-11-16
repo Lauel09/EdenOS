@@ -69,7 +69,7 @@ hashcmd		hash
 histcmd		fc
 jobidcmd -n	jobid
 jobscmd -n	jobs
-#killcmd -n	kill
+killcmd -n	kill
 localcmd	local
 #printfcmd -n	printf
 pwdcmd -n	pwd
