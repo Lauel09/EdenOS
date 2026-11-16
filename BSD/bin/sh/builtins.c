@@ -31,14 +31,12 @@ int (*const builtinfunc[])(int, char **) = {
 	jobscmd,
 	killcmd,
 	localcmd,
-	printfcmd,
 	pwdcmd,
 	readcmd,
 	returncmd,
 	setcmd,
 	setvarcmd,
 	shiftcmd,
-	testcmd,
 	timescmd,
 	trapcmd,
 	truecmd,
@@ -79,24 +77,21 @@ const unsigned char builtincmd[] = {
 	"\004\025jobs"
 	"\004\026kill"
 	"\005\027local"
-	"\006\030printf"
-	"\003\031pwd"
-	"\004\032read"
-	"\006\233return"
-	"\003\234set"
-	"\006\035setvar"
-	"\005\236shift"
-	"\004\037test"
-	"\001\037["
-	"\005\240times"
-	"\004\241trap"
-	"\001\242:"
-	"\004\042true"
-	"\004\043type"
-	"\006\044ulimit"
-	"\005\045umask"
-	"\007\046unalias"
-	"\005\247unset"
-	"\004\050wait"
-	"\007\051wordexp"
+	"\003\030pwd"
+	"\004\031read"
+	"\006\232return"
+	"\003\233set"
+	"\006\034setvar"
+	"\005\235shift"
+	"\005\236times"
+	"\004\237trap"
+	"\001\240:"
+	"\004\040true"
+	"\004\041type"
+	"\006\042ulimit"
+	"\005\043umask"
+	"\007\044unalias"
+	"\005\245unset"
+	"\004\046wait"
+	"\007\047wordexp"
 };
