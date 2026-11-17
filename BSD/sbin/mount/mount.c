@@ -9,7 +9,6 @@
  * successful no-op.
  */
 
-#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,16 +25,17 @@
  * XNU mounts root with the placeholder f_mntfromname "root_device" (see
  * vfs_rootmountalloc_internal), which is not a node in /dev.  When the name
  * is not an existing absolute path, find the block device whose st_rdev is
- * the st_dev of "/" by scanning /dev (libSystem has no devname(3)).
+ * the st_dev of "/".  libSystem has no devname(3), and readdir(3) on devfs
+ * stops after ~190 entries, so probe the IOMediaBSDClient names (diskN,
+ * diskNsM) directly.
  */
 static const char *
 root_device(char *buf, size_t buflen)
 {
 	struct statfs sfs;
 	struct stat st, dst;
-	struct dirent *de;
-	DIR *d;
 	const char *dev;
+	int unit, slice;
 
 	if (statfs("/", &sfs) != 0) {
 		fprintf(stderr, "%s: statfs(/): %s\n", PROGNAME, strerror(errno));
@@ -44,16 +44,18 @@ root_device(char *buf, size_t buflen)
 	dev = sfs.f_mntfromname;
 	if (dev[0] == '/' && stat(dev, &st) == 0)
 		return strcpy(buf, dev);
-	if (stat("/", &st) == 0 && (d = opendir("/dev")) != NULL) {
-		while ((de = readdir(d)) != NULL) {
-			snprintf(buf, buflen, "/dev/%s", de->d_name);
-			if (stat(buf, &dst) == 0 && S_ISBLK(dst.st_mode) &&
-			    dst.st_rdev == st.st_dev) {
-				closedir(d);
-				return buf;
+	if (stat("/", &st) == 0) {
+		for (unit = 0; unit < 16; unit++) {
+			for (slice = 0; slice < 16; slice++) {
+				if (slice == 0)
+					snprintf(buf, buflen, "/dev/disk%d", unit);
+				else
+					snprintf(buf, buflen, "/dev/disk%ds%d", unit, slice);
+				if (stat(buf, &dst) == 0 && S_ISBLK(dst.st_mode) &&
+				    dst.st_rdev == st.st_dev)
+					return buf;
 			}
 		}
-		closedir(d);
 	}
 	fprintf(stderr, "%s: cannot find root device for \"%s\"\n", PROGNAME, dev);
 	return NULL;
