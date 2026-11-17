@@ -180,11 +180,56 @@ udev_device_get_udev(struct udev_device *__unused device)
 
 /* --------------------------------------------------------------------- */
 
+struct udev_list_entry *
+udev_list_entry_get_next(struct udev_list_entry *entry)
+{
+	return entry ? entry->next : NULL;
+}
+
+const char *
+udev_list_entry_get_name(struct udev_list_entry *entry)
+{
+	return entry ? entry->name : NULL;
+}
+
+struct udev_monitor *
+udev_monitor_new_from_netlink(struct udev *__unused udev,
+    __unused const char *name)
+{
+	/* No device manager: a monitor that never yields events. */
+	return calloc(1, sizeof(struct udev_monitor));
+}
+
 int
-udev_device_change_seat(struct udev_device *__unused device,
-    __unused const char *seat)
+udev_monitor_filter_add_match_subsystem_devtype(
+    struct udev_monitor *__unused monitor, __unused const char *subsystem,
+    __unused const char *devtype)
 {
 	return 0;
+}
+
+int
+udev_monitor_enable_receiving(struct udev_monitor *__unused monitor)
+{
+	return 0;
+}
+
+int
+udev_monitor_get_fd(struct udev_monitor *__unused monitor)
+{
+	return -1;
+}
+
+struct udev_device *
+udev_monitor_receive_device(struct udev_monitor *__unused monitor)
+{
+	return NULL;
+}
+
+void
+udev_monitor_unref(struct udev_monitor *monitor)
+{
+	free(monitor);
 }
 
 int
