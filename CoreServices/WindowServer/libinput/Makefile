@@ -66,10 +66,9 @@ INCS=   include/valgrind/valgrind.h \
 
 MK_WERROR=	no
 WARNS=	        1
-CFLAGS+=	--sysroot=${RAVYN_SDKROOT}
+CFLAGS+=	--sysroot=${RAVYN_SDKROOT} -D__ravynos__
 CFLAGS+=	-I${.CURDIR}/src -I${.CURDIR}/include -I${MAKEOBJDIR}
 CFLAGS+=        -I${.CURDIR}/../libevdev -I${.CURDIR}
-CFLAGS+=        -I${RAVYN_SDKROOT}/usr/include/sys
 CFLAGS+=	-I${.CURDIR}/../mtdev/include
 CFLAGS+=        -DHTTP_DOC_LINK=\"https://wayland.freedesktop.org/libinput/doc/${MAJOR}.${MINOR}.${MICRO}\"
 CFLAGS+=        -DLIBINPUT_QUIRKS_DIR=\"/System/Library/CoreServices/WindowServer.app/Contents/Resources\"
