@@ -1,13 +1,13 @@
 {
 	"EnvironmentVariables": {
-                "ASL_DISABLE": "1",
-                "LANG": "C.UTF-8"
+		"ASL_DISABLE": "1",
+		"LANG": "C.UTF-8"
 	},
 	"Label": "com.ravynos.WindowServer",
 	"ProgramArguments": [
-		"/System/Library/CoreServices/WindowServer.app/Contents/ravynOS/WindowServer"
+		"/System/Library/CoreServices/WindowServer.app/Contents/MacOS/WindowServer"
 	],
-        "StandardErrorPath":"/tmp/stderr.txt",
+	"StandardErrorPath": "/var/log/WindowServer.log",
 	"KeepAlive": true,
 	"RunAtLoad": true
 }
