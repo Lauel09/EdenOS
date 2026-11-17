@@ -45,10 +45,23 @@ Gate: `tools/tests/logdrain-serial.txt` + `org.ravyn.logdrain.*`; late
 records arrive, syslogd idle, system.log 20 lines. D10/D11 pass. Details:
 `Docs/ErrorReporting.md` §Session 3.
 
+## Handoff — error reporting session 4 (2026-11-17)
+Job-failure reporting: one labelled `LOG_CONSOLE` line per signal death.
+- `core.c:3661` "Job exited cleanly" is now "Job exited (dirty|not dirty)"
+  (it only ever described the dirty-page flag and preceded the real verdict).
+- `core.c:3829` crash/abnormal-exit records now carry `LOG_CONSOLE` and
+  name the job and signal (`Job org.foo crashed: SIGSEGV`), reaching both
+  /dev/console and the syslogd drain.
+- `kill -SEGV $$` was a test bug: the staged sh builtin only accepts
+  `kill -s NAME`; new `tools/tests/org.ravyn.crashp1*.plist` gate uses the
+  correct spelling plus a liveness reporter.
+- Build: launchd `bmake all` exit 0. Real-boot gate not captured (guest did
+  not reach a shell prompt within 90 s); rerun `crashp1-serial.txt` gate.
+  Details: `Docs/ErrorReporting.md` §Session 4.
+
 ## Next steps
-1. **Error reporting P1:** the `kill -SEGV $$` bootstrap stall; one clear
-   console line per job failure; dyld stderr; malformed-plist reporting;
-   non-panic exception identity.
+1. **Error reporting P1:** capture the crashp1 real-boot gate; dyld stderr;
+   malformed-plist reporting; non-panic exception identity.
 2. **Toll-free bridging:** Apple's CF_IS_OBJC predicate and returning
    dispatch results (CF functions on Foundation objects).
 3. **Root tooling:** Apple `fsck`/`mount`/`fsck_hfs` for a non-`-s` boot.

@@ -571,33 +571,16 @@ CF_PRIVATE void _CFIterateDirectory(CFStringRef directoryPath, Boolean (^fileHan
 extern void _CFRuntimeSetInstanceTypeIDAndIsa(CFTypeRef cf, CFTypeID newTypeID);
 extern uintptr_t __CFRuntimeObjCClassTable[__CFRuntimeClassTableSize];
 
-#if INCLUDE_OBJC
-#include <Foundation/NSRange.h>
-
-#define CF_OBJC_FUNCDISPATCHV(typeID, rettype, obj, ...) \
-    do { \
-        if (CF_IS_OBJC(typeID, obj)) { \
-            [((id)obj) __VA_ARGS__]; \
-        } \
-    } while(0)
-#else
-#define CF_OBJC_FUNCDISPATCHV(typeID, rettype, obj, ...) do { } while(0)
-#endif
-#define CF_OBJC_CALLV(obj, ...) (0)
-#define CF_IS_OBJC(typeID, obj) (obj && (*(uintptr_t *)obj) \
-    && (typeID < __CFRuntimeClassTableSize) \
-    && (*(uintptr_t *)obj == __CFRuntimeObjCClassTable[typeID]))
+extern int __CFConstantStringClassReference[];
 /*
  * True when cf is an Objective-C object rather than a CF instance -- Apple's
  * sense of "is ObjC".  A CF instance is a CFSTR constant, a static instance
  * whose isa is not set yet, or an object whose isa is its type's CF class or
- * bridged ObjC class.  Anything else (an NSObject, whose cfinfo ivar holds
- * type ID 0; a Foundation class that is not toll-free bridged; a tagged
- * pointer) is ObjC and must get -retain/-release/-hash/-isEqual:.
- * NOTE: CF_IS_OBJC above still uses the older, inverted test, and
- * CF_OBJC_FUNCDISPATCHV drops the message result; see PostD7Plan.md.
+ * bridged ObjC class (those store CF-format state directly).  Anything else
+ * (an NSObject, whose cfinfo ivar holds type ID 0; a Foundation class that is
+ * not toll-free bridged; a tagged pointer) is ObjC and must be dispatched to
+ * with ObjC messages instead of being read as a CF struct.
  */
-extern int __CFConstantStringClassReference[];
 CF_INLINE Boolean __CFIsObjCObject(const void *cf) {
     if (cf == NULL) return false;
     if ((uintptr_t)cf & 1) return true;	/* tagged pointer */
@@ -610,6 +593,49 @@ CF_INLINE Boolean __CFIsObjCObject(const void *cf) {
     if (isa == (uintptr_t)_CFRuntimeGetClassWithTypeID(t)) return false;
     return true;
 }
+
+/* Apple's predicate: ObjC objects need ObjC dispatch, CF instances do not.
+ * The old test (isa == __CFRuntimeObjCClassTable[typeID]) was inverted: it
+ * matched only toll-free bridged NSCF classes (which are CF-layout compatible)
+ * and missed genuine Foundation objects.  typeID is retained for source
+ * compatibility with existing call sites. */
+#define CF_IS_OBJC(typeID, obj) __CFIsObjCObject(obj)
+
+#if INCLUDE_OBJC
+#include <Foundation/NSRange.h>
+
+/* Private hooks CF dispatches to on the toll-free bridged Foundation
+ * classes.  Declare their real return types so the compiler emits the right
+ * call ABI when CF_OBJC_FUNCDISPATCHV returns the message result; otherwise
+ * an undeclared selector is assumed to return `id' and a C cast to a scalar
+ * or struct is ill-formed. */
+@interface NSObject (CFTollFreePrivate)
+- (CFTimeInterval)timeIntervalSinceReferenceDate;
+- (CFTimeInterval)timeIntervalSinceDate:(id)otherDate;
+- (CFAbsoluteTime)_cffireTime;
+- (CFTimeInterval)tolerance;
+- (CFStreamError)_cfStreamError;
+- (CFRange)_minimumRangeOfUnit:(CFOptionFlags)unit;
+- (CFRange)_maximumRangeOfUnit:(CFOptionFlags)unit;
+- (CFRange)_rangeOfUnit:(CFOptionFlags)smaller inUnit:(CFOptionFlags)bigger forAT:(CFAbsoluteTime)at;
+- (CFTimeInterval)_daylightSavingTimeOffsetForAbsoluteTime:(CFAbsoluteTime)at;
+- (CFAbsoluteTime)_nextDaylightSavingTimeTransitionAfterAbsoluteTime:(CFAbsoluteTime)at;
+@end
+
+/* Return the result of the ObjC message so CF accessors on Foundation
+ * objects see the real value; the old macro discarded it and fell through to
+ * reading the (non-CF) storage as a CF struct.  For void selectors the cast
+ * and `return (void)...` are accepted by clang (-Wno-return-type). */
+#define CF_OBJC_FUNCDISPATCHV(typeID, rettype, obj, ...) \
+    do { \
+        if (CF_IS_OBJC(typeID, obj)) { \
+            return (rettype)[(id)obj __VA_ARGS__]; \
+        } \
+    } while(0)
+#else
+#define CF_OBJC_FUNCDISPATCHV(typeID, rettype, obj, ...) do { } while(0)
+#endif
+#define CF_OBJC_CALLV(obj, ...) (0)
 
 #define __CFISAForTypeID(t) (t < __CFRuntimeClassTableSize \
     ? __CFRuntimeObjCClassTable[t] \
