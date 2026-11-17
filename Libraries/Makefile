@@ -12,9 +12,13 @@ RTLIB2 = ${SYSROOT_DIR}/usr/lib/system/libcompiler_rt.dylib
 # /usr/lib/dyld executable is a separate nested target and links against the
 # startup archives produced by Libsystem, so schedule it after Libsystem.
 SUBDIR = libfirehose_kernel CrashReporterClient MiscLibs objc4 dyld Libsystem \
-	ICU dyld/dyld zlib
+	ICU dyld/dyld zlib \
+	../CoreServices/WindowServer/mtdev \
+	../CoreServices/WindowServer/libevdev \
+	../CoreServices/WindowServer/libinput
 # Preserve this edge when a caller opts into SUBDIR_PARALLEL.
 SUBDIR_DEPEND_dyld/dyld = Libsystem
+SUBDIR_DEPEND_../CoreServices/WindowServer/libinput = ../CoreServices/WindowServer/mtdev ../CoreServices/WindowServer/libevdev MiscLibs
 # ICU links libc++ and compiler-rt, which the Libraries `all' target builds.
 all_subdir_ICU: libcxx_dylib compiler_rt
 

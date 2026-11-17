@@ -66,8 +66,8 @@ MK_WERROR=	no
 WARNS=	        1
 CFLAGS+=	-I${.CURDIR}/src -I${.CURDIR}/include -I${MAKEOBJDIR}
 CFLAGS+=        -I${.CURDIR}/../libevdev -I${.CURDIR}
-CFLAGS+=        -I${OBJTOP}/tmp/usr/include/libepoll-shim
-CFLAGS+=	-I${SRCTOP}/lib/libudev-devd -I${.CURDIR}/../mtdev/include
+CFLAGS+=        -I${RAVYN_SDKROOT}/usr/include/sys
+CFLAGS+=	-I${.CURDIR}/../mtdev/include
 CFLAGS+=        -DHTTP_DOC_LINK=\"https://wayland.freedesktop.org/libinput/doc/${MAJOR}.${MINOR}.${MICRO}\"
 CFLAGS+=        -DLIBINPUT_QUIRKS_DIR=\"/System/Library/CoreServices/WindowServer.app/Contents/Resources\"
 CFLAGS+=        -DLIBINPUT_QUIRKS_OVERRIDE_FILE=\"/System/Library/CoreServices/WindowServer.app/Contents/Resources/local-overrides.quirks\"
@@ -77,9 +77,9 @@ CFLAGS+=        -DHAVE_VERSIONSORT -DMESON_BUILD_ROOT=\"\" -DPTRACE_ATTACH=PT_AT
 CFLAGS+=	-DPTRACE_CONT=PT_CONTINUE -DPTRACE_DETACH=PT_DETACH -DHAVE_INSTALLED_TESTS=0
 CFLAGS+=	-Dprogram_invocation_short_name=\"getprogname\(\)\" -fvisibility=hidden
 CFLAGS+=	-DHAVE_LIBEVDEV_DISABLE_PROPERTY -DHAVE_LIBWACOM=0 -DHAVE_DEBUG_GUI=0 -fPIC
-LDFLAGS+=	-L${OBJTOP}/CoreServices/WindowServer/mtdev -lmtdev
-LDFLAGS+=	-L${OBJTOP}/CoreServices/WindowServer/libevdev -levdev
-LDFLAGS+=	-L${OBJTOP}/tmp/usr/lib -lepoll-shim -ludev
+LDFLAGS+=	-L${.OBJDIR}/../mtdev -lmtdev
+LDFLAGS+=	-L${.OBJDIR}/../libevdev -levdev
+LDFLAGS+=	-L${RAVYN_SDKROOT}/usr/lib -lepoll -ludev
 LDFLAGS+=	-L${MAKEOBJDIR} -linput-util -lquirks -lfilter -lm -lrt
 LDFLAGS+=	-Wl,-R'$$ORIGIN/../Resources' -Wl,--version-script=${.CURDIR}/src/libinput.sym
 
