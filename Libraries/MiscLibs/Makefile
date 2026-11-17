@@ -10,7 +10,7 @@ SBUF_OBJS = ${SBUF_SRCS:%.c=%.o}
 UDEV_SRCS = libudev.c
 UDEV_OBJS = ${UDEV_SRCS:%.c=%.o}
 
-EPOLL_SRCS = libepoll-shim.c
+EPOLL_SRCS = libepoll-shim.c libtimerfd.c
 EPOLL_OBJS = ${EPOLL_SRCS:%.c=%.o}
 
 XKBCOMMON_STUB_SRCS = libxkbcommon-stub.c
