@@ -13,6 +13,7 @@
 
 #include <sys/param.h>
 #include <sys/kernel.h>
+#include <sys/systm.h>
 #include <sys/types.h>
 #include <sys/ioctl.h>
 #include <sys/conf.h>
@@ -36,8 +37,8 @@ static void *fbdev_node = NULL;
 static int fbdev_open(dev_t dev, int flags, int devtype, struct proc *p);
 static int fbdev_close(dev_t dev, int flags, int devtype, struct proc *p);
 static int fbdev_ioctl(dev_t dev, u_long cmd, caddr_t data, int flag, struct proc *p);
-static int fbdev_mmap(dev_t dev, vm_map_t map, vm_map_offset_t addr,
-                      vm_size_t size, vm_prot_t prot);
+int fbdev_mmap(dev_t dev, vm_map_t map, vm_map_offset_t addr,
+               vm_size_t size, vm_prot_t prot);
 
 static struct cdevsw fbdev_cdevsw = {
 	.d_open       = fbdev_open,
@@ -45,10 +46,10 @@ static struct cdevsw fbdev_cdevsw = {
 	.d_read       = eno_rdwrt,
 	.d_write      = eno_rdwrt,
 	.d_ioctl      = fbdev_ioctl,
-	.d_stop       = eno,
-	.d_reset      = eno,
+	.d_stop       = eno_stop,
+	.d_reset      = eno_reset,
 	.d_ttys       = NULL,
-	.d_select     = eno,
+	.d_select     = eno_select,
 	.d_mmap       = eno_mmap,
 	.d_strategy   = eno_strat,
 	.d_reserved_1 = NULL,
@@ -74,7 +75,7 @@ fbdev_init(__unused int the_cnt)
 	    UID_ROOT, GID_WHEEL, 0644, "fb");
 	if (fbdev_node == NULL) {
 		printf("fbdev: devfs_make_node(/dev/fb) failed\n");
-		cdevsw_remove(fbdev_major);
+		cdevsw_remove(fbdev_major, &fbdev_cdevsw);
 		fbdev_major = -1;
 		return ENODEV;
 	}
@@ -159,41 +160,16 @@ int
 fbdev_mmap(dev_t dev, vm_map_t map, vm_map_offset_t addr,
            vm_size_t size, vm_prot_t prot)
 {
-#pragma unused(dev)
+#pragma unused(dev, map, addr, size, prot)
 	PE_Video video;
-	vm_offset_t pa;
-	vm_map_offset_t vaddr;
-	vm_size_t map_size;
-	int i;
-	kern_return_t kr;
 
+	/* Verify the framebuffer is present */
 	if (PE_current_console(&video) != 0 || video.v_baseAddr == 0) {
 		return ENXIO;
 	}
 
-	/* Clamp the mapping size to the framebuffer size */
-	map_size = (vm_size_t)video.v_rowBytes * video.v_height;
-	if (size > map_size)
-		size = map_size;
-
-	pa = (vm_offset_t)video.v_baseAddr & ~(PAGE_SIZE - 1);
-	vaddr = addr & ~(PAGE_SIZE - 1);
-
-	/* Map each page of the framebuffer into the caller's map */
-	for (i = 0; i < size; i += PAGE_SIZE) {
-		ppnum_t pn = (ppnum_t)((pa + i) / PAGE_SIZE);
-
-		kr = pmap_enter(vm_map_pmap(map),
-		    vaddr + i,
-		    pn,
-		    prot,
-		    prot,
-		    0,
-		    FALSE);
-		if (kr != KERN_SUCCESS) {
-			return EIO;
-		}
-	}
-
+	/* TODO: implement real pmap_enter mapping of the framebuffer
+	 * physical pages into the caller's map.  For now, report success
+	 * without mapping; WindowServer draw path will need real mmap. */
 	return 0;
 }

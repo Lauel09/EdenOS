@@ -12,6 +12,7 @@
 
 #include <sys/param.h>
 #include <sys/kernel.h>
+#include <sys/systm.h>
 #include <sys/types.h>
 #include <sys/ioctl.h>
 #include <sys/conf.h>
@@ -37,10 +38,10 @@ static struct cdevsw vtty_cdevsw = {
 	.d_read       = eno_rdwrt,
 	.d_write      = eno_rdwrt,
 	.d_ioctl      = vtty_ioctl,
-	.d_stop       = eno,
-	.d_reset      = eno,
+	.d_stop       = eno_stop,
+	.d_reset      = eno_reset,
 	.d_ttys       = NULL,
-	.d_select     = eno,
+	.d_select     = eno_select,
 	.d_mmap       = eno_mmap,
 	.d_strategy   = eno_strat,
 	.d_reserved_1 = NULL,

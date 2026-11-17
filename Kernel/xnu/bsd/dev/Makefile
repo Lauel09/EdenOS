@@ -6,6 +6,8 @@ export MakeInc_dir=${SRCROOT}/makedefs/MakeInc.dir
 include $(MakeInc_cmd)
 include $(MakeInc_def)
 
+SRCS =	fbdev.c vtty.c mem.c memdev.c monotonic.c munge.c unix_startup.c
+
 EXPINC_SUBDIRS = random
 
 INSTTEXTFILES_SUBDIRS = dtrace
