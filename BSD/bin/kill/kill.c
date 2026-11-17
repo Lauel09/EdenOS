@@ -44,6 +44,7 @@
 /* The ravynOS SDK's <signal.h> lags BSD/include here. */
 extern const int sys_nsig;
 int str2sig(const char * __restrict, int * __restrict);
+int sig2str(int, char *);
 
 #ifdef SHELL
 #define main killcmd
