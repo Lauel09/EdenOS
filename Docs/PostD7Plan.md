@@ -69,6 +69,12 @@ output is pasted into a run-log.
 | D11 | Real XPC | A small client and server exchange messages through launchd over Mach |
 | D12 | Frameworks | Foundation (and the rest) build now that ICU/CoreFoundation exist; a Foundation test tool runs in the guest |
 | D13 | Graphics | WindowServer draws through `IOGOPFramebuffer` and receives IOHID input |
+| D14 | Complete graphics + error P1 | `/dev/fb` is a real, mappable GOP framebuffer (`d14fbtest` prints `D14-FB-OK`), WindowServer draws through it and initialises libinput; the `kill -SEGV $$` bootstrap stall is fixed and one labelled crash line per failed job reaches the console and `system.log` |
+| D15 | Root tooling + toll-free bridging | a boot without `-s` passes launchctl's fsck path (`/sbin/fsck`, `/sbin/mount`, `fsck_hfs` staged); `CF_IS_OBJC` uses Apple's predicate and `CF_OBJC_FUNCDISPATCHV` returns the dispatched result, proved by a CF-on-Foundation test |
+
+D14/D15 were confirmed by the user on 2026-11-17 as the continuation after
+D13; gates follow the same rule as the rows above (real output pasted into
+`Docs/DarwinBoot.md` §4).
 
 Apple-convergence items stay as listed in boot-spirit item 4: kernelcache,
 `boot-uuid`, GPT root, shared cache.

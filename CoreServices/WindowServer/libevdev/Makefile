@@ -2,7 +2,9 @@
 
 LIB=		evdev
 PACKAGE=        lib${LIB}
+SHLIB=		evdev
 SHLIB_MAJOR=    2
+SHLIB_NAME=	libevdev.so.2
 
 .PATH:          ${.CURDIR}/libevdev
 SRCS=           libevdev-names.c \
@@ -13,10 +15,12 @@ INCSDIR=        ${INCLUDEDIR}/${PACKAGE}
 INCS=	        libevdev/libevdev-uinput.h \
                 libevdev/libevdev.h
 
-CFLAGS+=        -I${SRCTOP}/sys/compat/linuxkpi/common/include \
+CFLAGS+=        --sysroot=${RAVYN_SDKROOT} \
+                -I${SRCTOP}/sys/compat/linuxkpi/common/include \
                 -I${.CURDIR}/include \
 	        -I${.CURDIR} \
                 -I${MAKEOBJDIR} \
+                -I. \
                 -DHAVE_DLFCN_H \
                 -DHAVE_INTTYPES_H \
                 -DHAVE_LIBM \
@@ -30,8 +34,14 @@ CFLAGS+=        -I${SRCTOP}/sys/compat/linuxkpi/common/include \
                 -DHAVE_UNISTD_H \
                 -DSTDC_HEADERS \
                 -D_GNU_SOURCE \
-                -Wno-error=macro-redefined
+                -D__ravynos__ \
+                -Wno-error=macro-redefined \
+                -Wno-nullability-completeness
 WARNS?=	2
+SYSROOT=	--sysroot=${RAVYN_SDKROOT}
+LDFLAGS+=	-shared --sysroot=${RAVYN_SDKROOT} \
+		-L${RAVYN_SDKROOT}/usr/lib \
+		-Wl,-rpath,'$$ORIGIN/../Resources'
 
 config.h: .PHONY
 	echo '#define _IOC_NONE 1U' >${.TARGET}
@@ -46,32 +56,9 @@ ${INCSDIR}: .PHONY
 	mkdir -vp ${OBJTOP}/tmp/${INCSDIR}
 
 event-names.h: .PHONY
-	LD_LIBRARY_PATH=${OBJTOP}/tmp/usr/lib ${OBJTOP}/tmp/usr/bin/python3 \
-		${.CURDIR}/libevdev/make-event-names.py \
-        	${.CURDIR}/include/linux/freebsd/input.h \
-        	${.CURDIR}/include/linux/freebsd/input-event-codes.h >${.TARGET}
-
-TOOL_CFLAGS= -D__double_t=double -D__float_t=float
-TOOL_LDFLAGS= -L${MAKEOBJDIR} -levdev -Wl,-R'$$ORIGIN'
-TOOLS=	libevdev-events touchpad-edge-detector \
-	mouse-dpi-tool libevdev-tweak-device
-
-tools: ${TOOLS}
-libevdev-events: tools/libevdev-events.c
-	${CC} ${CPPFLAGS} ${CFLAGS} ${TOOL_CFLAGS} -c $< -o $@.o
-	${CC} -o $@ $@.o ${TOOL_LDFLAGS}
-touchpad-edge-detector: tools/touchpad-edge-detector.c
-	${CC} ${CPPFLAGS} ${CFLAGS} ${TOOL_CFLAGS} -c $< -o $@.o
-	${CC} -o $@ $@.o ${TOOL_LDFLAGS} -lm
-mouse-dpi-tool: tools/mouse-dpi-tool.c
-	${CC} ${CPPFLAGS} ${CFLAGS} ${TOOL_CFLAGS} -c $< -o $@.o
-	${CC} -o $@ $@.o ${TOOL_LDFLAGS}
-libevdev-tweak-device: tools/libevdev-tweak-device.c
-	${CC} ${CPPFLAGS} ${CFLAGS} ${TOOL_CFLAGS} -c $< -o $@.o
-	${CC} -o $@ $@.o ${TOOL_LDFLAGS}
-
-tools-install: .PHONY
-	cp -fv ${TOOLS} ${APP_DIR}/Contents/Resources/
+	python3 ${.CURDIR}/libevdev/make-event-names.py \
+        	${.CURDIR}/include/linux/linux/input.h \
+        	${.CURDIR}/include/linux/linux/input-event-codes.h >${.TARGET}
 
 .include <bsd.lib.mk>
 

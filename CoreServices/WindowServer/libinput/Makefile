@@ -96,7 +96,7 @@ libinput-git-version.h:
 	sed -e 's/@VCS_TAG@/${GIT_SHA}/' \
 	${.CURDIR}/src/libinput-git-version.h.in > libinput-git-version.h
 
-TOOLS=  tools/libinput-debug-events \
+LIBINPUT_TOOLS= tools/libinput-debug-events \
 	tools/libinput-debug-tablet \
 	tools/libinput-quirks \
 	tools/libinput-list-devices \
@@ -112,7 +112,7 @@ TOOL_LDFLAGS= -Ltools -ltools -L. -linput \
 		-L${OBJTOP}/tmp/usr/lib -lepoll-shim -ludev \
 		-L../mtdev -lmtdev -ldevinfo -lthr -lm
 
-tools: tools/libtools.so ${TOOLS}
+tools: tools/libtools.so ${LIBINPUT_TOOLS}
 tools/libtools.so: tools/shared.c
 	mkdir -p ${MAKEOBJDIR}/tools
 	touch ${MAKEOBJDIR}/config.h
@@ -163,7 +163,7 @@ PYTHON_TOOLS= tools/libinput-analyze-per-slot-delta.py \
 	      tools/libinput-replay.py
 
 tools-install:
-.for tool in ${TOOLS} tools/libtools.so
+.for tool in ${LIBINPUT_TOOLS} tools/libtools.so
 	cp -fv ${tool} ${APP_DIR}/Contents/Resources/
 	chmod 0755 ${APP_DIR}/Contents/Resources/${tool:T}
 .endfor
