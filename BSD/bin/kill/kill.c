@@ -41,6 +41,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The ravynOS SDK's <signal.h> lags BSD/include here. */
+extern const int sys_nsig;
+int str2sig(const char * __restrict, int * __restrict);
+
 #ifdef SHELL
 #define main killcmd
 #include "bltin/bltin.h"
@@ -147,10 +151,6 @@ nosig(const char *name)
 	exit(2);
 #endif
 }
-
-/* The ravynOS SDK's <signal.h> lags BSD/include here. */
-extern const int sys_nsig;
-int str2sig(const char * __restrict, int * __restrict);
 
 static void
 printsignals(FILE *fp)
