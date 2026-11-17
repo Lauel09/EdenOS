@@ -3658,7 +3658,12 @@ job_reap(job_t j)
 		j->idle_exit = (flags & PROC_DIRTY_ALLOWS_IDLE_EXIT);
 		was_dirty = (flags & PROC_DIRTY_IS_DIRTY);
 
-		job_log(j, LOG_DEBUG, "%sob exited %s.", j->idle_exit ? "Idle-exit j" : "J", was_dirty ? "while dirty" : "cleanly");
+		/* This records the dirty-page state, not the exit status.  Saying
+		 * "cleanly" here is misleading for a job that dies by signal: the
+		 * wait status is not even available until job_reap() below.  The
+		 * authoritative verdict is logged after WIFSIGNALED/WIFEXITED.
+		 */
+		job_log(j, LOG_DEBUG, "%sob exited (%s).", j->idle_exit ? "Idle-exit j" : "J", was_dirty ? "dirty" : "not dirty");
 	}
 
 	if (j->idle_exit && was_dirty) {
@@ -3821,10 +3826,14 @@ job_reap(job_t j)
 			 */
 			case SIGTRAP:
 				j->crashed = true;
-				job_log(j, LOG_WARNING, "Job appears to have crashed: %s", strsignal(s));
+				/* One authoritative, job-labelled record for the failure.
+				 * LOG_CONSOLE echoes it to /dev/console; the priority also
+				 * carries it through the syslogd drain into system.log.
+				 */
+				job_log(j, LOG_WARNING | LOG_CONSOLE, "Job %s crashed: %s", j->label, signal_to_C_name(s));
 				break;
 			default:
-				job_log(j, LOG_WARNING, "Exited abnormally: %s", strsignal(s));
+				job_log(j, LOG_WARNING | LOG_CONSOLE, "Job %s exited abnormally: %s", j->label, signal_to_C_name(s));
 				break;
 			}
 
