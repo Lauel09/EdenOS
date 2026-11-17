@@ -1282,6 +1282,8 @@ static void stage_booter_kexts(EFI_BOOT_SERVICES *bs, EFI_HANDLE dev_handle)
 #define kBootArgsRevision 0
 #define kBootArgsVersion 2
 #define kBootArgsEfiMode64 64
+/* v_display value for a linear framebuffer (pexpert/i386/boot.h:108). */
+#define GRAPHICS_MODE 1
 
 typedef struct { UINT32 v_display, v_rowBytes, v_width, v_height, v_depth;
                  UINT8 v_rotate; UINT8 v_resv_byte[3]; UINT32 v_resv[6];
@@ -1885,6 +1887,105 @@ static void fill_random_seed_cpu(UINT8 out[XNU_RANDOM_SEED_SIZE])
     }
 }
 
+/* ---------------------------------------------------------------------- */
+/* EFI GOP framebuffer -> boot_args.Video (D14)                             */
+/* ---------------------------------------------------------------------- */
+/* Minimal, self-contained subset of EFI_GRAPHICS_OUTPUT_PROTOCOL (UEFI 2.x).
+ * Only QueryMode/SetMode/Blt and Mode are needed; Blt is never called, so a
+ * generic function pointer keeps the layout correct without the BLT types. */
+typedef struct EFI_GRAPHICS_OUTPUT_PROTOCOL EFI_GRAPHICS_OUTPUT_PROTOCOL;
+typedef enum {
+    PixelRedGreenBlueReserved8BitPerColor,
+    PixelBlueGreenRedReserved8BitPerColor,
+    PixelBitMask,
+    PixelBltOnly,
+    PixelFormatMax
+} EFI_GRAPHICS_PIXEL_FORMAT;
+typedef struct {
+    UINT32 RedMask, GreenMask, BlueMask, ReservedMask;
+} EFI_PIXEL_BITMASK;
+typedef struct {
+    UINT32 HorizontalResolution;
+    UINT32 VerticalResolution;
+    EFI_GRAPHICS_PIXEL_FORMAT PixelFormat;
+    EFI_PIXEL_BITMASK PixelInformation;
+    UINT32 PixelsPerScanLine;
+} EFI_GRAPHICS_OUTPUT_MODE_INFORMATION;
+typedef struct {
+    UINT32 MaxMode;
+    UINT32 Mode;
+    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *Info;
+    UINTN SizeOfInfo;
+    EFI_PHYSICAL_ADDRESS FrameBufferBase;
+    UINTN FrameBufferSize;
+} EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE;
+struct EFI_GRAPHICS_OUTPUT_PROTOCOL {
+    EFI_STATUS (EFIAPI *QueryMode)(EFI_GRAPHICS_OUTPUT_PROTOCOL *This,
+                                   UINT32 ModeNumber, UINTN *SizeOfInfo,
+                                   EFI_GRAPHICS_OUTPUT_MODE_INFORMATION **Info);
+    EFI_STATUS (EFIAPI *SetMode)(EFI_GRAPHICS_OUTPUT_PROTOCOL *This,
+                                 UINT32 ModeNumber);
+    EFI_STATUS (EFIAPI *Blt)(void);   /* unused; placeholder for layout */
+    EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE *Mode;
+};
+static EFI_GUID gGopProtocolGuid = {
+    0x9042a9de, 0x23dc, 0x4a38, { 0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a }
+};
+
+/* Fill boot_args.Video from the current EFI GOP mode.  If GOP is missing or
+ * has no directly addressable linear framebuffer (PixelBltOnly), leave the
+ * already-zeroed Video untouched so the old no-framebuffer behavior stands. */
+static void fill_video_from_gop(EFI_BOOT_SERVICES *bs, Boot_Video *video)
+{
+    EFI_GRAPHICS_OUTPUT_PROTOCOL *gop = 0;
+    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION *info;
+    EFI_PHYSICAL_ADDRESS base;
+    UINTN fb_size;
+    UINT32 width, height, pitch;
+
+    if (bs == 0 ||
+        EFI_ERROR(bs->LocateProtocol(&gGopProtocolGuid, 0, (void **)&gop)) ||
+        gop == 0 || gop->Mode == 0 || gop->Mode->Info == 0) {
+        say("loader: GOP unavailable; boot_args.Video left zeroed\n");
+        return;
+    }
+
+    info = gop->Mode->Info;
+    base = gop->Mode->FrameBufferBase;
+    fb_size = gop->Mode->FrameBufferSize;
+    width = info->HorizontalResolution;
+    height = info->VerticalResolution;
+    pitch = info->PixelsPerScanLine;
+
+    if (base == 0 || width == 0 || height == 0 || pitch == 0 ||
+        info->PixelFormat == PixelBltOnly) {
+        say("loader: GOP has no linear framebuffer; boot_args.Video left zeroed\n");
+        return;
+    }
+
+    /* XNU expects a 32-bpp RGBX linear framebuffer (v_depth=32,
+     * v_rowBytes = pixels-per-scanline * 4). */
+    video->v_display  = GRAPHICS_MODE;
+    video->v_baseAddr = (UINT64)base;
+    video->v_rowBytes = pitch * 4;
+    video->v_width    = width;
+    video->v_height   = height;
+    video->v_depth    = 32;
+    video->v_rotate   = 0;
+
+    say("loader: GOP framebuffer base=0x");
+    say_hex((UINT64)base, 16);
+    say(" size=");
+    say_dec((UINT64)fb_size);
+    say(" geometry=");
+    say_dec(width);
+    say("x");
+    say_dec(height);
+    say(" pitch=");
+    say_dec(pitch);
+    say("\n");
+}
+
 static int ranges_overlap(UINT64 a0, UINT64 alen, UINT64 b0, UINT64 blen)
 {
     return (a0 < b0 + blen) && (b0 < a0 + alen);
@@ -2213,6 +2314,10 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
      * leaves gPEEFISystemTable/gPEEFIRuntimeServices NULL cleanly
      * (osfmk/i386/pal_routines.c:171, IOACPIFamily/EFINVRAM.cpp:126). */
     bs->SetMem(gBootDataStage + XNU_BD_EFISTUB_OFF, EFI_PAGE_SIZE, 0);
+
+    /* D14: hand the EFI GOP linear framebuffer to the kernel via boot_args.
+     * Leaving Video zeroed when GOP is absent preserves the old behavior. */
+    fill_video_from_gop(bs, &ba->Video);
 
     map = (EFI_MEMORY_DESCRIPTOR *)(void *)(gBootDataStage + XNU_BD_MEMMAP_OFF);
     mapsize = (UINTN)XNU_BD_MEMMAP_CAP;

@@ -411,12 +411,11 @@ mmap(proc_t p, struct mmap_args *uap, user_addr_t *retval)
 			if (vp->v_type == VCHR && major(vp->v_rdev) == fbdev_major) {
 				/* Memory-map the framebuffer device (/dev/fb) */
 				error = fbdev_mmap(vp->v_rdev, user_map,
-				    user_addr, user_size, prot);
+				    user_addr, user_size, prot, retval);
 				if (error != 0) {
 					(void)vnode_put(vp);
 					goto bad;
 				}
-				*retval = user_addr;
 				(void)vnode_put(vp);
 				return 0;
 			}

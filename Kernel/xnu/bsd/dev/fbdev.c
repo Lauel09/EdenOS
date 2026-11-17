@@ -26,9 +26,12 @@
 #include <miscfs/devfs/devfs.h>
 
 #include <pexpert/pexpert.h>      /* PE_current_console */
-#include <vm/vm_map.h>            /* current_map, vm_map_enter */
-#include <vm/pmap.h>              /* pmap_enter, vm_map_pmap */
-#include <mach/vm_param.h>        /* PAGE_SIZE */
+#include <vm/vm_map.h>            /* vm_map_enter_mem_object */
+#include <vm/pmap.h>              /* ppnum_t, PAGE_SHIFT */
+#include <mach/vm_param.h>        /* PAGE_SIZE, round_page, trunc_page */
+#include <device/device_port.h>   /* DEVICE_PAGER_CONTIGUOUS */
+#include <vm/vm_protos.h>         /* device_pager_setup/populate; include
+                                   * last: needs kernel-private types */
 
 int fbdev_major = -1;
 static void *fbdev_node = NULL;
@@ -38,7 +41,7 @@ static int fbdev_open(dev_t dev, int flags, int devtype, struct proc *p);
 static int fbdev_close(dev_t dev, int flags, int devtype, struct proc *p);
 static int fbdev_ioctl(dev_t dev, u_long cmd, caddr_t data, int flag, struct proc *p);
 int fbdev_mmap(dev_t dev, vm_map_t map, vm_map_offset_t addr,
-               vm_size_t size, vm_prot_t prot);
+               vm_size_t size, vm_prot_t prot, vm_map_offset_t *retvalp);
 
 static struct cdevsw fbdev_cdevsw = {
 	.d_open       = fbdev_open,
@@ -152,24 +155,81 @@ fbdev_ioctl(__unused dev_t dev, u_long cmd, caddr_t data,
 /*
  * fbdev_mmap - memory-map the framebuffer into the caller's address space.
  *
- * Maps each physical page of the framebuffer (from PE_current_console)
- * into the given map at the given address using pmap_enter.
- * Called from the VFS mmap path for /dev/fb.
+ * Builds a device-pager-backed VM object whose pages are the contiguous
+ * physical GOP framebuffer pages reported by PE_current_console, then maps
+ * that object into the caller's map.  The device pager is the smallest
+ * mapping primitive available to a BSD char driver here: pmap_enter() and
+ * struct _vm_map are MACH_KERNEL_PRIVATE and not visible to bsd builds.
+ * Called from the VFS mmap path for /dev/fb (kern_mman.c).
  */
 int
 fbdev_mmap(dev_t dev, vm_map_t map, vm_map_offset_t addr,
-           vm_size_t size, vm_prot_t prot)
+           vm_size_t size, vm_prot_t prot, vm_map_offset_t *retvalp)
 {
-#pragma unused(dev, map, addr, size, prot)
+#pragma unused(dev)
 	PE_Video video;
+	vm_map_offset_t map_addr;
+	memory_object_t pager;
+	ppnum_t base_ppn;
+	vm_size_t fb_size, map_size;
+	kern_return_t kr;
+	int error = 0;
 
 	/* Verify the framebuffer is present */
 	if (PE_current_console(&video) != 0 || video.v_baseAddr == 0) {
 		return ENXIO;
 	}
 
-	/* TODO: implement real pmap_enter mapping of the framebuffer
-	 * physical pages into the caller's map.  For now, report success
-	 * without mapping; WindowServer draw path will need real mmap. */
-	return 0;
+	/* Clamp the mapping size to the framebuffer size */
+	fb_size = (vm_size_t)video.v_rowBytes * video.v_height;
+	if (size == 0 || size > fb_size) {
+		size = fb_size;
+	}
+	map_size = round_page(size);
+	map_addr = trunc_page(addr);
+	base_ppn = (ppnum_t)(trunc_page(video.v_baseAddr) >> PAGE_SHIFT);
+
+	/*
+	 * Populate a contiguous device pager with the framebuffer's physical
+	 * pages before mapping it, so faults find resident pages and the
+	 * (IOKit-backed) device_data_action path is never taken.
+	 */
+	pager = device_pager_setup(MEMORY_OBJECT_NULL, 0, map_size,
+	    DEVICE_PAGER_CONTIGUOUS);
+	if (pager == MEMORY_OBJECT_NULL) {
+		error = ENOMEM;
+		goto out;
+	}
+	kr = device_pager_populate_object(pager, 0, base_ppn, map_size);
+	if (kr != KERN_SUCCESS) {
+		error = EIO;
+		goto out_pager;
+	}
+
+	/* A NULL hint means the caller has no fixed address preference. */
+	kr = vm_map_enter_mem_object(map, &map_addr, map_size, 0,
+	    addr ? VM_FLAGS_FIXED : VM_FLAGS_ANYWHERE,
+	    VM_MAP_KERNEL_FLAGS_NONE, VM_KERN_MEMORY_NONE,
+	    (ipc_port_t)pager, 0, FALSE, prot, prot, VM_INHERIT_SHARE);
+	if (kr != KERN_SUCCESS) {
+		error = EIO;
+	}
+
+out_pager:
+	memory_object_deallocate(pager);
+out:
+	if (error == 0) {
+		if (retvalp != NULL) {
+			*retvalp = map_addr;
+		}
+		printf("fbdev: mapped fb base=0x%llx size=%lu at 0x%llx\n",
+		    (unsigned long long)video.v_baseAddr,
+		    (unsigned long)map_size,
+		    (unsigned long long)map_addr);
+	} else {
+		printf("fbdev: mmap failed base=0x%llx size=%lu error=%d\n",
+		    (unsigned long long)video.v_baseAddr,
+		    (unsigned long)map_size, error);
+	}
+	return error;
 }
