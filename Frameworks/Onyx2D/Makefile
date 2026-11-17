@@ -216,7 +216,7 @@ lib${FRAMEWORK}.a: libjpeg.a libpng.a libtiff.a freetype
 libjpeg.a:
 	CFLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT}" \
 	    LDFLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} -fuse-ld=${LD}" \
-	    cmake -DCMAKE_C_COMPILER=${CC} \
+	    cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_COMPILER=${CC} \
 	    -DCMAKE_SYSTEM_NAME=Darwin \
 	    -DCMAKE_SYSROOT=${RAVYN_SDKROOT} \
 	    -DCMAKE_SYSTEM_VERSION=${MACOS_VERSION_MIN} \
@@ -225,7 +225,7 @@ libjpeg.a:
 	cmake --build ${.OBJDIR}/jpeg
 
 libpng.a:
-	SDKROOT=${RAVYN_SDKROOT} cmake -DCMAKE_C_COMPILER=${CC} \
+	SDKROOT=${RAVYN_SDKROOT} cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_COMPILER=${CC} \
 	    -DCMAKE_C_FLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
 		-I${ROOT_SOURCE_DIR}/Libraries/zlib -fuse-ld=${LD}" \
 	    -DCMAKE_EXE_LINKER_FLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} -fuse-ld=${LD}" \
@@ -239,7 +239,7 @@ libpng.a:
 	cmake --build ${.OBJDIR}/png
 
 libtiff.a:
-	cmake -DCMAKE_C_COMPILER=${CC} -DCMAKE_CXX_COMPILER=${CXX} \
+	cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_COMPILER=${CC} -DCMAKE_CXX_COMPILER=${CXX} \
 	    -DCMAKE_C_COMPILER_LINKER=${LD} \
 	    -DCMAKE_C_FLAGS="-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
 		-I${ROOT_SOURCE_DIR}/Libraries/zlib -I${ROOT_SOURCE_DIR}/BSD/lib/libtiff" \
