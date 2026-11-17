@@ -17,7 +17,7 @@ extern int fbdev_major;
  * Returns 0 on success, errno on failure.
  */
 int fbdev_mmap(dev_t dev, vm_map_t map, vm_map_offset_t addr,
-               vm_size_t size, vm_prot_t prot);
+               vm_size_t size, vm_prot_t prot, vm_map_offset_t *retvalp);
 
 #endif /* KERNEL_PRIVATE */
 
