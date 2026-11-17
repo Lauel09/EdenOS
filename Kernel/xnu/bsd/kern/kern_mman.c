@@ -100,6 +100,7 @@
 #include <sys/kdebug.h>
 #include <sys/bsdtask_info.h>
 #include <sys/fbdev.h>
+#include <miscfs/specfs/specdev.h>
 
 #include <security/audit/audit.h>
 #include <bsm/audit_kevents.h>

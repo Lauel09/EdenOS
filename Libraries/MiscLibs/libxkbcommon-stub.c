@@ -6,10 +6,34 @@
  * this stub can be replaced with the real libxkbcommon later.
  */
 
-#include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* Minimal type definitions - real xkbcommon.h is NOT included to avoid
+ * conflicting function declarations. WindowServer only needs the stub API. */
+typedef uint32_t xkb_keycode_t;
+typedef uint32_t xkb_keysym_t;
+
+enum xkb_context_flags {
+	XKB_CONTEXT_NO_FLAGS = 0,
+};
+
+enum xkb_keymap_compile_flags {
+	XKB_KEYMAP_COMPILE_NO_FLAGS = 0,
+};
+
+enum xkb_key_direction {
+	XKB_KEY_UP,
+	XKB_KEY_DOWN,
+};
+
+enum xkb_state_mod_index {
+	XKB_STATE_MOD_INDEX_DEPRESSED = 0,
+	XKB_STATE_MOD_INDEX_LATCHED,
+	XKB_STATE_MOD_INDEX_LOCKED,
+	XKB_STATE_MOD_INDEX_EFFECTIVE,
+};
 
 struct xkb_context {
 	int dummy;
