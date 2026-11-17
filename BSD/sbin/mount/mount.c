@@ -9,32 +9,54 @@
  * successful no-op.
  */
 
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/param.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
+#define PROGNAME "mount"
 #define MOUNT_HFS "/sbin/mount_hfs"
 
+/*
+ * XNU mounts root with the placeholder f_mntfromname "root_device" (see
+ * vfs_rootmountalloc_internal), which is not a node in /dev.  When the name
+ * is not an existing absolute path, find the block device whose st_rdev is
+ * the st_dev of "/" by scanning /dev (libSystem has no devname(3)).
+ */
 static const char *
 root_device(char *buf, size_t buflen)
 {
 	struct statfs sfs;
+	struct stat st, dst;
+	struct dirent *de;
+	DIR *d;
 	const char *dev;
 
 	if (statfs("/", &sfs) != 0) {
-		fprintf(stderr, "mount: statfs(/): %s\n", strerror(errno));
+		fprintf(stderr, "%s: statfs(/): %s\n", PROGNAME, strerror(errno));
 		return NULL;
 	}
 	dev = sfs.f_mntfromname;
-	if (dev[0] != '/') {
-		snprintf(buf, buflen, "/dev/%s", dev);
-		dev = buf;
+	if (dev[0] == '/' && stat(dev, &st) == 0)
+		return strcpy(buf, dev);
+	if (stat("/", &st) == 0 && (d = opendir("/dev")) != NULL) {
+		while ((de = readdir(d)) != NULL) {
+			snprintf(buf, buflen, "/dev/%s", de->d_name);
+			if (stat(buf, &dst) == 0 && S_ISBLK(dst.st_mode) &&
+			    dst.st_rdev == st.st_dev) {
+				closedir(d);
+				return buf;
+			}
+		}
+		closedir(d);
 	}
-	return dev;
+	fprintf(stderr, "%s: cannot find root device for \"%s\"\n", PROGNAME, dev);
+	return NULL;
 }
 
 int
