@@ -131,7 +131,7 @@ static NSString *_pathForPID(pid_t pid) {
 
     // FIXME: try drm/kms first then fall back
     fb = [BSDFramebuffer new];
-    if([fb openFramebuffer:"/dev/console"] < 0)
+    if([fb openFramebuffer:"/dev/fb"] < 0)
         return nil;
     _geometry = [fb geometry];
     [displays addObject:fb];

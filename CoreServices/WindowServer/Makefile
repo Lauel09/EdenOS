@@ -8,7 +8,6 @@
 APP=	        WindowServer
 .PATH:          ${.CURDIR}
 SRCS=           WindowServer.m \
-		IOFramebuffer.mm \
 		WSInput.m \
 		WSAppRecord.m \
 		WSWindowRecord.m \
