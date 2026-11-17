@@ -3,9 +3,61 @@
  * program prints FDN-OK only when all of them pass.
  */
 #import <Foundation/Foundation.h>
+#import <CoreFoundation/CoreFoundation.h>
 #include <stdio.h>
 
 static int failures;
+
+static void check(const char *name, BOOL ok, NSString *detail);
+
+/*
+ * D15: a Foundation-only NSString (not the toll-free bridged NSCFString)
+ * whose storage is not a CF object.  CF accessors called on it must dispatch
+ * to the ObjC primitives and return their results, not read the object as a
+ * CF struct.
+ */
+@interface RVDirectString : NSString {
+	NSString *_backing;
+}
+- (id)initWithBacking:(NSString *)s;
+@end
+
+@implementation RVDirectString
+- (id)initWithBacking:(NSString *)s
+{
+	self = [super init];
+	if (self)
+		_backing = [s retain];
+	return self;
+}
+- (void)dealloc
+{
+	[_backing release];
+	[super dealloc];
+}
+- (NSUInteger)length
+{
+	return [_backing length];
+}
+- (unichar)characterAtIndex:(NSUInteger)idx
+{
+	return [_backing characterAtIndex:idx];
+}
+@end
+
+static void
+test_toll_free_bridging(void)
+{
+	NSString *backing = @"toll-free-bridging";
+	RVDirectString *direct = [[RVDirectString alloc] initWithBacking:backing];
+	CFStringRef cf = (CFStringRef)direct;
+
+	check("cf-length", CFStringGetLength(cf) == (CFIndex)[backing length], nil);
+	check("cf-char", CFStringGetCharacterAtIndex(cf, 0) == (UniChar)'t', nil);
+	check("cf-char-tail", CFStringGetCharacterAtIndex(cf, [backing length] - 1) == (UniChar)'g', nil);
+
+	[direct release];
+}
 
 static void
 check(const char *name, BOOL ok, NSString *detail)
@@ -72,6 +124,8 @@ main(int argc, char **argv)
 	NSProcessInfo *pi = [NSProcessInfo processInfo];
 	check("process", [pi processIdentifier] > 1 && [[pi processName] length] > 0,
 	    [pi processName]);
+
+	test_toll_free_bridging();
 
 	printf(failures ? "FDN-FAIL %d\n" : "FDN-OK\n", failures);
 	[pool release];
