@@ -17,7 +17,6 @@
 #define HAVE_XLOCALE_H 1
 
 /* We have versionsort (from libc) */
-#define HAVE_VERSIONSORT 1
 
 /* libevdev property support */
 #define HAVE_LIBEVDEV_DISABLE_PROPERTY 1
