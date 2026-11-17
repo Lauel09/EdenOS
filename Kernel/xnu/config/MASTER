@@ -473,6 +473,10 @@ pseudo-device	mdevdevice	1	init	mdevinit
 pseudo-device	fbdev		1	init	fbdev_init
 
 #
+# virtual terminal (/dev/ttyvN)
+pseudo-device	vtty		1	init	vtty_init
+
+#
 #
 # packet filter device
 #
