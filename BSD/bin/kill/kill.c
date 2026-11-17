@@ -45,6 +45,7 @@
 extern const int sys_nsig;
 int str2sig(const char * __restrict, int * __restrict);
 int sig2str(int, char *);
+#define SIG2STR_MAX 32
 
 #ifdef SHELL
 #define main killcmd
