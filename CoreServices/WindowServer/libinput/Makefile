@@ -84,7 +84,7 @@ LDFLAGS+=	-shared --sysroot=${RAVYN_SDKROOT} \
 LDFLAGS+=	-L${.OBJDIR}/../mtdev -lmtdev
 LDFLAGS+=	-L${.OBJDIR}/../libevdev -levdev
 LDFLAGS+=	-L${RAVYN_SDKROOT}/usr/lib -lepoll -ludev
-LDFLAGS+=	-L${MAKEOBJDIR} -linput-util -lquirks -lfilter -lm -lrt
+LDFLAGS+=	-L${.OBJDIR} -linput-util -lquirks -lfilter -lm -lrt
 LDFLAGS+=	-Wl,-R'$$ORIGIN/../Resources' -Wl,--version-script=${.CURDIR}/src/libinput.sym
 
 GIT_SHA!=	cd ${.CURDIR}; git log -1 --pretty=format:%h
