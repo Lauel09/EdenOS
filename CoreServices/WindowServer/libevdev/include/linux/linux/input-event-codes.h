@@ -674,6 +674,9 @@
  * KEY_FOO define matches the marking / purpose. In this case a new KEY_FOO
  * define MUST be added.
  */
+#define KEY_FISHING_CHART		0x281
+#define KEY_SINGLE_RANGE_RADAR		0x282
+#define KEY_DUAL_RANGE_RADAR		0x283
 #define KEY_MACRO1			0x290
 #define KEY_MACRO2			0x291
 #define KEY_MACRO3			0x292

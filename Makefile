@@ -50,7 +50,7 @@ MAKEOBJDIRPREFIX = ${ROOT_BINARY_DIR}
 # Frameworks (CoreFoundation) must finish before BSD.  Frameworks itself
 # depends on Libraries (see below).
 world: version Developer Kernel Libraries/libfirehose_kernel Libraries \
-	Frameworks BSD cftest rngtest xpctest mathtest fdntest
+	Frameworks BSD cftest rngtest xpctest mathtest fdntest d14fbtest
 
 # ------------------------------------------------------------------------
 
@@ -235,5 +235,14 @@ ${SYSROOT_DIR}/usr/local/bin/fdntest: ${FDNTEST_SRC} Frameworks
 	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${FDNTEST_SRC} -framework Foundation
 
 fdntest: ${SYSROOT_DIR}/usr/local/bin/fdntest
+
+# D14: guest probe for the real /dev/fb GOP framebuffer and mmap path.
+D14FBTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/d14fbtest.c
+${SYSROOT_DIR}/usr/local/bin/d14fbtest: ${D14FBTEST_SRC} Libraries
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${D14FBTEST_SRC}
+
+d14fbtest: ${SYSROOT_DIR}/usr/local/bin/d14fbtest
 
 .include "./BSD/share/mk/bsd.subdir.mk"
