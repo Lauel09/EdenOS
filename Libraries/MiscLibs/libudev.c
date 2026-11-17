@@ -52,6 +52,12 @@ udev_new(void)
 	return udev;
 }
 
+struct udev *
+udev_ref(struct udev *udev)
+{
+	return udev;
+}
+
 void
 udev_unref(struct udev *udev)
 {

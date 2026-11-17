@@ -14,6 +14,7 @@ extern "C" {
 #endif
 
 struct udev *udev_new(void);
+struct udev *udev_ref(struct udev *udev);
 void udev_unref(struct udev *udev);
 
 struct udev_enumerate *udev_enumerate_new(struct udev *udev);
