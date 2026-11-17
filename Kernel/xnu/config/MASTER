@@ -469,6 +469,10 @@ pseudo-device  vndevice		4       init    vndevice_init   # <development,debug>
 pseudo-device	mdevdevice	1	init	mdevinit
 
 #
+# framebuffer device (/dev/fb)
+pseudo-device	fbdev		1	init	fbdev_init
+
+#
 #
 # packet filter device
 #

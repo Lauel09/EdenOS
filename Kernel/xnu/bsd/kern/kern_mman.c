@@ -99,6 +99,7 @@
 #include <sys/syscall.h>
 #include <sys/kdebug.h>
 #include <sys/bsdtask_info.h>
+#include <sys/fbdev.h>
 
 #include <security/audit/audit.h>
 #include <bsm/audit_kevents.h>
@@ -132,6 +133,8 @@
 #include <security/mac_framework.h>
 #endif
 #include <os/overflow.h>
+
+extern int fbdev_major;
 
 /*
  * XXX Internally, we use VM_PROT_* somewhat interchangeably, but the correct
@@ -404,6 +407,18 @@ mmap(proc_t p, struct mmap_args *uap, user_addr_t *retval)
 		 * SunOS).
 		 */
 		if (vp->v_type == VCHR || vp->v_type == VSTR) {
+			if (vp->v_type == VCHR && major(vp->v_rdev) == fbdev_major) {
+				/* Memory-map the framebuffer device (/dev/fb) */
+				error = fbdev_mmap(vp->v_rdev, user_map,
+				    user_addr, user_size, prot);
+				if (error != 0) {
+					(void)vnode_put(vp);
+					goto bad;
+				}
+				*retval = user_addr;
+				(void)vnode_put(vp);
+				return 0;
+			}
 			(void)vnode_put(vp);
 			error = ENODEV;
 			goto bad;

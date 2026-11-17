@@ -9,8 +9,8 @@ SUBDIR = CoreFoundation
 SUBDIR += CoreServices
 SUBDIR += Foundation
 #SUBDIR += CFNetwork
-#SUBDIR += Onyx2D
-#SUBDIR += CoreGraphics
+SUBDIR += Onyx2D
+SUBDIR += CoreGraphics
 #SUBDIR += OpenGL
 #SUBDIR += CoreText
 #SUBDIR += AppKit
@@ -19,5 +19,7 @@ all: ${SUBDIR}
 
 SUBDIR_DEPEND_CoreServices = CoreFoundation
 SUBDIR_DEPEND_Foundation = CoreFoundation CoreServices
+SUBDIR_DEPEND_Onyx2D = CoreFoundation Foundation
+SUBDIR_DEPEND_CoreGraphics = CoreFoundation Onyx2D
 
 .include <bsd.subdir.mk>
