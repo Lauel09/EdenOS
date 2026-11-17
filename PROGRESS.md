@@ -14,35 +14,28 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
   single-user mode and execs `/bin/sh`; `--serial-input` drives the console;
   `/` remounts read-write. **D9a passed:** CoreFoundation parses an XML plist
   in the guest (`CF-PLIST-OK ravynos-d9a 42`, `CFTEST-EXIT=0`).
-- **D9b passed (2026-11-11):** Apple's `launchctl` is the system
-  bootstrapper; `-s` gives the shell; `launchctl load` of a plist runs the job
-  (`D9B-PLIST-OK`, `launchctl list` shows it with status 0). launchd's spin
-  thread is gone.
-- **D10 passed (2026-11-11):** kernel-seeded entropy (`EFI_RNG_PROTOCOL`),
-  `syslogd` and `notifyd` start from launchd plists in the multi-user
-  bootstrap and stay up.
-- **D11 passed (2026-11-11):** an XPC client and a launchd-started server
-  exchange request/reply messages over Mach with the public API.
-- **D12 passed (2026-11-11):** Foundation and CoreServices build; `fdntest`
-  (strings, collections, files, plists, dates, exceptions) and `mathtest`
-  pass in the guest; the clock comes from the RTC.
+- **D9b-D12 passed (2026-11-11):** `launchctl` bootstrap and job load; entropy,
+  `syslogd`, `notifyd` from launchd plists; XPC over Mach; Foundation
+  (`fdntest`, `mathtest`) with RTC clock. Details: `Docs/DarwinBoot.md`.
 - **Deferred:** Foundation and the remaining Frameworks; kernelcache,
   `boot-uuid`, GPT root, shared cache.
-- **Open defects:** no `fsck`/`mount` (non-`-s` boot halts); launchd's
-  console is not reopened after the `-s` shell exits; a job doing
+- **D15 passed (2026-11-17):** non-`-s` boot gets past launchd's fsck/mount
+  stage (`fsck_hfs` on `/dev/rdisk1s1`; syslogd/notifyd up). XNU's root
+  `f_mntfromname` is the placeholder `root_device` (Apple only rewrites it on
+  a MNT_UPDATE with a device path), so the `fsck`/`mount` shims find the node
+  by matching `stat("/").st_dev` against `/dev/diskN[sM]` (`ba7fd62fda`,
+  `5fc6237f62`). Gate: `--test-job tools/tests/org.ravyn.d15.plist`.
+- **Open defects:** `readdir(3)` on `/dev` stops after ~190 entries (before
+  `disk*`); in a non-`-s` boot `launchctl bootstrap` (console session leader)
+  exits and fds a job already holds on /dev/console stop working (jobs must
+  reopen it; D10 plist loses REPORT-2) — same root as launchd's console not
+  being reopened after the `-s` shell exits; a job doing
   `kill -SEGV $$` stops the multi-user bootstrap; 86 lazy symaudit gaps
   (IOKit/CF internals).
 
 ## Handoff — error reporting session 3 (2026-11-11)
-launchd → syslogd delivery now uses Apple's parked drain reply.
-- libxpc honours `MIG_NO_REPLY` (`025cc828a4`).
-- launchd's `LOG_CONSOLE` was the SDK's `0x02`, which rewrote priorities
-  (DEBUG→NOTICE, ERR→ALERT) and fed debug records into a drain loop that
-  kept syslogd at 100% CPU (`c022fdd5b0`).
-- Polling workaround reverted (`05164782a5`).
-
-Gate: `tools/tests/logdrain-serial.txt` + `org.ravyn.logdrain.*`; late
-records arrive, syslogd idle, system.log 20 lines. D10/D11 pass. Details:
+launchd → syslogd delivery uses Apple's parked drain reply (`025cc828a4`,
+`c022fdd5b0`); gate `tools/tests/logdrain-serial.txt`. Details:
 `Docs/ErrorReporting.md` §Session 3.
 
 ## Handoff — error reporting session 4 (2026-11-17)
@@ -64,7 +57,7 @@ Job-failure reporting: one labelled `LOG_CONSOLE` line per signal death.
    malformed-plist reporting; non-panic exception identity.
 2. **Toll-free bridging:** Apple's CF_IS_OBJC predicate and returning
    dispatch results (CF functions on Foundation objects).
-3. **Root tooling:** Apple `fsck`/`mount`/`fsck_hfs` for a non-`-s` boot.
+3. **Root tooling:** shims are minimal; real Apple `fsck`/`mount`; check `mount -uw /` result in a non-`-s` boot.
 4. **D13 graphics:** CoreGraphics (Onyx2D, OpenGL), CFNetwork, WindowServer.
 
 ## Key commands
