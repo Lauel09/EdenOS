@@ -65,3 +65,42 @@ Root causes behind "only the first batch arrives" and syslogd at 100% CPU:
 Gate (`tools/tests/logdrain-serial.txt`, `org.ravyn.logdrain.{exit,report}.plist`): a record logged 15 s after the first batch reaches `system.log` (`Exited with code: 3`); syslogd CPU 7.67 → 7.73 s over ~12 s (HEAD: 25 → 50 s); `system.log` 20 lines (HEAD: ~130 debug lines); launchd console echo 2 lines (HEAD: 38). D10 and D11 gates still pass. Evidence: `out/err3/logs/`.
 
 Found, not fixed: a job doing `kill -SEGV $$` from `/bin/sh` stops the multi-user bootstrap (no job output at all; reproduces on HEAD). launchd still logs `Job exited cleanly` before `Job appears to have crashed`.
+
+## Session 4 result (2026-11-17) — P1 job-failure reporting
+
+Root causes:
+
+- The "Job exited cleanly" line is `core.c:3661`, emitted in `job_reap()`
+  *before* `wait4()` fills `j->last_exit_status` (`core.c:3727`) and before the
+  `WIFSIGNALED` classification (`core.c:3806`). The word "cleanly" describes
+  the dirty-page flag, not the exit status, but it reads as a clean exit and
+  precedes the crash record in the drain (seen in `out/audit2/logs/boot5-serial.log`).
+  It is now `Job exited (dirty|not dirty).` — no exit verdict is claimed early.
+- The crash record was `LOG_WARNING` without `LOG_CONSOLE` (`core.c:3824`), so
+  `launchd_vsyslog()`'s console echo (`log.c:224`) never printed it; only the
+  syslogd drain carried "Job appears to have crashed: Segmentation fault: 11",
+  with no job/signal in the message body. It is now a single authoritative
+  `LOG_WARNING | LOG_CONSOLE` record: `Job <label> crashed: <SIGNAME>` (and a
+  matching `Job <label> exited abnormally: <SIGNAME>` for non-crash signals),
+  using `signal_to_C_name()` so the signal is `SIGSEGV`, not `Segmentation fault: 11`.
+  LOG_CONSOLE is masked off before enqueue (`log.c:160-161`), so D10/D11 drain
+  behaviour is unchanged.
+- The `kill -SEGV $$` reproduction is a *test* bug, not a launchd bug: the
+  staged `/bin/sh` builtin (`BSD/bin/sh/shims.c:53-85`) accepts only
+  `kill [-s NAME] pid`, so the legacy `-SEGV` spelling is rejected and the job
+  exits 0 without ever crashing (`launchctl list` shows status 0 in
+  `out/err4/boot-stall1/serial.log`). New gate plists use `kill -s SEGV $$`:
+  `tools/tests/org.ravyn.crashp1.plist` plus a liveness reporter
+  `org.ravyn.crashp1.report.plist` and `crashp1-serial.txt`.
+
+Verification: launchd rebuilt with the ravynOS toolchain (`bmake all` exit 0;
+binary staged to sysroot/sbin/launchd). A real boot into `out/err5/` was
+attempted but the guest did not reach a shell prompt within 90 s in this
+environment, so the gate lines are **not yet captured** — verification is
+build + static reasoning only. Gate to run when the shared build tree is free:
+`tools/xnu-boot.sh --boot-args -s --serial-input tools/tests/crashp1-serial.txt
+--test-job tools/tests/org.ravyn.crashp1.plist
+--test-job tools/tests/org.ravyn.crashp1.report.plist --out out/err5
+--stop-on CRASH-P1-GATE`; expect one console line
+`com.apple.launchd … org.ravyn.crashp1 … Job org.ravyn.crashp1 crashed: SIGSEGV`,
+no "exited cleanly", and `CRASH-P1-BOOT-ALIVE` (bootstrap not stalled).
