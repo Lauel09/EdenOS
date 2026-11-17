@@ -38,6 +38,11 @@ struct udev_device {
 	char *action;
 };
 
+struct udev_monitor {
+	struct udev *udev;
+	int fd;
+};
+
 /* --------------------------------------------------------------------- */
 
 struct udev *
