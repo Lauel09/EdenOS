@@ -85,7 +85,7 @@ LDFLAGS+=	-L${.OBJDIR}/../mtdev -lmtdev
 LDFLAGS+=	-L${.OBJDIR}/../libevdev -levdev
 LDFLAGS+=	-L${RAVYN_SDKROOT}/usr/lib -lepoll -ludev
 LDFLAGS+=	-L${.OBJDIR} -linput-util -lquirks -lfilter -lm
-LDFLAGS+=	-Wl,-rpath,'$$ORIGIN/../Resources' -Wl,--version-script=${.CURDIR}/src/libinput.sym
+LDFLAGS+=	-Wl,-rpath,'$$ORIGIN/../Resources'
 
 GIT_SHA!=	cd ${.CURDIR}; git log -1 --pretty=format:%h
 
