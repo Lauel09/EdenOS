@@ -41,11 +41,49 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* The ravynOS SDK's <signal.h> lags BSD/include here. */
-extern const int sys_nsig;
-int str2sig(const char * __restrict, int * __restrict);
-int sig2str(int, char *);
+/* The ravynOS SDK's libSystem does not export the FreeBSD sig2str/str2sig/
+ * sys_nsig helpers, so keep small local equivalents driven by a name table. */
 #define SIG2STR_MAX 32
+static const char *const kill_signames[] = {
+	NULL, "HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "EMT", "FPE",
+	"KILL", "BUS", "SEGV", "SYS", "PIPE", "ALRM", "TERM", "URG", "STOP",
+	"TSTP", "CONT", "CHLD", "TTIN", "TTOU", "IO", "XCPU", "XFSZ",
+	"VTALRM", "PROF", "WINCH", "INFO", "USR1", "USR2"
+};
+#define KILL_NSIG ((int)(sizeof(kill_signames) / sizeof(kill_signames[0])))
+
+static int
+kill_str2sig(const char *s, int *signo)
+{
+	int i;
+	if (s == NULL)
+		return -1;
+	if (isdigit((unsigned char)*s)) {
+		char *ep;
+		long n = strtol(s, &ep, 10);
+		if (*ep != '\0' || n <= 0 || n >= KILL_NSIG)
+			return -1;
+		*signo = (int)n;
+		return 0;
+	}
+	for (i = 1; i < KILL_NSIG; i++) {
+		if (kill_signames[i] != NULL &&
+		    strcasecmp(s, kill_signames[i]) == 0) {
+			*signo = i;
+			return 0;
+		}
+	}
+	return -1;
+}
+
+static int
+kill_sig2str(int signo, char *buf)
+{
+	if (signo <= 0 || signo >= KILL_NSIG || kill_signames[signo] == NULL)
+		return -1;
+	strlcpy(buf, kill_signames[signo], SIG2STR_MAX);
+	return 0;
+}
 
 #ifdef SHELL
 #define main killcmd
@@ -83,7 +121,7 @@ main(int argc, char *argv[])
 				errx(2, "invalid signal number: %s", *argv);
 			if (numsig >= 128)
 				numsig -= 128;
-			if (sig2str(numsig, signame) < 0)
+			if (kill_sig2str(numsig, signame) < 0)
 				nosig(*argv);
 			printf("%s\n", signame);
 			return (0);
@@ -100,14 +138,14 @@ main(int argc, char *argv[])
 		}
 		if (strcmp(*argv, "0") == 0)
 			numsig = 0;
-		else if (str2sig(*argv, &numsig) < 0)
+		else if (kill_str2sig(*argv, &numsig) < 0)
 			nosig(*argv);
 		argc--, argv++;
 	} else if (**argv == '-' && *(*argv + 1) != '-') {
 		++*argv;
 		if (strcmp(*argv, "0") == 0)
 			numsig = 0;
-		else if (str2sig(*argv, &numsig) < 0)
+		else if (kill_str2sig(*argv, &numsig) < 0)
 			nosig(*argv);
 		argc--, argv++;
 	}
@@ -159,9 +197,9 @@ printsignals(FILE *fp)
 {
 	int n;
 
-	for (n = 1; n < sys_nsig; n++) {
+	for (n = 1; n < KILL_NSIG; n++) {
 		(void)fprintf(fp, "%s", sys_signame[n]);
-		if (n == (sys_nsig / 2) || n == (sys_nsig - 1))
+		if (n == (KILL_NSIG / 2) || n == (KILL_NSIG - 1))
 			(void)fprintf(fp, "\n");
 		else
 			(void)fprintf(fp, " ");
