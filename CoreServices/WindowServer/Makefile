@@ -37,15 +37,19 @@ CFLAGS+=	-fobjc-arc -g -D__WSRPC -pthread \
 		-I${ROOT_SOURCE_DIR}/Frameworks/AppKit/Headers
 
 LDFLAGS+=	-L${.OBJDIR} \
+		-L${.OBJDIR}/../libinput \
+		-L${.OBJDIR}/../libevdev \
+		-L${.OBJDIR}/../mtdev \
+		-L${RAVYN_SDKROOT}/usr/lib \
 		-lAppKit -lFoundation -lCoreGraphics -lcrypt -llaunch \
 		-lCoreFoundation -lOnyx2D -lxml2 -pthread -lobjc -lSystem -lkvm -lm \
+		-linput -lxkbcommon-stub -levdev -lmtdev -lepoll -ludev \
 		${OBJTOP}/tmp/lib/libc.so.7
 #.export SYSROOT
 
 SUBDIR+=        libevdev .WAIT
 SUBDIR+=	mtdev .WAIT
 SUBDIR+=        libinput .WAIT
-SUBDIR+=	libxkbcommon
 
 ${MAKEOBJDIR}/Resources:
 	cp -fv ${.CURDIR}/libinput/quirks/* ${APP_DIR}/Contents/Resources/
