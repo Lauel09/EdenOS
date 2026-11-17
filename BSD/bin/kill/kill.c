@@ -148,8 +148,9 @@ nosig(const char *name)
 #endif
 }
 
-/* The ravynOS SDK does not export this libc global in <signal.h> yet. */
+/* The ravynOS SDK's <signal.h> lags BSD/include here. */
 extern const int sys_nsig;
+int str2sig(const char * __restrict, int * __restrict);
 
 static void
 printsignals(FILE *fp)
