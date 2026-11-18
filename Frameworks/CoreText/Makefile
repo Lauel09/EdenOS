@@ -57,7 +57,30 @@ fontresources:
 		${SYSROOT_DIR}/etc/fonts/conf.d/
 .endfor
 
-installresources: std_install_hook fontresources
+installresources: std_install_hook fontresources fontdata
+
+# fonts.conf at the built-in FONTCONFIG_PATH (/etc/fonts, i.e. private/etc/fonts,
+# which xnu-boot stages) plus a few TTFs.  xnu-boot does not stage
+# /System/Library/Fonts, so the fonts also go into the framework Resources/Fonts
+# (staged with the framework and listed in fonts.conf).
+fontdata:
+	mkdir -p ${SYSROOT_DIR}/private/etc/fonts ${SYSROOT_DIR}/System/Library/Fonts \
+	    ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework/Resources/Fonts
+	cp -f ${.CURDIR}/fonts.conf.ravyn ${SYSROOT_DIR}/private/etc/fonts/fonts.conf
+.for f in Inter-Medium.ttf NimbusSans-Regular.ttf NimbusRoman-Regular.ttf
+	cp -f ${ROOT_SOURCE_DIR}/SystemLibrary/Fonts/TTF/${f} ${SYSROOT_DIR}/System/Library/Fonts/
+	cp -f ${ROOT_SOURCE_DIR}/SystemLibrary/Fonts/TTF/${f} \
+	    ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework/Resources/Fonts/
+.endfor
+
+# Guest proof: FcInitLoadConfigAndFonts + FcFontList (libfontconfig.a is static).
+fontstest: fontdata
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+	  --ld-path=${TOOLS}/ld64 -F${SYSROOT_DIR}/System/Library/Frameworks \
+	  -I${.CURDIR}/fontconfig -o ${SYSROOT_DIR}/usr/local/bin/fontstest ${.CURDIR}/tests/fontstest.c \
+	  -framework Onyx2D -lfontconfig -lxml2 ${SYSROOT_DIR}/usr/lib/libiconv.2.dylib \
+	  ${SYSROOT_DIR}/usr/lib/liblzma.5.dylib -lz
 
 # xz and libiconv build before the bundle skeleton exists, so they leave their
 # dylibs in ${.OBJDIR}/stage; copy them into Resources here.

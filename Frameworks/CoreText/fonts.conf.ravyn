@@ -1,0 +1,9 @@
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<!-- ravynOS /etc/fonts/fonts.conf: self-contained (no conf.d includes). -->
+<fontconfig>
+	<dir>/System/Library/Fonts</dir>
+	<dir>/Library/Fonts</dir>
+	<dir>/System/Library/Frameworks/CoreText.framework/Resources/Fonts</dir>
+	<cachedir>/tmp/fontconfig-cache</cachedir>
+</fontconfig>
