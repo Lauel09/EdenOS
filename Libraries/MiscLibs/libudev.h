@@ -23,10 +23,12 @@ int udev_enumerate_add_match_subsystem(struct udev_enumerate *enumerate,
 int udev_enumerate_scan_devices(struct udev_enumerate *enumerate);
 struct udev_list_entry *udev_enumerate_get_list_entry(
     struct udev_enumerate *enumerate);
+struct udev_enumerate *udev_enumerate_ref(struct udev_enumerate *enumerate);
 void udev_enumerate_unref(struct udev_enumerate *enumerate);
 
 struct udev_list_entry *udev_list_entry_get_next(struct udev_list_entry *entry);
 const char *udev_list_entry_get_name(struct udev_list_entry *entry);
+const char *udev_list_entry_get_value(struct udev_list_entry *entry);
 #define udev_list_entry_foreach(entry, first)				\
 	for ((entry) = (first); (entry) != NULL;			\
 	     (entry) = udev_list_entry_get_next(entry))
@@ -52,6 +54,12 @@ void udev_device_unref(struct udev_device *device);
 const char *udev_device_get_sysname(struct udev_device *device);
 const char *udev_device_get_syspath(struct udev_device *device);
 const char *udev_device_get_devnode(struct udev_device *device);
+const char *udev_device_get_subsystem(struct udev_device *device);
+const char *udev_device_get_devtype(struct udev_device *device);
+const char *udev_device_get_sysattr_value(struct udev_device *device,
+    const char *sysattr);
+struct udev_list_entry *udev_device_get_properties_list_entry(
+    struct udev_device *device);
 const char *udev_device_get_property_value(struct udev_device *device,
     const char *property);
 int udev_device_get_is_initialized(struct udev_device *device);
