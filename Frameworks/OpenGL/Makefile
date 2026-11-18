@@ -1,5 +1,6 @@
 FRAMEWORK = OpenGL
-
+SLF = /System/Library/Frameworks
+INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 SUBDIR =
 MK_INSTALLLIB = no
 MK_WERROR = no

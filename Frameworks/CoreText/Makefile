@@ -2,6 +2,8 @@ WARNS = 1
 MK_WERROR = no
 
 FRAMEWORK = CoreText
+SLF = /System/Library/Frameworks
+INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
 SRCS = CTFont.m KTFont.m
 HEADERS = CoreText.h CoreTextExport.h CTFont.h KTFont.h
@@ -55,7 +57,11 @@ fontresources:
 
 installresources: std_install_hook fontresources
 
+# xz and libiconv build before the bundle skeleton exists, so they leave their
+# dylibs in ${.OBJDIR}/stage; copy them into Resources here.
 fmwk-install-hook:
+	mkdir -p ${RESOURCES_DIR}
+	cp -f ${.OBJDIR}/stage/* ${RESOURCES_DIR}/
 .for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
 	mkdir -p ${dir}
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}

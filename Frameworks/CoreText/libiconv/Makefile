@@ -11,6 +11,7 @@ ${.OBJDIR}/Makefile: ${.CURDIR}/configure
 
 build: ${.OBJDIR}/Makefile
 	MAKEFLAGS="" ${GMAKE} -C ${.OBJDIR}
+	mkdir -p ${.OBJDIR:H}/stage
 	cp -f ${.OBJDIR}/lib/.libs/libiconv.2.dylib \
 		${.OBJDIR}/lib/libcharset.1.dylib \
-		${.OBJDIR:H}/CoreText.framework/Resources/
+		${.OBJDIR:H}/stage/
