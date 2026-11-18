@@ -1,6 +1,8 @@
 SUBDIR =
 MK_WERROR = no
 FRAMEWORK=CoreGraphics
+SLF = /System/Library/Frameworks
+INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
 SRCS= \
 	CGAffineTransform.m \
@@ -67,8 +69,14 @@ RESOURCES=Info.plist
 CFLAGS+= -I${.CURDIR:H}/OpenGL -I${.CURDIR:H} -I${.OBJDIR:H} -fblocks \
 	-I${.CURDIR}/Foundation/Headers -I${.OBJDIR} \
 	-I${ROOT_SOURCE_DIR}/CoreServices -Wno-implicit-function-declaration
-LDFLAGS+= -framework Onyx2D -framework CoreFoundation \
-	-Wl,-undefined,dynamic_lookup
+# No -undefined dynamic_lookup: ld64 rejects it for a dylib whose install
+# name is under /System/Library (it assumes the dyld shared cache).  OpenGL
+# is not built yet, so its few symbols are allowed undefined by name.
+LDFLAGS+= -F${SYSROOT_DIR}/System/Library/Frameworks \
+	-framework Onyx2D -framework Foundation -framework CoreFoundation \
+	-lobjc -lSystem \
+	-Wl,-U,_CGLBindBuffer -Wl,-U,_CGLBufferData -Wl,-U,_CGLDeleteBuffers \
+	-Wl,-U,_glGetError -Wl,-U,_glReadPixels
 
 #-framework OpenGL
 

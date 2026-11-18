@@ -29,7 +29,8 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
   (GOP 1280x800; loader GOP discovery + `fbdev_mmap` fixed, `f84887b211`).
   Onyx2D and CoreGraphics now build and stage into the sysroot
   (`c91998c96b`; SDK `CoreGraphics.framework/Headers` stub had to be removed
-  by hand once). WindowServer half still open: it links AppKit, which needs
+  by hand once). **`d14drawtest` passed:** CoreGraphics draws into `/dev/fb`
+  in the guest (`D14-DRAW-FB-OK`, `Docs/DarwinBoot.md`). WindowServer half still open: it links AppKit, which needs
   CoreText, CoreData, QuartzCore, OpenGL (all commented out in
   `Frameworks/Makefile`), and WindowServer itself imports `kvm.h`,
   `linux/input.h`, epoll/udev. AppKit also needs its headers staged flat
@@ -68,8 +69,8 @@ Job-failure reporting: one labelled `LOG_CONSOLE` line per signal death.
    non-panic exception identity.
 2. **Root tooling:** shims are minimal (st_dev lookup is enough, D15); real
    Apple `fsck`/`mount`; fsck shim passes block dev, fsck_hfs may want raw.
-3. **Graphics:** a guest Onyx2D draw test into `/dev/fb` (no AppKit), then
-   CoreText/CoreData/QuartzCore/OpenGL -> AppKit -> WindowServer port.
+3. **Graphics:** CoreText/CoreData/QuartzCore/OpenGL -> AppKit ->
+   WindowServer port (`d14drawtest` already passes without them).
 
 ## Key commands
 - Build: `bmake world` / `tools/macbuild.sh --target-arch x86_64`

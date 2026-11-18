@@ -1,4 +1,6 @@
 FRAMEWORK=Onyx2D
+SLF = /System/Library/Frameworks
+INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
 SUBDIR = freetype
 LINK_SUBDIR += freetype/CMakeFiles/freetype.dir/src
