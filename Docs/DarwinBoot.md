@@ -44,6 +44,17 @@ Stage audit rejects binaries with missing dylibs (`symaudit`). Kernel stacks:
 | Err P1 | one labelled crash line per failed job; dyld/launchctl errors reach console | `org.ravyn.crashp1/p2*.plist` |
 Test inputs live in `tools/tests/`.
 
+## Regression suite (`tools/tests/gates.sh`)
+`tools/tests/gates.sh [--list] [--only d12,d15,mu,draw] [--out PREFIX] [--recheck]`
+boots the key gates in order (each into `PREFIX-NAME`, default `out/gates-NAME`,
+own timeout), checks line-anchored markers in the cleaned `serial.log`, and
+prints a PASS/FAIL table (exit 1 on any FAIL). `panic` and `crashed:` fail a
+gate; `assertion failed` only warns. Gates: `d12` (single-user: XPC, rng, libm,
+Foundation, syslogd/notifyd), `d15` (non-`-s` fsck/mount), `mu` (mu-7 login),
+`draw` (`d14drawtest`; stops at its OK line because exit hangs). Inputs are in
+`tools/tests/gates/`; `--recheck` re-judges existing logs without booting;
+`GATES_BOOT_WRAP` prefixes each boot (e.g. a lock script).
+
 ## Policies (permanent)
 - **Boot spirit:** Apple's own mechanisms only: `/usr/lib/dyld` loading real
   images, `/sbin/launchd` PID 1, single-user via `boot-args=-s`. No static init,

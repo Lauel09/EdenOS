@@ -1,0 +1,12 @@
+# Multi-user console gate (non-`-s` boot).  launchd starts com.apple.getty
+# on /dev/console; --serial-expect 'login: ' waits for getty's prompt instead
+# of the single-user '# ' prompt.  root has an empty password in this image.
+# The 100 s sleep runs past launchctl.System's exit (~90 s), so the marker
+# proves the login session and console survive the bootstrapper.
+root
+mount
+ls /dev
+launchctl list
+echo MU-LOGIN-OK
+sleep 100
+echo "MU-SHELL-LATE-$((7*8))"
