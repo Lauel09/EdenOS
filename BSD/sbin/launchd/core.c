@@ -4422,6 +4422,11 @@ jobmgr_callback(void *obj, struct kevent *kev)
 				if (!(launchd_console = fdopen(cfd, "w"))) {
 					(void)jobmgr_assumes_zero(jm, errno);
 					(void)close(cfd);
+				} else {
+					/* EV_ONESHOT fired: re-arm revoke notification on the new fd
+					 * so launchd's console survives the next revocation too. */
+					(void)jobmgr_assumes_zero_p(jm, kevent_mod((uintptr_t)fileno(launchd_console),
+					    EVFILT_VNODE, EV_ADD | EV_ONESHOT, NOTE_REVOKE, 0, jm));
 				}
 			}
 		}
@@ -11941,6 +11946,17 @@ jobmgr_init(bool sflag)
 #endif	
 	if (pid1_magic) {
 		root_jobmgr->monitor_shutdown = true;
+		/* Keep launchd's own /dev/console alive across revocation (e.g. the
+		 * console session leader exiting, or the -s shell leaving): reopen it
+		 * when the kernel revokes the tty.  The reopen handler lives in
+		 * jobmgr_callback() (EVFILT_VNODE / NOTE_REVOKE on fileno(console));
+		 * register here so coverage starts as soon as root_jobmgr exists,
+		 * including in single-user mode where no bootstrapper ever runs.
+		 */
+		if (launchd_console) {
+			(void)jobmgr_assumes_zero_p(root_jobmgr, kevent_mod((uintptr_t)fileno(launchd_console),
+			    EVFILT_VNODE, EV_ADD | EV_ONESHOT, NOTE_REVOKE, 0, root_jobmgr));
+		}
 	}
 
 	uint32_t fflags = NOTE_ATTRIB | NOTE_LINK | NOTE_REVOKE | NOTE_EXTEND | NOTE_WRITE;
