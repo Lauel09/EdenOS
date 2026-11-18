@@ -60,6 +60,16 @@ event-names.h: .PHONY
         	${.CURDIR}/include/linux/linux/input.h \
         	${.CURDIR}/include/linux/linux/input-event-codes.h >${.TARGET}
 
+# No sub-directories here (an inherited SUBDIR from a parent make must not recurse).
+SUBDIR=
+
+# The environment exports MACOSX_DEPLOYMENT_TARGET; this clang rejects that
+# without an explicit -mmacos-version-min ("conflicting deployment targets").
+.if defined(MACOS_VERSION_MIN)
+CFLAGS+=	-mmacos-version-min=${MACOS_VERSION_MIN}
+LDFLAGS+=	-mmacos-version-min=${MACOS_VERSION_MIN}
+.endif
+
 .include <bsd.lib.mk>
 
 ${OBJS}: ${INCSDIR} config.h event-names.h

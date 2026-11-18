@@ -202,6 +202,16 @@ SRC_FILTER= filter.c \
 libfilter.a: ${SRC_FILTER:S/.c/.pico/g}
 	ar rcs libfilter.a ${SRC_FILTER:S/.c/.pico/g}
 
+# No sub-directories here (an inherited SUBDIR from a parent make must not recurse).
+SUBDIR=
+
+# The environment exports MACOSX_DEPLOYMENT_TARGET; this clang rejects that
+# without an explicit -mmacos-version-min ("conflicting deployment targets").
+.if defined(MACOS_VERSION_MIN)
+CFLAGS+=	-mmacos-version-min=${MACOS_VERSION_MIN}
+LDFLAGS+=	-mmacos-version-min=${MACOS_VERSION_MIN}
+.endif
+
 .include <bsd.lib.mk>
 
 ${OBJS}: libinput-util.a libquirks.a libfilter.a
