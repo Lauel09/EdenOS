@@ -50,7 +50,7 @@ MAKEOBJDIRPREFIX = ${ROOT_BINARY_DIR}
 # Frameworks (CoreFoundation) must finish before BSD.  Frameworks itself
 # depends on Libraries (see below).
 world: version Developer Kernel Libraries/libfirehose_kernel Libraries \
-	Frameworks BSD cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest d16appkit
+	Frameworks BSD cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest d16appkit windowserver
 
 # ------------------------------------------------------------------------
 
@@ -273,5 +273,36 @@ ${SYSROOT_DIR}/usr/local/bin/d16appkit: ${D16APPKIT_SRC} Frameworks
 	rm -f ${.TARGET}.o
 
 d16appkit: ${SYSROOT_DIR}/usr/local/bin/d16appkit
+
+# D16: WindowServer (compositor) as a plain executable in /usr/local/bin until
+# the .app bundle rules (rvn.app.mk) are ported.  Helper libraries come from
+# CoreServices/WindowServer/{libinput,libevdev,mtdev} and Libraries/MiscLibs.
+WS_SRC = ${ROOT_SOURCE_DIR}/CoreServices/WindowServer
+WS_OBJ = ${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/CoreServices/WindowServer
+WS_MISC = ${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Libraries/MiscLibs
+WS_FILES = main WindowServer WSInput WSDisplay BSDFramebuffer WSAppRecord WSWindowRecord
+WS_CFLAGS = -fobjc-arc -fobjc-exceptions -g -D__WSRPC -D__ravynos__ -pthread \
+	-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+	-I${WS_SRC} -I${WS_SRC}/libinput/src -I${WS_SRC}/libinput/include \
+	-I${ROOT_SOURCE_DIR}/Frameworks -I${WS_SRC}/libxkbcommon/include \
+	-I${ROOT_SOURCE_DIR}/CoreServices -I${ROOT_SOURCE_DIR}/Frameworks/Foundation/Headers \
+	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Frameworks/AppKit/hdr \
+	-Wno-nullability-completeness
+${SYSROOT_DIR}/usr/local/bin/WindowServer: Frameworks
+	mkdir -p ${WS_OBJ}/ws.obj ${SYSROOT_DIR}/usr/local/bin
+.for f in ${WS_FILES}
+	${TOOLS}/clang -c ${WS_CFLAGS} -o ${WS_OBJ}/ws.obj/${f}.o ${WS_SRC}/${f}.m
+.endfor
+	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+	  --ld-path=${TOOLS}/ld64 -pthread -F${SYSROOT_DIR}/System/Library/Frameworks \
+	  -o ${.TARGET} ${WS_FILES:S|^|${WS_OBJ}/ws.obj/|:S|$|.o|} \
+	  ${WS_OBJ}/libinput/libinput.a ${WS_OBJ}/libinput/libquirks.a \
+	  ${WS_OBJ}/libinput/libinput-util.a ${WS_OBJ}/libinput/libfilter.a \
+	  ${WS_OBJ}/libevdev/libevdev.a ${WS_OBJ}/mtdev/libmtdev.a \
+	  ${WS_MISC}/libepoll.a ${WS_MISC}/libudev.a ${WS_MISC}/libxkbcommon-stub.a \
+	  -framework AppKit -framework Foundation -framework CoreGraphics \
+	  -framework Onyx2D -framework CoreFoundation -lobjc -lSystem -lm
+
+windowserver: ${SYSROOT_DIR}/usr/local/bin/WindowServer
 
 .include "./BSD/share/mk/bsd.subdir.mk"

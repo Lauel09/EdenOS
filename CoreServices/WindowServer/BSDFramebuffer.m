@@ -21,6 +21,7 @@
  */
 
 #import "BSDFramebuffer.h"
+#include "WSCompat.h"
 #import <sys/types.h>
 #import <sys/ipc.h>
 #import <sys/shm.h>
