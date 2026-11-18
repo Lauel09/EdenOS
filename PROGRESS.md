@@ -15,18 +15,16 @@ boot to a login, then graphics.
   Foundation). D15: non-`-s` boot passes fsck/mount, syslogd/notifyd up.
   Error P1: `Job X crashed: SIGSEGV` line on console + system.log; dyld load
   errors and malformed-plist errors reach the console.
-- **Console fix** `e875942a9a` (launchd re-arms NOTE_REVOKE on /dev/console);
-  gate `org.ravyn.cn.plist` (`CN-REPORT-2`) **not yet boot-verified**.
+- **Multi-user login (2026-11-18):** a non-`-s` boot reaches getty on
+  `/dev/console`, root logs in, `/` is read-write, and the console survives
+  `launchctl.System` exiting. See the handoff below.
 - **Graphics:** `/dev/fb` (GOP 1280x800) maps; `d14drawtest` draws via
   CoreGraphics; AppKit loads (`D16-APPKIT-OK`); WindowServer builds
   (`windowserver`, `windowserver-app` bundle), checks in, maps fb, stays alive.
   **Not proven that it draws.**
 
 ## Open defects (priority order)
-1. **No working multi-user login**: no getty/login job; in non-`-s` boots
-   `--serial-input` times out (no `#` prompt). Gate: boot without `-s` reaches
-   `login:`, root login gives a shell, `/` rw, syslogd/notifyd up, 60 s stable.
-2. **Process exit hangs when `/dev/fb` is mapped** (`d14fbtest`, `d14drawtest`
+1. **Process exit hangs when `/dev/fb` is mapped** (`d14fbtest`, `d14drawtest`
    print OK then never return). Suspect device-pager teardown of the private-page
    object in `fbdev_mmap` (`Kernel/xnu/bsd/dev/fbdev.c`). Use `--gdbstub` +
    `tools/kstacks.py`. Blocks pixel-readback proof (`tools/tests/d16fbprobe.c`).
@@ -35,7 +33,8 @@ boot to a login, then graphics.
    `IOC_OUT`. Plan: `bsd/dev/evdev.c` + udev stub entries. `quirks.c` Darwin DMI
    fix is untested (rebuild WindowServer).
 4. 155 lazy symaudit gaps; `fonts.conf` not staged in guest; TIOCSCTTY /
-   CONS_MOUSECTL return ENOTTY on `/dev/vtty*` (logged only).
+   CONS_MOUSECTL return ENOTTY on `/dev/vtty*` (logged only). launchd logs one
+   `com.apple.getty: assertion failed ... 0x16` at spawn (getty still runs).
 
 ## Gotchas (each cost hours)
 - **Never run `bmake Kernel`/`darwin-gate.sh` casually, or edit
@@ -50,12 +49,40 @@ boot to a login, then graphics.
 - Guest has no `wc`, `grep`, `ps`-class helpers beyond BSD/bin builds.
 
 ## Next steps
-1. Multi-user boot to login (defect 1). 2. fb exit hang (2). 3. evdev input (3),
-then WindowServer draw proof and WindowServer-in-launchd gate.
+1. fb exit hang (1). 2. evdev input (2), then WindowServer draw proof.
+3. Vendor FreeBSD `login`+`login_cap`/PAM for utmp; remove the getty spawn
+assertion.
+
+## Handoff — multi-user login (2026-11-18)
+Files: `BSD/libexec/getty/` (FreeBSD getty ported: libSystem `login_tty`,
+local `cfmakesane`; `com.apple.getty.plist`), `BSD/usr.bin/login` (small BSD
+login, no PAM/utmp), `BSD/etc/master.passwd` (root empty password),
+`BSD/sbin/mount` (no-arg listing), `tools/xnu-boot.sh` (`--serial-expect`),
+`BSD/Makefile` (`consolelogin`), kernel console fix.
+
+Gate `out/mu-7` (`--serial-expect 'login: '`, jobs `org.ravyn.cn`+`org.ravyn.mu`):
+```
+CN-REPORT-1
+login: root
+CN-REPORT-2
+MU-STAY-UP
+MU-LATE-UP
+MU-SHELL-LATE-56
+```
+`mount`: `/dev/disk0s1 on / (hfs, read-write)`; `ls /dev` lists `disk1s1`;
+`launchctl list`: `10 - com.apple.getty`, `9 - com.apple.syslogd`, `11 -
+com.apple.notifyd`, `- 0 com.apple.launchctl.System`. CN 30 s, MU 65/95 s,
+login shell 100 s, no `crashed`/panic.
+
+Root cause fixed: launchctl.System waits 60 s then exits as console session
+leader; `VNOP_REVOKE` broke all console fds and devfs could not reopen it
+(`getty: ttyname: Bad file descriptor`, `tcgetattr ... ENOTTY`). `kern_exit`
+skips revoke for rdev (0,0); `open` no longer implies ctty for it.
 
 ## Key commands
 - Build: `bmake world` / `tools/macbuild.sh --target-arch x86_64`
 - One component: `MAKESYSPATH=$PWD/BSD/share/mk SUBDIR=<dir> bmake all`
+- Multi-user boot: add `--serial-expect 'login: '` to `tools/xnu-boot.sh`
 - Boot: `tools/xnu-boot.sh [--boot-args -s] --serial-input F --test-job P --out out/X`
 - Audit: `python3 -I tools/symaudit.py ../build/sysroot ROOT...`
 
