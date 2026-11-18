@@ -60,7 +60,7 @@ zlib) and `bmake BSD` (`/sbin/launchd` + `/bin/sh`) both exit 0 as of
 2026-11-06, so the Phase 1 build surface is green; the formal M1 check is a
 clean `bmake world` re-run on macOS with Linux unaffected. Fixes this stage
 are committed on `fork/darwin-dev` (`sdk:`, `bsd:`, `libs:`, `loader:`).
-See `Docs/DarwinBoot.md` §Log.
+See `Docs/archive/DarwinBoot-log.md`.
 Failure→fix table: `Docs/PROGRESS-archive.md` §3.2; conventions:
 `Docs/macOS-Host.md`.
 

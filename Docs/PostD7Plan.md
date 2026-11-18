@@ -6,7 +6,7 @@ not been run.
 
 ## 1. Where D7 actually landed
 
-Proved (`Docs/DarwinBoot.md`, run-log "D7 attempt 2"): real XNU, real dyld, real
+Proved (`Docs/DarwinBoot.md`, archive log "D7 attempt 2" in `Docs/archive/DarwinBoot-log.md`): real XNU, real dyld, real
 `/sbin/launchd` as PID 1, `launchd[1] has started up in single-user mode`, then
 a `#` prompt from real `/bin/sh` on the serial console.
 
@@ -57,7 +57,7 @@ Existing conflicts with the policy, each needing a real replacement:
 
 ## 3. Proposed milestones
 
-Same rules as `Docs/DarwinBoot.md` §0: in order, and done only when real gate
+Same rules as `Docs/DarwinBoot.md` (Rules): in order, and done only when real gate
 output is pasted into a run-log.
 
 | # | Milestone | Gate |
@@ -74,7 +74,7 @@ output is pasted into a run-log.
 
 D14/D15 were confirmed by the user on 2026-11-17 as the continuation after
 D13; gates follow the same rule as the rows above (real output pasted into
-`Docs/DarwinBoot.md` §4).
+`Docs/archive/DarwinBoot-log.md`).
 
 Apple-convergence items stay as listed in boot-spirit item 4: kernelcache,
 `boot-uuid`, GPT root, shared cache.

@@ -117,7 +117,7 @@ TOOLCHAIN = ${ROOT_BINARY_DIR}/Developer/Platforms/ravynOS.platform/Developer/To
 # stays "no" and XCRUN (${TOOLS}/xcrun) becomes Apple's xcrun, which
 # rejects the DEVELOPER_DIR=${ROOT_BINARY_DIR}/Developer that Kernel/Makefile
 # hands to xnu: "xcrun: error: invalid DEVELOPER_DIR path (…), missing
-# xcrun at: …/usr/bin/xcrun" (DarwinBoot.md §4, 2026-11-01).  The built
+# xcrun at: …/usr/bin/xcrun" (Docs/archive/DarwinBoot-log.md, 2026-11-01).  The built
 # xcbuild xcrun accepts that DEVELOPER_DIR -- it finds tools under
 # $DEVELOPER_DIR/Toolchains, which Kernel/Makefile xnu_devdir links --
 # and was hand-verified in §1.

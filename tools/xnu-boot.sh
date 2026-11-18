@@ -1,7 +1,7 @@
 #!/bin/sh
 # Boot the built XNU kernel through our UEFI loader in QEMU and print a short
 # verdict: filtered serial output plus the first CPU exceptions.  This is the
-# Docs/DarwinBoot.md §3 fat:rw recipe as one command (D6 inner loop).
+# Docs/archive/DarwinBoot-log.md §3 fat:rw recipe as one command (D6 inner loop).
 #
 # Usage: tools/xnu-boot.sh [--kernel PATH] [--root-dir PATH] [--no-root]
 #                          [--secs N] [--cpu MODEL] [--gdb] [--no-build]

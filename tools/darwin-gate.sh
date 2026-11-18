@@ -1,6 +1,6 @@
 #!/bin/sh
 # Darwin gate: build + boot checks for the UEFI loader (run from the repo
-# root on macOS).  Milestone order and rules: Docs/DarwinBoot.md §0.
+# root on macOS).  Milestone order and rules: Docs/DarwinBoot.md (Rules).
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
