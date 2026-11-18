@@ -11,5 +11,5 @@ ${.OBJDIR}/Makefile: ${.CURDIR}/configure
 
 build: ${.OBJDIR}/Makefile
 	MAKEFLAGS="" ${GMAKE} -C ${.OBJDIR}
-	cp -f ${.OBJDIR}/src/liblzma/.libs/liblzma.5.dylib \
-            ${.OBJDIR:H}/CoreText.framework/Resources/
+	mkdir -p ${.OBJDIR:H}/stage
+	cp -f ${.OBJDIR}/src/liblzma/.libs/liblzma.5.dylib ${.OBJDIR:H}/stage/
