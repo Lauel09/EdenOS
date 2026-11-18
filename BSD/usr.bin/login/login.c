@@ -18,8 +18,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
 #include <termios.h>
 #include <unistd.h>
+#include <utmpx.h>
 
 /* libSystem exports these, but ships no crypt.h/shadows the prototypes. */
 extern char *crypt(const char *, const char *);
@@ -47,6 +49,36 @@ readname(char *buf, size_t len)
 	}
 	buf[n] = '\0';
 	return (n > 0);
+}
+
+/* Write the USER_PROCESS utmpx record (who/w/users read it).  Best effort:
+ * a missing /var/run/utmpx must never block a login. */
+static void
+record_login(const char *user)
+{
+	struct utmpx ut;
+	const char *tty;
+	char *t;
+
+	memset(&ut, 0, sizeof(ut));
+	strlcpy(ut.ut_user, user, sizeof(ut.ut_user));
+	t = ttyname(STDIN_FILENO);
+	tty = (t != NULL) ? t : "/dev/console";
+	if (strncmp(tty, "/dev/", 5) == 0)
+		tty += 5;
+	strlcpy(ut.ut_line, tty, sizeof(ut.ut_line));
+	/* ut_id: last 4 chars of the line name */
+	if (strlen(tty) > sizeof(ut.ut_id))
+		memcpy(ut.ut_id, tty + strlen(tty) - sizeof(ut.ut_id), sizeof(ut.ut_id));
+	else
+		memcpy(ut.ut_id, tty, strlen(tty));
+	ut.ut_pid = getpid();
+	ut.ut_type = USER_PROCESS;
+	gettimeofday(&ut.ut_tv, NULL);
+	setutxent();
+	if (pututxline(&ut) == NULL)
+		fprintf(stderr, "[getty] WARN: login: utmpx record: %s\n", strerror(errno));
+	endutxent();
 }
 
 static void
@@ -82,7 +114,7 @@ main(int argc, char *argv[])
 	argv += optind;
 
 	if (geteuid() != 0 && !pflag) {
-		fprintf(stderr, "login: permission denied\n");
+		fprintf(stderr, "[getty] ERROR: login: permission denied\n");
 		return (1);
 	}
 
@@ -131,9 +163,11 @@ main(int argc, char *argv[])
 		(void)chdir("/");
 	}
 
+	record_login(pw->pw_name);
+
 	(void)initgroups(pw->pw_name, pw->pw_gid);
 	if (setgid(pw->pw_gid) == -1 || setuid(pw->pw_uid) == -1) {
-		perror("login: setuid");
+		fprintf(stderr, "[getty] ERROR: login: setuid: %s\n", strerror(errno));
 		return (1);
 	}
 
@@ -154,6 +188,6 @@ main(int argc, char *argv[])
 	snprintf(arg0, sizeof(arg0), "-%s", base);
 
 	execl(shell, arg0, (char *)NULL);
-	perror(shell);
+	fprintf(stderr, "[getty] ERROR: login: exec %s: %s\n", shell, strerror(errno));
 	return (1);
 }
