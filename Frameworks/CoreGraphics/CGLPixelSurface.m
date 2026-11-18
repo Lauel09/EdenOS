@@ -1,4 +1,5 @@
 #include <math.h>
+#include <sys/param.h>	/* MIN */
 #import <CoreGraphics/CGLPixelSurface.h>
 #import <CoreGraphics/CGWindow.h>
 #import <Onyx2D/O2Image.h>

@@ -2487,3 +2487,22 @@ Open: `v_baseAddr` carries a flag in bit 0 (`0x80000001`), so
 `FBIO_GETBASEADDR` should mask it. WindowServer, CoreGraphics, Onyx2D and AppKit are
 not in the sysroot yet (`out/d14-frameworks-*.log` end in errors), so "WindowServer
 draws and initialises libinput" is not proven.
+
+### 2026-11-18 — D14 draw gate PASSED: CoreGraphics/Onyx2D draw into `/dev/fb`
+`tools/tests/d14drawtest.m` (gate input `tools/tests/d14draw-serial.txt`) draws a
+fixed scene (blue background, red rect, green triangle) with CGBitmapContext, first
+into malloc memory, then straight into the mmap'd GOP framebuffer, and checks
+pixels. Needed on the way:
+* Onyx2D and CoreGraphics now carry `/System/Library/Frameworks/...` install
+  names (they linked with build-tree paths, so the guest could not load them).
+* CoreGraphics no longer links `-undefined dynamic_lookup` (ld64 rejects it once
+  the install name is under `/System/Library`); it links Foundation explicitly and
+  allows only the five unbuilt OpenGL symbols by name. That exposed a real bug:
+  `CGLPixelSurface.m` called `MIN` as an undefined function.
+```
+D14-DRAW-MEM-OK
+fbdev: mapped fb base=0x80000001 size=4096000 at 0x108bc2000
+D14-DRAW-FB-OK 1280x800
+```
+(`out/draw-4/serial.log`, `--boot-args -s`.) Still open: AppKit and WindowServer
+(CoreText, CoreData, QuartzCore, OpenGL not built).

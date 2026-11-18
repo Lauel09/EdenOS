@@ -50,7 +50,7 @@ MAKEOBJDIRPREFIX = ${ROOT_BINARY_DIR}
 # Frameworks (CoreFoundation) must finish before BSD.  Frameworks itself
 # depends on Libraries (see below).
 world: version Developer Kernel Libraries/libfirehose_kernel Libraries \
-	Frameworks BSD cftest rngtest xpctest mathtest fdntest d14fbtest
+	Frameworks BSD cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest
 
 # ------------------------------------------------------------------------
 
@@ -244,5 +244,20 @@ ${SYSROOT_DIR}/usr/local/bin/d14fbtest: ${D14FBTEST_SRC} Libraries
 	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${D14FBTEST_SRC}
 
 d14fbtest: ${SYSROOT_DIR}/usr/local/bin/d14fbtest
+
+# D14: CoreGraphics/Onyx2D draws into /dev/fb.  -F sysroot so the real
+# Foundation binary resolves (the SDK's Foundation.tbd is Apple's stub).
+D14DRAWTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/d14drawtest.m
+${SYSROOT_DIR}/usr/local/bin/d14drawtest: ${D14DRAWTEST_SRC} Frameworks
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -c -fobjc-exceptions -fobjc-arc -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET}.o ${D14DRAWTEST_SRC}
+	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+	  --ld-path=${TOOLS}/ld64 -F${SYSROOT_DIR}/System/Library/Frameworks \
+	  -o ${.TARGET} ${.TARGET}.o \
+	  -framework Foundation -framework CoreGraphics -framework Onyx2D -framework CoreFoundation
+	rm -f ${.TARGET}.o
+
+d14drawtest: ${SYSROOT_DIR}/usr/local/bin/d14drawtest
 
 .include "./BSD/share/mk/bsd.subdir.mk"
