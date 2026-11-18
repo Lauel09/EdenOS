@@ -2506,3 +2506,26 @@ D14-DRAW-FB-OK 1280x800
 ```
 (`out/draw-4/serial.log`, `--boot-args -s`.) Still open: AppKit and WindowServer
 (CoreText, CoreData, QuartzCore, OpenGL not built).
+
+### 2026-11-18 — D16 (AppKit in the guest) PASSED
+Built and staged, in dependency order: OpenGL (headers + empty lib), CoreText
+(with xz/libiconv/libxml2), CoreData, QuartzCore, AppKit. Required fixes: install
+names for every framework; `-F<sysroot>/System/Library/Frameworks` so links see the
+real in-tree binaries instead of Apple's stub `.tbd` (wrong two-level-namespace
+bindings otherwise); stale `framework.common.mk` Makefiles (CoreData, QuartzCore);
+AppKit's headers staged flat (`hdr/AppKit`) before compiling, since sources import
+`<AppKit/X.h>` from subdirectories; `AppKit/NSRaise.h` shim; MIN/MAX/NSZone
+includes. libxml2's tools and gettext's msgfmt no longer leak into the guest image;
+`libiconv`/`liblzma` go to `/usr/lib` where their install names point.
+
+Allowed undefined *by name* (never `-undefined dynamic_lookup`, which ld64 rejects
+for dylibs under /System): 13 fontconfig `Fc*`, the GL/CGL entry points (no GL
+implementation yet), `CGSOrderedWindowNumbers` (declared extern in NSApplication.m,
+defined nowhere). `xkeyboard-config` is deferred (needs meson).
+```
+xnu-boot: userland audit clean (84 images)
+D16-APPKIT-OK 0.25 0.50 0.75
+```
+(`out/ak-4/serial.log`, input `tools/tests/d16appkit-serial.txt`.) Open: WindowServer
+itself (FreeBSD VT/console, libinput/udev/epoll, kvm), fontconfig, a GL
+implementation; lazy symaudit gaps rose from 86 to 155 with the new frameworks.

@@ -32,7 +32,8 @@ all: libintl
 		-DZLIB_INCLUDE_DIR=${ROOT_SOURCE_DIR}/Libraries/zlib \
 		-S ${.CURDIR} -B ${.OBJDIR}
 	${MAKE} -C ${.OBJDIR}
-	${MAKE} install DESTDIR=${SYSROOT_DIR}
+# libxml2 is linked statically (libxml2.a); its tools (xmllint, ...) must not
+# land in the guest image, so install into the SDK only.
 	${MAKE} install DESTDIR=${RAVYN_SDKROOT}
 
 
@@ -44,8 +45,6 @@ libintl: ${.CURDIR:H}/gettext-tiny/Makefile
 	CFLAGS="--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -I${.OBJDIR:H}/libiconv/include" \
 	MAKEFLAGS="" ${GMAKE} LIBINTL=1 -C ${.CURDIR:H}/gettext-tiny
 	cp -fv ${.CURDIR:H}/gettext-tiny/libintl.a ${RAVYN_SDKROOT}/usr/lib
-	cp -fv ${.CURDIR:H}/gettext-tiny/msgfmt ${.CURDIR:H}/gettext-tiny/msgmerge \
-		${SYSROOT_DIR}/usr/bin/
 
 
 .include <rvn.framework.mk>
