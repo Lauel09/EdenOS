@@ -383,6 +383,10 @@ bool ACPIPlatformExpert::getModelName(char *name, int maxLengh) {
     return true;
 }
 
+static inline void acpiOutw(uint16_t port, uint16_t val) {
+    __asm__ volatile("outw %0, %1" : : "a"(val), "Nd"(port));
+}
+
 int ACPIPlatformExpert::handlePEHaltRestart(unsigned int type) {
     int ret = -1;
     int temporary_sum = 0;
@@ -406,6 +410,16 @@ int ACPIPlatformExpert::handlePEHaltRestart(unsigned int type) {
             break;
 
         case kPEHaltCPU:
+            // ACPI S5 soft-off. parseFADT() is not implemented yet, so PM1a_CNT_BLK
+            // and SLP_TYPa are not available; try well-known emulator ports.
+            acpiOutw(0x604, 0x2000);   // QEMU q35 / ACPI PM1a_CNT (SLP_EN|S5)
+            acpiOutw(0xB004, 0x2000);  // older QEMU / Bochs
+            acpiOutw(0x4004, 0x3400);  // VirtualBox
+            for (;;) {
+                __asm__ volatile("cli; hlt");
+            }
+            break;
+
         default:
             ret = -1;
             break;
