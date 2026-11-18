@@ -87,8 +87,30 @@ main(int argc, char **argv)
 	argc -= optind;
 	argv += optind;
 
-	if (argc == 0)
-		return 0;		/* e.g. "mount -vat nonfs", empty fstab */
+	if (argc == 0) {
+		/*
+		 * No arguments: list mounted filesystems like mount(8), and say
+		 * read-write/read-only explicitly so the multi-user gate can see
+		 * that "/" came up read-write.
+		 */
+		struct statfs *mnt;
+		int n, i;
+
+		n = getmntinfo(&mnt, MNT_NOWAIT);
+		if (n <= 0) {
+			fprintf(stderr, "%s: getmntinfo: %s\n", PROGNAME,
+			    strerror(errno));
+			return 1;
+		}
+		for (i = 0; i < n; i++) {
+			printf("%s on %s (%s, %s)\n",
+			    mnt[i].f_mntfromname, mnt[i].f_mntonname,
+			    mnt[i].f_fstypename,
+			    (mnt[i].f_flags & MNT_RDONLY) ?
+			    "read-only" : "read-write");
+		}
+		return 0;
+	}
 
 	mountpoint = argv[argc - 1];
 	if (strcmp(mountpoint, "/") != 0) {

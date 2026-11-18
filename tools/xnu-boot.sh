@@ -22,6 +22,10 @@
 #   --serial-input FILE
 #                    after the shell prompt appears in serial.log, send each
 #                    line of FILE to the serial console about one second apart
+#   --serial-expect REGEX
+#                    wait for REGEX in serial.log before sending --serial-input
+#                    (default: the single-user "# " prompt; use "login: " for
+#                    a multi-user boot)
 #   --test-job PLIST install a launchd plist (D9b gate) into
 #                    /System/Library/LaunchDaemons; repeatable; not staged by default
 #   --fast           do not put QEMU on efficiency cores (taskpolicy -b)
@@ -51,6 +55,7 @@ BUILD=1
 OUT="$ROOT/out/arena/boot"
 BOOT_ARGS=""
 SERIAL_INPUT=""
+SERIAL_EXPECT=""
 TEST_JOB=""
 FAST=0
 TRACE=0
@@ -69,13 +74,14 @@ while [ $# -gt 0 ]; do
         --no-build) BUILD=0; shift ;;
         --boot-args) BOOT_ARGS=$2; shift 2 ;;
         --serial-input) SERIAL_INPUT=$2; shift 2 ;;
+        --serial-expect) SERIAL_EXPECT=$2; shift 2 ;;
         --test-job) TEST_JOB="$TEST_JOB $2"; shift 2 ;;
         --fast) FAST=1; shift ;;
         --trace) TRACE=1; shift ;;
         --gdbstub) GDBSTUB=1; shift ;;
         --stop-on) STOP_ON=$2; shift 2 ;;
         --out) OUT=$2; shift 2 ;;
-        -h|--help) sed -n '2,37p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,40p' "$0"; exit 0 ;;
         *) echo "xnu-boot: unknown option $1" >&2; exit 2 ;;
     esac
 done
@@ -152,10 +158,17 @@ if [ "$USE_ROOT" = 1 ]; then
         # all three trees go in as-is; usr/lib supplies the complete library
         # closure (dylibs + the dyld loader) for them.  D9a adds usr/local/bin
         # (cftest) and the CoreFoundation framework; ICU lives in usr/lib.
-        for rel in bin usr/bin sbin usr/sbin usr/local/bin usr/lib; do
+        # usr/libexec carries getty(8) for the multi-user console.
+        for rel in bin usr/bin usr/libexec sbin usr/sbin usr/local/bin usr/lib usr/share/zsh; do
             [ -d "$SYSROOT/$rel" ] || continue
             mkdir -p "$ROOT_STAGE/$rel"
             cp -RP "$SYSROOT/$rel/." "$ROOT_STAGE/$rel/"
+        done
+        # cp -RP drops the setuid bit; hfs.py keeps whatever mode is staged and
+        # owns everything as root, so re-apply it for chsh/chpass (they must
+        # write /etc/master.passwd for non-root callers).
+        for f in chpass chsh; do
+            [ -f "$ROOT_STAGE/usr/bin/$f" ] && chmod 4755 "$ROOT_STAGE/usr/bin/$f"
         done
         # Every framework the build installed (CoreFoundation, IOKit since
         # D9b, Foundation and CoreServices since D12).
@@ -181,6 +194,11 @@ if [ "$USE_ROOT" = 1 ]; then
             [ -f "$ROOT/BSD/etc/$f" ] && cp -f "$ROOT/BSD/etc/$f" "$ROOT_STAGE/private/etc/$f"
         done
         chmod 600 "$ROOT_STAGE/private/etc/master.passwd" 2>/dev/null || true
+        # Login-shell configuration: the BSD/etc "distribution" target is not
+        # run by `bmake world`, so stage these straight from the source tree.
+        for f in shells profile zprofile zshrc; do
+            [ -f "$ROOT/BSD/etc/$f" ] && cp -f "$ROOT/BSD/etc/$f" "$ROOT_STAGE/private/etc/$f"
+        done
         if [ -f "$SYSROOT/System/Library/CoreServices/SystemVersion.plist" ]; then
             mkdir -p "$ROOT_STAGE/System/Library/CoreServices"
             cp -f "$SYSROOT/System/Library/CoreServices/SystemVersion.plist" \
@@ -195,7 +213,7 @@ if [ "$USE_ROOT" = 1 ]; then
         # The staged executables must not reference a library the image
         # lacks: symaudit's MISSING LIBS section must be empty.
         audit_roots=""
-        for rel in bin usr/bin sbin usr/sbin usr/local/bin; do
+        for rel in bin usr/bin usr/libexec sbin usr/sbin usr/local/bin; do
             [ -d "$ROOT_STAGE/$rel" ] || continue
             for f in "$ROOT_STAGE/$rel"/*; do
                 [ -f "$f" ] || continue
@@ -277,10 +295,10 @@ else
     qpid=$!
     input_pid=""
     if [ -n "$SERIAL_INPUT" ]; then
-        python3 - "$OUT/serial.sock" "$OUT/serial.log" "$SERIAL_INPUT" "$SECS" <<'PY' &
+        python3 - "$OUT/serial.sock" "$OUT/serial.log" "$SERIAL_INPUT" "$SECS" "$SERIAL_EXPECT" <<'PY' &
 import re, socket, sys, time
 
-sock_path, log_path, script, timeout = sys.argv[1:5]
+sock_path, log_path, script, timeout, expect = sys.argv[1:6]
 timeout = float(timeout)
 lines = []
 with open(script, "r", encoding="utf-8", errors="replace") as f:
@@ -289,10 +307,15 @@ with open(script, "r", encoding="utf-8", errors="replace") as f:
         if line.strip() and not line.lstrip().startswith("#"):
             lines.append(line)
 
-# Wait for the real shell prompt in serial.log. launchd debug lines can be
-# appended to the same line after the prompt (runtime.c:1191), so accept any
-# line that *starts* with "# ".
-prompt = re.compile(rb"(^|\n)#[ \t]")
+# Wait for the console marker that means input can start.  In single-user
+# mode that is the real shell prompt in serial.log ("# "); launchd debug
+# lines can be appended to the same line after the prompt (runtime.c:1191),
+# so accept any line that *starts* with "# ".  A multi-user boot has no such
+# prompt: --serial-expect 'login: ' waits for getty instead.
+if expect:
+    prompt = re.compile(expect.encode("utf-8"))
+else:
+    prompt = re.compile(rb"(^|\n)#[ \t]")
 deadline = time.time() + timeout
 seen = False
 while time.time() < deadline:

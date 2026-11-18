@@ -1,7 +1,9 @@
 ##
 # User Database (master.passwd format: name:passwd:uid:gid:class:change:expire:gecos:home:shell)
 # Read by libinfo's file module when no directory service is running.
+# root has an empty password: the serial console is the only console, and
+# multi-user login (getty/login) has to reach a shell there.
 ##
 nobody:*:-2:-2::0:0:Unprivileged User:/var/empty:/usr/bin/false
-root:*:0:0::0:0:System Administrator:/var/root:/bin/sh
+root::0:0::0:0:System Administrator:/var/root:/bin/sh
 daemon:*:1:1::0:0:System Services:/var/root:/usr/bin/false

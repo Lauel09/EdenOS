@@ -1,0 +1,159 @@
+/*-
+ * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * login(1) for ravynOS: the multi-user console login that getty(8) execs.
+ * Deliberately small -- no utmp/utmpx accounting, no PAM, no Kerberos -- but
+ * it does the parts the console gate needs: read the name, check the local
+ * password field, become the user, and exec the login shell.
+ */
+
+#include <sys/param.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+
+#include <errno.h>
+#include <grp.h>
+#include <pwd.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <termios.h>
+#include <unistd.h>
+
+/* libSystem exports these, but ships no crypt.h/shadows the prototypes. */
+extern char *crypt(const char *, const char *);
+
+static void
+usage(void)
+{
+	fprintf(stderr, "usage: login [-fp] [name]\n");
+	exit(1);
+}
+
+/* Read one line from stdin, strip CR/LF.  Used when getty did not pass a name
+ * (e.g. a bare `login` at a shell). */
+static int
+readname(char *buf, size_t len)
+{
+	size_t n = 0;
+	int c;
+
+	while ((c = getchar()) != EOF && c != '\n') {
+		if (c == '\r')
+			continue;
+		if (n + 1 < len)
+			buf[n++] = (char)c;
+	}
+	buf[n] = '\0';
+	return (n > 0);
+}
+
+static void
+refuse(void)
+{
+	sleep(1);
+	fprintf(stderr, "Login incorrect\n");
+	exit(1);
+}
+
+int
+main(int argc, char *argv[])
+{
+	struct passwd *pw;
+	char name[256], shell[MAXPATHLEN], arg0[MAXPATHLEN];
+	const char *base;
+	char *passwd;
+	int ch, fflag = 0, pflag = 0;
+
+	while ((ch = getopt(argc, argv, "fp")) != -1) {
+		switch (ch) {
+		case 'f':	/* getty -al: already authenticated */
+			fflag = 1;
+			break;
+		case 'p':
+			pflag = 1;
+			break;
+		default:
+			usage();
+		}
+	}
+	argc -= optind;
+	argv += optind;
+
+	if (geteuid() != 0 && !pflag) {
+		fprintf(stderr, "login: permission denied\n");
+		return (1);
+	}
+
+	/*
+	 * launchd starts jobs in their own session with no controlling tty and
+	 * getty uses the "-" (fds already open) path, so claim the console here.
+	 * setsid() fails harmlessly when we are already a session leader.
+	 */
+	(void)setsid();
+	(void)ioctl(STDIN_FILENO, TIOCSCTTY, (char *)NULL);
+
+	if (argc > 0) {
+		snprintf(name, sizeof(name), "%s", argv[0]);
+	} else {
+		printf("login: ");
+		fflush(stdout);
+		if (!readname(name, sizeof(name)))
+			return (1);
+	}
+
+	if ((pw = getpwnam(name)) == NULL)
+		refuse();
+
+	/* Copy what we need: getpwnam()'s storage is static and getpass() may
+	 * clobber it. */
+	passwd = strdup(pw->pw_passwd != NULL ? pw->pw_passwd : "");
+	if (passwd == NULL)
+		refuse();
+
+	if (!fflag && passwd[0] != '\0') {
+		char *given, *hashed;
+
+		if (passwd[0] == '*' || passwd[0] == '!')
+			refuse();
+		given = getpass("Password: ");
+		hashed = crypt(given != NULL ? given : "", passwd);
+		if (hashed == NULL || strcmp(hashed, passwd) != 0)
+			refuse();
+	}
+	free(passwd);
+
+	if (pw->pw_dir != NULL && pw->pw_dir[0] != '\0') {
+		if (chdir(pw->pw_dir) == -1)
+			(void)chdir("/");
+	} else {
+		(void)chdir("/");
+	}
+
+	(void)initgroups(pw->pw_name, pw->pw_gid);
+	if (setgid(pw->pw_gid) == -1 || setuid(pw->pw_uid) == -1) {
+		perror("login: setuid");
+		return (1);
+	}
+
+	setenv("HOME", pw->pw_dir != NULL ? pw->pw_dir : "/", 1);
+	setenv("SHELL", pw->pw_shell != NULL && pw->pw_shell[0] != '\0' ?
+	    pw->pw_shell : "/bin/sh", 1);
+	setenv("USER", pw->pw_name, 1);
+	setenv("LOGNAME", pw->pw_name, 1);
+	setenv("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", 1);
+	if (getenv("TERM") == NULL)
+		setenv("TERM", "xterm", 1);
+
+	snprintf(shell, sizeof(shell), "%s",
+	    pw->pw_shell != NULL && pw->pw_shell[0] != '\0' ?
+	    pw->pw_shell : "/bin/sh");
+	base = strrchr(shell, '/');
+	base = (base != NULL) ? base + 1 : shell;
+	snprintf(arg0, sizeof(arg0), "-%s", base);
+
+	execl(shell, arg0, (char *)NULL);
+	perror(shell);
+	return (1);
+}
