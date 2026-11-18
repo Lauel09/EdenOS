@@ -202,13 +202,14 @@ CFLAGS += -I${.CURDIR} -I${.CURDIR:H} -I${.CURDIR:H}/Foundation/Headers \
         -I${ROOT_SOURCE_DIR}/BSD/lib/libpng \
         -I${ROOT_SOURCE_DIR}/BSD/lib/libtiff/libtiff \
         -I${ROOT_SOURCE_DIR}/Libraries/zlib \
-	-I${.OBJDIR}/jpeg -I${.OBJDIR}/tiff/libtiff \
+	-I${.OBJDIR}/jpeg -I${.OBJDIR}/png -I${.OBJDIR}/tiff/libtiff \
         -Wno-missing-method-return-type -Wno-missing-prototypes \
 	-Wno-implicit-function-declaration
 CFLAGS += -I${.CURDIR}/freetype/include \
 	-include${RAVYN_SDKROOT}/usr/include/sys/param.h
 LDFLAGS += ${.OBJDIR}/jpeg/libjpeg.a ${.OBJDIR}/png/libpng.a \
 	${.OBJDIR}/tiff/libtiff/libtiff.a ${.OBJDIR}/freetype/libfreetype.a \
+	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-framework CoreFoundation -framework Foundation -lz
 
 lib${FRAMEWORK}.a: libjpeg.a libpng.a libtiff.a freetype
@@ -250,6 +251,7 @@ libtiff.a:
 	    -DCMAKE_SYSTEM_VERSION=${MACOS_VERSION_MIN} \
 	    -DCMAKE_SYSTEM_PROCESSOR=${CpuArch} \
 	    -DBUILD_SHARED_LIBS=OFF -Dtiff-tools=OFF -Dtiff-tests=OFF -Dtiff-contrib=OFF -Dtiff-docs=OFF \
+	    -Dwebp=OFF -Dlzma=OFF -Dzstd=OFF -Djbig=OFF -Dlerc=OFF -Dlibdeflate=OFF \
 	    -S${ROOT_SOURCE_DIR}/BSD/lib/libtiff -B${.OBJDIR}/tiff
 	cmake --build ${.OBJDIR}/tiff
 
