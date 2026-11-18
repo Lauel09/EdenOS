@@ -24,6 +24,16 @@ LDFLAGS+=	-Wl,-rpath,'$$ORIGIN/../Resources' \
 		-L${RAVYN_SDKROOT}/usr/lib \
 		-shared
 
+# No sub-directories here (an inherited SUBDIR from a parent make must not recurse).
+SUBDIR=
+
+# The environment exports MACOSX_DEPLOYMENT_TARGET; this clang rejects that
+# without an explicit -mmacos-version-min ("conflicting deployment targets").
+.if defined(MACOS_VERSION_MIN)
+CFLAGS+=	-mmacos-version-min=${MACOS_VERSION_MIN}
+LDFLAGS+=	-mmacos-version-min=${MACOS_VERSION_MIN}
+.endif
+
 .include <bsd.lib.mk>
 
 /usr/obj/usr/src/amd64.amd64/CoreServices/WindowServer/libevdev/config.h:#define _IOC_NONE 1U
