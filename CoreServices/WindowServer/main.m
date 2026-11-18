@@ -25,6 +25,9 @@
 #import "WindowServer.h"
 #import <sys/event.h>
 #import <termios.h>
+#import <sys/ioctl.h>
+#import <sys/vtty.h>
+#import <sys/consio.h>
 #import <servers/bootstrap.h>
 #import "message.h"
 
@@ -70,24 +73,33 @@ int main(int argc, const char *argv[]) {
     signal(SIGTSTP, SIG_IGN);
     signal(SIGUSR1, SIG_IGN);
     signal(SIGUSR2, SIG_IGN);
+#ifdef SIGTHR
     signal(SIGTHR, SIG_IGN);
+#endif
+#ifdef SIGLIBRT
     signal(SIGLIBRT, SIG_IGN);
+#endif
 
     /* Drop our controlling terminal - we're gonna switch */
     /* This is the recommended but sucky way. Using TIOCNOTTY isn't working */
-    pid_t pid = fork();
-    int status;
-    switch(pid) {
-        case -1: NSLog(@"fork: %s", strerror(errno)); exit(1);
-        case 0: break; // let child continue
-        default: NSLog(@"parent: waiting"); waitpid(pid, &status, 0); exit(status); // parent
+    /* When launchd started us (parent is pid 1) we have no controlling
+     * terminal to shed, and forking would orphan the child from launchd's job:
+     * bootstrap_check_in() is only honoured for the job's own process. */
+    if(getppid() != 1) {
+        pid_t pid = fork();
+        int status;
+        switch(pid) {
+            case -1: NSLog(@"fork: %s", strerror(errno)); exit(1);
+            case 0: break; // let child continue
+            default: NSLog(@"parent: waiting"); waitpid(pid, &status, 0); exit(status); // parent
+        }
     }
 
-    setsid(); // Start a new session
+    setsid(); // Start a new session (EPERM if launchd already made us a leader)
 
     int ret = 0;
     int vt = 0, origvt = 0;
-    int fd = open("/dev/ttyv0", O_RDWR|O_CLOEXEC);
+    int fd = open("/dev/vtty0", O_RDWR|O_CLOEXEC);
     if(fd < 0) {
         NSLog(@"Cannot open console: %s", strerror(errno));
         FINISH(1);
@@ -101,7 +113,7 @@ int main(int argc, const char *argv[]) {
     }
 
     char filename[64];
-    sprintf(filename, "/dev/ttyv%d", vt - 1);
+    sprintf(filename, "/dev/vtty%d", vt - 1);
     NSLog(@"Allocated vt %d (%s)", vt, filename);
 
     int wsfd = open(filename, O_RDWR|O_CLOEXEC);
@@ -110,7 +122,7 @@ int main(int argc, const char *argv[]) {
         FINISH(1);
     }
 
-    vtmode_t mode = {
+    struct vt_mode mode = {
         .mode = VT_PROCESS,
         .frsig = SIGUSR1,
         .acqsig = SIGUSR1,
@@ -127,8 +139,8 @@ int main(int argc, const char *argv[]) {
     }
 
     // Associate the new VT as our ctty
-    if(tcsetsid(wsfd, getpid())  < 0)
-        NSLog(@"tcsetsid: %s", strerror(errno));
+    if(ioctl(wsfd, TIOCSCTTY, 0) < 0) // we are a session leader after setsid()
+        NSLog(@"TIOCSCTTY: %s", strerror(errno));
 
     if(ioctl(wsfd, VT_SETMODE, &mode) < 0)
         NSLog(@"Cannot lock VT switching: %s", strerror(errno));

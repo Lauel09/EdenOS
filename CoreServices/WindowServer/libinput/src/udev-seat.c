@@ -407,7 +407,8 @@ libinput_udev_create_context(const struct libinput_interface *interface,
 
 	if (libinput_init(&input->base, interface,
 			  &interface_backend, user_data) != 0) {
-		libinput_unref(&input->base);
+		/* libinput_init() failed before the refcount was set; unref
+		 * would run the (uninitialised) backend destructor. */
 		free(input);
 		return NULL;
 	}

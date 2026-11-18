@@ -7,15 +7,15 @@
  * Virtual terminal (VT) ioctl definitions.
  *
  * These match the Linux VT ioctl ABI so that userspace (WindowServer)
- * can allocate, activate, and query virtual terminals via /dev/ttyvN.
+ * can allocate, activate, and query virtual terminals via /dev/vttyN.
  */
 
 /* VT ioctl commands (Linux-compatible numbering) */
 #define VT_GETMODE          _IOR('v', 1, struct vt_mode)
 #define VT_SETMODE          _IOW('v', 2, struct vt_mode)
-#define VT_GETACTIVE        _IO('v', 3)
+#define VT_GETACTIVE        _IOR('v', 3, int)
 #define VT_ACTIVATE         _IO('v', 4)
-#define VT_OPENQRY          _IO('v', 6)
+#define VT_OPENQRY          _IOR('v', 6, int)
 #define VT_RELDISP          _IOW('v', 7, int)
 #define VT_DISALLOCATE      _IOW('v', 8, int)
 #define VT_GETSTATE         _IOR('v', 9, struct vt_stat)

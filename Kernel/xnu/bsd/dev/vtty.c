@@ -1,8 +1,8 @@
 /*
- * vtty.c: Virtual terminal (/dev/ttyvN) device driver
+ * vtty.c: Virtual terminal (/dev/vttyN) device driver
  *
  * Provides a minimal Linux-compatible VT subsystem for WindowServer.
- * WindowServer opens /dev/ttyv0, queries/allocates VTs via ioctl
+ * WindowServer opens /dev/vtty0, queries/allocates VTs via ioctl
  * (VT_GETACTIVE, VT_OPENQRY, VT_ACTIVATE, VT_SETMODE), then switches
  * to the allocated VT.  Since this is a single-seat system with one
  * framebuffer, all VTs are aliases of the same underlying console.
@@ -26,7 +26,7 @@
 int vtty_major = -1;
 static void *vtty_nodes[MAX_VT];
 
-#define VT_MINOR_BASE	0	/* /dev/ttyv0 = minor 0 */
+#define VT_MINOR_BASE	0	/* /dev/vtty0 = minor 0 */
 
 static int vtty_open(dev_t dev, int flags, int devtype, struct proc *p);
 static int vtty_close(dev_t dev, int flags, int devtype, struct proc *p);
@@ -51,7 +51,7 @@ static struct cdevsw vtty_cdevsw = {
 
 /*
  * vtty_init - MASTER pseudo-device init entry point.
- * Registers the char device and creates /dev/ttyv0 through /dev/ttyv7.
+ * Registers the char device and creates /dev/vtty0 through /dev/vtty7.
  */
 int
 vtty_init(__unused int the_cnt)
@@ -64,7 +64,7 @@ vtty_init(__unused int the_cnt)
 
 	for (int i = 0; i < MAX_VT; i++) {
 		char name[16];
-		snprintf(name, sizeof(name), "ttyv%d", i);
+		snprintf(name, sizeof(name), "vtty%d", i);
 		vtty_nodes[i] = devfs_make_node(
 		    makedev(vtty_major, VT_MINOR_BASE + i),
 		    DEVFS_CHAR, UID_ROOT, GID_TTY, 0620, "%s", name);
@@ -73,13 +73,13 @@ vtty_init(__unused int the_cnt)
 		}
 	}
 
-	printf("vtty: /dev/ttyv0 through /dev/ttyv%d registered (major %d)\n",
+	printf("vtty: /dev/vtty0 through /dev/vtty%d registered (major %d)\n",
 	    MAX_VT - 1, vtty_major);
 	return 0;
 }
 
 /*
- * vtty_open - open /dev/ttyvN
+ * vtty_open - open /dev/vttyN
  */
 static int
 vtty_open(__unused dev_t dev, __unused int flags,
@@ -89,7 +89,7 @@ vtty_open(__unused dev_t dev, __unused int flags,
 }
 
 /*
- * vtty_close - close /dev/ttyvN
+ * vtty_close - close /dev/vttyN
  */
 static int
 vtty_close(__unused dev_t dev, __unused int flags,

@@ -40,8 +40,7 @@
 #include <pthread.h>
 #include <pwd.h>
 #include <grp.h>
-#include <login_cap.h>
-#include <kvm.h>
+#include "WSCompat.h"
 
 #import "message.h"
 #import "WSDisplay.h"

@@ -38,9 +38,9 @@
 
 #undef direction // defined in mach.h
 #include <linux/input.h>
+#include <servers/bootstrap.h>
 
 #include <poll.h>
-#include <kvm.h>
 #include <sys/param.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
@@ -79,21 +79,29 @@ static void notifyAppExited(mach_port_t port, pid_t pid, const char *bundleID, c
 }
 
 static NSString *_pathForPID(pid_t pid) {
-    int mib[4];
-    char buf[PATH_MAX+1];
-    size_t len = PATH_MAX;
+    /* XNU has no KERN_PROC_PATHNAME; KERN_PROCARGS2 returns argc followed by
+     * the executable path as the first string. */
+    int mib[3] = { CTL_KERN, KERN_PROCARGS2, pid };
+    size_t len = 0;
 
-    mib[0] = CTL_KERN;
-    mib[1] = KERN_PROC;
-    mib[2] = KERN_PROC_PATHNAME;
-    mib[3] = pid;
-
-    if(sysctl(mib, 4, buf, &len, NULL, 0) < 0) {
-        NSLog(@"KERN_PROC_PATHNAME(%d): %s", pid, strerror(errno));
+    if(sysctl(mib, 3, NULL, &len, NULL, 0) < 0 || len <= sizeof(int)) {
+        NSLog(@"KERN_PROCARGS2(%d): %s", pid, strerror(errno));
         return nil;
     }
 
-    return [NSString stringWithCString:buf];
+    char *buf = malloc(len + 1);
+    if(buf == NULL)
+        return nil;
+    if(sysctl(mib, 3, buf, &len, NULL, 0) < 0 || len <= sizeof(int)) {
+        NSLog(@"KERN_PROCARGS2(%d): %s", pid, strerror(errno));
+        free(buf);
+        return nil;
+    }
+    buf[len] = '\0';
+
+    NSString *path = [NSString stringWithCString:buf + sizeof(int)];
+    free(buf);
+    return path;
 }
 
 -init {
