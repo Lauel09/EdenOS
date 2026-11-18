@@ -65,6 +65,11 @@
 #include <sys/fsgetpath.h>
 #include <System/sys/content_protection.h>
 
+#include <paths.h>
+#ifndef _PATH_LOG
+#define _PATH_LOG "/var/run/syslog"
+#endif
+
 extern "C" int inDenyList(const char * path);
 
 #if TARGET_OS_SIMULATOR || defined(__RAVYNOS__)
@@ -4205,6 +4210,22 @@ void halt(const char* message)
 	else {
 		dyld::log("dyld: %s\n", message);
 		strlcpy(error_string, message, sizeof(error_string));
+	}
+
+	// dyld::log() writes to stderr or syslog, neither of which is guaranteed
+	// to reach /dev/console for a launchd job (stderr may not be wired to the
+	// console without StandardErrorPath, and syslogd may not be running yet).
+	// Echo the fatal error directly to /dev/console so it is visible on the
+	// console and in system.log via launchd's log drain.
+	{
+		int consoleFd = open("/dev/console", O_WRONLY | O_NOCTTY);
+		if (consoleFd != -1) {
+			char buf[1024];
+			int n = snprintf(buf, sizeof(buf), "dyld: %s\n", message);
+			if (n > 0)
+				write(consoleFd, buf, (size_t)n);
+			close(consoleFd);
+		}
 	}
 
 	dyld::gProcessInfo->errorMessage = error_string;
