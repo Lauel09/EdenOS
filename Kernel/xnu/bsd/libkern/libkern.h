@@ -172,6 +172,21 @@ int     sprintf(char *bufp, const char *, ...) __deprecated __printflike(2, 3);
 int     sscanf(const char *, char const *, ...) __scanflike(2, 3);
 int     printf(const char *, ...) __printflike(1, 2);
 
+/*
+ * ravynOS: tagged kernel log line "[kernel] LEVEL: message" (Docs/Logging.md).
+ * Defined in osfmk/kern/printf.c.  Same block is in kern/misc_protos.h and
+ * libkern/libkern.h; the identical redefinitions are intentional.
+ */
+#ifndef KLOG_DEBUG
+#define KLOG_DEBUG      0
+#define KLOG_INFO       1
+#define KLOG_NOTE       2
+#define KLOG_WARN       3
+#define KLOG_ERROR      4
+#define KLOG_FATAL      5
+#endif
+extern void ravyn_klog(int level, const char *fmt, ...) __printflike(2, 3);
+
 #if KERNEL_PRIVATE
 int     _consume_printf_args(int, ...);
 #endif

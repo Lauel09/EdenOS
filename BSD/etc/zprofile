@@ -1,4 +1,7 @@
-export PATH=$HOME/bin:$PATH
+# System-wide zsh login settings.  Interactive niceties live in /etc/zshrc.
+typeset -U path
+path=($HOME/bin /usr/local/bin $path)
+export PATH
 export GREP_COLORS='ms=01;36:mc=01;31:sl=:cx=:fn=38:ln=32:bn=32:se=36'
 export LSCOLORS='gxfxcxcxDxCxHeDeDgHg'
 bindkey -e

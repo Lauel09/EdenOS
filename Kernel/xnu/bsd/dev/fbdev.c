@@ -69,7 +69,7 @@ fbdev_init(__unused int the_cnt)
 {
 	fbdev_major = cdevsw_add(-1, &fbdev_cdevsw);
 	if (fbdev_major < 0) {
-		printf("fbdev: cdevsw_add() failed\n");
+		ravyn_klog(KLOG_ERROR, "fbdev: cdevsw_add() failed");
 		return fbdev_major;
 	}
 
@@ -77,13 +77,13 @@ fbdev_init(__unused int the_cnt)
 	fbdev_node = devfs_make_node(makedev(fbdev_major, 0), DEVFS_CHAR,
 	    UID_ROOT, GID_WHEEL, 0644, "fb");
 	if (fbdev_node == NULL) {
-		printf("fbdev: devfs_make_node(/dev/fb) failed\n");
+		ravyn_klog(KLOG_ERROR, "fbdev: devfs_make_node(/dev/fb) failed");
 		cdevsw_remove(fbdev_major, &fbdev_cdevsw);
 		fbdev_major = -1;
 		return ENODEV;
 	}
 
-	printf("fbdev: /dev/fb registered (major %d)\n", fbdev_major);
+	ravyn_klog(KLOG_INFO, "fbdev: /dev/fb registered (major %d)", fbdev_major);
 	return 0;
 }
 
@@ -224,12 +224,12 @@ out:
 		if (retvalp != NULL) {
 			*retvalp = map_addr;
 		}
-		printf("fbdev: mapped fb base=0x%llx size=%lu at 0x%llx\n",
+		ravyn_klog(KLOG_INFO, "fbdev: mapped fb base=0x%llx size=%lu at 0x%llx",
 		    (unsigned long long)video.v_baseAddr,
 		    (unsigned long)map_size,
 		    (unsigned long long)map_addr);
 	} else {
-		printf("fbdev: mmap failed base=0x%llx size=%lu error=%d\n",
+		ravyn_klog(KLOG_ERROR, "fbdev: mmap failed base=0x%llx size=%lu error=%d",
 		    (unsigned long long)video.v_baseAddr,
 		    (unsigned long)map_size, error);
 	}

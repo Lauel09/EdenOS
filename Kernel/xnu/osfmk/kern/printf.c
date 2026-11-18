@@ -941,6 +941,60 @@ vprintf(const char *fmt, va_list ap)
 	return vprintf_internal(fmt, ap, __builtin_return_address(0));
 }
 
+/*
+ * ravynOS: tagged kernel log line, "[kernel] LEVEL: message\n" (see
+ * Docs/Logging.md).  The message is formatted into a bounded stack buffer
+ * (no allocation, no locks) and emitted with a single printf() so the line
+ * cannot interleave with other CPUs' output.  Embedded newlines become
+ * spaces; the line is truncated to fit the 200 character wire limit.
+ */
+static const char * const ravyn_klog_level_names[] = {
+	"DEBUG", "INFO", "NOTE", "WARN", "ERROR", "FATAL"
+};
+
+#define RAVYN_KLOG_MSGMAX       176
+
+struct ravyn_klog_buf {
+	char *p;
+	char *end;
+};
+
+static void
+ravyn_klog_putc(int c, void *arg)
+{
+	struct ravyn_klog_buf *b = arg;
+
+	if (b->p < b->end) {
+		*b->p++ = (c == '\n' || c == '\r') ? ' ' : (char)c;
+	}
+}
+
+void
+ravyn_klog(int level, const char *fmt, ...)
+{
+	char msg[RAVYN_KLOG_MSGMAX];
+	struct ravyn_klog_buf b;
+	va_list ap;
+
+	if (level < KLOG_DEBUG) {
+		level = KLOG_DEBUG;
+	} else if (level > KLOG_FATAL) {
+		level = KLOG_FATAL;
+	}
+
+	b.p = msg;
+	b.end = msg + sizeof(msg) - 1;
+	va_start(ap, fmt);
+	__doprnt(fmt, ap, ravyn_klog_putc, &b, 16, FALSE);
+	va_end(ap);
+	while (b.p > msg && b.p[-1] == ' ') {
+		b.p--;          /* drop trailing newline/blank */
+	}
+	*b.p = '\0';
+
+	printf("[kernel] %s: %s\n", ravyn_klog_level_names[level], msg);
+}
+
 void
 consdebug_putc(char c)
 {

@@ -58,7 +58,7 @@ vtty_init(__unused int the_cnt)
 {
 	vtty_major = cdevsw_add(-1, &vtty_cdevsw);
 	if (vtty_major < 0) {
-		printf("vtty: cdevsw_add() failed\n");
+		ravyn_klog(KLOG_ERROR, "vtty: cdevsw_add() failed");
 		return vtty_major;
 	}
 
@@ -69,11 +69,11 @@ vtty_init(__unused int the_cnt)
 		    makedev(vtty_major, VT_MINOR_BASE + i),
 		    DEVFS_CHAR, UID_ROOT, GID_TTY, 0620, "%s", name);
 		if (vtty_nodes[i] == NULL) {
-			printf("vtty: devfs_make_node(/dev/%s) failed\n", name);
+			ravyn_klog(KLOG_ERROR, "vtty: devfs_make_node(/dev/%s) failed", name);
 		}
 	}
 
-	printf("vtty: /dev/vtty0 through /dev/vtty%d registered (major %d)\n",
+	ravyn_klog(KLOG_INFO, "vtty: /dev/vtty0 through /dev/vtty%d registered (major %d)",
 	    MAX_VT - 1, vtty_major);
 	return 0;
 }

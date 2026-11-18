@@ -960,6 +960,22 @@ proc_memorystatus_remove(proc_t p)
 }
 #endif
 
+/* ravynOS: signal names for the crash line in proc_prepareexit() */
+static const char *
+ravyn_signame(int sig)
+{
+	static const char * const names[] = {
+		"SIG0", "SIGHUP", "SIGINT", "SIGQUIT", "SIGILL", "SIGTRAP",
+		"SIGABRT", "SIGEMT", "SIGFPE", "SIGKILL", "SIGBUS", "SIGSEGV",
+		"SIGSYS", "SIGPIPE", "SIGALRM", "SIGTERM"
+	};
+
+	if (sig >= 0 && sig < (int)(sizeof(names) / sizeof(names[0]))) {
+		return names[sig];
+	}
+	return "SIG?";
+}
+
 void
 proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
 {
@@ -1000,6 +1016,13 @@ proc_prepareexit(proc_t p, int rv, boolean_t perf_notify)
 		    (p->p_pptr->p_lflag & P_LNOATTACH)) {
 			goto skipcheck;
 		}
+
+		/*
+		 * ravynOS: one tagged console line per crashing process, so a
+		 * crash is attributable without a debugger (Docs/ErrorReporting.md).
+		 */
+		ravyn_klog(KLOG_ERROR, "pid %d (%s) killed by signal %d (%s)",
+		    p->p_pid, p->p_comm, WTERMSIG(rv), ravyn_signame(WTERMSIG(rv)));
 
 		/*
 		 * Crash Reporter looks for the signal value, original exception

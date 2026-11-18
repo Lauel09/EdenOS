@@ -352,6 +352,7 @@ static EFI_GUID gSerialIoGuid = {
 
 static EFI_SERIAL_IO *gSerial = 0;
 static EFI_SIMPLE_TEXT_OUTPUT *gConsole = 0;
+static int gBootServicesGone = 0; /* set after ExitBootServices: UART only */
 static int gMirrorConOut = 1;     /* cleared when ConOut *is* the serial port */
 
 /* ---------------------------------------------------------------------- */
@@ -433,7 +434,7 @@ static void console_puts(const char *s)
     CHAR16 line[160];
     UINTN i = 0;
 
-    if (!gConsole || !gMirrorConOut) {
+    if (!gConsole || !gMirrorConOut || gBootServicesGone) {
         return;
     }
     while (*s && i < 158) {
@@ -486,6 +487,154 @@ static void say_hex(UINT64 v, int width)
     }
     buf[width] = 0;
     say(buf);
+}
+
+/* ---------------------------------------------------------------------- */
+/* loader_log: the tagged log channel (Docs/Logging.md)                    */
+/*                                                                         */
+/* Emits exactly one line `[loader] LEVEL: message` to the UART (and to    */
+/* the ConOut mirror when there is one).  Format directives: %s %c %% and  */
+/* %d %u %x %p, each with an optional `0` flag, a decimal width and an     */
+/* optional `l`/`ll` length.  `l`/`ll` both read a 64-bit value (UINT64 or */
+/* UINTN); without one the argument is read as a 32-bit int.  Output is    */
+/* clipped to LOADER_LOG_MAX-1 bytes.  Usable after ExitBootServices too.  */
+/* ---------------------------------------------------------------------- */
+typedef enum {
+    LOG_DEBUG = 0, LOG_INFO, LOG_NOTE, LOG_WARN, LOG_ERROR, LOG_FATAL
+} loader_log_level;
+
+#define LOADER_LOG_MAX 200
+
+typedef struct { char *p; char *end; } lbuf;
+
+static void lbuf_putc(lbuf *b, char c)
+{
+    if (b->p < b->end) {
+        *b->p++ = c;
+    }
+}
+
+static void lbuf_puts(lbuf *b, const char *s)
+{
+    while (*s) {
+        lbuf_putc(b, *s++);
+    }
+}
+
+static void lbuf_num(lbuf *b, UINT64 v, unsigned base, int neg,
+                     int width, int zero)
+{
+    static const char digits[] = "0123456789abcdef";
+    char tmp[24];
+    int n = 0, pad;
+
+    do {
+        tmp[n++] = digits[v % base];
+        v /= base;
+    } while (v);
+    pad = width - n - (neg ? 1 : 0);
+    if (neg && zero) {
+        lbuf_putc(b, '-');
+    }
+    while (pad-- > 0) {
+        lbuf_putc(b, zero ? '0' : ' ');
+    }
+    if (neg && !zero) {
+        lbuf_putc(b, '-');
+    }
+    while (n) {
+        lbuf_putc(b, tmp[--n]);
+    }
+}
+
+static void loader_vformat(lbuf *b, const char *fmt, __builtin_va_list ap)
+{
+    for (; *fmt; fmt++) {
+        int zero = 0, width = 0, lng = 0;
+        char c;
+
+        if (*fmt != '%') {
+            lbuf_putc(b, *fmt);
+            continue;
+        }
+        fmt++;
+        if (*fmt == '0') {
+            zero = 1;
+            fmt++;
+        }
+        while (*fmt >= '0' && *fmt <= '9') {
+            width = width * 10 + (*fmt++ - '0');
+        }
+        while (*fmt == 'l' || *fmt == 'z') {
+            lng = 1;
+            fmt++;
+        }
+        c = *fmt;
+        if (!c) {
+            break;
+        }
+        switch (c) {
+        case 's': {
+            const char *a = __builtin_va_arg(ap, const char *);
+            lbuf_puts(b, a ? a : "(null)");
+            break;
+        }
+        case 'c':
+            lbuf_putc(b, (char)__builtin_va_arg(ap, int));
+            break;
+        case 'd': {
+            long long v = lng ? __builtin_va_arg(ap, long long)
+                              : (long long)__builtin_va_arg(ap, int);
+            int neg = v < 0;
+            lbuf_num(b, neg ? (UINT64)0 - (UINT64)v : (UINT64)v, 10, neg,
+                     width, zero);
+            break;
+        }
+        case 'u':
+        case 'x': {
+            UINT64 v = lng ? (UINT64)__builtin_va_arg(ap, unsigned long long)
+                           : (UINT64)__builtin_va_arg(ap, unsigned int);
+            lbuf_num(b, v, c == 'u' ? 10 : 16, 0, width, zero);
+            break;
+        }
+        case 'p': {
+            UINT64 v = (UINT64)(UINTN)__builtin_va_arg(ap, void *);
+            lbuf_puts(b, "0x");
+            lbuf_num(b, v, 16, 0, width ? width : 16, 1);
+            break;
+        }
+        case '%':
+            lbuf_putc(b, '%');
+            break;
+        default:
+            lbuf_putc(b, '%');
+            lbuf_putc(b, c);
+            break;
+        }
+    }
+}
+
+static void loader_log(loader_log_level level, const char *fmt, ...)
+{
+    static const char *const names[] = {
+        "DEBUG", "INFO", "NOTE", "WARN", "ERROR", "FATAL"
+    };
+    char line[LOADER_LOG_MAX + 1];
+    lbuf b;
+    __builtin_va_list ap;
+
+    b.p = line;
+    b.end = line + LOADER_LOG_MAX;
+    lbuf_puts(&b, "[loader] ");
+    lbuf_puts(&b, names[(unsigned)level <= LOG_FATAL ? level : LOG_ERROR]);
+    lbuf_puts(&b, ": ");
+    __builtin_va_start(ap, fmt);
+    loader_vformat(&b, fmt, ap);
+    __builtin_va_end(ap);
+    *b.p = 0;
+    serial_puts(line);
+    serial_puts("\n");
+    console_puts(line);      /* ConOut mirror adds its own CRLF */
 }
 
 /* ---------------------------------------------------------------------- */
@@ -791,7 +940,7 @@ static EFI_STATUS efi_read_rel_file(EFI_BOOT_SERVICES *bs, EFI_FILE *base_dir,
             UINTN newcap = cap ? cap * 2 : (16u << 10);
             EFI_PHYSICAL_ADDRESS addr = KERNEL_PAYLOAD_MAX_ADDR;
             if (newcap > MAX_KERNEL_PAYLOAD) {
-                say("kernel: payload larger than 64 MiB, refusing\n");
+                loader_log(LOG_ERROR, "payload larger than 64 MiB, refusing");
                 if (buf) {
                     bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)buf,
                                   cap >> EFI_PAGE_SHIFT);
@@ -1258,7 +1407,7 @@ static void stage_booter_kexts(EFI_BOOT_SERVICES *bs, EFI_HANDLE dev_handle)
     if (EFI_ERROR(root->Open(root, &ext_dir,
                              u"\\System\\Library\\Extensions", 1 /*READ*/, 0))) {
         root->Close(root);
-        say("loader: no \\System\\Library\\Extensions (0 kexts staged)\n");
+        loader_log(LOG_WARN, "no \\System\\Library\\Extensions (0 kexts staged)");
         return;
     }
     scan_kext_dir(bs, ext_dir, "/System/Library/Extensions", 0);
@@ -1268,11 +1417,8 @@ static void stage_booter_kexts(EFI_BOOT_SERVICES *bs, EFI_HANDLE dev_handle)
     for (i = 0; i < gStagedKextCount; i++) {
         total_bytes += gStagedKexts[i].blob_size;
     }
-    say("loader: staged ");
-    say_dec(gStagedKextCount);
-    say(" kexts (");
-    say_dec(total_bytes);
-    say(" bytes)\n");
+    loader_log(LOG_INFO, "staged %llu kexts (%llu bytes)",
+               (UINT64)gStagedKextCount, total_bytes);
 }
 
 /* ---------------------------------------------------------------------- */
@@ -1366,13 +1512,8 @@ static void say_memmap_covering(EFI_BOOT_SERVICES *bs, UINT64 addr, UINT64 len)
         EFI_MEMORY_DESCRIPTOR *d = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)map + off);
         UINT64 dend = d->PhysicalStart + d->NumberOfPages * EFI_PAGE_SIZE;
         if (d->PhysicalStart < end && addr < dend) {
-            say("kernel: memmap type ");
-            say_dec(d->Type);
-            say(" at 0x");
-            say_hex(d->PhysicalStart, 16);
-            say("-0x");
-            say_hex(dend, 16);
-            say("\n");
+            loader_log(LOG_DEBUG, "memmap type %u at 0x%016llx-0x%016llx",
+                       (unsigned)d->Type, (UINT64)d->PhysicalStart, (UINT64)dend);
         }
     }
     bs->FreePool(map);
@@ -1394,12 +1535,12 @@ static int load_kernel_image(EFI_BOOT_SERVICES *bs, void *file_data, UINTN size,
         eh->Ident[0] != 0x7F || eh->Ident[1] != 'E' ||
         eh->Ident[2] != 'L'  || eh->Ident[3] != 'F' ||
         eh->Machine != EM_X86_64 || eh->Type != ET_EXEC) {
-        say("kernel: not a x86-64 ET_EXEC ELF64\n");
+        loader_log(LOG_ERROR, "not a x86-64 ET_EXEC ELF64");
         return 0;
     }
     if (eh->PhEntSize < sizeof(Elf64_Phdr) ||
         eh->PhOff + (UINT64)eh->PhNum * eh->PhEntSize > size) {
-        say("kernel: ELF program headers out of bounds\n");
+        loader_log(LOG_ERROR, "ELF program headers out of bounds");
         return 0;
     }
     ph = (Elf64_Phdr *)((UINT8 *)file_data + eh->PhOff);
@@ -1409,11 +1550,11 @@ static int load_kernel_image(EFI_BOOT_SERVICES *bs, void *file_data, UINTN size,
             continue;
         }
         if (p->FileSiz > size || p->Offset > size - p->FileSiz) {
-            say("kernel: PT_LOAD file extent past the end of the payload\n");
+            loader_log(LOG_ERROR, "PT_LOAD file extent past the end of the payload");
             return 0;
         }
         if (p->MemSiz < p->FileSiz) {
-            say("kernel: PT_LOAD has MemSiz < FileSiz\n");
+            loader_log(LOG_ERROR, "PT_LOAD has MemSiz < FileSiz");
             return 0;
         }
         /* The loader copies to the link address with the firmware's page
@@ -1422,13 +1563,12 @@ static int load_kernel_image(EFI_BOOT_SERVICES *bs, void *file_data, UINTN size,
          * 1 MiB that the firmware itself uses.  A payload linked anywhere
          * else is a silent triple fault, so it is refused here. */
         if (p->Vaddr < KERNEL_MIN_ADDR) {
-            say("kernel: PT_LOAD below 1 MiB (0x");
-            say_hex(p->Vaddr, 16);
-            say("), refusing\n");
+            loader_log(LOG_ERROR, "PT_LOAD below 1 MiB (0x%016llx), refusing",
+                       (UINT64)p->Vaddr);
             return 0;
         }
         if (p->Vaddr + p->MemSiz > KERNEL_MAX_END || p->Vaddr + p->MemSiz < p->Vaddr) {
-            say("kernel: PT_LOAD above the 4 GiB identity map, refusing\n");
+            loader_log(LOG_ERROR, "PT_LOAD above the 4 GiB identity map, refusing");
             return 0;
         }
         {
@@ -1440,7 +1580,7 @@ static int load_kernel_image(EFI_BOOT_SERVICES *bs, void *file_data, UINTN size,
                 }
                 if (p->Vaddr < q->Vaddr + q->MemSiz &&
                     q->Vaddr < p->Vaddr + p->MemSiz) {
-                    say("kernel: overlapping PT_LOAD segments, refusing\n");
+                    loader_log(LOG_ERROR, "overlapping PT_LOAD segments, refusing");
                     return 0;
                 }
             }
@@ -1449,7 +1589,7 @@ static int load_kernel_image(EFI_BOOT_SERVICES *bs, void *file_data, UINTN size,
         if (p->Vaddr + p->MemSiz > hi) { hi = p->Vaddr + p->MemSiz; }
     }
     if (lo == ~0ULL) {
-        say("kernel: no PT_LOAD segments\n");
+        loader_log(LOG_ERROR, "no PT_LOAD segments");
         return 0;
     }
     /* Jumping to an entry point outside the copied image is the failure mode
@@ -1465,9 +1605,8 @@ static int load_kernel_image(EFI_BOOT_SERVICES *bs, void *file_data, UINTN size,
             }
         }
         if (!entry_ok) {
-            say("kernel: e_entry 0x");
-            say_hex(eh->Entry, 16);
-            say(" is outside every PT_LOAD, refusing\n");
+            loader_log(LOG_ERROR, "e_entry 0x%016llx is outside every PT_LOAD, refusing",
+                       (UINT64)eh->Entry);
             return 0;
         }
     }
@@ -1488,11 +1627,8 @@ static int load_kernel_image(EFI_BOOT_SERVICES *bs, void *file_data, UINTN size,
         EFI_STATUS stt = bs->AllocatePages(AllocateAddress, EfiLoaderCode,
                                            (UINTN)pages, &addr);
         if (EFI_ERROR(stt) || addr != lo_page) {
-            say("kernel: cannot reserve link range 0x");
-            say_hex(lo_page, 16);
-            say(" (");
-            say_dec(pages);
-            say(" pages)\n");
+            loader_log(LOG_ERROR, "cannot reserve link range 0x%016llx (%llu pages)",
+                       (UINT64)lo_page, (UINT64)pages);
             say_memmap_covering(bs, lo_page, hi_page - lo_page);
             return 0;
         }
@@ -1514,7 +1650,7 @@ static int load_kernel_image(EFI_BOOT_SERVICES *bs, void *file_data, UINTN size,
         UINT64 stk = 0;
         if (EFI_ERROR(bs->AllocatePages(AllocateAnyPages, EfiLoaderData,
                                         BOOTKSTACK_SIZE / EFI_PAGE_SIZE, &stk))) {
-            say("kernel: boot stack allocation failed\n");
+            loader_log(LOG_ERROR, "boot stack allocation failed");
             return 0;
         }
         *rsp_out = stk + BOOTKSTACK_SIZE;
@@ -1564,16 +1700,16 @@ static int load_macho_kernel_image(EFI_BOOT_SERVICES *bs, void *file_data, UINTN
 
     if (size < sizeof(mach_header_64_t) || mh->magic != MH_MAGIC_64 ||
         mh->cputype != CPU_TYPE_X86_64) {
-        say("kernel: not a Mach-O 64 x86_64 image\n");
+        loader_log(LOG_ERROR, "not a Mach-O 64 x86_64 image");
         return 0;
     }
     if (mh->filetype != MH_EXECUTE && mh->filetype != MH_FILESET) {
-        say("kernel: Mach-O filetype not executable/fileset\n");
+        loader_log(LOG_ERROR, "Mach-O filetype not executable/fileset");
         return 0;
     }
     ncmds = mh->ncmds;
     if (sizeof(mach_header_64_t) + mh->sizeofcmds > size) {
-        say("kernel: Mach-O load commands out of bounds\n");
+        loader_log(LOG_ERROR, "Mach-O load commands out of bounds");
         return 0;
     }
 
@@ -1589,7 +1725,7 @@ static int load_macho_kernel_image(EFI_BOOT_SERVICES *bs, void *file_data, UINTN
             UINT64 phys;
 
             if (lc + sizeof(segment_command_64_t) > base + size) {
-                say("kernel: truncated LC_SEGMENT_64\n");
+                loader_log(LOG_ERROR, "truncated LC_SEGMENT_64");
                 return 0;
             }
             vmaddr = seg->vmaddr;
@@ -1602,25 +1738,25 @@ static int load_macho_kernel_image(EFI_BOOT_SERVICES *bs, void *file_data, UINTN
                 continue;
             }
             if (vmaddr < VM_MIN_KERNEL_ADDRESS) {
-                say("kernel: Mach-O segment below kernel base, refusing\n");
+                loader_log(LOG_ERROR, "Mach-O segment below kernel base, refusing");
                 return 0;
             }
             if (fileoff > size || filesize > size - fileoff) {
-                say("kernel: Mach-O segment file extent past EOF\n");
+                loader_log(LOG_ERROR, "Mach-O segment file extent past EOF");
                 return 0;
             }
             if (filesize > vmsize) {
-                say("kernel: Mach-O segment FileSiz > MemSiz\n");
+                loader_log(LOG_ERROR, "Mach-O segment FileSiz > MemSiz");
                 return 0;
             }
 
             phys = vmaddr - VM_MIN_KERNEL_ADDRESS;
             if (phys + vmsize < phys) {
-                say("kernel: Mach-O segment overflow\n");
+                loader_log(LOG_ERROR, "Mach-O segment overflow");
                 return 0;
             }
             if (gKernelSegCount >= MAX_KERNEL_SEGS) {
-                say("kernel: too many Mach-O segments\n");
+                loader_log(LOG_ERROR, "too many Mach-O segments");
                 return 0;
             }
             gKernelSegs[gKernelSegCount].phys = phys;
@@ -1669,11 +1805,11 @@ static int load_macho_kernel_image(EFI_BOOT_SERVICES *bs, void *file_data, UINTN
 
     if (!have_entry) {
         /* Fall back: try any LC_MAIN entryoff as absolute vm? Skip. */
-        say("kernel: no LC_UNIXTHREAD entry found\n");
+        loader_log(LOG_ERROR, "no LC_UNIXTHREAD entry found");
         return 0;
     }
     if (entry_vm < VM_MIN_KERNEL_ADDRESS) {
-        say("kernel: Mach-O entry below kernel base\n");
+        loader_log(LOG_ERROR, "Mach-O entry below kernel base");
         return 0;
     }
 
@@ -1683,7 +1819,7 @@ static int load_macho_kernel_image(EFI_BOOT_SERVICES *bs, void *file_data, UINTN
         EFI_PHYSICAL_ADDRESS stk = KERNEL_PAYLOAD_MAX_ADDR;
         if (EFI_ERROR(bs->AllocatePages(AllocateMaxAddress, EfiLoaderData,
                                         BOOTKSTACK_SIZE / EFI_PAGE_SIZE, &stk))) {
-            say("kernel: boot stack allocation failed\n");
+            loader_log(LOG_ERROR, "boot stack allocation failed");
             return 0;
         }
         gBootStackBase = (UINT64)stk;
@@ -1711,7 +1847,7 @@ void xnu_copy_kernel(void)
 {
     UINTN i;
 
-    serial_puts("handoff: copying kernel segments\n");
+    loader_log(LOG_INFO, "handoff: copying kernel segments");
     for (i = 0; i < gKernelSegCount; i++) {
         volatile UINT8 *dst = (volatile UINT8 *)(UINTN)gKernelSegs[i].phys;
         const volatile UINT8 *src =
@@ -1744,7 +1880,7 @@ void xnu_copy_kernel(void)
             *dst++ = *src++;
         }
     }
-    serial_puts("handoff: kernel segments copied\n");
+    loader_log(LOG_INFO, "handoff: kernel segments copied");
 }
 
 /* Harvest conventional memory into the bootinfo block at BOOTINFO_ADDR.
@@ -1766,9 +1902,8 @@ static int write_bootinfo(EFI_BOOT_SERVICES *bs)
 
     if (EFI_ERROR(bs->AllocatePages(AllocateAddress, EfiLoaderData, 1, &bi_addr)) ||
         bi_addr != BOOTINFO_ADDR) {
-        say("bootinfo: cannot reserve page 0x");
-        say_hex(BOOTINFO_ADDR, 16);
-        say("\n");
+        loader_log(LOG_ERROR, "bootinfo: cannot reserve page 0x%016llx",
+                   (UINT64)BOOTINFO_ADDR);
         return 0;
     }
 
@@ -1830,7 +1965,7 @@ static void fill_random_seed(EFI_BOOT_SERVICES *bs, UINT8 out[XNU_RANDOM_SEED_SI
         bs->LocateProtocol(&gRngProtocolGuid, 0, (void **)&rng) == EFI_SUCCESS &&
         rng != 0 &&
         rng->GetRNG(rng, 0, XNU_RANDOM_SEED_SIZE, out) == EFI_SUCCESS) {
-        say("loader: random-seed from EFI_RNG_PROTOCOL\n");
+        loader_log(LOG_INFO, "random-seed from EFI_RNG_PROTOCOL");
         return;
     }
     fill_random_seed_cpu(out);
@@ -1880,8 +2015,11 @@ static void fill_random_seed_cpu(UINT8 out[XNU_RANDOM_SEED_SIZE])
     for (i = 0; i < XNU_RANDOM_SEED_SIZE; i++) {
         nonzero |= out[i];
     }
-    say(have_rdrand ? "loader: random-seed from RDRAND\n"
-                    : "loader: WARNING random-seed from RDTSC only (no EFI_RNG/RDRAND)\n");
+    if (have_rdrand) {
+        loader_log(LOG_INFO, "random-seed from RDRAND");
+    } else {
+        loader_log(LOG_WARN, "random-seed from RDTSC only (no EFI_RNG/RDRAND)");
+    }
     if (!nonzero) {
         out[0] = 1;
     }
@@ -1970,7 +2108,7 @@ static void fill_video_from_gop(EFI_BOOT_SERVICES *bs, Boot_Video *video)
         }
     }
     if (gop == 0) {
-        say("loader: GOP has no linear framebuffer; boot_args.Video left zeroed\n");
+        loader_log(LOG_WARN, "GOP has no linear framebuffer; boot_args.Video left zeroed");
         return;
     }
 
@@ -1982,7 +2120,7 @@ static void fill_video_from_gop(EFI_BOOT_SERVICES *bs, Boot_Video *video)
     pitch = info->PixelsPerScanLine;
 
     if (width == 0 || height == 0 || pitch == 0) {
-        say("loader: GOP mode is empty; boot_args.Video left zeroed\n");
+        loader_log(LOG_WARN, "GOP mode is empty; boot_args.Video left zeroed");
         return;
     }
 
@@ -1996,17 +2134,9 @@ static void fill_video_from_gop(EFI_BOOT_SERVICES *bs, Boot_Video *video)
     video->v_depth    = 32;
     video->v_rotate   = 0;
 
-    say("loader: GOP framebuffer base=0x");
-    say_hex((UINT64)base, 16);
-    say(" size=");
-    say_dec((UINT64)fb_size);
-    say(" geometry=");
-    say_dec(width);
-    say("x");
-    say_dec(height);
-    say(" pitch=");
-    say_dec(pitch);
-    say("\n");
+    loader_log(LOG_INFO, "GOP framebuffer base=0x%016llx size=%llu geometry=%ux%u pitch=%u",
+               (UINT64)base, (UINT64)fb_size, (unsigned)width, (unsigned)height,
+               (unsigned)pitch);
 }
 
 static int ranges_overlap(UINT64 a0, UINT64 alen, UINT64 b0, UINT64 blen)
@@ -2092,13 +2222,13 @@ static int stage_boot_data_window(EFI_BOOT_SERVICES *bs, UINT64 kphys_base,
 
     if (EFI_ERROR(bs->AllocatePages(AllocateMaxAddress, EfiLoaderData,
                                     stage_pages, &stage_phys))) {
-        say("kernel: cannot stage boot-data buffer\n");
+        loader_log(LOG_ERROR, "cannot stage boot-data buffer");
         return 0;
     }
     if (ranges_overlap((UINT64)stage_phys, XNU_BOOT_DATA_SIZE,
                        kphys_base, kphys_size)) {
         bs->FreePages(stage_phys, stage_pages);
-        say("kernel: boot-data stage overlaps kernel span\n");
+        loader_log(LOG_ERROR, "boot-data stage overlaps kernel span");
         return 0;
     }
     bs->SetMem((void *)(UINTN)stage_phys, (UINTN)XNU_BOOT_DATA_SIZE, 0);
@@ -2109,7 +2239,7 @@ static int stage_boot_data_window(EFI_BOOT_SERVICES *bs, UINT64 kphys_base,
         EFI_ERROR(bs->GetMemoryMap(&mapsize, map, &key, &descsize, &descver))) {
         if (map) { bs->FreePool(map); }
         bs->FreePages(stage_phys, stage_pages);
-        say("kernel: cannot inspect memory map for boot-data placement\n");
+        loader_log(LOG_ERROR, "cannot inspect memory map for boot-data placement");
         return 0;
     }
 
@@ -2223,7 +2353,7 @@ static int stage_boot_data_window(EFI_BOOT_SERVICES *bs, UINT64 kphys_base,
 
     bs->FreePool(map);
     bs->FreePages(stage_phys, stage_pages);
-    say("kernel: no reclaimable RAM window above kernel for boot data\n");
+    loader_log(LOG_ERROR, "no reclaimable RAM window above kernel for boot data");
     return 0;
 }
 
@@ -2236,11 +2366,9 @@ static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
     UINTN i;
 
     if (rsdp_phys) {
-        say("loader: ACPI RSDP 0x");
-        say_hex(rsdp_phys, 16);
-        say("\n");
+        loader_log(LOG_INFO, "ACPI RSDP 0x%016llx", rsdp_phys);
     } else {
-        say("loader: warning: no ACPI RSDP in EFI ConfigurationTable\n");
+        loader_log(LOG_WARN, "no ACPI RSDP in EFI ConfigurationTable");
     }
 
     if (!stage_boot_data_window(bs, kphys_base, kphys_size)) {
@@ -2345,7 +2473,7 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
     map = (EFI_MEMORY_DESCRIPTOR *)(void *)(gBootDataStage + XNU_BD_MEMMAP_OFF);
     mapsize = (UINTN)XNU_BD_MEMMAP_CAP;
     if (EFI_ERROR(bs->GetMemoryMap(&mapsize, map, &key, &descsize, &descver))) {
-        say("kernel: EFI memory map does not fit the boot-data window\n");
+        loader_log(LOG_ERROR, "EFI memory map does not fit the boot-data window");
         return 0;
     }
 
@@ -2430,16 +2558,17 @@ static void handoff_to_kernel(EFI_BOOT_SERVICES *bs, EFI_HANDLE image_handle,
     bs->AllocatePool(EfiLoaderData, mapsize, (void **)&map);
     stt = bs->GetMemoryMap(&mapsize, map, &key, &descsize, &descver);
     if (EFI_ERROR(stt)) {
-        say("handoff: final GetMemoryMap failed\n");
+        loader_log(LOG_ERROR, "handoff: final GetMemoryMap failed");
         return;
     }
-    say("handoff: ExitBootServices...\n");
+    loader_log(LOG_INFO, "handoff: ExitBootServices...");
     stt = bs->ExitBootServices(image_handle, key);
     if (EFI_ERROR(stt)) {
-        say("handoff: ExitBootServices refused (stale key?)\n");
+        loader_log(LOG_ERROR, "handoff: ExitBootServices refused (stale key?)");
         return;
     }
     /* No boot services may be touched from here on. */
+    gBootServicesGone = 1;
     __asm__ volatile("cli");
     __asm__ volatile(
         "mov %0, %%rsp\n\t"
@@ -2600,31 +2729,31 @@ static void try_start_shell(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
     EFI_STATUS status;
 
     if (!bs) {
-        say("shell: no boot services (legacy rescue), staying in loader\n");
+        loader_log(LOG_WARN, "shell: no boot services (legacy rescue), staying in loader");
         return;
     }
     status = bs->HandleProtocol(image_handle, &lifo_guid, (void **)&li);
     if (EFI_ERROR(status) || !li) {
-        say("shell: no LoadedImage protocol, cannot locate volume\n");
+        loader_log(LOG_ERROR, "shell: no LoadedImage protocol, cannot locate volume");
         return;
     }
     status = build_shell_path(bs, li, &path);
     if (EFI_ERROR(status)) {
-        say("shell: device-path build failed\n");
+        loader_log(LOG_ERROR, "shell: device-path build failed");
         return;
     }
     status = bs->LoadImage(1 /*BootPolicy*/, image_handle, path, 0, 0,
                            &shell_handle);
     if (EFI_ERROR(status)) {
-        say("shell: LoadImage(/EFI/SHELL.EFI) failed -- not on ESP?\n");
+        loader_log(LOG_ERROR, "shell: LoadImage(/EFI/SHELL.EFI) failed -- not on ESP?");
         return;
     }
     say("RAVYNOS-SHELL-LOADED\n");
     status = bs->StartImage(shell_handle, 0, 0);
     if (EFI_ERROR(status)) {
-        say("shell: StartImage failed\n");
+        loader_log(LOG_ERROR, "shell: StartImage failed");
     } else {
-        say("shell: exited cleanly\n");
+        loader_log(LOG_INFO, "shell: exited cleanly");
     }
 }
 
@@ -2643,17 +2772,17 @@ static void handoff_to_xnu(EFI_BOOT_SERVICES *bs, EFI_HANDLE image_handle,
     bs->AllocatePool(EfiLoaderData, mapsize, (void **)&map);
     stt = bs->GetMemoryMap(&mapsize, map, &key, &descsize, &descver);
     if (EFI_ERROR(stt)) {
-        say("handoff: final GetMemoryMap failed\n");
+        loader_log(LOG_ERROR, "handoff: final GetMemoryMap failed");
         return;
     }
-    say("handoff: ExitBootServices... (");
-    say_dec(gKernelSegCount);
-    say(" kernel segments copied after it)\n");
+    loader_log(LOG_INFO, "handoff: ExitBootServices... (%llu kernel segments copied after it)",
+               (UINT64)gKernelSegCount);
     stt = bs->ExitBootServices(image_handle, key);
     if (EFI_ERROR(stt)) {
-        say("handoff: ExitBootServices refused (stale key?)\n");
+        loader_log(LOG_ERROR, "handoff: ExitBootServices refused (stale key?)");
         return;
     }
+    gBootServicesGone = 1;
     __asm__ volatile("cli");
     gHandoffEntry = (UINT32)entry;
     gHandoffBootArgs = boot_args_phys;
@@ -2681,10 +2810,10 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
      * when the firmware installs no Serial I/O protocol. */
     say("ravynOS UEFI loader\n");
     if (gSerial) {
-        say("console: COM1 115200 8N1 (EFI Serial I/O present; ConOut is the "
-            "same terminal)\n");
+        loader_log(LOG_INFO, "console: COM1 115200 8N1 (EFI Serial I/O present; "
+                   "ConOut is the same terminal)");
     } else {
-        say("console: COM1 115200 8N1 (no EFI Serial I/O; ConOut mirrored)\n");
+        loader_log(LOG_INFO, "console: COM1 115200 8N1 (no EFI Serial I/O; ConOut mirrored)");
     }
     say("RAVYNOS-LOADER-OK\n");
 
@@ -2707,11 +2836,8 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
             UINTN k;
             gLoaderImageBase = li->ImageBase;
             gLoaderImageSize = li->ImageSize;
-            say("loader: image base 0x");
-            say_hex(li->ImageBase, 16);
-            say(" size ");
-            say_dec(li->ImageSize);
-            say("\n");
+            loader_log(LOG_INFO, "image base 0x%016llx size %llu",
+                       (UINT64)li->ImageBase, (UINT64)li->ImageSize);
             for (k = 0; k < KERNEL_PATH_COUNT; k++) {
                 void *data = 0;
                 UINTN size = 0, data_pages = 0;
@@ -2723,7 +2849,17 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
                     continue;
                 }
                 tried = 1;
-                say("loader: found ");
+                {
+                    char name[64];
+                    UINTN n = 0;
+                    while (gKernelPaths[k][n] && n + 1 < sizeof(name)) {
+                        name[n] = (char)gKernelPaths[k][n];
+                        n++;
+                    }
+                    name[n] = 0;
+                    loader_log(LOG_INFO, "found %s (%llu bytes at 0x%016llx)",
+                               name, (UINT64)size, (UINT64)(UINTN)data);
+                }
                 /* Load the optional \boot-args file once the ESP volume is
                  * known; appended to the default command line below. */
                 if (gBootArgsFileLen == 0) {
@@ -2749,9 +2885,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
                         gBootArgsFile[n] = 0;
                         gBootArgsFileLen = n;
                         if (n) {
-                            say("loader: ESP boot-args: ");
-                            say(gBootArgsFile);
-                            say("\n");
+                            loader_log(LOG_INFO, "ESP boot-args: %s", gBootArgsFile);
                         }
                     } else {
                         gBootArgsFileLen = 0;
@@ -2761,21 +2895,6 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
                             (EFI_PHYSICAL_ADDRESS)(UINTN)args_buf, args_pages);
                     }
                 }
-                {
-                    char name[64];
-                    UINTN n = 0;
-                    while (gKernelPaths[k][n] && n + 1 < sizeof(name)) {
-                        name[n] = (char)gKernelPaths[k][n];
-                        n++;
-                    }
-                    name[n] = 0;
-                    say(name);
-                }
-                say(" (");
-                say_dec(size);
-                say(" bytes at 0x");
-                say_hex((UINT64)(UINTN)data, 16);
-                say(")\n");
                 {
                     UINT64 kphys_base = 0, kphys_size = 0;
                     int is_macho = (size >= 4 && *(UINT32 *)data == MH_MAGIC_64);
@@ -2795,7 +2914,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
                              * [kaddr, kaddr+ksize). */
                             stage_booter_kexts(bs, li->DeviceHandle);
                             if (!build_device_tree(bs, st, kphys_base, kphys_size)) {
-                                say("loader: no device tree, not handing off\n");
+                                loader_log(LOG_ERROR, "no device tree, not handing off");
                                 free_staged_kexts(bs);
                                 bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)data,
                                               data_pages);
@@ -2803,7 +2922,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
                             }
                             UINT32 bargs = build_boot_args(bs, st, kphys_base, kphys_size);
                             if (!bargs) {
-                                say("loader: no boot_args, not handing off\n");
+                                loader_log(LOG_ERROR, "no boot_args, not handing off");
                                 if (gBootDataStage) {
                                     bs->FreePages(
                                         (EFI_PHYSICAL_ADDRESS)(UINTN)gBootDataStage,
@@ -2829,24 +2948,24 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
                             bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)data,
                                           data_pages);
                             if (!write_bootinfo(bs)) {
-                                say("loader: no bootinfo block, not handing off\n");
+                                loader_log(LOG_ERROR, "no bootinfo block, not handing off");
                                 break;
                             }
                             handoff_to_kernel(bs, image_handle, entry, rsp);
                         }
                         /* only reached if ExitBootServices refused */
-                        say("loader: handoff failed, falling back to shell\n");
+                        loader_log(LOG_ERROR, "handoff failed, falling back to shell");
                     } else {
                         bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)data,
                                       data_pages);
-                        say("loader: kernel payload rejected, falling back to shell\n");
+                        loader_log(LOG_ERROR, "kernel payload rejected, falling back to shell");
                     }
                 }
                 break;
             }
         }
         if (!tried) {
-            say("loader: no kernel payload on this volume -- shell only\n");
+            loader_log(LOG_WARN, "no kernel payload on this volume -- shell only");
         }
     }
 
@@ -2854,6 +2973,6 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
 
     /* Nothing to hand off to yet; return to the firmware cleanly so the
      * firmware's own messages stay readable in the serial log. */
-    say("loader: returning to firmware\n");
+    loader_log(LOG_INFO, "returning to firmware");
     return EFI_SUCCESS;
 }
