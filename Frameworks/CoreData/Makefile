@@ -1,5 +1,8 @@
 FRAMEWORK=CoreData
-.include "../framework.common.mk"
+SLF = /System/Library/Frameworks
+INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
+SUBDIR =
+MK_WERROR = no
 
 SRCS= \
 CoreDataErrors.m \
@@ -53,8 +56,15 @@ NSRelationshipDescription.h \
 NSXMLPersistentStore.h
 
 RESOURCES=Info.plist English.lproj
-CFLAGS+= ${FMWK_CFLAGS} -I${.CURDIR}/.. -I.. -I../libobjc2 -I../Foundation/Headers
+CFLAGS+= -I${.CURDIR:H} -I${.CURDIR:H}/Foundation/Headers -fblocks \
+	-Wno-implicit-function-declaration -Wno-error -Wno-deprecated-objc-isa-usage
+LDFLAGS+= -F${SYSROOT_DIR}/System/Library/Frameworks \
+	-framework Foundation -framework CoreFoundation -lobjc -lSystem
+
+fmwk-install-hook:
+.for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
+	mkdir -p ${dir}
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
+.endfor
 
 .include <rvn.framework.mk>
-
-installresources: std_install_hook
