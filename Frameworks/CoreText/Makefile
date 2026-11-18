@@ -12,12 +12,13 @@ LDFLAGS = -F${SYSROOT_DIR}/System/Library/Frameworks \
 	-framework Onyx2D -framework CoreGraphics -framework Foundation \
 	-framework CoreFoundation -L${.OBJDIR}/libxml2 -lxml2 -lintl -lobjc
 
-SUBDIR = xz libiconv libxml2 #gperf .WAIT fontconfig
-#LINK_SUBDIR = fontconfig/src
-#LINK_EXCLUDE.fontconfig/src = fcarch.o
+# fontconfig is built as a static library (libfontconfig.a, staged into the SDK
+# sysroot) and linked into AppKit; gperf is run from the host.
+SUBDIR = xz libiconv libxml2 fontconfig
 
-${FRAMEWORK}: xz libiconv libxml2
+${FRAMEWORK}: xz libiconv libxml2 fontconfig
 libxml2: xz libiconv
+fontconfig: libxml2
 
 clean:
 	rm -f ${.OBJDIR}/*.o ${.OBJDIR}/*.pico
