@@ -3,7 +3,11 @@
 
 MK_WERROR = no
 FRAMEWORK = AppKit
-SUBDIR = xkeyboard-config
+SLF = /System/Library/Frameworks
+INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
+# xkeyboard-config needs meson (not in the host toolchain yet); layouts are
+# only needed once a guest keyboard path exists.
+SUBDIR =
 
 SRCS = \
     CoreData_/NSPersistentDocument.m \
@@ -268,7 +272,6 @@ HEADERS = \
     AppKitExport.h \
     CoreData_/NSPersistentDocument.h \
     CoreData_/_NSManagedProxy.h \
-    KTFont.h \
     NSAccessibility.h \
     NSActionCell.h \
     NSAffineTransform.h \
@@ -420,7 +423,6 @@ HEADERS = \
     NSPrintPanel.h \
     NSPrintProgressPanelController.h \
     NSProgressIndicator.h \
-    NSRaise.h \
     NSResponder.h \
     NSRuleEditor.h \
     NSRuleEditorButtonCell.h \
@@ -578,12 +580,21 @@ CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${ROOT_SOURCE_DIR}/Frameworks/Onyx2D/freetype/include \
 	-I${ROOT_SOURCE_DIR}/Frameworks/CoreText/fontconfig/include \
 	-I${ROOT_SOURCE_DIR}/Frameworks/CoreText/fontconfig/fontconfig \
-	-D_BuildingFramework -DFREETYPE_PRESENT -pthread
+	-D_BuildingFramework -DFREETYPE_PRESENT -pthread -I${.OBJDIR}/hdr
 
-LDFLAGS = -pthread -framework Foundation -framework CoreFoundation \
+LDFLAGS = -pthread -F${SYSROOT_DIR}/System/Library/Frameworks -framework Foundation -framework CoreFoundation \
     -framework CoreGraphics -framework CoreText -framework CoreData \
     -framework QuartzCore -framework OpenGL -framework Onyx2D \
 	-lobjc -lSystem
+
+# Not available yet: fontconfig (Frameworks/CoreText/fontconfig is not built),
+# an OpenGL implementation, and CGSOrderedWindowNumbers (declared extern in
+# NSApplication.m, never defined anywhere).  Allowed undefined *by name*, not
+# via -undefined dynamic_lookup (ld64 rejects that for /System dylibs).
+UNDEFINED_OK = CGLChoosePixelFormat CGLCreateContext CGLDescribePixelFormat CGLFlushDrawable CGLGetParameter CGLLockContext CGLReleaseContext CGLReleasePixelFormat CGLSetCurrentContext CGLSetParameter CGLUnlockContext CGSOrderedWindowNumbers FcFontList FcFontSetDestroy FcInitLoadConfigAndFonts FcNameParse FcNameUnparse FcObjectSetBuild FcObjectSetDestroy FcPatternAddString FcPatternCreate FcPatternDestroy FcPatternGetInteger FcPatternGetString FcStrFree
+.for sym in ${UNDEFINED_OK}
+LDFLAGS += -Wl,-U,_${sym}
+.endfor
 
 DIRS = \
 	NSMenu.subproj \
@@ -626,24 +637,34 @@ clean-deps:
 
 
 fmwk-install-hook:
-	cp -fv lib${FRAMEWORK} ${FRAMEWORK}.framework/Versions/Current/
-	mv ${FRAMEWORK}.framework/Resources/NSKeyboardBinding/StandardKeyBindings.keyBindings \
-		${FRAMEWORK}.framework/Resources/
-	rmdir ${FRAMEWORK}.framework/Resources/NSKeyboardBinding
+	-mv ${FRAMEWORK}.framework/Versions/A/Resources/NSKeyboardBinding/StandardKeyBindings.keyBindings \
+		${FRAMEWORK}.framework/Versions/A/Resources/
+	-rmdir ${FRAMEWORK}.framework/Versions/A/Resources/NSKeyboardBinding
 .for lproj in en.lproj fr.lproj de.lproj
-	cp -av ${.CURDIR}/NSSystemInfoPanel/${lproj}/NSSystemInfoPanel.nib \
-                ${FRAMEWORK}.framework/Versions/Current/Resources/${lproj}/
+	-cp -R ${.CURDIR}/NSSystemInfoPanel/${lproj}/NSSystemInfoPanel.nib \
+                ${FRAMEWORK}.framework/Versions/A/Resources/${lproj}/
 .endfor
-	rm -rf ${BUILDROOT}/System/Library/Frameworks/${FRAMEWORK}.framework
-	cp -av ${FRAMEWORK}.framework ${BUILDROOT}/System/Library/Frameworks/
-	mkdir -pv ${BUILDROOT}/System/Library/KeyboardLayout
-	${MAKE} -C ${.CURDIR}/xkeyboard-config install DESTDIR=${DIR}
 .for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
 	mkdir -p ${dir}
+	rm -rf ${dir}/${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
 .endfor
+# Keyboard layouts (xkeyboard-config) are installed separately once a
+# guest keyboard path exists.
 
 .include <rvn.framework.mk>
+
+# Sources import <AppKit/X.h>, but the headers live in subdirectories and the
+# framework's flat Headers/ is only filled after linking.  Stage a flat
+# hdr/AppKit/ first and make every object wait for it.
+_stage_hdrs: .PHONY
+	mkdir -p ${.OBJDIR}/hdr/AppKit
+.for h in ${HEADERS}
+	@if [ -f ${.CURDIR}/${h} ]; then cp -f ${.CURDIR}/${h} ${.OBJDIR}/hdr/AppKit/${h:T}; else echo "stage: skipping missing header ${h}"; fi
+.endfor
+	echo '#import <Foundation/NSRaise.h>' > ${.OBJDIR}/hdr/AppKit/NSRaise.h
+	cp -f ${.CURDIR:H}/CoreText/KTFont.h ${.OBJDIR}/hdr/AppKit/KTFont.h
+${OBJS}: _stage_hdrs
 
 clean: fmwkclean
 post-resources: _install-hook
