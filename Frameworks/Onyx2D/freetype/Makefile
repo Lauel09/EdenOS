@@ -4,11 +4,11 @@ SUBDIR =
 MK_WERROR=no
 CFLAGS+= -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
 	-B${TOOLS} -fuse-ld=${LD} -I${ROOT_SOURCE_DIR}/Libraries/zlib \
-	-I${ROOT_SOURCE_DIR}/BSD/lib/libpng
+	-I${ROOT_SOURCE_DIR}/BSD/lib/libpng -I${.OBJDIR:H}/png
 
 all: libfreetype.a
 libfreetype.a:
-	cmake -S ${.CURDIR} -B ${.OBJDIR} \
+	cmake -S ${.CURDIR} -B ${.OBJDIR} -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
 		-DCMAKE_C_FLAGS="${CFLAGS}" \
 		-DCMAKE_C_COMPILER=${CC} \
 		-DCMAKE_CXX_COMPILER=${CXX} \
