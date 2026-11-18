@@ -56,7 +56,7 @@ Test inputs live in `tools/tests/`.
   milestone. Prove compatibility with the same tests on macOS and ravynOS.
   Reverse engineering only for a specific gap, clean-room, with legal review.
 - **Baseline:** x86_64 PC, macOS 10.15 ABI (XNU 19.6); keep arch code behind
-  `TARGET_ARCH`. Existing violations: `Docs/PostD7Plan.md` §2.
+  `TARGET_ARCH`. Open violations: `Docs/PostD7Plan.md` "Open policy conflicts".
 
 ## Doc hygiene (every model, every session)
 - `PROGRESS.md` is live status only, **≤600 words**. Add your handoff as ONE
