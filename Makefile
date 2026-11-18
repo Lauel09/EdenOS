@@ -50,7 +50,7 @@ MAKEOBJDIRPREFIX = ${ROOT_BINARY_DIR}
 # Frameworks (CoreFoundation) must finish before BSD.  Frameworks itself
 # depends on Libraries (see below).
 world: version Developer Kernel Libraries/libfirehose_kernel Libraries \
-	Frameworks BSD cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest
+	Frameworks BSD cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest d16appkit
 
 # ------------------------------------------------------------------------
 
@@ -259,5 +259,19 @@ ${SYSROOT_DIR}/usr/local/bin/d14drawtest: ${D14DRAWTEST_SRC} Frameworks
 	rm -f ${.TARGET}.o
 
 d14drawtest: ${SYSROOT_DIR}/usr/local/bin/d14drawtest
+
+# D16: AppKit loads in the guest (no window server needed for NSColor).
+D16APPKIT_SRC = ${ROOT_SOURCE_DIR}/tools/tests/d16appkit.m
+${SYSROOT_DIR}/usr/local/bin/d16appkit: ${D16APPKIT_SRC} Frameworks
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -c -fobjc-exceptions -fobjc-arc -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} -I${ROOT_SOURCE_DIR}/Frameworks -o ${.TARGET}.o ${D16APPKIT_SRC}
+	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+	  --ld-path=${TOOLS}/ld64 -F${SYSROOT_DIR}/System/Library/Frameworks \
+	  -o ${.TARGET} ${.TARGET}.o \
+	  -framework Foundation -framework AppKit -framework CoreFoundation
+	rm -f ${.TARGET}.o
+
+d16appkit: ${SYSROOT_DIR}/usr/local/bin/d16appkit
 
 .include "./BSD/share/mk/bsd.subdir.mk"

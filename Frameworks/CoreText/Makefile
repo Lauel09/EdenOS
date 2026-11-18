@@ -8,7 +8,8 @@ INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 SRCS = CTFont.m KTFont.m
 HEADERS = CoreText.h CoreTextExport.h CTFont.h KTFont.h
 RESOURCES = Info.plist
-LDFLAGS = -framework Onyx2D -framework CoreGraphics -framework Foundation \
+LDFLAGS = -F${SYSROOT_DIR}/System/Library/Frameworks \
+	-framework Onyx2D -framework CoreGraphics -framework Foundation \
 	-framework CoreFoundation -L${.OBJDIR}/libxml2 -lxml2 -lintl -lobjc
 
 SUBDIR = xz libiconv libxml2 #gperf .WAIT fontconfig
@@ -62,6 +63,9 @@ installresources: std_install_hook fontresources
 fmwk-install-hook:
 	mkdir -p ${RESOURCES_DIR}
 	cp -f ${.OBJDIR}/stage/* ${RESOURCES_DIR}/
+	# install names are /usr/lib/lib{iconv,charset,lzma}*.dylib
+	mkdir -p ${SYSROOT_DIR}/usr/lib
+	cp -f ${.OBJDIR}/stage/* ${SYSROOT_DIR}/usr/lib/
 .for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
 	mkdir -p ${dir}
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}

@@ -1,0 +1,3 @@
+echo AK-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/d16appkit; echo AK-EXIT=$?

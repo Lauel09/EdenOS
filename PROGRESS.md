@@ -35,6 +35,8 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
   `Frameworks/Makefile`), and WindowServer itself imports `kvm.h`,
   `linux/input.h`, epoll/udev. AppKit also needs its headers staged flat
   before compile (`<AppKit/NSNib.h>` lives in `nib.subproj/`).
+- **D16 passed (2026-11-18):** OpenGL/CoreText/CoreData/QuartzCore/AppKit build
+  and AppKit loads in the guest (`D16-APPKIT-OK`, `Docs/DarwinBoot.md`).
 - **Error P1 crash gate passed (2026-11-18):** non-`-s` boot prints one
   `Job org.ravyn.crashp1 crashed: SIGSEGV` line to console and `system.log`
   (`out/p1-2`). `ls /dev` now lists `disk*` (readdir defect gone, verified
@@ -69,8 +71,9 @@ Job-failure reporting: one labelled `LOG_CONSOLE` line per signal death.
    non-panic exception identity.
 2. **Root tooling:** shims are minimal (st_dev lookup is enough, D15); real
    Apple `fsck`/`mount`; fsck shim passes block dev, fsck_hfs may want raw.
-3. **Graphics:** CoreText/CoreData/QuartzCore/OpenGL -> AppKit ->
-   WindowServer port (`d14drawtest` already passes without them).
+3. **WindowServer port:** FreeBSD VT/console (`main.m`), libinput/udev/epoll,
+   kvm, then the WindowServer half of the D14 gate. Also fontconfig and a GL
+   implementation (undefined-by-name for now).
 
 ## Key commands
 - Build: `bmake world` / `tools/macbuild.sh --target-arch x86_64`
