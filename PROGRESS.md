@@ -99,3 +99,33 @@ Job-failure reporting: one labelled `LOG_CONSOLE` line per signal death.
 - 2026-11-11: D10 GATE PASSED — RNG, sysdir, libnotify probes, libxpc
   globals/invalid connections, libbsm, syslogd/notifyd (`f8ffcd1500`,
   `06673f76b9`).
+
+## Handoff — console fd / launchd console session (2026-11-18)
+Defect: non-`-s` boot — `launchctl bootstrap` (console session leader) exits
+and fds a job holds on /dev/console stop working (jobs must reopen it;
+D10 plist loses REPORT-2); same root as launchd's console not being reopened
+after the `-s` shell exits.
+
+Root cause: `revoke()` on /dev/console is `nop_revoke` -> `vn_revoke`, which
+breaks every open fd (EIO).  When the controlling session leader exits,
+`kern_exit` runs `VNOP_REVOKE` on the tty, breaking launchd's `launchd_console`
+FILE* and any job's console fd.  launchd already had a reopen handler in
+`jobmgr_callback()` (EVFILT_VNODE / NOTE_REVOKE on fileno(console)) but it was
+only reachable via a kevent registered later by the bootstrapper
+(core.c:7229) and was `EV_ONESHOT`, so never re-armed.
+
+Fix (`e875942a9a`, BSD/sbin/launchd/core.c): arm the NOTE_REVOKE kevent on
+fileno(launchd_console) at root_jobmgr init (coverage starts immediately,
+including `-s`, where no bootstrapper runs) and re-arm it in the reopen handler
+so launchd keeps reopening /dev/console across repeated revocations.
+launchd's own console logging now survives console revocation.
+
+Gate (`f0af04e078`): `tools/tests/org.ravyn.cn.plist` (RunAtLoad, `exec >
+/dev/console`, CN-REPORT-1, sleep 30 s, CN-REPORT-2, CN-DONE) plus
+`tools/tests/cn-serial.txt`; boot non-`-s` into out/cn-<n>/ with
+`--serial-input cn-serial.txt --test-job org.ravyn.cn.plist --secs 300
+--stop-on CN-REPORT-2`.  CN-REPORT-2 must appear ~30 s after CN-REPORT-1 and
+launchd console logging must survive.  Not yet boot-verified in this session:
+build/ has no cross toolchain (full bmake world builds LLVM/cctools), so the
+staged boot could not run.  dyld, launchctl (model 1), and graphics untouched.
+launchd core.c / runtime.c and related launchd files only.
