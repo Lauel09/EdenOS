@@ -1,51 +1,61 @@
-PATH=		${OBJTOP}/tmp/legacy/bin:/bin:/usr/bin:${MAKEOBJDIR}/../gperf/src
-.export PATH
+# fontconfig, built statically (libfontconfig.a) and staged into the SDK
+# sysroot so AppKit can link it.  FreeType symbols come from Onyx2D.framework
+# (which embeds FreeType); libxml2.a is built by ../libxml2 into the SDK.
+#
+# The Makefile.freebsd-old file is the previous (FreeBSD-era) build recipe.
 
-GMAKE=		${OBJTOP}/tmp/legacy/bin/gmake
-INSTALL=	${OBJTOP}/tmp/legacy/bin/install
+SUBDIR =
 
-CONFIGURE_ARGS+= --prefix=/ \
-		 --sysconfdir=/etc \
-		 --with-templatedir=/System/Library/Frameworks/CoreText.framework/Resources \
-		 --with-xmldir=/System/Library/Frameworks/CoreText.framework/Resources \
-		 --localstatedir=/var --host=x86_64-ravynos-freebsd\
-		 --enable-static=yes \
-		 --enable-shared=no \
-		 --enable-libxml2 \
-		 --disable-docs --disable-docbook \
-		 --with-pic --disable-cache-build \
-		 --with-sysroot=${OBJTOP}/tmp \
-		 --with-default-fonts=/System/Library/Fonts,/Library/Fonts
-FREETYPE_CFLAGS= -I${SRCTOP}/Frameworks/Onyx2D/freetype/include
-FREETYPE_LIBS=	 -L${OBJTOP}/Frameworks/Onyx2D/Onyx2D.framework -lOnyx2D \
-		 -Wl,-R/System/Library/Frameworks/Onyx2D.framework/Versions/A \
-		 -L${OBJTOP}/Frameworks/Foundation/Foundation.framework \
-		 -lFoundation -lobjc -lstdc++ \
-		 -Wl,-R/System/Library/Frameworks/Foundation.framework/Versions/A
-LIBXML2_CFLAGS=  -I${SRCTOP}/lib/libxml2/include \
-		 -I${OBJTOP}/lib/libxml2 \
-		 -I${OBJTOP}/tmp/usr/include/libxml2
-LIBXML2_LIBS=	 -L${OBJTOP}/lib/libxml2 -lxml2
-LDFLAGS+=	 ${FREETYPE_LIBS} ${LIBXML2_LIBS}
+FT_INC = ${ROOT_SOURCE_DIR}/Frameworks/Onyx2D/freetype/include
+FT_LIB = ${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Frameworks/Onyx2D/freetype
 
-LD_LIBRARY_PATH+= ${OBJTOP}/Frameworks/CFNetwork/CFNetwork.framework:${OBJTOP}/Frameworks/CoreFoundation/CoreFoundation.framework:${OBJTOP}/Frameworks/Foundation/Foundation.framework:${OBJTOP}/Frameworks/Onyx2D/Onyx2D.framework:${OBJTOP}/tmp/usr/lib:${OBJTOP}/tmp/lib:${OBJTOP}/tmp/usr/lib
-.export LD_LIBRARY_PATH FREETYPE_CFLAGS FREETYPE_LIBS
-.export LIBXML2_CFLAGS LIBXML2_LIBS
+all: ${.OBJDIR}/Makefile build
 
-all: build
-${MAKEOBJDIR}/Makefile:
-	mkdir -p ${MAKEOBJDIR}
-	cd ${MAKEOBJDIR}; LDFLAGS="${LDFLAGS:S/-L /-L/Wg}" \
-		PYTHON=${OBJTOP}/tmp/usr/bin/python3 \
-		${.CURDIR}/configure ${CONFIGURE_ARGS}
+${.OBJDIR}/Makefile: ${.CURDIR}/configure
+# git checkouts leave autotools inputs with arbitrary mtimes; keep make from
+# trying to re-run aclocal/automake/autoconf.
+	touch ${.CURDIR}/aclocal.m4; sleep 1; touch ${.CURDIR}/configure; \
+	    touch ${.CURDIR}/Makefile.in ${.CURDIR}/*/Makefile.in ${.CURDIR}/config.h.in; \
+	    sleep 1; touch ${.CURDIR}/fc-case/fccase.h ${.CURDIR}/fc-lang/fclang.h
+	cd ${.OBJDIR} && \
+	CC="${CC}" CPP="${CC} -E" CPPFLAGS="--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" CXX=${CXX} AR=${AR} RANLIB=${RANLIB} NM=${NM} \
+	LDFLAGS="-fuse-ld=${LD} --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}" \
+	CFLAGS="--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -O2" \
+	FREETYPE_CFLAGS="-I${FT_INC}" \
+	FREETYPE_LIBS="-L${FT_LIB} -lfreetype" \
+	LIBXML2_CFLAGS="-I${RAVYN_SDKROOT}/usr/include/libxml2" \
+	LIBXML2_LIBS="-L${RAVYN_SDKROOT}/usr/lib -lxml2" \
+	PYTHON=python3 \
+	${.CURDIR}/configure --prefix=/usr --sysconfdir=/etc \
+	    --localstatedir=/var --host=${CpuArch}-apple-darwin \
+	    --enable-static --disable-shared --with-pic \
+	    --enable-libxml2 --disable-docs --disable-nls --disable-rpath \
+	    --disable-cache-build \
+	    --with-templatedir=/System/Library/Frameworks/CoreText.framework/Resources \
+	    --with-xmldir=/System/Library/Frameworks/CoreText.framework/Resources \
+	    --with-default-fonts=/System/Library/Fonts,/Library/Fonts \
+	    --with-sysroot=${RAVYN_SDKROOT}
 
-build: ${MAKEOBJDIR}/Makefile
-	PYTHON=${OBJTOP}/tmp/usr/bin/python3 ${GMAKE} -C ${MAKEOBJDIR}
-	mkdir -pv ${BUILDROOT}/etc/fonts/conf.d
-	cp -fv ${.CURDIR}/fonts.conf ${BUILDROOT}/etc/fonts/
-	rm -f ${MAKEOBJDIR}/src/fcarch ${MAKEOBJDIR}/src/fcarch.o
+build: ${.OBJDIR}/Makefile
+# Only the library: the fc-* tools and fcarch are not needed (and the latter
+# is a build-time program that cannot run on the cross host).
+	MAKEFLAGS="" ${GMAKE} -C ${.OBJDIR}/fc-case fccase.h; MAKEFLAGS="" ${GMAKE} -C ${.OBJDIR}/fc-lang fclang.h
+	MAKEFLAGS="" ${GMAKE} -C ${.OBJDIR}/src fcalias.h fcaliastail.h fcftalias.h fcftaliastail.h fcobjshash.gperf fcobjshash.h
+	MAKEFLAGS="" ${GMAKE} -C ${.OBJDIR}/src libfontconfig.la
+	mkdir -p ${RAVYN_SDKROOT}/usr/lib ${RAVYN_SDKROOT}/usr/include/fontconfig
+	cp -f ${.OBJDIR}/src/.libs/libfontconfig.a ${RAVYN_SDKROOT}/usr/lib/
+# Onyx2D exports FreeType but not the two BDF/Type1 helpers fontconfig uses;
+# fold those small objects from the static FreeType into libfontconfig.a.
+	rm -rf ${.OBJDIR}/ftextra && mkdir -p ${.OBJDIR}/ftextra
+	cd ${.OBJDIR}/ftextra && ${AR} x ${FT_LIB}/libfreetype.a ftbdf.c.o fttype1.c.o && \
+	    ${AR} r ${RAVYN_SDKROOT}/usr/lib/libfontconfig.a ftbdf.c.o fttype1.c.o && \
+	    ${RANLIB} ${RAVYN_SDKROOT}/usr/lib/libfontconfig.a
+	cp -f ${.CURDIR}/fontconfig/fontconfig.h ${.CURDIR}/fontconfig/fcfreetype.h \
+	    ${RAVYN_SDKROOT}/usr/include/fontconfig/
 
 clean:
-	rm -rf ${MAKEOBJDIR}
+	rm -rf ${.OBJDIR}/src ${.OBJDIR}/Makefile ${.OBJDIR}/config.*
 
 install:
+
+.include <bsd.subdir.mk>

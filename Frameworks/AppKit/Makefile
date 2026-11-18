@@ -585,13 +585,13 @@ CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 LDFLAGS = -pthread -F${SYSROOT_DIR}/System/Library/Frameworks -framework Foundation -framework CoreFoundation \
     -framework CoreGraphics -framework CoreText -framework CoreData \
     -framework QuartzCore -framework OpenGL -framework Onyx2D \
-	-lobjc -lSystem
+	-lfontconfig -lxml2 ${SYSROOT_DIR}/usr/lib/libiconv.2.dylib ${SYSROOT_DIR}/usr/lib/liblzma.5.dylib -lz -lobjc -lSystem
 
-# Not available yet: fontconfig (Frameworks/CoreText/fontconfig is not built),
-# an OpenGL implementation, and CGSOrderedWindowNumbers (declared extern in
+# fontconfig is linked statically (libfontconfig.a, built by
+# Frameworks/CoreText/fontconfig).  Not available yet: an OpenGL implementation, and CGSOrderedWindowNumbers (declared extern in
 # NSApplication.m, never defined anywhere).  Allowed undefined *by name*, not
 # via -undefined dynamic_lookup (ld64 rejects that for /System dylibs).
-UNDEFINED_OK = CGLChoosePixelFormat CGLCreateContext CGLDescribePixelFormat CGLFlushDrawable CGLGetParameter CGLLockContext CGLReleaseContext CGLReleasePixelFormat CGLSetCurrentContext CGLSetParameter CGLUnlockContext CGSOrderedWindowNumbers FcFontList FcFontSetDestroy FcInitLoadConfigAndFonts FcNameParse FcNameUnparse FcObjectSetBuild FcObjectSetDestroy FcPatternAddString FcPatternCreate FcPatternDestroy FcPatternGetInteger FcPatternGetString FcStrFree
+UNDEFINED_OK = CGLChoosePixelFormat CGLCreateContext CGLDescribePixelFormat CGLFlushDrawable CGLGetParameter CGLLockContext CGLReleaseContext CGLReleasePixelFormat CGLSetCurrentContext CGLSetParameter CGLUnlockContext CGSOrderedWindowNumbers
 .for sym in ${UNDEFINED_OK}
 LDFLAGS += -Wl,-U,_${sym}
 .endfor
