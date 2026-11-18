@@ -8,5 +8,6 @@ mount
 ls /dev
 launchctl list
 echo MU-LOGIN-OK
+rvlog -l NOTE -t shell RVLOG-OK
 sleep 100
 echo "MU-SHELL-LATE-$((7*8))"
