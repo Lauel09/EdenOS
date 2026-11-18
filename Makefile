@@ -305,4 +305,22 @@ ${SYSROOT_DIR}/usr/local/bin/WindowServer: Frameworks
 
 windowserver: ${SYSROOT_DIR}/usr/local/bin/WindowServer
 
+# D16: assemble WindowServer.app from the already-built binary.  Deliberately
+# does NOT depend on the binary target (that would drag in Frameworks);
+# run `bmake windowserver` first.  Resources are flat in Contents/Resources
+# (what -[NSBundle pathForResource:ofType:] looks at), quirks included.
+WS_APP = ${SYSROOT_DIR}/System/Library/CoreServices/WindowServer.app
+.PHONY: windowserver-app
+windowserver-app:
+	test -f ${SYSROOT_DIR}/usr/local/bin/WindowServer
+	mkdir -p ${WS_APP}/Contents/MacOS ${WS_APP}/Contents/Resources
+	cp -f ${SYSROOT_DIR}/usr/local/bin/WindowServer ${WS_APP}/Contents/MacOS/WindowServer
+	cp -f ${WS_SRC}/Info.plist ${WS_APP}/Contents/Info.plist
+	cp -f ${WS_SRC}/Icon.png ${WS_SRC}/Cursors/*.png ${WS_SRC}/Decorations/*.png \
+	  ${WS_APP}/Contents/Resources/
+	cp -f ${WS_SRC}/libinput/quirks/* ${WS_APP}/Contents/Resources/
+	mkdir -p ${SYSROOT_DIR}/System/Library/LaunchDaemons
+	cp -f ${ROOT_SOURCE_DIR}/tools/tests/org.ravyn.d16ws-app.plist \
+	  ${SYSROOT_DIR}/System/Library/LaunchDaemons/org.ravyn.d16ws-app.plist
+
 .include "./BSD/share/mk/bsd.subdir.mk"
