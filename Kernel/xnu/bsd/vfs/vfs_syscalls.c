@@ -4004,9 +4004,15 @@ open1(vfs_context_t ctx, struct nameidata *ndp, int uflags,
 	/*
 	 * The first terminal open (without a O_NOCTTY) by a session leader
 	 * results in it being set as the controlling terminal.
+	 *
+	 * ravynOS: never do that implicitly for /dev/console.  A launchd job
+	 * that redirects its output there is a session leader; grabbing the
+	 * shared system console as its ctty makes its exit revoke the console
+	 * for launchd, getty and every other job.  getty/login attach
+	 * explicitly with TIOCSCTTY.
 	 */
 	if (vnode_istty(vp) && !(p->p_flag & P_CONTROLT) &&
-	    !(flags & O_NOCTTY)) {
+	    !(flags & O_NOCTTY) && vnode_specrdev(vp) != makedev(0, 0)) {
 		int tmp = 0;
 
 		(void)(*fp->f_fglob->fg_ops->fo_ioctl)(fp, (int)TIOCSCTTY,
