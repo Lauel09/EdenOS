@@ -37,6 +37,24 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
   before compile (`<AppKit/NSNib.h>` lives in `nib.subproj/`).
 - **D16 passed (2026-11-18):** OpenGL/CoreText/CoreData/QuartzCore/AppKit build
   and AppKit loads in the guest (`D16-APPKIT-OK`, `Docs/DarwinBoot.md`).
+- **WindowServer runs in the guest (2026-11-18, `0ef52b54f7`):** builds as
+  `/usr/local/bin/WindowServer` (Makefile `windowserver`), VT via `/dev/vtty*`,
+  checks in with launchd, maps `/dev/fb` (1280x800), stays alive 20 s; timerfd
+  now real, libinput init succeeds. **Not yet proven that it draws** (pixel
+  readback via `tools/tests/d16fbprobe.c` never ran, see next).
+- **Open defect (found, not fixed): a process that exits with `/dev/fb` mapped
+  never returns to the shell** — `d14fbtest` and `d14drawtest` both print their
+  OK line then hang (seen since the `fbdev_mmap` device-pager mapping;
+  earlier gate runs missed it because the stop regex never matched). Suspect
+  `device_pager` teardown of the private-page object on exit. Debug with
+  `--gdbstub` + `tools/kstacks.py` (`out/t4` was set up for this).
+- libinput finds no devices: libudev stub returns monitor fd -1 so
+  `libinput_udev_assign_seat` fails (ignored by WSInput.m); no
+  `/dev/input/event*` exists in the kernel, no PS/2 mouse driver. Plan:
+  new `bsd/dev/evdev.c` + udev stub entries; fix `_IOC_READ` (=2 in
+  libevdev config, XNU needs `IOC_OUT`).
+- fontconfig builds (static, linked into AppKit; `3a64bedd43`); fonts.conf not
+  staged in the guest yet.
 - **Error P1 crash gate passed (2026-11-18):** non-`-s` boot prints one
   `Job org.ravyn.crashp1 crashed: SIGSEGV` line to console and `system.log`
   (`out/p1-2`). `ls /dev` now lists `disk*` (readdir defect gone, verified
@@ -133,3 +151,31 @@ launchd console logging must survive.  Not yet boot-verified in this session:
 build/ has no cross toolchain (full bmake world builds LLVM/cctools), so the
 staged boot could not run.  dyld, launchctl (model 1), and graphics untouched.
 launchd core.c / runtime.c and related launchd files only.
+
+## Handoff — error reporting P1 rest (2026-11-18)
+dyld stderr + malformed-plist reporting; two commits, real-boot verified.
+
+1. `82a4fdfe49` dyld `halt()` echoes fatal errors to /dev/console
+   (`dyld::log` goes to stderr/syslog, neither guaranteed to reach console
+   for a launchd job). Gate: `crashp2dyld.c` linked against absent
+   `/usr/lib/libp2missing.dylib`, `org.ravyn.crashp2dyld.plist`. Non-`-s`
+   boot out/p2-3/, real log lines:
+   `CRASH-P2-DYLD-BEGIN`
+   `dyld: could not find image /usr/lib/libp2missing.dylib`
+   `dyld: Library not loaded: /usr/lib/libp2missing.dylib`
+   `  Referenced from: /usr/lib/crashp2dyld`
+   `  Reason: image not found`
+   `Nov 18 14:17:55 localhost com.apple.launchd[1] (org.ravyn.crashp2dyld[7]): Job org.ravyn.crashp2dyld crashed: SIGSEGV`
+
+2. `e844a6118d` launchctl emits one `<file>: <reason>` line on a parse
+   failure, drops the two duplicate "no plist was returned" logs, exits 1
+   via a `load_failed` counter. Gate: `org.ravyn.crashp2bad.plist` (invalid
+   `<int>` tag), `org.ravyn.crashp2report.plist`. Real log lines:
+   `/System/Library/LaunchDaemons/org.ravyn.crashp2bad.plist: Encountered unknown tag int on line 12`
+   `CRASH-P2-LOAD-EXIT=1`
+
+Verification: launchctl built+staged with real toolchain (`bmake all`).
+Full dyld rebuild blocked by pre-existing empty `DyldSharedCache.h` and a
+CoreText symaudit unresolved-symbol check; staged dyld carried the fix and
+boot used `--root-dir /tmp/p2-root` to bypass the audit. Full logs:
+`out/p2-3/serial.log`. Model 2's core.c/runtime.c untouched.

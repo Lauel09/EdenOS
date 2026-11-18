@@ -2529,3 +2529,19 @@ D16-APPKIT-OK 0.25 0.50 0.75
 (`out/ak-4/serial.log`, input `tools/tests/d16appkit-serial.txt`.) Open: WindowServer
 itself (FreeBSD VT/console, libinput/udev/epoll, kvm), fontconfig, a GL
 implementation; lazy symaudit gaps rose from 86 to 155 with the new frameworks.
+
+### 2026-11-18 — WindowServer in the guest; open: exit hang with `/dev/fb` mapped
+WindowServer (plain executable, test job `tools/tests/org.ravyn.d16ws.plist`)
+allocates a VT (`/dev/vtty1`), checks in with launchd (no fork when launchd is the
+parent), maps the GOP framebuffer and stays alive:
+```
+WindowServer[6] Allocated vt 2 (/dev/vtty1)
+fbdev: mapped fb base=0x80000001 size=4096000 at 0x10f8e0000
+WindowServer[6] fb geometry: 1280x800 depth 32 stride 5120 size 4096000
+6   -   com.ravynos.WindowServer      (launchctl list, 20 s later)
+```
+CORRECTION to the two D14 `/dev/fb` entries above: `d14fbtest` and `d14drawtest`
+print their OK lines but the process never exits to the shell afterwards
+(`FBTEST-EXIT=` / `DRAW-EXIT=` never appear; `out/t3`, `out/ws-6`). The earlier
+gates passed on their OK lines only. Pixel readback after WindowServer runs
+(`tools/tests/d16fbprobe.c`) is therefore still unverified.
