@@ -44,9 +44,9 @@ LDFLAGS+=	-shared --sysroot=${RAVYN_SDKROOT} \
 		-Wl,-rpath,'$$ORIGIN/../Resources'
 
 config.h: .PHONY
-	echo '#define _IOC_NONE 1U' >${.TARGET}
-	echo '#define _IOC_READ 2U' >>${.TARGET}
-	echo '#define _IOC_WRITE 4U' >>${.TARGET}
+	echo '#define _IOC_NONE IOC_VOID' >${.TARGET}
+	echo '#define _IOC_READ IOC_OUT' >>${.TARGET}
+	echo '#define _IOC_WRITE IOC_IN' >>${.TARGET}
 	echo '#define _STANDALONE' >>${.TARGET}
 	echo '#include <linux/types.h>' >>${.TARGET}
 	echo '#undef _STANDALONE' >>${.TARGET}

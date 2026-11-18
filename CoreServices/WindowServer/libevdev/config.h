@@ -1,7 +1,7 @@
 /* config.h for libevdev on ravynOS */
-#define _IOC_NONE 1U
-#define _IOC_READ 2U
-#define _IOC_WRITE 4U
+#define _IOC_NONE IOC_VOID
+#define _IOC_READ IOC_OUT
+#define _IOC_WRITE IOC_IN
 #define _STANDALONE
 #define HAVE_DLFCN_H 1
 #define HAVE_INTTYPES_H 1

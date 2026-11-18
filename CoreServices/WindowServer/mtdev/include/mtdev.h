@@ -70,7 +70,7 @@ extern "C" {
 
 /* includes available in 3.4 */
 #ifndef EVIOCGMTSLOTS
-#define EVIOCGMTSLOTS(len)	_IOC(_IOC_READ, 'E', 0x0a, len)
+#define EVIOCGMTSLOTS(len)	_IOC(IOC_OUT, 'E', 0x0a, len)
 #endif
 
 #define MT_ID_NULL	(-1)
