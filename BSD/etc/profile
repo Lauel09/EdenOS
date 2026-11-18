@@ -1,0 +1,31 @@
+# System-wide profile for sh(1) login shells (POSIX sh; no bashisms).
+#
+# Keep this minimal and guest-safe: the base system has no `[` or test(1), and the single-user/multi-user test harness waits for sh's stock
+# "# " prompt, so PS1 is deliberately NOT set here.  The pretty prompt lives
+# in /etc/zshrc.
+
+PATH=/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin
+export PATH
+
+: "${HOME:=/}"
+: "${TERM:=xterm}"
+export TERM
+
+EDITOR=vi
+export EDITOR
+
+# rvlog fallback (Docs/Logging.md): defined only if /bin/rvlog is absent.
+if ! command -v rvlog >/dev/null 2>&1; then
+  rvlog() {
+    _rl=INFO _rt=app
+    while :; do
+      case $1 in
+        -l) _rl=$2; shift; shift ;;
+        -t) _rt=$2; shift; shift ;;
+        *) break ;;
+      esac
+    done
+    echo "[$_rt] $_rl: $*" >/dev/console 2>/dev/null
+    return 0
+  }
+fi
