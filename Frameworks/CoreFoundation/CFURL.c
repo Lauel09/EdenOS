@@ -33,6 +33,7 @@
 #include "CFInternal.h"
 #include <CoreFoundation/CFStringEncodingConverter.h>
 #include <limits.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -4839,6 +4840,21 @@ Boolean CFURLIsFileReferenceURL(CFURLRef url)
         }
     }
     return ( result );
+}
+
+Boolean CFURLResourceIsReachable(CFURLRef url, CFErrorRef *error)
+{
+    // Only file system resources can be checked; others are never reported reachable.
+    uint8_t path[PATH_MAX];
+    struct stat sb;
+    int err = ENOENT;
+    if (error) *error = NULL;
+    if (url && _CFURLIsFileURL(url) && CFURLGetFileSystemRepresentation(url, true, path, sizeof(path))) {
+        if (stat((const char *)path, &sb) == 0) return true;
+        err = errno;
+    }
+    if (error) *error = CFErrorCreate(kCFAllocatorSystemDefault, kCFErrorDomainPOSIX, err, NULL);
+    return false;
 }
 
 static Boolean _CFURLHasFileURLScheme(CFURLRef url, Boolean *hasScheme)
