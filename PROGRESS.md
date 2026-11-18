@@ -37,6 +37,9 @@ boot to a login, then graphics.
    `com.apple.getty: assertion failed ... 0x16` at spawn (getty still runs).
 
 ## Gotchas (each cost hours)
+- Kernel-only rebuild (no installhdrs/SDK sync, ~20 s incremental):
+  `bmake -f tools/kbuild-safe.mk kseq` (includes the top Makefile for its env).
+  Regenerate `tools/kbuild-safe.sh` from `bmake -n Kernel` minus installhdrs if Kernel/Makefile changes.
 - **Never run `bmake Kernel`/`darwin-gate.sh` casually, or edit
   `Developer/ravynOS.sdk`**: it re-syncs seed headers over Libsystem's and breaks
   all compiles; recover with `bmake Libraries`, check `#include <grp.h>`.
