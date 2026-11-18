@@ -1292,7 +1292,18 @@ proc_exit(proc_t p)
 				}
 				context.vc_thread = proc_thread(p); /* XXX */
 				context.vc_ucred = kauth_cred_proc_ref(p);
-				VNOP_REVOKE(ttyvp, REVOKEALL, &context);
+				/*
+				 * ravynOS: /dev/console is shared by launchd,
+				 * getty and daemons.  Revoking it when the console
+				 * session leader exits (launchctl.System) breaks
+				 * every other holder, and the devfs node cannot be
+				 * reopened afterwards (open() then fails ENOTTY,
+				 * so getty can never respawn).  Drop this
+				 * session's reference and leave the console usable.
+				 */
+				if (vnode_specrdev(ttyvp) != makedev(0, 0)) {
+					VNOP_REVOKE(ttyvp, REVOKEALL, &context);
+				}
 				if (cttyflag) {
 					/*
 					 * Release the extra usecount taken in cttyopen.
@@ -2550,7 +2561,18 @@ vfork_exit_internal(proc_t p, int rv, int forceexit)
 				}
 				context.vc_thread = proc_thread(p); /* XXX */
 				context.vc_ucred = kauth_cred_proc_ref(p);
-				VNOP_REVOKE(ttyvp, REVOKEALL, &context);
+				/*
+				 * ravynOS: /dev/console is shared by launchd,
+				 * getty and daemons.  Revoking it when the console
+				 * session leader exits (launchctl.System) breaks
+				 * every other holder, and the devfs node cannot be
+				 * reopened afterwards (open() then fails ENOTTY,
+				 * so getty can never respawn).  Drop this
+				 * session's reference and leave the console usable.
+				 */
+				if (vnode_specrdev(ttyvp) != makedev(0, 0)) {
+					VNOP_REVOKE(ttyvp, REVOKEALL, &context);
+				}
 				if (cttyflag) {
 					/*
 					 * Release the extra usecount taken in cttyopen.
