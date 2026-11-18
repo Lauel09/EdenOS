@@ -25,12 +25,18 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
   a MNT_UPDATE with a device path), so the `fsck`/`mount` shims find the node
   by matching `stat("/").st_dev` against `/dev/diskN[sM]` (`ba7fd62fda`,
   `5fc6237f62`). Gate: `--test-job tools/tests/org.ravyn.d15.plist`.
-- **Open defects:** `readdir(3)` on `/dev` stops after ~190 entries (before
-  `disk*`); in a non-`-s` boot `launchctl bootstrap` (console session leader)
+- **D14 `/dev/fb` gate passed (2026-11-18):** `d14fbtest` prints `D14-FB-OK`
+  (GOP 1280x800; loader GOP discovery + `fbdev_mmap` fixed, `f84887b211`).
+  WindowServer half open: WindowServer/CoreGraphics/Onyx2D/AppKit not in the
+  sysroot (`out/d14-frameworks-*.log`).
+- **Error P1 crash gate passed (2026-11-18):** non-`-s` boot prints one
+  `Job org.ravyn.crashp1 crashed: SIGSEGV` line to console and `system.log`
+  (`out/p1-2`). `ls /dev` now lists `disk*` (readdir defect gone, verified
+  `out/rd-2`).
+- **Open defects:** in a non-`-s` boot `launchctl bootstrap` (console session leader)
   exits and fds a job already holds on /dev/console stop working (jobs must
   reopen it; D10 plist loses REPORT-2) — same root as launchd's console not
-  being reopened after the `-s` shell exits; a job doing
-  `kill -SEGV $$` stops the multi-user bootstrap; 86 lazy symaudit gaps
+  being reopened after the `-s` shell exits; 86 lazy symaudit gaps
   (IOKit/CF internals).
 
 ## Handoff — error reporting session 3 (2026-11-11)
@@ -53,12 +59,12 @@ Job-failure reporting: one labelled `LOG_CONSOLE` line per signal death.
   Details: `Docs/ErrorReporting.md` §Session 4.
 
 ## Next steps
-1. **Error reporting P1:** capture the crashp1 real-boot gate; dyld stderr;
-   malformed-plist reporting; non-panic exception identity.
-2. **Toll-free bridging:** Apple's CF_IS_OBJC predicate and returning
-   dispatch results (CF functions on Foundation objects).
-3. **Root tooling:** shims are minimal; real Apple `fsck`/`mount`; check `mount -uw /` result in a non-`-s` boot.
-4. **D13 graphics:** CoreGraphics (Onyx2D, OpenGL), CFNetwork, WindowServer.
+1. **Error reporting P1 rest:** dyld stderr; malformed-plist reporting;
+   non-panic exception identity.
+2. **Root tooling:** shims are minimal (st_dev lookup is enough, D15); real
+   Apple `fsck`/`mount`; fsck shim passes block dev, fsck_hfs may want raw.
+3. **Graphics build:** Onyx2D, CoreGraphics, CFNetwork, AppKit, WindowServer
+   into the sysroot, then the WindowServer half of the D14 gate.
 
 ## Key commands
 - Build: `bmake world` / `tools/macbuild.sh --target-arch x86_64`
@@ -88,27 +94,3 @@ Job-failure reporting: one labelled `LOG_CONSOLE` line per signal death.
 - 2026-11-11: D10 GATE PASSED — RNG, sysdir, libnotify probes, libxpc
   globals/invalid connections, libbsm, syslogd/notifyd (`f8ffcd1500`,
   `06673f76b9`).
-
-## Handoff — error reporting session 4 (2026-11-18)
-crashp1 real-boot gate captured in out/p1-2/ (non-`-s` multi-user boot):
-  tools/xnu-boot.sh --serial-input tools/tests/crashp1-serial.txt
-    --test-job tools/tests/org.ravyn.crashp1.plist
-    --test-job tools/tests/org.ravyn.crashp1.report.plist --out out/p1-2
-    --stop-on CRASH-P1-GATE --secs 300 --no-build
-Diagnosis: serial-input times out in a non-`-s` boot (no `#` console prompt
-in multi-user — expected); jobs run via RunAtLoad, so the timeout is not a
-blocker. fsck is slow (~25 s); out/p1-1 was killed at 90 s mid-fsck,
-out/p1-2 ran long enough.
-Gate result: exactly one console line
-  com.apple.launchd[1] org.ravyn.crashp1[7] Job org.ravyn.crashp1 crashed: SIGSEGV
-and the same record in /var/log/system.log via the syslogd drain. No
-"Job exited cleanly" precedes it. CRASH-P1-BOOT-ALIVE and CRASH-P1-GATE both
-emitted; bootstrap not stalled (syslogd, notifyd up; crashp1 status -11).
-Evidence: out/p1-2/serial.log console line 443, system.log line 509.
-Files touched: none (session-4 launchd fix already committed). Only
-out/p1-1/ and out/p1-2/ under out/; other out/ dirs untouched.
-Not yet done (stretch goals, in order): dyld stderr to the console;
-malformed-plist reporting in launchctl. Each: one-file fix,
-`MAKESYSPATH=$PWD/BSD/share/mk SUBDIR=<dir> bmake all`, reboot verify,
-commit. Scope: launchd, launchctl, dyld, tools/tests/*crashp1*,
-Docs/ErrorReporting.md.
