@@ -2462,3 +2462,28 @@ Known gaps (Docs/PostD7Plan.md): CF_IS_OBJC is still inverted and
 CF_OBJC_FUNCDISPATCHV discards results (toll-free bridging is one-way);
 CFNetwork and CoreGraphics ship headers only; `FP_ILOGB0` follows macOS while
 msun returns FreeBSD's value.
+
+### 2026-11-18 — D14 `/dev/fb` gate PASSED (WindowServer half still open)
+Three bugs stood between the committed D14 code and a working framebuffer:
+1. **Loader read GOP geometry one field off** (`uefi_stub.c`):
+   `EFI_GRAPHICS_OUTPUT_MODE_INFORMATION` lacked the leading `Version`, so
+   width/height/pixel format were shifted and the mode looked empty.
+2. **Loader took the console splitter's GOP**: `LocateProtocol` returns the first
+   handle (PixelBltOnly, base 0). It now walks `LocateHandleBuffer` and keeps the
+   first GOP with a linear framebuffer.
+3. **`fbdev_mmap` panicked on first touch**: `DEVICE_PAGER_CONTIGUOUS` makes the
+   object `phys_contiguous`, so populate stores no pages and the fault reached
+   `device_data_action` with a NULL `device_handle` (CR2=0x10). The flag is gone;
+   the per-page populate path serves the faults.
+
+Gate (`out/d14-gate4/serial.log`, `--boot-args -s`, `d14fbtest`):
+```
+loader: GOP framebuffer base=0x0000000080000000 size=4096000 geometry=1280x800 pitch=1280
+IOFB: GOP framebuffer 1280x800 @ 0x80000000
+fbdev: mapped fb base=0x80000001 size=4096000 at 0x10707e000
+D14-FB-OK 1280x800 depth 32 stride 5120 base 0x80000001 size 4096000 readback OK
+```
+Open: `v_baseAddr` carries a flag in bit 0 (`0x80000001`), so
+`FBIO_GETBASEADDR` should mask it. WindowServer, CoreGraphics, Onyx2D and AppKit are
+not in the sysroot yet (`out/d14-frameworks-*.log` end in errors), so "WindowServer
+draws and initialises libinput" is not proven.

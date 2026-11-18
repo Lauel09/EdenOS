@@ -190,12 +190,14 @@ fbdev_mmap(dev_t dev, vm_map_t map, vm_map_offset_t addr,
 	base_ppn = (ppnum_t)(trunc_page(video.v_baseAddr) >> PAGE_SHIFT);
 
 	/*
-	 * Populate a contiguous device pager with the framebuffer's physical
-	 * pages before mapping it, so faults find resident pages and the
-	 * (IOKit-backed) device_data_action path is never taken.
+	 * Populate a device pager with the framebuffer's physical pages before
+	 * mapping it, so faults find resident pages and the (IOKit-backed)
+	 * device_data_action path is never taken.  Do NOT pass
+	 * DEVICE_PAGER_CONTIGUOUS: that makes the object phys_contiguous, whose
+	 * populate stores no pages, so every fault falls through to
+	 * device_data_action with our NULL device_handle and panics.
 	 */
-	pager = device_pager_setup(MEMORY_OBJECT_NULL, 0, map_size,
-	    DEVICE_PAGER_CONTIGUOUS);
+	pager = device_pager_setup(MEMORY_OBJECT_NULL, 0, map_size, 0);
 	if (pager == MEMORY_OBJECT_NULL) {
 		error = ENOMEM;
 		goto out;

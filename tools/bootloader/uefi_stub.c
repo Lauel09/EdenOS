@@ -1905,6 +1905,7 @@ typedef struct {
     UINT32 RedMask, GreenMask, BlueMask, ReservedMask;
 } EFI_PIXEL_BITMASK;
 typedef struct {
+    UINT32 Version;
     UINT32 HorizontalResolution;
     UINT32 VerticalResolution;
     EFI_GRAPHICS_PIXEL_FORMAT PixelFormat;
@@ -1943,10 +1944,33 @@ static void fill_video_from_gop(EFI_BOOT_SERVICES *bs, Boot_Video *video)
     UINTN fb_size;
     UINT32 width, height, pitch;
 
-    if (bs == 0 ||
-        EFI_ERROR(bs->LocateProtocol(&gGopProtocolGuid, 0, (void **)&gop)) ||
-        gop == 0 || gop->Mode == 0 || gop->Mode->Info == 0) {
-        say("loader: GOP unavailable; boot_args.Video left zeroed\n");
+    /* LocateProtocol returns the first GOP, which on OVMF is often the
+     * console splitter's virtual one (PixelBltOnly, base 0).  Walk every
+     * GOP handle and keep the first with a real linear framebuffer. */
+    if (bs != 0) {
+        EFI_HANDLE *hv = 0;
+        UINTN nh = 0, i;
+
+        if (!EFI_ERROR(bs->LocateHandleBuffer(2 /* ByProtocol */,
+                &gGopProtocolGuid, 0, &nh, &hv)) && hv != 0) {
+            for (i = 0; i < nh; i++) {
+                EFI_GRAPHICS_OUTPUT_PROTOCOL *g = 0;
+
+                if (EFI_ERROR(bs->HandleProtocol(hv[i], &gGopProtocolGuid,
+                                                 (void **)&g)) ||
+                    g == 0 || g->Mode == 0 || g->Mode->Info == 0)
+                    continue;
+                if (g->Mode->FrameBufferBase != 0 &&
+                    g->Mode->Info->PixelFormat != PixelBltOnly) {
+                    gop = g;
+                    break;
+                }
+            }
+            bs->FreePool(hv);
+        }
+    }
+    if (gop == 0) {
+        say("loader: GOP has no linear framebuffer; boot_args.Video left zeroed\n");
         return;
     }
 
@@ -1957,9 +1981,8 @@ static void fill_video_from_gop(EFI_BOOT_SERVICES *bs, Boot_Video *video)
     height = info->VerticalResolution;
     pitch = info->PixelsPerScanLine;
 
-    if (base == 0 || width == 0 || height == 0 || pitch == 0 ||
-        info->PixelFormat == PixelBltOnly) {
-        say("loader: GOP has no linear framebuffer; boot_args.Video left zeroed\n");
+    if (width == 0 || height == 0 || pitch == 0) {
+        say("loader: GOP mode is empty; boot_args.Video left zeroed\n");
         return;
     }
 
