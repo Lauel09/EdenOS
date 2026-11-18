@@ -31,6 +31,9 @@
 
 #include "IOKitInternal.h"
 
+/* getdirentries() is poisoned under 64-bit inodes; call the Libsystem export directly. */
+extern int __getdirentries64(int fd, void *buf, size_t bufsize, __darwin_off_t *basep);
+
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
 
@@ -386,7 +389,7 @@ static CFMutableArrayRef _IOContentsOfDirectory(CFAllocatorRef alloc, char path[
     char extBuff[CFMaxPathSize];
 
     int fd, numread;
-    long basep;
+    __darwin_off_t basep;
     char dirge[8192];
 
     if (extLen > 0) {
@@ -404,7 +407,7 @@ static CFMutableArrayRef _IOContentsOfDirectory(CFAllocatorRef alloc, char path[
     }
     files = CFArrayCreateMutable(alloc, 0, &kCFTypeArrayCallBacks);
 
-    while ((numread = getdirentries(fd, dirge, sizeof(dirge), &basep)) > 0) {
+    while ((numread = __getdirentries64(fd, dirge, sizeof(dirge), &basep)) > 0) {
         struct dirent *dent;
         for (dent = (struct dirent *)dirge; dent < (struct dirent *)(dirge + numread); dent = (struct dirent *)((char *)dent + dent->d_reclen)) {
             CFURLRef fileURL;
