@@ -27,8 +27,13 @@ Build XNU + userland on the macOS host and boot ravynOS to a shell.
   `5fc6237f62`). Gate: `--test-job tools/tests/org.ravyn.d15.plist`.
 - **D14 `/dev/fb` gate passed (2026-11-18):** `d14fbtest` prints `D14-FB-OK`
   (GOP 1280x800; loader GOP discovery + `fbdev_mmap` fixed, `f84887b211`).
-  WindowServer half open: WindowServer/CoreGraphics/Onyx2D/AppKit not in the
-  sysroot (`out/d14-frameworks-*.log`).
+  Onyx2D and CoreGraphics now build and stage into the sysroot
+  (`c91998c96b`; SDK `CoreGraphics.framework/Headers` stub had to be removed
+  by hand once). WindowServer half still open: it links AppKit, which needs
+  CoreText, CoreData, QuartzCore, OpenGL (all commented out in
+  `Frameworks/Makefile`), and WindowServer itself imports `kvm.h`,
+  `linux/input.h`, epoll/udev. AppKit also needs its headers staged flat
+  before compile (`<AppKit/NSNib.h>` lives in `nib.subproj/`).
 - **Error P1 crash gate passed (2026-11-18):** non-`-s` boot prints one
   `Job org.ravyn.crashp1 crashed: SIGSEGV` line to console and `system.log`
   (`out/p1-2`). `ls /dev` now lists `disk*` (readdir defect gone, verified
@@ -63,8 +68,8 @@ Job-failure reporting: one labelled `LOG_CONSOLE` line per signal death.
    non-panic exception identity.
 2. **Root tooling:** shims are minimal (st_dev lookup is enough, D15); real
    Apple `fsck`/`mount`; fsck shim passes block dev, fsck_hfs may want raw.
-3. **Graphics build:** Onyx2D, CoreGraphics, CFNetwork, AppKit, WindowServer
-   into the sysroot, then the WindowServer half of the D14 gate.
+3. **Graphics:** a guest Onyx2D draw test into `/dev/fb` (no AppKit), then
+   CoreText/CoreData/QuartzCore/OpenGL -> AppKit -> WindowServer port.
 
 ## Key commands
 - Build: `bmake world` / `tools/macbuild.sh --target-arch x86_64`
