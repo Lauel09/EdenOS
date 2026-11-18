@@ -186,6 +186,12 @@ if [ "$USE_ROOT" = 1 ]; then
             cp -f "$SYSROOT/System/Library/CoreServices/SystemVersion.plist" \
                 "$ROOT_STAGE/System/Library/CoreServices/"
         fi
+        # D16: WindowServer.app bundle (make windowserver-app), if assembled
+        if [ -d "$SYSROOT/System/Library/CoreServices/WindowServer.app" ]; then
+            mkdir -p "$ROOT_STAGE/System/Library/CoreServices"
+            cp -RP "$SYSROOT/System/Library/CoreServices/WindowServer.app" \
+                "$ROOT_STAGE/System/Library/CoreServices/"
+        fi
         # The staged executables must not reference a library the image
         # lacks: symaudit's MISSING LIBS section must be empty.
         audit_roots=""

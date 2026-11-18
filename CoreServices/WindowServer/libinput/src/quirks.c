@@ -457,6 +457,9 @@ init_dmi(void)
 	return init_dmi_linux();
 #elif defined(__FreeBSD__)
 	return init_dmi_freebsd();
+#elif defined(__APPLE__)
+	/* no DMI source on ravynOS/Darwin yet: match only the generic quirks */
+	return safe_strdup("dmi:");
 #else
 	return NULL;
 #endif
