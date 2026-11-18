@@ -222,7 +222,16 @@ launchd_vsyslog(struct launchd_syslog_attr *attr, const char *fmt, va_list args)
 
 	vsnprintf(message, sizeof(message), fmt, args);
 	if (echo2console && launchd_console) {
-		fprintf(launchd_console, "%-32s %-8u %-64s %-8u  %s\n", attr->from_name, attr->from_pid, attr->about_name, attr->about_pid, message);
+		/* Docs/Logging.md wire format: "[layer] LEVEL: message", one line. */
+		int pri = attr->priority;
+		const char *lvl = (pri < 0 || pri > LOG_DEBUG) ? "INFO" :
+		    (pri <= LOG_CRIT) ? "FATAL" : (pri == LOG_ERR) ? "ERROR" :
+		    (pri == LOG_WARNING) ? "WARN" : (pri == LOG_DEBUG) ? "DEBUG" : "INFO";
+		const char *about = attr->about_name;
+		bool show_about = about && about[0] && strcmp(about, "launchd") != 0 &&
+		    strstr(message, about) == NULL;
+		fprintf(launchd_console, "[launchd] %s: %s%s%.160s\n", lvl,
+		    show_about ? about : "", show_about ? ": " : "", message);
 	}
 
 	if (log2here) {

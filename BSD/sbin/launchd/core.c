@@ -2769,8 +2769,17 @@ job_import_string(job_t j, const char *key, const char *value)
 			if (job_assumes_zero_p(j, j->stdin_fd) != -1) {
 				// open() should not block, but regular IO by the job should
 				(void)job_assumes_zero_p(j, fcntl(j->stdin_fd, F_SETFL, 0));
-				// XXX -- EV_CLEAR should make named pipes happy?
-				(void)job_assumes_zero_p(j, kevent_mod(j->stdin_fd, EVFILT_READ, EV_ADD|EV_CLEAR, 0, 0, j));
+				/* The read-readiness kevent exists for FIFOs/regular files.  A
+				 * character device (/dev/console) cannot be watched this way
+				 * (EINVAL, logged as "assertion failed ... 0x16"), and
+				 * on-demand start from tty input is meaningless. */
+				struct stat stdin_sb;
+				if (fstat(j->stdin_fd, &stdin_sb) == 0 && S_ISCHR(stdin_sb.st_mode)) {
+					// nothing to watch
+				} else {
+					// XXX -- EV_CLEAR should make named pipes happy?
+					(void)job_assumes_zero_p(j, kevent_mod(j->stdin_fd, EVFILT_READ, EV_ADD|EV_CLEAR, 0, 0, j));
+				}
 			} else {
 				j->stdin_fd = 0;
 			}
@@ -3830,7 +3839,7 @@ job_reap(job_t j)
 				 * LOG_CONSOLE echoes it to /dev/console; the priority also
 				 * carries it through the syslogd drain into system.log.
 				 */
-				job_log(j, LOG_WARNING | LOG_CONSOLE, "Job %s crashed: %s", j->label, signal_to_C_name(s));
+				job_log(j, LOG_ERR | LOG_CONSOLE, "Job %s crashed: %s", j->label, signal_to_C_name(s));
 				break;
 			default:
 				job_log(j, LOG_WARNING | LOG_CONSOLE, "Job %s exited abnormally: %s", j->label, signal_to_C_name(s));
