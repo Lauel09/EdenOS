@@ -119,6 +119,7 @@ struct load_unload_state {
 	launch_data_t pass1;
 	char *session_type;
 	bool editondisk:1, load:1, forceload:1;
+	int load_failed;
 };
 
 static void launchctl_log(int level, const char *fmt, ...);
@@ -926,7 +927,8 @@ read_plist_file(const char *file, bool editondisk, bool load)
 #endif
 
 	if (NULL == plist) {
-		launchctl_log(LOG_ERR, "%s: no plist was returned for: %s", getprogname(), file);
+		// CreateMyPropertyListFromFile() already emitted one line naming the
+		// file and the parse reason; do not duplicate it here.
 		return NULL;
 	}
 
@@ -1047,7 +1049,9 @@ readfile(const char *what, struct load_unload_state *lus)
 	gethostname(ourhostname, sizeof(ourhostname));
 
 	if (NULL == (thejob = read_plist_file(what, lus->editondisk, lus->load))) {
-		launchctl_log(LOG_ERR, "%s: no plist was returned for: %s", getprogname(), what);
+		// The parse error (file + reason) was already logged; just mark the
+		// load as failed so the command exits non-zero.
+		lus->load_failed++;
 		return;
 	}
 
@@ -1802,26 +1806,36 @@ CFPropertyListRef
 CreateMyPropertyListFromFile(const char *posixfile)
 {
 	CFPropertyListRef propertyList;
-	CFStringRef       errorString;
-	CFDataRef         resourceData;
-	SInt32            errorCode;
+	CFStringRef       errorString = NULL;
+	CFDataRef         resourceData = NULL;
+	SInt32            errorCode = 0;
 	CFURLRef          fileURL;
 
 	fileURL = CFURLCreateFromFileSystemRepresentation(kCFAllocatorDefault, (const UInt8 *)posixfile, strlen(posixfile), false);
 	if (!fileURL) {
 		launchctl_log(LOG_ERR, "%s: CFURLCreateFromFileSystemRepresentation(%s) failed", getprogname(), posixfile);
+		return NULL;
 	}
 	if (!CFURLCreateDataAndPropertiesFromResource(kCFAllocatorDefault, fileURL, &resourceData, NULL, NULL, &errorCode)) {
-		launchctl_log(LOG_ERR, "%s: CFURLCreateDataAndPropertiesFromResource(%s) failed: %d", getprogname(), posixfile, (int)errorCode);
+		launchctl_log(LOG_ERR, "%s: cannot read %s: %d", getprogname(), posixfile, (int)errorCode);
+		CFRelease(fileURL);
+		return NULL;
 	}
+	CFRelease(fileURL);
 
 	propertyList = CFPropertyListCreateFromXMLData(kCFAllocatorDefault, resourceData, kCFPropertyListMutableContainersAndLeaves, &errorString);
-	if (fileURL) {
-		CFRelease(fileURL);
-	}
-
 	if (resourceData) {
 		CFRelease(resourceData);
+	}
+
+	if (propertyList == NULL) {
+		char reason[4096] = "invalid or malformed plist";
+		if (errorString != NULL) {
+			if (!CFStringGetCString(errorString, reason, sizeof(reason), kCFStringEncodingUTF8))
+				strlcpy(reason, "invalid or malformed plist", sizeof(reason));
+			CFRelease(errorString);
+		}
+		launchctl_log(LOG_ERR, "%s: %s", posixfile, reason);
 	}
 
 	return propertyList;
@@ -2771,11 +2785,11 @@ load_and_unload_cmd(int argc, char *const argv[])
 	}
 
 	if (launch_data_array_get_count(lus.pass1) == 0) {
-		if (!_launchctl_is_managed) {
+		if (!_launchctl_is_managed && lus.load_failed == 0) {
 			launchctl_log(LOG_ERR, "nothing found to %s", lus.load ? "load" : "unload");
 		}
 		launch_data_free(lus.pass1);
-		return _launchctl_is_managed ? 0 : 1;
+		return (_launchctl_is_managed && lus.load_failed == 0) ? 0 : 1;
 	}
 
 	if (lus.load) {
@@ -2793,7 +2807,7 @@ load_and_unload_cmd(int argc, char *const argv[])
 
 	flock(dbfd, LOCK_UN);
 	close(dbfd);
-	return 0;
+	return lus.load_failed > 0 ? 1 : 0;
 }
 
 void
