@@ -41,7 +41,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <locale.h>
-#include <libutil.h>
+#include <util.h>		/* login_tty(): libSystem here, libutil on FreeBSD */
 #include <setjmp.h>
 #include <signal.h>
 #include <stdio.h>
@@ -118,6 +118,23 @@ static char partab[] = {
 #define	EOT	tmode.c_cc[VEOF]
 
 #define	puts	Gputs
+
+/*
+ * FreeBSD libc provides cfmakesane(); XNU's does not.  getty only reads the
+ * flag words from the result (c_cc belongs to the console driver), so this is
+ * exactly <sys/ttydefaults.h>.
+ */
+static void
+cfmakesane(struct termios *t)
+{
+	memset(t, 0, sizeof(*t));
+	t->c_iflag = TTYDEF_IFLAG;
+	t->c_oflag = TTYDEF_OFLAG;
+	t->c_cflag = TTYDEF_CFLAG;
+	t->c_lflag = TTYDEF_LFLAG;
+	t->c_ispeed = TTYDEF_SPEED;
+	t->c_ospeed = TTYDEF_SPEED;
+}
 
 static void	defttymode(void);
 static void	dingdong(int);
@@ -203,8 +220,9 @@ main(int argc, char *argv[])
 	if (argc <= 2 || strcmp(argv[2], "-") == 0) {
 		char *n = ttyname(STDIN_FILENO);
 		if (n == NULL) {
-			syslog(LOG_ERR, "ttyname: %m");
-			exit(1);
+			/* Console is the only tty; devname() may not know it. */
+			n = "/dev/console";
+			syslog(LOG_WARNING, "ttyname: %m, assuming %s", n);
 		}
 		snprintf(ttyn, sizeof(ttyn), "%s", n);
 	} else {
