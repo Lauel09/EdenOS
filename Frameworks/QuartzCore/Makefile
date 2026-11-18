@@ -1,5 +1,8 @@
 FRAMEWORK=QuartzCore
-.include "../framework.common.mk"
+SLF = /System/Library/Frameworks
+INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
+SUBDIR =
+MK_WERROR = no
 
 SRCS= \
 	CAAnimation.m \
@@ -60,15 +63,24 @@ INCS= \
 	QuartzCore.h 
 
 RESOURCES=Info.plist English.lproj
-CFLAGS+= ${FMWK_CFLAGS} -I${SRCTOP}/Frameworks \
-	-I${OBJTOP}/Frameworks/Foundation/Headers \
-        -I${OBJTOP}/Frameworks/AppKit/Headers \
-	-F${OBJTOP}/Frameworks/OpenGL -framework OpenGL
-LDFLAGS+= ${FMWK_LDFLAGS} \
-	-L${OBJTOP}/Frameworks/OpenGL/OpenGL.framework \
-	-lOpenGL \
-        -Wl,-R/System/Library/Frameworks/OpenGL.framework/Versions/Current
+CFLAGS+= -I${.CURDIR:H} -I${.CURDIR:H}/Foundation/Headers \
+	-I${.CURDIR:H}/AppKit/Headers -I${.CURDIR:H}/OpenGL/include -fblocks \
+	-Wno-implicit-function-declaration -Wno-error -Wno-deprecated-objc-isa-usage
+# No OpenGL implementation is built yet (Frameworks/OpenGL is headers only), so
+# the GL entry points QuartzCore calls are allowed undefined *by name* rather
+# than with -undefined dynamic_lookup (which ld64 rejects for /System dylibs).
+GL_UNDEFINED = CGLChoosePixelFormat CGLCreateContext CGLReleaseContext CGLRetainContext CGLSetCurrentContext CGLSetParameter CGLUseShaders glAlphaFunc glBindBuffer glBindTexture glBlendFunc glBufferData glClear glClearColor glColor4f glDeleteBuffers glDeleteTextures glDeleteVertexArrays glDepthFunc glDrawArrays glEnable glEnableVertexAttribArray glFlush glGenBuffers glGenTextures glGenVertexArrays glIsTexture glLoadIdentity glMatrixMode glOrtho glPopMatrix glPushMatrix glTexCoordPointer glTexImage2D glTexParameteri glTranslatef glVertexAttribPointer glVertexPointer glViewport
+.for sym in ${GL_UNDEFINED}
+LDFLAGS+= -Wl,-U,_${sym}
+.endfor
+LDFLAGS+= -F${SYSROOT_DIR}/System/Library/Frameworks \
+	-framework OpenGL -framework CoreGraphics -framework Onyx2D \
+	-framework Foundation -framework CoreFoundation -lobjc -lSystem
+
+fmwk-install-hook:
+.for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
+	mkdir -p ${dir}
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
+.endfor
 
 .include <rvn.framework.mk>
-
-installresources: std_install_hook
