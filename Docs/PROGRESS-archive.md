@@ -1051,3 +1051,29 @@ Full dyld rebuild blocked by pre-existing empty `DyldSharedCache.h` and a
 CoreText symaudit unresolved-symbol check; staged dyld carried the fix and
 boot used `--root-dir /tmp/p2-root` to bypass the audit. Full logs:
 `out/p2-3/serial.log`. Model 2's core.c/runtime.c untouched.
+
+## Handoff — multi-user login (2026-11-18)
+Files: `BSD/libexec/getty/` (FreeBSD getty ported: libSystem `login_tty`,
+local `cfmakesane`; `com.apple.getty.plist`), `BSD/usr.bin/login` (small BSD
+login, no PAM/utmp), `BSD/etc/master.passwd` (root empty password),
+`BSD/sbin/mount` (no-arg listing), `tools/xnu-boot.sh` (`--serial-expect`),
+`BSD/Makefile` (`consolelogin`), kernel console fix.
+
+Gate `out/mu-7` (`--serial-expect 'login: '`, jobs `org.ravyn.cn`+`org.ravyn.mu`):
+```
+CN-REPORT-1
+login: root
+CN-REPORT-2
+MU-STAY-UP
+MU-LATE-UP
+MU-SHELL-LATE-56
+```
+`mount`: `/dev/disk0s1 on / (hfs, read-write)`; `ls /dev` lists `disk1s1`;
+`launchctl list`: `10 - com.apple.getty`, `9 - com.apple.syslogd`, `11 -
+com.apple.notifyd`, `- 0 com.apple.launchctl.System`. CN 30 s, MU 65/95 s,
+login shell 100 s, no `crashed`/panic.
+
+Root cause fixed: launchctl.System waits 60 s then exits as console session
+leader; `VNOP_REVOKE` broke all console fds and devfs could not reopen it
+(`getty: ttyname: Bad file descriptor`, `tcgetattr ... ENOTTY`). `kern_exit`
+skips revoke for rdev (0,0); `open` no longer implies ctty for it.
