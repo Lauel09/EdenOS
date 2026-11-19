@@ -46,6 +46,7 @@ MODE=
 ROOT_DIR=
 OUT=
 FORMAT=iso
+HFS_ONLY=0
 REAL=0
 BOOT_ARGS=
 HFS_FREE_MB=64
@@ -77,9 +78,11 @@ usage() {
 
 Options:
   -o PATH                output path (default: ravynos-<version>-<sha>.<ext>)
-  --format iso|img|both|real
+  --format iso|img|both|real|hfs
                          output format(s), default iso; 'real' builds the
-                         two-partition ESP + Apple_HFS bootable disk
+                         two-partition ESP + Apple_HFS bootable disk; 'hfs'
+                         builds only the MBR-wrapped Apple_HFS root image
+                         (no loader needed -- used by w3-fsck.sh and CI)
   --size-mb N            .img size in MiB (default: computed, minimum 16)
   --hfs-free-mb N        free headroom for the HFS+ root in --format real
                          (default 64, what xnu-boot uses)
@@ -188,6 +191,10 @@ if [ "$FORMAT" = real ]; then
     if [ -n "$ESP_ROOT" ] && [ ! -d "$ESP_ROOT" ]; then
         die "--esp-root must be a directory when given" 2
     fi
+fi
+if [ "$FORMAT" = hfs ]; then
+    HFS_ONLY=1
+    [ "$MODE" = root ] || die "--format hfs needs --root DIR" 2
 fi
 if [ -n "$BOOT_ARGS$ESP_ROOT" ]; then
     [ "$REAL" = 1 ] || die "--boot-args/--esp-root are only valid with --format real" 2
@@ -470,7 +477,8 @@ log "  $STAGED_FILES file(s), $(human_size "$STAGED_BYTES")"
 # Backend selection
 # --------------------------------------------------------------------------
 [ "$FORMAT" = iso ] || [ "$FORMAT" = img ] || [ "$FORMAT" = both ] ||
-    [ "$FORMAT" = real ] || die "--format must be iso, img, both or real" 2
+    [ "$FORMAT" = real ] || [ "$FORMAT" = hfs ] ||
+    die "--format must be iso, img, both, real or hfs" 2
 
 want_iso=0; want_img=0
 case $FORMAT in
@@ -478,6 +486,7 @@ case $FORMAT in
     img)  want_img=1 ;;
     both) want_iso=1; want_img=1 ;;
     real) : ;;  # handled by write_real(), not by the ISO/FAT backends
+    hfs)  : ;;  # handled by write_hfs_root(), no loader required
 esac
 
 ISO_BACKEND=
@@ -538,6 +547,7 @@ if [ "$DRY_RUN" = 1 ]; then
     if [ "$want_iso" = 1 ]; then printf '  iso            %s.iso  (backend: %s)\n' "$BASE" "$ISO_BACKEND"; fi
     if [ "$want_img" = 1 ]; then printf '  img            %s.img  (backend: %s)\n' "$BASE" "$IMG_BACKEND"; fi
     if [ "$REAL" = 1 ]; then printf '  real           %s.img  (ESP 0x0B + Apple_HFS 0xAF)\n' "$BASE"; fi
+    if [ "$HFS_ONLY" = 1 ]; then printf '  hfs            %s.img  (MBR-wrapped Apple_HFS root)\n' "$BASE"; fi
     printf '  boot image     %s\n' "${BOOT_IMAGE:-<none>}"
     [ -n "$EFI_IMAGE" ] && printf '  efi image      %s\n' "$EFI_IMAGE"
     printf '  timestamp      %s\n' "$EPOCH"
@@ -667,6 +677,20 @@ stage_real_esp() {
 
 # Build a single bootable disk: MBR with a FAT16 ESP (0x0B) and an Apple_HFS
 # root (0xAF), using only the pure-Python writers (no root, no mount).
+# Build only the MBR-wrapped Apple_HFS root volume.  This is the same root
+# that --format real emits as its <base>.hfs.img sidecar, but it needs no
+# loader/kernel/kexts, so it can be built and checked with fsck_hfs on any
+# host.  Used by tools/tests/w3-fsck.sh and the CI structure job.
+write_hfs_root() {
+    out=$1
+    [ -n "${PYTHON:-}" ] || die "--format hfs needs python3"
+    normalize_mtimes
+    "$PYTHON" "$SCRIPT_DIR/image/hfs.py" build -o "$out" \
+        --root "$STAGE/root" --partition mbr --label "$VOLUME_ID" \
+        --free-mb "$HFS_FREE_MB" ||
+        die "HFS+ root writer failed"
+}
+
 write_real() {
     out=$1
     [ -n "${PYTHON:-}" ] || die "--format real needs python3"
@@ -779,7 +803,7 @@ fi
 ARTIFACTS=
 make_one() {
     kind=$1
-    if [ "$kind" = real ]; then
+    if [ "$kind" = real ] || [ "$kind" = hfs ]; then
         out="$BASE.img"
     else
         out="$BASE.$kind"
@@ -789,6 +813,7 @@ make_one() {
         iso)  write_iso "$out" ;;
         img)  write_img "$out" ;;
         real) write_real "$out" ;;
+        hfs)  write_hfs_root "$out" ;;
     esac
     [ -f "$out" ] || die "$kind writer reported success but produced no file"
     if [ "$kind" = real ]; then
@@ -809,6 +834,7 @@ make_one() {
 if [ "$want_iso" = 1 ]; then make_one iso; fi
 if [ "$want_img" = 1 ]; then make_one img; fi
 if [ "$REAL" = 1 ]; then make_one real; fi
+if [ "$HFS_ONLY" = 1 ]; then make_one hfs; fi
 
 # --------------------------------------------------------------------------
 # Verification
@@ -818,6 +844,14 @@ if [ "$VERIFY" = 1 ]; then
     [ -n "${PYTHON:-}" ] || die "--verify needs python3"
     for artifact in $ARTIFACTS; do
         step "verifying $artifact"
+        if [ "$HFS_ONLY" = 1 ]; then
+            case $artifact in
+                *.img)
+                    "$PYTHON" "$SCRIPT_DIR/image/hfs.py" verify "$artifact" ||
+                        verify_failed=1 ;;
+            esac
+            continue
+        fi
         if [ "$REAL" = 1 ]; then
             case $artifact in
                 *.hfs.img)
