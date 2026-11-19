@@ -247,6 +247,36 @@ def pack_catalog_folder(
     return b
 
 
+FRAGMENT_PARTS = 10          # >8 => forces the extents-overflow B-tree
+FRAGMENT_GAP_BLOCKS = 1      # free block between successive extents
+
+
+def fragment_part_sizes(block_count: int, min_blocks: int) -> List[int]:
+    """Return the block count of each extent for a data fork.
+
+    With force_fragments enabled and a large enough file, split into ten
+    extents so the ninth and tenth must be stored in the extents-overflow
+    B-tree (HFSPlusForkData holds only eight inline extents).
+    """
+    if min_blocks > 0 and block_count >= max(min_blocks, FRAGMENT_PARTS):
+        base, rem = divmod(block_count, FRAGMENT_PARTS)
+        return [base + (1 if i < rem else 0) for i in range(FRAGMENT_PARTS)]
+    return [block_count]
+
+
+def pack_extent_key(file_id: int, fork_type: int, start_block: int) -> bytes:
+    """HFSPlusExtentKey (hfs_format.h:154) -- fixed 10-byte key."""
+    return struct.pack(">HBBII", 10, fork_type & 0xFF, 0, file_id, start_block)
+
+
+def pack_extent_record(extents: Sequence[Tuple[int, int]]) -> bytes:
+    """Eight HFSPlusExtentDescriptors (hfs_format.h:177) -- 64-byte value."""
+    padded = list(extents[:8]) + [(0, 0)] * (8 - len(extents[:8]))
+    b = b"".join(struct.pack(">II", sb, bc) for sb, bc in padded)
+    assert len(b) == 64
+    return b
+
+
 def pack_catalog_file(
     file_id: int,
     timestamp: int,
@@ -255,8 +285,7 @@ def pack_catalog_file(
     mode: int,
     is_symlink: bool,
     logical_size: int,
-    start_block: int,
-    block_count: int,
+    extents: Sequence[Tuple[int, int]],
     block_size: int,
 ) -> bytes:
     if is_symlink:
@@ -266,12 +295,12 @@ def pack_catalog_file(
         file_mode = (mode & 0o7777) | S_IFREG_MODE
         user_info = b"\x00" * 16
     bsd = pack_bsd_info(uid, gid, file_mode, special=1)
-    exts = [(start_block, block_count)] if block_count > 0 else []
+    exts = list(extents)
     data_fork = pack_fork_data(
         logical_size=logical_size,
         clump_size=0,
-        total_blocks=block_count,
-        extents=exts,
+        total_blocks=sum(bc for _sb, bc in exts),
+        extents=exts[:8],
     )
     rsrc_fork = pack_fork_data(0, 0, 0, ())
     b = struct.pack(
@@ -320,6 +349,10 @@ class StagedEntry:
     children: List["StagedEntry"] = field(default_factory=list)
     start_block: int = 0
     block_count: int = 0
+    # Full allocation-block extent list (may exceed the 8 inline extents;
+    # extras live in the extents-overflow B-tree).  Empty => single extent
+    # derived from start_block/block_count.
+    extents: List[Tuple[int, int]] = field(default_factory=list)
 
 
 def _collect_staging_tree(
@@ -745,8 +778,15 @@ def build_hfs_volume(
     gid: int = 0,
     timestamp: int = DEFAULT_HFS_TIMESTAMP,
     extra_files: Sequence[Tuple[str, bytes, int]] = (),
+    force_fragments: int = 0,
 ) -> bytes:
-    """Build a standalone HFSX (default) or HFS+ volume byte image."""
+    """Build a standalone HFSX (default) or HFS+ volume byte image.
+
+    force_fragments: when > 0, files with at least this many allocation
+    blocks are deliberately split into 10 extents separated by free-block
+    gaps.  This exercises the extents-overflow B-tree (>8 extents per fork)
+    for tests; production images leave it at 0 (all files are contiguous).
+    """
     if block_size < SECTOR_SIZE or (block_size & (block_size - 1)) != 0:
         raise HFSFormatError(f"invalid HFS+ block_size: {block_size}")
     if CATALOG_NODE_SIZE % block_size != 0:
@@ -760,9 +800,15 @@ def build_hfs_volume(
     file_entries = [e for e in all_entries if not e.is_dir]
     dir_entries = [e for e in all_entries if e.is_dir]
     data_blocks_total = 0
+    overflow_est = 0
     for fe in file_entries:
         fe.block_count = (len(fe.data) + block_size - 1) // block_size
-        data_blocks_total += fe.block_count
+        parts = fragment_part_sizes(fe.block_count, force_fragments)
+        # Inter-part free-block gaps are not allocated, but they still
+        # advance next_block, so reserve address space for them.
+        data_blocks_total += fe.block_count + FRAGMENT_GAP_BLOCKS * (len(parts) - 1)
+        if len(parts) > 8:
+            overflow_est += (len(parts) - 8 + 7) // 8
 
     # Estimate catalog B-tree size by doing a preliminary build with placeholder start_block=0
     def make_catalog_items() -> List[Tuple[Tuple[int, Tuple[int, ...]], bytes, bytes]]:
@@ -790,6 +836,9 @@ def build_hfs_volume(
                     case_sensitive=case_sensitive,
                 )
             else:
+                fexts = e.extents or (
+                    [(e.start_block, e.block_count)] if e.block_count else []
+                )
                 rec_val = pack_catalog_file(
                     file_id=e.cnid,
                     timestamp=timestamp,
@@ -798,8 +847,7 @@ def build_hfs_volume(
                     mode=e.mode,
                     is_symlink=e.is_symlink,
                     logical_size=len(e.data),
-                    start_block=e.start_block,
-                    block_count=e.block_count,
+                    extents=fexts,
                     block_size=block_size,
                 )
             keyed.append((sk, rec_key, rec_val))
@@ -824,7 +872,16 @@ def build_hfs_volume(
         min_total_nodes=8,
     )
     catalog_blocks = len(prelim_cat) // block_size
-    extents_blocks = max(8, (EXTENTS_NODE_SIZE * 8) // block_size)
+    # Extents-overflow records are 10-byte key + 64-byte value + 2-byte
+    # offset = 76 bytes.  Size the extents file to hold them plus the B-tree
+    # header/free/map nodes (see _build_btree), rounding up to whole blocks.
+    extents_leaf_bytes = overflow_est * 76
+    extents_nodes_est = 1 + max(1, (extents_leaf_bytes + EXTENTS_NODE_SIZE - 16) // (EXTENTS_NODE_SIZE - 16)) + 8 + 2
+    extents_blocks = max(
+        8,
+        (EXTENTS_NODE_SIZE * 8) // block_size,
+        (extents_nodes_est * EXTENTS_NODE_SIZE + block_size - 1) // block_size,
+    )
     attr_blocks = max(8, (ATTR_NODE_SIZE * 4) // block_size)
 
     headroom_blocks = (free_headroom_bytes + block_size - 1) // block_size
@@ -868,11 +925,15 @@ def build_hfs_volume(
     next_block += catalog_blocks
 
     for fe in file_entries:
-        if fe.block_count > 0:
-            fe.start_block = next_block
-            next_block += fe.block_count
-        else:
-            fe.start_block = 0
+        parts = fragment_part_sizes(fe.block_count, force_fragments)
+        fe.extents = []
+        for idx, part_blocks in enumerate(parts):
+            if part_blocks > 0:
+                fe.extents.append((next_block, part_blocks))
+                next_block += part_blocks
+            if idx + 1 < len(parts):
+                next_block += FRAGMENT_GAP_BLOCKS  # free gap between extents
+        fe.start_block = fe.extents[0][0] if fe.extents else 0
 
     # Ensure at least 1 block for AltVH at total_blocks - 1
     if next_block >= total_blocks:
@@ -898,8 +959,29 @@ def build_hfs_volume(
     )
     assert len(catalog_bytes) == catalog_blocks * block_size
 
+    # Extents-overflow B-tree.  HFSPlusForkData holds only the first eight
+    # extents inline; any beyond that are stored here as (fileID, forkType,
+    # startBlock) -> 8 extent descriptors records.  CompareExtentKeysPlus
+    # (Kernel/Extensions/hfs/core/FileExtentMapping.c:803) orders by fileID,
+    # forkType, then startBlock -- exactly the big-endian byte order of these
+    # fixed-width keys.
+    overflow_items: List[Tuple[bytes, bytes]] = []
+    for fe in file_entries:
+        fexts = fe.extents or ([(fe.start_block, fe.block_count)] if fe.block_count else [])
+        if len(fexts) <= 8:
+            continue
+        for chunk_start in range(8, len(fexts), 8):
+            chunk = fexts[chunk_start : chunk_start + 8]
+            # The extent-overflow key is the FABN (file allocation block
+            # number) of the first extent in the record, i.e. the number of
+            # data blocks that precede it.  CompareExtentKeysPlus /
+            # SearchExtentFile (FileExtentMapping.c:803,1909) search by FABN.
+            fabn = sum(bc for _sb, bc in fexts[:chunk_start])
+            key = pack_extent_key(fe.cnid, 0, fabn)
+            overflow_items.append((key, pack_extent_record(chunk)))
+    overflow_items.sort(key=lambda kv: kv[0])
     extents_bytes = _build_btree(
-        [],
+        overflow_items,
         node_size=EXTENTS_NODE_SIZE,
         max_key_length=K_HFSPLUS_EXTENT_KEY_MAX_LEN,
         key_compare_type=0,
@@ -920,12 +1002,27 @@ def build_hfs_volume(
     )
     assert len(attr_bytes) == attr_blocks * block_size
 
-    # Allocation bitmap: blocks [0 .. next_block - 1] + [total_blocks - 1] in use
+    # Allocation bitmap: mark each allocated region explicitly.  With
+    # fragmentation the inter-extent gaps are intentionally free, so we can
+    # no longer mark [0 .. next_block) as one contiguous run.
     bitmap_bytes = bytearray(bitmap_blocks * block_size)
-    _mark_bitmap_bits(bitmap_bytes, 0, next_block)
-    _mark_bitmap_bits(bitmap_bytes, total_blocks - 1, 1)
+    _mark_bitmap_bits(bitmap_bytes, 0, 1)  # volume header
+    for sb, bc in (
+        (alloc_start, bitmap_blocks),
+        (ext_start, extents_blocks),
+        (attr_start, attr_blocks),
+        (cat_start, catalog_blocks),
+    ):
+        _mark_bitmap_bits(bitmap_bytes, sb, bc)
+    for fe in file_entries:
+        for sb, bc in fe.extents:
+            _mark_bitmap_bits(bitmap_bytes, sb, bc)
+    _mark_bitmap_bits(bitmap_bytes, total_blocks - 1, 1)  # alternate VH
 
-    used_blocks = next_block + 1  # includes AltVH block at total_blocks - 1
+    used_blocks = 1 + bitmap_blocks + extents_blocks + attr_blocks + catalog_blocks + 1
+    for fe in file_entries:
+        for _sb, bc in fe.extents:
+            used_blocks += bc
     free_blocks = total_blocks - used_blocks
     next_cnid = max((e.cnid for e in all_entries), default=2) + 1
     if next_cnid < K_HFS_FIRST_USER_CNID:
@@ -1005,9 +1102,12 @@ def build_hfs_volume(
     vol[cat_start * block_size : (cat_start + catalog_blocks) * block_size] = catalog_bytes
 
     for fe in file_entries:
-        if fe.block_count > 0:
-            off = fe.start_block * block_size
-            vol[off : off + len(fe.data)] = fe.data
+        pos = 0
+        for sb, bc in fe.extents:
+            nbytes = bc * block_size
+            chunk = fe.data[pos : pos + nbytes]
+            vol[sb * block_size : sb * block_size + len(chunk)] = chunk
+            pos += nbytes
 
     # Alternate VH at 1024 bytes before end of volume (totalSectors - 2)
     alt_off = len(vol) - 1024
@@ -1029,6 +1129,7 @@ def write_hfs_image(
     gid: int = 0,
     timestamp: int = DEFAULT_HFS_TIMESTAMP,
     extra_files: Sequence[Tuple[str, bytes, int]] = (),
+    force_fragments: int = 0,
 ) -> Dict[str, int]:
     """Write a complete MBR-partitioned (0xAF Apple_HFS) or bare HFS+/HFSX image."""
     if partition not in ("mbr", "none"):
@@ -1052,6 +1153,7 @@ def write_hfs_image(
         gid=gid,
         timestamp=timestamp,
         extra_files=extra_files,
+        force_fragments=force_fragments,
     )
     assert len(vol_bytes) % SECTOR_SIZE == 0
     part_sectors = len(vol_bytes) // SECTOR_SIZE
@@ -1201,18 +1303,83 @@ def verify_hfs_image(image_path: Path, *, slice_index: Optional[int] = None) -> 
     if total_blocks * block_size != len(vol):
         raise HFSFormatError("totalBlocks * blockSize != partition byte size")
 
-    def read_fork(fork_b: bytes) -> bytes:
+    def parse_extents_tree(ext_b: bytes) -> Dict[Tuple[int, int, int], List[Tuple[int, int]]]:
+        """Read the extents-overflow B-tree leaf records into a lookup map.
+
+        Keys are (fileID, forkType, startBlock); values are the up-to-eight
+        HFSPlusExtentDescriptors stored for that fork segment.
+        """
+        result: Dict[Tuple[int, int, int], List[Tuple[int, int]]] = {}
+        if not ext_b or len(ext_b) < 14 + 106:
+            return result
+        kind = struct.unpack_from(">b", ext_b, 8)[0]  # BTNodeDescriptor.kind
+        if kind != K_BT_HEADER_NODE:
+            return result
+        (_depth, _root, _nrecs, first_leaf, _last, node_size, _maxkey,
+         total_nodes, _free, _r1, _clump, _bttype, _cmp, _attrs, _r3) = \
+            struct.unpack_from(">HIIIIHHIIHIBBI64s", ext_b, 14)
+        if node_size <= 0 or total_nodes * node_size > len(ext_b):
+            return result
+        node = first_leaf
+        seen = set()
+        while node and 0 < node < total_nodes and node not in seen:
+            seen.add(node)
+            base = node * node_size
+            blk = ext_b[base : base + node_size]
+            fl, bl, kind, height, nrecs, _ = struct.unpack_from(">IIbBHH", blk, 0)
+            if kind not in (K_BT_LEAF_NODE,):
+                break
+            offs = [struct.unpack_from(">H", blk, node_size - 2 * (i + 1))[0]
+                    for i in range(nrecs + 1)]
+            for i in range(nrecs):
+                rec = blk[offs[i] : offs[i + 1]]
+                # HFSPlusExtentKey is 12 bytes on disk (klen=10 excludes the
+                # 2-byte keyLength field itself); the extent record follows.
+                if len(rec) < 12 + 64:
+                    continue
+                klen, fork_type, _pad, file_id, start_block = struct.unpack_from(
+                    ">HBBII", rec, 0
+                )
+                vals = [struct.unpack_from(">II", rec, 12 + j * 8) for j in range(8)]
+                result[(file_id, fork_type, start_block)] = vals
+            node = fl
+        return result
+
+    def read_fork(fork_b: bytes, file_id: Optional[int] = None) -> bytes:
         lsize, _clump, tblks = struct.unpack_from(">QII", fork_b, 0)
-        out = bytearray()
+        extents: List[Tuple[int, int]] = []
         for i in range(8):
             sb, bc = struct.unpack_from(">II", fork_b, 16 + i * 8)
             if bc:
                 if sb + bc > total_blocks:
                     raise HFSFormatError("fork extent out of volume bounds")
-                out.extend(vol[sb * block_size : (sb + bc) * block_size])
+                extents.append((sb, bc))
+        # Follow extents-overflow records (Kernel/.../FileExtentMapping.c).
+        # Records are keyed by FABN: the number of file data blocks that
+        # precede the first extent in that record.  The first eight inline
+        # extents cover FABN [0, inline_blocks).
+        if file_id is not None:
+            guard = 0
+            while sum(bc for _sb, bc in extents) < tblks and guard < 4096:
+                guard += 1
+                fabn = sum(bc for _sb, bc in extents)
+                more = overflow.get((file_id, 0, fabn))
+                if not more:
+                    break
+                added = [(sb, bc) for sb, bc in more if bc]
+                if not added:
+                    break
+                extents.extend(added)
+        out = bytearray()
+        for sb, bc in extents:
+            if sb + bc > total_blocks:
+                raise HFSFormatError("fork extent out of volume bounds")
+            out.extend(vol[sb * block_size : (sb + bc) * block_size])
         if len(out) != tblks * block_size or lsize > len(out):
             raise HFSFormatError("fork block count mismatch")
         return bytes(out[:lsize])
+
+    overflow = parse_extents_tree(read_fork(ext_fork_b))
 
     alloc_bmp = read_fork(alloc_fork_b)
     # Check VH (block 0) and AltVH (total_blocks - 1) marked allocated
@@ -1377,7 +1544,7 @@ def verify_hfs_image(image_path: Path, *, slice_index: Optional[int] = None) -> 
                 fd_type, fd_creator = struct.unpack_from(">II", ui_b, 0)
                 if (fd_type, fd_creator) != (K_SYMLINK_FILE_TYPE, K_SYMLINK_CREATOR):
                     raise HFSFormatError("symlink missing slnk/rhap Finder type/creator")
-            fdata = read_fork(dfork_b)
+            fdata = read_fork(dfork_b, fid)
             files.append((fid, parent_id, name, uid_v, gid_v, fmode, is_lnk, fdata))
         elif rtype in (K_HFSPLUS_FOLDER_THREAD_RECORD, K_HFSPLUS_FILE_THREAD_RECORD):
             if len(units) != 0:
@@ -1452,6 +1619,7 @@ def verify_hfs_image(image_path: Path, *, slice_index: Optional[int] = None) -> 
         "tree_depth": tree_depth,
         "file_count": file_count,
         "folder_count": folder_count,
+        "overflow_records": len(overflow),
         "entries": entries,
     }
 
@@ -1484,6 +1652,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         action="store_true",
         help="Emit case-insensitive HFS+ ('H+' v4) instead of case-sensitive HFSX ('HX' v5)",
     )
+    p_build.add_argument(
+        "--force-fragments",
+        type=int,
+        default=0,
+        metavar="N",
+        help="split files of >=N allocation blocks into 10 extents to exercise the extents-overflow B-tree (test only; default 0)",
+    )
 
     p_verify = sub.add_parser("verify", help="Verify an HFS+/HFSX image and print summary")
     p_verify.add_argument("image", type=Path, help="Path to HFS+/HFSX image")
@@ -1501,6 +1676,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             size_bytes=args.size,
             free_headroom_bytes=args.free_mb * 1024 * 1024,
             case_sensitive=not args.hfsplus,
+            force_fragments=args.force_fragments,
         )
         print(
             f"hfs: wrote {args.output} ({info['image_bytes']} bytes, "
