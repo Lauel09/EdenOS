@@ -142,7 +142,10 @@ def parse_el_torito(image: bytes, catalog_lba: int, total_sectors: int) -> dict:
                                    "(0 and 0x7C0 are the portable choices)")
         return info
 
-    default = entry(32, "bios")
+    # A single-platform catalog (xorriso's `-eltorito-alt-boot -e ...` with
+    # no BIOS entry) puts the UEFI entry in the default slot and sets the
+    # validation entry's platform id to 0xEF -- there is no section header.
+    default = entry(32, "uefi" if platform == 0xEF else "bios")
     if default is not None:
         result["entries"].append(default)
     pos = 64
