@@ -1,0 +1,3 @@
+# Run the W4 ABI layout probe in the -s shell, then print a completion marker.
+w4layout
+echo W4-LAYOUT-DONE
