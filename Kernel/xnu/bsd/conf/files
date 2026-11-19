@@ -147,6 +147,7 @@ bsd/dev/memdev.c			standard
 bsd/dev/mem.c				standard
 bsd/dev/fbdev.c			standard
 bsd/dev/vtty.c			standard
+bsd/dev/evdev.c			standard
 bsd/dev/munge.c 			optional config_requires_u32_munging
 bsd/dev/unix_startup.c			standard
 
