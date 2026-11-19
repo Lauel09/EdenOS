@@ -1835,7 +1835,7 @@ CreateMyPropertyListFromFile(const char *posixfile)
 				strlcpy(reason, "invalid or malformed plist", sizeof(reason));
 			CFRelease(errorString);
 		}
-		launchctl_log(LOG_ERR, "%s: %s", posixfile, reason);
+		launchctl_log(LOG_ERR, "[launchd] ERROR: %s: %s", posixfile, reason);
 	}
 
 	return propertyList;

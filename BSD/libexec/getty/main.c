@@ -176,7 +176,7 @@ static void
 timeoverrun(int signo __unused)
 {
 
-	syslog(LOG_ERR, "getty exiting due to excessive running time");
+	syslog(LOG_ERR, "[getty] ERROR: getty exiting due to excessive running time");
 	exit(1);
 }
 
@@ -222,7 +222,7 @@ main(int argc, char *argv[])
 		if (n == NULL) {
 			/* Console is the only tty; devname() may not know it. */
 			n = "/dev/console";
-			syslog(LOG_WARNING, "ttyname: %m, assuming %s", n);
+			syslog(LOG_WARNING, "[getty] WARN: ttyname: %m, assuming %s", n);
 		}
 		snprintf(ttyn, sizeof(ttyn), "%s", n);
 	} else {
@@ -252,7 +252,7 @@ main(int argc, char *argv[])
 
 			if (IC) {
 				if (getty_chat(IC, CT, DC) > 0) {
-					syslog(LOG_ERR, "modem init problem on %s", ttyn);
+					syslog(LOG_ERR, "[getty] ERROR: modem init problem on %s", ttyn);
 					(void)tcsetattr(STDIN_FILENO, TCSANOW, &tmode);
 					exit(1);
 				}
@@ -269,15 +269,15 @@ main(int argc, char *argv[])
 				to.tv_usec = 0;
 				i = select(32, &rfds, NULL, NULL, RT ? &to : NULL);
 				if (i < 0) {
-					syslog(LOG_ERR, "select %s: %m", ttyn);
+					syslog(LOG_ERR, "[getty] ERROR: select %s: %m", ttyn);
 				} else if (i == 0) {
-					syslog(LOG_NOTICE, "recycle tty %s", ttyn);
+					syslog(LOG_NOTICE, "[getty] NOTE: recycle tty %s", ttyn);
 					(void)tcsetattr(STDIN_FILENO, TCSANOW, &tmode);
 					exit(0);  /* recycle for init */
 				}
 				i = getty_chat(AC, CT, DC);
 				if (i > 0) {
-					syslog(LOG_ERR, "modem answer problem on %s", ttyn);
+					syslog(LOG_ERR, "[getty] ERROR: modem answer problem on %s", ttyn);
 					(void)tcsetattr(STDIN_FILENO, TCSANOW, &tmode);
 					exit(1);
 				}
@@ -371,7 +371,7 @@ main(int argc, char *argv[])
 			limit.rlim_cur = RLIM_INFINITY;
 			(void)setrlimit(RLIMIT_CPU, &limit);
 			execle(PP, "ppplogin", ttyn, (char *) 0, env);
-			syslog(LOG_ERR, "%s: %m", PP);
+			syslog(LOG_ERR, "[getty] ERROR: %s: %m", PP);
 			exit(1);
 		} else if (rval || AL) {
 			int i;
@@ -388,7 +388,7 @@ main(int argc, char *argv[])
 			if (!(upper || lower || digit)) {
 				if (AL) {
 					syslog(LOG_ERR,
-					    "invalid auto-login name: %s", AL);
+					    "[getty] ERROR: invalid auto-login name: %s", AL);
 					exit(1);
 				} else
 					continue;
@@ -405,7 +405,7 @@ main(int argc, char *argv[])
 				tmode.sg_flags &= ~LCASE;
 #endif
 			if (tcsetattr(STDIN_FILENO, TCSANOW, &tmode) < 0) {
-				syslog(LOG_ERR, "tcsetattr %s: %m", ttyn);
+				syslog(LOG_ERR, "[getty] ERROR: tcsetattr %s: %m", ttyn);
 				exit(1);
 			}
 			signal(SIGINT, SIG_DFL);
@@ -418,7 +418,7 @@ main(int argc, char *argv[])
 			(void)setrlimit(RLIMIT_CPU, &limit);
 			execle(LO, "login", AL ? "-fp" : "-p", name,
 			    (char *) 0, env);
-			syslog(LOG_ERR, "%s: %m", LO);
+			syslog(LOG_ERR, "[getty] ERROR: %s: %m", LO);
 			exit(1);
 		}
 		alarm(0);
@@ -440,7 +440,7 @@ opentty(const char *tty, int flags)
 	{
 		saved_errno = errno;
 		if (!failopenlogged) {
-			syslog(LOG_ERR, "open %s: %m", tty);
+			syslog(LOG_ERR, "[getty] ERROR: open %s: %m", tty);
 			failopenlogged = 1;
 		}
 		if (saved_errno == ENOENT)
@@ -449,12 +449,12 @@ opentty(const char *tty, int flags)
 	}
 	if (login_tty(i) < 0) {
 		if (daemon(0,0) < 0) {
-			syslog(LOG_ERR,"daemon: %m");
+			syslog(LOG_ERR, "[getty] ERROR: daemon: %m");
 			close(i);
 			return 0;
 		}
 		if (login_tty(i) < 0) {
-			syslog(LOG_ERR, "login_tty %s: %m", tty);
+			syslog(LOG_ERR, "[getty] ERROR: login_tty %s: %m", tty);
 			close(i);
 			return 0;
 		}
@@ -469,7 +469,7 @@ defttymode(void)
 
 	/* Start with default tty settings. */
 	if (tcgetattr(STDIN_FILENO, &tmode) < 0) {
-		syslog(LOG_ERR, "tcgetattr %s: %m", ttyn);
+		syslog(LOG_ERR, "[getty] ERROR: tcgetattr %s: %m", ttyn);
 		exit(1);
 	}
 	omode = tmode; /* fill c_cc for dogettytab() */
@@ -513,7 +513,7 @@ setttymode(int raw)
 	if (raw)
 		cfmakeraw(&tmode);
 	if (tcsetattr(STDIN_FILENO, TCSANOW, &tmode) < 0) {
-		syslog(LOG_ERR, "tcsetattr %s: %m", ttyn);
+		syslog(LOG_ERR, "[getty] ERROR: tcsetattr %s: %m", ttyn);
 		exit(1);
 	}
 }
@@ -544,7 +544,7 @@ getname(void)
 		PF = 0;
 	}
 	if (tcsetattr(STDIN_FILENO, TCSANOW, &tmode) < 0) {
-		syslog(LOG_ERR, "%s: %m", ttyn);
+		syslog(LOG_ERR, "[getty] ERROR: %s: %m", ttyn);
 		exit(1);
 	}
 	crmod = digit = lower = upper = 0;

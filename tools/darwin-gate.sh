@@ -127,7 +127,7 @@ run_boot() {
     kill "$qpid" 2>/dev/null || true
     wait "$qpid" 2>/dev/null || true
     # d. print only the filtered serial tail
-    grep -a -E "RAVYNOS|loader:|handoff|Exception|RIP" "$dir/serial.log" | tail -15 || true
+    grep -a -E "RAVYNOS|loader:|\[loader\]|handoff|Exception|RIP" "$dir/serial.log" | tail -15 || true
 }
 
 run_boot "$TMP/boot_stub" "$STUB" "System/Library/Kernels/kernel"
