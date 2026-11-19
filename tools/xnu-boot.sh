@@ -334,7 +334,9 @@ if [ "$USE_ROOT" = 1 ]; then
         done
     fi
     ROOT_IMG="$OUT/root.img"
-    python3 "$ROOT/tools/image/hfs.py" build -o "$ROOT_IMG" --root "$ROOT_STAGE"
+    # 64 MiB free: HFS warns ("LowDisk ... This should not happen") below ~10% free,
+    # and a login shell's history/logs eat the old 16 MiB margin within minutes.
+    python3 "$ROOT/tools/image/hfs.py" build -o "$ROOT_IMG" --root "$ROOT_STAGE" --free-mb 64
     python3 "$ROOT/tools/image/hfs.py" verify "$ROOT_IMG"
 fi
 
