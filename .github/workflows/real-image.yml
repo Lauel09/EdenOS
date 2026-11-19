@@ -1,10 +1,12 @@
 name: Real-image pipeline
 
 # Forward step 4 of the ravynOS roadmap: keep the two-partition real image
-# (FAT16 ESP + Apple_HFS root) portable and root-free on both hosts.  This job
-# is structure-only: it needs no sysroot artifact, no QEMU and no root.  The
-# full boot verdict is produced by tools/bootcheck.sh --profile real locally
-# (see tools/tests/reallogin.sh) and by the boot job in pipeline.yml.
+# (FAT16 ESP + Apple_HFS root) portable and root-free on both hosts.  The
+# structure job is a host-independent gate (syntax, unit tests, CLI plan).  The
+# image job actually builds a root image with the pure-Python writers, runs the
+# independent structural verifier, and uploads the verdict as an artifact.
+# The full OVMF boot verdict is produced locally by tools/bootcheck.sh --profile
+# real via tools/tests/reallogin.sh, and by the boot job in pipeline.yml.
 #
 # Manual dispatch only, matching pipeline.yml.
 
@@ -37,11 +39,14 @@ jobs:
           sh -n tools/mkimage.sh
           sh -n tools/bootcheck.sh
           sh -n tools/xnu-boot.sh
-          python3 -m py_compile tools/image/disk.py tools/image/hfs.py \
-            tools/image/fat.py tools/qmp-input.py
+          sh -n tools/pipeline-selftest.sh
+          sh -n tools/tests/run-tests.sh
+          sh -n tools/tests/w3-fsck.sh
+          sh -n tools/tests/w3-fsckdisk.sh
+          python3 -m py_compile tools/image/*.py tools/tests/w3-hfs-edge.py
       - name: Two-partition disk unit tests
         run: python3 tools/tests/test_disk.py -v
-      - name: Pipeline CLI contract (includes the new --format real plan)
+      - name: Pipeline CLI contract (--format real plan and --dry-run)
         run: |
           T=$(mktemp -d)
           mkdir -p "$T/root/bin"
@@ -49,5 +54,58 @@ jobs:
           tools/mkimage.sh --root "$T/root" --format real --print-plan \
             -o "$T/real" | tee "$T/plan.txt"
           grep -q 'ESP 0x0B + Apple_HFS 0xAF' "$T/plan.txt"
+          tools/mkimage.sh --root "$T/root" --format real --dry-run \
+            -o "$T/real" | tee "$T/dryrun.txt"
+          grep -q 'python3 tools/image/disk.py build' "$T/dryrun.txt"
+          grep -q 'command plan (portable, rootless)' "$T/dryrun.txt"
+      - name: Portable pipeline self-test (structure only)
+        run: tools/pipeline-selftest.sh --no-qemu -q
       - name: Full portable test suite
         run: tools/tests/run-tests.sh
+
+  image:
+    name: build + structural verdict (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Build the Apple_HFS root image (no loader, no root)
+        run: |
+          mkdir -p build/root/bin build/root/sbin
+          printf '#!/bin/sh\n' > build/root/bin/sh
+          printf 'structure-only fixture\n' > build/root/sbin/init
+          tools/mkimage.sh --root build/root --format hfs --verify \
+            -o build/real-root
+      - name: Produce structural verdict
+        run: |
+          python3 tools/image/hfs.py verify build/real-root.img > build/verify.txt
+          python3 - build/real-root.build.json build/verify.txt build/verdict.json <<'PY'
+          import json, sys
+          build = json.load(open(sys.argv[1]))
+          verify = open(sys.argv[2]).read().strip()
+          json.dump({
+              "verdict": "pass" if verify.startswith("VERIFY OK") else "fail",
+              "profile": "structure",
+              "staged_bytes": build.get("staging", {}).get("bytes"),
+              "format": build.get("format"),
+              "verifier": verify,
+          }, open(sys.argv[3], "w"), indent=2, sort_keys=True)
+          print(verify)
+          PY
+          grep -q '"verdict": "pass"' build/verdict.json
+      - name: Upload verdict artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-image-verdict-${{ matrix.os }}
+          path: |
+            build/verdict.json
+            build/verify.txt
+            build/real-root.manifest.txt
+          if-no-files-found: error

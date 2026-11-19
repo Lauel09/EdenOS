@@ -114,7 +114,9 @@ Options:
   --json PATH            write a machine-readable build record here
   --no-checksum          do not write .sha256 files
   --verify               structurally verify the artifact(s) after building
-  --print-plan           print what would be done, build nothing
+  --print-plan, --dry-run
+                         print what would be done (including the Linux
+                         command plan), build nothing
   --list-tools           print host tool availability and exit
   -q                     quiet
 EOF
@@ -147,7 +149,7 @@ while [ $# -gt 0 ]; do
         --json)            JSON_OUT=$2; shift ;;
         --no-checksum)     CHECKSUM=0 ;;
         --verify)          VERIFY=1 ;;
-        --print-plan)      DRY_RUN=1 ;;
+        --print-plan|--dry-run) DRY_RUN=1 ;;
         -q|--quiet)        QUIET=1 ;;
         -h|--help)         usage; exit 0 ;;
         --list-tools)      MODE=list-tools ;;
@@ -552,6 +554,22 @@ if [ "$DRY_RUN" = 1 ]; then
     [ -n "$EFI_IMAGE" ] && printf '  efi image      %s\n' "$EFI_IMAGE"
     printf '  timestamp      %s\n' "$EPOCH"
     printf '  volume id      %s\n' "$VOLUME_ID"
+    # The full command plan: the same pure-Python writer commands run on both
+    # macOS and Linux (no hdiutil/cp -c/BSD sed -i/stat -f), so this is the
+    # complete Linux command plan too.  Host-only fsck gates skip on Linux.
+    printf '  command plan (portable, rootless):\n'
+    printf '    python3 tools/image/iso9660.py build  # when --format iso, python backend\n'
+    printf '    python3 tools/image/fat.py build      # when --format img, python backend\n'
+    if [ "$REAL" = 1 ]; then
+        printf '    python3 tools/image/fat.py build <ESP tree> -o <base>.esp.img --no-gpt --label EFIBOOT --timestamp %s\n' "$EPOCH"
+        printf '    python3 tools/image/hfs.py build -o <base>.hfs.img --root <stage> --partition mbr --label %s --free-mb %s\n' "$VOLUME_ID" "$HFS_FREE_MB"
+        printf '    python3 tools/image/disk.py build --esp <base>.esp.img --hfs <base>.hfs.img -o %s.img\n' "$BASE"
+    fi
+    if [ "$HFS_ONLY" = 1 ]; then
+        printf '    python3 tools/image/hfs.py build -o %s.img --root <stage> --partition mbr --label %s --free-mb %s\n' "$BASE" "$VOLUME_ID" "$HFS_FREE_MB"
+    fi
+    printf '    python3 tools/image/verify.py <iso|img> <artifact>  # when --verify\n'
+    printf '  host-only gates (skipped on Linux): w3-fsck.sh, w3-fsckdisk.sh\n'
     exit 0
 fi
 
