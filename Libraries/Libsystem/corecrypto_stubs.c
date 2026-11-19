@@ -59,6 +59,8 @@ void ccdigest_init(const struct ccdigest_info *di, ccdigest_ctx_t ctx) {
 void ccdigest_update(const struct ccdigest_info *di, ccdigest_ctx_t ctx,
                      size_t len, const void *data) {
     const unsigned char *p = (const unsigned char *)data;
+    /* Apple's ccdigest_update: recover from a corrupted ctx. */
+    if (NUM(di, ctx) >= di->block_size) NUM(di, ctx) = 0;
     while (len) {
         size_t room = di->block_size - NUM(di, ctx);
         size_t n = len < room ? len : room;
@@ -81,7 +83,9 @@ static void final_len(const struct ccdigest_info *di, ccdigest_ctx_t ctx,
                       unsigned char *digest, size_t lenbytes, int wordsize) {
     unsigned char *buf = BUF(di, ctx);
     unsigned int num = NUM(di, ctx);
-    uint64_t bits = NBITS(ctx) + (uint64_t)num * 8;
+    uint64_t bits;
+    if (num >= di->block_size) num = 0;   /* Apple's final_XXbe sanity check */
+    bits = NBITS(ctx) + (uint64_t)num * 8;
     buf[num++] = 0x80;
     if (num > di->block_size - lenbytes) {
         memset(buf + num, 0, di->block_size - num);
