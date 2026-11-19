@@ -25,9 +25,11 @@ boot to a login, then graphics.
   WindowServer.app.
 
 ## Open defects (priority order)
-1. **WindowServer SIGBUS regression:** rebuilt libinput now enumerates the new
-   evdev devices, then WindowServer dies with SIGBUS right after
-   `fb geometry` (out/wsplain-1, out/wsdraw-2); compositor draw unproven.
+1. **WindowServer SIGBUS:** dies right after `fb geometry` (out/wsplain-1,
+   out/wsdraw-2). Not caused by this work: it reproduces with both the evdev
+   driver and the `fp_drop` fix disabled (out/wscontrol) and with the old
+   WindowServer binary (out/wsold-1); likely the current kbuild-safe kernel.
+   Compositor draw unproven; the d14drawtest screendump proof is unaffected.
 2. **Input fidelity:** evdev reports capabilities only; no real QEMU/PS-2 event
    source, so libinput sees devices but no motion/keys. TIOCSCTTY/CONS_MOUSECTL
    ENOTTY logged only.
