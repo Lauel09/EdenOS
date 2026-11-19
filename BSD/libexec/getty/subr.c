@@ -95,21 +95,21 @@ gettable(const char *name)
 
 	switch (cgetent(&buf, dba, name)) {
 	case 1:
-		syslog(LOG_ERR, "getty: couldn't resolve 'tc=' in gettytab '%s'", name);
+		syslog(LOG_ERR, "[getty] ERROR: couldn't resolve 'tc=' in gettytab '%s'", name);
 		return;
 	case 0:
 		break;
 	case -1:
-		syslog(LOG_ERR, "getty: unknown gettytab entry '%s'", name);
+		syslog(LOG_ERR, "[getty] ERROR: unknown gettytab entry '%s'", name);
 		return;
 	case -2:
-		syslog(LOG_ERR, "getty: retrieving gettytab entry '%s': %m", name);
+		syslog(LOG_ERR, "[getty] ERROR: retrieving gettytab entry '%s': %m", name);
 		return;
 	case -3:
-		syslog(LOG_ERR, "getty: recursive 'tc=' reference gettytab entry '%s'", name);
+		syslog(LOG_ERR, "[getty] ERROR: recursive 'tc=' reference gettytab entry '%s'", name);
 		return;
 	default:
-		syslog(LOG_ERR, "getty: unexpected cgetent() error for entry '%s'", name);
+		syslog(LOG_ERR, "[getty] ERROR: unexpected cgetent() error for entry '%s'", name);
 		return;
 	}
 
