@@ -75,7 +75,8 @@ done
 # --------------------------------------------------------------------------
 banner "2. python unit tests"
 for suite in test_images.py test_pe.py test_elf.py test_stub_kernel.py \
-             test_device_tree.py test_postmortem.py test_hfs.py test_bootlog.py; do
+             test_device_tree.py test_postmortem.py test_hfs.py test_disk.py \
+             test_bootlog.py; do
     log="$TMP/unit-$suite.log"
     if [ "$VERBOSE" = 1 ]; then
         if "$PYTHON" "$HERE/$suite" -v; then ok "$suite"; else bad "$suite"; fi
@@ -386,7 +387,10 @@ want = len("library-content\n")
 for path in sys.argv[1:3]:
     doc = json.load(open(path))
     entries = doc.get("files") or doc.get("esp", {}).get("files") or []
-    hits = [f for f in entries if f["path"].upper().endswith("LIBALIAS.DYLIB")]
+    # ISO uses level-1 8.3 names (LIBALIAS.DYL); the IMG/FAT verifier keeps
+    # the original spelling (libAlias.dylib).  Accept both.
+    hits = [f for f in entries
+            if f["path"].upper().endswith(("LIBALIAS.DYL", "LIBALIAS.DYLIB"))]
     assert hits, f"{path}: no LIBALIAS entry in {[f['path'] for f in entries]}"
     assert hits[0]["size"] == want, f"{path}: size {hits[0]['size']} != {want}"
 PY

@@ -1,0 +1,53 @@
+name: Real-image pipeline
+
+# Forward step 4 of the ravynOS roadmap: keep the two-partition real image
+# (FAT16 ESP + Apple_HFS root) portable and root-free on both hosts.  This job
+# is structure-only: it needs no sysroot artifact, no QEMU and no root.  The
+# full boot verdict is produced by tools/bootcheck.sh --profile real locally
+# (see tools/tests/reallogin.sh) and by the boot job in pipeline.yml.
+#
+# Manual dispatch only, matching pipeline.yml.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  structure:
+    name: structure (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Syntax
+        run: |
+          sh -n tools/mkimage.sh
+          sh -n tools/bootcheck.sh
+          sh -n tools/xnu-boot.sh
+          python3 -m py_compile tools/image/disk.py tools/image/hfs.py \
+            tools/image/fat.py tools/qmp-input.py
+      - name: Two-partition disk unit tests
+        run: python3 tools/tests/test_disk.py -v
+      - name: Pipeline CLI contract (includes the new --format real plan)
+        run: |
+          T=$(mktemp -d)
+          mkdir -p "$T/root/bin"
+          printf '#!/bin/sh\n' > "$T/root/bin/sh"
+          tools/mkimage.sh --root "$T/root" --format real --print-plan \
+            -o "$T/real" | tee "$T/plan.txt"
+          grep -q 'ESP 0x0B + Apple_HFS 0xAF' "$T/plan.txt"
+      - name: Full portable test suite
+        run: tools/tests/run-tests.sh

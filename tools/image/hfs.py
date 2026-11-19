@@ -1083,8 +1083,14 @@ class VerifiedEntry:
     data: bytes
 
 
-def verify_hfs_image(image_path: Path) -> Dict[str, object]:
-    """Independently parse and validate an MBR or bare HFS+/HFSX image."""
+def verify_hfs_image(image_path: Path, *, slice_index: Optional[int] = None) -> Dict[str, object]:
+    """Independently parse and validate an MBR or bare HFS+/HFSX image.
+
+    With ``slice_index`` set, validate a specific 0-based MBR entry on a
+    multi-partition disk (the root slice of a real-image bundle built by
+    ``tools/image/disk.py``).  Without it, keep the legacy single-0xAF-slice or
+    bare-volume detection used by ``hfs.py verify``.
+    """
     raw = image_path.read_bytes()
     if len(raw) < 16 * SECTOR_SIZE or len(raw) % SECTOR_SIZE != 0:
         raise HFSFormatError("image size is too small or not a multiple of 512B")
@@ -1094,7 +1100,29 @@ def verify_hfs_image(image_path: Path) -> Dict[str, object]:
     part_size = len(raw)
     has_mbr = False
     vh_probe_sig = struct.unpack_from(">H", raw, 1024)[0]
-    if vh_probe_sig not in (K_HFSPLUS_SIGWORD, K_HFSX_SIGWORD):
+    if slice_index is not None:
+        if vh_probe_sig in (K_HFSPLUS_SIGWORD, K_HFSX_SIGWORD):
+            raise HFSFormatError("slice_index given for a bare HFS+/HFSX volume")
+        mbr_sig = struct.unpack_from("<H", raw, 510)[0]
+        if mbr_sig != MBR_SIGNATURE:
+            raise HFSFormatError("no valid 0xAA55 MBR on the multi-partition disk")
+        if not 0 <= slice_index <= 3:
+            raise HFSFormatError("slice_index must be in 0..3")
+        entry_off = 446 + slice_index * 16
+        boot_id, _, systid, _, relsect, numsect = struct.unpack_from(
+            "<B3sB3sII", raw, entry_off)
+        if boot_id & 0x7F:
+            raise HFSFormatError(f"corrupt MBR bootid: 0x{boot_id:02x}")
+        if systid != MBR_TYPE_APPLE_HFS:
+            raise HFSFormatError(f"expected MBR partition type 0xAF, got 0x{systid:02x}")
+        if relsect == 0 or numsect == 0:
+            raise HFSFormatError("empty MBR partition")
+        part_offset = relsect * SECTOR_SIZE
+        part_size = numsect * SECTOR_SIZE
+        if part_offset + part_size > len(raw):
+            raise HFSFormatError("MBR partition extends past end of image")
+        has_mbr = True
+    elif vh_probe_sig not in (K_HFSPLUS_SIGWORD, K_HFSX_SIGWORD):
         mbr_sig = struct.unpack_from("<H", raw, 510)[0]
         if mbr_sig != MBR_SIGNATURE:
             raise HFSFormatError("neither bare HFS+/HFSX nor valid 0xAA55 MBR")
@@ -1453,6 +1481,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     p_verify = sub.add_parser("verify", help="Verify an HFS+/HFSX image and print summary")
     p_verify.add_argument("image", type=Path, help="Path to HFS+/HFSX image")
+    p_verify.add_argument(
+        "--slice", type=int, default=None,
+        help="verify MBR partition N (0-based) of a multi-partition disk")
 
     args = parser.parse_args(argv)
     if args.cmd == "build":
@@ -1471,7 +1502,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
         return 0
 
-    info = verify_hfs_image(args.image)
+    info = verify_hfs_image(args.image, slice_index=args.slice)
     entries: Dict[str, VerifiedEntry] = info["entries"]  # type: ignore[assignment]
     print(
         f"VERIFY OK: hfs({'HFSX' if info['case_sensitive'] else 'HFS+'}, "
