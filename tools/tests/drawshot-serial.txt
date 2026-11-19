@@ -1,0 +1,4 @@
+echo DRAWSHOT-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/d14drawtest; echo DRAW-EXIT=$?
+echo DRAWSHOT-DONE
