@@ -216,7 +216,13 @@ def pack_catalog_folder(
     mode: int,
     case_sensitive: bool,
 ) -> bytes:
-    flags = K_HFS_THREAD_EXISTS_MASK
+    # Apple's fsck_hfs (BSD/sbin/fsck_hfs/dfalib/CatalogCheck.c:826) rejects a
+    # folder record with kHFSFileLockedMask or kHFSThreadExistsMask set:
+    # "Reserved fields in the catalog record have incorrect data".  Thread
+    # records exist for folders regardless; only *file* records carry the
+    # kHFSThreadExists flag (newfs_hfs leaves folder flags clear).  Do not set
+    # it here.  HFSX (case-sensitive) folders may carry kHFSHasFolderCount.
+    flags = 0
     if case_sensitive:
         flags |= K_HFS_HAS_FOLDER_COUNT_MASK
     bsd = pack_bsd_info(uid, gid, (mode & 0o7777) | S_IFDIR_MODE, special=1)
