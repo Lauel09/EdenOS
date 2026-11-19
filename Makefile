@@ -50,7 +50,12 @@ MAKEOBJDIRPREFIX = ${ROOT_BINARY_DIR}
 # Frameworks (CoreFoundation) must finish before BSD.  Frameworks itself
 # depends on Libraries (see below).
 world: version Developer Kernel Libraries/libfirehose_kernel Libraries \
-	Frameworks BSD cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest d16appkit windowserver
+	Frameworks BSD zsh cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest d16appkit windowserver
+
+# zsh -> sysroot /bin/zsh (BSD/usr.bin/zsh is not in the BSD SUBDIR; it cross-
+# builds with autoconf in its own objdir).
+zsh:
+	${MAKE} -C ${.CURDIR}/BSD/usr.bin/zsh all
 
 # ------------------------------------------------------------------------
 
