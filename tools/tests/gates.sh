@@ -13,8 +13,8 @@
 #   d12   single-user: launchctl, syslogd, notifyd, XPC, entropy, libm, Foundation
 #   d15   non-`-s` boot: fsck/mount, launchd up, syslogd/notifyd running
 #   mu    multi-user: getty login on /dev/console, console survives launchctl.System
-#   draw  d14drawtest draws via CoreGraphics (stops at the OK line: process exit
-#         hangs, PROGRESS defect 1)
+#   draw  d14drawtest draws via CoreGraphics and exits 0 (the /dev/fb mmap
+#         iocount leak that hung close() is fixed)
 # FAIL if a marker is missing or the log has `panic` / `crashed:`.
 # `assertion failed` is only a warning.  Exit status: 0 all pass, 1 any FAIL.
 # Inputs live in tools/tests/gates/.
@@ -78,11 +78,12 @@ login: root
 ^[0-9]+[[:space:]]+-[[:space:]]+com\.apple\.syslogd
 ^[0-9]+[[:space:]]+-[[:space:]]+com\.apple\.notifyd
 ^MU-SHELL-LATE-56' ;;
-    draw) DESC="d14drawtest prints OK (CoreGraphics into /dev/fb)"; SECS=240
-         ARGS="--boot-args -s --stop-on ^D14-DRAW-(FB-OK|FAIL) --serial-input $G/d14draw-serial.txt"
+    draw) DESC="d14drawtest draws into /dev/fb and exits 0"; SECS=240
+         ARGS="--boot-args -s --stop-on ^DRAW-EXIT --serial-input $G/d14draw-serial.txt"
          MARKS='^DRAW-BEGIN
 ^D14-DRAW-MEM-OK
-^D14-DRAW-FB-OK' ;;
+^D14-DRAW-FB-OK
+^DRAW-EXIT=0' ;;
     *) return 1 ;;
     esac
 }

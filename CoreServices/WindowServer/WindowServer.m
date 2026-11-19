@@ -41,6 +41,7 @@
 #include <servers/bootstrap.h>
 
 #include <poll.h>
+#include <stdlib.h>
 #include <sys/param.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
@@ -625,6 +626,13 @@ static NSString *_pathForPID(pid_t pid) {
     fds.fd = [input fileDescriptor];
     fds.events = POLLIN;
 
+    /* D16 draw proof: RV_DRAW_PROOF paints a persistent magenta rectangle
+       into the framebuffer every frame and prints a one-shot marker that
+       xnu-boot.sh --screendump can key on.  Magenta is byte-order symmetric
+       (R=B=255), so fbcheck's assertion holds for RGBX or BGRX layouts. */
+    BOOL drawProof = (getenv("RV_DRAW_PROOF") != NULL);
+    BOOL drawProofLogged = NO;
+
     while(ready == YES) {
         if(poll(&fds, 1, 50) > 0)
             [input run:self];
@@ -653,6 +661,14 @@ static NSString *_pathForPID(pid_t pid) {
                 if(curWindow.level == level && curWindow.state != MINIMIZED
                         && curWindow.state != HIDDEN) {
                     [ctx drawImage:curWindow.surface inRect:curWindow.geometry];
+                }
+            }
+            if(drawProof) {
+                O2ContextSetRGBFillColor(ctx, 1, 0, 1, 1);
+                O2ContextFillRect(ctx, (O2Rect)NSMakeRect(100, 100, 200, 100));
+                if(!drawProofLogged) {
+                    NSLog(@"D16WS-DRAW-OK");
+                    drawProofLogged = YES;
                 }
             }
         }
