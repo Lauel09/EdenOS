@@ -17,6 +17,7 @@
 #include <sys/ioctl.h>
 #include <sys/conf.h>
 #include <sys/proc.h>
+#include <sys/proc_internal.h>
 #include <sys/uio.h>
 #include <sys/malloc.h>
 #include <sys/vtty.h>
@@ -104,11 +105,31 @@ vtty_close(__unused dev_t dev, __unused int flags,
  */
 static int
 vtty_ioctl(__unused dev_t dev, u_long cmd, caddr_t data,
-           __unused int flag, __unused struct proc *p)
+           __unused int flag, struct proc *p)
 {
 	int minor = minor(dev);
 
 	switch (cmd) {
+	case TIOCSCTTY: {
+		/* Apple's tty.c handles TIOCSCTTY; the vnode layer
+		 * (bsd/vfs/vfs_vnops.c vn_ioctl) stores s_ttyvp only when the
+		 * device ioctl succeeds.  Apply the same guards Apple does:
+		 * the caller must have a session and be its leader, and the
+		 * session must not already have a controlling terminal. */
+		struct session *sessp = proc_session(p);
+		if (sessp == SESSION_NULL) {
+			return EPERM;
+		}
+		if (!SESS_LEADER(p, sessp)) {
+			session_rele(sessp);
+			return EPERM;
+		}
+		session_lock(sessp);
+		bool have_tty = (sessp->s_ttyvp != NULL);
+		session_unlock(sessp);
+		session_rele(sessp);
+		return have_tty ? EPERM : 0;
+	}
 	case VT_GETACTIVE: {
 		/* Return the currently active VT (always 1) */
 		if (data == NULL)
