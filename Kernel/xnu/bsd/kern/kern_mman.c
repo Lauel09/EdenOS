@@ -417,6 +417,12 @@ mmap(proc_t p, struct mmap_args *uap, user_addr_t *retval)
 					goto bad;
 				}
 				(void)vnode_put(vp);
+				/* fp_lookup() above took an iocount on fp.  The common
+				 * cleanup at 'bad:' (fp_drop) is skipped by this early
+				 * return; without this drop the /dev/fb fileproc keeps
+				 * an extra iocount forever and close() hangs in
+				 * fileproc_drain() (PROGRESS defect 1). */
+				fp_drop(p, fd, fp, 0);
 				return 0;
 			}
 			(void)vnode_put(vp);
