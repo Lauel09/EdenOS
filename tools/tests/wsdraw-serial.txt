@@ -1,0 +1,3 @@
+echo WSDRAW-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.d16ws-draw.plist
