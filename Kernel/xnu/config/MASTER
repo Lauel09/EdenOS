@@ -473,6 +473,10 @@ pseudo-device	mdevdevice	1	init	mdevinit
 pseudo-device	fbdev		1	init	fbdev_init
 
 #
+# evdev input devices (/dev/input/event0-1)
+pseudo-device	evdev		1	init	evdev_init
+
+#
 # virtual terminal (/dev/ttyvN)
 pseudo-device	vtty		1	init	vtty_init
 
