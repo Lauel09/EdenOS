@@ -2110,9 +2110,10 @@ task_deliver_crash_notification(
                 if (ss == NULL || task->mach_header_vm_address == 0)
                         continue;
 
-                printf("thread %lx on cpu%d - err=%016llx. loaded @%016llx\n",
+                printf("thread %lx on cpu%d - err=%016llx. loaded @%016llx%s\n",
                         th_iter->thread_id, ss->isf.cpu, ss->isf.err,
-                        task->mach_header_vm_address);
+                        task->mach_header_vm_address,
+                        (th_iter == thread) ? "  <<< FAULTING THREAD >>>" : "");
                 printf("  CR2=%016llx RSP=%016llx RBP=%016llx RFLAGS=%08lx\n",
                         ss->cr2, ss->isf.rsp, ss->rbp, ss->isf.rflags);
                 printf("  RAX=%016llx RBX=%016llx RCX=%016llx RDX=%016llx\n",
