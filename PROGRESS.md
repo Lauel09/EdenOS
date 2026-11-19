@@ -13,20 +13,25 @@ boot to a login, then graphics.
   GL/CGL and `CGSOrderedWindowNumbers` are allowed undefined *by name*.
 - **Boot:** single-user (`-s`) works through D12; D15 non-`-s` passes fsck/mount;
   multi-user getty/login reaches zsh (`ZSH-MU-VERIFIED`, out/final-zsh2).
-- **Graphics:** `/dev/fb` (GOP 1280x800) maps; AppKit loads (`D16-APPKIT-OK`);
-  WindowServer builds, checks in, maps fb, stays alive. Draw proof added:
-  `RV_DRAW_PROOF` magenta rect + `D16WS-DRAW-OK` marker, `fbcheck.py` assertion,
-  `org.ravyn.d16ws-draw.plist` (boot verdict pending).
+- **Graphics:** `/dev/fb` (GOP 1280x800) maps; AppKit loads (`D16-APPKIT-OK`).
+  **Draw proven:** `tools/tests/drawshot.sh` boots `-s`, runs `d14drawtest`,
+  screendumps at `D14-DRAW-FB-OK`, and `fbcheck --expect` passes on the red
+  rect + blue background (out/drawshot-1: 99.99% non-black, `DRAW-EXIT=0`).
+  A `RV_DRAW_PROOF` magenta rect + `D16WS-DRAW-OK` marker is staged in
+  WindowServer for a future compositor-specific assertion.
 - **Input:** kernel `/dev/input/event0-1` evdev driver added (identity/capability
   ioctls, no synthetic events), wired into MASTER/conf.files; guest `ls /dev/input`
   lists both (out/verify-1). libevdev/libinput/quirks source fixes rebuilt into
   WindowServer.app.
 
 ## Open defects (priority order)
-1. **Input fidelity:** evdev reports capabilities only; no real QEMU/PS-2 event
+1. **WindowServer SIGBUS regression:** rebuilt libinput now enumerates the new
+   evdev devices, then WindowServer dies with SIGBUS right after
+   `fb geometry` (out/wsplain-1, out/wsdraw-2); compositor draw unproven.
+2. **Input fidelity:** evdev reports capabilities only; no real QEMU/PS-2 event
    source, so libinput sees devices but no motion/keys. TIOCSCTTY/CONS_MOUSECTL
    ENOTTY logged only.
-2. 155 lazy symaudit gaps; `fonts.conf` staged; getty spawn `assertion failed 0x16`.
+3. 155 lazy symaudit gaps; `fonts.conf` staged; getty spawn `assertion failed 0x16`.
 
 ## Gotchas (each cost hours)
 - Kernel-only rebuild: `bmake -f tools/kbuild-safe.mk kseq` (no installhdrs/SDK
@@ -44,9 +49,9 @@ boot to a login, then graphics.
   word splitting of the audit roots).
 
 ## Next steps
-1. Draw-proof verdict (`fbcheck --expect ...=ff00ff:0.95`). 2. Confirm libinput
-   enumerates a seat in guest. 3. Pixel readback via `d16fbprobe` before/after
-   WindowServer.
+1. Fix WindowServer SIGBUS (isolate old vs new libinput: out/wsold-1). 2. Add a
+   real QEMU/PS-2 event source behind the evdev nodes. 3. Pixel readback via
+   `d16fbprobe` before/after WindowServer once it survives.
 
 ## Handoff — zsh login, fb-exit fix, evdev (2026-11-19)
 Four commits landed the zsh login-shell feature (root `/bin/zsh`, out-of-tree
@@ -59,7 +64,9 @@ launchctl flags. `symaudit.py` now ignores undefined names with no dyld fixup
 skipped `fp_drop()`, leaking an iocount. Fixed; `D14FB-EXIT=0` in out/verify-1.
 The earlier pager-pin guess was reverted. Added `bsd/dev/evdev.c`, `sys/evdev.h`,
 MASTER/conf.files entries, the WindowServer draw marker, and a draw plist;
-updated the `draw` gate to require `DRAW-EXIT=0`.
+updated the `draw` gate to require `DRAW-EXIT=0`. `drawshot.sh` proves drawn
+pixels in a guest screendump; WindowServer now SIGBUSes after enumerating evdev
+devices (isolated next).
 
 ## Key commands
 - Build: `bmake world` / `tools/macbuild.sh --target-arch x86_64`; kernel-only:
