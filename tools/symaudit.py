@@ -95,6 +95,13 @@ for k, i in sorted(imgs.items()):
         return None
     for sym, frm, weak in i.undef:
         if sym == 'dyld_stub_binder' : continue
+        # An undefined name that has no fixup in any image of the closure is
+        # never bound by dyld (e.g. a dead-stripped reference that nm still
+        # lists in the symbol table).  It cannot fail at load or call time,
+        # so it is not a gate failure.  Real binds always appear in a fixup
+        # table, so ignoring these cannot hide a genuine one.
+        if sym not in loadsyms and sym not in lazysyms:
+            continue
         if frm is None or frm in ('dynamically', 'flat'):
             # flat lookup: any image
             ok = any(sym in x.exports for x in imgs.values())
