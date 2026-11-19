@@ -1,8 +1,16 @@
+SUBDIR =
 .include <bsd.own.mk>
 
 PROG= launchctl
 MAN= launchctl.1
 MK_WERROR= no
+
+# Standalone builds (SUBDIR=BSD/bin/launchctl) do not get the exported flags
+# from BSD/bin/Makefile; repeating them there is harmless.
+CFLAGS+= --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	-Wno-nullability-completeness
+LDFLAGS+= --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	-fuse-ld=${LD}
 
 LAUNCHD_SRC= ${.CURDIR}/../../old-launchd
 
