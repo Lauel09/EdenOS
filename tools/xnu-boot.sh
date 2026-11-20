@@ -222,12 +222,33 @@ if [ "$USE_ROOT" = 1 ]; then
             "$ROOT_STAGE/usr/sbin" \
             "$ROOT_STAGE/private/etc" \
             "$ROOT_STAGE/private/var/run" \
+            "$ROOT_STAGE/private/var/log" \
+            "$ROOT_STAGE/private/var/vm" \
+            "$ROOT_STAGE/private/var/db/launchd.db/com.apple.launchd" \
             "$ROOT_STAGE/private/tmp" \
+            "$ROOT_STAGE/Users" \
+            "$ROOT_STAGE/Applications" \
+            "$ROOT_STAGE/Library/Preferences" \
             "$ROOT_STAGE/System/Library/Frameworks" \
             "$ROOT_STAGE/System/Library/CoreServices" \
+            "$ROOT_STAGE/System/Library/LaunchAgents" \
             "$ROOT_STAGE/System/Library/LaunchDaemons" \
             "$ROOT_STAGE/Library"
+        # Apple-faithful modes (host Mac `stat -f '%Sp %Su:%Sg'`, 20 Nov 2026):
+        #   /private/var/run 775 root:daemon, /private/tmp 1777 root:wheel,
+        #   /private/var/vm 755 root:wheel, launchd.db/com.apple.launchd 755,
+        #   /Applications 775 root:admin, /Users 755 root:admin, rest 755.
+        # hfs.py owns everything as root, so group differs on run/Users/Apps;
+        # modes are bit-exact.  launchd needs launchd.db/com.apple.launchd for
+        # overrides.plist; the kernel needs /private/var/vm for swapfile0.
         chmod 1777 "$ROOT_STAGE/private/tmp"
+        chmod 775 "$ROOT_STAGE/private/var/run" "$ROOT_STAGE/Applications"
+        chmod 755 "$ROOT_STAGE/private/var/vm" "$ROOT_STAGE/private/var/log" \
+            "$ROOT_STAGE/private/var/db/launchd.db" \
+            "$ROOT_STAGE/private/var/db/launchd.db/com.apple.launchd" \
+            "$ROOT_STAGE/Users" "$ROOT_STAGE/Library" \
+            "$ROOT_STAGE/Library/Preferences" \
+            "$ROOT_STAGE/System/Library" "$ROOT_STAGE/System/Library/LaunchAgents"
         ln -s private/etc "$ROOT_STAGE/etc"
         ln -s private/var "$ROOT_STAGE/var"
         ln -s private/tmp "$ROOT_STAGE/tmp"
