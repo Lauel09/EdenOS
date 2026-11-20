@@ -20,7 +20,7 @@ need-driven reverse engineering (smallest subject first).
 |---|---|---|
 | 0 Fork + env | fork remote, Homebrew tools, rea/Ghidra | done except `gh auth login` for the fork remote |
 | 1 Build on macOS | `bmake world` exits 0 (`tools/macbuild.sh`; x86_64 cross-build, `TARGET_ARCH ?= x86_64`) | green: toolchain, XNU, Libraries, BSD, Frameworks through AppKit |
-| 2 Portable image pipeline | `tools/mkimage.sh` + `tools/bootcheck.sh` (xorriso/mtools or pure-python writers), no root | stub and UEFI-loader verdicts done; real-image verdict via `tools/xnu-boot.sh` (HFS+ root); full `mkimage --root <sysroot>` + `bootcheck` pending |
+| 2 Portable image pipeline | `tools/mkimage.sh` + `tools/bootcheck.sh` (xorriso/mtools or pure-python writers), no root | stub/UEFI verdicts done; `mkimage --format real --root DIR` builds a 2-partition MBR disk (FAT16 ESP 0x0B + Apple_HFS 0xAF) via `tools/image/disk.py`; `bootcheck --profile real` boots it with OVMF/-cpu Penryn/virtio-rng and a cleaned-log regex verdict. `mkimage` also emits a two-drive bundle (`.hfs.img` + `.esp.img`) that the profile prefers; **verdict PASS** with `BSD root:` / `hfs: mounted` (out/realboot-8-check). Login gate still pending |
 | 3 CI | GitHub Actions on mac + linux, nightly rebuild | pipeline/uefi/nightly workflows exist; `build.yml` toolchain build gated by `BUILD_ON_PUSH` |
 | 4 RE loop (rea) | gap → smallest probe → note → fix, evidence in `work/<topic>/` | on demand only |
 | 5 Fidelity | reliable userspace in QEMU then real HW; run real Mac software; arm64 branch; upstream the `macbuild:` fixes and portable pipeline | long term |
@@ -28,6 +28,26 @@ need-driven reverse engineering (smallest subject first).
 Phase 1 conventions: one fix per commit prefixed `macbuild:`; hosts' quirks in
 `Docs/macOS-Host.md`. Pipeline tools: `tools/image/{iso9660,fat,hfs,verify,pe}.py`,
 `tools/tests/run-tests.sh` (30 unit tests).
+
+## Forward steps (next 5)
+These follow the four current priorities (WindowServer SIGBUS, real PS/2 input,
+`d16fbprobe`, portable real image). Each has a verifiable exit.
+
+1. **Compositor draw proof** — finish the WindowServer userland SIGBUS diagnosis
+   (one-shot breadcrumbs are staged), remove the breadcrumbs, and make
+   `tools/tests/wsdrawshot.sh` pass (`D16WS-DRAW-OK` + magenta pixel readback).
+   Exit: compositor pixels visible in the guest framebuffer.
+2. **Input gate** — `tools/tests/inputgate.sh` injects keys/motion through QMP
+   (`tools/qmp-input.py` -> q35 i8042) and checks the guest evdev queue with
+   `evdevtest`. Exit: `EVDEVTEST OK` with real PS/2 events injected.
+3. **Real-image login gate** — `tools/tests/reallogin.sh` runs
+   `bootcheck --profile real` with `--send`/`--serial-expect login:` and asserts
+   `ZSH-MU-VERIFIED` on the two-partition image. Exit: M2 + M1 on one artifact.
+4. **CI real-image job** — `.github/workflows/real-image.yml` is manual-only;
+   gate it on the disk unit tests and `--format real --print-plan` on mac+linux.
+   Exit: green structure job on both hosts.
+5. **Doc/hygiene sync** — keep `PROGRESS.md` ≤600 words, move old handoffs to
+   `Docs/PROGRESS-archive.md`, and cite the new tools in `Docs/Pipeline.md`.
 
 ## Milestones
 | # | Milestone | Exit |
