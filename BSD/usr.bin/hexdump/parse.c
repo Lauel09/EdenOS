@@ -384,7 +384,7 @@ isint2:					switch(fu->bcnt) {
 					endfu = fu;
 					fu->flags = F_IGNORE;
 					pr->flags = F_TEXT;
-					fmtp = (unsigned char *)"\n";
+					{ static unsigned char nl[] = "\n"; fmtp = nl; }
 					cs[0] = '\0';
 					break;
 				default:
