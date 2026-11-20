@@ -1,7 +1,7 @@
 # QMP input script for tools/tests/w2-inputgate.sh.
-# QEMU starts the injector at power-on; ~30 s lets the guest reach the single-
-# user shell and start w2-evdev-qmp (which then captures for 20 s).
-sleep 30
+# Wait until the guest capture tool announces W2QMP-READY, then inject.  A
+# fixed sleep races the boot on a loaded machine; a marker does not.
+wait-serial W2QMP-READY 240
 key a
 sleep 0.2
 key-up a
