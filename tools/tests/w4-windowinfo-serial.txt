@@ -1,0 +1,3 @@
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/w4winprobe
+echo W4-WIN-DONE=$((6*7))
