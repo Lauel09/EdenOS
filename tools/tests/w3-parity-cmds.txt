@@ -1,13 +1,31 @@
 # W3 host/guest parity command list.  Format: NAME|COMMAND
-# Setup (w3-cmdparity.sh) creates these flat inputs in /tmp in both
-# environments before any command runs (no mkdir in the guest yet):
-#   w3-a.txt       "alpha\nbeta\ngamma\n"
-#   w3-t.txt       "hello ravyn world\n"
-#   w3-t.txt.gz    gzip -c of w3-t.txt
-#   w3-rep.txt     "foo\nbar\nfoo\n"
-#   w3-sortme.txt  "b\na\nc\n"
+# Setup (w3-cmdparity.sh) creates flat inputs in /tmp in both environments.
 # NAME must be a shell-safe token; COMMAND is a POSIX-sh command line.
 gzcat|gzcat /tmp/w3-t.txt.gz
 echo|echo hello-parity
 cat|cat /tmp/w3-a.txt
 pwd|cd / && pwd
+basename|basename /tmp/w3-a.txt
+dirname|dirname /tmp/w3-a.txt
+head|head -2 /tmp/w3-a.txt
+tail|tail -2 /tmp/w3-a.txt
+cut|cut -c1-3 /tmp/w3-a.txt
+grep|grep a /tmp/w3-a.txt
+sed|sed -n 2p /tmp/w3-a.txt
+printf|printf '%s-%s\n' aa bb
+expr|expr 1 + 2
+date|date -r 0 +%Y
+hexdump|hexdump -C /tmp/w3-t.txt
+tee|tee /tmp/w3-tee.txt < /tmp/w3-a.txt
+touch|touch /tmp/w3-touch.txt && echo touched
+true|true && echo true-ok
+false|false || echo false-ok
+yes|yes | head -1
+xargs|xargs echo hi < /tmp/w3-a.txt
+which|which sh
+env|env W3TEST=w3val printenv W3TEST
+uname|uname -s
+sw_vers|sw_vers
+mkdir|mkdir -p /tmp/w3dir && echo made
+ln|ln -sf /tmp/w3-a.txt /tmp/w3-link && cat /tmp/w3-link
+rmdir|rmdir /tmp/w3dir && echo removed

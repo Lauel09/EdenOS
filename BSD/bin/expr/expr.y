@@ -8,6 +8,10 @@
 
 #include <sys/types.h>
 
+#ifdef __APPLE__
+#include <get_compat.h>  /* Apple: shell_cmds/expr/expr.y uses COMPAT_MODE */
+#endif
+
 #include <ctype.h>
 #include <err.h>
 #include <errno.h>
@@ -269,7 +273,12 @@ main(int argc, char *argv[])
 
 	setlocale(LC_ALL, "");
 	if (getenv("EXPR_COMPAT") != NULL
-	    || check_utility_compat("expr")) {
+#ifdef __APPLE__
+	    || COMPAT_MODE("bin/expr", "Unix2003")
+#else
+	    || check_utility_compat("expr")
+#endif
+	    ) {
 		av = argv + 1;
 		nonposix = 1;
 	} else {
