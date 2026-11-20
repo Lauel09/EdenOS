@@ -7,6 +7,8 @@ INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 SRCS= \
 	CGAffineTransform.m \
 	CGBitmapContext.m \
+	CGSSymbols.c \
+	CGWindowInfo.m \
 	CGColor.m \
 	CGColorSpace.m \
 	CGContext.m \
@@ -72,6 +74,11 @@ CFLAGS+= -I${.CURDIR:H}/OpenGL -I${.CURDIR:H} -I${.OBJDIR:H} -fblocks \
 # No -undefined dynamic_lookup: ld64 rejects it for a dylib whose install
 # name is under /System/Library (it assumes the dyld shared cache).  OpenGL
 # is not built yet, so its few symbols are allowed undefined by name.
+# Apple's CoreGraphics re-exports SkyLight (LC_LOAD_UPWARD_DYLIB); the CGS*
+# names clients link against are aliases of SkyLight's SLS* implementations.
+# Apple: dyld_info -linked_dylibs CoreGraphics (upward SkyLight), all_dyld_cache
+# -exports ([re-export] _CGSMainConnectionID <- _SLSMainConnectionID from SkyLight).
+LDFLAGS+= -Wl,-upward_library,${SYSROOT_DIR}/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight
 LDFLAGS+= -F${SYSROOT_DIR}/System/Library/Frameworks \
 	-framework Onyx2D -framework Foundation -framework CoreFoundation \
 	-lobjc -lSystem \
