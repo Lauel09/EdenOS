@@ -81,6 +81,15 @@ BUILD_DIR="$ROOT/../build"
 KERNEL="$BUILD_DIR/sysroot/System/Library/Kernels/kernel"
 EXT_SRC="$BUILD_DIR/sysroot/System/Library/Extensions"
 HFS_ENC_SRC="$BUILD_DIR$ROOT/Kernel/Extensions/hfs/hfs_encodings/hfs_encodings.kext"
+# Objdirs are keyed by the source path that built them.  A worktree whose build
+# is an APFS clone of the main build only has the main tree's objdir key, so
+# fall back to any hfs_encodings.kext under the build dir.
+if [ ! -d "$HFS_ENC_SRC" ]; then
+    for _enc in "$BUILD_DIR"/*/*/*/*/*/Kernel/Extensions/hfs/hfs_encodings/hfs_encodings.kext \
+                "$BUILD_DIR"/*/*/*/*/*/*/*/Kernel/Extensions/hfs/hfs_encodings/hfs_encodings.kext; do
+        if [ -d "$_enc" ]; then HFS_ENC_SRC=$_enc; break; fi
+    done
+fi
 ROOT_DIR_OPT=""
 USE_ROOT=1
 SECS=""
