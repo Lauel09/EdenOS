@@ -6,6 +6,7 @@
 root
 mount
 ls /dev
+ls /private/var/vm
 launchctl list
 echo MU-LOGIN-OK
 sleep 100
