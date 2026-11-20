@@ -225,7 +225,7 @@ libjpeg.a:
 	    -DCMAKE_SYSTEM_VERSION=${MACOS_VERSION_MIN} \
 	    -DCMAKE_SYSTEM_PROCESSOR=${CpuArch} \
 	    -S${ROOT_SOURCE_DIR}/BSD/lib/libjpeg -B${.OBJDIR}/jpeg
-	cmake --build ${.OBJDIR}/jpeg
+	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL cmake --build ${.OBJDIR}/jpeg
 
 libpng.a:
 	SDKROOT=${RAVYN_SDKROOT} cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_COMPILER=${CC} \
@@ -239,7 +239,7 @@ libpng.a:
 	    -DPNG_TOOLS=OFF -DPNG_SHARED=OFF -DPNG_TESTS=OFF \
 	    -DZLIB_ROOT=${ROOT_SOURCE_DIR}/Libraries/zlib \
 	    -S${ROOT_SOURCE_DIR}/BSD/lib/libpng -B${.OBJDIR}/png
-	cmake --build ${.OBJDIR}/png
+	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL cmake --build ${.OBJDIR}/png
 
 libtiff.a:
 	cmake -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_C_COMPILER=${CC} -DCMAKE_CXX_COMPILER=${CXX} \
@@ -255,7 +255,7 @@ libtiff.a:
 	    -DBUILD_SHARED_LIBS=OFF -Dtiff-tools=OFF -Dtiff-tests=OFF -Dtiff-contrib=OFF -Dtiff-docs=OFF \
 	    -Dwebp=OFF -Dlzma=OFF -Dzstd=OFF -Djbig=OFF -Dlerc=OFF -Dlibdeflate=OFF \
 	    -S${ROOT_SOURCE_DIR}/BSD/lib/libtiff -B${.OBJDIR}/tiff
-	cmake --build ${.OBJDIR}/tiff
+	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL cmake --build ${.OBJDIR}/tiff
 
 fmwk-install-hook:
 .for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
