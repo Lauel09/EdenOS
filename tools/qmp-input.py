@@ -65,8 +65,9 @@ class QMP:
 
 
 def qcode(raw: str) -> str:
-    name = raw.strip().upper()
-    if name.startswith("KEY_"):
+    # QEMU's QCode names are lowercase (e.g. "a", "shift", "ret").
+    name = raw.strip().lower()
+    if name.startswith("key_"):
         name = name[4:]
     return name
 
@@ -85,12 +86,13 @@ def main():
         if op in ("key", "key-down", "keyup", "key-up"):
             down = op in ("key", "key-down")
             qmp.event([{"type": "key", "data": {
-                "key": {"type": "qcode", "key": qcode(parts[1])},
+                "key": {"type": "qcode", "data": qcode(parts[1])},
                 "down": down}}])
         elif op == "rel" and len(parts) >= 3:
             axis = parts[1].lower()
             axis = {"x": "x", "y": "y"}.get(axis, axis)
-            qmp.event([{"type": "relative", "data": {
+            # QEMU 11 QAPI InputEvent discriminator is "rel" (not "relative").
+            qmp.event([{"type": "rel", "data": {
                 "axis": axis, "value": int(parts[2])}}])
         elif op == "btn" and len(parts) >= 3:
             button = parts[1].lower()
