@@ -36,6 +36,11 @@ SOFTWARE. */
 
 + (NSDisplay *)currentDisplay;
 
+/* YES once the display connection is live.  NSDisplay's -init fetches the
+ * screen geometry synchronously from WindowServer (CGMainDisplayID et al.),
+ * so the display is ready as soon as -init returns. */
+- (BOOL)isReady;
+
 - (NSArray *)screens;
 - (uint32_t)depth;
 

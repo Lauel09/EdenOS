@@ -28,7 +28,9 @@ if [ ! -f "$log" ]; then
     echo "wsdrawshot: no serial log (boot never started)" >&2
     exit 1
 fi
-if ! grep -a -q '^DRAW-EXIT=0' "$log"; then
+# Serial output can interleave "DRAW-EXIT=0" onto the preceding probe line;
+# the echoed command itself contains "$?" so this cannot false-match it.
+if ! grep -a -q 'DRAW-EXIT=0' "$log"; then
     echo "wsdrawshot: d14drawtest did not complete (DRAW-EXIT=0 missing)" >&2
     exit 1
 fi
