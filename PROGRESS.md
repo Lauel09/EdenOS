@@ -25,11 +25,12 @@ boot to a login, then graphics.
   WindowServer.app.
 
 ## Open defects (priority order)
-1. **WindowServer SIGBUS:** dies right after `fb geometry` (out/wsplain-1,
-   out/wsdraw-2). Not caused by this work: it reproduces with both the evdev
-   driver and the `fp_drop` fix disabled (out/wscontrol) and with the old
-   WindowServer binary (out/wsold-1); likely the current kbuild-safe kernel.
-   Compositor draw unproven; the d14drawtest screendump proof is unaffected.
+1. **WindowServer SIGBUS:** dies after `fb geometry` in the mach-service pthread
+   while dispatching an RPC (out/wscrumb-1..6). The kernel amplifier (unprobed
+   frame walk in `task.c`) is fixed with `copyinmap()`: no more panic, boot
+   DEGRADED (out/wsfix-1, out/wsfinal). An autorelease pool was added to both
+   service threads; the userland fault persists, blocking compositor draw.
+   `fp_drop`/evdev are not involved (out/wscontrol, out/wsold-1).
 2. **Input fidelity:** evdev reports capabilities only; no real QEMU/PS-2 event
    source, so libinput sees devices but no motion/keys. TIOCSCTTY/CONS_MOUSECTL
    ENOTTY logged only.
@@ -51,24 +52,21 @@ boot to a login, then graphics.
   word splitting of the audit roots).
 
 ## Next steps
-1. Fix WindowServer SIGBUS (isolate old vs new libinput: out/wsold-1). 2. Add a
-   real QEMU/PS-2 event source behind the evdev nodes. 3. Pixel readback via
-   `d16fbprobe` before/after WindowServer once it survives.
+1. Finish the WindowServer userland SIGBUS (breadcrumbs staged in
+   `-init`/`main`/`run`; kernel amplifier in `task.c` already fixed and verified)
+   and remove the breadcrumbs. 2. Prove input with `inputgate.sh` (QMP ->
+   i8042 -> evdev) and `evdevtest`. 3. Prove compositor pixels with
+   `wsdrawshot.sh` once WS survives. 4. Close M2: `bootcheck --profile real`
+   loads the kernel + kexts; finish the login gate with `reallogin.sh`.
 
 ## Handoff — zsh login, fb-exit fix, evdev (2026-11-19)
-Four commits landed the zsh login-shell feature (root `/bin/zsh`, out-of-tree
-cross-build, built-in termcap), logging tags, a 64 MiB HFS margin, and standalone
-launchctl flags. `symaudit.py` now ignores undefined names with no dyld fixup
-(orphaned `getdirentries` poison in launchctl).
-
-`gdb-remote` + `kstacks.py` (out/fbstack2-lldb.log) put d14fbtest in
-`close()`→`fileproc_drain()`: the `/dev/fb` mmap early-return in `kern_mman.c`
-skipped `fp_drop()`, leaking an iocount. Fixed; `D14FB-EXIT=0` in out/verify-1.
-The earlier pager-pin guess was reverted. Added `bsd/dev/evdev.c`, `sys/evdev.h`,
-MASTER/conf.files entries, the WindowServer draw marker, and a draw plist;
-updated the `draw` gate to require `DRAW-EXIT=0`. `drawshot.sh` proves drawn
-pixels in a guest screendump; WindowServer now SIGBUSes after enumerating evdev
-devices (isolated next).
+zsh login shell, logging tags, 64 MiB HFS margin, standalone launchctl flags
+landed. `symaudit.py` ignores names with no dyld fixup. `kstacks.py` traced
+d14fbtest's close() hang to a missing `fp_drop()` in `kern_mman.c`; fixed
+(`D14FB-EXIT=0`). Added `evdev.c`, `ps2.c`, the WindowServer draw marker and
+`wsdrawshot.sh`. `drawshot.sh` proves low-level fb pixels; WindowServer still
+SIGBUSes (isolated next). Kernel user-frame walk in `task.c` now uses
+`copyinmap()` so a user crash no longer panics the kernel.
 
 ## Key commands
 - Build: `bmake world` / `tools/macbuild.sh --target-arch x86_64`; kernel-only:
