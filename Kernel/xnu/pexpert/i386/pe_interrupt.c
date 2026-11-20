@@ -84,8 +84,19 @@ PE_incoming_interrupt(int interrupt)
 	i386_interrupt_handler_t        *pv;
 
 	pv = &PE_pervector_handlers[interrupt & 0xff];
-	if (pv->handler != NULL)
+	if (pv->handler != NULL) {
 		pv->handler(pv->target, NULL, pv->nub, interrupt);
+		/*
+		 * Do not also run the legacy global handler for this vector:
+		 * for IRQ1/IRQ12 it wakes the ApplePS2Controller workloop,
+		 * which reads port 0x60 again.  QEMU's ps2_read_data() returns
+		 * the *last* byte when the queue is empty (EMM386 workaround),
+		 * so every key is echoed twice on the console ("iid" for "id").
+		 * The per-vector owner has consumed the byte; the kext must not
+		 * see the vector.
+		 */
+		return;
+	}
 
 	vector = &PE_interrupt_handler;
 
