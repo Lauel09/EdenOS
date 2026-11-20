@@ -61,6 +61,106 @@ int CGSGetWindowDepth(CGSConnectionID c, CGSWindowID w, int *d)
 { return SLSGetWindowDepth(c, w, d); }
 int CGSDefaultKeyboardID(void) { return SLSDefaultKeyboardID(); }
 
+/* X2: CGS* aliases of the next SLS* surface.  Apple's CoreGraphics export
+ * trie re-exports both spellings from SkyLight (Apple: CoreGraphics.tbd,
+ * SkyLight.tbd; host probe: X2-sig-probe.c). */
+extern int SLSSetWindowTitle(CGSConnectionID, CGSWindowID, const char *);
+extern int SLSGetWindowTags(CGSConnectionID, CGSWindowID, unsigned long long *, unsigned int);
+extern int SLSSetWindowTags(CGSConnectionID, CGSWindowID, const unsigned long long *, unsigned int);
+extern int SLSClearWindowTags(CGSConnectionID, CGSWindowID, const unsigned long long *, unsigned int);
+extern int SLSSetWindowShadowAndRimParameters(CGSConnectionID, CGSWindowID, double, double, double, double, double, unsigned int);
+extern int SLSCopyWindowProperty(CGSConnectionID, CGSWindowID, const void *, void **);
+extern int SLSSetWindowProperty(CGSConnectionID, CGSWindowID, const void *, const void *);
+extern int SLSGetScreenRectForWindow(CGSConnectionID, CGSWindowID, void *);
+extern int SLSSetWindowAlpha(CGSConnectionID, CGSWindowID, float);
+extern int SLSSetWindowOpacity(CGSConnectionID, CGSWindowID, float);
+extern int SLSGetWindowSharingState(CGSConnectionID, CGSWindowID, int *);
+extern int SLSSetWindowSharingState(CGSConnectionID, CGSWindowID, int);
+extern int SLSGetWindowResolution(CGSConnectionID, CGSWindowID, int *);
+extern int SLSSetWindowResolution(CGSConnectionID, CGSWindowID, int);
+extern int SLSSetWindowAutofill(CGSConnectionID, CGSWindowID, int);
+extern int SLSGetWindowMouseLocation(CGSConnectionID, CGSWindowID, void *);
+extern int SLSGetWindowSubLevel(CGSConnectionID, CGSWindowID, int *);
+extern int SLSSetWindowSubLevel(CGSConnectionID, CGSWindowID, int);
+extern int SLSGetWindowGeometry(CGSConnectionID, CGSWindowID, void *);
+extern int SLSGetWindowFlushSeed(CGSConnectionID, CGSWindowID, unsigned int *);
+extern int SLSGetWindowSize(CGSConnectionID, CGSWindowID, void *);
+extern int SLSGetWindowEventMask(CGSConnectionID, CGSWindowID, int *);
+extern int SLSReleaseWindow(CGSConnectionID, CGSWindowID);
+extern int SLSGetWindowList(CGSConnectionID, int, void *, int *);
+extern int SLSGetOnScreenWindowCount(CGSConnectionID, void *, int *);
+extern int SLSGetWindowType(CGSConnectionID, CGSWindowID, int *);
+extern int SLSGetZoomParameters(CGSConnectionID, CGSWindowID, void *);
+extern int SLSGetDisplayList(unsigned int, void *, unsigned int *);
+extern int SLSGetActiveDisplayList(unsigned int, void *, unsigned int *);
+extern int SLSGetOnlineDisplayList(unsigned int, void *, unsigned int *);
+extern int SLSGetDisplaysWithOpenGLDisplayMask(unsigned int, unsigned int, void *, unsigned int *);
+extern int SLSKitVersion(void);
+
+int CGSSetWindowTitle(CGSConnectionID c, CGSWindowID w, const char *t)
+{ return SLSSetWindowTitle(c, w, t); }
+int CGSGetWindowTags(CGSConnectionID c, CGSWindowID w, unsigned long long *t, unsigned int m)
+{ return SLSGetWindowTags(c, w, t, m); }
+int CGSSetWindowTags(CGSConnectionID c, CGSWindowID w, const unsigned long long *t, unsigned int m)
+{ return SLSSetWindowTags(c, w, t, m); }
+int CGSClearWindowTags(CGSConnectionID c, CGSWindowID w, const unsigned long long *t, unsigned int m)
+{ return SLSClearWindowTags(c, w, t, m); }
+int CGSSetWindowShadowAndRimParameters(CGSConnectionID c, CGSWindowID w, double s, double a, double x, double y, double b, unsigned int o)
+{ return SLSSetWindowShadowAndRimParameters(c, w, s, a, x, y, b, o); }
+int CGSCopyWindowProperty(CGSConnectionID c, CGSWindowID w, const void *k, void **v)
+{ return SLSCopyWindowProperty(c, w, k, v); }
+int CGSSetWindowProperty(CGSConnectionID c, CGSWindowID w, const void *k, const void *v)
+{ return SLSSetWindowProperty(c, w, k, v); }
+int CGSGetScreenRectForWindow(CGSConnectionID c, CGSWindowID w, void *r)
+{ return SLSGetScreenRectForWindow(c, w, r); }
+int CGSSetWindowAlpha(CGSConnectionID c, CGSWindowID w, float a)
+{ return SLSSetWindowAlpha(c, w, a); }
+int CGSSetWindowOpacity(CGSConnectionID c, CGSWindowID w, float a)
+{ return SLSSetWindowOpacity(c, w, a); }
+int CGSGetWindowSharingState(CGSConnectionID c, CGSWindowID w, int *s)
+{ return SLSGetWindowSharingState(c, w, s); }
+int CGSSetWindowSharingState(CGSConnectionID c, CGSWindowID w, int s)
+{ return SLSSetWindowSharingState(c, w, s); }
+int CGSGetWindowResolution(CGSConnectionID c, CGSWindowID w, int *r)
+{ return SLSGetWindowResolution(c, w, r); }
+int CGSSetWindowResolution(CGSConnectionID c, CGSWindowID w, int r)
+{ return SLSSetWindowResolution(c, w, r); }
+int CGSSetWindowAutofill(CGSConnectionID c, CGSWindowID w, int a)
+{ return SLSSetWindowAutofill(c, w, a); }
+int CGSGetWindowMouseLocation(CGSConnectionID c, CGSWindowID w, void *p)
+{ return SLSGetWindowMouseLocation(c, w, p); }
+int CGSGetWindowSubLevel(CGSConnectionID c, CGSWindowID w, int *l)
+{ return SLSGetWindowSubLevel(c, w, l); }
+int CGSSetWindowSubLevel(CGSConnectionID c, CGSWindowID w, int l)
+{ return SLSSetWindowSubLevel(c, w, l); }
+int CGSGetWindowGeometry(CGSConnectionID c, CGSWindowID w, void *g)
+{ return SLSGetWindowGeometry(c, w, g); }
+int CGSGetWindowFlushSeed(CGSConnectionID c, CGSWindowID w, unsigned int *s)
+{ return SLSGetWindowFlushSeed(c, w, s); }
+int CGSGetWindowSize(CGSConnectionID c, CGSWindowID w, void *s)
+{ return SLSGetWindowSize(c, w, s); }
+int CGSGetWindowEventMask(CGSConnectionID c, CGSWindowID w, int *m)
+{ return SLSGetWindowEventMask(c, w, m); }
+int CGSReleaseWindow(CGSConnectionID c, CGSWindowID w)
+{ return SLSReleaseWindow(c, w); }
+int CGSGetWindowList(CGSConnectionID c, int m, void *l, int *n)
+{ return SLSGetWindowList(c, m, l, n); }
+int CGSGetOnScreenWindowCount(CGSConnectionID c, void *w, int *n)
+{ return SLSGetOnScreenWindowCount(c, w, n); }
+int CGSGetWindowType(CGSConnectionID c, CGSWindowID w, int *t)
+{ return SLSGetWindowType(c, w, t); }
+int CGSGetZoomParameters(CGSConnectionID c, CGSWindowID w, void *p)
+{ return SLSGetZoomParameters(c, w, p); }
+int CGSGetDisplayList(unsigned int m, void *l, unsigned int *n)
+{ return SLSGetDisplayList(m, l, n); }
+int CGSGetActiveDisplayList(unsigned int m, void *l, unsigned int *n)
+{ return SLSGetActiveDisplayList(m, l, n); }
+int CGSGetOnlineDisplayList(unsigned int m, void *l, unsigned int *n)
+{ return SLSGetOnlineDisplayList(m, l, n); }
+int CGSGetDisplaysWithOpenGLDisplayMask(unsigned int m, unsigned int max, void *l, unsigned int *n)
+{ return SLSGetDisplaysWithOpenGLDisplayMask(m, max, l, n); }
+int CGSKitVersion(void) { return SLSKitVersion(); }
+
 /* Legacy entry point ravyn's AppKit calls.  Apple removed it from SDK 26, so
  * there is no tbd declaration; it must still resolve for old binaries.  The
  * CFArray is toll-free bridged to the NSArray AppKit expects. */

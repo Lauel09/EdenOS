@@ -64,6 +64,63 @@ int SLSGetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, float *opacity);
 int SLSGetWindowDepth(CGSConnectionID cid, CGSWindowID wid, int *depth);
 int SLSDefaultKeyboardID(void);
 
+/* X2: next CGS/SLS surface.  Signatures and return values come from host
+ * probes (X2-sig-probe.c / X2-host-explore.c) and Apple's public headers;
+ * names come from SkyLight.tbd / CoreGraphics.tbd.  No binary was disassembled.
+ */
+/* Apple: CoreGraphics.tbd CGSSetWindowTitle; host probe: 1000 for wid 0. */
+int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const char *title);
+/* Apple: CGSGetWindowTags / CGSSetWindowTags / CGSClearWindowTags. */
+int SLSGetWindowTags(CGSConnectionID cid, CGSWindowID wid,
+                     unsigned long long *tags, unsigned int mask);
+int SLSSetWindowTags(CGSConnectionID cid, CGSWindowID wid,
+                     const unsigned long long *tags, unsigned int mask);
+int SLSClearWindowTags(CGSConnectionID cid, CGSWindowID wid,
+                       const unsigned long long *tags, unsigned int mask);
+/* Apple: CGSSetWindowShadowAndRimParameters. */
+int SLSSetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
+        double style, double alpha, double xOff, double yOff, double blur,
+        unsigned int options);
+/* Apple: CGSCopyWindowProperty / CGSSetWindowProperty. */
+int SLSCopyWindowProperty(CGSConnectionID cid, CGSWindowID wid,
+                          const void *key, void **value);
+int SLSSetWindowProperty(CGSConnectionID cid, CGSWindowID wid,
+                         const void *key, const void *value);
+int SLSGetScreenRectForWindow(CGSConnectionID cid, CGSWindowID wid, void *rect);
+/* Apple: CGSSetWindowAlpha / CGSSetWindowOpacity (host: 0 for wid 0). */
+int SLSSetWindowAlpha(CGSConnectionID cid, CGSWindowID wid, float alpha);
+int SLSSetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, float opacity);
+/* Apple: sharing/resolution/autofill. */
+int SLSGetWindowSharingState(CGSConnectionID cid, CGSWindowID wid, int *state);
+int SLSSetWindowSharingState(CGSConnectionID cid, CGSWindowID wid, int state);
+int SLSGetWindowResolution(CGSConnectionID cid, CGSWindowID wid, int *res);
+int SLSSetWindowResolution(CGSConnectionID cid, CGSWindowID wid, int res);
+int SLSSetWindowAutofill(CGSConnectionID cid, CGSWindowID wid, int autofill);
+/* Apple: window queries (host probe values in X2-sig-probe.c). */
+int SLSGetWindowMouseLocation(CGSConnectionID cid, CGSWindowID wid, void *point);
+int SLSGetWindowSubLevel(CGSConnectionID cid, CGSWindowID wid, int *level);
+int SLSSetWindowSubLevel(CGSConnectionID cid, CGSWindowID wid, int level);
+int SLSGetWindowGeometry(CGSConnectionID cid, CGSWindowID wid, void *geometry);
+int SLSGetWindowFlushSeed(CGSConnectionID cid, CGSWindowID wid,
+                          unsigned int *seed);
+int SLSGetWindowSize(CGSConnectionID cid, CGSWindowID wid, void *size);
+int SLSGetWindowEventMask(CGSConnectionID cid, CGSWindowID wid, int *mask);
+int SLSReleaseWindow(CGSConnectionID cid, CGSWindowID wid);
+int SLSGetWindowList(CGSConnectionID cid, int maxCount, void *list, int *count);
+int SLSGetOnScreenWindowCount(CGSConnectionID cid, void *workspaces, int *count);
+int SLSGetWindowType(CGSConnectionID cid, CGSWindowID wid, int *type);
+int SLSGetZoomParameters(CGSConnectionID cid, CGSWindowID wid, void *params);
+/* Apple: display list family (public CGGet*DisplayList shapes). */
+int SLSGetDisplayList(unsigned int maxDisplays, void *list, unsigned int *count);
+int SLSGetActiveDisplayList(unsigned int maxDisplays, void *list,
+                            unsigned int *count);
+int SLSGetOnlineDisplayList(unsigned int maxDisplays, void *list,
+                            unsigned int *count);
+int SLSGetDisplaysWithOpenGLDisplayMask(unsigned int mask,
+        unsigned int maxDisplays, void *list, unsigned int *count);
+int SLSKitVersion(void);
+int SLSConnectionHasValidPort(CGSConnectionID cid);
+
 /* Data symbols (host SkyLight binary). */
 extern CGSConnectionID _SLSDefaultConnection;
 extern CGSConnectionID _CGSDefaultConnection;
