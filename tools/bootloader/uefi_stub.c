@@ -2516,9 +2516,23 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
 
     for (off = 0; off < mapsize; off += descsize) {
         EFI_MEMORY_DESCRIPTOR *d = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)map + off);
-        if (d->Type == EfiConventionalMemory &&
-            (d->Attribute & EFI_MEMORY_RUNTIME) == 0) {
-            total_mem += d->NumberOfPages * EFI_PAGE_SIZE;
+        if ((d->Attribute & EFI_MEMORY_RUNTIME) == 0) {
+            /* XNU's i386_vm_init() treats all five of these types as usable
+             * conventional RAM (see its switch on pmap_type).  Report the
+             * same total in PhysicalMemorySize so max_mem covers every page
+             * pmap_startup() will mark free; otherwise vm_page_wire_count
+             * underflows and prints a negative wired-page count. */
+            switch (d->Type) {
+            case EfiConventionalMemory:
+            case EfiLoaderCode:
+            case EfiLoaderData:
+            case EfiBootServicesCode:
+            case EfiBootServicesData:
+                total_mem += d->NumberOfPages * EFI_PAGE_SIZE;
+                break;
+            default:
+                break;
+            }
         }
         if (d->Attribute & EFI_MEMORY_RUNTIME) {
             /* Without SetVirtualAddressMap(), VirtualStart == 0 makes

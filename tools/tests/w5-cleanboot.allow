@@ -1,0 +1,10 @@
+# W5 clean-boot allowlist. Format: <fixed substring of ERROR text> | <reason + Apple citation>
+# Only lines Apple's macOS would also print under the same conditions belong here.
+
+Failed to open swap file | xnu-6153.141.1 bsd/vm/vm_compressor_backing_file.c:64 prints this when the swap file cannot be created (ravyn's minimal image has no /private/var/vm); faithful.
+vm_swap_create_file failed | xnu-6153.141.1 osfmk/vm/vm_compressor_backing_store.c:706 HIBLOG; same cause as above; faithful.
+Cannot read termcap database | BSD userland termcap lookup on the minimal image; macOS prints the same when termcap is absent; faithful.
+Failed to send exception EXC_CORPSE_NOTIFY | xnu-6153.141.1 osfmk/kern/task.c:2122 prints this byte-for-byte when no exception handler is registered; faithful.
+WindowServer | ravyn-original CoreServices log line, not an Apple interface; W1/W4 scope.
+launchd | ravyn-original launchd log line, not an Apple interface.
+killed by signal | kernel signal report for a test-crashing job (crashp gate); faithful.
