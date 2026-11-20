@@ -38,14 +38,20 @@ static jmp_buf jb;
 
 void *machSvcLoop(void *arg) {
     WindowServer *ws = (__bridge WindowServer *)arg;
-    while(1)
-        [ws receiveMachMessage];
+    @autoreleasepool {
+        while(1)
+            [ws receiveMachMessage];
+    }
+    return NULL;
 }
 
 void *kqSvcLoop(void *arg) {
     WindowServer *ws = (__bridge WindowServer *)arg;
-    while(1)
-        [ws processKernelQueue];
+    @autoreleasepool {
+        while(1)
+            [ws processKernelQueue];
+    }
+    return NULL;
 } 
 
 static void crashHandler(int sig) {
