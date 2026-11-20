@@ -359,6 +359,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 
+// Apple: -attributesOfItemAtPath:error: is the public API and must return
+// the file attributes (including NSFileSize).  The base NSFileManager stub
+// returned nil, so callers could never read a file's size.
+-(NSDictionary *)attributesOfItemAtPath:(NSString *)path error:(NSError **)error {
+   return [self fileAttributesAtPath:path traverseLink:YES];
+}
+
 -(NSDictionary *)fileAttributesAtPath:(NSString *)path traverseLink:(BOOL)traverse {
     NSMutableDictionary *result=[NSMutableDictionary dictionary];
     struct stat statBuf;
