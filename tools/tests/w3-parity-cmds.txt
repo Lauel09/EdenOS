@@ -1,0 +1,13 @@
+# W3 host/guest parity command list.  Format: NAME|COMMAND
+# Setup (w3-cmdparity.sh) creates these flat inputs in /tmp in both
+# environments before any command runs (no mkdir in the guest yet):
+#   w3-a.txt       "alpha\nbeta\ngamma\n"
+#   w3-t.txt       "hello ravyn world\n"
+#   w3-t.txt.gz    gzip -c of w3-t.txt
+#   w3-rep.txt     "foo\nbar\nfoo\n"
+#   w3-sortme.txt  "b\na\nc\n"
+# NAME must be a shell-safe token; COMMAND is a POSIX-sh command line.
+gzcat|gzcat /tmp/w3-t.txt.gz
+echo|echo hello-parity
+cat|cat /tmp/w3-a.txt
+pwd|cd / && pwd
