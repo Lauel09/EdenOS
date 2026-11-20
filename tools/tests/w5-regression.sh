@@ -5,13 +5,16 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 COORD=/Users/ariya/Documents/ravyn-os-test/coord
 cd "$ROOT" || exit 2
+# Avoid the flaky ACPICPU::start stall under load for every gate boot,
+# including drawshot.sh / wsdrawshot.sh which hard-code their own flags.
+export XNU_BOOT_FAST=1
 SLOT=""
 cleanup() {
     [ -z "$SLOT" ] || { rm -f "$COORD/$SLOT/owner"; rmdir "$COORD/$SLOT" 2>/dev/null || true; }
 }
 trap cleanup EXIT HUP INT TERM
 until mkdir "$COORD/bootslot.1" 2>/dev/null || mkdir "$COORD/bootslot.2" 2>/dev/null; do
-    sleep 20
+    sleep 3
 done
 if [ -f "$COORD/bootslot.1/owner" ] 2>/dev/null; then SLOT=bootslot.2; else SLOT=bootslot.1; fi
 echo W5 > "$COORD/$SLOT/owner"

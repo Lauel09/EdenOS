@@ -96,6 +96,10 @@ SERIAL_EXPECT=""
 INPUT_SCRIPT=""
 TEST_JOB=""
 FAST=0
+# W5: XNU_BOOT_FAST=1 forces --fast for every boot in this shell, so gate
+# scripts that hard-code their own flags (drawshot.sh, wsdrawshot.sh) can
+# avoid the flaky ACPICPU::start stall under host load without being edited.
+[ "${XNU_BOOT_FAST:-0}" = 1 ] && FAST=1
 TRACE=0
 GDBSTUB=0
 STOP_ON=""
