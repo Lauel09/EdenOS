@@ -1046,7 +1046,14 @@ vfs_rootmountalloc_internal(struct vfstable *vfsp, const char *devname)
 
 	mp->mnt_vtable = vfsp;
 	mp->mnt_op = vfsp->vfc_vfsops;
-	mp->mnt_flag = MNT_RDONLY | MNT_ROOTFS;
+	/* Apple SSV mounts / read-only (sealed system) and /private/var writable
+	 * (Data volume); ravynOS stages a single writable HFS volume for both, so
+	 * mount it RW from the start -- the equivalent of Apple's Data volume.
+	 * This lets xnu's vm_swap_create_file() create /private/var/vm/swapfile0
+	 * via vnode_open(O_CREAT) instead of failing EROFS on a RO root.
+	 * Apple: xnu-6153.141.1 bsd/vm/vm_compressor_backing_file.c:63;
+	 *       osfmk/vm/vm_compressor_backing_store.c:1300. */
+	mp->mnt_flag = MNT_ROOTFS;
 	mp->mnt_vnodecovered = NULLVP;
 	//mp->mnt_stat.f_type = vfsp->vfc_typenum;
 	mp->mnt_flag |= vfsp->vfc_flags & MNT_VISFLAGMASK;
