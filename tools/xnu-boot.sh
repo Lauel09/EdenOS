@@ -29,6 +29,10 @@
 #                    wait for REGEX in serial.log before sending --serial-input
 #                    (default: the single-user "# " prompt; use "login: " for
 #                    a multi-user boot)
+#   --input-script FILE
+#                    drive QEMU's PS/2 keyboard/mouse via QMP input-send-event
+#                    (tools/qmp-input.py) so the kernel's polled i8042 driver
+#                    sees real scancodes and mouse packets
 #   --test-job PLIST install a launchd plist (D9b gate) into
 #                    /System/Library/LaunchDaemons; repeatable; not staged by default
 #   --fast           do not put QEMU on efficiency cores (taskpolicy -b)
@@ -87,6 +91,7 @@ OUT="$ROOT/out/arena/boot"
 BOOT_ARGS=""
 SERIAL_INPUT=""
 SERIAL_EXPECT=""
+INPUT_SCRIPT=""
 TEST_JOB=""
 FAST=0
 TRACE=0
@@ -108,6 +113,7 @@ while [ $# -gt 0 ]; do
         --boot-args) BOOT_ARGS=$2; shift 2 ;;
         --serial-input) SERIAL_INPUT=$2; shift 2 ;;
         --serial-expect) SERIAL_EXPECT=$2; shift 2 ;;
+        --input-script) INPUT_SCRIPT=$2; shift 2 ;;
         --test-job) TEST_JOB="$TEST_JOB $2"; shift 2 ;;
         --fast) FAST=1; shift ;;
         --trace) TRACE=1; shift ;;
@@ -147,6 +153,10 @@ done
 if [ -n "$SERIAL_INPUT" ]; then
     [ -f "$SERIAL_INPUT" ] || log_fatal "no such --serial-input file: $SERIAL_INPUT" 2
     command -v python3 >/dev/null 2>&1 || log_fatal "--serial-input needs python3" 2
+fi
+if [ -n "$INPUT_SCRIPT" ]; then
+    [ -f "$INPUT_SCRIPT" ] || log_fatal "no such --input-script file: $INPUT_SCRIPT" 2
+    command -v python3 >/dev/null 2>&1 || log_fatal "--input-script needs python3" 2
 fi
 for job in $TEST_JOB; do
     [ -f "$job" ] || log_fatal "no such --test-job plist: $job" 2
@@ -371,6 +381,10 @@ if [ "$MONSOCK" = 1 ] && [ "$GDB" = 0 ]; then
     rm -f "$OUT/monitor.sock"
     set -- "$@" -monitor unix:"$OUT/monitor.sock",server=on,wait=off
 fi
+if [ -n "$INPUT_SCRIPT" ] && [ "$GDB" = 0 ]; then
+    rm -f "$OUT/qmp.sock"
+    set -- "$@" -qmp unix:"$OUT/qmp.sock",server=on,wait=off
+fi
 if [ "$FAST" = 0 ] && command -v taskpolicy >/dev/null 2>&1; then
     set -- taskpolicy -b "$@"
 fi
@@ -399,6 +413,12 @@ else
     fi
     qpid=$!
     input_pid=""
+    qmp_pid=""
+    if [ -n "$INPUT_SCRIPT" ]; then
+        python3 "$ROOT/tools/qmp-input.py" "$OUT/qmp.sock" "$INPUT_SCRIPT" \
+            > "$OUT/qmp-input.log" 2>&1 &
+        qmp_pid=$!
+    fi
     if [ -n "$SERIAL_INPUT" ]; then
         python3 - "$OUT/serial.sock" "$OUT/serial.log" "$SERIAL_INPUT" "$SECS" "$SERIAL_EXPECT" <<'PY' &
 import re, socket, sys, time
@@ -575,6 +595,11 @@ PY
     if [ -n "$input_pid" ]; then
         kill "$input_pid" 2>/dev/null || true
         wait "$input_pid" 2>/dev/null || true
+    fi
+    if [ -n "$qmp_pid" ]; then
+        kill "$qmp_pid" 2>/dev/null || true
+        wait "$qmp_pid" 2>/dev/null || true
+        qmp_pid=""
     fi
     log_info "QEMU ran ${i}s"
     [ "$INTERACTIVE" = 1 ] && stty sane 2>/dev/null || true

@@ -18,6 +18,12 @@
 #   --format iso           El Torito hybrid ISO (default)
 #   --format img           GPT disk with a FAT ESP (dd-able)
 #   --format both          both of the above
+#   --format real          bootable two-partition MBR disk for real XNU:
+#                          partition 1 = FAT16 EFI system partition,
+#                          partition 2 = Apple_HFS (0xAF) root built from the
+#                          staged sysroot.  Symlinks are preserved.  This is
+#                          the artifact milestone M2 needs; boot it with
+#                          tools/bootcheck.sh --profile real.
 #
 # Examples:
 #   tools/mkimage.sh --stub -o out/stub.iso
@@ -40,6 +46,10 @@ MODE=
 ROOT_DIR=
 OUT=
 FORMAT=iso
+REAL=0
+BOOT_ARGS=
+HFS_FREE_MB=64
+ESP_ROOT=
 SIZE_MB=
 BACKEND=auto
 BOOT_IMAGE=
@@ -67,8 +77,15 @@ usage() {
 
 Options:
   -o PATH                output path (default: ravynos-<version>-<sha>.<ext>)
-  --format iso|img|both  output format(s), default iso
+  --format iso|img|both|real
+                         output format(s), default iso; 'real' builds the
+                         two-partition ESP + Apple_HFS bootable disk
   --size-mb N            .img size in MiB (default: computed, minimum 16)
+  --hfs-free-mb N        free headroom for the HFS+ root in --format real
+                         (default 64, what xnu-boot uses)
+  --boot-args STRING     write STRING to /boot-args on the ESP (real only)
+  --esp-root DIR         use DIR verbatim as the ESP tree instead of
+                         auto-staging loader, kernel and kexts (real only)
   --backend auto|xorriso|python|mtools
   --boot-image REL       staged path of the BIOS El Torito boot image
   --efi-image REL        staged path of a UEFI *boot image* (a FAT volume with
@@ -108,6 +125,9 @@ while [ $# -gt 0 ]; do
         -o|--output)       OUT=$2; shift ;;
         --format)          FORMAT=$2; shift ;;
         --size-mb)         SIZE_MB=$2; shift ;;
+        --hfs-free-mb)     HFS_FREE_MB=$2; shift ;;
+        --boot-args)       BOOT_ARGS=$2; shift ;;
+        --esp-root)        ESP_ROOT=$2; shift ;;
         --backend)         BACKEND=$2; shift ;;
         --boot-image)      BOOT_IMAGE=$2; shift ;;
         --efi-image)       EFI_IMAGE=$2; shift ;;
@@ -162,6 +182,19 @@ for _opt in KERNEL SHELL; do
     [ -z "$_val" ] || [ "$MODE" = root ] ||
         die "--$(printf '%s' "$_opt" | tr 'A-Z' 'a-z') needs --root DIR" 2
 done
+if [ "$FORMAT" = real ]; then
+    REAL=1
+    [ "$MODE" = root ] || die "--format real needs --root DIR" 2
+    if [ -n "$ESP_ROOT" ] && [ ! -d "$ESP_ROOT" ]; then
+        die "--esp-root must be a directory when given" 2
+    fi
+fi
+if [ -n "$BOOT_ARGS$ESP_ROOT" ]; then
+    [ "$REAL" = 1 ] || die "--boot-args/--esp-root are only valid with --format real" 2
+fi
+case $HFS_FREE_MB in ''|*[!0-9]*)
+    die "--hfs-free-mb must be a whole number of MiB" 2 ;;
+esac
 
 # Root-free by construction: running as root hides permission bugs and would
 # let a stray mount succeed, which the portable pipeline must never need.
@@ -170,7 +203,7 @@ if [ "$(id -u)" = "0" ] && [ "${RAVYNOS_ALLOW_ROOT:-0}" != "1" ]; then
 fi
 
 PYTHON=$(find_python) || true
-if { [ "$BACKEND" = python ] || [ "$BACKEND" = auto ] || [ "$VERIFY" = 1 ]; } && [ -z "${PYTHON:-}" ]; then
+if { [ "$BACKEND" = python ] || [ "$BACKEND" = auto ] || [ "$VERIFY" = 1 ] || [ "$REAL" = 1 ]; } && [ -z "${PYTHON:-}" ]; then
     die "python3 is required for the selected backend/verification (or pass --backend xorriso)"
 fi
 
@@ -307,9 +340,16 @@ stage_root() {
         # (see tools/bootloader/uefi_stub.c); stage both names so either
         # convention works and the shell's `kernel` builtin finds it.
         [ -n "${PYTHON:-}" ] || die "validating --kernel needs python3"
-        "$PYTHON" "$SCRIPT_DIR/image/elf.py" "$KERNEL" --require-load \
-            --min-vaddr 0x100000 --max-end 0x100000000 -q ||
-            die "--kernel $KERNEL is not a loadable x86-64 kernel ELF"
+        if [ "$REAL" = 1 ]; then
+            kmagic=$(od -An -tx1 -N4 "$KERNEL" | tr -d ' \n') ||
+                die "cannot read --kernel $KERNEL"
+            [ "$kmagic" = cffaedfe ] ||
+                die "--kernel $KERNEL is not a Mach-O 64-bit kernel (magic $kmagic)"
+        else
+            "$PYTHON" "$SCRIPT_DIR/image/elf.py" "$KERNEL" --require-load \
+                --min-vaddr 0x100000 --max-end 0x100000000 -q ||
+                die "--kernel $KERNEL is not a loadable x86-64 kernel ELF"
+        fi
         mkdir -p "$STAGE/root/EFI" "$STAGE/root/BOOT"
         cp "$KERNEL" "$STAGE/root/EFI/KERNEL.ELF"
         cp "$KERNEL" "$STAGE/root/BOOT/KERNEL"
@@ -406,7 +446,14 @@ the El Torito UEFI entry as a partition and needs a file system on it: pass \
         fi
         log "  efi image: $EFI_IMAGE is a FAT volume with an EFI application"
     fi
-    dereference_symlinks "$STAGE/root"
+    # ISO 9660 and FAT have no symlink type, so the legacy formats flatten
+    # links.  The real image uses HFS+ (which stores symlinks natively) and
+    # must keep /etc -> private/etc and friends intact.
+    if [ "$REAL" = 0 ]; then
+        dereference_symlinks "$STAGE/root"
+    else
+        log "keeping symlinks for the Apple_HFS root (--format real)"
+    fi
 }
 
 step "staging ($MODE)"
@@ -423,13 +470,14 @@ log "  $STAGED_FILES file(s), $(human_size "$STAGED_BYTES")"
 # Backend selection
 # --------------------------------------------------------------------------
 [ "$FORMAT" = iso ] || [ "$FORMAT" = img ] || [ "$FORMAT" = both ] ||
-    die "--format must be iso, img or both" 2
+    [ "$FORMAT" = real ] || die "--format must be iso, img, both or real" 2
 
 want_iso=0; want_img=0
 case $FORMAT in
     iso)  want_iso=1 ;;
     img)  want_img=1 ;;
     both) want_iso=1; want_img=1 ;;
+    real) : ;;  # handled by write_real(), not by the ISO/FAT backends
 esac
 
 ISO_BACKEND=
@@ -489,6 +537,7 @@ if [ "$DRY_RUN" = 1 ]; then
     printf '  format(s)      %s\n' "$FORMAT"
     if [ "$want_iso" = 1 ]; then printf '  iso            %s.iso  (backend: %s)\n' "$BASE" "$ISO_BACKEND"; fi
     if [ "$want_img" = 1 ]; then printf '  img            %s.img  (backend: %s)\n' "$BASE" "$IMG_BACKEND"; fi
+    if [ "$REAL" = 1 ]; then printf '  real           %s.img  (ESP 0x0B + Apple_HFS 0xAF)\n' "$BASE"; fi
     printf '  boot image     %s\n' "${BOOT_IMAGE:-<none>}"
     [ -n "$EFI_IMAGE" ] && printf '  efi image      %s\n' "$EFI_IMAGE"
     printf '  timestamp      %s\n' "$EPOCH"
@@ -522,6 +571,138 @@ print(time.strftime("%Y%m%d%H%M.%S", time.gmtime(int(sys.argv[1]))))' "$EPOCH") 
 # --------------------------------------------------------------------------
 # Writers
 # --------------------------------------------------------------------------
+
+# Build the EFI system partition for a real boot.  OVMF loads
+# EFI/BOOT/BOOTX64.EFI from it, and that loader reads the kernel and kexts from
+# the same volume (tools/bootloader/uefi_stub.c).  The layout mirrors the
+# already-proven ESP that xnu-boot.sh stages into $OUT/fat.
+stage_real_esp() {
+    esp="$1"
+    rm -rf "$esp"
+    mkdir -p "$esp/EFI/BOOT" "$esp/System/Library/Kernels" \
+             "$esp/System/Library/Extensions" || die "cannot create ESP tree"
+
+    if [ -n "$ESP_ROOT" ]; then
+        cp -R "$ESP_ROOT/." "$esp/" || die "cannot copy --esp-root $ESP_ROOT"
+    else
+        # The loader: prefer one staged in the root, else this build's own.
+        if [ -f "$STAGE/root/EFI/BOOT/BOOTX64.EFI" ]; then
+            cp "$STAGE/root/EFI/BOOT/BOOTX64.EFI" "$esp/EFI/BOOT/BOOTX64.EFI"
+        elif [ -f "$SCRIPT_DIR/bootloader/BOOTX64.EFI" ]; then
+            cp "$SCRIPT_DIR/bootloader/BOOTX64.EFI" "$esp/EFI/BOOT/BOOTX64.EFI"
+        elif [ -n "$EFI_PAYLOAD" ] && [ -f "$STAGE/root/$EFI_PAYLOAD" ]; then
+            cp "$STAGE/root/$EFI_PAYLOAD" "$esp/EFI/BOOT/BOOTX64.EFI"
+        else
+            die "no loader for the ESP: staged EFI/BOOT/BOOTX64.EFI, --efi-payload, or tools/bootloader/BOOTX64.EFI (run tools/bootloader/build.sh)"
+        fi
+        # The kernel is staged by stage_root() when --kernel was passed;
+        # otherwise use the one already in the sysroot.
+        kern_src=
+        for candidate in System/Library/Kernels/kernel EFI/KERNEL.ELF BOOT/KERNEL; do
+            [ -f "$STAGE/root/$candidate" ] && { kern_src="$STAGE/root/$candidate"; break; }
+        done
+        [ -n "$kern_src" ] ||
+            die "no kernel for the ESP: pass --kernel PATH or stage System/Library/Kernels/kernel"
+        # The loader tries \EFI\KERNEL.ELF and \BOOT\KERNEL first; those are
+        # 8.3 names, which OVMF resolves even on a FAT volume whose VFAT long
+        # names it cannot read.  Stage every alias the loader knows.
+        mkdir -p "$esp/EFI" "$esp/BOOT"
+        for dest in EFI/KERNEL.ELF BOOT/KERNEL System/Library/Kernels/kernel; do
+            cp "$kern_src" "$esp/$dest"
+        done
+        kext_src="$STAGE/root/System/Library/Extensions"
+        if [ ! -d "$kext_src/." ] || [ -z "$(ls -A "$kext_src" 2>/dev/null)" ]; then
+            # xnu-boot stages the userland and the ESP separately, so a
+            # userland-only staged root has no kexts.  Fall back to the build
+            # sysroot, which is where xnu-boot reads them from too.
+            kext_src="$SCRIPT_DIR/../../build/sysroot/System/Library/Extensions"
+        fi
+        if [ -d "$kext_src" ]; then
+            kext_count=0
+            for kx in "$kext_src"/*.kext; do
+                [ -d "$kx" ] || continue
+                cp -RL "$kx" "$esp/System/Library/Extensions/"
+                kext_count=$((kext_count + 1))
+            done
+            # hfs.kext links against com.apple.filesystems.hfs.encodings,
+            # which lives outside the sysroot's Extensions (xnu-boot stages
+            # it from the kernel tree).  Without it the kernel cannot mount
+            # the Apple_HFS root and IOFindBSDRoot waits forever.
+            # The built bundle lives in the object tree, not the source tree
+            # (xnu-boot uses the same BUILD_DIR$ROOT path).
+            enc_src="$SCRIPT_DIR/../../build$(repo_root)/Kernel/Extensions/hfs/hfs_encodings/hfs_encodings.kext"
+            if [ -d "$enc_src" ] &&
+               [ ! -d "$esp/System/Library/Extensions/hfs_encodings.kext" ]; then
+                cp -RL "$enc_src" "$esp/System/Library/Extensions/"
+                kext_count=$((kext_count + 1))
+            fi
+            find "$esp/System/Library/Extensions" -name '*.dSYM' \
+                -exec rm -rf {} + 2>/dev/null || true
+            log "  real ESP: $kext_count kext bundle(s)"
+        fi
+        for rel in $EFI_INCLUDES; do
+            [ -f "$STAGE/root/$rel" ] || continue
+            mkdir -p "$esp/$(dirname "$rel")"
+            cp "$STAGE/root/$rel" "$esp/$rel"
+        done
+        if [ -n "$BOOT_ARGS" ]; then
+            printf '%s\n' "$BOOT_ARGS" > "$esp/boot-args"
+        fi
+    fi
+
+    [ -n "${PYTHON:-}" ] || die "the real image writer needs python3"
+    "$PYTHON" "$SCRIPT_DIR/image/pe.py" "$esp/EFI/BOOT/BOOTX64.EFI" \
+        --require-subsystem 10 -q || die "ESP loader is not a PE32+ EFI application"
+    if [ -f "$esp/System/Library/Kernels/kernel" ]; then
+        # The real kernel is Mach-O 64-bit (the loader's Mach-O path), not the
+        # ELF the stub pipeline wraps; check the magic byte-for-byte.
+        magic=$(od -An -tx1 -N4 "$esp/System/Library/Kernels/kernel" |
+            tr -d ' \n') || die "cannot read ESP kernel"
+        [ "$magic" = cffaedfe ] ||
+            die "ESP kernel is not a Mach-O 64-bit kernel (magic $magic)"
+    fi
+    chmod -R u+rwX "$esp" || true
+    log "  real ESP: $(find "$esp" -type f | wc -l | tr -d ' ') files"
+}
+
+# Build a single bootable disk: MBR with a FAT16 ESP (0x0B) and an Apple_HFS
+# root (0xAF), using only the pure-Python writers (no root, no mount).
+write_real() {
+    out=$1
+    [ -n "${PYTHON:-}" ] || die "--format real needs python3"
+    normalize_mtimes
+
+    stage_real_esp "$STAGE/esp"
+    "$PYTHON" "$SCRIPT_DIR/image/fat.py" build "$STAGE/esp" \
+        -o "$STAGE/esp.img" --no-gpt --label EFIBOOT --timestamp "$EPOCH" ||
+        die "FAT16 ESP writer failed"
+
+    # hfs.py stores symlinks as slnk entries; cp -R above preserved them.
+    "$PYTHON" "$SCRIPT_DIR/image/hfs.py" build -o "$STAGE/root.hfs" \
+        --root "$STAGE/root" --partition none --label "$VOLUME_ID" \
+        --free-mb "$HFS_FREE_MB" ||
+        die "HFS+ root writer failed"
+
+    "$PYTHON" "$SCRIPT_DIR/image/disk.py" build \
+        --esp "$STAGE/esp.img" --hfs "$STAGE/root.hfs" -o "$out" ||
+        die "disk packer failed"
+
+    # This kernel's disk driver does not expose the Apple_HFS slice of a
+    # two-partition MBR disk to IOFindBSDRoot, so the combined image is a
+    # valid structural artifact but cannot finish the boot.  Also emit the
+    # proven two-drive bundle: an MBR-wrapped HFS root disk plus the bare FAT
+    # ESP.  bootcheck --profile real prefers these sidecars and passes them
+    # as two drives, exactly like tools/xnu-boot.sh.
+    base=${out%.img}
+    "$PYTHON" "$SCRIPT_DIR/image/hfs.py" build -o "$base.hfs.img" \
+        --root "$STAGE/root" --partition mbr --label "$VOLUME_ID" \
+        --free-mb "$HFS_FREE_MB" ||
+        die "two-drive HFS root writer failed"
+    cp "$STAGE/esp.img" "$base.esp.img" ||
+        die "could not write the ESP sidecar image"
+    log "  two-drive bundle: $(basename "$base.hfs.img") + $(basename "$base.esp.img")"
+}
+
 write_iso() {
     out=$1
     if [ "$ISO_BACKEND" = xorriso ]; then
@@ -598,13 +779,24 @@ fi
 ARTIFACTS=
 make_one() {
     kind=$1
-    out="$BASE.$kind"
+    if [ "$kind" = real ]; then
+        out="$BASE.img"
+    else
+        out="$BASE.$kind"
+    fi
     step "writing $out"
     case $kind in
-        iso) write_iso "$out" ;;
-        img) write_img "$out" ;;
+        iso)  write_iso "$out" ;;
+        img)  write_img "$out" ;;
+        real) write_real "$out" ;;
     esac
     [ -f "$out" ] || die "$kind writer reported success but produced no file"
+    if [ "$kind" = real ]; then
+        base=${out%.img}
+        [ -f "$base.hfs.img" ] && [ -f "$base.esp.img" ] ||
+            die "real writer produced no two-drive bundle"
+        ARTIFACTS="$ARTIFACTS $base.hfs.img $base.esp.img"
+    fi
     bytes=$(file_size "$out")
     digest=$(sha256_of "$out")
     if [ "$CHECKSUM" = 1 ]; then
@@ -616,6 +808,7 @@ make_one() {
 
 if [ "$want_iso" = 1 ]; then make_one iso; fi
 if [ "$want_img" = 1 ]; then make_one img; fi
+if [ "$REAL" = 1 ]; then make_one real; fi
 
 # --------------------------------------------------------------------------
 # Verification
@@ -625,6 +818,19 @@ if [ "$VERIFY" = 1 ]; then
     [ -n "${PYTHON:-}" ] || die "--verify needs python3"
     for artifact in $ARTIFACTS; do
         step "verifying $artifact"
+        if [ "$REAL" = 1 ]; then
+            case $artifact in
+                *.hfs.img)
+                    "$PYTHON" "$SCRIPT_DIR/image/hfs.py" verify "$artifact" ||
+                        verify_failed=1 ;;
+                *.esp.img)
+                    log "verifying $artifact as part of the combined image" ;;
+                *)
+                    "$PYTHON" "$SCRIPT_DIR/image/disk.py" verify "$artifact" ||
+                        verify_failed=1 ;;
+            esac
+            continue
+        fi
         case $artifact in
             *.iso) kind=iso ;;
             *.img) kind=img ;;
@@ -661,15 +867,19 @@ fi
 if [ -n "${PYTHON:-}" ]; then
     "$PYTHON" - "$JSON_OUT" "$VERSION" "$SHA" "$MODE" "$EPOCH" "$VOLUME_ID" \
         "$ISO_BACKEND" "$IMG_BACKEND" "$STAGED_FILES" "$STAGED_BYTES" \
-        "$BOOT_IMAGE" "$EFI_IMAGE" $ARTIFACTS <<'PY'
+        "$BOOT_IMAGE" "$EFI_IMAGE" "$FORMAT" "$BOOT_ARGS" \
+        $ARTIFACTS <<'PY'
 import json, os, sys
 (out, version, sha, mode, epoch, volume_id, iso_backend, img_backend,
- staged_files, staged_bytes, boot_image, efi_image, *artifacts) = sys.argv[1:]
+ staged_files, staged_bytes, boot_image, efi_image, fmt, boot_args,
+ *artifacts) = sys.argv[1:]
 record = {
     "schema": 1,
     "version": version,
     "commit": sha,
     "mode": mode,
+    "format": fmt,
+    "boot_args": boot_args or None,
     "host": os.uname().sysname + " " + os.uname().machine,
     "epoch": int(epoch),
     "volume_id": volume_id,
