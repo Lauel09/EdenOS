@@ -1,0 +1,2 @@
+/usr/local/bin/w5-plistprobe /usr/local/bin/w5-plists/binary.plist /usr/local/bin/w5-plists/empty.plist /usr/local/bin/w5-plists/malformed-dash.plist /usr/local/bin/w5-plists/nested.plist /usr/local/bin/w5-plists/openstep.plist /usr/local/bin/w5-plists/xml.plist
+echo "W5PLIST-$((6*7))-DONE"

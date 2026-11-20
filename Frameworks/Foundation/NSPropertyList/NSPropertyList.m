@@ -7,11 +7,99 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSPropertyList.h>
 #import <Foundation/NSRaise.h>
+#import <Foundation/NSData.h>
+#import <Foundation/NSString.h>
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSArray.h>
+#import <Foundation/NSNumber.h>
+#import <Foundation/NSDate.h>
+#import <Foundation/NSNull.h>
+#import <Foundation/NSException.h>
 #import "NSPropertyListWriter_xml1.h"
 #import "NSPropertyListWriter_vintage.h"
-#import "NSPropertyListReader_xml1.h"
-#import "NSPropertyListReader_vintage.h"
-#import "NSPropertyListReader_binary1.h"
+#import <CoreFoundation/CoreFoundation.h>
+#import <Foundation/CFUID.h>
+#include <stdlib.h>
+
+/* CF's binary reader returns keyed-archiver UIDs as a private CF type; the
+ * GNUstep NSKeyedUnarchiver expects ravyn's CFUID ObjC class for them. */
+extern CFTypeID _CFKeyedArchiverUIDGetTypeID(void);
+extern uint32_t _CFKeyedArchiverUIDGetValue(const void *uid);
+
+/* Apple: NSPropertyListSerialization is a thin wrapper over CFPropertyList on
+ * macOS.  The GNUstep readers we inherited differ from CF on binary plists,
+ * dates and error handling; route through CFPropertyListCreateWithData so a
+ * binary, XML or old-style plist has exactly the same success/failure result
+ * as CF on the host.  Convert the CF graph into Foundation objects because
+ * this Foundation uses GNUstep map tables, not CF-backed toll-free objects. */
+static id W5CFToFoundation(CFTypeRef cf) {
+    if (cf == NULL) return nil;
+
+    CFTypeID type = CFGetTypeID(cf);
+    if (type == CFDictionaryGetTypeID()) {
+        CFDictionaryRef dict = (CFDictionaryRef)cf;
+        CFIndex count = CFDictionaryGetCount(dict);
+        const void **keys = (const void **)calloc(count > 0 ? count : 1, sizeof(void *));
+        const void **vals = (const void **)calloc(count > 0 ? count : 1, sizeof(void *));
+        CFDictionaryGetKeysAndValues(dict, keys, vals);
+        NSMutableDictionary *result = [NSMutableDictionary dictionaryWithCapacity:count];
+        for (CFIndex i = 0; i < count; i++) {
+            id key = W5CFToFoundation(keys[i]);
+            id value = W5CFToFoundation(vals[i]);
+            if (key != nil && value != nil) [result setObject:value forKey:key];
+        }
+        free(keys);
+        free(vals);
+        return result;
+    }
+    if (type == CFArrayGetTypeID()) {
+        CFArrayRef array = (CFArrayRef)cf;
+        CFIndex count = CFArrayGetCount(array);
+        NSMutableArray *result = [NSMutableArray arrayWithCapacity:count];
+        for (CFIndex i = 0; i < count; i++) {
+            id item = W5CFToFoundation(CFArrayGetValueAtIndex(array, i));
+            if (item != nil) [result addObject:item];
+        }
+        return result;
+    }
+    if (type == CFStringGetTypeID()) {
+        CFStringRef string = (CFStringRef)cf;
+        CFIndex length = CFStringGetLength(string);
+        UniChar *buffer = (UniChar *)calloc(length > 0 ? length : 1, sizeof(UniChar));
+        CFStringGetCharacters(string, CFRangeMake(0, length), buffer);
+        NSString *result = [NSString stringWithCharacters:buffer length:length];
+        free(buffer);
+        return result;
+    }
+    if (type == CFNumberGetTypeID()) {
+        CFNumberRef number = (CFNumberRef)cf;
+        if (CFNumberIsFloatType(number)) {
+            double value = 0.0;
+            if (CFNumberGetValue(number, kCFNumberDoubleType, &value))
+                return [NSNumber numberWithDouble:value];
+        } else {
+            long long value = 0;
+            if (CFNumberGetValue(number, kCFNumberLongLongType, &value))
+                return [NSNumber numberWithLongLong:value];
+        }
+        return nil;
+    }
+    if (type == CFBooleanGetTypeID())
+        return [NSNumber numberWithBool:CFBooleanGetValue((CFBooleanRef)cf)];
+    if (type == CFDataGetTypeID()) {
+        CFDataRef data = (CFDataRef)cf;
+        return [NSData dataWithBytes:CFDataGetBytePtr(data) length:CFDataGetLength(data)];
+    }
+    if (type == CFDateGetTypeID())
+        return [NSDate dateWithTimeIntervalSinceReferenceDate:
+                CFDateGetAbsoluteTime((CFDateRef)cf)];
+    if (type == CFNullGetTypeID())
+        return [NSNull null];
+    if (type == _CFKeyedArchiverUIDGetTypeID())
+        return [[[CFUID alloc] initWithUnsignedLongLong:
+                 _CFKeyedArchiverUIDGetValue(cf)] autorelease];
+    return nil;
+}
 
 @implementation NSPropertyListSerialization
 
@@ -37,30 +125,50 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 +propertyListFromData:(NSData *)data mutabilityOption:(NSPropertyListMutabilityOptions)mutability format:(NSPropertyListFormat *)format errorDescription:(NSString **)errorDescriptionp {
-   id result;
-	
-	@try{
+   if (data == nil) return nil;
 
-   if((result=[NSPropertyListReader_xml1 propertyListFromData:data])!=nil){
-    if(format)*format=NSPropertyListXMLFormat_v1_0;
-    return result;
+   CFDataRef cfData = CFDataCreate(kCFAllocatorDefault,
+       (const UInt8 *)[data bytes], (CFIndex)[data length]);
+   if (cfData == NULL) return nil;
+
+   CFOptionFlags options = kCFPropertyListImmutable;
+   if (mutability & NSPropertyListMutableContainers)
+       options = kCFPropertyListMutableContainers;
+   if (mutability & NSPropertyListMutableContainersAndLeaves)
+       options = kCFPropertyListMutableContainersAndLeaves;
+
+   CFPropertyListFormat cfFormat = kCFPropertyListBinaryFormat_v1_0;
+   CFErrorRef error = NULL;
+   CFPropertyListRef plist = CFPropertyListCreateWithData(
+       kCFAllocatorDefault, cfData, options, &cfFormat, &error);
+   CFRelease(cfData);
+
+   id result = nil;
+   if (plist != NULL) {
+       result = W5CFToFoundation(plist);
+       CFRelease(plist);
+       if (result != nil) {
+           if (format) {
+               switch (cfFormat) {
+                   case kCFPropertyListOpenStepFormat:
+                       *format = NSPropertyListOpenStepFormat; break;
+                   case kCFPropertyListXMLFormat_v1_0:
+                       *format = NSPropertyListXMLFormat_v1_0; break;
+                   case kCFPropertyListBinaryFormat_v1_0:
+                       *format = NSPropertyListBinaryFormat_v1_0; break;
+               }
+           }
+           return result;
+       }
    }
-   
-   if((result=[NSPropertyListReader_binary1 propertyListFromData:data])!=nil){
-    if(format)*format=NSPropertyListBinaryFormat_v1_0;
-    return result;
-   }
-   
-   if((result=[NSPropertyListReader_vintage propertyListFromData:data])!=nil){
-    if(format)*format=NSPropertyListOpenStepFormat;
-    return result;
-   }
-}
-	@catch (NSException* e) {
-		return nil;	
-	}
-	
-   
+
+   /* Do not ask CFError for a formatted description here: on a malformed or
+    * zero-length plist that path can recurse back into plist loading via CF
+    * preferences and stall early boot.  Apple's callers treat the description
+    * as diagnostic-only; a fixed string is sufficient and never blocks. */
+   if (errorDescriptionp != NULL)
+       *errorDescriptionp = @"The data is not a valid property list";
+   if (error != NULL) CFRelease(error);
    return nil;
 }
 
