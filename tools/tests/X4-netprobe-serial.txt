@@ -1,0 +1,2 @@
+/usr/local/bin/X4netprobe
+echo "X4NETPROBE-$((6*7))-DONE"

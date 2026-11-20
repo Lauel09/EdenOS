@@ -302,7 +302,9 @@ if [ "$USE_ROOT" = 1 ]; then
         mkdir -p "$ROOT_STAGE/private/var/log/asl" "$ROOT_STAGE/private/var/db" \
             "$ROOT_STAGE/private/var/root" "$ROOT_STAGE/private/var/empty"
         # D12: user and group databases (getpwuid() for NSHomeDirectory etc.).
-        for f in master.passwd passwd group; do
+        # X4: /etc/hosts (Apple's exact file) so getaddrinfo("localhost")
+        # resolves via libsystem_info's file_module (/etc/hosts) on the guest.
+        for f in master.passwd passwd group hosts; do
             [ -f "$ROOT/BSD/etc/$f" ] && cp -f "$ROOT/BSD/etc/$f" "$ROOT_STAGE/private/etc/$f"
         done
         chmod 600 "$ROOT_STAGE/private/etc/master.passwd" 2>/dev/null || true
