@@ -26,7 +26,9 @@ LDFLAGS += --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -fuse-ld=${LD}
 
 PROG_CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-        -DS_IRWXUGO=ACCESSPERMS -DNO_UTIME -DO_BINARY=0 -I${.CURDIR}/src/lib
+        -DGNU_STANDARD=0 -DS_IRWXUGO=ACCESSPERMS -DNO_UTIME -DO_BINARY=0 \
+        -D__GETOPT_PREFIX="" -D__getopt_argv_const="const" \
+        -I${.CURDIR}/src/lib
 PROG_LDFLAGS = ${LDFLAGS} -L${SYSROOT_DIR}/usr/lib -lgzip
 PROG_SRCS = src/bits.c \
         src/crypt.c \

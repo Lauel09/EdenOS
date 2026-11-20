@@ -106,7 +106,8 @@ int main(int argc, char* argv[])
 	else {
 
 		/* no options: print all */
-		printf("ProductName: %s\nProductVersion: %s\nBuildVersion: %s\n\n",
+		/* Apple: shell_cmds/sw_vers.c -- tab-aligned, no trailing blank. */
+		printf("ProductName:\t\t%s\nProductVersion:\t\t%s\nBuildVersion:\t\t%s\n",
 			prodName, prodVer, prodBuild);
 	}
 
