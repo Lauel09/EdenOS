@@ -6,6 +6,16 @@
 #   bootcheck.sh <image.iso|image.img> [options]
 #
 # Options:
+#   --profile real      boot the two-partition image from `mkimage --format
+#                       real`: OVMF, -cpu Penryn, virtio-rng, 420 s timeout,
+#                       line-anchored regexes on a CR/ANSI-cleaned serial log,
+#                       panic/crashed: forbidden, plus a bootlog.py verdict
+#   --expect-regex RE   ERE that must appear on the cleaned serial log
+#                       (repeatable; all must appear unless --expect-any)
+#   --forbid-regex RE   ERE that must NOT appear (repeatable)
+#   --cpu MODEL         -cpu MODEL (real profile defaults to Penryn)
+#   --bootlog           run tools/bootlog.py and print its verdict
+#   --serial-expect RE  wait for this regex in serial.log before typing --send
 #   --expect MARKER     marker that must appear on the serial console
 #                       (repeatable; all must appear unless --expect-any).
 #                       Default: RAVYNOS-BOOTCHECK-STUB-OK
@@ -62,6 +72,14 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
 IMAGE=
 EXPECT=
+PROFILE=
+bootlog_verdict=
+EXPECT_RE=
+FORBID_RE=
+REAL=0
+CPU=${BOOTCHECK_CPU:-}
+BOOTLOG=0
+SERIAL_EXPECT=
 TIMEOUT=${BOOTCHECK_TIMEOUT:-60}
 MEM=${BOOTCHECK_MEM:-2G}
 DISK_IF=${BOOTCHECK_DISK_IF:-virtio}
@@ -90,6 +108,14 @@ $1"; fi
 while [ $# -gt 0 ]; do
     case "$1" in
         --expect)     add_expect "$2"; shift ;;
+        --expect-regex)  EXPECT_RE="${EXPECT_RE:+$EXPECT_RE
+}$2"; shift ;;
+        --forbid-regex)  FORBID_RE="${FORBID_RE:+$FORBID_RE
+}$2"; shift ;;
+        --profile)    PROFILE=$2; shift ;;
+        --cpu)        CPU=$2; shift ;;
+        --bootlog)    BOOTLOG=1 ;;
+        --serial-expect) SERIAL_EXPECT=$2; shift ;;
         --milestones) for m in $MILESTONES; do add_expect "$m"; done ;;
         --expect-any) EXPECT_ANY=1 ;;
         --timeout)    TIMEOUT=$2; shift ;;
@@ -116,6 +142,32 @@ while [ $# -gt 0 ]; do
     shift
 done
 
+# The real profile boots the two-partition image produced by
+# `mkimage.sh --format real` exactly as xnu-boot.sh does: OVMF, -cpu Penryn
+# (XNU checks the Intel vendor), virtio-rng for the entropy gate, enough time
+# for fsck and launchd, and line-anchored markers on a cleaned serial log.
+case $PROFILE in
+    "")
+        ;;
+    real)
+        REAL=1
+        UEFI=1
+        MACHINE=${MACHINE:-q35}
+        CPU=${CPU:-Penryn}
+        TIMEOUT=${BOOTCHECK_TIMEOUT:-420}
+        BOOTLOG=1
+        DISK_IF=${BOOTCHECK_DISK_IF:-virtio}
+        [ -n "$EXPECT" ] || EXPECT="RAVYNOS-LOADER-OK"
+        [ -n "$EXPECT_RE" ] || EXPECT_RE='^BSD root: .*s[0-9]+
+^hfs: mounted .* on device'
+        [ -n "$FORBID_RE" ] || FORBID_RE='^panic\(
+crashed:'
+        ;;
+    *)
+        printf 'bootcheck: unknown profile: %s (try real)\n' "$PROFILE" >&2
+        exit 2 ;;
+esac
+
 [ -n "$IMAGE" ] || { printf 'usage: bootcheck.sh <image> [options]\n' >&2; exit 2; }
 [ -f "$IMAGE" ] || { printf 'bootcheck: no such image: %s\n' "$IMAGE" >&2; exit 2; }
 [ -n "$EXPECT" ] || EXPECT=RAVYNOS-BOOTCHECK-STUB-OK
@@ -141,6 +193,9 @@ else
     mkdir -p "$OUTDIR" || exit 2
 fi
 LOG="$OUTDIR/serial.log"
+CLEAN_LOG="$OUTDIR/serial.log.clean"
+PAT_FILE="$OUTDIR/expect.patterns"
+FORBID_FILE="$OUTDIR/forbid.patterns"
 QEMU_LOG="$OUTDIR/qemu.log"
 SHOT="$OUTDIR/screenshot.ppm"
 MON="$OUTDIR/monitor.sock"
@@ -255,25 +310,39 @@ fi
 # needed for anything except the deliberately word-split QEMU_FLAGS.
 # --------------------------------------------------------------------------
 set -- -m "$MEM"
-MACHINE=${BOOTCHECK_MACHINE:-}
+MACHINE=${BOOTCHECK_MACHINE:-${MACHINE:-}}
 if [ -z "$MACHINE" ] && [ "$UEFI" = 1 ]; then
     MACHINE=q35
 fi
 [ -n "$MACHINE" ] && set -- "$@" -machine "$MACHINE"
+[ -n "$CPU" ] && set -- "$@" -cpu "$CPU"
+[ "$REAL" = 1 ] && set -- "$@" -device virtio-rng-pci
 if [ -n "$KERNEL" ]; then
     [ -f "$KERNEL" ] || { printf 'bootcheck: no such kernel: %s\n' "$KERNEL" >&2; exit 2; }
     set -- "$@" -kernel "$KERNEL"
     [ -n "$APPEND" ] && set -- "$@" -append "$APPEND"
 else
-    case $IMAGE in
-        *.img|*.raw) set -- "$@" -drive "file=$IMAGE,format=raw,if=$DISK_IF" ;;
-        *)           set -- "$@" -cdrom "$IMAGE" -boot d ;;
-    esac
+    # mkimage --format real emits a two-drive bundle beside the combined
+    # image: ESP first (where OVMF boots the loader), HFS root second.  That
+    # is the layout xnu-boot.sh uses and the one this kernel mounts.
+    bundle_base=${IMAGE%.img}
+    if [ "$REAL" = 1 ] && [ -f "$bundle_base.esp.img" ] &&
+       [ -f "$bundle_base.hfs.img" ]; then
+        set -- "$@" -drive "file=$bundle_base.esp.img,format=raw" \
+                    -drive "file=$bundle_base.hfs.img,format=raw"
+        log "bootcheck: two-drive bundle ($bundle_base.esp.img + $bundle_base.hfs.img)"
+    else
+        case $IMAGE in
+            *.img|*.raw) set -- "$@" -drive "file=$IMAGE,format=raw,if=$DISK_IF" ;;
+            *)           set -- "$@" -cdrom "$IMAGE" -boot d ;;
+        esac
+    fi
 fi
 [ -n "$ACCEL" ] && set -- "$@" -accel "$ACCEL"
 [ -n "$FW" ] && set -- "$@" -drive "if=pflash,format=raw,readonly=on,file=$FW"
 [ -n "$FW_VARS" ] && set -- "$@" -drive "if=pflash,format=raw,file=$FW_VARS"
 set -- "$@" -display none -monitor "unix:$MON,server,nowait" -no-reboot
+if [ "$REAL" = 1 ]; then set -- "$@" -no-shutdown; fi
 if [ -n "$SEND_FILE" ]; then
     # A socket, not a file: a file-backed serial port is output-only, so a
     # prompt could never be answered.  QEMU listens, the driver below
@@ -289,10 +358,11 @@ fi
 SERIAL_PID=
 if [ -n "$SEND_FILE" ]; then
     PY=$(find_python) || { printf 'bootcheck: --send needs python3\n' >&2; exit 2; }
-    "$PY" - "$SERIAL_SOCK" "$LOG" "$SEND_FILE" "$SEND_DELAY" "$SEND_INTERVAL" <<'PY' &
-import socket, sys, time
+    "$PY" - "$SERIAL_SOCK" "$LOG" "$SEND_FILE" "$SEND_DELAY" "$SEND_INTERVAL" \
+        "$SERIAL_EXPECT" <<'PY' &
+import os, re, socket, sys, time
 
-sock_path, log_path, script, initial, interval = sys.argv[1:6]
+sock_path, log_path, script, initial, interval, expect_re = sys.argv[1:7]
 initial, interval = float(initial), float(interval)
 
 lines = []
@@ -321,6 +391,18 @@ sock.setblocking(False)
 
 log = open(log_path, "ab", buffering=0)
 start = time.time()
+if expect_re:
+    pattern = re.compile(expect_re.encode(), re.MULTILINE)
+    deadline = start + 180
+    while time.time() < deadline:
+        try:
+            with open(log_path, "rb") as lf:
+                if pattern.search(lf.read()):
+                    break
+        except OSError:
+            pass
+        time.sleep(0.1)
+    start = time.time()   # the delay starts when the prompt actually appears
 sent = 0
 next_send = start + initial
 while True:
@@ -361,6 +443,56 @@ cleanup() {
     return 0
 }
 trap cleanup EXIT INT TERM
+
+# Real guest output contains CR and ANSI colour escapes, and the serial driver
+# echoes typed commands before their output.  Match regex expectations against
+# a cleaned copy, line-anchored, so an echoed "echo MARKER" cannot pass a gate.
+clean_log() {
+    PY=$(find_python) || return 1
+    "$PY" - "$LOG" "$CLEAN_LOG" <<'PY' 2>/dev/null || return 1
+import re, sys
+raw = open(sys.argv[1], "rb").read().decode("utf-8", "replace")
+raw = raw.replace("\r", "")
+raw = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", raw)
+open(sys.argv[2], "w", encoding="utf-8").write(raw)
+PY
+}
+
+check_expect() {
+    found=0
+    missing=
+    forbid_hit=
+    for m in $EXPECT; do
+        if grep -Fq -- "$m" "$LOG" 2>/dev/null; then
+            found=$((found + 1))
+        else
+            missing="$missing $m"
+        fi
+    done
+    if [ -n "$EXPECT_RE$FORBID_RE" ]; then
+        clean_log || true
+        if [ -n "$EXPECT_RE" ]; then
+            printf '%s\n' "$EXPECT_RE" > "$PAT_FILE"
+            while IFS= read -r re; do
+                [ -z "$re" ] && continue
+                if grep -Eq -- "$re" "$CLEAN_LOG" 2>/dev/null; then
+                    found=$((found + 1))
+                else
+                    missing="$missing <$re>"
+                fi
+            done < "$PAT_FILE"
+        fi
+        if [ -n "$FORBID_RE" ]; then
+            printf '%s\n' "$FORBID_RE" > "$FORBID_FILE"
+            while IFS= read -r re; do
+                [ -z "$re" ] && continue
+                if grep -Eq -- "$re" "$CLEAN_LOG" 2>/dev/null; then
+                    forbid_hit="$forbid_hit <$re>"
+                fi
+            done < "$FORBID_FILE"
+        fi
+    fi
+}
 
 # True while the guest is running.
 #
@@ -430,15 +562,8 @@ while :; do
         lines_shown=$total
     fi
 
-    found=0
-    missing=
-    for m in $EXPECT; do
-        if grep -Fq -- "$m" "$LOG" 2>/dev/null; then
-            found=$((found + 1))
-        else
-            missing="$missing $m"
-        fi
-    done
+    check_expect
+    if [ -n "$forbid_hit" ]; then break; fi
     if [ "$EXPECT_ANY" = 1 ] && [ "$found" -gt 0 ]; then break; fi
     if [ "$EXPECT_ANY" = 0 ] && [ -z "$missing" ]; then break; fi
 
@@ -473,7 +598,9 @@ fi
 # that can change the verdict.
 # --------------------------------------------------------------------------
 poll_pass=0
-if [ "$EXPECT_ANY" = 1 ]; then
+if [ -n "$forbid_hit" ]; then
+    poll_pass=0
+elif [ "$EXPECT_ANY" = 1 ]; then
     [ "$found" -gt 0 ] && poll_pass=1
 else
     [ -z "$missing" ] && poll_pass=1
@@ -507,20 +634,24 @@ finished=1
 # --------------------------------------------------------------------------
 # Verdict
 # --------------------------------------------------------------------------
-found=0
-missing=
-for m in $EXPECT; do
-    if grep -Fq -- "$m" "$LOG" 2>/dev/null; then
-        found=$((found + 1))
-    else
-        missing="$missing $m"
-    fi
-done
+check_expect
 
-if [ "$EXPECT_ANY" = 1 ]; then
+if [ -n "$forbid_hit" ]; then
+    pass=0
+elif [ "$EXPECT_ANY" = 1 ]; then
     [ "$found" -gt 0 ] && pass=1 || pass=0
 else
     [ -z "$missing" ] && pass=1 || pass=0
+fi
+
+if [ "$BOOTLOG" = 1 ]; then
+    PY=$(find_python) || PY=
+    if [ -n "$PY" ]; then
+        "$PY" "$SCRIPT_DIR/bootlog.py" --quiet --goal shell "$OUTDIR" >"$OUTDIR/bootlog.txt" 2>&1 ||
+            warn "bootlog: $(tail -1 "$OUTDIR/bootlog.txt" 2>/dev/null)"
+        bootlog_verdict=$(tail -1 "$OUTDIR/bootlog.txt" 2>/dev/null)
+        log "bootcheck: $bootlog_verdict"
+    fi
 fi
 
 if [ "$pass" = 1 ]; then
@@ -530,6 +661,10 @@ if [ "$pass" = 1 ]; then
     printf '%sBOOTCHECK PASS%s: %s(accel %s)\n' \
         "$C_GREEN" "$C_RESET" "$seen" "${ACCEL:-tcg}"
     rc=0
+elif [ -n "$forbid_hit" ]; then
+    printf '%sBOOTCHECK FAIL%s: forbidden pattern(s):%s\n' \
+        "$C_RED" "$C_RESET" "$forbid_hit"
+    rc=1
 elif [ "$running" = 0 ]; then
     printf '%sBOOTCHECK FAIL%s: QEMU exited (status %s) before:%s\n' \
         "$C_RED" "$C_RESET" "$QSTATUS" "${missing:- (marker)}"
@@ -572,13 +707,18 @@ if [ -n "$JSON_OUT" ]; then
         "$PY" - "$JSON_OUT" "$IMAGE" "$rc" "$elapsed" "${ACCEL:-tcg}" \
             "$QSTATUS" "$LOG" "$QEMU_LOG" "$missing" "$markers_arg" \
             "$SCREENSHOT" "$SHOT" "$json_sent" "$POST_LOG" "$post_dumped" \
+            "$PROFILE" "$forbid_hit" "$bootlog_verdict" \
             <<'PY' || warn "could not write $JSON_OUT"
 import json, os, sys
 (out, image, rc, elapsed, accel, qstatus, log, qemu_log, missing,
- markers_arg, screenshot, shot, post_log, post_dumped) = sys.argv[1:]
+ markers_arg, screenshot, shot, json_sent, post_log, post_dumped, profile,
+ forbidden, bootlog_verdict) = sys.argv[1:]
 record = {
     "schema": 1,
     "image": os.path.abspath(image),
+    "profile": profile or "stub",
+    "forbidden": forbidden.split(),
+    "bootlog": bootlog_verdict or None,
     "image_bytes": os.path.getsize(image),
     "verdict": "pass" if rc == "0" else "fail",
     "expectations": [m for m in markers_arg.split("\x01") if m],

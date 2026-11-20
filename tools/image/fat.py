@@ -185,23 +185,24 @@ def short_name_for(name: str, used: set[bytes]) -> tuple[bytes, bool]:
 def lfn_entry_count(name: str) -> int:
     """How many 13-character long-name entries a name occupies."""
     n = len(name.encode("utf-16-le")) // 2
-    return (n + (1 if n % 13 == 0 else 0) + 12) // 13
+    return (n + 1 + 12) // 13   # name + one NUL terminator
 
 
 def lfn_entries(name: str, short_name: bytes) -> list[bytes]:
     """VFAT long-name entries for ``name``, in on-disk order.
 
-    Per the FAT specification the final entry is padded with 0xFFFF, and a NUL
-    terminator is included only when the name length is an exact multiple of
-    13 code units.  Both Linux's vfat driver and UEFI's FAT driver read that
-    form; padding with 0x0000 instead (which some writers do) leaves readers
-    that do not trim at NUL -- pyfatfs among them -- with a name full of NULs.
+    The FAT spec terminates a long name with 0x0000 and then pads the rest of
+    the final slot with 0xFFFF.  The old writer only emitted the terminator
+    when the name was an exact multiple of 13 code units; otherwise it padded
+    straight with 0xFFFF.  Linux's vfat driver trims at the first 0xFFFF, but
+    OVMF's FAT driver does not -- it showed names like ``System???????`` and
+    could not resolve ``\\System\\Library\\Extensions`` on the ESP, so the
+    loader staged zero kexts and XNU panicked with "no ACPI driver".
     """
     checksum = lfn_checksum(short_name)
     encoded = name.encode("utf-16-le")
     units = [encoded[i:i + 2] for i in range(0, len(encoded), 2)]
-    if len(units) % 13 == 0:
-        units.append(b"\x00\x00")
+    units.append(b"\x00\x00")
     while len(units) % 13:
         units.append(b"\xff\xff")
     chunks = [b"".join(units[i:i + 13]) for i in range(0, len(units), 13)]

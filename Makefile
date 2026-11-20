@@ -50,7 +50,7 @@ MAKEOBJDIRPREFIX = ${ROOT_BINARY_DIR}
 # Frameworks (CoreFoundation) must finish before BSD.  Frameworks itself
 # depends on Libraries (see below).
 world: version Developer Kernel Libraries/libfirehose_kernel Libraries \
-	Frameworks BSD zsh cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest d16appkit windowserver
+	Frameworks BSD zsh cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest d16fbprobe evdevtest d16appkit windowserver
 
 # zsh -> sysroot /bin/zsh (BSD/usr.bin/zsh is not in the BSD SUBDIR; it cross-
 # builds with autoconf in its own objdir).
@@ -249,6 +249,26 @@ ${SYSROOT_DIR}/usr/local/bin/d14fbtest: ${D14FBTEST_SRC} Libraries
 	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${D14FBTEST_SRC}
 
 d14fbtest: ${SYSROOT_DIR}/usr/local/bin/d14fbtest
+
+# D16: read a single /dev/fb pixel back to the serial console.  Used before
+# and after WindowServer draws to prove the compositor replaced the pixels
+# that d14drawtest left behind.  Plain LibSystem C like d14fbtest.
+D16FBPROBE_SRC = ${ROOT_SOURCE_DIR}/tools/tests/d16fbprobe.c
+${SYSROOT_DIR}/usr/local/bin/d16fbprobe: ${D16FBPROBE_SRC} Libraries
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${D16FBPROBE_SRC}
+
+d16fbprobe: ${SYSROOT_DIR}/usr/local/bin/d16fbprobe
+
+# Input: exercise the /dev/input/event0 queue (write hook + poll + read).
+EVDEVTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/evdevtest.c
+${SYSROOT_DIR}/usr/local/bin/evdevtest: ${EVDEVTEST_SRC} Libraries
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${EVDEVTEST_SRC}
+
+evdevtest: ${SYSROOT_DIR}/usr/local/bin/evdevtest
 
 # D14: CoreGraphics/Onyx2D draws into /dev/fb.  -F sysroot so the real
 # Foundation binary resolves (the SDK's Foundation.tbd is Apple's stub).
