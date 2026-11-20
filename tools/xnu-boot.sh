@@ -455,6 +455,8 @@ else
         "$@" &
     fi
     qpid=$!
+    # X4 boot-time: firmware start epoch for the firmware->login: measurement.
+    log_info "QEMU-START epoch=$(date +%s)"
     input_pid=""
     qmp_pid=""
     if [ -n "$INPUT_SCRIPT" ]; then
@@ -494,6 +496,9 @@ while time.time() < deadline:
         data = b""
     if prompt.search(data):
         seen = True
+        # X4 boot-time: record when the console prompt (login:/shell) appeared
+        # so firmware->login: can be measured from host.log timestamps.
+        print("SERIAL-EXPECT-MATCHED epoch=%d" % int(time.time()), flush=True)
         break
     time.sleep(0.25)
 if not seen:
