@@ -122,3 +122,13 @@ __pycache__/
 # Compiler -MMD dependency file from a dyld build run
 # (Libraries/dyld/testing/build_ninja.py:404).
 /Libraries/dyld/glue.d
+out/
+a.out
+*.debug
+*.full
+*.pieo
+.depend*
+BSD/bin/launchctl/launchctl
+BSD/bin/launchctl/launchctl.1.gz
+Frameworks/OpenGL/include/include
+__pycache__/
