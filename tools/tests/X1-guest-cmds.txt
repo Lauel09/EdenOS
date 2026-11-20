@@ -1,0 +1,16 @@
+# X1 in-guest gate: the new parity rows, compact enough for the serial tty.
+# The full 38-row table is checked host-side by X1-localparity.sh; W3 proved
+# its 28 baseline rows in-guest.  Each row here is a tool X1 ports/enables.
+nl|nl /tmp/w3-a.txt
+wc|wc -l /tmp/w3-a.txt
+tr|tr a-z A-Z < /tmp/w3-t.txt
+uniq|uniq /tmp/w3-rep.txt
+paste|paste -sd, /tmp/w3-a.txt
+join|join /tmp/w3-j1 /tmp/w3-j2
+fold|fold -w 5 /tmp/w3-t.txt
+rev|rev /tmp/w3-t.txt
+comm|comm /tmp/w3-c1 /tmp/w3-c2
+stat|stat -f '%N %z' /tmp/w3-a.txt
+du|du -k /tmp/w3-a.txt
+sysctl|sysctl kern.ostype kern.osrelease hw.ncpu hw.memsize
+awk|awk '{s+=$1} END{print s}' /tmp/w3-nums.txt
