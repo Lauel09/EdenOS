@@ -28,6 +28,10 @@ extern int CGSOrderWindow(CGSConnectionID cid, CGSWindowID wid, int place,
                           CGSWindowID otherWid);
 extern int CGSGetWindowOwner(CGSConnectionID cid, CGSWindowID wid,
                              CGSConnectionID *owner);
+extern int CGSGetWindowAlpha(CGSConnectionID cid, CGSWindowID wid, float *alpha);
+extern int CGSGetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, float *opacity);
+extern int CGSGetWindowDepth(CGSConnectionID cid, CGSWindowID wid, int *depth);
+extern int CGSDefaultKeyboardID(void);
 /* Public Quartz API (CoreGraphics.framework), level constants. */
 typedef int CGWindowLevel;
 typedef enum {
@@ -63,6 +67,19 @@ int main(void)
     printf("CGS_MOVE_INVALID=%d\n", CGSMoveWindow(main_cid, 0, 1.0, 2.0));
     printf("CGS_ORDER_INVALID=%d\n", CGSOrderWindow(main_cid, 0, 0, 0));
     printf("CGS_SETLEVEL_INVALID=%d\n", CGSSetWindowLevel(main_cid, 0, 0));
+
+    /* Rank-4 CG.tbd query symbols.  Print booleans/ints so the host and the
+     * guest cannot differ on float formatting (host probe: invalid window
+     * returns 0; Alpha zeroes its output, Opacity/Depth leave it alone). */
+    float alpha = -7.f, opacity = -7.f;
+    int depth = -7;
+    printf("CGS_ALPHA_RC=%d\n", CGSGetWindowAlpha(main_cid, 0, &alpha));
+    printf("CGS_ALPHA_ZERO=%d\n", alpha == 0.f);
+    printf("CGS_OPACITY_RC=%d\n", CGSGetWindowOpacity(main_cid, 0, &opacity));
+    printf("CGS_OPACITY_UNCHANGED=%d\n", opacity == -7.f);
+    printf("CGS_DEPTH_RC=%d\n", CGSGetWindowDepth(main_cid, 0, &depth));
+    printf("CGS_DEPTH_UNCHANGED=%d\n", depth == -7);
+    printf("CGS_DEFAULT_KEYBOARD_ID=%d\n", CGSDefaultKeyboardID());
 
     CGSWindowID list[8];
     int count = -1;

@@ -59,6 +59,10 @@ int SLSOrderWindow(CGSConnectionID cid, CGSWindowID wid,
                    CGSWindowOrderingMode place, CGSWindowID otherWid);
 int SLSGetWindowOwner(CGSConnectionID cid, CGSWindowID wid,
                       CGSConnectionID *owner);
+int SLSGetWindowAlpha(CGSConnectionID cid, CGSWindowID wid, float *alpha);
+int SLSGetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, float *opacity);
+int SLSGetWindowDepth(CGSConnectionID cid, CGSWindowID wid, int *depth);
+int SLSDefaultKeyboardID(void);
 
 /* Data symbols (host SkyLight binary). */
 extern CGSConnectionID _SLSDefaultConnection;
