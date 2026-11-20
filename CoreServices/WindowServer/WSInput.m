@@ -172,12 +172,13 @@ static inline void utf16_to_utf8(unichar ch, char *buf) {
     switch(etype) {
         case LIBINPUT_EVENT_KEYBOARD_KEY: {
             struct libinput_event_keyboard *ke = libinput_event_get_keyboard_event(event);
-            uint32_t keycode = libinput_event_keyboard_get_key(ke);
+            uint32_t evdev = libinput_event_keyboard_get_key(ke);
+            uint16_t kvk = w2_evdev_to_kvk(evdev);
             enum libinput_key_state state = libinput_event_keyboard_get_key_state(ke);
             if(logLevel >= WS_INFO)
-                NSLog(@"Input event: type=KEY key=%u state=%u", keycode, state);
+                NSLog(@"Input event: type=KEY key=%u state=%u", evdev, state);
 
-            keycode += 8; // evdev keycode offset
+            uint32_t keycode = evdev + 8; // evdev -> XKB keycode offset
             xkb_keysym_t sym = xkb_state_key_get_one_sym(xkb_state, keycode);
             if(sym == XKB_KEY_NoSymbol)
                 return;
