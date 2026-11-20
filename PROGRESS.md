@@ -25,10 +25,9 @@ boot to a login, then graphics.
   WindowServer.app.
 
 ## Open defects (priority order)
-1. **Compositor pixels unproven.** WindowServer SIGBUS is FIXED (W1: 525 KiB
-   stack frame on the 512 KiB service thread; buffers moved to heap). Merged
-   tree: WS alive >70 s under launchd, 0 SIGBUS (out/merge-ws). Next: run
-   `wsdrawshot.sh` (`D16WS-DRAW-OK` + magenta readback) and `w1-appkitwin`.
+1. **First AppKit window.** WindowServer SIGBUS FIXED (W1 heap buffers) and
+   compositor draw PROVEN: `wsdrawshot.sh` PASS, black recomposite + magenta
+   rect + cursor (out/wsdrawshot-live). Next: `w1-appkitwin` NSWindow gate.
 2. **Input:** PS/2 -> evdev works (W2) but the console keyboard owns IRQ1, so
    QMP keys never reach evdev; needs per-vector IRQs in `pe_interrupt.c`.
    Apple-faithful IOHIDFamily plan: `Docs/PROGRESS-archive.md` sprint 1.
@@ -51,7 +50,7 @@ boot to a login, then graphics.
   word splitting of the audit roots).
 
 ## Next steps
-1. Compositor draw: `wsdrawshot.sh`, then `w1-appkitwin` (first NSWindow).
+1. `w1-appkitwin` (first NSWindow); watch live with `XNU_BOOT_DISPLAY=cocoa`.
 2. Per-vector IRQs so `w2-inputgate.sh` passes; wire `w2-keymap.h` kVK codes
    into `NSEvent.keyCode`. 3. Clean boot: stage launchd.db and /private/var/vm,
    fix the plist reader, tighten `w5-cleanboot.allow`. 4. G1: SkyLight/CGS
