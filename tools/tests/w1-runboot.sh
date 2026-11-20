@@ -9,7 +9,7 @@ COORD=$RT/coord
 OUT=$1; shift
 
 free=$(df -g "$ROOT" | awk 'NR==2{print $4}')
-if [ "${free:-0}" -lt 20 ]; then
+if [ "${free:-0}" -lt 10 ]; then
     echo "W1: disk low ($free GB); refusing to boot" >&2
     exit 2
 fi
