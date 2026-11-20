@@ -1,0 +1,4 @@
+echo X3IO-SHELL-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/X3-ioctlprobe
+echo X3IO-SHELL-DONE-$((6*7))
