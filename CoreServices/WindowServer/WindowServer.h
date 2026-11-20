@@ -98,7 +98,7 @@ extern pthread_mutex_t renderLock;
 -(uint32_t)windowCreate:(struct wsRPCWindow*)data forApp:(WSAppRecord *)app;
 -(void)run;
 -(void)processKernelQueue;
--(void)receiveMachMessage;
+-(void)receiveMachMessage:(ReceiveMessage *)recv;
 -(BOOL)sendEventToApp:(struct mach_event *)event;
 -(BOOL)sendInlineData:(void *)data length:(int)length withCode:(int)code toPort:(mach_port_t)port;
 -(void)watchForProcessExit:(unsigned int)pid;

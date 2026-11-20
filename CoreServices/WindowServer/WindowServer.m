@@ -54,6 +54,23 @@
 
 #include <launch.h>
 
+/* Apple's Mach servers (mach_msg_server / dispatch MIG sources) receive and
+ * reply using heap- or vm_allocate()-backed buffers.  A 128 KiB message struct
+ * must never live on a 512 KiB secondary pthread stack: at -O0 clang keeps a
+ * separate stack slot for every local, so four such locals overflow the guard
+ * page on the = {0} zero-fill.  Keep the byte-for-byte wire layout in
+ * message.h but move the storage to the heap. */
+static inline Message *WSAllocMessage(void) {
+    return (Message *)calloc(1, sizeof(Message));
+}
+
+static inline kern_return_t WSSendMessage(Message *msg, mach_msg_timeout_t timeout) {
+    kern_return_t r = mach_msg((mach_msg_header_t *)msg, MACH_SEND_MSG|MACH_SEND_TIMEOUT,
+        sizeof(*msg) - sizeof(mach_msg_trailer_t), 0, MACH_PORT_NULL, timeout, MACH_PORT_NULL);
+    free(msg);
+    return r;
+}
+
 #import "rpc.h"
 
 /* This lock prevents other threads from messing with the graphics context while we
@@ -64,19 +81,17 @@ pthread_mutex_t renderLock;
 @implementation WindowServer
 
 static void notifyAppExited(mach_port_t port, pid_t pid, const char *bundleID, const char *path) {
-    Message msg = {0};
-    msg.header.msgh_remote_port = port;
-    msg.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
-    msg.header.msgh_id = MSG_ID_INLINE;
-    msg.header.msgh_size = sizeof(msg) - sizeof(mach_msg_trailer_t);
-    msg.code = CODE_APP_EXITED;
-    msg.pid = pid;
-    msg.len = strlen(path);
-    strncpy(msg.data, path, PATH_MAX);
-    strncpy(msg.bundleID, bundleID, sizeof(msg.bundleID));
-    mach_msg((mach_msg_header_t *)&msg, MACH_SEND_MSG|MACH_SEND_TIMEOUT,
-            sizeof(msg) - sizeof(mach_msg_trailer_t),
-            0, MACH_PORT_NULL, 100 /* ms timeout */, MACH_PORT_NULL);
+    Message *msg = WSAllocMessage();
+    msg->header.msgh_remote_port = port;
+    msg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
+    msg->header.msgh_id = MSG_ID_INLINE;
+    msg->header.msgh_size = sizeof(*msg) - sizeof(mach_msg_trailer_t);
+    msg->code = CODE_APP_EXITED;
+    msg->pid = pid;
+    msg->len = strlen(path);
+    strncpy(msg->data, path, PATH_MAX);
+    strncpy(msg->bundleID, bundleID, sizeof(msg->bundleID));
+    WSSendMessage(msg, 100);
 }
 
 static NSString *_pathForPID(pid_t pid) {
@@ -1618,30 +1633,29 @@ static NSString *_pathForPID(pid_t pid) {
     }
 }
 
-- (void)receiveMachMessage {
-    ReceiveMessage msg = {0};
-    mach_msg_return_t result = mach_msg((mach_msg_header_t *)&msg, MACH_RCV_MSG, 0, sizeof(msg),
+-(void)receiveMachMessage:(ReceiveMessage *)recv {
+    mach_msg_return_t result = mach_msg((mach_msg_header_t *)recv, MACH_RCV_MSG, 0, sizeof(*recv),
         _servicePort, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
     if(result != MACH_MSG_SUCCESS)
         NSLog(@"mach_msg receive error 0x%x", result);
     else {
-        switch(msg.msg.header.msgh_id) {
+        switch(recv->msg.header.msgh_id) {
             case MSG_ID_RPC: { // new style synchronous RPC calls
                 mach_port_t reply = MACH_PORT_NULL;
-                if(msg.portMsg.msgh_descriptor_count > 0)
-                    reply = msg.portMsg.descriptor.name;
-                pid_t pid = msg.portMsg.pid;
+                if(recv->portMsg.msgh_descriptor_count > 0)
+                    reply = recv->portMsg.descriptor.name;
+                pid_t pid = recv->portMsg.pid;
                 NSString *bundleID = nil;
-                if(msg.portMsg.bundleID[0] != '\0') {
-                    msg.portMsg.bundleID[sizeof(msg.portMsg.bundleID) - 1] = '\0'; // ensure null terminated
-                    bundleID = [NSString stringWithCString:msg.portMsg.bundleID];
+                if(recv->portMsg.bundleID[0] != '\0') {
+                    recv->portMsg.bundleID[sizeof(recv->portMsg.bundleID) - 1] = '\0'; // ensure null terminated
+                    bundleID = [NSString stringWithCString:recv->portMsg.bundleID];
                 } else
                     bundleID = [NSString stringWithFormat:@"unix.%u", pid];
-                struct wsRPCBase *base = (struct wsRPCBase *)msg.portMsg.data;
+                struct wsRPCBase *base = (struct wsRPCBase *)recv->portMsg.data;
 
                 if(logLevel >= WS_WARNING)
-                    NSLog(@"RPC[%@ %u] reply %u data len %u code %u", bundleID, pid, reply, msg.portMsg.len, base->code);
-                if(base->len > sizeof(msg.portMsg.data) - sizeof(struct wsRPCBase)) {
+                    NSLog(@"RPC[%@ %u] reply %u data len %u code %u", bundleID, pid, reply, recv->portMsg.len, base->code);
+                if(base->len > sizeof(recv->portMsg.data) - sizeof(struct wsRPCBase)) {
                     NSLog(@"RPC[%@ %u] rejected code %u request with oversized data block of %u bytes",
                             base->code, base->len);
                     return;
@@ -1649,65 +1663,65 @@ static NSString *_pathForPID(pid_t pid) {
 
                 switch(base->code) {
                     // Quartz Display Services (CoreGraphics)
-                    case kCGMainDisplayID: [self rpcMainDisplayID:&msg.portMsg]; break;
-                    case kCGGetOnlineDisplayList: [self rpcGetOnlineDisplayList:&msg.portMsg]; break;
-                    case kCGGetActiveDisplayList: [self rpcGetActiveDisplayList:&msg.portMsg]; break;
-                    case kCGGetDisplaysWithOpenGLDisplayMask: [self rpcGetDisplaysWithOpenGLDisplayMask:&msg.portMsg];
+                    case kCGMainDisplayID: [self rpcMainDisplayID:&recv->portMsg]; break;
+                    case kCGGetOnlineDisplayList: [self rpcGetOnlineDisplayList:&recv->portMsg]; break;
+                    case kCGGetActiveDisplayList: [self rpcGetActiveDisplayList:&recv->portMsg]; break;
+                    case kCGGetDisplaysWithOpenGLDisplayMask: [self rpcGetDisplaysWithOpenGLDisplayMask:&recv->portMsg];
                                                               break;
-                    case kCGGetDisplaysWithPoint: [self rpcGetDisplaysWithPoint:&msg.portMsg]; break;
-                    case kCGGetDisplaysWithRect: [self rpcGetDisplaysWithRect:&msg.portMsg]; break;
-                    case kCGOpenGLDisplayMaskToDisplayID: [self rpcOpenGLDisplayMaskToDisplayID:&msg.portMsg];
+                    case kCGGetDisplaysWithPoint: [self rpcGetDisplaysWithPoint:&recv->portMsg]; break;
+                    case kCGGetDisplaysWithRect: [self rpcGetDisplaysWithRect:&recv->portMsg]; break;
+                    case kCGOpenGLDisplayMaskToDisplayID: [self rpcOpenGLDisplayMaskToDisplayID:&recv->portMsg];
                                                           break;
-                    case kCGDisplayIDToOpenGLDisplayMask: [self rpcDisplayIDToOpenGLDisplayMask:&msg.portMsg];
+                    case kCGDisplayIDToOpenGLDisplayMask: [self rpcDisplayIDToOpenGLDisplayMask:&recv->portMsg];
                                                           break;
-                    case kCGDisplayCaptureWithOptions: [self rpcDisplayCapture:&msg.portMsg]; break;
-                    case kCGDisplayRelease: [self rpcDisplayRelease:&msg.portMsg]; break;
-                    case kCGCaptureAllDisplaysWithOptions: [self rpcCaptureAllDisplays:&msg.portMsg]; break;
-                    case kCGReleaseAllDisplays: [self rpcReleaseAllDisplays:&msg.portMsg]; break;
-                    case kCGDisplayGetDrawingContext: [self rpcDisplayGetDrawingContext:&msg.portMsg]; break;
-                    case kCGDisplayCreateImageForRect: [self rpcDisplayCreateImageForRect:&msg.portMsg]; break;
-                    case kCGDisplayBounds: [self rpcDisplayBounds:&msg.portMsg]; break;
-                    case kCGDisplayStateFlags: [self rpcDisplayStateFlags:&msg.portMsg]; break; 
-                    case kCGDisplayMirrorsDisplay: [self rpcDisplayMirrorsDisplay:&msg.portMsg]; break; 
-                    case kCGDisplayModelNumber: [self rpcDisplayModelNumber:&msg.portMsg]; break; 
-                    case kCGDisplayPrimaryDisplay: [self rpcDisplayPrimaryDisplay:&msg.portMsg]; break; 
-                    case kCGDisplayRotation: [self rpcDisplayRotation:&msg.portMsg]; break; 
-                    case kCGDisplayScreenSize: [self rpcDisplayScreenSize:&msg.portMsg]; break; 
-                    case kCGDisplaySerialNumber: [self rpcDisplaySerialNumber:&msg.portMsg]; break; 
-                    case kCGDisplayUnitNumber: [self rpcDisplayUnitNumber:&msg.portMsg]; break; 
-                    case kCGDisplayVendorNumber: [self rpcDisplayVendorNumber:&msg.portMsg]; break; 
-                    case kCGCompleteDisplayConfiguration: [self rpcCompleteDisplayConfiguration:&msg.portMsg]; break;
-                    case kCGRestorePermanentDisplayConfiguration: [self rpcRestorePermanentDisplayConfiguration:&msg.portMsg]; break;
-                    case kCGDisplayCopyDisplayMode: [self rpcDisplayCopyDisplayMode:&msg.portMsg]; break;
-                    case kCGDisplayCopyAllDisplayModes: [self rpcDisplayCopyAllDisplayModes:&msg.portMsg]; break;
-                    case kCGDisplaySetDisplayMode: [self rpcDisplaySetDisplayMode:&msg.portMsg]; break;
-                    case kCGSetDisplayTransferByFormula: [self rpcSetDisplayTransferByFormula:&msg.portMsg]; break;
-                    case kCGGetDisplayTransferByFormula: [self rpcGetDisplayTransferByFormula:&msg.portMsg]; break;
-                    case kCGSetDisplayTransferByTable: [self rpcSetDisplayTransferByTable:&msg.portMsg]; break;
-                    case kCGGetDisplayTransferByTable: [self rpcGetDisplayTransferByTable:&msg.portMsg]; break;
-                    case kCGSetDisplayTransferByByteTable: [self rpcSetDisplayTransferByByteTable:&msg.portMsg]; break;
-                    case kCGDisplayRestoreColorSyncSettings: [self rpcDisplayRestoreColorSyncSettings:&msg.portMsg]; break;
-                    case kCGDisplayGammaTableCapacity: [self rpcDisplayGammaTableCapacity:&msg.portMsg]; break;
-                    case kCGDisplayHideCursor: [self rpcDisplayHideCursor:&msg.portMsg]; break;
-                    case kCGDisplayShowCursor: [self rpcDisplayShowCursor:&msg.portMsg]; break;
-                    case kCGDisplayMoveCursorToPoint: [self rpcDisplayMoveCursorToPoint:&msg.portMsg]; break;
-                    case kCGAssociateMouseAndMouseCursorPosition: [self rpcAssociateMouseAndMouseCursorPosition:&msg.portMsg]; break;
-                    case kCGWarpMouseCursorPosition: [self rpcWarpMouseCursorPosition:&msg.portMsg]; break;
-                    case kCGGetLastMouseDelta: [self rpcGetLastMouseDelta:&msg.portMsg]; break;
+                    case kCGDisplayCaptureWithOptions: [self rpcDisplayCapture:&recv->portMsg]; break;
+                    case kCGDisplayRelease: [self rpcDisplayRelease:&recv->portMsg]; break;
+                    case kCGCaptureAllDisplaysWithOptions: [self rpcCaptureAllDisplays:&recv->portMsg]; break;
+                    case kCGReleaseAllDisplays: [self rpcReleaseAllDisplays:&recv->portMsg]; break;
+                    case kCGDisplayGetDrawingContext: [self rpcDisplayGetDrawingContext:&recv->portMsg]; break;
+                    case kCGDisplayCreateImageForRect: [self rpcDisplayCreateImageForRect:&recv->portMsg]; break;
+                    case kCGDisplayBounds: [self rpcDisplayBounds:&recv->portMsg]; break;
+                    case kCGDisplayStateFlags: [self rpcDisplayStateFlags:&recv->portMsg]; break; 
+                    case kCGDisplayMirrorsDisplay: [self rpcDisplayMirrorsDisplay:&recv->portMsg]; break; 
+                    case kCGDisplayModelNumber: [self rpcDisplayModelNumber:&recv->portMsg]; break; 
+                    case kCGDisplayPrimaryDisplay: [self rpcDisplayPrimaryDisplay:&recv->portMsg]; break; 
+                    case kCGDisplayRotation: [self rpcDisplayRotation:&recv->portMsg]; break; 
+                    case kCGDisplayScreenSize: [self rpcDisplayScreenSize:&recv->portMsg]; break; 
+                    case kCGDisplaySerialNumber: [self rpcDisplaySerialNumber:&recv->portMsg]; break; 
+                    case kCGDisplayUnitNumber: [self rpcDisplayUnitNumber:&recv->portMsg]; break; 
+                    case kCGDisplayVendorNumber: [self rpcDisplayVendorNumber:&recv->portMsg]; break; 
+                    case kCGCompleteDisplayConfiguration: [self rpcCompleteDisplayConfiguration:&recv->portMsg]; break;
+                    case kCGRestorePermanentDisplayConfiguration: [self rpcRestorePermanentDisplayConfiguration:&recv->portMsg]; break;
+                    case kCGDisplayCopyDisplayMode: [self rpcDisplayCopyDisplayMode:&recv->portMsg]; break;
+                    case kCGDisplayCopyAllDisplayModes: [self rpcDisplayCopyAllDisplayModes:&recv->portMsg]; break;
+                    case kCGDisplaySetDisplayMode: [self rpcDisplaySetDisplayMode:&recv->portMsg]; break;
+                    case kCGSetDisplayTransferByFormula: [self rpcSetDisplayTransferByFormula:&recv->portMsg]; break;
+                    case kCGGetDisplayTransferByFormula: [self rpcGetDisplayTransferByFormula:&recv->portMsg]; break;
+                    case kCGSetDisplayTransferByTable: [self rpcSetDisplayTransferByTable:&recv->portMsg]; break;
+                    case kCGGetDisplayTransferByTable: [self rpcGetDisplayTransferByTable:&recv->portMsg]; break;
+                    case kCGSetDisplayTransferByByteTable: [self rpcSetDisplayTransferByByteTable:&recv->portMsg]; break;
+                    case kCGDisplayRestoreColorSyncSettings: [self rpcDisplayRestoreColorSyncSettings:&recv->portMsg]; break;
+                    case kCGDisplayGammaTableCapacity: [self rpcDisplayGammaTableCapacity:&recv->portMsg]; break;
+                    case kCGDisplayHideCursor: [self rpcDisplayHideCursor:&recv->portMsg]; break;
+                    case kCGDisplayShowCursor: [self rpcDisplayShowCursor:&recv->portMsg]; break;
+                    case kCGDisplayMoveCursorToPoint: [self rpcDisplayMoveCursorToPoint:&recv->portMsg]; break;
+                    case kCGAssociateMouseAndMouseCursorPosition: [self rpcAssociateMouseAndMouseCursorPosition:&recv->portMsg]; break;
+                    case kCGWarpMouseCursorPosition: [self rpcWarpMouseCursorPosition:&recv->portMsg]; break;
+                    case kCGGetLastMouseDelta: [self rpcGetLastMouseDelta:&recv->portMsg]; break;
                     // Window Management (AppKit)
-                    case kWSWindowCreate: [self rpcWindowCreate:&msg.portMsg]; break;
-                    case kWSWindowDestroy: [self rpcWindowDestroy:&msg.portMsg]; break;
-                    case kWSWindowModifyState: [self rpcWindowModifyState:&msg.portMsg]; break;
+                    case kWSWindowCreate: [self rpcWindowCreate:&recv->portMsg]; break;
+                    case kWSWindowDestroy: [self rpcWindowDestroy:&recv->portMsg]; break;
+                    case kWSWindowModifyState: [self rpcWindowModifyState:&recv->portMsg]; break;
                     // App management (Dock)
-                    case kWSApplicationActivate: [self rpcApplicationActivate:&msg.portMsg]; break;
+                    case kWSApplicationActivate: [self rpcApplicationActivate:&recv->portMsg]; break;
                 }
                 break;
             }
             case MSG_ID_PORT:
             {
-                mach_port_t port = msg.portMsg.descriptor.name;
-                pid_t pid = msg.portMsg.pid;
-                NSString *bundleID = [NSString stringWithCString:msg.portMsg.bundleID];
+                mach_port_t port = recv->portMsg.descriptor.name;
+                pid_t pid = recv->portMsg.pid;
+                NSString *bundleID = [NSString stringWithCString:recv->portMsg.bundleID];
                 if(logLevel >= WS_INFO)
                     NSLog(@"Port registration received from %@ pid %u for port %u", bundleID, pid, port);
                 WSAppRecord *rec = [apps objectForKey:bundleID];
@@ -1726,23 +1740,21 @@ static NSString *_pathForPID(pid_t pid) {
                             rec.bundleID, pid, rec.port, port);
                 [apps setObject:rec forKey:bundleID];
 
-                Message msg = {0};
                 WSAppRecord *dock = [apps objectForKey:@"com.ravynos.Dock"];
                 if(dock == nil) {
                     NSLog(@"Cannot notify for new app - is Dock running?");
                 } else {
-                    msg.header.msgh_remote_port = [dock port];
-                    msg.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
-                    msg.header.msgh_id = MSG_ID_INLINE;
-                    msg.header.msgh_size = sizeof(msg) - sizeof(mach_msg_trailer_t);
-                    msg.code = CODE_APP_LAUNCHED;
-                    msg.pid = pid;
-                    msg.len = [rec.path length];
-                    strncpy(msg.data, [rec.path UTF8String], PATH_MAX);
-                    strncpy(msg.bundleID, [bundleID UTF8String], sizeof(msg.bundleID));
-                    mach_msg((mach_msg_header_t *)&msg, MACH_SEND_MSG|MACH_SEND_TIMEOUT,
-                            sizeof(msg) - sizeof(mach_msg_trailer_t),
-                            0, MACH_PORT_NULL, 100 /* ms timeout */, MACH_PORT_NULL);
+                    Message *msg = WSAllocMessage();
+                    msg->header.msgh_remote_port = [dock port];
+                    msg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
+                    msg->header.msgh_id = MSG_ID_INLINE;
+                    msg->header.msgh_size = sizeof(*msg) - sizeof(mach_msg_trailer_t);
+                    msg->code = CODE_APP_LAUNCHED;
+                    msg->pid = pid;
+                    msg->len = [rec.path length];
+                    strncpy(msg->data, [rec.path UTF8String], PATH_MAX);
+                    strncpy(msg->bundleID, [bundleID UTF8String], sizeof(msg->bundleID));
+                    WSSendMessage(msg, 100);
                 }
 
                 [self watchForProcessExit:pid];
@@ -1757,27 +1769,25 @@ static NSString *_pathForPID(pid_t pid) {
             }
             case MSG_ID_INLINE:
             {
-                switch(msg.msg.code) {
+                switch(recv->msg.code) {
                     case CODE_MENU_FOR_APP:
                     {
-                        Message menuMsg = {0};
                         WSAppRecord *app = [apps objectForKey:@"com.ravynos.SystemUIServer"];
                         if(app == nil) {
                             NSLog(@"Cannot install menus for client - is SystemUIServer running?");
                             break;
                         }
-                        menuMsg.header.msgh_remote_port = [app port];
-                        menuMsg.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
-                        menuMsg.header.msgh_id = MSG_ID_INLINE;
-                        menuMsg.header.msgh_size = sizeof(menuMsg) - sizeof(mach_msg_trailer_t);
-                        menuMsg.code = msg.msg.code;
-                        menuMsg.pid = msg.msg.pid;
-                        strncpy(menuMsg.bundleID, msg.msg.bundleID, sizeof(menuMsg.bundleID));
-                        memcpy(menuMsg.data, msg.msg.data, msg.msg.len);
-                        menuMsg.len = msg.msg.len;
-                        mach_msg((mach_msg_header_t *)&menuMsg, MACH_SEND_MSG|MACH_SEND_TIMEOUT,
-                                sizeof(menuMsg) - sizeof(mach_msg_trailer_t),
-                                0, MACH_PORT_NULL, 100 /* ms timeout */, MACH_PORT_NULL);
+                        Message *menuMsg = WSAllocMessage();
+                        menuMsg->header.msgh_remote_port = [app port];
+                        menuMsg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
+                        menuMsg->header.msgh_id = MSG_ID_INLINE;
+                        menuMsg->header.msgh_size = sizeof(*menuMsg) - sizeof(mach_msg_trailer_t);
+                        menuMsg->code = recv->msg.code;
+                        menuMsg->pid = recv->msg.pid;
+                        strncpy(menuMsg->bundleID, recv->msg.bundleID, sizeof(menuMsg->bundleID));
+                        memcpy(menuMsg->data, recv->msg.data, recv->msg.len);
+                        menuMsg->len = recv->msg.len;
+                        WSSendMessage(menuMsg, 100);
                         break;
                     }
                     case CODE_ITEM_CLICKED:
@@ -1786,9 +1796,9 @@ static NSString *_pathForPID(pid_t pid) {
                             NSLog(@"Dropping menu click because curApp is nil!");
                             break;
                         }
-                        [self sendInlineData:msg.msg.data
-                                      length:msg.msg.len
-                                    withCode:msg.msg.code
+                        [self sendInlineData:recv->msg.data
+                                      length:recv->msg.len
+                                    withCode:recv->msg.code
                                       toPort:[curApp port]];
 
                     }
@@ -1798,28 +1808,26 @@ static NSString *_pathForPID(pid_t pid) {
                     case CODE_APP_HIDE:
                     {
                         pid_t pid;
-                        memcpy(&pid, msg.msg.data, sizeof(int));
+                        memcpy(&pid, recv->msg.data, sizeof(int));
                         NSLog(@"CODE_APP_HIDE: pid = %d", pid);
                         // FIXME: pass to SystemUIServer
                         mach_port_t port = 0; // FIXME: get from active app
                         if(port != MACH_PORT_NULL) {
-                            Message activate = {0};
-                            activate.header.msgh_remote_port = port;
-                            activate.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
-                            activate.header.msgh_id = MSG_ID_INLINE;
-                            activate.header.msgh_size = sizeof(activate) - sizeof(mach_msg_trailer_t);
-                            activate.code = msg.msg.code;
-                            activate.len = 0;
-                            mach_msg((mach_msg_header_t *)&activate, MACH_SEND_MSG|MACH_SEND_TIMEOUT,
-                                sizeof(activate) - sizeof(mach_msg_trailer_t),
-                                0, MACH_PORT_NULL, 100 /* ms timeout */, MACH_PORT_NULL);
+                            Message *activate = WSAllocMessage();
+                            activate->header.msgh_remote_port = port;
+                            activate->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
+                            activate->header.msgh_id = MSG_ID_INLINE;
+                            activate->header.msgh_size = sizeof(*activate) - sizeof(mach_msg_trailer_t);
+                            activate->code = recv->msg.code;
+                            activate->len = 0;
+                            WSSendMessage(activate, 100);
                         }
                         break;
                     }
 		    case CODE_ADD_STATUS_ITEM:
 		    {
 			NSData *data = [NSData
-			    dataWithBytes:msg.msg.data length:msg.msg.len];
+			    dataWithBytes:recv->msg.data length:recv->msg.len];
 			NSObject *o = nil;
 			@try {
 			    o = [NSKeyedUnarchiver unarchiveObjectWithData:data];
@@ -1839,7 +1847,7 @@ static NSString *_pathForPID(pid_t pid) {
 			break;
 		    }
                     default:
-                        NSLog(@"Unhandled WindowServer code %u", msg.msg.code);
+                        NSLog(@"Unhandled WindowServer code %u", recv->msg.code);
                 }
                 break;
             }
@@ -2077,22 +2085,20 @@ static NSString *_pathForPID(pid_t pid) {
         return NO;
     }
 
-    Message msg = {0};
-    msg.header.msgh_remote_port = [dock port];
-    msg.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
-    msg.header.msgh_id = MSG_ID_INLINE;
-    msg.header.msgh_size = sizeof(msg) - sizeof(mach_msg_trailer_t);
-    msg.code = code;
-    msg.pid = [app pid];
-    strncpy(msg.bundleID, [app.bundleID UTF8String], sizeof(msg.bundleID)-1);
+    Message *msg = WSAllocMessage();
+    msg->header.msgh_remote_port = [dock port];
+    msg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
+    msg->header.msgh_id = MSG_ID_INLINE;
+    msg->header.msgh_size = sizeof(*msg) - sizeof(mach_msg_trailer_t);
+    msg->code = code;
+    msg->pid = [app pid];
+    strncpy(msg->bundleID, [app.bundleID UTF8String], sizeof(msg->bundleID)-1);
 
-    memcpy(msg.data, data, length);
-    msg.len = length;
+    memcpy(msg->data, data, length);
+    msg->len = length;
 
     int ret;
-    if((ret = mach_msg((mach_msg_header_t *)&msg, MACH_SEND_MSG|MACH_SEND_TIMEOUT,
-        sizeof(msg) - sizeof(mach_msg_trailer_t), 0, MACH_PORT_NULL, 50 /* ms timeout */,
-        MACH_PORT_NULL)) != MACH_MSG_SUCCESS) {
+    if((ret = WSSendMessage(msg, 50)) != MACH_MSG_SUCCESS) {
         if(logLevel >= WS_WARNING)
             NSLog(@"Failed to send message to Dock: 0x%x", ret);
         return NO;
@@ -2101,22 +2107,20 @@ static NSString *_pathForPID(pid_t pid) {
 }
 
 - (BOOL)sendInlineData:(void *)data length:(int)length withCode:(int)code toPort:(mach_port_t)port {
-    Message msg = {0};
-    msg.header.msgh_remote_port = port;
-    msg.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
-    msg.header.msgh_id = MSG_ID_INLINE;
-    msg.header.msgh_size = sizeof(msg) - sizeof(mach_msg_trailer_t);
-    msg.code = code;
-    msg.pid = getpid();
-    strncpy(msg.bundleID, WINDOWSERVER_SVC_NAME, sizeof(msg.bundleID)-1);
+    Message *msg = WSAllocMessage();
+    msg->header.msgh_remote_port = port;
+    msg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
+    msg->header.msgh_id = MSG_ID_INLINE;
+    msg->header.msgh_size = sizeof(*msg) - sizeof(mach_msg_trailer_t);
+    msg->code = code;
+    msg->pid = getpid();
+    strncpy(msg->bundleID, WINDOWSERVER_SVC_NAME, sizeof(msg->bundleID)-1);
 
-    memcpy(msg.data, data, length);
-    msg.len = length;
+    memcpy(msg->data, data, length);
+    msg->len = length;
 
     int ret;
-    if((ret = mach_msg((mach_msg_header_t *)&msg, MACH_SEND_MSG|MACH_SEND_TIMEOUT,
-        sizeof(msg) - sizeof(mach_msg_trailer_t), 0, MACH_PORT_NULL, 50 /* ms timeout */,
-        MACH_PORT_NULL)) != MACH_MSG_SUCCESS) {
+    if((ret = WSSendMessage(msg, 50)) != MACH_MSG_SUCCESS) {
         if(logLevel >= WS_WARNING)
             NSLog(@"Failed to send message to port %d: 0x%x", port, ret);
         return NO;
@@ -2144,50 +2148,46 @@ static NSString *_pathForPID(pid_t pid) {
     if(app == nil)
         return;
 
-    Message msg = {0};
+    Message *msg = WSAllocMessage();
     struct mach_activation_data data = {0};
     WSAppRecord *sysui = [apps objectForKey:@"com.ravynos.SystemUIServer"];
     if(sysui == nil) {
         NSLog(@"cannot notify for deactivated app - is SystemUIServer running?");
         return;
     }
-    msg.header.msgh_remote_port = [sysui port];
-    msg.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
-    msg.header.msgh_id = MSG_ID_INLINE;
-    msg.header.msgh_size = sizeof(msg) - sizeof(mach_msg_trailer_t);
-    msg.code = CODE_ACTIVATION_STATE;
-    msg.pid = getpid();
-    strncpy(msg.bundleID, [[app bundleID] UTF8String], sizeof(msg.bundleID));
-    memcpy(msg.data, &data, sizeof(data)); // window ID
-    msg.len = sizeof(data);
-    mach_msg((mach_msg_header_t *)&msg, MACH_SEND_MSG|MACH_SEND_TIMEOUT,
-            sizeof(msg) - sizeof(mach_msg_trailer_t),
-            0, MACH_PORT_NULL, 100 /* ms timeout */, MACH_PORT_NULL);
+    msg->header.msgh_remote_port = [sysui port];
+    msg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
+    msg->header.msgh_id = MSG_ID_INLINE;
+    msg->header.msgh_size = sizeof(*msg) - sizeof(mach_msg_trailer_t);
+    msg->code = CODE_ACTIVATION_STATE;
+    msg->pid = getpid();
+    strncpy(msg->bundleID, [[app bundleID] UTF8String], sizeof(msg->bundleID));
+    memcpy(msg->data, &data, sizeof(data)); // window ID
+    msg->len = sizeof(data);
+    WSSendMessage(msg, 100);
 }
 
 -(void)activateApp:(WSAppRecord *)app {
     if(app == nil)
         return;
 
-    Message msg = {0};
+    Message *msg = WSAllocMessage();
     struct mach_activation_data data = {0, 1};
     WSAppRecord *sysui = [apps objectForKey:@"com.ravynos.SystemUIServer"];
     if(sysui == nil) {
         NSLog(@"cannot notify for activated app - is SystemUIServer running?");
         return;
     }
-    msg.header.msgh_remote_port = [sysui port];
-    msg.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
-    msg.header.msgh_id = MSG_ID_INLINE;
-    msg.header.msgh_size = sizeof(msg) - sizeof(mach_msg_trailer_t);
-    msg.code = CODE_ACTIVATION_STATE;
-    msg.pid = getpid();
-    strncpy(msg.bundleID, [[app bundleID] UTF8String], sizeof(msg.bundleID));
-    memcpy(msg.data, &data, sizeof(data));
-    msg.len = sizeof(data);
-    mach_msg((mach_msg_header_t *)&msg, MACH_SEND_MSG|MACH_SEND_TIMEOUT,
-            sizeof(msg) - sizeof(mach_msg_trailer_t),
-            0, MACH_PORT_NULL, 100 /* ms timeout */, MACH_PORT_NULL);
+    msg->header.msgh_remote_port = [sysui port];
+    msg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
+    msg->header.msgh_id = MSG_ID_INLINE;
+    msg->header.msgh_size = sizeof(*msg) - sizeof(mach_msg_trailer_t);
+    msg->code = CODE_ACTIVATION_STATE;
+    msg->pid = getpid();
+    strncpy(msg->bundleID, [[app bundleID] UTF8String], sizeof(msg->bundleID));
+    memcpy(msg->data, &data, sizeof(data));
+    msg->len = sizeof(data);
+    WSSendMessage(msg, 100);
 }
 
 // FIXME: do some visual magic here for the user
