@@ -30,6 +30,10 @@ extern int SLSMoveWindow(CGSConnectionID, CGSWindowID, double, double);
 extern int SLSOrderWindow(CGSConnectionID, CGSWindowID, CGSWindowOrderingMode,
                           CGSWindowID);
 extern int SLSGetWindowOwner(CGSConnectionID, CGSWindowID, CGSConnectionID *);
+extern int SLSGetWindowAlpha(CGSConnectionID, CGSWindowID, float *);
+extern int SLSGetWindowOpacity(CGSConnectionID, CGSWindowID, float *);
+extern int SLSGetWindowDepth(CGSConnectionID, CGSWindowID, int *);
+extern int SLSDefaultKeyboardID(void);
 
 CGSConnectionID CGSMainConnectionID(void) { return SLSMainConnectionID(); }
 int CGSNewConnection(const void *p, CGSConnectionID *c) { return SLSNewConnection(p, c); }
@@ -49,6 +53,13 @@ int CGSOrderWindow(CGSConnectionID c, CGSWindowID w, CGSWindowOrderingMode p,
 { return SLSOrderWindow(c, w, p, o); }
 int CGSGetWindowOwner(CGSConnectionID c, CGSWindowID w, CGSConnectionID *o)
 { return SLSGetWindowOwner(c, w, o); }
+int CGSGetWindowAlpha(CGSConnectionID c, CGSWindowID w, float *a)
+{ return SLSGetWindowAlpha(c, w, a); }
+int CGSGetWindowOpacity(CGSConnectionID c, CGSWindowID w, float *o)
+{ return SLSGetWindowOpacity(c, w, o); }
+int CGSGetWindowDepth(CGSConnectionID c, CGSWindowID w, int *d)
+{ return SLSGetWindowDepth(c, w, d); }
+int CGSDefaultKeyboardID(void) { return SLSDefaultKeyboardID(); }
 
 /* Legacy entry point ravyn's AppKit calls.  Apple removed it from SDK 26, so
  * there is no tbd declaration; it must still resolve for old binaries.  The

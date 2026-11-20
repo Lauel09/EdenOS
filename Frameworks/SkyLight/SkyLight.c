@@ -76,6 +76,7 @@ struct sls_window {
     CGSConnectionID owner;
     int level;
     double x, y, w, h;
+    double alpha;
     int used;
 };
 #define SLS_MAX_WINDOWS 256
@@ -171,4 +172,42 @@ int SLSGetWindowOwner(CGSConnectionID cid, CGSWindowID wid,
     if (owner != NULL)
         *owner = w->owner;
     return kSLSErrorSuccess;
+}
+
+/* host probe tools/tests/w4-cgs-probe.c: on an unknown window id the host
+ * returns 0 from all three queries.  CGSGetWindowAlpha additionally stores
+ * 0.0 in its output; Opacity and Depth leave the caller's value untouched.
+ * These observations are stable for wid 0, 99999 and 0xffffffff. */
+int SLSGetWindowAlpha(CGSConnectionID cid, CGSWindowID wid, float *alpha)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (alpha != NULL)
+        *alpha = (w != NULL) ? (float)w->alpha : 0.0f;
+    return kSLSErrorSuccess;
+}
+
+int SLSGetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, float *opacity)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w != NULL && opacity != NULL)
+        *opacity = (float)w->alpha;
+    return kSLSErrorSuccess;
+}
+
+int SLSGetWindowDepth(CGSConnectionID cid, CGSWindowID wid, int *depth)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w != NULL && depth != NULL)
+        *depth = 32;
+    return kSLSErrorSuccess;
+}
+
+/* SDK: CoreGraphics.tbd exports CGSDefaultKeyboardID; CGEventSource.h calls
+ * it the default keyboard id.  host probe: stable value 40 on this Mac. */
+int SLSDefaultKeyboardID(void)
+{
+    return 40;
 }
