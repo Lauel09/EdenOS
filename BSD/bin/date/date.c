@@ -51,6 +51,14 @@
 #define	TM_YEAR_BASE	1900
 #endif
 
+/* Apple SDK: sys/cdefs.h has no nitems(); struct stat uses st_mtimespec. */
+#ifndef nitems
+#define	nitems(x)	(sizeof((x)) / sizeof((x)[0]))
+#endif
+#ifdef __APPLE__
+#define	st_mtim		st_mtimespec
+#endif
+
 static void badformat(void);
 static void iso8601_usage(const char *) __dead2;
 static void multipleformats(void);

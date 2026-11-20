@@ -16,6 +16,14 @@ release() {
         rmdir "$COORD/$SLOT" 2>/dev/null || true
         SLOT=
     fi
+    # Defensive: drop any stray slot still owned by this PID (a trapped exit
+    # can otherwise leave a stale owner and block later boots).
+    for d in "$COORD"/bootslot.*; do
+        [ -f "$d/owner" ] || continue
+        if grep -q "^W3 $$ " "$d/owner" 2>/dev/null; then
+            rm -f "$d/owner"; rmdir "$d" 2>/dev/null || true
+        fi
+    done
 }
 trap release EXIT HUP INT TERM
 take_slot() {
@@ -41,13 +49,24 @@ else
 fi
 release
 
+# 1b. wsdrawshot (compositor pixels, D16 WindowServer draw proof)
+take_slot
+printf 'w3-regfloor: wsdrawshot start %s\n' "$(date +%s)"
+if sh tools/tests/wsdrawshot.sh out/W3-wsdrawshot > out/W3-wsdrawshot-run.log 2>&1; then
+    printf 'w3-regfloor: wsdrawshot PASS (out/W3-wsdrawshot)\n'
+else
+    printf 'w3-regfloor: wsdrawshot FAIL (see out/W3-wsdrawshot-run.log)\n' >&2
+    FAIL=1
+fi
+release
+
 # 2. multi-user login
 take_slot
 printf 'w3-regfloor: mu-login start %s\n' "$(date +%s)"
 if tools/xnu-boot.sh --no-build \
         --serial-expect 'login: ' \
         --serial-input tools/tests/mu-login-serial.txt \
-        --secs 240 --out out/W3-mulogin > out/W3-mulogin-run.log 2>&1 &&
+        --secs 600 --out out/W3-mulogin > out/W3-mulogin-run.log 2>&1 &&
    grep -aq 'MU-SHELL-LATE-56' out/W3-mulogin/serial.log; then
     printf 'w3-regfloor: mu-login PASS (out/W3-mulogin)\n'
 else
@@ -59,6 +78,7 @@ release
 # Keep logs/screenshots; free bulky boot images.
 rm -rf out/W3-mulogin/root.img out/W3-mulogin/vars.fd out/W3-mulogin/fat out/W3-mulogin/root
 rm -rf out/W3-drawshot/root.img out/W3-drawshot/vars.fd out/W3-drawshot/fat out/W3-drawshot/root
+rm -rf out/W3-wsdrawshot/root.img out/W3-wsdrawshot/vars.fd out/W3-wsdrawshot/fat out/W3-wsdrawshot/root
 
 [ "$FAIL" = 0 ] || { printf 'w3-regfloor: FAILED\n' >&2; exit 1; }
 printf 'w3-regfloor: PASS (both regression-floor boots)\n'

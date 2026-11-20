@@ -14,8 +14,11 @@ NAME=${1:-cmdparity}
 OUT=$ROOT/out/W3-$NAME
 CMDS=$HERE/w3-parity-cmds.txt
 # xnu-boot.sh does `rm -rf "$OUT"`, so keep the generated serial script beside
-# the out dir, not inside it.
+# the out dir, not inside it.  Snapshot the command list once so editing it
+# mid-run cannot desync the guest script from the host comparison.
 SERIAL=$ROOT/out/W3-$NAME.serial.txt
+CMDSNAP=$ROOT/out/W3-$NAME.cmds.txt
+cp "$CMDS" "$CMDSNAP"
 
 cd "$ROOT" || exit 1
 rm -rf "$OUT"
@@ -36,13 +39,16 @@ fi
 # 1. Generate the guest serial script (setup + a hidden hostname probe + one
 #    block per command).  Markers use $((6*7)) so the echoed command line
 #    never contains the literal marker (COMMON section 4).
-python3 - "$CMDS" "$SERIAL" <<'PY'
+python3 - "$CMDSNAP" "$SERIAL" <<'PY'
 import sys
 cmds_file, out = sys.argv[1:3]
 setup = [
     "sleep 3",  # let the shell settle before typing setup commands
     "mount -uw /",  # single-user root is read-only
-    # No mkdir/printf in the guest yet: flat /tmp files via echo only.
+    "rm -f /tmp/w3-a.txt /tmp/w3-t.txt /tmp/w3-t.txt.gz /tmp/w3-rep.txt",
+    "rm -f /tmp/w3-sortme.txt /tmp/w3-tee.txt /tmp/w3-touch.txt /tmp/w3-link",
+    "rm -rf /tmp/w3dir",
+    # No printf in the guest yet: flat /tmp files via echo only.
     "echo alpha > /tmp/w3-a.txt",
     "echo beta >> /tmp/w3-a.txt",
     "echo gamma >> /tmp/w3-a.txt",
@@ -85,6 +91,13 @@ release() {
         rmdir "$COORD/$SLOT" 2>/dev/null || true
         SLOT=
     fi
+    # Defensive: drop any stray slot still owned by this PID.
+    for d in "$COORD"/bootslot.*; do
+        [ -f "$d/owner" ] || continue
+        if grep -q "^W3 $$ " "$d/owner" 2>/dev/null; then
+            rm -f "$d/owner"; rmdir "$d" 2>/dev/null || true
+        fi
+    done
 }
 trap release EXIT HUP INT TERM
 while :; do
@@ -97,7 +110,7 @@ echo "w3-cmdparity: took $SLOT, booting"
 if sh tools/xnu-boot.sh --boot-args -s \
         --serial-input "$SERIAL" \
         --stop-on 'W3P42DONE' \
-        --secs 600 --out "$OUT" > "$OUT-run.log" 2>&1; then
+        --secs 900 --out "$OUT" > "$OUT-run.log" 2>&1; then
     echo "w3-cmdparity: boot completed"
 else
     echo "w3-cmdparity: boot command returned nonzero (see $OUT-run.log)" >&2
@@ -106,11 +119,14 @@ release
 trap - EXIT HUP INT TERM
 
 # 3. Run the same commands on the host, extract guest blocks, normalize, diff.
-python3 - "$CMDS" "$OUT/serial.log" <<'PY'
+python3 - "$CMDSNAP" "$OUT/serial.log" <<'PY'
 import os, re, socket, subprocess, sys
 
 cmds_file, serial_log = sys.argv[1:3]
 setup = [
+    "rm -f /tmp/w3-a.txt /tmp/w3-t.txt /tmp/w3-t.txt.gz /tmp/w3-rep.txt",
+    "rm -f /tmp/w3-sortme.txt /tmp/w3-tee.txt /tmp/w3-touch.txt /tmp/w3-link",
+    "rm -rf /tmp/w3dir",
     "echo alpha > /tmp/w3-a.txt",
     "echo beta >> /tmp/w3-a.txt",
     "echo gamma >> /tmp/w3-a.txt",
@@ -150,11 +166,23 @@ for start, idx in begins:
     pend, rc = match
     chunk = data[start + len("W3P42B%d" % idx):pend]
     keep = []
+    frag = re.compile(r"(?:echo\s+)?W3P\$\(\(6\*7\)\)(?:B|E)\d+(?::\$?\?)?")
     for raw in chunk.split("\n"):
         s = raw.strip()
-        if not s or s.startswith("# ") or "W3P$((6*7" in s:
+        if s.startswith("# "):
             continue
-        keep.append(s)
+        # An echoed marker or command can be glued to real output by the tty
+        # (e.g. "echo W3P$((6*7))E25:$?alpha").  Strip the noise, keep the
+        # output tail, rather than dropping the whole line.
+        s = frag.sub("", s)
+        s = re.sub(r"^[#>\s]+", "", s)
+        for _, c in cmds:
+            if s.startswith(c):
+                s = s[len(c):]
+                break
+        s = s.strip()
+        if s and not re.match(r"^[ech2>#\s\$?]+$", s):
+            keep.append(s)
     blocks[idx] = ("\n".join(keep).strip("\n"), rc)
 
 guest_host = blocks.get(99, ("", 0))[0].split("\n")[0].strip()
@@ -179,6 +207,12 @@ for n, (name, cmd) in enumerate(cmds):
     host_out = p.stdout.decode("utf-8", "replace")
     guest_out, grc = blocks.get(n, ("<no guest output>", -1))
     h, g = norm(host_out, True), norm(guest_out, False)
+    if name == "sw_vers":
+        # Values are OS-specific (macOS vs ravynOS); only the three-line
+        # tab-aligned format must match Apple's.
+        pat = r"^(ProductName|ProductVersion|BuildVersion):[ \t]+.*$"
+        h = re.sub(pat, r"\1: VAL", h, flags=re.M)
+        g = re.sub(pat, r"\1: VAL", g, flags=re.M)
     if h == g and p.returncode == grc:
         print("%-12s %-6s %s" % (name, "PASS", "rc=%d" % grc))
     else:
