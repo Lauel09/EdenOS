@@ -9,10 +9,10 @@ boot to a login, then graphics.
 ## Status (2026-11-20, after sprint 2 merge)
 - **Build:** `bmake world` builds toolchain, XNU+kexts, Libsystem, dyld, ICU,
   CoreFoundation, Foundation, Onyx2D, CoreGraphics, OpenGL(stub), CoreText,
-  CoreData, QuartzCore, AppKit, BSD userland. `bmake world` post-merge currently
-  FAILS in `BSD/usr.bin/zsh` (SDK `grp.h`/`ssp` header re-sync); recovery is to
-  restore the working SDK headers (see gotchas), then `bmake libraries`/zsh.
-  Component rebuild scripts (`tools/tests/w1-build-*.sh`) work.
+  CoreData, QuartzCore, AppKit, SkyLight, BSD userland. Incremental `bmake -j3
+  world` passes again (2026-11-20, out/world-seedfix8): the SDK seed no longer
+  clobbers Libsystem headers, stages are ordered with `.WAIT`, and four -j/-Werror
+  races are fixed. `run-tests.sh` ALL PASSED.
 - **Boot:** single-user (`-s`) and multi-user getty/login to zsh both work;
   Apple `fsck_hfs` clean on real-image boots. `/dev/fb` 1280x800 maps; WS
   composites; draw proof (`drawshot`, `wsdrawshot`) PASS.
@@ -41,18 +41,15 @@ boot to a login, then graphics.
 ## Open defects (priority order)
 1. Titled-window text crashes AppKit (SIGSEGV after `setTitle:` modify RPC;
    W1 out/W1-appkitwin-{17,18,19}); empty-title windows draw frame + art fine.
-2. `bmake world` zsh SDK-header re-sync failure; restore SDK headers before
-   full rebuilds.
-3. libinput udev device discovery (W2 gates 2/3); console key duplication.
+2. libinput udev device discovery (W2 gates 2/3); console key duplication.
 4. Swap writable Data volume; `cp`/`dd`/`mv`/`stty`/`sort` ports; 133 lazy
    symaudit gaps.
 
 ## Gotchas (each cost hours)
 - Kernel-only rebuild: `bmake -f tools/kbuild-safe.mk kseq`.
-- Never run `bmake Kernel`/`darwin-gate.sh` casually, or edit
-  `Developer/ravynOS.sdk`: `bmake world` re-syncs its headers over Libsystem's
-  and breaks compiles (notably `grp.h`: `__size_t`/`__gid_t` undefined). Recovery:
-  restore the known-good SDK headers from a pre-rebuild copy, then `bmake Libraries`.
+- The SDK seed (`Developer/ravynOS.sdk`) only fills in missing headers; after
+  editing a seed header, delete it from the built SDK so it is re-seeded. Never
+  run `bmake world`/`Libraries`/`Kernel` in a worktree (rebuilds LLVM).
 - `SUBDIR=<dir>` as an env var leaks into child makes; link frameworks with
   `-F${SYSROOT_DIR}/System/Library/Frameworks` first; never `-undefined dynamic_lookup`.
 - `--stop-on` must not match the echoed command line; check exit markers.
@@ -63,7 +60,7 @@ boot to a login, then graphics.
 ## Next steps
 1. Fix titled-window text drawing; land WS read RPCs for SkyLight.
 2. Debug libinput udev discovery; rerun W2 gates 2–4.
-3. Restore SDK headers, land writable `/private/var`, re-run `bmake world`.
+3. Land writable `/private/var` (swap).
 
 ## Key commands
 - Build: `bmake world` / kernel-only `bmake -f tools/kbuild-safe.mk kseq`
