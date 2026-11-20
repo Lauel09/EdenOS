@@ -410,8 +410,11 @@ class Fat16Volume:
             if needs_lfn:
                 out += b"".join(lfn_entries(child.name, short_name))
             if isinstance(child, FatDir):
-                out += dir_entry(short_name, 0x10, child.cluster,
-                                 child.nclusters * self.cluster_bytes, date, dtime)
+                # FAT directory entries must have a zero file-size field (the
+                # 4 bytes at offset 0x1C); only regular files carry a size.
+                # Apple's fsck_msdos(8) reports "Directory X has size != 0"
+                # otherwise.  See fatgen103.pdf / Microsoft FAT spec.
+                out += dir_entry(short_name, 0x10, child.cluster, 0, date, dtime)
             else:
                 out += dir_entry(short_name, 0x20, child.cluster,
                                  child.size, date, dtime)

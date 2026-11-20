@@ -46,6 +46,7 @@ MODE=
 ROOT_DIR=
 OUT=
 FORMAT=iso
+HFS_ONLY=0
 REAL=0
 BOOT_ARGS=
 HFS_FREE_MB=64
@@ -77,9 +78,11 @@ usage() {
 
 Options:
   -o PATH                output path (default: ravynos-<version>-<sha>.<ext>)
-  --format iso|img|both|real
+  --format iso|img|both|real|hfs
                          output format(s), default iso; 'real' builds the
-                         two-partition ESP + Apple_HFS bootable disk
+                         two-partition ESP + Apple_HFS bootable disk; 'hfs'
+                         builds only the MBR-wrapped Apple_HFS root image
+                         (no loader needed -- used by w3-fsck.sh and CI)
   --size-mb N            .img size in MiB (default: computed, minimum 16)
   --hfs-free-mb N        free headroom for the HFS+ root in --format real
                          (default 64, what xnu-boot uses)
@@ -111,7 +114,9 @@ Options:
   --json PATH            write a machine-readable build record here
   --no-checksum          do not write .sha256 files
   --verify               structurally verify the artifact(s) after building
-  --print-plan           print what would be done, build nothing
+  --print-plan, --dry-run
+                         print what would be done (including the Linux
+                         command plan), build nothing
   --list-tools           print host tool availability and exit
   -q                     quiet
 EOF
@@ -144,7 +149,7 @@ while [ $# -gt 0 ]; do
         --json)            JSON_OUT=$2; shift ;;
         --no-checksum)     CHECKSUM=0 ;;
         --verify)          VERIFY=1 ;;
-        --print-plan)      DRY_RUN=1 ;;
+        --print-plan|--dry-run) DRY_RUN=1 ;;
         -q|--quiet)        QUIET=1 ;;
         -h|--help)         usage; exit 0 ;;
         --list-tools)      MODE=list-tools ;;
@@ -188,6 +193,10 @@ if [ "$FORMAT" = real ]; then
     if [ -n "$ESP_ROOT" ] && [ ! -d "$ESP_ROOT" ]; then
         die "--esp-root must be a directory when given" 2
     fi
+fi
+if [ "$FORMAT" = hfs ]; then
+    HFS_ONLY=1
+    [ "$MODE" = root ] || die "--format hfs needs --root DIR" 2
 fi
 if [ -n "$BOOT_ARGS$ESP_ROOT" ]; then
     [ "$REAL" = 1 ] || die "--boot-args/--esp-root are only valid with --format real" 2
@@ -328,12 +337,46 @@ dereference_symlinks() {
     [ "$_skipped" = 0 ] || log "skipped $_skipped symlink(s) that pointed outside the staged root"
 }
 
+# A bare sysroot is not a bootable root volume: xnu-boot.sh adds the standard
+# Darwin directory/symlink skeleton and the user databases before staging.
+# --format real must do the same, or launchd starts but getty never appears
+# and the guest halts (bootlog: "stalled after launchd").  Apple: the layout
+# newfs_hfs/newfs and launchd/getty expect on a macOS root volume.
+stage_minimal_root() {
+    mkdir -p "$STAGE/root/dev" "$STAGE/root/sbin" "$STAGE/root/bin" \
+        "$STAGE/root/usr/bin" "$STAGE/root/usr/sbin" "$STAGE/root/usr/libexec" \
+        "$STAGE/root/usr/lib/system" "$STAGE/root/private/etc" \
+        "$STAGE/root/private/var/run" "$STAGE/root/private/var/log/asl" \
+        "$STAGE/root/private/var/db" "$STAGE/root/private/var/root" \
+        "$STAGE/root/private/var/empty" "$STAGE/root/private/tmp" \
+        "$STAGE/root/System/Library/CoreServices" \
+        "$STAGE/root/System/Library/LaunchDaemons" "$STAGE/root/Library"
+    chmod 1777 "$STAGE/root/private/tmp"
+    # The sysroot stores these under /private; the canonical paths are links,
+    # exactly as on macOS (xnu-boot.sh stages the same three links).
+    for pair in etc:private/etc var:private/var tmp:private/tmp; do
+        link=${pair%%:*}; target=${pair#*:}
+        [ -e "$STAGE/root/$link" ] || ln -s "$target" "$STAGE/root/$link"
+    done
+    for f in passwd group master.passwd shells profile zprofile zshrc; do
+        [ -f "$SCRIPT_DIR/../BSD/etc/$f" ] &&
+            cp -f "$SCRIPT_DIR/../BSD/etc/$f" "$STAGE/root/private/etc/$f"
+    done
+    chmod 600 "$STAGE/root/private/etc/master.passwd" 2>/dev/null || true
+    # Gate-only test jobs (W1's WindowServer draw proof, etc.) are installed
+    # by xnu-boot --test-job for specific gates; they are not part of a
+    # production root volume.  Leaving org.ravyn.d16ws-app in a real image
+    # launches WindowServer and its D16 crash pollutes the boot verdict.
+    rm -f "$STAGE/root/System/Library/LaunchDaemons"/org.ravyn.d16ws*.plist
+}
+
 stage_root() {
     [ -d "$ROOT_DIR" ] || die "staging root is not a directory: $ROOT_DIR"
     [ -n "$(ls -A "$ROOT_DIR" 2>/dev/null)" ] || die "staging root is empty: $ROOT_DIR"
     # Copy the tree so --kernel can add to it without touching the caller's
     # directory, and so a partially written root cannot produce a torn image.
     cp -R "$ROOT_DIR/." "$STAGE/root/" || die "failed to copy $ROOT_DIR"
+    if [ "$REAL" = 1 ]; then stage_minimal_root; fi
     if [ -n "$KERNEL" ]; then
         [ -f "$KERNEL" ] || die "kernel not found: $KERNEL"
         # The loader searches EFI/KERNEL.ELF first and BOOT/KERNEL second
@@ -470,7 +513,8 @@ log "  $STAGED_FILES file(s), $(human_size "$STAGED_BYTES")"
 # Backend selection
 # --------------------------------------------------------------------------
 [ "$FORMAT" = iso ] || [ "$FORMAT" = img ] || [ "$FORMAT" = both ] ||
-    [ "$FORMAT" = real ] || die "--format must be iso, img, both or real" 2
+    [ "$FORMAT" = real ] || [ "$FORMAT" = hfs ] ||
+    die "--format must be iso, img, both, real or hfs" 2
 
 want_iso=0; want_img=0
 case $FORMAT in
@@ -478,6 +522,7 @@ case $FORMAT in
     img)  want_img=1 ;;
     both) want_iso=1; want_img=1 ;;
     real) : ;;  # handled by write_real(), not by the ISO/FAT backends
+    hfs)  : ;;  # handled by write_hfs_root(), no loader required
 esac
 
 ISO_BACKEND=
@@ -538,10 +583,27 @@ if [ "$DRY_RUN" = 1 ]; then
     if [ "$want_iso" = 1 ]; then printf '  iso            %s.iso  (backend: %s)\n' "$BASE" "$ISO_BACKEND"; fi
     if [ "$want_img" = 1 ]; then printf '  img            %s.img  (backend: %s)\n' "$BASE" "$IMG_BACKEND"; fi
     if [ "$REAL" = 1 ]; then printf '  real           %s.img  (ESP 0x0B + Apple_HFS 0xAF)\n' "$BASE"; fi
+    if [ "$HFS_ONLY" = 1 ]; then printf '  hfs            %s.img  (MBR-wrapped Apple_HFS root)\n' "$BASE"; fi
     printf '  boot image     %s\n' "${BOOT_IMAGE:-<none>}"
     [ -n "$EFI_IMAGE" ] && printf '  efi image      %s\n' "$EFI_IMAGE"
     printf '  timestamp      %s\n' "$EPOCH"
     printf '  volume id      %s\n' "$VOLUME_ID"
+    # The full command plan: the same pure-Python writer commands run on both
+    # macOS and Linux (no hdiutil/cp -c/BSD sed -i/stat -f), so this is the
+    # complete Linux command plan too.  Host-only fsck gates skip on Linux.
+    printf '  command plan (portable, rootless):\n'
+    printf '    python3 tools/image/iso9660.py build  # when --format iso, python backend\n'
+    printf '    python3 tools/image/fat.py build      # when --format img, python backend\n'
+    if [ "$REAL" = 1 ]; then
+        printf '    python3 tools/image/fat.py build <ESP tree> -o <base>.esp.img --no-gpt --label EFIBOOT --timestamp %s\n' "$EPOCH"
+        printf '    python3 tools/image/hfs.py build -o <base>.hfs.img --root <stage> --partition mbr --label %s --free-mb %s\n' "$VOLUME_ID" "$HFS_FREE_MB"
+        printf '    python3 tools/image/disk.py build --esp <base>.esp.img --hfs <base>.hfs.img -o %s.img\n' "$BASE"
+    fi
+    if [ "$HFS_ONLY" = 1 ]; then
+        printf '    python3 tools/image/hfs.py build -o %s.img --root <stage> --partition mbr --label %s --free-mb %s\n' "$BASE" "$VOLUME_ID" "$HFS_FREE_MB"
+    fi
+    printf '    python3 tools/image/verify.py <iso|img> <artifact>  # when --verify\n'
+    printf '  host-only gates (skipped on Linux): w3-fsck.sh, w3-fsckdisk.sh\n'
     exit 0
 fi
 
@@ -626,12 +688,19 @@ stage_real_esp() {
             done
             # hfs.kext links against com.apple.filesystems.hfs.encodings,
             # which lives outside the sysroot's Extensions (xnu-boot stages
-            # it from the kernel tree).  Without it the kernel cannot mount
-            # the Apple_HFS root and IOFindBSDRoot waits forever.
-            # The built bundle lives in the object tree, not the source tree
-            # (xnu-boot uses the same BUILD_DIR$ROOT path).
+            # it from the kernel tree).  Without it hfs.kext fails to load
+            # ("library kext ... not found"), the kernel cannot mount the
+            # Apple_HFS root, and IOFindBSDRoot waits forever (errno 19).
+            # The built bundle lives in the object tree.  Objdirs are keyed by
+            # the ORIGINAL source path, so in a private worktree the exact
+            # BUILD_DIR$(repo_root) path below is absent; search the build
+            # tree as a fallback.
             enc_src="$SCRIPT_DIR/../../build$(repo_root)/Kernel/Extensions/hfs/hfs_encodings/hfs_encodings.kext"
-            if [ -d "$enc_src" ] &&
+            if [ ! -d "$enc_src" ]; then
+                enc_src=$(find "$SCRIPT_DIR/../../build" -type d \
+                    -name hfs_encodings.kext -print -quit 2>/dev/null)
+            fi
+            if [ -n "$enc_src" ] && [ -d "$enc_src" ] &&
                [ ! -d "$esp/System/Library/Extensions/hfs_encodings.kext" ]; then
                 cp -RL "$enc_src" "$esp/System/Library/Extensions/"
                 kext_count=$((kext_count + 1))
@@ -667,6 +736,20 @@ stage_real_esp() {
 
 # Build a single bootable disk: MBR with a FAT16 ESP (0x0B) and an Apple_HFS
 # root (0xAF), using only the pure-Python writers (no root, no mount).
+# Build only the MBR-wrapped Apple_HFS root volume.  This is the same root
+# that --format real emits as its <base>.hfs.img sidecar, but it needs no
+# loader/kernel/kexts, so it can be built and checked with fsck_hfs on any
+# host.  Used by tools/tests/w3-fsck.sh and the CI structure job.
+write_hfs_root() {
+    out=$1
+    [ -n "${PYTHON:-}" ] || die "--format hfs needs python3"
+    normalize_mtimes
+    "$PYTHON" "$SCRIPT_DIR/image/hfs.py" build -o "$out" \
+        --root "$STAGE/root" --partition mbr --label "$VOLUME_ID" \
+        --free-mb "$HFS_FREE_MB" ||
+        die "HFS+ root writer failed"
+}
+
 write_real() {
     out=$1
     [ -n "${PYTHON:-}" ] || die "--format real needs python3"
@@ -779,7 +862,7 @@ fi
 ARTIFACTS=
 make_one() {
     kind=$1
-    if [ "$kind" = real ]; then
+    if [ "$kind" = real ] || [ "$kind" = hfs ]; then
         out="$BASE.img"
     else
         out="$BASE.$kind"
@@ -789,6 +872,7 @@ make_one() {
         iso)  write_iso "$out" ;;
         img)  write_img "$out" ;;
         real) write_real "$out" ;;
+        hfs)  write_hfs_root "$out" ;;
     esac
     [ -f "$out" ] || die "$kind writer reported success but produced no file"
     if [ "$kind" = real ]; then
@@ -809,6 +893,7 @@ make_one() {
 if [ "$want_iso" = 1 ]; then make_one iso; fi
 if [ "$want_img" = 1 ]; then make_one img; fi
 if [ "$REAL" = 1 ]; then make_one real; fi
+if [ "$HFS_ONLY" = 1 ]; then make_one hfs; fi
 
 # --------------------------------------------------------------------------
 # Verification
@@ -818,6 +903,14 @@ if [ "$VERIFY" = 1 ]; then
     [ -n "${PYTHON:-}" ] || die "--verify needs python3"
     for artifact in $ARTIFACTS; do
         step "verifying $artifact"
+        if [ "$HFS_ONLY" = 1 ]; then
+            case $artifact in
+                *.img)
+                    "$PYTHON" "$SCRIPT_DIR/image/hfs.py" verify "$artifact" ||
+                        verify_failed=1 ;;
+            esac
+            continue
+        fi
         if [ "$REAL" = 1 ]; then
             case $artifact in
                 *.hfs.img)
