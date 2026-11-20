@@ -87,7 +87,19 @@ all: ${PLATFORM_DIR} ${TOOLS}/unifdef .EXEC
 	# Compatibility symlinks
 	ln -sf ravynOS.platform ${ROOT_BINARY_DIR}/Developer/Platforms/MacOSX.platform
 	ln -sf ravynOS.sdk ${ROOT_BINARY_DIR}/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
-	cp -Rf ${.CURDIR}/usr ${.CURDIR}/System ${RAVYN_SDKROOT}/
+	# Seed only files the SDK does not have yet.  39 seed headers (stdio.h,
+	# grp.h, unistd.h, rpc/...) are older FreeBSD-era copies that Libsystem
+	# later replaces with Apple's; a blind `cp -Rf` here put them back on every
+	# incremental `bmake world` while Libsystem's up-to-date header install was
+	# skipped, breaking zsh (grp.h: __size_t/__gid_t undefined).  mtimes can't
+	# decide (a fresh checkout makes every seed file "newer"), so an edited
+	# seed header must be removed from the built SDK to be re-seeded.
+	cd ${.CURDIR} && find usr System \( -type f -o -type l \) | while read f; do \
+		d="${RAVYN_SDKROOT}/$$f"; \
+		if [ ! -e "$$d" ] && [ ! -h "$$d" ]; then \
+			mkdir -p "$${d%/*}" && cp -P "$$f" "$$d" || exit 1; \
+		fi; \
+	done
 	# usr/include/os/ ships base.h, lock.h, availability.h and
 	# state_private.h but not object.h, yet dispatch/dispatch.h, xpc/xpc.h and
 	# the asl_*.h headers in this same SDK all #include <os/object.h>, and
