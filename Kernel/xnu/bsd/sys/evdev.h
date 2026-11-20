@@ -73,4 +73,9 @@ struct evdev_absinfo {
 #define EVDEV_EVENT_VERSION   0x010001
 #define EVDEV_BUS_VIRTUAL     0x06
 
+#ifdef KERNEL
+/* Feed one event to /dev/input/event{0,1}; used by the PS/2 poller. */
+void evdev_inject(int node, uint16_t type, uint16_t code, int32_t value);
+#endif
+
 #endif /* !_SYS_EVDEV_H_ */
