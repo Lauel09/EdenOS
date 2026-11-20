@@ -1,0 +1,5 @@
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.d16ws-app.plist
+/bin/sleep 20
+/usr/local/bin/x2dispprobe
+echo X2DSP-DONE=$((6*7))
