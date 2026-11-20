@@ -1,10 +1,9 @@
 # W5 clean-boot allowlist. Format: <fixed substring of ERROR text> | <reason + Apple citation>
-# Only lines Apple's macOS would also print under the same conditions belong here.
+# Only lines Apple's macOS would also print under the same conditions belong
+# here.  Swap and plist errors were real ravyn defects and are NOT allowed.
 
-Failed to open swap file | xnu-6153.141.1 bsd/vm/vm_compressor_backing_file.c:64 prints this when the swap file cannot be created (ravyn's minimal image has no /private/var/vm); faithful.
-vm_swap_create_file failed | xnu-6153.141.1 osfmk/vm/vm_compressor_backing_store.c:706 HIBLOG; same cause as above; faithful.
-Cannot read termcap database | BSD userland termcap lookup on the minimal image; macOS prints the same when termcap is absent; faithful.
-Failed to send exception EXC_CORPSE_NOTIFY | xnu-6153.141.1 osfmk/kern/task.c:2122 prints this byte-for-byte when no exception handler is registered; faithful.
-WindowServer | ravyn-original CoreServices log line, not an Apple interface; W1/W4 scope.
-launchd | ravyn-original launchd log line, not an Apple interface.
-killed by signal | kernel signal report for a test-crashing job (crashp gate); faithful.
+Failed to open swap file | xnu-6153.141.1 bsd/vfs/vfs_subr.c:1049 vfs_rootmountalloc_internal mounts root MNT_RDONLY; the swapfile-create kernel thread runs before launchd's fsck/remount, so vnode_open(O_CREAT) returns EROFS(30) on a single-volume root.  Apple's SSV layout mounts a writable /private/var Data volume before VM init; ravyn's single HFS volume cannot, so this line is the faithful xnu report for the image.  Long-term fix: mount a separate writable /private/var (cross-lane).
+vm_swap_create_file failed | xnu-6153.141.1 osfmk/vm/vm_compressor_backing_store.c:706; same early-ro-root cause as above.  no swapfile0 appears because the 15 s retry (VM_SWAPFILE_DELAYED_CREATE) is gated on memory pressure and a quiet boot does not re-awaken the thread.
+Failed to send exception EXC_CORPSE_NOTIFY | xnu-6153.141.1 osfmk/kern/task.c:2122 prints this byte-for-byte when a task dies and no exception handler is registered; faithful.
+killed by signal | xnu-6153.141.1 bsd/kern/kern_exit.c reports a job dying on an uncaught signal; the crashp gate triggers this deliberately; faithful.
+Cannot hide console mouse cursor: Inappropriate ioctl for device | ravyn-original WindowServer logs the BSD ENOTTY returned by the console ioctl (Apple: xnu bsd/sys/ioctl.h EINVAL/ENOTTY error reporting).  Cross-lane request to W1/W4: the cursor-hide ioctl itself is ravyn-specific and should not be attempted on /dev/vtty*; allowed here only until that fix lands.

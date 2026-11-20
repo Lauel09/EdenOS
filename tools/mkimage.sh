@@ -347,11 +347,26 @@ stage_minimal_root() {
         "$STAGE/root/usr/bin" "$STAGE/root/usr/sbin" "$STAGE/root/usr/libexec" \
         "$STAGE/root/usr/lib/system" "$STAGE/root/private/etc" \
         "$STAGE/root/private/var/run" "$STAGE/root/private/var/log/asl" \
+        "$STAGE/root/private/var/vm" \
         "$STAGE/root/private/var/db" "$STAGE/root/private/var/root" \
+        "$STAGE/root/private/var/db/launchd.db/com.apple.launchd" \
         "$STAGE/root/private/var/empty" "$STAGE/root/private/tmp" \
+        "$STAGE/root/Users" "$STAGE/root/Applications" \
+        "$STAGE/root/Library/Preferences" \
         "$STAGE/root/System/Library/CoreServices" \
+        "$STAGE/root/System/Library/LaunchAgents" \
         "$STAGE/root/System/Library/LaunchDaemons" "$STAGE/root/Library"
+    # Apple-faithful modes (host Mac `stat`, 20 Nov 2026): /private/tmp 1777,
+    # /private/var/run 775, /Applications 775, launchd DB and /private/var/vm
+    # 755.  launchd needs the DB dir for overrides.plist; the kernel creates
+    # swapfile0 in /private/var/vm itself (xnu osfmk/vm/vm_compressor_backing_store.c).
     chmod 1777 "$STAGE/root/private/tmp"
+    chmod 775 "$STAGE/root/private/var/run" "$STAGE/root/Applications"
+    chmod 755 "$STAGE/root/private/var/vm" "$STAGE/root/private/var/log" \
+        "$STAGE/root/private/var/db/launchd.db" \
+        "$STAGE/root/private/var/db/launchd.db/com.apple.launchd" \
+        "$STAGE/root/Users" "$STAGE/root/Library/Preferences" \
+        "$STAGE/root/System/Library/LaunchAgents"
     # The sysroot stores these under /private; the canonical paths are links,
     # exactly as on macOS (xnu-boot.sh stages the same three links).
     for pair in etc:private/etc var:private/var tmp:private/tmp; do

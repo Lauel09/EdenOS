@@ -1,0 +1,5 @@
+{
+  Alpha = hello;
+  Beta = 42;
+  Gamma = ( x, y );
+}
