@@ -513,6 +513,21 @@ if [ "$RUN_PIPELINE" = 1 ]; then
 fi
 
 # --------------------------------------------------------------------------
+banner "6. W4 SkyLight ABI boundary"
+# Sprint-1 request: the SkyLight/CoreGraphics CGS boundary is part of the
+# portable test suite.  Skip only when there is no built sysroot at all.
+if [ -x "$HERE/w4-abidiff-gate.sh" ] && \
+   [ -d "$ROOT_UNDER_TEST/../build/sysroot/System/Library/Frameworks" ]; then
+    if "$HERE/w4-abidiff-gate.sh"; then
+        ok "SkyLight ABI gate (missing count printed above)"
+    else
+        bad "SkyLight ABI gate"
+    fi
+else
+    printf '   skip SkyLight ABI gate (no build sysroot)\n'
+fi
+
+# --------------------------------------------------------------------------
 printf '\n'
 if [ "$FAILED" = 0 ]; then
     printf '%sALL TESTS PASSED%s\n' "$C_GREEN" "$C_RESET"

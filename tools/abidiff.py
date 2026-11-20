@@ -156,8 +156,11 @@ def ravyn_dylibs(sysroot):
             if is_dylib(p):
                 found[install_name_of(p)] = p
     # Framework versioned binaries (e.g. CoreFoundation.framework/Versions/A/CoreFoundation)
-    fwroot = os.path.join(sysroot, "System", "Library", "Frameworks")
-    if os.path.isdir(fwroot):
+    # W4: Apple ships SkyLight as a PrivateFramework, so scan that tree too.
+    for fwrel in ("System/Library/Frameworks", "System/Library/PrivateFrameworks"):
+        fwroot = os.path.join(sysroot, *fwrel.split("/"))
+        if not os.path.isdir(fwroot):
+            continue
         for dirpath, _dirs, files in os.walk(fwroot):
             for fn in files:
                 p = os.path.join(dirpath, fn)
@@ -259,6 +262,16 @@ def main():
     print("matched dylibs: %d / %d" % (matched, len(dylibs)))
     print("MISSING: %d  EXTRA: %d  ELSEWHERE: %d" % (
         total_missing, total_extra, total_elsewhere))
+    # W4 (SkyLight boundary): always print the SkyLight missing count, even
+    # when SkyLight is not in the top-12 table.  This is the number the
+    # w4-abidiff-gate.sh gate reports and tracks over the sprint.
+    sky = [r for r in rows if '/SkyLight.framework/' in r[1] and isinstance(r[4], int)]
+    if sky:
+        r = sky[0]
+        print("SkyLight ABI: sdk=%s ours=%s missing=%s extra=%s" %
+              (r[2], r[3], r[4], r[5]))
+    else:
+        print("SkyLight ABI: not found in sysroot")
     worst = sorted((r for r in rows if isinstance(r[4], int)),
                    key=lambda r: -r[4])[:12]
     if not args.quiet:
