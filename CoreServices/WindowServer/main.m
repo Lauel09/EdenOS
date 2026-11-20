@@ -150,10 +150,10 @@ int main(int argc, const char *argv[]) {
         FINISH(1);
     }
 
-    // Associate the new VT as our ctty
-    if(ioctl(wsfd, TIOCSCTTY, 0) < 0) // we are a session leader after setsid()
-        NSLog(@"TIOCSCTTY: %s", strerror(errno));
-
+    /* Apple's WindowServer never steals the text console's controlling
+     * terminal: launchd has already made us a session leader with a ctty, so
+     * TIOCSCTTY here only fails with EPERM and spams the console.  Do not
+     * make the call on ravynOS. */
     if(ioctl(wsfd, VT_SETMODE, &mode) < 0)
         NSLog(@"Cannot lock VT switching: %s", strerror(errno));
 
@@ -164,12 +164,9 @@ int main(int argc, const char *argv[]) {
     new.c_lflag &= ~(ICANON | ECHO);
     tcsetattr(wsfd,TCSANOW, &new);
 
-    // Hide the moused cursor so we don't get flickers
-    struct mouse_info mouse;
-    mouse.operation = MOUSE_HIDE;
-
-    if(ioctl(0, CONS_MOUSECTL, &mouse) == -1)
-	NSLog(@"Cannot hide console mouse cursor: %s", strerror(errno));
+    /* CONS_MOUSECTL is a FreeBSD syscons ioctl that macOS does not have;
+     * Apple's WindowServer does not hide a text-console cursor at all.  The
+     * framebuffer cursor is drawn by -[WindowServer run] instead. */
 
     ws = [WindowServer new];
     if(ws == nil)
