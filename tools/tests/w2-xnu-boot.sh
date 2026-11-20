@@ -78,7 +78,10 @@ LOG_COMPONENT=xnu-boot
 BUILD_DIR="$ROOT/../build"
 KERNEL="$BUILD_DIR/sysroot/System/Library/Kernels/kernel"
 EXT_SRC="$BUILD_DIR/sysroot/System/Library/Extensions"
-HFS_ENC_SRC="$BUILD_DIR$ROOT/Kernel/Extensions/hfs/hfs_encodings/hfs_encodings.kext"
+# Objdirs in a cloned build are keyed by the ORIGINAL source path, not this
+# worktree's path (COMMON §1).  Point the hfs_encodings.kext lookup there.
+SRCKEY=/Users/ariya/Documents/ravyn-os-test/ravynos
+HFS_ENC_SRC="$BUILD_DIR$SRCKEY/Kernel/Extensions/hfs/hfs_encodings/hfs_encodings.kext"
 ROOT_DIR_OPT=""
 USE_ROOT=1
 SECS=""
@@ -416,7 +419,7 @@ else
     qmp_pid=""
     if [ -n "$INPUT_SCRIPT" ]; then
         python3 "$ROOT/tools/qmp-input.py" "$OUT/qmp.sock" "$INPUT_SCRIPT" \
-            > "$OUT/qmp-input.log" 2>&1 &
+            "$OUT/serial.log" > "$OUT/qmp-input.log" 2>&1 &
         qmp_pid=$!
     fi
     if [ -n "$SERIAL_INPUT" ]; then

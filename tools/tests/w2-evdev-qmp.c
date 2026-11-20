@@ -52,20 +52,13 @@ int main(void)
 		    (now.tv_usec - start.tv_usec) / 1000;
 		if (elapsed >= CAPTURE_MS)
 			break;
+		/* Read-driven capture: every read() enters evdev_read(), which
+		 * calls ps2_poll() to drain the i8042.  poll()/kqueue registers
+		 * a readiness filter only once and never re-runs ps2_poll when
+		 * a scancode arrives (no IRQ), so a poll-based capture would
+		 * deadlock with an empty queue. */
+		(void)pfd;
 		for (int i = 0; i < 2; i++) {
-			pfd[i].fd = fd[i];
-			pfd[i].events = POLLIN;
-		}
-		int rc = poll(pfd, 2, 100);
-		if (rc < 0) {
-			if (errno == EINTR)
-				continue;
-			printf("W2QMP FAIL poll: %s\n", strerror(errno));
-			return 1;
-		}
-		for (int i = 0; i < 2; i++) {
-			if (!(pfd[i].revents & POLLIN))
-				continue;
 			for (;;) {
 				ssize_t n = read(fd[i], &ev, sizeof(ev));
 				if (n == (ssize_t)sizeof(ev)) {
@@ -78,6 +71,7 @@ int main(void)
 				}
 			}
 		}
+		usleep(500);
 	}
 	printf("W2QMP CAPTURED %d\n", captured);
 	printf("W2QMP-DONE\n");

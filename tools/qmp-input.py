@@ -8,6 +8,8 @@ Used by ``xnu-boot.sh --input-script``.  Each non-comment line is one action:
     rel X|Y DELTA      relative pointer motion
     btn LEFT|RIGHT|MIDDLE DOWN|UP   mouse button
     sleep SECONDS      wait
+    wait-serial MARKER [SECONDS]
+                       wait until MARKER appears in SERIAL_LOG (3rd argv)
 
 QEMU's ``input-send-event`` routes these into the q35 i8042, so the kernel's
 polled PS/2 driver sees real scancodes and mouse packets, not synthetic evdev
@@ -15,6 +17,7 @@ records.
 """
 
 import json
+import os
 import socket
 import sys
 import time
@@ -72,9 +75,31 @@ def qcode(raw: str) -> str:
     return name
 
 
+def wait_serial(log_path, marker, timeout):
+    """Block until MARKER appears in the guest serial log.
+
+    Host-side handshake for gates whose guest capture tool must be running
+    before input is injected.  A fixed 'sleep N' races the boot on a loaded
+    machine; waiting for a marker the guest prints when it is ready does not.
+    """
+    deadline = time.time() + timeout
+    needle = marker.encode("utf-8")
+    while time.time() < deadline:
+        try:
+            with open(log_path, "rb") as f:
+                if needle in f.read():
+                    return
+        except OSError:
+            pass
+        time.sleep(0.25)
+    raise SystemExit("qmp-input: marker %r not in %s within %gs" %
+                     (marker, log_path, timeout))
+
+
 def main():
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: qmp-input.py SOCKET SCRIPT")
+    if len(sys.argv) not in (3, 4):
+        raise SystemExit("usage: qmp-input.py SOCKET SCRIPT [SERIAL_LOG]")
+    serial_log = sys.argv[3] if len(sys.argv) == 4 else None
     qmp = QMP(connect(sys.argv[1]))
 
     for raw in open(sys.argv[2], encoding="utf-8"):
@@ -101,6 +126,11 @@ def main():
                 "button": button, "down": down}}])
         elif op == "sleep":
             time.sleep(float(parts[1]))
+        elif op == "wait-serial":
+            if serial_log is None:
+                raise SystemExit("qmp-input: wait-serial needs SERIAL_LOG argv")
+            wait_serial(serial_log, parts[1],
+                        float(parts[2]) if len(parts) >= 3 else 180.0)
         else:
             raise SystemExit("qmp-input: unknown action %r" % line)
     qmp.sock.close()
