@@ -411,6 +411,13 @@ static NSString *_pathForPID(pid_t pid) {
             [self removeWindowByLevel:winrec];
             winrec.level = data->level;
             [self addWindowByLevel:winrec];
+        } else {
+            /* A state update is also how AppKit reports orderFront: and
+             * frame moves.  Apple brings the reordered/moved window to the
+             * front of its level; move it to the end of the per-level draw
+             * order so the compositor paints it last. */
+            [self removeWindowByLevel:winrec];
+            [self addWindowByLevel:winrec];
         }
     }
 
@@ -695,14 +702,11 @@ static NSString *_pathForPID(pid_t pid) {
                     WSWindowRecord *win = [wins objectAtIndex:i];
                     if(win.state == HIDDEN || win.state == MINIMIZED || win.state == CLOSED)
                         continue;
-                    // Ensure curWindow is on top of stack
-                    if(win != curWindow) {
-                        [ctx drawImage:win.surface inRect:win.geometry];
-                    }
-                }
-                if(curWindow.level == level && curWindow.state != MINIMIZED
-                        && curWindow.state != HIDDEN) {
-                    [ctx drawImage:curWindow.surface inRect:curWindow.geometry];
+                    /* Each level is an ordered stack: later entries are
+                     * painted last (on top).  Do not special-case curWindow
+                     * here — that would pin one app's window on top of every
+                     * other app's windows regardless of orderFront:. */
+                    [ctx drawImage:win.surface inRect:win.geometry];
                 }
             }
             if(drawProof) {
