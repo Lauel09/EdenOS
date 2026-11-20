@@ -64,6 +64,33 @@ static inline Message *WSAllocMessage(void) {
     return (Message *)calloc(1, sizeof(Message));
 }
 
+/* Clients register with the name NSApplication assigns: the main bundle's
+ * identifier, or "unix.<pid>" for a bundleless executable (NSApplication.m,
+ * -sharedApplication).  CoreGraphics' _windowServerRPC does not apply that
+ * fallback: it leaves msg->bundleID empty when the main bundle has no
+ * identifier.  Resolve both forms to the same key so a plain executable can
+ * create windows.  The wire layout in message.h is unchanged. */
+static inline NSString *WSAppBundleID(PortMessage *msg) {
+    if(msg->bundleID[0] != '\0')
+        return [NSString stringWithCString:msg->bundleID];
+    return [NSString stringWithFormat:@"unix.%u", msg->pid];
+}
+
+/* Apple keys its client records by the Mach connection, not by a string.
+ * ravynOS keys `apps` by bundleID (or the unix.<pid> fallback), so a lookup
+ * can miss when the two spellings diverge.  Fall back to the sender's pid,
+ * which is carried in every PortMessage, to resolve the client record. */
+static WSAppRecord *WSAppForMessage(NSMutableDictionary *apps, PortMessage *msg) {
+    WSAppRecord *app = [apps objectForKey:WSAppBundleID(msg)];
+    if(app != nil)
+        return app;
+    for(WSAppRecord *candidate in [apps allValues]) {
+        if(candidate.pid == (pid_t)msg->pid)
+            return candidate;
+    }
+    return nil;
+}
+
 static inline kern_return_t WSSendMessage(Message *msg, mach_msg_timeout_t timeout) {
     kern_return_t r = mach_msg((mach_msg_header_t *)msg, MACH_SEND_MSG|MACH_SEND_TIMEOUT,
         sizeof(*msg) - sizeof(mach_msg_trailer_t), 0, MACH_PORT_NULL, timeout, MACH_PORT_NULL);
@@ -1488,7 +1515,7 @@ static NSString *_pathForPID(pid_t pid) {
     struct wsRPCSimple data;
     int ret = kCGErrorFailure;
 
-    WSAppRecord *app = [apps objectForKey:[NSString stringWithCString:msg->bundleID]];
+    WSAppRecord *app = WSAppForMessage(apps, msg);
     if(app) {
         ret = kCGErrorSuccess;
         [app mouseCursorConnected:((struct wsRPCSimple *)msg->data)->val1];
@@ -1535,7 +1562,7 @@ static NSString *_pathForPID(pid_t pid) {
 
     if(msg->len == sizeof(struct wsRPCWindow)) {
         struct wsRPCWindow *data = (struct wsRPCWindow*)msg->data;
-        WSAppRecord *app = [apps objectForKey:[NSString stringWithCString:msg->bundleID]];
+        WSAppRecord *app = WSAppForMessage(apps, msg);
 
         if(app != nil) {
             if([self windowCreate:data forApp:app] != 0)
@@ -1552,7 +1579,7 @@ static NSString *_pathForPID(pid_t pid) {
 
     if(msg->len == sizeof(struct wsRPCWindow)) {
         struct wsRPCWindow *data = (struct wsRPCWindow*)msg->data;
-        WSAppRecord *app = [apps objectForKey:[NSString stringWithCString:msg->bundleID]];
+        WSAppRecord *app = WSAppForMessage(apps, msg);
 
         if(app != nil) {
             [self windowModify:data forApp:app];
@@ -1567,7 +1594,7 @@ static NSString *_pathForPID(pid_t pid) {
 -(void)rpcWindowDestroy:(PortMessage *)msg {
     if(msg->len == sizeof(struct wsRPCWindow)) {
         struct wsRPCWindow *data = (struct wsRPCWindow*)msg->data;
-        WSAppRecord *app = [apps objectForKey:[NSString stringWithCString:msg->bundleID]];
+        WSAppRecord *app = WSAppForMessage(apps, msg);
 
         if(app != nil) {
             WSWindowRecord *winrec = [app removeWindowWithID:data->windowID];
@@ -1721,7 +1748,11 @@ static NSString *_pathForPID(pid_t pid) {
             {
                 mach_port_t port = recv->portMsg.descriptor.name;
                 pid_t pid = recv->portMsg.pid;
-                NSString *bundleID = [NSString stringWithCString:recv->portMsg.bundleID];
+                /* Same fallback the RPC branch uses: a bundleless executable
+                 * arrives with an empty bundleID and registers as unix.<pid>. */
+                NSString *bundleID = (recv->portMsg.bundleID[0] != '\0')
+                    ? [NSString stringWithCString:recv->portMsg.bundleID]
+                    : [NSString stringWithFormat:@"unix.%u", pid];
                 if(logLevel >= WS_INFO)
                     NSLog(@"Port registration received from %@ pid %u for port %u", bundleID, pid, port);
                 WSAppRecord *rec = [apps objectForKey:bundleID];

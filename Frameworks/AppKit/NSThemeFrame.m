@@ -188,7 +188,9 @@ static O2Image *wsZoom, *wsZoomUp, *wsZoomDown;
     }
 
     NSString *t = [[self window] title];
-    if(t) {
+    /* An empty title has no text to lay out; Apple still draws the frame and
+     * controls but skips the (empty) title glyph run. */
+    if(t != nil && [t length] > 0) {
         NSDictionary *attrs = @{
             NSFontAttributeName : [NSFont titleBarFontOfSize:15.0],
             NSForegroundColorAttributeName : [NSColor blackColor]

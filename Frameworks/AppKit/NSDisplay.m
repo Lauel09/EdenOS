@@ -87,6 +87,14 @@ SOFTWARE. */
     return self;
 }
 
+-(BOOL)isReady {
+    /* Display geometry is obtained synchronously from WindowServer in -init
+     * (CGMainDisplayID / CGDisplayCopyDisplayMode), so by the time this object
+     * exists the connection is live.  GNUstep's original asynchronous
+     * CODE_DISPLAY_INFO handshake does not exist in ravynOS. */
+    return YES;
+}
+
 -(NSArray *)screens {
     return [NSArray arrayWithArray:_screens];
 }

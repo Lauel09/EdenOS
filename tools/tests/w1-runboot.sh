@@ -31,8 +31,8 @@ while :; do
             fi
         fi
     done
-    echo "W1: both boot slots busy, waiting 20s ($(date +%H:%M:%S))"
-    sleep 20
+    echo "W1: both boot slots busy, waiting 1s ($(date +%H:%M:%S))"
+    sleep 1
 done
 echo "W1 $(date +%s)" > "$COORD/bootslot.$slot/owner"
 echo "W1: took bootslot.$slot"
