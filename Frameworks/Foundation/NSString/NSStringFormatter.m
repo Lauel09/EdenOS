@@ -267,7 +267,7 @@ static inline void appendFloat(NSStringBuffer *buffer,double value,
 		integral = trunc(value);
 		fractional = roundDouble(power * (value - integral)) / power;;
 		// Add some epsilon smaller than the precision to fix rounding problems
-		fractional+= pow(10., -precision-2);
+		fractional+= pow(10., -precision-6); // Apple: rounding must not bump the last digit (host probe: X5-fprobe S1_fmt_float)
 		if (fractional >= 1.) {
 			// Rounding to next integral
 			integral++;
@@ -615,17 +615,19 @@ unichar *NSCharactersNewWithFormatAndGrouping(NSString *format,NSDictionary *loc
         }
         break;
 
-       case 'e': case 'E':{
-         double value;
+        case 'e': case 'E':{
+          double value = va_arg(arguments,double);
+          char fmt[16], buf[512];
 
-         if(dwModify=='l')
-          value=va_arg(arguments,double);
-         else
-          value=va_arg(arguments,double);
-
-         appendFloat(&result,value,fillChar,leftAdj,plusSign,spaceSign,fieldWidth,precision,NO,NO,locale,groupingSeparator,groupingSize);
-        }
-        break;
+          // Apple: %e/%E is scientific notation.  The old code called the
+          // fixed-point appendFloat() used by %f, so 123456.0 printed as
+          // "123456.000000" instead of "1.234560e+05".
+          // host probe: X5-fprobe S1_fmt_float.
+          snprintf(fmt,sizeof(fmt),"%%.%d%c",precision,unicode);
+          snprintf(buf,sizeof(buf),fmt,value);
+          appendCString(&result,buf,fillChar,leftAdj,fieldWidth);
+         }
+         break;
 
        case 'g': case 'G':{
          double value;
