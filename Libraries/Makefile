@@ -204,7 +204,10 @@ CXXOBJ = ${.OBJDIR}/llvm_target/libcxx/lib/libc++.a
 # <sysroot>/usr/local/lib, which this tree does not populate.  Link the .a
 # directly: the .dylib is a System umbrella re-export, and ld refuses a direct
 # link to it ("cannot link directly with ...libCrashReporterClient.dylib").
-libcxx_dylib: libcxx CrashReporterClient
+# compiler_rt first: this link uses -lSystem, and libSystem re-exports
+# libcompiler_rt.dylib, which compiler_rt is still copying into the SDK when
+# both run in parallel (ld: 'file too small (length=0)').
+libcxx_dylib: libcxx CrashReporterClient compiler_rt
 	mkdir -p ${CXXLIB:H} ${CXXOBJ:H}
 	rm -f ${.OBJDIR}/libc++.1.dylib
 	${CC} -o ${.OBJDIR}/libc++.1.dylib -dylib -shared \
