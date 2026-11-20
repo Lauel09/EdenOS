@@ -49,8 +49,13 @@ MAKEOBJDIRPREFIX = ${ROOT_BINARY_DIR}
 # D9b: BSD builds /bin/launchctl, which links CoreFoundation and IOKit, so
 # Frameworks (CoreFoundation) must finish before BSD.  Frameworks itself
 # depends on Libraries (see below).
-world: version Developer Kernel Libraries/libfirehose_kernel Libraries \
-	Frameworks BSD zsh cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest d16fbprobe evdevtest d16appkit windowserver
+# .WAIT keeps the stages in order under -j: without it bmake started zsh (and
+# the test programs) alongside Developer, so they compiled against an SDK
+# whose headers were still being installed and unifdef'd.  Each stage still
+# parallelises internally; the leaf programs after BSD build concurrently.
+world: version .WAIT Developer .WAIT Kernel .WAIT Libraries/libfirehose_kernel \
+	.WAIT Libraries .WAIT Frameworks .WAIT BSD .WAIT \
+	zsh cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest d16fbprobe evdevtest d16appkit windowserver
 
 # zsh -> sysroot /bin/zsh (BSD/usr.bin/zsh is not in the BSD SUBDIR; it cross-
 # builds with autoconf in its own objdir).
