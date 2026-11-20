@@ -202,7 +202,11 @@ for start, idx in begins:
     pend, rc = match
     chunk = data[start + len("W3P42B%d" % idx):pend]
     keep = []
-    frag = re.compile(r"(?:echo\s+)?W3P\$\(\(6\*7\)\)(?:B|E)\d+(?::\$?\?)?")
+    # The tty can echo the typed marker mid-line and then glue the next
+    # command onto it ("echo W3P$# echo W3P$((6*7))E12:$?").  Strip a partial
+    # or complete marker and everything up to the first following '#/echo'
+    # command echo, then let the normal #-echo rule take over.
+    frag = re.compile(r"(?:echo[ \t]+)?W3P(?:\$\(\(6\*7\)\)|\$)(?:B|E)?\d*(?::\$?\?)?[ \t]*")
     for raw in chunk.split("\n"):
         # X1: use rstrip, not strip -- tools like nl/wc emit significant
         # leading padding (Apple's %7ju / %6d widths) that must be compared.
@@ -215,13 +219,18 @@ for start, idx in begins:
         # prompt/echo characters are removed at the front; real leading
         # whitespace from aligned output is preserved.
         s = frag.sub("", s)
-        s = re.sub(r"^[>#]+[ \t]?", "", s)
+        # Only strip a leading '#' comment marker that is followed by a space
+        # (the tty echo of "# command").  Tabs are significant output for
+        # comm(1)/uniq(1); never strip general leading whitespace here.
+        s = re.sub(r"^#[ \t]", "", s)
         for _, c in cmds:
             if s.lstrip().startswith(c):
                 s = s.lstrip()[len(c):]
                 break
         s = s.rstrip("\r \t")
-        if s and not re.match(r"^[ech2>#\s\$?]+$", s):
+        # Skip tty echo fragments, but keep comm/uniq output lines that begin
+        # with significant tabs (the old rule dropped a leading '\t\tc').
+        if s and not re.match(r"^(?:echo|#|>|2>&1|\$)+[ \t]*$", s):
             keep.append(s)
     blocks[idx] = ("\n".join(keep).strip("\n"), rc)
 
