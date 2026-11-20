@@ -162,11 +162,12 @@ static id W5CFToFoundation(CFTypeRef cf) {
        }
    }
 
-   if (errorDescriptionp != NULL) {
-       *errorDescriptionp = (error != NULL)
-           ? W5CFToFoundation(CFErrorCopyDescription(error))
-           : @"The data is not a valid property list";
-   }
+   /* Do not ask CFError for a formatted description here: on a malformed or
+    * zero-length plist that path can recurse back into plist loading via CF
+    * preferences and stall early boot.  Apple's callers treat the description
+    * as diagnostic-only; a fixed string is sufficient and never blocks. */
+   if (errorDescriptionp != NULL)
+       *errorDescriptionp = @"The data is not a valid property list";
    if (error != NULL) CFRelease(error);
    return nil;
 }
