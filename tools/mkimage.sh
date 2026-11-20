@@ -363,6 +363,11 @@ stage_minimal_root() {
             cp -f "$SCRIPT_DIR/../BSD/etc/$f" "$STAGE/root/private/etc/$f"
     done
     chmod 600 "$STAGE/root/private/etc/master.passwd" 2>/dev/null || true
+    # Gate-only test jobs (W1's WindowServer draw proof, etc.) are installed
+    # by xnu-boot --test-job for specific gates; they are not part of a
+    # production root volume.  Leaving org.ravyn.d16ws-app in a real image
+    # launches WindowServer and its D16 crash pollutes the boot verdict.
+    rm -f "$STAGE/root/System/Library/LaunchDaemons"/org.ravyn.d16ws*.plist
 }
 
 stage_root() {
