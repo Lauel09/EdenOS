@@ -198,9 +198,21 @@ PAT_FILE="$OUTDIR/expect.patterns"
 FORBID_FILE="$OUTDIR/forbid.patterns"
 QEMU_LOG="$OUTDIR/qemu.log"
 SHOT="$OUTDIR/screenshot.ppm"
-MON="$OUTDIR/monitor.sock"
+# QEMU UNIX-socket paths are capped at 104 bytes (sun_path).  A long --outdir
+# (e.g. a deep mktempdir on macOS) would make monitor.sock/serial.sock exceed
+# that and abort the boot before any guest output.  Place the sockets in a
+# short temp dir when OUTDIR is too deep, while keeping logs/evidence in
+# OUTDIR.  Both sockets are removed on exit by the normal cleanup path.
+SOCK_DIR="$OUTDIR"
+MON_BASE="$OUTDIR/monitor.sock"
+SERIAL_BASE="$OUTDIR/serial.sock"
+if [ ${#MON_BASE} -gt 90 ] || [ ${#SERIAL_BASE} -gt 90 ]; then
+    SOCK_DIR=$(mktemp -d "${TMPDIR:-/tmp}/rvsock.XXXXXX") || exit 2
+    register_tmpdir "$SOCK_DIR" 2>/dev/null || true
+fi
+MON="$SOCK_DIR/monitor.sock"
 POST_LOG="$OUTDIR/postmortem.log"
-SERIAL_SOCK="$OUTDIR/serial.sock"
+SERIAL_SOCK="$SOCK_DIR/serial.sock"
 rm -f "$SERIAL_SOCK"
 : > "$LOG"
 : > "$QEMU_LOG"
