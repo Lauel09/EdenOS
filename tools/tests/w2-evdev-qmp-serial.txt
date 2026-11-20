@@ -1,0 +1,5 @@
+echo W2QMP-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/w2-evdev-qmp &
+sleep 1
+echo W2QMP-STARTED
