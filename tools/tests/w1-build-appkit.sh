@@ -16,13 +16,15 @@ IFLAGS="-I$ROOT/Frameworks -I$ROOT/Frameworks/AppKit/Headers -I$ROOT/Frameworks/
  -I$ROOT/Frameworks/CoreText/fontconfig/include \
  -I$ROOT/Frameworks/CoreText/fontconfig/fontconfig -I$OBJ/hdr"
 
-echo "W1: compiling NSApplication.m into private objdir"
-"$TOOLS/clang" -c -fobjc-exceptions -g -D__ravynos__ -D_BuildingFramework \
-  -DFREETYPE_PRESENT -pthread -mmacos-version-min=10.15 --sysroot=$SDK \
-  $IFLAGS -o "$OBJ/NSApplication.o" "$ROOT/Frameworks/AppKit/NSApplication.m"
+for src in NSApplication NSDisplay NSWindow NSThemeFrame NSBitmapImageRep NSView; do
+  echo "W1: compiling $src.m into private objdir"
+  "$TOOLS/clang" -c -fobjc-exceptions -g -D__ravynos__ -D_BuildingFramework \
+    -DFREETYPE_PRESENT -pthread -mmacos-version-min=10.15 --sysroot=$SDK \
+    $IFLAGS -o "$OBJ/$src.o" "$ROOT/Frameworks/AppKit/$src.m"
+done
 
 echo "W1: updating libAppKit.a"
-"$TOOLS/ar" r "$OBJ/libAppKit.a" "$OBJ/NSApplication.o"
+"$TOOLS/ar" r "$OBJ/libAppKit.a" "$OBJ/NSApplication.o" "$OBJ/NSDisplay.o" "$OBJ/NSWindow.o" "$OBJ/NSThemeFrame.o" "$OBJ/NSBitmapImageRep.o" "$OBJ/NSView.o"
 
 if [ ! -f "$FWDIR/Versions/A/AppKit.w1bak" ]; then
     cp -p "$FWDIR/Versions/A/AppKit" "$FWDIR/Versions/A/AppKit.w1bak"

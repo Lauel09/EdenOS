@@ -4,6 +4,53 @@
 > `PROGRESS.md`; the active plan is `Docs/DarwinBoot.md`. The "ACTIVE PLAN"
 > banner below (2026-10-31) predates D6 — the D1→D6 chain is now complete.
 
+## Sprint 2: five parallel workers (merged 2026-11-20)
+
+Branches `w2s-w{1..5}/...` merged into `fork/darwin-dev` in order W5, W3, W4,
+W2, W1. Per-worker handoffs were folded into `PROGRESS.md` and removed; gate
+scripts stay in `tools/tests/w[1-5]-*`. Full detail is in each merge commit.
+
+- **W1 first AppKit window + desktop** (`w2s-w1/appkit-window`): fixed four
+  ravyn-side blockers — unimplemented `NSDisplay -isReady` (aborted
+  `sharedApplication`), NULL image-properties deref in `NSBitmapImageRep`
+  decoding title-bar PNGs, empty title glyph run in `NSThemeFrame`, and
+  WindowServer client lookup by raw bundleID (CG sends empty for a bundleless
+  executable while NSApplication registers `unix.<pid>`). Added the
+  `unix.<pid>`/pid-identity fallback in WS; wire structs unchanged. Gate:
+  `w1-check-appkitwin.sh` PASS (out/W1-appkitwin-16). Also removed WS's
+  `TIOCSCTTY` and `CONS_MOUSECTL` console calls (Apple never takes over the
+  text console), and fixed z-order: modified windows move to the end of their
+  level's draw order and `curWindow` is no longer re-drawn on top of every
+  app — `w1-check-stack.sh` PASS on three screendumps (out/W1-stack-1).
+  Blocked: titled-window text crashes AppKit after `setTitle:`'s modify RPC;
+  LoginWindow/SystemUIServer soak not attempted.
+- **W2 input e2e** (`w2s-w2/input-e2e`): per-vector IRQ1/12 dispatch in
+  `pe_interrupt.c` (Apple `PE_incoming_interrupt`), ps2 scancode-set-2 and
+  mouse-Y fixes, `KEY_SPACE` 0x39, kVK keyCode mapping, evdev kqueue
+  readiness, console key forwarding. Gates: input gate PASS
+  (out/W2-inputgate-g1c), keymap host parity, QMP `root` login
+  (out/W2-consolegate-g4a). Blocked: libinput udev discovery (no
+  DEVICE_ADDED/motion), final console gate duplicates one key char.
+- **W3 real userland** (`w2s-w3/userland`): `gzcat` POSIX semantics, Apple
+  host/guest command-parity harness (28/28 PASS, out/W3-parity-final),
+  enabled `date/expr/ln/mkdir/rmdir` in `/bin` and `basename…xargs` in
+  `/usr/bin` with Apple-port fixes, symaudit clean. Blocked: `cp/dd/mv/stty`
+  (Apple-only APIs), `sort` (CommonCrypto), `w` (Darwin utmpx).
+- **W4 SkyLight/CGS** (`w2s-w4/skylight`): `SkyLight.framework` with Apple
+  PrivateFramework install name, CoreGraphics upward re-export + CGS aliases,
+  registry/window core over the unchanged `rpc.h`; host/guest probes match
+  (25 + 15 lines, out/W4-probe, out/W4-wininfo), ABI gap tracked by
+  `abidiff.py`. Open: read RPCs for level/bounds/owner/order.
+- **W5 clean boot** (`w2s-w5/clean-boot`): Libsystem rebuild (lazy-unresolved
+  139→133), Apple root layout staged, plist parsing via `CFPropertyList`,
+  clean-boot gate PASS (out/W5-cleanboot3), regression floor PASS. Open:
+  swap EROFS needs a writable `/private/var` Data volume (Apple SSV).
+
+Post-merge note: `bmake world` fails in `BSD/usr.bin/zsh` because it re-syncs
+`grp.h`/`ssp` headers over Libsystem's (known SDK trap); restore the known-good
+SDK headers then rebuild components. All five branches' own gates passed on
+their private builds before merge; W1 gates re-verified on the merged main tree.
+
 ## Sprint 1: five parallel workers (merged 2026-11-20)
 Merged into `fork/darwin-dev` in order W5, W3, W4, W2, W1; branches, worktrees
 and per-worker handoffs were then removed. Their gate scripts stay in
