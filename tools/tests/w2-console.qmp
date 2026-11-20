@@ -1,0 +1,44 @@
+# Gate 4: type a login and a command through QMP PS/2 with no test-job WS.
+# The keyboard path must reach getty/zsh via ps2.c -> cons_cinput().
+# Delays are deliberately generous: the i8042 queues only 16 bytes and the
+# console bridge drains them on a kernel thread.
+wait-serial login: 400
+sleep 2
+key r
+sleep 0.3
+key-up r
+sleep 0.15
+key o
+sleep 0.3
+key-up o
+sleep 0.15
+key o
+sleep 0.3
+key-up o
+sleep 0.15
+key t
+sleep 0.3
+key-up t
+sleep 0.4
+key ret
+sleep 0.3
+key-up ret
+sleep 3
+# empty password
+key ret
+sleep 0.3
+key-up ret
+sleep 4
+# id -> uid=0(root) ...
+key i
+sleep 0.3
+key-up i
+sleep 0.15
+key d
+sleep 0.3
+key-up d
+sleep 0.4
+key ret
+sleep 0.3
+key-up ret
+sleep 3

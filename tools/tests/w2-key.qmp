@@ -1,0 +1,23 @@
+# Gate 3: wait for the key app, then type a, Shift+a, Return, Left.
+wait-serial W2KEYAPP-READY 300
+sleep 1
+key a
+sleep 0.2
+key-up a
+sleep 0.4
+key shift
+sleep 0.2
+key a
+sleep 0.2
+key-up a
+sleep 0.2
+key-up shift
+sleep 0.4
+key ret
+sleep 0.2
+key-up ret
+sleep 0.4
+key left
+sleep 0.2
+key-up left
+sleep 3
