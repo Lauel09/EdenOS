@@ -51,8 +51,8 @@ extern "C" {
 #endif
 
 int	openlog(const char *, int, int);
-void	syslog(int, const char *, ...) __attribute__((__printf__(2, 3)));
-void	vsyslog(int, const char *, va_list) __attribute__((__printf__(2, 0)));
+void	syslog(int, const char *, ...) __printflike(2, 3) __not_tail_called;
+void	vsyslog(int, const char *, va_list) __printflike(2, 0) __not_tail_called;
 void	closelog(void);
 int	setlogmask(int);
 
