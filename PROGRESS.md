@@ -6,7 +6,7 @@ gate index: `Docs/DarwinBoot.md`.
 Build XNU + Apple-faithful userland on the macOS host and boot ravynOS: multi-user
 boot to a login, then graphics.
 
-## Status (2026-11-19)
+## Status (2026-11-20, after sprint 1 merge)
 - **Build:** `bmake world` builds toolchain, XNU+kexts, Libsystem, dyld, ICU,
   CoreFoundation, Foundation, Onyx2D, CoreGraphics, OpenGL(stub), CoreText,
   CoreData, QuartzCore, AppKit, BSD userland; `bmake zsh` cross-builds `/bin/zsh`.
@@ -25,16 +25,15 @@ boot to a login, then graphics.
   WindowServer.app.
 
 ## Open defects (priority order)
-1. **WindowServer SIGBUS:** dies after `fb geometry` in the mach-service pthread
-   while dispatching an RPC (out/wscrumb-1..6). The kernel amplifier (unprobed
-   frame walk in `task.c`) is fixed with `copyinmap()`: no more panic, boot
-   DEGRADED (out/wsfix-1, out/wsfinal). An autorelease pool was added to both
-   service threads; the userland fault persists, blocking compositor draw.
-   `fp_drop`/evdev are not involved (out/wscontrol, out/wsold-1).
-2. **Input fidelity:** evdev reports capabilities only; no real QEMU/PS-2 event
-   source, so libinput sees devices but no motion/keys. TIOCSCTTY/CONS_MOUSECTL
-   ENOTTY logged only.
-3. 155 lazy symaudit gaps; `fonts.conf` staged; getty spawn `assertion failed 0x16`.
+1. **Compositor pixels unproven.** WindowServer SIGBUS is FIXED (W1: 525 KiB
+   stack frame on the 512 KiB service thread; buffers moved to heap). Merged
+   tree: WS alive >70 s under launchd, 0 SIGBUS (out/merge-ws). Next: run
+   `wsdrawshot.sh` (`D16WS-DRAW-OK` + magenta readback) and `w1-appkitwin`.
+2. **Input:** PS/2 -> evdev works (W2) but the console keyboard owns IRQ1, so
+   QMP keys never reach evdev; needs per-vector IRQs in `pe_interrupt.c`.
+   Apple-faithful IOHIDFamily plan: `Docs/PROGRESS-archive.md` sprint 1.
+3. 133 lazy symaudit gaps (`tools/abidiff.py` tracks Apple exports); plist
+   reader parse error; launchd.db and swap-file dirs missing; `fonts.conf` staged; getty spawn `assertion failed 0x16`.
 
 ## Gotchas (each cost hours)
 - Kernel-only rebuild: `bmake -f tools/kbuild-safe.mk kseq` (no installhdrs/SDK
@@ -52,21 +51,17 @@ boot to a login, then graphics.
   word splitting of the audit roots).
 
 ## Next steps
-1. Finish the WindowServer userland SIGBUS (breadcrumbs staged in
-   `-init`/`main`/`run`; kernel amplifier in `task.c` already fixed and verified)
-   and remove the breadcrumbs. 2. Prove input with `inputgate.sh` (QMP ->
-   i8042 -> evdev) and `evdevtest`. 3. Prove compositor pixels with
-   `wsdrawshot.sh` once WS survives. 4. Close M2: `bootcheck --profile real`
-   loads the kernel + kexts; finish the login gate with `reallogin.sh`.
+1. Compositor draw: `wsdrawshot.sh`, then `w1-appkitwin` (first NSWindow).
+2. Per-vector IRQs so `w2-inputgate.sh` passes; wire `w2-keymap.h` kVK codes
+   into `NSEvent.keyCode`. 3. Clean boot: stage launchd.db and /private/var/vm,
+   fix the plist reader, tighten `w5-cleanboot.allow`. 4. G1: SkyLight/CGS
+   boundary measured by `abidiff.py`.
 
-## Handoff — zsh login, fb-exit fix, evdev (2026-11-19)
-zsh login shell, logging tags, 64 MiB HFS margin, standalone launchctl flags
-landed. `symaudit.py` ignores names with no dyld fixup. `kstacks.py` traced
-d14fbtest's close() hang to a missing `fp_drop()` in `kern_mman.c`; fixed
-(`D14FB-EXIT=0`). Added `evdev.c`, `ps2.c`, the WindowServer draw marker and
-`wsdrawshot.sh`. `drawshot.sh` proves low-level fb pixels; WindowServer still
-SIGBUSes (isolated next). Kernel user-frame walk in `task.c` now uses
-`copyinmap()` so a user crash no longer panics the kernel.
+## Handoff — sprint 1 merged (2026-11-20)
+W1–W5 merged (details: `Docs/PROGRESS-archive.md`). Merged kernel builds
+(`kseq`), `run-tests.sh` passes, multi-user boot reaches zsh with WindowServer
+alive. Libsystem was not rebuilt after W4's corecrypto change: run
+`bmake Libraries` before trusting symaudit counts.
 
 ## Key commands
 - Build: `bmake world` / `tools/macbuild.sh --target-arch x86_64`; kernel-only:
