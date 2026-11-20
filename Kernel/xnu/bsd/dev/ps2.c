@@ -25,6 +25,8 @@
 #include <sys/types.h>
 #include <sys/sysctl.h>
 #include <sys/evdev.h>
+#include <kern/thread.h>
+#include <kern/sched_prim.h>
 #include <architecture/i386/pio.h>
 
 #define PS2_DATA   0x60
@@ -74,6 +76,71 @@ typedef void (*ps2_intr_handler_t)(void *, void *, void *, int);
 extern void PE_install_pervector_handler(int, void *, void *,
     ps2_intr_handler_t, void *);
 extern void cons_cinput(char);
+struct thread;
+extern int kernel_thread_start_priority(void *, void *, int, struct thread **);
+
+/*
+ * Console input bridge.  The ApplePS2Controller kext normally turns PS/2
+ * scancodes into IOHIKeyboard events that IOBSDConsole feeds to the tty.
+ * ps2_intr() now drains the i8042 in interrupt context, so the kext's
+ * workloop no longer sees those bytes; forward printable key makes to
+ * cons_cinput() from a kernel thread (tty_lock must not be taken in an
+ * interrupt handler).  This keeps gate 4 -- keyboard input reaching
+ * getty/zsh with no WindowServer -- working.
+ */
+#define PS2_CONS_RING 64
+static char ps2_cons_ring[PS2_CONS_RING];
+static int ps2_cons_head, ps2_cons_tail;
+static struct thread *ps2_cons_thread;
+
+static void
+ps2_cons_push(char ch)
+{
+	int next = (ps2_cons_tail + 1) & (PS2_CONS_RING - 1);
+
+	if (next == ps2_cons_head)
+		return;			/* full: drop rather than block in IRQ */
+	ps2_cons_ring[ps2_cons_tail] = ch;
+	ps2_cons_tail = next;
+	wakeup((event_t)&ps2_cons_tail);
+}
+
+static void
+ps2_cons_thread_main(void *arg, wait_result_t wr)
+{
+	(void)arg;
+	(void)wr;
+	for (;;) {
+		char ch;
+
+		while (ps2_cons_head == ps2_cons_tail) {
+			assert_wait((event_t)&ps2_cons_tail, THREAD_UNINT);
+			thread_block((thread_continue_t)ps2_cons_thread_main);
+		}
+		ch = ps2_cons_ring[ps2_cons_head];
+		ps2_cons_head = (ps2_cons_head + 1) & (PS2_CONS_RING - 1);
+		cons_cinput(ch);
+	}
+}
+
+/* evdev keycode -> unshifted US ASCII (enough for shell commands). */
+static char
+ps2_evdev_ascii(uint16_t code)
+{
+	static const char map[128] = {
+		[0x1e]='a', [0x1f]='s', [0x20]='d', [0x21]='f', [0x23]='h',
+		[0x22]='g', [0x2c]='z', [0x2d]='x', [0x2e]='c', [0x2f]='v',
+		[0x30]='b', [0x10]='q', [0x11]='w', [0x12]='e', [0x13]='r',
+		[0x15]='y', [0x14]='t', [0x18]='o', [0x16]='u', [0x17]='i',
+		[0x19]='p', [0x26]='l', [0x24]='j', [0x25]='k',
+		[0x0b]='0', [0x02]='1', [0x03]='2', [0x04]='3', [0x05]='4',
+		[0x06]='5', [0x07]='6', [0x08]='7', [0x09]='8', [0x0a]='9',
+		[0x39]=' ', [0x1c]='\r', [0x0e]='\b', [0x0f]='\t',
+	};
+	if (code >= sizeof(map))
+		return 0;
+	return map[code];
+}
 
 static int ps2_ready;
 static int ps2_translate;	/* controller translates set 2 -> set 1 */
@@ -239,6 +306,13 @@ ps2_key(uint8_t set1, int extended)
 	}
 	evdev_inject(0 /* keyboard */, EVDEV_EV_KEY, code, value);
 	evdev_inject_syn(0);
+
+	/* Keep the text console usable with no WindowServer (gate 4). */
+	if (value) {
+		char ascii = ps2_evdev_ascii(code);
+		if (ascii)
+			ps2_cons_push(ascii);
+	}
 }
 
 static void
@@ -404,6 +478,11 @@ ps2_init(void)
 	PE_install_pervector_handler(PS2_VECTOR_MSE_40, NULL, NULL, ps2_intr, NULL);
 	PE_install_pervector_handler(PS2_VECTOR_KBD_D0, NULL, NULL, ps2_intr, NULL);
 	PE_install_pervector_handler(PS2_VECTOR_MSE_D0, NULL, NULL, ps2_intr, NULL);
+
+	/* MAXPRI_KERNEL (osfmk/kern/sched.h) is 95; that header is not on the
+	 * bsd/dev include path, so use the value directly. */
+	(void)kernel_thread_start_priority(ps2_cons_thread_main, NULL,
+	    95, &ps2_cons_thread);
 
 	ravyn_klog(KLOG_INFO,
 	    "ps2: i8042 keyboard/mouse polling enabled (translate=%d mouse=%d-byte)",
