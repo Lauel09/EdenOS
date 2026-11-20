@@ -384,7 +384,12 @@ if [ "$USE_ROOT" = 1 ]; then
     ROOT_IMG="$OUT/root.img"
     # 64 MiB free: HFS warns ("LowDisk ... This should not happen") below ~10% free,
     # and a login shell's history/logs eat the old 16 MiB margin within minutes.
-    python3 "$ROOT/tools/image/hfs.py" build -o "$ROOT_IMG" --root "$ROOT_STAGE" --free-mb 64
+    # X4: Apple's xnu swapfile starts at MAX 1 GiB and halves down to a
+    # 256 MiB minimum (vm_compressor_backing_store.h, non-embedded).  Each
+    # failed preallocation logs "vnode_setsize ... failed" (an ERROR), so to
+    # match Apple's large Data volume -- where 1 GiB succeeds first try with
+    # no error -- leave 1.2 GiB free on ravynOS's single writable volume.
+    python3 "$ROOT/tools/image/hfs.py" build -o "$ROOT_IMG" --root "$ROOT_STAGE" --free-mb 1229
     python3 "$ROOT/tools/image/hfs.py" verify "$ROOT_IMG"
 fi
 
