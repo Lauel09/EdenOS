@@ -59,6 +59,8 @@
 #                    Use with a multi-user boot (do not pass --boot-args -s).
 #   --secs 0         no time limit (the default with --interactive)
 #                    (root's login shell is /bin/zsh, set in BSD/etc/master.passwd)
+#   XNU_BOOT_DISPLAY=cocoa (env) opens a live QEMU window instead of the
+#                    default headless -display none (watch the framebuffer).
 #   --strict         exit 1 when bootlog.py's verdict is BOOT FAILED.  Default
 #                    exit status stays 0 (gates match their own markers);
 #                    --no-verdict-exit restores that if --strict came earlier.
@@ -354,7 +356,7 @@ log_info "kernel $(shasum -a 256 "$KERNEL" | cut -c1-16) $(ls -l "$KERNEL" | awk
 log_info "loader $(shasum -a 256 "$OUT/fat/EFI/BOOT/BOOTX64.EFI" | cut -c1-16), kext_bundles $kext_count, cpu $CPU"
 
 set -- qemu-system-x86_64 -machine q35 -cpu "$CPU" -m 2048 \
-    -display none -no-reboot -no-shutdown \
+    -display "${XNU_BOOT_DISPLAY:-none}" -no-reboot -no-shutdown \
     -drive if=pflash,format=raw,readonly=on,file="$FW/edk2-x86_64-code.fd" \
     -drive if=pflash,format=raw,file="$OUT/vars.fd" \
     -drive format=raw,file=fat:rw:"$OUT/fat" \
