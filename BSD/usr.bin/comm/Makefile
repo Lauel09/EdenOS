@@ -1,12 +1,14 @@
-# Ported from FreeBSD stable/13 (43cb7f0f489e) usr.bin/comm
+# Ported from Apple open-source text_cmds (comm); BSD-3-Clause license retained
+# in the source files.  __APPLE__ guards exclude FreeBSD Capsicum code.
 SUBDIR =
-PROG=	comm
-MK_WERROR = no
-MAN =
-CFLAGS += --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-Wno-nullability-completeness
-LDFLAGS += --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-fuse-ld=${LD}
+PROG = comm
+SRCS = comm.c
+CSTD = c99
+
+CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+         -Wno-nullability-completeness -Wno-error -D__APPLE__
+LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+          -fuse-ld=${LD}
 
 all: to-sysroot
 
