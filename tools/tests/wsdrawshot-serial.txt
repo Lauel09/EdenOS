@@ -1,0 +1,12 @@
+echo WSDRAW-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/d14drawtest; echo DRAW-EXIT=$?
+/usr/local/bin/d16fbprobe before 600 400
+/usr/local/bin/d16fbprobe before 200 150
+/usr/local/bin/d16fbprobe before 200 650
+/bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.d16ws-draw.plist
+/bin/sleep 20
+/usr/local/bin/d16fbprobe after 600 400
+/usr/local/bin/d16fbprobe after 200 150
+/usr/local/bin/d16fbprobe after 200 650
+echo WSDRAW-DONE
