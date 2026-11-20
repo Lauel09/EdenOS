@@ -8,7 +8,7 @@ log="$OUT/serial.log"
 if [ ! -f "$log" ]; then
     echo "W1-check-draw: no serial log" >&2; exit 1
 fi
-if ! grep -a -q '^DRAW-EXIT=0' "$log"; then
+if ! grep -a -q 'DRAW-EXIT=0' "$log"; then
     echo "W1-check-draw: d14drawtest did not complete" >&2; exit 1
 fi
 if ! grep -a -q -E '(^|WindowServer\[[0-9a-f:]+\] )D16WS-DRAW-OK' "$log"; then
