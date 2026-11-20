@@ -1,0 +1,3 @@
+# Boot-time measurement: log in, then exit immediately (no 100 s sleep).
+root
+echo X4-BOOT-MEASURED
