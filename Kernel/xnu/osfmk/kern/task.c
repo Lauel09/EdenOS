@@ -2126,11 +2126,28 @@ task_deliver_crash_notification(
                 printf("  CS:%08x DS:%08x ES:%08x FS:%08x GS:%08x\n",
                         ss->isf.cs, ss->ds, ss->es, ss->fs, ss->gs);
 
-                printf("Stack:\n");
-                uint64_t* frame = (uint64_t *)(ss->rbp);
-                for (int i = 0; frame && i < 8; ++i) {
-                        printf("%016llx\n", *(frame + 1)); // ret addr
-                        frame = (uint64_t *)(*frame);
+                /*
+                 * Walk the dying task's user frame chain through its own map.
+                 * The old code dereferenced ss->rbp directly from kernel mode;
+                 * secondary pthread stacks live at 0x7000... and an unmapped
+                 * RBP page-faulted here (CR2 0x700003025ed8 in wsplain-1),
+                 * turning a user SIGBUS into a kernel panic in
+                 * task_deliver_crash_notification().  copyinmap() fails
+                 * cleanly on an unreadable frame instead.
+                 */
+                printf("Stack (user frames, best-effort):\n");
+                uint64_t frame_addr = ss->rbp;
+                for (int i = 0; frame_addr != 0 && i < 8; ++i) {
+                        uint64_t words[2] = {0, 0};
+                        if (task->map == VM_MAP_NULL ||
+                            copyinmap(task->map, frame_addr, words,
+                                      sizeof(words)) != KERN_SUCCESS) {
+                                printf("  <unreadable frame %016llx>\n",
+                                       (unsigned long long)frame_addr);
+                                break;
+                        }
+                        printf("%016llx\n", (unsigned long long)words[1]); /* ret addr */
+                        frame_addr = words[0];
                 }
         }
         task_unlock(task);
