@@ -115,10 +115,12 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
      break;
 
     CFDictionaryRef properties=CGImageSourceCopyPropertiesAtIndex(imageSource,i,nil);
-    NSNumber        *xres=[[(id)CFDictionaryGetValue(properties,kCGImagePropertyDPIWidth) copy] autorelease];
-    NSNumber        *yres=[[(id)CFDictionaryGetValue(properties,kCGImagePropertyDPIHeight) copy] autorelease];
-
-    CFRelease(properties);
+    NSNumber        *xres=nil, *yres=nil;
+    if(properties != NULL){
+     xres=[[(id)CFDictionaryGetValue(properties,kCGImagePropertyDPIWidth) copy] autorelease];
+     yres=[[(id)CFDictionaryGetValue(properties,kCGImagePropertyDPIHeight) copy] autorelease];
+     CFRelease(properties);
+    }
 
     NSBitmapImageRep *imageRep=[[self alloc] initWithCGImage:cgImage];
     NSSize size={ CGImageGetWidth(cgImage),CGImageGetHeight(cgImage) };
@@ -237,10 +239,12 @@ NSString* NSImageCompressionFactor = @"NSImageCompressionFactor";
    }
 
    CFDictionaryRef properties=CGImageSourceCopyPropertiesAtIndex(imageSource,0,nil);
-   NSNumber        *xres=[[(id)CFDictionaryGetValue(properties,kCGImagePropertyDPIWidth) copy] autorelease];
-   NSNumber        *yres=[[(id)CFDictionaryGetValue(properties,kCGImagePropertyDPIHeight) copy] autorelease];
-
-   CFRelease(properties);
+   NSNumber        *xres=nil, *yres=nil;
+   if(properties != NULL){
+    xres=[[(id)CFDictionaryGetValue(properties,kCGImagePropertyDPIWidth) copy] autorelease];
+    yres=[[(id)CFDictionaryGetValue(properties,kCGImagePropertyDPIHeight) copy] autorelease];
+    CFRelease(properties);
+   }
    CFRelease(imageSource);
 
    if(cgImage==nil){
