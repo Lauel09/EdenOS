@@ -1,0 +1,13 @@
+# X1 script-compatibility idioms, run under /bin/sh and zsh on host + guest.
+# Setup files are the same ones w3-cmdparity.sh creates.  $ is escaped so the
+# outer serial shell passes it literally to the inner `sh -c`/`zsh -c`.
+sh-find|/bin/sh -c "find /tmp -maxdepth 1 -name w3-a.txt -exec cat {} \;"
+zsh-find|/bin/zsh -c "find /tmp -maxdepth 1 -name w3-a.txt -exec cat {} \;"
+sh-xargs0|/bin/sh -c "printf 'a\0b\0' | xargs -0 echo"
+zsh-xargs0|/bin/zsh -c "printf 'a\0b\0' | xargs -0 echo"
+sh-sedi|/bin/sh -c "cat /tmp/w3-a.txt > /tmp/w3-sed.txt && sed -i '' 's/alpha/ALPHA/' /tmp/w3-sed.txt && cat /tmp/w3-sed.txt"
+zsh-sedi|/bin/zsh -c "cat /tmp/w3-a.txt > /tmp/w3-sed.txt && sed -i '' 's/alpha/ALPHA/' /tmp/w3-sed.txt && cat /tmp/w3-sed.txt"
+sh-awk|/bin/sh -c "awk '{s+=\$1} END{print s}' /tmp/w3-nums.txt"
+zsh-awk|/bin/zsh -c "awk '{s+=\$1} END{print s}' /tmp/w3-nums.txt"
+sh-while|/bin/sh -c "while read x; do echo \$x; done < /tmp/w3-a.txt"
+zsh-while|/bin/zsh -c "while read x; do echo \$x; done < /tmp/w3-a.txt"
