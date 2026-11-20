@@ -4,7 +4,7 @@ sleep 1
 # Move the pointer into the key app's window and click it so WindowServer
 # makes it the active app; key events are only forwarded to curApp.
 rel x -341
-rel y -137
+rel y 137
 sleep 0.3
 btn left down
 sleep 0.2
