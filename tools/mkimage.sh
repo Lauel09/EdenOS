@@ -654,12 +654,19 @@ stage_real_esp() {
             done
             # hfs.kext links against com.apple.filesystems.hfs.encodings,
             # which lives outside the sysroot's Extensions (xnu-boot stages
-            # it from the kernel tree).  Without it the kernel cannot mount
-            # the Apple_HFS root and IOFindBSDRoot waits forever.
-            # The built bundle lives in the object tree, not the source tree
-            # (xnu-boot uses the same BUILD_DIR$ROOT path).
+            # it from the kernel tree).  Without it hfs.kext fails to load
+            # ("library kext ... not found"), the kernel cannot mount the
+            # Apple_HFS root, and IOFindBSDRoot waits forever (errno 19).
+            # The built bundle lives in the object tree.  Objdirs are keyed by
+            # the ORIGINAL source path, so in a private worktree the exact
+            # BUILD_DIR$(repo_root) path below is absent; search the build
+            # tree as a fallback.
             enc_src="$SCRIPT_DIR/../../build$(repo_root)/Kernel/Extensions/hfs/hfs_encodings/hfs_encodings.kext"
-            if [ -d "$enc_src" ] &&
+            if [ ! -d "$enc_src" ]; then
+                enc_src=$(find "$SCRIPT_DIR/../../build" -type d \
+                    -name hfs_encodings.kext -print -quit 2>/dev/null)
+            fi
+            if [ -n "$enc_src" ] && [ -d "$enc_src" ] &&
                [ ! -d "$esp/System/Library/Extensions/hfs_encodings.kext" ]; then
                 cp -RL "$enc_src" "$esp/System/Library/Extensions/"
                 kext_count=$((kext_count + 1))
