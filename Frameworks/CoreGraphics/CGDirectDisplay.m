@@ -1116,14 +1116,18 @@ CFMachPortRef CGWindowServerCFMachPort(void) {
     return wsPort;
 }
 
-// The values below were obtained by testing macOS Sonoma
+// Values measured on the host with tools/tests/w4-cgs-probe.c (and an
+// all-keys variant): every level constant, plus 0 for an out-of-range key.
+// The old table used -INT_MAX/INT_MAX (off by one) and read out of bounds for
+// key == kCGNumberOfWindowLevelKeys.
+// host probe: tools/tests/w4-cgs-probe.c
 CGWindowLevel CGWindowLevelForKey(CGWindowLevelKey key) {
-    if(key < 0 || key > kCGNumberOfWindowLevelKeys)
-        return -INT_MAX;
+    if(key < 0 || key >= kCGNumberOfWindowLevelKeys)
+        return 0;
     const int32_t levels[kCGNumberOfWindowLevelKeys] = {
-        -INT_MAX, -INT_MAX, -INT_MAX, -20, 0,
+        INT32_MIN, -2147483643, -2147483623, -20, 0,
         3, 3, 20, 24, 25, 8, 101, 500, 1000,
-        INT_MAX, 102, 200, 19, -INT_MAX, INT_MAX, 1500
+        2147483631, 102, 200, 19, -2147483603, 2147483630, 1500
     };
     return levels[key];
 }
