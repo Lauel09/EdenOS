@@ -10,10 +10,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <stdio.h>
 
 #import <Foundation/NSPropertyListReader.h>
-#import "NSPropertyListReader_xml1.h"
-#import "NSPropertyListReader_binary1.h"
-#import "NSPropertyListReader_vintage.h"
+#import <Foundation/NSPropertyList.h>
 #import <Foundation/NSData.h>
+#import <Foundation/NSString.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSArray.h>
@@ -21,27 +20,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @implementation NSPropertyListReader
 
 +propertyListFromData:(NSData *)data {
-   id result = nil;
-    
-   if(data==nil)
-    return nil;
-
-    @try {
-        result=[NSPropertyListReader_binary1 propertyListFromData:data];
-        if(result==nil)
-            result=[NSPropertyListReader_xml1 propertyListFromData:data];
-        if(result==nil)
-            result=[NSPropertyListReader_vintage propertyListFromData:data];
-        
-    }
-    @catch (NSException *exception) {
-        // Don't use NSLog here as we might be called from some early NSLog, when formating the timestamp...
-        fprintf(stderr, "propertyListFromData: error while decoding plist content : %s\n", [[exception description] UTF8String]);
-        result = nil;
-    }
-    @finally {
-    }
-   return result;
+   /* Apple's Foundation parses property lists through CFPropertyList; the
+    * GNUstep readers (and their fprintf on parse failure) are ravyn-only and
+    * produce a stderr line macOS never emits.  NSPropertyListSerialization is
+    * now the CF-backed implementation, so use it here as well: binary, XML
+    * and old-style inputs all get Apple's result, and malformed input simply
+    * returns nil without writing to stderr.  Apple: CFPropertyList.c
+    * CFPropertyListCreateWithData. */
+   return [NSPropertyListSerialization propertyListFromData:data
+                                          mutabilityOption:NSPropertyListImmutable
+                                                    format:NULL
+                                          errorDescription:NULL];
 }
 
 +propertyListFromString:(NSString *)string {
