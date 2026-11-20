@@ -337,12 +337,41 @@ dereference_symlinks() {
     [ "$_skipped" = 0 ] || log "skipped $_skipped symlink(s) that pointed outside the staged root"
 }
 
+# A bare sysroot is not a bootable root volume: xnu-boot.sh adds the standard
+# Darwin directory/symlink skeleton and the user databases before staging.
+# --format real must do the same, or launchd starts but getty never appears
+# and the guest halts (bootlog: "stalled after launchd").  Apple: the layout
+# newfs_hfs/newfs and launchd/getty expect on a macOS root volume.
+stage_minimal_root() {
+    mkdir -p "$STAGE/root/dev" "$STAGE/root/sbin" "$STAGE/root/bin" \
+        "$STAGE/root/usr/bin" "$STAGE/root/usr/sbin" "$STAGE/root/usr/libexec" \
+        "$STAGE/root/usr/lib/system" "$STAGE/root/private/etc" \
+        "$STAGE/root/private/var/run" "$STAGE/root/private/var/log/asl" \
+        "$STAGE/root/private/var/db" "$STAGE/root/private/var/root" \
+        "$STAGE/root/private/var/empty" "$STAGE/root/private/tmp" \
+        "$STAGE/root/System/Library/CoreServices" \
+        "$STAGE/root/System/Library/LaunchDaemons" "$STAGE/root/Library"
+    chmod 1777 "$STAGE/root/private/tmp"
+    # The sysroot stores these under /private; the canonical paths are links,
+    # exactly as on macOS (xnu-boot.sh stages the same three links).
+    for pair in etc:private/etc var:private/var tmp:private/tmp; do
+        link=${pair%%:*}; target=${pair#*:}
+        [ -e "$STAGE/root/$link" ] || ln -s "$target" "$STAGE/root/$link"
+    done
+    for f in passwd group master.passwd shells profile zprofile zshrc; do
+        [ -f "$SCRIPT_DIR/../BSD/etc/$f" ] &&
+            cp -f "$SCRIPT_DIR/../BSD/etc/$f" "$STAGE/root/private/etc/$f"
+    done
+    chmod 600 "$STAGE/root/private/etc/master.passwd" 2>/dev/null || true
+}
+
 stage_root() {
     [ -d "$ROOT_DIR" ] || die "staging root is not a directory: $ROOT_DIR"
     [ -n "$(ls -A "$ROOT_DIR" 2>/dev/null)" ] || die "staging root is empty: $ROOT_DIR"
     # Copy the tree so --kernel can add to it without touching the caller's
     # directory, and so a partially written root cannot produce a torn image.
     cp -R "$ROOT_DIR/." "$STAGE/root/" || die "failed to copy $ROOT_DIR"
+    if [ "$REAL" = 1 ]; then stage_minimal_root; fi
     if [ -n "$KERNEL" ]; then
         [ -f "$KERNEL" ] || die "kernel not found: $KERNEL"
         # The loader searches EFI/KERNEL.ELF first and BOOT/KERNEL second
