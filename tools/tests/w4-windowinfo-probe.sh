@@ -16,7 +16,8 @@ mkdir -p "$OUT"
 echo "W4 windowinfo: building host probe"
 clang -O0 -o "$OUT/host" "$PROBE" -framework CoreGraphics -framework CoreFoundation || {
     echo "W4 windowinfo FAIL: host probe did not build"; exit 1; }
-"$OUT/host" > "$OUT/host.txt" 2>&1
+# xnu-boot.sh wipes --out before booting, so keep the host reference outside it.
+"$OUT/host" > "$OUT.host.txt" 2>&1
 
 echo "W4 windowinfo: building guest probe"
 "$TOOLS/clang" -O0 -mmacos-version-min=10.15 --sysroot=$SDK \
@@ -56,11 +57,15 @@ inside, out = False, []
 for line in open(src, errors='replace'):
     line = line.replace('\r', '')
     if 'W4-WIN-BEGIN' in line: inside = True
-    if inside and re.match(r'^[A-Z][A-Z0-9_]*=', line): out.append(line.strip())
+    if inside:
+        # The serial echo of the next command can interleave with the first
+        # probe line; pick the key=value pair out of anywhere in the line.
+        m = re.search(r'[A-Z][A-Z0-9_]*=[^\r\n]*', line)
+        if m: out.append(m.group(0).strip())
     if 'W4-WIN-END' in line: break
 open(dst, 'w').write('\n'.join(out) + '\n')
 PY
-python3 - "$OUT/host.txt" "$OUT/guest.txt" <<'PY'
+python3 - "$OUT.host.txt" "$OUT/guest.txt" <<'PY'
 import sys
 host = dict(l.rstrip('\n').split('=', 1) for l in open(sys.argv[1]) if '=' in l)
 guest = dict(l.rstrip('\n').split('=', 1) for l in open(sys.argv[2]) if '=' in l)
