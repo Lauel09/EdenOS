@@ -34,7 +34,7 @@ static const struct expected expected[] = {
 	{ "0", 0x0b, 0x0b, kVK_ANSI_0 },
 	{ "return", 0x1c, 0x1c, kVK_Return },
 	{ "tab", 0x0f, 0x0f, kVK_Tab },
-	{ "space", 0x39, 0x2e, kVK_Space },
+	{ "space", 0x39, 0x39, kVK_Space },
 	{ "backspace", 0x0e, 0x0e, kVK_Delete },
 	{ "escape", 0x01, 0x01, kVK_Escape },
 	{ "shift", 0x2a, 0x2a, kVK_Shift },
@@ -51,15 +51,13 @@ int main(void)
 {
 	const size_t n = sizeof(w2_keymap) / sizeof(w2_keymap[0]);
 
-	/* Non-extended set-1 codes equal evdev codes, except space (0x39 -> 0x2e). */
+	/* Non-extended set-1 codes equal evdev codes (Linux input-event-codes.h;
+	 * KEY_C = 0x2e, KEY_SPACE = 0x39). */
 	for (size_t i = 0; i < n; i++) {
 		if (w2_keymap[i].extended)
 			continue;
-		if (w2_keymap[i].set1 == 0x39)
-			check(w2_keymap[i].evdev == 0x2e, "space evdev mapping");
-		else
-			check(w2_keymap[i].evdev == w2_keymap[i].set1,
-			    w2_keymap[i].name);
+		check(w2_keymap[i].evdev == w2_keymap[i].set1,
+		    w2_keymap[i].name);
 	}
 
 	/* kVK_ values must be unique (two keys cannot share a virtual keycode). */

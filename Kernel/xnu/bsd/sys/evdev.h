@@ -98,7 +98,7 @@ struct evdev_absinfo {
 #define EVDEV_KEY_RIGHTSHIFT 0x36
 #define EVDEV_KEY_KPASTERISK 0x37
 #define EVDEV_KEY_LEFTALT   0x38
-#define EVDEV_KEY_SPACE     0x2e
+#define EVDEV_KEY_SPACE     0x39   /* Linux KEY_SPACE (KEY_C is 0x2e) */
 #define EVDEV_KEY_CAPSLOCK  0x3a
 #define EVDEV_KEY_F1        0x3b
 #define EVDEV_KEY_NUMLOCK   0x45
