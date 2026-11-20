@@ -12,7 +12,7 @@ COMMENT='#'
 [ -f "$ALLOW" ] || { echo "w5-cleanboot: missing $ALLOW" >&2; exit 2; }
 
 rm -rf "$OUT"
-tools/xnu-boot.sh --serial-expect 'login: ' \
+tools/xnu-boot.sh --fast --serial-expect 'login: ' \
     --serial-input "$HERE/gates/mu-serial.txt" \
     --test-job "$HERE/org.ravyn.cn.plist" \
     --test-job "$HERE/org.ravyn.mu.plist" \
@@ -34,8 +34,10 @@ while IFS= read -r line; do
         case "$pattern" in
             ''|"$COMMENT"*) continue ;;
         esac
-        # Allowlist entries are fixed strings; strip a trailing reason after '|'.
+        # Allowlist entries are fixed strings; strip the reason after '|' and
+        # the whitespace around it (otherwise a trailing space prevents match).
         pat=${pattern%%|*}
+        pat=${pat%"${pat##*[![:space:]]}"}
         case "$line" in
             *"$pat"*) ok=1; break ;;
         esac
