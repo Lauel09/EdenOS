@@ -6,72 +6,72 @@ gate index: `Docs/DarwinBoot.md`.
 Build XNU + Apple-faithful userland on the macOS host and boot ravynOS: multi-user
 boot to a login, then graphics.
 
-## Status (2026-11-20, after sprint 1 merge)
+## Status (2026-11-20, after sprint 2 merge)
 - **Build:** `bmake world` builds toolchain, XNU+kexts, Libsystem, dyld, ICU,
   CoreFoundation, Foundation, Onyx2D, CoreGraphics, OpenGL(stub), CoreText,
-  CoreData, QuartzCore, AppKit, BSD userland; `bmake zsh` cross-builds `/bin/zsh`.
-  GL/CGL and `CGSOrderedWindowNumbers` are allowed undefined *by name*.
-- **Boot:** single-user (`-s`) works through D12; D15 non-`-s` passes fsck/mount;
-  multi-user getty/login reaches zsh (`ZSH-MU-VERIFIED`, out/final-zsh2).
-- **Graphics:** `/dev/fb` (GOP 1280x800) maps; AppKit loads (`D16-APPKIT-OK`).
-  **Draw proven:** `tools/tests/drawshot.sh` boots `-s`, runs `d14drawtest`,
-  screendumps at `D14-DRAW-FB-OK`, and `fbcheck --expect` passes on the red
-  rect + blue background (out/drawshot-1: 99.99% non-black, `DRAW-EXIT=0`).
-  A `RV_DRAW_PROOF` magenta rect + `D16WS-DRAW-OK` marker is staged in
-  WindowServer for a future compositor-specific assertion.
-- **Input:** kernel `/dev/input/event0-1` evdev driver added (identity/capability
-  ioctls, no synthetic events), wired into MASTER/conf.files; guest `ls /dev/input`
-  lists both (out/verify-1). libevdev/libinput/quirks source fixes rebuilt into
-  WindowServer.app.
+  CoreData, QuartzCore, AppKit, BSD userland. `bmake world` post-merge currently
+  FAILS in `BSD/usr.bin/zsh` (SDK `grp.h`/`ssp` header re-sync); recovery is to
+  restore the working SDK headers (see gotchas), then `bmake libraries`/zsh.
+  Component rebuild scripts (`tools/tests/w1-build-*.sh`) work.
+- **Boot:** single-user (`-s`) and multi-user getty/login to zsh both work;
+  Apple `fsck_hfs` clean on real-image boots. `/dev/fb` 1280x800 maps; WS
+  composites; draw proof (`drawshot`, `wsdrawshot`) PASS.
+- **Graphics (sprint 2):** **first AppKit window is on screen** — a bundleless
+  `NSWindow` connects, creates its surface and composites solid green
+  (`w1-check-appkitwin.sh` PASS, out/W1-appkitwin-16). **Two-process stacking**
+  proved: z-order on `orderFront:`, re-composite and exposed-area redraw on
+  move (`w1-check-stack.sh` PASS, out/W1-stack-1). WS no longer fights the
+  text console (no `TIOCSCTTY`/`CONS_MOUSECTL` lines).
+- **Input (sprint 2):** real QMP keys/mouse reach evdev via per-vector IRQ1/12
+  dispatch; `KEY_SPACE` fidelity fixed; AppKit keyCode carries `kVK_*`; QMP
+  `root` login works (out/W2-consolegate-g4a). Cursor-to-app and the final
+  console-gate key-duplication remain open.
+- **Userland (sprint 2):** Apple-parity command suite enabled in `/bin`,
+  `/usr/bin`; host/guest parity 28/28 PASS (out/W3-parity-final). `gzcat`
+  POSIX semantics fixed. `cp`/`dd`/`mv`/`stty`/`sort` still blocked on Apple
+  SDK API differences.
+- **SkyLight (sprint 2):** `SkyLight.framework` with Apple install name, CoreGraphics
+  upward re-export, CGS pack/connection/window core over the unchanged `rpc.h`;
+  host/guest CGS probes match (25 + 15 lines). ABI gap tracked by `abidiff.py`.
+- **Clean boot (sprint 2):** Apple root layout staged (`/private/var/vm`,
+  launchd.db, /Users, /Applications); plist parsing now goes through
+  `CFPropertyList`; clean-boot gate PASS (out/W5-cleanboot3). Swap EROFS remains
+  (Apple SSV needs a writable Data volume).
 
 ## Open defects (priority order)
-1. **First AppKit window.** WindowServer SIGBUS FIXED (W1 heap buffers) and
-   compositor draw PROVEN: `wsdrawshot.sh` PASS, black recomposite + magenta
-   rect + cursor (out/wsdrawshot-live). Next: `w1-appkitwin` NSWindow gate.
-2. **Input:** PS/2 -> evdev works (W2) but the console keyboard owns IRQ1, so
-   QMP keys never reach evdev; needs per-vector IRQs in `pe_interrupt.c`.
-   Apple-faithful IOHIDFamily plan: `Docs/PROGRESS-archive.md` sprint 1.
-3. 133 lazy symaudit gaps (`tools/abidiff.py` tracks Apple exports); plist
-   reader parse error; launchd.db and swap-file dirs missing; `fonts.conf` staged; getty spawn `assertion failed 0x16`.
+1. Titled-window text crashes AppKit (SIGSEGV after `setTitle:` modify RPC;
+   W1 out/W1-appkitwin-{17,18,19}); empty-title windows draw frame + art fine.
+2. `bmake world` zsh SDK-header re-sync failure; restore SDK headers before
+   full rebuilds.
+3. libinput udev device discovery (W2 gates 2/3); console key duplication.
+4. Swap writable Data volume; `cp`/`dd`/`mv`/`stty`/`sort` ports; 133 lazy
+   symaudit gaps.
 
 ## Gotchas (each cost hours)
-- Kernel-only rebuild: `bmake -f tools/kbuild-safe.mk kseq` (no installhdrs/SDK
-  sync); regenerate `kbuild-safe.sh` if Kernel/Makefile changes.
+- Kernel-only rebuild: `bmake -f tools/kbuild-safe.mk kseq`.
 - Never run `bmake Kernel`/`darwin-gate.sh` casually, or edit
-  `Developer/ravynOS.sdk`: it re-syncs seed headers over Libsystem's and breaks
-  all compiles; recover with `bmake Libraries`, check `#include <grp.h>`.
-- Boot audit rejects `usr/local/bin/crashp2dyld` (deliberate missing dylib):
-  xnu-boot moves it aside for staging, restores after.
-- `SUBDIR=<dir>` as an *env var* leaks into child makes: sub-Makefiles need
-  `SUBDIR =`. Link frameworks with `-F${SYSROOT_DIR}/System/Library/Frameworks`
-  first; never `-undefined dynamic_lookup`.
+  `Developer/ravynOS.sdk`: `bmake world` re-syncs its headers over Libsystem's
+  and breaks compiles (notably `grp.h`: `__size_t`/`__gid_t` undefined). Recovery:
+  restore the known-good SDK headers from a pre-rebuild copy, then `bmake Libraries`.
+- `SUBDIR=<dir>` as an env var leaks into child makes; link frameworks with
+  `-F${SYSROOT_DIR}/System/Library/Frameworks` first; never `-undefined dynamic_lookup`.
 - `--stop-on` must not match the echoed command line; check exit markers.
-- Run `xnu-boot.sh` via its `/bin/sh` shebang, not `$SHELL` (zsh breaks its
-  word splitting of the audit roots).
+- Under 5-worker load pass `--secs 600+`; bootslots are shared (2 at a time).
+- Cloned builds key objdirs by the original source path; `hfs_encodings.kext`
+  fallback fixed in xnu-boot.sh (commit 3ba73e7cc9).
 
 ## Next steps
-1. `w1-appkitwin` (first NSWindow); watch live with `XNU_BOOT_DISPLAY=cocoa`.
-2. Per-vector IRQs so `w2-inputgate.sh` passes; wire `w2-keymap.h` kVK codes
-   into `NSEvent.keyCode`. 3. Clean boot: stage launchd.db and /private/var/vm,
-   fix the plist reader, tighten `w5-cleanboot.allow`. 4. G1: SkyLight/CGS
-   boundary measured by `abidiff.py`.
-
-## Handoff — sprint 1 merged (2026-11-20)
-W1–W5 merged (details: `Docs/PROGRESS-archive.md`). Merged kernel builds
-(`kseq`), `run-tests.sh` passes, multi-user boot reaches zsh with WindowServer
-alive. Libsystem was not rebuilt after W4's corecrypto change: run
-`bmake Libraries` before trusting symaudit counts.
+1. Fix titled-window text drawing; land WS read RPCs for SkyLight.
+2. Debug libinput udev discovery; rerun W2 gates 2–4.
+3. Restore SDK headers, land writable `/private/var`, re-run `bmake world`.
 
 ## Key commands
-- Build: `bmake world` / `tools/macbuild.sh --target-arch x86_64`; kernel-only:
-  `bmake -f tools/kbuild-safe.mk kseq`
-- Kernel stacks: `--gdbstub`, then `tools/kstacks.py` (see its header)
-- Multi-user boot: add `--serial-expect 'login: '` to `tools/xnu-boot.sh`
+- Build: `bmake world` / kernel-only `bmake -f tools/kbuild-safe.mk kseq`
 - Boot: `tools/xnu-boot.sh [--boot-args -s] --serial-input F --test-job P --out out/X`
-- Draw proof: `--screendump out/X/draw.ppm@D16WS-DRAW-OK`; then `tools/fbcheck.py`
+- Gates: `tools/tests/w1-{check-appkitwin,check-stack,regfloor}.sh`,
+  `w3-cmdparity.sh`, `w4-cgs-probe.sh`, `w5-cleanboot.sh`
 - Audit: `python3 -I tools/symaudit.py ../build/sysroot ROOT...`
 
 ## Pointers
-`Docs/DarwinBoot.md` (rules, gates) · `Docs/ErrorReporting.md` (error-reporting
-design) · `Docs/PostD7Plan.md` (risk register) · `Docs/archive/DarwinBoot-log.md`
-(full run logs) · `Docs/PROGRESS-archive.md` (history, old handoffs).
+`Docs/DarwinBoot.md` · `Docs/ErrorReporting.md` · `Docs/PostD7Plan.md` ·
+`Docs/archive/DarwinBoot-log.md` · `Docs/PROGRESS-archive.md` (sprint 2 detail).
