@@ -52,7 +52,7 @@ release
 # 1b. wsdrawshot (compositor pixels, D16 WindowServer draw proof)
 take_slot
 printf 'w3-regfloor: wsdrawshot start %s\n' "$(date +%s)"
-if sh tools/tests/wsdrawshot.sh out/W3-wsdrawshot > out/W3-wsdrawshot-run.log 2>&1; then
+if sh tools/tests/w3-wsdrawshot.sh out/W3-wsdrawshot > out/W3-wsdrawshot-run.log 2>&1; then
     printf 'w3-regfloor: wsdrawshot PASS (out/W3-wsdrawshot)\n'
 else
     printf 'w3-regfloor: wsdrawshot FAIL (see out/W3-wsdrawshot-run.log)\n' >&2
