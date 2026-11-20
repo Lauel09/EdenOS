@@ -4,6 +4,59 @@
 > `PROGRESS.md`; the active plan is `Docs/DarwinBoot.md`. The "ACTIVE PLAN"
 > banner below (2026-10-31) predates D6 — the D1→D6 chain is now complete.
 
+## Sprint 1: five parallel workers (merged 2026-11-20)
+Merged into `fork/darwin-dev` in order W5, W3, W4, W2, W1; branches, worktrees
+and per-worker handoffs were then removed. Their gate scripts stay in
+`tools/tests/w[1-5]-*`.
+- **W1 WindowServer** (`fc8c00838f`): SIGBUS root cause = 525 KiB stack frame
+  in `receiveMachMessage` on Apple's 512 KiB secondary pthread stack (guard
+  page hit). Receive buffer is now allocated once per service loop and reply
+  `Message`s are `calloc`'d (5 sites in WindowServer.m, 6 in NSApplication.m);
+  wire structs unchanged; stack size not raised. `-fstack-usage`: no frame
+  >64 KiB left. Boot gates (wsalive, wsdrawshot, w1-appkitwin) were NOT run:
+  every W1 boot hit the built-in-personalities regression that W5 fixed.
+  Also open: WindowServer `setsid()`/`TIOCSCTTY` logs EPERM (session already
+  has a ctty from launchd).
+- **W5 boot hygiene**: dropped ravyn's empty `__BUILTIN,__info` sectcreate
+  from MakeInc.def (Apple has none; `bootstrap.cpp` treats absence as
+  non-fatal) (`1842d2d776`); `<<< FAULTING THREAD >>>` in corpse dumps,
+  Apple's EXC_CORPSE_NOTIFY error-5 line kept (`eec262589a`); bootloader
+  reports all 5 usable EFI memory types (`3a04787812`, wired pages -5861 ->
+  14464); vtty TIOCSCTTY (`b60b44ffac`). `w5-cleanboot.sh` + Apple-cited
+  allowlist fails on any unexpected ERROR line. Open: stage
+  `/private/var/db/launchd.db/com.apple.launchd/` and `/private/var/vm`
+  (launchctl overrides + swap-file lines); standalone launchd build picks ARM
+  `machine/types.h` on Apple-silicon hosts.
+- **W3 M2 pipeline**: HFS+ folders no longer set `kHFSThreadExists`; real
+  extents-overflow B-tree; FAT dir-size field zeroed. Apple `fsck_hfs`,
+  `fsck_msdos`, `gpt show`, `fdisk` all clean; 10k dirs, NFD, hardlinks,
+  10-fragment files pass. `--format real` boots to `-s` and multi-user login
+  (`reallogin.sh`); `--dry-run`; `real-image.yml`; byte-reproducible images.
+  Limit: >2 GiB files (writer holds files in RAM).
+- **W4 ABI parity**: `tools/abidiff.py` vs Apple SDK `.tbd` (baseline 47494
+  missing exports, 47488 after); symaudit 139 -> 133 via corecrypto digest
+  API (cc_clear, ccdigest_*, ccsha1/256/384_di, Apple ctx layout) in
+  libSystem.B; `w4-layout.c` 57/57 sizeof/offsetof keys match the host.
+  Open: CC_SHA256_* needs CommonCrypto build; IOKit HID (33) and CF/XPC SPIs
+  (5) deferred; hook `w4-abidiff-gate.sh` into `run-tests.sh`;
+  `NSPropertyListReader.m` (GNUstep) "Next token is -" parse error should
+  follow CFPropertyList semantics.
+- **W2 input**: `ps2.c` decodes set-1/2 scancodes and PS/2/IntelliMouse
+  packets into a 128-event Linux-ABI evdev ring (poll/select, IO_NDELAY,
+  EVIOCGRAB, SYN_DROPPED; `kern.ps2.events`); stress gate (10k overflow, two
+  readers); `w2-keymap.{c,h}` PS/2 -> evdev -> kVK verified vs HIToolbox
+  `Events.h`. Blocked: QMP keys reach the serial console, not evdev, because
+  the console keyboard owns IRQ1 and drains port 0x60; needs a per-vector
+  interrupt table in `pexpert/i386/pe_interrupt.c`.
+- **IOHIDFamily plan (W2 design note)**, Apple-faithful replacement of evdev:
+  (1) per-port `IOHIDDevice` nubs from the i8042 publishing HID usages
+  (0x01 Generic Desktop, 0x07 Keyboard) and calling `handleReport()` from the
+  IRQ handler (needs the per-vector table); (2) register with
+  `IOHIDEventSystem`, replacing `evdev_inject()` with `dispatchEvent()`;
+  (3) WSInput.m backend swap from libinput to an `IOHIDEventSystemClient`
+  monitor, `WSInput.h` unchanged; (4) keep evdev only as a headless test path.
+  `NSEvent.keyCode` must carry `kVK_*` values (`w2-keymap.h`).
+
 ## Recent changes moved from PROGRESS.md (2026-11-11)
 - 2026-11-11: D9b GATE PASSED — bootstrap_port, IOKit `_gIOHIDDebugConfig`,
   launchd WNOWAIT spin, CF static-instance isa, liblaunch double free
