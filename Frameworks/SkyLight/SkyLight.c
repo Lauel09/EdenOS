@@ -497,13 +497,16 @@ int SLSGetZoomParameters(CGSConnectionID cid, CGSWindowID wid, void *params)
 static int sls_display_list(unsigned int maxDisplays, void *list,
                             unsigned int *count)
 {
-    if (count != NULL)
-        *count = 0;
-    if (maxDisplays == 0 || list == NULL)
-        return kSLSErrorFailure;
-    ((unsigned int *)list)[0] = SLS_GUEST_DISPLAY_ID;
+    (void)maxDisplays;
+    /* host probe (X2-nulls2): these always return 0 and publish the display
+     * count even when maxDisplays == 0 or the list pointer is NULL.  The
+     * count is a host value (3 total / 1 active on the probe Mac); the guest
+     * has one 1280x800 framebuffer, so both are 1 here.  Do not raise an
+     * Apple default or turn a success into kCGErrorFailure to hide a gap. */
     if (count != NULL)
         *count = 1;
+    if (list != NULL)
+        ((unsigned int *)list)[0] = SLS_GUEST_DISPLAY_ID;
     return kSLSErrorSuccess;
 }
 
