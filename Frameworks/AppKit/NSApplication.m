@@ -48,6 +48,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <WindowServer/message.h>
 #import <WindowServer/rpc.h>
 
+/* Apple's MIG clients use heap/vm-allocated buffers for Mach messages.  Keep
+ * the 128 KiB wire structs off the 512 KiB secondary thread stacks. */
+static inline Message *WsAppMessage(void) { return (Message *)calloc(1, sizeof(Message)); }
+static inline PortMessage *WsAppPortMessage(void) { return (PortMessage *)calloc(1, sizeof(PortMessage)); }
+static inline kern_return_t WsAppSend(void *msg, mach_msg_size_t size, mach_msg_timeout_t timeout) {
+    kern_return_t r = mach_msg((mach_msg_header_t *)msg, MACH_SEND_MSG|MACH_SEND_TIMEOUT,
+        size, 0, MACH_PORT_NULL, timeout, MACH_PORT_NULL);
+    free(msg);
+    return r;
+}
+
 NSString * const NSModalPanelRunLoopMode=@"NSModalPanelRunLoopMode";
 NSString * const NSEventTrackingRunLoopMode=@"NSEventTrackingRunLoopMode";
 
@@ -159,29 +170,30 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
     unsigned rightClickCount = 0;
     struct timespec ts;
 
+    /* One long-lived receive buffer for this service thread (Apple MIG). */
+    ReceiveMessage *msg = calloc(1, sizeof(ReceiveMessage));
     while(1) {
-        ReceiveMessage msg = {0};
-        mach_msg_return_t result = mach_msg((mach_msg_header_t *)&msg, MACH_RCV_MSG, 0, sizeof(msg),
+        mach_msg_return_t result = mach_msg((mach_msg_header_t *)msg, MACH_RCV_MSG, 0, sizeof(*msg),
             _wsReplyPort, MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
         if(result != MACH_MSG_SUCCESS)
             NSLog(@"mach_msg receive error 0x%x", result);
         else {
-            switch(msg.header.msgh_id) {
+            switch(msg->header.msgh_id) {
                 case MSG_ID_INLINE:
-                    switch(msg.code) {
+                    switch(msg->code) {
                         case CODE_WINDOW_STATE: {
-                            if(msg.len != sizeof(struct wsRPCWindow)) {
+                            if(msg->len != sizeof(struct wsRPCWindow)) {
                                 NSLog(@"Incorrect data size in window state change: %d vs %d",
-                                        msg.len, sizeof(struct wsRPCWindow));
+                                        msg->len, sizeof(struct wsRPCWindow));
                                 break;
                             }
-                            struct wsRPCWindow *data = (struct wsRPCWindow *)msg.data;
+                            struct wsRPCWindow *data = (struct wsRPCWindow *)msg->data;
                             int _id = data->windowID;
 
                             if([bundleID isEqualToString:@"com.ravynos.Dock"]) {
                                 NSMutableDictionary *md = [NSMutableDictionary new];
-                                [md setObject:[NSNumber numberWithInt:msg.pid] forKey:@"ProcessID"];
-                                [md setObject:[NSString stringWithCString:msg.bundleID] forKey:@"BundleID"];
+                                [md setObject:[NSNumber numberWithInt:msg->pid] forKey:@"ProcessID"];
+                                [md setObject:[NSString stringWithCString:msg->bundleID] forKey:@"BundleID"];
                                 [md setObject:[NSNumber numberWithInt:_id] forKey:@"WindowID"];
                                 [md setObject:[NSNumber numberWithInt:data->state] forKey:@"State"];
 
@@ -190,7 +202,7 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
                                     userInfo:md];
 
                                 // We're done here if this message wasn't about Dock.
-                                if(strcmp(msg.bundleID, "com.ravynos.Dock"))
+                                if(strcmp(msg->bundleID, "com.ravynos.Dock"))
                                     break;
                             }
 
@@ -205,11 +217,11 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
                         // and all of these should really use Quartz Event Services
                         case CODE_INPUT_EVENT: {
                             struct mach_event me;
-                            if(msg.len != sizeof(me)) {
-                                NSLog(@"Incorrect data size in input event: %d vs %d", msg.len, sizeof(me));
+                            if(msg->len != sizeof(me)) {
+                                NSLog(@"Incorrect data size in input event: %d vs %d", msg->len, sizeof(me));
                                 break;
                             }
-                            memcpy(&me, msg.data, msg.len);
+                            memcpy(&me, msg->data, msg->len);
                             NSWindow *window = (me.windowID == 0)
                                 ? [self mainWindow]
                                 : [self windowWithWindowNumber:me.windowID];
@@ -315,18 +327,18 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
                         case CODE_STATUS_ITEM_ADDED:
                         {
                 uint32_t handle;
-                if(msg.len != sizeof(handle)) {
-                NSLog(@"weirdness detected! expected size %d, got %d", sizeof(handle), msg.len);
+                if(msg->len != sizeof(handle)) {
+                NSLog(@"weirdness detected! expected size %d, got %d", sizeof(handle), msg->len);
                 break;
                 }
-                memcpy(&handle, msg.data, sizeof(handle));
+                memcpy(&handle, msg->data, sizeof(handle));
                 NSLog(@"ZMK DEBUG: status item added with handle %u", handle);
             }
                         case CODE_MENU_FOR_APP:
                         {
                             if([bundleID isEqualToString:@"com.ravynos.SystemUIServer"]) {
                                 NSMutableData *data = [NSMutableData new];
-                                [data appendBytes:msg.data length:msg.len];
+                                [data appendBytes:msg->data length:msg->len];
 
                                 NSObject *o = nil;
                                 @try {
@@ -351,8 +363,8 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
 
                                 NSMutableDictionary *md = [NSMutableDictionary new];
                                 [md setDictionary:(NSDictionary *)o];
-                                [md setObject:[NSNumber numberWithInt:msg.pid] forKey:@"ProcessID"];
-                                [md setObject:[NSString stringWithCString:msg.bundleID] forKey:@"BundleID"];
+                                [md setObject:[NSNumber numberWithInt:msg->pid] forKey:@"ProcessID"];
+                                [md setObject:[NSString stringWithCString:msg->bundleID] forKey:@"BundleID"];
 
                                 [[NSNotificationCenter defaultCenter]
                                     postNotificationName:@"NSMenuDidUpdate" object:nil
@@ -366,9 +378,9 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
                             if([bundleID isEqualToString:@"com.ravynos.SystemUIServer"] ||
                                [bundleID isEqualToString:@"com.ravynos.Dock"]) {
                                 NSMutableDictionary *md = [NSMutableDictionary new];
-                                [md setObject:[NSNumber numberWithInt:msg.pid] forKey:@"ProcessID"];
-                                [md setObject:[NSString stringWithCString:msg.bundleID] forKey:@"BundleID"];
-                                [md setObject:[NSString stringWithCString:msg.data] forKey:@"Path"];
+                                [md setObject:[NSNumber numberWithInt:msg->pid] forKey:@"ProcessID"];
+                                [md setObject:[NSString stringWithCString:msg->bundleID] forKey:@"BundleID"];
+                                [md setObject:[NSString stringWithCString:msg->data] forKey:@"Path"];
 
                                 [[NSNotificationCenter defaultCenter]
                                     postNotificationName:@"NSApplicationDidQuit" object:nil
@@ -380,9 +392,9 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
                         {
                             if([bundleID isEqualToString:@"com.ravynos.Dock"]) {
                                 NSMutableDictionary *md = [NSMutableDictionary new];
-                                [md setObject:[NSNumber numberWithInt:msg.pid] forKey:@"ProcessID"];
-                                [md setObject:[NSString stringWithCString:msg.bundleID] forKey:@"BundleID"];
-                                [md setObject:[NSString stringWithCString:msg.data] forKey:@"Path"];
+                                [md setObject:[NSNumber numberWithInt:msg->pid] forKey:@"ProcessID"];
+                                [md setObject:[NSString stringWithCString:msg->bundleID] forKey:@"BundleID"];
+                                [md setObject:[NSString stringWithCString:msg->data] forKey:@"Path"];
 
                                 [[NSNotificationCenter defaultCenter]
                                     postNotificationName:@"NSApplicationDidLaunch" object:nil
@@ -393,11 +405,11 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
                         case CODE_ITEM_CLICKED:
                         {
                             int itemID;
-                            if(msg.len != sizeof(itemID)) {
-                                NSLog(@"weirdness detected! expected size %d, got %d", sizeof(itemID), msg.len);
+                            if(msg->len != sizeof(itemID)) {
+                                NSLog(@"weirdness detected! expected size %d, got %d", sizeof(itemID), msg->len);
                                 break;
                             }
-                            memcpy(&itemID, msg.data, sizeof(itemID));
+                            memcpy(&itemID, msg->data, sizeof(itemID));
                             NSMenuItem *item = itemWithTag(_mainMenu, itemID);
                             if(item != nil)
                                 [self sendAction:[item action] to:[item target] from:item];
@@ -408,11 +420,11 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
                         case CODE_ACTIVATION_STATE:
                         {
                             struct mach_activation_data data;
-                            if(msg.len != sizeof(data)) {
-                                NSLog(@"weirdness detected! expected size %d, got %d", sizeof(data), msg.len);
+                            if(msg->len != sizeof(data)) {
+                                NSLog(@"weirdness detected! expected size %d, got %d", sizeof(data), msg->len);
                                 break;
                             }
-                            memcpy(&data, msg.data, sizeof(data));
+                            memcpy(&data, msg->data, sizeof(data));
                             if(data.active == 1 && data.windowID != 0) {
                                 NSWindow *win = [self windowWithWindowNumber:data.windowID];
                                 if(win)
@@ -431,8 +443,8 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
 
                             if([bundleID isEqualToString:@"com.ravynos.SystemUIServer"]) {
                                 NSMutableDictionary *md = [NSMutableDictionary new];
-                                [md setObject:[NSNumber numberWithInt:msg.pid] forKey:@"ProcessID"];
-                                [md setObject:[NSString stringWithCString:msg.bundleID] forKey:@"BundleID"];
+                                [md setObject:[NSNumber numberWithInt:msg->pid] forKey:@"ProcessID"];
+                                [md setObject:[NSString stringWithCString:msg->bundleID] forKey:@"BundleID"];
 
                                 [[NSNotificationCenter defaultCenter]
                                     postNotificationName: (_isActive ? NSApplicationDidBecomeActiveNotification
@@ -453,7 +465,7 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
                             break;
                         }
                         default:
-                            NSLog(@"Unknown message code %u from WS", msg.code);
+                            NSLog(@"Unknown message code %u from WS", msg->code);
 
                     }
                     break;
@@ -529,21 +541,20 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
         }
 
         // register this app with WindowServer so we get events
-        PortMessage msg = {0};
-        msg.header.msgh_remote_port = _wsSvcPort;
-        msg.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, MACH_MSGH_BITS_COMPLEX);
-        msg.header.msgh_id = MSG_ID_PORT;
-        msg.header.msgh_size = sizeof(msg);
-        msg.msgh_descriptor_count = 1;
-        msg.descriptor.type = MACH_MSG_PORT_DESCRIPTOR;
-        msg.descriptor.name = _wsReplyPort;
-        msg.descriptor.disposition = MACH_MSG_TYPE_MAKE_SEND;
-        msg.pid = getpid();
-        strncpy(msg.bundleID, [bundleID cString], sizeof(msg.bundleID));
+        PortMessage *msg = WsAppPortMessage();
+        msg->header.msgh_remote_port = _wsSvcPort;
+        msg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, MACH_MSGH_BITS_COMPLEX);
+        msg->header.msgh_id = MSG_ID_PORT;
+        msg->header.msgh_size = sizeof(*msg);
+        msg->msgh_descriptor_count = 1;
+        msg->descriptor.type = MACH_MSG_PORT_DESCRIPTOR;
+        msg->descriptor.name = _wsReplyPort;
+        msg->descriptor.disposition = MACH_MSG_TYPE_MAKE_SEND;
+        msg->pid = getpid();
+        strncpy(msg->bundleID, [bundleID cString], sizeof(msg->bundleID));
 
         int ret = 0;
-        if((ret = mach_msg((mach_msg_header_t *)&msg, MACH_SEND_MSG|MACH_SEND_TIMEOUT, sizeof(msg), 0, MACH_PORT_NULL,
-            2000 /* ms timeout */, MACH_PORT_NULL)) != MACH_MSG_SUCCESS)
+        if((ret = WsAppSend(msg, sizeof(*msg), 2000)) != MACH_MSG_SUCCESS)
             NSLog(@"Failed to register with WS: mach_msg error 0x%x", ret);
    }
 
@@ -841,20 +852,19 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 
     NSData *d = [NSKeyedArchiver archivedDataWithRootObject:dict];
 
-    Message msg = {0};
-    msg.header.msgh_remote_port = _wsSvcPort;
-    msg.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
-    msg.header.msgh_id = MSG_ID_INLINE;
-    msg.header.msgh_size = sizeof(msg);
-    msg.code = CODE_MENU_FOR_APP;
-    msg.pid = getpid();
-    strncpy(msg.bundleID, [bundleID UTF8String], sizeof(msg.bundleID));
-    int len = MIN([d length], sizeof(msg.data));
-    memcpy(msg.data, [d bytes], len);
-    msg.len = len;
+    Message *msg = WsAppMessage();
+    msg->header.msgh_remote_port = _wsSvcPort;
+    msg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
+    msg->header.msgh_id = MSG_ID_INLINE;
+    msg->header.msgh_size = sizeof(*msg);
+    msg->code = CODE_MENU_FOR_APP;
+    msg->pid = getpid();
+    strncpy(msg->bundleID, [bundleID UTF8String], sizeof(msg->bundleID));
+    int len = MIN([d length], sizeof(msg->data));
+    memcpy(msg->data, [d bytes], len);
+    msg->len = len;
 
-    if(mach_msg((mach_msg_header_t *)&msg, MACH_SEND_MSG|MACH_SEND_TIMEOUT, sizeof(msg), 0, MACH_PORT_NULL,
-            1000 /* ms timeout */, MACH_PORT_NULL) != MACH_MSG_SUCCESS)
+    if(WsAppSend(msg, sizeof(*msg), 1000) != MACH_MSG_SUCCESS)
         NSLog(@"Failed to send menus to WS");
 
     [menuCopy release];
@@ -862,28 +872,26 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 }
 
 - (void)addRecentItem:(NSURL *)url {
-    Message msg = {0};
-    msg.header.msgh_remote_port = _wsSvcPort;
-    msg.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
-    msg.header.msgh_id = MSG_ID_INLINE;
-    msg.header.msgh_size = sizeof(msg);
-    msg.code = CODE_ADD_RECENT_ITEM;
-    strncpy(msg.data, [[url absoluteString] UTF8String], sizeof(msg.data));
-    msg.len = strlen(msg.data);
+    Message *msg = WsAppMessage();
+    msg->header.msgh_remote_port = _wsSvcPort;
+    msg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
+    msg->header.msgh_id = MSG_ID_INLINE;
+    msg->header.msgh_size = sizeof(*msg);
+    msg->code = CODE_ADD_RECENT_ITEM;
+    strncpy(msg->data, [[url absoluteString] UTF8String], sizeof(msg->data));
+    msg->len = strlen(msg->data);
 
-    if(mach_msg((mach_msg_header_t *)&msg, MACH_SEND_MSG|MACH_SEND_TIMEOUT,
-        sizeof(msg), 0, MACH_PORT_NULL,
-        1000 /* ms timeout */, MACH_PORT_NULL) != MACH_MSG_SUCCESS)
+    if(WsAppSend(msg, sizeof(*msg), 1000) != MACH_MSG_SUCCESS)
         NSLog(@"Failed to send recent item to WS");
 }
 
 - (void)_addStatusItem:(NSStatusItem *)item {
-    Message msg = {0};
-    msg.header.msgh_remote_port = _wsSvcPort;
-    msg.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
-    msg.header.msgh_id = MSG_ID_INLINE;
-    msg.header.msgh_size = sizeof(msg);
-    msg.code = CODE_ADD_STATUS_ITEM;
+    Message *msg = WsAppMessage();
+    msg->header.msgh_remote_port = _wsSvcPort;
+    msg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
+    msg->header.msgh_id = MSG_ID_INLINE;
+    msg->header.msgh_size = sizeof(*msg);
+    msg->code = CODE_ADD_STATUS_ITEM;
 
     NSNumber *pid = [NSNumber numberWithUnsignedInt:getpid()];
     NSDictionary *dict = [NSDictionary
@@ -898,19 +906,18 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     NSLog(@"%@",localException);
     }
 
-    if([d length] > sizeof(msg.data)) {
+    if([d length] > sizeof(msg->data)) {
     NSLog(@"Failed to send NSStatusItem to WS: overflow");
+    free(msg);
     return;
     }
 
-    memcpy(msg.data, [d bytes], [d length]);
-    msg.len = [d length];
+    memcpy(msg->data, [d bytes], [d length]);
+    msg->len = [d length];
     [d release];
     [dict release];
 
-    if(mach_msg((mach_msg_header_t *)&msg, MACH_SEND_MSG|MACH_SEND_TIMEOUT,
-        sizeof(msg), 0, MACH_PORT_NULL,
-        2000 /* ms timeout */, MACH_PORT_NULL) != MACH_MSG_SUCCESS)
+    if(WsAppSend(msg, sizeof(*msg), 2000) != MACH_MSG_SUCCESS)
         NSLog(@"Failed to send NSStatusItem to WS");
 }
 
@@ -1869,20 +1876,18 @@ standardAboutPanel] retain];
 -(void)_windowDidBecomeActive:(NSWindow *)window {
     if(![self isActiveExcludingWindow:window]){
         if(_wsSvcPort) {
-            Message msg = {0};
-            msg.header.msgh_remote_port = _wsSvcPort;
-            msg.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
-            msg.header.msgh_id = MSG_ID_INLINE;
-            msg.header.msgh_size = sizeof(msg);
-            msg.code = CODE_APP_BECAME_ACTIVE;
+            Message *msg = WsAppMessage();
+            msg->header.msgh_remote_port = _wsSvcPort;
+            msg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
+            msg->header.msgh_id = MSG_ID_INLINE;
+            msg->header.msgh_size = sizeof(*msg);
+            msg->code = CODE_APP_BECAME_ACTIVE;
 
             unsigned int pid = getpid();
-            msg.len = sizeof(pid);
-            memcpy(msg.data, &pid, msg.len);
+            msg->len = sizeof(pid);
+            memcpy(msg->data, &pid, msg->len);
 
-            if(mach_msg((mach_msg_header_t *)&msg, MACH_SEND_MSG|MACH_SEND_TIMEOUT,
-                sizeof(msg), 0, MACH_PORT_NULL,
-                1000 /* ms timeout */, MACH_PORT_NULL) != MACH_MSG_SUCCESS)
+            if(WsAppSend(msg, sizeof(*msg), 1000) != MACH_MSG_SUCCESS)
                 NSLog(@"Failed to send activation state to WS");
         }
         [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidBecomeActiveNotification object:self];
@@ -1898,20 +1903,18 @@ standardAboutPanel] retain];
 -(void)_windowDidBecomeDeactive:(NSWindow *)window {
     if(![self isActive]){
         if(_wsSvcPort) {
-            Message msg = {0};
-            msg.header.msgh_remote_port = _wsSvcPort;
-            msg.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
-            msg.header.msgh_id = MSG_ID_INLINE;
-            msg.header.msgh_size = sizeof(msg);
-            msg.code = CODE_APP_BECAME_INACTIVE;
+            Message *msg = WsAppMessage();
+            msg->header.msgh_remote_port = _wsSvcPort;
+            msg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
+            msg->header.msgh_id = MSG_ID_INLINE;
+            msg->header.msgh_size = sizeof(*msg);
+            msg->code = CODE_APP_BECAME_INACTIVE;
 
             unsigned int pid = getpid();
-            msg.len = sizeof(pid);
-            memcpy(msg.data, &pid, msg.len);
+            msg->len = sizeof(pid);
+            memcpy(msg->data, &pid, msg->len);
 
-            if(mach_msg((mach_msg_header_t *)&msg, MACH_SEND_MSG|MACH_SEND_TIMEOUT,
-                sizeof(msg), 0, MACH_PORT_NULL,
-                1000 /* ms timeout */, MACH_PORT_NULL) != MACH_MSG_SUCCESS)
+            if(WsAppSend(msg, sizeof(*msg), 1000) != MACH_MSG_SUCCESS)
                 NSLog(@"Failed to send activation state to WS");
         }
         // Exposed menus are running tight event tracking loops and would remain visible when the app deactivates (making

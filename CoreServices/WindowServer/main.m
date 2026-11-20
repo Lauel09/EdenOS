@@ -38,21 +38,27 @@ static jmp_buf jb;
 
 void *machSvcLoop(void *arg) {
     WindowServer *ws = (__bridge WindowServer *)arg;
-    @autoreleasepool {
-        while(1)
-            [ws receiveMachMessage];
+    /* Apple's MIG servers receive into a long-lived buffer allocated once,
+     * never a 128 KiB stack local on a 512 KiB secondary pthread stack. */
+    ReceiveMessage *recv = calloc(1, sizeof(ReceiveMessage));
+    while(1) {
+        @autoreleasepool {
+            [ws receiveMachMessage:recv];
+        }
     }
+    free(recv);
     return NULL;
 }
 
 void *kqSvcLoop(void *arg) {
     WindowServer *ws = (__bridge WindowServer *)arg;
-    @autoreleasepool {
-        while(1)
+    while(1) {
+        @autoreleasepool {
             [ws processKernelQueue];
+        }
     }
     return NULL;
-} 
+}
 
 static void crashHandler(int sig) {
     longjmp(jb, SIGSEGV);

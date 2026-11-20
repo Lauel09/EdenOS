@@ -1,0 +1,50 @@
+#!/bin/sh
+# W1: take a shared QEMU boot slot, run xnu-boot, always release the slot and
+# delete the ~350 MB scratch artifacts (keep serial.log/host.log/.ppm).
+# Usage: tools/tests/w1-runboot.sh <outname> <xnu-boot args...>
+set -u
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
+COORD=$RT/coord
+OUT=$1; shift
+
+free=$(df -g "$ROOT" | awk 'NR==2{print $4}')
+if [ "${free:-0}" -lt 20 ]; then
+    echo "W1: disk low ($free GB); refusing to boot" >&2
+    exit 2
+fi
+
+slot=""
+while :; do
+    if mkdir "$COORD/bootslot.1" 2>/dev/null; then slot=1; break; fi
+    if mkdir "$COORD/bootslot.2" 2>/dev/null; then slot=2; break; fi
+    # A slot dir with no owner file and no recent modification is stale: its
+    # boot ended and the owner never rmdir'd it.  rmdir only succeeds while
+    # the dir is empty, so this cannot steal a slot another worker is using.
+    for n in 1 2; do
+        d="$COORD/bootslot.$n"
+        if [ -d "$d" ] && [ -z "$(ls -A "$d")" ]; then
+            age=$(( $(date +%s) - $(stat -f %m "$d") ))
+            if [ "$age" -ge 60 ]; then
+                echo "W1: reclaiming stale ownerless bootslot.$n (age ${age}s)"
+                rmdir "$d" 2>/dev/null || true
+            fi
+        fi
+    done
+    echo "W1: both boot slots busy, waiting 20s ($(date +%H:%M:%S))"
+    sleep 20
+done
+echo "W1 $(date +%s)" > "$COORD/bootslot.$slot/owner"
+echo "W1: took bootslot.$slot"
+
+cleanup() {
+    rm -rf "$ROOT/out/$OUT/root.img" "$ROOT/out/$OUT/vars.fd" \
+           "$ROOT/out/$OUT/fat" "$ROOT/out/$OUT/root"
+    rm -f "$COORD/bootslot.$slot/owner"
+    rmdir "$COORD/bootslot.$slot" 2>/dev/null || true
+    echo "W1: released bootslot.$slot"
+}
+trap cleanup EXIT INT TERM
+
+cd "$ROOT"
+tools/xnu-boot.sh --out "out/$OUT" "$@"
