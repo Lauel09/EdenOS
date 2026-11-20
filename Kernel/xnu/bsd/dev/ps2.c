@@ -3,19 +3,27 @@
  *
  * QEMU's q35 machine exposes a legacy i8042 at ports 0x60/0x64 even when the
  * guest is headless.  This driver drains its output buffer from evdev's
- * read/select path (the guest compositor polls every 50 ms), decodes AT
- * scancode set 1 and PS/2 mouse packets, and feeds them to evdev_inject().
+ * read/select path (the compositor/libinput polls frequently), decodes AT
+ * keyboard scancodes and PS/2 mouse packets, and feeds them to evdev_inject().
  *
- * Polling on demand is deliberate: pexpert/i386/pe_interrupt.c keeps a single
- * global interrupt handler, so registering IRQ1/IRQ12 would first require
- * turning that into a per-vector table.  No interrupt machinery is needed for
- * a correct event stream at this fidelity level.
+ * Polling on demand is deliberate: pexpert/i386/pe_interrupt.c keeps one
+ * global interrupt handler, so registering per-device IRQ1/IRQ12 would first
+ * require turning it into a per-vector table (a W5 cross-lane request).  No
+ * interrupt machinery is needed for a correct event stream at this fidelity
+ * level, and the ravyn-internal evdev path stays isolated from Mac-visible
+ * IOHIDFamily APIs.
+ *
+ * Fidelity: scancode set 1 make codes are the Linux evdev key codes; when the
+ * i8042 translation bit is clear the controller emits set 2, which we map
+ * back to set 1 before injecting.  Mouse packets follow the PS/2 and
+ * IntelliMouse (4-byte wheel) ABI that libinput expects.
  */
 
 #include <sys/param.h>
 #include <sys/kernel.h>
 #include <sys/systm.h>
 #include <sys/types.h>
+#include <sys/sysctl.h>
 #include <sys/evdev.h>
 #include <architecture/i386/pio.h>
 
@@ -35,17 +43,36 @@
 #define PS2_CMD_WRITE_CFG   0x60
 #define PS2_CFG_IRQ1        0x01
 #define PS2_CFG_IRQ12       0x02
+#define PS2_CFG_TRANSLATE   0x40
+#define PS2_CFG_DISABLE     0x10
 
 #define PS2_KBD_SET1        0xF0
+#define PS2_KBD_SET2        0xF0
 #define PS2_MOUSE_STREAM    0xF4
 #define PS2_MOUSE_SEND      0xD4
+#define PS2_MOUSE_READ_ID   0xF2
+#define PS2_MOUSE_RESET     0xFF
+#define PS2_MOUSE_SET_SAMPLE 0xF3
 
 #define PS2_MAX_DRAIN 64
+#define PS2_SET2_BREAK 0xF0
+#define PS2_SET2_E0    0xE0
 
 static int ps2_ready;
-static uint8_t mouse_packet[3];
+static int ps2_translate;	/* controller translates set 2 -> set 1 */
+static int ps2_first_logged;
+static uint8_t mouse_packet[4];
 static int mouse_index;
 static int mouse_buttons;
+static int mouse_pkt_len = 3;
+
+/* Debug counters (gate 1): visible as sysctl kern.ps2.events / .mouse. */
+static int ps2_events;
+static int ps2_mouse_events;
+SYSCTL_INT(_kern, OID_AUTO, ps2_events, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &ps2_events, 0, "PS/2 keyboard bytes decoded");
+SYSCTL_INT(_kern, OID_AUTO, ps2_mouse_events, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &ps2_mouse_events, 0, "PS/2 mouse packets decoded");
 
 static void
 ps2_wait_input(void)
@@ -66,6 +93,14 @@ ps2_read_data(void)
 	return 0;
 }
 
+/* Drain command ACKs so they are never decoded as key presses. */
+static void
+ps2_flush_output(void)
+{
+	for (int i = 0; i < 64 && (inb(PS2_STATUS) & PS2_ST_OUT_FULL); i++)
+		(void)inb(PS2_DATA);
+}
+
 static void
 ps2_write_device(uint8_t byte)
 {
@@ -73,27 +108,171 @@ ps2_write_device(uint8_t byte)
 	outb(PS2_DATA, byte);
 }
 
-/* Set 1 make codes are numerically the Linux evdev key codes for the
- * standard AT layout; the high bit marks a break (key release). */
-static void
-ps2_key(uint8_t scancode)
+static uint8_t
+ps2_mouse_command(uint8_t cmd)
 {
-	uint16_t code = scancode & 0x7f;
-	int32_t value = (scancode & 0x80) ? 0 : 1;
+	outb(PS2_CMD, PS2_MOUSE_SEND);
+	ps2_write_device(cmd);
+	return ps2_read_data();
+}
+
+/*
+ * Set 2 -> set 1 make-code map for the standard AT layout.  Break codes are
+ * handled by the F0 prefix in ps2_decode_key().  Extended (E0) keys are in a
+ * separate small table because their set-1 codes have a 0xE0 prefix too.
+ */
+struct ps2_set2_map { uint8_t set2; uint8_t set1; };
+static const struct ps2_set2_map ps2_set2_table[] = {
+	{ 0x1c, 0x1e }, { 0x32, 0x30 }, { 0x21, 0x2e }, { 0x23, 0x20 },
+	{ 0x24, 0x12 }, { 0x2b, 0x05 }, { 0x34, 0x04 }, { 0x33, 0x06 },
+	{ 0x43, 0x17 }, { 0x3b, 0x24 }, { 0x42, 0x25 }, { 0x4b, 0x26 },
+	{ 0x3a, 0x32 }, { 0x31, 0x31 }, { 0x44, 0x18 }, { 0x4d, 0x19 },
+	{ 0x15, 0x10 }, { 0x2d, 0x13 }, { 0x1d, 0x1f }, { 0x2c, 0x14 },
+	{ 0x3c, 0x16 }, { 0x55, 0x2f }, { 0x1e, 0x11 }, { 0x22, 0x2d },
+	{ 0x35, 0x15 }, { 0x1a, 0x2c }, { 0x45, 0x0b }, { 0x16, 0x02 },
+	{ 0x1e, 0x11 }, { 0x26, 0x03 }, { 0x25, 0x04 }, { 0x2e, 0x05 },
+	{ 0x36, 0x06 }, { 0x3d, 0x07 }, { 0x3e, 0x08 }, { 0x46, 0x09 },
+	{ 0x0e, 0x0c }, { 0x4e, 0x0d }, { 0x66, 0x0e }, { 0x0d, 0x0f },
+	{ 0x41, 0x1a }, { 0x49, 0x1b }, { 0x5a, 0x1c }, { 0x14, 0x1d },
+	{ 0x4c, 0x27 }, { 0x52, 0x28 }, { 0x0c, 0x29 }, { 0x12, 0x2a },
+	{ 0x5d, 0x2b }, { 0x54, 0x33 }, { 0x5b, 0x34 }, { 0x5c, 0x35 },
+	{ 0x59, 0x36 }, { 0x1b, 0x38 }, { 0x29, 0x39 }, { 0x58, 0x45 },
+	{ 0x05, 0x3b }, { 0x06, 0x3c }, { 0x07, 0x3d }, { 0x08, 0x3e },
+	{ 0x09, 0x47 }, { 0x0a, 0x48 }, { 0x0b, 0x49 }, { 0x7c, 0x4a },
+};
+static const struct ps2_set2_map ps2_set2_e0_table[] = {
+	{ 0x14, 0x9d }, { 0x11, 0xb8 }, { 0x1f, 0x9c }, { 0x71, 0xd2 },
+	{ 0x70, 0xc7 }, { 0x6c, 0xcb }, { 0x7d, 0xcd }, { 0x69, 0xcf },
+	{ 0x72, 0xd1 }, { 0x7a, 0xd0 }, { 0x7b, 0xc8 }, { 0x7e, 0xc9 },
+	{ 0x7d, 0xcd }, { 0x75, 0x6b }, { 0x74, 0x6c },
+};
+
+static uint8_t
+ps2_set2_to_set1(uint8_t scancode, int extended)
+{
+	const struct ps2_set2_map *tab = extended ? ps2_set2_e0_table : ps2_set2_table;
+	size_t n = extended ?
+	    (sizeof(ps2_set2_e0_table) / sizeof(ps2_set2_e0_table[0])) :
+	    (sizeof(ps2_set2_table) / sizeof(ps2_set2_table[0]));
+
+	for (size_t i = 0; i < n; i++) {
+		if (tab[i].set2 == scancode)
+			return tab[i].set1;
+	}
+	return 0;
+}
+
+/*
+ * ps2_set1_to_evdev - AT set-1 make code -> Linux evdev key code.
+ *
+ * Most set-1 codes are numerically the evdev key code, but space is 0x39 in
+ * set 1 and KEY_SPACE (0x2e) in Linux, and E0-prefixed keys use the extended
+ * 0x9c..0xd3 range.  Ground truth: Linux atkbd keycode table and
+ * linux/input-event-codes.h (what libevdev/libinput expect).
+ */
+static uint16_t
+ps2_set1_to_evdev(uint8_t set1, int extended)
+{
+	uint8_t c = set1 & 0x7f;
+
+	if (extended) {
+		switch (c) {
+		case 0x1c: return 0x9c;	/* KP Enter */
+		case 0x1d: return 0x9d;	/* Right Ctrl */
+		case 0x35: return 0xb5;	/* KP Slash */
+		case 0x38: return 0xb8;	/* Right Alt */
+		case 0x47: return 0xc7;	/* Home */
+		case 0x48: return 0xc8;	/* Up */
+		case 0x49: return 0xc9;	/* Page Up */
+		case 0x4b: return 0xcb;	/* Left */
+		case 0x4d: return 0xcd;	/* Right */
+		case 0x4f: return 0xcf;	/* End */
+		case 0x50: return 0xd0;	/* Down */
+		case 0x51: return 0xd1;	/* Page Down */
+		case 0x52: return 0xd2;	/* Insert */
+		case 0x53: return 0xd3;	/* Delete */
+		default: return c;
+		}
+	}
+	if (c == 0x39)
+		return EVDEV_KEY_SPACE;
+	return c;
+}
+
+/*
+ * ps2_key - inject one keyboard scancode (set 1, or translated from set 2).
+ * A zero code means "unknown key" and is ignored.  The high bit of a set-1
+ * code marks a break (release).
+ */
+static void
+ps2_key(uint8_t set1, int extended)
+{
+	uint16_t code = ps2_set1_to_evdev(set1, extended);
+	int32_t value = (set1 & 0x80) ? 0 : 1;
+	char c = extended ? 0xe0 : 0;
 
 	if (code == 0)
 		return;
+	ps2_events++;
+	if (!ps2_first_logged) {
+		ps2_first_logged = 1;
+		ravyn_klog(KLOG_INFO,
+		    "ps2: first key decoded (set1 0x%02x ext %d) -> evdev key 0x%02x",
+		    set1, extended, code);
+	}
 	evdev_inject(0 /* keyboard */, EVDEV_EV_KEY, code, value);
-	evdev_inject(0, EVDEV_EV_SYN, 0, 0);
+	evdev_inject_syn(0);
+}
+
+static void
+ps2_key_byte(uint8_t byte)
+{
+	static int break_pending, ext_pending;
+	uint8_t set1;
+	int extended = ext_pending;
+
+	if (ps2_translate) {
+		/* i8042 already emits set 1 (with 0xE0 prefix bytes). */
+		if (byte == PS2_SET2_E0) {
+			ext_pending = 1;
+			return;
+		}
+		set1 = byte;
+		ext_pending = 0;
+		ps2_key(set1, extended);
+		return;
+	}
+
+	/* Set 2 decoded in software: F0 = break, E0 = extended prefix. */
+	if (byte == PS2_SET2_BREAK) {
+		break_pending = 1;
+		return;
+	}
+	if (byte == PS2_SET2_E0) {
+		ext_pending = 1;
+		return;
+	}
+	set1 = ps2_set2_to_set1(byte, ext_pending);
+	if (set1 == 0) {
+		ext_pending = 0;
+		break_pending = 0;
+		return;
+	}
+	if (break_pending)
+		set1 |= 0x80;
+	extended = ext_pending;
+	ext_pending = 0;
+	break_pending = 0;
+	ps2_key(set1, extended);
 }
 
 static void
 ps2_mouse_byte(uint8_t byte)
 {
-	int dx, dy, changed;
+	int dx, dy, dw, changed;
 
 	mouse_packet[mouse_index++] = byte;
-	if (mouse_index < 3)
+	if (mouse_index < mouse_pkt_len)
 		return;
 	mouse_index = 0;
 	if ((mouse_packet[0] & 0x08) == 0) {
@@ -119,13 +298,21 @@ ps2_mouse_byte(uint8_t byte)
 		evdev_inject(1, EVDEV_EV_REL, EVDEV_REL_X, dx);
 	if (dy)
 		evdev_inject(1, EVDEV_EV_REL, EVDEV_REL_Y, dy);
-	evdev_inject(1, EVDEV_EV_SYN, 0, 0);
+	if (mouse_pkt_len == 4) {
+		dw = (int8_t)(mouse_packet[3] & 0x0f);
+		if (mouse_packet[3] & 0x10)
+			dw = -(int8_t)((mouse_packet[3] & 0x0f) ^ 0x0f) - 1;
+		if (dw)
+			evdev_inject(1, EVDEV_EV_REL, EVDEV_REL_WHEEL, dw);
+	}
+	evdev_inject_syn(1);
+	ps2_mouse_events++;
 }
 
 void
 ps2_init(void)
 {
-	uint8_t config;
+	uint8_t config, id;
 
 	/* Disable both devices and drain anything left in the output buffer. */
 	outb(PS2_CMD, PS2_CMD_DISABLE_KBD);
@@ -135,8 +322,9 @@ ps2_init(void)
 
 	outb(PS2_CMD, PS2_CMD_READ_CFG);
 	config = ps2_read_data();
+	ps2_translate = (config & PS2_CFG_TRANSLATE) ? 1 : 0;
 	config |= PS2_CFG_IRQ1 | PS2_CFG_IRQ12;
-	config &= ~0x10;		/* clear "keyboard disabled" */
+	config &= ~PS2_CFG_DISABLE;
 	ps2_wait_input();
 	outb(PS2_CMD, PS2_CMD_WRITE_CFG);
 	ps2_write_device(config);
@@ -144,16 +332,25 @@ ps2_init(void)
 	outb(PS2_CMD, PS2_CMD_ENABLE_KBD);
 	outb(PS2_CMD, PS2_CMD_ENABLE_MSE);
 
-	/* Keyboard: scancode set 1.  Mouse: stream mode, data reporting on. */
+	/* Keyboard: request the set that matches the controller translation.
+	 * Each command is ACKed (0xFA); drain those ACKs before keys can arrive. */
 	ps2_write_device(PS2_KBD_SET1);
-	ps2_write_device(0x01);
-	outb(PS2_CMD, PS2_MOUSE_SEND);
-	ps2_write_device(PS2_MOUSE_STREAM);
+	ps2_flush_output();
+	ps2_write_device(ps2_translate ? 0x01 : 0x02);
+	ps2_flush_output();
+
+	/* Mouse: probe for an IntelliMouse (4-byte wheel packet). */
+	id = ps2_mouse_command(PS2_MOUSE_READ_ID);
+	mouse_pkt_len = (id == 0x03 || id == 0x04) ? 4 : 3;
+	ps2_mouse_command(PS2_MOUSE_STREAM);
+	ps2_flush_output();
 
 	mouse_index = 0;
 	mouse_buttons = 0;
 	ps2_ready = 1;
-	ravyn_klog(KLOG_INFO, "ps2: i8042 keyboard/mouse polling enabled");
+	ravyn_klog(KLOG_INFO,
+	    "ps2: i8042 keyboard/mouse polling enabled (translate=%d mouse=%d-byte)",
+	    ps2_translate, mouse_pkt_len);
 }
 
 void
@@ -165,12 +362,12 @@ ps2_poll(void)
 		return;
 	for (int i = 0; i < PS2_MAX_DRAIN; i++) {
 		status = inb(PS2_STATUS);
-		if (status & PS2_ST_OUT_FULL) {
-			byte = inb(PS2_DATA);
-			ps2_key(byte);
-		} else if (status & PS2_ST_MOUSE_FULL) {
+		if (status & PS2_ST_MOUSE_FULL) {
 			byte = inb(PS2_DATA);
 			ps2_mouse_byte(byte);
+		} else if (status & PS2_ST_OUT_FULL) {
+			byte = inb(PS2_DATA);
+			ps2_key_byte(byte);
 		} else {
 			break;
 		}
