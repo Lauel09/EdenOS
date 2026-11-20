@@ -329,7 +329,7 @@ peek(u_char *buf, size_t nbytes)
 	size_t n, nread;
 	int c;
 
-	if (length != -1 && nbytes > length)
+	if (length != -1 && nbytes > (size_t)length)
 		nbytes = length;
 	nread = 0;
 	while (nread < nbytes && (c = getchar()) != EOF) {
