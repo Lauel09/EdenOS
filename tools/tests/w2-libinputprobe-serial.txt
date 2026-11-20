@@ -1,0 +1,4 @@
+echo W2LI-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/w2-libinputprobe &
+echo W2LI-READY
