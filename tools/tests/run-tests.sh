@@ -515,16 +515,36 @@ fi
 # --------------------------------------------------------------------------
 banner "6. W4 SkyLight ABI boundary"
 # Sprint-1 request: the SkyLight/CoreGraphics CGS boundary is part of the
-# portable test suite.  Skip only when there is no built sysroot at all.
-if [ -x "$HERE/w4-abidiff-gate.sh" ] && \
-   [ -d "$ROOT_UNDER_TEST/../build/sysroot/System/Library/Frameworks" ]; then
-    if "$HERE/w4-abidiff-gate.sh"; then
-        ok "SkyLight ABI gate (missing count printed above)"
+# portable test suite.  A fresh tree has no SkyLight.framework yet (it is
+# built by w4-build-skylight.sh, not by `make world`), so skip with a clear
+# note in that state.  When it is built, a large tracked gap is not a
+# failure: fail only if the missing count regressed past the recorded
+# baseline (tools/tests/X2-abidiff-baseline.txt).
+SL_FW=$ROOT_UNDER_TEST/../build/sysroot/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight
+ABI_BASE=$HERE/X2-abidiff-baseline.txt
+if [ ! -x "$HERE/w4-abidiff-gate.sh" ]; then
+    printf '   skip SkyLight ABI gate (gate script not present)\n'
+elif [ ! -f "$SL_FW" ]; then
+    printf '   skip SkyLight ABI gate (SkyLight.framework not built in this tree)\n'
+elif [ ! -f "$ABI_BASE" ]; then
+    bad "SkyLight ABI gate (missing baseline $ABI_BASE)"
+else
+    if "$HERE/w4-abidiff-gate.sh" > "$TMP/skylight-abi.log" 2>&1; then
+        cat "$TMP/skylight-abi.log"
+        base=$(tr -d '[:space:]' < "$ABI_BASE")
+        cur=$(sed -n 's/^SkyLight ABI: .*missing=\([0-9]*\).*/\1/p' \
+              "$TMP/skylight-abi.log")
+        if [ -z "$base" ] || [ -z "$cur" ]; then
+            bad "SkyLight ABI gate (could not read missing baseline/count)"
+        elif [ "$cur" -gt "$base" ]; then
+            bad "SkyLight ABI missing count regressed $base -> $cur"
+        else
+            ok "SkyLight ABI gate (missing $cur, baseline $base)"
+        fi
     else
+        cat "$TMP/skylight-abi.log"
         bad "SkyLight ABI gate"
     fi
-else
-    printf '   skip SkyLight ABI gate (no build sysroot)\n'
 fi
 
 # --------------------------------------------------------------------------
