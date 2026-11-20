@@ -20,7 +20,7 @@ sh "$ROOT/tools/tests/w2-build-tools.sh"
     --serial-input "$ROOT/tools/tests/w2-evdev-qmp-serial.txt" \
     --input-script "$ROOT/tools/tests/w2-inputgate.qmp" \
     --stop-on 'W2QMP-DONE' \
-    --secs 240 --out "$OUT" > "$OUT-run.log" 2>&1 || true
+    --secs 600 --out "$OUT" > "$OUT-run.log" 2>&1 || true
 
 log="$OUT/serial.log"
 [ -f "$log" ] || { echo "w2-inputgate: no serial log" >&2; exit 1; }

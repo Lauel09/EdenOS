@@ -49,12 +49,54 @@ typedef struct i386_interrupt_handler i386_interrupt_handler_t;
 
 i386_interrupt_handler_t        PE_interrupt_handler;
 
+/*
+ * Per-vector dispatch.  xnu's x86 PE_incoming_interrupt path (this file) has
+ * historically kept a single global IOInterruptHandler, which means only one
+ * device in the whole system can own an interrupt source.  ravynOS needs the
+ * polled i8042 driver (bsd/dev/ps2.c) to observe IRQ1/IRQ12 as well as the
+ * ApplePS2Controller kext, so keep a per-vector table in addition to the
+ * legacy global handler.  A vector with a registered handler is dispatched
+ * there first; the global handler still runs for every other vector.
+ * Apple: xnu pexpert/i386/pe_interrupt.c (PE_incoming_interrupt).
+ */
+#define PE_NUM_VECTORS 256
+static i386_interrupt_handler_t PE_pervector_handlers[PE_NUM_VECTORS];
 
+void
+PE_install_pervector_handler(int vector, void *nub,
+    void *target, IOInterruptHandler handler, void *refCon)
+{
+	i386_interrupt_handler_t *v;
+
+	vector &= 0xff;
+	v = &PE_pervector_handlers[vector];
+	v->source = vector;
+	v->handler = handler;
+	v->nub = nub;
+	v->target = target;
+	v->refCon = refCon;
+}
 
 void
 PE_incoming_interrupt(int interrupt)
 {
 	i386_interrupt_handler_t        *vector;
+	i386_interrupt_handler_t        *pv;
+
+	pv = &PE_pervector_handlers[interrupt & 0xff];
+	if (pv->handler != NULL) {
+		pv->handler(pv->target, NULL, pv->nub, interrupt);
+		/*
+		 * Do not also run the legacy global handler for this vector:
+		 * for IRQ1/IRQ12 it wakes the ApplePS2Controller workloop,
+		 * which reads port 0x60 again.  QEMU's ps2_read_data() returns
+		 * the *last* byte when the queue is empty (EMM386 workaround),
+		 * so every key is echoed twice on the console ("iid" for "id").
+		 * The per-vector owner has consumed the byte; the kext must not
+		 * see the vector.
+		 */
+		return;
+	}
 
 	vector = &PE_interrupt_handler;
 

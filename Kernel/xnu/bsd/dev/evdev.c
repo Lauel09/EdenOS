@@ -114,6 +114,15 @@ evdev_init(__unused int the_cnt)
 		ravyn_klog(KLOG_ERROR, "evdev: cdevsw_add() failed");
 		return evdev_major;
 	}
+	/*
+	 * libinput watches these nodes with poll()/epoll -> kqueue.  Without
+	 * CDEVSW_SELECT_KQUEUE, spec_kqfilter()/filt_specattach() rejects the
+	 * EVFILT_READ attach unless NOTE_LOWAT=1 is set, so the compositor's
+	 * readiness wait never fires even though evdev_inject() calls
+	 * selwakeup().  Apple: xnu bsd/kern/bsd_stubs.c cdevsw_setkqueueok.
+	 */
+	if (cdevsw_setkqueueok(evdev_major, &evdev_cdevsw, 0) != 0)
+		ravyn_klog(KLOG_ERROR, "evdev: cdevsw_setkqueueok() failed");
 
 	for (int i = 0; i < EVDEV_NODES; i++) {
 		evdev_nodes[i] = devfs_make_node(makedev(evdev_major, i),

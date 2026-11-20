@@ -1,0 +1,7 @@
+# Wait until WS is drawing and the "before" screendump has been taken.
+wait-serial W2CUR-BEFORE-42 300
+# Let the before-dump settle, then move the pointer right by 40 px.
+sleep 3
+rel x 40
+rel y 0
+sleep 2

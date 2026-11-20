@@ -1,0 +1,5 @@
+wait-serial W2LI-READY 300
+sleep 2
+rel x 40
+rel y 0
+sleep 2
