@@ -11,7 +11,7 @@ fi
 if ! grep -a -q '^DRAW-EXIT=0' "$log"; then
     echo "W1-check-draw: d14drawtest did not complete" >&2; exit 1
 fi
-if ! grep -a -q '^D16WS-DRAW-OK' "$log"; then
+if ! grep -a -q -E '(^|WindowServer\[[0-9a-f:]+\] )D16WS-DRAW-OK' "$log"; then
     echo "W1-check-draw: WindowServer never reached D16WS-DRAW-OK" >&2
     grep -a -E 'signal 10|SIGBUS|crashed:' "$log" | tail -5 >&2 || true
     exit 1

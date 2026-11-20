@@ -32,7 +32,7 @@ if ! grep -a -q '^DRAW-EXIT=0' "$log"; then
     echo "wsdrawshot: d14drawtest did not complete (DRAW-EXIT=0 missing)" >&2
     exit 1
 fi
-if ! grep -a -q '^D16WS-DRAW-OK' "$log"; then
+if ! grep -a -q -E '(^|WindowServer\[[0-9a-f:]+\] )D16WS-DRAW-OK' "$log"; then
     echo "wsdrawshot: WindowServer never reached D16WS-DRAW-OK (SIGBUS?)" >&2
     grep -a -E 'signal 10|SIGBUS|crashed:' "$log" | tail -5 >&2 || true
     exit 1
