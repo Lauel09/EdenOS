@@ -8,13 +8,13 @@ LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 # W3 userland sprint: explicit core set (no ssh/curl/sudo/fetch: networking
 # and crypto are not ready).  Everything here builds against the sysroot
 # Libsystem with no -undefined dynamic_lookup.
-# sort is deferred: FreeBSD sort needs <md5.h>/libmd, absent from the SDK
-# (Apple sort uses CommonCrypto).  See Docs/handoff/W3.md.
 # X1 userland round 2: text/file tools ported from Apple open source
 # (text_cmds/file_cmds/awk), with BSD-3-Clause/Lucent license headers retained.
+# Y4 userland round 3: md5/shasum (CommonCrypto) and sort (libmd shim onto
+# CommonCrypto) enabled; Apple uses CommonCrypto for all three.
 SUBDIR = awk basename comm cut dirname du env false find fold grep head \
-         hexdump id join killall mkfifo nl paste printenv printf rev sed \
-         split stat sw_vers tail tee time touch tr true uname uniq wc which \
-         xargs yes
+         hexdump id join killall md5 mkfifo nl paste printenv printf rev sed \
+         shasum sort split stat sw_vers tail tee time touch tr true uname uniq \
+         wc which xargs yes
 
 .include <bsd.subdir.mk>
