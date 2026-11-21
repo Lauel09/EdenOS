@@ -1267,6 +1267,13 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 
      nextEvent=[_display nextEventMatchingMask:mask untilDate:untilDate inMode:mode dequeue:dequeue];
 
+     /* Y1 cross-lane fix (keys never reached keyDown:): the event comes back
+      * autoreleased into this local pool.  Retain it BEFORE the pool drains,
+      * otherwise [pool release] deallocates it and the later retain below is
+      * a retain of freed memory ("NSEvent overreleased", no type=10 dequeued). */
+     if(nextEvent != nil)
+      [nextEvent retain];
+
      if([nextEvent type]==NSAppKitSystem){
       [nextEvent release];
       nextEvent=nil;
@@ -1280,8 +1287,6 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    }while(nextEvent==nil && [untilDate timeIntervalSinceNow]>0);
 
    if(nextEvent!=nil){
-    nextEvent=[nextEvent retain];
-
     pthread_mutex_lock(_lock);
      [_currentEvent release];
      _currentEvent=nextEvent;
