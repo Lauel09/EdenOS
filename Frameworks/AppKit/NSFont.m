@@ -20,6 +20,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Onyx2D/O2Font.h>
 
+/* Onyx2D ships a nil-returning O2FontCreateWithFontName_platform() stub and
+ * its CGFontCreateWithFontName() wrapper therefore cannot load any font.
+ * AppKit links the FreeType implementation of the platform factory; call it
+ * directly so -fontWithName: and the system/UI fonts get a real face.
+ * Apple: NSFont is backed by CoreText, which never returns a font with a NULL
+ * face. */
+extern O2FontRef O2FontCreateWithFontName_platform(NSString *name);
+
 FOUNDATION_EXPORT char *NSUnicodeToSymbol(const unichar *characters,unsigned length,
   BOOL lossy,unsigned *resultLength,NSZone *zone);
 
@@ -322,7 +330,9 @@ static NSLock *_cacheLock=nil;
    else
     _encoding=NSUnicodeStringEncoding;
 
-        _cgFont=CGFontCreateWithFontName((CFStringRef)_name);
+        /* Use AppKit's FreeType-backed platform factory rather than
+         * CoreGraphics' nil-returning Onyx2D shim (see declaration above). */
+        _cgFont=(CGFontRef)O2FontCreateWithFontName_platform(_name);
         if (_cgFont) {
                 _ctFont=CTFontCreateWithGraphicsFont(_cgFont,_pointSize,NULL,NULL);
                 [[self class] addFontToCache:self];
