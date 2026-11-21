@@ -1,7 +1,9 @@
+/*
+ * Copyright (c) 2018 Apple Inc. All rights reserved.
+ */
+/*	$FreeBSD: src/include/ifaddrs.h,v 1.3.32.1.4.1 2010/06/14 02:09:06 kensmith Exp $	*/
 
-/*-
- * SPDX-License-Identifier: BSD-1-Clause
- *
+/*
  * Copyright (c) 1995, 1999
  *	Berkeley Software Design, Inc.  All rights reserved.
  *
@@ -28,6 +30,8 @@
 
 #ifndef	_IFADDRS_H_
 #define	_IFADDRS_H_
+
+#include <os/availability.h>
 
 struct ifaddrs {
 	struct ifaddrs  *ifa_next;
@@ -59,8 +63,8 @@ struct ifmaddrs {
 __BEGIN_DECLS
 extern int getifaddrs(struct ifaddrs **);
 extern void freeifaddrs(struct ifaddrs *);
-extern int getifmaddrs(struct ifmaddrs **);
-extern void freeifmaddrs(struct ifmaddrs *);
+extern int getifmaddrs(struct ifmaddrs **) API_AVAILABLE(macos(10.7), ios(4.3), watchos(4.0), tvos(11.0));
+extern void freeifmaddrs(struct ifmaddrs *) API_AVAILABLE(macos(10.7), ios(4.3), watchos(4.0), tvos(11.0));
 __END_DECLS
 
 #endif

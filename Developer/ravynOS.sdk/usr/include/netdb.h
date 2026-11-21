@@ -1,6 +1,28 @@
-/*-
- * SPDX-License-Identifier: (BSD-3-Clause AND ISC)
+/*
+ * Copyright (c) 2000-2009 Apple Inc. All rights reserved.
  *
+ * @APPLE_LICENSE_HEADER_START@
+ * 
+ * This file contains Original Code and/or Modifications of Original Code
+ * as defined in and that are subject to the Apple Public Source License
+ * Version 2.0 (the 'License'). You may not use this file except in
+ * compliance with the License. Please obtain a copy of the License at
+ * http://www.opensource.apple.com/apsl/ and read it before using this
+ * file.
+ * 
+ * The Original Code and all software distributed under the License are
+ * distributed on an 'AS IS' basis, WITHOUT WARRANTY OF ANY KIND, EITHER
+ * EXPRESS OR IMPLIED, AND APPLE HEREBY DISCLAIMS ALL SUCH WARRANTIES,
+ * INCLUDING WITHOUT LIMITATION, ANY WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE, QUIET ENJOYMENT OR NON-INFRINGEMENT.
+ * Please see the License for the specific language governing rights and
+ * limitations under the License.
+ * 
+ * @APPLE_LICENSE_HEADER_END@
+ */
+/*
+ * ++Copyright++ 1980, 1983, 1988, 1993
+ * -
  * Copyright (c) 1980, 1983, 1988, 1993
  *	The Regents of the University of California.  All rights reserved.
  *
@@ -12,7 +34,11 @@
  * 2. Redistributions in binary form must reproduce the above copyright
  *    notice, this list of conditions and the following disclaimer in the
  *    documentation and/or other materials provided with the distribution.
- * 3. Neither the name of the University nor the names of its contributors
+ * 3. All advertising materials mentioning features or use of this software
+ *    must display the following acknowledgement:
+ *	This product includes software developed by the University of
+ *	California, Berkeley and its contributors.
+ * 4. Neither the name of the University nor the names of its contributors
  *    may be used to endorse or promote products derived from this software
  *    without specific prior written permission.
  *
@@ -51,39 +77,18 @@
  */
 
 /*
- *      From: Id: netdb.h,v 8.9 1996/11/19 08:39:29 vixie Exp $
+ *      @(#)netdb.h	8.1 (Berkeley) 6/2/93
  */
 
 #ifndef _NETDB_H_
 #define _NETDB_H_
 
-#include <sys/cdefs.h>
-#include <sys/_types.h>
+#include <_types.h>
+#include <sys/_types/_size_t.h>
+#include <sys/_types/_socklen_t.h>
 
-#ifndef _IN_ADDR_T_DECLARED
-typedef	__uint32_t	in_addr_t;
-#define	_IN_ADDR_T_DECLARED
-#endif
-
-#ifndef _IN_PORT_T_DECLARED
-typedef	__uint16_t	in_port_t;
-#define	_IN_PORT_T_DECLARED
-#endif
-
-#ifndef _SIZE_T_DECLARED
-typedef	__size_t	size_t;
-#define	_SIZE_T_DECLARED
-#endif
-
-#ifndef _SOCKLEN_T_DECLARED
-typedef	__socklen_t	socklen_t;
-#define	_SOCKLEN_T_DECLARED
-#endif
-
-#ifndef _UINT32_T_DECLARED
-typedef	__uint32_t	uint32_t;
-#define	_UINT32_T_DECLARED
-#endif
+#include <stdint.h>
+#include <netinet/in.h>		/* IPPORT_RESERVED */
 
 #ifndef _PATH_HEQUIV
 # define	_PATH_HEQUIV	"/etc/hosts.equiv"
@@ -92,9 +97,12 @@ typedef	__uint32_t	uint32_t;
 #define	_PATH_NETWORKS	"/etc/networks"
 #define	_PATH_PROTOCOLS	"/etc/protocols"
 #define	_PATH_SERVICES	"/etc/services"
-#define	_PATH_SERVICES_DB "/var/db/services.db"
 
-#define	h_errno (*__h_errno())
+extern int h_errno;
+
+#ifndef IPPORT_RESERVED
+#define	IPPORT_RESERVED		__DARWIN_IPPORT_RESERVED
+#endif
 
 /*
  * Structures returned by network data base library.  All addresses are
@@ -107,9 +115,15 @@ struct hostent {
 	int	h_addrtype;	/* host address type */
 	int	h_length;	/* length of address */
 	char	**h_addr_list;	/* list of addresses from name server */
+#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 #define	h_addr	h_addr_list[0]	/* address, for backward compatibility */
+#endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 };
 
+/*
+ * Assumption here is that a network number
+ * fits in an unsigned long -- probably a poor one.
+ */
 struct netent {
 	char		*n_name;	/* official name of net */
 	char		**n_aliases;	/* alias list */
@@ -132,7 +146,7 @@ struct protoent {
 
 struct addrinfo {
 	int	ai_flags;	/* AI_PASSIVE, AI_CANONNAME, AI_NUMERICHOST */
-	int	ai_family;	/* AF_xxx */
+	int	ai_family;	/* PF_xxx */
 	int	ai_socktype;	/* SOCK_xxx */
 	int	ai_protocol;	/* 0 or IPPROTO_xxx for IPv4 and IPv6 */
 	socklen_t ai_addrlen;	/* length of ai_addr */
@@ -141,48 +155,55 @@ struct addrinfo {
 	struct	addrinfo *ai_next;	/* next structure in linked list */
 };
 
-#define	IPPORT_RESERVED	1024
+#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
+struct rpcent {
+        char    *r_name;        /* name of server for this rpc program */
+        char    **r_aliases;    /* alias list */
+        int     r_number;       /* rpc program number */
+};
+#endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 
 /*
  * Error return codes from gethostbyname() and gethostbyaddr()
  * (left in h_errno).
  */
-
+#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 #define	NETDB_INTERNAL	-1	/* see errno */
 #define	NETDB_SUCCESS	0	/* no problem */
+#endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 #define	HOST_NOT_FOUND	1 /* Authoritative Answer Host not found */
 #define	TRY_AGAIN	2 /* Non-Authoritative Host not found, or SERVERFAIL */
 #define	NO_RECOVERY	3 /* Non recoverable errors, FORMERR, REFUSED, NOTIMP */
 #define	NO_DATA		4 /* Valid name, no data record of requested type */
+#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 #define	NO_ADDRESS	NO_DATA		/* no address, look for MX record */
-
+#endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 /*
- * Error return codes from gai_strerror(3), see RFC 3493.
+ * Error return codes from getaddrinfo()
  */
-#if __BSD_VISIBLE	/* not in POSIX */
-/* EAI_ADDRFAMILY was obsoleted by RFC 3493, used as extension */
+#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 #define	EAI_ADDRFAMILY	 1	/* address family for hostname not supported */
-#endif
-#define	EAI_AGAIN	 2	/* name could not be resolved at this time */
-#define	EAI_BADFLAGS	 3	/* flags parameter had an invalid value */
+#endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
+#define	EAI_AGAIN	 2	/* temporary failure in name resolution */
+#define	EAI_BADFLAGS	 3	/* invalid value for ai_flags */
 #define	EAI_FAIL	 4	/* non-recoverable failure in name resolution */
-#define	EAI_FAMILY	 5	/* address family not recognized */
+#define	EAI_FAMILY	 5	/* ai_family not supported */
 #define	EAI_MEMORY	 6	/* memory allocation failure */
-#if __BSD_VISIBLE	/* not in POSIX */
-/* EAI_NODATA was obsoleted by RFC 3493, retained here as extension */
+#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 #define	EAI_NODATA	 7	/* no address associated with hostname */
-#endif
-#define	EAI_NONAME	 8	/* name does not resolve */
-#define	EAI_SERVICE	 9	/* service not recognized for socket type */
-#define	EAI_SOCKTYPE	10	/* intended socket type was not recognized */
+#endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
+#define	EAI_NONAME	 8	/* hostname nor servname provided, or not known */
+#define	EAI_SERVICE	 9	/* servname not supported for ai_socktype */
+#define	EAI_SOCKTYPE	10	/* ai_socktype not supported */
 #define	EAI_SYSTEM	11	/* system error returned in errno */
-#if __BSD_VISIBLE	/* not in POSIX */
-/* The following 3 are not in RFC 3493 or POSIX, retained for compatibility */
+#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 #define	EAI_BADHINTS	12	/* invalid value for hints */
 #define	EAI_PROTOCOL	13	/* resolved protocol is unknown */
+#endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 #define	EAI_OVERFLOW	14	/* argument buffer overflow */
-#endif
+#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 #define	EAI_MAX		15
+#endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 
 /*
  * Flag values for getaddrinfo()
@@ -190,25 +211,36 @@ struct addrinfo {
 #define	AI_PASSIVE	0x00000001 /* get address to use bind() */
 #define	AI_CANONNAME	0x00000002 /* fill ai_canonname */
 #define	AI_NUMERICHOST	0x00000004 /* prevent host name resolution */
-#define	AI_NUMERICSERV	0x00000008 /* prevent service name resolution */
+#define	AI_NUMERICSERV	0x00001000 /* prevent service name resolution */
 /* valid flags for addrinfo (not a standard def, apps should not use it) */
+#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 #define AI_MASK \
     (AI_PASSIVE | AI_CANONNAME | AI_NUMERICHOST | AI_NUMERICSERV | \
-    AI_ADDRCONFIG | AI_ALL | AI_V4MAPPED)
+    AI_ADDRCONFIG)
 
+#endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 #define	AI_ALL		0x00000100 /* IPv6 and IPv4-mapped (with AI_V4MAPPED) */
+#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 #define	AI_V4MAPPED_CFG	0x00000200 /* accept IPv4-mapped if kernel supports */
+#endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 #define	AI_ADDRCONFIG	0x00000400 /* only if any address is assigned */
 #define	AI_V4MAPPED	0x00000800 /* accept IPv4-mapped IPv6 address */
 /* special recommended flags for getipnodebyname */
+#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 #define	AI_DEFAULT	(AI_V4MAPPED_CFG | AI_ADDRCONFIG)
+/* If the hints pointer is null or ai_flags is zero, getaddrinfo() automatically defaults to the AI_DEFAULT behavior.
+ * To override this default behavior, thereby causing unusable addresses to be included in the results, pass any nonzero
+ * value for ai_flags, by setting any desired flag values, or by setting AI_UNUSABLE if no other flags are desired. */
+#define	AI_UNUSABLE	0x10000000 /* return addresses even if unusable (i.e. opposite of AI_DEFAULT) */
+#endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 
 /*
  * Constants for getnameinfo()
  */
+#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 #define	NI_MAXHOST	1025
 #define	NI_MAXSERV	32
-
+#endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 /*
  * Flag values for getnameinfo()
  */
@@ -216,24 +248,35 @@ struct addrinfo {
 #define	NI_NUMERICHOST	0x00000002
 #define	NI_NAMEREQD	0x00000004
 #define	NI_NUMERICSERV	0x00000008
+#define	NI_NUMERICSCOPE 0x00000100
 #define	NI_DGRAM	0x00000010
-#define	NI_NUMERICSCOPE	0x00000020
+#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
+#define NI_WITHSCOPEID	0x00000020
 
 /*
  * Scope delimit character
  */
 #define	SCOPE_DELIMITER	'%'
+#endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 
 __BEGIN_DECLS
+
 void		endhostent(void);
 void		endnetent(void);
 void		endprotoent(void);
 void		endservent(void);
-#if __BSD_VISIBLE || (__POSIX_VISIBLE && __POSIX_VISIBLE <= 200112)
+
+void		freeaddrinfo(struct addrinfo *);
+const char	*gai_strerror(int);
+int		getaddrinfo(const char * __restrict, const char * __restrict,
+			    const struct addrinfo * __restrict,
+			    struct addrinfo ** __restrict);
 struct hostent	*gethostbyaddr(const void *, socklen_t, int);
 struct hostent	*gethostbyname(const char *);
-#endif
 struct hostent	*gethostent(void);
+int             getnameinfo(const struct sockaddr * __restrict, socklen_t,
+			      char * __restrict, socklen_t, char * __restrict,
+			      socklen_t, int);
 struct netent	*getnetbyaddr(uint32_t, int);
 struct netent	*getnetbyname(const char *);
 struct netent	*getnetent(void);
@@ -247,61 +290,30 @@ void		sethostent(int);
 /* void		sethostfile(const char *); */
 void		setnetent(int);
 void		setprotoent(int);
-int		getaddrinfo(const char *, const char *,
-			    const struct addrinfo *, struct addrinfo **);
-int		getnameinfo(const struct sockaddr *, socklen_t, char *,
-			    size_t, char *, size_t, int);
-void		freeaddrinfo(struct addrinfo *);
-const char	*gai_strerror(int);
 void		setservent(int);
 
-#if __BSD_VISIBLE
-void		endnetgrent(void);
+#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 void		freehostent(struct hostent *);
-int		gethostbyaddr_r(const void *, socklen_t, int, struct hostent *,
-    char *, size_t, struct hostent **, int *);
-int		gethostbyname_r(const char *, struct hostent *, char *, size_t,
-    struct hostent **, int *);
 struct hostent	*gethostbyname2(const char *, int);
-int		gethostbyname2_r(const char *, int, struct hostent *, char *,
-    size_t, struct hostent **, int *);
-int		gethostent_r(struct hostent *, char *, size_t,
-    struct hostent **, int *);
 struct hostent	*getipnodebyaddr(const void *, size_t, int, int *);
 struct hostent	*getipnodebyname(const char *, int, int, int *);
-int		getnetbyaddr_r(uint32_t, int, struct netent *, char *, size_t,
-    struct netent**, int *);
-int		getnetbyname_r(const char *, struct netent *, char *, size_t,
-    struct netent **, int *);
-int		getnetent_r(struct netent *, char *, size_t, struct netent **,
-    int *);
-int		getnetgrent(char **, char **, char **);
-int		getnetgrent_r(char **, char **, char **, char *, size_t);
-int		getprotobyname_r(const char *, struct protoent *, char *,
-    size_t, struct protoent **);
-int		getprotobynumber_r(int, struct protoent *, char *, size_t,
-    struct protoent **);
-int		getprotoent_r(struct protoent *, char *, size_t,
-    struct protoent **);
-int		getservbyname_r(const char *, const char *, struct servent *,
-    char *, size_t, struct servent **);
-int		getservbyport_r(int, const char *, struct servent *, char *,
-    size_t, struct servent **);
-int		getservent_r(struct servent *, char *, size_t,
-    struct servent **);
+struct rpcent	*getrpcbyname(const char *name);
+#ifdef __LP64__
+struct rpcent	*getrpcbynumber(int number);
+#else
+struct rpcent	*getrpcbynumber(long number);
+#endif
+struct rpcent	*getrpcent(void);
+void		setrpcent(int stayopen);
+void		endrpcent(void);
 void		herror(const char *);
 const char	*hstrerror(int);
-int		innetgr(const char *, const char *, const char *, const char *);
+int			innetgr(const char *, const char *, const char *, const char *);
+int			getnetgrent(char **, char **, char **);
+void		endnetgrent(void);
 void		setnetgrent(const char *);
-#endif
+#endif /* (!_POSIX_C_SOURCE || _DARWIN_C_SOURCE) */
 
-
-/*
- * PRIVATE functions specific to the FreeBSD implementation
- */
-
-/* DO NOT USE THESE, THEY ARE SUBJECT TO CHANGE AND ARE NOT PORTABLE!!! */
-int	* __h_errno(void);
 __END_DECLS
 
 #endif /* !_NETDB_H_ */

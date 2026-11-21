@@ -1,7 +1,28 @@
-/*-
- * SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Copyright (c) 1999 Apple Computer, Inc. All rights reserved.
  *
- * Copyright (c) 1992/3 Theo de Raadt <deraadt@fsa.ca>
+ * @APPLE_LICENSE_HEADER_START@
+ * 
+ * Portions Copyright (c) 1999 Apple Computer, Inc.  All Rights
+ * Reserved.  This file contains Original Code and/or Modifications of
+ * Original Code as defined in and that are subject to the Apple Public
+ * Source License Version 1.1 (the "License").  You may not use this file
+ * except in compliance with the License.  Please obtain a copy of the
+ * License at http://www.apple.com/publicsource and read it before using
+ * this file.
+ * 
+ * The Original Code and all software distributed under the License are
+ * distributed on an "AS IS" basis, WITHOUT WARRANTY OF ANY KIND, EITHER
+ * EXPRESS OR IMPLIED, AND APPLE HEREBY DISCLAIMS ALL SUCH WARRANTIES,
+ * INCLUDING WITHOUT LIMITATION, ANY WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE OR NON- INFRINGEMENT.  Please see the
+ * License for the specific language governing rights and limitations
+ * under the License.
+ * 
+ * @APPLE_LICENSE_HEADER_END@
+ */
+/*
+ * Copyright (c) 1992, 1993 Theo de Raadt <deraadt@fsa.ca>
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -12,9 +33,11 @@
  * 2. Redistributions in binary form must reproduce the above copyright
  *    notice, this list of conditions and the following disclaimer in the
  *    documentation and/or other materials provided with the distribution.
- * 3. The name of the author may not be used to endorse or promote
- *    products derived from this software without specific prior written
- *    permission.
+ * 3. All advertising materials mentioning features or use of this software
+ *    must display the following acknowledgement:
+ *	This product includes software developed by Theo de Raadt.
+ * 4. The name of the author may not be used to endorse or promote products
+ *    derived from this software without specific prior written permission.
  *
  * THIS SOFTWARE IS PROVIDED BY THE AUTHOR ``AS IS'' AND ANY EXPRESS
  * OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
@@ -58,36 +81,33 @@
 #define YPOP_INSERT	2		/* add, do not change */
 #define YPOP_DELETE	3		/* delete this entry */
 #define YPOP_STORE 	4		/* add, or change */
-
+ 
 struct ypall_callback {
 	/* return non-0 to stop getting called */
-	int (*foreach)(unsigned long, char *, int, char *, int, void *);
+	int (*foreach) __P((unsigned long, char *, int, char *, int, void *));
 	char *data;		/* opaque pointer for use of callback fn */
 };
 
-struct dom_binding;
-struct ypmaplist;
-struct ypall_callback;
-
 __BEGIN_DECLS
-int	yp_bind(char *dom);
-int	_yp_dobind(char *dom, struct dom_binding **ypdb);
-void	yp_unbind(char *dom);
-int	yp_get_default_domain(char **domp);
-int	yp_match(char *indomain, char *inmap, const char *inkey, int inkeylen,
-	    char **outval, int *outvallen);
-int	yp_first(char *indomain, char *inmap, char **outkey, int *outkeylen,
-	    char **outval, int *outvallen);
-int	yp_next(char *indomain, char *inmap, char *inkey, int inkeylen,
-	    char **outkey, int *outkeylen, char **outval, int *outvallen);
-int	yp_maplist(char *indomain, struct ypmaplist **outmaplist);
-int	yp_master(char *indomain, char *inmap, char **outname);
-int	yp_order(char *indomain, char *inmap, int *outorder);
-int	yp_all(char *indomain, char *inmap, struct ypall_callback *incallback);
-const char *yperr_string(int incode);
-const char *ypbinderr_string(int incode);
-int	ypprot_err(unsigned int incode);
+int	yp_bind		__P((const char *));
+struct dom_binding;
+int	_yp_dobind	__P((const char *, struct dom_binding **));
+void	yp_unbind	__P((const char *));
+int	yp_get_default_domain __P((char **));
+int	yp_match 	__P((const char *, const char *, const char *,
+			     int , char **, int *));
+int	yp_first 	__P((const char *, const char *, char **, int *,
+			     char **, int *));
+int	yp_next		__P((const char *, const char *, const char *,
+			     int, char **, int *, char **, int *));
+int	yp_master	__P((const char *, const char *, char **));
+int	yp_order	__P((const char *, const char *, int *));
+int	yp_all		__P((const char *, const char *,
+			     struct ypall_callback *));
+char *	yperr_string	__P((int));
+int	ypprot_err	__P((unsigned int));
+struct ypmaplist;
+int	yp_maplist	__P((const char *, struct ypmaplist **));
 __END_DECLS
 
 #endif /* _RPCSVC_YPCLNT_H_ */
-

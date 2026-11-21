@@ -56,7 +56,6 @@
 #define	assert(e)	((void)0)
 #else
 
-#ifndef UNIFDEF_DRIVERKIT
 #ifndef __GNUC__
 
 __BEGIN_DECLS
@@ -98,13 +97,6 @@ __END_DECLS
 #endif /* __DARWIN_UNIX03 */
 
 #endif /* __GNUC__ */
-#else /* UNIFDEF_DRIVERKIT */
-__BEGIN_DECLS
-void __assert_rtn(const char *, const char *, int, const char *) __dead2 __cold __disable_tail_calls;
-__END_DECLS
-#define	assert(e) \
-    (__builtin_expect(!(e), 0) ? __assert_rtn(__func__, __FILE__, __LINE__, #e) : (void)0)
-#endif /* UNIFDEF_DRIVERKIT */
 #endif /* NDEBUG */
 
 #ifndef _ASSERT_H_

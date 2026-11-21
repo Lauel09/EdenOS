@@ -1,39 +1,63 @@
-/*	$NetBSD: svc.h,v 1.17 2000/06/02 22:57:56 fvdl Exp $	*/
-
-/*-
- * SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Copyright (c) 1999-2018 Apple Inc. All rights reserved.
  *
- * Copyright (c) 2009, Sun Microsystems, Inc.
- * All rights reserved.
+ * @APPLE_LICENSE_HEADER_START@
+ * 
+ * Portions Copyright (c) 1999 Apple Computer, Inc.  All Rights
+ * Reserved.  This file contains Original Code and/or Modifications of
+ * Original Code as defined in and that are subject to the Apple Public
+ * Source License Version 1.1 (the "License").  You may not use this file
+ * except in compliance with the License.  Please obtain a copy of the
+ * License at http://www.apple.com/publicsource and read it before using
+ * this file.
+ * 
+ * The Original Code and all software distributed under the License are
+ * distributed on an "AS IS" basis, WITHOUT WARRANTY OF ANY KIND, EITHER
+ * EXPRESS OR IMPLIED, AND APPLE HEREBY DISCLAIMS ALL SUCH WARRANTIES,
+ * INCLUDING WITHOUT LIMITATION, ANY WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE OR NON- INFRINGEMENT.  Please see the
+ * License for the specific language governing rights and limitations
+ * under the License.
+ * 
+ * @APPLE_LICENSE_HEADER_END@
+ */
+/*
+ * Sun RPC is a product of Sun Microsystems, Inc. and is provided for
+ * unrestricted use provided that this legend is included on all tape
+ * media and as a part of the software program in whole or part.  Users
+ * may copy or modify Sun RPC without charge, but are not authorized
+ * to license or distribute it to anyone else except as part of a product or
+ * program developed by the user.
+ * 
+ * SUN RPC IS PROVIDED AS IS WITH NO WARRANTIES OF ANY KIND INCLUDING THE
+ * WARRANTIES OF DESIGN, MERCHANTIBILITY AND FITNESS FOR A PARTICULAR
+ * PURPOSE, OR ARISING FROM A COURSE OF DEALING, USAGE OR TRADE PRACTICE.
+ * 
+ * Sun RPC is provided with no support and without any obligation on the
+ * part of Sun Microsystems, Inc. to assist in its use, correction,
+ * modification or enhancement.
+ * 
+ * SUN MICROSYSTEMS, INC. SHALL HAVE NO LIABILITY WITH RESPECT TO THE
+ * INFRINGEMENT OF COPYRIGHTS, TRADE SECRETS OR ANY PATENTS BY SUN RPC
+ * OR ANY PART THEREOF.
+ * 
+ * In no event will Sun Microsystems, Inc. be liable for any lost revenue
+ * or profits or other special, indirect and consequential damages, even if
+ * Sun has been advised of the possibility of such damages.
+ * 
+ * Sun Microsystems, Inc.
+ * 2550 Garcia Avenue
+ * Mountain View, California  94043
  *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions are met:
- * - Redistributions of source code must retain the above copyright notice,
- *   this list of conditions and the following disclaimer.
- * - Redistributions in binary form must reproduce the above copyright notice,
- *   this list of conditions and the following disclaimer in the documentation
- *   and/or other materials provided with the distribution.
- * - Neither the name of Sun Microsystems, Inc. nor the names of its
- *   contributors may be used to endorse or promote products derived
- *   from this software without specific prior written permission.
- *
- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
- * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
- * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
- * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
- * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
- * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
- * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
- * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
- * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
- * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
- * POSSIBILITY OF SUCH DAMAGE.
+ *	from: @(#)svc.h 1.20 88/02/08 SMI 
+ *	from: @(#)svc.h	2.2 88/07/29 4.0 RPCSRC
+ *	$Id: svc.h,v 1.4 2004/11/25 19:41:19 emoy Exp $
  */
 
 /*
  * svc.h, Server-side remote procedure call interface.
  *
- * Copyright (C) 1986-1993 by Sun Microsystems, Inc.
+ * Copyright (C) 1984, Sun Microsystems, Inc.
  */
 
 #ifndef _RPC_SVC_H
@@ -62,20 +86,6 @@
  * parameters, struct svc_req * and SVCXPRT *, defined below.
  */
 
-/*
- *      Service control requests
- */
-#define SVCGET_VERSQUIET	1
-#define SVCSET_VERSQUIET	2
-#define SVCGET_CONNMAXREC	3
-#define SVCSET_CONNMAXREC	4
-
-/*
- * Operations for rpc_control().
- */
-#define RPC_SVC_CONNMAXREC_SET  0	/* set max rec size, enable nonblock */
-#define RPC_SVC_CONNMAXREC_GET  1
-
 enum xprt_stat {
 	XPRT_DIED,
 	XPRT_MOREREQS,
@@ -85,86 +95,38 @@ enum xprt_stat {
 /*
  * Server side transport handle
  */
-typedef struct __rpc_svcxprt {
-	int		xp_fd;
-#define	xp_sock		xp_fd
-	u_short		xp_port;	 /* associated port number */
-	const struct xp_ops {
-	    /* receive incoming requests */
-	    bool_t	(*xp_recv)(struct __rpc_svcxprt *, struct rpc_msg *);
-	    /* get transport status */
-	    enum xprt_stat (*xp_stat)(struct __rpc_svcxprt *);
-	    /* get arguments */
-	    bool_t	(*xp_getargs)(struct __rpc_svcxprt *, xdrproc_t,
-				void *);
-	    /* send reply */
-	    bool_t	(*xp_reply)(struct __rpc_svcxprt *, struct rpc_msg *);
-	    /* free mem allocated for args */
-	    bool_t	(*xp_freeargs)(struct __rpc_svcxprt *, xdrproc_t,
-				void *);
-	    /* destroy this struct */
-	    void	(*xp_destroy)(struct __rpc_svcxprt *);
+typedef struct {
+	int		xp_sock;
+	unsigned short		xp_port;	 /* associated port number */
+	struct xp_ops {
+#ifdef __cplusplus
+	    bool_t	(*xp_recv)(...);	 /* receive incomming requests */
+	    enum xprt_stat (*xp_stat)(...); /* get transport status */
+	    bool_t	(*xp_getargs)(...); /* get arguments */
+	    bool_t	(*xp_reply)(...);	 /* send reply */
+	    bool_t	(*xp_freeargs)(...);/* free mem allocated for args */
+	    void	(*xp_destroy)(...); /* destroy this struct */
+#else
+	/* DO NOT REMOVE THE COMMENTED OUT ...: fixincludes needs to see them */
+	    bool_t	(*xp_recv)(/*...*/);	 /* receive incomming requests */
+	    enum xprt_stat (*xp_stat)(/*...*/); /* get transport status */
+	    bool_t	(*xp_getargs)(/*...*/); /* get arguments */
+	    bool_t	(*xp_reply)(/*...*/);	 /* send reply */
+	    bool_t	(*xp_freeargs)(/*...*/);/* free mem allocated for args */
+	    void	(*xp_destroy)(/*...*/); /* destroy this struct */
+#endif
 	} *xp_ops;
 	int		xp_addrlen;	 /* length of remote address */
-	struct sockaddr_in xp_raddr;	 /* remote addr. (backward ABI compat) */
-	/* XXX - fvdl stick this here for ABI backward compat reasons */
-	const struct xp_ops2 {
-		/* catch-all function */
-		bool_t  (*xp_control)(struct __rpc_svcxprt *, const u_int,
-				void *);
-	} *xp_ops2;
-	char		*xp_tp;		 /* transport provider device name */
-	char		*xp_netid;	 /* network token */
-	struct netbuf	xp_ltaddr;	 /* local transport address */
-	struct netbuf	xp_rtaddr;	 /* remote transport address */
+	struct sockaddr_in xp_raddr;	 /* remote address */
 	struct opaque_auth xp_verf;	 /* raw response verifier */
-	void		*xp_p1;		 /* private: for use by svc ops */
-	void		*xp_p2;		 /* private: for use by svc ops */
-	void		*xp_p3;		 /* private: for use by svc lib */
-	int		xp_type;	 /* transport type */
+	caddr_t		xp_p1;		 /* private */
+	caddr_t		xp_p2;		 /* private */
 } SVCXPRT;
-
-/*
- * Interface to server-side authentication flavors.
- */
-typedef struct __rpc_svcauth {
-	struct svc_auth_ops {
-		int   (*svc_ah_wrap)(struct __rpc_svcauth *, XDR *,
-		    xdrproc_t, caddr_t);
-		int   (*svc_ah_unwrap)(struct __rpc_svcauth *, XDR *,
-		    xdrproc_t, caddr_t);
-	} *svc_ah_ops;
-	void *svc_ah_private;
-} SVCAUTH;
-
-/*
- * Server transport extensions (accessed via xp_p3).
- */
-typedef struct __rpc_svcxprt_ext {
-	int		xp_flags;	/* versquiet */
-	SVCAUTH		xp_auth;	/* interface to auth methods */
-} SVCXPRT_EXT;
-
-/*
- * Service request
- */
-struct svc_req {
-	u_int32_t	rq_prog;	/* service program number */
-	u_int32_t	rq_vers;	/* service protocol version */
-	u_int32_t	rq_proc;	/* the desired procedure */
-	struct opaque_auth rq_cred;	/* raw creds from the wire */
-	void		*rq_clntcred;	/* read only cooked cred */
-	SVCXPRT		*rq_xprt;	/* associated transport */
-};
 
 /*
  *  Approved way of getting address of caller
  */
-#define svc_getrpccaller(x) (&(x)->xp_rtaddr)
-/*
- *  Approved way of getting address of callee
- */
-#define svc_getrpccallee(x) (&(x)->xp_ltaddr)
+#define svc_getcaller(x) (&(x)->xp_raddr)
 
 /*
  * Operations defined on an SVCXPRT handle
@@ -172,7 +134,7 @@ struct svc_req {
  * SVCXPRT		*xprt;
  * struct rpc_msg	*msg;
  * xdrproc_t		 xargs;
- * void *		 argsp;
+ * caddr_t		 argsp;
  */
 #define SVC_RECV(xprt, msg)				\
 	(*(xprt)->xp_ops->xp_recv)((xprt), (msg))
@@ -204,50 +166,57 @@ struct svc_req {
 #define svc_destroy(xprt)				\
 	(*(xprt)->xp_ops->xp_destroy)(xprt)
 
-#define SVC_CONTROL(xprt, rq, in)			\
-	(*(xprt)->xp_ops2->xp_control)((xprt), (rq), (in))
-
-#define SVC_EXT(xprt)					\
-	((SVCXPRT_EXT *) xprt->xp_p3)
-
-#define SVC_AUTH(xprt)					\
-	(SVC_EXT(xprt)->xp_auth)
 
 /*
- * Operations defined on an SVCAUTH handle
+ * Service request
  */
-#define SVCAUTH_WRAP(auth, xdrs, xfunc, xwhere)		\
-	((auth)->svc_ah_ops->svc_ah_wrap(auth, xdrs, xfunc, xwhere))
-#define SVCAUTH_UNWRAP(auth, xdrs, xfunc, xwhere)	\
-	((auth)->svc_ah_ops->svc_ah_unwrap(auth, xdrs, xfunc, xwhere))
+struct svc_req {
+#ifdef __LP64__
+	unsigned int		rq_prog;	/* service program number */
+	unsigned int		rq_vers;	/* service protocol version */
+	unsigned int		rq_proc;	/* the desired procedure */
+#else
+	unsigned long		rq_prog;	/* service program number */
+	unsigned long		rq_vers;	/* service protocol version */
+	unsigned long		rq_proc;	/* the desired procedure */
+#endif
+	struct opaque_auth rq_cred;	/* raw creds from the wire */
+	caddr_t		rq_clntcred;	/* read only cooked cred */
+	SVCXPRT	*rq_xprt;		/* associated transport */
+};
+
 
 /*
  * Service registration
  *
- * svc_reg(xprt, prog, vers, dispatch, nconf)
- *	const SVCXPRT *xprt;
- *	const rpcprog_t prog;
- *	const rpcvers_t vers;
- *	const void (*dispatch)(struct svc_req *, SVCXPRT *);
- *	const struct netconfig *nconf;
+ * svc_register(xprt, prog, vers, dispatch, protocol)
+ *	SVCXPRT *xprt;
+ *	u_long prog;
+ *	u_long vers;
+ *	void (*dispatch)(...); // fixincludes needs the ..., even in a comment
+ *	int protocol;  like TCP or UDP, zero means do not register 
  */
-
 __BEGIN_DECLS
-extern bool_t	svc_reg(SVCXPRT *, const rpcprog_t, const rpcvers_t,
-			void (*)(struct svc_req *, SVCXPRT *),
-			const struct netconfig *);
+#ifdef __LP64__
+extern bool_t	svc_register __P((SVCXPRT *, unsigned int, unsigned int, void (*)(), int));
+#else
+extern bool_t	svc_register __P((SVCXPRT *, unsigned long, unsigned long, void (*)(), int));
+#endif
 __END_DECLS
 
 /*
  * Service un-registration
  *
- * svc_unreg(prog, vers)
- *	const rpcprog_t prog;
- *	const rpcvers_t vers;
+ * svc_unregister(prog, vers)
+ *	u_long prog;
+ *	u_long vers;
  */
-
 __BEGIN_DECLS
-extern void	svc_unreg(const rpcprog_t, const rpcvers_t);
+#ifdef __LP64__
+extern void	svc_unregister __P((unsigned int, unsigned int));
+#else
+extern void	svc_unregister __P((unsigned long, unsigned long));
+#endif
 __END_DECLS
 
 /*
@@ -257,7 +226,7 @@ __END_DECLS
  *	SVCXPRT *xprt;
  */
 __BEGIN_DECLS
-extern void	xprt_register(SVCXPRT *);
+extern void	xprt_register	__P((SVCXPRT *));
 __END_DECLS
 
 /*
@@ -267,14 +236,16 @@ __END_DECLS
  *	SVCXPRT *xprt;
  */
 __BEGIN_DECLS
-extern void	xprt_unregister(SVCXPRT *);
+extern void	xprt_unregister	__P((SVCXPRT *));
 __END_DECLS
+
+
 
 
 /*
  * When the service routine is called, it must first check to see if it
  * knows about the procedure;  if not, it should call svcerr_noproc
- * and return.  If so, it should deserialize its arguments via
+ * and return.  If so, it should deserialize its arguments via 
  * SVC_GETARGS (defined above).  If the deserialization does not work,
  * svcerr_decode should be called followed by a return.  Successful
  * decoding of the arguments should be followed the execution of the
@@ -285,7 +256,7 @@ __END_DECLS
  * Note: do not confuse access-control failure with weak authentication!
  *
  * NB: In pure implementations of rpc, the caller always waits for a reply
- * msg.  This message is sent when svc_sendreply is called.
+ * msg.  This message is sent when svc_sendreply is called.  
  * Therefore pure service implementations should always call
  * svc_sendreply even if the function logically returns void;  use
  * xdr.h - xdr_void for the xdr routine.  HOWEVER, tcp based rpc allows
@@ -298,25 +269,26 @@ __END_DECLS
  */
 
 __BEGIN_DECLS
-extern bool_t	svc_sendreply(SVCXPRT *, xdrproc_t, void *);
-extern void	svcerr_decode(SVCXPRT *);
-extern void	svcerr_weakauth(SVCXPRT *);
-extern void	svcerr_noproc(SVCXPRT *);
-extern void	svcerr_progvers(SVCXPRT *, rpcvers_t, rpcvers_t);
-extern void	svcerr_auth(SVCXPRT *, enum auth_stat);
-extern void	svcerr_noprog(SVCXPRT *);
-extern void	svcerr_systemerr(SVCXPRT *);
-extern int	rpc_reg(rpcprog_t, rpcvers_t, rpcproc_t,
-			char *(*)(char *), xdrproc_t, xdrproc_t,
-			char *);
+extern bool_t	svc_sendreply	__P((SVCXPRT *, xdrproc_t, char *));
+extern void	svcerr_decode	__P((SVCXPRT *));
+extern void	svcerr_weakauth	__P((SVCXPRT *));
+extern void	svcerr_noproc	__P((SVCXPRT *));
+#ifdef __LP64__
+extern void	svcerr_progvers	__P((SVCXPRT *, unsigned int, unsigned int));
+#else
+extern void	svcerr_progvers	__P((SVCXPRT *, unsigned long, unsigned long));
+#endif
+extern void	svcerr_auth	__P((SVCXPRT *, enum auth_stat));
+extern void	svcerr_noprog	__P((SVCXPRT *));
+extern void	svcerr_systemerr __P((SVCXPRT *));
 __END_DECLS
-
+    
 /*
  * Lowest level dispatching -OR- who owns this process anyway.
  * Somebody has to wait for incoming requests and then call the correct
  * service routine.  The routine svc_run does infinite waiting; i.e.,
  * svc_run never returns.
- * Since another (co-existent) package may wish to selectively wait for
+ * Since another (co-existant) package may wish to selectively wait for
  * incoming calls or other events outside of the rpc architecture, the
  * routine svc_getreq is provided.  It must be passed readfds, the
  * "in-place" results of a select system call (see select, section 2).
@@ -324,9 +296,8 @@ __END_DECLS
 
 /*
  * Global keeper of rpc service descriptors in use
- * dynamic; must be inspected before each call to select
+ * dynamic; must be inspected before each call to select 
  */
-extern int svc_maxfd;
 #ifdef FD_SETSIZE
 extern fd_set svc_fdset;
 #define svc_fds svc_fdset.fds_bits[0]	/* compatibility */
@@ -334,156 +305,58 @@ extern fd_set svc_fdset;
 extern int svc_fds;
 #endif /* def FD_SETSIZE */
 
-/*
- * A set of null auth methods used by any authentication protocols
- * that don't need to inspect or modify the message body.
- */
-extern SVCAUTH _svc_auth_null;
-
+#if (!defined(LIBINFO_INSTALL_API) || !LIBINFO_INSTALL_API)
 /*
  * a small program implemented by the svc_rpc implementation itself;
  * also see clnt.h for protocol numbers.
  */
-__BEGIN_DECLS
-extern void rpctest_service(void);
-__END_DECLS
+extern void rpctest_service();
+#endif
 
 __BEGIN_DECLS
-extern SVCXPRT *svc_xprt_alloc(void);
-extern void	svc_xprt_free(SVCXPRT *);
-extern void	svc_getreq(int);
-extern void	svc_getreqset(fd_set *);
-extern void	svc_getreq_common(int);
-struct pollfd;
-extern void	svc_getreq_poll(struct pollfd *, int);
-
-extern void	svc_run(void);
-extern void	svc_exit(void);
+extern void	svc_getreq	__P((int));
+extern void	svc_getreqset	__P((fd_set *));
+extern void	svc_run		__P((void));
 __END_DECLS
 
 /*
  * Socket to use on svcxxx_create call to get default socket
  */
 #define	RPC_ANYSOCK	-1
-#define RPC_ANYFD	RPC_ANYSOCK
 
 /*
  * These are the existing service side transport implementations
  */
 
+/*
+ * Memory based rpc for testing and timing.
+ */
 __BEGIN_DECLS
-/*
- * Transport independent svc_create routine.
- */
-extern int svc_create(void (*)(struct svc_req *, SVCXPRT *),
-			   const rpcprog_t, const rpcvers_t, const char *);
-/*
- *      void (*dispatch)(struct svc_req *, SVCXPRT *);
- *      const rpcprog_t prognum;        -- program number
- *      const rpcvers_t versnum;        -- version number
- *      const char *nettype;            -- network type
- */
-
-
-/*
- * Generic server creation routine. It takes a netconfig structure
- * instead of a nettype.
- */
-
-extern SVCXPRT *svc_tp_create(void (*)(struct svc_req *, SVCXPRT *),
-				   const rpcprog_t, const rpcvers_t,
-				   const struct netconfig *);
-        /*
-         * void (*dispatch)(struct svc_req *, SVCXPRT *);
-         * const rpcprog_t prognum;       -- program number
-         * const rpcvers_t versnum;       -- version number
-         * const struct netconfig *nconf; -- netconfig structure
-         */
-
-
-/*
- * Generic TLI create routine
- */
-extern SVCXPRT *svc_tli_create(const int, const struct netconfig *,
-			       const struct t_bind *, const u_int,
-			       const u_int);
-/*
- *      const int fd;                   -- connection end point
- *      const struct netconfig *nconf;  -- netconfig structure for network
- *      const struct t_bind *bindaddr;  -- local bind address
- *      const u_int sendsz;             -- max sendsize
- *      const u_int recvsz;             -- max recvsize
- */
-
-/*
- * Connectionless and connectionful create routines
- */
-
-extern SVCXPRT *svc_vc_create(const int, const u_int, const u_int);
-/*
- *      const int fd;                           -- open connection end point
- *      const u_int sendsize;                   -- max send size
- *      const u_int recvsize;                   -- max recv size
- */
-
-/*
- * Added for compatibility to old rpc 4.0. Obsoleted by svc_vc_create().
- */
-extern SVCXPRT *svcunix_create(int, u_int, u_int, char *);
-
-extern SVCXPRT *svc_dg_create(const int, const u_int, const u_int);
-        /*
-         * const int fd;                                -- open connection
-         * const u_int sendsize;                        -- max send size
-         * const u_int recvsize;                        -- max recv size
-         */
-
-
-/*
- * the routine takes any *open* connection
- * descriptor as its first input and is used for open connections.
- */
-extern SVCXPRT *svc_fd_create(const int, const u_int, const u_int);
-/*
- *      const int fd;                           -- open connection end point
- *      const u_int sendsize;                   -- max send size
- *      const u_int recvsize;                   -- max recv size
- */
-
-/*
- * Added for compatibility to old rpc 4.0. Obsoleted by svc_fd_create().
- */
-extern SVCXPRT *svcunixfd_create(int, u_int, u_int);
-
-/*
- * netlink(4) server creation.  To be used to service requests that
- * originate from an in-kernel client.
- */
-extern SVCXPRT *svc_nl_create(const char *);
-
-/*
- * Arguments to SVC_CONTROL(svc_nl)
- */
-enum {
-	SVCNL_GET_XIDKEY = 1,	/* obtain pthread specific key for xid */
-};
-
-/*
- * Memory based rpc (for speed check and testing)
- */
-extern SVCXPRT *svc_raw_create(void);
-
-/*
- * svc_dg_enable_cache() enables the cache on dg transports.
- */
-int svc_dg_enablecache(SVCXPRT *, const u_int);
-
-int __rpc_get_local_uid(SVCXPRT *_transp, uid_t *_uid);
-
+extern SVCXPRT *svcraw_create __P((void));
 __END_DECLS
 
 
-/* for backward compatibility */
-#include <rpc/svc_soc.h>
+/*
+ * Udp based rpc.
+ */
+__BEGIN_DECLS
+extern SVCXPRT *svcudp_create __P((int));
+extern SVCXPRT *svcudp_bufcreate __P((int, unsigned int, unsigned int));
+__END_DECLS
+
+
+/*
+ * Tcp based rpc.
+ */
+__BEGIN_DECLS
+extern SVCXPRT *svctcp_create __P((int, unsigned int, unsigned int));
+__END_DECLS
+
+/*
+ * Any open file descriptor based rpc.
+ */
+__BEGIN_DECLS
+extern SVCXPRT *svcfd_create __P((int, u_int, u_int));
+__END_DECLS
 
 #endif /* !_RPC_SVC_H */

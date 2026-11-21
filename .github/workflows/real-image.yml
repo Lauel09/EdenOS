@@ -8,9 +8,25 @@ name: Real-image pipeline
 # The full OVMF boot verdict is produced locally by tools/bootcheck.sh --profile
 # real via tools/tests/reallogin.sh, and by the boot job in pipeline.yml.
 #
-# Manual dispatch only, matching pipeline.yml.
+# Triggers:
+#   push            - the `structure` job only (syntax, disk unit tests, CLI
+#                     contract, pipeline-selftest --no-qemu, run-tests.sh).
+#                     No QEMU and no image build: run-tests.sh always calls
+#                     pipeline-selftest.sh --no-qemu.
+#   workflow_dispatch - adds the `image` job (Apple_HFS structural verdict).
+#                       It still does not boot QEMU; the actual real-image
+#                       boot is the manual local job below.
+#
+# Manual boot job (never runs in CI): on a host with OVMF and
+# qemu-system-x86_64, build the image with
+#   tools/mkimage.sh --root <root> --format real -o out/real
+# then run
+#   tools/bootcheck.sh out/real.img --profile real \
+#       --expect 'BSD root:' --outdir out/realboot
+# (tools/tests/reallogin.sh wraps this for the multi-user login gate).
 
 on:
+  push:
   workflow_dispatch:
 
 permissions:
@@ -64,6 +80,8 @@ jobs:
         run: tools/tests/run-tests.sh
 
   image:
+    # Manual only: `push` runs the structure job above, never an image build.
+    if: github.event_name == 'workflow_dispatch'
     name: build + structural verdict (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20

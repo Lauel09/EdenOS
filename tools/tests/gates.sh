@@ -1,8 +1,11 @@
 #!/bin/sh
 # One-command regression suite for the ravynOS boot gates.
 #
-# Usage: tools/tests/gates.sh [--list] [--only NAME[,NAME...]] [--out PREFIX]
-#                             [--recheck] [--keep-going]
+# Usage: tools/tests/gates.sh [floor] [--list] [--only NAME[,NAME...]]
+#                             [--out PREFIX] [--recheck] [--keep-going]
+#   floor        run the 4-leg regression floor (draw, wsdraw, mu, appkitwin):
+#                take a shared QEMU bootslot itself, run each leg, print one
+#                PASS/FAIL table.  Default out prefix: out/Y8-floor.
 #   --list       print gate names and what each proves
 #   --only NAME  run just those gates (comma list or repeated)
 #   --out PREFIX output prefix; gate NAME boots into PREFIX-NAME (default out/gates)
@@ -24,19 +27,141 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 G=$HERE/gates
 cd "$ROOT"
 ALL="d12 d15 mu draw"
-PREFIX=out/gates; ONLY=""; RECHECK=0; LIST=0
+PREFIX=out/gates; ONLY=""; RECHECK=0; LIST=0; FLOOR=0
+if [ "${1:-}" = floor ]; then FLOOR=1; PREFIX=out/Y8-floor; shift; fi
 while [ $# -gt 0 ]; do
     case $1 in
         --list) LIST=1 ;;
         --only) ONLY="$ONLY ${2:-}"; shift ;;
         --out) PREFIX=${2:-}; shift ;;
         --recheck) RECHECK=1 ;;
+        --keep-going) ;;
         -h|--help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "gates.sh: unknown option $1" >&2; exit 2 ;;
     esac
     shift
 done
 ONLY=$(echo "$ONLY" | tr ',' ' ')
+
+# ---- regression floor ----------------------------------------------------
+# Each floor_check_<name> prints one short note and returns 0 (PASS) or 1
+# (FAIL with a *specific* reason, never a guessed cause).  The generic gates
+# below are intentionally separate: the floor legs use their own standalone
+# scripts/serial files and must share a single bootslot for the whole run.
+floor_check_draw() {
+    o=$1
+    [ -s "$o/serial.log" ] || { echo "no serial.log"; return 1; }
+    grep -a -q '^DRAW-EXIT=0' "$o/serial.log" || { echo "DRAW-EXIT=0 missing"; return 1; }
+    grep -a -q 'drawshot: PASS' "$o.gate.log" 2>/dev/null || { echo "fbcheck pixel assertion failed"; return 1; }
+    echo "CoreGraphics pixels"
+}
+floor_check_wsdraw() {
+    o=$1
+    [ -s "$o/serial.log" ] || { echo "no serial.log"; return 1; }
+    grep -a -q 'D16WS-DRAW-OK' "$o/serial.log" || { echo "D16WS-DRAW-OK missing (WS SIGBUS?)"; return 1; }
+    grep -a -q 'wsdrawshot: PASS' "$o.gate.log" 2>/dev/null || { echo "compositor pixel assertion failed"; return 1; }
+    echo "WS compositor pixels"
+}
+floor_check_mu() {
+    o=$1
+    [ -s "$o/serial.log" ] || { echo "no serial.log"; return 1; }
+    grep -a -q '^MU-LOGIN-OK' "$o/serial.log" || { echo "MU-LOGIN-OK missing"; return 1; }
+    grep -a -q '^MU-SHELL-LATE-56' "$o/serial.log" || { echo "MU-SHELL-LATE-56 missing"; return 1; }
+    echo "login + late shell"
+}
+floor_check_appkitwin() {
+    o=$1
+    [ -s "$o/serial.log" ] || { echo "no serial.log"; return 1; }
+    grep -a -q '^W1-APPKIT-WIN-OK' "$o/serial.log" || { echo "W1-APPKIT-WIN-OK missing"; return 1; }
+    grep -a -q '^W1AK-EXIT=0' "$o/serial.log" || { echo "W1AK-EXIT=0 missing"; return 1; }
+    grep -a -q 'w1-check-appkitwin: PASS' "$o.gate.log" 2>/dev/null || { echo "green window pixel check failed"; return 1; }
+    echo "AppKit window + green pixels"
+}
+
+run_floor() {
+    RT=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")
+    COORD=$RT/coord
+    export XNU_BOOT_FAST=1   # avoid the ACPICPU::start stall under host load
+    SLOT=""
+    floor_cleanup() {
+        for d in "$PREFIX"-*; do
+            [ -d "$d" ] || continue
+            rm -rf "$d/root.img" "$d/vars.fd" "$d/fat" "$d/root"
+        done
+        if [ -n "$SLOT" ]; then
+            rm -f "$COORD/$SLOT/owner"
+            rmdir "$COORD/$SLOT" 2>/dev/null || true
+        fi
+    }
+    if [ "$RECHECK" = 0 ]; then
+        free=$(df -g "$ROOT" | awk 'NR==2{print $4}')
+        [ "${free:-0}" -ge 10 ] || { echo "gates.sh floor: disk low ($free GB)" >&2; return 2; }
+        until mkdir "$COORD/bootslot.1" 2>/dev/null \
+           || mkdir "$COORD/bootslot.2" 2>/dev/null \
+           || mkdir "$COORD/bootslot.3" 2>/dev/null; do sleep 20; done
+        for n in 1 2 3; do
+            if [ ! -f "$COORD/bootslot.$n/owner" ]; then SLOT=bootslot.$n; break; fi
+        done
+        echo "Y8 $(date +%s)" > "$COORD/$SLOT/owner"
+        trap floor_cleanup EXIT HUP INT TERM
+        echo "gates.sh floor: took $SLOT ($(date +%s))"
+    fi
+    FLOOR_RUN=${ONLY:-"draw wsdraw mu appkitwin"}
+    FLOOR_RESULTS=""; FLOOR_FAILS=0
+    for n in $FLOOR_RUN; do
+        case $n in draw|wsdraw|mu|appkitwin) ;; *)
+            echo "gates.sh floor: unknown gate '$n'" >&2; return 2 ;;
+        esac
+        out=$PREFIX-$n; status=PASS; notes=""; t0=$(date +%s)
+        if [ "$RECHECK" = 0 ]; then
+            mkdir -p "$out"
+            case $n in
+            draw)
+                sh tools/tests/drawshot.sh "$out" > "$out.gate.log" 2>&1 \
+                    || notes="drawshot rc=$?; "
+                ;;
+            wsdraw)
+                sh tools/tests/wsdrawshot.sh "$out" > "$out.gate.log" 2>&1 \
+                    || notes="wsdrawshot rc=$?; "
+                ;;
+            mu)
+                tools/xnu-boot.sh --fast --serial-expect 'login: ' \
+                    --serial-input tools/tests/mu-login-serial.txt \
+                    --stop-on '^MU-SHELL-LATE-56' --secs 600 \
+                    --out "$out" > "$out.run.log" 2>&1 \
+                    || notes="mu boot rc=$?; "
+                ;;
+            appkitwin)
+                tools/xnu-boot.sh --fast --boot-args -s \
+                    --serial-input "$ROOT/tools/tests/w1-gate5-serial.txt" \
+                    --test-job "$ROOT/tools/tests/org.ravyn.d16ws.plist" \
+                    --stop-on '^W1AK-DONE' \
+                    --screendump "$out/win.ppm@W1-APPKIT-WIN-OK" \
+                    --secs 600 --out "$out" > "$out.run.log" 2>&1 || true
+                sh tools/tests/w1-check-appkitwin.sh "$out" > "$out.gate.log" 2>&1 \
+                    || notes="appkitwin check rc=$?; "
+                ;;
+            esac
+        fi
+        if why=$(floor_check_$n "$out" 2>&1); then
+            notes="${notes}$why"
+        else
+            status=FAIL; notes="${notes}$why"
+        fi
+        [ "$status" = PASS ] || FLOOR_FAILS=$((FLOOR_FAILS + 1))
+        el=$(( $(date +%s) - t0 ))
+        FLOOR_RESULTS="$FLOOR_RESULTS$(printf '%-11s %-5s %5ss  %s' "$n" "$status" "$el" "$notes")
+"
+        echo "== floor/$n: $status ($el s) $notes"
+    done
+    echo
+    echo "FLOOR GATE  RESULT  TIME  NOTES"
+    printf '%s' "$FLOOR_RESULTS"
+    echo "$FLOOR_FAILS floor gate(s) failed"
+    [ "$FLOOR_FAILS" -eq 0 ]
+}
+
+if [ "$FLOOR" = 1 ]; then run_floor; exit $?; fi
 
 # gate_<name>: sets DESC SECS ARGS (extra xnu-boot args) and MARKS (one ERE per
 # line, matched against the cleaned serial log).  Line-anchored markers avoid
