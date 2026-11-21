@@ -1,0 +1,12 @@
+echo Y8GUI-BEGIN
+# The real image's root slice number varies (disk0s1/disk1s1); -s already
+# mounts it writable, so an update failure here is harmless.
+/sbin/mount_hfs -o update /dev/disk1s1 / 2>/dev/null || \
+    /sbin/mount_hfs -o update /dev/disk0s1 / 2>/dev/null || true
+# mkimage strips org.ravyn.d16ws*.plist from a production root, so the GUI
+# gate stages this job under its own name.
+/bin/launchctl load /System/Library/LaunchDaemons/Y8-ws-gui.plist
+/bin/sleep 15
+/usr/local/bin/w1-appkitwin; echo Y8GUI-EXIT=$?
+/bin/sleep 5
+echo Y8GUI-DONE
