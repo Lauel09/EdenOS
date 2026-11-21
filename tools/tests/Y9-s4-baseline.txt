@@ -1,0 +1,7 @@
+# Y9 M5 scoreboard baseline, sprint 4 (handoff 3a550d71aa, merged tree).
+# Used by Y9-m5.sh to report changes since sprint 4.  Do not edit the results:
+# sprint 5 appends its own table to Docs/handoff/Z9.md.
+M5-1 PASS
+M5-2 PASS
+M5-3 BLOCKED
+M5-4 PASS
