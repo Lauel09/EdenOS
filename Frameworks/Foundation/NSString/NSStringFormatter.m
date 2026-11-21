@@ -630,14 +630,22 @@ unichar *NSCharactersNewWithFormatAndGrouping(NSString *format,NSDictionary *loc
          break;
 
        case 'g': case 'G':{
-         double value;
+         double value = va_arg(arguments,double);
+         char fmt[16], buf[512];
+         int  flen=0;
 
-         if(dwModify=='l')
-          value=va_arg(arguments,double);
-         else
-          value=va_arg(arguments,double);
-
-         appendFloat(&result,value,fillChar,leftAdj,plusSign,spaceSign,fieldWidth,precision,YES,altForm,locale,groupingSeparator,groupingSize);
+         // Apple: %g/%G is C printf's general format.  The old hand-rolled
+         // appendFloat() never switched to exponent notation, so %.3g of
+         // 1234.5678 printed "1234" instead of "1.23e+03".  Use the same
+         // libc formatter as the %e case (host probe: X5-fprobe
+         // S1_fmt_mix / S1_fmt_float).
+         fmt[flen++]='%';
+         if (plusSign) fmt[flen++]='+';
+         else if (spaceSign) fmt[flen++]=' ';
+         if (altForm) fmt[flen++]='#';
+         flen+=snprintf(fmt+flen,sizeof(fmt)-flen,".%d%c",precision,unicode);
+         snprintf(buf,sizeof(buf),fmt,value);
+         appendCString(&result,buf,fillChar,leftAdj,fieldWidth);
         }
         break;
 

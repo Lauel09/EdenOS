@@ -58,6 +58,13 @@ static const char *esc(const char *s) {
     for (; *s && j < sizeof(buf) - 4; s++) {
         if (*s == '\n') { buf[j++] = '\\'; buf[j++] = 'n'; }
         else if (*s == '\t') { buf[j++] = '\\'; buf[j++] = 't'; }
+        else if ((unsigned char)*s >= 0x80) {
+            // The QEMU serial transport is 7-bit: raw UTF-8 bytes are
+            // delivered with bit 7 cleared.  Escape them on BOTH host and
+            // guest so the parity diff compares Foundation, not the wire.
+            snprintf(buf + j, sizeof(buf) - j, "\\x%02x", (unsigned char)*s);
+            j += 4;
+        }
         else buf[j++] = *s;
     }
     buf[j] = 0;
@@ -69,7 +76,7 @@ static void out(const char *key, id val) {
     fflush(stdout);
 }
 static void outc(const char *key, const char *val) {
-    printf("X5_%s %s\n", key, val ? val : "(nil)");
+    printf("X5_%s %s\n", key, val ? esc(val) : "(nil)");
     fflush(stdout);
 }
 static const char *bstr(BOOL b) { return b ? "YES" : "NO"; }

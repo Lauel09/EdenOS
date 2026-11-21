@@ -476,7 +476,9 @@ static BOOL scanURL(urlScanner *scanner,NSURL *url){
 	if (![path hasPrefix: @"/"])
      path = [@"/" stringByAppendingString: path];
      
-	return [self initWithScheme: NSURLFileScheme host: @"localhost" path:path];
+	// Apple: a file URL has no host; -description is "file:///path", not
+	// "file://localhost/path" (host probe: Y3-fprobe url_file/url_append).
+	return [self initWithScheme: NSURLFileScheme host: nil path:path];
 }
 
 -initWithString:(NSString *)string {
@@ -717,7 +719,11 @@ static NSMutableString *AssembleResourceSpecifier( NSMutableString *result, NSSt
 	NSString *query = [self query];
 	NSString *fragment = [self fragment];
 	
-	return AssembleResourceSpecifier( [NSMutableString string], host, user, password, path, parameterString, query, fragment );
+	NSMutableString *spec = AssembleResourceSpecifier( [NSMutableString string], host, user, password, path, parameterString, query, fragment );
+	// A file URL has no host, but Apple still emits the "file://" delimiter.
+	if (host == nil && [self isFileURL] && ![spec hasPrefix:@"//"])
+		[spec insertString:@"//" atIndex:0];
+	return spec;
 }
 
 -(NSString *)absoluteString 
@@ -863,6 +869,31 @@ static NSMutableString *AssembleResourceSpecifier( NSMutableString *result, NSSt
    NSUnimplementedMethod();
 }
 
+
+// Apple's modern NSURL resource keys (public header omitted by our SDK).
+static NSString * const Y3NSURLNameKey = @"NSURLNameKey";
+static NSString * const Y3NSURLIsDirectoryKey = @"NSURLIsDirectoryKey";
+
+- (NSDictionary *)resourceValuesForKeys:(NSArray *)keys error:(NSError **)error {
+   NSMutableDictionary *result = [NSMutableDictionary dictionary];
+   NSString *path = [self path];
+   if (path == nil) return result;
+   for (id key in keys) {
+      if (![key isKindOfClass:[NSString class]]) continue;
+      if ([key isEqualToString:Y3NSURLNameKey]) {
+         NSString *name = [path lastPathComponent];
+         if (name != nil) [result setObject:name forKey:key];
+      } else if ([key isEqualToString:Y3NSURLIsDirectoryKey]) {
+         BOOL isDir = NO;
+         BOOL exists = [[NSFileManager defaultManager] fileExistsAtPath:path
+                                                          isDirectory:&isDir];
+         // Apple reports the key as an NSNumber boolean.  The host probe
+         // normalises the value; the important part is the key/format.
+         [result setObject:[NSNumber numberWithBool:(exists && isDir)] forKey:key];
+      }
+   }
+   return result;
+}
 
 - (NSURL *)URLByAppendingPathComponent:(NSString *)pathComponent
 {

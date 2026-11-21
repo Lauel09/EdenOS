@@ -20,6 +20,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreFoundation/CoreFoundation.h>
 #import <Foundation/CFUID.h>
 #include <stdlib.h>
+#include <string.h>
 
 /* CF's binary reader returns keyed-archiver UIDs as a private CF type; the
  * GNUstep NSKeyedUnarchiver expects ravyn's CFUID ObjC class for them. */
@@ -101,6 +102,74 @@ static id W5CFToFoundation(CFTypeRef cf) {
     return nil;
 }
 
+/* The inverse of W5CFToFoundation: this Foundation uses GNUstep map tables,
+ * so a plist graph must be converted to CF containers before Apple's CF
+ * binary writer can emit it.  Host probe: X5-fprobe S4_plist_bin. */
+static CFTypeRef W5FoundationToCF(id obj) {
+    if (obj == nil) return NULL;
+    if ([obj isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *dict = (NSDictionary *)obj;
+        NSUInteger count = [dict count];
+        const void **keys = (const void **)calloc(count > 0 ? count : 1, sizeof(void *));
+        const void **vals = (const void **)calloc(count > 0 ? count : 1, sizeof(void *));
+        NSUInteger i = 0, k = 0;
+        NSEnumerator *e = [dict keyEnumerator];
+        id key;
+        while ((key = [e nextObject]) != nil) {
+            CFTypeRef cfKey = W5FoundationToCF(key);
+            CFTypeRef cfVal = W5FoundationToCF([dict objectForKey:key]);
+            if (cfKey != NULL && cfVal != NULL) { keys[k] = cfKey; vals[k] = cfVal; k++; }
+            else { if (cfKey) CFRelease(cfKey); if (cfVal) CFRelease(cfVal); }
+            i++;
+        }
+        CFDictionaryRef result = CFDictionaryCreate(kCFAllocatorDefault, keys, vals, k,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        for (i = 0; i < k; i++) { CFRelease(keys[i]); CFRelease(vals[i]); }
+        free(keys); free(vals);
+        return result;
+    }
+    if ([obj isKindOfClass:[NSArray class]]) {
+        NSArray *array = (NSArray *)obj;
+        NSUInteger count = [array count];
+        CFMutableArrayRef result = CFArrayCreateMutable(kCFAllocatorDefault, count,
+            &kCFTypeArrayCallBacks);
+        for (NSUInteger i = 0; i < count; i++) {
+            CFTypeRef item = W5FoundationToCF([array objectAtIndex:i]);
+            if (item != NULL) { CFArrayAppendValue(result, item); CFRelease(item); }
+        }
+        return result;
+    }
+    if ([obj isKindOfClass:[NSString class]]) {
+        NSString *s = (NSString *)obj;
+        NSUInteger length = [s length];
+        UniChar *buffer = (UniChar *)calloc(length > 0 ? length : 1, sizeof(UniChar));
+        [s getCharacters:buffer];
+        CFStringRef result = CFStringCreateWithCharacters(kCFAllocatorDefault, buffer, length);
+        free(buffer);
+        return result;
+    }
+    if ([obj isKindOfClass:[NSNumber class]]) {
+        NSNumber *n = (NSNumber *)obj;
+        const char *type = [n objCType];
+        if (type != NULL && strcmp(type, @encode(BOOL)) == 0)
+            return CFRetain([n boolValue] ? kCFBooleanTrue : kCFBooleanFalse);
+        double d = [n doubleValue];
+        return CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &d);
+    }
+    if ([obj isKindOfClass:[NSData class]]) {
+        NSData *d = (NSData *)obj;
+        return CFDataCreate(kCFAllocatorDefault, (const UInt8 *)[d bytes], (CFIndex)[d length]);
+    }
+    if ([obj isKindOfClass:[NSDate class]]) {
+        return CFDateCreate(kCFAllocatorDefault,
+            (CFAbsoluteTime)[(NSDate *)obj timeIntervalSinceReferenceDate]);
+    }
+    if ([obj isKindOfClass:[NSNull class]]) {
+        return CFRetain(kCFNull);
+    }
+    return NULL;
+}
+
 @implementation NSPropertyListSerialization
 
 +(BOOL)propertyList:propertyList isValidForFormat:(NSPropertyListFormat)format {
@@ -118,8 +187,18 @@ static id W5CFToFoundation(CFTypeRef cf) {
     case NSPropertyListXMLFormat_v1_0:
      return [NSPropertyListWriter_xml1 dataWithPropertyList:plist];
      
-    case NSPropertyListBinaryFormat_v1_0:
-     return nil;
+    case NSPropertyListBinaryFormat_v1_0: {
+     CFTypeRef cf = W5FoundationToCF(plist);
+     if (cf == NULL) return nil;
+     CFDataRef data = CFPropertyListCreateData(kCFAllocatorDefault, cf,
+         kCFPropertyListBinaryFormat_v1_0, 0, NULL);
+     CFRelease(cf);
+     if (data == NULL) return nil;
+     NSData *result = [NSData dataWithBytes:CFDataGetBytePtr(data)
+                                     length:CFDataGetLength(data)];
+     CFRelease(data);
+     return result;
+    }
    }
    return nil;
 }

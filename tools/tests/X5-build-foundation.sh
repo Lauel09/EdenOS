@@ -59,7 +59,7 @@ FW="$OBJ/Foundation.framework/Versions/C/Foundation"
   -Wl,-current_version,1677.104.0 -Wl,-compatibility_version,300.0.0 \
   -Xlinker -reexport-lobjc \
   -F"$RAVYN_SDKROOT/System/Library/Frameworks" \
-  -Wl,-reexport_framework,CoreFoundation -lSystem \
+  -Wl,-reexport_framework,CoreFoundation -lSystem -licucore \
   -mmacos-version-min="$MACOS_VERSION_MIN" \
   -Wl,-install_name,/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
 
