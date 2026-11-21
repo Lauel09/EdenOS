@@ -5,7 +5,7 @@
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
-COORD=$(CDPATH= cd -- "$ROOT/../../.." && pwd)/coord
+COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 OUT=${1:-out/X1-mulogin}
 cd "$ROOT" || exit 1
 mkdir -p "$OUT"

@@ -6,7 +6,7 @@
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
-COORD=$(CDPATH= cd -- "$ROOT/../../.." && pwd)/coord
+COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 cd "$ROOT" || exit 1
 
 SLOT=

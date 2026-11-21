@@ -9,7 +9,7 @@ cd "$ROOT" || exit 1
 # Worktree root is $RT/wt/W4/ravynos (two levels below $RT); the main
 # checkout is $RT/ravynos (one level below $RT).
 COORD=$ROOT/../coord
-[ -d "$COORD" ] || COORD=$ROOT/../../../coord
+[ -d "$COORD" ] || COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 slot=""
 until { if mkdir "$COORD/bootslot.1" 2>/dev/null; then slot=1;
        elif mkdir "$COORD/bootslot.2" 2>/dev/null; then slot=2; fi

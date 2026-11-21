@@ -4,7 +4,7 @@
 # Usage: tools/tests/w1-runboot.sh <outname> <xnu-boot args...>
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
+RT=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")
 COORD=$RT/coord
 OUT=$1; shift
 

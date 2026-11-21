@@ -9,7 +9,7 @@
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
-COORD=$(CDPATH= cd -- "$ROOT/../../.." && pwd)/coord
+COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 NAME=${1:-cmdparity}
 OUT=$ROOT/out/W3-$NAME
 CMDS=${2:-$HERE/w3-parity-cmds.txt}

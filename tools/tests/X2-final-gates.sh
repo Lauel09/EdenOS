@@ -7,7 +7,7 @@ set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$ROOT" || exit 1
 COORD=$ROOT/../coord
-[ -d "$COORD" ] || COORD=$ROOT/../../../coord
+[ -d "$COORD" ] || COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 slot=""
 until { if mkdir "$COORD/bootslot.1" 2>/dev/null; then slot=1;
        elif mkdir "$COORD/bootslot.2" 2>/dev/null; then slot=2; fi

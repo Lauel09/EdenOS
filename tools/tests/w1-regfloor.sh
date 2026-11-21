@@ -3,7 +3,7 @@
 #   drawshot (CoreGraphics pixels), wsdrawshot (WS compositor), multi-user login.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-COORD=$(CDPATH= cd -- "$ROOT/../../.." && pwd)/coord
+COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 cd "$ROOT" || exit 1
 
 SLOT=
