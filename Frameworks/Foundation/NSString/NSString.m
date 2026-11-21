@@ -1315,29 +1315,31 @@ static inline void reverseString(unichar *buf, NSUInteger len) {
 
 -(NSString *)lowercaseString {
    NSUInteger length=[self length];
-   unichar  *unicode = NSZoneMalloc(NULL, (length)*sizeof(unichar));
+   unichar  *src = NSZoneMalloc(NULL, length*sizeof(unichar));
+   /* Full case mappings can expand (I-dot -> i + combining dot). */
+   unichar  *dst = NSZoneMalloc(NULL, (length*4+4)*sizeof(unichar));
+   NSUInteger outLength;
 
-   [self getCharacters:unicode];
-
-    NSUnicodeToLowercase(unicode,length);
-
-    NSString * ret =  [NSString stringWithCharacters:unicode length:length];
-    NSZoneFree(NULL, unicode);
-    return ret;
-
+   [self getCharacters:src];
+   outLength=NSUnicodeFullLowercase(src,length,dst);
+   NSString *ret=[NSString stringWithCharacters:dst length:outLength];
+   NSZoneFree(NULL,src);
+   NSZoneFree(NULL,dst);
+   return ret;
 }
 
 -(NSString *)uppercaseString {
    NSUInteger length=[self length];
-    unichar  *unicode = NSZoneMalloc(NULL, (length)*sizeof(unichar));
+   unichar  *src = NSZoneMalloc(NULL, length*sizeof(unichar));
+   unichar  *dst = NSZoneMalloc(NULL, (length*4+4)*sizeof(unichar));
+   NSUInteger outLength;
 
-   [self getCharacters:unicode];
-
-   NSUnicodeToUppercase(unicode,length);
-
-   NSString * ret = [NSString stringWithCharacters:unicode length:length];
-    NSZoneFree(NULL, unicode);
-    return ret;
+   [self getCharacters:src];
+   outLength=NSUnicodeFullUppercase(src,length,dst);
+   NSString *ret=[NSString stringWithCharacters:dst length:outLength];
+   NSZoneFree(NULL,src);
+   NSZoneFree(NULL,dst);
+   return ret;
 }
 
 -(NSString *)capitalizedString {

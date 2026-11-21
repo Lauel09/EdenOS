@@ -59,6 +59,13 @@ typedef enum {
 - (void)setTimeZone:(NSTimeZone *)tz;
 - (NSTimeZone *)timeZone;
 
+/* Standard (ICU) date/time styles.  Setting a style clears a custom format,
+ * matching Apple's NSDateFormatter. */
+- (NSDateFormatterStyle)dateStyle;
+- (void)setDateStyle:(NSDateFormatterStyle)style;
+- (NSDateFormatterStyle)timeStyle;
+- (void)setTimeStyle:(NSDateFormatterStyle)style;
+
 @end
 
 // internal use

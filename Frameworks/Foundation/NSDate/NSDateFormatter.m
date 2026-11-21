@@ -42,6 +42,8 @@ extern const CFStringRef kCFDateFormatterTimeZoneKey;
     _allowsNaturalLanguage = flag;
     _locale = [locale retain];
     _tz = [[NSTimeZone defaultTimeZone] retain];
+    _dateStyle = NSDateFormatterNoStyle;
+    _timeStyle = NSDateFormatterNoStyle;
 
     return self;
 }
@@ -114,6 +116,21 @@ extern const CFStringRef kCFDateFormatterTimeZoneKey;
     return _tz;
 }
 
+-(NSDateFormatterStyle)dateStyle { return _dateStyle; }
+-(NSDateFormatterStyle)timeStyle { return _timeStyle; }
+
+-(void)setDateStyle:(NSDateFormatterStyle)style {
+    _dateStyle=style;
+    [_dateFormat release];
+    _dateFormat=[@"" copy];
+}
+
+-(void)setTimeStyle:(NSDateFormatterStyle)style {
+    _timeStyle=style;
+    [_dateFormat release];
+    _dateFormat=[@"" copy];
+}
+
 -(void)setLocale:(id)locale {
    [_locale release];
    _locale = [locale retain];
@@ -121,9 +138,6 @@ extern const CFStringRef kCFDateFormatterTimeZoneKey;
 
 - (NSString *)stringFromDate:(NSDate *)date {
    NSString *format = [self dateFormat];
-   if ([format length] == 0)
-      return NSStringWithDateFormatLocale([date timeIntervalSinceReferenceDate],
-                                          format, nil, _tz);
 
    CFLocaleRef loc = NULL;
    NSString *ident = nil;
@@ -134,9 +148,18 @@ extern const CFStringRef kCFDateFormatterTimeZoneKey;
    if (loc == NULL)
       loc = (CFLocaleRef)CFLocaleGetSystem();
 
-   CFDateFormatterRef fmt = CFDateFormatterCreate(NULL, loc,
-      kCFDateFormatterNoStyle, kCFDateFormatterNoStyle);
-   CFDateFormatterSetFormat(fmt, (CFStringRef)format);
+   /* A custom Unicode pattern uses NoStyle + SetFormat (Apple's 10.4
+    * behaviour); a standard date/time style is passed straight to ICU so
+    * locale-specific full/medium patterns (e.g. de_DE) come from CLDR.
+    * Host probe: Z3-fprobe en_US_POSIX_datefull / de_DE_datefull. */
+   CFDateFormatterStyle ds=kCFDateFormatterNoStyle, ts=kCFDateFormatterNoStyle;
+   if ([format length] == 0) {
+      ds=(CFDateFormatterStyle)_dateStyle;
+      ts=(CFDateFormatterStyle)_timeStyle;
+   }
+   CFDateFormatterRef fmt = CFDateFormatterCreate(NULL, loc, ds, ts);
+   if ([format length] > 0)
+      CFDateFormatterSetFormat(fmt, (CFStringRef)format);
 
    CFTimeZoneRef tz = NULL;
    NSString *tzName = nil;
