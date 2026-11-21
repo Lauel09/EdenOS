@@ -10,6 +10,7 @@
 #include <sys/time.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <sys/socket.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -49,6 +50,21 @@ int main(void)
 		printf("PIPE-READ-FIRED=%d data=%d\n", got, got ? (int)ch.data : -1);
 		close(p[0]); close(p[1]);
 	} else printf("PIPE-ADD rc=-1\n");
+
+	/* EVFILT_READ/WRITE on a socketpair */
+	if (socketpair(AF_UNIX, SOCK_STREAM, 0, p) == 0) {
+		EV_SET(&ev, p[0], EVFILT_READ, EV_ADD, 0, 0, NULL);
+		rc = kevent(kq, &ev, 1, NULL, 0, NULL);
+		EV_SET(&ev, p[0], EVFILT_WRITE, EV_ADD | EV_ONESHOT, 0, 0, NULL);
+		rc |= kevent(kq, &ev, 1, NULL, 0, NULL);
+		printf("SOCK-ADD rc=%d\n", rc);
+		got = wait_filter(kq, EVFILT_WRITE, &ch);
+		printf("SOCK-WRITE-FIRED=%d\n", got);
+		write(p[1], "z", 1);
+		got = wait_filter(kq, EVFILT_READ, &ch);
+		printf("SOCK-READ-FIRED=%d data=%d\n", got, got ? (int)ch.data : -1);
+		close(p[0]); close(p[1]);
+	} else printf("SOCK-ADD rc=-1\n");
 
 	/* EVFILT_TIMER (milliseconds) */
 	EV_SET(&ev, 77, EVFILT_TIMER, EV_ADD | EV_ONESHOT, 0, 30, NULL);
