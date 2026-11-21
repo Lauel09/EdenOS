@@ -19,6 +19,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedUnarchiver.h>
 #import <Foundation/NSCalendar.h>
 #import <Foundation/NSNumber.h>
+#import <Foundation/NSLocale.h>
+// Apple's NSDateFormatter is a thin wrapper over CFDateFormatter (ICU).  The
+// GNUstep-era formatter below understands only strftime-style "%Y" patterns,
+// so a Unicode pattern such as "yyyy-MM-dd" was returned verbatim.  Use the
+// Apple-derived CoreFoundation formatter for -stringFromDate: instead.
+// Host probe: X5-fprobe S3_datefmt / S3_iso8601.
+#import <CoreFoundation/CoreFoundation.h>
+extern const CFStringRef kCFDateFormatterTimeZoneKey;
 
 @implementation NSDateFormatter
 
@@ -106,8 +114,52 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return _tz;
 }
 
+-(void)setLocale:(id)locale {
+   [_locale release];
+   _locale = [locale retain];
+}
+
 - (NSString *)stringFromDate:(NSDate *)date {
-	return NSStringWithDateFormatLocale([date timeIntervalSinceReferenceDate], [self dateFormat], nil, _tz);
+   NSString *format = [self dateFormat];
+   if ([format length] == 0)
+      return NSStringWithDateFormatLocale([date timeIntervalSinceReferenceDate],
+                                          format, nil, _tz);
+
+   CFLocaleRef loc = NULL;
+   NSString *ident = nil;
+   if ([_locale respondsToSelector:@selector(localeIdentifier)])
+      ident = [(NSLocale *)_locale localeIdentifier];
+   if ([ident length] > 0)
+      loc = CFLocaleCreate(NULL, (CFStringRef)ident);
+   if (loc == NULL)
+      loc = (CFLocaleRef)CFLocaleGetSystem();
+
+   CFDateFormatterRef fmt = CFDateFormatterCreate(NULL, loc,
+      kCFDateFormatterNoStyle, kCFDateFormatterNoStyle);
+   CFDateFormatterSetFormat(fmt, (CFStringRef)format);
+
+   CFTimeZoneRef tz = NULL;
+   NSString *tzName = nil;
+   if ([_tz respondsToSelector:@selector(name)])
+      tzName = [_tz name];
+   if ([tzName length] > 0)
+      tz = CFTimeZoneCreateWithName(NULL, (CFStringRef)tzName, true);
+   if (tz == NULL)
+      tz = CFTimeZoneCreateWithTimeIntervalFromGMT(NULL,
+              (CFTimeInterval)[_tz secondsFromGMT]);
+   if (tz != NULL) {
+      CFDateFormatterSetProperty(fmt, kCFDateFormatterTimeZoneKey, tz);
+      CFRelease(tz);
+   }
+
+   CFAbsoluteTime at = [date timeIntervalSince1970] - 978307200.0;
+   CFStringRef out = CFDateFormatterCreateStringWithAbsoluteTime(NULL, fmt, at);
+   NSString *result = out ? [[(NSString *)out retain] autorelease]
+                          : [NSString string];
+   if (out) CFRelease(out);
+   CFRelease(fmt);
+   if (loc != (CFLocaleRef)CFLocaleGetSystem()) CFRelease(loc);
+   return result;
 }
 
 - (NSDate*)dateFromString:(NSString*)string {
