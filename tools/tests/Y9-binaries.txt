@@ -1,0 +1,30 @@
+# Y9 M5 binary manifest -- unmodified host-built Mac binaries
+#
+# Every binary below is compiled on the macOS HOST with Apple's own SDK and
+# toolchain (clang -arch x86_64 -isysroot $SDK -mmacos-version-min=10.15),
+# never with the ravyn SDK, and copied into the guest unchanged by
+# Y9-stage.sh.  Host reference output is captured by Y9-build.sh into
+# tools/tests/Y9-bin/<name>.host.out.
+
+name          source / origin                        guest path                         marker prefix
+----          ------------------                        ----------                         -------------
+y9hostc       Y9-host-c.c (printf/malloc/file I/O/     /usr/local/bin/y9hostc             Y9C:
+              getenv/time)
+y9hostcf      Y9-host-cf.m (straightforward CF +       (NOT staged: dyld/symaudit blocker) Y9F:
+              Foundation; repro for missing CF class
+              re-exports)
+y9hostcfr     Y9-host-cf-runtime.m (runtime class      /usr/local/bin/y9hostcfr           Y9F:
+              lookup; audit-clean variant used for
+              the boot)
+Y9HostApp     Y9-host-appkit.m + Applications/          /usr/local/bin/Y9HostApp           Y9APP-
+              Y9-HostApp.app/Contents/Info.plist       (+ .app bundle in the image)
+y9lua         lua 5.4.6 source (official tarball,      /usr/local/bin/y9lua               Y9L:
+              Y9-lua-5.4.6.tar.gz) built with Apple
+              SDK; fixed script y9lua.script
+
+GPS/source of the Apple SDK used:
+  /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
+  Apple clang 17.0.0 (clang-1700.3.19.1)
+  host arch arm64 (x86_64 binaries run under Rosetta 2 for reference output)
+
+Round-trip: tools/tests/Y9-m5.sh builds, stages, boots and prints the table.
