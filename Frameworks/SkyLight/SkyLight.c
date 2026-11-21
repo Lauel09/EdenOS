@@ -540,3 +540,354 @@ int SLSConnectionHasValidPort(CGSConnectionID cid)
 {
     return sls_valid(cid) ? 0 : 0;        /* host probe: 0 for invalid id */
 }
+
+/* ------------------------------------------------------------------------- *
+ * Y2: regions.
+ *
+ * Apple's regions are unions of non-overlapping rectangles decomposed into
+ * horizontal bands (host probe Y2-region-explore4.c: the union of two
+ * overlapping rects is emitted as three top-to-bottom bands).  The
+ * representation below is a pure data structure: it needs no WindowServer
+ * RPC, so the gate can compare every result against the host.
+ * ------------------------------------------------------------------------- */
+typedef struct sls_region {
+    int refs;
+    int count;
+    int cap;
+    CGRect *rects;               /* canonical: ascending y band, then x */
+} sls_region;
+
+typedef struct sls_region_enum {
+    const sls_region *region;
+    int index;
+} sls_region_enum;
+
+static int sls_cmp_cgfloat(const void *a, const void *b)
+{
+    CGFloat x = *(const CGFloat *)a, y = *(const CGFloat *)b;
+    return (x > y) - (x < y);
+}
+
+static int sls_rect_cmp_x(const void *a, const void *b)
+{
+    CGFloat xa = ((const CGRect *)a)->origin.x;
+    CGFloat xb = ((const CGRect *)b)->origin.x;
+    return (xa > xb) - (xa < xb);
+}
+
+static void sls_push_rect(sls_region *r, CGRect q)
+{
+    if (r->count == r->cap) {
+        int cap = r->cap ? r->cap * 2 : 4;
+        CGRect *p = realloc(r->rects, (size_t)cap * sizeof(CGRect));
+        if (p == NULL) return;
+        r->rects = p;
+        r->cap = cap;
+    }
+    r->rects[r->count++] = q;
+}
+
+/* Build a canonical band decomposition from plus/minus rectangle sets. */
+static sls_region *sls_region_build(const CGRect *plus, int np,
+                                    const CGRect *minus, int nm)
+{
+    sls_region *r = calloc(1, sizeof(sls_region));
+    if (r == NULL) return NULL;
+    r->refs = 1;
+    if (np <= 0) return r;
+
+    int nedges = 0;
+    CGFloat *edges = malloc((size_t)(np + nm) * 2 * sizeof(CGFloat));
+    if (edges == NULL) { free(r); return NULL; }
+    for (int i = 0; i < np; i++) {
+        edges[nedges++] = plus[i].origin.y;
+        edges[nedges++] = plus[i].origin.y + plus[i].size.height;
+    }
+    for (int i = 0; i < nm; i++) {
+        edges[nedges++] = minus[i].origin.y;
+        edges[nedges++] = minus[i].origin.y + minus[i].size.height;
+    }
+    qsort(edges, (size_t)nedges, sizeof(CGFloat), sls_cmp_cgfloat);
+    int nband = 0;
+    for (int i = 0; i < nedges; i++)
+        if (i == 0 || edges[i] != edges[i - 1]) edges[nband++] = edges[i];
+
+    for (int b = 0; b + 1 < nband; b++) {
+        CGFloat y0 = edges[b], y1 = edges[b + 1];
+        /* Plus x-intervals covering this band, merged. */
+        CGRect *iv = malloc((size_t)(np + nm) * sizeof(CGRect));
+        if (iv == NULL) break;
+        int niv = 0;
+        for (int i = 0; i < np; i++) {
+            CGRect q = plus[i];
+            if (q.origin.y <= y0 && q.origin.y + q.size.height >= y1)
+                iv[niv++] = q;
+        }
+        qsort(iv, (size_t)niv, sizeof(CGRect), sls_rect_cmp_x);
+        int ni = 0;
+        for (int i = 0; i < niv; i++) {
+            CGFloat x0 = iv[i].origin.x;
+            CGFloat x1 = x0 + iv[i].size.width;
+            if (ni > 0 && x0 <= iv[ni - 1].origin.x + iv[ni - 1].size.width) {
+                CGFloat old1 = iv[ni - 1].origin.x + iv[ni - 1].size.width;
+                if (x1 > old1) iv[ni - 1].size.width = x1 - iv[ni - 1].origin.x;
+            } else {
+                iv[ni].origin.x = x0;
+                iv[ni].origin.y = y0;
+                iv[ni].size.width = x1 - x0;
+                iv[ni].size.height = y1 - y0;
+                ni++;
+            }
+        }
+        /* Subtract the minus intervals from each plus interval. */
+        for (int i = 0; i < ni; i++) {
+            CGFloat x0 = iv[i].origin.x, x1 = x0 + iv[i].size.width;
+            for (int j = 0; j < nm; j++) {
+                CGRect q = minus[j];
+                if (q.origin.y > y0 || q.origin.y + q.size.height < y1) continue;
+                CGFloat m0 = q.origin.x, m1 = m0 + q.size.width;
+                if (m1 <= x0 || m0 >= x1) continue;
+                if (m0 > x0)
+                    sls_push_rect(r, CGRectMake(x0, y0, m0 - x0, y1 - y0));
+                if (m1 < x1) x0 = m1;
+                else { x0 = x1; break; }
+            }
+            if (x0 < x1)
+                sls_push_rect(r, CGRectMake(x0, y0, x1 - x0, y1 - y0));
+        }
+        free(iv);
+    }
+    free(edges);
+    return r;
+}
+
+static sls_region *sls_as_region(CGSRegionRef ref)
+{
+    return ref == NULL ? NULL : (sls_region *)ref;
+}
+
+int SLSNewRegionWithRect(const CGRect *rect, CGSRegionRef *outRegion)
+{
+    if (outRegion == NULL || rect == NULL) return kSLSErrorIllegalArgument;
+    *outRegion = sls_region_build(rect, 1, NULL, 0);
+    return *outRegion == NULL ? kSLSErrorFailure : kSLSErrorSuccess;
+}
+
+int SLSNewEmptyRegion(CGSRegionRef *outRegion)
+{
+    if (outRegion == NULL) return kSLSErrorIllegalArgument;
+    sls_region *r = calloc(1, sizeof(sls_region));
+    if (r == NULL) return kSLSErrorFailure;
+    r->refs = 1;
+    *outRegion = r;
+    return kSLSErrorSuccess;
+}
+
+int SLSReleaseRegion(CGSRegionRef region)
+{
+    sls_region *r = sls_as_region(region);
+    if (r == NULL) return 0;
+    if (--r->refs <= 0) { free(r->rects); free(r); }
+    return 0;
+}
+
+int SLSRegionRetain(CGSRegionRef region)
+{
+    sls_region *r = sls_as_region(region);
+    if (r == NULL) return 0;
+    r->refs++;
+    return 0;
+}
+
+int SLSRegionIsEmpty(CGSRegionRef region)
+{
+    sls_region *r = sls_as_region(region);
+    return r == NULL || r->count == 0;
+}
+
+int SLSRegionIsRectangular(CGSRegionRef region)
+{
+    sls_region *r = sls_as_region(region);
+    return r == NULL || r->count <= 1;
+}
+
+int SLSGetRegionRectCount(CGSRegionRef region)
+{
+    sls_region *r = sls_as_region(region);
+    return r == NULL ? 0 : r->count;
+}
+
+int SLSGetRegionBounds(CGSRegionRef region, CGRect *bounds)
+{
+    sls_region *r = sls_as_region(region);
+    if (bounds == NULL) return kSLSErrorIllegalArgument;
+    if (r == NULL || r->count == 0) {
+        *bounds = CGRectMake(0, 0, 0, 0);
+        return 0;
+    }
+    CGFloat x0 = r->rects[0].origin.x, y0 = r->rects[0].origin.y;
+    CGFloat x1 = x0 + r->rects[0].size.width, y1 = y0 + r->rects[0].size.height;
+    for (int i = 1; i < r->count; i++) {
+        CGFloat a = r->rects[i].origin.x, b = r->rects[i].origin.y;
+        if (a < x0) x0 = a;
+        if (b < y0) y0 = b;
+        if (a + r->rects[i].size.width > x1) x1 = a + r->rects[i].size.width;
+        if (b + r->rects[i].size.height > y1) y1 = b + r->rects[i].size.height;
+    }
+    *bounds = CGRectMake(x0, y0, x1 - x0, y1 - y0);
+    return 0;
+}
+
+int SLSPointInRegion(CGSRegionRef region, const CGPoint *point)
+{
+    sls_region *r = sls_as_region(region);
+    if (r == NULL || point == NULL) return 0;
+    for (int i = 0; i < r->count; i++) {
+        CGRect q = r->rects[i];
+        if (point->x >= q.origin.x && point->x < q.origin.x + q.size.width &&
+            point->y >= q.origin.y && point->y < q.origin.y + q.size.height)
+            return 1;
+    }
+    return 0;
+}
+
+int SLSRectInRegion(CGSRegionRef region, const CGRect *rect)
+{
+    sls_region *r = sls_as_region(region);
+    if (r == NULL || rect == NULL) return 0;
+    for (int i = 0; i < r->count; i++) {
+        CGRect q = r->rects[i];
+        if (rect->origin.x >= q.origin.x &&
+            rect->origin.y >= q.origin.y &&
+            rect->origin.x + rect->size.width <= q.origin.x + q.size.width &&
+            rect->origin.y + rect->size.height <= q.origin.y + q.size.height)
+            return 1;
+    }
+    return 0;
+}
+
+static int sls_rects_intersect(CGRect a, CGRect b)
+{
+    return a.origin.x < b.origin.x + b.size.width &&
+           b.origin.x < a.origin.x + a.size.width &&
+           a.origin.y < b.origin.y + b.size.height &&
+           b.origin.y < a.origin.y + a.size.height;
+}
+
+int SLSRegionIntersectsRect(CGSRegionRef region, CGRect rect)
+{
+    sls_region *r = sls_as_region(region);
+    if (r == NULL) return 0;
+    for (int i = 0; i < r->count; i++)
+        if (sls_rects_intersect(r->rects[i], rect)) return 1;
+    return 0;
+}
+
+int SLSRegionIntersectsRegion(CGSRegionRef a, CGSRegionRef b)
+{
+    sls_region *ra = sls_as_region(a), *rb = sls_as_region(b);
+    if (ra == NULL || rb == NULL) return 0;
+    for (int i = 0; i < ra->count; i++)
+        for (int j = 0; j < rb->count; j++)
+            if (sls_rects_intersect(ra->rects[i], rb->rects[j])) return 1;
+    return 0;
+}
+
+int SLSRegionsEqual(CGSRegionRef a, CGSRegionRef b)
+{
+    sls_region *ra = sls_as_region(a), *rb = sls_as_region(b);
+    if (ra == NULL || rb == NULL) return ra == rb;
+    if (ra->count != rb->count) return 0;
+    for (int i = 0; i < ra->count; i++) {
+        CGRect x = ra->rects[i], y = rb->rects[i];
+        if (x.origin.x != y.origin.x || x.origin.y != y.origin.y ||
+            x.size.width != y.size.width || x.size.height != y.size.height)
+            return 0;
+    }
+    return 1;
+}
+
+int SLSUnionRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion)
+{
+    sls_region *ra = sls_as_region(a), *rb = sls_as_region(b);
+    if (outRegion == NULL) return kSLSErrorIllegalArgument;
+    *outRegion = NULL;
+    int n = (ra ? ra->count : 0) + (rb ? rb->count : 0);
+    if (n == 0) { *outRegion = sls_region_build(NULL, 0, NULL, 0); return *outRegion ? 0 : kSLSErrorFailure; }
+    CGRect *all = malloc((size_t)n * sizeof(CGRect));
+    if (all == NULL) return kSLSErrorFailure;
+    int k = 0;
+    if (ra) for (int i = 0; i < ra->count; i++) all[k++] = ra->rects[i];
+    if (rb) for (int i = 0; i < rb->count; i++) all[k++] = rb->rects[i];
+    *outRegion = sls_region_build(all, n, NULL, 0);
+    free(all);
+    return *outRegion ? 0 : kSLSErrorFailure;
+}
+
+int SLSIntersectRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion)
+{
+    sls_region *ra = sls_as_region(a), *rb = sls_as_region(b);
+    if (outRegion == NULL) return kSLSErrorIllegalArgument;
+    *outRegion = NULL;
+    int max = (ra ? ra->count : 0) * (rb ? rb->count : 0);
+    if (max == 0) { *outRegion = sls_region_build(NULL, 0, NULL, 0); return *outRegion ? 0 : kSLSErrorFailure; }
+    CGRect *ov = malloc((size_t)max * sizeof(CGRect));
+    if (ov == NULL) return kSLSErrorFailure;
+    int n = 0;
+    for (int i = 0; ra && i < ra->count; i++) {
+        for (int j = 0; rb && j < rb->count; j++) {
+            CGRect x = ra->rects[i], y = rb->rects[j];
+            CGFloat x0 = x.origin.x > y.origin.x ? x.origin.x : y.origin.x;
+            CGFloat y0 = x.origin.y > y.origin.y ? x.origin.y : y.origin.y;
+            CGFloat x1e = x.origin.x + x.size.width < y.origin.x + y.size.width ?
+                          x.origin.x + x.size.width : y.origin.x + y.size.width;
+            CGFloat y1e = x.origin.y + x.size.height < y.origin.y + y.size.height ?
+                          x.origin.y + x.size.height : y.origin.y + y.size.height;
+            if (x1e > x0 && y1e > y0) ov[n++] = CGRectMake(x0, y0, x1e - x0, y1e - y0);
+        }
+    }
+    *outRegion = sls_region_build(ov, n, NULL, 0);
+    free(ov);
+    return *outRegion ? 0 : kSLSErrorFailure;
+}
+
+int SLSDiffRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion)
+{
+    sls_region *ra = sls_as_region(a), *rb = sls_as_region(b);
+    if (outRegion == NULL) return kSLSErrorIllegalArgument;
+    *outRegion = sls_region_build(ra ? ra->rects : NULL, ra ? ra->count : 0,
+                                  rb ? rb->rects : NULL, rb ? rb->count : 0);
+    return *outRegion ? 0 : kSLSErrorFailure;
+}
+
+int SLSXorRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion)
+{
+    CGSRegionRef u = NULL, d1 = NULL, d2 = NULL;
+    if (outRegion == NULL) return kSLSErrorIllegalArgument;
+    SLSUnionRegion(a, b, &u);
+    SLSDiffRegion(a, b, &d1);
+    SLSDiffRegion(b, a, &d2);
+    int rc = SLSUnionRegion(d1, d2, outRegion);
+    SLSReleaseRegion(u); SLSReleaseRegion(d1); SLSReleaseRegion(d2);
+    return rc;
+}
+
+CGSRegionEnumeratorRef SLSRegionEnumerator(CGSRegionRef region)
+{
+    sls_region_enum *e = calloc(1, sizeof(sls_region_enum));
+    if (e != NULL) e->region = sls_as_region(region);
+    return e;
+}
+
+CGRect *SLSNextRect(CGSRegionEnumeratorRef enumerator)
+{
+    sls_region_enum *e = enumerator;
+    if (e == NULL || e->region == NULL || e->index >= e->region->count) return NULL;
+    return &e->region->rects[e->index++];
+}
+
+int SLSReleaseRegionEnumerator(CGSRegionEnumeratorRef enumerator)
+{
+    free(enumerator);
+    return 0;
+}

@@ -13,6 +13,7 @@
 #define _SKYLIGHT_H_
 
 #include <sys/types.h>
+#include <CoreGraphics/CGGeometry.h>
 
 /* ABI types -- CGError is int32_t (plain int on this target), matching
  * Apple's CGError.h.  Avoid <stdint.h> directly: the ravyn SDK's stdint.h
@@ -120,6 +121,36 @@ int SLSGetDisplaysWithOpenGLDisplayMask(unsigned int mask,
         unsigned int maxDisplays, void *list, unsigned int *count);
 int SLSKitVersion(void);
 int SLSConnectionHasValidPort(CGSConnectionID cid);
+
+/* Y2: regions.  Apple exports the CGS* spellings from CoreGraphics
+ * (SDK CoreGraphics.tbd; host probe Y2-region-explore*).  It exports no SLS*
+ * region aliases, so the SLS* names here are ravyn-internal implementations
+ * that CoreGraphics' CGSSymbols.c forwards the CGS* names to.  No closed
+ * binary was inspected: signatures and results were observed by calling the
+ * host frameworks. */
+typedef const void *CGSRegionRef;
+typedef void *CGSRegionEnumeratorRef;
+
+int SLSNewRegionWithRect(const CGRect *rect, CGSRegionRef *outRegion);
+int SLSNewEmptyRegion(CGSRegionRef *outRegion);
+int SLSReleaseRegion(CGSRegionRef region);
+int SLSRegionRetain(CGSRegionRef region);
+int SLSRegionIsEmpty(CGSRegionRef region);
+int SLSRegionIsRectangular(CGSRegionRef region);
+int SLSGetRegionRectCount(CGSRegionRef region);
+int SLSGetRegionBounds(CGSRegionRef region, CGRect *bounds);
+int SLSPointInRegion(CGSRegionRef region, const CGPoint *point);
+int SLSRectInRegion(CGSRegionRef region, const CGRect *rect);
+int SLSRegionIntersectsRect(CGSRegionRef region, CGRect rect);
+int SLSRegionIntersectsRegion(CGSRegionRef a, CGSRegionRef b);
+int SLSRegionsEqual(CGSRegionRef a, CGSRegionRef b);
+int SLSUnionRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion);
+int SLSIntersectRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion);
+int SLSDiffRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion);
+int SLSXorRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion);
+CGSRegionEnumeratorRef SLSRegionEnumerator(CGSRegionRef region);
+CGRect *SLSNextRect(CGSRegionEnumeratorRef enumerator);
+int SLSReleaseRegionEnumerator(CGSRegionEnumeratorRef enumerator);
 
 /* Data symbols (host SkyLight binary). */
 extern CGSConnectionID _SLSDefaultConnection;

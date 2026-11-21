@@ -14,6 +14,7 @@
  */
 #include <sys/types.h>
 #include <CoreFoundation/CFArray.h>
+#include <CoreGraphics/CGGeometry.h>
 
 typedef int CGSConnectionID;
 typedef unsigned int CGSWindowID;
@@ -173,3 +174,53 @@ void *CGSOrderedWindowNumbers(void)
     }
     return cgs_empty_numbers;
 }
+
+/* Y2: CGS region API.  Apple exports these names from CoreGraphics
+ * (SDK CoreGraphics.tbd); the host exports no SLS* region aliases, so the
+ * implementations live in SkyLight under ravyn-internal SLS spellings and
+ * these thin forwarders provide the Apple ABI. */
+typedef const void *CGSRegionRef;
+typedef void *CGSRegionEnumeratorRef;
+
+extern int SLSNewRegionWithRect(const CGRect *, CGSRegionRef *);
+extern int SLSNewEmptyRegion(CGSRegionRef *);
+extern int SLSReleaseRegion(CGSRegionRef);
+extern int SLSRegionRetain(CGSRegionRef);
+extern int SLSRegionIsEmpty(CGSRegionRef);
+extern int SLSRegionIsRectangular(CGSRegionRef);
+extern int SLSGetRegionRectCount(CGSRegionRef);
+extern int SLSGetRegionBounds(CGSRegionRef, CGRect *);
+extern int SLSPointInRegion(CGSRegionRef, const CGPoint *);
+extern int SLSRectInRegion(CGSRegionRef, const CGRect *);
+extern int SLSRegionIntersectsRect(CGSRegionRef, CGRect);
+extern int SLSRegionIntersectsRegion(CGSRegionRef, CGSRegionRef);
+extern int SLSRegionsEqual(CGSRegionRef, CGSRegionRef);
+extern int SLSUnionRegion(CGSRegionRef, CGSRegionRef, CGSRegionRef *);
+extern int SLSIntersectRegion(CGSRegionRef, CGSRegionRef, CGSRegionRef *);
+extern int SLSDiffRegion(CGSRegionRef, CGSRegionRef, CGSRegionRef *);
+extern int SLSXorRegion(CGSRegionRef, CGSRegionRef, CGSRegionRef *);
+extern CGSRegionEnumeratorRef SLSRegionEnumerator(CGSRegionRef);
+extern CGRect *SLSNextRect(CGSRegionEnumeratorRef);
+extern int SLSReleaseRegionEnumerator(CGSRegionEnumeratorRef);
+
+int CGSNewRegionWithRect(const CGRect *r, CGSRegionRef *o) { return SLSNewRegionWithRect(r, o); }
+int CGSNewEmptyRegion(CGSRegionRef *o) { return SLSNewEmptyRegion(o); }
+int CGSReleaseRegion(CGSRegionRef r) { return SLSReleaseRegion(r); }
+int CGSRegionRetain(CGSRegionRef r) { return SLSRegionRetain(r); }
+int CGSRegionIsEmpty(CGSRegionRef r) { return SLSRegionIsEmpty(r); }
+int CGSRegionIsRectangular(CGSRegionRef r) { return SLSRegionIsRectangular(r); }
+int CGSGetRegionRectCount(CGSRegionRef r) { return SLSGetRegionRectCount(r); }
+int CGSGetRegionBounds(CGSRegionRef r, CGRect *b) { return SLSGetRegionBounds(r, b); }
+int CGSPointInRegion(CGSRegionRef r, const CGPoint *p) { return SLSPointInRegion(r, p); }
+int CGSRegionContainsPoint(CGSRegionRef r, const CGPoint *p) { return SLSPointInRegion(r, p); }
+int CGSRectInRegion(CGSRegionRef r, const CGRect *q) { return SLSRectInRegion(r, q); }
+int CGSRegionIntersectsRect(CGSRegionRef r, CGRect q) { return SLSRegionIntersectsRect(r, q); }
+int CGSRegionIntersectsRegion(CGSRegionRef a, CGSRegionRef b) { return SLSRegionIntersectsRegion(a, b); }
+int CGSRegionsEqual(CGSRegionRef a, CGSRegionRef b) { return SLSRegionsEqual(a, b); }
+int CGSUnionRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *o) { return SLSUnionRegion(a, b, o); }
+int CGSIntersectRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *o) { return SLSIntersectRegion(a, b, o); }
+int CGSDiffRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *o) { return SLSDiffRegion(a, b, o); }
+int CGSXorRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *o) { return SLSXorRegion(a, b, o); }
+CGSRegionEnumeratorRef CGSRegionEnumerator(CGSRegionRef r) { return SLSRegionEnumerator(r); }
+CGRect *CGSNextRect(CGSRegionEnumeratorRef e) { return SLSNextRect(e); }
+int CGSReleaseRegionEnumerator(CGSRegionEnumeratorRef e) { return SLSReleaseRegionEnumerator(e); }
