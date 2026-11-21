@@ -70,9 +70,19 @@ boot to a login, then graphics.
   `tools/tests/Y4-regfloor.sh` runs the three regression-floor boots.
 
 ## Next steps
-Fix the post-merge appkitwin green-pixel regression; add HFS FIFO and boot
-hostname; re-run the 38-row userland table for 38/38; port pgrep/pkill and
-bsdtar.
+1. **Visible desktop (user-reported):** guest cursor is invisible on the black
+   desktop. Draw Apple's arrow (black fill, white outline) and fill the
+   desktop with a default background instead of black (WindowServer).
+2. **Faster test boots (user-reported, 5-10 min today):** QEMU emulates
+   x86_64 on the arm64 host (TCG, no hardware acceleration) and by default
+   runs on efficiency cores (`taskpolicy -b`; `--fast` disables it). Also
+   reuse root.img when the sysroot is unchanged instead of rebuilding it each
+   boot, cut fixed `sleep`s in serial scripts, add a QEMU snapshot of a booted
+   system to skip firmware+kernel boot, and measure each phase.
+3. **Demo app:** a long-running AppKit app showing the menu bar and controls
+   (w1-appkitwin exits after a few seconds by design).
+4. Verify the green-pixel gate on the merged tree; boot hostname; 38/38
+   userland table; bsdtar.
 
 ## Pointers
 `Docs/DarwinBoot.md` · `Docs/ErrorReporting.md` ·
