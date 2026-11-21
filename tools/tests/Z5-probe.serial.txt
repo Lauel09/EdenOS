@@ -1,0 +1,16 @@
+# Z5 batched services probe, typed into the root login shell (zsh).
+# Launch-domain semantics (item 2) + os_log/log read path (item 3) + syslog.
+root
+sleep 3
+echo Z5BEG-$((6*7))
+launchctl managername 2>&1; echo Z5-MGRNAME-RC=$?
+launchctl manageruid 2>&1; echo Z5-MGRUID-RC=$?
+launchctl managerpid 2>&1; echo Z5-MGRPID-RC=$?
+launchctl asuser 0 launchctl managername 2>&1; echo Z5-ASUSER-RC=$?
+launchctl asuser 0 launchctl manageruid 2>&1; echo Z5-ASUSERUID-RC=$?
+z5oslog > /tmp/z5-oslog.out 2>&1; echo Z5-OSLOG-RC=$?
+cat /tmp/z5-oslog.out
+cat /tmp/y5-agent-ran 2>/dev/null; echo Z5-AGENT-RC=$?
+logger -p user.notice -t z5probe Z5LOGGERPROBE44; echo Z5-LOGGER-RC=$?
+grep Z5LOGGERPROBE44 /var/log/system.log; echo Z5-SYSLOG-RC=$?
+echo Z5END-$((6*7))
