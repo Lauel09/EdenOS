@@ -1,0 +1,2 @@
+/usr/local/bin/X4ccprobe
+echo "X4CCPROBE-$((6*7))-DONE"

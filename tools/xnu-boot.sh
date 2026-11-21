@@ -302,7 +302,9 @@ if [ "$USE_ROOT" = 1 ]; then
         mkdir -p "$ROOT_STAGE/private/var/log/asl" "$ROOT_STAGE/private/var/db" \
             "$ROOT_STAGE/private/var/root" "$ROOT_STAGE/private/var/empty"
         # D12: user and group databases (getpwuid() for NSHomeDirectory etc.).
-        for f in master.passwd passwd group; do
+        # X4: /etc/hosts (Apple's exact file) so getaddrinfo("localhost")
+        # resolves via libsystem_info's file_module (/etc/hosts) on the guest.
+        for f in master.passwd passwd group hosts; do
             [ -f "$ROOT/BSD/etc/$f" ] && cp -f "$ROOT/BSD/etc/$f" "$ROOT_STAGE/private/etc/$f"
         done
         chmod 600 "$ROOT_STAGE/private/etc/master.passwd" 2>/dev/null || true
@@ -382,7 +384,12 @@ if [ "$USE_ROOT" = 1 ]; then
     ROOT_IMG="$OUT/root.img"
     # 64 MiB free: HFS warns ("LowDisk ... This should not happen") below ~10% free,
     # and a login shell's history/logs eat the old 16 MiB margin within minutes.
-    python3 "$ROOT/tools/image/hfs.py" build -o "$ROOT_IMG" --root "$ROOT_STAGE" --free-mb 64
+    # X4: Apple's xnu swapfile starts at MAX 1 GiB and halves down to a
+    # 256 MiB minimum (vm_compressor_backing_store.h, non-embedded).  Each
+    # failed preallocation logs "vnode_setsize ... failed" (an ERROR), so to
+    # match Apple's large Data volume -- where 1 GiB succeeds first try with
+    # no error -- leave 1.2 GiB free on ravynOS's single writable volume.
+    python3 "$ROOT/tools/image/hfs.py" build -o "$ROOT_IMG" --root "$ROOT_STAGE" --free-mb 1229
     python3 "$ROOT/tools/image/hfs.py" verify "$ROOT_IMG"
 fi
 
@@ -448,6 +455,8 @@ else
         "$@" &
     fi
     qpid=$!
+    # X4 boot-time: firmware start epoch for the firmware->login: measurement.
+    log_info "QEMU-START epoch=$(date +%s)"
     input_pid=""
     qmp_pid=""
     if [ -n "$INPUT_SCRIPT" ]; then
@@ -487,6 +496,9 @@ while time.time() < deadline:
         data = b""
     if prompt.search(data):
         seen = True
+        # X4 boot-time: record when the console prompt (login:/shell) appeared
+        # so firmware->login: can be measured from host.log timestamps.
+        print("SERIAL-EXPECT-MATCHED epoch=%d" % int(time.time()), flush=True)
         break
     time.sleep(0.25)
 if not seen:
