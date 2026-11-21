@@ -16,6 +16,9 @@
 #include <stdio.h>
 
 @interface W2KeyView : NSView
+{
+    BOOL didDrag;   /* Z1: keep drag-release distinct from Y1's click markers */
+}
 @end
 
 @implementation W2KeyView
@@ -42,8 +45,9 @@
 - (void)mouseUp:(NSEvent *)event
 {
     NSPoint p = [event locationInWindow];
-    printf("MOUSE up loc=%.1f,%.1f click=%d\n", p.x, p.y,
-           (int)[event clickCount]);
+    printf("MOUSE %s loc=%.1f,%.1f click=%d\n",
+           didDrag ? "dragup" : "up", p.x, p.y, (int)[event clickCount]);
+    didDrag = NO;
     fflush(stdout);
 }
 
@@ -67,6 +71,7 @@
 - (void)mouseDragged:(NSEvent *)event
 {
     NSPoint p = [event locationInWindow];
+    didDrag = YES;
     printf("MOUSE drag loc=%.1f,%.1f dx=%.1f dy=%.1f\n", p.x, p.y,
            [event deltaX], [event deltaY]);
     fflush(stdout);
