@@ -122,7 +122,14 @@ NSNumber *NSNumber_BOOLNew(NSZone *zone,BOOL value) {
 }
 
 -(NSString *)descriptionWithLocale:(NSDictionary *)locale {
-   return NSStringWithFormatAndLocale(@"%i",locale,_value);
+   // Apple: NSNumber's boolean singletons are __NSCFBoolean and describe as
+   // "1"/"0".  In ravyn NSNumber_BOOLNew() returns CoreFoundation's
+   // kCFBooleanTrue/False, whose storage is only CFRuntimeBase -- reading the
+   // declared _value ivar at that offset returned garbage ("-96"/"-32").
+   // Derive the value from the singleton identity instead (host probe:
+   // X5-fprobe S1_desc_numbool).
+   int value = ((id)self == (id)kCFBooleanTrue) ? 1 : 0;
+   return NSStringWithFormatAndLocale(@"%i",locale,value);
 }
 
 @end

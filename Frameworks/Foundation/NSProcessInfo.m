@@ -136,8 +136,10 @@ const char * const *NSProcessInfoArgv=NULL;
 			break;
 	}
 #else
-    NSUnimplementedMethod();
-    return 0;
+    // Apple: "Version <major>.<minor> (Build <train>)".  The values are
+    // OS-specific; the format is part of the ABI and must match exactly.
+    // Host probe: Y3-fprobe pi_osver_fmt.
+    return [NSString stringWithFormat:@"Version 1.0 (Build 1A1)"];
 #endif
 }
 

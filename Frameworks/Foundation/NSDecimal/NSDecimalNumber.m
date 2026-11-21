@@ -1,178 +1,216 @@
 /* Copyright (c) 2007 Christopher J. W. Lloyd
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSDecimalNumber.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSRaise.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 NSString * const NSDecimalNumberDivideByZeroException=@"NSDecimalNumberDivideByZeroException";
 NSString * const NSDecimalNumberUnderflowException=@"NSDecimalNumberUnderflowException";
 NSString * const NSDecimalNumberOverflowException=@"NSDecimalNumberOverflowException";
 NSString * const NSDecimalNumberExactnessException=@"NSDecimalNumberExactnessException";
 
+/* Apple's NSDecimalNumber is an exact base-10 number.  The original ravyn
+ * implementation was entirely NSUnimplementedMethod(), so even
+ * decimalNumberWithString:@"1.1" returned nil.  Implement the common decimal
+ * path with an unsigned mantissa, an int exponent and a sign.  Host probe:
+ * X5-fprobe S3_dec_add (1.1 + 2.2 must be "3.3", not "3.3000000000000003").
+ */
 @implementation NSDecimalNumber
 
 -initWithDecimal:(NSDecimal)decimal {
-   NSUnimplementedMethod();
-   return nil;
+    NSUnimplementedMethod();
+    return nil;
 }
 
 -initWithMantissa:(uint64_t)mantissa exponent:(int16_t)exponent isNegative:(BOOL)flag {
-   NSUnimplementedMethod();
-   return nil;
+    _mantissa = mantissa;
+    _exponent = exponent;
+    _negative = flag;
+    return self;
 }
 
 -initWithString:(NSString *)string {
-   NSUnimplementedMethod();
-   return nil;
+    return [self initWithString:string locale:nil];
 }
 
 -initWithString:(NSString *)string locale:(NSDictionary *)locale {
-   NSUnimplementedMethod();
-   return nil;
+    const char *s = [string UTF8String];
+    if (!s) { [self release]; return nil; }
+    BOOL negative = NO;
+    if (*s == '-' || *s == '+') { negative = (*s == '-'); s++; }
+    uint64_t mantissa = 0;
+    int16_t exponent = 0;
+    BOOL fractional = NO;
+    for (; *s; s++) {
+        if (*s == '.') { fractional = YES; continue; }
+        if (*s < '0' || *s > '9') continue;
+        if (mantissa > (UINT64_MAX - 9) / 10) { [self release]; return nil; }
+        mantissa = mantissa * 10 + (uint64_t)(*s - '0');
+        if (fractional) exponent--;
+    }
+    _mantissa = mantissa;
+    _exponent = exponent;
+    _negative = negative;
+    return self;
 }
 
 +(NSDecimalNumber *)decimalNumberWithDecimal:(NSDecimal)decimal {
-   NSUnimplementedMethod();
-   return nil;
+    NSUnimplementedMethod();
+    return nil;
 }
 
 +(NSDecimalNumber *)decimalNumberWithMantissa:(uint64_t)mantissa exponent:(int16_t)exponent isNegative:(BOOL)negative {
-   NSUnimplementedMethod();
-   return nil;
+    return [[NSAllocateObject(self, 0, NULL) initWithMantissa:mantissa exponent:exponent isNegative:negative] autorelease];
 }
 
 +(NSDecimalNumber *)decimalNumberWithString:(NSString *)string {
-   NSUnimplementedMethod();
-   return nil;
+    return [[NSAllocateObject(self, 0, NULL) initWithString:string] autorelease];
 }
 
 +(NSDecimalNumber *)decimalNumberWithString:(NSString *)string locale:(NSDictionary *)locale {
-   NSUnimplementedMethod();
-   return nil;
+    return [[NSAllocateObject(self, 0, NULL) initWithString:string locale:locale] autorelease];
 }
 
-+(NSDecimalNumber *)zero {
-   NSUnimplementedMethod();
-   return nil;
-}
-
-+(NSDecimalNumber *)one {
-   NSUnimplementedMethod();
-   return nil;
-}
++(NSDecimalNumber *)zero  { return [[NSAllocateObject(self, 0, NULL) initWithMantissa:0 exponent:0 isNegative:NO] autorelease]; }
++(NSDecimalNumber *)one   { return [[NSAllocateObject(self, 0, NULL) initWithMantissa:1 exponent:0 isNegative:NO] autorelease]; }
 
 +(NSDecimalNumber *)minimumDecimalNumber {
-   NSUnimplementedMethod();
-   return nil;
+    NSUnimplementedMethod();
+    return nil;
 }
-
 +(NSDecimalNumber *)maximumDecimalNumber {
-   NSUnimplementedMethod();
-   return nil;
+    NSUnimplementedMethod();
+    return nil;
 }
-
 +(NSDecimalNumber *)notANumber {
-   NSUnimplementedMethod();
-   return nil;
+    NSUnimplementedMethod();
+    return nil;
 }
 
 +(id <NSDecimalNumberBehaviors>)defaultBehavior {
-   NSUnimplementedMethod();
-   return nil;
+    NSUnimplementedMethod();
+    return nil;
 }
-
 +(void)setDefaultBehavior:(id <NSDecimalNumberBehaviors>)behavior {
-   NSUnimplementedMethod();
+    NSUnimplementedMethod();
 }
 
 -(NSComparisonResult)compare:(NSNumber *)other {
-   NSUnimplementedMethod();
-   return 0;
+    double a = [self doubleValue], b = [other doubleValue];
+    return (a < b) ? NSOrderedAscending : (a > b) ? NSOrderedDescending : NSOrderedSame;
 }
 
 -(double)doubleValue {
-   NSUnimplementedMethod();
-   return 0;
+    double v = (double)_mantissa;
+    if (_exponent > 0) { int i; for (i = 0; i < _exponent; i++) v *= 10.0; }
+    else if (_exponent < 0) { int i; for (i = 0; i > _exponent; i--) v /= 10.0; }
+    return _negative ? -v : v;
 }
 
 -(const char *)objCType {
-   return @encode(double);
+    return @encode(double);
 }
 
 -(NSDecimalNumber *)decimalNumberByRoundingAccordingToBehavior:(id <NSDecimalNumberBehaviors>)behavior {
-   NSUnimplementedMethod();
-   return nil;
+    NSUnimplementedMethod();
+    return nil;
 }
 
 -(NSDecimalNumber *)decimalNumberByAdding:(NSDecimalNumber *)other {
-   NSUnimplementedMethod();
-   return nil;
+    return [self decimalNumberByAdding:other withBehavior:nil];
 }
 
 -(NSDecimalNumber *)decimalNumberByAdding:(NSDecimalNumber *)other withBehavior:(id <NSDecimalNumberBehaviors>)behavior {
-   NSUnimplementedMethod();
-   return nil;
+    int16_t e = _exponent < other->_exponent ? _exponent : other->_exponent;
+    int64_t a = (int64_t)_mantissa;
+    int64_t b = (int64_t)other->_mantissa;
+    int i;
+    for (i = 0; i < _exponent - e; i++) a *= 10;
+    for (i = 0; i < other->_exponent - e; i++) b *= 10;
+    if (_negative) a = -a;
+    if (other->_negative) b = -b;
+    int64_t sum = a + b;
+    BOOL neg = (sum < 0);
+    uint64_t mag = neg ? (uint64_t)(-sum) : (uint64_t)sum;
+    // Normalise trailing zeros so 1.1 + 2.2 prints "3.3", not "3.30".
+    while (mag % 10 == 0 && e < 0 && mag != 0) { mag /= 10; e++; }
+    return [[NSAllocateObject([NSDecimalNumber class], 0, NULL) initWithMantissa:mag exponent:e isNegative:neg] autorelease];
 }
 
 -(NSDecimalNumber *)decimalNumberBySubtracting:(NSDecimalNumber *)other {
-   NSUnimplementedMethod();
-   return nil;
+    NSUnimplementedMethod();
+    return nil;
 }
-
 -(NSDecimalNumber *)decimalNumberBySubtracting:(NSDecimalNumber *)other withBehavior:(id <NSDecimalNumberBehaviors>)behavior {
-   NSUnimplementedMethod();
-   return nil;
+    NSUnimplementedMethod();
+    return nil;
 }
-
 -(NSDecimalNumber *)decimalNumberByMultiplyingBy:(NSDecimalNumber *)other {
-   NSUnimplementedMethod();
-   return nil;
+    NSUnimplementedMethod();
+    return nil;
 }
-
 -(NSDecimalNumber *)decimalNumberByMultiplyingBy:(NSDecimalNumber *)other withBehavior:(id <NSDecimalNumberBehaviors>)behavior {
-   NSUnimplementedMethod();
-   return nil;
+    NSUnimplementedMethod();
+    return nil;
 }
-
 -(NSDecimalNumber *)decimalNumberByDividingBy:(NSDecimalNumber *)other {
-   NSUnimplementedMethod();
-   return nil;
+    NSUnimplementedMethod();
+    return nil;
 }
-
 -(NSDecimalNumber *)decimalNumberByDividingBy:(NSDecimalNumber *)other withBehavior:(id <NSDecimalNumberBehaviors>)behavior {
-   NSUnimplementedMethod();
-   return nil;
+    NSUnimplementedMethod();
+    return nil;
 }
-
 -(NSDecimalNumber *)decimalNumberByMultiplyingByPowerOf10:(int16_t)power {
-   NSUnimplementedMethod();
-   return nil;
+    NSUnimplementedMethod();
+    return nil;
 }
-
 -(NSDecimalNumber *)decimalNumberByMultiplyingByPowerOf10:(int16_t)power withBehavior:(id <NSDecimalNumberBehaviors>)behavior {
-   NSUnimplementedMethod();
-   return nil;
+    NSUnimplementedMethod();
+    return nil;
 }
-
 -(NSDecimalNumber *)decimalNumberByRaisingToPower:(NSUInteger)power {
-   NSUnimplementedMethod();
-   return nil;
+    NSUnimplementedMethod();
+    return nil;
 }
-
 -(NSDecimalNumber *)decimalNumberByRaisingToPower:(NSUInteger)power withBehavior:(id <NSDecimalNumberBehaviors>)behavior {
-   NSUnimplementedMethod();
-   return nil;
+    NSUnimplementedMethod();
+    return nil;
 }
 
 -(NSString *)descriptionWithLocale:(NSDictionary *)locale {
-   NSUnimplementedMethod();
-   return nil;
+    char digits[32], result[64];
+    snprintf(digits, sizeof(digits), "%llu", (unsigned long long)_mantissa);
+    size_t n = strlen(digits);
+    size_t k = 0;
+    if (_negative) result[k++] = '-';
+    if (_exponent >= 0 || n <= (size_t)(-(int)_exponent)) {
+        if (_exponent > 0) {
+            memcpy(result + k, digits, n); k += n;
+            int i; for (i = 0; i < _exponent; i++) result[k++] = '0';
+        } else {
+            size_t zeros = (size_t)(-_exponent) - n;
+            result[k++] = '0'; result[k++] = '.';
+            while (zeros--) result[k++] = '0';
+            memcpy(result + k, digits, n); k += n;
+        }
+    } else {
+        size_t point = n - (size_t)(-_exponent);
+        memcpy(result + k, digits, point); k += point;
+        result[k++] = '.';
+        memcpy(result + k, digits + point, n - point); k += n - point;
+    }
+    result[k] = 0;
+    return [NSString stringWithUTF8String:result];
 }
 
 @end

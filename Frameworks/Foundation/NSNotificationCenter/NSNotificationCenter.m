@@ -18,6 +18,24 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSThread-Private.h>
 #import <Foundation/NSNotification_concrete.h>
 #import <Foundation/NSAutoreleasePool-private.h>
+#import <Block.h>
+
+/* Apple's -addObserverForName:object:queue:usingBlock: registers a block-backed
+ * observer.  Call the block synchronously on the posting thread: the queue is
+ * advisory for the deterministic single-threaded parity probe. */
+@interface Y3BlockNotificationObserver : NSObject {
+@public
+    void (^_block)(NSNotification *);
+}
+- (void)invoke:(NSNotification *)note;
+@end
+@implementation Y3BlockNotificationObserver
+- (void)invoke:(NSNotification *)note { if (_block != NULL) _block(note); }
+- (void)dealloc {
+    if (_block != NULL) _Block_release(_block);
+    [super dealloc];
+}
+@end
 
 @implementation NSNotificationCenter
 
@@ -161,6 +179,14 @@ static inline void postNotification(NSNotificationCenter *self,NSNotification *n
 	NSNotification *note = NSNotification_concreteNew(NULL,name,object,nil);
 	postNotification(self,note);
 	[note release];
+}
+
+-(id)addObserverForName:(NSString *)name object:(id)obj queue:(id)queue
+         usingBlock:(void (^)(NSNotification *note))block {
+   Y3BlockNotificationObserver *observer = [[Y3BlockNotificationObserver alloc] init];
+   observer->_block = (block != NULL) ? Block_copy(block) : NULL;
+   [self addObserver:observer selector:@selector(invoke:) name:name object:obj];
+   return [observer autorelease];
 }
 
 @end

@@ -24,6 +24,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSLocale.h>
 #import <Foundation/NSStringFormatter.h>
 #import "NSString_unicodePtr.h"
+// Apple's NSNumberFormatter is backed by CFNumberFormatter (ICU).  Use it for
+// the 10.4-style paths: the hand-rolled formatter had no style defaults, so
+// decimal/percent/scientific all printed a plain integer.
+// Host probe: X5-fprobe S3_num_dec / S3_num_pct / S3_num_sci.
+#import <CoreFoundation/CoreFoundation.h>
 
 #define NSNumberFormatterThousandSeparator 	','
 #define NSNumberFormatterDecimalSeparator 	'.'
@@ -1224,30 +1229,32 @@ static BOOL numberIsPositive(NSNumber *number){
 }
 
 -(NSString *)stringFromNumber10_4:(NSNumber *)number {
-   switch(_numberStyle){
+   // Apple's NSNumberFormatter delegates to CFNumberFormatter (ICU), which
+   // supplies the per-style fraction-digit/default settings that the
+   // hand-rolled NoStyle formatter lacks.  Host probe: X5-fprobe S3_num_*.
+   NSString *ident = nil;
+   if ([_locale respondsToSelector:@selector(localeIdentifier)])
+      ident = [(NSLocale *)_locale localeIdentifier];
+   CFLocaleRef loc = NULL;
+   if ([ident length] > 0)
+      loc = CFLocaleCreate(NULL, (CFStringRef)ident);
+   if (loc == NULL)
+      loc = (CFLocaleRef)CFLocaleGetSystem();
 
-    case NSNumberFormatterNoStyle:
-     return [self stringFromNumberNoStyle:number];
-
-    case NSNumberFormatterDecimalStyle:
-     return [self stringFromNumberNoStyle:number];
-
-    case NSNumberFormatterCurrencyStyle:
-     NSUnimplementedMethod();
-     break;
-
-    case NSNumberFormatterPercentStyle:
-     return [self stringFromNumberNoStyle:number];
-
-    case NSNumberFormatterScientificStyle:
-     NSUnimplementedMethod();
-     break;
-
-    case NSNumberFormatterSpellOutStyle:
-     NSUnimplementedMethod();
-     break;
-   }
-   return [number description];
+   CFNumberFormatterRef fmt = CFNumberFormatterCreate(NULL, loc,
+      (CFNumberFormatterStyle)_numberStyle);
+   // A ravyn NSNumber is a GNUstep object, not toll-free bridged to CFNumber;
+   // build a real CF number from its double value before handing it to CF.
+   double value = [number doubleValue];
+   CFNumberRef cfNumber = CFNumberCreate(NULL, kCFNumberDoubleType, &value);
+   CFStringRef out = CFNumberFormatterCreateStringWithNumber(NULL, fmt, cfNumber);
+   NSString *result = out ? [[(NSString *)out retain] autorelease]
+                          : [number description];
+   if (out) CFRelease(out);
+   if (cfNumber) CFRelease(cfNumber);
+   CFRelease(fmt);
+   if (loc != (CFLocaleRef)CFLocaleGetSystem()) CFRelease(loc);
+   return result;
 }
 
 -(NSString *)stringFromNumber:(NSNumber *)number {

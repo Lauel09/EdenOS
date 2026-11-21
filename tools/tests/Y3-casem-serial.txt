@@ -1,0 +1,2 @@
+mount -uw /
+/usr/local/bin/Y3-casem; echo "Y3CAS-$((6*7))-DONE"
