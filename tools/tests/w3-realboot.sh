@@ -13,7 +13,7 @@
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
-COORD=$(CDPATH= cd -- "$ROOT/../../.." && pwd)/coord
+COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 NAME=$1; shift
 IMAGE=$1; shift
 case $IMAGE in /*) ;; *) IMAGE="$ROOT/$IMAGE" ;; esac

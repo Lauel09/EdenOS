@@ -29,7 +29,7 @@ chmod 755 "$SYSROOT/usr/local/bin/w4winprobe"
 # Worktree root is $RT/wt/W4/ravynos (two levels below $RT); the main
 # checkout is $RT/ravynos (one level below $RT).
 COORD=$ROOT/../coord
-[ -d "$COORD" ] || COORD=$ROOT/../../../coord
+[ -d "$COORD" ] || COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 if [ "${W4_NO_SLOT:-0}" = 1 ]; then
     slot=shared
     cleanup() { :; }

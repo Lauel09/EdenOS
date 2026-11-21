@@ -32,7 +32,7 @@ chmod 755 "$SYSROOT/usr/local/bin/x2dispprobe"
 # A QEMU boot is a shared resource.  A caller that already holds a slot
 # (X2_NO_SLOT=1) can reuse it.
 COORD=$ROOT/../coord
-[ -d "$COORD" ] || COORD=$ROOT/../../../coord
+[ -d "$COORD" ] || COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 if [ "${X2_NO_SLOT:-0}" = 1 ]; then
     slot=shared
     cleanup() { :; }
