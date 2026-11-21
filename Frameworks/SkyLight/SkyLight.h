@@ -69,8 +69,9 @@ int SLSDefaultKeyboardID(void);
  * probes (X2-sig-probe.c / X2-host-explore.c) and Apple's public headers;
  * names come from SkyLight.tbd / CoreGraphics.tbd.  No binary was disassembled.
  */
-/* Apple: CoreGraphics.tbd CGSSetWindowTitle; host probe: 1000 for wid 0. */
-int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const char *title);
+/* Apple: CoreGraphics.tbd CGSSetWindowTitle; host probe Y2-title-explore2.m:
+ * the third argument is a CFStringRef (const void * here), wid 0 -> 1000. */
+int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const void *title);
 /* Apple: CGSGetWindowTags / CGSSetWindowTags / CGSClearWindowTags. */
 int SLSGetWindowTags(CGSConnectionID cid, CGSWindowID wid,
                      unsigned long long *tags, unsigned int mask);

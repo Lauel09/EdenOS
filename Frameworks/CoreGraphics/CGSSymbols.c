@@ -65,7 +65,7 @@ int CGSDefaultKeyboardID(void) { return SLSDefaultKeyboardID(); }
 /* X2: CGS* aliases of the next SLS* surface.  Apple's CoreGraphics export
  * trie re-exports both spellings from SkyLight (Apple: CoreGraphics.tbd,
  * SkyLight.tbd; host probe: X2-sig-probe.c). */
-extern int SLSSetWindowTitle(CGSConnectionID, CGSWindowID, const char *);
+extern int SLSSetWindowTitle(CGSConnectionID, CGSWindowID, const void *);
 extern int SLSGetWindowTags(CGSConnectionID, CGSWindowID, unsigned long long *, unsigned int);
 extern int SLSSetWindowTags(CGSConnectionID, CGSWindowID, const unsigned long long *, unsigned int);
 extern int SLSClearWindowTags(CGSConnectionID, CGSWindowID, const unsigned long long *, unsigned int);
@@ -98,7 +98,8 @@ extern int SLSGetOnlineDisplayList(unsigned int, void *, unsigned int *);
 extern int SLSGetDisplaysWithOpenGLDisplayMask(unsigned int, unsigned int, void *, unsigned int *);
 extern int SLSKitVersion(void);
 
-int CGSSetWindowTitle(CGSConnectionID c, CGSWindowID w, const char *t)
+/* host probe: Apple's CGSSetWindowTitle takes a CFStringRef, not a C string. */
+int CGSSetWindowTitle(CGSConnectionID c, CGSWindowID w, CFStringRef t)
 { return SLSSetWindowTitle(c, w, t); }
 int CGSGetWindowTags(CGSConnectionID c, CGSWindowID w, unsigned long long *t, unsigned int m)
 { return SLSGetWindowTags(c, w, t, m); }
