@@ -45,6 +45,15 @@
 
 #define HFS_TMPDBG 0
 
+/*
+ * Apple's hfs.kext Xcode build passes core/kext-config.h as a prefix header,
+ * so every HFS source sees FIFO/HFS_COMPRESSION/QUOTA/... .  The bmake port
+ * does not: the Makefile also -includes it, but including it here too keeps
+ * the config macros visible to every file that includes hfs.h and — because
+ * .depend tracks hfs.h — forces a full kext rebuild when this header changes.
+ */
+#include "kext-config.h"
+
 #include <sys/appleapiopts.h>
 
 #ifdef KERNEL
