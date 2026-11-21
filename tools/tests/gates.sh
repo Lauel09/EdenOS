@@ -96,13 +96,13 @@ run_floor() {
     if [ "$RECHECK" = 0 ]; then
         free=$(df -g "$ROOT" | awk 'NR==2{print $4}')
         [ "${free:-0}" -ge 10 ] || { echo "gates.sh floor: disk low ($free GB)" >&2; return 2; }
-        until mkdir "$COORD/bootslot.1" 2>/dev/null \
-           || mkdir "$COORD/bootslot.2" 2>/dev/null \
-           || mkdir "$COORD/bootslot.3" 2>/dev/null; do sleep 20; done
-        for n in 1 2 3; do
-            if [ ! -f "$COORD/bootslot.$n/owner" ]; then SLOT=bootslot.$n; break; fi
-        done
-        echo "Y8 $(date +%s)" > "$COORD/$SLOT/owner"
+        # Z8: bounded wait with a specific error when coord/ is wrong or all
+        # three shared slots are held (the old `until mkdir ...; sleep 20`
+        # loop hung forever, so a bad COORD looked like a frozen gate).
+        SLOT=$(Z8_BOOTSLOT_TIMEOUT=${Z8_BOOTSLOT_TIMEOUT:-1800} \
+               sh "$ROOT/tools/tests/Z8-bootslot.sh" "$COORD" "Y8 $(date +%s)") || {
+            echo "gates.sh floor: could not take a bootslot" >&2; return 2; }
+
         trap floor_cleanup EXIT HUP INT TERM
         echo "gates.sh floor: took $SLOT ($(date +%s))"
     fi
