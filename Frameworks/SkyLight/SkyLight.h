@@ -197,3 +197,65 @@ extern CGSConnectionID _CGSDefaultConnection;
 }
 #endif
 #endif /* _SKYLIGHT_H_ */
+
+/* Z2 item 4: next SkyLight exports by real use.  Names: Apple SDK MacOSX26
+ * SkyLight.tbd (export names only).  Types follow Apple's public CGS /
+ * CGDirectDisplay shapes; values describe the ravyn framebuffer. */
+int SLSBoundsEqualToBounds(CGRect a, CGRect b);
+CGRect SLSBoundsIntersection(CGRect a, CGRect b);
+CGRect SLSBoundsUnion(CGRect a, CGRect b);
+int SLSAreEventsCaptured(void);
+int SLSAreEventsCapturedReturningMask(unsigned int *mask);
+int SLSCanCoalesceEvents(void);
+int SLSCoalesceEvents(void);
+int SLSClearEvent(void *event);
+int SLSClearEventOfLength(void *event, size_t length);
+int SLSAssociateMouseAndMouseCursorPosition(int associated);
+int SLSGetCoalesceEventsMask(unsigned int *mask);
+int SLSGetBackgroundEventMask(unsigned int *mask);
+int SLSGetEventTapTimeout(double *seconds);
+void SLSShowCursor(void);
+void SLSHideCursor(void);
+void SLSWarpCursorPosition(double x, double y);
+void SLSGetCurrentCursorLocation(CGPoint *point);
+int SLSGetCurrentMouseButtonState(int button, int *state);
+int SLSConnectionGetPID(CGSConnectionID cid, int *pid);
+int SLSConnectionGetPIDAndVersion(CGSConnectionID cid, int *pid, int *version);
+int SLSConnectionSetSpinning(CGSConnectionID cid, int spinning);
+int SLSConnectionBarrier(CGSConnectionID cid);
+int SLSConnectionGetHeldWindowRights(CGSConnectionID cid, int *count);
+int SLSGetWindowCount(CGSConnectionID cid, int *count);
+int SLSGetWindowAutofill(CGSConnectionID cid, CGSWindowID wid, int *autofill);
+int SLSGetWindowEventReceiver(CGSConnectionID cid, CGSWindowID wid, void *receiver);
+int SLSGetWindowPresenter(CGSConnectionID cid, CGSWindowID wid, void *presenter);
+int SLSGetWindowFrameBounds(CGSConnectionID cid, CGSWindowID wid, CGRect *bounds);
+int SLSGetWindowAccelerationCapability(CGSConnectionID cid, CGSWindowID wid, int *capability);
+int SLSGetWindowListWithTags(CGSConnectionID cid, int workspace, int maxCount,
+                             CGSWindowID *list, int *count);
+int SLSGetWindowResizeState(CGSConnectionID cid, CGSWindowID wid, int *state);
+int SLSGetWindowLayerContext(CGSConnectionID cid, CGSWindowID wid, void **context);
+int SLSGetWindowBackingStorePixelDimensionsHint(CGSConnectionID cid, CGSWindowID wid, CGSize *size);
+int SLSFlushWindow(CGSConnectionID cid, CGSWindowID wid);
+int SLSDisableUpdate(CGSConnectionID cid);
+void *SLSCopyWindowGroup(CGSConnectionID cid, CGSWindowID wid);
+void *SLSCopySpaces(CGSConnectionID cid, unsigned int mask);
+void *SLSCopyManagedDisplays(CGSConnectionID cid);
+void *SLSCopyBestManagedDisplayForPoint(CGPoint point);
+void *SLSCopyBestManagedDisplayForRect(CGRect rect);
+void *SLSCopyManagedDisplayForSpace(CGSConnectionID cid, unsigned long long space);
+void *SLSCopyManagedDisplayForWindow(CGSConnectionID cid, CGSWindowID wid);
+void *SLSCopyDisplayUUID(unsigned int display);
+CGRect SLSGetDisplayBounds(unsigned int display);
+int SLSGetDisplayBrightness(unsigned int display, float *brightness);
+int SLSGetDisplayDepth(unsigned int display, int *depth);
+int SLSGetDisplayRowBytes(unsigned int display);
+int SLSGetDisplayOpenGLDisplayMask(unsigned int display);
+int SLSGetDisplayMaxOpenGLSurfaceSize(unsigned int display);
+int SLSGetDisplayMenubarHeight(unsigned int display);
+int SLSGetDebugOptions(void);
+int SLSGetDenyWindowServerConnections(void);
+int SLSGetAppearanceThemeSwitchesAutomatically(void);
+int SLSGetActiveMenuBarDrawingStyle(void);
+int SLSGetMenuBarAutohideEnabled(void);
+int SLSGetGlobalHotKeyOperatingMode(void);
+void *SLSGetLoginName(void);
