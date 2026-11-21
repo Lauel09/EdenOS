@@ -1,0 +1,29 @@
+# Z4 table 2 of 2: baseline rows 31-38 + Y4 digest/proc 13 + Z4 new 8.
+id-un|id -un
+groups|groups
+whoami|whoami
+awk|awk '{s+=$1} END{print s}' /tmp/w3-nums.txt
+script-find|find /tmp -maxdepth 1 -name 'w3-a.txt' -exec cat {} \;
+script-xargs0|printf 'a\0b\0' | xargs -0 echo
+script-sedi|cat /tmp/w3-a.txt > /tmp/w3-sed.txt && sed -i '' 's/alpha/ALPHA/' /tmp/w3-sed.txt && cat /tmp/w3-sed.txt
+script-while|while read x; do echo $x; done < /tmp/w3-a.txt
+md5-file|md5 /tmp/w3-t.txt
+md5-q|md5 -q /tmp/w3-t.txt
+md5-s|md5 -s abc
+shasum1|shasum /tmp/w3-t.txt
+shasum256|shasum -a 256 /tmp/w3-t.txt
+shasum512|shasum -a 512 -b /tmp/w3-t.txt
+sort|sort /tmp/w3-sortme.txt
+sort-r|sort -r /tmp/w3-sortme.txt
+kill-l|/bin/kill -l
+kill-l9|/bin/kill -l 9
+ps-o|ps -o pid,ppid,comm | head -1
+ps-aux|ps aux | head -1
+ed-script|printf '1s/alpha/ALPHA/\nw\nq\n' | ed /tmp/y4-ed.txt && cat /tmp/y4-ed.txt
+od|printf 'AB\n' | od -An -tx1
+xxd|printf 'AB\n' | xxd
+strings|printf 'AB\0visible\0CD' | strings
+patch|sh /tmp/z4-pp.sh
+pgrep-l|pgrep -l . | head -1
+pgrep|pgrep . | head -1
+ifconfig|ifconfig lo0 | head -1

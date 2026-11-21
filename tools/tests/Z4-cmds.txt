@@ -1,0 +1,61 @@
+# Z4 full parity table: Y4 baseline (38) + Y4 digest/proc (13) + Z4 new (8).
+# Every row is run on the host Mac (Apple tools) and in the guest (ravyn tools)
+# by tools/tests/w3-cmdparity.sh; only OS-specific values are normalized.
+gzcat|gzcat /tmp/w3-t.txt.gz
+cat|cat /tmp/w3-a.txt
+pwd|cd / && pwd
+head|head -2 /tmp/w3-a.txt
+grep|grep a /tmp/w3-a.txt
+sed|sed -n 2p /tmp/w3-a.txt
+printf|printf '%s-%s\n' aa bb
+xargs|xargs echo hi < /tmp/w3-a.txt
+env|env W3TEST=w3val printenv W3TEST
+uname|uname -s
+sw_vers|sw_vers
+ln|ln -sf /tmp/w3-a.txt /tmp/w3-link && cat /tmp/w3-link
+nl|nl /tmp/w3-a.txt
+wc|wc -l /tmp/w3-a.txt
+tr|tr a-z A-Z < /tmp/w3-t.txt
+uniq|uniq /tmp/w3-rep.txt
+paste|paste -sd, /tmp/w3-a.txt
+join|join /tmp/w3-j1 /tmp/w3-j2
+fold|fold -w 5 /tmp/w3-t.txt
+rev|rev /tmp/w3-t.txt
+split|split -l 1 /tmp/w3-a.txt /tmp/w3sp && cat /tmp/w3spaa /tmp/w3spab /tmp/w3spac
+comm|comm /tmp/w3-c1 /tmp/w3-c2
+stat|stat -f '%N %z' /tmp/w3-a.txt
+du|du -k /tmp/w3-a.txt
+mkfifo|mkfifo /tmp/w3-fifo && echo made && rm -f /tmp/w3-fifo
+touch-t|touch -t 200001010000 /tmp/w3-touch.txt && stat -f '%Y' /tmp/w3-touch.txt
+ln-s|ln -s /nonexistent /tmp/w3-broken && stat -f '%HT' /tmp/w3-broken && rm -f /tmp/w3-broken
+sysctl|sysctl kern.ostype kern.osrelease hw.ncpu hw.memsize
+uname-a|uname -a
+hostname|hostname
+id-un|id -un
+groups|groups
+whoami|whoami
+awk|awk '{s+=$1} END{print s}' /tmp/w3-nums.txt
+script-find|find /tmp -maxdepth 1 -name 'w3-a.txt' -exec cat {} \;
+script-xargs0|printf 'a\0b\0' | xargs -0 echo
+script-sedi|cat /tmp/w3-a.txt > /tmp/w3-sed.txt && sed -i '' 's/alpha/ALPHA/' /tmp/w3-sed.txt && cat /tmp/w3-sed.txt
+script-while|while read x; do echo $x; done < /tmp/w3-a.txt
+md5-file|md5 /tmp/w3-t.txt
+md5-q|md5 -q /tmp/w3-t.txt
+md5-s|md5 -s abc
+shasum1|shasum /tmp/w3-t.txt
+shasum256|shasum -a 256 /tmp/w3-t.txt
+shasum512|shasum -a 512 -b /tmp/w3-t.txt
+sort|sort /tmp/w3-sortme.txt
+sort-r|sort -r /tmp/w3-sortme.txt
+kill-l|/bin/kill -l
+kill-l9|/bin/kill -l 9
+ps-o|ps -o pid,ppid,comm | head -1
+ps-aux|ps aux | head -1
+ed-script|printf '1s/alpha/ALPHA/\nw\nq\n' | ed /tmp/y4-ed.txt && cat /tmp/y4-ed.txt
+od|printf 'AB\n' | od -An -tx1
+xxd|printf 'AB\n' | xxd
+strings|printf 'AB\0visible\0CD' | strings
+patch|sh /tmp/z4-pp.sh
+pgrep-l|pgrep -l . | head -1
+pgrep|pgrep . | head -1
+ifconfig|ifconfig lo0 | head -1

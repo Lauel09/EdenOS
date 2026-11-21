@@ -92,6 +92,7 @@ extern int	debug;
 extern bool	force;
 extern bool	batch;
 extern int	verbose;
+extern bool	silent;		/* Apple patch(1) -s: suppress progress output */
 extern bool	reverse;
 extern bool	noreverse;
 extern bool	skip_rest_of_patch;

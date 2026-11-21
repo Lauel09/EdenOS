@@ -5,6 +5,6 @@ LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -fuse-ld=${LD}
 .export CFLAGS LDFLAGS MK_TESTS
 
-SUBDIR = sysctl
+SUBDIR = ifconfig sysctl
 
 .include <bsd.subdir.mk>
