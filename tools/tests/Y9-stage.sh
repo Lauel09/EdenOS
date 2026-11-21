@@ -30,7 +30,8 @@ if [ -d "$AKVERS/A" ] && [ ! -e "$AKVERS/C" ]; then
     echo "Y9-stage: test-only AppKit Versions/C -> A shim (cross-lane fix needed)"
 fi
 
-for n in y9hostc y9hostcfr y9lua Y9HostApp; do
+# Sprint 5 adds two more real open-source CLI tools (sqlite3 shell, jq).
+for n in y9hostc y9hostcfr y9lua y9sqlite3 y9jq Y9HostApp; do
     if [ -f "$BIN/$n" ]; then
         cp -f "$BIN/$n" "$SYSROOT/usr/local/bin/$n"
         chmod 755 "$SYSROOT/usr/local/bin/$n"
@@ -38,10 +39,12 @@ for n in y9hostc y9hostcfr y9lua Y9HostApp; do
         staged=$((staged+1))
     fi
 done
-if [ -f "$BIN/y9lua.script" ]; then
-    cp -f "$BIN/y9lua.script" "$SYSROOT/usr/local/bin/y9lua.script"
-    echo "Y9-stage: /usr/local/bin/y9lua.script"
-fi
+for s in y9lua.script y9sqlite3.script y9jq.input y9jq.filter; do
+    if [ -f "$BIN/$s" ]; then
+        cp -f "$BIN/$s" "$SYSROOT/usr/local/bin/$s"
+        echo "Y9-stage: /usr/local/bin/$s"
+    fi
+done
 
 if [ -d "$BIN/Y9HostApp.app" ]; then
     mkdir -p "$SYSROOT/Applications"

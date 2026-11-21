@@ -1,0 +1,8 @@
+# Sprint-5 item 4: two more host-built (Apple SDK, x86_64) CLI tools.
+# Markers use arithmetic so the ECHOED command line cannot match a gate regex.
+echo Z9TOOLS-BEGIN-$((3*7))
+/usr/local/bin/y9sqlite3 < /usr/local/bin/y9sqlite3.script
+echo Z9TOOLS-SQL-DONE-$((4*8))
+/usr/local/bin/y9jq -r -f /usr/local/bin/y9jq.filter /usr/local/bin/y9jq.input
+echo Z9TOOLS-JQ-DONE-$((5*9))
+echo Z9TOOLS-ALL-DONE-$((6*10))
