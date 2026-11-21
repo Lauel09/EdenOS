@@ -1,4 +1,5 @@
 
+MK_WERROR = no		# the CommonCrypto MD5 shim uses deprecated CC_MD5*
 PROG =	sort
 SRCS =	bwstring.c coll.c file.c mem.c radixsort.c sort.c vsort.c
 
