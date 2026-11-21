@@ -6,6 +6,8 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$ROOT"
+# Z8: this helper drives bmake on Libraries/Libsystem, so it inherits world's
+# warning flags from that Makefile + bsd.sys.mk exactly; no override needed.
 
 VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR TARGET_ARCH ARCH_CONFIGS KERNEL_CONFIGS \
 PROD_VERSION PROD_FAMILY DEVEL DARWIN_VERSION LLVM_VERSION_MAJOR \

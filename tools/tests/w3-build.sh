@@ -6,6 +6,8 @@
 #        (dirs are relative to the worktree root)
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+# Z8: BSD leaf builds use world's bmake default (MK_WERROR=yes, DEFAULTWARNS=6,
+# i.e. -Werror + WARNS=6 from bsd.sys.mk).  Do not suppress it in CFLAGS_LAST.
 BUILD=$ROOT/../build
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
 TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
@@ -13,8 +15,11 @@ TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xcto
 export ROOT_SOURCE_DIR=$ROOT ROOT_BINARY_DIR=$BUILD SYSROOT_DIR=$BUILD/sysroot \
     RAVYN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 \
     MK_SYSROOT=yes SYSROOT=$SDK MK_TESTS=no \
+    # Z8: no global error-suppression flag here.  bsd.sys.mk adds -Werror +
+    # WARNS=6 before CFLAGS_LAST; a global "no-error" suffix used to silently
+    # defeat world's gate for three sprints.
     CFLAGS_LAST="-mmacos-version-min=10.15 -Wno-nullability-completeness \
-                 -Wno-error -Wno-incompatible-sysroot" \
+                 -Wno-incompatible-sysroot" \
     MACHINE=amd64 MACHINE_ARCH=amd64 MACHINE_CPUARCH=amd64 TARGET_ARCH=x86_64 \
     TOOLCHAIN=$TC TOOLS=$TC/usr/bin LD=$TC/usr/bin/ld64 \
     YACC="/usr/bin/bison -y" LEX=/usr/bin/flex \
