@@ -9,6 +9,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSUnicodeCaseMapping.h>
 #import <Foundation/NSData.h>
 #import <Foundation/NSException.h>
+// Apple's -[NSString uppercaseString]/lowercaseString use Unicode simple case
+// mappings.  ICU is already CoreFoundation's case/collation engine and ships
+// in every ravyn sysroot; use its UChar (UTF-16) mapping directly instead of
+// the ASCII-only stub (host probe: X5-fprobe S1_upper / S1_lower).
+#include <unicode/uchar.h>
 
 // Unicode 1.1.5
 
@@ -691,12 +696,12 @@ FF5A FF3A
 #endif
 
 static unichar _toUpperCase(unichar character){
-   if(character>='a' && character<='z')
-    return character-('a'-'A');
-   return character;
+   UChar32 mapped = u_toupper((UChar32)character);
+   // NSString works in UTF-16 code units; a mapping above the BMP has no
+   // single-unichar representation, so keep the original in that case.
+   return (mapped > 0xFFFF) ? character : (unichar)mapped;
 }
 
-// FIX
 void NSUnicodeToUppercase(unichar *characters,NSUInteger length) {
    NSUInteger i;
 
@@ -705,12 +710,10 @@ void NSUnicodeToUppercase(unichar *characters,NSUInteger length) {
 }
 
 static unichar _toLowerCase(unichar character){
-   if(character>='A' && character<='Z')
-    return character+('a'-'A');
-   return character;
+   UChar32 mapped = u_tolower((UChar32)character);
+   return (mapped > 0xFFFF) ? character : (unichar)mapped;
 }
 
-// FIX
 void NSUnicodeToLowercase(unichar *characters,NSUInteger length) {
    NSUInteger i;
 

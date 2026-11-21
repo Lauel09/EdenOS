@@ -51,6 +51,7 @@ SRCS = 	NSFormatter.m \
 	NSNotificationCenter/NSNotificationObserver.m \
 	NSInvocation.m \
 	NSIndexPath.m \
+	NSJSONSerialization.m \
 	NSScript/NSScriptWhoseTests.m \
 	NSEnumerator.m \
 	NSException/debugHelpers.m \
@@ -350,7 +351,7 @@ ACFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN}
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -Wl,-current_version,1677.104.0 \
 	-Wl,-compatibility_version,300.0.0 -Xlinker -reexport-lobjc \
 	-F${RAVYN_SDKROOT}/System/Library/Frameworks \
-	-Wl,-reexport_framework,CoreFoundation -lSystem
+	-Wl,-reexport_framework,CoreFoundation -lSystem -licucore
 
 .for file in NSProcessInfo NSStringsFileParser NSData NSNumberFormatter
 CFLAGS.${file}.o = -I${.CURDIR}/NSString
