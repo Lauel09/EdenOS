@@ -23,5 +23,11 @@ to-sysroot: ${PROG}
 	cp -f ${.CURDIR}/gettytab ${SYSROOT_DIR}/private/etc/gettytab
 	cp -f ${.CURDIR}/com.apple.getty.plist \
 		${SYSROOT_DIR}/System/Library/LaunchDaemons/
+	# Y5: login-session LaunchAgent loader (BSD/libexec/ravyn-loadagents).
+	# BSD/Makefile builds libexec/getty via this target, so install it here
+	# as well; the login profiles call it once per UID per boot.
+	cp -f ${.CURDIR}/../ravyn-loadagents \
+		${SYSROOT_DIR}/usr/libexec/ravyn-loadagents
+	chmod 0555 ${SYSROOT_DIR}/usr/libexec/ravyn-loadagents
 
 .include <bsd.prog.mk>
