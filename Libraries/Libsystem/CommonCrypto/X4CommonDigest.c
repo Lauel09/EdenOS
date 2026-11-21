@@ -370,3 +370,18 @@ unsigned char *CC_SHA384(const void*d,CC_LONG n,unsigned char*md){if(!md)return 
  * Apple: real libcommonCrypto/corecrypto supplies ccrng(); ravyn keeps the
  * historical stub behavior (return 0) until corecrypto supplies a real RNG. */
 int ccrng(void) { return 0; }
+
+/* Y7: Apple corecrypto cc_cmp_safe() - constant-time byte comparison.
+ * Returns 0 only when num > 0 and all num bytes compare equal; a zero length
+ * is treated as unequal.  libSystem.B re-exports libcommonCrypto, so this
+ * closes the _cc_cmp_safe umbrella gap without touching libSystem.B itself.
+ * host probe: 0 for equal non-empty, 1 for a difference and for num == 0.
+ * Apple: corecrypto cc_cmp_safe.c; SDK libSystem.B.tbd exports _cc_cmp_safe. */
+int cc_cmp_safe(size_t num, const void *a, const void *b) {
+    const volatile unsigned char *x = (const volatile unsigned char *)a;
+    const volatile unsigned char *y = (const volatile unsigned char *)b;
+    unsigned int diff = 0;
+    size_t i;
+    for (i = 0; i < num; i++) diff |= (unsigned int)(x[i] ^ y[i]);
+    return (num == 0) || (diff != 0);
+}
