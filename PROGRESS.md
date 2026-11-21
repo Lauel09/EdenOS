@@ -6,56 +6,58 @@ gate index: `Docs/DarwinBoot.md`.
 Build XNU + Apple-faithful userland on the macOS host and boot ravynOS: multi-user
 boot to a login, then graphics.
 
-## Status (2026-11-21, after sprint 3 merge)
-- **Build:** `bmake -j6 world` passes on the merged tree (out/s3merge-world6);
-  `run-tests.sh` ALL PASSED. Seed/ordering/-j fixes (2026-11-20) plus sprint-3
-  Apple ports built without -Werror (as Apple does), usr.bin `c99` -> `gnu17`.
-- **Boot:** `-s` and multi-user login to zsh; Apple `fsck_hfs` clean; loopback
-  networking, CommonCrypto, swap on a writable volume (sprint 3, X4).
-- **Graphics:** AppKit windows composite with Aqua title-bar art; two-process
-  stacking; `w1-check-appkitwin.sh` PASS on merged tree (out/s3g-appkitwin2).
-- **Input:** QMP keys/mouse -> i8042 -> evdev -> libinput -> WS. **Cursor
-  moves** (`w2-cursorgate.sh` PASS, out/s3g-cursor); console typing without
-  duplicate keys (`w2-consolegate.sh` PASS, out/s3g-console).
-- **Userland:** Apple file_cmds/text_cmds ports (wc, tr, awk, stat, du, ...);
-  host parity 33/38 on the merged tree (out/W3-s3g2).
-- **SkyLight:** ~50 CGS/SLS entry points + display services; host probes match.
-- **Foundation:** host parity 44/60 (strings good; dates/numbers weak).
-- Merged-tree gates: drawshot, wsdrawshot, mulogin, appkitwin, cursor, console PASS.
+## Status (2026-11-21, after sprint 4 merge)
+- **Build:** merged `bmake -j6 world` PASS; `run-tests.sh` ALL TESTS PASSED;
+  WindowServer, AppKit and `w1-appkitwin` rebuilt. CommonCrypto clients built
+  with `MK_WERROR=no` (Apple builds without -Werror).
+- **Boot:** `-s` and multi-user login to zsh; fsck_hfs clean; loopback,
+  CommonCrypto, swap; merged regression floor (drawshot, wsdrawshot, mu-login)
+  PASS.
+- **Windows (Y0):** titled window/signpost fixes, system-font title text,
+  close/key/main/move/resize operations all gated PASS; `WSDisplay._ID` set,
+  `CGMainDisplayID` stable.
+- **Input (Y1):** kVK keyCodes, mouse clicks with correct `locationInWindow`,
+  CGEvent public surface 17/17 host lines.
+- **SkyLight/CoreGraphics (Y2):** `CGFloat=double` on LP64 (14/14 probe),
+  region/title/spaces APIs, SkyLight 50→95 exports. **Merger must rebuild
+  SkyLight (`w4-build-skylight.sh`); world does not.**
+- **Foundation (Y3):** parity 44/60 → 56/60; new 30-row probe 29/30
+  (notifications/KVO, URL/bundle, task/process, errors).
+- **Userland (Y4):** gzcat fix (gzip `.PHONY`), harness normalization,
+  CommonCrypto `md5`/`shasum`/`sort`, Apple `kill -l`/`ps aux` formats, `ed`;
+  digest/process gate 13/13 PASS.
+- **Services (Y5):** launchctl GETJOB parity, LaunchAgents, syslog/logger,
+  notifyd. **Kernel (Y6):** sysctl 56/56, libproc, limits/time probes.
+  **LibSystem (Y7):** lazy-gap triage 0 disallowed, os_log/signpost ABI fix,
+  libdispatch/libmalloc probes, unmodified host binary runs in guest.
+  **Pipeline (Y8):** floor 4/4, boot-flake fix, seed audit, real-image GUI.
+  **Real apps (Y9):** host-built Mach-O binaries run in the guest.
 
 ## Open defects (priority order)
-1. `CGFloat` is `float`; Apple uses `double` on 64-bit (breaks real-app ABI).
-2. Titled windows crash AppKit; `WSDisplay._ID` unset (`CGMainDisplayID` garbage).
-3. Clicks/keys don't reach apps yet; windows can't be dragged/closed.
-4. Parity DIFFs: `gzcat` regressed under `world`, `mkfifo` EOPNOTSUPP, hostname
-   empty, `uname -a`/sed-i harness normalization.
-5. Foundation dates/numbers (ICU patterns); 133 lazy symaudit gaps.
+1. Post-merge `w1-check-appkitwin` green-pixel check FAILS: the app creates a
+   window (`W1-APPKIT-WIN-OK`, exit 0) but only ~112 green pixels appear versus
+   60112 on Y0's branch. Likely a `CGFloat` ABI/rebuild interaction between
+   Y0's window geometry and Y2's CoreGraphics change; needs design judgement.
+2. `mkfifo` returns EOPNOTSUPP (HFS `mknod` has no FIFO support) — request to Y6.
+3. `hostname` prints empty (kernel hostname never initialized at boot) —
+   request to Y5/Y6.
+4. Foundation 4/60 parity gap; 126 lazy symaudit gaps are all allowed.
 
 ## Gotchas (each cost hours)
 - Kernel-only rebuild: `bmake -f tools/kbuild-safe.mk kseq`.
-- The SDK seed (`Developer/ravynOS.sdk`) only fills in missing headers; after
-  editing a seed header, delete it from the built SDK so it is re-seeded. Never
-  run `bmake world`/`Libraries`/`Kernel` in a worktree (rebuilds LLVM).
-- `SUBDIR=<dir>` as an env var leaks into child makes; link frameworks with
-  `-F${SYSROOT_DIR}/System/Library/Frameworks` first; never `-undefined dynamic_lookup`.
-- `--stop-on` must not match the echoed command line; check exit markers.
-- Under worker load pass `--secs 600+`; bootslots are shared. Gate scripts find
-  `coord/` with `tools/find-rt.sh` (works from main tree and worktrees).
-- Cloned builds key objdirs by the original source path; `hfs_encodings.kext`
-  fallback fixed in xnu-boot.sh (commit 3ba73e7cc9).
+- Never run `bmake world`/`Libraries`/`Kernel` in a worktree (rebuilds LLVM).
+- `SUBDIR=<dir>` leaks into child makes; link frameworks with
+  `-F${SYSROOT_DIR}/System/Library/Frameworks` first.
+- The cmdparity harness uses a 2-line marker protocol; a 51-row table overruns
+  the guest tty under load — split long tables.
+- Boot: `tools/xnu-boot.sh [--boot-args -s] --serial-input F --out out/X`;
+  `tools/tests/Y4-regfloor.sh` runs the three regression-floor boots.
 
 ## Next steps
-Sprint 4 (Y0-Y9, `coord/s4/`): CGFloat=double, usable windows, input into apps,
-SkyLight 3, Foundation 2, userland 3, services, kernel/libSystem parity,
-pipeline health, and running unmodified host-built Mac binaries (M5).
-
-## Key commands
-- Build: `bmake world` / kernel-only `bmake -f tools/kbuild-safe.mk kseq`
-- Boot: `tools/xnu-boot.sh [--boot-args -s] --serial-input F --test-job P --out out/X`
-- Gates: `tools/tests/w1-{check-appkitwin,check-stack,regfloor}.sh`,
-  `w3-cmdparity.sh`, `w4-cgs-probe.sh`, `w5-cleanboot.sh`
-- Audit: `python3 -I tools/symaudit.py ../build/sysroot ROOT...`
+Fix the post-merge appkitwin green-pixel regression; add HFS FIFO and boot
+hostname; re-run the 38-row userland table for 38/38; port pgrep/pkill and
+bsdtar.
 
 ## Pointers
-`Docs/DarwinBoot.md` · `Docs/ErrorReporting.md` · `Docs/PostD7Plan.md` ·
-`Docs/archive/DarwinBoot-log.md` · `Docs/PROGRESS-archive.md` (sprint 2 detail).
+`Docs/DarwinBoot.md` · `Docs/ErrorReporting.md` ·
+`Docs/archive/DarwinBoot-log.md` · `Docs/PROGRESS-archive.md` (sprint 4 detail).
