@@ -53,13 +53,10 @@ cleanup() {
     fi
 }
 trap cleanup EXIT HUP INT TERM
-until mkdir "$COORD/bootslot.1" 2>/dev/null \
-   || mkdir "$COORD/bootslot.2" 2>/dev/null \
-   || mkdir "$COORD/bootslot.3" 2>/dev/null; do sleep 20; done
-for n in 1 2 3; do
-    [ -f "$COORD/bootslot.$n/owner" ] || { SLOT=bootslot.$n; break; }
-done
-echo "Y8 $(date +%s)" > "$COORD/$SLOT/owner"
+SLOT=$(Z8_BOOTSLOT_TIMEOUT=${Z8_BOOTSLOT_TIMEOUT:-1800} \
+       sh "$ROOT/tools/tests/Z8-bootslot.sh" "$COORD" "Y8 $(date +%s)") || {
+    echo "Y8-real-gui: could not take a bootslot" >&2; exit 2; }
+
 note "took $SLOT"
 
 # App prints W1-APPKIT-WIN-OK then keeps the window up for 25 s, so bootcheck
