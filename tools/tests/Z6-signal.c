@@ -8,8 +8,8 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#include <stdio.h>
 #include <signal.h>
+#include <stdio.h>
 #include <errno.h>
 
 static volatile sig_atomic_t got_chld = 0;
@@ -53,6 +53,33 @@ int main(void)
 	kill(pid, SIGCONT);
 	waitpid(pid, &st, 0);
 	printf("SIGCONT-RESUME=1\n");
+
+	/* process groups: child creates its own pgrp, parent killpg()s it */
+	{
+		int sp[2];
+		char c = 0;
+		if (pipe(sp) == 0) {
+			fflush(stdout);
+			pid = fork();
+			if (pid == 0) {
+				close(sp[0]);
+				if (setpgid(0, 0) == 0 && getpgrp() == getpid()) {
+					write(sp[1], "R", 1);
+					for (;;) pause();
+				}
+				write(sp[1], "F", 1);
+				_exit(3);
+			}
+			close(sp[1]);
+			read(sp[0], &c, 1);
+			close(sp[0]);
+			printf("SETPGID-CHILD=%d\n", c == 'R' ? 1 : 0);
+			printf("GETPGID-CHILD=%d\n", getpgid(pid) == pid ? 1 : 0);
+			killpg(pid, SIGTERM);
+			waitpid(pid, &st, 0);
+			printf("KILLPG-SIGNALED=%d\n", WIFSIGNALED(st) ? 1 : 0);
+		} else printf("SETPGID-CHILD=0\n");
+	}
 
 	return 0;
 }
