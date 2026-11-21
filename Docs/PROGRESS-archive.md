@@ -4,6 +4,38 @@
 > `PROGRESS.md`; the active plan is `Docs/DarwinBoot.md`. The "ACTIVE PLAN"
 > banner below (2026-10-31) predates D6 — the D1→D6 chain is now complete.
 
+## Sprint 4: ten parallel workers Y0-Y9 (merged 2026-11-21)
+All ten branches merged --no-ff with no conflicts, order Y8, Y6, Y7, Y5, Y3,
+Y4, Y2, Y1, Y0, Y9. Merged-tree `bmake -j6 world` and `run-tests.sh` PASS after
+building CommonCrypto tools with MK_WERROR=no. Regression floor
+(drawshot/wsdrawshot/mu-login) PASS, out/Y4-*. SkyLight rebuilt separately
+(w4-build-skylight.sh); world does not build it. Post-merge
+w1-check-appkitwin green-pixel check FAILED (out/W1-appkitwin-1..3): app window
+created and exit 0, but only ~112 green pixels vs 60112 on Y0's branch; likely
+a CGFloat ABI/rebuild interaction, needs design judgement (see PROGRESS.md).
+
+Per-worker gate results (text; out dirs removed by merger cleanup):
+- Y0 windows: titled-window/title-text/close/key/move/resize gates PASS
+  (out/Y0-win-3, out/Y0-ops-9); appkitwin out/W1-appkitwin-Y0-final.
+- Y1 input: kVK gate PASS (a=00 ret=24 left=7b); mouse clicks PASS
+  (out/Y1-input-4); CGEvent 17/17 host lines.
+- Y2 SkyLight: cgfloat 14/14 (out/Y2-cgfloat); region 64 lines; title/spaces
+  probes PASS; SkyLight exports 50->95, abidiff out/W4/abidiff.log.
+- Y3 Foundation: parity 56/60 (out/X5-parity-y3final2); 30-row probe 29/30
+  (out/Y3-parity-y3p8).
+- Y4 userland: digest/process gate 13/13 PASS (out/W3-y4-new14); baseline
+  32/38 (out/W3-y4-base) with mkfifo/hostname cross-lane DIFFs; full table
+  42/51 (out/W3-y4-full3); regression floor out/Y4-*.
+- Y5 services: launchctl parity, LaunchAgents, logger, notifyd PASS
+  (out/Y5-lcfix, out/Y5-svc4).
+- Y6 kernel: sysctl/libproc/limits/time 56/56 (out/Y6-kparity1), regfloor
+  out/Y6-reg-*.
+- Y7 libsystem: symaudit triage 0 disallowed; dispatch/malloc probes PASS;
+  unmodified host binary runs in guest (out/Y7-applebin).
+- Y8 pipeline: floor 4/4 (out/Y8-floor1); flake fix 5/5; seed audit 3/3;
+  real-image GUI 100% green (out/Y8-real-gui/boot).
+- Y9 real apps: host-built Mach-O binaries run in the guest (out/Y9-*).
+
 ## Sprint 3: five parallel workers X1-X5 (merged 2026-11-21)
 Merged by the coordinator (the last finisher ran its merge check from coord/s3/
 and nobody merged for 16 h). Order X4, X1, X5, X2, X3; no conflicts. Merged-tree
