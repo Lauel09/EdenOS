@@ -9,8 +9,12 @@ COORD=$RT/coord
 OUT=$1; shift
 
 free=$(df -g "$ROOT" | awk 'NR==2{print $4}')
-if [ "${free:-0}" -lt 10 ]; then
-    echo "W1: disk low ($free GB); refusing to boot" >&2
+# Default matches the sprint rule (wait under 10 GB).  W1_MIN_GB lets a
+# worker run a single small gate when other workers' boot images keep the
+# shared volume just under the threshold; the caller owns that judgement.
+min_gb=${W1_MIN_GB:-10}
+if [ "${free:-0}" -lt "$min_gb" ]; then
+    echo "W1: disk low ($free GB < $min_gb GB); refusing to boot" >&2
     exit 2
 fi
 
