@@ -20,6 +20,9 @@ all: lib${LIB}.dylib
 ${.OBJDIR}/X4CommonDigest.o: ${.CURDIR}/X4CommonDigest.c
 	${CC} ${CFLAGS} -c -o ${.TARGET} ${.ALLSRC}
 
+${.OBJDIR}/Z7CommonCorecrypto.o: ${.CURDIR}/Z7CommonCorecrypto.c
+	${CC} ${CFLAGS} -c -o ${.TARGET} ${.ALLSRC}
+
 lib${LIB}.dylib: ${.OBJDIR}/X4CommonDigest.o ${.OBJDIR}/Z7CommonCorecrypto.o
 	${CC} -shared -dylib -umbrella System ${LDFLAGS} -o ${.TARGET} ${.ALLSRC} \
 	  -Wl,-install_name,/usr/lib/system/libcommonCrypto.dylib \
