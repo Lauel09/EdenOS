@@ -46,7 +46,15 @@ SRCS = core/hfs_resize.c \
 	core/hfs_iokit.cpp
 
 SLF = /System/Library/Frameworks
-CFLAGS = -DPRIVATE=1 -DKERNEL=1 -D__APPLE_API_PRIVATE=1 \
+# Apple's hfs.kext Xcode project (core/kext.xcconfig) sets
+# GCC_PREFIX_HEADER=core/kext-config.h, which defines FIFO=1, HFS_COMPRESSION=1,
+# QUOTA=1 and the other Apple build defaults.  rvn.kext.mk is a bmake port and
+# does not consume GCC_PREFIX_HEADER, so without an explicit -include the whole
+# kext compiles with every config macro undefined (FIFO=0), which makes mkfifo()
+# return EOPNOTSUPP.  Apply the same header the Apple build uses.
+# Apple: xnu-12377/hfs/core/kext.xcconfig (GCC_PREFIX_HEADER).
+CFLAGS = -include${.CURDIR}/core/kext-config.h \
+	-DPRIVATE=1 -DKERNEL=1 -D__APPLE_API_PRIVATE=1 \
 	-Wno-implicit-int-conversion -Wno-sign-conversion \
 	-I${.CURDIR}/core \
 	-I${ROOT_SOURCE_DIR}/Kernel \
