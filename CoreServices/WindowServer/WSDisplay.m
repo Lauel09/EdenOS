@@ -42,6 +42,12 @@ extern struct CGDisplayMode *CGDisplayModeRetain(struct CGDisplayMode *);
     activeCtx = NULL;
     shmid = 0;
     shmSize = 0;
+    /* CGDirectDisplayID must be a stable, non-zero token that is identical in
+     * CGMainDisplayID() and CGGet*DisplayList().  Apple derives it from the
+     * I/O registry; ravynOS has one framebuffer, so assign a fixed ID here
+     * instead of leaving the ivar uninitialised.  The concrete framebuffer's
+     * -getDisplayID now returns this value. */
+    _ID = 0xf07f0a10;
     _mirrorOf = nil;
     _rotation = 0;
     _primaryDisplay = nil;
