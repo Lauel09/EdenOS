@@ -23,6 +23,11 @@ fi
 # Normalise CR and trailing whitespace so serial-console noise is ignored.
 norm() { tr -d '\r' | sed 's/[[:space:]]*$//'; }
 
+# Machine-readable per-item result, consumed by Y9-m5.sh.  A single failing
+# binary must not be reported as a failure of the other, passing binaries.
+status="$OUT/.y9-cli-status"
+: > "$status"
+
 # extract START END FILE : the block of lines from START to END inclusive.
 extract() {
     awk -v a="$1" -v b="$2" '
@@ -35,19 +40,27 @@ extract() {
 failures=0
 check() {
     item=$1; name=$2; start=$3; end=$4; marker=$5
+    tag=${item%% *}          # e.g. M5-1
     extract "$start" "$end" "$BIN/$name.host.out" > "$OUT/.y9-host-block"
     extract "$start" "$end" "$LOG" > "$OUT/.y9-guest-block"
-    if [ ! -s "$OUT/.y9-guest-block" ]; then
+    if [ ! -s "$OUT/.y9-host-block" ]; then
+        echo "FAIL  $item  (no '$start' line in the HOST reference $name.host.out)"
+        echo "$tag FAIL" >> "$status"
+        failures=$((failures+1))
+    elif [ ! -s "$OUT/.y9-guest-block" ]; then
         echo "FAIL  $item  ($name produced no '$start' line in the guest)"
         echo "      guest diagnostics:"
-        grep -a -iE 'dyld|not loaded|symbol not found|image not found|abort|SIG[A-Z]+' \
+        grep -a -E 'dyld:|Library not loaded|image not found|symbol not found|abort\(|SIG(SEGV|BUS|ABRT|ILL|FPE)|crashed|killed by signal' \
             "$LOG" | tail -5 | sed 's/^/        /'
+        echo "$tag FAIL" >> "$status"
         failures=$((failures+1))
     elif diff -u "$OUT/.y9-host-block" "$OUT/.y9-guest-block" > "$OUT/.y9-diff"; then
         echo "PASS  $item  (guest output byte-identical to host reference)"
+        echo "$tag PASS" >> "$status"
     else
         echo "FAIL  $item  (host vs guest output DIFF)"
         head -20 "$OUT/.y9-diff" | sed 's/^/        /'
+        echo "$tag FAIL" >> "$status"
         failures=$((failures+1))
     fi
     if [ -n "$marker" ]; then
