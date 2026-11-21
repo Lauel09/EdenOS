@@ -1,0 +1,3 @@
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/y2spacesprobe
+echo Y2-SPACES-DONE=$((6*7))
