@@ -8,3 +8,10 @@ to-sysroot: ${PROG}
 	mkdir -p ${SYSROOT_DIR}/usr/bin
 	cp -f ${PROG} ${SYSROOT_DIR}/usr/bin/
 .endif
+
+# FreeBSD-derived Makefiles pin CSTD=c99.  Apple builds text_cmds/file_cmds with
+# Xcode's default GNU C dialect, and Apple's sys/_types/_va_list.h plus clang's
+# stdarg.h both typedef va_list (legal since C11, a -Werror'd warning in c99).
+.if defined(CSTD) && ${CSTD} == "c99"
+CSTD=	gnu17
+.endif

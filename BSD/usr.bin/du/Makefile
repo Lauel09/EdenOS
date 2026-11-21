@@ -1,6 +1,9 @@
 # Ported from Apple open-source file_cmds (du); license retained in sources.
 SUBDIR =
 PROG = du
+# Apple builds file_cmds/du without -Werror; its strtonum/expand_number compat
+# sources have no prototypes in any header.  Same as awk and sw_vers.
+MK_WERROR = no
 SRCS = du.c expand_number.c strtonum.c
 CSTD = c99
 
