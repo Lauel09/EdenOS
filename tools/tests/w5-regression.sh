@@ -13,11 +13,12 @@ cleanup() {
     [ -z "$SLOT" ] || { rm -f "$COORD/$SLOT/owner"; rmdir "$COORD/$SLOT" 2>/dev/null || true; }
 }
 trap cleanup EXIT HUP INT TERM
-until mkdir "$COORD/bootslot.1" 2>/dev/null || mkdir "$COORD/bootslot.2" 2>/dev/null; do
-    sleep 3
-done
-if [ -f "$COORD/bootslot.1/owner" ] 2>/dev/null; then SLOT=bootslot.2; else SLOT=bootslot.1; fi
-echo W5 > "$COORD/$SLOT/owner"
+# Z8: bounded wait with a specific error (the old loop used only slots 1-2
+# and hung forever when coord/ was wrong or both were held).
+SLOT=$(Z8_BOOTSLOT_TIMEOUT=${Z8_BOOTSLOT_TIMEOUT:-1800} \
+       sh "$ROOT/tools/tests/Z8-bootslot.sh" "$COORD" 'W5') || {
+    echo "w5-regression: could not take a bootslot" >&2; exit 2; }
+
 
 rc=0
 sh tools/tests/drawshot.sh out/W5-reg-draw || rc=1

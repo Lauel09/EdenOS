@@ -46,13 +46,10 @@ cleanup() {
     [ -z "$SLOT" ] || { rm -f "$COORD/$SLOT/owner"; rmdir "$COORD/$SLOT" 2>/dev/null || true; }
 }
 trap cleanup EXIT HUP INT TERM
-until mkdir "$COORD/bootslot.1" 2>/dev/null \
-   || mkdir "$COORD/bootslot.2" 2>/dev/null \
-   || mkdir "$COORD/bootslot.3" 2>/dev/null; do sleep 20; done
-for n in 1 2 3; do
-    [ -f "$COORD/bootslot.$n/owner" ] || { SLOT=bootslot.$n; break; }
-done
-echo "Y8 $(date +%s)" > "$COORD/$SLOT/owner"
+SLOT=$(Z8_BOOTSLOT_TIMEOUT=${Z8_BOOTSLOT_TIMEOUT:-1800} \
+       sh "$ROOT/tools/tests/Z8-bootslot.sh" "$COORD" "Y8 $(date +%s)") || {
+    echo "Y8-flake: could not take a bootslot" >&2; exit 2; }
+
 echo "Y8-flake: took $SLOT (stale=$STALE runs=$RUNS)"
 
 # classify OUT -> print one reason, return 0 for a real login, 1 otherwise.

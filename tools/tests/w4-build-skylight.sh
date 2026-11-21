@@ -7,12 +7,18 @@
 # tools/tests/w1-build-appkit.sh.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+# Z8: no bmake here, so carry world's strictness lever explicitly.
+. "$ROOT/tools/tests/Z8-worldflags.sh"
 BUILD=${BUILD:-$ROOT/../build}
 SRCKEY=/Users/ariya/Documents/ravyn-os-test/ravynos
 TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
 SYSROOT=$BUILD/sysroot
 MIN=10.15
+# Z8: each component's Makefile sets MK_WERROR=no, so world builds these with
+# no -Werror; the helper must not be stricter than world.
+SKY_WARN=$(z8_world_warn_flags "$ROOT/Frameworks/SkyLight")
+CG_WARN=$(z8_world_warn_flags "$ROOT/Frameworks/CoreGraphics")
 
 SKY_SRC=$ROOT/Frameworks/SkyLight
 SKY_OBJ=$BUILD$SRCKEY/Frameworks/SkyLight
@@ -24,7 +30,7 @@ SL_INSTALL=/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLi
 mkdir -p "$SKY_OBJ" "$SYSROOT/System/Library/PrivateFrameworks"
 
 echo "W4: compiling SkyLight.c"
-"$TOOLS/clang" -c -g -D__ravynos__ -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
+"$TOOLS/clang" -c $SKY_WARN -g -D__ravynos__ -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
   -I"$SKY_SRC" -I"$ROOT/Frameworks" -I"$ROOT/CoreServices" \
   -o "$SKY_OBJ/SkyLight.o" "$SKY_SRC/SkyLight.c"
 
@@ -63,7 +69,7 @@ cp -cR "$FW" "$SYSROOT/System/Library/Frameworks/SkyLight.framework" 2>/dev/null
   || cp -R "$FW" "$SYSROOT/System/Library/Frameworks/SkyLight.framework"
 
 echo "W4: recompiling CGDirectDisplay.m (Apple-host level table fix)"
-"$TOOLS/clang" -c -g -D__ravynos__ -fblocks -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
+"$TOOLS/clang" -c $CG_WARN -g -D__ravynos__ -fblocks -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
   -I"$ROOT/Frameworks" -I"$ROOT/Frameworks/OpenGL/include" \
   -I"$ROOT/Frameworks/CoreGraphics" -I"$ROOT/Frameworks/Onyx2D" \
   -I"$ROOT/CoreServices" -I"$CG_OBJ" -Wno-implicit-function-declaration \
@@ -71,14 +77,14 @@ echo "W4: recompiling CGDirectDisplay.m (Apple-host level table fix)"
 "$TOOLS/ar" r "$CG_OBJ/libCoreGraphics.a" "$CG_OBJ/CGDirectDisplay.o"
 
 echo "W4: compiling CoreGraphics CGS aliases"
-"$TOOLS/clang" -c -g -D__ravynos__ -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
+"$TOOLS/clang" -c $CG_WARN -g -D__ravynos__ -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
   -I"$ROOT/Frameworks" -I"$ROOT/Frameworks/CoreGraphics" \
   -I"$ROOT/Frameworks/CoreFoundation" -I"$CG_OBJ" \
   -o "$CG_OBJ/CGSSymbols.o" "$ROOT/Frameworks/CoreGraphics/CGSSymbols.c"
 "$TOOLS/ar" r "$CG_OBJ/libCoreGraphics.a" "$CG_OBJ/CGSSymbols.o"
 
 echo "W4: compiling CoreGraphics CGWindow public API"
-"$TOOLS/clang" -c -g -D__ravynos__ -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
+"$TOOLS/clang" -c $CG_WARN -g -D__ravynos__ -pthread -mmacos-version-min=$MIN --sysroot=$SDK \
   -I"$ROOT/Frameworks" -I"$ROOT/Frameworks/CoreGraphics" \
   -I"$ROOT/Frameworks/CoreFoundation" -I"$CG_OBJ" \
   -o "$CG_OBJ/CGWindowInfo.o" "$ROOT/Frameworks/CoreGraphics/CGWindowInfo.m"
