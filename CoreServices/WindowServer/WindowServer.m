@@ -630,6 +630,61 @@ static NSString *_pathForPID(pid_t pid) {
           kill(app.pid, SIGTERM);
 }
 
+/* Z0: draw the single global menu bar.  Apple draws one menu bar spanning the
+ * main display, owned by SystemUIServer, above every normal window.  ravyn
+ * folds that into WindowServer's compositor: the title list arrives via
+ * CODE_MENU_BAR_TITLES (app name first, then each top-level menu title). */
+-(void)drawMenuBarIntoContext:(O2ContextRef)ctx {
+    NSUInteger count = [_menuBarTitles count];
+    if(count == 0)
+        return;
+
+    float fw = _geometry.size.width;
+    float fh = _geometry.size.height;
+    const float barHeight = 24.0f;
+
+    O2ContextSaveGState(ctx);
+    /* Apple's menu bar is a translucent light gray.  Under a plain
+     * framebuffer there is nothing to blur, so use its opaque equivalent. */
+    O2ContextSetRGBFillColor(ctx, 0.95, 0.95, 0.95, 1);
+    O2ContextFillRect(ctx, NSMakeRect(0, fh - barHeight, fw, barHeight));
+    /* one-pixel hairline separating the bar from window content */
+    O2ContextSetRGBFillColor(ctx, 0.55, 0.55, 0.55, 1);
+    O2ContextFillRect(ctx, NSMakeRect(0, fh - barHeight, fw, 1.0f));
+
+    NSGraphicsContext *previous = [NSGraphicsContext currentContext];
+    NSGraphicsContext *gc = [NSGraphicsContext graphicsContextWithGraphicsPort:(CGContextRef)ctx
+                                                                      flipped:NO];
+    [NSGraphicsContext setCurrentContext:gc];
+
+    NSFont *normalFont = [NSFont systemFontOfSize:13.0f];
+    /* Apple renders the app name in the menu bar with a heavier weight.
+     * The bundled Inter family has no bold face, so use Inter-Medium; the
+     * NSFontManager trait conversion would fail and log for Inter-Regular. */
+    NSFont *boldFont = [NSFont fontWithName:@"Inter-Medium" size:13.0f];
+    if(boldFont == nil)
+        boldFont = normalFont;
+    NSColor *ink = [NSColor colorWithCalibratedWhite:0.13f alpha:1.0f];
+    NSDictionary *normalAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+        normalFont, NSFontAttributeName, ink, NSForegroundColorAttributeName, nil];
+    NSDictionary *boldAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+        boldFont, NSFontAttributeName, ink, NSForegroundColorAttributeName, nil];
+
+    CGFloat x = 14.0f;
+    for(NSUInteger i = 0; i < count; ++i) {
+        NSString *title = [_menuBarTitles objectAtIndex:i];
+        NSDictionary *attrs = (i == 0) ? boldAttrs : normalAttrs;
+        NSAttributedString *label = [[NSAttributedString alloc]
+            initWithString:title attributes:attrs];
+        NSSize sz = [label size];
+        [label drawAtPoint:NSMakePoint(x, fh - barHeight + 5.0f)];
+        x += sz.width + 18.0f;
+    }
+
+    [NSGraphicsContext setCurrentContext:previous];
+    O2ContextRestoreGState(ctx);
+}
+
 /*
  * KEEP THIS RUN LOOP EFFICIENT! It is called every frame to render the entire screen contents.
  */
@@ -687,6 +742,8 @@ static NSString *_pathForPID(pid_t pid) {
                     [ctx drawImage:win.surface inRect:win.geometry];
                 }
             }
+            /* Apple's menu bar sits above every normal window. */
+            [self drawMenuBarIntoContext:ctx];
             if(drawProof) {
                 O2ContextSetRGBFillColor(ctx, 1, 0, 1, 1);
                 O2ContextFillRect(ctx, (O2Rect)NSMakeRect(100, 100, 200, 100));
@@ -1815,6 +1872,23 @@ static NSString *_pathForPID(pid_t pid) {
                         memcpy(menuMsg->data, recv->msg.data, recv->msg.len);
                         menuMsg->len = recv->msg.len;
                         WSSendMessage(menuMsg, 100);
+                        break;
+                    }
+                    case CODE_MENU_BAR_TITLES:
+                    {
+                        /* Z0: compact top-level menu titles, newline-separated,
+                         * app name first.  Apple keeps one menu bar for the
+                         * active app in SystemUIServer; ravyn draws it here. */
+                        if(recv->msg.len > 0) {
+                            NSData *barData = [NSData dataWithBytes:recv->msg.data
+                                                            length:recv->msg.len];
+                            NSString *s = [[NSString alloc] initWithData:barData
+                                                    encoding:NSUTF8StringEncoding];
+                            NSArray *parts = [s componentsSeparatedByString:@"\n"];
+                            _menuBarTitles = [parts copy];
+                            _menuBarAppName = ([parts count] > 0) ? [parts objectAtIndex:0] : nil;
+                            NSLog(@"Z0-MENUBAR: app=%@ titles=%@", _menuBarAppName, _menuBarTitles);
+                        }
                         break;
                     }
                     case CODE_ITEM_CLICKED:

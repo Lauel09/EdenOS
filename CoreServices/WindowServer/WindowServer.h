@@ -77,6 +77,11 @@ extern pthread_mutex_t renderLock;
     WSAppRecord *curApp;
     WSWindowRecord *curWindow;
 
+    // Z0: top-level titles of the active app's main menu, for the single
+    // global menu bar (first entry is the app name, rendered bold).
+    NSString *_menuBarAppName;
+    NSArray *_menuBarTitles;
+
     mach_port_name_t _servicePort;
     int _kq;
     kvm_t *kvm;
@@ -106,6 +111,7 @@ extern pthread_mutex_t renderLock;
 -(void)signalQuit;
 -(CGFontRef)titleFont;
 -(NSSize)sizeOfTitleText:(NSString *)title;
+-(void)drawMenuBarIntoContext:(O2ContextRef)ctx;
 -(void)addWindowByLevel:(WSWindowRecord *)window;
 -(void)removeWindowByLevel:(WSWindowRecord *)window;
 -(void)removeWindowFromAllLevels:(WSWindowRecord *)window;

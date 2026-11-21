@@ -867,8 +867,39 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     if(WsAppSend(msg, sizeof(*msg), 1000) != MACH_MSG_SUCCESS)
         NSLog(@"Failed to send menus to WS");
 
+    /* Z0: also send a compact list of the top-level menu titles so
+     * WindowServer can draw the single global menu bar (Apple draws one
+     * menu bar owned by SystemUIServer; ravyn folds that into WS).  The
+     * first title is the app name (setMainMenu: inserts it at index 0),
+     * which Apple renders bold in the menu bar. */
+    NSMutableArray *titles = [NSMutableArray array];
+    NSArray *menuItems = [_mainMenu itemArray];
+    for(NSUInteger mi = 0; mi < [menuItems count]; ++mi) {
+        NSString *t = [[menuItems objectAtIndex:mi] title];
+        if([t length] > 0)
+            [titles addObject:t];
+    }
+    NSString *joined = [titles componentsJoinedByString:@"\n"];
+    NSData *barData = [joined dataUsingEncoding:NSUTF8StringEncoding];
+    Message *barMsg = WsAppMessage();
+    barMsg->header.msgh_remote_port = _wsSvcPort;
+    barMsg->header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, 0);
+    barMsg->header.msgh_id = MSG_ID_INLINE;
+    barMsg->header.msgh_size = sizeof(*barMsg);
+    barMsg->code = CODE_MENU_BAR_TITLES;
+    barMsg->pid = getpid();
+    strncpy(barMsg->bundleID, [bundleID UTF8String], sizeof(barMsg->bundleID));
+    int barLen = MIN([barData length], sizeof(barMsg->data));
+    memcpy(barMsg->data, [barData bytes], barLen);
+    barMsg->len = barLen;
+    if(WsAppSend(barMsg, sizeof(*barMsg), 1000) != MACH_MSG_SUCCESS)
+        NSLog(@"Failed to send menu-bar titles to WS");
+
     [menuCopy release];
-    [d release];
+    /* archivedDataWithRootObject: returns an autoreleased NSData (Foundation
+     * NSKeyedArchiver.m builds it with [NSMutableData data]); releasing it
+     * here over-releases and corrupts the autorelease pool, crashing every
+     * app that sets a main menu when the pool drains at exit. */
 }
 
 - (void)addRecentItem:(NSURL *)url {
