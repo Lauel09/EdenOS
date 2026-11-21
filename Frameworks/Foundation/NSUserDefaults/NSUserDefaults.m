@@ -94,7 +94,9 @@ NSString * const NSUserDefaultsDidChangeNotification=@"NSUserDefaultsDidChangeNo
   NSPersistantDomain *domain;
   
   if(name==nil)
-   name=[NSString stringWithFormat:@"noid.%@",[[NSProcessInfo processInfo] processName]];
+   /* Apple uses the process name verbatim when there is no bundle identifier
+    * (host probe Z3-prefs: Z3-prefs-host.plist, not noid.Z3-prefs-host.plist). */
+   name=[[NSProcessInfo processInfo] processName];
    
   domain=[[[NSPlatform currentPlatform] persistantDomainClass] persistantDomainWithName:name];
 
@@ -340,9 +342,14 @@ static NSUserDefaults* stdUserDefaults = nil;
 
 -(BOOL)synchronize {
    NSMutableDictionary *p = [self persistantDomain];
-   if(p)
-      [p synchronize];
-   return 0;
+   if(p){
+      /* Apple returns YES when the defaults were written, NO on failure.
+       * The persistent domain raises on a failed write.  Host probe:
+       * Z3-prefs sync (host YES, guest previously always NO). */
+      @try { [p synchronize]; }
+      @catch (id exception) { return NO; }
+   }
+   return YES;
 }
 
 -(NSMutableDictionary *)persistantDomain {

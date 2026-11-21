@@ -1,0 +1,112 @@
+#!/bin/bash
+# Z3-parity.sh -- compile Z3-fprobe for host + guest, boot the guest under a
+# shared QEMU bootslot lock, then diff the deterministic `Z3_ value` lines.
+# The host's output is the spec (Apple Foundation).  Usage: Z3-parity.sh [n]
+set -u
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
+COORD=/Users/ariya/Documents/ravyn-os-test/coord
+N=${1:-1}
+OUT=out/Z3-parity-$N
+cd "$ROOT" || exit 2
+
+export SUBDIR=""
+for v in ROOT_BINARY_DIR TARGET_ARCH ARCH_CONFIGS KERNEL_CONFIGS \
+    PROD_VERSION PROD_FAMILY DEVEL DARWIN_VERSION LLVM_VERSION_MAJOR \
+    LLVM_VERSION_MINOR LLVM_VERSION_PATCH LLVM_VERSION PROD_MAJOR PROD_MINOR \
+    PROD_PATCH DARWIN_MAJOR DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN \
+    MACOSX_DEPLOYMENT_TARGET RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch \
+    XNU_SOURCE_DIR KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR \
+    RAVYN_SDKROOT RAVYN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE \
+    MAKEOBJDIRPREFIX TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT \
+    MK_AUTO_OBJ MK_UNIFIED_OBJDIR HOST_CC HOST_CXX HOST_LD; do
+    val=$(env -u SUBDIR bmake -V "$v" 2>/dev/null || true)
+    [ -n "$val" ] && export "$v=$val"
+done
+unset SUBDIR
+
+HOSTBIN=/tmp/Z3-fprobe-host
+echo "Z3: compiling host probe (Apple Foundation = spec)"
+clang -Wno-deprecated-declarations -DZ3_HOST -mmacos-version-min=10.15 -framework Foundation \
+    -o "$HOSTBIN" "$HERE/Z3-fprobe.m" 2>"$HERE/Z3-host-compile.err" || {
+        echo "Z3: HOST COMPILE FAILED"; head -30 "$HERE/Z3-host-compile.err"; exit 2; }
+"$HOSTBIN" > "$HERE/Z3-host.txt" || { echo "Z3: host probe crashed"; exit 2; }
+echo "Z3: host keys: $(grep -c '^Z3_' "$HERE/Z3-host.txt")"
+
+echo "Z3: compiling guest probe"
+"$TOOLS/clang" -Wno-deprecated-declarations -mmacos-version-min=10.15 --sysroot="$RAVYN_SDKROOT" \
+    -F"$SYSROOT_DIR/System/Library/Frameworks" \
+    -o "$SYSROOT_DIR/usr/local/bin/Z3-fprobe" "$HERE/Z3-fprobe.m" \
+    -framework Foundation -lSystem 2>"$HERE/Z3-guest-compile.err" || {
+        echo "Z3: GUEST COMPILE FAILED"; head -40 "$HERE/Z3-guest-compile.err"; exit 2; }
+echo "Z3: guest compiled"
+
+free=$(df -g "$ROOT/.." | awk 'NR==2{print $4}')
+echo "Z3: disk free=${free}GB"
+while [ "${free:-0}" -lt 10 ]; do
+    echo "Z3: disk < 10GB, waiting 300s"; sleep 300
+    free=$(df -g "$ROOT/.." | awk 'NR==2{print $4}')
+done
+if [ "${free:-0}" -lt 20 ]; then
+    echo "Z3: disk < 20GB, cleaning own old boot outputs"
+    rm -rf "$ROOT"/out/Z3-*/root.img "$ROOT"/out/Z3-*/vars.fd \
+           "$ROOT"/out/Z3-*/fat "$ROOT"/out/Z3-*/root
+fi
+
+SLOT=""
+cleanup() {
+    [ -z "$SLOT" ] || { rm -f "$COORD/$SLOT/owner"; rmdir "$COORD/$SLOT" 2>/dev/null || true; }
+}
+trap cleanup EXIT HUP INT TERM
+while true; do
+    for s in 1 2 3; do
+        if mkdir "$COORD/bootslot.$s" 2>/dev/null; then SLOT=bootslot.$s; break 2; fi
+    done
+    echo "Z3: waiting for bootslot"; sleep 20
+done
+echo "Z3 $(date +%s)" > "$COORD/$SLOT/owner"
+echo "Z3: boot in $SLOT -> $OUT"
+
+sh tools/xnu-boot.sh --boot-args -s --fast \
+    --serial-input "$HERE/Z3-serial.txt" \
+    --stop-on '^Z3PROBE-42-DONE' \
+    --secs 600 --out "$OUT" > "$OUT-run.log" 2>&1
+echo "Z3: boot rc=$?"
+
+grep -a '^Z3_' "$OUT/serial.log" 2>/dev/null > "$HERE/Z3-guest.txt" || true
+cleanup; SLOT=""
+echo "Z3: guest keys: $(wc -l < "$HERE/Z3-guest.txt")"
+
+python3 - "$HERE/Z3-host.txt" "$HERE/Z3-guest.txt" <<'PY'
+import sys, collections
+def load(p):
+    d = collections.OrderedDict()
+    try:
+        for line in open(p, encoding='utf-8', errors='replace'):
+            if line.startswith('Z3_'):
+                k, _, v = line.rstrip('\n').partition(' ')
+                d[k] = v
+    except FileNotFoundError:
+        pass
+    return d
+h, g = load(sys.argv[1]), load(sys.argv[2])
+sec = collections.OrderedDict()
+order = []
+for k in list(h.keys()) + [k for k in g if k not in h]:
+    if k in order: continue
+    order.append(k)
+    s = k.split('_')[1] if '_' in k else 'other'
+    a, b = h.get(k, '(missing)'), g.get(k, '(missing)')
+    ok = (a == b)
+    st = sec.setdefault(s, [0,0]); st[1]+=1
+    if ok: st[0]+=1
+    print(('PASS' if ok else 'DIFF') + ' ' + k)
+    if not ok:
+        print('    host: ' + a[:300])
+        print('    guest:' + b[:300])
+print('--- PASS counts per section ---')
+tp=tn=0
+for s,(p,n) in sec.items():
+    print('%s %d/%d' % (s,p,n)); tp+=p; tn+=n
+print('TOTAL %d/%d' % (tp,tn))
+PY

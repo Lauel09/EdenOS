@@ -1,0 +1,2 @@
+mount -uw /
+/usr/local/bin/Z3-fprobe; echo "Z3PROBE-$((6*7))-DONE"

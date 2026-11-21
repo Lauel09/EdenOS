@@ -12,6 +12,11 @@ void NSUnicodeToUppercase(unichar *characters, NSUInteger length);
 void NSUnicodeToLowercase(unichar *characters, NSUInteger length);
 void NSUnicodeToCapitalized(unichar *characters, NSUInteger length);
 
+/* Full (possibly length-changing) Unicode case mapping used by
+ * -[NSString uppercaseString] / -[NSString lowercaseString]. */
+NSUInteger NSUnicodeFullUppercase(const unichar *characters, NSUInteger length, unichar *result);
+NSUInteger NSUnicodeFullLowercase(const unichar *characters, NSUInteger length, unichar *result);
+
 unichar *NSUnicodeFromBytes(const unsigned char *bytes, NSUInteger length, NSUInteger *resultLengthp);
 unichar *NSUnicodeFromBytesUTF16BigEndian(const unsigned char *bytes, NSUInteger length, NSUInteger *resultLengthp);
 unichar *NSUnicodeFromBytesUTF16LittleEndian(const unsigned char *bytes, NSUInteger length, NSUInteger *resultLengthp);
