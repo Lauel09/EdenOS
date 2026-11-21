@@ -60,6 +60,7 @@ __FBSDID("$FreeBSD$");
 
 static void nosig(const char *);
 static void printsignals(FILE *);
+static void printsigname(FILE *, const char *);
 static int signame_to_signum(const char *);
 static void usage(void);
 
@@ -93,7 +94,9 @@ main(int argc, char *argv[])
 				numsig -= 128;
 			if (numsig <= 0 || numsig >= sys_nsig)
 				nosig(*argv);
-			printf("%s\n", sys_signame[numsig]);
+			/* Apple: kill -l N prints the signal name in upper case. */
+			printsigname(stdout, sys_signame[numsig]);
+			putchar('\n');
 			return (0);
 		}
 		printsignals(stdout);
@@ -182,17 +185,26 @@ nosig(const char *name)
 #endif
 }
 
+/* Apple's kill prints signal names in upper case, one per token. */
+static void
+printsigname(FILE *fp, const char *name)
+{
+	for (; *name != '\0'; name++)
+		(void)fputc(toupper((unsigned char)*name), fp);
+}
+
 static void
 printsignals(FILE *fp)
 {
 	int n;
 
+	/* Apple /bin/kill: upper-case names, wrapping at NSIG/2 and NSIG-1. */
 	for (n = 1; n < sys_nsig; n++) {
-		(void)fprintf(fp, "%s", sys_signame[n]);
+		printsigname(fp, sys_signame[n]);
 		if (n == (sys_nsig / 2) || n == (sys_nsig - 1))
-			(void)fprintf(fp, "\n");
+			(void)fputc('\n', fp);
 		else
-			(void)fprintf(fp, " ");
+			(void)fputc(' ', fp);
 	}
 }
 

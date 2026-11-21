@@ -157,7 +157,9 @@ static VAR var[] = {
 #endif /* FIXME */
 	{"ruid", "RUID", NULL, 0, evar, NULL, UIDLEN, EOFF(e_pcred.p_ruid),
 		UINT, UIDFMT},
-	{"ruser", "RUSER", NULL, LJUST|DSIZ, runame, s_runame, USERLEN},
+	/* Y4: Apple ps keeps the USER column at a fixed 16 chars; FreeBSD's
+	 * DSIZ shrinks it to the longest local username (too narrow in-guest). */
+	{"ruser", "RUSER", NULL, LJUST, runame, s_runame, USERLEN},
 	{"sess", "SESS", NULL, 0, evar, NULL, 6, EOFF(e_sess), KPTR, "lx"},
 	{"sig", "PENDING", NULL, 0, pvar, NULL, 8, POFF(p_siglist), INT, "x"},
 #if FIXME
@@ -189,7 +191,7 @@ static VAR var[] = {
 	{"uid", "UID", NULL, 0, evar, NULL, UIDLEN, EOFF(e_ucred.cr_uid),
 		UINT, UIDFMT},
 	{"upr", "UPR", NULL, 0, pvar, NULL, 3, POFF(p_usrpri), CHAR, "d"},
-	{"user", "USER", NULL, LJUST|DSIZ, uname, s_uname, USERLEN},
+	{"user", "USER", NULL, LJUST, uname, s_uname, USERLEN},
 	{"usrpri", "", "upr"},
 	{"utime", "UTIME", NULL, USER, putime, NULL, 9},
 	{"vsize", "", "vsz"},
