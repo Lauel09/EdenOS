@@ -23,6 +23,7 @@
 struct epoll_entry {
 	int fd;
 	uint32_t events;
+	epoll_data_t data;	/* opaque epoll data, preserved across wait */
 };
 
 struct epoll_ctx {
@@ -142,6 +143,7 @@ epoll_ctl(int epfd, int op, int fd, struct epoll_event *event)
 			if (ep->entries[i].fd < 0) {
 				ep->entries[i].fd = fd;
 				ep->entries[i].events = event->events;
+				ep->entries[i].data = event->data;
 				ep->count++;
 				break;
 			}
@@ -178,6 +180,7 @@ epoll_ctl(int epfd, int op, int fd, struct epoll_event *event)
 		for (int i = 0; i < MAX_EPOLL_EVENTS; i++) {
 			if (ep->entries[i].fd == fd) {
 				ep->entries[i].events = event->events;
+				ep->entries[i].data = event->data;
 				found = 1;
 				break;
 			}
@@ -230,10 +233,16 @@ epoll_wait(int epfd, struct epoll_event *events, int maxevents, int timeout)
 	for (int i = 0; i < n; i++) {
 		int fd = kev[i].ident;
 		uint32_t evflags = kq_filter_to_epoll_events(kev[i].filter);
+		epoll_data_t data;
+		data.fd = fd;		/* fallback when the fd is not registered */
 
-		/* Merge with registered events for oneshot/et flags */
+		/* Merge with registered events for oneshot/et flags, and carry the
+		 * opaque data the caller supplied to epoll_ctl() back to it.  Linux
+		 * epoll_wait() returns data verbatim; libinput stores a source
+		 * pointer there and dereferences it in libinput_dispatch(). */
 		for (int j = 0; j < MAX_EPOLL_EVENTS; j++) {
 			if (ep->entries[j].fd == fd) {
+				data = ep->entries[j].data;
 				evflags |= ep->entries[j].events & (EPOLLONESHOT | EPOLLET);
 				break;
 			}
@@ -243,7 +252,7 @@ epoll_wait(int epfd, struct epoll_event *events, int maxevents, int timeout)
 			continue;
 
 		events[nevents].events = evflags;
-		events[nevents].data.fd = fd;
+		events[nevents].data = data;
 		nevents++;
 
 		if (evflags & EPOLLONESHOT) {

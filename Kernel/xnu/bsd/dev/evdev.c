@@ -311,30 +311,46 @@ evdev_write(dev_t dev, struct uio *uio, __unused int ioflag)
 	return 0;
 }
 
+/*
+ * evdev_ioctl - handle the Linux evdev ioctls libevdev/libinput issue.
+ *
+ * Apple: bsd/kern/sys_generic.c ioctl() allocates a kernel buffer
+ * (stkbuf/kalloc), copies any IOC_IN data into it, passes that KERNEL pointer
+ * as `data` to VNOP_IOCTL -> d_ioctl, then copies IOC_OUT data back to the
+ * user after the driver returns.  A d_ioctl therefore writes its results
+ * directly into `data`; using copyout() on it is wrong and fails with EFAULT.
+ * Match that convention here (the same one bsd/dev/fbdev.c fbdev_ioctl uses).
+ */
 static int
 evdev_ioctl(dev_t dev, u_long cmd, caddr_t data,
             __unused int flag, __unused struct proc *p)
 {
-	user_addr_t uptr = (user_addr_t)(uintptr_t)data;
 	int minor_no = minor(dev);
 	int nr = (int)(cmd & 0xff);
 	size_t len = IOCPARM_LEN(cmd);
 	struct evdev_queue *q = &evdev_queues[(minor_no >= 0 && minor_no < EVDEV_NODES) ? minor_no : 0];
-	int version, grab, rep[2], keycode[2];
 	struct evdev_id id;
 	struct evdev_absinfo abs;
 	uint8_t bits[128];
 	const char *str;
-	size_t slen;
-	int error;
+	size_t n;
 
 	if (IOCGROUP(cmd) != 'E')
 		return ENOTTY;
 
+	/* Bound every write to the ioctl's declared parameter size. */
+#define EVDEV_COPY_OUT(src, sz) do { \
+	n = (len < (sz)) ? len : (sz); \
+	memcpy((data), (src), n); \
+} while (0)
+
 	switch (nr) {
 	case 0x01: /* EVIOCGVERSION */
-		version = EVDEV_EVENT_VERSION;
-		return copyout(&version, uptr, sizeof(version));
+		{
+			int version = EVDEV_EVENT_VERSION;
+			EVDEV_COPY_OUT(&version, sizeof(version));
+		}
+		return 0;
 
 	case 0x02: /* EVIOCGID */
 		memset(&id, 0, sizeof(id));
@@ -342,45 +358,60 @@ evdev_ioctl(dev_t dev, u_long cmd, caddr_t data,
 		id.vendor = 0x1;
 		id.product = (uint16_t)(minor_no + 1);
 		id.version = 1;
-		return copyout(&id, uptr, sizeof(id));
+		EVDEV_COPY_OUT(&id, sizeof(id));
+		return 0;
 
 	case 0x03: /* EVIOCGREP / EVIOCSREP */
 		if ((cmd & IOC_IN) == 0) {
-			rep[0] = q->rep[0];
-			rep[1] = q->rep[1];
-			return copyout(rep, uptr, sizeof(rep));
+			int rep[2] = { q->rep[0], q->rep[1] };
+			EVDEV_COPY_OUT(rep, sizeof(rep));
+			return 0;
 		}
-		if ((error = copyin(uptr, rep, sizeof(rep))) != 0)
-			return error;
-		q->rep[0] = rep[0];
-		q->rep[1] = rep[1];
+		{
+			int rep[2] = { 0, 0 };
+			if (len >= sizeof(rep))
+				memcpy(rep, data, sizeof(rep));
+			q->rep[0] = rep[0];
+			q->rep[1] = rep[1];
+		}
 		return 0;
 
 	case 0x04: /* EVIOCGKEYCODE / EVIOCSKEYCODE */
-		memset(keycode, 0, sizeof(keycode));
-		return copyout(keycode, uptr,
-		    (len < sizeof(keycode)) ? len : sizeof(keycode));
+		memset(bits, 0, sizeof(bits));
+		EVDEV_COPY_OUT(bits, sizeof(bits));
+		return 0;
 
 	case 0x06: /* EVIOCGNAME(len) */
 		str = (minor_no == EVDEV_KEYBOARD) ?
 		    "ravynOS Virtual Keyboard" : "ravynOS Virtual Mouse";
-		slen = strlen(str) + 1;
-		return copyout(str, uptr, (len < slen) ? len : slen);
+		n = strlen(str) + 1;
+		if (len < n)
+			n = len;
+		if (n > 0)
+			memcpy(data, str, n);
+		return 0;
 
 	case 0x07: /* EVIOCGPHYS(len) */
 		str = (minor_no == EVDEV_KEYBOARD) ?
 		    "ravynos/input/event0" : "ravynos/input/event1";
-		slen = strlen(str) + 1;
-		return copyout(str, uptr, (len < slen) ? len : slen);
+		n = strlen(str) + 1;
+		if (len < n)
+			n = len;
+		if (n > 0)
+			memcpy(data, str, n);
+		return 0;
 
 	case 0x08: /* EVIOCGUNIQ(len) */
-		return copyout("", uptr, (len < 1) ? len : 1);
+		if (len > 0)
+			*(char *)data = '\0';
+		return 0;
 
 	case 0x09: /* EVIOCGPROP(len) */
 		memset(bits, 0, sizeof(bits));
 		if (minor_no == EVDEV_MOUSE)
 			evdev_setbit(bits, sizeof(bits), EVDEV_INPUT_PROP_POINTER);
-		return copyout(bits, uptr, (len < sizeof(bits)) ? len : sizeof(bits));
+		EVDEV_COPY_OUT(bits, sizeof(bits));
+		return 0;
 
 	case 0x20 + EVDEV_EV_SYN: /* EVIOCGBIT(EV_SYN, len) */
 		memset(bits, 0, sizeof(bits));
@@ -388,7 +419,8 @@ evdev_ioctl(dev_t dev, u_long cmd, caddr_t data,
 		evdev_setbit(bits, sizeof(bits), EVDEV_SYN_CONFIG);
 		evdev_setbit(bits, sizeof(bits), EVDEV_SYN_MT_REPORT);
 		evdev_setbit(bits, sizeof(bits), EVDEV_SYN_DROPPED);
-		return copyout(bits, uptr, (len < sizeof(bits)) ? len : sizeof(bits));
+		EVDEV_COPY_OUT(bits, sizeof(bits));
+		return 0;
 
 	case 0x20 + EVDEV_EV_KEY: /* EVIOCGBIT(EV_KEY, len) */
 		memset(bits, 0, sizeof(bits));
@@ -401,7 +433,8 @@ evdev_ioctl(dev_t dev, u_long cmd, caddr_t data,
 			for (unsigned k = EVDEV_BTN_LEFT; k <= EVDEV_BTN_EXTRA; k++)
 				evdev_setbit(bits, sizeof(bits), k);
 		}
-		return copyout(bits, uptr, (len < sizeof(bits)) ? len : sizeof(bits));
+		EVDEV_COPY_OUT(bits, sizeof(bits));
+		return 0;
 
 	case 0x20 + EVDEV_EV_REL: /* EVIOCGBIT(EV_REL, len) */
 		memset(bits, 0, sizeof(bits));
@@ -409,13 +442,15 @@ evdev_ioctl(dev_t dev, u_long cmd, caddr_t data,
 			evdev_setbit(bits, sizeof(bits), EVDEV_REL_X);
 			evdev_setbit(bits, sizeof(bits), EVDEV_REL_Y);
 		}
-		return copyout(bits, uptr, (len < sizeof(bits)) ? len : sizeof(bits));
+		EVDEV_COPY_OUT(bits, sizeof(bits));
+		return 0;
 
 	case 0x20 + EVDEV_EV_REP: /* EVIOCGBIT(EV_REP, len) */
 		memset(bits, 0, sizeof(bits));
 		evdev_setbit(bits, sizeof(bits), EVDEV_REP_PERIOD);
 		evdev_setbit(bits, sizeof(bits), EVDEV_REP_COUNT);
-		return copyout(bits, uptr, (len < sizeof(bits)) ? len : sizeof(bits));
+		EVDEV_COPY_OUT(bits, sizeof(bits));
+		return 0;
 
 	case 0x18: /* EVIOCGKEY(len) */
 	case 0x19: /* EVIOCGLED(len) */
@@ -423,25 +458,30 @@ evdev_ioctl(dev_t dev, u_long cmd, caddr_t data,
 	case 0x1b: /* EVIOCGSW(len) */
 	case 0x0a: /* EVIOCGMTSLOTS(len) */
 		memset(bits, 0, sizeof(bits));
-		return copyout(bits, uptr, (len < sizeof(bits)) ? len : sizeof(bits));
+		EVDEV_COPY_OUT(bits, sizeof(bits));
+		return 0;
 
 	default:
 		if (nr >= 0x20 && nr < 0x40) { /* other EVIOCGBIT(ev, len) */
 			memset(bits, 0, sizeof(bits));
-			return copyout(bits, uptr, (len < sizeof(bits)) ? len : sizeof(bits));
+			EVDEV_COPY_OUT(bits, sizeof(bits));
+			return 0;
 		}
 		if (nr >= 0x40 && nr < 0x80) { /* EVIOCGABS(abs) */
 			memset(&abs, 0, sizeof(abs));
 			abs.minimum = 0;
 			abs.maximum = (nr == 0x40) ? 1279 : 799;
-			return copyout(&abs, uptr, sizeof(abs));
+			EVDEV_COPY_OUT(&abs, sizeof(abs));
+			return 0;
 		}
 		if (nr == 0x90) { /* EVIOCGRAB */
-			if ((error = copyin(uptr, &grab, sizeof(grab))) != 0)
-				return error;
+			int grab = 0;
+			if (len >= sizeof(grab))
+				memcpy(&grab, data, sizeof(grab));
 			q->grabbed = grab ? 1 : 0;
 			return 0;
 		}
 		return ENOTTY;
 	}
+#undef EVDEV_COPY_OUT
 }

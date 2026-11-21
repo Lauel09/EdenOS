@@ -165,7 +165,7 @@ static inline void utf16_to_utf8(unichar ch, char *buf) {
     if(logLevel > WS_INFO)
         NSLog(@"input event: device %s type %d",
         libinput_device_get_name(libinput_event_get_device(event)), etype);
-    
+
     struct mach_event me;
     memset(&me, 0, sizeof(struct mach_event));
 
@@ -291,7 +291,16 @@ static inline void utf16_to_utf8(unichar ch, char *buf) {
         case LIBINPUT_EVENT_NONE:
             return;
 
-        case LIBINPUT_EVENT_DEVICE_ADDED:
+        case LIBINPUT_EVENT_DEVICE_ADDED: {
+            struct libinput_device *dev = libinput_event_get_device(event);
+            NSLog(@"Input event: DEVICE_ADDED name=%s keyboard=%d pointer=%d",
+                dev ? libinput_device_get_name(dev) : "(unknown)",
+                dev ? libinput_device_has_capability(dev,
+                    LIBINPUT_DEVICE_CAP_KEYBOARD) : 0,
+                dev ? libinput_device_has_capability(dev,
+                    LIBINPUT_DEVICE_CAP_POINTER) : 0);
+            break;
+        }
         case LIBINPUT_EVENT_DEVICE_REMOVED:
         case LIBINPUT_EVENT_TOUCH_DOWN:
         case LIBINPUT_EVENT_TOUCH_UP:
