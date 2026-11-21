@@ -57,6 +57,9 @@ double clipTo(double val, double min, double max);
  * never matched what macOS reports.  The table below is the evdev->kVK
  * projection of tools/tests/w2-keymap.h (itself derived from Events.h and
  * linux/input-event-codes.h); keep them in sync.
+ *
+ * Returns 0xFFFF when there is no kVK for the evdev code, so callers can
+ * distinguish "unmapped" from kVK_ANSI_A (0x00).  Apple: HIToolbox/Events.h.
  */
 static inline uint16_t
 w2_evdev_to_kvk(uint32_t evdev)
@@ -80,7 +83,7 @@ w2_evdev_to_kvk(uint32_t evdev)
 	for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++)
 		if (map[i].evdev == evdev)
 			return map[i].kvk;
-	return 0;
+	return 0xFFFF;
 }
 
 @interface NSObject(WSInput)

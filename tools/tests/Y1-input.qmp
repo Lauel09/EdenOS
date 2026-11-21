@@ -1,0 +1,65 @@
+# Y1 combined input probe: wait for the app, activate its window, then type
+# keys, click (single and double), and scroll the wheel.
+wait-serial W2KEYAPP-READY 300
+sleep 1
+# Move the pointer into the app window and click to activate the app.
+rel x -341
+rel y 137
+sleep 0.3
+btn left down
+sleep 0.2
+btn left up
+sleep 1
+# Keys: a, Shift+a, Return, Left.
+key a
+sleep 0.2
+key-up a
+sleep 0.4
+key shift
+sleep 0.2
+key a
+sleep 0.2
+key-up a
+sleep 0.2
+key-up shift
+sleep 0.4
+key ret
+sleep 0.2
+key-up ret
+sleep 0.4
+key left
+sleep 0.2
+key-up left
+sleep 0.6
+# Single click (clickCount 1).
+btn left down
+sleep 0.2
+btn left up
+sleep 1.2
+# Double click (clickCount 2): two downs within the 1s doubleClickInterval.
+btn left down
+sleep 0.15
+btn left up
+sleep 0.15
+btn left down
+sleep 0.15
+btn left up
+sleep 0.6
+# Wheel: up, down, up, down.  QEMU InputButton names use wheel-up/wheel-down;
+# qmp-input.py's btn action needs an explicit down/up third argument.
+btn wheel-up down
+sleep 0.1
+btn wheel-up up
+sleep 0.2
+btn wheel-down down
+sleep 0.1
+btn wheel-down up
+sleep 0.2
+btn wheel-up down
+sleep 0.1
+btn wheel-up up
+sleep 0.2
+btn wheel-down down
+sleep 0.1
+btn wheel-down up
+sleep 3
