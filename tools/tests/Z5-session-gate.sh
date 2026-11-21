@@ -8,7 +8,9 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 cd "$ROOT" || exit 2
 OUT=${1:-out/Z5-session}
 # Install the edited loader into this worktree's private sysroot.  The merger
-# build installs it via BSD/libexec/getty/Makefile.
+# build installs it via BSD/libexec/getty/Makefile.  Make the target writable
+# first: a prior gate run leaves it 0555.
+chmod u+w "$ROOT/../build/sysroot/usr/libexec/ravyn-loadagents" 2>/dev/null || true
 cp BSD/libexec/ravyn-loadagents "$ROOT/../build/sysroot/usr/libexec/ravyn-loadagents"
 chmod 0555 "$ROOT/../build/sysroot/usr/libexec/ravyn-loadagents"
 
