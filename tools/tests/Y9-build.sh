@@ -70,7 +70,10 @@ if [ -f "$HERE/Y9-host-appkit.m" ]; then
 fi
 
 # ---- 4. third-party program built from source (lua) ----------------------
-if [ -f "$HERE/Y9-lua-src/Makefile" ]; then
+# Y9-build-lua.sh extracts the vendored official tarball into Y9-lua-5.4.6/
+# itself; guarding on a stale "Y9-lua-src/Makefile" silently skipped lua in
+# sprint 5, so y9lua was never staged and the scoreboard mis-scored items 1/2.
+if [ -f "$HERE/Y9-lua-5.4.6.tar.gz" ]; then
     sh "$HERE/Y9-build-lua.sh" || { echo "Y9-build: FAIL building lua" >&2; exit 1; }
     built=$((built+1))
 fi

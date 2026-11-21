@@ -22,6 +22,8 @@ fi
 
 echo "Y9-app-gate: out=$OUT"
 blocked=0
+status="$OUT/.y9-app-status"
+: > "$status"
 
 report_blockers() {
     echo "      exact guest diagnostics:"
@@ -36,17 +38,21 @@ report_blockers() {
 if ! tr -d '\r' < "$LOG" | grep -q -F 'Y9APP-WINDOW-OK'; then
     echo "BLOCKED  M5-3  host-built Cocoa app never reached Y9APP-WINDOW-OK"
     report_blockers
+    echo "M5-3 BLOCKED" >> "$status"
     blocked=$((blocked+1))
 elif [ ! -f "$PPM" ]; then
     echo "BLOCKED  M5-3  app reached WINDOW-OK but no screendump was captured"
+    echo "M5-3 BLOCKED" >> "$status"
     blocked=$((blocked+1))
 elif ! python3 "$ROOT/tools/fbcheck.py" "$PPM" \
         --expect 500,340,120,120=00ff00:0.8; then
     echo "BLOCKED  M5-3  screendump lacks the app's green NSView pixels"
     report_blockers
+    echo "M5-3 BLOCKED" >> "$status"
     blocked=$((blocked+1))
 else
     echo "PASS  M5-3  host-built AppKit window visible in guest framebuffer"
+    echo "M5-3 PASS" >> "$status"
 fi
 
 if tr -d '\r' < "$LOG" | grep -q -F 'Y9APP-ALL-DONE-45'; then
