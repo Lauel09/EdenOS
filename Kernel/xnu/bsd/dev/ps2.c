@@ -158,6 +158,41 @@ SYSCTL_INT(_kern, OID_AUTO, ps2_events, CTLFLAG_RD | CTLFLAG_LOCKED,
 SYSCTL_INT(_kern, OID_AUTO, ps2_mouse_events, CTLFLAG_RD | CTLFLAG_LOCKED,
     &ps2_mouse_events, 0, "PS/2 mouse packets decoded");
 
+/*
+ * IOHIDFamily step 1 (sprint-1 design note): one IOHIDDevice-style nub per
+ * i8042 port.  struct ps2_hid_nub mirrors the minimum IOHIDDevice surface --
+ * a primary usage page/usage and a handleReport() callback.  This step only
+ * publishes the nubs and feeds each decoded report to handleReport(); the
+ * evdev event stream is unchanged.  Apple: IOKit/hid/IOHIDDevice.h,
+ * Generic Desktop usage page 0x01, Keyboard 0x06 / Pointer 0x02.
+ */
+struct ps2_hid_nub {
+	const char *name;
+	uint16_t usage_page;
+	uint16_t usage;
+	uint32_t reports;
+	uint8_t last_report[8];
+	uint32_t last_len;
+};
+static struct ps2_hid_nub ps2_hid_nubs[2] = {
+	{ "PS/2 Keyboard", 0x01, 0x06, 0, {0}, 0 },
+	{ "PS/2 Mouse",    0x01, 0x02, 0, {0}, 0 },
+};
+SYSCTL_INT(_kern, OID_AUTO, ps2_hid_kbd_reports, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &ps2_hid_nubs[0].reports, 0, "IOHID-style keyboard handleReport calls");
+SYSCTL_INT(_kern, OID_AUTO, ps2_hid_mouse_reports, CTLFLAG_RD | CTLFLAG_LOCKED,
+    &ps2_hid_nubs[1].reports, 0, "IOHID-style mouse handleReport calls");
+
+static void
+ps2_hid_handle_report(struct ps2_hid_nub *nub, const uint8_t *data, uint32_t len)
+{
+	nub->reports++;
+	nub->last_len = (len < sizeof(nub->last_report)) ? len :
+	    (uint32_t)sizeof(nub->last_report);
+	for (uint32_t i = 0; i < nub->last_len; i++)
+		nub->last_report[i] = data[i];
+}
+
 static void
 ps2_wait_input(void)
 {
@@ -304,6 +339,10 @@ ps2_key(uint8_t set1, int extended)
 		    "ps2: first key decoded (set1 0x%02x ext %d) -> evdev key 0x%02x",
 		    set1, extended, code);
 	}
+	{
+		uint8_t report[2] = { (uint8_t)code, (uint8_t)value };
+		ps2_hid_handle_report(&ps2_hid_nubs[0], report, sizeof(report));
+	}
 	evdev_inject(0 /* keyboard */, EVDEV_EV_KEY, code, value);
 	evdev_inject_syn(0);
 
@@ -399,6 +438,7 @@ ps2_mouse_byte(uint8_t byte)
 		if (dw)
 			evdev_inject(1, EVDEV_EV_REL, EVDEV_REL_WHEEL, dw);
 	}
+	ps2_hid_handle_report(&ps2_hid_nubs[1], mouse_packet, mouse_pkt_len);
 	evdev_inject_syn(1);
 	ps2_mouse_events++;
 }
