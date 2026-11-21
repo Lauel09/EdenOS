@@ -306,6 +306,7 @@ STATIC int sysctl_loadavg(struct sysctl_oid *oidp, void *arg1, int arg2, struct 
 STATIC int sysctl_vm_toggle_address_reuse(struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_req *req);
 STATIC int sysctl_swapusage(struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_req *req);
 STATIC int fetch_process_cputype( proc_t cur_proc, int *name, u_int namelen, cpu_type_t *cputype);
+STATIC int sysctl_sysctl_translated(struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_req *req);
 STATIC int sysctl_sysctl_native(struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_req *req);
 STATIC int sysctl_sysctl_cputype(struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_req *req);
 STATIC int sysctl_safeboot(struct sysctl_oid *oidp, void *arg1, int arg2, struct sysctl_req *req);
@@ -3368,6 +3369,22 @@ out:
 	return error;
 }
 
+/*
+ * Apple: xnu bsd/kern/kern_sysctl.c sysctl_sysctl_translated() -- a
+ * CTLTYPE_INT sysctl that reports proc_is_translated(req->p).  ravynOS has no
+ * Rosetta, so no process is ever translated; report 0 like an untranslated
+ * native process on the host.  Keep the name/type/size ABI regardless.
+ */
+STATIC int
+sysctl_sysctl_translated(__unused struct sysctl_oid *oidp, __unused void *arg1,
+    __unused int arg2, struct sysctl_req *req)
+{
+	int res = 0;
+	return SYSCTL_OUT(req, &res, sizeof(res));
+}
+SYSCTL_PROC(_sysctl, OID_AUTO, proc_translated, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED,
+    0, 0, sysctl_sysctl_translated, "I", "proc_translated");
+
 STATIC int
 sysctl_sysctl_native(__unused struct sysctl_oid *oidp, void *arg1, int arg2,
     struct sysctl_req *req)
@@ -3383,7 +3400,8 @@ sysctl_sysctl_native(__unused struct sysctl_oid *oidp, void *arg1, int arg2,
 	}
 	return SYSCTL_OUT(req, &res, sizeof(res));
 }
-SYSCTL_PROC(_sysctl, OID_AUTO, proc_native, CTLTYPE_NODE | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_sysctl_native, "I", "proc_native");
+/* Apple: xnu kern_sysctl.c uses CTLTYPE_INT for proc_native (host: kind=2). */
+SYSCTL_PROC(_sysctl, OID_AUTO, proc_native, CTLTYPE_INT | CTLFLAG_RD | CTLFLAG_LOCKED, 0, 0, sysctl_sysctl_native, "I", "proc_native");
 
 STATIC int
 sysctl_sysctl_cputype(__unused struct sysctl_oid *oidp, void *arg1, int arg2,
