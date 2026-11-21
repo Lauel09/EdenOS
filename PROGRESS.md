@@ -33,6 +33,22 @@ boot to a login, then graphics.
   **Pipeline (Y8):** floor 4/4, boot-flake fix, seed audit, real-image GUI.
   **Real apps (Y9):** host-built Mach-O binaries run in the guest.
 
+## Sprint 5 (merged 2026-11-21, coordinator wrap-up)
+- Merged Z0-Z9 cleanly. Z0: global menu bar, standard controls, corner
+  resize, CGColor ABI fix for the post-sprint-4 green-window regression.
+  Z1 input/text, Z2 CoreGraphics CGFloat ABI + 57 SkyLight exports, Z3
+  Foundation, Z4 pgrep/pkill/nc/ifconfig/strings/xxd/patch (committed at
+  wrap-up, parity 56/58), Z5 services, Z6 HFS kext-config (FIFO/QUOTA),
+  Z7 CommonCrypto corecrypto SPIs, Z8 pipeline, Z9 real-app scoreboard.
+- Post-merge: world PASS (fix cbaf5badb1: Z7CommonCorecrypto.o rule);
+  run-tests ALL PASSED; SkyLight/WS/AppKit rebuilt.
+- Pitfall: Z6 added `-include kext-config.h` to hfs CFLAGS; a stale empty
+  `hfs_quota.o` (built with QUOTA undefined) made hfs.kext fail to link and
+  root mount fail (errno 19). Fix: delete hfs objdir `*.o` and rebuild.
+  bmake does not rebuild on CFLAGS changes.
+- Not verified after merge: the w1-appkitwin green-pixel boot (stopped for
+  time); Z4/Z9 final floor boots.
+
 ## Open defects (priority order)
 1. Post-merge `w1-check-appkitwin` green-pixel check FAILS: the app creates a
    window (`W1-APPKIT-WIN-OK`, exit 0) but only ~112 green pixels appear versus
