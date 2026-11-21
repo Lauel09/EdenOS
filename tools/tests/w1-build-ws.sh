@@ -4,11 +4,15 @@
 # without dragging in the Developer/Frameworks rebuild.  Run from the worktree.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+# Z8: WS has no bmake here; derive its strictness from its own Makefile.
+. "$ROOT/tools/tests/Z8-worldflags.sh"
 BUILD=${BUILD:-$ROOT/../build}
 TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
 SYSROOT=$BUILD/sysroot
 WS_SRC=$ROOT/CoreServices/WindowServer
+# WindowServer/Makefile sets MK_WERROR=no, so world builds without -Werror.
+WORLD_WARN_FLAGS=$(z8_world_warn_flags "$WS_SRC")
 WS_OBJ=$BUILD$ROOT/CoreServices/WindowServer/ws.obj
 # Objdirs in the cloned build are keyed by the ORIGINAL source path.
 SRCKEY=/Users/ariya/Documents/ravyn-os-test/ravynos
@@ -21,7 +25,8 @@ CFLAGS="-fobjc-arc -fobjc-exceptions -g -D__WSRPC -D__ravynos__ -pthread \
  -I$WS_SRC -I$WS_SRC/libinput/src -I$WS_SRC/libinput/include \
  -I$ROOT/Frameworks -I$WS_SRC/libxkbcommon/include \
  -I$ROOT/CoreServices -I$ROOT/Frameworks/Foundation/Headers \
- -I$BUILD$ROOT/Frameworks/AppKit/hdr -Wno-nullability-completeness"
+ -I$BUILD$ROOT/Frameworks/AppKit/hdr -Wno-nullability-completeness \
+ $WORLD_WARN_FLAGS"
 
 mkdir -p "$WS_OBJ"
 for f in main WindowServer WSInput WSDisplay BSDFramebuffer WSAppRecord WSWindowRecord; do

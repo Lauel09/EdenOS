@@ -3,6 +3,8 @@
 # PRIVATE build dir.  Objdirs are keyed by the original source path.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+# Z8: no bmake here, so carry world's strictness lever explicitly.
+. "$ROOT/tools/tests/Z8-worldflags.sh"
 BUILD=$ROOT/../build
 SRCKEY=/Users/ariya/Documents/ravyn-os-test/ravynos
 TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
@@ -16,9 +18,12 @@ IFLAGS="-I$ROOT/Frameworks -I$ROOT/Frameworks/AppKit/Headers -I$ROOT/Frameworks/
  -I$ROOT/Frameworks/CoreText/fontconfig/include \
  -I$ROOT/Frameworks/CoreText/fontconfig/fontconfig -I$OBJ/hdr"
 
+# Z8: AppKit's Makefile sets MK_WERROR=no, so world compiles these without
+# -Werror; match it instead of being uniformly (and wrongly) strict.
+WORLD_WARN_FLAGS=$(z8_world_warn_flags "$ROOT/Frameworks/AppKit")
 for src in NSApplication NSDisplay NSWindow NSThemeFrame NSBitmapImageRep NSView NSFont KTFont_FT; do
   echo "W1: compiling $src.m into private objdir"
-  "$TOOLS/clang" -c -fobjc-exceptions -g -D__ravynos__ -D_BuildingFramework \
+  "$TOOLS/clang" -c $WORLD_WARN_FLAGS -fobjc-exceptions -g -D__ravynos__ -D_BuildingFramework \
     -DFREETYPE_PRESENT -pthread -mmacos-version-min=10.15 --sysroot=$SDK \
     $IFLAGS -o "$OBJ/$src.o" "$ROOT/Frameworks/AppKit/$src.m"
 done
