@@ -27,6 +27,13 @@ export CC="$TOOLS/clang"
 export CXX="$TOOLS/clang++"
 export LD="$TOOLS/ld64"
 export HOST_LD="$TOOLS/ld64"
+# bsd.lib.mk also builds a versioned liblaunch.0.0.dylib; with the SHLIB_*
+# version vars unset it emits "-compatibility_version .0" and a
+# "-flat_namespace" link that modern ld64 rejects.  Each Makefile carries its
+# own real -current_version/-compatibility_version in LDFLAGS, and the
+# sysroot copy is the plain libX.dylib, so suppress bsd.lib.mk's extra
+# versioned copy by exporting an empty SHLIB_FULLVERSION.
+export SHLIB_FULLVERSION=
 # Keep OBJROOT/MAKEOBJDIRPREFIX pointing at the private build's original-path
 # objdir tree (symlinked in the private build, see handoff).
 # The first full build deleted the seeded macOS libSystem TBD stubs after
@@ -38,4 +45,4 @@ for t in libSystem.tbd libSystem.B.tbd; do
     [ -f "$SDK_LIB/$t" ] || cp -f "$BTD/$t" "$SDK_LIB/$t"
 done
 cd "$ROOT/Libraries/Libsystem"
-exec env -u SUBDIR bmake -j3 all
+exec env -u SUBDIR bmake -j2 all
