@@ -42,6 +42,7 @@ SRCS = \
 	posix1e/acl_translate.c \
 	stdtime/getdate.c \
 	stdtime/timezone_unix03.c \
+	stdlib/strtonum.c \
 	stdio/xprintf_all_in_one.c \
 	stdio/xprintf_comp.c \
 	stdio/xprintf_domain.c \
