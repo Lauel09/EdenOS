@@ -48,14 +48,38 @@ XNU_BOOT_FAST=1 sh "$HERE/Y9-boot.sh" m5-app \
 sh "$HERE/Y9-app-gate.sh" "$APP"
 app_rc=$?
 
+# Per-item results: one failing binary must not mislabel the other binaries.
+item_result() {
+    grep -F "$2 " "$1/$3" 2>/dev/null | awk 'NR==1{print $2}'
+}
+r1=$(item_result "$CLI" M5-1 .y9-cli-status); r1=${r1:-FAIL}
+r2=$(item_result "$CLI" M5-2 .y9-cli-status); r2=${r2:-FAIL}
+r3=$(item_result "$APP" M5-3 .y9-app-status); r3=${r3:-BLOCKED}
+r4=$(item_result "$CLI" M5-4 .y9-cli-status); r4=${r4:-FAIL}
+
 echo ""
 echo "==================== M5 SCOREBOARD ===================="
 printf '%-26s %-8s %s\n' "TEST" "RESULT" "OUT DIR / EVIDENCE"
-printf '%-26s %-8s %s\n' "M5-1 plain C CLI"      "$([ $cli_rc -eq 0 ] && echo PASS || echo FAIL)" "$CLI"
-printf '%-26s %-8s %s\n' "M5-2 CoreFoundation"   "$([ $cli_rc -eq 0 ] && echo PASS || echo FAIL)" "$CLI"
-printf '%-26s %-8s %s\n' "M5-3 AppKit .app"      "$([ $app_rc -eq 0 ] && echo PASS || echo BLOCKED)" "$APP"
-printf '%-26s %-8s %s\n' "M5-4 third-party lua"  "$([ $cli_rc -eq 0 ] && echo PASS || echo FAIL)" "$CLI"
+printf '%-26s %-8s %s\n' "M5-1 plain C CLI"      "$r1" "$CLI"
+printf '%-26s %-8s %s\n' "M5-2 CoreFoundation"   "$r2" "$CLI"
+printf '%-26s %-8s %s\n' "M5-3 AppKit .app"      "$r3" "$APP"
+printf '%-26s %-8s %s\n' "M5-4 third-party lua"  "$r4" "$CLI"
 echo "======================================================="
+
+# Gate requires the table *with changes since sprint 4*.
+base="$HERE/Y9-s4-baseline.txt"
+echo "Changes since sprint 4 (baseline $base):"
+for pair in "M5-1 $r1" "M5-2 $r2" "M5-3 $r3" "M5-4 $r4"; do
+    set -- $pair
+    tag=$1; now=$2
+    was=$(grep -F "$tag " "$base" 2>/dev/null | awk 'NR==1{print $2}')
+    was=${was:-UNKNOWN}
+    if [ "$now" = "$was" ]; then
+        printf '  %-6s %s (unchanged)\n' "$tag" "$now"
+    else
+        printf '  %-6s %s -> %s\n' "$tag" "$was" "$now"
+    fi
+done
 
 # The scoreboard is informative: it exits 0 if the CLI batch passed, since
 # the AppKit blockers are independently routed to their owning lanes.
