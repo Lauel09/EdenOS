@@ -23,6 +23,7 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/NSEvent.h>
 #include <libudev.h>
+#include <pthread.h>
 #include <libinput.h>
 #include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
@@ -47,6 +48,25 @@ const static struct libinput_interface interface = {
 };
 
 double clipTo(double val, double min, double max);
+
+/*
+ * Snapshot of a held key used to synthesise Apple-style autorepeat.
+ *
+ * libinput deliberately disables kernel autorepeat (EVIOCSREP {0,0}) and
+ * never emits repeated key events, so the compositor must generate them.
+ * Apple: IOHIDFamily/IOHIDSystem/IOHIDSystem.cpp (EV_DEFAULTINITIALREPEAT,
+ * EV_DEFAULTKEYREPEAT); host probe: NXKeyRepeatThreshold()=0.500000s and
+ * NXKeyRepeatInterval()=0.083333s (1/12 s) on the reference Mac.
+ */
+struct z1_repeat_key {
+    uint32_t evdev;
+    uint32_t code;
+    uint16_t kvk;
+    uint32_t keycode;
+    uint8_t  chars[8];
+    uint8_t  charsIg[8];
+    uint64_t generation;
+};
 
 /*
  * w2_evdev_to_kvk - Linux evdev keycode -> macOS virtual keycode (kVK_*).
@@ -102,6 +122,21 @@ w2_evdev_to_kvk(uint32_t evdev)
     struct xkb_state *xkb_state_unmodified;
     uint32_t keyRepeatDelay;
 
+    /* Z1 autorepeat: repeatKey.evdev == 0 means no key is being held.
+     * All fields except currentMods are protected by repeatLock.
+     * currentMods is an atomic so the repeat thread can read the latest
+     * modifier state without touching the main thread's xkb_state. */
+    struct z1_repeat_key repeatKey;
+    pthread_mutex_t repeatLock;
+    NSThread *repeatThread;
+    NSObject *repeatTarget;      // not retained; WindowServer lives for the process
+    uint64_t repeatGeneration;
+    uint32_t currentMods;
+
+    /* Z1: modifier state tracked from evdev codes (the shared libxkbcommon
+     * stub cannot answer modifier queries).  NSEventModifierFlags values. */
+    uint32_t z1Mods;
+
     NSRect geometry; // size of the active screen
     double pointerX;
     double pointerY;
@@ -116,10 +151,13 @@ w2_evdev_to_kvk(uint32_t evdev)
 -(void)setDebugLevel:(int)level;
 -(void)setKeymap;
 -(unsigned int)modifierFlagsForState:(struct xkb_state *)state;
+-(void)updateModifiersForEvdev:(uint32_t)evdev pressed:(BOOL)pressed;
 -(NSPoint)pointerPos;
 -(NSPoint)setPointerPos:(NSPoint)pos;
 -(void)setGeometry:(NSRect)geom;
 -(int)fileDescriptor;
+-(void)startRepeatForKey:(const struct z1_repeat_key *)key target:(NSObject *)target;
+-(void)stopRepeatForEvdev:(uint32_t)evdev;
 
 @end
 
