@@ -1,0 +1,3 @@
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/y2cgfprobe
+echo Y2-CGFLOAT-DONE=$((6*7))

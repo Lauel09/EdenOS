@@ -9,12 +9,36 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreGraphics/CoreGraphicsExport.h>
 #import <CoreFoundation/CFBase.h>
 #include <stdbool.h>
+#include <float.h>
 #include <math.h>
 
-typedef float CGFloat;
+/* Apple: SDK CoreGraphics/CGBase.h -- CGFloat is double when __LP64__, float
+   otherwise.  A real 64-bit Mac binary passes CGPoint/CGSize/CGRect as four
+   doubles, so the old float typedef garbled every geometry argument. */
+#ifndef CF_DEFINES_CG_TYPES
+#if defined(__LP64__) && __LP64__
+#define CGFLOAT_TYPE double
+#define CGFLOAT_IS_DOUBLE 1
+#define CGFLOAT_MIN DBL_MIN
+#define CGFLOAT_MAX DBL_MAX
+#define CGFLOAT_EPSILON DBL_EPSILON
+#else
+#define CGFLOAT_TYPE float
+#define CGFLOAT_IS_DOUBLE 0
 #define CGFLOAT_MIN FLT_MIN
 #define CGFLOAT_MAX FLT_MAX
+#define CGFLOAT_EPSILON FLT_EPSILON
+#endif
+
+typedef CGFLOAT_TYPE CGFloat;
+#define CGFLOAT_DEFINED 1
+#endif /* CF_DEFINES_CG_TYPES */
+
+#if defined(CGFLOAT_IS_DOUBLE) && CGFLOAT_IS_DOUBLE
+#define CGFLOAT_SCAN "%lg"
+#else
 #define CGFLOAT_SCAN "%g"
+#endif
 
 typedef struct CGPoint {
     CGFloat x;
