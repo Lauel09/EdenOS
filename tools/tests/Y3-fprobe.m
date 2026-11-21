@@ -29,6 +29,7 @@
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSNumberFormatter.h>
 #import <Foundation/NSDecimalNumber.h>
+#import <Foundation/NSPropertyList.h>
 #endif
 
 /* Apple's NSURL resource keys are string constants; declare locally so the
@@ -143,8 +144,10 @@ int main(void) {
     @try {
         NSDictionary *d = [NSDictionary dictionaryWithObject:@"v" forKey:@"k"];
         NSData *arch = [NSKeyedArchiver archivedDataWithRootObject:d];
-        id un = [NSKeyedUnarchiver unarchiveObjectWithData:arch];
-        outn("keyed", un);
+        @try {
+            id un = [NSKeyedUnarchiver unarchiveObjectWithData:arch];
+            outn("keyed", un);
+        } @catch (id e2) { outc("keyed", exc(e2)); }
     } @catch (id e) { outc("keyed", exc(e)); }
 
     /* --- item 2: NSNotificationCenter / KVO --- */
