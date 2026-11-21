@@ -1,0 +1,16 @@
+# Y5 combined services probe (items 2/3/4), typed into the root login shell.
+root
+sleep 5
+echo Y5ALL-$((6*7))
+logger -p user.notice -t y5probe Y5LOGGERPROBE42
+notifyutil -w org.ravyn.y5wait > /tmp/y5-notify-wait.out 2>&1 &
+sleep 1
+notifyutil -p org.ravyn.y5wait
+sleep 2
+cat /tmp/y5-notify-wait.out
+launchctl list org.ravyn.y5agent
+echo Y5ALLLISTR=$?
+cat /tmp/y5-agent-ran
+grep Y5LOGGERPROBE42 /var/log/system.log
+echo Y5ALLLOGRE=$?
+echo Y5ALLEND-$((6*7))

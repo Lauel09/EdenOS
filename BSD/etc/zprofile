@@ -5,3 +5,8 @@ export PATH
 export GREP_COLORS='ms=01;36:mc=01;31:sl=:cx=:fn=38:ln=32:bn=32:se=36'
 export LSCOLORS='gxfxcxcxDxCxHeDeDgHg'
 bindkey -e
+
+# Y5: load per-user LaunchAgents at login (Apple: launchd(8) FILES lists
+# /Library/LaunchAgents and ~/Library/LaunchAgents).  ravyn's launchd has no
+# per-user instance/dir watcher yet; the loader is idempotent per UID.
+/usr/libexec/ravyn-loadagents >/dev/null 2>&1
