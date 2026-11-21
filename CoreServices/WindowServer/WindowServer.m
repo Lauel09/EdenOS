@@ -1513,12 +1513,26 @@ static NSString *_pathForPID(pid_t pid) {
     struct wsRPCSimple *data = msg->data;
     int ret = kCGErrorIllegalArgument;
     WSDisplay *display = [self displayWithID:data->val1];
+    double x, y;
+
+    if(display) {
+        /* Apple's message layout: display ID, then x, then y. */
+        x = data->val2;
+        y = data->val3;
+    } else {
+        /* The ravyn CoreGraphics client packs {x, y} into val1/val2 with no
+         * display ID; accept that layout on the single framebuffer display
+         * so CGWarpMouseCursorPosition() can place the pointer in a title bar. */
+        display = fb;
+        x = data->val1;
+        y = data->val2;
+    }
 
     if(display) {
         ret = kCGErrorSuccess;
         CGRect bounds = [display geometry];
-        double x = clipTo(data->val2, bounds.origin.x, bounds.size.width);
-        double y = clipTo(data->val3, bounds.origin.y, bounds.size.height);
+        x = clipTo(x, bounds.origin.x, bounds.size.width);
+        y = clipTo(y, bounds.origin.y, bounds.size.height);
         [input setPointerPos:NSMakePoint(x, y)];
     }
 
