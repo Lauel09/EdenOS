@@ -143,6 +143,9 @@ jobs:
           tools/macbuild.sh --target-arch x86_64 \
             --log "$TMPDIR/gui-world.log" 2>&1 | tee "$TMPDIR/gui-world.console.log"
 
+      - name: Seed-header audit after clean world (Y8 next step 2)
+        run: tools/tests/Y8-seedaudit.sh
+
       - name: Rebuild GUI components (world skips SkyLight/AppKit/WS)
         run: |
           set -eu

@@ -78,6 +78,11 @@ jobs:
         run: tools/pipeline-selftest.sh --no-qemu -q
       - name: Full portable test suite
         run: tools/tests/run-tests.sh
+      - name: Z8 pipeline gates (bounded lock waits, GUI CI wiring)
+        # Both are host-side: no QEMU and no build tree required.
+        run: |
+          sh tools/tests/Z8-lockwait-gate.sh
+          sh tools/tests/Z8-ciguigate.sh
 
   image:
     # Manual only: `push` runs the structure job above, never an image build.
