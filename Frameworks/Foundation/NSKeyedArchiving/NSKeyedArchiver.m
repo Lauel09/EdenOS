@@ -68,7 +68,8 @@ static NSMapTable *_globalNameToClass=NULL;
    
    _objectToUid=NSCreateMapTable(objectToUidKeyCb,NSObjectMapValueCallBacks,0);
 
-   // FIXME: should be binary format per Apple's docs but we don't support writing that yet
+   // Apple writes binary by default; keep XML until CF's private keyed-UID
+   // type round-trips through W5CFToFoundation (see Z3-keyed arch_head DIFF).
    _outputFormat=NSPropertyListXMLFormat_v1_0;
    return self;
 }

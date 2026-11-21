@@ -45,7 +45,13 @@ static id W5CFToFoundation(CFTypeRef cf) {
         CFDictionaryGetKeysAndValues(dict, keys, vals);
         NSMutableDictionary *result = [NSMutableDictionary dictionaryWithCapacity:count];
         for (CFIndex i = 0; i < count; i++) {
-            id key = W5CFToFoundation(keys[i]);
+            /* Keep the original CFString as a toll-free-bridged NSString key.
+             * This Foundation's NSMutableDictionary_CF hashes keys with
+             * CFHash/CFEqual; converting a CFString to a GNUstep NSString
+             * makes -objectForKey:@"$top" miss the entry even though
+             * -keyEnumerator still prints it.  Apple: CFDictionary key
+             * callbacks; host probe Z3-keyed top/objects_n. */
+            id key = (id)keys[i];
             id value = W5CFToFoundation(vals[i]);
             if (key != nil && value != nil) [result setObject:value forKey:key];
         }

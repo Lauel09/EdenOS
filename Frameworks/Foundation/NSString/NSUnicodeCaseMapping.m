@@ -14,6 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 // in every ravyn sysroot; use its UChar (UTF-16) mapping directly instead of
 // the ASCII-only stub (host probe: X5-fprobe S1_upper / S1_lower).
 #include <unicode/uchar.h>
+#include <unicode/ustring.h>
 
 // Unicode 1.1.5
 
@@ -719,6 +720,30 @@ void NSUnicodeToLowercase(unichar *characters,NSUInteger length) {
 
    for(i=0;i<length;i++)
     characters[i]=_toLowerCase(characters[i]);
+}
+
+/* Apple's -[NSString uppercaseString]/lowercaseString use *full* Unicode case
+ * mappings, which may change the number of UTF-16 code units ("ß" -> "SS",
+ * "ﬁ" -> "FI", "İ" -> "i" + U+0307).  The simple in-place mappers above are
+ * kept for case-insensitive comparison (where the length must not change).
+ * ICU is CoreFoundation's case engine and ships in every ravyn sysroot.
+ * Host probe: Z3-fprobe up_sharp_s / up_ligature / lo_I_dot. */
+NSUInteger NSUnicodeFullUppercase(const unichar *src,NSUInteger length,unichar *dst) {
+    UErrorCode status=U_ZERO_ERROR;
+    int32_t n=u_strToUpper((UChar *)dst,(int32_t)(length*4+4),
+                           (const UChar *)src,(int32_t)length,NULL,&status);
+    if(U_FAILURE(status) || n<0)
+     return length;
+    return (NSUInteger)n;
+}
+
+NSUInteger NSUnicodeFullLowercase(const unichar *src,NSUInteger length,unichar *dst) {
+    UErrorCode status=U_ZERO_ERROR;
+    int32_t n=u_strToLower((UChar *)dst,(int32_t)(length*4+4),
+                           (const UChar *)src,(int32_t)length,NULL,&status);
+    if(U_FAILURE(status) || n<0)
+     return length;
+    return (NSUInteger)n;
 }
 
 
