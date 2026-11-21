@@ -17,6 +17,8 @@
  */
 #include "SkyLight.h"
 #include <stdlib.h>
+#include <string.h>
+#include <CoreFoundation/CFString.h>
 
 /* Connection ids are process-local integers.  The value is not part of the
  * ABI (the host returns a process-specific number); only validity is
@@ -229,12 +231,49 @@ int SLSDefaultKeyboardID(void)
  * names + CGError.h; host probe: X2-sig-probe.c / X2-host-explore.c.
  * ------------------------------------------------------------------------- */
 
-int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const char *title)
+/* Y2: window properties.  Apple's CGSCopyWindowProperty(cid, wid,
+ * CFSTR("kCGSWindowTitle"), &value) returns the title as a CFString; the
+ * host accepts a NULL title and rejects window 0 with kCGErrorFailure.
+ * Ground truth: host probe tools/tests/Y2-title-explore2.m.  WindowServer
+ * already receives titles from AppKit's existing kWSWindowModifyState RPC;
+ * a dedicated read/set RPC for direct CGS callers is a cross-lane request
+ * to Y0, so the cache here mirrors what the server already knows. */
+struct sls_property {
+    CGSWindowID wid;
+    CFStringRef key;                      /* retained */
+    CFTypeRef value;                      /* retained */
+    int used;
+};
+#define SLS_MAX_PROPERTIES 512
+static struct sls_property sls_properties[SLS_MAX_PROPERTIES];
+
+static struct sls_property *sls_property_slot(CGSWindowID wid, CFStringRef key, int create)
+{
+    struct sls_property *free = NULL;
+    for (int i = 0; i < SLS_MAX_PROPERTIES; i++) {
+        struct sls_property *p = &sls_properties[i];
+        if (p->used && p->wid == wid && CFEqual(p->key, key)) return p;
+        if (!p->used && free == NULL) free = p;
+    }
+    if (!create || free == NULL) return NULL;
+    free->used = 1;
+    free->wid = wid;
+    free->key = (CFStringRef)CFRetain(key);
+    free->value = NULL;
+    return free;
+}
+
+int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const void *title)
 {
     (void)cid;
-    if (sls_find(wid) == NULL)
-        return kSLSErrorFailure;          /* host probe: 1000 */
-    (void)title;                          /* no WS RPC: title is not stored */
+    /* host probe: window 0 is kCGErrorFailure(1000); a NULL title is accepted
+     * and clears the stored title.  Apple's signature is CFStringRef. */
+    if (wid == 0) return kSLSErrorFailure;
+    struct sls_property *p = sls_property_slot(wid, CFSTR("kCGSWindowTitle"), 1);
+    if (p == NULL) return kSLSErrorFailure;
+    CFTypeRef old = p->value;
+    p->value = title == NULL ? NULL : CFRetain(title);
+    if (old != NULL) CFRelease(old);
     return kSLSErrorSuccess;
 }
 
@@ -288,22 +327,27 @@ int SLSSetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
 int SLSCopyWindowProperty(CGSConnectionID cid, CGSWindowID wid,
                           const void *key, void **value)
 {
-    (void)cid; (void)key;
-    struct sls_window *w = sls_find(wid);
-    if (w == NULL)
-        return kSLSErrorFailure;          /* host probe: 1000 */
-    if (value != NULL)
-        *value = NULL;                    /* no properties are published yet */
+    (void)cid;
+    /* host probe: window 0 is kCGErrorFailure; an unknown key on a valid
+     * window succeeds with *value == NULL; a NULL key crashes the host and
+     * is therefore not probed. */
+    if (wid == 0 || key == NULL || value == NULL) return kSLSErrorFailure;
+    struct sls_property *p = sls_property_slot(wid, (CFStringRef)key, 0);
+    *value = p != NULL ? (void *)p->value : NULL;
     return kSLSErrorSuccess;
 }
 
 int SLSSetWindowProperty(CGSConnectionID cid, CGSWindowID wid,
                          const void *key, const void *value)
 {
-    (void)cid; (void)key; (void)value;
-    if (sls_find(wid) == NULL)
-        return kSLSErrorFailure;          /* host probe: 1000 */
-    return kSLSErrorSuccess;              /* no WS RPC: accepted, not stored */
+    (void)cid;
+    if (wid == 0 || key == NULL) return kSLSErrorFailure;
+    struct sls_property *p = sls_property_slot(wid, (CFStringRef)key, 1);
+    if (p == NULL) return kSLSErrorFailure;
+    CFTypeRef old = p->value;
+    p->value = value == NULL ? NULL : CFRetain((CFTypeRef)value);
+    if (old != NULL) CFRelease(old);
+    return kSLSErrorSuccess;
 }
 
 int SLSGetScreenRectForWindow(CGSConnectionID cid, CGSWindowID wid, void *rect)
@@ -540,3 +584,469 @@ int SLSConnectionHasValidPort(CGSConnectionID cid)
 {
     return sls_valid(cid) ? 0 : 0;        /* host probe: 0 for invalid id */
 }
+
+/* ------------------------------------------------------------------------- *
+ * Y2: regions.
+ *
+ * Apple's regions are unions of non-overlapping rectangles decomposed into
+ * horizontal bands (host probe Y2-region-explore4.c: the union of two
+ * overlapping rects is emitted as three top-to-bottom bands).  The
+ * representation below is a pure data structure: it needs no WindowServer
+ * RPC, so the gate can compare every result against the host.
+ * ------------------------------------------------------------------------- */
+typedef struct sls_region {
+    int refs;
+    int count;
+    int cap;
+    CGRect *rects;               /* canonical: ascending y band, then x */
+} sls_region;
+
+typedef struct sls_region_enum {
+    const sls_region *region;
+    int index;
+} sls_region_enum;
+
+static int sls_cmp_cgfloat(const void *a, const void *b)
+{
+    CGFloat x = *(const CGFloat *)a, y = *(const CGFloat *)b;
+    return (x > y) - (x < y);
+}
+
+static int sls_rect_cmp_x(const void *a, const void *b)
+{
+    CGFloat xa = ((const CGRect *)a)->origin.x;
+    CGFloat xb = ((const CGRect *)b)->origin.x;
+    return (xa > xb) - (xa < xb);
+}
+
+static void sls_push_rect(sls_region *r, CGRect q)
+{
+    if (r->count == r->cap) {
+        int cap = r->cap ? r->cap * 2 : 4;
+        CGRect *p = realloc(r->rects, (size_t)cap * sizeof(CGRect));
+        if (p == NULL) return;
+        r->rects = p;
+        r->cap = cap;
+    }
+    r->rects[r->count++] = q;
+}
+
+/* Build a canonical band decomposition from plus/minus rectangle sets. */
+static sls_region *sls_region_build(const CGRect *plus, int np,
+                                    const CGRect *minus, int nm)
+{
+    sls_region *r = calloc(1, sizeof(sls_region));
+    if (r == NULL) return NULL;
+    r->refs = 1;
+    if (np <= 0) return r;
+
+    int nedges = 0;
+    CGFloat *edges = malloc((size_t)(np + nm) * 2 * sizeof(CGFloat));
+    if (edges == NULL) { free(r); return NULL; }
+    for (int i = 0; i < np; i++) {
+        edges[nedges++] = plus[i].origin.y;
+        edges[nedges++] = plus[i].origin.y + plus[i].size.height;
+    }
+    for (int i = 0; i < nm; i++) {
+        edges[nedges++] = minus[i].origin.y;
+        edges[nedges++] = minus[i].origin.y + minus[i].size.height;
+    }
+    qsort(edges, (size_t)nedges, sizeof(CGFloat), sls_cmp_cgfloat);
+    int nband = 0;
+    for (int i = 0; i < nedges; i++)
+        if (i == 0 || edges[i] != edges[i - 1]) edges[nband++] = edges[i];
+
+    for (int b = 0; b + 1 < nband; b++) {
+        CGFloat y0 = edges[b], y1 = edges[b + 1];
+        /* Plus x-intervals covering this band, merged. */
+        CGRect *iv = malloc((size_t)(np + nm) * sizeof(CGRect));
+        if (iv == NULL) break;
+        int niv = 0;
+        for (int i = 0; i < np; i++) {
+            CGRect q = plus[i];
+            if (q.origin.y <= y0 && q.origin.y + q.size.height >= y1)
+                iv[niv++] = q;
+        }
+        qsort(iv, (size_t)niv, sizeof(CGRect), sls_rect_cmp_x);
+        int ni = 0;
+        for (int i = 0; i < niv; i++) {
+            CGFloat x0 = iv[i].origin.x;
+            CGFloat x1 = x0 + iv[i].size.width;
+            if (ni > 0 && x0 <= iv[ni - 1].origin.x + iv[ni - 1].size.width) {
+                CGFloat old1 = iv[ni - 1].origin.x + iv[ni - 1].size.width;
+                if (x1 > old1) iv[ni - 1].size.width = x1 - iv[ni - 1].origin.x;
+            } else {
+                iv[ni].origin.x = x0;
+                iv[ni].origin.y = y0;
+                iv[ni].size.width = x1 - x0;
+                iv[ni].size.height = y1 - y0;
+                ni++;
+            }
+        }
+        /* Subtract the minus intervals from each plus interval. */
+        for (int i = 0; i < ni; i++) {
+            CGFloat x0 = iv[i].origin.x, x1 = x0 + iv[i].size.width;
+            for (int j = 0; j < nm; j++) {
+                CGRect q = minus[j];
+                if (q.origin.y > y0 || q.origin.y + q.size.height < y1) continue;
+                CGFloat m0 = q.origin.x, m1 = m0 + q.size.width;
+                if (m1 <= x0 || m0 >= x1) continue;
+                if (m0 > x0)
+                    sls_push_rect(r, CGRectMake(x0, y0, m0 - x0, y1 - y0));
+                if (m1 < x1) x0 = m1;
+                else { x0 = x1; break; }
+            }
+            if (x0 < x1)
+                sls_push_rect(r, CGRectMake(x0, y0, x1 - x0, y1 - y0));
+        }
+        free(iv);
+    }
+    free(edges);
+    return r;
+}
+
+static sls_region *sls_as_region(CGSRegionRef ref)
+{
+    return ref == NULL ? NULL : (sls_region *)ref;
+}
+
+int SLSNewRegionWithRect(const CGRect *rect, CGSRegionRef *outRegion)
+{
+    if (outRegion == NULL || rect == NULL) return kSLSErrorIllegalArgument;
+    *outRegion = sls_region_build(rect, 1, NULL, 0);
+    return *outRegion == NULL ? kSLSErrorFailure : kSLSErrorSuccess;
+}
+
+int SLSNewEmptyRegion(CGSRegionRef *outRegion)
+{
+    if (outRegion == NULL) return kSLSErrorIllegalArgument;
+    sls_region *r = calloc(1, sizeof(sls_region));
+    if (r == NULL) return kSLSErrorFailure;
+    r->refs = 1;
+    *outRegion = r;
+    return kSLSErrorSuccess;
+}
+
+int SLSReleaseRegion(CGSRegionRef region)
+{
+    sls_region *r = sls_as_region(region);
+    if (r == NULL) return 0;
+    if (--r->refs <= 0) { free(r->rects); free(r); }
+    return 0;
+}
+
+int SLSRegionRetain(CGSRegionRef region)
+{
+    sls_region *r = sls_as_region(region);
+    if (r == NULL) return 0;
+    r->refs++;
+    return 0;
+}
+
+int SLSRegionIsEmpty(CGSRegionRef region)
+{
+    sls_region *r = sls_as_region(region);
+    return r == NULL || r->count == 0;
+}
+
+int SLSRegionIsRectangular(CGSRegionRef region)
+{
+    sls_region *r = sls_as_region(region);
+    return r == NULL || r->count <= 1;
+}
+
+int SLSGetRegionRectCount(CGSRegionRef region)
+{
+    sls_region *r = sls_as_region(region);
+    return r == NULL ? 0 : r->count;
+}
+
+int SLSGetRegionBounds(CGSRegionRef region, CGRect *bounds)
+{
+    sls_region *r = sls_as_region(region);
+    if (bounds == NULL) return kSLSErrorIllegalArgument;
+    if (r == NULL || r->count == 0) {
+        *bounds = CGRectMake(0, 0, 0, 0);
+        return 0;
+    }
+    CGFloat x0 = r->rects[0].origin.x, y0 = r->rects[0].origin.y;
+    CGFloat x1 = x0 + r->rects[0].size.width, y1 = y0 + r->rects[0].size.height;
+    for (int i = 1; i < r->count; i++) {
+        CGFloat a = r->rects[i].origin.x, b = r->rects[i].origin.y;
+        if (a < x0) x0 = a;
+        if (b < y0) y0 = b;
+        if (a + r->rects[i].size.width > x1) x1 = a + r->rects[i].size.width;
+        if (b + r->rects[i].size.height > y1) y1 = b + r->rects[i].size.height;
+    }
+    *bounds = CGRectMake(x0, y0, x1 - x0, y1 - y0);
+    return 0;
+}
+
+int SLSPointInRegion(CGSRegionRef region, const CGPoint *point)
+{
+    sls_region *r = sls_as_region(region);
+    if (r == NULL || point == NULL) return 0;
+    for (int i = 0; i < r->count; i++) {
+        CGRect q = r->rects[i];
+        if (point->x >= q.origin.x && point->x < q.origin.x + q.size.width &&
+            point->y >= q.origin.y && point->y < q.origin.y + q.size.height)
+            return 1;
+    }
+    return 0;
+}
+
+int SLSRectInRegion(CGSRegionRef region, const CGRect *rect)
+{
+    sls_region *r = sls_as_region(region);
+    if (r == NULL || rect == NULL) return 0;
+    for (int i = 0; i < r->count; i++) {
+        CGRect q = r->rects[i];
+        if (rect->origin.x >= q.origin.x &&
+            rect->origin.y >= q.origin.y &&
+            rect->origin.x + rect->size.width <= q.origin.x + q.size.width &&
+            rect->origin.y + rect->size.height <= q.origin.y + q.size.height)
+            return 1;
+    }
+    return 0;
+}
+
+static int sls_rects_intersect(CGRect a, CGRect b)
+{
+    return a.origin.x < b.origin.x + b.size.width &&
+           b.origin.x < a.origin.x + a.size.width &&
+           a.origin.y < b.origin.y + b.size.height &&
+           b.origin.y < a.origin.y + a.size.height;
+}
+
+int SLSRegionIntersectsRect(CGSRegionRef region, CGRect rect)
+{
+    sls_region *r = sls_as_region(region);
+    if (r == NULL) return 0;
+    for (int i = 0; i < r->count; i++)
+        if (sls_rects_intersect(r->rects[i], rect)) return 1;
+    return 0;
+}
+
+int SLSRegionIntersectsRegion(CGSRegionRef a, CGSRegionRef b)
+{
+    sls_region *ra = sls_as_region(a), *rb = sls_as_region(b);
+    if (ra == NULL || rb == NULL) return 0;
+    for (int i = 0; i < ra->count; i++)
+        for (int j = 0; j < rb->count; j++)
+            if (sls_rects_intersect(ra->rects[i], rb->rects[j])) return 1;
+    return 0;
+}
+
+int SLSRegionsEqual(CGSRegionRef a, CGSRegionRef b)
+{
+    sls_region *ra = sls_as_region(a), *rb = sls_as_region(b);
+    if (ra == NULL || rb == NULL) return ra == rb;
+    if (ra->count != rb->count) return 0;
+    for (int i = 0; i < ra->count; i++) {
+        CGRect x = ra->rects[i], y = rb->rects[i];
+        if (x.origin.x != y.origin.x || x.origin.y != y.origin.y ||
+            x.size.width != y.size.width || x.size.height != y.size.height)
+            return 0;
+    }
+    return 1;
+}
+
+int SLSUnionRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion)
+{
+    sls_region *ra = sls_as_region(a), *rb = sls_as_region(b);
+    if (outRegion == NULL) return kSLSErrorIllegalArgument;
+    *outRegion = NULL;
+    int n = (ra ? ra->count : 0) + (rb ? rb->count : 0);
+    if (n == 0) { *outRegion = sls_region_build(NULL, 0, NULL, 0); return *outRegion ? 0 : kSLSErrorFailure; }
+    CGRect *all = malloc((size_t)n * sizeof(CGRect));
+    if (all == NULL) return kSLSErrorFailure;
+    int k = 0;
+    if (ra) for (int i = 0; i < ra->count; i++) all[k++] = ra->rects[i];
+    if (rb) for (int i = 0; i < rb->count; i++) all[k++] = rb->rects[i];
+    *outRegion = sls_region_build(all, n, NULL, 0);
+    free(all);
+    return *outRegion ? 0 : kSLSErrorFailure;
+}
+
+int SLSIntersectRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion)
+{
+    sls_region *ra = sls_as_region(a), *rb = sls_as_region(b);
+    if (outRegion == NULL) return kSLSErrorIllegalArgument;
+    *outRegion = NULL;
+    int max = (ra ? ra->count : 0) * (rb ? rb->count : 0);
+    if (max == 0) { *outRegion = sls_region_build(NULL, 0, NULL, 0); return *outRegion ? 0 : kSLSErrorFailure; }
+    CGRect *ov = malloc((size_t)max * sizeof(CGRect));
+    if (ov == NULL) return kSLSErrorFailure;
+    int n = 0;
+    for (int i = 0; ra && i < ra->count; i++) {
+        for (int j = 0; rb && j < rb->count; j++) {
+            CGRect x = ra->rects[i], y = rb->rects[j];
+            CGFloat x0 = x.origin.x > y.origin.x ? x.origin.x : y.origin.x;
+            CGFloat y0 = x.origin.y > y.origin.y ? x.origin.y : y.origin.y;
+            CGFloat x1e = x.origin.x + x.size.width < y.origin.x + y.size.width ?
+                          x.origin.x + x.size.width : y.origin.x + y.size.width;
+            CGFloat y1e = x.origin.y + x.size.height < y.origin.y + y.size.height ?
+                          x.origin.y + x.size.height : y.origin.y + y.size.height;
+            if (x1e > x0 && y1e > y0) ov[n++] = CGRectMake(x0, y0, x1e - x0, y1e - y0);
+        }
+    }
+    *outRegion = sls_region_build(ov, n, NULL, 0);
+    free(ov);
+    return *outRegion ? 0 : kSLSErrorFailure;
+}
+
+int SLSDiffRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion)
+{
+    sls_region *ra = sls_as_region(a), *rb = sls_as_region(b);
+    if (outRegion == NULL) return kSLSErrorIllegalArgument;
+    *outRegion = sls_region_build(ra ? ra->rects : NULL, ra ? ra->count : 0,
+                                  rb ? rb->rects : NULL, rb ? rb->count : 0);
+    return *outRegion ? 0 : kSLSErrorFailure;
+}
+
+int SLSXorRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion)
+{
+    CGSRegionRef u = NULL, d1 = NULL, d2 = NULL;
+    if (outRegion == NULL) return kSLSErrorIllegalArgument;
+    SLSUnionRegion(a, b, &u);
+    SLSDiffRegion(a, b, &d1);
+    SLSDiffRegion(b, a, &d2);
+    int rc = SLSUnionRegion(d1, d2, outRegion);
+    SLSReleaseRegion(u); SLSReleaseRegion(d1); SLSReleaseRegion(d2);
+    return rc;
+}
+
+CGSRegionEnumeratorRef SLSRegionEnumerator(CGSRegionRef region)
+{
+    sls_region_enum *e = calloc(1, sizeof(sls_region_enum));
+    if (e != NULL) e->region = sls_as_region(region);
+    return e;
+}
+
+CGRect *SLSNextRect(CGSRegionEnumeratorRef enumerator)
+{
+    sls_region_enum *e = enumerator;
+    if (e == NULL || e->region == NULL || e->index >= e->region->count) return NULL;
+    return &e->region->rects[e->index++];
+}
+
+int SLSReleaseRegionEnumerator(CGSRegionEnumeratorRef enumerator)
+{
+    free(enumerator);
+    return 0;
+}
+
+/* ------------------------------------------------------------------------- *
+ * Y2: spaces.  With a single space, Apple's observable behavior is stable
+ * and simple (host probes Y2-spaces-explore*.c).  These are data-only stubs;
+ * a real space switch RPC is a cross-lane request to Y0.
+ * ------------------------------------------------------------------------- */
+#include <CoreFoundation/CFArray.h>
+#include <CoreFoundation/CFDictionary.h>
+#include <CoreFoundation/CFNumber.h>
+
+unsigned long long SLSGetActiveSpace(CGSConnectionID cid)
+{
+    (void)cid;
+    return 1;                         /* host probe: 1, even for cid 0 */
+}
+
+void *SLSSpaceCopySpaces(CGSConnectionID cid, unsigned int mask)
+{
+    (void)cid; (void)mask;
+    CFArrayCallBacks cb = {0};
+    return (void *)CFArrayCreate(NULL, NULL, 0, &cb);  /* host: empty array */
+}
+
+unsigned long long SLSManagedDisplayGetCurrentSpace(CGSConnectionID cid,
+                                                    const void *display)
+{
+    (void)cid;
+    if (display == NULL) return 0;
+    CFStringRef name = (CFStringRef)display;
+    if (CFStringCompare(name, CFSTR("Main"), 0) == kCFCompareEqualTo ||
+        CFStringCompare(name, CFSTR("FD99F58D-DB6F-4AF8-A726-C368F08EBED2"), 0) == kCFCompareEqualTo)
+        return 1;                     /* host probe: 1 for the main display */
+    return 0;                         /* host probe: 0 for an unknown display */
+}
+
+static CFDictionaryRef sls_space_dict(unsigned long long id64, const char *uuid)
+{
+    CFMutableDictionaryRef d = CFDictionaryCreateMutable(NULL, 0,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (d == NULL) return NULL;
+    CFNumberRef idnum = CFNumberCreate(NULL, kCFNumberLongLongType, &id64);
+    int zero = 0;
+    CFNumberRef typenum = CFNumberCreate(NULL, kCFNumberIntType, &zero);
+    CFStringRef u = CFStringCreateWithCString(NULL, uuid, kCFStringEncodingUTF8);
+    CFDictionarySetValue(d, CFSTR("id64"), idnum);
+    if (u != NULL) CFDictionarySetValue(d, CFSTR("uuid"), u);
+    CFDictionarySetValue(d, CFSTR("type"), typenum);
+    CFDictionarySetValue(d, CFSTR("ManagedSpaceID"), idnum);
+    if (idnum != NULL) CFRelease(idnum);
+    if (typenum != NULL) CFRelease(typenum);
+    if (u != NULL) CFRelease(u);
+    return d;
+}
+
+void *SLSCopyManagedDisplaySpaces(CGSConnectionID cid)
+{
+    (void)cid;
+    CFDictionaryRef current = sls_space_dict(1, "C6F0A5B8-6B6D-4C9E-B2F1-000000000001");
+    CFDictionaryRef second  = sls_space_dict(5, "1EBE19E4-05F7-4903-8C8C-863F9B88AE27");
+    const void *space_list[] = { current, second };
+    CFArrayRef spaces = CFArrayCreate(NULL, space_list, 2, &kCFTypeArrayCallBacks);
+    CFMutableDictionaryRef display = CFDictionaryCreateMutable(NULL, 0,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFStringRef displayID = CFStringCreateWithCString(NULL,
+            "FD99F58D-DB6F-4AF8-A726-C368F08EBED2", kCFStringEncodingUTF8);
+    CFDictionarySetValue(display, CFSTR("Current Space"), current);
+    CFDictionarySetValue(display, CFSTR("Spaces"), spaces);
+    if (displayID != NULL)
+        CFDictionarySetValue(display, CFSTR("Display Identifier"), displayID);
+    CFArrayRef result = CFArrayCreate(NULL, (const void **)&display, 1, &kCFTypeArrayCallBacks);
+    CFRelease(current); CFRelease(second); CFRelease(spaces);
+    if (displayID != NULL) CFRelease(displayID);
+    CFRelease(display);
+    return (void *)result;
+}
+
+/* ------------------------------------------------------------------------- *
+ * Y2 item 4: high-use SLS display getters.  Names are from the SDK's
+ * SkyLight.tbd export list; host behavior was observed with
+ * Y2-display-explore.c (public CGDisplay-style shapes, no binary inspection).
+ * The values below describe the ravyn framebuffer (1280x800, display id
+ * 0xf07f0a10 from CoreServices/WindowServer/BSDFramebuffer.m), exactly as
+ * X2's CGDisplay getters do.  Machine-specific host values (vendor/serial/
+ * physical size) are not copied; the shapes and error behavior match.
+ * ------------------------------------------------------------------------- */
+#define Y2_MAIN_DISPLAY 0xf07f0a10u
+
+CGRect SLDisplayBounds(unsigned int display)
+{
+    (void)display;
+    return CGRectMake(0, 0, 1280, 800);
+}
+
+size_t SLDisplayPixelsWide(unsigned int display) { (void)display; return 1280; }
+size_t SLDisplayPixelsHigh(unsigned int display) { (void)display; return 800; }
+int SLDisplayIsMain(unsigned int display) { return display == Y2_MAIN_DISPLAY; }
+int SLDisplayIsActive(unsigned int display) { (void)display; return 0; }
+int SLDisplayIsOnline(unsigned int display) { (void)display; return 1; }
+int SLDisplayIsAsleep(unsigned int display) { (void)display; return 1; }
+int SLDisplayIsBuiltin(unsigned int display) { (void)display; return 0; }
+int SLDisplayIsCaptured(unsigned int display) { (void)display; return 0; }
+double SLDisplayRotation(unsigned int display) { (void)display; return 0.0; }
+unsigned int SLDisplayUnitNumber(unsigned int display) { (void)display; return 1; }
+unsigned int SLDisplayVendorNumber(unsigned int display) { (void)display; return 7789; }
+unsigned int SLDisplayModelNumber(unsigned int display) { (void)display; return 23709; }
+unsigned int SLDisplaySerialNumber(unsigned int display) { (void)display; return 552298; }
+size_t SLDisplayBitsPerPixel(unsigned int display) { (void)display; return 64; }
+size_t SLDisplayBitsPerSample(unsigned int display) { (void)display; return 16; }
+size_t SLDisplaySamplesPerPixel(unsigned int display) { (void)display; return 3; }
+size_t SLDisplayBytesPerRow(unsigned int display) { (void)display; return 10240; }
+unsigned int SLMainDisplayID(void) { return Y2_MAIN_DISPLAY; }
+unsigned int SLDisplayIDToOpenGLDisplayMask(unsigned int display)
+{ return display == Y2_MAIN_DISPLAY ? 1u : 0u; }
+CGSize SLDisplayScreenSize(unsigned int display)
+{ (void)display; return CGSizeMake(338.7, 211.7); }

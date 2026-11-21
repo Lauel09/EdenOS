@@ -13,6 +13,7 @@
 #define _SKYLIGHT_H_
 
 #include <sys/types.h>
+#include <CoreGraphics/CGGeometry.h>
 
 /* ABI types -- CGError is int32_t (plain int on this target), matching
  * Apple's CGError.h.  Avoid <stdint.h> directly: the ravyn SDK's stdint.h
@@ -68,8 +69,9 @@ int SLSDefaultKeyboardID(void);
  * probes (X2-sig-probe.c / X2-host-explore.c) and Apple's public headers;
  * names come from SkyLight.tbd / CoreGraphics.tbd.  No binary was disassembled.
  */
-/* Apple: CoreGraphics.tbd CGSSetWindowTitle; host probe: 1000 for wid 0. */
-int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const char *title);
+/* Apple: CoreGraphics.tbd CGSSetWindowTitle; host probe Y2-title-explore2.m:
+ * the third argument is a CFStringRef (const void * here), wid 0 -> 1000. */
+int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const void *title);
 /* Apple: CGSGetWindowTags / CGSSetWindowTags / CGSClearWindowTags. */
 int SLSGetWindowTags(CGSConnectionID cid, CGSWindowID wid,
                      unsigned long long *tags, unsigned int mask);
@@ -120,6 +122,72 @@ int SLSGetDisplaysWithOpenGLDisplayMask(unsigned int mask,
         unsigned int maxDisplays, void *list, unsigned int *count);
 int SLSKitVersion(void);
 int SLSConnectionHasValidPort(CGSConnectionID cid);
+
+/* Y2: regions.  Apple exports the CGS* spellings from CoreGraphics
+ * (SDK CoreGraphics.tbd; host probe Y2-region-explore*).  It exports no SLS*
+ * region aliases, so the SLS* names here are ravyn-internal implementations
+ * that CoreGraphics' CGSSymbols.c forwards the CGS* names to.  No closed
+ * binary was inspected: signatures and results were observed by calling the
+ * host frameworks. */
+typedef const void *CGSRegionRef;
+typedef void *CGSRegionEnumeratorRef;
+
+int SLSNewRegionWithRect(const CGRect *rect, CGSRegionRef *outRegion);
+int SLSNewEmptyRegion(CGSRegionRef *outRegion);
+int SLSReleaseRegion(CGSRegionRef region);
+int SLSRegionRetain(CGSRegionRef region);
+int SLSRegionIsEmpty(CGSRegionRef region);
+int SLSRegionIsRectangular(CGSRegionRef region);
+int SLSGetRegionRectCount(CGSRegionRef region);
+int SLSGetRegionBounds(CGSRegionRef region, CGRect *bounds);
+int SLSPointInRegion(CGSRegionRef region, const CGPoint *point);
+int SLSRectInRegion(CGSRegionRef region, const CGRect *rect);
+int SLSRegionIntersectsRect(CGSRegionRef region, CGRect rect);
+int SLSRegionIntersectsRegion(CGSRegionRef a, CGSRegionRef b);
+int SLSRegionsEqual(CGSRegionRef a, CGSRegionRef b);
+int SLSUnionRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion);
+int SLSIntersectRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion);
+int SLSDiffRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion);
+int SLSXorRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion);
+CGSRegionEnumeratorRef SLSRegionEnumerator(CGSRegionRef region);
+CGRect *SLSNextRect(CGSRegionEnumeratorRef enumerator);
+int SLSReleaseRegionEnumerator(CGSRegionEnumeratorRef enumerator);
+
+/* Y2: spaces with Apple's one-space observability.  Host probes
+ * Y2-spaces-explore{,2,3}.c: ActiveSpace is 1 even for an invalid connection;
+ * CopySpaces is an empty CFArray; CurrentSpace is 1 only for a known display;
+ * CopyManagedDisplaySpaces is a one-element CFArray of a display dictionary
+ * with keys "Current Space"/"Spaces"/"Display Identifier", whose space dicts
+ * have keys id64/uuid/type/ManagedSpaceID.  Symbol names: CoreGraphics.tbd
+ * and SkyLight exports (names only -- no binary was disassembled). */
+unsigned long long SLSGetActiveSpace(CGSConnectionID cid);
+void *SLSSpaceCopySpaces(CGSConnectionID cid, unsigned int mask);
+unsigned long long SLSManagedDisplayGetCurrentSpace(CGSConnectionID cid, const void *display);
+void *SLSCopyManagedDisplaySpaces(CGSConnectionID cid);
+
+/* Y2 item 4: SLS display getters (SkyLight.tbd names), ravyn framebuffer
+ * 1280x800; see Y2-display-explore.c for host-observed shapes. */
+CGRect SLDisplayBounds(unsigned int display);
+size_t SLDisplayPixelsWide(unsigned int display);
+size_t SLDisplayPixelsHigh(unsigned int display);
+int SLDisplayIsMain(unsigned int display);
+int SLDisplayIsActive(unsigned int display);
+int SLDisplayIsOnline(unsigned int display);
+int SLDisplayIsAsleep(unsigned int display);
+int SLDisplayIsBuiltin(unsigned int display);
+int SLDisplayIsCaptured(unsigned int display);
+double SLDisplayRotation(unsigned int display);
+unsigned int SLDisplayUnitNumber(unsigned int display);
+unsigned int SLDisplayVendorNumber(unsigned int display);
+unsigned int SLDisplayModelNumber(unsigned int display);
+unsigned int SLDisplaySerialNumber(unsigned int display);
+size_t SLDisplayBitsPerPixel(unsigned int display);
+size_t SLDisplayBitsPerSample(unsigned int display);
+size_t SLDisplaySamplesPerPixel(unsigned int display);
+size_t SLDisplayBytesPerRow(unsigned int display);
+unsigned int SLMainDisplayID(void);
+unsigned int SLDisplayIDToOpenGLDisplayMask(unsigned int display);
+CGSize SLDisplayScreenSize(unsigned int display);
 
 /* Data symbols (host SkyLight binary). */
 extern CGSConnectionID _SLSDefaultConnection;

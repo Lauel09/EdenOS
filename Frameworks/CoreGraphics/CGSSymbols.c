@@ -14,6 +14,7 @@
  */
 #include <sys/types.h>
 #include <CoreFoundation/CFArray.h>
+#include <CoreGraphics/CGGeometry.h>
 
 typedef int CGSConnectionID;
 typedef unsigned int CGSWindowID;
@@ -64,7 +65,7 @@ int CGSDefaultKeyboardID(void) { return SLSDefaultKeyboardID(); }
 /* X2: CGS* aliases of the next SLS* surface.  Apple's CoreGraphics export
  * trie re-exports both spellings from SkyLight (Apple: CoreGraphics.tbd,
  * SkyLight.tbd; host probe: X2-sig-probe.c). */
-extern int SLSSetWindowTitle(CGSConnectionID, CGSWindowID, const char *);
+extern int SLSSetWindowTitle(CGSConnectionID, CGSWindowID, const void *);
 extern int SLSGetWindowTags(CGSConnectionID, CGSWindowID, unsigned long long *, unsigned int);
 extern int SLSSetWindowTags(CGSConnectionID, CGSWindowID, const unsigned long long *, unsigned int);
 extern int SLSClearWindowTags(CGSConnectionID, CGSWindowID, const unsigned long long *, unsigned int);
@@ -97,7 +98,8 @@ extern int SLSGetOnlineDisplayList(unsigned int, void *, unsigned int *);
 extern int SLSGetDisplaysWithOpenGLDisplayMask(unsigned int, unsigned int, void *, unsigned int *);
 extern int SLSKitVersion(void);
 
-int CGSSetWindowTitle(CGSConnectionID c, CGSWindowID w, const char *t)
+/* host probe: Apple's CGSSetWindowTitle takes a CFStringRef, not a C string. */
+int CGSSetWindowTitle(CGSConnectionID c, CGSWindowID w, CFStringRef t)
 { return SLSSetWindowTitle(c, w, t); }
 int CGSGetWindowTags(CGSConnectionID c, CGSWindowID w, unsigned long long *t, unsigned int m)
 { return SLSGetWindowTags(c, w, t, m); }
@@ -173,3 +175,68 @@ void *CGSOrderedWindowNumbers(void)
     }
     return cgs_empty_numbers;
 }
+
+/* Y2: CGS region API.  Apple exports these names from CoreGraphics
+ * (SDK CoreGraphics.tbd); the host exports no SLS* region aliases, so the
+ * implementations live in SkyLight under ravyn-internal SLS spellings and
+ * these thin forwarders provide the Apple ABI. */
+typedef const void *CGSRegionRef;
+typedef void *CGSRegionEnumeratorRef;
+
+extern int SLSNewRegionWithRect(const CGRect *, CGSRegionRef *);
+extern int SLSNewEmptyRegion(CGSRegionRef *);
+extern int SLSReleaseRegion(CGSRegionRef);
+extern int SLSRegionRetain(CGSRegionRef);
+extern int SLSRegionIsEmpty(CGSRegionRef);
+extern int SLSRegionIsRectangular(CGSRegionRef);
+extern int SLSGetRegionRectCount(CGSRegionRef);
+extern int SLSGetRegionBounds(CGSRegionRef, CGRect *);
+extern int SLSPointInRegion(CGSRegionRef, const CGPoint *);
+extern int SLSRectInRegion(CGSRegionRef, const CGRect *);
+extern int SLSRegionIntersectsRect(CGSRegionRef, CGRect);
+extern int SLSRegionIntersectsRegion(CGSRegionRef, CGSRegionRef);
+extern int SLSRegionsEqual(CGSRegionRef, CGSRegionRef);
+extern int SLSUnionRegion(CGSRegionRef, CGSRegionRef, CGSRegionRef *);
+extern int SLSIntersectRegion(CGSRegionRef, CGSRegionRef, CGSRegionRef *);
+extern int SLSDiffRegion(CGSRegionRef, CGSRegionRef, CGSRegionRef *);
+extern int SLSXorRegion(CGSRegionRef, CGSRegionRef, CGSRegionRef *);
+extern CGSRegionEnumeratorRef SLSRegionEnumerator(CGSRegionRef);
+extern CGRect *SLSNextRect(CGSRegionEnumeratorRef);
+extern int SLSReleaseRegionEnumerator(CGSRegionEnumeratorRef);
+
+int CGSNewRegionWithRect(const CGRect *r, CGSRegionRef *o) { return SLSNewRegionWithRect(r, o); }
+int CGSNewEmptyRegion(CGSRegionRef *o) { return SLSNewEmptyRegion(o); }
+int CGSReleaseRegion(CGSRegionRef r) { return SLSReleaseRegion(r); }
+int CGSRegionRetain(CGSRegionRef r) { return SLSRegionRetain(r); }
+int CGSRegionIsEmpty(CGSRegionRef r) { return SLSRegionIsEmpty(r); }
+int CGSRegionIsRectangular(CGSRegionRef r) { return SLSRegionIsRectangular(r); }
+int CGSGetRegionRectCount(CGSRegionRef r) { return SLSGetRegionRectCount(r); }
+int CGSGetRegionBounds(CGSRegionRef r, CGRect *b) { return SLSGetRegionBounds(r, b); }
+int CGSPointInRegion(CGSRegionRef r, const CGPoint *p) { return SLSPointInRegion(r, p); }
+int CGSRegionContainsPoint(CGSRegionRef r, const CGPoint *p) { return SLSPointInRegion(r, p); }
+int CGSRectInRegion(CGSRegionRef r, const CGRect *q) { return SLSRectInRegion(r, q); }
+int CGSRegionIntersectsRect(CGSRegionRef r, CGRect q) { return SLSRegionIntersectsRect(r, q); }
+int CGSRegionIntersectsRegion(CGSRegionRef a, CGSRegionRef b) { return SLSRegionIntersectsRegion(a, b); }
+int CGSRegionsEqual(CGSRegionRef a, CGSRegionRef b) { return SLSRegionsEqual(a, b); }
+int CGSUnionRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *o) { return SLSUnionRegion(a, b, o); }
+int CGSIntersectRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *o) { return SLSIntersectRegion(a, b, o); }
+int CGSDiffRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *o) { return SLSDiffRegion(a, b, o); }
+int CGSXorRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *o) { return SLSXorRegion(a, b, o); }
+CGSRegionEnumeratorRef CGSRegionEnumerator(CGSRegionRef r) { return SLSRegionEnumerator(r); }
+CGRect *CGSNextRect(CGSRegionEnumeratorRef e) { return SLSNextRect(e); }
+int CGSReleaseRegionEnumerator(CGSRegionEnumeratorRef e) { return SLSReleaseRegionEnumerator(e); }
+
+/* Y2: CGS space aliases (CoreGraphics.tbd names; host probes Y2-spaces-*). */
+extern unsigned long long SLSGetActiveSpace(CGSConnectionID);
+extern void *SLSSpaceCopySpaces(CGSConnectionID, unsigned int);
+extern unsigned long long SLSManagedDisplayGetCurrentSpace(CGSConnectionID, const void *);
+extern void *SLSCopyManagedDisplaySpaces(CGSConnectionID);
+
+unsigned long long CGSGetActiveSpace(CGSConnectionID c)
+{ return SLSGetActiveSpace(c); }
+void *CGSCopySpaces(CGSConnectionID c, unsigned int m)
+{ return SLSSpaceCopySpaces(c, m); }
+unsigned long long CGSManagedDisplayGetCurrentSpace(CGSConnectionID c, CFStringRef d)
+{ return SLSManagedDisplayGetCurrentSpace(c, d); }
+void *CGSCopyManagedDisplaySpaces(CGSConnectionID c)
+{ return SLSCopyManagedDisplaySpaces(c); }
