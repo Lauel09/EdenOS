@@ -31,6 +31,7 @@
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/types.h>
+#include <sys/random.h>		/* Y4: Apple getentropy(3) lives here */
 
 #include <err.h>
 #include <errno.h>
