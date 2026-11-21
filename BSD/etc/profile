@@ -14,6 +14,11 @@ export TERM
 EDITOR=vi
 export EDITOR
 
+# Y5: load per-user LaunchAgents at login (Apple: launchd(8) FILES).
+# ravyn's launchd has no per-user instance/dir watcher yet; loader is
+# idempotent per UID (shared /usr/libexec/ravyn-loadagents).
+/usr/libexec/ravyn-loadagents >/dev/null 2>&1
+
 # rvlog fallback (Docs/Logging.md): defined only if /bin/rvlog is absent.
 if ! command -v rvlog >/dev/null 2>&1; then
   rvlog() {
