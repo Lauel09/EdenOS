@@ -35,7 +35,7 @@ fi
 # CF/Foundation binary has 2 load-time unresolved ObjC class symbols from CF
 # (see Z9-cf-serial.txt / coord/logs/Z9-CROSSLANE.txt); xnu-boot refuses any
 # image containing it. Z3 must fix CF's re-exports before it can be staged.
-for n in y9hostc y9hostcfr y9lua y9sqlite3 y9jq Y9HostApp; do
+for n in y9hostc y9hostcfr y9lua y9sqlite3 y9jq y9bc Y9HostApp; do
     if [ -f "$BIN/$n" ]; then
         cp -f "$BIN/$n" "$SYSROOT/usr/local/bin/$n"
         chmod 755 "$SYSROOT/usr/local/bin/$n"
@@ -43,7 +43,7 @@ for n in y9hostc y9hostcfr y9lua y9sqlite3 y9jq Y9HostApp; do
         staged=$((staged+1))
     fi
 done
-for s in y9lua.script y9sqlite3.script y9jq.input y9jq.filter; do
+for s in y9lua.script y9sqlite3.script y9jq.input y9jq.filter y9bc.script; do
     if [ -f "$BIN/$s" ]; then
         cp -f "$BIN/$s" "$SYSROOT/usr/local/bin/$s"
         echo "Y9-stage: /usr/local/bin/$s"

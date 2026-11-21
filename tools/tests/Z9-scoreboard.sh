@@ -32,6 +32,7 @@ r3=$(res "$APP" M5-3 .y9-app-status);   r3=${r3:-BLOCKED}
 r4=$(res "$CLI" M5-4 .y9-cli-status);   r4=${r4:-FAIL}
 r6=$(res "$TOOLS" M5-6 .z9-tools-status); r6=${r6:-FAIL}
 r7=$(res "$TOOLS" M5-7 .z9-tools-status); r7=${r7:-FAIL}
+r8=$(res "$TOOLS" M5-8 .z9-tools-status); r8=${r8:-FAIL}
 base="$HERE/Y9-s4-baseline.txt"
 was() { t=${1%% *}; grep -F "$t " "$base" 2>/dev/null | awk 'NR==1{print $2}'; }
 
@@ -49,4 +50,5 @@ row "M5-3 AppKit .app"      "$r3" "$APP"
 row "M5-4 lua 5.4.6"        "$r4" "$CLI"
 row "M5-6 sqlite3 3.46.0"   "$r6" "$TOOLS"
 row "M5-7 jq 1.7.1"         "$r7" "$TOOLS"
+row "M5-8 bc 1.07.1"        "$r8" "$TOOLS"
 echo "==============================================================================="
