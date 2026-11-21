@@ -1,0 +1,23 @@
+# Z0 text gate: wait for the editable field, then type "Hello" via QMP.
+wait-serial Z0-TEXT-READY 300
+sleep 1
+key h
+sleep 0.15
+key-up h
+sleep 0.15
+key e
+sleep 0.15
+key-up e
+sleep 0.15
+key l
+sleep 0.15
+key-up l
+sleep 0.15
+key l
+sleep 0.15
+key-up l
+sleep 0.15
+key o
+sleep 0.15
+key-up o
+sleep 3
