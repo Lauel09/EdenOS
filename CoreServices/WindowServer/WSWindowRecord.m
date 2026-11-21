@@ -62,5 +62,17 @@
     _frame = _geometry;
 }
 
+/* Z0: grow/shrink from the bottom-right grip.  Apple keeps the client as the
+ * owner of the frame: WindowServer requests the new size and AppKit replies
+ * with a windowModify RPC, which rebuilds the O2Surface.  The shm object is
+ * framebuffer-sized from creation, so only the geometry changes here. */
+-(void)resizeByWidth:(double)w height:(double)h {
+    if(w < 80) w = 80;
+    if(h < 60) h = 60;
+    _geometry.size.width = w;
+    _geometry.size.height = h;
+    _frame = _geometry;
+}
+
 @end
 

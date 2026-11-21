@@ -455,9 +455,78 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [NSColor_CGColor colorWithHue:hue saturation:saturation brightness:brightness alpha:alpha spaceName:NSCalibratedRGBColorSpace];
 }
 
+/* ravyn: the System.clr color catalog is not installed into the guest
+ * sysroot (SystemLibrary/Colors is not staged by xnu-boot), so the Aqua
+ * system colors every control uses would be nil and NSColor_catalog's
+ * setFill would raise NSUnknownColor, aborting apps that draw controls.
+ * Provide the standard Aqua values in-process.  Apple always has these;
+ * this restores the same behavior without bending Apple-derived code. */
++(NSColor *)_aquaSystemColorForName:(NSString *)name {
+    NSDictionary *rgb = @{
+        @"controlColor":                 @[@0.67f,@0.67f,@0.67f,@1.0f],
+        @"controlBackgroundColor":       @[@1.0f,@1.0f,@1.0f,@1.0f],
+        @"controlTextColor":             @[@0.0f,@0.0f,@0.0f,@1.0f],
+        @"disabledControlTextColor":     @[@0.50f,@0.50f,@0.50f,@1.0f],
+        @"selectedControlColor":         @[@0.24f,@0.48f,@0.85f,@1.0f],
+        @"selectedControlTextColor":     @[@1.0f,@1.0f,@1.0f,@1.0f],
+        @"alternateSelectedControlColor":@[@0.24f,@0.48f,@0.85f,@1.0f],
+        @"alternateSelectedControlTextColor":@[@1.0f,@1.0f,@1.0f,@1.0f],
+        @"secondarySelectedControlColor":@[@0.85f,@0.85f,@0.85f,@1.0f],
+        @"windowBackgroundColor":        @[@0.75f,@0.75f,@0.75f,@1.0f],
+        @"windowFrameColor":             @[@0.50f,@0.50f,@0.50f,@1.0f],
+        @"textBackgroundColor":          @[@1.0f,@1.0f,@1.0f,@1.0f],
+        @"textColor":                    @[@0.0f,@0.0f,@0.0f,@1.0f],
+        @"selectedTextBackgroundColor":  @[@0.24f,@0.48f,@0.85f,@1.0f],
+        @"selectedTextColor":            @[@1.0f,@1.0f,@1.0f,@1.0f],
+        @"highlightColor":               @[@0.24f,@0.48f,@0.85f,@1.0f],
+        @"shadowColor":                  @[@0.0f,@0.0f,@0.0f,@0.33f],
+        @"gridColor":                    @[@0.85f,@0.85f,@0.85f,@1.0f],
+        @"headerColor":                  @[@0.90f,@0.90f,@0.90f,@1.0f],
+        @"headerTextColor":              @[@0.0f,@0.0f,@0.0f,@1.0f],
+        @"menuBackgroundColor":          @[@0.95f,@0.95f,@0.95f,@1.0f],
+        @"mainMenuBarColor":             @[@0.95f,@0.95f,@0.95f,@1.0f],
+        @"menuItemTextColor":            @[@0.0f,@0.0f,@0.0f,@1.0f],
+        @"selectedMenuItemColor":        @[@0.24f,@0.48f,@0.85f,@1.0f],
+        @"selectedMenuItemTextColor":    @[@1.0f,@1.0f,@1.0f,@1.0f],
+        @"scrollBarColor":               @[@0.90f,@0.90f,@0.90f,@1.0f],
+        @"knobColor":                    @[@1.0f,@1.0f,@1.0f,@1.0f],
+        @"selectedKnobColor":            @[@1.0f,@1.0f,@1.0f,@1.0f],
+        @"controlDarkShadowColor":       @[@0.40f,@0.40f,@0.40f,@1.0f],
+        @"controlHighlightColor":        @[@0.90f,@0.90f,@0.90f,@1.0f],
+        @"controlLightHighlightColor":   @[@1.0f,@1.0f,@1.0f,@1.0f],
+        @"controlShadowColor":           @[@0.60f,@0.60f,@0.60f,@1.0f],
+        @"controlAlternatingRowColor":   @[@0.94f,@0.94f,@0.94f,@1.0f],
+        @"keyboardFocusIndicatorColor":  @[@0.24f,@0.48f,@0.85f,@1.0f],
+        @"systemBlueColor":              @[@0.00f,@0.48f,@1.00f,@1.0f],
+        @"systemGreenColor":             @[@0.20f,@0.78f,@0.35f,@1.0f],
+        @"systemRedColor":               @[@1.00f,@0.27f,@0.23f,@1.0f],
+        @"systemOrangeColor":            @[@1.00f,@0.58f,@0.00f,@1.0f],
+        @"systemYellowColor":            @[@1.00f,@0.80f,@0.00f,@1.0f],
+        @"systemBrownColor":             @[@0.60f,@0.40f,@0.20f,@1.0f],
+        @"systemPinkColor":              @[@1.00f,@0.20f,@0.60f,@1.0f],
+        @"systemPurpleColor":            @[@0.60f,@0.30f,@0.90f,@1.0f],
+        @"systemTealColor":              @[@0.10f,@0.70f,@0.80f,@1.0f],
+        @"systemIndigoColor":            @[@0.35f,@0.35f,@0.85f,@1.0f],
+        @"systemGrayColor":              @[@0.55f,@0.55f,@0.55f,@1.0f],
+        @"systemLightGrayColor":         @[@0.80f,@0.80f,@0.80f,@1.0f],
+        @"systemDarkGrayColor":          @[@0.30f,@0.30f,@0.30f,@1.0f],
+    };
+    NSArray *c = [rgb objectForKey:name];
+    if(c == nil)
+        return nil;
+    CGFloat r=[[c objectAtIndex:0] floatValue], g=[[c objectAtIndex:1] floatValue];
+    CGFloat b=[[c objectAtIndex:2] floatValue], a=[[c objectAtIndex:3] floatValue];
+    return [NSColor colorWithCalibratedRed:r green:g blue:b alpha:a];
+}
+
 +(NSColor *)colorWithCatalogName:(NSString *)catalogName colorName:(NSString *)colorName {
     NSColorList *list = [NSColorList colorListNamed:catalogName];
     if(!list) {
+        if([catalogName isEqualToString:@"System"]) {
+            NSColor *fallback=[self _aquaSystemColorForName:colorName];
+            if(fallback != nil)
+                return fallback;
+        }
         NSLog(@"*** Unknown color catalog %@",catalogName);
         return nil;
     }

@@ -630,6 +630,61 @@ static NSString *_pathForPID(pid_t pid) {
           kill(app.pid, SIGTERM);
 }
 
+/* Z0: draw the single global menu bar.  Apple draws one menu bar spanning the
+ * main display, owned by SystemUIServer, above every normal window.  ravyn
+ * folds that into WindowServer's compositor: the title list arrives via
+ * CODE_MENU_BAR_TITLES (app name first, then each top-level menu title). */
+-(void)drawMenuBarIntoContext:(O2ContextRef)ctx {
+    NSUInteger count = [_menuBarTitles count];
+    if(count == 0)
+        return;
+
+    float fw = _geometry.size.width;
+    float fh = _geometry.size.height;
+    const float barHeight = 24.0f;
+
+    O2ContextSaveGState(ctx);
+    /* Apple's menu bar is a translucent light gray.  Under a plain
+     * framebuffer there is nothing to blur, so use its opaque equivalent. */
+    O2ContextSetRGBFillColor(ctx, 0.95, 0.95, 0.95, 1);
+    O2ContextFillRect(ctx, NSMakeRect(0, fh - barHeight, fw, barHeight));
+    /* one-pixel hairline separating the bar from window content */
+    O2ContextSetRGBFillColor(ctx, 0.55, 0.55, 0.55, 1);
+    O2ContextFillRect(ctx, NSMakeRect(0, fh - barHeight, fw, 1.0f));
+
+    NSGraphicsContext *previous = [NSGraphicsContext currentContext];
+    NSGraphicsContext *gc = [NSGraphicsContext graphicsContextWithGraphicsPort:(CGContextRef)ctx
+                                                                      flipped:NO];
+    [NSGraphicsContext setCurrentContext:gc];
+
+    NSFont *normalFont = [NSFont systemFontOfSize:13.0f];
+    /* Apple renders the app name in the menu bar with a heavier weight.
+     * The bundled Inter family has no bold face, so use Inter-Medium; the
+     * NSFontManager trait conversion would fail and log for Inter-Regular. */
+    NSFont *boldFont = [NSFont fontWithName:@"Inter-Medium" size:13.0f];
+    if(boldFont == nil)
+        boldFont = normalFont;
+    NSColor *ink = [NSColor colorWithCalibratedWhite:0.13f alpha:1.0f];
+    NSDictionary *normalAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+        normalFont, NSFontAttributeName, ink, NSForegroundColorAttributeName, nil];
+    NSDictionary *boldAttrs = [NSDictionary dictionaryWithObjectsAndKeys:
+        boldFont, NSFontAttributeName, ink, NSForegroundColorAttributeName, nil];
+
+    CGFloat x = 14.0f;
+    for(NSUInteger i = 0; i < count; ++i) {
+        NSString *title = [_menuBarTitles objectAtIndex:i];
+        NSDictionary *attrs = (i == 0) ? boldAttrs : normalAttrs;
+        NSAttributedString *label = [[NSAttributedString alloc]
+            initWithString:title attributes:attrs];
+        NSSize sz = [label size];
+        [label drawAtPoint:NSMakePoint(x, fh - barHeight + 5.0f)];
+        x += sz.width + 18.0f;
+    }
+
+    [NSGraphicsContext setCurrentContext:previous];
+    O2ContextRestoreGState(ctx);
+}
+
 /*
  * KEEP THIS RUN LOOP EFFICIENT! It is called every frame to render the entire screen contents.
  */
@@ -687,6 +742,8 @@ static NSString *_pathForPID(pid_t pid) {
                     [ctx drawImage:win.surface inRect:win.geometry];
                 }
             }
+            /* Apple's menu bar sits above every normal window. */
+            [self drawMenuBarIntoContext:ctx];
             if(drawProof) {
                 O2ContextSetRGBFillColor(ctx, 1, 0, 1, 1);
                 O2ContextFillRect(ctx, (O2Rect)NSMakeRect(100, 100, 200, 100));
@@ -1817,6 +1874,23 @@ static NSString *_pathForPID(pid_t pid) {
                         WSSendMessage(menuMsg, 100);
                         break;
                     }
+                    case CODE_MENU_BAR_TITLES:
+                    {
+                        /* Z0: compact top-level menu titles, newline-separated,
+                         * app name first.  Apple keeps one menu bar for the
+                         * active app in SystemUIServer; ravyn draws it here. */
+                        if(recv->msg.len > 0) {
+                            NSData *barData = [NSData dataWithBytes:recv->msg.data
+                                                            length:recv->msg.len];
+                            NSString *s = [[NSString alloc] initWithData:barData
+                                                    encoding:NSUTF8StringEncoding];
+                            NSArray *parts = [s componentsSeparatedByString:@"\n"];
+                            _menuBarTitles = [parts copy];
+                            _menuBarAppName = ([parts count] > 0) ? [parts objectAtIndex:0] : nil;
+                            NSLog(@"Z0-MENUBAR: app=%@ titles=%@", _menuBarAppName, _menuBarTitles);
+                        }
+                        break;
+                    }
                     case CODE_ITEM_CLICKED:
                     {
                         if(curApp == nil) {
@@ -1953,6 +2027,9 @@ static NSString *_pathForPID(pid_t pid) {
 - (BOOL)sendEventToApp:(struct mach_event *)event {
     static BOOL inDrag = NO;
     static WSWindowRecord *dragWindow = nil;
+    /* Z0: Apple resizes from the bottom-right grip; track it like a drag. */
+    static BOOL inResize = NO;
+    static WSWindowRecord *resizeWindow = nil;
 
     NSPoint pos = NSMakePoint(event->x, event->y);
 
@@ -1971,15 +2048,33 @@ static NSString *_pathForPID(pid_t pid) {
     }
 
     NSRect titleFrame = NSZeroRect;
+    NSRect resizeFrame = NSZeroRect;
     if(window != nil) {
         titleFrame = window.geometry;
         titleFrame.origin.y += titleFrame.size.height - WSWindowTitleHeight;
         titleFrame.size.height = WSWindowTitleHeight;
+        if(window.styleMask & NSResizableWindowMask) {
+            /* Apple's Resize handle is the bottom-right ~16pt square. */
+            resizeFrame = NSMakeRect(NSMaxX(window.geometry) - 16,
+                                     NSMinY(window.geometry), 16, 16);
+        }
     }
 
     // First, check if we want to handle this event ourselves!
     switch(event->code) {
         case NSLeftMouseDragged: {
+            // Z0: resize from the bottom-right grip (Apple: frame owned by
+            // the client, so request the new size via a state update).
+            if(inResize && resizeWindow != nil) {
+                double nw=resizeWindow.geometry.size.width + event->dx;
+                double nh=resizeWindow.geometry.size.height + event->dy;
+                NSLog(@"Z0-RESIZE-DRAG dx=%.1f dy=%.1f %.1fx%.1f -> %.1fx%.1f",
+                      event->dx, event->dy, resizeWindow.geometry.size.width,
+                      resizeWindow.geometry.size.height, nw, nh);
+                [resizeWindow resizeByWidth:nw height:nh];
+                [self updateClientWindowState:resizeWindow];
+                return YES;
+            }
             // We are already dragging a window, so keep at it
             if(inDrag && dragWindow != nil) {
                 [dragWindow moveByX:event->dx Y:event->dy];
@@ -2006,7 +2101,16 @@ static NSString *_pathForPID(pid_t pid) {
         case NSLeftMouseDown: {
             if(window == nil)
                 return YES;
-            
+
+            // Z0: start a resize when the press lands in the bottom-right grip.
+            if(!NSEqualRects(resizeFrame, NSZeroRect) && NSPointInRect(pos, resizeFrame)) {
+                NSLog(@"Z0-RESIZE-START pos=%.1f,%.1f grip=%@", pos.x, pos.y,
+                      NSStringFromRect(resizeFrame));
+                inResize = YES;
+                resizeWindow = window;
+                return YES;
+            }
+
             // Did we click in the titlebar but not a button?
             NSRect noControl = titleFrame;
             noControl.origin.x += NSWindowControlSpacing*3;
@@ -2054,6 +2158,12 @@ static NSString *_pathForPID(pid_t pid) {
             break;
         }
         case NSLeftMouseUp: {
+            if(inResize) {
+                [self updateClientWindowState:resizeWindow];
+                inResize = NO;
+                resizeWindow = nil;
+                return YES;
+            }
             if(inDrag) {
                 [self updateClientWindowState:dragWindow];
                 inDrag = NO;

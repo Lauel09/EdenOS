@@ -32,47 +32,36 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 +(NSColor *)colorWithGray:(CGFloat)gray alpha:(CGFloat)alpha spaceName:(NSString *)spaceName {
-   NSColor *result;
-
-   CGColorSpaceRef colorSpace=CGColorSpaceCreateDeviceGray();
-   CGFloat         components[2]={gray,alpha};
-   CGColorRef     cgColor=CGColorCreate(colorSpace,components);
-
-   result=[self colorWithColorRef:cgColor spaceName:spaceName];
-
-   CGColorSpaceRelease(colorSpace);
+   /* ravyn: use the scalar generic constructor.  Apple's CG API is
+      CGFloat-based (double on LP64), but Onyx2D's rasterizer is O2Float
+      (float); CoreGraphics' CGColorCreate(const CGFloat *) forwards the
+      pointer straight to O2ColorCreate(const O2Float *), so a CGFloat[]
+      is reinterpreted as float[] and every component is garbled (green
+      (0,1,0,1) becomes ~0).  The scalar constructors convert at the call
+      site and are ABI-correct.  Real fix belongs in CoreGraphics (Z2). */
+   CGColorRef cgColor=CGColorCreateGenericGray(gray,alpha);
+   NSColor *result=[self colorWithColorRef:cgColor spaceName:spaceName];
    CGColorRelease(cgColor);
-
    return result;
 }
 
 +(NSColor *)colorWithCyan:(CGFloat)cyan magenta:(CGFloat)magenta yellow:(CGFloat)yellow black:(CGFloat)black alpha:(CGFloat)alpha spaceName:(NSString *)spaceName {
-   NSColor *result;
-
-   CGColorSpaceRef colorSpace=CGColorSpaceCreateDeviceCMYK();
-   CGFloat         components[5]={cyan,magenta,yellow,black,alpha};
-   CGColorRef     cgColor=CGColorCreate(colorSpace,components);
-
-   result=[self colorWithColorRef:cgColor spaceName:spaceName];
-
-   CGColorSpaceRelease(colorSpace);
+   /* See colorWithGray: scalar constructor avoids the CGFloat pointer /
+      O2Float pointer ABI mismatch in CoreGraphics CGColorCreate. */
+   CGColorRef cgColor=CGColorCreateGenericCMYK(cyan,magenta,yellow,black,alpha);
+   NSColor *result=[self colorWithColorRef:cgColor spaceName:spaceName];
    CGColorRelease(cgColor);
-
    return result;
 }
 
 +(NSColor *)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha spaceName:(NSString *)spaceName {
-   NSColor *result;
-
-   CGColorSpaceRef colorSpace=CGColorSpaceCreateDeviceRGB();
-   CGFloat           components[4]={red,green,blue,alpha};
-   CGColorRef     cgColor=CGColorCreate(colorSpace,components);
-
-   result=[self colorWithColorRef:cgColor spaceName:spaceName];
-
-   CGColorSpaceRelease(colorSpace);
+   /* See colorWithGray: scalar constructor avoids the CGFloat pointer /
+      O2Float pointer ABI mismatch in CoreGraphics CGColorCreate.  This
+      restores the solid-green content view (w1-check-appkitwin) after
+      Y2's CGFloat=double change. */
+   CGColorRef cgColor=CGColorCreateGenericRGB(red,green,blue,alpha);
+   NSColor *result=[self colorWithColorRef:cgColor spaceName:spaceName];
    CGColorRelease(cgColor);
-
    return result;
 }
 

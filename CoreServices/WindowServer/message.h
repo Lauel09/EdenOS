@@ -73,6 +73,11 @@ enum {
 
     // Other
     CODE_APP_LAUNCHED,          // New app has launched
+
+    // Z0: compact global menu-bar titles.  Payload is a UTF-8 string of
+    // newline-separated top-level titles: app name first, then each menu.
+    // Appended (not inserted) so every existing code keeps its value.
+    CODE_MENU_BAR_TITLES,
 };
 
 enum {
