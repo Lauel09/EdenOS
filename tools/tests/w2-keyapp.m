@@ -47,6 +47,31 @@
     fflush(stdout);
 }
 
+/* Z1: right-click and drag probes (backlog item 3). */
+- (void)rightMouseDown:(NSEvent *)event
+{
+    NSPoint p = [event locationInWindow];
+    printf("MOUSE right down loc=%.1f,%.1f click=%d\n", p.x, p.y,
+           (int)[event clickCount]);
+    fflush(stdout);
+}
+
+- (void)rightMouseUp:(NSEvent *)event
+{
+    NSPoint p = [event locationInWindow];
+    printf("MOUSE right up loc=%.1f,%.1f click=%d\n", p.x, p.y,
+           (int)[event clickCount]);
+    fflush(stdout);
+}
+
+- (void)mouseDragged:(NSEvent *)event
+{
+    NSPoint p = [event locationInWindow];
+    printf("MOUSE drag loc=%.1f,%.1f dx=%.1f dy=%.1f\n", p.x, p.y,
+           [event deltaX], [event deltaY]);
+    fflush(stdout);
+}
+
 - (void)scrollWheel:(NSEvent *)event
 {
     printf("SCROLL dx=%.1f dy=%.1f\n", [event deltaX], [event deltaY]);

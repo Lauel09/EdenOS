@@ -21,6 +21,9 @@
  */
 
 #include <mach/mach.h>
+#include <pthread.h>
+#include <time.h>
+#include <unistd.h>
 #import "common.h"
 #import "message.h"
 #import "WSInput.h"
@@ -29,6 +32,129 @@ double clipTo(double val, double min, double max) {
     if(val < min) val = min;
     else if(val > max) val = max;
     return val;
+}
+
+/* Apple key-repeat defaults.  Ground truth, in order:
+ *   Apple: IOHIDFamily/IOHIDSystem/IOHIDSystem.cpp uses
+ *          EV_DEFAULTINITIALREPEAT and EV_DEFAULTKEYREPEAT for the
+ *          HIDInitialKeyRepeat / HIDKeyRepeat parameters.
+ *   host probe: NXKeyRepeatThreshold()=0.500000 s,
+ *               NXKeyRepeatInterval()=0.083333 s (1/12 s) on this Mac.
+ * Never invent a faster rate to hide an input-delivery bug. */
+#define Z1_INITIAL_REPEAT_DELAY 0.500000
+#define Z1_KEY_REPEAT_INTERVAL  (1.0 / 12.0)
+
+/* Modifier keys do not autorepeat on macOS; they emit flags-changed events.
+ * evdev codes come from linux/input-event-codes.h. */
+static inline void utf16_to_utf8(unichar ch, char *buf) {
+    /* We know all the function keys above are in the 0xF7xx range so
+       we can cheat a little bit for speed here */
+    if((ch & 0xFF00) != 0xF700)
+        NSLog(@"ERROR: Function key code %04x not in F7XX range!", ch);
+    if(buf == NULL)
+        return;
+    buf[0] = 0xEF;
+    buf[1] = (0x9C | (ch & 0xC0)) & 0xFF;
+    buf[2] = (0x80 | (ch & 0x30) | (ch & 0xF)) & 0xFF;
+}
+
+static BOOL z1_is_modifier_evdev(uint32_t evdev) {
+    switch(evdev) {
+        case 0x2a: case 0x36: /* L/R Shift */
+        case 0x1d: case 0x61: case 0x9d: /* L/R Control (PS/2 E0 1D -> 0x9d) */
+        case 0x38: case 0x64: case 0xb8: /* L/R Alt (PS/2 E0 38 -> 0xb8) */
+        case 0x3a:            /* Caps Lock */
+        case 0x5b: case 0x5c: /* L/R Meta (Command) */
+            return YES;
+        default:
+            return NO;
+    }
+}
+
+static BOOL z1_is_numpad_evdev(uint32_t evdev) {
+    /* KEY_KPPLUS..KEY_KPDOT plus the keypad Enter/Slash/Asterisk/Minus. */
+    return (evdev >= 0x4f && evdev <= 0x61);
+}
+
+/*
+ * The ravyn private SDK links a minimal libxkbcommon stub whose
+ * xkb_state_key_get_one_sym() always returns XKB_KEY_NoSymbol and whose
+ * modifier queries always return 0.  Apple's WindowServer does not use XKB
+ * at all: it maps key codes through UCKeyTranslate/UCKeyMap.  Mirror that
+ * design here with a compact US-layout table (evdev KEY_* values from
+ * linux/input-event-codes.h, characters from the host US keyboard) so that
+ * key events reach AppKit.  This lives in WSInput (compositor-owned), not in
+ * the shared stub.  Apple: HIToolbox Text Input / UCKeyTranslate.
+ */
+struct z1_char_pair { uint16_t evdev; uint8_t base, shifted; };
+static const struct z1_char_pair z1_char_map[] = {
+    { 0x1e,'a','A' }, { 0x1f,'s','S' }, { 0x20,'d','D' }, { 0x21,'f','F' },
+    { 0x23,'h','H' }, { 0x22,'g','G' }, { 0x2c,'z','Z' }, { 0x2d,'x','X' },
+    { 0x2e,'c','C' }, { 0x2f,'v','V' }, { 0x30,'b','B' }, { 0x10,'q','Q' },
+    { 0x11,'w','W' }, { 0x12,'e','E' }, { 0x13,'r','R' }, { 0x15,'y','Y' },
+    { 0x14,'t','T' }, { 0x18,'o','O' }, { 0x16,'u','U' }, { 0x17,'i','I' },
+    { 0x19,'p','P' }, { 0x26,'l','L' }, { 0x24,'j','J' }, { 0x25,'k','K' },
+    { 0x02,'1','!' }, { 0x03,'2','@' }, { 0x04,'3','#' }, { 0x05,'4','$' },
+    { 0x06,'5','%' }, { 0x07,'6','^' }, { 0x08,'7','&' }, { 0x09,'8','*' },
+    { 0x0a,'9','(' }, { 0x0b,'0',')' },
+    { 0x0c,'-','_' }, { 0x0d,'=','+' }, { 0x28,'[','{' }, { 0x1b,']','}' },
+    { 0x2b,'\\','|' }, { 0x27,';',':' }, { 0x29,'\'','"' },
+    { 0x33,',','<' }, { 0x34,'.','>' }, { 0x35,'/','?' },
+    { 0x39,' ',' ' }, { 0x1c,'\r','\r' }, { 0x0f,'\t','\t' },
+    { 0x0e,'\b','\b' }, { 0x01,0x1b,0x1b },
+};
+struct z1_special_pair { uint16_t evdev; xkb_keysym_t sym; };
+static const struct z1_special_pair z1_special_map[] = {
+    { 0xc8, XKB_KEY_Up },    { 0xd0, XKB_KEY_Down },
+    { 0xcb, XKB_KEY_Left },  { 0xcd, XKB_KEY_Right },
+    { 0xc9, XKB_KEY_Page_Up }, { 0xd1, XKB_KEY_Page_Down },
+    { 0xc7, XKB_KEY_Home },  { 0xcf, XKB_KEY_End },
+    { 0x3b, XKB_KEY_F1 }, { 0x3c, XKB_KEY_F2 }, { 0x3d, XKB_KEY_F3 },
+    { 0x3e, XKB_KEY_F4 }, { 0x3f, XKB_KEY_F5 }, { 0x40, XKB_KEY_F6 },
+    { 0x41, XKB_KEY_F7 }, { 0x42, XKB_KEY_F8 }, { 0x43, XKB_KEY_F9 },
+    { 0x44, XKB_KEY_F10 }, { 0x57, XKB_KEY_F11 }, { 0x58, XKB_KEY_F12 },
+};
+
+static BOOL z1_lookup_char(uint32_t evdev, uint16_t *base, uint16_t *shifted) {
+    for(size_t i = 0; i < sizeof(z1_char_map)/sizeof(z1_char_map[0]); i++)
+        if(z1_char_map[i].evdev == evdev) {
+            *base = z1_char_map[i].base;
+            *shifted = z1_char_map[i].shifted;
+            return YES;
+        }
+    return NO;
+}
+
+static xkb_keysym_t z1_lookup_special(uint32_t evdev) {
+    for(size_t i = 0; i < sizeof(z1_special_map)/sizeof(z1_special_map[0]); i++)
+        if(z1_special_map[i].evdev == evdev)
+            return z1_special_map[i].sym;
+    return XKB_KEY_NoSymbol;
+}
+
+/* Fill `buf` with the UTF-8 characters for this key.  `ignoring` suppresses
+ * Shift/CapsLock (NSEvent.charactersIgnoringModifiers). */
+static size_t z1_key_utf8(uint32_t evdev, uint32_t mods, BOOL ignoring,
+                          char *buf, size_t cap) {
+    uint16_t base = 0, shifted = 0;
+    if(z1_lookup_char(evdev, &base, &shifted)) {
+        BOOL shift = (mods & NSShiftKeyMask) != 0;
+        BOOL caps = (mods & NSAlphaShiftKeyMask) != 0;
+        BOOL letter = (base >= 'a' && base <= 'z');
+        if(ignoring) shift = NO;
+        else if(letter && caps) shift = !shift;   /* Caps vs Shift, Apple order */
+        buf[0] = (char)(shift ? shifted : base);
+        buf[1] = 0;
+        return 1;
+    }
+    xkb_keysym_t sym = z1_lookup_special(evdev);
+    if(sym != XKB_KEY_NoSymbol && cap >= 4) {
+        utf16_to_utf8(translateKeySym(sym), buf);
+        buf[3] = 0;
+        return 3;
+    }
+    buf[0] = 0;
+    return 0;
 }
 
 static unichar translateKeySym(xkb_keysym_t keysym) {
@@ -94,17 +220,6 @@ static unichar translateKeySym(xkb_keysym_t keysym) {
     }
 }
 
-static inline void utf16_to_utf8(unichar ch, char *buf) {
-    /* We know all the function keys above are in the 0xF7xx range so
-       we can cheat a little bit for speed here */
-    if((ch & 0xFF00) != 0xF700)
-        NSLog(@"ERROR: Function key code %04x not in F7XX range!", ch);
-    if(buf == NULL)
-        return;
-    buf[0] = 0xEF;
-    buf[1] = (0x9C | (ch & 0xC0)) & 0xFF;
-    buf[2] = (0x80 | (ch & 0x30) | (ch & 0xF)) & 0xFF;
-}
 
 @implementation WSInput
 
@@ -118,10 +233,21 @@ static inline void utf16_to_utf8(unichar ch, char *buf) {
     xkb_keymap = NULL;
     [self setKeymap];
 
+    pthread_mutex_init(&repeatLock, NULL);
+    repeatKey.evdev = 0;
+    repeatGeneration = 0;
+    currentMods = 0;
+    z1Mods = 0;
+
     return self;
 }
 
 -(void)dealloc {
+    pthread_mutex_lock(&repeatLock);
+    repeatKey.evdev = 0;
+    repeatGeneration++;
+    pthread_mutex_unlock(&repeatLock);
+    pthread_mutex_destroy(&repeatLock);
     xkb_keymap_unref(xkb_keymap);
     xkb_state_unref(xkb_state);
     xkb_state_unref(xkb_state_unmodified);
@@ -178,47 +304,83 @@ static inline void utf16_to_utf8(unichar ch, char *buf) {
             if(logLevel >= WS_INFO)
                 NSLog(@"Input event: type=KEY key=%u state=%u", evdev, state);
 
-            uint32_t keycode = evdev + 8; // evdev -> XKB keycode offset
-            xkb_keysym_t sym = xkb_state_key_get_one_sym(xkb_state, keycode);
-            if(sym == XKB_KEY_NoSymbol)
-                return;
-            xkb_state_update_key(xkb_state, keycode, state == LIBINPUT_KEY_STATE_PRESSED
-                    ? XKB_KEY_DOWN : XKB_KEY_UP);
-            unichar nskey = translateKeySym(sym);
+            /* Z1: a physical release cancels autorepeat even if the symbol
+             * lookup below returns early (e.g. a modifier with no symbol). */
+            if(state == LIBINPUT_KEY_STATE_RELEASED)
+                [self stopRepeatForEvdev:evdev];
 
-            me.code = (state == LIBINPUT_KEY_STATE_PRESSED ? NSKeyDown : NSKeyUp);
+            uint32_t keycode = evdev + 8; // evdev -> XKB keycode offset
+            BOOL pressed = (state == LIBINPUT_KEY_STATE_PRESSED);
+
+            /* Z1: the shared libxkbcommon stub cannot resolve keys or
+             * modifiers, so track them from physical evdev codes here. */
+            [self updateModifiersForEvdev:evdev pressed:pressed];
+            xkb_state_update_key(xkb_state, keycode,
+                    pressed ? XKB_KEY_DOWN : XKB_KEY_UP);
+
+            uint16_t base = 0, shifted = 0;
+            xkb_keysym_t sym = xkb_state_key_get_one_sym(xkb_state, keycode);
+            if(sym == XKB_KEY_NoSymbol) {
+                if(z1_lookup_char(evdev, &base, &shifted))
+                    sym = (xkb_keysym_t)base;
+                else
+                    sym = z1_lookup_special(evdev);
+            }
+            if(sym == XKB_KEY_NoSymbol) {
+                NSLog(@"Z1 KEYDROP key=%u keycode=%u", evdev, keycode);
+                return;
+            }
+
+            me.code = pressed ? NSKeyDown : NSKeyUp;
             // NSEvent.keyCode is a physical kVK_* identifier from
             // HIToolbox/Events.h, not the evdev+8 XKB keycode used above for
             // symbol lookup.  Gate keys (a/Return/Left) are all mapped.
             me.keycode = (kvk != 0xFFFF) ? kvk : keycode;
             me.mods = [self modifierFlagsForState:xkb_state];
+            /* Apple sets NSEventModifierFlagNumericPad on numpad key events
+             * (SDK NSEvent.h; host probe 0x200000). */
+            if(z1_is_numpad_evdev(evdev))
+                me.mods |= NSNumericPadKeyMask;
+            __atomic_store_n(&currentMods, (uint32_t)me.mods, __ATOMIC_RELAXED);
+            /* Z1 gate marker: the modifier flags and kVK code that go into
+             * the NSEvent.  Repeats log the same line with repeat=1. */
+            NSLog(@"Z1 KEY key=%u kvk=%04x code=%u mods=0x%x repeat=0",
+                  evdev, kvk, me.code, me.mods);
             me.state = me.code;
 
             // Intercept keycodes reserved for WindowServer itself
-            if(me.mods == (NSCommandKeyMask|NSShiftKeyMask) && nskey == 'Q') { // FIXME: remove
-                [target signalQuit];
+            if(me.mods == (NSCommandKeyMask|NSShiftKeyMask) && evdev == 0x10) {
+                [target signalQuit];   // Apple: Cmd+Shift+Q logs out
                 return;
             }
             if((me.mods == NSCommandKeyMask) && sym == XKB_KEY_Tab) {
-                if(me.code == NSKeyDown)
+                if(pressed)
                     [target switchApp];
                 return;
             }
 
-            if(nskey == sym) { // we did not translate, look up the utf8
-                char buf[8];
-                xkb_state_key_get_utf8(xkb_state, keycode, buf, sizeof(buf));
-                memcpy(me.chars, buf, sizeof(me.chars));
-                xkb_state_key_get_utf8(xkb_state_unmodified, keycode, buf, sizeof(buf));
-                memcpy(me.charsIg, buf, sizeof(me.charsIg));
-            } else {
-                memset(me.chars, 0, sizeof(me.chars));
-                utf16_to_utf8(nskey, me.chars);
-                memcpy(me.charsIg, me.chars, sizeof(me.chars));
-            }
+            char buf[8] = {0}, igbuf[8] = {0};
+            z1_key_utf8(evdev, me.mods, NO, buf, sizeof(buf));
+            z1_key_utf8(evdev, me.mods, YES, igbuf, sizeof(igbuf));
+            memcpy(me.chars, buf, sizeof(me.chars));
+            memcpy(me.charsIg, igbuf, sizeof(me.charsIg));
 
-            // FIXME: handle autorepeat
+            /* Z1: libinput never emits repeat key events, so arm an
+             * Apple-timed autorepeat for non-modifier keys.  The initial
+             * event is not a repeat; the thread emits repeat=1 copies. */
             me.repeat = 0;
+            if(state == LIBINPUT_KEY_STATE_PRESSED &&
+               !z1_is_modifier_evdev(evdev)) {
+                struct z1_repeat_key rk;
+                memset(&rk, 0, sizeof(rk));
+                rk.evdev = evdev;
+                rk.code = me.code;
+                rk.kvk = kvk;
+                rk.keycode = me.keycode;
+                memcpy(rk.chars, me.chars, sizeof(rk.chars));
+                memcpy(rk.charsIg, me.charsIg, sizeof(rk.charsIg));
+                [self startRepeatForKey:&rk target:target];
+            }
 
             [target sendEventToApp:&me];
             break;
@@ -345,17 +507,53 @@ static inline void utf16_to_utf8(unichar ch, char *buf) {
     xkb_state_unmodified = xkb_state_new(xkb_keymap);
 }
 
+/* Z1: Caps Lock is sticky (toggled on key press), the other modifiers follow
+ * the physical key.  evdev codes from linux/input-event-codes.h; flag values
+ * from NSEvent.h (host probe: Shift 0x20000, Control 0x40000,
+ * Option 0x80000, Command 0x100000, Caps 0x10000). */
+-(void)updateModifiersForEvdev:(uint32_t)evdev pressed:(BOOL)pressed {
+    switch(evdev) {
+        case 0x2a: case 0x36: /* L/R Shift */
+            if(pressed) z1Mods |= NSShiftKeyMask;
+            else        z1Mods &= ~NSShiftKeyMask;
+            break;
+        case 0x1d: case 0x61: case 0x9d: /* L/R Control (PS/2 E0 1D -> 0x9d) */
+            if(pressed) z1Mods |= NSControlKeyMask;
+            else        z1Mods &= ~NSControlKeyMask;
+            break;
+        case 0x38: case 0x64: case 0xb8: /* L/R Alt (PS/2 E0 38 -> 0xb8) */
+            if(pressed) z1Mods |= NSAlternateKeyMask;
+            else        z1Mods &= ~NSAlternateKeyMask;
+            break;
+        case 0x5b: case 0x5c: /* L/R Meta (Command) */
+            if(pressed) z1Mods |= NSCommandKeyMask;
+            else        z1Mods &= ~NSCommandKeyMask;
+            break;
+        case 0x3a: /* Caps Lock toggles on press */
+            if(pressed) z1Mods ^= NSAlphaShiftKeyMask;
+            break;
+        default:
+            break;
+    }
+}
+
 -(unsigned int)modifierFlagsForState:(struct xkb_state *)state {
-    unsigned int ret=0;
-    if(xkb_state_mod_name_is_active(state, XKB_MOD_NAME_SHIFT, XKB_STATE_MODS_EFFECTIVE))
-        ret |= NSShiftKeyMask;
-    if(xkb_state_mod_name_is_active(state, XKB_MOD_NAME_CTRL, XKB_STATE_MODS_EFFECTIVE))
-        ret |= NSControlKeyMask;
-    if(xkb_state_mod_name_is_active(state, XKB_MOD_NAME_LOGO, XKB_STATE_MODS_EFFECTIVE))
-        ret |= NSCommandKeyMask;
-    if(xkb_state_mod_name_is_active(state, XKB_MOD_NAME_ALT, XKB_STATE_MODS_EFFECTIVE))
-        ret |= NSAlternateKeyMask;
-    return ret;
+    (void)state;
+    /* If a real libxkbcommon is ever linked, honour it too.  The private
+     * SDK's stub always returns 0, so our tracked flags are authoritative. */
+    unsigned int xkb = 0;
+    if(xkb_state_mod_name_is_active(state, XKB_MOD_NAME_SHIFT,
+                                    XKB_STATE_MODS_EFFECTIVE)) xkb |= NSShiftKeyMask;
+    if(xkb_state_mod_name_is_active(state, XKB_MOD_NAME_CTRL,
+                                    XKB_STATE_MODS_EFFECTIVE)) xkb |= NSControlKeyMask;
+    if(xkb_state_mod_name_is_active(state, XKB_MOD_NAME_LOGO,
+                                    XKB_STATE_MODS_EFFECTIVE)) xkb |= NSCommandKeyMask;
+    if(xkb_state_mod_name_is_active(state, XKB_MOD_NAME_ALT,
+                                    XKB_STATE_MODS_EFFECTIVE)) xkb |= NSAlternateKeyMask;
+    if(xkb_state_mod_name_is_active(state, XKB_MOD_NAME_CAPS,
+                                    XKB_STATE_MODS_EFFECTIVE)) xkb |= NSAlphaShiftKeyMask;
+    unsigned int ret = (unsigned int)z1Mods | xkb;
+    return ret & NSDeviceIndependentModifierFlagsMask;
 }
 
 -(NSPoint)pointerPos {
@@ -371,5 +569,100 @@ static inline void utf16_to_utf8(unichar ch, char *buf) {
     return libinput_get_fd(li);
 }
 
+/* ---- Apple-style autorepeat ------------------------------------------
+ * WindowServer drives input from a poll() loop, not an NSRunLoop, so an
+ * NSTimer would never fire.  A small NSThread owns the repeat timing; it
+ * snapshots the held key under repeatLock and re-sends it to the same
+ * target with isARepeat=1.  Generation numbers cancel stale sequences. */
+-(void)startRepeatForKey:(const struct z1_repeat_key *)key target:(NSObject *)target {
+    pthread_mutex_lock(&repeatLock);
+    repeatGeneration++;
+    repeatKey = *key;
+    repeatKey.generation = repeatGeneration;
+    repeatTarget = target;
+    if(repeatThread == nil) {
+        repeatThread = [[NSThread alloc] initWithTarget:self
+                                selector:@selector(repeatThreadMain:)
+                                  object:nil];
+        [repeatThread setStackSize:256 * 1024];
+        [repeatThread start];
+    }
+        pthread_mutex_unlock(&repeatLock);
+}
+
+-(void)stopRepeatForEvdev:(uint32_t)evdev {
+    pthread_mutex_lock(&repeatLock);
+    if(repeatKey.evdev == evdev && evdev != 0) {
+        repeatKey.evdev = 0;
+        repeatGeneration++;
+    }
+        pthread_mutex_unlock(&repeatLock);
+}
+
+/* Wait up to `seconds`, returning NO as soon as this key's generation is
+ * cancelled (key released or a different key pressed). */
+/* POSIX wait: ravyn Foundation's NSCondition -waitUntilDate: is still an
+ * abstract-class stub, so use usleep() + a monotonic clock instead. */
+-(BOOL)waitRepeatDelay:(double)seconds generation:(uint64_t)gen {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    double end = ts.tv_sec + ts.tv_nsec / 1000000000.0 + seconds;
+    for(;;) {
+        pthread_mutex_lock(&repeatLock);
+        BOOL cancelled = (repeatGeneration != gen || repeatKey.evdev == 0);
+        pthread_mutex_unlock(&repeatLock);
+        if(cancelled) return NO;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        double now = ts.tv_sec + ts.tv_nsec / 1000000000.0;
+        if(now >= end) return YES;
+        double rem = end - now;
+        /* 2 ms granularity keeps the 83.33 ms Apple interval within a few
+         * percent even with serial-logging overhead. */
+        usleep((useconds_t)(rem > 0.002 ? 2000 : rem * 1000000.0));
+    }
+}
+
+-(void)repeatThreadMain:(id)unused {
+    @autoreleasepool {
+        for(;;) {
+            struct z1_repeat_key rk;
+            NSObject *target;
+            uint64_t gen;
+
+            pthread_mutex_lock(&repeatLock);
+            while(repeatKey.evdev == 0) {
+                pthread_mutex_unlock(&repeatLock);
+                usleep(20000);
+                pthread_mutex_lock(&repeatLock);
+            }
+            rk = repeatKey;
+            target = repeatTarget;
+            gen = rk.generation;
+            pthread_mutex_unlock(&repeatLock);
+
+            if(![self waitRepeatDelay:Z1_INITIAL_REPEAT_DELAY generation:gen])
+                continue;
+
+            for(;;) {
+                @autoreleasepool {
+                    struct mach_event me;
+                    memset(&me, 0, sizeof(me));
+                    me.code = rk.code;
+                    me.keycode = rk.keycode;
+                    me.mods = __atomic_load_n(&currentMods, __ATOMIC_RELAXED);
+                    me.state = me.code;
+                    memcpy(me.chars, rk.chars, sizeof(me.chars));
+                    memcpy(me.charsIg, rk.charsIg, sizeof(me.charsIg));
+                    me.repeat = 1;
+                    NSLog(@"Z1 KEY key=%u kvk=%04x code=%u mods=0x%x repeat=1",
+                          rk.evdev, rk.kvk, me.code, me.mods);
+                    [target sendEventToApp:&me];
+                }
+                if(![self waitRepeatDelay:Z1_KEY_REPEAT_INTERVAL generation:gen])
+                    break;
+            }
+        }
+    }
+}
 
 @end
