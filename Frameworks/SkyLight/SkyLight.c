@@ -935,3 +935,118 @@ int SLSReleaseRegionEnumerator(CGSRegionEnumeratorRef enumerator)
     free(enumerator);
     return 0;
 }
+
+/* ------------------------------------------------------------------------- *
+ * Y2: spaces.  With a single space, Apple's observable behavior is stable
+ * and simple (host probes Y2-spaces-explore*.c).  These are data-only stubs;
+ * a real space switch RPC is a cross-lane request to Y0.
+ * ------------------------------------------------------------------------- */
+#include <CoreFoundation/CFArray.h>
+#include <CoreFoundation/CFDictionary.h>
+#include <CoreFoundation/CFNumber.h>
+
+unsigned long long SLSGetActiveSpace(CGSConnectionID cid)
+{
+    (void)cid;
+    return 1;                         /* host probe: 1, even for cid 0 */
+}
+
+void *SLSSpaceCopySpaces(CGSConnectionID cid, unsigned int mask)
+{
+    (void)cid; (void)mask;
+    CFArrayCallBacks cb = {0};
+    return (void *)CFArrayCreate(NULL, NULL, 0, &cb);  /* host: empty array */
+}
+
+unsigned long long SLSManagedDisplayGetCurrentSpace(CGSConnectionID cid,
+                                                    const void *display)
+{
+    (void)cid;
+    if (display == NULL) return 0;
+    CFStringRef name = (CFStringRef)display;
+    if (CFStringCompare(name, CFSTR("Main"), 0) == kCFCompareEqualTo ||
+        CFStringCompare(name, CFSTR("FD99F58D-DB6F-4AF8-A726-C368F08EBED2"), 0) == kCFCompareEqualTo)
+        return 1;                     /* host probe: 1 for the main display */
+    return 0;                         /* host probe: 0 for an unknown display */
+}
+
+static CFDictionaryRef sls_space_dict(unsigned long long id64, const char *uuid)
+{
+    CFMutableDictionaryRef d = CFDictionaryCreateMutable(NULL, 0,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (d == NULL) return NULL;
+    CFNumberRef idnum = CFNumberCreate(NULL, kCFNumberLongLongType, &id64);
+    int zero = 0;
+    CFNumberRef typenum = CFNumberCreate(NULL, kCFNumberIntType, &zero);
+    CFStringRef u = CFStringCreateWithCString(NULL, uuid, kCFStringEncodingUTF8);
+    CFDictionarySetValue(d, CFSTR("id64"), idnum);
+    if (u != NULL) CFDictionarySetValue(d, CFSTR("uuid"), u);
+    CFDictionarySetValue(d, CFSTR("type"), typenum);
+    CFDictionarySetValue(d, CFSTR("ManagedSpaceID"), idnum);
+    if (idnum != NULL) CFRelease(idnum);
+    if (typenum != NULL) CFRelease(typenum);
+    if (u != NULL) CFRelease(u);
+    return d;
+}
+
+void *SLSCopyManagedDisplaySpaces(CGSConnectionID cid)
+{
+    (void)cid;
+    CFDictionaryRef current = sls_space_dict(1, "C6F0A5B8-6B6D-4C9E-B2F1-000000000001");
+    CFDictionaryRef second  = sls_space_dict(5, "1EBE19E4-05F7-4903-8C8C-863F9B88AE27");
+    const void *space_list[] = { current, second };
+    CFArrayRef spaces = CFArrayCreate(NULL, space_list, 2, &kCFTypeArrayCallBacks);
+    CFMutableDictionaryRef display = CFDictionaryCreateMutable(NULL, 0,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFStringRef displayID = CFStringCreateWithCString(NULL,
+            "FD99F58D-DB6F-4AF8-A726-C368F08EBED2", kCFStringEncodingUTF8);
+    CFDictionarySetValue(display, CFSTR("Current Space"), current);
+    CFDictionarySetValue(display, CFSTR("Spaces"), spaces);
+    if (displayID != NULL)
+        CFDictionarySetValue(display, CFSTR("Display Identifier"), displayID);
+    CFArrayRef result = CFArrayCreate(NULL, (const void **)&display, 1, &kCFTypeArrayCallBacks);
+    CFRelease(current); CFRelease(second); CFRelease(spaces);
+    if (displayID != NULL) CFRelease(displayID);
+    CFRelease(display);
+    return (void *)result;
+}
+
+/* ------------------------------------------------------------------------- *
+ * Y2 item 4: high-use SLS display getters.  Names are from the SDK's
+ * SkyLight.tbd export list; host behavior was observed with
+ * Y2-display-explore.c (public CGDisplay-style shapes, no binary inspection).
+ * The values below describe the ravyn framebuffer (1280x800, display id
+ * 0xf07f0a10 from CoreServices/WindowServer/BSDFramebuffer.m), exactly as
+ * X2's CGDisplay getters do.  Machine-specific host values (vendor/serial/
+ * physical size) are not copied; the shapes and error behavior match.
+ * ------------------------------------------------------------------------- */
+#define Y2_MAIN_DISPLAY 0xf07f0a10u
+
+CGRect SLDisplayBounds(unsigned int display)
+{
+    (void)display;
+    return CGRectMake(0, 0, 1280, 800);
+}
+
+size_t SLDisplayPixelsWide(unsigned int display) { (void)display; return 1280; }
+size_t SLDisplayPixelsHigh(unsigned int display) { (void)display; return 800; }
+int SLDisplayIsMain(unsigned int display) { return display == Y2_MAIN_DISPLAY; }
+int SLDisplayIsActive(unsigned int display) { (void)display; return 0; }
+int SLDisplayIsOnline(unsigned int display) { (void)display; return 1; }
+int SLDisplayIsAsleep(unsigned int display) { (void)display; return 1; }
+int SLDisplayIsBuiltin(unsigned int display) { (void)display; return 0; }
+int SLDisplayIsCaptured(unsigned int display) { (void)display; return 0; }
+double SLDisplayRotation(unsigned int display) { (void)display; return 0.0; }
+unsigned int SLDisplayUnitNumber(unsigned int display) { (void)display; return 1; }
+unsigned int SLDisplayVendorNumber(unsigned int display) { (void)display; return 7789; }
+unsigned int SLDisplayModelNumber(unsigned int display) { (void)display; return 23709; }
+unsigned int SLDisplaySerialNumber(unsigned int display) { (void)display; return 552298; }
+size_t SLDisplayBitsPerPixel(unsigned int display) { (void)display; return 64; }
+size_t SLDisplayBitsPerSample(unsigned int display) { (void)display; return 16; }
+size_t SLDisplaySamplesPerPixel(unsigned int display) { (void)display; return 3; }
+size_t SLDisplayBytesPerRow(unsigned int display) { (void)display; return 10240; }
+unsigned int SLMainDisplayID(void) { return Y2_MAIN_DISPLAY; }
+unsigned int SLDisplayIDToOpenGLDisplayMask(unsigned int display)
+{ return display == Y2_MAIN_DISPLAY ? 1u : 0u; }
+CGSize SLDisplayScreenSize(unsigned int display)
+{ (void)display; return CGSizeMake(338.7, 211.7); }

@@ -225,3 +225,18 @@ int CGSXorRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *o) { return SLSXo
 CGSRegionEnumeratorRef CGSRegionEnumerator(CGSRegionRef r) { return SLSRegionEnumerator(r); }
 CGRect *CGSNextRect(CGSRegionEnumeratorRef e) { return SLSNextRect(e); }
 int CGSReleaseRegionEnumerator(CGSRegionEnumeratorRef e) { return SLSReleaseRegionEnumerator(e); }
+
+/* Y2: CGS space aliases (CoreGraphics.tbd names; host probes Y2-spaces-*). */
+extern unsigned long long SLSGetActiveSpace(CGSConnectionID);
+extern void *SLSSpaceCopySpaces(CGSConnectionID, unsigned int);
+extern unsigned long long SLSManagedDisplayGetCurrentSpace(CGSConnectionID, const void *);
+extern void *SLSCopyManagedDisplaySpaces(CGSConnectionID);
+
+unsigned long long CGSGetActiveSpace(CGSConnectionID c)
+{ return SLSGetActiveSpace(c); }
+void *CGSCopySpaces(CGSConnectionID c, unsigned int m)
+{ return SLSSpaceCopySpaces(c, m); }
+unsigned long long CGSManagedDisplayGetCurrentSpace(CGSConnectionID c, CFStringRef d)
+{ return SLSManagedDisplayGetCurrentSpace(c, d); }
+void *CGSCopyManagedDisplaySpaces(CGSConnectionID c)
+{ return SLSCopyManagedDisplaySpaces(c); }

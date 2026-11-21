@@ -153,6 +153,42 @@ CGSRegionEnumeratorRef SLSRegionEnumerator(CGSRegionRef region);
 CGRect *SLSNextRect(CGSRegionEnumeratorRef enumerator);
 int SLSReleaseRegionEnumerator(CGSRegionEnumeratorRef enumerator);
 
+/* Y2: spaces with Apple's one-space observability.  Host probes
+ * Y2-spaces-explore{,2,3}.c: ActiveSpace is 1 even for an invalid connection;
+ * CopySpaces is an empty CFArray; CurrentSpace is 1 only for a known display;
+ * CopyManagedDisplaySpaces is a one-element CFArray of a display dictionary
+ * with keys "Current Space"/"Spaces"/"Display Identifier", whose space dicts
+ * have keys id64/uuid/type/ManagedSpaceID.  Symbol names: CoreGraphics.tbd
+ * and SkyLight exports (names only -- no binary was disassembled). */
+unsigned long long SLSGetActiveSpace(CGSConnectionID cid);
+void *SLSSpaceCopySpaces(CGSConnectionID cid, unsigned int mask);
+unsigned long long SLSManagedDisplayGetCurrentSpace(CGSConnectionID cid, const void *display);
+void *SLSCopyManagedDisplaySpaces(CGSConnectionID cid);
+
+/* Y2 item 4: SLS display getters (SkyLight.tbd names), ravyn framebuffer
+ * 1280x800; see Y2-display-explore.c for host-observed shapes. */
+CGRect SLDisplayBounds(unsigned int display);
+size_t SLDisplayPixelsWide(unsigned int display);
+size_t SLDisplayPixelsHigh(unsigned int display);
+int SLDisplayIsMain(unsigned int display);
+int SLDisplayIsActive(unsigned int display);
+int SLDisplayIsOnline(unsigned int display);
+int SLDisplayIsAsleep(unsigned int display);
+int SLDisplayIsBuiltin(unsigned int display);
+int SLDisplayIsCaptured(unsigned int display);
+double SLDisplayRotation(unsigned int display);
+unsigned int SLDisplayUnitNumber(unsigned int display);
+unsigned int SLDisplayVendorNumber(unsigned int display);
+unsigned int SLDisplayModelNumber(unsigned int display);
+unsigned int SLDisplaySerialNumber(unsigned int display);
+size_t SLDisplayBitsPerPixel(unsigned int display);
+size_t SLDisplayBitsPerSample(unsigned int display);
+size_t SLDisplaySamplesPerPixel(unsigned int display);
+size_t SLDisplayBytesPerRow(unsigned int display);
+unsigned int SLMainDisplayID(void);
+unsigned int SLDisplayIDToOpenGLDisplayMask(unsigned int display);
+CGSize SLDisplayScreenSize(unsigned int display);
+
 /* Data symbols (host SkyLight binary). */
 extern CGSConnectionID _SLSDefaultConnection;
 extern CGSConnectionID _CGSDefaultConnection;
