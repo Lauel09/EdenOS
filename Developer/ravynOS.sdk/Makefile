@@ -94,6 +94,13 @@ all: ${PLATFORM_DIR} ${TOOLS}/unifdef .EXEC
 	# skipped, breaking zsh (grp.h: __size_t/__gid_t undefined).  mtimes can't
 	# decide (a fresh checkout makes every seed file "newer"), so an edited
 	# seed header must be removed from the built SDK to be re-seeded.
+	# Y8 seed-header audit: 53 seed headers are also written by this file's
+	# own headers.sh / make_symbol_aliasing.sh / cp -f steps or by a later
+	# stage (Kernel installhdrs, BSD/include, Frameworks).  They are kept in
+	# the seed (the Developer and Kernel passes consume them before their
+	# owner runs) but are now byte-identical to the owner's installed copy,
+	# so a clean SDK and an incremental SDK have the same contents.
+	# Gate: tools/tests/Y8-seedaudit.sh.
 	cd ${.CURDIR} && find usr System \( -type f -o -type l \) | while read f; do \
 		d="${RAVYN_SDKROOT}/$$f"; \
 		if [ ! -e "$$d" ] && [ ! -h "$$d" ]; then \

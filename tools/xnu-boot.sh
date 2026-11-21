@@ -428,6 +428,24 @@ if [ -n "$INPUT_SCRIPT" ] && [ "$GDB" = 0 ]; then
     rm -f "$OUT/qmp.sock"
     set -- "$@" -qmp unix:"$OUT/qmp.sock",server=on,wait=off
 fi
+# Y8: `taskpolicy -b` pins QEMU to efficiency cores to keep the host cool.
+# Under a parallel sprint it starves the firmware instead: measured on a
+# 10-core host at load 18, 3 boots took 223/292/229 s to `login:` and
+# 5/2/10 s to emit the first firmware byte; the same 3 boots at normal
+# priority took 84/87/94 s and 2/1/1 s (tools/tests/Y8-flake.sh --slow vs
+# --fast, out/Y8-ab-{slow,fast}).  A gate with a 240 s cap then reports a
+# "never reached firmware" or "ACPICPU::start stall" that is really host
+# starvation.  Keep the low-power default only while the host is idle.
+if [ "$FAST" = 0 ] && command -v taskpolicy >/dev/null 2>&1; then
+    la=$(sysctl -n vm.loadavg 2>/dev/null | awk '{printf "%d", $2}')
+    ncpu=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)
+    # Half the cores is already busy on a shared sprint host: boots with
+    # taskpolicy -b at load 9-12 still took 138-149 s (FW delay 3-8 s).
+    if [ -n "$la" ] && [ "$((la * 2))" -ge "$ncpu" ] 2>/dev/null; then
+        log_warn "host load $la busy ($ncpu cores): QEMU at normal priority (taskpolicy -b would starve firmware)"
+        FAST=1
+    fi
+fi
 if [ "$FAST" = 0 ] && command -v taskpolicy >/dev/null 2>&1; then
     set -- taskpolicy -b "$@"
 fi
@@ -624,7 +642,16 @@ PY
     }
     i=0
     stopped_on=""
+    fw_seen=0
+    qstart=$(date +%s)
     while { [ "$SECS" -eq 0 ] || [ "$i" -lt "$SECS" ]; } && kill -0 "$qpid" 2>/dev/null; do
+        # Y8 flake triage: record when the guest first emits firmware output.
+        # An empty serial.log until QEMU exits is "no firmware output", not a
+        # guest hang; the delta from QEMU-START says whether QEMU was starved.
+        if [ "$fw_seen" -eq 0 ] && [ -s "$OUT/serial.log" ]; then
+            fw_seen=1
+            log_info "FW-FIRST-OUTPUT epoch=$(date +%s) delta=$(( $(date +%s) - qstart ))s"
+        fi
         [ -z "$SCREENDUMPS" ] || sd_check 0
         if [ -n "$STOP_ON" ] && grep -a -q -E "$STOP_ON" "$OUT/serial.log" 2>/dev/null; then
             stopped_on=1
@@ -648,6 +675,9 @@ PY
         kill "$qmp_pid" 2>/dev/null || true
         wait "$qmp_pid" 2>/dev/null || true
         qmp_pid=""
+    fi
+    if [ "$fw_seen" -eq 0 ]; then
+        log_warn "no firmware output: QEMU emitted no serial bytes before exit (taskpolicy -b starvation or QEMU startup failure; not a guest hang)"
     fi
     log_info "QEMU ran ${i}s"
     [ "$INTERACTIVE" = 1 ] && stty sane 2>/dev/null || true
