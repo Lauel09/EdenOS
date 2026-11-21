@@ -12,7 +12,7 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 COORD=$(CDPATH= cd -- "$ROOT/../../.." && pwd)/coord
 NAME=${1:-cmdparity}
 OUT=$ROOT/out/W3-$NAME
-CMDS=$HERE/w3-parity-cmds.txt
+CMDS=${2:-$HERE/w3-parity-cmds.txt}
 # xnu-boot.sh does `rm -rf "$OUT"`, so keep the generated serial script beside
 # the out dir, not inside it.  Snapshot the command list once so editing it
 # mid-run cannot desync the guest script from the host comparison.
@@ -60,12 +60,31 @@ setup = [
     "echo a >> /tmp/w3-sortme.txt",
     "echo c >> /tmp/w3-sortme.txt",
     "gzip -c /tmp/w3-t.txt > /tmp/w3-t.txt.gz",
+    "rm -f /tmp/w3-j1 /tmp/w3-j2 /tmp/w3-c1 /tmp/w3-c2 /tmp/w3spa* /tmp/w3-fifo /tmp/w3-broken /tmp/w3-sed.txt",
+    "echo '1 apple' > /tmp/w3-j1",
+    "echo '2 banana' >> /tmp/w3-j1",
+    "echo '1 red' > /tmp/w3-j2",
+    "echo '3 green' >> /tmp/w3-j2",
+    "echo a > /tmp/w3-c1",
+    "echo b >> /tmp/w3-c1",
+    "echo c >> /tmp/w3-c1",
+    "echo b > /tmp/w3-c2",
+    "echo c >> /tmp/w3-c2",
+    "echo d >> /tmp/w3-c2",
+    "echo 1 > /tmp/w3-nums.txt",
+    "echo 2 >> /tmp/w3-nums.txt",
+    "echo 3 >> /tmp/w3-nums.txt",
 ]
 def marker(kind, n):
     return "W3P$((6*7))%s%s" % (kind, n)
 with open(out, "w") as f:
-    for line in setup:
-        f.write(line + "\n")
+    # X1: the serial sender types one line per second; a 54-command table at
+    # three lines per command overran the guest tty under sprint-3 load and
+    # dropped bytes.  Collapse setup into short ';'-joined lines and emit one
+    # line per command.  Extraction below is marker-substring based, so the
+    # echoed command line does not disturb block boundaries.
+    for i in range(0, len(setup), 4):
+        f.write("; ".join(setup[i:i + 4]) + "\n")
     # hidden probe block 99: hostname, for normalization
     f.write("echo " + marker("B", 99) + "\n")
     f.write("hostname 2>&1\n")
@@ -76,6 +95,9 @@ with open(out, "w") as f:
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         name, cmd = line.split("|", 1)
+        # Keep the marker on its own line: the tty echoes the typed command,
+        # and a marker sharing that line would be found inside the echo rather
+        # than after the command's output.
         f.write("echo " + marker("B", n) + "\n")
         f.write(cmd + " 2>&1\n")
         f.write("echo " + marker("E", n) + ":$?\n")
@@ -138,6 +160,20 @@ setup = [
     "echo a >> /tmp/w3-sortme.txt",
     "echo c >> /tmp/w3-sortme.txt",
     "gzip -c /tmp/w3-t.txt > /tmp/w3-t.txt.gz",
+    "rm -f /tmp/w3-j1 /tmp/w3-j2 /tmp/w3-c1 /tmp/w3-c2 /tmp/w3spa* /tmp/w3-fifo /tmp/w3-broken /tmp/w3-sed.txt",
+    "echo '1 apple' > /tmp/w3-j1",
+    "echo '2 banana' >> /tmp/w3-j1",
+    "echo '1 red' > /tmp/w3-j2",
+    "echo '3 green' >> /tmp/w3-j2",
+    "echo a > /tmp/w3-c1",
+    "echo b >> /tmp/w3-c1",
+    "echo c >> /tmp/w3-c1",
+    "echo b > /tmp/w3-c2",
+    "echo c >> /tmp/w3-c2",
+    "echo d >> /tmp/w3-c2",
+    "echo 1 > /tmp/w3-nums.txt",
+    "echo 2 >> /tmp/w3-nums.txt",
+    "echo 3 >> /tmp/w3-nums.txt",
 ]
 for line in setup:
     subprocess.run(["/bin/sh", "-c", line], cwd="/tmp")
@@ -166,22 +202,35 @@ for start, idx in begins:
     pend, rc = match
     chunk = data[start + len("W3P42B%d" % idx):pend]
     keep = []
-    frag = re.compile(r"(?:echo\s+)?W3P\$\(\(6\*7\)\)(?:B|E)\d+(?::\$?\?)?")
+    # The tty can echo the typed marker mid-line and then glue the next
+    # command onto it ("echo W3P$# echo W3P$((6*7))E12:$?").  Strip a partial
+    # or complete marker and everything up to the first following '#/echo'
+    # command echo, then let the normal #-echo rule take over.
+    frag = re.compile(r"(?:echo[ \t]+)?W3P(?:\$\(\(6\*7\)\)|\$)(?:B|E)?\d*(?::\$?\?)?[ \t]*")
     for raw in chunk.split("\n"):
-        s = raw.strip()
-        if s.startswith("# "):
+        # X1: use rstrip, not strip -- tools like nl/wc emit significant
+        # leading padding (Apple's %7ju / %6d widths) that must be compared.
+        s = raw.rstrip("\r \t")
+        if s.lstrip().startswith("# "):
             continue
         # An echoed marker or command can be glued to real output by the tty
         # (e.g. "echo W3P$((6*7))E25:$?alpha").  Strip the noise, keep the
-        # output tail, rather than dropping the whole line.
+        # output tail, rather than dropping the whole line.  Only shell
+        # prompt/echo characters are removed at the front; real leading
+        # whitespace from aligned output is preserved.
         s = frag.sub("", s)
-        s = re.sub(r"^[#>\s]+", "", s)
+        # Only strip a leading '#' comment marker that is followed by a space
+        # (the tty echo of "# command").  Tabs are significant output for
+        # comm(1)/uniq(1); never strip general leading whitespace here.
+        s = re.sub(r"^#[ \t]", "", s)
         for _, c in cmds:
-            if s.startswith(c):
-                s = s[len(c):]
+            if s.lstrip().startswith(c):
+                s = s.lstrip()[len(c):]
                 break
-        s = s.strip()
-        if s and not re.match(r"^[ech2>#\s\$?]+$", s):
+        s = s.rstrip("\r \t")
+        # Skip tty echo fragments, but keep comm/uniq output lines that begin
+        # with significant tabs (the old rule dropped a leading '\t\tc').
+        if s and not re.match(r"^(?:echo|#|>|2>&1|\$)+[ \t]*$", s):
             keep.append(s)
     blocks[idx] = ("\n".join(keep).strip("\n"), rc)
 
@@ -198,6 +247,36 @@ def norm(s, gethost):
     s = re.sub(r"[ \t]+\n", "\n", s)
     return s.strip("\n")
 
+def fmt_norm(name, s):
+    """X1: compare the *format* of system tools, not OS-specific values."""
+    if name == "sysctl":
+        out = []
+        for line in s.split("\n"):
+            k, sep, v = line.partition(":")
+            if not sep:
+                out.append(line)
+                continue
+            v = v.strip()
+            if k == "kern.ostype":
+                v = "OS" if v else v
+            elif k == "kern.osrelease":
+                v = "VER" if re.match(r"^[0-9]+\.[0-9]+", v) else v
+            elif k in ("hw.ncpu", "hw.memsize"):
+                v = "NUM" if re.match(r"^[0-9]+$", v) else v
+            out.append(k + ": " + v)
+        return "\n".join(out)
+    if name == "uname-a":
+        # Apple's uname(1) prints 5+ space-separated fields; the exact tail
+        # (kernel build string / arch) is OS-specific and longer on the host.
+        return "UNAMEA" if re.match(r"^\S+ \S+ \S+ \S+ ", s) else s
+    if name in ("hostname", "id-un", "whoami"):
+        return "TOKEN" if re.fullmatch(r"\S+", s.strip() or "") else s
+    if name == "groups":
+        # Group membership is OS-specific; only the single token-list format
+        # is compared.
+        return "GROUPS" if s.split() else s
+    return s
+
 print("%-12s %-6s %s" % ("COMMAND", "RESULT", "DETAIL"))
 print("%-12s %-6s %s" % ("-------", "------", "------"))
 nfail = 0
@@ -206,7 +285,8 @@ for n, (name, cmd) in enumerate(cmds):
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     host_out = p.stdout.decode("utf-8", "replace")
     guest_out, grc = blocks.get(n, ("<no guest output>", -1))
-    h, g = norm(host_out, True), norm(guest_out, False)
+    h = fmt_norm(name, norm(host_out, True))
+    g = fmt_norm(name, norm(guest_out, False))
     if name == "sw_vers":
         # Values are OS-specific (macOS vs ravynOS); only the three-line
         # tab-aligned format must match Apple's.
