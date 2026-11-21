@@ -2027,6 +2027,9 @@ static NSString *_pathForPID(pid_t pid) {
 - (BOOL)sendEventToApp:(struct mach_event *)event {
     static BOOL inDrag = NO;
     static WSWindowRecord *dragWindow = nil;
+    /* Z0: Apple resizes from the bottom-right grip; track it like a drag. */
+    static BOOL inResize = NO;
+    static WSWindowRecord *resizeWindow = nil;
 
     NSPoint pos = NSMakePoint(event->x, event->y);
 
@@ -2045,15 +2048,33 @@ static NSString *_pathForPID(pid_t pid) {
     }
 
     NSRect titleFrame = NSZeroRect;
+    NSRect resizeFrame = NSZeroRect;
     if(window != nil) {
         titleFrame = window.geometry;
         titleFrame.origin.y += titleFrame.size.height - WSWindowTitleHeight;
         titleFrame.size.height = WSWindowTitleHeight;
+        if(window.styleMask & NSResizableWindowMask) {
+            /* Apple's Resize handle is the bottom-right ~16pt square. */
+            resizeFrame = NSMakeRect(NSMaxX(window.geometry) - 16,
+                                     NSMinY(window.geometry), 16, 16);
+        }
     }
 
     // First, check if we want to handle this event ourselves!
     switch(event->code) {
         case NSLeftMouseDragged: {
+            // Z0: resize from the bottom-right grip (Apple: frame owned by
+            // the client, so request the new size via a state update).
+            if(inResize && resizeWindow != nil) {
+                double nw=resizeWindow.geometry.size.width + event->dx;
+                double nh=resizeWindow.geometry.size.height + event->dy;
+                NSLog(@"Z0-RESIZE-DRAG dx=%.1f dy=%.1f %.1fx%.1f -> %.1fx%.1f",
+                      event->dx, event->dy, resizeWindow.geometry.size.width,
+                      resizeWindow.geometry.size.height, nw, nh);
+                [resizeWindow resizeByWidth:nw height:nh];
+                [self updateClientWindowState:resizeWindow];
+                return YES;
+            }
             // We are already dragging a window, so keep at it
             if(inDrag && dragWindow != nil) {
                 [dragWindow moveByX:event->dx Y:event->dy];
@@ -2080,7 +2101,16 @@ static NSString *_pathForPID(pid_t pid) {
         case NSLeftMouseDown: {
             if(window == nil)
                 return YES;
-            
+
+            // Z0: start a resize when the press lands in the bottom-right grip.
+            if(!NSEqualRects(resizeFrame, NSZeroRect) && NSPointInRect(pos, resizeFrame)) {
+                NSLog(@"Z0-RESIZE-START pos=%.1f,%.1f grip=%@", pos.x, pos.y,
+                      NSStringFromRect(resizeFrame));
+                inResize = YES;
+                resizeWindow = window;
+                return YES;
+            }
+
             // Did we click in the titlebar but not a button?
             NSRect noControl = titleFrame;
             noControl.origin.x += NSWindowControlSpacing*3;
@@ -2128,6 +2158,12 @@ static NSString *_pathForPID(pid_t pid) {
             break;
         }
         case NSLeftMouseUp: {
+            if(inResize) {
+                [self updateClientWindowState:resizeWindow];
+                inResize = NO;
+                resizeWindow = nil;
+                return YES;
+            }
             if(inDrag) {
                 [self updateClientWindowState:dragWindow];
                 inDrag = NO;
