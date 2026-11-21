@@ -1,0 +1,13 @@
+md5-file|md5 /tmp/w3-t.txt
+md5-q|md5 -q /tmp/w3-t.txt
+md5-s|md5 -s abc
+shasum1|shasum /tmp/w3-t.txt
+shasum256|shasum -a 256 /tmp/w3-t.txt
+shasum512|shasum -a 512 -b /tmp/w3-t.txt
+sort|sort /tmp/w3-sortme.txt
+sort-r|sort -r /tmp/w3-sortme.txt
+kill-l|/bin/kill -l
+kill-l9|/bin/kill -l 9
+ps-o|ps -o pid,ppid,comm | head -1
+ps-aux|ps aux | head -1
+ed-script|printf '1s/alpha/ALPHA/\nw\nq\n' | ed /tmp/y4-ed.txt && cat /tmp/y4-ed.txt
