@@ -187,6 +187,16 @@ static O2Image *wsZoom, *wsZoomUp, *wsZoomDown;
         [_context drawImage:wsZoom inRect:_zoomButtonRect];
     }
 
+    /* Apple: the traffic lights of a window that is not key are drawn
+     * desaturated (gray) instead of full red/yellow/green.  The controls are
+     * still hit-tested and drawn from the same art; only their tint changes. */
+    if(![[self window] isKeyWindow]) {
+        O2ContextSetGrayFillColor(_context, 0.55, 0.68);
+        O2ContextFillRect(_context, _closeButtonRect);
+        O2ContextFillRect(_context, _miniButtonRect);
+        O2ContextFillRect(_context, _zoomButtonRect);
+    }
+
     NSString *t = [[self window] title];
     /* An empty title has no text to lay out; Apple still draws the frame and
      * controls but skips the (empty) title glyph run. */

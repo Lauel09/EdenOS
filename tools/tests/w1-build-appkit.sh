@@ -16,7 +16,7 @@ IFLAGS="-I$ROOT/Frameworks -I$ROOT/Frameworks/AppKit/Headers -I$ROOT/Frameworks/
  -I$ROOT/Frameworks/CoreText/fontconfig/include \
  -I$ROOT/Frameworks/CoreText/fontconfig/fontconfig -I$OBJ/hdr"
 
-for src in NSApplication NSDisplay NSWindow NSThemeFrame NSBitmapImageRep NSView; do
+for src in NSApplication NSDisplay NSWindow NSThemeFrame NSBitmapImageRep NSView NSFont KTFont_FT; do
   echo "W1: compiling $src.m into private objdir"
   "$TOOLS/clang" -c -fobjc-exceptions -g -D__ravynos__ -D_BuildingFramework \
     -DFREETYPE_PRESENT -pthread -mmacos-version-min=10.15 --sysroot=$SDK \
@@ -24,7 +24,7 @@ for src in NSApplication NSDisplay NSWindow NSThemeFrame NSBitmapImageRep NSView
 done
 
 echo "W1: updating libAppKit.a"
-"$TOOLS/ar" r "$OBJ/libAppKit.a" "$OBJ/NSApplication.o" "$OBJ/NSDisplay.o" "$OBJ/NSWindow.o" "$OBJ/NSThemeFrame.o" "$OBJ/NSBitmapImageRep.o" "$OBJ/NSView.o"
+"$TOOLS/ar" r "$OBJ/libAppKit.a" "$OBJ/NSApplication.o" "$OBJ/NSDisplay.o" "$OBJ/NSWindow.o" "$OBJ/NSThemeFrame.o" "$OBJ/NSBitmapImageRep.o" "$OBJ/NSView.o" "$OBJ/NSFont.o" "$OBJ/KTFont_FT.o"
 
 if [ ! -f "$FWDIR/Versions/A/AppKit.w1bak" ]; then
     cp -p "$FWDIR/Versions/A/AppKit" "$FWDIR/Versions/A/AppKit.w1bak"

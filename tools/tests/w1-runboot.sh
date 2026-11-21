@@ -18,10 +18,11 @@ slot=""
 while :; do
     if mkdir "$COORD/bootslot.1" 2>/dev/null; then slot=1; break; fi
     if mkdir "$COORD/bootslot.2" 2>/dev/null; then slot=2; break; fi
+    if mkdir "$COORD/bootslot.3" 2>/dev/null; then slot=3; break; fi
     # A slot dir with no owner file and no recent modification is stale: its
     # boot ended and the owner never rmdir'd it.  rmdir only succeeds while
     # the dir is empty, so this cannot steal a slot another worker is using.
-    for n in 1 2; do
+    for n in 1 2 3; do
         d="$COORD/bootslot.$n"
         if [ -d "$d" ] && [ -z "$(ls -A "$d")" ]; then
             age=$(( $(date +%s) - $(stat -f %m "$d") ))
@@ -31,7 +32,7 @@ while :; do
             fi
         fi
     done
-    echo "W1: both boot slots busy, waiting 1s ($(date +%H:%M:%S))"
+    echo "W1: all boot slots busy, waiting 1s ($(date +%H:%M:%S))"
     sleep 1
 done
 echo "W1 $(date +%s)" > "$COORD/bootslot.$slot/owner"
@@ -47,4 +48,5 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 cd "$ROOT"
-tools/xnu-boot.sh --out "out/$OUT" "$@"
+BOOT_SCRIPT=${BOOT_SCRIPT:-tools/xnu-boot.sh}
+"$BOOT_SCRIPT" --out "out/$OUT" "$@"
