@@ -18,6 +18,9 @@ FOUNDATION_EXPORT NSString *const NSDecimalNumberExactnessException;
 @end
 
 @interface NSDecimalNumber : NSNumber {
+    uint64_t _mantissa;
+    int16_t  _exponent;
+    BOOL     _negative;
 }
 
 - initWithDecimal:(NSDecimal)decimal;
