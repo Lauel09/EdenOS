@@ -175,6 +175,10 @@ SRCS += \
 	alloc_once.c \
 	log_data.c
 
+# Z7: Apple's task_read/inspect_for_pid (BSD syscalls 539/538, xnu
+# bsd/sys/proc.h + bsd/sys/syscall.h).  Raw stubs; see z7_task_read_for_pid.s.
+SRCS += z7_task_read_for_pid.s
+
 # mach traps
 SRCS += \
 	port_descriptions.c \
