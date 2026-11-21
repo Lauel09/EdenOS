@@ -86,8 +86,21 @@ static void objectReleaseCallBack(CFAllocatorRef allocator,const void *value) {
    CFRelease(value);
 }
 
+/* Apple's NSDictionary compares keys with -isEqual: and hashes with -hash.
+ * Using CFEqual/CFHash here mixed CFString's content hash with the different
+ * -hash of NSCFConstantString keys, so a plist parsed through CFPropertyList
+ * could not be looked up with an @"$top" literal.  Host probe: Z3-keyed
+ * top / objects_n. */
+static CFHashCode objectHashCallBack(const void *value) {
+   return (CFHashCode)[(id)value hash];
+}
+
+static Boolean objectEqualCallBack(const void *a,const void *b) {
+   return (a==b) ? true : (Boolean)[(id)a isEqual:(id)b];
+}
+
 static CFDictionaryKeyCallBacks objectKeyCallBacks={
- 0,objectCopyCallBack,objectReleaseCallBack,CFCopyDescription,CFEqual,CFHash,
+ 0,objectCopyCallBack,objectReleaseCallBack,CFCopyDescription,objectEqualCallBack,objectHashCallBack,
 };
 
 static CFDictionaryValueCallBacks objectValueCallbacks={
