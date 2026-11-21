@@ -51,9 +51,12 @@ static NSInteger keySort(id key1, id key2, void *context)
 -(void)encodeIndent:(NSInteger)indent {
    int i;
 
-   [_data appendBytes:" " length:1];
+   // Apple's old-style plist / -description layout indents by four spaces
+   // per level with no leading space.  host probe: X5-fprobe
+   // S1_desc_array / S1_desc_dict.  The old code emitted one leading space
+   // plus two per level, so every line was shifted.
    for(i=0;i<indent;i++)
-    [_data appendBytes:"  " length:2];
+    [_data appendBytes:"    " length:4];
 }
 
 -(void)encodeString:(NSString *)string escape:(BOOL)escape {
@@ -181,7 +184,7 @@ static NSInteger keySort(id key1, id key2, void *context)
 }
 
 -(NSData *)dataForRootObject:object {
-   [self encodePropertyList:object escape:YES indent:0];
+   [self encodePropertyList:object escape:YES indent:1];
    return _data;
 }
 

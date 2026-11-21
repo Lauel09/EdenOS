@@ -194,25 +194,12 @@ NSInteger sortTransitions(id trans1, id trans2, void *context) {
     }
 
     if (systemTimeZone == nil) {
-        NSString *abbreviation;
-
+        // Apple: with no zoneinfo database, fall back to the C library's
+        // idea of local time (tzset()/timezone) instead of raising.  The old
+        // code only did this under LINUX, so a darwin sysroot with no tzdata
+        // aborted in -[NSTimeZone defaultTimeZone].
         tzset();
-        abbreviation = [NSString stringWithCString:tzname[0]];
-
-        systemTimeZone = [self timeZoneWithAbbreviation:abbreviation];
-
-#ifdef LINUX
-        if (systemTimeZone == nil) {
-            //check if the error is because of a missing entry in NSTimeZoneAbbreviations.plist (only for logging)
-            if ([[self abbreviationDictionary] objectForKey:abbreviation] == nil) {
-                NSCLog("Abbreviation [%s] not found in NSTimeZoneAbbreviations.plist -> using absolute timezone (no daylight saving)", [abbreviation cString]);
-            } else {
-                NSCLog("TimeZone [%s] not instantiable -> using absolute timezone (no daylight saving)", [[[self abbreviationDictionary] objectForKey:abbreviation] cString]);
-            }
-
-            systemTimeZone = [NSTimeZone timeZoneForSecondsFromGMT:timezone];
-        }
-#endif
+        systemTimeZone = [NSTimeZone timeZoneForSecondsFromGMT:timezone];
     }
 
     return systemTimeZone;
@@ -309,9 +296,12 @@ NSInteger sortTransitions(id trans1, id trans2, void *context) {
             return @"/usr/lib/zoneinfo";
         }
         else {
-            [NSException raise:NSInternalInconsistencyException
-                        format:@"could not find zoneinfo directory"];
-            // compiler does not know if NSException+raise:… throws
+            // Apple's NSTimeZone never aborts when the platform zoneinfo
+            // database is absent (it falls back via CFTimeZone/tzset).  A
+            // minimal ravyn sysroot has no /usr/share/zoneinfo, so raising
+            // NSInternalInconsistencyException here crashed -[NSTimeZone
+            // systemTimeZone] and, transitively, -[NSDateFormatter init].
+            // Return nil so callers take their documented fallback path.
             return nil;
         }
     }
