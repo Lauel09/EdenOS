@@ -146,6 +146,9 @@ jobs:
       - name: Seed-header audit after clean world (Y8 next step 2)
         run: tools/tests/Y8-seedaudit.sh
 
+      - name: Private helpers match world's warning policy
+        run: sh tools/tests/Z8-strictbuild-gate.sh
+
       - name: Rebuild GUI components (world skips SkyLight/AppKit/WS)
         run: |
           set -eu
