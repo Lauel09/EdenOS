@@ -4,16 +4,30 @@
 # with `bootcheck --profile real`, screenshot on the app's window marker and
 # assert the green window pixels with fbcheck.
 #
-# Usage: tools/tests/Y8-real-gui.sh [--out DIR]
+# Usage: tools/tests/Y8-real-gui.sh [--out DIR] [--no-lock]
+#   --no-lock  do not take a shared bootslot (for CI, where there is no coord/)
+# Env OVMF_CODE / OVMF_VARS override the Homebrew OVMF paths.
 # Gate: fbcheck PASS on the real image (not xnu-boot's staged root).
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
-RT=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")
-COORD=$RT/coord
-SYSROOT=$ROOT/../build/sysroot
+SYSROOT=${SYSROOT:-$ROOT/../build/sysroot}
 OUT=$ROOT/out/Y8-real-gui
-[ "${1:-}" = --out ] && OUT=$ROOT/${2:-out/Y8-real-gui}
+NOLOCK=0
+while [ $# -gt 0 ]; do
+    case $1 in
+        --out) OUT=$ROOT/${2:-out/Y8-real-gui}; shift ;;
+        --no-lock) NOLOCK=1 ;;
+        -h|--help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "Y8-real-gui: unknown option $1" >&2; exit 2 ;;
+    esac
+    shift
+done
+COORD=
+if [ "$NOLOCK" = 0 ]; then
+    RT=$(sh "$ROOT/tools/find-rt.sh" "$ROOT") || exit 2
+    COORD=$RT/coord
+fi
 cd "$ROOT" || exit 2
 
 note() { printf 'Y8-real-gui: %s\n' "$*"; }
@@ -53,17 +67,20 @@ cleanup() {
     fi
 }
 trap cleanup EXIT HUP INT TERM
-SLOT=$(Z8_BOOTSLOT_TIMEOUT=${Z8_BOOTSLOT_TIMEOUT:-1800} \
-       sh "$ROOT/tools/tests/Z8-bootslot.sh" "$COORD" "Y8 $(date +%s)") || {
-    echo "Y8-real-gui: could not take a bootslot" >&2; exit 2; }
-
-note "took $SLOT"
+if [ "$NOLOCK" = 0 ]; then
+    SLOT=$(Z8_BOOTSLOT_TIMEOUT=${Z8_BOOTSLOT_TIMEOUT:-1800} \
+           sh "$ROOT/tools/tests/Z8-bootslot.sh" "$COORD" "Y8 $(date +%s)") || {
+        echo "Y8-real-gui: could not take a bootslot" >&2; exit 2; }
+    note "took $SLOT"
+else
+    note "CI mode: no shared bootslot"
+fi
 
 # App prints W1-APPKIT-WIN-OK then keeps the window up for 25 s, so bootcheck
 # stops its poll loop as soon as that marker appears and screenshots the live
 # window.  The default real-profile EXPECT_RE (loader, BSD root, hfs) is kept.
-FW=/opt/homebrew/share/qemu/edk2-x86_64-code.fd
-VARS=/opt/homebrew/share/qemu/edk2-i386-vars.fd
+FW=${OVMF_CODE:-/opt/homebrew/share/qemu/edk2-x86_64-code.fd}
+VARS=${OVMF_VARS:-/opt/homebrew/share/qemu/edk2-i386-vars.fd}
 note "booting with bootcheck --profile real --screenshot"
 OVMF_CODE="$FW" OVMF_VARS="$VARS" \
     tools/bootcheck.sh --profile real --uefi \
