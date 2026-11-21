@@ -2,6 +2,9 @@
 # Y5 combined gate for items 2 (LaunchAgent), 3 (syslog/logger), 4 (notifyd).
 # One multi-user boot proves all three.  The LaunchAgent plist is pre-created
 # at boot by the Y5-agentsetup test job; the login profile loads it.
+# Z5: the agent now loads into the user's per-user launchd domain (modern
+# gui/<uid>; legacy `launchctl asuser 0`), not the system domain, matching
+# Apple launchd(8) FILES.  The serial probe uses `asuser 0 launchctl list`.
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)

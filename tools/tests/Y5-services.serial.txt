@@ -8,7 +8,7 @@ sleep 1
 notifyutil -p org.ravyn.y5wait
 sleep 2
 cat /tmp/y5-notify-wait.out
-launchctl list org.ravyn.y5agent
+launchctl asuser 0 launchctl list org.ravyn.y5agent
 echo Y5ALLLISTR=$?
 cat /tmp/y5-agent-ran
 grep Y5LOGGERPROBE42 /var/log/system.log
