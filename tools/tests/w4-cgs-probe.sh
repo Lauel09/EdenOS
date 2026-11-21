@@ -10,7 +10,9 @@ SRCKEY=/Users/ariya/Documents/ravyn-os-test/ravynos
 TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
 SYSROOT=$BUILD/sysroot
-OUT=${OUT:-out/W4-probe}
+# OUT must not be exported: tools/bootloader/build.sh reads $OUT as the path
+# for BOOTX64.EFI.  Use a positional argument for a worktree-unique out dir.
+OUT=${1:-${OUT:-out/W4-probe}}
 PROBE=tools/tests/w4-cgs-probe.c
 
 mkdir -p "$OUT"

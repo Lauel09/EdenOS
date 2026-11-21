@@ -78,8 +78,14 @@ CGDirectDisplayID CGMainDisplayID(void) {
 }
 
 CGError CGGetDisplayList(uint32_t code, uint32_t maxDisplays, CGDirectDisplayID *displays, uint32_t *displayCount) {
+    if(displayCount == NULL)
+        return kCGErrorIllegalArgument;
     struct wsRPCBase data = { code, 0 };
-    int replyLen = sizeof(data) + sizeof(CGDirectDisplayID)*maxDisplays;
+    /* host probe (X2-display-probe.c): maxDisplays == 0 returns success and
+     * still publishes the display count.  Keep at least one slot in the RPC
+     * reply buffer so WindowServer does not reject the undersized reply. */
+    int slots = (maxDisplays > 0) ? (int)maxDisplays : 1;
+    int replyLen = sizeof(data) + sizeof(CGDirectDisplayID)*slots;
     uint8_t *replyBuf = (uint8_t *)malloc(replyLen);
 
     if(replyBuf == NULL)
@@ -94,15 +100,18 @@ CGError CGGetDisplayList(uint32_t code, uint32_t maxDisplays, CGDirectDisplayID 
     memcpy(&data, replyBuf, sizeof(data));
     uint32_t *list = (uint32_t *)(replyBuf + sizeof(data));
 
-    int count = data.len / sizeof(CGDirectDisplayID);
+    int total = data.len / sizeof(CGDirectDisplayID);
+    int count = total;
     if(maxDisplays < count)
         count = maxDisplays;
 
     if(displays != NULL) {
-        for(int i = 0; i < count; i++) 
+        for(int i = 0; i < count; i++)
             displays[i] = list[i];
     }
-    *displayCount = count;
+    /* Apple reports the display count even when the caller supplies no
+     * storage (maxDisplays == 0); do not clamp it to zero. */
+    *displayCount = (uint32_t)((maxDisplays == 0) ? total : count);
 
     free(replyBuf);
     return kCGErrorSuccess;
@@ -541,7 +550,9 @@ boolean_t CGDisplayIsInMirrorSet(CGDirectDisplayID display) {
 }
 
 boolean_t CGDisplayIsMain(CGDirectDisplayID display) {
-    return (CGDisplayStateFlags(display) & kWSDisplayMain);
+    /* boolean_t is 0/1 on Apple (host probe: CGDisplayIsMain(main) == 1);
+     * do not leak WindowServer's flag bit value (kWSDisplayMain == 32). */
+    return (CGDisplayStateFlags(display) & kWSDisplayMain) ? TRUE : FALSE;
 }
 
 boolean_t CGDisplayIsOnline(CGDirectDisplayID display) {
