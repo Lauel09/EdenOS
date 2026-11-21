@@ -207,9 +207,12 @@
     pthread_mutex_unlock(&renderLock);
 }
 
-/* FIXME: this should hash the vendor, model, serial, and other data */
+/* The framebuffer's CGDirectDisplayID is assigned once by WSDisplay -init
+ * (Apple derives it from the I/O registry; ravynOS has a single framebuffer).
+ * Return the inherited value so CGMainDisplayID() and the display-list RPCs
+ * all report the same stable, non-zero ID. */
 - (uint32_t)getDisplayID {
-    return 0xf07f0a10; // arbitrary ID
+    return [super getDisplayID];
 }
 
 // we can't change resolutions without a drm driver so this will always fail
