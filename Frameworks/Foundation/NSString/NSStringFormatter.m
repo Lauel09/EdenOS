@@ -374,10 +374,99 @@ unichar *NSCharactersNewWithFormat(NSString *format,NSDictionary *locale,va_list
    return NSCharactersNewWithFormatAndGrouping(format,locale,arguments,lengthp,zone,nil,0);
 }
 
+/* Apple's -[NSString stringWithFormat:] supports POSIX positional arguments
+ * such as %2$d.  va_list cannot be indexed, so pre-scan the format to learn the
+ * promoted type of every argument slot, copy the arguments into a local array,
+ * and read them by index during conversion.  Apple: CFString formatting;
+ * host probe Z3-fprobe pos_int / pos_obj / pos_mix. */
+typedef enum {
+    ARG_VOID=0, ARG_INT, ARG_UINT, ARG_LONG, ARG_ULONG,
+    ARG_LLONG, ARG_ULLONG, ARG_DOUBLE, ARG_PTR
+} ArgKind;
+
+typedef union {
+    long long i;
+    unsigned long long u;
+    double d;
+    void *p;
+} ArgValue;
+
+typedef struct { ArgKind kind[64]; int maxIndex; } ArgMap;
+
+static ArgKind argKindForConversion(unichar c,unichar mod){
+    switch(c){
+     case 'd': case 'D': case 'i': case 'c': case 'C':
+      if(mod=='l') return ARG_LONG;
+      if(mod=='q') return ARG_LLONG;
+      if(mod=='z') return ARG_LONG;
+      return ARG_INT;
+     case 'o': case 'u': case 'U': case 'x': case 'X':
+      if(mod=='l') return ARG_ULONG;
+      if(mod=='q') return ARG_ULLONG;
+      if(mod=='t') return ARG_ULONG;
+      return ARG_UINT;
+     case 'f': case 'e': case 'E': case 'g': case 'G': return ARG_DOUBLE;
+     case 'n': case 's': case 'S': case 'p': case '@': return ARG_PTR;
+     default: return ARG_VOID;
+    }
+}
+
+static void scanFormatArgs(unichar *fmt,NSUInteger len,ArgMap *map){
+    NSUInteger i=0;
+    int seq=0,k;
+    unichar mod=0;
+    map->maxIndex=0;
+    for(k=0;k<64;k++) map->kind[k]=ARG_VOID;
+    while(i<len){
+     if(fmt[i]!='%'){ i++; continue; }
+     i++;
+     if(i<len && fmt[i]=='%'){ i++; continue; }
+     mod=0;
+     int idx=0;
+     while(i<len){
+      unichar c=fmt[i];
+      if(c>='0' && c<='9'){
+       NSUInteger j=i;
+       while(j<len && fmt[j]>='0' && fmt[j]<='9') j++;
+       if(j<len && fmt[j]=='$'){
+        idx=0;
+        while(i<j) idx=idx*10+(fmt[i++]-'0');
+        i=j+1;
+       } else i=j;
+       continue;
+      }
+      if(c=='*'){
+       int a=(idx>0)?idx:(++seq);
+       if(a>0 && a<64) map->kind[a]=ARG_INT;
+       if(a>map->maxIndex) map->maxIndex=a;
+       idx=0; i++; continue;
+      }
+      if(c=='.' || c=='#' || c=='-' || c=='+' || c==' ' || c=='0'){ i++; continue; }
+      if(c=='h' || c=='l' || c=='q' || c=='z' || c=='t'){ mod=c; i++; continue; }
+      ArgKind kind=argKindForConversion(c,mod);
+      if(kind!=ARG_VOID){
+       int a=(idx>0)?idx:(++seq);
+       if(a>0 && a<64) map->kind[a]=kind;
+       if(a>map->maxIndex) map->maxIndex=a;
+      }
+      i++;
+      break;
+     }
+    }
+}
+
+#define VINT(t)  (argMap.maxIndex ? (t)argSlots[eff].i : va_arg(arguments,t))
+#define VUINT(t) (argMap.maxIndex ? (t)argSlots[eff].u : va_arg(arguments,t))
+#define VDBL     (argMap.maxIndex ? argSlots[eff].d : va_arg(arguments,double))
+#define VPTR(t)  (argMap.maxIndex ? (t)argSlots[eff].p : va_arg(arguments,t))
+
 unichar *NSCharactersNewWithFormatAndGrouping(NSString *format,NSDictionary *locale,va_list arguments,NSUInteger *lengthp,NSZone *zone,NSString *groupingSeparator,NSInteger groupingSize){
    NSUInteger  pos,fmtLength=[format length];
    unichar   fmtBuffer[fmtLength],unicode;
    NSStringBuffer result;
+   ArgMap    argMap;
+   ArgValue  argSlots[64];
+   int       seqIndex=0,eff=0,argIndex=0;
 
    unichar fillChar=' ',dwModify=' ';
    BOOL    altForm=NO,leftAdj=NO,plusSign=NO,spaceSign=NO;
@@ -393,6 +482,23 @@ unichar *NSCharactersNewWithFormatAndGrouping(NSString *format,NSDictionary *loc
    } state=STATE_SCANNING;
 
    [format getCharacters:fmtBuffer];
+   scanFormatArgs(fmtBuffer,fmtLength,&argMap);
+   if(argMap.maxIndex>0){
+    int a;
+    for(a=1;a<=argMap.maxIndex;a++){
+     switch(argMap.kind[a]){
+      case ARG_INT:    argSlots[a].i=va_arg(arguments,int); break;
+      case ARG_UINT:   argSlots[a].u=va_arg(arguments,unsigned int); break;
+      case ARG_LONG:   argSlots[a].i=va_arg(arguments,long); break;
+      case ARG_ULONG:  argSlots[a].u=va_arg(arguments,unsigned long); break;
+      case ARG_LLONG:  argSlots[a].i=va_arg(arguments,long long); break;
+      case ARG_ULLONG: argSlots[a].u=va_arg(arguments,unsigned long long); break;
+      case ARG_DOUBLE: argSlots[a].d=va_arg(arguments,double); break;
+      case ARG_PTR:    argSlots[a].p=va_arg(arguments,void *); break;
+      default: break;
+     }
+    }
+   }
 
    prepForUse(&result,zone);
 
@@ -405,6 +511,7 @@ unichar *NSCharactersNewWithFormatAndGrouping(NSString *format,NSDictionary *loc
       if(unicode!='%')
        appendCharacter(&result,unicode);
       else{
+       argIndex=0;
        fillChar=dwModify=' ';
        altForm=leftAdj=plusSign=spaceSign=NO;
        fieldWidth=0;
@@ -430,22 +537,27 @@ unichar *NSCharactersNewWithFormatAndGrouping(NSString *format,NSDictionary *loc
       break;
 
      case STATE_FIELDWIDTH:
-      switch(unicode){
+      if(unicode>='0' && unicode<='9'){
+       NSUInteger j=pos;
+       while(j<fmtLength && fmtBuffer[j]>='0' && fmtBuffer[j]<='9') j++;
+       if(j<fmtLength && fmtBuffer[j]=='$'){
+        argIndex=0;
+        while(pos<j) argIndex=argIndex*10+(fmtBuffer[pos++]-'0');
+        state=STATE_MODIFIER;
+       } else fieldWidth=fieldWidth*10+(unicode-'0');
+      } else switch(unicode){
 
-       case '0': case '1': case '2': case '3': case '4':
-       case '5': case '6': case '7': case '8': case '9':
-        fieldWidth=fieldWidth*10+(unicode-'0');
-        break;
-
-       case '*':
-        fieldWidth=va_arg(arguments,int);
+       case '*': {
+        int e=(argMap.maxIndex>0)?++seqIndex:0;
+        fieldWidth=argMap.maxIndex?(int)argSlots[e].i:va_arg(arguments,int);
         if(fieldWidth<0){
          leftAdj=YES;
          fieldWidth=-fieldWidth;
         }
+       }
         break;
 
-       case '$': // FIXME: argument index for localization
+       case '$': // stray positional marker: ignore
         state=STATE_MODIFIER;
         break;
         
@@ -469,8 +581,10 @@ unichar *NSCharactersNewWithFormatAndGrouping(NSString *format,NSDictionary *loc
         precision=precision*10+(unicode-'0');
         break;
 
-       case '*': // fix
-        precision=va_arg(arguments,int);
+       case '*': { // fix
+        int e=(argMap.maxIndex>0)?++seqIndex:0;
+        precision=argMap.maxIndex?(int)argSlots[e].i:va_arg(arguments,int);
+       }
         break;
 
        default:
@@ -497,21 +611,24 @@ unichar *NSCharactersNewWithFormatAndGrouping(NSString *format,NSDictionary *loc
       break;
 
      case STATE_CONVERSION:
+      eff=0;
+      if(argMap.maxIndex>0)
+       eff=(argIndex>0)?argIndex:++seqIndex;
       switch(unicode){
 
        case 'd': case 'D': case 'i':{
          long long value;
 
          if(dwModify=='h')
-          value=(short)va_arg(arguments,int);
+          value=(short)VINT(int);
          else if(dwModify=='l')
-          value=va_arg(arguments,long);
+          value=VINT(long);
          else if(dwModify=='q')
-          value=va_arg(arguments,long long);
+          value=VINT(long long);
          else if(dwModify=='z')
-          value=va_arg(arguments, NSInteger);
+          value=VINT(NSInteger);
          else
-          value=va_arg(arguments,int);
+          value=VINT(int);
 
          appendDecimal(&result,value,fillChar,leftAdj,plusSign,spaceSign,fieldWidth,groupingSeparator,groupingSize);
         }
@@ -521,13 +638,13 @@ unichar *NSCharactersNewWithFormatAndGrouping(NSString *format,NSDictionary *loc
          unsigned long long value;
 
          if(dwModify=='h')
-          value=(unsigned short)va_arg(arguments,int);
+          value=(unsigned short)VINT(int);
          else if(dwModify=='l')
-          value=va_arg(arguments,unsigned long);
+          value=VUINT(unsigned long);
          else if(dwModify=='q')
-          value=va_arg(arguments,unsigned long long);
+          value=VUINT(unsigned long long);
          else
-          value=va_arg(arguments,unsigned int);
+          value=VUINT(unsigned int);
 
          appendOctal(&result,value,fillChar,leftAdj,fieldWidth);
         }
@@ -537,15 +654,15 @@ unichar *NSCharactersNewWithFormatAndGrouping(NSString *format,NSDictionary *loc
          unsigned long long value;
 
          if(dwModify=='h')
-          value=(unsigned short)va_arg(arguments,int);
+          value=(unsigned short)VINT(int);
          else if(dwModify=='l')
-          value=va_arg(arguments,unsigned long);
+          value=VUINT(unsigned long);
          else if(dwModify=='q')
-          value=va_arg(arguments,unsigned long long);
+          value=VUINT(unsigned long long);
          else if(dwModify=='t')
-          value=va_arg(arguments, NSUInteger);
+          value=VINT(NSUInteger);
          else
-          value=va_arg(arguments,unsigned int);
+          value=VUINT(unsigned int);
 
          appendHex(&result,value,fillChar,leftAdj,fieldWidth,"0123456789abcdef");
         }
@@ -555,15 +672,15 @@ unichar *NSCharactersNewWithFormatAndGrouping(NSString *format,NSDictionary *loc
          unsigned long long value;
 
          if(dwModify=='h')
-          value=(unsigned short)va_arg(arguments,int);
+          value=(unsigned short)VINT(int);
          else if(dwModify=='l')
-          value=va_arg(arguments,unsigned long);
+          value=VUINT(unsigned long);
          else if(dwModify=='q')
-          value=va_arg(arguments,unsigned long long);
+          value=VUINT(unsigned long long);
          else if(dwModify=='t')
-          value=va_arg(arguments, NSUInteger);
+          value=VINT(NSUInteger);
          else
-          value=va_arg(arguments,unsigned int);
+          value=VUINT(unsigned int);
 
          appendHex(&result,value,fillChar,leftAdj,fieldWidth,"0123456789ABCDEF");
         }
@@ -573,50 +690,50 @@ unichar *NSCharactersNewWithFormatAndGrouping(NSString *format,NSDictionary *loc
          unsigned long long value;
 
          if(dwModify=='h')
-          value=(unsigned short)va_arg(arguments,int);
+          value=(unsigned short)VINT(int);
          else if(dwModify=='l')
-          value=va_arg(arguments,unsigned long);
+          value=VUINT(unsigned long);
          else if(dwModify=='q')
-          value=va_arg(arguments,unsigned long long);
+          value=VUINT(unsigned long long);
          else if(dwModify=='t')
-          value=va_arg(arguments, NSUInteger);
+          value=VINT(NSUInteger);
          else
-          value=va_arg(arguments,unsigned int);
+          value=VUINT(unsigned int);
 
          appendUnsigned(&result,value,fillChar,leftAdj,fieldWidth,groupingSeparator,groupingSize);
         }
         break;
 
        case 'c':
-        appendCStringChar(&result,va_arg(arguments,int),fillChar,leftAdj,fieldWidth);
+        appendCStringChar(&result,VINT(int),fillChar,leftAdj,fieldWidth);
         break;
 
        case 'C':
-        appendUnichar(&result,va_arg(arguments,int),fillChar,leftAdj,fieldWidth);
+        appendUnichar(&result,VINT(int),fillChar,leftAdj,fieldWidth);
         break;
 
        case 's':
-        appendCString(&result,va_arg(arguments,char *),fillChar,leftAdj,fieldWidth);
+        appendCString(&result,VPTR(char *),fillChar,leftAdj,fieldWidth);
         break;
 
        case 'S':
-        appendUnicodeString(&result,va_arg(arguments,unichar *),fillChar,leftAdj,fieldWidth);
+        appendUnicodeString(&result,VPTR(unichar *),fillChar,leftAdj,fieldWidth);
         break;
 
        case 'f':{
          double value;
 
          if(dwModify=='l')
-          value=va_arg(arguments,double);
+          value=VDBL;
          else
-          value=va_arg(arguments,double);
+          value=VDBL;
 
          appendFloat(&result,value,fillChar,leftAdj,plusSign,spaceSign,fieldWidth,precision,NO,NO,locale,groupingSeparator,groupingSize);
         }
         break;
 
         case 'e': case 'E':{
-          double value = va_arg(arguments,double);
+          double value = VDBL;
           char fmt[16], buf[512];
 
           // Apple: %e/%E is scientific notation.  The old code called the
@@ -630,7 +747,7 @@ unichar *NSCharactersNewWithFormatAndGrouping(NSString *format,NSDictionary *loc
          break;
 
        case 'g': case 'G':{
-         double value = va_arg(arguments,double);
+         double value = VDBL;
          char fmt[16], buf[512];
          int  flen=0;
 
@@ -650,15 +767,15 @@ unichar *NSCharactersNewWithFormatAndGrouping(NSString *format,NSDictionary *loc
         break;
 
        case 'p':
-        appendHex(&result,(long)va_arg(arguments,void *),fillChar,leftAdj,fieldWidth,"0123456789ABCDEF");
+        appendHex(&result,(long)VPTR(void *),fillChar,leftAdj,fieldWidth,"0123456789ABCDEF");
         break;
 
        case 'n':
-        *va_arg(arguments,int *)=result.length;
+        *VPTR(int *)=result.length;
         break;
 
        case '@':
-        appendObject(&result,va_arg(arguments,id),fillChar,leftAdj,fieldWidth);
+        appendObject(&result,VPTR(id),fillChar,leftAdj,fieldWidth);
         break;
 
        case '%':
