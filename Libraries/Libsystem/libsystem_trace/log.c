@@ -290,22 +290,40 @@ void __os_log_impl(void* dso,
 
 }
 
-void __os_log_error_impl(void* dso,
+/* Y7: Apple's SDK os/log.h declares these with ONE leading underscore in C
+ * (Mach-O symbol `__os_log_error_impl`) and 6 arguments including the
+ * os_log_type_t.  The previous ravyn names (`__os_log_*_impl`, 5 args) put an
+ * extra underscore in the symbol table and dropped the type argument, so any
+ * binary built against Apple's SDK called an unexported symbol.  Fix ravyn to
+ * Apple's ABI (SDK: usr/include/os/log.h:448-473). */
+void _os_log_debug_impl(void* dso,
     os_log_t log,
+    os_log_type_t type,
     const char* format,
     uint8_t* buffer,
     uint32_t buffer_size)
 {
-    __os_log_impl(dso, log, OS_LOG_TYPE_ERROR, format, buffer, buffer_size);
+    __os_log_impl(dso, log, type, format, buffer, buffer_size);
 }
 
-void __os_log_fault_impl(void* dso,
+void _os_log_error_impl(void* dso,
     os_log_t log,
+    os_log_type_t type,
     const char* format,
     uint8_t* buffer,
     uint32_t buffer_size)
 {
-    __os_log_impl(dso, log, OS_LOG_TYPE_FAULT, format, buffer, buffer_size);
+    __os_log_impl(dso, log, type, format, buffer, buffer_size);
+}
+
+void _os_log_fault_impl(void* dso,
+    os_log_t log,
+    os_log_type_t type,
+    const char* format,
+    uint8_t* buffer,
+    uint32_t buffer_size)
+{
+    __os_log_impl(dso, log, type, format, buffer, buffer_size);
 }
 
 size_t _os_log_pack_init(void* pack,

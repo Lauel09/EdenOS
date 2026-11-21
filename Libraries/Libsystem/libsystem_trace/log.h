@@ -98,6 +98,19 @@ __OSX_AVAILABLE_STARTING(__MAC_10_12, __IPHONE_10_0)
 OS_EXPORT OS_NOTHROW
 bool os_log_shim_enabled(os_log_t log, os_log_type_t type);
 
+/* Y7: Apple's SDK os/log.h:440-473.  These are the function targets of the
+ * OS_LOG_CALL_WITH_FORMAT macros used by Apple-built binaries.  The C names
+ * have ONE leading underscore (Mach-O symbol `__os_log_*_impl`). */
+OS_EXPORT OS_NOTHROW OS_COLD
+void _os_log_debug_impl(void *dso, os_log_t log, os_log_type_t type,
+    const char *format, uint8_t *buf, uint32_t size);
+OS_EXPORT OS_NOTHROW OS_COLD
+void _os_log_error_impl(void *dso, os_log_t log, os_log_type_t type,
+    const char *format, uint8_t *buf, uint32_t size);
+OS_EXPORT OS_NOTHROW OS_COLD
+void _os_log_fault_impl(void *dso, os_log_t log, os_log_type_t type,
+    const char *format, uint8_t *buf, uint32_t size);
+
 __END_DECLS
 
 #endif // __OS_LOG_H__

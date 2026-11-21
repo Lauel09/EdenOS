@@ -46,12 +46,12 @@ void __os_signpost_emit_impl(os_log_t log,
     const char *format,
     ...);
 
-void __os_signpost_emit_with_name_impl(os_log_t log,
-    os_signpost_type_t type,
-    os_signpost_id_t spid,
-    const char *name,
-    const char *format,
-    ...);
+/* Y7: Apple SDK os/signpost.h:376-381 (Mach-O symbol
+ * `__os_signpost_emit_with_name_impl`, fixed 8-arg signature). */
+OS_EXPORT OS_NOTHROW
+void _os_signpost_emit_with_name_impl(void *dso, os_log_t log,
+    os_signpost_type_t type, os_signpost_id_t spid, const char *name,
+    const char *format, uint8_t *buf, uint32_t size);
 
 void __os_signpost_emit_unreliably_impl(os_log_t log,
     os_signpost_type_t type,
