@@ -8,13 +8,13 @@ the gates. Regenerate this table with `sh tools/tests/Z9-scoreboard.sh`.
 
 | Test | Result | Evidence (out dir, private tree) | Change since sprint 4 |
 |------|--------|----------------------------------|------------------------|
-| M5-1 plain C CLI | PASS | `out/Y9-m5-cli-5` | unchanged (PASS) |
-| M5-2 CF/Foundation (runtime class lookup) | PASS | `out/Y9-m5-cli-5` | unchanged (PASS) |
-| M5-3 unmodified host-built Cocoa `.app` | BLOCKED | `out/Y9-m5-app-4` | unchanged (BLOCKED) |
-| M5-4 third-party lua 5.4.6 | PASS | `out/Y9-m5-cli-5` | unchanged (PASS) |
-| M5-6 sqlite3 shell 3.46.0 (new) | PASS | `out/Z9-tools-4` | new in sprint 5 |
-| M5-7 jq 1.7.1 (new) | PASS | `out/Z9-tools-4` | new in sprint 5 |
-| M5-8 GNU bc 1.07.1 (new) | PASS | `out/Z9-tools-4` | new in sprint 5 |
+| M5-1 plain C CLI | PASS | `out/Y9-m5-cli-6` | unchanged (PASS) |
+| M5-2 CF/Foundation (runtime class lookup) | PASS | `out/Y9-m5-cli-6` | unchanged (PASS) |
+| M5-3 unmodified host-built Cocoa `.app` | BLOCKED | `out/Y9-m5-app-5` | unchanged (BLOCKED) |
+| M5-4 third-party lua 5.4.6 | PASS | `out/Y9-m5-cli-6` | unchanged (PASS) |
+| M5-6 sqlite3 shell 3.46.0 (new) | PASS | `out/Z9-tools-5` | new in sprint 5 |
+| M5-7 jq 1.7.1 (new) | PASS | `out/Z9-tools-5` | new in sprint 5 |
+| M5-8 GNU bc 1.07.1 (new) | PASS | `out/Z9-tools-5` | new in sprint 5 |
 
 Sprint-4 baseline: `tools/tests/Y9-s4-baseline.txt` (Y9 handoff 3a550d71aa).
 
@@ -29,7 +29,7 @@ Sprint-4 baseline: `tools/tests/Y9-s4-baseline.txt` (Y9 handoff 3a550d71aa).
   `Y9-m5.sh` now retries such flakes once; the retry passed.
 - Sprint-5 item 4 PASS: three real open-source CLI tools (sqlite3 shell, jq,
   GNU bc) built from official, SHA-256-pinned unmodified sources on the host
-  for x86_64 and staged unchanged. One boot (`out/Z9-tools-4`) produced output
+  for x86_64 and staged unchanged. One boot (`out/Z9-tools-5`) produced output
   byte-identical to the host for all three (`Z9-tools-gate.sh`: M5-6/7/8 PASS).
   The sqlite3 CLI and bc take their first filename as a database/program
   argument, so their fixed scripts are fed on stdin on both host and guest.

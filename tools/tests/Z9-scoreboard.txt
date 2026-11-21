@@ -1,11 +1,11 @@
 ===============================================================================
 TEST                   RESULT    OUT DIR          CHANGE SINCE SPRINT 4
 ===============================================================================
-M5-1 plain C CLI       PASS      out/Y9-m5-cli-5  unchanged (PASS)
-M5-2 CoreFoundation    PASS      out/Y9-m5-cli-5  unchanged (PASS)
-M5-3 AppKit .app       BLOCKED   out/Y9-m5-app-4  unchanged (BLOCKED)
-M5-4 lua 5.4.6         PASS      out/Y9-m5-cli-5  unchanged (PASS)
-M5-6 sqlite3 3.46.0    PASS      out/Z9-tools-4   NEW -> PASS
-M5-7 jq 1.7.1          PASS      out/Z9-tools-4   NEW -> PASS
-M5-8 bc 1.07.1         PASS      out/Z9-tools-4   NEW -> PASS
+M5-1 plain C CLI       PASS      out/Y9-m5-cli-6  unchanged (PASS)
+M5-2 CoreFoundation    PASS      out/Y9-m5-cli-6  unchanged (PASS)
+M5-3 AppKit .app       BLOCKED   out/Y9-m5-app-5  unchanged (BLOCKED)
+M5-4 lua 5.4.6         PASS      out/Y9-m5-cli-6  unchanged (PASS)
+M5-6 sqlite3 3.46.0    PASS      out/Z9-tools-5   NEW -> PASS
+M5-7 jq 1.7.1          PASS      out/Z9-tools-5   NEW -> PASS
+M5-8 bc 1.07.1         PASS      out/Z9-tools-5   NEW -> PASS
 ===============================================================================
