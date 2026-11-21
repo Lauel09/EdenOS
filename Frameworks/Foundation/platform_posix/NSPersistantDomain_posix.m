@@ -75,7 +75,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    // leave the error checking up to -synchronize
     check=[check stringByAppendingPathComponent:[components objectAtIndex:i]];
     if(![[NSFileManager defaultManager] fileExistsAtPath:check isDirectory:&isDirectory]){
-     [[NSFileManager defaultManager] createDirectoryAtPath:check attributes:nil];
+     [[NSFileManager defaultManager] createDirectoryAtPath:check
+                            withIntermediateDirectories:YES attributes:nil error:NULL];
     }
    }
 }
