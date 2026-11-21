@@ -13,8 +13,8 @@ LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 # Y4 userland round 3: md5/shasum (CommonCrypto) and sort (libmd shim onto
 # CommonCrypto) enabled; Apple uses CommonCrypto for all three.
 SUBDIR = awk basename comm cut dirname du env false find fold grep head \
-         hexdump id join killall md5 mkfifo nl paste printenv printf rev sed \
-         shasum sort split stat sw_vers tail tee time touch tr true uname uniq \
-         wc which xargs yes
+         hexdump id join killall md5 mkfifo nc nl paste patch printenv printf \
+         rev sed shasum sort split stat strings sw_vers tail tee time touch tr \
+         true uname uniq wc which xargs xxd yes
 
 .include <bsd.subdir.mk>
