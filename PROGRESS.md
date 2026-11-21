@@ -6,44 +6,30 @@ gate index: `Docs/DarwinBoot.md`.
 Build XNU + Apple-faithful userland on the macOS host and boot ravynOS: multi-user
 boot to a login, then graphics.
 
-## Status (2026-11-20, after sprint 2 merge)
-- **Build:** `bmake world` builds toolchain, XNU+kexts, Libsystem, dyld, ICU,
-  CoreFoundation, Foundation, Onyx2D, CoreGraphics, OpenGL(stub), CoreText,
-  CoreData, QuartzCore, AppKit, SkyLight, BSD userland. Incremental `bmake -j3
-  world` passes again (2026-11-20, out/world-seedfix8): the SDK seed no longer
-  clobbers Libsystem headers, stages are ordered with `.WAIT`, and four -j/-Werror
-  races are fixed. `run-tests.sh` ALL PASSED.
-- **Boot:** single-user (`-s`) and multi-user getty/login to zsh both work;
-  Apple `fsck_hfs` clean on real-image boots. `/dev/fb` 1280x800 maps; WS
-  composites; draw proof (`drawshot`, `wsdrawshot`) PASS.
-- **Graphics (sprint 2):** **first AppKit window is on screen** — a bundleless
-  `NSWindow` connects, creates its surface and composites solid green
-  (`w1-check-appkitwin.sh` PASS, out/W1-appkitwin-16). **Two-process stacking**
-  proved: z-order on `orderFront:`, re-composite and exposed-area redraw on
-  move (`w1-check-stack.sh` PASS, out/W1-stack-1). WS no longer fights the
-  text console (no `TIOCSCTTY`/`CONS_MOUSECTL` lines).
-- **Input (sprint 2):** real QMP keys/mouse reach evdev via per-vector IRQ1/12
-  dispatch; `KEY_SPACE` fidelity fixed; AppKit keyCode carries `kVK_*`; QMP
-  `root` login works (out/W2-consolegate-g4a). Cursor-to-app and the final
-  console-gate key-duplication remain open.
-- **Userland (sprint 2):** Apple-parity command suite enabled in `/bin`,
-  `/usr/bin`; host/guest parity 28/28 PASS (out/W3-parity-final). `gzcat`
-  POSIX semantics fixed. `cp`/`dd`/`mv`/`stty`/`sort` still blocked on Apple
-  SDK API differences.
-- **SkyLight (sprint 2):** `SkyLight.framework` with Apple install name, CoreGraphics
-  upward re-export, CGS pack/connection/window core over the unchanged `rpc.h`;
-  host/guest CGS probes match (25 + 15 lines). ABI gap tracked by `abidiff.py`.
-- **Clean boot (sprint 2):** Apple root layout staged (`/private/var/vm`,
-  launchd.db, /Users, /Applications); plist parsing now goes through
-  `CFPropertyList`; clean-boot gate PASS (out/W5-cleanboot3). Swap EROFS remains
-  (Apple SSV needs a writable Data volume).
+## Status (2026-11-21, after sprint 3 merge)
+- **Build:** `bmake -j6 world` passes on the merged tree (out/s3merge-world6);
+  `run-tests.sh` ALL PASSED. Seed/ordering/-j fixes (2026-11-20) plus sprint-3
+  Apple ports built without -Werror (as Apple does), usr.bin `c99` -> `gnu17`.
+- **Boot:** `-s` and multi-user login to zsh; Apple `fsck_hfs` clean; loopback
+  networking, CommonCrypto, swap on a writable volume (sprint 3, X4).
+- **Graphics:** AppKit windows composite with Aqua title-bar art; two-process
+  stacking; `w1-check-appkitwin.sh` PASS on merged tree (out/s3g-appkitwin2).
+- **Input:** QMP keys/mouse -> i8042 -> evdev -> libinput -> WS. **Cursor
+  moves** (`w2-cursorgate.sh` PASS, out/s3g-cursor); console typing without
+  duplicate keys (`w2-consolegate.sh` PASS, out/s3g-console).
+- **Userland:** Apple file_cmds/text_cmds ports (wc, tr, awk, stat, du, ...);
+  host parity 33/38 on the merged tree (out/W3-s3g2).
+- **SkyLight:** ~50 CGS/SLS entry points + display services; host probes match.
+- **Foundation:** host parity 44/60 (strings good; dates/numbers weak).
+- Merged-tree gates: drawshot, wsdrawshot, mulogin, appkitwin, cursor, console PASS.
 
 ## Open defects (priority order)
-1. Titled-window text crashes AppKit (SIGSEGV after `setTitle:` modify RPC;
-   W1 out/W1-appkitwin-{17,18,19}); empty-title windows draw frame + art fine.
-2. libinput udev device discovery (W2 gates 2/3); console key duplication.
-4. Swap writable Data volume; `cp`/`dd`/`mv`/`stty`/`sort` ports; 133 lazy
-   symaudit gaps.
+1. `CGFloat` is `float`; Apple uses `double` on 64-bit (breaks real-app ABI).
+2. Titled windows crash AppKit; `WSDisplay._ID` unset (`CGMainDisplayID` garbage).
+3. Clicks/keys don't reach apps yet; windows can't be dragged/closed.
+4. Parity DIFFs: `gzcat` regressed under `world`, `mkfifo` EOPNOTSUPP, hostname
+   empty, `uname -a`/sed-i harness normalization.
+5. Foundation dates/numbers (ICU patterns); 133 lazy symaudit gaps.
 
 ## Gotchas (each cost hours)
 - Kernel-only rebuild: `bmake -f tools/kbuild-safe.mk kseq`.
@@ -53,14 +39,15 @@ boot to a login, then graphics.
 - `SUBDIR=<dir>` as an env var leaks into child makes; link frameworks with
   `-F${SYSROOT_DIR}/System/Library/Frameworks` first; never `-undefined dynamic_lookup`.
 - `--stop-on` must not match the echoed command line; check exit markers.
-- Under 5-worker load pass `--secs 600+`; bootslots are shared (2 at a time).
+- Under worker load pass `--secs 600+`; bootslots are shared. Gate scripts find
+  `coord/` with `tools/find-rt.sh` (works from main tree and worktrees).
 - Cloned builds key objdirs by the original source path; `hfs_encodings.kext`
   fallback fixed in xnu-boot.sh (commit 3ba73e7cc9).
 
 ## Next steps
-1. Fix titled-window text drawing; land WS read RPCs for SkyLight.
-2. Debug libinput udev discovery; rerun W2 gates 2–4.
-3. Land writable `/private/var` (swap).
+Sprint 4 (Y0-Y9, `coord/s4/`): CGFloat=double, usable windows, input into apps,
+SkyLight 3, Foundation 2, userland 3, services, kernel/libSystem parity,
+pipeline health, and running unmodified host-built Mac binaries (M5).
 
 ## Key commands
 - Build: `bmake world` / kernel-only `bmake -f tools/kbuild-safe.mk kseq`

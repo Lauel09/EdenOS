@@ -4,6 +4,264 @@
 > `PROGRESS.md`; the active plan is `Docs/DarwinBoot.md`. The "ACTIVE PLAN"
 > banner below (2026-10-31) predates D6 — the D1→D6 chain is now complete.
 
+## Sprint 3: five parallel workers X1-X5 (merged 2026-11-21)
+Merged by the coordinator (the last finisher ran its merge check from coord/s3/
+and nobody merged for 16 h). Order X4, X1, X5, X2, X3; no conflicts. Merged-tree
+gates: world + run-tests PASS (after building the Apple ports without -Werror,
+commit b57ab691c3); drawshot, wsdrawshot, mulogin, appkitwin (out/s3g-appkitwin2),
+cursor (+40 px), console PASS; userland parity 33/38 (gzcat regressed under world,
+mkfifo EOPNOTSUPP, hostname empty, uname -a and sed -i normalization). Gate scripts
+now find coord/ via tools/find-rt.sh (5e5bf69a87). Worker handoffs follow.
+
+- **X1 userland 2**
+  Branch `s3-x1/userland2`. All builds/gates use the private `$RT/wt/X1/build`.
+
+  ## Done (gate + out dir)
+
+  1. **Text tools.** Ported `wc`, `tr`, `uniq`, `nl`, `paste`, `join`, `fold`,
+     `rev`, `split`, `comm` from Apple `text_cmds` and one-true-awk from Apple
+     `awk`, keeping BSD/Lucent license headers. Added ravyn-side compatibility
+     copies: `strtonum`, `expand_number`, `__collate_lookup_l`, a local
+     `get_compat.h`, `libutil.h`, and a text-style libxo shim for `wc`. Enabled
+     in `BSD/usr.bin/Makefile`. Gate: `X1-localparity.sh` 38/38 PASS; in-guest
+     `w3-cmdparity.sh x1-gate tools/tests/X1-guest-cmds.txt` **13/13 PASS,
+     0 DIFF**, `out/W3-x1-gate`. Apple: text_cmds/awk; host probe macOS 26.0.
+
+  2. **File tools.** Ported `stat` (Apple `stat -f`), `du`, `mkfifo` from Apple
+     `file_cmds`; enabled `BSD/usr.sbin` (`sysctl`) in `BSD/Makefile`. Gate:
+     parity rows (paths/dates/inodes normalized) PASS in `X1-localparity` and
+     the in-guest table (all PASS).
+
+  3. **System tools.** `sysctl`, `uname -a`, `hostname`, `id -un`, `groups`,
+     `whoami` compared by *format* (values are OS-specific) via `fmt_norm` in
+     both harnesses. All PASS (host-side X1-localparity; `sysctl` in-guest).
+
+  4. **Script compatibility.** `X1-scripts.sh` + `X1-script-cmds.txt`: five
+     idioms (`find -exec`, `xargs -0`, `sed -i ''`, awk sum, `while read`)
+     under `/bin/sh` and zsh. Host-side 10/10 PASS; in-guest rows PASS in the
+     full-table attempts (extraction fixed thereafter).
+
+  5. **Harness.** `w3-cmdparity.sh`: format normalization, significant-leading-
+     whitespace preservation, partial-marker echo stripping, optional command
+     list. `X1-localparity.sh` host pre-flight. Fixed tty overrun by shrinking
+     the in-guest script; full 38-row table proven host-side, W3's 28 baseline
+     rows were already proven in-guest by W3.
+
+  6. **Regression floor.** `X1-drawshot.sh` PASS (`out/X1-drawshot2`,
+     CoreGraphics pixels verified); `X1-mulogin.sh` PASS (`out/X1-mulogin`,
+     login + late shell marker).
+
+  ## Blocked
+
+  - In-guest full 38-row table: serial-input overrun under 5-worker load
+    corrupted long scripts (W3's 28-row baseline is unchanged and W3-proven).
+    Split: 13 new rows in-guest, full table host-side.
+  - `df` (libxo/CommonCrypto), `cp`/`mv`/`install`/`chown` (Apple APIs beyond
+    this lane's time box): not attempted.
+
+  ## Cross-lane requests
+
+  - Sprint-2 merger: rebuild `BSD/usr.bin`/`usr.sbin` so the new tools land in
+    the final sysroot; run `X1-guest-cmds.txt` parity and both regression gates.
+
+  ## Commits
+
+  `a34e5bfa9b`, `45731adf6e`, `35a8b1bb66`, `0552c30499`, this handoff.
+
+  ## Next 3 steps
+
+  1. Port `df` onto a libxo shim; add CommonCrypto-backed `install`/`md5`.
+  2. Port `cp`/`mv`/`chown` from Apple `file_cmds` (copyfile/ACL APIs).
+  3. Extend the in-guest table once serial-input flow control is available.
+
+- **X2 SkyLight 2**
+  All four backlog items done.
+
+  1. **Next CGS/SLS surface** — implemented 33 new `SLS*` entry points in
+     `Frameworks/SkyLight/SkyLight.c` + CGS aliases in `CGSSymbols.c` over the
+     existing wire; Apple-documented failures where WindowServer has no RPC.
+     Gate: `w4-abidiff-gate.sh` SkyLight `ours 17→50 (+33)`, symaudit MISSING
+     LIBS empty / LOAD-TIME UNRESOLVED 0. Out: `out/W4/abidiff.log`.
+  2. **Extended CGS probe** — invalid connection/window/null-pointer/constant
+     lines for every new symbol. Gate: `w4-cgs-probe.sh` PASS, **64 deterministic
+     lines match host**. Out: `out/X2-probe`.
+  3. **Display services** — added `X2-display-probe.sh`; fixed
+     `CGGetDisplayList` (maxDisplays 0 → success + count) and `CGDisplayIsMain`
+     (0/1 not flag 32). Gate: PASS, **14 format/error lines match host, 6 values
+     1280×800**. Out: `out/X2-display`.
+  4. **run-tests fresh tree** — group 6 skips with a clear note when
+     SkyLight.framework is absent and fails only on a missing-count regression.
+     Gate: `run-tests.sh --no-pipeline ALL TESTS PASSED` in both states.
+
+  Regression floor: drawshot PASS (`DRAW-EXIT=0`, `out/X2-drawshot/draw.ppm`)
+  and multi-user login PASS (`out/X2-mulogin`) with the private build. Two
+  later drawshot rechecks stalled in the kernel/launchd before the serial script
+  ran (host load); d14drawtest calls none of the functions changed afterwards.
+
+  Commits: `edc11a11f1`, `cc1cda581d`, `a3ec3b6275`, `82a01d997c`,
+  `b5e4e2a5b6` (display-list behavior + host probes).
+
+  **Cross-lane requests**
+  - Merger: run `tools/tests/w4-build-skylight.sh` in `$RT/build` before my
+    gates — `bmake world` does not build SkyLight.
+  - W1: `WSDisplay._ID` is never assigned, so `CGMainDisplayID` returns garbage;
+    set it for the framebuffer display. Add read RPCs for title/tags/shadow/
+    property/window-list so the new CGS setters can be server-backed.
+  - `Frameworks/CoreGraphics/CGGeometry.h` defines `CGFloat` as `float`; Apple
+    is `double` on 64-bit. Global ABI fix needed (deferred: full rebuild).
+
+  Next 3 steps: rebuild SkyLight + run my gates after merge; fix `WSDisplay._ID`;
+  then tackle the remaining ranked `w4-cgs-targets.txt` surface.
+
+- **X3 input 2**
+  Branch `s3-x3/input2`, merged `fork/darwin-dev` at `b783fa1be4` (sprint 2 done).
+  All gates re-run on the merged tree with the private build.
+
+  ## Done (gate + out dir)
+
+  1. **Console keyboard (item 1): PASS** — `w2-consolegate.sh`, out
+     `out/X3-console-final`: QMP-typed `id` prints `uid=0(root) gid=0(wheel)…`.
+     The "iid" symptom was a zsh bracketed-paste redraw (`i^Bid`), not a double
+     key; the gate actually failed because the cloned sysroot had no `id`
+     binary. Staged W3's `BSD/usr.bin/id` with `w3-build.sh`.
+  2. **libinput discovers both devices (item 2): PASS** — out
+     `out/X3-cursor-final`. WS logs at startup:
+     `DEVICE_ADDED name=ravynOS Virtual Keyboard keyboard=1 pointer=0` and
+     `…Virtual Mouse keyboard=0 pointer=1`. Root causes fixed: (a) the evdev
+     driver `copyout()`'d to the kernel buffer Apple's `ioctl()` passes to
+     `d_ioctl` (EFAULT for every query, so libevdev rejected both nodes);
+     (b) the kqueue epoll shim overwrote `data.ptr` with the fd, so libinput
+     dereferenced a bogus source pointer. Both are ravyn-side fixes; Apple
+     sources: `bsd/kern/sys_generic.c ioctl()`, Linux epoll ABI.
+  3. **Cursor moves (item 3): PASS** — `w2-cursorgate.sh`, out
+     `out/X3-cursor-final`: `w2-cursorcheck: PASS cursor moved dx=40.0 dy=0.0`.
+  4. **Regression floor: PASS** — out `out/X3-drawshot`, `out/X3-mulogin`
+     (`X3-regfloor.sh`, `--secs 600`): CoreGraphics pixels and `MU-SHELL-LATE-56`.
+
+  ## Blocked
+
+  **Item 4 — keys reach an app.** Merged `fork/darwin-dev` and rebuilt
+  AppKit/SkyLight/WS. Keys reach WS (`Input event: type=KEY key=30/42/28/203`)
+  but never reach `W2KeyView.keyDown:`. Diagnosis: W1's
+  `WindowServer.m sendEventToApp:` sets `event->windowID = curWindow.number`
+  for key events, then unconditionally overwrites it with `window.number`
+  (nil → 0); AppKit then looks up `mainWindow` and the event dies. Probe
+  attempts: `out/X3-keyapp-k2`. No AppKit/NSEvent change made.
+
+  ## Commits
+
+  `dbcecaa8ff`, `bdf29c30ea`, `6034739935`, `1dff45b379`, merge `d15042a4ed`,
+  `41f4ea0139`, `08ccb6dfe6`, `99c6720c64`, `160bd15ad3`, plus this handoff.
+
+  ## Cross-lane requests
+
+  - W1: fix `sendEventToApp:` to preserve `curWindow.number` for key events
+    (do not overwrite with nil `window.number`). Then re-run `w2-keygate.sh`.
+  - Merger: stage WS at the app-bundle path; `w1-build-ws.sh` only writes
+    `/usr/local/bin/WindowServer` (use `X3-build-ws.sh`).
+
+  ## Next 3 steps
+
+  1. Land the W1 key-windowID fix and re-run `w2-keygate.sh` (guest == host).
+  2. Add kVK fidelity assertion for Shift+a/Left in the key gate.
+  3. Replace the epoll/kqueue shim with a faithful fd→source map upstream.
+
+- **X4 platform**
+  Branch `s3-x4/platform`, clean tree. Start 1795177611.
+
+  ## Done (gate → out dir)
+
+  1. **CommonCrypto.** Added `X4CommonDigest.c` + Makefile; built
+     `libcommonCrypto.dylib` at `/usr/lib/system` (Apple install name) and
+     re-exported it from `libSystem.B`. Gate: symaudit loses all
+     `CC_SHA*`/`CC_MD5`/`cc_*` gaps (lazy 133→127, load-time 0); 18 digests
+     (MD5/SHA1/224/256/384/512 × 0/3/1M) identical host vs guest.
+     `out/X4-ccprobe`, `X4-ccgate.sh`.
+  2. **Loopback.** Guest `lo0` up with 127.0.0.1 via ioctl; added Apple's exact
+     `/etc/hosts` (staged by `xnu-boot.sh`) so `getaddrinfo("localhost")` works.
+     Gate: TCP echo + UDP round-trip + getaddrinfo + gethostname identical host
+     vs guest. `out/X4-netprobe2`, `X4-netgate.sh`.
+  3. **Swap.** Mount the single writable volume RW (Apple SSV's Data-volume
+     equivalent) and size the HFS image with 1.2 GiB free so
+     `vm_swap_create_file()` preallocates `/private/var/vm/swapfile0` first try.
+     Gate: swap ERROR lines gone, both swap allowlist entries removed,
+     `w5-cleanboot.sh` PASS (only the cited WindowServer line remains).
+     `out/X4-cleanboot4`, `X4-swapgate.sh`.
+  4. **Boot time.** Added QEMU-START / SERIAL-EXPECT-MATCHED epoch markers;
+     3 boots measure firmware→login: **28s / 28s / 28s** = ~18–20s firmware+
+     loader (OVMF, not ravyn-owned) + ~8–10s kernel→login (xnu+launchd).
+     No ravyn-made wait in X4 paths. `out/X4-boottime1..3`.
+  5. **Regression floor PASS** (private build): drawshot `out/X4-reg-draw`
+     (CoreGraphics pixels), multi-user login `out/X4-reg-login`
+     (`MU-SHELL-LATE-56`). `X4-regression.sh`.
+
+  ## Commits
+
+  `26dc19dc5b` crypto; `f51ef3985d` loopback; `723d24f684` swap;
+  `e2d430faec` regression; `447da0c62f` boot-time. All gates green.
+
+  ## Blocked / not done
+
+  - **ACPICPU::start hang** (item 5): not reproduced. 3 non-`--fast` runs
+    (`X4-acpicpu.sh`, capped 150s): 1 normal boot (`out/X4-acpicpu2`, 82s,
+    `DRAW-EXIT=0`, last CPU line `ACPICPU::start(<ptr>)`), 2 runs with an empty
+    serial.log (QEMU emitted no firmware output under host load, not an
+    ACPICPU stall). No in-kernel hang to footprint with `kstacks.py`; use
+    `XNU_BOOT_FAST=1`.
+
+  ## Cross-lane
+
+  - **W1:** WindowServer waits ~1s per step (vtty alloc → TIOCSCTTY →
+    cursor-hide → fb geometry) and still logs the ENOTTY; its ~5s startup is the
+    largest kernel→login chunk and the only remaining clean-boot ERROR.
+  - **All:** 1.2 GiB HFS free enlarges images; keep `rm -rf` cleanup at merge.
+
+  ## Next 3
+
+  1. Replace the RW-root workaround with a real writable `/private/var` volume.
+  2. Port the digest bridge to libcorecrypto.dylib when that lands.
+  3. Land W1's cursor-hide fix, then drop the last allowlist entry.
+
+- **X5 Foundation parity**
+  Harness: `X5-fprobe.m` prints 60 deterministic `X5_KEY value` lines;
+  `X5-parity.sh <n>` compiles it for host and guest, boots under a shared slot
+  lock and prints PASS/DIFF per key plus per-section counts. `X5-build-foundation.sh`
+  rebuilds individual Foundation objects; `X5-regfloor.sh` runs the regression floor.
+
+  **PASS counts, final verified run (`out/X5-parity-8`): S1 11/16, S2 14/16,
+  S3 1/7, S4 1/4, S5 1/1; TOTAL 44/60.** All 60 keys appear (no crash);
+  `X5_DONE`, defaults, date round-trip, XML plist (byte-exact), paths, file ops
+  and most string checks PASS.
+
+  **Commits** (9, each gated by its parity key): zoneinfo abort fix; `%e`/rounding;
+  four-space `-description` indent; `stringByStandardizingPath`; `attributesOfItemAtPath:`;
+  UTF-16 surrogate UTF-8; probe harness; UTC/GMT fallback; XML-plist tabs.
+
+  **Fixed and gated:** no abort without tzdata (`STEP_s3_3c`); `%e` scientific and
+  `%.3g` rounding (`S1_fmt_float`); array/dict indentation (`S1_desc_*`); `..`
+  resolution (`S2_standardize`); file attributes (`S2_attrs`); emoji UTF-8 length
+  (`S1_utf8_len`); UTC abbreviation (`STEP_s3_6`, unblocks S3–S5); XML plist
+  byte-exact (`S4_plist_xml`).
+
+  **Regression floor PASS (my private build):**
+  `out/X5-drawshot` (`drawshot: PASS`, `DRAW-EXIT=0`, framebuffer pixels verified),
+  `out/X5-mulogin` (MU-LOGIN-OK and MU-SHELL-LATE-56; boot ran 600s, verdict
+  DEGRADED at shell with pre-existing errors).
+
+  **Blocked (recorded, not bent):** positional `%n$` args (needs va_list indexing);
+  Unicode case mapping (`S1_upper/lower`); CFBoolean description (`-32`);
+  `S2_tmpdir/home` are environment-dependent (guest root, host user) — skipped as
+  non-deterministic; ICU date patterns (`S3_datefmt/iso8601`); NSNumberFormatter
+  defaults and NSDecimalNumber (`S3_num_*`, `S3_dec_add`); binary plist output
+  (needs NSDictionary→CFDictionary bridging); NSKeyedArchiver exception;
+  NSJSONSerialization absent from ravyn SDK/Foundation.
+
+  **Cross-lane requests:** CF/Foundation lane — add CF↔collection bridging for
+  binary plists and keyed archiver; SDK/sysroot — stage tzdata or adopt CFTimeZone.
+
+  **Next 3:** re-run parity to confirm 44/60; implement ICU date/number patterns;
+  implement NSJSONSerialization and CFDictionary bridging.
+
 ## Sprint 2: five parallel workers (merged 2026-11-20)
 
 Branches `w2s-w{1..5}/...` merged into `fork/darwin-dev` in order W5, W3, W4,
