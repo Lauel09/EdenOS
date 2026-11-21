@@ -19,6 +19,7 @@ take_slot() {
     while :; do
         if mkdir "$COORD/bootslot.1" 2>/dev/null; then SLOT=bootslot.1; break; fi
         if mkdir "$COORD/bootslot.2" 2>/dev/null; then SLOT=bootslot.2; break; fi
+        if mkdir "$COORD/bootslot.3" 2>/dev/null; then SLOT=bootslot.3; break; fi
         sleep 3
     done
     echo "W1 $(date +%s) regfloor" > "$COORD/$SLOT/owner"
