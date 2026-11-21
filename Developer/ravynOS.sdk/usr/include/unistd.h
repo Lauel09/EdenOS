@@ -164,11 +164,7 @@
 #endif /* __DARWIN_C_LEVEL */
 
 #define	__ILP32_OFF32          (-1)
-#ifdef UNIFDEF_POSIX_ILP32_ALLOW
-#define	__ILP32_OFFBIG         (1)
-#else // UNIFDEF_POSIX_ILP32_ALLOW
 #define	__ILP32_OFFBIG         (-1)
-#endif // UNIFDEF_POSIX_ILP32_ALLOW
 
 #define	__LP64_OFF64           (1)
 #define	__LPBIG_OFFBIG         (1)

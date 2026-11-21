@@ -63,7 +63,6 @@
 
 #include <_stdio.h>
 
-#ifndef UNIFDEF_DRIVERKIT
 __BEGIN_DECLS
 extern FILE *__stdinp;
 extern FILE *__stdoutp;
@@ -398,22 +397,6 @@ __END_DECLS
 
 #endif /* __DARWIN_C_LEVEL >= __DARWIN_C_FULL */
 
-#else /* UNIFDEF_DRIVERKIT */
-#define	EOF	(-1)
-
-__BEGIN_DECLS
-int	 sscanf(const char * __restrict, const char * __restrict, ...) __scanflike(2, 3);
-#if __DARWIN_C_LEVEL >= 200112L || defined(_C99_SOURCE) || defined(__cplusplus)
-int	 snprintf(char * __restrict __str, size_t __size, const char * __restrict __format, ...) __printflike(3, 4);
-int	 vsnprintf(char * __restrict __str, size_t __size, const char * __restrict __format, va_list) __printflike(3, 0);
-int	 vsscanf(const char * __restrict __str, const char * __restrict __format, va_list) __scanflike(2, 0);
-#endif /* __DARWIN_C_LEVEL >= 200112L || defined(_C99_SOURCE) || defined(__cplusplus) */
-#if __DARWIN_C_LEVEL >= __DARWIN_C_FULL
-int	 asprintf(char ** __restrict, const char * __restrict, ...) __printflike(2, 3);
-int	 vasprintf(char ** __restrict, const char * __restrict, va_list) __printflike(2, 0);
-#endif /* __DARWIN_C_LEVEL >= __DARWIN_C_FULL */
-__END_DECLS
-#endif /* UNIFDEF_DRIVERKIT */
 
 #ifdef _USE_EXTENDED_LOCALES_
 #include <xlocale/_stdio.h>

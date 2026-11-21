@@ -1,33 +1,40 @@
-/*-
- * Copyright (c) 2010, Oracle America, Inc.
- *
- * Redistribution and use in source and binary forms, with or without
- * modification, are permitted provided that the following conditions are
- * met:
- *
- *     * Redistributions of source code must retain the above copyright
- *       notice, this list of conditions and the following disclaimer.
- *     * Redistributions in binary form must reproduce the above
- *       copyright notice, this list of conditions and the following
- *       disclaimer in the documentation and/or other materials
- *       provided with the distribution.
- *     * Neither the name of the "Oracle America, Inc." nor the names of its
- *       contributors may be used to endorse or promote products derived
- *       from this software without specific prior written permission.
- *
- *   THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- *   "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
- *   LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
- *   FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE
- *   COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT,
- *   INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
- *   DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE
- *   GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
- *   INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
- *   WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
- *   NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
- *   OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+/*
+ * Sun RPC is a product of Sun Microsystems, Inc. and is provided for
+ * unrestricted use provided that this legend is included on all tape
+ * media and as a part of the software program in whole or part.  Users
+ * may copy or modify Sun RPC without charge, but are not authorized
+ * to license or distribute it to anyone else except as part of a product or
+ * program developed by the user.
+ * 
+ * SUN RPC IS PROVIDED AS IS WITH NO WARRANTIES OF ANY KIND INCLUDING THE
+ * WARRANTIES OF DESIGN, MERCHANTIBILITY AND FITNESS FOR A PARTICULAR
+ * PURPOSE, OR ARISING FROM A COURSE OF DEALING, USAGE OR TRADE PRACTICE.
+ * 
+ * Sun RPC is provided with no support and without any obligation on the
+ * part of Sun Microsystems, Inc. to assist in its use, correction,
+ * modification or enhancement.
+ * 
+ * SUN MICROSYSTEMS, INC. SHALL HAVE NO LIABILITY WITH RESPECT TO THE
+ * INFRINGEMENT OF COPYRIGHTS, TRADE SECRETS OR ANY PATENTS BY SUN RPC
+ * OR ANY PART THEREOF.
+ * 
+ * In no event will Sun Microsystems, Inc. be liable for any lost revenue
+ * or profits or other special, indirect and consequential damages, even if
+ * Sun has been advised of the possibility of such damages.
+ * 
+ * Sun Microsystems, Inc.
+ * 2550 Garcia Avenue
+ * Mountain View, California  94043
  */
+
+#ifndef RPC_HDR
+%#ifndef lint
+%/*static char sccsid[] = "from: @(#)nfs_prot.x 1.2 87/10/12 Copyr 1987 Sun Micro";*/
+%/*static char sccsid[] = "from: @(#)nfs_prot.x	2.1 88/08/01 4.0 RPCSRC";*/
+%#endif /* not lint */
+%#include <sys/cdefs.h>
+%__RCSID("$FreeBSD: src/include/rpcsvc/nfs_prot.x,v 1.8 2003/05/04 02:51:42 obrien Exp $");
+#endif
 
 const NFS_PORT          = 2049;
 const NFS_MAXDATA       = 8192;
@@ -114,7 +121,7 @@ struct fattr {
 	unsigned uid;		/* owner user id */
 	unsigned gid;		/* owner group id */
 	unsigned size;		/* file size in bytes */
-	unsigned blocksize;	/* preferred block size */
+	unsigned blocksize;	/* prefered block size */
 	unsigned rdev;		/* special device # */
 	unsigned blocks;	/* Kb of disk used by file */
 	unsigned fsid;		/* device # */
@@ -300,8 +307,15 @@ const NFS3_WRITEVERFSIZE = 8;	/* size of the verifier used for WRITE */
 
 typedef unsigned hyper uint64;
 typedef hyper int64;
+
+#ifdef __LP64__
+typedef unsigned int uint32;
+typedef int int32;
+#else
 typedef unsigned long uint32;
 typedef long int32;
+#endif
+
 typedef string filename3<>;
 typedef string nfspath3<>;
 typedef uint64 fileid3;
@@ -395,7 +409,7 @@ struct fattr3 {
 	uid3	uid;		/* owner user id */
 	gid3	gid;		/* owner group id */
 	size3	size;		/* file size in bytes */
-	size3	used;		/* preferred block size */
+	size3	used;		/* prefered block size */
 	specdata3 rdev;		/* special device # */
 	uint64 fsid;		/* device # */
 	fileid3	fileid;		/* inode # */
@@ -475,14 +489,14 @@ default:
 
 union set_atime switch (time_how set_it) {
 case SET_TO_CLIENT_TIME:
-	nfstime3	atime;
+	atime	atime;
 default:
 	void;
 };
 
 union set_mtime switch (time_how set_it) {
 case SET_TO_CLIENT_TIME:
-	nfstime3	mtime;
+	mtime	mtime;
 default:
 	void;
 };
@@ -1093,9 +1107,9 @@ struct PATHCONF3resfail {
 
 union PATHCONF3res switch (nfsstat3 status) {
 case NFS3_OK:
-	PATHCONF3resok	resok;
+	FSINFO3resok	resok;
 default:
-	PATHCONF3resfail	resfail;
+	FSINFO3resfail	resfail;
 };
 
 /*
@@ -1118,9 +1132,9 @@ struct COMMIT3resfail {
 
 union COMMIT3res switch (nfsstat3 status) {
 case NFS3_OK:
-	COMMIT3resok	resok;
+	FSINFO3resok	resok;
 default:
-	COMMIT3resfail	resfail;
+	FSINFO3resfail	resfail;
 };
 
 #endif /* WANT_NFS3 */
@@ -1184,9 +1198,7 @@ program NFS_PROGRAM {
 		statfsres
 		NFSPROC_STATFS(nfs_fh) = 17;
 	} = 2;
-} = 100003;
 #ifdef WANT_NFS3
-program NFS3_PROGRAM {
 	version NFS_V3 {
 		void
 		NFSPROC3_NULL(void)			= 0;
@@ -1254,6 +1266,6 @@ program NFS3_PROGRAM {
 		COMMIT3res
 		NFSPROC3_COMMIT(COMMIT3args)		= 21;
 	} = 3;
-} = 100003;
 #endif
+} = 100003;
 

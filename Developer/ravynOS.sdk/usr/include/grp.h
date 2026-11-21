@@ -1,6 +1,4 @@
 /*-
- * SPDX-License-Identifier: BSD-3-Clause
- *
  * Copyright (c) 1989, 1993
  *	The Regents of the University of California.  All rights reserved.
  * (c) UNIX System Laboratories, Inc.
@@ -17,7 +15,11 @@
  * 2. Redistributions in binary form must reproduce the above copyright
  *    notice, this list of conditions and the following disclaimer in the
  *    documentation and/or other materials provided with the distribution.
- * 3. Neither the name of the University nor the names of its contributors
+ * 3. All advertising materials mentioning features or use of this software
+ *    must display the following acknowledgement:
+ *	This product includes software developed by the University of
+ *	California, Berkeley and its contributors.
+ * 4. Neither the name of the University nor the names of its contributors
  *    may be used to endorse or promote products derived from this software
  *    without specific prior written permission.
  *
@@ -32,60 +34,60 @@
  * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
+ *
+ *	@(#)grp.h	8.2 (Berkeley) 1/21/94
  */
+/* Portions copyright (c) 2000-2018 Apple Inc. All rights reserved. */ 
 
 #ifndef _GRP_H_
 #define	_GRP_H_
 
-#include <sys/cdefs.h>
-#include <sys/_types.h>
+#include <_types.h>
+#include <sys/_types/_gid_t.h>	/* [XBD] */
+#include <sys/_types/_size_t.h> /* SUSv4 */
 
+#if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 #define	_PATH_GROUP		"/etc/group"
-
-#ifndef _GID_T_DECLARED
-typedef	__gid_t		gid_t;
-#define	_GID_T_DECLARED
-#endif
-
-#ifndef _SIZE_T_DECLARED
-typedef __size_t	size_t;
-#define _SIZE_T_DECLARED
 #endif
 
 struct group {
-	char	*gr_name;		/* group name */
-	char	*gr_passwd;		/* group password */
-	gid_t	gr_gid;			/* group id */
-	char	**gr_mem;		/* group members */
+	char	*gr_name;		/* [XBD] group name */
+	char	*gr_passwd;		/* [???] group password */
+	gid_t	gr_gid;			/* [XBD] group id */
+	char	**gr_mem;		/* [XBD] group members */
 };
 
+#include <sys/cdefs.h>
+
 __BEGIN_DECLS
-#if __POSIX_VISIBLE >= 200112 || __XSI_VISIBLE
-void		 endgrent(void);
-struct group	*getgrent(void);
-#endif
-struct group	*getgrgid(gid_t);
-struct group	*getgrnam(const char *);
-#if __BSD_VISIBLE
-const char	*group_from_gid(gid_t, int);
-int		 gid_from_group(const char *, gid_t *);
-int		 pwcache_groupdb(int (*)(int), void (*)(void),
-		    struct group * (*)(const char *),
-		    struct group * (*)(gid_t));
-#endif
-#if __XSI_VISIBLE
-void		 setgrent(void);
-#endif
-#if __POSIX_VISIBLE >= 200112 || __XSI_VISIBLE
-int		 getgrgid_r(gid_t, struct group *, char *, size_t,
-		    struct group **);
-int		 getgrnam_r(const char *, struct group *, char *, size_t,
-		    struct group **);
-#endif
-#if __BSD_VISIBLE
-int		 getgrent_r(struct group *, char *, size_t, struct group **);
-int		 setgroupent(int);
-#endif
+/* [XBD] */
+struct group *getgrgid(gid_t);
+struct group *getgrnam(const char *);
+/* [TSF] */
+int getgrgid_r(gid_t, struct group *, char *, size_t, struct group **);
+int getgrnam_r(const char *, struct group *, char *, size_t, struct group **);
+/* [XSI] */
+struct group *getgrent(void);
+void setgrent(void);
+void endgrent(void);
 __END_DECLS
+
+#if (!defined(_POSIX_C_SOURCE) && !defined(_XOPEN_SOURCE)) || defined(_DARWIN_C_SOURCE)
+#include <uuid/uuid.h>
+__BEGIN_DECLS
+char *group_from_gid(gid_t, int);
+struct group *getgruuid(uuid_t);
+int getgruuid_r(uuid_t, struct group *, char *, size_t, struct group **);
+__END_DECLS
+#endif
+
+#if !defined(_XOPEN_SOURCE) || defined(_DARWIN_C_SOURCE)
+__BEGIN_DECLS
+#if (!defined(LIBINFO_INSTALL_API) || !LIBINFO_INSTALL_API)
+void setgrfile(const char *);
+#endif
+int setgroupent(int);
+__END_DECLS
+#endif
 
 #endif /* !_GRP_H_ */
