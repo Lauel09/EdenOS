@@ -149,6 +149,10 @@ run_floor() {
             status=FAIL; notes="${notes}$why"
         fi
         [ "$status" = PASS ] || FLOOR_FAILS=$((FLOOR_FAILS + 1))
+        # Z8: free the ~1.3 GiB HFS image as soon as this leg is checked.  The
+        # trap below only ran at EXIT, so a 4-leg floor held ~5 GiB while ten
+        # workers shared the disk; now at most one leg's image is live.
+        rm -rf "$out/root.img" "$out/vars.fd" "$out/fat" "$out/root"
         el=$(( $(date +%s) - t0 ))
         FLOOR_RESULTS="$FLOOR_RESULTS$(printf '%-11s %-5s %5ss  %s' "$n" "$status" "$el" "$notes")
 "

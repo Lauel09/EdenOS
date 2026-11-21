@@ -188,13 +188,30 @@ if [ -n "$SCREENDUMPS" ]; then
     command -v python3 >/dev/null 2>&1 || log_fatal "--screendump needs python3" 2
 fi
 
-if [ "$BUILD" = 1 ]; then
-    "$ROOT/tools/bootloader/build.sh" -q
-fi
-
 rm -rf "$OUT"
 mkdir -p "$OUT"
 LOG_FILE="$OUT/host.log"
+
+# Z8 boot-time: host-side phase epochs so a gate can build a before/after
+# table for ravyn-made waits (X4 measured ~28 s firmware->login in the guest).
+# The bootloader build was formerly before LOG_FILE was set, so its cost was
+# invisible in host.log; move it here where every phase is recorded.
+log_info "SETUP-BEGIN epoch=$(date +%s)"
+if [ "$BUILD" = 1 ]; then
+    # Z8: the loader is a pure function of uefi_stub.c + build.sh.  Rebuilding
+    # it on every boot cost ~0.6 s and was pure ravyn-made wait (X4: no guest
+    # wait; this is host setup).  Reuse it while both inputs are older.
+    _loader=$ROOT/tools/bootloader/BOOTX64.EFI
+    if [ ! -f "$_loader" ] || [ "$_loader" -ot "$ROOT/tools/bootloader/uefi_stub.c" ] ||
+       [ "$_loader" -ot "$ROOT/tools/bootloader/build.sh" ]; then
+        "$ROOT/tools/bootloader/build.sh" -q
+        log_info "loader rebuilt from source"
+    else
+        log_info "loader reused (source unchanged)"
+    fi
+fi
+log_info "BOOTLOADER-DONE epoch=$(date +%s)"
+
 mkdir -p "$OUT/fat/EFI/BOOT" "$OUT/fat/System/Library/Kernels" "$OUT/fat/System/Library/Extensions"
 cp "$ROOT/tools/bootloader/BOOTX64.EFI" "$OUT/fat/EFI/BOOT/BOOTX64.EFI"
 cp "$KERNEL" "$OUT/fat/System/Library/Kernels/kernel"
@@ -338,16 +355,31 @@ if [ "$USE_ROOT" = 1 ]; then
         done
         # The staged executables must not reference a library the image
         # lacks: symaudit's MISSING LIBS section must be empty.
-        audit_roots=""
-        for rel in bin usr/bin usr/libexec sbin usr/sbin usr/local/bin; do
-            [ -d "$ROOT_STAGE/$rel" ] || continue
-            for f in "$ROOT_STAGE/$rel"/*; do
-                [ -f "$f" ] || continue
-                case $(file -b "$f") in
-                    Mach-O*) audit_roots="$audit_roots /$rel/$(basename "$f")" ;;
-                esac
-            done
-        done
+        # Z8: the old loop forked `file -b` once per staged binary (~124 on a
+        # full userland) just to test the Mach-O magic.  One Python pass reads
+        # the first four bytes of each file instead: same set, one process.
+        audit_roots=$(python3 - "$ROOT_STAGE" <<'PY'
+import os, sys
+root = sys.argv[1]
+magics = (b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xfe\xed\xfa\xce',
+          b'\xfe\xed\xfa\xcf', b'\xca\xfe\xba\xbe', b'\xca\xfe\xba\xbf')
+for rel in ('bin', 'usr/bin', 'usr/libexec', 'sbin', 'usr/sbin', 'usr/local/bin'):
+    d = os.path.join(root, rel)
+    if not os.path.isdir(d):
+        continue
+    for name in sorted(os.listdir(d)):
+        p = os.path.join(d, name)
+        if not os.path.isfile(p):
+            continue
+        try:
+            with open(p, 'rb') as f:
+                magic = f.read(4)
+        except OSError:
+            continue
+        if magic in magics:
+            print('/%s/%s' % (rel, name))
+PY
+)
         if [ -n "$audit_roots" ] && [ -f "$ROOT/tools/symaudit.py" ] && command -v otool >/dev/null 2>&1; then
             if audit=$(python3 -I "$ROOT/tools/symaudit.py" "$SYSROOT" $audit_roots); then
                 audit_rc=0
@@ -369,7 +401,9 @@ if [ "$USE_ROOT" = 1 ]; then
             log_info "userland audit clean ($(printf '%s\n' "$audit" | sed -n 's/^images: //p') images)"
             [ -z "$lazy" ] || log_warn "$lazy (call-time only)"
         fi
+        log_info "AUDIT-DONE epoch=$(date +%s)"
     fi
+    log_info "STAGE-DONE epoch=$(date +%s)"
     for rel in ${gate_dyld:-}; do
         mkdir -p "$ROOT_STAGE/$rel"
         cp -P "$BUILD_DIR/sysroot/$rel/crashp2dyld" "$ROOT_STAGE/$rel/crashp2dyld"
@@ -390,7 +424,9 @@ if [ "$USE_ROOT" = 1 ]; then
     # match Apple's large Data volume -- where 1 GiB succeeds first try with
     # no error -- leave 1.2 GiB free on ravynOS's single writable volume.
     python3 "$ROOT/tools/image/hfs.py" build -o "$ROOT_IMG" --root "$ROOT_STAGE" --free-mb 1229
+    log_info "IMAGE-BUILD-DONE epoch=$(date +%s)"
     python3 "$ROOT/tools/image/hfs.py" verify "$ROOT_IMG"
+    log_info "IMAGE-DONE epoch=$(date +%s)"
 fi
 
 log_info "kernel $(shasum -a 256 "$KERNEL" | cut -c1-16) $(ls -l "$KERNEL" | awk '{print $6, $7, $8}')"
