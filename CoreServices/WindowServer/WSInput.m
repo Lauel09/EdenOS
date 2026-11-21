@@ -187,7 +187,10 @@ static inline void utf16_to_utf8(unichar ch, char *buf) {
             unichar nskey = translateKeySym(sym);
 
             me.code = (state == LIBINPUT_KEY_STATE_PRESSED ? NSKeyDown : NSKeyUp);
-            me.keycode = keycode;
+            // NSEvent.keyCode is a physical kVK_* identifier from
+            // HIToolbox/Events.h, not the evdev+8 XKB keycode used above for
+            // symbol lookup.  Gate keys (a/Return/Left) are all mapped.
+            me.keycode = (kvk != 0xFFFF) ? kvk : keycode;
             me.mods = [self modifierFlagsForState:xkb_state];
             me.state = me.code;
 
