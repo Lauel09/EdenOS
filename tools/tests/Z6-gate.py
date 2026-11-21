@@ -12,14 +12,15 @@ import sys
 
 PREFIXES = (
     "MKFIFO", "FIFO-", "READER-", "WRITER-",
-    "KQUEUE-", "PIPE-", "TIMER-", "VNODE-", "PROC-",
+    "KQUEUE-", "PIPE-", "SOCK-", "TIMER-", "VNODE-", "PROC-",
     "SIG-", "SIGCHLD-", "WAITPID-", "SIGCONT-",
 )
 
 ITEMS = {
     "fifo": ("MKFIFO", "FIFO-ISFIFO", "FIFO-ROUNDTRIP", "READER-READ"),
-    "kqueue": ("KQUEUE-OPEN", "PIPE-READ-FIRED", "TIMER-FIRED",
-               "VNODE-FIRED", "PROC-ADD", "PROC-EXIT-FIRED"),
+    "kqueue": ("KQUEUE-OPEN", "PIPE-READ-FIRED", "SOCK-WRITE-FIRED",
+               "SOCK-READ-FIRED", "TIMER-FIRED", "VNODE-FIRED",
+               "PROC-ADD", "PROC-EXIT-FIRED"),
     "signal": ("SIG-SIGCHLD", "SIGCHLD-DELIVERED", "WAITPID-WNOHANG-live",
                "WAITPID-WUNTRACED", "SIGCONT-RESUME"),
 }
