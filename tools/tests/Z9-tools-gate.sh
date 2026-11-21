@@ -63,17 +63,18 @@ check() {
 
 check M5-6 y9sqlite3 'Z9S:hello' 'Z9S:done' 'Z9TOOLS-SQL-DONE-32'
 check M5-7 y9jq      'Z9J:hello' 'Z9J:done' 'Z9TOOLS-JQ-DONE-45'
+check M5-8 y9bc      'Z9B:hello' 'Z9B:done' 'Z9TOOLS-BC-DONE-66'
 
-if norm < "$LOG" | grep -q -F 'Z9TOOLS-ALL-DONE-60'; then
-    echo "PASS  batched boot reached Z9TOOLS-ALL-DONE-60"
+if norm < "$LOG" | grep -q -F 'Z9TOOLS-ALL-DONE-70'; then
+    echo "PASS  batched boot reached Z9TOOLS-ALL-DONE-70"
 else
-    echo "FAIL  batched boot did not reach Z9TOOLS-ALL-DONE-60"
+    echo "FAIL  batched boot did not reach Z9TOOLS-ALL-DONE-70"
     failures=$((failures+1))
 fi
 
 rm -f "$OUT/.z9-host-block" "$OUT/.z9-guest-block" "$OUT/.z9-diff"
 if [ "$failures" -eq 0 ]; then
-    echo "Z9-tools-gate: PASS (items M5-6, M5-7)"
+    echo "Z9-tools-gate: PASS (items M5-6, M5-7, M5-8)"
     exit 0
 fi
 echo "Z9-tools-gate: FAIL ($failures problem(s))"

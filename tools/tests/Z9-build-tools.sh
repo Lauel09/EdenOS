@@ -13,8 +13,10 @@ SDK=${Y9_SDK:-/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk}
 CFLAGS="-arch x86_64 -isysroot $SDK -mmacos-version-min=10.15 -O2 -w"
 STGZIP="$HERE/Z9-sqlite-amalgamation-3460000.zip"
 JQTAR="$HERE/Z9-jq-1.7.1.tar.gz"
+BCTAR="$HERE/Z9-bc-1.07.1.tar.gz"
 SSRC="$HERE/Z9-sqlite-3.46.0"
 JSRC="$HERE/Z9-jq-1.7.1"
+BSRC="$HERE/Z9-bc-1.07.1"
 
 [ -d "$SDK" ] || { echo "Z9-build-tools: no Apple SDK at $SDK" >&2; exit 1; }
 mkdir -p "$BIN"
@@ -25,6 +27,9 @@ got_s=$(shasum -a 256 "$STGZIP" | awk '{print $1}')
 want_j=478c9ca129fd2e3443fe27314b455e211e0d8c60bc8ff7df703873deeee580c2
 got_j=$(shasum -a 256 "$JQTAR" | awk '{print $1}')
 [ "$got_j" = "$want_j" ] || { echo "Z9-build-tools: bad jq sha256 $got_j" >&2; exit 1; }
+want_b=62adfca89b0a1c0164c2cdca59ca210c1d44c3ffc46daf9931cf4942664cb02a
+got_b=$(shasum -a 256 "$BCTAR" | awk '{print $1}')
+[ "$got_b" = "$want_b" ] || { echo "Z9-build-tools: bad bc sha256 $got_b" >&2; exit 1; }
 
 echo "Z9-build-tools: SDK=$SDK arch=x86_64 (Apple toolchain, not ravyn SDK)"
 echo "Z9-build-tools: clang=$(clang --version | head -1)"
@@ -85,4 +90,30 @@ EOF
     > "$BIN/y9jq.host.out" 2>&1 || true
 echo "Z9-build-tools: built y9jq ($(file -b "$BIN/y9jq"))"
 
-echo "Z9-build-tools: PASS (y9sqlite3, y9jq)"
+# ---- GNU bc ----------------------------------------------------------------
+if [ ! -f "$BSRC/bc/bc" ]; then
+    rm -rf "$BSRC" "$HERE/bc-1.07.1"
+    tar xzf "$BCTAR" -C "$HERE"
+    mv "$HERE/bc-1.07.1" "$BSRC"
+    ( cd "$BSRC" && \
+      ./configure --build=arm64-apple-darwin --host=x86_64-apple-darwin \
+          CC="clang -arch x86_64 -isysroot $SDK -mmacos-version-min=10.15" \
+          CFLAGS="$CFLAGS" --prefix="$BSRC/_install" \
+          > "$BIN/y9bc-configure.log" 2>&1 && \
+      make -C lib > "$BIN/y9bc-make.log" 2>&1 && \
+      make -C bc bc >> "$BIN/y9bc-make.log" 2>&1 ) || {
+        echo "Z9-build-tools: FAIL building bc (see $BIN/y9bc-*.log)" >&2; exit 1; }
+fi
+cp -f "$BSRC/bc/bc" "$BIN/y9bc"
+chmod 755 "$BIN/y9bc"
+cat > "$BIN/y9bc.script" <<'EOF'
+print "Z9B:hello ", 6*7, "\n"
+scale=4
+print "Z9B:div ", 3/7, "\n"
+print "Z9B:pow ", 2^10, "\n"
+print "Z9B:done\n"
+EOF
+"$BIN/y9bc" < "$BIN/y9bc.script" > "$BIN/y9bc.host.out" 2>&1 || true
+echo "Z9-build-tools: built y9bc ($(file -b "$BIN/y9bc"))"
+
+echo "Z9-build-tools: PASS (y9sqlite3, y9jq, y9bc)"

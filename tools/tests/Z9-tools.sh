@@ -20,7 +20,7 @@ echo "Z9-tools: boot -> $OUT"
 XNU_BOOT_FAST=1 sh "$HERE/Y9-boot.sh" tools \
     tools/xnu-boot.sh --boot-args -s \
     --serial-input "$HERE/Z9-tools-serial.txt" \
-    --stop-on 'Z9TOOLS-ALL-DONE-60' --secs 600 --out "$OUT" \
+    --stop-on 'Z9TOOLS-ALL-DONE-70' --secs 600 --out "$OUT" \
     > "$OUT-run.log" 2>&1 || true
 sh "$HERE/Z9-tools-gate.sh" "$OUT"
 rc=$?
