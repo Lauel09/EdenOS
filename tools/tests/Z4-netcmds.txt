@@ -1,0 +1,1 @@
+nc-loop|sh /tmp/z4-nc.sh

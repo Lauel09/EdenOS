@@ -198,7 +198,9 @@ printsignals(FILE *fp)
 	int n;
 
 	for (n = 1; n < KILL_NSIG; n++) {
-		(void)fprintf(fp, "%s", sys_signame[n]);
+		/* Apple /bin/kill -l prints UPPERCASE names; the ravyn libSystem
+		 * sys_signame[] is lowercase.  Use the local Apple-name table. */
+		(void)fprintf(fp, "%s", kill_signames[n]);
 		if (n == (KILL_NSIG / 2) || n == (KILL_NSIG - 1))
 			(void)fprintf(fp, "\n");
 		else

@@ -1,24 +1,24 @@
-#	$NetBSD: Makefile,v 1.1 2002/03/01 11:21:58 ad Exp $
+# Clean-room pgrep/pkill using Apple libproc (xnu libsyscall wrappers).
+# Apple: pgrep(1)/pkill(1) enumerate processes via libproc; host probe macOS 26.
+MK_WERROR = no
+SUBDIR =
+PROG = pkill
+SRCS = pkill.c
+CSTD = c99
 
-.include <src.opts.mk>
+CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+         -Wno-nullability-completeness -Wno-error \
+         -I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/libproc
+LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+          -fuse-ld=${LD}
 
-PACKAGE=runtime
-PROG=	pkill
+LINKS = ${BINDIR}/pkill ${BINDIR}/pgrep
 
-LIBADD=	kvm jail
+all: to-sysroot
 
-LINKS=	${BINDIR}/pkill ${BINDIR}/pgrep
-MLINKS=	pkill.1 pgrep.1
-
-#
-# If considering retirement of these compatibility symlinks,
-# keep in mind that pkill is installed to /usr/bin in other
-# OS types, e.g., NetBSD, OpenBSD, Solaris, and Linux.
-#
-SYMLINKS=	../..${BINDIR}/pkill /usr/bin/pkill
-SYMLINKS+=	../..${BINDIR}/pgrep /usr/bin/pgrep
-
-HAS_TESTS=
-SUBDIR.${MK_TESTS}+= tests
+to-sysroot: ${PROG}
+	mkdir -p ${SYSROOT_DIR}/usr/bin
+	cp -f ${PROG} ${SYSROOT_DIR}/usr/bin/pkill
+	cp -f ${PROG} ${SYSROOT_DIR}/usr/bin/pgrep
 
 .include <bsd.prog.mk>

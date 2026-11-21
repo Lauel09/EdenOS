@@ -73,6 +73,7 @@ int		debug = 0;
 bool		force = false;
 bool		batch = false;
 int		verbose = false;
+bool		silent = false;
 bool		reverse = false;
 bool		noreverse = false;
 bool		skip_rest_of_patch = false;
@@ -566,6 +567,7 @@ get_some_switches(void)
 			break;
 		case 's':
 			verbose = false;
+			silent = true;
 			break;
 		case 't':
 			batch = true;

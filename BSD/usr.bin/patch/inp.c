@@ -101,7 +101,9 @@ scan_input(const char *filename)
 	if (verbose) {
 		say("Patching file %s using Plan %s...\n", filename,
 		    (using_plan_a ? "A" : "B"));
-	} else {
+	} else if (!silent) {
+		/* Apple patch(1) -s is silent; the OpenBSD port printed progress
+		 * even with -s.  Match Apple's observable behavior. */
 		say("patching file %s\n", filename);
 	}
 }
