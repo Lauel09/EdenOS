@@ -1,6 +1,8 @@
 # Ported from Apple open-source file_cmds (mkfifo); license retained in sources.
 SUBDIR =
 PROG = mkfifo
+# Apple builds this file_cmds/text_cmds/shell_cmds port without -Werror.
+MK_WERROR = no
 SRCS = mkfifo.c
 CSTD = c99
 

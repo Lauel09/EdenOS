@@ -1,6 +1,8 @@
 # Ported from Apple open-source file_cmds (stat); license retained in sources.
 SUBDIR =
 PROG = stat
+# Apple builds this file_cmds/text_cmds/shell_cmds port without -Werror.
+MK_WERROR = no
 SRCS = stat.c
 CSTD = c99
 

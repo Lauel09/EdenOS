@@ -2,6 +2,8 @@
 # in the source files.  __APPLE__ guards exclude FreeBSD Capsicum code.
 SUBDIR =
 PROG = nl
+# Apple builds this file_cmds/text_cmds/shell_cmds port without -Werror.
+MK_WERROR = no
 SRCS = nl.c
 CSTD = c99
 
