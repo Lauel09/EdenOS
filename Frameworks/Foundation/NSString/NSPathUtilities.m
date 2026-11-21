@@ -252,38 +252,41 @@ extern char *NSString_unicodeToAnyCString(NSStringEncoding encoding,
                 NSUInteger *resultLength, NSZone *zone, BOOL zeroTerminate);
 
 -(NSString *)stringByStandardizingPath {
-    NSUInteger length = [self length];
-    if (length < 1)
+    NSString *standardPath = self;
+    if ([self length] < 1)
         return @"";
 
-    // expand tilde
-    NSString *standardPath = self;
-    if ([self characterAtIndex:0] == '~') {
+    // Expand a leading ~ before normalising.
+    if ([self characterAtIndex:0] == '~')
         standardPath = [standardPath stringByExpandingTildeInPath];
-        length = [standardPath length];
-    }
 
-    unichar buffer[length];
-    unichar cleanedBuffer[length];
-    int cleanedN = 0;
-    int i;
-
-    [standardPath getCharacters:buffer];
-    for (i = 0; i < length; i++) {
-        cleanedBuffer[cleanedN++] = buffer[i];
-
-        if (ISSLASH(buffer[i])) {
-            while (i+1 < length && ISSLASH(buffer[i+1])) {
-                i++;  // skip past all following slashes
-            }
-            if (i+2 < length && buffer[i+1] == '.' && ISSLASH(buffer[i+2]))
-                i+=2; // skip past "./" sequence
+    // Apple resolves `..` and `.` components, collapses repeated slashes and
+    // drops a trailing slash.  The old GNUstep code only collapsed `//` and
+    // `./`, so /a/../b stayed uncollapsed.  host probe: X5-fprobe
+    // S2_standardize.
+    BOOL absolute = [standardPath isAbsolutePath] && [standardPath length] > 0
+                    && [standardPath characterAtIndex:0] == '/';
+    NSArray *parts = [standardPath componentsSeparatedByString:@"/"];
+    NSMutableArray *stack = [NSMutableArray arrayWithCapacity:[parts count]];
+    for (NSString *part in parts) {
+        if ([part length] == 0 || [part isEqualToString:@"."])
+            continue;
+        if ([part isEqualToString:@".."]) {
+            if ([stack count] > 0 && ![[stack lastObject] isEqualToString:@".."])
+                [stack removeLastObject];
+            else if (!absolute)
+                [stack addObject:part];
+            continue;
         }
+        [stack addObject:part];
     }
 
-    // this implementation doesn't do all transformations described in Cocoa documentation
-    NSString *s = [NSString stringWithCharacters:cleanedBuffer length:cleanedN];
-    return s;
+    NSString *result = [stack componentsJoinedByString:@"/"];
+    if (absolute)
+        result = [@"/" stringByAppendingString:result];
+    if ([result length] == 0)
+        result = absolute ? @"/" : @".";
+    return result;
 }
 
 -(BOOL)isAbsolutePath {

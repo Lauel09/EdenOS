@@ -15,6 +15,16 @@ NSUInteger _NSGetUTF8CStringWithMaxLength(const unichar *characters,NSUInteger l
     
     for(i=0;i<length;i++){
         uint32_t      code32=characters[i];
+        // Apple: a UTF-16 surrogate pair encodes as ONE 4-byte UTF-8
+        // sequence.  Treating each half as its own code point emitted 6
+        // bytes for U+1F600.  host probe: X5-fprobe S1_utf8_len.
+        if (code32>=0xD800 && code32<=0xDBFF && i+1<length) {
+            uint32_t lo=characters[i+1];
+            if (lo>=0xDC00 && lo<=0xDFFF) {
+                code32=0x10000 + ((code32-0xD800)<<10) + (lo-0xDC00);
+                i++;
+            }
+        }
         uint8_t       tmp[4];
         int           tmpLength=0;
         
@@ -75,6 +85,13 @@ NSUInteger NSConvertUTF16toUTF8(const unichar *utf16,NSUInteger utf16Length,uint
    
    for(i=0;i<utf16Length;i++){
     uint32_t      code32=utf16[i];
+    if (code32>=0xD800 && code32<=0xDBFF && i+1<utf16Length) {
+        uint32_t lo=utf16[i+1];
+        if (lo>=0xDC00 && lo<=0xDFFF) {
+            code32=0x10000 + ((code32-0xD800)<<10) + (lo-0xDC00);
+            i++;
+        }
+    }
     uint8_t       tmp[4];
 	int           tmpLength=0;
 	

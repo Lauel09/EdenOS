@@ -104,7 +104,17 @@ static NSTimeZone *_localTimeZone=nil;
 }
 
 +(NSTimeZone *)timeZoneWithName:(NSString *)name {
-    return [[[self allocWithZone:NULL] initWithName:name] autorelease];
+    NSTimeZone *tz = [[[self allocWithZone:NULL] initWithName:name] autorelease];
+    // Apple always resolves UTC/GMT, even without an on-disk zoneinfo
+    // database (it uses CFTimeZone).  A minimal ravyn sysroot has no tzdata,
+    // so timeZoneWithName:@"UTC" returned nil and -[NSDateFormatter
+    // setTimeZone:] aborted on its NSParameterAssert.
+    // host probe: X5-fprobe STEP_s3_6 / S3_datefmt.
+    if (tz == nil && [name isKindOfClass:[NSString class]] &&
+        ([name isEqualToString:@"UTC"] || [name isEqualToString:@"GMT"] ||
+         [name isEqualToString:@"Etc/UTC"] || [name isEqualToString:@"Etc/GMT"]))
+        return [NSTimeZone timeZoneForSecondsFromGMT:0];
+    return tz;
 }
 
 +(NSTimeZone *)timeZoneForSecondsFromGMT:(NSInteger)seconds {
@@ -114,8 +124,18 @@ static NSTimeZone *_localTimeZone=nil;
 +(NSTimeZone *)timeZoneWithAbbreviation:(NSString *)abbreviation {
     NSString *fullName = [[self abbreviationDictionary] objectForKey:abbreviation];
 
-    if (fullName != nil)
-        return [self timeZoneWithName:fullName];
+    if (fullName != nil) {
+        NSTimeZone *tz = [self timeZoneWithName:fullName];
+        if (tz != nil)
+            return tz;
+    }
+
+    // Apple resolves UTC/GMT from CFTimeZone even when neither tzdata nor
+    // NSTimeZoneAbbreviations.plist is installed (as in a minimal guest
+    // sysroot).  Without this, -[NSDateFormatter setTimeZone:] aborts on its
+    // NSParameterAssert.  host probe: X5-fprobe STEP_s3_6.
+    if ([abbreviation isEqualToString:@"UTC"] || [abbreviation isEqualToString:@"GMT"])
+        return [NSTimeZone timeZoneForSecondsFromGMT:0];
 
     return nil;
 }

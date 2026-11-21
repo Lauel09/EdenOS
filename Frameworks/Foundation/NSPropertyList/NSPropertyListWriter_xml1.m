@@ -31,8 +31,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)_encodeIndent:(NSInteger)indent
 {
     int i;
+    // Apple: CFPropertyList XML output indents with one tab per level.
+    // host probe: X5-fprobe S4_plist_xml.
     for(i = 0; i < indent; i++)
-        [_data appendBytes:"    " length:4];
+        [_data appendBytes:"\t" length:1];
 }
 
 -(void)_encodeString:(NSString *)string

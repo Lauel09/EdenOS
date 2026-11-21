@@ -1,0 +1,2 @@
+mount -uw /
+/usr/local/bin/X5-fprobe; echo "X5PROBE-$((6*7))-DONE"
