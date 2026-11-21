@@ -48,4 +48,5 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 cd "$ROOT"
-tools/xnu-boot.sh --out "out/$OUT" "$@"
+BOOT_SCRIPT=${BOOT_SCRIPT:-tools/xnu-boot.sh}
+"$BOOT_SCRIPT" --out "out/$OUT" "$@"
