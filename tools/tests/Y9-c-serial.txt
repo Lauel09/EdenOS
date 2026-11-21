@@ -1,0 +1,6 @@
+# Y9 C-CLI gate: single-user (-s) console commands.  Each line is typed into
+# the guest zsh about one second apart by xnu-boot.sh --serial-input.  Markers
+# are produced with arithmetic so the ECHOED command line cannot match them.
+echo Y9C-BEGIN-$((3*7))
+Y9_MARK=ok /usr/local/bin/y9hostc
+echo Y9C-END-$((4*8))
