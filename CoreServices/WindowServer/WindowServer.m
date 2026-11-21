@@ -300,7 +300,11 @@ static NSString *_pathForPID(pid_t pid) {
 
     winrec.shmPath = [NSString stringWithFormat:@"/%@/%u/win/%u", [app bundleID],
         [app pid], winrec.number];
-    winrec.bufSize = ([fb getDepth]/8) * data->w * data->h;
+    /* Allocate the whole framebuffer once.  ravyn's POSIX shm cannot be
+     * ftruncate()d after it has been mapped, so resizing the window must not
+     * resize the shm object (Apple keeps the backing surface reallocatable). */
+    NSRect fbBounds = [fb geometry];
+    winrec.bufSize = ([fb getDepth]/8) * fbBounds.size.width * fbBounds.size.height;
 
     int shmfd = shm_open([winrec.shmPath cString], O_RDWR|O_CREAT, 0600);
     if(shmfd < 0) {
@@ -324,7 +328,8 @@ static NSString *_pathForPID(pid_t pid) {
     winrec.surfaceBuf = mmap(NULL, winrec.bufSize, PROT_WRITE|PROT_READ, MAP_SHARED|MAP_NOCORE, shmfd, 0);
     close(shmfd);
 
-    if(winrec.surfaceBuf == NULL) {
+    if(winrec.surfaceBuf == NULL || winrec.surfaceBuf == MAP_FAILED) {
+        winrec.surfaceBuf = NULL;
         winrec.bufSize = 0;
         NSLog(@"Cannot alloc surface memory! %s", strerror(errno));
         return 0;
@@ -357,45 +362,18 @@ static NSString *_pathForPID(pid_t pid) {
     winrec.styleMask = data->style;
     NSRect oldFrame = winrec.geometry;
     winrec.geometry = NSMakeRect(data->x, data->y, data->w, data->h); // FIXME: bounds check?
-    if(!NSEqualRects(winrec.geometry, oldFrame)) {
-        // it resized, so fix up our surface to match
+    if(!NSEqualSizes(winrec.geometry.size, oldFrame.size)) {
+        /* The shm object is framebuffer-sized from creation; only the O2Surface
+         * geometry changes.  Never ftruncate/mmap an already mapped shm. */
         pthread_mutex_lock(&renderLock);
-        winrec.bufSize = ([fb getDepth]/8) * data->w * data->h;
-
-        int shmfd = shm_open([winrec.shmPath cString], O_RDWR|O_CREAT, 0600);
-        if(shmfd < 0) {
-            NSLog(@"Cannot open shm fd: %s", strerror(errno));
-            return;
+        if(winrec.surfaceBuf != NULL && winrec.surfaceBuf != MAP_FAILED) {
+            winrec.surface = [[O2Surface alloc] initWithBytes:winrec.surfaceBuf
+                width:data->w height:data->h bitsPerComponent:8 bytesPerRow:4*(data->w)
+                colorSpace:[fb colorSpace]
+                bitmapInfo:kCGBitmapByteOrderDefault|kCGImageAlphaPremultipliedFirst];
+        } else {
+            NSLog(@"Cannot resize surface: no backing store");
         }
-
-        if(ftruncate(shmfd, winrec.bufSize) < 0)
-            NSLog(@"shmfd ftruncate failed: %s", strerror(errno));
-
-        int count = 0;
-        struct kinfo_proc *kp;
-        kp = kvm_getprocs(kvm, KERN_PROC_PID, [app pid], &count);
-        if(count != 1 || kp->ki_pid != [app pid]) {
-            NSLog(@"Cannot get client task info! pid %u", [app pid]);
-            return;
-        }
-
-        if(fchown(shmfd, kp->ki_uid, kp->ki_rgid) < 0)
-            NSLog(@"shmfd fchown failed: %s", strerror(errno));
-
-        winrec.surfaceBuf = mmap(NULL, winrec.bufSize, PROT_WRITE|PROT_READ,
-                MAP_SHARED|MAP_NOCORE, shmfd, 0);
-        close(shmfd);
-
-        if(winrec.surfaceBuf == NULL) {
-            winrec.bufSize = 0;
-            NSLog(@"Cannot alloc surface memory! %s", strerror(errno));
-            return;
-        }
-
-        winrec.surface = [[O2Surface alloc] initWithBytes:winrec.surfaceBuf width:data->w
-            height:data->h bitsPerComponent:8 bytesPerRow:4*(data->w)
-            colorSpace:[fb colorSpace]
-            bitmapInfo:kCGBitmapByteOrderDefault|kCGImageAlphaPremultipliedFirst];
         pthread_mutex_unlock(&renderLock);
     }
 
@@ -448,7 +426,7 @@ static NSString *_pathForPID(pid_t pid) {
         NSLog(@"removeWindowFromAllLevels %@", window);
     pthread_mutex_lock(&renderLock);
     for(int i = 0; i < kCGNumReservedWindowLevels; ++i)
-        [_windows[window.level] removeObject:window];
+        [_windows[i] removeObject:window];
     pthread_mutex_unlock(&renderLock);
 }
 
@@ -1970,10 +1948,13 @@ static NSString *_pathForPID(pid_t pid) {
      */
     WSAppRecord *app = curApp;
     WSWindowRecord *window = nil;
-    if(event->code == NSKeyDown || event->code == NSKeyUp)
-        event->windowID = curWindow.number;
-    else
+    if(event->code == NSKeyDown || event->code == NSKeyUp) {
+        /* Key events belong to the key window of the active app.  curWindow
+         * can be nil at startup: never dereference it blindly. */
+        event->windowID = (curWindow == nil) ? 0 : curWindow.number;
+    } else {
         window = [self windowUnderPointer:pos app:&app];
+    }
 
     NSRect titleFrame = NSZeroRect;
     if(window != nil) {
@@ -2071,7 +2052,10 @@ static NSString *_pathForPID(pid_t pid) {
     if(app == nil)
         return YES;
 
-    event->windowID = window.number;
+    /* For key events `window` is nil; preserve the key window's ID set above
+     * instead of overwriting it with 0 (the AppKit event lookup needs it). */
+    if(window != nil)
+        event->windowID = window.number;
 
     return [self sendInlineData:event
                          length:sizeof(struct mach_event)

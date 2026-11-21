@@ -397,10 +397,10 @@ const float WSWindowEdgePad = 2;
                 bitmapInfo:kO2BitmapByteOrderDefault|kCGImageAlphaPremultipliedFirst];
         _context = [[O2Context_builtin_FT alloc] initWithSurface:surface flipped:NO];
 
-        NSGraphicsContext *gc = [NSGraphicsContext currentContext];
-        if(gc != nil)
-            [gc release];
-        gc = [NSGraphicsContext graphicsContextWithGraphicsPort:_context flipped:NO];
+        /* The current NSGraphicsContext is owned by the thread's shared
+         * dictionary; releasing it here leaves a dangling entry that crashes
+         * when the context is rebuilt (e.g. on setFrame: resize). */
+        NSGraphicsContext *gc = [NSGraphicsContext graphicsContextWithGraphicsPort:_context flipped:NO];
         [NSGraphicsContext setCurrentContext:gc];
         NSValue *key = [NSValue valueWithPointer:[NSThread currentThread]];
         [_threadToContext setObject:gc forKey:key];
@@ -1675,6 +1675,9 @@ const float WSWindowEdgePad = 2;
    if(_firstResponder!=self && [_firstResponder respondsToSelector:_cmd])
     [_firstResponder performSelector:_cmd];
 
+   /* Apple: key-state changes immediately repaint the title-bar controls
+    * (active -> full colour, inactive -> gray). */
+   [_backgroundView setNeedsDisplay:YES];
    [self postNotificationName:NSWindowDidBecomeKeyNotification];
 }
 
@@ -1682,6 +1685,7 @@ const float WSWindowEdgePad = 2;
    if(_firstResponder!=self && [_firstResponder respondsToSelector:_cmd])
     [_firstResponder performSelector:_cmd];
 
+   [_backgroundView setNeedsDisplay:YES];
    [self postNotificationName:NSWindowDidResignKeyNotification];
 }
 
@@ -1693,10 +1697,12 @@ const float WSWindowEdgePad = 2;
     [NSApp _setMainWindow:self];
     [mainWindow resignMainWindow];
 
+    [_backgroundView setNeedsDisplay:YES];
     [self postNotificationName:NSWindowDidBecomeMainNotification];
 }
 
 -(void)resignMainWindow {
+    [_backgroundView setNeedsDisplay:YES];
     [self postNotificationName:NSWindowDidResignMainNotification];
 }
 
@@ -2369,8 +2375,12 @@ const float WSWindowEdgePad = 2;
 
    [self orderWindow:NSWindowAbove relativeTo:0];
 
+    /* -makeKeyWindow only prepares the first-responder loop; -becomeKeyWindow
+     * is what publishes the window as [NSApp keyWindow] and resigns the old
+     * one.  Apple's -makeKeyAndOrderFront: makes the receiver key, so call
+     * the full transition (this also drives the inactive title-bar tint). */
     if([self canBecomeKeyWindow])
-        [self makeKeyWindow];
+        [self becomeKeyWindow];
 
    if([self canBecomeMainWindow])
     [self makeMainWindow];
