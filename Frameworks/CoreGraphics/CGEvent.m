@@ -21,111 +21,209 @@
  * THE SOFTWARE.
  */
 
+#include <TargetConditionals.h>
 #import <CoreFoundation/CFRuntime.h>
+#import <CoreFoundation/CFMachPort.h>
 #import <CoreGraphics/CGGeometry.h>
 #import <CoreGraphics/CGEvent.h>
+
+struct __CGEventSource {
+    CFRuntimeBase _base;
+    CGEventSourceStateID stateID;
+    CGEventSourceKeyboardType keyboardType;
+    int64_t userData;
+};
 
 struct __CGEvent {
     CFRuntimeBase _base;
     CGEventSourceRef source;
-    CGEventType mouseType;
-    CGPoint mouseLocation;
+    CGEventType type;
+    CGPoint location;
     CGKeyCode virtualKey;
     CGScrollEventUnit scrollUnits;
     CGEventTimestamp timestamp;
     CGEventFlags flags;
 };
 
+/* Apple: private sources start at the physical keyboard type reported by
+ * LMGetKbdType(); 40 is the USB ANSI layout used on the reference host. */
+#define Y1_DEFAULT_KEYBOARD_TYPE 40
+
 CFTypeID CGEventGetTypeID(void) {
+    return (CFTypeID)1;
+}
+
+CFTypeID CGEventSourceGetTypeID(void) {
+    return (CFTypeID)2;
 }
 
 CGEventRef CGEventCreate(CGEventSourceRef source) {
     struct __CGEvent *ev = calloc(sizeof(struct __CGEvent), 1);
     if(ev == NULL)
         return NULL;
-}
-
-CFDataRef CGEventCreateData(CFAllocatorRef allocator, CGEventRef event) {
-}
-
-CGEventRef CGEventCreateFromData(CFAllocatorRef allocator, CFDataRef data) {
-}
-
-CGEventRef CGEventCreateMouseEvent(CGEventSourceRef source, CGEventType mouseType, CGPoint mouseCursorPosition, CGMouseButton mouseButton) {
-}
-
-CGEventRef CGEventCreateKeyboardEvent(CGEventSourceRef source, CGKeyCode virtualKey, bool keyDown) {
-}
-
-CGEventRef CGEventCreateScrollWheelEvent(CGEventSourceRef source, CGScrollEventUnit units, uint32_t wheelCount, int32_t wheel1, ...) {
-}
-
-CGEventRef CGEventCreateCopy(CGEventRef event) {
-}
-
-CGEventSourceRef CGEventCreateSourceFromEvent(CGEventRef event) {
+    ev->type = kCGEventNull;
+    ev->source = source ? (CGEventSourceRef)CFRetain(source) : NULL;
+    return (CGEventRef)ev;
 }
 
 void CGEventSetSource(CGEventRef event, CGEventSourceRef source) {
+    struct __CGEvent *ev = (struct __CGEvent *)event;
+    if(ev == NULL)
+        return;
+    if(ev->source)
+        CFRelease(ev->source);
+    ev->source = source ? (CGEventSourceRef)CFRetain(source) : NULL;
+}
+
+CGEventSourceRef CGEventCreateSourceFromEvent(CGEventRef event) {
+    struct __CGEvent *ev = (struct __CGEvent *)event;
+    if(ev == NULL || ev->source == NULL)
+        return NULL;
+    return (CGEventSourceRef)CFRetain(ev->source);
+}
+
+CGEventRef CGEventCreateCopy(CGEventRef event) {
+    struct __CGEvent *ev = (struct __CGEvent *)event;
+    if(ev == NULL)
+        return NULL;
+    struct __CGEvent *copy = malloc(sizeof(*copy));
+    if(copy == NULL)
+        return NULL;
+    memcpy(copy, ev, sizeof(*copy));
+    if(copy->source)
+        CFRetain(copy->source);
+    return (CGEventRef)copy;
+}
+
+CGEventRef CGEventCreateKeyboardEvent(CGEventSourceRef source, CGKeyCode virtualKey, bool keyDown) {
+    struct __CGEvent *ev = (struct __CGEvent *)CGEventCreate(source);
+    if(ev == NULL)
+        return NULL;
+    ev->type = keyDown ? kCGEventKeyDown : kCGEventKeyUp;
+    ev->virtualKey = virtualKey;
+    ev->flags = 0;
+    return (CGEventRef)ev;
+}
+
+CGEventRef CGEventCreateMouseEvent(CGEventSourceRef source, CGEventType mouseType, CGPoint mouseCursorPosition, CGMouseButton mouseButton) {
+    struct __CGEvent *ev = (struct __CGEvent *)CGEventCreate(source);
+    if(ev == NULL)
+        return NULL;
+    ev->type = mouseType;
+    ev->location = mouseCursorPosition;
+    return (CGEventRef)ev;
+}
+
+CGEventRef CGEventCreateScrollWheelEvent(CGEventSourceRef source, CGScrollEventUnit units, uint32_t wheelCount, int32_t wheel1, ...) {
+    struct __CGEvent *ev = (struct __CGEvent *)CGEventCreate(source);
+    if(ev == NULL)
+        return NULL;
+    ev->type = kCGEventScrollWheel;
+    ev->scrollUnits = units;
+    return (CGEventRef)ev;
 }
 
 CGEventType CGEventGetType(CGEventRef event) {
+    return ((struct __CGEvent *)event)->type;
 }
 
 void CGEventSetType(CGEventRef event, CGEventType type) {
+    ((struct __CGEvent *)event)->type = type;
 }
 
 CGEventTimestamp CGEventGetTimestamp(CGEventRef event) {
+    return ((struct __CGEvent *)event)->timestamp;
 }
 
 void CGEventSetTimestamp(CGEventRef event, CGEventTimestamp timestamp) {
+    ((struct __CGEvent *)event)->timestamp = timestamp;
 }
 
 CGPoint CGEventGetLocation(CGEventRef event) {
+    return ((struct __CGEvent *)event)->location;
 }
 
 CGPoint CGEventGetUnflippedLocation(CGEventRef event) {
+    return ((struct __CGEvent *)event)->location;
 }
 
 void CGEventSetLocation(CGEventRef event, CGPoint location) {
+    ((struct __CGEvent *)event)->location = location;
 }
 
 CGEventFlags CGEventGetFlags(CGEventRef event) {
+    return ((struct __CGEvent *)event)->flags;
 }
 
 void CGEventSetFlags(CGEventRef event, CGEventFlags flags) {
+    ((struct __CGEvent *)event)->flags = flags;
 }
 
 void CGEventKeyboardGetUnicodeString(CGEventRef event, UniCharCount maxStringLength, UniCharCount *actualStringLength, UniChar *unicodeString) {
+    if(actualStringLength)
+        *actualStringLength = 0;
 }
 
 void CGEventKeyboardSetUnicodeString(CGEventRef event, UniCharCount stringLength, const UniChar *unicodeString) {
 }
 
 int64_t CGEventGetIntegerValueField(CGEventRef event, CGEventField field) {
+    struct __CGEvent *ev = (struct __CGEvent *)event;
+    if(ev == NULL)
+        return 0;
+    switch(field) {
+        case kCGKeyboardEventKeycode:
+            return ev->virtualKey;
+        case kCGKeyboardEventKeyboardType:
+            return Y1_DEFAULT_KEYBOARD_TYPE;
+        default:
+            return 0;
+    }
 }
 
 void CGEventSetIntegerValueField(CGEventRef event, CGEventField field, int64_t value) {
+    struct __CGEvent *ev = (struct __CGEvent *)event;
+    if(ev == NULL)
+        return;
+    switch(field) {
+        case kCGKeyboardEventKeycode:
+            ev->virtualKey = (CGKeyCode)value;
+            break;
+        case kCGKeyboardEventKeyboardType:
+            break;
+        default:
+            break;
+    }
 }
 
 double CGEventGetDoubleValueField(CGEventRef event, CGEventField field) {
+    return 0.0;
 }
 
 void CGEventSetDoubleValueField(CGEventRef event, CGEventField field, double value) {
 }
 
+CFDataRef CGEventCreateData(CFAllocatorRef allocator, CGEventRef event) {
+    return NULL;
+}
 
+CGEventRef CGEventCreateFromData(CFAllocatorRef allocator, CFDataRef data) {
+    return NULL;
+}
 
 CFMachPortRef CGEventTapCreate(CGEventTapLocation tap, CGEventTapPlacement place, CGEventTapOptions options, CGEventMask eventsOfInterest, CGEventTapCallBack callback, void *userInfo) {
+    return NULL;
 }
 
 CFMachPortRef CGEventTapCreateForPSN(void *processSerialNumber, CGEventTapPlacement place, CGEventTapOptions options, CGEventMask eventsOfInterest, CGEventTapCallBack callback, void *userInfo) {
+    return NULL;
 }
 
 void CGEventTapEnable(CFMachPortRef tap, bool enable) {
 }
 
 bool CGEventTapIsEnabled(CFMachPortRef tap) {
+    return false;
 }
 
 void CGEventTapPostEvent(CGEventTapProxy proxy, CGEventRef event) {
@@ -138,60 +236,80 @@ void CGEventPostToPSN(void *processSerialNumber, CGEventRef event) {
 }
 
 CGError CGGetEventTapList(uint32_t maxNumberOfTaps, CGEventTapInformation *tapList, uint32_t *eventTapCount) {
-}
-
-
-CFTypeID CGEventSourceGetTypeID(void) {
+    if(eventTapCount)
+        *eventTapCount = 0;
+    return kCGErrorSuccess;
 }
 
 CGEventSourceRef CGEventSourceCreate(CGEventSourceStateID stateID) {
+    struct __CGEventSource *src = calloc(sizeof(struct __CGEventSource), 1);
+    if(src == NULL)
+        return NULL;
+    src->stateID = stateID;
+    src->keyboardType = Y1_DEFAULT_KEYBOARD_TYPE;
+    return (CGEventSourceRef)src;
 }
 
 CGEventSourceKeyboardType CGEventSourceGetKeyboardType(CGEventSourceRef source) {
+    return ((struct __CGEventSource *)source)->keyboardType;
 }
 
 void CGEventSourceSetKeyboardType(CGEventSourceRef source, CGEventSourceKeyboardType keyboardType) {
+    ((struct __CGEventSource *)source)->keyboardType = keyboardType;
 }
 
 CGEventSourceStateID CGEventSourceGetSourceStateID(CGEventSourceRef source) {
+    struct __CGEventSource *src = (struct __CGEventSource *)source;
+    if(src == NULL)
+        return kCGEventSourceStatePrivate;
+    return src->stateID;
 }
 
 bool CGEventSourceButtonState(CGEventSourceStateID stateID, CGMouseButton button) {
+    return false;
 }
 
 bool CGEventSourceKeyState(CGEventSourceStateID stateID, CGKeyCode key) {
+    return false;
 }
 
 CGEventFlags CGEventSourceFlagsState(CGEventSourceStateID stateID) {
+    return 0;
 }
 
 CFTimeInterval CGEventSourceSecondsSinceLastEventType(CGEventSourceStateID stateID, CGEventType eventType) {
+    return -1.0;
 }
 
 uint32_t CGEventSourceCounterForEventType(CGEventSourceStateID stateID, CGEventType eventType) {
+    return 0;
 }
 
 int64_t CGEventSourceGetUserData(CGEventSourceRef source) {
+    return ((struct __CGEventSource *)source)->userData;
 }
 
 void CGEventSourceSetUserData(CGEventSourceRef source, int64_t userData) {
+    ((struct __CGEventSource *)source)->userData = userData;
 }
 
 CGEventFilterMask CGEventSourceGetLocalEventsFilterDuringSuppressionState(CGEventSourceRef source, CGEventSuppressionState state) {
+    return 0;
 }
 
 void CGEventSourceSetLocalEventsFilterDuringSuppressionState(CGEventSourceRef source, CGEventFilterMask filter, CGEventSuppressionState state) {
 }
 
 CFTimeInterval CGEventSourceGetLocalEventsSuppressionInterval(CGEventSourceRef source) {
+    return 0.0;
 }
 
 void CGEventSourceSetLocalEventsSuppressionInterval(CGEventSourceRef source, CFTimeInterval seconds) {
 }
 
 double CGEventSourceGetPixelsPerLine(CGEventSourceRef source) {
+    return 1.0;
 }
 
 void CGEventSourceSetPixelsPerLine(CGEventSourceRef source, double pixelsPerLine) {
 }
-
