@@ -14,6 +14,11 @@
 #import <AppKit/NSFontTypeface.h>
 //#import <AppKit/NSGraphicsContext.h>
 
+/* Force the FreeType-backed platform factory in this image.  Onyx2D's
+ * O2FontCreateWithFontName() dispatches to a nil-returning stub, which made
+ * every UI font have a NULL face and crash on first glyph lookup. */
+extern O2FontRef O2FontCreateWithFontName_platform(NSString *name);
+
 @implementation KTFont(KTFont_FT)
 +(id)allocWithZone:(NSZone*)zone
 {
@@ -32,13 +37,13 @@
     case kCTFontMenuTitleFontType:
      if(size==0)
       size=14.0;
-     font=O2FontCreateWithFontName(@"Inter-Regular");
+     font=O2FontCreateWithFontName_platform(@"Inter-Regular");
      break;
     case kCTFontMenuItemFontType:
     case kCTFontSystemFontType:
      if(size==0)
       size=12.0;
-     font=O2FontCreateWithFontName(@"Inter-Regular");
+     font=O2FontCreateWithFontName_platform(@"Inter-Regular");
      break;
 
     default:
