@@ -1,0 +1,6 @@
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/y6sysctl
+/usr/local/bin/y6libproc
+/usr/local/bin/y6limits
+/usr/local/bin/y6time
+echo Y6-KPARITY-DONE=$((6*7))
