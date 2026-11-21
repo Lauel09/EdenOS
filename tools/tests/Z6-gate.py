@@ -14,6 +14,7 @@ PREFIXES = (
     "MKFIFO", "FIFO-", "READER-", "WRITER-",
     "KQUEUE-", "PIPE-", "SOCK-", "TIMER-", "VNODE-", "PROC-",
     "SIG-", "SIGCHLD-", "WAITPID-", "SIGCONT-",
+    "SETPGID-", "GETPGID-", "KILLPG-",
 )
 
 ITEMS = {
@@ -22,7 +23,8 @@ ITEMS = {
                "SOCK-READ-FIRED", "TIMER-FIRED", "VNODE-FIRED",
                "PROC-ADD", "PROC-EXIT-FIRED"),
     "signal": ("SIG-SIGCHLD", "SIGCHLD-DELIVERED", "WAITPID-WNOHANG-live",
-               "WAITPID-WUNTRACED", "SIGCONT-RESUME"),
+               "WAITPID-WUNTRACED", "SIGCONT-RESUME", "SETPGID-CHILD",
+               "GETPGID-CHILD", "KILLPG-SIGNALED"),
 }
 
 
