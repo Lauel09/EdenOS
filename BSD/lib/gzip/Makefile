@@ -60,6 +60,12 @@ MAJMIN = ${MAJOR}.${MINOR}
 
 all: lib${LIB}.dylib zcat
 
+# The gzip program's mode is selected at compile time by -DGNU_STANDARD=0 in
+# PROG_CFLAGS (Apple: file_cmds/gzip honors its invoked name).  A bare file
+# target would not rebuild when only these flags change, leaving a stale
+# binary that treats a .gz input as already compressed ("already has .gz
+# suffix").  Force the program to be rebuilt so world and w3-build.sh agree.
+.PHONY: gzip
 zcat: gzip
 	mkdir -p ${SYSROOT_DIR}/usr/share/man/man1
 	sed -e 's/BINDIR/\/usr\/bin/' <${.CURDIR}/src/zcat.in >${.TARGET}
