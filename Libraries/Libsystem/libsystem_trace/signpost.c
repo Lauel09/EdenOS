@@ -41,12 +41,18 @@ void __os_signpost_emit_impl(os_log_t log,
 {
 }
 
-void __os_signpost_emit_with_name_impl(os_log_t log,
+/* Y7: Apple's SDK os/signpost.h:376-381 declares ONE leading underscore in C
+ * (Mach-O `__os_signpost_emit_with_name_impl`) and a fixed 8-arg signature
+ * (dso, log, type, spid, name, format, buf, size).  The old ravyn name and
+ * variadic placeholder did not match the ABI used by Apple-built binaries. */
+void _os_signpost_emit_with_name_impl(void *dso,
+    os_log_t log,
     os_signpost_type_t type,
     os_signpost_id_t spid,
     const char *name,
     const char *format,
-    ...)
+    uint8_t *buf,
+    uint32_t size)
 {
 }
 

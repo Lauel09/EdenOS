@@ -6,7 +6,7 @@ SRCS = \
 	magazine_rack.c magazine_small.c magazine_tiny.c \
 	malloc_common.c malloc_printf.c malloc.c nano_malloc.c \
 	msl_lite_support.c nano_malloc_common.c nanov2_malloc.c \
-	purgeable_malloc.c vm.c resolver/resolver.c
+	purgeable_malloc.c vm.c resolver/resolver.c Y7mallocType.c
 
 SLF = /System/Library/Frameworks
 SYSPRIVHDR = System.framework/Versions/B/PrivateHeaders
