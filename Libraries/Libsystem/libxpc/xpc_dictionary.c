@@ -379,6 +379,32 @@ xpc_dictionary_set_string(xpc_object_t xdict, const char *key,
 	xpc_dictionary_set_value(xdict, key, xotmp);
 }
 
+/*
+ * Z7: Apple's public XPC raw-data accessors (libxpc xpc.h:2100,2329).
+ * Implemented over the existing xpc_data_* primitives and the dictionary's
+ * value map, like the string/bool/int accessors above.  Host /bin + /usr/bin
+ * import both (5 calls each in Y7-libsystem-audit.py).
+ */
+void
+xpc_dictionary_set_data(xpc_object_t xdict, const char *key,
+    const void *bytes, size_t length)
+{
+	xpc_object_t xotmp = xpc_data_create(bytes, length);
+
+	xpc_dictionary_set_value(xdict, key, xotmp);
+	xpc_release(xotmp);
+}
+
+const void *
+xpc_dictionary_get_data(xpc_object_t xdict, const char *key, size_t *length)
+{
+	xpc_object_t xo = xpc_dictionary_get_value(xdict, key);
+
+	if (length != NULL)
+		*length = xpc_data_get_length(xo);
+	return (xpc_data_get_bytes_ptr(xo));
+}
+
 bool
 xpc_dictionary_get_bool(xpc_object_t xdict, const char *key)
 {

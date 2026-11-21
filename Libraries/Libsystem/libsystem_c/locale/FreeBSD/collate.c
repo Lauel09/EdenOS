@@ -393,7 +393,11 @@ largesearch(const wchar_t key, locale_t loc)
 	return NULL;
 }
 
-__private_extern__ void
+/* Z7: Apple exports ___collate_lookup_l from libsystem_c (3 imports in
+ * host /bin + /usr/bin; Y7-libsystem-audit.py ranks it in the top missing
+ * set).  The ravyn definition was __private_extern__, which ld64 emits as
+ * a non-external symbol; drop the qualifier so it matches Apple's ABI. */
+void
 __collate_lookup_l(const wchar_t *t, int *len, int *prim, int *sec, locale_t loc)
 {
 	struct __collate_st_chain_pri *p2;
