@@ -75,6 +75,14 @@ setup = [
     "echo 2 >> /tmp/w3-nums.txt",
     "echo 3 >> /tmp/w3-nums.txt",
     "echo alpha > /tmp/y4-ed.txt",
+    # Z4: fixtures for the new developer/network tools.  A single script keeps
+    # the in-guest serial short (the tty drops bytes on long typed lines).
+    # Short lines only: an 80-column guest tty wrapped the single long
+    # printf fixture and dropped its head, so build the script incrementally.
+    "printf '%s\\n' 'old' > /tmp/z4-p.txt",
+    "printf '%s\\n' '--- a' '+++ b' '@@ -1 +1 @@' '-old' '+new' > /tmp/z4-p.diff",
+    "echo 'patch -s /tmp/z4-p.txt /tmp/z4-p.diff' >/tmp/z4-pp.sh",
+    "echo 'cat /tmp/z4-p.txt' >>/tmp/z4-pp.sh",
 ]
 def marker(kind, n):
     return "W3P$((6*7))%s%s" % (kind, n)
@@ -84,8 +92,10 @@ with open(out, "w") as f:
     # dropped bytes.  Collapse setup into short ';'-joined lines and emit one
     # line per command.  Extraction below is marker-substring based, so the
     # echoed command line does not disturb block boundaries.
-    for i in range(0, len(setup), 4):
-        f.write("; ".join(setup[i:i + 4]) + "\n")
+    # Z4: two per line, not four.  Four short fixture lines joined exceeded
+    # the 80-column guest tty and the head of the line was dropped.
+    for i in range(0, len(setup), 2):
+        f.write("; ".join(setup[i:i + 2]) + "\n")
     # hidden probe block 99: hostname, for normalization
     f.write("echo " + marker("B", 99) + "\n")
     f.write("hostname 2>&1\n")
@@ -178,6 +188,14 @@ setup = [
     "echo 2 >> /tmp/w3-nums.txt",
     "echo 3 >> /tmp/w3-nums.txt",
     "echo alpha > /tmp/y4-ed.txt",
+    # Z4: fixtures for the new developer/network tools.  A single script keeps
+    # the in-guest serial short (the tty drops bytes on long typed lines).
+    # Short lines only: an 80-column guest tty wrapped the single long
+    # printf fixture and dropped its head, so build the script incrementally.
+    "printf '%s\\n' 'old' > /tmp/z4-p.txt",
+    "printf '%s\\n' '--- a' '+++ b' '@@ -1 +1 @@' '-old' '+new' > /tmp/z4-p.diff",
+    "echo 'patch -s /tmp/z4-p.txt /tmp/z4-p.diff' >/tmp/z4-pp.sh",
+    "echo 'cat /tmp/z4-p.txt' >>/tmp/z4-pp.sh",
 ]
 for line in setup:
     subprocess.run(["/bin/sh", "-c", line], cwd="/tmp")
@@ -230,7 +248,11 @@ for start, idx in begins:
         # can be echoed ahead of real output; strip the longest matching head,
         # but never strip pure leading whitespace from aligned output.
         m = re.match(r"^[echo ]{0,6}W?3?\$?\(?\(?6?\*?7?\)?\)?", s)
-        if m and m.end() >= 2 and s[:m.end()].strip():
+        # Z4: only strip this head when it is actually glued to a marker
+        # fragment.  Previously "hello ravyn world" matched "he" and the
+        # first two bytes of real output were dropped (gzcat/fold DIFFs).
+        if (m and m.end() >= 2 and s[:m.end()].strip() and
+                m.end() < len(s) and s[m.end()] in "W3$("):
             s = s[m.end():]
         # Only strip a leading '#' comment marker that is followed by a space
         # (the tty echo of "# command").  Tabs are significant output for
@@ -245,6 +267,11 @@ for start, idx in begins:
         # " 2>&1; y4rc=$?;" fragment; keep only the real output after it.
         if "y4rc=$?" in s:
             s = re.sub(r"^.*?y4rc=\$\?;?", "", s).lstrip("; ")
+        # Z4: a wrapped typed end-marker can land on its own line as a bare
+        # "rc=$?;" or "...$E20:$y4rc" echo fragment.  Real command output in
+        # these tables never contains either token.
+        if re.fullmatch(r"rc=\$\?;?", s) or "$y4rc" in s:
+            continue
         # Y4: the tty can glue the typed "echo" onto the first output line
         # ("echoa") and leave a marker remnant ("W3P#", "...W3P42DONE").  Clean
         # those before comparing; real command output here never starts with
@@ -342,6 +369,14 @@ def fmt_norm(name, s):
         # Group membership is OS-specific; only the single token-list format
         # is compared.
         return "GROUPS" if s.split() else s
+    # Z4: format of process/network tools; volatile PIDs and interface flags
+    # are OS-specific, only Apple's output shape is compared.
+    if name == "pgrep-l":
+        return "PID NAME" if re.match(r"^\d+\s+\S+", s) else s
+    if name == "pgrep":
+        return "PID" if re.fullmatch(r"\d+", s.strip() or "") else s
+    if name in ("ifconfig", "nc-if"):
+        return "IFLAGS MTU" if re.match(r"^\S+: flags=[0-9a-f]+<[^>]*> mtu \d+", s) else s
     return s
 
 print("%-12s %-6s %s" % ("COMMAND", "RESULT", "DETAIL"))
