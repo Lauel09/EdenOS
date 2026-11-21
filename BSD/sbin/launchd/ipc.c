@@ -577,7 +577,12 @@ ipc_process_command(launch_data_t data, const char *cmd, void *context)
 				if ((j = job_find(NULL, launch_data_get_string(data))) == NULL) {
 					resp = launch_data_new_errno(errno);
 				} else {
-					resp = job_export(ctx->j);
+					/* Apple: export the job named by the request (j), not the
+					 * calling job (ctx->j).  The other GETJOB handler above
+					 * and Apple's src/ipc.c both use j; using ctx->j made
+					 * `launchctl list <label>` always describe launchctl
+					 * itself. */
+					resp = job_export(j);
 					ipc_revoke_fds(resp);
 				}
 			}

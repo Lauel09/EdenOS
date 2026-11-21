@@ -1,0 +1,37 @@
+#!/bin/sh
+# ravynOS: load per-user LaunchAgents at login.
+#
+# Gap this closes: ravyn's launchd has no per-user launchd instance and no
+# LaunchAgents directory watcher.  Apple's launchd(8) FILES section lists
+# ~/Library/LaunchAgents and /Library/LaunchAgents as the per-user agent
+# directories, loaded at login.  Until ravyn has that session machinery, a
+# login shell invokes this script, which uses Apple's launchctl(1) to load
+# each plist and then start it (this launchd's load path records RunAtLoad as
+# start_pending but does not kick the job on load).  Idempotent per boot via
+# a /tmp marker dir.
+#
+# NOTE: the guest /bin/sh has no '[' or test(1); use case/parameter expansion.
+# Apple: launchd(8) FILES; launchd.plist(5) RunAtLoad; launchctl(1) load/start.
+set -u
+
+marker=/tmp/.ravyn-launchagents.loaded
+case "${1:-}" in
+    -f) ;;                                  # force: ignore the marker
+    *)  mkdir "$marker" 2>/dev/null || exit 0 ;;
+esac
+
+load_one_dir() {
+    for p in "$1"/*.plist; do
+        label=${p##*/}
+        label=${label%.plist}
+        /bin/launchctl load "$p" >/dev/null 2>&1 || true
+        /bin/launchctl start "$label" >/dev/null 2>&1 || true
+    done
+}
+
+load_one_dir /Library/LaunchAgents
+case "${HOME:-}" in
+    ""|/) ;;
+    *)  load_one_dir "$HOME/Library/LaunchAgents" ;;
+esac
+exit 0
