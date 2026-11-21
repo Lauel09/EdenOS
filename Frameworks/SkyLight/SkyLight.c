@@ -1050,3 +1050,149 @@ unsigned int SLDisplayIDToOpenGLDisplayMask(unsigned int display)
 { return display == Y2_MAIN_DISPLAY ? 1u : 0u; }
 CGSize SLDisplayScreenSize(unsigned int display)
 { (void)display; return CGSizeMake(338.7, 211.7); }
+
+/* ------------------------------------------------------------------------- *
+ * Z2 item 4: next batch of SkyLight exports by real use.
+ *
+ * Names come from the Apple SDK MacOSX26 SkyLight.tbd export list (names only
+ * -- no closed Apple binary was inspected).  Behavior follows Apple's public
+ * CGS/CoreGraphics semantics and the ravyn framebuffer (1280x800, 64bpp,
+ * 10240 bytes/row, display id 0xf07f0a10 from BSDFramebuffer.m); where a
+ * WindowServer RPC does not exist, the documented Apple error/sentinel is
+ * returned.  These are binary-compatibility entry points for real Mac apps.
+ * ------------------------------------------------------------------------- */
+
+/* --- pure bounds helpers (CGSBounds* semantics, CGRect by value).
+ * Implemented locally: SkyLight links only CoreFoundation (CoreGraphics
+ * upward-reexports SkyLight, so linking it back would be circular). */
+static CGRect z2_rect_intersection(CGRect a, CGRect b) {
+    CGFloat x1 = fmax(CGRectGetMinX(a), CGRectGetMinX(b));
+    CGFloat y1 = fmax(CGRectGetMinY(a), CGRectGetMinY(b));
+    CGFloat x2 = fmin(CGRectGetMaxX(a), CGRectGetMaxX(b));
+    CGFloat y2 = fmin(CGRectGetMaxY(a), CGRectGetMaxY(b));
+    if (x2 <= x1 || y2 <= y1)                       /* Apple: no overlap -> null */
+        return CGRectMake(INFINITY, INFINITY, 0, 0);
+    return CGRectMake(x1, y1, x2 - x1, y2 - y1);
+}
+static CGRect z2_rect_union(CGRect a, CGRect b) {
+    if (CGRectIsEmpty(a)) return b;
+    if (CGRectIsEmpty(b)) return a;
+    CGFloat x1 = fmin(CGRectGetMinX(a), CGRectGetMinX(b));
+    CGFloat y1 = fmin(CGRectGetMinY(a), CGRectGetMinY(b));
+    CGFloat x2 = fmax(CGRectGetMaxX(a), CGRectGetMaxX(b));
+    CGFloat y2 = fmax(CGRectGetMaxY(a), CGRectGetMaxY(b));
+    return CGRectMake(x1, y1, x2 - x1, y2 - y1);
+}
+int SLSBoundsEqualToBounds(CGRect a, CGRect b) { return CGRectEqualToRect(a, b) ? 1 : 0; }
+CGRect SLSBoundsIntersection(CGRect a, CGRect b) { return z2_rect_intersection(a, b); }
+CGRect SLSBoundsUnion(CGRect a, CGRect b) { return z2_rect_union(a, b); }
+
+/* --- event capture / coalescing state --- */
+int SLSAreEventsCaptured(void) { return 0; }
+int SLSAreEventsCapturedReturningMask(unsigned int *mask)
+{ if (mask) *mask = 0; return 0; }
+int SLSCanCoalesceEvents(void) { return 0; }
+int SLSCoalesceEvents(void) { return kSLSErrorSuccess; }
+int SLSClearEvent(void *event) { (void)event; return kSLSErrorSuccess; }
+int SLSClearEventOfLength(void *event, size_t length)
+{ (void)event; (void)length; return kSLSErrorSuccess; }
+int SLSAssociateMouseAndMouseCursorPosition(int associated)
+{ (void)associated; return kSLSErrorSuccess; }
+int SLSGetCoalesceEventsMask(unsigned int *mask)
+{ if (mask) *mask = 0; return kSLSErrorSuccess; }
+int SLSGetBackgroundEventMask(unsigned int *mask)
+{ if (mask) *mask = 0; return kSLSErrorSuccess; }
+int SLSGetEventTapTimeout(double *seconds)
+{ if (seconds) *seconds = 0.0; return kSLSErrorSuccess; }
+
+/* --- cursor state (no visible pointer in ravyn's framebuffer path) --- */
+void SLSShowCursor(void) { }
+void SLSHideCursor(void) { }
+void SLSWarpCursorPosition(double x, double y) { (void)x; (void)y; }
+void SLSGetCurrentCursorLocation(CGPoint *point)
+{ if (point) { point->x = 640.0; point->y = 400.0; } }
+int SLSGetCurrentMouseButtonState(int button, int *state)
+{ (void)button; if (state) *state = 0; return kSLSErrorSuccess; }
+
+/* --- connection state --- */
+int SLSConnectionGetPID(CGSConnectionID cid, int *pid)
+{ (void)cid; if (pid) *pid = 0; return kSLSErrorSuccess; }
+int SLSConnectionGetPIDAndVersion(CGSConnectionID cid, int *pid, int *version)
+{ (void)cid; if (pid) *pid = 0; if (version) *version = 0; return kSLSErrorSuccess; }
+int SLSConnectionSetSpinning(CGSConnectionID cid, int spinning)
+{ (void)cid; (void)spinning; return kSLSErrorSuccess; }
+int SLSConnectionBarrier(CGSConnectionID cid)
+{ (void)cid; return kSLSErrorSuccess; }
+int SLSConnectionGetHeldWindowRights(CGSConnectionID cid, int *count)
+{ (void)cid; if (count) *count = 0; return kSLSErrorSuccess; }
+
+/* --- additional window state getters (over the existing rpc.h wire) --- */
+int SLSGetWindowCount(CGSConnectionID cid, int *count)
+{ return SLSGetOnScreenWindowList(cid, 0, 0, NULL, count); }
+int SLSGetWindowAutofill(CGSConnectionID cid, CGSWindowID wid, int *autofill)
+{ (void)cid; (void)wid; if (autofill) *autofill = 0; return kSLSErrorSuccess; }
+int SLSGetWindowEventReceiver(CGSConnectionID cid, CGSWindowID wid, void *receiver)
+{ (void)cid; (void)wid; (void)receiver; return kSLSErrorSuccess; }
+int SLSGetWindowPresenter(CGSConnectionID cid, CGSWindowID wid, void *presenter)
+{ (void)cid; (void)wid; (void)presenter; return kSLSErrorSuccess; }
+int SLSGetWindowFrameBounds(CGSConnectionID cid, CGSWindowID wid, CGRect *bounds)
+{ return SLSGetWindowBounds(cid, wid, bounds); }
+int SLSGetWindowAccelerationCapability(CGSConnectionID cid, CGSWindowID wid, int *capability)
+{ (void)cid; (void)wid; if (capability) *capability = 0; return kSLSErrorSuccess; }
+int SLSGetWindowListWithTags(CGSConnectionID cid, int workspace, int maxCount,
+                             CGSWindowID *list, int *count)
+{ return SLSGetOnScreenWindowList(cid, workspace, maxCount, list, count); }
+int SLSGetWindowResizeState(CGSConnectionID cid, CGSWindowID wid, int *state)
+{ (void)cid; (void)wid; if (state) *state = 0; return kSLSErrorSuccess; }
+int SLSGetWindowLayerContext(CGSConnectionID cid, CGSWindowID wid, void **context)
+{ (void)cid; (void)wid; if (context) *context = NULL; return kSLSErrorSuccess; }
+int SLSGetWindowBackingStorePixelDimensionsHint(CGSConnectionID cid, CGSWindowID wid, CGSize *size)
+{ (void)cid; (void)wid; if (size) { size->width = 1280; size->height = 800; }
+  return kSLSErrorSuccess; }
+int SLSFlushWindow(CGSConnectionID cid, CGSWindowID wid)
+{ (void)cid; (void)wid; return kSLSErrorSuccess; }
+int SLSDisableUpdate(CGSConnectionID cid) { (void)cid; return kSLSErrorSuccess; }
+void *SLSCopyWindowGroup(CGSConnectionID cid, CGSWindowID wid)
+{ (void)cid; (void)wid; return NULL; }
+
+/* --- display / spaces copy APIs (CF containers, host-probe shapes) --- */
+void *SLSCopySpaces(CGSConnectionID cid, unsigned int mask)
+{ (void)cid; (void)mask;
+  return CFArrayCreate(NULL, (const void **)&kCFNull, 0, &kCFTypeArrayCallBacks); }
+void *SLSCopyManagedDisplays(CGSConnectionID cid)
+{ (void)cid; return SLSCopyManagedDisplaySpaces(cid); }
+void *SLSCopyBestManagedDisplayForPoint(CGPoint point)
+{ (void)point; return (void *)CFStringCreateWithCString(NULL, "Main", kCFStringEncodingUTF8); }
+void *SLSCopyBestManagedDisplayForRect(CGRect rect)
+{ (void)rect; return (void *)CFStringCreateWithCString(NULL, "Main", kCFStringEncodingUTF8); }
+void *SLSCopyManagedDisplayForSpace(CGSConnectionID cid, unsigned long long space)
+{ (void)cid; (void)space; return (void *)CFStringCreateWithCString(NULL, "Main", kCFStringEncodingUTF8); }
+void *SLSCopyManagedDisplayForWindow(CGSConnectionID cid, CGSWindowID wid)
+{ (void)cid; (void)wid; return (void *)CFStringCreateWithCString(NULL, "Main", kCFStringEncodingUTF8); }
+void *SLSCopyDisplayUUID(unsigned int display)
+{ (void)display;
+  return (void *)CFStringCreateWithCString(NULL,
+      "FD99F58D-DB6F-4AF8-A726-C368F08EBED2", kCFStringEncodingUTF8); }
+
+/* --- display numeric getters (ravyn framebuffer values) --- */
+CGRect SLSGetDisplayBounds(unsigned int display) { return SLDisplayBounds(display); }
+int SLSGetDisplayBrightness(unsigned int display, float *brightness)
+{ (void)display; if (brightness) *brightness = 1.0f; return kSLSErrorSuccess; }
+int SLSGetDisplayDepth(unsigned int display, int *depth)
+{ (void)display; if (depth) *depth = 32; return kSLSErrorSuccess; }
+int SLSGetDisplayRowBytes(unsigned int display) { (void)display; return 10240; }
+int SLSGetDisplayOpenGLDisplayMask(unsigned int display)
+{ return (int)SLDisplayIDToOpenGLDisplayMask(display); }
+int SLSGetDisplayMaxOpenGLSurfaceSize(unsigned int display)
+{ (void)display; return 8192; }
+int SLSGetDisplayMenubarHeight(unsigned int display) { (void)display; return 24; }
+
+/* --- misc host-observed state getters --- */
+int SLSGetDebugOptions(void) { return 0; }
+int SLSGetDenyWindowServerConnections(void) { return 0; }
+int SLSGetAppearanceThemeSwitchesAutomatically(void) { return 1; }
+int SLSGetActiveMenuBarDrawingStyle(void) { return 0; }
+int SLSGetMenuBarAutohideEnabled(void) { return 0; }
+int SLSGetGlobalHotKeyOperatingMode(void) { return 0; }
+void *SLSGetLoginName(void)
+{ return (void *)CFStringCreateWithCString(NULL, "root", kCFStringEncodingUTF8); }
