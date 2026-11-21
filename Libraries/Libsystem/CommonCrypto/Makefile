@@ -6,8 +6,11 @@
 #        /usr/lib/system/libcommonCrypto.dylib, re-exported by libSystem.B.
 MK_WERROR = no
 LIB = commonCrypto
-SRCS = X4CommonDigest.c
+SRCS = X4CommonDigest.c Z7CommonCorecrypto.c
+# Apple's corecrypto ABI headers are vendored in Kernel/Extensions; include
+# them read-only to keep our struct layouts in sync with the SDK's ABI.
 CFLAGS += -O2 -w -fno-common --sysroot=${RAVYN_SDKROOT} \
+	-I${ROOT_SOURCE_DIR}/Kernel/Extensions/corecrypto/include \
 	-mmacos-version-min=${MACOS_VERSION_MIN} -Wno-incompatible-sysroot
 LDFLAGS += -fuse-ld=${LD} --sysroot=${RAVYN_SDKROOT} \
 	-mmacos-version-min=${MACOS_VERSION_MIN}
@@ -17,7 +20,7 @@ all: lib${LIB}.dylib
 ${.OBJDIR}/X4CommonDigest.o: ${.CURDIR}/X4CommonDigest.c
 	${CC} ${CFLAGS} -c -o ${.TARGET} ${.ALLSRC}
 
-lib${LIB}.dylib: ${.OBJDIR}/X4CommonDigest.o
+lib${LIB}.dylib: ${.OBJDIR}/X4CommonDigest.o ${.OBJDIR}/Z7CommonCorecrypto.o
 	${CC} -shared -dylib -umbrella System ${LDFLAGS} -o ${.TARGET} ${.ALLSRC} \
 	  -Wl,-install_name,/usr/lib/system/libcommonCrypto.dylib \
 	  -Wl,-current_version,60165 -Wl,-compatibility_version,1.0.0 \
