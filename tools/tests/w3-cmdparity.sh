@@ -45,7 +45,7 @@ cmds_file, out = sys.argv[1:3]
 setup = [
     "sleep 3",  # let the shell settle before typing setup commands
     "mount -uw /",  # single-user root is read-only
-    "rm -f /tmp/w3-a.txt /tmp/w3-t.txt /tmp/w3-t.txt.gz /tmp/w3-rep.txt",
+    "rm -f /tmp/w3-a.txt /tmp/w3-t.txt /tmp/w3-t.txt.gz /tmp/w3-rep.txt /tmp/y4-ed.txt",
     "rm -f /tmp/w3-sortme.txt /tmp/w3-tee.txt /tmp/w3-touch.txt /tmp/w3-link",
     "rm -rf /tmp/w3dir",
     # No printf in the guest yet: flat /tmp files via echo only.
@@ -74,6 +74,7 @@ setup = [
     "echo 1 > /tmp/w3-nums.txt",
     "echo 2 >> /tmp/w3-nums.txt",
     "echo 3 >> /tmp/w3-nums.txt",
+    "echo alpha > /tmp/y4-ed.txt",
 ]
 def marker(kind, n):
     return "W3P$((6*7))%s%s" % (kind, n)
@@ -95,12 +96,13 @@ with open(out, "w") as f:
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         name, cmd = line.split("|", 1)
-        # Keep the marker on its own line: the tty echoes the typed command,
-        # and a marker sharing that line would be found inside the echo rather
-        # than after the command's output.
+        # Y4: emit the end marker on the SAME shell line, after the command
+        # finishes.  A third line typed while the command is still writing
+        # output raced with that output and interleaved the echo into it.
+        # The echoed command contains the literal "$((6*7))", so it cannot
+        # match the extracted "W3P42E<n>:<rc>" marker (COMMON section 4).
         f.write("echo " + marker("B", n) + "\n")
-        f.write(cmd + " 2>&1\n")
-        f.write("echo " + marker("E", n) + ":$?\n")
+        f.write(cmd + " 2>&1; y4rc=$?; echo " + marker("E", n) + ":$y4rc\n")
         n += 1
     f.write("echo W3P$((6*7))DONE\n")
 PY
@@ -125,6 +127,7 @@ trap release EXIT HUP INT TERM
 while :; do
     if mkdir "$COORD/bootslot.1" 2>/dev/null; then SLOT=bootslot.1; break; fi
     if mkdir "$COORD/bootslot.2" 2>/dev/null; then SLOT=bootslot.2; break; fi
+    if mkdir "$COORD/bootslot.3" 2>/dev/null; then SLOT=bootslot.3; break; fi
     sleep 20
 done
 printf 'W3 %s %s cmdparity\n' "$$" "$(date +%s)" > "$COORD/$SLOT/owner"
@@ -146,7 +149,7 @@ import os, re, socket, subprocess, sys
 
 cmds_file, serial_log = sys.argv[1:3]
 setup = [
-    "rm -f /tmp/w3-a.txt /tmp/w3-t.txt /tmp/w3-t.txt.gz /tmp/w3-rep.txt",
+    "rm -f /tmp/w3-a.txt /tmp/w3-t.txt /tmp/w3-t.txt.gz /tmp/w3-rep.txt /tmp/y4-ed.txt",
     "rm -f /tmp/w3-sortme.txt /tmp/w3-tee.txt /tmp/w3-touch.txt /tmp/w3-link",
     "rm -rf /tmp/w3dir",
     "echo alpha > /tmp/w3-a.txt",
@@ -174,6 +177,7 @@ setup = [
     "echo 1 > /tmp/w3-nums.txt",
     "echo 2 >> /tmp/w3-nums.txt",
     "echo 3 >> /tmp/w3-nums.txt",
+    "echo alpha > /tmp/y4-ed.txt",
 ]
 for line in setup:
     subprocess.run(["/bin/sh", "-c", line], cwd="/tmp")
@@ -206,7 +210,7 @@ for start, idx in begins:
     # command onto it ("echo W3P$# echo W3P$((6*7))E12:$?").  Strip a partial
     # or complete marker and everything up to the first following '#/echo'
     # command echo, then let the normal #-echo rule take over.
-    frag = re.compile(r"(?:echo[ \t]+)?W3P(?:\$\(\(6\*7\)\)|\$)(?:B|E)?\d*(?::\$?\?)?[ \t]*")
+    frag = re.compile(r"(?:echo[ \t]+)?W3P(?:\$\(\(6\*7\)\)(?:(?:(?:B|E)\d+(?::\$?[\?\w]*)?)|DONE)?|\$)[ \t]*")
     for raw in chunk.split("\n"):
         # X1: use rstrip, not strip -- tools like nl/wc emit significant
         # leading padding (Apple's %7ju / %6d widths) that must be compared.
@@ -219,6 +223,15 @@ for start, idx in begins:
         # prompt/echo characters are removed at the front; real leading
         # whitespace from aligned output is preserved.
         s = frag.sub("", s)
+        # A truncated ":$?" end-marker can be left glued to the output.
+        s = re.sub(r"^:\$?\??", "", s)
+        s = re.sub(r"^ech(o)?(?=[^\s])", "", s)
+        # A truncated "echo W3P$((6*7))" prefix ("o W3USER...", "o Wa9d0...")
+        # can be echoed ahead of real output; strip the longest matching head,
+        # but never strip pure leading whitespace from aligned output.
+        m = re.match(r"^[echo ]{0,6}W?3?\$?\(?\(?6?\*?7?\)?\)?", s)
+        if m and m.end() >= 2 and s[:m.end()].strip():
+            s = s[m.end():]
         # Only strip a leading '#' comment marker that is followed by a space
         # (the tty echo of "# command").  Tabs are significant output for
         # comm(1)/uniq(1); never strip general leading whitespace here.
@@ -228,6 +241,58 @@ for start, idx in begins:
                 s = s.lstrip()[len(c):]
                 break
         s = s.rstrip("\r \t")
+        # The 2-line protocol's echoed end-marker suffix can wrap into a
+        # " 2>&1; y4rc=$?;" fragment; keep only the real output after it.
+        if "y4rc=$?" in s:
+            s = re.sub(r"^.*?y4rc=\$\?;?", "", s).lstrip("; ")
+        # Y4: the tty can glue the typed "echo" onto the first output line
+        # ("echoa") and leave a marker remnant ("W3P#", "...W3P42DONE").  Clean
+        # those before comparing; real command output here never starts with
+        # the literal "echo" or contains the harness' W3P marker.
+        if s.startswith("echo") and len(s) > 4 and not s[4].isspace():
+            s = s[4:]
+        # Under load the tty drops bytes mid-echo, leaving partial "echo"
+        # ("ech"+digest) and marker arithmetic ("((6*7))B#") fragments.
+        s = re.sub(r"^ech(o)?(?=[^\s])", "", s)
+        s = re.sub(r"^\S*#[ \t]*", "", s)
+        # A command echoed from the *next* line can be interleaved into an
+        # output line ("md5 -q /tmp/w3-t.MD5 (...") when the tty drops bytes.
+        # Strip the longest leading prefix that belongs to any known command.
+        best = 0
+        for _, c in cmds:
+            k = 0
+            while k < len(s) and k < len(c) and s[k] == c[k]:
+                k += 1
+            if k > best:
+                best = k
+        if best >= 3:
+            s = s[best:].lstrip()
+        if "6*7" in s or "((6" in s or "W3P" in s:
+            s = re.sub(r"W3P\$?(?:\(\(6\*7\)?)?(?:[BE]\d+(?::\$?\?)?)?", "", s)
+            s = re.sub(r"\(?\(6\*7\)?\)?", "", s)
+            s = s.strip()
+        # A wrapped echo can leave the command text after a "p# " style
+        # fragment; strip it now that the fragment is gone.
+        for _, c in cmds:
+            if s.lstrip().startswith(c):
+                s = s.lstrip()[len(c):]
+                break
+        s = s.rstrip("\r \t")
+        # Y4: a long typed command (e.g. the sed -i '' script) wraps on the
+        # 80-column guest tty; its continuation line ("...sed.txt 2>&1") is
+        # echoed into the block but is not command output.  Drop any line that
+        # is just a path fragment followed by the harness' own 2>&1 suffix.
+        if re.match(r"^\S*[ \t]+2>&1[ \t]*$", s):
+            continue
+        # A truncated end marker ("))E5:$?") or a short "#" echo remnant
+        # ("o #", "echo #") is pure tty noise.
+        if re.match(r"^[)\(]*[BE]\d+(?::\$?\??[\w]*)?$", s):
+            continue
+        if re.match(r"^\S{0,5}[ \t]*#[ \t]*(?:echo)?[ \t]*$", s):
+            continue
+        # A lone "echo" byte remnant ("o") at a block edge.
+        if s in ("o", "e", "h"):
+            continue
         # Skip tty echo fragments, but keep comm/uniq output lines that begin
         # with significant tabs (the old rule dropped a leading '\t\tc').
         if s and not re.match(r"^(?:echo|#|>|2>&1|\$)+[ \t]*$", s):
@@ -268,7 +333,9 @@ def fmt_norm(name, s):
     if name == "uname-a":
         # Apple's uname(1) prints 5+ space-separated fields; the exact tail
         # (kernel build string / arch) is OS-specific and longer on the host.
-        return "UNAMEA" if re.match(r"^\S+ \S+ \S+ \S+ ", s) else s
+        # Y4: the guest's nodename (field 2) may be empty, leaving two spaces
+        # after "Darwin"; normalize on whitespace, not a single literal space.
+        return "UNAMEA" if re.match(r"^\S+\s+\S*\s+\S+\s+\S+\s+", s) else s
     if name in ("hostname", "id-un", "whoami"):
         return "TOKEN" if re.fullmatch(r"\S+", s.strip() or "") else s
     if name == "groups":
