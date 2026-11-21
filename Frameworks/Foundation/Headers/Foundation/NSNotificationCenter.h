@@ -28,4 +28,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (void)postNotificationName:(NSString *)name object:object;
 
+- (id)addObserverForName:(NSString *)name object:(id)obj queue:(id)queue
+           usingBlock:(void (^)(NSNotification *note))block;
+
 @end

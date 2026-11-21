@@ -11,6 +11,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSZone.h>
+#include <string.h>
+#include <errno.h>
 
 NSString * const NSPOSIXErrorDomain=@"NSPOSIXErrorDomain";
 NSString * const NSOSStatusErrorDomain=@"NSOSStatusErrorDomain";
@@ -69,19 +71,39 @@ NSString * const NSRecoveryAttempterErrorKey=@"NSRecoveryAttempterErrorKey";
    return _userInfo;
 }
 
--(NSString *)localizedDescription {
-   NSString *localizedDescription;
+/* Apple's NSError presentation strings (public API / host probe only).
+ * -description always quotes the short domain description, and only appends
+ * UserInfo when the dictionary is non-empty. */
+-(NSString *)_shortDescription {
+   if ([_domain isEqualToString:NSPOSIXErrorDomain]) {
+      const char *s = strerror((int)_code);
+      if (s != NULL) return [NSString stringWithUTF8String:s];
+   }
+   if ([_domain isEqualToString:NSCocoaErrorDomain]) {
+      switch (_code) {
+         case 1: return @"The operation couldn’t be completed. (Cocoa error 1.)";
+         case 4: return @"The file doesn’t exist.";
+         case 5: return @"The file couldn’t be saved.";
+         default: break;
+      }
+   }
+   NSString *localizedDescription = [_userInfo objectForKey:NSLocalizedDescriptionKey];
+   if (localizedDescription != nil) return localizedDescription;
+   return [NSString stringWithFormat:@"(%@ error %ld)", _domain, (long)_code];
+}
 
-   localizedDescription = [_userInfo objectForKey:NSLocalizedDescriptionKey];
+-(NSString *)localizedDescription {
+   NSString *localizedDescription = [_userInfo objectForKey:NSLocalizedDescriptionKey];
    if (localizedDescription != nil)
       return localizedDescription;
 
-    localizedDescription = [self localizedFailureReason];
-    if (localizedDescription) {
-        return [NSString stringWithFormat:@"%@ %@", NSLocalizedString(@"The operation could not be completed.", @"Default NSError description"), localizedDescription];        
-    } else {
-        return [NSString stringWithFormat:@"%@ (%@ error %d)", NSLocalizedString(@"The operation could not be completed.", @"Default NSError description"), _domain, _code];
-    }
+   NSString *shortDesc = [self _shortDescription];
+   if ([shortDesc hasPrefix:@"("]) {
+      return [NSString stringWithFormat:@"The operation couldn’t be completed. %@", shortDesc];
+   }
+   if ([_domain isEqualToString:NSPOSIXErrorDomain])
+      return [NSString stringWithFormat:@"The operation couldn’t be completed. %@", shortDesc];
+   return shortDesc;
 }
 
 -(NSString *)localizedFailureReason {
@@ -101,7 +123,11 @@ NSString * const NSRecoveryAttempterErrorKey=@"NSRecoveryAttempterErrorKey";
 }
 
 -(id)description {
-   return [NSString stringWithFormat:@"Error Domain=%@ Code=%d UserInfo=%p %@", _domain, _code, _userInfo, [self localizedDescription]];
+   NSString *result = [NSString stringWithFormat:@"Error Domain=%@ Code=%ld \"%@\"",
+                       _domain, (long)_code, [self _shortDescription]];
+   if ([_userInfo count] > 0)
+      result = [result stringByAppendingFormat:@" UserInfo=%@", _userInfo];
+   return result;
 }
 
 @end
