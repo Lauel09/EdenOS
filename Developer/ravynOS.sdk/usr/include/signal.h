@@ -68,7 +68,6 @@
 #if !defined(_ANSI_SOURCE) && (!defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE))
 extern __const char *__const sys_signame[NSIG];
 extern __const char *__const sys_siglist[NSIG];
-extern const int sys_nsig;
 #endif
 
 __BEGIN_DECLS

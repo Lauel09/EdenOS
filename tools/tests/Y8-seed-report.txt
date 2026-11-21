@@ -1,0 +1,57 @@
+Y8 seed-header audit: seed headers also installed by a later/other stage.
+Decision for ALL 53: keep in seed (Developer/Kernel passes consume them
+before their owner runs) but byte-identical to the owner's installed copy.
+Format: path | owner
+usr/include/time.h | Libsystem headers.sh
+usr/include/stdlib.h | Libsystem headers.sh
+usr/include/_stdio.h | Libsystem headers.sh
+usr/include/limits.h | Libsystem headers.sh
+usr/include/unistd.h | Libsystem headers.sh
+usr/include/signal.h | Libsystem headers.sh
+usr/include/stab.h | Libsystem headers.sh
+usr/include/rpcsvc/yp_prot.h | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpcsvc/nfs_prot.x | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpcsvc/nlm_prot.x | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpcsvc/mount.x | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpcsvc/spray.x | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpcsvc/yppasswd.x | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpcsvc/rquota.x | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpcsvc/sm_inter.x | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpcsvc/rwall.x | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpcsvc/rstat.x | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpcsvc/yp.x | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpcsvc/ypclnt.h | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpcsvc/rnusers.x | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpcsvc/klm_prot.x | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpcsvc/rex.x | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpcsvc/bootparam_prot.x | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/dlfcn.h | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/strings.h | Libsystem headers.sh
+usr/include/nlist.h | Libsystem headers.sh
+usr/include/alloca.h | Libsystem headers.sh
+usr/include/sys/_symbol_aliasing.h | SDK Makefile (cp -f / make_symbol_aliasing.sh)
+usr/include/sys/_posix_availability.h | SDK Makefile (cp -f / make_symbol_aliasing.sh)
+usr/include/grp.h | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/secure/_stdio.h | Libsystem headers.sh
+usr/include/secure/_string.h | Libsystem headers.sh
+usr/include/wchar.h | Libsystem headers.sh
+usr/include/util.h | Libsystem headers.sh
+usr/include/netdb.h | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/os/object.h | SDK Makefile (cp -f / make_symbol_aliasing.sh)
+usr/include/stdio.h | Libsystem headers.sh
+usr/include/_types.h | Libsystem headers.sh
+usr/include/rpc/rpc_msg.h | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpc/pmap_prot.h | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpc/svc.h | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpc/clnt.h | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpc/xdr.h | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpc/auth_unix.h | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpc/rpc.h | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpc/auth.h | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpc/pmap_clnt.h | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpc/svc_auth.h | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/rpc/pmap_rmt.h | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/assert.h | Libsystem headers.sh
+usr/include/ifaddrs.h | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/utmpx.h | BSD/include (INCS or rpc/rpcsvc subdir)
+usr/include/string.h | Libsystem headers.sh

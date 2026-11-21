@@ -1,6 +1,7 @@
-/*-
- * SPDX-License-Identifier: BSD-3-Clause
- *
+/*
+ * Copyright (c) 2018 Apple Inc. All rights reserved.
+ */
+/*
  * Copyright (c) 1992/3 Theo de Raadt <deraadt@fsa.ca>
  * All rights reserved.
  *
@@ -27,10 +28,13 @@
  * LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
  * OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
  * SUCH DAMAGE.
+ *
+ * $FreeBSD: src/include/rpcsvc/yp_prot.h,v 1.13 2005/12/06 02:01:06 peter Exp $
  */
 
 #ifndef _RPCSVC_YP_PROT_H_
 #define _RPCSVC_YP_PROT_H_
+#include <rpc/clnt.h>
 
 /*
  * YPSERV PROTOCOL:
@@ -67,17 +71,12 @@
  * YPPROC_MAPLIST	takes (char *), returns (struct ypmaplist *).
  */
 
-#ifndef BOOL_DEFINED
-typedef u_int bool;
-#define BOOL_DEFINED
-#endif
-
 /* Program and version symbols, magic numbers */
 
 #define YPPROG		((u_long)100004)
 #define YPVERS		((u_long)2)
 #define YPVERS_ORIG	((u_long)1)
-#define YPMAXRECORD	((u_long)16 * 1024 * 1024)
+#define YPMAXRECORD	((u_long)1024)
 #define YPMAXDOMAIN	((u_long)64)
 #define YPMAXMAP	((u_long)64)
 #define YPMAXPEER	((u_long)256)
@@ -145,6 +144,13 @@ struct ypresp_master {
 struct ypresp_order {
 	u_int status;
 	u_int ordernum;
+};
+
+struct ypresp_all {
+	bool_t more;
+	union {
+		struct ypresp_key_val val;
+	} ypresp_all_u;
 };
 
 struct ypmaplist {
@@ -271,7 +277,7 @@ struct ypbind_setdom {
  *
  * Sun says:
  * "Protocol between clients (ypxfr, only) and yppush
- *  speaks a protocol in the transient range, which
+ *  yppush speaks a protocol in the transient range, which
  *  is supplied to ypxfr as a command-line parameter when it
  *  is activated by ypserv."
  *
@@ -308,22 +314,34 @@ struct yppushresp_xfr {
 #define YPPUSH_XFRERR	((long)-13)	/* ypxfr error */
 #define YPPUSH_REFUSED	((long)-14)	/* Transfer request refused by ypserv */
 
-struct inaddr;
 __BEGIN_DECLS
-bool_t	xdr_datum(XDR *, datum *);
-bool_t	xdr_ypreq_key(XDR *, struct ypreq_key *);
-bool_t	xdr_ypreq_nokey(XDR *, struct ypreq_nokey *);
-bool_t	xdr_ypreq_xfr(XDR *, struct ypreq_xfr *);
-bool_t	xdr_ypresp_val(XDR *, struct ypresp_val *);
-bool_t	xdr_ypresp_key_val(XDR *, struct ypresp_key_val *);
-bool_t	xdr_ypbind_resp(XDR *, struct ypbind_resp *);
-bool_t	xdr_ypbind_setdom(XDR *, struct ypbind_setdom *);
-bool_t	xdr_yp_inaddr(XDR *, struct inaddr *);
-bool_t	xdr_ypmap_parms(XDR *, struct ypmap_parms *);
-bool_t	xdr_yppushresp_xfr(XDR *, struct yppushresp_xfr *);
-bool_t	xdr_ypresp_order(XDR *, struct ypresp_order *);
-bool_t	xdr_ypresp_master(XDR *, struct ypresp_master *);
-bool_t	xdr_ypresp_maplist(XDR *, struct ypresp_maplist *);
+bool_t xdr_domainname __P((XDR *, char *));
+bool_t xdr_peername __P((XDR *, char *));
+#if (!defined(LIBINFO_INSTALL_API) || !LIBINFO_INSTALL_API)
+bool_t xdr_datum __P((XDR *, datum *));
+#endif
+bool_t xdr_mapname __P((XDR *, char *));
+bool_t xdr_ypreq_key __P((XDR *, struct ypreq_key *));
+bool_t xdr_ypreq_nokey __P((XDR *, struct ypreq_nokey *));
+#if (!defined(LIBINFO_INSTALL_API) || !LIBINFO_INSTALL_API)
+bool_t xdr_yp_inaddr __P((XDR *, struct in_addr *));
+#endif
+bool_t xdr_ypbind_binding __P((XDR *, struct ypbind_binding *));
+bool_t xdr_ypbind_resptype __P((XDR *, enum ypbind_resptype *));
+bool_t xdr_ypstat __P((XDR *, enum ypbind_resptype *));
+bool_t xdr_ypbind_resp __P((XDR *, struct ypbind_resp *));
+bool_t xdr_ypresp_val __P((XDR *, struct ypresp_val *));
+bool_t xdr_ypbind_setdom __P((XDR *, struct ypbind_setdom *));
+bool_t xdr_ypresp_key_val __P((XDR *, struct ypresp_key_val *));
+bool_t xdr_ypresp_all __P((XDR *, struct ypresp_all *));
+bool_t xdr_ypresp_all_seq __P((XDR *, unsigned long *));
+bool_t xdr_ypresp_master __P((XDR *, struct ypresp_master *));
+#if (!defined(LIBINFO_INSTALL_API) || !LIBINFO_INSTALL_API)
+bool_t xdr_ypmaplist_str __P((XDR *, char *));
+#endif
+bool_t xdr_ypmaplist __P((XDR *, struct ypmaplist *));
+bool_t xdr_ypresp_maplist __P((XDR *, struct ypresp_maplist *));
+bool_t xdr_ypresp_order __P((XDR *, struct ypresp_order *));
 __END_DECLS
 
 #endif /* _RPCSVC_YP_PROT_H_ */
