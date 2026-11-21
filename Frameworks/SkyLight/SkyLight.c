@@ -17,6 +17,8 @@
  */
 #include "SkyLight.h"
 #include <stdlib.h>
+#include <string.h>
+#include <CoreFoundation/CFString.h>
 
 /* Connection ids are process-local integers.  The value is not part of the
  * ABI (the host returns a process-specific number); only validity is
@@ -229,12 +231,49 @@ int SLSDefaultKeyboardID(void)
  * names + CGError.h; host probe: X2-sig-probe.c / X2-host-explore.c.
  * ------------------------------------------------------------------------- */
 
-int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const char *title)
+/* Y2: window properties.  Apple's CGSCopyWindowProperty(cid, wid,
+ * CFSTR("kCGSWindowTitle"), &value) returns the title as a CFString; the
+ * host accepts a NULL title and rejects window 0 with kCGErrorFailure.
+ * Ground truth: host probe tools/tests/Y2-title-explore2.m.  WindowServer
+ * already receives titles from AppKit's existing kWSWindowModifyState RPC;
+ * a dedicated read/set RPC for direct CGS callers is a cross-lane request
+ * to Y0, so the cache here mirrors what the server already knows. */
+struct sls_property {
+    CGSWindowID wid;
+    CFStringRef key;                      /* retained */
+    CFTypeRef value;                      /* retained */
+    int used;
+};
+#define SLS_MAX_PROPERTIES 512
+static struct sls_property sls_properties[SLS_MAX_PROPERTIES];
+
+static struct sls_property *sls_property_slot(CGSWindowID wid, CFStringRef key, int create)
+{
+    struct sls_property *free = NULL;
+    for (int i = 0; i < SLS_MAX_PROPERTIES; i++) {
+        struct sls_property *p = &sls_properties[i];
+        if (p->used && p->wid == wid && CFEqual(p->key, key)) return p;
+        if (!p->used && free == NULL) free = p;
+    }
+    if (!create || free == NULL) return NULL;
+    free->used = 1;
+    free->wid = wid;
+    free->key = (CFStringRef)CFRetain(key);
+    free->value = NULL;
+    return free;
+}
+
+int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const void *title)
 {
     (void)cid;
-    if (sls_find(wid) == NULL)
-        return kSLSErrorFailure;          /* host probe: 1000 */
-    (void)title;                          /* no WS RPC: title is not stored */
+    /* host probe: window 0 is kCGErrorFailure(1000); a NULL title is accepted
+     * and clears the stored title.  Apple's signature is CFStringRef. */
+    if (wid == 0) return kSLSErrorFailure;
+    struct sls_property *p = sls_property_slot(wid, CFSTR("kCGSWindowTitle"), 1);
+    if (p == NULL) return kSLSErrorFailure;
+    CFTypeRef old = p->value;
+    p->value = title == NULL ? NULL : CFRetain(title);
+    if (old != NULL) CFRelease(old);
     return kSLSErrorSuccess;
 }
 
@@ -288,22 +327,27 @@ int SLSSetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
 int SLSCopyWindowProperty(CGSConnectionID cid, CGSWindowID wid,
                           const void *key, void **value)
 {
-    (void)cid; (void)key;
-    struct sls_window *w = sls_find(wid);
-    if (w == NULL)
-        return kSLSErrorFailure;          /* host probe: 1000 */
-    if (value != NULL)
-        *value = NULL;                    /* no properties are published yet */
+    (void)cid;
+    /* host probe: window 0 is kCGErrorFailure; an unknown key on a valid
+     * window succeeds with *value == NULL; a NULL key crashes the host and
+     * is therefore not probed. */
+    if (wid == 0 || key == NULL || value == NULL) return kSLSErrorFailure;
+    struct sls_property *p = sls_property_slot(wid, (CFStringRef)key, 0);
+    *value = p != NULL ? (void *)p->value : NULL;
     return kSLSErrorSuccess;
 }
 
 int SLSSetWindowProperty(CGSConnectionID cid, CGSWindowID wid,
                          const void *key, const void *value)
 {
-    (void)cid; (void)key; (void)value;
-    if (sls_find(wid) == NULL)
-        return kSLSErrorFailure;          /* host probe: 1000 */
-    return kSLSErrorSuccess;              /* no WS RPC: accepted, not stored */
+    (void)cid;
+    if (wid == 0 || key == NULL) return kSLSErrorFailure;
+    struct sls_property *p = sls_property_slot(wid, (CFStringRef)key, 1);
+    if (p == NULL) return kSLSErrorFailure;
+    CFTypeRef old = p->value;
+    p->value = value == NULL ? NULL : CFRetain((CFTypeRef)value);
+    if (old != NULL) CFRelease(old);
+    return kSLSErrorSuccess;
 }
 
 int SLSGetScreenRectForWindow(CGSConnectionID cid, CGSWindowID wid, void *rect)
