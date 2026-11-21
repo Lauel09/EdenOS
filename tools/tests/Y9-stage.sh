@@ -31,6 +31,10 @@ if [ -d "$AKVERS/A" ] && [ ! -e "$AKVERS/C" ]; then
 fi
 
 # Sprint 5 adds two more real open-source CLI tools (sqlite3 shell, jq).
+# NOTE: y9hostcf is deliberately NOT staged. The unmodified straightforward
+# CF/Foundation binary has 2 load-time unresolved ObjC class symbols from CF
+# (see Z9-cf-serial.txt / coord/logs/Z9-CROSSLANE.txt); xnu-boot refuses any
+# image containing it. Z3 must fix CF's re-exports before it can be staged.
 for n in y9hostc y9hostcfr y9lua y9sqlite3 y9jq Y9HostApp; do
     if [ -f "$BIN/$n" ]; then
         cp -f "$BIN/$n" "$SYSROOT/usr/local/bin/$n"
