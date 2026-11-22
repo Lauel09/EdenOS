@@ -51,6 +51,9 @@ for tag, x, y, value in re.findall(
     probe[tag, int(x), int(y)] = int(value, 16) & 0xFFFFFF
 
 BLUE, BLACK, MAGENTA = 0x0000FF, 0x000000, 0xFF00FF
+# A0: WindowServer now fills the desktop with its ravyn-chosen default
+# background instead of black; the recomposited region proves that fill.
+BG = 0x1A2942   # RGB(26,41,66) = O2 fill (0.10, 0.16, 0.26)
 missing = [k for k in (("before",600,400), ("before",200,150),
                        ("before",200,650), ("after",600,400),
                        ("after",200,150), ("after",200,650)) if k not in probe]
@@ -65,14 +68,14 @@ def check(desc, got, want):
 check("before(600,400) background", probe["before",600,400], BLUE)
 check("before(200,150) background", probe["before",200,150], BLUE)
 check("before(200,650) background", probe["before",200,650], BLUE)
-check("after(600,400) recomposited", probe["after",600,400], BLACK)
+check("after(600,400) recomposited", probe["after",600,400], BG)
 band150 = probe["after",200,150]
 band650 = probe["after",200,650]
 if MAGENTA not in (band150, band650):
     bad.append("magenta rect missing: (200,150)=0x%06x (200,650)=0x%06x" %
                (band150, band650))
-if MAGENTA in (band150, band650) and BLACK not in (band150, band650):
-    bad.append("expected one magenta and one black probe band")
+if MAGENTA in (band150, band650) and BG not in (band150, band650):
+    bad.append("expected one magenta and one background probe band")
 
 if bad:
     sys.exit("wsdrawshot: pixel assertions failed:\n  " + "\n  ".join(bad))
@@ -81,8 +84,10 @@ PY
 
 if [ -f "$OUT/ws.ppm" ]; then
     # The guest probe pins the magenta band's y orientation, so the host-side
-    # PPM check asserts only the recomposited black background here.
+    # PPM check asserts only the recomposited default background here.
+    # A0: avoid (600,380,60,40) -- the visible arrow now starts at the
+    # display centre and overlaps that band.  (600,600) is plain desktop.
     python3 "$ROOT/tools/fbcheck.py" "$OUT/ws.ppm" \
-        --expect 600,380,60,40=000000:0.95
+        --expect 600,600,60,40=1a2942:0.95
 fi
 echo "wsdrawshot: PASS (compositor pixels visible in guest framebuffer)"

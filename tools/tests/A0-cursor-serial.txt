@@ -1,0 +1,11 @@
+echo A0CUR-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.w2cursor.plist
+/bin/sleep 30
+echo A0CUR-POS1-$((6*7))
+/bin/sleep 9
+echo A0CUR-POS2-$((6*7))
+/bin/sleep 9
+echo A0CUR-POS3-$((6*7))
+/bin/sleep 3
+echo A0CUR-DONE-$((6*7))
