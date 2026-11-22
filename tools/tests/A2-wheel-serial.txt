@@ -1,0 +1,8 @@
+echo A2WHEEL-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.w2cursor.plist
+/bin/sleep 25
+/usr/local/bin/A2-cgprobe
+/usr/local/bin/w2-keyapp; echo A2WHEEL-EXIT=$?
+/bin/sleep 5
+echo A2WHEEL-STOP-$((6*7))
