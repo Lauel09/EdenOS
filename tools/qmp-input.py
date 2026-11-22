@@ -100,12 +100,18 @@ def main():
     if len(sys.argv) not in (3, 4):
         raise SystemExit("usage: qmp-input.py SOCKET SCRIPT [SERIAL_LOG]")
     serial_log = sys.argv[3] if len(sys.argv) == 4 else None
+    # Optional host-side timeline for latency measurements (A2 backlog 4).
+    # Off by default: gates treat a non-empty qmp-input.log as a failure.
+    timeline = os.environ.get("QMP_INPUT_TIMELINE")
     qmp = QMP(connect(sys.argv[1]))
 
     for raw in open(sys.argv[2], encoding="utf-8"):
         line = raw.split("#", 1)[0].strip()
         if not line:
             continue
+        if timeline:
+            with open(timeline, "a", encoding="utf-8") as tf:
+                tf.write("%.6f %s\n" % (time.time(), line))
         parts = line.split()
         op = parts[0].lower()
         if op in ("key", "key-down", "keyup", "key-up"):
