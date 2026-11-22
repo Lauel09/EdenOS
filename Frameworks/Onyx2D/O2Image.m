@@ -317,7 +317,8 @@ renderingIntent:(O2ColorRenderingIntent)renderingIntent {
    _bitmapInfo=bitmapInfo;
     _decoder=[decoder retain];
    _provider=[provider retain];
-  // _decode=NULL;
+   _decode=NULL;
+   _cgDecode=NULL;
    _interpolate=interpolate;
    _isMask=NO;
    _renderingIntent=renderingIntent;
@@ -365,6 +366,8 @@ renderingIntent:(O2ColorRenderingIntent)renderingIntent {
    [_provider release];
    if(_decode!=NULL)
     NSZoneFree(NULL,_decode);
+   if(_cgDecode!=NULL)
+    NSZoneFree(NULL,_cgDecode);
    [_mask release];
    [_directData release];
    [super dealloc];
@@ -442,6 +445,25 @@ ONYX2D_STATIC_INLINE const void *scanlineAtY(O2Image *self,int y){
 
 O2ImageRef O2ImageCreate(size_t width,size_t height,size_t bitsPerComponent,size_t bitsPerPixel,size_t bytesPerRow,O2ColorSpaceRef colorSpace,O2BitmapInfo bitmapInfo,O2DataProviderRef dataProvider,const O2Float *decode,BOOL shouldInterpolate,O2ColorRenderingIntent renderingIntent) {
     return [[O2Image alloc] initWithWidth:width height:height bitsPerComponent:bitsPerComponent bitsPerPixel:bitsPerPixel bytesPerRow:bytesPerRow colorSpace:colorSpace bitmapInfo:bitmapInfo decoder:NULL provider:dataProvider decode:decode interpolate:shouldInterpolate renderingIntent:renderingIntent];
+}
+
+O2ImageRef O2ImageCreateWithCGFloatDecode(size_t width,size_t height,size_t bitsPerComponent,size_t bitsPerPixel,size_t bytesPerRow,O2ColorSpaceRef colorSpace,O2BitmapInfo bitmapInfo,O2DataProviderRef dataProvider,const CGFloat *decode,size_t decodeCount,BOOL shouldInterpolate,O2ColorRenderingIntent renderingIntent) {
+   O2Float *converted=NULL;
+   O2ImageRef result;
+   if(decode!=NULL){
+    converted=NSZoneMalloc(NULL,sizeof(O2Float)*decodeCount);
+    for(size_t i=0;i<decodeCount;i++)
+     converted[i]=(O2Float)decode[i];
+   }
+   result=O2ImageCreate(width,height,bitsPerComponent,bitsPerPixel,bytesPerRow,colorSpace,bitmapInfo,dataProvider,converted,shouldInterpolate,renderingIntent);
+   if(result!=NULL && decode!=NULL){
+    result->_cgDecode=NSZoneMalloc(NULL,sizeof(CGFloat)*decodeCount);
+    for(size_t i=0;i<decodeCount;i++)
+     result->_cgDecode[i]=decode[i];
+   }
+   if(converted!=NULL)
+    NSZoneFree(NULL,converted);
+   return result;
 }
 
 O2ImageRef O2ImageMaskCreate(size_t width,size_t height,size_t bitsPerComponent,size_t bitsPerPixel,size_t bytesPerRow,O2DataProviderRef dataProvider,const O2Float *decode,BOOL shouldInterpolate) {
@@ -583,6 +605,13 @@ const O2Float *O2ImageGetDecode(O2ImageRef self) {
     return 0;
 
    return self->_decode;
+}
+
+const CGFloat *O2ImageGetCGFloatDecode(O2ImageRef self) {
+   if(self==NULL)
+    return 0;
+
+   return self->_cgDecode;
 }
 
 BOOL O2ImageGetShouldInterpolate(O2ImageRef self) {

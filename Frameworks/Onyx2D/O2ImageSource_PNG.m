@@ -697,27 +697,18 @@ unsigned char *stbi_png_load_from_memory(const unsigned char *buffer, int len, i
    if(pixels==NULL)
     return nil;
     
-// clamp premultiplied data, this should probably be moved into the O2Image init
-   int i;
-   for(i=0;i<bytesPerRow*height;i+=4){
-       unsigned char a=pixels[i+3];
-       if (a != 0xff) {
-           unsigned char r=pixels[i+0];
-           unsigned char g=pixels[i+1];
-           unsigned char b=pixels[i+2];
-           
-           pixels[i+0]=MIN(r,a);
-           pixels[i+1]=MIN(g,a);
-           pixels[i+2]=MIN(b,a);
-       }
-   }
-
+/* Apple: CGImageSourceCreateImageAtIndex on a PNG returns a non-premultiplied
+   RGBA bitmap (kCGImageAlphaLast, byte order default).  stb_image yields
+   unassociated RGBA, so pass the samples through unchanged -- the old code
+   premultiplied them and then reported kCGImageAlphaPremultipliedLast with a
+   32Big byte order (alpha 1 / bitmapInfo 16385), which does not match the
+   host's alpha 3 / bitmapInfo 3. */
    bitmap=[[NSData alloc] initWithBytesNoCopy:pixels length:bytesPerRow*height];
 
     O2DataProvider *provider=O2DataProviderCreateWithCFData((CFDataRef)bitmap);
    O2ColorSpaceRef colorSpace=O2ColorSpaceCreateDeviceRGB();
    O2Image *image=[[O2Image alloc] initWithWidth:width height:height bitsPerComponent:8 bitsPerPixel:bitsPerPixel bytesPerRow:bytesPerRow
-      colorSpace:colorSpace bitmapInfo:kO2ImageAlphaPremultipliedLast|kO2BitmapByteOrder32Big decoder:NULL provider:provider decode:NULL interpolate:NO renderingIntent:kO2RenderingIntentDefault];
+      colorSpace:colorSpace bitmapInfo:kO2ImageAlphaLast|kO2BitmapByteOrderDefault decoder:NULL provider:provider decode:NULL interpolate:NO renderingIntent:kO2RenderingIntentDefault];
       
    [colorSpace release];
    [provider release];

@@ -18,8 +18,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _pattern=[pattern retain];
    _numberOfComponents=O2ColorSpaceGetNumberOfComponents(_colorSpace)+1;
    _components=NSZoneMalloc([self zone],sizeof(O2Float)*_numberOfComponents);
-   for(i=0;i<_numberOfComponents;i++)
+   _cgComponents=NSZoneMalloc([self zone],sizeof(CGFloat)*_numberOfComponents);
+   for(i=0;i<_numberOfComponents;i++){
     _components[i]=components[i];
+    _cgComponents[i]=(CGFloat)components[i];
+   }
     
    return self;
 }
@@ -31,10 +34,43 @@ O2ColorRef O2ColorInitWithColorSpace(O2ColorRef self,O2ColorSpaceRef colorSpace,
    self->_pattern=nil;
    self->_numberOfComponents=O2ColorSpaceGetNumberOfComponents(self->_colorSpace)+1;
    self->_components=NSZoneMalloc([self zone],sizeof(O2Float)*self->_numberOfComponents);
-   for(i=0;i<self->_numberOfComponents;i++)
+   self->_cgComponents=NSZoneMalloc([self zone],sizeof(CGFloat)*self->_numberOfComponents);
+   for(i=0;i<self->_numberOfComponents;i++){
     self->_components[i]=components[i];
-    
+    self->_cgComponents[i]=(CGFloat)components[i];
+   }
+     
    return self;
+}
+
+/* CoreGraphics-->Onyx2D boundary.  Apple: the public CGColor API takes
+   const CGFloat* (double on LP64); Onyx2D's O2Float is float.  Convert each
+   element explicitly -- casting the pointer reads the low 32 bits of each
+   double (1.0 becomes 0.0f) and is not a numeric conversion. */
+static O2ColorRef O2ColorInitWithColorSpaceAndCGFloatComponents(O2Color *self,O2ColorSpaceRef colorSpace,O2Pattern *pattern,const CGFloat *components) {
+   int i;
+   self->_colorSpace=[colorSpace retain];
+   self->_pattern=[pattern retain];
+   self->_numberOfComponents=O2ColorSpaceGetNumberOfComponents(self->_colorSpace)+1;
+   self->_components=NSZoneMalloc([self zone],sizeof(O2Float)*self->_numberOfComponents);
+   self->_cgComponents=NSZoneMalloc([self zone],sizeof(CGFloat)*self->_numberOfComponents);
+   for(i=0;i<self->_numberOfComponents;i++){
+    self->_cgComponents[i]=components[i];
+    self->_components[i]=(O2Float)components[i];
+   }
+   return self;
+}
+
+O2ColorRef O2ColorCreateWithCGFloatComponents(O2ColorSpaceRef colorSpace,const CGFloat *components) {
+   return O2ColorInitWithColorSpaceAndCGFloatComponents([O2Color alloc],colorSpace,nil,components);
+}
+
+O2ColorRef O2ColorCreateWithCGFloatComponentsAndPattern(O2ColorSpaceRef colorSpace,O2PatternRef pattern,const CGFloat *components) {
+   return O2ColorInitWithColorSpaceAndCGFloatComponents([O2Color alloc],colorSpace,pattern,components);
+}
+
+const CGFloat *O2ColorGetCGFloatComponents(O2ColorRef self) {
+   return self->_cgComponents;
 }
 
 -initWithDeviceGray:(O2Float)gray alpha:(O2Float)alpha {
@@ -63,6 +99,30 @@ O2ColorRef O2ColorInitWithColorSpace(O2ColorRef self,O2ColorSpaceRef colorSpace,
 
 O2ColorRef O2ColorCreate(O2ColorSpaceRef colorSpace,const O2Float *components) {
    return O2ColorInitWithColorSpace([O2Color alloc],colorSpace,components);
+}
+
+O2ColorRef O2ColorCreateGenericGrayWithCGFloat(CGFloat gray,CGFloat a) {
+   O2ColorSpaceRef cs=O2ColorSpaceCreateDeviceGray();
+   CGFloat components[2]={gray,a};
+   O2ColorRef result=O2ColorInitWithColorSpaceAndCGFloatComponents([O2Color alloc],cs,nil,components);
+   O2ColorSpaceRelease(cs);
+   return result;
+}
+
+O2ColorRef O2ColorCreateGenericRGBWithCGFloat(CGFloat r,CGFloat g,CGFloat b,CGFloat a) {
+   O2ColorSpaceRef cs=O2ColorSpaceCreateDeviceRGB();
+   CGFloat components[4]={r,g,b,a};
+   O2ColorRef result=O2ColorInitWithColorSpaceAndCGFloatComponents([O2Color alloc],cs,nil,components);
+   O2ColorSpaceRelease(cs);
+   return result;
+}
+
+O2ColorRef O2ColorCreateGenericCMYKWithCGFloat(CGFloat c,CGFloat m,CGFloat y,CGFloat k,CGFloat a) {
+   O2ColorSpaceRef cs=O2ColorSpaceCreateDeviceCMYK();
+   CGFloat components[5]={c,m,y,k,a};
+   O2ColorRef result=O2ColorInitWithColorSpaceAndCGFloatComponents([O2Color alloc],cs,nil,components);
+   O2ColorSpaceRelease(cs);
+   return result;
 }
 
 O2ColorRef O2ColorCreateGenericGray(O2Float gray,O2Float a) {
@@ -94,6 +154,7 @@ O2ColorRef O2ColorCreateWithPattern(O2ColorSpaceRef colorSpace,O2PatternRef patt
    [_colorSpace release];
    [_pattern release];
    NSZoneFree([self zone],_components);
+   NSZoneFree([self zone],_cgComponents);
    [super dealloc];
 }
 
@@ -108,8 +169,19 @@ O2ColorRef O2ColorCreateCopyWithAlpha(O2ColorRef self,O2Float alpha) {
    for(i=0;i<self->_numberOfComponents-1;i++)
     components[i]=self->_components[i];
    components[i]=alpha;
-      
+
    return O2ColorInitWithColorSpace([object_getClass(self) alloc],self->_colorSpace,components);
+}
+
+O2ColorRef O2ColorCreateCopyWithAlphaCGFloat(O2ColorRef self,CGFloat alpha) {
+   int   i;
+   CGFloat cgComponents[self->_numberOfComponents];
+
+   for(i=0;i<self->_numberOfComponents-1;i++)
+    cgComponents[i]=self->_cgComponents[i];
+   cgComponents[i]=alpha;
+
+   return O2ColorInitWithColorSpaceAndCGFloatComponents([object_getClass(self) alloc],self->_colorSpace,self->_pattern,cgComponents);
 }
 
 O2ColorRef O2ColorRetain(O2ColorRef self) {
@@ -135,6 +207,10 @@ const O2Float *O2ColorGetComponents(O2ColorRef self) {
 
 O2Float O2ColorGetAlpha(O2ColorRef self) {
    return self->_components[self->_numberOfComponents-1];
+}
+
+CGFloat O2ColorGetAlphaCGFloat(O2ColorRef self) {
+   return self->_cgComponents[self->_numberOfComponents-1];
 }
 
 O2PatternRef O2ColorGetPattern(O2ColorRef self) {
@@ -207,7 +283,7 @@ int O2ColorConvertComponentsToDeviceRGB(O2ColorSpaceRef inputSpace,const O2Float
      O2ColorSpaceRef          altSpace=[deviceN alternateSpace];
      O2FunctionRef            tintTransform=[deviceN tintTransform];
      size_t                   altNumberOfComponents=O2ColorSpaceGetNumberOfComponents(altSpace)+1;
-     CGFloat                  altComponents[altNumberOfComponents];
+     O2Float                  altComponents[altNumberOfComponents];
      
      if(deviceNNumberOfComponents!=1){
       NSLog(@"DeviceN color has more than one component");

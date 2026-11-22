@@ -180,7 +180,10 @@ static unsigned char *stbi_jpeg_load_from_memory(const uint8_t const *buffer, in
     _bitsPerPixel=32;
     _bytesPerRow=(_bitsPerPixel/(sizeof(char)*8))*_width;
     _colorSpace=O2ColorSpaceCreateDeviceRGB();
-    _bitmapInfo=kO2BitmapByteOrder32Big|kO2ImageAlphaPremultipliedLast;
+    /* Apple: CGImageSource decodes JPEG as kCGImageAlphaNoneSkipLast with
+       byte order default (bitmapInfo 5).  stb gives RGBA bytes (A=255), so
+       the last byte is the unused channel -- match the host's metadata. */
+    _bitmapInfo=kO2ImageAlphaNoneSkipLast|kO2BitmapByteOrderDefault;
     
     _pixelData=(CFDataRef)[[NSData alloc] initWithBytesNoCopy:bitmap length:_bytesPerRow*_height freeWhenDone:YES];
     

@@ -1138,7 +1138,8 @@ static unsigned char *stbi_jpeg_load_from_memory(jpeg *j,stbi_uc const *buffer, 
     _bitsPerPixel=32;
     _bytesPerRow=(_bitsPerPixel/(sizeof(char)*8))*_width;
     _colorSpace=O2ColorSpaceCreateDeviceRGB();
-    _bitmapInfo=kO2BitmapByteOrder32Big|kO2ImageAlphaPremultipliedLast;
+    /* Apple: decoded JPEG is kCGImageAlphaNoneSkipLast, byte order default. */
+    _bitmapInfo=kO2ImageAlphaNoneSkipLast|kO2BitmapByteOrderDefault;
     
     _pixelData=CFDataCreateWithBytesNoCopy(NULL, bitmap, _bytesPerRow*_height, NULL);
     _pixelData=(CFDataRef)[[NSData alloc] initWithBytesNoCopy:bitmap length:_bytesPerRow*_height freeWhenDone:YES];
