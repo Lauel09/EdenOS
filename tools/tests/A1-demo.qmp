@@ -1,0 +1,20 @@
+# A1 items 1+2: after the 60 s screendump marker, activate the demo window and
+# press Cmd+Q (meta_l is Command on the Mac QCode map).  The Quit menu item's
+# key equivalent must route through the AppKit event loop and terminate exit(0).
+wait-serial A1DEMO-SHOT-60 300
+sleep 1
+rel x -120
+rel y 40
+sleep 0.3
+btn left down
+sleep 0.2
+btn left up
+sleep 1
+key meta_l
+sleep 0.2
+key q
+sleep 0.2
+key-up q
+sleep 0.3
+key-up meta_l
+sleep 2
