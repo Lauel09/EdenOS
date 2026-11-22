@@ -61,7 +61,7 @@ out,inside=[],False
 for line in lines:
     line=line.replace('\r','')
     if 'A3ARR-BEGIN' in line: inside=True
-    if inside and (line.startswith('COLOR ') or line.startswith('XFORM ') or line.startswith('DASH ') or line.startswith('SOLID ')):
+    if inside and (line.startswith('COLOR ') or line.startswith('XFORM ') or line.startswith('DASH ') or line.startswith('SOLID ') or line.startswith('GRAD')):
         out.append(line.strip())
     if 'A3ARR-END' in line: break
 open(sys.argv[2],'w').write('\n'.join(out)+'\n')
