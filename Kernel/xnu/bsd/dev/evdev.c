@@ -441,6 +441,13 @@ evdev_ioctl(dev_t dev, u_long cmd, caddr_t data,
 		if (minor_no == EVDEV_MOUSE) {
 			evdev_setbit(bits, sizeof(bits), EVDEV_REL_X);
 			evdev_setbit(bits, sizeof(bits), EVDEV_REL_Y);
+			/* IntelliMouse wheel: libevdev advertises a scroll-capable
+			 * pointer only when EVIOCGBIT(EV_REL) includes these bits.
+			 * Kernel: bsd/dev/ps2.c injects REL_WHEEL from 4-byte
+			 * packets; Linux input-event-codes.h (REL_WHEEL=0x08,
+			 * REL_HWHEEL=0x06). */
+			evdev_setbit(bits, sizeof(bits), EVDEV_REL_WHEEL);
+			evdev_setbit(bits, sizeof(bits), EVDEV_REL_HWHEEL);
 		}
 		EVDEV_COPY_OUT(bits, sizeof(bits));
 		return 0;
