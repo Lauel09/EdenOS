@@ -97,6 +97,9 @@ static kq_callback kqpfsystem_callback = pfsystem_callback;
 
 static void pid1_magic_init(void);
 
+/* A5: restore PID 1 system identity initialization (Apple launchd behavior). */
+extern void ravyn_pid1_sysinit(void);
+
 static void testfd_or_openfd(int fd, const char *path, int flags);
 static bool get_network_state(void);
 static void monitor_networking_state(void);
@@ -212,6 +215,8 @@ main(int argc, char *const *argv)
 	}
 	if (pid1_magic) {
 		pid1_magic_init();
+		/* A5: kern.hostname / kern.osversion / kern.osproductversion. */
+		ravyn_pid1_sysinit();
 		int cfd = -1;
 		if ((cfd = open(_PATH_CONSOLE, O_WRONLY | O_NOCTTY)) != -1) {
 			_fd(cfd);
