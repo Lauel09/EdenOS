@@ -89,6 +89,44 @@ NEXT_AFTER = {
     "login": "shell (login never gave a shell; check /etc/master.passwd, login(1))",
 }
 
+# A4: phase epochs emitted by xnu-boot.sh into host.log.  Same order as the
+# --phase-table the boot script prints, so the two renderings agree.
+PHASES = (
+    "SETUP-BEGIN", "BOOTLOADER-DONE", "AUDIT-DONE", "STAGE-DONE",
+    "IMAGE-BUILD-DONE", "IMAGE-DONE", "QEMU-START", "FW-FIRST-OUTPUT",
+    "KERNEL-ROOT", "LAUNCHD-UP", "LOGIN-PROMPT", "SERIAL-EXPECT-MATCHED",
+    "QEMU-END",
+)
+
+
+def print_phase_table(run_dir):
+    """Render the xnu-boot.sh phase table from a saved run's host.log."""
+    host = os.path.join(run_dir, "host.log")
+    if not os.path.isfile(host):
+        print("bootlog --phases: no host.log in %s" % run_dir, file=sys.stderr)
+        return 2
+    with open(host, "r", encoding="utf-8", errors="replace") as fh:
+        text = fh.read()
+    rows = []
+    for name in PHASES:
+        m = re.search(r"\b" + re.escape(name) + r" epoch=(\d+)", text)
+        rows.append((name, int(m.group(1)) if m else None))
+    if not any(ep is not None for _, ep in rows):
+        print("bootlog --phases: no phase epochs in %s" % host, file=sys.stderr)
+        return 2
+    qemu = next((ep for n, ep in rows if n == "QEMU-START" and ep), None)
+    print("%-24s %-12s %7s %7s" % ("phase", "epoch", "d-prev", "d-qemu"))
+    prev = None
+    for name, ep in rows:
+        if ep is None:
+            print("%-24s %-12s %7s %7s" % (name, "-", "-", "-"))
+            continue
+        dp = "-" if prev is None else ep - prev
+        dq = "-" if qemu is None else ep - qemu
+        print("%-24s %-12s %7s %7s" % (name, ep, dp, dq))
+        prev = ep
+    return 0
+
 COLORS = {
     "FATAL": "\033[1;31m", "ERROR": "\033[31m", "WARN": "\033[33m",
     "NOTE": "\033[32m", "INFO": "\033[36m", "DEBUG": "\033[2m",
@@ -229,7 +267,14 @@ def main():
     ap.add_argument("--json", action="store_true",
                     help="emit JSON lines (one per classified line) and a final verdict object")
     ap.add_argument("--quiet", action="store_true", help="print only the verdict line")
+    ap.add_argument("--phases", action="store_true",
+                    help="print the xnu-boot.sh phase table from a saved run's host.log")
     args = ap.parse_args()
+
+    if args.phases:
+        run_dir = (args.path if os.path.isdir(args.path)
+                   else os.path.dirname(os.path.abspath(args.path)))
+        return print_phase_table(run_dir)
 
     path = args.path
     if os.path.isdir(path):
