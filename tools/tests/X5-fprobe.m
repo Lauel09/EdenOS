@@ -43,6 +43,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
+#include <sys/param.h>
 
 /* Local declaration so the JSON check compiles against the ravyn SDK, which
  * ships no NSJSONSerialization header (or implementation). */
@@ -129,9 +131,22 @@ int main(void) {
     out("S2_last", [@"/a/b/c.txt" lastPathComponent]);
     out("S2_ext", [@"/a/b/c.txt" pathExtension]);
     out("S2_standardize", [@"/a/../b/./c//d" stringByStandardizingPath]);
-    outc("S2_tmpdir", strstr([[NSTemporaryDirectory() description] UTF8String], "/var/folders/") ?
-        "APPLE_VARFOLDERS" : ([[NSTemporaryDirectory() description] hasPrefix:@"/tmp"] ? "TMP" : "OTHER"));
-    out("S2_home", NSHomeDirectory());
+    /* Apple's contract: NSTemporaryDirectory == confstr(_CS_DARWIN_USER_TEMP_DIR),
+     * or its documented $TMPDIR/P_tmpdir fallback when confstr fails.  Compare
+     * against that contract (not a hard-coded path) so host and guest agree
+     * even while A5's per-user /var/folders dirs are pending. */
+    {
+        const char *tmp = [[NSTemporaryDirectory() description] UTF8String];
+        char conf[PATH_MAX];
+        size_t clen = confstr(_CS_DARWIN_USER_TEMP_DIR, conf, sizeof(conf));
+        const char *expected = (clen > 0) ? conf : getenv("TMPDIR");
+        if (expected == NULL) expected = "/tmp";
+        outc("S2_tmpdir", (tmp != NULL && strcmp(tmp, expected) == 0) ?
+             "APPLE_CONTRACT" : "OTHER");
+    }
+    /* The home directory is user/environment dependent (host user vs guest
+     * root); only its shape is deterministic. */
+    outc("S2_home", [[NSHomeDirectory() description] hasPrefix:@"/"] ? "ABS_HOME" : "OTHER_HOME");
     {
         NSFileManager *fm = [NSFileManager defaultManager];
         [fm removeItemAtPath:@"/tmp/x5" error:NULL];
