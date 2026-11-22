@@ -1,8 +1,8 @@
-#ifdef __APPLE__
-// compiling on OS X
-#else
+// ravynOS builds libjpeg from BSD/lib and links it into Onyx2D.  The cross
+// toolchain still defines __APPLE__, so the old "#ifdef __APPLE__" guard
+// skipped this import and left LIBJPEG_PRESENT undefined -- the whole JPEG
+// encoder compiled to nothing and CGImageDestinationFinalize wrote 0 bytes.
 #import "O2Defines_libjpeg.h"
-#endif
 
 #ifdef LIBJPEG_PRESENT
 #import <Onyx2D/O2DataConsumer.h>

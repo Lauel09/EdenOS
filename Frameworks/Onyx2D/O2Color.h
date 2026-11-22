@@ -22,12 +22,28 @@ typedef O2Color *O2ColorRef;
     unsigned _numberOfComponents;
     O2Float *_components;
     O2Pattern *_pattern;
+    /* Apple: CGColorGetComponents returns const CGFloat* (double on LP64).
+       Onyx2D stores O2Float (float).  Keep a CGFloat copy so the CoreGraphics
+       wrapper can hand out a correctly typed, correctly valued array without
+       ever reinterpreting a float* as a double*. */
+    CGFloat *_cgComponents;
 }
 
 O2ColorRef O2ColorRetain(O2ColorRef self);
 void O2ColorRelease(O2ColorRef self);
 
 O2ColorRef O2ColorCreate(O2ColorSpaceRef colorSpace, const O2Float *components);
+/* Apple-faithful CoreGraphics entry points: accept CGFloat (LP64 double)
+   arrays, convert element-by-element into O2Float for Onyx2D's internals, and
+   retain the original doubles for CGColorGetComponents. */
+O2ColorRef O2ColorCreateWithCGFloatComponents(O2ColorSpaceRef colorSpace, const CGFloat *components);
+O2ColorRef O2ColorCreateWithCGFloatComponentsAndPattern(O2ColorSpaceRef colorSpace, O2PatternRef pattern, const CGFloat *components);
+const CGFloat *O2ColorGetCGFloatComponents(O2ColorRef self);
+/* CGFloat (LP64 double) variants preserve the caller's exact values for
+   O2ColorGetCGFloatComponents while still converting to O2Float internally. */
+O2ColorRef O2ColorCreateGenericGrayWithCGFloat(CGFloat gray, CGFloat a);
+O2ColorRef O2ColorCreateGenericRGBWithCGFloat(CGFloat r, CGFloat g, CGFloat b, CGFloat a);
+O2ColorRef O2ColorCreateGenericCMYKWithCGFloat(CGFloat c, CGFloat m, CGFloat y, CGFloat k, CGFloat a);
 O2ColorRef O2ColorCreateGenericGray(O2Float gray, O2Float a);
 O2ColorRef O2ColorCreateGenericRGB(O2Float r, O2Float g, O2Float b, O2Float a);
 O2ColorRef O2ColorCreateGenericCMYK(O2Float c, O2Float m, O2Float y, O2Float k, O2Float a);
@@ -35,6 +51,7 @@ O2ColorRef O2ColorCreateWithPattern(O2ColorSpaceRef colorSpace, O2PatternRef pat
 
 O2ColorRef O2ColorCreateCopy(O2ColorRef self);
 O2ColorRef O2ColorCreateCopyWithAlpha(O2ColorRef self, O2Float a);
+O2ColorRef O2ColorCreateCopyWithAlphaCGFloat(O2ColorRef self, CGFloat a);
 
 BOOL O2ColorEqualToColor(O2ColorRef self, O2ColorRef other);
 
@@ -42,6 +59,7 @@ O2ColorSpaceRef O2ColorGetColorSpace(O2ColorRef self);
 size_t O2ColorGetNumberOfComponents(O2ColorRef self);
 const O2Float *O2ColorGetComponents(O2ColorRef self);
 O2Float O2ColorGetAlpha(O2ColorRef self);
+CGFloat O2ColorGetAlphaCGFloat(O2ColorRef self);
 
 O2PatternRef O2ColorGetPattern(O2ColorRef self);
 

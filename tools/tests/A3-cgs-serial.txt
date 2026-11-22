@@ -1,0 +1,5 @@
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.d16ws.plist
+/bin/sleep 15
+/usr/local/bin/a3cursorprobe
+echo A3CURSOR-DONE=$((6*7))
