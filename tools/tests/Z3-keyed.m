@@ -1,7 +1,6 @@
 /* Z3-keyed.m -- NSKeyedArchiver roundtrip parity gate.  Compiled for host
- * (Apple Foundation = spec) and guest; only semantic keys are compared, since
- * a binary/XML archive's byte length and private class names are
- * implementation details (Apple's default is binary, ravyn's is XML). */
+ * (Apple Foundation = spec) and guest.  Apple writes a binary plist by
+ * default; arch_head compares its magic and object-table header bytes. */
 #ifdef Z3_HOST
 #import <Foundation/Foundation.h>
 #else
@@ -17,13 +16,22 @@
 #include <stdio.h>
 static void outc(const char *k,const char *v){ printf("Z3K_%s %s\n",k,v?v:"(nil)"); fflush(stdout); }
 static const char *d(id o){ return o?[[o description] UTF8String]:"(nil)"; }
+static void outhead(NSData *arch){
+  unsigned char b[16]={0}; NSUInteger n=[arch length]>16?16:[arch length];
+  [arch getBytes:b range:NSMakeRange(0,n)];
+  char h[34]; unsigned i;
+  for(i=0;i<n;i++) sprintf(h+2*i,"%02x",b[i]);
+  h[2*n]=0; outc("arch_head",h);
+}
 int main(void){
   NSAutoreleasePool *pool=[NSAutoreleasePool new];
   NSDictionary *src=[NSDictionary dictionaryWithObject:@"v" forKey:@"k"];
   NSData *arch=[NSKeyedArchiver archivedDataWithRootObject:src];
+  outhead(arch);
   id pl=[NSPropertyListSerialization propertyListFromData:arch
              mutabilityOption:NSPropertyListImmutable format:NULL errorDescription:NULL];
   outc("plist_count", [[NSString stringWithFormat:@"%lu",(unsigned long)[pl count]] UTF8String]);
+  outc("plist_desc", d(pl));
   outc("top", [pl objectForKey:@"$top"] ? "PRESENT" : "(nil)");
   id objs=[pl objectForKey:@"$objects"];
   outc("objects_n", [[NSString stringWithFormat:@"%lu",(unsigned long)[objs count]] UTF8String]);

@@ -111,6 +111,14 @@ static struct passwd *pwent = NULL;
 }
 
 -(NSString *)temporaryDirectory {
+   /* Apple: NSTemporaryDirectory returns confstr(_CS_DARWIN_USER_TEMP_DIR),
+    * which itself falls back to $TMPDIR then P_tmpdir.  Use the same contract
+    * instead of hard-coding /tmp so per-user /var/folders dirs (A5) are
+    * picked up automatically. */
+   char path[PATH_MAX];
+   size_t length = confstr(_CS_DARWIN_USER_TEMP_DIR, path, sizeof(path));
+   if (length > 0 && length < sizeof(path))
+      return [NSString stringWithCString:path];
    return @"/tmp";
 }
 

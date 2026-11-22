@@ -52,6 +52,7 @@ SRCS = 	NSFormatter.m \
 	NSInvocation.m \
 	NSIndexPath.m \
 	NSJSONSerialization.m \
+	NSRegularExpression.m \
 	NSScript/NSScriptWhoseTests.m \
 	NSEnumerator.m \
 	NSException/debugHelpers.m \

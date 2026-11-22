@@ -26,7 +26,8 @@ INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
 .include "MakefileVersion"
 
-SRCS = CFApplicationPreferences.c \
+SRCS = A8CFInit.c \
+	CFApplicationPreferences.c \
 	CFArray.c \
 	CFBag.c \
 	CFBase.c \

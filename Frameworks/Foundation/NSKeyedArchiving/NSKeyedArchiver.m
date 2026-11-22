@@ -68,9 +68,10 @@ static NSMapTable *_globalNameToClass=NULL;
    
    _objectToUid=NSCreateMapTable(objectToUidKeyCb,NSObjectMapValueCallBacks,0);
 
-   // Apple writes binary by default; keep XML until CF's private keyed-UID
-   // type round-trips through W5CFToFoundation (see Z3-keyed arch_head DIFF).
-   _outputFormat=NSPropertyListXMLFormat_v1_0;
+   // Apple: NSKeyedArchiver defaults to a binary plist.  CFUID values now
+   // round-trip through W5FoundationToCF/_CFKeyedArchiverUIDCreate, so the
+   // binary writer preserves $top/$objects references (Z3-keyed arch_head).
+   _outputFormat=NSPropertyListBinaryFormat_v1_0;
    return self;
 }
 

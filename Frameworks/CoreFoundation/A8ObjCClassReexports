@@ -1,0 +1,12 @@
+# A8: ObjC classes that Apple's CoreFoundation.tbd declares in `objc-classes`
+# and that ravyn's Foundation defines.  Apple's CoreFoundation binary exports
+# these class symbols directly (SDK: MacOSX.sdk CoreFoundation.tbd objc-classes:
+# NSArray, ..., NSDictionary, ...), so host-built binaries that link
+# `-framework CoreFoundation -framework Foundation` bind
+# `_OBJC_CLASS_$_NSArray` / `_OBJC_CLASS_$_NSDictionary` to CoreFoundation's
+# ordinal.  ravyn's classes live in Foundation, so CoreFoundation re-exports
+# them from Foundation at install time (A8-build-cf.sh).  This cannot be a
+# normal Makefile LDFLAGS step: Frameworks/Makefile builds CoreFoundation
+# before Foundation.
+_OBJC_CLASS_$_NSArray
+_OBJC_CLASS_$_NSDictionary

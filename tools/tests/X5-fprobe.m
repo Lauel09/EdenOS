@@ -31,6 +31,11 @@
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSUserDefaults.h>
 #import <Foundation/NSException.h>
+#import <Foundation/NSRegularExpression.h>
+#import <Foundation/NSTextCheckingResult.h>
+#import <Foundation/NSCalendar.h>
+#import <Foundation/NSCalendarDate.h>
+#import <Foundation/NSDateComponents.h>
 #endif
 
 /* ravyn's NSDateFormatter header omits setLocale:; declare it here and guard
@@ -43,6 +48,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
+#include <sys/param.h>
 
 /* Local declaration so the JSON check compiles against the ravyn SDK, which
  * ships no NSJSONSerialization header (or implementation). */
@@ -129,9 +136,22 @@ int main(void) {
     out("S2_last", [@"/a/b/c.txt" lastPathComponent]);
     out("S2_ext", [@"/a/b/c.txt" pathExtension]);
     out("S2_standardize", [@"/a/../b/./c//d" stringByStandardizingPath]);
-    outc("S2_tmpdir", strstr([[NSTemporaryDirectory() description] UTF8String], "/var/folders/") ?
-        "APPLE_VARFOLDERS" : ([[NSTemporaryDirectory() description] hasPrefix:@"/tmp"] ? "TMP" : "OTHER"));
-    out("S2_home", NSHomeDirectory());
+    /* Apple's contract: NSTemporaryDirectory == confstr(_CS_DARWIN_USER_TEMP_DIR),
+     * or its documented $TMPDIR/P_tmpdir fallback when confstr fails.  Compare
+     * against that contract (not a hard-coded path) so host and guest agree
+     * even while A5's per-user /var/folders dirs are pending. */
+    {
+        const char *tmp = [[NSTemporaryDirectory() description] UTF8String];
+        char conf[PATH_MAX];
+        size_t clen = confstr(_CS_DARWIN_USER_TEMP_DIR, conf, sizeof(conf));
+        const char *expected = (clen > 0) ? conf : getenv("TMPDIR");
+        if (expected == NULL) expected = "/tmp";
+        outc("S2_tmpdir", (tmp != NULL && strcmp(tmp, expected) == 0) ?
+             "APPLE_CONTRACT" : "OTHER");
+    }
+    /* The home directory is user/environment dependent (host user vs guest
+     * root); only its shape is deterministic. */
+    outc("S2_home", [[NSHomeDirectory() description] hasPrefix:@"/"] ? "ABS_HOME" : "OTHER_HOME");
     {
         NSFileManager *fm = [NSFileManager defaultManager];
         [fm removeItemAtPath:@"/tmp/x5" error:NULL];
@@ -235,6 +255,64 @@ int main(void) {
         [ud setObject:@"x5val" forKey:@"X5TestKey"];
         [ud synchronize];
         out("S5_defaults", [ud stringForKey:@"X5TestKey"]);
+    }
+
+    /* ---- section 6: new API rows (regex / JSON edges / calendar) ---- */
+    {
+        NSRegularExpression *re = [NSRegularExpression
+            regularExpressionWithPattern:@"[0-9]+" options:0 error:NULL];
+        outc("S6_regex_count", [[NSString stringWithFormat:@"%lu",
+            (unsigned long)[re numberOfMatchesInString:@"a12b345c6" options:0
+                                                 range:NSMakeRange(0,9)]] UTF8String]);
+        re = [NSRegularExpression regularExpressionWithPattern:@"[a-z]+"
+                                                      options:0 error:NULL];
+        NSRange rr = [re rangeOfFirstMatchInString:@"12abc345def" options:0
+                                             range:NSMakeRange(0,11)];
+        outc("S6_regex_first", [[NSString stringWithFormat:@"%lu,%lu",
+            (unsigned long)rr.location,(unsigned long)rr.length] UTF8String]);
+        re = [NSRegularExpression regularExpressionWithPattern:@"abc"
+            options:NSRegularExpressionCaseInsensitive error:NULL];
+        outc("S6_regex_ci", [[NSString stringWithFormat:@"%lu",
+            (unsigned long)[re numberOfMatchesInString:@"xxABCyy" options:0
+                                                 range:NSMakeRange(0,7)]] UTF8String]);
+        re = [NSRegularExpression regularExpressionWithPattern:@"([a-z]+)-([0-9]+)"
+                                                      options:0 error:NULL];
+        outc("S6_regex_groups", [[NSString stringWithFormat:@"%lu",
+            (unsigned long)[re numberOfCaptureGroups]] UTF8String]);
+        out("S6_regex_invalid", [NSRegularExpression regularExpressionWithPattern:@"["
+                                                   options:0 error:NULL]);
+        out("S6_regex_escape", [NSRegularExpression escapedPatternForString:@"a.b"]);
+    }
+    {
+        id<X5JSONProto> jc = (id)[NSClassFromString(@"NSJSONSerialization") class];
+        @try {
+            out("S6_json_scalar", [jc dataWithJSONObject:@42 options:0 error:NULL]);
+        } @catch (NSException *e) { outc("S6_json_scalar", "EXCEPTION"); }
+        @try {
+            NSData *jd = [jc dataWithJSONObject:@[@1,@2] options:0 error:NULL];
+            out("S6_json_array", [[[[NSString alloc] initWithData:jd
+                 encoding:NSUTF8StringEncoding] autorelease] description]);
+        } @catch (NSException *e) { outc("S6_json_array", "EXCEPTION"); }
+        @try {
+            out("S6_json_bad", [jc JSONObjectWithData:[@"{" dataUsingEncoding:NSUTF8StringEncoding]
+                                              options:0 error:NULL]);
+        } @catch (NSException *e) { outc("S6_json_bad", "EXCEPTION"); }
+    }
+    {
+        NSCalendar *cal = [[NSCalendar alloc] initWithCalendarIdentifier:NSGregorianCalendar];
+        [cal setTimeZone:[NSTimeZone timeZoneWithAbbreviation:@"UTC"]];
+        NSDate *date = [NSDate dateWithTimeIntervalSince1970:978307200];
+        NSDateComponents *c = [cal components:NSYearCalendarUnit|NSMonthCalendarUnit|
+            NSDayCalendarUnit|NSHourCalendarUnit fromDate:date];
+        outc("S6_cal_components", [[NSString stringWithFormat:@"%ld-%ld-%ld-%ld",
+            (long)[c year],(long)[c month],(long)[c day],(long)[c hour]] UTF8String]);
+        NSDateComponents *add = [NSDateComponents new];
+        [add setDay:1];
+        NSDate *date2 = [cal dateByAddingComponents:add toDate:date options:0];
+        NSDateComponents *c2 = [cal components:NSYearCalendarUnit|NSMonthCalendarUnit|
+            NSDayCalendarUnit fromDate:date2];
+        outc("S6_cal_add", [[NSString stringWithFormat:@"%ld-%ld-%ld",
+            (long)[c2 year],(long)[c2 month],(long)[c2 day]] UTF8String]);
     }
 
     outc("DONE", "1");

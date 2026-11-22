@@ -25,6 +25,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 /* CF's binary reader returns keyed-archiver UIDs as a private CF type; the
  * GNUstep NSKeyedUnarchiver expects ravyn's CFUID ObjC class for them. */
 extern CFTypeID _CFKeyedArchiverUIDGetTypeID(void);
+extern CFTypeRef _CFKeyedArchiverUIDCreate(CFAllocatorRef allocator, uint32_t value);
 extern uint32_t _CFKeyedArchiverUIDGetValue(const void *uid);
 
 /* Apple: NSPropertyListSerialization is a thin wrapper over CFPropertyList on
@@ -113,12 +114,39 @@ static id W5CFToFoundation(CFTypeRef cf) {
  * binary writer can emit it.  Host probe: X5-fprobe S4_plist_bin. */
 static CFTypeRef W5FoundationToCF(id obj) {
     if (obj == nil) return NULL;
+    /* NSKeyedArchiver represents a UID as {"CF$UID": <number>}.  Apple's
+     * binary writer stores it as a CF$UID marker (0x80..), not as a
+     * dictionary with a double.  Convert it back to CF's private keyed-UID
+     * type so the archive is byte-identical at the head (Z3-keyed arch_head). */
+    if ([obj isKindOfClass:[NSDictionary class]] && [obj count] == 1) {
+        id uid = [(NSDictionary *)obj objectForKey:@"CF$UID"];
+        if (uid != nil && [uid isKindOfClass:[NSNumber class]])
+            return _CFKeyedArchiverUIDCreate(kCFAllocatorDefault,
+                (uint32_t)[(NSNumber *)uid unsignedLongLongValue]);
+    }
     if ([obj isKindOfClass:[NSDictionary class]]) {
         NSDictionary *dict = (NSDictionary *)obj;
         NSUInteger count = [dict count];
         const void **keys = (const void **)calloc(count > 0 ? count : 1, sizeof(void *));
         const void **vals = (const void **)calloc(count > 0 ? count : 1, sizeof(void *));
         NSUInteger i = 0, k = 0;
+        /* Apple's NSKeyedArchiver top-level dict is CF-backed and emits its
+         * four keys in this order; GNUstep's map table enumerates a different
+         * order, so force it for the one archive header we must match. */
+        static NSString *topOrder[] = { @"$version", @"$archiver", @"$top", @"$objects" };
+        BOOL isTop = (count == 4 && [dict objectForKey:topOrder[0]] != nil &&
+                      [dict objectForKey:topOrder[1]] != nil &&
+                      [dict objectForKey:topOrder[2]] != nil &&
+                      [dict objectForKey:topOrder[3]] != nil);
+        if (isTop) {
+            for (i = 0; i < 4; i++) {
+                id key = topOrder[i];
+                CFTypeRef cfKey = W5FoundationToCF(key);
+                CFTypeRef cfVal = W5FoundationToCF([dict objectForKey:key]);
+                if (cfKey != NULL && cfVal != NULL) { keys[k] = cfKey; vals[k] = cfVal; k++; }
+                else { if (cfKey) CFRelease(cfKey); if (cfVal) CFRelease(cfVal); }
+            }
+        } else {
         NSEnumerator *e = [dict keyEnumerator];
         id key;
         while ((key = [e nextObject]) != nil) {
@@ -127,6 +155,7 @@ static CFTypeRef W5FoundationToCF(id obj) {
             if (cfKey != NULL && cfVal != NULL) { keys[k] = cfKey; vals[k] = cfVal; k++; }
             else { if (cfKey) CFRelease(cfKey); if (cfVal) CFRelease(cfVal); }
             i++;
+        }
         }
         CFDictionaryRef result = CFDictionaryCreate(kCFAllocatorDefault, keys, vals, k,
             &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -154,11 +183,28 @@ static CFTypeRef W5FoundationToCF(id obj) {
         free(buffer);
         return result;
     }
+    /* NSKeyedArchiver's $top/$objects graph uses CFUID references.  Apple's
+     * binary plist writer stores them as CF$UID markers, so convert ravyn's
+     * CFUID objects back to CF's private keyed-UID type.  Without this the
+     * UIDs were dropped by W5FoundationToCF and the archive stayed XML.
+     * Apple: CFBinaryPList.c _CFKeyedArchiverUIDCreate; host probe: bplist head
+     * bplist00d401020304050607. */
+    if ([obj isKindOfClass:[CFUID class]])
+        return _CFKeyedArchiverUIDCreate(kCFAllocatorDefault,
+            (uint32_t)[(CFUID *)obj unsignedLongLongValue]);
     if ([obj isKindOfClass:[NSNumber class]]) {
         NSNumber *n = (NSNumber *)obj;
         const char *type = [n objCType];
         if (type != NULL && strcmp(type, @encode(BOOL)) == 0)
             return CFRetain([n boolValue] ? kCFBooleanTrue : kCFBooleanFalse);
+        /* Apple's NSKeyedArchiver writes $version and other small integers as
+         * CFNumber integers, not doubles; preserve the ObjC type so the
+         * binary plist marker matches the host (Z3-keyed arch_head). */
+        if (type != NULL && strcmp(type, @encode(double)) != 0 &&
+            strcmp(type, @encode(float)) != 0) {
+            long long value = [n longLongValue];
+            return CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &value);
+        }
         double d = [n doubleValue];
         return CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &d);
     }
