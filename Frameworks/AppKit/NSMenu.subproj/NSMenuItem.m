@@ -68,7 +68,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _target=nil;
    _action=action;
    _keyEquivalent=[keyEquivalent copy];
-   _keyEquivalentModifierMask=0;
+   /* Apple: -[NSMenuItem initWithTitle:action:keyEquivalent:] defaults
+    * keyEquivalentModifierMask to NSCommandKeyMask (host probe:
+    * HOST-KEYEQUIV-MASK=0x100000).  A 0 mask makes every key equivalent
+    * unreachable because -[NSMenu performKeyEquivalent:] compares it against
+    * the event's Command/Alternate flags. */
+   _keyEquivalentModifierMask=NSCommandKeyMask;
    _mnemonic=@"";
    _mnemonicLocation=0;
    _submenu=nil;

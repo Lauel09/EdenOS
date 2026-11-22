@@ -28,8 +28,14 @@ for src in NSApplication NSDisplay NSWindow NSThemeFrame NSBitmapImageRep NSView
     $IFLAGS -o "$OBJ/$src.o" "$ROOT/Frameworks/AppKit/$src.m"
 done
 
+# A1: menu-item key equivalents live in the NSMenu.subproj subdir.
+echo "W1: compiling NSMenu.subproj/NSMenuItem.m into private objdir"
+"$TOOLS/clang" -c $WORLD_WARN_FLAGS -fobjc-exceptions -g -D__ravynos__ -D_BuildingFramework \
+    -DFREETYPE_PRESENT -pthread -mmacos-version-min=10.15 --sysroot=$SDK \
+    $IFLAGS -o "$OBJ/NSMenuItem.o" "$ROOT/Frameworks/AppKit/NSMenu.subproj/NSMenuItem.m"
+
 echo "W1: updating libAppKit.a"
-"$TOOLS/ar" r "$OBJ/libAppKit.a" "$OBJ/NSApplication.o" "$OBJ/NSDisplay.o" "$OBJ/NSWindow.o" "$OBJ/NSThemeFrame.o" "$OBJ/NSBitmapImageRep.o" "$OBJ/NSView.o" "$OBJ/NSFont.o" "$OBJ/KTFont_FT.o"
+"$TOOLS/ar" r "$OBJ/libAppKit.a" "$OBJ/NSApplication.o" "$OBJ/NSDisplay.o" "$OBJ/NSWindow.o" "$OBJ/NSThemeFrame.o" "$OBJ/NSBitmapImageRep.o" "$OBJ/NSView.o" "$OBJ/NSFont.o" "$OBJ/KTFont_FT.o" "$OBJ/NSMenuItem.o"
 
 if [ ! -f "$FWDIR/Versions/A/AppKit.w1bak" ]; then
     cp -p "$FWDIR/Versions/A/AppKit" "$FWDIR/Versions/A/AppKit.w1bak"
