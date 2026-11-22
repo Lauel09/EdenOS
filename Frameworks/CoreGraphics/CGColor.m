@@ -19,23 +19,26 @@ void CGColorRelease(CGColorRef self) {
 }
 
 CGColorRef CGColorCreate(CGColorSpaceRef colorSpace,const CGFloat *components) {
-   return O2ColorCreate(colorSpace,components);
+   /* Apple: components is a CGFloat (double on LP64) array.  Convert
+      element-by-element; casting the pointer to O2Float* reads the low 32 bits
+      of each double (1.0 -> 0.0f). */
+   return O2ColorCreateWithCGFloatComponents(colorSpace,components);
 }
 
 CGColorRef CGColorCreateGenericGray(CGFloat gray,CGFloat a) {
-   return O2ColorCreateGenericGray(gray,a);
+   return O2ColorCreateGenericGrayWithCGFloat(gray,a);
 }
 
 CGColorRef CGColorCreateGenericRGB(CGFloat r,CGFloat g,CGFloat b,CGFloat a) {
-    return O2ColorCreateGenericRGB(r,g,b,a);
+    return O2ColorCreateGenericRGBWithCGFloat(r,g,b,a);
 }
 
 CGColorRef CGColorCreateGenericCMYK(CGFloat c,CGFloat m,CGFloat y,CGFloat k,CGFloat a) {
-   return O2ColorCreateGenericCMYK(c,m,y,k,a);
+   return O2ColorCreateGenericCMYKWithCGFloat(c,m,y,k,a);
 }
 
 CGColorRef CGColorCreateWithPattern(CGColorSpaceRef colorSpace,CGPatternRef pattern,const CGFloat *components) {
-   return O2ColorCreateWithPattern(colorSpace,pattern,components);
+   return O2ColorCreateWithCGFloatComponentsAndPattern(colorSpace,pattern,components);
 }
 
 CGColorRef CGColorCreateCopy(CGColorRef self) {
@@ -43,7 +46,7 @@ CGColorRef CGColorCreateCopy(CGColorRef self) {
 }
 
 CGColorRef CGColorCreateCopyWithAlpha(CGColorRef self,CGFloat a) {
-   return O2ColorCreateCopyWithAlpha(self,a);
+   return O2ColorCreateCopyWithAlphaCGFloat(self,a);
 }
 
 bool CGColorEqualToColor(CGColorRef self,CGColorRef other) {
@@ -59,11 +62,12 @@ size_t CGColorGetNumberOfComponents(CGColorRef self) {
 }
 
 const CGFloat *CGColorGetComponents(CGColorRef self) {
-   return O2ColorGetComponents(self);
+   /* Apple returns a const CGFloat* array valid until the color is released. */
+   return O2ColorGetCGFloatComponents(self);
 }
 
 CGFloat CGColorGetAlpha(CGColorRef self) {
-   return O2ColorGetAlpha(self);
+   return O2ColorGetAlphaCGFloat(self);
 }
 
 CGPatternRef CGColorGetPattern(CGColorRef self) {

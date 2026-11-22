@@ -21,7 +21,7 @@ CGGradientRef CGGradientCreateWithColors(CGColorSpaceRef colorSpace,CFArrayRef c
      const CGFloat *copy=CGColorGetComponents(color);
      
      for(j=0;j<numberOfComponents;j++)
-      components[i*numberOfComponents+j]=components[j];
+      components[i*numberOfComponents+j]=copy[j];
     }
     else {
      NSLog(@"CGGradientCreateWithColors, color spaces don't match, conversion not implemented");
