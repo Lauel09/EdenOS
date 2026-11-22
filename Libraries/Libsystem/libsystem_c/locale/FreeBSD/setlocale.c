@@ -97,6 +97,9 @@ static char saved_categories[_LC_LAST][ENCODING_LEN + 1];
 static char	*currentlocale(void);
 static char	*loadlocale(int);
 __private_extern__ const char *__get_locale_env(int);
+/* A7: built-in UTF-8 locale (utf8locale.c) */
+int __is_builtin_utf8_name(const char *);
+int __setbuiltinutf8(locale_t);
 
 #define	UNLOCK_AND_RETURN(x)	{XL_UNLOCK(&__global_locale); return (x);}
 
@@ -263,6 +266,31 @@ loadlocale(category)
 	    strchr(new, '/') != NULL) {
 		errno = EINVAL;
 		return (NULL);
+	}
+
+	/* A7: no locale files are staged in the guest.  Recognise the UTF-8
+	 * locale names Apple accepts and install the built-in UTF-8 rune
+	 * locale instead of reading a RuneMag file.  Other categories keep the
+	 * C defaults (matches the C-locale fallback for unstored categories). */
+	if (__is_builtin_utf8_name(new)) {
+		if (category == LC_CTYPE && __setbuiltinutf8(&__global_locale) != 0)
+			return (NULL);
+		(void)strcpy(old, new);
+		switch (category) {
+		case LC_CTYPE:
+			if (__global_locale.__numeric_fp_cvt ==
+			    LC_NUMERIC_FP_SAME_LOCALE)
+				__global_locale.__numeric_fp_cvt =
+				    LC_NUMERIC_FP_UNINITIALIZED;
+			break;
+		case LC_NUMERIC:
+			__global_locale.__numeric_fp_cvt =
+			    LC_NUMERIC_FP_UNINITIALIZED;
+			XL_RELEASE(__global_locale.__lc_numeric_loc);
+			__global_locale.__lc_numeric_loc = NULL;
+			break;
+		}
+		return (old);
 	}
 
 	saved_errno = errno;
