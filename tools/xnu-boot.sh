@@ -8,6 +8,8 @@
 #                          [--boot-args STRING] [--serial-input FILE]
 #                          [--test-job PLIST] [--fast] [--trace]
 #                          [--stop-on REGEX] [--screendump FILE[@MARKER]]
+#                          [--phase-table] [--reuse-image|--no-reuse-image]
+#                          [--quick-input] [--pcores] [--image-only]
 #                          [--out DIR]
 #                          [--interactive]
 #                          [--strict] [--no-verdict-exit]
@@ -36,6 +38,22 @@
 #   --test-job PLIST install a launchd plist (D9b gate) into
 #                    /System/Library/LaunchDaemons; repeatable; not staged by default
 #   --fast           do not put QEMU on efficiency cores (taskpolicy -b)
+#   --pcores         A4: single boots run at normal (P-core) priority even when
+#                    the host is idle; the default still uses taskpolicy -b.
+#                    Implies --fast.
+#   --phase-table    A4: print a host/guest phase table (epochs + deltas) at the
+#                    end.  The table is always written to $OUT/phase.table;
+#                    this flag only adds it to stdout.  bootlog.py --phases
+#                    prints the same table from a saved run.
+#   --reuse-image    A4: skip staging + HFS build when a cached root.img has the
+#                    same content stamp (tools/image/stamp.py).  Default on
+#                    (A4-reuse gate 9/9: byte-identical, stamp-sensitive);
+#                    --no-reuse-image forces a rebuild.
+#   --quick-input    A4: reduce the fixed 1 s gap between --serial-input lines
+#                    to 0.3 s (override with A4_INPUT_INTERVAL).  The `sleep`
+#                    commands inside a serial script are untouched.
+#   --image-only     A4: stage/build (or reuse) root.img, then exit before QEMU.
+#                    Host-side only; used by tools/tests/A4-reuse-gate.sh.
 #   --trace          enable QEMU -d int,cpu_reset (only for fault debugging)
 #   --gdbstub        open a QEMU monitor on $OUT/monitor.sock; send it
 #                    `gdbserver tcp:127.0.0.1:1234` once the guest is where you
@@ -109,7 +127,21 @@ FAST=0
 # scripts that hard-code their own flags (drawshot.sh, wsdrawshot.sh) can
 # avoid the flaky ACPICPU::start stall under host load without being edited.
 [ "${XNU_BOOT_FAST:-0}" = 1 ] && FAST=1
+# A4 behaviour.  PHASE_TABLE only affects stdout; QUICK_INPUT/PCORES are opt-in
+# (gated but kept off by default so other workers' boots stay unchanged).
+# REUSE_IMAGE is on by default: A4-reuse gate proved byte-identical reuse and
+# stamp sensitivity; --no-reuse-image forces a rebuild.
+PHASE_TABLE=0
+REUSE_IMAGE=1
+QUICK_INPUT=0
+PCORES=0
+IMAGE_ONLY=0
 TRACE=0
+[ "${XNU_BOOT_PHASE_TABLE:-0}" = 1 ] && PHASE_TABLE=1
+[ "${XNU_BOOT_REUSE_IMAGE:-0}" = 1 ] && REUSE_IMAGE=1
+[ "${XNU_BOOT_QUICK_INPUT:-0}" = 1 ] && QUICK_INPUT=1
+[ "${XNU_BOOT_PCORES:-0}" = 1 ] && PCORES=1
+[ "$PCORES" = 1 ] && FAST=1
 GDBSTUB=0
 STOP_ON=""
 SCREENDUMPS=""
@@ -131,6 +163,12 @@ while [ $# -gt 0 ]; do
         --input-script) INPUT_SCRIPT=$2; shift 2 ;;
         --test-job) TEST_JOB="$TEST_JOB $2"; shift 2 ;;
         --fast) FAST=1; shift ;;
+        --pcores) PCORES=1; FAST=1; shift ;;
+        --phase-table) PHASE_TABLE=1; shift ;;
+        --reuse-image) REUSE_IMAGE=1; shift ;;
+        --no-reuse-image) REUSE_IMAGE=0; shift ;;
+        --quick-input) QUICK_INPUT=1; shift ;;
+        --image-only) IMAGE_ONLY=1; shift ;;
         --trace) TRACE=1; shift ;;
         --gdbstub) GDBSTUB=1; shift ;;
         --stop-on) STOP_ON=$2; shift 2 ;;
@@ -192,11 +230,44 @@ rm -rf "$OUT"
 mkdir -p "$OUT"
 LOG_FILE="$OUT/host.log"
 
+# A4: turn the epoch markers logged around setup/guest milestones into a small
+# table.  Always saved to $OUT/phase.table; --phase-table also prints it to
+# stdout.  bootlog.py --phases renders the same table from a saved run.
+emit_phase_table() {
+    [ -n "${LOG_FILE:-}" ] && [ -f "$LOG_FILE" ] || return 0
+    _pt=$(mktemp -d "${TMPDIR:-/tmp}/a4-phase.XXXXXX") || return 0
+    for _n in SETUP-BEGIN BOOTLOADER-DONE AUDIT-DONE STAGE-DONE \
+              IMAGE-BUILD-DONE IMAGE-DONE QEMU-START FW-FIRST-OUTPUT \
+              KERNEL-ROOT LAUNCHD-UP LOGIN-PROMPT SERIAL-EXPECT-MATCHED QEMU-END; do
+        _e=$(grep -m1 -E "(^| )$_n epoch=" "$LOG_FILE" 2>/dev/null |
+             sed -n 's/.*epoch=\([0-9][0-9]*\).*/\1/p')
+        [ -n "$_e" ] || _e=-
+        printf '%s %s\n' "$_n" "$_e"
+    done > "$_pt/rows"
+    _q=$(awk '$1=="QEMU-START"{print $2}' "$_pt/rows")
+    {
+        printf '%-24s %-12s %7s %7s\n' phase epoch d-prev d-qemu
+        awk -v q="${_q:--}" '
+            $2 == "-" { printf "%-24s %-12s %7s %7s\n", $1, "-", "-", "-"; next }
+            { dp = (prev == "" ? "-" : $2 - prev)
+              dq = (q == "-" ? "-" : $2 - q)
+              printf "%-24s %-12s %7s %7s\n", $1, $2, dp, dq
+              prev = $2 }' "$_pt/rows"
+    } > "$OUT/phase.table"
+    rm -rf "$_pt"
+    if [ "$PHASE_TABLE" = 1 ]; then
+        echo "---- phase table (epochs = Unix s; d-* = deltas) ----"
+        cat "$OUT/phase.table"
+    fi
+}
+
 # Z8 boot-time: host-side phase epochs so a gate can build a before/after
 # table for ravyn-made waits (X4 measured ~28 s firmware->login in the guest).
 # The bootloader build was formerly before LOG_FILE was set, so its cost was
 # invisible in host.log; move it here where every phase is recorded.
 log_info "SETUP-BEGIN epoch=$(date +%s)"
+[ "$QUICK_INPUT" = 1 ] && log_info "A4 quick input enabled (interval ${A4_INPUT_INTERVAL:-0.3}s)"
+[ "$REUSE_IMAGE" = 1 ] && log_info "A4 image reuse enabled"
 if [ "$BUILD" = 1 ]; then
     # Z8: the loader is a pure function of uefi_stub.c + build.sh.  Rebuilding
     # it on every boot cost ~0.6 s and was pure ravyn-made wait (X4: no guest
@@ -238,6 +309,29 @@ fi
 
 ROOT_IMG=""
 if [ "$USE_ROOT" = 1 ]; then
+    # A4: reuse a previously built root.img when every staged input is
+    # unchanged.  The stamp is computed from file metadata only (fast); a hit
+    # skips both the cp -RP staging and the HFS build/verify.  The cache lives
+    # in this worktree's out/ and holds at most one image (the latest stamp).
+    ROOT_IMG="$OUT/root.img"
+    reuse_hit=0
+    img_stamp=""
+    if [ "$REUSE_IMAGE" = 1 ] && [ -z "$ROOT_DIR_OPT" ] &&
+       [ -f "$ROOT/tools/image/stamp.py" ]; then
+        jobargs=""
+        for job in $TEST_JOB; do jobargs="$jobargs --job $job"; done
+        img_stamp=$(python3 "$ROOT/tools/image/stamp.py" "$ROOT" "$BUILD_DIR" $jobargs 2>/dev/null || echo "")
+        A4_CACHE="$ROOT/out/.A4-image-cache"
+        if [ -n "$img_stamp" ] && [ -s "$A4_CACHE/$img_stamp.img" ]; then
+            cp -c "$A4_CACHE/$img_stamp.img" "$ROOT_IMG" 2>/dev/null || \
+                cp "$A4_CACHE/$img_stamp.img" "$ROOT_IMG"
+            log_info "root.img reused (content stamp $img_stamp)"
+            log_info "IMAGE-BUILD-DONE epoch=$(date +%s) (reused)"
+            log_info "IMAGE-DONE epoch=$(date +%s) (reused)"
+            reuse_hit=1
+        fi
+    fi
+    if [ "$reuse_hit" = 0 ]; then
     ROOT_STAGE="$OUT/root"
     if [ -n "$ROOT_DIR_OPT" ]; then
         [ -d "$ROOT_DIR_OPT" ] || log_fatal "--root-dir $ROOT_DIR_OPT is not a directory" 2
@@ -415,7 +509,6 @@ PY
             log_info "staged test job /System/Library/LaunchDaemons/$(basename "$job")"
         done
     fi
-    ROOT_IMG="$OUT/root.img"
     # 64 MiB free: HFS warns ("LowDisk ... This should not happen") below ~10% free,
     # and a login shell's history/logs eat the old 16 MiB margin within minutes.
     # X4: Apple's xnu swapfile starts at MAX 1 GiB and halves down to a
@@ -427,6 +520,25 @@ PY
     log_info "IMAGE-BUILD-DONE epoch=$(date +%s)"
     python3 "$ROOT/tools/image/hfs.py" verify "$ROOT_IMG"
     log_info "IMAGE-DONE epoch=$(date +%s)"
+    if [ "$REUSE_IMAGE" = 1 ] && [ -z "$ROOT_DIR_OPT" ] && [ -n "$img_stamp" ] &&
+       [ -n "${A4_CACHE:-}" ]; then
+        mkdir -p "$A4_CACHE"
+        # Keep only the newest stamp: a 1.3 GiB image per boot would exhaust the
+        # shared disk during a ten-worker sprint.
+        for old in "$A4_CACHE"/*.img; do
+            [ -e "$old" ] || continue
+            [ "$old" = "$A4_CACHE/$img_stamp.img" ] || rm -f "$old"
+        done
+        cp -c "$ROOT_IMG" "$A4_CACHE/$img_stamp.img" 2>/dev/null || \
+            cp "$ROOT_IMG" "$A4_CACHE/$img_stamp.img"
+        log_info "root.img cached under stamp $img_stamp"
+    fi
+    fi  # reuse_hit == 0 (else the cached root.img is already in place)
+fi
+
+if [ "$IMAGE_ONLY" = 1 ]; then
+    log_info "IMAGE-ONLY: stamp=${img_stamp:-none} reused=$reuse_hit (no QEMU)"
+    exit 0
 fi
 
 log_info "kernel $(shasum -a 256 "$KERNEL" | cut -c1-16) $(ls -l "$KERNEL" | awk '{print $6, $7, $8}')"
@@ -519,11 +631,14 @@ else
         qmp_pid=$!
     fi
     if [ -n "$SERIAL_INPUT" ]; then
-        python3 - "$OUT/serial.sock" "$OUT/serial.log" "$SERIAL_INPUT" "$SECS" "$SERIAL_EXPECT" <<'PY' &
+        input_interval=1.0
+        [ "$QUICK_INPUT" = 1 ] && input_interval=${A4_INPUT_INTERVAL:-0.3}
+        python3 - "$OUT/serial.sock" "$OUT/serial.log" "$SERIAL_INPUT" "$SECS" "$SERIAL_EXPECT" "$input_interval" "$OUT/serial-expect.epoch" <<'PY' &
 import re, socket, sys, time
 
-sock_path, log_path, script, timeout, expect = sys.argv[1:6]
+sock_path, log_path, script, timeout, expect, interval, epoch_path = sys.argv[1:8]
 timeout = float(timeout)
+interval = float(interval)
 lines = []
 with open(script, "r", encoding="utf-8", errors="replace") as f:
     for raw in f:
@@ -552,7 +667,15 @@ while time.time() < deadline:
         seen = True
         # X4 boot-time: record when the console prompt (login:/shell) appeared
         # so firmware->login: can be measured from host.log timestamps.
-        print("SERIAL-EXPECT-MATCHED epoch=%d" % int(time.time()), flush=True)
+        # A4: also drop the epoch in a file so the parent shell can emit it
+        # through log_info (and the phase table) after QEMU ends.
+        matched = int(time.time())
+        print("SERIAL-EXPECT-MATCHED epoch=%d" % matched, flush=True)
+        try:
+            with open(epoch_path, "w") as ef:
+                ef.write(str(matched))
+        except OSError:
+            pass
         break
     time.sleep(0.25)
 if not seen:
@@ -574,7 +697,9 @@ if sock is None:
 
 for line in lines:
     sock.sendall(line.encode("utf-8") + b"\n")
-    time.sleep(1.0)
+    # A4 --quick-input shrinks this fixed gap; the `sleep` commands *inside* a
+    # serial script are intentionally left alone (the mu gate's survival test).
+    time.sleep(interval)
 
 # Stay connected until QEMU exits so the socket backend stays open.
 sock.settimeout(1.0)
@@ -679,6 +804,9 @@ PY
     i=0
     stopped_on=""
     fw_seen=0
+    kr_seen=0
+    ld_seen=0
+    lp_seen=0
     qstart=$(date +%s)
     while { [ "$SECS" -eq 0 ] || [ "$i" -lt "$SECS" ]; } && kill -0 "$qpid" 2>/dev/null; do
         # Y8 flake triage: record when the guest first emits firmware output.
@@ -687,6 +815,17 @@ PY
         if [ "$fw_seen" -eq 0 ] && [ -s "$OUT/serial.log" ]; then
             fw_seen=1
             log_info "FW-FIRST-OUTPUT epoch=$(date +%s) delta=$(( $(date +%s) - qstart ))s"
+        fi
+        # A4 phase epochs: when the guest reached each milestone.  The 1 s poll
+        # gives second granularity, matching the host-side setup epochs.
+        if [ "$kr_seen" -eq 0 ] && grep -a -q 'BSD root:' "$OUT/serial.log" 2>/dev/null; then
+            kr_seen=1; log_info "KERNEL-ROOT epoch=$(date +%s)"
+        fi
+        if [ "$ld_seen" -eq 0 ] && grep -a -q 'launchd\[1\] has started up' "$OUT/serial.log" 2>/dev/null; then
+            ld_seen=1; log_info "LAUNCHD-UP epoch=$(date +%s)"
+        fi
+        if [ "$lp_seen" -eq 0 ] && grep -a -q -E '(^|[^[:alpha:]])login:' "$OUT/serial.log" 2>/dev/null; then
+            lp_seen=1; log_info "LOGIN-PROMPT epoch=$(date +%s)"
         fi
         [ -z "$SCREENDUMPS" ] || sd_check 0
         if [ -n "$STOP_ON" ] && grep -a -q -E "$STOP_ON" "$OUT/serial.log" 2>/dev/null; then
@@ -715,8 +854,15 @@ PY
     if [ "$fw_seen" -eq 0 ]; then
         log_warn "no firmware output: QEMU emitted no serial bytes before exit (taskpolicy -b starvation or QEMU startup failure; not a guest hang)"
     fi
+    log_info "QEMU-END epoch=$(date +%s)"
     log_info "QEMU ran ${i}s"
     [ "$INTERACTIVE" = 1 ] && stty sane 2>/dev/null || true
+fi
+# A4: the serial-input driver wrote the prompt-match epoch to a file (it is a
+# background process with no access to log_info); mirror it into host.log so
+# the phase table has the real serial-expect row.
+if [ -s "$OUT/serial-expect.epoch" ]; then
+    log_info "SERIAL-EXPECT-MATCHED epoch=$(cat "$OUT/serial-expect.epoch")"
 fi
 
 if [ "$INTERACTIVE" = 0 ]; then
@@ -740,6 +886,10 @@ else
 fi
 fi
 log_info "full logs in $OUT/serial.log, $OUT/host.log and $OUT/qemu-int.log"
+
+# A4: always leave a phase table next to serial.log/host.log, even when the
+# verdict below exits non-zero.
+emit_phase_table
 
 # Layered verdict (Docs/Logging.md): classify serial.log and say how far it got.
 verdict_rc=0
