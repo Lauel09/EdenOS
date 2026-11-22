@@ -105,6 +105,7 @@ typedef O2Float *(*O2ImageFunction_read_a32f)(O2Image *self, int x, int y, O2Flo
     O2ImageDecoder *_decoder;
     O2DataProvider *_provider;
     O2Float *_decode;
+    CGFloat *_cgDecode;
     BOOL _interpolate;
     BOOL _isMask;
     BOOL _clampExternalPixels;
@@ -146,6 +147,10 @@ typedef O2Float *(*O2ImageFunction_read_a32f)(O2Image *self, int x, int y, O2Flo
 - copyWithMaskingColors:(const O2Float *)components;
 
 O2ImageRef O2ImageCreate(size_t width, size_t height, size_t bitsPerComponent, size_t bitsPerPixel, size_t bytesPerRow, O2ColorSpaceRef colorSpace, O2BitmapInfo bitmapInfo, O2DataProviderRef dataProvider, const O2Float *decode, BOOL shouldInterpolate, O2ColorRenderingIntent renderingIntent);
+/* Apple: CGImageCreate takes a CGFloat (double on LP64) decode array and
+   CGImageGetDecode returns one.  Convert at the boundary and keep the
+   original doubles for the getter. */
+O2ImageRef O2ImageCreateWithCGFloatDecode(size_t width, size_t height, size_t bitsPerComponent, size_t bitsPerPixel, size_t bytesPerRow, O2ColorSpaceRef colorSpace, O2BitmapInfo bitmapInfo, O2DataProviderRef dataProvider, const CGFloat *decode, size_t decodeCount, BOOL shouldInterpolate, O2ColorRenderingIntent renderingIntent);
 O2ImageRef O2ImageMaskCreate(size_t width, size_t height, size_t bitsPerComponent, size_t bitsPerPixel, size_t bytesPerRow, O2DataProviderRef dataProvider, const O2Float *decode, BOOL shouldInterpolate);
 O2ImageRef O2ImageCreateCopy(O2ImageRef image);
 O2ImageRef O2ImageCreateCopyWithColorSpace(O2ImageRef self, O2ColorSpaceRef colorSpace);
@@ -171,6 +176,7 @@ O2ColorSpaceRef O2ImageGetColorSpace(O2ImageRef self);
 O2ImageAlphaInfo O2ImageGetAlphaInfo(O2ImageRef self);
 O2DataProviderRef O2ImageGetDataProvider(O2ImageRef self);
 const O2Float *O2ImageGetDecode(O2ImageRef self);
+const CGFloat *O2ImageGetCGFloatDecode(O2ImageRef self);
 BOOL O2ImageGetShouldInterpolate(O2ImageRef self);
 O2ColorRenderingIntent O2ImageGetRenderingIntent(O2ImageRef self);
 O2BitmapInfo O2ImageGetBitmapInfo(O2ImageRef self);

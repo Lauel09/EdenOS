@@ -1,0 +1,3 @@
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/a3arrprobe
+echo A3ARR-DONE=$((6*7))

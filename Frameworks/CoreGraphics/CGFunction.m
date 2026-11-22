@@ -19,5 +19,12 @@ void CGFunctionRelease(CGFunctionRef self) {
 }
 
 CGFunctionRef CGFunctionCreate(void *info,size_t domainDimension,const CGFloat *domain,size_t rangeDimension,const CGFloat *range,const CGFunctionCallbacks *callbacks) {
-   return O2FunctionCreate(info,domainDimension,domain,rangeDimension,range,O2FunctionCallbacksFromCG(callbacks));
+   /* Apple: domain/range are CGFloat (double on LP64) arrays; Onyx2D stores
+      O2Float (float).  O2Function copies the values, so stack buffers are
+      sufficient. */
+   O2Float d[16],r[16];
+   const O2Float *od=NULL,*orr=NULL;
+   if (domain != NULL) { O2ConvertCGFloatArray(domain,d,domainDimension*2>16?16:domainDimension*2); od=d; }
+   if (range  != NULL) { O2ConvertCGFloatArray(range,r,rangeDimension*2>16?16:rangeDimension*2); orr=r; }
+   return O2FunctionCreate(info,domainDimension,od,rangeDimension,orr,O2FunctionCallbacksFromCG(callbacks));
 }
