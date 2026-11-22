@@ -9,9 +9,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSObject.h>
 #import <Foundation/NSGeometry.h>
 
-@class NSWindow, NSImage, NSEvent, NSPasteboard, NSArray;
+@class NSWindow, NSImage, NSEvent, NSPasteboard, NSArray, NSMutableSet;
 
-@interface NSDraggingManager : NSObject
+@interface NSDraggingManager : NSObject {
+    NSMutableSet *_registeredWindows;
+}
 
 + (NSDraggingManager *)draggingManager;
 

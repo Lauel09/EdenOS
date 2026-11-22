@@ -648,6 +648,11 @@ fmwk-install-hook:
 	mkdir -p ${dir}
 	rm -rf ${dir}/${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
+# Apple SDK links AppKit at .../AppKit.framework/Versions/C/AppKit.  ravyn
+# builds the binary at Versions/A; expose the Apple-faithful path as the
+# current version so unmodified Mac binaries load without a staging shim
+# (Apple: AppKit.framework/Versions/C is the current version).
+	ln -sfn A ${dir}/${FRAMEWORK}.framework/Versions/C
 .endfor
 # Keyboard layouts (xkeyboard-config) are installed separately once a
 # guest keyboard path exists.
