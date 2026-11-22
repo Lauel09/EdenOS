@@ -4,7 +4,8 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
+RT=$(CDPATH= cd -- "$ROOT/.." && pwd)
+[ -d "$RT/coord" ] || RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)  # main tree, else wt/<ID>/ravynos
 COORD=$RT/coord
 OUT=${1:-out/A0-hidegate}
 mkdir -p "$OUT"
