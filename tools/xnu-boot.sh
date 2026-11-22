@@ -576,6 +576,14 @@ if [ -n "$INPUT_SCRIPT" ] && [ "$GDB" = 0 ]; then
     rm -f "$OUT/qmp.sock"
     set -- "$@" -qmp unix:"$OUT/qmp.sock",server=on,wait=off
 fi
+# A4: opt-in extra QEMU arguments for tuning experiments.  Intentionally
+# word-split (like bootcheck.sh's QEMU_FLAGS) so a measurement run can try
+# `-accel tcg,thread=multi -smp 2` without a code change per config.  Empty by
+# default, so every existing boot's command line is unchanged.
+if [ -n "${A4_QEMU_EXTRA:-}" ]; then
+    log_info "A4 extra QEMU args: $A4_QEMU_EXTRA"
+    set -- "$@" ${A4_QEMU_EXTRA}
+fi
 # Y8: `taskpolicy -b` pins QEMU to efficiency cores to keep the host cool.
 # Under a parallel sprint it starves the firmware instead: measured on a
 # 10-core host at load 18, 3 boots took 223/292/229 s to `login:` and
