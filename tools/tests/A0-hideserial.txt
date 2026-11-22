@@ -1,0 +1,6 @@
+echo A0P-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.w2cursor.plist
+/bin/sleep 15
+/usr/local/bin/A0-cursorprobe
+echo A0P-EXIT-$((6*7))
