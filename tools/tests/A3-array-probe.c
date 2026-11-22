@@ -108,11 +108,37 @@ static void dash_tests(void) {
     CGColorSpaceRelease(cs);
 }
 
+static void gradient_tests(void) {
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGFloat comp[8] = {0.1, 0.2, 0.3, 1.0, 0.4, 0.5, 0.6, 1.0};
+    CGFloat loc[2] = {0.0, 1.0};
+    CGGradientRef g = CGGradientCreateWithColorComponents(rgb, comp, loc, 2);
+    CGColorRef colors[2];
+    CFArrayRef arr;
+    CGGradientRef g2;
+    printf("GRAD created=%d\n", g != NULL);
+    CGGradientRetain(g);
+    CGGradientRelease(g);
+    CGGradientRelease(g);
+
+    colors[0] = CGColorCreateGenericRGB(0.1, 0.2, 0.3, 1.0);
+    colors[1] = CGColorCreateGenericRGB(0.4, 0.5, 0.6, 1.0);
+    arr = CFArrayCreate(NULL, (const void **)colors, 2, &kCFTypeArrayCallBacks);
+    g2 = CGGradientCreateWithColors(rgb, arr, NULL);
+    printf("GRAD_COLORS created=%d\n", g2 != NULL);
+    CGGradientRelease(g2);
+    CFRelease(arr);
+    CGColorRelease(colors[0]);
+    CGColorRelease(colors[1]);
+    CGColorSpaceRelease(rgb);
+}
+
 int main(void) {
     printf("A3ARR-BEGIN\n");
     color_tests();
     xform_tests();
     dash_tests();
+    gradient_tests();
     printf("A3ARR-END\n");
     return 0;
 }
