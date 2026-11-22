@@ -12,6 +12,7 @@
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSNull.h>
 #import <Foundation/NSError.h>
+#import <Foundation/NSException.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -116,7 +117,12 @@ static void appendJSONValue(NSMutableData *data, id obj) {
 
 + (NSData *)dataWithJSONObject:(id)obj options:(NSJSONWritingOptions)opt
                          error:(NSError **)error {
-    if (![self isValidJSONObject:obj]) return nil;
+    /* Apple: a top-level value other than NSArray/NSDictionary raises
+     * NSInvalidArgumentException ("Invalid top-level type in JSON write").
+     * Host probe X5 S6_json_scalar. */
+    if (![self isValidJSONObject:obj])
+        [NSException raise:NSInvalidArgumentException
+                    format:@"Invalid top-level type in JSON write"];
     NSMutableData *data = [NSMutableData dataWithCapacity:64];
     appendJSONValue(data, obj);
     return data;
