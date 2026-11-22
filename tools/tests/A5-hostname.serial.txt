@@ -1,0 +1,17 @@
+# A5 item-1 probe: verify PID 1 launchd initialized the system identity
+# sysctls.  Markers are computed arithmetically so they don't match the
+# echoed command line.  Values are staged in files then printed with unique
+# prefixes so command echo cannot be mistaken for output.
+root
+sleep 5
+echo A5BEG-$((6*7))
+hostname > /tmp/a5-hostname; uname -n > /tmp/a5-uname
+sysctl -n kern.hostname > /tmp/a5-khn
+sysctl -n kern.osversion > /tmp/a5-kov
+sysctl -n kern.osproductversion > /tmp/a5-kop
+echo A5-HN=$(cat /tmp/a5-hostname)
+echo A5-UN=$(cat /tmp/a5-uname)
+echo A5-KHN=$(cat /tmp/a5-khn)
+echo A5-KOV=$(cat /tmp/a5-kov)
+echo A5-KOP=$(cat /tmp/a5-kop)
+echo A5END-$((6*7))
