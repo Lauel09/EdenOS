@@ -13,10 +13,13 @@ LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 # Y4 userland round 3: md5/shasum (CommonCrypto) and sort (libmd shim onto
 # CommonCrypto) enabled; Apple uses CommonCrypto for all three.
 # A9 sprint 6: logger/notifyutil promoted to real BSD leaf Makefiles (Z5
-# request) so `bmake world` builds and installs them; bsdtar is /usr/bin/tar.
+# request) so `bmake world` builds and installs them; bsdtar is /usr/bin/tar;
+# man/mandoc render the tools' man pages.
 SUBDIR = awk basename bsdtar comm cut dirname du env false find fold grep head \
-         hexdump id join killall logger md5 mkfifo nc nl notifyutil paste patch \
-         printenv printf rev sed shasum sort split stat strings sw_vers tail tee \
-         time touch tr true uname uniq wc which xargs xxd yes
+         hexdump id join killall logger man md5 mkfifo nc nl notifyutil paste \
+         patch printenv printf rev sed shasum sort split stat strings sw_vers \
+         tail tee time touch tr true uname uniq wc which xargs xxd yes
+# mandoc is a compiled leaf; keep it separate from the SCRIPTS-only man leaf.
+SUBDIR += mandoc
 
 .include <bsd.subdir.mk>
