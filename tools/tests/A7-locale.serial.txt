@@ -1,0 +1,7 @@
+# A7 UTF-8 locale probe, typed into the root login shell (zsh).
+root
+sleep 3
+echo A7LOCALEBEG-$((6*7))
+a7locale > /tmp/a7-locale.out 2>&1; echo A7LOCALE-RC=$?
+cat /tmp/a7-locale.out
+echo A7LOCALEEND-$((6*7))
