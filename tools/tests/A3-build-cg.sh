@@ -45,7 +45,7 @@ for src in CGColor CGContext CGPath CGGradient CGImage CGFunction; do
 done
 
 echo "A3: recompiling changed Onyx2D objects"
-for src in O2Color O2Image; do
+for src in O2Color O2Image O2Encoder_JPG O2ImageSource_PNG O2ImageDestination O2ImageSource_JPEG O2ImageDecoder_JPEG_libjpeg O2ImageDecoder_JPEG_stb; do
     "$TOOLS/clang" -c -g -D__ravynos__ -fno-common -std=gnu17 -pthread \
       -mmacos-version-min=$MIN --sysroot=$SDK -Wno-incompatible-sysroot \
       $O2_INC -Wno-implicit-function-declaration -Wno-missing-prototypes \
