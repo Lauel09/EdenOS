@@ -30,7 +30,11 @@ typedef enum {
     NSPlatformSpecific = 15,
     NSPlatformSpecificDisplayEvent = 16,
     NSAppKitSystem = 17,
-    NSScrollWheel = 18,
+    /* SDK: NSEventTypeScrollWheel = 22 (AppKit/NSEvent.h on the reference
+     * Mac; host probe: CG scroll event -> NSEvent type 22).  The old ravyn
+     * value 18 is NSEventTypeRotate on Apple and broke unmodified binaries
+     * that compare event.type against NSScrollWheel. */
+    NSScrollWheel = 22,
     NSApplicationDefined = 19,
     NSAppKitDefined = 20
 } NSEventType;

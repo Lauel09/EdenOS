@@ -236,6 +236,31 @@ ps2_mouse_command(uint8_t cmd)
 }
 
 /*
+ * Send a PS/2 mouse command parameter.  The i8042 routes exactly one write
+ * to port 0x60 to the mouse after each 0xD4, so the parameter needs its own
+ * 0xD4 wrapper (QEMU hw/input/ps2.c ps2_write_mouse: AUX_SET_SAMPLE then the
+ * rate byte).  Ground truth: the PS/2 IntelliMouse wheel-enable magic
+ * sequence (sample rates 200, 100, 80, then Read ID), as used by Linux
+ * psmouse.  The mouse reports ID 0x03 (IMPS/2 wheel) once enabled, so
+ * ps2_mouse_byte() emits 4-byte packets and decodes the fourth byte into
+ * EVDEV_REL_WHEEL.
+ */
+static void
+ps2_mouse_set_sample_rate(uint8_t rate)
+{
+	(void)ps2_mouse_command(PS2_MOUSE_SET_SAMPLE); /* 0xD4 0xF3, ACK */
+	(void)ps2_mouse_command(rate);                 /* 0xD4 rate, ACK */
+}
+
+static void
+ps2_mouse_enable_wheel(void)
+{
+	ps2_mouse_set_sample_rate(200);
+	ps2_mouse_set_sample_rate(100);
+	ps2_mouse_set_sample_rate(80);
+}
+
+/*
  * Set 2 -> set 1 make-code map for the standard AT layout.  Break codes are
  * handled by the F0 prefix in ps2_decode_key().  Extended (E0) keys are in a
  * separate small table because their set-1 codes have a 0xE0 prefix too.
@@ -501,10 +526,20 @@ ps2_init(void)
 	ps2_write_device(0x02);
 	ps2_flush_output();
 
-	/* Mouse: probe for an IntelliMouse (4-byte wheel packet). */
-	id = ps2_mouse_command(PS2_MOUSE_READ_ID);
+	/* Mouse: enable the IntelliMouse wheel before probing the ID.  QEMU's
+	 * PS/2 mouse answers Read ID with 0x00 until the 0xF3 200/100/80 magic
+	 * sequence has been sent, which would otherwise leave us in 3-byte mode
+	 * with no wheel axis at all.  Apple: IntelliMouse wheel protocol as
+	 * expected by libevdev/libinput (EV_REL REL_WHEEL). */
+	ps2_mouse_enable_wheel();
+	/* Read ID answers with ACK followed by the device ID; ps2_mouse_command
+	 * consumes only the ACK, so read the ID byte separately.  The old code
+	 * treated the ACK (0xFA) as the ID and always picked 3-byte packets. */
+	(void)ps2_mouse_command(PS2_MOUSE_READ_ID);
+	id = ps2_read_data();
 	mouse_pkt_len = (id == 0x03 || id == 0x04) ? 4 : 3;
 	ps2_mouse_command(PS2_MOUSE_STREAM);
+	ps2_flush_output();
 	ps2_flush_output();
 
 	mouse_index = 0;
