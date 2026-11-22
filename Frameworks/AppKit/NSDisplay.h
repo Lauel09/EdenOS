@@ -32,6 +32,7 @@ SOFTWARE. */
     NSMutableArray *_screens;
     uint32_t _depth;
     NSPoint pointerPos;
+    NSDraggingManager *_draggingManager;
 }
 
 + (NSDisplay *)currentDisplay;
