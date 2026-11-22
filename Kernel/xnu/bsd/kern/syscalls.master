@@ -850,3 +850,8 @@
 #endif // CONFIG_COALITIONS
 533     AUE_NULL        ALL     { int log_data(unsigned int tag, unsigned int flags, void *buffer, unsigned int size) NO_SYSCALL_STUB; }
 534 AUE_NULL	ALL	{ uint64_t memorystatus_available_memory(void) NO_SYSCALL_STUB; }
+535 AUE_NULL	ALL	{ int enosys(void); }
+536 AUE_NULL	ALL	{ int enosys(void); }
+537 AUE_NULL	ALL	{ int enosys(void); }
+538 AUE_NULL	ALL	{ int task_inspect_for_pid(mach_port_name_t target_tport, int pid, mach_port_name_t *t) NO_SYSCALL_STUB; }
+539 AUE_NULL	ALL	{ int task_read_for_pid(mach_port_name_t target_tport, int pid, mach_port_name_t *t) NO_SYSCALL_STUB; }

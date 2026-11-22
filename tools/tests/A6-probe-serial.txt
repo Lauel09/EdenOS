@@ -1,0 +1,5 @@
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/a6fifo
+/usr/local/bin/a6kqueue
+/usr/local/bin/a6taskport
+echo A6-PROBE-DONE=$((6*7))
