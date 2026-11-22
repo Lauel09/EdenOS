@@ -174,6 +174,7 @@ SRCS =  compat-43/FreeBSD/gethostid.c \
 	locale/FreeBSD/tolower.c \
 	locale/FreeBSD/toupper.c \
 	locale/FreeBSD/utf8.c \
+	locale/FreeBSD/utf8locale.c \
 	locale/FreeBSD/wcrtomb.c \
 	locale/FreeBSD/wcsftime.c \
 	locale/FreeBSD/wcsnrtombs.c \
