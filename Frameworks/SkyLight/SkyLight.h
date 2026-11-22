@@ -235,6 +235,10 @@ int SLSGetWindowListWithTags(CGSConnectionID cid, int workspace, int maxCount,
 int SLSGetWindowResizeState(CGSConnectionID cid, CGSWindowID wid, int *state);
 int SLSGetWindowLayerContext(CGSConnectionID cid, CGSWindowID wid, void **context);
 int SLSGetWindowBackingStorePixelDimensionsHint(CGSConnectionID cid, CGSWindowID wid, CGSize *size);
+int SLSGetWindowBackingStoreOverrideResolution(CGSConnectionID cid, CGSWindowID wid, int *resolution);
+int SLSGetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
+        double *style, double *alpha, double *xOff, double *yOff, double *blur,
+        unsigned int *options);
 int SLSFlushWindow(CGSConnectionID cid, CGSWindowID wid);
 int SLSDisableUpdate(CGSConnectionID cid);
 void *SLSCopyWindowGroup(CGSConnectionID cid, CGSWindowID wid);

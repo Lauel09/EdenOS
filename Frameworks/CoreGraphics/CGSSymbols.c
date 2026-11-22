@@ -240,3 +240,40 @@ unsigned long long CGSManagedDisplayGetCurrentSpace(CGSConnectionID c, CFStringR
 { return SLSManagedDisplayGetCurrentSpace(c, d); }
 void *CGSCopyManagedDisplaySpaces(CGSConnectionID c)
 { return SLSCopyManagedDisplaySpaces(c); }
+
+/* A3: remaining ranked CGS.tbd aliases (Apple: CoreGraphics.tbd, SkyLight.tbd;
+ * names from tools/tests/w4-cgs-targets.txt).  Thin forwarders to the SLS
+ * implementations in SkyLight, matching CoreGraphics' re-export ABI. */
+extern CGSConnectionID SLSDefaultConnectionForThread(void);
+extern int SLSGetWindowAccelerationCapability(CGSConnectionID, CGSWindowID, int *);
+extern int SLSGetWindowAutofill(CGSConnectionID, CGSWindowID, int *);
+extern int SLSGetWindowCount(CGSConnectionID, int *);
+extern int SLSGetWindowEventReceiver(CGSConnectionID, CGSWindowID, void *);
+extern int SLSGetWindowListWithTags(CGSConnectionID, int, int, CGSWindowID *, int *);
+extern int SLSGetWindowPresenter(CGSConnectionID, CGSWindowID, void *);
+extern int SLSGetWindowResizeState(CGSConnectionID, CGSWindowID, int *);
+extern int SLSGetWindowBackingStoreOverrideResolution(CGSConnectionID, CGSWindowID, int *);
+extern int SLSGetWindowShadowAndRimParameters(CGSConnectionID, CGSWindowID,
+        double *, double *, double *, double *, double *, unsigned int *);
+
+CGSConnectionID CGSDefaultConnection(void) { return SLSMainConnectionID(); }
+CGSConnectionID CGSDefaultConnectionForThread(void) { return SLSDefaultConnectionForThread(); }
+int CGSGetWindowBackingStoreOverrideResolution(CGSConnectionID c, CGSWindowID w, int *v)
+{ return SLSGetWindowBackingStoreOverrideResolution(c, w, v); }
+int CGSGetWindowAccelerationCapability(CGSConnectionID c, CGSWindowID w, int *v)
+{ return SLSGetWindowAccelerationCapability(c, w, v); }
+int CGSGetWindowAutofill(CGSConnectionID c, CGSWindowID w, int *v)
+{ return SLSGetWindowAutofill(c, w, v); }
+int CGSGetWindowCount(CGSConnectionID c, int *v)
+{ return SLSGetWindowCount(c, v); }
+int CGSGetWindowEventReceiver(CGSConnectionID c, CGSWindowID w, void *v)
+{ return SLSGetWindowEventReceiver(c, w, v); }
+int CGSGetWindowListWithTags(CGSConnectionID c, int ws, int max, CGSWindowID *l, int *n)
+{ return SLSGetWindowListWithTags(c, ws, max, l, n); }
+int CGSGetWindowPresenter(CGSConnectionID c, CGSWindowID w, void *v)
+{ return SLSGetWindowPresenter(c, w, v); }
+int CGSGetWindowResizeState(CGSConnectionID c, CGSWindowID w, int *v)
+{ return SLSGetWindowResizeState(c, w, v); }
+int CGSGetWindowShadowAndRimParameters(CGSConnectionID c, CGSWindowID w,
+        double *s, double *a, double *x, double *y, double *b, unsigned int *o)
+{ return SLSGetWindowShadowAndRimParameters(c, w, s, a, x, y, b, o); }
