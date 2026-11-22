@@ -1,0 +1,36 @@
+.Dd November 22, 2026
+.Dt LS 1
+.Os
+.Sh NAME
+.Nm ls
+.Nd list directory contents
+.Sh SYNOPSIS
+.Nm
+.Op Fl l
+.Op Fl a
+.Op Ar file ...
+.Sh DESCRIPTION
+The
+.Nm
+utility lists directory contents.
+With no operands, the contents of the current directory are displayed.
+.Pp
+The options are as follows:
+.Bl -tag -width indent
+.It Fl l
+Use a long listing format showing file type, permissions, owner, group,
+size and modification time.
+.It Fl a
+Include directory entries whose names begin with a dot.
+.El
+.Sh EXIT STATUS
+The
+.Nm
+utility exits 0 on success, and greater than 0 if an error occurred.
+.Sh SEE ALSO
+.Xr cd 1 ,
+.Xr pwd 1
+.Sh HISTORY
+An
+.Nm
+utility appeared in Version 1 AT&T UNIX.
