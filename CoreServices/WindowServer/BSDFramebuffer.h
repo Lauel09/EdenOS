@@ -64,5 +64,13 @@
 - (O2Context *)context;
 - (CGColorSpaceRef)colorSpace;
 
+/* A0: cursor overlay helpers for a captured display.  The compositor owns the
+ * cursor artwork; the framebuffer only stages the captured scene into ctx2
+ * and presents it.  Keeping the drawing in WindowServer lets the same
+ * procedural arrow be used on captured and uncaptured displays. */
+- (O2ContextRef)cursorOverlayContext;
+- (void)beginCursorOverlay;
+- (void)presentCursorOverlay;
+
 @end
 

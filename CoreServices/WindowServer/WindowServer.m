@@ -100,6 +100,57 @@ static inline kern_return_t WSSendMessage(Message *msg, mach_msg_timeout_t timeo
 
 #import "rpc.h"
 
+/* A0: procedural Apple-style arrow cursor.
+ *
+ * Apple's NSCursor arrow artwork is closed, so this is a ravyn-drawn
+ * equivalent: a black-filled northwest arrow with a 1px white outline and its
+ * hotspot at the tip, drawn at native 1x size (no bitmap scaling, which used
+ * to erase the sub-pixel outline and leave a black arrow on a black desktop).
+ * Silhouette follows the conventional left_ptr outline.
+ * Apple: NSCursor arrowCursor public behavior; 1x is not retina-scaled.
+ */
+static const O2Float A0ArrowVerts[][2] = {
+    { 0,  0},   /* tip / hotspot */
+    { 0, 20},   /* left edge down */
+    { 5, 15},   /* inner notch */
+    { 9, 23},   /* tail bottom-left */
+    {13, 21},   /* tail bottom-right */
+    { 9, 13},   /* tail top-right */
+    {17, 13},   /* bottom edge of the arrowhead */
+};
+#define A0_ARROW_NVERTS (sizeof(A0ArrowVerts)/sizeof(A0ArrowVerts[0]))
+
+static void A0ArrowPath(O2ContextRef ctx, NSPoint tip) {
+    O2ContextBeginPath(ctx);
+    O2ContextMoveToPoint(ctx, tip.x + A0ArrowVerts[0][0], tip.y - A0ArrowVerts[0][1]);
+    for(size_t i = 1; i < A0_ARROW_NVERTS; ++i)
+        O2ContextAddLineToPoint(ctx, tip.x + A0ArrowVerts[i][0], tip.y - A0ArrowVerts[i][1]);
+    O2ContextClosePath(ctx);
+}
+
+static void A0DrawArrowCursor(O2ContextRef ctx, NSPoint tip) {
+    O2ContextSaveGState(ctx);
+    O2ContextSetBlendMode(ctx, kCGBlendModeNormal);
+    /* White halo first; filling the interior hides its inner half, leaving a
+     * 1px white outline outside the black arrow. */
+    O2ContextSetRGBStrokeColor(ctx, 1, 1, 1, 1);
+    O2ContextSetLineWidth(ctx, 2.0);
+    A0ArrowPath(ctx, tip);
+    O2ContextStrokePath(ctx);
+    O2ContextSetRGBFillColor(ctx, 0, 0, 0, 1);
+    A0ArrowPath(ctx, tip);
+    O2ContextFillPath(ctx);
+    O2ContextRestoreGState(ctx);
+}
+
+/* A0: ravyn-chosen default desktop background.  macOS shows a wallpaper by
+ * default; ravynOS stages no wallpaper assets, so fill with an opaque dark
+ * blue-gray instead of black.  Pure decoration: no Apple artwork is copied. */
+static void A0DrawDesktopBackground(O2ContextRef ctx, NSRect bounds) {
+    O2ContextSetRGBFillColor(ctx, 0.10, 0.16, 0.26, 1);
+    O2ContextFillRect(ctx, (O2Rect)bounds);
+}
+
 /* This lock prevents other threads from messing with the graphics context while we
  * are in the rendering loop
  */
@@ -688,7 +739,6 @@ static NSString *_pathForPID(pid_t pid) {
 /*
  * KEEP THIS RUN LOOP EFFICIENT! It is called every frame to render the entire screen contents.
  */
-#define _cursor_height 24
 -(void)run {
     [NSThread detachNewThreadSelector:@selector(launchShell:) toTarget:self withObject:nil];
 
@@ -697,12 +747,8 @@ static NSString *_pathForPID(pid_t pid) {
     O2BitmapContext *ctx = [fb context];
     pthread_mutex_unlock(&renderLock);
 
-    NSString *path = [[NSBundle mainBundle] pathForResource:@"arrowCursor" ofType:@"png"];
-    NSData *cursorData = [NSData dataWithContentsOfFile:path];
-    O2ImageSource *cursorIS = [O2ImageSource newImageSourceWithData:(__bridge CFMutableDataRef)cursorData
-                                                            options:NULL];
-    O2ImageRef cursor = [cursorIS createImageAtIndex:0 options:nil];
-    NSRect cursorRect = NSMakeRect(0, 0, _cursor_height, _cursor_height);
+    BOOL a0LoggedReady = NO;
+    NSPoint a0LastCursor = NSMakePoint(-1, -1);
 
     struct pollfd fds;
     fds.fd = [input fileDescriptor];
@@ -719,15 +765,18 @@ static NSString *_pathForPID(pid_t pid) {
         if(poll(&fds, 1, 50) > 0)
             [input run:self];
 
-        cursorRect.origin = [input pointerPos];
+        NSPoint cursorTip = [input pointerPos];
+        if(!NSEqualPoints(cursorTip, a0LastCursor)) {
+            NSLog(@"A0-CURSOR-POS %.0f %.0f", cursorTip.x, cursorTip.y);
+            a0LastCursor = cursorTip;
+        }
 
         // FIXME: handle multiple displays here. Use a thread per display?
         pthread_mutex_lock(&renderLock);
         ctx = [fb context];
         pid_t capturedPID = [fb captured];
         if(capturedPID == 0) {
-            O2ContextSetRGBFillColor(ctx, 0, 0, 0, 1);
-            O2ContextFillRect(ctx, (O2Rect)_geometry);
+            A0DrawDesktopBackground(ctx, _geometry);
             for(int level = 0; level < kCGNumReservedWindowLevels; ++level) {
                 NSArray *wins = _windows[level];
                 int count = [wins count];
@@ -754,19 +803,25 @@ static NSString *_pathForPID(pid_t pid) {
             }
         }
 
-        cursorRect.origin.y -= _cursor_height; // make sure point of arrow is on actual spot
+        if(!a0LoggedReady) {
+            NSLog(@"A0WS-READY");
+            a0LoggedReady = YES;
+        }
 
+        /* A0: draw the cursor LAST so it stays above windows and the menu bar.
+         * The whole frame is recomposited every pass, so moving the arrow
+         * repairs the damage it left behind (no trails). */
         if(capturedPID == 0) {
-            if(cursorHideCount == 0) {
-                O2ContextSetBlendMode(ctx, kCGBlendModeNormal);
-                O2ContextDrawImage(ctx, cursorRect, cursor);
-            }
-            [fb draw];
-        } else
             if(cursorHideCount == 0)
-                [fb drawWithCursor:cursor inRect:cursorRect];
-            else
-                [fb draw];
+                A0DrawArrowCursor(ctx, cursorTip);
+            [fb draw];
+        } else if(cursorHideCount == 0) {
+            [fb beginCursorOverlay];
+            A0DrawArrowCursor([fb cursorOverlayContext], cursorTip);
+            [fb presentCursorOverlay];
+        } else {
+            [fb draw];
+        }
         pthread_mutex_unlock(&renderLock);
     }
 }
@@ -1521,7 +1576,10 @@ static NSString *_pathForPID(pid_t pid) {
 -(void)rpcDisplayShowCursor:(PortMessage *)msg {
     int ret = kCGErrorCannotComplete;
     if(msg->pid == [curApp pid]) {
-        cursorHideCount--;
+        /* Apple balances hide/show; an unmatched show is a no-op, not a
+         * negative count that would hide the cursor forever. */
+        if(cursorHideCount > 0)
+            cursorHideCount--;
         ret = kCGErrorSuccess;
     }
     struct wsRPCSimple data;
