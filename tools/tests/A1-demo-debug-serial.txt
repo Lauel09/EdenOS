@@ -1,0 +1,10 @@
+echo A1DEMO-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.d16ws.plist
+/bin/sleep 8
+/usr/local/bin/A1-Demo & A1PID=$!; echo A1DEMO-PID=$A1PID
+/bin/sleep 8
+echo A1DEMO-SHOT-$((59+1))
+/bin/sleep 8
+wait $A1PID; echo A1DEMO-EXIT=$?
+echo A1DEMO-STOP-$((6*7))
