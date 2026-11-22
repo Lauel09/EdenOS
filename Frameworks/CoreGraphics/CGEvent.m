@@ -22,6 +22,7 @@
  */
 
 #include <TargetConditionals.h>
+#include <stdarg.h>
 #import <CoreFoundation/CFRuntime.h>
 #import <CoreFoundation/CFMachPort.h>
 #import <CoreGraphics/CGGeometry.h>
@@ -32,6 +33,7 @@ struct __CGEventSource {
     CGEventSourceStateID stateID;
     CGEventSourceKeyboardType keyboardType;
     int64_t userData;
+    double pixelsPerLine;
 };
 
 struct __CGEvent {
@@ -43,6 +45,10 @@ struct __CGEvent {
     CGScrollEventUnit scrollUnits;
     CGEventTimestamp timestamp;
     CGEventFlags flags;
+    /* Apple stores wheel deltas as line counts; kCGScrollWheelEvent* getters
+     * scale by the source's pixels-per-line (host probe: default 10.0). */
+    double scrollLines[3];
+    double pixelsPerLine;
 };
 
 /* Apple: private sources start at the physical keyboard type reported by
@@ -120,6 +126,23 @@ CGEventRef CGEventCreateScrollWheelEvent(CGEventSourceRef source, CGScrollEventU
         return NULL;
     ev->type = kCGEventScrollWheel;
     ev->scrollUnits = units;
+    ev->pixelsPerLine = source
+        ? ((struct __CGEventSource *)source)->pixelsPerLine : 10.0;
+    if(ev->pixelsPerLine <= 0.0)
+        ev->pixelsPerLine = 10.0;
+
+    int32_t wheel[3] = { wheel1, 0, 0 };
+    va_list ap;
+    va_start(ap, wheel1);
+    for(uint32_t i = 1; i < 3 && i < wheelCount; i++)
+        wheel[i] = va_arg(ap, int32_t);
+    va_end(ap);
+    /* Host probe (kCGScrollEventUnitLine, wheel1=3): DeltaAxis1=3,
+     * FixedPtDeltaAxis1=3.0, PointDeltaAxis1=30.0; Pixel wheel1=25 gives
+     * 2 / 2.5 / 25.0.  The internal representation is therefore lines. */
+    for(uint32_t i = 0; i < 3; i++)
+        ev->scrollLines[i] = (units == kCGScrollEventUnitLine)
+            ? (double)wheel[i] : (double)wheel[i] / ev->pixelsPerLine;
     return (CGEventRef)ev;
 }
 
@@ -167,6 +190,28 @@ void CGEventKeyboardGetUnicodeString(CGEventRef event, UniCharCount maxStringLen
 void CGEventKeyboardSetUnicodeString(CGEventRef event, UniCharCount stringLength, const UniChar *unicodeString) {
 }
 
+/* Map a kCGScrollWheelEventDeltaAxisN field to its axis index, or -1. */
+static int
+cg_scroll_axis(CGEventField field)
+{
+    switch(field) {
+        case kCGScrollWheelEventDeltaAxis1:
+        case kCGScrollWheelEventFixedPtDeltaAxis1:
+        case kCGScrollWheelEventPointDeltaAxis1:
+            return 0;
+        case kCGScrollWheelEventDeltaAxis2:
+        case kCGScrollWheelEventFixedPtDeltaAxis2:
+        case kCGScrollWheelEventPointDeltaAxis2:
+            return 1;
+        case kCGScrollWheelEventDeltaAxis3:
+        case kCGScrollWheelEventFixedPtDeltaAxis3:
+        case kCGScrollWheelEventPointDeltaAxis3:
+            return 2;
+        default:
+            return -1;
+    }
+}
+
 int64_t CGEventGetIntegerValueField(CGEventRef event, CGEventField field) {
     struct __CGEvent *ev = (struct __CGEvent *)event;
     if(ev == NULL)
@@ -177,8 +222,12 @@ int64_t CGEventGetIntegerValueField(CGEventRef event, CGEventField field) {
         case kCGKeyboardEventKeyboardType:
             return Y1_DEFAULT_KEYBOARD_TYPE;
         default:
-            return 0;
+            break;
     }
+    int axis = cg_scroll_axis(field);
+    if(axis >= 0)
+        return (int64_t)ev->scrollLines[axis];
+    return 0;
 }
 
 void CGEventSetIntegerValueField(CGEventRef event, CGEventField field, int64_t value) {
@@ -194,13 +243,79 @@ void CGEventSetIntegerValueField(CGEventRef event, CGEventField field, int64_t v
         default:
             break;
     }
+    int axis = cg_scroll_axis(field);
+    if(axis < 0)
+        return;
+    switch(field) {
+        case kCGScrollWheelEventDeltaAxis1:
+        case kCGScrollWheelEventDeltaAxis2:
+        case kCGScrollWheelEventDeltaAxis3:
+            ev->scrollLines[axis] = (double)value;
+            break;
+        case kCGScrollWheelEventFixedPtDeltaAxis1:
+        case kCGScrollWheelEventFixedPtDeltaAxis2:
+        case kCGScrollWheelEventFixedPtDeltaAxis3:
+            ev->scrollLines[axis] = value;
+            break;
+        case kCGScrollWheelEventPointDeltaAxis1:
+        case kCGScrollWheelEventPointDeltaAxis2:
+        case kCGScrollWheelEventPointDeltaAxis3:
+            ev->scrollLines[axis] = value / ev->pixelsPerLine;
+            break;
+        default:
+            break;
+    }
 }
 
 double CGEventGetDoubleValueField(CGEventRef event, CGEventField field) {
-    return 0.0;
+    struct __CGEvent *ev = (struct __CGEvent *)event;
+    if(ev == NULL)
+        return 0.0;
+    int axis = cg_scroll_axis(field);
+    if(axis < 0)
+        return 0.0;
+    switch(field) {
+        case kCGScrollWheelEventDeltaAxis1:
+        case kCGScrollWheelEventDeltaAxis2:
+        case kCGScrollWheelEventDeltaAxis3:
+            return (double)(int64_t)ev->scrollLines[axis];
+        case kCGScrollWheelEventFixedPtDeltaAxis1:
+        case kCGScrollWheelEventFixedPtDeltaAxis2:
+        case kCGScrollWheelEventFixedPtDeltaAxis3:
+            return ev->scrollLines[axis];
+        case kCGScrollWheelEventPointDeltaAxis1:
+        case kCGScrollWheelEventPointDeltaAxis2:
+        case kCGScrollWheelEventPointDeltaAxis3:
+            return ev->scrollLines[axis] * ev->pixelsPerLine;
+        default:
+            return 0.0;
+    }
 }
 
 void CGEventSetDoubleValueField(CGEventRef event, CGEventField field, double value) {
+    struct __CGEvent *ev = (struct __CGEvent *)event;
+    if(ev == NULL)
+        return;
+    int axis = cg_scroll_axis(field);
+    if(axis < 0)
+        return;
+    switch(field) {
+        case kCGScrollWheelEventDeltaAxis1:
+        case kCGScrollWheelEventDeltaAxis2:
+        case kCGScrollWheelEventDeltaAxis3:
+        case kCGScrollWheelEventFixedPtDeltaAxis1:
+        case kCGScrollWheelEventFixedPtDeltaAxis2:
+        case kCGScrollWheelEventFixedPtDeltaAxis3:
+            ev->scrollLines[axis] = value;
+            break;
+        case kCGScrollWheelEventPointDeltaAxis1:
+        case kCGScrollWheelEventPointDeltaAxis2:
+        case kCGScrollWheelEventPointDeltaAxis3:
+            ev->scrollLines[axis] = value / ev->pixelsPerLine;
+            break;
+        default:
+            break;
+    }
 }
 
 CFDataRef CGEventCreateData(CFAllocatorRef allocator, CGEventRef event) {
@@ -247,6 +362,8 @@ CGEventSourceRef CGEventSourceCreate(CGEventSourceStateID stateID) {
         return NULL;
     src->stateID = stateID;
     src->keyboardType = Y1_DEFAULT_KEYBOARD_TYPE;
+    /* SDK/host probe: CGEventSourceGetPixelsPerLine() defaults to 10.0. */
+    src->pixelsPerLine = 10.0;
     return (CGEventSourceRef)src;
 }
 
@@ -308,8 +425,12 @@ void CGEventSourceSetLocalEventsSuppressionInterval(CGEventSourceRef source, CFT
 }
 
 double CGEventSourceGetPixelsPerLine(CGEventSourceRef source) {
-    return 1.0;
+    struct __CGEventSource *src = (struct __CGEventSource *)source;
+    return src ? src->pixelsPerLine : 10.0;
 }
 
 void CGEventSourceSetPixelsPerLine(CGEventSourceRef source, double pixelsPerLine) {
+    struct __CGEventSource *src = (struct __CGEventSource *)source;
+    if(src != NULL && pixelsPerLine > 0.0)
+        src->pixelsPerLine = pixelsPerLine;
 }
