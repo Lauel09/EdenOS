@@ -949,14 +949,16 @@ search_whatis() {
 # Usage: setup_cattool page
 # Finds an appropriate decompressor based on extension
 setup_cattool() {
+	# ravynOS stages these decompressors in /bin, not /usr/bin (Apple's
+	# layout).  Use absolute /bin paths so man(1) works in the guest.
 	case "$1" in
-	*.bz)	cattool='/usr/bin/bzcat' ;;
-	*.bz2)	cattool='/usr/bin/bzcat' ;;
-	*.gz)	cattool='/usr/bin/gzcat' ;;
-	*.lzma)	cattool='/usr/bin/lzcat' ;;
-	*.xz)	cattool='/usr/bin/xzcat' ;;
-	*.zst)	cattool='/usr/bin/zstdcat' ;;
-	*)	cattool='/usr/bin/zcat -f' ;;
+	*.bz)	cattool='/bin/bzcat' ;;
+	*.bz2)	cattool='/bin/bzcat' ;;
+	*.gz)	cattool='/bin/gzcat' ;;
+	*.lzma)	cattool='/bin/lzcat' ;;
+	*.xz)	cattool='/bin/xzcat' ;;
+	*.zst)	cattool='/bin/zstdcat' ;;
+	*)	cattool='/bin/cat' ;;
 	esac
 }
 
@@ -974,6 +976,11 @@ setup_pager() {
 				MANPAGER="less -s"
 			fi
 		fi
+	fi
+	# ravynOS: the minimal userland has no less(1).  Fall back to cat so
+	# `man page` renders straight to the terminal instead of a failed pager.
+	if ! which -s "${MANPAGER%% *}" 2>/dev/null; then
+		MANPAGER="cat"
 	fi
 	decho "Using pager: $MANPAGER"
 }
@@ -1138,7 +1145,7 @@ SYSCTL=/sbin/sysctl
 debug=0
 man_default_sections='1:8:2:3:3lua:n:4:5:6:7:9:l'
 man_default_path='/usr/share/man:/usr/share/openssl/man:/usr/local/share/man:/usr/local/man'
-cattool='/usr/bin/zcat -f'
+cattool='/bin/cat'
 
 config_global='/etc/man.conf'
 
