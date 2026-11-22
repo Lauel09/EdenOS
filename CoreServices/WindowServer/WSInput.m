@@ -44,6 +44,13 @@ double clipTo(double val, double min, double max) {
 #define Z1_INITIAL_REPEAT_DELAY 0.500000
 #define Z1_KEY_REPEAT_INTERVAL  (1.0 / 12.0)
 
+/* NSScrollWheel is NSEventTypeScrollWheel = 22 on Apple (SDK NSEvent.h; host
+ * probe: CG scroll event -> NSEvent type 22).  The private SDK's installed
+ * AppKit/NSEvent.h still carries the old ravyn value 18, and COMMON forbids
+ * editing the built SDK, so keep the Apple value local until AppKit headers
+ * are refreshed.  Frameworks/AppKit/NSEvent.subproj/NSEvent.h is fixed. */
+#define A2_NS_SCROLL_WHEEL 22u
+
 /* Modifier keys do not autorepeat on macOS; they emit flags-changed events.
  * evdev codes come from linux/input-event-codes.h. */
 static inline void utf16_to_utf8(unichar ch, char *buf) {
@@ -447,11 +454,53 @@ static unichar translateKeySym(xkb_keysym_t keysym) {
             [target sendEventToApp:&me];
             break;
         }
+        /* libinput 1.25 sends LIBINPUT_EVENT_POINTER_AXIS for a low-resolution
+         * REL_WHEEL (pointer_notify_axis_legacy_wheel); the SCROLL_WHEEL event
+         * is only posted for hi-res v120 wheels.  Consume AXIS and ignore the
+         * redundant modern events so a click is never delivered twice. */
+        case LIBINPUT_EVENT_POINTER_AXIS: {
+            struct libinput_event_pointer *pe = libinput_event_get_pointer_event(event);
+            /* libinput's discrete value is the number of physical wheel
+             * clicks, positive for a wheel-up (src/evdev-wheel.c:
+             * discrete.y = -REL_WHEEL, and PS/2 wheel-up gives REL_WHEEL -1).
+             * Apple's NSEvent.deltaY is also positive for a wheel-up —
+             * QEMU ui/cocoa.m maps +deltaY to INPUT_BUTTON_WHEEL_UP, and our
+             * host probe gives CG line delta1=+1 -> NSEvent.deltaY=+1.  So
+             * pass the discrete step through unchanged.  For finger/
+             * continuous scrolling there is no discrete step: libinput's
+             * axis value is positive down, so negate it and scale by the
+             * SDK default 10 pixels per line (host probe: 10.0). */
+            enum libinput_pointer_axis_source src =
+                libinput_event_pointer_get_axis_source(pe);
+            double v = libinput_event_pointer_get_axis_value_discrete(
+                pe, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
+            double h = libinput_event_pointer_get_axis_value_discrete(
+                pe, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL);
+            if(src != LIBINPUT_POINTER_AXIS_SOURCE_WHEEL) {
+                v = -libinput_event_pointer_get_axis_value(
+                    pe, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL) / 10.0;
+                h = -libinput_event_pointer_get_axis_value(
+                    pe, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL) / 10.0;
+            }
+            me.dy = v;
+            me.dx = h;
+            if(me.dy == 0 && me.dx == 0)
+                break;
+            me.code = A2_NS_SCROLL_WHEEL;
+            me.scroll = me.dy;
+            me.mods = [self modifierFlagsForState:xkb_state];
+            me.x = pointerX;
+            me.y = pointerY;
+            /* A2 gate marker: the NSScrollWheel event handed to the app. */
+            NSLog(@"A2 SCROLL dx=%.1f dy=%.1f mods=0x%x src=%d",
+                  me.dx, me.dy, me.mods, (int)src);
+            [target sendEventToApp:&me];
+            break;
+        }
         case LIBINPUT_EVENT_POINTER_SCROLL_WHEEL:
         case LIBINPUT_EVENT_POINTER_SCROLL_FINGER:
         case LIBINPUT_EVENT_POINTER_SCROLL_CONTINUOUS:
-            if(logLevel >= WS_INFO)
-                NSLog(@"scroll event");
+            /* Duplicate of the AXIS event above; ignore. */
             break;
         case LIBINPUT_EVENT_NONE:
             return;
