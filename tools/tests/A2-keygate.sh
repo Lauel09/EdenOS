@@ -72,9 +72,14 @@ print("A2-keygate: KEYS PASS (abc -> 3 NSKeyDown with kVK codes 0x00/0x0b/0x08)"
 shift = [e for e in ev if e[1] == "A" and e[2] == "a"]
 if not shift or not any(e[3] == 0x20000 for e in shift):
     sys.exit("A2-keygate: FAIL Shift+a modifierFlags != 0x20000: %r" % (shift,))
-cmd = [e for e in ev if e[3] == 0x100000]
-if not cmd:
-    sys.exit("A2-keygate: FAIL Cmd+a modifierFlags != 0x100000: %r" % (ev,))
-print("A2-keygate: MODIFIERS PASS (Shift=0x20000, Command=0x100000)")
+# Each modifier key is held alone with 'a'; SDK NSEvent.h / host probe gives
+# exact device-independent flags for the four modifiers.
+for name, bit in (("Command", 0x100000), ("Control", 0x40000),
+                  ("Alternate", 0x80000)):
+    if not any(e[1] == "a" and e[3] == bit for e in ev):
+        sys.exit("A2-keygate: FAIL %s+a modifierFlags != 0x%x: %r" %
+                 (name, bit, ev))
+print("A2-keygate: MODIFIERS PASS (Shift=0x20000, Command=0x100000, "
+      "Control=0x40000, Alternate=0x80000)")
 PY
 echo "A2-keygate: PASS (out=$OUT)"
