@@ -1,0 +1,3 @@
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/a3imgprobe
+echo A3IMG-DONE=$((6*7))
