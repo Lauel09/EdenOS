@@ -1,0 +1,11 @@
+# A5: QueueDirectories fires only when the watched directory is non-empty.
+root
+sleep 5
+echo A5BEG-$((6*7))
+rm -f /private/tmp/a5-queue-result
+echo A5-BEFORE=$(cat /private/tmp/a5-queue-result 2>/dev/null)
+mkdir -p /private/var/empty
+echo x > /private/var/empty/a5-queue-item
+sleep 8
+echo A5-AFTER=$(cat /private/tmp/a5-queue-result 2>/dev/null)
+echo A5END-$((6*7))
