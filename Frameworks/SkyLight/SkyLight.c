@@ -1105,12 +1105,20 @@ int SLSGetBackgroundEventMask(unsigned int *mask)
 int SLSGetEventTapTimeout(double *seconds)
 { if (seconds) *seconds = 0.0; return kSLSErrorSuccess; }
 
-/* --- cursor state (no visible pointer in ravyn's framebuffer path) --- */
-void SLSShowCursor(void) { }
-void SLSHideCursor(void) { }
-void SLSWarpCursorPosition(double x, double y) { (void)x; (void)y; }
+/* --- cursor state ---
+ * The public CGDisplayHideCursor/ShowCursor/WarpMouseCursorPosition in
+ * CoreGraphics already send the WS RPCs (kCGDisplay* codes).  These SLS spellings
+ * are what AppKit calls; keep the process-local state so NSCursor hide/show and
+ * location queries agree with those entry points.  No Apple artwork or
+ * disassembly is involved. */
+static int sls_cursor_hidden = 0;
+static double sls_cursor_x = 640.0, sls_cursor_y = 400.0;
+void SLSShowCursor(void) { sls_cursor_hidden = 0; }
+void SLSHideCursor(void) { sls_cursor_hidden = 1; }
+void SLSWarpCursorPosition(double x, double y)
+{ sls_cursor_x = x; sls_cursor_y = y; }
 void SLSGetCurrentCursorLocation(CGPoint *point)
-{ if (point) { point->x = 640.0; point->y = 400.0; } }
+{ if (point) { point->x = sls_cursor_x; point->y = sls_cursor_y; } }
 int SLSGetCurrentMouseButtonState(int button, int *state)
 { (void)button; if (state) *state = 0; return kSLSErrorSuccess; }
 
@@ -1148,6 +1156,16 @@ int SLSGetWindowLayerContext(CGSConnectionID cid, CGSWindowID wid, void **contex
 { (void)cid; (void)wid; if (context) *context = NULL; return kSLSErrorSuccess; }
 int SLSGetWindowBackingStorePixelDimensionsHint(CGSConnectionID cid, CGSWindowID wid, CGSize *size)
 { (void)cid; (void)wid; if (size) { size->width = 1280; size->height = 800; }
+  return kSLSErrorSuccess; }
+int SLSGetWindowBackingStoreOverrideResolution(CGSConnectionID cid, CGSWindowID wid, int *resolution)
+{ (void)cid; (void)wid; if (resolution) *resolution = 0; return kSLSErrorSuccess; }
+int SLSGetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
+        double *style, double *alpha, double *xOff, double *yOff, double *blur,
+        unsigned int *options)
+{ (void)cid; (void)wid;
+  if (style) *style = 0.0; if (alpha) *alpha = 0.0;
+  if (xOff) *xOff = 0.0; if (yOff) *yOff = 0.0; if (blur) *blur = 0.0;
+  if (options) *options = 0;
   return kSLSErrorSuccess; }
 int SLSFlushWindow(CGSConnectionID cid, CGSWindowID wid)
 { (void)cid; (void)wid; return kSLSErrorSuccess; }
