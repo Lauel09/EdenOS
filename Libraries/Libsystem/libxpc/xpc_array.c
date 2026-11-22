@@ -44,6 +44,13 @@ xpc_array_create(const xpc_object_t *objects, size_t count)
 	return (xo);
 }
 
+/* A7: public XPC API (SDK: xpc/xpc.h:1208). */
+xpc_object_t
+xpc_array_create_empty(void)
+{
+	return (xpc_array_create(NULL, 0));
+}
+
 void
 xpc_array_set_value(xpc_object_t xarray, size_t index, xpc_object_t value)
 {

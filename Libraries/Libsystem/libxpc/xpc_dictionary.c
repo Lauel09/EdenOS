@@ -217,6 +217,40 @@ xpc_dictionary_create(const char * const *keys, const xpc_object_t *values,
 	return (xo);
 }
 
+/* A7: public XPC API (SDK: xpc/xpc.h:1956).  Apple's empty-dictionary factory
+ * is the zero-count form of xpc_dictionary_create. */
+xpc_object_t
+xpc_dictionary_create_empty(void)
+{
+	return (xpc_dictionary_create(NULL, NULL, 0));
+}
+
+/* A7: public XPC API (SDK: xpc/xpc.h:2444, 2189). */
+double
+xpc_dictionary_get_double(xpc_object_t xdict, const char *key)
+{
+	return (xpc_double_get_value(xpc_dictionary_get_value(xdict, key)));
+}
+
+void
+xpc_dictionary_set_double(xpc_object_t xdict, const char *key, double value)
+{
+	xpc_dictionary_set_value(xdict, key, xpc_double_create(value));
+}
+
+/* A7: public XPC API (SDK: xpc/xpc.h:2537, 2282). */
+const uint8_t *
+xpc_dictionary_get_uuid(xpc_object_t xdict, const char *key)
+{
+	return (xpc_uuid_get_bytes(xpc_dictionary_get_value(xdict, key)));
+}
+
+void
+xpc_dictionary_set_uuid(xpc_object_t xdict, const char *key, const uuid_t uuid)
+{
+	xpc_dictionary_set_value(xdict, key, xpc_uuid_create(uuid));
+}
+
 xpc_object_t
 xpc_dictionary_create_reply(xpc_object_t original)
 {

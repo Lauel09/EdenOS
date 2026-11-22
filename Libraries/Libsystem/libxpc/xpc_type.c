@@ -451,6 +451,20 @@ xpc_get_type(xpc_object_t obj)
 	return (xpc_typemap[xo->xo_xpc_type]);
 }
 
+/* A7: public XPC API (SDK: xpc/xpc.h:447).  The type pointers are the
+ * _xpc_type_* sentinels; xpc_typemap/xpc_typestr already pair each with its
+ * Apple name (host probe: xpc_type_get_name(XPC_TYPE_STRING) == "string"). */
+const char *
+xpc_type_get_name(xpc_type_t type)
+{
+	size_t i;
+
+	for (i = 0; i < sizeof(xpc_typemap) / sizeof(xpc_typemap[0]); i++)
+		if (xpc_typemap[i] == type)
+			return (xpc_typestr[i]);
+	return ("unknown");
+}
+
 bool
 xpc_equal(xpc_object_t x1, xpc_object_t x2)
 {
