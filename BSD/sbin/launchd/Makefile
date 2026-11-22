@@ -72,6 +72,8 @@ SRCS= jobServer.c mach_excServer.c internalServer.c
 SRCS+= job_forwardUser.c  job_replyUser.c job_replyServer.c notifyServer.c
 SRCS+= internalUser.c
 SRCS+= launchd.c core.c kill2.c ktrace.c ipc.c log.c runtime.c
+# A5 (ravyn-original): PID 1 sets kern.hostname/osversion/osproductversion.
+SRCS+= sysinit.c
 # D9b: the single-user shell is launchctl's job now.  Nothing else calls into
 # init/init.c, so leave it out and drop its audit/OpenBSM-only symbols.
 # Nothing beyond the libSystem umbrella (sysroot libSystem.B re-exports

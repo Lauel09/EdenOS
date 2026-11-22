@@ -29,5 +29,9 @@ to-sysroot: ${PROG}
 	cp -f ${.CURDIR}/../ravyn-loadagents \
 		${SYSROOT_DIR}/usr/libexec/ravyn-loadagents
 	chmod 0555 ${SYSROOT_DIR}/usr/libexec/ravyn-loadagents
+	# A5: Apple-shaped per-user /var/folders layout and TMPDIR source.
+	cp -f ${.CURDIR}/../ravyn-userdirs \
+		${SYSROOT_DIR}/usr/libexec/ravyn-userdirs
+	chmod 0555 ${SYSROOT_DIR}/usr/libexec/ravyn-userdirs
 
 .include <bsd.prog.mk>

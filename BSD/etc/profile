@@ -19,6 +19,16 @@ export EDITOR
 # idempotent per UID (shared /usr/libexec/ravyn-loadagents).
 /usr/libexec/ravyn-loadagents >/dev/null 2>&1
 
+# A5: per-user /var/folders layout (Apple confstr(_CS_DARWIN_USER_TEMP_DIR)).
+# The helper creates this uid's T/C directories and prints the T path; export
+# it so confstr()'s TMPDIR fallback returns the Apple-shaped path.
+_rv_tmpdir=$(/usr/libexec/ravyn-userdirs 2>/dev/null) || _rv_tmpdir=
+case "$_rv_tmpdir" in
+    "") ;;
+    *)  TMPDIR=$_rv_tmpdir; export TMPDIR ;;
+esac
+unset _rv_tmpdir
+
 # rvlog fallback (Docs/Logging.md): defined only if /bin/rvlog is absent.
 if ! command -v rvlog >/dev/null 2>&1; then
   rvlog() {

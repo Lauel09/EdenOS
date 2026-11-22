@@ -10,3 +10,12 @@ bindkey -e
 # /Library/LaunchAgents and ~/Library/LaunchAgents).  ravyn's launchd has no
 # per-user instance/dir watcher yet; the loader is idempotent per UID.
 /usr/libexec/ravyn-loadagents >/dev/null 2>&1
+
+# A5: per-user /var/folders layout (Apple confstr(_CS_DARWIN_USER_TEMP_DIR)).
+# The helper creates <uid>'s T/C directories and prints the T path; exporting
+# it lets confstr()'s TMPDIR fallback return the Apple-shaped path.
+_rv_tmpdir=$(/usr/libexec/ravyn-userdirs 2>/dev/null) || _rv_tmpdir=
+if [[ -n "$_rv_tmpdir" ]]; then
+    export TMPDIR=$_rv_tmpdir
+fi
+unset _rv_tmpdir
