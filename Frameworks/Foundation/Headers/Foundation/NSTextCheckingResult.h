@@ -25,6 +25,7 @@ enum {
     NSTextCheckingTypeDash = 1ULL << 7,
     NSTextCheckingTypeReplacement = 1ULL << 8,
     NSTextCheckingTypeCorrection = 1ULL << 9,
+    NSTextCheckingTypeRegularExpression = 1ULL << 10,
 };
 typedef uint64_t NSTextCheckingType;
 

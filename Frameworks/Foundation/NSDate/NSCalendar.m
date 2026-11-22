@@ -142,8 +142,25 @@ NSString * const NSGregorianCalendar=@"NSGregorianCalendar";
 }
 
 -(NSDate *)dateByAddingComponents:(NSDateComponents *)components toDate:(NSDate *)date options:(NSUInteger)options {
-   NSUnimplementedMethod();
-   return nil;
+   /* Apple: add the supplied component values to the calendar components of
+    * date, then rebuild the date.  The GNUstep calendar store has no direct
+    * "add" primitive, so round-trip through -components:fromDate: and
+    * -dateFromComponents: (host probe X5 S6_cal_add: 2001-01-01 + 1 day). */
+   NSUInteger units=NSYearCalendarUnit|NSMonthCalendarUnit|NSDayCalendarUnit|
+       NSHourCalendarUnit|NSMinuteCalendarUnit|NSSecondCalendarUnit;
+   NSDateComponents *base=[self components:units fromDate:date];
+   NSDateComponents *sum=[[[NSDateComponents alloc] init] autorelease];
+   NSInteger c;
+#define A8ADD(field, setter) do { c=[components field]; \
+    [sum setter c==NSUndefinedDateComponent ? [base field] : [base field]+c]; } while(0)
+   A8ADD(year, setYear:);
+   A8ADD(month, setMonth:);
+   A8ADD(day, setDay:);
+   A8ADD(hour, setHour:);
+   A8ADD(minute, setMinute:);
+   A8ADD(second, setSecond:);
+#undef A8ADD
+   return [self dateFromComponents:sum];
 }
 
 -(NSDate *)dateFromComponents:(NSDateComponents *)components {
