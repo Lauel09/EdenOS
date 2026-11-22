@@ -952,6 +952,225 @@ tfpout:
 }
 
 /*
+ *	Routine:	task_inspect_for_pid / task_read_for_pid
+ *	Purpose:
+ *		BSD syscalls 538/539.  Return a task port for the process named
+ *		by pid, subject to exactly the same access checks as task_for_pid.
+ *
+ *	Apple: xnu bsd/kern/kern_proc.c (task_inspect_for_pid,
+ *	task_read_for_pid), bsd/kern/syscalls.master 538/539,
+ *	bsd/sys/proc.h, bsd/sys/syscall.h.  Both syscalls use AUE_NULL
+ *	(Apple bsd/bsm/audit_kevents.h defines both event codes as AUE_NULL).
+ *
+ *	Ravyn note: this XNU port has no reduced-rights task_read/task_inspect
+ *	port flavors -- convert_task_inspect_to_port() always returns IP_NULL
+ *	and there is no IKOT_TASK_READ -- so, like task_for_pid() above, we
+ *	copy out a real task send right.  Apple returns an inspect/read right
+ *	port; the access-control decisions and errno values below are Apple's.
+ */
+int
+task_inspect_for_pid(struct proc *p __unused,
+    struct task_inspect_for_pid_args *args, int *ret)
+{
+	mach_port_name_t        target_tport = args->target_tport;
+	int                     pid = args->pid;
+	user_addr_t             task_addr = args->t;
+	proc_t                  target = PROC_NULL;
+	task_t                  t1 = TASK_NULL;
+	task_t                  task = TASK_NULL;
+	mach_port_name_t        tret = MACH_PORT_NULL;
+	ipc_port_t              tfpport = IPC_PORT_NULL;
+	void                   *sright = NULL;
+	int                     error = 0;
+	boolean_t               is_current_proc = FALSE;
+
+	/* Apple: no inspect port for kernel_task. */
+	if (pid == 0) {
+		(void) copyout((char *)&tret, task_addr, sizeof(mach_port_name_t));
+		*ret = EPERM;
+		return EPERM;
+	}
+
+	t1 = port_name_to_task(target_tport);
+	if (t1 == TASK_NULL) {
+		(void) copyout((char *)&tret, task_addr, sizeof(mach_port_name_t));
+		*ret = EINVAL;
+		return EINVAL;
+	}
+
+	target = proc_find(pid);
+	if (target == PROC_NULL) {
+		error = ESRCH;
+		goto tifpout;
+	}
+	is_current_proc = (target == current_proc());
+
+	if (!(task_for_pid_posix_check(target))) {
+		error = EPERM;
+		goto tifpout;
+	}
+
+	task = proc_task(target);
+	if (task == TASK_NULL) {
+		goto tifpout;
+	}
+
+#if CONFIG_MACF
+	error = mac_proc_check_get_task(kauth_cred_get(), target);
+	if (error) {
+		error = EPERM;
+		goto tifpout;
+	}
+#endif
+
+	/* Grab a task reference before dropping the proc ref / upcalling. */
+	task_reference(task);
+	proc_rele(target);
+	target = PROC_NULL;
+
+	/* If we aren't root and the target's task access port is set, upcall. */
+	if (!kauth_cred_issuser(kauth_cred_get()) &&
+	    !is_current_proc &&
+	    (task_get_task_access_port(task, &tfpport) == 0) &&
+	    (tfpport != IPC_PORT_NULL)) {
+		if (tfpport == IPC_PORT_DEAD) {
+			error = EACCES;
+			goto tifpout;
+		}
+		error = __KERNEL_WAITING_ON_TASKGATED_CHECK_ACCESS_UPCALL__(
+		    tfpport, proc_selfpid(), kauth_getgid(), pid);
+		if (error != MACH_MSG_SUCCESS) {
+			error = (error == MACH_RCV_INTERRUPTED) ? EINTR : EPERM;
+			goto tifpout;
+		}
+	}
+
+	if (is_corpsetask(task)) {
+		error = EACCES;
+		goto tifpout;
+	}
+
+	sright = (void *)convert_task_to_port(task);
+	task = TASK_NULL;                 /* ref consumed by convert_task_to_port */
+	tret = ipc_port_copyout_send(sright, get_task_ipcspace(current_task()));
+
+tifpout:
+	task_deallocate(t1);
+	(void) copyout((char *)&tret, task_addr, sizeof(mach_port_name_t));
+	if (target != PROC_NULL) {
+		proc_rele(target);
+	}
+	if (tfpport != IPC_PORT_NULL) {
+		ipc_port_release_send(tfpport);
+	}
+	if (task != TASK_NULL) {
+		task_deallocate(task);
+	}
+	*ret = error;
+	return error;
+}
+
+int
+task_read_for_pid(struct proc *p __unused,
+    struct task_read_for_pid_args *args, int *ret)
+{
+	mach_port_name_t        target_tport = args->target_tport;
+	int                     pid = args->pid;
+	user_addr_t             task_addr = args->t;
+	proc_t                  target = PROC_NULL;
+	task_t                  t1 = TASK_NULL;
+	task_t                  task = TASK_NULL;
+	mach_port_name_t        tret = MACH_PORT_NULL;
+	ipc_port_t              tfpport = IPC_PORT_NULL;
+	void                   *sright = NULL;
+	int                     error = 0;
+	boolean_t               is_current_proc = FALSE;
+
+	/* Apple: no read port for kernel_task. */
+	if (pid == 0) {
+		(void) copyout((char *)&tret, task_addr, sizeof(mach_port_name_t));
+		*ret = EPERM;
+		return EPERM;
+	}
+
+	t1 = port_name_to_task(target_tport);
+	if (t1 == TASK_NULL) {
+		(void) copyout((char *)&tret, task_addr, sizeof(mach_port_name_t));
+		*ret = EINVAL;
+		return EINVAL;
+	}
+
+	target = proc_find(pid);
+	if (target == PROC_NULL) {
+		error = ESRCH;
+		goto trfpout;
+	}
+	is_current_proc = (target == current_proc());
+
+	if (!(task_for_pid_posix_check(target))) {
+		error = EPERM;
+		goto trfpout;
+	}
+
+	task = proc_task(target);
+	if (task == TASK_NULL) {
+		goto trfpout;
+	}
+
+#if CONFIG_MACF
+	error = mac_proc_check_get_task(kauth_cred_get(), target);
+	if (error) {
+		error = EPERM;
+		goto trfpout;
+	}
+#endif
+
+	task_reference(task);
+	proc_rele(target);
+	target = PROC_NULL;
+
+	if (!kauth_cred_issuser(kauth_cred_get()) &&
+	    !is_current_proc &&
+	    (task_get_task_access_port(task, &tfpport) == 0) &&
+	    (tfpport != IPC_PORT_NULL)) {
+		if (tfpport == IPC_PORT_DEAD) {
+			error = EACCES;
+			goto trfpout;
+		}
+		error = __KERNEL_WAITING_ON_TASKGATED_CHECK_ACCESS_UPCALL__(
+		    tfpport, proc_selfpid(), kauth_getgid(), pid);
+		if (error != MACH_MSG_SUCCESS) {
+			error = (error == MACH_RCV_INTERRUPTED) ? EINTR : EPERM;
+			goto trfpout;
+		}
+	}
+
+	if (is_corpsetask(task)) {
+		error = EACCES;
+		goto trfpout;
+	}
+
+	sright = (void *)convert_task_to_port(task);
+	task = TASK_NULL;
+	tret = ipc_port_copyout_send(sright, get_task_ipcspace(current_task()));
+
+trfpout:
+	task_deallocate(t1);
+	(void) copyout((char *)&tret, task_addr, sizeof(mach_port_name_t));
+	if (target != PROC_NULL) {
+		proc_rele(target);
+	}
+	if (tfpport != IPC_PORT_NULL) {
+		ipc_port_release_send(tfpport);
+	}
+	if (task != TASK_NULL) {
+		task_deallocate(task);
+	}
+	*ret = error;
+	return error;
+}
+
+/*
  *	Routine:	task_name_for_pid
  *	Purpose:
  *		Get the task name port for another "process", named by its
