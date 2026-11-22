@@ -511,6 +511,18 @@ struct suspended_peruser {
 	job_t j;
 };
 
+/* A5: one LaunchDaemon WatchPaths/QueueDirectories entry.  The callback must
+ * be the first member: launchd's kevent loop dispatches through udata as a
+ * kq_callback. */
+struct watchpath {
+	kq_callback kq_callback;
+	SLIST_ENTRY(watchpath) sle;
+	job_t j;
+	int fd;
+	char *path;
+	bool queue_dir;
+};
+
 struct job_s {
 	// MUST be first element of this structure.
 	kq_callback kqjob_callback;
@@ -528,6 +540,7 @@ struct job_s {
 	LIST_HEAD(, job_s) subjobs;
 	LIST_HEAD(, externalevent) events;
 	SLIST_HEAD(, socketgroup) sockets;
+	SLIST_HEAD(, watchpath) watchpaths;	/* A5: WatchPaths/QueueDirectories */
 	SLIST_HEAD(, calendarinterval) cal_intervals;
 	SLIST_HEAD(, envitem) global_env;
 	SLIST_HEAD(, envitem) env;
@@ -813,6 +826,9 @@ static void job_reap(job_t j);
 static bool job_useless(job_t j);
 static bool job_keepalive(job_t j);
 static void job_dispatch_curious_jobs(job_t j);
+/* A5: WatchPaths / QueueDirectories (Apple launchd.plist(5)). */
+static void watchpath_setup(job_t j, const char *path, bool queue_dir);
+static void watchpath_callback(void *obj, struct kevent *kev);
 static void job_start(job_t j);
 static void job_start_child(job_t j) __attribute__((noreturn));
 static void job_setup_attributes(job_t j);
@@ -1598,6 +1614,17 @@ job_remove(job_t j)
 #endif
 	if (j->j_binpref) {
 		free(j->j_binpref);
+	}
+	/* A5: release WatchPaths/QueueDirectories watches. */
+	{
+		struct watchpath *wp, *wpt;
+		SLIST_FOREACH_SAFE(wp, &j->watchpaths, sle, wpt) {
+			(void)kevent_mod((uintptr_t)wp->fd, EVFILT_VNODE, EV_DELETE, 0, 0, NULL);
+			SLIST_REMOVE(&j->watchpaths, wp, watchpath, sle);
+			(void)close(wp->fd);
+			free(wp->path);
+			free(wp);
+		}
 	}
 	if (j->start_interval) {
 		runtime_del_weak_ref();
@@ -3070,12 +3097,114 @@ job_import_dictionary(job_t j, const char *key, launch_data_t value)
 	}
 }
 
+/* A5: QueueDirectories fires only when the directory is non-empty. */
+static bool
+watchpath_queue_nonempty(const char *path)
+{
+	DIR *d;
+	struct dirent *de;
+	bool nonempty = false;
+
+	d = opendir(path);
+	if (d == NULL)
+		return false;
+	while ((de = readdir(d)) != NULL) {
+		if (strcmp(de->d_name, ".") == 0 || strcmp(de->d_name, "..") == 0)
+			continue;
+		nonempty = true;
+		break;
+	}
+	closedir(d);
+	return nonempty;
+}
+
+static void
+watchpath_callback(void *obj, struct kevent *kev __unused)
+{
+	struct watchpath *wp = obj;
+
+	if (wp->queue_dir && !watchpath_queue_nonempty(wp->path))
+		return;
+	job_log(wp->j, LOG_DEBUG, "%s fired for %s",
+	    wp->queue_dir ? "QueueDirectories" : "WatchPaths", wp->path);
+	(void)job_dispatch(wp->j, true);
+}
+
+static void
+watchpath_setup(job_t j, const char *path, bool queue_dir)
+{
+	struct watchpath *wp;
+	struct stat sb;
+	int fd;
+
+	if (path == NULL || path[0] == '\0')
+		return;
+	if (stat(path, &sb) == -1) {
+		job_log(j, LOG_WARNING, "WatchPaths: stat(%s): %s", path, strerror(errno));
+		return;
+	}
+	if (queue_dir && !S_ISDIR(sb.st_mode)) {
+		job_log(j, LOG_WARNING, "QueueDirectories: %s is not a directory", path);
+		return;
+	}
+	fd = open(path, O_EVTONLY | O_CLOEXEC);
+	if (fd == -1) {
+		job_log(j, LOG_WARNING, "WatchPaths: open(%s): %s", path, strerror(errno));
+		return;
+	}
+	wp = calloc(1, sizeof(*wp));
+	if (wp == NULL) {
+		close(fd);
+		return;
+	}
+	wp->kq_callback = watchpath_callback;
+	wp->j = j;
+	wp->fd = fd;
+	wp->path = strdup(path);
+	wp->queue_dir = queue_dir;
+	if (wp->path == NULL) {
+		close(fd);
+		free(wp);
+		return;
+	}
+	SLIST_INSERT_HEAD(&j->watchpaths, wp, sle);
+	if (kevent_mod((uintptr_t)fd, EVFILT_VNODE, EV_ADD | EV_CLEAR,
+	    NOTE_WRITE | NOTE_ATTRIB | NOTE_DELETE | NOTE_RENAME | NOTE_LINK,
+	    0, wp) == -1) {
+		job_log(j, LOG_WARNING, "WatchPaths: kevent(%s): %s", path, strerror(errno));
+		SLIST_REMOVE(&j->watchpaths, wp, watchpath, sle);
+		close(fd);
+		free(wp->path);
+		free(wp);
+	}
+}
+
 void
 job_import_array(job_t j, const char *key, launch_data_t value)
 {
 	size_t i, value_cnt = launch_data_array_get_count(value);
 
 	switch (key[0]) {
+	case 'q':
+	case 'Q':
+		if (strcasecmp(key, LAUNCH_JOBKEY_QUEUEDIRECTORIES) == 0) {
+			for (i = 0; i < value_cnt; i++) {
+				launch_data_t e = launch_data_array_get_index(value, i);
+				if (launch_data_get_type(e) == LAUNCH_DATA_STRING)
+					watchpath_setup(j, launch_data_get_string(e), true);
+			}
+		}
+		break;
+	case 'w':
+	case 'W':
+		if (strcasecmp(key, LAUNCH_JOBKEY_WATCHPATHS) == 0) {
+			for (i = 0; i < value_cnt; i++) {
+				launch_data_t e = launch_data_array_get_index(value, i);
+				if (launch_data_get_type(e) == LAUNCH_DATA_STRING)
+					watchpath_setup(j, launch_data_get_string(e), false);
+			}
+		}
+		break;
 	case 'p':
 	case 'P':
 		if (strcasecmp(key, LAUNCH_JOBKEY_PROGRAMARGUMENTS) == 0) {
@@ -7838,6 +7967,35 @@ externalevent_setup(launch_data_t obj, const char *key, void *context)
 	 * the input is a launch_data_t.
 	 */
 	struct externalevent_iter_ctx *ctx = (struct externalevent_iter_ctx *)context;
+
+	/* A5: Apple's launchctl(8) distill_fsevents() rewrites WatchPaths and
+	 * QueueDirectories into LaunchEvents ("com.apple.fsevents.matching" /
+	 * "com.apple.launchd.WatchPaths"), which is what the core actually
+	 * receives.  ravyn has no fseventsd, so register kernel EVFILT_VNODE
+	 * watches directly from that same payload.  Cite: launchctl.c
+	 * distill_fsevents()/insert_event(); launchd.plist(5). */
+	if (ctx->sys && strcmp(ctx->sys->name, "com.apple.fsevents.matching") == 0 &&
+	    launch_data_get_type(obj) == LAUNCH_DATA_DICTIONARY) {
+		const char *which = NULL;
+		bool queue = false;
+		if (strcmp(key, "com.apple.launchd." LAUNCH_JOBKEY_WATCHPATHS) == 0) {
+			which = LAUNCH_JOBKEY_WATCHPATHS;
+		} else if (strcmp(key, "com.apple.launchd." LAUNCH_JOBKEY_QUEUEDIRECTORIES) == 0) {
+			which = LAUNCH_JOBKEY_QUEUEDIRECTORIES;
+			queue = true;
+		}
+		if (which != NULL) {
+			launch_data_t paths = launch_data_dict_lookup(obj, which);
+			if (paths && launch_data_get_type(paths) == LAUNCH_DATA_ARRAY) {
+				size_t i, n = launch_data_array_get_count(paths);
+				for (i = 0; i < n; i++) {
+					launch_data_t e = launch_data_array_get_index(paths, i);
+					if (launch_data_get_type(e) == LAUNCH_DATA_STRING)
+						watchpath_setup(ctx->j, launch_data_get_string(e), queue);
+				}
+			}
+		}
+	}
 
 	xpc_object_t xobj = ld2xpc(obj);
 	if (xobj) {
