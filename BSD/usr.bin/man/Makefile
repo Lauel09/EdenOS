@@ -1,7 +1,11 @@
 PACKAGE=	mandoc
 
 SCRIPTS= man.sh
-LINKS=	${BINDIR}/man ${BINDIR}/manpath
+# World install: man.sh dispatches on $0, so link all the front-ends to it.
+LINKS=	${BINDIR}/man.sh ${BINDIR}/man \
+        ${BINDIR}/man.sh ${BINDIR}/manpath \
+        ${BINDIR}/man.sh ${BINDIR}/apropos \
+        ${BINDIR}/man.sh ${BINDIR}/whatis
 
 MAN=	man.1 manpath.1 man.conf.5
 
