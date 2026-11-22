@@ -138,10 +138,20 @@
     memcpy(data, pixels, size); // FIXME: this is slooowwww
 }
 
-- (void)drawWithCursor:(O2Image *)cursor inRect:(O2Rect)rect {
+/* A0: stage the captured display into the overlay buffer, let the compositor
+ * draw the cursor into it, then present.  Previously this method baked in a
+ * scaled PNG cursor; that lost its 1px white outline and left a black arrow on
+ * a black desktop.  Drawing the cursor in WindowServer keeps it crisp and
+ * identical on captured and uncaptured displays. */
+- (O2ContextRef)cursorOverlayContext {
+    return ctx2;
+}
+
+- (void)beginCursorOverlay {
     O2ContextDrawImage(ctx2, NSMakeRect(0,0,width,height), [captureCtx surface]);
-    O2ContextSetBlendMode(ctx2, kCGBlendModeNormal);
-    O2ContextDrawImage(ctx2, rect, cursor);
+}
+
+- (void)presentCursorOverlay {
     memcpy(data, ctx2Pixels, size); // FIXME: this is slooowwww
 }
 
