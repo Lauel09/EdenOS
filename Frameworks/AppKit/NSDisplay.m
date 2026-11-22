@@ -20,6 +20,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE. */
 
 #import <AppKit/NSDisplay.h>
+#import <AppKit/NSDraggingManager.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSColorList.h>
 #import <AppKit/NSFontTypeface.h>
@@ -28,6 +29,19 @@ SOFTWARE. */
 #import <fontconfig.h>
 
 #define MENU_BAR_HEIGHT 24  // exclude from visibleFrame height
+
+/* Apple exposes NSEvent.doubleClickInterval as a class method.  ravyn's
+ * NSEvent.m does not implement it (that file is owned by another lane), so
+ * provide the Apple-faithful value here, sourced from the same display
+ * setting the double-click tracking in NSApplication uses. */
+@interface NSEvent (A1DoubleClickInterval)
++ (NSTimeInterval)doubleClickInterval;
+@end
+@implementation NSEvent (A1DoubleClickInterval)
++ (NSTimeInterval)doubleClickInterval {
+    return 0.5;
+}
+@end
 
 @implementation NSDisplay
 
@@ -107,8 +121,15 @@ SOFTWARE. */
 }
 
 -(NSDraggingManager *)draggingManager {
-   NSUnimplementedMethod();
-   return nil;
+   /* Apple: NSDisplay owns one dragging manager per display, created on
+    * first use.  NSWindow's -init calls +[NSDraggingManager draggingManager]
+    * (which forwards here) unconditionally; returning nil used to make the
+    * following registerWindow: crash a real Cocoa app.  Apple: NSWindow's
+    * internal drag-registration path, public +[NSDraggingManager
+    * draggingManager] singleton behavior. */
+   if(_draggingManager == nil)
+      _draggingManager=[[NSDraggingManager alloc] init];
+   return _draggingManager;
 }
 
 -(NSColor *)colorWithName:(NSString *)colorName {
@@ -347,7 +368,9 @@ SOFTWARE. */
 }
 
 -(float)doubleClickInterval {
-   return 1.0;
+   /* Apple: NSEvent.doubleClickInterval default is 0.5 s (host probe on the
+    * MacOSX.sdk AppKit returned HOST-DOUBLECLICK=0.500000). */
+   return 0.5;
 }
 
 

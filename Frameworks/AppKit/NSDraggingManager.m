@@ -8,7 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <AppKit/NSDraggingManager.h>
 #import <AppKit/NSDisplay.h>
-#import <AppKit/NSRaise.h>
+#import <Foundation/Foundation.h>
 
 @implementation NSDraggingManager
 
@@ -16,22 +16,39 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [[NSDisplay currentDisplay] draggingManager];
 }
 
+-init {
+   if((self=[super init]))
+      _registeredWindows=[NSMutableSet new];
+   return self;
+}
+
+-(void)dealloc {
+   [_registeredWindows release];
+   [super dealloc];
+}
+
+/* Apple: registration is bookkeeping only; a plain NSWindow passes dragTypes:
+ * nil and must not raise or crash.  Recording the window keeps the manager
+ * shaped like AppKit's per-display drag registry for later drag-session work.
+ * (Apple: NSWindow initWithContentRect: calls +[NSDraggingManager
+ * draggingManager] registerWindow:self dragTypes:nil.) */
 -(void)registerWindow:(NSWindow *)window dragTypes:(NSArray *)types {
-   NSInvalidAbstractInvocation();
+   if(window==nil)
+      return;
+   [_registeredWindows addObject:window];
 }
 
 -(void)unregisterWindow:(NSWindow *)window {
-   NSInvalidAbstractInvocation();
+   if(window!=nil)
+      [_registeredWindows removeObject:window];
 }
 
 -(id)localDraggingSource {
-   NSInvalidAbstractInvocation();
    return nil;
 }
 
-// Location is expected to be in the same window coordinate system as the event
 -(void)dragImage:(NSImage *)image at:(NSPoint)location offset:(NSSize)offset event:(NSEvent *)event pasteboard:(NSPasteboard *)pasteboard source:(id)source slideBack:(BOOL)slideBack {
-   NSInvalidAbstractInvocation();
+   /* No drag session yet: a no-op keeps callers alive. */
 }
 
 @end
