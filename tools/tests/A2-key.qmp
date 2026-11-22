@@ -44,4 +44,24 @@ sleep 0.15
 key-up a
 sleep 0.2
 key-up meta_l
+sleep 0.4
+
+# --- item 2: Ctrl+a (NSControlKeyMask) ---
+key ctrl_r
+sleep 0.2
+key a
+sleep 0.15
+key-up a
+sleep 0.2
+key-up ctrl_r
+sleep 0.4
+
+# --- item 2: Option+a (NSAlternateKeyMask) ---
+key alt_r
+sleep 0.2
+key a
+sleep 0.15
+key-up a
+sleep 0.2
+key-up alt_r
 sleep 3
