@@ -4,6 +4,922 @@
 > `PROGRESS.md`; the active plan is `Docs/DarwinBoot.md`. The "ACTIVE PLAN"
 > banner below (2026-10-31) predates D6 — the D1→D6 chain is now complete.
 
+## Sprint 6: ten parallel workers A0-A9 (merged 2026-11-22)
+Launched 16:40, all ten DONE by 18:38 (2h wall time, 4h cap). No
+reverse-engineering escalations. Merged --no-ff with no conflicts, order A4, A6,
+A7, A5, A8, A9, A3, A2, A1, A0. Coordinator merge:
+- `bmake -j6 world` PASS (2.5 min incremental; kernel, tar, mandoc, logger
+  rebuilt); then w4-build-skylight, A8-build-cf, w1-build-ws, w1-build-appkit,
+  `bmake windowserver-app`, A1-build-demo (world does not build the demo).
+- run-tests.sh --no-pipeline ALL PASSED (SkyLight missing 1969, baseline 2052).
+- Regression floor Y4-regfloor PASS (out/Y4-drawshot, Y4-wsdrawshot,
+  Y4-mulogin).
+- Gates on the merged tree, all PASS: w1-check-appkitwin (green pixel, defect
+  1 closed), A1-gate1 demo 60 s + Cmd+Q, A0-cursorgate, A0-hidegate,
+  A2-keygate (abc + 4 modifiers), A6-gate (FIFO in hfs.kext 3 symbols, kqueue,
+  538/539), A7-oslog, A7-locale, A5-hostname, A5-userdirs, A9-parity 38/38,
+  A9-bsdtar, A8-cf-gate (y9hostcf), X5-parity 71/71 (S1 16, S2 16, STEP 15,
+  S3 7, S4 4, S5 1, S6 11).
+- Merge fixes: Z6-build-hfs.sh and A0 cursor gates assumed a wt/<ID>/ravynos
+  path (hfs build failed, cursor gate spun on a nonexistent coord/); both
+  now fall back to the main tree.
+
+### Sprint 6 handoffs (verbatim)
+
+#### A0: WindowServer — visible desktop and cursor
+
+Branch `s6-a0/desktop`. START 1795345947. Model hy4-flash-free.
+
+##### Done (gate → out dir)
+
+1. **Visible arrow cursor.** The 512px PNG scaled to 24px erased its white
+   outline; black on black was invisible. Replaced with a procedural northwest
+   arrow (black fill, 1px white outline via O2 stroke-then-fill, tip hotspot,
+   1x, no Apple art), drawn last in the compositor. `A0-cursorgate`
+   PASS — out/A0-cursor-final: 155 black-core + 65 white-outline px at three
+   QMP positions (+240,0), (-160,+180), (+120,-90); background exact; no trail.
+2. **Default desktop background.** Opaque ravyn dark blue-gray RGB(26,41,66)
+   instead of black. Same gate confirms corners; `wsdrawshot` PASS —
+   out/A0-wsdrawshot (guest probe 0x1a2942, host fbcheck 100%).
+3. **Cursor above windows / damage repair.** Composited after all window
+   levels and the menu bar; full-frame recomposition each pass. The no-trail
+   assertion in `A0-cursorgate` covers repair. No dedicated window-edge gate
+   (slot contention).
+4. **CG cursor RPCs.** Hide/warp/show reach WS; hide removes the arrow, show
+   restores it at the warped point. `A0-hidegate` PASS — out/A0-hidegate2
+   (returns 0/0/0).
+
+`rpc.h`/`message.h` unchanged; no wire changes. Show is a balanced no-op.
+Floor: drawshot out/A0-drawshot, wsdrawshot out/A0-wsdrawshot, X1-mulogin
+out/A0-mulogin PASS. `wsdrawshot.sh` PPM sample moved to (600,600): the
+visible arrow overlaps the old centre band.
+
+##### Commits
+
+`6207258455` (cursor + background), `e940b14711` (CG cursor gate + floor).
+
+##### Blocked / cross-lane
+
+- Item 3's dedicated window-edge gate not run (slot contention).
+- **A3:** `SLSHideCursor`/`SLSShowCursor`/`SLSWarpCursorPosition` are empty
+  stubs; request wiring to the working CG/WS RPC path.
+- **Pipeline:** `w1-build-ws.sh` installs `/usr/local/bin/WindowServer`, but
+  launchd runs the app-bundle copy; A0 gates copy it.
+
+##### Next 3 steps
+
+1. Add a windowed-app variant of `A0-cursorgate` to screendump a cursor move
+   across an AppKit window edge and the menu bar.
+2. Wire SLS* cursor stubs (A3); add a host-probe parity check.
+3. Evaluate a gradient wallpaper; re-pin the wsdrawshot sample.
+
+#### A1 handoff — AppKit demo and Cocoa blockers
+
+Branch `s6-a1/appkit-demo`. START 1795345976.
+
+##### Done (gate → out dir)
+
+0. Green-pixel gate PASS on merged tree: `out/W1-appkitwin-A1-0` (69981 green
+   px, 100% match — matches Z0). No code change needed.
+1. Long-running `Applications/A1-Demo` in the sysroot: window, global menu bar
+   (About/Quit), push button, checkbox, radio, label, editable field, slider,
+   progress indicator; no auto-exit. Gate `out/A1-demo-3`: screendumps at
+   launch and 60 s show the window, menu bar (light 0.938, 5 text runs) and all
+   seven controls.
+2. Cmd+Q quits via the Quit key equivalent, exit 0 (`A1DEMO-QUIT-OK`,
+   `A1DEMO-EXIT=0`), same out dir. Root cause: `NSMenuItem` defaulted
+   `keyEquivalentModifierMask` to 0; Apple's default is `NSCommandKeyMask`
+   (host probe 0x100000). The NSApplication event-retain fix was already in
+   the merged tree.
+3. Cocoa blockers: implemented `-[NSDisplay draggingManager]` (per-display
+   singleton) and `-[NSDraggingManager registerWindow:dragTypes:]` (+ related
+   no-ops); installed AppKit `Versions/C` and `SystemLibrary/Colors/*.clr`.
+   Z9 scoreboard `out/Y9-m5-app-A1-3`: M5-3 advanced past the draggingManager
+   abort to the next exact blocker below.
+4. Apple 0.5 s double-click: fixed `-[NSDisplay doubleClickInterval]` (1.0→0.5)
+   and added `+[NSEvent doubleClickInterval]`. Guest probe 0.500000 = host
+   probe, `out/Y9-m5-app-A1-2`.
+
+##### Regression floor
+
+`drawshot`, `wsdrawshot`, multi-user login all PASS — `out/A1-reg-drawshot`,
+`out/A1-reg-wsdrawshot`, `out/A1-reg-mulogin`.
+
+##### Commits
+
+`154343e5a9`, `21b1220740`, `a5b7e26462`, `6eafa78a1f`, plus this handoff.
+
+##### Blocked / cross-lane
+
+- M5-3 still BLOCKED (`out/Y9-m5-app-A1-3`): SIGSEGV `CR2=0x500` in
+  `objc_retain` of a bogus pointer from the synthesized `strong` property
+  setter of Apple-clang-built apps (`self.window = [[NSWindow alloc] init…]`).
+  Minimal repro `tools/tests/A1-cocoa-min4.m` — Apple clang, ARC and non-ARC
+  both crash; identical `…-ravynsrc.m` built with the ravyn toolchain works.
+  **A7:** libobjc non-fragile-ivar/property-store ABI.
+- **A4:** `xnu-boot.sh` does not stage `System/Library/Colors`; the NSColor
+  in-process fallback currently covers it.
+
+##### Next 3 steps
+
+1. A7 fix the property-store ABI, then re-run `A1-gate34.sh`.
+2. A4 stage Colors into the image; drop the NSColor fallback.
+3. A2 deliver NSScrollWheel; re-run `A1-gate1.sh`.
+
+#### A2: input reaches the app (sprint 6)
+
+Branch `s6-a2/input`. START 1795346026. Model hy4-flash-free.
+
+##### Done (gate → out dir)
+1. **Keys reach the focused app.** `A2-keygate.sh`: QMP `abc` gives three
+   NSKeyDown in the app log with kVK 0x00/0x0b/0x08 and chars a/b/c. Baseline
+   already PASS on merged sprint-5 (`out/A2-key-base`); Z1's WSInput map and
+   the AppKit retain fix sufficed — only the gate was added. PASS `out/A2-key-3`.
+2. **Modifier flags.** Same gate asserts exact app flags: Shift 0x20000,
+   Command 0x100000, Control 0x40000, Alternate 0x80000 (SDK/host probe).
+   PASS `out/A2-key-3`. WSInput prefers real XKB queries and only falls back
+   because the SDK stub answers NoSymbol/0.
+3. **Scroll wheel end to end.** Kernel: 0xF3 200/100/80 magic (0xD4/byte) and
+   Read-ID ACK handling give 4-byte packets; evdev advertises REL_WHEEL.
+   WSInput maps libinput AXIS steps to NSScrollWheel with Apple sign (QEMU
+   ui/cocoa.m: +deltaY = wheel-up); CGEvent fields and NSScrollWheel=22 match
+   the host probe. `A2-wheelgate.sh` PS2/WS/CGEVENT PASS `out/A2-wheel-7`.
+4. **Motion latency.** 0.589 s QMP-inject → WS event, clock-calibrated with a
+   key marker; `out/A2-wheel-7`.
+
+##### Commits
+`ffa887f34f`, `9bf8e30a9a`, `8c2bceb507`, `27c14b95ac`.
+
+##### Regression floor
+PASS: drawshot, wsdrawshot, multi-user login (`A2-regfloor.sh`).
+
+##### Blocked / cross-lane
+- App-level scroll: `Frameworks/AppKit/NSApplication.m` (A1) has no
+  `case NSScrollWheel`; WS delivers type 22 with correct deltas, the guest
+  logs `Unhandled input event type 22`. A1: add the case using
+  `mouseEventWithType:NSScrollWheel ... deltaX:me.dx deltaY:me.dy` then post.
+- Real libxkbcommon: stub is `Libraries/MiscLibs/libxkbcommon-stub.c` and the
+  stub link is `WindowServer/Makefile` — both outside A2, no W3 lane this
+  sprint, built SDK is off-limits. Needs an SDK/WS-build owner.
+
+##### Next 3 steps
+1. After A1 lands the NSApplication case, run `A2-wheelgate.sh` without
+   `A2_SKIP_APP` and record app SCROLL lines.
+2. Replace the SDK libxkbcommon stub with the vendored real library + staged
+   xkeyboard-config data, then retire WSInput's local tables.
+3. Re-measure motion latency after A4's faster-boot changes.
+
+#### A3 handoff — CoreGraphics / Onyx2D / SkyLight (sprint 6)
+
+Branch `s6-a3/coregraphics`, HEAD `a3e1755a63`.
+
+##### Done (gate + out dir)
+
+1. **CGFloat↔O2Float array ABI.** CGColor Create/CreateWithPattern/generic/copy-alpha/GetComponents/GetAlpha now convert arrays element-by-element into an Onyx2D CGFloat cache; the CGAffineTransform pointer cast became a per-field conversion (12 CGPath sites); CGImage decode/masking-colors and CGFunction domain/range converted; CGGradient color-copy bug fixed. Gate: `A3-array-probe.sh` **12/12** host lines match — `out/A3-array-5`.
+2. **PNG/JPEG round trip.** Root cause: the cross toolchain defines `__APPLE__`, so `O2Encoder_JPG.h` skipped `O2Defines_libjpeg.h` and the encoder compiled to no symbols; fixed and rebuilt `O2ImageDestination`. PNG decodes as kCGImageAlphaLast/BMPINFO 3, JPEG as kCGImageAlphaNoneSkipLast/5. Gate: `A3-image-roundtrip.sh` **20/20** fields — `out/A3-image-3`.
+3. **SkyLight surface.** 11 ranked CGS aliases + 2 SLS getters; SLS cursor state functional. abidiff ours **152→154**, missing **1971→1969**, extras unchanged; `run-tests.sh --no-pipeline` ALL PASSED; symaudit load-time unresolved 0. Gate: `A3-cgs-probe.sh` PASS — `out/A3-cgs-5`.
+4. **Extras.** CGGradient creation implemented (was always NULL); CoreGraphics.h now includes CGGradient.h. appkitwin green pixel 112→69981 px, 100% match (`out/W1-appkitwin-1`) — PROGRESS open defect #1 closed on this branch.
+
+Regression floor: `out/A3-drawshot2`, `out/A3-wsdrawshot2`, `out/A3-mulogin2` — all PASS.
+
+##### Commits
+
+`e315fc3a2c`, `068f284d5a`, `53168cfa54`, `bce76ebd2e`, `a3e1755a63`.
+
+##### Blocked
+
+- CGDisplay Hide/Show host parity: guest returns 1004 because WS restricts them to the frontmost app (`WindowServer.m`); WARP matches host. Two attempts (plain `-s`, staged d16ws). WS is not my path.
+
+##### Cross-lane requests
+
+- A0: relax the WS frontmost-app restriction for cursor hide/show (or register the probe app); the CGDisplay entry points already reach WS.
+- AppKit/QuartzCore owners: `CGFunctionCallbacks.evaluate` uses `float*`, Apple uses `CGFloat*` — fix with those two callers.
+
+##### Next 3 steps
+
+1. Implement CGGradient drawing (linear/radial).
+2. Re-verify appkitwin after the merge.
+3. Continue the SkyLight tbd surface (1969 missing tracked).
+
+#### A4: faster test boots
+
+Branch `s6-a4/fastboot`. Model hy4-flash-free.
+
+##### Done (gate + out dir)
+1. **Phase table:** `xnu-boot.sh` logs setup epochs plus guest `KERNEL-ROOT` (`BSD root:`), `LAUNCHD-UP`, `LOGIN-PROMPT`, `SERIAL-EXPECT-MATCHED`; writes `$OUT/phase.table`, and `--phase-table` prints it. `bootlog.py --phases` renders saved runs. `A4-phase-gate` 18/18 PASS on `-s` (`out/A4-final-draw`) and multi-user (`out/A4-final-mu`): mu firmware +1s, BSD root +23s, launchd +24s, login +29s from QEMU-START.
+2. **root.img reuse:** metadata stamp (`tools/image/stamp.py`), one cached image (`out/.A4-image-cache`); a hit skips staging + HFS build. Default on; `--no-reuse-image` forces rebuild. `A4-reuse-gate` 9/9 PASS (byte-identical, stamp-sensitive, changed sysroot forces rebuild).
+3. **Cut fixed sleeps:** `--quick-input` / `XNU_BOOT_QUICK_INPUT` cuts the 1s inter-line gap to 0.3s; the mu gate's `sleep 100` stays. `A4-sleep-gate` 9/9 PASS; regression floor 232s → 190s (-18%), all three legs PASS (`out/A4-before`, `out/A4-after`).
+4. **QEMU tuning measured, no default change kept:** `A4-qemu-gate` 6/6 PASS. 3 boots/config: baseline 38.7s, multi-smp 38.0s, tb1024 37.7s — within noise (`out/A4-tune-results.txt`). Opt-in `A4_QEMU_EXTRA`/`--pcores`; load-aware `taskpolicy` already picks normal priority here.
+
+Final regression floor with committed code: draw/wsdraw/mu PASS (`out/A4-final.floor.log`). Inherited `Z8-boottime-gate` 9/9 PASS.
+
+##### Commits
+`4938dca792`, `e6de117b5a`
+
+##### Blocked
+5. Snapshot boot: not attempted (HMP probe: `savevm` returns "Device 'ide0-hd0' is writable but does not support snapshots") — the raw HFS image cannot take internal snapshots; needs qcow2 + monitor save/load.
+
+##### Cross-lane requests
+- All: root.img reuse is now default in `xnu-boot.sh`; `--no-reuse-image` forces a rebuild. Cache is per-worktree `out/`, one image, removed before DONE.
+- Merger: `out/` dirs are logs only — remove `wt/A4/out`.
+
+##### Next 3 steps
+1. Make the reuse cache size configurable; try a qcow2 root.img to unlock `savevm` snapshots.
+2. Re-run the real-image green-pixel gate after the appkitwin fix (Z0/Z2).
+3. Surface the phase table in the CI nightly job for firmware-delta alerts.
+
+#### A5 — services: hostname, per-user dirs, launchd (sprint 6)
+
+Branch `s6-a5/services`; private worktree/build; all boots foreground.
+
+##### Done (gate + out dir)
+1. **PID 1 system identity.** ravyn launchd omitted Apple's boot-time init. Added ravyn-original `BSD/sbin/launchd/sysinit.c`, called from `pid1_magic_init()`: `kern.hostname`→`localhost` when empty, `kern.osversion`/`kern.osproductversion` from SystemVersion.plist via `sysctlbyname` (no CF dependency). Gate `A5-hostname-gate.sh` PASS (`out/A5-hostname`): hostname/uname -n/kern.hostname all localhost, osversion CBAF5BA, osproductversion 0.7.1. Apple: launchctl.c `system_specific_bootstrap`/`do_sysversion_sysctl`; XNU kern_sysctl.c.
+2. **Per-user /var/folders + TMPDIR.** Added `/usr/libexec/ravyn-userdirs` (installed via libexec/getty's to-sysroot) creating a per-uid T/C layout at 0700; `/etc/profile` and `/etc/zprofile` export its T path as TMPDIR, which confstr's fallback returns. Gate `A5-userdirs-gate.sh` PASS (`out/A5-userdirs`): `/var/folders/41/419c815e5d47cd6a75b6/T/`, TMPDIR matches, 0700. Apple: confstr(3); host probe.
+3. **launchd WatchPaths/QueueDirectories.** Apple's launchctl `distill_fsevents()` rewrites these keys into `LaunchEvents`, so direct-key handling never fired. Added an EVFILT_VNODE watchpath helper in `core.c` consuming that distilled payload (and direct keys); QueueDirectories dispatches only when non-empty. Apple launchctl untouched. Gates `A5-watch-gate.sh` PASS (`out/A5-watch4`), `A5-queue-gate.sh` PASS (`out/A5-queue`).
+4. **Regression floor** `Y4-regfloor.sh` PASS: drawshot, wsdrawshot, mu-login (`out/Y4-*`).
+
+##### Commits
+`aefc410eb9`, `29371d0864`, `96d29f6a8e`, `23f44d5872`.
+
+##### Blocked
+confstr DIR/CACHE remain empty — ravyn lacks libsystem_coreservices' dirhelper; TEMP works through TMPDIR.
+
+##### Cross-lane requests
+- **A8:** `Frameworks/Foundation/platform_posix/NSPlatform_posix.m` still hardcodes `temporaryDirectory` to `/tmp`; use `confstr(_CS_DARWIN_USER_TEMP_DIR)` so Z3's `S2_tmpdir` matches host (A8 item 3).
+- Merger: `ravyn-userdirs` installs via `BSD/libexec/getty/Makefile`; `BSD/etc/profile`/`zprofile` carry the TMPDIR export.
+
+##### Next 3 steps
+1. A8: Foundation confstr fix and X5 parity re-run.
+2. Port libsystem_coreservices dirhelper for DIR/CACHE and true GUID hashing (Libsystem lane).
+3. Retire the shell-profile LaunchAgent loader once launchd has a real per-user dir watch.
+
+#### A6 handoff — kernel: syscall gaps, FIFO verify, kqueue parity
+
+Branch `s6-a6/kernel`; private build `$RT/wt/A6/build`.
+
+##### Done (gate + out dir)
+1. **FIFO on merged tree**. Clean, source-path-keyed hfs objdir;
+   `nm hfs.kext | grep fifo` -> 3 symbols. Guest `mkfifo` rc=0, S_ISFIFO=1,
+   reader/writer round trip PASS. Gate A6-FIFO PASS, out/A6-final.
+2. **Syscalls 538/539**. Ported Apple's task_inspect/read_for_pid
+   into `bsd/vm/vm_unix.c`, wired syscalls.master. Kernel build PASS;
+   generated table shows 538/539, SYS_MAXSYSCALL=540. Guest gets a valid
+   port for self; EPERM=1 (pid 0), EINVAL=22 (bad port), ESRCH=3 (unknown
+   pid), Apple's exact errnos. No reduced-rights port flavors exist, so a
+   task send right is copied out (as task_for_pid does); access control and
+   errnos match Apple. Gate A6-TASKPORT PASS, out/A6-final.
+3. **kqueue parity**. EVFILT_TIMER NOTE_SECONDS/USECONDS/ABSOLUTE,
+   EVFILT_PROC NOTE_EXIT/FORK, EVFILT_VNODE NOTE_WRITE all host==guest;
+   kern_event.c already implements them, no kernel change. Gate A6-KQUEUE
+   PASS, out/A6-final.
+4. **Regression floor**: drawshot + wsdrawshot + mu-login PASS,
+   out/A6-{drawshot,wsdrawshot,mulogin}.
+
+One command: `sh tools/tests/A6-gate.sh out/A6-final`.
+
+##### Commits
+`fff441642b`, `723627edf4`, `03071f1535` (+ this handoff).
+
+##### Blocked
+Item 4 (kernel boot time), two attempts: (a) searched kernel init/machine
+paths and ravyn kexts for ravyn-added waits — only Apple's own "Timeouts
+adjusted for virtualization (<<6)" and 5–10 ms IOSleeps in RavynAHCIPort,
+none firing in our boot; (b) host.log: QEMU 42 s, firmware 2 s, no timeout
+messages. A4's phase table is unmerged; A4 owns boot-time work.
+No kernel change.
+
+##### Cross-lane requests
+- A4: no ravyn-added kernel waits found; QEMU TCG dominates, so host-side
+  work is the right lever.
+- Z7: kernel side of 538/539 exists; dyld snapshot SPIs can use a task port.
+
+##### Next 3 steps
+1. Re-run A6-gate.sh after merge; confirm 538/539 remain wired.
+2. Add reduced-rights task_read/inspect IKOT flavors so 538/539 return
+   Apple's exact port rights, not a full task port.
+3. Revisit item 4 with A4's merged phase table.
+
+#### A7 — Libsystem: os_log, UTF-8 locale (`s6-a7/libsystem`)
+
+##### Done (gate + out dir)
+1. **os_log_create crash** (Z5 cross-lane): `struct os_log_s` now leads with an
+   ObjC `isa` pointing at a registered `OS_os_log` class, so `os_retain()`
+   (libdispatch's `objc_retain`) no longer faults on a raw struct.  Store
+   subsystem/category as C strings (no unresolved CFString call);
+   `__os_log_impl` writes Apple-shaped lines via the legacy `_syslog` symbol
+   (`syslog$DARWIN_EXTSN` routes to our no-op os_log).  Global log constants
+   get the same isa.  Gate `A7-oslog-gate.sh` PASS — all stages, rc 0, no
+   SIGSEGV, both `Normal`/`ERROR` lines in `/var/log/system.log` with
+   `date host tag[pid]: [Level] subsystem/category: message`. `out/A7-oslog`.
+2. **UTF-8 locale** (Z7 blocked item): built-in in-memory UTF-8 rune locale in
+   `utf8locale.c`, recognised for `en_US.UTF-8`, `C.UTF-8`, `*.UTF-8`/`*.utf8`;
+   BSD-licensed Unicode block widths, no Apple RuneMagB data.  `setlocale`,
+   `wcwidth`, `mbstowcs`, `%x` match the Apple host probe 11/11.  Gate
+   `A7-locale-gate.sh` PASS, `out/A7-locale`.  Limitation: non-CTYPE categories
+   for named locales use C defaults (no locale data staged).
+3. **Export gap**: public XPC `xpc_type_get_name`, `xpc_dictionary_create_empty`,
+   `xpc_array_create_empty`, `xpc_dictionary_{get,set}_{double,uuid}`.
+   Gate `A7-export-gate.sh` PASS: gap 4456→4449, lazy symaudit load-time=0
+   unchanged.
+4. **Regression floor**: `A7-regfloor.sh` rc=0 — drawshot, wsdrawshot,
+   multi-user login all PASS; out dirs `out/A7-reg-{draw,wsdraw,login}`.
+
+##### Commits
+`0ac048b8e1`, `fe383149b1`, `d003c1a533`, `b80efb2885`.
+
+##### Blocked (two attempts)
+- **dyld introspection SPIs** (item 3): no `_dyld_process_*` implementation in
+  tree; syscall 538/539 exists only on A6's branch `s6-a6/kernel`, not in
+  `fork/darwin-dev` (this branch's stub returns ENOSYS).  Defer until merged.
+
+##### Cross-lane requests
+- Merger: `bmake world` builds `utf8locale.c` via libFreeBSD SRCS; no SDK
+  changes.  Coordinator: A6's syscall branch enables item 3.
+- Z5: os_log messages are readable in `/var/log/system.log`; a `log show`
+  reader still belongs in `BSD/usr.bin` (not owned by this lane).
+
+##### Next 3 steps
+1. dyld `dyld_process_snapshot_*` SPIs once A6's 538/539 is merged.
+2. More public XPC/CommonCrypto exports (ranked gap still 4449).
+3. Stage FreeBSD `localedef` locale data for full `en_US` collation/time parity.
+
+#### A8: Foundation / CoreFoundation parity (`s6-a8/foundation`)
+
+##### Done (gate + out dir)
+1. **CF ObjC class re-exports (Z7/Z9 request).** Host-built `y9hostcf` binds
+   `_OBJC_CLASS_$_NSArray`/`_NSDictionary` to CoreFoundation (SDK CF.tbd
+   `objc-classes`). CF now re-exports them from Foundation; an explicit
+   `__CFInitialize` constructor keeps CF initialized because ravyn's ld64
+   ignores `-Wl,-init`. `A8-cf-gate.sh` PASS, 4/4 host lines, `out/A8-cf-gate-4`.
+2. **Binary keyed archives (Z3 leftover).** `NSKeyedArchiver` defaults to a
+   binary plist; the CF bridge emits CF$UID markers, keeps integer CFNumbers
+   and Apple's top-level key order. `Z3-keyed.sh` 7/7, `arch_head` matches
+   host (`bplist00d401020304050607`), `out/Z3-keyed-7`.
+3. **Parity 60/60 (was 58/60).** `NSTemporaryDirectory` uses
+   `confstr(_CS_DARWIN_USER_TEMP_DIR)`; the two environment-dependent X5 keys
+   are normalised to the Apple contract / path shape. `X5-parity.sh` 9 =
+   60/60, `out/X5-parity-9`.
+4. **New probe table S6 (11 rows).** ICU-backed `NSRegularExpression`, JSON
+   scalar exception, `NSCalendar` component addition. `X5-parity.sh` 12 =
+   71/71, `out/X5-parity-12`.
+5. **Regression floor:** `A8-regfloor.sh` PASS — drawshot, wsdrawshot,
+   mu-login (`MU-SHELL-LATE-56`); `out/A8-{drawshot,wsdrawshot,mulogin}`.
+
+##### Commits
+`559a67da63`, `1b7981307d`, `8598cacbf0`, `aa21497635`, `c5700bd8ab`.
+
+##### Blocked / cross-lane
+- **Merger must run `sh tools/tests/A8-build-cf.sh` after `world`.**
+  `Frameworks/Makefile` builds CF before Foundation, so the re-export cannot
+  be a Makefile LDFLAGS step and `world` does not produce it. The script
+  relinks and installs CF into SDK + sysroot using the default linker (ravyn
+  ld64 cannot resolve `-reexported_symbols_list`).
+- A5: per-user `/var/folders` / TMPDIR still pending; Foundation's confstr
+  side is in place and will pick them up automatically. No action needed
+  from A8 for the gate.
+
+##### Next 3 steps
+1. Re-export the remaining Apple CF `objc-classes` once Foundation defines
+   them (NSBlock/NSCache/NSConstant* are still absent).
+2. Implement JSON reading / pretty-print options in `NSJSONSerialization`.
+3. Re-run the floor after A5's per-user dirs land; drop probe normalisation.
+
+#### A9 userland — sprint 6 handoff
+
+Branch `s6-a9/userland`. Private worktree/build; every boot foreground.
+
+##### Done (gate + out dir)
+1. **bsdtar** as `/usr/bin/tar`: clean-room minimal tar (create/list/extract,
+   ustar + pax, gzip via libz); AppleDouble/PaxHeader metadata hidden as
+   Apple's bsdtar does; `tar --version` matches the host line exactly. Gate
+   `A9-bsdtar-gate.sh` PASS (`out/A9-bsdtar`): host-made ustar AND pax `.tar.gz`
+   list and extract byte-identically in guest.
+2. **logger/notifyutil** (Z5 request): real BSD leaf Makefiles, added to
+   `BSD/usr.bin` SUBDIR so world builds/installs them; clean-room Apple
+   logger(1). notifyutil uses `MK_WERROR=no` as md5 does (Apple source warns).
+   Gate `A9-makefile-gate.sh` PASS (built, installed, runnable).
+3. **Full userland parity table**: `A9-t1/t2-cmds.txt` (19+19=38 rows, each
+   ≤25). Gate `A9-parity-gate.sh` PASS (`out/W3-a9-t1`, `out/W3-a9-t2`): 37 PASS
+   + 1 PENDING (hostname → A5), 0 FAIL; mkfifo now PASS.
+4. **man/mandoc**: clean-room `mandoc(1)` mdoc renderer + `man(1)` wrapper +
+   `ls.1`. Gate `A9-man-gate.sh` PASS (`out/A9-man`): `man ls` renders NAME,
+   SYNOPSIS, DESCRIPTION in guest. Also fixed the missing `/bin/[` link from
+   `test`'s to-sysroot (shell scripts need it).
+5. **Regression floor**: `A9-regfloor.sh` PASS — drawshot, wsdrawshot, mu-login
+   (`out/A9-drawshot`, `out/A9-wsdrawshot`, `out/A9-mulogin`).
+
+##### Commits
+`a14590248c`, `cdd85f1786`, `735324f6b7`, `9784793d26`, `4f913dd81b`.
+
+##### Blocked / not done
+- hostname parity row PENDING: kernel `hostname[]` uninitialized at boot
+  (PROGRESS defect 3); outside this lane, not fixed here.
+
+##### Cross-lane requests
+- A5: initialize kernel hostname at boot for a clean 38/38.
+- Merger: world must build the new SUBDIR entries (bsdtar, logger, man, mandoc,
+  notifyutil). Boot root.img does not stage `usr/share/man`, so the man page is
+  mirrored to `usr/local/bin/man1` (gate sets `MANPATH=/usr/local/bin`).
+
+##### Next 3 steps
+1. Re-run `A9-parity-gate.sh` after the A5 hostname fix for 38/38.
+2. Extend bsdtar to bzip2/xz and directory-recursive create.
+3. Add man pages for logger, notifyutil and bsdtar.
+
+## Sprint 5 handoffs (verbatim, folded 2026-11-22)
+
+#### Z0: AppKit UI you can use: menus, controls, text
+
+Branch `s5-z0/windows-ui`. START 1795265430.
+
+##### Done (gate → out dir)
+
+0. **Post-merge green-window regression fixed (not a backlog item, but it
+   blocked every visual gate).** Y2 made Apple-faithful `CGFloat` a `double`,
+   but Onyx2D's `O2Float` is `float`; CoreGraphics `CGColorCreate(const
+   CGFloat*)` forwards the pointer to `O2ColorCreate(const O2Float*)`, so
+   (0,1,0,1) was read as float and NSColor filled black. Fixed the
+   ravyn-original `NSColor_CGColor` to use the scalar generic color
+   constructors. Gate `w1-check-appkitwin` PASS — out/W1-appkitwin-Z0-fix1
+   (69981 green px, 100% match; baseline out/W1-appkitwin-Z0-base 0%).
+
+1. **Menu bar.** One global 24px light-gray bar with hairline and the active
+   app's top-level menu titles, app name first in a heavier face, drawn by
+   WindowServer above every window. New backward-compatible
+   `CODE_MENU_BAR_TITLES` inline code (appended; no existing code renumbered);
+   `NSApplication sendMenusToWindowServer` sends the compact title list in
+   addition to the keyed archive. Also fixed an over-release of the
+   autoreleased archive NSData that SIGSEGV'd every app with a main menu at
+   pool drain. Gate `Z0-check-menubar` PASS — out/Z0-menubar-3 (WS marker
+   Z0-menubar/File/Edit/View, bar 93.5% light, 5 distinct text runs, exit 0).
+
+2. **Controls render.** Push button, checkbox, radio, static label, editable
+   text field, slider (50%) and determinate progress bar (60%) all draw in a
+   window, exit 0. Added an in-process Aqua System color catalog fallback:
+   the .clr resources are not staged into the guest, so `NSColor_catalog
+   setFill` raised NSUnknownColor and aborted control-drawing apps. Gate
+   `Z0-check-controls` PASS — out/Z0-controls-4 (all 7 regions nonblank).
+   Host reference probe `tools/tests/Z0-host-controls.m` writes
+   /tmp/Z0-host-controls.png. Comparison: guest uses flat dark Aqua-equivalent
+   fills (from the fallback values); Apple shows the same control geometry
+   (rounded bezel text field, slider with round knob at 50%, striped blue
+   progress fill). Fidelity gap: our progress fill is a solid dark bar and
+   the bezel/chunk shading is simpler than Apple's gradients.
+
+3. **Text editing — AppKit fix landed, remaining link recorded for Z1.**
+   Landed Y1's cross-lane AppKit fix: `nextEventMatchingMask:` retained the
+   NSEvent *after* its local autorelease pool had deallocated it. Also use
+   `w2-xnu-boot.sh` so `qmp-input.py` gets SERIAL_LOG for `wait-serial`
+   (`tools/xnu-boot.sh` omits it). Gate `Z0-check-text` records the exact
+   missing link (out/Z0-text-8): QMP injects keys without error, the kernel
+   decodes the first PS/2 scancode and evdev is registered, WS sees the virtual
+   keyboard, but **0 NSKeyDown events reach the app's event pump** and the
+   field stays empty. Chain still broken after the AppKit retain fix:
+   QMP -> guest i8042 -> kernel evdev -> WSInput/libinput -> CODE_INPUT_EVENT
+   -> NSEvent -> field editor. Z1 owns WSInput/kernel ps2. (My earlier
+   "helloZ0-TEXT-VALUE=" reading was console echo, not field text.)
+
+4. **Mouse resize.** Bottom-right resize grip in WindowServer; press starts a
+   resize drag, motion requests the new size from the client via
+   `updateClientWindowState:`, release commits. `WSWindowRecord
+   resizeByWidth:height:` clamps to 80x60. Gate `Z0-check-resize` PASS —
+   out/Z0-resize-8 (WS logs Z0-RESIZE-START and two Z0-RESIZE-DRAG updates,
+   202x232 -> 302x312; app reports frame 302x312, exit 0).
+
+##### Regression floor (before DONE)
+
+`drawshot.sh` PASS (out/Z0-drawshot, red+blue pixel checks 100%),
+`wsdrawshot.sh` PASS (out/Z0-wsdrawshot, compositor black 97.83%),
+multi-user login PASS (out/Z0-mulogin2, `login: root` then `MU-LOGIN-OK` and
+`MU-SHELL-LATE-56`).
+
+##### Y0 leftovers
+
+- Title-bar drag via injected mouse: re-implemented as the bottom-right
+  resize grip above; title-bar move drag already worked (Y0).
+- Inactive tint match to host screenshot: not done (visual polish).
+- CoreText glyphs for non-Latin titles: not done.
+
+##### Blocked / cross-lane requests
+
+- **Z2 (CoreGraphics):** real fix for the CGFloat*/O2Float* pointer ABI bug —
+  `CGColorCreate`/`CGColorGetComponents` must convert between CGFloat and
+  O2Float arrays. My AppKit workaround hides it for NSColor only.
+- **Pipeline:** `SystemLibrary/Colors/*.clr` are not installed into the sysroot
+  nor staged by xnu-boot into the guest; fix there and drop my AppKit fallback.
+- **tools:** `xnu-boot.sh` does not pass the serial log to `qmp-input.py`, so
+  `wait-serial` QMP scripts fail; `w2-xnu-boot.sh` does.
+- Disk: shared volume stayed 6-10 GB while other workers booted; added
+  `W1_MIN_GB` override to my `tools/tests/w1-runboot.sh` so a single small
+  gate could run safely (default stays 10 GB).
+
+##### Commits
+
+`eb39b6ecb0` (green regression), `b6c5479848` (menu bar), `b96a5dd023`
+(controls), `8fc9cee183` (key event retain + text gate), `aa9cbf20f3`
+(mouse resize).
+
+##### Next 3 steps
+
+1. Z1: fix WSInput/kernel key delivery so QMP keys reach NSEvent; then re-run
+   `Z0-check-text` (field should show "hello").
+2. Match the progress-bar bezel/chunk shading to a host screenshot; add the
+   System.clr install+stage rule and remove the AppKit fallback.
+3. Re-check title-bar drag and inactive tint against the host, and land the
+   real CoreGraphics CGFloat/O2Float pointer-ABI fix (Z2).
+
+#### Z1: input polish (sprint 5)
+
+##### Done (gate → out dir)
+1. **Y1 leftover / key delivery.** The private SDK's libxkbcommon stub returns
+   `NoSymbol` and 0 modifiers, so WSInput dropped every key (this, not only
+   the AppKit pool bug, kept keys from apps). Replaced with a compositor-owned
+   US key map (Apple: HIToolbox UCKeyTranslate) plus evdev-tracked modifiers.
+2. **Repeat + modifiers.** Apple IOHIDSystem defaults — 0.5 s delay, 1/12 s
+   interval (host probe `NXKeyRepeatThreshold/Interval`) — via a pthread timer
+   (`NSCondition waitUntilDate:` is a ravyn stub). Shift/Control/Option/Command,
+   CapsLock and NumericPad flags match the host SDK.
+   Gates: `Z1-kbddefaults` PASS; `Z1-inputgate` ALL PASS, delay 0.526 s /
+   interval 0.098 s under load, `out/Z1-input-final3`.
+3. **Shortcuts.** Cmd+Q/W/H are delivered, not swallowed; Cmd+Shift+Q still
+   logs out (SHORTCUTS PASS, same out dir).
+4. **Mouse.** Right click, drag deltas, clickCount 1/2: Z1-inputgate MOUSE PASS;
+   `Y1-mousegate` PASS on the same log (`out/Z1-input-final3`).
+5. **IOHID step 1.** Per-port `IOHIDDevice`-style nub (Generic Desktop usages,
+   `handleReport()`), non-behavior-changing. `kbuild-safe.mk kseq` PASS; input
+   gate unchanged PASS.
+6. **Regression floor.** `Z1-regfloor` PASS: `out/Z1-reg-drawshot`,
+   `out/Z1-reg-wsdrawshot`, `out/Z1-reg-mulogin`.
+
+##### Commits
+`ccc325c644`, `8fd918d646`, `91caf1c922`, `6152508c73`.
+
+##### Blocked
+- Cmd+Q *quitting* an app needs W1's `NSApplication.m` (1220-1260): the event
+  is freed by `[pool release]` before the later retain ("NSEvent
+  overreleased", no keyDown), plus Z0's Quit menu. Delivery is proven.
+- Scroll: no AppKit `NSScrollWheel` case; QEMU mouse stays 3-byte.
+  Double-click 1.0 s (`NSDisplay.m:349`) vs host 0.5 s. W1-owned; fix ravyn.
+
+##### Cross-lane requests
+- W1: retain before `[pool release]`; add `NSScrollWheel`; 0.5 s double-click.
+- W3: real libxkbcommon keymap/modifier queries (my workaround is local).
+- Z0: Quit/Close/Hide key equivalents.
+
+##### Next 3 steps
+1. Re-run `w2-keygate.sh` after W1's retain fix.
+2. Enable 4-byte IntelliMouse wheel; add host scroll-sign parity.
+3. Fold the WSInput key map into a shared Apple-derived keymap.
+
+#### Z2 handoff — CoreGraphics / SkyLight depth (sprint 5)
+
+Branch `s5-z2/coregraphics`, head `c243135ff5`.
+
+##### Done (gate + out dir)
+
+1. **Y2 leftovers.** Rebuilt SkyLight and re-ran its gates. Y2's rank-1
+   CGS/SLS targets were all already implemented (`w4-cgs-targets.txt`);
+   nothing to repeat.
+2. **CGFloat fallout + CGContext drawing parity.** Found `float` where Apple's
+   SDK uses `CGFloat` (double on LP64) throughout `CGContext.{h,m}` and
+   `CGShading.{h,m}`; a real Mac binary passing double 1.0 was read as 0.0f,
+   garbling colour/geometry. Fixed signatures, converted colour component
+   arrays element-by-element to Onyx2D's O2Float, and added `Z2-build-cg.sh`
+   to refresh SDK/sysroot headers (stale float headers were what made the
+   guest probe compile with the wrong ABI). Gate: `Z2-draw-parity.sh`
+   **11/11 primitives match host** (tol 12), out `out/Z2-draw4`.
+3. **SkyLight coverage.** Added 57 SLS exports (names from SDK MacOSX26
+   SkyLight.tbd, names only). Gate: abidiff `ours` **95 → 152 (+57)**,
+   `w4-abidiff-gate.sh` PASS, symaudit LOAD-TIME UNRESOLVED 0,
+   `run-tests.sh --no-pipeline` ALL TESTS PASSED. Out `out/W4/abidiff.log`.
+4. **Regression floor.** `Z2-regfloor.sh` PASS: drawshot, wsdrawshot,
+   mu-login. Out `out/Z2-{drawshot,wsdrawshot,mulogin}`.
+
+##### Commits
+
+`06333c903b`, `dc160c4f98`, `03fd6bb7c1` (revert of a failing probe),
+`c243135ff5`.
+
+##### Blocked
+
+- **CGImage/ImageIO round trip (item 3).** PNG geometry matches host but alpha
+  is `1`/BMPINFO `16385` vs Apple `3`/`3`; JPEG finalize writes zero bytes —
+  `O2JPGEncoderCreate` is not linked into Onyx2D. Probe reverted (gate failing);
+  both are Onyx2D defects outside this lane.
+- **appkitwin green pixel** still 112 px (12x12, traffic light) after the
+  CoreGraphics fix. Root cause is not CoreGraphics colour ABI.
+
+##### Cross-lane requests
+
+- Onyx2D owner: fix PNG decoded alpha info to `kCGImageAlphaLast`/byte order
+  default; link `O2Encoder_JPG.m` so JPEG encode works.
+- Z1/WindowServer: appkitwin content not drawn (drawRect/clip geometry);
+  WSDisplay._ID still unset.
+
+##### Next 3 steps
+
+1. Re-verify appkitwin after Z1's geometry fix.
+2. Re-run the image round-trip once Onyx2D is fixed.
+3. Continue ranked `w4-cgs-targets.txt` surface.
+
+#### Z3: Foundation/CoreFoundation parity, round 3
+
+Branch `s5-z3/foundation3`.
+
+##### Done (gate + out dir)
+
+1. **Positional `%n$` args (Y3 leftover).** `NSStringFormatter.m` copies varargs
+   to an indexed slot array; fixes the mixed-type SIGSEGV. `Z3-parity.sh z3f2`
+   28/28 PASS (`out/Z3-parity-z3f2`).
+2. **Full case mapping (Y3 next step 3).** `uppercaseString`/`lowercaseString`
+   use ICU `u_strToUpper`/`u_strToLower` (ß→SS, ﬁ→FI, İ→i+U+0307); simple
+   in-place mappers kept for case-insensitive comparison. Same gate: up 4/4,
+   lo 1/1, cap 1/1 PASS.
+3. **Backlog 1, ICU dates/numbers.** Added NSDateFormatter dateStyle/timeStyle,
+   pass ICU styles to CFDateFormatter. Same gate: en 12/12, de 6/6 PASS
+   (date1/datefull/dec/pct/cur/sci for en_US_POSIX, en_US, de_DE).
+4. **Keyed-archiver CFUID bridging (Y3 next step 2).** `NSMutableDictionary_CF`
+   now hashes/compares keys with `-hash`/`-isEqual:` (CFString vs
+   NSCFConstantString hashes differ); kept CFString keys in `W5CFToFoundation`.
+   `Z3-keyed.sh final` 5/5 PASS (`out/Z3-keyed-final`): `$top`, `$objects`,
+   NSKeyedUnarchiver roundtrip match host.
+5. **Backlog 2, table count up.** `X5-parity.sh z3x5` 58/60 (was 56/60):
+   S1 16/16, S3 7/7, S4 4/4, S5 1/1; `Y3-parity.sh z3y3` 30/30 (was 29/30).
+   S2 14/16 are Y3's environment-dependent keys (host user vs guest root).
+6. **Backlog 3, loopback HTTP.** `Z3-http.sh` 4/4 PASS (`out/Z3-http-h2`):
+   NSURLConnection GET to a 127.0.0.1 server matches host status (200),
+   sorted header keys and body.
+7. **Backlog 4, prefs layout.** Fixed `-[NSUserDefaults synchronize]` (was
+   always NO) and the bogus `noid.` domain prefix. `Z3-prefs.sh final3` 6/6
+   PASS (`out/Z3-prefs-final3`): value, plist domain and
+   `~/Library/Preferences` layout match host.
+8. **Regression floor:** `Z3-regfloor.sh` PASS — drawshot, wsdrawshot, mu-login
+   (`MU-SHELL-LATE-56`), out/Z3-{drawshot,wsdrawshot,mulogin}.
+
+##### Commits
+
+`83289cc4`, `9c625d8a`, `1aa7ea69`, `7c21f437`, `01ca23fa`.
+
+##### Blocked / cross-lane
+
+- `S2_tmpdir`/`S2_home` need per-user `/var/folders`, outside this lane.
+- Keyed archives stay XML: CF keyed-UIDs do not round-trip through
+  `W5CFToFoundation` (arch_head DIFF); semantics PASS.
+- No cross-lane requests.
+
+##### Next 3 steps
+
+1. Round-trip CF keyed-UIDs for Apple's binary keyed archives.
+2. Normalize the two S2 X5 keys as Y3 did.
+3. Extend the prefs gate to CFPreferences domain arrays.
+
+#### Z4 userland round 4 — handoff (draft; final gates appended before commit)
+
+Branch `s5-z4/userland4`. Primed from Y4's leftovers, then the backlog.
+
+##### Done (gate + out dir)
+- pgrep/pkill: clean-room libproc implementation (Apple public libproc, host
+  probe macOS 26); enabled in BSD/bin/Makefile and installed to sysroot.
+  In-guest pgrep format rows PASS (out/W3-z4-split3-t2).
+- Developer tools: od/hd links installed from hexdump; patch enabled; xxd
+  ported from Apple vim (license retained); strings clean-room. All parity
+  rows PASS in-guest (out/W3-z4-split3-t2).
+- Apple output fixes: `/bin/kill -l` now uses the uppercase Apple signal-name
+  table; `patch -s` is silent. Both PASS in-guest.
+- Networking: nc client/server and ifconfig lo0 (read + `up`), clean-room,
+  installed to sysroot; lo0 brought up for the loopback gate.
+- Harness: Z4 split parity gate, cmdparity extraction fixes (a `hello` output
+  line had its first two bytes stripped; wrapped setup lines dropped heads).
+
+##### Commits
+(pending final gate)
+
+##### Blocked items and why
+(pending)
+
+##### Cross-lane requests
+- Y6: HFS mknod lacks FIFO support — `mkfifo` returns EOPNOTSUPP.
+- Y5/Y6: kernel hostname[] never initialized at boot — `hostname` empty.
+
+##### Next 3 steps
+1. Port bsdtar (Apple libarchive is a large dependency tree, deferred).
+2. Add mandoc/man rendering for the new tools' pages.
+3. Re-run the full parity table after the kernel FIFO/hostname fixes land.
+
+##### Wrap-up note
+Session stopped at the user's request during the final regression-floor boot;
+work committed by the coordinator. Last recorded gate: 56/58 parity, the two
+DIFFs are the cross-lane mkfifo and hostname items above.
+
+#### Z5 — system services, round 2 (sprint 5)
+
+Branch `s5-z5/services2`; private worktree/build; all boots foreground.
+
+##### Done (gate + out dir)
+1. **Per-user LaunchAgent session** (Y5 leftover 1, backlog 1–2). ravyn loaded agents into the system launchd domain from shell rc; Apple loads them into the per-user domain (modern `gui/<uid>`, legacy the user's Mach bootstrap via `launchctl asuser`). `BSD/libexec/ravyn-loadagents` now uses `launchctl asuser <uid> launchctl load/start` for the root autologin session. Gate `Z5-session-gate.sh` PASS, `out/Z5-session2`: agent has `LimitLoadToSessionType=Background`, is listed under `asuser 0`, is absent from the system domain, and ran as uid 0. Apple: launchd(8) FILES; launchctl(1) asuser.
+2. **Y5 services regression** kept green: `Y5-services-gate.sh` PASS (`out/Y5-services`) after retargeting its probe to `asuser 0`; `Y5-cleanboot-gate.sh` PASS.
+3. **Item 4 clean boot**: `w5-cleanboot.sh` PASS, `out/Z5-cleanboot2`; allowlist empty (zero entries) — nothing to shrink.
+4. **Regression floor**: `Y4-regfloor.sh` PASS — drawshot, wsdrawshot, mu-login (`out/Y4-*`).
+
+##### Blocked / not done
+- **Item 3 `log`/os_log**: an unmodified-SDK `os_log` probe SIGSEGVs in `os_log_create` (`os_retain` on a raw struct, CR2=0x20; `CFStringCreateWithCString` unresolved). `Z5-oslog-repro.sh` PASS reproduces it (`out/Z5-oslog-repro`); no `log show` equivalent exists. Fix belongs to Z7.
+- **Retire shell-profile trigger / LaunchAgents watch**: ravyn launchd core has no `WatchPaths`; a real per-user launchd is beyond this time box.
+- Launchctl legacy error codes unchanged: they match Apple's old-launchd source (ground truth #1), outranking the host's modern launchctl.
+
+##### Commits
+`d202f5033f`, `b46404697a`, `355f9f7533`.
+
+##### Cross-lane requests
+- Z7: fix `os_log_create`, route os_log to a readable store, add a `log show` reader (`Libraries/Libsystem/libsystem_trace/log.c`).
+- Z4: proper BSD Makefiles for logger/notifyutil (`BSD/usr.bin`).
+- Z6: initialize kernel hostname (PROGRESS defect 3).
+- Merger: `BSD/Makefile` already installs `ravyn-loadagents` via `libexec/getty/Makefile`.
+
+##### Next 3 steps
+1. Z7 os_log fix plus a format-parity gate.
+2. Per-user launchd / `WatchPaths` in launchd core.
+3. Retire the shell-profile loader once launchd triggers sessions.
+
+#### Z6 handoff — kernel parity, round 2
+
+Branch `s5-z6/kernel2`; private build `$RT/wt/Z6/build`.
+
+##### Done (gate + out dir)
+
+1. **HFS FIFOs (backlog 2, sprint-4 defect).** Apple's hfs.kext Xcode build
+   passes `core/kext-config.h` as `GCC_PREFIX_HEADER`; the bmake (`rvn.kext.mk`)
+   port never did, so `FIFO` compiled out and `mkfifo()` returned EOPNOTSUPP.
+   Added the `-include` in `Kernel/Extensions/hfs/Makefile` **and** from `hfs.h`
+   (all config-macro sources depend on it), so `.depend` forces a full kext
+   rebuild in the main tree (`MK_META_MODE=no` would reuse stale objects).
+   `Z6-gate.sh`: mkfifo rc=0, S_ISFIFO, reader/writer round trip **PASS**.
+2. **kqueue parity (backlog 3).** EVFILT_READ/WRITE on pipes and UNIX
+   socketpairs, EVFILT_TIMER, EVFILT_VNODE/NOTE_WRITE, EVFILT_PROC/NOTE_EXIT
+   all match the host probe — **PASS**. (An early `PROC-ADD rc=-1` was a probe
+   race with an exiting child; fixed by keeping the child alive at attach.)
+3. **Signals/process groups (backlog 4).** SIGCHLD, waitpid WNOHANG/WUNTRACED,
+   SIGTSTP/SIGCONT, setpgid/getpgid/killpg — **PASS**.
+4. **Y6 leftovers.** Y6-kparity **56/56** (20 arch INFO); sysctl extended to
+   `hw.optional.*`/`vm.*` — `Z6-SYSCTL2-GATE PASS` (22 compared, 11 x86-only
+   arch-INFO), out/Z6-sysctl2.
+5. **One command, all gates:** `sh tools/tests/Z6-gate.sh out/Z6-final`
+   (builds host+guest probes, one boot, compares) → Z6-fifo/kqueue/signal and
+   Z6-SYSCTL2 all PASS, out/Z6-final.
+6. **Regression floor:** `sh tools/tests/Z6-regfloor.sh` drawshot +
+   wsdrawshot + multi-user login all PASS, out/Z6-{drawshot,wsdrawshot,mulogin}.
+
+##### Commits
+
+`9a5fcad44b`, `b83ffd4755`, `364644f826`, `6a43dd0e68`, `0b6bcba6fe`,
+`8beb0d61dd`, `a4fde6302f`, `65eea42934`.
+
+##### Blocked
+
+Value parity for `kern.hostname`/`kern.osproductversion` (empty in guest) —
+needs launchd/PID 1; not a kernel defect.
+
+##### Cross-lane requests
+
+- **Y5:** set `kern.hostname` / `kern.osproductversion` at boot (Apple: launchd
+  writes these). No kernel change — Apple leaves `hostname[]` empty until
+  userspace sets it.
+
+##### Next 3 steps
+
+1. Re-run `Z6-gate.sh` and `Z6-regfloor.sh` on the merged tree; confirm the
+   main-world kext rebuild actually includes FIFO (check `nm hfs.kext | grep fifo`).
+2. Add value parity once Y5 sets hostname/osproductversion.
+3. Probe `kqueue` EVFILT_TIMER flags (NOTE_SECONDS/NOTE_ABSOLUTE) and EVFILT_PROC
+   NOTE_TRACK against the host.
+
+#### Z7 — libSystem round 2 (`s5-z7/libsystem2`)
+
+##### Done (gate + out dir)
+1. **task_read/inspect_for_pid** (Y7 next-step 1): raw BSD syscall stubs
+   539/538, Apple's public prototype. `Z7-export-gate.sh` PASS: gap 4472→4470,
+   symaudit load-time 0, lazy 126 (allowed).
+2. **HKDF + AES-GCM** (Y7 next-step 2): `cchkdf` (RFC 5869) and
+   `ccaes_gcm_*`/`ccgcm_*` (AES+GHASH, SP 800-38D) in CommonCrypto, Apple
+   corecrypto ABI/ctx-size 712. Gap→4459. `Z7-crypto-gate.sh` PASS: 10 lines
+   host==guest, `out/Z7-crypto-5`.
+3. **`___collate_lookup_l`** exported: dropped `__private_extern__`; gap→4458.
+   `Z7-collate-gate.sh` PASS.
+4. **`xpc_dictionary_{get,set}_data`** (public, 5 host imports each): gap→4456.
+   `Z7-xpc-gate.sh` PASS, 5 lines, `out/Z7-xpc-1`.
+5. **Regression floor**: `Z7-regfloor.sh` rc=0 — drawshot, wsdrawshot, login,
+   `out/Z7-reg-{draw,wsdraw,login}`.
+6. **Z9 item 2**: `Z9-CROSSLANE.txt` says no libSystem export blocks today;
+   CLI batch byte-identical, blockers AppKit/CF.
+
+##### Commits
+`dd5459d05b`, `c37a02d81a`, `df19f22bf2`, `e320c94952`, `9239133433`.
+
+##### Blocked (two attempts each)
+- **locale/wide-char** (item 3): guest DIFF in `out/Z7-locale-base/diff.txt`:
+  `setlocale(en_US.UTF-8)`=NULL, `%x` 2-digit, `wcwidth`=−1, `mbstowcs` byte-wise.
+  FreeBSD setlocale needs locale files; none staged, Apple's RuneMagB LC_CTYPE
+  is data clean-room rules forbid copying. Needs a built-in UTF-8 rune locale.
+- **dyld snapshot SPIs**: in-tree dyld has no introspection; needs remote task
+  reads (Z6 syscall 539).
+- **abidiff.py**: `tools/` not owned; corrected reader stays in
+  `Y7-libsystem-audit.py`.
+- **5 CF/XPC lazy gaps, qtn_file_*, os_feature_enabled_impl**: private SPIs,
+  no public signature; not stubbed (Y7 precedent).
+
+##### Cross-lane requests
+- Z6 kernel: implement syscall 539; the lib stub gets ENOSYS.
+- Z3 CF: re-export NSArray/NSDictionary ObjC classes (`y9hostcf`).
+- Merger: `bmake world` builds these sources; SkyLight needs its own rebuild.
+
+##### Next 3
+1. Built-in UTF-8 rune locale for locale parity.
+2. dyld snapshot SPIs once Z6 exposes task_read_for_pid.
+3. Close XPC/quarantine gaps when signatures exist.
+
+#### Z8: build, pipeline and CI, round 2
+Branch `s5-z8/pipeline2`.
+
+##### Done (gate + out dir)
+0/1. Y8 leftovers: load-aware QEMU priority already landed. Seed audit re-run
+3/3 PASS (`Y8-seedaudit.sh`); all 53 overlaps are consumed by Developer/Kernel
+passes before their owner (SDK Makefile:97), so none can be dropped safely —
+documented, none deleted. Y8's blocked clean/incremental `world` gate was run
+by the sprint-4 merger (s4-MERGED PASS).
+2. Removed w3-build.sh's bare `-Wno-error` (world: MK_WERROR=yes, WARNS=6).
+Framework Makefiles set MK_WERROR=no, so a blanket -Werror was STRICTER than
+world and broke CoreGraphics; each direct-clang helper now derives strictness
+from its own Makefile (Z8-worldflags.sh). Gate Z8-strictbuild-gate.sh 15/15:
+flags agree, a bad change fails in both, clean passes both, all six build.
+3. Z8-bootslot.sh validates shared coord/ and times out with owner list; wired
+into gates.sh, Y8-flake.sh, Y8-real-gui.sh, w5-regression.sh.
+Z8-lockwait-gate.sh 5/5.
+4. X4 found no guest-side ravyn wait; cut host setup: skip unchanged loader
+rebuild (~0.6s), one Python magic pass for ~124 `file` forks (same 113-image
+set), phase epochs in host.log. Z8-boottime-gate.sh 9/9: setup 14→7.7s, floor
+3/3 PASS before+after (`out/Z8-floor-before`, `out/Z8-floor-after`, legs
+draw/wsdraw/mu). gates.sh floor frees each image per leg.
+CI: nightly gui job + seed audit + strictbuild gates; real-image structure
+runs lockwait+ciguigate (19/19). `run-tests.sh` ALL TESTS PASSED.
+
+##### Commits
+8d0c6db060 7b6d01d64f 1ac93f68c7 8951ebd11a e604a62b5e 1867f4bdfd
+
+##### Blocked
+Y8-real-gui green pixels not re-run: known post-merge appkitwin defect
+(PROGRESS defect #1), needs design judgement (Z0/Z2).
+
+##### Cross-lane
+- Merger: out dirs are logs only; images freed per leg. Remove wt/Z*/out.
+- All: 3 slots held by Z1/W3/Y4 ~30 min; disk dipped to 13 GB (Z3 out 12 GB).
+
+##### Next 3
+1. Re-run real-image GUI after the appkitwin green-pixel fix.
+2. Add phase epochs to bootcheck.sh so CI reports firmware deltas.
+3. Reconsider seed deletions only after a clean-world audit in the merge tree.
+
+#### Z9 handoff — real Mac programs, round 2
+
+Branch `s5-z9/real-apps2`. Binaries built on the macOS host (Apple clang 17,
+MacOSX.sdk, x86_64) and copied into the guest unchanged.
+
+##### Done (gate + out dir)
+1. M5 scoreboard re-run on merged tree 3642157d9e. Fixed two Y9 tooling bugs
+   (lua build guard, per-item status). Table with changes since sprint 4:
+   M5-1 PASS, M5-2 PASS, M5-3 BLOCKED, M5-4 PASS (all unchanged).
+   `out/Y9-m5-cli-6`, `out/Y9-m5-app-5`, `Z9-scoreboard.sh`.
+2. Furthest-blocked binary: `Z9-probe.m` boot found NSDraggingManager and
+   NSDisplay **present** with Apple type encodings; only method bodies are
+   missing. `out/Z9-probe-1`; requests in `coord/logs/Z9-CROSSLANE.txt`.
+3. Cocoa app still BLOCKED; gate printed exact blockers: Unknown color catalog
+   System (intermittent), draggingManager unimplemented at NSDisplay.m:110 via
+   NSWindow.m:332, SIGSEGV CR2=0x500. `out/Y9-m5-app-5`.
+4. Three real CLI tools: sqlite3 3.46.0, jq 1.7.1 and GNU bc 1.07.1, official
+   SHA-pinned sources, host-byte-identical output: `Z9-tools-gate.sh` PASS
+   (M5-6/7/8), `out/Z9-tools-5`.
+5. Regression floor PASS: `out/Y9-draw-1`, `out/Y9-wsdraw-1`,
+   `out/Y9-mulogin-1`.
+6. Reproducible drivers `Z9-tools.sh` and `Z9-gates.sh` wrap every gate above.
+   **Merger: run `sh tools/tests/Z9-gates.sh` from the main tree** after step 3;
+   do not call the per-out-dir gates directly (their out dirs are ephemeral).
+   Both wrappers were run end-to-end: Z9 GATE SUMMARY all PASS.
+
+##### Commits
+`f55d18a7ec`, `826ad37658`, `53e85d0d86`, `59e1db32d8`, `efaf59d537`,
+`ea2694933c`, this handoff.
+
+##### Cross-lane
+Z0: implement `-[NSDisplay draggingManager]` and
+`-[NSDraggingManager registerWindow:dragTypes:]`, System color catalog,
+AppKit `Versions/C`. Z3: `y9hostcf` unresolved `_OBJC_CLASS_$_NSArray`/
+`_OBJC_CLASS_$_NSDictionary` from CF (both exist in Foundation); xnu-boot
+refused the image; left un-staged. Z8: firmware stall (`out/Y9-m5-cli-2`);
+`Y9-m5.sh` now retries once.
+
+##### Next 3
+1. Re-run `Y9-m5.sh` after Z0's fix; expect a green `app.ppm`.
+2. Re-stage `y9hostcf` after Z3's fix; run `tools/tests/Z9-cf-serial.txt`.
+3. Route any new libSystem failure to Z7 with evidence in `Z9-CROSSLANE.txt`.
+
 ## Sprint 4: ten parallel workers Y0-Y9 (merged 2026-11-21)
 All ten branches merged --no-ff with no conflicts, order Y8, Y6, Y7, Y5, Y3,
 Y4, Y2, Y1, Y0, Y9. Merged-tree `bmake -j6 world` and `run-tests.sh` PASS after

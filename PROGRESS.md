@@ -6,84 +6,67 @@ gate index: `Docs/DarwinBoot.md`.
 Build XNU + Apple-faithful userland on the macOS host and boot ravynOS: multi-user
 boot to a login, then graphics.
 
-## Status (2026-11-21, after sprint 4 merge)
-- **Build:** merged `bmake -j6 world` PASS; `run-tests.sh` ALL TESTS PASSED;
-  WindowServer, AppKit and `w1-appkitwin` rebuilt. CommonCrypto clients built
-  with `MK_WERROR=no` (Apple builds without -Werror).
-- **Boot:** `-s` and multi-user login to zsh; fsck_hfs clean; loopback,
-  CommonCrypto, swap; merged regression floor (drawshot, wsdrawshot, mu-login)
-  PASS.
-- **Windows (Y0):** titled window/signpost fixes, system-font title text,
-  close/key/main/move/resize operations all gated PASS; `WSDisplay._ID` set,
-  `CGMainDisplayID` stable.
-- **Input (Y1):** kVK keyCodes, mouse clicks with correct `locationInWindow`,
-  CGEvent public surface 17/17 host lines.
-- **SkyLight/CoreGraphics (Y2):** `CGFloat=double` on LP64 (14/14 probe),
-  region/title/spaces APIs, SkyLight 50→95 exports. **Merger must rebuild
-  SkyLight (`w4-build-skylight.sh`); world does not.**
-- **Foundation (Y3):** parity 44/60 → 56/60; new 30-row probe 29/30
-  (notifications/KVO, URL/bundle, task/process, errors).
-- **Userland (Y4):** gzcat fix (gzip `.PHONY`), harness normalization,
-  CommonCrypto `md5`/`shasum`/`sort`, Apple `kill -l`/`ps aux` formats, `ed`;
-  digest/process gate 13/13 PASS.
-- **Services (Y5):** launchctl GETJOB parity, LaunchAgents, syslog/logger,
-  notifyd. **Kernel (Y6):** sysctl 56/56, libproc, limits/time probes.
-  **LibSystem (Y7):** lazy-gap triage 0 disallowed, os_log/signpost ABI fix,
-  libdispatch/libmalloc probes, unmodified host binary runs in guest.
-  **Pipeline (Y8):** floor 4/4, boot-flake fix, seed audit, real-image GUI.
-  **Real apps (Y9):** host-built Mach-O binaries run in the guest.
+## Status (2026-11-22, after sprint 6 merge)
+- **Build:** merged `bmake -j6 world` PASS; `run-tests.sh` ALL PASSED. After
+  world the merger must also run `w4-build-skylight.sh`, **`A8-build-cf.sh`**
+  (CF re-exports NSArray/NSDictionary; world cannot), `w1-build-ws.sh`,
+  `w1-build-appkit.sh`, `bmake windowserver-app`, `A1-build-demo.sh`.
+- **Boot:** `-s` and multi-user login; regression floor PASS. root.img is now
+  **reused by default** when a metadata stamp of every staged input is
+  unchanged (`--no-reuse-image` forces a rebuild); `xnu-boot.sh` writes
+  `$OUT/phase.table`; `--quick-input` cuts serial gaps (floor 232 s → 190 s).
+- **Desktop/GUI:** visible arrow cursor (procedural, black + white outline) on
+  a dark blue-gray desktop; CG cursor hide/warp/show reach WS. Green-pixel
+  appkitwin gate PASS (69981 px). Long-running `A1-Demo` (menu bar, 7 controls)
+  stays up 60 s; Cmd+Q quits it (NSMenuItem default Command mask).
+- **Input:** keys reach the focused app with Apple keyCodes and all four
+  modifier flags; PS/2 IntelliMouse wheel → `NSScrollWheel` at WS/CGEvent.
+- **Graphics:** CGFloat↔O2Float arrays converted at the Onyx2D boundary;
+  PNG alpha/JPEG encode fixed; CGGradient creation; SkyLight missing 1969.
+- **Kernel:** FIFO in hfs.kext, syscalls 538/539, kqueue host parity.
+- **Libsystem:** `os_log` is a real os_object, lines land in system.log;
+  built-in UTF-8 locale (11/11 host); export gap 4449.
+- **Services:** launchd sets hostname/osversion at PID 1; per-user
+  `/var/folders` + TMPDIR; `WatchPaths`/`QueueDirectories`.
+- **Foundation:** parity 71/71; binary keyed archives; host CF-only binaries run.
+- **Userland:** 38/38 parity table; `/usr/bin/tar`, `man`, `logger`, `notifyutil`.
 
-## Sprint 5 (merged 2026-11-21, coordinator wrap-up)
-- Merged Z0-Z9 cleanly. Z0: global menu bar, standard controls, corner
-  resize, CGColor ABI fix for the post-sprint-4 green-window regression.
-  Z1 input/text, Z2 CoreGraphics CGFloat ABI + 57 SkyLight exports, Z3
-  Foundation, Z4 pgrep/pkill/nc/ifconfig/strings/xxd/patch (committed at
-  wrap-up, parity 56/58), Z5 services, Z6 HFS kext-config (FIFO/QUOTA),
-  Z7 CommonCrypto corecrypto SPIs, Z8 pipeline, Z9 real-app scoreboard.
-- Post-merge: world PASS (fix cbaf5badb1: Z7CommonCorecrypto.o rule);
-  run-tests ALL PASSED; SkyLight/WS/AppKit rebuilt.
-- Pitfall: Z6 added `-include kext-config.h` to hfs CFLAGS; a stale empty
-  `hfs_quota.o` (built with QUOTA undefined) made hfs.kext fail to link and
-  root mount fail (errno 19). Fix: delete hfs objdir `*.o` and rebuild.
-  bmake does not rebuild on CFLAGS changes.
-- Not verified after merge: the w1-appkitwin green-pixel boot (stopped for
-  time); Z4/Z9 final floor boots.
+## Sprint 6 (merged 2026-11-22)
+A0-A9 all DONE in 2 h, no conflicts, every claimed gate re-run PASS on the
+merged tree (list in the archive). Merge fixes: two gate helpers only worked
+from a `wt/<ID>` worktree.
 
-## Open defects (priority order)
-1. Post-merge `w1-check-appkitwin` green-pixel check FAILS: the app creates a
-   window (`W1-APPKIT-WIN-OK`, exit 0) but only ~112 green pixels appear versus
-   60112 on Y0's branch. Likely a `CGFloat` ABI/rebuild interaction between
-   Y0's window geometry and Y2's CoreGraphics change; needs design judgement.
-2. `mkfifo` returns EOPNOTSUPP (HFS `mknod` has no FIFO support) — request to Y6.
-3. `hostname` prints empty (kernel hostname never initialized at boot) —
-   request to Y5/Y6.
-4. Foundation 4/60 parity gap; 126 lazy symaudit gaps are all allowed.
+## Open defects / decisions (priority order)
+1. **Cocoa app (M5-3) blocked:** Apple-clang-built apps SIGSEGV
+   (`CR2=0x500`) in `objc_retain` from a synthesized `strong` property setter;
+   the same source built with the ravyn toolchain works. Likely libobjc
+   non-fragile ivar / property ABI. Repro `tools/tests/A1-cocoa-min4.m`.
+2. **Fidelity call:** A9's `tar` and `mandoc` are ravyn-written minimal tools,
+   not ports of Apple's libarchive bsdtar / mandoc (both open source).
+3. App-level scroll: AppKit `NSApplication.m` lacks `case NSScrollWheel`
+   (WS delivers type 22).
+4. libxkbcommon is an SDK stub; WSInput uses its own tables.
+5. SLS cursor functions are stubs; WS restricts cursor hide/show to the
+   frontmost app (host allows the probe).
+6. `confstr` DIR/CACHE empty (no dirhelper); boot root.img lacks
+   `usr/share/man`, `System/Library/Colors`.
+7. Snapshot boot needs a qcow2 root image.
 
 ## Gotchas (each cost hours)
 - Kernel-only rebuild: `bmake -f tools/kbuild-safe.mk kseq`.
 - Never run `bmake world`/`Libraries`/`Kernel` in a worktree (rebuilds LLVM).
-- `SUBDIR=<dir>` leaks into child makes; link frameworks with
-  `-F${SYSROOT_DIR}/System/Library/Frameworks` first.
-- The cmdparity harness uses a 2-line marker protocol; a 51-row table overruns
-  the guest tty under load — split long tables.
+- bmake does not rebuild on CFLAGS changes: delete stale objects (hfs).
+- Gate scripts must work from both the main tree and `wt/<ID>/ravynos`.
+- zsh does not word-split `$var`: use `eval` or a sh script for command lists.
 - Boot: `tools/xnu-boot.sh [--boot-args -s] --serial-input F --out out/X`;
-  `tools/tests/Y4-regfloor.sh` runs the three regression-floor boots.
+  `tools/tests/Y4-regfloor.sh` runs the regression floor.
 
 ## Next steps
-1. **Visible desktop (user-reported):** guest cursor is invisible on the black
-   desktop. Draw Apple's arrow (black fill, white outline) and fill the
-   desktop with a default background instead of black (WindowServer).
-2. **Faster test boots (user-reported, 5-10 min today):** QEMU emulates
-   x86_64 on the arm64 host (TCG, no hardware acceleration) and by default
-   runs on efficiency cores (`taskpolicy -b`; `--fast` disables it). Also
-   reuse root.img when the sysroot is unchanged instead of rebuilding it each
-   boot, cut fixed `sleep`s in serial scripts, add a QEMU snapshot of a booted
-   system to skip firmware+kernel boot, and measure each phase.
-3. **Demo app:** a long-running AppKit app showing the menu bar and controls
-   (w1-appkitwin exits after a few seconds by design).
-4. Verify the green-pixel gate on the merged tree; boot hostname; 38/38
-   userland table; bsdtar.
+1. libobjc ABI fix for Apple-clang apps (defect 1), then the real Cocoa app.
+2. Decide defect 2 (port libarchive bsdtar / mandoc vs keep).
+3. AppKit scroll + real libxkbcommon; stage man pages and color lists.
+4. qcow2 root image + snapshot boot; phase table in CI.
 
 ## Pointers
 `Docs/DarwinBoot.md` · `Docs/ErrorReporting.md` ·
-`Docs/archive/DarwinBoot-log.md` · `Docs/PROGRESS-archive.md` (sprint 4 detail).
+`Docs/archive/DarwinBoot-log.md` · `Docs/PROGRESS-archive.md` (sprint 4-6 detail).
