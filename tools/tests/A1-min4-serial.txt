@@ -1,0 +1,7 @@
+echo A1M4-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.d16ws.plist
+/bin/sleep 12
+/usr/local/bin/A1-cocoa-min4-noarc; echo A1M4-NOARC-RC=$?
+/usr/local/bin/A1-cocoa-min4-arc; echo A1M4-ARC-RC=$?
+echo A1M4-DONE-$((6*7))
