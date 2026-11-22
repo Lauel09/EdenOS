@@ -10,7 +10,8 @@ SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
 # XNU EXPORT_HDRS in the build clone are keyed to the main source path (objdirs
 # are source-path-dependent).  Point ROOT_SOURCE_DIR there so the kext's
 # -I.../EXPORT_HDRS/osfmk resolves; .CURDIR (bmake -C) still selects OUR sources.
-MAIN_SRC=$(CDPATH= cd -- "$SRC/../../../ravynos" && pwd)
+# In the main tree (not a wt/<ID>/ravynos worktree) the sources are $SRC itself.
+MAIN_SRC=$(CDPATH= cd -- "$SRC/../../../ravynos" 2>/dev/null && pwd || echo "$SRC")
 
 env \
   ROOT_SOURCE_DIR="$MAIN_SRC" SRCROOT="$MAIN_SRC" SRCTOP="$MAIN_SRC" \
