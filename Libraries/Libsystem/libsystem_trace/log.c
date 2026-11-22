@@ -42,6 +42,15 @@
 #include <wchar.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <pthread.h>
+#include <syslog.h>
+/* Apple ships two syslog(3) symbols (libsystem_asl): the default
+ * `syslog$DARWIN_EXTSN` routes through os_log (which is where we are), while
+ * the legacy `_syslog` mirrors into the ASL text store drained by syslogd into
+ * /var/log/system.log.  Call the legacy symbol so os_log messages are
+ * readable there.  Apple: libsystem_asl syslog.c (syslog_legacy /
+ * syslog_os_log). */
+extern void ravyn_syslog_legacy(int, const char*, ...) __asm__("_syslog");
 #include <mach/mach_time.h>
 #include <objc/runtime.h>
 #include <CoreFoundation/CFString.h>
@@ -56,30 +65,67 @@ struct os_log_s _os_log_default;
 struct os_log_s _os_log_disabled;
 struct os_log_s _os_log_null;
 
+/* Apple models os_log_t as an Objective-C os_object (SDK: os/log.h
+ * OS_OBJECT_DECL_SWIFT(os_log); os/object.h OS_OBJECT_USE_OBJC).  libdispatch
+ * exports os_retain()/os_release() as objc_retain()/objc_release(), which
+ * operate on the object's isa at offset 0.  A log object therefore needs a
+ * real isa pointing at a registered class; a raw calloc'd buffer faults. */
+static Class os_log_cls = Nil;
+
+static void
+_os_log_create_class(void)
+{
+    os_log_cls = objc_getClass("OS_os_log");
+    if (!os_log_cls) {
+        /* Prefer NSObject as superclass when the ObjC runtime has it; a root
+         * class is the fallback.  Either yields a valid isa so objc_retain()
+         * on an os_log_t is safe. */
+        Class super = objc_getClass("NSObject");
+        os_log_cls = objc_allocateClassPair(super, "OS_os_log", 0);
+        if (os_log_cls)
+            objc_registerClassPair(os_log_cls);
+    }
+    /* Apple's global log constants are os_objects too; give them the same
+     * valid isa so os_retain()/os_release() are safe on them.  This runs the
+     * first time a log is created, i.e. after the ObjC runtime is up. */
+    _os_log_default.isa = os_log_cls;
+    _os_log_disabled.isa = os_log_cls;
+    _os_log_null.isa = os_log_cls;
+}
+
+static Class os_log_class(void)
+{
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    (void)pthread_once(&once, _os_log_create_class);
+    return os_log_cls;
+}
+
 __BEGIN_DECLS
 
 os_log_t
 os_log_create(const char* subsystem, const char* category)
 {
+    Class cls = os_log_class();
     struct os_log_s* log = calloc(1, sizeof(struct os_log_s));
     if (!log)
         return (os_log_t)NULL;
 
-    if (_CFStringCreateWithCString) {
-        log->subsystem = (void*)_CFStringCreateWithCString(NULL,
-            subsystem, kCFStringEncodingUTF8);
-        log->category = (void*)_CFStringCreateWithCString(NULL,
-            category, kCFStringEncodingUTF8);
-    } else {
-        fprintf(stderr,
-            "Missing CFStringCreateWithCString!\n");
-    }
+    /* Real os_object: isa at offset 0, so os_retain() below (objc_retain)
+     * sees a valid class and does not fault on a NULL vtable. */
+    log->isa = cls;
 
-    log->sink_type = OS_LOG_SINK_TYPE_FD;
-    log->sink_dest = STDOUT_FILENO;
+    /* Keep the subsystem/category as C strings.  The previous code stored
+     * CFStringRefs here but __os_log_impl printed them with %s, and the
+     * CFString symbol is unresolved in a flat-namespace probe anyway. */
+    log->subsystem = strdup(subsystem ? subsystem : "");
+    log->category = strdup(category ? category : "");
+
+    /* Apple routes os_log(3) through the unified log / ASL text store. */
+    log->sink_type = OS_LOG_SINK_TYPE_SYSLOG;
+    log->sink_dest = 0;
 
     os_retain(log);
-    return log;
+    return (os_log_t)log;
 }
 
 bool
@@ -271,6 +317,17 @@ void os_log_pack_send(os_log_pack_t pack,
     /* FIXME: Send completed pack to ring buffer for logging */
 }
 
+static int
+_typeToPriority(os_log_type_t type)
+{
+    switch (type) {
+        case OS_LOG_TYPE_INFO:  return LOG_INFO;
+        case OS_LOG_TYPE_DEBUG: return LOG_DEBUG;
+        case OS_LOG_TYPE_FAULT: return LOG_CRIT;
+        default:                return LOG_NOTICE;
+    }
+}
+
 void __os_log_impl(void* dso,
     os_log_t log,
     os_log_type_t type,
@@ -278,16 +335,23 @@ void __os_log_impl(void* dso,
     uint8_t* buffer,
     uint32_t buffer_size)
 {
+    (void)dso; (void)buffer; (void)buffer_size;
     if (!format)
         return;
 
-    /* This _should_ be identical to the NSObject layout */
     struct os_log_s* s = (struct os_log_s*)log;
-    fprintf(stderr, "[%s] %s.%s(%p): ", _typeToStr(type), s->subsystem, s->category, dso);
-    fputs(format, stderr);
-    //vfprintf(stderr, format, args); // FIXME
-    fputc('\n', stderr);
+    const char* subsystem = (s && s->isa) ? s->subsystem : NULL;
+    const char* category = (s && s->isa) ? s->category : NULL;
+    if (!subsystem || !*subsystem)
+        subsystem = getprogname();
+    if (!category || !*category)
+        category = "default";
 
+    /* Apple-shaped os_log line in the ASL/syslogd text store: the level, the
+     * subsystem/category pair and the message.  syslog(3) supplies the date
+     * and proc[pid] prefix (ASL -> syslogd -> /var/log/system.log). */
+    ravyn_syslog_legacy(LOG_USER | _typeToPriority(type), "[%s] %s/%s: %s",
+        _typeToStr(type), subsystem, category, format);
 }
 
 /* Y7: Apple's SDK os/log.h declares these with ONE leading underscore in C
@@ -313,7 +377,10 @@ void _os_log_error_impl(void* dso,
     uint8_t* buffer,
     uint32_t buffer_size)
 {
-    __os_log_impl(dso, log, type, format, buffer, buffer_size);
+    /* The error/fault entry points are the canonical level regardless of the
+     * numeric type a caller supplies (Apple SDK: ERROR=0x10, FAULT=0x11). */
+    (void)type;
+    __os_log_impl(dso, log, OS_LOG_TYPE_ERROR, format, buffer, buffer_size);
 }
 
 void _os_log_fault_impl(void* dso,
@@ -323,7 +390,8 @@ void _os_log_fault_impl(void* dso,
     uint8_t* buffer,
     uint32_t buffer_size)
 {
-    __os_log_impl(dso, log, type, format, buffer, buffer_size);
+    (void)type;
+    __os_log_impl(dso, log, OS_LOG_TYPE_FAULT, format, buffer, buffer_size);
 }
 
 size_t _os_log_pack_init(void* pack,
