@@ -85,7 +85,9 @@ PY
 if [ -f "$OUT/ws.ppm" ]; then
     # The guest probe pins the magenta band's y orientation, so the host-side
     # PPM check asserts only the recomposited default background here.
+    # A0: avoid (600,380,60,40) -- the visible arrow now starts at the
+    # display centre and overlaps that band.  (600,600) is plain desktop.
     python3 "$ROOT/tools/fbcheck.py" "$OUT/ws.ppm" \
-        --expect 600,380,60,40=1a2942:0.95
+        --expect 600,600,60,40=1a2942:0.95
 fi
 echo "wsdrawshot: PASS (compositor pixels visible in guest framebuffer)"

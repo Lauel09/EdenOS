@@ -7,8 +7,10 @@ be present near the warp target.  Prints PASS or a specific reason.
 """
 import sys
 
-OLD = (640, 400)   # pointer starts at display centre
-WARP = (900, 600)  # CGWarpMouseCursorPosition target
+OLD = (640, 400)   # pointer starts at display centre (PPM centre too)
+# CGWarpMouseCursorPosition(900,600) in CG coordinates; the QEMU screendump is
+# vertically flipped (PPM y = 800 - CG y on the 1280x800 framebuffer).
+WARP = (900, 200)
 
 
 def read_ppm(path):
