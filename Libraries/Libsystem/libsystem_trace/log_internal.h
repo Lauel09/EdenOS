@@ -43,17 +43,25 @@
 typedef enum : uint32_t {
     OS_LOG_SINK_TYPE_FD, // dest is a file descriptor number
     OS_LOG_SINK_TYPE_SOCKET, // dest is a struct sockaddr*
-    OS_LOG_SINK_TYPE_MACH // dest is a mach_port_t
+    OS_LOG_SINK_TYPE_MACH, // dest is a mach_port_t
+    OS_LOG_SINK_TYPE_SYSLOG // dest is the ASL/syslogd text store
 } _os_log_sink_type_t;
 
+/* Apple's os_log_t is a real os_object (SDK: os/log.h declares
+ * OS_OBJECT_DECL_SWIFT(os_log), i.e. an ObjC NSObject<OS_os_log> *).  The
+ * object header must therefore occupy offset 0 so that os_retain()/os_release()
+ * (which libdispatch implements as objc_retain()/objc_release(), USE_OBJC=1)
+ * see a valid isa.  The previous layout began with a zeroed CFRuntimeBase
+ * buffer, so os_retain() dereferenced a NULL isa and faulted at CR2=0x20. */
 struct os_log_s {
-    uint8_t pad[sizeof(CFRuntimeBase)];
-    uint32_t flags;
-    void* subsystem;
-    void* category;
-    uintptr_t sink_dest; // either int val or pointer
+    void* isa;                        /* offset 0: ObjC class (os_object isa) */
+    volatile uintptr_t os_obj_refcnt; /* offset 8: os_object refcount slot */
+    const char* subsystem;            /* reverse-DNS subsystem C string */
+    const char* category;             /* category C string */
+    uintptr_t sink_dest;              /* either int val or pointer */
     _os_log_sink_type_t sink_type;
     uint64_t generate_symptoms;
+    uint32_t flags;
 };
 
 typedef void (^os_block_t)(void);

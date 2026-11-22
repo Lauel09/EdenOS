@@ -1,0 +1,12 @@
+# A7 os_log clean-run probe, typed into the root login shell (zsh).
+# The unmodified-SDK probe must not crash; both an os_log and an os_log_error
+# message must land in the ASL/syslogd text store with Apple-shaped formatting.
+root
+sleep 3
+echo A7BEG-$((6*7))
+z5oslog > /tmp/a7-oslog.out 2>&1; echo A7-OSLOG-RC=$?
+cat /tmp/a7-oslog.out
+sleep 2
+grep -F 'Z5OSLOGPROBE42' /var/log/system.log; echo A7-GREP-DEFAULT-RC=$?
+grep -F 'Z5OSLOGERR43' /var/log/system.log; echo A7-GREP-ERROR-RC=$?
+echo A7END-$((6*7))
