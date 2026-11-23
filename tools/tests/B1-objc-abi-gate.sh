@@ -2,9 +2,9 @@
 # B1 gate for the libobjc ABI work.  Three things in one boot:
 #  1. the Apple-clang ABI probe's layout fields (NSObject size, subclass size,
 #     ivar offset) must match the host Mac exactly;
-#  2. the old Apple-vs-ravyn-toolchain repro must still show the exact
-#     Foundation blocker (this gate does not claim it is fixed);
-#  3. the ravyn-built variant must still work.
+#  2. a strong-property round trip / clear / @synchronized on an instance
+#     allocated through Foundation (the A1-cocoa-min4 corruption);
+#  3. the Apple-clang A1-cocoa-min4 repro variants still run.
 # Each check prints PASS or a specific reason.  Marker uses $((6*7)) in the
 # serial input so --stop-on cannot match the echoed command line.
 set -u
@@ -33,8 +33,8 @@ echo "===== guest =====" ; grep -a '^B1ABI-' "$guest" | grep -v 'echo B1ABI'
 
 rc=0
 for k in NSOBJECT-SIZE PROBE-SIZE IVAR-OFFSET; do
-    h=$(grep -a "^B1ABI-$k=" "$host" | head -1)
-    g=$(grep -a "^B1ABI-$k=" "$guest" | head -1)
+    h=$(grep -a "^B1ABI-$k=" "$host" | head -1 | tr -d '\r')
+    g=$(grep -a "^B1ABI-$k=" "$guest" | grep -v 'echo B1ABI' | head -1 | tr -d '\r')
     if [ -n "$h" ] && [ "$h" = "$g" ]; then
         echo "B1-gate: $k PASS ($g)"
     else
@@ -43,17 +43,17 @@ for k in NSOBJECT-SIZE PROBE-SIZE IVAR-OFFSET; do
     fi
 done
 
-# A strong-property round trip on an instance allocated through Foundation is
-# still poisoned by NSAllocateObject (see handoff).  Report it, do not hide it.
-if grep -a -q '^B1ABI-ROUNDTRIP=1' "$guest"; then
-    echo "B1-gate: ROUNDTRIP PASS"
-else
-    echo "B1-gate: ROUNDTRIP BLOCKED by cross-lane Foundation defect: "
-    echo "  NSAllocateObject (Frameworks/Foundation/NSZone/NSZone.m:81) writes"
-    echo "  _cfTypeID<<8 (0x500) at +8 of every new object, colliding with the"
-    echo "  first ivar of Apple-clang-built classes.  Guest probe rc:"
-    grep -a '^B1ABI-RC=' "$guest" | head -1
-fi
+# Strong-property round trip / clear / @synchronized on a Foundation-allocated
+# instance: this is the exact path NSAllocateObject used to corrupt at +8.
+for k in ROUNDTRIP CLEAR SYNC; do
+    if grep -a -q "^B1ABI-$k=1" "$guest"; then
+        echo "B1-gate: $k PASS"
+    else
+        echo "B1-gate: $k FAIL (Apple-clang strong property/@synchronized broken)" >&2
+        grep -a '^B1ABI-RC=' "$guest" | head -1 >&2
+        rc=1
+    fi
+done
 
 echo "B1-gate out dir: $REL"
 if [ "$rc" -eq 0 ]; then
