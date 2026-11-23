@@ -105,6 +105,9 @@ typedef enum WSRPC {
     kWSWindowModifyState,
     // App management
     kWSApplicationActivate = 8100,
+    // Cursor location query (SLSGetCurrentCursorLocation). Reply carries the
+    // WindowServer pointer position as two doubles (base + x + y).
+    kSLSGetCursorPosition = 8200,
 } WSRPC;
 
 typedef enum : uint32_t {
