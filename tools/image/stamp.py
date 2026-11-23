@@ -22,6 +22,10 @@ import sys
 SYSROOT_TREES = (
     "bin", "usr/bin", "usr/libexec", "sbin", "usr/sbin", "usr/local/bin",
     "usr/lib", "usr/share/zsh",
+    # B4: defect 6 / A1 cross-lane request -- xnu-boot.sh now stages these into
+    # root.img, so a change in either must invalidate the cached image.
+    "usr/share/man",
+    "System/Library/Colors",
     "System/Library/Frameworks",
     "System/Library/LaunchDaemons",
     "private/etc",

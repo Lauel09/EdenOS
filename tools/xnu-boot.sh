@@ -309,6 +309,21 @@ fi
 
 ROOT_IMG=""
 if [ "$USE_ROOT" = 1 ]; then
+    # B4 (A1 cross-lane request, defect 6): the system color catalog is
+    # installed into the sysroot by tools/tests/A1-build-cocoa.sh, which is not
+    # in the merger's post-world helper list.  Install it here, idempotently and
+    # before the stamp is computed, so every boot stages the same Apple path
+    # from the sysroot exactly as it stages the rest of the userland.
+    if [ -d "$ROOT/SystemLibrary/Colors" ] && [ -d "$SYSROOT" ]; then
+        mkdir -p "$SYSROOT/System/Library/Colors"
+        chmod 755 "$SYSROOT/System/Library/Colors"
+        for _clr in "$ROOT"/SystemLibrary/Colors/*.clr; do
+            [ -f "$_clr" ] || continue
+            _dst="$SYSROOT/System/Library/Colors/$(basename "$_clr")"
+            [ -f "$_dst" ] || cp -f "$_clr" "$_dst"
+            chmod 644 "$_dst"
+        done
+    fi
     # A4: reuse a previously built root.img when every staged input is
     # unchanged.  The stamp is computed from file metadata only (fast); a hit
     # skips both the cp -RP staging and the HFS build/verify.  The cache lives
@@ -387,6 +402,23 @@ if [ "$USE_ROOT" = 1 ]; then
             mkdir -p "$ROOT_STAGE/$rel"
             cp -RP "$SYSROOT/$rel/." "$ROOT_STAGE/$rel/"
         done
+        # B4 (A1 cross-lane request, defect 6): the system color catalog and
+        # the mandoc man pages live at fixed Apple paths in every macOS root.
+        # Apple modes (host `ls -lde`): both dirs 755 root:wheel, files 644;
+        # hfs.py owns everything as root and stores the staged mode bits.
+        if [ -d "$SYSROOT/System/Library/Colors" ]; then
+            mkdir -p "$ROOT_STAGE/System/Library/Colors"
+            cp -RP "$SYSROOT/System/Library/Colors/." \
+                "$ROOT_STAGE/System/Library/Colors/"
+            chmod 755 "$ROOT_STAGE/System/Library/Colors"
+            chmod 644 "$ROOT_STAGE"/System/Library/Colors/*.clr 2>/dev/null || true
+        fi
+        if [ -d "$SYSROOT/usr/share/man" ]; then
+            mkdir -p "$ROOT_STAGE/usr/share/man"
+            cp -RP "$SYSROOT/usr/share/man/." "$ROOT_STAGE/usr/share/man/"
+            find "$ROOT_STAGE/usr/share/man" -type d -exec chmod 755 {} +
+            find "$ROOT_STAGE/usr/share/man" -type f -exec chmod 644 {} +
+        fi
         # cp -RP drops the setuid bit; hfs.py keeps whatever mode is staged and
         # owns everything as root, so re-apply it for chsh/chpass (they must
         # write /etc/master.passwd for non-root callers).
