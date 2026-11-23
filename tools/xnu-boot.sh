@@ -10,6 +10,7 @@
 #                          [--stop-on REGEX] [--screendump FILE[@MARKER]]
 #                          [--phase-table] [--reuse-image|--no-reuse-image]
 #                          [--quick-input] [--pcores] [--image-only]
+#                          [--qcow2 [--qcow2-file PATH]] [--snapshot]
 #                          [--out DIR]
 #                          [--interactive]
 #                          [--strict] [--no-verdict-exit]
@@ -54,6 +55,18 @@
 #                    commands inside a serial script are untouched.
 #   --image-only     A4: stage/build (or reuse) root.img, then exit before QEMU.
 #                    Host-side only; used by tools/tests/A4-reuse-gate.sh.
+#   --qcow2          B4: convert root.img to $OUT/root.qcow2 (qemu-img convert)
+#                    and boot from it with format=qcow2.  The conversion is
+#                    cached under the A4 content stamp, so repeated boots from
+#                    one out dir share one base image.
+#   --qcow2-file PATH B4: place the qcow2 base (and its .stamp marker) at PATH
+#                    instead of $OUT/root.qcow2.  Lets a gate keep one base
+#                    across boots even though --out is wiped on each run.
+#   --snapshot       B4: set snapshot=on on the root drive so guest writes
+#                    land in a discard-on-exit overlay and never mutate the
+#                    base image.  Scoped to the root drive, not QEMU's global
+#                    -snapshot, because the fat:rw: ESP must stay writable.
+#                    Intended with --qcow2; either is independent of the other.
 #   --trace          enable QEMU -d int,cpu_reset (only for fault debugging)
 #   --gdbstub        open a QEMU monitor on $OUT/monitor.sock; send it
 #                    `gdbserver tcp:127.0.0.1:1234` once the guest is where you
@@ -136,11 +149,18 @@ REUSE_IMAGE=1
 QUICK_INPUT=0
 PCORES=0
 IMAGE_ONLY=0
+# B4: qcow2 base + -snapshot are opt-in so every existing boot and all floor
+# scripts keep their current raw-image, writable behaviour.
+QCOW2=0
+QCOW2_FILE=""
+SNAPSHOT=0
 TRACE=0
 [ "${XNU_BOOT_PHASE_TABLE:-0}" = 1 ] && PHASE_TABLE=1
 [ "${XNU_BOOT_REUSE_IMAGE:-0}" = 1 ] && REUSE_IMAGE=1
 [ "${XNU_BOOT_QUICK_INPUT:-0}" = 1 ] && QUICK_INPUT=1
 [ "${XNU_BOOT_PCORES:-0}" = 1 ] && PCORES=1
+[ "${XNU_BOOT_QCOW2:-0}" = 1 ] && QCOW2=1
+[ "${XNU_BOOT_SNAPSHOT:-0}" = 1 ] && SNAPSHOT=1
 [ "$PCORES" = 1 ] && FAST=1
 GDBSTUB=0
 STOP_ON=""
@@ -169,6 +189,9 @@ while [ $# -gt 0 ]; do
         --no-reuse-image) REUSE_IMAGE=0; shift ;;
         --quick-input) QUICK_INPUT=1; shift ;;
         --image-only) IMAGE_ONLY=1; shift ;;
+        --qcow2) QCOW2=1; shift ;;
+        --qcow2-file) QCOW2_FILE=$2; shift 2 ;;
+        --snapshot) SNAPSHOT=1; shift ;;
         --trace) TRACE=1; shift ;;
         --gdbstub) GDBSTUB=1; shift ;;
         --stop-on) STOP_ON=$2; shift 2 ;;
@@ -214,6 +237,9 @@ fi
 for job in $TEST_JOB; do
     [ -f "$job" ] || log_fatal "no such --test-job plist: $job" 2
 done
+if [ "$QCOW2" = 1 ] && ! command -v qemu-img >/dev/null 2>&1; then
+    log_fatal "--qcow2 needs qemu-img (qemu-img convert -f raw -O qcow2)" 2
+fi
 # root logs in with the shell named in BSD/etc/master.passwd (/bin/zsh); an image
 # without it would accept the password and then drop the session.
 if [ "$USE_ROOT" = 1 ] && [ -z "$ROOT_DIR_OPT" ] && [ ! -f "$SYSROOT/bin/zsh" ] &&
@@ -331,19 +357,23 @@ if [ "$USE_ROOT" = 1 ]; then
     ROOT_IMG="$OUT/root.img"
     reuse_hit=0
     img_stamp=""
-    if [ "$REUSE_IMAGE" = 1 ] && [ -z "$ROOT_DIR_OPT" ] &&
-       [ -f "$ROOT/tools/image/stamp.py" ]; then
+    # B4: compute the content stamp whenever possible, not just when reusing:
+    # --qcow2 uses the same stamp as its conversion-cache key.  Reuse itself is
+    # still gated on REUSE_IMAGE exactly as before.
+    if [ -z "$ROOT_DIR_OPT" ] && [ -f "$ROOT/tools/image/stamp.py" ]; then
         jobargs=""
         for job in $TEST_JOB; do jobargs="$jobargs --job $job"; done
         img_stamp=$(python3 "$ROOT/tools/image/stamp.py" "$ROOT" "$BUILD_DIR" $jobargs 2>/dev/null || echo "")
-        A4_CACHE="$ROOT/out/.A4-image-cache"
-        if [ -n "$img_stamp" ] && [ -s "$A4_CACHE/$img_stamp.img" ]; then
-            cp -c "$A4_CACHE/$img_stamp.img" "$ROOT_IMG" 2>/dev/null || \
-                cp "$A4_CACHE/$img_stamp.img" "$ROOT_IMG"
-            log_info "root.img reused (content stamp $img_stamp)"
-            log_info "IMAGE-BUILD-DONE epoch=$(date +%s) (reused)"
-            log_info "IMAGE-DONE epoch=$(date +%s) (reused)"
-            reuse_hit=1
+        if [ "$REUSE_IMAGE" = 1 ]; then
+            A4_CACHE="$ROOT/out/.A4-image-cache"
+            if [ -n "$img_stamp" ] && [ -s "$A4_CACHE/$img_stamp.img" ]; then
+                cp -c "$A4_CACHE/$img_stamp.img" "$ROOT_IMG" 2>/dev/null || \
+                    cp "$A4_CACHE/$img_stamp.img" "$ROOT_IMG"
+                log_info "root.img reused (content stamp $img_stamp)"
+                log_info "IMAGE-BUILD-DONE epoch=$(date +%s) (reused)"
+                log_info "IMAGE-DONE epoch=$(date +%s) (reused)"
+                reuse_hit=1
+            fi
         fi
     fi
     if [ "$reuse_hit" = 0 ]; then
@@ -568,6 +598,36 @@ PY
     fi  # reuse_hit == 0 (else the cached root.img is already in place)
 fi
 
+# B4: optional qcow2 base.  qemu-img convert turns the raw HFS image into a
+# snapshot-capable base; the marker ties the cached .qcow2 to the exact input
+# stamp so --no-reuse-image rebuilds cannot leave a stale conversion behind.
+# The defaults stay raw so no existing boot or floor script changes behaviour.
+ROOT_DRIVE_FILE="$ROOT_IMG"
+ROOT_DRIVE_FORMAT=raw
+if [ "$QCOW2" = 1 ] && [ -n "$ROOT_IMG" ]; then
+    if [ -n "$QCOW2_FILE" ]; then QCOW_IMG="$QCOW2_FILE"; else QCOW_IMG="$OUT/root.qcow2"; fi
+    QMARK="$QCOW_IMG.stamp"
+    if [ -n "$img_stamp" ]; then
+        _qkey="stamp:$img_stamp"
+    else
+        _qkey="raw:$(wc -c < "$ROOT_IMG" | tr -d ' ')"
+    fi
+    if [ ! -s "$QCOW_IMG" ] || [ ! -f "$QMARK" ] ||
+       [ "$(cat "$QMARK" 2>/dev/null)" != "$_qkey" ]; then
+        log_info "B4: converting root.img -> qcow2 (key $_qkey)"
+        rm -f "$QCOW_IMG"
+        qemu-img convert -f raw -O qcow2 "$ROOT_IMG" "$QCOW_IMG" \
+            || log_fatal "qemu-img convert failed" 1
+        printf '%s' "$_qkey" > "$QMARK"
+        log_info "B4: qcow2 base written ($(wc -c < "$QCOW_IMG" | tr -d ' ') bytes)"
+    else
+        log_info "B4: qcow2 base reused (key $_qkey)"
+    fi
+    ROOT_DRIVE_FILE="$QCOW_IMG"
+    ROOT_DRIVE_FORMAT=qcow2
+    log_info "B4: root drive format=qcow2 file=$QCOW_IMG"
+fi
+
 if [ "$IMAGE_ONLY" = 1 ]; then
     log_info "IMAGE-ONLY: stamp=${img_stamp:-none} reused=$reuse_hit (no QEMU)"
     exit 0
@@ -583,7 +643,17 @@ set -- qemu-system-x86_64 -machine q35 -cpu "$CPU" -m 2048 \
     -drive format=raw,file=fat:rw:"$OUT/fat" \
     -device virtio-rng-pci
 if [ -n "$ROOT_IMG" ]; then
-    set -- "$@" -drive format=raw,file="$ROOT_IMG"
+    # B4: `snapshot=on` is QEMU's per-drive discard-on-exit overlay.  Scope it
+    # to the root drive only: the global -snapshot flag also marks the
+    # fat:rw: ESP read-only and vvfat then aborts at startup ("Unable to set
+    # VVFAT to 'rw' when drive is read-only").  This is not the internal
+    # `savevm` the A4 probe found unsupported on the raw HFS image.
+    _snap=""
+    [ "$SNAPSHOT" = 1 ] && _snap=",snapshot=on"
+    set -- "$@" -drive format="$ROOT_DRIVE_FORMAT",file="$ROOT_DRIVE_FILE"$_snap
+    if [ "$SNAPSHOT" = 1 ]; then
+        log_info "B4: root drive snapshot=on (guest writes go to a discard-on-exit overlay)"
+    fi
 fi
 MONSOCK=0
 { [ "$GDBSTUB" = 1 ] || [ -n "$SCREENDUMPS" ]; } && MONSOCK=1
