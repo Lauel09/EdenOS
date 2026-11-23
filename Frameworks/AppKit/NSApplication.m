@@ -318,6 +318,24 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
                                     [_display postEvent:e atStart:NO];
                                     break;
                                 }
+                                case NSScrollWheel: {
+                                    /* Apple: type 22 is NSEventTypeScrollWheel
+                                     * (SDK NSEvent.h).  WS already delivers the
+                                     * host-matching sign (wheel-up -> +deltaY,
+                                     * sprint-6 A2 host probe).  Post into the
+                                     * normal pump so sendEvent: -> window ->
+                                     * hitTest view scrollWheel: -> NSResponder
+                                     * chain runs, matching AppKit. */
+                                    NSEvent *e = [NSEvent mouseEventWithType:me.code
+                                                    location:NSMakePoint(me.x, me.y)
+                                               modifierFlags:me.mods
+                                                      window:window
+                                                  clickCount:0
+                                                      deltaX:me.dx
+                                                      deltaY:me.dy];
+                                    [_display postEvent:e atStart:NO];
+                                    break;
+                                }
                                 default:
                                     NSLog(@"Unhandled input event type %d", me.code);
                                     break;
