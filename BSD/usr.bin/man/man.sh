@@ -390,6 +390,10 @@ man_display_page() {
 	testline="mandoc -Tlint -Wunsupp >/dev/null 2>&1"
 	if [ -n "$tflag" ]; then
 		pipeline="mandoc -Tps $mandoc_args"
+	elif [ "$MANPAGER" = "cat" ]; then
+		# B3: a plain-text pager cannot render mandoc's backspace
+		# overstrike, so strip it for readable non-interactive output.
+		pipeline="mandoc $mandoc_args | /usr/bin/man-strip-bs | $MANPAGER"
 	else
 		pipeline="mandoc $mandoc_args | $MANPAGER"
 	fi
