@@ -1,0 +1,72 @@
+#!/bin/bash
+# B3 helper: build real mandoc 1.14.6 (ISC, LICENSE retained under
+# contrib/mandoc) in a private objdir and install it as /usr/bin/mandoc.
+set -eu
+cd "$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)"
+ROOT=$PWD
+BUILD=${ROOT_BINARY_DIR:-$ROOT/../build}
+SDK=${RAVYN_SDKROOT:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk}
+SYS=${SYSROOT_DIR:-$BUILD/sysroot}
+TC=${TOOLCHAIN:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain}
+CC=$TC/usr/bin/clang
+AR=$TC/usr/bin/ar
+LD=$TC/usr/bin/ld64
+OBJ=$BUILD/b3mandoc
+
+SRC=$ROOT/contrib/mandoc
+rm -rf "$OBJ" && mkdir -p "$OBJ"
+# Copy sources + checked-in config.h; never build in the tracked tree.
+( cd "$SRC" && tar cf - . ) | ( cd "$OBJ" && tar xf - )
+
+cat > "$OBJ/Makefile.local" <<EOF
+BUILD_TARGETS	=
+INSTALL_TARGETS	=
+AR		= $AR
+CC		= $CC
+CFLAGS		= --sysroot=$SDK -mmacos-version-min=10.15 -Wno-everything
+LDFLAGS		= --sysroot=$SDK -mmacos-version-min=10.15 -fuse-ld=$LD
+LDADD		= -lz
+MANDOC_COBJS	= compat_ohash.o compat_reallocarray.o compat_recallocarray.o
+SOELIM_COBJS	= compat_reallocarray.o
+STATIC		=
+PREFIX		= /usr
+BINDIR		= /usr/bin
+SBINDIR		= /usr/sbin
+BIN_FROM_SBIN	= ../bin
+INCLUDEDIR	= /usr/include/mandoc
+LIBDIR		= /usr/lib/mandoc
+MANDIR		= /usr/share/man
+WWWPREFIX	= /var/www
+HTDOCDIR	= /var/www/htdocs
+CGIBINDIR	= /var/www/cgi-bin
+BINM_APROPOS	= apropos
+BINM_CATMAN	= catman
+BINM_MAKEWHATIS	= makewhatis
+BINM_MAN	= man
+BINM_SOELIM	= soelim
+BINM_WHATIS	= whatis
+MANM_MAN	= man
+MANM_MANCONF	= man.conf
+MANM_MDOC	= mdoc
+MANM_ROFF	= roff
+MANM_EQN	= eqn
+MANM_TBL	= tbl
+INSTALL		= install
+INSTALL_PROGRAM	= install -m 0555
+INSTALL_LIB	= install -m 0444
+INSTALL_MAN	= install -m 0444
+INSTALL_DATA	= install -m 0444
+LN		= ln -f
+EOF
+# mandoc's read.c uses zlib.h; the SDK lacks it, so use the ravyn compat copy.
+printf 'CFLAGS\t\t+= -I%s/contrib/libarchive/compat\n' "$ROOT" >> "$OBJ/Makefile.local"
+
+# GNU make's built-in COMPILE.c appends $(TARGET_ARCH); bmake exports
+# TARGET_ARCH=x86_64, which would become a bare file argument to clang.
+# The checked-in Makefile.local supplies every flag we need.
+unset TARGET_ARCH MACHINE_ARCH MACHINE MACHINE_CPUARCH CPPFLAGS
+make -C "$OBJ" -j2 mandoc
+mkdir -p "$SYS/usr/bin"
+cp -f "$OBJ/mandoc" "$SYS/usr/bin/mandoc"
+chmod 755 "$SYS/usr/bin/mandoc"
+echo "B3-build-mandoc: installed $SYS/usr/bin/mandoc"

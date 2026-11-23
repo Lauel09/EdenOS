@@ -1,24 +1,12 @@
-# A9: clean-room minimal mandoc(1) renderer used by man(1).
-.include <src.opts.mk>
+# B3: real mandoc 1.14.6 (ISC, LICENSE retained under contrib/mandoc), used
+# by man(1).  Recipe lives in tools/tests/B3-build-mandoc.sh so it is
+# identical under `bmake world` and the per-component helper.
 
-MK_TESTS = no
-CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-        -Wno-nullability-completeness
-LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-        -fuse-ld=${LD}
-.export CFLAGS LDFLAGS MK_TESTS
+all:
+	sh ${.CURDIR}/../../../tools/tests/B3-build-mandoc.sh
 
-PROG=	mandoc
-SRCS=	mandoc.c
-MAN=		# no man page shipped in this tree
+install realinstall installdirs clean cleandir cleandepend cleanobj \
+obj objlink tags:
+	@:
 
-CFLAGS+= -I${ROOT_SOURCE_DIR}/Libraries/zlib
-LDFLAGS+=-L${RAVYN_SDKROOT}/usr/lib -lz
-
-all: to-sysroot
-
-to-sysroot: ${PROG}
-	mkdir -p ${SYSROOT_DIR}/usr/bin
-	cp -f ${PROG} ${SYSROOT_DIR}/usr/bin/
-
-.include <bsd.prog.mk>
+.PHONY: all install realinstall clean
