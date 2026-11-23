@@ -137,12 +137,16 @@ voucher_copy_without_importance(void)
 	return _voucher_copy_without_importance();
 }
 
+/* Apple exports these from libSystem (dispatch/voucher.h public API).
+ * ravyn's -fvisibility=hidden build hid them; mark them default again. */
+__attribute__((visibility("default")))
 voucher_t
 voucher_retain(voucher_t voucher)
 {
 	return _voucher_retain(voucher);
 }
 
+__attribute__((visibility("default")))
 void
 voucher_release(voucher_t voucher)
 {
@@ -1778,12 +1782,14 @@ voucher_copy_without_importance(void)
 	return NULL;
 }
 
+__attribute__((visibility("default")))
 voucher_t
 voucher_retain(voucher_t voucher)
 {
 	return voucher;
 }
 
+__attribute__((visibility("default")))
 void
 voucher_release(voucher_t voucher)
 {
