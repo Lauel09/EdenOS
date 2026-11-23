@@ -1,0 +1,15 @@
+# B5 confstr(dirhelper) probe, typed into the root login shell (zsh).
+root
+sleep 3
+echo B5BEG-$((6*7))
+a5confstr
+d=$(a5confstr | sed -n 's/^A5-CS-DIR=//p')
+t=$(a5confstr | sed -n 's/^A5-CS-TEMP=//p')
+c=$(a5confstr | sed -n 's/^A5-CS-CACHE=//p')
+echo B5-DIR=$d
+echo B5-TEMP=$t
+echo B5-CACHE=$c
+echo B5-STAT-DIR=$(ls -ld "$d" 2>&1)
+echo B5-STAT-TEMP=$(ls -ld "$t" 2>&1)
+echo B5-STAT-CACHE=$(ls -ld "$c" 2>&1)
+echo B5END-$((6*7))

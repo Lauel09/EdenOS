@@ -84,11 +84,19 @@ typedef enum {
 #if __DARWIN_UNIX03
 static char *(*__dirhelper_func)(int, char *, size_t);
 
+/*
+ * ravynOS: Apple libSystem wires funcs->dirhelper to _dirhelper() from
+ * libsystem_coreservices.  ravynOS builds that provider into libsystem_c
+ * itself (darwin/dirhelper.c), so fall back to it when the umbrella did not
+ * supply one.  This keeps confstr's contract identical to Apple's.
+ */
+extern char *_dirhelper(int, char *, size_t);
+
 __attribute__((__visibility__("hidden")))
 void
 __confstr_init(const struct _libc_functions *funcs)
 {
-	__dirhelper_func = funcs->dirhelper;
+	__dirhelper_func = funcs->dirhelper ? funcs->dirhelper : _dirhelper;
 }
 
 __attribute__((__visibility__("hidden")))

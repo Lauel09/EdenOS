@@ -21,6 +21,7 @@ SRCS = \
 	gen/getusershell.c \
 	gen/getvfsbyname.c \
 	darwin/atexit_receipt.c \
+	darwin/dirhelper.c \
 	gen/nftw.c \
 	gen/setlogin.c \
 	gen/sigsetops.c \
