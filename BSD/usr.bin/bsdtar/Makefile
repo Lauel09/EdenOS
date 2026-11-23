@@ -6,4 +6,8 @@
 all:
 	sh ${.CURDIR}/../../../tools/tests/B3-build.sh tar
 
-.PHONY: all
+install realinstall installdirs clean cleandir cleandepend cleanobj \
+obj objlink tags:
+	@:
+
+.PHONY: all install realinstall clean
