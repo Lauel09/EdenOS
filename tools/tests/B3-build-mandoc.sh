@@ -61,6 +61,10 @@ EOF
 # mandoc's read.c uses zlib.h; the SDK lacks it, so use the ravyn compat copy.
 printf 'CFLAGS\t\t+= -I%s/contrib/libarchive/compat\n' "$ROOT" >> "$OBJ/Makefile.local"
 
+# GNU make's built-in COMPILE.c appends $(TARGET_ARCH); bmake exports
+# TARGET_ARCH=x86_64, which would become a bare file argument to clang.
+# The checked-in Makefile.local supplies every flag we need.
+unset TARGET_ARCH MACHINE_ARCH MACHINE MACHINE_CPUARCH CPPFLAGS
 make -C "$OBJ" -j2 mandoc
 mkdir -p "$SYS/usr/bin"
 cp -f "$OBJ/mandoc" "$SYS/usr/bin/mandoc"

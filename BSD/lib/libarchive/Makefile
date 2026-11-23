@@ -9,4 +9,10 @@
 all:
 	sh ${.CURDIR}/../../../tools/tests/B3-build.sh libarchive
 
-.PHONY: all
+# world's subdir phase calls these on every SUBDIR; the build above installs
+# straight into SYSROOT_DIR, so they are no-ops here.
+install realinstall installdirs clean cleandir cleandepend cleanobj \
+obj objlink tags:
+	@:
+
+.PHONY: all install realinstall clean

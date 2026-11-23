@@ -5,4 +5,8 @@
 all:
 	sh ${.CURDIR}/../../../tools/tests/B3-build-mandoc.sh
 
-.PHONY: all
+install realinstall installdirs clean cleandir cleandepend cleanobj \
+obj objlink tags:
+	@:
+
+.PHONY: all install realinstall clean
