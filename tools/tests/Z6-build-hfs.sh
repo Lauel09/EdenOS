@@ -32,4 +32,9 @@ for d in "$SDK/System/Library/Extensions" "$BUILD/sysroot/System/Library/Extensi
   mkdir -p "$d"
   cp -fR "$SRC/Kernel/Extensions/hfs/hfs.kext" "$d/"
 done
+# The build above lands objects in the source dir (no objdir for $SRC).  Left
+# there, bmake's .PATH finds them during `bmake world`, treats core/*.o as up
+# to date, and links an empty objdir ("no such file: core/hfs_vfsops.o").
+# The kext is already staged, so drop the in-source objects and depend files.
+find "$SRC/Kernel/Extensions/hfs" \( -name '*.o' -o -name '.depend*' \) -type f -delete
 echo "Z6-build-hfs: hfs.kext rebuilt and staged"
