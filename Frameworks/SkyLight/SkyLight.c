@@ -18,7 +18,12 @@
 #include "SkyLight.h"
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#include <mach/mach.h>
+#include <servers/bootstrap.h>
 #include <CoreFoundation/CFString.h>
+#include <WindowServer/message.h>
+#include <WindowServer/rpc.h>
 
 /* Connection ids are process-local integers.  The value is not part of the
  * ABI (the host returns a process-specific number); only validity is
@@ -1106,19 +1111,117 @@ int SLSGetEventTapTimeout(double *seconds)
 { if (seconds) *seconds = 0.0; return kSLSErrorSuccess; }
 
 /* --- cursor state ---
- * The public CGDisplayHideCursor/ShowCursor/WarpMouseCursorPosition in
- * CoreGraphics already send the WS RPCs (kCGDisplay* codes).  These SLS spellings
- * are what AppKit calls; keep the process-local state so NSCursor hide/show and
- * location queries agree with those entry points.  No Apple artwork or
- * disassembly is involved. */
+ * SkyLight links only CoreFoundation (CoreGraphics re-exports SkyLight with an
+ * upward dylib, so linking CG back would be circular).  Mirror CoreGraphics'
+ * _windowServerRPC (Frameworks/CoreGraphics/CGDirectDisplay.m) over the same
+ * MSG_ID_RPC / struct wsRPCSimple wire so these SLS spellings reach the very
+ * same WindowServer cursor path as CGDisplayHideCursor/ShowCursor and
+ * CGWarpMouseCursorPosition.  Names from SDK MacOSX26 SkyLight.tbd; no Apple
+ * binary was inspected. */
+static kern_return_t sls_ws_rpc(void *data, size_t len, void *reply, size_t replyLen)
+{
+    static mach_port_t reply_port = MACH_PORT_NULL;
+    static mach_port_t ws_port = MACH_PORT_NULL;
+
+    if (ws_port == MACH_PORT_NULL) {
+        mach_port_t p = MACH_PORT_NULL;
+        if (bootstrap_look_up(bootstrap_port, WINDOWSERVER_SVC_NAME, &p) != KERN_SUCCESS)
+            return KERN_FAILURE;
+        ws_port = p;
+    }
+    if (reply_port == MACH_PORT_NULL) {
+        if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply_port) != KERN_SUCCESS)
+            return KERN_FAILURE;
+        if (mach_port_insert_right(mach_task_self(), reply_port, reply_port,
+                                   MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS)
+            return KERN_FAILURE;
+    }
+    if (len > 128 * 1024 || replyLen > 128 * 1024)
+        return MACH_SEND_TOO_LARGE;
+
+    PortMessage msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.header.msgh_remote_port = ws_port;
+    msg.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0,
+                                             MACH_MSGH_BITS_COMPLEX);
+    msg.header.msgh_id = MSG_ID_RPC;
+    msg.header.msgh_size = sizeof(msg);
+    msg.msgh_descriptor_count = 1;
+    msg.descriptor.type = MACH_MSG_PORT_DESCRIPTOR;
+    msg.descriptor.name = reply_port;
+    msg.descriptor.disposition = MACH_MSG_TYPE_MAKE_SEND;
+    msg.pid = getpid();
+    memcpy(msg.data, data, len);
+    msg.len = (unsigned int)len;
+
+    kern_return_t ret = mach_msg((mach_msg_header_t *)&msg,
+                                 MACH_SEND_MSG | MACH_SEND_TIMEOUT | MACH_RCV_MSG,
+                                 sizeof(msg), sizeof(msg), reply_port, 2000,
+                                 MACH_PORT_NULL);
+    if (ret == KERN_SUCCESS && reply != NULL) {
+        Message *rmsg = (Message *)&msg;   /* reply is an inline Message */
+        if (rmsg->len >= replyLen && rmsg->len <= 128 * 1024)
+            memcpy(reply, rmsg->data, replyLen);
+        else
+            ret = KERN_FAILURE;
+    }
+    return ret;
+}
+
 static int sls_cursor_hidden = 0;
 static double sls_cursor_x = 640.0, sls_cursor_y = 400.0;
-void SLSShowCursor(void) { sls_cursor_hidden = 0; }
-void SLSHideCursor(void) { sls_cursor_hidden = 1; }
+
+void SLSHideCursor(void)
+{
+    struct wsRPCSimple data = { {kCGDisplayHideCursor, 4}, 0, 0, 0, 0 };
+    struct wsRPCSimple reply = { {0, 0}, 0, 0, 0, 0 };
+    if (sls_ws_rpc(&data, sizeof(data), &reply, sizeof(reply)) == KERN_SUCCESS &&
+        reply.val1 == 0)
+        sls_cursor_hidden++;
+}
+
+void SLSShowCursor(void)
+{
+    struct wsRPCSimple data = { {kCGDisplayShowCursor, 4}, 0, 0, 0, 0 };
+    struct wsRPCSimple reply = { {0, 0}, 0, 0, 0, 0 };
+    if (sls_ws_rpc(&data, sizeof(data), &reply, sizeof(reply)) == KERN_SUCCESS &&
+        reply.val1 == 0 && sls_cursor_hidden > 0)
+        sls_cursor_hidden--;
+}
+
 void SLSWarpCursorPosition(double x, double y)
-{ sls_cursor_x = x; sls_cursor_y = y; }
+{
+    /* Same packing as CGWarpMouseCursorPosition: val1=x, val2=y. */
+    struct wsRPCSimple data = { {kCGWarpMouseCursorPosition, 8}, 0, 0, 0, 0 };
+    struct wsRPCSimple reply = { {0, 0}, 0, 0, 0, 0 };
+    data.val1 = (uint32_t)x;
+    data.val2 = (uint32_t)y;
+    if (sls_ws_rpc(&data, sizeof(data), &reply, sizeof(reply)) == KERN_SUCCESS &&
+        reply.val1 == 0) {
+        sls_cursor_x = x;
+        sls_cursor_y = y;
+    }
+}
+
 void SLSGetCurrentCursorLocation(CGPoint *point)
-{ if (point) { point->x = sls_cursor_x; point->y = sls_cursor_y; } }
+{
+    if (point == NULL) return;
+    /* kSLSGetCursorPosition returns the WindowServer pointer position as two
+     * doubles; this is the CG->WS path's getter counterpart to the warp RPC. */
+    struct wsRPCSimple data = { {kSLSGetCursorPosition, 0}, 0, 0, 0, 0 };
+    struct { struct wsRPCBase base; double x, y; } reply;
+    memset(&reply, 0, sizeof(reply));
+    if (sls_ws_rpc(&data, sizeof(data), &reply, sizeof(reply)) == KERN_SUCCESS) {
+        point->x = reply.x;
+        point->y = reply.y;
+        sls_cursor_x = reply.x;
+        sls_cursor_y = reply.y;
+    } else {
+        /* Fallback when WindowServer is not up yet (early app launch). */
+        point->x = sls_cursor_x;
+        point->y = sls_cursor_y;
+    }
+}
 int SLSGetCurrentMouseButtonState(int button, int *state)
 { (void)button; if (state) *state = 0; return kSLSErrorSuccess; }
 

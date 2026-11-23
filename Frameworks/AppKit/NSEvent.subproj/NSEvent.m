@@ -110,6 +110,26 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return 0;
 }
 
+-(BOOL)hasPreciseScrollingDeltas {
+   return NO;
+}
+
+-(double)scrollingDeltaX {
+   return 0;
+}
+
+-(double)scrollingDeltaY {
+   return 0;
+}
+
+-(NSEventPhase)phase {
+   return NSEventPhaseNone;
+}
+
+-(NSEventPhase)momentumPhase {
+   return NSEventPhaseNone;
+}
+
 -(NSString *)characters {
    return nil;
 }

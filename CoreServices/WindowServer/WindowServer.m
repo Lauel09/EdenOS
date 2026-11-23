@@ -1561,31 +1561,29 @@ static NSString *_pathForPID(pid_t pid) {
 
 // Controlling the Mouse Cursor
 -(void)rpcDisplayHideCursor:(PortMessage *)msg {
-    int ret = kCGErrorCannotComplete;
-    if(msg->pid == [curApp pid]) {
-        cursorHideCount++;
-        ret = kCGErrorSuccess;
-    }
+    /* Host probe (A0/A3): any process may hide/show the cursor; Apple imposes
+     * no frontmost-app restriction.  The old msg->pid == [curApp pid] gate
+     * returned kCGErrorCannotComplete (1004) to background apps where the
+     * host returns 0.  Keep hide/show balanced so the cursor is not lost. */
+    (void)msg;
+    cursorHideCount++;
     struct wsRPCSimple data;
     data.base.code = kCGDisplayHideCursor;
     data.base.len = 4;
-    data.val1 = ret;
+    data.val1 = kCGErrorSuccess;
     [self sendInlineData:&data length:sizeof(data) withCode:MSG_ID_RPC toPort:msg->descriptor.name];
 }
 
 -(void)rpcDisplayShowCursor:(PortMessage *)msg {
-    int ret = kCGErrorCannotComplete;
-    if(msg->pid == [curApp pid]) {
-        /* Apple balances hide/show; an unmatched show is a no-op, not a
-         * negative count that would hide the cursor forever. */
-        if(cursorHideCount > 0)
-            cursorHideCount--;
-        ret = kCGErrorSuccess;
-    }
+    /* Apple balances hide/show; an unmatched show is a no-op, not a negative
+     * count that would hide the cursor forever.  No frontmost-app gate. */
+    (void)msg;
+    if(cursorHideCount > 0)
+        cursorHideCount--;
     struct wsRPCSimple data;
     data.base.code = kCGDisplayShowCursor;
     data.base.len = 4;
-    data.val1 = ret;
+    data.val1 = kCGErrorSuccess;
     [self sendInlineData:&data length:sizeof(data) withCode:MSG_ID_RPC toPort:msg->descriptor.name];
 }
 
@@ -1666,6 +1664,20 @@ static NSString *_pathForPID(pid_t pid) {
     data.val1 = pos.x;
     data.val2 = pos.y;
     [self sendInlineData:&data length:sizeof(data) withCode:MSG_ID_RPC toPort:msg->descriptor.name];
+}
+
+/* SLSGetCurrentCursorLocation: return the real WS pointer position as two
+ * doubles (kCGGetLastMouseDelta truncates to uint32, so it cannot serve the
+ * SLS getter).  No new Apple wire protocol is involved: this is a ravyn-local
+ * RPC over the existing MSG_ID_RPC path. */
+-(void)rpcSLSGetCursorPosition:(PortMessage *)msg {
+    NSPoint pos = [input pointerPos];
+    struct { struct wsRPCBase base; double x, y; } reply;
+    reply.base.code = kSLSGetCursorPosition;
+    reply.base.len = 16;
+    reply.x = pos.x;
+    reply.y = pos.y;
+    [self sendInlineData:&reply length:sizeof(reply) withCode:MSG_ID_RPC toPort:msg->descriptor.name];
 }
 
 -(void)rpcWindowCreate:(PortMessage *)msg {
@@ -1846,6 +1858,7 @@ static NSString *_pathForPID(pid_t pid) {
                     case kCGAssociateMouseAndMouseCursorPosition: [self rpcAssociateMouseAndMouseCursorPosition:&recv->portMsg]; break;
                     case kCGWarpMouseCursorPosition: [self rpcWarpMouseCursorPosition:&recv->portMsg]; break;
                     case kCGGetLastMouseDelta: [self rpcGetLastMouseDelta:&recv->portMsg]; break;
+                    case kSLSGetCursorPosition: [self rpcSLSGetCursorPosition:&recv->portMsg]; break;
                     // Window Management (AppKit)
                     case kWSWindowCreate: [self rpcWindowCreate:&recv->portMsg]; break;
                     case kWSWindowDestroy: [self rpcWindowDestroy:&recv->portMsg]; break;
