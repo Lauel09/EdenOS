@@ -75,10 +75,12 @@ id NSAllocateObject(Class class, NSUInteger extraBytes, NSZone *zone)
             __NSAllocateObjectHook(result);
         }
     }
-
-    /* Make sure our type is aligned with CoreFoundation */
-    struct objc_object *base = (struct objc_object *)result;
-    base->bits = (uintptr_t)([result _cfTypeID]) << 8;
+    /* Apple: NSAllocateObject is a plain allocation.  Toll-free bridged
+       classes store CFRuntimeBase in their own layout and get their cfinfo
+       from _CFRuntimeCreateInstance; writing a typeID at +8 here would
+       clobber the first ivar of an Apple-clang-built subclass (the
+       A1-cocoa-min4 SIGSEGV at CR2=0x500).  class_createInstance zero-fills,
+       so a plain Foundation object reads back cfinfo type 0 = ObjC. */
     return result;
 }
 

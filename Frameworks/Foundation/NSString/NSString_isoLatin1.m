@@ -121,7 +121,7 @@ NSString *NSString_isoLatin1NewWithBytes(NSZone *zone,
  const char *bytes,NSUInteger length) {
    NSString_isoLatin1 *self=NSAllocateObject([NSString_isoLatin1 class],length*sizeof(char),zone);
     if (self) {
-        uint8_t *infop = (uint8_t *)self->cfinfo;
+        uint8_t *infop = (uint8_t *)self->_cfinfo;
         self->variants.notInlineImmutable1.length = length;
         self->variants.notInlineImmutable1.bytes = self->bytes;
         for (int i = 0; i < length; i++)
@@ -133,7 +133,7 @@ NSString *NSString_isoLatin1NewWithBytes(NSZone *zone,
 }
 
 -(NSUInteger)length {
-   uint8_t *infop = (uint8_t *)self->cfinfo;
+   uint8_t *infop = (uint8_t *)self->_cfinfo;
    uint8_t infobits = infop[CF_INFO_BITS]; 
 
    if (infobits & 0x4) // has length byte?
@@ -162,7 +162,7 @@ NSString *NSString_isoLatin1NewWithBytes(NSZone *zone,
      location,[self length]);
    }
 
-   uint8_t *infop = (uint8_t *)self->cfinfo;
+   uint8_t *infop = (uint8_t *)self->_cfinfo;
    uint8_t infobits = infop[CF_INFO_BITS]; 
 
    if (infobits & 0x4) // has length byte
@@ -188,7 +188,7 @@ NSString *NSString_isoLatin1NewWithBytes(NSZone *zone,
      NSStringFromRange(range),[self length]);
    }
 
-   uint8_t *infop = (uint8_t *)self->cfinfo;
+   uint8_t *infop = (uint8_t *)self->_cfinfo;
    uint8_t infobits = infop[CF_INFO_BITS]; 
 
    if (infobits & 0x60 == 0) { // inline

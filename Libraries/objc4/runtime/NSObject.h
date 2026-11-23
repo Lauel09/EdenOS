@@ -53,10 +53,12 @@ OBJC_EXPORT
 @interface NSObject <NSObject> {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wobjc-interface-ivars"
-    /* Keep aligned with CFRuntimeBase */
+    /* Apple: NSObject is exactly one isa (8 bytes on x86_64); host probe
+       class_getInstanceSize([NSObject class]) == 8.  Apple-clang hardcodes
+       that size into synthesized ivar accessors, so the cfinfo/rc toll-free
+       bridging extension must live in the bridged classes' own layouts
+       (NSCFString et al.), not here. */
     Class isa  OBJC_ISA_AVAILABILITY;
-    unsigned char cfinfo[4];
-    unsigned int rc;
 #pragma clang diagnostic pop
 }
 

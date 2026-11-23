@@ -61,7 +61,7 @@ NSString *NSDarwinStringNewWithCharacters(NSZone *zone, const unichar *character
     NSUInteger bytesLength = sizeof(unichar) * length;
     NSString *string = NSDarwinStringNewWithBytes(zone, (const char *)characters, bytesLength);
     if (string) {
-        string->cfinfo[CF_INFO_BITS] |= 0x10; // is unicode string
+        ((NSDarwinString *)string)->_cfinfo[CF_INFO_BITS] |= 0x10; // is unicode string
     }
     return string;
 }
@@ -75,7 +75,7 @@ NSString *NSDarwinStringNewWithBytes(NSZone *zone, const char *bytes, NSUInteger
         for (int i = 0; i < length; i++)
             self->bytes[i] = ((unsigned char *)bytes)[i];
         // cfinfo immutable, not inline, don't free, 8bit, has length, no NULL byte
-        self->cfinfo[CF_INFO_BITS] = 0x44;
+        self->_cfinfo[CF_INFO_BITS] = 0x44;
     }
     return self;
 }
@@ -138,7 +138,7 @@ NSUInteger NSGetDarwinCStringWithMaxLength(const unichar *characters, NSUInteger
 }
 
 -(NSUInteger)length {
-    uint8_t infobits = self->cfinfo[CF_INFO_BITS];
+    uint8_t infobits = self->_cfinfo[CF_INFO_BITS];
 
     if (infobits & 0x4) { // has length byte?
         return (self->variants.inline1.length & 0xff);
@@ -166,7 +166,7 @@ NSUInteger NSGetDarwinCStringWithMaxLength(const unichar *characters, NSUInteger
             location,[self length]);
     }
 
-    uint8_t infobits = self->cfinfo[CF_INFO_BITS];
+    uint8_t infobits = self->_cfinfo[CF_INFO_BITS];
 
     if (infobits & 0x60 == 0) // inline
         return self->variants.notInlineImmutable1.bytes[location];
@@ -190,7 +190,7 @@ NSUInteger NSGetDarwinCStringWithMaxLength(const unichar *characters, NSUInteger
 }
 
 -(const char *)_fastCStringContents:(BOOL)getContents {
-    uint8_t infobits = self->cfinfo[CF_INFO_BITS];
+    uint8_t infobits = self->_cfinfo[CF_INFO_BITS];
     if ((infobits & 0x60 == 0) && (infobits & 0x4)) // inline + length byte
         return (const char *)(&self->variants.notInlineImmutable1.bytes[1]);
     else
@@ -203,7 +203,7 @@ NSUInteger NSGetDarwinCStringWithMaxLength(const unichar *characters, NSUInteger
 }
 
 -(BOOL)_encodingCantBeStoredInEightBitCFString {
-    if (self->cfinfo[CF_INFO_BITS] & 0x10) // is unicode
+    if (self->_cfinfo[CF_INFO_BITS] & 0x10) // is unicode
         return YES;
     return NO;
 }
@@ -223,7 +223,7 @@ NSUInteger NSGetDarwinCStringWithMaxLength(const unichar *characters, NSUInteger
             NSStringFromRange(range), [self length]);
     }
 
-    uint8_t infobits = self->cfinfo[CF_INFO_BITS];
+    uint8_t infobits = self->_cfinfo[CF_INFO_BITS];
 
     if (infobits & 0x4) // length byte
         loc++, len++;
