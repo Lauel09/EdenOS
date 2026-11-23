@@ -516,6 +516,9 @@ out:
 	return data;
 }
 
+/* Apple libSystem exports this SPI for libxpc's use; keep it visible under
+ * ravyn's -fvisibility=hidden build. */
+__attribute__((visibility("default")))
 const void *
 dispatch_data_get_flattened_bytes_4libxpc(dispatch_data_t dd)
 {
