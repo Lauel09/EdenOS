@@ -1,25 +1,9 @@
-# A9: clean-room bsdtar, installed as /usr/bin/tar (Apple ships libarchive's
-# bsdtar there).  Minimal ustar/pax + gzip formats; zlib for gzip I/O.
-.include <src.opts.mk>
+# B3: real Apple bsdtar (apple-oss-distributions/libarchive, BSD-2 / Apple
+# copyright headers retained under contrib/libarchive/tar).  Linked to the
+# /usr/lib/libarchive.2.dylib built by BSD/lib/libarchive, installed as
+# /usr/bin/tar.  Recipe lives in tools/tests/B3-build.sh.
 
-MK_TESTS = no
-CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-        -Wno-nullability-completeness
-LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-        -fuse-ld=${LD}
-.export CFLAGS LDFLAGS MK_TESTS
+all:
+	sh ${.CURDIR}/../../../tools/tests/B3-build.sh tar
 
-PROG=	tar
-SRCS=	bsdtar.c
-MAN=		# no man page shipped in this tree
-
-CFLAGS+= -I${ROOT_SOURCE_DIR}/Libraries/zlib
-LDFLAGS+=-L${RAVYN_SDKROOT}/usr/lib -lz
-
-all: to-sysroot
-
-to-sysroot: ${PROG}
-	mkdir -p ${SYSROOT_DIR}/usr/bin
-	cp -f ${PROG} ${SYSROOT_DIR}/usr/bin/
-
-.include <bsd.prog.mk>
+.PHONY: all
