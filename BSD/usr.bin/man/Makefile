@@ -18,6 +18,9 @@ to-sysroot:
 	         ${SYSROOT_DIR}/usr/local/bin/man1
 	cp -f ${.CURDIR}/man.sh ${SYSROOT_DIR}/usr/bin/man
 	chmod 755 ${SYSROOT_DIR}/usr/bin/man
+	# B3: overstrike stripper for plain-text pagers (MANPAGER=cat).
+	cp -f ${.CURDIR}/strip-bs.sh ${SYSROOT_DIR}/usr/bin/man-strip-bs
+	chmod 755 ${SYSROOT_DIR}/usr/bin/man-strip-bs
 	ln -sf man ${SYSROOT_DIR}/usr/bin/manpath
 	ln -sf man ${SYSROOT_DIR}/usr/bin/apropos
 	ln -sf man ${SYSROOT_DIR}/usr/bin/whatis
