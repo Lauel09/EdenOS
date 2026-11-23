@@ -74,6 +74,19 @@ enum {
     NSDeviceIndependentModifierFlagsMask = 0xffff0000UL
 };
 
+/* SDK NSEvent.h: NSEventPhase is NS_OPTIONS(NSUInteger, ...).  A legacy
+ * (discrete wheel) scroll event has phase == NSEventPhaseNone. */
+typedef NSUInteger NSEventPhase;
+enum {
+    NSEventPhaseNone        = 0,
+    NSEventPhaseBegan       = 1 << 0,
+    NSEventPhaseStationary  = 1 << 1,
+    NSEventPhaseChanged     = 1 << 2,
+    NSEventPhaseEnded       = 1 << 3,
+    NSEventPhaseCancelled   = 1 << 4,
+    NSEventPhaseMayBegin    = 1 << 5,
+};
+
 enum {
     NSUpArrowFunctionKey = 0xF700,
     NSDownArrowFunctionKey = 0xF701,
@@ -192,6 +205,17 @@ enum {
 - (float)deltaX;
 - (float)deltaY;
 - (float)deltaZ;
+
+/* SDK NSEvent.h (10.7+).  scrollingDeltaX/Y are CGFloat (double on 64-bit);
+ * declared as double here so NSEvent.h need not import CoreGraphics.  For a
+ * discrete wheel event -hasPreciseScrollingDeltas is NO and the scrolling
+ * deltas equal deltaX/deltaY (multiply by line/row height to scroll).  A
+ * legacy wheel event has phase/momentumPhase == NSEventPhaseNone. */
+- (BOOL)hasPreciseScrollingDeltas;
+- (double)scrollingDeltaX;
+- (double)scrollingDeltaY;
+- (NSEventPhase)phase;
+- (NSEventPhase)momentumPhase;
 
 - (NSString *)characters;
 - (NSString *)charactersIgnoringModifiers;

@@ -59,6 +59,30 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         return 0.0;
 }
 
+/* SDK NSEvent.h: a discrete wheel event is not "precise" (no trackpad pixel
+ * deltas), its scrolling deltas equal deltaX/deltaY, and it has no gesture
+ * phase.  Returning these from the mouse subclass keeps unmodified binaries
+ * that call scrollingDeltaY/hasPreciseScrollingDeltas/phase working. */
+- (BOOL)hasPreciseScrollingDeltas {
+        return NO;
+}
+
+- (double)scrollingDeltaX {
+        return (double)_deltaX;
+}
+
+- (double)scrollingDeltaY {
+        return (double)_deltaY;
+}
+
+- (NSEventPhase)phase {
+        return NSEventPhaseNone;
+}
+
+- (NSEventPhase)momentumPhase {
+        return NSEventPhaseNone;
+}
+
 // Apple's documentation is a bit confusing here. NSEvent exposes no API to pass a
 // NSTrackingArea object on creation, yet they expose API to get that pointer.
 // Additionally, they state -trackingArea would deliver meaningful returns only
