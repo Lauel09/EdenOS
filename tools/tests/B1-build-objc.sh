@@ -7,6 +7,11 @@
 # change are recompiled explicitly before the archive/dylib relink.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+# Main tree (coord/ beside it): `bmake world` already built this from the
+# real Makefiles; the surgical worktree rebuild below would only fight it.
+if [ -d "$ROOT/../coord" ]; then
+    echo "B1-build-objc: main tree, using the bmake world build"; exit 0
+fi
 cd "$ROOT"
 
 VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR TARGET_ARCH ARCH_CONFIGS KERNEL_CONFIGS \

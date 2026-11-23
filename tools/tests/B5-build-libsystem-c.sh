@@ -6,6 +6,11 @@
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+# Main tree (coord/ beside it): `bmake world` already built this from the
+# real Makefiles; the surgical worktree rebuild below would only fight it.
+if [ -d "$ROOT/../coord" ]; then
+    echo "B5-build-libsystem-c: main tree, using the bmake world build"; exit 0
+fi
 BUILD=$ROOT/../build
 RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
 TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
