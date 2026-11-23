@@ -1668,6 +1668,20 @@ static NSString *_pathForPID(pid_t pid) {
     [self sendInlineData:&data length:sizeof(data) withCode:MSG_ID_RPC toPort:msg->descriptor.name];
 }
 
+/* SLSGetCurrentCursorLocation: return the real WS pointer position as two
+ * doubles (kCGGetLastMouseDelta truncates to uint32, so it cannot serve the
+ * SLS getter).  No new Apple wire protocol is involved: this is a ravyn-local
+ * RPC over the existing MSG_ID_RPC path. */
+-(void)rpcSLSGetCursorPosition:(PortMessage *)msg {
+    NSPoint pos = [input pointerPos];
+    struct { struct wsRPCBase base; double x, y; } reply;
+    reply.base.code = kSLSGetCursorPosition;
+    reply.base.len = 16;
+    reply.x = pos.x;
+    reply.y = pos.y;
+    [self sendInlineData:&reply length:sizeof(reply) withCode:MSG_ID_RPC toPort:msg->descriptor.name];
+}
+
 -(void)rpcWindowCreate:(PortMessage *)msg {
     struct wsRPCSimple reply = { {kWSWindowCreate, 4}, kWSErrorFailure, 0, 0, 0 };
 
@@ -1846,6 +1860,7 @@ static NSString *_pathForPID(pid_t pid) {
                     case kCGAssociateMouseAndMouseCursorPosition: [self rpcAssociateMouseAndMouseCursorPosition:&recv->portMsg]; break;
                     case kCGWarpMouseCursorPosition: [self rpcWarpMouseCursorPosition:&recv->portMsg]; break;
                     case kCGGetLastMouseDelta: [self rpcGetLastMouseDelta:&recv->portMsg]; break;
+                    case kSLSGetCursorPosition: [self rpcSLSGetCursorPosition:&recv->portMsg]; break;
                     // Window Management (AppKit)
                     case kWSWindowCreate: [self rpcWindowCreate:&recv->portMsg]; break;
                     case kWSWindowDestroy: [self rpcWindowDestroy:&recv->portMsg]; break;
