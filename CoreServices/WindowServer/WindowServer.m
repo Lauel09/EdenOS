@@ -1561,31 +1561,29 @@ static NSString *_pathForPID(pid_t pid) {
 
 // Controlling the Mouse Cursor
 -(void)rpcDisplayHideCursor:(PortMessage *)msg {
-    int ret = kCGErrorCannotComplete;
-    if(msg->pid == [curApp pid]) {
-        cursorHideCount++;
-        ret = kCGErrorSuccess;
-    }
+    /* Host probe (A0/A3): any process may hide/show the cursor; Apple imposes
+     * no frontmost-app restriction.  The old msg->pid == [curApp pid] gate
+     * returned kCGErrorCannotComplete (1004) to background apps where the
+     * host returns 0.  Keep hide/show balanced so the cursor is not lost. */
+    (void)msg;
+    cursorHideCount++;
     struct wsRPCSimple data;
     data.base.code = kCGDisplayHideCursor;
     data.base.len = 4;
-    data.val1 = ret;
+    data.val1 = kCGErrorSuccess;
     [self sendInlineData:&data length:sizeof(data) withCode:MSG_ID_RPC toPort:msg->descriptor.name];
 }
 
 -(void)rpcDisplayShowCursor:(PortMessage *)msg {
-    int ret = kCGErrorCannotComplete;
-    if(msg->pid == [curApp pid]) {
-        /* Apple balances hide/show; an unmatched show is a no-op, not a
-         * negative count that would hide the cursor forever. */
-        if(cursorHideCount > 0)
-            cursorHideCount--;
-        ret = kCGErrorSuccess;
-    }
+    /* Apple balances hide/show; an unmatched show is a no-op, not a negative
+     * count that would hide the cursor forever.  No frontmost-app gate. */
+    (void)msg;
+    if(cursorHideCount > 0)
+        cursorHideCount--;
     struct wsRPCSimple data;
     data.base.code = kCGDisplayShowCursor;
     data.base.len = 4;
-    data.val1 = ret;
+    data.val1 = kCGErrorSuccess;
     [self sendInlineData:&data length:sizeof(data) withCode:MSG_ID_RPC toPort:msg->descriptor.name];
 }
 

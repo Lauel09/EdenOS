@@ -1,0 +1,9 @@
+echo B2BG-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.w2cursor.plist
+/bin/sleep 15
+/usr/local/bin/w2-keyapp & W2PID=$!; echo B2BG-FOREGROUND-PID=$W2PID
+/bin/sleep 5
+/usr/local/bin/B2-bgprobe; echo B2BG-EXIT=$?
+/bin/sleep 2
+echo B2BG-STOP-$((6*7))
