@@ -4,6 +4,221 @@
 > `PROGRESS.md`; the active plan is `Docs/DarwinBoot.md`. The "ACTIVE PLAN"
 > banner below (2026-10-31) predates D6 — the D1→D6 chain is now complete.
 
+## Sprint 7: five workers B1-B5 (merged 2026-11-23)
+2 h sprint on `opencode/hy4-flash-free`. Power loss at ~62 min: B3/B4/B5 had
+finished; B1 (0 commits, uncommitted diff) and B2 (floor + handoff left) were
+resumed for 60/25 min. All five DONE; merged B5, B4, B3, B1, B2 with no
+conflicts. Merge fixes: stray in-source hfs objects (from the sprint-6
+`Z6-build-hfs.sh` main-tree run) broke `world`'s hfs link; objc4 objects had to
+be deleted because bmake does not rebuild on header change (`libobjc` kept the
+16-byte NSObject); B1/B5 surgical build helpers only worked in a worktree.
+Merged-tree results: world PASS, run-tests ALL PASSED, floor PASS
+(`out/Y4-*`), A7-export, B1-objc-abi, B2-scroll/sls/bghide, A9-bsdtar,
+B3-bsdtar, A9-man, B4-stage/qcow/phase (4/4), B5-dispatch PASS; B5-confstr
+PASS on retry (first run: serial echo interleaved the start marker).
+
+### Sprint 7 handoffs (verbatim)
+
+#### B1 handoff — sprint 7 (libobjc ABI, defect 1)
+
+Branch `s7-b1/objc-abi`. Model `hy4-flash-free`.
+
+##### Done (gate → out dir)
+
+1. **Root cause recorded.** `NSAllocateObject` wrote `typeID<<8` (0x500)
+   into `objc_object.bits` at offset +8 of every new object, clobbering
+   the first synthesized strong ivar of Apple-clang-built classes;
+   libobjc's `NSObject` also carried non-Apple `cfinfo[4]`/`rc` ivars
+   (instanceSize 16 vs Apple/host 8). Confirmed by source + the guest
+   `CR2=0x500` log and the host size probe.
+
+2. **Apple-faithful fix (commit `604a58bcb3`).** libobjc `NSObject` is
+   isa-only; dropped the fake `_OBJC_IVAR_$_NSObject.cfinfo` export;
+   toll-free bridged `NSCFString` subclasses now carry the CFRuntimeBase
+   fields in their own layout; `NSAllocateObject` no longer writes the
+   CF header. Changed Foundation NSString/NSObject/NSZone objects and
+   libobjc were rebuilt into the private SDK/sysroot, then CoreFoundation
+   relinked with A8 re-exports.
+
+   - Apple-clang ARC + non-ARC `A1-cocoa-min4` and `…-ravynsrc` all
+     exit 0 with the full `A1M2-*` marker sequence, no SIGSEGV:
+     `out/B1-min4-fix-1`.
+   - Host-vs-guest ABI probe: `NSOBJECT-SIZE=8`, `PROBE-SIZE=16`,
+     `IVAR-OFFSET=8`, `ROUNDTRIP/CLEAR/SYNC=1`, rc 0: `out/B1-abi-gate-3`.
+
+3. **Foundation parity unchanged:** `71/71` PASS, `out/X5-parity-B1`.
+
+4. **`A1-gate34.sh`** (`out/Y9-m5-app-A1-B1`): double-click item 4 PASS;
+   app launches and creates its window; M5-3 still BLOCKED at the next
+   exact blocker (below).
+
+5. **Regression floor:** drawshot, wsdrawshot, mu-login all PASS —
+   `out/A1-reg-{drawshot,wsdrawshot,mulogin}`.
+
+##### Commits
+
+`604a58bcb3`, `d7e36e7339` (+ this handoff).
+
+##### Blocked
+
+M5-3: `fbcheck` green NSView pixels 0.00% in rect (500,340 120x120),
+dominant `#1a2942`; window/menubar markers are present. This is a
+pre-existing AppKit/SkyLight compositing issue, not libobjc/Foundation.
+
+##### Cross-lane requests
+
+- AppKit/SkyLight owner: green NSView pixels absent from the M5-3
+  screendump taken at `Y9APP-WINDOW-OK`.
+- Merger: `world` rebuilds Foundation against the isa-only header; run
+  `tools/tests/A8-build-cf.sh` after `world` (existing requirement).
+
+##### Next 3 steps
+
+1. Fix M5-3 green-pixel compositing, re-run `A1-gate34.sh`.
+2. Re-run Z9 scoreboard for M5-3.
+3. Audit remaining ravyn-only CF bridging symbols for Apple parity.
+
+
+#### B2 handoff — AppKit scroll + cursor fidelity (sprint 7)
+
+Branch `s7-b2/appkit-scroll`. All gates PASS; regression floor PASS.
+
+##### Items done
+1. **App-level scroll** (`e0803ae745`): `NSApplication.m` now builds an
+   `NSEvent` for WS type-22 scroll and posts it through `sendEvent:` →
+   `NSWindow` → `hitTest` → `scrollWheel:`, with `NSResponder` default pass-up;
+   added SDK 10.7 `scrollingDeltaX/Y`, `hasPreciseScrollingDeltas=NO`,
+   `phase`/`momentumPhase=NONE`. Gate `B2-scroll.sh` — `out/B2-scroll-2`
+   (up +deltaY, down -deltaY, precise=0, phase=0, type=22); host sign from A2.
+2. **SLS cursor functions** (`ff5f35480f`): `SLSHideCursor`, `SLSShowCursor`,
+   `SLSWarpCursorPosition` send the CG→WS RPCs via a local mach transport;
+   added ravyn-local `kSLSGetCursorPosition` RPC for
+   `SLSGetCurrentCursorLocation`. Gate `B2-sls.sh` — `out/B2-sls-3` (getter
+   WS-backed 640,400; warp 444,555; RPCs 1041/1042; host 0/0/0). Names from
+   SDK `SkyLight.tbd`; no closed binary inspected.
+3. **Non-frontmost cursor hide/show** (`58564d0f55`): removed WS `pid` gate
+   that returned `kCGErrorCannotComplete` to background apps. Gate
+   `B2-bghidegate.sh` — `out/B2-bghide-2` (HIDE/WARP/SHOW=0/0/0 for an
+   unregistered probe app). Matches host probe (A0/A3).
+4. **Regression floor** (`c808a1416d`): `tools/tests/B2-regfloor.sh`, one
+   shared bootslot for drawshot + wsdrawshot + multi-user login — PASS,
+   `out/B2-reg-{drawshot,wsdrawshot,mulogin}-2`.
+
+##### Blocked / not started
+- Item 4 (drop in-process NSColor fallback once B4 stages
+  `System/Library/Colors`) not started per resume scope: keep the fallback
+  until B4's commit is on `fork/darwin-dev`.
+
+##### Cross-lane requests
+None outstanding. Sprint-6 A0/A1/A3 requests to B2 are all closed by items 1–3.
+
+##### Next 3 steps
+1. Verify B4's Colors commit is on `fork/darwin-dev`, then drop the NSColor
+   fallback and re-run the appkit gate.
+2. Add a windowed-app `A0-cursorgate` screendump variant for cursor-over-window
+   coverage.
+3. Re-run `tools/tests/A1-gate1.sh` with a view that owns `scrollWheel:` to
+   confirm first-responder dispatch (currently verified via pass-up chain).
+
+
+#### B3 handoff — sprint 7 (real libarchive bsdtar + mandoc)
+
+Branch `s7-b3/archive-mandoc`; model hy4-flash-free. No merge by me.
+
+##### Done (gate → out dir)
+1. **libarchive.2.dylib**: ported Apple open source (apple-oss-distributions/libarchive `main`; BSD-2/Apple headers retained) into `contrib/libarchive/`. Install name `/usr/lib/libarchive.2.dylib`, compat 9.0.0 / current 9.2.0 (`Apple: otool -L /usr/bin/tar`). Gate PASS: `nm -gU` exports all 181 `archive_*` symbols in the host SDK `libarchive.tbd`.
+2. **Real bsdtar** as `/usr/bin/tar`, linked to that dylib. `A9-bsdtar-gate.sh` PASS unchanged (`out/A9-bsdtar`): byte-identical `tar --version`, ustar/pax gzip list+extract. `B3-bsdtar-gate.sh` PASS (`out/B3-bsdtar`): host-made `.tar.bz2`/`.tar.xz` `tar -tvf` and extract match (`TZ=UTC LC_ALL=C` both sides). Re-run on final binaries: PASS.
+3. **Real mandoc 1.14.6** (ISC, LICENSE retained) in `contrib/mandoc/`, installed `/usr/bin/mandoc`. `A9-man-gate.sh` PASS unchanged (`out/A9-man`); re-run on final binaries: PASS. ravyn-owned `man.sh` strips backspace overstrike for `MANPAGER=cat` so section names are plain (mandoc source unmodified).
+4. **Stand-ins removed** in two separate commits.
+5. **Regression floor PASS**: `out/B3-drawshot`, `out/B3-wsdrawshot`, `out/B3-mulogin`.
+
+##### Commits
+`10ef00130e`, `2a14f380f4`, `781be95f30`, `ac002526a8`, `631ce3063f`, `548769f1fe`, `63f3dd4232`.
+
+##### Gaps / cross-lane requests
+- Guest libsystem lacks CommonCrypto, libxml2, iconv, quarantine, entitlement APIs: ravyn-side compat shims in `contrib/libarchive/compat/` (Apple source untouched). Encrypted-zip/XAR are rejected cleanly; please port CommonCrypto/libxml2 to libsystem.
+- Version-report shims report Apple's `bz2lib/1.0.8` / `liblzma/5.4.3` because staged libs are 1.0.6 / 5.8.3. Upgrade `BSD/lib/bzip2` and liblzma so shims can go.
+- Guest `ls.1` page source is shorter than Apple's, so first-20-line text differs; rendering is genuine mandoc 1.14.6.
+- Merger: `world` now builds libarchive via `BSD/lib/Makefile`; bsdtar and mandoc leaf `all` targets call `tools/tests/B3-build*.sh`.
+
+##### Next 3 steps
+1. Re-run both A9 gates on the merged tree.
+2. Replace compat shims with real CommonCrypto/libxml2/iconv.
+3. Stage Apple man pages into the boot root image for full `man` parity.
+
+
+#### B4 handoff — sprint 7 (`s7-b4/image`, hy4-flash-free)
+
+##### Done (gate → out dir)
+1. **Colors + man in root.img** (A1 request, defect 6): stage `System/Library/Colors/*.clr` and `usr/share/man` at Apple paths/modes (host `ls -lde`: dirs 755, files 644). xnu-boot.sh installs the catalog into the sysroot idempotently (A1-build-cocoa.sh is not a merger helper); stamp.py folds both trees in. `B4-stage-gate.sh` 9/9 guest PASS (`out/B4-stage-gate-final`); A4-reuse-gate 9/9 PASS.
+2. **qcow2 base + snapshot boot** (defect 7, A4 blocked item 5): opt-in `--qcow2` / `--qcow2-file` / `--snapshot` — `qemu-img convert -f raw -O qcow2`, `format=qcow2` drive, per-drive `snapshot=on` (global `-snapshot` makes the `fat:rw:` ESP read-only and vvfat aborts; internal `savevm` is unsupported on raw HFS). Base cached by stamp. `B4-qcow-gate.sh` 11/11 PASS (`out/B4-qcow-gate-final`): three boots, login PASS, base sha256 unchanged, KERNEL-ROOT 24s / LOGIN-PROMPT 29–32s equal to the raw baseline.
+3. **Phase regression gate**: `B4-phase-gate.sh` + baseline (24s/29s) — 2/2 PASS on the floor boot (`out/B4-floor-mulogin`); a synthetic 60s/70s table fails with specific values.
+4. **Item 4**: `--no-reuse-image` and all old flags re-verified (A4-reuse 9/9, A4-phase 18/18), floor scripts untouched. Floor PASS: `out/B4-floor-draw`, `out/B4-floor-wsdraw`, `out/B4-floor-mulogin`.
+
+##### Commits
+`a8b426b96f`, `6b0e1e04f4`, `b1819b9ad4`, `cf9062d4da` + handoff.
+
+##### Blocked
+None. Snapshot uses per-drive `snapshot=on`, not `savevm`; the qcow2 base now permits internal snapshots but `savevm` was not re-attempted.
+
+##### Cross-lane requests
+- A1/B2: Colors are staged; drop the NSColor in-process fallback when AppKit is ready.
+- Merger: no new build steps; qcow2/snapshot are opt-in, so all floor scripts keep raw-image behavior.
+
+##### Next 3 steps
+1. Make `--qcow2 --snapshot` the default once the full floor is re-green with them.
+2. Try `savevm`/`loadvm` checkpoints on the qcow2 base.
+3. Wire `B4-phase-gate` into CI nightly with the recorded baseline as an alert threshold.
+
+
+#### B5 — Libsystem: confstr dirhelper + export gap (sprint 7)
+
+Branch `s7-b5/libsystem`; private worktree/build; every boot and build foreground.
+
+##### Done (gate + out dir)
+1. **confstr DARWIN_USER DIR/TEMP/CACHE.** Ported Apple's
+   libsystem_coreservices dirhelper into Libc (`darwin/dirhelper.c`):
+   `/var/folders/<2>/<hash>/{0,T,C}/`, lazily created at 0700. `__confstr_init`
+   falls back to it when libSystem supplies no provider. The 20-hex hash is
+   A5's `shasum | cut -c1-20` slice, so confstr TEMP == the profile TMPDIR.
+   Gate `B5-confstr-gate.sh` PASS (`out/B5-confstr`): all three paths non-empty,
+   Apple-shaped, consistent hash, 0700 + owner. Apple: confstr(3), host probe
+   `/var/folders/70/.../{0,T,C}/`, A5 layout.
+2. **Export gap.** Apple libdispatch already implements `voucher_retain`,
+   `voucher_release`, `dispatch_data_get_flattened_bytes_4libxpc`, but
+   `-fvisibility=hidden` hid them. Marked their definitions default-visible;
+   no stubs. Gate `A7-export-gate.sh` PASS: gap 4448 -> **4445**, load-time=0
+   (all 205 symbols of A7's ranked list were already exported; started from
+   the current host-ranked gap).
+3. **Host-vs-guest probe.** `B5-dispatch-probe.c` checks the three ABI
+   symbols (dlsym for the two private vouchers; one real call). Gate
+   `B5-dispatch-gate.sh` PASS: host and guest output byte-identical
+   (`out/B5-dispatch`).
+4. **Regression floor** `B5-regfloor.sh` PASS: drawshot, wsdrawshot,
+   multi-user login (`out/B5-reg-{draw,wsdraw,login}`).
+
+##### Commits
+`b48cbe4f48`, `0bbcbeb2ae`, `dca324779f`.
+
+##### Blocked
+None. (A7's dyld-introspection SPIs remain unaddressed; syscall 538/539 is
+now merged, so that is available to another lane.)
+
+##### Cross-lane requests
+- Merger: `libBase/Makefile` adds `darwin/dirhelper.c`; dispatch visibility
+  attributes are source-only. No SDK edits. `a5confstr`/`b5dispatch` probes
+  are built by the B5 helpers into the private sysroot only.
+- A8/Foundation: confstr DIR/TEMP/CACHE now return real Apple-shaped paths;
+   `NSPlatform_posix.m` can drop its `/tmp` temporaryDirectory hardcode.
+
+##### Next 3 steps
+1. Port `__os_feature_enabled_impl` / `__qtn_file_*` (current top host-ranked
+   gaps) from Apple open source with real implementations.
+2. Implement the dyld `dyld_process_snapshot_*` SPIs now that 538/539 is merged.
+3. Stage real `localedef` data for full `en_US` collation/time parity.
+
+
+
 ## Sprint 6: ten parallel workers A0-A9 (merged 2026-11-22)
 Launched 16:40, all ten DONE by 18:38 (2h wall time, 4h cap). No
 reverse-engineering escalations. Merged --no-ff with no conflicts, order A4, A6,
