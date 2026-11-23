@@ -82,6 +82,13 @@ NSUInteger NSGetCFStringWithMaxLength(const unichar *characters,
         NSUInteger maxLength, BOOL lossy);
 
 @interface NSCFString : NSString {
+    /* Apple-faithful layout: NSObject is isa-only, so a toll-free bridged
+       class carries the CFRuntimeBase fields itself.  These 8 bytes occupy
+       the same offsets (8..15) as the removed NSObject cfinfo/rc extension,
+       keeping CF_STRING_VARIANTS at offset 16 for both CF-allocated and
+       NSAllocateObject-allocated instances. */
+    unsigned char _cfinfo[4];
+    unsigned int _rc;
     CF_STRING_VARIANTS;
     unsigned char bytes[];
 }

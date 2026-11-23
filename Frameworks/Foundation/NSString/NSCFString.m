@@ -101,7 +101,7 @@ NSUInteger NSGetCFStringWithMaxLength(const unichar *characters,
  * of this class (an object from NSAllocateObject) is counted by the ObjC
  * runtime, or CFRetain would hand it straight back here. */
 static inline BOOL isCFString(NSCFString *s) {
-    uint32_t info = *(uint32_t *)s->cfinfo;
+    uint32_t info = *(uint32_t *)s->_cfinfo;
     return ((info >> 8) & 0x3FF) == (uint32_t)CFStringGetTypeID();
 }
 
@@ -132,7 +132,7 @@ extern CFIndex _CFNonObjCGetRetainCount(CFTypeRef cf);
 }
 
 -copyWithZone:(NSZone *)zone {
-    if (!(self->cfinfo[CF_INFO_BITS] & kNSCFMutable))
+    if (!(self->_cfinfo[CF_INFO_BITS] & kNSCFMutable))
         return [self retain];
     /* Mutable: an immutable snapshot (CFStringCreateCopy would dispatch back
      * to -copy, so copy the characters through the non-dispatching getter). */
@@ -199,7 +199,7 @@ extern int _CFStringCheckAndGetCharacters(CFStringRef str, CFRange range, UniCha
 }
 
 -(BOOL)_encodingCantBeStoredInEightBitCFString {
-    uint8_t infobits = self->cfinfo[CF_INFO_BITS];
+    uint8_t infobits = self->_cfinfo[CF_INFO_BITS];
     if (infobits & kNSCFUnichar)
         return YES;
     return NO;

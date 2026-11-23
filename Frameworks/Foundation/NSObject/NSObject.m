@@ -143,7 +143,9 @@ extern id NSObjCForward_stret(id self, SEL _cmd, ...);
 }
 
 -(uint32_t *)cfinfo {
-   return (uint32_t *)(self->cfinfo);
+   /* NSObject is Apple's isa-only layout; toll-free bridged classes keep
+      CFRuntimeBase (and thus cfinfo) at offset 8 in their own storage. */
+   return (uint32_t *)((char *)self + sizeof(uintptr_t));
 }
 
 -(Class)classForCoder {
