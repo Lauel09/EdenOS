@@ -11,7 +11,7 @@ TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.x
 
 "$TOOLS/clang" -O2 -fPIC --sysroot="$SDK" -mmacos-version-min=10.15 \
     -shared -dynamiclib -umbrella System -fuse-ld="$TOOLS/ld64" \
-    -Wl,-current_version,110.0.3 -Wl,-compatibility_version,1 \
+    -Wl,-current_version,196.0.1 -Wl,-compatibility_version,1 \
     -Wl,-install_name,/usr/lib/system/libquarantine.dylib \
     -o "$SDK/usr/lib/system/libquarantine.dylib" \
     "$ROOT/Libraries/Libsystem/libquarantine/quarantine.c"
@@ -20,10 +20,14 @@ cp -f "$SDK/usr/lib/system/libquarantine.dylib" \
       "$BUILD/sysroot/usr/lib/system/libquarantine.dylib"
 cp -f "$ROOT/Libraries/Libsystem/libquarantine/quarantine.h" \
       "$SDK/usr/include/quarantine.h"
-for s in __qtn_file_alloc __qtn_file_init_with_path __qtn_file_get_flags \
-         __qtn_file_set_flags __qtn_file_get_identifier __qtn_file_apply_to_path; do
-    nm -gU "$SDK/usr/lib/system/libquarantine.dylib" \
-        | awk '{print $NF}' | grep -qx "$s" || {
-            echo "C4-build-quarantine: $s missing" >&2; exit 1; }
+# Spec Docs/specs/libquarantine.md 1: all 49 SDK tbd names are exported.
+TBD=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/usr/lib/system/libquarantine.tbd
+EXP=$(nm -gU "$SDK/usr/lib/system/libquarantine.dylib" | awk '{print $NF}')
+n=0
+for s in $(grep -oE "'?_+qtn_[a-z_]+'?" "$TBD" | tr -d "'" | sort -u); do
+    n=$((n + 1))
+    echo "$EXP" | grep -qx "$s" || {
+        echo "C4-build-quarantine: $s missing" >&2; exit 1; }
 done
+[ "$n" -eq 49 ] || { echo "C4-build-quarantine: tbd lists $n names, expected 49" >&2; exit 1; }
 echo "C4-build-quarantine: OK"
