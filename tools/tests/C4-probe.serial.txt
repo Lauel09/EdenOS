@@ -4,4 +4,5 @@ sleep 3
 echo C4RUNBEG-$((6*7))
 c4feature
 c4qtn
+c4malloc
 echo C4RUNEND-$((6*7))
