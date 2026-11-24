@@ -1,0 +1,1016 @@
+#!/bin/sh
+# Boot the built XNU kernel through our UEFI loader in QEMU and print a short
+# verdict: filtered serial output plus the first CPU exceptions.  This is the
+# Docs/archive/DarwinBoot-log.md §3 fat:rw recipe as one command (D6 inner loop).
+#
+# Usage: tools/xnu-boot.sh [--kernel PATH] [--root-dir PATH] [--no-root]
+#                          [--secs N] [--cpu MODEL] [--gdb] [--no-build]
+#                          [--boot-args STRING] [--serial-input FILE]
+#                          [--test-job PLIST] [--fast] [--trace]
+#                          [--stop-on REGEX] [--screendump FILE[@MARKER]]
+#                          [--phase-table] [--reuse-image|--no-reuse-image]
+#                          [--quick-input] [--pcores] [--image-only]
+#                          [--qcow2 [--qcow2-file PATH]] [--snapshot]
+#                          [--out DIR]
+#                          [--interactive]
+#                          [--strict] [--no-verdict-exit]
+#   --kernel PATH    Mach-O kernel (default ../build/sysroot/System/Library/Kernels/kernel)
+#   --root-dir PATH  Directory to stage into Apple_HFS root.img (default: minimal / + sysroot userland)
+#   --no-root        Omit the HFS+ root disk (stop at IOFindBSDRoot)
+#   --secs N         let QEMU run N seconds, then kill it (default 60)
+#   --cpu MODEL      QEMU -cpu model (default Penryn: XNU checks for an Intel vendor)
+#   --gdb            start QEMU halted with a gdbstub on :1234 and wait for it to
+#                    exit; attach with the lldb line printed below
+#   --no-build       reuse tools/bootloader/BOOTX64.EFI instead of rebuilding it
+#   --boot-args STR  extra kernel args (e.g. "-s" for Apple single-user shell),
+#                    staged as \boot-args on the ESP; the loader appends them
+#                    to its built-in defaults
+#   --serial-input FILE
+#                    after the shell prompt appears in serial.log, send each
+#                    line of FILE to the serial console about one second apart
+#   --serial-expect REGEX
+#                    wait for REGEX in serial.log before sending --serial-input
+#                    (default: the single-user "# " prompt; use "login: " for
+#                    a multi-user boot)
+#   --input-script FILE
+#                    drive QEMU's PS/2 keyboard/mouse via QMP input-send-event
+#                    (tools/qmp-input.py) so the kernel's polled i8042 driver
+#                    sees real scancodes and mouse packets
+#   --test-job PLIST install a launchd plist (D9b gate) into
+#                    /System/Library/LaunchDaemons; repeatable; not staged by default
+#   --fast           do not put QEMU on efficiency cores (taskpolicy -b)
+#   --pcores         A4: single boots run at normal (P-core) priority even when
+#                    the host is idle; the default still uses taskpolicy -b.
+#                    Implies --fast.
+#   --phase-table    A4: print a host/guest phase table (epochs + deltas) at the
+#                    end.  The table is always written to $OUT/phase.table;
+#                    this flag only adds it to stdout.  bootlog.py --phases
+#                    prints the same table from a saved run.
+#   --reuse-image    A4: skip staging + HFS build when a cached root.img has the
+#                    same content stamp (tools/image/stamp.py).  Default on
+#                    (A4-reuse gate 9/9: byte-identical, stamp-sensitive);
+#                    --no-reuse-image forces a rebuild.
+#   --quick-input    A4: reduce the fixed 1 s gap between --serial-input lines
+#                    to 0.3 s (override with A4_INPUT_INTERVAL).  The `sleep`
+#                    commands inside a serial script are untouched.
+#   --image-only     A4: stage/build (or reuse) root.img, then exit before QEMU.
+#                    Host-side only; used by tools/tests/A4-reuse-gate.sh.
+#   --qcow2          B4: convert root.img to $OUT/root.qcow2 (qemu-img convert)
+#                    and boot from it with format=qcow2.  The conversion is
+#                    cached under the A4 content stamp, so repeated boots from
+#                    one out dir share one base image.
+#   --qcow2-file PATH B4: place the qcow2 base (and its .stamp marker) at PATH
+#                    instead of $OUT/root.qcow2.  Lets a gate keep one base
+#                    across boots even though --out is wiped on each run.
+#   --snapshot       B4: set snapshot=on on the root drive so guest writes
+#                    land in a discard-on-exit overlay and never mutate the
+#                    base image.  Scoped to the root drive, not QEMU's global
+#                    -snapshot, because the fat:rw: ESP must stay writable.
+#                    Intended with --qcow2; either is independent of the other.
+#   --trace          enable QEMU -d int,cpu_reset (only for fault debugging)
+#   --gdbstub        open a QEMU monitor on $OUT/monitor.sock; send it
+#                    `gdbserver tcp:127.0.0.1:1234` once the guest is where you
+#                    want it, then attach lldb (see tools/kstacks.py).  A gdbstub
+#                    open from power-on stalls the boot during kext loading.
+#   --stop-on REGEX  kill QEMU as soon as serial.log matches REGEX
+#   --screendump FILE[@MARKER]
+#                    ask the QEMU monitor for `screendump FILE` (a PPM of what
+#                    the guest displays) once the extended regex MARKER shows
+#                    up in serial.log, or when the run ends if there is no
+#                    MARKER (or it never appeared).  Repeatable.  Check the
+#                    result with tools/fbcheck.py.  MARKER must not match the
+#                    echoed command line.  Needs the monitor socket
+#                    ($OUT/monitor.sock, shared with --gdbstub).
+#   --out DIR        work directory (default out/arena/boot)
+#   --interactive    make this terminal the guest console: QEMU's serial is
+#                    attached to stdio (and still logged to serial.log).  Log in
+#                    as `root` (empty password).  Ctrl-A x quits QEMU, Ctrl-A h
+#                    lists the other Ctrl-A keys.  Implies --fast, ignores
+#                    --serial-input, and --secs defaults to 0 (= no time limit).
+#                    Use with a multi-user boot (do not pass --boot-args -s).
+#   --secs 0         no time limit (the default with --interactive)
+#                    (root's login shell is /bin/zsh, set in BSD/etc/master.passwd)
+#   XNU_BOOT_DISPLAY=cocoa (env) opens a live QEMU window instead of the
+#                    default headless -display none (watch the framebuffer).
+#   --strict         exit 1 when bootlog.py's verdict is BOOT FAILED.  Default
+#                    exit status stays 0 (gates match their own markers);
+#                    --no-verdict-exit restores that if --strict came earlier.
+#
+# After QEMU ends, tools/bootlog.py classifies serial.log and its verdict
+# (BOOT OK / DEGRADED / FAILED at <layer>) is printed.  Host messages use
+# tools/lib/log.sh and are mirrored to $OUT/host.log (Docs/Logging.md).
+#
+# Files left in --out: serial.log (COM1), host.log, root.img, and qemu-int.log
+# only with --trace.  QEMU runs under `taskpolicy -b` by default to keep the
+# host cool.
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+. "$ROOT/tools/lib/log.sh"
+LOG_COMPONENT=xnu-boot
+BUILD_DIR="$ROOT/../build"
+KERNEL="$BUILD_DIR/sysroot/System/Library/Kernels/kernel"
+EXT_SRC="$BUILD_DIR/sysroot/System/Library/Extensions"
+HFS_ENC_SRC="$BUILD_DIR$ROOT/Kernel/Extensions/hfs/hfs_encodings/hfs_encodings.kext"
+# Objdirs are keyed by the source path that built them.  A worktree whose build
+# is an APFS clone of the main build only has the main tree's objdir key, so
+# fall back to any hfs_encodings.kext under the build dir.
+if [ ! -d "$HFS_ENC_SRC" ]; then
+    for _enc in "$BUILD_DIR"/*/*/*/*/*/Kernel/Extensions/hfs/hfs_encodings/hfs_encodings.kext \
+                "$BUILD_DIR"/*/*/*/*/*/*/*/Kernel/Extensions/hfs/hfs_encodings/hfs_encodings.kext; do
+        if [ -d "$_enc" ]; then HFS_ENC_SRC=$_enc; break; fi
+    done
+fi
+ROOT_DIR_OPT=""
+USE_ROOT=1
+SECS=""
+INTERACTIVE=0
+STRICT=0
+CPU=Penryn
+GDB=0
+BUILD=1
+OUT="$ROOT/out/arena/boot"
+BOOT_ARGS=""
+SERIAL_INPUT=""
+SERIAL_EXPECT=""
+INPUT_SCRIPT=""
+TEST_JOB=""
+FAST=0
+# W5: XNU_BOOT_FAST=1 forces --fast for every boot in this shell, so gate
+# scripts that hard-code their own flags (drawshot.sh, wsdrawshot.sh) can
+# avoid the flaky ACPICPU::start stall under host load without being edited.
+[ "${XNU_BOOT_FAST:-0}" = 1 ] && FAST=1
+# A4 behaviour.  PHASE_TABLE only affects stdout; QUICK_INPUT/PCORES are opt-in
+# (gated but kept off by default so other workers' boots stay unchanged).
+# REUSE_IMAGE is on by default: A4-reuse gate proved byte-identical reuse and
+# stamp sensitivity; --no-reuse-image forces a rebuild.
+PHASE_TABLE=0
+REUSE_IMAGE=1
+QUICK_INPUT=0
+PCORES=0
+IMAGE_ONLY=0
+# B4: qcow2 base + -snapshot are opt-in so every existing boot and all floor
+# scripts keep their current raw-image, writable behaviour.
+QCOW2=0
+QCOW2_FILE=""
+SNAPSHOT=0
+TRACE=0
+[ "${XNU_BOOT_PHASE_TABLE:-0}" = 1 ] && PHASE_TABLE=1
+[ "${XNU_BOOT_REUSE_IMAGE:-0}" = 1 ] && REUSE_IMAGE=1
+[ "${XNU_BOOT_QUICK_INPUT:-0}" = 1 ] && QUICK_INPUT=1
+[ "${XNU_BOOT_PCORES:-0}" = 1 ] && PCORES=1
+[ "${XNU_BOOT_QCOW2:-0}" = 1 ] && QCOW2=1
+[ "${XNU_BOOT_SNAPSHOT:-0}" = 1 ] && SNAPSHOT=1
+[ "$PCORES" = 1 ] && FAST=1
+GDBSTUB=0
+STOP_ON=""
+SCREENDUMPS=""
+FW=${QEMU_FW_DIR:-/opt/homebrew/share/qemu}
+SYSROOT="$BUILD_DIR/sysroot"
+
+while [ $# -gt 0 ]; do
+    case $1 in
+        --kernel) KERNEL=$2; shift 2 ;;
+        --root-dir) ROOT_DIR_OPT=$2; shift 2 ;;
+        --no-root) USE_ROOT=0; shift ;;
+        --secs) SECS=$2; shift 2 ;;
+        --cpu) CPU=$2; shift 2 ;;
+        --gdb) GDB=1; shift ;;
+        --no-build) BUILD=0; shift ;;
+        --boot-args) BOOT_ARGS=$2; shift 2 ;;
+        --serial-input) SERIAL_INPUT=$2; shift 2 ;;
+        --serial-expect) SERIAL_EXPECT=$2; shift 2 ;;
+        --input-script) INPUT_SCRIPT=$2; shift 2 ;;
+        --test-job) TEST_JOB="$TEST_JOB $2"; shift 2 ;;
+        --fast) FAST=1; shift ;;
+        --pcores) PCORES=1; FAST=1; shift ;;
+        --phase-table) PHASE_TABLE=1; shift ;;
+        --reuse-image) REUSE_IMAGE=1; shift ;;
+        --no-reuse-image) REUSE_IMAGE=0; shift ;;
+        --quick-input) QUICK_INPUT=1; shift ;;
+        --image-only) IMAGE_ONLY=1; shift ;;
+        --qcow2) QCOW2=1; shift ;;
+        --qcow2-file) QCOW2_FILE=$2; shift 2 ;;
+        --snapshot) SNAPSHOT=1; shift ;;
+        --trace) TRACE=1; shift ;;
+        --gdbstub) GDBSTUB=1; shift ;;
+        --stop-on) STOP_ON=$2; shift 2 ;;
+        --screendump) SCREENDUMPS="$SCREENDUMPS
+$2"; shift 2 ;;
+        --interactive) INTERACTIVE=1; shift ;;
+        --strict) STRICT=1; shift ;;
+        --no-verdict-exit) STRICT=0; shift ;;
+        --out) OUT=$2; shift 2 ;;
+        -h|--help) sed -n '2,60p' "$0"; exit 0 ;;
+        *) log_fatal "unknown option $1" 2 ;;
+    esac
+done
+
+# --secs: unset means 60 s unattended, unlimited (0) when interactive.
+if [ -z "$SECS" ]; then
+    if [ "$INTERACTIVE" = 1 ]; then SECS=0; else SECS=60; fi
+fi
+case $SECS in
+    ''|*[!0-9]*) log_fatal "--secs needs a non-negative integer, got '$SECS'" 2 ;;
+esac
+if [ "$INTERACTIVE" = 1 ]; then
+    FAST=1
+    if [ -n "$SERIAL_INPUT" ]; then
+        log_warn "--interactive ignores --serial-input"
+        SERIAL_INPUT=""
+    fi
+    [ "$GDB" = 0 ] || log_fatal "--interactive and --gdb both want the terminal" 2
+fi
+
+[ -f "$KERNEL" ] || log_fatal "no kernel at $KERNEL (build it: tools/macbuild.sh --stage Kernel)" 2
+for f in "$FW/edk2-x86_64-code.fd" "$FW/edk2-i386-vars.fd"; do
+    [ -f "$f" ] || log_fatal "missing firmware $f (set QEMU_FW_DIR)" 2
+done
+if [ -n "$SERIAL_INPUT" ]; then
+    [ -f "$SERIAL_INPUT" ] || log_fatal "no such --serial-input file: $SERIAL_INPUT" 2
+    command -v python3 >/dev/null 2>&1 || log_fatal "--serial-input needs python3" 2
+fi
+if [ -n "$INPUT_SCRIPT" ]; then
+    [ -f "$INPUT_SCRIPT" ] || log_fatal "no such --input-script file: $INPUT_SCRIPT" 2
+    command -v python3 >/dev/null 2>&1 || log_fatal "--input-script needs python3" 2
+fi
+for job in $TEST_JOB; do
+    [ -f "$job" ] || log_fatal "no such --test-job plist: $job" 2
+done
+if [ "$QCOW2" = 1 ] && ! command -v qemu-img >/dev/null 2>&1; then
+    log_fatal "--qcow2 needs qemu-img (qemu-img convert -f raw -O qcow2)" 2
+fi
+# root logs in with the shell named in BSD/etc/master.passwd (/bin/zsh); an image
+# without it would accept the password and then drop the session.
+if [ "$USE_ROOT" = 1 ] && [ -z "$ROOT_DIR_OPT" ] && [ ! -f "$SYSROOT/bin/zsh" ] &&
+   grep -q '^root:.*:/bin/zsh$' "$ROOT/BSD/etc/master.passwd" 2>/dev/null; then
+    log_fatal "root's login shell is /bin/zsh but $SYSROOT/bin/zsh is missing (build it: bmake zsh)" 2
+fi
+
+if [ -n "$SCREENDUMPS" ]; then
+    [ "$GDB" = 0 ] || log_fatal "--screendump needs the monitor socket; it cannot be combined with --gdb" 2
+    command -v python3 >/dev/null 2>&1 || log_fatal "--screendump needs python3" 2
+fi
+
+rm -rf "$OUT"
+mkdir -p "$OUT"
+LOG_FILE="$OUT/host.log"
+
+# A4: turn the epoch markers logged around setup/guest milestones into a small
+# table.  Always saved to $OUT/phase.table; --phase-table also prints it to
+# stdout.  bootlog.py --phases renders the same table from a saved run.
+emit_phase_table() {
+    [ -n "${LOG_FILE:-}" ] && [ -f "$LOG_FILE" ] || return 0
+    _pt=$(mktemp -d "${TMPDIR:-/tmp}/a4-phase.XXXXXX") || return 0
+    for _n in SETUP-BEGIN BOOTLOADER-DONE AUDIT-DONE STAGE-DONE \
+              IMAGE-BUILD-DONE IMAGE-DONE QEMU-START FW-FIRST-OUTPUT \
+              KERNEL-ROOT LAUNCHD-UP LOGIN-PROMPT SERIAL-EXPECT-MATCHED QEMU-END; do
+        _e=$(grep -m1 -E "(^| )$_n epoch=" "$LOG_FILE" 2>/dev/null |
+             sed -n 's/.*epoch=\([0-9][0-9]*\).*/\1/p')
+        [ -n "$_e" ] || _e=-
+        printf '%s %s\n' "$_n" "$_e"
+    done > "$_pt/rows"
+    _q=$(awk '$1=="QEMU-START"{print $2}' "$_pt/rows")
+    {
+        printf '%-24s %-12s %7s %7s\n' phase epoch d-prev d-qemu
+        awk -v q="${_q:--}" '
+            $2 == "-" { printf "%-24s %-12s %7s %7s\n", $1, "-", "-", "-"; next }
+            { dp = (prev == "" ? "-" : $2 - prev)
+              dq = (q == "-" ? "-" : $2 - q)
+              printf "%-24s %-12s %7s %7s\n", $1, $2, dp, dq
+              prev = $2 }' "$_pt/rows"
+    } > "$OUT/phase.table"
+    rm -rf "$_pt"
+    if [ "$PHASE_TABLE" = 1 ]; then
+        echo "---- phase table (epochs = Unix s; d-* = deltas) ----"
+        cat "$OUT/phase.table"
+    fi
+}
+
+# Z8 boot-time: host-side phase epochs so a gate can build a before/after
+# table for ravyn-made waits (X4 measured ~28 s firmware->login in the guest).
+# The bootloader build was formerly before LOG_FILE was set, so its cost was
+# invisible in host.log; move it here where every phase is recorded.
+log_info "SETUP-BEGIN epoch=$(date +%s)"
+[ "$QUICK_INPUT" = 1 ] && log_info "A4 quick input enabled (interval ${A4_INPUT_INTERVAL:-0.3}s)"
+[ "$REUSE_IMAGE" = 1 ] && log_info "A4 image reuse enabled"
+if [ "$BUILD" = 1 ]; then
+    # Z8: the loader is a pure function of uefi_stub.c + build.sh.  Rebuilding
+    # it on every boot cost ~0.6 s and was pure ravyn-made wait (X4: no guest
+    # wait; this is host setup).  Reuse it while both inputs are older.
+    _loader=$ROOT/tools/bootloader/BOOTX64.EFI
+    if [ ! -f "$_loader" ] || [ "$_loader" -ot "$ROOT/tools/bootloader/uefi_stub.c" ] ||
+       [ "$_loader" -ot "$ROOT/tools/bootloader/build.sh" ]; then
+        "$ROOT/tools/bootloader/build.sh" -q
+        log_info "loader rebuilt from source"
+    else
+        log_info "loader reused (source unchanged)"
+    fi
+fi
+log_info "BOOTLOADER-DONE epoch=$(date +%s)"
+
+mkdir -p "$OUT/fat/EFI/BOOT" "$OUT/fat/System/Library/Kernels" "$OUT/fat/System/Library/Extensions"
+cp "$ROOT/tools/bootloader/BOOTX64.EFI" "$OUT/fat/EFI/BOOT/BOOTX64.EFI"
+cp "$KERNEL" "$OUT/fat/System/Library/Kernels/kernel"
+kext_count=0
+if [ -d "$EXT_SRC" ]; then
+    for kx in "$EXT_SRC"/*.kext; do
+        [ -d "$kx" ] || continue
+        cp -RL "$kx" "$OUT/fat/System/Library/Extensions/"
+        kext_count=$((kext_count + 1))
+    done
+fi
+if [ -d "$HFS_ENC_SRC" ] && [ ! -d "$OUT/fat/System/Library/Extensions/hfs_encodings.kext" ]; then
+    cp -RL "$HFS_ENC_SRC" "$OUT/fat/System/Library/Extensions/"
+    kext_count=$((kext_count + 1))
+fi
+find "$OUT/fat/System/Library/Extensions" -name '*.dSYM' -exec rm -rf {} + 2>/dev/null || true
+chmod -R u+rwX "$OUT/fat"
+cp "$FW/edk2-i386-vars.fd" "$OUT/vars.fd"
+
+if [ -n "$BOOT_ARGS" ]; then
+    printf '%s\n' "$BOOT_ARGS" > "$OUT/fat/boot-args"
+    log_info "ESP boot-args '$BOOT_ARGS'"
+fi
+
+ROOT_IMG=""
+if [ "$USE_ROOT" = 1 ]; then
+    # B4 (A1 cross-lane request, defect 6): the system color catalog is
+    # installed into the sysroot by tools/tests/A1-build-cocoa.sh, which is not
+    # in the merger's post-world helper list.  Install it here, idempotently and
+    # before the stamp is computed, so every boot stages the same Apple path
+    # from the sysroot exactly as it stages the rest of the userland.
+    if [ -d "$ROOT/SystemLibrary/Colors" ] && [ -d "$SYSROOT" ]; then
+        mkdir -p "$SYSROOT/System/Library/Colors"
+        chmod 755 "$SYSROOT/System/Library/Colors"
+        for _clr in "$ROOT"/SystemLibrary/Colors/*.clr; do
+            [ -f "$_clr" ] || continue
+            _dst="$SYSROOT/System/Library/Colors/$(basename "$_clr")"
+            [ -f "$_dst" ] || cp -f "$_clr" "$_dst"
+            chmod 644 "$_dst"
+        done
+    fi
+    # A4: reuse a previously built root.img when every staged input is
+    # unchanged.  The stamp is computed from file metadata only (fast); a hit
+    # skips both the cp -RP staging and the HFS build/verify.  The cache lives
+    # in this worktree's out/ and holds at most one image (the latest stamp).
+    ROOT_IMG="$OUT/root.img"
+    reuse_hit=0
+    img_stamp=""
+    # B4: compute the content stamp whenever possible, not just when reusing:
+    # --qcow2 uses the same stamp as its conversion-cache key.  Reuse itself is
+    # still gated on REUSE_IMAGE exactly as before.
+    if [ -z "$ROOT_DIR_OPT" ] && [ -f "$ROOT/tools/image/stamp.py" ]; then
+        jobargs=""
+        for job in $TEST_JOB; do jobargs="$jobargs --job $job"; done
+        img_stamp=$(python3 "$ROOT/tools/image/stamp.py" "$ROOT" "$BUILD_DIR" $jobargs 2>/dev/null || echo "")
+        if [ "$REUSE_IMAGE" = 1 ]; then
+            A4_CACHE="$ROOT/out/.A4-image-cache"
+            if [ -n "$img_stamp" ] && [ -s "$A4_CACHE/$img_stamp.img" ]; then
+                cp -c "$A4_CACHE/$img_stamp.img" "$ROOT_IMG" 2>/dev/null || \
+                    cp "$A4_CACHE/$img_stamp.img" "$ROOT_IMG"
+                log_info "root.img reused (content stamp $img_stamp)"
+                log_info "IMAGE-BUILD-DONE epoch=$(date +%s) (reused)"
+                log_info "IMAGE-DONE epoch=$(date +%s) (reused)"
+                reuse_hit=1
+            fi
+        fi
+    fi
+    if [ "$reuse_hit" = 0 ]; then
+    ROOT_STAGE="$OUT/root"
+    if [ -n "$ROOT_DIR_OPT" ]; then
+        [ -d "$ROOT_DIR_OPT" ] || log_fatal "--root-dir $ROOT_DIR_OPT is not a directory" 2
+        ROOT_STAGE="$ROOT_DIR_OPT"
+    else
+        mkdir -p \
+            "$ROOT_STAGE/dev" \
+            "$ROOT_STAGE/sbin" \
+            "$ROOT_STAGE/bin" \
+            "$ROOT_STAGE/usr/lib/system" \
+            "$ROOT_STAGE/usr/bin" \
+            "$ROOT_STAGE/usr/sbin" \
+            "$ROOT_STAGE/private/etc" \
+            "$ROOT_STAGE/private/var/run" \
+            "$ROOT_STAGE/private/var/log" \
+            "$ROOT_STAGE/private/var/vm" \
+            "$ROOT_STAGE/private/var/db/launchd.db/com.apple.launchd" \
+            "$ROOT_STAGE/private/tmp" \
+            "$ROOT_STAGE/Users" \
+            "$ROOT_STAGE/Applications" \
+            "$ROOT_STAGE/Library/Preferences" \
+            "$ROOT_STAGE/System/Library/Frameworks" \
+            "$ROOT_STAGE/System/Library/CoreServices" \
+            "$ROOT_STAGE/System/Library/LaunchAgents" \
+            "$ROOT_STAGE/System/Library/LaunchDaemons" \
+            "$ROOT_STAGE/Library"
+        # Apple-faithful modes (host Mac `stat -f '%Sp %Su:%Sg'`, 20 Nov 2026):
+        #   /private/var/run 775 root:daemon, /private/tmp 1777 root:wheel,
+        #   /private/var/vm 755 root:wheel, launchd.db/com.apple.launchd 755,
+        #   /Applications 775 root:admin, /Users 755 root:admin, rest 755.
+        # hfs.py owns everything as root, so group differs on run/Users/Apps;
+        # modes are bit-exact.  launchd needs launchd.db/com.apple.launchd for
+        # overrides.plist; the kernel needs /private/var/vm for swapfile0.
+        chmod 1777 "$ROOT_STAGE/private/tmp"
+        chmod 775 "$ROOT_STAGE/private/var/run" "$ROOT_STAGE/Applications"
+        chmod 755 "$ROOT_STAGE/private/var/vm" "$ROOT_STAGE/private/var/log" \
+            "$ROOT_STAGE/private/var/db/launchd.db" \
+            "$ROOT_STAGE/private/var/db/launchd.db/com.apple.launchd" \
+            "$ROOT_STAGE/Users" "$ROOT_STAGE/Library" \
+            "$ROOT_STAGE/Library/Preferences" \
+            "$ROOT_STAGE/System/Library" "$ROOT_STAGE/System/Library/LaunchAgents"
+        ln -s private/etc "$ROOT_STAGE/etc"
+        ln -s private/var "$ROOT_STAGE/var"
+        ln -s private/tmp "$ROOT_STAGE/tmp"
+        # D8: stage the whole single-user userland, not a hand-picked list.
+        # Every executable in bin/, usr/bin/ and sbin/ runs in the guest, so
+        # all three trees go in as-is; usr/lib supplies the complete library
+        # closure (dylibs + the dyld loader) for them.  D9a adds usr/local/bin
+        # (cftest) and the CoreFoundation framework; ICU lives in usr/lib.
+        # usr/libexec carries getty(8) for the multi-user console.
+        for rel in bin usr/bin usr/libexec sbin usr/sbin usr/local/bin usr/lib usr/share/zsh; do
+            [ -d "$SYSROOT/$rel" ] || continue
+            mkdir -p "$ROOT_STAGE/$rel"
+            cp -RP "$SYSROOT/$rel/." "$ROOT_STAGE/$rel/"
+        done
+        # B4 (A1 cross-lane request, defect 6): the system color catalog and
+        # the mandoc man pages live at fixed Apple paths in every macOS root.
+        # Apple modes (host `ls -lde`): both dirs 755 root:wheel, files 644;
+        # hfs.py owns everything as root and stores the staged mode bits.
+        if [ -d "$SYSROOT/System/Library/Colors" ]; then
+            mkdir -p "$ROOT_STAGE/System/Library/Colors"
+            cp -RP "$SYSROOT/System/Library/Colors/." \
+                "$ROOT_STAGE/System/Library/Colors/"
+            chmod 755 "$ROOT_STAGE/System/Library/Colors"
+            chmod 644 "$ROOT_STAGE"/System/Library/Colors/*.clr 2>/dev/null || true
+        fi
+        if [ -d "$SYSROOT/usr/share/man" ]; then
+            mkdir -p "$ROOT_STAGE/usr/share/man"
+            cp -RP "$SYSROOT/usr/share/man/." "$ROOT_STAGE/usr/share/man/"
+            find "$ROOT_STAGE/usr/share/man" -type d -exec chmod 755 {} +
+            find "$ROOT_STAGE/usr/share/man" -type f -exec chmod 644 {} +
+        fi
+        # cp -RP drops the setuid bit; hfs.py keeps whatever mode is staged and
+        # owns everything as root, so re-apply it for chsh/chpass (they must
+        # write /etc/master.passwd for non-root callers).
+        for f in chpass chsh; do
+            [ -f "$ROOT_STAGE/usr/bin/$f" ] && chmod 4755 "$ROOT_STAGE/usr/bin/$f"
+        done
+        # Every framework the build installed (CoreFoundation, IOKit since
+        # D9b, Foundation and CoreServices since D12).
+        if [ -d "$SYSROOT/System/Library/Frameworks" ]; then
+            mkdir -p "$ROOT_STAGE/System/Library/Frameworks"
+            for fw in "$SYSROOT/System/Library/Frameworks"/*.framework; do
+                [ -d "$fw" ] || continue
+                cp -RP "$fw" "$ROOT_STAGE/System/Library/Frameworks/"
+            done
+        fi
+        # D10: daemons' launchd plists and their /etc configuration.
+        if [ -d "$SYSROOT/System/Library/LaunchDaemons" ]; then
+            cp -RP "$SYSROOT/System/Library/LaunchDaemons/." \
+                "$ROOT_STAGE/System/Library/LaunchDaemons/"
+        fi
+        if [ -d "$SYSROOT/private/etc" ]; then
+            cp -RP "$SYSROOT/private/etc/." "$ROOT_STAGE/private/etc/"
+        fi
+        mkdir -p "$ROOT_STAGE/private/var/log/asl" "$ROOT_STAGE/private/var/db" \
+            "$ROOT_STAGE/private/var/root" "$ROOT_STAGE/private/var/empty"
+        # D12: user and group databases (getpwuid() for NSHomeDirectory etc.).
+        # X4: /etc/hosts (Apple's exact file) so getaddrinfo("localhost")
+        # resolves via libsystem_info's file_module (/etc/hosts) on the guest.
+        for f in master.passwd passwd group hosts; do
+            [ -f "$ROOT/BSD/etc/$f" ] && cp -f "$ROOT/BSD/etc/$f" "$ROOT_STAGE/private/etc/$f"
+        done
+        chmod 600 "$ROOT_STAGE/private/etc/master.passwd" 2>/dev/null || true
+        # Login-shell configuration: the BSD/etc "distribution" target is not
+        # run by `bmake world`, so stage these straight from the source tree.
+        for f in shells profile zprofile zshrc; do
+            [ -f "$ROOT/BSD/etc/$f" ] && cp -f "$ROOT/BSD/etc/$f" "$ROOT_STAGE/private/etc/$f"
+        done
+        if [ -f "$SYSROOT/System/Library/CoreServices/SystemVersion.plist" ]; then
+            mkdir -p "$ROOT_STAGE/System/Library/CoreServices"
+            cp -f "$SYSROOT/System/Library/CoreServices/SystemVersion.plist" \
+                "$ROOT_STAGE/System/Library/CoreServices/"
+        fi
+        # D16: WindowServer.app bundle (make windowserver-app), if assembled
+        if [ -d "$SYSROOT/System/Library/CoreServices/WindowServer.app" ]; then
+            mkdir -p "$ROOT_STAGE/System/Library/CoreServices"
+            cp -RP "$SYSROOT/System/Library/CoreServices/WindowServer.app" \
+                "$ROOT_STAGE/System/Library/CoreServices/"
+        fi
+        # crashp2dyld links a library that deliberately does not exist (the
+        # crashp2dyld gate).  It would fail the audit below on every normal
+        # boot, so keep it out of the image unless a --test-job names it.
+        gate_dyld=""
+        for rel in usr/local/bin usr/lib; do
+            if [ -e "$ROOT_STAGE/$rel/crashp2dyld" ]; then
+                case "$TEST_JOB" in
+                    *crashp2dyld*) gate_dyld="$gate_dyld $rel" ;;
+                esac
+                rm -f "$ROOT_STAGE/$rel/crashp2dyld"
+            fi
+        done
+        # The staged executables must not reference a library the image
+        # lacks: symaudit's MISSING LIBS section must be empty.
+        # Z8: the old loop forked `file -b` once per staged binary (~124 on a
+        # full userland) just to test the Mach-O magic.  One Python pass reads
+        # the first four bytes of each file instead: same set, one process.
+        audit_roots=$(python3 - "$ROOT_STAGE" <<'PY'
+import os, sys
+root = sys.argv[1]
+magics = (b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xfe\xed\xfa\xce',
+          b'\xfe\xed\xfa\xcf', b'\xca\xfe\xba\xbe', b'\xca\xfe\xba\xbf')
+for rel in ('bin', 'usr/bin', 'usr/libexec', 'sbin', 'usr/sbin', 'usr/local/bin'):
+    d = os.path.join(root, rel)
+    if not os.path.isdir(d):
+        continue
+    for name in sorted(os.listdir(d)):
+        p = os.path.join(d, name)
+        if not os.path.isfile(p):
+            continue
+        try:
+            with open(p, 'rb') as f:
+                magic = f.read(4)
+        except OSError:
+            continue
+        if magic in magics:
+            print('/%s/%s' % (rel, name))
+PY
+)
+        if [ -n "$audit_roots" ] && [ -f "$ROOT/tools/symaudit.py" ] && command -v otool >/dev/null 2>&1; then
+            if audit=$(python3 -I "$ROOT/tools/symaudit.py" "$SYSROOT" $audit_roots); then
+                audit_rc=0
+            else
+                audit_rc=$?
+            fi
+            missing=$(printf '%s\n' "$audit" | awk '/^MISSING LIBS:/{f=1;next}/^LOAD-TIME/{f=0}f&&NF')
+            if [ -n "$missing" ]; then
+                log_error "staged userland has MISSING LIBS:"
+                printf '%s\n' "$missing" >&2
+                exit 1
+            fi
+            if [ "$audit_rc" -ne 0 ]; then
+                log_error "staged userland has unresolved load-time symbols:"
+                printf '%s\n' "$audit" | awk '/^LOAD-TIME/{f=1;print;next}/^LAZY/{f=0}f' >&2
+                exit 1
+            fi
+            lazy=$(printf '%s\n' "$audit" | awk '/^LAZY UNRESOLVED/{print;exit}')
+            log_info "userland audit clean ($(printf '%s\n' "$audit" | sed -n 's/^images: //p') images)"
+            [ -z "$lazy" ] || log_warn "$lazy (call-time only)"
+        fi
+        log_info "AUDIT-DONE epoch=$(date +%s)"
+    fi
+    log_info "STAGE-DONE epoch=$(date +%s)"
+    for rel in ${gate_dyld:-}; do
+        mkdir -p "$ROOT_STAGE/$rel"
+        cp -P "$BUILD_DIR/sysroot/$rel/crashp2dyld" "$ROOT_STAGE/$rel/crashp2dyld"
+    done
+    if [ -n "$TEST_JOB" ]; then
+        mkdir -p "$ROOT_STAGE/System/Library/LaunchDaemons"
+        for job in $TEST_JOB; do
+            cp -f "$job" "$ROOT_STAGE/System/Library/LaunchDaemons/$(basename "$job")"
+            log_info "staged test job /System/Library/LaunchDaemons/$(basename "$job")"
+        done
+    fi
+    # 64 MiB free: HFS warns ("LowDisk ... This should not happen") below ~10% free,
+    # and a login shell's history/logs eat the old 16 MiB margin within minutes.
+    # X4: Apple's xnu swapfile starts at MAX 1 GiB and halves down to a
+    # 256 MiB minimum (vm_compressor_backing_store.h, non-embedded).  Each
+    # failed preallocation logs "vnode_setsize ... failed" (an ERROR), so to
+    # match Apple's large Data volume -- where 1 GiB succeeds first try with
+    # no error -- leave 1.2 GiB free on ravynOS's single writable volume.
+    python3 "$ROOT/tools/image/hfs.py" build -o "$ROOT_IMG" --root "$ROOT_STAGE" --free-mb 1229
+    log_info "IMAGE-BUILD-DONE epoch=$(date +%s)"
+    python3 "$ROOT/tools/image/hfs.py" verify "$ROOT_IMG"
+    log_info "IMAGE-DONE epoch=$(date +%s)"
+    if [ "$REUSE_IMAGE" = 1 ] && [ -z "$ROOT_DIR_OPT" ] && [ -n "$img_stamp" ] &&
+       [ -n "${A4_CACHE:-}" ]; then
+        mkdir -p "$A4_CACHE"
+        # Keep only the newest stamp: a 1.3 GiB image per boot would exhaust the
+        # shared disk during a ten-worker sprint.
+        for old in "$A4_CACHE"/*.img; do
+            [ -e "$old" ] || continue
+            [ "$old" = "$A4_CACHE/$img_stamp.img" ] || rm -f "$old"
+        done
+        cp -c "$ROOT_IMG" "$A4_CACHE/$img_stamp.img" 2>/dev/null || \
+            cp "$ROOT_IMG" "$A4_CACHE/$img_stamp.img"
+        log_info "root.img cached under stamp $img_stamp"
+    fi
+    fi  # reuse_hit == 0 (else the cached root.img is already in place)
+fi
+
+# B4: optional qcow2 base.  qemu-img convert turns the raw HFS image into a
+# snapshot-capable base; the marker ties the cached .qcow2 to the exact input
+# stamp so --no-reuse-image rebuilds cannot leave a stale conversion behind.
+# The defaults stay raw so no existing boot or floor script changes behaviour.
+ROOT_DRIVE_FILE="$ROOT_IMG"
+ROOT_DRIVE_FORMAT=raw
+if [ "$QCOW2" = 1 ] && [ -n "$ROOT_IMG" ]; then
+    if [ -n "$QCOW2_FILE" ]; then QCOW_IMG="$QCOW2_FILE"; else QCOW_IMG="$OUT/root.qcow2"; fi
+    QMARK="$QCOW_IMG.stamp"
+    if [ -n "$img_stamp" ]; then
+        _qkey="stamp:$img_stamp"
+    else
+        _qkey="raw:$(wc -c < "$ROOT_IMG" | tr -d ' ')"
+    fi
+    if [ ! -s "$QCOW_IMG" ] || [ ! -f "$QMARK" ] ||
+       [ "$(cat "$QMARK" 2>/dev/null)" != "$_qkey" ]; then
+        log_info "B4: converting root.img -> qcow2 (key $_qkey)"
+        rm -f "$QCOW_IMG"
+        qemu-img convert -f raw -O qcow2 "$ROOT_IMG" "$QCOW_IMG" \
+            || log_fatal "qemu-img convert failed" 1
+        printf '%s' "$_qkey" > "$QMARK"
+        log_info "B4: qcow2 base written ($(wc -c < "$QCOW_IMG" | tr -d ' ') bytes)"
+    else
+        log_info "B4: qcow2 base reused (key $_qkey)"
+    fi
+    ROOT_DRIVE_FILE="$QCOW_IMG"
+    ROOT_DRIVE_FORMAT=qcow2
+    log_info "B4: root drive format=qcow2 file=$QCOW_IMG"
+fi
+
+if [ "$IMAGE_ONLY" = 1 ]; then
+    log_info "IMAGE-ONLY: stamp=${img_stamp:-none} reused=$reuse_hit (no QEMU)"
+    exit 0
+fi
+
+log_info "kernel $(shasum -a 256 "$KERNEL" | cut -c1-16) $(ls -l "$KERNEL" | awk '{print $6, $7, $8}')"
+log_info "loader $(shasum -a 256 "$OUT/fat/EFI/BOOT/BOOTX64.EFI" | cut -c1-16), kext_bundles $kext_count, cpu $CPU"
+
+set -- qemu-system-x86_64 -machine q35 -cpu "$CPU" -m 2048 \
+    -display "${XNU_BOOT_DISPLAY:-none}" -no-reboot -no-shutdown \
+    -drive if=pflash,format=raw,readonly=on,file="$FW/edk2-x86_64-code.fd" \
+    -drive if=pflash,format=raw,file="$OUT/vars.fd" \
+    -drive format=raw,file=fat:rw:"$OUT/fat" \
+    -device virtio-rng-pci
+if [ -n "$ROOT_IMG" ]; then
+    # B4: `snapshot=on` is QEMU's per-drive discard-on-exit overlay.  Scope it
+    # to the root drive only: the global -snapshot flag also marks the
+    # fat:rw: ESP read-only and vvfat then aborts at startup ("Unable to set
+    # VVFAT to 'rw' when drive is read-only").  This is not the internal
+    # `savevm` the A4 probe found unsupported on the raw HFS image.
+    _snap=""
+    [ "$SNAPSHOT" = 1 ] && _snap=",snapshot=on"
+    set -- "$@" -drive format="$ROOT_DRIVE_FORMAT",file="$ROOT_DRIVE_FILE"$_snap
+    if [ "$SNAPSHOT" = 1 ]; then
+        log_info "B4: root drive snapshot=on (guest writes go to a discard-on-exit overlay)"
+    fi
+fi
+MONSOCK=0
+{ [ "$GDBSTUB" = 1 ] || [ -n "$SCREENDUMPS" ]; } && MONSOCK=1
+[ "$MONSOCK" = 1 ] || set -- "$@" -monitor none
+if [ "$INTERACTIVE" = 1 ]; then
+    set -- "$@" \
+        -chardev stdio,id=s0,mux=on,signal=off,logfile="$OUT/serial.log" \
+        -serial chardev:s0
+else
+    set -- "$@" \
+        -chardev socket,id=s0,path="$OUT/serial.sock",server=on,wait=off,logfile="$OUT/serial.log" \
+        -serial chardev:s0
+fi
+if [ "$TRACE" = 1 ]; then
+    set -- "$@" -d int,cpu_reset -D "$OUT/qemu-int.log"
+fi
+if [ "$MONSOCK" = 1 ] && [ "$GDB" = 0 ]; then
+    rm -f "$OUT/monitor.sock"
+    set -- "$@" -monitor unix:"$OUT/monitor.sock",server=on,wait=off
+fi
+if [ -n "$INPUT_SCRIPT" ] && [ "$GDB" = 0 ]; then
+    rm -f "$OUT/qmp.sock"
+    set -- "$@" -qmp unix:"$OUT/qmp.sock",server=on,wait=off
+fi
+# A4: opt-in extra QEMU arguments for tuning experiments.  Intentionally
+# word-split (like bootcheck.sh's QEMU_FLAGS) so a measurement run can try
+# `-accel tcg,thread=multi -smp 2` without a code change per config.  Empty by
+# default, so every existing boot's command line is unchanged.
+if [ -n "${A4_QEMU_EXTRA:-}" ]; then
+    log_info "A4 extra QEMU args: $A4_QEMU_EXTRA"
+    set -- "$@" ${A4_QEMU_EXTRA}
+fi
+# Y8: `taskpolicy -b` pins QEMU to efficiency cores to keep the host cool.
+# Under a parallel sprint it starves the firmware instead: measured on a
+# 10-core host at load 18, 3 boots took 223/292/229 s to `login:` and
+# 5/2/10 s to emit the first firmware byte; the same 3 boots at normal
+# priority took 84/87/94 s and 2/1/1 s (tools/tests/Y8-flake.sh --slow vs
+# --fast, out/Y8-ab-{slow,fast}).  A gate with a 240 s cap then reports a
+# "never reached firmware" or "ACPICPU::start stall" that is really host
+# starvation.  Keep the low-power default only while the host is idle.
+if [ "$FAST" = 0 ] && command -v taskpolicy >/dev/null 2>&1; then
+    la=$(sysctl -n vm.loadavg 2>/dev/null | awk '{printf "%d", $2}')
+    ncpu=$(sysctl -n hw.ncpu 2>/dev/null || echo 4)
+    # Half the cores is already busy on a shared sprint host: boots with
+    # taskpolicy -b at load 9-12 still took 138-149 s (FW delay 3-8 s).
+    if [ -n "$la" ] && [ "$((la * 2))" -ge "$ncpu" ] 2>/dev/null; then
+        log_warn "host load $la busy ($ncpu cores): QEMU at normal priority (taskpolicy -b would starve firmware)"
+        FAST=1
+    fi
+fi
+if [ "$FAST" = 0 ] && command -v taskpolicy >/dev/null 2>&1; then
+    set -- taskpolicy -b "$@"
+fi
+
+if [ "$GDB" = 1 ]; then
+    log_info "QEMU halted, gdbstub on localhost:1234. In another terminal:"
+    echo "  lldb \"$KERNEL\" -o 'gdb-remote 1234'"
+    echo "  (kslide is 0, so kernel symbols resolve at their link addresses; use"
+    echo "   'breakpoint set -H -n <func>' for hardware breakpoints)"
+    log_info "stop QEMU with 'kill' in lldb or Ctrl-C here."
+    "$@" -S -s || true
+else
+    if [ "$INTERACTIVE" = 1 ]; then
+        log_info "interactive console on this terminal (serial also logged to $OUT/serial.log)"
+        echo "  - Wait for the 'login:' prompt (about 30 s), then log in as: root"
+        echo "    (empty password: just press Return)."
+        echo "  - root's shell is /bin/zsh (from /etc/master.passwd)."
+        echo "  - Quit QEMU: press Ctrl-A, release, then x.  Ctrl-A h lists the other keys."
+        echo "  - Ctrl-C goes to the guest, not to QEMU."
+        [ "$SECS" -gt 0 ] && echo "  - Time limit: ${SECS}s."
+        # Explicit <&0: a background job in a non-interactive sh would
+        # otherwise get /dev/null on stdin.
+        "$@" <&0 &
+    else
+        "$@" &
+    fi
+    qpid=$!
+    # X4 boot-time: firmware start epoch for the firmware->login: measurement.
+    log_info "QEMU-START epoch=$(date +%s)"
+    input_pid=""
+    qmp_pid=""
+    if [ -n "$INPUT_SCRIPT" ]; then
+        python3 "$ROOT/tools/qmp-input.py" "$OUT/qmp.sock" "$INPUT_SCRIPT" \
+            "$OUT/serial.log" > "$OUT/qmp-input.log" 2>&1 &
+        qmp_pid=$!
+    fi
+    if [ -n "$SERIAL_INPUT" ]; then
+        input_interval=1.0
+        [ "$QUICK_INPUT" = 1 ] && input_interval=${A4_INPUT_INTERVAL:-0.3}
+        python3 - "$OUT/serial.sock" "$OUT/serial.log" "$SERIAL_INPUT" "$SECS" "$SERIAL_EXPECT" "$input_interval" "$OUT/serial-expect.epoch" <<'PY' &
+import re, socket, sys, time
+
+sock_path, log_path, script, timeout, expect, interval, epoch_path = sys.argv[1:8]
+timeout = float(timeout)
+interval = float(interval)
+lines = []
+with open(script, "r", encoding="utf-8", errors="replace") as f:
+    for raw in f:
+        line = raw.rstrip("\r\n")
+        if line.strip() and not line.lstrip().startswith("#"):
+            lines.append(line)
+
+# Wait for the console marker that means input can start.  In single-user
+# mode that is the real shell prompt in serial.log ("# "); launchd debug
+# lines can be appended to the same line after the prompt (runtime.c:1191),
+# so accept any line that *starts* with "# ".  A multi-user boot has no such
+# prompt: --serial-expect 'login: ' waits for getty instead.
+if expect:
+    prompt = re.compile(expect.encode("utf-8"))
+else:
+    prompt = re.compile(rb"(^|\n)#[ \t]")
+deadline = time.time() + timeout
+seen = False
+while time.time() < deadline:
+    try:
+        with open(log_path, "rb") as f:
+            data = f.read()
+    except OSError:
+        data = b""
+    if prompt.search(data):
+        seen = True
+        # X4 boot-time: record when the console prompt (login:/shell) appeared
+        # so firmware->login: can be measured from host.log timestamps.
+        # A4: also drop the epoch in a file so the parent shell can emit it
+        # through log_info (and the phase table) after QEMU ends.
+        matched = int(time.time())
+        print("SERIAL-EXPECT-MATCHED epoch=%d" % matched, flush=True)
+        try:
+            with open(epoch_path, "w") as ef:
+                ef.write(str(matched))
+        except OSError:
+            pass
+        break
+    time.sleep(0.25)
+if not seen:
+    sys.exit("serial-input: no shell prompt within %gs" % timeout)
+
+sock = None
+while time.time() < deadline:
+    try:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.connect(sock_path)
+        break
+    except OSError:
+        if sock is not None:
+            sock.close()
+        sock = None
+        time.sleep(0.1)
+if sock is None:
+    sys.exit("serial-input: cannot connect to %s" % sock_path)
+
+for line in lines:
+    sock.sendall(line.encode("utf-8") + b"\n")
+    # A4 --quick-input shrinks this fixed gap; the `sleep` commands *inside* a
+    # serial script are intentionally left alone (the mu gate's survival test).
+    time.sleep(interval)
+
+# Stay connected until QEMU exits so the socket backend stays open.
+sock.settimeout(1.0)
+while True:
+    try:
+        if not sock.recv(65536):
+            break
+    except socket.timeout:
+        pass
+    except OSError:
+        break
+PY
+        input_pid=$!
+    fi
+    # --screendump: SD_DONE holds the (1-based) indexes already dumped.
+    SD_DONE=" "
+    sd_run() {  # sd_run INDEX FILE: dump one screen through the monitor socket
+        python3 -I - "$OUT/monitor.sock" "$2" <<'PY' && rc=0 || rc=$?
+import os, socket, sys, time
+
+sock_path, path = sys.argv[1:3]
+path = os.path.abspath(path)
+if os.path.dirname(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+try:
+    os.unlink(path)
+except OSError:
+    pass
+deadline = time.time() + 20
+sock = None
+while time.time() < deadline:
+    try:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.connect(sock_path)
+        break
+    except OSError:
+        sock.close()
+        sock = None
+        time.sleep(0.2)
+if sock is None:
+    sys.exit("screendump: cannot connect to %s" % sock_path)
+sock.settimeout(1.0)
+
+def read_until_prompt(prev=b""):
+    buf = prev
+    while time.time() < deadline:
+        if b"(qemu)" in buf and buf.rstrip().endswith(b"(qemu)"):
+            return buf
+        try:
+            chunk = sock.recv(65536)
+        except socket.timeout:
+            continue
+        if not chunk:
+            break
+        buf += chunk
+    return buf
+
+read_until_prompt()
+sock.sendall(("screendump %s\n" % path).encode())
+reply = read_until_prompt()
+sock.close()
+# The first line is the echoed command; anything after it is an error.
+msg = reply.decode("utf-8", "replace").replace("\r", "").split("\n")
+msg = [m for m in msg[1:] if m.strip() and "(qemu)" not in m]
+for _ in range(50):
+    if os.path.exists(path) and os.path.getsize(path) > 0:
+        break
+    time.sleep(0.1)
+if msg or not os.path.exists(path) or os.path.getsize(path) == 0:
+    sys.exit("screendump: %s failed: %s" % (path, " ".join(msg) or "no file"))
+print("screendump: wrote %s (%d bytes)" % (path, os.path.getsize(path)), file=sys.stderr)
+PY
+        [ "$rc" -eq 0 ] && return 0
+        log_warn "screendump $2 failed"
+        return 1
+    }
+    sd_check() {  # sd_check FINAL: dump specs whose marker matched (or all when FINAL=1)
+        sd_n=0
+        printf '%s\n' "$SCREENDUMPS" | {
+            while IFS= read -r spec; do
+                [ -n "$spec" ] || continue
+                sd_n=$((sd_n + 1))
+                case $SD_DONE in *" $sd_n "*) continue ;; esac
+                sd_file=${spec%%@*}
+                sd_mark=""
+                case $spec in *@*) sd_mark=${spec#*@} ;; esac
+                if [ -n "$sd_mark" ] && [ "$1" != 1 ] &&
+                    ! grep -a -q -E "$sd_mark" "$OUT/serial.log" 2>/dev/null; then
+                    continue
+                fi
+                [ -z "$sd_mark" ] || [ "$1" = 1 ] || sleep 1  # let the pixels settle
+                if [ -n "$sd_mark" ] && [ "$1" = 1 ] &&
+                    ! grep -a -q -E "$sd_mark" "$OUT/serial.log" 2>/dev/null; then
+                    log_warn "marker '$sd_mark' never appeared; dumping $sd_file at end of run"
+                fi
+                sd_run "$sd_n" "$sd_file" || true
+                echo "$sd_n"
+            done
+        } > "$OUT/.sd_done"
+        SD_DONE="$SD_DONE$(tr '\n' ' ' < "$OUT/.sd_done")"
+    }
+    i=0
+    stopped_on=""
+    fw_seen=0
+    kr_seen=0
+    ld_seen=0
+    lp_seen=0
+    qstart=$(date +%s)
+    while { [ "$SECS" -eq 0 ] || [ "$i" -lt "$SECS" ]; } && kill -0 "$qpid" 2>/dev/null; do
+        # Y8 flake triage: record when the guest first emits firmware output.
+        # An empty serial.log until QEMU exits is "no firmware output", not a
+        # guest hang; the delta from QEMU-START says whether QEMU was starved.
+        if [ "$fw_seen" -eq 0 ] && [ -s "$OUT/serial.log" ]; then
+            fw_seen=1
+            log_info "FW-FIRST-OUTPUT epoch=$(date +%s) delta=$(( $(date +%s) - qstart ))s"
+        fi
+        # A4 phase epochs: when the guest reached each milestone.  The 1 s poll
+        # gives second granularity, matching the host-side setup epochs.
+        if [ "$kr_seen" -eq 0 ] && grep -a -q 'BSD root:' "$OUT/serial.log" 2>/dev/null; then
+            kr_seen=1; log_info "KERNEL-ROOT epoch=$(date +%s)"
+        fi
+        if [ "$ld_seen" -eq 0 ] && grep -a -q 'launchd\[1\] has started up' "$OUT/serial.log" 2>/dev/null; then
+            ld_seen=1; log_info "LAUNCHD-UP epoch=$(date +%s)"
+        fi
+        if [ "$lp_seen" -eq 0 ] && grep -a -q -E '(^|[^[:alpha:]])login:' "$OUT/serial.log" 2>/dev/null; then
+            lp_seen=1; log_info "LOGIN-PROMPT epoch=$(date +%s)"
+        fi
+        [ -z "$SCREENDUMPS" ] || sd_check 0
+        if [ -n "$STOP_ON" ] && grep -a -q -E "$STOP_ON" "$OUT/serial.log" 2>/dev/null; then
+            stopped_on=1
+            break
+        fi
+        sleep 1; i=$((i + 1))
+    done
+    if [ -n "$stopped_on" ]; then
+        log_info "--stop-on matched: $STOP_ON"
+    fi
+    if [ -n "$SCREENDUMPS" ] && kill -0 "$qpid" 2>/dev/null; then
+        sd_check 1
+    fi
+    kill "$qpid" 2>/dev/null || true
+    wait "$qpid" 2>/dev/null || true
+    if [ -n "$input_pid" ]; then
+        kill "$input_pid" 2>/dev/null || true
+        wait "$input_pid" 2>/dev/null || true
+    fi
+    if [ -n "$qmp_pid" ]; then
+        kill "$qmp_pid" 2>/dev/null || true
+        wait "$qmp_pid" 2>/dev/null || true
+        qmp_pid=""
+    fi
+    if [ "$fw_seen" -eq 0 ]; then
+        log_warn "no firmware output: QEMU emitted no serial bytes before exit (taskpolicy -b starvation or QEMU startup failure; not a guest hang)"
+    fi
+    log_info "QEMU-END epoch=$(date +%s)"
+    log_info "QEMU ran ${i}s"
+    [ "$INTERACTIVE" = 1 ] && stty sane 2>/dev/null || true
+fi
+# A4: the serial-input driver wrote the prompt-match epoch to a file (it is a
+# background process with no access to log_info); mirror it into host.log so
+# the phase table has the real serial-expect row.
+if [ -s "$OUT/serial-expect.epoch" ]; then
+    log_info "SERIAL-EXPECT-MATCHED epoch=$(cat "$OUT/serial-expect.epoch")"
+fi
+
+if [ "$INTERACTIVE" = 0 ]; then
+echo "---- serial (filtered, last 35) ----"
+grep -a -E "RAVYNOS|Darwin|panic|Panic|loader:|\[loader\]|\[kernel\]|handoff|kernel:|Exception|RIP|seed|ACPI|Kext|kext|PCI|IOPanic|BSD root|root on|mount|hfs|devfs|load_init_program|launchd" \
+    "$OUT/serial.log" 2>/dev/null | tail -35 || true
+echo "---- serial (raw, last 15 lines) ----"
+tail -15 "$OUT/serial.log" 2>/dev/null | LC_ALL=C tr -cd '\11\12\15\40-\176' || true
+echo
+echo "---- first CPU exceptions (vectors 0x00-0x1f) ----"
+if [ -s "$OUT/qemu-int.log" ]; then
+    grep -n -m5 -E ' v=[01][0-9a-f] ' "$OUT/qemu-int.log" || echo "(none)"
+    first=$(grep -n -m1 -E ' v=[01][0-9a-f] ' "$OUT/qemu-int.log" | cut -d: -f1 || true)
+    if [ -n "$first" ]; then
+        echo "---- registers at the first exception ----"
+        sed -n "$((first + 1)),$((first + 22))p" "$OUT/qemu-int.log"
+    fi
+    grep -a -m1 -E 'Triple fault' "$OUT/qemu-int.log" || true
+else
+    echo "(no qemu-int.log)"
+fi
+fi
+log_info "full logs in $OUT/serial.log, $OUT/host.log and $OUT/qemu-int.log"
+
+# A4: always leave a phase table next to serial.log/host.log, even when the
+# verdict below exits non-zero.
+emit_phase_table
+
+# Layered verdict (Docs/Logging.md): classify serial.log and say how far it got.
+verdict_rc=0
+if command -v python3 >/dev/null 2>&1 && [ -f "$OUT/serial.log" ]; then
+    echo "---- boot verdict (tools/bootlog.py) ----"
+    vout=$(python3 -I "$ROOT/tools/bootlog.py" "$OUT") || verdict_rc=$?
+    printf '%s\n' "$vout"
+    printf '%s\n' "$vout" | tail -1 | sed 's/^/verdict: /' >> "$LOG_FILE"
+else
+    log_warn "no verdict: python3 or $OUT/serial.log missing"
+fi
+if [ "$STRICT" = 1 ] && [ "$verdict_rc" -eq 1 ]; then
+    exit 1
+fi

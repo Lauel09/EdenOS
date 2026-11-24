@@ -1,0 +1,19 @@
+# C1 cursor-over-window gate.  Move the pointer right off the demo window,
+# back into it, then out past its left edge.  Each move lands AFTER the
+# screendump for the current marker and WELL BEFORE the next marker's dump.
+wait-serial A0WS-READY 300
+rel x 300
+rel y 0
+sleep 1
+wait-serial C1CW-POS1-42 300
+sleep 3
+rel x -300
+rel y 0
+sleep 1
+wait-serial C1CW-POS2-42 120
+sleep 3
+rel x -400
+rel y 0
+sleep 1
+wait-serial C1CW-POS3-42 120
+sleep 3
