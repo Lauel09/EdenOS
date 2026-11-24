@@ -16,6 +16,7 @@
  *        (typedef unsigned long long malloc_type_id_t).
  * host probe: tools/tests/Y7-libprobe.c.
  */
+#include <malloc/malloc.h>
 #include <stdlib.h>
 
 typedef unsigned long long malloc_type_id_t;
@@ -46,4 +47,35 @@ malloc_type_valloc(size_t size, malloc_type_id_t type_id)
 {
 	(void)type_id;
 	return valloc(size);
+}
+
+/*
+ * C4: the next host-ranked libmalloc gaps.  SDK _malloc.h/malloc.h's
+ * *_backdeploy() helpers define the semantics when the typed symbol is
+ * absent: ignore the type tag and call the untyped equivalent.  Host probe
+ * 2026-11-24 (tools/tests/C4-malloc-probe.c) confirms alignment, writes and
+ * zone realloc preservation; a NULL zone is not valid on the host either.
+ */
+int
+malloc_type_posix_memalign(void **memptr, size_t alignment, size_t size,
+    malloc_type_id_t type_id)
+{
+	(void)type_id;
+	return posix_memalign(memptr, alignment, size);
+}
+
+void *
+malloc_type_zone_malloc(malloc_zone_t *zone, size_t size,
+    malloc_type_id_t type_id)
+{
+	(void)type_id;
+	return malloc_zone_malloc(zone, size);
+}
+
+void *
+malloc_type_zone_realloc(malloc_zone_t *zone, void *ptr, size_t size,
+    malloc_type_id_t type_id)
+{
+	(void)type_id;
+	return malloc_zone_realloc(zone, ptr, size);
 }
