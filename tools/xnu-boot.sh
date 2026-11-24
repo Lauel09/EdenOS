@@ -10,7 +10,9 @@
 #                          [--stop-on REGEX] [--screendump FILE[@MARKER]]
 #                          [--phase-table] [--reuse-image|--no-reuse-image]
 #                          [--quick-input] [--pcores] [--image-only]
-#                          [--qcow2 [--qcow2-file PATH]] [--snapshot]
+#                          [--qcow2 [--qcow2-file PATH]] [--snapshot] [--raw]
+#                          [--checkpoint NAME --checkpoint-after REGEX]
+#                          [--from-checkpoint NAME] [--serial-after REGEX]
 #                          [--out DIR]
 #                          [--interactive]
 #                          [--strict] [--no-verdict-exit]
@@ -55,18 +57,36 @@
 #                    commands inside a serial script are untouched.
 #   --image-only     A4: stage/build (or reuse) root.img, then exit before QEMU.
 #                    Host-side only; used by tools/tests/A4-reuse-gate.sh.
-#   --qcow2          B4: convert root.img to $OUT/root.qcow2 (qemu-img convert)
-#                    and boot from it with format=qcow2.  The conversion is
-#                    cached under the A4 content stamp, so repeated boots from
-#                    one out dir share one base image.
+#   --qcow2          (default) convert root.img to $OUT/root.qcow2 (qemu-img
+#                    convert) and boot from it with format=qcow2.  The conversion
+#                    is cached under the A4 content stamp, so repeated boots from
+#                    one out dir share one base image.  Still accepted as an
+#                    explicit flag; --raw turns it back off.
 #   --qcow2-file PATH B4: place the qcow2 base (and its .stamp marker) at PATH
 #                    instead of $OUT/root.qcow2.  Lets a gate keep one base
 #                    across boots even though --out is wiped on each run.
-#   --snapshot       B4: set snapshot=on on the root drive so guest writes
-#                    land in a discard-on-exit overlay and never mutate the
-#                    base image.  Scoped to the root drive, not QEMU's global
+#   --snapshot       (default) set snapshot=on on the root drive so guest
+#                    writes land in a discard-on-exit overlay and never mutate
+#                    the base image.  Scoped to the root drive, not QEMU's global
 #                    -snapshot, because the fat:rw: ESP must stay writable.
 #                    Intended with --qcow2; either is independent of the other.
+#   --raw            C7 opt-out: use the writable raw HFS image with no overlay
+#                    (the pre-C7 behaviour).  Turns off both --qcow2 and
+#                    --snapshot; passing --qcow2/--snapshot afterwards re-enables.
+#   --checkpoint NAME C7: after --checkpoint-after matches in serial.log, send
+#                    `savevm NAME` through the QEMU monitor and end the boot.
+#                    Internal snapshots need a writable qcow2 base, so this
+#                    forces --qcow2 and disables the per-drive snapshot overlay.
+#   --checkpoint-after REGEX
+#                    marker that triggers savevm (required with --checkpoint;
+#                    use arithmetic so the echoed command cannot match it).
+#   --from-checkpoint NAME
+#                    C7: start QEMU with -loadvm NAME.  The guest is already
+#                    logged in at the checkpoint, so --serial-input is sent
+#                    without waiting for a fresh login prompt.
+#   --serial-after REGEX
+#                    after sending --serial-input, wait for REGEX in serial.log
+#                    and record SERIAL-AFTER-MATCHED epoch in host.log.
 #   --trace          enable QEMU -d int,cpu_reset (only for fault debugging)
 #   --gdbstub        open a QEMU monitor on $OUT/monitor.sock; send it
 #                    `gdbserver tcp:127.0.0.1:1234` once the guest is where you
@@ -149,22 +169,30 @@ REUSE_IMAGE=1
 QUICK_INPUT=0
 PCORES=0
 IMAGE_ONLY=0
-# B4: qcow2 base + -snapshot are opt-in so every existing boot and all floor
-# scripts keep their current raw-image, writable behaviour.
-QCOW2=0
+# C7: qcow2 base + per-drive snapshot are the default (qcow2 makes the base
+# checkpoint-capable; snapshot=on keeps every ordinary boot from mutating it).
+# --raw restores B4's writable raw-image behaviour.  All older flags still work.
+QCOW2=1
 QCOW2_FILE=""
-SNAPSHOT=0
+SNAPSHOT=1
 TRACE=0
 [ "${XNU_BOOT_PHASE_TABLE:-0}" = 1 ] && PHASE_TABLE=1
 [ "${XNU_BOOT_REUSE_IMAGE:-0}" = 1 ] && REUSE_IMAGE=1
 [ "${XNU_BOOT_QUICK_INPUT:-0}" = 1 ] && QUICK_INPUT=1
 [ "${XNU_BOOT_PCORES:-0}" = 1 ] && PCORES=1
-[ "${XNU_BOOT_QCOW2:-0}" = 1 ] && QCOW2=1
-[ "${XNU_BOOT_SNAPSHOT:-0}" = 1 ] && SNAPSHOT=1
+# Env overrides accept 1 (on) and 0 (off); unset keeps the new defaults.
+case ${XNU_BOOT_QCOW2:-} in 1) QCOW2=1 ;; 0) QCOW2=0 ;; esac
+case ${XNU_BOOT_SNAPSHOT:-} in 1) SNAPSHOT=1 ;; 0) SNAPSHOT=0 ;; esac
+case ${XNU_BOOT_RAW:-0} in 1) QCOW2=0; SNAPSHOT=0 ;; esac
 [ "$PCORES" = 1 ] && FAST=1
 GDBSTUB=0
 STOP_ON=""
 SCREENDUMPS=""
+# C7 checkpoints: internal savevm/loadvm on the qcow2 base.
+CHECKPOINT=""
+CHECKPOINT_AFTER=""
+FROM_CHECKPOINT=""
+SERIAL_AFTER=""
 FW=${QEMU_FW_DIR:-/opt/homebrew/share/qemu}
 SYSROOT="$BUILD_DIR/sysroot"
 
@@ -192,6 +220,11 @@ while [ $# -gt 0 ]; do
         --qcow2) QCOW2=1; shift ;;
         --qcow2-file) QCOW2_FILE=$2; shift 2 ;;
         --snapshot) SNAPSHOT=1; shift ;;
+        --raw) QCOW2=0; SNAPSHOT=0; shift ;;
+        --checkpoint) CHECKPOINT=$2; shift 2 ;;
+        --checkpoint-after) CHECKPOINT_AFTER=$2; shift 2 ;;
+        --from-checkpoint) FROM_CHECKPOINT=$2; shift 2 ;;
+        --serial-after) SERIAL_AFTER=$2; shift 2 ;;
         --trace) TRACE=1; shift ;;
         --gdbstub) GDBSTUB=1; shift ;;
         --stop-on) STOP_ON=$2; shift 2 ;;
@@ -255,6 +288,20 @@ fi
 rm -rf "$OUT"
 mkdir -p "$OUT"
 LOG_FILE="$OUT/host.log"
+
+# C7 checkpoints are internal qcow2 snapshots: savevm cannot write through the
+# per-drive snapshot overlay, so checkpoint modes force a writable qcow2 base.
+if [ -n "$CHECKPOINT" ] && [ -n "$FROM_CHECKPOINT" ]; then
+    log_fatal "--checkpoint and --from-checkpoint are mutually exclusive" 2
+fi
+if [ -n "$CHECKPOINT" ] && [ -z "$CHECKPOINT_AFTER" ]; then
+    log_fatal "--checkpoint NAME needs --checkpoint-after REGEX" 2
+fi
+if [ -n "$CHECKPOINT" ] || [ -n "$FROM_CHECKPOINT" ]; then
+    QCOW2=1
+    SNAPSHOT=0
+    log_info "C7: checkpoint mode uses a writable qcow2 base (no snapshot overlay)"
+fi
 
 # A4: turn the epoch markers logged around setup/guest milestones into a small
 # table.  Always saved to $OUT/phase.table; --phase-table also prints it to
@@ -601,7 +648,7 @@ fi
 # B4: optional qcow2 base.  qemu-img convert turns the raw HFS image into a
 # snapshot-capable base; the marker ties the cached .qcow2 to the exact input
 # stamp so --no-reuse-image rebuilds cannot leave a stale conversion behind.
-# The defaults stay raw so no existing boot or floor script changes behaviour.
+# C7: qcow2 is now the default; --raw restores the old writable raw path.
 ROOT_DRIVE_FILE="$ROOT_IMG"
 ROOT_DRIVE_FORMAT=raw
 if [ "$QCOW2" = 1 ] && [ -n "$ROOT_IMG" ]; then
@@ -633,14 +680,45 @@ if [ "$IMAGE_ONLY" = 1 ]; then
     exit 0
 fi
 
+# C7: savevm/loadvm need every block device to support snapshots.  QEMU's
+# vvfat (the fat:rw: ESP) and a writable pflash do not, so checkpoint mode
+# converts both to qcow2 copies kept beside the qcow2 base (which survives the
+# --out wipe between boots).  Ordinary boots keep vvfat/pflash exactly as before.
+CKPT_ESP=""; CKPT_VARS=""
+if [ -n "$CHECKPOINT" ] || [ -n "$FROM_CHECKPOINT" ]; then
+    CKPT_ESP="$QCOW_IMG.esp.qcow2"
+    CKPT_VARS="$QCOW_IMG.vars.qcow2"
+    # Build once only: re-staging fat/ updates its mtimes on every boot, and
+    # replacing this device after savevm would lose the snapshot in that device.
+    if [ ! -s "$CKPT_ESP" ]; then
+        _esp_raw="$ROOT/$OUT/esp.raw"
+        dd if=/dev/zero of="$_esp_raw" bs=1m count=300 2>/dev/null
+        mformat -i "$_esp_raw" -h 16 -t 512 -s 63 ::
+        (cd "$OUT/fat" && mcopy -i "$_esp_raw" -s * ::)
+        qemu-img convert -f raw -O qcow2 "$_esp_raw" "$CKPT_ESP" \
+            || log_fatal "ESP qcow2 conversion failed" 1
+        rm -f "$_esp_raw"
+    fi
+    if [ ! -s "$CKPT_VARS" ]; then
+        qemu-img convert -f raw -O qcow2 "$OUT/vars.fd" "$CKPT_VARS" \
+            || log_fatal "vars pflash qcow2 conversion failed" 1
+    fi
+    log_info "C7: snapshot-capable ESP + pflash vars prepared for checkpoint"
+fi
+
 log_info "kernel $(shasum -a 256 "$KERNEL" | cut -c1-16) $(ls -l "$KERNEL" | awk '{print $6, $7, $8}')"
 log_info "loader $(shasum -a 256 "$OUT/fat/EFI/BOOT/BOOTX64.EFI" | cut -c1-16), kext_bundles $kext_count, cpu $CPU"
 
+PFLASH1="-drive if=pflash,format=raw,file=$OUT/vars.fd"
+ESPDRIVE="-drive format=raw,file=fat:rw:$OUT/fat"
+if [ -n "$CKPT_VARS" ]; then
+    PFLASH1="-drive if=pflash,format=qcow2,file=$CKPT_VARS"
+    ESPDRIVE="-drive format=qcow2,file=$CKPT_ESP"
+fi
 set -- qemu-system-x86_64 -machine q35 -cpu "$CPU" -m 2048 \
     -display "${XNU_BOOT_DISPLAY:-none}" -no-reboot -no-shutdown \
     -drive if=pflash,format=raw,readonly=on,file="$FW/edk2-x86_64-code.fd" \
-    -drive if=pflash,format=raw,file="$OUT/vars.fd" \
-    -drive format=raw,file=fat:rw:"$OUT/fat" \
+    $PFLASH1 $ESPDRIVE \
     -device virtio-rng-pci
 if [ -n "$ROOT_IMG" ]; then
     # B4: `snapshot=on` is QEMU's per-drive discard-on-exit overlay.  Scope it
@@ -655,8 +733,12 @@ if [ -n "$ROOT_IMG" ]; then
         log_info "B4: root drive snapshot=on (guest writes go to a discard-on-exit overlay)"
     fi
 fi
+if [ -n "$FROM_CHECKPOINT" ]; then
+    set -- "$@" -loadvm "$FROM_CHECKPOINT"
+    log_info "C7: resume from checkpoint $FROM_CHECKPOINT (-loadvm)"
+fi
 MONSOCK=0
-{ [ "$GDBSTUB" = 1 ] || [ -n "$SCREENDUMPS" ]; } && MONSOCK=1
+{ [ "$GDBSTUB" = 1 ] || [ -n "$SCREENDUMPS" ] || [ -n "$CHECKPOINT" ]; } && MONSOCK=1
 [ "$MONSOCK" = 1 ] || set -- "$@" -monitor none
 if [ "$INTERACTIVE" = 1 ]; then
     set -- "$@" \
@@ -743,10 +825,13 @@ else
     if [ -n "$SERIAL_INPUT" ]; then
         input_interval=1.0
         [ "$QUICK_INPUT" = 1 ] && input_interval=${A4_INPUT_INTERVAL:-0.3}
-        python3 - "$OUT/serial.sock" "$OUT/serial.log" "$SERIAL_INPUT" "$SECS" "$SERIAL_EXPECT" "$input_interval" "$OUT/serial-expect.epoch" <<'PY' &
+        from_ckpt=0
+        [ -n "$FROM_CHECKPOINT" ] && from_ckpt=1
+        python3 - "$OUT/serial.sock" "$OUT/serial.log" "$SERIAL_INPUT" "$SECS" "$SERIAL_EXPECT" "$input_interval" "$OUT/serial-expect.epoch" "$SERIAL_AFTER" "$OUT/serial-after.epoch" "$from_ckpt" <<'PY' &
 import re, socket, sys, time
 
-sock_path, log_path, script, timeout, expect, interval, epoch_path = sys.argv[1:8]
+(sock_path, log_path, script, timeout, expect, interval, epoch_path,
+ after, after_epoch_path, from_ckpt) = sys.argv[1:11]
 timeout = float(timeout)
 interval = float(interval)
 lines = []
@@ -761,35 +846,38 @@ with open(script, "r", encoding="utf-8", errors="replace") as f:
 # lines can be appended to the same line after the prompt (runtime.c:1191),
 # so accept any line that *starts* with "# ".  A multi-user boot has no such
 # prompt: --serial-expect 'login: ' waits for getty instead.
-if expect:
-    prompt = re.compile(expect.encode("utf-8"))
-else:
-    prompt = re.compile(rb"(^|\n)#[ \t]")
 deadline = time.time() + timeout
-seen = False
-while time.time() < deadline:
-    try:
-        with open(log_path, "rb") as f:
-            data = f.read()
-    except OSError:
-        data = b""
-    if prompt.search(data):
-        seen = True
-        # X4 boot-time: record when the console prompt (login:/shell) appeared
-        # so firmware->login: can be measured from host.log timestamps.
-        # A4: also drop the epoch in a file so the parent shell can emit it
-        # through log_info (and the phase table) after QEMU ends.
-        matched = int(time.time())
-        print("SERIAL-EXPECT-MATCHED epoch=%d" % matched, flush=True)
+if from_ckpt != "1":
+    # A resumed guest is already logged in: -loadvm restores its shell, so no
+    # fresh login:/prompt will be printed and waiting for one would time out.
+    if expect:
+        prompt = re.compile(expect.encode("utf-8"))
+    else:
+        prompt = re.compile(rb"(^|\n)#[ \t]")
+    seen = False
+    while time.time() < deadline:
         try:
-            with open(epoch_path, "w") as ef:
-                ef.write(str(matched))
+            with open(log_path, "rb") as f:
+                data = f.read()
         except OSError:
-            pass
-        break
-    time.sleep(0.25)
-if not seen:
-    sys.exit("serial-input: no shell prompt within %gs" % timeout)
+            data = b""
+        if prompt.search(data):
+            seen = True
+            # X4 boot-time: record when the console prompt (login:/shell) appeared
+            # so firmware->login: can be measured from host.log timestamps.
+            # A4: also drop the epoch in a file so the parent shell can emit it
+            # through log_info (and the phase table) after QEMU ends.
+            matched = int(time.time())
+            print("SERIAL-EXPECT-MATCHED epoch=%d" % matched, flush=True)
+            try:
+                with open(epoch_path, "w") as ef:
+                    ef.write(str(matched))
+            except OSError:
+                pass
+            break
+        time.sleep(0.25)
+    if not seen:
+        sys.exit("serial-input: no shell prompt within %gs" % timeout)
 
 sock = None
 while time.time() < deadline:
@@ -804,12 +892,35 @@ while time.time() < deadline:
         time.sleep(0.1)
 if sock is None:
     sys.exit("serial-input: cannot connect to %s" % sock_path)
+if from_ckpt == "1":
+    # Let QEMU finish restoring the saved CPU/device state before typing into
+    # the shell that -loadvm brought back.
+    time.sleep(1)
 
 for line in lines:
     sock.sendall(line.encode("utf-8") + b"\n")
     # A4 --quick-input shrinks this fixed gap; the `sleep` commands *inside* a
     # serial script are intentionally left alone (the mu gate's survival test).
     time.sleep(interval)
+
+if after:
+    pat = re.compile(after.encode("utf-8"))
+    while time.time() < deadline:
+        try:
+            with open(log_path, "rb") as f:
+                data = f.read()
+        except OSError:
+            data = b""
+        if pat.search(data):
+            matched = int(time.time())
+            print("SERIAL-AFTER-MATCHED epoch=%d" % matched, flush=True)
+            try:
+                with open(after_epoch_path, "w") as ef:
+                    ef.write(str(matched))
+            except OSError:
+                pass
+            break
+        time.sleep(0.1)
 
 # Stay connected until QEMU exits so the socket backend stays open.
 sock.settimeout(1.0)
@@ -911,12 +1022,59 @@ PY
         } > "$OUT/.sd_done"
         SD_DONE="$SD_DONE$(tr '\n' ' ' < "$OUT/.sd_done")"
     }
+    ckpt_run() {  # ckpt_run TAG: save an internal qcow2 snapshot via the monitor
+        python3 -I - "$OUT/monitor.sock" "$1" <<'PY' && return 0 || return 1
+import socket, sys, time
+
+sock_path, tag = sys.argv[1:3]
+deadline = time.time() + 30
+sock = None
+while time.time() < deadline:
+    try:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        sock.connect(sock_path)
+        break
+    except OSError:
+        if sock is not None:
+            sock.close()
+        sock = None
+        time.sleep(0.2)
+if sock is None:
+    sys.exit("savevm: cannot connect to %s" % sock_path)
+sock.settimeout(1.0)
+
+def read_prompt(prev=b""):
+    buf = prev
+    while time.time() < deadline:
+        if buf.rstrip().endswith(b"(qemu)"):
+            return buf
+        try:
+            chunk = sock.recv(65536)
+        except socket.timeout:
+            continue
+        if not chunk:
+            break
+        buf += chunk
+    return buf
+
+read_prompt()
+sock.sendall(("savevm %s\n" % tag).encode())
+reply = read_prompt()
+sock.close()
+# The first line is the echoed command; anything else is an error.
+msg = reply.decode("utf-8", "replace").replace("\r", "").split("\n")
+msg = [m for m in msg[1:] if m.strip() and "(qemu)" not in m]
+if msg:
+    sys.exit("savevm %s: %s" % (tag, " ".join(msg)))
+PY
+    }
     i=0
     stopped_on=""
     fw_seen=0
     kr_seen=0
     ld_seen=0
     lp_seen=0
+    ckpt_done=""
     qstart=$(date +%s)
     while { [ "$SECS" -eq 0 ] || [ "$i" -lt "$SECS" ]; } && kill -0 "$qpid" 2>/dev/null; do
         # Y8 flake triage: record when the guest first emits firmware output.
@@ -937,6 +1095,16 @@ PY
         if [ "$lp_seen" -eq 0 ] && grep -a -q -E '(^|[^[:alpha:]])login:' "$OUT/serial.log" 2>/dev/null; then
             lp_seen=1; log_info "LOGIN-PROMPT epoch=$(date +%s)"
         fi
+        if [ -n "$CHECKPOINT" ] && [ -z "$ckpt_done" ] &&
+           grep -a -q -E "$CHECKPOINT_AFTER" "$OUT/serial.log" 2>/dev/null; then
+            ckpt_done=1
+            if ckpt_run "$CHECKPOINT"; then
+                log_info "C7: checkpoint $CHECKPOINT saved epoch=$(date +%s)"
+                stopped_on=1
+                break
+            fi
+            log_warn "C7: savevm $CHECKPOINT failed (see monitor reply above)"
+        fi
         [ -z "$SCREENDUMPS" ] || sd_check 0
         if [ -n "$STOP_ON" ] && grep -a -q -E "$STOP_ON" "$OUT/serial.log" 2>/dev/null; then
             stopped_on=1
@@ -944,7 +1112,7 @@ PY
         fi
         sleep 1; i=$((i + 1))
     done
-    if [ -n "$stopped_on" ]; then
+    if [ -n "$stopped_on" ] && [ -n "$STOP_ON" ]; then
         log_info "--stop-on matched: $STOP_ON"
     fi
     if [ -n "$SCREENDUMPS" ] && kill -0 "$qpid" 2>/dev/null; then
@@ -973,6 +1141,9 @@ fi
 # the phase table has the real serial-expect row.
 if [ -s "$OUT/serial-expect.epoch" ]; then
     log_info "SERIAL-EXPECT-MATCHED epoch=$(cat "$OUT/serial-expect.epoch")"
+fi
+if [ -s "$OUT/serial-after.epoch" ]; then
+    log_info "SERIAL-AFTER-MATCHED epoch=$(cat "$OUT/serial-after.epoch")"
 fi
 
 if [ "$INTERACTIVE" = 0 ]; then
