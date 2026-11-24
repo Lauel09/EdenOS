@@ -45,6 +45,7 @@ LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-reexport-lcopyfile -Wl,-reexport-lmacho \
 	-Wl,-reexport-lremovefile -Wl,-reexport-lsystem_trace \
 	-Wl,-reexport-lsystem_dnssd -Wl,-reexport-lsystem_sandbox -Wl,-reexport-lquarantine \
+	-Wl,-reexport-lsystem_featureflags \
 	-lcompiler_rt -ldyld -lsystem_c -lc++ -lCrashReporterClient\
 	-lsystem_platform -lsystem_kernel -lsystem_blocks -lsystem_malloc \
 	-lsystem_info -lsystem_notify -lsystem_trace -lsystem_asl \
@@ -56,7 +57,7 @@ SUBDIR = copyfile removefile liblaunch libdispatch libsystem_blocks libsystem_ke
 	libsystem_platform libsystem_malloc libsystem_pthread libsystem_notify \
 	libsystem_dnssd libsystem_info libmacho libsystem_m libsystem_trace libsystem_c libsystem_asl \
 	libxpc libsystem_darwin \
-	libsystem_coreservices libsystem_sandbox libquarantine CommonCrypto
+	libsystem_coreservices libsystem_sandbox libquarantine libsystem_featureflags CommonCrypto
 
 # libSystem bootstrap order (build-Libraries-2..5.log; 2026-11-05 probe).
 # bmake expands dependency lines at parse time, so this block MUST come
