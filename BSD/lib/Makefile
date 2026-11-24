@@ -5,9 +5,9 @@
 # not needed for the single-user shell milestone on Darwin.  Keep it on Linux
 # where /lib/cpp exists and the autotools flow works.
 .if "${.MAKE.OS}" == "Darwin"
-SUBDIR = bzip2 gzip libarchive libedit libutil
+SUBDIR = bzip2 gzip libarchive libedit libutil liblzma
 .else
-SUBDIR = bzip2 gzip ncurses libedit libutil
+SUBDIR = bzip2 gzip ncurses libedit libutil liblzma
 .endif
 
 .include <bsd.subdir.mk>
