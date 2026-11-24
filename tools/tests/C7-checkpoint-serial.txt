@@ -1,0 +1,5 @@
+# C7 checkpoint-creation script: log in, then print the marker the monitor
+# waits for before `savevm`.  Arithmetic keeps the literal echo from matching
+# the marker regex (COMMON section 4).
+root
+echo C7-CKPT-READY-$((6*7))

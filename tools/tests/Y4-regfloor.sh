@@ -56,6 +56,24 @@ else
     echo 'Y4-regfloor: mu-login FAIL (see out/Y4-mulogin-run.log)' >&2; FAIL=1
 fi
 release
+
+# C7 backlog item 3: the regression floor also enforces the boot-time phase
+# gate.  Under ten-worker load QEMU is starved (Y8 measured 84-149 s boots), so
+# select the measured load baseline; a quiet host keeps the strict 24s/29s one.
+load1=$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}')
+case ${load1:-0} in ''|*[!0-9]*) load1=0 ;; esac
+if [ "$load1" -ge 6 ]; then
+    echo "Y4-regfloor: host load $load1: using measured load baseline"
+    B4_PHASE_LOAD_BASELINE=1
+    export B4_PHASE_LOAD_BASELINE
+fi
+# Only the multi-user table has both KERNEL-ROOT and LOGIN-PROMPT rows.
+if tools/tests/B4-phase-gate.sh out/Y4-mulogin; then
+    echo 'Y4-regfloor: phase gate PASS'
+else
+    echo 'Y4-regfloor: phase gate FAIL (see B4-phase output above)' >&2
+    FAIL=1
+fi
 trap - EXIT HUP INT TERM
 
 for d in out/Y4-drawshot out/Y4-wsdrawshot out/Y4-mulogin; do
