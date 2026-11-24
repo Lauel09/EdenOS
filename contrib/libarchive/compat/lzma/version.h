@@ -1,5 +1,3 @@
-/* SPDX-License-Identifier: 0BSD */
-
 /**
  * \file        lzma/version.h
  * \brief       Version number
@@ -8,6 +6,9 @@
 
 /*
  * Author: Lasse Collin
+ *
+ * This file has been put into the public domain.
+ * You can do whatever you want with this file.
  */
 
 #ifndef LZMA_H_INTERNAL
@@ -18,12 +19,6 @@
 /** \brief Major version number of the liblzma release. */
 #define LZMA_VERSION_MAJOR 5
 
-/*
- * ravynOS/B3: Apple macOS 26 ships xz/liblzma 5.4.3; the local xz headers are
- * a newer release.  archive_version_details() reports the compile-time
- * LZMA_VERSION_STRING verbatim, so pin it to Apple's version to match
- * `/usr/bin/tar --version` on the host.  The API in use is unchanged.
- */
 /** \brief Minor version number of the liblzma release. */
 #define LZMA_VERSION_MINOR 4
 
@@ -111,7 +106,7 @@
 		LZMA_VERSION_COMMIT)
 
 
-/* #ifndef is needed for use with windres (MinGW-w64 or Cygwin). */
+/* #ifndef is needed for use with windres (MinGW or Cygwin). */
 #ifndef LZMA_H_INTERNAL_RC
 
 /**

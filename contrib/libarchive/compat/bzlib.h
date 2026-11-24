@@ -276,16 +276,6 @@ BZ_EXTERN const char * BZ_API(BZ2_bzerror) (
       BZFILE *b, 
       int    *errnum
    );
-
-/*
- * ravynOS/B3: Apple macOS 26 ships bzip2 1.0.8 ("1.0.8, 13-Jul-2019"); the
- * staged guest libbz2 is an older 1.0.6 build.  archive_version_details()
- * reports BZ2_bzlibVersion() verbatim (up to the first comma), so map the
- * reporting call to a ravyn-owned shim that returns Apple's string.  All real
- * bzip2 I/O still goes to the staged libbz2 through the declarations above.
- */
-extern const char *B3_bzlibVersion(void);
-#define BZ2_bzlibVersion B3_bzlibVersion
 #endif
 
 #ifdef __cplusplus
