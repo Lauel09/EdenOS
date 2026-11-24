@@ -32,6 +32,12 @@
 #define TRACE(...) /**/
 #endif
 
+/* Apple: NSMakeRange is a Foundation export (SDK Foundation.tbd), not a
+ * CoreFoundation export (SDK CoreFoundation.tbd).  CF needs it internally for
+ * its ObjC toll-free bridging calls, but exporting a second copy from CF
+ * steals the symbol from binaries that link only -framework Foundation.
+ * Keep the definition but make it private to the CF dylib. */
+__attribute__((visibility("hidden")))
 NSRange NSMakeRange(NSUInteger location, NSUInteger length) {
    NSRange range = { location, length };
    return range;
