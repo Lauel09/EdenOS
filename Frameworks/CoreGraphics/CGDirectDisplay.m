@@ -31,6 +31,7 @@
 #import <CoreFoundation/CFMachPort.h>
 #import <WindowServer/message.h>
 #import <WindowServer/rpc.h>
+#import <Foundation/Foundation.h>
 
 const CFStringRef kCGDisplayStreamSourceRect = CFSTR("kCGDisplayStreamSourceRect");
 const CFStringRef kCGDisplayStreamDestinationRect = CFSTR("kCGDisplayStreamDestinationRect");
@@ -1255,6 +1256,19 @@ kern_return_t _windowServerRPC(void *data, size_t len, void *replyBuf, int *repl
     CFStringRef bundleID = (__bridge CFStringRef)[[NSBundle mainBundle] bundleIdentifier];
     if(bundleID)
         strncpy(msg.bundleID, [(__bridge NSString *)bundleID cString], sizeof(msg.bundleID));
+
+    /* C0 (sprint 8 M5-3 trace): stage 3 is the Mach RPC + POSIX shm handoff
+       (there is no SLS surface in ravynOS).  Log the identity the client uses
+       so it can be compared with the WindowServer's shm path. */
+    {
+        static int c0RpcLogged = 0;
+        if (c0RpcLogged < 20 && len >= (int)sizeof(uint32_t)) {
+            c0RpcLogged++;
+            NSLog(@"C0TRACE-RPC n=%d pid=%d bundleID=%s code=%u len=%d",
+                  c0RpcLogged, (int)getpid(), msg.bundleID,
+                  *(const uint32_t *)data, (int)len);
+        }
+    }
 
     if(len > sizeof(msg.data))
         return MACH_SEND_TOO_LARGE;
