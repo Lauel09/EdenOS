@@ -1,0 +1,6 @@
+# C5 dyld snapshot introspection probe, typed into the root login shell (zsh).
+root
+sleep 3
+echo C5SPBEG-$((6*7))
+c5snap
+echo C5SPEND-$((6*7))
