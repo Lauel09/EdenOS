@@ -1,0 +1,7 @@
+# C4 host/guest parity probes, typed into the root login shell (zsh).
+root
+sleep 3
+echo C4RUNBEG-$((6*7))
+c4feature
+c4qtn
+echo C4RUNEND-$((6*7))
