@@ -156,6 +156,31 @@ static void A0DrawDesktopBackground(O2ContextRef ctx, NSRect bounds) {
  */
 pthread_mutex_t renderLock;
 
+/* C0 (sprint 8, M5-3 trace): probe the shared window surface the compositor
+ * reads.  The O2Surface is created with kCGImageAlphaPremultipliedFirst and
+ * byte order default, so on little-endian x86 the bytes are B,G,R,A and a
+ * solid green fill is 00 ff 00 ff.  Read-only diagnostic. */
+static int C0SurfaceHasGreen(void *buf, int width, int height, const char *tag,
+                             unsigned char first[4]) {
+    if (buf == NULL || width <= 0 || height <= 0) {
+        NSLog(@"C0TRACE-%s NO-BUFFER buf=%p", tag, buf);
+        return 0;
+    }
+    unsigned char *p = (unsigned char *)buf;
+    int stride = 4 * width;
+    first[0] = p[0]; first[1] = p[1]; first[2] = p[2]; first[3] = p[3];
+    for (int y = 0; y < height; y += 4)
+        for (int x = 0; x < width; x += 4) {
+            unsigned char *q = p + y * stride + x * 4;
+            if (q[1] > 200 && q[0] < 60 && q[2] < 60) {
+                NSLog(@"C0TRACE-%s GREEN x=%d y=%d bytes=%02x%02x%02x%02x",
+                      tag, x, y, q[0], q[1], q[2], q[3]);
+                return 1;
+            }
+        }
+    return 0;
+}
+
 @implementation WindowServer
 
 static void notifyAppExited(mach_port_t port, pid_t pid, const char *bundleID, const char *path) {
@@ -391,6 +416,18 @@ static NSString *_pathForPID(pid_t pid) {
             colorSpace:[fb colorSpace]
             bitmapInfo:kCGBitmapByteOrderDefault|kCGImageAlphaPremultipliedFirst];
     winrec.frame = winrec.geometry;
+
+    /* C0: stage 4a, the server side of the shm handoff. */
+    {
+        static int c0CreateLogged = 0;
+        if (c0CreateLogged < 12) {
+            c0CreateLogged++;
+            NSLog(@"C0TRACE-WS-CREATE n=%d path=%@ bundleID=%@ pid=%d winID=%llu shm=%p bufSize=%d geom=%@",
+                  c0CreateLogged, winrec.shmPath, [app bundleID], [app pid],
+                  (unsigned long long)winrec.number, winrec.surfaceBuf,
+                  winrec.bufSize, NSStringFromRect(winrec.geometry));
+        }
+    }
 
     [app addWindow:winrec];
     [self addWindowByLevel:winrec];
@@ -784,6 +821,36 @@ static NSString *_pathForPID(pid_t pid) {
                     WSWindowRecord *win = [wins objectAtIndex:i];
                     if(win.state == HIDDEN || win.state == MINIMIZED || win.state == CLOSED)
                         continue;
+                    /* C0: stage 4b, the compositor reads the shared surface.
+                     * Log the first window and the first green pixel seen;
+                     * NO-GREEN logged once tells us the surface never held
+                     * the app's drawRect: output. */
+                    {
+                        static int c0FirstLogged = 0, c0NoGreenLogged = 0;
+                        static int c0GreenLogged = 0;
+                        if (!c0FirstLogged) {
+                            c0FirstLogged = 1;
+                            NSLog(@"C0TRACE-WS-COMPOSITE-FIRST count=%d level=%d winID=%d state=%d geom=%@ shm=%@",
+                                  count, level, win.number, (int)win.state,
+                                  NSStringFromRect(win.geometry), win.shmPath);
+                        }
+                        if (!c0GreenLogged) {
+                            unsigned char first[4] = {0, 0, 0, 0};
+                            if (C0SurfaceHasGreen(win.surfaceBuf,
+                                    (int)win.geometry.size.width,
+                                    (int)win.geometry.size.height,
+                                    "WS-COMPOSITE", first))
+                                c0GreenLogged = 1;
+                            else if (!c0NoGreenLogged) {
+                                c0NoGreenLogged = 1;
+                                NSLog(@"C0TRACE-WS-COMPOSITE NO-GREEN winID=%d state=%d geom=%@ shm=%@ first=%02x%02x%02x%02x",
+                                      win.number, (int)win.state,
+                                      NSStringFromRect(win.geometry), win.shmPath,
+                                      first[0], first[1], first[2], first[3]);
+                            }
+                        }
+                    }
+
                     /* Each level is an ordered stack: later entries are
                      * painted last (on top).  Do not special-case curWindow
                      * here — that would pin one app's window on top of every
