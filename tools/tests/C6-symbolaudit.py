@@ -42,7 +42,14 @@ def tbd_symbols(path):
 
 def exported(path):
     s = subprocess.check_output([NM, "-gU", path], text=True, errors="replace")
-    return set(line.split()[2] for line in s.splitlines() if len(line.split()) >= 3)
+    out = set()
+    for line in s.splitlines():
+        parts = line.split()
+        # nm -gU prints "(indirect" for re-exported symbols; those are checked
+        # separately via nm -m below.
+        if len(parts) >= 3 and not parts[2].startswith("("):
+            out.add(parts[2])
+    return out
 
 
 def nm_m(path):
