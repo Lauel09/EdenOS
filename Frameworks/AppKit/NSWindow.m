@@ -64,35 +64,6 @@
 #import <WindowServer/rpc.h>
 #import "O2Context_builtin_FT.h"
 
-/* C0 (sprint 8, M5-3 trace): diagnostic probe of a window's shared backing
- * store.  The O2Surface uses kCGImageAlphaPremultipliedFirst with byte order
- * default; on little-endian x86 the bytes in memory are B,G,R,A (see
- * O2SurfaceWrite_argb8u_to_BGRA8888).  A solid green fill is 00 ff 00 ff.
- * This only reads pixels; it never changes drawing behavior. */
-static int C0BufferHasGreen(void *buf, int bufsize, int width, int height,
-                            const char *tag) {
-    if (buf == NULL || bufsize <= 0 || width <= 0 || height <= 0) {
-        NSLog(@"C0TRACE-%s NO-BUFFER buf=%p size=%d", tag, buf, bufsize);
-        return 0;
-    }
-    unsigned char *p = (unsigned char *)buf;
-    int stride = 4 * width;
-    if (stride * height > bufsize) {
-        NSLog(@"C0TRACE-%s BAD-SIZE size=%d need=%d", tag, bufsize, stride * height);
-        return 0;
-    }
-    for (int y = 0; y < height; y += 4)
-        for (int x = 0; x < width; x += 4) {
-            unsigned char *q = p + y * stride + x * 4;
-            if (q[1] > 200 && q[0] < 60 && q[2] < 60) {
-                NSLog(@"C0TRACE-%s GREEN x=%d y=%d bytes=%02x%02x%02x%02x",
-                      tag, x, y, q[0], q[1], q[2], q[3]);
-                return 1;
-            }
-        }
-    return 0;
-}
-
 NSString * const NSWindowDidBecomeKeyNotification=@"NSWindowDidBecomeKeyNotification";
 NSString * const NSWindowDidResignKeyNotification=@"NSWindowDidResignKeyNotification";
 NSString * const NSWindowDidBecomeMainNotification=@"NSWindowDidBecomeMainNotification";
@@ -425,22 +396,6 @@ const float WSWindowEdgePad = 2;
                 bitsPerComponent:8 bytesPerRow:4*_frame.size.width colorSpace:colorSpace
                 bitmapInfo:kO2BitmapByteOrderDefault|kCGImageAlphaPremultipliedFirst];
         _context = [[O2Context_builtin_FT alloc] initWithSurface:surface flipped:NO];
-
-        /* C0: stage 2, the NSWindow backing store.  Log the shm identity and
-           the first bytes so a client/server path mismatch is visible. */
-        {
-            static int c0CreateLogged = 0;
-            if (c0CreateLogged < 8) {
-                c0CreateLogged++;
-                NSLog(@"C0TRACE-BACKING-CREATE n=%d path=%@ buf=%p size=%d frame=%@ first=%02x%02x%02x%02x",
-                      c0CreateLogged, shmPath, buffer, bufsize,
-                      NSStringFromRect(_frame),
-                      buffer ? ((unsigned char *)buffer)[0] : 0,
-                      buffer ? ((unsigned char *)buffer)[1] : 0,
-                      buffer ? ((unsigned char *)buffer)[2] : 0,
-                      buffer ? ((unsigned char *)buffer)[3] : 0);
-            }
-        }
 
         /* The current NSGraphicsContext is owned by the thread's shared
          * dictionary; releasing it here leaves a dangling entry that crashes
@@ -1894,26 +1849,6 @@ const float WSWindowEdgePad = 2;
     else {
         _flushNeeded=NO;
 
-        /* C0: sample the backing store at flush time (after drawRect: has
-           run).  Log NO-GREEN once and GREEN as soon as it appears. */
-        {
-            static int c0NoGreenLogged = 0, c0GreenLogged = 0;
-            if (!c0GreenLogged && _context != nil) {
-                if (C0BufferHasGreen(buffer, bufsize, (int)_frame.size.width,
-                                     (int)_frame.size.height, "BACKING-FLUSH"))
-                    c0GreenLogged = 1;
-                else if (!c0NoGreenLogged) {
-                    c0NoGreenLogged = 1;
-                    NSLog(@"C0TRACE-BACKING-FLUSH NO-GREEN path=%@ frame=%@ first=%02x%02x%02x%02x",
-                          shmPath, NSStringFromRect(_frame),
-                          buffer ? ((unsigned char *)buffer)[0] : 0,
-                          buffer ? ((unsigned char *)buffer)[1] : 0,
-                          buffer ? ((unsigned char *)buffer)[2] : 0,
-                          buffer ? ((unsigned char *)buffer)[3] : 0);
-                }
-            }
-        }
-
         if(!([self isOpaque] && [_contentView isKindOfClass:[NSOpenGLView class]] && [_contentView isOpaque])) {
             O2ContextFlush(_context);
         }
@@ -1953,19 +1888,6 @@ const float WSWindowEdgePad = 2;
 -(void)display {
 /* FIXME: See Issue #405, display when the window is not visible causes layout problems (maybe the underlying Win32 window doesnt exist and we're not getting resize feedback messages?), so there is a problem. The fix is to not display when we aren't visible, displayIfNeeded does this already so it makes sense. The underlying problem should be fixed too though.
  */
-   /* C0: stage 1, -[NSWindow display] is a no-op when the window is not
-      visible (Apple's display cycle still allows an offscreen display via
-      displayIfNeeded after the window is ordered in). */
-   {
-       static int c0DisplayLogged = 0;
-       if (c0DisplayLogged < 8) {
-           c0DisplayLogged++;
-           NSLog(@"C0TRACE-WINDOW-DISPLAY n=%d visible=%d frame=%@ needs=%d",
-                 c0DisplayLogged, (int)[self isVisible],
-                 NSStringFromRect(_frame), (int)[self viewsNeedDisplay]);
-       }
-   }
-
    if([self isVisible]){
     NSAutoreleasePool *pool=[NSAutoreleasePool new];
 
