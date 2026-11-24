@@ -11,8 +11,16 @@ set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$ROOT" || exit 2
-BASE="$HERE/B4-phase-baseline.txt"
+# Y4-regfloor sets B4_PHASE_LOAD_BASELINE=1 when the host is busy (loadavg >= 6):
+# ten sprint workers starve QEMU, so the quiet-host 24s/29s numbers would flag
+# host contention as a code regression.  The +20% rule is identical either way.
+if [ "${B4_PHASE_LOAD_BASELINE:-0}" = 1 ]; then
+    BASE="$HERE/B4-phase-baseline-loaded.txt"
+else
+    BASE="$HERE/B4-phase-baseline.txt"
+fi
 [ -f "$BASE" ] || { echo "B4-phase: baseline $BASE missing" >&2; exit 2; }
+echo "B4-phase: baseline $BASE"
 [ $# -gt 0 ] || { echo "usage: $0 OUT_DIR [OUT_DIR ...]" >&2; exit 2; }
 
 # Build the list of phase-table paths to check.

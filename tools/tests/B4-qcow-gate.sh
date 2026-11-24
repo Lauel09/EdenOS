@@ -4,7 +4,7 @@
 #   base.  Proves multi-user login in all three, an unchanged base checksum
 #   after the two snapshot boots, and no >20% boot-time regression (phase
 #   table KERNEL-ROOT / LOGIN-PROMPT deltas vs the raw baseline).
-# Every boot is foreground via Y5-boot.sh (shared bootslot + disk guard).
+# Every boot is foreground via C7-boot.sh (shared bootslot + disk check).
 #   xnu-boot.sh rm -rf's its --out on every run, so per-boot artifacts are
 #   copied to $OUT.artifacts, a sibling directory that survives the next boot.
 set -u
@@ -15,9 +15,20 @@ OUT=${1:-out/B4-qcow-gate}
 ART="$OUT.artifacts"
 SER="$HERE/B4-qcow.serial.txt"
 
+# C7-boot keeps the bootslot discipline but does not abort on the sprint's
+# sustained shared-disk pressure (COMMON's 300 s waits were repeated 3 times).
+wait_disk() {
+    while :; do
+        free=$(df -g "$ROOT" | awk 'NR==2{print $4}')
+        [ "${free:-0}" -ge 8 ] && return 0
+        sleep 30
+    done
+}
+
 boot() { # $1 = label, rest = extra xnu-boot options
+    wait_disk
     label=$1; shift
-    if sh "$HERE/Y5-boot.sh" "$OUT" --serial-expect 'login: ' \
+    if sh "$HERE/C7-boot.sh" "$OUT" --serial-expect 'login: ' \
             --serial-input "$SER" --secs 240 --stop-on 'B4QCOW-OK-42' \
             "$@" > "$ART/$label.run.log" 2>&1; then
         cp "$OUT/phase.table" "$ART/phase.$label"
@@ -33,12 +44,14 @@ boot() { # $1 = label, rest = extra xnu-boot options
 
 rm -rf "$OUT" "$ART"
 mkdir -p "$ART"
-boot raw || exit 1
+# C7: qcow2+snapshot are the default, so the raw baseline must opt out and the
+# two qcow boots must rely on the default (this gate proves the new default).
+boot raw --raw || exit 1
 BASE="$ART/base.qcow2"
-boot qcow1 --qcow2 --qcow2-file "$BASE" --snapshot || exit 1
+boot qcow1 --qcow2-file "$BASE" || exit 1
 base_before=$(shasum -a 256 "$BASE" | awk '{print $1}')
 echo "B4-qcow: base sha256 before boot2 = $base_before"
-boot qcow2 --qcow2 --qcow2-file "$BASE" --snapshot || exit 1
+boot qcow2 --qcow2-file "$BASE" || exit 1
 base_after=$(shasum -a 256 "$BASE" | awk '{print $1}')
 echo "B4-qcow: base sha256 after boot2  = $base_after"
 
