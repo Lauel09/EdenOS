@@ -1,5 +1,6 @@
-# libquarantine: process quarantine API (see quarantine.h; nothing is
-# applied on ravynOS).
+# libquarantine (see quarantine.h).  Clean-room implementation from
+# Docs/specs/libquarantine.md (interoperability, Indian Copyright Act
+# s52(1)(ab)); no Apple code.  current-version from the SDK tbd.
 SUBDIR =
 MK_WERROR = no
 LIB = quarantine
@@ -8,7 +9,7 @@ SRCS = quarantine.c
 CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wno-nullability-completeness
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-Wl,-current_version,110.0.3 -Wl,-compatibility_version,1 \
+	-Wl,-current_version,196.0.1 -Wl,-compatibility_version,1 \
 	-umbrella System \
 	-Wl,-install_name,/usr/lib/system/libquarantine.dylib
 
