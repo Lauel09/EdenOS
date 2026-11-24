@@ -82,7 +82,6 @@ struct dyld_process_snapshot_s {
     dyld_process_t              process;
     std::vector<dyld_image_t>* images;
     dyld_shared_cache_t         cache;
-    dyld_process_state_info     state;
 };
 
 /* Read install name, segments (slid to the load address) and sections from the
@@ -188,6 +187,13 @@ freeImage(dyld_image_t image)
 
 extern "C" {
 
+/* dyld-owned export gap: Apple's libdyld exports these two version symbols
+ * (declared in dyld_priv.h).  ravynOS's uncompiled missing_symbol_stubs.c
+ * carried stale placeholder values; host probe shows Apple's exact values.
+ * host probe: dlsym(RTLD_DEFAULT, ...) -> 1323.3 and the @(#) string. */
+double dyldVersionNumber = 1323.3;
+const char* dyldVersionString = "@(#)PROGRAM:dyld  PROJECT:dyld-1323.3";
+
 dyld_process_t
 dyld_process_create_for_current_task()
 {
@@ -238,9 +244,6 @@ dyld_process_snapshot_create_for_process(dyld_process_t process, kern_return_t* 
     snap->process = process;
     snap->images = new std::vector<dyld_image_t>();
     snap->cache = NULL;
-    memset(&snap->state, 0, sizeof(snap->state));
-
-    _dyld_process_info_get_state(info, &snap->state);
 
     _dyld_process_info_for_each_image(info, ^(uint64_t header, const uuid_t uuid,
                                                const char* path) {
@@ -333,13 +336,6 @@ dyld_shared_cache_t
 dyld_process_snapshot_get_shared_cache(dyld_process_snapshot_t snapshot)
 {
     return snapshot ? snapshot->cache : NULL;
-}
-
-void
-dyld_process_snapshot_get_state(dyld_process_snapshot_t snapshot,
-                                dyld_process_state_info* stateInfo)
-{
-    if (snapshot && stateInfo) *stateInfo = snapshot->state;
 }
 
 /* --- shared-cache introspection --- */
@@ -612,19 +608,79 @@ dyld_image_local_nlist_content_4Symbolication(dyld_image_t image,
     return false;
 }
 
-/* Notification registration is not wired to a remote notification source in
- * this build; the current-task notification API is provided by
- * _dyld_process_info_notify in dyld_process_info_notify.cpp.  These entry
- * points report failure cleanly rather than dereferencing an invalid handle. */
+/* Notification registration is backed by the Apple-derived
+ * _dyld_process_info_notify machinery in dyld_process_info_notify.cpp. */
+extern "C" dyld_process_info_notify _dyld_process_info_notify(
+    task_t, dispatch_queue_t,
+    void (^)(bool unload, uint64_t timestamp, uint64_t machHeader,
+             const uuid_t uuid, const char* path),
+    void (^)(void), kern_return_t*);
+extern "C" void _dyld_process_info_notify_main(dyld_process_info_notify, void (^)());
+extern "C" void _dyld_process_info_notify_release(dyld_process_info_notify);
+
+namespace {
+
+struct NotifyEntry {
+    uint32_t                handle;
+    dyld_process_info_notify notify;
+};
+
+std::vector<NotifyEntry>& notifyTable()
+{
+    static std::vector<NotifyEntry> table;
+    return table;
+}
+
+uint32_t nextNotifyHandle()
+{
+    static uint32_t next = 1;
+    return next++;
+}
+
+uint32_t addNotify(dyld_process_info_notify n)
+{
+    NotifyEntry e;
+    e.handle = nextNotifyHandle();
+    e.notify = n;
+    notifyTable().push_back(e);
+    return e.handle;
+}
+
+} // namespace
+
 uint32_t
 dyld_process_register_for_image_notifications(dyld_process_t process,
                                               kern_return_t* kr,
                                               dispatch_queue_t queue,
                                               void (^block)(dyld_image_t image, bool load))
 {
-    (void)process; (void)queue; (void)block;
-    if (kr) *kr = KERN_FAILURE;
-    return 0;
+    if (process == NULL || block == NULL) {
+        if (kr) *kr = KERN_INVALID_ARGUMENT;
+        return 0;
+    }
+    __block void (^userBlock)(dyld_image_t, bool) = block;
+    kern_return_t localKr = KERN_FAILURE;
+    dyld_process_info_notify n = _dyld_process_info_notify(process->task, queue,
+        ^(bool unload, uint64_t timestamp, uint64_t header, const uuid_t uuid,
+          const char* path) {
+            (void)timestamp;
+            dyld_image_t image = new dyld_image_s;
+            image->loadAddress = header;
+            memcpy(image->uuid, uuid, 16);
+            image->hasUuid = true;
+            image->path = new std::string(path ? path : "");
+            image->installName = NULL;
+            image->segments = new std::vector<SegmentRecord>();
+            image->sections = new std::vector<SectionRecord>();
+            image->fileContents = NULL;
+            parseImageFile(image);
+            userBlock(image, !unload);
+            freeImage(image);
+        }, ^{}, &localKr);
+    if (kr) *kr = localKr;
+    if (n == NULL)
+        return 0;
+    return addNotify(n);
 }
 
 uint32_t
@@ -633,15 +689,36 @@ dyld_process_register_for_event_notification(dyld_process_t process,
                                              dispatch_queue_t queue,
                                              void (^block)())
 {
-    (void)process; (void)event; (void)queue; (void)block;
-    if (kr) *kr = KERN_FAILURE;
-    return 0;
+    if (process == NULL || block == NULL ||
+        event != DYLD_REMOTE_EVENT_MAIN) {
+        if (kr) *kr = KERN_INVALID_ARGUMENT;
+        return 0;
+    }
+    kern_return_t localKr = KERN_FAILURE;
+    dyld_process_info_notify n = _dyld_process_info_notify(process->task, queue,
+        ^(bool unload, uint64_t timestamp, uint64_t header, const uuid_t uuid,
+          const char* path) {
+            (void)unload; (void)timestamp; (void)header; (void)uuid; (void)path;
+        }, ^{}, &localKr);
+    if (kr) *kr = localKr;
+    if (n == NULL)
+        return 0;
+    _dyld_process_info_notify_main(n, (void (^)())block);
+    return addNotify(n);
 }
 
 void
 dyld_process_unregister_for_notification(dyld_process_t process, uint32_t handle)
 {
-    (void)process; (void)handle;
+    (void)process;
+    std::vector<NotifyEntry>& table = notifyTable();
+    for (size_t i = 0; i < table.size(); ++i) {
+        if (table[i].handle == handle) {
+            _dyld_process_info_notify_release(table[i].notify);
+            table.erase(table.begin() + i);
+            return;
+        }
+    }
 }
 
 } // extern "C"
