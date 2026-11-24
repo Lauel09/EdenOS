@@ -31,8 +31,8 @@ CFLAGS_COMMON=(
   '-Drelocate=libiconv_relocate'
   '-Dset_relocation_prefix=libiconv_set_relocation_prefix'
   '-D_PATH_I18NMODULE=\"/usr/lib/i18n\"'
-  '-D_PATH_ESDB=\"/usr/share/i18n/esdb\"'
-  '-D_PATH_CSMAPPER=\"/usr/share/i18n/csmapper\"'
+  '-D_PATH_ESDB=\"/usr/lib/i18n/esdb\"'
+  '-D_PATH_CSMAPPER=\"/usr/lib/i18n/csmapper\"'
   -I"$SRC/citrus" -I"$SRC/libcharset" -Wno-everything
 )
 for d in "$SRC"/libiconv_modules/*; do
@@ -95,6 +95,11 @@ cp -f "$OBJ"/mod/*.dylib "$SYS/usr/lib/i18n/"
 # both install names so Citrus's dlopen("libmapper_parallel") succeeds.
 cp -f "$OBJ/mod/libmapper_serial.dylib" "$OBJ/mod/libmapper_parallel.dylib"
 cp -f "$OBJ/mod/libmapper_parallel.dylib" "$SYS/usr/lib/i18n/libmapper_parallel.dylib"
+# Apple stages this data at /usr/share/i18n.  ravynOS's xnu-boot.sh only stages
+# usr/lib (not usr/share/i18n), so the in-image copy lives under the staged
+# usr/lib/i18n tree and the dylib's _PATH_* defines point there.  Keep the
+# Apple path in the sysroot too for a future merger that stages usr/share/i18n.
+cp -Rf "$SRC/i18n/." "$SYS/usr/lib/i18n/"
 cp -Rf "$SRC/i18n/." "$SYS/usr/share/i18n/"
 
 echo "C2-iconv: install name/versions:"
