@@ -15,6 +15,7 @@ SRCS = ./src/start_glue.s \
 	./src/threadLocalHelpers.s \
 	./src/dyld_process_info.cpp \
 	./src/dyld_process_info_notify.cpp \
+	./src/dyld_introspection.cpp \
 	./dyld3/Diagnostics.cpp \
 	./dyld3/shared-cache/DyldSharedCache.cpp \
 	./dyld3/AllImages.cpp \
