@@ -3,7 +3,7 @@ LIB = bz2
 
 MAJOR = 1
 MINOR = 0
-PATCH = 5
+PATCH = 8
 
 SRCS = ./src/blocksort.c \
 	./src/bzlib.c \
@@ -64,9 +64,12 @@ bzip2recover: ${.CURDIR}/src/bzip2recover.c
 
 lib${LIB}.dylib: lib${LIB}.a
 	${CC} ${LDFLAGS} -o ${.TARGET} -shared -Wl,-force_load,lib${LIB}.a \
-          -Wl,-current_version,${VERSION} -Wl,-install_name,/usr/lib/${.TARGET}
-	cp -f ${.TARGET} ${SYSROOT_DIR}${LIBDIR}
-	ln -fs libbz2.dylib ${SYSROOT_DIR}/usr/lib/libbz2.${MAJMIN}.dylib
-	ln -fs libbz2.dylib ${SYSROOT_DIR}/usr/lib/libbz2.${VERSION}.dylib
+          -Wl,-current_version,${VERSION} \
+          -Wl,-install_name,/usr/lib/libbz2.${MAJMIN}.dylib
+	rm -f ${SYSROOT_DIR}/usr/lib/libbz2.${MAJMIN}.dylib \
+	      ${SYSROOT_DIR}/usr/lib/libbz2.${VERSION}.dylib
+	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/libbz2.${MAJMIN}.dylib
+	ln -fs libbz2.${MAJMIN}.dylib ${SYSROOT_DIR}/usr/lib/libbz2.dylib
+	ln -fs libbz2.${MAJMIN}.dylib ${SYSROOT_DIR}/usr/lib/libbz2.${VERSION}.dylib
 
 .include <bsd.lib.mk>
