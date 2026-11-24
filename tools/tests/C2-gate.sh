@@ -77,6 +77,7 @@ trap CLEANUP EXIT HUP INT TERM
 cat > "$SERIAL" <<'EOF'
 sleep 3
 mount -uw /
+stty -echo 2>/dev/null || true
 echo C2G$((6*7))B0
 sleep 1
 /usr/local/bin/c2-iconv-probe 2>&1; echo C2G$((6*7))E0:$?
