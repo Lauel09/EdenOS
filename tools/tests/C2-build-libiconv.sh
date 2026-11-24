@@ -17,6 +17,13 @@ OBJ=$BUILD/c2obj/libiconv
 
 [ -x "$CC" ] || { echo "C2-iconv: no clang at $CC" >&2; exit 2; }
 
+# ld64 resolves libiconv's LC_REEXPORT_DYLIB (/usr/lib/libcharset.1.dylib)
+# through --sysroot while linking the i18n modules, so the reexport target must
+# also be present under the private SDK's usr/lib.
+mkdir -p "$SDK/usr/lib"
+cp -f "$SYS/usr/lib/libcharset.1.dylib" "$SDK/usr/lib/libcharset.1.dylib"
+ln -sf libcharset.1.dylib "$SDK/usr/lib/libcharset.dylib"
+
 CFLAGS_COMMON=(
   --sysroot="$SDK" -mmacos-version-min=10.15 -O2 -std=gnu89 -fPIC
   -DBUILDING_LIBICONV -DBUILDING_DLL -DENABLE_RELOCATABLE -DIN_LIBRARY
@@ -58,7 +65,7 @@ echo "C2-iconv: linking libiconv.2.dylib"
   "${LDFLAGS_COMMON[@]}" \
   -install_name /usr/lib/libiconv.2.dylib \
   -compatibility_version 7 -current_version 7 \
-  "$SYS/usr/lib/libcharset.1.dylib"
+  -L"$SYS/usr/lib" -Wl,-reexport-lcharset
 
 echo "C2-iconv: building Citrus i18n modules"
 for d in "$SRC"/libiconv_modules/*; do
@@ -76,6 +83,7 @@ for d in "$SRC"/libiconv_modules/*; do
 done
 
 mkdir -p "$SYS/usr/lib/i18n" "$SYS/usr/share/i18n" "$SDK/usr/lib"
+ln -sf libcharset.1.dylib "$SYS/usr/lib/libcharset.dylib"
 cp -f "$OBJ/libiconv.2.dylib" "$SYS/usr/lib/libiconv.2.dylib"
 cp -f "$OBJ/libiconv.2.dylib" "$SDK/usr/lib/libiconv.2.dylib"
 chmod 755 "$SYS/usr/lib/libiconv.2.dylib" "$SDK/usr/lib/libiconv.2.dylib"
