@@ -23,7 +23,14 @@ static NSMutableDictionary *_namedColorLists = nil;
     NSString *library = [[[NSPlatform currentPlatform] libraryDirectory] stringByAppendingPathComponent:@"Colors"];
     NSArray *places = [NSArray arrayWithObjects:@"/System/Library/Colors",@"/Library/Colors",library,nil];
     for(int x=0; x<[places count]; ++x) {
-        NSArray *lists = [fm contentsOfDirectoryAtPath:[places objectAtIndex:x] error:NULL];
+        NSString *place = [places objectAtIndex:x];
+        /* ravyn: Foundation's shared NSFileManager starts as the abstract
+         * NSFileManager base class; -fileExistsAtPath: installs the posix
+         * implementation on it (see NSFileManager.m).  Touch it before
+         * enumerating, otherwise -contentsOfDirectoryAtPath: is the base
+         * class stub and the catalogs are never found. */
+        [fm fileExistsAtPath:place];
+        NSArray *lists = [fm contentsOfDirectoryAtPath:place error:NULL];
         for(int y=0; y<[lists count]; ++y) {
             NSString *name = [lists objectAtIndex:y];
             NSString *path = [[places objectAtIndex:x] stringByAppendingPathComponent:name];
