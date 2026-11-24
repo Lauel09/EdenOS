@@ -1,0 +1,6 @@
+# C5 sibling-SPI probe, typed into the root login shell (zsh).
+root
+sleep 3
+echo C5SIBBEG-$((6*7))
+c5sib
+echo C5SIBEND-$((6*7))
