@@ -355,36 +355,43 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [NSColor colorWithCatalogName:@"System" colorName:@"menuItemTextColor"];
 }
 
+/* Apple's standard colors: SDK NSColor.h gives fixed components ("0.0, 1.0,
+ * 0.0 RGB", "0.333 white", ...) and, for apps built against the 10.13+ SDK,
+ * sRGB / genericGamma22Gray color spaces.  They are not the dynamic
+ * system* catalog colors (C0 sprint 8, M5-3: the catalog's calibrated
+ * systemGreenColor drew as #23ff06 instead of #00ff00).  Device RGB/white
+ * carries the exact values through Onyx2D; returning sRGB/gamma22 color
+ * space objects is a follow-up once NSColorSpace has them. */
 +(NSColor *)clearColor {
-   return [NSColor colorWithCalibratedRed:0 green:0 blue:0 alpha:0];
+   return [NSColor colorWithDeviceWhite:0.0 alpha:0.0];
 }
 
 +(NSColor *)darkGrayColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"systemDarkGrayColor"];
+   return [NSColor colorWithDeviceWhite:1.0/3.0 alpha:1.0];
 }
 
 +(NSColor *)grayColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"systemGrayColor"];
+   return [NSColor colorWithDeviceWhite:0.5 alpha:1.0];
 }
 
 +(NSColor *)lightGrayColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"systemLightGrayColor"];
+   return [NSColor colorWithDeviceWhite:2.0/3.0 alpha:1.0];
 }
 
 +(NSColor *)blackColor {
-   return [NSColor colorWithCalibratedWhite:0 alpha:1.0];
+   return [NSColor colorWithDeviceWhite:0.0 alpha:1.0];
 }
 
 +(NSColor *)blueColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"systemBlueColor"];
+   return [NSColor colorWithDeviceRed:0 green:0 blue:1 alpha:1.0];
 }
 
 +(NSColor *)brownColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"systemBrownColor"];
+   return [NSColor colorWithDeviceRed:0.6 green:0.4 blue:0.2 alpha:1.0];
 }
 
 +(NSColor *)cyanColor {
-   return [NSColor colorWithCatalogName:@"Basic" colorName:@"Cyan"];
+   return [NSColor colorWithDeviceRed:0 green:1 blue:1 alpha:1.0];
 }
 
 +(NSColor *)tealColor {
@@ -396,15 +403,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 +(NSColor *)greenColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"systemGreenColor"];
+   return [NSColor colorWithDeviceRed:0 green:1 blue:0 alpha:1.0];
 }
 
 +(NSColor *)magentaColor {
-   return [NSColor colorWithCatalogName:@"Basic" colorName:@"Magenta"];
+   return [NSColor colorWithDeviceRed:1 green:0 blue:1 alpha:1.0];
 }
 
 +(NSColor *)orangeColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"systemOrangeColor"];
+   return [NSColor colorWithDeviceRed:1 green:0.5 blue:0 alpha:1.0];
 }
 
 +(NSColor *)pinkColor {
@@ -412,19 +419,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 +(NSColor *)purpleColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"systemPurpleColor"];
+   return [NSColor colorWithDeviceRed:0.5 green:0 blue:0.5 alpha:1.0];
 }
 
 +(NSColor *)redColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"systemRedColor"];
+   return [NSColor colorWithDeviceRed:1 green:0 blue:0 alpha:1.0];
 }
 
 +(NSColor *)yellowColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"systemYellowColor"];
+   return [NSColor colorWithDeviceRed:1 green:1 blue:0 alpha:1.0];
 }
 
 +(NSColor *)whiteColor {
-   return [NSColor colorWithCalibratedWhite:1 alpha:1.0];
+   return [NSColor colorWithDeviceWhite:1.0 alpha:1.0];
 }
 
 +(NSColor *)colorWithDeviceWhite:(CGFloat)white alpha:(CGFloat)alpha {
