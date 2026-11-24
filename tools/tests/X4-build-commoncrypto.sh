@@ -40,7 +40,7 @@ mkdir -p "$SDK_LIB/system"
 
 echo "X4: building libcommonCrypto.dylib"
 cd "$ROOT/Libraries/Libsystem/CommonCrypto"
-env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" -j3 all
+env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" -j2 all
 
 echo "X4: relinking libSystem.B with re-export of libcommonCrypto"
 cd "$ROOT"
