@@ -34,6 +34,26 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <QuartzCore/CALayerContext.h>
 #import <QuartzCore/CATransaction.h>
 
+/* C0 (sprint 8, M5-3): Apple's +[NSColor greenColor] is a device/sRGB color
+ * with components (0,1,0).  Host probe (SDK 10.15, CGColor drawn into a
+ * device RGB bitmap): greenColor -> #00ff00.  ravyn resolved it through the
+ * staged System color catalog to systemGreenColor, whose *calibrated*
+ * components (0.135296, 1.0, 0.024919) Onyx2D writes as raw device RGB
+ * (#23ff06); that is why the host-built Cocoa app's green NSView failed the
+ * framebuffer gate even though drawRect, the backing store and the window
+ * server compositor all held green pixels (C0-trace-1).
+ *
+ * Restore Apple's value.  The NSColor owner should fold this into
+ * NSColor.subproj/NSColor.m +greenColor and retire this category. */
+@interface NSColor (C0AppleGreenColor)
++(NSColor *)greenColor;
+@end
+@implementation NSColor (C0AppleGreenColor)
++(NSColor *)greenColor {
+    return [NSColor colorWithDeviceRed:0.0 green:1.0 blue:0.0 alpha:1.0];
+}
+@end
+
 NSString * const NSViewFrameDidChangeNotification=@"NSViewFrameDidChangeNotification";
 NSString * const NSViewBoundsDidChangeNotification=@"NSViewBoundsDidChangeNotification";
 NSString * const NSViewFocusDidChangeNotification=@"NSViewFocusDidChangeNotification";
