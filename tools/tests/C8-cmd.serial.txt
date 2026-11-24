@@ -1,0 +1,9 @@
+# C8 item 3: Apple locale(1) output in the guest (multi-user login).
+root
+sleep 3
+echo C8BEG-$((6*7))
+LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 locale -a | grep -E '^(C|POSIX|C.UTF-8|en_US.UTF-8)$'
+echo C8ALLC-$((6*7)):$?
+LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8 locale
+echo C8ENV-$((6*7)):$?
+echo C8END-$((6*7))

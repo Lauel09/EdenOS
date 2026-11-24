@@ -1,0 +1,8 @@
+# C8 item 2: host/guest locale behaviour probe (multi-user login).
+# Markers use arithmetic so the echoed command line never matches them.
+root
+sleep 3
+echo C8BEG-$((6*7))
+c8locale > /tmp/c8-locale.out 2>&1; echo C8RC-$((6*7)):$?
+cat /tmp/c8-locale.out
+echo C8END-$((6*7))
