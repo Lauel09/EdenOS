@@ -42,6 +42,7 @@ LIB_SRCS+=(
   contrib/libarchive/compat/archive_check_entitlement.c
   contrib/libarchive/compat/b3_bzversion.c
   contrib/libarchive/compat/commoncrypto.c
+  contrib/libarchive/compat/cc_sha1.c
   contrib/libarchive/compat/missing.c
 )
 TAR_SRCS=(

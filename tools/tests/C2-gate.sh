@@ -9,12 +9,13 @@ COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 BUILD=$ROOT/../build
 SYS=$BUILD/sysroot
 OUT=$ROOT/out/C2-gate
+REF=$ROOT/out/C2-host
 NAME=C2-gate
 SERIAL=$ROOT/out/C2-gate.serial.txt
 FX=/tmp/c2-gate-fixture
 
 cd "$ROOT" || exit 1
-mkdir -p "$OUT"
+mkdir -p "$OUT" "$REF"
 
 free=$(df -g "$ROOT" | awk 'NR==2{print $4}')
 if [ "${free:-0}" -lt 20 ]; then
@@ -29,14 +30,14 @@ fi
 
 # 1. Host references (Apple SDK / Apple userland).
 SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
-clang --sysroot="$SDK" -I"$SDK/usr/include/libxml2" -o "$OUT/iconv-host" \
-    "$HERE/C2-iconv-probe.c" -L"$SDK/usr/lib" -liconv 2>"$OUT/iconv-host-build.log" || {
+clang --sysroot="$SDK" -I"$SDK/usr/include/libxml2" -o "$REF/iconv-host" \
+    "$HERE/C2-iconv-probe.c" -L"$SDK/usr/lib" -liconv 2>"$REF/iconv-host-build.log" || {
       echo "C2-gate: host iconv probe build failed"; exit 2; }
-clang --sysroot="$SDK" -I"$SDK/usr/include/libxml2" -o "$OUT/xml-host" \
-    "$HERE/C2-xml-probe.c" -L"$SDK/usr/lib" -lxml2 2>"$OUT/xml-host-build.log" || {
+clang --sysroot="$SDK" -I"$SDK/usr/include/libxml2" -o "$REF/xml-host" \
+    "$HERE/C2-xml-probe.c" -L"$SDK/usr/lib" -lxml2 2>"$REF/xml-host-build.log" || {
       echo "C2-gate: host xml probe build failed"; exit 2; }
-"$OUT/iconv-host" > "$OUT/iconv-host.txt" 2>&1
-"$OUT/xml-host" > "$OUT/xml-host.txt" 2>&1
+"$REF/iconv-host" > "$REF/iconv-host.txt" 2>&1
+"$REF/xml-host" > "$REF/xml-host.txt" 2>&1
 
 # Host XAR fixture (Apple /usr/bin/tar reads it through Apple libxml2).
 rm -rf "$FX" && mkdir -p "$FX/tree/sub"
@@ -44,7 +45,7 @@ printf 'C2-XAR-alpha\n' > "$FX/tree/alpha.txt"
 printf 'C2-XAR-beta\n' > "$FX/tree/sub/beta.txt"
 ( cd "$FX/tree" && COPYFILE_DISABLE=1 xar -cf "$FX/fixture.xar" alpha.txt sub )
 HOST_XAR=$(tar -tf "$FX/fixture.xar" | LC_ALL=C sort)
-printf '%s\n' "$HOST_XAR" > "$OUT/xar-host.txt"
+printf '%s\n' "$HOST_XAR" > "$REF/xar-host.txt"
 
 # 2. Guest probes, built against the private sysroot.
 TC=${TOOLCHAIN:-$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain}
@@ -102,9 +103,9 @@ CLEANUP
 trap - EXIT HUP INT TERM
 
 # 4. Compare.
-python3 - "$FX" "$OUT/serial.log" "$OUT" <<'PY'
+python3 - "$FX" "$OUT/serial.log" "$REF" <<'PY'
 import os, re, sys
-fx, serial, out = sys.argv[1:4]
+fx, serial, ref = sys.argv[1:4]
 data = open(serial, errors="replace").read().replace("\r", "")
 data = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", data)
 begins = [(m.start(), int(m.group(1))) for m in re.finditer(r"C2G42B(\d+)", data)]
@@ -132,7 +133,7 @@ for start, idx in begins:
     blocks[idx] = ("\n".join(keep).strip("\n"), rc)
 
 def expected(name):
-    return open(os.path.join(out, name), errors="replace").read().strip("\n")
+    return open(os.path.join(ref, name), errors="replace").read().strip("\n")
 
 checks = [
     (0, "iconv round trip", "iconv-host.txt"),
