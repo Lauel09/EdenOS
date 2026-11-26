@@ -58,7 +58,7 @@ ACFLAGS = -x assembler-with-cpp ${CFLAGS}
 
 # legacy syscalls
 SRCS = \
-	${.CURDIR}/d7_mach.c \
+	d7_mach.c \
 	legacy/accept.c \
 	legacy/bind.c \
 	legacy/getattrlist.c \
@@ -286,6 +286,9 @@ ${.OBJDIR}/lib${LIB}.dylib: ${.OBJDIR}/_libc_funcptr.o lib${LIB}.a
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/system/
 	cp -f ${.OBJDIR}/libkernel.a \
 	  ${RAVYN_SDKROOT}/usr/local/lib/kernel/libkernel.a
+
+# s9 merge: D7 sources live beside this Makefile; bmake rejects absolute OBJS paths.
+.PATH: ${.CURDIR}
 
 .include <bsd.lib.mk>
 

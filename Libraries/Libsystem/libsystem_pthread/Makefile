@@ -2,7 +2,7 @@ LIB = system_pthread
 
 .include "common.mk"
 
-SRCS += ${.CURDIR}/d7_pthread.c
+SRCS += d7_pthread.c
 
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-install_name,/usr/lib/system/libsystem_pthread.dylib \
@@ -30,4 +30,7 @@ ${.OBJDIR}/lib${LIB}.dylib: dyld lib${LIB}.a
 
 
 .include <bsd.lib.mk>
+# s9 merge: D7 sources live beside this Makefile; bmake rejects absolute OBJS paths.
+.PATH: ${.CURDIR}
+
 .include <bsd.subdir.mk>
