@@ -45,3 +45,14 @@ const unsigned long long
     SANDBOX_STORAGE_CLASS_PROPERTY_REPLACEMENT_RESTRICTED = 0x4ULL;
 const unsigned long long SANDBOX_STORAGE_CLASS_PROPERTY_WRITE_RESTRICTED =
     0x2ULL;
+
+/* Batch 15 — string constants (host probe D7-probe15.c). */
+const char * const IOS_SANDBOX_APPLICATION_GROUP =
+    "com.apple.sandbox.application-group";
+const char * const IOS_SANDBOX_CONTAINER = "com.apple.sandbox.container";
+const char kSBXProfileNoInternet[] = "no-internet";
+const char kSBXProfileNoNetwork[] = "no-network";
+const char kSBXProfileNoWrite[] = "no-write";
+const char kSBXProfileNoWriteExceptTemporary[] =
+    "no-write-except-temporary";
+const char kSBXProfilePureComputation[] = "pure-computation";
