@@ -268,28 +268,16 @@ loadlocale(category)
 		return (NULL);
 	}
 
-	/* A7: no locale files are staged in the guest.  Recognise the UTF-8
-	 * locale names Apple accepts and install the built-in UTF-8 rune
-	 * locale instead of reading a RuneMag file.  Other categories keep the
-	 * C defaults (matches the C-locale fallback for unstored categories). */
-	if (__is_builtin_utf8_name(new)) {
-		if (category == LC_CTYPE && __setbuiltinutf8(&__global_locale) != 0)
+	/* C8: LC_CTYPE uses the built-in UTF-8 rune locale (A7); every other
+	 * category now loads its file from /usr/share/locale like Apple. */
+	if (category == LC_CTYPE && __is_builtin_utf8_name(new)) {
+		if (__setbuiltinutf8(&__global_locale) != 0)
 			return (NULL);
 		(void)strcpy(old, new);
-		switch (category) {
-		case LC_CTYPE:
-			if (__global_locale.__numeric_fp_cvt ==
-			    LC_NUMERIC_FP_SAME_LOCALE)
-				__global_locale.__numeric_fp_cvt =
-				    LC_NUMERIC_FP_UNINITIALIZED;
-			break;
-		case LC_NUMERIC:
+		if (__global_locale.__numeric_fp_cvt ==
+		    LC_NUMERIC_FP_SAME_LOCALE)
 			__global_locale.__numeric_fp_cvt =
 			    LC_NUMERIC_FP_UNINITIALIZED;
-			XL_RELEASE(__global_locale.__lc_numeric_loc);
-			__global_locale.__lc_numeric_loc = NULL;
-			break;
-		}
 		return (old);
 	}
 
