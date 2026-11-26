@@ -160,7 +160,7 @@ row.
 | `SLSGetDisplayBrightness` | `CGError SLSGetDisplayBrightness(float value, CGDirectDisplayID did)`. The first argument arrives in a **single-precision FP register** (s0), the second is a 32-bit display ID; the result is a 32-bit status. Host (did=1, value=1.0f) returned 0x10000003 and wrote no out-parameter. | R, P |
 | `SLSConnectionGetHeldWindowRights` | `CGError SLSConnectionGetHeldWindowRights(CGSConnectionID cid, int unused, int32_t *outA, int32_t *outB, int32_t *outC)`. 5 arguments; three separate 32-bit words are written through arguments 3–5. Host returned 0x10000003 (unavailable on this host), so the values were not verified. | R, P |
 | `SLSGetLoginName` | `CGError SLSGetLoginName(char *outName)`. One argument, a pointer; a NULL argument crashes, and the host wrote a NUL at `outName[0]` with status 0x10000003 (no login name available in this session). | R, P |
-| `SLSGetWindowShadowAndRimParameters` | 7 arguments: `(cid, wid, int32_t *out1, int32_t *out2, int32_t *out3, float *out4, float *out5)`. All five outputs receive **4-byte** stores (three 32-bit integer stores through args 3–5, two single-precision stores through args 6–7). Host `Set(1.0, 2.0, 11, 22, 33)` then `Get` wrote 0, 0, 0, 22, 0 into five 4-byte slots. The public header's field order (two `CGFloat *` first) does not agree with the observed register classes; field-name mapping is not settled, but widths and argument positions are. | R, P, H |
+| `SLSGetWindowShadowAndRimParameters` | `mach_msg_return_t (cid, wid, int32_t *outStdDev, int32_t *outDensity, int32_t *outOffsetX, int32_t *outOffsetY, int32_t *outFlags)` — 7 integer-register arguments, five 32-bit out-pointers; the field order agrees with the public header and each output receives exactly 4 bytes. REA identifies the first two outputs with two adjacent 32-bit reply fields (float bit patterns) and the last three with two more 32-bit fields plus flags. Host `Set(1.0, 2.0, 11, 22, 33)` then `Get` wrote 0, 0, 0, 22, 0 (the server did not preserve the other four values in this probe), so value round-tripping is not claimed. | R, P, H |
 | `SLSGetWindowAutofill` | `void SLSGetWindowAutofill(CGSConnectionID cid, CGSWindowID wid, bool *out)`. 3 arguments and no return value; the integer return register retains the connection ID on the host, so it is not a CGError. | R, P |
 
 ### 6.2 §5 rows settled
@@ -189,9 +189,16 @@ row.
 | `SLSConnectionBarrier` | `void SLSConnectionBarrier(void)`; host call returned normally. | R, P |
 | `SLSConnectionHasValidPort` | `bool SLSConnectionHasValidPort(uint32_t connectionID)`; host returned 0 for its own connection ID and for 0. | R, P |
 
-### 6.3 Still open
+### 6.3 Later s9 resolutions and still-open items
 
-`SLSGetWindowListWithTags`, the exact C types of the 16-byte by-value argument to
-`SLSFlushWindow`, and the field-name mapping of the five outputs of
-`SLSGetWindowShadowAndRimParameters` were not settled by REA plus host probes; they are not
-guessed here.
+- `SLSGetWindowListWithTags` (s9 follow-up): 9 arguments. REA shows argument 4 is the window
+  list pointer (asserted non-NULL), argument 3 is the capacity (asserted > 0), arguments 7 and
+  8 are `uint64_t *` out-pointers that are dereferenced, and argument 9 is the tag size,
+  asserted to equal 64. Arguments 1 and 2 are connection IDs; the result register is 0 on the
+  normal path. A host call with these shapes crashed before returning, so no output values are
+  published. Evidence: R, P.
+- `SLSGetWindowShadowAndRimParameters` field mapping is settled by the REA reply-field layout
+  (see §6.1); the earlier "not settled" note is superseded.
+- Still open: the exact C types of the 16-byte by-value argument to `SLSFlushWindow`, and the
+  meaning of the values returned by `SLSGetWindowShadowAndRimParameters` (the host server did
+  not round-trip four of the five values set by the probe). These are not guessed here.
