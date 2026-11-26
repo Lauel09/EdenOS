@@ -1,0 +1,2 @@
+/usr/local/bin/D3spiprobe
+echo D3SPI$((6*7))-DONE
