@@ -58,6 +58,7 @@ ACFLAGS = -x assembler-with-cpp ${CFLAGS}
 
 # legacy syscalls
 SRCS = \
+	${.CURDIR}/d7_mach.c \
 	legacy/accept.c \
 	legacy/bind.c \
 	legacy/getattrlist.c \

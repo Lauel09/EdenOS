@@ -3,7 +3,7 @@
 SUBDIR =
 MK_WERROR = no
 LIB = macho
-SRCS = arch.c getsecbyname.c getsegbyname.c swap.c
+SRCS = arch.c getsecbyname.c getsegbyname.c swap.c ${.CURDIR}/d7_slot.c
 CFLAGS += --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${DEVEL}/Default.xctoolchain/dtrace_ctf/include \
 	-I${.OBJDIR} -Wno-nullability-completeness \
