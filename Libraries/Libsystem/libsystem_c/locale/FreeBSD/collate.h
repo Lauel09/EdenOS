@@ -43,6 +43,14 @@
 #define COLLATE_VERSION1_1A "1.1A\n"
 #define COLLATE_VERSION1_2 "1.2\n"
 
+/* Apple Libc locale/FreeBSD/collate.h: newer "DARWIN 1.0" LC_COLLATE files.
+ * Apple: apple-oss-distributions/Libc/main/locale/FreeBSD/collate.h */
+#define COLLATE_FMT_VERSION_LEN 12
+#define COLLATE_FMT_VERSION "DARWIN 1.0\n"
+#define XLOCALE_DEF_VERSION_LEN 12
+#define DARWIN_COLL_WEIGHTS 10
+#define DARWIN_COLLATE_STR_LEN 24
+
 /* see discussion in string/FreeBSD/strxfrm for this value */
 #define COLLATE_MAX_PRIORITY ((1 << 24) - 1)
 

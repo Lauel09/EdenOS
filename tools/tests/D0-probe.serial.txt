@@ -1,0 +1,10 @@
+# D0 diagnostic boot: locale category loading + login env locale.
+root
+sleep 3
+echo D0BEG-$((6*7))
+ls -l /usr/share/locale/en_US.UTF-8/ 2>&1 | head -20
+d0probe
+echo D0RC-$((6*7)):$?
+LANG=en_US.UTF-8 locale
+echo D0LOC-$((6*7)):$?
+echo D0END-$((6*7))
