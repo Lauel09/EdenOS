@@ -1,0 +1,6 @@
+# D7 batch-7 host/guest parity probe, typed into the root login shell (zsh).
+root
+sleep 3
+echo D7R7BEG-$((6*7))
+D7probe7
+echo D7R7END-$((6*7))

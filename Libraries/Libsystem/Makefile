@@ -56,7 +56,7 @@ all: lib${LIB}.dylib
 SUBDIR = copyfile removefile liblaunch libdispatch libsystem_blocks libsystem_kernel \
 	libsystem_platform libsystem_malloc libsystem_pthread libsystem_notify \
 	libsystem_dnssd libsystem_info libmacho libsystem_m libsystem_trace libsystem_c libsystem_asl \
-	libxpc libsystem_darwin \
+	libxpc libsystem_darwin libcache \
 	libsystem_coreservices libsystem_sandbox libquarantine libsystem_featureflags CommonCrypto
 
 # libSystem bootstrap order (build-Libraries-2..5.log; 2026-11-05 probe).
