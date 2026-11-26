@@ -532,6 +532,15 @@ if [ "$USE_ROOT" = 1 ]; then
             find "$ROOT_STAGE/usr/share/man" -type d -exec chmod 755 {} +
             find "$ROOT_STAGE/usr/share/man" -type f -exec chmod 644 {} +
         fi
+        # C8: Apple locale data at Apple paths/modes (host /usr/share/locale:
+        # dirs 755, files 444).  Source files, not sysroot installs.
+        if [ -d "$ROOT/BSD/share/locale" ]; then
+            mkdir -p "$ROOT_STAGE/usr/share/locale"
+            cp -RP "$ROOT/BSD/share/locale/C.UTF-8" \
+                "$ROOT/BSD/share/locale/en_US.UTF-8" "$ROOT_STAGE/usr/share/locale/"
+            find "$ROOT_STAGE/usr/share/locale" -type d -exec chmod 755 {} +
+            find "$ROOT_STAGE/usr/share/locale" -type f -exec chmod 444 {} +
+        fi
         # cp -RP drops the setuid bit; hfs.py keeps whatever mode is staged and
         # owns everything as root, so re-apply it for chsh/chpass (they must
         # write /etc/master.passwd for non-root callers).

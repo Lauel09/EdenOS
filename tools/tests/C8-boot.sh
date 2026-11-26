@@ -54,7 +54,10 @@ new_root = 'ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)'
 if old_root not in s:
     sys.exit("C8-boot: ROOT line missing from xnu-boot.sh")
 s = s.replace(old_root, new_root, 1)
-open(dst, "w", encoding="utf-8").write(s.replace(anchor, block + anchor, 1))
+# xnu-boot.sh stages the locale data itself since the s9 merge.
+if "C8: Apple locale data" not in s:
+    s = s.replace(anchor, block + anchor, 1)
+open(dst, "w", encoding="utf-8").write(s)
 PY
 [ -s "$PATCHED" ] || { echo "C8-boot: patched boot script missing" >&2; exit 2; }
 chmod +x "$PATCHED"
