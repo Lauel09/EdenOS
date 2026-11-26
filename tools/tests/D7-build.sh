@@ -104,6 +104,38 @@ ar -r "$OBJ_X/libxpc.a" "$OBJ_X/d7_exports.o" "$OBJ_X/xpc_type.o"
  -Wl,-install_name,/usr/lib/system/libxpc.dylib \
  -Wl,-current_version,1738.0.17 -Wl,-compatibility_version,1.0.0
 
+# --- libsystem_malloc / libsystem_pthread (batch 11) ---
+MA="$ROOT/Libraries/Libsystem/libsystem_malloc"
+OBJ_MA=$(cd "$MA" && env -u SUBDIR bmake -V .OBJDIR 2>/dev/null)
+"$TOOLS/clang" --sysroot="$RAVYN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
+ -c "$MA/d7_malloc.c" -o "$OBJ_MA/d7_malloc.o"
+ar -r "$OBJ_MA/libsystem_malloc.a" "$OBJ_MA/d7_malloc.o"
+"$CC" --sysroot="$RAVYN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
+ -shared -dylib -umbrella System -o "$OBJ_MA/libsystem_malloc.dylib" \
+ -Wl,-install_name,/usr/lib/system/libsystem_malloc.dylib \
+ -Wl,-current_version,283 -Wl,-compatibility_version,1.0.0 \
+ -Wl,-search_paths_first -L"$RAVYN_SDKROOT/usr/lib/system" \
+ -Wl,-force_load,"$OBJ_MA/libsystem_malloc.a" \
+ -lCrashReporterClient -lsystem_platform -Wl,-upward-lsystem_c \
+ -ldyld -lsystem_kernel \
+ -Wl,-interposable_list,"$MA/xcodeconfig/interposable.list"
+
+PT="$ROOT/Libraries/Libsystem/libsystem_pthread"
+OBJ_PT=$(cd "$PT" && env -u SUBDIR bmake -V .OBJDIR 2>/dev/null)
+"$TOOLS/clang" --sysroot="$RAVYN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
+ -c "$PT/d7_pthread.c" -o "$OBJ_PT/d7_pthread.o"
+ar -r "$OBJ_PT/libsystem_pthread.a" "$OBJ_PT/d7_pthread.o"
+"$CC" --sysroot="$RAVYN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
+ -o "$OBJ_PT/libsystem_pthread.dylib" \
+ -Wl,-install_name,/usr/lib/system/libsystem_pthread.dylib \
+ -Wl,-current_version,416.0.6 -Wl,-compatibility_version,1.0.0 \
+ -shared -dylib -rdynamic -nodefaultlibs -Wl,-search_paths_first -all_load \
+ -L"$RAVYN_SDKROOT/usr/lib/system" -umbrella System \
+ -Wl,-force_load,"$OBJ_PT/libsystem_pthread.a" \
+ -ldyld -lsystem_platform -lsystem_c -lsystem_kernel -lcompiler_rt \
+ -Wl,-dirty_data_list,"$PT/xcodescripts/pthread.dirty" \
+ -Wl,-alias_list,"$PT/xcodescripts/pthread.aliases"
+
 # --- libcache: public cache.h API + three exported callbacks ---
 CA="$ROOT/Libraries/Libsystem/libcache"
 OBJ_CA=$(cd "$CA" && env -u SUBDIR bmake -V .OBJDIR 2>/dev/null)
@@ -179,13 +211,15 @@ ar -r "$OBJ_K/libsystem_kernel.a" "$OBJ_K/d7_mach.o"
  -Wl,-force_load,"$OBJ_K/_libc_funcptr.o" \
  -L"$RAVYN_SDKROOT/usr/lib/system" -lsystem_c -ldyld
 
-for lib in libsystem_c libsystem_darwin libxpc libcache libmacho libsystem_sandbox libsystem_trace libsystem_kernel; do
+for lib in libsystem_c libsystem_darwin libxpc libcache libmacho libsystem_malloc libsystem_pthread libsystem_sandbox libsystem_trace libsystem_kernel; do
     case "$lib" in
         libsystem_c) src=$OBJ_C/libsystem_c.dylib ;;
         libsystem_darwin) src=$OBJ_D/libsystem_darwin.dylib ;;
         libxpc) src=$OBJ_X/libxpc.dylib ;;
         libcache) src=$OBJ_CA/libcache.dylib ;;
         libmacho) src=$OBJ_M/libmacho.dylib ;;
+        libsystem_malloc) src=$OBJ_MA/libsystem_malloc.dylib ;;
+        libsystem_pthread) src=$OBJ_PT/libsystem_pthread.dylib ;;
         libsystem_sandbox) src=$OBJ_S/libsystem_sandbox.dylib ;;
         libsystem_trace) src=$OBJ_T/libsystem_trace.dylib ;;
         libsystem_kernel) src=$OBJ_K/libsystem_kernel.dylib ;;

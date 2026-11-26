@@ -2,6 +2,8 @@ LIB = system_pthread
 
 .include "common.mk"
 
+SRCS += ${.CURDIR}/d7_pthread.c
+
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-install_name,/usr/lib/system/libsystem_pthread.dylib \
 	-Wl,-current_version,416.0.6 -Wl,-compatibility_version,1.0.0 \
