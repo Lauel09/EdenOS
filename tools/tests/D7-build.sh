@@ -113,6 +113,20 @@ ar -r "$OBJ_S/libsystem_sandbox.a" "$OBJ_S/d7_rootless.o"
  -Wl,-current_version,1217.0.27 -Wl,-compatibility_version,1 \
  -umbrella System -Wl,-install_name,/usr/lib/system/libsystem_sandbox.dylib
 
+# --- libsystem_trace: os_trace / activity SPIs ---
+T="$ROOT/Libraries/Libsystem/libsystem_trace"
+OBJ_T=$(cd "$T" && env -u SUBDIR bmake -V .OBJDIR 2>/dev/null)
+(cd "$T" && env -u SUBDIR bmake d7_trace.o)
+ar -r "$OBJ_T/libsystem_trace.a" "$OBJ_T/d7_trace.o"
+"$CC" -fuse-ld="$LD" -shared -dylib -o "$OBJ_T/libsystem_trace.dylib" \
+ -Wl,-force_load,"$OBJ_T/libsystem_trace.a" \
+ --sysroot="$RAVYN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
+ -Wl,-install_name,/usr/lib/system/libsystem_trace.dylib \
+ -Wl,-current_version,1147.0.3 -Wl,-compatibility_version,1 \
+ -L"$RAVYN_SDKROOT/usr/lib/system" -L"$RAVYN_SDKROOT/usr/lib" \
+ -umbrella System -Wl,-upward-lobjc \
+ -lsystem_c -lsystem_platform -ldispatch -ldyld
+
 # --- libsystem_kernel: mach_task_is_self / spawnattr archpref ---
 K="$ROOT/Libraries/Libsystem/libsystem_kernel"
 OBJ_K=$(cd "$K" && env -u SUBDIR bmake -V .OBJDIR 2>/dev/null)
@@ -134,12 +148,13 @@ ar -r "$OBJ_K/libsystem_kernel.a" "$OBJ_K/d7_mach.o"
  -Wl,-force_load,"$OBJ_K/_libc_funcptr.o" \
  -L"$RAVYN_SDKROOT/usr/lib/system" -lsystem_c -ldyld
 
-for lib in libsystem_c libsystem_darwin libxpc libsystem_sandbox libsystem_kernel; do
+for lib in libsystem_c libsystem_darwin libxpc libsystem_sandbox libsystem_trace libsystem_kernel; do
     case "$lib" in
         libsystem_c) src=$OBJ_C/libsystem_c.dylib ;;
         libsystem_darwin) src=$OBJ_D/libsystem_darwin.dylib ;;
         libxpc) src=$OBJ_X/libxpc.dylib ;;
         libsystem_sandbox) src=$OBJ_S/libsystem_sandbox.dylib ;;
+        libsystem_trace) src=$OBJ_T/libsystem_trace.dylib ;;
         libsystem_kernel) src=$OBJ_K/libsystem_kernel.dylib ;;
     esac
     mkdir -p "$SYSROOT_DIR/usr/lib/system" "$RAVYN_SDKROOT/usr/lib/system"
