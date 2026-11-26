@@ -14,14 +14,17 @@ int main(void) {
     e = CGDisplayShowCursor(CGMainDisplayID());
     printf("SHOW_RC=%d\n", (int)e);
 #ifdef __ravynos__
-    extern void SLSHideCursor(void), SLSShowCursor(void), SLSWarpCursorPosition(double, double);
-    extern void SLSGetCurrentCursorLocation(CGPoint *);
+    /* Signatures: Docs/specs/skylight-abi-audit.md section 2. */
+    extern int SLSMainConnectionID(void);
+    extern int SLSHideCursor(int), SLSShowCursor(int), SLSWarpCursorPosition(int, float, float);
+    extern int SLSGetCurrentCursorLocation(int, CGPoint *);
     CGPoint p;
-    SLSHideCursor();
-    SLSWarpCursorPosition(333.0, 444.0);
-    SLSGetCurrentCursorLocation(&p);
+    int cid = SLSMainConnectionID();
+    SLSHideCursor(cid);
+    SLSWarpCursorPosition(cid, 333.0f, 444.0f);
+    SLSGetCurrentCursorLocation(cid, &p);
     printf("SLS_WARP_X=%.0f Y=%.0f\n", (double)p.x, (double)p.y);
-    SLSShowCursor();
+    SLSShowCursor(cid);
 #endif
     printf("A3CURSOR-END\n");
     return 0;
