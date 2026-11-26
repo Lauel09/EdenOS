@@ -87,9 +87,11 @@ fontstest: fontdata
 fmwk-install-hook:
 	mkdir -p ${RESOURCES_DIR}
 	cp -f ${.OBJDIR}/stage/* ${RESOURCES_DIR}/
-	# install names are /usr/lib/lib{iconv,charset,lzma}*.dylib
-	mkdir -p ${SYSROOT_DIR}/usr/lib
-	cp -f ${.OBJDIR}/stage/* ${SYSROOT_DIR}/usr/lib/
+	# Never install these private GNU libiconv / xz 5.8 builds into /usr/lib:
+	# /usr/lib/lib{iconv.2,charset.1,lzma.5}.dylib are Apple's Citrus libiconv
+	# (Libraries/libiconv, current 7) and liblzma 5.4.3 (BSD/lib/liblzma,
+	# current 6.3), per SDK usr/lib/lib{iconv,lzma}.tbd.  CoreText itself links
+	# neither; overwriting them broke libarchive and the i18n modules (s8 merge).
 .for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
 	mkdir -p ${dir}
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
