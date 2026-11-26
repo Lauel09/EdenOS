@@ -1,0 +1,2 @@
+/usr/local/bin/D3probe
+echo D3PROBE$((6*7))-DONE

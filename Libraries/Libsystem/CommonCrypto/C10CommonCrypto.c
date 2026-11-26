@@ -378,22 +378,192 @@ static void c10_ctr_inc(unsigned char ctr[16]) {
     for (int i = 15; i >= 0; i--) if (++ctr[i]) break;
 }
 
+/* ------------------------------ DES / 3DES ------------------------------- */
+/* ravyn-original implementation of FIPS 46-3 (the published DES algorithm).
+ * Sources: FIPS 46-3 / NIST SP 800-20; SDK CommonCryptor.h for the algorithm
+ * ids and key sizes.  No Apple source was read or compiled. */
+typedef struct { uint64_t sk[16]; } c10_des;
+
+static const unsigned char c10_ip[64] = {
+58,50,42,34,26,18,10,2,60,52,44,36,28,20,12,4,
+62,54,46,38,30,22,14,6,64,56,48,40,32,24,16,8,
+57,49,41,33,25,17,9,1,59,51,43,35,27,19,11,3,
+61,53,45,37,29,21,13,5,63,55,47,39,31,23,15,7};
+static const unsigned char c10_fp[64] = {
+40,8,48,16,56,24,64,32,39,7,47,15,55,23,63,31,
+38,6,46,14,54,22,62,30,37,5,45,13,53,21,61,29,
+36,4,44,12,52,20,60,28,35,3,43,11,51,19,59,27,
+34,2,42,10,50,18,58,26,33,1,41,9,49,17,57,25};
+static const unsigned char c10_pc1[56] = {
+57,49,41,33,25,17,9,1,58,50,42,34,26,18,
+10,2,59,51,43,35,27,19,11,3,60,52,44,36,
+63,55,47,39,31,23,15,7,62,54,46,38,30,22,
+14,6,61,53,45,37,29,21,13,5,28,20,12,4};
+static const unsigned char c10_pc2[48] = {
+14,17,11,24,1,5,3,28,15,6,21,10,23,19,12,4,
+26,8,16,7,27,20,13,2,41,52,31,37,47,55,30,40,
+51,45,33,48,44,49,39,56,34,53,46,42,50,36,29,32};
+static const unsigned char c10_ep[48] = {
+32,1,2,3,4,5,4,5,6,7,8,9,8,9,10,11,12,13,
+12,13,14,15,16,17,16,17,18,19,20,21,20,21,22,23,24,25,
+24,25,26,27,28,29,28,29,30,31,32,1};
+static const unsigned char c10_pp[32] = {
+16,7,20,21,29,12,28,17,1,15,23,26,5,18,31,10,
+2,8,24,14,32,27,3,9,19,13,30,6,22,11,4,25};
+static const unsigned char c10_sh[16] = {1,1,2,2,2,2,2,2,1,2,2,2,2,2,2,1};
+static const unsigned char c10_des_sbox[8][64] = {
+{14,4,13,1,2,15,11,8,3,10,6,12,5,9,0,7,
+ 0,15,7,4,14,2,13,1,10,6,12,11,9,5,3,8,
+ 4,1,14,8,13,6,2,11,15,12,9,7,3,10,5,0,
+ 15,12,8,2,4,9,1,7,5,11,3,14,10,0,6,13},
+{15,1,8,14,6,11,3,4,9,7,2,13,12,0,5,10,
+ 3,13,4,7,15,2,8,14,12,0,1,10,6,9,11,5,
+ 0,14,7,11,10,4,13,1,5,8,12,6,9,3,2,15,
+ 13,8,10,1,3,15,4,2,11,6,7,12,0,5,14,9},
+{10,0,9,14,6,3,15,5,1,13,12,7,11,4,2,8,
+ 13,7,0,9,3,4,6,10,2,8,5,14,12,11,15,1,
+ 13,6,4,9,8,15,3,0,11,1,2,12,5,10,14,7,
+ 1,10,13,0,6,9,8,7,4,15,14,3,11,5,2,12},
+{7,13,14,3,0,6,9,10,1,2,8,5,11,12,4,15,
+ 13,8,11,5,6,15,0,3,4,7,2,12,1,10,14,9,
+ 10,6,9,0,12,11,7,13,15,1,3,14,5,2,8,4,
+ 3,15,0,6,10,1,13,8,9,4,5,11,12,7,2,14},
+{2,12,4,1,7,10,11,6,8,5,3,15,13,0,14,9,
+ 14,11,2,12,4,7,13,1,5,0,15,10,3,9,8,6,
+ 4,2,1,11,10,13,7,8,15,9,12,5,6,3,0,14,
+ 11,8,12,7,1,14,2,13,6,15,0,9,10,4,5,3},
+{12,1,10,15,9,2,6,8,0,13,3,4,14,7,5,11,
+ 10,15,4,2,7,12,9,5,6,1,13,14,0,11,3,8,
+ 9,14,15,5,2,8,12,3,7,0,4,10,1,13,11,6,
+ 4,3,2,12,9,5,15,10,11,14,1,7,6,0,8,13},
+{4,11,2,14,15,0,8,13,3,12,9,7,5,10,6,1,
+ 13,0,11,7,4,9,1,10,14,3,5,12,2,15,8,6,
+ 1,4,11,13,12,3,7,14,10,15,6,8,0,5,9,2,
+ 6,11,13,8,1,4,10,7,9,5,0,15,14,2,3,12},
+{13,2,8,4,6,15,11,1,10,9,3,14,5,0,12,7,
+ 1,15,13,8,10,3,7,4,12,5,6,11,0,14,9,2,
+ 7,11,4,1,9,12,14,2,0,6,10,13,15,3,5,8,
+ 2,1,14,7,4,10,8,13,15,12,9,0,3,5,6,11}};
+
+static uint64_t c10_perm(uint64_t v, const unsigned char *t, int inbits, int outbits) {
+    uint64_t r = 0;
+    for (int i = 0; i < outbits; i++) r = (r << 1) | ((v >> (inbits - t[i])) & 1ULL);
+    return r;
+}
+static uint64_t c10_load64(const unsigned char *p) {
+    uint64_t v = 0; for (int i = 0; i < 8; i++) v = (v << 8) | p[i]; return v;
+}
+static void c10_store64(unsigned char *p, uint64_t v) {
+    for (int i = 7; i >= 0; i--) { p[i] = (unsigned char)v; v >>= 8; }
+}
+static void c10_des_setkey(c10_des *d, const unsigned char *key) {
+    uint64_t k56 = c10_perm(c10_load64(key), c10_pc1, 64, 56);
+    uint32_t c = (uint32_t)(k56 >> 28), e = (uint32_t)(k56 & 0x0fffffffU);
+    for (int i = 0; i < 16; i++) {
+        unsigned s = c10_sh[i];
+        c = ((c << s) | (c >> (28 - s))) & 0x0fffffffU;
+        e = ((e << s) | (e >> (28 - s))) & 0x0fffffffU;
+        d->sk[i] = c10_perm(((uint64_t)c << 28) | e, c10_pc2, 56, 48);
+    }
+}
+static uint32_t c10_des_f(uint32_t r, uint64_t k) {
+    uint64_t x = c10_perm(r, c10_ep, 32, 48) ^ k;
+    uint32_t s = 0;
+    for (int j = 0; j < 8; j++) {
+        unsigned idx = (unsigned)((x >> (42 - 6*j)) & 0x3fU);
+        unsigned row = ((idx & 0x20U) >> 4) | (idx & 1U);
+        unsigned col = (idx >> 1) & 0xfU;
+        s = (s << 4) | c10_des_sbox[j][row*16 + col];
+    }
+    return (uint32_t)c10_perm(s, c10_pp, 32, 32);
+}
+static uint64_t c10_des_crypt(const c10_des *d, uint64_t b, int dec) {
+    uint64_t ip = c10_perm(b, c10_ip, 64, 64);
+    uint32_t l = (uint32_t)(ip >> 32), r = (uint32_t)ip;
+    for (int i = 0; i < 16; i++) {
+        uint32_t t = r;
+        r = l ^ c10_des_f(r, d->sk[dec ? 15 - i : i]);
+        l = t;
+    }
+    return c10_perm(((uint64_t)r << 32) | l, c10_fp, 64, 64);
+}
+static uint64_t c10_3des_crypt(const c10_des *k, uint64_t b, int dec) {
+    if (dec) return c10_des_crypt(&k[0], c10_des_crypt(&k[1],
+                    c10_des_crypt(&k[2], b, 1), 0), 1);
+    return c10_des_crypt(&k[2], c10_des_crypt(&k[1],
+                    c10_des_crypt(&k[0], b, 0), 1), 0);
+}
+
+/* -------------------------------- RC4 ----------------------------------- */
+typedef struct { unsigned char s[256]; unsigned i, j; } c10_rc4;
+static void c10_rc4_init(c10_rc4 *r, const void *key, size_t klen) {
+    const unsigned char *k = key;
+    for (unsigned i = 0; i < 256; i++) r->s[i] = (unsigned char)i;
+    r->i = r->j = 0;
+    unsigned j = 0;
+    for (unsigned i = 0; i < 256; i++) {
+        j = (j + r->s[i] + k[i % klen]) & 255;
+        unsigned char t = r->s[i]; r->s[i] = r->s[j]; r->s[j] = t;
+    }
+}
+static void c10_rc4_crypt(c10_rc4 *r, const unsigned char *in,
+                          unsigned char *out, size_t n) {
+    for (size_t x = 0; x < n; x++) {
+        r->i = (r->i + 1) & 255;
+        r->j = (r->j + r->s[r->i]) & 255;
+        unsigned char t = r->s[r->i]; r->s[r->i] = r->s[r->j]; r->s[r->j] = t;
+        out[x] = (unsigned char)(in[x] ^ r->s[(r->s[r->i] + r->s[r->j]) & 255]);
+    }
+}
+
 /* ------------------------------ cryptor --------------------------------- */
+enum { c10_modeECB=1, c10_modeCBC=2, c10_modeCFB=3, c10_modeCTR=4,
+       c10_modeOFB=7, c10_modeRC4=9, c10_modeCFB8=10 };
+enum { c10_padNone=0, c10_padPKCS7=1 };
+
 struct _CCCryptor {
-    uint32_t op, mode, padding;
+    uint32_t op, mode, padding, alg;
     c10_aes aes;
+    c10_des des[3];
+    c10_rc4 rc4;
     unsigned char iv[16];
     unsigned char chain[16];
-    unsigned char buf[16];
-    size_t buflen;
+    unsigned char buf[16];     /* partial input block / CFB8 keystream */
+    unsigned char ks[16];      /* current keystream block */
+    unsigned char key[512];    /* retained for CCCryptorReset of RC4 */
+    size_t klen;
+    size_t buflen, kspos;
     size_t total;
     int finalized;
 };
-enum { c10_modeECB = 1, c10_modeCBC = 2, c10_modeCTR = 4 };
-enum { c10_padNone = 0, c10_padPKCS7 = 1 };
 
+static size_t c10_blocksize(uint32_t alg) {
+    return alg == 0 ? 16 : (alg == 1 || alg == 2 ? 8 : 1);
+}
 static int c10_valid_key(uint32_t alg, size_t klen) {
-    return alg == 0 && (klen == 16 || klen == 24 || klen == 32);
+    switch (alg) {
+    case 0: return klen == 16 || klen == 24 || klen == 32; /* AES */
+    case 1: return klen == 8;                               /* DES */
+    case 2: return klen == 24;                              /* 3DES */
+    case 4: return klen >= 1 && klen <= 512;                /* RC4 */
+    default: return 0;
+    }
+}
+static void c10_block_enc(struct _CCCryptor *c, const unsigned char in[16],
+                          unsigned char out[16]) {
+    size_t bs = c10_blocksize(c->alg);
+    if (c->alg == 0) c10_aes_enc(&c->aes, in, out);
+    else if (c->alg == 1) c10_store64(out, c10_des_crypt(&c->des[0], c10_load64(in), 0));
+    else if (c->alg == 2) c10_store64(out, c10_3des_crypt(c->des, c10_load64(in), 0));
+    else memcpy(out, in, bs);
+}
+static void c10_block_dec(struct _CCCryptor *c, const unsigned char in[16],
+                          unsigned char out[16]) {
+    size_t bs = c10_blocksize(c->alg);
+    if (c->alg == 0) c10_aes_dec(&c->aes, in, out);
+    else if (c->alg == 1) c10_store64(out, c10_des_crypt(&c->des[0], c10_load64(in), 1));
+    else if (c->alg == 2) c10_store64(out, c10_3des_crypt(c->des, c10_load64(in), 1));
+    else memcpy(out, in, bs);
 }
 static struct _CCCryptor *c10_create(uint32_t op, uint32_t mode, uint32_t alg,
                                      uint32_t pad, const void *iv, const void *key,
@@ -403,10 +573,17 @@ static struct _CCCryptor *c10_create(uint32_t op, uint32_t mode, uint32_t alg,
     if (op > 1 || !c10_valid_key(alg, klen) || key == NULL) return NULL;
     struct _CCCryptor *c = calloc(1, sizeof(*c));
     if (c == NULL) return NULL;
-    c->op = op; c->mode = mode; c->padding = pad;
-    c10_aes_init(&c->aes, key, klen);
-    if (iv) memcpy(c->iv, iv, 16);
-    memcpy(c->chain, c->iv, 16);
+    c->op = op; c->mode = mode; c->padding = pad; c->alg = alg;
+    c->klen = klen;
+    memcpy(c->key, key, klen);
+    size_t bs = c10_blocksize(alg);
+    if (alg == 0) c10_aes_init(&c->aes, key, klen);
+    else if (alg == 1) c10_des_setkey(&c->des[0], key);
+    else if (alg == 2) for (int i = 0; i < 3; i++)
+        c10_des_setkey(&c->des[i], (const unsigned char *)key + 8*i);
+    else c10_rc4_init(&c->rc4, key, klen);
+    if (iv && alg != 4) memcpy(c->iv, iv, bs);
+    memcpy(c->chain, c->iv, bs);
     *out = c;
     return c;
 }
@@ -424,10 +601,15 @@ int CCCryptorCreateWithMode(uint32_t op, uint32_t mode, uint32_t alg, uint32_t p
                             const void *tweak, size_t tweakLength, int rounds,
                             uint32_t options, struct _CCCryptor **ref) {
     (void)tweak; (void)tweakLength; (void)rounds;
+    /* Apple: mode options are "not currently in use" (SDK CommonCryptor.h);
+     * the host accepts arbitrary values, so do not reject them here. */
+    (void)options;
     if (ref == NULL) return c10_kCCParamError;
-    if (mode != c10_modeECB && mode != c10_modeCBC && mode != c10_modeCTR)
+    if (mode != c10_modeECB && mode != c10_modeCBC && mode != c10_modeCFB &&
+        mode != c10_modeCTR && mode != c10_modeOFB && mode != c10_modeRC4 &&
+        mode != c10_modeCFB8)
         return c10_kCCUnimplemented;
-    if (pad > 1 || options > 2) return c10_kCCParamError;
+    if (pad > 1) return c10_kCCParamError;
     struct _CCCryptor *c = c10_create(op, mode, alg, pad, iv, key, keyLength, ref);
     return c ? c10_kCCSuccess : (!c10_valid_key(alg, keyLength) ? c10_kCCKeySizeError : c10_kCCParamError);
 }
@@ -437,16 +619,21 @@ int CCCryptorRelease(struct _CCCryptor *ref) {
 }
 int CCCryptorReset(struct _CCCryptor *ref, const void *iv) {
     if (ref == NULL) return c10_kCCParamError;
-    if (iv) memcpy(ref->iv, iv, 16);
-    memcpy(ref->chain, ref->iv, 16);
-    ref->buflen = 0; ref->total = 0; ref->finalized = 0;
+    size_t bs = c10_blocksize(ref->alg);
+    if (iv && ref->alg != 4) memcpy(ref->iv, iv, bs);
+    memcpy(ref->chain, ref->iv, bs);
+    ref->buflen = 0; ref->kspos = 0; ref->total = 0; ref->finalized = 0;
+    if (ref->alg == 4) c10_rc4_init(&ref->rc4, ref->key, ref->klen);
     return c10_kCCSuccess;
 }
 size_t CCCryptorGetOutputLength(struct _CCCryptor *ref, size_t inlen, int final) {
     if (ref == NULL) return 0;
-    if (ref->mode == c10_modeCTR) return inlen;
-    size_t n = (inlen / 16) * 16;
-    if (final && ref->padding == c10_padPKCS7) n += 16;
+    if (ref->alg == 4 || ref->mode == c10_modeCTR || ref->mode == c10_modeCFB ||
+        ref->mode == c10_modeCFB8 || ref->mode == c10_modeOFB)
+        return inlen;
+    size_t bs = c10_blocksize(ref->alg);
+    size_t n = (inlen / bs) * bs;
+    if (final && ref->padding == c10_padPKCS7) n += bs;
     return n;
 }
 int CCCryptorUpdate(struct _CCCryptor *ref, const void *vin, size_t inlen,
@@ -456,54 +643,102 @@ int CCCryptorUpdate(struct _CCCryptor *ref, const void *vin, size_t inlen,
     if (moved) *moved = 0;
     if (ref == NULL || (inlen && in == NULL)) return c10_kCCParamError;
     if (ref->finalized) return c10_kCCCallSequenceError;
-
+    size_t bs = c10_blocksize(ref->alg);
+    if (bs == 1) { /* RC4 stream */
+        if (outavail < inlen) { if (moved) *moved = inlen; return c10_kCCBufferTooSmall; }
+        c10_rc4_crypt(&ref->rc4, in, out, inlen);
+        ref->total += inlen;
+        if (moved) *moved = inlen;
+        return c10_kCCSuccess;
+    }
     if (ref->mode == c10_modeCTR) {
         if (outavail < inlen) { if (moved) *moved = inlen; return c10_kCCBufferTooSmall; }
-        for (size_t i = 0; i < inlen; i += 16) {
-            unsigned char ks[16]; size_t n = inlen - i < 16 ? inlen - i : 16;
-            c10_aes_enc(&ref->aes, ref->chain, ks);
+        for (size_t i = 0; i < inlen; i += bs) {
+            unsigned char ks[16]; size_t n = inlen - i < bs ? inlen - i : bs;
+            c10_block_enc(ref, ref->chain, ks);
             for (size_t j = 0; j < n; j++) out[i+j] = (unsigned char)(in[i+j] ^ ks[j]);
-            c10_ctr_inc(ref->chain);
+            c10_ctr_inc(ref->chain); /* big-endian counter (Apple's only CTR) */
         }
         ref->total += inlen;
         if (moved) *moved = inlen;
         return c10_kCCSuccess;
     }
+    if (ref->mode == c10_modeCFB8) {
+        if (outavail < inlen) { if (moved) *moved = inlen; return c10_kCCBufferTooSmall; }
+        for (size_t i = 0; i < inlen; i++) {
+            /* CFB8 shifts the feedback register by one byte per byte of data,
+             * not once per cipher block (NIST SP 800-38A section 6.3). */
+            c10_block_enc(ref, ref->chain, ref->ks);
+            unsigned char c = (unsigned char)(in[i] ^ ref->ks[0]);
+            out[i] = c;
+            memmove(ref->chain, ref->chain + 1, bs - 1);
+            ref->chain[bs-1] = c; /* CFB feedback is always the ciphertext */
+            ref->kspos = 0;
+        }
+        ref->total += inlen;
+        if (moved) *moved = inlen;
+        return c10_kCCSuccess;
+    }
+    if (ref->mode == c10_modeCFB || ref->mode == c10_modeOFB) {
+        size_t avail = ref->buflen + inlen;
+        size_t blocks = avail / bs;
+        size_t need = blocks * bs;
+        if (outavail < need) { if (moved) *moved = need; return c10_kCCBufferTooSmall; }
+        size_t pos = 0;
+        while (blocks--) {
+            size_t take = bs - ref->buflen;
+            if (take > inlen - pos) take = inlen - pos;
+            memcpy(ref->buf + ref->buflen, in + pos, take);
+            ref->buflen += take; pos += take;
+            if (ref->buflen < bs) break;
+            c10_block_enc(ref, ref->chain, ref->ks);
+            for (size_t j = 0; j < bs; j++) out[written+j] = (unsigned char)(ref->buf[j] ^ ref->ks[j]);
+            if (ref->mode == c10_modeOFB) memcpy(ref->chain, ref->ks, bs);
+            else memcpy(ref->chain, ref->op == 0 ? out + written : ref->buf, bs);
+            written += bs; ref->buflen = 0; ref->total += bs;
+        }
+        if (pos < inlen) {
+            size_t rem = inlen - pos;
+            memcpy(ref->buf + ref->buflen, in + pos, rem);
+            ref->buflen += rem;
+        }
+        if (moved) *moved = written;
+        return c10_kCCSuccess;
+    }
 
-    /* hold back one ciphertext block when decrypting with PKCS#7 */
-    size_t hold = (ref->padding == c10_padPKCS7 && ref->op == 1) ? 16 : 0;
+    /* ECB / CBC block modes, with PKCS#7 holdback on decrypt. */
+    size_t hold = (ref->padding == c10_padPKCS7 && ref->op == 1) ? bs : 0;
     size_t avail = ref->buflen + inlen;
-    size_t blocks = avail / 16;
+    size_t blocks = avail / bs;
     if (hold && blocks) blocks--;
-    size_t need = blocks * 16;
+    size_t need = blocks * bs;
     if (outavail < need) { if (moved) *moved = need; return c10_kCCBufferTooSmall; }
-
     size_t pos = 0;
     while (blocks--) {
-        size_t take = 16 - ref->buflen;
+        size_t take = bs - ref->buflen;
         if (take > inlen - pos) take = inlen - pos;
         memcpy(ref->buf + ref->buflen, in + pos, take);
         ref->buflen += take; pos += take;
-        if (ref->buflen < 16) break;
+        if (ref->buflen < bs) break;
         unsigned char r[16];
         if (ref->mode == c10_modeECB) {
-            if (ref->op == 0) c10_aes_enc(&ref->aes, ref->buf, r);
-            else c10_aes_dec(&ref->aes, ref->buf, r);
+            if (ref->op == 0) c10_block_enc(ref, ref->buf, r);
+            else c10_block_dec(ref, ref->buf, r);
         } else {
             if (ref->op == 0) {
                 c10_xor16(ref->buf, ref->chain);
-                c10_aes_enc(&ref->aes, ref->buf, r);
-                memcpy(ref->chain, r, 16);
+                c10_block_enc(ref, ref->buf, r);
+                memcpy(ref->chain, r, bs);
             } else {
-                c10_aes_dec(&ref->aes, ref->buf, r);
-                c10_xor16(r, ref->chain);
-                memcpy(ref->chain, ref->buf, 16);
+                c10_block_dec(ref, ref->buf, r);
+                for (size_t j = 0; j < bs; j++) r[j] ^= ref->chain[j];
+                memcpy(ref->chain, ref->buf, bs);
             }
         }
-        memcpy(out + written, r, 16); written += 16;
-        ref->buflen = 0; ref->total += 16;
+        memcpy(out + written, r, bs); written += bs;
+        ref->buflen = 0; ref->total += bs;
     }
-    if (pos < inlen) { /* keep a partial trailing block for the next call */
+    if (pos < inlen) {
         size_t rem = inlen - pos;
         memcpy(ref->buf + ref->buflen, in + pos, rem);
         ref->buflen += rem;
@@ -515,32 +750,38 @@ int CCCryptorFinal(struct _CCCryptor *ref, void *vout, size_t outavail, size_t *
     unsigned char *out = vout;
     if (moved) *moved = 0;
     if (ref == NULL) return c10_kCCParamError;
-    if (outavail < 16) return c10_kCCBufferTooSmall;
-    if (ref->mode == c10_modeCTR) { ref->finalized = 1; return c10_kCCSuccess; }
+    size_t bs = c10_blocksize(ref->alg);
+    if (bs == 1 || ref->mode == c10_modeCTR || ref->mode == c10_modeCFB ||
+        ref->mode == c10_modeCFB8 || ref->mode == c10_modeOFB) {
+        ref->finalized = 1; return c10_kCCSuccess;
+    }
+    if (outavail < bs) return c10_kCCBufferTooSmall;
     if (ref->padding == c10_padNone) {
         if (ref->buflen) return c10_kCCAlignmentError;
         ref->finalized = 1; return c10_kCCSuccess;
     }
     unsigned char blk[16], r[16];
-    memcpy(blk, ref->buf, 16);
+    memcpy(blk, ref->buf, bs);
     if (ref->op == 0) {
-        unsigned char pad = (unsigned char)(16 - ref->buflen);
-        memset(blk + ref->buflen, pad, 16 - ref->buflen);
+        unsigned char pad = (unsigned char)(bs - ref->buflen);
+        memset(blk + ref->buflen, pad, bs - ref->buflen);
     }
     if (ref->mode == c10_modeECB) {
-        if (ref->op == 0) c10_aes_enc(&ref->aes, blk, r); else c10_aes_dec(&ref->aes, blk, r);
+        if (ref->op == 0) c10_block_enc(ref, blk, r); else c10_block_dec(ref, blk, r);
     } else if (ref->op == 0) {
-        c10_xor16(blk, ref->chain); c10_aes_enc(&ref->aes, blk, r);
+        for (size_t j = 0; j < bs; j++) blk[j] ^= ref->chain[j];
+        c10_block_enc(ref, blk, r);
     } else {
-        c10_aes_dec(&ref->aes, blk, r); c10_xor16(r, ref->chain);
+        c10_block_dec(ref, blk, r);
+        for (size_t j = 0; j < bs; j++) r[j] ^= ref->chain[j];
     }
-    size_t n = 16;
+    size_t n = bs;
     if (ref->op == 1) {
-        unsigned char p = r[15];
-        if (p >= 1 && p <= 16) {
+        unsigned char p = r[bs-1];
+        if (p >= 1 && p <= bs) {
             int ok = 1;
-            for (unsigned i = 0; i < p; i++) if (r[15-i] != p) { ok = 0; break; }
-            if (ok) n = 16 - p;
+            for (unsigned i = 0; i < p; i++) if (r[bs-1-i] != p) { ok = 0; break; }
+            if (ok) n = bs - p;
         }
     }
     memcpy(out, r, n);
