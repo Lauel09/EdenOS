@@ -396,3 +396,42 @@ int CCKeyDerivationHMac(uint32_t algorithm, uint32_t dig, unsigned rounds,
     }
     return D3_PARAM;
 }
+
+/* ------------------ public DER digest OIDs (CCDigest SPI) ---------------- */
+static const unsigned char d3_oid_md5[]    = {0x06,0x08,0x2a,0x86,0x48,0x86,0xf7,0x0d,0x02,0x05};
+static const unsigned char d3_oid_sha1[]   = {0x06,0x05,0x2b,0x0e,0x03,0x02,0x1a};
+static const unsigned char d3_oid_sha224[] = {0x06,0x09,0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x04};
+static const unsigned char d3_oid_sha256[] = {0x06,0x09,0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x01};
+static const unsigned char d3_oid_sha384[] = {0x06,0x09,0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x02};
+static const unsigned char d3_oid_sha512[] = {0x06,0x09,0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x03};
+static const unsigned char *d3_oid_for(uint32_t alg, size_t *len) {
+    const unsigned char *p = NULL; size_t n = 0;
+    switch (alg) {
+    case D3_DMD5: p = d3_oid_md5; n = sizeof(d3_oid_md5); break;
+    case D3_DSHA1: p = d3_oid_sha1; n = sizeof(d3_oid_sha1); break;
+    case D3_DSHA224: p = d3_oid_sha224; n = sizeof(d3_oid_sha224); break;
+    case D3_DSHA256: p = d3_oid_sha256; n = sizeof(d3_oid_sha256); break;
+    case D3_DSHA384: p = d3_oid_sha384; n = sizeof(d3_oid_sha384); break;
+    case D3_DSHA512: p = d3_oid_sha512; n = sizeof(d3_oid_sha512); break;
+    }
+    if (len) *len = n;
+    return p;
+}
+const uint8_t *CCDigestOID(CCDigestRef ctx) {
+    if (!ctx) return NULL;
+    return d3_oid_for(((struct d3_dig *)ctx->context)->alg, NULL);
+}
+size_t CCDigestOIDLen(CCDigestRef ctx) {
+    size_t n = 0;
+    if (ctx) d3_oid_for(((struct d3_dig *)ctx->context)->alg, &n);
+    return n;
+}
+CCDigestRef CCDigestCreateByOID(const uint8_t *oid, size_t oidLen) {
+    if (!oid) return NULL;
+    for (uint32_t alg = 3; alg <= 12; alg++) {
+        size_t n = 0;
+        const unsigned char *p = d3_oid_for(alg, &n);
+        if (p && n == oidLen && memcmp(p, oid, n) == 0) return CCDigestCreate(alg);
+    }
+    return NULL;
+}
