@@ -27,6 +27,11 @@
 #import "common.h"
 #import "message.h"
 #import "WSInput.h"
+/* D1: real libxkbcommon 1.6.0 (MIT) compiled in.  The shared gate helpers
+ * (w1-build-ws.sh, bmake windowserver) link the stub archive unconditionally,
+ * so embedding the implementation here is the only way every build path gets
+ * Apple-faithful key translation. */
+#include "libxkbcommon/ravyn-xkb-impl.h"
 
 double clipTo(double val, double min, double max) {
     if(val < min) val = min;
@@ -83,86 +88,30 @@ static BOOL z1_is_numpad_evdev(uint32_t evdev) {
     return (evdev >= 0x4f && evdev <= 0x61);
 }
 
+/* The guest i8042 driver reports the raw E0 scancode for the arrow keys,
+ * not Linux's KEY_UP/DOWN/LEFT/RIGHT evdev codes.  XKB keycodes are evdev+8,
+ * so normalise before indexing the compiled-in keymap (Apple: HIToolbox
+ * kVK_* are physical and stay in w2_evdev_to_kvk). */
+static uint32_t z1_xkb_evdev(uint32_t evdev) {
+    switch(evdev) {
+        case 0xc8: return 0x67; /* E0 48 -> KEY_UP */
+        case 0xd0: return 0x6c; /* E0 50 -> KEY_DOWN */
+        case 0xcb: return 0x69; /* E0 4B -> KEY_LEFT */
+        case 0xcd: return 0x6a; /* E0 4D -> KEY_RIGHT */
+        default:   return evdev;
+    }
+}
+
 /*
- * The ravyn private SDK links a minimal libxkbcommon stub whose
- * xkb_state_key_get_one_sym() always returns XKB_KEY_NoSymbol and whose
- * modifier queries always return 0.  Apple's WindowServer does not use XKB
- * at all: it maps key codes through UCKeyTranslate/UCKeyMap.  Mirror that
- * design here with a compact US-layout table (evdev KEY_* values from
- * linux/input-event-codes.h, characters from the host US keyboard) so that
- * key events reach AppKit.  This lives in WSInput (compositor-owned), not in
- * the shared stub.  Apple: HIToolbox Text Input / UCKeyTranslate.
+ * C9: keycode -> keysym/UTF-8 now comes from the real, vendored libxkbcommon
+ * (1.6.0, MIT) instead of a private evdev->character table.  The compiled-in
+ * US keymap (ravyn-us-keymap.h) has Level3/Level4 entries captured from the
+ * host Mac with the public UCKeyTranslate API, and ravyn-us-compose.h carries
+ * the host's dead-key composition results.  Apple's WindowServer maps key
+ * codes with UCKeyTranslate/UCKeyMap; this is our Apple-faithful equivalent.
+ * Ground truth: host probe tools/tests/C9-apple-levels.txt and
+ * C9-apple-compose.txt; SDK HIToolbox/Events.h for kVK_*.
  */
-struct z1_char_pair { uint16_t evdev; uint8_t base, shifted; };
-static const struct z1_char_pair z1_char_map[] = {
-    { 0x1e,'a','A' }, { 0x1f,'s','S' }, { 0x20,'d','D' }, { 0x21,'f','F' },
-    { 0x23,'h','H' }, { 0x22,'g','G' }, { 0x2c,'z','Z' }, { 0x2d,'x','X' },
-    { 0x2e,'c','C' }, { 0x2f,'v','V' }, { 0x30,'b','B' }, { 0x10,'q','Q' },
-    { 0x11,'w','W' }, { 0x12,'e','E' }, { 0x13,'r','R' }, { 0x15,'y','Y' },
-    { 0x14,'t','T' }, { 0x18,'o','O' }, { 0x16,'u','U' }, { 0x17,'i','I' },
-    { 0x19,'p','P' }, { 0x26,'l','L' }, { 0x24,'j','J' }, { 0x25,'k','K' },
-    { 0x02,'1','!' }, { 0x03,'2','@' }, { 0x04,'3','#' }, { 0x05,'4','$' },
-    { 0x06,'5','%' }, { 0x07,'6','^' }, { 0x08,'7','&' }, { 0x09,'8','*' },
-    { 0x0a,'9','(' }, { 0x0b,'0',')' },
-    { 0x0c,'-','_' }, { 0x0d,'=','+' }, { 0x28,'[','{' }, { 0x1b,']','}' },
-    { 0x2b,'\\','|' }, { 0x27,';',':' }, { 0x29,'\'','"' },
-    { 0x33,',','<' }, { 0x34,'.','>' }, { 0x35,'/','?' },
-    { 0x39,' ',' ' }, { 0x1c,'\r','\r' }, { 0x0f,'\t','\t' },
-    { 0x0e,'\b','\b' }, { 0x01,0x1b,0x1b },
-};
-struct z1_special_pair { uint16_t evdev; xkb_keysym_t sym; };
-static const struct z1_special_pair z1_special_map[] = {
-    { 0xc8, XKB_KEY_Up },    { 0xd0, XKB_KEY_Down },
-    { 0xcb, XKB_KEY_Left },  { 0xcd, XKB_KEY_Right },
-    { 0xc9, XKB_KEY_Page_Up }, { 0xd1, XKB_KEY_Page_Down },
-    { 0xc7, XKB_KEY_Home },  { 0xcf, XKB_KEY_End },
-    { 0x3b, XKB_KEY_F1 }, { 0x3c, XKB_KEY_F2 }, { 0x3d, XKB_KEY_F3 },
-    { 0x3e, XKB_KEY_F4 }, { 0x3f, XKB_KEY_F5 }, { 0x40, XKB_KEY_F6 },
-    { 0x41, XKB_KEY_F7 }, { 0x42, XKB_KEY_F8 }, { 0x43, XKB_KEY_F9 },
-    { 0x44, XKB_KEY_F10 }, { 0x57, XKB_KEY_F11 }, { 0x58, XKB_KEY_F12 },
-};
-
-static BOOL z1_lookup_char(uint32_t evdev, uint16_t *base, uint16_t *shifted) {
-    for(size_t i = 0; i < sizeof(z1_char_map)/sizeof(z1_char_map[0]); i++)
-        if(z1_char_map[i].evdev == evdev) {
-            *base = z1_char_map[i].base;
-            *shifted = z1_char_map[i].shifted;
-            return YES;
-        }
-    return NO;
-}
-
-static xkb_keysym_t z1_lookup_special(uint32_t evdev) {
-    for(size_t i = 0; i < sizeof(z1_special_map)/sizeof(z1_special_map[0]); i++)
-        if(z1_special_map[i].evdev == evdev)
-            return z1_special_map[i].sym;
-    return XKB_KEY_NoSymbol;
-}
-
-/* Fill `buf` with the UTF-8 characters for this key.  `ignoring` suppresses
- * Shift/CapsLock (NSEvent.charactersIgnoringModifiers). */
-static size_t z1_key_utf8(uint32_t evdev, uint32_t mods, BOOL ignoring,
-                          char *buf, size_t cap) {
-    uint16_t base = 0, shifted = 0;
-    if(z1_lookup_char(evdev, &base, &shifted)) {
-        BOOL shift = (mods & NSShiftKeyMask) != 0;
-        BOOL caps = (mods & NSAlphaShiftKeyMask) != 0;
-        BOOL letter = (base >= 'a' && base <= 'z');
-        if(ignoring) shift = NO;
-        else if(letter && caps) shift = !shift;   /* Caps vs Shift, Apple order */
-        buf[0] = (char)(shift ? shifted : base);
-        buf[1] = 0;
-        return 1;
-    }
-    xkb_keysym_t sym = z1_lookup_special(evdev);
-    if(sym != XKB_KEY_NoSymbol && cap >= 4) {
-        utf16_to_utf8(translateKeySym(sym), buf);
-        buf[3] = 0;
-        return 3;
-    }
-    buf[0] = 0;
-    return 0;
-}
 
 static unichar translateKeySym(xkb_keysym_t keysym) {
      switch(keysym) {
@@ -223,8 +172,39 @@ static unichar translateKeySym(xkb_keysym_t keysym) {
         case XKB_KEY_F33: return NSF33FunctionKey;
         case XKB_KEY_F34: return NSF34FunctionKey;
         case XKB_KEY_F35: return NSF35FunctionKey;
-        default: return keysym;
+        default: return 0;   /* printable keys come from xkbcommon UTF-8 */
     }
+}
+
+/* Fill `buf` with the UTF-8 characters for this key from the real XKB state.
+ * Dead keys are resolved through the compose table (Apple: UCKeyTranslate
+ * dead-key state); keypad/function keys map to AppKit's F7xx unichars. */
+static size_t c9_key_utf8(struct xkb_state *state,
+                          struct xkb_compose_state *compose,
+                          xkb_keycode_t keycode, char *buf, size_t cap) {
+    if(cap == 0) return 0;
+    xkb_keysym_t sym = xkb_state_key_get_one_sym(state, keycode);
+    if(compose && sym != XKB_KEY_NoSymbol) {
+        xkb_compose_state_feed(compose, sym);
+        enum xkb_compose_status st = xkb_compose_state_get_status(compose);
+        if(st == XKB_COMPOSE_COMPOSED) {
+            size_t n = xkb_compose_state_get_utf8(compose, buf, cap);
+            xkb_compose_state_reset(compose);
+            return n;
+        }
+        if(st == XKB_COMPOSE_CANCELLED)
+            xkb_compose_state_reset(compose);
+    }
+    size_t n = xkb_state_key_get_utf8(state, keycode, buf, cap);
+    if(n == 0) {
+        unichar ch = translateKeySym(sym);
+        if(ch != 0 && cap >= 4) {
+            utf16_to_utf8(ch, buf);
+            buf[3] = 0;
+            return 3;
+        }
+    }
+    return n;
 }
 
 
@@ -235,10 +215,30 @@ static unichar translateKeySym(xkb_keysym_t keysym) {
     li = libinput_udev_create_context(&interface, NULL, udev);
     libinput_udev_assign_seat(li, "seat0");
 
-    xkbCtx = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+    /* The US keymap is compiled in: no /usr/share/X11 include root exists in
+     * the guest, and xkb_context_new() returns NULL if the default path is
+     * missing (src/context.c).  NO_DEFAULT_INCLUDES is the Apple-faithful
+     * choice here - it keeps WS independent of X11 data files at runtime. */
+    xkbCtx = xkb_context_new(XKB_CONTEXT_NO_DEFAULT_INCLUDES);
+    if(!xkbCtx) {
+        NSLog(@"C9: FATAL no xkb context");
+        return self;
+    }
     xkb_state = xkb_state_unmodified = NULL;
     xkb_keymap = NULL;
+    xkbComposeTable = NULL;
+    xkbCompose = NULL;
     [self setKeymap];
+    /* Dead keys: host-US compose sequences compiled from the public
+     * UCKeyTranslate probe; no /usr/share/X11 data is needed in the guest. */
+    xkbComposeTable = xkb_compose_table_new_from_buffer(xkbCtx,
+        C9_US_COMPOSE, strlen(C9_US_COMPOSE), "en_US.UTF-8",
+        XKB_COMPOSE_FORMAT_TEXT_V1, XKB_COMPOSE_COMPILE_NO_FLAGS);
+    if(xkbComposeTable)
+        xkbCompose = xkb_compose_state_new(xkbComposeTable,
+                                           XKB_COMPOSE_STATE_NO_FLAGS);
+    else
+        NSLog(@"C9: no compose table; dead keys unavailable");
 
     pthread_mutex_init(&repeatLock, NULL);
     repeatKey.evdev = 0;
@@ -258,6 +258,8 @@ static unichar translateKeySym(xkb_keysym_t keysym) {
     xkb_keymap_unref(xkb_keymap);
     xkb_state_unref(xkb_state);
     xkb_state_unref(xkb_state_unmodified);
+    if(xkbCompose) xkb_compose_state_unref(xkbCompose);
+    if(xkbComposeTable) xkb_compose_table_unref(xkbComposeTable);
     xkb_context_unref(xkbCtx);
     libinput_unref(li);
     udev_unref(udev);
@@ -316,23 +318,23 @@ static unichar translateKeySym(xkb_keysym_t keysym) {
             if(state == LIBINPUT_KEY_STATE_RELEASED)
                 [self stopRepeatForEvdev:evdev];
 
-            uint32_t keycode = evdev + 8; // evdev -> XKB keycode offset
+            uint32_t keycode = z1_xkb_evdev(evdev) + 8; // evdev -> XKB keycode
             BOOL pressed = (state == LIBINPUT_KEY_STATE_PRESSED);
 
-            /* Z1: the shared libxkbcommon stub cannot resolve keys or
-             * modifiers, so track them from physical evdev codes here. */
+            /* C9: real xkbcommon resolves keysyms, characters and modifiers.
+             * z1Mods remains as an evdev cross-check for the Option flag:
+             * right Alt is ISO_Level3_Shift, not XKB's "Alt" modifier. */
             [self updateModifiersForEvdev:evdev pressed:pressed];
-            xkb_state_update_key(xkb_state, keycode,
-                    pressed ? XKB_KEY_DOWN : XKB_KEY_UP);
+            enum xkb_key_direction dir = pressed ? XKB_KEY_DOWN : XKB_KEY_UP;
+            xkb_state_update_key(xkb_state, keycode, dir);
+            /* NSEvent.charactersIgnoringModifiers ignores Option/Cmd/Ctrl
+             * and Caps Lock but NOT Shift (Apple docs and host probe:
+             * Shift+a -> "A", Shift+1 -> "!").  Keep Shift in the
+             * unmodified state; leave the other modifiers out. */
+            if(!z1_is_modifier_evdev(evdev) || evdev == 0x2a || evdev == 0x36)
+                xkb_state_update_key(xkb_state_unmodified, keycode, dir);
 
-            uint16_t base = 0, shifted = 0;
             xkb_keysym_t sym = xkb_state_key_get_one_sym(xkb_state, keycode);
-            if(sym == XKB_KEY_NoSymbol) {
-                if(z1_lookup_char(evdev, &base, &shifted))
-                    sym = (xkb_keysym_t)base;
-                else
-                    sym = z1_lookup_special(evdev);
-            }
             if(sym == XKB_KEY_NoSymbol) {
                 NSLog(@"Z1 KEYDROP key=%u keycode=%u", evdev, keycode);
                 return;
@@ -348,6 +350,12 @@ static unichar translateKeySym(xkb_keysym_t keysym) {
              * (SDK NSEvent.h; host probe 0x200000). */
             if(z1_is_numpad_evdev(evdev))
                 me.mods |= NSNumericPadKeyMask;
+            /* Apple sets NSEventModifierFlagFunction (0x800000) on arrow and
+             * function-key events (host probe: Up/F1 both carry it).  The
+             * F7xx unichar mapping is exactly translateKeySym's non-zero
+             * result, so reuse that test. */
+            if(translateKeySym(sym) != 0)
+                me.mods |= NSFunctionKeyMask;
             __atomic_store_n(&currentMods, (uint32_t)me.mods, __ATOMIC_RELAXED);
             /* Z1 gate marker: the modifier flags and kVK code that go into
              * the NSEvent.  Repeats log the same line with repeat=1. */
@@ -366,9 +374,16 @@ static unichar translateKeySym(xkb_keysym_t keysym) {
                 return;
             }
 
+            /* NSEvent.characters: current XKB state + host dead-key compose.
+             * charactersIgnoringModifiers: the modifier-free state (Apple
+             * suppresses Option/Cmd/Ctrl; host probe shows the base glyph). */
             char buf[8] = {0}, igbuf[8] = {0};
-            z1_key_utf8(evdev, me.mods, NO, buf, sizeof(buf));
-            z1_key_utf8(evdev, me.mods, YES, igbuf, sizeof(igbuf));
+            /* Only a key PRESS feeds dead-key composition: a key release
+             * (or an autorepeat snapshot) must not advance compose state. */
+            c9_key_utf8(xkb_state, pressed ? xkbCompose : NULL,
+                        keycode, buf, sizeof(buf));
+            c9_key_utf8(xkb_state_unmodified, NULL, keycode, igbuf,
+                        sizeof(igbuf));
             memcpy(me.chars, buf, sizeof(me.chars));
             memcpy(me.charsIg, igbuf, sizeof(me.charsIg));
 
@@ -547,7 +562,16 @@ static unichar translateKeySym(xkb_keysym_t keysym) {
 // this reads the default system keymap. Call it after changing the default from prefs.
 -(void)setKeymap {
     xkb_keymap_unref(xkb_keymap);
-    xkb_keymap = xkb_keymap_new_from_names(xkbCtx, NULL, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    /* Compiled-in US layout: identical to the host's UCKeyTranslate tables,
+     * with no runtime dependency on /usr/share/X11/xkb in the guest.  Fall
+     * back to RMLVO names if the embedded map ever fails to compile. */
+    xkb_keymap = xkb_keymap_new_from_string(xkbCtx, C9_US_KEYMAP,
+        XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS);
+    if(!xkb_keymap)
+        xkb_keymap = xkb_keymap_new_from_names(xkbCtx, NULL,
+                                               XKB_KEYMAP_COMPILE_NO_FLAGS);
+    if(!xkb_keymap)
+        NSLog(@"C9: FATAL cannot compile US keymap");
     if(xkb_state)
         xkb_state_unref(xkb_state);
     if(xkb_state_unmodified)
@@ -601,6 +625,9 @@ static unichar translateKeySym(xkb_keysym_t keysym) {
                                     XKB_STATE_MODS_EFFECTIVE)) xkb |= NSAlternateKeyMask;
     if(xkb_state_mod_name_is_active(state, XKB_MOD_NAME_CAPS,
                                     XKB_STATE_MODS_EFFECTIVE)) xkb |= NSAlphaShiftKeyMask;
+    /* The US layout binds right Option to ISO_Level3_Shift (not "Alt"). */
+    if(xkb_state_mod_name_is_active(state, "LevelThree",
+                                    XKB_STATE_MODS_EFFECTIVE)) xkb |= NSAlternateKeyMask;
     unsigned int ret = (unsigned int)z1Mods | xkb;
     return ret & NSDeviceIndependentModifierFlagsMask;
 }
