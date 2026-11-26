@@ -71,6 +71,14 @@ NSColor *NSColorGetCatalogColor(NSString *catalogName,NSString *colorName);
    return _colorName;
 }
 
+- (NSColor *)colorUsingColorSpace:(NSColorSpace *)space {
+   /* SDK NSColor.h: catalog colors resolve their underlying component color
+    * lazily before any color-space operation. */
+   if(_color==nil)
+      return nil;
+   return [_color colorUsingColorSpace:space];
+}
+
 -(NSColor *)colorUsingColorSpaceName:(NSString *)colorSpace device:(NSDictionary *)device {
    NSColor *result;
 

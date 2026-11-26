@@ -6,17 +6,64 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <Foundation/NSObject.h>
+#import <Foundation/Foundation.h>
 #import <ApplicationServices/ApplicationServices.h>
+
+/* SDK AppKit.framework/Headers/NSColorSpace.h lines 20-29. */
+typedef NS_ENUM(NSInteger, NSColorSpaceModel) {
+    NSColorSpaceModelUnknown = -1,
+    NSColorSpaceModelGray,
+    NSColorSpaceModelRGB,
+    NSColorSpaceModelCMYK,
+    NSColorSpaceModelLAB,
+    NSColorSpaceModelDeviceN,
+    NSColorSpaceModelIndexed,
+    NSColorSpaceModelPatterned
+};
 
 @interface NSColorSpace : NSObject {
     CGColorSpaceRef _cgColorSpace;
+    NSColorSpaceModel _model;
+    NSInteger _numberOfColorComponents;
+    NSString *_localizedName;
+    NSInteger _kind;
 }
 
++ (NSColorSpace *)sRGBColorSpace;
++ (NSColorSpace *)genericGamma22GrayColorSpace;
++ (NSColorSpace *)extendedSRGBColorSpace;
++ (NSColorSpace *)extendedGenericGamma22GrayColorSpace;
++ (NSColorSpace *)displayP3ColorSpace;
++ (NSColorSpace *)adobeRGB1998ColorSpace;
++ (NSColorSpace *)genericRGBColorSpace;
++ (NSColorSpace *)genericGrayColorSpace;
++ (NSColorSpace *)genericCMYKColorSpace;
 + (NSColorSpace *)deviceRGBColorSpace;
++ (NSColorSpace *)deviceGrayColorSpace;
++ (NSColorSpace *)deviceCMYKColorSpace;
 
 - initWithCGColorSpace:(CGColorSpaceRef)cgColorSpace;
 
 - (CGColorSpaceRef)CGColorSpace;
+- (NSInteger)numberOfColorComponents;
+- (NSColorSpaceModel)colorSpaceModel;
+- (NSString *)localizedName;
+
+/* Internal: identity of a well-known named space (0 = none). */
+- (NSInteger)_d2Kind;
 
 @end
+
+/* _d2Kind values used by NSColor conversion. */
+enum {
+    D2SpaceOther = 0,
+    D2SpaceSRGB,
+    D2SpaceGenericGamma22Gray,
+    D2SpaceExtendedSRGB,
+    D2SpaceExtendedGenericGamma22Gray,
+    D2SpaceDisplayP3,
+    D2SpaceDeviceRGB,
+    D2SpaceDeviceGray,
+    D2SpaceGenericRGB,
+    D2SpaceGenericGray,
+};
