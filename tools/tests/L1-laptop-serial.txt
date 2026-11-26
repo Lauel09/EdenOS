@@ -1,0 +1,7 @@
+# L1 laptop-profile gate: log in on the USB/RAM-disk boot and report what a
+# real 10th-gen laptop boot depends on: CPU count, RAM, and that / is md0.
+root
+echo "L1-NCPU=$(sysctl -n hw.ncpu)"
+echo "L1-MEMSIZE=$(sysctl -n hw.memsize)"
+echo "L1-ROOT=$(stat -f %Hd,%Ld /) MD0=$(stat -f %Hr,%Lr /dev/md0)"
+echo "L1-DONE-$((6*7))"
