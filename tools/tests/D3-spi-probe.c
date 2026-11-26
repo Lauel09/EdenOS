@@ -20,6 +20,9 @@ extern int CCDigestGetBlockSize(CCDigestAlgorithm);
 extern int CCDigestGetOutputSize(CCDigestAlgorithm);
 extern size_t CCDigestGetBlockSizeFromRef(CCDigestRef);
 extern size_t CCDigestGetOutputSizeFromRef(CCDigestRef);
+extern const uint8_t *CCDigestOID(CCDigestRef);
+extern size_t CCDigestOIDLen(CCDigestRef);
+extern CCDigestRef CCDigestCreateByOID(const uint8_t *, size_t);
 
 typedef uint32_t CCKDFAlgorithm;
 typedef int CCStatus;
@@ -101,6 +104,16 @@ static void digone(const char *label, CCDigestAlgorithm a, const uint8_t *msg, s
         printf("%s/", label); if (rc==0) hx(out, os); printf("/rc=%d/bs=%zu\n", rc, bs);
     }
 }
+static void oidone(const char *label, CCDigestAlgorithm a) {
+    CCDigestRef c = CCDigestCreate(a);
+    if (!c) { printf("%s/create=FAIL\n", label); return; }
+    const uint8_t *o = CCDigestOID(c); size_t n = CCDigestOIDLen(c);
+    printf("%s/", label);
+    if (o) hx(o, n);
+    CCDigestRef b = CCDigestCreateByOID(o, n);
+    printf("/len=%zu/byoid=%d\n", n, b ? 1 : 0);
+    CCDigestDestroy(c); CCDigestDestroy(b);
+}
 static void kdfone(const char *label, CCKDFAlgorithm alg, CCDigestAlgorithm dig,
                    unsigned rounds, const void *pw, size_t pwlen,
                    const void *salt, size_t slen, const void *labelp, size_t llen,
@@ -130,6 +143,10 @@ int main(void) {
     digone("SHA1", kCCDigestSHA1, (const uint8_t*)"abc", 3, 0);
     digone("SHA256", kCCDigestSHA256, (const uint8_t*)"abc", 3, 0);
     digone("SHA256-STREAM", kCCDigestSHA256, (const uint8_t*)"abc", 3, 1);
+    oidone("OID-MD5", kCCDigestMD5);
+    oidone("OID-SHA1", kCCDigestSHA1);
+    oidone("OID-SHA256", kCCDigestSHA256);
+    oidone("OID-SHA512", kCCDigestSHA512);
     kdfone("KDF-PBKDF2", 0, kCCDigestSHA1, 1, "password", 8,
            (const uint8_t*)"salt", 4, NULL, 0, NULL, 0, 20);
     kdfone("KDF-HKDF", 6, kCCDigestSHA256, 0, hkdfikm, 22,

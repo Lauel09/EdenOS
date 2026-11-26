@@ -22,7 +22,7 @@ clang -w "$HERE/D3-spi-probe.c" -o "$OUT-hostprobe" || {
     echo "D3-spi: FAIL host probe compile"; exit 1; }
 "$OUT-hostprobe" > "$OUT-host-raw.txt" || {
     echo "D3-spi: FAIL host probe run"; exit 1; }
-grep -aE '^(WRAP|UNWRAP|CMAC|MD5|SHA|KDF)[^/]*/' "$OUT-host-raw.txt" > "$OUT-host.txt" || {
+grep -aE '^(WRAP|UNWRAP|CMAC|MD5|SHA|KDF|OID)[^/]*/' "$OUT-host-raw.txt" > "$OUT-host.txt" || {
     echo "D3-spi: FAIL no host vectors"; exit 1; }
 
 # 2. Same source against the clean-room dylib in the guest.
@@ -58,7 +58,7 @@ trap - EXIT HUP INT TERM
 [ "$rc" -eq 0 ] || { echo "D3-spi: FAIL boot rc=$rc (see $OUT-run.log)"; exit 1; }
 grep -a '^D3SPI42-DONE' "$OUT/serial.log" >/dev/null || {
     echo "D3-spi: FAIL no completion marker"; exit 1; }
-tr -d '\r' < "$OUT/serial.log" | grep -aE '^(WRAP|UNWRAP|CMAC|MD5|SHA|KDF)[^/]*/' > "$OUT-guest.txt" || {
+tr -d '\r' < "$OUT/serial.log" | grep -aE '^(WRAP|UNWRAP|CMAC|MD5|SHA|KDF|OID)[^/]*/' > "$OUT-guest.txt" || {
     echo "D3-spi: FAIL no guest vectors"; exit 1; }
 if diff -u "$OUT-host.txt" "$OUT-guest.txt" > "$OUT-diff.txt"; then
     echo "D3-SPI-GATE: PASS ($(wc -l < "$OUT-guest.txt" | tr -d ' ') host/guest lines byte-identical; $OUT)"
