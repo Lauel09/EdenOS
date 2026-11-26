@@ -19,6 +19,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include "D3CAST.h"
+#include "D3BLOWFISH.h"
 
 typedef uint32_t CC_LONG;
 typedef uint64_t CC_LONG64;
@@ -525,6 +527,8 @@ struct _CCCryptor {
     uint32_t op, mode, padding, alg;
     c10_aes aes;
     c10_des des[3];
+    struct d3_cast cast;
+    struct d3_bf blowfish;
     c10_rc4 rc4;
     unsigned char iv[16];
     unsigned char chain[16];
@@ -538,13 +542,15 @@ struct _CCCryptor {
 };
 
 static size_t c10_blocksize(uint32_t alg) {
-    return alg == 0 ? 16 : (alg == 1 || alg == 2 ? 8 : 1);
+    return alg == 0 ? 16 : (alg == 1 || alg == 2 || alg == 3 || alg == 6 ? 8 : 1);
 }
 static int c10_valid_key(uint32_t alg, size_t klen) {
     switch (alg) {
     case 0: return klen == 16 || klen == 24 || klen == 32; /* AES */
     case 1: return klen == 8;                               /* DES */
     case 2: return klen == 24;                              /* 3DES */
+    case 3: return klen >= 5 && klen <= 16;                 /* CAST */
+    case 6: return klen >= 8 && klen <= 56;                 /* Blowfish */
     case 4: return klen >= 1 && klen <= 512;                /* RC4 */
     default: return 0;
     }
@@ -555,6 +561,8 @@ static void c10_block_enc(struct _CCCryptor *c, const unsigned char in[16],
     if (c->alg == 0) c10_aes_enc(&c->aes, in, out);
     else if (c->alg == 1) c10_store64(out, c10_des_crypt(&c->des[0], c10_load64(in), 0));
     else if (c->alg == 2) c10_store64(out, c10_3des_crypt(c->des, c10_load64(in), 0));
+    else if (c->alg == 3) d3_cast_crypt(&c->cast, in, out, 0);
+    else if (c->alg == 6) d3_bf_crypt(&c->blowfish, in, out, 0);
     else memcpy(out, in, bs);
 }
 static void c10_block_dec(struct _CCCryptor *c, const unsigned char in[16],
@@ -563,6 +571,8 @@ static void c10_block_dec(struct _CCCryptor *c, const unsigned char in[16],
     if (c->alg == 0) c10_aes_dec(&c->aes, in, out);
     else if (c->alg == 1) c10_store64(out, c10_des_crypt(&c->des[0], c10_load64(in), 1));
     else if (c->alg == 2) c10_store64(out, c10_3des_crypt(c->des, c10_load64(in), 1));
+    else if (c->alg == 3) d3_cast_crypt(&c->cast, in, out, 1);
+    else if (c->alg == 6) d3_bf_crypt(&c->blowfish, in, out, 1);
     else memcpy(out, in, bs);
 }
 static struct _CCCryptor *c10_create(uint32_t op, uint32_t mode, uint32_t alg,
@@ -581,6 +591,8 @@ static struct _CCCryptor *c10_create(uint32_t op, uint32_t mode, uint32_t alg,
     else if (alg == 1) c10_des_setkey(&c->des[0], key);
     else if (alg == 2) for (int i = 0; i < 3; i++)
         c10_des_setkey(&c->des[i], (const unsigned char *)key + 8*i);
+    else if (alg == 3) d3_cast_init(&c->cast, key, klen);
+    else if (alg == 6) d3_bf_init(&c->blowfish, key, klen);
     else c10_rc4_init(&c->rc4, key, klen);
     if (iv && alg != 4) memcpy(c->iv, iv, bs);
     memcpy(c->chain, c->iv, bs);

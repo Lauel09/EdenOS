@@ -107,6 +107,16 @@ static const unsigned char tdeskey[24] = {
 };
 static const unsigned char rc4key[3] = {'K','e','y'};
 static const unsigned char rc4pt[9] = {'P','l','a','i','n','t','e','x','t'};
+/* RFC 2144 Appendix B CAST-128 vectors. */
+static const unsigned char castpt[8] = {0x01,0x23,0x45,0x67,0x89,0xab,0xcd,0xef};
+static const unsigned char castkey128[16] = {
+    0x01,0x23,0x45,0x67,0x12,0x34,0x56,0x78,0x23,0x45,0x67,0x89,0x34,0x56,0x78,0x9a};
+static const unsigned char castkey80[10] = {
+    0x01,0x23,0x45,0x67,0x12,0x34,0x56,0x78,0x23,0x45};
+static const unsigned char castkey40[5] = {0x01,0x23,0x45,0x67,0x12};
+/* Public Blowfish vector (Schneier): "BLOWFISH" under the alphabet key. */
+static const unsigned char bfkey[26] = "abcdefghijklmnopqrstuvwxyz";
+static const unsigned char bfpt[8] = "BLOWFISH";
 
 /* NIST SP 800-38D test case 1 (96-bit IV, no AAD). */
 static const unsigned char gcm1key[16] = {0};
@@ -199,6 +209,22 @@ main(void)
          NULL, tdeskey, 24, NULL, 0, 0, 0, despt, 8, 512);
     mode("3DES-dec", kCCDecrypt, kCCModeECB, kCCAlgorithm3DES, ccNoPadding,
          NULL, tdeskey, 24, NULL, 0, 0, 0, despt, 8, 512);
+
+    /* RFC 2144 Appendix B CAST-128 (variable key sizes). */
+    mode("CAST128-enc", kCCEncrypt, kCCModeECB, kCCAlgorithmCAST, ccNoPadding,
+         NULL, castkey128, 16, NULL, 0, 0, 0, castpt, 8, 512);
+    mode("CAST128-dec", kCCDecrypt, kCCModeECB, kCCAlgorithmCAST, ccNoPadding,
+         NULL, castkey128, 16, NULL, 0, 0, 0, castpt, 8, 512);
+    mode("CAST80-enc", kCCEncrypt, kCCModeECB, kCCAlgorithmCAST, ccNoPadding,
+         NULL, castkey80, 10, NULL, 0, 0, 0, castpt, 8, 512);
+    mode("CAST40-enc", kCCEncrypt, kCCModeECB, kCCAlgorithmCAST, ccNoPadding,
+         NULL, castkey40, 5, NULL, 0, 0, 0, castpt, 8, 512);
+
+    /* Public Blowfish vector (Schneier, published algorithm). */
+    mode("BF-enc", kCCEncrypt, kCCModeECB, kCCAlgorithmBlowfish, ccNoPadding,
+         NULL, bfkey, 26, NULL, 0, 0, 0, bfpt, 8, 512);
+    mode("BF-dec", kCCDecrypt, kCCModeECB, kCCAlgorithmBlowfish, ccNoPadding,
+         NULL, bfkey, 26, NULL, 0, 0, 0, bfpt, 8, 512);
 
     /* RFC 6229 RC4 (stream mode). */
     mode("RC4-enc", kCCEncrypt, kCCModeRC4, kCCAlgorithmRC4, ccNoPadding,
