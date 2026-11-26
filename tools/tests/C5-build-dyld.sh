@@ -11,6 +11,11 @@ BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd)
 RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
 SEED="$BUILD/Users/ariya/Documents/ravyn-os-test/ravynos/Libraries/dyld"
 WOBJ="$BUILD/${ROOT#/}/Libraries/dyld"
+# Main tree: SEED and WOBJ are the same objdir and `bmake world` already built
+# libdyld from the real Makefile (as B1/B5 helpers, bc7a4f11ae).
+if [ "$SEED" = "$WOBJ" ]; then
+    echo "C5-build-dyld: main tree, using the bmake world build"; exit 0
+fi
 SDK="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk"
 mkdir -p "$WOBJ" "$SDK/usr/include/mach-o" "$BUILD/sysroot/usr/lib/system"
 
