@@ -12,6 +12,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSImage;
 @class NSPasteboard;
+@class NSColorSpace;
+
+/* SDK NSGraphics.h declares this constant; ravyn's copy omits it, so declare
+ * it here (NSColor.subproj is owned by this lane) with the SDK string value. */
+APPKIT_EXPORT NSString *const NSCustomColorSpace;
+
+/* SDK AppKit.framework/Headers/NSColor.h lines 62-66. */
+typedef NS_ENUM(NSInteger, NSColorType) {
+    NSColorTypeComponentBased,
+    NSColorTypePattern,
+    NSColorTypeCatalog
+};
 
 @interface NSColor : NSObject <NSCopying, NSCoding>
 
@@ -61,6 +73,24 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 + (NSColor *)clearColor;
 
+/* SDK NSColor.h lines 250-262, 278 (dynamic system colors). */
++ (NSColor *)systemRedColor;
++ (NSColor *)systemGreenColor;
++ (NSColor *)systemBlueColor;
++ (NSColor *)systemOrangeColor;
++ (NSColor *)systemYellowColor;
++ (NSColor *)systemBrownColor;
++ (NSColor *)systemPinkColor;
++ (NSColor *)systemPurpleColor;
++ (NSColor *)systemGrayColor;
++ (NSColor *)systemTealColor;
++ (NSColor *)systemIndigoColor;
++ (NSColor *)systemMintColor;
++ (NSColor *)systemCyanColor;
++ (NSColor *)labelColor;
++ (NSColor *)secondaryLabelColor;
++ (NSColor *)controlAccentColor;
+
 + (NSColor *)blackColor;
 + (NSColor *)blueColor;
 + (NSColor *)brownColor;
@@ -85,6 +115,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 + (NSColor *)colorWithCalibratedRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
 + (NSColor *)colorWithCalibratedHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha;
 
+/* SDK NSColor.h lines 85-92 (10.13+ SDK: sRGB / gamma22 colors). */
++ (NSColor *)colorWithColorSpace:(NSColorSpace *)space components:(const CGFloat *)components count:(NSInteger)numberOfComponents;
++ (NSColor *)colorWithSRGBRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
++ (NSColor *)colorWithGenericGamma22White:(CGFloat)white alpha:(CGFloat)alpha;
++ (NSColor *)colorWithDisplayP3Red:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
+
 + (NSColor *)colorWithCatalogName:(NSString *)catalogName colorName:(NSString *)colorName;
 
 + (NSColor *)colorFromPasteboard:(NSPasteboard *)pasteboard;
@@ -92,6 +128,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 + (NSColor *)colorWithPatternImage:(NSImage *)image;
 
 - (NSString *)colorSpaceName;
+
+/* SDK NSColor.h lines 146-161, 361-363. */
+- (NSColorType)type;
+- (NSColorSpace *)colorSpace;
+- (NSColor *)colorUsingColorSpace:(NSColorSpace *)space;
 
 - (NSInteger)numberOfComponents;
 - (void)getComponents:(CGFloat *)components;

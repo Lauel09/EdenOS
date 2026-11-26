@@ -18,14 +18,58 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSGraphicsContext.h>
 
 #import <AppKit/NSPasteboard.h>
+#import <AppKit/NSColorSpace.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <math.h>
+
+/* Apple's ICC transform sRGB -> Generic Gamma 2.2 Gray (host probe:
+ * D2-host-values.txt).  Matrix row Y from Apple's sRGB Profile.icc
+ * rXYZ/gXYZ/bXYZ; both profiles use the sRGB tone-response curve, so the
+ * gray output is encoded with the inverse sRGB curve.  Matches the host
+ * within 1.3e-5. */
+static CGFloat D2SRGBDecode(CGFloat c) {
+    if (c <= 0.04045)
+        return c / 12.92;
+    return pow((c + 0.055) / 1.055, 2.4);
+}
+
+static CGFloat D2SRGBEncode(CGFloat y) {
+    if (y <= 0.0031308)
+        return 12.92 * y;
+    return 1.055 * pow(y, 1.0 / 2.4) - 0.055;
+}
+
+static CGFloat D2GrayFromRGB(CGFloat r, CGFloat g, CGFloat b) {
+    CGFloat y = 0.2224884033203125 * D2SRGBDecode(r)
+              + 0.7168731689453125 * D2SRGBDecode(g)
+              + 0.06060791015625   * D2SRGBDecode(b);
+    return D2SRGBEncode(y);
+}
 
 @interface NSColor(private)
 -(NSString *)catalogName;
 -(NSString *)colorName;
 @end
 
+@interface NSColor_catalog (D2Private)
++ (NSColor *)colorWithCatalogName:(NSString *)catalogName colorName:(NSString *)colorName color:(NSColor *)color;
+@end
+
+/* Apple's semantic system colors are dynamic named colors; their Aqua
+ * (light) values are host-probed (tools/tests/D2-host-values.txt, 2026-11-26)
+ * as 8-bit sRGB components.  The staged System.clr is from an older macOS
+ * vintage, so keep the faithful catalog colour *mechanism* but give these
+ * names the host's palette.  Fractions are exact n/255 values. */
+static NSColor *D2SystemColor(NSString *name, int r, int g, int b, int a)
+{
+    NSColor *base = [NSColor colorWithSRGBRed:r/255.0 green:g/255.0
+                                         blue:b/255.0 alpha:a/255.0];
+    return [NSColor_catalog colorWithCatalogName:@"System" colorName:name color:base];
+}
+
 @implementation NSColor
+
+NSString *const NSCustomColorSpace = @"NSCustomColorSpace";
 
 -(void)encodeWithCoder:(NSCoder *)coder {
 
@@ -355,83 +399,86 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [NSColor colorWithCatalogName:@"System" colorName:@"menuItemTextColor"];
 }
 
-/* Apple's standard colors: SDK NSColor.h gives fixed components ("0.0, 1.0,
- * 0.0 RGB", "0.333 white", ...) and, for apps built against the 10.13+ SDK,
- * sRGB / genericGamma22Gray color spaces.  They are not the dynamic
- * system* catalog colors (C0 sprint 8, M5-3: the catalog's calibrated
- * systemGreenColor drew as #23ff06 instead of #00ff00).  Device RGB/white
- * carries the exact values through Onyx2D; returning sRGB/gamma22 color
- * space objects is a follow-up once NSColorSpace has them. */
++(NSColor *)systemRedColor { return D2SystemColor(@"systemRedColor", 255, 56, 60, 255); }
++(NSColor *)systemGreenColor { return D2SystemColor(@"systemGreenColor", 52, 199, 89, 255); }
++(NSColor *)systemBlueColor { return D2SystemColor(@"systemBlueColor", 0, 136, 255, 255); }
++(NSColor *)systemOrangeColor { return D2SystemColor(@"systemOrangeColor", 255, 141, 40, 255); }
++(NSColor *)systemYellowColor { return D2SystemColor(@"systemYellowColor", 255, 204, 0, 255); }
++(NSColor *)systemBrownColor { return D2SystemColor(@"systemBrownColor", 172, 127, 94, 255); }
++(NSColor *)systemPinkColor { return D2SystemColor(@"systemPinkColor", 255, 45, 85, 255); }
++(NSColor *)systemPurpleColor { return D2SystemColor(@"systemPurpleColor", 203, 48, 224, 255); }
++(NSColor *)systemGrayColor { return D2SystemColor(@"systemGrayColor", 142, 142, 147, 255); }
++(NSColor *)systemTealColor { return D2SystemColor(@"systemTealColor", 0, 195, 208, 255); }
++(NSColor *)systemIndigoColor { return D2SystemColor(@"systemIndigoColor", 97, 85, 245, 255); }
++(NSColor *)systemMintColor { return D2SystemColor(@"systemMintColor", 0, 200, 179, 255); }
++(NSColor *)systemCyanColor { return D2SystemColor(@"systemCyanColor", 0, 192, 232, 255); }
++(NSColor *)labelColor { return D2SystemColor(@"labelColor", 0, 0, 0, 216); }
++(NSColor *)secondaryLabelColor { return D2SystemColor(@"secondaryLabelColor", 0, 0, 0, 127); }
++(NSColor *)controlAccentColor { return D2SystemColor(@"controlAccentColor", 0, 122, 255, 255); }
+
+/* Apple's standard colors: SDK NSColor.h lines 176-192 give fixed components
+ * and, for apps built against the 10.13+ SDK, sRGB / genericGamma22Gray
+ * color spaces (host probe: D2-host-values.txt).  Grays use gamma22 and
+ * chromatic colors use sRGB; both report NSCustomColorSpace as their
+ * -colorSpaceName.  The device constructors remain for explicit device use. */
 +(NSColor *)clearColor {
-   return [NSColor colorWithDeviceWhite:0.0 alpha:0.0];
+   return [NSColor colorWithGenericGamma22White:0.0 alpha:0.0];
 }
 
 +(NSColor *)darkGrayColor {
-   return [NSColor colorWithDeviceWhite:1.0/3.0 alpha:1.0];
+   return [NSColor colorWithGenericGamma22White:1.0/3.0 alpha:1.0];
 }
 
 +(NSColor *)grayColor {
-   return [NSColor colorWithDeviceWhite:0.5 alpha:1.0];
+   return [NSColor colorWithGenericGamma22White:0.5 alpha:1.0];
 }
 
 +(NSColor *)lightGrayColor {
-   return [NSColor colorWithDeviceWhite:2.0/3.0 alpha:1.0];
+   return [NSColor colorWithGenericGamma22White:2.0/3.0 alpha:1.0];
 }
 
 +(NSColor *)blackColor {
-   return [NSColor colorWithDeviceWhite:0.0 alpha:1.0];
+   return [NSColor colorWithGenericGamma22White:0.0 alpha:1.0];
 }
 
 +(NSColor *)blueColor {
-   return [NSColor colorWithDeviceRed:0 green:0 blue:1 alpha:1.0];
+   return [NSColor colorWithSRGBRed:0 green:0 blue:1 alpha:1.0];
 }
 
 +(NSColor *)brownColor {
-   return [NSColor colorWithDeviceRed:0.6 green:0.4 blue:0.2 alpha:1.0];
+   return [NSColor colorWithSRGBRed:0.6 green:0.4 blue:0.2 alpha:1.0];
 }
 
 +(NSColor *)cyanColor {
-   return [NSColor colorWithDeviceRed:0 green:1 blue:1 alpha:1.0];
-}
-
-+(NSColor *)tealColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"systemTealColor"];
-}
-
-+(NSColor *)indigoColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"systemIndigoColor"];
+   return [NSColor colorWithSRGBRed:0 green:1 blue:1 alpha:1.0];
 }
 
 +(NSColor *)greenColor {
-   return [NSColor colorWithDeviceRed:0 green:1 blue:0 alpha:1.0];
+   return [NSColor colorWithSRGBRed:0 green:1 blue:0 alpha:1.0];
 }
 
 +(NSColor *)magentaColor {
-   return [NSColor colorWithDeviceRed:1 green:0 blue:1 alpha:1.0];
+   return [NSColor colorWithSRGBRed:1 green:0 blue:1 alpha:1.0];
 }
 
 +(NSColor *)orangeColor {
-   return [NSColor colorWithDeviceRed:1 green:0.5 blue:0 alpha:1.0];
-}
-
-+(NSColor *)pinkColor {
-   return [NSColor colorWithCatalogName:@"System" colorName:@"systemPinkColor"];
+   return [NSColor colorWithSRGBRed:1 green:0.5 blue:0 alpha:1.0];
 }
 
 +(NSColor *)purpleColor {
-   return [NSColor colorWithDeviceRed:0.5 green:0 blue:0.5 alpha:1.0];
+   return [NSColor colorWithSRGBRed:0.5 green:0 blue:0.5 alpha:1.0];
 }
 
 +(NSColor *)redColor {
-   return [NSColor colorWithDeviceRed:1 green:0 blue:0 alpha:1.0];
+   return [NSColor colorWithSRGBRed:1 green:0 blue:0 alpha:1.0];
 }
 
 +(NSColor *)yellowColor {
-   return [NSColor colorWithDeviceRed:1 green:1 blue:0 alpha:1.0];
+   return [NSColor colorWithSRGBRed:1 green:1 blue:0 alpha:1.0];
 }
 
 +(NSColor *)whiteColor {
-   return [NSColor colorWithDeviceWhite:1.0 alpha:1.0];
+   return [NSColor colorWithGenericGamma22White:1.0 alpha:1.0];
 }
 
 +(NSColor *)colorWithDeviceWhite:(CGFloat)white alpha:(CGFloat)alpha {
@@ -460,6 +507,48 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 +(NSColor *)colorWithCalibratedHue:(CGFloat)hue saturation:(CGFloat)saturation brightness:(CGFloat)brightness alpha:(CGFloat)alpha {
    return [NSColor_CGColor colorWithHue:hue saturation:saturation brightness:brightness alpha:alpha spaceName:NSCalibratedRGBColorSpace];
+}
+
+/* SDK NSColor.h lines 85-92: sRGB / gamma22 / P3 constructors.  Ravyn's
+ * CoreGraphics has no sRGB CG space, so the CGColor is the deviceRGB/
+ * deviceGray equivalent; NSCustomColorSpace plus the component count tells
+ * -colorSpace which named NSColorSpace to report (host probe: D2-values). */
++(NSColor *)colorWithSRGBRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
+   return [NSColor_CGColor colorWithRed:red green:green blue:blue alpha:alpha spaceName:NSCustomColorSpace];
+}
+
++(NSColor *)colorWithGenericGamma22White:(CGFloat)white alpha:(CGFloat)alpha {
+   return [NSColor_CGColor colorWithGray:white alpha:alpha spaceName:NSCustomColorSpace];
+}
+
++(NSColor *)colorWithDisplayP3Red:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha {
+   return [NSColor_CGColor colorWithRed:red green:green blue:blue alpha:alpha spaceName:NSCustomColorSpace];
+}
+
++(NSColor *)colorWithColorSpace:(NSColorSpace *)space components:(const CGFloat *)components count:(NSInteger)count {
+    if (space == nil || components == NULL || count < 1)
+        return nil;
+    CGFloat alpha = (count > 3) ? components[3] : 1.0;
+    NSInteger kind = [space _d2Kind];
+
+    if ([space colorSpaceModel] == NSColorSpaceModelGray) {
+        CGFloat white = components[0];
+        if (kind == D2SpaceDeviceGray)
+            return [NSColor colorWithDeviceWhite:white alpha:alpha];
+        if (kind == D2SpaceGenericGray)
+            return [NSColor colorWithCalibratedWhite:white alpha:alpha];
+        return [NSColor colorWithGenericGamma22White:white alpha:alpha];
+    }
+    if (count < 3)
+        return nil;
+    if (kind == D2SpaceDeviceRGB)
+        return [NSColor colorWithDeviceRed:components[0] green:components[1]
+                                      blue:components[2] alpha:alpha];
+    if (kind == D2SpaceGenericRGB)
+        return [NSColor colorWithCalibratedRed:components[0] green:components[1]
+                                          blue:components[2] alpha:alpha];
+    return [NSColor colorWithSRGBRed:components[0] green:components[1]
+                                blue:components[2] alpha:alpha];
 }
 
 /* Apple: named/system colors come from the System/Basic/Web .clr catalogs
@@ -533,6 +622,94 @@ static void releasePatternInfo(void *info){
 -(NSString *)colorSpaceName {
    NSInvalidAbstractInvocation();
    return nil;
+}
+
+/* SDK NSColor.h type/colorSpace: derive from the legacy -colorSpaceName so
+ * every subclass (component, catalog, pattern) reports the SDK value. */
+-(NSColorType)type {
+   NSString *name=[self colorSpaceName];
+   if([name isEqualToString:NSNamedColorSpace])
+      return NSColorTypeCatalog;
+   if([name isEqualToString:NSPatternColorSpace])
+      return NSColorTypePattern;
+   return NSColorTypeComponentBased;
+}
+
+-(NSColorSpace *)colorSpace {
+   NSString *name=[self colorSpaceName];
+
+   if([name isEqualToString:NSDeviceRGBColorSpace])
+      return [NSColorSpace deviceRGBColorSpace];
+   if([name isEqualToString:NSDeviceWhiteColorSpace])
+      return [NSColorSpace deviceGrayColorSpace];
+   if([name isEqualToString:NSDeviceCMYKColorSpace])
+      return [NSColorSpace deviceCMYKColorSpace];
+   if([name isEqualToString:NSCalibratedRGBColorSpace])
+      return [NSColorSpace genericRGBColorSpace];
+   if([name isEqualToString:NSCalibratedWhiteColorSpace])
+      return [NSColorSpace genericGrayColorSpace];
+   if([name isEqualToString:NSCustomColorSpace]) {
+      /* sRGB vs gamma22: both are NSCustomColorSpace; the component count
+       * distinguishes them (host probe: D2-host-values.txt). */
+      if([self numberOfComponents] == 2)
+         return [NSColorSpace genericGamma22GrayColorSpace];
+      return [NSColorSpace sRGBColorSpace];
+   }
+   return nil;
+}
+
+/* SDK NSColor.h line 161.  sRGB <-> deviceRGB is an identity mapping and
+ * gray <-> RGB replicates/luminance-converts, matching the host probe. */
+-(NSColor *)colorUsingColorSpace:(NSColorSpace *)space {
+   if(space==nil)
+      return nil;
+
+   NSColorSpace *source=[self colorSpace];
+   if(source==nil)
+      return nil;
+
+   NSInteger srcKind=[source _d2Kind];
+   NSInteger dstKind=[space _d2Kind];
+   if(source==space || (srcKind!=D2SpaceOther && srcKind==dstKind))
+      return self;
+
+   BOOL srcGray=(srcKind==D2SpaceGenericGamma22Gray ||
+                 srcKind==D2SpaceExtendedGenericGamma22Gray ||
+                 srcKind==D2SpaceDeviceGray || srcKind==D2SpaceGenericGray);
+   BOOL dstGray=(dstKind==D2SpaceGenericGamma22Gray ||
+                 dstKind==D2SpaceExtendedGenericGamma22Gray ||
+                 dstKind==D2SpaceDeviceGray || dstKind==D2SpaceGenericGray);
+
+   CGFloat comps[4]={0,0,0,1};
+   NSInteger n=[self numberOfComponents];
+   if(n>4) n=4;
+   [self getComponents:comps];
+   CGFloat alpha=(n>1 && (srcGray ? n==2 : n==4)) ? comps[n-1] : 1.0;
+
+   if(dstGray) {
+      CGFloat white;
+      if(srcGray)
+         white=comps[0];
+      else
+         white=D2GrayFromRGB(comps[0],comps[1],comps[2]);
+      if(dstKind==D2SpaceDeviceGray)
+         return [NSColor colorWithDeviceWhite:white alpha:alpha];
+      if(dstKind==D2SpaceGenericGray)
+         return [NSColor colorWithCalibratedWhite:white alpha:alpha];
+      return [NSColor colorWithGenericGamma22White:white alpha:alpha];
+   }
+
+   CGFloat r,g,b;
+   if(srcGray)
+      r=g=b=comps[0];
+   else {
+      r=comps[0]; g=comps[1]; b=comps[2];
+   }
+   if(dstKind==D2SpaceDeviceRGB)
+      return [NSColor colorWithDeviceRed:r green:g blue:b alpha:alpha];
+   if(dstKind==D2SpaceGenericRGB)
+      return [NSColor colorWithCalibratedRed:r green:g blue:b alpha:alpha];
+   return [NSColor colorWithSRGBRed:r green:g blue:b alpha:alpha];
 }
 
 -(NSInteger)numberOfComponents {
