@@ -55,6 +55,7 @@ xt _xpc_type_shmem;
 xt _xpc_type_string;
 xt _xpc_type_uuid;
 xt _xpc_type_double;
+xt _xpc_type_pointer;
 
 
 struct _xpc_bool_s {
@@ -91,7 +92,8 @@ static xpc_type_t xpc_typemap[] = {
 	XPC_TYPE_FD,
 	XPC_TYPE_SHMEM,
 	XPC_TYPE_ERROR,
-	XPC_TYPE_DOUBLE
+	XPC_TYPE_DOUBLE,
+	XPC_TYPE_POINTER
 };
 
 static const char *xpc_typestr[] = {
@@ -112,7 +114,8 @@ static const char *xpc_typestr[] = {
 	"fd",
 	"shmem",
 	"error",
-	"double"
+	"double",
+	"pointer"
 };
 
 __private_extern__ struct xpc_object *

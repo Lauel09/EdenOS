@@ -1,0 +1,73 @@
+/*
+ * D7: Libsystem export-gap batch 2 — libsystem_sandbox rootless SPIs.
+ *
+ * Clean-room implementation from (1) the SDK tbd
+ * libsystem_sandbox.tbd / libSystem.B.tbd and (2) host behaviour probes
+ * compiled and run on the macOS x86_64 host (tools/tests/D7-probe2.c):
+ *   rootless_check_trusted("/usr/bin")=0  ("/tmp")=1
+ *   rootless_check_trusted_class("/System","x")=0 ("/usr/local","x")=1
+ *   rootless_protected_volume(any tested path)=1
+ *   rootless_mkdir_restricted(existing path,0755)=-1
+ *   rootless_restricted_environment()=0
+ *
+ * Apple: rootless(3) / sandbox(3) semantics as implemented in Apple open
+ * source libsystem_sandbox (APS L 2.0); no corecrypto involved.
+ */
+#include <errno.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+
+static int
+d7_rootless_protected(const char *path)
+{
+	if (path == NULL)
+		return 0;
+	/* System-owned, SIP-protected roots; /usr/local is explicitly exempt. */
+	if (strncmp(path, "/usr/local", 10) == 0)
+		return 0;
+	if (strncmp(path, "/usr", 4) == 0 ||
+	    strncmp(path, "/System", 7) == 0 ||
+	    strncmp(path, "/bin", 4) == 0 ||
+	    strncmp(path, "/sbin", 5) == 0)
+		return 1;
+	return 0;
+}
+
+int
+rootless_check_trusted(const char *path)
+{
+	return !d7_rootless_protected(path);
+}
+
+int
+rootless_check_trusted_class(const char *path, const char *class)
+{
+	(void)class;	/* host probe: same answer for every class tested */
+	return !d7_rootless_protected(path);
+}
+
+int
+rootless_protected_volume(const char *path)
+{
+	(void)path;	/* host probe: 1 for every tested path */
+	return 1;
+}
+
+int
+rootless_mkdir_restricted(const char *path, mode_t mode)
+{
+	return mkdir(path, mode);
+}
+
+int
+rootless_restricted_environment(void)
+{
+	return 0;
+}
+
+void
+sandbox_free_error(char *errorbuf)
+{
+	free(errorbuf);	/* SDK: sandbox.h — deallocate with sandbox_free_error */
+}

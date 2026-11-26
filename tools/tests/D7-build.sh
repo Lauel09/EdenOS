@@ -87,7 +87,9 @@ ar -r "$OBJ_D/libsystem_darwin.a" "$OBJ_D/d7_variant.o"
 
 # --- libxpc: coalition keys / string-no-copy / entitlement SPIs ---
 (cd "$X" && env -u SUBDIR bmake d7_exports.o)
-ar -r "$OBJ_X/libxpc.a" "$OBJ_X/d7_exports.o"
+# xpc_type.o carries _xpc_type_pointer / xpc_typemap for the new pointer type.
+(cd "$X" && env -u SUBDIR bmake xpc_type.o)
+ar -r "$OBJ_X/libxpc.a" "$OBJ_X/d7_exports.o" "$OBJ_X/xpc_type.o"
 "$CC" -fuse-ld="$LD" -shared -dylib -o "$OBJ_X/libxpc.dylib" \
  -Wl,-force_load,"$OBJ_X/libxpc.a" \
  -Wl,-syslibroot,"$RAVYN_SDKROOT"/usr/lib \
@@ -100,11 +102,45 @@ ar -r "$OBJ_X/libxpc.a" "$OBJ_X/d7_exports.o"
  -Wl,-install_name,/usr/lib/system/libxpc.dylib \
  -Wl,-current_version,1738.0.17 -Wl,-compatibility_version,1.0.0
 
-for lib in libsystem_c libsystem_darwin libxpc; do
+# --- libsystem_sandbox: rootless SPIs ---
+S="$ROOT/Libraries/Libsystem/libsystem_sandbox"
+OBJ_S=$(cd "$S" && env -u SUBDIR bmake -V .OBJDIR 2>/dev/null)
+(cd "$S" && env -u SUBDIR bmake d7_rootless.o)
+ar -r "$OBJ_S/libsystem_sandbox.a" "$OBJ_S/d7_rootless.o"
+"$CC" -fuse-ld="$LD" -shared -dylib -o "$OBJ_S/libsystem_sandbox.dylib" \
+ -Wl,-force_load,"$OBJ_S/libsystem_sandbox.a" \
+ --sysroot="$RAVYN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
+ -Wl,-current_version,1217.0.27 -Wl,-compatibility_version,1 \
+ -umbrella System -Wl,-install_name,/usr/lib/system/libsystem_sandbox.dylib
+
+# --- libsystem_kernel: mach_task_is_self / spawnattr archpref ---
+K="$ROOT/Libraries/Libsystem/libsystem_kernel"
+OBJ_K=$(cd "$K" && env -u SUBDIR bmake -V .OBJDIR 2>/dev/null)
+"$TOOLS/clang" --target="$CpuArch"-apple-darwin --sysroot="$RAVYN_SDKROOT" \
+ -mmacos-version-min="$MACOS_VERSION_MIN" -D__DARWIN_UNIX03 \
+ -I"$ROOT/Kernel/xnu/bsd" -I"$RAVYN_SDKROOT/usr/local/include" \
+ -c "$K/d7_mach.c" -o "$OBJ_K/d7_mach.o"
+ar -r "$OBJ_K/libsystem_kernel.a" "$OBJ_K/d7_mach.o"
+"$TOOLS/llvm-libtool-darwin" -static -no_warning_for_no_symbols \
+ -o "$OBJ_K/libkernel.a" "$OBJ_K/libsystem_kernel.a" \
+ "$OBJ_K/libmach.a" "$OBJ_K/libsyscalls.a"
+"$CC" -shared -dylib -fuse-ld="$LD" -nostdlib \
+ -o "$OBJ_K/libsystem_kernel.dylib" -umbrella System \
+ -mmacos-version-min="$MACOS_VERSION_MIN" \
+ -L"$RAVYN_SDKROOT/usr/lib/system" \
+ -Wl,-install_name,/usr/lib/system/libsystem_kernel.dylib \
+ -Wl,-current_version,6153.0.168 -Wl,-compatibility_version,1.0.0 \
+ -Wl,-force_load,"$OBJ_K/libkernel.a" \
+ -Wl,-force_load,"$OBJ_K/_libc_funcptr.o" \
+ -L"$RAVYN_SDKROOT/usr/lib/system" -lsystem_c -ldyld
+
+for lib in libsystem_c libsystem_darwin libxpc libsystem_sandbox libsystem_kernel; do
     case "$lib" in
         libsystem_c) src=$OBJ_C/libsystem_c.dylib ;;
         libsystem_darwin) src=$OBJ_D/libsystem_darwin.dylib ;;
         libxpc) src=$OBJ_X/libxpc.dylib ;;
+        libsystem_sandbox) src=$OBJ_S/libsystem_sandbox.dylib ;;
+        libsystem_kernel) src=$OBJ_K/libsystem_kernel.dylib ;;
     esac
     mkdir -p "$SYSROOT_DIR/usr/lib/system" "$RAVYN_SDKROOT/usr/lib/system"
     cp -f "$src" "$SYSROOT_DIR/usr/lib/system/"
