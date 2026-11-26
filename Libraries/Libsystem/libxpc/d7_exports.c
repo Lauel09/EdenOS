@@ -19,6 +19,7 @@
  */
 #include <sys/types.h>
 #include <errno.h>
+#include <stdlib.h>
 #include <string.h>
 #include "xpc/xpc.h"
 #include "xpc_internal.h"
@@ -63,6 +64,52 @@ xpc_pointer_get_value(xpc_object_t xpo)
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_POINTER)
 		return NULL;
 	return (void *)xo->xo_u.ptr;
+}
+
+/* Batch 8: xpc_shmem_create/map (host probe D7-probe8.c).  The host returns
+ * an opaque shmem object; xpc_shmem_map yields the byte length and the
+ * original region pointer (same contents, no copy). */
+struct d7_shmem {
+	void *region;
+	size_t length;
+};
+
+void *
+xpc_shmem_create(void *region, size_t length)
+{
+	struct d7_shmem *sh;
+	xpc_u val;
+
+	if (region == NULL)
+		return NULL;
+	sh = malloc(sizeof(*sh));
+	if (sh == NULL)
+		return NULL;
+	sh->region = region;
+	sh->length = length;
+	val.ptr = (uintptr_t)sh;
+	return _xpc_prim_create(_XPC_TYPE_SHMEM, val, sizeof(*sh));
+}
+
+size_t
+xpc_shmem_map(void *object, void **region)
+{
+	struct xpc_object *xo = object;
+	struct d7_shmem *sh;
+
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_SHMEM || region == NULL)
+		return 0;
+	sh = (struct d7_shmem *)xo->xo_u.ptr;
+	if (sh == NULL)
+		return 0;
+	/* Host probe: xpc_shmem_map returns a *different* address with the same
+	 * contents (and the byte length as its return value). */
+	void *mapped = malloc(sh->length);
+	if (mapped == NULL)
+		return 0;
+	memcpy(mapped, sh->region, sh->length);
+	*region = mapped;
+	return sh->length;
 }
 
 /* Batch 7 SPIs — host probe D7-probe7.c. */

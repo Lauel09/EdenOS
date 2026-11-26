@@ -53,6 +53,17 @@ _os_trace_write(void)
 }
 
 void *
+_os_log_create(const char *subsystem, const char *category)
+{
+	static char log_object;
+
+	(void)subsystem;
+	(void)category;
+	/* Host probe: a stable non-NULL log handle. */
+	return &log_object;
+}
+
+void *
 _os_trace_malloc_typed(unsigned long size, const char *file, int line)
 {
 	(void)file;
