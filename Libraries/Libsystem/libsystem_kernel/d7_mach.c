@@ -97,3 +97,37 @@ openat_authenticated_np(int dirfd, const char *path, int flags, ...)
 	(void)flags;
 	return -1;
 }
+
+/* Batch 9 (host probe D7-probe9.c): with no exception handlers installed the
+ * info calls succeed with a zero count. */
+int
+task_get_exception_ports_info(unsigned int port, unsigned int mask,
+    void *masks, unsigned int *masks_count, void *old_info,
+    void *old_behaviors, void *old_flavors)
+{
+	(void)port;
+	(void)mask;
+	(void)masks;
+	(void)old_info;
+	(void)old_behaviors;
+	(void)old_flavors;
+	if (masks_count != NULL)
+		*masks_count = 0;
+	return 0;
+}
+
+int
+thread_get_exception_ports_info(unsigned int port, unsigned int mask,
+    void *masks, unsigned int *masks_count, void *old_info,
+    void *old_behaviors, void *old_flavors)
+{
+	(void)port;
+	(void)mask;
+	(void)masks;
+	(void)old_info;
+	(void)old_behaviors;
+	(void)old_flavors;
+	if (masks_count != NULL)
+		*masks_count = 0;
+	return 0;
+}

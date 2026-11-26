@@ -130,6 +130,20 @@ ar -r "$OBJ_S/libsystem_sandbox.a" "$OBJ_S/d7_rootless.o"
  -Wl,-current_version,1217.0.27 -Wl,-compatibility_version,1 \
  -umbrella System -Wl,-install_name,/usr/lib/system/libsystem_sandbox.dylib
 
+# --- libmacho: slot_name SPI ---
+M="$ROOT/Libraries/Libsystem/libmacho"
+OBJ_M=$(cd "$M" && env -u SUBDIR bmake -V .OBJDIR 2>/dev/null)
+"$TOOLS/clang" --sysroot="$RAVYN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
+ -I"$ROOT/Developer/Default.xctoolchain/include/mach-o" \
+ -Wno-nullability-completeness -c "$M/d7_slot.c" -o "$OBJ_M/d7_slot.o"
+ar -r "$OBJ_M/libmacho.a" "$OBJ_M/d7_slot.o"
+"$CC" -fuse-ld="$LD" -shared -dylib -umbrella System \
+ -o "$OBJ_M/libmacho.dylib" \
+ -Wl,-install_name,/usr/lib/system/libmacho.dylib \
+ -Wl,-current_version,949.0.1 -Wl,-compatibility_version,1.0.0 \
+ -Wl,-force_load,"$OBJ_M/libmacho.a" \
+ -L"$RAVYN_SDKROOT/usr/lib/system" -L"$RAVYN_SDKROOT/usr/lib" -lSystem
+
 # --- libsystem_trace: os_trace / activity SPIs ---
 T="$ROOT/Libraries/Libsystem/libsystem_trace"
 OBJ_T=$(cd "$T" && env -u SUBDIR bmake -V .OBJDIR 2>/dev/null)
@@ -165,12 +179,13 @@ ar -r "$OBJ_K/libsystem_kernel.a" "$OBJ_K/d7_mach.o"
  -Wl,-force_load,"$OBJ_K/_libc_funcptr.o" \
  -L"$RAVYN_SDKROOT/usr/lib/system" -lsystem_c -ldyld
 
-for lib in libsystem_c libsystem_darwin libxpc libcache libsystem_sandbox libsystem_trace libsystem_kernel; do
+for lib in libsystem_c libsystem_darwin libxpc libcache libmacho libsystem_sandbox libsystem_trace libsystem_kernel; do
     case "$lib" in
         libsystem_c) src=$OBJ_C/libsystem_c.dylib ;;
         libsystem_darwin) src=$OBJ_D/libsystem_darwin.dylib ;;
         libxpc) src=$OBJ_X/libxpc.dylib ;;
         libcache) src=$OBJ_CA/libcache.dylib ;;
+        libmacho) src=$OBJ_M/libmacho.dylib ;;
         libsystem_sandbox) src=$OBJ_S/libsystem_sandbox.dylib ;;
         libsystem_trace) src=$OBJ_T/libsystem_trace.dylib ;;
         libsystem_kernel) src=$OBJ_K/libsystem_kernel.dylib ;;
