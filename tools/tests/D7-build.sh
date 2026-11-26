@@ -49,9 +49,9 @@ LCFLAGS=$(cd "$C" && env -u SUBDIR bmake -V CFLAGS 2>/dev/null)
 LDEFS=$(cd "$C" && env -u SUBDIR bmake -V COMMON_DEFS 2>/dev/null)
 LCFLAGS=${LCFLAGS//\$\{.CURDIR\}/$C}
 (cd "$C/libBase" && env -u SUBDIR bmake CFLAGS="$LCFLAGS" COMMON_DEFS="$LDEFS" \
-    d7_exports.o d7_math.o)
+    d7_exports.o d7_math.o d7_libc2.o)
 ar -r "$OBJ_C/libBase/libBase.a" "$OBJ_C/libBase/d7_exports.o" \
-    "$OBJ_C/libBase/d7_math.o"
+    "$OBJ_C/libBase/d7_math.o" "$OBJ_C/libBase/d7_libc2.o"
 CFLAGS_LINK="-mmacos-version-min=$MACOS_VERSION_MIN -Wl,-syslibroot,$RAVYN_SDKROOT/usr/lib \
  -Wl,-current_version,1353.0.10 -Wl,-compatibility_version,1.0.0 \
  -Wl,-install_name,/usr/lib/system/libsystem_c.dylib -umbrella System \
