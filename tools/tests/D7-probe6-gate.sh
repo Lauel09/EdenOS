@@ -19,9 +19,9 @@ clang -arch x86_64 -O2 -std=gnu17 -o "$HOST/D7probe6-host" "$HERE/D7-probe6.c" \
 BUILD=$ROOT/../build
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
 TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-mkdir -p "$BUILD/sysroot/usr/bin"
+mkdir -p "$BUILD/sysroot/usr/local/bin"
 "$TOOLS/clang" -O2 -std=gnu17 --sysroot="$SDK" -mmacos-version-min=10.15 \
-    -o "$BUILD/sysroot/usr/bin/D7probe6" "$HERE/D7-probe6.c" \
+    -o "$BUILD/sysroot/usr/local/bin/D7probe6" "$HERE/D7-probe6.c" \
     -L"$SDK/usr/lib/system" -lSystem \
     -Wl,-flat_namespace -undefined dynamic_lookup \
     2> "$HOST/guest-build.log" || {
