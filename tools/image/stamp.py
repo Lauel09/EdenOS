@@ -48,6 +48,10 @@ SOURCE_FILES = (
     "BSD/etc/zprofile", "BSD/etc/zshrc",
     "tools/xnu-boot.sh", "tools/image/hfs.py", "tools/symaudit.py",
 )
+# D6: Apple man pages staged straight from the source tree (see xnu-boot.sh).
+SOURCE_DIRS = (
+    "BSD/usr.bin/man/pages",
+)
 
 
 def add_path(h, path, rel):
@@ -108,6 +112,8 @@ def main(argv):
         walk(h, sysroot, rel)
     for rel in SOURCE_FILES:
         add_path(h, os.path.join(root, rel), "source:" + rel)
+    for rel in SOURCE_DIRS:
+        walk(h, root, rel)
     for job in jobs:
         add_path(h, job, "job:" + os.path.basename(job))
     print(h.hexdigest())
