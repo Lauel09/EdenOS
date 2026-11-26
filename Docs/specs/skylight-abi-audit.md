@@ -159,7 +159,7 @@ on that run and are the primary evidence in the tables.
 | `SLSGetWindowSize` | `CGSize SLSGetWindowSize(CGSConnectionID cid)`. One integer argument; the 16-byte result is returned **by value in two FP registers** (d0/d1), not through an out-pointer (a third pointer is untouched). | R, P |
 | `SLSGetWindowLayerContext` | `void *SLSGetWindowLayerContext(CGSConnectionID cid, CGSWindowID wid)`. 2 arguments; returns a pointer (NULL for an ordinary AppKit window); a third pointer is untouched. | R, P |
 | `SLSGetWindowResizeState` | `int SLSGetWindowResizeState(void)`. No argument is read; the observed value is the constant 1006 with real or bogus arguments and with or without an out-pointer. | R, P |
-| `SLSGetZoomParameters` | `int SLSGetZoomParameters(CGSConnectionID cid, uint32_t *outA, double *outB, long flags)`. 4 arguments; each of outA/outB is checked before use. A null-out call returned 1000; wider argument shapes did not produce stable writes, so field names remain unsettled. | R, P |
+| `SLSGetZoomParameters` | `CGError SLSGetZoomParameters(CGSConnectionID cid, double outXY[2], double *outScale, bool *outFlag)`. 4 arguments: argument 2 receives **two** doubles (two 8-byte stores), argument 3 one double, argument 4 a single byte. Any null/zero argument returns 1000. Host: `(cid, XY, &s, &f)` returned 0 with XY={960,540}, s=1, and one byte 0x01 written through the flag pointer; a null-out call returned 1000. | R, P |
 | `SLSGetEventTapTimeout` | `double SLSGetEventTapTimeout(void)`. No arguments; the result is a single-precision value converted to double and returned in d0; host returned 1.0. No out-pointer is written. (REA's decompiler rendered the return as void; REA's return-register observation and the host probe agree on a double return.) | R, P |
 | `SLSGetCurrentMouseButtonState` | `CGError SLSGetCurrentMouseButtonState(int ignored, uint32_t *outState)`. 2 arguments, the second an out-pointer; writes exactly 4 bytes (host: 0x14). A 1-argument call crashes. Argument 1 is not read as a pointer. | R, P |
 | `SLSGetDisplayBrightness` | `CGError SLSGetDisplayBrightness(float value, CGDirectDisplayID did)`. The first argument arrives in a **single-precision FP register** (s0), the second is a 32-bit display ID; the result is a 32-bit status. Host (did=1, value=1.0f) returned 0x10000003 and wrote no out-parameter. | R, P |
@@ -206,7 +206,8 @@ on that run and are the primary evidence in the tables.
   (see §6.1); the earlier "not settled" note is superseded.
 - `SLSFlushWindow`'s by-value argument is settled as a 32-byte CGRect in FP registers d0–d3
   (see §6.2); the earlier "7 opaque arguments" note is superseded.
+- `SLSGetZoomParameters`'s argument layout and output widths are settled (see §6.1); the earlier
+  "field names unsettled" note is superseded.
 - Still open: the meaning of the values returned by
   `SLSGetWindowShadowAndRimParameters` (the host server did not round-trip four of the five
-  values set by the probe) and the exact argument names of `SLSGetZoomParameters`. These are
-  not guessed here.
+  values set by the probe). This is not guessed here.
