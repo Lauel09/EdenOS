@@ -236,3 +236,25 @@ File compared: `wt/C4/ravynos/Libraries/Libsystem/libquarantine/quarantine.h`.
 | 6 | `qtn_proc_apply_to_self` documented to fail with ENOTSUP | Host returns 0. If ravyn cannot quarantine processes, returning the negative code -2 ("Quarantine is unavailable") is the library's own unavailability code; ENOTSUP (45) is not a value the host produces. Decision for the implementer |
 | 7 | Implementation note: "implemented against the kernel's xattr syscalls, as on the host" | Host uses `__mac_syscall("Quarantine", 80..88)`, not xattr syscalls (section 5). Direct xattr use is acceptable for ravyn only if the stored text matches 3.2 (no `q/`, no NUL, 4 fields) |
 | 8 | `qtn_xattr_name` not declared | must be `extern const char _qtn_xattr_name[]` (array data symbol), not a pointer variable and not a function |
+
+## 7. s9: remaining flag bits (facts and limits)
+
+Clean-room supplement: interoperability facts only (Indian Copyright Act s52(1)(ab)).
+Sources tried, in order: macOS 26.0 SDK headers (no public quarantine flag header); Apple
+WebKit open source `QuarantineSPI.h` (only 0x0001/0x0002/0x0004/0x0040); Apple Security open
+source `SecTranslocateUtilities.cpp` (uses the names `QTN_FLAG_TRANSLOCATE` and
+`QTN_FLAG_DO_NOT_TRANSLOCATE` but declares no values); third-party headers (Darling
+`quarantine.h` gives conflicting values 0x02/0x04; macports/OSXPrivateSDK disagree with
+WebKit); host probes from §2; and REA Ghidra 12.2 analysis of the libquarantine dylib extracted
+from the dyld shared cache (SHA-256 58b4dc07a0e303208ab8b27daa1903b12c559a83c0480a33e89cbd491f6cc02a).
+Contains no Apple code.
+
+| Item | What is a fact | Evidence |
+|---|---|---|
+| Bits 0x0008, 0x0010, 0x0020, 0x0080, 0x0200 | Accepted by both setters as part of the exact valid mask 0x03FF; each single bit outside that mask is rejected with 22 (EINVAL). REA shows the setters compare against the single constant 0x03FF and contain no per-bit constants or flag-name strings. No meaning can be attributed to any individual bit from the library. | P, R |
+| `QTN_FLAG_TRANSLOCATE` | The **name** occurs in Apple open source (Security `SecTranslocateUtilities.cpp`, where it is tested together with `QTN_FLAG_DO_NOT_TRANSLOCATE`), but no Apple source or SDK declaration of its **value** was found. Third-party values (0x0002 in Darling; 0x0080 in a third-party re-declaration reported by quarantineparser.com) conflict with each other and with Apple's WebKit header. Its value is therefore **not established** and should not be asserted in an implementation. | C, T, R |
+| 0x0200 | Added to file and process records by the host kernel, not by the library: the library passed 0x0041/0x0003 across `__mac_syscall` and the stored/read-back value contained 0x0200 (already recorded in §2.2). | P, S |
+
+Conclusion: no additional flag-bit names or values are published here. A clean-room
+implementation should preserve the valid-bit mask 0x03FF and the kernel-added 0x0200 bit, and
+treat all other bit meanings as unknown (see §2.2).
