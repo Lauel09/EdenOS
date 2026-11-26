@@ -6,38 +6,39 @@ gate index: `Docs/DarwinBoot.md`.
 Build XNU + Apple-faithful userland on the macOS host and boot ravynOS: multi-user
 boot to a login, then graphics.
 
-## Status (2026-11-26, after sprint 8 merge)
-- **Build:** merged `bmake -j6 world` PASS; `run-tests.sh` ALL PASSED. After
-  world also run `w4-build-skylight.sh`, `A8-build-cf.sh`, `w1-build-ws.sh`,
-  `w1-build-appkit.sh`, `bmake windowserver-app`, `A1-build-demo.sh`,
-  `X4-build-commoncrypto.sh` (`coord/s8/merge-build.sh`).
-- **Boot:** qcow2 + snapshot is the default (`--raw` opts out); savevm
-  checkpoints (`--checkpoint`/`--from-checkpoint`). Floor PASS incl. phase
-  gate (21 s to `BSD root:`, 26 s to `login:`).
-- **GUI:** **M5-3 real Cocoa app PASS** (standard NSColors = SDK fixed values).
-  AppKit loads `.clr` catalogs; scroll + cursor-over-window gates PASS.
-  SkyLight ABI matches Apple per `Docs/specs/skylight-abi-audit.md`.
-- **Libraries:** Apple Citrus `libiconv.2` (v7), `libxml2.2`, bzip2 1.0.8,
-  liblzma 5.4.3 (v6.3); libarchive links them (shims gone except
-  CommonCrypto). CommonCrypto clean-room: random, HMAC, PBKDF2, CCCrypt.
-  libquarantine: all 49 exports (clean-room spec). featureflags; dyld
-  `dyld_process_snapshot_*`. Export gap 4456 -> 4346.
-- **Foundation/locale:** `NSTemporaryDirectory` via confstr; parity 71/71.
-  `en_US.UTF-8` data staged (behaviour 4/21 fields = host).
+## Status (2026-11-26, after sprint 9 merge)
+- **Build:** merged `bmake -j6 world` PASS; `run-tests.sh` ALL PASSED. Post-world
+  helpers in `coord/s9/merge-build.sh` (adds `A3-build-cg.sh`,
+  `C2-build.sh libarchive`).
+- **Boot:** qcow2 + snapshot default; savevm checkpoints. Floor PASS, phase
+  21 s to `BSD root:`, 27 s to `login:`. Boot stages `/usr/share/{locale,i18n}`
+  and 61 BSD-licensed Apple man pages.
+- **GUI:** M5-3 Cocoa app PASS. NSColorSpace (sRGB, gamma22, P3, Adobe, device)
+  and `colorUsingColorSpace:` match host to 1e-4. Real libxkbcommon keymaps:
+  11/11 host key tuples, dead keys. Cursor probe crash fixed.
+- **SkyLight:** clean-room from `Docs/specs/` (hy4+REA specs, separate
+  implementer): 73 probe lines host-identical; exports 152 -> 157; missing
+  2052 -> 1944.
+- **Libraries:** CommonCrypto clean-room, 71/223 `_CC*` (CFB/OFB/CTR, DES/3DES,
+  CAST, Blowfish, GCM, CMAC, key wrap, KDFs). libarchive now uses it (no shims).
+  libcache clean-room. Export gap 4456 -> 4200.
+- **Locale:** Apple Libc category loading + DARWIN collation: 21/21 fields,
+  strcoll/strxfrm host-identical.
 
-## Sprint 8 (merged 2026-11-24, gates 2026-11-26)
-C0-C8, C10 + RE specs + IMPL1 merged, no conflicts; C9 (xkb) abandoned at the
-cap (WIP in `coord/s8/C9-wip/`). All gates PASS after merge fixes. Clean-room
-RE pair: specs in `Docs/specs/`, log in `coord/RE-LOG.md`. `coord/s8-MERGED`.
+## Sprint 9 (merged 2026-11-26)
+D0-D7 merged, no conflicts, 52/55 gates first pass; merge fixes made all PASS:
+D7 absolute SRCS broke `world` (`.PATH` now); clean-room `CC_MD5`/`CC_SHA1`
+chunked + long-tail padding bugs (xar sumcheck; new `X4-digest-fuzz.sh`,
+18000 cases vs host); D2 probe enum clash. `coord/s9-MERGED`.
 
 ## Open defects / decisions (priority order)
-1. Locale behaviour parity: apply/finish C8 `setlocale` patch (4/21 fields).
-2. libxkbcommon real build + WSInput keymaps (resume `coord/s8/C9-wip/`).
-3. NSColor: return sRGB / genericGamma22 color-space objects (values done).
-4. libarchive CommonCrypto shim: switch to the clean-room CommonCrypto.
-5. SkyLight: spec §4 uncertain rows and §5 unaudited functions; RE more.
-6. `A3-cursor-probe` segfaults after `A3CURSOR-BEGIN` (pre-existing).
-7. Stage `usr/share/i18n` for Citrus data paths (C2 request).
+1. RE requests D7-1..4 unanswered (responsibility SPIs, private XPC, cache
+   hash): `coord/s9/RE-REQUESTS.md`. RE lane idled after 42 min.
+2. CommonCrypto: RSA/EC/DH/BigNum/CKG (152 exports) out of scope so far.
+3. Right Alt/Ctrl: guest i8042 sends raw E0 codes (no level-3 / Control).
+4. mandoc UTF-8 typography; `man.sh` sysctl path; guest `md5 -q` SIGSEGV.
+5. SkyLight rows blocked without an initialized WS connection; `SLPS*` tier.
+6. hfs.py symlink modes 0777 vs Apple 0755.
 
 ## Gotchas (each cost hours)
 - Kernel-only rebuild: `bmake -f tools/kbuild-safe.mk kseq`.
@@ -51,15 +52,18 @@ RE pair: specs in `Docs/specs/`, log in `coord/RE-LOG.md`. `coord/s8-MERGED`.
   ~6x slower on the M4); timed boots must use `--fast`.
 - A library staged into `SYSROOT_DIR` by two components: last writer wins
   (CoreText vs Apple libiconv/liblzma, s8). Check `otool -L` versions.
+- Never parallel-gate while another gate writes into the sysroot: the image
+  stamp changes and drops savevm snapshots (C7 checkpoint). Probes go to
+  `/usr/local/bin`, never Apple paths.
+- Fuzz clean-room crypto against the host with chunked input; vectors miss it.
 - zsh does not word-split `$var`: use `eval` or a sh script for command lists.
 - Boot: `tools/xnu-boot.sh [--boot-args -s] --serial-input F --out out/X`;
   `tools/tests/Y4-regfloor.sh` runs the regression floor.
 
 ## Next steps
-1. M5-3 compositing (defect 1), then the real Cocoa app end to end.
-2. Port CommonCrypto/libxml2/iconv and upgrade bzip2/liblzma; drop shims.
-3. Drop the NSColor fallback; Foundation temp dir via `confstr`.
-4. Make `--qcow2 --snapshot` the default; phase gate in CI.
+1. RE lane: serve RE-REQUESTS in a loop until the cap, then D7-1..4.
+2. CommonCrypto asymmetric (RSA/EC) clean-room, gated against host.
+3. i8042 extended scancodes; WS-connected SkyLight probes.
 
 ## Pointers
 `Docs/DarwinBoot.md` · `Docs/ErrorReporting.md` ·
