@@ -23,7 +23,13 @@ sh tools/tests/w4-abidiff-gate.sh > "$OUT/abidiff.log" 2>&1 || {
     echo "A3 cgs FAIL: abidiff gate failed"; tail -5 "$OUT/abidiff.log"; exit 1; }
 grep 'SkyLight ABI:' "$OUT/abidiff.log"
 ours=$(sed -n 's/^SkyLight ABI: .*ours=\([0-9]*\).*/\1/p' "$OUT/abidiff.log")
-[ "${ours:-0}" -ge 154 ] || { echo "A3 cgs FAIL: SkyLight ours=$ours < 154"; exit 1; }
+extra=$(sed -n 's/^SkyLight ABI: .*extra=\([0-9]*\).*/\1/p' "$OUT/abidiff.log")
+# Count only exports Apple's SkyLight.tbd also has: IMPL1 dropped two non-Apple
+# extras (_SLSSpaceCopySpaces, a SkyLight __CGSDefaultConnection) per
+# Docs/specs/skylight-abi-audit.md section 2, so total exports fell 154 -> 152
+# while the Apple-matching count stayed at 132.
+apple=$(( ${ours:-0} - ${extra:-0} ))
+[ "$apple" -ge 132 ] || { echo "A3 cgs FAIL: SkyLight Apple-matching exports $apple < 132"; exit 1; }
 
 CGS="CGSDefaultConnection CGSDefaultConnectionForThread \
  CGSGetWindowAccelerationCapability CGSGetWindowAutofill CGSGetWindowCount \

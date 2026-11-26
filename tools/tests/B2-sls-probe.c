@@ -10,20 +10,23 @@
 int main(void) {
     P("B2SLS-BEGIN\n");
 #ifdef __ravynos__
-    /* ravyn's SkyLight.h spelling (A3) takes a CGPoint* out param. */
-    extern void SLSHideCursor(void), SLSShowCursor(void);
-    extern void SLSWarpCursorPosition(double, double);
-    extern void SLSGetCurrentCursorLocation(CGPoint *);
+    /* Signatures: Docs/specs/skylight-abi-audit.md sections 1-2 (cid first,
+     * CGError return, float warp coordinates). */
+    extern int SLSMainConnectionID(void);
+    extern int SLSHideCursor(int), SLSShowCursor(int);
+    extern int SLSWarpCursorPosition(int, float, float);
+    extern int SLSGetCurrentCursorLocation(int, CGPoint *);
     CGPoint p;
+    int cid = SLSMainConnectionID();
     p.x = -1; p.y = -1;
-    SLSGetCurrentCursorLocation(&p);
+    SLSGetCurrentCursorLocation(cid, &p);
     P("SLS_LOC_INITIAL=%.0f,%.0f\n", (double)p.x, (double)p.y);
-    SLSWarpCursorPosition(444.0, 555.0);
-    SLSGetCurrentCursorLocation(&p);
+    SLSWarpCursorPosition(cid, 444.0f, 555.0f);
+    SLSGetCurrentCursorLocation(cid, &p);
     P("SLS_LOC_AFTER_SLS_WARP=%.0f,%.0f\n", (double)p.x, (double)p.y);
-    SLSHideCursor();
+    SLSHideCursor(cid);
     P("SLS_HIDE_DONE\n");
-    SLSShowCursor();
+    SLSShowCursor(cid);
     P("SLS_SHOW_DONE\n");
 #else
     /* Host reference: public CG cursor entry points (Apple returns 0).  The
