@@ -135,9 +135,7 @@ int CC_MD5_Update(CC_MD5_CTX *c, const void *v, CC_LONG len) {
         memcpy((unsigned char *)c->data + c->num, p, n);
         c->num += n; p += n; len -= n;
         if (c->num == 64) {
-            unsigned char blk[64]; int i;
-            for (i = 0; i < 16; i++) stle32(blk + 4*i, c->data[i]);
-            md5_compress(c, blk); c->num = 0;
+            md5_compress(c, (const unsigned char *)c->data); c->num = 0;
         }
     }
     while (len >= 64) { md5_compress(c, p); p += 64; len -= 64; }
@@ -145,17 +143,15 @@ int CC_MD5_Update(CC_MD5_CTX *c, const void *v, CC_LONG len) {
     return 1;
 }
 int CC_MD5_Final(unsigned char *md, CC_MD5_CTX *c) {
-    unsigned char tail[128]; int n = c->num;
+    /* RFC 1321 3.1-3.2: 0x80, zeros to 56 mod 64, 64-bit little-endian bit
+     * count.  A leftover of 56..63 bytes needs a second padding block. */
+    unsigned char tail[128]; int n = c->num, total;
     memcpy(tail, c->data, n); tail[n++] = 0x80;
-    if (n > 56) { memset(tail + n, 0, 64 - n); n = 64; }
-    memset(tail + n, 0, 56 - n);
-    stle32(tail + 56, c->Nl); stle32(tail + 60, c->Nh);
-    /* md5_compress reads little-endian words; tail already in that form. */
-    { CC_LONG saved[16]; int i;
-      for (i = 0; i < 16; i++) saved[i] = c->data[i];
-      for (i = 0; i < 16; i++) c->data[i] = le32(tail + 4*i);
-      md5_compress(c, tail);
-      for (i = 0; i < 16; i++) c->data[i] = saved[i]; }
+    total = (n <= 56) ? 64 : 128;
+    memset(tail + n, 0, total - 8 - n);
+    stle32(tail + total - 8, c->Nl); stle32(tail + total - 4, c->Nh);
+    md5_compress(c, tail);
+    if (total == 128) md5_compress(c, tail + 64);
     stle32(md, c->A); stle32(md + 4, c->B);
     stle32(md + 8, c->C); stle32(md + 12, c->D);
     memset(c, 0, sizeof(*c));
@@ -196,19 +192,22 @@ int CC_SHA1_Update(CC_SHA1_CTX *c, const void *v, CC_LONG len) {
     if (c->num) {
         int n=64-c->num; if((CC_LONG)n>len)n=(int)len;
         memcpy((unsigned char*)c->data+c->num,p,n); c->num+=n;p+=n;len-=n;
-        if(c->num==64){unsigned char blk[64];int i;for(i=0;i<16;i++)stbe32(blk+4*i,c->data[i]);sha1_compress(c,blk);c->num=0;}
+        if(c->num==64){sha1_compress(c,(const unsigned char*)c->data);c->num=0;}
     }
     while(len>=64){sha1_compress(c,p);p+=64;len-=64;}
     if(len){memcpy(c->data,p,len);c->num=(int)len;}
     return 1;
 }
 int CC_SHA1_Final(unsigned char *md, CC_SHA1_CTX *c) {
-    unsigned char tail[128]; int n=c->num;
+    /* FIPS 180-4 5.1.1: 0x80, zeros to 56 mod 64, 64-bit big-endian bit
+     * count; a leftover of 56..63 bytes needs a second padding block. */
+    unsigned char tail[128]; int n=c->num, total;
     memcpy(tail,c->data,n); tail[n++]=0x80;
-    if(n>56){memset(tail+n,0,64-n);n=64;}
-    memset(tail+n,0,56-n);
-    stbe32(tail+56,c->Nh); stbe32(tail+60,c->Nl);
-    { int i; for(i=0;i<16;i++)c->data[i]=0; sha1_compress(c,tail); }
+    total = (n <= 56) ? 64 : 128;
+    memset(tail+n,0,total-8-n);
+    stbe32(tail+total-8,c->Nh); stbe32(tail+total-4,c->Nl);
+    sha1_compress(c,tail);
+    if (total == 128) sha1_compress(c,tail+64);
     stbe32(md,c->h0);stbe32(md+4,c->h1);stbe32(md+8,c->h2);stbe32(md+12,c->h3);stbe32(md+16,c->h4);
     memset(c,0,sizeof(*c)); return 1;
 }
