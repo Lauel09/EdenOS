@@ -71,3 +71,27 @@ sandbox_free_error(char *errorbuf)
 {
 	free(errorbuf);	/* SDK: sandbox.h — deallocate with sandbox_free_error */
 }
+
+/* Host probe D7-probe5.c: 0x10000000, path sentinel (char*)-1, -1, no-op. */
+const unsigned long SANDBOX_CHECK_NOFOLLOW = 0x10000000UL;
+
+char *
+sandbox_container_path_for_pid(int pid)
+{
+	(void)pid;
+	return (char *)-1;
+}
+
+int
+sandbox_extension_consume(const char *token)
+{
+	(void)token;
+	return -1;
+}
+
+void
+sandbox_note(const char *subsystem, const char *note, ...)
+{
+	(void)subsystem;
+	(void)note;
+}

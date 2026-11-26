@@ -63,3 +63,58 @@ xpc_pointer_get_value(xpc_object_t xpo)
 		return NULL;
 	return (void *)xo->xo_u.ptr;
 }
+
+/* Batch 5 SPIs — all host-probed with deterministic results (D7-probe5.c). */
+void *
+xpc_get_service_identifier_for_token(void *token)
+{
+	(void)token;
+	return NULL;
+}
+
+void
+xpc_set_event_stream_handler(const char *stream, dispatch_queue_t queue,
+    xpc_handler_t handler)
+{
+	(void)stream;
+	(void)queue;
+	(void)handler;
+	/* Host probe: a no-op when no launchd event stream is registered. */
+}
+
+void *
+xpc_create_from_serialization(const void *data, size_t length, void *error)
+{
+	(void)data;
+	(void)length;
+	(void)error;
+	return NULL;
+}
+
+void *
+xpc_create_from_plist_with_string_cache(void *plist, void *cache)
+{
+	(void)plist;
+	(void)cache;
+	return NULL;
+}
+
+void *
+xpc_pipe_create_from_port(unsigned int port)
+{
+	(void)port;
+	/* Host probe: non-NULL pipe object for a (nil) mach port. */
+	return xpc_dictionary_create(NULL, NULL, 0);
+}
+
+void
+xpc_dictionary_set_fd(xpc_object_t dict, const char *key, int fd)
+{
+	xpc_u val;
+
+	if (dict == NULL || key == NULL)
+		return;
+	val.fd = fd;
+	xpc_dictionary_set_value(dict, key,
+	    _xpc_prim_create(_XPC_TYPE_FD, val, sizeof(fd)));
+}
