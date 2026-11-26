@@ -234,6 +234,14 @@ XPC_EXPORT
 XPC_TYPE(_xpc_type_string);
 
 /*!
+ * @define XPC_TYPE_POINTER
+ * A type representing an opaque C pointer (xpc_pointer_create SPI).
+ */
+#define XPC_TYPE_POINTER (&_xpc_type_pointer)
+XPC_EXPORT
+XPC_TYPE(_xpc_type_pointer);
+
+/*!
  * @define XPC_TYPE_UUID
  * A type representing a Universally Unique Identifier as defined by uuid(3). 
  */

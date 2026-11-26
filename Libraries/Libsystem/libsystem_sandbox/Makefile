@@ -3,7 +3,7 @@
 SUBDIR =
 MK_WERROR = no
 LIB = system_sandbox
-SRCS = sandbox.c
+SRCS = sandbox.c d7_rootless.c
 
 CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wno-nullability-completeness

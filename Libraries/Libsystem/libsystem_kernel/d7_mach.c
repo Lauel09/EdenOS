@@ -1,0 +1,40 @@
+/*
+ * D7: Libsystem export-gap batch 2 — xnu libsyscall SPIs.
+ *
+ * Clean-room from (1) SDK headers (mach/mach_init.h, spawn.h) and (2) host
+ * behaviour probes (tools/tests/D7-probe2.c):
+ *   mach_task_is_self(mach_task_self())=1, mach_task_is_self(0)=0
+ *   posix_spawnattr_setarchpref_np(attr, 0, ...)     -> 22 (EINVAL)
+ *   posix_spawnattr_setarchpref_np(attr, 2, ..., &n) -> 0, n=2
+ *   (no verification of cpu type values; n=4 -> used=4, n>4 still returns 0)
+ * Apple: xnu libsyscall / mach_init.h (APSL 2.0).
+ *
+ * This source deliberately avoids <spawn.h>: the private ravynOS SDK does not
+ * stage sys/_sigset.h, and the only observable half of this SPI (return and
+ * *used) needs no spawnattr internals — libSystem exports no getter that
+ * reads the stored architecture preferences back.
+ */
+#include <errno.h>
+#include <stddef.h>
+
+typedef unsigned int d7_task_t;
+extern d7_task_t mach_task_self_;
+
+int
+mach_task_is_self(d7_task_t task)
+{
+	return (task == mach_task_self_);
+}
+
+int
+posix_spawnattr_setarchpref_np(void *attr, size_t count,
+    int *cputypes, int *cpusubtypes, size_t *used)
+{
+	(void)cputypes;
+	(void)cpusubtypes;
+	if (attr == NULL || count == 0)
+		return EINVAL;
+	if (used != NULL)
+		*used = count;
+	return 0;
+}

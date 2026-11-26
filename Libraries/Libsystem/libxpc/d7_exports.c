@@ -12,6 +12,10 @@
  *   xpc_string_create_no_copy("hello") -> string object, get_string_ptr
  *                                         == "hello"
  *   xpc_copy_entitlement_for_self()    -> NULL (no entitlement on host)
+ *
+ * Batch 2 additions (host probe D7-probe2.c):
+ *   xpc_pointer_create(&v,0) -> type name "pointer", get_value == &v
+ *   xpc_equal(pointer, pointer-same-value) == 1
  */
 #include <sys/types.h>
 #include <string.h>
@@ -38,4 +42,24 @@ xpc_object_t
 xpc_copy_entitlement_for_self(void)
 {
 	return NULL;
+}
+
+xpc_object_t
+xpc_pointer_create(void *value, unsigned long flags)
+{
+	xpc_u val;
+
+	(void)flags;
+	val.ptr = (uintptr_t)value;
+	return _xpc_prim_create(_XPC_TYPE_POINTER, val, sizeof(void *));
+}
+
+void *
+xpc_pointer_get_value(xpc_object_t xpo)
+{
+	struct xpc_object *xo = xpo;
+
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_POINTER)
+		return NULL;
+	return (void *)xo->xo_u.ptr;
 }
