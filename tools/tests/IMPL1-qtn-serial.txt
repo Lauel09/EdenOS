@@ -1,0 +1,7 @@
+# IMPL1 libquarantine host/guest parity probes, typed into the root shell.
+root
+sleep 3
+echo IMPL1RUNBEG-$((6*7))
+impl1qtn
+c4qtn
+echo IMPL1RUNEND-$((6*7))

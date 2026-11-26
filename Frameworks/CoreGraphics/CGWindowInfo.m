@@ -26,7 +26,9 @@ enum {
 };
 
 extern CGSConnectionID SLSMainConnectionID(void);
-extern int SLSGetOnScreenWindowList(CGSConnectionID, int, int, CGSWindowID *, int *);
+/* Docs/specs/skylight-abi-audit.md §1: the 2nd argument is a target
+ * connection id; 0 = windows of all connections. */
+extern int SLSGetOnScreenWindowList(CGSConnectionID, CGSConnectionID, int, CGSWindowID *, int *);
 extern int SLSGetWindowLevel(CGSConnectionID, CGSWindowID, int *);
 extern int SLSGetWindowBounds(CGSConnectionID, CGSWindowID, void *);
 extern int SLSGetWindowOwner(CGSConnectionID, CGSWindowID, CGSConnectionID *);
@@ -89,7 +91,7 @@ static CFArrayRef window_ids(CGWindowListOption option, CGWindowID relativeToWin
 {
     CGSWindowID ids[256];
     int count = 0;
-    SLSGetOnScreenWindowList(SLSMainConnectionID(), -1, 256, ids, &count);
+    SLSGetOnScreenWindowList(SLSMainConnectionID(), 0, 256, ids, &count);
     CFMutableArrayRef out = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
     for (int i = 0; i < count; i++) {
         CGWindowID wid = ids[i];
