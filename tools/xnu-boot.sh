@@ -112,6 +112,18 @@
 #                    (root's login shell is /bin/zsh, set in BSD/etc/master.passwd)
 #   XNU_BOOT_DISPLAY=cocoa (env) opens a live QEMU window instead of the
 #                    default headless -display none (watch the framebuffer).
+#   --laptop         laptop profile (milestone A of real-hardware boot): build
+#                    $OUT/usb.img, the exact GPT + FAT32 image that `dd` writes
+#                    to a USB stick (tools/image/usbdisk.py), and boot it from
+#                    a qemu-xhci usb-storage device.  The loader reads
+#                    \ravyn\root.img into RAM and the kernel roots on it with
+#                    rd=md0, so no disk driver is needed.  No SATA disk, no
+#                    fat:rw: folder; 8 GiB RAM, 4 CPUs, -cpu Skylake-Client
+#                    unless --cpu is given.  Turns off --qcow2/--snapshot
+#                    (the RAM disk is the snapshot: writes vanish on reboot).
+#   --no-serial      remove the COM1 device, as on a laptop without a serial
+#                    port.  serial.log stays empty; check the run with
+#                    --screendump and tools/fbcheck.py instead.
 #   --strict         exit 1 when bootlog.py's verdict is BOOT FAILED.  Default
 #                    exit status stays 0 (gates match their own markers);
 #                    --no-verdict-exit restores that if --strict came earlier.
@@ -147,6 +159,12 @@ SECS=""
 INTERACTIVE=0
 STRICT=0
 CPU=Penryn
+CPU_SET=0
+LAPTOP=0
+NO_SERIAL=0
+QEMU_MEM=2048
+QEMU_SMP=1
+ROOT_FREE_MB=1229
 GDB=0
 BUILD=1
 OUT="$ROOT/out/arena/boot"
@@ -202,7 +220,9 @@ while [ $# -gt 0 ]; do
         --root-dir) ROOT_DIR_OPT=$2; shift 2 ;;
         --no-root) USE_ROOT=0; shift ;;
         --secs) SECS=$2; shift 2 ;;
-        --cpu) CPU=$2; shift 2 ;;
+        --cpu) CPU=$2; CPU_SET=1; shift 2 ;;
+        --laptop) LAPTOP=1; shift ;;
+        --no-serial) NO_SERIAL=1; shift ;;
         --gdb) GDB=1; shift ;;
         --no-build) BUILD=0; shift ;;
         --boot-args) BOOT_ARGS=$2; shift 2 ;;
@@ -238,6 +258,25 @@ $2"; shift 2 ;;
         *) log_fatal "unknown option $1" 2 ;;
     esac
 done
+
+if [ "$LAPTOP" = 1 ]; then
+    [ "$USE_ROOT" = 1 ] || log_fatal "--laptop needs a root image (drop --no-root)" 2
+    [ -z "$CHECKPOINT$FROM_CHECKPOINT" ] || log_fatal "--laptop cannot use checkpoints (the root is a RAM disk)" 2
+    QCOW2=0
+    SNAPSHOT=0
+    QEMU_MEM=8G
+    QEMU_SMP=4
+    # The RAM disk must fit in the booter region below 960 MiB
+    # (uefi_stub.c XNU_BOOT_DATA_MAX_END: XNU's static map covers NKPT*2M),
+    # so it cannot carry the 1.2 GiB swapfile margin of disk boots.
+    ROOT_FREE_MB=256
+    [ "$CPU_SET" = 1 ] || CPU=Skylake-Client
+    BOOT_ARGS="${BOOT_ARGS:+$BOOT_ARGS }rd=md0"
+    command -v mformat >/dev/null 2>&1 || log_fatal "--laptop needs mtools (brew install mtools)" 2
+fi
+if [ "$NO_SERIAL" = 1 ] && { [ "$INTERACTIVE" = 1 ] || [ -n "$SERIAL_INPUT" ]; }; then
+    log_fatal "--no-serial cannot be combined with --interactive or --serial-input" 2
+fi
 
 # --secs: unset means 60 s unattended, unlimited (0) when interactive.
 if [ -z "$SECS" ]; then
@@ -411,6 +450,8 @@ if [ "$USE_ROOT" = 1 ]; then
         jobargs=""
         for job in $TEST_JOB; do jobargs="$jobargs --job $job"; done
         img_stamp=$(python3 "$ROOT/tools/image/stamp.py" "$ROOT" "$BUILD_DIR" $jobargs 2>/dev/null || echo "")
+        # The free-space margin changes the image bytes, so it is part of the key.
+        [ -z "$img_stamp" ] || [ "$ROOT_FREE_MB" = 1229 ] || img_stamp="$img_stamp-free$ROOT_FREE_MB"
         if [ "$REUSE_IMAGE" = 1 ]; then
             A4_CACHE="$ROOT/out/.A4-image-cache"
             if [ -n "$img_stamp" ] && [ -s "$A4_CACHE/$img_stamp.img" ]; then
@@ -670,7 +711,7 @@ PY
     # failed preallocation logs "vnode_setsize ... failed" (an ERROR), so to
     # match Apple's large Data volume -- where 1 GiB succeeds first try with
     # no error -- leave 1.2 GiB free on ravynOS's single writable volume.
-    python3 "$ROOT/tools/image/hfs.py" build -o "$ROOT_IMG" --root "$ROOT_STAGE" --free-mb 1229
+    python3 "$ROOT/tools/image/hfs.py" build -o "$ROOT_IMG" --root "$ROOT_STAGE" --free-mb "$ROOT_FREE_MB"
     log_info "IMAGE-BUILD-DONE epoch=$(date +%s)"
     python3 "$ROOT/tools/image/hfs.py" verify "$ROOT_IMG"
     log_info "IMAGE-DONE epoch=$(date +%s)"
@@ -720,6 +761,13 @@ if [ "$QCOW2" = 1 ] && [ -n "$ROOT_IMG" ]; then
     log_info "B4: root drive format=qcow2 file=$QCOW_IMG"
 fi
 
+if [ "$LAPTOP" = 1 ]; then
+    python3 "$ROOT/tools/image/usbdisk.py" build --esp-dir "$OUT/fat" \
+        --root-img "$ROOT_IMG" -o "$OUT/usb.img" || log_fatal "usb.img build failed" 1
+    python3 "$ROOT/tools/image/usbdisk.py" verify "$OUT/usb.img" || log_fatal "usb.img verify failed" 1
+    log_info "LAPTOP: $OUT/usb.img is the stick image (dd it as is)"
+fi
+
 if [ "$IMAGE_ONLY" = 1 ]; then
     log_info "IMAGE-ONLY: stamp=${img_stamp:-none} reused=$reuse_hit (no QEMU)"
     exit 0
@@ -760,7 +808,11 @@ if [ -n "$CKPT_VARS" ]; then
     PFLASH1="-drive if=pflash,format=qcow2,file=$CKPT_VARS"
     ESPDRIVE="-drive format=qcow2,file=$CKPT_ESP"
 fi
-set -- qemu-system-x86_64 -machine q35 -cpu "$CPU" -m 2048 \
+if [ "$LAPTOP" = 1 ]; then
+    ESPDRIVE="-device qemu-xhci,id=xhci -drive if=none,id=stick,format=raw,file=$OUT/usb.img -device usb-storage,bus=xhci.0,drive=stick,bootindex=0"
+    ROOT_IMG=""
+fi
+set -- qemu-system-x86_64 -machine q35 -cpu "$CPU" -m "$QEMU_MEM" -smp "$QEMU_SMP" \
     -display "${XNU_BOOT_DISPLAY:-none}" -no-reboot -no-shutdown \
     -drive if=pflash,format=raw,readonly=on,file="$FW/edk2-x86_64-code.fd" \
     $PFLASH1 $ESPDRIVE \
@@ -785,7 +837,13 @@ fi
 MONSOCK=0
 { [ "$GDBSTUB" = 1 ] || [ -n "$SCREENDUMPS" ] || [ -n "$CHECKPOINT" ]; } && MONSOCK=1
 [ "$MONSOCK" = 1 ] || set -- "$@" -monitor none
-if [ "$INTERACTIVE" = 1 ]; then
+if [ "$NO_SERIAL" = 1 ]; then
+    # Laptop without COM1: the guest finds no UART.  serial.log exists but
+    # stays empty so the watchers and bootlog.py still have a file to read.
+    : > "$OUT/serial.log"
+    set -- "$@" -serial none
+    log_info "LAPTOP: no serial port (-serial none)"
+elif [ "$INTERACTIVE" = 1 ]; then
     set -- "$@" \
         -chardev stdio,id=s0,mux=on,signal=off,logfile="$OUT/serial.log" \
         -serial chardev:s0
