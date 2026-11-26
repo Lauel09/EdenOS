@@ -26,7 +26,10 @@
 #include <pthread.h>
 #include <libinput.h>
 #include <xkbcommon/xkbcommon.h>
+#include <xkbcommon/xkbcommon-compose.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
+#include <xkbcommon/ravyn-us-keymap.h>
+#include <xkbcommon/ravyn-us-compose.h>
 
 #undef direction
 #include <linux/input.h>
@@ -120,6 +123,8 @@ w2_evdev_to_kvk(uint32_t evdev)
     struct xkb_keymap *xkb_keymap;
     struct xkb_state *xkb_state;
     struct xkb_state *xkb_state_unmodified;
+    struct xkb_compose_table *xkbComposeTable;
+    struct xkb_compose_state *xkbCompose;
     uint32_t keyRepeatDelay;
 
     /* Z1 autorepeat: repeatKey.evdev == 0 means no key is being held.
@@ -133,8 +138,9 @@ w2_evdev_to_kvk(uint32_t evdev)
     uint64_t repeatGeneration;
     uint32_t currentMods;
 
-    /* Z1: modifier state tracked from evdev codes (the shared libxkbcommon
-     * stub cannot answer modifier queries).  NSEventModifierFlags values. */
+    /* Modifier flags from evdev, ORed with the real xkbcommon queries below.
+     * Apple: HIToolbox/Events.h NSEventModifierFlag*; host probe confirms the
+     * device-independent bits. */
     uint32_t z1Mods;
 
     NSRect geometry; // size of the active screen
