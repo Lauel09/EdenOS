@@ -6,7 +6,7 @@
 #        /usr/lib/system/libcommonCrypto.dylib, re-exported by libSystem.B.
 MK_WERROR = no
 LIB = commonCrypto
-SRCS = X4CommonDigest.c Z7CommonCorecrypto.c C10CommonCrypto.c D3GCM.c D3CAST.c D3BLOWFISH.c
+SRCS = X4CommonDigest.c Z7CommonCorecrypto.c C10CommonCrypto.c D3GCM.c D3CAST.c D3BLOWFISH.c D3SPI.c
 # Apple's corecrypto ABI headers are vendored in Kernel/Extensions; include
 # them read-only to keep our struct layouts in sync with the SDK's ABI.
 CFLAGS += -O2 -w -fno-common --sysroot=${RAVYN_SDKROOT} \
@@ -35,7 +35,10 @@ ${.OBJDIR}/D3CAST.o: ${.CURDIR}/D3CAST.c
 ${.OBJDIR}/D3BLOWFISH.o: ${.CURDIR}/D3BLOWFISH.c
 	${CC} ${CFLAGS} -c -o ${.TARGET} ${.ALLSRC}
 
-lib${LIB}.dylib: ${.OBJDIR}/X4CommonDigest.o ${.OBJDIR}/Z7CommonCorecrypto.o ${.OBJDIR}/C10CommonCrypto.o ${.OBJDIR}/D3GCM.o ${.OBJDIR}/D3CAST.o ${.OBJDIR}/D3BLOWFISH.o
+${.OBJDIR}/D3SPI.o: ${.CURDIR}/D3SPI.c
+	${CC} ${CFLAGS} -c -o ${.TARGET} ${.ALLSRC}
+
+lib${LIB}.dylib: ${.OBJDIR}/X4CommonDigest.o ${.OBJDIR}/Z7CommonCorecrypto.o ${.OBJDIR}/C10CommonCrypto.o ${.OBJDIR}/D3GCM.o ${.OBJDIR}/D3CAST.o ${.OBJDIR}/D3BLOWFISH.o ${.OBJDIR}/D3SPI.o
 	${CC} -shared -dylib -umbrella System ${LDFLAGS} -o ${.TARGET} ${.ALLSRC} \
 	  -Wl,-install_name,/usr/lib/system/libcommonCrypto.dylib \
 	  -Wl,-current_version,60165 -Wl,-compatibility_version,1.0.0 \
