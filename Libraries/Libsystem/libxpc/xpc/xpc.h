@@ -241,6 +241,11 @@ XPC_TYPE(_xpc_type_string);
 XPC_EXPORT
 XPC_TYPE(_xpc_type_pointer);
 
+/* Private SPI type for mach send rights (xpc_mach_send_create family). */
+#define XPC_TYPE_MACH_SEND (&_xpc_type_mach_send)
+XPC_EXPORT
+XPC_TYPE(_xpc_type_mach_send);
+
 /*!
  * @define XPC_TYPE_UUID
  * A type representing a Universally Unique Identifier as defined by uuid(3). 
