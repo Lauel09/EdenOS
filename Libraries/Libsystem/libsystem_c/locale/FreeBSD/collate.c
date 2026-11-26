@@ -69,6 +69,200 @@ void __collate_err(int ex, const char *f) __dead2;
 #undef __collate_load_error
 int __collate_load_error = 1;
 
+/*
+ * Apple Libc locale/FreeBSD/collate.c (__collate_load_tables) reads the newer
+ * "DARWIN 1.0" LC_COLLATE format: a 12-byte format tag, a 12-byte xlocale
+ * version, a collate_info_t with ten weights, then char/subst/chain/large
+ * tables whose elements carry ten priorities and 24-wide collating strings.
+ * Apple: apple-oss-distributions/Libc/main/locale/FreeBSD/collate.c.
+ *
+ * ravyn's xlocale collate objects still have two weights and STR_LEN-wide
+ * strings, so this loader keeps the first two priorities of each element (the
+ * levels __collate_lookup_l / __collate_xfrm use).  The new format is
+ * native-endian, so values are copied verbatim.
+ */
+struct __darwin_collate_info {
+	__uint8_t directive_count;
+	__uint8_t directive[DARWIN_COLL_WEIGHTS];
+	__uint8_t chain_max_len;
+	__int32_t pri_count[DARWIN_COLL_WEIGHTS];
+	__int32_t flags;
+	__int32_t chain_count;
+	__int32_t large_count;
+	__int32_t subst_count[DARWIN_COLL_WEIGHTS];
+	__int32_t undef_pri[DARWIN_COLL_WEIGHTS];
+};
+
+static int
+__collate_load_tables_darwin(const char *encoding, locale_t loc, FILE *fp)
+{
+	static struct __xlocale_st_collate *cache = NULL;
+	struct __darwin_collate_info info;
+	struct __xlocale_st_collate *TMP = NULL;
+	__int32_t *raw = NULL, *sub = NULL, *chain = NULL, *large = NULL;
+	int i, z, n, sub_total = 0, saverr, closed = 0;
+	size_t rawsz, subsz, chainsz, largesz;
+	void *vp;
+	char tag[COLLATE_FMT_VERSION_LEN + XLOCALE_DEF_VERSION_LEN];
+
+#define DARWIN_FAIL() do {						\
+	saverr = errno ? errno : EFTYPE;				\
+	free(raw); free(sub); free(chain); free(large); free(TMP);	\
+	if (!closed) (void)fclose(fp);					\
+	errno = saverr; return (_LDP_ERROR);				\
+} while (0)
+
+	if (cache && strcmp(encoding, cache->__encoding) == 0) {
+		loc->__collate_load_error = 0;
+		if (loc == &__global_locale)
+			__collate_load_error = 0;
+		XL_RELEASE(loc->__lc_collate);
+		loc->__lc_collate = cache;
+		XL_RETAIN(loc->__lc_collate);
+		(void)fclose(fp);
+		return (_LDP_CACHE);
+	}
+
+	errno = 0;
+	if (fread(tag, 1, sizeof(tag), fp) != sizeof(tag))
+		DARWIN_FAIL();
+	if (memcmp(tag, COLLATE_FMT_VERSION, COLLATE_FMT_VERSION_LEN) != 0) {
+		(void)fclose(fp);
+		errno = EFTYPE;
+		return (_LDP_ERROR);
+	}
+	if (fread(&info, sizeof(info), 1, fp) != 1)
+		DARWIN_FAIL();
+	if (info.chain_count < 0 || info.large_count < 0 ||
+	    (info.flags & COLLATE_SUBST_DUP) || info.directive_count == 0) {
+		(void)fclose(fp);
+		errno = EFTYPE;
+		return (_LDP_ERROR);
+	}
+	for (z = 0; z < DARWIN_COLL_WEIGHTS; z++) {
+		if (info.subst_count[z] < 0) {
+			(void)fclose(fp);
+			errno = EFTYPE;
+			return (_LDP_ERROR);
+		}
+		if (z < info.directive_count)
+			sub_total += info.subst_count[z];
+	}
+
+	rawsz = (UCHAR_MAX + 1) * DARWIN_COLL_WEIGHTS * sizeof(__int32_t);
+	subsz = sub_total * (1 + DARWIN_COLLATE_STR_LEN) * sizeof(__int32_t);
+	chainsz = info.chain_count *
+	    (DARWIN_COLLATE_STR_LEN + DARWIN_COLL_WEIGHTS) * sizeof(__int32_t);
+	largesz = info.large_count *
+	    (1 + DARWIN_COLL_WEIGHTS) * sizeof(__int32_t);
+	if ((raw = malloc(rawsz)) == NULL ||
+	    (sub_total && (sub = malloc(subsz)) == NULL) ||
+	    (info.chain_count && (chain = malloc(chainsz)) == NULL) ||
+	    (info.large_count && (large = malloc(largesz)) == NULL))
+		DARWIN_FAIL();
+	errno = 0;
+	if (fread(raw, rawsz, 1, fp) != 1 ||
+	    (sub_total && fread(sub, subsz, 1, fp) != 1) ||
+	    (info.chain_count && fread(chain, chainsz, 1, fp) != 1) ||
+	    (info.large_count && fread(large, largesz, 1, fp) != 1))
+		DARWIN_FAIL();
+	(void)fclose(fp);
+	closed = 1;
+
+	i = sizeof(struct __xlocale_st_collate)
+	    + sizeof(struct __collate_st_chain_pri) * info.chain_count
+	    + sizeof(struct __collate_st_large_char_pri) * info.large_count
+	    + sizeof(struct __collate_st_subst) *
+	      (info.subst_count[0] + (info.directive_count > 1 ?
+	       info.subst_count[1] : 0));
+	if ((TMP = malloc(i)) == NULL)
+		DARWIN_FAIL();
+	TMP->__refcount = 2; /* one for the locale, one for the cache */
+	TMP->__free_extra = NULL;
+
+	for (n = 0; n <= UCHAR_MAX; n++) {
+		TMP->__char_pri_table[n].pri[0] = raw[n * DARWIN_COLL_WEIGHTS];
+		TMP->__char_pri_table[n].pri[1] =
+		    raw[n * DARWIN_COLL_WEIGHTS + 1];
+	}
+	vp = (void *)(TMP + 1);
+	if (info.subst_count[0] > 0) {
+		TMP->__substitute_table[0] = vp;
+		for (z = 0; z < info.subst_count[0]; z++) {
+			i = z * (1 + DARWIN_COLLATE_STR_LEN);
+			TMP->__substitute_table[0][z].val = sub[i];
+			for (n = 0; n < STR_LEN; n++)
+				TMP->__substitute_table[0][z].str[n] = sub[i + 1 + n];
+		}
+		vp = (char *)vp + info.subst_count[0] *
+		    sizeof(struct __collate_st_subst);
+	} else
+		TMP->__substitute_table[0] = NULL;
+	if (info.directive_count > 1 && info.subst_count[1] > 0) {
+		TMP->__substitute_table[1] = vp;
+		for (z = 0; z < info.subst_count[1]; z++) {
+			i = (info.subst_count[0] + z) *
+			    (1 + DARWIN_COLLATE_STR_LEN);
+			TMP->__substitute_table[1][z].val = sub[i];
+			for (n = 0; n < STR_LEN; n++)
+				TMP->__substitute_table[1][z].str[n] = sub[i + 1 + n];
+		}
+		vp = (char *)vp + info.subst_count[1] *
+		    sizeof(struct __collate_st_subst);
+	} else
+		TMP->__substitute_table[1] = NULL;
+	if (info.chain_count > 0) {
+		TMP->__chain_pri_table = vp;
+		for (z = 0; z < info.chain_count; z++) {
+			i = z * (DARWIN_COLLATE_STR_LEN + DARWIN_COLL_WEIGHTS);
+			for (n = 0; n < STR_LEN; n++)
+				TMP->__chain_pri_table[z].str[n] = chain[i + n];
+			TMP->__chain_pri_table[z].pri[0] =
+			    chain[i + DARWIN_COLLATE_STR_LEN];
+			TMP->__chain_pri_table[z].pri[1] =
+			    chain[i + DARWIN_COLLATE_STR_LEN + 1];
+		}
+		vp = (char *)vp + info.chain_count *
+		    sizeof(struct __collate_st_chain_pri);
+	} else
+		TMP->__chain_pri_table = NULL;
+	if (info.large_count > 0) {
+		TMP->__large_char_pri_table = vp;
+		for (z = 0; z < info.large_count; z++) {
+			i = z * (1 + DARWIN_COLL_WEIGHTS);
+			TMP->__large_char_pri_table[z].val = large[i];
+			TMP->__large_char_pri_table[z].pri.pri[0] = large[i + 1];
+			TMP->__large_char_pri_table[z].pri.pri[1] = large[i + 2];
+		}
+	} else
+		TMP->__large_char_pri_table = NULL;
+
+	(void)memset(&TMP->__info, 0, sizeof(TMP->__info));
+	TMP->__info.directive_count = 2;
+	TMP->__info.chain_max_len = info.chain_max_len;
+	for (z = 0; z < 2; z++) {
+		TMP->__info.directive[z] = info.directive[z];
+		TMP->__info.undef_pri[z] = info.undef_pri[z];
+		TMP->__info.subst_count[z] = info.subst_count[z];
+	}
+	TMP->__info.chain_count = info.chain_count;
+	TMP->__info.large_pri_count = info.large_count;
+	(void)strcpy(TMP->__encoding, encoding);
+
+	free(raw); free(sub); free(chain); free(large);
+	XL_RELEASE(cache);
+	cache = TMP;
+	XL_RELEASE(loc->__lc_collate);
+	loc->__lc_collate = cache;
+	loc->__collate_substitute_nontrivial =
+	    (info.subst_count[0] > 0 || info.subst_count[1] > 0);
+	loc->__collate_load_error = 0;
+	if (loc == &__global_locale)
+		__collate_load_error = 0;
+	return (_LDP_LOADED);
+#undef DARWIN_FAIL
+}
+
 __private_extern__ int
 __collate_load_tables(const char *encoding, locale_t loc)
 {
@@ -126,6 +320,12 @@ __collate_load_tables(const char *encoding, locale_t loc)
 		(void)fclose(fp);
 		errno = saverr;
 		return (_LDP_ERROR);
+	}
+	/* Apple's newer LC_COLLATE files use a 12-byte "DARWIN 1.0\n" tag.
+	 * The loader re-reads the tag itself, so rewind after the 10-byte peek. */
+	if (strncmp(strbuf, "DARWIN ", 7) == 0) {
+		rewind(fp);
+		return (__collate_load_tables_darwin(encoding, loc, fp));
 	}
 	chains = -1;
 	if (strcmp(strbuf, COLLATE_VERSION1_1A) == 0)
