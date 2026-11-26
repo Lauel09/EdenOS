@@ -146,6 +146,11 @@ listed above. No Apple code, assembly or decompiler text is reproduced. Evidence
 **H** = SDK or public header. Each row below is new in s9 and supersedes the matching §4/§5
 row.
 
+Caveat on error values: status `0x10000003` appeared in one probe run for several unrelated
+functions after repeated calls on the same WindowServer connection; it is an observed value,
+not a per-function error constant. Argument counts, widths and register classes do not depend
+on that run and are the primary evidence in the tables.
+
 ### 6.1 §4 rows settled
 
 | Function (s9) | Settled signature / fact | Evidence |
