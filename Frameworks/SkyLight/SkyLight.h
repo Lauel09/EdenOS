@@ -1,6 +1,10 @@
 /*
  * SkyLight.framework -- SLS boundary for ravynOS.
  *
+ * Signatures corrected per the clean-room spec: Clean-room implementation
+ * from Docs/specs/skylight-abi-audit.md (interoperability, Indian Copyright
+ * Act s52(1)(ab)); no Apple code.
+ *
  * Clean room: this file declares only symbol names and ABI types observed
  * from the host SDK (.tbd export lists, dyld_info -exports symbol names,
  * public headers and Apple documentation).  No Apple binary was disassembled.
@@ -13,6 +17,7 @@
 #define _SKYLIGHT_H_
 
 #include <sys/types.h>
+#include <stdbool.h>
 #include <CoreGraphics/CGGeometry.h>
 
 /* ABI types -- CGError is int32_t (plain int on this target), matching
@@ -21,7 +26,7 @@
 typedef int SLSError;
 typedef int CGSConnectionID;
 typedef unsigned int CGSWindowID;
-typedef unsigned int CGSSpaceID;
+typedef unsigned long long CGSSpaceID;   /* spec 2: space IDs are 64-bit */
 
 typedef int CGSWindowOrderingMode;
 enum {
@@ -46,22 +51,28 @@ extern "C" {
  * the CGS aliases via Frameworks/CoreGraphics/CGSSymbols.c). */
 CGSConnectionID SLSMainConnectionID(void);
 CGSConnectionID SLSDefaultConnectionForThread(void);
-int SLSNewConnection(const void *properties, CGSConnectionID *outConnection);
+/* spec 2: the first argument is an int that callers pass as 0. */
+int SLSNewConnection(int zero, CGSConnectionID *outConnection);
+/* spec 2: functions, not data (SkyLight exports __SLSDefaultConnection; CoreGraphics
+ * exports __CGSDefaultConnection). */
+CGSConnectionID _SLSDefaultConnection(void);
 int SLSReleaseConnection(CGSConnectionID cid);
 
 /* Window core (implemented over the existing rpc.h wire format) */
-int SLSGetOnScreenWindowList(CGSConnectionID cid, int workspace, int maxCount,
-                             CGSWindowID *list, int *count);
+/* spec 1: targetCID filters by owning connection: 0 = all connections,
+ * a connection id = only its windows (-1 matches none). */
+int SLSGetOnScreenWindowList(CGSConnectionID cid, CGSConnectionID targetCID,
+                             int maxCount, CGSWindowID *list, int *outCount);
 int SLSGetWindowLevel(CGSConnectionID cid, CGSWindowID wid, int *level);
 int SLSSetWindowLevel(CGSConnectionID cid, CGSWindowID wid, int level);
 int SLSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, void *bounds);
-int SLSMoveWindow(CGSConnectionID cid, CGSWindowID wid, double x, double y);
+int SLSMoveWindow(CGSConnectionID cid, CGSWindowID wid, const CGPoint *origin);
 int SLSOrderWindow(CGSConnectionID cid, CGSWindowID wid,
                    CGSWindowOrderingMode place, CGSWindowID otherWid);
 int SLSGetWindowOwner(CGSConnectionID cid, CGSWindowID wid,
                       CGSConnectionID *owner);
 int SLSGetWindowAlpha(CGSConnectionID cid, CGSWindowID wid, float *alpha);
-int SLSGetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, float *opacity);
+int SLSGetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, bool *outIsOpaque);
 int SLSGetWindowDepth(CGSConnectionID cid, CGSWindowID wid, int *depth);
 int SLSDefaultKeyboardID(void);
 
@@ -81,8 +92,7 @@ int SLSClearWindowTags(CGSConnectionID cid, CGSWindowID wid,
                        const unsigned long long *tags, unsigned int mask);
 /* Apple: CGSSetWindowShadowAndRimParameters. */
 int SLSSetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
-        double style, double alpha, double xOff, double yOff, double blur,
-        unsigned int options);
+        CGFloat stdDev, CGFloat density, int offsetX, int offsetY, int flags);
 /* Apple: CGSCopyWindowProperty / CGSSetWindowProperty. */
 int SLSCopyWindowProperty(CGSConnectionID cid, CGSWindowID wid,
                           const void *key, void **value);
@@ -91,25 +101,30 @@ int SLSSetWindowProperty(CGSConnectionID cid, CGSWindowID wid,
 int SLSGetScreenRectForWindow(CGSConnectionID cid, CGSWindowID wid, void *rect);
 /* Apple: CGSSetWindowAlpha / CGSSetWindowOpacity (host: 0 for wid 0). */
 int SLSSetWindowAlpha(CGSConnectionID cid, CGSWindowID wid, float alpha);
-int SLSSetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, float opacity);
+int SLSSetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, bool isOpaque);
 /* Apple: sharing/resolution/autofill. */
 int SLSGetWindowSharingState(CGSConnectionID cid, CGSWindowID wid, int *state);
 int SLSSetWindowSharingState(CGSConnectionID cid, CGSWindowID wid, int state);
-int SLSGetWindowResolution(CGSConnectionID cid, CGSWindowID wid, int *res);
-int SLSSetWindowResolution(CGSConnectionID cid, CGSWindowID wid, int res);
+int SLSGetWindowResolution(CGSConnectionID cid, CGSWindowID wid, double *outResolution);
+int SLSSetWindowResolution(CGSConnectionID cid, CGSWindowID wid, double resolution);
 int SLSSetWindowAutofill(CGSConnectionID cid, CGSWindowID wid, int autofill);
 /* Apple: window queries (host probe values in X2-sig-probe.c). */
 int SLSGetWindowMouseLocation(CGSConnectionID cid, CGSWindowID wid, void *point);
-int SLSGetWindowSubLevel(CGSConnectionID cid, CGSWindowID wid, int *level);
+/* spec 2: the sub-level is the return value. */
+int SLSGetWindowSubLevel(CGSConnectionID cid, CGSWindowID wid);
 int SLSSetWindowSubLevel(CGSConnectionID cid, CGSWindowID wid, int level);
-int SLSGetWindowGeometry(CGSConnectionID cid, CGSWindowID wid, void *geometry);
+/* spec 2: at least (bounds, 4-byte out); the 4th value is not identified. */
+int SLSGetWindowGeometry(CGSConnectionID cid, CGSWindowID wid, CGRect *outBounds,
+                         int *out2);
 int SLSGetWindowFlushSeed(CGSConnectionID cid, CGSWindowID wid,
                           unsigned int *seed);
 int SLSGetWindowSize(CGSConnectionID cid, CGSWindowID wid, void *size);
 int SLSGetWindowEventMask(CGSConnectionID cid, CGSWindowID wid, int *mask);
 int SLSReleaseWindow(CGSConnectionID cid, CGSWindowID wid);
-int SLSGetWindowList(CGSConnectionID cid, int maxCount, void *list, int *count);
-int SLSGetOnScreenWindowCount(CGSConnectionID cid, void *workspaces, int *count);
+int SLSGetWindowList(CGSConnectionID cid, CGSConnectionID targetCID, int maxCount,
+                     CGSWindowID *list, int *outCount);
+int SLSGetOnScreenWindowCount(CGSConnectionID cid, CGSConnectionID targetCID,
+                              int *outCount);
 int SLSGetWindowType(CGSConnectionID cid, CGSWindowID wid, int *type);
 int SLSGetZoomParameters(CGSConnectionID cid, CGSWindowID wid, void *params);
 /* Apple: display list family (public CGGet*DisplayList shapes). */
@@ -161,7 +176,6 @@ int SLSReleaseRegionEnumerator(CGSRegionEnumeratorRef enumerator);
  * have keys id64/uuid/type/ManagedSpaceID.  Symbol names: CoreGraphics.tbd
  * and SkyLight exports (names only -- no binary was disassembled). */
 unsigned long long SLSGetActiveSpace(CGSConnectionID cid);
-void *SLSSpaceCopySpaces(CGSConnectionID cid, unsigned int mask);
 unsigned long long SLSManagedDisplayGetCurrentSpace(CGSConnectionID cid, const void *display);
 void *SLSCopyManagedDisplaySpaces(CGSConnectionID cid);
 
@@ -189,10 +203,6 @@ unsigned int SLMainDisplayID(void);
 unsigned int SLDisplayIDToOpenGLDisplayMask(unsigned int display);
 CGSize SLDisplayScreenSize(unsigned int display);
 
-/* Data symbols (host SkyLight binary). */
-extern CGSConnectionID _SLSDefaultConnection;
-extern CGSConnectionID _CGSDefaultConnection;
-
 #ifdef __cplusplus
 }
 #endif
@@ -204,28 +214,33 @@ extern CGSConnectionID _CGSDefaultConnection;
 int SLSBoundsEqualToBounds(CGRect a, CGRect b);
 CGRect SLSBoundsIntersection(CGRect a, CGRect b);
 CGRect SLSBoundsUnion(CGRect a, CGRect b);
-int SLSAreEventsCaptured(void);
-int SLSAreEventsCapturedReturningMask(unsigned int *mask);
-int SLSCanCoalesceEvents(void);
-int SLSCoalesceEvents(void);
+int SLSAreEventsCaptured(CGSConnectionID cid, bool *outCaptured);
+int SLSAreEventsCapturedReturningMask(CGSConnectionID cid, bool *outCaptured,
+                                      unsigned int *outMask);
+/* spec 2: argument counts only (R); argument 1's type and both return types
+ * are not established.  Args 2 and 3 / 1 and 2 are event records. */
+int SLSCanCoalesceEvents(CGSConnectionID cid, const void *event1, const void *event2);
+int SLSCoalesceEvents(void *event1, void *event2);
 int SLSClearEvent(void *event);
 int SLSClearEventOfLength(void *event, size_t length);
-int SLSAssociateMouseAndMouseCursorPosition(int associated);
-int SLSGetCoalesceEventsMask(unsigned int *mask);
-int SLSGetBackgroundEventMask(unsigned int *mask);
+int SLSAssociateMouseAndMouseCursorPosition(CGSConnectionID cid, int associated);
+int SLSGetCoalesceEventsMask(CGSConnectionID cid, unsigned int *outMask);
+int SLSGetBackgroundEventMask(CGSConnectionID cid, int *outMask);
 int SLSGetEventTapTimeout(double *seconds);
-void SLSShowCursor(void);
-void SLSHideCursor(void);
-void SLSWarpCursorPosition(double x, double y);
-void SLSGetCurrentCursorLocation(CGPoint *point);
+int SLSShowCursor(CGSConnectionID cid);
+int SLSHideCursor(CGSConnectionID cid);
+/* spec 2: x and y are single-precision; the leading cid and CGError return
+ * follow the public headers. */
+int SLSWarpCursorPosition(CGSConnectionID cid, float x, float y);
+int SLSGetCurrentCursorLocation(CGSConnectionID cid, CGPoint *outPoint);
 int SLSGetCurrentMouseButtonState(int button, int *state);
 int SLSConnectionGetPID(CGSConnectionID cid, int *pid);
 int SLSConnectionGetPIDAndVersion(CGSConnectionID cid, int *pid, int *version);
 int SLSConnectionSetSpinning(CGSConnectionID cid, int spinning);
 int SLSConnectionBarrier(CGSConnectionID cid);
 int SLSConnectionGetHeldWindowRights(CGSConnectionID cid, int *count);
-int SLSGetWindowCount(CGSConnectionID cid, int *count);
-int SLSGetWindowAutofill(CGSConnectionID cid, CGSWindowID wid, int *autofill);
+int SLSGetWindowCount(CGSConnectionID cid, CGSConnectionID targetCID, int *outCount);
+int SLSGetWindowAutofill(CGSConnectionID cid, CGSWindowID wid, bool *outAutofill);
 int SLSGetWindowEventReceiver(CGSConnectionID cid, CGSWindowID wid, void *receiver);
 int SLSGetWindowPresenter(CGSConnectionID cid, CGSWindowID wid, void *presenter);
 int SLSGetWindowFrameBounds(CGSConnectionID cid, CGSWindowID wid, CGRect *bounds);
@@ -236,30 +251,38 @@ int SLSGetWindowResizeState(CGSConnectionID cid, CGSWindowID wid, int *state);
 int SLSGetWindowLayerContext(CGSConnectionID cid, CGSWindowID wid, void **context);
 int SLSGetWindowBackingStorePixelDimensionsHint(CGSConnectionID cid, CGSWindowID wid, CGSize *size);
 int SLSGetWindowBackingStoreOverrideResolution(CGSConnectionID cid, CGSWindowID wid, int *resolution);
+/* spec 2: five out-parameters of 4 bytes each; float vs int for the first
+ * two is not settled (spec 4). */
 int SLSGetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
-        double *style, double *alpha, double *xOff, double *yOff, double *blur,
-        unsigned int *options);
+        float *stdDev, float *density, int *offsetX, int *offsetY, int *flags);
 int SLSFlushWindow(CGSConnectionID cid, CGSWindowID wid);
 int SLSDisableUpdate(CGSConnectionID cid);
-void *SLSCopyWindowGroup(CGSConnectionID cid, CGSWindowID wid);
+/* spec 2: five arguments; arguments 3-5 are not identified. */
+void *SLSCopyWindowGroup(CGSConnectionID cid, CGSWindowID wid, long arg3,
+                         long arg4, long arg5);
 void *SLSCopySpaces(CGSConnectionID cid, unsigned int mask);
 void *SLSCopyManagedDisplays(CGSConnectionID cid);
-void *SLSCopyBestManagedDisplayForPoint(CGPoint point);
-void *SLSCopyBestManagedDisplayForRect(CGRect rect);
+/* spec 2: return the display UUID string. */
+void *SLSCopyBestManagedDisplayForPoint(CGSConnectionID cid, CGPoint point);
+void *SLSCopyBestManagedDisplayForRect(CGSConnectionID cid, CGRect rect);
 void *SLSCopyManagedDisplayForSpace(CGSConnectionID cid, unsigned long long space);
 void *SLSCopyManagedDisplayForWindow(CGSConnectionID cid, CGSWindowID wid);
-void *SLSCopyDisplayUUID(unsigned int display);
-CGRect SLSGetDisplayBounds(unsigned int display);
+/* spec 2: CGError (did, CFUUIDRef *out); *out is cleared first. */
+int SLSCopyDisplayUUID(unsigned int display, void **outUUID);
+int SLSGetDisplayBounds(unsigned int display, CGRect *outRect);
 int SLSGetDisplayBrightness(unsigned int display, float *brightness);
 int SLSGetDisplayDepth(unsigned int display, int *depth);
-int SLSGetDisplayRowBytes(unsigned int display);
+int SLSGetDisplayRowBytes(unsigned int display, int *outRowBytes);
 int SLSGetDisplayOpenGLDisplayMask(unsigned int display);
-int SLSGetDisplayMaxOpenGLSurfaceSize(unsigned int display);
-int SLSGetDisplayMenubarHeight(unsigned int display);
-int SLSGetDebugOptions(void);
+/* spec 2 says 8 bytes (a double); a host probe shows a 16-byte write of two
+ * doubles (16384.0, 16384.0), i.e. a CGSize. */
+int SLSGetDisplayMaxOpenGLSurfaceSize(unsigned int display, CGSize *outSize);
+int SLSGetDisplayMenubarHeight(unsigned int display, unsigned int *outHeight);
+int SLSGetDebugOptions(int *outOptions);
 int SLSGetDenyWindowServerConnections(void);
 int SLSGetAppearanceThemeSwitchesAutomatically(void);
-int SLSGetActiveMenuBarDrawingStyle(void);
-int SLSGetMenuBarAutohideEnabled(void);
-int SLSGetGlobalHotKeyOperatingMode(void);
+int SLSGetActiveMenuBarDrawingStyle(CGSConnectionID cid, int *outStyle);
+/* spec 2: the host writes one byte. */
+int SLSGetMenuBarAutohideEnabled(CGSConnectionID cid, bool *outEnabled);
+int SLSGetGlobalHotKeyOperatingMode(CGSConnectionID cid, int *outMode);
 void *SLSGetLoginName(void);
