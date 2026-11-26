@@ -88,6 +88,20 @@ static BOOL z1_is_numpad_evdev(uint32_t evdev) {
     return (evdev >= 0x4f && evdev <= 0x61);
 }
 
+/* The guest i8042 driver reports the raw E0 scancode for the arrow keys,
+ * not Linux's KEY_UP/DOWN/LEFT/RIGHT evdev codes.  XKB keycodes are evdev+8,
+ * so normalise before indexing the compiled-in keymap (Apple: HIToolbox
+ * kVK_* are physical and stay in w2_evdev_to_kvk). */
+static uint32_t z1_xkb_evdev(uint32_t evdev) {
+    switch(evdev) {
+        case 0xc8: return 0x67; /* E0 48 -> KEY_UP */
+        case 0xd0: return 0x6c; /* E0 50 -> KEY_DOWN */
+        case 0xcb: return 0x69; /* E0 4B -> KEY_LEFT */
+        case 0xcd: return 0x6a; /* E0 4D -> KEY_RIGHT */
+        default:   return evdev;
+    }
+}
+
 /*
  * C9: keycode -> keysym/UTF-8 now comes from the real, vendored libxkbcommon
  * (1.6.0, MIT) instead of a private evdev->character table.  The compiled-in
@@ -304,7 +318,7 @@ static size_t c9_key_utf8(struct xkb_state *state,
             if(state == LIBINPUT_KEY_STATE_RELEASED)
                 [self stopRepeatForEvdev:evdev];
 
-            uint32_t keycode = evdev + 8; // evdev -> XKB keycode offset
+            uint32_t keycode = z1_xkb_evdev(evdev) + 8; // evdev -> XKB keycode
             BOOL pressed = (state == LIBINPUT_KEY_STATE_PRESSED);
 
             /* C9: real xkbcommon resolves keysyms, characters and modifiers.
@@ -313,10 +327,11 @@ static size_t c9_key_utf8(struct xkb_state *state,
             [self updateModifiersForEvdev:evdev pressed:pressed];
             enum xkb_key_direction dir = pressed ? XKB_KEY_DOWN : XKB_KEY_UP;
             xkb_state_update_key(xkb_state, keycode, dir);
-            /* charactersIgnoringModifiers must keep the base glyph: never
-             * feed modifier keys into the unmodified state (otherwise Shift
-             * itself would change it to 'A', unlike Apple's NSEvent). */
-            if(!z1_is_modifier_evdev(evdev))
+            /* NSEvent.charactersIgnoringModifiers ignores Option/Cmd/Ctrl
+             * and Caps Lock but NOT Shift (Apple docs and host probe:
+             * Shift+a -> "A", Shift+1 -> "!").  Keep Shift in the
+             * unmodified state; leave the other modifiers out. */
+            if(!z1_is_modifier_evdev(evdev) || evdev == 0x2a || evdev == 0x36)
                 xkb_state_update_key(xkb_state_unmodified, keycode, dir);
 
             xkb_keysym_t sym = xkb_state_key_get_one_sym(xkb_state, keycode);
@@ -335,6 +350,12 @@ static size_t c9_key_utf8(struct xkb_state *state,
              * (SDK NSEvent.h; host probe 0x200000). */
             if(z1_is_numpad_evdev(evdev))
                 me.mods |= NSNumericPadKeyMask;
+            /* Apple sets NSEventModifierFlagFunction (0x800000) on arrow and
+             * function-key events (host probe: Up/F1 both carry it).  The
+             * F7xx unichar mapping is exactly translateKeySym's non-zero
+             * result, so reuse that test. */
+            if(translateKeySym(sym) != 0)
+                me.mods |= NSFunctionKeyMask;
             __atomic_store_n(&currentMods, (uint32_t)me.mods, __ATOMIC_RELAXED);
             /* Z1 gate marker: the modifier flags and kVK code that go into
              * the NSEvent.  Repeats log the same line with repeat=1. */
@@ -357,7 +378,10 @@ static size_t c9_key_utf8(struct xkb_state *state,
              * charactersIgnoringModifiers: the modifier-free state (Apple
              * suppresses Option/Cmd/Ctrl; host probe shows the base glyph). */
             char buf[8] = {0}, igbuf[8] = {0};
-            c9_key_utf8(xkb_state, xkbCompose, keycode, buf, sizeof(buf));
+            /* Only a key PRESS feeds dead-key composition: a key release
+             * (or an autorepeat snapshot) must not advance compose state. */
+            c9_key_utf8(xkb_state, pressed ? xkbCompose : NULL,
+                        keycode, buf, sizeof(buf));
             c9_key_utf8(xkb_state_unmodified, NULL, keycode, igbuf,
                         sizeof(igbuf));
             memcpy(me.chars, buf, sizeof(me.chars));
