@@ -528,13 +528,27 @@ NSString *const NSCustomColorSpace = @"NSCustomColorSpace";
 +(NSColor *)colorWithColorSpace:(NSColorSpace *)space components:(const CGFloat *)components count:(NSInteger)count {
     if (space == nil || components == NULL || count < 1)
         return nil;
-    if ([space colorSpaceModel] == NSColorSpaceModelGray)
-        return [NSColor colorWithGenericGamma22White:components[0]
-                                               alpha:(count > 1 ? components[1] : 1.0)];
-    if (count >= 3)
-        return [NSColor colorWithSRGBRed:components[0] green:components[1]
-                                    blue:components[2] alpha:(count > 3 ? components[3] : 1.0)];
-    return nil;
+    CGFloat alpha = (count > 3) ? components[3] : 1.0;
+    NSInteger kind = [space _d2Kind];
+
+    if ([space colorSpaceModel] == NSColorSpaceModelGray) {
+        CGFloat white = components[0];
+        if (kind == D2SpaceDeviceGray)
+            return [NSColor colorWithDeviceWhite:white alpha:alpha];
+        if (kind == D2SpaceGenericGray)
+            return [NSColor colorWithCalibratedWhite:white alpha:alpha];
+        return [NSColor colorWithGenericGamma22White:white alpha:alpha];
+    }
+    if (count < 3)
+        return nil;
+    if (kind == D2SpaceDeviceRGB)
+        return [NSColor colorWithDeviceRed:components[0] green:components[1]
+                                      blue:components[2] alpha:alpha];
+    if (kind == D2SpaceGenericRGB)
+        return [NSColor colorWithCalibratedRed:components[0] green:components[1]
+                                          blue:components[2] alpha:alpha];
+    return [NSColor colorWithSRGBRed:components[0] green:components[1]
+                                blue:components[2] alpha:alpha];
 }
 
 /* Apple: named/system colors come from the System/Basic/Web .clr catalogs
@@ -693,6 +707,8 @@ static void releasePatternInfo(void *info){
    }
    if(dstKind==D2SpaceDeviceRGB)
       return [NSColor colorWithDeviceRed:r green:g blue:b alpha:alpha];
+   if(dstKind==D2SpaceGenericRGB)
+      return [NSColor colorWithCalibratedRed:r green:g blue:b alpha:alpha];
    return [NSColor colorWithSRGBRed:r green:g blue:b alpha:alpha];
 }
 
