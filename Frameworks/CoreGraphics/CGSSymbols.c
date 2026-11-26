@@ -90,13 +90,13 @@ extern int SLSGetWindowSubLevel(CGSConnectionID, CGSWindowID);
 extern int SLSSetWindowSubLevel(CGSConnectionID, CGSWindowID, int);
 extern int SLSGetWindowGeometry(CGSConnectionID, CGSWindowID, CGRect *, int *);
 extern int SLSGetWindowFlushSeed(CGSConnectionID, CGSWindowID, unsigned int *);
-extern int SLSGetWindowSize(CGSConnectionID, CGSWindowID, void *);
+extern CGSize SLSGetWindowSize(CGSConnectionID);  /* spec 6.1 */
 extern int SLSGetWindowEventMask(CGSConnectionID, CGSWindowID, int *);
 extern int SLSReleaseWindow(CGSConnectionID, CGSWindowID);
 extern int SLSGetWindowList(CGSConnectionID, CGSConnectionID, int, CGSWindowID *, int *);
 extern int SLSGetOnScreenWindowCount(CGSConnectionID, CGSConnectionID, int *);
 extern int SLSGetWindowType(CGSConnectionID, CGSWindowID, int *);
-extern int SLSGetZoomParameters(CGSConnectionID, CGSWindowID, void *);
+extern int SLSGetZoomParameters(CGSConnectionID, double *, double *, bool *);
 extern int SLSGetDisplayList(unsigned int, void *, unsigned int *);
 extern int SLSGetActiveDisplayList(unsigned int, void *, unsigned int *);
 extern int SLSGetOnlineDisplayList(unsigned int, void *, unsigned int *);
@@ -144,8 +144,7 @@ int CGSGetWindowGeometry(CGSConnectionID c, CGSWindowID w, CGRect *g, int *o)
 { return SLSGetWindowGeometry(c, w, g, o); }
 int CGSGetWindowFlushSeed(CGSConnectionID c, CGSWindowID w, unsigned int *s)
 { return SLSGetWindowFlushSeed(c, w, s); }
-int CGSGetWindowSize(CGSConnectionID c, CGSWindowID w, void *s)
-{ return SLSGetWindowSize(c, w, s); }
+CGSize CGSGetWindowSize(CGSConnectionID c) { return SLSGetWindowSize(c); }
 int CGSGetWindowEventMask(CGSConnectionID c, CGSWindowID w, int *m)
 { return SLSGetWindowEventMask(c, w, m); }
 int CGSReleaseWindow(CGSConnectionID c, CGSWindowID w)
@@ -156,8 +155,8 @@ int CGSGetOnScreenWindowCount(CGSConnectionID c, CGSConnectionID t, int *n)
 { return SLSGetOnScreenWindowCount(c, t, n); }
 int CGSGetWindowType(CGSConnectionID c, CGSWindowID w, int *t)
 { return SLSGetWindowType(c, w, t); }
-int CGSGetZoomParameters(CGSConnectionID c, CGSWindowID w, void *p)
-{ return SLSGetZoomParameters(c, w, p); }
+int CGSGetZoomParameters(CGSConnectionID c, double *xy, double *s, bool *f)
+{ return SLSGetZoomParameters(c, xy, s, f); }
 int CGSGetDisplayList(unsigned int m, void *l, unsigned int *n)
 { return SLSGetDisplayList(m, l, n); }
 int CGSGetActiveDisplayList(unsigned int m, void *l, unsigned int *n)
@@ -251,15 +250,17 @@ void *CGSCopyManagedDisplaySpaces(CGSConnectionID c)
  * implementations in SkyLight, matching CoreGraphics' re-export ABI. */
 extern CGSConnectionID SLSDefaultConnectionForThread(void);
 extern int SLSGetWindowAccelerationCapability(CGSConnectionID, CGSWindowID, int *);
-extern int SLSGetWindowAutofill(CGSConnectionID, CGSWindowID, bool *);
+extern void SLSGetWindowAutofill(CGSConnectionID, CGSWindowID, bool *);  /* spec 6.1 */
 extern int SLSGetWindowCount(CGSConnectionID, CGSConnectionID, int *);
 extern int SLSGetWindowEventReceiver(CGSConnectionID, CGSWindowID, void *);
-extern int SLSGetWindowListWithTags(CGSConnectionID, int, int, CGSWindowID *, int *);
+extern int SLSGetWindowListWithTags(CGSConnectionID, CGSConnectionID, int,
+        CGSWindowID *, int, int, unsigned long long *, unsigned long long *, int);
 extern int SLSGetWindowPresenter(CGSConnectionID, CGSWindowID, void *);
-extern int SLSGetWindowResizeState(CGSConnectionID, CGSWindowID, int *);
+extern int SLSGetWindowResizeState(void);  /* spec 6.1: no arguments */
+extern void *SLSGetWindowLayerContext(CGSConnectionID, CGSWindowID);
 extern int SLSGetWindowBackingStoreOverrideResolution(CGSConnectionID, CGSWindowID, int *);
 extern int SLSGetWindowShadowAndRimParameters(CGSConnectionID, CGSWindowID,
-        float *, float *, int *, int *, int *);
+        int *, int *, int *, int *, int *);  /* spec 6.1: five 32-bit outs */
 extern CGSConnectionID _SLSDefaultConnection(void);
 
 CGSConnectionID CGSDefaultConnection(void) { return SLSMainConnectionID(); }
@@ -271,18 +272,21 @@ int CGSGetWindowBackingStoreOverrideResolution(CGSConnectionID c, CGSWindowID w,
 { return SLSGetWindowBackingStoreOverrideResolution(c, w, v); }
 int CGSGetWindowAccelerationCapability(CGSConnectionID c, CGSWindowID w, int *v)
 { return SLSGetWindowAccelerationCapability(c, w, v); }
-int CGSGetWindowAutofill(CGSConnectionID c, CGSWindowID w, bool *v)
-{ return SLSGetWindowAutofill(c, w, v); }
+void CGSGetWindowAutofill(CGSConnectionID c, CGSWindowID w, bool *v)
+{ SLSGetWindowAutofill(c, w, v); }
 int CGSGetWindowCount(CGSConnectionID c, CGSConnectionID t, int *v)
 { return SLSGetWindowCount(c, t, v); }
 int CGSGetWindowEventReceiver(CGSConnectionID c, CGSWindowID w, void *v)
 { return SLSGetWindowEventReceiver(c, w, v); }
-int CGSGetWindowListWithTags(CGSConnectionID c, int ws, int max, CGSWindowID *l, int *n)
-{ return SLSGetWindowListWithTags(c, ws, max, l, n); }
+int CGSGetWindowListWithTags(CGSConnectionID c, CGSConnectionID t, int max,
+        CGSWindowID *l, int ws, int opt, unsigned long long *ot,
+        unsigned long long *ot2, int size)
+{ return SLSGetWindowListWithTags(c, t, max, l, ws, opt, ot, ot2, size); }
 int CGSGetWindowPresenter(CGSConnectionID c, CGSWindowID w, void *v)
 { return SLSGetWindowPresenter(c, w, v); }
-int CGSGetWindowResizeState(CGSConnectionID c, CGSWindowID w, int *v)
-{ return SLSGetWindowResizeState(c, w, v); }
+int CGSGetWindowResizeState(void) { return SLSGetWindowResizeState(); }
+void *CGSGetWindowLayerContext(CGSConnectionID c, CGSWindowID w)
+{ return SLSGetWindowLayerContext(c, w); }
 int CGSGetWindowShadowAndRimParameters(CGSConnectionID c, CGSWindowID w,
-        float *s, float *d, int *x, int *y, int *f)
+        int *s, int *d, int *x, int *y, int *f)
 { return SLSGetWindowShadowAndRimParameters(c, w, s, d, x, y, f); }
