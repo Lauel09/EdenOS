@@ -167,7 +167,7 @@ row.
 
 | Function (s9) | Settled signature / fact | Evidence |
 |---|---|---|
-| `SLSFlushWindow` | 7 argument registers, not 2: the window ID is argument 6; the first argument is a 16-byte by-value struct. The function is obsolete on the host (posts a one-time error) and returns CGError 1000 for an unmapped window, 0 for a mapped one. A 2-argument call crashes. Exact C types of the by-value argument are not fully settled; ravyn's 2-argument declaration is wrong. | R, P |
+| `SLSFlushWindow` | `CGError SLSFlushWindow(CGSConnectionID cid, CGSWindowID wid, CGSRegionRef region, CGRect flushRect)`: REA's entry-register use shows 3 integer arguments (connection ID, window ID, region pointer) and a 32-byte rectangle passed by value in FP registers d0–d3; the CGError result is 1000 for an unmapped window and 0 otherwise. The function is obsolete on the host and posts a one-time error. A 2-argument call crashes. Ravyn's 2-argument declaration is wrong. | R, P, H |
 | `SLDisplayBounds` | `CGRect SLDisplayBounds(CGDirectDisplayID did)`; host 0,0,1920,1080 = `CGDisplayBounds`. REA reports it as a thin wrapper over `SLSGetDisplayBounds(did, &rect)`; a by-value struct return is reported as void by the decompiler in some of these wrappers, so the return type is taken from the host probe. | R, P, H |
 | `SLMainDisplayID` | `CGDirectDisplayID SLMainDisplayID(void)`; host 1 = `CGMainDisplayID`. | R, P, H |
 | `SLDisplayPixelsWide`, `SLDisplayPixelsHigh` | `size_t (CGDirectDisplayID)`; host 1920 / 1080 = the CG functions. Both return the value directly. | R, P, H |
@@ -199,6 +199,9 @@ row.
   published. Evidence: R, P.
 - `SLSGetWindowShadowAndRimParameters` field mapping is settled by the REA reply-field layout
   (see §6.1); the earlier "not settled" note is superseded.
-- Still open: the exact C types of the 16-byte by-value argument to `SLSFlushWindow`, and the
-  meaning of the values returned by `SLSGetWindowShadowAndRimParameters` (the host server did
-  not round-trip four of the five values set by the probe). These are not guessed here.
+- `SLSFlushWindow`'s by-value argument is settled as a 32-byte CGRect in FP registers d0–d3
+  (see §6.2); the earlier "7 opaque arguments" note is superseded.
+- Still open: the meaning of the values returned by
+  `SLSGetWindowShadowAndRimParameters` (the host server did not round-trip four of the five
+  values set by the probe) and the exact argument names of `SLSGetZoomParameters`. These are
+  not guessed here.
