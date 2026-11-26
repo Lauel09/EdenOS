@@ -707,7 +707,10 @@ struct EFI_FILE_PROTOCOL {
     EFI_STATUS (EFIAPI *Delete)(EFI_FILE *This);
     EFI_STATUS (EFIAPI *Read)(EFI_FILE *This, UINTN *BufferSize, void *Buffer);
     EFI_STATUS (EFIAPI *Write)(EFI_FILE *This, UINTN *BufferSize, const void *Buffer);
-    /* GetPosition/SetPosition/GetInfo/SetInfo/Flush follow; unused here. */
+    /* UEFI 2.x EFI_FILE_PROTOCOL member order (spec 13.5).  GetInfo/SetInfo/
+     * Flush follow and are unused here. */
+    EFI_STATUS (EFIAPI *GetPosition)(EFI_FILE *This, UINT64 *Position);
+    EFI_STATUS (EFIAPI *SetPosition)(EFI_FILE *This, UINT64 Position);
 };
 
 struct EFI_SIMPLE_FILE_SYSTEM_PROTOCOL {
@@ -992,6 +995,142 @@ static EFI_STATUS efi_read_rel_file(EFI_BOOT_SERVICES *bs, EFI_FILE *base_dir,
     *out_size = total;
     *out_pages = cap >> EFI_PAGE_SHIFT;
     return EFI_SUCCESS;
+}
+
+/* Booter RAM disk (laptop profile: root file system loaded by the firmware
+ * from a USB stick, so the kernel needs no storage driver).
+ *
+ * IOFindBSDRoot() (IOKitBSDInit.cpp:489-499) turns the /chosen/memory-map
+ * "RAMDisk" property, two uintptr_t {physical base, byte size}, into
+ * /dev/md0 and `rd=md0` roots on it.  It maps the base with
+ * ml_static_ptovirt() (machine_routines.c:128-132: paddr | VM_MIN_KERNEL_
+ * ADDRESS), which is only valid inside the booter region [kaddr,
+ * kaddr+ksize) that Idle_PTs_init() maps, the same region the kexts and boot
+ * data live in.  So \ravyn\root.img is read here into a high staging buffer
+ * and placed in that region by stage_boot_data_window(); xnu_copy_kernel()
+ * copies it after ExitBootServices, exactly like the booter kexts. */
+#define RAVYN_RAMDISK_PATH    L"ravyn\\root.img"
+#define RAVYN_RAMDISK_CHUNK   (32u << 20)
+
+static UINT8 *gRamdiskStage = 0;
+static UINTN gRamdiskStagePages = 0;
+static UINT64 gRamdiskSize = 0;
+static UINT64 gRamdiskPhys = 0;          /* destination in the booter region */
+
+/* Staging buffer above the booter-region ceiling, so it can never collide
+ * with the window stage_boot_data_window() searches.  Falls back to any
+ * pages; the window search also steps over the buffer. */
+static EFI_PHYSICAL_ADDRESS alloc_high_stage(EFI_BOOT_SERVICES *bs, UINTN pages);
+
+static void stage_ramdisk(EFI_BOOT_SERVICES *bs, EFI_HANDLE dev_handle)
+{
+    static EFI_GUID sfs_guid = SIMPLE_FILE_SYSTEM_PROTOCOL_GUID;
+    EFI_SIMPLE_FILE_SYSTEM *fs = 0;
+    EFI_FILE *root = 0, *f = 0;
+    void *iface = 0;
+    UINT64 size = 0, done = 0, next_report = 0;
+    UINTN pages;
+    EFI_PHYSICAL_ADDRESS addr = 0;
+    EFI_STATUS stt;
+
+    gRamdiskStage = 0;
+    gRamdiskStagePages = 0;
+    gRamdiskSize = 0;
+    gRamdiskPhys = 0;
+    if (!dev_handle ||
+        EFI_ERROR(bs->HandleProtocol(dev_handle, &sfs_guid, &iface))) {
+        return;
+    }
+    fs = (EFI_SIMPLE_FILE_SYSTEM *)iface;
+    if (EFI_ERROR(fs->OpenVolume(fs, &root))) {
+        return;
+    }
+    if (EFI_ERROR(root->Open(root, &f, (void *)RAVYN_RAMDISK_PATH, 1 /*READ*/, 0))) {
+        root->Close(root);
+        return;                          /* no RAM disk: normal disk boot */
+    }
+    /* SetPosition(0xFFFF...) moves to end of file (spec 13.5). */
+    if (EFI_ERROR(f->SetPosition(f, ~0ULL)) || EFI_ERROR(f->GetPosition(f, &size)) ||
+        EFI_ERROR(f->SetPosition(f, 0)) || size == 0 || (size & (EFI_PAGE_SIZE - 1)) != 0) {
+        loader_log(LOG_ERROR, "ramdisk: cannot size \\ravyn\\root.img (%llu bytes)", size);
+        goto out;
+    }
+    if (size >= XNU_BOOT_DATA_MAX_END) {
+        loader_log(LOG_ERROR, "ramdisk: %llu MiB cannot fit below the %llu MiB booter-region ceiling",
+                   size >> 20, (UINT64)XNU_BOOT_DATA_MAX_END >> 20);
+        goto out;
+    }
+    pages = (UINTN)(size >> EFI_PAGE_SHIFT);
+    addr = alloc_high_stage(bs, pages);
+    if (!addr) {
+        loader_log(LOG_ERROR, "ramdisk: cannot allocate %llu MiB staging buffer", size >> 20);
+        goto out;
+    }
+    loader_log(LOG_INFO, "ramdisk: reading %llu MiB to stage 0x%016llx", size >> 20, (UINT64)addr);
+    while (done < size) {
+        UINTN want = (size - done) > RAVYN_RAMDISK_CHUNK ?
+                     RAVYN_RAMDISK_CHUNK : (UINTN)(size - done);
+        UINTN got = want;
+        stt = f->Read(f, &got, (void *)(UINTN)(addr + done));
+        if (EFI_ERROR(stt) || got == 0) {
+            loader_log(LOG_ERROR, "ramdisk: read failed at %llu (status 0x%llx)",
+                       done, (UINT64)stt);
+            bs->FreePages(addr, pages);
+            goto out;
+        }
+        done += got;
+        if (done >= next_report) {
+            loader_log(LOG_INFO, "ramdisk: %llu/%llu MiB", done >> 20, size >> 20);
+            next_report += 128ULL << 20;
+        }
+    }
+    gRamdiskStage = (UINT8 *)(UINTN)addr;
+    gRamdiskStagePages = pages;
+    gRamdiskSize = size;
+    loader_log(LOG_INFO, "ramdisk: staged %llu MiB", size >> 20);
+out:
+    f->Close(f);
+    root->Close(root);
+}
+
+static EFI_PHYSICAL_ADDRESS alloc_high_stage(EFI_BOOT_SERVICES *bs, UINTN pages)
+{
+    UINTN mapsize = 0, descsize = 0, key = 0, off;
+    UINT32 descver = 0;
+    EFI_MEMORY_DESCRIPTOR *map = 0;
+    EFI_PHYSICAL_ADDRESS best = 0;
+    UINT64 need = (UINT64)pages << EFI_PAGE_SHIFT;
+
+    bs->GetMemoryMap(&mapsize, 0, &key, &descsize, &descver);
+    mapsize += 4 * descsize;
+    if (!EFI_ERROR(bs->AllocatePool(EfiLoaderData, mapsize, (void **)&map)) &&
+        !EFI_ERROR(bs->GetMemoryMap(&mapsize, map, &key, &descsize, &descver))) {
+        for (off = 0; off < mapsize; off += descsize) {
+            EFI_MEMORY_DESCRIPTOR *d = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)map + off);
+            UINT64 s0 = d->PhysicalStart, e0 = s0 + d->NumberOfPages * EFI_PAGE_SIZE;
+            if (d->Type != EfiConventionalMemory) {
+                continue;
+            }
+            if (s0 < XNU_BOOT_DATA_MAX_END) {
+                s0 = XNU_BOOT_DATA_MAX_END;
+            }
+            if (e0 > s0 && e0 - s0 >= need) {
+                best = s0;
+                break;
+            }
+        }
+    }
+    if (map) {
+        bs->FreePool(map);
+    }
+    if (best && !EFI_ERROR(bs->AllocatePages(AllocateAddress, EfiLoaderData, pages, &best))) {
+        return best;
+    }
+    best = 0;
+    if (!EFI_ERROR(bs->AllocatePages(AllocateAnyPages, EfiLoaderData, pages, &best))) {
+        return best;
+    }
+    return 0;
 }
 
 /* Read the whole file at `path` (relative to volume root) into pages below
@@ -1880,6 +2019,14 @@ void xnu_copy_kernel(void)
             *dst++ = *src++;
         }
     }
+    if (gRamdiskSize) {
+        volatile UINT64 *dst = (volatile UINT64 *)(UINTN)gRamdiskPhys;
+        const volatile UINT64 *src = (const volatile UINT64 *)(const void *)gRamdiskStage;
+        UINTN n = (UINTN)(gRamdiskSize / sizeof(UINT64));
+        while (n--) {
+            *dst++ = *src++;
+        }
+    }
     loader_log(LOG_INFO, "handoff: kernel segments copied");
 }
 
@@ -2219,6 +2366,7 @@ static int stage_boot_data_window(EFI_BOOT_SERVICES *bs, UINT64 kphys_base,
     for (i = 0; i < gStagedKextCount; i++) {
         total_window += gStagedKexts[i].blob_size;
     }
+    total_window += gRamdiskSize;        /* page multiple (stage_ramdisk) */
 
     if (EFI_ERROR(bs->AllocatePages(AllocateMaxAddress, EfiLoaderData,
                                     stage_pages, &stage_phys))) {
@@ -2266,6 +2414,13 @@ static int stage_boot_data_window(EFI_BOOT_SERVICES *bs, UINT64 kphys_base,
             ranges_overlap(cand, total_window,
                            gBootStackBase, BOOTKSTACK_SIZE)) {
             cand = (gBootStackBase + BOOTKSTACK_SIZE +
+                    (EFI_PAGE_SIZE - 1)) & ~(UINT64)(EFI_PAGE_SIZE - 1);
+            continue;
+        }
+        if (gRamdiskStage &&
+            ranges_overlap(cand, total_window, (UINT64)(UINTN)gRamdiskStage,
+                           gRamdiskSize)) {
+            cand = ((UINT64)(UINTN)gRamdiskStage + gRamdiskSize +
                     (EFI_PAGE_SIZE - 1)) & ~(UINT64)(EFI_PAGE_SIZE - 1);
             continue;
         }
@@ -2345,6 +2500,12 @@ static int stage_boot_data_window(EFI_BOOT_SERVICES *bs, UINT64 kphys_base,
                 hdr->bundlePathLength = gStagedKexts[i].path_len;
                 kcur += gStagedKexts[i].blob_size;
             }
+            if (gRamdiskSize) {
+                gRamdiskPhys = kcur;
+                kcur += gRamdiskSize;
+                loader_log(LOG_INFO, "ramdisk: booter region 0x%016llx-0x%016llx",
+                           gRamdiskPhys, kcur);
+            }
             gPostKernelEnd = kcur;
             return 1;
         }
@@ -2353,7 +2514,8 @@ static int stage_boot_data_window(EFI_BOOT_SERVICES *bs, UINT64 kphys_base,
 
     bs->FreePool(map);
     bs->FreePages(stage_phys, stage_pages);
-    loader_log(LOG_ERROR, "no reclaimable RAM window above kernel for boot data");
+    loader_log(LOG_ERROR, "no reclaimable RAM window above kernel for boot data (%llu MiB)",
+               total_window >> 20);
     return 0;
 }
 
@@ -2399,8 +2561,15 @@ static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
     WPROP_BYTES("random-seed", seed, sizeof(seed));
     /* memory-map: KLDBootstrap::readBooterExtensions (libsa/bootstrap.cpp:607)
      * reads "Driver-<hex>" _DeviceTreeBuffer entries here. */
-    WU32(1u + (UINT32)gStagedKextCount); WU32(0);
+    WU32(1u + (UINT32)gStagedKextCount + (gRamdiskSize ? 1u : 0u)); WU32(0);
     WPROP_STR("name", "memory-map");
+    if (gRamdiskSize) {
+        /* IOKitBSDInit.cpp:493-497 reads two uintptr_t: base, size. */
+        UINT64 rd[2];
+        rd[0] = gRamdiskPhys;
+        rd[1] = gRamdiskSize;
+        WPROP_BYTES("RAMDisk", rd, sizeof(rd));
+    }
     for (i = 0; i < gStagedKextCount; i++) {
         char drv_name[16];
         dt_memmap_entry_t dte;
@@ -2927,6 +3096,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
                              * copy in xnu_handoff replays all of them into
                              * [kaddr, kaddr+ksize). */
                             stage_booter_kexts(bs, li->DeviceHandle);
+                            stage_ramdisk(bs, li->DeviceHandle);
                             if (!build_device_tree(bs, st, kphys_base, kphys_size)) {
                                 loader_log(LOG_ERROR, "no device tree, not handing off");
                                 free_staged_kexts(bs);
