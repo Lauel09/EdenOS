@@ -6,46 +6,38 @@ gate index: `Docs/DarwinBoot.md`.
 Build XNU + Apple-faithful userland on the macOS host and boot ravynOS: multi-user
 boot to a login, then graphics.
 
-## Status (2026-11-23, after sprint 7 merge)
+## Status (2026-11-26, after sprint 8 merge)
 - **Build:** merged `bmake -j6 world` PASS; `run-tests.sh` ALL PASSED. After
   world also run `w4-build-skylight.sh`, `A8-build-cf.sh`, `w1-build-ws.sh`,
-  `w1-build-appkit.sh`, `bmake windowserver-app`, `A1-build-demo.sh`.
-- **Boot:** `-s` and multi-user login; floor PASS. Optional `--qcow2`
-  `--snapshot` boots never mutate the base image. `B4-phase-gate.sh` flags a
-  >20% regression (now 21 s to `BSD root:`, 26 s to `login:`). root.img holds
-  `System/Library/Colors` and `usr/share/man`.
-- **ObjC ABI:** libobjc `NSObject` is isa-only (8 bytes, = host); Foundation
-  no longer writes a CF header into plain objects; CF-bridged `NSCFString`
-  carries it in its own layout. Apple-clang `A1-cocoa-min4` (ARC and non-ARC)
-  runs. Foundation parity 71/71.
-- **Desktop/GUI:** cursor + desktop; A1-Demo menu bar and controls; Cmd+Q.
-  AppKit routes `NSScrollWheel` to views with SDK 10.7 scroll API; SLS cursor
-  hide/show/warp/location reach WS; background apps may hide the cursor (host).
-- **Userland:** `/usr/bin/tar` is Apple's libarchive 3.7.4 bsdtar
-  (`/usr/lib/libarchive.2.dylib`, 181 exports = SDK); `man` uses real mandoc
-  1.14.6. Parity table 38/38.
-- **Libsystem:** `confstr` DIR/TEMP/CACHE via Apple Libc dirhelper
-  (`/var/folders/XX/<hash>/{0,T,C}/`, 0700); export gap 4445; `os_log` real.
-- **Kernel/Services/Foundation:** unchanged from sprint 6 (FIFO, 538/539,
-  kqueue parity; launchd host/osversion, WatchPaths; binary keyed archives).
+  `w1-build-appkit.sh`, `bmake windowserver-app`, `A1-build-demo.sh`,
+  `X4-build-commoncrypto.sh` (`coord/s8/merge-build.sh`).
+- **Boot:** qcow2 + snapshot is the default (`--raw` opts out); savevm
+  checkpoints (`--checkpoint`/`--from-checkpoint`). Floor PASS incl. phase
+  gate (21 s to `BSD root:`, 26 s to `login:`).
+- **GUI:** **M5-3 real Cocoa app PASS** (standard NSColors = SDK fixed values).
+  AppKit loads `.clr` catalogs; scroll + cursor-over-window gates PASS.
+  SkyLight ABI matches Apple per `Docs/specs/skylight-abi-audit.md`.
+- **Libraries:** Apple Citrus `libiconv.2` (v7), `libxml2.2`, bzip2 1.0.8,
+  liblzma 5.4.3 (v6.3); libarchive links them (shims gone except
+  CommonCrypto). CommonCrypto clean-room: random, HMAC, PBKDF2, CCCrypt.
+  libquarantine: all 49 exports (clean-room spec). featureflags; dyld
+  `dyld_process_snapshot_*`. Export gap 4456 -> 4346.
+- **Foundation/locale:** `NSTemporaryDirectory` via confstr; parity 71/71.
+  `en_US.UTF-8` data staged (behaviour 4/21 fields = host).
 
-## Sprint 7 (merged 2026-11-23)
-B1–B5 all DONE despite a power cut mid-sprint (B1/B2 resumed). No conflicts;
-14 gates PASS on the merged tree. Details in the archive.
+## Sprint 8 (merged 2026-11-24, gates 2026-11-26)
+C0-C8, C10 + RE specs + IMPL1 merged, no conflicts; C9 (xkb) abandoned at the
+cap (WIP in `coord/s8/C9-wip/`). All gates PASS after merge fixes. Clean-room
+RE pair: specs in `Docs/specs/`, log in `coord/RE-LOG.md`. `coord/s8-MERGED`.
 
 ## Open defects / decisions (priority order)
-1. **M5-3 real Cocoa app:** launches and makes its window now, but green
-   NSView pixels are absent at `Y9APP-WINDOW-OK` (`A1-gate34.sh`, dominant
-   `#1a2942`): AppKit/SkyLight compositing.
-2. libarchive compat shims (`contrib/libarchive/compat/`) stand in for
-   CommonCrypto, libxml2, iconv; bzip2 1.0.6 / liblzma 5.8.3 differ from
-   Apple's 1.0.8 / 5.4.3 (version strings are shimmed).
-3. AppKit still has the in-process NSColor fallback; Colors are now staged.
-4. libxkbcommon is an SDK stub; WSInput uses its own tables.
-5. Foundation `NSPlatform_posix.m` hardcodes `/tmp` for temporaryDirectory;
-   use `confstr` now.
-6. Top export gaps: `__os_feature_enabled_impl`, `__qtn_file_*`; dyld
-   `dyld_process_snapshot_*` SPIs.
+1. Locale behaviour parity: apply/finish C8 `setlocale` patch (4/21 fields).
+2. libxkbcommon real build + WSInput keymaps (resume `coord/s8/C9-wip/`).
+3. NSColor: return sRGB / genericGamma22 color-space objects (values done).
+4. libarchive CommonCrypto shim: switch to the clean-room CommonCrypto.
+5. SkyLight: spec §4 uncertain rows and §5 unaudited functions; RE more.
+6. `A3-cursor-probe` segfaults after `A3CURSOR-BEGIN` (pre-existing).
+7. Stage `usr/share/i18n` for Citrus data paths (C2 request).
 
 ## Gotchas (each cost hours)
 - Kernel-only rebuild: `bmake -f tools/kbuild-safe.mk kseq`.
@@ -55,6 +47,10 @@ B1–B5 all DONE despite a power cut mid-sprint (B1/B2 resumed). No conflicts;
 - Build products in a **source** dir (e.g. from a helper run in the main
   tree) are found via `.PATH` and break `world` links: delete them.
 - Gate scripts must work from both the main tree and `wt/<ID>/ravynos`.
+- Phase timing: boots on an idle host run under `taskpolicy -b` (E-cores,
+  ~6x slower on the M4); timed boots must use `--fast`.
+- A library staged into `SYSROOT_DIR` by two components: last writer wins
+  (CoreText vs Apple libiconv/liblzma, s8). Check `otool -L` versions.
 - zsh does not word-split `$var`: use `eval` or a sh script for command lists.
 - Boot: `tools/xnu-boot.sh [--boot-args -s] --serial-input F --out out/X`;
   `tools/tests/Y4-regfloor.sh` runs the regression floor.
