@@ -1,0 +1,106 @@
+# D1 combined key probe.  Wait for the guest key app, click into its window,
+# then send the same physical keys as D1-hostprobe.m.  One boot proves
+# backlog items 2 (a, Shift+a, 1, Shift+1, Option/Cmd/Ctrl),
+# 3 (Option-E then E) and 4 (Caps Lock, arrows, F-keys).
+wait-serial W2KEYAPP-READY 300
+sleep 1
+rel x -341
+rel y 137
+sleep 0.3
+btn left down
+sleep 0.2
+btn left up
+sleep 1
+
+key a
+sleep 0.15
+key-up a
+sleep 0.25
+
+key shift
+sleep 0.2
+key a
+sleep 0.15
+key-up a
+sleep 0.2
+key-up shift
+sleep 0.3
+
+key 1
+sleep 0.15
+key-up 1
+sleep 0.25
+
+key shift
+sleep 0.2
+key 1
+sleep 0.15
+key-up 1
+sleep 0.2
+key-up shift
+sleep 0.3
+
+key alt
+sleep 0.2
+key a
+sleep 0.15
+key-up a
+sleep 0.2
+key-up alt
+sleep 0.3
+
+key meta_l
+sleep 0.2
+key a
+sleep 0.15
+key-up a
+sleep 0.2
+key-up meta_l
+sleep 0.3
+
+key ctrl
+sleep 0.2
+key a
+sleep 0.15
+key-up a
+sleep 0.2
+key-up ctrl
+sleep 0.3
+
+# Caps Lock toggles; the app sees Caps+A.
+key caps_lock
+sleep 0.2
+key-up caps_lock
+sleep 0.3
+key a
+sleep 0.15
+key-up a
+sleep 0.3
+key caps_lock
+sleep 0.2
+key-up caps_lock
+sleep 0.3
+
+# Arrow and F-key keyCodes (item 4).
+key up
+sleep 0.15
+key-up up
+sleep 0.25
+key f1
+sleep 0.15
+key-up f1
+sleep 0.25
+
+# Dead key: Option-E then E; the app should see a dead-key event then U+00E9.
+key alt
+sleep 0.2
+key e
+sleep 0.15
+key-up e
+sleep 0.2
+key-up alt
+sleep 0.3
+key e
+sleep 0.15
+key-up e
+sleep 3
