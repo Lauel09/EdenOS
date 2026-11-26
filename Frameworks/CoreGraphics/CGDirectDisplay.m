@@ -29,6 +29,7 @@
 #import <CoreGraphics/CGError.h>
 #import <Onyx2D/O2Context_builtin.h>
 #import <CoreFoundation/CFMachPort.h>
+#import <CoreFoundation/CFBundle.h>
 #import <WindowServer/message.h>
 #import <WindowServer/rpc.h>
 
@@ -1252,9 +1253,24 @@ kern_return_t _windowServerRPC(void *data, size_t len, void *replyBuf, int *repl
         msg.descriptor.disposition = MACH_MSG_TYPE_MAKE_SEND;
     }
     msg.pid = getpid();
-    CFStringRef bundleID = (__bridge CFStringRef)[[NSBundle mainBundle] bundleIdentifier];
-    if(bundleID)
-        strncpy(msg.bundleID, [(__bridge NSString *)bundleID cString], sizeof(msg.bundleID));
+    /* CoreGraphics identifies its client to WindowServer by the main bundle
+     * identifier.  A plain command-line executable has no bundle: Apple sends
+     * an empty string and WindowServer keys the client as unix.<pid>
+     * (host probe: A3-cursor-probe.c runs unmodified on macOS; WindowServer.m
+     * documents the same empty-bundleID fallback).  Use CoreFoundation's
+     * public CFBundle API rather than Foundation's NSBundle here: -[NSBundle
+     * bundleIdentifier] walks an Info.plist path that is invalid for a
+     * CLI tool and faulted in the guest before the first cursor RPC.
+     * SDK: CoreFoundation.framework/Headers/CFBundle.h
+     *   (CFBundleGetMainBundle, CFBundleGetIdentifier). */
+    msg.bundleID[0] = '\0';
+    CFBundleRef mainBundle = CFBundleGetMainBundle();
+    if(mainBundle != NULL) {
+        CFStringRef bundleID = CFBundleGetIdentifier(mainBundle);
+        if(bundleID != NULL)
+            CFStringGetCString(bundleID, msg.bundleID, sizeof(msg.bundleID),
+                               kCFStringEncodingUTF8);
+    }
 
     if(len > sizeof(msg.data))
         return MACH_SEND_TOO_LARGE;

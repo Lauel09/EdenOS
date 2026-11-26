@@ -496,6 +496,42 @@ if [ "$USE_ROOT" = 1 ]; then
             find "$ROOT_STAGE/usr/share/man" -type d -exec chmod 755 {} +
             find "$ROOT_STAGE/usr/share/man" -type f -exec chmod 644 {} +
         fi
+        # C2/D6: Apple's Citrus conversion data lives at the fixed path
+        # /usr/share/i18n/{esdb,csmapper}.  The build installs it there, but
+        # the generic usr/share loop above only covers zsh, so without this
+        # the guest has no iconv tables.  Host `ls -lde`: dirs 755 root:wheel,
+        # files 644; hfs.py owns everything as root and keeps staged mode bits.
+        # Stage only Apple's two subdirectories (build also leaves a README
+        # that Apple's /usr/share/i18n does not have).
+        if [ -d "$SYSROOT/usr/share/i18n" ]; then
+            for rel in esdb csmapper; do
+                [ -d "$SYSROOT/usr/share/i18n/$rel" ] || continue
+                mkdir -p "$ROOT_STAGE/usr/share/i18n/$rel"
+                cp -RP "$SYSROOT/usr/share/i18n/$rel/." "$ROOT_STAGE/usr/share/i18n/$rel/"
+            done
+            if [ -d "$ROOT_STAGE/usr/share/i18n" ]; then
+                find "$ROOT_STAGE/usr/share/i18n" -type d -exec chmod 755 {} +
+                find "$ROOT_STAGE/usr/share/i18n" -type f -exec chmod 644 {} +
+            fi
+        fi
+        # D6: Apple man pages for the Apple-open-source tools ravyn ships
+        # (file_cmds, text_cmds, shell_cmds, adv_cmds).  These pages are source
+        # files under BSD/usr.bin/man/pages, not sysroot installs, so stage
+        # them straight into Apple's fixed man1/man8 paths.  Each page keeps
+        # its upstream BSD/ISC licence header verbatim.
+        if [ -d "$ROOT/BSD/usr.bin/man/pages" ]; then
+            mkdir -p "$ROOT_STAGE/usr/share/man/man1" "$ROOT_STAGE/usr/share/man/man8"
+            for _pg in "$ROOT"/BSD/usr.bin/man/pages/*.1; do
+                [ -f "$_pg" ] || continue
+                cp -f "$_pg" "$ROOT_STAGE/usr/share/man/man1/"
+            done
+            for _pg in "$ROOT"/BSD/usr.bin/man/pages/*.8; do
+                [ -f "$_pg" ] || continue
+                cp -f "$_pg" "$ROOT_STAGE/usr/share/man/man8/"
+            done
+            find "$ROOT_STAGE/usr/share/man" -type d -exec chmod 755 {} +
+            find "$ROOT_STAGE/usr/share/man" -type f -exec chmod 644 {} +
+        fi
         # cp -RP drops the setuid bit; hfs.py keeps whatever mode is staged and
         # owns everything as root, so re-apply it for chsh/chpass (they must
         # write /etc/master.passwd for non-root callers).
