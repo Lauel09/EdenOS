@@ -3,7 +3,7 @@
 SUBDIR =
 MK_WERROR = no
 LIB = macho
-SRCS = arch.c getsecbyname.c getsegbyname.c swap.c ${.CURDIR}/d7_slot.c
+SRCS = arch.c getsecbyname.c getsegbyname.c swap.c d7_slot.c
 CFLAGS += --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${DEVEL}/Default.xctoolchain/dtrace_ctf/include \
 	-I${.OBJDIR} -Wno-nullability-completeness \
@@ -29,5 +29,8 @@ lib${LIB}.dylib: prep lib${LIB}.a
 	cp -f ${.OBJDIR}/${.TARGET} ${RAVYN_SDKROOT}/usr/lib/system/
 	rm -f ${RAVYN_SDKROOT}/usr/lib/system/libmacho.tbd
 	cp -f ${.OBJDIR}/${.TARGET} ${SYSROOT_DIR}/usr/lib/system/
+
+# s9 merge: D7 sources live beside this Makefile; bmake rejects absolute OBJS paths.
+.PATH: ${.CURDIR}
 
 .include <bsd.lib.mk>
