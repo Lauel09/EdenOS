@@ -4,6 +4,7 @@ MK_WERROR = no
 MK_OBJC_RUNTIME = no
 LIB = xpc
 SRCS = mpack.c \
+	d7_exports.c \
 	xpc_array.c \
 	xpc_connection.c \
 	xpc_dictionary.c \

@@ -2,6 +2,7 @@
 SUBDIR =
 LIB = Base
 SRCS = \
+	d7_exports.c \
 	emulated/lchflags.c \
 	emulated/lchmod.c \
 	emulated/lutimes.c \
