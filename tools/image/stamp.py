@@ -25,6 +25,9 @@ SYSROOT_TREES = (
     # B4: defect 6 / A1 cross-lane request -- xnu-boot.sh now stages these into
     # root.img, so a change in either must invalidate the cached image.
     "usr/share/man",
+    # C2/D6: the Citrus esdb/csmapper data is staged at Apple's fixed path;
+    # a change there must invalidate the cached root.img too.
+    "usr/share/i18n",
     "System/Library/Colors",
     "System/Library/Frameworks",
     "System/Library/LaunchDaemons",
