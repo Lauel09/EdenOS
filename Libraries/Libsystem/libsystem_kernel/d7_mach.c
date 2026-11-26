@@ -70,3 +70,30 @@ mach_vm_remap_new(void *target, void *address, unsigned long size,
 	(void)inheritance;
 	return 0x10000003;
 }
+
+/* Batch 8 (host probe D7-probe8.c): no coalition services / authenticated
+ * fs in the guest, so these return the host's failure values. */
+int
+coalition_policy_get(int a, int b, int c)
+{
+	(void)a;
+	(void)b;
+	(void)c;
+	return -1;
+}
+
+void *
+coalition_info_debug_info(int a)
+{
+	(void)a;
+	return (void *)-1;
+}
+
+int
+openat_authenticated_np(int dirfd, const char *path, int flags, ...)
+{
+	(void)dirfd;
+	(void)path;
+	(void)flags;
+	return -1;
+}
