@@ -69,7 +69,8 @@ for code, ch in want:
 print("A2-keygate: KEYS PASS (abc -> 3 NSKeyDown with kVK codes 0x00/0x0b/0x08)")
 
 # item 2: host-matching NSEventModifierFlags (SDK NSEvent.h / host probe).
-shift = [e for e in ev if e[1] == "A" and e[2] == "a"]
+# Apple keeps Shift in charactersIgnoringModifiers ("A"; D1-hostprobe.m).
+shift = [e for e in ev if e[1] == "A" and e[2] == "A"]
 if not shift or not any(e[3] == 0x20000 for e in shift):
     sys.exit("A2-keygate: FAIL Shift+a modifierFlags != 0x20000: %r" % (shift,))
 # Each modifier key is held alone with 'a'; SDK NSEvent.h / host probe gives

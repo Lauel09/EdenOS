@@ -51,6 +51,7 @@ SOURCE_FILES = (
 # D6: Apple man pages staged straight from the source tree (see xnu-boot.sh).
 SOURCE_DIRS = (
     "BSD/usr.bin/man/pages",
+    "BSD/share/locale",
 )
 
 
