@@ -15,6 +15,15 @@
 #include <CommonCrypto/CommonCryptor.h>
 #include <CommonCrypto/CommonCryptoError.h>
 
+/* Apple OSS public SPI header CommonCryptorSPI.h (declarations only); not in
+ * the host SDK headers, but the symbols are in libcommonCrypto.tbd. */
+extern CCCryptorStatus CCCryptorGCMOneshotEncrypt(CCAlgorithm, const void *, size_t,
+    const void *, size_t, const void *, size_t, const void *, size_t,
+    void *, void *, size_t);
+extern CCCryptorStatus CCCryptorGCMOneshotDecrypt(CCAlgorithm, const void *, size_t,
+    const void *, size_t, const void *, size_t, const void *, size_t,
+    void *, const void *, size_t);
+
 static void
 outhex(const unsigned char *p, size_t n)
 {
@@ -99,6 +108,62 @@ static const unsigned char tdeskey[24] = {
 static const unsigned char rc4key[3] = {'K','e','y'};
 static const unsigned char rc4pt[9] = {'P','l','a','i','n','t','e','x','t'};
 
+/* NIST SP 800-38D test case 1 (96-bit IV, no AAD). */
+static const unsigned char gcm1key[16] = {0};
+static const unsigned char gcm1iv[12] = {0};
+static const unsigned char gcm1pt[16] = {0};
+static const unsigned char gcm1ct[16] = {
+    0x03,0x88,0xda,0xce,0x60,0xb6,0xa3,0x92,0xf3,0x28,0xc2,0xb9,0x71,0xb2,0xfe,0x78};
+static const unsigned char gcm1tag[16] = {
+    0xab,0x6e,0x47,0xd4,0x2c,0xec,0x13,0xbd,0xf5,0x3a,0x67,0xb2,0x12,0x57,0xbd,0xdf};
+/* NIST SP 800-38D test case 2 (AAD, 60-byte plaintext). */
+static const unsigned char gcm2key[16] = {
+    0xfe,0xff,0xe9,0x92,0x86,0x65,0x73,0x1c,0x6d,0x6a,0x8f,0x94,0x67,0x30,0x83,0x08};
+static const unsigned char gcm2iv[12] = {
+    0xca,0xfe,0xba,0xbe,0xfa,0xce,0xdb,0xad,0xde,0xca,0xf8,0x88};
+static const unsigned char gcm2aad[20] = {
+    0xfe,0xed,0xfa,0xce,0xde,0xad,0xbe,0xef,0xfe,0xed,0xfa,0xce,
+    0xde,0xad,0xbe,0xef,0xab,0xad,0xda,0xd2};
+static const unsigned char gcm2pt[60] = {
+    0xd9,0x31,0x32,0x25,0xf8,0x84,0x06,0xe5,0xa5,0x59,0x09,0xc5,0xaf,0xf5,0x26,0x9a,
+    0x86,0xa7,0xa9,0x53,0x15,0x34,0xf7,0xda,0x2e,0x4c,0x30,0x3d,0x8a,0x31,0x8a,0x72,
+    0x1c,0x3c,0x0c,0x95,0x95,0x68,0x09,0x53,0x2f,0xcf,0x0e,0x24,0x49,0xa6,0xb5,0x25,
+    0xb1,0x6a,0xed,0xf5,0xaa,0x0d,0xe6,0x57,0xba,0x63,0x7b,0x39};
+static const unsigned char gcm2ct[60] = {
+    0x42,0x83,0x1e,0xc2,0x21,0x77,0x74,0x24,0x4b,0x72,0x21,0xb7,0x84,0xd0,0xd4,0x9c,
+    0xe3,0xaa,0x21,0x2f,0x2c,0x02,0xa4,0xe0,0x35,0xc1,0x7e,0x23,0x29,0xac,0xa1,0x2e,
+    0x21,0xd5,0x14,0xb2,0x54,0x66,0x93,0x1c,0x7d,0x8f,0x6a,0x5a,0xac,0x84,0xaa,0x05,
+    0x1b,0xa3,0x0b,0x39,0x6a,0x0a,0xac,0x97,0x3d,0x58,0xe0,0x91};
+static const unsigned char gcm2tag[16] = {
+    0x4d,0x5c,0x2a,0xf3,0x27,0xcd,0x64,0xa6,0x2c,0xf3,0x5a,0xbd,0x2b,0xa6,0xfa,0xb4};
+
+static void
+gcmenc(const char *label, const unsigned char *key, size_t klen,
+       const unsigned char *iv, size_t ivlen, const unsigned char *aad, size_t aadlen,
+       const unsigned char *pt, size_t ptlen, size_t taglen)
+{
+    unsigned char ct[128], tag[16];
+    memset(ct, 0, sizeof(ct)); memset(tag, 0, sizeof(tag));
+    CCCryptorStatus rc = CCCryptorGCMOneshotEncrypt(kCCAlgorithmAES, key, klen,
+        iv, ivlen, aad, aadlen, pt, ptlen, ct, tag, taglen);
+    printf("%s/", label);
+    if (rc == kCCSuccess) { outhex(ct, ptlen); printf("/tag="); outhex(tag, taglen); }
+    printf("/rc=%d\n", (int)rc);
+}
+static void
+gcmdec(const char *label, const unsigned char *key, size_t klen,
+       const unsigned char *iv, size_t ivlen, const unsigned char *aad, size_t aadlen,
+       const unsigned char *ct, size_t ctlen, const unsigned char *tag, size_t taglen)
+{
+    unsigned char pt[128];
+    memset(pt, 0, sizeof(pt));
+    CCCryptorStatus rc = CCCryptorGCMOneshotDecrypt(kCCAlgorithmAES, key, klen,
+        iv, ivlen, aad, aadlen, ct, ctlen, pt, tag, taglen);
+    printf("%s/", label);
+    if (rc == kCCSuccess) outhex(pt, ctlen);
+    printf("/rc=%d\n", (int)rc);
+}
+
 int
 main(void)
 {
@@ -138,6 +203,31 @@ main(void)
     /* RFC 6229 RC4 (stream mode). */
     mode("RC4-enc", kCCEncrypt, kCCModeRC4, kCCAlgorithmRC4, ccNoPadding,
          NULL, rc4key, 3, NULL, 0, 0, 0, rc4pt, 9, 512);
+
+    /* NIST SP 800-38D GCM one-shot (public SPI declarations above). */
+    gcmenc("GCM1-enc", gcm1key, 16, gcm1iv, 12, NULL, 0, gcm1pt, 16, 16);
+    gcmdec("GCM1-dec", gcm1key, 16, gcm1iv, 12, NULL, 0, gcm1ct, 16, gcm1tag, 16);
+    gcmenc("GCM2-enc", gcm2key, 16, gcm2iv, 12, gcm2aad, 20, gcm2pt, 60, 16);
+    gcmdec("GCM2-dec", gcm2key, 16, gcm2iv, 12, gcm2aad, 20, gcm2ct, 60, gcm2tag, 16);
+    {
+        unsigned char badtag[16], pt[60];
+        memcpy(badtag, gcm2tag, 16); badtag[0] ^= 1;
+        CCCryptorStatus rc = CCCryptorGCMOneshotDecrypt(kCCAlgorithmAES, gcm2key, 16,
+            gcm2iv, 12, gcm2aad, 20, gcm2ct, 60, pt, badtag, 16);
+        printf("GCM-badtag/rc=%d\n", (int)rc);
+    }
+    {
+        unsigned char ct[16], tag[16];
+        CCCryptorStatus rc = CCCryptorGCMOneshotEncrypt(kCCAlgorithmDES, gcm1key, 8,
+            gcm1iv, 12, NULL, 0, gcm1pt, 16, ct, tag, 16);
+        printf("GCM-badalg/rc=%d\n", (int)rc);
+    }
+    {
+        unsigned char ct[16], tag[16];
+        CCCryptorStatus rc = CCCryptorGCMOneshotEncrypt(kCCAlgorithmAES, gcm1key, 7,
+            gcm1iv, 12, NULL, 0, gcm1pt, 16, ct, tag, 16);
+        printf("GCM-badkey/rc=%d\n", (int)rc);
+    }
 
     /* Error codes: bad key sizes, unsupported mode/algorithm. */
     {
