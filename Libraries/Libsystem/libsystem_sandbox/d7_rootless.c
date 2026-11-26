@@ -96,6 +96,20 @@ sandbox_note(const char *subsystem, const char *note, ...)
 	(void)note;
 }
 
+/* Host probe D7-probe9.c: the issued extension string is the literal
+ * "invalid" when the extension class is not recognised. */
+char *
+sandbox_extension_issue_file_to_self(const char *extension, int flags,
+    const char *path)
+{
+	static char invalid[] = "invalid";
+
+	(void)extension;
+	(void)flags;
+	(void)path;
+	return invalid;
+}
+
 /* Host probe: a valid (version 1) profile initialises with r=0, err=NULL. */
 int
 sandbox_init_with_parameters(const char *profile, unsigned long flags,
