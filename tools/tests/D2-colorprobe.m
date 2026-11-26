@@ -13,11 +13,7 @@
 /* Guest sysroot headers predate these SDK APIs; declare the public methods
  * we exercise so the same source compiles on both sides.  The AppKit build
  * (C1-build-appkit.sh) compiles the real implementations from this tree. */
-typedef NS_ENUM(NSInteger, NSColorType) {
-    NSColorTypeComponentBased,
-    NSColorTypePattern,
-    NSColorTypeCatalog
-};
+/* NSColorType comes from the merged SDK NSColor.h (s9 merge). */
 @class NSColorSpace;
 @interface NSColor (D2Probe)
 + (NSColor *)colorWithSRGBRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
