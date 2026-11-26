@@ -102,6 +102,21 @@ ar -r "$OBJ_X/libxpc.a" "$OBJ_X/d7_exports.o" "$OBJ_X/xpc_type.o"
  -Wl,-install_name,/usr/lib/system/libxpc.dylib \
  -Wl,-current_version,1738.0.17 -Wl,-compatibility_version,1.0.0
 
+# --- libcache: public cache.h API + three exported callbacks ---
+CA="$ROOT/Libraries/Libsystem/libcache"
+OBJ_CA=$(cd "$CA" && env -u SUBDIR bmake -V .OBJDIR 2>/dev/null)
+mkdir -p "$RAVYN_SDKROOT/usr/include" "$SYSROOT_DIR/usr/include"
+cp -f "$CA/cache.h" "$RAVYN_SDKROOT/usr/include/"
+cp -f "$CA/cache.h" "$SYSROOT_DIR/usr/include/"
+"$TOOLS/clang" --sysroot="$RAVYN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
+ -I"$CA" -c "$CA/cache.c" -o "$OBJ_CA/cache.o"
+ar -r "$OBJ_CA/libcache.a" "$OBJ_CA/cache.o"
+"$CC" -fuse-ld="$LD" -shared -dylib -o "$OBJ_CA/libcache.dylib" \
+ -Wl,-force_load,"$OBJ_CA/libcache.a" \
+ --sysroot="$RAVYN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
+ -Wl,-current_version,187 -Wl,-compatibility_version,1 \
+ -umbrella System -Wl,-install_name,/usr/lib/system/libcache.dylib
+
 # --- libsystem_sandbox: rootless SPIs ---
 S="$ROOT/Libraries/Libsystem/libsystem_sandbox"
 OBJ_S=$(cd "$S" && env -u SUBDIR bmake -V .OBJDIR 2>/dev/null)
@@ -148,11 +163,12 @@ ar -r "$OBJ_K/libsystem_kernel.a" "$OBJ_K/d7_mach.o"
  -Wl,-force_load,"$OBJ_K/_libc_funcptr.o" \
  -L"$RAVYN_SDKROOT/usr/lib/system" -lsystem_c -ldyld
 
-for lib in libsystem_c libsystem_darwin libxpc libsystem_sandbox libsystem_trace libsystem_kernel; do
+for lib in libsystem_c libsystem_darwin libxpc libcache libsystem_sandbox libsystem_trace libsystem_kernel; do
     case "$lib" in
         libsystem_c) src=$OBJ_C/libsystem_c.dylib ;;
         libsystem_darwin) src=$OBJ_D/libsystem_darwin.dylib ;;
         libxpc) src=$OBJ_X/libxpc.dylib ;;
+        libcache) src=$OBJ_CA/libcache.dylib ;;
         libsystem_sandbox) src=$OBJ_S/libsystem_sandbox.dylib ;;
         libsystem_trace) src=$OBJ_T/libsystem_trace.dylib ;;
         libsystem_kernel) src=$OBJ_K/libsystem_kernel.dylib ;;
