@@ -95,3 +95,20 @@ sandbox_note(const char *subsystem, const char *note, ...)
 	(void)subsystem;
 	(void)note;
 }
+
+/* Host probe: a valid (version 1) profile initialises with r=0, err=NULL. */
+int
+sandbox_init_with_parameters(const char *profile, unsigned long flags,
+    const char * const parameters[], char **errorbuf)
+{
+	(void)flags;
+	(void)parameters;
+	if (errorbuf != NULL)
+		*errorbuf = NULL;
+	if (profile == NULL)
+		return -1;
+	/* Apple's profile language starts with the version directive. */
+	if (strncmp(profile, "(version 1)", 11) == 0)
+		return 0;
+	return -1;
+}

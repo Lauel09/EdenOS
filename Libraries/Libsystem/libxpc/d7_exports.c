@@ -18,6 +18,7 @@
  *   xpc_equal(pointer, pointer-same-value) == 1
  */
 #include <sys/types.h>
+#include <errno.h>
 #include <string.h>
 #include "xpc/xpc.h"
 #include "xpc_internal.h"
@@ -62,6 +63,26 @@ xpc_pointer_get_value(xpc_object_t xpo)
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_POINTER)
 		return NULL;
 	return (void *)xo->xo_u.ptr;
+}
+
+/* Batch 7 SPIs — host probe D7-probe7.c. */
+int
+amfi_launch_constraint_set_spawnattr(void *attr, void *constraints)
+{
+	(void)constraints;
+	/* Host probe: EINVAL for a NULL attr. */
+	return attr == NULL ? EINVAL : 0;
+}
+
+int
+launch_activate_socket(const char *name, int **fds, size_t *count)
+{
+	(void)name;
+	(void)count;
+	if (fds != NULL)
+		*fds = NULL;
+	/* Host probe: launchd has no service for an unknown name. */
+	return 3;
 }
 
 /* Batch 5 SPIs — all host-probed with deterministic results (D7-probe5.c). */

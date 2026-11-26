@@ -45,6 +45,13 @@ _os_trace_set_diagnostic_flags(unsigned int flags)
 	(void)flags;
 }
 
+int
+_os_trace_write(void)
+{
+	/* Host probe: no trace buffer is connected in-process; -1. */
+	return -1;
+}
+
 void *
 _os_trace_malloc_typed(unsigned long size, const char *file, int line)
 {

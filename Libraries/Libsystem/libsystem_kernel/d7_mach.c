@@ -38,3 +38,35 @@ posix_spawnattr_setarchpref_np(void *attr, size_t count,
 		*used = count;
 	return 0;
 }
+
+/* Batch 7 (host probe D7-probe7.c): KERN_INVALID_ARGUMENT (0x10000003) for
+ * the kernel objects a guest cannot supply (no processor sets / remap tags). */
+int
+processor_set_tasks_with_flavor(void *pset, int flavor, void **tasks,
+    unsigned int *count)
+{
+	(void)pset;
+	(void)flavor;
+	(void)tasks;
+	(void)count;
+	return 0x10000003;
+}
+
+int
+mach_vm_remap_new(void *target, void *address, unsigned long size,
+    unsigned long mask, int flags, void *source, unsigned long src_address,
+    int copy, void *cur_prot, void *max_prot, int inheritance)
+{
+	(void)target;
+	(void)address;
+	(void)size;
+	(void)mask;
+	(void)flags;
+	(void)source;
+	(void)src_address;
+	(void)copy;
+	(void)cur_prot;
+	(void)max_prot;
+	(void)inheritance;
+	return 0x10000003;
+}
