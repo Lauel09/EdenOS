@@ -26,7 +26,10 @@
 #include <pthread.h>
 #include <libinput.h>
 #include <xkbcommon/xkbcommon.h>
+#include <xkbcommon/xkbcommon-compose.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
+#include <xkbcommon/ravyn-us-keymap.h>
+#include <xkbcommon/ravyn-us-compose.h>
 
 #undef direction
 #include <linux/input.h>
@@ -99,6 +102,15 @@ w2_evdev_to_kvk(uint32_t evdev)
 		{ 0x0e, 0x33 }, { 0x01, 0x35 }, { 0x2a, 0x38 }, { 0x3a, 0x39 },
 		{ 0x38, 0x3a }, { 0x1d, 0x3b }, { 0xc8, 0x7e }, { 0xd0, 0x7d },
 		{ 0xcb, 0x7b }, { 0xcd, 0x7c },
+		/* Extended/E0 keys: the guest PS/2 driver reports both the Linux
+		 * evdev code and the raw E0 scancode (0x9d ctrl, 0xb8 alt). */
+		{ 0x5b, 0x37 }, { 0x5c, 0x36 }, /* L/R Command: kVK_Command 0x37 */
+		{ 0x64, 0x3a }, { 0xb8, 0x3a }, /* R Option: kVK_Option 0x3a */
+		{ 0x9d, 0x3b },                 /* R Control: kVK_Control 0x3b */
+		/* Function keys: evdev KEY_F1..F12 -> HIToolbox kVK_F1..F12. */
+		{ 0x3b, 0x7a }, { 0x3c, 0x78 }, { 0x3d, 0x63 }, { 0x3e, 0x76 },
+		{ 0x3f, 0x60 }, { 0x40, 0x61 }, { 0x41, 0x62 }, { 0x42, 0x64 },
+		{ 0x43, 0x65 }, { 0x44, 0x6d }, { 0x57, 0x67 }, { 0x58, 0x6f },
 	};
 	for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++)
 		if (map[i].evdev == evdev)
@@ -120,6 +132,8 @@ w2_evdev_to_kvk(uint32_t evdev)
     struct xkb_keymap *xkb_keymap;
     struct xkb_state *xkb_state;
     struct xkb_state *xkb_state_unmodified;
+    struct xkb_compose_table *xkbComposeTable;
+    struct xkb_compose_state *xkbCompose;
     uint32_t keyRepeatDelay;
 
     /* Z1 autorepeat: repeatKey.evdev == 0 means no key is being held.
@@ -133,8 +147,9 @@ w2_evdev_to_kvk(uint32_t evdev)
     uint64_t repeatGeneration;
     uint32_t currentMods;
 
-    /* Z1: modifier state tracked from evdev codes (the shared libxkbcommon
-     * stub cannot answer modifier queries).  NSEventModifierFlags values. */
+    /* Modifier flags from evdev, ORed with the real xkbcommon queries below.
+     * Apple: HIToolbox/Events.h NSEventModifierFlag*; host probe confirms the
+     * device-independent bits. */
     uint32_t z1Mods;
 
     NSRect geometry; // size of the active screen
