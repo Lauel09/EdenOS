@@ -46,7 +46,11 @@ fi
 release
 
 take_slot
-if tools/xnu-boot.sh --no-build \
+# --fast: this boot's phase table feeds B4-phase-gate, so it must measure the
+# guest, not host scheduling.  Without it xnu-boot.sh runs QEMU under
+# `taskpolicy -b` on an idle host (efficiency cores): same tree, idle M4 host,
+# KERNEL-ROOT 116 s default vs 19 s --fast (s8 merge, out/M8-ab-{default,fast}).
+if tools/xnu-boot.sh --no-build --fast \
         --serial-expect 'login: ' \
         --serial-input tools/tests/mu-login-serial.txt \
         --secs 600 --out out/Y4-mulogin > out/Y4-mulogin-run.log 2>&1 &&
