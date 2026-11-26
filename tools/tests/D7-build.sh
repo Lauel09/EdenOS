@@ -155,8 +155,9 @@ ar -r "$OBJ_CA/libcache.a" "$OBJ_CA/cache.o"
 # --- libsystem_sandbox: rootless SPIs ---
 S="$ROOT/Libraries/Libsystem/libsystem_sandbox"
 OBJ_S=$(cd "$S" && env -u SUBDIR bmake -V .OBJDIR 2>/dev/null)
-(cd "$S" && env -u SUBDIR bmake d7_rootless.o)
-ar -r "$OBJ_S/libsystem_sandbox.a" "$OBJ_S/d7_rootless.o"
+(cd "$S" && env -u SUBDIR bmake d7_rootless.o d7_sandbox_data.o)
+ar -r "$OBJ_S/libsystem_sandbox.a" "$OBJ_S/d7_rootless.o" \
+    "$OBJ_S/d7_sandbox_data.o"
 "$CC" -fuse-ld="$LD" -shared -dylib -o "$OBJ_S/libsystem_sandbox.dylib" \
  -Wl,-force_load,"$OBJ_S/libsystem_sandbox.a" \
  --sysroot="$RAVYN_SDKROOT" -mmacos-version-min="$MACOS_VERSION_MIN" \
