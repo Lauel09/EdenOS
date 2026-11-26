@@ -149,7 +149,10 @@ row.
 Caveat on error values: status `0x10000003` appeared in one probe run for several unrelated
 functions after repeated calls on the same WindowServer connection; it is an observed value,
 not a per-function error constant. Argument counts, widths and register classes do not depend
-on that run and are the primary evidence in the tables.
+on that run and are the primary evidence in the tables. SDK `CGError.h` names the CGError
+values observed here: 0 = `kCGErrorSuccess`, 1000 = `kCGErrorFailure`, 1001 =
+`kCGErrorIllegalArgument`, 1003 = `kCGErrorInvalidContext`, 1006 =
+`kCGErrorNotImplemented` (H). `0x10000003` is not in the CGError enum.
 
 ### 6.1 §4 rows settled
 
