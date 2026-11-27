@@ -614,6 +614,44 @@ static void loader_vformat(lbuf *b, const char *fmt, __builtin_va_list ap)
     }
 }
 
+/* D3 black box: keep the exact lines we print on the UART in a bounded
+ * buffer, so a boot with no serial port still leaves a readable trace on the
+ * stick.  The buffer lives in the loader's .bss; it is flushed to the ESP
+ * through SimpleFileSystem before ExitBootServices (UEFI spec 13.5). */
+#define BLACKBOX_LOG_CAP (64 * 1024)
+static char gBlackboxLog[BLACKBOX_LOG_CAP];
+static UINTN gBlackboxLen;
+static int gBlackboxFull;
+static int gBlackboxFlushed;
+
+static void blackbox_append(const char *s, UINTN n)
+{
+    UINTN i;
+
+    if (gBlackboxLen + n + 1 >= sizeof(gBlackboxLog)) {
+        if (!gBlackboxFull) {
+            static const char warn[] =
+                "[loader] WARN: blackbox buffer full, log truncated\n";
+            UINTN w = sizeof(warn) - 1;
+            if (gBlackboxLen + w + 1 < sizeof(gBlackboxLog)) {
+                for (i = 0; i < w; i++) {
+                    gBlackboxLog[gBlackboxLen + i] = warn[i];
+                }
+                gBlackboxLen += w;
+                gBlackboxLog[gBlackboxLen] = 0;
+            }
+            gBlackboxFull = 1;
+        }
+        return;
+    }
+    for (i = 0; i < n; i++) {
+        gBlackboxLog[gBlackboxLen + i] = s[i];
+    }
+    gBlackboxLen += n;
+    gBlackboxLog[gBlackboxLen++] = '\n';
+    gBlackboxLog[gBlackboxLen] = 0;
+}
+
 static void loader_log(loader_log_level level, const char *fmt, ...)
 {
     static const char *const names[] = {
@@ -632,6 +670,7 @@ static void loader_log(loader_log_level level, const char *fmt, ...)
     loader_vformat(&b, fmt, ap);
     __builtin_va_end(ap);
     *b.p = 0;
+    blackbox_append(line, (UINTN)(b.p - line));
     serial_puts(line);
     serial_puts("\n");
     console_puts(line);      /* ConOut mirror adds its own CRLF */
@@ -741,6 +780,12 @@ _Static_assert(__builtin_offsetof(EFI_FILE_INFO, FileName) == 80,
                "EFI_FILE_INFO.FileName offset must match UEFI spec");
 
 #define EFI_FILE_DIRECTORY 0x0000000000000010ULL
+
+/* UEFI spec 13.5.1 EFI_FILE_PROTOCOL.Open() modes.  Source: EDK2
+ * MdePkg/Include/Protocol/SimpleFileSystem.h (UEFI 2.x). */
+#define EFI_FILE_MODE_READ   0x0000000000000001ULL
+#define EFI_FILE_MODE_WRITE  0x0000000000000002ULL
+#define EFI_FILE_MODE_CREATE 0x8000000000000000ULL
 
 #pragma pack(push, 1)
 typedef struct { UINT8  Ident[16]; UINT16 Type, Machine; UINT32 Version;
@@ -1170,6 +1215,70 @@ static EFI_STATUS esp_read_file(EFI_BOOT_SERVICES *bs, EFI_HANDLE dev_handle,
         gFs = fs;
     }
     return stt;
+}
+
+/* D3 black box: append the loader log we have accumulated to \ravyn\loader.log
+ * on the very volume the payload came from.  Source: UEFI spec 13.5
+ * (EFI_FILE_PROTOCOL Open with CREATE, SetPosition(~0) = end of file, Write),
+ * cross-checked against EDK2 MdePkg Include/Protocol/SimpleFileSystem.h.
+ * Must run before ExitBootServices: the SimpleFileSystem handle is a boot
+ * service.  Exactly one flush per boot; later boots append their own section. */
+static void blackbox_flush_to_esp(void)
+{
+    EFI_FILE *root = 0, *f = 0;
+    EFI_STATUS stt;
+    UINTN written;
+
+    if (gBlackboxFlushed || !gFs) {
+        return;
+    }
+    loader_log(LOG_INFO, "blackbox: appending %llu bytes to \\ravyn\\loader.log",
+               (UINT64)gBlackboxLen);
+    gBlackboxFlushed = 1;
+
+    if (EFI_ERROR(gFs->OpenVolume(gFs, &root))) {
+        loader_log(LOG_ERROR, "blackbox: OpenVolume failed");
+        return;
+    }
+    stt = root->Open(root, &f, (void *)u"\\ravyn\\loader.log",
+                     EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE |
+                     EFI_FILE_MODE_CREATE, 0);
+    if (EFI_ERROR(stt)) {
+        /* A fat:rw: staging folder has no \ravyn yet; create it (UEFI
+         * 13.5.1: CREATE + EFI_FILE_DIRECTORY makes a directory). */
+        EFI_FILE *dir = 0;
+        if (!EFI_ERROR(root->Open(root, &dir, (void *)u"\\ravyn",
+                                  EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE |
+                                  EFI_FILE_MODE_CREATE, EFI_FILE_DIRECTORY))) {
+            dir->Close(dir);
+            stt = root->Open(root, &f, (void *)u"\\ravyn\\loader.log",
+                             EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE |
+                             EFI_FILE_MODE_CREATE, 0);
+        }
+    }
+    if (EFI_ERROR(stt)) {
+        loader_log(LOG_ERROR, "blackbox: open \\ravyn\\loader.log failed (0x%llx)",
+                   (UINT64)stt);
+        root->Close(root);
+        return;
+    }
+    if (EFI_ERROR(f->SetPosition(f, ~0ULL))) {
+        loader_log(LOG_ERROR, "blackbox: SetPosition(end) failed");
+        f->Close(f);
+        root->Close(root);
+        return;
+    }
+    written = gBlackboxLen;
+    stt = f->Write(f, &written, gBlackboxLog);
+    if (EFI_ERROR(stt) || written != gBlackboxLen) {
+        loader_log(LOG_ERROR, "blackbox: write failed (0x%llx, %llu/%llu bytes)",
+                   (UINT64)stt, (UINT64)written, (UINT64)gBlackboxLen);
+    } else {
+        loader_log(LOG_INFO, "blackbox: %llu bytes appended to the ESP",
+                   (UINT64)written);
+    }
+    f->Close(f);
+    root->Close(root);
 }
 
 static UINTN ascii_strlen(const char *s)
@@ -2625,7 +2734,7 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
     UINT32 descver = 0;
     EFI_MEMORY_DESCRIPTOR *map = 0;
     UINT64 total_mem = 0;
-    UINTN off;
+    UINTN off, ndesc = 0;
 
     (void)st;
     (void)kphys_size;
@@ -2686,6 +2795,7 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
             }
         }
         ba->CommandLine[i] = 0;
+        loader_log(LOG_INFO, "kernel command line: %s", ba->CommandLine);
     }
     ba->MemoryMap = (UINT32)map_phys;
     ba->MemoryMapSize = (UINT32)mapsize;
@@ -2701,6 +2811,7 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
 
     for (off = 0; off < mapsize; off += descsize) {
         EFI_MEMORY_DESCRIPTOR *d = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)map + off);
+        ndesc++;
         if ((d->Attribute & EFI_MEMORY_RUNTIME) == 0) {
             /* XNU's i386_vm_init() treats all five of these types as usable
              * conventional RAM (see its switch on pmap_type).  Report the
@@ -2736,6 +2847,9 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
         }
     }
     ba->PhysicalMemorySize = total_mem;
+    loader_log(LOG_INFO, "memmap: %llu descriptors, %llu bytes/descriptor, "
+               "%llu MiB usable RAM", (UINT64)ndesc, (UINT64)descsize,
+               (UINT64)(total_mem >> 20));
 
     (void)key;
     return (UINT32)ba_phys;
@@ -2753,6 +2867,10 @@ static void handoff_to_kernel(EFI_BOOT_SERVICES *bs, EFI_HANDLE image_handle,
 
     /* D2: see handoff_to_xnu -- no console writes across ExitBootServices. */
     gMirrorConOut = 0;
+
+    /* D3: SimpleFileSystem is a boot service; the black box must be written
+     * before the last GetMemoryMap/ExitBootServices below. */
+    blackbox_flush_to_esp();
 
     /* Spec rule: the LAST GetMemoryMap before EBS supplies the valid key. */
     bs->GetMemoryMap(&mapsize, 0, &key, &descsize, &descver);
@@ -2979,6 +3097,9 @@ static void handoff_to_xnu(EFI_BOOT_SERVICES *bs, EFI_HANDLE image_handle,
      * ConOut text stays on screen for the user. */
     gMirrorConOut = 0;
 
+    /* D3: last boot-services window for the on-stick black box. */
+    blackbox_flush_to_esp();
+
     bs->GetMemoryMap(&mapsize, 0, &key, &descsize, &descver);
     mapsize += 2 * descsize;
     bs->AllocatePool(EfiLoaderData, mapsize, (void **)&map);
@@ -3182,6 +3303,9 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
         }
     }
 
+    /* D3: also leave a black box when there is no kernel payload; every boot
+     * of the stick, not just a successful handoff, is diagnosable. */
+    blackbox_flush_to_esp();
     try_start_shell(image_handle, st);
 
     /* Nothing to hand off to yet; return to the firmware cleanly so the
