@@ -101,6 +101,8 @@ SRCS = \
     NSGraphics.m \
     NSGraphicsContext.m \
     NSHelpManager.m \
+    NSAssetCatalog.m \
+    NSAssetCatalogICNS.m \
     NSImage.m \
     NSImageCell.m \
     NSImageRep.m \
@@ -254,6 +256,7 @@ SRCS = \
     nib.subproj/NSCustomView.m \
     nib.subproj/NSIBObjectData.m \
     nib.subproj/NSNib.m \
+    nib.subproj/NSNibArchiveDecoder.m \
     nib.subproj/NSNibAXRelationshipConnector.m \
     nib.subproj/NSNibBindingConnector.m \
     nib.subproj/NSNibConnector.m \
@@ -580,6 +583,7 @@ CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${ROOT_SOURCE_DIR}/Frameworks/Onyx2D/freetype/include \
 	-I${ROOT_SOURCE_DIR}/Frameworks/CoreText/fontconfig/include \
 	-I${ROOT_SOURCE_DIR}/Frameworks/CoreText/fontconfig/fontconfig \
+	-I${ROOT_SOURCE_DIR}/Libraries/zlib \
 	-D_BuildingFramework -DFREETYPE_PRESENT -pthread -I${.OBJDIR}/hdr
 
 LDFLAGS = -pthread -F${SYSROOT_DIR}/System/Library/Frameworks -framework Foundation -framework CoreFoundation \
