@@ -126,21 +126,18 @@ CCCryptorStatus CCRSACryptorImport(const void *keyPackage, size_t keyLength,
         if (der_next(seq, seqlen, &s, 0x02, &ei, &eilen)) return CC_DECODE;
         nbytes = in; nlen = inlen; ebytes = ei; elen = eilen;
     } else {
-        size_t s = 0;
-        const unsigned char *v;
-        size_t vlen;
-        if (q < outer_len && outer[q] == 0x02 &&
-            !der_next(outer, outer_len, &q, 0x02, &v, &vlen) &&
-            !der_next(outer, outer_len, &q, 0x02, &nbytes, &nlen) &&
-            !der_next(outer, outer_len, &q, 0x02, &ebytes, &elen)) {
-            if (vlen == 1 && v[0] == 0) {              /* RSAPrivateKey */
-                priv = 1;
-                der_next(outer, outer_len, &q, 0x02, &dbytes, &dlen);
-            } else { nlen = 0; elen = 0; }
-        }
-        if (!nlen) {                                   /* RSAPublicKey */
-            q = 0;
-            if (der_next(outer, outer_len, &q, 0x02, &nbytes, &nlen)) return CC_DECODE;
+        /* PKCS#1: SEQUENCE{INTEGER n, INTEGER e} (public) or
+         * SEQUENCE{INTEGER 0, INTEGER n, INTEGER e, INTEGER d, ...} (private). */
+        const unsigned char *first;
+        size_t firstlen;
+        if (der_next(outer, outer_len, &q, 0x02, &first, &firstlen)) return CC_DECODE;
+        if (firstlen == 1 && first[0] == 0) {
+            priv = 1;
+            if (der_next(outer, outer_len, &q, 0x02, &nbytes, &nlen) ||
+                der_next(outer, outer_len, &q, 0x02, &ebytes, &elen) ||
+                der_next(outer, outer_len, &q, 0x02, &dbytes, &dlen)) return CC_DECODE;
+        } else {
+            nbytes = first; nlen = firstlen;
             if (der_next(outer, outer_len, &q, 0x02, &ebytes, &elen)) return CC_DECODE;
         }
     }
