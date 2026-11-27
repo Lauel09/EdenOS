@@ -1,0 +1,6 @@
+# D7 macho host/guest parity probe, typed into the root login shell (zsh).
+root
+sleep 3
+echo D7MACHOBEG-$((6*7))
+D7macho | awk '{print "D7: " $0}'
+echo D7MACHOEND-$((6*7))

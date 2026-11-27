@@ -9,6 +9,7 @@ SRCS = ./src/start_glue.s \
 	./src/dyldLock.cpp \
 	./src/dyld_stub_binder.s \
 	./dyld3/ClosureFileSystemPhysical.cpp \
+	./src/macho_utils.cpp \
 	./src/dyldLibSystemGlue.c \
 	./src/dyldAPIsInLibSystem.cpp \
 	./src/threadLocalVariables.c \
