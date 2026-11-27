@@ -594,7 +594,35 @@ if [ "$USE_ROOT" = 1 ]; then
             mkdir -p "$ROOT_STAGE/System/Library/Frameworks"
             for fw in "$SYSROOT/System/Library/Frameworks"/*.framework; do
                 [ -d "$fw" ] || continue
+                # SkyLight is a PrivateFramework on the host (Apple SDK
+                # SkyLight.tbd install-name =
+                # /System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight).
+                # The build helper also leaves a fallback copy here; do not
+                # stage it, so the guest has SkyLight only under
+                # PrivateFrameworks and dyld resolves its absolute install name.
+                if [ "$(basename "$fw")" = "SkyLight.framework" ]; then
+                    continue
+                fi
                 cp -RP "$fw" "$ROOT_STAGE/System/Library/Frameworks/"
+            done
+        fi
+        # D4/S10: Apple's PrivateFrameworks are a real system tree. Stage it
+        # from the sysroot so SkyLight is at its dyld-resolved absolute install
+        # path instead of relying on the Frameworks fallback copy. The helper
+        # installs the framework at this path (w4-build-skylight.sh).
+        if [ -d "$SYSROOT/System/Library/PrivateFrameworks" ]; then
+            mkdir -p "$ROOT_STAGE/System/Library/PrivateFrameworks"
+            for fw in "$SYSROOT/System/Library/PrivateFrameworks"/*.framework; do
+                [ -d "$fw" ] || continue
+                cp -RP "$fw" "$ROOT_STAGE/System/Library/PrivateFrameworks/"
+                # Apple's installed system framework has only Resources,
+                # SkyLight and Versions at the top level (host `ls
+                # /System/Library/PrivateFrameworks/SkyLight.framework`);
+                # Headers/PrivateHeaders/Modules are SDK-only build artifacts.
+                staged="$ROOT_STAGE/System/Library/PrivateFrameworks/$(basename "$fw")"
+                for devonly in Headers PrivateHeaders Modules; do
+                    rm -rf "$staged/$devonly"
+                done
             done
         fi
         # D10: daemons' launchd plists and their /etc configuration.
