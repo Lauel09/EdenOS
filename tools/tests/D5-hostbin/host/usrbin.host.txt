@@ -12,3 +12,13 @@ D5P:usr_sort:a,b
 D5P:usr_uniq:a
 D5P:usr_fold:ab,cd,ef
 D5P:usr_paste:a,b
+D5P:usr_seq:1,2,3
+D5P:usr_jot:1,2,3
+D5P:usr_tee:hi
+D5P:usr_awk:b
+D5P:usr_getconf:64
+D5P:usr_cksum:1112837078 4 /private/tmp/d5-usrfile
+D5P:usr_od:           41                                                            
+D5P:usr_nl:     1	a,     2	b
+D5P:usr_expand:        X
+D5P:usr_diff:1c1 < a --- > b
