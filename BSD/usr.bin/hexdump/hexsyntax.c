@@ -128,8 +128,10 @@ newsyntax(int argc, char ***argvp)
 		}
 
 	if (!fshead) {
+		/* Apple hexdump's default is od -x style: eight 16-bit
+		 * words per line (host probe, macOS 26.0). */
 		add("\"%07.7_Ax\n\"");
-		add("\"%07.7_ax \" 16/1 \"%02x \" \"\\n\"");
+		add("\"%07.7_ax \" 8/2 \"%04x \" \"\\n\"");
 	}
 
 	*argvp += optind;
