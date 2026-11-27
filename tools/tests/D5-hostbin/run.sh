@@ -51,6 +51,28 @@ sh "$HERE/stage.sh" || exit 2
     echo 'echo "D5P:usr_uniq:$( (echo a; echo a) | /usr/local/bin/uniq | /usr/local/bin/paste -sd, -)"'
     echo 'echo "D5P:usr_fold:$(echo abcdef | /usr/local/bin/fold -w 2 | /usr/local/bin/paste -sd, -)"'
     echo 'echo "D5P:usr_paste:$( (echo a; echo b) | /usr/local/bin/paste -sd, -)"'
+    # The serial console echoes each following command as the previous command's
+    # output arrives; without a settle delay awk's line was spliced into the
+    # echoed getconf command and the ^D5P: capture dropped it.  sleep brackets
+    # the awk probe so its output lands on a line of its own (observed in
+    # out/D5-hostbin-11/serial.log:582-583, fixed in -12).
+    cat <<'EXTRA'
+echo "D5P:usr_seq:$(/usr/local/bin/seq 1 3 | /usr/local/bin/paste -sd, -)"
+echo "D5P:usr_jot:$(/usr/local/bin/jot - 1 3 | /usr/local/bin/paste -sd, -)"
+echo "D5P:usr_tee:$(echo hi | /usr/local/bin/tee /private/tmp/d5-tee)"
+sleep 2
+echo "D5P:usr_awk:$(echo a b | /usr/local/bin/awk '{print $2}')"
+sleep 2
+echo "D5P:usr_getconf:$(/usr/local/bin/getconf LONG_BIT)"
+echo "D5P:usr_cksum:$(/usr/local/bin/cksum /private/tmp/d5-usrfile)"
+echo "D5P:usr_od:$(printf A | /usr/local/bin/od -An -tx1)"
+printf 'a\nb\n' > /private/tmp/d5-ab
+echo "D5P:usr_nl:$(/usr/local/bin/nl /private/tmp/d5-ab | /usr/local/bin/paste -sd, -)"
+echo "D5P:usr_expand:$(printf '\tX\n' | /usr/local/bin/expand)"
+printf 'a\n' > /private/tmp/d5-da
+printf 'b\n' > /private/tmp/d5-db
+echo "D5P:usr_diff:$(/usr/local/bin/diff /private/tmp/d5-da /private/tmp/d5-db | /usr/local/bin/paste -sd' ' -)"
+EXTRA
     # AppKit needs WindowServer; the app itself logs "Failed to locate
     # service" without it (same start sequence as Y9-app-serial.txt).
     echo '/sbin/mount_hfs -o update /dev/disk1s1 /'

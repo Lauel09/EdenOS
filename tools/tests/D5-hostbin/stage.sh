@@ -41,11 +41,12 @@ if [ -d "$AK/A" ] && [ ! -e "$AK/C" ]; then
     echo "D5-stage: test-only AppKit Versions/C -> A shim"
 fi
 
-# Stretch: five unmodified /usr/bin tools from the host, copied at test time
+# Stretch: 24 unmodified /usr/bin tools from the host, copied at test time
 # only (their bytes are never committed).  Every one has an x86_64 slice and
 # is audit-clean against the guest sysroot.  Drop stale copies from earlier
 # runs (e.g. wc, whose x86_64 slice needs the absent libxo.dylib) first.
-for old in basename dirname printf wc tr head cut sed rev true false sort uniq fold paste; do
+for old in basename dirname printf wc tr head cut sed rev true false sort uniq fold paste \
+    seq jot tee awk getconf cksum od nl expand diff; do
     rm -f "$SYSROOT/usr/local/bin/$old"
 done
 while read -r tag hbin expected cmd; do

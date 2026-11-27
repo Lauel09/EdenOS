@@ -18,7 +18,7 @@ output, committed beside the sources.
 |---|---|
 | `build.sh` | compile 40 probes (one `-DCASE_*` per binary), record host output |
 | `determinism.sh` | run each probe 3× on the host; refuse drifting expectations |
-| `stage.sh` | copy all binaries plus 14 host `/usr/bin` tools into the sysroot |
+| `stage.sh` | copy all binaries plus 24 host `/usr/bin` tools into the sysroot |
 | `run.sh` | one foreground boot under a shared bootslot; diff guest vs host **per probe, per line**; strict verdict |
 | `../D5-milestone-gate.sh` | lane gate: ≥25 matching binaries, ≥5 from host `/usr/bin`, A7 export gate PASS; prints every FAIL verbatim |
 
