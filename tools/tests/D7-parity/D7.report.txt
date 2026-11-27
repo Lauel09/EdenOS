@@ -99,10 +99,10 @@ head       lines2     PASS  alpha|beta
 head       missing    PASS  head: nosuchfile: No such file or directory
 head       zero       PASS  head: illegal line count -- 0
 hexdump    canon      PASS  00000000  68 65 6c 6c 6f 20 72 61  76 79 6e 20 77 6f 72 6c  |hello ravyn worl||00000010  64 0a                                             |d.||00000012
-hexdump    limit      DIFF  host=(0,'0000000 6568 6c6c                              |0000004') guest=(0,'0000000 68 65 6c 6c                                    |0000004')
-hexdump    missing    DIFF  host=(1,'hexdump: nosuchfile: No such file or directory') guest=(1,'hexdump: nosuchfile: No such file or directory|hexdump: nosuchfile: Bad file descriptor')
-hexdump    plain      DIFF  host=(0,'0000000 6568 6c6c 206f 6172 7976 206e 6f77 6c72|0000010 0a64                                   |0000012') guest=(0,'0000000 68 65 6c 6c 6f 20 72 61 76 79 6e 20 77 6f 72 6c|0000010 64 0a                                          |0000012')
-hexdump    stdin      DIFF  host=(0,'0000000 6261 0063                              |0000003') guest=(0,'0000000 61 62 63                                       |0000003')
+hexdump    limit      PASS  0000000 6568 6c6c                              |0000004
+hexdump    missing    PASS  hexdump: nosuchfile: No such file or directory
+hexdump    plain      PASS  0000000 6568 6c6c 206f 6172 7976 206e 6f77 6c72|0000010 0a64                                   |0000012
+hexdump    stdin      PASS  0000000 6261 0063                              |0000003
 id         badopt     PASS  id: illegal option -- Z|usage: id [user]|       id -A|       id -F [user]|       id -G [-n] [user]||       id -P [user]|       id -g [-nr] [user]|       id -p [user]|       id -u [-nr] [user]
 id         grouproot  PASS  0
 id         nouser     PASS  id: nosuchuser_xyz: no such user
@@ -145,7 +145,7 @@ nl         missing    PASS  nl: nosuchfile: No such file or directory
 nl         nonempty   PASS        	alpha|      	beta|      	gamma|      	alpha
 od         char       PASS  0000000    h   e   l   l   o       r   a   v   y   n       w   o   r   l|0000020    d  \n                                                        |0000022
 od         hex        DIFF  host=(0,'           68  65  6c  6c  6f  20  72  61  76  79  6e  20  77  6f  72  6c|           64  0a                                                        ') guest=(0,'           68  65  6c  6c  6f  20  72  61  76  79  6e  20  77  6f  72  6c|           64  0a')
-od         missing    DIFF  host=(1,'od: nosuchfile: No such file or directory') guest=(1,'od: nosuchfile: No such file or directory|od: nosuchfile: Bad file descriptor')
+od         missing    PASS  od: nosuchfile: No such file or directory
 od         stdin      DIFF  host=(0,'           61  62  63                                                    ') guest=(0,'           61  62  63')
 od         uint       DIFF  host=(0,'           97  98  99 100 101 102 103 104 105 106 107 108 109 110 111 112|          113 114 115 116 117 118 119 120 121 122  48  49  50  51  52  53|           54  55  56  57  10                                            ') guest=(0,'           97  98  99 100 101 102 103 104 105 106 107 108 109 110 111 112|          113 114 115 116 117 118 119 120 121 122  48  49  50  51  52  53|           54  55  56  57  10')
 paste      comma      PASS  a,c|b,d
