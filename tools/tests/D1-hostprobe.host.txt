@@ -20,5 +20,17 @@ EXPECT code=0x72 chars=F746 charsIg=F746 mods=0x800000
 EXPECT code=0x75 chars=F728 charsIg=F728 mods=0x800000
 EXPECT code=0x4c chars=0003 charsIg=0003 mods=0x0
 EXPECT code=0x4b chars=002F charsIg=002F mods=0x0
+EXPECT code=0x7a chars=F704 charsIg=F704 mods=0x800000
+EXPECT code=0x78 chars=F705 charsIg=F705 mods=0x800000
+EXPECT code=0x63 chars=F706 charsIg=F706 mods=0x800000
+EXPECT code=0x76 chars=F707 charsIg=F707 mods=0x800000
+EXPECT code=0x60 chars=F708 charsIg=F708 mods=0x800000
+EXPECT code=0x61 chars=F709 charsIg=F709 mods=0x800000
+EXPECT code=0x62 chars=F70A charsIg=F70A mods=0x800000
+EXPECT code=0x64 chars=F70B charsIg=F70B mods=0x800000
+EXPECT code=0x65 chars=F70C charsIg=F70C mods=0x800000
+EXPECT code=0x6d chars=F70D charsIg=F70D mods=0x800000
+EXPECT code=0x67 chars=F70E charsIg=F70E mods=0x800000
+EXPECT code=0x6f chars=F70F charsIg=F70F mods=0x800000
 EXPECT code=0x0e chars=- charsIg=0065 mods=0x80000
 DEAD hex=00E9

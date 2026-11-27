@@ -88,8 +88,11 @@ static BOOL z1_is_modifier_evdev(uint32_t evdev) {
 }
 
 static BOOL z1_is_numpad_evdev(uint32_t evdev) {
-    /* KEY_KPPLUS..KEY_KPDOT plus the keypad Enter/Slash/Asterisk/Minus. */
-    return (evdev >= 0x4f && evdev <= 0x61);
+    /* D1: the guest reports raw set-1 codes, where keypad digits/operators
+     * are 0x37 (kp*) and 0x47..0x54.  The old Linux-evdev range 0x4f..0x61
+     * also covered F11 (0x57) and F12 (0x58), giving those function keys a
+     * spurious NSEventModifierFlagNumericPad (host probe: 0x800000 only). */
+    return evdev == 0x37 || (evdev >= 0x47 && evdev <= 0x54);
 }
 
 /* D1: ps2.c's ps2_set1_to_evdev() exposes raw set-1 (E0-prefixed) codes for
