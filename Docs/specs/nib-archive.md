@@ -177,6 +177,134 @@ INFO_NEEDED: the complete set of accepted version tags and the rule that maps a 
 OS release (sources tried: controlled host probes with 20 candidate tags). The accepted set
 above is what this host actually selected from; it is not a claim about other hosts.
 
+## 3. Keyed-decoding semantics observed on the host
+
+### 3.1 Decoder boundary and the root object
+
+`UINibDecoder`, initialized with the raw archive bytes, exposes the usual keyed `NSCoder`
+getters (`decodeObjectForKey:`, `decodeIntForKey:`, `decodeInt64ForKey:`,
+`decodeFloatForKey:`, `decodeDoubleForKey:`, `decodeBoolForKey:`,
+`containsValueForKey:`). `NSKeyedUnarchiver` does not read this container (section 1.7).
+The entry at object index 0 is the root and is the decoder's starting object (W, D).
+
+In the AppKit-style archives examined, the root object's class is `NSObject` and its
+values use the keys `IB.objectdata` (a reference to an `NSIBObjectData` object) and
+`IB.systemFontUpdateVersion` (an int8 value of 1 in the samples). Asking the root decoder
+for `IB.objectdata` returned an `NSIBObjectData` instance; asking it for `NSRoot` returned
+no value, even though `NSRoot` is present as a key on the `NSIBObjectData` object itself
+(H, D).
+
+### 3.2 AppKit-style object and value mapping
+
+The `NSIBObjectData` object observed in `Application.nib` carried these keys, all holding
+reference values: `NSRoot` (pointing back to the root object), `NSVisibleWindows`,
+`NSConnections`, `NSObjectsKeys`, `NSObjectsValues`, `NSOidsKeys`, `NSOidsValues` and
+`NSAccessibilityConnectors`. The `NSConnections` reference pointed to an array whose
+elements were `NSNibOutletConnector` objects; those objects carried `NSSource`,
+`NSDestination` and `NSLabel` references plus a `NSChildControllerCreationSelectorName`
+nil value. `NSNibControlConnector` is the other connection class that occurs frequently
+(section 4) (H).
+
+Common leaf-class mappings observed in the raw tables: `NSString` holds its UTF-8 text as
+a code-8 `NS.bytes` value; `NSNumber` holds an integer under `NS.intval`; `IBClassReference`
+holds `IBClassName`, `IBModuleName` and `IBModuleProvider` values, the latter two nil in
+the sample; `NSCustomObject` holds `IBClassReference` and `NSClassName` references (H).
+
+Foundation collections are represented inline rather than by `NS.objects`/`NS.keys`
+pairs. An `NSArray`, `NSMutableArray`, `NSMutableSet` or `NSDictionary` object begins with
+a `NSInlinedValue` true value followed by zero or more `UINibEncoderEmptyKey` reference
+values; in a dictionary those references alternate key, value, key, value. A generated
+archive confirmed this: an array of two strings produced two `UINibEncoderEmptyKey`
+references, and a one-entry dictionary produced two such references (W, G, H).
+
+Decoder getters convert across stored numeric types: a float value was returned as 1.5 by
+both the float and double getters, a double value of −2.25 was returned by both, and a
+64-bit value of 4,294,967,296 was truncated to 0 by the 32-bit int getter but returned
+correctly by the 64-bit getter. `containsValueForKey:` answered true for a present value
+whose stored type was nil or a scalar. `decodeObjectForKey:` returned nil for scalar,
+bytes and nil values, and returned the materialized object (string, number, array,
+dictionary) for a reference value (D).
+
+When the class named by an object is unavailable, AppKit's nib loader logs an "Unknown
+class" message naming the class and the nib path; in one sample it added "using 'NSObject'
+instead". In a generated archive whose class was unknown to the host process and whose
+class-name table listed three fallback classes in a specific order, the decoder attempted
+to instantiate the first listed fallback (the failure surfaced as `NSObject initWithCoder:`
+unrecognized), so fallback entries are consulted in table order (D).
+
+### 3.3 LNE-style root schema
+
+A second root schema occurs in archives with the `LNE` trailer of section 1.7, for example
+`/Applications/WhatsApp.app/Contents/Resources/WATabBarController.nib`. Its root object is
+also `NSObject`, but its keys are `UINibTopLevelObjectsKey`, `UINibObjectsKey`,
+`UINibConnectionsKey`, `UINibVisibleWindowsKey`,
+`UINibAccessibilityConfigurationsKey`, `UINibTraitStorageListsKey`,
+`UINibKeyValuePairsKey` and `IBUINibLNEVersionKey`; the last held the int8 value 1.
+Objects in such archives include classes `UIProxyObject`, `UIClassSwapper`, `NSString`
+and `NSArray`, with keys such as `UIProxiedObjectIdentifier`, `UIClassName`,
+`UIOriginalClassName`, `UIBounds`, `UICenter` and `NSInlinedValue` (H). A plain
+Foundation/AppKit host process could not instantiate `UIProxyObject` from such an archive
+(the decoder reported that the class was not found), which is consistent with these
+archives targeting UIKit (D).
+
+INFO_NEEDED: the exact semantics of the `UINib*` root keys and the rule that selects the
+LNE root schema instead of the `IB.objectdata` schema (sources tried: raw-table comparison
+of both schemas, trailer correlation over 4,614 archives, host decoder and NSNib probes).
+
+## 4. Frequency snapshot: host `MainMenu.nib` archives
+
+Counts below are the number of archives containing the name, over 480 NIBArchive files
+named `MainMenu.nib` or contained in a `MainMenu.nib` directory under `/System`,
+`/Applications` or `/Library` on this host (H). A class name can appear more than once in
+one archive's class table only if it has distinct fallback lists, so counts are per-archive
+occurrences in the table, not per object.
+
+| Class name | Archives |
+|---|---:|
+| NSObject | 480 |
+| NSString | 480 |
+| NSNumber | 480 |
+| NSIBObjectData | 479 |
+| NSCustomObject | 479 |
+| NSMutableSet | 479 |
+| NSMutableArray | 479 |
+| NSArray | 479 |
+| IBClassReference | 447 |
+| NSNibOutletConnector | 429 |
+| NSNibControlConnector | 425 |
+| NSMenuItem | 423 |
+| NSCustomResource | 423 |
+| NSValue | 423 |
+| NSMenu | 423 |
+| NSLocalizableString | 314 |
+| NSClassSwapper | 188 |
+| NSWindowTemplate | 159 |
+| NSView | 157 |
+| NSColor | 143 |
+
+| Key name | Archives |
+|---|---:|
+| UINibEncoderEmptyKey | 479 |
+| NSRoot | 479 |
+| NSOidsValues | 479 |
+| IB.systemFontUpdateVersion | 479 |
+| NSObjectsValues | 479 |
+| NS.intval | 479 |
+| NSAccessibilityOidsKeys | 479 |
+| IB.objectdata | 479 |
+| NSObjectsKeys | 479 |
+| NSAccessibilityConnectors | 479 |
+| NSAccessibilityOidsValues | 479 |
+| NSInlinedValue | 479 |
+| NSVisibleWindows | 479 |
+| NSOidsKeys | 479 |
+| NS.bytes | 479 |
+| NSConnections | 479 |
+| NSClassName | 479 |
+| NSLabel | 471 |
+| NSSource | 471 |
+| IBClassName | 447 |
+
 ---
 
 Independent interoperability research. Not affiliated with or endorsed by Apple. macOS
