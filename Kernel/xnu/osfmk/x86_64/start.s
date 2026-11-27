@@ -286,6 +286,13 @@ LEXT(slave_pstart)
 
 	xor 	%edi, %edi		/* AP, no "kernbootstruct" */
 
+	/* Ravyn: the UEFI loader hands the BSP to _start already in long mode,
+	 * so the port disabled SWITCH_TO_64BIT_MODE at L_pstart_common.  An AP
+	 * arrives here from the 32-bit SIPI trampoline (slave_pstart), so it
+	 * still needs the 32->64 transition before the shared 64-bit code.
+	 * Restore it on the AP path only; the BSP path is unchanged. */
+	SWITCH_TO_64BIT_MODE
+
 	jmp	L_pstart_common		/* hop a ride to vstart() */
 
 
