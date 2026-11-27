@@ -10,6 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSImage.h>
 #import <AppKit/NSImageRep.h>
 #import <AppKit/NSBitmapImageRep.h>
+#import <AppKit/NSAssetCatalog.h>
 #import <AppKit/NSCachedImageRep.h>
 #import <AppKit/NSPDFImageRep.h>
 #import <AppKit/NSEPSImageRep.h>
@@ -99,6 +100,49 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return result;
 }
 
+/* Named images in an app bundle can come from its compiled asset catalog.
+ * macOS reads those through private CoreUI.framework; this is ravyn-original
+ * code using the clean-room reader in NSAssetCatalog.m (spec: coreui-car.md).
+ */
++ (NSImage *)_imageFromAssetCatalog:(NSAssetCatalog *)catalog name:(NSString *)name {
+    NSArray *renditions=[catalog renditionsForName:name];
+    if([renditions count]==0)
+     return nil;
+
+    NSImage *image=[[[NSImage alloc] init] autorelease];
+    NSSize   bestSize=NSMakeSize(0,0);
+    for(NSAssetCatalogRendition *rendition in renditions){
+     NSData *rgba=D2CARDecodeRGBA(rendition);
+     if(rgba==nil)
+      continue;
+     NSBitmapImageRep *rep=[[NSBitmapImageRep alloc]
+        initWithBitmapDataPlanes:NULL
+                      pixelsWide:(int)rendition->_pixelWidth
+                      pixelsHigh:(int)rendition->_pixelHeight
+                   bitsPerSample:8
+                 samplesPerPixel:4
+                        hasAlpha:YES
+                        isPlanar:NO
+                  colorSpaceName:NSDeviceRGBColorSpace
+                     bytesPerRow:0
+                    bitsPerPixel:32];
+     if(rep==nil)
+      continue;
+     memcpy([rep bitmapData],[rgba bytes],[rgba length]);
+     NSSize pointSize=NSMakeSize(rendition->_pixelWidth/rendition->_scale,
+                                 rendition->_pixelHeight/rendition->_scale);
+     [rep setSize:pointSize];
+     [image addRepresentation:rep];
+     [rep release];
+     if(pointSize.width*pointSize.height> bestSize.width*bestSize.height)
+      bestSize=pointSize;
+    }
+    if([[image representations] count]==0)
+     return nil;
+    [image setSize:bestSize];
+    return image;
+}
+
 +imageNamed:(NSString *)name {
    NSImage *image=[[self allImages] objectForKey:name];
    if(image==nil){
@@ -111,10 +155,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
      if(path!=nil){
          image=[[[NSImage alloc] initWithContentsOfFile:path] autorelease];
-         [image setName:name];
-         if (image) {
-             break;
+     } else {
+         NSString *catalogPath=[bundle resourcePath];
+         if(catalogPath!=nil){
+          catalogPath=[catalogPath stringByAppendingPathComponent:@"Assets.car"];
+          NSAssetCatalog *catalog=[NSAssetCatalog catalogWithContentsOfFile:catalogPath];
+          if(catalog!=nil)
+           image=[self _imageFromAssetCatalog:catalog name:name];
          }
+     }
+     if(image!=nil){
+         [image setName:name];
+         break;
      }
     }
    }

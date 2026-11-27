@@ -293,6 +293,41 @@ invalid:
     return _renditions;
 }
 
+- (NSArray *)renditionsForName:(NSString *)name
+{
+    NSMutableArray *result = [NSMutableArray array];
+    for (NSAssetCatalogRendition *r in _renditions) {
+        if ([r->_facetName isEqual:name] && r->_bitmapData != nil)
+            [result addObject:r];
+    }
+    return result;
+}
+
+- (NSAssetCatalogRendition *)renditionForName:(NSString *)name
+                                       points:(NSUInteger)points
+                                        scale:(NSUInteger)scale
+                                 appearanceID:(NSUInteger)appearanceID
+{
+    NSArray *candidates = [self renditionsForName:name];
+    NSUInteger want = points * scale;
+    NSAssetCatalogRendition *best = nil;
+    for (NSAssetCatalogRendition *r in candidates) {
+        if (r->_appearanceID != appearanceID && r->_appearanceID != 0) continue;
+        if (r->_pixelWidth < want) continue;
+        if (best == nil || r->_pixelWidth < best->_pixelWidth ||
+            (r->_pixelWidth == best->_pixelWidth &&
+             r->_appearanceID == appearanceID))
+            best = r;
+    }
+    if (best == nil) {
+        for (NSAssetCatalogRendition *r in candidates) {
+            if (r->_appearanceID != appearanceID && r->_appearanceID != 0) continue;
+            if (best == nil || r->_pixelWidth > best->_pixelWidth) best = r;
+        }
+    }
+    return best;
+}
+
 - (NSAssetCatalogRendition *)renditionForName:(NSString *)name
                                         scale:(NSUInteger)scale
                                  appearanceID:(NSUInteger)appearanceID
