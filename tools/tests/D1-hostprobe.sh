@@ -8,4 +8,4 @@ mkdir -p "$OUT"
 clang -fobjc-arc -framework AppKit -framework ApplicationServices \
     -framework Carbon -o "$OUT/D1-hostprobe" "$ROOT/tools/tests/D1-hostprobe.m"
 "$OUT/D1-hostprobe" > "$OUT/host.log"
-grep -a '^EXPECT\|^DEAD' "$OUT/host.log"
+grep -a '^EXPECT\|^EXPECTMOD\|^DEAD' "$OUT/host.log"

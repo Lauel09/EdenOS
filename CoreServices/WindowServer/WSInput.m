@@ -59,15 +59,19 @@ double clipTo(double val, double min, double max) {
 /* Modifier keys do not autorepeat on macOS; they emit flags-changed events.
  * evdev codes come from linux/input-event-codes.h. */
 static inline void utf16_to_utf8(unichar ch, char *buf) {
-    /* We know all the function keys above are in the 0xF7xx range so
-       we can cheat a little bit for speed here */
+    /* D1: all the keys routed here are in the U+F7xx private-use range,
+     * so a 3-byte UTF-8 sequence suffices.  Encode the low 12 bits as
+     * (ch >> 6) & 0x3F and ch & 0x3F: the old shortcut OR-ed ch & 0xC0
+     * into the second byte, which produced an invalid continuation byte
+     * (0xDC..0xDF) for F740-F747 and friends (e.g. NSHelpFunctionKey
+     * F746), so AppKit saw an empty `characters` string. */
     if((ch & 0xFF00) != 0xF700)
         NSLog(@"ERROR: Function key code %04x not in F7XX range!", ch);
     if(buf == NULL)
         return;
     buf[0] = 0xEF;
-    buf[1] = (0x9C | (ch & 0xC0)) & 0xFF;
-    buf[2] = (0x80 | (ch & 0x30) | (ch & 0xF)) & 0xFF;
+    buf[1] = (0x80 | ((ch >> 6) & 0x3F)) & 0xFF;
+    buf[2] = (0x80 | (ch & 0x3F)) & 0xFF;
 }
 
 static BOOL z1_is_modifier_evdev(uint32_t evdev) {
@@ -84,20 +88,42 @@ static BOOL z1_is_modifier_evdev(uint32_t evdev) {
 }
 
 static BOOL z1_is_numpad_evdev(uint32_t evdev) {
-    /* KEY_KPPLUS..KEY_KPDOT plus the keypad Enter/Slash/Asterisk/Minus. */
-    return (evdev >= 0x4f && evdev <= 0x61);
+    /* D1: the guest reports raw set-1 codes, where keypad digits/operators
+     * are 0x37 (kp*) and 0x47..0x54.  The old Linux-evdev range 0x4f..0x61
+     * also covered F11 (0x57) and F12 (0x58), giving those function keys a
+     * spurious NSEventModifierFlagNumericPad (host probe: 0x800000 only). */
+    /* E0 keypad Enter (0x9c) and Divide (0xb5) are keypad keys too; Apple
+     * sets NSEventModifierFlagNumericPad for any keypad key (SDK NSEvent.h). */
+    return evdev == 0x37 || (evdev >= 0x47 && evdev <= 0x54) ||
+           evdev == 0x9c || evdev == 0xb5;
 }
 
-/* The guest i8042 driver reports the raw E0 scancode for the arrow keys,
- * not Linux's KEY_UP/DOWN/LEFT/RIGHT evdev codes.  XKB keycodes are evdev+8,
- * so normalise before indexing the compiled-in keymap (Apple: HIToolbox
- * kVK_* are physical and stay in w2_evdev_to_kvk). */
+/* D1: ps2.c's ps2_set1_to_evdev() exposes raw set-1 (E0-prefixed) codes for
+ * extended keys, not Linux evdev codes.  XKB keycodes are evdev+8 in the
+ * compiled-in US keymap, so every E0 key must be normalised before it updates
+ * xkb_state; otherwise right Alt never asserts ISO_Level3_Shift (level 3) and
+ * right Control never asserts XKB's Control modifier.  The evdev values below
+ * are the keycode-8 aliases in C9_US_KEYMAP (SDK: linux/input-event-codes.h;
+ * keymap: CoreServices/WindowServer/libxkbcommon/include/xkbcommon/
+ * ravyn-us-keymap.h).  Physical kVK_* values stay in w2_evdev_to_kvk. */
 static uint32_t z1_xkb_evdev(uint32_t evdev) {
     switch(evdev) {
-        case 0xc8: return 0x67; /* E0 48 -> KEY_UP */
-        case 0xd0: return 0x6c; /* E0 50 -> KEY_DOWN */
-        case 0xcb: return 0x69; /* E0 4B -> KEY_LEFT */
-        case 0xcd: return 0x6a; /* E0 4D -> KEY_RIGHT */
+        case 0x5b: return 0x7d; /* E0 5B -> KEY_LEFTMETA (LWIN 133) */
+        case 0x5c: return 0x7e; /* E0 5C -> KEY_RIGHTMETA (RWIN 134) */
+        case 0x9c: return 0x60; /* E0 1C -> KEY_KPENTER (KPEN 104) */
+        case 0x9d: return 0x61; /* E0 1D -> KEY_RIGHTCTRL (RCTL 105) */
+        case 0xb5: return 0x62; /* E0 35 -> KEY_KPSLASH (KPDV 106) */
+        case 0xb8: return 0x64; /* E0 38 -> KEY_RIGHTALT (RALT 108) */
+        case 0xc7: return 0x66; /* E0 47 -> KEY_HOME (HOME 110) */
+        case 0xc8: return 0x67; /* E0 48 -> KEY_UP (UP 111) */
+        case 0xc9: return 0x68; /* E0 49 -> KEY_PAGEUP (PGUP 112) */
+        case 0xcb: return 0x69; /* E0 4B -> KEY_LEFT (LEFT 113) */
+        case 0xcd: return 0x6a; /* E0 4D -> KEY_RIGHT (RGHT 114) */
+        case 0xcf: return 0x6b; /* E0 4F -> KEY_END (END 115) */
+        case 0xd0: return 0x6c; /* E0 50 -> KEY_DOWN (DOWN 116) */
+        case 0xd1: return 0x6d; /* E0 51 -> KEY_PAGEDOWN (PGDN 117) */
+        case 0xd2: return 0x6e; /* E0 52 -> KEY_INSERT (INS 118) */
+        case 0xd3: return 0x6f; /* E0 53 -> KEY_DELETE (DELE 119) */
         default:   return evdev;
     }
 }
@@ -135,8 +161,11 @@ static unichar translateKeySym(xkb_keysym_t keysym) {
         case XKB_KEY_KP_Begin: return NSHomeFunctionKey;
         case XKB_KEY_Delete:
         case XKB_KEY_KP_Delete: return NSDeleteFunctionKey;
+        /* D1: Apple's kVK_Help (the PC Insert position) is reported as
+         * NSHelpFunctionKey, F746, not NSInsertFunctionKey (host probe
+         * tools/tests/D1-hostprobe.m; SDK AppKit/NSEvent.h). */
         case XKB_KEY_Insert:
-        case XKB_KEY_KP_Insert: return NSInsertFunctionKey;
+        case XKB_KEY_KP_Insert: return NSHelpFunctionKey;
         case XKB_KEY_F1: return NSF1FunctionKey;
         case XKB_KEY_F2: return NSF2FunctionKey;
         case XKB_KEY_F3: return NSF3FunctionKey;
@@ -195,16 +224,24 @@ static size_t c9_key_utf8(struct xkb_state *state,
         if(st == XKB_COMPOSE_CANCELLED)
             xkb_compose_state_reset(compose);
     }
-    size_t n = xkb_state_key_get_utf8(state, keycode, buf, cap);
-    if(n == 0) {
-        unichar ch = translateKeySym(sym);
-        if(ch != 0 && cap >= 4) {
-            utf16_to_utf8(ch, buf);
-            buf[3] = 0;
-            return 3;
-        }
+    /* D1: function keys must use AppKit's F7xx unichar even when xkbcommon
+     * gives the keysym a printable UTF-8 form (XKB_KEY_Delete has U+007F).
+     * Apple's NSEvent.characters for arrow/Home/End/Insert/Delete is the
+     * F7xx constant (host probe tools/tests/D1-hostprobe.m). */
+    unichar ch = translateKeySym(sym);
+    if(ch != 0 && cap >= 4) {
+        utf16_to_utf8(ch, buf);
+        buf[3] = 0;
+        return 3;
     }
-    return n;
+    /* Apple's keypad Enter (kVK_ANSI_KeypadEnter 0x4c) produces U+0003 in
+     * NSEvent.characters; xkbcommon's KP_Enter gives U+000D.  Host probe:
+     * tools/tests/D1-hostprobe.m EXPECT code=0x4c chars=0003. */
+    if(sym == XKB_KEY_KP_Enter && cap >= 2) {
+        buf[0] = 0x03; buf[1] = 0;
+        return 1;
+    }
+    return xkb_state_key_get_utf8(state, keycode, buf, cap);
 }
 
 
