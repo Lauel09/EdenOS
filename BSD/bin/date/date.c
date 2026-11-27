@@ -468,7 +468,7 @@ usage(void)
 	    "            "
 	    "[ -z output_zone ] [-r filename|seconds] [-v[+|-]val[y|m|w|d|H|M|S]]",
 	    "            "
-	    "[[[[[[cc]yy]mm]dd]HH]MM[.SS] | new_date] [+output_fmt]"
+	    "[[[[mm]dd]HH]MM[[cc]yy][.SS] | new_date] [+output_fmt]"
 	    );
 	exit(1);
 }

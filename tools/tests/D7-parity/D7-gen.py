@@ -80,7 +80,10 @@ C = {
 ],
 'echo': [
  ('plain',    'echo hello'),
- ('nonewline','echo -n hello; echo END'),
+ # Call the echo(1) binary, not the shell builtin: the host's /bin/sh
+ # (bash in POSIX mode) prints "-n hello" for the builtin, which is a
+ # shell difference, not an echo(1) difference.
+ ('nonewline','/bin/echo -n hello; /bin/echo END'),
  ('empty',    'echo; echo END'),
  ('quoted',   "echo 'a b c'"),
  ('dollar',   "echo '$HOME'"),
@@ -282,11 +285,13 @@ C = {
  ('unumber',  'id -u'),
 ],
 'ln': [
- ('symlink',  'ln -sf txt l1; readlink l1'),
- ('dangling', 'ln -sf nosuchfile l2; readlink l2'),
+ # Use ls -l (present in both) rather than readlink (absent from the
+ # guest); sed extracts the target after " -> ".
+ ('symlink',  'ln -sf txt l1; ls -l l1 | sed "s/.* -> //"'),
+ ('dangling', 'ln -sf nosuchfile l2; ls -l l2 | sed "s/.* -> //"'),
  ('hard',     'ln -f txt l3; cat l3'),
  ('noargs',   'ln'),
- ('both',     'ln -sf txt l4; ln -sf txt l4; readlink l4'),
+ ('both',     'ln -sf txt l4; ln -sf txt l4; ls -l l4 | sed "s/.* -> //"'),
 ],
 'mkdir': [
  ('simple',   'mkdir -p m1; echo rc=$?'),

@@ -44,7 +44,7 @@ D7P:dirname:root:0:/
 D7P:dirname:trailing:0:/a
 D7P:dirname:none:1:usage: dirname string [...]
 D7P:echo:plain:0:hello
-D7P:echo:nonewline:0:-n hello|END
+D7P:echo:nonewline:0:helloEND
 D7P:echo:empty:0:|END
 D7P:echo:quoted:0:a b c
 D7P:echo:dollar:0:$HOME
