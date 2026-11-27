@@ -13,7 +13,7 @@ cat        empty      PASS
 cat        missing    PASS  cat: nosuchfile: No such file or directory
 cat        numbered   PASS       1	hello ravyn world
 cat        stdin      PASS  hello ravyn world
-chmod      badmode    DIFF  host=(1,'chmod: Invalid file mode: 999') guest=(1,'chmod: invalid file mode: 999')
+chmod      badmode    PASS  chmod: Invalid file mode: 999
 chmod      minusx     PASS  644
 chmod      mode600    PASS  600
 chmod      mode755    PASS  755
@@ -28,7 +28,7 @@ cut        comma      PASS  b
 cut        default    PASS  b|2
 cut        field2     PASS  b|2
 cut        nofield    PASS  hello ravyn world
-date       badeval    DIFF  host=(1,'usage: date [-jnRu] [-I[date|hours|minutes|seconds|ns]] [-f input_fmt]|            [ -z output_zone ] [-r filename|seconds] [-v[+|-]val[y|m|w|d|H|M|S]]|            [[[[mm]dd]HH]MM[[cc]yy][.SS] | new_date] [+output_fmt]') guest=(1,'usage: date [-jnRu] [-I[date|hours|minutes|seconds|ns]] [-f input_fmt]|            [ -z output_zone ] [-r filename|seconds] [-v[+|-]val[y|m|w|d|H|M|S]]|            [[[[[[cc]yy]mm]dd]HH]MM[.SS] | new_date] [+output_fmt]')
+date       badeval    PASS  usage: date [-jnRu] [-I[date|hours|minutes|seconds|ns]] [-f input_fmt]|            [ -z output_zone ] [-r filename|seconds] [-v[+|-]val[y|m|w|d|H|M|S]]|            [[[[mm]dd]HH]MM[[cc]yy][.SS] | new_date] [+output_fmt]
 date       epoch      PASS  1970-01-01 00:00:00
 date       seconds    PASS  1234567890
 date       weekday    PASS  Thu Jan 01
@@ -45,10 +45,10 @@ dirname    root       PASS  /
 dirname    trailing   PASS  /a
 echo       dollar     PASS  $HOME
 echo       empty      PASS  |END
-echo       nonewline  DIFF  host=(0,'-n hello|END') guest=(0,'helloEND')
+echo       nonewline  PASS  helloEND
 echo       plain      PASS  hello
 echo       quoted     PASS  a b c
-env        badopt     DIFF  host=(1,'env: illegal option -- Z|usage: env [-0iv] [-C workdir] [-P utilpath] [-S string]|           [-u name] [name=value ...] [utility [argument ...]]') guest=(1,'env: illegal option -- Z|usage: env [-iv] [-P utilpath] [-S string] [-u name]|           [name=value ...] [utility [argument ...]]')
+env        badopt     PASS  env: illegal option -- Z|usage: env [-0iv] [-C workdir] [-P utilpath] [-S string]|           [-u name] [name=value ...] [utility [argument ...]]
 env        path       PASS  /usr/bin:/bin
 env        set        PASS  bar
 env        two        PASS  1 2
@@ -103,7 +103,7 @@ hexdump    limit      DIFF  host=(0,'0000000 6568 6c6c                          
 hexdump    missing    DIFF  host=(1,'hexdump: nosuchfile: No such file or directory') guest=(1,'hexdump: nosuchfile: No such file or directory|hexdump: nosuchfile: Bad file descriptor')
 hexdump    plain      DIFF  host=(0,'0000000 6568 6c6c 206f 6172 7976 206e 6f77 6c72|0000010 0a64                                   |0000012') guest=(0,'0000000 68 65 6c 6c 6f 20 72 61 76 79 6e 20 77 6f 72 6c|0000010 64 0a                                          |0000012')
 hexdump    stdin      DIFF  host=(0,'0000000 6261 0063                              |0000003') guest=(0,'0000000 61 62 63                                       |0000003')
-id         badopt     DIFF  host=(1,'id: illegal option -- Z|usage: id [user]|       id -A|       id -F [user]|       id -G [-n] [user]||       id -P [user]|       id -g [-nr] [user]|       id -p [user]|       id -u [-nr] [user]') guest=(1,'id: illegal option -- Z|usage: id [user]|       id -F [user]|       id -G [-n] [user]|       id -M|       id -P [user]|       id -g [-nr] [user]|       id -p [user]|       id -u [-nr] [user]')
+id         badopt     PASS  id: illegal option -- Z|usage: id [user]|       id -A|       id -F [user]|       id -G [-n] [user]||       id -P [user]|       id -g [-nr] [user]|       id -p [user]|       id -u [-nr] [user]
 id         grouproot  PASS  0
 id         nouser     PASS  id: nosuchuser_xyz: no such user
 id         unumber    DIFF  host=(0,'501') guest=(0,'0')
@@ -113,16 +113,16 @@ join       empty      PASS
 join       field      PASS  1 a x|2 b y
 join       missing    PASS  join: nosuch1: No such file or directory
 join       nosort     PASS  2 b y
-kill       badsig     DIFF  host=(1,'<PROBE>: line 22: kill: 999: invalid signal specification') guest=(2,'kill: illegal option -- l|usage: kill [-s signal] pid ...')
-kill       noargs     DIFF  host=(0,'KILL|TERM') guest=(2,'kill: illegal option -- l|usage: kill [-s signal] pid ...')
-kill       sig1       DIFF  host=(0,'HUP') guest=(2,'kill: illegal option -- l|usage: kill [-s signal] pid ...')
-kill       sig15      DIFF  host=(0,'TERM') guest=(2,'kill: illegal option -- l|usage: kill [-s signal] pid ...')
-kill       sig9       DIFF  host=(0,'KILL') guest=(2,'kill: illegal option -- l|usage: kill [-s signal] pid ...')
-ln         both       DIFF  host=(0,'txt') guest=(127,'eval: readlink: not found')
-ln         dangling   DIFF  host=(0,'nosuchfile') guest=(127,'eval: readlink: not found')
+kill       badsig     DIFF  host=(1,'<PROBE>: line 22: kill: 999: invalid signal specification') guest=(2,'kill: 999: invalid signal specification')
+kill       noargs     DIFF  host=(0,'KILL|TERM') guest=(0,'')
+kill       sig1       DIFF  host=(0,'HUP') guest=(0,'')
+kill       sig15      DIFF  host=(0,'TERM') guest=(0,'')
+kill       sig9       DIFF  host=(0,'KILL') guest=(0,'')
+ln         both       PASS  txt
+ln         dangling   PASS  nosuchfile
 ln         hard       PASS  hello ravyn world
 ln         noargs     PASS  usage: ln [-s [-F] | -L | -P] [-f | -i] [-hnv] source_file [target_file]|       ln [-s [-F] | -L | -P] [-f | -i] [-hnv] source_file ... target_dir
-ln         symlink    DIFF  host=(0,'txt') guest=(127,'eval: readlink: not found')
+ln         symlink    PASS  txt
 md5        file       PASS  MD5 (txt) = a9d04999f50a887deafb3768a67d705d
 md5        missing    PASS  md5: nosuchfile: No such file or directory
 md5        quiet      PASS  a9d04999f50a887deafb3768a67d705d
@@ -178,10 +178,10 @@ rev        lines      PASS  ahpla|ateb|ammag|ahpla
 rev        missing    PASS  rev: nosuchfile: No such file or directory
 rev        one        PASS  a
 rev        two        PASS  cba|fed
-rm         badopt     DIFF  host=(64,'rm: illegal option -- Z|usage: rm [-f | -i] [-dIPRrvWx] file ...|       unlink [--] file') guest=(64,'rm: illegal option -- Z|usage: rm [-f | -i] [-dPRrvW] file ...|       unlink file')
+rm         badopt     PASS  rm: illegal option -- Z|usage: rm [-f | -i] [-dIPRrvWx] file ...|       unlink [--] file
 rm         dir        PASS  rm: sub: is a directory
 rm         force      PASS  rc=0
-rm         noargs     DIFF  host=(64,'usage: rm [-f | -i] [-dIPRrvWx] file ...|       unlink [--] file') guest=(64,'usage: rm [-f | -i] [-dPRrvW] file ...|       unlink file')
+rm         noargs     PASS  usage: rm [-f | -i] [-dIPRrvWx] file ...|       unlink [--] file
 rm         recursive  PASS  rc=0
 sed        delete     PASS  beta|gamma|alpha
 sed        first      PASS  alpha
@@ -189,7 +189,7 @@ sed        last       PASS  alpha
 sed        multi      PASS  Alpha|BetA|gAmma|Alpha
 sed        subst      PASS  hello RA world
 sh         arith      PASS  42
-sh         badcmd     DIFF  host=(127,'sh: nosuchcmd_xyz: command not found') guest=(127,'sh: nosuchcmd_xyz: not found')
+sh         badcmd     PASS  sh: nosuchcmd_xyz: command not found
 sh         dollar0    PASS  sh
 sh         echo       PASS  hi
 sh         exit       PASS  
@@ -253,7 +253,7 @@ true       args       PASS  0
 true       not        PASS  1
 true       or         PASS  done
 true       plain      PASS  0
-uname      badopt     DIFF  host=(1,'uname: illegal option -- z|usage: uname [-amnoprsv]') guest=(1,'uname: illegal option -- z|usage: uname [-amnprsv]')
+uname      badopt     PASS  uname: illegal option -- z|usage: uname [-amnoprsv]
 uname      machine    DIFF  host=(0,'arm64') guest=(0,'x86')
 uname      node       DIFF  host=(0,'Siddharths-Mac-mini.local') guest=(0,'localhost')
 uname      sys        PASS  Darwin

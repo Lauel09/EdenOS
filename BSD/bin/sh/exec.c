@@ -128,7 +128,8 @@ shellexec(char **argv, char **envp, const char *path, int idx)
 
 	/* Map to POSIX errors */
 	if (e == ENOENT || e == ENOTDIR)
-		errorwithstatus(127, "%s: not found", argv[0]);
+		/* Apple /bin/sh (bash in POSIX mode) says "command not found". */
+		errorwithstatus(127, "%s: command not found", argv[0]);
 	else
 		errorwithstatus(126, "%s: %s", argv[0], strerror(e));
 }

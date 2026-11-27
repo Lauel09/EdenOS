@@ -158,7 +158,7 @@ done:	argv += optind;
 
 	mode = *argv;
 	if ((set = setmode(mode)) == NULL)
-		errx(1, "invalid file mode: %s", mode);
+		errx(1, "Invalid file mode: %s", mode);
 
 	if ((ftsp = fts_open(++argv, fts_options, 0)) == NULL)
 		err(1, "fts_open");

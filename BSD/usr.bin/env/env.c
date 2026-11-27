@@ -61,19 +61,29 @@ static void usage(void);
 int
 main(int argc, char **argv)
 {
-	char *altpath, **ep, *p, **parg;
+	char *altpath, *altwd, **ep, *p, **parg;
 	char *cleanenv[1];
-	int ch, want_clear;
+	int ch, nflag, want_clear;
 	int rtrn;
 	environ = *_NSGetEnviron();
 
 	altpath = NULL;
+	altwd = NULL;
+	nflag = 0;
 	want_clear = 0;
-	while ((ch = getopt(argc, argv, "-iP:S:u:v")) != -1)
+	while ((ch = getopt(argc, argv, "-0iC:P:S:u:v")) != -1)
 		switch(ch) {
 		case '-':
 		case 'i':
 			want_clear = 1;
+			break;
+		case '0':
+			/* Apple: terminate each output line with NUL. */
+			nflag = 1;
+			break;
+		case 'C':
+			/* Apple: change working directory before executing. */
+			altwd = optarg;
 			break;
 		case 'P':
 			altpath = strdup(optarg);
@@ -118,6 +128,8 @@ main(int argc, char **argv)
 			err(EXIT_FAILURE, "setenv %s", *argv);
 	}
 	if (*argv) {
+		if (altwd && chdir(altwd) == -1)
+			err(EXIT_FAILURE, "chdir: %s", altwd);
 		if (altpath)
 			search_paths(altpath, argv);
 		if (env_verbosity) {
@@ -132,7 +144,7 @@ main(int argc, char **argv)
 		err(errno == ENOENT ? 127 : 126, "%s", *argv);
 	}
 	for (ep = environ; *ep; ep++)
-		(void)printf("%s\n", *ep);
+		(void)printf("%s%c", *ep, nflag ? '\0' : '\n');
 	exit(0);
 }
 
@@ -140,7 +152,7 @@ static void
 usage(void)
 {
 	(void)fprintf(stderr,
-	    "usage: env [-iv] [-P utilpath] [-S string] [-u name]\n"
-	    "           [name=value ...] [utility [argument ...]]\n");
+	    "usage: env [-0iv] [-C workdir] [-P utilpath] [-S string]\n"
+	    "           [-u name] [name=value ...] [utility [argument ...]]\n");
 	exit(1);
 }
