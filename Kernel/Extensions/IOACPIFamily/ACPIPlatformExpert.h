@@ -113,9 +113,15 @@ class ACPIPlatformExpert : public IOPlatformExpert {
     const OSSymbol *_interruptControllerName;
     OSArray * cpuArray = NULL;
     AppleAPIC * _apic = NULL;
+    /* Raw tables from the XSDT, keyed by the four-byte ACPI signature.
+     * getACPITableData() is the public accessor used by IOACPIPlatformDevice
+     * (SDK: IOKit/acpi/IOACPIPlatformExpert.h); ravyn previously returned
+     * NULL for every request. */
+    OSDictionary * _acpiTables = NULL;
 
     void PE_Log(const char *fmt, ...);
     bool parseACPI(IOService *provider);
+    bool cacheACPITable(const char *name, const void *bytes, UInt32 length);
     void parseAPIC(void * table, IOService * nub);
     void parseFADT(void * table, IOService * nub);
     void parseMCFG(void * table, IOService * nub);
@@ -199,6 +205,7 @@ protected:
     virtual const char * excludeList( void );
 
 public:
+    virtual void free(void) APPLE_KEXT_OVERRIDE;
     virtual bool init(OSDictionary *properties) APPLE_KEXT_OVERRIDE;
     virtual IOService *probe(IOService *provider, SInt32 *score) APPLE_KEXT_OVERRIDE;
     virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;

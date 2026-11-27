@@ -1,0 +1,3 @@
+echo D6PLATBEGIN
+/usr/local/bin/D6-platprobe; echo D6PLATPROBE-RC=$?
+echo D6PLATEND-$((6*7))
