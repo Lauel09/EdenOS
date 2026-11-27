@@ -24,6 +24,8 @@
 
 typedef uint32_t CC_LONG;
 typedef uint64_t CC_LONG64;
+typedef int CCCryptorStatus;   /* SDK CommonCryptoError.h: int32_t */
+typedef struct _CCCryptor *CCCryptorRef;
 
 /* --- public ABI context layouts (SDK CommonDigest.h) ---------------------- */
 typedef struct { CC_LONG A,B,C,D,Nl,Nh,data[16]; int num; } CC_MD5_CTX;
@@ -84,6 +86,21 @@ static int c10_random(void *bytes, size_t count) {
 int CCRandomGenerateBytes(void *bytes, size_t count) { return c10_random(bytes, count); }
 int CCRandomCopyBytes(CCRandomRef rnd, void *bytes, size_t count) {
     (void)rnd; return c10_random(bytes, count);
+}
+/* SDK Private/CommonCrypto/CommonRandomSPI.h: CCRandomUniform(bound, rand).
+ * Host probe tools/tests/D3-extra-probe.c: bound 0 -> kCCRNGFailure, bound 1
+ * -> kCCSuccess with *rand == 0.  Rejection sampling (arc4random_uniform
+ * threshold) keeps the result uniform in [0, bound). */
+int CCRandomUniform(uint64_t bound, uint64_t *rand) {
+    if (!rand || bound == 0) return c10_kCCRNGFailure;
+    if (bound == 1) { *rand = 0; return c10_kCCSuccess; }
+    uint64_t threshold = (uint64_t)(0ULL - bound) % bound;
+    uint64_t r;
+    do {
+        if (getentropy(&r, sizeof r) != 0) return c10_kCCRNGFailure;
+    } while (r < threshold);
+    *rand = r % bound;
+    return c10_kCCSuccess;
 }
 
 /* --------------------------- digest dispatch ---------------------------- */
@@ -559,6 +576,45 @@ static uint64_t c10_3des_crypt(const c10_des *k, uint64_t b, int dec) {
                     c10_des_crypt(&k[0], b, 0), 1), 0);
 }
 
+/* DES key utilities: SDK Private/CommonCrypto/CommonCryptorSPI.h.  The weak
+ * key set below is the host-probed list (14 keys: 4 weak + 10 semi-weak;
+ * Apple does not flag the 01F1/F101 semi-weak pair).  Odd parity means each
+ * byte has an odd number of 1 bits (FIPS 46-3). */
+static int c10_des_weak(const unsigned char *k) {
+    static const unsigned char weak[14][8] = {
+        {0x01,0x01,0x01,0x01,0x01,0x01,0x01,0x01},
+        {0xfe,0xfe,0xfe,0xfe,0xfe,0xfe,0xfe,0xfe},
+        {0xe0,0xe0,0xe0,0xe0,0xf1,0xf1,0xf1,0xf1},
+        {0x1f,0x1f,0x1f,0x1f,0x0e,0x0e,0x0e,0x0e},
+        {0x01,0x1f,0x01,0x1f,0x01,0x0e,0x01,0x0e},
+        {0x1f,0x01,0x1f,0x01,0x0e,0x01,0x0e,0x01},
+        {0xe0,0xfe,0xe0,0xfe,0xf1,0xfe,0xf1,0xfe},
+        {0xfe,0xe0,0xfe,0xe0,0xfe,0xf1,0xfe,0xf1},
+        {0x01,0xe0,0x01,0xe0,0x01,0xf1,0x01,0xf1},
+        {0xe0,0x01,0xe0,0x01,0xf1,0x01,0xf1,0x01},
+        {0x1f,0xe0,0x1f,0xe0,0x0e,0xf1,0x0e,0xf1},
+        {0xe0,0x1f,0xe0,0x1f,0xf1,0x0e,0xf1,0x0e},
+        {0x1f,0xfe,0x1f,0xfe,0x0e,0xfe,0x0e,0xfe},
+        {0xfe,0x1f,0xfe,0x1f,0xfe,0x0e,0xfe,0x0e}
+    };
+    for (size_t i = 0; i < 14; i++)
+        if (memcmp(k, weak[i], 8) == 0) return 1;
+    return 0;
+}
+CCCryptorStatus CCDesIsWeakKey(void *key, size_t Length) {
+    if (!key || Length != 8) return -1;
+    return c10_des_weak((const unsigned char *)key) ? -1 : 0;
+}
+void CCDesSetOddParity(void *key, size_t Length) {
+    unsigned char *p = key;
+    if (!p) return;
+    for (size_t i = 0; i < Length; i++) {
+        unsigned v = p[i], bits = 0;
+        while (v) { bits ^= v & 1; v >>= 1; }
+        if (!(bits & 1)) p[i] = (unsigned char)(p[i] ^ 1);
+    }
+}
+
 /* -------------------------------- RC4 ----------------------------------- */
 typedef struct { unsigned char s[256]; unsigned i, j; } c10_rc4;
 static void c10_rc4_init(c10_rc4 *r, const void *key, size_t klen) {
@@ -734,6 +790,10 @@ int CCCryptorReset(struct _CCCryptor *ref, const void *iv) {
     ref->buflen = 0; ref->kspos = 0; ref->total = 0; ref->finalized = 0;
     if (ref->alg == 4) c10_rc4_init(&ref->rc4, ref->key, ref->klen);
     return c10_kCCSuccess;
+}
+/* SDK CommonCryptorSPI.h: deprecated spelling, same ABI and behavior. */
+CCCryptorStatus CCCryptorReset_binary_compatibility(CCCryptorRef ref, const void *iv) {
+    return CCCryptorReset(ref, iv);
 }
 size_t CCCryptorGetOutputLength(struct _CCCryptor *ref, size_t inlen, int final) {
     if (ref == NULL) return 0;
