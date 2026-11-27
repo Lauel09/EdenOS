@@ -175,6 +175,11 @@ observations were:
   accepted tag, so selection happens before those calls (D).
 - A directory containing only `runtime.nib` produced no open of any component file;
   `runtime.nib` was ignored when a `keyedobjects-*` file was present (D).
+- A `keyedobjects.nib` beginning `bplist00` is a different container: `plutil -p` shows an
+  `NSKeyedArchiver` archive with `$archiver` and an `$objects` array whose references are
+  UIDs. Its objects use the same `NSRoot`, `NSObjectsKeys`, `NSObjectsValues`,
+  `NSConnections` and `NSClassName` key names as the AppKit-style NIBArchive root, but it
+  is not a NIBArchive and is out of scope here (H).
 
 INFO_NEEDED: the complete set of accepted version tags and the rule that maps a tag to an
 OS release (sources tried: controlled host probes with 39 candidate tags). The accepted set
@@ -253,6 +258,12 @@ archives targeting UIKit (D).
 INFO_NEEDED: the exact semantics of the `UINib*` root keys and the rule that selects the
 LNE root schema instead of the `IB.objectdata` schema (sources tried: raw-table comparison
 of both schemas, trailer correlation over 4,614 archives, host decoder and NSNib probes).
+
+INFO_NEEDED: keys beginning `IBDocument.` were mentioned in the request as possible
+`NSKeyedArchiver`-like nib keys, but no such key appeared in the key tables of the host
+NIBArchive files examined (sources tried: key tables of 4,614 NIBArchive files and a
+`plutil` dump of a bplist `keyedobjects.nib`). The mapping published above uses only keys
+that were actually observed.
 
 ## 4. Frequency snapshot: host `MainMenu.nib` archives
 
