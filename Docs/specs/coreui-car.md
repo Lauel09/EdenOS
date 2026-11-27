@@ -36,6 +36,14 @@ Evidence key:
 - [W3] `carfile-go`, *Assets.car format model*, <https://github.com/devcxm/carfile-go/blob/main/docs/assets-car-format.md> (MIT-licensed third-party format write-up; no code from it was copied).
 - [W4] Crush Format Reference, *Apple Bill of Materials (BOM)*, <https://kalink0.github.io/crush-forensics/formats/bom/>, reviewed 2026-10-05.
 - [H1], [H2]: host observation as described above.
+- [H3] 62 further host catalogs chosen because their KEYFORMAT used attribute
+  IDs not present in [H1], each cross-checked with `assetutil -I`.
+- [H4] host lookup probe: a minimal app bundle containing a copy of
+  `/System/Library/ExtensionKit/Extensions/GameControllerMacSettings.appex/Contents/Resources/Assets.car`,
+  an Objective-C program calling `NSImage imageNamed:@"accentDot"` under
+  `NSAppearanceNameAqua` and `NSAppearanceNameDarkAqua`, and explicit
+  `NSImageHintCTM` scales of 1 and 2. Probe source and output are outside the
+  repository under `/Users/ariya/Documents/ravyn-os-test/re/R2/`.
 
 ## 1. BOMStore container
 
@@ -189,6 +197,7 @@ removed from the `assetutil` strings for the table.
 | 2 | Part | [H1] |
 | 3 | Size | [H1] |
 | 4 | Direction | [H1] |
+| 6 | Value | [H3] |
 | 7 | Appearance | [H1] |
 | 8 | Dimension1 | [H1] |
 | 9 | Dimension2 | [H1] |
@@ -197,19 +206,27 @@ removed from the `assetutil` strings for the table.
 | 12 | Scale | [H1] |
 | 13 | Localization | [H1] |
 | 14 | PresentationState | [H1] |
+| 15 | Idiom | [H3] |
+| 16 | Subtype | [H3] |
 | 17 | Identifier | [H1] |
 | 18 | PreviousValue | [H1] |
 | 19 | PreviousState | [H1] |
 | 24 | DisplayGamut | [H1] |
+| 25 | DeploymentTarget | [H3] |
+| 26 | GlyphWeight | [H3] |
+| 27 | GlyphSize | [H3] |
 
-For IDs 1, 2, 7–12, 14, 17–19 and 24 the host pairing agrees with the 2018
-table in [W1]. [W2]'s table is shifted by one for several of these IDs and is
-therefore not used here. ID 13 is `Localization` on the host; [W1] calls it
-"Unknown13" and [W2] calls it Idiom, so the host observation wins. Attribute
-IDs observed as token values but not host-named: 0, 5, 6, 15, 16, 20–23,
-25–28; see `INFO_NEEDED` §5. [W2] reports that its binary validates IDs below
-24 for older compatibility, but no host catalogue here was found with an ID
-outside the table above [H2].
+[H3] A second host pass over all 524 catalogs found KEYFORMAT tokens with IDs
+6, 15, 16 and 25–27; `assetutil -I` on those 62 catalogs paired each ID with a
+single `Key Format` name. IDs 0, 5, 20, 21, 22, 23 and 28 were never used as
+tokens by any of the 524 catalogs.
+
+For all IDs in the table except 13 and 26–27 the host pairing agrees with the
+2018 table in [W1]. [W2]'s table is shifted by one for several of these IDs
+and is therefore not used here. ID 13 is `Localization` on the host; [W1]
+calls it "Unknown13" and [W2] calls it Idiom, so the host observation wins.
+[W2] reports that its binary validates IDs below 24 for older compatibility,
+yet host catalogs use IDs 24–27 [H3].
 
 Scale token values: a rendition key's token for attribute 12 holds the integer
 scale factor (`1`, `2`, `3`); `assetutil` reports `Scale` 1/2/3 for matching
@@ -252,7 +269,7 @@ Key: a rendition key as in §2.3. Value: a CSI record as in §3 ([W1][W3][H1]).
 Both trees are present in all 495 scanned catalogs; `BITMAPKEYS` is also
 present in all of them but was not needed to locate renditions [H2].
 
-INFO_NEEDED: names/meanings of rendition attribute IDs 0, 5, 6, 15, 16, 20, 21, 22, 23, 25, 26, 27 and 28 (sources tried: [H1] host KEYFORMAT/`assetutil` pairing never used these IDs; [W1] and [W2] disagree on the IDs for Idiom, Subtype, memory class, graphics class, deployment target and the localization/glyph entries).
+INFO_NEEDED: names/meanings of rendition attribute IDs 0, 5, 20, 21, 22, 23 and 28 (sources tried: [H1][H3] no host catalog among all 524 used any of these IDs as a KEYFORMAT token; [W1] and [W2] disagree on the names for the size-class, memory-class and graphics-class IDs and on ID 5).
 
 ## 3. Rendition records and payloads
 
@@ -443,3 +460,63 @@ INFO_NEEDED: exact ID-to-name mapping for CSI colour-space values 0, 3, 4, 6, 8 
 INFO_NEEDED: meaning of CSI flag bit 3 and of the bits reported as bitmap encoding (sources tried: [W1][W3] give positions; [H1] `assetutil` `Opaque` disagreed with bit 3 in 53 of 341 comparisons).
 
 INFO_NEEDED: semantics of TLV types `0x3f6`, `0x3fa`, `0x3fb` and `0x3fe`, and byte layouts of `SISM` and `RTXT` payloads (sources tried: [W1][W2][W3] do not name these; [H2] host records show their tags, lengths and layout associations only).
+
+## 4. Host lookup probe (1x/2x, light/dark)
+
+Catalog used: the `Assets.car` in
+`/System/Library/ExtensionKit/Extensions/GameControllerMacSettings.appex`.
+Its KEYFORMAT tokens are `[7, 1, 2, 17, 10, 14, 12, 19, 18]`; its
+`APPEARANCEKEYS` tree maps ID 0 to `NSAppearanceNameSystem` and ID 1 to
+`NSAppearanceNameDarkAqua` [H2][H4]. Facet `accentDot` has exactly four
+renditions [H2][H4]:
+
+| Source name in CSI | Pixel size | CSI scale factor | Appearance token |
+| --- | --- | ---: | ---: |
+| `LightDot.png` | 16 × 16 | 100 | 0 |
+| `LightDot@2x.png` | 32 × 32 | 200 | 0 |
+| `DarkDot.png` | 16 × 16 | 100 | 1 |
+| `DarkDot@2x.png` | 32 × 32 | 200 | 1 |
+
+`[NSImage imageNamed:@"accentDot"]` returned a 16 × 16 point image backed by
+an `NSImageCatalogRepProvider` over a `CUICatalog`, with 8 representations
+[H4]. The returned `NSImage.size` stayed 16 × 16 points at both scales.
+
+Scale selection [H4]: with an explicit identity `NSImageHintCTM`, the best
+representation and the produced `CGImage` were 16 × 16; with a 2x `CTM` they
+were 32 × 32. With no hints, on a display whose backing scale factor was 2,
+both were 32 × 32.
+
+Appearance selection [H4]: within a `performAsCurrentDrawingAppearance:`
+block, the 32 × 32 `CGImage` hash was `95F564D3D2652EAF` under
+`NSAppearanceNameAqua` and `82C136CA10835DFB` under
+`NSAppearanceNameDarkAqua`; at scale 1 the hashes were
+`2C5D5F6E3B9AE0E9` and `A1E0EACE7AFE9DE3`. The two appearances therefore
+selected different pixel data. The Aqua image had 6 opaque pixels darker than
+128 (minimum grey 123); the DarkAqua image had none (minimum grey 216), which
+is consistent with the catalog's `LightDot*` and `DarkDot*` source names
+respectively [H2][H4].
+
+INFO_NEEDED: whether `NSAppearanceNameSystem` (appearance ID 0 in this
+catalog) selects the same rendition as `NSAppearanceNameAqua` (sources tried:
+[H4] set Aqua and DarkAqua only; [H1][H3] establish the name-to-ID mapping but
+not the runtime equivalence).
+
+## 5. Consolidated open facts
+
+- INFO_NEEDED: rule deriving the block-index entry count from the header's
+  declared block count (sources tried: [W2][W3]; [H1] 44 catalogs).
+- INFO_NEEDED: names of rendition attribute IDs 0, 5, 20, 21, 22, 23 and 28
+  (sources tried: [H1][H3] all 524 host catalogs; [W1] and [W2] disagree).
+- INFO_NEEDED: CSI colour-space ID-to-name mapping for IDs 0, 3, 4, 6, 8 and
+  15 (sources tried: [H1] host `assetutil` correlation; [W1] and [W3] tables).
+- INFO_NEEDED: semantics of CSI flag bit 3 and the bitmap-encoding nibble
+  (sources tried: [W1][W3] bit positions; [H1] `assetutil` `Opaque` disagreed
+  with bit 3 in 53/341 comparisons).
+- INFO_NEEDED: TLV types `0x3f6`, `0x3fa`, `0x3fb`, `0x3fe` and `SISM`/`RTXT`
+  payload layouts (sources tried: [W1][W2][W3]; [H2] tag observations).
+- INFO_NEEDED: behaviour when CSI `bitmapCount` exceeds 1 (sources tried:
+  [W3] defines the array; [H2] all 30,978 host records had count 1).
+- INFO_NEEDED: byte-for-byte result of compiling our own PNG through
+  `actool` (sources tried: host `/usr/bin/actool` requires full Xcode; only
+  Command Line Tools are installed). The documented PNG-to-CELM facts above
+  come from Apple- and third-party-supplied host catalogs instead.
