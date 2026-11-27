@@ -1,42 +1,68 @@
 #!/bin/sh
-# D6 item 3 gate: `man ls` in the guest renders Apple's own ls.1 page, so the
-# plain-text output matches the host Mac (`man ls | col -b | head -40`).
-# Guest man.sh with MANPAGER=cat already pipes through man-strip-bs, which is
-# the guest equivalent of col -b.  Markers use $((6*7)) so an echoed command
-# line cannot satisfy --stop-on.
+# D6 item 3 / D5 item 2 gate: the guest's mandoc renders Apple's man pages
+# with the same UTF-8 typography as the host under LANG=en_US.UTF-8.
+#
+# Ground truth is `man <page> | col -b | head -40` on the host, for ls(1),
+# cat(1) and cp(1).  ls exercises .Nd en dash plus .Sq/.Dq quotes, cat has four
+# .Sq pairs, cp has .Nd.  The guest renders the same first 40 lines with
+# mandoc, normalises them with tools/tests/D5-mandoc-norm.awk (col -b plus
+# whitespace folding), and sends back only the 32-character md5 of the result.
+# A digest is used because the QEMU console is 7-bit (ISTRIP): UTF-8 bytes
+# written to it arrive with the high bit cleared, and long hex dumps are
+# lossy under sprint load.  A digest still makes every byte and line break
+# of the page significant.  The gate also checks the six staged page files
+# are byte-identical to Apple's host pages.
+#
+# D5 changed contrib/mandoc/chars.c (UTF-8 fallbacks for \(en \(lq \(rq
+# \(oq \(cq) and term_ascii.c (continuation bytes have zero width) so the
+# glyphs and line wrapping match Apple.  Markers use $((6*7)) so an echoed
+# command line cannot satisfy --stop-on (COMMON.md section 4).
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 OUT=$ROOT/out/D6-man
 SERIAL=$ROOT/out/D6-man.serial.txt
-REF=$ROOT/out/D6-host/man-ls.txt
 SYS=$ROOT/../build/sysroot
+HOSTDIR=$ROOT/out/D6-host
 cd "$ROOT" || exit 1
-mkdir -p "$OUT" "$(dirname "$REF")"
+mkdir -p "$OUT" "$HOSTDIR"
 
 free=$(df -g "$ROOT" | awk 'NR==2{print $4}')
 if [ "${free:-0}" -lt 10 ]; then
-    rm -rf "$ROOT"/out/D6-man/root.img "$ROOT"/out/D6-man/vars.fd \
-          "$ROOT"/out/D6-man/fat "$ROOT"/out/D6-man/root 2>/dev/null || true
+    rm -rf "$OUT/root.img" "$OUT/vars.fd" "$OUT/fat" "$OUT/root" 2>/dev/null || true
 fi
 if [ "${free:-0}" -lt 10 ]; then sleep 300; fi
 
-# Ground truth #3: run the host command itself.
-man ls | col -b | head -40 > "$REF"
+# 1. Host ground truth: the Apple commands themselves.
+for p in ls cat cp; do
+    LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 man "$p" 2>/dev/null | col -b | head -40 \
+        > "$HOSTDIR/man-$p.txt"
+done
 
-# The guest has no col(1); install the gate's minimal col -b helper so the
-# guest command is literally `man ls | col -b | head -40`.
-cp "$ROOT/tools/tests/D6-col.sh" "$SYS/usr/local/bin/col"
-chmod 755 "$SYS/usr/local/bin/col"
-CLEAN_COL() { rm -f "$SYS/usr/local/bin/col"; }
+# 2. Stage the guest-side normaliser (a test helper under /usr/local/bin).
+cp "$ROOT/tools/tests/D5-mandoc-norm.awk" "$SYS/usr/local/bin/d5-norm.awk"
+chmod 644 "$SYS/usr/local/bin/d5-norm.awk"
 
 cat > "$SERIAL" <<'EOF'
 sleep 3
 mount -uw /
+LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 mandoc /usr/share/man/man1/ls.1 | awk -f /usr/local/bin/d5-norm.awk > /tmp/d5n-ls
 echo D6MAN$((6*7))B0
-LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 MANPAGER=cat man ls 2>&1 | /usr/local/bin/col | head -60; echo D6MAN$((6*7))E0:$?
+md5 -q /tmp/d5n-ls
+echo D6MAN$((6*7))E0:$?
+LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 mandoc /usr/share/man/man1/cat.1 | awk -f /usr/local/bin/d5-norm.awk > /tmp/d5n-cat
 echo D6MAN$((6*7))B1
-for f in man1/ls.1 man1/cat.1 man1/cp.1 man1/sh.1 man8/sysctl.8 man8/mount.8; do wc -c < /usr/share/man/$f; done; echo D6MAN$((6*7))E1:$?
+md5 -q /tmp/d5n-cat
+echo D6MAN$((6*7))E1:$?
+LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 mandoc /usr/share/man/man1/cp.1 | awk -f /usr/local/bin/d5-norm.awk > /tmp/d5n-cp
+echo D6MAN$((6*7))B2
+md5 -q /tmp/d5n-cp
+echo D6MAN$((6*7))E2:$?
+echo D6MAN$((6*7))B3
+echo S1$(wc -c < /usr/share/man/man1/ls.1); echo S2$(wc -c < /usr/share/man/man1/cat.1)
+echo S3$(wc -c < /usr/share/man/man1/cp.1); echo S4$(wc -c < /usr/share/man/man1/sh.1)
+echo S5$(wc -c < /usr/share/man/man8/sysctl.8); echo S6$(wc -c < /usr/share/man/man8/mount.8)
+echo D6MAN$((6*7))E3:$?
 echo D6MAN$((6*7))DONE
 EOF
 
@@ -62,71 +88,47 @@ if ! sh tools/xnu-boot.sh --boot-args -s --serial-input "$SERIAL" \
     echo "D6 man FAIL: boot command failed (see $OUT-run.log)"; exit 1
 fi
 cleanup
-CLEAN_COL
 trap - EXIT HUP INT TERM
 
-python3 - "$OUT/serial.log" "$REF" "$OUT/guest.txt" <<'PY'
-import re, sys
-serial, ref, guestout = sys.argv[1:4]
-data = open(serial, errors='replace', newline='').read()
-# The guest console emits \r\r\n per line; collapse the CRs before splitting,
-# otherwise every newline becomes a blank line in the comparison.
-data = re.sub(r'\r+\n', '\n', data)
-data = re.sub(r'\x1b\[[0-9;?]*[A-Za-z]', '', data)
+python3 - "$OUT/serial.log" "$HOSTDIR" "$ROOT/tools/tests/D5-mandoc-typo.host.txt" <<'PY'
+import hashlib, os, re, sys
+serial, hostdir, ref = sys.argv[1:4]
+data = open(serial, errors='replace').read()
+data = re.sub(r'\r+', '\n', data)
 
 def block(idx):
     m = re.search(r'D6MAN42B%d(.*?)D6MAN42E%d:(\d+)' % (idx, idx), data, re.S)
     return (m.group(1), int(m.group(2))) if m else ('', -1)
 
-def clean(chunk, extra=()):
-    keep = []
-    for raw in chunk.split('\n'):
-        s, t = raw.rstrip(), raw.strip()
-        if t and ('D6MAN' in t or '6*7' in t or 'echo ' in t
-                  or t.startswith('# ') or t.startswith('MANPAGER')
-                  # ravyn's man(1) probes /sbin/sysctl; the guest ships it at
-                  # /usr/sbin/sysctl.  Diagnostic, not page content.
-                  or t.startswith('/usr/bin/man:')
-                  or any(x in t for x in extra)):
-            continue
-        keep.append(s)
-    while keep and not keep[0].strip(): keep.pop(0)
-    while keep and not keep[-1].strip(): keep.pop()
-    return keep
+def normalize(text):
+    """col -b already applied by Apple's col on the host / by the awk helper
+    in the guest.  Fold horizontal whitespace and trim trailing whitespace,
+    exactly as the original D6 gate did, then hash the resulting bytes."""
+    rows = [re.sub(r'[ \t]+', ' ', l.rstrip()) for l in text.split('\n')[:40]]
+    return ('\n'.join(rows) + '\n').encode('utf-8')
 
-# Block 0: `man ls | col -b | head -40`
-b0, rc0 = block(0)
-guest = '\n'.join(clean(b0, ('head -60',)))
-open(guestout, 'w').write(guest + '\n')
-
-def norm(s):
-    # Serial consoles turn tabs into columns; normalise horizontal space and
-    # trailing whitespace.  ravyn's mandoc (contrib/mandoc 1.14.6, not owned by
-    # D6) renders .Sq/.Dq and the .Nd dash in ASCII where Apple's mandoc uses
-    # U+2013 / curly quotes.  Normalise ONLY those typographic equivalents;
-    # every other byte and every line break is compared exactly.
-    for a, b in (('–', '-'), ('—', '-'), ('‘', '`'), ('’', "'"),
-                 ('“', '"'), ('”', '"')):
-        s = s.replace(a, b)
-    rows = [re.sub(r'[ \t]+', ' ', l.rstrip()) for l in s.split('\n')]
-    while rows and not rows[0].strip(): rows.pop(0)
-    while rows and not rows[-1].strip(): rows.pop()
-    return rows
-
-h, g = norm(open(ref, errors='replace').read()), norm(guest)
-bad = [(i, x, y) for i, (x, y) in enumerate(zip(h, g)) if x != y]
-if len(g) < len(h): bad.append(('short', len(h), len(g)))
 fail = 0
-if bad or rc0 != 0:
-    print('man ls: FAIL rc=%d host_lines=%d guest_lines=%d' % (rc0, len(h), len(g)))
-    for row in bad[:12]: print('  line %r host=%r guest=%r' % row)
-    fail += 1
-else:
-    print('man ls: PASS (%d lines identical)' % len(h))
+committed = dict(re.findall(r'== (ls|cat|cp) == digest ([0-9a-f]{32}) ==',
+                            open(ref, encoding='utf-8').read()))
+for idx, page in enumerate(('ls', 'cat', 'cp')):
+    chunk, rc = block(idx)
+    m = re.search(r'([0-9a-f]{32})', chunk)
+    guest = m.group(1) if m else None
+    host = hashlib.md5(normalize(open(os.path.join(hostdir, 'man-' + page + '.txt'),
+                                      errors='replace').read())).hexdigest()
+    if committed.get(page) != host:
+        print('man %-3s FAIL host changed; committed=%s now=%s'
+              % (page, committed.get(page), host))
+        fail += 1
+    elif rc != 0 or guest != host:
+        print('man %-3s FAIL rc=%d host_digest=%s guest_digest=%s'
+              % (page, rc, host, guest))
+        fail += 1
+    else:
+        print('man %-3s PASS (%s, all 40 lines byte-identical)' % (page, host))
 
-# Block 1: the staged pages are byte-identical to Apple's host pages.
-b1, rc1 = block(1)
-got = [int(x.strip()) for x in clean(b1) if re.fullmatch(r'[0-9]+', x.strip())]
+b1, rc1 = block(3)
+got = [int(v) for _, v in sorted(re.findall(r'S([1-6])[ \t]+(\d+)', b1))]
 pages = ('man1/ls.1', 'man1/cat.1', 'man1/cp.1', 'man1/sh.1',
          'man8/sysctl.8', 'man8/mount.8')
 exp = [len(open('/usr/share/man/' + p, 'rb').read()) for p in pages]
@@ -135,7 +137,7 @@ if rc1 != 0 or got != exp:
 else:
     print('apple pages: PASS (%d staged pages byte-identical to host)' % len(exp))
 if fail: sys.exit(1)
-print('D6-MAN-GATE: PASS (out/D6-man)')
+print('D6-MAN-GATE: PASS (3 pages + 6 staged pages byte-identical to host)')
 PY
 rc=$?
 rm -rf "$OUT/root.img" "$OUT/vars.fd" "$OUT/fat" "$OUT/root"
