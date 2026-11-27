@@ -85,8 +85,8 @@ grep       lineno     PASS  2:beta
 grep       nomatch    PASS  rc=1
 gzip       check      PASS  rc=0
 gzip       decomp     PASS  hello ravyn world
-gzip       list       DIFF  host=(0,'  compressed uncompressed  ratio uncompressed_name|          38           18 -99.9% txt') guest=(0,'         compressed        uncompressed  ratio uncompressed_name|                 38                  18  33.3% txt')
-gzip       missing    DIFF  host=(1,"gzip: can't stat: nosuchfile.gz (nosuchfile.gz.gz): No such file or directory") guest=(1,'gzip: nosuchfile.gz: No such file or directory')
+gzip       list       DIFF  host=(0,'  compressed uncompressed  ratio uncompressed_name|          38           18 -99.9% txt') guest=(0,'  compressed uncompressed  ratio uncompressed_name|          38           18  33.3% txt')
+gzip       missing    PASS  gzip: can't stat: nosuchfile.gz (nosuchfile.gz.gz): No such file or directory
 gzip       roundtrip  PASS  hello ravyn world
 gzip2      bunzip     PASS  hello ravyn world
 gzip2      bzcat      PASS  hello ravyn world
@@ -114,10 +114,10 @@ join       field      PASS  1 a x|2 b y
 join       missing    PASS  join: nosuch1: No such file or directory
 join       nosort     PASS  2 b y
 kill       badsig     DIFF  host=(1,'<PROBE>: line 22: kill: 999: invalid signal specification') guest=(2,'kill: 999: invalid signal specification')
-kill       noargs     DIFF  host=(0,'KILL|TERM') guest=(0,'')
-kill       sig1       DIFF  host=(0,'HUP') guest=(0,'')
-kill       sig15      DIFF  host=(0,'TERM') guest=(0,'')
-kill       sig9       DIFF  host=(0,'KILL') guest=(0,'')
+kill       noargs     PASS  KILL|TERM
+kill       sig1       PASS  HUP
+kill       sig15      PASS  TERM
+kill       sig9       PASS  KILL
 ln         both       PASS  txt
 ln         dangling   PASS  nosuchfile
 ln         hard       PASS  hello ravyn world
@@ -153,9 +153,9 @@ paste      dash       PASS  a	b
 paste      missing    PASS  paste: nosuchfile: No such file or directory
 paste      serial     PASS  a	b
 paste      two        PASS  a	c|b	d
-pkill      badopt     DIFF  host=(2,'pgrep: illegal option -- Z|usage: pgrep [-Lfilnoqvx] [-d delim] [-F pidfile] [-G gid]|             [-P ppid] [-U uid] [-g pgrp] [-t tty] [-u euid]|             pattern ...') guest=(2,'usage: pgrep [-flx] [-signal] pattern')
-pkill      badregex   DIFF  host=(0,"pgrep: Cannot compile regular expression `[' (brackets ([ ]) not balanced)|rc=2") guest=(0,'pgrep: invalid pattern: brackets ([ ]) not balanced|rc=2')
-pkill      nomatch    DIFF  host=(0,'rc=1') guest=(0,'rc=0')
+pkill      badopt     PASS  pgrep: illegal option -- Z|usage: pgrep [-Lfilnoqvx] [-d delim] [-F pidfile] [-G gid]|             [-P ppid] [-U uid] [-g pgrp] [-t tty] [-u euid]|             pattern ...
+pkill      badregex   PASS  pgrep: Cannot compile regular expression `[' (brackets ([ ]) not balanced)|rc=2
+pkill      nomatch    PASS  rc=1
 pkill      nomatch2   PASS  rc=1
 pkill      selfno     PASS  rc=1
 printf     fmt        PASS  hi|42
@@ -163,7 +163,7 @@ printf     hex        PASS  ff
 printf     pad        PASS  00042
 printf     repeat     PASS  abc
 printf     two        PASS  a b
-ps         badfmt     DIFF  host=(1,'ps: nosuchcolumn: keyword not found|ps: no valid keywords; valid keywords:|%cpu %mem acflag acflg args blocked comm command cpu cputime etime f flags gid|group inblk inblock jobc ktrace ktracep lim login logname lstart majflt minflt|msgrcv msgsnd ni nice nivcsw nsignals nsigs nswap nvcsw nwchan oublk oublock|p_ru paddr pagein pcpu pending pgid pid pmem ppid pri prsna pstime putime re|rgid rgroup rss ruid ruser sess sig sigmask sl start stat state stime svgid|svuid tdev time tpgid tsess tsiz tt tty ucomm uid upr user usrpri utime vsize|vsz wchan wq wqb wql wqr xstat') guest=(1,'ps: nosuchcolumn: keyword not found|ps: no valid keywords; valid keywords:|%cpu %mem acflag acflg args blocked caught comm command cpu cputime etime f|flags gid group ignored inblk inblock jobc ktrace ktracep lim login logname|lstart majflt minflt msgrcv msgsnd ni nice nivcsw nsignals nsigs nswap nvcsw|nwchan oublk oublock p_ru paddr pagein pcpu pending pgid pid pmem ppid pri|pstime putime re rgid rgroup rss ruid ruser sess sig sigmask sl start stat|state stime svgid svuid tdev time tpgid tsess tsiz tt tty ucomm uid upr user|usrpri utime vsize vsz wchan wq wqb wql wqr xstat')
+ps         badfmt     PASS  ps: nosuchcolumn: keyword not found|ps: no valid keywords; valid keywords:|%cpu %mem acflag acflg args blocked comm command cpu cputime etime f flags gid|group inblk inblock jobc ktrace ktracep lim login logname lstart majflt minflt|msgrcv msgsnd ni nice nivcsw nsignals nsigs nswap nvcsw nwchan oublk oublock|p_ru paddr pagein pcpu pending pgid pid pmem ppid pri prsna pstime putime re|rgid rgroup rss ruid ruser sess sig sigmask sl start stat state stime svgid|svuid tdev time tpgid tsess tsiz tt tty ucomm uid upr user usrpri utime vsize|vsz wchan wq wqb wql wqr xstat
 ps         badopt     PASS  ps: illegal option -- Z|usage: ps [-AaCcEefhjlMmrSTvwXx] [-O fmt | -o fmt] [-G gid[,gid...]]|          [-g grp[,grp...]] [-u [uid,uid...]]|          [-p pid[,pid...]] [-t tty[,tty...]] [-U user[,user...]]|       ps [-L]
 ps         help       PASS  ps: illegal option -- -|usage: ps [-AaCcEefhjlMmrSTvwXx] [-O fmt | -o fmt] [-G gid[,gid...]]|          [-g grp[,grp...]] [-u [uid,uid...]]|          [-p pid[,pid...]] [-t tty[,tty...]] [-U user[,user...]]|       ps [-L]
 ps         nopid      PASS  ps: process id too large: 999999

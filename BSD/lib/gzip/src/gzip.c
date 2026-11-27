@@ -387,6 +387,20 @@ local void progerror (string)
     exit_code = ERROR;
 }
 
+/* Apple gzip(1) reports both the name it was given and the last name it
+ * tried when stat fails: "gzip: can't stat: NAME (NAME.gz): REASON".
+ * host probe in tools/tests/D7-parity/D7.host.txt (macOS 26.0). */
+local void cant_stat (iname, tried)
+    char *iname;
+    char *tried;
+{
+    int e = errno;
+    fprintf(stderr, "%s: can't stat: %s (%s): %s\n",
+	    program_name, iname, tried, strerror(e));
+    errno = e;
+    exit_code = ERROR;
+}
+
 /* ======================================================================== */
 int main (argc, argv)
     int argc;
@@ -1122,7 +1136,11 @@ open_input_file (iname, sbuf)
      */
     s = get_suffix(ifname);
     if (s != NULL) {
-	progerror(ifname); /* ifname already has z suffix and does not exist */
+	char tried[MAX_PATH_LEN];
+	/* ifname already has a z suffix: Apple still reports it as the
+	 * first name and NAME.gz as the name it tried. */
+	snprintf(tried, sizeof tried, "%s%s", iname, z_suffix);
+	cant_stat(iname, tried);
 	return -1;
     }
 #ifdef NO_MULTIPLE_DOTS
@@ -1173,7 +1191,7 @@ open_input_file (iname, sbuf)
 #endif
     strcat(ifname, z_suffix);
     errno = z_suffix_errno;
-    progerror(ifname);
+    cant_stat(iname, ifname);
     return -1;
 
  name_too_long:
@@ -1480,12 +1498,11 @@ local void do_list(ifd, method)
         "lzh  ",  /* 3 */
         "", "", "", "", /* 4 to 7 reserved */
         "defla"}; /* 8 */
-    int positive_off_t_width = 1;
-    off_t o;
-
-    for (o = OFF_T_MAX;  9 < o;  o /= 10) {
-	positive_off_t_width++;
-    }
+    /* Apple gzip -l uses 12-column numeric fields (host probe: header
+     * "  compressed uncompressed  ratio uncompressed_name" and rows
+     * "          38           18 -99.9% txt").  Keep the off_t printer
+     * from widening them from the 64-bit off_t maximum. */
+    int positive_off_t_width = 12;
 
     if (first_time && method >= 0) {
 	first_time = 0;
