@@ -125,14 +125,29 @@ each (H).
   byte). Every one of those archives uses the root-key schema of section 3.3; 46 further
   archives with that schema have no trailer, and no archive with the section 3.2 schema
   has one (H).
-  INFO_NEEDED: meaning of the `LNE` trailer and the condition under which a writer emits
-  it (sources tried: public write-up, byte observation of both trailer and non-trailer
-  archives, host decode of both).
+  R3 s10 refinement over 4,993 archives (H, recorded in full in
+  `Docs/specs/nib-appkit-keys.md` §4.1): all 41 trailer-bearing archives carry
+  `IBUINibLNEVersionKey` (int8 1) in the root object and the seven `UINib*` root keys;
+  all 4,904 archives with the section 3.2 `IB.objectdata` schema have no trailer; 48
+  further archives carry all seven `UINib*` root keys without `IBUINibLNEVersionKey`
+  and have no trailer. The observed emission condition is therefore exact in this
+  corpus: the trailer accompanies the LNE root schema only when
+  `IBUINibLNEVersionKey` is present.
+  INFO_NEEDED: meaning of the `LNE` trailer bytes themselves and the writer rule on
+  other hosts or OS releases (sources tried: public write-up, byte observation of both
+  trailer and non-trailer archives over 4,993 files, root-key correlation, host decode).
 - Eight archives in third-party bundles have `coderVersion` 9; they parse with the same
   table layout and decode through `UINibDecoder` to the same `NSIBObjectData` root as
   version-10 archives.
+  R3 s10 refinement over 4,993 archives (H, recorded in full in
+  `Docs/specs/nib-appkit-keys.md` §4.2): the eight version-9 files are six Sparkle
+  framework nibs under `/Applications/Transmission.app` and two under
+  `/Applications/Utilities/LogiMgr Uninstaller.app`. All have the section 3.2 root
+  schema and no trailer, and every key they use also occurs in at least one
+  version-10 archive except `NSPlaceholderImage`, which was seen only in version 9.
   INFO_NEEDED: behavioural difference, if any, between coderVersion 9 and 10 (sources
-  tried: byte-walk comparison and host decode of both).
+  tried: byte-walk comparison over 4,993 archives, root-key and per-key presence
+  comparison, host decode of both).
 - No archive with `formatVersion` other than 1 was observed.
   INFO_NEEDED: meaning of any other formatVersion (sources tried: 4,614 host archives and
   the public write-up).
@@ -181,9 +196,16 @@ observations were:
   `NSConnections` and `NSClassName` key names as the AppKit-style NIBArchive root, but it
   is not a NIBArchive and is out of scope here (H).
 
+R3 s10 addition (H, recorded in full in `Docs/specs/nib-appkit-keys.md` §4.3): real host
+bundles contain 120 `keyedobjects-101300.nib` files, 83 `keyedobjects-110000.nib`, five
+`keyedobjects-101500.nib` and one `keyedobjects-101400.nib`; directory tag sets are
+`101300`+`110000` in 64 directories, `101300` alone in 55, `110000` alone in 13,
+`101500`+`110000` in five and `101300`+`101400`+`110000` in one. This is consistent with
+the highest-accepted-tag rule above.
 INFO_NEEDED: the complete set of accepted version tags and the rule that maps a tag to an
-OS release (sources tried: controlled host probes with 39 candidate tags). The accepted set
-above is what this host actually selected from; it is not a claim about other hosts.
+OS release (sources tried: controlled host probes with 39 candidate tags and the 209
+real tagged files counted by R3). The accepted set above is what this host actually
+selected from; it is not a claim about other hosts.
 
 ## 3. Keyed-decoding semantics observed on the host
 
