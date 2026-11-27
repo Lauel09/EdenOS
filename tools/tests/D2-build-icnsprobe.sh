@@ -7,7 +7,7 @@ TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.x
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
 SYSROOT=$BUILD/sysroot
 TMP=/private/var/folders/70/3sf2jl0x4rz019_1qqpgmfz00000gn/T/opencode
-mkdir -p "$TMP/D2" "$SYSROOT/usr/local/bin"
+mkdir -p "$TMP/D2" "$SYSROOT/usr/local/bin" "$SYSROOT/usr/local/bin/D2data"
 
 "$TOOLS/clang" -c -fobjc-exceptions -g -D__ravynos__ -mmacos-version-min=10.15 \
   --sysroot=$SDK -I$ROOT/Frameworks -I$ROOT/Frameworks/AppKit \
