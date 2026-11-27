@@ -1,0 +1,130 @@
+# D5 mandoc typography host probe (Apple /usr/bin/man, 2026-11-27)
+# LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8 man <page> | col -b | head -40
+# The guest must render the same 40 bytes; tools/tests/D6-man-gate.sh
+# compares the md5 of the col -b + whitespace-normalised stream.
+
+== ls == digest 8b39beff0536fb3c176c09d1978ac724 ==
+LS(1)			    General Commands Manual			 LS(1)
+
+NAME
+     ls – list directory contents
+
+SYNOPSIS
+     ls [-@ABCFGHILOPRSTUWabcdefghiklmnopqrstuvwxy1%,] [--color=when]
+	[-D format] [file ...]
+
+DESCRIPTION
+     For each operand that names a file of a type other than directory, ls
+     displays its name as well as any requested, associated information.  For
+     each operand that names a file of type directory, ls displays the names
+     of files contained within that directory, as well as any requested,
+     associated information.
+
+     If no operands are given, the contents of the current directory are
+     displayed.  If more than one operand is given, non-directory operands are
+     displayed first; directory and non-directory operands are sorted
+     separately and in lexicographical order.
+
+     The following options are available:
+
+     -@      Display extended attribute keys and sizes in long (-l) output.
+
+     -A      Include directory entries whose names begin with a dot (‘.’)
+	     except for . and ...  Automatically set for the super-user unless
+	     -I is specified.
+
+     -B      Force printing of non-printable characters (as defined by
+	     ctype(3) and current locale settings) in file names as \xxx,
+	     where xxx is the numeric value of the character in octal.	This
+	     option is not defined in IEEE Std 1003.1-2008 (“POSIX.1”).
+
+     -C      Force multi-column output; this is the default when output is to
+	     a terminal.
+
+     -D format
+	     When printing in the long (-l) format, use format to format the
+	     date and time output.  The argument format is a string used by
+
+== cat == digest fce1cd044bdd688b00a6619b726a0b25 ==
+CAT(1)			    General Commands Manual			CAT(1)
+
+NAME
+     cat – concatenate and print files
+
+SYNOPSIS
+     cat [-belnstuv] [file ...]
+
+DESCRIPTION
+     The cat utility reads files sequentially, writing them to the standard
+     output.  The file operands are processed in command-line order.  If file
+     is a single dash (‘-’) or absent, cat reads from the standard input.  If
+     file is a UNIX domain socket, cat connects to it and then reads it until
+     EOF.  This complements the UNIX domain binding capability available in
+     inetd(8).
+
+     The options are as follows:
+
+     -b      Number the non-blank output lines, starting at 1.
+
+     -e      Display non-printing characters (see the -v option), and display
+	     a dollar sign (‘$’) at the end of each line.
+
+     -l      Set an exclusive advisory lock on the standard output file
+	     descriptor.  This lock is set using fcntl(2) with the F_SETLKW
+	     command.  If the output file is already locked, cat will block
+	     until the lock is acquired.
+
+     -n      Number the output lines, starting at 1.
+
+     -s      Squeeze multiple adjacent empty lines, causing the output to be
+	     single spaced.
+
+     -t      Display non-printing characters (see the -v option), and display
+	     tab characters as ‘^I’.
+
+     -u      Disable output buffering.
+
+     -v      Display non-printing characters so they are visible.  Control
+	     characters print as ‘^X’ for control-X; the delete character
+
+== cp == digest df61e441e9959ffc166086aa10990b03 ==
+CP(1)			    General Commands Manual			 CP(1)
+
+NAME
+     cp – copy files
+
+SYNOPSIS
+     cp [-R [-H | -L | -P]] [-f | -i | -n] [-aclNpSsvXx]
+	source_file target_file
+     cp [-R [-H | -L | -P]] [-f | -i | -n] [-aclNpSsvXx]
+	source_file ... target_directory
+     cp [-f | -i | -n] [-aclNPpSsvXx] source_file target_file
+     cp [-f | -i | -n] [-aclNPpSsvXx] source_file ... target_directory
+
+DESCRIPTION
+     In the first synopsis form, the cp utility copies the contents of the
+     source_file to the target_file.  In the second synopsis form, the
+     contents of each named source_file is copied to the destination
+     target_directory.	The names of the files themselves are not changed.  If
+     cp detects an attempt to copy a file to itself, the copy will fail.
+
+     The following options are available:
+
+     -H    If the -R option is specified, symbolic links on the command line
+	   are followed.  (Symbolic links encountered in the tree traversal
+	   are not followed.)
+
+     -L    If the -R option is specified, all symbolic links are followed.
+
+     -P    No symbolic links are followed.  This is the default if the -R
+	   option is specified.
+
+     -R    If source_file designates a directory, cp copies the directory and
+	   the entire subtree connected at that point.	If the source_file
+	   ends in a /, the contents of the directory are copied rather than
+	   the directory itself.  This option also causes symbolic links to be
+	   copied, rather than indirected through, and for cp to create
+	   special files rather than copying them as normal files.  Created
+	   directories have the same mode as the corresponding source
+	   directory, unmodified by the process' umask.
+

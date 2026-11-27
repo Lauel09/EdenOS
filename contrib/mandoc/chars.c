@@ -89,7 +89,14 @@ static struct ln lines[] = {
 
 	/* Punctuation. */
 	{ "em",			"--",		0x2014	},
-	{ "en",			"-",		0x2013	},
+	/* D5: emit the UTF-8 typography Apple's man(1) renders under
+	 * LANG=en_US.UTF-8.  The "ascii" fallback is what mandoc -Tascii
+	 * (the guest man.sh default) writes for roff special characters;
+	 * the guest libSystem has no setlocale/wcwidth, so HAVE_WCHAR stays
+	 * 0 and UTF-8 cannot be selected via -Tutf8.  These five bytes are
+	 * the exact code points the host renders for \(en, \(lq, \(rq,
+	 * \(oq and \(cq (host probe: tools/tests/D5-mandoc-typo.host.txt). */
+	{ "en",			"\342\200\223",	0x2013	},
 	{ "hy",			"-",		0x2010	},
 	{ "e",			"\\",		0x005c	},
 	{ ".",			".",		0x002e	},
@@ -99,12 +106,12 @@ static struct ln lines[] = {
 	/* Quotes. */
 	{ "Bq",			",,",		0x201e	},
 	{ "bq",			",",		0x201a	},
-	{ "lq",			"\"",		0x201c	},
-	{ "rq",			"\"",		0x201d	},
-	{ "Lq",			"\"",		0x201c	},
-	{ "Rq",			"\"",		0x201d	},
-	{ "oq",			"`",		0x2018	},
-	{ "cq",			"\'",		0x2019	},
+	{ "lq",			"\342\200\234",	0x201c	},
+	{ "rq",			"\342\200\235",	0x201d	},
+	{ "Lq",			"\342\200\234",	0x201c	},
+	{ "Rq",			"\342\200\235",	0x201d	},
+	{ "oq",			"\342\200\230",	0x2018	},
+	{ "cq",			"\342\200\231",	0x2019	},
 	{ "aq",			"\'",		0x0027	},
 	{ "dq",			"\"",		0x0022	},
 	{ "Fo",			"<<",		0x00ab	},
