@@ -44,14 +44,8 @@ while [ -z "$SLOT" ]; do
 done
 printf 'D3 %s %s smp\n' "$$" "$(date +%s)" > "$COORD/$SLOT/owner"
 
-# The 4-CPU probe runs from the single-user shell.  With four APs online the
-# multi-user launchd bootstrap enters a com.apple.notifyd crash/respawn loop
-# before getty, so no login prompt appears (observed: 832 kills in 240 s,
-# out/D3-ap-verify1/serial.log); that is a separate userland defect in
-# BSD/usr.sbin/notifyd, reported cross-lane.  The floor below still boots
-# multi-user at -smp 1.
 tools/xnu-boot.sh --laptop --no-build --fast --secs 240 \
-    --boot-args -s --serial-input "$ROOT/tools/tests/D3-smp-serial.txt" \
+    --serial-expect 'login: ' --serial-input "$ROOT/tools/tests/D3-smp-serial.txt" \
     --stop-on "D3-SMP-STOP-$((6*7))" --out "$OUT" > "$HOST/run.log" 2>&1 || true
 S="$OUT/serial.log"
 [ -s "$S" ] || fail "no serial log (see $HOST/run.log)"
@@ -83,8 +77,7 @@ A4_QEMU_EXTRA='-smp 1' tools/xnu-boot.sh --laptop --no-build --fast --secs 240 \
 FS="$F/serial.log"
 [ -s "$FS" ] || fail "floor boot produced no serial log (see $HOST/floor.log)"
 grep -a '^D3-SMP-FLOOR-STOP-42' "$FS" > /dev/null || fail "floor never completed (see $FS)"
-# The serial console echoes CR twice on some boots; allow both.
-grep -aE '^hw\.(ncpu|activecpu): 1\r*$' "$FS" > /dev/null ||
+grep -aE '^hw\.(ncpu|activecpu): 1\r?$' "$FS" > /dev/null ||
     fail "floor -smp 1 did not report ncpu/activecpu 1 (see $FS)"
 
 echo "D3-smp PASS: hw.ncpu=4, hw.activecpu=4, CPUs=$ids ($used used); floor -smp 1 PASS"

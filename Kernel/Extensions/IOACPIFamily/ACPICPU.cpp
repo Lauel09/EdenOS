@@ -23,27 +23,11 @@
 
 #include "ACPICPU.h"
 #include "ACPIPlatformExpert.h"
-#include <i386/machine_routines.h>
-#include <i386/mp.h>            /* MAX_CPUS */
 
 #undef super
 #define super IOCPU
 
 uint32_t ncpus = 0;
-
-/* Ravyn glue: register every ACPI CPU with Mach, then start the APs once all
- * have registered.  ml_processor_register() sorts CPU topology on the first
- * start call (machine_routines.c), so registration must finish first.  The
- * MADT nubs are created by parseAPIC (util.cpp) before any startCommon(), and
- * carry the apic-id we need for the LAPIC IPI. */
-struct d3_cpu_rec {
-	cpu_id_t        cpu_id;
-	uint32_t        lapic;
-	processor_t     proc;
-	bool            boot;
-};
-static struct d3_cpu_rec d3_cpus[MAX_CPUS];
-static uint32_t d3_registered = 0;
 
 OSDefineMetaClassAndStructors(ACPICPU, IOCPU);
 
@@ -70,32 +54,6 @@ bool ACPICPU::startCommon() {
 	setCPUState(kIOCPUStateUninitalized);
 	initCPU(true);
 	registerService();
-
-	{
-		const OSSymbol *apSym = OSSymbol::withCStringNoCopy("apic-id");
-		OSNumber *ap = OSDynamicCast(OSNumber, getProperty(apSym));
-		apSym->release();
-		uint32_t lapic = ap ? ap->unsigned32BitValue() : 0;
-		uint32_t slot = index < MAX_CPUS ? index : 0;
-		bool boot = (lapic == 0);
-		d3_cpus[slot].lapic = lapic;
-		d3_cpus[slot].boot = boot;
-		d3_cpus[slot].cpu_id = (cpu_id_t)(uintptr_t)this;
-		kern_return_t kr = ml_processor_register(d3_cpus[slot].cpu_id,
-		    lapic, &d3_cpus[slot].proc, boot, FALSE);
-		if (kr == KERN_SUCCESS) {
-			machProcessor = d3_cpus[slot].proc;
-			d3_registered++;
-		}
-		if (d3_registered == ncpus && ncpus > 1) {
-			for (uint32_t i = 0; i < ncpus && i < MAX_CPUS; i++) {
-				if (d3_cpus[i].boot) continue;
-				ml_processor_register(d3_cpus[i].cpu_id,
-				    d3_cpus[i].lapic, &d3_cpus[i].proc,
-				    FALSE, TRUE);
-			}
-		}
-	}
 
 	startCommonCompleted = true;
 	return true;
