@@ -21,7 +21,7 @@ IFLAGS="-I$ROOT/Frameworks -I$ROOT/Frameworks/AppKit/Headers -I$ROOT/Frameworks/
  -I$ROOT/Libraries/zlib"
 
 WORLD_WARN_FLAGS=$(z8_world_warn_flags "$ROOT/Frameworks/AppKit")
-for src in NSImage NSAssetCatalog; do
+for src in NSImage NSAssetCatalog NSAssetCatalogICNS; do
   echo "D2: compiling $src.m into private objdir"
   "$TOOLS/clang" -c $WORLD_WARN_FLAGS -fobjc-exceptions -g -D__ravynos__ -D_BuildingFramework \
     -DFREETYPE_PRESENT -pthread -mmacos-version-min=10.15 --sysroot=$SDK \
@@ -29,7 +29,7 @@ for src in NSImage NSAssetCatalog; do
 done
 
 echo "D2: updating libAppKit.a"
-"$TOOLS/ar" r "$OBJ/libAppKit.a" "$OBJ/NSImage.o" "$OBJ/NSAssetCatalog.o"
+"$TOOLS/ar" r "$OBJ/libAppKit.a" "$OBJ/NSImage.o" "$OBJ/NSAssetCatalog.o" "$OBJ/NSAssetCatalogICNS.o"
 
 if [ ! -f "$FWDIR/Versions/A/AppKit.w1bak" ]; then
     cp -p "$FWDIR/Versions/A/AppKit" "$FWDIR/Versions/A/AppKit.w1bak"
