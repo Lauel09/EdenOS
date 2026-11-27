@@ -64,6 +64,18 @@ for name, minlen in minimum.items():
           "PASS" if good else "FAIL")
     ok = ok and good
 
+# ACPI 2.0 sections 5.2.1-5.2.3: RSDP and XSDT checksum bytes make their
+# bytes sum to zero.  A revision-2 RSDP is required to have an XSDT.
+rsdp = found(lambda l: re.search(r'D6PLATRDSP v(\d+) csum=(\d+)', l))
+xsdt = found(lambda l: re.search(r'D6PLATXSDT len=(\d+) csum=(\d+)', l))
+rm = re.search(r'D6PLATRDSP v(\d+) csum=(\d+)', rsdp or '')
+xm = re.search(r'D6PLATXSDT len=(\d+) csum=(\d+)', xsdt or '')
+rgood = bool(rm and int(rm.group(1)) >= 2 and int(rm.group(2)) == 0)
+xgood = bool(xm and int(xm.group(1)) >= 36 and int(xm.group(2)) == 0)
+print("RSDP checksum:", rsdp, "->", "PASS" if rgood else "FAIL")
+print("XSDT checksum:", xsdt, "->", "PASS" if xgood else "FAIL")
+ok = ok and rgood and xgood
+
 stub = found(lambda l: 'STUB 3' in l)
 print("getACPITableData stub removed:", "PASS" if stub is None else f"FAIL ({stub})")
 ok = ok and stub is None

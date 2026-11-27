@@ -306,7 +306,24 @@ ACPIPlatformExpert::parseACPI(IOService *provider) {
         return false;
     }
 
-    struct XSDT * xsdt = (struct XSDT *) rsdp->xsdtAddress;
+    /* ACPI 2.0 sections 5.2.1/5.2.2: the checksum byte makes the sum of the
+     * RSDP bytes zero (the first 20 bytes for revision 0, all 36 for v2). */
+    UInt8 rsdpSum = 0;
+    const UInt8 *rsdpBytes = (const UInt8 *)rsdp;
+    UInt32 rsdpBytesToSum = (rsdp->revision >= 2) ? sizeof(struct RSDP) : 20;
+    for (UInt32 i = 0; i < rsdpBytesToSum; ++i)
+        rsdpSum = (UInt8)(rsdpSum + rsdpBytes[i]);
+    if (rsdpSum != 0) {
+        PE_Log("RSDP checksum invalid (%02x)", rsdpSum);
+        return false;
+    }
+    PE_Log("D6PLATRDSP v%d csum=%d", rsdp->revision, rsdpSum);
+
+    /* An ACPI 1.0 RSDP has no XSDT field: use the 32-bit RSDT address. */
+    IOPhysicalAddress tableAddress = (rsdp->revision >= 2)
+        ? (IOPhysicalAddress)rsdp->xsdtAddress
+        : (IOPhysicalAddress)rsdp->rsdtAddress;
+    struct XSDT * xsdt = (struct XSDT *) tableAddress;
     PE_Log("v%d XSDT %p", rsdp->revision, xsdt);
 
     map->release();
@@ -335,6 +352,23 @@ ACPIPlatformExpert::parseACPI(IOService *provider) {
         PE_Log("XSDT is not valid");
         return false;
     }
+
+    /* ACPI 2.0 section 5.2.3: the whole table, checksum byte included, sums
+     * to zero.  A bad root table list must never be walked. */
+    UInt32 rootLength = xsdt->length;
+    if (rootLength < sizeof(struct XSDT) || rootLength > 1024) {
+        PE_Log("XSDT length %d out of range", rootLength);
+        return false;
+    }
+    UInt8 rootSum = 0;
+    const UInt8 *rootBytes = (const UInt8 *)xsdt;
+    for (UInt32 i = 0; i < rootLength; ++i)
+        rootSum = (UInt8)(rootSum + rootBytes[i]);
+    if (rootSum != 0) {
+        PE_Log("XSDT checksum invalid (%02x)", rootSum);
+        return false;
+    }
+    PE_Log("D6PLATXSDT len=%d csum=%d", rootLength, rootSum);
 
     int tableCount = (xsdt->length - sizeof(struct XSDT)) / 8;
     for (int i = 0; i < tableCount; ++i) {
@@ -376,7 +410,8 @@ bool ACPIPlatformExpert::configure(IOService *provider) {
 
     if (!super::configure(provider)) return false;
 
-    parseACPI(this);
+    if (!parseACPI(this))
+        return false;
 
     // Boot-time check that the tables Apple leaf kexts request through
     // IOACPIPlatformDevice::getACPITableData() are reachable.  The expected
