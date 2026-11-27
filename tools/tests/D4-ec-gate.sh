@@ -54,12 +54,12 @@ trap - EXIT HUP INT TERM
 grep -a '^D4EC42-DONE' "$OUT/serial.log" >/dev/null || {
     echo "D4-ec: FAIL no completion marker"; exit 1; }
 tr -d '\r' < "$OUT/serial.log" > "$OUT-guest-raw.txt"
-grep -aE '^(IMPORT_A|EXPORT_A|VERIFY_HOST|IMPORT_B|GENPAIR|SIGN_SELF|ECDH_AGREE|PUBFROM|COMPONENTS|CREATE_FROM_DATA|VERIFYFUZZ)' \
+grep -aE '^(IMPORT_A|EXPORT_A|VERIFY_HOST|IMPORT_B|GENPAIR|SIGN_SELF|ECDH_AGREE|PUBFROM|COMPONENTS|CREATE_FROM_DATA|VERIFYFUZZ|IMPORT_PRIV|ECDH|GEN_SIGNVERIFY)([0-9]+)? ' \
     "$OUT-guest-raw.txt" > "$OUT-guest.txt" || {
     echo "D4-ec: FAIL no guest vectors"; exit 1; }
 if ! diff -u "$OUT-host.txt" "$OUT-guest.txt" > "$OUT-diff.txt"; then
     echo "D4-EC-GATE: FAIL host/guest mismatch:"; head -60 "$OUT-diff.txt"
     rm -rf "$OUT/root.img" "$OUT/vars.fd" "$OUT/fat" "$OUT/root"; exit 1
 fi
-echo "D4-EC-GATE: PASS ($(wc -l < "$OUT-guest.txt" | tr -d ' ') host/guest lines byte-identical; 500 verify fuzz cases; $OUT)"
+echo "D4-EC-GATE: PASS ($(wc -l < "$OUT-guest.txt" | tr -d ' ') host/guest lines byte-identical; P-256/384/521 cross-verified and ECDH; 500 verify fuzz cases; $OUT)"
 rm -rf "$OUT/root.img" "$OUT/vars.fd" "$OUT/fat" "$OUT/root"
