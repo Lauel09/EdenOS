@@ -253,3 +253,193 @@ Both trees are present in all 495 scanned catalogs; `BITMAPKEYS` is also
 present in all of them but was not needed to locate renditions [H2].
 
 INFO_NEEDED: names/meanings of rendition attribute IDs 0, 5, 6, 15, 16, 20, 21, 22, 23, 25, 26, 27 and 28 (sources tried: [H1] host KEYFORMAT/`assetutil` pairing never used these IDs; [W1] and [W2] disagree on the IDs for Idiom, Subtype, memory class, graphics class, deployment target and the localization/glyph entries).
+
+## 3. Rendition records and payloads
+
+### 3.1 CSI header
+
+A `RENDITIONS` value is a **180-byte fixed prefix**, then `bitmapCount`
+little-endian `uint32` bitmap lengths, then `tlvLength` bytes of TLV records,
+then the payload ([W3]; [H1][H2]). The 184-byte CSI header in [W1] and [W2] is
+this layout with `bitmapCount == 1`; all 30,978 host records had
+`bitmapCount == 1` [H2]. The on-disk tag bytes are `ISTC`; read as a
+little-endian `uint32` this is `CTSI` ([W1][W3]; [H2], 30,978/30,978).
+
+All fields below are little-endian:
+
+| Offset | Size | Field | Evidence |
+| ---: | ---: | --- | --- |
+| 0 | 4 | tag `CTSI` (on disk `ISTC`) | [W1][W3][H2] |
+| 4 | 4 | version; `1` in all 30,978 host records | [W1][H2] |
+| 8 | 4 | rendition flags | [W1][W3][H2] |
+| 12 | 4 | pixel width | [W1][W3][H1] |
+| 16 | 4 | pixel height | [W1][W3][H1] |
+| 20 | 4 | scale factor in hundredths (`200` = 2x) | [W1][H1] |
+| 24 | 4 | pixel-format fourcc | [W1][W2][W3][H1] |
+| 28 | 4 | colour-space value | [W1][W3][H2] |
+| 32 | 4 | modification time (zero in all 44 surveyed host records) | [W1][H1] |
+| 36 | 2 | layout / rendition class ID | [W1][W2][W3][H1] |
+| 38 | 2 | reserved; zero in all 30,978 host records | [W1][W2][W3][H2] |
+| 40 | 128 | NUL-terminated rendition (source-file) name | [W1][W3][H1] |
+| 168 | 4 | total TLV byte length | [W1][W3][H1] |
+| 172 | 4 | bitmap-length count | [W3][H1][H2] |
+| 176 | 4 | reserved; zero in all 30,978 host records | [W1][W2][W3][H2] |
+| 180 | 4 × count | bitmap lengths (payload byte counts) | [W3][H2] |
+
+Host cross-checks, restricted to renditions whose source name occurred once in
+their catalog so that the join was unambiguous: width matched `assetutil`
+`PixelWidth` in 184/184, height matched `PixelHeight` in 184/184, name matched
+`RenditionName` in 188/188 [H1]. Scale matched `Scale` in 184/188; the four
+exceptions were SVG vector renditions with CSI scale factor 0 and `assetutil`
+`Scale` 1 [H1]. Ambiguous duplicate names (notably packed assets) were
+excluded because a source name alone does not identify one rendition [H1].
+The first bitmap length equalled the payload byte count in every catalog
+checked [H1][H2]. `assetutil`'s `SizeOnDisk` is the whole BOM block (CSI
+header + TLVs + payload), not the bitmap-length field [H1].
+
+Flag bit positions from [W1][W3]: bit 0 header-flagged FPO, bit 1 excluded from
+contrast filter, bit 2 vector based, bit 3 opaque, bits 4–7 bitmap-encoding
+nibble, bit 8 opt out of thinning, bit 9 flippable, bit 10 tintable, bit 11
+preserve vector representation. Host flag values seen include 0, 4, 12, 16,
+20, 64, 68, 76, 84, 268 and 276 [H1]. `assetutil`'s `Opaque` field did **not**
+match bit 3 consistently (341 comparisons: 288 agreed, 53 did not), so the
+semantic mapping of bit 3 is not established here; see `INFO_NEEDED` §5.
+
+### 3.2 Pixel formats
+
+Pixel-format values are fourccs read as little-endian `uint32`s. The on-disk
+byte sequences and host counts are ([H2], 30,978 records; `assetutil`
+`Encoding` cross-check from [H1]):
+
+| On-disk bytes | Normalised fourcc | Host count | `assetutil` `Encoding` | Evidence |
+| --- | --- | ---: | --- | --- |
+| `BGRA` | `ARGB` | 10211 | `ARGB` | [W1][W3][H1][H2] |
+| ` 8AG` | `GA8 ` | 11627 | `Gray` | [W1][W3][H1][H2] |
+| `WBGR` | `RGBW` | 265 | `ARGB` | [W3][H1][H2] |
+| `61AG` | `GA16` | 23 | not reported | [W1][W3][H2] |
+| `ATAD` | `DATA` | 844 | not reported (data/vector assets) | [W1][W3][H2] |
+| ` FDP` | `PDF ` | 1555 | not reported (vector assets) | [H2] |
+| ` GVS` | `SVG ` | 2323 | not reported (vector assets) | [H2] |
+| four zero bytes | none | 4130 | absent (colours, links, textures) | [H2] |
+
+[W1] also lists `JPEG` and `HEIF` as possible values; neither was seen in the
+495-catalog scan [H2]. Colour-space values at CSI offset 28 observed on host
+files: 0 (8846), 1 (10191), 2 (11627), 3 (24), 4 (265), 6 (23), 8 (1), 15 (1)
+[H2]. `assetutil` reports `srgb` for `ARGB` with value 1 and `gray gamma 22`
+for `GA8 ` with value 2; [W1]'s numeric colour-space table disagrees with the
+host, so the full ID-to-name mapping is left open in §5.
+
+### 3.3 TLV records
+
+TLV records begin immediately after the bitmap-length array and occupy
+exactly `tlvLength` bytes ([W1][W3][H1]). Each record is a little-endian
+`uint32` type, a little-endian `uint32` value length, then that many value
+bytes ([W1][W2][W3][H1]). Types observed in host catalogs [H2], with names
+where the write-ups agree:
+
+| Type (hex / decimal) | Name | Evidence |
+| --- | --- | --- |
+| `0x3e9` / 1001 | Slices | [W1][W2][W3][H2] |
+| `0x3eb` / 1003 | Metrics | [W1][W2][W3][H2] |
+| `0x3ec` / 1004 | Blend mode and opacity | [W1][W3][H2] (8-byte value in host files) |
+| `0x3ed` / 1005 | UTI | [W1][W3][H2] |
+| `0x3ee` / 1006 | EXIF orientation | [W1][W2][W3][H2] (4-byte value in host files) |
+| `0x3ef` / 1007 | reserved/unknown | [W2][W3][H2] (4-byte value) |
+| `0x3f2` / 1010 | internal link | [W2][W3][H2] |
+| `0x3f4` / 1012 | layer information | [W2][W3][H2] |
+| `0x3fc` / 1020 | layer effects | [W2][H2] |
+| `0x3fd` / 1021 | layer specular | [W2][H2] |
+| `0x3f6`, `0x3fa`, `0x3fb`, `0x3fe` | observed, meaning not established | [H2]; see §5 |
+
+Internal-link renditions (layout 1003) have a zero-length bitmap and a type
+`0x3f2` TLV; they carry no payload of their own [W2][W3][H1][H2].
+
+### 3.4 Payload tags
+
+The bytes after the TLV section start with a fourcc. On little-endian CAR
+data its byte order is reversed relative to the normalised name
+(`DWAR` → `RAWD`, `MLEC` → `CELM`, `RLOC` → `COLR`) [W3][H1][H2].
+
+**`RAWD`** — raw data or raw pixel data: `uint32` tag, `uint32` version,
+`uint32` data length, then that many bytes ([W1][W2][W3]). Version 0 means the
+bytes are stored directly; version 1 was observed with the compressed stream
+beginning `bvxn` [H1]. Host uses include SVG and PDF sources and original data
+assets [H1][H2].
+
+**`CELM`** — bitmap: `uint32` tag, `uint32` version, `uint32` compression ID,
+`uint32` data length, then encoded bytes ([W1][W3][H2]). The compression ID and
+the name printed by Apple's `assetutil -I` were cross-checked on host files
+[H1]:
+
+| ID | `assetutil` name | Evidence |
+| ---: | --- | --- |
+| 0 | `uncompressed` | [H1] (`Monterey.appex` texture mip levels) |
+| 1 | `rle` | [H1] |
+| 2 | `zip` | [H1] |
+| 4 | `lzfse` | [H1] |
+| 8 | `palette-img` | [H1] |
+| 10 | `deepmap-lzfse` | [H1] |
+| 11 | `deepmap2` | [H1] |
+| 12 | `dxtc` | [H1] |
+
+IDs 3 (`lzvn`), 5 (`jpeg-lzfse`), 6 (`blurred`), 7 (`astc`) and 9 (`hevc`) are
+listed by [W1][W2][W3] but were **not** seen in the 495-catalog scan [H2].
+Host LZFSE payloads were observed both directly and inside `KCBC` chunks whose
+header is a 4-byte `KCBC` magic, 8 reserved bytes, a `uint32` chunk row count
+and a `uint32` compressed size [W2][H2].
+
+A PNG added to an asset catalog is therefore **not** stored as the original
+PNG file: host PNG-sourced renditions keep the source filename in the CSI name
+field (e.g. `ArrowHead.png`) and the image dimensions and scale in the CSI
+header, while the payload is a `CELM` bitmap with one of the compressions above
+[H1][H2]. [W3] states that original PNG compression and ancillary metadata are
+not present in the CAR. This could not be re-verified with a PNG compiled here
+because `actool` needs a full Xcode installation (§ Method).
+
+**`COLR`** — named colour: `uint32` tag, `uint32` version, `uint32`
+colour-space value, `uint32` component count, then `count` 64-bit floating
+point components ([W1][W3]). Two components are gray and alpha; four are red,
+green, blue and alpha [W3]. For renditions whose name was unique in their
+catalog, the decoded double values matched `assetutil`'s `Color components` in
+111/111 checks [H1].
+
+**`ARGG`** — named gradient: tag, stop count, gradient type, a reserved word,
+then start/end coordinates as four `float32` values, followed by stops
+containing a `float32` location, a `uint32` name length and a NUL-terminated
+colour name ([W3][H2]). `assetutil` reports the corresponding `Gradient Type`,
+`Gradient Stops` and `Gradient Colors` [H2].
+
+**`SISM`** — observed with layout 1010 (multisize image set) [H2].
+**`RTXT`** — observed with layout 1007, for which `assetutil` prints
+`Texture Rendition` with nested texture/mip-level records [H2]. An empty
+payload is used by internal-link renditions (§3.3). The byte layouts of
+`SISM` and `RTXT` are not established here; see §5.
+
+### 3.5 Layout IDs
+
+Layout IDs from CSI offset 36. Names are from [W1][W3] unless a host
+`assetutil` observation is cited; counts are from the 495-catalog scan [H2].
+
+| Layout | Name | Host count | Evidence |
+| ---: | --- | ---: | --- |
+| 9 | Vector | 2591 | [W1][W3][H1][H2] |
+| 12 | one-part scale | 3371 | [W1][W3][H1][H2] |
+| 30 | nine-part tile | 1 | [W1][W3][H2] |
+| 31 | nine-part scale | 32 | [W1][W3][H2] |
+| 1000 | Data | 70 | [W1][W3][H2] |
+| 1003 | internal reference | 16310 | [W1][W3][H1][H2] |
+| 1004 | packed image | 2390 | [W1][W3][H1][H2] |
+| 1007 | texture | 2 | [W1][W3][H2] |
+| 1008 | texture image | 20 | [W1][W3][H2] |
+| 1009 | colour | 3707 | [W1][W3][H1][H2] |
+| 1010 | multisize image set | 208 | [W3][H2] |
+| 1017 | observed with RAWD vector data; name not established | 1287 | [W3][H2] |
+| 1019 | icon image stack | 204 | [W3][H1][H2] |
+| 1020 | icon group | 570 | [W3][H1][H2] |
+| 1021 | named gradient | 215 | [W3][H2] |
+
+INFO_NEEDED: exact ID-to-name mapping for CSI colour-space values 0, 3, 4, 6, 8 and 15 (sources tried: [H1] host `assetutil` correlation only fixes 1 → sRGB and 2 → gray gamma 22 for the pixel formats present; [W1]'s table disagrees with the host; [W3] lists a different table for COLR payloads).
+
+INFO_NEEDED: meaning of CSI flag bit 3 and of the bits reported as bitmap encoding (sources tried: [W1][W3] give positions; [H1] `assetutil` `Opaque` disagreed with bit 3 in 53 of 341 comparisons).
+
+INFO_NEEDED: semantics of TLV types `0x3f6`, `0x3fa`, `0x3fb` and `0x3fe`, and byte layouts of `SISM` and `RTXT` payloads (sources tried: [W1][W2][W3] do not name these; [H2] host records show their tags, lengths and layout associations only).
