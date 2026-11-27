@@ -10,7 +10,8 @@ BIN="$HERE/bin"
 HOSTDIR="$HERE/host"
 SDK=$(xcrun --show-sdk-path)
 CC="xcrun clang"
-BASE="-arch x86_64 -isysroot $SDK -mmacos-version-min=10.15 -O1 -w"
+BASE_NOARCH="-isysroot $SDK -mmacos-version-min=10.15 -O1 -w"
+BASE="-arch x86_64 $BASE_NOARCH"
 [ -d "$SDK" ] || { echo "D5-build: no SDK at $SDK" >&2; exit 1; }
 
 mkdir -p "$BIN" "$HOSTDIR"
@@ -29,9 +30,18 @@ while read -r name src def link; do
         NONE) case "$src" in *.m) flags="-fobjc-arc -lobjc" ;; esac ;;
     esac
     dflag=""; [ "$def" = NONE ] || dflag="-D$def"
+    # A weak-import symbol is undefined by design; tell ld64 to leave it for
+    # dyld to bind to NULL rather than rejecting the link.
+    [ "$def" = CASE_WEAK ] && flags="$flags -Wl,-U,_d5_symbol_that_does_not_exist"
     # shellcheck disable=SC2086
-    $CC $BASE $dflag -o "$BIN/$name" "$s" $flags || {
-        echo "D5-build: FAIL compile $name" >&2; exit 1; }
+    if [ "$link" = FAT ]; then
+        $CC -arch x86_64 -arch arm64 $BASE_NOARCH $dflag \
+            -o "$BIN/$name" "$s" $flags || {
+            echo "D5-build: FAIL compile $name" >&2; exit 1; }
+    else
+        $CC $BASE $dflag -o "$BIN/$name" "$s" $flags || {
+            echo "D5-build: FAIL compile $name" >&2; exit 1; }
+    fi
 
     # Host reference: run with a hard timeout (the AppKit app self-terminates)
     # and keep only D5P: lines, byte-for-byte as the gate will compare them.
@@ -48,6 +58,12 @@ lines = [l.rstrip(b'\r\n') + b'\n' for l in data.splitlines()
          if l.lstrip().startswith(b'D5P:')]
 open(outp, 'wb').write(b''.join(lines))
 PY
+    if [ "$link" = FAT ]; then
+        case "$(lipo -archs "$BIN/$name")" in
+            *x86_64*arm64*|*arm64*x86_64*) ;;
+            *) echo "D5-build: FAIL $name is not universal" >&2; exit 1 ;;
+        esac
+    fi
     printf 'D5-build: %-16s %2s host-lines=%s\n' "$name" \
         "$(file -b "$BIN/$name" | awk '{print $1,$2,$3}')" \
         "$(wc -l < "$HOSTDIR/$name.txt" | tr -d ' ')"

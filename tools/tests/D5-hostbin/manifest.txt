@@ -1,6 +1,6 @@
 # D5 host-binary suite manifest
 # name source define link-token
-# link-token: NONE | CF | FOUNDATION | APPKIT
+# link-token: NONE | CF | FOUNDATION | APPKIT | FAT (x86_64 + arm64)
 d5_files	d5sys.c	CASE_FILES	NONE
 d5_proc	d5sys.c	CASE_PROC	NONE
 d5_signal	d5sys.c	CASE_SIGNAL	NONE
@@ -12,6 +12,14 @@ d5_malloc	d5sys.c	CASE_MALLOC	NONE
 d5_stdio	d5sys.c	CASE_STDIO	NONE
 d5_errno	d5sys.c	CASE_ERRNO	NONE
 d5_path	d5sys.c	CASE_PATH	NONE
+d5_mmap	d5sys2.c	CASE_MMAP	NONE
+d5_socket	d5sys2.c	CASE_SOCKET	NONE
+d5_forkexec	d5sys2.c	CASE_FORKEXEC	NONE
+d5_cond	d5sys2.c	CASE_PTHREADCOND	NONE
+d5_tz	d5sys2.c	CASE_TZ	NONE
+d5_dyld	d5sys2.c	CASE_DYLDAPI	NONE
+d5_weak	d5sys2.c	CASE_WEAK	NONE
+d5_fat	d5sys2.c	CASE_FAT	FAT
 d5_cfstring	d5cf.m	CASE_CFSTRING	CF
 d5_cfarray	d5cf.m	CASE_CFARRAY	CF
 d5_cfdict	d5cf.m	CASE_CFDICT	CF
