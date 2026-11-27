@@ -525,4 +525,162 @@ and a 64-bit handoff dictated by our XNU variant.
   Video (sources tried: xnu-loader include/boot.h and src/boot.c,
   tools/bootloader/uefi_stub.c fill_video_from_gop).`
 
+## 4. Real-hardware lessons
+
+### 4.1 The recorded issue list and how it was found
+
+- **Storage / AHCI.** The handbook records: AHCI "works on all hardware tried",
+  NVMe works, xHCI "works on nearly all hardware", EHCI on most, UHCI device
+  only. Firmware must be in AHCI mode; RAID and Intel RST are not supported.
+  Two concrete causes of a hung disk:
+  - **SATA disks stuck with `TFD 0x80`.** The driver comment explains why:
+    real hardware with staggered spin-up (`CAP.SSS`) or cold-presence power
+    switching (`PxCMD.CPD`) leaves the device unpowered until software sets
+    `SUD`/`POD` and waits ~10 ms; then **FRE must be enabled before COMRESET**
+    because the first D2H Register FIS carries the signature and clears BSY,
+    and `PxTFD` is only updated while the FIS receive engine runs. With FRE
+    off the FIS is dropped and TFD stays at its power-on `0x80`. Some Intel
+    mobile SATA parts (an HM76-attached disk is named) keep BSY until
+    COMRESET, so waiting for BSY *before* reset makes enumeration fail
+    permanently. QEMU updates TFD regardless, so this only appears on real
+    hardware. SERR/IS diagnostic bits must be cleared after COMRESET.
+  - **Root disk not found** presents as `watching for ext4 boot volume` with
+    no further progress; suggested causes are another USB port or SATA not in
+    AHCI mode.
+  - Sources: `PD-web`, `src/handbook/images/hardware.md` (no per-file licence);
+    `PD-main`, `src/Kernel/Extensions/RavynAHCIPort/RavynAHCIPort.cpp`
+    (MIT-style per-file header: Copyright (C) 2026 Zoe Knox, permission to
+    use/copy/modify with notice retained).
+  - Applies to ravynOS: these are exact, testable hardware conditions. They
+    also show the diagnosis pattern: symptom on real hardware, then a QEMU
+    comparison to prove the emulator masks the bug.
+
+- **USB / xHCI.** Beyond the status table, PureDarwin has a polled xHCI Debug
+  Capability console shared between loader and kernel: `pe_xhci_dbc.c`
+  continues a DbC the EFI loader started, using a state block whose physical
+  address is passed in the `pd_dbc` boot argument (`DBC_MAGIC "PDBC"`, version
+  1); the kernel maps it and keeps transmitting on the bulk rings without
+  reinitialising the controller. It is used beside the 16550 in `pe_serial.c`
+  and is based on Hiroki Sato's FreeBSD `xhci_dbc.c`. In the FreeBSD
+  compatibility USB glue there is a lock because "one control request at a
+  time, the xhci pipe zero path does not take concurrent ones". VM images use
+  `qemu-xhci` for keyboard/mouse because QEMU's default USB controller does
+  not give the same input path.
+  - Sources: `PD-main`, `src/Kernel/xnu/pexpert/i386/pe_xhci_dbc.c` and
+    `xhci_dbc_core.h` (SPDX `MPL-2.0 OR BSD-2-Clause`, FreeBSD copyright to
+    Hiroki Sato 2019-2024 and PureDarwin 2026);
+    `src/Kernel/fbsdkpi/xnu/pd_fbsd_usb.cpp`; `PD-web`,
+    `src/handbook/images/running.md`.
+  - Applies to ravynOS: an xHCI DbC console is a way to get output on laptops
+    with no UART, which is otherwise the hardest real-hardware debugging case.
+    It is an *approach* to consider, not code to take (different licence, and
+    it depends on the loader passing a state block we do not currently pass).
+
+- **Timers (HPET / TSC / LAPIC).** PureDarwin's XNU `tsc.c` accepts a measured
+  TSC frequency published by the bootloader through EFI (`EFI_get_frequency`
+  with key `TSCFrequency`) and trusts it before reading `MSR_PLATFORM_INFO` or
+  `MSR_FLEX_RATIO`, because "on Gemini Lake under KVM those MSR reads #GP
+  during early boot". QEMU TCG is noted not to emulate those MSRs (reads
+  return 0, writes are dropped). The loader separately estimates a TSC
+  frequency into the device tree (`timebase-frequency` on arm64) and logs it,
+  and supplies `FSBFrequency = 100000000` as a fallback because `tsc_init`
+  reads it when the device tree is unavailable. `PDACPIPlatform` logs the
+  HPET table along with FADT/MADT/MCFG. LAPIC bring-up uses INIT + two SIPIs
+  (`mp_native.c`), and sleep/wake saves and restores the ACPI PM timer state
+  and restarts `rtc_timer_start()` after re-enabling the local APIC.
+  - Sources: `PD-main`, `src/Kernel/xnu/osfmk/i386/tsc.c`,
+    `osfmk/i386/mp_native.c`, `osfmk/i386/acpi.c` (Apple-derived XNU; the
+    repo-level licence is PD 1.0 for project additions, APSL for Apple
+    originals); `PDACPIPlatform`'s main-repo copy
+    `src/Kernel/Extensions/PDACPIPlatform/PDACPIPlatformExpert.cpp` (APSL 2.0
+    per-file header, modified by William Kent in 2017); `xnu-loader`
+    `src/devtree.c`, `src/boot.c` (BSD 3-Clause).
+  - Applies to ravynOS: the actionable ideas are (a) let the loader publish a
+    measured TSC frequency rather than deriving it from MSRs on firmware/VMs
+    that fault, and (b) treat PM-timer save/restore and LAPIC re-init as part
+    of sleep/wake, not just boot. No PureDarwin page records a distinct HPET
+    *driver* bug — see INFO_NEEDED.
+
+- **ACPI table quirks.** The old Apple platform expert assumed Apple-style
+  DSDTs and crashed multi-core machines without `cpus=1`. The current
+  main-tree `PDACPIPlatform` enumerates processors from MADT, then caps
+  `fCPUCount` when `cpus=N` is present, with the note that `cpus=1` is the
+  escape hatch for wrong topology while intermediate values still trip
+  `x86_validate_topology()`. It initialises the boot CPU itself
+  ("Hack: Initialize AppleI386CPU ourself because no one else will"), calls
+  `ml_set_max_cpus()` from `initCPUInterruptController()` before later CPU
+  setup because that is what `hw.ncpu` reports, and logs FADT, MADT, MCFG and
+  HPET. The loader reads MCFG at fixed offsets for PCI config space and puts
+  the RSDP/config tables into the device tree. On AMD Ryzen, boot-time PCI
+  reallocation used to shrink the PFM64 window holding the EFI framebuffer
+  and the display vanished; `pci=0x4000000` was the old workaround and is no
+  longer needed. A closed PCI bridge window makes every MMIO read of the
+  device behind it return `0xff` — an RTL8168 looked like a dead card; the
+  driver opens and enables the bridge window.
+  - Sources: `PD-web`, `src/archive/developers/Platform-Expert.md`,
+    `src/handbook/images/hardware.md`, `src/handbook/debugging.md`;
+    `PD-main`, `src/Kernel/Extensions/PDACPIPlatform/PDACPIPlatformExpert.cpp`,
+    `src/Kernel/Extensions/PDRealtek8111/PDRealtek8111.cpp`; `xnu-loader`,
+    `src/boot.c`, `src/devtree.c`. Licences as above (website no file header;
+    `PDACPIPlatformExpert.cpp` APSL 2.0 header; `PDRealtek8111.cpp` Apple-derived
+    per-file header; `xnu-loader` BSD 3-Clause).
+  - Applies to ravynOS: a healthy boot log should show the table set and
+    `MADT reports N enabled processors`; a `cpus=1` test isolates topology
+    errors; `0xff` MMIO reads mean "look at the bridge", not "replace the card".
+
+- **SMP on real laptops.** The handbook records multi-core crashes on
+  non-Apple hardware under the old binary platform kext; `cpus=1` as the
+  diagnostic; and "PS/2 controllers that are not there" — on laptops with no
+  8042 an early PS/2 driver spun forever and held up IOKit for six minutes
+  (now fixed). The healthy-boot sequence is `PDACPIPlatform` table list →
+  `MADT reports N enabled processors` → `[processor_init] processor N belongs
+  to processor set 0` → `Started cpu N` → drivers → `boot-uuid-media` → userland.
+  "Everything stops during IOKit matching" is diagnosed as a driver spinning
+  in `start()` and blocking quiesce; an `sleh_irq` NULL handler means
+  interrupts were not quiesced before the loader's jump.
+  - Sources: `PD-web`, `src/handbook/images/hardware.md`,
+    `src/handbook/debugging.md`, `src/archive/developers/Platform-Expert.md`.
+  - Applies to ravynOS: use the printed stage sequence as a gate, and use
+    `cpus=1` / `pdapdbg=1` / per-driver disable flags to bisect. Our
+    `ACPICPU::startCPU()` stub is exactly the sort of thing that makes APs
+    absent from `ioreg` while the boot CPU still works.
+
+- **How issues were diagnosed.** Always get a console first: `serial=` is a
+  bitmask (1 read, 2 write, 3 both); verbose logging over a slow UART applies
+  back-pressure that looks like a hang. Without serial, framebuffer progress
+  bars work past the point where early UART/`printf` is useful; a shared-memory
+  tracer writes into a DRAM ring that survives teardown of the identity map.
+  Saved kernel logs in `/var/log/dmesg-boot.0.txt` and `.1.txt` survive a hang
+  and can be read by mounting the root elsewhere. Panics should be photographed
+  whole. A guest-side `ioreg` distinguishes "kext in collection" from "matched
+  and attached". Booting `image-hfs` isolates ext4 bugs from everything else.
+  QEMU TCG needs `-cpu IvyBridge`; named CPU models can omit CPUID details the
+  kernel reads — `host` passthrough is preferred when available.
+  - Sources: `PD-web`, `src/handbook/debugging.md`,
+    `src/handbook/images/hardware.md`, `src/handbook/images/running.md`.
+  - Applies to ravynOS: these are cheap, host-side-compatible techniques
+    (log staging, saved logs, bisect with a known-good driver, explicit CPU
+    model) that do not require adopting PureDarwin architecture.
+
+### 4.2 Answer to question 4
+
+The issues PureDarwin records are mostly *not* "the driver does not compile"
+but firmware/real-hardware divergences: AHCI spin-up and FRE-before-COMRESET,
+closed PCI bridge windows, an AMD PFM64 window, missing 8042 controllers,
+laptop topology that needs `cpus=1`, GPU modes that black out the display,
+and console setups that produce no output. Timers are handled through a
+loader-published TSC frequency, ACPI PM timer save/restore and LAPIC re-init;
+the documents do not record a dedicated HPET driver bug. Diagnosis is by a
+stage-by-stage verbose boot log, serial/progress-bar consoles, saved dmesg,
+driver-disable boot arguments, and comparison against QEMU with a known-good
+CPU model.
+
+### INFO_NEEDED (question 4)
+
+- `INFO_NEEDED: whether PureDarwin has a separate HPET timer driver and any
+  recorded HPET-specific real-hardware bug (sources tried: handbook
+  debugging/hardware pages, xnu i386 tsc.c/mp_native.c/acpi.c, xnu-loader
+  devtree.c/boot.c; only HPET table logging and TSC/LAPIC/PM-timer handling
+  were found).`
+
 <!-- SECTION-MARKER -->
