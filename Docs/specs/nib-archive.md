@@ -166,15 +166,18 @@ observations were:
 - Controlled directories holding a copy of the same valid archive under different names
   showed that the tags `101300`, `101500`, `110000`, `120000`, `130000`, `140000` and
   `150000` were accepted, and that the highest accepted tag present was opened. The tags
-  `100000`, `101000`, `101400`, `101600`, `110100`, `160000` through `270000` and `999999`
-  were not opened when `101500` was also present; with such a tag alone, no component
-  file was opened. An unversioned `keyedobjects.nib` was used only when no accepted tag
-  was present (D).
+  `100000`, `101000`, `101100`, `101200`, `101400`, `101600`, `101700`, `102000`,
+  `105000`, `109000`, `110100`, `111000`, `115000`, `125000`, `135000`, `145000`,
+  `155000`, `160000` through `270000` and `999999` were not opened when `101500` was
+  also present; with such a tag alone, no component file was opened. An unversioned
+  `keyedobjects.nib` was used only when no accepted tag was present. When several
+  accepted tags were present, `stat`/`access`/`open` probes targeted only the highest
+  accepted tag, so selection happens before those calls (D).
 - A directory containing only `runtime.nib` produced no open of any component file;
   `runtime.nib` was ignored when a `keyedobjects-*` file was present (D).
 
 INFO_NEEDED: the complete set of accepted version tags and the rule that maps a tag to an
-OS release (sources tried: controlled host probes with 20 candidate tags). The accepted set
+OS release (sources tried: controlled host probes with 39 candidate tags). The accepted set
 above is what this host actually selected from; it is not a claim about other hosts.
 
 ## 3. Keyed-decoding semantics observed on the host
