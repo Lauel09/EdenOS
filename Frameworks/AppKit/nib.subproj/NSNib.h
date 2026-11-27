@@ -20,6 +20,11 @@ APPKIT_EXPORT NSString *const NSNibTopLevelObjects;
     NSDictionary *_nameTable;
 }
 
+/* NIBArchive spec 2: select the component file inside a .nib directory.
+ * Returns `path` itself for a flat file. */
++ (NSString *)componentPathForNibPath:(NSString *)path;
+
+- initWithContentsOfFile:(NSString *)path;
 - initWithContentsOfURL:(NSURL *)url;
 - initWithNibNamed:(NSString *)name bundle:(NSBundle *)bundle;
 

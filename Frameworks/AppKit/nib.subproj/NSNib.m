@@ -17,25 +17,49 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSIBObjectData.h"
 #import "NSNibHelpConnector.h"
 #import "NSCustomObject.h"
+#import "NSNibArchiveDecoder.h"
 
 NSString * const NSNibOwner=@"NSOwner";
 NSString * const NSNibTopLevelObjects=@"NSNibTopLevelObjects";
 
 @implementation NSNib
 
+/* Docs/specs/nib-archive.md 2: a nib directory holds version-tagged
+ * `keyedobjects-<tag>.nib` components; the highest accepted tag is opened.
+ * The unversioned `keyedobjects.nib` is used only when no accepted tag is
+ * present.  `runtime.nib` is never selected when a keyedobjects file exists.
+ * Accepted tags were pinned by host `open` probes (six tags).
+ */
++(NSString *)componentPathForNibPath:(NSString *)path {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL isDirectory = NO;
+    if (![fm fileExistsAtPath:path isDirectory:&isDirectory] || !isDirectory)
+        return path;
+
+    static NSString *const acceptedTags[] = {
+        @"150000", @"140000", @"130000", @"120000",
+        @"110000", @"101500", @"101300"
+    };
+    NSUInteger i;
+    for (i = 0; i < sizeof(acceptedTags) / sizeof(*acceptedTags); i++) {
+        NSString *name = [NSString stringWithFormat:@"keyedobjects-%@.nib",
+                          acceptedTags[i]];
+        NSString *candidate = [path stringByAppendingPathComponent:name];
+        if ([fm fileExistsAtPath:candidate]) return candidate;
+    }
+
+    NSString *plain = [path stringByAppendingPathComponent:@"keyedobjects.nib"];
+    if ([fm fileExistsAtPath:plain]) return plain;
+
+    return path;
+}
+
 -initWithContentsOfFile:(NSString *)path {
 
     NIBDEBUG(@"initWithContentsOfFile: %@", path);
     
-   NSString *keyedobjects=path;
-   BOOL      isDirectory=NO;
+   NSString *keyedobjects=[NSNib componentPathForNibPath:path];
 
-	if([[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&isDirectory] && isDirectory)
-    keyedobjects=[[path stringByAppendingPathComponent:@"keyedobjects"] stringByAppendingPathExtension:@"nib"];
-   
-   if(!keyedobjects && !isDirectory)
-      keyedobjects=path; // assume new-style compiled xib
-   
    if((_data=[[NSData alloc] initWithContentsOfFile:keyedobjects])==nil){
     [self release];
     return nil;
@@ -105,21 +129,22 @@ NSString * const NSNibTopLevelObjects=@"NSNibTopLevelObjects";
     
    NSAutoreleasePool *pool=[NSAutoreleasePool new];
    _nameTable=[nameTable retain];
-    NSKeyedUnarchiver *unarchiver=[[[NSKeyedUnarchiver alloc] initForReadingWithData:_data] autorelease];
+    id                 unarchiver;
     NSIBObjectData    *objectData;
     int                i,count;
     NSMenu            *menu;
     NSArray           *topLevelObjects;
     
-    [unarchiver setDelegate:self];
-    
-    /*
-    TO DO:
-     - utf8 in the multinational panel
-     - misaligned objects in boxes everywhere
-    */
-    [unarchiver setClass:[NSTableCornerView class] forClassName:@"_NSCornerView"];
-    [unarchiver setClass:[NSNibHelpConnector class] forClassName:@"NSIBHelpConnector"];
+    if([NSNibArchiveDecoder isNibArchiveData:_data]){
+       unarchiver=[[[NSNibArchiveDecoder alloc] initWithData:_data] autorelease];
+       [unarchiver setDelegate:self];
+    } else {
+       unarchiver=[[[NSKeyedUnarchiver alloc] initForReadingWithData:_data] autorelease];
+       [unarchiver setDelegate:self];
+       /* Class remapping is a keyed-unarchiver SPI for old bplist nibs. */
+       [unarchiver setClass:[NSTableCornerView class] forClassName:@"_NSCornerView"];
+       [unarchiver setClass:[NSNibHelpConnector class] forClassName:@"NSIBHelpConnector"];
+    }
     
     objectData=[unarchiver decodeObjectForKey:@"IB.objectdata"];
     [objectData buildConnectionsWithNameTable:_nameTable];
