@@ -71,7 +71,7 @@ shape uncertainties, not as behaviour facts.
 
 - **Settled in §5 (leg 2):** argument register shapes for `SLDisplayAddressForPosition`, `SLDisplayCreateImageForRect`, `SLDisplayMirrorsDisplay`, `SLDisplayIOServicePort` and the three `SLDisplayBestMode*` entries, by instruction-level register use. The semantic meaning of the constants they supply is still not named (no SDK header or OSS caller); a wrong call shape risks a display-state change, so no state-changing call was attempted.
 - **Settled for five rows by register use:** REA instruction-level observation shows an explicit write to the first return register before return in `SLDisplayAddressForPosition`, `SLDisplayBaseAddress`, `SLDisplayCopyDisplayMode`, `SLDisplayCreateImage` and `SLDisplayGammaTableCapacity`; they do return values (the host probes above observed them) despite the decompiler's `void` type. `SLDisplayIsInMirrorSet` is a tail call to `SLSDisplayStatusQuery` with selector 7 and returns that query's result. These are register-use facts, not a description of Apple's control flow.
-- INFO_NEEDED: whether the remaining REA `void` rows (24, 28, 36, 37, 39, 40) return a value by a mechanism other than the observed register (sources tried: REA high-function types, instruction-level observation of the settled rows, host probes).
+- **Settled in §5 (leg 2):** rows 24, 28, 36, 37, 39 and 40 are thin wrappers that tail-call a shared implementation; each return is the callee's value in `x0`, not a hidden mechanism.
 - **Settled in §5 (leg 2):** `0x186e0f6f4` and `0x186e0f6e8` are two function entry points to one shared implementation at `0x186e0ec44`, not two dispatch selectors; each supplies different defaults before branching there.
 
 ## 5. s11 leg-2 register-use follow-ups (REA instruction-level)
@@ -127,8 +127,25 @@ argument, not an inferred semantic name.
   selectors. The semantic names of `x0`–`x5` and of the `-2.0` value remain
   `INFO_NEEDED`; no state-changing call was attempted.
 
-- Remaining `INFO_NEEDED` from §4 (not addressed here): whether rows 24, 28,
-  36, 37, 39 and 40 return by a mechanism other than the observed register, and
-  the meanings of the constants recorded above. Sources tried: REA boundaries,
-  instruction-level register use and host probes; no SDK header or OSS caller
-  names these private functions.
+- [I2][R][P] **Rows 24, 28, 36, 37, 39 — the remaining `void`-model rows.** Each
+  is a one-argument wrapper that tail-calls one of two shared implementations:
+  - `SLDisplayCreateImage` (`0x186e0e858`) loads four doubles from a global at
+    `0x1e6aa5000+0xc18` (the display's full rectangle), sets `w1 = 0x4441`
+    and branches to `_SLSDisplayCreateImage` (`0x186e0e874`), the same callee
+    row 25 uses. It returns the callee's pointer in `x0` (host probe: a CGImage
+    3840 × 2160), not `void`.
+  - `SLDisplayDoesNotDim` (`0x186da6e0c`, selector `0x13` = 19),
+    `SLDisplayIsAlwaysInMirrorSet` (`0x186da6de4`, selector `0xf` = 15),
+    `SLDisplayIsInHWMirrorSet` (`0x186da6dec`, selector `0xe` = 14) and
+    `SLDisplayIsStereo` (`0x186da6e04`, selector `0x14` = 20) each set `w1`
+    to the selector and tail-call `SLSDisplayStatusQuery` (`0x186dd9aa0`),
+    forwarding `x0`. That helper takes a 32-bit value in `w0` and a 32-bit
+    selector in `w1` and returns an 8-byte value in `x0`; the observed host
+    results (0 for each) are that return value. Row 40 uses selector 9 on the
+    same helper; leg 1 recorded selector 7 for `SLDisplayIsInMirrorSet`.
+
+- Remaining `INFO_NEEDED` (not addressed here): the semantic names of the
+  selector numbers and of the `0x4441` / `-2.0` constants, and whether any
+  status query returns an error in a second register. Sources tried: REA
+  boundaries, instruction-level register use and host probes; no SDK header
+  or OSS caller names these private functions. No value was guessed.
