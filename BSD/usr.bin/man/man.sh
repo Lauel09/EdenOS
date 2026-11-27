@@ -678,10 +678,14 @@ man_setup() {
 		MACHINE=${mflag##*:}
 	fi
 	if [ -z "$MACHINE_ARCH" ]; then
-		MACHINE_ARCH=$($SYSCTL -n hw.machine_arch)
+		# hw.machine_arch is gone on current macOS (host probe: sysctl -n
+		# hw.machine_arch fails on the host too). Apple's man emits no
+		# diagnostic; keep the legacy probe but do not leak its stderr into
+		# the rendered page.
+		MACHINE_ARCH=$($SYSCTL -n hw.machine_arch 2>/dev/null)
 	fi
 	if [ -z "$MACHINE" ]; then
-		MACHINE=$($SYSCTL -n hw.machine)
+		MACHINE=$($SYSCTL -n hw.machine 2>/dev/null)
 	fi
 	decho "Using architecture: $MACHINE_ARCH:$MACHINE"
 
@@ -1144,7 +1148,7 @@ VGRIND=vgrind
 
 LOCALE=/usr/bin/locale
 STTY=/bin/stty
-SYSCTL=/sbin/sysctl
+SYSCTL=/usr/sbin/sysctl
 
 debug=0
 man_default_sections='1:8:2:3:3lua:n:4:5:6:7:9:l'
