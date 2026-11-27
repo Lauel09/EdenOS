@@ -131,12 +131,12 @@ D7P:md5:missing:1:md5: nosuchfile: No such file or directory
 D7P:mkdir:simple:0:rc=0
 D7P:mkdir:nested:0:rc=0
 D7P:mkdir:exists:1:mkdir: m1: File exists
-D7P:mkdir:mode:0:mkdir: m4: File exists|755
+D7P:mkdir:mode:0:700
 D7P:mkdir:noargs:64:usage: mkdir [-pv] [-m mode] directory_name ...
-D7P:mkfifo:make:0:mkfifo: f1: File exists|rc=1
+D7P:mkfifo:make:0:rc=0
 D7P:mkfifo:type:0:Fifo File
 D7P:mkfifo:exists:1:mkfifo: f1: File exists
-D7P:mkfifo:mode:0:mkfifo: f2: File exists|600
+D7P:mkfifo:mode:0:600
 D7P:mkfifo:noargs:1:usage: mkfifo [-m mode] fifo_name ...
 D7P:nl:file:0:     1	hello ravyn world
 D7P:nl:all:0:     1	alpha|     2	beta|     3	gamma|     4	alpha
