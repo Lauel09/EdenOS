@@ -74,10 +74,12 @@ shift = [e for e in ev if e[1] == "A" and e[2] == "A"]
 if not shift or not any(e[3] == 0x20000 for e in shift):
     sys.exit("A2-keygate: FAIL Shift+a modifierFlags != 0x20000: %r" % (shift,))
 # Each modifier key is held alone with 'a'; SDK NSEvent.h / host probe gives
-# exact device-independent flags for the four modifiers.
+# exact device-independent flags for the four modifiers. Match on
+# charactersIgnoringModifiers: per the host (D1-hostprobe.host.txt) Control+a
+# gives characters U+0001 and Option+a gives U+00E5, both with charsIg "a".
 for name, bit in (("Command", 0x100000), ("Control", 0x40000),
                   ("Alternate", 0x80000)):
-    if not any(e[1] == "a" and e[3] == bit for e in ev):
+    if not any(e[2] == "a" and e[3] == bit for e in ev):
         sys.exit("A2-keygate: FAIL %s+a modifierFlags != 0x%x: %r" %
                  (name, bit, ev))
 print("A2-keygate: MODIFIERS PASS (Shift=0x20000, Command=0x100000, "
