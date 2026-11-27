@@ -27,6 +27,7 @@ typedef NS_ENUM(NSInteger, NSColorSpaceModel) {
     NSInteger _numberOfColorComponents;
     NSString *_localizedName;
     NSInteger _kind;
+    NSData *_iccData;
 }
 
 + (NSColorSpace *)sRGBColorSpace;
@@ -43,11 +44,17 @@ typedef NS_ENUM(NSInteger, NSColorSpaceModel) {
 + (NSColorSpace *)deviceCMYKColorSpace;
 
 - initWithCGColorSpace:(CGColorSpaceRef)cgColorSpace;
+/* SDK NSColorSpace.h:34-35. */
+- (instancetype)initWithICCProfileData:(NSData *)iccData;
+- (NSData *)ICCProfileData;
 
 - (CGColorSpaceRef)CGColorSpace;
 - (NSInteger)numberOfColorComponents;
 - (NSColorSpaceModel)colorSpaceModel;
 - (NSString *)localizedName;
+
+/* SDK NSColorSpace.h:71. */
++ (NSArray<NSColorSpace *> *)availableColorSpacesWithModel:(NSColorSpaceModel)model;
 
 /* Internal: identity of a well-known named space (0 = none). */
 - (NSInteger)_d2Kind;
@@ -66,4 +73,5 @@ enum {
     D2SpaceDeviceGray,
     D2SpaceGenericRGB,
     D2SpaceGenericGray,
+    D2SpaceAdobeRGB,
 };

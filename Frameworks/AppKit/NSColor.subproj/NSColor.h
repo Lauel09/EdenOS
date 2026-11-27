@@ -14,10 +14,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @class NSPasteboard;
 @class NSColorSpace;
 
-/* SDK NSGraphics.h declares this constant; ravyn's copy omits it, so declare
- * it here (NSColor.subproj is owned by this lane) with the SDK string value. */
-APPKIT_EXPORT NSString *const NSCustomColorSpace;
-
 /* SDK AppKit.framework/Headers/NSColor.h lines 62-66. */
 typedef NS_ENUM(NSInteger, NSColorType) {
     NSColorTypeComponentBased,
