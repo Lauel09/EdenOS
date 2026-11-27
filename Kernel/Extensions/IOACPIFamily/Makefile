@@ -10,6 +10,7 @@ SRCS = ACPIRTC.cpp \
 	EFINVRAM.cpp \
 	ACPICPU.cpp \
 	ACPIPCIBridge.cpp \
+	AppleIOACPIPlatformExpert.cpp \
 	ACPIPlatformExpert.cpp \
 	IOACPIPlatformDevice.cpp \
 	util.cpp

@@ -26,7 +26,7 @@
 #ifndef _IOKIT_APPLEI386PLATFORM_H
 #define _IOKIT_APPLEI386PLATFORM_H
 
-#include <IOKit/IOPlatformExpert.h>
+#include <IOKit/acpi/IOACPIPlatformExpert.h>   // Apple abstract base (SDK)
 #include <IOKit/acpi/IOACPIPlatformDevice.h>
 #include <IOKit/acpi/IOACPITypes.h>
 
@@ -95,16 +95,41 @@ enum {
 	kSystemIRQCount = 128
 };
 
-class IOACPIPlatformExpertGlobals {
-public:
-    bool isInitialized;
-    IOACPIPlatformExpertGlobals();
-    ~IOACPIPlatformExpertGlobals();
-    inline bool isValid() const;
-};
-
-class ACPIPlatformExpert : public IOPlatformExpert {
+class ACPIPlatformExpert : public IOACPIPlatformExpert {
     OSDeclareDefaultStructors(ACPIPlatformExpert)
+    /* Preserve Apple's vtable shape (SDK IOACPIPlatformExpert.h:144-175). */
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  0);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  1);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  2);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  3);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  4);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  5);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  6);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  7);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  8);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  9);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 10);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 11);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 12);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 13);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 14);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 15);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 16);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 17);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 18);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 19);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 20);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 21);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 22);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 23);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 24);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 25);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 26);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 27);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 28);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 29);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 30);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 31);
     friend class IOACPIPlatformDevice;
 
  private:

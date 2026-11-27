@@ -23,10 +23,16 @@
 #ifndef _IOKIT_IOACPIPLATFORMEXPERT_H
 #define _IOKIT_IOACPIPLATFORMEXPERT_H
 
+/* ravyn kext builds do not define __exported; the SDK's default visibility
+ * is what a kext gets anyway.  The rest of this header is verbatim SDK. */
+#ifndef __exported
+#define __exported
+#endif
+
 #include <IOKit/IOPlatformExpert.h>           // superclass
 #include <IOKit/acpi/IOACPIPlatformDevice.h>  // children
 
-class IOACPIPlatformExpert : public IODTPlatformExpert
+class __exported IOACPIPlatformExpert : public IODTPlatformExpert
 {
     OSDeclareAbstractStructors( IOACPIPlatformExpert )
 
@@ -45,7 +51,7 @@ protected:
     ExpansionData *  reserved;
 
 public:
-    virtual bool     start( IOService * provider );
+    virtual bool     start( IOService * provider ) APPLE_KEXT_OVERRIDE;
 
 protected:
     // Map ACPI event to interrupt event source index
