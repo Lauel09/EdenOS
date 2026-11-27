@@ -1,0 +1,1 @@
+D5P:pthread:made=4 sum=10

@@ -1,0 +1,2 @@
+D5P:stdio:vals=12,34 n=2
+D5P:stdio:fmt=0007-x

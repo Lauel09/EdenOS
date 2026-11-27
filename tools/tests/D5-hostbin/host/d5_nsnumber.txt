@@ -1,0 +1,2 @@
+D5P:nsnumber:i=42 d=42.0
+D5P:nsnumber:42
