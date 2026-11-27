@@ -61,6 +61,14 @@ EOF
 # mandoc's read.c uses zlib.h; the SDK lacks it, so use the ravyn compat copy.
 printf 'CFLAGS\t\t+= -I%s/contrib/libarchive/compat\n' "$ROOT" >> "$OBJ/Makefile.local"
 
+# mandoc's Makefile has "Makefile.local config.h: configure $(TESTSRCS)" with
+# a recipe that exits 1.  The tar copy preserves git's checkout timestamps, so
+# in a fresh worktree configure can be newer than config.h (checkout order) and
+# the staleness check fails ("... is out of date; please run ./configure").
+# Both files are generated/checked in here; make them newer than every source
+# prerequisite so the check passes deterministically (sprint-10 D5 finding).
+touch "$OBJ/Makefile.local" "$OBJ/config.h"
+
 # GNU make's built-in COMPILE.c appends $(TARGET_ARCH); bmake exports
 # TARGET_ARCH=x86_64, which would become a bare file argument to clang.
 # The checked-in Makefile.local supplies every flag we need.
