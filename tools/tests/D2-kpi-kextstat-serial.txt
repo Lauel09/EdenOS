@@ -1,0 +1,4 @@
+# D2 stretch: log in, run the kextstat-equivalent probe, emit a unique marker.
+root
+/usr/local/bin/D2-kpi-kextstat
+echo "D2K-GATE-$((6*7))"
