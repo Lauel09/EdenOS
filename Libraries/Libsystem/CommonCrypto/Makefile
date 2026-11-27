@@ -15,7 +15,7 @@ CFLAGS += -O2 -w -fno-common --sysroot=${RAVYN_SDKROOT} \
 LDFLAGS += -fuse-ld=${LD} --sysroot=${RAVYN_SDKROOT} \
 	-mmacos-version-min=${MACOS_VERSION_MIN}
 
-all: lib${LIB}.dylib
+all: ${.OBJDIR}/lib${LIB}.dylib
 
 ${.OBJDIR}/X4CommonDigest.o: ${.CURDIR}/X4CommonDigest.c
 	${CC} ${CFLAGS} -c -o ${.TARGET} ${.ALLSRC}
@@ -44,7 +44,7 @@ ${.OBJDIR}/D3KDF.o: ${.CURDIR}/D3KDF.c
 ${.OBJDIR}/D3RSA.o: ${.CURDIR}/D3RSA.c
 	${CC} ${CFLAGS} -c -o ${.TARGET} ${.ALLSRC}
 
-lib${LIB}.dylib: ${.OBJDIR}/X4CommonDigest.o ${.OBJDIR}/Z7CommonCorecrypto.o ${.OBJDIR}/C10CommonCrypto.o ${.OBJDIR}/D3GCM.o ${.OBJDIR}/D3CAST.o ${.OBJDIR}/D3BLOWFISH.o ${.OBJDIR}/D3SPI.o ${.OBJDIR}/D3KDF.o ${.OBJDIR}/D3RSA.o
+${.OBJDIR}/lib${LIB}.dylib: ${.OBJDIR}/X4CommonDigest.o ${.OBJDIR}/Z7CommonCorecrypto.o ${.OBJDIR}/C10CommonCrypto.o ${.OBJDIR}/D3GCM.o ${.OBJDIR}/D3CAST.o ${.OBJDIR}/D3BLOWFISH.o ${.OBJDIR}/D3SPI.o ${.OBJDIR}/D3KDF.o ${.OBJDIR}/D3RSA.o
 	${CC} -shared -dylib -umbrella System ${LDFLAGS} -o ${.TARGET} ${.ALLSRC} \
 	  -Wl,-install_name,/usr/lib/system/libcommonCrypto.dylib \
 	  -Wl,-current_version,60165 -Wl,-compatibility_version,1.0.0 \
