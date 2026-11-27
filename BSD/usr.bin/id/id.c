@@ -513,14 +513,11 @@ usage(void)
 	else
 		(void)fprintf(stderr, "%s\n%s%s\n%s\n%s\n%s\n%s\n%s\n%s\n",
 		    "usage: id [user]",
-#ifdef USE_BSM_AUDIT
+		    /* Apple id(1) lists -A even when BSM is not linked. */
 		    "       id -A\n",
-#else
-		    "",
-#endif
 		    "       id -F [user]",
 		    "       id -G [-n] [user]",
-		    "       id -M",
+		    "",
 		    "       id -P [user]",
 		    "       id -g [-nr] [user]",
 		    "       id -p [user]",

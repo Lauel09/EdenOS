@@ -1,0 +1,5 @@
+plain	printf 'a\nb\n' | xargs echo
+n1	printf 'a b\nc\n' | xargs -n1 echo
+empty	printf '' | xargs echo
+replace	printf 'a\n' | xargs -I{} echo [{}]
+noinput	xargs echo < empty

@@ -1,0 +1,305 @@
+awk        arith      PASS  42
+awk        concat     PASS  ab
+awk        field1     PASS  hello
+awk        fieldtab   PASS  b|2
+awk        sum        PASS  47
+basename   none       PASS  usage: basename string [suffix]|       basename [-a] [-s suffix] string [...]
+basename   plain      PASS  c.txt
+basename   root       PASS  /
+basename   suffix     PASS  c
+basename   trailing   PASS  b
+cat        def        PASS  hello ravyn world
+cat        empty      PASS  
+cat        missing    PASS  cat: nosuchfile: No such file or directory
+cat        numbered   PASS       1	hello ravyn world
+cat        stdin      PASS  hello ravyn world
+chmod      badmode    PASS  chmod: Invalid file mode: 999
+chmod      minusx     PASS  644
+chmod      mode600    PASS  600
+chmod      mode755    PASS  755
+chmod      plusx      PASS  755
+comm       common     PASS  a|		b|	c
+comm       missing    PASS  comm: nosuch1: No such file or directory
+comm       one        PASS  a
+comm       three      PASS  b
+comm       two        PASS  b
+cut        chars      PASS  hel
+cut        comma      PASS  b
+cut        default    PASS  b|2
+cut        field2     PASS  b|2
+cut        nofield    PASS  hello ravyn world
+date       badeval    PASS  usage: date [-jnRu] [-I[date|hours|minutes|seconds|ns]] [-f input_fmt]|            [ -z output_zone ] [-r filename|seconds] [-v[+|-]val[y|m|w|d|H|M|S]]|            [[[[mm]dd]HH]MM[[cc]yy][.SS] | new_date] [+output_fmt]
+date       epoch      PASS  1970-01-01 00:00:00
+date       seconds    PASS  1234567890
+date       weekday    PASS  Thu Jan 01
+date       yearday    PASS  001
+date2      hours      PASS  01
+date2      iso        PASS  19700101
+date2      month      PASS  January
+date2      time       PASS  00:00:00
+date2      year       PASS  1970
+dirname    none       PASS  usage: dirname string [...]
+dirname    one        PASS  /
+dirname    plain      PASS  /a/b
+dirname    root       PASS  /
+dirname    trailing   PASS  /a
+echo       dollar     PASS  $HOME
+echo       empty      PASS  |END
+echo       nonewline  PASS  helloEND
+echo       plain      PASS  hello
+echo       quoted     PASS  a b c
+env        badopt     PASS  env: illegal option -- Z|usage: env [-0iv] [-C workdir] [-P utilpath] [-S string]|           [-u name] [name=value ...] [utility [argument ...]]
+env        path       PASS  /usr/bin:/bin
+env        set        PASS  bar
+env        two        PASS  1 2
+env        unset      PASS  rc=1
+expr       add        PASS  3
+expr       div        PASS  3
+expr       length     PASS  expr: syntax error
+expr       match      PASS  1
+expr       mul        PASS  42
+expr2      compare    PASS  1
+expr2      index      PASS  expr: syntax error
+expr2      mod        PASS  1
+expr2      quote      PASS  3
+expr2      sub        PASS  7
+false      and        PASS  done
+false      args       PASS  1
+false      not        PASS  0
+false      or         PASS  yes
+false      plain      PASS  1
+find       byname     RECORDED  host=(0,'sub/deep/c.txt|sub/b.txt|sub/a.txt') guest=(0,'sub/a.txt|sub/b.txt|sub/deep/c.txt')
+find       dirs       PASS  sub|sub/deep
+find       files      RECORDED  host=(0,'sub/deep/c.txt|sub/b.txt|sub/a.txt') guest=(0,'sub/a.txt|sub/b.txt|sub/deep/c.txt')
+find       maxdepth   RECORDED  host=(0,'sub|sub/deep|sub/b.txt|sub/a.txt') guest=(0,'sub|sub/a.txt|sub/b.txt|sub/deep')
+find       none       PASS  
+fold       missing    PASS  fold: nosuchfile: No such file or directory
+fold       nums       PASS  10|2|31|4
+fold       space      PASS  hello| |ravyn| |world
+fold       stdin      PASS  ab|cd|ef
+fold       width      PASS  hello| ravy|n wor|ld
+grep       basic      PASS  hello ravyn world
+grep       count      PASS  2
+grep       ignore     PASS  hello ravyn world
+grep       lineno     PASS  2:beta
+grep       nomatch    PASS  rc=1
+gzip       check      PASS  rc=0
+gzip       decomp     PASS  hello ravyn world
+gzip       list       RECORDED  host=(0,'  compressed uncompressed  ratio uncompressed_name|          38           18 -99.9% txt') guest=(0,'  compressed uncompressed  ratio uncompressed_name|          38           18  33.3% txt')
+gzip       missing    PASS  gzip: can't stat: nosuchfile.gz (nosuchfile.gz.gz): No such file or directory
+gzip       roundtrip  PASS  hello ravyn world
+gzip2      bunzip     PASS  hello ravyn world
+gzip2      bzcat      PASS  hello ravyn world
+gzip2      bzmissing  PASS  bzip2: Can't open input file nosuchfile.bz2: No such file or directory.
+gzip2      bzround    PASS  hello ravyn world
+gzip2      bzt        PASS  rc=0
+head       bytes5     PASS  hello
+head       large      PASS  alpha|beta|gamma|alpha
+head       lines2     PASS  alpha|beta
+head       missing    PASS  head: nosuchfile: No such file or directory
+head       zero       PASS  head: illegal line count -- 0
+hexdump    canon      PASS  00000000  68 65 6c 6c 6f 20 72 61  76 79 6e 20 77 6f 72 6c  |hello ravyn worl||00000010  64 0a                                             |d.||00000012
+hexdump    limit      PASS  0000000 6568 6c6c                              |0000004
+hexdump    missing    PASS  hexdump: nosuchfile: No such file or directory
+hexdump    plain      PASS  0000000 6568 6c6c 206f 6172 7976 206e 6f77 6c72|0000010 0a64                                   |0000012
+hexdump    stdin      PASS  0000000 6261 0063                              |0000003
+id         badopt     PASS  id: illegal option -- Z|usage: id [user]|       id -A|       id -F [user]|       id -G [-n] [user]||       id -P [user]|       id -g [-nr] [user]|       id -p [user]|       id -u [-nr] [user]
+id         grouproot  PASS  0
+id         nouser     PASS  id: nosuchuser_xyz: no such user
+id         unumber    RECORDED  host=(0,'501') guest=(0,'0')
+id         userroot   PASS  0
+join       basic      PASS  1 a x|2 b y
+join       empty      PASS  
+join       field      PASS  1 a x|2 b y
+join       missing    PASS  join: nosuch1: No such file or directory
+join       nosort     PASS  2 b y
+kill       badsig     RECORDED  host=(1,'<PROBE>: line 22: kill: 999: invalid signal specification') guest=(2,'kill: 999: invalid signal specification')
+kill       noargs     PASS  KILL|TERM
+kill       sig1       PASS  HUP
+kill       sig15      PASS  TERM
+kill       sig9       PASS  KILL
+ln         both       PASS  txt
+ln         dangling   PASS  nosuchfile
+ln         hard       PASS  hello ravyn world
+ln         noargs     PASS  usage: ln [-s [-F] | -L | -P] [-f | -i] [-hnv] source_file [target_file]|       ln [-s [-F] | -L | -P] [-f | -i] [-hnv] source_file ... target_dir
+ln         symlink    PASS  txt
+md5        file       PASS  MD5 (txt) = a9d04999f50a887deafb3768a67d705d
+md5        missing    PASS  md5: nosuchfile: No such file or directory
+md5        quiet      PASS  a9d04999f50a887deafb3768a67d705d
+md5        reverse    PASS  a9d04999f50a887deafb3768a67d705d txt
+md5        string     PASS  900150983cd24fb0d6963f7d28e17f72
+mkdir      exists     PASS  mkdir: m1: File exists
+mkdir      mode       PASS  700
+mkdir      nested     PASS  rc=0
+mkdir      noargs     PASS  usage: mkdir [-pv] [-m mode] directory_name ...
+mkdir      simple     PASS  rc=0
+mkfifo     exists     PASS  mkfifo: f1: File exists
+mkfifo     make       PASS  rc=0
+mkfifo     mode       PASS  600
+mkfifo     noargs     PASS  usage: mkfifo [-m mode] fifo_name ...
+mkfifo     type       PASS  Fifo File
+nl         all        PASS       1	alpha|     2	beta|     3	gamma|     4	alpha
+nl         blank      PASS       1	a|     2	|     3	b
+nl         file       PASS       1	hello ravyn world
+nl         missing    PASS  nl: nosuchfile: No such file or directory
+nl         nonempty   PASS        	alpha|      	beta|      	gamma|      	alpha
+od         char       PASS  0000000    h   e   l   l   o       r   a   v   y   n       w   o   r   l|0000020    d  \n                                                        |0000022
+od         hex        RECORDED  host=(0,'           68  65  6c  6c  6f  20  72  61  76  79  6e  20  77  6f  72  6c|           64  0a                                                        ') guest=(0,'           68  65  6c  6c  6f  20  72  61  76  79  6e  20  77  6f  72  6c|           64  0a')
+od         missing    PASS  od: nosuchfile: No such file or directory
+od         stdin      RECORDED  host=(0,'           61  62  63                                                    ') guest=(0,'           61  62  63')
+od         uint       RECORDED  host=(0,'           97  98  99 100 101 102 103 104 105 106 107 108 109 110 111 112|          113 114 115 116 117 118 119 120 121 122  48  49  50  51  52  53|           54  55  56  57  10                                            ') guest=(0,'           97  98  99 100 101 102 103 104 105 106 107 108 109 110 111 112|          113 114 115 116 117 118 119 120 121 122  48  49  50  51  52  53|           54  55  56  57  10')
+paste      comma      PASS  a,c|b,d
+paste      dash       PASS  a	b
+paste      missing    PASS  paste: nosuchfile: No such file or directory
+paste      serial     PASS  a	b
+paste      two        PASS  a	c|b	d
+pkill      badopt     PASS  pgrep: illegal option -- Z|usage: pgrep [-Lfilnoqvx] [-d delim] [-F pidfile] [-G gid]|             [-P ppid] [-U uid] [-g pgrp] [-t tty] [-u euid]|             pattern ...
+pkill      badregex   PASS  pgrep: Cannot compile regular expression `[' (brackets ([ ]) not balanced)|rc=2
+pkill      nomatch    PASS  rc=1
+pkill      nomatch2   PASS  rc=1
+pkill      selfno     PASS  rc=1
+printf     fmt        PASS  hi|42
+printf     hex        PASS  ff
+printf     pad        PASS  00042
+printf     repeat     PASS  abc
+printf     two        PASS  a b
+ps         badfmt     PASS  ps: nosuchcolumn: keyword not found|ps: no valid keywords; valid keywords:|%cpu %mem acflag acflg args blocked comm command cpu cputime etime f flags gid|group inblk inblock jobc ktrace ktracep lim login logname lstart majflt minflt|msgrcv msgsnd ni nice nivcsw nsignals nsigs nswap nvcsw nwchan oublk oublock|p_ru paddr pagein pcpu pending pgid pid pmem ppid pri prsna pstime putime re|rgid rgroup rss ruid ruser sess sig sigmask sl start stat state stime svgid|svuid tdev time tpgid tsess tsiz tt tty ucomm uid upr user usrpri utime vsize|vsz wchan wq wqb wql wqr xstat
+ps         badopt     PASS  ps: illegal option -- Z|usage: ps [-AaCcEefhjlMmrSTvwXx] [-O fmt | -o fmt] [-G gid[,gid...]]|          [-g grp[,grp...]] [-u [uid,uid...]]|          [-p pid[,pid...]] [-t tty[,tty...]] [-U user[,user...]]|       ps [-L]
+ps         help       PASS  ps: illegal option -- -|usage: ps [-AaCcEefhjlMmrSTvwXx] [-O fmt | -o fmt] [-G gid[,gid...]]|          [-g grp[,grp...]] [-u [uid,uid...]]|          [-p pid[,pid...]] [-t tty[,tty...]] [-U user[,user...]]|       ps [-L]
+ps         nopid      PASS  ps: process id too large: 999999
+ps         pid1       PASS  /sbin/launchd
+pwd        badopt     RECORDED  host=(1,'<PROBE>: line 22: pwd: -Z: invalid option|pwd: usage: pwd [-LP]') guest=(2,'pwd: Illegal option -Z')
+pwd        here       PASS  <FX>
+pwd        logical    RECORDED  host=(1,'<PROBE>: line 22: cd: link: Not a directory') guest=(2,'cd: link: Not a directory')
+pwd        physical   PASS  <FX>
+pwd        sub        PASS  <FX>/sub
+rev        file       PASS  dlrow nyvar olleh
+rev        lines      PASS  ahpla|ateb|ammag|ahpla
+rev        missing    PASS  rev: nosuchfile: No such file or directory
+rev        one        PASS  a
+rev        two        PASS  cba|fed
+rm         badopt     PASS  rm: illegal option -- Z|usage: rm [-f | -i] [-dIPRrvWx] file ...|       unlink [--] file
+rm         dir        PASS  rm: sub: is a directory
+rm         force      PASS  rc=0
+rm         noargs     PASS  usage: rm [-f | -i] [-dIPRrvWx] file ...|       unlink [--] file
+rm         recursive  PASS  rc=0
+sed        delete     PASS  beta|gamma|alpha
+sed        first      PASS  alpha
+sed        last       PASS  alpha
+sed        multi      PASS  Alpha|BetA|gAmma|Alpha
+sed        subst      PASS  hello RA world
+sh         arith      PASS  42
+sh         badcmd     PASS  sh: nosuchcmd_xyz: command not found
+sh         dollar0    PASS  sh
+sh         echo       PASS  hi
+sh         exit       PASS  
+shasum     binary     PASS  5b9a74c2559a3db4090dd11f3437501b44ad48a5 *txt
+shasum     missing    PASS  shasum: nosuchfile: No such file or directory
+shasum     sha1       PASS  5b9a74c2559a3db4090dd11f3437501b44ad48a5  txt
+shasum     sha256     PASS  037e509d8e970a02ecf7ec9cf62e896c309047aba601b996d7bd617a5379d6f0  txt
+shasum     sha512     PASS  edcc08065d21412fcfd20a027ac3ad7a9ecd0aa8fc8ce5dfd81d640291260989e53b7a17736e0e967e5ac6f34133b79cbd5047ea4374049a90e54b2ba0446f24  txt
+sort       missing    PASS  sort: No such file or directory
+sort       numeric    PASS  2|4|10|31
+sort       plain      PASS  alpha|alpha|beta|gamma
+sort       reverse    PASS  4|31|2|10
+sort       unique     PASS  alpha|beta|gamma
+split      bad        PASS  split: 0: line count is too small
+split      bytes      PASS         5 s2_aa|       5 s2_ab|       5 s2_ac|       3 s2_ad|      18 total
+split      count      PASS         1 s4_aa
+split      lines      PASS  s1_aa|s1_ab
+split      missing    PASS  split: nosuchfile: No such file or directory
+stat       missing    PASS  stat: nosuchfile: stat: No such file or directory
+stat       mode       PASS  644
+stat       name       PASS  txt
+stat       size       PASS  18
+stat       type       PASS  Regular File
+strings    long       PASS  abcdefghijklmnopqrstuvwxyz0123456789
+strings    minlen     PASS  hello ravyn world
+strings    missing    RECORDED  host=(1,"error: /Library/Developer/CommandLineTools/usr/bin/strings: can't open file: nosuchfile (No such file or directory)") guest=(1,'strings: nosuchfile: No such file or directory')
+strings    stdin      PASS  
+strings    text       PASS  hello ravyn world
+sysctl     badname    PASS  sysctl: unknown oid 'nosuch.name.xyz'
+sysctl     badnameN   PASS  sysctl: unknown oid 'nosuch.name.xyz'
+sysctl     hostname   RECORDED  host=(0,'Siddharths-Mac-mini.local') guest=(0,'localhost')
+sysctl     maxproc    RECORDED  host=(0,'4000') guest=(0,'1044')
+sysctl     ostype     PASS  Darwin
+tail       bytes5     PASS  orld
+tail       large      PASS  alpha|beta|gamma|alpha
+tail       lines2     PASS  gamma|alpha
+tail       missing    PASS  tail: nosuchfile: No such file or directory
+tail       zero       PASS  
+tar        empty      PASS  rc=0
+tar        missing    PASS  tar: Error opening archive: Failed to open 'nosuchfile'|rc=1
+tar        one        PASS  txt
+tar        three      PASS  txt|empty|lines
+tar        tree       PASS  sub/|sub/a.txt|sub/b.txt|sub/deep/|sub/deep/c.txt
+tee        append     PASS  def
+tee        bad        PASS  tee: no/such/dir/f: No such file or directory|x
+tee        basic      PASS  abc
+tee        result     PASS  abc|def
+tee        twice      PASS  x
+tee2       missing    PASS  touch: no/such/dir/f: No such file or directory
+tee2       noargs     PASS  usage: touch [-A [-][[hh]mm]SS] [-achm] [-r file] [-t [[CC]YY]MMDDhhmm[.SS]]|       [-d YYYY-MM-DDThh:mm:SS[.frac][tz]] file ...
+tee2       reference  PASS  0
+tee2       timestamp  PASS  2020
+tee2       touch      PASS  rc=0
+test       empty      PASS  0
+test       eq         PASS  0
+test       file       PASS  0
+test       nonempty   PASS  0
+test       strings    PASS  1
+tr         combo      PASS  BC
+tr         delete     PASS  ac
+tr         map        PASS  xyz
+tr         squeeze    PASS  ab
+tr         upper      PASS  ABC
+true       and        PASS  yes
+true       args       PASS  0
+true       not        PASS  1
+true       or         PASS  done
+true       plain      PASS  0
+uname      badopt     PASS  uname: illegal option -- z|usage: uname [-amnoprsv]
+uname      machine    RECORDED  host=(0,'arm64') guest=(0,'x86')
+uname      node       RECORDED  host=(0,'Siddharths-Mac-mini.local') guest=(0,'localhost')
+uname      sys        PASS  Darwin
+uname      version    RECORDED  host=(0,'25.0.0') guest=(0,'19.6.0')
+uniq       count      PASS     2 alpha|   1 beta|   1 gamma
+uniq       dup        PASS  alpha
+uniq       missing    PASS  uniq: nosuchfile: No such file or directory
+uniq       plain      PASS  alpha|beta|gamma
+uniq       unique     PASS  beta|gamma
+wc         bytes      PASS        18 txt
+wc         lines      PASS         4 lines
+wc         missing    PASS  wc: nosuchfile: open: No such file or directory
+wc         stdin      PASS         4
+wc         words      PASS         3 txt
+wc2        all        PASS         1       3      18 txt
+wc2        badopt     PASS  wc: illegal option -- Z|usage: wc [-Lclmw] [file ...]
+wc2        dash       PASS  wc: -: open: No such file or directory
+wc2        linec      PASS         4 lines|       4 nums|       8 total
+wc2        zerobyte   PASS         0 empty
+which      all        PASS  /bin/sh
+which      ls         PASS  /bin/ls
+which      noargs     PASS  usage: which [-as] program ...
+which      none       PASS  rc=1
+which      sh         PASS  /bin/sh
+whoami     badopt     PASS  whoami: illegal option -- Z|usage: whoami
+whoami     empty      RECORDED  host=(0,'ariya') guest=(0,'root')
+whoami     env        RECORDED  host=(0,'ariya') guest=(0,'root')
+whoami     extra      PASS  usage: whoami
+whoami     help       PASS  whoami: illegal option -- -|usage: whoami
+xargs      empty      PASS  
+xargs      n1         PASS  a|b|c
+xargs      noinput    PASS  
+xargs      plain      PASS  a b
+xargs      replace    PASS  [a]
+xxd        limit      PASS  00000000: 6865 6c6c                                hell
+xxd        missing    PASS  xxd: nosuchfile: No such file or directory
+xxd        plain      PASS  00000000: 6865 6c6c 6f20 7261 7679 6e20 776f 726c  hello ravyn worl|00000010: 640a                                     d.
+xxd        plainhex   PASS  68656c6c6f20726176796e20776f726c640a
+xxd        stdin      PASS  616263
+zsh        arith      PASS  42
+zsh        badcmd     PASS  zsh:1: command not found: nosuchcmd_xyz
+zsh        dollar0    PASS  zsh
+zsh        echo       PASS  hi
+zsh        exit       PASS  

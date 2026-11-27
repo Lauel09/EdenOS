@@ -357,10 +357,10 @@ next(char **argv)
 	for (;;) {
 		if (*_argv) {
 			if (!(freopen(*_argv, "r", stdin))) {
-				warn("%s", *_argv);
-				exitval = 1;
-				++_argv;
-				continue;
+				/* freopen leaves stdin unusable; continuing would
+				 * make display() emit a second "Bad file
+				 * descriptor".  Apple emits one diagnostic. */
+				err(1, "%s", *_argv);
 			}
 			statok = done = 1;
 		} else {

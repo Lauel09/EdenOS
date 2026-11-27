@@ -1,0 +1,5 @@
+common	printf "a\nb\n" > c1; printf "b\nc\n" > c2; comm c1 c2
+one	printf "a\n" > c3; printf "b\n" > c4; comm -23 c3 c4
+two	comm -13 c3 c4
+three	comm -12 c1 c2
+missing	comm nosuch1 nosuch2

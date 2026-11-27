@@ -1,0 +1,5 @@
+lines	split -l 2 lines s1_; ls s1_*
+bytes	split -b 5 txt s2_; wc -c s2_*
+bad	split -l 0 lines s3_
+missing	split nosuchfile
+count	split -l 1 lines s4_; wc -l s4_aa

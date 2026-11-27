@@ -1,0 +1,5 @@
+make	mkfifo f1; echo rc=$?
+type	stat -f %HT f1
+exists	mkfifo f1
+mode	mkfifo -m 600 f2; stat -f %Lp f2
+noargs	mkfifo

@@ -1,0 +1,5 @@
+basic	grep hello txt
+count	grep -c alpha lines
+ignore	grep -i HELLO txt
+lineno	grep -n beta lines
+nomatch	grep nosuchpattern txt; echo rc=$?
