@@ -19,9 +19,16 @@ release() {
 trap release EXIT HUP INT TERM
 take_slot() {
     while :; do
-        if mkdir "$COORD/bootslot.1" 2>/dev/null; then SLOT=bootslot.1; break; fi
-        if mkdir "$COORD/bootslot.2" 2>/dev/null; then SLOT=bootslot.2; break; fi
-        if mkdir "$COORD/bootslot.3" 2>/dev/null; then SLOT=bootslot.3; break; fi
+        for n in 1 2 3; do
+            d="$COORD/bootslot.$n"
+            # A slot left behind without an owner blocks plain mkdir forever.
+            if [ -d "$d" ] && [ ! -e "$d/owner" ] &&
+               printf 'D3 %s %s regfloor\n' "$$" "$(date +%s)" > "$d/owner" 2>/dev/null; then
+                SLOT="bootslot.$n"; break
+            fi
+            if mkdir "$d" 2>/dev/null; then SLOT="bootslot.$n"; break; fi
+        done
+        [ -n "$SLOT" ] && break
         sleep 20
     done
     printf 'D3 %s %s regfloor\n' "$$" "$(date +%s)" > "$COORD/$SLOT/owner"

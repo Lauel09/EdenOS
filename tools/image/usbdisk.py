@@ -17,6 +17,7 @@ image syntax), so a multi-GiB image never has to fit in Python memory.
 
     usbdisk.py build --esp-dir out/X/fat --root-img out/X/root.img -o usb.img
     usbdisk.py verify usb.img
+    usbdisk.py read usb.img ravyn/loader.log
 
 The same file is what QEMU boots (`xnu-boot.sh --laptop`) and what
 `dd` writes to a stick: there is one image, never a "test" and a "real" one.
@@ -222,6 +223,21 @@ def cmd_verify(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_read(a: argparse.Namespace) -> int:
+    """Print a file from the ESP on the host (D3 black-box gate)."""
+    img = Path(a.image)
+    dev = f"{img}@@{PART_START * SECTOR}"
+    r = subprocess.run(["mtype", "-i", dev, "::/" + a.path.lstrip("/")],
+                       env=dict(os.environ, MTOOLS_SKIP_CHECK="1"),
+                       capture_output=True)
+    if r.returncode != 0:
+        print(f"usbdisk: cannot read {a.path}: {r.stderr.decode('utf-8', 'replace').strip()}",
+              file=sys.stderr)
+        return 1
+    sys.stdout.buffer.write(r.stdout)
+    return 0
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -233,9 +249,16 @@ def main(argv: list[str]) -> int:
     b.add_argument("-o", "--output", required=True)
     v = sub.add_parser("verify")
     v.add_argument("image")
+    rd = sub.add_parser("read", help="print a file from the ESP on the host")
+    rd.add_argument("image")
+    rd.add_argument("path")
     a = ap.parse_args(argv)
     try:
-        return cmd_build(a) if a.cmd == "build" else cmd_verify(a)
+        if a.cmd == "build":
+            return cmd_build(a)
+        if a.cmd == "read":
+            return cmd_read(a)
+        return cmd_verify(a)
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"usbdisk: {exc}", file=sys.stderr)
         return 1
