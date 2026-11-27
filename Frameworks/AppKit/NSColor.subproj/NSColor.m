@@ -69,7 +69,8 @@ static NSColor *D2SystemColor(NSString *name, int r, int g, int b, int a)
 
 @implementation NSColor
 
-NSString *const NSCustomColorSpace = @"NSCustomColorSpace";
+/* SDK NSGraphics.h declares it as NSColorSpaceName (NSString *), non-const. */
+NSColorSpaceName NSCustomColorSpace = @"NSCustomColorSpace";
 
 -(void)encodeWithCoder:(NSCoder *)coder {
 
