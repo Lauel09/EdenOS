@@ -1,0 +1,8 @@
+# D4 symlink-mode host ground truth (source: host probe, 2026-11-27)
+# stat -f %p of symlinks made by 'ln -s' under default umask 022, and
+# the same symlinks round-tripped through an HFS+ image made by hdiutil.
+# Full octal mode = S_IFLNK (0120000) | 0755 = 0120755.
+name host_ln_s hdiutil_image
+etc 120755 120755
+var 120755 120755
+tmp 120755 120755
