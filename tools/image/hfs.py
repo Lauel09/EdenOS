@@ -289,7 +289,10 @@ def pack_catalog_file(
     block_size: int,
 ) -> bytes:
     if is_symlink:
-        file_mode = S_IFLNK_MODE | 0o777
+        # Apple's HFS+ preserves the symlink's POSIX mode from lstat()
+        # (hdiutil probe: a 0755 ln -s symlink stays 0755 in the image).
+        # Symlink() sets 0777 & ~umask, so the default umask 022 gives 0755.
+        file_mode = S_IFLNK_MODE | (mode & 0o7777)
         user_info = struct.pack(">IIH6s", K_SYMLINK_FILE_TYPE, K_SYMLINK_CREATOR, 0, b"\x00" * 6)
     else:
         file_mode = (mode & 0o7777) | S_IFREG_MODE
@@ -416,7 +419,7 @@ def _collect_staging_tree(
                         name=name,
                         is_dir=False,
                         is_symlink=True,
-                        mode=0o777,
+                        mode=imode,
                         uid=uid,
                         gid=gid,
                         data=target_bytes,
