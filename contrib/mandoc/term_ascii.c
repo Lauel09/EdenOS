@@ -196,7 +196,16 @@ terminal_sepline(void *arg)
 static size_t
 ascii_width(const struct termp *p, int c)
 {
-	return c != ASCII_BREAK;
+	/* D5: mandoc's -Tascii buffers UTF-8 fallback bytes from chars.c
+	 * (U+2013, the curly quotes, and friends).  Only the lead byte is a
+	 * visible column; UTF-8 continuation bytes 0x80..0xBF must add no
+	 * width or line wrapping breaks several columns too early.  mandoc's
+	 * own controls are 29..31, so this test is unambiguous. */
+	if (c == ASCII_BREAK)
+		return 0;
+	if ((c & 0xc0) == 0x80)
+		return 0;
+	return 1;
 }
 
 void
