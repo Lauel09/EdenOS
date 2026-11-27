@@ -12,12 +12,15 @@ BUILD=$ROOT/../build
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
 TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
 
+# Z8: no global error-suppression flag here.  bsd.sys.mk adds -Werror +
+# WARNS=6 before CFLAGS_LAST; a global "no-error" suffix used to silently
+# defeat world's gate for three sprints.
+# Keep comments OUT of the middle of the export list: a comment line after a
+# trailing "\" terminates the export command, leaving CFLAGS_LAST, MACHINE*,
+# TOOLCHAIN, LD and MAKEOBJDIRPREFIX unexported to bmake (sprint-10 D5 finding).
 export ROOT_SOURCE_DIR=$ROOT ROOT_BINARY_DIR=$BUILD SYSROOT_DIR=$BUILD/sysroot \
     RAVYN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 \
     MK_SYSROOT=yes SYSROOT=$SDK MK_TESTS=no \
-    # Z8: no global error-suppression flag here.  bsd.sys.mk adds -Werror +
-    # WARNS=6 before CFLAGS_LAST; a global "no-error" suffix used to silently
-    # defeat world's gate for three sprints.
     CFLAGS_LAST="-mmacos-version-min=10.15 -Wno-nullability-completeness \
                  -Wno-incompatible-sysroot" \
     MACHINE=amd64 MACHINE_ARCH=amd64 MACHINE_CPUARCH=amd64 TARGET_ARCH=x86_64 \
