@@ -1,0 +1,5 @@
+plain	sort lines
+unique	sort -u lines
+reverse	sort -r nums
+numeric	sort -n nums
+missing	sort nosuchfile

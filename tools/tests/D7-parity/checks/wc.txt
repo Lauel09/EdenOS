@@ -1,0 +1,5 @@
+lines	wc -l lines
+bytes	wc -c txt
+words	wc -w txt
+stdin	wc -l < lines
+missing	wc nosuchfile

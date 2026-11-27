@@ -1,0 +1,5 @@
+def	cat txt
+numbered	cat -n txt
+empty	cat empty
+missing	cat nosuchfile
+stdin	cat < txt

@@ -1,0 +1,5 @@
+lines2	tail -n 2 lines
+bytes5	tail -c 5 txt
+zero	tail -n 0 lines
+large	tail -n 99 lines
+missing	tail nosuchfile

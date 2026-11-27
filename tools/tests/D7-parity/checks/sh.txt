@@ -1,0 +1,5 @@
+echo	sh -c 'echo hi'
+arith	sh -c 'echo $((6*7))'
+exit	sh -c 'exit 7'
+dollar0	sh -c 'echo $0'
+badcmd	sh -c 'nosuchcmd_xyz'

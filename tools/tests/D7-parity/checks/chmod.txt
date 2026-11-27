@@ -1,0 +1,5 @@
+mode755	chmod 755 sub/a.txt; stat -f %Lp sub/a.txt; chmod 644 sub/a.txt
+mode600	chmod 600 sub/a.txt; stat -f %Lp sub/a.txt; chmod 644 sub/a.txt
+plusx	chmod +x sub/a.txt; stat -f %Lp sub/a.txt; chmod 644 sub/a.txt
+minusx	chmod -x sub/a.txt; stat -f %Lp sub/a.txt; chmod 644 sub/a.txt
+badmode	chmod 999 sub/a.txt

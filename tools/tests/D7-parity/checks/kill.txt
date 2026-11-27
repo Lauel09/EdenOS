@@ -1,0 +1,5 @@
+sig9	kill -l 9
+sig15	kill -l 15
+sig1	kill -l 1
+badsig	kill -l 999
+noargs	kill -l 9 15

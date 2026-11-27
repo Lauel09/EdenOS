@@ -1,0 +1,5 @@
+fmt	printf '%s|%d\n' hi 42
+pad	printf '%05d\n' 42
+hex	printf '%x\n' 255
+two	printf '%s %s\n' a b
+repeat	printf '%.3s\n' abcdef

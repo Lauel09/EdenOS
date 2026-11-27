@@ -1,0 +1,5 @@
+simple	mkdir -p m1; echo rc=$?
+nested	mkdir -p m2/m3; echo rc=$?
+exists	mkdir m1
+mode	mkdir -m 700 m4; stat -f %Lp m4; chmod 755 m4
+noargs	mkdir

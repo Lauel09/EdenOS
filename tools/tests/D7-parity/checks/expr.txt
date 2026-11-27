@@ -1,0 +1,5 @@
+add	expr 1 + 2
+mul	expr 7 \* 6
+div	expr 10 / 3
+match	expr abc : a
+length	expr length abc
