@@ -16,8 +16,11 @@ free=$(df -g "$ROOT" | awk 'NR==2{print $4}')
 
 clang -w -O1 -I "$HERE" "$HERE/D4-ec-probe.c" -o "$OUT-hostprobe" || {
     echo "D4-ec: FAIL host probe compile"; exit 1; }
-timeout 300 "$OUT-hostprobe" > "$OUT-host-live.txt" || {
+timeout 300 "$OUT-hostprobe" > "$OUT-host-live-raw.txt" || {
     echo "D4-ec: FAIL host probe run"; exit 1; }
+# XGUEST* lines carry randomly generated material for the reverse-direction
+# check and are deliberately excluded from the committed host output.
+grep -av '^XGUEST' "$OUT-host-live-raw.txt" > "$OUT-host-live.txt"
 if ! diff -u "$HERE/D4-ec-probe.host.txt" "$OUT-host-live.txt" > "$OUT-hostdiff.txt"; then
     echo "D4-ec: FAIL committed host output drift:"; head -40 "$OUT-hostdiff.txt"; exit 1
 fi
@@ -61,5 +64,29 @@ if ! diff -u "$OUT-host.txt" "$OUT-guest.txt" > "$OUT-diff.txt"; then
     echo "D4-EC-GATE: FAIL host/guest mismatch:"; head -60 "$OUT-diff.txt"
     rm -rf "$OUT/root.img" "$OUT/vars.fd" "$OUT/fat" "$OUT/root"; exit 1
 fi
-echo "D4-EC-GATE: PASS ($(wc -l < "$OUT-guest.txt" | tr -d ' ') host/guest lines byte-identical; P-256/384/521 cross-verified and ECDH; 500 verify fuzz cases; $OUT)"
+# Other direction: Apple CommonCrypto must verify signatures made by the guest.
+clang -w -O1 "$HERE/D4-ec-big-verify.c" -o "$OUT-hostverify" || {
+    echo "D4-ec: FAIL host verifier compile"; exit 1; }
+python3 - "$OUT-guest-raw.txt" "$OUT" <<'PY' || { echo "D4-ec: FAIL guest material extraction"; exit 1; }
+import sys
+raw = open(sys.argv[1], 'rb').read().decode('latin1').replace('\r', '')
+out = sys.argv[2]
+for bits in (384, 521):
+    for kind in ('PUB', 'SIG'):
+        for line in raw.splitlines():
+            if line.startswith('XGUEST%s%d ' % (kind, bits)):
+                open('%s-guest%s%d.bin' % (out, kind, bits), 'wb').write(
+                    bytes.fromhex(line.split()[1]))
+                break
+        else:
+            sys.exit('missing XGUEST%s%d' % (kind, bits))
+PY
+for bits in 384 521; do
+    "$OUT-hostverify" "$bits" "$OUT-guestPUB$bits.bin" "$OUT-guestSIG$bits.bin" \
+        >> "$OUT-hostverify.txt" || { echo "D4-ec: FAIL host verify run $bits"; exit 1; }
+    grep -aE "^HOSTVERIFY$bits 0 1$" "$OUT-hostverify.txt" >/dev/null || {
+        echo "D4-EC-GATE: FAIL Apple did not verify guest P-$bits signature:"; tail -4 "$OUT-hostverify.txt"
+        exit 1; }
+done
+echo "D4-EC-GATE: PASS ($(wc -l < "$OUT-guest.txt" | tr -d ' ') host/guest lines byte-identical; P-256/384/521 cross-verified both ways and ECDH; 500 verify fuzz cases; $OUT)"
 rm -rf "$OUT/root.img" "$OUT/vars.fd" "$OUT/fat" "$OUT/root"
