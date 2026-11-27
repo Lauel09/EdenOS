@@ -24,6 +24,8 @@
 
 typedef uint32_t CC_LONG;
 typedef uint64_t CC_LONG64;
+typedef int CCCryptorStatus;   /* SDK CommonCryptoError.h: int32_t */
+typedef struct _CCCryptor *CCCryptorRef;
 
 /* --- public ABI context layouts (SDK CommonDigest.h) ---------------------- */
 typedef struct { CC_LONG A,B,C,D,Nl,Nh,data[16]; int num; } CC_MD5_CTX;
@@ -84,6 +86,21 @@ static int c10_random(void *bytes, size_t count) {
 int CCRandomGenerateBytes(void *bytes, size_t count) { return c10_random(bytes, count); }
 int CCRandomCopyBytes(CCRandomRef rnd, void *bytes, size_t count) {
     (void)rnd; return c10_random(bytes, count);
+}
+/* SDK Private/CommonCrypto/CommonRandomSPI.h: CCRandomUniform(bound, rand).
+ * Host probe tools/tests/D3-extra-probe.c: bound 0 -> kCCRNGFailure, bound 1
+ * -> kCCSuccess with *rand == 0.  Rejection sampling (arc4random_uniform
+ * threshold) keeps the result uniform in [0, bound). */
+int CCRandomUniform(uint64_t bound, uint64_t *rand) {
+    if (!rand || bound == 0) return c10_kCCRNGFailure;
+    if (bound == 1) { *rand = 0; return c10_kCCSuccess; }
+    uint64_t threshold = (uint64_t)(0ULL - bound) % bound;
+    uint64_t r;
+    do {
+        if (getentropy(&r, sizeof r) != 0) return c10_kCCRNGFailure;
+    } while (r < threshold);
+    *rand = r % bound;
+    return c10_kCCSuccess;
 }
 
 /* --------------------------- digest dispatch ---------------------------- */
@@ -214,6 +231,69 @@ void CCHmacFinal(CCHmacContext *ctx, void *macOut) {
 void CCHmac(uint32_t alg, const void *key, size_t keyLength,
             const void *data, size_t dataLength, void *macOut) {
     c10_hmac_oneshot(alg, key, keyLength, data, dataLength, macOut);
+}
+
+/* --------------- item 1 (s10): CCHmac SPI (CommonHMacSPI.h) --------------
+ * SDK: Developer/ravynOS.sdk/usr/include/Private/CommonCrypto/CommonHMacSPI.h
+ * gives the signatures; CommonDigestSPI.h gives the CCDigestAlg values
+ * (MD5=3, SHA1=8, SHA224=9, SHA256=10, SHA384=11, SHA512=12).  Host probe
+ * tools/tests/D3-hmac-probe.c pins CCHmacOutputSize() for every alg value
+ * (unsupported -> (size_t)kCCUnimplemented) and clone/one-shot behavior.
+ * RFC 2104 is the HMAC construction; the digest primitives are X4's.
+ */
+typedef CCHmacContext *CCHmacContextRef;
+typedef uint32_t CCDigestAlg;
+
+static int c10_cdigest_to_hmac(uint32_t alg) {
+    switch (alg) {
+    case 3:            return c10_hmacMD5;
+    case 8:            return c10_hmacSHA1;
+    case 9: case 13:   return c10_hmacSHA224;
+    case 10: case 14:  return c10_hmacSHA256;
+    case 11: case 15:  return c10_hmacSHA384;
+    case 12: case 16:  return c10_hmacSHA512;
+    /* 1=MD2, 2=MD4, 5=RIPEMD160: no clean-room digest, host-only SPI. */
+    default:           return -1;
+    }
+}
+static size_t c10_cdigest_size(uint32_t alg) {
+    switch (alg) {
+    case 1: case 2: case 3: return 16;
+    case 5: case 8:         return 20;
+    case 9: case 13:        return 28;
+    case 10: case 14:       return 32;
+    case 11: case 15:       return 48;
+    case 12: case 16:       return 64;
+    default:                return (size_t)c10_kCCUnimplemented;
+    }
+}
+size_t CCHmacOutputSize(CCDigestAlg alg) { return c10_cdigest_size(alg); }
+size_t CCHmacOutputSizeFromRef(CCHmacContextRef ctx) {
+    if (!ctx) return (size_t)c10_kCCParamError;
+    int d = c10_digest_of_hmac(((c10_hmac_ctx *)ctx)->alg);
+    return d < 0 ? (size_t)c10_kCCUnimplemented : c10_os[d];
+}
+CCHmacContextRef CCHmacCreate(CCDigestAlg alg, const void *key, size_t keyLength) {
+    int ha = c10_cdigest_to_hmac(alg);
+    if (ha < 0) return NULL;
+    /* The SDK CCHmacContext is 384 bytes; our private state fits inside it. */
+    CCHmacContextRef c = (CCHmacContextRef)calloc(1, sizeof(CCHmacContext));
+    if (!c) return NULL;
+    c10_hmac_init((uint32_t)ha, key, keyLength, (c10_hmac_ctx *)c);
+    return c;
+}
+CCHmacContextRef CCHmacClone(CCHmacContextRef ctx) {
+    if (!ctx) return NULL;
+    CCHmacContextRef c = (CCHmacContextRef)calloc(1, sizeof(CCHmacContext));
+    if (c) memcpy(c, ctx, sizeof(CCHmacContext));
+    return c;
+}
+void CCHmacDestroy(CCHmacContextRef ctx) { free(ctx); }
+void CCHmacOneShot(CCDigestAlg alg, const void *key, size_t keyLength,
+                   const void *data, size_t dataLength, void *macOut) {
+    int ha = c10_cdigest_to_hmac(alg);
+    if (ha < 0 || !macOut) return;
+    c10_hmac_oneshot((uint32_t)ha, key, keyLength, data, dataLength, macOut);
 }
 
 /* ------------------------ item 3: PBKDF2 / calibrate -------------------- */
@@ -496,6 +576,45 @@ static uint64_t c10_3des_crypt(const c10_des *k, uint64_t b, int dec) {
                     c10_des_crypt(&k[0], b, 0), 1), 0);
 }
 
+/* DES key utilities: SDK Private/CommonCrypto/CommonCryptorSPI.h.  The weak
+ * key set below is the host-probed list (14 keys: 4 weak + 10 semi-weak;
+ * Apple does not flag the 01F1/F101 semi-weak pair).  Odd parity means each
+ * byte has an odd number of 1 bits (FIPS 46-3). */
+static int c10_des_weak(const unsigned char *k) {
+    static const unsigned char weak[14][8] = {
+        {0x01,0x01,0x01,0x01,0x01,0x01,0x01,0x01},
+        {0xfe,0xfe,0xfe,0xfe,0xfe,0xfe,0xfe,0xfe},
+        {0xe0,0xe0,0xe0,0xe0,0xf1,0xf1,0xf1,0xf1},
+        {0x1f,0x1f,0x1f,0x1f,0x0e,0x0e,0x0e,0x0e},
+        {0x01,0x1f,0x01,0x1f,0x01,0x0e,0x01,0x0e},
+        {0x1f,0x01,0x1f,0x01,0x0e,0x01,0x0e,0x01},
+        {0xe0,0xfe,0xe0,0xfe,0xf1,0xfe,0xf1,0xfe},
+        {0xfe,0xe0,0xfe,0xe0,0xfe,0xf1,0xfe,0xf1},
+        {0x01,0xe0,0x01,0xe0,0x01,0xf1,0x01,0xf1},
+        {0xe0,0x01,0xe0,0x01,0xf1,0x01,0xf1,0x01},
+        {0x1f,0xe0,0x1f,0xe0,0x0e,0xf1,0x0e,0xf1},
+        {0xe0,0x1f,0xe0,0x1f,0xf1,0x0e,0xf1,0x0e},
+        {0x1f,0xfe,0x1f,0xfe,0x0e,0xfe,0x0e,0xfe},
+        {0xfe,0x1f,0xfe,0x1f,0xfe,0x0e,0xfe,0x0e}
+    };
+    for (size_t i = 0; i < 14; i++)
+        if (memcmp(k, weak[i], 8) == 0) return 1;
+    return 0;
+}
+CCCryptorStatus CCDesIsWeakKey(void *key, size_t Length) {
+    if (!key || Length != 8) return -1;
+    return c10_des_weak((const unsigned char *)key) ? -1 : 0;
+}
+void CCDesSetOddParity(void *key, size_t Length) {
+    unsigned char *p = key;
+    if (!p) return;
+    for (size_t i = 0; i < Length; i++) {
+        unsigned v = p[i], bits = 0;
+        while (v) { bits ^= v & 1; v >>= 1; }
+        if (!(bits & 1)) p[i] = (unsigned char)(p[i] ^ 1);
+    }
+}
+
 /* -------------------------------- RC4 ----------------------------------- */
 typedef struct { unsigned char s[256]; unsigned i, j; } c10_rc4;
 static void c10_rc4_init(c10_rc4 *r, const void *key, size_t klen) {
@@ -515,6 +634,40 @@ static void c10_rc4_crypt(c10_rc4 *r, const unsigned char *in,
         r->j = (r->j + r->s[r->i]) & 255;
         unsigned char t = r->s[r->i]; r->s[r->i] = r->s[r->j]; r->s[r->j] = t;
         out[x] = (unsigned char)(in[x] ^ r->s[(r->s[r->i] + r->s[r->j]) & 255]);
+    }
+}
+
+/* Legacy RC4 SPI: SDK Private/CommonCrypto/CommonCryptorSPI.h.  The context
+ * is the classic 264-byte RC4_KEY layout (uint32 x,y then 256-byte S box).
+ * The key schedule and PRGA are the published RC4 algorithm; known-answer
+ * vectors are pinned in tools/tests/D3-hmac-probe.c.  This host's
+ * libcommonCrypto no longer exports the two symbols, so there is no host
+ * differential for them -- see the sprint-10 handoff.
+ */
+typedef struct { uint32_t x, y; unsigned char s[256]; } c10_rc4_spi;
+_Static_assert(sizeof(c10_rc4_spi) == 264, "RC4 SPI context must be 264 bytes");
+void CC_RC4_set_key(void *ctx, int len, const unsigned char *data) {
+    c10_rc4_spi *r = (c10_rc4_spi *)ctx;
+    if (!r) return;
+    r->x = r->y = 0;
+    for (unsigned i = 0; i < 256; i++) r->s[i] = (unsigned char)i;
+    if (len <= 0 || !data) return;              /* empty key: identity S box */
+    unsigned j = 0;
+    for (unsigned i = 0; i < 256; i++) {
+        j = (j + r->s[i] + data[i % (unsigned)len]) & 255;
+        unsigned char t = r->s[i]; r->s[i] = r->s[j]; r->s[j] = t;
+    }
+}
+void CC_RC4(void *ctx, unsigned long len, const unsigned char *indata,
+            unsigned char *outdata) {
+    c10_rc4_spi *r = (c10_rc4_spi *)ctx;
+    if (!r) return;
+    for (unsigned long x = 0; x < len; x++) {
+        r->x = (r->x + 1) & 255;
+        r->y = (r->y + r->s[r->x]) & 255;
+        unsigned char t = r->s[r->x]; r->s[r->x] = r->s[r->y]; r->s[r->y] = t;
+        outdata[x] = (unsigned char)(indata[x] ^
+                     r->s[(r->s[r->x] + r->s[r->y]) & 255]);
     }
 }
 
@@ -637,6 +790,10 @@ int CCCryptorReset(struct _CCCryptor *ref, const void *iv) {
     ref->buflen = 0; ref->kspos = 0; ref->total = 0; ref->finalized = 0;
     if (ref->alg == 4) c10_rc4_init(&ref->rc4, ref->key, ref->klen);
     return c10_kCCSuccess;
+}
+/* SDK CommonCryptorSPI.h: deprecated spelling, same ABI and behavior. */
+CCCryptorStatus CCCryptorReset_binary_compatibility(CCCryptorRef ref, const void *iv) {
+    return CCCryptorReset(ref, iv);
 }
 size_t CCCryptorGetOutputLength(struct _CCCryptor *ref, size_t inlen, int final) {
     if (ref == NULL) return 0;
