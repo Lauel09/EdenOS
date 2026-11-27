@@ -1,0 +1,9 @@
+dep[0] path=/usr/lib/libA.dylib attrs=
+dep[1] path=/usr/lib/libB.dylib attrs=weak-link
+dep[2] path=/usr/lib/libC.dylib attrs=re-export
+dep[3] path=/usr/lib/libD.dylib attrs=upward
+dependent rc=0 n=4
+rpath[0]=/tmp/rpath-one
+rpath[1]=/tmp/rpath-two
+rpath rc=0 n=2
+source_version ret=1 value=0x0001000200030004

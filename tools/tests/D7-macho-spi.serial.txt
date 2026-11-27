@@ -1,0 +1,7 @@
+# D7 macho SPI parity probes, typed into the root login shell (zsh).
+root
+sleep 3
+echo D7MACHSPIBEG-$((6*7))
+D7macho | awk '{print "D7: " $0}'
+D7machospi | awk '{print "D7S: " $0}'
+echo D7MACHSPIEND-$((6*7))
