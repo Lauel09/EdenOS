@@ -59,6 +59,7 @@ static BOOL d1_keyeq(D1Archive *a, uint32_t keyRef, NSString *key) {
 }
 
 - (BOOL)isValid { return _data != nil; }
+- (id)delegate { return _delegate; }
 - (void)setDelegate:(id)delegate {
     [delegate retain];
     [_delegate release];
@@ -147,7 +148,8 @@ static int64_t d1_signed(D1ValueEntry *v, const unsigned char *p) {
     id object = nil;
 
     if ([cls isEqualToString:@"NSString"] ||
-        [cls isEqualToString:@"NSMutableString"]) {
+        [cls isEqualToString:@"NSMutableString"] ||
+        [cls isEqualToString:@"NSLocalizableString"]) {
         NSUInteger n = 0;
         const uint8_t *b = [self _bytesOfObject:idx forKey:@"NS.bytes" length:&n];
         if (b != NULL)
@@ -200,6 +202,17 @@ static int64_t d1_signed(D1ValueEntry *v, const unsigned char *p) {
         }
         object = dict;
     } else {
+        /* NSClassSwapper stands in for the real class named by NSClassName
+         * (NSKeyedUnarchiver performs the same substitution at alloc time). */
+        if ([cls isEqualToString:@"NSClassSwapper"]) {
+            NSUInteger n = 0;
+            const uint8_t *b = [self _bytesOfObject:idx forKey:@"NSClassName" length:&n];
+            if (b != NULL) {
+                NSString *real = [[[NSString alloc] initWithBytes:b length:n
+                                    encoding:NSUTF8StringEncoding] autorelease];
+                if (NSClassFromString(real) != Nil) cls = real;
+            }
+        }
         Class class = NSClassFromString(cls);
         if (class == Nil) {
             /* Fallbacks are consulted in table order (spec 3.2). */
@@ -219,7 +232,14 @@ static int64_t d1_signed(D1ValueEntry *v, const unsigned char *p) {
             class = [NSObject class];
         }
         [_stack addObject:cacheKey];
-        object = [[class alloc] initWithCoder:self];
+        /* Foundation classes such as NSObject have no -initWithCoder: in
+         * ravyn; the host accepts them.  Probe, then decode only when the
+         * class actually implements the keyed initializer. */
+        object = [[class alloc] init];
+        if ([object respondsToSelector:@selector(initWithCoder:)]) {
+            [object release];
+            object = [[class alloc] initWithCoder:self];
+        }
         [_stack removeLastObject];
         if ([object respondsToSelector:@selector(awakeAfterUsingCoder:)]) {
             id replacement = [object awakeAfterUsingCoder:self];
@@ -280,41 +300,44 @@ static int64_t d1_signed(D1ValueEntry *v, const unsigned char *p) {
 }
 
 /* Rect/size/point payloads are NSString references holding a textual geometry
- * (spec 2: "Rect, size ... values are stored as a NSString reference"). */
-static NSPoint d1_point_from_string(NSString *s) {
-    NSPoint p = NSMakePoint(0, 0);
+ * (spec 2: "Rect, size ... values are stored as a NSString reference"), e.g.
+ * "{{94, 225}, {320, 139}}".  Scan the four numbers without depending on the
+ * exact brace/space layout. */
+static int d1_scan_floats(NSString *s, double *out, int max) {
     const char *t = [s UTF8String];
-    if (t != NULL) sscanf(t, "{%lf,%lf}", &p.x, &p.y);
-    return p;
-}
-static NSSize d1_size_from_string(NSString *s) {
-    NSSize z = NSMakeSize(0, 0);
-    const char *t = [s UTF8String];
-    if (t != NULL) sscanf(t, "{%lf,%lf}", &z.width, &z.height);
-    return z;
+    int n = 0;
+    if (t == NULL) return 0;
+    while (*t != '\0' && n < max) {
+        if (*t == '-' || *t == '+' || (*t >= '0' && *t <= '9') || *t == '.') {
+            char *end;
+            double v = strtod(t, &end);
+            if (end == t) { t++; continue; }
+            out[n++] = v;
+            t = end;
+        } else t++;
+    }
+    return n;
 }
 - (NSPoint)decodePointForKey:(NSString *)key {
     id o = [self decodeObjectForKey:key];
-    return [o isKindOfClass:[NSString class]] ? d1_point_from_string(o) : NSMakePoint(0, 0);
+    double v[4] = {0, 0, 0, 0};
+    if ([o isKindOfClass:[NSString class]]) d1_scan_floats(o, v, 2);
+    return NSMakePoint(v[0], v[1]);
 }
 - (NSSize)decodeSizeForKey:(NSString *)key {
     id o = [self decodeObjectForKey:key];
-    return [o isKindOfClass:[NSString class]] ? d1_size_from_string(o) : NSMakeSize(0, 0);
+    double v[4] = {0, 0, 0, 0};
+    if ([o isKindOfClass:[NSString class]]) d1_scan_floats(o, v, 2);
+    return NSMakeSize(v[0], v[1]);
 }
 - (NSRect)decodeRectForKey:(NSString *)key {
     id o = [self decodeObjectForKey:key];
-    if ([o isKindOfClass:[NSString class]]) {
-        NSArray *parts = [o componentsSeparatedByString:@"{"];
-        if ([parts count] >= 3) {
-            NSString *origin = [@"{" stringByAppendingString:[parts objectAtIndex:1]];
-            NSString *size = [@"{" stringByAppendingString:[parts objectAtIndex:2]];
-            return NSMakeRect(d1_point_from_string(origin).x,
-                              d1_point_from_string(origin).y,
-                              d1_size_from_string(size).width,
-                              d1_size_from_string(size).height);
-        }
-    }
-    return NSMakeRect(0, 0, 0, 0);
+    double v[4] = {0, 0, 0, 0};
+    if ([o isKindOfClass:[NSString class]]) d1_scan_floats(o, v, 4);
+    return NSMakeRect(v[0], v[1], v[2], v[3]);
+}
+- (NSInteger)decodeIntegerForKey:(NSString *)key {
+    return (NSInteger)[self _int64OfObject:[self _currentObjectIndex] forKey:key];
 }
 
 - (void)replaceObject:(id)oldObject withObject:(id)newObject {
