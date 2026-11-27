@@ -87,6 +87,16 @@ static void big_curve(int bits,
         valid = 99;
         int gvr = CCECCryptorVerifyHash(gp, d4_hash, D4_HASH_LEN, sbuf, sl, &valid);
         printf("GEN_SIGNVERIFY%d %d %d %u\n", bits, gsr, gvr, valid);
+        /* Raw material for the gate's host-side verifier (Apple CommonCrypto
+         * checks a signature made by the guest).  Excluded from the diff. */
+        unsigned char epub[256]; size_t en = sizeof epub;
+        if (!CCECCryptorExportPublicKey(gp, epub, &en)) {
+            printf("XGUESTPUB%d ", bits);
+            for (size_t i = 0; i < en; i++) printf("%02x", epub[i]);
+            printf("\nXGUESTSIG%d ", bits);
+            for (size_t i = 0; i < sl; i++) printf("%02x", sbuf[i]);
+            printf("\n");
+        }
     }
     CCECCryptorRelease(a); CCECCryptorRelease(b); CCECCryptorRelease(priv);
     CCECCryptorRelease(cfd); CCECCryptorRelease(gp); CCECCryptorRelease(gs);
