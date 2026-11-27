@@ -23,24 +23,24 @@ Evidence key: **I** = import listing, **R** = REA native-API boundary / instruct
 | 7 | `SLCursorIsDrawnInFramebuffer` | 1-byte unsigned return in `w0`; no arguments. | 1 with the host display state. | I, R, P |
 | 8 | `SLCursorIsVisible` | 1-byte unsigned return in `w0`; no arguments. | 0 with the host display state. | I, R, P |
 | 9 | `SLDirectDisplayCopyCurrentMetalDevice` | 8-byte pointer return in `x0`; one 8-byte argument. | nonnull for main display ID 1. | I, R, P |
-| 10 | `SLDisplayAddressForPosition` | One 32-bit integer argument in `w0`; REA models no return. | A probe passing a by-value point produced a large, run-varying 64-bit value in `x0`; the scalar/address interpretation is not established. See §4. | I, R, P |
+| 10 | `SLDisplayAddressForPosition` | One 32-bit integer argument in `w0`; REA models no return. | Probes passing a by-value point, with and without a leading display ID, produced a large, run-varying 64-bit value in `x0`; the scalar/address interpretation is not established. See §4. | I, R, P |
 | 11 | `SLDisplayAvailableModes` | 8-byte pointer return in `x0`; one 8-byte argument. | A CFArray of 974 modes for main display ID 1. | I, R, P |
 | 12 | `SLDisplayBaseAddress` | One 32-bit integer argument in `w0`; REA models no return. | nonnull 8-byte return in `x0` for display ID 1. | I, R, P |
 | 13 | `SLDisplayBeamPosition` | 8-byte return in `x0`; no arguments. | 0 on this host. | I, R, P |
-| 14 | `SLDisplayBestModeForParameters` | REA models no arguments and no return. | Host call with no arguments crashed (signal 11); no value established. See §4. | I, R, P |
-| 15 | `SLDisplayBestModeForParametersAndRefreshRate` | At address `0x186e0f6e8`: REA models no arguments and no return (a neighbouring entry point at `0x186e0f6f4` has a 7-argument shape; see row 16). | Not called on the host. | I, R |
+| 14 | `SLDisplayBestModeForParameters` | REA models no arguments and no return. | No arguments or three integer arguments crashed (signal 11); a four-integer call `(32, 32, 8, 0)` returned 0. The argument shape is not established. See §4. | I, R, P |
+| 15 | `SLDisplayBestModeForParametersAndRefreshRate` | At address `0x186e0f6e8`: REA models no arguments and no return (a neighbouring entry point at `0x186e0f6f4` has a 7-argument shape; see row 16). | A call shaped `(60.0, 32, 32, 8, 0, 0, 0)` returned 0 without crashing. | I, R, P |
 | 16 | `SLDisplayBestModeForParametersAndRefreshRateWithProperty` | 8-byte return in `x0`; 7 arguments: one single-precision FP value in `d0` and six 8-byte integers in `x0`–`x5`. | Not called (requires a valid mode/property set). | I, R |
-| 17 | `SLDisplayCanSetPalette` | `void` with one 8-byte argument. | Not called (would change palette state). | I, R |
-| 18 | `SLDisplayCapture` | 8-byte return in `x0`; two 8-byte arguments. | Not called (changes capture state). | I, R |
-| 19 | `SLDisplayCaptureWithOptions` | 8-byte return in `x0`; two 8-byte arguments. | Not called (changes capture state). | I, R |
-| 20 | `SLDisplayCapturedByPsn` | 8-byte return in `x0`; two 8-byte arguments. | Not called. | I, R |
+| 17 | `SLDisplayCanSetPalette` | `void` with one 8-byte argument. | Called with display ID 1: 0 in `x0`; no state change observed. | I, R, P |
+| 18 | `SLDisplayCapture` | 8-byte return in `x0`; two 8-byte arguments. | Called with one display-ID argument: 0 in `x0`; the second argument's shape is not established. | I, R, P |
+| 19 | `SLDisplayCaptureWithOptions` | 8-byte return in `x0`; two 8-byte arguments. | Called with `(display ID, 0)`: 0 in `x0`. | I, R, P |
+| 20 | `SLDisplayCapturedByPsn` | 8-byte return in `x0`; two 8-byte arguments. | A call shaped `(display ID, pid *)` crashed (signal 11); shape not established. | I, R, P |
 | 21 | `SLDisplayCopyAllDisplayModes` | 8-byte return in `x0`; two 8-byte arguments (display ID, options dictionary). REA body reads a mutable CFArray created from the display's mode array. | A CFArray of 441 modes for display ID 1 with a NULL options dictionary. | I, R, P |
 | 22 | `SLDisplayCopyColorSpace` | 8-byte return in `x0`; one 8-byte argument. | nonnull color space for display ID 1. | I, R, P |
 | 23 | `SLDisplayCopyDisplayMode` | One 8-byte argument; REA models no return. | nonnull 8-byte return in `x0` for display ID 1. | I, R, P |
 | 24 | `SLDisplayCreateImage` | One 8-byte argument; REA models no return. | A CGImage 3840 × 2160 pixels for display ID 1. | I, R, P |
 | 25 | `SLDisplayCreateImageForRect` | One 8-byte argument in the REA boundary; REA models no return. | A probe passing display ID 1 and an 8 × 8 rectangle produced a CGImage 16 × 16 pixels (the extra argument and the 2× factor are not established as facts). See §4. | I, R, P |
 | 26 | `SLDisplayCurrentMode` | 8-byte return in `x0`; one 8-byte argument. | nonnull for display ID 1. | I, R, P |
-| 27 | `SLDisplayDefaultVisualBell` | `void`; no arguments. | Not called (no host-observable value established). | I, R |
+| 27 | `SLDisplayDefaultVisualBell` | `void`; no arguments. | Called successfully with no arguments; no host-observable value or side effect established. | I, R, P |
 | 28 | `SLDisplayDoesNotDim` | One 8-byte argument; REA models no return. | 0 in `x0` for display ID 1. | I, R, P |
 | 29 | `SLDisplayFade` | 4-byte return in `w0`; 8 arguments: six single-precision FP values in `s0`–`s5` and two 32-bit integers in `w0`, `w1`. | Not called (would fade the host display). | I, R |
 | 30 | `SLDisplayFadeOperationInProgress` | 1-byte unsigned return in `w0`; no arguments. | 0 on this host. | I, R, P |
@@ -54,6 +54,12 @@ Evidence key: **I** = import listing, **R** = REA native-API boundary / instruct
 | 38 | `SLDisplayIsInMirrorSet` | One 8-byte argument; REA models no return. REA body queries a display-status table with selector 7. | 0 in `x0` for display ID 1. | I, R, P |
 | 39 | `SLDisplayIsStereo` | One 8-byte argument; REA models no return. | 0 in `x0` for display ID 1. | I, R, P |
 | 40 | `SLDisplayMirrorsDisplay` | One 8-byte argument in the REA boundary. | A probe passing display ID 1 twice returned 0 in `x0`; the second argument is not established. See §4. | I, R, P |
+
+A second host probe pass (`re/probes/D0-sls-tier2b.c`, one case per fresh
+process) supplied rows 10, 14, 15, 17–20, 27 and 40. Cases that would change
+display state (`SLConfigureDisplay*`, `SLDisplayFade`, `SLDisplayForceToGray`)
+were still not called; three attempted shapes crashed and are recorded as
+shape uncertainties, not as behaviour facts.
 
 ## 3. Reusable quantity facts from the probe
 
