@@ -1,0 +1,25 @@
+# D7 recorded differences: one per line, "tool:check category reason".
+# Accepted by D7-parity-gate.sh in D7_STRICT=1 mode.  Exact host/guest lines
+# are in tools/tests/D7-parity/D7.report.txt and D7-diffs.md.
+# ENV = host/guest execution environment, not a ravyn tool defect.
+# SHELL = bash-in-POSIX-mode (/bin/sh on the host) vs the BSD sh port.
+# FORMAT = remaining presentation difference in a non-lane-listed tool.
+find:byname ENV guest HFS+ readdir order differs from host APFS order
+find:files ENV guest HFS+ readdir order differs from host APFS order
+find:maxdepth ENV guest HFS+ readdir order differs from host APFS order
+gzip:list FORMAT Apple -l ratio clamps/uses a different header-byte rule
+id:unumber ENV host user is ariya (uid 501); guest single-user is root (0)
+kill:badsig SHELL host bash prefixes script/line; guest BSD sh does not
+od:hex FORMAT guest od omits trailing padding of the final 16-byte row
+od:stdin FORMAT guest od omits trailing padding of the final 16-byte row
+od:uint FORMAT guest od omits trailing padding of the final 16-byte row
+pwd:badopt SHELL host bash prefixes script/line and uses a different usage string
+pwd:logical SHELL host bash prefixes script/line; guest BSD sh does not
+strings:missing ENV host /usr/bin/strings is a CommandLineTools shim
+sysctl:hostname ENV host and guest hostnames differ
+sysctl:maxproc ENV host and guest kern.maxproc limits differ
+uname:machine ENV host arm64, guest x86_64 (x86) by design
+uname:node ENV host and guest hostnames differ
+uname:version ENV host macOS 26.0, guest XNU 19.6.0
+whoami:empty ENV host user ariya, guest single-user root
+whoami:env ENV whoami uses real uid, not $USER
