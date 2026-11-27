@@ -25,3 +25,9 @@ These rules add to the root `AGENTS.md`. They cover `Kernel/xnu`,
   which machine a result came from.
 - A kernel panic report names the faulting function from `tools/symbolicate.py`
   and the observed log lines, never a guessed cause.
+- Kernel crypto (`Kernel/Extensions/corecrypto`): the corecrypto **headers**
+  that Apple publishes with xnu (`Kernel/xnu/EXTERNAL_HEADERS/corecrypto`,
+  APSL) may be used. Apple's separate corecrypto **source** package may not
+  (root `AGENTS.md`). Darling's CoreCrypto is GPLv3 and never enters the tree.
+  Check a file's origin by comparing it with the xnu copy, not by its
+  copyright line: "Apple Inc. All rights reserved" alone does not decide it.
