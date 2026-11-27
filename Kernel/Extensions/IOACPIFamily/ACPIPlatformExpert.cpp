@@ -45,60 +45,61 @@ extern "C" {
 
 #include "ACPIPlatformExpert.h"
 
-const IORegistryPlane * gIOACPIPlane           = 0;
-const OSSymbol *        gIOACPIHardwareIDKey   = 0;
-const OSSymbol *        gIOACPIUniqueIDKey     = 0;
-const OSSymbol *        gIOACPIAddressKey      = 0;
-const OSSymbol *        gIOACPIDeviceStatusKey = 0;
-
+/* gIOACPIPlane and the _HID/_UID/_ADR/_STA symbols, and the abstract
+ * IOACPIPlatformExpert vtable, come from Apple's APSL source in
+ * AppleIOACPIPlatformExpert.cpp (unmodified), not from ravyn duplicates. */
 extern "C" void lapic_end_of_interrupt( void );
 
 static IOLock *ResourceLock;
-
-static IOACPIPlatformExpertGlobals gIOACPIPlatformExpertGlobals;
-
-IOACPIPlatformExpertGlobals::IOACPIPlatformExpertGlobals()
-{
-    gIOACPIPlane           = IORegistryEntry::makePlane("IOACPIPlane");
-    gIOACPIHardwareIDKey   = OSSymbol::withCString("_HID");
-    gIOACPIUniqueIDKey     = OSSymbol::withCString("_UID");
-    gIOACPIAddressKey      = OSSymbol::withCString("_ADR");
-    gIOACPIDeviceStatusKey = OSSymbol::withCString("_STA");
-    ResourceLock = IOLockAlloc();
-    isInitialized = false;
-}
-
-IOACPIPlatformExpertGlobals::~IOACPIPlatformExpertGlobals()
-{
-    if (ResourceLock) IOLockFree(ResourceLock);
-    if (gIOACPIHardwareIDKey)   gIOACPIHardwareIDKey->release();
-    if (gIOACPIUniqueIDKey)     gIOACPIUniqueIDKey->release();
-    if (gIOACPIAddressKey)      gIOACPIAddressKey->release();
-    if (gIOACPIDeviceStatusKey) gIOACPIDeviceStatusKey->release();
-}
-
-bool IOACPIPlatformExpertGlobals::isValid() const
-{
-    return ( gIOACPIPlane           &&
-             gIOACPIHardwareIDKey   &&
-             gIOACPIUniqueIDKey     &&
-             gIOACPIAddressKey      &&
-             gIOACPIDeviceStatusKey );
-}
+static bool sPlatformProbed = false;
 
 #pragma mark -
 
-#define super IOPlatformExpert
+#define super IOACPIPlatformExpert
 
-OSDefineMetaClassAndStructors(ACPIPlatformExpert, IOPlatformExpert);
+/* SDK IOKit/acpi/IOACPIPlatformExpert.h declares 32 reserved vtable slots;
+ * define them here so the vtable keeps Apple's shape for leaf kexts. */
+OSDefineMetaClassAndStructors(ACPIPlatformExpert, IOACPIPlatformExpert);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  0);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  1);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  2);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  3);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  4);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  5);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  6);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  7);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  8);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  9);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 10);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 11);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 12);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 13);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 14);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 15);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 16);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 17);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 18);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 19);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 20);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 21);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 22);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 23);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 24);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 25);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 26);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 27);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 28);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 29);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 30);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 31);
 
 IOService *ACPIPlatformExpert::probe(IOService *provider, SInt32 *score) {
-    if (gIOACPIPlatformExpertGlobals.isInitialized) {
+    if (sPlatformProbed) {
         PE_Log("ACPIPlatformExpert::probe called more than once!");
         return NULL;
     }
     if (score != 0) *score = 10000;
-    gIOACPIPlatformExpertGlobals.isInitialized = true;
+    sPlatformProbed = true;
     return this;
 }
 
@@ -108,8 +109,20 @@ bool ACPIPlatformExpert::init(OSDictionary *properties) {
     OSString *name = (OSString *)getProperty("InterruptControllerName");
     if (name == 0) name = OSString::withCStringNoCopy("io-apic@0");
     _interruptControllerName = OSSymbol::withString(name);
-    
+
+    _acpiTables = OSDictionary::withCapacity(8);
+    if (!_acpiTables) return false;
+    if (!ResourceLock) ResourceLock = IOLockAlloc();
+
     return true;
+}
+
+void ACPIPlatformExpert::free(void) {
+    if (_acpiTables) {
+        _acpiTables->release();
+        _acpiTables = NULL;
+    }
+    super::free();
 }
 
 IOService *
@@ -123,7 +136,9 @@ ACPIPlatformExpert::createNub(OSDictionary *dict) {
         if (nub)
             nub->init(dict);
     } else {
-        nub = super::createNub(dict);
+        /* IOPlatformExpert's dictionary overload; IODTPlatformExpert (now
+         * between us and IOPlatformExpert) only accepts IORegistryEntry. */
+        nub = IOPlatformExpert::createNub(dict);
     }
     if (osName)
         nub->setName(osName->getCStringNoCopy());
@@ -131,6 +146,11 @@ ACPIPlatformExpert::createNub(OSDictionary *dict) {
 }
 
 bool ACPIPlatformExpert::start(IOService *provider) {
+    /* Apple leaf kexts obtain the platform with this cast; verify our
+     * metaclass really registers under Apple's abstract base. */
+    PE_Log("D6PLATCLASS cast=%d",
+           OSDynamicCast(IOACPIPlatformExpert, this) == this ? 1 : 0);
+
     setBootROMType(kBootROMTypeNewWorld);
 
     if (!super::start(provider))
@@ -223,6 +243,46 @@ bool ACPIPlatformExpert::start(IOService *provider) {
     return true;
 }
 
+/* ACPI 2.0 §5.2.3: the checksum byte of every system description table makes
+ * the sum of all bytes in the table zero.  Cache only checksum-valid tables:
+ * getACPITableData() is the public accessor (SDK IOACPIPlatformExpert.h) and
+ * must not hand a leaf kext corrupt firmware data. */
+bool ACPIPlatformExpert::cacheACPITable(const char *name,
+                                        const void *bytes, UInt32 length)
+{
+    if (!_acpiTables || !name || !bytes || length < sizeof(struct XSDT))
+        return false;
+
+    const UInt8 *p = (const UInt8 *)bytes;
+    UInt8 sum = 0;
+    for (UInt32 i = 0; i < length; ++i)
+        sum = (UInt8)(sum + p[i]);
+
+    char key[5] = {0};
+    memcpy(key, name, 4);
+    if (sum != 0) {
+        PE_Log("table %s has invalid checksum %02x", key, sum);
+        return false;
+    }
+    if (_acpiTables->getObject(key)) {
+        PE_Log("duplicate table %s (instance 1+ not cached)", key);
+        return true;
+    }
+
+    OSString *k = OSString::withCString(key);
+    OSData *d = OSData::withBytes(bytes, length);
+    if (!k || !d) {
+        if (k) k->release();
+        if (d) d->release();
+        return false;
+    }
+    _acpiTables->setObject(k, d);
+    PE_Log("D6PLATCACHE %s len=%d csum=%d", key, length, sum);
+    k->release();
+    d->release();
+    return true;
+}
+
 bool
 ACPIPlatformExpert::parseACPI(IOService *provider) {
     IORegistryEntry *entry = IORegistryEntry::fromPath("/ACPI", gIODTPlane);
@@ -255,7 +315,24 @@ ACPIPlatformExpert::parseACPI(IOService *provider) {
         return false;
     }
 
-    struct XSDT * xsdt = (struct XSDT *) rsdp->xsdtAddress;
+    /* ACPI 2.0 sections 5.2.1/5.2.2: the checksum byte makes the sum of the
+     * RSDP bytes zero (the first 20 bytes for revision 0, all 36 for v2). */
+    UInt8 rsdpSum = 0;
+    const UInt8 *rsdpBytes = (const UInt8 *)rsdp;
+    UInt32 rsdpBytesToSum = (rsdp->revision >= 2) ? sizeof(struct RSDP) : 20;
+    for (UInt32 i = 0; i < rsdpBytesToSum; ++i)
+        rsdpSum = (UInt8)(rsdpSum + rsdpBytes[i]);
+    if (rsdpSum != 0) {
+        PE_Log("RSDP checksum invalid (%02x)", rsdpSum);
+        return false;
+    }
+    PE_Log("D6PLATRDSP v%d csum=%d", rsdp->revision, rsdpSum);
+
+    /* An ACPI 1.0 RSDP has no XSDT field: use the 32-bit RSDT address. */
+    IOPhysicalAddress tableAddress = (rsdp->revision >= 2)
+        ? (IOPhysicalAddress)rsdp->xsdtAddress
+        : (IOPhysicalAddress)rsdp->rsdtAddress;
+    struct XSDT * xsdt = (struct XSDT *) tableAddress;
     PE_Log("v%d XSDT %p", rsdp->revision, xsdt);
 
     map->release();
@@ -285,6 +362,23 @@ ACPIPlatformExpert::parseACPI(IOService *provider) {
         return false;
     }
 
+    /* ACPI 2.0 section 5.2.3: the whole table, checksum byte included, sums
+     * to zero.  A bad root table list must never be walked. */
+    UInt32 rootLength = xsdt->length;
+    if (rootLength < sizeof(struct XSDT) || rootLength > 1024) {
+        PE_Log("XSDT length %d out of range", rootLength);
+        return false;
+    }
+    UInt8 rootSum = 0;
+    const UInt8 *rootBytes = (const UInt8 *)xsdt;
+    for (UInt32 i = 0; i < rootLength; ++i)
+        rootSum = (UInt8)(rootSum + rootBytes[i]);
+    if (rootSum != 0) {
+        PE_Log("XSDT checksum invalid (%02x)", rootSum);
+        return false;
+    }
+    PE_Log("D6PLATXSDT len=%d csum=%d", rootLength, rootSum);
+
     int tableCount = (xsdt->length - sizeof(struct XSDT)) / 8;
     for (int i = 0; i < tableCount; ++i) {
         IOMemoryDescriptor *tdesc
@@ -301,6 +395,9 @@ ACPIPlatformExpert::parseACPI(IOService *provider) {
         XSDT *p = (XSDT *) tmap->getVirtualAddress();
         char name[5] = {0};
         memcpy(name, p->signature, 4);
+
+        if (p->length >= sizeof(struct XSDT) && p->length <= 1024)
+            cacheACPITable(name, p, p->length);
 
         if (!strcmp(name, "APIC"))
             parseAPIC(p, this);
@@ -322,7 +419,18 @@ bool ACPIPlatformExpert::configure(IOService *provider) {
 
     if (!super::configure(provider)) return false;
 
-    parseACPI(this);
+    if (!parseACPI(this))
+        return false;
+
+    // Boot-time check that the tables Apple leaf kexts request through
+    // IOACPIPlatformDevice::getACPITableData() are reachable.  The expected
+    // signatures come from the ACPI specification's reserved table IDs.
+    static const char *requiredTables[] = { "FACP", "APIC", "MCFG" };
+    for (unsigned i = 0; i < sizeof(requiredTables)/sizeof(requiredTables[0]); ++i) {
+        const OSData *d = getACPITableData(requiredTables[i], 0);
+        PE_Log("D6PLATGET %s %s len=%d", requiredTables[i],
+               d ? "ok" : "missing", d ? (int)d->getLength() : 0);
+    }
     return true;
 }
 
@@ -586,10 +694,14 @@ IOReturn ACPIPlatformExpert::evaluateObject(IOACPIPlatformDevice *device,
 const OSData *ACPIPlatformExpert::getACPITableData(const char *tableName,
                                                    UInt32 tableInstance)
 {
-    kprintf("STUB 3\n");
-    (void)tableName;
-    (void)tableInstance;
-    return NULL;
+    /* SDK: IOACPIPlatformExpert.h declares this pure virtual; Apple's
+     * implementation returns the raw bytes of the named ACPI table. */
+    if (!tableName || tableInstance != 0 || !_acpiTables)
+        return NULL;
+
+    char key[5] = {0};
+    strncpy(key, tableName, sizeof(key) - 1);
+    return OSDynamicCast(OSData, _acpiTables->getObject(key));
 }
 
 IOReturn ACPIPlatformExpert::registerAddressSpaceHandler(IOACPIPlatformDevice *device,

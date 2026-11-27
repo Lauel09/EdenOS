@@ -26,7 +26,7 @@
 #ifndef _IOKIT_APPLEI386PLATFORM_H
 #define _IOKIT_APPLEI386PLATFORM_H
 
-#include <IOKit/IOPlatformExpert.h>
+#include <IOKit/acpi/IOACPIPlatformExpert.h>   // Apple abstract base (SDK)
 #include <IOKit/acpi/IOACPIPlatformDevice.h>
 #include <IOKit/acpi/IOACPITypes.h>
 
@@ -95,16 +95,41 @@ enum {
 	kSystemIRQCount = 128
 };
 
-class IOACPIPlatformExpertGlobals {
-public:
-    bool isInitialized;
-    IOACPIPlatformExpertGlobals();
-    ~IOACPIPlatformExpertGlobals();
-    inline bool isValid() const;
-};
-
-class ACPIPlatformExpert : public IOPlatformExpert {
+class ACPIPlatformExpert : public IOACPIPlatformExpert {
     OSDeclareDefaultStructors(ACPIPlatformExpert)
+    /* Preserve Apple's vtable shape (SDK IOACPIPlatformExpert.h:144-175). */
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  0);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  1);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  2);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  3);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  4);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  5);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  6);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  7);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  8);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert,  9);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 10);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 11);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 12);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 13);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 14);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 15);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 16);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 17);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 18);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 19);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 20);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 21);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 22);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 23);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 24);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 25);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 26);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 27);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 28);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 29);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 30);
+    OSMetaClassDeclareReservedUnused(ACPIPlatformExpert, 31);
     friend class IOACPIPlatformDevice;
 
  private:
@@ -113,9 +138,15 @@ class ACPIPlatformExpert : public IOPlatformExpert {
     const OSSymbol *_interruptControllerName;
     OSArray * cpuArray = NULL;
     AppleAPIC * _apic = NULL;
+    /* Raw tables from the XSDT, keyed by the four-byte ACPI signature.
+     * getACPITableData() is the public accessor used by IOACPIPlatformDevice
+     * (SDK: IOKit/acpi/IOACPIPlatformExpert.h); ravyn previously returned
+     * NULL for every request. */
+    OSDictionary * _acpiTables = NULL;
 
     void PE_Log(const char *fmt, ...);
     bool parseACPI(IOService *provider);
+    bool cacheACPITable(const char *name, const void *bytes, UInt32 length);
     void parseAPIC(void * table, IOService * nub);
     void parseFADT(void * table, IOService * nub);
     void parseMCFG(void * table, IOService * nub);
@@ -199,6 +230,7 @@ protected:
     virtual const char * excludeList( void );
 
 public:
+    virtual void free(void) APPLE_KEXT_OVERRIDE;
     virtual bool init(OSDictionary *properties) APPLE_KEXT_OVERRIDE;
     virtual IOService *probe(IOService *provider, SInt32 *score) APPLE_KEXT_OVERRIDE;
     virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;

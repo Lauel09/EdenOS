@@ -22,7 +22,7 @@
 
 #include <IOKit/IOLib.h>
 #include <IOKit/acpi/IOACPIPlatformDevice.h>
-#include "ACPIPlatformExpert.h"
+#include <IOKit/acpi/IOACPIPlatformExpert.h>
 #include "IOACPIInlineIO.h"
 
 /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
@@ -114,7 +114,7 @@ bool IOACPIPlatformDevice::init( IOService *    platform,
 
     _deviceHandle    = handle;
     _deviceType      = kTypeDevice;
-    _platform        = OSDynamicCast( ACPIPlatformExpert, platform );
+    _platform        = OSDynamicCast( IOACPIPlatformExpert, platform );
     _sleepPowerState = kIOACPIDevicePowerStateD3;
 
     _powerStateFlags = IONew( UInt32, kIOACPIDevicePowerStateCount );
