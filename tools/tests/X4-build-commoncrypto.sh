@@ -39,6 +39,12 @@ mkdir -p "$SDK_LIB/system"
     cp -f "$HOST_SDK/usr/lib/system/libcommonCrypto.tbd" "$SDK_LIB/system/"
 
 echo "X4: building libcommonCrypto.dylib"
+# bsd.auto.obj maps an empty SUBDIR back onto .CURDIR, so without an explicit
+# MAKEOBJDIR every target (including libcommonCrypto.{a,dylib}) is written into
+# the source tree and shows up as untracked.  Force a private objdir; all
+# products then land in ${.OBJDIR} as the Makefile's rules already specify.
+export MAKEOBJDIR="$ROOT_BINARY_DIR/obj/CommonCrypto"
+mkdir -p "$MAKEOBJDIR"
 cd "$ROOT/Libraries/Libsystem/CommonCrypto"
 env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" -j2 all
 
