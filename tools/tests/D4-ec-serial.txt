@@ -1,0 +1,1 @@
+/usr/local/bin/D4ecprobe; echo D4EC$((6*7))-DONE
