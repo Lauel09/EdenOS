@@ -91,6 +91,74 @@ sleep 0.15
 key-up f1
 sleep 0.25
 
+# Sprint 10 D1: right modifiers alone (flags-changed parity is checked against
+# the guest WSInput Z1 KEY marker; AppKit drops NSFlagsChanged in ravyn).
+key alt_r
+sleep 0.2
+key-up alt_r
+sleep 0.3
+
+key ctrl_r
+sleep 0.2
+key-up ctrl_r
+sleep 0.3
+
+# RCtrl+C must assert XKB Control: C0 control character 0x03.  Send it
+# before the dead-key sequence: a pending Option-E compose state would
+# otherwise consume the 'c' and mask the control-character comparison.
+key ctrl_r
+sleep 0.2
+key c
+sleep 0.15
+key-up c
+sleep 0.2
+key-up ctrl_r
+sleep 0.3
+
+# RAlt+E must assert XKB LevelThree: dead-key event, charsIg 'e'.
+key alt_r
+sleep 0.2
+key e
+sleep 0.15
+key-up e
+sleep 0.2
+key-up alt_r
+sleep 0.3
+
+# Other E0 keys: navigation, Insert/Delete and keypad Enter/Divide.
+key home
+sleep 0.15
+key-up home
+sleep 0.25
+key end
+sleep 0.15
+key-up end
+sleep 0.25
+key pgup
+sleep 0.15
+key-up pgup
+sleep 0.25
+key pgdn
+sleep 0.15
+key-up pgdn
+sleep 0.25
+key insert
+sleep 0.15
+key-up insert
+sleep 0.25
+key delete
+sleep 0.15
+key-up delete
+sleep 0.25
+key kp_enter
+sleep 0.15
+key-up kp_enter
+sleep 0.25
+key kp_divide
+sleep 0.15
+key-up kp_divide
+sleep 0.25
+
 # Dead key: Option-E then E; the app should see a dead-key event then U+00E9.
 key alt
 sleep 0.2

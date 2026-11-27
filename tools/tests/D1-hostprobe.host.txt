@@ -1,0 +1,24 @@
+EXPECT code=0x00 chars=0061 charsIg=0061 mods=0x0
+EXPECT code=0x00 chars=0041 charsIg=0041 mods=0x20000
+EXPECT code=0x12 chars=0031 charsIg=0031 mods=0x0
+EXPECT code=0x12 chars=0021 charsIg=0021 mods=0x20000
+EXPECT code=0x00 chars=00E5 charsIg=0061 mods=0x80000
+EXPECT code=0x00 chars=0061 charsIg=0061 mods=0x100000
+EXPECT code=0x00 chars=0001 charsIg=0061 mods=0x40000
+EXPECT code=0x00 chars=0041 charsIg=0061 mods=0x10000
+EXPECT code=0x7e chars=F700 charsIg=F700 mods=0x800000
+EXPECT code=0x7a chars=F704 charsIg=F704 mods=0x800000
+EXPECT code=0x0e chars=- charsIg=0065 mods=0x80000
+EXPECT code=0x08 chars=0003 charsIg=0063 mods=0x40000
+EXPECTMOD RALT code=0x3d mods=0x80000
+EXPECTMOD RCTRL code=0x3e mods=0x40000
+EXPECT code=0x73 chars=F729 charsIg=F729 mods=0x800000
+EXPECT code=0x77 chars=F72B charsIg=F72B mods=0x800000
+EXPECT code=0x74 chars=F72C charsIg=F72C mods=0x800000
+EXPECT code=0x79 chars=F72D charsIg=F72D mods=0x800000
+EXPECT code=0x72 chars=F746 charsIg=F746 mods=0x800000
+EXPECT code=0x75 chars=F728 charsIg=F728 mods=0x800000
+EXPECT code=0x4c chars=0003 charsIg=0003 mods=0x0
+EXPECT code=0x4b chars=002F charsIg=002F mods=0x0
+EXPECT code=0x0e chars=- charsIg=0065 mods=0x80000
+DEAD hex=00E9
