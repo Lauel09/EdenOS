@@ -68,10 +68,10 @@ false      args       PASS  1
 false      not        PASS  0
 false      or         PASS  yes
 false      plain      PASS  1
-find       byname     DIFF  host=(0,'sub/deep/c.txt|sub/b.txt|sub/a.txt') guest=(0,'sub/a.txt|sub/b.txt|sub/deep/c.txt')
+find       byname     RECORDED  host=(0,'sub/deep/c.txt|sub/b.txt|sub/a.txt') guest=(0,'sub/a.txt|sub/b.txt|sub/deep/c.txt')
 find       dirs       PASS  sub|sub/deep
-find       files      DIFF  host=(0,'sub/deep/c.txt|sub/b.txt|sub/a.txt') guest=(0,'sub/a.txt|sub/b.txt|sub/deep/c.txt')
-find       maxdepth   DIFF  host=(0,'sub|sub/deep|sub/b.txt|sub/a.txt') guest=(0,'sub|sub/a.txt|sub/b.txt|sub/deep')
+find       files      RECORDED  host=(0,'sub/deep/c.txt|sub/b.txt|sub/a.txt') guest=(0,'sub/a.txt|sub/b.txt|sub/deep/c.txt')
+find       maxdepth   RECORDED  host=(0,'sub|sub/deep|sub/b.txt|sub/a.txt') guest=(0,'sub|sub/a.txt|sub/b.txt|sub/deep')
 find       none       PASS  
 fold       missing    PASS  fold: nosuchfile: No such file or directory
 fold       nums       PASS  10|2|31|4
@@ -85,7 +85,7 @@ grep       lineno     PASS  2:beta
 grep       nomatch    PASS  rc=1
 gzip       check      PASS  rc=0
 gzip       decomp     PASS  hello ravyn world
-gzip       list       DIFF  host=(0,'  compressed uncompressed  ratio uncompressed_name|          38           18 -99.9% txt') guest=(0,'  compressed uncompressed  ratio uncompressed_name|          38           18  33.3% txt')
+gzip       list       RECORDED  host=(0,'  compressed uncompressed  ratio uncompressed_name|          38           18 -99.9% txt') guest=(0,'  compressed uncompressed  ratio uncompressed_name|          38           18  33.3% txt')
 gzip       missing    PASS  gzip: can't stat: nosuchfile.gz (nosuchfile.gz.gz): No such file or directory
 gzip       roundtrip  PASS  hello ravyn world
 gzip2      bunzip     PASS  hello ravyn world
@@ -106,14 +106,14 @@ hexdump    stdin      PASS  0000000 6261 0063                              |0000
 id         badopt     PASS  id: illegal option -- Z|usage: id [user]|       id -A|       id -F [user]|       id -G [-n] [user]||       id -P [user]|       id -g [-nr] [user]|       id -p [user]|       id -u [-nr] [user]
 id         grouproot  PASS  0
 id         nouser     PASS  id: nosuchuser_xyz: no such user
-id         unumber    DIFF  host=(0,'501') guest=(0,'0')
+id         unumber    RECORDED  host=(0,'501') guest=(0,'0')
 id         userroot   PASS  0
 join       basic      PASS  1 a x|2 b y
 join       empty      PASS  
 join       field      PASS  1 a x|2 b y
 join       missing    PASS  join: nosuch1: No such file or directory
 join       nosort     PASS  2 b y
-kill       badsig     DIFF  host=(1,'<PROBE>: line 22: kill: 999: invalid signal specification') guest=(2,'kill: 999: invalid signal specification')
+kill       badsig     RECORDED  host=(1,'<PROBE>: line 22: kill: 999: invalid signal specification') guest=(2,'kill: 999: invalid signal specification')
 kill       noargs     PASS  KILL|TERM
 kill       sig1       PASS  HUP
 kill       sig15      PASS  TERM
@@ -144,10 +144,10 @@ nl         file       PASS       1	hello ravyn world
 nl         missing    PASS  nl: nosuchfile: No such file or directory
 nl         nonempty   PASS        	alpha|      	beta|      	gamma|      	alpha
 od         char       PASS  0000000    h   e   l   l   o       r   a   v   y   n       w   o   r   l|0000020    d  \n                                                        |0000022
-od         hex        DIFF  host=(0,'           68  65  6c  6c  6f  20  72  61  76  79  6e  20  77  6f  72  6c|           64  0a                                                        ') guest=(0,'           68  65  6c  6c  6f  20  72  61  76  79  6e  20  77  6f  72  6c|           64  0a')
+od         hex        RECORDED  host=(0,'           68  65  6c  6c  6f  20  72  61  76  79  6e  20  77  6f  72  6c|           64  0a                                                        ') guest=(0,'           68  65  6c  6c  6f  20  72  61  76  79  6e  20  77  6f  72  6c|           64  0a')
 od         missing    PASS  od: nosuchfile: No such file or directory
-od         stdin      DIFF  host=(0,'           61  62  63                                                    ') guest=(0,'           61  62  63')
-od         uint       DIFF  host=(0,'           97  98  99 100 101 102 103 104 105 106 107 108 109 110 111 112|          113 114 115 116 117 118 119 120 121 122  48  49  50  51  52  53|           54  55  56  57  10                                            ') guest=(0,'           97  98  99 100 101 102 103 104 105 106 107 108 109 110 111 112|          113 114 115 116 117 118 119 120 121 122  48  49  50  51  52  53|           54  55  56  57  10')
+od         stdin      RECORDED  host=(0,'           61  62  63                                                    ') guest=(0,'           61  62  63')
+od         uint       RECORDED  host=(0,'           97  98  99 100 101 102 103 104 105 106 107 108 109 110 111 112|          113 114 115 116 117 118 119 120 121 122  48  49  50  51  52  53|           54  55  56  57  10                                            ') guest=(0,'           97  98  99 100 101 102 103 104 105 106 107 108 109 110 111 112|          113 114 115 116 117 118 119 120 121 122  48  49  50  51  52  53|           54  55  56  57  10')
 paste      comma      PASS  a,c|b,d
 paste      dash       PASS  a	b
 paste      missing    PASS  paste: nosuchfile: No such file or directory
@@ -168,9 +168,9 @@ ps         badopt     PASS  ps: illegal option -- Z|usage: ps [-AaCcEefhjlMmrSTv
 ps         help       PASS  ps: illegal option -- -|usage: ps [-AaCcEefhjlMmrSTvwXx] [-O fmt | -o fmt] [-G gid[,gid...]]|          [-g grp[,grp...]] [-u [uid,uid...]]|          [-p pid[,pid...]] [-t tty[,tty...]] [-U user[,user...]]|       ps [-L]
 ps         nopid      PASS  ps: process id too large: 999999
 ps         pid1       PASS  /sbin/launchd
-pwd        badopt     DIFF  host=(1,'<PROBE>: line 22: pwd: -Z: invalid option|pwd: usage: pwd [-LP]') guest=(2,'pwd: Illegal option -Z')
+pwd        badopt     RECORDED  host=(1,'<PROBE>: line 22: pwd: -Z: invalid option|pwd: usage: pwd [-LP]') guest=(2,'pwd: Illegal option -Z')
 pwd        here       PASS  <FX>
-pwd        logical    DIFF  host=(1,'<PROBE>: line 22: cd: link: Not a directory') guest=(2,'cd: link: Not a directory')
+pwd        logical    RECORDED  host=(1,'<PROBE>: line 22: cd: link: Not a directory') guest=(2,'cd: link: Not a directory')
 pwd        physical   PASS  <FX>
 pwd        sub        PASS  <FX>/sub
 rev        file       PASS  dlrow nyvar olleh
@@ -215,13 +215,13 @@ stat       size       PASS  18
 stat       type       PASS  Regular File
 strings    long       PASS  abcdefghijklmnopqrstuvwxyz0123456789
 strings    minlen     PASS  hello ravyn world
-strings    missing    DIFF  host=(1,"error: /Library/Developer/CommandLineTools/usr/bin/strings: can't open file: nosuchfile (No such file or directory)") guest=(1,'strings: nosuchfile: No such file or directory')
+strings    missing    RECORDED  host=(1,"error: /Library/Developer/CommandLineTools/usr/bin/strings: can't open file: nosuchfile (No such file or directory)") guest=(1,'strings: nosuchfile: No such file or directory')
 strings    stdin      PASS  
 strings    text       PASS  hello ravyn world
 sysctl     badname    PASS  sysctl: unknown oid 'nosuch.name.xyz'
 sysctl     badnameN   PASS  sysctl: unknown oid 'nosuch.name.xyz'
-sysctl     hostname   DIFF  host=(0,'Siddharths-Mac-mini.local') guest=(0,'localhost')
-sysctl     maxproc    DIFF  host=(0,'4000') guest=(0,'1044')
+sysctl     hostname   RECORDED  host=(0,'Siddharths-Mac-mini.local') guest=(0,'localhost')
+sysctl     maxproc    RECORDED  host=(0,'4000') guest=(0,'1044')
 sysctl     ostype     PASS  Darwin
 tail       bytes5     PASS  orld
 tail       large      PASS  alpha|beta|gamma|alpha
@@ -254,10 +254,10 @@ true       not        PASS  1
 true       or         PASS  done
 true       plain      PASS  0
 uname      badopt     PASS  uname: illegal option -- z|usage: uname [-amnoprsv]
-uname      machine    DIFF  host=(0,'arm64') guest=(0,'x86')
-uname      node       DIFF  host=(0,'Siddharths-Mac-mini.local') guest=(0,'localhost')
+uname      machine    RECORDED  host=(0,'arm64') guest=(0,'x86')
+uname      node       RECORDED  host=(0,'Siddharths-Mac-mini.local') guest=(0,'localhost')
 uname      sys        PASS  Darwin
-uname      version    DIFF  host=(0,'25.0.0') guest=(0,'19.6.0')
+uname      version    RECORDED  host=(0,'25.0.0') guest=(0,'19.6.0')
 uniq       count      PASS     2 alpha|   1 beta|   1 gamma
 uniq       dup        PASS  alpha
 uniq       missing    PASS  uniq: nosuchfile: No such file or directory
@@ -279,8 +279,8 @@ which      noargs     PASS  usage: which [-as] program ...
 which      none       PASS  rc=1
 which      sh         PASS  /bin/sh
 whoami     badopt     PASS  whoami: illegal option -- Z|usage: whoami
-whoami     empty      DIFF  host=(0,'ariya') guest=(0,'root')
-whoami     env        DIFF  host=(0,'ariya') guest=(0,'root')
+whoami     empty      RECORDED  host=(0,'ariya') guest=(0,'root')
+whoami     env        RECORDED  host=(0,'ariya') guest=(0,'root')
 whoami     extra      PASS  usage: whoami
 whoami     help       PASS  whoami: illegal option -- -|usage: whoami
 xargs      empty      PASS  

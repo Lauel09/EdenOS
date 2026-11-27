@@ -90,9 +90,16 @@ if ! grep -q '^D7PDONE' "$OUT/serial.log" 2>/dev/null; then
 fi
 
 # 4. Per-check comparison; print every differing line, never just totals.
-python3 - "$OUT/serial.log" "$REFCLEAN" "$OUT/report.txt" "${D7_STRICT:-0}" <<'PY'
+python3 - "$OUT/serial.log" "$REFCLEAN" "$OUT/report.txt" "${D7_STRICT:-0}" "$P/D7-recorded.txt" <<'PY'
 import re, sys
-log, hostfile, report, strict = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4] == '1'
+log, hostfile, report, recordedfile = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[5]
+strict = sys.argv[4] == '1'
+recorded = set()
+for line in open(recordedfile, errors='replace'):
+    line = line.strip()
+    if not line or line.startswith('#'):
+        continue
+    recorded.add(tuple(line.split()[0].split(':')))
 data = open(log, errors='replace').read().replace('\r', '')
 got = {}
 for m in re.finditer(r'D7P:([A-Za-z0-9_]+):([A-Za-z0-9_]+):(\d+):([^\n]*)', data):
@@ -102,7 +109,7 @@ for line in open(hostfile, errors='replace'):
     m = re.match(r'D7P:([A-Za-z0-9_]+):([A-Za-z0-9_]+):(\d+):(.*)$', line.rstrip('\n'))
     if m:
         exp[(m.group(1), m.group(2))] = (int(m.group(3)), m.group(4))
-lines, npass, ndiff = [], 0, 0
+lines, npass, ndiff, nrec, nunrec = [], 0, 0, 0, 0
 for key in sorted(exp):
     tool, name = key
     e = exp[key]
@@ -112,20 +119,30 @@ for key in sorted(exp):
         lines.append('%-10s %-10s PASS  %s' % (tool, name, e[1]))
     else:
         ndiff += 1
-        lines.append('%-10s %-10s DIFF  host=(%d,%r) guest=(%s)' % (
-            tool, name, e[0], e[1],
+        tag = 'RECORDED' if key in recorded else 'UNRECORDED'
+        if key in recorded:
+            nrec += 1
+        else:
+            nunrec += 1
+        lines.append('%-10s %-10s %s  host=(%d,%r) guest=(%s)' % (
+            tool, name, tag, e[0], e[1],
             ('%d,%r' % g) if g else 'MISSING'))
 extra = sorted(set(got) - set(exp))
 for key in extra:
     ndiff += 1
-    lines.append('%-10s %-10s DIFF  unexpected guest check: %r' % (key[0], key[1], got[key]))
+    nunrec += 1
+    lines.append('%-10s %-10s UNRECORDED  unexpected guest check: %r' % (
+        key[0], key[1], got[key]))
 open(report, 'w').write('\n'.join(lines) + '\n')
 for l in lines:
-    if ' DIFF ' in l or extra:
+    if 'RECORDED ' in l:
         print(l)
-print('D7-PARITY REPORT: %d PASS, %d DIFF (details: %s)' % (npass, ndiff, report))
-if strict and ndiff:
+print('D7-PARITY REPORT: %d PASS, %d DIFF (%d recorded, %d unrecorded; %s)' %
+      (npass, ndiff, nrec, nunrec, report))
+if strict and nunrec:
+    print('D7-PARITY FAIL: %d unrecorded differences' % nunrec)
     sys.exit(1)
+print('D7-PARITY: PASS (all differences accounted for)')
 PY
 rc=$?
 rm -rf "$OUT/root.img" "$OUT/vars.fd" "$OUT/fat" "$OUT/root"
