@@ -2610,6 +2610,14 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
                               UINT64 kphys_base, UINT64 kphys_size)
 {
     UINT64 ba_phys = gBootDataPhys + XNU_BD_BA_OFF;
+
+    /* D2: guest-written boot-args probe marker.  A no-UART boot has no
+     * serial.log for a gate to read, so publish where build_boot_args() put
+     * the handoff block; tools/tests/D2-nouart-gate.sh reads CommandLine
+     * from there through the QEMU monitor.  0x6000 is unused conventional
+     * memory below the kernel's 1 MiB real-mode area. */
+    *(volatile UINT64 *)0x6000ULL = ba_phys;
+
     UINT64 efistub_phys = gBootDataPhys + XNU_BD_EFISTUB_OFF;
     UINT64 map_phys = gBootDataPhys + XNU_BD_MEMMAP_OFF;
     boot_args_t *ba;
@@ -2654,7 +2662,15 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
      * atm_diagnostic_config=0x20000000 sets ATM_ENABLE_LEGACY_LOGGING so
      * /dev/klog serves msgbuf (kernel printf), not the ASL-only buffer. */
     {
-        const char *cmd = "-v debug=0x8 serial=3 keepsyms=1 atm_diagnostic_config=0x20000000";
+        /* D2: serial=3 asks XNU for a serial console (SERIALMODE_OUTPUT |
+         * INPUT, osfmk/i386/i386_init.c:752-770).  A laptop has no COM1:
+         * pexpert/i386/pe_serial.c:581 serial_init() probes no UART and
+         * returns 0, so kernel printf would go to a console that is never
+         * there.  Keep the CI serial default only when the firmware really
+         * installed EFI Serial I/O (gSerial), i.e. when a UART exists. */
+        const char *cmd = gSerial ?
+            "-v debug=0x8 serial=3 keepsyms=1 atm_diagnostic_config=0x20000000" :
+            "-v debug=0x8 keepsyms=1 atm_diagnostic_config=0x20000000";
         UINTN i = 0;
         while (cmd[i] && i < BOOT_LINE_LENGTH - 1) {
             ba->CommandLine[i] = cmd[i];
@@ -2734,6 +2750,9 @@ static void handoff_to_kernel(EFI_BOOT_SERVICES *bs, EFI_HANDLE image_handle,
     UINT32 descver = 0;
     EFI_MEMORY_DESCRIPTOR *map = 0;
     EFI_STATUS stt;
+
+    /* D2: see handoff_to_xnu -- no console writes across ExitBootServices. */
+    gMirrorConOut = 0;
 
     /* Spec rule: the LAST GetMemoryMap before EBS supplies the valid key. */
     bs->GetMemoryMap(&mapsize, 0, &key, &descsize, &descver);
@@ -2949,6 +2968,16 @@ static void handoff_to_xnu(EFI_BOOT_SERVICES *bs, EFI_HANDLE image_handle,
     UINT32 descver = 0;
     EFI_MEMORY_DESCRIPTOR *map = 0;
     EFI_STATUS stt;
+
+    /* D2: a laptop has no COM1, so the firmware installs no Serial I/O
+     * protocol and ConOut is its graphics console.  Mirroring the loader log
+     * to that console immediately before ExitBootServices leaves OVMF with
+     * pending console work and ExitBootServices never returns (observed with
+     * --laptop --no-serial: RIP stayed in firmware after the "handoff:
+     * ExitBootServices..." log).  The UART is the primary channel and needs
+     * no firmware protocol, so stop mirroring before the handoff; earlier
+     * ConOut text stays on screen for the user. */
+    gMirrorConOut = 0;
 
     bs->GetMemoryMap(&mapsize, 0, &key, &descsize, &descver);
     mapsize += 2 * descsize;
