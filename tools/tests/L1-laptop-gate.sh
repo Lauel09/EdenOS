@@ -38,6 +38,10 @@ echo "L1 guest: ncpu=$ncpu memsize=$mem root=$rootdev md0=$md0dev"
 [ -n "$rootdev" ] && [ "$rootdev" = "$md0dev" ] ||
     fail "root st_dev '$rootdev' is not /dev/md0 ('$md0dev')"
 [ "$ncpu" = 4 ] || echo "L1 NOTE: hw.ncpu=$ncpu of 4 (-smp 4): $(grep -ac 'ACPICPU::start' "$S") ACPICPU started, SMP bring-up is an open defect"
+# The loader keeps serial=3 only when a UART exists; a serial boot must still
+# have it (xnu osfmk/i386/i386_init.c:755 logs the parsed serialmode).
+grep -aq 'Serial mode specified: 00000003' "$S" ||
+    fail "serial boot lost serial=3 (see $S)"
 # 8 GiB minus firmware reservations; anything under 7 GiB means RAM was lost.
 [ -n "$mem" ] && [ "$mem" -ge 7516192768 ] 2>/dev/null ||
     fail "hw.memsize is '$mem', expected >= 7 GiB of the 8 GiB given"
