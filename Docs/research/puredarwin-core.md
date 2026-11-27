@@ -28,8 +28,6 @@ facts); `PD-main` = `PureDarwin/PureDarwin` (repo licence `PUREDARWIN_LICENSE.tx
 `PDACPIPlatform/ACPICA_LICENSE`); `AppleI386GenericPlatform` =
 `PureDarwin/AppleI386GenericPlatform` (APSL 2.0, per-file header and `APPLE_LICENSE`).
 
-<!-- SECTION-MARKER -->
-
 ## 1. Apple kexts on non-Apple machines
 
 ### 1.1 What the old PureDarwin actually loaded, and from where
@@ -683,4 +681,124 @@ CPU model.
   devtree.c/boot.c; only HPET table logging and TSC/LAPIC/PM-timer handling
   were found).`
 
-<!-- SECTION-MARKER -->
+## 5. What to adopt as an approach (not code), ranked
+
+Ranking criterion: how directly each item removes a reason an unmodified Apple
+Intel-era kext would fail to load or attach in ravynOS. Every item below is an
+*approach*; nothing from PureDarwin was copied into the tree.
+
+1. **Finish the Apple-shaped platform expert before touching kext loaders.**
+   PureDarwin's whole hardware story is that the platform expert creates the
+   IOKit root, handles `cpus=1`, registers interrupts and publishes ACPI
+   objects; the closed Apple version was the least portable part. Our
+   `IOACPIFamily` already has the right classes and personalities, so the
+   highest-value work is behavioural: MADT/x2APIC enumeration, real AP start
+   via the `ml_init_max_cpus` path, FADT-driven power instead of the fixed
+   `0x604` S5 write, and `cpus=1` as a topology escape hatch. Apple kexts
+   match on these registry objects; without them no amount of loader work
+   helps. (Sources: `PD-web` Platform-Expert; `PDACPIPlatform`; ravyn
+   `Kernel/Extensions/IOACPIFamily/`. Licences: website no file header;
+   PD 1.0; ravyn APSL 2.0-derived.)
+
+2. **Keep the Apple booter-staged-kext model, and borrow only the KC
+   *discipline*.** PureDarwin links source-built kexts into `MH_FILESET`;
+   that is the opposite of "unmodified Apple kexts". Our loader already
+   stages `\System\Library\Extensions` kexts as `_BooterKextFileInfo` blobs
+   and publishes them through `Driver-<hex>` device-tree entries — the older
+   Apple boot.efi shape, which is the right substrate. Adopt the *habits*:
+   one shared kext list, explicit link order, codeless `System.kext/PlugIns`
+   KPI entries, a late/aux collection for drivers that need not be in the
+   boot path, and a check that each kext's `Info.plist` survived parsing. Do
+   not replace the staged path with a fileset KC. (Sources: `xnu-loader`
+   `src/main.c`, `kc-tools` `src/fileset.c`, `PD-web`
+   `handbook/images/kernel-collections.md`, ravyn `uefi_stub.c`. Licences:
+   BSD 3-Clause; website no file header; ravynOS.)
+
+3. **Build a `OSBundleLibraries` / KPI compatibility gate first, with a
+   dependency walker.** The old PureDarwin flow resolved concrete bundle IDs
+   and versions (`com.apple.kpi.iokit = 9.2.2`, `IOUSBFamily = 3.0.8`),
+   recursively, and flagged kexts whose helpers need userland frameworks.
+   For Catalina-era kexts this is the earliest possible failure point and
+   the cheapest to check host-side; it also tells us which `com.apple.kpi.*`
+   exports and family bundle IDs ravyn must provide. (Sources: `PD-web`
+   `KEXTs/kexts.md`, `.../Visualize KEXTs dependencies.md`. Licence: website
+   no file header.)
+
+4. **Make the loader→kernel handoff byte-faithful.** Use PureDarwin's
+   observations as a checklist: both `Boot_Video` forms, `boot-args` and
+   `boot-uuid` in `/chosen`, `boot-kernelcache-adler32`, the RSDP/config
+   tables, a post-EBS memory map within XNU's 128-descriptor limit, and a
+   measured `TSCFrequency` the kernel trusts before faulting MSRs. Verify
+   which video struct our pstart reads; our loader currently fills only
+   `Video`. Keep our long-mode handoff — do not switch to their 32-bit one.
+   (Sources: `xnu-loader` headers and `src/boot.c`, `src/devtree.c`,
+   `PD-main` `tsc.c`, ravyn `xnu_handoff.S`. Licences: BSD 3-Clause;
+   Apple-derived XNU; ravynOS.)
+
+5. **Adopt the diagnostic discipline, not the drivers.** Stage-labelled
+   verbose boots, `serial=3` only when a UART exists, framebuffer progress
+   bars, saved `dmesg-boot.*`, `ioreg` to distinguish "present" from
+   "matched", driver-disable flags for bisection, `cpus=1`, and a fixed
+   known-good QEMU CPU model. Encode the AHCI/bridge/8042/PFM64 issues as a
+   real-hardware test matrix and per-check probes. (Sources: `PD-web`
+   `debugging.md`, `images/hardware.md`, `PD-main` `RavynAHCIPort.cpp`,
+   `PDRealtek8111.cpp`. Licences: website no file header; MIT-style and
+   Apple-derived per-file headers.)
+
+### What to avoid, and why
+
+- **The FreeBSD/Linux compatibility layer** (`fbsdkpi`, `PDFBSD*`,
+  `PDLinuxKPI`, drm-kmod, `elftrans`). PureDarwin's own README and handbook
+  say this is how it runs FreeBSD and Linux drivers; the sprint direction is
+  the opposite (Apple IOKit kexts). It adds a second driver ABI, extra
+  licence surface (BSD/MIT, plus GPL components kept external) and a large
+  maintenance target with no bearing on Apple kext matching. Adopting it
+  would make "Apple kexts fall into place" less likely, not more.
+
+- **Copying their platform kexts.** There are two generations (standalone
+  ACPICA WIP and main-tree uACPI), both marked WIP/partial, under PD 1.0 and
+  ACPICA/uACPI licences, and our tree already has APSL-derived equivalents.
+  Use the class/role list as a spec; fix our own code. Copying would also
+  breach the clean-room rule that ravyn-original code is fixed when it
+  breaks against an Apple-faithful part.
+
+- **Their `MH_FILESET` kernel collection as the kext mechanism.** It requires
+  building every kext from source, has a 64 MiB boot-collection limit the
+  loader enforces, needs newer-XNU fileset support, and has a silent
+  `Info.plist` truncation bug. It solved PureDarwin's problem (no Apple
+  binaries) but would defeat ours.
+
+- **Their revision-1 `boot_args`, 64→32 jump and arm64 video rules in
+  wholesale.** Our XNU variant uses revision 0 and enters from UEFI in long
+  mode; the old trampoline faulted at kernel entry + 0x39. Copying these
+  would reintroduce a known bug.
+
+- **Any GPL or licence-unclear material.** PureDarwin's own licensing page
+  names the Darling corecrypto copy as GPLv3 and Apple-published files with
+  no grant as rewritten rather than reused; those were not read here and are
+  not to be brought into ravynOS.
+
+## Overall conclusion
+
+PureDarwin is valuable as a record of *what breaks when Darwin meets PC
+hardware*, and as proof that a source-built, Apple-shaped IOKit core can boot
+on real machines. It is not a demonstration that unmodified Apple kexts load:
+its modern design deliberately avoids them. For ravynOS the highest-value
+path is to keep our Apple-style staged-kext handoff, complete our existing
+ACPI/platform and SMP behaviour, gate kext dependencies and KPI versions
+before boot, and adopt PureDarwin's diagnostic habits — while explicitly not
+adopting its compatibility-layer driver architecture.
+
+## Consolidated INFO_NEEDED
+
+1. Whether any PureDarwin release loaded an Apple kext taken directly from a
+   macOS install into a kernel collection, and with which KC tool version.
+2. The exact `OSBundleLibraries`/KPI version set of a macOS 10.15 (XNU 19.6.0)
+   kext set, and which `com.apple.kpi.*` bundles ravyn exports today.
+3. The exact XNU version of PureDarwin's two-phase `ml_processor_register`
+   contract, and whether it exists in our 19.6.0-derived source under another
+   name.
+4. Which `Boot_Video` form our pstart reads (`VideoV1` at +1048 or extended
+   `Video`), given the loader fills only `Video`.
+5. Whether PureDarwin has a dedicated HPET driver and a recorded HPET-specific
+   hardware bug.
