@@ -520,3 +520,160 @@ not the runtime equivalence).
   `actool` (sources tried: host `/usr/bin/actool` requires full Xcode; only
   Command Line Tools are installed). The documented PNG-to-CELM facts above
   come from Apple- and third-party-supplied host catalogs instead.
+
+---
+
+## 6. s11 (D0) additions — gaps settled from 590 host catalogs
+
+Clean-room note: this section is the sprint-11 RE lane's addition. It uses only
+host files and Apple's `assetutil`; no closed-binary reverse engineering was
+used. A second sweep covered **all 590** `.car` files under `/System/Library`,
+`/Library` and `/Applications` on macOS 26.0 (25A354) and **437,036** CSI
+rendition records; scripts and JSON are outside the repository under
+`/Users/ariya/Documents/ravyn-os-test/re/R2/s11-*.py`. Evidence tags continue
+[H1]–[H4]; [H5] is this sweep, [H6] the unique `(RenditionName, Scale)` join
+between CSI records and `assetutil -I` output.
+
+### 6.1 Block-index allocation rule (settles §1.1 INFO_NEEDED)
+
+[H5] All 272 distinct pairs of declared block count and index-entry count
+across the 590 catalogs satisfy **entries = max(256, 8 × ceil((declared + 1) /
+8))**. Observed pairs include 7/14/16/…/252 → 256, 263 → 264, 264 → 272,
+465 → 472, 853 → 856, 3886 → 3888, 66462 → 66464 and 373146 → 373152. The
+index holds at least 256 slots and otherwise rounds the declared count *plus
+one* up to a multiple of 8. This replaces the open rule in §1.1 / §5.
+
+### 6.2 KEYFORMAT IDs 0, 5, 20–23, 28 (not settled)
+
+[H5] The 590 KEYFORMAT tables use only attribute IDs 1, 2, 3, 4, 6, 7, 8, 9,
+10, 11, 12, 13, 14, 15, 16, 17, 18, 19 and 24–27. None of 0, 5, 20, 21, 22,
+23 or 28 appears. No SDK header or OSS caller names them, and the closed CoreUI
+binary was not available for REA in this leg (its source image is in the dyld
+shared cache, which is not mounted as a readable file on this host).
+
+[H7] The public MIT-licensed `carfile-go` implementation publishes a name for
+every ID 0–28. For the seven IDs unused by any host catalog it gives: 0 "Theme
+Look", 5 "Placeholder", 20 "Horizontal Size Class", 21 "Vertical Size Class",
+22 "Memory Level Class", 23 "Graphics Feature Set Class", 28 "Performance
+Class". These are **third-party names, not Apple-confirmed facts**: no host
+catalog exercises them and no Apple source was available, so they are recorded
+as the best public answer with that limitation. The same table agrees with the
+host pairing of §2.3 for IDs 1–25, but assigns 26 "Localization" and 27
+"Graphics Fall Back" where the host `assetutil` pairing in §2.3 gave 26
+"GlyphWeight" and 27 "GlyphSize"; the host observation wins for those two.
+
+### 6.3 CSI colour-space IDs (settles six of the seven open IDs)
+
+[H6] Correlating CSI offset 28 with `assetutil`'s `Colorspace` on unique
+`(RenditionName, Scale)` keys:
+
+| CSI value | `assetutil` `Colorspace` | Supporting observation | Evidence |
+| ---: | --- | --- | --- |
+| 0 | unspecified / inherited | 1134 "generic" icon/data assets; other matches report `gray gamma 22`, `srgb`, or none (HEIF/JPEG); not a single colour space | [H6] |
+| 1 | `srgb` | 90,090 ARGB and 37,426 Gray matches | [H6] |
+| 2 | `gray gamma 22` | 181,465 Gray matches (plus 3 ARGB) | [H6] |
+| 3 | `p3` | 30 P3 vector renditions across 10 catalogs | [H5][H6] |
+| 4 | `extended srgb` | 312 P3 / ARGB-16 matches | [H6] |
+| 6 | `extended gray` | 18 P3 / GRAY-16 matches | [H6] |
+| 8 | not determined | one rendition (`AppIcon`, layout 1010), no unambiguous `assetutil` match | [H5] |
+| 15 | not determined | one rendition (`TouchBarBezel`, layout 1009), no unambiguous `assetutil` match | [H5] |
+
+IDs 0, 1, 2, 3, 4 and 6 are settled as above; 8 and 15 remain `INFO_NEEDED`.
+
+### 6.4 `bitmapCount`, flag bit 3 and the encoding nibble
+
+[H5] Every one of the 437,036 CSI records has `bitmapCount == 1`; behaviour
+above 1 is still unobserved and therefore not determinable from host files.
+
+[H6] Over unique renditions, flag bit 3 paired with `assetutil` `Opaque` as
+(bit, Opaque): (0, false) 360,587; (0, true) 4,944; (1, false) 4,676;
+(1, true) 5. Both values of `Opaque` occur for both bit values, so bit 3 is
+**not** the opaque flag; its meaning remains `INFO_NEEDED`.
+
+[H6] The bits 4–7 nibble pairs with observed encoding/compression as nibble 0
+→ `Gray`/`deepmap2` (243,293) or `Gray`/`lzfse` (45,713); nibble 1 →
+`ARGB`/`deepmap2` (77,569) or `Gray`/`deepmap2` (22,863); nibble 4 →
+`Gray`/`deepmap2` (13,312); nibble 5 → `ARGB`/`deepmap2` (2,192). The nibble
+is correlated with, but not a one-to-one encoding of, either field; the exact
+semantics remain `INFO_NEEDED`.
+
+### 6.5 TLV type and payload tag frequencies, and newly observed layouts
+
+[H5] TLV type counts over 437,036 records: `0x3e9` 360,395; `0x3eb` 343,296;
+`0x3ec` 437,036; `0x3ed` 1,186; `0x3ee` 437,036; `0x3ef` 23,638; `0x3f2`
+336,643; `0x3f4` 1,134; `0x3f6` 2; `0x3f8` 1,628; `0x3fa` 61,926; `0x3fb`
+61,926; `0x3fc` 1,134; `0x3fd` 1,134; `0x3fe` 45. Payload tags: empty
+336,643; `DWAR` 67,719; `MLEC` 23,638; `RLOC` 4,538; `XFTC` 3,743; `SISM`
+310; `ARGG` 308; `DARG` 135; `RTXT` 2. Layout IDs 6 and 7 occur (135 and
+3,743 records), accompanying `DARG` and `XFTC` respectively; §3.5 lists
+neither.
+
+[H5] Byte-level facts for the TLV types that §3.3 left open:
+
+- `0x3f6`: two records (layout 1007), 12-byte value holding three little-endian
+  `uint32` values `0, 2, 1`; semantics not established.
+- `0x3f8`: 1,628 records (layout 1003), 125-byte values beginning with five
+  `uint32` words and a NUL-terminated `kCUI…` name; semantics not established.
+- `0x3fa`: 61,926 records (layout 1017), 40-byte values beginning with `uint32`
+  3 and 17 followed by eight IEEE-754 `float32` values; consistent with a
+  transform/matrix but the meaning is not established.
+- `0x3fb`: 61,926 records (layout 1017), 12-byte values holding three `uint32`
+  values, observed as `1, 0, 0`; semantics not established.
+- `0x3fe`: 45 records (layouts 1019/1020), value 20 or 68 bytes, leading
+  `uint32` 1 or 5 and the remaining words zero; semantics not established.
+
+### 6.6 Payload layouts observed on host files
+
+- [H5][H6] **`SISM`** (310 records, layout 1010): `uint32` tag `0x4D534953`,
+  `uint32` version `1`, `uint32` image count N, then N triples of little-endian
+  `uint32`: image width, image height and a level index starting at 1. Observed
+  triples include `(16,16,1), (32,32,2), (64,64,3), (128,128,4)` and catalogs
+  with N from 5 to 7, ending at 512 or 1024 pixels.
+- [H5] **`ARGG`** (308 records, layout 1021): version 2, stop count 1,
+  gradient type 0, a reserved word, four `float32` coordinates (observed
+  start `0.5, 0` and end `0, 1`), then each stop as a `float32` location, a
+  `uint32` name byte length including NUL and a NUL-terminated colour name
+  (observed `AppIcon_Assets/Color-4`, `-5`).
+- [H5] **`DARG`** (135 records, layout 6): tag `0x44524147`, version 0,
+  `uint32` payload length, then nested fourcc-tagged blocks including `Lnr `
+  and `COLR`/`DLOC`; observed total lengths 288, 368 and 512 bytes.
+- [H5] **`XFTC`** (3,743 records, layout 7): tag `0x43544658`, version 0,
+  two zero `uint32`s, a `uint32` count (observed 3), three `uint32` offsets
+  (observed 40, 56, 72), then nested tagged records including a `Color` block
+  and `cpOS`/`fade` records.
+- [H5] **`RTXT`** (2 records, layout 1007): tag `0x54585452`, version 0,
+  `uint32` data length 115, then a nested record beginning `1, 1, 1` and a
+  two-byte token `01 00 0a 00`. The nested layout is not established.
+
+### 6.7 Remaining s11 gaps
+
+`INFO_NEEDED`: rendition attribute IDs 0, 5, 20–23, 28; colour-space IDs 8
+and 15; flag bit 3 and nibble semantics; `bitmapCount > 1`; TLV semantics for
+`0x3f6`, `0x3f8`, `0x3fa`, `0x3fb`, `0x3fe`; nested `DARG`/`XFTC`/`RTXT`
+layouts; the actool result (still requires Xcode). Sources tried are recorded
+per item above. No value was guessed to close a gap.
+
+### 6.8 CoreUI theme enums read from exported globals (host dlsym)
+
+[H7] Three exported CoreUI data globals were read in a host process with
+`dlsym` (names without the Mach-O leading underscore). Each is an array of
+`(uint32 ID, C string name, C string short name)` triples; no disassembly was
+used. Probe source and output are outside the repository under
+`re/probes/D0-cui-globals2.c`.
+
+- `gThemeDisplayGamuts`: `0` → `kCoreThemeDisplayGamutSRGB` / `sRGB`; `1` →
+  `kCoreThemeDisplayGamutP3` / `P3`.
+- `gThemeCompressionTypes`: `0` → `kCoreThemeCompressionTypeDefault` /
+  `Default - Automatic`; `1` → `None`; `2` → `Lossless`; `3` → `Lossy`;
+  `4` → `GPU - Best`; `5` → `GPU - Smallest`; `6` → `Blurred`; `7` →
+  `Compact`.
+- `gThemeTexturePixelFormats`: `0` → `invalid`; `1` → `A8 Unorm`; `10` →
+  `R8 Unorm`; `11` → `R8 Unorm sRGB`; `12` → `R8 Snorm`; `20` → `R16 Unorm`;
+  `25` → `R16 Float`; `30`/`31` → `RG8 Unorm`/`RG8 Unorm sRGB`; `55` →
+  `R32 Float`; `70`/`71` → `RGBA8 Unorm`/`RGBA8 Unorm sRGB`; `80`/`81` →
+  `BGRA8 Unorm`/`BGRA8 Unorm sRGB`.
+
+These are CoreUI's **authoring-time** theme enums. They are not the on-disk
+CELM compression IDs of §3.4 nor the CSI colour-space IDs of §6.3 and must not
+be substituted for them. The attribute names for the unused rendition-key IDs
+in §6.2 were not found in any exported CoreUI global or SDK header.
