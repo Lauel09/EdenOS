@@ -112,12 +112,41 @@ facts); `PD-main` = `PureDarwin/PureDarwin` (repo licence `PUREDARWIN_LICENSE.tx
   `kextd`, shutdown fails with `WARNING: couldn't lock kext manager for reboot`.
   A separate old page records that shutdown did not work in the "Boot" flavour
   precisely because Boot did not run `kextd`. These are the only `kextd` notes
-  found; no `kmutil` use is documented anywhere in the cloned material.
+  documented there; the modern build replaces it with an offline kernel
+  collection, not with a running `kextd`.
   - Sources: `PD-web`, `src/archive/developers/Halting-the-system.md` and
     `src/archive/users/PureDarwinBoot.md`.
   - Licence: no per-file header; website repo has no licence file.
   - Applies to ravynOS: if we adopt a userland kext server we inherit a
     shutdown dependency; if we link kexts at boot time we avoid it.
+
+- **Fact (`kmutil`, two places).** Apple's XNU README as shipped in the
+  PureDarwin tree documents `kmutil create -a x86_64 -Z -n boot sys -B
+  BootKernelExtensions.kc -S SystemKernelExtensions.kc -k <kernel>
+  --elide-identifier com.apple.driver.AppleIntelTGLGraphicsFramebuffer`,
+  with the explicit note that that framebuffer driver "will not link against
+  the open source XNU kernel". For arm64 it nests `kmutil inspect` to gather
+  the driver list from the current collection and filters out
+  `SEPHiber` because it also will not link with the open-source kernel.
+  Booting a custom collection on a Mac uses `kmutil configure-boot -v <volume>
+  -c <kc>` and Recovery Mode, and only works on the first macOS volume. Separately,
+  PureDarwin's ext4 kext Makefile builds on an Intel Mac and installs to
+  `/Library/Extensions`, then runs `kmutil load -p /Library/Extensions/ext4.kext`;
+  its comment states plainly that **"kmutil refuses a kext without kmod_info"**
+  and that `KMOD_EXPLICIT_DECL` / libkmod's `_start`/`_stop` supply what IOKit
+  needs. This is the closest recorded material to "load a kext from a macOS
+  install": it is PureDarwin's *own* kext, built against the macOS SDK, and
+  the gate is a linkable `kmod_info` plus KPI compatibility.
+  - Sources: `PD-main`, `src/Kernel/xnu/README.md` (Apple XNU README, no
+    per-file licence header; the repo carries `APPLE_LICENSE.txt` and
+    `PUREDARWIN_LICENSE.txt`), `src/Kernel/Extensions/ext4/macos/Makefile`
+    (ext4 is PD 1.0 per `PD-web` `handbook/licensing.md`; the Makefile has no
+    separate header), https://github.com/PureDarwin/PureDarwin.
+  - Applies to ravynOS: when considering an Apple kext from a macOS install,
+    check for a valid `kmod_info` and for symbols that only exist in Apple's
+    closed kernel (the two drivers the README elides are exactly that class
+    of problem). `kmutil` is a host-side tool here, not something PureDarwin
+    runs in the guest.
 
 - **Fact (modern).** "Modern Darwin does not load kexts from disk at boot."
   The kernel and its boot-time kexts are linked ahead of time into a single
@@ -186,10 +215,14 @@ requirements recorded were: a minimal boot kext set, correct ownership/mode,
 recursive KPI/family dependency resolution (`kextlibs`/`kextfind`, concrete
 KPI versions such as `com.apple.kpi.iokit = 9.2.2`), an `Extensions.mkext`
 cache, and a working `kextd` for userland operations such as shutdown — with
-`kextd` explicitly identified as the cause of failed shutdown when absent. No
-note on `kmutil` was found. Current PureDarwin does not load kexts from disk at
-boot at all: it links them into a kernel collection, so none of the old
-runtime mechanisms are part of its current answer.
+`kextd` explicitly identified as the cause of failed shutdown when absent.
+`kmutil` does appear, but only as a host-side tool: `kmutil create`/`inspect`
+to assemble a collection (eliding Apple drivers that will not link against
+open-source XNU), `kmutil configure-boot` for a custom kernel on a Mac, and
+`kmutil load` in a Makefile for a PureDarwin kext built with the macOS SDK —
+which refuses a kext lacking `kmod_info`. Current PureDarwin does not load
+kexts from disk at boot at all: it links them into a kernel collection, so
+none of the old runtime mechanisms are part of its current answer.
 
 ### INFO_NEEDED (question 1)
 
@@ -197,7 +230,8 @@ runtime mechanisms are part of its current answer.
   directly from a macOS install (as opposed to a MacOSForge/ISO root) into a
   kernel collection, and with which KC tool version (sources tried: PD-web
   handbook and archive kext/versions/binary-driver pages, PD-main
-  `nix/lib/kc-kexts.nix`, kc-tools README and fileset.c, PD_Patches, PD-Code).`
+  `nix/lib/kc-kexts.nix`, kc-tools README and fileset.c, xnu README,
+  ext4 `macos/Makefile`, PD_Patches, PD-Code).`
 - `INFO_NEEDED: the exact KPI / OSBundleLibraries version set of a macOS
   10.15 (XNU 19.6.0) kext set and which of those KPI bundles ravynOS exports
   today (sources tried: PureDarwin material above; SDK/host side not in this
@@ -721,9 +755,13 @@ Intel-era kext would fail to load or attach in ravynOS. Every item below is an
    recursively, and flagged kexts whose helpers need userland frameworks.
    For Catalina-era kexts this is the earliest possible failure point and
    the cheapest to check host-side; it also tells us which `com.apple.kpi.*`
-   exports and family bundle IDs ravyn must provide. (Sources: `PD-web`
-   `KEXTs/kexts.md`, `.../Visualize KEXTs dependencies.md`. Licence: website
-   no file header.)
+   exports and family bundle IDs ravyn must provide. Add the `kmutil`-derived
+   checks: a valid `kmod_info`, and no undefined symbols that only Apple's
+   closed kernel supplies (the two drivers PureDarwin elides from its
+   collection are the example). (Sources: `PD-web` `KEXTs/kexts.md`,
+   `.../Visualize KEXTs dependencies.md` — website, no per-file licence;
+   `PD-main` XNU README and ext4 `macos/Makefile` — Apple XNU README and
+   PD 1.0 ext4.)
 
 4. **Make the loader→kernel handoff byte-faithful.** Use PureDarwin's
    observations as a checklist: both `Boot_Video` forms, `boot-args` and
