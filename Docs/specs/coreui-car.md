@@ -642,3 +642,28 @@ and 15; flag bit 3 and nibble semantics; `bitmapCount > 1`; TLV semantics for
 `0x3f6`, `0x3f8`, `0x3fa`, `0x3fb`, `0x3fe`; nested `DARG`/`XFTC`/`RTXT`
 layouts; the actool result (still requires Xcode). Sources tried are recorded
 per item above. No value was guessed to close a gap.
+
+### 6.8 CoreUI theme enums read from exported globals (host dlsym)
+
+[H7] Three exported CoreUI data globals were read in a host process with
+`dlsym` (names without the Mach-O leading underscore). Each is an array of
+`(uint32 ID, C string name, C string short name)` triples; no disassembly was
+used. Probe source and output are outside the repository under
+`re/probes/D0-cui-globals2.c`.
+
+- `gThemeDisplayGamuts`: `0` → `kCoreThemeDisplayGamutSRGB` / `sRGB`; `1` →
+  `kCoreThemeDisplayGamutP3` / `P3`.
+- `gThemeCompressionTypes`: `0` → `kCoreThemeCompressionTypeDefault` /
+  `Default - Automatic`; `1` → `None`; `2` → `Lossless`; `3` → `Lossy`;
+  `4` → `GPU - Best`; `5` → `GPU - Smallest`; `6` → `Blurred`; `7` →
+  `Compact`.
+- `gThemeTexturePixelFormats`: `0` → `invalid`; `1` → `A8 Unorm`; `10` →
+  `R8 Unorm`; `11` → `R8 Unorm sRGB`; `12` → `R8 Snorm`; `20` → `R16 Unorm`;
+  `25` → `R16 Float`; `30`/`31` → `RG8 Unorm`/`RG8 Unorm sRGB`; `55` →
+  `R32 Float`; `70`/`71` → `RGBA8 Unorm`/`RGBA8 Unorm sRGB`; `80`/`81` →
+  `BGRA8 Unorm`/`BGRA8 Unorm sRGB`.
+
+These are CoreUI's **authoring-time** theme enums. They are not the on-disk
+CELM compression IDs of §3.4 nor the CSI colour-space IDs of §6.3 and must not
+be substituted for them. The attribute names for the unused rendition-key IDs
+in §6.2 were not found in any exported CoreUI global or SDK header.
