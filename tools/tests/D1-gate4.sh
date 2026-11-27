@@ -75,8 +75,10 @@ trap - EXIT HUP INT TERM
 
 grep -a -q 'D1WIN-READY' "$OUT/serial.log" || {
     echo "D1-gate4: FAIL window probe never signalled READY"; exit 1; }
-grep -a -q 'title=Organize Library' "$OUT/serial.log" || {
-    echo "D1-gate4: FAIL nib window title missing"; exit 1; }
+TITLE=$(sed -n 's/^D1WIN instantiate=.* title=//p' tools/tests/D1-windowprobe.host.txt | head -1)
+[ -n "$TITLE" ] || { echo "D1-gate4: FAIL no host title fixture"; exit 1; }
+grep -a -q "title=$TITLE" "$OUT/serial.log" || {
+    echo "D1-gate4: FAIL nib window title missing (want $TITLE)"; exit 1; }
 python3 - "$OUT/before.ppm" "$OUT/after.ppm" <<'PY'
 import sys
 def read(p):
