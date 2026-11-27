@@ -1,0 +1,5 @@
+echo D6COLOR-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/D6-colorprobe; echo D6COLOR-RC=$?
+/usr/local/bin/D2-colorprobe; echo D2COLOR-RC=$?
+echo D6COLOR-DONE-$((6*47))
