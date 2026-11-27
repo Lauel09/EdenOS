@@ -12,9 +12,12 @@ the guest image at test time by D7-parity-gate.sh.
 
 All fixtures and outputs are 7-bit ASCII (the QEMU console is ISTRIP).
 """
-import os, sys, gzip, bz2, pathlib
+import os, sys, gzip, bz2, shutil
 
 fxdir, checkdir = sys.argv[1], sys.argv[2]
+# Idempotent: checks mutate fixtures (mkdir, ln, tee, ...), so start clean
+# every run or the host reference drifts from a fresh checkout.
+shutil.rmtree(fxdir, ignore_errors=True)
 os.makedirs(fxdir, exist_ok=True)
 os.makedirs(checkdir, exist_ok=True)
 
