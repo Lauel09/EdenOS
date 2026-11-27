@@ -228,6 +228,11 @@ tail       large      PASS  alpha|beta|gamma|alpha
 tail       lines2     PASS  gamma|alpha
 tail       missing    PASS  tail: nosuchfile: No such file or directory
 tail       zero       PASS  
+tar        empty      PASS  rc=0
+tar        missing    PASS  tar: Error opening archive: Failed to open 'nosuchfile'|rc=1
+tar        one        PASS  txt
+tar        three      PASS  txt|empty|lines
+tar        tree       PASS  sub/|sub/a.txt|sub/b.txt|sub/deep/|sub/deep/c.txt
 tee        append     PASS  def
 tee        bad        PASS  tee: no/such/dir/f: No such file or directory|x
 tee        basic      PASS  abc

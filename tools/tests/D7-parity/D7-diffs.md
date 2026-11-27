@@ -9,7 +9,6 @@ no unrecorded differences remain. Categories:
 - **FORMAT** - presentation difference in a tool outside the lane list.
 
 | Check | Category | Host | Guest | Reason |
-|---|---|---|---|---|
 | find:byname | ENV | `0,'sub/deep/c.txt\|sub/b.txt\|sub/a.txt'` | `0,'sub/a.txt\|sub/b.txt\|sub/deep/c.txt'` | guest HFS+ readdir order differs from host APFS order |
 | find:files | ENV | `0,'sub/deep/c.txt\|sub/b.txt\|sub/a.txt'` | `0,'sub/a.txt\|sub/b.txt\|sub/deep/c.txt'` | guest HFS+ readdir order differs from host APFS order |
 | find:maxdepth | ENV | `0,'sub\|sub/deep\|sub/b.txt\|sub/a.txt'` | `0,'sub\|sub/a.txt\|sub/b.txt\|sub/deep'` | guest HFS+ readdir order differs from host APFS order |
