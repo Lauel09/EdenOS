@@ -108,8 +108,19 @@ bool ACPIPlatformExpert::init(OSDictionary *properties) {
     OSString *name = (OSString *)getProperty("InterruptControllerName");
     if (name == 0) name = OSString::withCStringNoCopy("io-apic@0");
     _interruptControllerName = OSSymbol::withString(name);
-    
+
+    _acpiTables = OSDictionary::withCapacity(8);
+    if (!_acpiTables) return false;
+
     return true;
+}
+
+void ACPIPlatformExpert::free(void) {
+    if (_acpiTables) {
+        _acpiTables->release();
+        _acpiTables = NULL;
+    }
+    super::free();
 }
 
 IOService *
@@ -223,6 +234,46 @@ bool ACPIPlatformExpert::start(IOService *provider) {
     return true;
 }
 
+/* ACPI 2.0 §5.2.3: the checksum byte of every system description table makes
+ * the sum of all bytes in the table zero.  Cache only checksum-valid tables:
+ * getACPITableData() is the public accessor (SDK IOACPIPlatformExpert.h) and
+ * must not hand a leaf kext corrupt firmware data. */
+bool ACPIPlatformExpert::cacheACPITable(const char *name,
+                                        const void *bytes, UInt32 length)
+{
+    if (!_acpiTables || !name || !bytes || length < sizeof(struct XSDT))
+        return false;
+
+    const UInt8 *p = (const UInt8 *)bytes;
+    UInt8 sum = 0;
+    for (UInt32 i = 0; i < length; ++i)
+        sum = (UInt8)(sum + p[i]);
+
+    char key[5] = {0};
+    memcpy(key, name, 4);
+    if (sum != 0) {
+        PE_Log("table %s has invalid checksum %02x", key, sum);
+        return false;
+    }
+    if (_acpiTables->getObject(key)) {
+        PE_Log("duplicate table %s (instance 1+ not cached)", key);
+        return true;
+    }
+
+    OSString *k = OSString::withCString(key);
+    OSData *d = OSData::withBytes(bytes, length);
+    if (!k || !d) {
+        if (k) k->release();
+        if (d) d->release();
+        return false;
+    }
+    _acpiTables->setObject(k, d);
+    PE_Log("D6PLATCACHE %s len=%d csum=%d", key, length, sum);
+    k->release();
+    d->release();
+    return true;
+}
+
 bool
 ACPIPlatformExpert::parseACPI(IOService *provider) {
     IORegistryEntry *entry = IORegistryEntry::fromPath("/ACPI", gIODTPlane);
@@ -302,6 +353,9 @@ ACPIPlatformExpert::parseACPI(IOService *provider) {
         char name[5] = {0};
         memcpy(name, p->signature, 4);
 
+        if (p->length >= sizeof(struct XSDT) && p->length <= 1024)
+            cacheACPITable(name, p, p->length);
+
         if (!strcmp(name, "APIC"))
             parseAPIC(p, this);
         else if (!strcmp(name, "MCFG"))
@@ -323,6 +377,16 @@ bool ACPIPlatformExpert::configure(IOService *provider) {
     if (!super::configure(provider)) return false;
 
     parseACPI(this);
+
+    // Boot-time check that the tables Apple leaf kexts request through
+    // IOACPIPlatformDevice::getACPITableData() are reachable.  The expected
+    // signatures come from the ACPI specification's reserved table IDs.
+    static const char *requiredTables[] = { "FACP", "APIC", "MCFG" };
+    for (unsigned i = 0; i < sizeof(requiredTables)/sizeof(requiredTables[0]); ++i) {
+        const OSData *d = getACPITableData(requiredTables[i], 0);
+        PE_Log("D6PLATGET %s %s len=%d", requiredTables[i],
+               d ? "ok" : "missing", d ? (int)d->getLength() : 0);
+    }
     return true;
 }
 
@@ -586,10 +650,14 @@ IOReturn ACPIPlatformExpert::evaluateObject(IOACPIPlatformDevice *device,
 const OSData *ACPIPlatformExpert::getACPITableData(const char *tableName,
                                                    UInt32 tableInstance)
 {
-    kprintf("STUB 3\n");
-    (void)tableName;
-    (void)tableInstance;
-    return NULL;
+    /* SDK: IOACPIPlatformExpert.h declares this pure virtual; Apple's
+     * implementation returns the raw bytes of the named ACPI table. */
+    if (!tableName || tableInstance != 0 || !_acpiTables)
+        return NULL;
+
+    char key[5] = {0};
+    strncpy(key, tableName, sizeof(key) - 1);
+    return OSDynamicCast(OSData, _acpiTables->getObject(key));
 }
 
 IOReturn ACPIPlatformExpert::registerAddressSpaceHandler(IOACPIPlatformDevice *device,
