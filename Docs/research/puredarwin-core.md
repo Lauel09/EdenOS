@@ -205,4 +205,166 @@ runtime mechanisms are part of its current answer.
   today (sources tried: PureDarwin material above; SDK/host side not in this
   lane's scope).`
 
+## 2. Platform layer
+
+### 2.1 What PureDarwin uses instead of Apple's closed platform kexts
+
+- **Fact.** The closed `AppleACPIPlatform.kext` is the Apple platform expert for
+  Intel machines; under the Apple Binary Driver License it is binary-only. Its
+  described jobs: hardware abstraction ("driver for the logic board"), creates
+  the root node of the I/O Registry, handles kernel flags such as `cpus=1`,
+  registers interrupts, scans devices and drives the text console (XNU calls
+  this layer `pexpert`). The project recorded that it assumes Apple-style ACPI
+  tables (DSDT/SSDT) and became stricter over time; on non-Apple hardware this
+  could make multi-core machines crash unless `cpus=1` was passed, and caused
+  unpredictable power management. `platform=ACPI` selects a platform expert
+  matching `IONameMatch` "ACPI"; the alternative `AppleI386GenericPlatform`
+  was open source but only working up to Darwin 8.
+  - Source: `PD-web`, `src/archive/developers/Platform-Expert.md`.
+  - Licence: no per-file header; website repo has no licence file.
+  - Applies to ravynOS: this is a direct explanation of why we cannot simply
+    drop in Apple's platform expert — the ACPI assumptions are baked into it.
+
+- **Fact.** An earlier community attempt paired `ClockRTC` with
+  `Apple8259PIC-6`, `AppleI386GenericPlatform-5` and `AppleI386PCI-6`; it was
+  "not a full ACPI platform kext" and likely only worked on QEMU. `AppleI386GenericPlatform`
+  itself is APSL 2.0 source.
+  - Sources: `PD-web`, `src/archive/news/Generic platform kext for PureDarwin.md`;
+    `AppleI386GenericPlatform`, `README.md`, `AppleI386PlatformExpert.cpp`,
+    `AppleI386CPU.cpp`, https://github.com/PureDarwin/AppleI386GenericPlatform.
+  - Licence: website doc as above; `AppleI386GenericPlatform` APSL 2.0
+    (per-file header and `APPLE_LICENSE`).
+  - Applies to ravynOS: ravyn's own `Kernel/Extensions/IOACPIFamily` descends
+    from this lineage (its `ACPICPU.cpp` header credits William Kent's 2017
+    PureDarwin modification), so we share ancestry rather than needing to
+    import anything.
+
+- **Fact.** The current replacement is `PDACPIPlatform.kext`, an open-source
+  platform expert "alternative to Apple's proprietary `AppleACPIPlatform.kext`",
+  built on Intel's ACPICA. It initialises ACPICA
+  (`AcpiInitializeTables(NULL, 0, FALSE)`, `AcpiLoadTables`,
+  `AcpiEnableSubsystem`, `AcpiInitializeObjects`), catalogues ACPI tables,
+  derives `system-type` from the FADT `PreferredProfile`, fetches PCI data,
+  reads boot args `acpi_layer`/`acpi_level`, and performs S5 shutdown by
+  evaluating `_S5` and writing the FADT `Pm1aControlBlock` (and `Pm1b` if
+  present). It supplies an `IOACPIPlatformDevice`-based API (object
+  validation/evaluation, address-space handlers, device power state, wake
+  enable), a PCI root bridge, CPU nubs and CPU/power objects.
+  - Source: `PDACPIPlatform`, `PDACPIPlatform/PDACPIPlatformExpert.cpp`,
+    `.h`, `AcpiOsLayer.cpp`, `fadt_locator.cpp`, `PDACPICPU.cpp`,
+    `PDACPICPUInterruptController.cpp`, `PDACPIPCIRootBridge.cpp`,
+    https://github.com/PureDarwin/PDACPIPlatform.
+  - Licence: PD 1.0 per-file header (`@PUREDARWIN_LICENSE_HEADER_START@`);
+    bundled ACPICA under `PDACPIPlatform/ACPICA_LICENSE`.
+  - Applies to ravynOS: the class shape is already close to ours (see 2.3),
+    but FADT-driven power and ACPICA table handling are more complete there
+    than in our tree.
+
+- **Fact.** No `AppleSMC` or `AppleIntelCPUPowerManagement` kext appears in
+  PureDarwin's kext list or extension sources; pure ACPI power management and a
+  userland `pdpowerd` are used instead. `PDACPIRTC` exists as an `IORTC`
+  subclass, but its `Info.plist` has empty `IOKitPersonalities` and empty
+  `OSBundleLibraries`, and no RTC kext appears in the boot collection list.
+  `AppleAPIC.kext` and its 8259 PIC variant are separate source kexts in the
+  boot list; the source is described as "a modified version of AppleAPIC to
+  support the 8259 PIC".
+  - Sources: `PD-main`, `nix/lib/kc-kexts.nix`, `nix/lib/kexts.nix`,
+    `src/Userspace/pdpowerd`; `PDACPIPlatform`, `PDACPIRTC/Info.plist`;
+    `PureDarwin/AppleAPIC` (repo description; Apple-derived source).
+  - Licence: `PD-main` PD 1.0; `PDACPIPlatform` PD 1.0; `AppleAPIC` is
+    Apple-derived source (repo has no explicit licence file; per-file headers
+    were not opened).
+  - Applies to ravynOS: SMC and Apple's CPU power-management kext are not
+    prerequisites in this design; RTC and interrupt controller can be small
+    separate kexts. The incomplete `PDACPIRTC` is a reminder to verify that a
+    kext actually has a matching personality before relying on it.
+
+### 2.2 SMP bring-up and the CPU path
+
+- **Fact.** In the current PureDarwin XNU, Apple's `AppleACPICPU` calls
+  `ml_processor_register()` **twice per CPU**: once with `start == false` to
+  register, then after topology sorting once with `start == true` to boot with
+  the assigned CPU number. `ml_processor_register` sorts topology once with
+  `cpu_topology_sort(num_registered)`, then per CPU allocates per-CPU
+  structures, calls `cpu_topology_start_cpu()` and, when the last registered
+  CPU number is reached, calls `ml_cpu_init_completed()` after asserting
+  `max_cpus_initialized == MAX_CPUS_SET`. CPUs can be withheld either by XNU
+  (`cpu_topology_start_cpu` refusing to call `processor_boot`) or by EFI
+  populating an ACPI flag that makes `AppleACPICPU` skip registration
+  (Apple support note 101870, `nvram SMTDisable=%01`). `cpus=` may leave more
+  registrations than `max_cpus`.
+  - Source: `PD-main`, `src/Kernel/xnu/osfmk/i386/machine_routines.c` around
+    `ml_processor_register` (comments and function),
+    https://github.com/PureDarwin/PureDarwin.
+  - Licence: repo-level PD 1.0 / Apple-derived XNU; only documented behaviour
+    was extracted.
+  - Applies to ravynOS: this is the modern two-phase contract. Our tree uses
+    the older path below.
+
+- **Fact.** PureDarwin's own `PDACPICPU` (an `IOCPU` subclass) walks MADT CPU
+  nubs via `createCPUNubs()` (declared as "walk MADT and enumerate the CPU
+  devices/objects available"), reads `processor-lapic` / `processor-id`
+  properties and calls `ml_processor_register(..., false, false)`. Its source
+  itself records uncertainty about when a CPU is actually booted
+  ("so when the hell do i 'boot' the CPU? when do i 'start' the CPU?").
+  `PDACPICPUInterruptController` subclasses `IOCPUInterruptController`; the
+  external `IOCPU.h` header in the repo declares the pure-virtual
+  `initCPU`, `quiesceCPU`, `startCPU`, `haltCPU`, `getCPUName` contract and the
+  CPU state enum (`kIOCPUStateUnregistered` … `kIOCPUStateRunning`).
+  - Sources: `PDACPIPlatform`, `PDACPIPlatform/PDACPICPU.cpp`, `.h`,
+    `PDACPICPUInterruptController.cpp`, `.h`,
+    `PDACPIPlatformExpert.h`, `ExternalHeaders/IOKit/IOCPU.h`.
+  - Licence: PD 1.0 per-file headers.
+  - Applies to ravynOS: worth adopting as a *problem statement* — enumerate
+    from MADT, then make the start path explicit. Do not copy this kext: its
+    own comments say the start half is unresolved.
+
+- **Fact (ravyn side, read for comparison).** Our
+  `Kernel/Extensions/IOACPIFamily/` already has `ACPIPlatformExpert : IOPlatformExpert`,
+  `IOACPIPlatformDevice : IOPlatformDevice`, `ACPICPU : IOCPU`,
+  `ACPICPUInterruptController : IOCPUInterruptController`, `ACPIPCIBridge : IOPCIBridge`,
+  `ACPIRTC : IORTC` (CMOS RTC) and `EFINVRAM : IOService`; the `Info.plist`
+  matches `IONameMatch` "ACPI", "processor", "rtc" and "nvram" with
+  `OSBundleLibraries` `com.apple.kpi.iokit 7.0`, `libkern 8.0.0`,
+  `private 8.0.0`. Our `util.cpp` parses MADT records
+  including x2APIC (type 9). But `ACPICPU::startCPU()` is an explicit stub
+  returning `KERN_FAILURE`, `parseFADT()` is declared but noted "not
+  implemented yet" (S5 writes a fixed QEMU q35 PM1a port 0x604), and the i386
+  kernel's `IOCPU.cpp` calls `ml_init_max_cpus(numSources)` with
+  `machine_info.max_cpus = MIN(max_cpus, max_ncpus)` in
+  `osfmk/i386/machine_routines.c`.
+  - Sources (ravynOS, cited for comparison only):
+    `Kernel/Extensions/IOACPIFamily/ACPICPU.cpp`,
+    `ACPIPlatformExpert.cpp`, `util.cpp`, `Info.plist`;
+    `Kernel/xnu/iokit/Kernel/IOCPU.cpp`;
+    `Kernel/xnu/osfmk/i386/machine_routines.c`.
+  - Licence: ravynOS tree; `ACPICPU.cpp` header is APSL 2.0 with a 2017
+    PureDarwin modification notice.
+  - Applies to ravynOS: the class surface is already Apple/PureDarwin-shaped,
+    so the missing pieces are behavioural (AP start, FADT, topology completion),
+    not structural. That is a much smaller change than adopting an architecture.
+
+### 2.3 Answer to question 2 (comparison)
+
+PureDarwin replaces the closed platform layer with source kexts:
+`PDACPIPlatform` (+ ACPICA) for `IOPlatformExpert`/`IOACPIPlatformDevice` and
+ACPI power, `PDACPICPU`/`PDACPICPUInterruptController` for CPU objects and CPU
+interrupts, `AppleAPIC` for the interrupt controller, a `PDACPIRTC` skeleton
+for RTC, and no SMC or `AppleIntelCPUPowerManagement` at all. Its kernel uses
+the two-call `ml_processor_register` topology contract. ravynOS already has the
+same family of classes in `Kernel/Extensions/IOACPIFamily/`, plus `AppleAPIC`,
+and already reads MADT including x2APIC; the differences are that our CPU start
+is a stub, our FADT parsing is unimplemented (fixed-port S5), and our kernel
+still uses `ml_init_max_cpus`. The PureDarwin platform kexts are WIP and their
+licence is PD 1.0 / ACPICA, so they are useful as a specification of the roles,
+not as code to import.
+
+### INFO_NEEDED (question 2)
+
+- `INFO_NEEDED: exact XNU version whose ml_processor_register two-phase contract
+  PureDarwin implements, and whether that contract is present in our
+  19.6.0-derived source under another name (sources tried: PD-main i386
+  machine_routines.c, ravyn Kernel/xnu/iokit/Kernel/IOCPU.cpp and
+  osfmk/i386/machine_routines.c).`
+
 <!-- SECTION-MARKER -->
