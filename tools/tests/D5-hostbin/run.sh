@@ -3,10 +3,12 @@
 #
 #   tools/tests/D5-hostbin/run.sh [n]
 #
-# Builds 27 probes on the host with Apple's SDK, stages the binaries unchanged
-# into the guest, boots once, and diffs the guest output against the committed
-# host output PER PROBE (per check, never by totals).  Prints PASS only when
-# every probe matches and the AppKit window is visible in the framebuffer.
+# Builds every probe in manifest.txt on the host with Apple's SDK, stages the
+# binaries unchanged into the guest, boots once, and diffs the guest output
+# against the committed host output PER PROBE (per check, never by totals).
+# Strict verdict: PASS only when every probe matches and the AppKit window is
+# visible in the framebuffer.  ../D5-milestone-gate.sh reports the lane's
+# >=25-binary threshold while printing every FAIL from this gate verbatim.
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
@@ -32,7 +34,7 @@ sh "$HERE/stage.sh" || exit 2
         case "$name" in ''|\#*|d5_appkit) continue ;; esac
         echo "/usr/local/bin/$name"
     done < "$HERE/manifest.txt"
-    # Stretch: the five unmodified host /usr/bin tools.  Prefix each result
+    # Stretch: the unmodified host /usr/bin tools from usrbin.txt.  Prefix each result
     # with a D5P: tag so the same per-probe diff covers them.
     echo 'echo abc > /private/tmp/d5-usrfile'
     echo 'echo "D5P:usr_basename:$(/usr/local/bin/basename /a/b.txt)"'
