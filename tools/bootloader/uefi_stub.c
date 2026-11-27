@@ -389,8 +389,33 @@ static UINT8 uart_inb(UINT16 port)
     return v;
 }
 
+/* Is there a 16550 at COM1?  Laptops have none, and an unclaimed port may
+ * never report THR-empty: then every character waits out the full spin
+ * below (minutes per line on the first bare-metal boot, 2026-11-27).  Same
+ * scratch-register test as Apple xnu pexpert/i386/pe_serial.c
+ * legacy_uart_probe(); a port that times out once is treated as absent. */
+#define COM1_SCR      (COM1 + 7)
+static int gUartPresent = 0;
+
+static int uart_probe(void)
+{
+    uart_outb(COM1_SCR, 0x5a);
+    if (uart_inb(COM1_SCR) != 0x5a) {
+        return 0;
+    }
+    uart_outb(COM1_SCR, 0xa5);
+    if (uart_inb(COM1_SCR) != 0xa5) {
+        return 0;
+    }
+    return 1;
+}
+
 static void uart_init(void)
 {
+    gUartPresent = uart_probe();
+    if (!gUartPresent) {
+        return;
+    }
     uart_outb(COM1 + 1, 0x00);   /* no interrupts               */
     uart_outb(COM1 + 3, 0x80);   /* DLAB on                     */
     uart_outb(COM1 + 0, 0x01);   /* divisor 1 => 115200 baud    */
@@ -403,8 +428,15 @@ static void uart_init(void)
 static void uart_putc(char c)
 {
     int spin = 200000;
+    if (!gUartPresent) {
+        return;
+    }
     while ((uart_inb(COM1_LSR) & LSR_THR_EMPTY) == 0 && --spin)
         ;
+    if (spin == 0) {
+        gUartPresent = 0;        /* never drains: stop paying the timeout */
+        return;
+    }
     uart_outb(COM1, (UINT8)c);
 }
 
@@ -3142,7 +3174,9 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
     /* From here on the UART is driven directly, so these lines appear even
      * when the firmware installs no Serial I/O protocol. */
     say("ravynOS UEFI loader\n");
-    if (gSerial) {
+    if (!gUartPresent) {
+        loader_log(LOG_INFO, "console: no COM1 UART (scratch probe failed); ConOut only");
+    } else if (gSerial) {
         loader_log(LOG_INFO, "console: COM1 115200 8N1 (EFI Serial I/O present; "
                    "ConOut is the same terminal)");
     } else {
