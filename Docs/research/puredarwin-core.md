@@ -367,4 +367,162 @@ not as code to import.
   machine_routines.c, ravyn Kernel/xnu/iokit/Kernel/IOCPU.cpp and
   osfmk/i386/machine_routines.c).`
 
+## 3. Boot loader to kernel handoff
+
+### 3.1 PureDarwin `xnu-loader` facts
+
+`xnu-loader` is a GNU-EFI UEFI application (`BOOTX64.EFI`) that reads the
+kernel Mach-O or a `kc-tools` kernel collection from the ESP, builds the
+`boot_args` structure XNU's `pstart` expects, exits boot services, copies
+segments to their physical addresses and jumps to the kernel entry via a
+64→32-bit mode switch. Its licence is BSD 3-Clause (`LICENSE`, Vali0004, 2026).
+
+- **`boot_args` / `Boot_Video`.** The x86 struct is revision 1 / version 2;
+  revision 1 adds `KC_hdrs_addr`. It carries both an old `Boot_VideoV1`
+  (six 32-bit fields, `v_baseAddr` first, read at `boot_args+1048`) and a new
+  `Boot_Video` (`v_display, v_rowBytes, v_width, v_height, v_depth, v_rotate,
+  reserved[3], reserved[6]`, then a 64-bit `v_baseAddr`). The loader sets
+  `Revision=1`, `Version=2`, `efiMode=64`, flags `kBootArgsFlagBlackBg |
+  kBootArgsFlagLoginUI`, `MemoryMap*`, `PhysicalMemorySize`,
+  `deviceTreeP/Length`, `kaddr`, `ksize`, `kslide`, `csrActiveConfig=0`,
+  `FSBFrequency=100000000` ("Ivy Bridge-E (Mac Pro 6,1) uses 100 MHz BCLK;
+  XNU's `tsc_init` reads this from boot_args if the DT is unavailable") and PCI
+  config base/bus range from ACPI MCFG (allocation structure at +44, base at
+  +44, segment at +52, start bus at +54, end bus at +55). `KC_hdrs_vaddr` is
+  set to 0. The arm64 struct has a 64-bit `Boot_Video` with the same six fields
+  in a different order (base first), and the kernel wants `v_display == 0`.
+  - Sources: `xnu-loader`, `include/boot.h`, `src/boot.c` (BSD 3-Clause).
+  - Applies to ravynOS: our `boot_args` is 4096 bytes with `Revision=0`, no
+    `KC_hdrs_vaddr`, and `__reserved4[710]`; we set `FSBFrequency=100000000`
+    too. The width/first-field difference between `Boot_Video` and
+    `Boot_VideoV1` is a ABI trap — see the gap noted in 3.3.
+
+- **GOP framebuffer.** The loader keeps the firmware's current GOP mode when
+  it is linear (RGBX/BGRX) and only searches for the highest-resolution linear
+  mode when the current mode is BltOnly/bitmask. No GOP (headless firmware, no
+  display, UGA-only board) is *not* an error: `v_display` is left zero and the
+  boot continues on the serial console (`serial=3`). Only protocol/mode errors
+  after a GOP is found are fatal. It fills both `Video` and `VideoV1`, and
+  warns when a framebuffer above 4 GiB is truncated into `VideoV1.v_baseAddr`.
+  - Sources: `xnu-loader`, `src/boot.c` (`boot_probe_video`, `boot_fill_video`);
+    `PD-web`, `src/handbook/images/boot-chain.md` (no per-file licence).
+  - Applies to ravynOS: our loader walks all GOP handles (OVMF's first is often
+    the console splitter with `PixelBltOnly` and base 0), sets `v_depth=32`,
+    `v_rowBytes = pitch*4` and fills **only** `Video`, leaving `VideoV1` zero.
+    That is a concrete difference from PureDarwin worth probing.
+
+- **Device tree.** A flattened device tree is built in low memory with a
+  `chosen` node carrying `name`, `boot-args`, `nvram-total-size = 0x2000`,
+  explicit `boot-uuid` / `apfs-preboot-uuid` (else IOKitBSDInit publishes
+  `boot-uuid-media` after verifying the volume), `root-matching`,
+  `associated-volume-group`, `boot-objects-path`,
+  `boot-file = "\EFI\BOOT\kernel"`, `boot-device-path`, `boot-file-path`,
+  `boot-kernelcache-adler32`, a 64-byte `random-seed`, `booter-name = "boot.efi"`
+  (9 bytes), `booter-build-info`, `machine-signature`, `IOScreenLockState`,
+  `IOFDEUserMatched`, a `memory-map` child with an empty static TrustCache,
+  and TSC/config-table/runtime-services/kernel-compatibility/efi/cpus/arm-io/pci
+  nodes. The root node's `compatible` is `"ACPI"`; the PCI node is
+  `"pci-host-ecam-generic"`. On arm64 the TSC estimate is written as
+  `timebase-frequency` on `cpu@0`.
+  - Source: `xnu-loader`, `src/devtree.c` (BSD 3-Clause).
+  - Applies to ravynOS: our loader writes a much smaller tree — root
+    `compatible = "ACPI"`, `/chosen` with only `random-seed`, `memory-map` with
+    `Driver-<hex>` entries for staged kexts and `RAMDisk`, `efi`, `platform`
+    with `FSBFrequency`, and `ACPI` with `RSDP`. There is no `boot-args`,
+    `boot-uuid`, `boot-kernelcache-adler32`, config-table or `booter-name`
+    property. PureDarwin's tree verifies root identity in the loader; ours
+    leaves that to the kernel/userspace.
+
+- **Memory map and the jump.** `boot_args.MemoryMap*` is a low-memory copy of
+  the final EFI map, taken after `ExitBootServices` with retries and IRQ
+  masking; the loader warns if XNU's 128-descriptor limit is exceeded. The
+  runtime-services VA pack is placed at `0x3200000` and `ksize` is inflated so
+  XNU's `physfree = kaddr + ksize` covers it; a VA cursor passing the NKPT edge
+  `0x3E800000` is fatal. `kaddr` is staged high, then the image is copied to
+  `0x100000 + kslide` after exiting boot services — XNU's `i386_vm_init`
+  derives `vm_kernel_slide = kaddr - 0x100000` and panics "inconsistent slide"
+  otherwise. The boot-info block sits at `0x2800000` (boot_args, EFI tables,
+  device tree, TrustCache, memory map), with a guard page and a fatal check if
+  the kernel overruns it. The x86 jump loads a runtime-built GDT, enters a
+  32-bit compatibility segment, then jumps to the kernel; arm64 configures
+  `HCR_EL2.RW=1` at EL2 and `ERET`s into EL1 with interrupts masked.
+  - Sources: `xnu-loader`, `include/common.h`, `src/boot.c`, `src/main.c`,
+    `src/jump.S`, `src/lowmem.c` (BSD 3-Clause).
+  - Applies to ravynOS: we deliberately stay in 64-bit long mode with the
+    firmware identity map alive (`tools/bootloader/xnu_handoff.S` cites
+    `osfmk/x86_64/start.s`: "When entering from UEFI (i.e. ravynOS) we are
+    already in 64bit long mode"); the old 32-bit trampoline caused a #GP at
+    kernel entry + 0x39. So the jump contract is genuinely different, not a
+    missing feature.
+
+- **Kext list.** There is no kext list in `boot_args`. A kernel collection is a
+  Mach-O `MH_FILESET` (`MH_DYLIB_IN_CACHE` flag `0x80000000`); `kc-builder`
+  converts the kernel header in place and appends `LC_FILESET_ENTRY` and
+  `LC_DYLD_CHAINED_FIXUPS`. The loader detects that flag and uses
+  `kernel_collection_slide()` instead of a plain KASLR reloc pass. The only
+  kext-related DT datum is `boot-kernelcache-adler32`.
+  - Sources: `xnu-loader`, `include/macho.h`, `src/main.c`; `kc-tools`,
+    `src/fileset.c` (both BSD 3-Clause).
+  - Applies to ravynOS: our loader stages up to 64 kexts from
+    `\System\Library\Extensions` into the boot-data window as
+    `_BooterKextFileInfo` blobs (24-byte header: info dict, executable, bundle
+    path physical/length pairs) and publishes them as `Driver-<hex>` entries in
+    the device tree `memory-map`. `tools/bootloader/README.md` marks this as
+    TODO Step D, but `uefi_stub.c` implements it; the README is stale. This
+    older Apple-style staged-kext path is *closer* to loading unmodified Apple
+    kexts than PureDarwin's source-only KC path.
+
+- **Real-hardware issues recorded in the loader.** (a) GNU-EFI 4.x declares
+  `CopyMem`/`SetMem` as `EFIAPI` (Win64 ABI) while the loader is compiled SysV;
+  direct calls silently do nothing, so the loader overrides both with bytewise
+  wrappers. (b) On some boards the firmware stack lies inside the kernel copy
+  destination; a `pd_call_on_stack` helper moves to a stack we own and the
+  copy is verified after the stores. (c) `ExitBootServices` needs a fresh map
+  key and can be retried with IRQs masked; its teardown can leave the UART
+  non-transmitting, so `serial_reinit()` is called afterwards, and post-EBS
+  tracing uses raw port I/O because ConOut is gone. (d) `boot-args.txt` must be
+  written under its long file name; an mtools-written `BOOT-A~1.TXT` makes the
+  loader fall back to defaults silently.
+  - Sources: `xnu-loader`, `include/common.h`, `include/serial.h`, `src/main.c`,
+    `src/boot.c`; `PD-web`, `src/handbook/images/boot-chain.md`
+    (licences as above).
+  - Applies to ravynOS: (a) and (c) are already mirrored in our loader
+    (`gSerial`, no console writes across EBS, final fresh `GetMemoryMap`,
+    retry), and (b) is mirrored by our high boot stack. We do not currently
+    fill `VideoV1` and do not expose a long-name `boot-args.txt` equivalent
+    (ours reads `\boot-args`).
+
+- **No UART.** With no serial port the handbook warns that a graphics-mode
+  `v_display` disables the kernel's framebuffer text console and you get no
+  output at all; `disable_serial_output` needs `debug=0x8`. For machines with
+  no serial, the kernel paints progress bars on the framebuffer, and `gopconsole=1`
+  / `serial_video_mirror=1` control console routing. The loader itself treats
+  "no GOP" as headless-and-fine.
+  - Sources: `PD-web`, `src/handbook/images/boot-chain.md`,
+    `src/handbook/debugging.md`, `src/handbook/images/hardware.md`.
+  - Applies to ravynOS: our loader suppresses `serial=3` unless firmware
+    actually installed EFI Serial I/O (`gSerial`), because XNU's
+    `pe_serial.c` finds no UART on a laptop and printf would go nowhere. We
+    also stop mirroring to ConOut immediately before `ExitBootServices` —
+    otherwise OVMF has pending console work and EBS never returns. This is a
+    real-hardware/laptop lesson PureDarwin documents in the same shape.
+
+### 3.2 Answer to question 3
+
+PureDarwin's loader passes a revision-1 `boot_args` with both `Boot_Video`
+forms, a rich flattened device tree, a low-memory EFI map, inflates `ksize`
+for the runtime VA pack, and jumps through a 64→32 mode switch. It carries no
+kext list: kexts are inside the `MH_FILESET` kernel collection. A missing GOP
+or UART is explicitly a supported configuration. ravyn's loader already does
+most of the equivalent plumbing but with a revision-0 `boot_args`, a much
+smaller device tree, an Apple-style staged-kext mechanism instead of a fileset,
+and a 64-bit handoff dictated by our XNU variant.
+
+### INFO_NEEDED (question 3)
+
+- `INFO_NEEDED: which Boot_Video form our XNU 19.6.0-derived pstart actually
+  reads (VideoV1 at +1048 or the extended Video), given our loader fills only
+  Video (sources tried: xnu-loader include/boot.h and src/boot.c,
+  tools/bootloader/uefi_stub.c fill_video_from_gop).`
+
 <!-- SECTION-MARKER -->
