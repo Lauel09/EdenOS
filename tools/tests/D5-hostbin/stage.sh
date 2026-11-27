@@ -45,7 +45,7 @@ fi
 # only (their bytes are never committed).  Every one has an x86_64 slice and
 # is audit-clean against the guest sysroot.  Drop stale copies from earlier
 # runs (e.g. wc, whose x86_64 slice needs the absent libxo.dylib) first.
-for old in basename dirname printf wc tr head cut sed rev true false; do
+for old in basename dirname printf wc tr head cut sed rev true false sort uniq fold paste; do
     rm -f "$SYSROOT/usr/local/bin/$old"
 done
 while read -r tag hbin expected cmd; do
