@@ -30,6 +30,9 @@ SYSROOT_TREES = (
     "usr/share/i18n",
     "System/Library/Colors",
     "System/Library/Frameworks",
+    # D4/S10: SkyLight is staged from PrivateFrameworks at its Apple install
+    # path; the Frameworks fallback copy is deliberately not staged.
+    "System/Library/PrivateFrameworks",
     "System/Library/LaunchDaemons",
     "private/etc",
 )
