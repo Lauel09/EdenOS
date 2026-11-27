@@ -75,8 +75,26 @@ __used static const char rcsid[] =
 #define COMPAT_MODE(func, mode) 1
 #endif
 
-static int dflag, eval, fflag, iflag, Pflag, vflag, Wflag, stdin_ok;
+static int dflag, eval, fflag, iflag, Iflag, Pflag, vflag, Wflag, xflag, stdin_ok;
 static uid_t uid;
+
+/* Apple rm(1): -I asks once for >3 files or a recursive removal.
+ * Prompt text taken from a host probe (macOS 26.0). */
+static int
+ok_to_remove(int argc, char **argv, int rflag)
+{
+	int c;
+
+	if (rflag)
+		printf("recursively remove %s? ", *argv);
+	else if (argc > 3)
+		printf("remove %d files? ", argc);
+	else
+		return (1);
+	fflush(stdout);
+	c = getchar();
+	return (c == 'y' || c == 'Y');
+}
 
 int	check __P((char *, char *, struct stat *));
 int checkdir __P((char *));
@@ -119,12 +137,15 @@ main(argc, argv)
 		if (argc == 2) {
 			rm_file(&argv[1]);
 			exit(eval);
-		} else 
+		} else if (argc == 3 && strcmp(argv[1], "--") == 0) {
+			rm_file(&argv[2]);
+			exit(eval);
+		} else
 			usage();
 	}
 
 	Pflag = rflag = 0;
-	while ((ch = getopt(argc, argv, "dfiPRrvW")) != -1)
+	while ((ch = getopt(argc, argv, "dfiIxPRrvW")) != -1)
 		switch(ch) {
 		case 'd':
 			dflag = 1;
@@ -136,6 +157,13 @@ main(argc, argv)
 		case 'i':
 			fflag = 0;
 			iflag = 1;
+			break;
+		case 'I':
+			Iflag = 1;
+			fflag = 0;
+			break;
+		case 'x':
+			xflag = 1;
 			break;
 		case 'P':
 			Pflag = 1;
@@ -163,6 +191,9 @@ main(argc, argv)
 	}
 
 	checkdot(argv);
+
+	if (Iflag && !ok_to_remove(argc, argv, rflag))
+		return (0);
 
 	if (*argv) {
 		stdin_ok = isatty(STDIN_FILENO);
@@ -199,6 +230,8 @@ rm_tree(argv)
 #define	SKIPPED	1
 
 	flags = FTS_PHYSICAL;
+	if (xflag)
+		flags |= FTS_XDEV;	/* Apple -x: do not cross mount points */
 	if (!needstat)
 		flags |= FTS_NOSTAT;
 	if (Wflag)
@@ -591,7 +624,7 @@ usage()
 {
 
 	(void)fprintf(stderr, "%s\n%s\n",
-	    "usage: rm [-f | -i] [-dPRrvW] file ...",
-	    "       unlink file");
+	    "usage: rm [-f | -i] [-dIPRrvWx] file ...",
+	    "       unlink [--] file");
 	exit(EX_USAGE);
 }

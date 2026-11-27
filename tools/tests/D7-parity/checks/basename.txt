@@ -1,0 +1,5 @@
+plain	basename /a/b/c.txt
+suffix	basename /a/b/c.txt .txt
+root	basename /
+trailing	basename /a/b/
+none	basename

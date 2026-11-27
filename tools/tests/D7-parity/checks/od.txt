@@ -1,0 +1,5 @@
+hex	od -An -tx1 txt
+char	od -c txt
+uint	od -An -tu1 long
+missing	od nosuchfile
+stdin	printf 'abc' | od -An -tx1

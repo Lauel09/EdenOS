@@ -1,0 +1,5 @@
+plain	xxd txt
+limit	xxd -l 4 txt
+plainhex	xxd -p txt
+missing	xxd nosuchfile
+stdin	printf 'abc' | xxd -p

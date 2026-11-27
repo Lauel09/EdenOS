@@ -1,0 +1,5 @@
+field1	awk '{print $1}' txt
+arith	awk 'BEGIN{print 6*7}'
+fieldtab	awk -F '	' '{print $2}' tabbed
+sum	awk '{s+=$1}END{print s}' nums
+concat	awk 'BEGIN{print "a" "b"}'

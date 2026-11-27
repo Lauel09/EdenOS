@@ -1,0 +1,5 @@
+badopt	whoami -Z
+extra	whoami extra
+help	whoami --help
+empty	whoami < empty
+env	USER=nobody whoami

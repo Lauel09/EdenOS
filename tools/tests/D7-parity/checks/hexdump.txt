@@ -1,0 +1,5 @@
+plain	hexdump txt
+canon	hexdump -C txt
+limit	hexdump -n 4 txt
+missing	hexdump nosuchfile
+stdin	printf 'abc' | hexdump

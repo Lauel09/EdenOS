@@ -1,0 +1,5 @@
+symlink	ln -sf txt l1; ls -l l1 | sed "s/.* -> //"
+dangling	ln -sf nosuchfile l2; ls -l l2 | sed "s/.* -> //"
+hard	ln -f txt l3; cat l3
+noargs	ln
+both	ln -sf txt l4; ln -sf txt l4; ls -l l4 | sed "s/.* -> //"

@@ -1,0 +1,5 @@
+nomatch	pkill -f nosuchproc_xyz; echo rc=$?
+badopt	pgrep -Z
+nomatch2	pgrep -f nosuchproc_xyz; echo rc=$?
+selfno	pgrep -f $$; echo rc=$?
+badregex	pgrep "["; echo rc=$?

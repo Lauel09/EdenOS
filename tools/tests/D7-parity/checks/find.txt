@@ -1,0 +1,5 @@
+files	find sub -type f
+byname	find sub -name '*.txt'
+maxdepth	find sub -maxdepth 1
+dirs	find sub -type d
+none	find sub -name nomatch

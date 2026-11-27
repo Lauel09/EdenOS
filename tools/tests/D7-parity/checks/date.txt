@@ -1,0 +1,5 @@
+epoch	date -r 0 -u '+%Y-%m-%d %H:%M:%S'
+seconds	date -r 1234567890 -u '+%s'
+weekday	date -r 0 -u '+%a %b %d'
+yearday	date -r 0 -u '+%j'
+badeval	date -r notanumber

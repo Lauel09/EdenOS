@@ -1,0 +1,5 @@
+field2	cut -d '	' -f2 tabbed
+chars	cut -c1-3 txt
+default	cut -f2 tabbed
+comma	printf 'a,b,c\n' | cut -d, -f2
+nofield	cut -d, -f2 txt

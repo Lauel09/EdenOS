@@ -49,17 +49,35 @@ signum(const char *name)
 	return (-1);
 }
 
+/* Apple /bin/kill -l prints the signal NAME for each numeric argument.
+ * The standalone /bin/kill already does this (BSD/bin/kill/kill.c); the
+ * shell builtin shim must too. */
+static const char *
+signame(int num)
+{
+	size_t i;
+
+	for (i = 0; i < sizeof(sigmap) / sizeof(sigmap[0]); i++) {
+		if (sigmap[i].num == num)
+			return (sigmap[i].name);
+	}
+	return (NULL);
+}
+
 int
 killcmd(int argc, char **argv)
 {
 	int numsig = SIGTERM;
 	int errors = 0;
-	int ch;
+	int ch, list = 0;
 	pid_t pid;
 	char *ep;
 
-	while ((ch = getopt(argc, argv, "s:")) != -1) {
+	while ((ch = getopt(argc, argv, "ls:")) != -1) {
 		switch (ch) {
+		case 'l':
+			list = 1;
+			break;
 		case 's':
 			numsig = signum(optarg);
 			if (numsig < 0)
@@ -72,6 +90,27 @@ killcmd(int argc, char **argv)
 	}
 	argc -= optind;
 	argv += optind;
+
+	if (list) {
+		for (; *argv != NULL; argv++) {
+			const char *name;
+			long n = strtol(*argv, &ep, 10);
+
+			if (**argv == '\0' || *ep != '\0' || n <= 0 ||
+			    (name = signame((int)n)) == NULL) {
+				fprintf(stderr,
+				    "kill: %s: invalid signal specification\n",
+				    *argv);
+				errors = 1;
+				continue;
+			}
+			/* sh runs builtins in a subshell that exits via _exit();
+			 * stdio must be flushed here or the name is lost. */
+			printf("%s\n", name);
+			fflush(stdout);
+		}
+		return (errors ? 2 : 0);
+	}
 
 	if (argc == 0) {
 		fprintf(stderr, "usage: kill [-s signal] pid ...\n");

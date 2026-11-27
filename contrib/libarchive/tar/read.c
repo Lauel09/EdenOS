@@ -256,19 +256,12 @@ read_archive(struct bsdtar *bsdtar, char mode, struct archive *writer)
 			&passphrase_callback);
 	if (r != ARCHIVE_OK)
 		lafe_errc(1, 0, "%s", archive_error_string(a));
-#ifdef __APPLE__
-	if (bsdtar->filename == NULL || *bsdtar->filename == '\0' ||
-	    strcmp(bsdtar->filename, "-") == 0)
-		bsdtar->fd = STDIN_FILENO;
-	else
-		bsdtar->fd = open(bsdtar->filename, O_RDONLY);
-	if (bsdtar->fd < 0)
-		lafe_errc(1, errno, "%s: %m", bsdtar->filename);
-	if (archive_read_open_fd(a, bsdtar->fd, bsdtar->bytes_per_block))
-#else /* !__APPLE__ */
+	/* Apple's shipping tar uses archive_read_open_filename() here: a
+	 * missing input gives "Error opening archive: Failed to open 'X'".
+	 * The old __APPLE__ open() branch produced "%s: %m" instead.  Host
+	 * probe: tools/tests/D7-parity/D7.host.txt (tar:missing). */
 	if (archive_read_open_filename(a, bsdtar->filename,
 					bsdtar->bytes_per_block))
-#endif /* __APPLE__ */
 		lafe_errc(1, 0, "Error opening archive: %s",
 		    archive_error_string(a));
 

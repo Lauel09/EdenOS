@@ -1,0 +1,5 @@
+touch	touch tt1; echo rc=$?
+timestamp	touch -t 202001010000 tt2; stat -f %Sm -t %Y tt2
+reference	touch -r txt tt3; stat -f %z tt3
+missing	touch no/such/dir/f
+noargs	touch

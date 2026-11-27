@@ -82,7 +82,7 @@ main(int argc, char **argv)
 
 	(void)setlocale(LC_ALL, "");
 
-	while ((c = getopt(argc,argv,"amnprsv")) != -1) {
+	while ((c = getopt(argc,argv,"amnoprsv")) != -1) {
 		switch (c) {
 		case 'a':
 			print_mask |= PRINT_ALL;
@@ -97,6 +97,10 @@ main(int argc, char **argv)
 			break;
 		case 'n':
 			print_mask |= PRINT_NODENAME;
+			break;
+		case 'o':
+			/* Apple: -o is a synonym for -s, for compatibility. */
+			print_mask |= PRINT_SYSNAME;
 			break;
 		case 'p':
 			print_mask |= PRINT_MACHINE_ARCH;
@@ -201,6 +205,6 @@ main(int argc, char **argv)
 static void
 usage(void)
 {
-	fprintf(stderr, "usage: uname [-amnprsv]\n");
+	fprintf(stderr, "usage: uname [-amnoprsv]\n");
 	exit(EXIT_FAILURE);
 }

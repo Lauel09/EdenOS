@@ -1,0 +1,306 @@
+D7P:awk:field1:0:hello
+D7P:awk:arith:0:42
+D7P:awk:fieldtab:0:b|2
+D7P:awk:sum:0:47
+D7P:awk:concat:0:ab
+D7P:basename:plain:0:c.txt
+D7P:basename:suffix:0:c
+D7P:basename:root:0:/
+D7P:basename:trailing:0:b
+D7P:basename:none:1:usage: basename string [suffix]|       basename [-a] [-s suffix] string [...]
+D7P:cat:def:0:hello ravyn world
+D7P:cat:numbered:0:     1	hello ravyn world
+D7P:cat:empty:0:
+D7P:cat:missing:1:cat: nosuchfile: No such file or directory
+D7P:cat:stdin:0:hello ravyn world
+D7P:chmod:mode755:0:755
+D7P:chmod:mode600:0:600
+D7P:chmod:plusx:0:755
+D7P:chmod:minusx:0:644
+D7P:chmod:badmode:1:chmod: Invalid file mode: 999
+D7P:comm:common:0:a|		b|	c
+D7P:comm:one:0:a
+D7P:comm:two:0:b
+D7P:comm:three:0:b
+D7P:comm:missing:1:comm: nosuch1: No such file or directory
+D7P:cut:field2:0:b|2
+D7P:cut:chars:0:hel
+D7P:cut:default:0:b|2
+D7P:cut:comma:0:b
+D7P:cut:nofield:0:hello ravyn world
+D7P:date:epoch:0:1970-01-01 00:00:00
+D7P:date:seconds:0:1234567890
+D7P:date:weekday:0:Thu Jan 01
+D7P:date:yearday:0:001
+D7P:date:badeval:1:usage: date [-jnRu] [-I[date|hours|minutes|seconds|ns]] [-f input_fmt]|            [ -z output_zone ] [-r filename|seconds] [-v[+|-]val[y|m|w|d|H|M|S]]|            [[[[mm]dd]HH]MM[[cc]yy][.SS] | new_date] [+output_fmt]
+D7P:date2:iso:0:19700101
+D7P:date2:time:0:00:00:00
+D7P:date2:month:0:January
+D7P:date2:year:0:1970
+D7P:date2:hours:0:01
+D7P:dirname:plain:0:/a/b
+D7P:dirname:one:0:/
+D7P:dirname:root:0:/
+D7P:dirname:trailing:0:/a
+D7P:dirname:none:1:usage: dirname string [...]
+D7P:echo:plain:0:hello
+D7P:echo:nonewline:0:helloEND
+D7P:echo:empty:0:|END
+D7P:echo:quoted:0:a b c
+D7P:echo:dollar:0:$HOME
+D7P:env:set:0:bar
+D7P:env:unset:0:rc=1
+D7P:env:two:0:1 2
+D7P:env:path:0:/usr/bin:/bin
+D7P:env:badopt:1:env: illegal option -- Z|usage: env [-0iv] [-C workdir] [-P utilpath] [-S string]|           [-u name] [name=value ...] [utility [argument ...]]
+D7P:expr:add:0:3
+D7P:expr:mul:0:42
+D7P:expr:div:0:3
+D7P:expr:match:0:1
+D7P:expr:length:2:expr: syntax error
+D7P:expr2:sub:0:7
+D7P:expr2:mod:0:1
+D7P:expr2:compare:0:1
+D7P:expr2:index:2:expr: syntax error
+D7P:expr2:quote:0:3
+D7P:false:plain:0:1
+D7P:false:args:0:1
+D7P:false:or:0:yes
+D7P:false:not:0:0
+D7P:false:and:0:done
+D7P:find:files:0:sub/deep/c.txt|sub/b.txt|sub/a.txt
+D7P:find:byname:0:sub/deep/c.txt|sub/b.txt|sub/a.txt
+D7P:find:maxdepth:0:sub|sub/deep|sub/b.txt|sub/a.txt
+D7P:find:dirs:0:sub|sub/deep
+D7P:find:none:0:
+D7P:fold:width:0:hello| ravy|n wor|ld
+D7P:fold:space:0:hello| |ravyn| |world
+D7P:fold:nums:0:10|2|31|4
+D7P:fold:missing:1:fold: nosuchfile: No such file or directory
+D7P:fold:stdin:0:ab|cd|ef
+D7P:grep:basic:0:hello ravyn world
+D7P:grep:count:0:2
+D7P:grep:ignore:0:hello ravyn world
+D7P:grep:lineno:0:2:beta
+D7P:grep:nomatch:0:rc=1
+D7P:gzip:decomp:0:hello ravyn world
+D7P:gzip:check:0:rc=0
+D7P:gzip:list:0:  compressed uncompressed  ratio uncompressed_name|          38           18 -99.9% txt
+D7P:gzip:roundtrip:0:hello ravyn world
+D7P:gzip:missing:1:gzip: can't stat: nosuchfile.gz (nosuchfile.gz.gz): No such file or directory
+D7P:gzip2:bunzip:0:hello ravyn world
+D7P:gzip2:bzcat:0:hello ravyn world
+D7P:gzip2:bzt:0:rc=0
+D7P:gzip2:bzround:0:hello ravyn world
+D7P:gzip2:bzmissing:1:bzip2: Can't open input file nosuchfile.bz2: No such file or directory.
+D7P:head:lines2:0:alpha|beta
+D7P:head:bytes5:0:hello
+D7P:head:zero:1:head: illegal line count -- 0
+D7P:head:large:0:alpha|beta|gamma|alpha
+D7P:head:missing:1:head: nosuchfile: No such file or directory
+D7P:hexdump:plain:0:0000000 6568 6c6c 206f 6172 7976 206e 6f77 6c72|0000010 0a64                                   |0000012
+D7P:hexdump:canon:0:00000000  68 65 6c 6c 6f 20 72 61  76 79 6e 20 77 6f 72 6c  |hello ravyn worl||00000010  64 0a                                             |d.||00000012
+D7P:hexdump:limit:0:0000000 6568 6c6c                              |0000004
+D7P:hexdump:missing:1:hexdump: nosuchfile: No such file or directory
+D7P:hexdump:stdin:0:0000000 6261 0063                              |0000003
+D7P:id:userroot:0:0
+D7P:id:grouproot:0:0
+D7P:id:nouser:1:id: nosuchuser_xyz: no such user
+D7P:id:badopt:1:id: illegal option -- Z|usage: id [user]|       id -A|       id -F [user]|       id -G [-n] [user]||       id -P [user]|       id -g [-nr] [user]|       id -p [user]|       id -u [-nr] [user]
+D7P:id:unumber:0:501
+D7P:join:basic:0:1 a x|2 b y
+D7P:join:field:0:1 a x|2 b y
+D7P:join:missing:1:join: nosuch1: No such file or directory
+D7P:join:nosort:0:2 b y
+D7P:join:empty:0:
+D7P:kill:sig9:0:KILL
+D7P:kill:sig15:0:TERM
+D7P:kill:sig1:0:HUP
+D7P:kill:badsig:1:<PROBE>: line 22: kill: 999: invalid signal specification
+D7P:kill:noargs:0:KILL|TERM
+D7P:ln:symlink:0:txt
+D7P:ln:dangling:0:nosuchfile
+D7P:ln:hard:0:hello ravyn world
+D7P:ln:noargs:1:usage: ln [-s [-F] | -L | -P] [-f | -i] [-hnv] source_file [target_file]|       ln [-s [-F] | -L | -P] [-f | -i] [-hnv] source_file ... target_dir
+D7P:ln:both:0:txt
+D7P:md5:file:0:MD5 (txt) = a9d04999f50a887deafb3768a67d705d
+D7P:md5:quiet:0:a9d04999f50a887deafb3768a67d705d
+D7P:md5:string:0:900150983cd24fb0d6963f7d28e17f72
+D7P:md5:reverse:0:a9d04999f50a887deafb3768a67d705d txt
+D7P:md5:missing:1:md5: nosuchfile: No such file or directory
+D7P:mkdir:simple:0:rc=0
+D7P:mkdir:nested:0:rc=0
+D7P:mkdir:exists:1:mkdir: m1: File exists
+D7P:mkdir:mode:0:700
+D7P:mkdir:noargs:64:usage: mkdir [-pv] [-m mode] directory_name ...
+D7P:mkfifo:make:0:rc=0
+D7P:mkfifo:type:0:Fifo File
+D7P:mkfifo:exists:1:mkfifo: f1: File exists
+D7P:mkfifo:mode:0:600
+D7P:mkfifo:noargs:1:usage: mkfifo [-m mode] fifo_name ...
+D7P:nl:file:0:     1	hello ravyn world
+D7P:nl:all:0:     1	alpha|     2	beta|     3	gamma|     4	alpha
+D7P:nl:nonempty:0:      	alpha|      	beta|      	gamma|      	alpha
+D7P:nl:blank:0:     1	a|     2	|     3	b
+D7P:nl:missing:1:nl: nosuchfile: No such file or directory
+D7P:od:hex:0:           68  65  6c  6c  6f  20  72  61  76  79  6e  20  77  6f  72  6c|           64  0a                                                        
+D7P:od:char:0:0000000    h   e   l   l   o       r   a   v   y   n       w   o   r   l|0000020    d  \n                                                        |0000022
+D7P:od:uint:0:           97  98  99 100 101 102 103 104 105 106 107 108 109 110 111 112|          113 114 115 116 117 118 119 120 121 122  48  49  50  51  52  53|           54  55  56  57  10                                            
+D7P:od:missing:1:od: nosuchfile: No such file or directory
+D7P:od:stdin:0:           61  62  63                                                    
+D7P:paste:two:0:a	c|b	d
+D7P:paste:comma:0:a,c|b,d
+D7P:paste:serial:0:a	b
+D7P:paste:dash:0:a	b
+D7P:paste:missing:1:paste: nosuchfile: No such file or directory
+D7P:pkill:nomatch:0:rc=1
+D7P:pkill:badopt:2:pgrep: illegal option -- Z|usage: pgrep [-Lfilnoqvx] [-d delim] [-F pidfile] [-G gid]|             [-P ppid] [-U uid] [-g pgrp] [-t tty] [-u euid]|             pattern ...
+D7P:pkill:nomatch2:0:rc=1
+D7P:pkill:selfno:0:rc=1
+D7P:pkill:badregex:0:pgrep: Cannot compile regular expression `[' (brackets ([ ]) not balanced)|rc=2
+D7P:printf:fmt:0:hi|42
+D7P:printf:pad:0:00042
+D7P:printf:hex:0:ff
+D7P:printf:two:0:a b
+D7P:printf:repeat:0:abc
+D7P:ps:badopt:1:ps: illegal option -- Z|usage: ps [-AaCcEefhjlMmrSTvwXx] [-O fmt | -o fmt] [-G gid[,gid...]]|          [-g grp[,grp...]] [-u [uid,uid...]]|          [-p pid[,pid...]] [-t tty[,tty...]] [-U user[,user...]]|       ps [-L]
+D7P:ps:badfmt:1:ps: nosuchcolumn: keyword not found|ps: no valid keywords; valid keywords:|%cpu %mem acflag acflg args blocked comm command cpu cputime etime f flags gid|group inblk inblock jobc ktrace ktracep lim login logname lstart majflt minflt|msgrcv msgsnd ni nice nivcsw nsignals nsigs nswap nvcsw nwchan oublk oublock|p_ru paddr pagein pcpu pending pgid pid pmem ppid pri prsna pstime putime re|rgid rgroup rss ruid ruser sess sig sigmask sl start stat state stime svgid|svuid tdev time tpgid tsess tsiz tt tty ucomm uid upr user usrpri utime vsize|vsz wchan wq wqb wql wqr xstat
+D7P:ps:nopid:1:ps: process id too large: 999999
+D7P:ps:help:1:ps: illegal option -- -|usage: ps [-AaCcEefhjlMmrSTvwXx] [-O fmt | -o fmt] [-G gid[,gid...]]|          [-g grp[,grp...]] [-u [uid,uid...]]|          [-p pid[,pid...]] [-t tty[,tty...]] [-U user[,user...]]|       ps [-L]
+D7P:ps:pid1:0:/sbin/launchd
+D7P:pwd:here:0:<FX>
+D7P:pwd:physical:0:<FX>
+D7P:pwd:sub:0:<FX>/sub
+D7P:pwd:logical:1:<PROBE>: line 22: cd: link: Not a directory
+D7P:pwd:badopt:1:<PROBE>: line 22: pwd: -Z: invalid option|pwd: usage: pwd [-LP]
+D7P:rev:file:0:dlrow nyvar olleh
+D7P:rev:two:0:cba|fed
+D7P:rev:lines:0:ahpla|ateb|ammag|ahpla
+D7P:rev:missing:1:rev: nosuchfile: No such file or directory
+D7P:rev:one:0:a
+D7P:rm:force:0:rc=0
+D7P:rm:noargs:64:usage: rm [-f | -i] [-dIPRrvWx] file ...|       unlink [--] file
+D7P:rm:recursive:0:rc=0
+D7P:rm:badopt:64:rm: illegal option -- Z|usage: rm [-f | -i] [-dIPRrvWx] file ...|       unlink [--] file
+D7P:rm:dir:1:rm: sub: is a directory
+D7P:sed:subst:0:hello RA world
+D7P:sed:first:0:alpha
+D7P:sed:delete:0:beta|gamma|alpha
+D7P:sed:last:0:alpha
+D7P:sed:multi:0:Alpha|BetA|gAmma|Alpha
+D7P:sh:echo:0:hi
+D7P:sh:arith:0:42
+D7P:sh:exit:7:
+D7P:sh:dollar0:0:sh
+D7P:sh:badcmd:127:sh: nosuchcmd_xyz: command not found
+D7P:shasum:sha1:0:5b9a74c2559a3db4090dd11f3437501b44ad48a5  txt
+D7P:shasum:sha256:0:037e509d8e970a02ecf7ec9cf62e896c309047aba601b996d7bd617a5379d6f0  txt
+D7P:shasum:sha512:0:edcc08065d21412fcfd20a027ac3ad7a9ecd0aa8fc8ce5dfd81d640291260989e53b7a17736e0e967e5ac6f34133b79cbd5047ea4374049a90e54b2ba0446f24  txt
+D7P:shasum:binary:0:5b9a74c2559a3db4090dd11f3437501b44ad48a5 *txt
+D7P:shasum:missing:1:shasum: nosuchfile: No such file or directory
+D7P:sort:plain:0:alpha|alpha|beta|gamma
+D7P:sort:unique:0:alpha|beta|gamma
+D7P:sort:reverse:0:4|31|2|10
+D7P:sort:numeric:0:2|4|10|31
+D7P:sort:missing:2:sort: No such file or directory
+D7P:split:lines:0:s1_aa|s1_ab
+D7P:split:bytes:0:       5 s2_aa|       5 s2_ab|       5 s2_ac|       3 s2_ad|      18 total
+D7P:split:bad:64:split: 0: line count is too small
+D7P:split:missing:66:split: nosuchfile: No such file or directory
+D7P:split:count:0:       1 s4_aa
+D7P:stat:size:0:18
+D7P:stat:name:0:txt
+D7P:stat:mode:0:644
+D7P:stat:type:0:Regular File
+D7P:stat:missing:1:stat: nosuchfile: stat: No such file or directory
+D7P:strings:text:0:hello ravyn world
+D7P:strings:minlen:0:hello ravyn world
+D7P:strings:long:0:abcdefghijklmnopqrstuvwxyz0123456789
+D7P:strings:missing:1:error: /Library/Developer/CommandLineTools/usr/bin/strings: can't open file: nosuchfile (No such file or directory)
+D7P:strings:stdin:0:
+D7P:sysctl:ostype:0:Darwin
+D7P:sysctl:badname:1:sysctl: unknown oid 'nosuch.name.xyz'
+D7P:sysctl:badnameN:1:sysctl: unknown oid 'nosuch.name.xyz'
+D7P:sysctl:hostname:0:Siddharths-Mac-mini.local
+D7P:sysctl:maxproc:0:4000
+D7P:tail:lines2:0:gamma|alpha
+D7P:tail:bytes5:0:orld
+D7P:tail:zero:0:
+D7P:tail:large:0:alpha|beta|gamma|alpha
+D7P:tail:missing:1:tail: nosuchfile: No such file or directory
+D7P:tar:one:0:txt
+D7P:tar:tree:0:sub/|sub/a.txt|sub/b.txt|sub/deep/|sub/deep/c.txt
+D7P:tar:three:0:txt|empty|lines
+D7P:tar:empty:0:rc=0
+D7P:tar:missing:0:tar: Error opening archive: Failed to open 'nosuchfile'|rc=1
+D7P:tee:basic:0:abc
+D7P:tee:append:0:def
+D7P:tee:result:0:abc|def
+D7P:tee:twice:0:x
+D7P:tee:bad:1:tee: no/such/dir/f: No such file or directory|x
+D7P:tee2:touch:0:rc=0
+D7P:tee2:timestamp:0:2020
+D7P:tee2:reference:0:0
+D7P:tee2:missing:1:touch: no/such/dir/f: No such file or directory
+D7P:tee2:noargs:1:usage: touch [-A [-][[hh]mm]SS] [-achm] [-r file] [-t [[CC]YY]MMDDhhmm[.SS]]|       [-d YYYY-MM-DDThh:mm:SS[.frac][tz]] file ...
+D7P:test:eq:0:0
+D7P:test:empty:0:0
+D7P:test:nonempty:0:0
+D7P:test:strings:0:1
+D7P:test:file:0:0
+D7P:tr:upper:0:ABC
+D7P:tr:squeeze:0:ab
+D7P:tr:map:0:xyz
+D7P:tr:delete:0:ac
+D7P:tr:combo:0:BC
+D7P:true:plain:0:0
+D7P:true:args:0:0
+D7P:true:or:0:done
+D7P:true:not:0:1
+D7P:true:and:0:yes
+D7P:uname:sys:0:Darwin
+D7P:uname:machine:0:arm64
+D7P:uname:version:0:25.0.0
+D7P:uname:node:0:Siddharths-Mac-mini.local
+D7P:uname:badopt:1:uname: illegal option -- z|usage: uname [-amnoprsv]
+D7P:uniq:plain:0:alpha|beta|gamma
+D7P:uniq:count:0:   2 alpha|   1 beta|   1 gamma
+D7P:uniq:dup:0:alpha
+D7P:uniq:unique:0:beta|gamma
+D7P:uniq:missing:1:uniq: nosuchfile: No such file or directory
+D7P:wc:lines:0:       4 lines
+D7P:wc:bytes:0:      18 txt
+D7P:wc:words:0:       3 txt
+D7P:wc:stdin:0:       4
+D7P:wc:missing:1:wc: nosuchfile: open: No such file or directory
+D7P:wc2:linec:0:       4 lines|       4 nums|       8 total
+D7P:wc2:all:0:       1       3      18 txt
+D7P:wc2:zerobyte:0:       0 empty
+D7P:wc2:dash:1:wc: -: open: No such file or directory
+D7P:wc2:badopt:1:wc: illegal option -- Z|usage: wc [-Lclmw] [file ...]
+D7P:which:sh:0:/bin/sh
+D7P:which:ls:0:/bin/ls
+D7P:which:none:0:rc=1
+D7P:which:all:0:/bin/sh
+D7P:which:noargs:1:usage: which [-as] program ...
+D7P:whoami:badopt:1:whoami: illegal option -- Z|usage: whoami
+D7P:whoami:extra:1:usage: whoami
+D7P:whoami:help:1:whoami: illegal option -- -|usage: whoami
+D7P:whoami:empty:0:ariya
+D7P:whoami:env:0:ariya
+D7P:xargs:plain:0:a b
+D7P:xargs:n1:0:a|b|c
+D7P:xargs:empty:0:
+D7P:xargs:replace:0:[a]
+D7P:xargs:noinput:0:
+D7P:xxd:plain:0:00000000: 6865 6c6c 6f20 7261 7679 6e20 776f 726c  hello ravyn worl|00000010: 640a                                     d.
+D7P:xxd:limit:0:00000000: 6865 6c6c                                hell
+D7P:xxd:plainhex:0:68656c6c6f20726176796e20776f726c640a
+D7P:xxd:missing:2:xxd: nosuchfile: No such file or directory
+D7P:xxd:stdin:0:616263
+D7P:zsh:echo:0:hi
+D7P:zsh:arith:0:42
+D7P:zsh:exit:7:
+D7P:zsh:dollar0:0:zsh
+D7P:zsh:badcmd:127:zsh:1: command not found: nosuchcmd_xyz
+D7PDONE

@@ -1,0 +1,5 @@
+basic	printf 'abc\n' | tee t1
+append	printf 'def\n' | tee -a t1
+result	cat t1
+twice	printf 'x\n' | tee t2 t3
+bad	printf 'x\n' | tee no/such/dir/f
