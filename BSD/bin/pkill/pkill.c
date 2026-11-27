@@ -32,7 +32,9 @@ static const char *progname;
 static void
 usage(void)
 {
-	fprintf(stderr, "usage: %s [-flx] [-signal] pattern\n", progname);
+	fprintf(stderr, "usage: %s [-Lfilnoqvx] [-d delim] [-F pidfile] [-G gid]\n"
+	    "             [-P ppid] [-U uid] [-g pgrp] [-t tty] [-u euid]\n"
+	    "             pattern ...\n", progname);
 	exit(2);
 }
 
@@ -109,6 +111,7 @@ main(int argc, char **argv)
 						p = a + strlen(a);
 						break;
 					}
+					warnx("illegal option -- %c", *p);
 					usage();
 				}
 			}
@@ -126,7 +129,8 @@ main(int argc, char **argv)
 		if (e != 0) {
 			char eb[256];
 			regerror(e, &re, eb, sizeof(eb));
-			warnx("invalid pattern: %s", eb);
+			warnx("Cannot compile regular expression `%s' (%s)",
+			    pattern, eb);
 			return (2);
 		}
 		have_re = 1;
@@ -201,6 +205,7 @@ main(int argc, char **argv)
 	if (have_re)
 		regfree(&re);
 	free(pids);
-	rc = (strcmp(progname, "pgrep") == 0 && found == 0) ? 1 : 0;
+	/* Apple pgrep AND pkill return 1 when nothing matched. */
+	rc = (found == 0) ? 1 : 0;
 	return (rc);
 }
