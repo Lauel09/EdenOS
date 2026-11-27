@@ -8,7 +8,7 @@ Clean-room spec: interoperability facts only (Indian Copyright Act s52(1)(ab)). 
 - [I] After subtracting the 153 names ravyn declares in `Frameworks/SkyLight/SkyLight.h`, **1214** distinct symbols remain. Symbols already specified in `Docs/specs/skylight-abi-audit.md`, `skylight-missing-1.md` (25), `skylight-slps-1.md` and `sls-statusbar-required-space.md` were removed. The remaining symbols were ranked by (number of importing frameworks, total import references, name); this reproduces the s9 rank order exactly for ranks 1–14 (AppKit+HIToolbox) and 15+ (CoreGraphics).
 - [I] The 40 symbols below are the first 40 of that ranking not already specified. All 40 are imported by CoreGraphics except the first (AppKit); each has one import reference in this host's images.
 
-Evidence key: **I** = import listing, **R** = REA native-API boundary / instruction observation, **P** = host probe result, **NM** = exported-symbol listing. Sizes are bytes; `x`/`w`/`d`/`s` are the observed general/32-bit/FP/single register classes. A REA `void` model means no return value was recovered by the decompiler; where a host probe observed a value in the 8-byte return register, that observation is published instead and the mismatch is stated.
+Evidence key: **I** = import listing, **R** = REA native-API boundary / instruction observation, **P** = host probe result, **NM** = exported-symbol listing, **I2** = sprint-11 leg-2 REA instruction-level register-use observation (§5). Sizes are bytes; `x`/`w`/`d`/`s` are the observed general/32-bit/FP/single register classes. A REA `void` model means no return value was recovered by the decompiler; where a host probe observed a value in the 8-byte return register, that observation is published instead and the mismatch is stated.
 
 ## 2. The 40 symbols
 
@@ -69,7 +69,66 @@ shape uncertainties, not as behaviour facts.
 
 ## 4. Open facts (not determinable from the sources used)
 
-- INFO_NEEDED: exact argument types of `SLDisplayAddressForPosition`, `SLDisplayCreateImageForRect`, `SLDisplayMirrorsDisplay`, `SLDisplayIOServicePort`, `SLDisplayBestModeForParameters` and `SLDisplayBestModeForParametersAndRefreshRate` (sources tried: no SDK header or OSS caller; REA models differ from the shapes that produced the observed host values; a wrong shape risks a display-state change).
+- **Settled in §5 (leg 2):** argument register shapes for `SLDisplayAddressForPosition`, `SLDisplayCreateImageForRect`, `SLDisplayMirrorsDisplay`, `SLDisplayIOServicePort` and the three `SLDisplayBestMode*` entries, by instruction-level register use. The semantic meaning of the constants they supply is still not named (no SDK header or OSS caller); a wrong call shape risks a display-state change, so no state-changing call was attempted.
 - **Settled for five rows by register use:** REA instruction-level observation shows an explicit write to the first return register before return in `SLDisplayAddressForPosition`, `SLDisplayBaseAddress`, `SLDisplayCopyDisplayMode`, `SLDisplayCreateImage` and `SLDisplayGammaTableCapacity`; they do return values (the host probes above observed them) despite the decompiler's `void` type. `SLDisplayIsInMirrorSet` is a tail call to `SLSDisplayStatusQuery` with selector 7 and returns that query's result. These are register-use facts, not a description of Apple's control flow.
-- INFO_NEEDED: whether the remaining REA `void` rows (24, 25, 28, 36, 37, 39, 40) return a value by a mechanism other than the observed register (sources tried: REA high-function types, instruction-level observation of the five rows above, host probes).
-- INFO_NEEDED: semantics of the 7-argument selector at `0x186e0f6f4` versus the entry point at `0x186e0f6e8` (sources tried: REA boundaries and `nm` addresses).
+- INFO_NEEDED: whether the remaining REA `void` rows (24, 28, 36, 37, 39, 40) return a value by a mechanism other than the observed register (sources tried: REA high-function types, instruction-level observation of the settled rows, host probes).
+- **Settled in §5 (leg 2):** `0x186e0f6f4` and `0x186e0f6e8` are two function entry points to one shared implementation at `0x186e0ec44`, not two dispatch selectors; each supplies different defaults before branching there.
+
+## 5. s11 leg-2 register-use follow-ups (REA instruction-level)
+
+Clean-room note: these are facts-only observations of register use and call
+sequences from the shared-cache-extracted SkyLight dylib (SHA-256
+`bc039ae29aad6c54de6682a135691035d7f8ea498957a9e7ee21ab85ab35549f`), re-opened
+in REA Ghidra 12.2 in leg 2. No pseudocode, translated disassembly or Apple
+control-flow description is published. Host probe values are those already
+recorded in §2/§3. Each fact is an observed register write or forwarded
+argument, not an inferred semantic name.
+
+- [I2][R] **Row 10, `SLDisplayAddressForPosition`** (`0x186e0e774`): the single
+  argument is a **32-bit integer in `w0`**; it is copied to `x20` and stored into
+  a stack structure passed to a logging call. No floating-point/point argument
+  is read. The return path loads `x0` from a global pointer and returns it, so
+  the observable result is an **8-byte pointer**, not the decompiler's `void`.
+  The earlier probe that passed a `CGPoint` by value left `w0` unset, which
+  explains its run-varying 64-bit result: that probe's `w0` held the low bits
+  of the point's first double, not a scalar. `AddressForPosition2`, which
+  passes a scalar in `w0`, is the shape consistent with the body.
+- [I2][R][P] **Row 25, `SLDisplayCreateImageForRect`** (`0x186e0e9e0`): a thin
+  wrapper that sets `w1` to the constant `0x0004441` and tail-branches to
+  `_SLSDisplayCreateImage` (`0x186e0e874`). The caller's first argument is a
+  32-bit integer in `w0`; the rectangle is passed **by value in four double FP
+  registers `d0`–`d3`** — the callee saves `d8`–`d13` and forwards `d0`–`d3`
+  unchanged. The wrapper overwrites `x1`, so a caller-supplied second integer
+  there is not used. Return is a pointer in `x0` (host probe: a CGImage). This
+  settles the argument shape; the meaning of `0x4441` is `INFO_NEEDED`.
+- [I2][R][P] **Row 40, `SLDisplayMirrorsDisplay`** (`0x186da6df4`): sets `w1`
+  to **9** and tail-branches to `SLSDisplayStatusQuery` (`0x186dd9aa0`),
+  forwarding `x0`. Only one caller argument is used; the second integer of the
+  two-argument host probe is overwritten by the wrapper. Selector 9 is
+  distinct from selector 7, which leg 1 recorded for `SLDisplayIsInMirrorSet`.
+- [I2][R][P] **Row 35, `SLDisplayIOServicePort`** (`0x186da6e88`): one 64-bit
+  argument in `x0` is forwarded as the first argument of an internal helper at
+  `0x186de0a00`, with the address of a local 32-bit word in `x1` (initialised
+  to `0xAAAAAAAA` as a sentinel). On helper success (`w0 == 0`) the function
+  returns that word in `w0`, otherwise 0. The return is **32 bits**, zero-
+  extended to `x0` — narrower than the decompiler's 8-byte `void` model. The
+  host probe with display ID 1 observed 0 (helper failure).
+- [I2][R][P] **Rows 14–16, `SLDisplayBestMode*`:** all three branch to one
+  implementation at `0x186e0ec44`.
+  - `SLDisplayBestModeForParameters` (`0x186e0ec34`) supplies `d0 = -2.0`,
+    `x4 = 0`, `x5 = old x4`, forwarding `x0`–`x3`. A three-integer host call
+    crashed; four integers `(32, 32, 8, 0)` returned 0.
+  - `SLDisplayBestModeForParametersAndRefreshRate` (`0x186e0f6e8`) supplies
+    `x4 = 0`, `x5 = old x4`, leaving `d0` to the caller; the probe
+    `(60.0, 32, 32, 8, 0, 0, 0)` returned 0.
+  - `...WithProperty` (`0x186e0f6f4`) branches with all arguments unchanged
+    (REA boundary: one double in `d0` and six 8-byte integers in `x0`–`x5`).
+  These are three entry points with different defaults, not two dispatch
+  selectors. The semantic names of `x0`–`x5` and of the `-2.0` value remain
+  `INFO_NEEDED`; no state-changing call was attempted.
+
+- Remaining `INFO_NEEDED` from §4 (not addressed here): whether rows 24, 28,
+  36, 37, 39 and 40 return by a mechanism other than the observed register, and
+  the meanings of the constants recorded above. Sources tried: REA boundaries,
+  instruction-level register use and host probes; no SDK header or OSS caller
+  names these private functions.
