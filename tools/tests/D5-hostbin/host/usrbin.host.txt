@@ -8,3 +8,7 @@ D5P:usr_sed:aBc
 D5P:usr_rev:cba
 D5P:usr_true:0
 D5P:usr_false:1
+D5P:usr_sort:a,b
+D5P:usr_uniq:a
+D5P:usr_fold:ab,cd,ef
+D5P:usr_paste:a,b

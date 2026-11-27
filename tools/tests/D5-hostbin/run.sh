@@ -45,6 +45,10 @@ sh "$HERE/stage.sh" || exit 2
     echo 'echo "D5P:usr_rev:$(echo abc | /usr/local/bin/rev)"'
     echo '/usr/local/bin/true; echo "D5P:usr_true:$?"'
     echo '/usr/local/bin/false; echo "D5P:usr_false:$?"'
+    echo 'echo "D5P:usr_sort:$( (echo b; echo a) | /usr/local/bin/sort | /usr/local/bin/paste -sd, -)"'
+    echo 'echo "D5P:usr_uniq:$( (echo a; echo a) | /usr/local/bin/uniq | /usr/local/bin/paste -sd, -)"'
+    echo 'echo "D5P:usr_fold:$(echo abcdef | /usr/local/bin/fold -w 2 | /usr/local/bin/paste -sd, -)"'
+    echo 'echo "D5P:usr_paste:$( (echo a; echo b) | /usr/local/bin/paste -sd, -)"'
     # AppKit needs WindowServer; the app itself logs "Failed to locate
     # service" without it (same start sequence as Y9-app-serial.txt).
     echo '/sbin/mount_hfs -o update /dev/disk1s1 /'
