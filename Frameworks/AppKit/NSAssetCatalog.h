@@ -33,7 +33,14 @@
 }
 + (NSAssetCatalog *)catalogWithContentsOfFile:(NSString *)path;
 - (NSArray *)renditions;
+- (NSArray *)renditionsForName:(NSString *)name;
 - (NSAssetCatalogRendition *)renditionForName:(NSString *)name
+                                        scale:(NSUInteger)scale
+                                 appearanceID:(NSUInteger)appearanceID;
+/* Host-probed selection: smallest bitmap at least `points` * `scale` pixels
+ * wide; falls back to the largest bitmap when none is large enough. */
+- (NSAssetCatalogRendition *)renditionForName:(NSString *)name
+                                       points:(NSUInteger)points
                                         scale:(NSUInteger)scale
                                  appearanceID:(NSUInteger)appearanceID;
 - (NSAssetCatalogRendition *)renditionForSourceName:(NSString *)sourceName
