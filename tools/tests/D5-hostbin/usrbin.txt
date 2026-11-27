@@ -1,0 +1,30 @@
+# D5 stretch: unmodified binaries copied from the host's own /usr/bin.
+# All are universal (x86_64 slice) and audit-clean against the guest sysroot.
+# wc was rejected: its x86_64 slice needs /usr/lib/libxo.dylib, absent in the
+# guest.  tail/strings were rejected for extra dylib dependencies
+# (libutil, libxcselect).
+# Columns: tag host-binary expected-line serial-command.
+usr_basename	/usr/bin/basename	D5P:usr_basename:b.txt
+usr_dirname	/usr/bin/dirname	D5P:usr_dirname:/a
+usr_printf	/usr/bin/printf	D5P:usr_printf:0007
+usr_head	/usr/bin/head	D5P:usr_head:ab
+usr_tr	/usr/bin/tr	D5P:usr_tr:D5LOWER
+usr_cut	/usr/bin/cut	D5P:usr_cut:b
+usr_sed	/usr/bin/sed	D5P:usr_sed:aBc
+usr_rev	/usr/bin/rev	D5P:usr_rev:cba
+usr_true	/usr/bin/true	D5P:usr_true:0
+usr_false	/usr/bin/false	D5P:usr_false:1
+usr_sort	/usr/bin/sort	D5P:usr_sort:a,b
+usr_uniq	/usr/bin/uniq	D5P:usr_uniq:a
+usr_fold	/usr/bin/fold	D5P:usr_fold:ab,cd,ef
+usr_paste	/usr/bin/paste	D5P:usr_paste:a,b
+usr_seq	/usr/bin/seq	D5P:usr_seq:1,2,3
+usr_jot	/usr/bin/jot	D5P:usr_jot:1,2,3
+usr_tee	/usr/bin/tee	D5P:usr_tee:hi
+usr_awk	/usr/bin/awk	D5P:usr_awk:b
+usr_getconf	/usr/bin/getconf	D5P:usr_getconf:64
+usr_cksum	/usr/bin/cksum	D5P:usr_cksum:1112837078 4 /private/tmp/d5-usrfile
+usr_od	/usr/bin/od	D5P:usr_od:41 (padded, see host/usrbin.host.txt)
+usr_nl	/usr/bin/nl	D5P:usr_nl:1 a, 2 b (tab-padded)
+usr_expand	/usr/bin/expand	D5P:usr_expand:X (space-padded)
+usr_diff	/usr/bin/diff	D5P:usr_diff:1c1 < a --- > b
