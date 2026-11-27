@@ -475,6 +475,13 @@ C = {
  ('not',      'sh -c \'! false; echo $?\''),
  ('and',      'sh -c \'false && echo yes; echo done\''),
 ],
+'tar': [
+ ('one',      'tar -cf - txt | tar -tf -'),
+ ('tree',     'tar -cf - sub | tar -tf - | sort'),
+ ('three',    'tar -cf - txt empty lines | tar -tf -'),
+ ('empty',    'tar -tf empty; echo rc=$?'),
+ ('missing',  'tar -tf nosuchfile; echo rc=$?'),
+],
 'pwd': [
  ('here',     'pwd'),
  ('physical', 'pwd -P'),

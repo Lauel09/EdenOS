@@ -228,6 +228,11 @@ D7P:tail:bytes5:0:orld
 D7P:tail:zero:0:
 D7P:tail:large:0:alpha|beta|gamma|alpha
 D7P:tail:missing:1:tail: nosuchfile: No such file or directory
+D7P:tar:one:0:txt
+D7P:tar:tree:0:sub/|sub/a.txt|sub/b.txt|sub/deep/|sub/deep/c.txt
+D7P:tar:three:0:txt|empty|lines
+D7P:tar:empty:0:rc=0
+D7P:tar:missing:0:tar: Error opening archive: Failed to open 'nosuchfile'|rc=1
 D7P:tee:basic:0:abc
 D7P:tee:append:0:def
 D7P:tee:result:0:abc|def
