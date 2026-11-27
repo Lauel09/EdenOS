@@ -1,0 +1,5 @@
+upper	echo abc | tr a-z A-Z
+squeeze	echo aaab | tr -s a
+map	echo abc | tr abc xyz
+delete	echo abc | tr -d b
+combo	echo abc | tr a-z A-Z | tr -d A

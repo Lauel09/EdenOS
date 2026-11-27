@@ -1,0 +1,5 @@
+sys	uname -s
+machine	uname -m
+version	uname -r
+node	uname -n
+badopt	uname -z

@@ -1,0 +1,5 @@
+symlink	ln -sf txt l1; readlink l1
+dangling	ln -sf nosuchfile l2; readlink l2
+hard	ln -f txt l3; cat l3
+noargs	ln
+both	ln -sf txt l4; ln -sf txt l4; readlink l4

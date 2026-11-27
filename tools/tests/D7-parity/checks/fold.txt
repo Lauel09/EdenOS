@@ -1,0 +1,5 @@
+width	fold -w 5 txt
+space	fold -s -w 5 txt
+nums	fold -w 3 nums
+missing	fold nosuchfile
+stdin	printf 'abcdef' | fold -w 2
