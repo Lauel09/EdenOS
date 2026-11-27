@@ -152,3 +152,66 @@ int main(void)
     return 0;
 }
 #endif
+
+#ifdef CASE_NSSSET
+int main(void)
+{
+    @autoreleasepool {
+        id s = [NSClassFromString(@"NSSet") setWithObjects:@"a", @"b", nil];
+        printf("D5P:nsset:count=%lu hasA=%s hasZ=%s\n",
+               (unsigned long)[s count], [s containsObject:@"a"] ? "yes" : "no",
+               [s containsObject:@"z"] ? "yes" : "no");
+    }
+    return 0;
+}
+#endif
+
+#ifdef CASE_NSVALUE
+int main(void)
+{
+    @autoreleasepool {
+        NSValue *v = [NSValue valueWithRange:NSMakeRange(2, 3)];
+        NSRange r = [v rangeValue];
+        printf("D5P:nsvalue:loc=%lu len=%lu\n",
+               (unsigned long)r.location, (unsigned long)r.length);
+    }
+    return 0;
+}
+#endif
+
+#ifdef CASE_NSURL
+int main(void)
+{
+    @autoreleasepool {
+        id u = [NSClassFromString(@"NSURL") URLWithString:@"https://example.com/a"];
+        d5puts("nsurl", [u host]);
+        d5puts("nsurl", [u path]);
+        printf("D5P:nsurl:port=%s\n", [(NSURL *)u port] ? "set" : "null");
+    }
+    return 0;
+}
+#endif
+
+#ifdef CASE_NSNULL
+int main(void)
+{
+    @autoreleasepool {
+        Class C = NSClassFromString(@"NSNull");
+        id n = [C null];
+        printf("D5P:nsnull:singleton=%s\n", n == [C null] ? "yes" : "no");
+    }
+    return 0;
+}
+#endif
+
+#ifdef CASE_NSINDEXSET
+int main(void)
+{
+    @autoreleasepool {
+        NSIndexSet *s = [NSIndexSet indexSetWithIndex:3];
+        printf("D5P:nsindexset:count=%lu first=%lu\n",
+               (unsigned long)[s count], (unsigned long)[s firstIndex]);
+    }
+    return 0;
+}
+#endif

@@ -1,0 +1,3 @@
+D5P:nsurl:example.com
+D5P:nsurl:/a
+D5P:nsurl:port=null
