@@ -104,9 +104,30 @@ w2_evdev_to_kvk(uint32_t evdev)
 		{ 0xcb, 0x7b }, { 0xcd, 0x7c },
 		/* Extended/E0 keys: the guest PS/2 driver reports both the Linux
 		 * evdev code and the raw E0 scancode (0x9d ctrl, 0xb8 alt). */
-		{ 0x5b, 0x37 }, { 0x5c, 0x36 }, /* L/R Command: kVK_Command 0x37 */
-		{ 0x64, 0x3a }, { 0xb8, 0x3a }, /* R Option: kVK_Option 0x3a */
-		{ 0x9d, 0x3b },                 /* R Control: kVK_Control 0x3b */
+		{ 0x5b, 0x37 }, { 0x5c, 0x36 }, /* L/R Command: kVK_Command/RightCommand */
+		/* D1: the guest i8042 reports raw set-1 E0 codes.  AppKit's
+		 * NSEvent.keyCode is the physical kVK_* from HIToolbox/Events.h;
+		 * right modifiers and the E0 navigation/keypad keys have distinct
+		 * kVKs there.  Host probe tools/tests/D1-hostprobe.m confirms
+		 * right Option 0x3d, right Control 0x3e, Home 0x73, End 0x77,
+		 * PageUp 0x74, PageDown 0x79, Help/Insert 0x72, ForwardDelete
+		 * 0x75, keypad Divide 0x4b, keypad Enter 0x4c. */
+		{ 0x61, 0x3e }, { 0x9d, 0x3e }, /* R Control: kVK_RightControl 0x3e */
+		{ 0x64, 0x3d }, { 0xb8, 0x3d }, /* R Option: kVK_RightOption 0x3d */
+		{ 0x9c, 0x4c }, { 0xb5, 0x4b }, /* keypad Enter / Divide */
+		/* Keypad digits and operators use raw set-1 codes that are already
+		 * Linux evdev codes (ps2.c ps2_set1_to_evdev).  kVK_* from SDK
+		 * HIToolbox/Events.h; host probe tools/tests/D1-hostprobe.m. */
+		{ 0x37, 0x43 },                 /* kp Multiply */
+		{ 0x47, 0x59 }, { 0x48, 0x5b }, { 0x49, 0x5c }, /* kp 7 8 9 */
+		{ 0x4a, 0x4e },                 /* kp Minus */
+		{ 0x4b, 0x56 }, { 0x4c, 0x57 }, { 0x4d, 0x58 }, /* kp 4 5 6 */
+		{ 0x4e, 0x45 },                 /* kp Plus */
+		{ 0x4f, 0x53 }, { 0x50, 0x54 }, { 0x51, 0x55 }, /* kp 1 2 3 */
+		{ 0x52, 0x52 }, { 0x53, 0x41 }, /* kp 0 / Decimal */
+		{ 0xc7, 0x73 }, { 0xcf, 0x77 }, /* Home / End */
+		{ 0xc9, 0x74 }, { 0xd1, 0x79 }, /* Page Up / Page Down */
+		{ 0xd2, 0x72 }, { 0xd3, 0x75 }, /* Insert(Help) / Forward Delete */
 		/* Function keys: evdev KEY_F1..F12 -> HIToolbox kVK_F1..F12. */
 		{ 0x3b, 0x7a }, { 0x3c, 0x78 }, { 0x3d, 0x63 }, { 0x3e, 0x76 },
 		{ 0x3f, 0x60 }, { 0x40, 0x61 }, { 0x41, 0x62 }, { 0x42, 0x64 },

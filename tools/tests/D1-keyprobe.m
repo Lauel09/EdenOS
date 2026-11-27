@@ -72,10 +72,13 @@ int main(void)
         D1Pump *pump = [[D1Pump alloc] init];
         [NSTimer scheduledTimerWithTimeInterval:0.05 target:pump
             selector:@selector(pump:) userInfo:nil repeats:YES];
-        [NSTimer scheduledTimerWithTimeInterval:55 target:pump
+        /* Sprint 10: the combined gate now covers right modifiers, E0 keys,
+         * 12 function keys and the keypad; give the injected stream room to
+         * drain under host load before the stop marker. */
+        [NSTimer scheduledTimerWithTimeInterval:100 target:pump
             selector:@selector(stop:) userInfo:nil repeats:NO];
         [[NSRunLoop currentRunLoop]
-            runUntilDate:[NSDate dateWithTimeIntervalSinceNow:60]];
+            runUntilDate:[NSDate dateWithTimeIntervalSinceNow:105]];
         printf("D1KEY-STOP-%d\n", 6 * 7);
         fflush(stdout);
     }
