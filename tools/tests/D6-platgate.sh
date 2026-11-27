@@ -76,6 +76,12 @@ print("RSDP checksum:", rsdp, "->", "PASS" if rgood else "FAIL")
 print("XSDT checksum:", xsdt, "->", "PASS" if xgood else "FAIL")
 ok = ok and rgood and xgood
 
+# Apple leaf kexts cast the platform to IOACPIPlatformExpert (SDK header).
+cls = found(lambda l: re.search(r'D6PLATCLASS cast=(\d+)', l))
+cgood = bool(cls and re.search(r'D6PLATCLASS cast=1', cls))
+print("IOACPIPlatformExpert runtime cast:", cls, "->", "PASS" if cgood else "FAIL")
+ok = ok and cgood
+
 stub = found(lambda l: 'STUB 3' in l)
 print("getACPITableData stub removed:", "PASS" if stub is None else f"FAIL ({stub})")
 ok = ok and stub is None

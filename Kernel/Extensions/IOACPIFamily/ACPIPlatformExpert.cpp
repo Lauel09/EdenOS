@@ -45,60 +45,61 @@ extern "C" {
 
 #include "ACPIPlatformExpert.h"
 
-const IORegistryPlane * gIOACPIPlane           = 0;
-const OSSymbol *        gIOACPIHardwareIDKey   = 0;
-const OSSymbol *        gIOACPIUniqueIDKey     = 0;
-const OSSymbol *        gIOACPIAddressKey      = 0;
-const OSSymbol *        gIOACPIDeviceStatusKey = 0;
-
+/* gIOACPIPlane and the _HID/_UID/_ADR/_STA symbols, and the abstract
+ * IOACPIPlatformExpert vtable, come from Apple's APSL source in
+ * AppleIOACPIPlatformExpert.cpp (unmodified), not from ravyn duplicates. */
 extern "C" void lapic_end_of_interrupt( void );
 
 static IOLock *ResourceLock;
-
-static IOACPIPlatformExpertGlobals gIOACPIPlatformExpertGlobals;
-
-IOACPIPlatformExpertGlobals::IOACPIPlatformExpertGlobals()
-{
-    gIOACPIPlane           = IORegistryEntry::makePlane("IOACPIPlane");
-    gIOACPIHardwareIDKey   = OSSymbol::withCString("_HID");
-    gIOACPIUniqueIDKey     = OSSymbol::withCString("_UID");
-    gIOACPIAddressKey      = OSSymbol::withCString("_ADR");
-    gIOACPIDeviceStatusKey = OSSymbol::withCString("_STA");
-    ResourceLock = IOLockAlloc();
-    isInitialized = false;
-}
-
-IOACPIPlatformExpertGlobals::~IOACPIPlatformExpertGlobals()
-{
-    if (ResourceLock) IOLockFree(ResourceLock);
-    if (gIOACPIHardwareIDKey)   gIOACPIHardwareIDKey->release();
-    if (gIOACPIUniqueIDKey)     gIOACPIUniqueIDKey->release();
-    if (gIOACPIAddressKey)      gIOACPIAddressKey->release();
-    if (gIOACPIDeviceStatusKey) gIOACPIDeviceStatusKey->release();
-}
-
-bool IOACPIPlatformExpertGlobals::isValid() const
-{
-    return ( gIOACPIPlane           &&
-             gIOACPIHardwareIDKey   &&
-             gIOACPIUniqueIDKey     &&
-             gIOACPIAddressKey      &&
-             gIOACPIDeviceStatusKey );
-}
+static bool sPlatformProbed = false;
 
 #pragma mark -
 
-#define super IOPlatformExpert
+#define super IOACPIPlatformExpert
 
-OSDefineMetaClassAndStructors(ACPIPlatformExpert, IOPlatformExpert);
+/* SDK IOKit/acpi/IOACPIPlatformExpert.h declares 32 reserved vtable slots;
+ * define them here so the vtable keeps Apple's shape for leaf kexts. */
+OSDefineMetaClassAndStructors(ACPIPlatformExpert, IOACPIPlatformExpert);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  0);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  1);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  2);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  3);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  4);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  5);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  6);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  7);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  8);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert,  9);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 10);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 11);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 12);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 13);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 14);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 15);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 16);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 17);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 18);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 19);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 20);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 21);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 22);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 23);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 24);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 25);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 26);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 27);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 28);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 29);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 30);
+OSMetaClassDefineReservedUnused(ACPIPlatformExpert, 31);
 
 IOService *ACPIPlatformExpert::probe(IOService *provider, SInt32 *score) {
-    if (gIOACPIPlatformExpertGlobals.isInitialized) {
+    if (sPlatformProbed) {
         PE_Log("ACPIPlatformExpert::probe called more than once!");
         return NULL;
     }
     if (score != 0) *score = 10000;
-    gIOACPIPlatformExpertGlobals.isInitialized = true;
+    sPlatformProbed = true;
     return this;
 }
 
@@ -111,6 +112,7 @@ bool ACPIPlatformExpert::init(OSDictionary *properties) {
 
     _acpiTables = OSDictionary::withCapacity(8);
     if (!_acpiTables) return false;
+    if (!ResourceLock) ResourceLock = IOLockAlloc();
 
     return true;
 }
@@ -134,7 +136,9 @@ ACPIPlatformExpert::createNub(OSDictionary *dict) {
         if (nub)
             nub->init(dict);
     } else {
-        nub = super::createNub(dict);
+        /* IOPlatformExpert's dictionary overload; IODTPlatformExpert (now
+         * between us and IOPlatformExpert) only accepts IORegistryEntry. */
+        nub = IOPlatformExpert::createNub(dict);
     }
     if (osName)
         nub->setName(osName->getCStringNoCopy());
@@ -142,6 +146,11 @@ ACPIPlatformExpert::createNub(OSDictionary *dict) {
 }
 
 bool ACPIPlatformExpert::start(IOService *provider) {
+    /* Apple leaf kexts obtain the platform with this cast; verify our
+     * metaclass really registers under Apple's abstract base. */
+    PE_Log("D6PLATCLASS cast=%d",
+           OSDynamicCast(IOACPIPlatformExpert, this) == this ? 1 : 0);
+
     setBootROMType(kBootROMTypeNewWorld);
 
     if (!super::start(provider))
