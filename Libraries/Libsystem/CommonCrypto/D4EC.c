@@ -50,9 +50,9 @@ static const char *curves[3][6] = {
       "aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7",
       "3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f" },
     { /* P-521 */
-      "01ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-      "01fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc",
-      "0051953eb9618e1c9a1f929a21a0b68540eea2da725b99b315f3b8b489918ef109e156193951ec7e937b1652c0bd3bb1bf073573df883d2c34f1ef451fd46b503f00",
+      "01ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "01fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffc",
+      "51953eb9618e1c9a1f929a21a0b68540eea2da725b99b315f3b8b489918ef109e156193951ec7e937b1652c0bd3bb1bf073573df883d2c34f1ef451fd46b503f00",
       "01fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffa51868783bf2f966b7fcc0148f709a5d03bb5c9b8899c47aebb6fb71e91386409",
       "00c6858e06b70404e9cd9e3ecb662395b4429c648139053fb521f828af606b4d3dbaa14b5e77efe75928fe1dc127a2ffa8de3348b3c1856a429bf97e7e31c2e5bd66",
       "011839296a789a3bc0045c8a5fb42c7d1bd998f54449579b446817afbd17273e662c97ee72995ef42640c550b9013fad0761353c7086a272c24088be94769fd16650" }
@@ -74,6 +74,15 @@ static const curve *curve_for(int bits) {
     if (bits == 256) return &cc[0];
     if (bits == 384) return &cc[1];
     if (bits == 521) return &cc[2];
+    return NULL;
+}
+/* Imports know the encoded field length, not the nominal curve bit count:
+ * P-521 encodes 66 field bytes (528 bits of storage, 521 significant bits). */
+static const curve *curve_for_fbytes(size_t f) {
+    init_curves();
+    if (f == 32) return &cc[0];
+    if (f == 48) return &cc[1];
+    if (f == 66) return &cc[2];
     return NULL;
 }
 
@@ -207,7 +216,10 @@ CCCryptorStatus CCECCryptorCreateFromData(size_t keySize, uint8_t *qx, size_t qx
     if (!ref || !qx || !qy) return CC_PARAM;
     *ref = NULL;
     const curve *c = curve_for((int)keySize);
-    if (!c || qxl != (size_t)c->fbytes || qyl != (size_t)c->fbytes) return CC_PARAM;
+    /* Host probe: coordinates may be supplied with their minimal significant
+     * byte length (e.g. 65 bytes for a P-521 Y whose top byte is zero). */
+    if (!c || !qxl || !qyl || qxl > (size_t)c->fbytes || qyl > (size_t)c->fbytes)
+        return CC_PARAM;
     struct _CCECCryptor *r = ec_new(c);
     if (!r) return CC_NOMEM;
     d4bn_from_be(&r->q.x, qx, qxl); d4bn_from_be(&r->q.y, qy, qyl);
@@ -220,15 +232,19 @@ CCCryptorStatus CCECCryptorGetKeyComponents(CCECCryptorRef k, size_t *keySize,
         uint8_t *qx, size_t *qxl, uint8_t *qy, size_t *qyl,
         uint8_t *d, size_t *dl) {
     if (!k) return CC_PARAM;
-    int f = k->c->fbytes;
     if (keySize) *keySize = (size_t)k->bits;
-    if (qx && qxl) { if (*qxl < (size_t)f) { *qxl = f; return CC_NOMEM; }
-        d4bn_to_be(&k->q.x, qx, f); *qxl = f; }
-    if (qy && qyl) { if (*qyl < (size_t)f) { *qyl = f; return CC_NOMEM; }
-        d4bn_to_be(&k->q.y, qy, f); *qyl = f; }
+    /* Host probe: Apple returns the minimal significant byte length for each
+     * coordinate (a P-521 Y with a zero top byte comes back as 65 bytes). */
+    if (qx && qxl) { size_t bl = (size_t)d4bn_bytelen(&k->q.x);
+        if (*qxl < bl) { *qxl = bl; return CC_NOMEM; }
+        d4bn_to_be(&k->q.x, qx, bl); *qxl = bl; }
+    if (qy && qyl) { size_t bl = (size_t)d4bn_bytelen(&k->q.y);
+        if (*qyl < bl) { *qyl = bl; return CC_NOMEM; }
+        d4bn_to_be(&k->q.y, qy, bl); *qyl = bl; }
     if (d && dl) { if (k->type != ccECKeyPrivate) { *dl = 0; }
-        else { if (*dl < (size_t)f) { *dl = f; return CC_NOMEM; }
-               d4bn_to_be(&k->d, d, f); *dl = f; } }
+        else { size_t bl = (size_t)d4bn_bytelen(&k->d);
+               if (*dl < bl) { *dl = bl; return CC_NOMEM; }
+               d4bn_to_be(&k->d, d, bl); *dl = bl; } }
     return CC_SUCCESS;
 }
 
@@ -250,8 +266,17 @@ CCCryptorStatus CCECCryptorExportKey(CCECKeyExternalFormat format, void *out,
     if (keyType == ccECKeyPublic) return CCECCryptorExportPublicKey(k, out, outLen);
     if (keyType != ccECKeyPrivate || !k || !out || !outLen) return CC_PARAM;
     size_t f = (size_t)k->c->fbytes;
-    if (*outLen < f) { *outLen = f; return CC_NOMEM; }
-    d4bn_to_be(&k->d, out, f); *outLen = f;
+    /* Host probe (SDK Private/CommonCrypto/CommonECCryptor.h): the binary
+     * private package is X9.63 public point (0x04 || X || Y) followed by the
+     * private scalar, i.e. 1 + 3*f bytes. */
+    size_t need = 1 + 3 * f;
+    if (*outLen < need) { *outLen = need; return CC_NOMEM; }
+    unsigned char *o = out;
+    o[0] = 4;
+    d4bn_to_be(&k->q.x, o + 1, f);
+    d4bn_to_be(&k->q.y, o + 1 + f, f);
+    d4bn_to_be(&k->d, o + 1 + 2 * f, f);
+    *outLen = need;
     return CC_SUCCESS;
 }
 CCCryptorStatus CCECCryptorImportPublicKey(const void *in, size_t len, CCECCryptorRef *ref) {
@@ -259,7 +284,7 @@ CCCryptorStatus CCECCryptorImportPublicKey(const void *in, size_t len, CCECCrypt
     *ref = NULL;
     const unsigned char *p = in;
     size_t f = (len - 1) / 2;
-    const curve *c = curve_for((int)(f * 8));
+    const curve *c = curve_for_fbytes(f);
     if (!c || (len != 1 + 2 * f) || p[0] != 4 || f != (size_t)c->fbytes) return CC_PARAM;
     struct _CCECCryptor *r = ec_new(c);
     if (!r) return CC_NOMEM;
@@ -277,15 +302,17 @@ CCCryptorStatus CCECCryptorImportKey(CCECKeyExternalFormat format, const void *i
     if (format != kCCImportKeyBinary || keyType != ccECKeyPrivate || !ref || !in)
         return CC_PARAM;
     *ref = NULL;
-    /* binary private: f bytes of d followed by f bytes of X || Y */
-    size_t f = len / 3;
-    const curve *c = curve_for((int)(f * 8));
-    if (!c || len != 3 * f || f != (size_t)c->fbytes) return CC_PARAM;
+    /* Host probe: binary private = 0x04 || X || Y || d, i.e. 1 + 3*f bytes. */
+    if (len < 4) return CC_PARAM;
+    size_t f = (len - 1) / 3;
+    const curve *c = curve_for_fbytes(f);
+    if (!c || len != 1 + 3 * f || f != (size_t)c->fbytes) return CC_PARAM;
     const unsigned char *p = in;
+    if (p[0] != 4) return CC_DECODE;
     struct _CCECCryptor *r = ec_new(c);
     if (!r) return CC_NOMEM;
-    d4bn_from_be(&r->d, p, f);
-    d4bn_from_be(&r->q.x, p + f, f); d4bn_from_be(&r->q.y, p + 2 * f, f);
+    d4bn_from_be(&r->q.x, p + 1, f); d4bn_from_be(&r->q.y, p + 1 + f, f);
+    d4bn_from_be(&r->d, p + 1 + 2 * f, f);
     if (!pt_on_curve(&r->q, c)) { free(r); return CC_DECODE; }
     r->type = ccECKeyPrivate;
     *ref = r;
@@ -307,17 +334,34 @@ static size_t ec_der_int(unsigned char *o, const d4bn *v) {
     memcpy(o + j, mag, n); j += n;
     return j;
 }
+/* DER length octets: short form for < 128, otherwise 0x80|count + big-endian.
+ * A P-521 ECDSA signature exceeds 127 bytes and needs the long form. */
+static size_t ec_der_len(unsigned char *o, size_t n) {
+    if (n < 128) { o[0] = (unsigned char)n; return 1; }
+    if (n < 256) { o[0] = 0x81; o[1] = (unsigned char)n; return 2; }
+    o[0] = 0x82; o[1] = (unsigned char)(n >> 8); o[2] = (unsigned char)n; return 3;
+}
 static size_t ec_sig_der(unsigned char *o, const d4bn *r, const d4bn *s) {
-    size_t j = 2;                       /* room for SEQ tag + length */
-    j += ec_der_int(o + j, r);
-    j += ec_der_int(o + j, s);
-    o[0] = 0x30; o[1] = (unsigned char)(j - 2);
-    return j;
+    unsigned char tmp[256];
+    size_t j = 0;
+    j += ec_der_int(tmp + j, r);
+    j += ec_der_int(tmp + j, s);
+    o[0] = 0x30;
+    size_t lb = ec_der_len(o + 1, j);
+    memmove(o + 1 + lb, tmp, j);
+    return 1 + lb + j;
 }
 static int ec_sig_parse(const unsigned char *p, size_t n, d4bn *r, d4bn *s) {
     if (n < 8 || p[0] != 0x30) return -1;
-    size_t len = p[1], off = 2;
-    if (len & 0x80 || off + len > n) return -1;
+    size_t off = 1, len = 0;
+    unsigned char lb = p[off++];
+    if (lb & 0x80) {
+        int k = lb & 0x7f;
+        if (!k || k > 4 || off + (size_t)k > n) return -1;
+        for (int i = 0; i < k; i++) len = (len << 8) | p[off++];
+    } else len = lb;
+    size_t content = off;
+    if (off + len > n) return -1;
     for (int k = 0; k < 2; k++) {
         if (off + 2 > n || p[off] != 0x02) return -1;
         size_t l = p[off + 1], adv = l; off += 2;
@@ -327,7 +371,7 @@ static int ec_sig_parse(const unsigned char *p, size_t n, d4bn *r, d4bn *s) {
         d4bn_from_be(k ? s : r, v, l);
         off += adv;
     }
-    return off == 2 + len ? 0 : -1;
+    return off == content + len ? 0 : -1;
 }
 static int field_bytes_to_bn(d4bn *r, const unsigned char *p, size_t n) {
     d4bn_from_be(r, p, n); return r->used != 0;

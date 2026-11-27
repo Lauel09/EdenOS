@@ -6,8 +6,12 @@
 #include <stdio.h>
 #include <string.h>
 #include "D4-ec-keys.h"
+#include "D4-ec-big-keys.h"
 typedef struct _CCECCryptor *CCECCryptorRef;
 typedef uint32_t CCECKeyType, CCECKeyExternalFormat;
+/* SDK: Private/CommonCrypto/CommonECCryptor.h: ccECKeyPrivate=1,
+ * kCCImportKeyBinary=0.  Local names avoid colliding with that header. */
+enum { d4_ecPrivate = 1, d4_importBinary = 0 };
 extern CCCryptorStatus CCECCryptorGeneratePair(size_t, CCECCryptorRef *, CCECCryptorRef *);
 extern CCCryptorStatus CCECCryptorImportPublicKey(const void *, size_t, CCECCryptorRef *);
 extern CCCryptorStatus CCECCryptorImportKey(CCECKeyExternalFormat, const void *, size_t, CCECKeyType, CCECCryptorRef *);
@@ -28,6 +32,65 @@ static uint32_t fnv(const unsigned char *p, size_t n) {
 }
 static uint32_t st = 0x5eed1234u;
 static uint32_t rnd(void) { st ^= st<<13; st ^= st>>17; st ^= st<<5; return st; }
+
+/* P-384 / P-521: host-generated keys, signatures and ECDH secrets.  Every
+ * printed value is deterministic so the host and guest outputs can be diffed. */
+static void big_curve(int bits,
+        const unsigned char *pubA, size_t pubAlen,
+        const unsigned char *pubB, size_t pubBlen,
+        const unsigned char *privblob, size_t privlen,
+        const unsigned char *sig, size_t siglen, uint32_t ecdhknown) {
+    unsigned char buf[256], qx[128], qy[128], dd[128], sh[128], sbuf[256];
+    size_t n, ksl, qxl, qyl, dl, sl;
+    uint32_t valid = 99;
+    CCECCryptorRef a = NULL, b = NULL, priv = NULL, cfd = NULL, gp = NULL, gs = NULL;
+
+    printf("IMPORT_A%d %d %d %d\n", bits, CCECCryptorImportPublicKey(pubA, pubAlen, &a),
+           a ? CCECGetKeyType(a) : -1, a ? CCECGetKeySize(a) : -1);
+    n = sizeof buf;
+    printf("EXPORT_A%d %d %zu %08x\n", bits, CCECCryptorExportPublicKey(a, buf, &n),
+           n, fnv(buf, n));
+    printf("VERIFY_HOST%d %d %u\n", bits,
+           CCECCryptorVerifyHash(a, d4_hash, D4_HASH_LEN, sig, siglen, &valid), valid);
+    printf("IMPORT_B%d %d %d\n", bits, CCECCryptorImportPublicKey(pubB, pubBlen, &b),
+           b ? CCECGetKeySize(b) : -1);
+    printf("IMPORT_PRIV%d %d %d %d\n", bits,
+           CCECCryptorImportKey(d4_importBinary, privblob, privlen, d4_ecPrivate, &priv),
+           priv ? CCECGetKeyType(priv) : -1, priv ? CCECGetKeySize(priv) : -1);
+
+    n = sizeof sh;
+    int er = CCECCryptorComputeSharedSecret(priv, b, sh, &n);
+    printf("ECDH%d %d %zu %08x %d\n", bits, er, n, fnv(sh, n),
+           (er == 0 && fnv(sh, n) == ecdhknown) ? 1 : 0);
+
+    sl = sizeof sbuf;
+    int sr = CCECCryptorSignHash(priv, d4_hash, D4_HASH_LEN, sbuf, &sl);
+    valid = 99;
+    /* DER length varies with the random nonce: print statuses only. */
+    printf("SIGN_SELF%d %d %d %u\n", bits, sr,
+           CCECCryptorVerifyHash(a, d4_hash, D4_HASH_LEN, sbuf, sl, &valid), valid);
+
+    ksl = 0; qxl = sizeof qx; qyl = sizeof qy; dl = 0;
+    int gc = CCECCryptorGetKeyComponents(a, &ksl, qx, &qxl, qy, &qyl, dd, &dl);
+    printf("COMPONENTS%d %d %zu %zu %zu %08x %08x\n", bits, gc, ksl, qxl, qyl,
+           fnv(qx, qxl), fnv(qy, qyl));
+    printf("CREATE_FROM_DATA%d %d %d\n", bits,
+           CCECCryptorCreateFromData((size_t)bits, qx, qxl, qy, qyl, &cfd),
+           cfd ? CCECGetKeyType(cfd) : -1);
+
+    int gr = CCECCryptorGeneratePair((size_t)bits, &gp, &gs);
+    printf("GENPAIR%d %d %d %d %d\n", bits, gr, gp ? CCECGetKeyType(gp) : -1,
+           gs ? CCECGetKeyType(gs) : -1, gp ? CCECGetKeySize(gp) : -1);
+    if (gp && gs) {
+        sl = sizeof sbuf;
+        int gsr = CCECCryptorSignHash(gs, d4_hash, D4_HASH_LEN, sbuf, &sl);
+        valid = 99;
+        int gvr = CCECCryptorVerifyHash(gp, d4_hash, D4_HASH_LEN, sbuf, sl, &valid);
+        printf("GEN_SIGNVERIFY%d %d %d %u\n", bits, gsr, gvr, valid);
+    }
+    CCECCryptorRelease(a); CCECCryptorRelease(b); CCECCryptorRelease(priv);
+    CCECCryptorRelease(cfd); CCECCryptorRelease(gp); CCECCryptorRelease(gs);
+}
 
 int main(void) {
     setbuf(stdout, NULL);
@@ -81,6 +144,14 @@ int main(void) {
     CCECCryptorRef cfd = NULL;
     printf("CREATE_FROM_DATA %d %d\n", CCECCryptorCreateFromData(256, qx, qxl, qy, qyl, &cfd),
            cfd ? CCECGetKeyType(cfd) : -1);
+
+    /* P-384 / P-521: host keys, host signatures, openssl ECDH secrets. */
+    big_curve(384, d4_pub384a, D4_PUB384A_LEN, d4_pubb384, D4_PUBB384_LEN,
+              d4_privbuf384, D4_PRIVBUF384_LEN, d4_sig384, D4_SIG384_LEN,
+              D4_ECDH384_KNOWN);
+    big_curve(521, d4_pub521a, D4_PUB521A_LEN, d4_pubb521, D4_PUBB521_LEN,
+              d4_privbuf521, D4_PRIVBUF521_LEN, d4_sig521, D4_SIG521_LEN,
+              D4_ECDH521_KNOWN);
 
     /* fuzz VerifyHash: 500 corrupted signatures -> deterministic statuses */
     unsigned char bad[64];
