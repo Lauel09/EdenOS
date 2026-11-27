@@ -1,0 +1,1 @@
+D5P:nsfilemgr:tmp=yes dir=yes etc=yes

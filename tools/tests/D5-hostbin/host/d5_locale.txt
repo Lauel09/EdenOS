@@ -1,0 +1,3 @@
+D5P:locale:c=1234 5678 1.25
+D5P:locale:decimal=.
+D5P:locale:strtod=2.50

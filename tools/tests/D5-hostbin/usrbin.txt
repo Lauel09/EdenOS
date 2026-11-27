@@ -1,0 +1,10 @@
+# D5 stretch: five unmodified binaries copied from the host's own /usr/bin.
+# All are universal (x86_64 slice), depend on libSystem only, and are audit
+# clean against the guest sysroot.  wc was rejected: its x86_64 slice needs
+# /usr/lib/libxo.dylib, which the guest does not ship.
+# Columns: tag host-binary expected-line serial-command.
+usr_basename	/usr/bin/basename	D5P:usr_basename:b.txt
+usr_dirname	/usr/bin/dirname	D5P:usr_dirname:/a
+usr_printf	/usr/bin/printf	D5P:usr_printf:0007
+usr_head	/usr/bin/head	D5P:usr_head:ab
+usr_tr	/usr/bin/tr	D5P:usr_tr:D5LOWER

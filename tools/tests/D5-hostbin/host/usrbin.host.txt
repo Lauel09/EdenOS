@@ -1,0 +1,5 @@
+D5P:usr_basename:b.txt
+D5P:usr_dirname:/a
+D5P:usr_printf:0007
+D5P:usr_head:ab
+D5P:usr_tr:D5LOWER

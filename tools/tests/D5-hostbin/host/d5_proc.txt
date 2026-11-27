@@ -1,0 +1,2 @@
+D5P:proc:child-hello
+D5P:proc:exited=1 status=42
