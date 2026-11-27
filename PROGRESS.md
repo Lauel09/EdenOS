@@ -6,39 +6,36 @@ gate index: `Docs/DarwinBoot.md`.
 Build XNU + Apple-faithful userland on the macOS host and boot ravynOS: multi-user
 boot to a login, then graphics.
 
-## Status (2026-11-26, after sprint 9 merge)
-- **Build:** merged `bmake -j6 world` PASS; `run-tests.sh` ALL PASSED. Post-world
-  helpers in `coord/s9/merge-build.sh` (adds `A3-build-cg.sh`,
-  `C2-build.sh libarchive`).
-- **Boot:** qcow2 + snapshot default; savevm checkpoints. Floor PASS, phase
-  21 s to `BSD root:`, 27 s to `login:`. Boot stages `/usr/share/{locale,i18n}`
-  and 61 BSD-licensed Apple man pages.
-- **GUI:** M5-3 Cocoa app PASS. NSColorSpace (sRGB, gamma22, P3, Adobe, device)
-  and `colorUsingColorSpace:` match host to 1e-4. Real libxkbcommon keymaps:
-  11/11 host key tuples, dead keys. Cursor probe crash fixed.
-- **SkyLight:** clean-room from `Docs/specs/` (hy4+REA specs, separate
-  implementer): 73 probe lines host-identical; exports 152 -> 157; missing
-  2052 -> 1944.
-- **Libraries:** CommonCrypto clean-room, 71/223 `_CC*` (CFB/OFB/CTR, DES/3DES,
-  CAST, Blowfish, GCM, CMAC, key wrap, KDFs). libarchive now uses it (no shims).
-  libcache clean-room. Export gap 4456 -> 4200.
-- **Locale:** Apple Libc category loading + DARWIN collation: 21/21 fields,
-  strcoll/strxfrm host-identical.
+## Status (2026-11-27, after sprint 10 merge)
+- **Build:** merged `bmake -j6 world` PASS (libmacho `-j` race fixed);
+  `run-tests.sh` ALL PASSED. Post-world helpers: `coord/s10/merge-build.sh`.
+- **Boot:** floor PASS. **No-UART boots work** (loader stops ConOut mirroring
+  before EBS; `serial=3` only with a UART): `D2-nouart`, `L1-laptop` PASS.
+  PrivateFrameworks staged; SkyLight lives only there. HFS symlinks 0755.
+- **GUI/input:** right Alt/Ctrl, E0 keys, F-keys and keypad host-identical
+  (46 tuples). NSColorSpace: `NSCustomColorSpace` per SDK,
+  `availableColorSpacesWithModel:`, ICC facts (182 host facts).
+- **Libraries:** CommonCrypto 96/223 `_CC*` (HMAC SPIs, RC4, KDF, RSA public
+  side); dyld `mach-o/utils.h` family; export gap 4188.
+- **Userland:** `md5` 14/14, shasum sweep, mandoc UTF-8 typography = host.
+- **Specs (clean room):** responsibility, libcache hash, private XPC,
+  xpc event publisher, SkyLight missing-1 re-probe + `SLPS*`; new formats:
+  `nib-archive`, `nib-appkit-keys`, `coreui-car`, `icns`, `loctable`,
+  `app-bundle-survey`.
 
-## Sprint 9 (merged 2026-11-26)
-D0-D7 merged, no conflicts, 52/55 gates first pass; merge fixes made all PASS:
-D7 absolute SRCS broke `world` (`.PATH` now); clean-room `CC_MD5`/`CC_SHA1`
-chunked + long-tail padding bugs (xar sumcheck; new `X4-digest-fuzz.sh`,
-18000 cases vs host); D2 probe enum clash. `coord/s9-MERGED`.
+## Sprint 10 (merged 2026-11-27)
+8 D lanes + 4 host-only RE lanes, no conflicts, 66/69 gates first pass;
+A2 expectation fixed per host, C7 flaky in parallel. `coord/s10-MERGED`.
 
 ## Open defects / decisions (priority order)
-1. RE requests D7-1..4 unanswered (responsibility SPIs, private XPC, cache
-   hash): `coord/s9/RE-REQUESTS.md`. RE lane idled after 42 min.
-2. CommonCrypto: RSA/EC/DH/BigNum/CKG (152 exports) out of scope so far.
-3. Right Alt/Ctrl: guest i8042 sends raw E0 codes (no level-3 / Control).
-4. mandoc UTF-8 typography; `man.sh` sysctl path; guest `md5 -q` SIGSEGV.
-5. SkyLight rows blocked without an initialized WS connection; `SLPS*` tier.
-6. hfs.py symlink modes 0777 vs Apple 0755.
+1. `SLSStatusBarGetRequiredSpace` returns a copied host constant; the host
+   value depends on host state (IMPL1-sls line 61 FAIL). RE request M10-1.
+2. `hw.ncpu=1` with 4 ACPI CPUs: `max_cpus` is 1; setter in binary-only
+   AppleAPIC (D0 s11 step 1).
+3. `X4-build-commoncrypto.sh` links products into the source dir.
+4. `w3-build.sh` export block; `B3-build-mandoc.sh` stale `config.h` check.
+5. CommonCrypto RSA private/EC/DH missing; RSA fuzz only 20 cases.
+6. No Xcode on the host: `Assets.car` gaps needing `actool` stay open.
 
 ## Gotchas (each cost hours)
 - Kernel-only rebuild: `bmake -f tools/kbuild-safe.mk kseq`.
@@ -60,10 +57,10 @@ chunked + long-tail padding bugs (xar sumcheck; new `X4-digest-fuzz.sh`,
 - Boot: `tools/xnu-boot.sh [--boot-args -s] --serial-input F --out out/X`;
   `tools/tests/Y4-regfloor.sh` runs the regression floor.
 
-## Next steps
-1. RE lane: serve RE-REQUESTS in a loop until the cap, then D7-1..4.
-2. CommonCrypto asymmetric (RSA/EC) clean-room, gated against host.
-3. i8042 extended scancodes; WS-connected SkyLight probes.
+## Next steps (sprint 11: one milestone per lane, two relay legs)
+D0 RE facts · D1 compiled nibs load · D2 `Assets.car` images · D3 USB black
+box + SMP · D4 RSA/EC/DH · D5 host-built binaries run · D6 CG pixel parity ·
+D7 40-tool userland parity. Lane files: `coord/s11/`.
 
 ## Pointers
 `Docs/DarwinBoot.md` · `Docs/ErrorReporting.md` ·
