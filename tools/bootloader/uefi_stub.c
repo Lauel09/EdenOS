@@ -2735,6 +2735,9 @@ static void handoff_to_kernel(EFI_BOOT_SERVICES *bs, EFI_HANDLE image_handle,
     EFI_MEMORY_DESCRIPTOR *map = 0;
     EFI_STATUS stt;
 
+    /* D2: see handoff_to_xnu -- no console writes across ExitBootServices. */
+    gMirrorConOut = 0;
+
     /* Spec rule: the LAST GetMemoryMap before EBS supplies the valid key. */
     bs->GetMemoryMap(&mapsize, 0, &key, &descsize, &descver);
     mapsize += 2 * descsize;
@@ -2949,6 +2952,16 @@ static void handoff_to_xnu(EFI_BOOT_SERVICES *bs, EFI_HANDLE image_handle,
     UINT32 descver = 0;
     EFI_MEMORY_DESCRIPTOR *map = 0;
     EFI_STATUS stt;
+
+    /* D2: a laptop has no COM1, so the firmware installs no Serial I/O
+     * protocol and ConOut is its graphics console.  Mirroring the loader log
+     * to that console immediately before ExitBootServices leaves OVMF with
+     * pending console work and ExitBootServices never returns (observed with
+     * --laptop --no-serial: RIP stayed in firmware after the "handoff:
+     * ExitBootServices..." log).  The UART is the primary channel and needs
+     * no firmware protocol, so stop mirroring before the handoff; earlier
+     * ConOut text stays on screen for the user. */
+    gMirrorConOut = 0;
 
     bs->GetMemoryMap(&mapsize, 0, &key, &descsize, &descver);
     mapsize += 2 * descsize;

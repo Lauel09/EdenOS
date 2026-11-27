@@ -1,0 +1,6 @@
+# D2 no-UART probe, host macOS + QEMU 11.1.3 + OVMF edk2-x86_64-code.fd.
+# Expected: the guest passes ExitBootServices with no COM1 and reaches the
+# WindowServer GUI.  The PPM is 1280x800 (not OVMF's 640x480 VGA banner) and
+# fbcheck.py --min-nonblack 0.01 passes.  The exact non-black share varies
+# with cursor/clock pixels; the gate pins resolution + the 1% floor.
+D2-nouart PASS: no-UART boot reached the GUI (1280x800); non-black >= 1%
