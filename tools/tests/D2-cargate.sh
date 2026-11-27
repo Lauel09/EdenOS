@@ -14,7 +14,7 @@ HOST=$ROOT/tools/tests/D2-car.host.txt
 mkdir -p "$OUT" "$TMP/D2"
 fail() { echo "D2-cargate: FAIL: $*" >&2; exit 1; }
 
-sh "$ROOT/tools/tests/D2-build-appkit.sh" > "$OUT-build.log" 2>&1 || {
+sh "$ROOT/tools/tests/D2-build-carappkit.sh" > "$OUT-build.log" 2>&1 || {
     tail -40 "$OUT-build.log" >&2; fail "guest AppKit build"; }
 sh "$ROOT/tools/tests/D2-build-carprobe.sh" >> "$OUT-build.log" 2>&1 || {
     tail -40 "$OUT-build.log" >&2; fail "guest probe build"; }
