@@ -620,8 +620,9 @@ and a 64-bit handoff dictated by our XNU variant.
     `PD-main`, `src/Kernel/Extensions/PDACPIPlatform/PDACPIPlatformExpert.cpp`,
     `src/Kernel/Extensions/PDRealtek8111/PDRealtek8111.cpp`; `xnu-loader`,
     `src/boot.c`, `src/devtree.c`. Licences as above (website no file header;
-    `PDACPIPlatformExpert.cpp` APSL 2.0 header; `PDRealtek8111.cpp` Apple-derived
-    per-file header; `xnu-loader` BSD 3-Clause).
+    `PDACPIPlatformExpert.cpp` APSL 2.0 header; `PDRealtek8111.cpp` derived
+    from NetBSD `re(4)` with `LICENSE.re` in that directory; `xnu-loader`
+    BSD 3-Clause).
   - Applies to ravynOS: a healthy boot log should show the table set and
     `MADT reports N enabled processors`; a `cpus=1` test isolates topology
     errors; `0xff` MMIO reads mean "look at the bridge", not "replace the card".
@@ -742,8 +743,8 @@ Intel-era kext would fail to load or attach in ravynOS. Every item below is an
    known-good QEMU CPU model. Encode the AHCI/bridge/8042/PFM64 issues as a
    real-hardware test matrix and per-check probes. (Sources: `PD-web`
    `debugging.md`, `images/hardware.md`, `PD-main` `RavynAHCIPort.cpp`,
-   `PDRealtek8111.cpp`. Licences: website no file header; MIT-style and
-   Apple-derived per-file headers.)
+   `PDRealtek8111.cpp`. Licences: website no file header; `RavynAHCIPort.cpp`
+   MIT-style, `PDRealtek8111.cpp` NetBSD `re(4)`/`LICENSE.re`.)
 
 ### What to avoid, and why
 
