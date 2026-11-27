@@ -103,6 +103,8 @@ APPKIT_EXPORT NSString *const NSCalibratedWhiteColorSpace;
 APPKIT_EXPORT NSString *const NSCalibratedRGBColorSpace;
 APPKIT_EXPORT NSString *const NSNamedColorSpace;
 APPKIT_EXPORT NSString *const NSPatternColorSpace;
+/* SDK AppKit.framework/Headers/NSGraphics.h:144 - after NSPatternColorSpace. */
+APPKIT_EXPORT NSColorSpaceName NSCustomColorSpace;
 
 typedef NSString * NSDeviceDescriptionKey;
 APPKIT_EXPORT NSString *const NSDeviceIsScreen;
