@@ -34,3 +34,11 @@ lib${LIB}.dylib: prep lib${LIB}.a
 .PATH: ${.CURDIR}
 
 .include <bsd.lib.mk>
+
+# Objects include headers that prep copies into ${.OBJDIR}; without this
+# ordering, -j builds compile them while cp -Rf is rewriting mach-o/fat.h
+# (s10 merge). .ORDER, not a dependency: prep is not a file, so depending on
+# it would rebuild every object on every run.
+.for o in ${OBJS}
+.ORDER: prep ${o}
+.endfor
