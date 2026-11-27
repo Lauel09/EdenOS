@@ -68,8 +68,11 @@ class TestHFSImageWriter(unittest.TestCase):
             launchd.write_bytes(big_payload)
             os.chmod(launchd, 0o755)
 
-            # Symbolic link (/tmp -> private/tmp)
+            # Symbolic link (/tmp -> private/tmp). Apple's HFS+ preserves the
+            # symlink's lstat mode; on the host ln -s with umask 022 gives 0755.
             os.symlink("private/tmp", stage / "tmp")
+            expected_link_imode = stat.S_IMODE(os.lstat(stage / "tmp").st_mode)
+            self.assertEqual(expected_link_imode, 0o755)  # host probe: hdiutil
 
             # Pass case-sensitive siblings via extra_files so macOS default
             # case-insensitive APFS (/var/folders/.../T) does not overwrite them on host.
@@ -99,6 +102,9 @@ class TestHFSImageWriter(unittest.TestCase):
             self.assertEqual(entries["/sbin/launchd"].mode, hfs.S_IFREG_MODE | 0o755)
             self.assertTrue(entries["/tmp"].is_symlink)
             self.assertEqual(entries["/tmp"].data, b"private/tmp")
+            self.assertEqual(
+                entries["/tmp"].mode, hfs.S_IFLNK_MODE | expected_link_imode
+            )
 
     def test_multilevel_catalog_btree_splits_into_index_and_leaves(self) -> None:
         with tempfile.TemporaryDirectory() as td:
