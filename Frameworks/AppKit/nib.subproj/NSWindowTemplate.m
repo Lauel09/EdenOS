@@ -54,7 +54,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    BOOL      defer;
 
    if((class=NSClassFromString(_windowClass))==Nil){
-    [NSException raise:NSInvalidArgumentException format:@"Unable to locate NSWindow class %@, using NSWindow",_windowClass];
+    NSLog(@"Unable to locate NSWindow class %@, using NSWindow",_windowClass);
     class=[NSWindow class];
    }
    defer=(_wtFlags&0x20000000)?YES:NO;

@@ -22,6 +22,7 @@
 - (BOOL)isValid;
 - (void)dumpToStdout;
 - (id)decodeRootObject;
+- (id)delegate;
 - (void)setDelegate:(id)delegate;
 - (void)replaceObject:(id)oldObject withObject:(id)newObject;
 
@@ -33,6 +34,7 @@
 - (int)decodeIntForKey:(NSString *)key;
 - (int32_t)decodeInt32ForKey:(NSString *)key;
 - (int64_t)decodeInt64ForKey:(NSString *)key;
+- (NSInteger)decodeIntegerForKey:(NSString *)key;
 - (BOOL)decodeBoolForKey:(NSString *)key;
 - (float)decodeFloatForKey:(NSString *)key;
 - (double)decodeDoubleForKey:(NSString *)key;
