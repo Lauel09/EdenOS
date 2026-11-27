@@ -216,6 +216,69 @@ void CCHmac(uint32_t alg, const void *key, size_t keyLength,
     c10_hmac_oneshot(alg, key, keyLength, data, dataLength, macOut);
 }
 
+/* --------------- item 1 (s10): CCHmac SPI (CommonHMacSPI.h) --------------
+ * SDK: Developer/ravynOS.sdk/usr/include/Private/CommonCrypto/CommonHMacSPI.h
+ * gives the signatures; CommonDigestSPI.h gives the CCDigestAlg values
+ * (MD5=3, SHA1=8, SHA224=9, SHA256=10, SHA384=11, SHA512=12).  Host probe
+ * tools/tests/D3-hmac-probe.c pins CCHmacOutputSize() for every alg value
+ * (unsupported -> (size_t)kCCUnimplemented) and clone/one-shot behavior.
+ * RFC 2104 is the HMAC construction; the digest primitives are X4's.
+ */
+typedef CCHmacContext *CCHmacContextRef;
+typedef uint32_t CCDigestAlg;
+
+static int c10_cdigest_to_hmac(uint32_t alg) {
+    switch (alg) {
+    case 3:            return c10_hmacMD5;
+    case 8:            return c10_hmacSHA1;
+    case 9: case 13:   return c10_hmacSHA224;
+    case 10: case 14:  return c10_hmacSHA256;
+    case 11: case 15:  return c10_hmacSHA384;
+    case 12: case 16:  return c10_hmacSHA512;
+    /* 1=MD2, 2=MD4, 5=RIPEMD160: no clean-room digest, host-only SPI. */
+    default:           return -1;
+    }
+}
+static size_t c10_cdigest_size(uint32_t alg) {
+    switch (alg) {
+    case 1: case 2: case 3: return 16;
+    case 5: case 8:         return 20;
+    case 9: case 13:        return 28;
+    case 10: case 14:       return 32;
+    case 11: case 15:       return 48;
+    case 12: case 16:       return 64;
+    default:                return (size_t)c10_kCCUnimplemented;
+    }
+}
+size_t CCHmacOutputSize(CCDigestAlg alg) { return c10_cdigest_size(alg); }
+size_t CCHmacOutputSizeFromRef(CCHmacContextRef ctx) {
+    if (!ctx) return (size_t)c10_kCCParamError;
+    int d = c10_digest_of_hmac(((c10_hmac_ctx *)ctx)->alg);
+    return d < 0 ? (size_t)c10_kCCUnimplemented : c10_os[d];
+}
+CCHmacContextRef CCHmacCreate(CCDigestAlg alg, const void *key, size_t keyLength) {
+    int ha = c10_cdigest_to_hmac(alg);
+    if (ha < 0) return NULL;
+    /* The SDK CCHmacContext is 384 bytes; our private state fits inside it. */
+    CCHmacContextRef c = (CCHmacContextRef)calloc(1, sizeof(CCHmacContext));
+    if (!c) return NULL;
+    c10_hmac_init((uint32_t)ha, key, keyLength, (c10_hmac_ctx *)c);
+    return c;
+}
+CCHmacContextRef CCHmacClone(CCHmacContextRef ctx) {
+    if (!ctx) return NULL;
+    CCHmacContextRef c = (CCHmacContextRef)calloc(1, sizeof(CCHmacContext));
+    if (c) memcpy(c, ctx, sizeof(CCHmacContext));
+    return c;
+}
+void CCHmacDestroy(CCHmacContextRef ctx) { free(ctx); }
+void CCHmacOneShot(CCDigestAlg alg, const void *key, size_t keyLength,
+                   const void *data, size_t dataLength, void *macOut) {
+    int ha = c10_cdigest_to_hmac(alg);
+    if (ha < 0 || !macOut) return;
+    c10_hmac_oneshot((uint32_t)ha, key, keyLength, data, dataLength, macOut);
+}
+
 /* ------------------------ item 3: PBKDF2 / calibrate -------------------- */
 static void c10_be32(unsigned char out[4], uint32_t v) {
     out[0]=(unsigned char)(v>>24); out[1]=(unsigned char)(v>>16);
@@ -515,6 +578,40 @@ static void c10_rc4_crypt(c10_rc4 *r, const unsigned char *in,
         r->j = (r->j + r->s[r->i]) & 255;
         unsigned char t = r->s[r->i]; r->s[r->i] = r->s[r->j]; r->s[r->j] = t;
         out[x] = (unsigned char)(in[x] ^ r->s[(r->s[r->i] + r->s[r->j]) & 255]);
+    }
+}
+
+/* Legacy RC4 SPI: SDK Private/CommonCrypto/CommonCryptorSPI.h.  The context
+ * is the classic 264-byte RC4_KEY layout (uint32 x,y then 256-byte S box).
+ * The key schedule and PRGA are the published RC4 algorithm; known-answer
+ * vectors are pinned in tools/tests/D3-hmac-probe.c.  This host's
+ * libcommonCrypto no longer exports the two symbols, so there is no host
+ * differential for them -- see the sprint-10 handoff.
+ */
+typedef struct { uint32_t x, y; unsigned char s[256]; } c10_rc4_spi;
+_Static_assert(sizeof(c10_rc4_spi) == 264, "RC4 SPI context must be 264 bytes");
+void CC_RC4_set_key(void *ctx, int len, const unsigned char *data) {
+    c10_rc4_spi *r = (c10_rc4_spi *)ctx;
+    if (!r) return;
+    r->x = r->y = 0;
+    for (unsigned i = 0; i < 256; i++) r->s[i] = (unsigned char)i;
+    if (len <= 0 || !data) return;              /* empty key: identity S box */
+    unsigned j = 0;
+    for (unsigned i = 0; i < 256; i++) {
+        j = (j + r->s[i] + data[i % (unsigned)len]) & 255;
+        unsigned char t = r->s[i]; r->s[i] = r->s[j]; r->s[j] = t;
+    }
+}
+void CC_RC4(void *ctx, unsigned long len, const unsigned char *indata,
+            unsigned char *outdata) {
+    c10_rc4_spi *r = (c10_rc4_spi *)ctx;
+    if (!r) return;
+    for (unsigned long x = 0; x < len; x++) {
+        r->x = (r->x + 1) & 255;
+        r->y = (r->y + r->s[r->x]) & 255;
+        unsigned char t = r->s[r->x]; r->s[r->x] = r->s[r->y]; r->s[r->y] = t;
+        outdata[x] = (unsigned char)(indata[x] ^
+                     r->s[(r->s[r->x] + r->s[r->y]) & 255]);
     }
 }
 

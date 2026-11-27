@@ -1,0 +1,2 @@
+/usr/local/bin/D3hmacprobe
+echo D3HMAC$((6*7))-DONE
