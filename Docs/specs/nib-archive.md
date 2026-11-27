@@ -346,3 +346,64 @@ occurrences in the table, not per object.
 Independent interoperability research. Not affiliated with or endorsed by Apple. macOS
 is a trademark of Apple Inc. Host: macOS 26.0 (25A354), Apple Silicon arm64. Method:
 black-box file and API observation. License: CC BY-SA 4.0.
+
+---
+
+## 5. s11 (D0) additions — file selection and version tags
+
+Clean-room note: this section is the sprint-11 RE lane's addition, made because
+D1's nib file-selection step needs the exact accepted version-tag set. It uses
+only host files and the public `NSNib` API with an `open` breakpoint; no
+disassembly was used. Scripts and outputs are outside the repository under
+`/Users/ariya/Documents/ravyn-os-test/re/R3/s11-nib*.py` and `re/probes/D0-nib-*`.
+Evidence: **H5** = byte scan of every host `.nib` file; **P5** = controlled
+`NSNib` probe with copied host archives and an `open` breakpoint.
+
+### 5.1 Accepted `keyedobjects-<tag>` set (extends §2)
+
+[P5] A directory holding only `keyedobjects-<tag>.nib` (a copy of a valid host
+NIBArchive) was accepted by `NSNib initWithNibNamed:bundle:` for exactly these
+eight tags: **101300, 101400, 101500, 110000, 120000, 130000, 140000,
+150000**. All 29 other candidates from the earlier probe set (100000, 101000,
+101100, 101200, 101600, 101700, 102000, 105000, 109000, 110100, 111000,
+115000, 125000, 135000, 145000, 155000, 160000–270000 and 999999) were
+rejected. The earlier §2 list omitted 101400 because it was only tested
+alongside 101500; on its own it is accepted, which explains the one real
+`keyedobjects-101400.nib` reported in sprint 10.
+
+[P5] With all eight accepted tags present, an `open` breakpoint recorded
+`…/Test.nib/keyedobjects-150000.nib` as the file opened: the highest accepted
+tag present is chosen, as §2 states.
+
+[H5] Across **6,638** NIBArchive files under `/System/Library`,
+`/System/Applications`, `/Applications` and `/Library`, the only tags present
+in real bundles were `101300` (242 files), `101500` (12) and `110000` (142).
+No real file uses the other five accepted tags. This is a count of this
+host's installed files, not a claim about other hosts.
+
+### 5.2 Versions, trailer and schemas over 6,638 archives
+
+[H5] `formatVersion` is 1 in all 6,638 archives; no other value was observed.
+`coderVersion` is 10 in 6,502 and 9 in 136. The `LNE\0` trailer occurs in 64
+archives, all with a `UINib*`-style root schema and none with `IB.objectdata`;
+6,574 have no trailer and 6,488 have `IB.objectdata`.
+
+[H5] The 136 version-9 archives are not confined to the eight files noted in
+§1.7: 121 are under `/Library/Application Support` (for example Logitech
+Options' `FBLoginViewController.nib`), 12 under `/Applications/Transmission.app`
+and three under `/Applications/Utilities` (LogiMgr Uninstaller). They still
+parse with the §1 layout; a behavioural difference between coderVersion 9 and
+10 remains `INFO_NEEDED`.
+
+[H5] No key beginning `IBDocument.` appears in the key tables of any of the
+6,638 archives. The earlier `INFO_NEEDED` about such keys is now a negative
+result for this host; it does not establish that another producer cannot emit
+them.
+
+### 5.3 Still open
+
+`INFO_NEEDED`: meaning of the `LNE\0` trailer bytes and the writer rule on
+other OS releases; any behavioural difference between coderVersion 9 and 10;
+the rule that selects the `UINib*` root schema; meaning of `formatVersion`
+values other than 1. Sources tried are unchanged, plus the wider byte scan
+above. No value was guessed.
