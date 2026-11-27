@@ -41,7 +41,15 @@ PY
 [ "$size" = 1280x800 ] ||
     fail "framebuffer is $size (expected 1280x800 GUI; OVMF banner is 640x480)"
 
+# The loader publishes boot_args in guest memory; read CommandLine back.
+grep -q '^D2-CMDLINE=' "$P/shot.log" ||
+    fail "no guest boot-args marker (see $P/shot.log)"
+cmdline=$(sed -n 's/^D2-CMDLINE=//p' "$P/shot.log" | tail -1)
+case "$cmdline" in
+    *serial=3*) fail "no-UART boot still passes serial=3 to XNU: '$cmdline'" ;;
+esac
+
 python3 tools/fbcheck.py "$P/screen.ppm" --min-nonblack 0.01 > "$P/fbcheck.txt" 2>&1 ||
     fail "no-serial framebuffer is blank (see $P/fbcheck.txt)"
 
-echo "D2-nouart PASS: no-UART boot reached the GUI ($size); $(grep -o 'non-black [0-9.]*%' "$P/fbcheck.txt" | head -1)"
+echo "D2-nouart PASS: no-UART boot reached the GUI ($size), no serial=3 in '$cmdline'; $(grep -o 'non-black [0-9.]*%' "$P/fbcheck.txt" | head -1)"
