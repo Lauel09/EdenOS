@@ -21,6 +21,7 @@ output, committed beside the sources.
 | `stage.sh` | copy all binaries plus 24 host `/usr/bin` tools into the sysroot |
 | `run.sh` | one foreground boot under a shared bootslot; diff guest vs host **per probe, per line**; strict verdict |
 | `../D5-milestone-gate.sh` | lane gate: ≥25 matching binaries, ≥5 from host `/usr/bin`, A7 export gate PASS; prints every FAIL verbatim |
+| `../D5-regfloor.sh` | leg 2 regression floor: slot-aware drawshot + wsdrawshot + multi-user login boots |
 
 `run.sh` deliberately fails while ravyn gaps exist; the milestone gate applies
 the lane's ≥25 threshold and never hides the failing lines. The remaining gaps
