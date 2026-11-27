@@ -119,3 +119,137 @@ The meaning of bit `1` is not established here; [W3] describes a different bit
 (`flags & 4`) as "inline keys". See `INFO_NEEDED` §5.
 
 INFO_NEEDED: rule that determines the number of entries in the block index from the header's declared block count (sources tried: [W2][W3] give the entry array but not the allocation rule; [H1] 44 catalogs with counts 14/16/…/132 mapped to 256 entries and 465/853 mapped to 472/856).
+
+## 2. CAR blocks, keys and trees
+
+The CAR payload of a host catalog is **little-endian**: its block magic is the
+on-disk byte sequence `RATC` (and KEYFORMAT's is `tmfk`). [W3] states that
+`RATC` marks little-endian CAR data normalised to `CTAR`, and that
+`tmfk` is the byte-reversed form of `kfmt`. All 495 host catalogs had `RATC`
+and a KEYFORMAT beginning `tmfk` [H2]. The BOM container around it stays
+big-endian (§1). All numeric fields below are little-endian unless stated.
+
+### 2.1 `CARHEADER` — 436 bytes
+
+| Offset | Size | Field | Evidence |
+| ---: | ---: | --- | --- |
+| 0 | 4 | tag `RATC` on disk (`CTAR` after normalisation) | [W1][W2][W3]; [H2] 495/495 |
+| 4 | 4 | CoreUI version | [W1][H1] (equalled `CoreUIVersion` in 44/44 catalogs) |
+| 8 | 4 | storage version | [W1][H1] (17 in the 44 surveyed host catalogs; 15 in [W1]'s older example; 17 in [W2]'s example) |
+| 12 | 4 | storage timestamp, Unix seconds | [W1]; zero in all 44 surveyed host files [H1] |
+| 16 | 4 | rendition count | [W1][H1] (equalled the enumerated `RENDITIONS` entry count in 44/44) |
+| 20 | 128 | NUL-terminated main version string | [W1][W3][H1] (matched `assetutil` `MainVersion` in 44/44) |
+| 148 | 256 | NUL-terminated asset storage version string | [W1][W3][H1] (matched `assetutil` `AssetStorageVersion` in 44/44) |
+| 404 | 16 | UUID bytes | [W1][W3] |
+| 420 | 4 | associated checksum | [W1][W3] |
+| 424 | 4 | schema version | [W1][H1] (matched `assetutil` in 44/44) |
+| 428 | 4 | colour-space ID | [W1][W3] |
+| 432 | 4 | key semantics | [W1][W3] |
+
+The `Timestamp` printed by `assetutil -I` is the **file's modification time**,
+not the field at offset 12: it equalled `stat -f %m` in every one of 44 host
+catalogs, while offset 12 was always zero [H1]. Other CARHEADER fields matched
+their `assetutil` counterparts; no mismatches were seen [H1].
+
+### 2.2 `EXTENDED_METADATA` — 1028 bytes
+
+| Offset | Size | Field | Evidence |
+| ---: | ---: | --- | --- |
+| 0 | 4 | tag `META` | [W1][W3]; [H1] |
+| 4 | 256 | thinning arguments (NUL-terminated) | [W1][W3] |
+| 260 | 256 | deployment platform version | [W1][W3]; [H1] matched `PlatformVersion` 44/44 |
+| 516 | 256 | deployment platform | [W1][W3]; [H1] matched `Platform` 44/44 |
+| 772 | 256 | authoring tool | [W1][W3]; [H1] matched `Authoring Tool` 44/44 |
+
+### 2.3 `KEYFORMAT` and rendition keys
+
+`KEYFORMAT` is an array: a 12-byte prefix followed by one little-endian
+`uint32` attribute ID per token ([W1][W3]; [H1]).
+
+| Offset | Size | Field | Evidence |
+| ---: | ---: | --- | --- |
+| 0 | 4 | tag `tmfk` on disk (`kfmt` after normalisation) | [W3]; [H2] 495/495 |
+| 4 | 4 | format version (zero in surveyed host files) | [W1][H1] |
+| 8 | 4 | number of tokens (`maximumRenditionKeyTokenCount`) | [W1][W3][H1] |
+| 12 | 4 × count | attribute IDs, in key order | [W1][W3][H1] |
+
+A **rendition key** is `count` consecutive little-endian `uint16` values, one
+per KEYFORMAT token, in exactly that order ([W1][W3][H1]). Observed token
+counts in host catalogs range from 4 to 20; 8 and 9 are the most common [H2].
+
+The numeric attribute IDs below were established by pairing each KEYFORMAT
+token with the corresponding name in `assetutil -I`'s `Key Format` array for
+44 host catalogs. The pairing was unambiguous: no ID mapped to two names and
+no name mapped to two IDs [H1]. The `kCRTheme` prefix and trailing `Name` were
+removed from the `assetutil` strings for the table.
+
+| ID | Name from `assetutil` | Evidence |
+| ---: | --- | --- |
+| 1 | Element | [H1] |
+| 2 | Part | [H1] |
+| 3 | Size | [H1] |
+| 4 | Direction | [H1] |
+| 7 | Appearance | [H1] |
+| 8 | Dimension1 | [H1] |
+| 9 | Dimension2 | [H1] |
+| 10 | State | [H1] |
+| 11 | Layer | [H1] |
+| 12 | Scale | [H1] |
+| 13 | Localization | [H1] |
+| 14 | PresentationState | [H1] |
+| 17 | Identifier | [H1] |
+| 18 | PreviousValue | [H1] |
+| 19 | PreviousState | [H1] |
+| 24 | DisplayGamut | [H1] |
+
+For IDs 1, 2, 7–12, 14, 17–19 and 24 the host pairing agrees with the 2018
+table in [W1]. [W2]'s table is shifted by one for several of these IDs and is
+therefore not used here. ID 13 is `Localization` on the host; [W1] calls it
+"Unknown13" and [W2] calls it Idiom, so the host observation wins. Attribute
+IDs observed as token values but not host-named: 0, 5, 6, 15, 16, 20–23,
+25–28; see `INFO_NEEDED` §5. [W2] reports that its binary validates IDs below
+24 for older compatibility, but no host catalogue here was found with an ID
+outside the table above [H2].
+
+Scale token values: a rendition key's token for attribute 12 holds the integer
+scale factor (`1`, `2`, `3`); `assetutil` reports `Scale` 1/2/3 for matching
+renditions [W1][H1]. Appearance token values are the IDs from the
+`APPEARANCEKEYS` tree below: 66 of 68 simple name-matched host checks agreed;
+the two exceptions were duplicate packed-image names that the simple join
+could not distinguish [H1]. Identifier token 17 joined a rendition key to a
+`FACETKEYS` record in 557 host checks; 35 further renditions had no facet
+record (icons, gradients and packed images) [H1].
+
+### 2.4 `APPEARANCEKEYS` tree
+
+Key: UTF-8 appearance name. Value: one little-endian `uint16` ID ([W1][W3];
+[H1]). Host-observed pairs [H1]: `NSAppearanceNameSystem` → 0,
+`NSAppearanceNameDarkAqua` → 1, `NSAppearanceNameAccessibilitySystem` → 3
+([W1] only), `NSAppearanceNameAccessibilityDarkAqua` → 6,
+`NSAppearanceNameAqua` → 8, `NSAppearanceNameAccessibilityAqua` → 9,
+`ISAppearanceTintable` → 10. The tree is absent from 265 of the 495 scanned
+catalogs [H2].
+
+### 2.5 `FACETKEYS` tree
+
+Key: a NUL-terminated UTF-8 facet (asset) name. Value: a
+`renditionkeytoken` record ([W1][W2][W3]; [H1]):
+
+| Offset | Size | Field | Evidence |
+| ---: | ---: | --- | --- |
+| 0 | 2 | cursor hot-spot X, `uint16` | [W1][W2][W3][H1] |
+| 2 | 2 | cursor hot-spot Y, `uint16` | [W1][W2][W3][H1] |
+| 4 | 2 | number of attributes, `uint16` | [W1][W2][W3][H1] |
+| 6 | 4 × count | attribute pairs (`uint16` type, `uint16` value) | [W1][W2][W3][H1] |
+
+In every host record examined the two hot-spot fields were zero [H1][H2].
+Attribute types use the same IDs as KEYFORMAT (§2.3) [W1][H1]. Attribute 17 is
+the identifier that joins the facet to rendition keys [W3][H1].
+
+### 2.6 `RENDITIONS` tree
+
+Key: a rendition key as in §2.3. Value: a CSI record as in §3 ([W1][W3][H1]).
+Both trees are present in all 495 scanned catalogs; `BITMAPKEYS` is also
+present in all of them but was not needed to locate renditions [H2].
+
+INFO_NEEDED: names/meanings of rendition attribute IDs 0, 5, 6, 15, 16, 20, 21, 22, 23, 25, 26, 27 and 28 (sources tried: [H1] host KEYFORMAT/`assetutil` pairing never used these IDs; [W1] and [W2] disagree on the IDs for Idiom, Subtype, memory class, graphics class, deployment target and the localization/glyph entries).
