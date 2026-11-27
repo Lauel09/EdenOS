@@ -116,6 +116,15 @@ int main(void)
         tap(view, kVK_ANSI_KeypadEnter, 0);
         tap(view, kVK_ANSI_KeypadDivide, 0);
 
+        /* Sprint 10 / D1 stretch: F1-F12 (kVK_* from HIToolbox/Events.h). */
+        {
+            const CGKeyCode fn[12] = {
+                kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6,
+                kVK_F7, kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12 };
+            for (int i = 0; i < 12; i++)
+                tap(view, fn[i], 0);
+        }
+
         /* Backlog 3: dead key, Option-E then E, via public UCKeyTranslate. */
         TISInputSourceRef src = TISCopyCurrentKeyboardLayoutInputSource();
         CFDataRef data = TISGetInputSourceProperty(src,
