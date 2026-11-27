@@ -40,7 +40,13 @@ bool ACPICPU::startCommon() {
 
         cpuIC = new ACPICPUInterruptController;
 	if (cpuIC == 0) return false;
-	if (cpuIC->initCPUInterruptController(1) != kIOReturnSuccess) return false;
+	/* Ravyn-side regression (spec: Docs/specs/apic-max-cpus.md R4): the hard
+	 * coded 1 was the first call to ml_init_max_cpus(), so max_cpus stayed 1
+	 * even though the MADT parser counted every enabled CPU in ncpus.  IOCPU
+	 * passes this argument straight to ml_init_max_cpus() (spec X5/X7), and
+	 * the first call wins (X2).  ncpus is computed by parseAPIC in util.cpp
+	 * before any ACPICPU::startCommon(). */
+	if (cpuIC->initCPUInterruptController(ncpus) != kIOReturnSuccess) return false;
 
 	cpuIC->attach(this);
         cpuIC->registerCPUInterruptController();

@@ -1,0 +1,6 @@
+# D3 SMP gate: run the host/guest probe after a multi-user login.
+root
+echo D3-SMP-BEGIN
+sysctl hw.ncpu hw.activecpu
+/usr/local/bin/d3smpprobe; echo D3-SMP-EXIT=$?
+echo "D3-SMP-STOP-$((6*7))"

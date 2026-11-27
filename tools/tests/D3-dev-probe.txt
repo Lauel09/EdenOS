@@ -1,0 +1,8 @@
+# D3 investigation: what block devices and mounts exist in a laptop (USB stick,
+# no SATA) boot?  Run at the multi-user login prompt.
+root
+echo "D3-DEV-BEGIN"
+mount
+ls -l /dev
+echo "D3-DEV-END"
+echo "D3-DEV-PROBE-$((6*7))"
