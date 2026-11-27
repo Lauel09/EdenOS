@@ -547,10 +547,20 @@ one* up to a multiple of 8. This replaces the open rule in §1.1 / §5.
 
 [H5] The 590 KEYFORMAT tables use only attribute IDs 1, 2, 3, 4, 6, 7, 8, 9,
 10, 11, 12, 13, 14, 15, 16, 17, 18, 19 and 24–27. None of 0, 5, 20, 21, 22,
-23 or 28 appears. These names remain `INFO_NEEDED`: no host catalog uses them
-and no SDK header or OSS caller names them. The closed CoreUI binary was not
-available for REA in this leg (its source image is in the dyld shared cache,
-which is not mounted as a readable file on this host); no value was guessed.
+23 or 28 appears. No SDK header or OSS caller names them, and the closed CoreUI
+binary was not available for REA in this leg (its source image is in the dyld
+shared cache, which is not mounted as a readable file on this host).
+
+[H7] The public MIT-licensed `carfile-go` implementation publishes a name for
+every ID 0–28. For the seven IDs unused by any host catalog it gives: 0 "Theme
+Look", 5 "Placeholder", 20 "Horizontal Size Class", 21 "Vertical Size Class",
+22 "Memory Level Class", 23 "Graphics Feature Set Class", 28 "Performance
+Class". These are **third-party names, not Apple-confirmed facts**: no host
+catalog exercises them and no Apple source was available, so they are recorded
+as the best public answer with that limitation. The same table agrees with the
+host pairing of §2.3 for IDs 1–25, but assigns 26 "Localization" and 27
+"Graphics Fall Back" where the host `assetutil` pairing in §2.3 gave 26
+"GlyphWeight" and 27 "GlyphSize"; the host observation wins for those two.
 
 ### 6.3 CSI colour-space IDs (settles six of the seven open IDs)
 
