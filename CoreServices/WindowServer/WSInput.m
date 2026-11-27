@@ -92,7 +92,10 @@ static BOOL z1_is_numpad_evdev(uint32_t evdev) {
      * are 0x37 (kp*) and 0x47..0x54.  The old Linux-evdev range 0x4f..0x61
      * also covered F11 (0x57) and F12 (0x58), giving those function keys a
      * spurious NSEventModifierFlagNumericPad (host probe: 0x800000 only). */
-    return evdev == 0x37 || (evdev >= 0x47 && evdev <= 0x54);
+    /* E0 keypad Enter (0x9c) and Divide (0xb5) are keypad keys too; Apple
+     * sets NSEventModifierFlagNumericPad for any keypad key (SDK NSEvent.h). */
+    return evdev == 0x37 || (evdev >= 0x47 && evdev <= 0x54) ||
+           evdev == 0x9c || evdev == 0xb5;
 }
 
 /* D1: ps2.c's ps2_set1_to_evdev() exposes raw set-1 (E0-prefixed) codes for

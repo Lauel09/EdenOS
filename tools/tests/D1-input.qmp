@@ -159,6 +159,70 @@ sleep 0.15
 key-up kp_divide
 sleep 0.25
 
+# Sprint 10 D1 stretch: keypad digits and operators.  QEMU's PS/2 keyboard
+# sends E0-prefixed navigation scancodes for keypad keys while NumLock is
+# off (the guest boots with no LED state), so enable it first.
+key num_lock
+sleep 0.2
+key-up num_lock
+sleep 0.3
+key kp_0
+sleep 0.12
+key-up kp_0
+sleep 0.2
+key kp_1
+sleep 0.12
+key-up kp_1
+sleep 0.2
+key kp_2
+sleep 0.12
+key-up kp_2
+sleep 0.2
+key kp_3
+sleep 0.12
+key-up kp_3
+sleep 0.2
+key kp_4
+sleep 0.12
+key-up kp_4
+sleep 0.2
+key kp_5
+sleep 0.12
+key-up kp_5
+sleep 0.2
+key kp_6
+sleep 0.12
+key-up kp_6
+sleep 0.2
+key kp_7
+sleep 0.12
+key-up kp_7
+sleep 0.2
+key kp_8
+sleep 0.12
+key-up kp_8
+sleep 0.2
+key kp_9
+sleep 0.12
+key-up kp_9
+sleep 0.2
+key kp_decimal
+sleep 0.12
+key-up kp_decimal
+sleep 0.2
+key kp_subtract
+sleep 0.12
+key-up kp_subtract
+sleep 0.2
+key kp_add
+sleep 0.12
+key-up kp_add
+sleep 0.2
+key kp_multiply
+sleep 0.12
+key-up kp_multiply
+sleep 0.2
+
 # Sprint 10 D1 stretch: F1-F12.
 key f1
 sleep 0.12

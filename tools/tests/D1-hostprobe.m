@@ -113,8 +113,21 @@ int main(void)
         tap(view, kVK_PageDown, 0);
         tap(view, kVK_Help, 0);           /* Insert on a PC keyboard */
         tap(view, kVK_ForwardDelete, 0);  /* Delete on a PC keyboard */
-        tap(view, kVK_ANSI_KeypadEnter, 0);
-        tap(view, kVK_ANSI_KeypadDivide, 0);
+        /* SDK NSEvent.h: NumericPad is "set if any key in the numeric keypad
+         * is pressed", but CGEventCreateKeyboardEvent cannot infer a physical
+         * keypad from a virtual keycode, so set the flag explicitly. */
+        tap(view, kVK_ANSI_KeypadEnter, kCGEventFlagMaskNumericPad);
+        tap(view, kVK_ANSI_KeypadDivide, kCGEventFlagMaskNumericPad);
+        {
+            const CGKeyCode kp[13] = {
+                kVK_ANSI_Keypad0, kVK_ANSI_Keypad1, kVK_ANSI_Keypad2,
+                kVK_ANSI_Keypad3, kVK_ANSI_Keypad4, kVK_ANSI_Keypad5,
+                kVK_ANSI_Keypad6, kVK_ANSI_Keypad7, kVK_ANSI_Keypad8,
+                kVK_ANSI_Keypad9, kVK_ANSI_KeypadDecimal,
+                kVK_ANSI_KeypadMinus, kVK_ANSI_KeypadPlus };
+            for (int i = 0; i < 13; i++)
+                tap(view, kp[i], kCGEventFlagMaskNumericPad);
+        }
 
         /* Sprint 10 / D1 stretch: F1-F12 (kVK_* from HIToolbox/Events.h). */
         {
