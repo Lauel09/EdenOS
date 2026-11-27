@@ -429,12 +429,15 @@ char *d4bn_to_hex(const d4bn *a) {
     unsigned char *buf = malloc((size_t)(n / 8 + 2));
     if (!buf) { free(s); return NULL; }
     d4bn_to_be(a, buf, (size_t)(n / 8 + 1));
-    int z = 0;
-    while (z <= n / 8 && buf[z] == 0) z++;
-    static const char hx[] = "0123456789abcdef";
+    static const char hx[] = "0123456789ABCDEF";
+    int first = 0;
+    while (first <= n / 8 && !buf[first]) first++;
     size_t o = 0;
-    for (int i = z; i <= n / 8; i++) {
-        s[o++] = hx[buf[i] >> 4]; s[o++] = hx[buf[i] & 15];
+    if (first > n / 8) { s[0] = '0'; s[1] = 0; free(buf); return s; }
+    for (int i = first; i <= n / 8; i++) {
+        unsigned char byte = buf[i];
+        if (o || (byte >> 4)) s[o++] = hx[byte >> 4];   /* minimal, upper */
+        s[o++] = hx[byte & 15];
     }
     s[o] = 0;
     free(buf);
