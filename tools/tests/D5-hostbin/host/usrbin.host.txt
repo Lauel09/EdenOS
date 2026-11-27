@@ -3,3 +3,8 @@ D5P:usr_dirname:/a
 D5P:usr_printf:0007
 D5P:usr_head:ab
 D5P:usr_tr:D5LOWER
+D5P:usr_cut:b
+D5P:usr_sed:aBc
+D5P:usr_rev:cba
+D5P:usr_true:0
+D5P:usr_false:1
