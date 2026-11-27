@@ -35,4 +35,9 @@ d5_nsjson	d5foundation.m	CASE_NSJSON	FOUNDATION
 d5_nsdefaults	d5foundation.m	CASE_NSDEFAULTS	FOUNDATION
 d5_nsdata	d5foundation.m	CASE_NSDATA	FOUNDATION
 d5_nsnumber	d5foundation.m	CASE_NSNUMBER	FOUNDATION
+d5_nsset	d5foundation.m	CASE_NSSSET	FOUNDATION
+d5_nsvalue	d5foundation.m	CASE_NSVALUE	FOUNDATION
+d5_nsurl	d5foundation.m	CASE_NSURL	FOUNDATION
+d5_nsnull	d5foundation.m	CASE_NSNULL	FOUNDATION
+d5_nsindexset	d5foundation.m	CASE_NSINDEXSET	FOUNDATION
 d5_appkit	d5appkit.m	NONE	APPKIT
