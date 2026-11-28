@@ -10,3 +10,8 @@
 # before Foundation.
 _OBJC_CLASS_$_NSArray
 _OBJC_CLASS_$_NSDictionary
+# SDK: MacOSX.sdk/CoreFoundation.tbd objc-classes (28 Nov 2026):
+# ... NSData, NSDate, ..., NSUserDefaults ...  D5's NSDate/NSUserDefaults
+# probes bind these class symbols to CoreFoundation in a host-linked binary.
+_OBJC_CLASS_$_NSDate
+_OBJC_CLASS_$_NSUserDefaults
