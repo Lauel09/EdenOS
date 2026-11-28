@@ -10,6 +10,10 @@ MODE=${1:?host|kpi}
 OUT=${2:?output path}
 CC=${3:-clang}
 CXX=${4:-clang++}
+EXTRA=""
+if [ -n "${E7_SYSROOT:-}" ]; then
+    EXTRA="--sysroot=$E7_SYSROOT -mmacos-version-min=10.15"
+fi
 
 if [ "$MODE" = host ]; then
     "$CC" -w -DE7_HOST "$HERE/E7-kat.c" -o "$OUT"
@@ -33,10 +37,10 @@ OBJS=""
 for s in $SRCS; do
     o="$INC/$(basename "$s").o"
     case "$s" in
-        *.cc|*.cpp) "$CXX" -c -w -I "$INC" -I "$KXT" "$s" -o "$o" ;;
-        *)          "$CC"  -c -w -I "$INC" -I "$KXT" "$s" -o "$o" ;;
+        *.cc|*.cpp) $CXX $EXTRA -c -w -I "$INC" -I "$KXT" "$s" -o "$o" ;;
+        *)          $CC $EXTRA -c -w -I "$INC" -I "$KXT" "$s" -o "$o" ;;
     esac
     OBJS="$OBJS $o"
 done
 # shellcheck disable=SC2086
-"$CXX" $OBJS -o "$OUT"
+$CXX $EXTRA $OBJS -o "$OUT"
