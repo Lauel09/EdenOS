@@ -511,7 +511,7 @@ Among real host nib directories, `keyedobjects-101300.nib` occurs 120 times (6 o
 | AppKit | 36 | `NSStoryboardVersion` (integer 1), `NSStoryboardMainMenu` (string, observed value `MainMenu`), `NSViewControllerIdentifiersToNibNames` (dict), `NSViewControllerIdentifiersToUUIDs` (dict); 14 of the 36 also have `NSStoryboardDesignatedEntryPointIdentifier` (string) | H |
 | UIKit | 17 | `UIStoryboardVersion` (integer 1), `UIViewControllerIdentifiersToNibNames` (dict); 15 of the 17 also have `UIStoryboardDesignatedEntryPointIdentifier` (string) | H |
 
-In all 53 maps, every identifier is equal to its nib-name value; no remapped identifier was observed (H). The designated entry point value names one of the mapped identifiers, for example `NSWindowController-4Ei-PA-Ywd` in `Notes.app/.../Settings.storyboardc` and `UIViewController-01J-lp-oVM` in `Magnifier.app/.../LaunchScreen.storyboardc` (H). The `NSViewControllerIdentifiersToUUIDs` values are uppercase hyphenated UUID strings; the `-view-` nib filenames embed a UUID prefix and two six-character identifiers (H). INFO_NEEDED: which of these keys AppKit requires at load time and how a `-view-` nib is selected (sources tried: plist survey of 53 bundles and the file lists; no host nib-loading probe was run for this stretch item).
+In all 53 maps, every identifier is equal to its nib-name value; no remapped identifier was observed (H). The designated entry point value names one of the mapped identifiers, for example `NSWindowController-4Ei-PA-Ywd` in `Notes.app/.../Settings.storyboardc` and `UIViewController-01J-lp-oVM` in `Magnifier.app/.../LaunchScreen.storyboardc` (H). The `NSViewControllerIdentifiersToUUIDs` values are uppercase hyphenated UUID strings; the `-view-` nib filenames embed a UUID prefix and two six-character identifiers (H). **Load-time requirements are settled in §11 (s12 E0 leg 2)** for the AppKit style; the UIKit style is not determinable on this host (§11).
 
 ## 6. Index of `INFO_NEEDED` items
 
@@ -520,7 +520,6 @@ In all 53 maps, every identifier is equal to its nib-name value; no remapped ide
 - Semantics of `NSfFlags` bits (§3.4).
 - `NSWTFlags`, `NSImageFlags` and `NSMnemonicLoc` in §3.7 (the other §3.7 enumerations and `NSColorSpace` values are settled in §7/§8).
 - Writer rule for the `LNE` trailer, behavioural difference between coderVersion 9 and 10, and the tag-to-OS-release mapping (§4).
-- `.storyboardc` load-time requirements and `-view-` nib selection (§5).
 
 ## 7. s12 (E0) addition — `NSColorSpace` coder values from public constructors
 
@@ -711,6 +710,52 @@ For `NSImageFlags`, the construction paths and setters swept (`initWithSize:`,
 and `imageNamed:@"NSApplicationIcon"` added bits 27 and 31. These three
 baseline bits stay `INFO_NEEDED` (sources now additionally tried: four
 construction paths and five more public setters). No meaning was guessed.
+
+## 11. s12 (E0) leg 2 — AppKit `.storyboardc` load-time keys
+
+Clean-room note: this section settles the §5/§6 `INFO_NEEDED` item for the
+AppKit style. Evidence: **P11** = host probe `re/probes/E0-sb-load.m` and
+`E0-sb-view.m` with the reproducible transcript `re/E0-sb-run.sh` / output
+`re/E0-sb.host.txt` (outside the repository). A copy of
+`Notes.app/.../Base.lproj/Settings.storyboardc` was placed in a minimal
+bundle; one plist key or one nib file was removed per variant, then
+`+[NSStoryboard storyboardWithName:bundle:]`,
+`-instantiateInitialController` and `-instantiateControllerWithIdentifier:`
+were called, and a controller's `view` was forced to load. No disassembly or
+private API was used.
+
+| Variant | `storyboardWithName:` | `instantiateInitialController` | `instantiateControllerWithIdentifier:` |
+|---|---|---|---|
+| unmodified | OK | `NSWindowController` | OK for both identifiers |
+| remove `NSViewControllerIdentifiersToNibNames` | NSInvalidArgumentException, "Info.plist exists, but is invalid" | same | same |
+| remove `NSStoryboardDesignatedEntryPointIdentifier` | OK | returns **nil** | OK |
+| remove `NSStoryboardMainMenu` | OK | OK | OK |
+| remove `NSStoryboardVersion` | OK | OK | OK |
+| remove `NSViewControllerIdentifiersToUUIDs` | OK | OK | OK |
+| remove a mapped controller nib | OK | OK for unrelated identifiers | exception for the removed identifier |
+
+**Settled (P11):** `NSViewControllerIdentifiersToNibNames` is the one key
+required to recognise the bundle as a compiled storyboard; its values name the
+per-controller nib files (pointing `SettingsGeneral` at the window-controller
+nib made that identifier instantiate an `NSWindowController`).
+`NSStoryboardDesignatedEntryPointIdentifier` selects the object returned by
+`instantiateInitialController`; without it that call returns nil. The other
+three AppKit keys are not required for these load and instantiation calls.
+
+**`-view-` nib selection (P11):** the `1BC-Lb-rnx-view-Kqi-fP-fPr.nib` file is
+not read during storyboard load or controller instantiation; it is loaded
+lazily when the controller's `view` is first accessed. Removing it raises
+`NSInternalInconsistencyException` naming that exact nib; renaming the file
+does not change the name looked up, and editing the plist's UUID map does not
+change it either. The name is therefore recorded in the controller's own nib,
+not derived from the plist map in this probe.
+
+The UIKit-style keys (`UIStoryboardVersion`,
+`UIViewControllerIdentifiersToNibNames`,
+`UIStoryboardDesignatedEntryPointIdentifier`) could not be probed on this
+host: the UIKit classes are absent (already observed in the s12 nib decoder
+probes), so the same load test cannot be run. This is recorded as not
+determinable on this host, not guessed.
 
 ---
 
