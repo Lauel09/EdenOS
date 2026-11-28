@@ -1,0 +1,16 @@
+E9CTL:step=begin
+E9CTL:colorlists=(
+    Apple,
+    System,
+    Crayons,
+    "Web Safe Colors"
+)
+E9CTL:systemlist=0x600003c4d630
+E9CTL:controlcolor=0x60000117f5d0
+E9CTL:step=content
+E9CTL:step=field
+E9CTL:step=button
+E9CTL-READY
+E9CTL-PRESSED
+E9CTL-EDIT=clicked
+E9CTL-DONE
