@@ -447,7 +447,23 @@ Baseline `NSButtonFlags` 0x86804000 and `NSButtonFlags2` 1 for a default cell (P
 | NSButtonFlags2 | 3 | set for `showsBorderOnlyWhileMouseInside` YES (1 → 9) | P |
 | NSButtonFlags2 | 1–2 | set for `transparent` YES (1 → 6) | P |
 
-Host nib `NSButtonFlags2` values include 0, 2, 35, 129 and 167 (H). The 0x80 bit in 129 and 167 was not produced by any public setter used here. INFO_NEEDED: meaning of `NSButtonFlags2` bit 7 and of the remaining unassigned bits in both words (sources tried: 16 bezel styles, image, alternate image, image position, transparent, border-mouse-only, state, key equivalent, alternate title; expected values in these two words are not declared in the SDK headers).
+Host nib `NSButtonFlags2` values include 0, 2, 35, 129 and 167 (H). The 0x80 bit in 129 and 167 was not produced by any public setter used here.
+
+s12 (E0) settled bit 7: a controlled probe (`re/probes/E0-button.m`,
+`re/E0-button.host.txt` / `re/E0-button-flags.txt`) set `imageScaling:` to
+each of the four SDK values and read `NSButtonFlags2` back from an
+`NSKeyedArchiver` archive. With the default bit 0 (1) present:
+`NSImageScaleProportionallyDown` (0) → 129 (bits 7+0),
+`NSImageScaleAxesIndependently` (1) → 193 (bits 7+6+0),
+`NSImageScaleNone` (2) → 1 (bit 0), and
+`NSImageScaleProportionallyUpOrDown` (3) → 65 (bits 6+0). Bits 7 and 6 are
+therefore a two-bit `imageScaling` field with the observed encoding
+`value = (bit7 ? 0 : 2) + (bit6 ? 1 : 0)`. A second, independent check patching
+the 0x80 bit in a host nib's `NSButtonFlags2` value 129 to 0 changed the
+instantiated button's public `imageScaling` from 0 to 2 (`re/probes/E0-nibbutton.m`).
+This is the meaning of the previously unexplained 0x80 bit; the remaining
+unassigned bits in both words stay `INFO_NEEDED` (sources tried as above plus
+the four scaling values and a nib byte patch; SDK declares no flag layout).
 
 ### 3.4 `NSfFlags` (NSFont)
 
