@@ -523,6 +523,33 @@ family. These are constructor-to-coder-value observations, not a claim that
 the SDK `NSColorSpaceModel` enum uses the same numbers (§3.7 already notes it
 does not). Remaining bits and enumerations in the §6 index are unchanged.
 
+### 7.2 `NSfFlags` bits from a broader constructor sweep
+
+Clean-room note: same method and evidence tag as §7; probe
+`re/probes/E0-font.m`, output `re/E0-font.host.txt` and
+`re/E0-font-flags.txt` (raw). Every font was archived separately and its
+`NSfFlags` integer read from the `$objects` array.
+
+| Constructor | `NSfFlags` | Bits set |
+|---|---:|---|
+| `fontWithName:@"Helvetica"/@"Menlo" size:13`, their bold forms, and symbolic-bold/mono/vertical descriptors | 16 | 4 |
+| `fontWithName:@"Helvetica-Oblique"/@"Menlo-Italic"`, system font converted with `NSFontItalicTrait` | 80 | 4, 6 |
+| `systemFontOfSize:` | 1040 | 4, 10 |
+| `boldSystemFontOfSize:` | 2064 | 4, 11 |
+| `userFontOfSize:` | 272 | 4, 8 |
+| `userFixedPitchFontOfSize:` | 528 | 4, 9 |
+| Weight descriptors (ultralight … black) | 16 | 4 |
+
+**Settled as correlations, not as SDK names:** bit 4 is present in every probed
+font; bit 6 accompanies the italic/oblique forms; bit 9 accompanies
+`userFixedPitchFontOfSize:` but **not** the `NSFontMonoSpaceTrait` descriptor;
+bit 10 accompanies `systemFontOfSize:` (including its italic conversion) but
+not `boldSystemFontOfSize:`; bit 11 accompanies `boldSystemFontOfSize:`; bit 8
+accompanies `userFontOfSize:`. The SDK declares no `NSfFlags` bit names, so no
+symbolic name is invented. Bits seen in host nibs beyond these values remain
+`INFO_NEEDED` (sources now additionally tried: 23 public constructors and
+trait/weight descriptors).
+
 ---
 
 Independent interoperability research. Not affiliated with or endorsed by Apple. macOS is a trademark of Apple Inc. Host: macOS 26.0 (25A354), Apple Silicon arm64. Method: black-box file and public-API probe observation. License: CC BY-SA 4.0.
