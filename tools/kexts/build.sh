@@ -61,8 +61,7 @@ build_one() {
     # IOHIDFamily's own IOKit/hidsystem headers live under IOHIDSystem/; the
     # SDK does not install them.  Expose them as Apple's InstallHeaders does.
     extra_inc=""
-    if { [ "$name" = IOHIDTestDriver ] || [ "$name" = IOHIDFamily ]; } &&
-       [ -d "$dir/IOHIDSystem/IOKit" ]; then
+    if [ "$name" = IOHIDTestDriver ] && [ -d "$dir/IOHIDSystem/IOKit" ]; then
         # Mirror Apple's InstallHeaders/CopyFiles targets: IOKit/hidsystem/*
         # from IOHIDSystem/IOKit and IOKit/hidevent/{IOHIDEventService,
         # IOHIDEventDriver}.h from the IOHIDFamily sources.  Symlinks only.
@@ -108,29 +107,14 @@ build_one() {
         # The OSS tree's AppleHIDUsageTables.h is an empty license stub; Apple's
         # build gets the usage constants from the SDK copy.  Force-include it
         # on the command line (no source is edited).
-        case "$name" in IOHIDFamily|IOHIDTestDriver)
+        if [ "$name" = IOHIDTestDriver ]; then
             # clang++ puts libc++'s <math.h> ahead of the C one; these sources
             # want the C header (no C++ standard library in the kernel).
             extra_inc="$extra_inc -nostdinc++ \
  -include $SDK/System/Library/Frameworks/IOKit.framework/Headers/hid/AppleHIDUsageTables.h \
  -include $SDK/System/Library/Frameworks/IOKit.framework/Headers/hid/IOHIDPrivateKeys.h"
-            ;;
-        esac
+        fi
     fi
-    # The SDK lacks IOKit/scsi and IOKit/storage headers installed by the
-    # IOSCSIArchitectureModelFamily InstallHeaders target.  Expose the exact
-    # headers from the fetched Apple source through the build-time shim.
-    case "$name" in IOSCSIParallelFamily|AppleSCSIHBAEmulator)
-        mkdir -p "$work/shim/IOKit/scsi" "$work/shim/IOKit/storage"
-        for h in "$SRC"/IOSCSIArchitectureModelFamily/IOSCSIArchitectureModel/*.h; do
-            ln -sf "$h" "$work/shim/IOKit/scsi/$(basename "$h")"
-        done
-        for h in "$SRC"/IOSCSIArchitectureModelFamily/*.h; do
-            ln -sf "$h" "$work/shim/IOKit/storage/$(basename "$h")"
-        done
-        extra_inc="$extra_inc -I$SRC/IOSCSIArchitectureModelFamily/IOSCSIArchitectureModel"
-        ;;
-    esac
     # IOPCIFamily ships IOKitUser/IOPCIDevice.h under Gravity/Headers for its
     # InstallHeaders target; expose that tree the same way.
     if [ "$name" = AppleSamplePCI ] && [ -d "$dir/Gravity/Headers" ]; then
@@ -138,8 +122,7 @@ build_one() {
     fi
     # IONDRVSupport includes IOKit/pci/IOAGPDevice.h, installed by the
     # IOPCIFamily InstallHeaders target; expose it from the fetched source.
-    if { [ "$name" = IONDRVSupport ] || [ "$name" = IOGraphicsFamily ]; } &&
-       [ -d "$SRC/IOPCIFamily/IOKit" ]; then
+    if [ "$name" = IONDRVSupport ] && [ -d "$SRC/IOPCIFamily/IOKit" ]; then
         extra_inc="$extra_inc -I$SRC/IOPCIFamily"
         [ -d "$SRC/IOPCIFamily/Gravity/Headers" ] &&
             extra_inc="$extra_inc -I$SRC/IOPCIFamily/Gravity/Headers"
