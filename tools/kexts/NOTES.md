@@ -73,6 +73,19 @@ replaces (never duplicates) that kext in the built sysroot under Apple's id and
 version before the boot. Permanent fix belongs to the IOGraphics owner:
 make the in-tree bundle id/version Apple-faithful.
 
+## Stretch attempt (blocked, observed reason)
+A userland `IOServiceOpen()` gate over the public IOKit API was attempted on
+`IOFramebuffer`, `IONDRVFramebuffer`, `IOHIDTestDriver` and `IOHIDSystem`.
+Diagnostic boot (`out/E4-diag`, temporary probe, not committed): those services
+publish no `IOUserClientClass`; `IOServiceOpen` returned `kIOReturnUnsupported`
+(`0xe00002c7`) for them and `kIOReturnNoMemory` (`0xe00002bd`) for
+`IOHIDSystem`/`IOHIDResource`. A control boot with the E4 kexts unstaged
+(`out/E4-diag-pristine`) opens the in-tree `IOFramebuffer` successfully
+(`kr=0`), so user clients are not globally broken: none of the three counted
+Apple kexts publishes a user client that this guest can open. Cross-lane IOKit
+request: diagnose `IOHIDSystem`'s `kIOReturnNoMemory`. No fourth kext gate was
+committed.
+
 ## Blocked candidates (recorded, not guessed)
 - Full Apple `IOHIDFamily` (IOHIDFamily-1090.270.6 and later 10.15 tags):
   `IOHIDEventDriver.cpp` uses `kSensorPropertyReportInterval`,
