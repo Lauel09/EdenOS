@@ -1,0 +1,26 @@
+E6DT NODE / | Apple: xnu-6153.141.1/iokit/Kernel/IODeviceTreeSupport.cpp:194
+E6DT NODE /chosen | Apple: xnu-6153.141.1/iokit/Kernel/IOService.cpp:6286
+E6DT PROP /chosen random-seed data 64 | Apple: xnu-6153.141.1/pexpert/gen/pe_gen.c:148
+E6DT PROP /chosen boot-args data - | PD-main xnu-loader/src/devtree.c:835
+E6DT PROP /chosen boot-uuid data optional | Apple: xnu-6153.141.1/iokit/bsddev/IOKitBSDInit.cpp:451
+E6DT NODE /chosen/memory-map | Apple: xnu-6153.141.1/iokit/bsddev/IOKitBSDInit.cpp:480
+E6DT PROP /chosen/memory-map Driver- data boot-time | Apple: xnu-6153.141.1/libsa/bootstrap.cpp:573
+E6DT PROP /chosen/memory-map RAMDisk data 16 | Apple: xnu-6153.141.1/iokit/bsddev/IOKitBSDInit.cpp:481
+E6DT NODE /efi | PD-main xnu-loader/src/devtree.c:1273
+E6DT PROP /efi firmware-vendor data - | PD-main xnu-loader/src/devtree.c:1266
+E6DT PROP /efi firmware-revision data 4 | PD-main xnu-loader/src/devtree.c:1270
+E6DT PROP /efi firmware-abi data - | PD-main xnu-loader/src/devtree.c:1273
+E6DT NODE /efi/platform | Apple: xnu-6153.141.1/osfmk/i386/tsc.c:105
+E6DT PROP /efi/platform FSBFrequency data 8 | Apple: xnu-6153.141.1/osfmk/i386/tsc.c:234
+E6DT PROP /efi/platform InitialTSC data 8 | Apple: xnu-6153.141.1/osfmk/i386/tsc.c:113
+E6DT PROP /efi/platform ARTFrequency data optional | Apple: xnu-6153.141.1/osfmk/i386/tsc.c:184
+E6DT PROP /efi/platform TSCFrequency data optional | PD-main xnu-loader/src/devtree.c:1155
+E6DT PROP /efi/platform apple-coprocessor-version data optional | Apple: xnu-6153.141.1/iokit/Kernel/IOPlatformExpert.cpp:1299
+E6DT PROP /efi/platform system-id data optional | Apple: xnu-6153.141.1/iokit/Kernel/IOPlatformExpert.cpp:1375
+E6DT NODE /efi/runtime-services | PD-main xnu-loader/src/devtree.c:1226
+E6DT PROP /efi/runtime-services table data 8 | PD-main xnu-loader/src/devtree.c:1239
+E6DT NODE /efi/kernel-compatibility | PD-main xnu-loader/src/devtree.c:1243
+E6DT PROP /efi/kernel-compatibility x86_64 data 4 | PD-main xnu-loader/src/devtree.c:1245
+E6DT NODE /efi/configuration-table | PD-main xnu-loader/src/devtree.c:1182
+E6DT NODE /ACPI | Apple: IOACPIFamily-main/ACPIPlatformExpert.cpp:288
+E6DT PROP /ACPI RSDP data 8 | Apple: IOACPIFamily-main/ACPIPlatformExpert.cpp:294
