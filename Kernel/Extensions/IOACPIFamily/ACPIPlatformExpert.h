@@ -156,6 +156,11 @@ class ACPIPlatformExpert : public IOACPIPlatformExpert {
         UInt8  pm1EvtLen;
         UInt32 gpe0Blk;
         UInt8  gpe0BlkLen;
+        IOPhysicalAddress facsAddr;
+        volatile UInt32 *globalLock;
+        IOMemoryDescriptor *facsDesc;
+        IOMemoryMap *facsMap;
+        UInt32 lockSeq;
         bool   valid;
     } _e5FADT = {};
     bool _e5Verbose = false;
@@ -188,6 +193,7 @@ class ACPIPlatformExpert : public IOACPIPlatformExpert {
      * writeAddressSpace against FADT PM_TMR_BLK, CMOS RTC and RSDP RAM. */
     void runAddressSpaceSelfTest(void);
     void runAddressSpaceHandlerSelfTest(void);
+    void runGlobalLockSelfTest(void);
     bool e5CacheFADT(void);
     bool e5EnableSCI(void);
     void e5SetEventEnable(bool isGPE, UInt32 number, bool enable);

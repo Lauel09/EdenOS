@@ -433,6 +433,15 @@ void ACPIPlatformExpert::free(void) {
         _e5SpaceHandlers[i].handler = NULL;
     }
     _e5SpaceHandlerCount = 0;
+    if (_e5FADT.facsMap) {
+        _e5FADT.facsMap->release();
+        _e5FADT.facsMap = NULL;
+    }
+    if (_e5FADT.facsDesc) {
+        _e5FADT.facsDesc->release();
+        _e5FADT.facsDesc = NULL;
+    }
+    _e5FADT.globalLock = NULL;
     super::free();
 }
 
@@ -747,6 +756,7 @@ bool ACPIPlatformExpert::configure(IOService *provider) {
 
     runAddressSpaceSelfTest();
     runAddressSpaceHandlerSelfTest();
+    runGlobalLockSelfTest();
     publishPlatformUUID();
     return true;
 }
@@ -802,6 +812,19 @@ void ACPIPlatformExpert::publishPlatformUUID(void)
  * follow uACPI's struct acpi_fadt (uacpi/acpi.h:736-760): SCI_INT 0x2e,
  * SMI_CMD 0x30, ACPI_ENABLE 0x34, PM1a_EVT_BLK 0x38, PM1a_CNT_BLK 0x40,
  * GPE0_BLK 0x50, PM1_EVT_LEN 0x58, GPE0_BLK_LEN 0x5c. */
+/* Atomic compare-and-swap used for the ACPI FACS global lock (ACPI 6.x
+ * section 5.2.5: the lock is a shared memory semaphore). */
+static inline UInt32 e5CompareAndSwap32(volatile UInt32 *p, UInt32 oldValue,
+                                        UInt32 newValue)
+{
+    UInt32 prev;
+    __asm__ volatile("lock; cmpxchgl %2, %0"
+                     : "+m"(*p), "=a"(prev)
+                     : "r"(newValue), "a"(oldValue)
+                     : "memory");
+    return prev;
+}
+
 bool ACPIPlatformExpert::e5CacheFADT(void)
 {
     if (_e5FADT.valid)
@@ -832,6 +855,16 @@ bool ACPIPlatformExpert::e5CacheFADT(void)
     _e5FADT.gpe0Blk = rd32(0x50);
     _e5FADT.pm1EvtLen = rd8(0x58);
     _e5FADT.gpe0BlkLen = rd8(0x5c);
+    /* FACS address: FIRMWARE_CTRL at 0x24, X_FIRMWARE_CTRL at 0xa0 for
+     * FADT revisions with 64-bit pointers (ACPI 6.x section 5.2.5.3). */
+    _e5FADT.facsAddr = rd32(0x24);
+    if (fadt->getLength() >= 0xa8) {
+        UInt64 xfacs = 0;
+        for (unsigned i = 0; i < 8; ++i)
+            xfacs |= ((UInt64)rd8(0xa0 + i)) << (i * 8);
+        if (xfacs)
+            _e5FADT.facsAddr = (IOPhysicalAddress)xfacs;
+    }
     if (!_e5FADT.sciInt || !_e5FADT.pm1aEvtBlk || _e5FADT.pm1EvtLen < 2) {
         PE_Log("E5GPE fadt bad sci=%d pm1=0x%x len=%d", _e5FADT.sciInt,
                _e5FADT.pm1aEvtBlk, _e5FADT.pm1EvtLen);
@@ -839,10 +872,11 @@ bool ACPIPlatformExpert::e5CacheFADT(void)
     }
     _e5FADT.valid = true;
     PE_Log("E5GPE fadt sci=%d smi=0x%x acpien=0x%x pm1=0x%x pm1len=%d "
-           "pm1cnt=0x%x gpe=0x%x gpel=%d",
+           "pm1cnt=0x%x gpe=0x%x gpel=%d facs=0x%llx",
            _e5FADT.sciInt, _e5FADT.smiCmd, _e5FADT.acpiEnable,
            _e5FADT.pm1aEvtBlk, _e5FADT.pm1EvtLen, _e5FADT.pm1aCntBlk,
-           _e5FADT.gpe0Blk, _e5FADT.gpe0BlkLen);
+           _e5FADT.gpe0Blk, _e5FADT.gpe0BlkLen,
+           (unsigned long long)_e5FADT.facsAddr);
     return true;
 }
 
@@ -1078,6 +1112,34 @@ void ACPIPlatformExpert::runAddressSpaceHandlerSelfTest(void)
            ctx.readOp, ctx.writeOp, (unsigned)ctx.written,
            (unsigned)post);
     PE_Log("E5SPACEEND");
+}
+
+/* Boot-arg e5lock=1: exercise the hardware global lock from the FACS.
+ * Expected bits are spec-defined (ACPI 6.x 5.2.5/4.8.3.2); no host probe is
+ * possible because the host Mac is Apple Silicon with no x86 ACPI. */
+void ACPIPlatformExpert::runGlobalLockSelfTest(void)
+{
+    UInt32 trace = 0;
+    if (!PE_parse_boot_argn("e5lock", &trace, sizeof(trace)) || !trace)
+        return;
+    PE_Log("E5LOCKBEGIN");
+    UInt32 t1 = 0, t2 = 0;
+    IOReturn a = acquireGlobalLock(this, &t1, NULL);
+    UInt32 owned = _e5FADT.globalLock ? (*_e5FADT.globalLock & 2) ? 1 : 0 : 0;
+    IOReturn b = acquireGlobalLock(this, &t2, NULL);
+    UInt32 owned2 = _e5FADT.globalLock ? (*_e5FADT.globalLock & 2) ? 1 : 0 : 0;
+    releaseGlobalLock(this, t1);
+    UInt32 cleared = _e5FADT.globalLock ? (*_e5FADT.globalLock & 2) ? 1 : 0 : 0;
+    IOReturn c = acquireGlobalLock(this, &t2, NULL);
+    releaseGlobalLock(this, t1);   /* stale token must not release t2 */
+    UInt32 stale = _e5FADT.globalLock ? (*_e5FADT.globalLock & 2) ? 1 : 0 : 0;
+    releaseGlobalLock(this, t2);
+    UInt32 finalOwned = _e5FADT.globalLock ? (*_e5FADT.globalLock & 2) ? 1 : 0 : 0;
+    PE_Log("E5LOCK acquire=0x%x token=%d owned=%d second=0x%x owned2=%d "
+           "release=0 cleared=%d reacq=0x%x stale=%d final=%d",
+           (unsigned)a, t1, owned, (unsigned)b, owned2,
+           cleared, (unsigned)c, stale, finalOwned);
+    PE_Log("E5LOCKEND");
 }
 
 /* Boot-arg e5gpe=1: register a power-button fixed event and GPE 0, log the
@@ -1438,17 +1500,68 @@ IOReturn ACPIPlatformExpert::acquireGlobalLock(IOService *client,
                                                 const mach_timespec_t *timeout)
 {
     (void)client;
-    (void)timeout;
+    (void)timeout;   /* bounded spin; the callers in this tree pass no timeout */
     if (!lockToken) return kIOReturnBadArgument;
     *lockToken = 0;
-    return kIOReturnSuccess;
+    if (!e5CacheFADT() || !_e5FADT.facsAddr)
+        return kIOReturnUnsupported;
+
+    /* FACS Global Lock is at offset 16 (struct acpi_facs, uacpi/acpi.h:803-814).
+     * Bit 0 is Pending, bit 1 is Owner (ACPI 6.x section 5.2.5).  Map once,
+     * then use an atomic read-modify-write so firmware and OSPM cannot lose
+     * an update. */
+    if (!_e5FADT.facsMap) {
+        _e5FADT.facsDesc = IOMemoryDescriptor::withPhysicalAddress(
+            _e5FADT.facsAddr + 16, sizeof(UInt32), kIODirectionInOut);
+        if (!_e5FADT.facsDesc)
+            return kIOReturnNoMemory;
+        _e5FADT.facsMap = _e5FADT.facsDesc->map();
+        if (!_e5FADT.facsMap) {
+            _e5FADT.facsDesc->release();
+            _e5FADT.facsDesc = NULL;
+            return kIOReturnNoMemory;
+        }
+        _e5FADT.globalLock =
+            (volatile UInt32 *)_e5FADT.facsMap->getVirtualAddress();
+    }
+    volatile UInt32 *lock = _e5FADT.globalLock;
+    for (UInt32 spins = 0; spins < 65536; ++spins) {
+        UInt32 value = *lock;
+        if (value & 2)      /* owned by firmware or another OSPM client */
+            continue;
+        UInt32 owned = (value & ~3u) | 2u;
+        if (e5CompareAndSwap32(lock, value, owned) == value) {
+            *lockToken = ++_e5FADT.lockSeq;
+            return kIOReturnSuccess;
+        }
+    }
+    return kIOReturnTimeout;
 }
 
 void ACPIPlatformExpert::releaseGlobalLock(IOService *client,
                                            UInt32 lockToken)
 {
     (void)client;
-    (void)lockToken;
+    if (!lockToken || lockToken != _e5FADT.lockSeq || !_e5FADT.globalLock)
+        return;
+    volatile UInt32 *lock = _e5FADT.globalLock;
+    UInt32 value = *lock;
+    UInt32 released = value & ~3u;   /* clear Pending and Owner */
+    if (e5CompareAndSwap32(lock, value, released) == value) {
+        if (value & 1) {
+            /* ACPI 6.x section 4.8.3.2: GBL_RLS in PM1a_CNT is bit 2. */
+            IOACPIAddress cnt;
+            cnt.addr64 = _e5FADT.pm1aCntBlk;
+            UInt64 cntValue = 0;
+            if (readAddressSpace(&cntValue, kIOACPIAddressSpaceIDSystemIO,
+                                 cnt, 16, 0, 0) == kIOReturnSuccess)
+                writeAddressSpace(cntValue | 4,
+                                  kIOACPIAddressSpaceIDSystemIO,
+                                  cnt, 16, 0, 0);
+        }
+        /* Keep the sequence monotonic: a token from a previous acquisition
+         * must never be accepted again after release. */
+    }
 }
 
 IOReturn ACPIPlatformExpert::validateObject(IOACPIPlatformDevice *device,
