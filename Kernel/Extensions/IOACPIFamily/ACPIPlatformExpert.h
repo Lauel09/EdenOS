@@ -147,6 +147,9 @@ class ACPIPlatformExpert : public IOACPIPlatformExpert {
     void PE_Log(const char *fmt, ...);
     bool parseACPI(IOService *provider);
     bool cacheACPITable(const char *name, const void *bytes, UInt32 length);
+    /* E5 test path: boot-arg "e5addr=1" exercises readAddressSpace/
+     * writeAddressSpace against FADT PM_TMR_BLK, CMOS RTC and RSDP RAM. */
+    void runAddressSpaceSelfTest(void);
     void parseAPIC(void * table, IOService * nub);
     void parseFADT(void * table, IOService * nub);
     void parseMCFG(void * table, IOService * nub);

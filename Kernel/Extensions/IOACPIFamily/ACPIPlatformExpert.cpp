@@ -26,6 +26,8 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/assert.h>
 #include <IOKit/system.h>
+#include <IOKit/IOMemoryDescriptor.h>
+#include <IOKit/IOKitKeys.h>
 #include <IOKit/IORegistryEntry.h>
 #include <IOKit/IODeviceTreeSupport.h>
 #include <IOKit/rtc/IORTCController.h>
@@ -36,6 +38,7 @@
 #include <libkern/c++/OSContainers.h>
 #include <libkern/c++/OSUnserialize.h>
 #include <pexpert/i386/boot.h>
+#include <pexpert/pexpert.h>
 
 
 extern "C" {
@@ -52,6 +55,124 @@ extern "C" void lapic_end_of_interrupt( void );
 
 static IOLock *ResourceLock;
 static bool sPlatformProbed = false;
+
+/* E5: ACPI 6.x section 12.2 defines SystemIO/SystemMemory OperationRegion
+ * accesses as bitfields of bitWidth bits at bitOffset from address.  ACPICA
+ * reads the smallest native container that covers the field, then shifts and
+ * masks; writes use read-modify-write for partial containers.  Implement the
+ * same algorithm against the SDK's IOACPIAddressSpaceID values. */
+namespace {
+
+static UInt64 e5ReadLE(const volatile UInt8 *p, UInt32 bytes)
+{
+    UInt64 v = 0;
+    for (UInt32 i = 0; i < bytes; ++i)
+        v |= ((UInt64)p[i]) << (i * 8);
+    return v;
+}
+
+static void e5WriteLE(volatile UInt8 *p, UInt32 bytes, UInt64 v)
+{
+    for (UInt32 i = 0; i < bytes; ++i)
+        p[i] = (UInt8)(v >> (i * 8));
+}
+
+static IOReturn e5ReadNative(IOACPIAddressSpaceID spaceID, UInt64 address,
+                             UInt32 bits, UInt64 *raw)
+{
+    if (bits != 8 && bits != 16 && bits != 32 && bits != 64)
+        return kIOReturnBadArgument;
+
+    if (spaceID == kIOACPIAddressSpaceIDSystemIO) {
+        UInt16 port = (UInt16)address;
+        switch (bits) {
+        /* pexpert/i386/protos.h's inl/outl use %rax and do not assemble in
+         * 64-bit kexts; build 32/64-bit accesses from 16-bit ones. */
+        case 8:  *raw = inb(port); break;
+        case 16: *raw = inw(port); break;
+        case 32: *raw = (UInt32)inw(port) |
+                         ((UInt32)inw((UInt16)(port + 2)) << 16);
+                 break;
+        default:
+            *raw = (UInt64)(UInt32)(inw(port) |
+                     ((UInt32)inw((UInt16)(port + 2)) << 16)) |
+                   ((UInt64)(UInt32)(inw((UInt16)(port + 4)) |
+                     ((UInt32)inw((UInt16)(port + 6)) << 16)) << 32);
+            break;
+        }
+        return kIOReturnSuccess;
+    }
+
+    if (spaceID == kIOACPIAddressSpaceIDSystemMemory) {
+        const IOByteCount pageSize = 4096;
+        IOPhysicalAddress page = (IOPhysicalAddress)(address & ~(UInt64)(pageSize - 1));
+        IOMemoryDescriptor *desc =
+            IOMemoryDescriptor::withPhysicalAddress(page, pageSize, kIODirectionInOut);
+        if (!desc) return kIOReturnNoMemory;
+        IOMemoryMap *map = desc->map();
+        if (!map) {
+            desc->release();
+            return kIOReturnNoMemory;
+        }
+        volatile UInt8 *p = (volatile UInt8 *)map->getVirtualAddress()
+                          + (size_t)(address & (pageSize - 1));
+        *raw = e5ReadLE(p, bits / 8);
+        map->release();
+        desc->release();
+        return kIOReturnSuccess;
+    }
+
+    return kIOReturnUnsupported;
+}
+
+static IOReturn e5WriteNative(IOACPIAddressSpaceID spaceID, UInt64 address,
+                              UInt32 bits, UInt64 raw)
+{
+    if (bits != 8 && bits != 16 && bits != 32 && bits != 64)
+        return kIOReturnBadArgument;
+
+    if (spaceID == kIOACPIAddressSpaceIDSystemIO) {
+        UInt16 port = (UInt16)address;
+        switch (bits) {
+        case 8:  outb(port, (UInt8)raw); break;
+        case 16: outw(port, (UInt16)raw); break;
+        case 32:
+            outw(port, (UInt16)raw);
+            outw((UInt16)(port + 2), (UInt16)(raw >> 16));
+            break;
+        default:
+            outw(port, (UInt16)raw);
+            outw((UInt16)(port + 2), (UInt16)(raw >> 16));
+            outw((UInt16)(port + 4), (UInt16)(raw >> 32));
+            outw((UInt16)(port + 6), (UInt16)(raw >> 48));
+            break;
+        }
+        return kIOReturnSuccess;
+    }
+
+    if (spaceID == kIOACPIAddressSpaceIDSystemMemory) {
+        const IOByteCount pageSize = 4096;
+        IOPhysicalAddress page = (IOPhysicalAddress)(address & ~(UInt64)(pageSize - 1));
+        IOMemoryDescriptor *desc =
+            IOMemoryDescriptor::withPhysicalAddress(page, pageSize, kIODirectionInOut);
+        if (!desc) return kIOReturnNoMemory;
+        IOMemoryMap *map = desc->map();
+        if (!map) {
+            desc->release();
+            return kIOReturnNoMemory;
+        }
+        volatile UInt8 *p = (volatile UInt8 *)map->getVirtualAddress()
+                          + (size_t)(address & (pageSize - 1));
+        e5WriteLE(p, bits / 8, raw);
+        map->release();
+        desc->release();
+        return kIOReturnSuccess;
+    }
+
+    return kIOReturnUnsupported;
+}
+
+} // anonymous namespace
 
 #pragma mark -
 
@@ -431,7 +552,104 @@ bool ACPIPlatformExpert::configure(IOService *provider) {
         PE_Log("D6PLATGET %s %s len=%d", requiredTables[i],
                d ? "ok" : "missing", d ? (int)d->getLength() : 0);
     }
+
+    runAddressSpaceSelfTest();
     return true;
+}
+
+/* E5 gate path.  ACPI 6.x section 4.8.3: FADT PM_TMR_BLK is a GAS whose
+ * SystemIO port advances at 3.579545 MHz; section 12.2 defines the bitfield
+ * semantics exercised here.  CMOS RTC seconds is index 0x00 at port 0x70,
+ * data at 0x71.  RSDP begins with the 8-byte signature "RSD PTR " at the
+ * physical address in the DT /ACPI node (ACPI 6.x section 5.2.1). */
+void ACPIPlatformExpert::runAddressSpaceSelfTest(void)
+{
+    UInt32 enable = 0;
+    if (!PE_parse_boot_argn("e5addr", &enable, sizeof(enable)) || !enable)
+        return;
+    PE_Log("E5ADDRBEGIN");
+
+    const OSData *fadt = getACPITableData("FACP", 0);
+    if (!fadt || fadt->getLength() < 0x5c) {
+        PE_Log("E5ADDR fadt missing");
+        return;
+    }
+    const UInt8 *f = (const UInt8 *)fadt->getBytesNoCopy();
+    /* FADT: PM_TMR_BLK is the 32-bit SystemIO port at 0x4c and PM_TMR_LEN
+     * at 0x5b gives its length in bytes (uACPI acpi.h:753,759).  ACPI 2.0+
+     * keeps these legacy fields and appends a GAS copy at 0xd0. */
+    UInt64 pmAddr = 0;
+    for (unsigned i = 0; i < 4; ++i)
+        pmAddr |= ((UInt64)f[0x4c + i]) << (i * 8);
+    IOACPIAddressSpaceID pmSpace = kIOACPIAddressSpaceIDSystemIO;
+    UInt32 pmWidth = ((UInt32)f[0x5b]) * 8;
+    PE_Log("E5ADDR fadt space=%d width=%d addr=0x%llx",
+           (int)pmSpace, (int)pmWidth, pmAddr);
+
+    IOACPIAddress pm;
+    pm.addr64 = pmAddr;
+    UInt64 t1 = 0, t2 = 0;
+    IOReturn r1 = readAddressSpace(&t1, pmSpace, pm, pmWidth, 0, 0);
+    IOSleep(1);
+    IOReturn r2 = readAddressSpace(&t2, pmSpace, pm, pmWidth, 0, 0);
+    PE_Log("E5ADDR pm r1=%d t1=0x%llx r2=%d t2=0x%llx adv=%d",
+           r1, t1, r2, t2, t2 > t1 ? 1 : 0);
+
+    IOACPIAddress index, data;
+    index.addr64 = 0x70;
+    data.addr64 = 0x71;
+    UInt64 sec = 0;
+    IOReturn wr = writeAddressSpace(0x00, kIOACPIAddressSpaceIDSystemIO,
+                                     index, 8, 0, 0);
+    IOReturn rr = readAddressSpace(&sec, kIOACPIAddressSpaceIDSystemIO,
+                                    data, 8, 0, 0);
+    PE_Log("E5ADDR rtc wr=%d rd=%d sec=0x%02x bcd=%d", wr, rr,
+           (unsigned)sec,
+           (((sec >> 4) & 0xf) <= 9 && (sec & 0xf) <= 9) ? 1 : 0);
+
+    UInt64 full = 0, hi = 0, lo = 0;
+    IOReturn rf = readAddressSpace(&full, kIOACPIAddressSpaceIDSystemIO,
+                                    data, 8, 0, 0);
+    IOReturn rh = readAddressSpace(&hi, kIOACPIAddressSpaceIDSystemIO,
+                                    data, 4, 4, 0);
+    IOReturn rl = readAddressSpace(&lo, kIOACPIAddressSpaceIDSystemIO,
+                                    data, 4, 0, 0);
+    PE_Log("E5ADDR bits rc=%d/%d/%d full=0x%02x hi=0x%x lo=0x%x ok=%d",
+           rf, rh, rl, (unsigned)full, (unsigned)hi, (unsigned)lo,
+           hi == ((full >> 4) & 0xf) && lo == (full & 0xf) ? 1 : 0);
+
+    IORegistryEntry *acpi = IORegistryEntry::fromPath("/ACPI", gIODTPlane);
+    OSData *rsdpProp = acpi
+        ? OSDynamicCast(OSData, acpi->getProperty("RSDP")) : 0;
+    if (rsdpProp && rsdpProp->getLength() >= 8) {
+        UInt64 paddr = 0;
+        memcpy(&paddr, rsdpProp->getBytesNoCopy(), 8);
+        char sig[9] = {0};
+        int ok = 1;
+        for (unsigned i = 0; i < 8 && ok; ++i) {
+            IOACPIAddress a;
+            a.addr64 = paddr + i;
+            UInt64 b = 0;
+            if (readAddressSpace(&b, kIOACPIAddressSpaceIDSystemMemory,
+                                  a, 8, 0, 0) != kIOReturnSuccess) {
+                ok = 0;
+                break;
+            }
+            sig[i] = (char)b;
+        }
+        PE_Log("E5ADDR mem sig=%s ok=%d", sig, ok);
+    } else {
+        PE_Log("E5ADDR mem no RSDP property");
+    }
+
+    IOACPIAddress dummy;
+    dummy.addr64 = 0x71;
+    UInt64 v = 0;
+    IOReturn bs = readAddressSpace(&v, (IOACPIAddressSpaceID)99, dummy, 8, 0, 0);
+    IOReturn bw = readAddressSpace(&v, kIOACPIAddressSpaceIDSystemIO, dummy, 0, 0, 0);
+    IOReturn bn = readAddressSpace(NULL, kIOACPIAddressSpaceIDSystemIO, dummy, 8, 0, 0);
+    PE_Log("E5ADDR err badspace=%d badwidth=%d nullval=%d", bs, bw, bn);
+    PE_Log("E5ADDREND");
 }
 
 
@@ -737,14 +955,23 @@ IOReturn ACPIPlatformExpert::readAddressSpace(UInt64 *value,
                                               UInt32 bitOffset,
                                               IOOptionBits options)
 {
-    kprintf("STUB 5\n");
-    (void)value;
-    (void)spaceID;
-    (void)address;
-    (void)bitWidth;
-    (void)bitOffset;
     (void)options;
-    return kIOReturnUnsupported;
+    if (!value || bitWidth == 0 || bitWidth > 64 ||
+        bitOffset > 64 - bitWidth)
+        return kIOReturnBadArgument;
+
+    UInt32 end = bitOffset + bitWidth;
+    UInt32 container = (end <= 8)  ? 8  :
+                       (end <= 16) ? 16 :
+                       (end <= 32) ? 32 : 64;
+    UInt64 raw = 0;
+    IOReturn rc = e5ReadNative(spaceID, address.addr64, container, &raw);
+    if (rc != kIOReturnSuccess)
+        return rc;
+
+    *value = (bitWidth == 64) ? (raw >> bitOffset)
+                              : ((raw >> bitOffset) & ((1ULL << bitWidth) - 1));
+    return kIOReturnSuccess;
 }
 
 IOReturn ACPIPlatformExpert::writeAddressSpace(UInt64 value,
@@ -754,14 +981,26 @@ IOReturn ACPIPlatformExpert::writeAddressSpace(UInt64 value,
                                                UInt32 bitOffset,
                                                IOOptionBits options)
 {
-    kprintf("STUB 6\n");
-    (void)value;
-    (void)spaceID;
-    (void)address;
-    (void)bitWidth;
-    (void)bitOffset;
     (void)options;
-    return kIOReturnUnsupported;
+    if (bitWidth == 0 || bitWidth > 64 || bitOffset > 64 - bitWidth)
+        return kIOReturnBadArgument;
+
+    UInt32 end = bitOffset + bitWidth;
+    UInt32 container = (end <= 8)  ? 8  :
+                       (end <= 16) ? 16 :
+                       (end <= 32) ? 32 : 64;
+    UInt64 mask = (bitWidth == 64) ? ~0ULL : ((1ULL << bitWidth) - 1);
+    value &= mask;
+
+    if (bitOffset == 0 && bitWidth == container)
+        return e5WriteNative(spaceID, address.addr64, container, value);
+
+    UInt64 raw = 0;
+    IOReturn rc = e5ReadNative(spaceID, address.addr64, container, &raw);
+    if (rc != kIOReturnSuccess)
+        return rc;
+    raw = (raw & ~(mask << bitOffset)) | (value << bitOffset);
+    return e5WriteNative(spaceID, address.addr64, container, raw);
 }
 
 IOReturn ACPIPlatformExpert::setDevicePowerState(IOACPIPlatformDevice *device,
