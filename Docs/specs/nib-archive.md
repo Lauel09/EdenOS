@@ -530,3 +530,11 @@ needs UIKit classes absent on this host). Full output is in
   between 9 and 10 on this host; any other behavioural difference stays
   `INFO_NEEDED` (sources now additionally tried: public NSNib load in both
   patch directions on two archives).
+- [P13] The same full-`NSNib` route was tried on an LNE-trailer nib
+  (`WACheckmarkTableViewCell.nib`, 4,475 bytes, tail `4c 4e 45 00`) with the
+  trailer intact, removed, zeroed and with its first byte flipped
+  (`re/probes/E0-niblne.m`, output `re/E0-niblne.host.txt`, outside the
+  repository). All four variants returned `instantiate=NO`, zero top-level
+  objects: AppKit's `NSNib` cannot instantiate this `UINib*` root-schema nib
+  on this host, so the trailer's writer meaning stays `INFO_NEEDED` (sources
+  now additionally tried: full NSNib load with four trailer mutations).
