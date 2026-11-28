@@ -405,7 +405,10 @@ Stored as int16 in 7,458 of the 7,498 NSView instances, int8 in 25 and int64 in 
 | 4 | 16 | `NSViewHeightSizable` | SDK, P (256 → 272) |
 | 5 | 32 | `NSViewMaxYMargin` | SDK, P (256 → 288) |
 
-INFO_NEEDED: meaning of the baseline bit 8 (value 256), which is present with no mask set and in most observed NSView-family values (one host NSView value, 12, lacks it) (sources tried: one-property public setters for autoresizing mask, wantsLayer, and all host nib values). INFO_NEEDED: meaning of the high bit seen in some host values such as −2147483380 (sources tried: host nib byte observation, public setters). `wantsLayer` is not packed into this word: it writes the separate key `NSViewIsLayerTreeHost` as true (P).
+The baseline bit 8 (value 256) and the high bit seen in some host values such
+as −2147483380 are **settled in §9 (s12 E0 leg 2)**: bit 8 is
+`autoresizesSubviews` and bit 31 is `hidden`. `wantsLayer` is not packed into
+this word: it writes the separate key `NSViewIsLayerTreeHost` as true (P).
 
 ### 3.2 `NSCellFlags` and `NSCellFlags2` (NSButtonCell, NSTextFieldCell)
 
@@ -512,7 +515,6 @@ In all 53 maps, every identifier is equal to its nib-name value; no remapped ide
 
 ## 6. Index of `INFO_NEEDED` items
 
-- Baseline bit 8 and high bits of `NSvFlags` (§3.1).
 - Baseline bit 26 and further high bits of `NSCellFlags`; unassigned `NSCellFlags2` bits (§3.2).
 - `NSButtonFlags2` bit 7 and remaining unassigned button-cell bits (§3.3).
 - Semantics of `NSfFlags` bits (§3.4).
@@ -649,6 +651,34 @@ nib coder key and the SDK enum; the nib key names themselves are not SDK API.
 `-[NSButton setTitleWithMnemonic:]` (which the SDK says only strips the
 ampersand, `NSButton.h:185-186`) did not write the key into a controlled
 archive (P8). No meaning is inferred for the sentinel value.
+
+## 9. s12 (E0) leg 2 — `NSvFlags` bit 8 and the high bit
+
+Clean-room note: this section settles the two `NSvFlags` items in §3.1/§6.
+Evidence: **P9** = host probes `re/probes/E0-viewflags.m` and
+`E0-viewround.m` (raw output `re/E0-viewflags.host.txt`,
+`re/E0-viewflags-*.plist`, `re/E0-viewround.host.txt`, outside the
+repository) that apply one public `NSView` setter per fresh view, archive it
+with `NSKeyedArchiver`, read the `NSvFlags` integer from `$objects`, and
+round-trip the archive with `NSKeyedUnarchiver` back through public getters.
+No disassembly or private API was used.
+
+| Setting | `NSvFlags` written | Round-tripped getter (P9) |
+|---|---:|---|
+| default view | 256 = 0x00000100 | `autoresizesSubviews` YES, `hidden` NO |
+| `setAutoresizesSubviews:NO` | key **absent** (zero value omitted) | `autoresizesSubviews` NO |
+| `setAutoresizesSubviews:YES` | 256 | YES |
+| `setHidden:YES` | −2147483392 = 0x80000100 | `hidden` YES, `autoresizesSubviews` YES |
+| `setFocusRingType:NSFocusRingTypeNone` | 4352 = 0x00001100 | `focusRingType` = `NSFocusRingTypeNone` (1) |
+
+**Settled:** bit 8 (0x100) is `autoresizesSubviews` = YES; bit 31 (0x80000000)
+is `hidden` = YES. The host value −2147483380 (0x8000010C) in §3.1 is
+`hidden` + `autoresizesSubviews` plus bits 2 and 3, whose meaning is not
+addressed here. `setWantsLayer:YES` leaves `NSvFlags` at 256 and writes the
+separate `NSViewIsLayerTreeHost` = true key (already recorded in §3.1).
+Other public setters swept (`alphaValue`, `identifier`, `frameOrigin`,
+`postsFrameChangedNotifications`, `postsBoundsChangedNotifications`,
+`allowsVibrancy`) left `NSvFlags` at 256 (P9).
 
 ---
 
