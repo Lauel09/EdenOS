@@ -75,5 +75,31 @@ tool; that is a tool convention, not a container rule [W2].
 
 ## 3. INFO_NEEDED
 
-- `INFO_NEEDED: meaning of the LocProvenance integer values 0, 1, 2 and 3 and of its 'none' key (sources tried: [W1][W2] describe the file as a locale dictionary only; host plutil dumps and a 591750-entry value census show the numbers but no semantics)`
+- `INFO_NEEDED: meaning of the LocProvenance integer values 0, 1, 2 and 3 and of its 'none' key (sources tried: [W1][W2] describe the file as a locale dictionary only; host plutil dumps and a 591750-entry value census show the numbers but no semantics; §4 adds a 7,072-file correlation census that still does not name the values)`
 - `INFO_NEEDED: selection rule for full-language-name keys (English, Spanish, ...), the 'Base' key and the ~ipad / ~iphone / ~applewatch / ~appletv / -macos / -iphoneos suffixes (sources tried: [W1][W2] mention variant flattening but not how a reader chooses among these keys)`
+
+## 4. s12 (E0) leg 2 — provenance correlation census (negative)
+
+Clean-room note: evidence **H4** = `re/R2/loctable-prov{,2,3}.txt` (raw,
+outside the repository), a host plist census of **7,072** `.loctable` files
+under `/System/Library`, `/System/Applications` and `/Applications` on macOS
+26.0 (25A354). No disassembly, no Apple file committed.
+
+| Provenance value | Entries | Has a matching locale dictionary | Strings identical to `en` |
+|---:|---:|---|---:|
+| 0 | 58 | 0 / 58 | — |
+| 1 | 41,964 | 41,915 / 41,964 | 58,514 / 440,972 (13.3%) |
+| 2 | 3,101 | 2,008 / 3,101 | 870 / 6,835 (12.7%) |
+| 3 | 1,336 | 1,336 / 1,336 | 22,664 / 120,187 (18.9%) |
+
+The `none` key overwhelmingly carries value 2 (6,394 files), sometimes 0
+(607) and rarely 1 (71); value 3 never occurs for `none`. Value 0 only ever
+appears for `none`. No ordinary locale code is tied to a single provenance
+value (e.g. `en` has 1 in 3,812 files, 3 in 423 and 2 in 77). The bundle's
+`CFBundleDevelopmentRegion` does not separate the values either: files whose
+`en` entry is 1, 2 or 3 all commonest carry `en` or `English` there.
+
+These correlations do not name what 0/1/2/3 mean, so the item stays
+`INFO_NEEDED` (sources now additionally tried: a 7,072-file census,
+dictionary-presence and string-identity correlations, and development-region
+comparison). No meaning was guessed.
