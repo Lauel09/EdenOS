@@ -37,9 +37,21 @@ extern const struct ccmode_cbc pdcaes_cbc_encrypt, pdcaes_cbc_decrypt;
 
 static void hexout(const char *tag, const unsigned char *p, size_t n)
 {
-    printf("%s=", tag);
-    for (size_t i = 0; i < n; i++) printf("%02x", p[i]);
-    printf("\n");
+    /* One write per record: many tiny printf calls let the guest serial
+     * driver duplicate a byte on a long line. */
+    char line[1200];
+    size_t k = 0;
+    for (const char *s = tag; *s && k < sizeof(line) - 1; s++) line[k++] = *s;
+    if (k < sizeof(line) - 1) line[k++] = '=';
+    static const char hx[] = "0123456789abcdef";
+    for (size_t i = 0; i < n && k + 2 < sizeof(line) - 1; i++) {
+        line[k++] = hx[p[i] >> 4];
+        line[k++] = hx[p[i] & 15];
+    }
+    if (k < sizeof(line) - 1) line[k++] = '\n';
+    line[k] = 0;
+    fputs(line, stdout);
+    fflush(stdout);
 }
 
 /* ---- deterministic input stream ---------------------------------------- */
