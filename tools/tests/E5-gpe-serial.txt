@@ -1,0 +1,2 @@
+echo E5GPESHELL
+echo E5GPEDONE-$((6*7))

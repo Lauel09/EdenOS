@@ -389,6 +389,14 @@ void ACPIPlatformExpert::free(void) {
         _acpiTables->release();
         _acpiTables = NULL;
     }
+    for (unsigned i = 0; i < _e5EventCount; ++i) {
+        if (_e5EventSources[i].inUse && _e5EventSources[i].device) {
+            _e5EventSources[i].device->release();
+            _e5EventSources[i].device = NULL;
+        }
+    }
+    _e5EventCount = 0;
+    _e5SCINub = NULL;
     super::free();
 }
 
@@ -507,6 +515,8 @@ bool ACPIPlatformExpert::start(IOService *provider) {
         }
     }
 
+    /* GPE/fixed-event selftest needs the IO APIC nubs created above. */
+    runGPESelfTest();
     return true;
 }
 
@@ -747,6 +757,290 @@ void ACPIPlatformExpert::publishPlatformUUID(void)
     value->release();
     if (verbose) PE_Log("E5UUID published provider=1 self=1 resource=1");
     if (verbose) PE_Log("E5UUIDEND");
+}
+
+/* E5 step 3: fixed events and GPEs (SDK IOACPIPlatformExpert.h:51-67 maps an
+ * ACPI event to an interrupt event source index; ACPI 6.x sections 4.8.3-4.8.4
+ * define PM1_STS/PM1_EN and GPE0_STS/GPE0_EN).  FADT legacy field offsets
+ * follow uACPI's struct acpi_fadt (uacpi/acpi.h:736-760): SCI_INT 0x2e,
+ * SMI_CMD 0x30, ACPI_ENABLE 0x34, PM1a_EVT_BLK 0x38, PM1a_CNT_BLK 0x40,
+ * GPE0_BLK 0x50, PM1_EVT_LEN 0x58, GPE0_BLK_LEN 0x5c. */
+bool ACPIPlatformExpert::e5CacheFADT(void)
+{
+    if (_e5FADT.valid)
+        return true;
+
+    const OSData *fadt = getACPITableData("FACP", 0);
+    if (!fadt || fadt->getLength() < 0x5d) {
+        PE_Log("E5GPE fadt missing");
+        return false;
+    }
+    const UInt8 *f = (const UInt8 *)fadt->getBytesNoCopy();
+    auto rd8 = [f](UInt32 o) -> UInt8 { return f[o]; };
+    auto rd16 = [f](UInt32 o) -> UInt16 {
+        return (UInt16)(f[o] | ((UInt16)f[o + 1] << 8));
+    };
+    auto rd32 = [f](UInt32 o) -> UInt32 {
+        UInt32 v = 0;
+        for (unsigned i = 0; i < 4; ++i)
+            v |= ((UInt32)f[o + i]) << (i * 8);
+        return v;
+    };
+
+    _e5FADT.sciInt = rd16(0x2e);
+    _e5FADT.smiCmd = rd32(0x30);
+    _e5FADT.acpiEnable = rd8(0x34);
+    _e5FADT.pm1aEvtBlk = rd32(0x38);
+    _e5FADT.pm1aCntBlk = rd32(0x40);
+    _e5FADT.gpe0Blk = rd32(0x50);
+    _e5FADT.pm1EvtLen = rd8(0x58);
+    _e5FADT.gpe0BlkLen = rd8(0x5c);
+    if (!_e5FADT.sciInt || !_e5FADT.pm1aEvtBlk || _e5FADT.pm1EvtLen < 2) {
+        PE_Log("E5GPE fadt bad sci=%d pm1=0x%x len=%d", _e5FADT.sciInt,
+               _e5FADT.pm1aEvtBlk, _e5FADT.pm1EvtLen);
+        return false;
+    }
+    _e5FADT.valid = true;
+    PE_Log("E5GPE fadt sci=%d smi=0x%x acpien=0x%x pm1=0x%x pm1len=%d "
+           "pm1cnt=0x%x gpe=0x%x gpel=%d",
+           _e5FADT.sciInt, _e5FADT.smiCmd, _e5FADT.acpiEnable,
+           _e5FADT.pm1aEvtBlk, _e5FADT.pm1EvtLen, _e5FADT.pm1aCntBlk,
+           _e5FADT.gpe0Blk, _e5FADT.gpe0BlkLen);
+    return true;
+}
+
+/* Power-button fixed event is bit 8 of PM1_STS/PM1_EN; sleep button bit 9,
+ * RTC bit 10.  The SDK's fixed-event numbers (IOACPITypes.h:104-109) are
+ * logical indices: 2/3/4 map to those bits, PM timer (0) maps to bit 0. */
+static UInt32 e5FixedEventBit(UInt32 fixedEvent)
+{
+    if (fixedEvent == kIOACPIFixedEventPMTimer) return 1U << 0;
+    if (fixedEvent == kIOACPIFixedEventPowerButton) return 1U << 8;
+    if (fixedEvent == kIOACPIFixedEventSleepButton) return 1U << 9;
+    if (fixedEvent == kIOACPIFixedEventRealTimeClock) return 1U << 10;
+    return 0;
+}
+
+void ACPIPlatformExpert::e5SetEventEnable(bool isGPE, UInt32 number, bool enable)
+{
+    if (!_e5FADT.valid)
+        return;
+    IOACPIAddress a;
+    UInt64 value = 0;
+    if (!isGPE) {
+        UInt32 bit = e5FixedEventBit(number);
+        if (!bit)
+            return;
+        a.addr64 = _e5FADT.pm1aEvtBlk + _e5FADT.pm1EvtLen / 2;
+        if (readAddressSpace(&value, kIOACPIAddressSpaceIDSystemIO,
+                             a, 16, 0, 0) != kIOReturnSuccess)
+            return;
+        UInt16 en = (UInt16)value;
+        en = enable ? (UInt16)(en | bit) : (UInt16)(en & ~bit);
+        writeAddressSpace(en, kIOACPIAddressSpaceIDSystemIO, a, 16, 0, 0);
+    } else {
+        UInt32 half = _e5FADT.gpe0BlkLen / 2;
+        if (!half || number >= half * 8)
+            return;
+        a.addr64 = _e5FADT.gpe0Blk + half + number / 8;
+        if (readAddressSpace(&value, kIOACPIAddressSpaceIDSystemIO,
+                             a, 8, 0, 0) != kIOReturnSuccess)
+            return;
+        UInt8 mask = (UInt8)(1U << (number % 8));
+        UInt8 en = (UInt8)value;
+        en = enable ? (UInt8)(en | mask) : (UInt8)(en & ~mask);
+        writeAddressSpace(en, kIOACPIAddressSpaceIDSystemIO, a, 8, 0, 0);
+    }
+}
+
+bool ACPIPlatformExpert::e5EnableSCI(void)
+{
+    if (_e5SCIEnabled)
+        return true;
+    if (!e5CacheFADT())
+        return false;
+
+    /* ACPI 6.x section 4.8.1: SMI_CMD=ACPI_ENABLE hands control from firmware
+     * to OSPM; SCI_EN in PM1a_CNT then reports ACPI mode.  A missing/zero
+     * SMI_CMD means ACPI mode is already active (no SMI needed). */
+    if (_e5FADT.smiCmd && _e5FADT.acpiEnable &&
+        _e5FADT.acpiEnable != 0xff)
+        outb((UInt16)_e5FADT.smiCmd, _e5FADT.acpiEnable);
+    IOACPIAddress cntAddr;
+    cntAddr.addr64 = _e5FADT.pm1aCntBlk;
+    UInt64 cnt = 0;
+    readAddressSpace(&cnt, kIOACPIAddressSpaceIDSystemIO,
+                     cntAddr, 16, 0, 0);
+
+    /* The interrupt source lives on a child nub whose IOInterruptControllers
+     * property names the IO APIC (D6 audit, stretch item 1).  start() creates
+     * those nubs before its selftest hook runs. */
+    IOService *nub = NULL;
+    OSIterator *iter = getChildIterator(gIOServicePlane);
+    if (iter) {
+        OSObject *obj = NULL;
+        while ((obj = iter->getNextObject())) {
+            IOService *child = OSDynamicCast(IOService, obj);
+            if (!child || !child->getProperty(gIOInterruptControllersKey))
+                continue;
+            if (child->getName() && !strcmp(child->getName(), "ps2controller")) {
+                nub = child;
+                break;
+            }
+            if (!nub) nub = child;
+        }
+        iter->release();
+    }
+    if (!nub) {
+        PE_Log("E5GPE no interrupt nub for SCI");
+        return false;
+    }
+    IOReturn rc = nub->registerInterrupt(_e5FADT.sciInt, this,
+                                         e5SCIHandler, this);
+    if (rc != kIOReturnSuccess) {
+        PE_Log("E5GPE sci-handler register failed nub=%s source=%d rc=%d",
+               nub->getName() ? nub->getName() : "?", _e5FADT.sciInt, rc);
+        return false;
+    }
+    nub->enableInterrupt(_e5FADT.sciInt);
+    _e5SCINub = nub;
+    _e5SCIEnabled = true;
+    PE_Log("E5GPE sci-handler nub=%s source=%d rc=%d sci_en=%d",
+           nub->getName() ? nub->getName() : "?", _e5FADT.sciInt, rc,
+           (int)(cnt & 1));
+    return true;
+}
+
+void ACPIPlatformExpert::e5SCIHandler(OSObject *target, void *refCon,
+                                      IOService *nub, int source)
+{
+    (void)refCon;
+    (void)nub;
+    (void)source;
+    ACPIPlatformExpert *me = OSDynamicCast(ACPIPlatformExpert, target);
+    if (me) {
+        ++me->_e5SCICount;
+        me->e5DispatchEvents(me->_e5Verbose);
+    }
+}
+
+void ACPIPlatformExpert::e5DispatchEvents(bool verbose)
+{
+    if (!_e5FADT.valid)
+        return;
+    IOACPIAddress addr;
+    UInt64 sts = 0, en = 0;
+
+    /* PM1_STS is write-one-to-clear; writing just the pending bit leaves the
+     * other status bits alone (ACPI 6.x section 4.8.3). */
+    addr.addr64 = _e5FADT.pm1aEvtBlk;
+    if (readAddressSpace(&sts, kIOACPIAddressSpaceIDSystemIO,
+                         addr, 16, 0, 0) != kIOReturnSuccess)
+        return;
+    addr.addr64 = _e5FADT.pm1aEvtBlk + _e5FADT.pm1EvtLen / 2;
+    if (readAddressSpace(&en, kIOACPIAddressSpaceIDSystemIO,
+                         addr, 16, 0, 0) != kIOReturnSuccess)
+        return;
+    UInt16 pending = (UInt16)(sts & en);
+    static const UInt32 fixedEvents[] = {
+        kIOACPIFixedEventPMTimer, kIOACPIFixedEventPowerButton,
+        kIOACPIFixedEventSleepButton, kIOACPIFixedEventRealTimeClock
+    };
+    for (unsigned i = 0; i < sizeof(fixedEvents)/sizeof(fixedEvents[0]); ++i) {
+        UInt32 event = fixedEvents[i];
+        UInt32 bit = e5FixedEventBit(event);
+        if (!(pending & bit))
+            continue;
+        addr.addr64 = _e5FADT.pm1aEvtBlk;
+        writeAddressSpace(bit, kIOACPIAddressSpaceIDSystemIO, addr, 16, 0, 0);
+        SInt32 index = -1;
+        for (unsigned s = 0; s < _e5EventCount; ++s) {
+            if (_e5EventSources[s].inUse && !_e5EventSources[s].isGPE &&
+                _e5EventSources[s].number == event) {
+                index = (SInt32)s;
+                break;
+            }
+        }
+        if (verbose) {
+            PE_Log("E5GPE delivered fixed=%d index=%d sts=0x%x "
+                   "pending=0x%x sci=%d", event, index,
+                   (unsigned)sts, pending, _e5SCICount);
+            UInt64 after = 0;
+            addr.addr64 = _e5FADT.pm1aEvtBlk;
+            readAddressSpace(&after, kIOACPIAddressSpaceIDSystemIO,
+                             addr, 16, 0, 0);
+            PE_Log("E5GPE cleared fixed=%d sts=0x%x bit=%d", event,
+                   (unsigned)after, ((UInt16)after & bit) ? 1 : 0);
+        }
+    }
+
+    UInt32 half = _e5FADT.gpe0BlkLen / 2;
+    for (UInt32 b = 0; b < half; ++b) {
+        addr.addr64 = _e5FADT.gpe0Blk + b;
+        UInt64 gs = 0, ge = 0;
+        if (readAddressSpace(&gs, kIOACPIAddressSpaceIDSystemIO,
+                             addr, 8, 0, 0) != kIOReturnSuccess)
+            continue;
+        addr.addr64 = _e5FADT.gpe0Blk + half + b;
+        if (readAddressSpace(&ge, kIOACPIAddressSpaceIDSystemIO,
+                             addr, 8, 0, 0) != kIOReturnSuccess)
+            continue;
+        UInt8 gpending = (UInt8)((UInt8)gs & (UInt8)ge);
+        if (!gpending)
+            continue;
+        addr.addr64 = _e5FADT.gpe0Blk + b;
+        writeAddressSpace(gpending, kIOACPIAddressSpaceIDSystemIO,
+                          addr, 8, 0, 0);
+        for (UInt32 g = 0; g < 8; ++g) {
+            if (!(gpending & (1U << g)))
+                continue;
+            UInt32 gpe = b * 8 + g;
+            SInt32 index = -1;
+            for (unsigned s = 0; s < _e5EventCount; ++s) {
+                if (_e5EventSources[s].inUse && _e5EventSources[s].isGPE &&
+                    _e5EventSources[s].number == gpe) {
+                    index = (SInt32)s;
+                    break;
+                }
+            }
+            if (verbose)
+                PE_Log("E5GPE delivered gpe=%d index=%d sts=0x%x",
+                       gpe, index, gpending);
+        }
+    }
+}
+
+/* Boot-arg e5gpe=1: register a power-button fixed event and GPE 0, log the
+ * source indices and enable bits, then let QEMU's HMP system_powerdown raise
+ * the real SCI.  The gate compares the resulting log with expected values
+ * from SDK IOACPITypes.h and the ACPI specification. */
+void ACPIPlatformExpert::runGPESelfTest(void)
+{
+    UInt32 trace = 0;
+    if (!PE_parse_boot_argn("e5gpe", &trace, sizeof(trace)) || !trace)
+        return;
+    _e5Verbose = true;
+    PE_Log("E5GPEBEGIN");
+    SInt32 index = installDeviceInterruptForFixedEvent(
+        this, kIOACPIFixedEventPowerButton);
+    bool haveGPE = _e5FADT.valid && _e5FADT.gpe0Blk &&
+                   _e5FADT.gpe0BlkLen >= 2;
+    SInt32 gpeIndex = haveGPE ? installDeviceInterruptForGPE(this, 0, NULL, 0) : -1;
+    IOACPIAddress addr;
+    UInt64 pm1en = 0, gpeen = 0;
+    addr.addr64 = _e5FADT.pm1aEvtBlk + _e5FADT.pm1EvtLen / 2;
+    readAddressSpace(&pm1en, kIOACPIAddressSpaceIDSystemIO, addr, 16, 0, 0);
+    if (haveGPE) {
+        addr.addr64 = _e5FADT.gpe0Blk + _e5FADT.gpe0BlkLen / 2;
+        readAddressSpace(&gpeen, kIOACPIAddressSpaceIDSystemIO, addr, 8, 0, 0);
+    }
+    PE_Log("E5GPE ready index=%d fixed=%d gpeindex=%d gpe=%d sci=%d "
+           "pm1=0x%x pm1en=0x%x gpeblk=0x%x gpeen=0x%x nub=%s",
+           index, kIOACPIFixedEventPowerButton, gpeIndex, 0,
+           _e5FADT.sciInt, _e5FADT.pm1aEvtBlk, (unsigned)pm1en,
+           _e5FADT.gpe0Blk, (unsigned)gpeen,
+           _e5SCIEnabled ? "yes" : "no");
+    PE_Log("E5GPEEND");
 }
 
 /* E5 gate path.  ACPI 6.x section 4.8.3: FADT PM_TMR_BLK is a GAS whose
@@ -1011,10 +1305,28 @@ IOReturn ACPIPlatformExpert::callPlatformFunction(const OSSymbol *functionName, 
 SInt32 ACPIPlatformExpert::installDeviceInterruptForFixedEvent(IOService *device,
                                                                UInt32 fixedEvent)
 {
-    kprintf("STUB 1\n");
-    (void)device;
-    (void)fixedEvent;
-    return -1;
+    if (!device || !e5FixedEventBit(fixedEvent))
+        return -1;
+    if (!e5EnableSCI())
+        return -1;
+
+    for (unsigned i = 0; i < _e5EventCount; ++i) {
+        if (_e5EventSources[i].inUse && !_e5EventSources[i].isGPE &&
+            _e5EventSources[i].device == device &&
+            _e5EventSources[i].number == fixedEvent)
+            return (SInt32)i;
+    }
+    if (_e5EventCount >= kE5MaxEventSources)
+        return -1;
+
+    SInt32 index = (SInt32)_e5EventCount++;
+    _e5EventSources[index].device = device;
+    _e5EventSources[index].number = fixedEvent;
+    _e5EventSources[index].isGPE = false;
+    _e5EventSources[index].inUse = true;
+    device->retain();
+    e5SetEventEnable(false, fixedEvent, true);
+    return index;
 }
 
 SInt32 ACPIPlatformExpert::installDeviceInterruptForGPE(IOService *device,
@@ -1022,12 +1334,33 @@ SInt32 ACPIPlatformExpert::installDeviceInterruptForGPE(IOService *device,
                                                         void *gpeBlockDevice,
                                                         IOOptionBits options)
 {
-    kprintf("STUB 2\n");
-    (void)device;
-    (void)gpeNumber;
     (void)gpeBlockDevice;
     (void)options;
-    return -1;
+    if (!device || !e5CacheFADT())
+        return -1;
+    UInt32 half = _e5FADT.gpe0BlkLen / 2;
+    if (!_e5FADT.gpe0Blk || !half || gpeNumber >= half * 8)
+        return -1;
+    if (!e5EnableSCI())
+        return -1;
+
+    for (unsigned i = 0; i < _e5EventCount; ++i) {
+        if (_e5EventSources[i].inUse && _e5EventSources[i].isGPE &&
+            _e5EventSources[i].device == device &&
+            _e5EventSources[i].number == gpeNumber)
+            return (SInt32)i;
+    }
+    if (_e5EventCount >= kE5MaxEventSources)
+        return -1;
+
+    SInt32 index = (SInt32)_e5EventCount++;
+    _e5EventSources[index].device = device;
+    _e5EventSources[index].number = gpeNumber;
+    _e5EventSources[index].isGPE = true;
+    _e5EventSources[index].inUse = true;
+    device->retain();
+    e5SetEventEnable(true, gpeNumber, true);
+    return index;
 }
 
 IOReturn ACPIPlatformExpert::acquireGlobalLock(IOService *client,
