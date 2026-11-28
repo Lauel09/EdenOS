@@ -135,3 +135,15 @@ activation; NULL or unmapped pointers in the two argument positions trap
 instead of returning an error value. No non-NULL failure return was observed,
 so a defined error-code mapping stays `INFO_NEEDED` (sources now additionally
 tried: four invalid-input cases in fresh processes).
+
+### 8. `create_subscription` argument shapes (negative)
+
+**P3** = host probe `re/probes/E0-xpc2.m`, output `re/E0-xpc2.host.txt`
+(outside the repository), five one-case-per-process calls on an activated
+publisher using the exported `xpc_dictionary_create` / `xpc_string_create`
+objects for the second argument: dictionary, string, NULL out-pointer, and
+two variant integer fields. Every case terminated with SIGSEGV (exit 139);
+none returned a subscription object or an out value. The Objective-C class of
+the subscription object and the meanings of arguments 2–6 therefore stay
+`INFO_NEEDED` (sources now additionally tried: five object-valued argument
+shapes in fresh processes). No class name or argument meaning was guessed.
