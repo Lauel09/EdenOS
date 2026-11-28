@@ -19,6 +19,12 @@ image syntax), so a multi-GiB image never has to fit in Python memory.
     usbdisk.py verify usb.img
     usbdisk.py read usb.img ravyn/loader.log
 
+A second, removable data disk (MBR + FAT32, type 0x0C) for the guest to
+mount and write a log to is built and read back with:
+
+    usbdisk.py data --mb 64 -o data.img
+    usbdisk.py read-data data.img logs/kernel.log
+
 The same file is what QEMU boots (`xnu-boot.sh --laptop`) and what
 `dd` writes to a stick: there is one image, never a "test" and a "real" one.
 
@@ -43,6 +49,11 @@ MIB_SECTORS = (1 << 20) // SECTOR
 PART_START = MIB_SECTORS                  # 1 MiB alignment
 LABEL = "RAVYNUSB"
 RAMDISK_REL = "ravyn/root.img"
+# MBR data disk: one FAT32 LBA partition (0x0C) at 1 MiB.  IOFDiskPartitionScheme
+# maps type 0x0C to DOS_FAT_32, which msdosfs mounts (Info.plist Content Table).
+DATA_LABEL = "RAVYNDATA"
+DATA_TYPE = 0x0C
+DATA_START = MIB_SECTORS
 
 
 def tree_bytes(path: Path) -> int:
@@ -238,6 +249,66 @@ def cmd_read(a: argparse.Namespace) -> int:
     return 0
 
 
+def write_data_mbr(img: Path, part_sectors: int) -> None:
+    """Master boot record with one FAT32 LBA partition at 1 MiB.
+
+    The CHS tuple is the LBA-only sentinel 1023/254/63 used by fat.py and
+    hfs.py; x86_64 UEFI and XNU both use the LBA fields."""
+    mbr = bytearray(SECTOR)
+    e = 446                                  # first partition entry
+    mbr[e] = 0                               # not bootable
+    mbr[e + 1:e + 4] = b"\xfe\xff\xff"       # CHS start (LBA-only)
+    mbr[e + 4] = DATA_TYPE                   # 0x0C = FAT32 LBA
+    mbr[e + 5:e + 8] = b"\xfe\xff\xff"       # CHS end (LBA-only)
+    struct.pack_into("<II", mbr, e + 8, DATA_START, part_sectors)
+    mbr[510:512] = b"\x55\xAA"
+    with open(img, "r+b") as fh:
+        fh.seek(0)
+        fh.write(mbr)
+
+
+def cmd_data(a: argparse.Namespace) -> int:
+    """Build a standalone MBR+FAT32 data disk for the guest to mount."""
+    out = Path(a.output)
+    part_sectors = a.mb * MIB_SECTORS
+    total_sectors = DATA_START + part_sectors + MIB_SECTORS // 2
+    tmp = out.with_name(out.name + ".tmp")
+    tmp.unlink(missing_ok=True)
+    with open(tmp, "wb") as fh:
+        fh.truncate(total_sectors * SECTOR)   # sparse
+    try:
+        write_data_mbr(tmp, part_sectors)
+        dev = f"{tmp}@@{DATA_START * SECTOR}"
+        run(["mformat", "-i", dev, "-F", "-T", str(part_sectors),
+             "-h", "64", "-s", "32", "-v", DATA_LABEL, "-N", "52564e55", "::"])
+        for spec in a.file:
+            if ":" not in spec:
+                raise ValueError(f"data file {spec!r} must be HOST:PATH")
+            host, guest = spec.split(":", 1)
+            run(["mcopy", "-i", dev, "-Q", host, "::/" + guest.lstrip("/")])
+        os.replace(tmp, out)
+    finally:
+        tmp.unlink(missing_ok=True)
+    print(f"usbdisk: wrote data disk {out} ({a.mb} MiB FAT32 at LBA {DATA_START}, "
+          f"MBR type 0x{DATA_TYPE:02x})")
+    return 0
+
+
+def cmd_read_data(a: argparse.Namespace) -> int:
+    """Print a file from the data disk on the host."""
+    img = Path(a.image)
+    dev = f"{img}@@{DATA_START * SECTOR}"
+    r = subprocess.run(["mtype", "-i", dev, "::/" + a.path.lstrip("/")],
+                       env=dict(os.environ, MTOOLS_SKIP_CHECK="1"),
+                       capture_output=True)
+    if r.returncode != 0:
+        print(f"usbdisk: cannot read data {a.path}: "
+              f"{r.stderr.decode('utf-8', 'replace').strip()}", file=sys.stderr)
+        return 1
+    sys.stdout.buffer.write(r.stdout)
+    return 0
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -252,12 +323,24 @@ def main(argv: list[str]) -> int:
     rd = sub.add_parser("read", help="print a file from the ESP on the host")
     rd.add_argument("image")
     rd.add_argument("path")
+    d = sub.add_parser("data", help="build an MBR+FAT32 data disk")
+    d.add_argument("--mb", type=int, default=64, help="data partition size in MiB")
+    d.add_argument("--file", action="append", default=[], metavar="HOST:PATH",
+                   help="copy a host file into the data disk (repeatable)")
+    d.add_argument("-o", "--output", required=True)
+    rdd = sub.add_parser("read-data", help="print a file from the data disk")
+    rdd.add_argument("image")
+    rdd.add_argument("path")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "build":
             return cmd_build(a)
         if a.cmd == "read":
             return cmd_read(a)
+        if a.cmd == "data":
+            return cmd_data(a)
+        if a.cmd == "read-data":
+            return cmd_read_data(a)
         return cmd_verify(a)
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"usbdisk: {exc}", file=sys.stderr)

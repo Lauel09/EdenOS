@@ -1,0 +1,16 @@
+# E2-disknodes expected values.
+#
+# The host Mac is Apple Silicon (no x86_64 AHCI, no guest IORegistry), so this
+# is an expected-values file, not a host run.  Each check cites the Apple
+# source line that determines the value (sprint-12 COMMON.md section 6).
+#
+# Apple: IOStorageFamily/IOMediaBSDClient.cpp:3210-3262 anchor IDs are
+#        allocated from 0 upward; the second whole media has anchorID 1.
+# Apple: IOStorageFamily/IOMediaBSDClient.cpp:3557-3586 devfs nodes are named
+#        "disk<anchorID><slicePath>" and "rdisk<anchorID><slicePath>".
+# Apple: IOStorageFamily/IOFDiskPartitionScheme.cpp:529-533 a partition's
+#        location is its partition number ("1"), hence slicePath "s1".
+# Apple: IOStorageFamily/IOBlockStorageDriver.cpp:1395-1426 the driver creates
+#        one whole IOMedia per IOBlockStorageDevice nub.
+CHECK disk1
+CHECK disk1s1

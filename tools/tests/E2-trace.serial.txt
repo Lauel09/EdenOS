@@ -1,0 +1,4 @@
+# E2 step 1: trace the storage chain on an rd=md0 laptop boot.
+root
+/usr/local/bin/E2-storageprobe
+echo E2TRACE$((6*7))-DONE
