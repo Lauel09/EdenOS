@@ -13,6 +13,7 @@
 #include <libkern/crypto/sha1.h>
 #include <libkern/crypto/sha2.h>
 #include <libkern/crypto/aes.h>
+#include <pexpert/pexpert.h>
 
 static void khex(const char *tag, const unsigned char *p, size_t n)
 {
@@ -31,6 +32,13 @@ static void khex(const char *tag, const unsigned char *p, size_t n)
 
 void e7_selftest(void)
 {
+    /* Ravyn-only debug hook: run only when explicitly requested with the
+     * -e7selftest boot-arg, so an ordinary boot emits no extra kernel log.
+     * Apple: xnu-6153.141.1/pexpert/gen/bootargs.c (argnumcpy max_len==0 is a
+     * presence check; a boolean flag must begin with '-'). */
+    if (!PE_parse_boot_argn("-e7selftest", NULL, 0))
+        return;
+
     static const unsigned char abc[] = { 'a', 'b', 'c' };
     unsigned char out[64];
 

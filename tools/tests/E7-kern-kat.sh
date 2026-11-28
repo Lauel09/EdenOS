@@ -19,7 +19,7 @@ for n in 1 2 3; do [ -e "$COORD/bootslot.$n/owner" ] || { SLOT=bootslot.$n; brea
 echo "E7 $(date +%s)" > "$COORD/$SLOT/owner"
 
 cd "$ROOT" || exit 2
-tools/xnu-boot.sh --boot-args -s --fast --stop-on 'E7KERN-DONE' \
+tools/xnu-boot.sh --boot-args '-s -e7selftest' --fast --stop-on 'E7KERN-DONE' \
     --secs 600 --out "$OUT/boot" > "$OUT/boot.log" 2>&1
 rc=$?
 cleanup; SLOT=""
