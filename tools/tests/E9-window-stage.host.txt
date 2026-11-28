@@ -1,0 +1,29 @@
+E9-window-stage host reference (leg 1, sprint 12)
+Sources: SDK /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk (x86_64);
+host probe tools/tests/E9-window-stage.sh (host build of the unmodified
+tools/tests/D5-hostbin/d5appkit.m); host probe /tmp/e9-shmprobe.c (POSIX shm
+fchown). No Apple binary was disassembled and no reverse-engineering material
+was read.
+
+Host output of the unmodified d5appkit (tools/tests/D5-hostbin/host/d5_appkit.txt):
+D5P:appkit:launch
+D5P:appkit:window-ok
+D5P:appkit:quit
+
+Host shm probe (same calls as WindowServer.m:360-380):
+shm_open=3 errno=No such file or directory
+fchown FAIL Invalid argument
+st uid=501 gid=20 mode=600 size=4096
+=> EINVAL from fchown() on a POSIX shm fd is Apple behaviour, not a ravyn
+defect. The WS log line "shmfd fchown failed: Invalid argument" is benign.
+
+Stage markers observed in guest out/E9-window-stage-3/serial.log (all reached):
+process alive    D5P:appkit:launch
+server ready     WindowServer[...] A0WS-READY
+client window    D5P:appkit:window-ok
+server window    WindowServer[...] windowCreate: success! ... {{448, 297}, {302, 232}} ... level:4
+surface          WindowServer[...] shmfd fchown failed: Invalid argument (host-matched, non-fatal)
+cursor hidden    E9-CURSOR-HIDDEN=0
+quit             D5P:appkit:quit
+end marker       E9-STAGE-42-DONE
+Composited pixels are gated separately by E9-window-pixels.sh.
