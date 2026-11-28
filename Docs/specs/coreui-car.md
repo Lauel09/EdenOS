@@ -744,3 +744,26 @@ Resources/Assets.car`, was byte-scanned: 13 CSI records, all with
 1009, 1019, 1020, 1021 and 12, and no TLV type outside those already counted
 in §6.5. It adds no new example for colour-space IDs 8/15 or for
 `bitmapCount > 1`; those items remain `INFO_NEEDED` exactly as in §6.7.
+
+## 8. s12 (E0) leg 2 — full-disk catalog census (negative result)
+
+Clean-room note: a `find / -name Assets.car` census found **1,656** catalogs
+on this host, including **14** under `/Users/ariya/Library` that were outside
+all roots scanned in s10/s11 and the s12 leg-1 scan. Evidence: **H10** =
+byte scan `re/E0-car-users.py` / `re/E0-car-users.json` (raw, outside the
+repository) over those 14 catalogs (Steam, Zoom Clips, Roblox Studio), which
+parsed **5,486** CSI records. No disassembly, no Apple file committed.
+
+| Field | Observed values (H10) |
+|---|---|
+| colour-space ID | 0 (758), 1 (2568), 2 (2157), 4 (3) |
+| `bitmapCount` | **1 only** (5,486 records) |
+| layouts | 9, 12, 1000, 1003, 1004, 1009, 1010, 1017, 1019, 1020, 1021 |
+| TLV types | `0x3e9`, `0x3eb`, `0x3ec`, `0x3ed`, `0x3ee`, `0x3ef`, `0x3f2`, `0x3f4`, `0x3fa`, `0x3fb`, `0x3fc`, `0x3fd`, `0x3fe` |
+
+This adds no example of colour-space **8** or **15**, of `bitmapCount > 1`,
+or of a TLV type outside those already counted in §6.5. Those items stay
+`INFO_NEEDED` (sources now additionally tried: a full-disk census and 14
+user-library catalogs / 5,486 further CSI records). No value is guessed. The
+attribute-ID-to-table mapping in §7.2 is likewise unchanged: none of the
+open IDs 0, 5, 20–23, 28 appears in these catalogs.
