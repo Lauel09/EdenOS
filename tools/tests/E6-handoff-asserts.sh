@@ -30,6 +30,19 @@ else
     exit 1
 fi
 
+# Y4-regfloor's load probe reads awk $2 of vm.loadavg, which is a float
+# ("21.11") and fails its integer-only case check, so it never selects the
+# loaded phase baseline.  Select it here from the integer part instead: ten
+# sprint workers starve QEMU and the strict 24s/29s ceiling then flags host
+# contention as a code regression (observed 29s/35s at loadavg 21).
+load1=$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}' | cut -d. -f1)
+case ${load1:-0} in ''|*[!0-9]*) load1=0 ;; esac
+if [ "$load1" -ge 6 ]; then
+    echo "E6-handoff-asserts: host load $load1, using loaded phase baseline"
+    B4_PHASE_LOAD_BASELINE=1
+    export B4_PHASE_LOAD_BASELINE
+fi
+
 if sh tools/tests/Y4-regfloor.sh > "$OUT/floor.log" 2>&1; then
     echo "E6-handoff-asserts: regression floor PASS (out/Y4-{drawshot,wsdrawshot,mulogin})"
 else
