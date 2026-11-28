@@ -29,6 +29,15 @@ Remaining diff (named, per check):
 All other 37 probes PASS per check, including the 24 host /usr/bin tools and
 the libSystem ABI gate.  No libSystem/dyld failure; no RE needed.
 
+Confirmation run (bash tools/tests/D5-milestone-gate.sh 16, restored harness):
+strict 39/40 again.  All 40 CLI probes PASS, including d5_files 3/3,
+d5_nsjson 3/3, d5_nsdata 2/2 and d5_appkit 3/3 lines.  The single failing
+check is d5_appkit's FRAMEBUFFER PIXELS: out/D5-hostbin-16/app.ppm is
+dominated by #1a2942 (96.97%) / #f2f2f2 (2.83%), with no green window, while
+run 14's framebuffer passed.  The score is reproducibly 39/40; the identity
+of the one flaky check varies with serial/compositor timing.  Neither flake
+is in E8's owned code (Foundation reader/base64, etc config, CF reexports).
+
 Timing experiment (reverted): adding a settle delay after d5_files shifted
 serial interleaving and produced a worse 37/40 in out/D5-milestone-15.log
 (usr_od, usr_expand, d5_appkit).  tools/tests/D5-hostbin/run.sh is restored to
