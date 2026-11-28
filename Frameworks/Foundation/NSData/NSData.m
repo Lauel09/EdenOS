@@ -22,6 +22,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSCFTypeID.h>
 #import <Foundation/NSError.h>
 #import <Foundation/NSDictionary.h>
+#import <Foundation/NSString.h>
 
 #import "NSString_cString.h"
 #import "NSData_concrete.h"
@@ -325,6 +326,158 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (unsigned) _cfTypeID {
    return kNSCFTypeData;
+}
+
+@end
+
+/* E8: NSData base64 (SDK: Foundation/NSData.h, NSDataBase64Encoding category).
+ * Behaviour pinned by tools/tests/E8-base64-fuzz.host.txt on the host Mac:
+ * RFC 4648 alphabet, '=' padding, line endings only BETWEEN wrapped chunks,
+ * default CRLF, and ignore-unknown filtering followed by strict validation. */
+@implementation NSData (NSDataBase64Encoding)
+
+static const char E8Base64Alphabet[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+static int E8Base64Value(unsigned char c) {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+static int E8Base64Digit(unsigned char c) {
+    int v = E8Base64Value(c);
+    return (v < 0) ? 0 : v;         /* padding '=' contributes zero bits */
+}
+
+- (NSString *)base64EncodedStringWithOptions:(NSDataBase64EncodingOptions)options
+{
+    NSUInteger n = [self length];
+    const unsigned char *src = [self bytes];
+    NSUInteger rawlen = ((n + 2) / 3) * 4;
+    char *raw = (char *)malloc(rawlen + 1);
+    if (raw == NULL) return nil;
+
+    NSUInteger si = 0, di = 0;
+    while (si + 3 <= n) {
+        unsigned long v = ((unsigned long)src[si] << 16) |
+                          ((unsigned long)src[si + 1] << 8) |
+                          (unsigned long)src[si + 2];
+        si += 3;
+        raw[di++] = E8Base64Alphabet[(v >> 18) & 63];
+        raw[di++] = E8Base64Alphabet[(v >> 12) & 63];
+        raw[di++] = E8Base64Alphabet[(v >> 6) & 63];
+        raw[di++] = E8Base64Alphabet[v & 63];
+    }
+    if (si < n) {
+        unsigned long v = (unsigned long)src[si] << 16;
+        int have = 1;
+        si++;
+        if (si < n) { v |= (unsigned long)src[si] << 8; have = 2; }
+        raw[di++] = E8Base64Alphabet[(v >> 18) & 63];
+        raw[di++] = E8Base64Alphabet[(v >> 12) & 63];
+        raw[di++] = (have == 2) ? E8Base64Alphabet[(v >> 6) & 63] : '=';
+        raw[di++] = '=';
+    }
+    raw[di] = 0;
+
+    NSUInteger lineLen = 0;
+    const char *eol = "\r\n";
+    NSUInteger eollen = 2;
+    if (options & NSDataBase64Encoding64CharacterLineLength) lineLen = 64;
+    else if (options & NSDataBase64Encoding76CharacterLineLength) lineLen = 76;
+    BOOL cr = (options & NSDataBase64EncodingEndLineWithCarriageReturn) != 0;
+    BOOL lf = (options & NSDataBase64EncodingEndLineWithLineFeed) != 0;
+    if (cr && !lf) { eol = "\r"; eollen = 1; }
+    else if (lf && !cr) { eol = "\n"; eollen = 1; }
+
+    NSUInteger breaks = 0;
+    if (lineLen != 0 && di > lineLen) breaks = (di - 1) / lineLen;
+    NSUInteger total = di + breaks * eollen;
+    char *out = (char *)malloc(total + 1);
+    if (out == NULL) { free(raw); return nil; }
+    NSUInteger r = 0, w = 0, line = 0;
+    while (r < di) {
+        out[w++] = raw[r++];
+        if (lineLen != 0) {
+            line++;
+            if (line == lineLen && r < di) {
+                memcpy(out + w, eol, eollen);
+                w += eollen;
+                line = 0;
+            }
+        }
+    }
+    out[w] = 0;
+    free(raw);
+    NSString *result = [NSString stringWithCString:out length:w];
+    free(out);
+    return result;
+}
+
+- (NSData *)base64EncodedDataWithOptions:(NSDataBase64EncodingOptions)options
+{
+    NSString *s = [self base64EncodedStringWithOptions:options];
+    if (s == nil) return nil;
+    return [s dataUsingEncoding:NSUTF8StringEncoding];
+}
+
+- initWithBase64EncodedData:(NSData *)base64Data
+                    options:(NSDataBase64DecodingOptions)options
+{
+    NSUInteger n = [base64Data length];
+    const unsigned char *src = [base64Data bytes];
+    char *clean = (char *)malloc(n + 1);
+    if (clean == NULL) { [self release]; return nil; }
+    NSUInteger cn = 0, i;
+    for (i = 0; i < n; i++) {
+        unsigned char c = src[i];
+        if (E8Base64Value(c) >= 0 || c == '=') clean[cn++] = (char)c;
+        else if (!(options & NSDataBase64DecodingIgnoreUnknownCharacters)) {
+            free(clean); [self release]; return nil;
+        }
+    }
+    if (cn == 0) {
+        free(clean);
+        return [self initWithBytes:"" length:0];
+    }
+    if ((cn % 4) != 0) { free(clean); [self release]; return nil; }
+    NSUInteger pad = 0;
+    while (pad < cn && clean[cn - 1 - pad] == '=') pad++;
+    if (pad > 2) { free(clean); [self release]; return nil; }
+    for (i = 0; i < cn - pad; i++) {
+        if (E8Base64Value((unsigned char)clean[i]) < 0) {
+            free(clean); [self release]; return nil;
+        }
+    }
+    NSUInteger outlen = (cn / 4) * 3 - pad;
+    unsigned char *out = (unsigned char *)malloc(outlen + 1);
+    if (out == NULL) { free(clean); [self release]; return nil; }
+    NSUInteger oi = 0;
+    for (i = 0; i < cn; i += 4) {
+        unsigned long v = ((unsigned long)E8Base64Digit((unsigned char)clean[i]) << 18) |
+                          ((unsigned long)E8Base64Digit((unsigned char)clean[i + 1]) << 12) |
+                          ((unsigned long)E8Base64Digit((unsigned char)clean[i + 2]) << 6) |
+                          (unsigned long)E8Base64Digit((unsigned char)clean[i + 3]);
+        if (oi < outlen) out[oi++] = (unsigned char)(v >> 16);
+        if (oi < outlen) out[oi++] = (unsigned char)((v >> 8) & 0xFF);
+        if (oi < outlen) out[oi++] = (unsigned char)(v & 0xFF);
+    }
+    free(clean);
+    id result = [self initWithBytes:out length:oi];
+    free(out);
+    return result;
+}
+
+- initWithBase64EncodedString:(NSString *)base64String
+                      options:(NSDataBase64DecodingOptions)options
+{
+    NSData *bytes = [base64String dataUsingEncoding:NSUTF8StringEncoding];
+    if (bytes == nil) { [self release]; return nil; }
+    return [self initWithBase64EncodedData:bytes options:options];
 }
 
 @end
