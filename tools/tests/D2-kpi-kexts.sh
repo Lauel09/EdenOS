@@ -21,7 +21,9 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
 REF=${XNU_REF:-$RT/research/xnu-10.15.6}
 ARCH=${D2_ARCH:-x86_64}
-BUILD=${D2_BUILD:-$RT/wt/D2/build}
+# Work from the tree's own build clone: main checkout and any wt/<ID>/ravynos
+# both put it next to the source tree.  D2_BUILD overrides it.
+BUILD=${D2_BUILD:-$ROOT/../build}
 SYS="$BUILD/sysroot"
 KOBJ="$BUILD/Users/ariya/Documents/ravyn-os-test/ravynos/Kernel/xnu/RELEASE_X86_64"
 KERN="$KOBJ/kernel"
