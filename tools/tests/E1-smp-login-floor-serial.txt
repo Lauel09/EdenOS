@@ -1,0 +1,5 @@
+# E1 floor: -smp 1 still boots multi-user and reports one CPU.
+root
+echo E1-SMP-FLOOR-BEGIN
+sysctl hw.ncpu hw.activecpu
+echo E1-SMP-FLOOR-STOP-$((6*7))
