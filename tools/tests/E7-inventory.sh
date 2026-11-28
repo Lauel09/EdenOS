@@ -34,7 +34,7 @@ for f in "$KXT"/*.c "$KXT"/*.h "$KXT"/algorithms/*.c "$KXT"/algorithms/*.cc \
     rel=${f#$KXT/}
     case "$rel" in
         algorithms/yarrow/*|kext/*) c=b ;;
-        cc_abort.h|user/*|algorithms/*) c=u ;;
+        cc_abort.h|user/*|algorithms/e7_*) c=c ;;
         *) c=u ;;
     esac
     n=${rel%.c}; n=${n%.cc}; n=${n%.cpp}
