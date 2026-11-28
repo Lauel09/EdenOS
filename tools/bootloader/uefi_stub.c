@@ -2482,6 +2482,25 @@ static UINT64 find_acpi_rsdp(EFI_SYSTEM_TABLE *st)
     return fallback;
 }
 
+/* EFI configuration-table GUID as the canonical lowercase text name of the
+ * DT child node (PD-main xnu-loader/src/devtree.c:1192-1211). */
+static void format_guid_name(char out[37], const EFI_GUID *g)
+{
+    static const char hex[] = "0123456789abcdef";
+    const UINT8 *b = (const UINT8 *)g;
+    UINTN i = 0, j;
+    for (j = 0; j < 4; j++) { out[i++] = hex[b[j] >> 4]; out[i++] = hex[b[j] & 15]; }
+    out[i++] = '-';
+    for (j = 4; j < 6; j++) { out[i++] = hex[b[j] >> 4]; out[i++] = hex[b[j] & 15]; }
+    out[i++] = '-';
+    for (j = 6; j < 8; j++) { out[i++] = hex[b[j] >> 4]; out[i++] = hex[b[j] & 15]; }
+    out[i++] = '-';
+    for (j = 8; j < 10; j++) { out[i++] = hex[b[j] >> 4]; out[i++] = hex[b[j] & 15]; }
+    out[i++] = '-';
+    for (j = 10; j < 16; j++) { out[i++] = hex[b[j] >> 4]; out[i++] = hex[b[j] & 15]; }
+    out[i] = 0;
+}
+
 static void format_driver_prop_name(char out[16], UINT32 phys)
 {
     static const char hex[] = "0123456789ABCDEF";
@@ -2674,7 +2693,12 @@ static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
     UINT8 *buf, *p;
     UINT8 seed[XNU_RANDOM_SEED_SIZE];
     UINT64 rsdp_phys = find_acpi_rsdp(st);
-    UINTN i;
+    const EFI_CONFIGURATION_TABLE *ct = 0;
+    UINTN nct = 0, i;
+    if (st && st->ConfigurationTable && st->NumberOfTableEntries) {
+        ct = (const EFI_CONFIGURATION_TABLE *)st->ConfigurationTable;
+        nct = st->NumberOfTableEntries;
+    }
 
     if (rsdp_phys) {
         loader_log(LOG_INFO, "ACPI RSDP 0x%016llx", rsdp_phys);
@@ -2699,8 +2723,12 @@ static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
 #define WPROP_BYTES(pname, ptr, len) do {         WNAME(pname);         *(UINT32 *)p = (UINT32)(len); p += 4;         bs->CopyMem(p, (ptr), (len));         p += (((UINTN)(len) + 3u) & ~3u);     } while (0)
 
     /* root: 2 props (name, compatible="ACPI" for IODeviceTreeSupport.cpp:194
-     * and IOACPIFamily/Info.plist:34), 3 children (chosen, efi, ACPI). */
-    WU32(2); WU32(3);
+     * and IOACPIFamily/Info.plist:34); 4 children: chosen, efi, ACPI and
+     * options (IOPlatformExpert.cpp:1062).  /defaults is deliberately NOT
+     * published: its presence makes Apple's IOPMrootDomain require a PM gate
+     * that ravyn's power-management glue does not implement yet
+     * (observed panic "RootDomain: not inside PM gate", out/E6-dt). */
+    WU32(2); WU32(4);
     WPROP_STR("name", "");
     WPROP_STR("compatible", "ACPI");
 
@@ -2776,9 +2804,35 @@ static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
     WPROP_STR("name", "kernel-compatibility");
     WPROP_U32("x86_64", 1);
     /* configuration-table: boot.efi creates one child per EFI config-table
-     * entry; publish the node now, children are added as consumers appear. */
-    WU32(1); WU32(0);
+     * entry with a canonical GUID name, "guid" (16 bytes), "table" (8 bytes)
+     * and an "alias" for ACPI entries (PD-main devtree.c:1175-1219). */
+    WU32(1); WU32((UINT32)nct);
     WPROP_STR("name", "configuration-table");
+    for (i = 0; i < nct; i++) {
+        char guid_name[37];
+        UINT64 table = (UINT64)(UINTN)ct[i].VendorTable;
+        int alias = 0;
+        static const EFI_GUID acpi20_guid = EFI_ACPI_20_TABLE_GUID;
+        static const EFI_GUID acpi10_guid = EFI_ACPI_TABLE_GUID;
+        format_guid_name(guid_name, &ct[i].VendorGuid);
+        if (guid_eq(&ct[i].VendorGuid, &acpi20_guid)) {
+            alias = 1;
+        } else if (guid_eq(&ct[i].VendorGuid, &acpi10_guid)) {
+            alias = 2;
+        }
+        WU32(alias ? 4u : 3u); WU32(0);
+        WPROP_STR("name", guid_name);
+        WPROP_BYTES("guid", (void *)&ct[i].VendorGuid, sizeof(EFI_GUID));
+        WPROP_U64("table", table);
+        if (alias == 1) {
+            WPROP_STR("alias", "ACPI_20");
+        } else if (alias == 2) {
+            WPROP_STR("alias", "ACPI");
+        }
+    }
+    if (nct) {
+        loader_log(LOG_INFO, "E6-CFG count=%u", (unsigned)nct);
+    }
 
     /* ACPI: ACPIPlatformExpert::parseACPI (ACPIPlatformExpert.cpp:227-269)
      * resolves /ACPI in gIODTPlane and reads an 8-byte RSDP physical address. */
@@ -2787,6 +2841,11 @@ static UINT32 build_device_tree(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
     if (rsdp_phys) {
         WPROP_U64("RSDP", rsdp_phys);
     }
+
+    /* /options: the NVRAM/platform-uuid fallback node
+     * (IOPlatformExpert.cpp:1062,1398).  E5 owns UUID publication. */
+    WU32(1); WU32(0);
+    WPROP_STR("name", "options");
 
 #undef WU32
 #undef WNAME
