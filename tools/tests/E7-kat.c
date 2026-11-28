@@ -190,7 +190,7 @@ int main(void)
         0x88,0x99,0xaa,0xbb,0xcc,0xdd,0xee,0xff};
     aes_ecb(AES_ECB_E, k128, 16, pt, out, 1);
     hexout("E7KAT aes128-ecb-enc/fips197", out, 16);
-    aes_ecb(AES_ECB_E, k128, 16, out, buf, 1); /* round-trip decrypt uses CT */
+    memcpy(buf, out, 16); /* decrypt the ciphertext, not a second encryption */
     aes_ecb(AES_ECB_D, k128, 16, buf, out, 1);
     hexout("E7KAT aes128-ecb-dec/fips197", out, 16);
     static const unsigned char iv[16] = {0x00,0x01,0x02,0x03,0x04,0x05,0x06,0x07,
