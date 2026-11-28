@@ -646,10 +646,10 @@ nib coder key and the SDK enum; the nib key names themselves are not SDK API.
 | `NSTextFieldAlignmentRectInsetsVersion` 2 | Every archived `NSTextField` on this host writes 2, with or without any inset setter; it is the host encoder's default version value | P8 |
 | `NSTextFieldLineBreakStrategyVersion` 2 | Written only when a non-`None` `lineBreakStrategy` is set (1, 2 or 65535); absent for strategy 0. The value 2 is the version that accompanies the newer strategy key | P8 |
 
-`NSMnemonicLoc` 2147483647 stays `INFO_NEEDED`: the public but deprecated
-`-[NSButton setTitleWithMnemonic:]` (which the SDK says only strips the
-ampersand, `NSButton.h:185-186`) did not write the key into a controlled
-archive (P8). No meaning is inferred for the sentinel value.
+`NSMnemonicLoc` 2147483647 stays `INFO_NEEDED` as to its semantic name: the
+public but deprecated `-[NSButton setTitleWithMnemonic:]` (which the SDK says
+only strips the ampersand, `NSButton.h:185-186`) did not write the key into a
+controlled archive (P8); §12 shows where the value is emitted on this host.
 
 ## 9. s12 (E0) leg 2 — `NSvFlags` bit 8 and the high bit
 
@@ -756,6 +756,30 @@ The UIKit-style keys (`UIStoryboardVersion`,
 host: the UIKit classes are absent (already observed in the s12 nib decoder
 probes), so the same load test cannot be run. This is recorded as not
 determinable on this host, not guessed.
+
+---
+
+## 12. s12 (E0) leg 2 — where `NSMnemonicLoc` is emitted
+
+Clean-room note: **P12** = host probes `re/probes/E0-mnemonic.m` and
+`E0-mnemonic2.m` (output outside the repository) archive `NSMenuItem` and
+`NSButton` objects through public APIs and read `NSMnemonicLoc` from the
+`$objects` array. No disassembly or private API.
+
+| Object / constructor | `NSMnemonicLoc` |
+|---|---:|
+| `NSButton` with `setTitleWithMnemonic:@"&Save"` | key absent |
+| `NSMenuItem` with plain `initWithTitle:action:keyEquivalent:` | **2147483647** (`0x7fffffff`) |
+| `NSMenuItem` with `setTitleWithMnemonic:@"&Save"` | 2147483647 |
+| `NSMenuItem` with titles `&Save`, `Sa&ve`, `Sav&e`, `Save&`, `&`, `&&Save` | 2147483647 in every case |
+
+**Settled as an emission fact:** on this host `NSMenuItem`'s encoder always
+writes `NSMnemonicLoc` = `INT32_MAX`, independent of the title's ampersand
+position; `NSButton` never writes the key. This explains the value seen in
+host nibs (§3.7) as a menu-item sentinel. The symbolic meaning of the integer
+and of the sentinel are `INFO_NEEDED` (sources now additionally tried: seven
+controlled `NSMenuItem` titles and one `NSButton` title). No name was
+invented.
 
 ---
 
