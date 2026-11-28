@@ -677,3 +677,68 @@ These are CoreUI's **authoring-time** theme enums. They are not the on-disk
 CELM compression IDs of §3.4 nor the CSI colour-space IDs of §6.3 and must not
 be substituted for them. The attribute names for the unused rendition-key IDs
 in §6.2 were not found in any exported CoreUI global or SDK header.
+
+---
+
+## 7. s12 (E0) additions — more exported CoreUI tables and out-of-tree catalogs
+
+Clean-room note: this section is the sprint-12 RE lane's addition. It uses only
+`dlsym` reads of exported CoreUI data symbols in a host process and a byte
+scan of one catalog outside the s11 roots; no disassembly or closed-binary RE
+was used. Probe source `re/probes/E0-cui-globals.m`, output
+`re/E0-cui-globals.host.txt`, catalog scan `re/E0-car-extra.py` and its JSON
+are raw material under `$RT/re/`. Evidence: **H8** = exported global read,
+**H9** = catalog byte scan.
+
+### 7.1 Apple-named enum vocabulary from more exported globals
+
+[H8] Each table below was read as the same `(uint64 ID, char *name, char
+*shortName)` triple array used in §6.8. The names are Apple's own strings at
+those exported addresses on macOS 26.0 (25A354); they are authoring-time
+vocabulary, not on-disk IDs. The probe terminated while calling
+`CUISystemThemeRenditionKeyFormat()`; no result from that call is published.
+
+| Global | Apple names observed (ID → name / short name) |
+|---|---|
+| `gThemeGraphicsFeatureSetClasses` | 0 `kCoreThemeFeatureSetOpenGLES2` / `GLES2,0`; 1 `kCoreThemeFeatureSetMetalGPUFamily1` / `APPLE1`; 2–10 `APPLE2`…`APPLE10` |
+| `gThemeGraphicsFeatureSetClasses_Legacy` | 0 `kCoreThemeFeatureSetOpenGLES2_Legacy` / `GLES2,0`; 1–7 `MTL1,2`…`MTL6,1` |
+| `gThemeMemoryPerformanceClasses` | 0 `kCoreThemeMemoryClassLow` / `512MB`; 1 `1GB`; 2 `2GB`; 3 `4GB`; 4 `3GB`; 6 `6GB`; 8 `8GB`; 12 `12GB`; 16 `16GB`; 15 `1.5GB` |
+| `gThemeIdioms` | 0 `kCoreThemeIdiomUniversal` / `universal`; 1 `phone`; 2 `pad`; 3 `tv`; 4 `car`; 5 `watch`; 6 `marketing`; 7 `mac`; 8 `vision` |
+| `gThemeSizes` | 0 `kCoreThemeSizeRegular`; 1 `Small`; 2 `Mini`; 3 `Large` |
+| `gThemeStates` | 0 `Normal`; 1 `Rollover`; 2 `Pressed`; 3 `obsolete_kCoreThemeStateInactive`; 4 `Disabled`; 5 `DeeplyPressed` |
+| `gThemeDirections` | 0 `Horizontal`; 1 `Vertical`; 2 `PointingUp`; 3 `PointingDown`; 4 `PointingLeft`; 5 `PointingRight` |
+| `gThemeDrawingLayers` | 0 `Base Layer`; 1 `Highlight`; 2 `Mask`; 3 `Pulse`; 4 `Hit Mask`; 5 `Pattern Overlay`; 6 `Outline`; 7 `Interior` |
+| `gThemeTemplateRenderingModes` | 0 `none`; 1 `template`; 2 `automatic` |
+| `gThemeDynamicDisplayModes` | 0 `fixed`; 1 `1080pSDR`; 2 `4kHDR` |
+| `gThemeDeploymentTargets` | 0 `any`; 1 `2016`; 2 `2017`; 3 `2018`; 4 `2018 plus`; 5 `2019`; 6 `2020`; 7 `2021`; 8 `2022`; 9 `2023`; 10 `2023 plus`; 11 `2024`; 12 `2025` |
+| `gRenditionTypes` | 0 `One Part`; 1 `Three Part Horizontal`; 2 `Three Part Vertical`; 3 `Nine Part`; 4 `Twelve Part`; 5 `Many Part`; 6 `Gradient`; 7 `Effect Definition`; 8 `Animation`; 9 `Vector`; 1000 `Raw Data`; 1001 `External Link`; 1002 `Layer Stack`; 1004 `Packed`; 1005 `NamedContents`; 1006 `Thinning Placeholder`; 1007 `Texture`; 1008 `Texture Image`; 1009 `Color`; 1010 `Multisize Image Set`; 1011 `Model I/O Asset`; 1012 `Model I/O Mesh`; 1013 `Recognition Group`; 1014 `Recognition Object` |
+| `gRenditionSubtypes` | 10 `One Part Fixed Size`; 11 `One Part Tiled`; 12 `One Part Scaled`; 20/21/22 `Three Part Horizontal Tile/Scale/Uniform`; 23/24/25 `Three Part Vertical Tile/Scale/Uniform`; 30 `Nine Part Tile`; 31 `Nine Part Scale`; 32/33 Nine Part uniform/scale combinations; 34 `Nine Part Edges Only`; 40 `Many Part Layout Unknown`; 50 `Animation Filmstrip` |
+
+[H8] `gThemeElements` was present but its table began with a zero triple, so
+this read found no entries in it; that is an unresolved read, not evidence
+that the table is empty.
+
+### 7.2 What this does and does not settle
+
+[H8] The Apple strings above confirm the *vocabulary* behind several §6.2
+third-party names: feature-set classes (`gThemeGraphicsFeatureSetClasses`),
+memory classes (`gThemeMemoryPerformanceClasses`) and size classes
+(`gThemeSizes`). **Not settled:** the link from a specific rendition-key
+attribute ID (0, 5, 20–23, 28) to one of these tables. The exported globals do
+not publish an attribute-ID-to-table map, and no host catalog exercises those
+IDs (§6.2). The third-party names in §6.2 therefore remain third-party; these
+Apple strings are recorded as the confirmed enum vocabulary, not as a mapping.
+`INFO_NEEDED` is unchanged for those IDs (sources now additionally tried:
+20 exported CoreUI tables via `dlsym`).
+
+[H8] `gRenditionTypes` gives Apple names for the layout IDs used in §6.5/§6.6:
+1007 `Texture`, 1009 `Color`, 1010 `Multisize Image Set`. It has no entry for
+layouts 6, 7, 1017, 1019, 1020 or 1021, which therefore remain unnamed by this
+source. This does not change the TLV semantics open items.
+
+[H9] A catalog outside the s11 roots, `/Volumes/Steam/Steam.app/Contents/
+Resources/Assets.car`, was byte-scanned: 13 CSI records, all with
+`bitmapCount == 1`, colour-space ID 0 (12 records) or 1 (one record), layouts
+1009, 1019, 1020, 1021 and 12, and no TLV type outside those already counted
+in §6.5. It adds no new example for colour-space IDs 8/15 or for
+`bitmapCount > 1`; those items remain `INFO_NEEDED` exactly as in §6.7.
