@@ -33,6 +33,10 @@ mkdir -p "$SYS/System/Library/Extensions"
 rm -rf "$SYS/System/Library/Extensions/$name.kext"
 cp -RL "$kext" "$SYS/System/Library/Extensions/"
 sh tools/tests/E4-build-ioreg.sh >/dev/null 2>&1 || fail "probe build"
+# IONDRVSupport needs Apple's IOGraphicsFamily library id; stage it at test time.
+if [ "$name" = IONDRVSupport ]; then
+    sh tools/tests/E4-stage-deps.sh >/dev/null 2>&1 || fail "dependency staging"
+fi
 
 # The echoed command line must not itself match any gate marker: use arithmetic.
 INPUT=$TMP/E4-$name-input.txt
