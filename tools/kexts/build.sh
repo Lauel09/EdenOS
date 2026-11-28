@@ -66,6 +66,22 @@ build_one() {
         ln -sfn "$dir/IOHIDSystem/IOKit" "$work/shim/IOKit"
         extra_inc="-I$dir/IOHIDSystem/IOKit/hidsystem"
     fi
+    # IOPCIFamily ships IOKitUser/IOPCIDevice.h under Gravity/Headers for its
+    # InstallHeaders target; expose that tree the same way.
+    if [ "$name" = AppleSamplePCI ] && [ -d "$dir/Gravity/Headers" ]; then
+        extra_inc="$extra_inc -I$dir/Gravity/Headers"
+    fi
+    # IONDRVSupport includes IOKit/pci/IOAGPDevice.h, installed by the
+    # IOPCIFamily InstallHeaders target; expose it from the fetched source.
+    if [ "$name" = IONDRVSupport ] && [ -d "$SRC/IOPCIFamily/IOKit" ]; then
+        extra_inc="$extra_inc -I$SRC/IOPCIFamily"
+        [ -d "$SRC/IOPCIFamily/Gravity/Headers" ] &&
+            extra_inc="$extra_inc -I$SRC/IOPCIFamily/Gravity/Headers"
+        [ -d "$dir/IOGraphicsFamily" ] &&
+            extra_inc="$extra_inc -I$dir/IOGraphicsFamily"
+        [ -d "$dir/GTrace/Kernel" ] &&
+            extra_inc="$extra_inc -I$dir/GTrace/Kernel"
+    fi
 
     # Source list as declared by Apple's project.pbxproj Sources build phase.
     if [ "$srcs" = '*' ]; then
