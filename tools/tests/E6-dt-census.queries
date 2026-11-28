@@ -1,0 +1,26 @@
+NODE /
+NODE /chosen
+PROP /chosen random-seed
+PROP /chosen boot-args
+PROP /chosen boot-uuid
+NODE /chosen/memory-map
+PROP /chosen/memory-map Driver-
+PROP /chosen/memory-map RAMDisk
+NODE /efi
+PROP /efi firmware-vendor
+PROP /efi firmware-revision
+PROP /efi firmware-abi
+NODE /efi/platform
+PROP /efi/platform FSBFrequency
+PROP /efi/platform InitialTSC
+PROP /efi/platform ARTFrequency
+PROP /efi/platform TSCFrequency
+PROP /efi/platform apple-coprocessor-version
+PROP /efi/platform system-id
+NODE /efi/runtime-services
+PROP /efi/runtime-services table
+NODE /efi/kernel-compatibility
+PROP /efi/kernel-compatibility x86_64
+NODE /efi/configuration-table
+NODE /ACPI
+PROP /ACPI RSDP
