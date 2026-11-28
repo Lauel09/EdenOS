@@ -166,6 +166,63 @@ big-endian float equal to the Icon Composer bundle version.
 
 ## 5. INFO_NEEDED
 
-- `INFO_NEEDED: meaning of the nested-element type codes f6f08146 and f937daf1 (sources tried: [W1][W2][W3] list no such codes; host bytes show only that their payloads start with ic09 and info elements)`
-- `INFO_NEEDED: exact encoding variant used by the two host icp4/icp5 elements whose payload lacks PNG, JPEG 2000 and ARGB magic (sources tried: [W1][W2][W3] document RGB/RLE variants, but none of the three signatures was present and the payloads were not decoded here)`
-- `INFO_NEEDED: the one-byte discrepancy in notification.icns (declared length one less than file size; sources tried: [W1][W2] require the declared length to equal the file size, host xxd shows the extra trailing byte; no source explains it)`
+- `INFO_NEEDED: meaning of the nested-element type codes f6f08146 and f937daf1 (sources tried: [W1][W2][W3] list no such codes; host bytes show only that their payloads start with ic09 and info elements). §6 observes their wrapper byte layout; the codes' names remain unknown.`
+- `INFO_NEEDED: exact encoding variant used by the two host icp4/icp5 elements whose payload lacks PNG, JPEG 2000 and ARGB magic (sources tried: [W1][W2][W3] document RGB/RLE variants, but none of the three signatures was present and the payloads were not decoded here; §6 adds a wider scan and marker search)`
+- `INFO_NEEDED: the one-byte discrepancy in notification.icns (declared length one less than file size; sources tried: [W1][W2] require the declared length to equal the file size, host xxd shows the extra trailing byte; no source explains it). **Settled in §6 (s12 E0 leg 2): the extra byte is a trailing newline (0x0A).**`
+- The f6f08146 / f937daf1 codes and the two signature-less icp4/icp5 payloads are addressed in §6 (s12 E0 leg 2).
+
+## 6. s12 (E0) leg 2 — wider host scan
+
+Clean-room note: this section settles the trailing-byte item in §5 and adds
+observed byte layout for the two nested codes. Evidence: **W4** = a scan of
+2,541 host `.icns` files under `/System/Library`, `/System/Applications`,
+`/Applications`, `/Library` and `/usr` (macOS 26.0 25A354, Apple Silicon);
+raw tool output `re/R2/icns-gaps.txt` and byte dumps outside the repository.
+No disassembly, no Apple file committed.
+
+### 6.1 The trailing byte of notification.icns
+
+[H4] `/System/Library/Frameworks/ApplicationServices.framework/.../notification.icns`
+declares a container length of **244657** bytes but the file is **244658**
+bytes. Its element walk ends exactly at offset 244657 (`ic09` element ending
+at the declared length), and the single byte at offset 244657 is **0x0A**, an
+ASCII newline. This is a byte after the icns container, not part of any
+element; the discrepancy is therefore a trailing newline appended to the
+file. No width, alignment or length-field change is involved. **Settled.**
+
+### 6.2 The two nested codes
+
+[H4] In
+`/Applications/Microsoft Word.app/Contents/Resources/MSWD.icns` both codes
+appear as an outer record followed by a typed inner element:
+
+| Outer code | Outer length (BE u32 at +4) | Inner type at +8 | Inner length (BE u32 at +12) | Payload at +16 |
+|---|---:|---|---:|---|
+| `f6 f0 81 46` | 91845 (`0x000166c5`) | `ic09` | 69926 (`0x00011126`) | PNG (`89 50 4e 47 0d 0a 1a 0a`) |
+| `f9 37 da f1` | 101691 (`0x00018d3b`) | `info` | 321 (`0x00000141`) | `bplist00` |
+
+For `ic09`, the inner length counts its own 8-byte header plus 69918 bytes
+ending at the PNG `IEND` chunk; for `info` it likewise counts 8 header bytes
+plus a 313-byte binary plist. The outer length runs from the code to the next
+outer record (or end of file). These are observable field positions and
+lengths only; the codes' symbolic names and the content of the bytes between
+the inner element and the outer end are `INFO_NEEDED` (sources tried: the
+three cited public write-ups and 2,541 host files). A separate `f6f08146`
+occurrence in `com.apple.powerbook-g4-17.icns` at offset 592101 is followed
+by opaque bytes, not a valid inner type, so not every occurrence is a wrapper.
+
+### 6.3 Signature-less icp4/icp5 payloads
+
+[H4] The scan found exactly two files with `icp4`/`icp5` payloads lacking PNG,
+JPEG 2000 and ARGB magic, both previously noted in §5:
+`/System/Library/Services/ChineseTextConverterService.app/Contents/Resources/CTC.icns`
+(icp4 737, icp5 2368) and
+`/System/Applications/Utilities/Screen Sharing.app/Contents/Resources/InternetLocationVNC.icns`
+(icp4 602, icp5 2013). Neither payload contains a JPEG 2000 SOC/SIZ marker
+(`ff 4f ff 51`), `bplist00`, `icns` or any of the §1 type magics. The exact
+variant stays `INFO_NEEDED` with these additional sources tried; no encoding
+is guessed.
+
+---
+
+Independent interoperability research. Not affiliated with or endorsed by Apple. macOS is a trademark of Apple Inc. Host: macOS 26.0 (25A354), Apple Silicon arm64. Method: host file byte observation. License: CC BY-SA 4.0.
