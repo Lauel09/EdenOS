@@ -82,7 +82,7 @@ error-code mapping was established.
 
 - `INFO_NEEDED: block signatures (argument count and widths) for the three handler setters (sources tried: SDK headers, tbd, in-tree Apple OSS, REA of the setter and internal block-invoke functions — the latter take only the block pointer; host probes with 0/1/2/3-parameter blocks were not invoked before fire blocked).`
 - `INFO_NEEDED: meanings and valid values of arguments 3–5 of set_event and of the six arguments of create_subscription (sources tried: SDK headers, tbd, Apple OSS, host probes — 0/1 values trapped or left the out buffer unchanged).`
-- `INFO_NEEDED: argument count for fire, fire_noboost, fire_with_reply and fire_with_reply_sync (sources tried: REA rendered zero parameters, host fire calls with a non-activated publisher trap and with an activated publisher block; no clean call completed).`
+- `INFO_NEEDED: argument count for fire, fire_noboost, fire_with_reply and fire_with_reply_sync (sources tried: REA rendered zero parameters, host fire calls with a non-activated publisher trap and with an activated publisher block; no clean call completed). §6 (s12 E0 leg 2) adds REA register-use observations that narrow these counts.`
 - `INFO_NEEDED: success/failure return values of create/activate for invalid inputs (sources tried: host probes with valid inputs only; no failure shape was found that returned cleanly).`
 
 ## 5. REA notes
@@ -92,3 +92,25 @@ rendered zero parameters for four `fire*` functions, which conflicts with the
 host observation that a publisher argument affects behaviour; those cases are
 left as `INFO_NEEDED` rather than guessing. No other REA/host disagreement was
 observed for the functions that completed cleanly.
+
+## 6. s12 (E0) leg 2 — register use of the `fire*` entries
+
+Clean-room note: this section adds REA instruction-level register-use facts
+for the four entries whose default signatures rendered zero parameters.
+Evidence: **R2** = REA Ghidra 12.2 `analyze_function` summaries and
+`inspect_analysis_view` native-assembly pages on the extracted `libxpc.dylib`
+(SHA-256 `d3faeb0100171467522912b01f4eb278023fd50616f11ad45233c95762ecfdae`);
+raw material stays outside the repository. Only register use is reported: no
+pseudocode, translated disassembly or control-flow description.
+
+| Entry (address) | Registers touched before the call to `0x1801c9ba8` (`__xpc_event_publisher_fire_impl`) | What this settles |
+|---|---|---|
+| `xpc_event_publisher_fire` (`0x1801c9b9c`) | `x3` is overwritten with a string address; the three-instruction body then tail-branches to the impl. Caller `x0`–`x2` are neither read nor rewritten. | The recovered zero-parameter model is a default, not evidence of zero arguments; an implicit forwarding of `x0`–`x2` cannot be excluded. |
+| `xpc_event_publisher_fire_noboost` (`0x1801c9d88`) | Same three-instruction form with a different string address in `x3`; tail-branches to the same impl. | Same caveat; no explicit argument is read. |
+| `xpc_event_publisher_fire_with_reply` (`0x1801c9e20`) | Caller `x4` and `x3` are stored to the stack, `x3` is then set to the stack pointer, and the impl is called. | At least the first five argument registers (`x0`–`x4`) participate; `x3`/`x4` are consumed. |
+| `xpc_event_publisher_fire_with_reply_sync` (`0x1801c9ea0`) | A stack structure is built, `x3` is set to the stack pointer, the impl is called; afterwards caller `w0` is tested (`cbnz w0`) and a value is returned in `x0`. | At least `x0` participates; the recovered zero-parameter model is contradicted for this entry. |
+
+These are register-use observations, not a claim about the semantic names or
+types of the arguments. Host calls still could not complete cleanly (§3), so
+the meanings and exact argument counts stay `INFO_NEEDED`. No other libxpc
+fact changed.
