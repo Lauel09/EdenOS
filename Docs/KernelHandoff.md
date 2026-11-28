@@ -157,3 +157,15 @@ ARTFrequency and falls back to MSR ratios), `apple-coprocessor-version`
 publication). Publishing fabricated values here would violate the
 `INFO_NEEDED` rule; each remains listed with its source line in the census.
 
+`/efi/configuration-table` now gets one child per EFI configuration-table
+entry, with canonical GUID name, 16-byte `guid`, 8-byte `table` and ACPI
+`alias` (`PD-main xnu-loader/src/devtree.c:1175-1219`). `/options` is
+published for the platform-UUID fallback (`Apple: xnu-6153.141.1/iokit/Kernel/IOPlatformExpert.cpp:1062`).
+
+`/defaults` was tried and reverted in the same leg: its mere presence makes
+Apple's `IOPMrootDomain` take the PM-gate path and panic with
+`"RootDomain: not inside PM gate"` before BSD init (observed in `out/E6-dt`,
+caller `IOService::executePMRequest+0xfc`). Cross-lane request: the
+power-management owner must make ravyn's glue satisfy that gate before
+`/defaults` can be published.
+

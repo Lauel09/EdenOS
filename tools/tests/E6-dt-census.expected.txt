@@ -22,5 +22,7 @@ E6DT PROP /efi/runtime-services table data 8 | PD-main xnu-loader/src/devtree.c:
 E6DT NODE /efi/kernel-compatibility | PD-main xnu-loader/src/devtree.c:1243
 E6DT PROP /efi/kernel-compatibility x86_64 data 4 | PD-main xnu-loader/src/devtree.c:1245
 E6DT NODE /efi/configuration-table | PD-main xnu-loader/src/devtree.c:1182
+E6DT PROP /efi/configuration-table guid data boot-time | PD-main xnu-loader/src/devtree.c:1212
+E6DT NODE /options | Apple: xnu-6153.141.1/iokit/Kernel/IOPlatformExpert.cpp:1062
 E6DT NODE /ACPI | Apple: IOACPIFamily-main/ACPIPlatformExpert.cpp:288
 E6DT PROP /ACPI RSDP data 8 | Apple: IOACPIFamily-main/ACPIPlatformExpert.cpp:294

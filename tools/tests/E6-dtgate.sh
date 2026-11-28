@@ -68,7 +68,9 @@ while IFS= read -r row; do
     case "$want" in
         *' data optional') OPTIONAL=$((OPTIONAL + 1)); continue ;;
         *' data boot-time')
-            if grep -aq 'E6-DRIVER count=[1-9][0-9]*' "$S"; then
+            marker='E6-DRIVER count=[1-9][0-9]*'
+            case "$want" in *guid*) marker='E6-CFG count=[1-9][0-9]*' ;; esac
+            if grep -aq "$marker" "$S"; then
                 BOOTTIME=$((BOOTTIME + 1))
             else
                 MISSING=$((MISSING + 1))

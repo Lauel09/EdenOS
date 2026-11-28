@@ -22,5 +22,7 @@ PROP /efi/runtime-services table
 NODE /efi/kernel-compatibility
 PROP /efi/kernel-compatibility x86_64
 NODE /efi/configuration-table
+PROP /efi/configuration-table guid
+NODE /options
 NODE /ACPI
 PROP /ACPI RSDP

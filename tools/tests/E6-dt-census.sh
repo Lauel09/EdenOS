@@ -52,6 +52,8 @@ ROWS='/|-|node|-|Apple: xnu-6153.141.1/iokit/Kernel/IODeviceTreeSupport.cpp:194|
 /efi/kernel-compatibility|-|node|-|PD-main xnu-loader/src/devtree.c:1243|kernel-compatibility
 /efi/kernel-compatibility|x86_64|data|4|PD-main xnu-loader/src/devtree.c:1245|x86_64
 /efi/configuration-table|-|node|-|PD-main xnu-loader/src/devtree.c:1182|configuration-table
+/efi/configuration-table|guid|data|boot-time|PD-main xnu-loader/src/devtree.c:1212|guid
+/options|-|node|-|Apple: xnu-6153.141.1/iokit/Kernel/IOPlatformExpert.cpp:1062|/options
 /ACPI|-|node|-|Apple: IOACPIFamily-main/ACPIPlatformExpert.cpp:288|/ACPI
 /ACPI|RSDP|data|8|Apple: IOACPIFamily-main/ACPIPlatformExpert.cpp:294|RSDP'
 
