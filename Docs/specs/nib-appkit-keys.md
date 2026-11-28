@@ -680,6 +680,38 @@ Other public setters swept (`alphaValue`, `identifier`, `frameOrigin`,
 `postsFrameChangedNotifications`, `postsBoundsChangedNotifications`,
 `allowsVibrancy`) left `NSvFlags` at 256 (P9).
 
+## 10. s12 (E0) leg 2 — wider cell/image setter sweep (negative results)
+
+Clean-room note: this section records additional sources tried for the two
+baseline-bit items that remain `INFO_NEEDED` in §6. Evidence: **P10** = host
+probes `re/probes/E0-flags3.m`, `E0-cellimg.m`, `E0-cellimg3.m` (raw output
+`re/E0-flags3.host.txt`, `re/E0-cellimg.host.txt`, `re/E0-cellimg3.host.txt`
+and controlled archives, outside the repository) applying one public setter
+per fresh `NSTextFieldCell` / `NSButtonCell` / `NSImage` and reading the
+flag word from `$objects`. No disassembly or private API.
+
+New correlations from the sweep (P10), all on `NSCellFlags` from a
+0x04000000 baseline:
+- `setHighlighted:YES` → 0x44000000 (bit 30); `setState:On/Mixed` →
+  0x84000000 (bit 31); `setSelectable:YES` → 0x04200001 (bit 21 plus bit 0);
+  `setScrollable:YES` → 0x04100400; `setSendsActionOnEndEditing:YES` →
+  0x04000000 with `NSCellFlags2` bit 22; `setFocusRingType:None` →
+  `NSCellFlags2` bit 15; `setControlSize:Small` → `NSCellFlags2` bit 17;
+  `setAllowsMixedState:YES` → `NSCellFlags2` bit 24.
+- `-[NSTextFieldCell setImage:]` (plain or symbol image) → 0x08000000, i.e.
+  bit 26 clear and bit 27 set. `NSButtonCell` with an image kept 0x04000000
+  for every `NSCellImagePosition` value. No setter was found that gives a
+  semantic name to baseline bit 26, so it stays `INFO_NEEDED` (sources now
+  additionally tried: 21 more public cell setters and both cell classes).
+
+For `NSImageFlags`, the construction paths and setters swept (`initWithSize:`,
+`imageNamed:`, system-symbol image, `setFlipped:`, `setSize:`,
+`setMatchesOnlyOnBestFittingAxis:`, `setAccessibilityDescription:`) left bits
+22, 23 and 29 at their baseline values; `setFlipped:YES` added only bit 19,
+and `imageNamed:@"NSApplicationIcon"` added bits 27 and 31. These three
+baseline bits stay `INFO_NEEDED` (sources now additionally tried: four
+construction paths and five more public setters). No meaning was guessed.
+
 ---
 
 Independent interoperability research. Not affiliated with or endorsed by Apple. macOS is a trademark of Apple Inc. Host: macOS 26.0 (25A354), Apple Silicon arm64. Method: black-box file and public-API probe observation. License: CC BY-SA 4.0.
