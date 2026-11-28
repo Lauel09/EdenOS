@@ -494,6 +494,35 @@ In all 53 maps, every identifier is equal to its nib-name value; no remapped ide
 - Writer rule for the `LNE` trailer, behavioural difference between coderVersion 9 and 10, and the tag-to-OS-release mapping (§4).
 - `.storyboardc` load-time requirements and `-view-` nib selection (§5).
 
+## 7. s12 (E0) addition — `NSColorSpace` coder values from public constructors
+
+Clean-room note: this section settles the `NSColorSpace` value-4 item in the
+§6 index. A host Objective-C program constructs `NSColor` objects with public
+AppKit APIs, archives each with `NSKeyedArchiver`, and reads the resulting
+`NSColorSpace` integer from the `$objects` array. No disassembly or private
+API was used. Probe `re/probes/E0-color.m`, raw output
+`re/E0-color.host.txt` and `re/E0-color-values.txt` are outside the
+repository. Evidence: **P7** = host public-API probe.
+
+[P7] Controlled constructor → archived `NSColorSpace` value:
+
+| Constructor | Value | Evidence |
+|---|---:|---|
+| `colorWithCalibratedRed:green:blue:alpha:`, `colorWithSRGBRed:…`, `colorWithCalibratedHue:…` | 1 | P7 |
+| `colorWithDeviceRed:…`, `colorWithDeviceHue:…` | 2 | P7 |
+| `colorWithCalibratedWhite:alpha:`, `colorWithGenericGamma22White:alpha:`, `colorWithWhite:alpha:`, `blackColor`, `whiteColor`, `clearColor` | 3 | P7 |
+| `colorWithDeviceWhite:alpha:` | **4** | P7 |
+| `colorWithDeviceCyan:magenta:yellow:black:alpha:` | **5** | P7 |
+| `controlTextColor`, `labelColor`, `secondaryLabelColor`, `placeholderTextColor`, `separatorColor`, `selectedTextBackgroundColor`, `controlBackgroundColor`, `windowBackgroundColor`, `controlAccentColor`, `systemBlueColor`, `colorWithCatalogName:@"System" colorName:` | 6 (sometimes with a second value 1 or 3 in a dynamic/colour hierarchy) | P7 |
+| `colorWithPatternImage:` | 10 (with a nested 3) | P7 |
+
+**Settled:** the previously unmapped host value 4 is produced by the device
+white/gray constructor, and value 5 by the device CMYK constructor; value 6 is
+the dynamic/catalog system-colour family and value 10 the pattern colour
+family. These are constructor-to-coder-value observations, not a claim that
+the SDK `NSColorSpaceModel` enum uses the same numbers (§3.7 already notes it
+does not). Remaining bits and enumerations in the §6 index are unchanged.
+
 ---
 
 Independent interoperability research. Not affiliated with or endorsed by Apple. macOS is a trademark of Apple Inc. Host: macOS 26.0 (25A354), Apple Silicon arm64. Method: black-box file and public-API probe observation. License: CC BY-SA 4.0.
