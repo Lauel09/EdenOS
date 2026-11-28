@@ -76,7 +76,7 @@ sh "$ROOT/tools/tests/D6-runboot.sh" "$NAME" \
     --checkpoint e5gpe --checkpoint-after "E5GPESHELL" \
     --boot-args "-s e5gpe=1" --fast --no-build \
     --serial-input "$ROOT/tools/tests/E5-gpe-serial.txt" \
-    --stop-on "E5GPE delivered fixed=2" \
+    --stop-on "E5GPE cleared fixed=2" \
     --secs "${E5_SECS:-300}" --out "$OUT" > "$OUT-run.log" 2>&1 || true
 : > "$OUT-done"
 wait "$injector" || true
