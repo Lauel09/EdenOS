@@ -33,3 +33,11 @@ requires zero differing pixels with per-channel delta <=8 (the +2 blue comes
 from the host display-profile conversion). Tolerance is not used to hide any
 content-colour or geometry mismatch: those would fail the interior check.
 Known fidelity gap for a follow-up: clip window corners to Apple's radius.
+
+Determinism: a fresh `sh tools/tests/E9-milestone-gate.sh 8` repeated the same
+stats and the same guest/host digests (out/E9-milestone-8.log). The earlier
+D5 strict suite (`sh tools/tests/D5-hostbin/run.sh 9`) reports
+`PASS d5_appkit 3/3 lines` but its own pixel check FAILs because it keys the
+screendump on `D5P:appkit:quit`, which races window teardown; E9's gate keys
+on the post-draw `E9-FLUSH` marker instead. D5-hostbin/run.sh is not in E9's
+ownership: cross-lane request for its owner to change that marker.
