@@ -22,7 +22,9 @@ mkdir -p "$TMP"
 {
   printf '/usr/local/bin/E4-ioreg'
   for c in $CLASSES; do printf ' class %s' "$c"; done
-  printf '\necho "E4-SURVEY-$((6*7))"\n'
+  printf '\n'
+  for c in IOPlatformDevice IOPCIDevice IOMedia IOFramebuffer; do printf '/usr/local/bin/E4-names %s\n' "$c"; done
+  printf 'echo "E4-SURVEY-$((6*7))"\n'
 } > "$INPUT"
 
 SLOT=

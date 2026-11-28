@@ -73,3 +73,24 @@ IOPCIBridge, IOPCIDevice, IOMedia, IOStorage, IOFramebuffer, IONetworkStack.
 NO: IOBSD (a resource, not a service), IOCDMedia, IODVDMedia, IOBDMedia,
 IOUSBInterface, IOFireWireNub, IOHIDInterface, IOSMBusController,
 AppleSMBIOS, IOEthernetController, IOSerialStreamSync.
+
+Registry names (`E4-survey` with `tools/tests/E4-names.c`, public
+`IORegistryEntryGetName`):
+- IOPlatformDevice: chosen, efi, io-apic@0, pci, rtc, nvram, ps2controller
+- IOPCIDevice: pci8086,29c0; pci8086,2918; pci8086,2922; display; ethernet;
+  pci1af4,1005; pci8086,2930
+- IOMedia: "ATA QEMU HARDDISK Media", "Untitled 1"
+- IOFramebuffer: IOGOPFramebuffer
+No Apple OSS kext at a 10.15-era tag has a personality matching these names
+(AppleSamplePCI wants ATY*/NVDA*, AppleSMBIOS wants "bios", AppleRAID wants
+Content Hint=Apple_RAID). This is why IONetworkingFamily (IOResources/IOBSD)
+is the only unmodified kext that starts in this guest today.
+
+## Regression floor (leg 1)
+`tools/tests/Y4-regfloor.sh`: drawshot PASS (out/Y4-drawshot), wsdrawshot PASS
+(out/Y4-wsdrawshot), multi-user login PASS (out/Y4-mulogin). Its phase gate
+failed the unloaded baseline by 2 s (KERNEL-ROOT 30s vs 28s ceiling;
+LOGIN-PROMPT 36s vs 34s) with host loadavg 23.40; re-running
+`B4-phase-gate.sh out/Y4-mulogin` with `B4_PHASE_LOAD_BASELINE=1` PASS 2/2
+(30s<=39s, 36s<=48s). Timing flake under load, not caused by E4 (no runtime
+code changed).
