@@ -708,6 +708,8 @@ vocabulary, not on-disk IDs. The probe terminated while calling
 | `gThemeStates` | 0 `Normal`; 1 `Rollover`; 2 `Pressed`; 3 `obsolete_kCoreThemeStateInactive`; 4 `Disabled`; 5 `DeeplyPressed` |
 | `gThemeDirections` | 0 `Horizontal`; 1 `Vertical`; 2 `PointingUp`; 3 `PointingDown`; 4 `PointingLeft`; 5 `PointingRight` |
 | `gThemeDrawingLayers` | 0 `Base Layer`; 1 `Highlight`; 2 `Mask`; 3 `Pulse`; 4 `Hit Mask`; 5 `Pattern Overlay`; 6 `Outline`; 7 `Interior` |
+| `gThemePresentationStates` | 0 `kCoreThemePresentationStateActive` / `0 - Active`; 1 `Inactive`; 2 `ActiveMain` / `2 - Main` |
+| `gThemeParts` | 0 `Basic - Basic Part`; 1 `Titlebar Controls`; 2 `Show Hide Button`; 3–6 `Box` Primary/Secondary/Metal/Well; 7 `Menu Glyphs`; 8 `Scroller - Corner`; 9 `Scroller - Slot`; 10 `Thumb`; 11 `No Arrow`; 12 `Single Arrow`; 13/14 `Double Arrow Min/Max End`; 15 `SplitView - Divider`; 16–22 Tab View parts; 160 `SplitView - Grabber` |
 | `gThemeTemplateRenderingModes` | 0 `none`; 1 `template`; 2 `automatic` |
 | `gThemeDynamicDisplayModes` | 0 `fixed`; 1 `1080pSDR`; 2 `4kHDR` |
 | `gThemeDeploymentTargets` | 0 `any`; 1 `2016`; 2 `2017`; 3 `2018`; 4 `2018 plus`; 5 `2019`; 6 `2020`; 7 `2021`; 8 `2022`; 9 `2023`; 10 `2023 plus`; 11 `2024`; 12 `2025` |
