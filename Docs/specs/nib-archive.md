@@ -487,3 +487,31 @@ with the newer `UINib*` schema and SDK 27.0 builds; it is not a general
 and the emission rule on other OS releases (sources tried: §1.7 correlation,
 this SDK correlation and host decode). `LNE` is not expanded here: no source
 used gives the expansion.
+
+### 6.5 Decoder probes that mutate the trailer and coderVersion bytes
+
+Clean-room note: the host probe `re/probes/E0-nibbytes.m` copies a host nib,
+changes one byte field, and asks Apple's `UINibDecoder` only for
+`containsValueForKey:` and `decodeIntForKey:` (no object materialization, which
+needs UIKit classes absent on this host). Full output is in
+`re/E0-nibbytes.host.txt`; raw material stays outside the repository. Evidence:
+**P6** = host decoder observation.
+
+- [P6] LNE archive `WACheckmarkTableViewCell.nib` (4,475 bytes, suffix
+  `4c 4e 45 00`, coderVersion 10): the unmodified copy and three mutated copies
+  (first trailer byte XOR 1, suffix removed, all four suffix bytes zeroed) all
+  answered `has=1` for `UINibTopLevelObjectsKey`, `UINibObjectsKey`,
+  `UINibConnectionsKey` and `IBUINibLNEVersionKey`, with `int=1` for the last;
+  `UINibEncoderEmptyKey` answered `has=0` in all four. **Settled:** the four
+  trailing bytes are not consulted by `UINibDecoder`'s key access on this host;
+  their meaning is still `INFO_NEEDED` (sources tried: byte corruption,
+  truncation and zeroing plus `UINibDecoder` key queries).
+- [P6] Version-9 archive `SUStatus.nib/keyedobjects-101300.nib` (10,682 bytes,
+  coderVersion 9) and the same copy with the coderVersion byte changed to 10
+  gave identical answers: `IB.objectdata has=1`, and `NSRoot`, `NSObjectsKeys`,
+  `NSInlinedValue`, `UINibEncoderEmptyKey` all `has=0`. A version-10 archive
+  (24,137 bytes) and the same copy patched to coderVersion 9 likewise gave
+  identical answers. **Settled:** no difference in `UINibDecoder` key access was
+  observed from changing the coderVersion field between 9 and 10; any other
+  behavioural difference is still `INFO_NEEDED` (sources tried: both patch
+  directions and host decode).
