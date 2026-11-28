@@ -483,7 +483,7 @@ Observed `NSWTFlags` values span −1610612736 to 1618481152 across 27 distinct 
 
 `NSColor`'s `NSColorSpace` key takes 1, 3, 4 and 6 in the corpus (H). Public-API probes gave 1 for calibrated, sRGB and Display P3 colours, 2 for device colours, 3 for catalog black/white and 6 for `controlAccentColor` and `controlTextColor` (P); value 4 was not reproduced. These values do not match the SDK `NSColorSpaceModel` enum (SDK: `NSColorSpace.h`). INFO_NEEDED: meaning of value 4 and of the `NSColorSpace` encoding (sources tried: host nib byte observation, public colour constructors, SDK `NSColorSpace.h`).
 
-Observed but unmapped integer enumerations: `NSWindowTitleVisibility` 1; `NSWindowTabbingMode` 2; `NSWindowToolbarStyle` 1, 2, 3; `NSWindowAnimationBehavior` 2, 3, 4, 5; `NSTitlebarSeparatorStyle` 1; `NSTextFieldAlignmentRectInsetsVersion` 2; `NSTextFieldLineBreakStrategyVersion` 2; `NSLineBreakStrategy` 65535; `NSControlSize2` 0, 1, 2, 3; `NSControlSendActionMask` 4 and 65540; `NSControlWritingDirection` −1; `NSMnemonicLoc` 2147483647; `NSAuxButtonType` −1, 2, 3, 4, 5, 7 (H). INFO_NEEDED: the enumeration meanings of these keys (sources tried: host nib byte observation and the public setters listed in section 3; no SDK header declares these coder keys).
+Observed but unmapped integer enumerations: `NSWindowTitleVisibility` 1; `NSWindowTabbingMode` 2; `NSWindowToolbarStyle` 1, 2, 3; `NSWindowAnimationBehavior` 2, 3, 4, 5; `NSTitlebarSeparatorStyle` 1; `NSTextFieldAlignmentRectInsetsVersion` 2; `NSTextFieldLineBreakStrategyVersion` 2; `NSLineBreakStrategy` 65535; `NSControlSize2` 0, 1, 2, 3; `NSControlSendActionMask` 4 and 65540; `NSControlWritingDirection` −1; `NSMnemonicLoc` 2147483647; `NSAuxButtonType` −1, 2, 3, 4, 5, 7 (H). **Settled in §8 (s12 E0) except `NSMnemonicLoc`.** The identifiers are nib coder keys, not SDK property names; §8 maps their values to SDK-declared enum constants using the SDK headers and public setters.
 
 ## 4. Gaps in `nib-archive.md` settled by this corpus
 
@@ -516,7 +516,7 @@ In all 53 maps, every identifier is equal to its nib-name value; no remapped ide
 - Baseline bit 26 and further high bits of `NSCellFlags`; unassigned `NSCellFlags2` bits (§3.2).
 - `NSButtonFlags2` bit 7 and remaining unassigned button-cell bits (§3.3).
 - Semantics of `NSfFlags` bits (§3.4).
-- `NSWTFlags`, `NSImageFlags` and the unmapped enumerations in §3.7, including `NSColorSpace` value 4.
+- `NSWTFlags`, `NSImageFlags` and `NSMnemonicLoc` in §3.7 (the other §3.7 enumerations and `NSColorSpace` values are settled in §7/§8).
 - Writer rule for the `LNE` trailer, behavioural difference between coderVersion 9 and 10, and the tag-to-OS-release mapping (§4).
 - `.storyboardc` load-time requirements and `-view-` nib selection (§5).
 
@@ -600,6 +600,55 @@ adds bit 26 (0x24c00000); `setScalesWhenResized:YES` adds bit 27
 change the word. This settles the two values left open in §3.7/§6; baseline
 bits 22, 23 and 29 remain `INFO_NEEDED` (sources tried: public image setters,
 host nib bytes and SDK `NSImage.h`).
+
+## 8. s12 (E0) leg 2 — the §3.7 enumeration values
+
+Clean-room note: this section settles the `INFO_NEEDED` enumeration item in the
+§6 index. Evidence: **SDK** = a value read from the installed SDK header (all
+five SDKs were checked where a symbol might be versioned; the values agree);
+**P8** = host probes `re/probes/E0-enums.m`, `E0-enums2.m` and `E0-enums3.m`
+(raw output `re/E0-enums.host.txt`, `re/E0-enums-archive.txt`,
+`re/E0-enums2.host.txt`, `re/E0-enums2-detail.txt`, `re/E0-enums3.host.txt`,
+outside the repository) that print SDK enum constants, read public getters,
+and archive objects made with public setters, then read coder keys from the
+`$objects` array; **H** = the §3.7 host-nib byte corpus. No disassembly or
+private API was used.
+
+### 8.1 Window-only keys (value identity with SDK enums)
+
+`NSWindow` cannot be archived with `NSKeyedArchiver` (code 4866; §7.3), so
+these are established by the P8 getter probe plus the SDK header. Setters were
+read back through public getters; the archived-nib values in column 2 equal
+the SDK raw constants.
+
+| Coder key / values seen in nibs (H) | SDK constant (SDK) | Evidence |
+|---|---|---|
+| `NSWindowTitleVisibility` 1 | `NSWindowTitleHidden` = 1 (`NSWindow.h:229-232`) | SDK, P8 getter |
+| `NSWindowTabbingMode` 2 | `NSWindowTabbingModeDisallowed` = 2 (`NSWindow.h:266-270`) | SDK, P8 getter |
+| `NSWindowToolbarStyle` 1 / 2 / 3 | `NSWindowToolbarStyleExpanded` / `Preference` / `Unified` = 1 / 2 / 3 (`NSWindow.h:243-249`) | SDK, P8 getter |
+| `NSWindowAnimationBehavior` 2 / 3 / 4 / 5 | `NSWindowAnimationBehaviorNone` / `DocumentWindow` / `UtilityWindow` / `AlertPanel` = 2 / 3 / 4 / 5 (`NSWindow.h:161-168`) | SDK, P8 getter |
+| `NSTitlebarSeparatorStyle` 1 | `NSTitlebarSeparatorStyleNone` = 1 (`NSWindow.h:272-277`) | SDK, P8 getter |
+
+The getter probe read 0 for every default and, after the corresponding public
+setter, 1 / 2 / 3 / 5 respectively (P8). These are value identities between a
+nib coder key and the SDK enum; the nib key names themselves are not SDK API.
+
+### 8.2 Keys written by public setters
+
+| Coder key / value | Correlation established | Evidence |
+|---|---|---|
+| `NSControlWritingDirection` −1 / 0 / 1 | `-[NSControl setBaseWritingDirection:]` with `NSWritingDirectionNatural` / `LeftToRight` / `RightToLeft` writes −1 / 0 / 1; SDK `NSText.h:20-24` declares the same constants | SDK, P8 |
+| `NSLineBreakStrategy` 1 / 2 / 65535 | `-[NSTextField setLineBreakStrategy:]` with `NSLineBreakStrategyPushOut` / `HangulWordPriority` / `Standard` writes 1 / 2 / 65535 (`NSParagraphStyle.h:37-47`); the value 0 (`None`) is omitted from the archive | SDK, P8 |
+| `NSControlSize2` 3 | `-[NSButton setControlSize:NSControlSizeLarge]` writes `NSControlSize2` = 3 and `NSControlSizeExtraLarge` = false (`NSCell.h:90-96`); values 0/1/2 were written to the legacy `NSControlSize` key instead, so their identity with `Regular`/`Small`/`Mini` rests on the value match with the SDK enum only | SDK, P8 |
+| `NSControlSendActionMask` 4 / 65540 | `-[NSControl sendActionOn:]` writes the accepted event bits: 4 (`NSEventMaskLeftMouseUp`) and 65540 = 4 + 65536 (`NSEventMaskPeriodic`, `NSEventTypePeriodic` = 16, `NSEvent.h`). Bits for other mouse, key and drag events were dropped by the setter | SDK, P8 |
+| `NSAuxButtonType` −1 / 0…8 | `-[NSButton setButtonType:]` writes `NSButtonType` verbatim: 0 `MomentaryLight`, 1 `PushOnPushOff`, 2 `Toggle`, 3 `Switch`, 4 `Radio`, 5 `MomentaryChange`, 6 `OnOff`, 7 `MomentaryPushIn`, 8 `Accelerator` (`NSButtonCell.h:16-25`); −1 is the value when no button type was set | SDK, P8 |
+| `NSTextFieldAlignmentRectInsetsVersion` 2 | Every archived `NSTextField` on this host writes 2, with or without any inset setter; it is the host encoder's default version value | P8 |
+| `NSTextFieldLineBreakStrategyVersion` 2 | Written only when a non-`None` `lineBreakStrategy` is set (1, 2 or 65535); absent for strategy 0. The value 2 is the version that accompanies the newer strategy key | P8 |
+
+`NSMnemonicLoc` 2147483647 stays `INFO_NEEDED`: the public but deprecated
+`-[NSButton setTitleWithMnemonic:]` (which the SDK says only strips the
+ampersand, `NSButton.h:185-186`) did not write the key into a controlled
+archive (P8). No meaning is inferred for the sentinel value.
 
 ---
 
