@@ -9,7 +9,16 @@
 #include <corecrypto/ccaes.h>
 #include <stdint.h>
 #include <string.h>
-#include "aes128.h"
+
+/* Legacy AES128_* context contract (11 round keys of 16 bytes for AES-128).
+ * Declared locally so the old unknown-origin aes128.h can be deleted. */
+struct _pdcmode_aes128_ctx { uint8_t RoundKey[176]; };
+struct pdccbc_iv { uint8_t b[16]; };
+void AES128_set_key(struct _pdcmode_aes128_ctx *ctx, const void *key);
+void AES128_ECB_encrypt(const struct _pdcmode_aes128_ctx *ctx, unsigned long nb, const void *in, void *out);
+void AES128_ECB_decrypt(const struct _pdcmode_aes128_ctx *ctx, unsigned long nb, const void *in, void *out);
+void AES128_CBC_encrypt(const struct _pdcmode_aes128_ctx *ctx, struct pdccbc_iv *iv, unsigned long nb, const void *in, void *out);
+void AES128_CBC_decrypt(const struct _pdcmode_aes128_ctx *ctx, struct pdccbc_iv *iv, unsigned long nb, const void *in, void *out);
 
 static const uint8_t sbox[256] = {
 0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
