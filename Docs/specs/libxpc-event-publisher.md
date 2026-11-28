@@ -83,7 +83,7 @@ error-code mapping was established.
 - `INFO_NEEDED: block signatures (argument count and widths) for the three handler setters (sources tried: SDK headers, tbd, in-tree Apple OSS, REA of the setter and internal block-invoke functions — the latter take only the block pointer; host probes with 0/1/2/3-parameter blocks were not invoked before fire blocked).`
 - `INFO_NEEDED: meanings and valid values of arguments 3–5 of set_event and of the six arguments of create_subscription (sources tried: SDK headers, tbd, Apple OSS, host probes — 0/1 values trapped or left the out buffer unchanged).`
 - `INFO_NEEDED: argument count for fire, fire_noboost, fire_with_reply and fire_with_reply_sync (sources tried: REA rendered zero parameters, host fire calls with a non-activated publisher trap and with an activated publisher block; no clean call completed). §6 (s12 E0 leg 2) adds REA register-use observations that narrow these counts.`
-- `INFO_NEEDED: success/failure return values of create/activate for invalid inputs (sources tried: host probes with valid inputs only; no failure shape was found that returned cleanly).`
+- `INFO_NEEDED: success/failure return values of create/activate for invalid inputs (sources tried: host probes with valid inputs only; no failure shape was found that returned cleanly). §7 (s12 E0 leg 2) narrows this: NULL pointers trap, an empty name succeeds.`
 
 ## 5. REA notes
 
@@ -114,3 +114,24 @@ These are register-use observations, not a claim about the semantic names or
 types of the arguments. Host calls still could not complete cleanly (§3), so
 the meanings and exact argument counts stay `INFO_NEEDED`. No other libxpc
 fact changed.
+
+## 7. s12 (E0) leg 2 — create/activate with invalid inputs
+
+Clean-room note: **P2** = host probe `re/probes/E0-xpc1.m`, output
+`re/E0-xpc1.host.txt` (outside the repository), one case per fresh process,
+calling the exported `xpc_event_publisher_create` and `activate` through
+`dlsym`. No disassembly or private API.
+
+| Inputs to `create` | Outcome (P2) |
+|---|---|
+| `name = NULL`, valid serial queue | process terminated (SIGSEGV, exit 139) |
+| `name = ""`, valid serial queue | non-NULL publisher; `activate` returned normally |
+| `name = "com.ravyn.e0.test"`, `queue = NULL` | SIGSEGV (exit 139) |
+| invalid (non-NULL, unmapped) name pointer, valid queue | SIGSEGV (exit 139) |
+| valid name and valid serial queue | non-NULL publisher; `activate` returned normally |
+
+**Settled as observed:** an empty name is accepted and does not prevent
+activation; NULL or unmapped pointers in the two argument positions trap
+instead of returning an error value. No non-NULL failure return was observed,
+so a defined error-code mapping stays `INFO_NEEDED` (sources now additionally
+tried: four invalid-input cases in fresh processes).
