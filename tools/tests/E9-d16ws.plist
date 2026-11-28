@@ -11,6 +11,11 @@
 		<string>-v</string>
 		<string>-v</string>
 	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>RV_E9_TRACE</key>
+		<string>1</string>
+	</dict>
 	<key>MachServices</key>
 	<dict>
 		<key>com.ravynos.WindowServer</key>

@@ -24,6 +24,7 @@
 
 #include <fcntl.h>
 #include <errno.h>
+#include <stdlib.h>
 #include <unistd.h>
 #include <sys/param.h>
 #include <sys/types.h>
@@ -1848,6 +1849,10 @@ const float WSWindowEdgePad = 2;
         _flushNeeded=YES;
     else {
         _flushNeeded=NO;
+
+        /* E9 stage trace: opt-in only, so ordinary AppKit runs stay quiet. */
+        if(getenv("RV_E9_TRACE") != NULL)
+            NSLog(@"E9-FLUSH window=%d", _number);
 
         if(!([self isOpaque] && [_contentView isKindOfClass:[NSOpenGLView class]] && [_contentView isOpaque])) {
             O2ContextFlush(_context);
