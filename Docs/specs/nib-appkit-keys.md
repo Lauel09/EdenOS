@@ -414,7 +414,7 @@ INFO_NEEDED: meaning of the baseline bit 8 (value 256), which is present with no
 | Word | Bit | Observed change | Evidence |
 |---|---:|---|---|
 | NSCellFlags | 31 | set for `NSControlStateValueOn` and `NSControlStateValueMixed` (0x04000000 → 0x84000000) | P |
-| NSCellFlags | 29 | cleared when `enabled` is NO (0x04000000 → 0x24000000) | P |
+| NSCellFlags | 29 | **set** when `enabled` is NO (0x04000000 → 0x24000000); s12 re-probe corrected the earlier "cleared" wording | P |
 | NSCellFlags | 23 | set for `bordered` YES on NSTextFieldCell (0x04000000 → 0x04800000) | P |
 | NSCellFlags | 22 | set for `bezeled` YES on NSTextFieldCell (0x04000000 → 0x04400000) | P |
 | NSCellFlags | 6 | set for `NSLineBreakByTruncatingTail` on NSButtonCell (0x04000000 → 0x04000040) | P |
@@ -423,6 +423,16 @@ INFO_NEEDED: meaning of the baseline bit 8 (value 256), which is present with no
 | NSCellFlags2 | 11 | set for `NSLineBreakByTruncatingTail` (0x08000000 → 0x08000800) | P |
 
 On this host the SDK's `TARGET_ABI_USES_IOS_VALUES` branch is in effect: a compiled probe printed `NSTextAlignmentLeft=0`, `Center=1`, `Right=2`, `Justified=3`, `Natural=4` (P, SDK: `NSText.h`). Default `NSCellFlags2` differs by class: 0x08000000 for NSButtonCell (alignment centre) and 0 for NSTextFieldCell (alignment left) (P). INFO_NEEDED: meaning of baseline `NSCellFlags` bit 26 and of the further high bits seen in host values (sources tried: public cell setters and host nib byte observation).
+
+s12 (E0) re-probe over 15 additional public `NSTextFieldCell` setters
+(`re/probes/E0-cell.m`, output `re/E0-cell.host.txt` / `re/E0-cell-flags.txt`)
+confirmed the bit-29 direction above and added: `setEditable:YES` → bits
+21, 26, 28 (0x14200000); `setWraps:NO` → bit 6 (0x04000040);
+`setUsesSingleLineMode:YES` → `NSCellFlags2` bit 6 (64);
+`setTruncatesLastVisibleLine:YES` → `NSCellFlags2` bit 8 (256);
+`setAllowsEditingTextAttributes:YES` → `NSCellFlags2` bit 30 (0x40000000).
+No setter probed clears baseline bit 26, so its meaning remains
+`INFO_NEEDED`; no name was invented.
 
 ### 3.3 `NSButtonFlags` and `NSButtonFlags2` (NSButtonCell)
 
