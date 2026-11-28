@@ -12,10 +12,18 @@ COORD=/Users/ariya/Documents/ravyn-os-test/coord
 mode=${1:?host|guest}
 mkdir -p "$OUT"
 
-if [ "$mode" = host ]; then
+if [ "$mode" = host ] || [ "$mode" = hostdigests ]; then
     bash "$HERE/E7-kat-build.sh" kpi "$OUT/E7-kat-kpi" || { echo "E7-kat: FAIL build"; exit 1; }
-    "$OUT/E7-kat-kpi" > "$OUT/guest.txt" 2>&1
+    if [ "$mode" = hostdigests ]; then
+        E7_DIGESTS_ONLY=1 "$OUT/E7-kat-kpi" > "$OUT/guest.txt" 2>&1
+    else
+        "$OUT/E7-kat-kpi" > "$OUT/guest.txt" 2>&1
+    fi
     rc=$?
+    if [ "$mode" = hostdigests ]; then
+        grep -aE '^E7(KAT|FUZZ) (md5|sha)|^E7KAT-DONE' "$GOLDEN" > "$OUT/golden.check.txt"
+        GOLDEN=$OUT/golden.check.txt
+    fi
 else
     BUILD=$ROOT/../build
     TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin

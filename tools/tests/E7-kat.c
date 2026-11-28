@@ -157,6 +157,8 @@ int main(void)
 {
     unsigned char out[300], buf[4200];
     char tag[80];
+    /* E7_DIGESTS_ONLY lets a gate isolate the digest replacement from AES. */
+    int digests_only = (getenv("E7_DIGESTS_ONLY") != NULL);
 
     /* KAT: digests */
     for (size_t v = 0; v < sizeof(kats) / sizeof(kats[0]); v++) {
@@ -169,6 +171,7 @@ int main(void)
     }
 
     /* KAT: AES FIPS-197 / SP 800-38A vectors */
+    if (!digests_only) {
     static const unsigned char k128[16] = {0x00,0x01,0x02,0x03,0x04,0x05,0x06,0x07,
         0x08,0x09,0x0a,0x0b,0x0c,0x0d,0x0e,0x0f};
     static const unsigned char pt[16] = {0x00,0x11,0x22,0x33,0x44,0x55,0x66,0x77,
@@ -184,6 +187,7 @@ int main(void)
     hexout("E7KAT aes128-cbc-enc/sp80038a", out, 16);
     aes_cbc(AES_CBC_D, k128, 16, iv, out, buf, 1);
     hexout("E7KAT aes128-cbc-dec/sp80038a", buf, 16);
+    }
 
     /* Fuzz: 24 cases per digest, lengths 0..4096, random chunk boundaries */
     rng_state = 0x1a2b3c4d;
@@ -205,6 +209,7 @@ int main(void)
     }
 
     /* Fuzz: AES-128/256 ECB + CBC, 8 cases each, 1..16 blocks */
+    if (!digests_only)
     for (int klen = 16; klen <= 32; klen += 16) {
         for (int c = 0; c < 8; c++) {
             unsigned char key[32], ivb[16];
