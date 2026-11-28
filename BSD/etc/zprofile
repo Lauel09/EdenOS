@@ -1,7 +1,20 @@
-# System-wide zsh login settings.  Interactive niceties live in /etc/zshrc.
-typeset -U path
-path=($HOME/bin /usr/local/bin $path)
-export PATH
+# System-wide profile for interactive zsh(1) login shells.
+
+# Setup user specific overrides for this in ~/.zprofile. See zshbuiltins(1)
+# and zshoptions(1) for more details.
+
+# Apple /etc/zprofile (host Mac, 28 Nov 2026): LANG and the path_helper PATH.
+if [ -z "$LANG" ]; then
+	export LANG=C.UTF-8
+fi
+
+if [ -x /usr/libexec/path_helper ]; then
+	eval `/usr/libexec/path_helper -s`
+fi
+
+# Ravyn-specific additions (not part of Apple's login PATH contract): these
+# carry on the existing Y5 LaunchAgent and A5 per-user TMPDIR behaviour and
+# the interactive shell niceties.  None of them alter PATH.
 export GREP_COLORS='ms=01;36:mc=01;31:sl=:cx=:fn=38:ln=32:bn=32:se=36'
 export LSCOLORS='gxfxcxcxDxCxHeDeDgHg'
 bindkey -e
