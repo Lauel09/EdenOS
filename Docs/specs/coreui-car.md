@@ -700,7 +700,7 @@ vocabulary, not on-disk IDs. The probe terminated while calling
 
 | Global | Apple names observed (ID → name / short name) |
 |---|---|
-| `gThemeGraphicsFeatureSetClasses` | 0 `kCoreThemeFeatureSetOpenGLES2` / `GLES2,0`; 1 `kCoreThemeFeatureSetMetalGPUFamily1` / `APPLE1`; 2–10 `APPLE2`…`APPLE10` |
+| `gThemeGraphicsFeatureSetClasses` | 0 `kCoreThemeFeatureSetOpenGLES2` / `GLES2,0`; 1 `kCoreThemeFeatureSetMetalGPUFamily1` / `APPLE1`; 2–10 `APPLE2`, `APPLE3v1`, `APPLE3`, `APPLE4`, `APPLE5`, `APPLE6`, `APPLE7`, `APPLE8`, `APPLE9`; 11 `APPLE10` |
 | `gThemeGraphicsFeatureSetClasses_Legacy` | 0 `kCoreThemeFeatureSetOpenGLES2_Legacy` / `GLES2,0`; 1–7 `MTL1,2`…`MTL6,1` |
 | `gThemeMemoryPerformanceClasses` | 0 `kCoreThemeMemoryClassLow` / `512MB`; 1 `1GB`; 2 `2GB`; 3 `4GB`; 4 `3GB`; 6 `6GB`; 8 `8GB`; 12 `12GB`; 16 `16GB`; 15 `1.5GB` |
 | `gThemeIdioms` | 0 `kCoreThemeIdiomUniversal` / `universal`; 1 `phone`; 2 `pad`; 3 `tv`; 4 `car`; 5 `watch`; 6 `marketing`; 7 `mac`; 8 `vision` |
