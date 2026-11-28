@@ -172,6 +172,152 @@ static IOReturn e5WriteNative(IOACPIAddressSpaceID spaceID, UInt64 address,
     return kIOReturnUnsupported;
 }
 
+static bool e5CopyPhysical(IOPhysicalAddress addr, IOByteCount len, UInt8 *out)
+{
+    IOMemoryDescriptor *desc =
+        IOMemoryDescriptor::withPhysicalAddress(addr, len, kIODirectionIn);
+    if (!desc) return false;
+    IOMemoryMap *map = desc->map();
+    if (!map) {
+        desc->release();
+        return false;
+    }
+    memcpy(out, (const void *)(uintptr_t)map->getVirtualAddress(), (size_t)len);
+    map->release();
+    desc->release();
+    return true;
+}
+
+static bool e5ChecksumOK(const UInt8 *p, UInt8 len)
+{
+    UInt8 sum = 0;
+    for (UInt8 i = 0; i < len; ++i)
+        sum = (UInt8)(sum + p[i]);
+    return sum == 0;
+}
+
+/* SMBIOS entry points live at 16-byte boundaries in 0xf0000-0x100000 when
+ * not reachable through EFI (our loader hands the kernel a zeroed EFI system
+ * table).  Layouts from PureDarwin xnu-loader/src/devtree.c:161-179 and
+ * efi-emulation/src/firmware.c:471-489. */
+static bool e5FindSMBIOS(IOPhysicalAddress *outAddr, IOByteCount *outLen,
+                         UInt8 *outVersion)
+{
+    /* OVMF has no legacy 0xf0000 anchor (that region reads as 0xff); its
+     * SMBIOS tables live in firmware-memory pages around 0x7fb00000, the
+     * same region that holds the ACPI tables (FADT DSDT 0x7fb7a000). */
+    struct E5Window { IOPhysicalAddress base; IOByteCount size; };
+    static const E5Window windows[] = {
+        { 0x000f0000ULL, 0x00010000ULL },
+        { 0x7f000000ULL, 0x01000000ULL },
+    };
+    bool have2 = false;
+    for (unsigned w = 0; w < sizeof(windows)/sizeof(windows[0]); ++w) {
+        for (IOByteCount off = 0; off < windows[w].size; off += 0x10000) {
+            IOByteCount chunk = windows[w].size - off;
+            if (chunk > 0x10000) chunk = 0x10000;
+            UInt8 *window = (UInt8 *)IOMalloc(chunk);
+            if (!window) continue;
+            IOPhysicalAddress paddr = windows[w].base + off;
+            if (!e5CopyPhysical(paddr, chunk, window)) {
+                IOFree(window, chunk);
+                continue;
+            }
+            for (IOByteCount i = 0; i + 0x1f <= chunk; i += 16) {
+                const UInt8 *e = window + i;
+                if (!memcmp(e, "_SM3_", 5) && e[6] >= 0x18 &&
+                    e5ChecksumOK(e, e[6])) {
+                    UInt64 addr = 0;
+                    UInt32 len = 0;
+                    memcpy(&addr, e + 0x10, sizeof(addr));
+                    memcpy(&len, e + 0x0c, sizeof(len));
+                    if (addr && len) {
+                        *outAddr = (IOPhysicalAddress)addr;
+                        *outLen = len;
+                        *outVersion = 3;
+                        IOFree(window, chunk);
+                        return true;
+                    }
+                }
+                if (!memcmp(e, "_SM_", 4) && e[5] >= 0x1f &&
+                    e5ChecksumOK(e, e[5])) {
+                    UInt32 addr = 0;
+                    UInt16 len = 0;
+                    memcpy(&addr, e + 0x18, sizeof(addr));
+                    memcpy(&len, e + 0x16, sizeof(len));
+                    if (addr && len && !have2) {
+                        *outAddr = (IOPhysicalAddress)addr;
+                        *outLen = len;
+                        *outVersion = 2;
+                        have2 = true;
+                    }
+                }
+            }
+            IOFree(window, chunk);
+        }
+    }
+    return have2;
+}
+
+/* SMBIOS type 1 (System Information) holds the UUID at offset 0x08.  The
+ * all-zero and all-ones values mean "not settable".  SMBIOS >= 2.6 stores
+ * the first three fields little-endian; swap them back to network order as
+ * PureDarwin xnu-loader/src/devtree.c:197-212 does. */
+static bool e5FindSMBIOSUUID(IOPhysicalAddress addr, IOByteCount len,
+                             UInt8 uuid[16])
+{
+    if (!addr || !len || len > (1 << 20)) return false;
+    UInt8 *buf = (UInt8 *)IOMalloc(len);
+    if (!buf) return false;
+    if (!e5CopyPhysical(addr, len, buf)) {
+        IOFree(buf, len);
+        return false;
+    }
+    bool found = false;
+    UInt8 *p = buf;
+    UInt8 *end = buf + len;
+    while (p + 4 <= end) {
+        UInt8 type = p[0], hdr = p[1];
+        if (hdr < 4 || p + hdr > end) break;
+        if (type == 127) break;
+        if (type == 1 && hdr >= 0x18) {
+            bool all0 = true, all1 = true;
+            for (unsigned i = 0; i < 16; ++i) {
+                if (p[8 + i] != 0x00) all0 = false;
+                if (p[8 + i] != 0xff) all1 = false;
+            }
+            if (!all0 && !all1) {
+                uuid[0] = p[8+3]; uuid[1] = p[8+2];
+                uuid[2] = p[8+1]; uuid[3] = p[8+0];
+                uuid[4] = p[8+5]; uuid[5] = p[8+4];
+                uuid[6] = p[8+7]; uuid[7] = p[8+6];
+                for (unsigned i = 8; i < 16; ++i)
+                    uuid[i] = p[8+i];
+                found = true;
+                break;
+            }
+        }
+        p += hdr;
+        while (p + 1 < end && !(p[0] == 0 && p[1] == 0)) ++p;
+        p += 2;
+    }
+    IOFree(buf, len);
+    return found;
+}
+
+static void e5FormatUUID(const UInt8 u[16], char out[37])
+{
+    static const char hex[] = "0123456789abcdef";
+    unsigned j = 0;
+    for (unsigned i = 0; i < 16; ++i) {
+        if (i == 4 || i == 6 || i == 8 || i == 10)
+            out[j++] = '-';
+        out[j++] = hex[u[i] >> 4];
+        out[j++] = hex[u[i] & 0xf];
+    }
+    out[j] = 0;
+}
+
 } // anonymous namespace
 
 #pragma mark -
@@ -554,7 +700,53 @@ bool ACPIPlatformExpert::configure(IOService *provider) {
     }
 
     runAddressSpaceSelfTest();
+    publishPlatformUUID();
     return true;
+}
+
+/* Apple: xnu-10.15.6/iokit/Kernel/IOPlatformExpert.cpp:1410-1414 publishes
+ * kIOPlatformUUIDKey on the provider and as an IOResources entry so
+ * IOBSDGetPlatformUUID() (IOKitBSDInit.cpp:775-792) can find it.  Our loader
+ * zeroes the EFI system table, so the value comes from the SMBIOS type 1
+ * structure in firmware memory instead of /efi/platform "system-id". */
+void ACPIPlatformExpert::publishPlatformUUID(void)
+{
+    UInt32 trace = 0;
+    bool verbose = PE_parse_boot_argn("e5uuid", &trace, sizeof(trace)) && trace;
+    if (verbose) PE_Log("E5UUIDBEGIN");
+
+    IOPhysicalAddress tableAddr = 0;
+    IOByteCount tableLen = 0;
+    UInt8 version = 0;
+    if (!e5FindSMBIOS(&tableAddr, &tableLen, &version)) {
+        if (verbose) PE_Log("E5UUID smbios anchor not found");
+        return;
+    }
+    if (verbose)
+        PE_Log("E5UUID smbios v%d table=0x%llx len=%d",
+               version, tableAddr, (int)tableLen);
+
+    UInt8 uuid[16];
+    if (!e5FindSMBIOSUUID(tableAddr, tableLen, uuid)) {
+        if (verbose) PE_Log("E5UUID type1 UUID not found");
+        return;
+    }
+    char uuidStr[37];
+    e5FormatUUID(uuid, uuidStr);
+    if (verbose) PE_Log("E5UUID uuid=%s", uuidStr);
+
+    OSString *value = OSString::withCString(uuidStr);
+    if (!value) {
+        if (verbose) PE_Log("E5UUID OSString allocation failed");
+        return;
+    }
+    if (getProvider())
+        getProvider()->setProperty(kIOPlatformUUIDKey, value);
+    setProperty(kIOPlatformUUIDKey, value);
+    publishResource(kIOPlatformUUIDKey, value);
+    value->release();
+    if (verbose) PE_Log("E5UUID published provider=1 self=1 resource=1");
+    if (verbose) PE_Log("E5UUIDEND");
 }
 
 /* E5 gate path.  ACPI 6.x section 4.8.3: FADT PM_TMR_BLK is a GAS whose
