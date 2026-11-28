@@ -25,17 +25,22 @@ export CXX="$TOOLS/clang++"
 export LD="$TOOLS/ld64"
 export HOST_LD="$TOOLS/ld64"
 
-echo "E8: compiling NSJSONSerialization.o"
+echo "E8: compiling NSJSONSerialization.o and NSData/NSData.o"
 cd "$ROOT/Frameworks/Foundation"
-env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" NSJSONSerialization.o
+env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" \
+    NSJSONSerialization.o NSData/NSData.o
 
 OBJ="$ROOT/../build/Users/ariya/Documents/ravyn-os-test/ravynos/Frameworks/Foundation"
-cp -f "$ROOT/Frameworks/Foundation/NSJSONSerialization.o" "$OBJ/NSJSONSerialization.o"
-rm -f "$ROOT/Frameworks/Foundation/NSJSONSerialization.o" \
-      "$ROOT/Frameworks/Foundation/NSJSONSerialization.d"
+for o in NSJSONSerialization NSData/NSData; do
+    base=$(basename "$o")
+    cp -f "$ROOT/Frameworks/Foundation/$o.o" "$OBJ/$o.o"
+    rm -f "$ROOT/Frameworks/Foundation/$o.o" \
+          "$ROOT/Frameworks/Foundation/$o.d"
+done
 
 echo "E8: updating libFoundation.a"
-"$TOOLS/ar" r "$OBJ/libFoundation.a" "$OBJ/NSJSONSerialization.o"
+"$TOOLS/ar" r "$OBJ/libFoundation.a" "$OBJ/NSJSONSerialization.o" \
+    "$OBJ/NSData/NSData.o"
 
 echo "E8: relinking Foundation dylib"
 FW="$OBJ/Foundation.framework/Versions/C/Foundation"

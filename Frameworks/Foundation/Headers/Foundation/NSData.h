@@ -79,4 +79,25 @@ typedef NSUInteger NSDataSearchOptions;
 
 @end
 
+/* SDK: Foundation/NSData.h (macOS): base64 encoding/decoding options. */
+typedef NSUInteger NSDataBase64EncodingOptions;
+enum {
+    NSDataBase64Encoding64CharacterLineLength = (1UL << 0),
+    NSDataBase64Encoding76CharacterLineLength = (1UL << 1),
+    NSDataBase64EncodingEndLineWithCarriageReturn = (1UL << 4),
+    NSDataBase64EncodingEndLineWithLineFeed = (1UL << 5),
+};
+
+typedef NSUInteger NSDataBase64DecodingOptions;
+enum {
+    NSDataBase64DecodingIgnoreUnknownCharacters = (1UL << 0),
+};
+
+@interface NSData (NSDataBase64Encoding)
+- initWithBase64EncodedString:(NSString *)base64String options:(NSDataBase64DecodingOptions)options;
+- (NSString *)base64EncodedStringWithOptions:(NSDataBase64EncodingOptions)options;
+- initWithBase64EncodedData:(NSData *)base64Data options:(NSDataBase64DecodingOptions)options;
+- (NSData *)base64EncodedDataWithOptions:(NSDataBase64EncodingOptions)options;
+@end
+
 #import <Foundation/NSMutableData.h>
