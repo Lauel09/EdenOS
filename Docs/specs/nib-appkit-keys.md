@@ -550,6 +550,17 @@ symbolic name is invented. Bits seen in host nibs beyond these values remain
 `INFO_NEEDED` (sources now additionally tried: 23 public constructors and
 trait/weight descriptors).
 
+### 7.3 `NSWTFlags` cannot be generated with either public encoder
+
+[P7] An `NSWindow` passed as the root object of the private
+`UINibEncoder` (`re/probes/E0-nswindow.m`) raises
+`NSInvalidArgumentException` "does not support archiving" from
+`-[NSWindow encodeWithCoder:]`. This confirms from the encoder side the
+§3.7 observation that `NSKeyedArchiver` rejects the same object (code 4866):
+no controlled public-API archive with an `NSWTFlags` value could be produced,
+so the bit meanings stay `INFO_NEEDED` (sources tried: both encoders, public
+window setters and SDK `NSWindow.h`). No bit meaning was inferred.
+
 ---
 
 Independent interoperability research. Not affiliated with or endorsed by Apple. macOS is a trademark of Apple Inc. Host: macOS 26.0 (25A354), Apple Silicon arm64. Method: black-box file and public-API probe observation. License: CC BY-SA 4.0.
