@@ -20,7 +20,8 @@ SRCS = \
     algorithms/yarrow/sha1mod.c \
     algorithms/yarrow/prng.c \
     algorithms/yarrow/yarrowUtils.c \
-    algorithms/e7_dummy.c
+    algorithms/e7_dummy.c \
+    algorithms/e7_selftest.c
 
 CFLAGS = -DXNU_KERNEL_PRIVATE=1 -DPRIVATE=1 -DCC_KERNEL=1 \
 	-Wno-sign-conversion -Wno-int-conversion \

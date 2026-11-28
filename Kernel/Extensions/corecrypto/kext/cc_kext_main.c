@@ -7,6 +7,10 @@
 
 extern struct crypto_functions pdcrypto_internal_functions;
 
+/* Ravyn-only test hook, implemented in the separate file algorithms/e7_selftest.c
+ * so no ravyn behavior is added to this Apple-derived file beyond the call. */
+extern void e7_selftest(void);
+
 static const struct cckprng_funcs cc_kprng_fns = {
 	.init = cckprng_init,
 	.initgen = cckprng_initgen,
@@ -34,6 +38,7 @@ kern_return_t cc_kext_start(kmod_info_t * ki, void *d)
 
 		register_and_init_prng(&cc_kprng_ctx, &cc_kprng_fns);
 		kprintf("corecrypto loaded\n");
+		e7_selftest();
 	}
 
     return KERN_SUCCESS;
