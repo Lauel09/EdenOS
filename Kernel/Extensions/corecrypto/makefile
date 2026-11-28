@@ -14,13 +14,11 @@ SRCS = \
     algorithms/cckprng.c \
     algorithms/e7_utils.c \
     algorithms/e7_digests.c \
-    algorithms/aes_ecb.c \
+    algorithms/e7_aes.c \
     algorithms/yarrow/comp.c \
     algorithms/yarrow/smf.c \
     algorithms/yarrow/sha1mod.c \
     algorithms/yarrow/prng.c \
-    algorithms/aes128.c \
-    algorithms/aes_cbc.c \
     algorithms/yarrow/yarrowUtils.c \
     algorithms/pdcrypto_dummy.c
 
