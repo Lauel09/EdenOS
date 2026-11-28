@@ -587,6 +587,20 @@ no controlled public-API archive with an `NSWTFlags` value could be produced,
 so the bit meanings stay `INFO_NEEDED` (sources tried: both encoders, public
 window setters and SDK `NSWindow.h`). No bit meaning was inferred.
 
+### 7.4 `NSImageFlags` values 549453824 and 549650432
+
+[P7] A host probe archives `NSImage` objects made with public setters and
+reads `NSImageFlags` from the `$objects` array (`re/probes/E0-image.m`,
+`re/E0-image.host.txt` / `re/E0-image-flags.txt`). Baseline is 0x20c00000
+(549453824, bits 22, 23, 29). `setCacheMode:` writes the SDK enum value into
+bits 16–17: default 0 → 0x20c00000, always 1 → 0x20c10000, bySize 2 →
+0x20c20000, never 3 → **0x20c30000 (549650432)**. `setDataRetained:YES`
+adds bit 26 (0x24c00000); `setScalesWhenResized:YES` adds bit 27
+(0x28c00000). `setTemplate:`, `setResizingMode:` and `setSize:` did not
+change the word. This settles the two values left open in §3.7/§6; baseline
+bits 22, 23 and 29 remain `INFO_NEEDED` (sources tried: public image setters,
+host nib bytes and SDK `NSImage.h`).
+
 ---
 
 Independent interoperability research. Not affiliated with or endorsed by Apple. macOS is a trademark of Apple Inc. Host: macOS 26.0 (25A354), Apple Silicon arm64. Method: black-box file and public-API probe observation. License: CC BY-SA 4.0.
