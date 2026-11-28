@@ -45,7 +45,7 @@ instead and the mismatch is stated.
 | # | Symbol (address) | Signature / argument classes | Host observation / effect | Evidence |
 |---:|---|---|---|---|
 | 1 | `SLDisplayModeCopyPixelEncoding` (`0x186e10828`) | `CFStringRef (CGDisplayModeRef)`; `SDK CGDirectDisplay.h:177`; REA 1 pointer arg in `x0`, 8-byte pointer return. | Same CFString pointer as `CGDisplayModeCopyPixelEncoding` for the main-display mode; value `--------RRRRRRRRGGGGGGGGBBBBBBBB`. | I, NM, R, H, P |
-| 2 | `SLDisplayModeCreate` (`0x186e1062c`) | REA boundary: 1 pointer arg in `x0`, no recovered return; REA thunk target `_create_display_mode` (`0x186c4a274`) has the same 1-arg boundary. No SDK header declares the public counterpart (name present in `CoreGraphics.tbd` only). | One-, two- and three-argument probe shapes all returned 0 and left the presumed out-pointer unchanged; the public `CGDisplayModeCreate` returned 0 for the same shapes. Full argument list is `INFO_NEEDED` (§4). | I, NM, R, P |
+| 2 | `SLDisplayModeCreate` (`0x186e1062c`) | REA boundary: 1 pointer arg in `x0`, no recovered return; REA thunk target `_create_display_mode` (`0x186c4a274`) has the same 1-arg boundary and uses that argument in object-introspection calls and keyed lookups (§6). No SDK header declares the public counterpart (name present in `CoreGraphics.tbd` only). | One-, two- and three-argument probe shapes all returned 0 and left the presumed out-pointer unchanged; a 24-entry dictionary of arbitrary keys also returned 0. The public `CGDisplayModeCreate` returned 0 for the same shapes. The required key set and any success value are `INFO_NEEDED` (§4). | I, NM, R, P, I3 |
 | 3 | `SLDisplayModeGetHeight` (`0x186e0ca28`) | `size_t (CGDisplayModeRef)`; `SDK CGDirectDisplay.h:171`; REA 1 pointer arg in `x0`. | 1080 in `x0` for the main-display mode; identical to `CGDisplayModeGetHeight`. Ghidra `void` model contradicted by the observed value. | I, NM, R, H, P |
 | 4 | `SLDisplayModeGetIOFlags` (`0x186e0cbb0`) | `uint32_t (CGDisplayModeRef)`; `SDK CGDirectDisplay.h:188`; REA 1 pointer arg in `x0`. | 33554439 (`0x2000007`) in `x0`/`w0`, identical to the public getter. | I, NM, R, H, P |
 | 5 | `SLDisplayModeGetPixelDensity` (`0x186e10760`) | REA 1 pointer arg in `x0`; no SDK header for this name (exported in `CoreGraphics.tbd`). | Double 139.0 in `d0`, identical to `CGDisplayModeGetPixelDensity`. Ghidra `void` model contradicted. The unit of 139.0 is `INFO_NEEDED` (§4). | I, NM, R, P |
@@ -104,11 +104,13 @@ instead and the mismatch is stated.
 
 ## 4. INFO_NEEDED (not determined; no value guessed)
 
-- `SLDisplayModeCreate`: complete argument list and success value. Sources tried:
-  MacOSX26.0 SDK headers and `CoreGraphics.tbd` (name only), REA native-API
-  boundary on the entry and its thunk target, host probe shapes with 1, 2 and 3
-  arguments (`re/probes/E0-tier3.c`, cases `modecreate-dict`, `modecreate2`,
-  `modecreate3`). All returned 0 without writing an out-pointer.
+- `SLDisplayModeCreate`: the required dictionary keys and a success value. The
+  one-argument shape is now established (§6). Sources tried: MacOSX26.0 SDK
+  headers and `CoreGraphics.tbd` (name only), REA native-API boundary and
+  instruction-level observation of the entry and its thunk target, host probe
+  shapes with 1, 2 and 3 arguments and with a 24-entry dictionary of arbitrary
+  keys (`re/probes/E0-tier3.c`, cases `modecreate-dict`, `modecreate2`,
+  `modecreate3`, `modecreate24`). All returned 0 without writing an out-pointer.
 - Meaning/unit of the pixel-density value 139.0 and of the resolution value 2.0;
   no public header names these getters. Sources tried: SDK headers, tbd, host probe.
 - `SLDisplayPrimaryDisplay`: semantic distinction from the public no-argument
@@ -173,6 +175,14 @@ Evidence tag **I3** = this instruction-level observation.
   returning. The decompiler's `void` model is therefore not a return-width
   fact; the actual host return value remains unprobed because no stream object
   could be created (§4).
+- [I3] **Row 2, `SLDisplayModeCreate`**: the thunk forwards its single `x0`
+  argument to `_create_display_mode` (`0x186c4a274`), which keeps it in `x19`,
+  checks it for NULL, compares a value obtained from it through a helper call
+  with the constant `0x18` (24), then reads values through a helper using
+  successive 8-byte keys from a global table at `0x1e702d000+0x3a0`. No second
+  pointer argument is read. This establishes a
+  single dictionary-like argument; the key names and success value remain
+  `INFO_NEEDED`, and a host probe with 24 arbitrary keys still returned 0.
 - **Not recovered:** `SLDisplayUsesForceToGray` (row 40) yielded only a single
   prologue instruction in this analysis pass, so no register-use fact is
   published for it beyond the §2 host observation. No value was inferred from
