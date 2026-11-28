@@ -58,6 +58,11 @@
 - `AppleSCSIHBAEmulator` (IOSCSIParallelFamily-314.40.4): matches `IOResources`,
   but needs `IOSCSIParallelFamily` + `IOSCSIArchitectureModelFamily`, neither
   of which has a 10.15-era tag with a matching personality.
+- `IONDRVSupport` (`IOGraphics-576.1`) has a personality matching the guest's
+  `IOPCIDevice` named `display`, but its build hits SDK gaps all the way down:
+  `IOKit/pci/IOAGPDevice.h`, `IOKitUser/IOPCIDevice.h`, `IOGraphicsKTrace.h`,
+  `GTrace.hpp` and `<osmemory>`. Exposed the first four from fetched Apple
+  source; `<osmemory>` is a libsyscall header our SDK lacks. Blocked.
 - `AppleRAID-18` matches `IOMedia`, but requires `Content Hint=Apple_RAID`,
   which the guest's `IOMedia` does not publish.
 - `IOCDStorageFamily-59`/`IODVDStorageFamily-43`/`IOBDStorageFamily-20.40.1`
