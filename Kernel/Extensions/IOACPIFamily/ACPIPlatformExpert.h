@@ -170,6 +170,16 @@ class ACPIPlatformExpert : public IOACPIPlatformExpert {
     IOService * _e5SCINub = NULL;
     bool _e5SCIEnabled = false;
     UInt32 _e5SCICount = 0;
+    /* SDK IOACPIPlatformExpert.h:108-119: address-space handlers registered
+     * by leaf kexts; a NULL device key matches every caller of the platform
+     * wide read/write methods (which carry no device argument). */
+    struct E5SpaceHandler {
+        IOACPIPlatformDevice *device;
+        IOACPIAddressSpaceID  spaceID;
+        IOACPIAddressSpaceHandler handler;
+        void *context;
+    } _e5SpaceHandlers[kE5MaxEventSources] = {};
+    unsigned _e5SpaceHandlerCount = 0;
 
     void PE_Log(const char *fmt, ...);
     bool parseACPI(IOService *provider);
@@ -177,6 +187,7 @@ class ACPIPlatformExpert : public IOACPIPlatformExpert {
     /* E5 test path: boot-arg "e5addr=1" exercises readAddressSpace/
      * writeAddressSpace against FADT PM_TMR_BLK, CMOS RTC and RSDP RAM. */
     void runAddressSpaceSelfTest(void);
+    void runAddressSpaceHandlerSelfTest(void);
     bool e5CacheFADT(void);
     bool e5EnableSCI(void);
     void e5SetEventEnable(bool isGPE, UInt32 number, bool enable);

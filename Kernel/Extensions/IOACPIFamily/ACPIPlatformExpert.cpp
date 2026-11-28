@@ -305,6 +305,34 @@ static bool e5FindSMBIOSUUID(IOPhysicalAddress addr, IOByteCount len,
     return found;
 }
 
+/* Test callback for the e5space=1 gate.  SDK IOACPITypes.h:71-99 defines
+ * kIOACPIAddressSpaceOpRead/Write and the handler signature. */
+struct E5SpaceTestContext {
+    UInt32 readOp;
+    UInt32 writeOp;
+    UInt64 written;
+};
+
+static IOReturn e5SpaceTestHandler(UInt32 operation, IOACPIAddress address,
+                                   UInt64 *value, UInt32 bitWidth,
+                                   UInt32 bitOffset, void *context)
+{
+    (void)address;
+    (void)bitWidth;
+    (void)bitOffset;
+    E5SpaceTestContext *ctx = (E5SpaceTestContext *)context;
+    if (!ctx || !value)
+        return kIOReturnBadArgument;
+    if (operation == kIOACPIAddressSpaceOpWrite) {
+        ctx->writeOp = operation;
+        ctx->written = *value;
+    } else {
+        ctx->readOp = operation;
+        *value = 0x5a;
+    }
+    return kIOReturnSuccess;
+}
+
 static void e5FormatUUID(const UInt8 u[16], char out[37])
 {
     static const char hex[] = "0123456789abcdef";
@@ -397,6 +425,14 @@ void ACPIPlatformExpert::free(void) {
     }
     _e5EventCount = 0;
     _e5SCINub = NULL;
+    for (unsigned i = 0; i < _e5SpaceHandlerCount; ++i) {
+        if (_e5SpaceHandlers[i].device) {
+            _e5SpaceHandlers[i].device->release();
+            _e5SpaceHandlers[i].device = NULL;
+        }
+        _e5SpaceHandlers[i].handler = NULL;
+    }
+    _e5SpaceHandlerCount = 0;
     super::free();
 }
 
@@ -710,6 +746,7 @@ bool ACPIPlatformExpert::configure(IOService *provider) {
     }
 
     runAddressSpaceSelfTest();
+    runAddressSpaceHandlerSelfTest();
     publishPlatformUUID();
     return true;
 }
@@ -1008,6 +1045,39 @@ void ACPIPlatformExpert::e5DispatchEvents(bool verbose)
                        gpe, index, gpending);
         }
     }
+}
+
+/* Boot-arg e5space=1: exercise the SDK address-space handler contract with
+ * an embedded-controller space that has no native backend.  Expected values
+ * are SDK constants (IOACPITypes.h:60-74, IOReturn.h:109). */
+void ACPIPlatformExpert::runAddressSpaceHandlerSelfTest(void)
+{
+    UInt32 trace = 0;
+    if (!PE_parse_boot_argn("e5space", &trace, sizeof(trace)) || !trace)
+        return;
+    PE_Log("E5SPACEBEGIN");
+    E5SpaceTestContext ctx = {0, 0, 0};
+    IOACPIAddress address;
+    address.addr64 = 0x62;   /* EC data port (ACPI embedded controller) */
+    IOReturn reg = registerAddressSpaceHandler(NULL,
+                        kIOACPIAddressSpaceIDEmbeddedController,
+                        e5SpaceTestHandler, &ctx, 0);
+    UInt64 v = 0;
+    IOReturn rd = readAddressSpace(&v, kIOACPIAddressSpaceIDEmbeddedController,
+                                   address, 8, 0, 0);
+    IOReturn wr = writeAddressSpace(0xa5, kIOACPIAddressSpaceIDEmbeddedController,
+                                    address, 8, 0, 0);
+    unregisterAddressSpaceHandler(NULL, kIOACPIAddressSpaceIDEmbeddedController,
+                                  e5SpaceTestHandler, 0);
+    UInt64 after = 0;
+    IOReturn post = readAddressSpace(&after,
+                        kIOACPIAddressSpaceIDEmbeddedController,
+                        address, 8, 0, 0);
+    PE_Log("E5SPACE reg=%d rd=%d val=0x%02x wr=%d rop=%d wop=%d "
+           "wrote=0x%02x post=0x%x", reg, rd, (unsigned)v, wr,
+           ctx.readOp, ctx.writeOp, (unsigned)ctx.written,
+           (unsigned)post);
+    PE_Log("E5SPACEEND");
 }
 
 /* Boot-arg e5gpe=1: register a power-button fixed event and GPE 0, log the
@@ -1453,13 +1523,26 @@ IOReturn ACPIPlatformExpert::registerAddressSpaceHandler(IOACPIPlatformDevice *d
                                                          void *context,
                                                          IOOptionBits options)
 {
-    kprintf("STUB 4\n");
-    (void)device;
-    (void)spaceID;
-    (void)handler;
-    (void)context;
     (void)options;
-    return kIOReturnUnsupported;
+    if (!handler || spaceID > kIOACPIAddressSpaceIDSMBus)
+        return kIOReturnBadArgument;
+    for (unsigned i = 0; i < _e5SpaceHandlerCount; ++i) {
+        E5SpaceHandler &h = _e5SpaceHandlers[i];
+        if (h.handler == handler && h.device == device && h.spaceID == spaceID) {
+            h.context = context;
+            return kIOReturnSuccess;
+        }
+    }
+    if (_e5SpaceHandlerCount >= kE5MaxEventSources)
+        return kIOReturnNoResources;
+    E5SpaceHandler &h = _e5SpaceHandlers[_e5SpaceHandlerCount++];
+    h.device = device;
+    h.spaceID = spaceID;
+    h.handler = handler;
+    h.context = context;
+    if (device)
+        device->retain();
+    return kIOReturnSuccess;
 }
 
 void ACPIPlatformExpert::unregisterAddressSpaceHandler(IOACPIPlatformDevice *device,
@@ -1467,10 +1550,18 @@ void ACPIPlatformExpert::unregisterAddressSpaceHandler(IOACPIPlatformDevice *dev
                                                        IOACPIAddressSpaceHandler handler,
                                                        IOOptionBits options)
 {
-    (void)device;
-    (void)spaceID;
-    (void)handler;
     (void)options;
+    for (unsigned i = 0; i < _e5SpaceHandlerCount; ++i) {
+        E5SpaceHandler &h = _e5SpaceHandlers[i];
+        if (h.handler != handler || h.device != device || h.spaceID != spaceID)
+            continue;
+        if (h.device)
+            h.device->release();
+        h.device = NULL;
+        h.handler = NULL;
+        h.context = NULL;
+        return;
+    }
 }
 
 IOReturn ACPIPlatformExpert::readAddressSpace(UInt64 *value,
@@ -1484,6 +1575,21 @@ IOReturn ACPIPlatformExpert::readAddressSpace(UInt64 *value,
     if (!value || bitWidth == 0 || bitWidth > 64 ||
         bitOffset > 64 - bitWidth)
         return kIOReturnBadArgument;
+
+    /* SDK IOACPITypes.h:71-99: an installed operation-region handler takes
+     * precedence over the platform's native access for its space ID. */
+    for (unsigned i = 0; i < _e5SpaceHandlerCount; ++i) {
+        E5SpaceHandler &h = _e5SpaceHandlers[i];
+        if (!h.handler || h.spaceID != spaceID)
+            continue;
+        UInt64 handled = 0;
+        IOReturn rc = h.handler(kIOACPIAddressSpaceOpRead, address, &handled,
+                                bitWidth, bitOffset, h.context);
+        if (rc == kIOReturnSuccess) {
+            *value = handled;
+            return kIOReturnSuccess;
+        }
+    }
 
     UInt32 end = bitOffset + bitWidth;
     UInt32 container = (end <= 8)  ? 8  :
@@ -1509,6 +1615,17 @@ IOReturn ACPIPlatformExpert::writeAddressSpace(UInt64 value,
     (void)options;
     if (bitWidth == 0 || bitWidth > 64 || bitOffset > 64 - bitWidth)
         return kIOReturnBadArgument;
+
+    for (unsigned i = 0; i < _e5SpaceHandlerCount; ++i) {
+        E5SpaceHandler &h = _e5SpaceHandlers[i];
+        if (!h.handler || h.spaceID != spaceID)
+            continue;
+        UInt64 handled = value;
+        IOReturn rc = h.handler(kIOACPIAddressSpaceOpWrite, address, &handled,
+                                bitWidth, bitOffset, h.context);
+        if (rc == kIOReturnSuccess)
+            return kIOReturnSuccess;
+    }
 
     UInt32 end = bitOffset + bitWidth;
     UInt32 container = (end <= 8)  ? 8  :
