@@ -12,6 +12,7 @@
 #include <libkern/crypto/md5.h>
 #include <libkern/crypto/sha1.h>
 #include <libkern/crypto/sha2.h>
+#include <libkern/crypto/aes.h>
 
 static void khex(const char *tag, const unsigned char *p, size_t n)
 {
@@ -62,6 +63,34 @@ void e7_selftest(void)
     SHA512_Update(&s512, abc, sizeof(abc));
     SHA512_Final(out, &s512);
     khex("sha512/abc", out, 64);
+
+    /* AES-128 ECB and CBC, through g_crypto_funcs (FIPS 197 / SP 800-38A). */
+    static const unsigned char key[16] = {
+        0x00,0x01,0x02,0x03,0x04,0x05,0x06,0x07,
+        0x08,0x09,0x0a,0x0b,0x0c,0x0d,0x0e,0x0f };
+    static const unsigned char pt[16] = {
+        0x00,0x11,0x22,0x33,0x44,0x55,0x66,0x77,
+        0x88,0x99,0xaa,0xbb,0xcc,0xdd,0xee,0xff };
+    static const unsigned char iv[16] = {
+        0x00,0x01,0x02,0x03,0x04,0x05,0x06,0x07,
+        0x08,0x09,0x0a,0x0b,0x0c,0x0d,0x0e,0x0f };
+    aes_encrypt_ctx ec;
+    aes_decrypt_ctx dc;
+    unsigned char ct[16], back[16];
+    /* The kernel's own aes_encrypt() is aes_encrypt_cbc(..., NULL, 1, ...);
+     * the single-block wrapper is not in the exported KPI set. */
+    aes_encrypt_key128(key, &ec);
+    aes_encrypt_cbc(pt, NULL, 1, ct, &ec);
+    khex("aes128-ecb-enc/fips197", ct, 16);
+    aes_decrypt_key128(key, &dc);
+    aes_decrypt_cbc(ct, NULL, 1, back, &dc);
+    khex("aes128-ecb-dec/fips197", back, 16);
+    aes_encrypt_key128(key, &ec);
+    aes_encrypt_cbc(pt, iv, 1, ct, &ec);
+    khex("aes128-cbc-enc/sp80038a", ct, 16);
+    aes_decrypt_key128(key, &dc);
+    aes_decrypt_cbc(ct, iv, 1, back, &dc);
+    khex("aes128-cbc-dec/sp80038a", back, 16);
 
     kprintf("E7KERN-DONE\n");
 }
