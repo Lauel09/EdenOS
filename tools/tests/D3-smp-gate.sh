@@ -44,12 +44,10 @@ while [ -z "$SLOT" ]; do
 done
 printf 'D3 %s %s smp\n' "$$" "$(date +%s)" > "$COORD/$SLOT/owner"
 
-# The 4-CPU probe runs from the single-user shell.  With four APs online the
-# multi-user launchd bootstrap enters a com.apple.notifyd crash/respawn loop
-# before getty, so no login prompt appears (observed: 832 kills in 240 s,
-# out/D3-ap-verify1/serial.log); that is a separate userland defect in
-# BSD/usr.sbin/notifyd, reported cross-lane.  The floor below still boots
-# multi-user at -smp 1.
+# The 4-CPU probe runs from the single-user shell.  Multi-user login with all
+# four APs online is gated separately by E1-smp-login.sh (the commpage CPU
+# count had to be fixed first); this gate pins the sysctl/probe side only.
+# The floor below still boots multi-user at -smp 1.
 tools/xnu-boot.sh --laptop --no-build --fast --secs 240 \
     --boot-args -s --serial-input "$ROOT/tools/tests/D3-smp-serial.txt" \
     --stop-on "D3-SMP-STOP-$((6*7))" --out "$OUT" > "$HOST/run.log" 2>&1 || true
@@ -62,7 +60,7 @@ ck 'D3-NCPU=4'
 # Partial gate for the ncpus fix alone (AP bring-up is still open): leg 2 runs
 # D3-smp-gate.sh without this flag for the full milestone check.
 if [ "${D3_SMP_NCPU_ONLY:-0}" = 1 ]; then
-    echo "D3-ncpu PASS: hw.ncpu=4 with -smp 4 (activecpu/AP bring-up still open)"
+    echo "D3-ncpu PASS: hw.ncpu=4 with -smp 4 (full 4-AP login gated by E1-smp-login.sh)"
     exit 0
 fi
 ck 'D3-ACTIVECPU=4'
