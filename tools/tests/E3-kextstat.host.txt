@@ -1,0 +1,15 @@
+# E3 kextstat expected column format (Apple facts, not a guest run).
+# Source: Apple open source kext_tools/kextstat_main.c (APSL):
+#   :87-95   header printf() line and 64-bit address padding
+#   :318-418 index/refs/address/size/wired/name/(version)/UUID/linked-against
+#   :285     never print the kernel (loadTag 0, bundle id __kernel__)
+# Host probe (Apple Silicon macOS 26, /usr/sbin/kextstat): header is identical
+# to the source; sample rows below show Apple's fixed widths and that "%#x" of
+# zero prints "0" (no 0x prefix), which the gate accepts.
+# The loaded-kext set/versions are compared in-guest against the D2
+# KextManagerCopyLoadedKextInfo probe, because the host OS has a different
+# kext set and the guest is the subject under test.
+E3-kextstat: HEADER Index Refs Address            Size       Wired      Name (Version) UUID <Linked Against>
+E3-kextstat: COLUMN-STARTS index=0 refs=5 address=10 size=29 wired=40 name=52
+E3-kextstat: HOST-SAMPLE     3  206 0                  0          0          com.apple.kpi.bsd (25.0.0) F22C4C11-1A41-3002-99DE-402CC929EDBC <>
+E3-kextstat: HOST-SAMPLE     5  233 0                  0          0          com.apple.kpi.iokit (25.0.0) F22C4C11-1A41-3002-99DE-402CC929EDBC <>
