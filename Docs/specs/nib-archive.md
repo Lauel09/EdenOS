@@ -515,3 +515,18 @@ needs UIKit classes absent on this host). Full output is in
   observed from changing the coderVersion field between 9 and 10; any other
   behavioural difference is still `INFO_NEEDED` (sources tried: both patch
   directions and host decode).
+- [P12] A distinct host path, full `NSNib` load through
+  `-[NSNib initWithNibData:bundle:]` and `instantiateWithOwner:topLevelObjects:`
+  (`re/probes/E0-nibver.m`, output `re/E0-nibver.host.txt`, outside the
+  repository), gives the same negative result. A coderVersion 9 archive
+  (`SUUpdateAlert.nib/keyedobjects-101300.nib`) loaded with 3 top-level
+  objects (NSApplication, NSWindow, NSUserDefaultsController) both as-is and
+  with byte 14 patched from 9 to 10; a coderVersion 10 archive (Language
+  Chooser `MainMenu.nib/keyedobjects-110000.nib`) loaded with 12 top-level
+  objects both as-is and patched to 9. In every pair the object counts and
+  class multisets matched; only the top-level ordering varied between runs,
+  which is already known not to be stable (D1 handoff). **Settled:** no
+  observable difference in full nib instantiation from the coderVersion field
+  between 9 and 10 on this host; any other behavioural difference stays
+  `INFO_NEEDED` (sources now additionally tried: public NSNib load in both
+  patch directions on two archives).
