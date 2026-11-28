@@ -134,3 +134,46 @@ instead and the mismatch is stated.
   observations are the published facts.
 - No Apple binary, disassembly or decompiler output is reproduced here; REA was
   used only to observe argument/return register classes at function boundaries.
+
+## 6. s12 register-use follow-ups for the low-confidence REA rows
+
+Clean-room note: these are facts-only observations of argument and return
+register use from the same shared-cache-extracted SkyLight dylib (SHA-256
+`bc039ae29aad6c54de6682a135691035d7f8ea498957a9e7ee21ab85ab35549f`), read in
+REA Ghidra 12.2. Only register writes, forwarded arguments, tail branches and
+small constants are published; no assembly, pseudocode or control-flow
+description is reproduced. Host values are those already recorded in §2/§3.
+Evidence tag **I3** = this instruction-level observation.
+
+- [I3] **Rows 3, 5, 6, 7, 10, 11 and 13** (`SLDisplayModeGetWidth`,
+  `GetHeight`, `GetPixelWidth`, `GetPixelHeight`, `GetRefreshRate`,
+  `GetResolution`, `GetPixelDensity`): the integer-valued entries load a field
+  through a shared helper with the 32-bit selector `9` in `w1` and return a
+  32-bit value sign-extended into `x0`; the floating-point entries use selector
+  `13` and return a double in `d0`. The width/height entries write their
+  32-bit result with a sign-extending load into `x0`; `GetIOFlags` (row 4)
+  also uses selector `9` but writes its 32-bit result with a zero-extending
+  load into `w0`. These observations explain why the decompiler's
+  `void`/aggregate return models were wrong; the host values in §2 remain the
+  published results.
+- [I3] **Rows 8 and 9** (`SLDisplayModeGetPixelsWide`, `GetPixelsHigh`) are
+  single-instruction tail branches to `SLDisplayModeGetPixelWidth`
+  (`0x186e10630`) and `SLDisplayModeGetPixelHeight` (`0x186e106c4`)
+  respectively; the two spellings share one implementation.
+- [I3] **Row 18** (`SLDisplayPrimaryDisplay`, `0x186da6e14`): the caller's
+  64-bit value in `x0` is kept in `x19`; the entry queries the same
+  `SLSDisplayStatusQuery` helper used by the tier-2 status wrappers with the
+  32-bit selector `8` in `w1`. One return path yields the saved `x19`; the
+  other tail-branches to the helper with selector `9` and the same `x19`.
+  This is consistent with the host identity results in §2; the semantic names
+  of selectors 8 and 9 are `INFO_NEEDED` (no SDK header names them).
+- [I3] **Rows 32 and 33** (`SLDisplayStreamStart`, `SLDisplayStreamStop`):
+  both retain the caller's stream pointer in `x19`, pass a 32-bit constant
+  `0x10` in `w1` to an internal helper, and write a value into `x0` before
+  returning. The decompiler's `void` model is therefore not a return-width
+  fact; the actual host return value remains unprobed because no stream object
+  could be created (§4).
+- **Not recovered:** `SLDisplayUsesForceToGray` (row 40) yielded only a single
+  prologue instruction in this analysis pass, so no register-use fact is
+  published for it beyond the §2 host observation. No value was inferred from
+  the incomplete result.
