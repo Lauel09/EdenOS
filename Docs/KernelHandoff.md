@@ -136,3 +136,24 @@ loader and holds `_Static_assert`s for `boot_args`, both `Boot_Video` forms,
 `EfiMemoryRange`/`EFI_MEMORY_DESCRIPTOR`, `_BooterKextFileInfo` and
 `_DeviceTreeBuffer`. Gate: `tools/tests/E6-handoff-asserts.sh`.
 
+### Stretch: boot-args round trip
+
+`tools/tests/E6-bootargs-gate.sh` stages a unique token on the ESP as
+`\boot-args`, boots the laptop profile and checks three independent copies:
+the loader's `ESP boot-args:` and `kernel command line:` serial lines, the
+guest's `sysctl kern.bootargs` (which reads `PE_boot_args()`,
+`Apple: xnu-6153.141.1/pexpert/i386/pe_bootargs.c:32-35`), and the
+`/chosen/boot-args` DT property byte length. PASS in `out/E6-bootargs`
+with the token surviving in all three.
+
+### Properties deliberately not published (recorded, not guessed)
+
+The census marks five rows `optional`: `/chosen/boot-uuid` (boot.efi only
+publishes it when a `boot-uuid` boot argument is present — `PD-main
+xnu-loader/src/devtree.c:869`), `/efi/platform/ARTFrequency` and
+`TSCFrequency` (CPU/firmware-measured; XNU 19.6.0 `tsc.c:184` reads only
+ARTFrequency and falls back to MSR ratios), `apple-coprocessor-version`
+(no coprocessor on this platform) and `system-id` (E5 owns `IOPlatformUUID`
+publication). Publishing fabricated values here would violate the
+`INFO_NEEDED` rule; each remains listed with its source line in the census.
+
