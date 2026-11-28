@@ -150,6 +150,9 @@ class ACPIPlatformExpert : public IOACPIPlatformExpert {
     /* E5 test path: boot-arg "e5addr=1" exercises readAddressSpace/
      * writeAddressSpace against FADT PM_TMR_BLK, CMOS RTC and RSDP RAM. */
     void runAddressSpaceSelfTest(void);
+    /* Publish the SMBIOS type 1 UUID through XNU's IOPlatformUUID contract
+     * (Apple: xnu-10.15.6/iokit/Kernel/IOPlatformExpert.cpp:1410-1414). */
+    void publishPlatformUUID(void);
     void parseAPIC(void * table, IOService * nub);
     void parseFADT(void * table, IOService * nub);
     void parseMCFG(void * table, IOService * nub);
