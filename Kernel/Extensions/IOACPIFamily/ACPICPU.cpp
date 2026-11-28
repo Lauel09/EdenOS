@@ -23,6 +23,8 @@
 
 #include "ACPICPU.h"
 #include "ACPIPlatformExpert.h"
+#include <IOKit/IOLocks.h>
+#include <libkern/OSAtomic.h>
 #include <i386/machine_routines.h>
 #include <i386/mp.h>            /* MAX_CPUS */
 
@@ -30,6 +32,25 @@
 #define super IOCPU
 
 uint32_t ncpus = 0;
+
+/* Ravyn glue: IOKit may call startCommon() on more than one config thread.
+ * ml_processor_register() keeps its own static num_registered/done_topo_sort
+ * state and cpu_topology_sort() reorders the global cpu_data_ptr vector, so
+ * registration and AP startup must be serialized.  Lazily allocate under a
+ * CAS so the first two nubs cannot both create a lock. */
+static IOLock *d3CPULock = NULL;
+
+static IOLock *d3_get_lock(void) {
+	IOLock *lock = d3CPULock;
+	if (lock == NULL) {
+		IOLock *fresh = IOLockAlloc();
+		if (fresh != NULL && !OSCompareAndSwapPtr(NULL, fresh, &d3CPULock)) {
+			IOLockFree(fresh);
+		}
+		lock = d3CPULock;
+	}
+	return lock;
+}
 
 /* Ravyn glue: register every ACPI CPU with Mach, then start the APs once all
  * have registered.  ml_processor_register() sorts CPU topology on the first
@@ -71,6 +92,9 @@ bool ACPICPU::startCommon() {
 	initCPU(true);
 	registerService();
 
+	IOLock *lock = d3_get_lock();
+	if (lock == NULL) return false;
+	IOLockLock(lock);
 	{
 		const OSSymbol *apSym = OSSymbol::withCStringNoCopy("apic-id");
 		OSNumber *ap = OSDynamicCast(OSNumber, getProperty(apSym));
@@ -88,14 +112,35 @@ bool ACPICPU::startCommon() {
 			d3_registered++;
 		}
 		if (d3_registered == ncpus && ncpus > 1) {
+			/* Apple's processor_init() (osfmk/kern/processor.c:224-245)
+			 * sets pset->cpu_bitmask/primary_map for a CPU before it
+			 * installs processor_array[cpu_id].  An AST on cpu0 in that
+			 * window reaches these_processors_are_running_realtime_threads()
+			 * (osfmk/kern/sched_prim.c:6168-6175, sched_avoid_cpu0=1 at
+			 * :1827) and dereferences the still-NULL processor slot: this
+			 * is the observed CR2=0 panic in cpu_topology_sort().  The
+			 * first ml_processor_register(start=TRUE) runs
+			 * cpu_topology_sort(), which saves/restores the entry
+			 * interrupt state (osfmk/i386/cpu_topology.c:99,150).  Enter
+			 * it with interrupts disabled so the whole sort/init loop is
+			 * non-preemptible; re-enable after that first call so AP
+			 * startup itself runs with interrupts on. */
+			boolean_t istate = ml_set_interrupts_enabled(FALSE);
+			bool firstStart = true;
 			for (uint32_t i = 0; i < ncpus && i < MAX_CPUS; i++) {
 				if (d3_cpus[i].boot) continue;
 				ml_processor_register(d3_cpus[i].cpu_id,
 				    d3_cpus[i].lapic, &d3_cpus[i].proc,
 				    FALSE, TRUE);
+				if (firstStart) {
+					ml_set_interrupts_enabled(istate);
+					firstStart = false;
+				}
 			}
+			if (firstStart) ml_set_interrupts_enabled(istate);
 		}
 	}
+	IOLockUnlock(lock);
 
 	startCommonCompleted = true;
 	return true;
