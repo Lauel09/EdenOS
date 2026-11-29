@@ -47,6 +47,7 @@ typedef enum {
 #define EFIERR(a)                 (0x8000000000000000ULL | (a))
 #define EFI_SUCCESS               0ULL
 #define EFI_ERROR(Status)         (((Status) & 0x8000000000000000ULL) != 0)
+#define EFI_INVALID_PARAMETER     0x8000000000000002ULL /* UEFI 2.x App. D */
 #define EFI_BUFFER_TOO_SMALL      EFIERR(5)
 #define EFI_UNSUPPORTED           EFIERR(3)
 #define EFI_NOT_FOUND             EFIERR(14)
@@ -353,6 +354,11 @@ static EFI_GUID gSerialIoGuid = {
 static EFI_SERIAL_IO *gSerial = 0;
 static EFI_SIMPLE_TEXT_OUTPUT *gConsole = 0;
 static int gBootServicesGone = 0; /* set after ExitBootServices: UART only */
+static void fb_mark(unsigned int slot, unsigned int color);
+/* Handoff progress-mark colours (see fb_mark). */
+#define FB_MARK_GREEN   0x0000FF00u
+#define FB_MARK_WHITE   0x00FFFFFFu
+#define FB_MARK_MAGENTA 0x00FF00FFu
 static int gMirrorConOut = 1;     /* cleared when ConOut *is* the serial port */
 
 /* ---------------------------------------------------------------------- */
@@ -706,6 +712,24 @@ static void loader_log(loader_log_level level, const char *fmt, ...)
     serial_puts(line);
     serial_puts("\n");
     console_puts(line);      /* ConOut mirror adds its own CRLF */
+}
+
+/* Like loader_log(LOG_INFO, ...) but to the on-stick black box only: bulk
+ * facts (the full memory map) that would scroll the screen away. */
+static void loader_note(const char *fmt, ...)
+{
+    char line[LOADER_LOG_MAX + 1];
+    lbuf b;
+    __builtin_va_list ap;
+
+    b.p = line;
+    b.end = line + LOADER_LOG_MAX;
+    lbuf_puts(&b, "[loader] NOTE: ");
+    __builtin_va_start(ap, fmt);
+    loader_vformat(&b, fmt, ap);
+    __builtin_va_end(ap);
+    *b.p = 0;
+    blackbox_append(line, (UINTN)(b.p - line));
 }
 
 /* ---------------------------------------------------------------------- */
@@ -1779,6 +1803,30 @@ static UINTN gBootArgsFileLen = 0;
 /* On a failed fixed-address reservation, print every firmware memory-map
  * descriptor that overlaps [addr, addr+len) so the occupying type is visible
  * in the serial log instead of just the address. */
+/* True when the ESP boot-args file contains the token `tok` exactly
+ * (space separated).  Used for loader-only test switches. */
+static int boot_args_file_has(const char *tok)
+{
+    UINTN i = 0, n = 0;
+
+    while (tok[n]) {
+        n++;
+    }
+    while (i + n <= gBootArgsFileLen) {
+        UINTN k = 0;
+        while (k < n && gBootArgsFile[i + k] == tok[k]) {
+            k++;
+        }
+        if (k == n && (i == 0 || gBootArgsFile[i - 1] == ' ') &&
+            (i + n == gBootArgsFileLen || gBootArgsFile[i + n] == ' ' ||
+             gBootArgsFile[i + n] == '\n' || gBootArgsFile[i + n] == 0)) {
+            return 1;
+        }
+        i++;
+    }
+    return 0;
+}
+
 static void say_memmap_covering(EFI_BOOT_SERVICES *bs, UINT64 addr, UINT64 len)
 {
     UINTN mapsize = 0, descsize = 0, key = 0, off;
@@ -2177,6 +2225,7 @@ void xnu_copy_kernel(void)
         }
     }
     loader_log(LOG_INFO, "handoff: kernel segments copied");
+    fb_mark(10, FB_MARK_GREEN);   /* copied; jumping to the kernel next */
 }
 
 /* Harvest conventional memory into the bootinfo block at BOOTINFO_ADDR.
@@ -2324,6 +2373,33 @@ static void fill_random_seed_cpu(UINT8 out[XNU_RANDOM_SEED_SIZE])
 /* ---------------------------------------------------------------------- */
 /* EFI GOP framebuffer -> boot_args.Video (D14)                             */
 /* ---------------------------------------------------------------------- */
+
+/* Handoff progress marks for machines without a UART.  After
+ * ExitBootServices the firmware console is gone (D2), so a hang between the
+ * last loader line and the kernel's first console text is otherwise
+ * invisible.  The loader still runs on the firmware's identity-mapped page
+ * tables until the kernel loads its own CR3 (start.s L_pstart_common), so
+ * plain stores to the GOP framebuffer are valid here.  Colours are chosen to
+ * read the same in RGB and BGR pixel order: green, white, magenta. */
+static UINT64 gFbBase = 0;
+static UINT32 gFbPitchPx = 0, gFbWidth = 0, gFbHeight = 0;
+
+/* Slot n is a 48x32 block on the bottom edge, 64 px apart. */
+static void fb_mark(UINT32 slot, UINT32 color)
+{
+    volatile UINT32 *fb = (volatile UINT32 *)(UINTN)gFbBase;
+    UINT32 x0 = 16 + slot * 64, y0, x, y;
+
+    if (!gFbBase || gFbHeight < 64 || x0 + 48 > gFbWidth) {
+        return;
+    }
+    y0 = gFbHeight - 48;
+    for (y = y0; y < y0 + 32; y++) {
+        for (x = x0; x < x0 + 48; x++) {
+            fb[(UINTN)y * gFbPitchPx + x] = color;
+        }
+    }
+}
 /* Minimal, self-contained subset of EFI_GRAPHICS_OUTPUT_PROTOCOL (UEFI 2.x).
  * Only QueryMode/SetMode/Blt and Mode are needed; Blt is never called, so a
  * generic function pointer keeps the layout correct without the BLT types. */
@@ -2429,6 +2505,10 @@ static void fill_video_from_gop(EFI_BOOT_SERVICES *bs, Boot_Video *video)
     video->v_height   = height;
     video->v_depth    = 32;
     video->v_rotate   = 0;
+    gFbBase = (UINT64)base;
+    gFbPitchPx = pitch;
+    gFbWidth = width;
+    gFbHeight = height;
 
     loader_log(LOG_INFO, "GOP framebuffer base=0x%016llx size=%llu geometry=%ux%u pitch=%u",
                (UINT64)base, (UINT64)fb_size, (unsigned)width, (unsigned)height,
@@ -2559,6 +2639,20 @@ static int stage_boot_data_window(EFI_BOOT_SERVICES *bs, UINT64 kphys_base,
         return 0;
     }
 
+    /* The window is written with plain stores after ExitBootServices, while
+     * the CPU still runs on the firmware's page tables, GDT and IDT, which
+     * live in EfiBootServicesData/Code (UEFI 2.x, ExitBootServices: boot
+     * services memory becomes the OS's, but nothing moves the structures in
+     * use).  Pass 0 accepts only EfiConventionalMemory and reserves the
+     * window with AllocatePages(AllocateAddress) before ExitBootServices, so
+     * no allocation can land in it later.  Pass 1 is the previous rule
+     * (boot-services and loader memory reclaimed), kept only as a fallback
+     * and logged. */
+    {
+    UINT64 cand0 = cand;
+    int pass;
+    for (pass = 0; pass < 2; pass++) {
+    cand = cand0;
     while (cand + total_window <= XNU_BOOT_DATA_MAX_END) {
         UINT64 next_cand = 0;
         UINT64 pa, win_end;
@@ -2627,10 +2721,11 @@ static int stage_boot_data_window(EFI_BOOT_SERVICES *bs, UINT64 kphys_base,
                 if (pa >= d->PhysicalStart && pa < dend) {
                     if ((d->Attribute & EFI_MEMORY_RUNTIME) == 0 &&
                         (d->Type == EfiConventionalMemory ||
-                         d->Type == EfiBootServicesCode ||
-                         d->Type == EfiBootServicesData ||
-                         d->Type == EfiLoaderCode ||
-                         d->Type == EfiLoaderData)) {
+                         (pass == 1 &&
+                          (d->Type == EfiBootServicesCode ||
+                           d->Type == EfiBootServicesData ||
+                           d->Type == EfiLoaderCode ||
+                           d->Type == EfiLoaderData)))) {
                         pa = (dend < win_end) ? dend : win_end;
                         covered = 1;
                     } else {
@@ -2647,6 +2742,23 @@ static int stage_boot_data_window(EFI_BOOT_SERVICES *bs, UINT64 kphys_base,
                 }
                 break;
             }
+        }
+        if (ok && pass == 0) {
+            EFI_PHYSICAL_ADDRESS r = cand;
+            UINTN wpages = (UINTN)((total_window + (EFI_PAGE_SIZE - 1)) >>
+                                   EFI_PAGE_SHIFT);
+            if (EFI_ERROR(bs->AllocatePages(AllocateAddress, EfiLoaderData,
+                                            wpages, &r)) || r != cand) {
+                cand += EFI_PAGE_SIZE;
+                continue;
+            }
+            loader_log(LOG_INFO, "boot-data window 0x%016llx-0x%016llx reserved (free RAM only)",
+                       (UINT64)cand, (UINT64)(cand + total_window));
+        } else if (ok) {
+            loader_log(LOG_WARN, "boot-data window 0x%016llx-0x%016llx NOT reserved: "
+                       "no free-RAM window below 0x%llx; reclaiming boot-services memory",
+                       (UINT64)cand, (UINT64)(cand + total_window),
+                       (UINT64)XNU_BOOT_DATA_MAX_END);
         }
         if (ok) {
             UINT64 kcur = cand + XNU_BOOT_DATA_SIZE;
@@ -2678,6 +2790,8 @@ static int stage_boot_data_window(EFI_BOOT_SERVICES *bs, UINT64 kphys_base,
             return 1;
         }
         cand = next_cand;
+    }
+    }
     }
 
     bs->FreePool(map);
@@ -2964,6 +3078,10 @@ static UINT32 build_boot_args(EFI_BOOT_SERVICES *bs, EFI_SYSTEM_TABLE *st,
 
     for (off = 0; off < mapsize; off += descsize) {
         EFI_MEMORY_DESCRIPTOR *d = (EFI_MEMORY_DESCRIPTOR *)((UINT8 *)map + off);
+        /* Firmware's own values, before the runtime rewrite below. */
+        loader_note("mm %llu type=%u phys=0x%016llx pages=%llu attr=0x%016llx",
+                    (UINT64)ndesc, (unsigned)d->Type, (UINT64)d->PhysicalStart,
+                    (UINT64)d->NumberOfPages, (UINT64)d->Attribute);
         ndesc++;
         if ((d->Attribute & EFI_MEMORY_RUNTIME) == 0) {
             /* XNU's i386_vm_init() treats all five of these types as usable
@@ -3253,22 +3371,55 @@ static void handoff_to_xnu(EFI_BOOT_SERVICES *bs, EFI_HANDLE image_handle,
     /* D3: last boot-services window for the on-stick black box. */
     blackbox_flush_to_esp();
 
-    bs->GetMemoryMap(&mapsize, 0, &key, &descsize, &descver);
-    mapsize += 2 * descsize;
-    bs->AllocatePool(EfiLoaderData, mapsize, (void **)&map);
-    stt = bs->GetMemoryMap(&mapsize, map, &key, &descsize, &descver);
-    if (EFI_ERROR(stt)) {
-        loader_log(LOG_ERROR, "handoff: final GetMemoryMap failed");
-        return;
-    }
-    loader_log(LOG_INFO, "handoff: ExitBootServices... (%llu kernel segments copied after it)",
-               (UINT64)gKernelSegCount);
-    stt = bs->ExitBootServices(image_handle, key);
-    if (EFI_ERROR(stt)) {
-        loader_log(LOG_ERROR, "handoff: ExitBootServices refused (stale key?)");
-        return;
+    /* UEFI 2.x, EFI_BOOT_SERVICES.ExitBootServices(): if MapKey is stale the
+     * call returns EFI_INVALID_PARAMETER and the caller must call
+     * GetMemoryMap() again and retry; the firmware may already have shut
+     * down part of boot services, so between attempts only GetMemoryMap()
+     * and ExitBootServices() may be called -- no allocation.  The buffer is
+     * therefore allocated once, with slack for descriptors the firmware adds
+     * meanwhile.  QEMU/OVMF accepts the first key; real firmware with timer
+     * events need not. */
+    {
+        UINTN cap, attempt;
+        int stale_test = boot_args_file_has("ravyn_ebs_test=1");
+
+        bs->GetMemoryMap(&mapsize, 0, &key, &descsize, &descver);
+        cap = mapsize + 16 * descsize;
+        if (EFI_ERROR(bs->AllocatePool(EfiLoaderData, cap, (void **)&map))) {
+            loader_log(LOG_ERROR, "handoff: cannot allocate the final memory-map buffer");
+            return;
+        }
+        loader_log(LOG_INFO, "handoff: ExitBootServices... (%llu kernel segments copied after it)",
+                   (UINT64)gKernelSegCount);
+        stt = EFI_INVALID_PARAMETER;
+        for (attempt = 1; attempt <= 8; attempt++) {
+            mapsize = cap;
+            if (EFI_ERROR(bs->GetMemoryMap(&mapsize, map, &key, &descsize, &descver))) {
+                break;
+            }
+            stt = bs->ExitBootServices(image_handle,
+                                       (stale_test && attempt == 1) ? key + 1 : key);
+            if (!EFI_ERROR(stt)) {
+                break;
+            }
+            /* No firmware console from here: UART (if any) and screen marks. */
+            gBootServicesGone = 1;
+            serial_puts("[loader] WARN: handoff: ExitBootServices refused, retrying\n");
+            fb_mark((UINT32)attempt, FB_MARK_WHITE);
+        }
+        if (EFI_ERROR(stt)) {
+            /* Boot services may be half shut down: returning to the shell
+             * fallback would hang invisibly.  Halt with a visible mark. */
+            gBootServicesGone = 1;
+            serial_puts("[loader] FATAL: handoff: ExitBootServices failed after retries\n");
+            fb_mark(0, FB_MARK_MAGENTA);
+            __asm__ volatile("cli");
+            for (;;) { __asm__ volatile("hlt"); }
+        }
+        loader_log(LOG_INFO, "handoff: ExitBootServices OK on attempt %llu", (UINT64)attempt);
     }
     gBootServicesGone = 1;
+    fb_mark(0, FB_MARK_GREEN);
     __asm__ volatile("cli");
     gHandoffEntry = (UINT32)entry;
     gHandoffBootArgs = boot_args_phys;
