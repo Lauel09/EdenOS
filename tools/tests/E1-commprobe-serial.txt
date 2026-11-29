@@ -1,0 +1,4 @@
+# E1 commpage probe: run from the single-user shell with 4 APs online.
+echo E1-COMM-BEGIN
+/usr/local/bin/e1commprobe; echo E1-COMM-EXIT=$?
+echo E1-COMM-STOP-$((6*7))

@@ -554,10 +554,26 @@ commpage_populate_one(
 	c4 = MP_SPIN_TRIES;
 	commpage_stuff(_COMM_PAGE_SPIN_COUNT, &c4, 4);
 
-	/* machine_info valid after ml_get_max_cpus() */
-	c1 = machine_info.physical_cpu_max;
+	/* Ravyn: AP CPUs are registered by IOACPIFamily during IOKit matching,
+	 * which starts only after ml_init_max_cpus() has already released the
+	 * ml_get_max_cpus() call in commpage_cpus().  Apple's platform expert
+	 * registers every CPU before that point, so on Apple
+	 * machine_info.physical_cpu_max/logical_cpu_max are final here; on
+	 * ravynOS they still describe only the boot CPU (observed: both 1 with
+	 * four CPUs online).  libsystem_malloc reads these two bytes to size its
+	 * per-CPU magazines and then indexes them by _os_cpu_number(); a count of
+	 * 1 with APs online makes threads on AP 1..N read past the magazine array
+	 * (notifyd SIGSEGV/SIGABRT respawn loop, 56 kills in 120 s, -smp 2 and
+	 * -smp 4).  Use the already-final CPU count from ml_get_max_cpus() -- the
+	 * same value commpage_cpus() puts in kNumCPUs -- for both fields.
+	 * Source: Apple OSS xnu-6153.141.1 osfmk/i386/commpage/commpage.c
+	 * (original machine_info.*_max reads); SDK cpu_capabilities.h
+	 * (_COMM_PAGE_PHYSICAL_CPUS +0x035, _COMM_PAGE_LOGICAL_CPUS +0x036);
+	 * Libsystem/libsystem_malloc/malloc.c (magazine count from these bytes).
+	 */
+	c1 = (uint8_t)ml_get_max_cpus();
 	commpage_stuff(_COMM_PAGE_PHYSICAL_CPUS, &c1, 1);
-	c1 = machine_info.logical_cpu_max;
+	c1 = (uint8_t)ml_get_max_cpus();
 	commpage_stuff(_COMM_PAGE_LOGICAL_CPUS, &c1, 1);
 
 	c8 = ml_cpu_cache_size(0);

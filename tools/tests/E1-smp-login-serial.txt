@@ -1,0 +1,6 @@
+# E1 4-CPU gate: run the host/guest probe after a multi-user login.
+root
+echo E1-SMP-LOGIN-BEGIN
+sysctl hw.ncpu hw.activecpu
+/usr/local/bin/d3smpprobe; echo E1-PROBE-EXIT=$?
+echo E1-SMP-LOGIN-STOP-$((6*7))
