@@ -92,3 +92,80 @@ compatibility. Same principle as Step B: smallest verifiable thing first.
 
 XNU sources untouched; no Mach-O loader yet; no root filesystem; no APFS/HFS+
 (yet — ESP stays FAT per UEFI requirement, matching real Macs); no arm64.
+
+---
+
+## Sprint 12 (E6): the actual Mach-O handoff — resolved facts
+
+### Which `Boot_Video` form does our kernel read?
+
+**Answer: the extended `Boot_Video` in `boot_args.Video` (offset 1192).**
+`Boot_VideoV1` (offset 1048) is only the legacy fallback.
+
+- `Kernel/xnu/pexpert/i386/pe_init.c:201` branches on
+  `args->Video.v_baseAddr`: when nonzero, lines 202-218 copy **all** of the
+  extended form, including `v_rotate` (and the portrait width/height swap at
+  lines 211-214) and `v_pixelFormat`. Only the `else` branch at lines 222-227
+  reads `args->VideoV1`, which has no rotation field. Both branches are Apple
+  open source, unchanged in this tree (`Apple: xnu-6153.141.1/pexpert/i386/pe_init.c`).
+- `pstart` itself does not read either form: `Kernel/xnu/osfmk/x86_64/start.s`
+  only takes `boot_args` in `%edi`/`%edi`→`%rdi` (lines 233, 238) and never
+  touches a video field. The read happens after the C kernel starts, in
+  `PE_init_platform`.
+- Offsets are verified by a host probe compiled against Apple's header:
+  `tools/tests/E6-layout.host.txt` records `boot_args.VideoV1 1048 24` and
+  `boot_args.Video 1192 56`, `Boot_Video.v_baseAddr` at +48 inside that struct,
+  `boot_args` size 4096. Source: `Apple: xnu-6153.141.1/pexpert/pexpert/i386/boot.h`.
+- **Boot probe:** the loader fills only `Video` (`tools/bootloader/uefi_stub.c`,
+  `fill_video_from_gop`) and zeroes the whole `boot_args` first, so `VideoV1`
+  is guaranteed zero. `E6-VIDEO extended=1 legacy=0` in the guest serial log
+  plus a live 1280x800 GUI framebuffer proves the kernel consumed the extended
+  form; if it had used `VideoV1` the framebuffer state would be all zeroes.
+
+Consequence: filling only `Video` is correct for this kernel. There is no
+reason to duplicate the values into `VideoV1`, but leaving the fallback zero
+also keeps a legacy bootable path if a future booter supplies only V1.
+
+### Static layout checks
+
+`tools/tests/E6-layout.sh` compiles `tools/tests/E6-layout.c` against Apple's
+published header (`$RT/research/xnu-10.15.6/pexpert/...`), diffs its output
+against the committed `tools/tests/E6-layout.host.txt`, and regenerates
+`tools/bootloader/handoff_layout.h`. That generated header is included by the
+loader and holds `_Static_assert`s for `boot_args`, both `Boot_Video` forms,
+`EfiMemoryRange`/`EFI_MEMORY_DESCRIPTOR`, `_BooterKextFileInfo` and
+`_DeviceTreeBuffer`. Gate: `tools/tests/E6-handoff-asserts.sh`.
+
+### Stretch: boot-args round trip
+
+`tools/tests/E6-bootargs-gate.sh` stages a unique token on the ESP as
+`\boot-args`, boots the laptop profile and checks three independent copies:
+the loader's `ESP boot-args:` and `kernel command line:` serial lines, the
+guest's `sysctl kern.bootargs` (which reads `PE_boot_args()`,
+`Apple: xnu-6153.141.1/pexpert/i386/pe_bootargs.c:32-35`), and the
+`/chosen/boot-args` DT property byte length. PASS in `out/E6-bootargs`
+with the token surviving in all three.
+
+### Properties deliberately not published (recorded, not guessed)
+
+The census marks five rows `optional`: `/chosen/boot-uuid` (boot.efi only
+publishes it when a `boot-uuid` boot argument is present — `PD-main
+xnu-loader/src/devtree.c:869`), `/efi/platform/ARTFrequency` and
+`TSCFrequency` (CPU/firmware-measured; XNU 19.6.0 `tsc.c:184` reads only
+ARTFrequency and falls back to MSR ratios), `apple-coprocessor-version`
+(no coprocessor on this platform) and `system-id` (E5 owns `IOPlatformUUID`
+publication). Publishing fabricated values here would violate the
+`INFO_NEEDED` rule; each remains listed with its source line in the census.
+
+`/efi/configuration-table` now gets one child per EFI configuration-table
+entry, with canonical GUID name, 16-byte `guid`, 8-byte `table` and ACPI
+`alias` (`PD-main xnu-loader/src/devtree.c:1175-1219`). `/options` is
+published for the platform-UUID fallback (`Apple: xnu-6153.141.1/iokit/Kernel/IOPlatformExpert.cpp:1062`).
+
+`/defaults` was tried and reverted in the same leg: its mere presence makes
+Apple's `IOPMrootDomain` take the PM-gate path and panic with
+`"RootDomain: not inside PM gate"` before BSD init (observed in `out/E6-dt`,
+caller `IOService::executePMRequest+0xfc`). Cross-lane request: the
+power-management owner must make ravyn's glue satisfy that gate before
+`/defaults` can be published.
+
