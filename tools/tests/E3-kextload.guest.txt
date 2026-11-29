@@ -1,0 +1,12 @@
+# E3 stretch observation, guest only (the host Mac is Apple Silicon and cannot
+# load an x86_64 kext, so this is NOT a host expected-values file):
+# tool: /usr/local/bin/E3-kextload (Apple public KextManagerLoadKextWithURL,
+#       SDK KextManager.h:107) on the in-tree AppleFileSystemDriver.kext.
+# guest kernel 19.6.0, boot out/E3-kextload-2.
+# Observations:
+E3-kextload: rc=1102 name=kIOReturnError (IOKit/IOReturn.h:95, general error)
+E3-kextload: loaded=0
+E3-kextload: no guest panic; D2 kext list unchanged
+E3-kextload: deps=/System/Library/Extensions did not change the result
+# Handed to E4: runtime kext loading via KextManager returns kIOReturnError.
+# Cause not guessed here; the gate records the observed code only.
