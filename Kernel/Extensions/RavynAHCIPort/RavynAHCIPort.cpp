@@ -363,17 +363,41 @@ bool RavynAHCIPort::start(IOService *provider)
         if (!(pi & (1U << p))) continue;
 
         uint32_t ssts = portRead32(p, PORT_SSTS);
-        uint32_t sig  = portRead32(p, PORT_SIG);
         uint32_t tfd  = portRead32(p, PORT_TFD);
         uint32_t det  = PORT_SSTS_DET(ssts);
+
+        /* AHCI 1.3.1: PxSIG is 0xffffffff after an HBA reset and only takes
+         * the device signature once COMRESET has completed and the device is
+         * detected (3.3.5, 12.1.2).  Reading it before the port is brought up
+         * sees the reset placeholder and makes a present ATA disk look like
+         * "non-disk".  Bring the link up first, then re-read the signature.
+         * 0x00000101 is the ATA disk signature (3.3.6); ATAPI is 0xEB140101.
+         */
+        uint32_t sig = portRead32(p, PORT_SIG);
+        if (det == PORT_SSTS_DET_PRESENT) {
+            if (!resetPort(p))
+                AHCI_Log("warning: COMRESET did not complete on port %d, continuing", p);
+            for (uint32_t retry = 0; retry < 100 && sig == 0xFFFFFFFFU; retry++) {
+                IOSleep(1);
+                sig = portRead32(p, PORT_SIG);
+            }
+        }
 
         AHCI_Debug("Port %d  SSTS=%08x SIG=%08x TFD=%08x  DET=%d %s",
                 p, ssts, sig, tfd, det,
                 det == PORT_SSTS_DET_PRESENT
                  ? "<<DEVICE PRESENT>>" : "(no device)");
 
-        if (det != PORT_SSTS_DET_PRESENT || sig != PORT_SIG_SATA)
-            continue;   /* no device, or an ATAPI/other non-disk signature */
+        /* The signature distinguishes ATAPI from ATA, but some HBAs (QEMU's
+         * ICH9-AHCI) leave PxSIG at the all-ones reset value for an ATA disk.
+         * The signature is a hint: IDENTIFY below is the authority on whether
+         * this is a disk.  Accept ATA and unknown; skip ATAPI explicitly.
+         * Linux libata's ahci_port_init uses PxSIG the same way (only the
+         * ATAPI signature changes the class of device). */
+        if (det != PORT_SSTS_DET_PRESENT ||
+            sig == PORT_SIG_SATAPI ||
+            (sig != PORT_SIG_SATA && sig != 0xFFFFFFFFU))
+            continue;   /* no device, or a non-disk (ATAPI/other) signature */
 
         PortState &portState = fPorts[p];
         bzero(&portState, sizeof(portState));
@@ -629,7 +653,12 @@ RavynAHCIPort::waitWhileBusy(uint32_t port, uint32_t timeoutMs)
 {
     for (uint32_t i = 0; i < timeoutMs; i++) {
         uint32_t tfd = portRead32(port, PORT_TFD);
-        if ((tfd & (PORT_TFD_BSY | PORT_TFD_DRQ)) == 0)
+        /* PxTFD.STS.DRQ is the status of the *last* ATA command.  After a port
+         * reset some HBAs (QEMU ICH9-AHCI) leave it set at 0x7f with no
+         * command in flight; waiting for DRQ to clear here never succeeds.
+         * All callers hold fCommandLock and are about to issue a DMA command,
+         * so only BSY is a real "port busy" condition. */
+        if ((tfd & PORT_TFD_BSY) == 0)
             return true;
         IOSleep(1);
     }

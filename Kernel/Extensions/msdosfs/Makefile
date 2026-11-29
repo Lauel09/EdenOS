@@ -5,6 +5,12 @@ KERNEL_PRIVATE = yes
 INFO_PLIST = Info-msdosfs_kext.plist
 BUNDLE_IDENTIFIER = com.apple.filesystems.msdosfs
 BUNDLE_VERSION = 1.10.0
+# The VFS kext registers "msdos" with vfs_fsadd() from msdosfs_module_start
+# (msdosfs_vfsops.c:1571-1599).  Without this the generated kmod_info has
+# _realmain == 0 and _start returns before calling it, so getvfsbyname("msdos")
+# always fails with ENODEV.  See BSD/share/mk/rvn.kext.mk:45-49,77-85.
+MAIN_FUNCTION = msdosfs_module_start
+ANTIMAIN_FUNCTION = msdosfs_module_stop
 
 .PATH: ${.CURDIR}/msdosfs.kextproj/msdosfs.kmodproj
 SRCS = 	msdosfs_conv.c \
