@@ -1,0 +1,7 @@
+# E3 kextstat: log in, run the real kextstat tool and the D2 probe, print a
+# unique gate marker (the echoed command contains arithmetic, not the value).
+root
+/usr/local/bin/E3-kextstat > /tmp/E3KS.out 2>/tmp/E3KS.err; echo "E3KS-RC-$?"
+cat /tmp/E3KS.out
+/usr/local/bin/D2-kpi-kextstat
+echo "E3KS-GATE-$((7*8))"

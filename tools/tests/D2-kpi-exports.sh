@@ -23,6 +23,10 @@ RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
 REF=${XNU_REF:-$RT/research/xnu-10.15.6}
 ARCH=${D2_ARCH:-x86_64}
 OURS=${D2_EXPORTS_DIR:-$ROOT/Kernel/xnu/config}
+# The build clone lives next to this tree in both the main checkout
+# ($RT/ravynos -> $RT/build) and a worktree ($RT/wt/<ID>/ravynos ->
+# $RT/wt/<ID>/build).  D2_BUILD overrides it.
+BUILD=${D2_BUILD:-$ROOT/../build}
 
 fail() { echo "D2-kpi-exports: FAIL $*"; exit 1; }
 
@@ -41,7 +45,7 @@ BUNDLES=(
 
 # Optional built kernel, used only to verify wildcard expansions.
 KERN=""
-for c in "$ROOT/../build/Users/ariya/Documents/ravyn-os-test/ravynos/Kernel/xnu/RELEASE_X86_64/kernel" \
+for c in "$BUILD/Users/ariya/Documents/ravyn-os-test/ravynos/Kernel/xnu/RELEASE_X86_64/kernel" \
          "$RT/build/Users/ariya/Documents/ravyn-os-test/ravynos/Kernel/xnu/RELEASE_X86_64/kernel"; do
   [ -f "$c" ] && { KERN=$c; break; }
 done
