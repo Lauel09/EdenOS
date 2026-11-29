@@ -392,6 +392,11 @@ static NSString *_pathForPID(pid_t pid) {
             bitmapInfo:kCGBitmapByteOrderDefault|kCGImageAlphaPremultipliedFirst];
     winrec.frame = winrec.geometry;
 
+    /* E9 stage trace: opt-in only, so ordinary WindowServer runs stay quiet. */
+    if(getenv("RV_E9_TRACE") != NULL)
+        NSLog(@"E9-SURFACE window=%u bytes=%lu", winrec.number,
+              (unsigned long)winrec.bufSize);
+
     [app addWindow:winrec];
     [self addWindowByLevel:winrec];
     if(curApp == app)
@@ -760,6 +765,9 @@ static NSString *_pathForPID(pid_t pid) {
        (R=B=255), so fbcheck's assertion holds for RGBX or BGRX layouts. */
     BOOL drawProof = (getenv("RV_DRAW_PROOF") != NULL);
     BOOL drawProofLogged = NO;
+    /* E9 stage trace: opt-in only. */
+    BOOL e9Trace = (getenv("RV_E9_TRACE") != NULL);
+    BOOL e9LoggedComposite = NO;
 
     while(ready == YES) {
         if(poll(&fds, 1, 50) > 0)
@@ -789,6 +797,10 @@ static NSString *_pathForPID(pid_t pid) {
                      * here — that would pin one app's window on top of every
                      * other app's windows regardless of orderFront:. */
                     [ctx drawImage:win.surface inRect:win.geometry];
+                    if(e9Trace && !e9LoggedComposite) {
+                        NSLog(@"E9-COMPOSITE window=%u", win.number);
+                        e9LoggedComposite = YES;
+                    }
                 }
             }
             /* Apple's menu bar sits above every normal window. */
