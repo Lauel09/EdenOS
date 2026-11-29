@@ -1,0 +1,14 @@
+E9-shm-fchown host output (sprint 12 leg 1)
+Host: Apple Silicon macOS 26, Apple SDK
+/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk, x86_64 slice.
+Run: xcrun clang -arch x86_64 -isysroot "$SDK" -mmacos-version-min=10.15 -O1 -w \
+       -o /tmp/E9-shm-fchown tools/tests/E9-shm-fchown.c && /tmp/E9-shm-fchown
+
+shm_open=3 errno=No such file or directory
+fchown FAIL Invalid argument
+st uid=501 gid=20 mode=600 size=4096
+
+=> fchown() on a POSIX shm descriptor returns EINVAL on the host for the same
+call sequence as CoreServices/WindowServer/WindowServer.m:360-380. The guest WS
+line "shmfd fchown failed: Invalid argument" therefore matches Apple and is
+not a ravyn defect; the surface is still created and composited.
