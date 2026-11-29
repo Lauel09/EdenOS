@@ -44,8 +44,12 @@ while [ -z "$SLOT" ]; do
 done
 printf 'D3 %s %s smp\n' "$$" "$(date +%s)" > "$COORD/$SLOT/owner"
 
+# The 4-CPU probe runs from the single-user shell.  Multi-user login with all
+# four APs online is gated separately by E1-smp-login.sh (the commpage CPU
+# count had to be fixed first); this gate pins the sysctl/probe side only.
+# The floor below still boots multi-user at -smp 1.
 tools/xnu-boot.sh --laptop --no-build --fast --secs 240 \
-    --serial-expect 'login: ' --serial-input "$ROOT/tools/tests/D3-smp-serial.txt" \
+    --boot-args -s --serial-input "$ROOT/tools/tests/D3-smp-serial.txt" \
     --stop-on "D3-SMP-STOP-$((6*7))" --out "$OUT" > "$HOST/run.log" 2>&1 || true
 S="$OUT/serial.log"
 [ -s "$S" ] || fail "no serial log (see $HOST/run.log)"
@@ -56,7 +60,7 @@ ck 'D3-NCPU=4'
 # Partial gate for the ncpus fix alone (AP bring-up is still open): leg 2 runs
 # D3-smp-gate.sh without this flag for the full milestone check.
 if [ "${D3_SMP_NCPU_ONLY:-0}" = 1 ]; then
-    echo "D3-ncpu PASS: hw.ncpu=4 with -smp 4 (activecpu/AP bring-up still open)"
+    echo "D3-ncpu PASS: hw.ncpu=4 with -smp 4 (full 4-AP login gated by E1-smp-login.sh)"
     exit 0
 fi
 ck 'D3-ACTIVECPU=4'
@@ -77,7 +81,8 @@ A4_QEMU_EXTRA='-smp 1' tools/xnu-boot.sh --laptop --no-build --fast --secs 240 \
 FS="$F/serial.log"
 [ -s "$FS" ] || fail "floor boot produced no serial log (see $HOST/floor.log)"
 grep -a '^D3-SMP-FLOOR-STOP-42' "$FS" > /dev/null || fail "floor never completed (see $FS)"
-grep -aE '^hw\.(ncpu|activecpu): 1\r?$' "$FS" > /dev/null ||
+# The serial console echoes CR twice on some boots; allow both.
+grep -aE '^hw\.(ncpu|activecpu): 1\r*$' "$FS" > /dev/null ||
     fail "floor -smp 1 did not report ncpu/activecpu 1 (see $FS)"
 
 echo "D3-smp PASS: hw.ncpu=4, hw.activecpu=4, CPUs=$ids ($used used); floor -smp 1 PASS"
