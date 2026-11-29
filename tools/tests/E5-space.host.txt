@@ -1,0 +1,19 @@
+# E5-space expected values (expected-values file, not ravyn output).
+# The host Mac is Apple Silicon on macOS 26 and has no x86 ACPI to probe;
+# every value below is attributed to the SDK header, not to a guest run.
+#   SDK: IOKit/acpi/IOACPITypes.h:71-74 - kIOACPIAddressSpaceOpRead == 0,
+#         kIOACPIAddressSpaceOpWrite == 1.
+#   SDK: IOKit/acpi/IOACPITypes.h:60-66 - SystemMemory 0, SystemIO 1,
+#         PCI config 2, EmbeddedController 3, SMBus 4.
+#   SDK: IOKit/IOReturn.h:95,109 - kIOReturnSuccess 0,
+#         kIOReturnUnsupported 0xe00002c7.
+#   SDK: IOKit/acpi/IOACPIPlatformExpert.h:108-119 - register/unregister
+#         address-space handler with (device, spaceID, handler, context).
+reg=0
+rd=0
+val=0x5a
+wr=0
+rop=0
+wop=1
+wrote=0xa5
+post=0xe00002c7

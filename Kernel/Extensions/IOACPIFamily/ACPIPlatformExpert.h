@@ -144,9 +144,66 @@ class ACPIPlatformExpert : public IOACPIPlatformExpert {
      * NULL for every request. */
     OSDictionary * _acpiTables = NULL;
 
+    /* E5: FADT event blocks (spec: ACPI 6.x section 4.8, FADT fields at
+     * 0x2e/0x30/0x34/0x38/0x50/0x58/0x5c) and the map from an ACPI event to
+     * the interrupt event source index returned to leaf kexts. */
+    struct E5FADT {
+        UInt16 sciInt;
+        UInt32 smiCmd;
+        UInt8  acpiEnable;
+        UInt32 pm1aEvtBlk;
+        UInt32 pm1aCntBlk;
+        UInt8  pm1EvtLen;
+        UInt32 gpe0Blk;
+        UInt8  gpe0BlkLen;
+        IOPhysicalAddress facsAddr;
+        volatile UInt32 *globalLock;
+        IOMemoryDescriptor *facsDesc;
+        IOMemoryMap *facsMap;
+        UInt32 lockSeq;
+        bool   valid;
+    } _e5FADT = {};
+    bool _e5Verbose = false;
+    enum { kE5MaxEventSources = 32 };
+    struct E5EventSource {
+        IOService *device;
+        UInt32      number;
+        bool        isGPE;
+        bool        inUse;
+    } _e5EventSources[kE5MaxEventSources] = {};
+    unsigned _e5EventCount = 0;
+    IOService * _e5SCINub = NULL;
+    bool _e5SCIEnabled = false;
+    UInt32 _e5SCICount = 0;
+    /* SDK IOACPIPlatformExpert.h:108-119: address-space handlers registered
+     * by leaf kexts; a NULL device key matches every caller of the platform
+     * wide read/write methods (which carry no device argument). */
+    struct E5SpaceHandler {
+        IOACPIPlatformDevice *device;
+        IOACPIAddressSpaceID  spaceID;
+        IOACPIAddressSpaceHandler handler;
+        void *context;
+    } _e5SpaceHandlers[kE5MaxEventSources] = {};
+    unsigned _e5SpaceHandlerCount = 0;
+
     void PE_Log(const char *fmt, ...);
     bool parseACPI(IOService *provider);
     bool cacheACPITable(const char *name, const void *bytes, UInt32 length);
+    /* E5 test path: boot-arg "e5addr=1" exercises readAddressSpace/
+     * writeAddressSpace against FADT PM_TMR_BLK, CMOS RTC and RSDP RAM. */
+    void runAddressSpaceSelfTest(void);
+    void runAddressSpaceHandlerSelfTest(void);
+    void runGlobalLockSelfTest(void);
+    bool e5CacheFADT(void);
+    bool e5EnableSCI(void);
+    void e5SetEventEnable(bool isGPE, UInt32 number, bool enable);
+    void e5DispatchEvents(bool verbose);
+    static void e5SCIHandler(OSObject *target, void *refCon,
+                             IOService *nub, int source);
+    void runGPESelfTest(void);
+    /* Publish the SMBIOS type 1 UUID through XNU's IOPlatformUUID contract
+     * (Apple: xnu-10.15.6/iokit/Kernel/IOPlatformExpert.cpp:1410-1414). */
+    void publishPlatformUUID(void);
     void parseAPIC(void * table, IOService * nub);
     void parseFADT(void * table, IOService * nub);
     void parseMCFG(void * table, IOService * nub);
