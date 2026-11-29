@@ -53,6 +53,29 @@ child with `SLSMainConnectionID()` initialized in the parent (**P**).
 - `INFO_NEEDED: valid argument shapes for SLPSFindProcessByDisplayName and SLPSFindProcessByPID that return a PSN (sources tried: SDK headers, host probes with CFString and PID inputs — 0 or an exception).`
 - `INFO_NEEDED: argument count for SLPSBringNextToFront (REA rendered 0 parameters; the host call with no arguments returned 0x3eb, so no evidence of a used argument was obtained).`
 
+### s12 (E0) follow-up: `SLPSBringNextToFront` argument model
+
+Clean-room note: instruction-level register-use observation of the same
+shared-cache-extracted SkyLight dylib (SHA-256
+`bc039ae29aad6c54de6682a135691035d7f8ea498957a9e7ee21ab85ab35549f`) in REA
+Ghidra 12.2; only register use and constants are published, no assembly,
+pseudocode or control-flow description. Evidence tag **I2**.
+
+- [I2] At entry (`0x186e4af68`) the function saves callee registers and a
+  stack-guard value, then calls an internal helper and keeps that helper's
+  `x0` in `x19`. It does not save or rewrite `x0` before that first internal
+  call, so a caller-supplied `x0` could be forwarded; no caller-supplied
+  `x1`–`x8` value is used, and `x0` is later set to the stack pointer for a
+  Mach-message build. The REA boundary reports zero parameters and the
+  no-argument host call above returned `0x3eb`; no evidence of a used
+  argument was obtained, so **zero arguments remains the published model**
+  rather than a proved absence of an implicit value. The meaning of `0x3eb`
+  is unchanged and is not guessed here.
+
+The other two `INFO_NEEDED` items in this section remain open: no public
+source or probe in this leg established the options/value meanings or a PSN-
+returning shape for the lookup calls.
+
 ## REA notes
 
 REA supplied parameter counts and register classes for all 15 entries; the

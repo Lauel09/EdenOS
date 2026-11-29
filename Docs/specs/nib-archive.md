@@ -407,3 +407,134 @@ other OS releases; any behavioural difference between coderVersion 9 and 10;
 the rule that selects the `UINib*` root schema; meaning of `formatVersion`
 values other than 1. Sources tried are unchanged, plus the wider byte scan
 above. No value was guessed.
+
+---
+
+## 6. s12 (E0) additions — wider host scan and build-metadata correlation
+
+Clean-room note: this section is the sprint-12 RE lane's addition to the three
+`INFO_NEEDED` items above. It uses only host `.nib` files and their bundles'
+`Info.plist` metadata; the byte walker is
+`/Users/ariya/Documents/ravyn-os-test/re/E0-nibscan.py` and its full output is
+`re/E0-nibscan.json` (raw material outside the repository). No disassembly or
+closed-binary RE was used for these results. Evidence: **H6** = byte scan of
+host archives, **M6** = `Info.plist` metadata of the bundle containing each
+archive.
+
+### 6.1 Corpus
+
+[H6] 7,679 candidate `.nib`/`.storyboardc` paths were examined under
+`/System/Library`, `/System/Applications`, `/System/Cryptexes`, `/Applications`,
+`/Library`, `/usr`, `/opt` and `/Volumes`; **6,135** began with `NIBArchive`.
+This is a differently-rooted, de-duplicated corpus from the 6,638 files of §5,
+so the counts below are not directly comparable with those earlier numbers.
+[H6] `formatVersion` was 1 in all 6,135; `coderVersion` was 10 in 6,007 and 9
+in 128; the `LNE\0` trailer occurred in 45 files; 6,032 files used the
+`IB.objectdata` root schema and 103 the `UINib*` schema.
+
+### 6.2 Tag → OS: negative result
+
+[H6, M6] Tagged files in this corpus are `101300` (122 files), `110000` (72) and
+`101500` (6); no real file uses the other five tags that `NSNib` accepts (§5.1).
+Cross-tabulating each tagged archive with the `DTSDKName` recorded in its
+enclosing bundle gives:
+
+| Tag | `DTSDKName` values observed (file counts) |
+|---|---|
+| `101300` | macosx10.12 (37), 12.0 (5), 12.1 (30), 12.3 (15), 13.3 (2), 14.2 (2), 15.1 (4), 15.5 (2), 26.2 (1), 26.5 (24) |
+| `110000` | macosx10.12 (24), 12.0 (1), 12.1 (27), 12.3 (5), 14.2 (2), 15.1 (8), 15.5 (2), 26.0.internal (1), 26.2 (1), 26.5 (1) |
+| `101500` | macosx15.1 (5), 26.0.internal (1) |
+
+[M6] `LSMinimumSystemVersion`/`MinimumOSVersion` overlap just as widely: for
+`101300` the values include 10.9 (5), 10.12 (10), 10.13 (104 across two
+spellings) and 11.0 (2); for `110000` they include 10.9 (1), 10.12 (1), 10.13
+(64), 10.15 (5) and 26.0 (1).
+
+**Settled as far as host files allow:** the `keyedobjects-<tag>` number does
+**not** encode the build SDK or the minimum OS of the containing bundle: the
+same tag occurs across SDKs 10.12–26.5 and across different minimum-OS values,
+and the same bundle can carry two tags (for example TeXShop.app carries both
+`101300` and `110000`). The tags are producer-selected format versions, not OS
+release markers. `INFO_NEEDED` remains the producer's rule for choosing a tag
+(sources tried: §5 acceptance probe, this SDK/min-OS cross-tabulation and the
+209 tagged files in the two scans); no mapping was invented.
+
+### 6.3 coderVersion 9 narrowed
+
+[H6, M6] All 128 version-9 archives occur in bundles whose `DTSDKName` is
+`macosx12.0` (6 files) or `macosx12.1` (122); version-10 archives span SDKs
+10.12 through 27.0. By path, the version-9 files belong to Sparkle framework
+copies under `/Applications/Transmission.app` (12 files) and Logitech
+`Options`/`LogiMgr Uninstaller` bundles (the remainder). All have the
+`IB.objectdata` root schema and no `LNE\0` trailer.
+**Settled as far as host files allow:** coderVersion 9 is associated with
+bundles built with the macOS 12.0/12.1 SDK in this corpus, not with a distinct
+container layout (§1.7 already showed identical table layout and decode).
+`INFO_NEEDED` remains any behavioural difference in the decoder (sources
+tried: byte-walk comparison, key/schema comparison, host `UINibDecoder`
+decode, this SDK correlation). No difference was observed and none was guessed.
+
+### 6.4 `LNE\0` trailer narrowed
+
+[H6, M6] All 45 trailer-bearing archives have the `UINib*` root schema and none
+has `IB.objectdata`. Where the enclosing bundle records a `DTSDKName`, all 20
+such archives record `macosx27.0`; the other 25 have no discoverable bundle
+metadata. No trailer-bearing archive in this corpus records an SDK older than
+27.0; the 6,090 non-trailer archives include SDKs from 10.12 through 27.0.
+**Settled as far as host files allow:** in this corpus the trailer is emitted
+with the newer `UINib*` schema and SDK 27.0 builds; it is not a general
+`IB.objectdata` feature. `INFO_NEEDED` remains the meaning of the four bytes
+and the emission rule on other OS releases (sources tried: §1.7 correlation,
+this SDK correlation and host decode). `LNE` is not expanded here: no source
+used gives the expansion.
+
+### 6.5 Decoder probes that mutate the trailer and coderVersion bytes
+
+Clean-room note: the host probe `re/probes/E0-nibbytes.m` copies a host nib,
+changes one byte field, and asks Apple's `UINibDecoder` only for
+`containsValueForKey:` and `decodeIntForKey:` (no object materialization, which
+needs UIKit classes absent on this host). Full output is in
+`re/E0-nibbytes.host.txt`; raw material stays outside the repository. Evidence:
+**P6** = host decoder observation.
+
+- [P6] LNE archive `WACheckmarkTableViewCell.nib` (4,475 bytes, suffix
+  `4c 4e 45 00`, coderVersion 10): the unmodified copy and three mutated copies
+  (first trailer byte XOR 1, suffix removed, all four suffix bytes zeroed) all
+  answered `has=1` for `UINibTopLevelObjectsKey`, `UINibObjectsKey`,
+  `UINibConnectionsKey` and `IBUINibLNEVersionKey`, with `int=1` for the last;
+  `UINibEncoderEmptyKey` answered `has=0` in all four. **Settled:** the four
+  trailing bytes are not consulted by `UINibDecoder`'s key access on this host;
+  their meaning is still `INFO_NEEDED` (sources tried: byte corruption,
+  truncation and zeroing plus `UINibDecoder` key queries).
+- [P6] Version-9 archive `SUStatus.nib/keyedobjects-101300.nib` (10,682 bytes,
+  coderVersion 9) and the same copy with the coderVersion byte changed to 10
+  gave identical answers: `IB.objectdata has=1`, and `NSRoot`, `NSObjectsKeys`,
+  `NSInlinedValue`, `UINibEncoderEmptyKey` all `has=0`. A version-10 archive
+  (24,137 bytes) and the same copy patched to coderVersion 9 likewise gave
+  identical answers. **Settled:** no difference in `UINibDecoder` key access was
+  observed from changing the coderVersion field between 9 and 10; any other
+  behavioural difference is still `INFO_NEEDED` (sources tried: both patch
+  directions and host decode).
+- [P12] A distinct host path, full `NSNib` load through
+  `-[NSNib initWithNibData:bundle:]` and `instantiateWithOwner:topLevelObjects:`
+  (`re/probes/E0-nibver.m`, output `re/E0-nibver.host.txt`, outside the
+  repository), gives the same negative result. A coderVersion 9 archive
+  (`SUUpdateAlert.nib/keyedobjects-101300.nib`) loaded with 3 top-level
+  objects (NSApplication, NSWindow, NSUserDefaultsController) both as-is and
+  with byte 14 patched from 9 to 10; a coderVersion 10 archive (Language
+  Chooser `MainMenu.nib/keyedobjects-110000.nib`) loaded with 12 top-level
+  objects both as-is and patched to 9. In every pair the object counts and
+  class multisets matched; only the top-level ordering varied between runs,
+  which is already known not to be stable (D1 handoff). **Settled:** no
+  observable difference in full nib instantiation from the coderVersion field
+  between 9 and 10 on this host; any other behavioural difference stays
+  `INFO_NEEDED` (sources now additionally tried: public NSNib load in both
+  patch directions on two archives).
+- [P13] The same full-`NSNib` route was tried on an LNE-trailer nib
+  (`WACheckmarkTableViewCell.nib`, 4,475 bytes, tail `4c 4e 45 00`) with the
+  trailer intact, removed, zeroed and with its first byte flipped
+  (`re/probes/E0-niblne.m`, output `re/E0-niblne.host.txt`, outside the
+  repository). All four variants returned `instantiate=NO`, zero top-level
+  objects: AppKit's `NSNib` cannot instantiate this `UINib*` root-schema nib
+  on this host, so the trailer's writer meaning stays `INFO_NEEDED` (sources
+  now additionally tried: full NSNib load with four trailer mutations).

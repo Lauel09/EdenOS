@@ -405,7 +405,10 @@ Stored as int16 in 7,458 of the 7,498 NSView instances, int8 in 25 and int64 in 
 | 4 | 16 | `NSViewHeightSizable` | SDK, P (256 → 272) |
 | 5 | 32 | `NSViewMaxYMargin` | SDK, P (256 → 288) |
 
-INFO_NEEDED: meaning of the baseline bit 8 (value 256), which is present with no mask set and in most observed NSView-family values (one host NSView value, 12, lacks it) (sources tried: one-property public setters for autoresizing mask, wantsLayer, and all host nib values). INFO_NEEDED: meaning of the high bit seen in some host values such as −2147483380 (sources tried: host nib byte observation, public setters). `wantsLayer` is not packed into this word: it writes the separate key `NSViewIsLayerTreeHost` as true (P).
+The baseline bit 8 (value 256) and the high bit seen in some host values such
+as −2147483380 are **settled in §9 (s12 E0 leg 2)**: bit 8 is
+`autoresizesSubviews` and bit 31 is `hidden`. `wantsLayer` is not packed into
+this word: it writes the separate key `NSViewIsLayerTreeHost` as true (P).
 
 ### 3.2 `NSCellFlags` and `NSCellFlags2` (NSButtonCell, NSTextFieldCell)
 
@@ -414,7 +417,7 @@ INFO_NEEDED: meaning of the baseline bit 8 (value 256), which is present with no
 | Word | Bit | Observed change | Evidence |
 |---|---:|---|---|
 | NSCellFlags | 31 | set for `NSControlStateValueOn` and `NSControlStateValueMixed` (0x04000000 → 0x84000000) | P |
-| NSCellFlags | 29 | cleared when `enabled` is NO (0x04000000 → 0x24000000) | P |
+| NSCellFlags | 29 | **set** when `enabled` is NO (0x04000000 → 0x24000000); s12 re-probe corrected the earlier "cleared" wording | P |
 | NSCellFlags | 23 | set for `bordered` YES on NSTextFieldCell (0x04000000 → 0x04800000) | P |
 | NSCellFlags | 22 | set for `bezeled` YES on NSTextFieldCell (0x04000000 → 0x04400000) | P |
 | NSCellFlags | 6 | set for `NSLineBreakByTruncatingTail` on NSButtonCell (0x04000000 → 0x04000040) | P |
@@ -423,6 +426,16 @@ INFO_NEEDED: meaning of the baseline bit 8 (value 256), which is present with no
 | NSCellFlags2 | 11 | set for `NSLineBreakByTruncatingTail` (0x08000000 → 0x08000800) | P |
 
 On this host the SDK's `TARGET_ABI_USES_IOS_VALUES` branch is in effect: a compiled probe printed `NSTextAlignmentLeft=0`, `Center=1`, `Right=2`, `Justified=3`, `Natural=4` (P, SDK: `NSText.h`). Default `NSCellFlags2` differs by class: 0x08000000 for NSButtonCell (alignment centre) and 0 for NSTextFieldCell (alignment left) (P). INFO_NEEDED: meaning of baseline `NSCellFlags` bit 26 and of the further high bits seen in host values (sources tried: public cell setters and host nib byte observation).
+
+s12 (E0) re-probe over 15 additional public `NSTextFieldCell` setters
+(`re/probes/E0-cell.m`, output `re/E0-cell.host.txt` / `re/E0-cell-flags.txt`)
+confirmed the bit-29 direction above and added: `setEditable:YES` → bits
+21, 26, 28 (0x14200000); `setWraps:NO` → bit 6 (0x04000040);
+`setUsesSingleLineMode:YES` → `NSCellFlags2` bit 6 (64);
+`setTruncatesLastVisibleLine:YES` → `NSCellFlags2` bit 8 (256);
+`setAllowsEditingTextAttributes:YES` → `NSCellFlags2` bit 30 (0x40000000).
+No setter probed clears baseline bit 26, so its meaning remains
+`INFO_NEEDED`; no name was invented.
 
 ### 3.3 `NSButtonFlags` and `NSButtonFlags2` (NSButtonCell)
 
@@ -437,7 +450,23 @@ Baseline `NSButtonFlags` 0x86804000 and `NSButtonFlags2` 1 for a default cell (P
 | NSButtonFlags2 | 3 | set for `showsBorderOnlyWhileMouseInside` YES (1 → 9) | P |
 | NSButtonFlags2 | 1–2 | set for `transparent` YES (1 → 6) | P |
 
-Host nib `NSButtonFlags2` values include 0, 2, 35, 129 and 167 (H). The 0x80 bit in 129 and 167 was not produced by any public setter used here. INFO_NEEDED: meaning of `NSButtonFlags2` bit 7 and of the remaining unassigned bits in both words (sources tried: 16 bezel styles, image, alternate image, image position, transparent, border-mouse-only, state, key equivalent, alternate title; expected values in these two words are not declared in the SDK headers).
+Host nib `NSButtonFlags2` values include 0, 2, 35, 129 and 167 (H). The 0x80 bit in 129 and 167 was not produced by any public setter used here.
+
+s12 (E0) settled bit 7: a controlled probe (`re/probes/E0-button.m`,
+`re/E0-button.host.txt` / `re/E0-button-flags.txt`) set `imageScaling:` to
+each of the four SDK values and read `NSButtonFlags2` back from an
+`NSKeyedArchiver` archive. With the default bit 0 (1) present:
+`NSImageScaleProportionallyDown` (0) → 129 (bits 7+0),
+`NSImageScaleAxesIndependently` (1) → 193 (bits 7+6+0),
+`NSImageScaleNone` (2) → 1 (bit 0), and
+`NSImageScaleProportionallyUpOrDown` (3) → 65 (bits 6+0). Bits 7 and 6 are
+therefore a two-bit `imageScaling` field with the observed encoding
+`value = (bit7 ? 0 : 2) + (bit6 ? 1 : 0)`. A second, independent check patching
+the 0x80 bit in a host nib's `NSButtonFlags2` value 129 to 0 changed the
+instantiated button's public `imageScaling` from 0 to 2 (`re/probes/E0-nibbutton.m`).
+This is the meaning of the previously unexplained 0x80 bit; the remaining
+unassigned bits in both words stay `INFO_NEEDED` (sources tried as above plus
+the four scaling values and a nib byte patch; SDK declares no flag layout).
 
 ### 3.4 `NSfFlags` (NSFont)
 
@@ -457,7 +486,7 @@ Observed `NSWTFlags` values span −1610612736 to 1618481152 across 27 distinct 
 
 `NSColor`'s `NSColorSpace` key takes 1, 3, 4 and 6 in the corpus (H). Public-API probes gave 1 for calibrated, sRGB and Display P3 colours, 2 for device colours, 3 for catalog black/white and 6 for `controlAccentColor` and `controlTextColor` (P); value 4 was not reproduced. These values do not match the SDK `NSColorSpaceModel` enum (SDK: `NSColorSpace.h`). INFO_NEEDED: meaning of value 4 and of the `NSColorSpace` encoding (sources tried: host nib byte observation, public colour constructors, SDK `NSColorSpace.h`).
 
-Observed but unmapped integer enumerations: `NSWindowTitleVisibility` 1; `NSWindowTabbingMode` 2; `NSWindowToolbarStyle` 1, 2, 3; `NSWindowAnimationBehavior` 2, 3, 4, 5; `NSTitlebarSeparatorStyle` 1; `NSTextFieldAlignmentRectInsetsVersion` 2; `NSTextFieldLineBreakStrategyVersion` 2; `NSLineBreakStrategy` 65535; `NSControlSize2` 0, 1, 2, 3; `NSControlSendActionMask` 4 and 65540; `NSControlWritingDirection` −1; `NSMnemonicLoc` 2147483647; `NSAuxButtonType` −1, 2, 3, 4, 5, 7 (H). INFO_NEEDED: the enumeration meanings of these keys (sources tried: host nib byte observation and the public setters listed in section 3; no SDK header declares these coder keys).
+Observed but unmapped integer enumerations: `NSWindowTitleVisibility` 1; `NSWindowTabbingMode` 2; `NSWindowToolbarStyle` 1, 2, 3; `NSWindowAnimationBehavior` 2, 3, 4, 5; `NSTitlebarSeparatorStyle` 1; `NSTextFieldAlignmentRectInsetsVersion` 2; `NSTextFieldLineBreakStrategyVersion` 2; `NSLineBreakStrategy` 65535; `NSControlSize2` 0, 1, 2, 3; `NSControlSendActionMask` 4 and 65540; `NSControlWritingDirection` −1; `NSMnemonicLoc` 2147483647; `NSAuxButtonType` −1, 2, 3, 4, 5, 7 (H). **Settled in §8 (s12 E0) except `NSMnemonicLoc`.** The identifiers are nib coder keys, not SDK property names; §8 maps their values to SDK-declared enum constants using the SDK headers and public setters.
 
 ## 4. Gaps in `nib-archive.md` settled by this corpus
 
@@ -482,17 +511,275 @@ Among real host nib directories, `keyedobjects-101300.nib` occurs 120 times (6 o
 | AppKit | 36 | `NSStoryboardVersion` (integer 1), `NSStoryboardMainMenu` (string, observed value `MainMenu`), `NSViewControllerIdentifiersToNibNames` (dict), `NSViewControllerIdentifiersToUUIDs` (dict); 14 of the 36 also have `NSStoryboardDesignatedEntryPointIdentifier` (string) | H |
 | UIKit | 17 | `UIStoryboardVersion` (integer 1), `UIViewControllerIdentifiersToNibNames` (dict); 15 of the 17 also have `UIStoryboardDesignatedEntryPointIdentifier` (string) | H |
 
-In all 53 maps, every identifier is equal to its nib-name value; no remapped identifier was observed (H). The designated entry point value names one of the mapped identifiers, for example `NSWindowController-4Ei-PA-Ywd` in `Notes.app/.../Settings.storyboardc` and `UIViewController-01J-lp-oVM` in `Magnifier.app/.../LaunchScreen.storyboardc` (H). The `NSViewControllerIdentifiersToUUIDs` values are uppercase hyphenated UUID strings; the `-view-` nib filenames embed a UUID prefix and two six-character identifiers (H). INFO_NEEDED: which of these keys AppKit requires at load time and how a `-view-` nib is selected (sources tried: plist survey of 53 bundles and the file lists; no host nib-loading probe was run for this stretch item).
+In all 53 maps, every identifier is equal to its nib-name value; no remapped identifier was observed (H). The designated entry point value names one of the mapped identifiers, for example `NSWindowController-4Ei-PA-Ywd` in `Notes.app/.../Settings.storyboardc` and `UIViewController-01J-lp-oVM` in `Magnifier.app/.../LaunchScreen.storyboardc` (H). The `NSViewControllerIdentifiersToUUIDs` values are uppercase hyphenated UUID strings; the `-view-` nib filenames embed a UUID prefix and two six-character identifiers (H). **Load-time requirements are settled in §11 (s12 E0 leg 2)** for the AppKit style; the UIKit style is not determinable on this host (§11).
 
 ## 6. Index of `INFO_NEEDED` items
 
-- Baseline bit 8 and high bits of `NSvFlags` (§3.1).
 - Baseline bit 26 and further high bits of `NSCellFlags`; unassigned `NSCellFlags2` bits (§3.2).
 - `NSButtonFlags2` bit 7 and remaining unassigned button-cell bits (§3.3).
 - Semantics of `NSfFlags` bits (§3.4).
-- `NSWTFlags`, `NSImageFlags` and the unmapped enumerations in §3.7, including `NSColorSpace` value 4.
+- `NSWTFlags`, `NSImageFlags` and `NSMnemonicLoc` in §3.7 (the other §3.7 enumerations and `NSColorSpace` values are settled in §7/§8).
 - Writer rule for the `LNE` trailer, behavioural difference between coderVersion 9 and 10, and the tag-to-OS-release mapping (§4).
-- `.storyboardc` load-time requirements and `-view-` nib selection (§5).
+
+## 7. s12 (E0) addition — `NSColorSpace` coder values from public constructors
+
+Clean-room note: this section settles the `NSColorSpace` value-4 item in the
+§6 index. A host Objective-C program constructs `NSColor` objects with public
+AppKit APIs, archives each with `NSKeyedArchiver`, and reads the resulting
+`NSColorSpace` integer from the `$objects` array. No disassembly or private
+API was used. Probe `re/probes/E0-color.m`, raw output
+`re/E0-color.host.txt` and `re/E0-color-values.txt` are outside the
+repository. Evidence: **P7** = host public-API probe.
+
+[P7] Controlled constructor → archived `NSColorSpace` value:
+
+| Constructor | Value | Evidence |
+|---|---:|---|
+| `colorWithCalibratedRed:green:blue:alpha:`, `colorWithSRGBRed:…`, `colorWithCalibratedHue:…` | 1 | P7 |
+| `colorWithDeviceRed:…`, `colorWithDeviceHue:…` | 2 | P7 |
+| `colorWithCalibratedWhite:alpha:`, `colorWithGenericGamma22White:alpha:`, `colorWithWhite:alpha:`, `blackColor`, `whiteColor`, `clearColor` | 3 | P7 |
+| `colorWithDeviceWhite:alpha:` | **4** | P7 |
+| `colorWithDeviceCyan:magenta:yellow:black:alpha:` | **5** | P7 |
+| `controlTextColor`, `labelColor`, `secondaryLabelColor`, `placeholderTextColor`, `separatorColor`, `selectedTextBackgroundColor`, `controlBackgroundColor`, `windowBackgroundColor`, `controlAccentColor`, `systemBlueColor`, `colorWithCatalogName:@"System" colorName:` | 6 (sometimes with a second value 1 or 3 in a dynamic/colour hierarchy) | P7 |
+| `colorWithPatternImage:` | 10 (with a nested 3) | P7 |
+
+**Settled:** the previously unmapped host value 4 is produced by the device
+white/gray constructor, and value 5 by the device CMYK constructor; value 6 is
+the dynamic/catalog system-colour family and value 10 the pattern colour
+family. These are constructor-to-coder-value observations, not a claim that
+the SDK `NSColorSpaceModel` enum uses the same numbers (§3.7 already notes it
+does not). Remaining bits and enumerations in the §6 index are unchanged.
+
+### 7.2 `NSfFlags` bits from a broader constructor sweep
+
+Clean-room note: same method and evidence tag as §7; probe
+`re/probes/E0-font.m`, output `re/E0-font.host.txt` and
+`re/E0-font-flags.txt` (raw). Every font was archived separately and its
+`NSfFlags` integer read from the `$objects` array.
+
+| Constructor | `NSfFlags` | Bits set |
+|---|---:|---|
+| `fontWithName:@"Helvetica"/@"Menlo" size:13`, their bold forms, and symbolic-bold/mono/vertical descriptors | 16 | 4 |
+| `fontWithName:@"Helvetica-Oblique"/@"Menlo-Italic"`, system font converted with `NSFontItalicTrait` | 80 | 4, 6 |
+| `systemFontOfSize:` | 1040 | 4, 10 |
+| `boldSystemFontOfSize:` | 2064 | 4, 11 |
+| `userFontOfSize:` | 272 | 4, 8 |
+| `userFixedPitchFontOfSize:` | 528 | 4, 9 |
+| Weight descriptors (ultralight … black) | 16 | 4 |
+
+**Settled as correlations, not as SDK names:** bit 4 is present in every probed
+font; bit 6 accompanies the italic/oblique forms; bit 9 accompanies
+`userFixedPitchFontOfSize:` but **not** the `NSFontMonoSpaceTrait` descriptor;
+bit 10 accompanies `systemFontOfSize:` (including its italic conversion) but
+not `boldSystemFontOfSize:`; bit 11 accompanies `boldSystemFontOfSize:`; bit 8
+accompanies `userFontOfSize:`. The SDK declares no `NSfFlags` bit names, so no
+symbolic name is invented. Bits seen in host nibs beyond these values remain
+`INFO_NEEDED` (sources now additionally tried: 23 public constructors and
+trait/weight descriptors).
+
+### 7.3 `NSWTFlags` cannot be generated with either public encoder
+
+[P7] An `NSWindow` passed as the root object of the private
+`UINibEncoder` (`re/probes/E0-nswindow.m`) raises
+`NSInvalidArgumentException` "does not support archiving" from
+`-[NSWindow encodeWithCoder:]`. This confirms from the encoder side the
+§3.7 observation that `NSKeyedArchiver` rejects the same object (code 4866):
+no controlled public-API archive with an `NSWTFlags` value could be produced,
+so the bit meanings stay `INFO_NEEDED` (sources tried: both encoders, public
+window setters and SDK `NSWindow.h`). No bit meaning was inferred.
+
+### 7.4 `NSImageFlags` values 549453824 and 549650432
+
+[P7] A host probe archives `NSImage` objects made with public setters and
+reads `NSImageFlags` from the `$objects` array (`re/probes/E0-image.m`,
+`re/E0-image.host.txt` / `re/E0-image-flags.txt`). Baseline is 0x20c00000
+(549453824, bits 22, 23, 29). `setCacheMode:` writes the SDK enum value into
+bits 16–17: default 0 → 0x20c00000, always 1 → 0x20c10000, bySize 2 →
+0x20c20000, never 3 → **0x20c30000 (549650432)**. `setDataRetained:YES`
+adds bit 26 (0x24c00000); `setScalesWhenResized:YES` adds bit 27
+(0x28c00000). `setTemplate:`, `setResizingMode:` and `setSize:` did not
+change the word. This settles the two values left open in §3.7/§6; baseline
+bits 22, 23 and 29 remain `INFO_NEEDED` (sources tried: public image setters,
+host nib bytes and SDK `NSImage.h`).
+
+## 8. s12 (E0) leg 2 — the §3.7 enumeration values
+
+Clean-room note: this section settles the `INFO_NEEDED` enumeration item in the
+§6 index. Evidence: **SDK** = a value read from the installed SDK header (all
+five SDKs were checked where a symbol might be versioned; the values agree);
+**P8** = host probes `re/probes/E0-enums.m`, `E0-enums2.m` and `E0-enums3.m`
+(raw output `re/E0-enums.host.txt`, `re/E0-enums-archive.txt`,
+`re/E0-enums2.host.txt`, `re/E0-enums2-detail.txt`, `re/E0-enums3.host.txt`,
+outside the repository) that print SDK enum constants, read public getters,
+and archive objects made with public setters, then read coder keys from the
+`$objects` array; **H** = the §3.7 host-nib byte corpus. No disassembly or
+private API was used.
+
+### 8.1 Window-only keys (value identity with SDK enums)
+
+`NSWindow` cannot be archived with `NSKeyedArchiver` (code 4866; §7.3), so
+these are established by the P8 getter probe plus the SDK header. Setters were
+read back through public getters; the archived-nib values in column 2 equal
+the SDK raw constants.
+
+| Coder key / values seen in nibs (H) | SDK constant (SDK) | Evidence |
+|---|---|---|
+| `NSWindowTitleVisibility` 1 | `NSWindowTitleHidden` = 1 (`NSWindow.h:229-232`) | SDK, P8 getter |
+| `NSWindowTabbingMode` 2 | `NSWindowTabbingModeDisallowed` = 2 (`NSWindow.h:266-270`) | SDK, P8 getter |
+| `NSWindowToolbarStyle` 1 / 2 / 3 | `NSWindowToolbarStyleExpanded` / `Preference` / `Unified` = 1 / 2 / 3 (`NSWindow.h:243-249`) | SDK, P8 getter |
+| `NSWindowAnimationBehavior` 2 / 3 / 4 / 5 | `NSWindowAnimationBehaviorNone` / `DocumentWindow` / `UtilityWindow` / `AlertPanel` = 2 / 3 / 4 / 5 (`NSWindow.h:161-168`) | SDK, P8 getter |
+| `NSTitlebarSeparatorStyle` 1 | `NSTitlebarSeparatorStyleNone` = 1 (`NSWindow.h:272-277`) | SDK, P8 getter |
+
+The getter probe read 0 for every default and, after the corresponding public
+setter, 1 / 2 / 3 / 5 respectively (P8). These are value identities between a
+nib coder key and the SDK enum; the nib key names themselves are not SDK API.
+
+### 8.2 Keys written by public setters
+
+| Coder key / value | Correlation established | Evidence |
+|---|---|---|
+| `NSControlWritingDirection` −1 / 0 / 1 | `-[NSControl setBaseWritingDirection:]` with `NSWritingDirectionNatural` / `LeftToRight` / `RightToLeft` writes −1 / 0 / 1; SDK `NSText.h:20-24` declares the same constants | SDK, P8 |
+| `NSLineBreakStrategy` 1 / 2 / 65535 | `-[NSTextField setLineBreakStrategy:]` with `NSLineBreakStrategyPushOut` / `HangulWordPriority` / `Standard` writes 1 / 2 / 65535 (`NSParagraphStyle.h:37-47`); the value 0 (`None`) is omitted from the archive | SDK, P8 |
+| `NSControlSize2` 3 | `-[NSButton setControlSize:NSControlSizeLarge]` writes `NSControlSize2` = 3 and `NSControlSizeExtraLarge` = false (`NSCell.h:90-96`); values 0/1/2 were written to the legacy `NSControlSize` key instead, so their identity with `Regular`/`Small`/`Mini` rests on the value match with the SDK enum only | SDK, P8 |
+| `NSControlSendActionMask` 4 / 65540 | `-[NSControl sendActionOn:]` writes the accepted event bits: 4 (`NSEventMaskLeftMouseUp`) and 65540 = 4 + 65536 (`NSEventMaskPeriodic`, `NSEventTypePeriodic` = 16, `NSEvent.h`). Bits for other mouse, key and drag events were dropped by the setter | SDK, P8 |
+| `NSAuxButtonType` −1 / 0…8 | `-[NSButton setButtonType:]` writes `NSButtonType` verbatim: 0 `MomentaryLight`, 1 `PushOnPushOff`, 2 `Toggle`, 3 `Switch`, 4 `Radio`, 5 `MomentaryChange`, 6 `OnOff`, 7 `MomentaryPushIn`, 8 `Accelerator` (`NSButtonCell.h:16-25`); −1 is the value when no button type was set | SDK, P8 |
+| `NSTextFieldAlignmentRectInsetsVersion` 2 | Every archived `NSTextField` on this host writes 2, with or without any inset setter; it is the host encoder's default version value | P8 |
+| `NSTextFieldLineBreakStrategyVersion` 2 | Written only when a non-`None` `lineBreakStrategy` is set (1, 2 or 65535); absent for strategy 0. The value 2 is the version that accompanies the newer strategy key | P8 |
+
+`NSMnemonicLoc` 2147483647 stays `INFO_NEEDED` as to its semantic name: the
+public but deprecated `-[NSButton setTitleWithMnemonic:]` (which the SDK says
+only strips the ampersand, `NSButton.h:185-186`) did not write the key into a
+controlled archive (P8); §12 shows where the value is emitted on this host.
+
+## 9. s12 (E0) leg 2 — `NSvFlags` bit 8 and the high bit
+
+Clean-room note: this section settles the two `NSvFlags` items in §3.1/§6.
+Evidence: **P9** = host probes `re/probes/E0-viewflags.m` and
+`E0-viewround.m` (raw output `re/E0-viewflags.host.txt`,
+`re/E0-viewflags-*.plist`, `re/E0-viewround.host.txt`, outside the
+repository) that apply one public `NSView` setter per fresh view, archive it
+with `NSKeyedArchiver`, read the `NSvFlags` integer from `$objects`, and
+round-trip the archive with `NSKeyedUnarchiver` back through public getters.
+No disassembly or private API was used.
+
+| Setting | `NSvFlags` written | Round-tripped getter (P9) |
+|---|---:|---|
+| default view | 256 = 0x00000100 | `autoresizesSubviews` YES, `hidden` NO |
+| `setAutoresizesSubviews:NO` | key **absent** (zero value omitted) | `autoresizesSubviews` NO |
+| `setAutoresizesSubviews:YES` | 256 | YES |
+| `setHidden:YES` | −2147483392 = 0x80000100 | `hidden` YES, `autoresizesSubviews` YES |
+| `setFocusRingType:NSFocusRingTypeNone` | 4352 = 0x00001100 | `focusRingType` = `NSFocusRingTypeNone` (1) |
+
+**Settled:** bit 8 (0x100) is `autoresizesSubviews` = YES; bit 31 (0x80000000)
+is `hidden` = YES. The host value −2147483380 (0x8000010C) in §3.1 is
+`hidden` + `autoresizesSubviews` plus bits 2 and 3, whose meaning is not
+addressed here. `setWantsLayer:YES` leaves `NSvFlags` at 256 and writes the
+separate `NSViewIsLayerTreeHost` = true key (already recorded in §3.1).
+Other public setters swept (`alphaValue`, `identifier`, `frameOrigin`,
+`postsFrameChangedNotifications`, `postsBoundsChangedNotifications`,
+`allowsVibrancy`) left `NSvFlags` at 256 (P9).
+
+## 10. s12 (E0) leg 2 — wider cell/image setter sweep (negative results)
+
+Clean-room note: this section records additional sources tried for the two
+baseline-bit items that remain `INFO_NEEDED` in §6. Evidence: **P10** = host
+probes `re/probes/E0-flags3.m`, `E0-cellimg.m`, `E0-cellimg3.m` (raw output
+`re/E0-flags3.host.txt`, `re/E0-cellimg.host.txt`, `re/E0-cellimg3.host.txt`
+and controlled archives, outside the repository) applying one public setter
+per fresh `NSTextFieldCell` / `NSButtonCell` / `NSImage` and reading the
+flag word from `$objects`. No disassembly or private API.
+
+New correlations from the sweep (P10), all on `NSCellFlags` from a
+0x04000000 baseline:
+- `setHighlighted:YES` → 0x44000000 (bit 30); `setState:On/Mixed` →
+  0x84000000 (bit 31); `setSelectable:YES` → 0x04200001 (bit 21 plus bit 0);
+  `setScrollable:YES` → 0x04100400; `setSendsActionOnEndEditing:YES` →
+  0x04000000 with `NSCellFlags2` bit 22; `setFocusRingType:None` →
+  `NSCellFlags2` bit 15; `setControlSize:Small` → `NSCellFlags2` bit 17;
+  `setAllowsMixedState:YES` → `NSCellFlags2` bit 24.
+- `-[NSTextFieldCell setImage:]` (plain or symbol image) → 0x08000000, i.e.
+  bit 26 clear and bit 27 set. `NSButtonCell` with an image kept 0x04000000
+  for every `NSCellImagePosition` value. No setter was found that gives a
+  semantic name to baseline bit 26, so it stays `INFO_NEEDED` (sources now
+  additionally tried: 21 more public cell setters and both cell classes).
+
+For `NSImageFlags`, the construction paths and setters swept (`initWithSize:`,
+`imageNamed:`, system-symbol image, `setFlipped:`, `setSize:`,
+`setMatchesOnlyOnBestFittingAxis:`, `setAccessibilityDescription:`) left bits
+22, 23 and 29 at their baseline values; `setFlipped:YES` added only bit 19,
+and `imageNamed:@"NSApplicationIcon"` added bits 27 and 31. These three
+baseline bits stay `INFO_NEEDED` (sources now additionally tried: four
+construction paths and five more public setters). No meaning was guessed.
+
+## 11. s12 (E0) leg 2 — AppKit `.storyboardc` load-time keys
+
+Clean-room note: this section settles the §5/§6 `INFO_NEEDED` item for the
+AppKit style. Evidence: **P11** = host probe `re/probes/E0-sb-load.m` and
+`E0-sb-view.m` with the reproducible transcript `re/E0-sb-run.sh` / output
+`re/E0-sb.host.txt` (outside the repository). A copy of
+`Notes.app/.../Base.lproj/Settings.storyboardc` was placed in a minimal
+bundle; one plist key or one nib file was removed per variant, then
+`+[NSStoryboard storyboardWithName:bundle:]`,
+`-instantiateInitialController` and `-instantiateControllerWithIdentifier:`
+were called, and a controller's `view` was forced to load. No disassembly or
+private API was used.
+
+| Variant | `storyboardWithName:` | `instantiateInitialController` | `instantiateControllerWithIdentifier:` |
+|---|---|---|---|
+| unmodified | OK | `NSWindowController` | OK for both identifiers |
+| remove `NSViewControllerIdentifiersToNibNames` | NSInvalidArgumentException, "Info.plist exists, but is invalid" | same | same |
+| remove `NSStoryboardDesignatedEntryPointIdentifier` | OK | returns **nil** | OK |
+| remove `NSStoryboardMainMenu` | OK | OK | OK |
+| remove `NSStoryboardVersion` | OK | OK | OK |
+| remove `NSViewControllerIdentifiersToUUIDs` | OK | OK | OK |
+| remove a mapped controller nib | OK | OK for unrelated identifiers | exception for the removed identifier |
+
+**Settled (P11):** `NSViewControllerIdentifiersToNibNames` is the one key
+required to recognise the bundle as a compiled storyboard; its values name the
+per-controller nib files (pointing `SettingsGeneral` at the window-controller
+nib made that identifier instantiate an `NSWindowController`).
+`NSStoryboardDesignatedEntryPointIdentifier` selects the object returned by
+`instantiateInitialController`; without it that call returns nil. The other
+three AppKit keys are not required for these load and instantiation calls.
+
+**`-view-` nib selection (P11):** the `1BC-Lb-rnx-view-Kqi-fP-fPr.nib` file is
+not read during storyboard load or controller instantiation; it is loaded
+lazily when the controller's `view` is first accessed. Removing it raises
+`NSInternalInconsistencyException` naming that exact nib; renaming the file
+does not change the name looked up, and editing the plist's UUID map does not
+change it either. The name is therefore recorded in the controller's own nib,
+not derived from the plist map in this probe.
+
+The UIKit-style keys (`UIStoryboardVersion`,
+`UIViewControllerIdentifiersToNibNames`,
+`UIStoryboardDesignatedEntryPointIdentifier`) could not be probed on this
+host: the UIKit classes are absent (already observed in the s12 nib decoder
+probes), so the same load test cannot be run. This is recorded as not
+determinable on this host, not guessed.
+
+---
+
+## 12. s12 (E0) leg 2 — where `NSMnemonicLoc` is emitted
+
+Clean-room note: **P12** = host probes `re/probes/E0-mnemonic.m` and
+`E0-mnemonic2.m` (output outside the repository) archive `NSMenuItem` and
+`NSButton` objects through public APIs and read `NSMnemonicLoc` from the
+`$objects` array. No disassembly or private API.
+
+| Object / constructor | `NSMnemonicLoc` |
+|---|---:|
+| `NSButton` with `setTitleWithMnemonic:@"&Save"` | key absent |
+| `NSMenuItem` with plain `initWithTitle:action:keyEquivalent:` | **2147483647** (`0x7fffffff`) |
+| `NSMenuItem` with `setTitleWithMnemonic:@"&Save"` | 2147483647 |
+| `NSMenuItem` with titles `&Save`, `Sa&ve`, `Sav&e`, `Save&`, `&`, `&&Save` | 2147483647 in every case |
+
+**Settled as an emission fact:** on this host `NSMenuItem`'s encoder always
+writes `NSMnemonicLoc` = `INT32_MAX`, independent of the title's ampersand
+position; `NSButton` never writes the key. This explains the value seen in
+host nibs (§3.7) as a menu-item sentinel. The symbolic meaning of the integer
+and of the sentinel are `INFO_NEEDED` (sources now additionally tried: seven
+controlled `NSMenuItem` titles and one `NSButton` title). No name was
+invented.
 
 ---
 

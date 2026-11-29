@@ -82,8 +82,8 @@ error-code mapping was established.
 
 - `INFO_NEEDED: block signatures (argument count and widths) for the three handler setters (sources tried: SDK headers, tbd, in-tree Apple OSS, REA of the setter and internal block-invoke functions — the latter take only the block pointer; host probes with 0/1/2/3-parameter blocks were not invoked before fire blocked).`
 - `INFO_NEEDED: meanings and valid values of arguments 3–5 of set_event and of the six arguments of create_subscription (sources tried: SDK headers, tbd, Apple OSS, host probes — 0/1 values trapped or left the out buffer unchanged).`
-- `INFO_NEEDED: argument count for fire, fire_noboost, fire_with_reply and fire_with_reply_sync (sources tried: REA rendered zero parameters, host fire calls with a non-activated publisher trap and with an activated publisher block; no clean call completed).`
-- `INFO_NEEDED: success/failure return values of create/activate for invalid inputs (sources tried: host probes with valid inputs only; no failure shape was found that returned cleanly).`
+- `INFO_NEEDED: argument count for fire, fire_noboost, fire_with_reply and fire_with_reply_sync (sources tried: REA rendered zero parameters, host fire calls with a non-activated publisher trap and with an activated publisher block; no clean call completed). §6 (s12 E0 leg 2) adds REA register-use observations that narrow these counts.`
+- `INFO_NEEDED: success/failure return values of create/activate for invalid inputs (sources tried: host probes with valid inputs only; no failure shape was found that returned cleanly). §7 (s12 E0 leg 2) narrows this: NULL pointers trap, an empty name succeeds.`
 
 ## 5. REA notes
 
@@ -92,3 +92,58 @@ rendered zero parameters for four `fire*` functions, which conflicts with the
 host observation that a publisher argument affects behaviour; those cases are
 left as `INFO_NEEDED` rather than guessing. No other REA/host disagreement was
 observed for the functions that completed cleanly.
+
+## 6. s12 (E0) leg 2 — register use of the `fire*` entries
+
+Clean-room note: this section adds REA instruction-level register-use facts
+for the four entries whose default signatures rendered zero parameters.
+Evidence: **R2** = REA Ghidra 12.2 `analyze_function` summaries and
+`inspect_analysis_view` native-assembly pages on the extracted `libxpc.dylib`
+(SHA-256 `d3faeb0100171467522912b01f4eb278023fd50616f11ad45233c95762ecfdae`);
+raw material stays outside the repository. Only register use is reported: no
+pseudocode, translated disassembly or control-flow description.
+
+| Entry (address) | Registers touched before the call to `0x1801c9ba8` (`__xpc_event_publisher_fire_impl`) | What this settles |
+|---|---|---|
+| `xpc_event_publisher_fire` (`0x1801c9b9c`) | `x3` is overwritten with a string address; the three-instruction body then tail-branches to the impl. Caller `x0`–`x2` are neither read nor rewritten. | The recovered zero-parameter model is a default, not evidence of zero arguments; an implicit forwarding of `x0`–`x2` cannot be excluded. |
+| `xpc_event_publisher_fire_noboost` (`0x1801c9d88`) | Same three-instruction form with a different string address in `x3`; tail-branches to the same impl. | Same caveat; no explicit argument is read. |
+| `xpc_event_publisher_fire_with_reply` (`0x1801c9e20`) | Caller `x4` and `x3` are stored to the stack, `x3` is then set to the stack pointer, and the impl is called. | At least the first five argument registers (`x0`–`x4`) participate; `x3`/`x4` are consumed. |
+| `xpc_event_publisher_fire_with_reply_sync` (`0x1801c9ea0`) | A stack structure is built, `x3` is set to the stack pointer, the impl is called; afterwards caller `w0` is tested (`cbnz w0`) and a value is returned in `x0`. | At least `x0` participates; the recovered zero-parameter model is contradicted for this entry. |
+
+These are register-use observations, not a claim about the semantic names or
+types of the arguments. Host calls still could not complete cleanly (§3), so
+the meanings and exact argument counts stay `INFO_NEEDED`. No other libxpc
+fact changed.
+
+## 7. s12 (E0) leg 2 — create/activate with invalid inputs
+
+Clean-room note: **P2** = host probe `re/probes/E0-xpc1.m`, output
+`re/E0-xpc1.host.txt` (outside the repository), one case per fresh process,
+calling the exported `xpc_event_publisher_create` and `activate` through
+`dlsym`. No disassembly or private API.
+
+| Inputs to `create` | Outcome (P2) |
+|---|---|
+| `name = NULL`, valid serial queue | process terminated (SIGSEGV, exit 139) |
+| `name = ""`, valid serial queue | non-NULL publisher; `activate` returned normally |
+| `name = "com.ravyn.e0.test"`, `queue = NULL` | SIGSEGV (exit 139) |
+| invalid (non-NULL, unmapped) name pointer, valid queue | SIGSEGV (exit 139) |
+| valid name and valid serial queue | non-NULL publisher; `activate` returned normally |
+
+**Settled as observed:** an empty name is accepted and does not prevent
+activation; NULL or unmapped pointers in the two argument positions trap
+instead of returning an error value. No non-NULL failure return was observed,
+so a defined error-code mapping stays `INFO_NEEDED` (sources now additionally
+tried: four invalid-input cases in fresh processes).
+
+### 8. `create_subscription` argument shapes (negative)
+
+**P3** = host probe `re/probes/E0-xpc2.m`, output `re/E0-xpc2.host.txt`
+(outside the repository), five one-case-per-process calls on an activated
+publisher using the exported `xpc_dictionary_create` / `xpc_string_create`
+objects for the second argument: dictionary, string, NULL out-pointer, and
+two variant integer fields. Every case terminated with SIGSEGV (exit 139);
+none returned a subscription object or an out value. The Objective-C class of
+the subscription object and the meanings of arguments 2–6 therefore stay
+`INFO_NEEDED` (sources now additionally tried: five object-valued argument
+shapes in fresh processes). No class name or argument meaning was guessed.
