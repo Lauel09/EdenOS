@@ -21,9 +21,16 @@
      host output. Compare per check, never by totals. -->
 
 - Probe: `tools/tests/<probe>`
-- Host run: <!-- command + per-check results -->
-- Guest run (if applicable): <!-- command + per-check results -->
 - Full suite: `tools/tests/run-tests.sh` <!-- PASS / output -->
+
+Strict pass criteria (AGENTS.md): a behavior claim is only **passed**
+when the probe passes on BOTH the actual macOS host machine AND the
+EdenOS VM, with per-check outputs matching. Host-only tooling tests
+must be labelled host-only and never count as parity.
+
+- [ ] macOS actual machine: <!-- command + per-check results -->
+- [ ] EdenOS VM: <!-- command + per-check results, diffs vs host -->
+- [ ] Host-only tooling exception (if used): <!-- why it cannot run in guest -->
 
 ## Build impact
 
