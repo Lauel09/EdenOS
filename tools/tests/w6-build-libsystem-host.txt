@@ -1,0 +1,15 @@
+Libraries stage exit: 2 (later-component failures do not fail this probe)
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/Libraries/Libsystem/config.x86_64.normal.h exists
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/Libraries/Libsystem/init.o exists
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/Libraries/Libsystem/CompatibilityHacks.o exists
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/Libraries/Libsystem/stubs.o exists
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/Libraries/Libsystem/corecrypto_stubs.o exists
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/Libraries/Libsystem/libSystem.B.dylib exists
+PASS: /Users/solus/Documents/build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk/usr/lib/libSystem.B.dylib exists
+PASS: no config-header-not-found errors in stage log
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/Libraries/Libsystem/libsystem_asl/asl_ipc.h exists
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/Libraries/Libsystem/libsystem_asl/asl.o exists
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/Libraries/Libsystem/libsystem_asl/asl_client.o exists
+PASS: no asl_ipc.h-not-found errors in stage log
+PASS: Libsystem source tree clean
+w6-build-libsystem: PASS

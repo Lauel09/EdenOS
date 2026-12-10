@@ -89,7 +89,7 @@ ${.OBJDIR}/lib${LIB}.dylib: ${SUBDIR_DEPS}
 .endif
 
 .for s in ${SRCS}
-${.OBJDIR}/${s:R}.o: ${.OBJDIR}/config.${CpuArch}.normal.h
+${s:R}.o: ${.OBJDIR}/config.${CpuArch}.normal.h
 .endfor
 
 ${.OBJDIR}/config.${CpuArch}.normal.h:
@@ -98,8 +98,6 @@ ${.OBJDIR}/config.${CpuArch}.normal.h:
 	PATH="${TOOLS}:${PATH}" \
 	${.CURDIR}/xcodescripts/linker_arguments.sh \
 	${CpuArch} normal ${.OBJDIR} ${RAVYN_SDKROOT} ${.CURDIR}
-
-${OBJS}: ${.OBJDIR}/config.${CpuArch}.normal.h ${SRCS}
 
 libunwind.dylib: ${.OBJDIR}/../llvm_target/libunwind/lib/libunwind.a
 	mkdir -p ${RAVYN_SDKROOT}/usr/lib/system ${SYSROOT_DIR}/usr/lib/system
@@ -172,4 +170,8 @@ lib${LIB}.dylib: ${.OBJDIR}/lib${LIB}.dylib
 # libSystem.B.dylib 1281
 
 .include <bsd.lib.mk>
+# Objects must not compile before the config header exists: with -j the
+# bare-target edges above (and this ${OBJS} edge, now defined) are what
+# order the suffix-rule jobs after the config recipe.
+${OBJS}: ${.OBJDIR}/config.${CpuArch}.normal.h
 .include <bsd.subdir.mk>
