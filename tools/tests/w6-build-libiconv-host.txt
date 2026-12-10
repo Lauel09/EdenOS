@@ -1,0 +1,10 @@
+C2-build-libiconv: PASS
+PASS: /Users/solus/Documents/build/sysroot/usr/lib/libcharset.1.dylib exists
+PASS: /Users/solus/Documents/build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk/usr/lib/libcharset.1.dylib exists
+PASS: /Users/solus/Documents/build/sysroot/usr/lib/libiconv.2.dylib exists
+PASS: /Users/solus/Documents/build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk/usr/lib/libiconv.2.dylib exists
+PASS: libcharset exports _locale_charset
+PASS: libcharset exports _libcharset_set_relocation_prefix
+PASS: libiconv.2.dylib reexports libcharset.1.dylib
+PASS: libcharset compat version 1.0
+w6-build-libiconv: PASS
