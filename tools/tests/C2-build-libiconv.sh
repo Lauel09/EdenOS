@@ -17,12 +17,9 @@ OBJ=$BUILD/c2obj/libiconv
 
 [ -x "$CC" ] || { echo "C2-iconv: no clang at $CC" >&2; exit 2; }
 
-# ld64 resolves libiconv's LC_REEXPORT_DYLIB (/usr/lib/libcharset.1.dylib)
-# through --sysroot while linking the i18n modules, so the reexport target must
-# also be present under the private SDK's usr/lib.
-mkdir -p "$SDK/usr/lib"
-cp -f "$SYS/usr/lib/libcharset.1.dylib" "$SDK/usr/lib/libcharset.1.dylib"
-ln -sf libcharset.1.dylib "$SDK/usr/lib/libcharset.dylib"
+# libcharset.1.dylib (libiconv's LC_REEXPORT_DYLIB target) is built
+# below from the vendored source and installed to both $SYS and $SDK:
+# ld64 resolves the reexport through --sysroot while linking.
 
 CFLAGS_COMMON=(
   --sysroot="$SDK" -mmacos-version-min=10.15 -O2 -std=gnu89 -fPIC
@@ -41,6 +38,25 @@ done
 LDFLAGS_COMMON=(--sysroot="$SDK" -mmacos-version-min=10.15 -fuse-ld="$LD")
 
 rm -rf "$OBJ" && mkdir -p "$OBJ/core" "$OBJ/mod"
+
+# Versions 1.0/1.0, install name and exports (_locale_charset,
+# _libcharset_set_relocation_prefix): host probe
+# `dyld_info -load_commands /usr/lib/libcharset.1.dylib` and SDK
+# usr/lib/libcharset.1.tbd.  <os/variant_private.h> comes from the
+# in-tree libsystem_c copy (not installed in the SDK include path).
+echo "C2-iconv: building libcharset.1.dylib"
+"$CC" --sysroot="$SDK" -mmacos-version-min=10.15 -O2 -fPIC \
+  -I"$SRC/libcharset" -I"$ROOT/Libraries/Libsystem/libsystem_c" \
+  -c "$SRC/libcharset/libcharset.c" -o "$OBJ/libcharset.o"
+"$CC" -dynamiclib -o "$OBJ/libcharset.1.dylib" "$OBJ/libcharset.o" \
+  "${LDFLAGS_COMMON[@]}" \
+  -install_name /usr/lib/libcharset.1.dylib \
+  -compatibility_version 1 -current_version 1
+mkdir -p "$SYS/usr/lib" "$SDK/usr/lib"
+cp -f "$OBJ/libcharset.1.dylib" "$SYS/usr/lib/libcharset.1.dylib"
+cp -f "$OBJ/libcharset.1.dylib" "$SDK/usr/lib/libcharset.1.dylib"
+ln -sf libcharset.1.dylib "$SYS/usr/lib/libcharset.dylib"
+ln -sf libcharset.1.dylib "$SDK/usr/lib/libcharset.dylib"
 mk_compile() {
   # $1 = output script, $2 = object dir, $3 = include dir extra
   {
