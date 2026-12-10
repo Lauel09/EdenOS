@@ -7,3 +7,15 @@ Branch: rel/macOS-12
 Imported from GitHub: apple-oss-distributions/CarbonHeaders.git
 - Endian.h,MacErrors.h,MacTypes.h (SPDX:APSL-2.0)
 - ConditionalMacros.h,AssertMacros.h,TargetConditionals.h (SPDX:APSL-2.0)
+
+Copied from the host MacOSX.sdk (26.2) usr/include, license headers intact,
+to give this SDK the arm64 headers it lacked (compiler-rt arm64 slices
+failed in TargetConditionals.h/machine/types.h without them):
+- arm/_endian.h, arm/_limits.h, arm/_mcontext.h, arm/_param.h, arm/_types.h,
+  arm/arch.h, arm/cpu_capabilities_public.h, arm/endian.h, arm/fasttrap_isa.h,
+  arm/limits.h, arm/param.h, arm/profile.h, arm/signal.h, arm/types.h,
+  arm/vmparam.h
+- i386/_endian.h, machine/_endian.h, sys/__endian.h
+- libkern/arm/OSByteOrder.h, libkern/arm/_OSByteOrder.h
+Edited in place (smallest guarded change): TargetConditionals.h arm64
+branch, sys/_endian.h machine/_endian.h include (both mirror host SDK).

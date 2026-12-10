@@ -1,0 +1,13 @@
+os_version_check-arm64                 PASS Mach-O 64-bit object arm64
+comparetf2-arm64                       PASS Mach-O 64-bit object arm64
+os_version_check-arm64e                PASS Mach-O 64-bit object arm64e
+comparetf2-arm64e                      PASS Mach-O 64-bit object arm64e
+os_version_check-x86_64                PASS Mach-O 64-bit object x86_64
+comparetf2-x86_64                      PASS Mach-O 64-bit object x86_64
+symbol-__isOSVersionAtLeast-arm64      PASS
+symbol-__isPlatformVersionAtLeast-arm64 PASS
+symbol-__isOSVersionAtLeast-arm64e     PASS
+symbol-__isPlatformVersionAtLeast-arm64e PASS
+symbol-__isOSVersionAtLeast-x86_64     PASS
+symbol-__isPlatformVersionAtLeast-x86_64 PASS
+Y8-compiler-rt-arm64: PASS
