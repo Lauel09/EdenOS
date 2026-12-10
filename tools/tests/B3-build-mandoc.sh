@@ -68,12 +68,20 @@ printf 'CFLAGS\t\t+= -I%s/contrib/libarchive/compat\n' "$ROOT" >> "$OBJ/Makefile
 # Both files are generated/checked in here; make them newer than every source
 # prerequisite so the check passes deterministically (sprint-10 D5 finding).
 touch "$OBJ/Makefile.local" "$OBJ/config.h"
+# The checked-in config.h sets HAVE_ENDIAN, so mandoc includes <endian.h>
+# expecting be32toh/htobe32 macros there. The ravyn SDK <endian.h> is the
+# Carbon header without them; <sys/endian.h> provides them as macros
+# (__DARWIN_OSSwapInt*, little-endian targets). Flip the copied config.
+sed -i '' -e 's/^#define HAVE_ENDIAN 1$/#undef HAVE_ENDIAN/' "$OBJ/config.h"
 
 # GNU make's built-in COMPILE.c appends $(TARGET_ARCH); bmake exports
 # TARGET_ARCH=x86_64, which would become a bare file argument to clang.
-# The checked-in Makefile.local supplies every flag we need.
+# The checked-in Makefile.local supplies every flag we need.  Unsetting
+# the shell variables is not enough: bmake also passes command-line
+# variables through MAKEFLAGS, which GNU make re-imports, so clear
+# MAKEFLAGS and override TARGET_ARCH empty on the command line.
 unset TARGET_ARCH MACHINE_ARCH MACHINE MACHINE_CPUARCH CPPFLAGS
-make -C "$OBJ" -j2 mandoc
+MAKEFLAGS= make -C "$OBJ" -j2 TARGET_ARCH= mandoc
 mkdir -p "$SYS/usr/bin"
 cp -f "$OBJ/mandoc" "$SYS/usr/bin/mandoc"
 chmod 755 "$SYS/usr/bin/mandoc"
