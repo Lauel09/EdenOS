@@ -25,7 +25,7 @@
 #   -q                  quiet (no progress chatter; build output still shown)
 #
 # Environment:
-#   RAVYN_TOOLCHAIN_BASE_URL  bundle download base (fetch-toolchain.sh)
+#   EDEN_TOOLCHAIN_BASE_URL  bundle download base (fetch-toolchain.sh)
 #   NO_COLOR / QUIET          pipeline output controls (tools/lib/common.sh)
 #   TMPDIR                    keep it short; long paths break CMake steps
 #   SOURCE_DATE_EPOCH         reproducible pipeline timestamps

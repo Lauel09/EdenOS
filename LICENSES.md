@@ -1,6 +1,6 @@
 # Licenses
 
-ravynOS has **no single project license**. The tree is a mosaic of
+EdenOS has **no single project license**. The tree is a mosaic of
 Apple, FreeBSD, and third-party components, each under its own terms.
 This file is the index; the per-component `_PROVENANCE` files and
 per-file license headers govern where they differ. Keep every notice
@@ -25,7 +25,7 @@ when redistributing any part of this tree.
 | `contrib/libarchive` | BSD-2-Clause | `contrib/libarchive/COPYING` |
 | `contrib/mandoc` | ISC-style (see file) | `contrib/mandoc/LICENSE` |
 | `Frameworks/Foundation`, `Frameworks/CoreFoundation.old`, `Frameworks/CoreServices` | Copyright-notice lists; per-file headers govern | `<dir>/LICENSE.txt` |
-| Ravyn-original code (e.g. `tools/`, `Kernel/ravynkern/`, new work) | As stated in each file; unmarked files are all-rights-reserved by their authors | File headers |
+| Eden-original code (e.g. `tools/`, `Kernel/ravynkern/`, new work) | As stated in each file; unmarked files are all-rights-reserved by their authors | File headers |
 
 ## What this means for redistribution and rebranding
 

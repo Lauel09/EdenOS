@@ -1,4 +1,4 @@
-# Contributing to ravynOS
+# Contributing to EdenOS
 
 The binding rules for every change — human or agent — are in
 [AGENTS.md](AGENTS.md). Read it first; this file is only a pointer and a

@@ -68,7 +68,7 @@ Produce a bundle from a completed Developer build:
 
 ```sh
 tools/package-toolchain.sh
-# writes ../build/dist/ravynos-toolchain-<rev>-<host>.tar.xz
+# writes ../build/dist/eden-toolchain-<rev>-<host>.tar.xz
 #        (+ .sha256 sidecar and .manifest.txt)
 ```
 
@@ -104,7 +104,7 @@ Every option that changes the build, in one place:
 | `TOOLCHAIN` | path | Toolchain bundle to consume; default derived in `BSD/share/mk/sys.mk` |
 | `--jobs N` | integer | `tools/macbuild.sh --jobs`; propagated to the LLVM build as `.MAKE.JOBS` |
 | `MACBUILD_STAGE` | `version\|Developer\|Kernel\|Libraries\|BSD\|world` | CI environment variable (`build.yml`) |
-| `RAVYN_TOOLCHAIN_BASE_URL` | URL | `tools/fetch-toolchain.sh` bundle download base |
+| `EDEN_TOOLCHAIN_BASE_URL` | URL | `tools/fetch-toolchain.sh` bundle download base |
 | `TMPDIR` | short path | Long TMPDIR breaks some CMake steps on macOS (see `Docs/macOS-Host.md`) |
 | `SOURCE_DATE_EPOCH` | epoch | Reproducible image timestamps in the pipeline (`tools/lib/common.sh`) |
 | `NO_COLOR`, `QUIET` | presence / `1` | Pipeline script output |
