@@ -373,6 +373,7 @@ CG_SDK_DIR = ${RAVYN_SDKROOT}/System/Library/Frameworks/CoreGraphics.framework/H
 fmwk-install-hook:
 .for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
 	mkdir -p ${dir}
+	rm -rf ${dir}${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
 .endfor
 	mkdir -p ${CG_SDK_DIR}

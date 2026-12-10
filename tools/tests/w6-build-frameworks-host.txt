@@ -1,0 +1,7 @@
+Frameworks build: PASS
+PASS: /Users/solus/Documents/build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk/System/Library/Frameworks/CoreFoundation.framework/Versions/A/PrivateHeaders/CFPriv.h exists
+PASS: /Users/solus/Documents/build/sysroot/System/Library/Frameworks/CoreFoundation.framework/Versions/A/PrivateHeaders/CFPriv.h exists
+PASS: /Users/solus/Documents/build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation exists
+PASS: /Users/solus/Documents/build/sysroot/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation exists
+PASS: <CoreFoundation/CFPriv.h> compiles with launchctl-style flags
+w6-build-frameworks: PASS
