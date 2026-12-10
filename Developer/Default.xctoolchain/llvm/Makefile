@@ -39,7 +39,7 @@ ${TOOLS}/clang ${TOOLS}/clang++: ${TOOLCHAIN}/usr/libexec/migcom ${.CURDIR}/Make
 	-DCMAKE_INSTALL_PREFIX=${TOOLCHAIN}/usr \
 	-DLLVM_BOOTSTRAP_DEFAULT_TARGET_TRIPLE=${CpuArch}-apple-darwin \
 	-DLLVM_DEFAULT_TARGET_TRIPLE=${CpuArch}-apple-darwin \
-	-DLLVM_TARGETS_TO_BUILD=${BuildArch} \
+	-DLLVM_TARGETS_TO_BUILD="X86;AArch64" \
 	-DLLVM_ENABLE_LTO=OFF \
 	-DLLVM_APPEND_VC_REV=OFF \
 	-DLLVM_ENABLE_PROJECTS="clang;tapi;lld" \
