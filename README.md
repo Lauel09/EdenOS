@@ -1,3 +1,19 @@
+# EdenOS
+
+EdenOS is a standalone operating system — XNU kernel, Darwin layout,
+aiming at macOS binary compatibility — continued from the ravynOS
+`fork/darwin-dev` tree (imported at `b78040a57`, plus EdenOS's own
+changes). EdenOS work in this repository is the new material:
+`tools/package-toolchain.sh`, `tools/fetch-toolchain.sh`, the
+license/status/test indexes, and the orientation and pass-criteria
+rules in `AGENTS.md`. Everything written by the ravynOS authors
+keeps its original name and attribution; component license terms
+are indexed in [LICENSES.md](LICENSES.md).
+
+The upstream ravynOS fork README follows, kept as written:
+
+---
+
 # RavynOS Fork — macOS-first, portable pipeline, need-driven RE
 
 This repository is a **fork of [ravynsoft/ravynos](https://github.com/ravynsoft/ravynos)**,

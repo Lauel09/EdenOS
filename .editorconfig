@@ -1,4 +1,4 @@
-# Editor settings for ravyn-original code.
+# Editor settings for Eden-original code.
 # Vendored imports (Apple APSL trees, FreeBSD BSD/, the LLVM tree) keep
 # their upstream formatting; do not run formatters over them.
 root = true

@@ -32,9 +32,9 @@ files and `git log` before assuming a file is ours:
 | Zone | Trees | Rule |
 |---|---|---|
 | Apple imports, APSL-2.0 | `Kernel/xnu`, `Kernel/Extensions`, Libsystem/dyld/libdispatch under `Libraries/`, cctools/mig/ld64 under `Developer/` | Never bend or reformat; smallest guarded host fix only, license headers intact (`LICENSES.md`) |
-| Vendored third-party | `Developer/Default.xctoolchain/llvm` (Apache-2.0 WITH LLVM-exception), `contrib/`, `Libraries/{ICU,zlib,libxml2,...}` | Do not patch casually; ravyn build glue lives in the per-component `Makefile` beside the import |
+| Vendored third-party | `Developer/Default.xctoolchain/llvm` (Apache-2.0 WITH LLVM-exception), `contrib/`, `Libraries/{ICU,zlib,libxml2,...}` | Do not patch casually; Eden build glue lives in the per-component `Makefile` beside the import |
 | FreeBSD imports, BSD-2-Clause | `BSD/` | Minimal delta from upstream; host guards so Linux stays green |
-| Ravyn-original | `tools/`, `ISO/`, `Kernel/ravynkern/`, `SysApps/`, `Applications/`, glue in `Frameworks/` | The rules below apply in full; when ravyn code conflicts with an Apple-faithful part, fix it here |
+| Eden-original | `tools/`, `ISO/`, `Kernel/ravynkern/`, `SysApps/`, `Applications/`, glue in `Frameworks/` | The rules below apply in full; when Eden code conflicts with an Apple-faithful part, fix it here |
 
 Reading order: `README.md` → `LICENSES.md` → `Docs/BUILDING.md` →
 `Docs/macOS-Host.md` → `Docs/Pipeline.md` → `Docs/SourceMap.md` →

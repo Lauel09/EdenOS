@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fetch a prebuilt ravynOS toolchain bundle instead of compiling LLVM.
+# Fetch a prebuilt EdenOS toolchain bundle instead of compiling LLVM.
 #
 # This is the user end of tools/package-toolchain.sh (the RosBE model):
 # download the tarball for this host, verify its SHA256, install it into
@@ -30,9 +30,9 @@
 #   -q                quiet
 #
 # Default download location:
-#   $RAVYN_TOOLCHAIN_BASE_URL (default
-#   https://github.com/Lauel09/ravynos/releases/download)
-#     /toolchain-<rev>/ravynos-toolchain-<rev>-<host>.tar.xz
+#   $EDEN_TOOLCHAIN_BASE_URL (default
+#   https://github.com/Lauel09/eden-os/releases/download)
+#     /toolchain-<rev>/eden-toolchain-<rev>-<host>.tar.xz
 #
 # Exit status: 0 = installed, 1 = fetch/install failure, 2 = usage error.
 
@@ -101,7 +101,7 @@ Use --force if you really mean to install a different bundle."
     rm -rf "$DEST"
 fi
 
-WORK=$(mktempdir ravyn-toolchain-fetch)
+WORK=$(mktempdir Eden-toolchain-fetch)
 register_tmpdir "$WORK"
 
 EXPECTED_SUM=
@@ -120,9 +120,9 @@ if [ -n "$FILE" ]; then
 else
     need curl
     if have xz; then EXT=tar.xz; else EXT=tar.gz; fi
-    ARCHIVE=ravynos-toolchain-$REV-$HOST_TAG.$EXT
+    ARCHIVE=eden-toolchain-$REV-$HOST_TAG.$EXT
     if [ -z "$URL" ]; then
-        BASE=${RAVYN_TOOLCHAIN_BASE_URL:-https://github.com/Lauel09/ravynos/releases/download}
+        BASE=${EDEN_TOOLCHAIN_BASE_URL:-https://github.com/Lauel09/eden-os/releases/download}
         URL=$BASE/toolchain-$REV/$ARCHIVE
     fi
     ARCHIVE_PATH=$WORK/$ARCHIVE

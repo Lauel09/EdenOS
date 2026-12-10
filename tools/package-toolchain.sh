@@ -1,5 +1,5 @@
 #!/bin/sh
-# Package a built ravynOS toolchain into a redistributable bundle.
+# Package a built EdenOS toolchain into a redistributable bundle.
 #
 # The Developer stage compiles a full LLVM fork from vendored source; that
 # is a multi-hour toll every fresh machine would otherwise pay.  Once one
@@ -24,9 +24,9 @@
 #   -q                quiet
 #
 # Outputs (in --out-dir):
-#   ravynos-toolchain-<rev7>-<host>.tar.xz   (or .tar.gz without xz)
-#   ravynos-toolchain-<rev7>-<host>.tar.xz.sha256
-#   ravynos-toolchain-<rev7>-<host>.manifest.txt
+#   eden-toolchain-<rev7>-<host>.tar.xz   (or .tar.gz without xz)
+#   eden-toolchain-<rev7>-<host>.tar.xz.sha256
+#   eden-toolchain-<rev7>-<host>.manifest.txt
 #
 # Exit status: 0 = packaged, 1 = incomplete tree or packaging failure,
 # 2 = usage error.
@@ -115,7 +115,7 @@ else
     TARFLAGS=-czf
     warn "xz not found; packaging .tar.gz instead"
 fi
-ARCHIVE=ravynos-toolchain-$REV-$HOST_TAG.$EXT
+ARCHIVE=eden-toolchain-$REV-$HOST_TAG.$EXT
 mkdir -p "$OUT_DIR"
 if [ -e "$OUT_DIR/$ARCHIVE" ] && [ "$FORCE" = 0 ]; then
     die "$OUT_DIR/$ARCHIVE already exists (use --force to overwrite)"
@@ -156,10 +156,10 @@ FILES=$(find "$TOOLCHAIN" -type f | wc -l | tr -d ' ')
     printf 'archive_sha256=%s\n' "$SUM"
     printf 'toolchain_files=%s\n' "$FILES"
     printf 'toolchain_size=%s\n' "$SIZE"
-} > "$OUT_DIR/ravynos-toolchain-$REV-$HOST_TAG.manifest.txt"
+} > "$OUT_DIR/eden-toolchain-$REV-$HOST_TAG.manifest.txt"
 
 step "bundle ready"
 log "  $OUT_DIR/$ARCHIVE"
 log "  $OUT_DIR/$ARCHIVE.sha256"
-log "  $OUT_DIR/ravynos-toolchain-$REV-$HOST_TAG.manifest.txt"
+log "  $OUT_DIR/eden-toolchain-$REV-$HOST_TAG.manifest.txt"
 log "  toolchain: $FILES files, $SIZE unpacked"

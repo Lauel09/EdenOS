@@ -580,8 +580,8 @@ printf '# fixture source Makefile (fetch must install newer than this)\nall:\n' 
 expect_ok "package-toolchain bundles a complete tree" \
     "$TOOLS/package-toolchain.sh" --build-dir "$TCB/build" \
     --out-dir "$TCB/dist" -q
-TCB_ARCHIVE=$(ls "$TCB"/dist/ravynos-toolchain-*.tar.xz \
-                   "$TCB"/dist/ravynos-toolchain-*.tar.gz 2>/dev/null | head -1)
+TCB_ARCHIVE=$(ls "$TCB"/dist/eden-toolchain-*.tar.xz \
+                   "$TCB"/dist/eden-toolchain-*.tar.gz 2>/dev/null | head -1)
 if [ -n "$TCB_ARCHIVE" ] && [ -f "$TCB_ARCHIVE.sha256" ] && \
    ls "$TCB"/dist/*.manifest.txt >/dev/null 2>&1; then
     ok "bundle produces archive, checksum and manifest"
