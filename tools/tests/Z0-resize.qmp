@@ -1,0 +1,15 @@
+# Z0 resize: use the pointer calibration proven by Y1's input gate
+# (rel -341,+137 lands at guest bottom-left (299,263)); our window's
+# bottom-right grip is at (299,263).  Drag right and up to grow it.
+wait-serial Z0-RESIZE-READY 300
+sleep 1
+rel x -341
+rel y 337
+sleep 0.5
+btn left down
+sleep 0.3
+rel x 100
+rel y -80
+sleep 0.5
+btn left up
+sleep 3

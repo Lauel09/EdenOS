@@ -1,0 +1,86 @@
+FRAMEWORK=QuartzCore
+SLF = /System/Library/Frameworks
+INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
+SUBDIR =
+MK_WERROR = no
+
+SRCS= \
+	CAAnimation.m \
+	CAAnimationGroup.m \
+	CABase.m \
+	CABasicAnimation.m \
+	CALayer.m \
+	CALayerContext.m \
+	CAMediaTimingFunction.m \
+	CAPropertyAnimation.m \
+	CARenderer.m \
+	CATransaction.m \
+	CATransactionGroup.m \
+	CATransform3D.m \
+	CATransition.m \
+	CAValueFunction.m \
+	CAWindowOpenGLContext.m \
+	CIAffineTransform.m \
+	CIBloom.m \
+	CIBoxBlur.m \
+	CIColor.m \
+	CIContext.m \
+	CIFilter.m \
+	CIImage.m \
+	CILinearGradient.m \
+	CIVector.m
+
+INCS= \
+	CAAction.h \
+	CAAnimation.h \
+	CAAnimationGroup.h \
+	CABase.h \
+	CABasicAnimation.h \
+	CALayer.h \
+	CALayerContext.h \
+	CAMediaTiming.h \
+	CAMediaTimingFunction.h \
+	CAPropertyAnimation.h \
+	CIBloom.h \
+	CARenderer.h \
+	CATransaction.h \
+	CATransactionGroup.h \
+	CATransform3D.h \
+	CATransition.h \
+	CAValueFunction.h \
+	CAWindowOpenGLContext.h \
+	CIAffineTransform.h \
+	CIBoxBlur.h \
+	CIColor.h \
+	CIContext.h \
+	CIFilter.h \
+	CIImage.h \
+	CILinearGradient.h \
+	CIVector.h \
+	CoreAnimation.h \
+	CoreImage.h \
+	CoreVideo.h \
+	QuartzCore.h 
+
+RESOURCES=Info.plist English.lproj
+CFLAGS+= -I${.CURDIR:H} -I${.CURDIR:H}/Foundation/Headers \
+	-I${.CURDIR:H}/AppKit/Headers -I${.CURDIR:H}/OpenGL/include -fblocks \
+	-Wno-implicit-function-declaration -Wno-error -Wno-deprecated-objc-isa-usage
+# No OpenGL implementation is built yet (Frameworks/OpenGL is headers only), so
+# the GL entry points QuartzCore calls are allowed undefined *by name* rather
+# than with -undefined dynamic_lookup (which ld64 rejects for /System dylibs).
+GL_UNDEFINED = CGLChoosePixelFormat CGLCreateContext CGLReleaseContext CGLRetainContext CGLSetCurrentContext CGLSetParameter CGLUseShaders glAlphaFunc glBindBuffer glBindTexture glBlendFunc glBufferData glClear glClearColor glColor4f glDeleteBuffers glDeleteTextures glDeleteVertexArrays glDepthFunc glDrawArrays glEnable glEnableVertexAttribArray glFlush glGenBuffers glGenTextures glGenVertexArrays glIsTexture glLoadIdentity glMatrixMode glOrtho glPopMatrix glPushMatrix glTexCoordPointer glTexImage2D glTexParameteri glTranslatef glVertexAttribPointer glVertexPointer glViewport
+.for sym in ${GL_UNDEFINED}
+LDFLAGS+= -Wl,-U,_${sym}
+.endfor
+LDFLAGS+= -F${SYSROOT_DIR}/System/Library/Frameworks \
+	-framework OpenGL -framework CoreGraphics -framework Onyx2D \
+	-framework Foundation -framework CoreFoundation -lobjc -lSystem
+
+fmwk-install-hook:
+.for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
+	mkdir -p ${dir}
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
+.endfor
+
+.include <rvn.framework.mk>

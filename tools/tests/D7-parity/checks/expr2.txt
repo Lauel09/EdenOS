@@ -1,0 +1,5 @@
+sub	expr 10 - 3
+mod	expr 10 % 3
+compare	expr 5 \> 3
+index	expr index abc bc
+quote	expr "a b" : "a b"

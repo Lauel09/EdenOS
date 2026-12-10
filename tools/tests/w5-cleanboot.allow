@@ -1,0 +1,18 @@
+# W5 clean-boot allowlist. Format: <fixed substring of ERROR text> | <reason + Apple citation>
+# Only lines Apple's macOS would also print under the same conditions belong
+# here.  Swap and plist errors were real ravyn defects and are NOT allowed.
+#
+# Sprint 4 (Y5, out/Y5-cb): a clean multi-user boot now produces ZERO ERROR
+# lines, so every prior entry was removed.  Each is retained here as a comment
+# with its original citation so the history is not lost:
+#
+#  - "Failed to send exception EXC_CORPSE_NOTIFY" -- xnu-6153.141.1
+#    osfmk/kern/task.c:2122 (was only triggered by the crashp gate, not a
+#    clean boot).
+#  - "killed by signal" -- xnu-6153.141.1 bsd/kern/kern_exit.c (only from a
+#    deliberately crashing job).
+#  - "Cannot hide console mouse cursor: Inappropriate ioctl for device" --
+#    ravyn-original WindowServer ENOTTY on the console ioctl.  Cross-lane
+#    request to W1/W4 remains: the cursor-hide ioctl is ravyn-specific and
+#    should not be attempted on /dev/vtty*; if it recurs, the clean-boot gate
+#    will now correctly fail instead of hiding it.

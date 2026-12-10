@@ -1,0 +1,5 @@
+# E3 stretch: load an in-tree kext from the guest shell and report the result.
+root
+/usr/local/bin/E3-kextload /System/Library/Extensions/AppleFileSystemDriver.kext com.apple.driver.AppleFileSystemDriver /System/Library/Extensions; echo "E3KL-RC-$?"
+/usr/local/bin/D2-kpi-kextstat
+echo "E3KL-GATE-$((6*9))"

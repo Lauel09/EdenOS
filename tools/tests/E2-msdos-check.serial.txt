@@ -1,0 +1,8 @@
+sleep 60
+ls /dev/disk*
+mkdir -p /Volumes/E2
+/usr/local/bin/mount_msdos /dev/disk1s1 /Volumes/E2
+echo E2MSDOSRC=$?
+echo e2msdoswrite > /Volumes/E2/e2probe.txt
+cat /Volumes/E2/e2probe.txt
+echo E2MSDOS$((6*7))-DONE

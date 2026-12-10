@@ -1,0 +1,7 @@
+# D3 SMP gate: run the host/guest probe from the single-user shell.  SMP
+# bring-up is measured here; the multi-user login is covered by the -smp 1
+# floor below and by the regression floor.
+echo D3-SMP-BEGIN
+sysctl hw.ncpu hw.activecpu
+/usr/local/bin/d3smpprobe; echo D3-SMP-EXIT=$?
+echo "D3-SMP-STOP-$((6*7))"

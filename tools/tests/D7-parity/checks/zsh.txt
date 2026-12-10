@@ -1,0 +1,5 @@
+echo	zsh -c 'echo hi'
+arith	zsh -c 'echo $((6*7))'
+exit	zsh -c 'exit 7'
+dollar0	zsh -c 'echo $0'
+badcmd	zsh -c 'nosuchcmd_xyz'

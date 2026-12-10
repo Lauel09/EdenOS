@@ -1,0 +1,16 @@
+# E2-klog expected values (the host Mac is Apple Silicon: no x86_64 guest
+# kernel log and no guest disk nodes, so this is an expected-values file).
+# Each check cites the source that determines the value.
+#
+# Apple: Kernel/xnu/iokit/bsddev/IOKitBSDInit.cpp:527 IOLog("BSD root: ...")
+#        is emitted by the XNU BSD root mount on the console and /dev/klog.
+# SDK:   Developer/ravynOS.sdk/usr/share/man/man3/asl.3:708 documents Apple's
+#        "USER_PROCESS: 330 ttys000" login message; :716 documents the
+#        $(Sender)[$(PID)]: $Message shape, giving "login[5]: USER_PROCESS:".
+# SDK:   Developer/ravynOS.sdk/usr/share/man/man3/asl.3:694-700 documents the
+#        ASL std text format used by /var/log/system.log.
+CHECK BSD root:
+CHECK === /var/log/system.log ===
+CHECK launchd[1] has started up
+CHECK USER_PROCESS:
+CHECKRE login\[[0-9]+\]: USER_PROCESS: [0-9]+ console

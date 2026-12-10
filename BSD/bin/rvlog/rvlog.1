@@ -1,0 +1,24 @@
+.Dd November 18, 2026
+.Dt RVLOG 1
+.Os
+.Sh NAME
+.Nm rvlog
+.Nd write a tagged log line to the console and syslog
+.Sh SYNOPSIS
+.Nm
+.Op Fl l Ar level
+.Op Fl t Ar layer
+.Ar message ...
+.Sh DESCRIPTION
+Writes one line
+.Dq [layer] LEVEL: message
+to
+.Pa /dev/console
+and to
+.Xr syslog 3 .
+.Ar level
+is one of DEBUG, INFO (default), NOTE, WARN, ERROR, FATAL.
+.Ar layer
+is one of host, firmware, loader, kernel, launchd, daemon, getty, shell,
+app (default).
+An unknown level or layer exits with status 64.

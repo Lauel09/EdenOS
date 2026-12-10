@@ -1,0 +1,23 @@
+# A9 full userland parity table, part 2 of 2 (split <=25 rows for the
+# guest serial tty, PROGRESS.md gotcha). Rows from the canonical
+# w3-parity-cmds.txt 38-row set. mkfifo/hostname are cross-lane pending
+# (A6 HFS FIFO / A5 kernel hostname), not failures.
+rev|rev /tmp/w3-t.txt
+split|split -l 1 /tmp/w3-a.txt /tmp/w3sp && cat /tmp/w3spaa /tmp/w3spab /tmp/w3spac
+comm|comm /tmp/w3-c1 /tmp/w3-c2
+stat|stat -f '%N %z' /tmp/w3-a.txt
+du|du -k /tmp/w3-a.txt
+mkfifo|mkfifo /tmp/w3-fifo && echo made && rm -f /tmp/w3-fifo
+touch-t|touch -t 200001010000 /tmp/w3-touch.txt && stat -f '%Y' /tmp/w3-touch.txt
+ln-s|ln -s /nonexistent /tmp/w3-broken && stat -f '%HT' /tmp/w3-broken && rm -f /tmp/w3-broken
+sysctl|sysctl kern.ostype kern.osrelease hw.ncpu hw.memsize
+uname-a|uname -a
+hostname|hostname
+id-un|id -un
+groups|groups
+whoami|whoami
+awk|awk '{s+=$1} END{print s}' /tmp/w3-nums.txt
+script-find|find /tmp -maxdepth 1 -name 'w3-a.txt' -exec cat {} \;
+script-xargs0|printf 'a\0b\0' | xargs -0 echo
+script-sedi|cat /tmp/w3-a.txt > /tmp/w3-sed.txt && sed -i '' 's/alpha/ALPHA/' /tmp/w3-sed.txt && cat /tmp/w3-sed.txt
+script-while|while read x; do echo $x; done < /tmp/w3-a.txt

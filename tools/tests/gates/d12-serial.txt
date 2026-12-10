@@ -1,0 +1,13 @@
+# Single-user D12 gate.  Typed after the '# ' prompt of a `-s` boot.
+# xpctest: D11 (XPC through launchd); rngtest: D10; mathtest/fdntest: D12.
+# `exit` hands over to the multi-user bootstrap, so syslogd/notifyd come up and
+# org.ravyn.d10 prints its launchctl list (D10-REPORT-1) and D10-DONE.
+echo D12-SHELL-OK
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.xpctest.plist
+/usr/local/bin/xpctest client
+/usr/local/bin/rngtest
+/usr/local/bin/mathtest
+/usr/local/bin/fdntest; echo FDNTEST-EXIT=$?
+echo D12-END
+exit

@@ -1,0 +1,5 @@
+subst	sed 's/ravyn/RA/' txt
+first	sed -n '1p' lines
+delete	sed '1d' lines
+last	sed -n '$p' lines
+multi	sed -e 's/a/A/' -e 's/b/B/' lines

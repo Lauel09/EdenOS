@@ -1,0 +1,23 @@
+# QMP input script for tools/tests/w2-inputgate.sh.
+# Wait until the guest capture tool announces W2QMP-READY, then inject.  A
+# fixed sleep races the boot on a loaded machine; a marker does not.
+wait-serial W2QMP-READY 240
+key a
+sleep 0.2
+key-up a
+sleep 0.3
+key shift
+sleep 0.2
+key-up shift
+sleep 0.3
+key ret
+sleep 0.2
+key-up ret
+sleep 0.3
+rel x 10
+rel y -5
+sleep 0.3
+btn LEFT down
+sleep 0.2
+btn LEFT up
+sleep 2

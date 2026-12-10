@@ -1,0 +1,88 @@
+# Z1 combined input probe: repeat timing, modifier flags, right-click and drag.
+# One boot proves several backlog items (COMMON section 2: batch your checks).
+wait-serial W2KEYAPP-READY 300
+sleep 1
+# Click into the app window to activate it.
+rel x -341
+rel y 137
+sleep 0.3
+btn left down
+sleep 0.2
+btn left up
+sleep 1
+
+# --- item 1a: hold 'a' 1.6 s.  Apple defaults: first repeat at 0.5 s, then
+#     every 1/12 s => about 13 repeat events.
+key a
+sleep 1.6
+key-up a
+sleep 0.5
+
+# --- item 1b: modifiers.  Each modifier is held while 'a' is pressed; the
+#     Z1 KEY marker must carry the matching NSEventModifierFlag bit.
+key shift
+sleep 0.2
+key a
+sleep 0.2
+key-up a
+sleep 0.2
+key-up shift
+sleep 0.5
+key ctrl_r
+sleep 0.2
+key a
+sleep 0.2
+key-up a
+sleep 0.2
+key-up ctrl_r
+sleep 0.5
+key alt_r
+sleep 0.2
+key a
+sleep 0.2
+key-up a
+sleep 0.2
+key-up alt_r
+sleep 0.5
+key meta_l
+sleep 0.2
+key a
+sleep 0.2
+key-up a
+sleep 0.2
+key-up meta_l
+sleep 0.5
+
+# --- item 2: Cmd+Q/W/H must be delivered as ordinary key events (no
+#     WindowServer-side interception); the app's performKeyEquivalent: then
+#     routes them.  The app in this probe has no menu, so this proves delivery.
+key meta_l
+sleep 0.2
+key q
+sleep 0.2
+key-up q
+sleep 0.3
+key w
+sleep 0.2
+key-up w
+sleep 0.3
+key h
+sleep 0.2
+key-up h
+sleep 0.3
+key-up meta_l
+sleep 0.5
+
+# --- item 3: right click, then a left drag with motion deltas.
+btn right down
+sleep 0.2
+btn right up
+sleep 0.8
+btn left down
+sleep 0.2
+rel x 30
+sleep 0.2
+rel y -15
+sleep 0.2
+btn left up
+sleep 2

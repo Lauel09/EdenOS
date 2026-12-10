@@ -1,0 +1,10 @@
+# E2 step 4: multi-user login boot.  root has an empty password in this image.
+# The launchd job runs at load and on StartInterval; after login, run one final
+# complete pass, let QEMU flush the FAT writes, then stop the boot.
+root
+sleep 25
+/usr/local/bin/E2-klogcopy.sh
+echo E2KLOG-RC=$?
+ls -l /Volumes/E2/kernel.log /Volumes/E2B/kernel.log /Volumes/E2C/kernel.log
+sleep 30
+echo E2KLOG-DONE-$((6*7))

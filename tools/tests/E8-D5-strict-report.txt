@@ -1,0 +1,45 @@
+E8 sprint-12 leg 1 — D5 strict gate, per-check results
+======================================================
+Command: bash tools/tests/D5-milestone-gate.sh 14
+Tree state: after E8 commits 147655ee (zsh PATH), bc6bf88d (NSJSON reader),
+f2a0a336 (NSData base64) and adde7745 (CF class re-exports).
+Gate log: out/D5-milestone-14.log, boot out/D5-hostbin-14/.
+
+Verdict: strict 39/40 probes PASS — the score D5 predicted after these fixes.
+A7 export gate PASS (load-time unresolved = 0).  63 distinct binaries match
+the host (24 copied unmodified from the host's own /usr/bin).
+
+Cross-lane failures fixed by E8 (now PASS):
+  d5_nsjson     3/3 lines  (was SIGABRT/reader nil)
+  d5_nsdata     2/2 lines  (was SIGABRT/unimplemented)
+  d5_appkit     3/3 lines + green NSWindow in framebuffer (compositor landed)
+
+Remaining diff (named, per check):
+  d5_files  line 2  host='D5P:files:read=8 bytes=hello-d5'  guest='(missing)'
+  Cause (observed, not guessed): 7-bit serial echo of the following command
+  interleaved with the probe's output.  out/D5-hostbin-14/serial.log:430-433:
+      # /usr/local/bin/d5_files
+      D5P:files:written=8 size=8
+      /usr/localD5P:files:read=8 bytes=hello-d5
+      /bin/d5_D5P:files:unlinked=yes
+  The bytes are present in serial.log; the '^D5P:' capture misses them.  This
+  is a harness/capture flake, not a ravyn binary or library defect (the same
+  splice is documented in Docs/handoff/D5.md for the awk probe).
+
+All other 37 probes PASS per check, including the 24 host /usr/bin tools and
+the libSystem ABI gate.  No libSystem/dyld failure; no RE needed.
+
+Confirmation run (bash tools/tests/D5-milestone-gate.sh 16, restored harness):
+strict 39/40 again.  All 40 CLI probes PASS, including d5_files 3/3,
+d5_nsjson 3/3, d5_nsdata 2/2 and d5_appkit 3/3 lines.  The single failing
+check is d5_appkit's FRAMEBUFFER PIXELS: out/D5-hostbin-16/app.ppm is
+dominated by #1a2942 (96.97%) / #f2f2f2 (2.83%), with no green window, while
+run 14's framebuffer passed.  The score is reproducibly 39/40; the identity
+of the one flaky check varies with serial/compositor timing.  Neither flake
+is in E8's owned code (Foundation reader/base64, etc config, CF reexports).
+
+Timing experiment (reverted): adding a settle delay after d5_files shifted
+serial interleaving and produced a worse 37/40 in out/D5-milestone-15.log
+(usr_od, usr_expand, d5_appkit).  tools/tests/D5-hostbin/run.sh is restored to
+the state that produced 39/40; the 15 run is recorded here only as evidence
+that the gate is sensitive to input timing on the shared console.

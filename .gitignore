@@ -1,0 +1,134 @@
+/.idea
+ravynOS.xcodeproj
+/build.log
+/build
+.DS_Store
+/.vscode
+
+# Build transcripts from the macOS host-toolchain work
+/build-*.log
+
+# In-tree output left by the gmake configure run
+/Developer/Default.xctoolchain/gmake/make
+/Developer/Default.xctoolchain/gmake/build.cfg
+/Developer/Default.xctoolchain/gmake/config.log
+/Developer/Default.xctoolchain/gmake/config.status
+/Developer/Default.xctoolchain/gmake/doc/Makefile
+/Developer/Default.xctoolchain/gmake/lib/Makefile
+/Developer/Default.xctoolchain/gmake/po/Makefile
+/Developer/Default.xctoolchain/gmake/po/Makefile.in
+/Developer/Default.xctoolchain/gmake/po/POTFILES
+/Developer/Default.xctoolchain/gmake/tests/config-flags.pm
+/Developer/Default.xctoolchain/gmake/lib/libgnu.a
+/Developer/Default.xctoolchain/gmake/lib/alloca.h
+/Developer/Default.xctoolchain/gmake/lib/fnmatch.h
+/Developer/Default.xctoolchain/gmake/lib/glob.h
+/Developer/Default.xctoolchain/gmake/lib/*.h_
+/Developer/Default.xctoolchain/gmake/src/config.h
+/Developer/Default.xctoolchain/gmake/src/stamp-h1
+/Developer/Default.xctoolchain/gmake/**/.deps/
+/Developer/Default.xctoolchain/gmake/**/*.o
+
+# In-tree output left by the xcbuild cmake run
+/Developer/Default.xctoolchain/tapi/
+/Developer/Default.xctoolchain/xcbuild/src/
+/Developer/Default.xctoolchain/xcbuild/**/CMakeFiles/
+/Developer/Default.xctoolchain/xcbuild/**/cmake_install.cmake
+/Developer/Default.xctoolchain/xcbuild/**/CMakeCache.txt
+/Developer/Default.xctoolchain/xcbuild/Libraries/Makefile
+/Developer/Default.xctoolchain/xcbuild/Libraries/**/Makefile
+/Developer/Default.xctoolchain/xcbuild/Specifications/Makefile
+/Developer/Default.xctoolchain/xcbuild/Specifications/**/Makefile
+/Developer/Default.xctoolchain/xcbuild/Libraries/xcdriver/LICENSE.h
+# host tools built by the xcbuild cmake run
+/Developer/Default.xctoolchain/xcbuild/Libraries/acdriver/actool
+/Developer/Default.xctoolchain/xcbuild/Libraries/builtin/builtin-copy
+/Developer/Default.xctoolchain/xcbuild/Libraries/builtin/builtin-copyPlist
+/Developer/Default.xctoolchain/xcbuild/Libraries/builtin/builtin-copyStrings
+/Developer/Default.xctoolchain/xcbuild/Libraries/builtin/builtin-copyTiff
+/Developer/Default.xctoolchain/xcbuild/Libraries/builtin/builtin-embeddedBinaryValidationUtility
+/Developer/Default.xctoolchain/xcbuild/Libraries/builtin/builtin-infoPlistUtility
+/Developer/Default.xctoolchain/xcbuild/Libraries/builtin/builtin-lsRegisterURL
+/Developer/Default.xctoolchain/xcbuild/Libraries/builtin/builtin-productPackagingUtility
+/Developer/Default.xctoolchain/xcbuild/Libraries/builtin/builtin-validationUtility
+/Developer/Default.xctoolchain/xcbuild/Libraries/dependency/dependency-info-tool
+/Developer/Default.xctoolchain/xcbuild/Libraries/dependency/dump_dependency
+/Developer/Default.xctoolchain/xcbuild/Libraries/libbom/dump_bom
+/Developer/Default.xctoolchain/xcbuild/Libraries/libbom/lsbom
+/Developer/Default.xctoolchain/xcbuild/Libraries/libcar/dump_car
+/Developer/Default.xctoolchain/xcbuild/Libraries/pbxbuild/dump_hmap
+/Developer/Default.xctoolchain/xcbuild/Libraries/pbxproj/dump_xcodeproj
+/Developer/Default.xctoolchain/xcbuild/Libraries/pbxsetting/dump_xcconfig
+/Developer/Default.xctoolchain/xcbuild/Libraries/pbxspec/dump_xcspec
+/Developer/Default.xctoolchain/xcbuild/Libraries/plist/PlistBuddy
+/Developer/Default.xctoolchain/xcbuild/Libraries/plist/plutil
+/Developer/Default.xctoolchain/xcbuild/Libraries/xcassets/dump_xcassets
+/Developer/Default.xctoolchain/xcbuild/Libraries/xcdriver/xcbuild
+/Developer/Default.xctoolchain/xcbuild/Libraries/xcdriver/xcodebuild
+/Developer/Default.xctoolchain/xcbuild/Libraries/xcsdk/xcode-select
+/Developer/Default.xctoolchain/xcbuild/Libraries/xcsdk/xcrun
+/Developer/Default.xctoolchain/xcbuild/Libraries/xcworkspace/dump_xcworkspace
+
+# ---------------------------------------------------------------------------
+# Portable image pipeline output (tools/mkimage.sh, tools/bootcheck.sh)
+# ---------------------------------------------------------------------------
+*.iso
+*.img
+*.iso.sha256
+*.img.sha256
+*.manifest.txt
+*.build.json
+serial.log
+qemu.log
+screenshot.ppm
+/build-*.log
+macbuild.log
+
+# Reverse-engineering scratch: rea/Ghidra projects are large and machine
+# specific.  Evidence that matters is committed as small JSON + provenance.
+work/**/ghidra-project/
+work/**/*.gpr
+work/**/*.rep
+
+# Python bytecode from the pipeline's test runs
+__pycache__/
+*.pyc
+
+# Kernel/UEFI build outputs.  KERNEL.ELF used to be committed as a "test
+# fixture", which meant the image pipeline could package a kernel nobody had
+# built from the current source.  It is a build artefact: build.sh/gcc produce
+# it in seconds, and the pipeline rebuilds it before staging.
+*.o
+*.obj
+/Kernel/ravynkern/KERNEL.ELF
+/tools/bootloader/BOOTX64.EFI
+/tools/shell/SHELL.EFI
+
+# Remote-model loop outputs (tools/arena-run.sh, tools/xnu-boot.sh)
+/out/arena/
+/out/audit/
+/out/audit2/
+/out/err3/
+
+# MIG output left in the source tree when launchd's rules run there
+# (BSD/sbin/launchd/Makefile:44-59); the build regenerates it.
+/BSD/sbin/launchd/helper.h
+/BSD/sbin/launchd/job.h
+/BSD/sbin/launchd/jobServer.c
+/BSD/sbin/launchd/jobServer.h
+/BSD/sbin/launchd/jobUser.c
+/BSD/sbin/launchd/launchd_helperServer.h
+
+# Compiler -MMD dependency file from a dyld build run
+# (Libraries/dyld/testing/build_ninja.py:404).
+/Libraries/dyld/glue.d
+out/
+a.out
+*.debug
+*.full
+*.pieo
+.depend*
+BSD/bin/launchctl/launchctl
+BSD/bin/launchctl/launchctl.1.gz
+Frameworks/OpenGL/include/include
+__pycache__/

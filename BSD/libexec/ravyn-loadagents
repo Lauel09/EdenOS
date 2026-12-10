@@ -1,0 +1,74 @@
+#!/bin/sh
+# ravynOS: load per-user LaunchAgents into the logging-in user's launchd
+# session domain at login.
+#
+# Apple's launchd(8) creates a per-user session at GUI login and loads
+# ~/Library/LaunchAgents, /Library/LaunchAgents and
+# /System/Library/LaunchAgents into that user's domain (modern launchctl names
+# it gui/<uid>; legacy launchctl — which ravyn ships from Apple's old-launchd
+# sources — names it via the user's Mach bootstrap, reached with `asuser <uid>`
+# and the Aqua/Background session type).  Until ravyn has a separate per-user
+# launchd process and a LaunchAgents directory watch, this loader performs the
+# equivalent load at session creation using Apple's launchctl(1).
+#
+# Change from sprint 4: agents are no longer registered in the root/system
+# launchd domain.  For the bootstrap (root) session they are loaded through
+# `launchctl asuser <uid>`, which switches the caller to the target user's
+# per-user bootstrap (verified in-guest: `asuser 0 launchctl managername`
+# reports "Background" while the system launchd reports "System").  The
+# recorded state file names the domain so it can be verified.  Idempotent per
+# uid via a /var/run marker.
+#
+# NOTE: the guest /bin/sh has no '[' or test builtin; use case/parameter
+# expansion only.  Keep this script POSIX-sh and free of 'local'.
+# Apple: launchd(8) FILES; launchd.plist(5) RunAtLoad; launchctl(1) asuser/load/start.
+set -u
+
+uid=$(/usr/bin/id -u 2>/dev/null) || uid=0
+case "$uid" in ''|*[!0-9]*) uid=0 ;; esac
+
+marker=/var/run/.ravyn-launchagents.$uid.loaded
+state=/var/run/ravyn-launchagents.$uid.domain
+case "${1:-}" in
+    -f) ;;                                  # force: ignore the marker
+    *)  mkdir "$marker" 2>/dev/null && : > "$state" 2>/dev/null || exit 0 ;;
+esac
+
+# Switch to the user's per-user bootstrap domain for the root (autologin)
+# session.  For a real non-root login the caller is already in that user's
+# context, so asuser (which requires euid 0) is not used.
+asuser_load() {
+    la_plist=$1
+    la_label=$2
+    case "$uid" in
+        0)
+            /bin/launchctl asuser "$uid" /bin/launchctl load "$la_plist" >/dev/null 2>&1 || true
+            /bin/launchctl asuser "$uid" /bin/launchctl start "$la_label" >/dev/null 2>&1 || true
+            /bin/launchctl asuser "$uid" /bin/launchctl managername > "$state" 2>/dev/null || true
+            ;;
+        *)
+            /bin/launchctl load "$la_plist" >/dev/null 2>&1 || true
+            /bin/launchctl start "$la_label" >/dev/null 2>&1 || true
+            /bin/launchctl managername > "$state" 2>/dev/null || true
+            ;;
+    esac
+}
+
+load_one_dir() {
+    for p in "$1"/*.plist; do
+        case "$p" in
+            */*.plist) ;;
+            *) continue ;;
+        esac
+        label=${p##*/}
+        label=${label%.plist}
+        asuser_load "$p" "$label"
+    done
+}
+
+load_one_dir /Library/LaunchAgents
+case "${HOME:-}" in
+    ""|/) ;;
+    *)  load_one_dir "$HOME/Library/LaunchAgents" ;;
+esac
+exit 0

@@ -1,0 +1,5 @@
+plain	false; echo $?
+args	false x y; echo $?
+or	sh -c 'false || echo yes'
+not	sh -c '! false; echo $?'
+and	sh -c 'false && echo yes; echo done'

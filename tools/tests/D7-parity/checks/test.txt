@@ -1,0 +1,5 @@
+eq	test 1 -eq 1; echo $?
+empty	test -z ''; echo $?
+nonempty	test -n x; echo $?
+strings	test a = b; echo $?
+file	test -f txt; echo $?

@@ -1,0 +1,4 @@
+echo X3LI-SHELL-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/X3-libinputprobe
+echo X3LI-SHELL-DONE-$((6*7))

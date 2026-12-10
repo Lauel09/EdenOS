@@ -1,0 +1,5 @@
+mount -uw /
+mkdir -p /tmp/Y3.app/Contents/Resources
+printf 'resource-y3' > /tmp/Y3.app/Contents/Resources/test.txt
+echo '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleIdentifier</key><string>org.ravyn.Y3</string><key>CFBundleName</key><string>Y3</string></dict></plist>' > /tmp/Y3.app/Contents/Info.plist
+/usr/local/bin/Y3-fprobe; echo "Y3PROBE-$((6*7))-DONE"

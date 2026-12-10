@@ -1,0 +1,11 @@
+# Y9 AppKit gate: single-user boot that starts WindowServer, then launches the
+# host-built (Apple SDK, x86_64) Cocoa app by full path.  Markers use
+# arithmetic so the ECHOED command line cannot match a gate regex.
+echo Y9APP-BOOT-BEGIN-$((3*7))
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.d16ws.plist
+/bin/sleep 15
+/usr/local/bin/Y9HostApp
+echo Y9APP-RC-$((4*8))
+/bin/sleep 5
+echo Y9APP-ALL-DONE-$((5*9))

@@ -1,0 +1,237 @@
+/*
+ * fbdev.c: BSD /dev/fb framebuffer device driver
+ *
+ * Exposes the EFI GOP framebuffer (driven by IOGOPFramebuffer) as a
+ * BSD character device at /dev/fb.  Userspace (WindowServer's
+ * BSDFramebuffer) can query display geometry via FBIOGTYPE /
+ * FBIO_GETLINEWIDTH ioctls and memory-map the framebuffer via mmap.
+ *
+ * The framebuffer physical address and geometry come from
+ * PE_current_console(), which is populated by the PE video
+ * subsystem during early boot and updated by IOGOPFramebuffer.
+ */
+
+#include <sys/param.h>
+#include <sys/kernel.h>
+#include <sys/systm.h>
+#include <sys/types.h>
+#include <sys/ioctl.h>
+#include <sys/conf.h>
+#include <sys/proc.h>
+#include <sys/uio.h>
+#include <sys/malloc.h>
+#include <sys/mman.h>
+#include <sys/fbio.h>
+#include <sys/fbdev.h>
+#include <miscfs/devfs/devfs.h>
+
+#include <pexpert/pexpert.h>      /* PE_current_console */
+#include <vm/vm_map.h>            /* vm_map_enter_mem_object */
+#include <vm/pmap.h>              /* ppnum_t, PAGE_SHIFT */
+#include <mach/vm_param.h>        /* PAGE_SIZE, round_page, trunc_page */
+#include <device/device_port.h>   /* DEVICE_PAGER_CONTIGUOUS */
+#include <vm/vm_protos.h>         /* device_pager_setup/populate; include
+                                   * last: needs kernel-private types */
+
+int fbdev_major = -1;
+static void *fbdev_node = NULL;
+
+/* Forward declarations */
+static int fbdev_open(dev_t dev, int flags, int devtype, struct proc *p);
+static int fbdev_close(dev_t dev, int flags, int devtype, struct proc *p);
+static int fbdev_ioctl(dev_t dev, u_long cmd, caddr_t data, int flag, struct proc *p);
+int fbdev_mmap(dev_t dev, vm_map_t map, vm_map_offset_t addr,
+               vm_size_t size, vm_prot_t prot, vm_map_offset_t *retvalp);
+
+static struct cdevsw fbdev_cdevsw = {
+	.d_open       = fbdev_open,
+	.d_close      = fbdev_close,
+	.d_read       = eno_rdwrt,
+	.d_write      = eno_rdwrt,
+	.d_ioctl      = fbdev_ioctl,
+	.d_stop       = eno_stop,
+	.d_reset      = eno_reset,
+	.d_ttys       = NULL,
+	.d_select     = eno_select,
+	.d_mmap       = eno_mmap,
+	.d_strategy   = eno_strat,
+	.d_reserved_1 = NULL,
+	.d_reserved_2 = NULL,
+	.d_type       = D_DISK,   /* non-tty char device */
+};
+
+/*
+ * fbdev_init - MASTER pseudo-device init entry point.
+ * Registers the char device and creates /dev/fb.
+ */
+int
+fbdev_init(__unused int the_cnt)
+{
+	fbdev_major = cdevsw_add(-1, &fbdev_cdevsw);
+	if (fbdev_major < 0) {
+		ravyn_klog(KLOG_ERROR, "fbdev: cdevsw_add() failed");
+		return fbdev_major;
+	}
+
+	/* Create /dev/fb */
+	fbdev_node = devfs_make_node(makedev(fbdev_major, 0), DEVFS_CHAR,
+	    UID_ROOT, GID_WHEEL, 0644, "fb");
+	if (fbdev_node == NULL) {
+		ravyn_klog(KLOG_ERROR, "fbdev: devfs_make_node(/dev/fb) failed");
+		cdevsw_remove(fbdev_major, &fbdev_cdevsw);
+		fbdev_major = -1;
+		return ENODEV;
+	}
+
+	ravyn_klog(KLOG_INFO, "fbdev: /dev/fb registered (major %d)", fbdev_major);
+	return 0;
+}
+
+/*
+ * fbdev_open - open /dev/fb
+ */
+static int
+fbdev_open(__unused dev_t dev, __unused int flags,
+           __unused int devtype, __unused struct proc *p)
+{
+	/* Just verify the framebuffer is present */
+	PE_Video video;
+	if (PE_current_console(&video) != 0 || video.v_baseAddr == 0) {
+		return ENXIO;
+	}
+	return 0;
+}
+
+/*
+ * fbdev_close - close /dev/fb
+ */
+static int
+fbdev_close(__unused dev_t dev, __unused int flags,
+            __unused int devtype, __unused struct proc *p)
+{
+	return 0;
+}
+
+/*
+ * fbdev_ioctl - handle FBIOGTYPE, FBIO_GETLINEWIDTH, FBIO_GETBASEADDR
+ */
+static int
+fbdev_ioctl(__unused dev_t dev, u_long cmd, caddr_t data,
+            __unused int flag, __unused struct proc *p)
+{
+	PE_Video video;
+
+	if (PE_current_console(&video) != 0 || video.v_baseAddr == 0) {
+		return ENXIO;
+	}
+
+	switch (cmd) {
+	case FBIOGTYPE: {
+		struct fbtype *fb = (struct fbtype *)data;
+		fb->fb_type     = FB_TYPE_RGBX;
+		fb->fb_width    = video.v_width;
+		fb->fb_height   = video.v_height;
+		fb->fb_depth    = video.v_depth;
+		fb->fb_cmsize   = 0;
+		fb->fb_size     = video.v_rowBytes * video.v_height;
+		fb->fb_widthbytes = video.v_rowBytes;
+		return 0;
+	}
+	case FBIO_GETLINEWIDTH: {
+		int *stride = (int *)data;
+		*stride = video.v_rowBytes;
+		return 0;
+	}
+	case FBIO_GETBASEADDR: {
+		uintptr_t *addr = (uintptr_t *)data;
+		*addr = video.v_baseAddr;
+		return 0;
+	}
+	default:
+		return ENOTTY;
+	}
+}
+
+/*
+ * fbdev_mmap - memory-map the framebuffer into the caller's address space.
+ *
+ * Builds a device-pager-backed VM object whose pages are the contiguous
+ * physical GOP framebuffer pages reported by PE_current_console, then maps
+ * that object into the caller's map.  The device pager is the smallest
+ * mapping primitive available to a BSD char driver here: pmap_enter() and
+ * struct _vm_map are MACH_KERNEL_PRIVATE and not visible to bsd builds.
+ * Called from the VFS mmap path for /dev/fb (kern_mman.c).
+ */
+int
+fbdev_mmap(dev_t dev, vm_map_t map, vm_map_offset_t addr,
+           vm_size_t size, vm_prot_t prot, vm_map_offset_t *retvalp)
+{
+#pragma unused(dev)
+	PE_Video video;
+	vm_map_offset_t map_addr;
+	memory_object_t pager;
+	ppnum_t base_ppn;
+	vm_size_t fb_size, map_size;
+	kern_return_t kr;
+	int error = 0;
+
+	/* Verify the framebuffer is present */
+	if (PE_current_console(&video) != 0 || video.v_baseAddr == 0) {
+		return ENXIO;
+	}
+
+	/* Clamp the mapping size to the framebuffer size */
+	fb_size = (vm_size_t)video.v_rowBytes * video.v_height;
+	if (size == 0 || size > fb_size) {
+		size = fb_size;
+	}
+	map_size = round_page(size);
+	map_addr = trunc_page(addr);
+	base_ppn = (ppnum_t)(trunc_page(video.v_baseAddr) >> PAGE_SHIFT);
+
+	/*
+	 * Populate a device pager with the framebuffer's physical pages before
+	 * mapping it, so faults find resident pages and the (IOKit-backed)
+	 * device_data_action path is never taken.  Do NOT pass
+	 * DEVICE_PAGER_CONTIGUOUS: that makes the object phys_contiguous, whose
+	 * populate stores no pages, so every fault falls through to
+	 * device_data_action with our NULL device_handle and panics.
+	 */
+	pager = device_pager_setup(MEMORY_OBJECT_NULL, 0, map_size, 0);
+	if (pager == MEMORY_OBJECT_NULL) {
+		error = ENOMEM;
+		goto out;
+	}
+	kr = device_pager_populate_object(pager, 0, base_ppn, map_size);
+	if (kr != KERN_SUCCESS) {
+		error = EIO;
+		goto out_pager;
+	}
+
+	/* A NULL hint means the caller has no fixed address preference. */
+	kr = vm_map_enter_mem_object(map, &map_addr, map_size, 0,
+	    addr ? VM_FLAGS_FIXED : VM_FLAGS_ANYWHERE,
+	    VM_MAP_KERNEL_FLAGS_NONE, VM_KERN_MEMORY_NONE,
+	    (ipc_port_t)pager, 0, FALSE, prot, prot, VM_INHERIT_SHARE);
+	if (kr != KERN_SUCCESS) {
+		error = EIO;
+	}
+
+out_pager:
+	memory_object_deallocate(pager);
+out:
+	if (error == 0) {
+		if (retvalp != NULL) {
+			*retvalp = map_addr;
+		}
+		ravyn_klog(KLOG_INFO, "fbdev: mapped fb base=0x%llx size=%lu at 0x%llx",
+		    (unsigned long long)video.v_baseAddr,
+		    (unsigned long)map_size,
+		    (unsigned long long)map_addr);
+	} else {
+		ravyn_klog(KLOG_ERROR, "fbdev: mmap failed base=0x%llx size=%lu error=%d",
+		    (unsigned long long)video.v_baseAddr,
+		    (unsigned long)map_size, error);
+	}
+	return error;
+}

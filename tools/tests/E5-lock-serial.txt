@@ -1,0 +1,2 @@
+echo E5LOCKSHELL
+echo E5LOCKDONE-$((6*7))

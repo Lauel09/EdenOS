@@ -1,0 +1,105 @@
+# System-wide zshrc for interactive shells (ravynOS).
+# Everything here must degrade silently on a minimal userland.
+
+# Only for interactive shells.
+[[ -o interactive ]] || return 0
+
+# Prompt, macOS style: user@host dir %
+PROMPT='%n@%m %1~ %# '
+
+# History.
+HISTFILE=${HISTFILE:-$HOME/.zsh_history}
+HISTSIZE=2000
+SAVEHIST=2000
+setopt append_history share_history hist_ignore_dups hist_ignore_space \
+       hist_reduce_blanks 2>/dev/null
+
+# Options.
+setopt no_beep interactive_comments extended_glob no_flow_control \
+       auto_cd auto_pushd pushd_ignore_dups prompt_subst 2>/dev/null
+unsetopt beep 2>/dev/null
+
+# ls here is built without color support (-G / CLICOLOR make it warn), so only
+# plain listing aliases; re-add -G once ls is built with COLORLS.
+alias ll='ls -l'
+alias la='ls -la'
+if command grep --color=auto x </dev/null >/dev/null 2>&1; then
+  alias grep='grep --color=auto'
+fi
+
+# Key bindings: emacs mode plus common keys.  Prefer terminfo, fall back to
+# the usual xterm/VT escape sequences when terminfo has no entry.
+bindkey -e 2>/dev/null
+zmodload zsh/terminfo 2>/dev/null
+_rv_bind() {  # _rv_bind <terminfo-cap> <widget> <fallback-seq>...
+  local cap=$1 widget=$2 seq
+  shift 2
+  if (( ${+terminfo} )) && [[ -n ${terminfo[$cap]} ]]; then
+    bindkey -- "${terminfo[$cap]}" $widget 2>/dev/null
+  fi
+  for seq in "$@"; do
+    bindkey -- "$seq" $widget 2>/dev/null
+  done
+}
+_rv_bind khome beginning-of-line '^[[H' '^[[1~' '^[OH'
+_rv_bind kend  end-of-line       '^[[F' '^[[4~' '^[OF'
+_rv_bind kdch1 delete-char       '^[[3~'
+_rv_bind kcbt  reverse-menu-complete '^[[Z'
+_rv_bind kcuu1 up-line-or-history   '^[[A' '^[OA'
+_rv_bind kcud1 down-line-or-history '^[[B' '^[OB'
+# Ctrl/Alt + arrows: word movement (xterm, rxvt and macOS Terminal variants).
+bindkey -- '^[[1;5C' forward-word  2>/dev/null
+bindkey -- '^[[1;5D' backward-word 2>/dev/null
+bindkey -- '^[[1;3C' forward-word  2>/dev/null
+bindkey -- '^[[1;3D' backward-word 2>/dev/null
+bindkey -- '^[^[[C'  forward-word  2>/dev/null
+bindkey -- '^[^[[D'  backward-word 2>/dev/null
+bindkey -- '^[b' backward-word 2>/dev/null
+bindkey -- '^[f' forward-word  2>/dev/null
+bindkey -- '^[[3;5~' kill-word 2>/dev/null
+bindkey -- '^?' backward-delete-char 2>/dev/null
+unfunction _rv_bind 2>/dev/null
+
+# Completion, loaded lazily.  compinit scans every function under $fpath
+# (~7 MB), which is slow enough on a small/emulated machine to stall the first
+# prompt, so run it on the first Tab instead of at every login.  Enabled only
+# if the completion functions are installed.
+_rv_lazy_compinit() {
+  local d
+  bindkey -- '^I' expand-or-complete 2>/dev/null
+  unfunction _rv_lazy_compinit 2>/dev/null
+  for d in $fpath; do
+    if [[ -r $d/compinit ]]; then
+      autoload -Uz compinit 2>/dev/null &&
+        compinit -i -d "${ZDOTDIR:-$HOME}/.zcompdump" 2>/dev/null
+      if (( ${+functions[compdef]} )); then
+        zstyle ':completion:*' menu select 2>/dev/null
+        zstyle ':completion:*' matcher-list 'm:{a-z}={A-Z}' 2>/dev/null
+      fi
+      break
+    fi
+  done
+  zle expand-or-complete
+}
+zle -N _rv_lazy_compinit 2>/dev/null
+bindkey -- '^I' _rv_lazy_compinit 2>/dev/null
+
+# Per-user additions can go in ~/.zshrc, which zsh reads after this file.
+
+# Y5: load per-user LaunchAgents at login (Apple: launchd(8) FILES lists
+# /Library/LaunchAgents and ~/Library/LaunchAgents).  ravyn's launchd has no
+# per-user instance/dir watcher yet; the loader is idempotent per UID.
+/usr/libexec/ravyn-loadagents >/dev/null 2>&1
+
+# rvlog fallback (Docs/Logging.md): defined only if /bin/rvlog is absent.
+if (( ! ${+commands[rvlog]} )); then
+  rvlog() {
+    local l=INFO t=app
+    while [[ $1 == -[lt] ]]; do
+      [[ $1 == -l ]] && l=$2 || t=$2
+      shift 2 2>/dev/null || break
+    done
+    print -r -- "[$t] $l: $*" >/dev/console 2>/dev/null
+    return 0
+  }
+fi

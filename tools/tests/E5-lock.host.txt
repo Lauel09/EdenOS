@@ -1,0 +1,20 @@
+# E5-lock expected values (expected-values file, not ravyn output).
+# The host Mac is Apple Silicon on macOS 26 with no x86 ACPI/FACS to probe;
+# every value is attributed to a published source, not to a guest run.
+#   spec: ACPI 6.4 section 5.2.5 - FACS Global Lock is bit 1 (Owner) in a
+#         shared 32-bit semaphore at FACS+16; bit 0 is Pending.
+#   spec: ACPI 6.4 section 4.8.3.2 - PM1a_CNT GBL_RLS is bit 2.
+#   SDK: IOKit/IOReturn.h:95,124 - kIOReturnSuccess 0,
+#         kIOReturnTimeout 0xe00002d6.
+# The token is the implementation's sequence number: the first successful
+# acquisition returns 1; a second acquisition while owned must fail.
+acquire=0
+token=1
+owned=1
+second=0xe00002d6
+owned2=1
+release=0
+cleared=0
+reacq=0
+stale=1
+final=0

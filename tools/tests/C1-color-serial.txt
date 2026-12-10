@@ -1,0 +1,5 @@
+echo C1COLOR-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/bin/ls -l /System/Library/Colors
+/usr/local/bin/C1-colorprobe; echo C1COLOR-RC=$?
+echo C1COLOR-DONE-$((6*42))

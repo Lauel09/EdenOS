@@ -1,0 +1,5 @@
+plain	echo hello
+nonewline	/bin/echo -n hello; /bin/echo END
+empty	echo; echo END
+quoted	echo 'a b c'
+dollar	echo '$HOME'

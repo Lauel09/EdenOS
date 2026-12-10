@@ -1,0 +1,7 @@
+# C8 item 1: Apple locale data at Apple paths/modes (single-user boot).
+# Markers use arithmetic so the echoed command line never matches them.
+echo C8BEG-$((6*7))
+ls -la /usr/share/locale
+stat -f 'C8S %Sp %z %N' /usr/share/locale /usr/share/locale/C.UTF-8 /usr/share/locale/C.UTF-8/LC_CTYPE /usr/share/locale/en_US.UTF-8 /usr/share/locale/en_US.UTF-8/LC_MESSAGES /usr/share/locale/en_US.UTF-8/LC_COLLATE /usr/share/locale/en_US.UTF-8/LC_CTYPE /usr/share/locale/en_US.UTF-8/LC_MESSAGES/LC_MESSAGES /usr/share/locale/en_US.UTF-8/LC_MONETARY /usr/share/locale/en_US.UTF-8/LC_NUMERIC /usr/share/locale/en_US.UTF-8/LC_TIME
+ls -ld /usr/share/locale/en_US.UTF-8/LC_CTYPE
+echo C8END-$((6*7))

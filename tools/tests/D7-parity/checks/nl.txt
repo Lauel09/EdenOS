@@ -1,0 +1,5 @@
+file	nl txt
+all	nl -ba lines
+nonempty	nl -bn lines
+blank	printf 'a\n\nb\n' | nl -ba
+missing	nl nosuchfile

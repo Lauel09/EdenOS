@@ -1,0 +1,5 @@
+echo D10-SHELL-OK
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/rngtest
+/usr/local/bin/rngtest
+exit

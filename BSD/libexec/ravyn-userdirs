@@ -1,0 +1,29 @@
+#!/bin/sh
+# ravynOS: create the Apple-shaped per-user temporary/cache directory layout
+# and print the user's temporary directory on stdout.
+#
+# Apple: confstr(_CS_DARWIN_USER_TEMP_DIR) returns
+#   /var/folders/<2-char>/<user-hash>/T/
+# and libsystem_coreservices' dirhelper creates the directories lazily.  The
+# ravyn libSystem has no dirhelper, so confstr() falls back to $TMPDIR; the
+# system login profiles call this helper and export its output as TMPDIR,
+# restoring the same layout for confstr()/NSTemporaryDirectory() consumers.
+#
+# The hash is a deterministic per-uid stand-in for Apple's user-GUID hash
+# (ravyn has no Directory Services GUID at login).  Keep this POSIX-sh and
+# free of '['/'local': the guest /bin/sh has no test builtin.
+set -u
+
+uid=$(/usr/bin/id -u 2>/dev/null) || uid=0
+case "$uid" in ''|*[!0-9]*) uid=0 ;; esac
+
+h=$(printf 'ravyn-user-%s' "$uid" | /usr/bin/shasum | /usr/bin/cut -c1-20 2>/dev/null) || h=
+case "$h" in
+    ''|*[!0-9a-f]*) h=00000000000000000000 ;;
+esac
+sub=$(printf '%s' "$h" | /usr/bin/cut -c1-2 2>/dev/null) || sub=00
+
+base=/var/folders/$sub/$h
+mkdir -p "$base/T" "$base/C" 2>/dev/null || true
+chmod 0700 "$base" "$base/T" "$base/C" 2>/dev/null || true
+printf '%s\n' "$base/T/"

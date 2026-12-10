@@ -1,0 +1,5 @@
+echo EVDEVTEST-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+ls -l /dev/input
+/usr/local/bin/evdevtest; echo EVDEVTEST-EXIT=$?
+echo EVDEVTEST-DONE

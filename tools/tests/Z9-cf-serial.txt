@@ -1,0 +1,5 @@
+# Diagnostic for Z3: run the straightforward (no runtime class lookup)
+# host-built CF/Foundation binary and capture the exact dyld failure.
+echo Z9CF-BEGIN-$((3*7))
+/usr/local/bin/y9hostcf
+echo Z9CF-DONE-$((4*8))

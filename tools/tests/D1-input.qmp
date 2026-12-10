@@ -1,0 +1,288 @@
+# D1 combined key probe.  Wait for the guest key app, click into its window,
+# then send the same physical keys as D1-hostprobe.m.  One boot proves
+# backlog items 2 (a, Shift+a, 1, Shift+1, Option/Cmd/Ctrl),
+# 3 (Option-E then E) and 4 (Caps Lock, arrows, F-keys).
+wait-serial W2KEYAPP-READY 300
+sleep 1
+rel x -341
+rel y 137
+sleep 0.3
+btn left down
+sleep 0.2
+btn left up
+sleep 1
+
+key a
+sleep 0.15
+key-up a
+sleep 0.25
+
+key shift
+sleep 0.2
+key a
+sleep 0.15
+key-up a
+sleep 0.2
+key-up shift
+sleep 0.3
+
+key 1
+sleep 0.15
+key-up 1
+sleep 0.25
+
+key shift
+sleep 0.2
+key 1
+sleep 0.15
+key-up 1
+sleep 0.2
+key-up shift
+sleep 0.3
+
+key alt
+sleep 0.2
+key a
+sleep 0.15
+key-up a
+sleep 0.2
+key-up alt
+sleep 0.3
+
+key meta_l
+sleep 0.2
+key a
+sleep 0.15
+key-up a
+sleep 0.2
+key-up meta_l
+sleep 0.3
+
+key ctrl
+sleep 0.2
+key a
+sleep 0.15
+key-up a
+sleep 0.2
+key-up ctrl
+sleep 0.3
+
+# Caps Lock toggles; the app sees Caps+A.
+key caps_lock
+sleep 0.2
+key-up caps_lock
+sleep 0.3
+key a
+sleep 0.15
+key-up a
+sleep 0.3
+key caps_lock
+sleep 0.2
+key-up caps_lock
+sleep 0.3
+
+# Arrow and F-key keyCodes (item 4).
+key up
+sleep 0.15
+key-up up
+sleep 0.25
+key f1
+sleep 0.15
+key-up f1
+sleep 0.25
+
+# Sprint 10 D1: right modifiers alone (flags-changed parity is checked against
+# the guest WSInput Z1 KEY marker; AppKit drops NSFlagsChanged in ravyn).
+key alt_r
+sleep 0.2
+key-up alt_r
+sleep 0.3
+
+key ctrl_r
+sleep 0.2
+key-up ctrl_r
+sleep 0.3
+
+# RCtrl+C must assert XKB Control: C0 control character 0x03.  Send it
+# before the dead-key sequence: a pending Option-E compose state would
+# otherwise consume the 'c' and mask the control-character comparison.
+key ctrl_r
+sleep 0.2
+key c
+sleep 0.15
+key-up c
+sleep 0.2
+key-up ctrl_r
+sleep 0.3
+
+# RAlt+E must assert XKB LevelThree: dead-key event, charsIg 'e'.
+key alt_r
+sleep 0.2
+key e
+sleep 0.15
+key-up e
+sleep 0.2
+key-up alt_r
+sleep 0.3
+
+# Other E0 keys: navigation, Insert/Delete and keypad Enter/Divide.
+key home
+sleep 0.15
+key-up home
+sleep 0.25
+key end
+sleep 0.15
+key-up end
+sleep 0.25
+key pgup
+sleep 0.15
+key-up pgup
+sleep 0.25
+key pgdn
+sleep 0.15
+key-up pgdn
+sleep 0.25
+key insert
+sleep 0.15
+key-up insert
+sleep 0.25
+key delete
+sleep 0.15
+key-up delete
+sleep 0.25
+key kp_enter
+sleep 0.15
+key-up kp_enter
+sleep 0.25
+key kp_divide
+sleep 0.15
+key-up kp_divide
+sleep 0.25
+
+# Sprint 10 D1 stretch: keypad digits and operators.  QEMU's PS/2 keyboard
+# sends E0-prefixed navigation scancodes for keypad keys while NumLock is
+# off (the guest boots with no LED state), so enable it first.
+key num_lock
+sleep 0.2
+key-up num_lock
+sleep 0.3
+key kp_0
+sleep 0.12
+key-up kp_0
+sleep 0.2
+key kp_1
+sleep 0.12
+key-up kp_1
+sleep 0.2
+key kp_2
+sleep 0.12
+key-up kp_2
+sleep 0.2
+key kp_3
+sleep 0.12
+key-up kp_3
+sleep 0.2
+key kp_4
+sleep 0.12
+key-up kp_4
+sleep 0.2
+key kp_5
+sleep 0.12
+key-up kp_5
+sleep 0.2
+key kp_6
+sleep 0.12
+key-up kp_6
+sleep 0.2
+key kp_7
+sleep 0.12
+key-up kp_7
+sleep 0.2
+key kp_8
+sleep 0.12
+key-up kp_8
+sleep 0.2
+key kp_9
+sleep 0.12
+key-up kp_9
+sleep 0.2
+key kp_decimal
+sleep 0.12
+key-up kp_decimal
+sleep 0.2
+key kp_subtract
+sleep 0.12
+key-up kp_subtract
+sleep 0.2
+key kp_add
+sleep 0.12
+key-up kp_add
+sleep 0.2
+key kp_multiply
+sleep 0.12
+key-up kp_multiply
+sleep 0.2
+
+# Sprint 10 D1 stretch: F1-F12.
+key f1
+sleep 0.12
+key-up f1
+sleep 0.2
+key f2
+sleep 0.12
+key-up f2
+sleep 0.2
+key f3
+sleep 0.12
+key-up f3
+sleep 0.2
+key f4
+sleep 0.12
+key-up f4
+sleep 0.2
+key f5
+sleep 0.12
+key-up f5
+sleep 0.2
+key f6
+sleep 0.12
+key-up f6
+sleep 0.2
+key f7
+sleep 0.12
+key-up f7
+sleep 0.2
+key f8
+sleep 0.12
+key-up f8
+sleep 0.2
+key f9
+sleep 0.12
+key-up f9
+sleep 0.2
+key f10
+sleep 0.12
+key-up f10
+sleep 0.2
+key f11
+sleep 0.12
+key-up f11
+sleep 0.2
+key f12
+sleep 0.12
+key-up f12
+sleep 0.2
+
+# Dead key: Option-E then E; the app should see a dead-key event then U+00E9.
+key alt
+sleep 0.2
+key e
+sleep 0.15
+key-up e
+sleep 0.2
+key-up alt
+sleep 0.3
+key e
+sleep 0.15
+key-up e
+sleep 3

@@ -1,0 +1,5 @@
+basic	printf "1 a\n2 b\n" > j1; printf "1 x\n2 y\n" > j2; join j1 j2
+field	join -1 1 -2 1 j1 j2
+missing	join nosuch1 nosuch2
+nosort	printf "2 b\n1 a\n" > j3; join j3 j2
+empty	join empty j2

@@ -1,0 +1,5 @@
+echo D12-SHELL-OK
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/mathtest
+/usr/local/bin/fdntest; echo FDNTEST-EXIT=$?
+echo D12-END

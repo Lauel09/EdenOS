@@ -1,0 +1,2 @@
+mount -uw /
+/usr/local/bin/C6-dirprobe; echo "C6PROBE-$((6*7))-DONE"

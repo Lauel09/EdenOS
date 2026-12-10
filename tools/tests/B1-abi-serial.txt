@@ -1,0 +1,3 @@
+echo B1ABI-BEGIN
+/usr/local/bin/B1-objc-abi; echo B1ABI-RC=$?
+echo B1ABI-DONE-$((6*7))

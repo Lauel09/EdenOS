@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="0.0">
+<dict>
+	<key>Label</key>
+	<string>org.ravyn.y5agentsetup</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>mkdir -p /Library/LaunchAgents; echo '{' &gt; /Library/LaunchAgents/org.ravyn.y5agent.plist; echo '"Label" = "org.ravyn.y5agent";' &gt;&gt; /Library/LaunchAgents/org.ravyn.y5agent.plist; echo '"ProgramArguments" = ( "/bin/sh", "-c", "echo Y5AGENTOK &gt; /tmp/y5-agent-ran; echo Y5AGENTOK &gt; /dev/console" );' &gt;&gt; /Library/LaunchAgents/org.ravyn.y5agent.plist; echo '"RunAtLoad" = true;' &gt;&gt; /Library/LaunchAgents/org.ravyn.y5agent.plist; echo '}' &gt;&gt; /Library/LaunchAgents/org.ravyn.y5agent.plist</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+</dict>
+</plist>
