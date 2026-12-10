@@ -1,0 +1,4 @@
+PASS: /Users/solus/Documents/build/sysroot/usr/bin/mandoc exists
+PASS: mandoc is Mach-O x86_64
+PASS: no bare-x86_64 clang errors in B3 log
+w6-build-mandoc: PASS
