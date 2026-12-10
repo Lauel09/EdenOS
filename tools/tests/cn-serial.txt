@@ -1,0 +1,4 @@
+# Console gate (cn): org.ravyn.cn is RunAtLoad and writes CN-REPORT-1 /
+# CN-REPORT-2 to /dev/console on its own; no interactive commands are needed.
+# --serial-input is kept for parity with the -s gates; the non-s boot has no
+# '#' console prompt, so this file intentionally sends nothing.

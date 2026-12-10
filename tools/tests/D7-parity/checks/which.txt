@@ -1,0 +1,5 @@
+sh	which sh
+ls	which ls
+none	which nosuchtool_xyz; echo rc=$?
+all	which -a sh
+noargs	which

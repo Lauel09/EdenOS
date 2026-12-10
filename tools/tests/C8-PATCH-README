@@ -1,0 +1,28 @@
+C8 -> C4 / merger: unblock item 2 (locale behaviour parity)
+===========================================================
+
+Staged Apple locale data is in BSD/share/locale and lands at
+/usr/share/locale in root.img (gate C8-stage-gate.sh PASS).  However
+libsystem_c/locale/FreeBSD/setlocale.c's loadlocale() still short-circuits
+*every* category whenever __is_builtin_utf8_name(new) is true (A7's
+"no locale files are staged" assumption).  Guest probe C8-locale.c vs the
+Apple host (out/C8-locale) therefore shows 4/21 fields equal: STRFTIME,
+DECIMAL_POINT, POSITIVE_SIGN, SETLOCALE match; localeconv() monetary and
+numeric fields stay at C defaults (127 / empty) and strcoll() is a byte
+sort.  This is a Libc defect, not a data defect: C4 owns that file, so C8
+does not edit it.
+
+C8-setlocale.patch (ready to apply, dry-run gate C8-patch-gate.sh PASS)
+restricts the A7 short-circuit to LC_CTYPE only.  LC_NUMERIC, LC_MONETARY,
+LC_TIME and LC_MESSAGES then use the staged Apple files via the existing
+__part_load_locale path.  Apply it in C4's branch or at merge, rebuild
+Libsystem, and rerun `sh tools/tests/C8-locale-gate.sh out/C8-locale`.
+
+Remaining piece: LC_COLLATE on the host is Apple's newer "DARWIN 1.0\n"
+format (COLLATE_FMT_VERSION, 12-byte header, __collate_load_tables_darwin
+in Apple open-source Libc locale/FreeBSD/collate.c, blob from
+apple-oss-distributions/Libc/main).  ravyn's older collate.c only accepts
+"1.1A\n" and falls back to strcmp, so strcoll() ordering of the 10-word
+probe will still differ.  C4 should port Apple's DARWIN-format loader
+(Apple open source, license header retained) from that file.  No closed
+binary was inspected: the format and source are published by Apple.

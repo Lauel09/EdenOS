@@ -1,0 +1,5 @@
+decomp	gzip -cd txt.gz
+check	gzip -t txt.gz; echo rc=$?
+list	gzip -l txt.gz
+roundtrip	gzip -c txt | gzip -dc
+missing	gzip -cd nosuchfile.gz

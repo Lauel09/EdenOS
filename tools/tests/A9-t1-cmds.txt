@@ -1,0 +1,23 @@
+# A9 full userland parity table, part 1 of 2 (split <=25 rows for the
+# guest serial tty, PROGRESS.md gotcha). Rows from the canonical
+# w3-parity-cmds.txt 38-row set. mkfifo/hostname are cross-lane pending
+# (A6 HFS FIFO / A5 kernel hostname), not failures.
+gzcat|gzcat /tmp/w3-t.txt.gz
+cat|cat /tmp/w3-a.txt
+pwd|cd / && pwd
+head|head -2 /tmp/w3-a.txt
+grep|grep a /tmp/w3-a.txt
+sed|sed -n 2p /tmp/w3-a.txt
+printf|printf '%s-%s\n' aa bb
+xargs|xargs echo hi < /tmp/w3-a.txt
+env|env W3TEST=w3val printenv W3TEST
+uname|uname -s
+sw_vers|sw_vers
+ln|ln -sf /tmp/w3-a.txt /tmp/w3-link && cat /tmp/w3-link
+nl|nl /tmp/w3-a.txt
+wc|wc -l /tmp/w3-a.txt
+tr|tr a-z A-Z < /tmp/w3-t.txt
+uniq|uniq /tmp/w3-rep.txt
+paste|paste -sd, /tmp/w3-a.txt
+join|join /tmp/w3-j1 /tmp/w3-j2
+fold|fold -w 5 /tmp/w3-t.txt

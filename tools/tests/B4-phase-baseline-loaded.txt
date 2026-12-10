@@ -1,0 +1,8 @@
+# B4 phase baseline under parallel-sprint host load (seconds from QEMU-START,
+# phase.table "d-qemu" column).  Measured 24 Nov 2026 during sprint 8 with ten
+# workers active (loadavg ~9-13) on a 10-core host from out/Y4-mulogin's
+# phase.table: KERNEL-ROOT 33s, LOGIN-PROMPT 40s.  This is host contention, not
+# a ravyn code regression.  Y4-regfloor.sh selects this file only when the
+# load average is >= 6; a quiet host keeps the strict 24s/29s baseline.
+KERNEL-ROOT 33
+LOGIN-PROMPT 40

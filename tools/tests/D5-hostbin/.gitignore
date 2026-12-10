@@ -1,0 +1,2 @@
+# Host-built binaries are staging outputs, never committed (COMMON.md §6).
+bin/

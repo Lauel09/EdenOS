@@ -1,0 +1,9 @@
+Source: Apple Inc., apple-oss-distributions/adv_cmds
+  locale/locale.cc   https://github.com/apple-oss-distributions/adv_cmds/blob/main/locale/locale.cc
+  locale/locale.1    https://github.com/apple-oss-distributions/adv_cmds/blob/main/locale/locale.1
+License: Apple Public Source License (APSL) 2.0.
+The full text is published by Apple at
+  https://www.opensource.org/licenses/apsl-2.0
+and at https://www.apple.com/legal/opensource/appl_apsl2.0.html .
+No Apple closed binary, symbols beyond the published source, or
+reverse-engineered data is included in this port.

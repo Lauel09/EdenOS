@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="0.0">
+<dict>
+	<key>Label</key>
+	<string>org.ravyn.z5agentsetup</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>mkdir -p /Library/LaunchAgents; echo '{' &gt; /Library/LaunchAgents/org.ravyn.z5agent.plist; echo '"Label" = "org.ravyn.z5agent";' &gt;&gt; /Library/LaunchAgents/org.ravyn.z5agent.plist; echo '"ProgramArguments" = ( "/bin/sh", "-c", "/usr/bin/id -u &gt; /tmp/z5-agent-domain; /bin/launchctl managername &gt;&gt; /tmp/z5-agent-domain; echo Z5AGENTDOMAINOK &gt;&gt; /tmp/z5-agent-domain" );' &gt;&gt; /Library/LaunchAgents/org.ravyn.z5agent.plist; echo '"RunAtLoad" = true;' &gt;&gt; /Library/LaunchAgents/org.ravyn.z5agent.plist; echo '}' &gt;&gt; /Library/LaunchAgents/org.ravyn.z5agent.plist</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+</dict>
+</plist>

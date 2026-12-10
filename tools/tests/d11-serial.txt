@@ -1,0 +1,5 @@
+echo D11-SHELL-OK
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.xpctest.plist
+/usr/local/bin/xpctest client
+echo D11-END

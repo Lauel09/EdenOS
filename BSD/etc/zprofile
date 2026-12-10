@@ -1,0 +1,34 @@
+# System-wide profile for interactive zsh(1) login shells.
+
+# Setup user specific overrides for this in ~/.zprofile. See zshbuiltins(1)
+# and zshoptions(1) for more details.
+
+# Apple /etc/zprofile (host Mac, 28 Nov 2026): LANG and the path_helper PATH.
+if [ -z "$LANG" ]; then
+	export LANG=C.UTF-8
+fi
+
+if [ -x /usr/libexec/path_helper ]; then
+	eval `/usr/libexec/path_helper -s`
+fi
+
+# Ravyn-specific additions (not part of Apple's login PATH contract): these
+# carry on the existing Y5 LaunchAgent and A5 per-user TMPDIR behaviour and
+# the interactive shell niceties.  None of them alter PATH.
+export GREP_COLORS='ms=01;36:mc=01;31:sl=:cx=:fn=38:ln=32:bn=32:se=36'
+export LSCOLORS='gxfxcxcxDxCxHeDeDgHg'
+bindkey -e
+
+# Y5: load per-user LaunchAgents at login (Apple: launchd(8) FILES lists
+# /Library/LaunchAgents and ~/Library/LaunchAgents).  ravyn's launchd has no
+# per-user instance/dir watcher yet; the loader is idempotent per UID.
+/usr/libexec/ravyn-loadagents >/dev/null 2>&1
+
+# A5: per-user /var/folders layout (Apple confstr(_CS_DARWIN_USER_TEMP_DIR)).
+# The helper creates <uid>'s T/C directories and prints the T path; exporting
+# it lets confstr()'s TMPDIR fallback return the Apple-shaped path.
+_rv_tmpdir=$(/usr/libexec/ravyn-userdirs 2>/dev/null) || _rv_tmpdir=
+if [[ -n "$_rv_tmpdir" ]]; then
+    export TMPDIR=$_rv_tmpdir
+fi
+unset _rv_tmpdir

@@ -1,0 +1,4 @@
+echo D2COLOR-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/D2-colorprobe; echo D2COLOR-RC=$?
+echo D2COLOR-DONE-$((6*43))

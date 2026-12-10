@@ -1,0 +1,5 @@
+lines2	head -n 2 lines
+bytes5	head -c 5 txt
+zero	head -n 0 lines
+large	head -n 99 lines
+missing	head nosuchfile

@@ -1,0 +1,5 @@
+plain	sort lines | uniq
+count	sort lines | uniq -c
+dup	sort lines | uniq -d
+unique	sort lines | uniq -u
+missing	uniq nosuchfile

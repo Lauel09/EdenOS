@@ -1,0 +1,7 @@
+# Y4 items 3 and 4: process tools and the scripted editor.  Headers/formats
+# are compared; volatile PIDs and process names are reduced by fmt_norm.
+kill-l|/bin/kill -l
+kill-l9|/bin/kill -l 9
+ps-o|ps -o pid,ppid,comm | head -1
+ps-aux|ps aux | head -1
+ed-script|printf '1s/alpha/ALPHA/\nw\nq\n' | ed /tmp/y4-ed.txt && cat /tmp/y4-ed.txt

@@ -1,0 +1,13 @@
+echo C1CW-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.w2cursor.plist
+/bin/sleep 12
+/usr/local/bin/A1-Demo & C1PID=$!; echo C1CW-PID=$C1PID
+/bin/sleep 20
+echo C1CW-POS1-$((6*7))
+/bin/sleep 10
+echo C1CW-POS2-$((6*7))
+/bin/sleep 10
+echo C1CW-POS3-$((6*7))
+/bin/sleep 5
+echo C1CW-DONE-$((6*7))

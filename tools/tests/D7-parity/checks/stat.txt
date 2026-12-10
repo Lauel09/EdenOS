@@ -1,0 +1,5 @@
+size	stat -f %z txt
+name	stat -f %N txt
+mode	stat -f %Lp txt
+type	stat -f %HT txt
+missing	stat nosuchfile

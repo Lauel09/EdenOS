@@ -1,0 +1,5 @@
+bunzip	bzip2 -cd txt.bz2
+bzcat	bzcat txt.bz2
+bzt	bzip2 -t txt.bz2; echo rc=$?
+bzround	bzip2 -c txt | bzip2 -dc
+bzmissing	bzip2 -cd nosuchfile.bz2

@@ -1,0 +1,178 @@
+# AGENTS.md
+
+Rules for everyone who changes ravynOS: human contributors, AI agents and other
+automated tools. A subdirectory may have its own `AGENTS.md`; its rules add to
+these for that subtree (`Kernel/`, `Libraries/Libsystem/CommonCrypto/`).
+Sprint logistics (paths on the build host, boot slots, time boxes, locks) are
+not here: they come from the coordinator's sprint file.
+
+## About ravynOS
+
+ravynOS aims to be **binary compatible with Apple macOS**: the XNU kernel and
+Apple-faithful Libsystem, dyld and frameworks, built on a macOS host and booted
+under QEMU (x86_64, q35, UEFI). Unmodified Mac binaries must run.
+
+The host Mac is the reference: what macOS does is correct, and ravynOS is
+measured against it.
+
+## Orientation (read this first)
+
+This checkout is the `fork/darwin-dev` fork of `ravynsoft/ravynos`. The
+fork's program (authoritative detail in `README.md`): Phase 1, building
+on macOS — active, driven by `tools/macbuild.sh` with `macbuild:` fixes;
+Phase 2, the portable root-free image pipeline (`tools/mkimage.sh`,
+`tools/bootcheck.sh`) — working; Phase 3, CI (`.github/workflows/`) —
+manual dispatch; Phase 4, need-driven reverse engineering — on demand,
+facts-only specs in `Docs/specs/`; Phase 5, parity demos — not started.
+Machine-readable state: `Docs/status.jsonl` (format: `Docs/Status.md`).
+
+Code zones — editing rules differ sharply by zone; check `_PROVENANCE`
+files and `git log` before assuming a file is ours:
+
+| Zone | Trees | Rule |
+|---|---|---|
+| Apple imports, APSL-2.0 | `Kernel/xnu`, `Kernel/Extensions`, Libsystem/dyld/libdispatch under `Libraries/`, cctools/mig/ld64 under `Developer/` | Never bend or reformat; smallest guarded host fix only, license headers intact (`LICENSES.md`) |
+| Vendored third-party | `Developer/Default.xctoolchain/llvm` (Apache-2.0 WITH LLVM-exception), `contrib/`, `Libraries/{ICU,zlib,libxml2,...}` | Do not patch casually; Eden build glue lives in the per-component `Makefile` beside the import |
+| FreeBSD imports, BSD-2-Clause | `BSD/` | Minimal delta from upstream; host guards so Linux stays green |
+| Eden-original | `tools/`, `ISO/`, `Kernel/ravynkern/`, `SysApps/`, `Applications/`, glue in `Frameworks/` | The rules below apply in full; when Eden code conflicts with an Apple-faithful part, fix it here |
+
+Reading order: `README.md` → `LICENSES.md` → `Docs/BUILDING.md` →
+`Docs/macOS-Host.md` → `Docs/Pipeline.md` → `Docs/SourceMap.md` →
+`tools/tests/INDEX.md` (probe map; regenerate with
+`python3 tools/tests/gen-index.py`). Build from this main checkout
+only — never `bmake world` in a worktree (see Build and boot rules).
+
+## Principles
+
+- **Match Apple exactly**: ABI, struct layouts, symbol and install names,
+  errno and error-code values, default limits, paths, output formats and log
+  semantics.
+- When ravyn-original code (WindowServer, ported BSD tools, glue) breaks
+  against an Apple-faithful part, **fix the ravyn code**. Never bend
+  Apple-derived code, and never raise an Apple default or limit to hide a bug.
+- Make the smallest correct change for the exact defect or feature. No
+  unrelated refactors, renames or style changes. Report out-of-scope ideas
+  instead of implementing them.
+- Fix the cause, not the symptom. A workaround may test a hypothesis; then
+  remove it and make the real fix.
+- **Never invent** an API, structure, field, offset, constant, error code,
+  limit or behavior. When the sources of truth below do not answer, stop that
+  item and report `INFO_NEEDED: <the exact fact> (sources tried: ...)`.
+  A guessed value that happens to boot is worse than a reported gap.
+- Whoever submits a change, a person or an agent, is responsible for all of it
+  and must be able to justify every line from a source below.
+- When a request can be read more than one way, state the reading you use.
+- **No comment dumps.** Comments in code are concise and explain *why*,
+  never *what* the next line does. Never use comments as a place for
+  long-winded chain-of-thought, investigation narratives or reasoning
+  that belongs in a commit message, a spec or probe output; do that work
+  privately and commit only what the code needs. Short file headers
+  (purpose, usage, license) are fine. If an explanation needs more than
+  a few lines, restructure the code or move the explanation to the
+  commit message or a spec.
+
+## Sources of truth
+
+Use them in this order, and record which one answered:
+
+| Question | Source, in order |
+|---|---|
+| Prototypes, structures, enums, flags, symbol names | The macOS SDK headers and `.tbd` stubs; check every SDK version available before calling a definition missing. |
+| Behavior, error codes, output formats | Apple documentation and man pages, then a **host probe**: a small program run on the host Mac and in the guest, outputs compared. |
+| Implementation, where Apple published it | Apple open source (github.com/apple-oss-distributions), used under its license with headers kept. Say plainly that it is reused, not reimplemented. |
+| Facts none of the above give | Reverse engineering of a closed Apple binary, under the clean-room rules below. |
+| How hardware must be driven | The hardware specification, then other open drivers for the same part, studied, never copied. |
+
+- Name the source in specs and commits: `SDK: <header>`, `Apple: <project>-<version>/<file>`,
+  `host probe: tools/tests/<probe>`, `spec: Docs/specs/<file>`.
+- ravynOS's own headers show what ravynOS declares today, not what is right.
+  Check them against the sources above.
+- Each structure, field and constant needs its own evidence. Verifying one
+  field does not verify its neighbors.
+
+## Clean room
+
+- Clean room first: exhaust SDK headers, documentation, host probes and Apple
+  open source before any reverse engineering.
+- Reverse engineering of closed Apple binaries is allowed only to obtain
+  interoperability facts (signatures, layouts, constants, error codes, message
+  formats, observable behavior), within the Indian Copyright Act 1957
+  s52(1)(ab) and (ac). Record why the earlier sources were not enough.
+- **Spec/implementation split.** A reverse-engineering session writes a
+  facts-only spec in `Docs/specs/` (no code, no pseudo-code, no translated
+  disassembly). A different session implements from that spec without seeing
+  the disassembly, and its commit cites the spec. Reverse-engineering output
+  never enters the repository.
+- An implementer who needs a fact only reverse engineering can give does not
+  get it themselves: they file a request through the sprint's request file and
+  move on.
+- Never use leaked or unlawfully published source code of any kind, in any
+  tool, for any purpose. A change that used it is reverted.
+- Never copy GPL code into ravynOS. Study a technique and reimplement it.
+- Apple's `corecrypto` source may not be redistributed: never read, copy,
+  compile or link it (see `Libraries/Libsystem/CommonCrypto/AGENTS.md`).
+
+## Testing against the host Mac
+
+- **Every fix and feature ships with a probe** under `tools/tests/` that pins
+  its exact behavior, plus the probe's host output committed beside it. A
+  change without one is not finished.
+- Run the probe on the host first. If the host fails a check too, the
+  expectation is the bug: fix the probe, not ravynOS.
+- Compare per check, never by totals ("70/73" hides which 3).
+- **Parity is not** a clean build, a boot or a passing ravynOS-only test: those
+  check ravynOS against itself. Parity is a probe whose guest output matches
+  the host output.
+- Structure layouts get compile-time checks: `_Static_assert(offsetof(T, f) == N)`
+  and `_Static_assert(sizeof(T) == N)`, with `N` taken from a probe compiled
+  against the host SDK, not typed by hand. Keep a failing check visible as a
+  logged note rather than deleting it.
+- Fuzz anything that parses or transforms data (crypto, archives, encodings)
+  against the host with chunked and edge-case input; fixed vectors miss bugs.
+- A gate prints PASS or a specific, observed reason. Never a guessed cause.
+- Probes install to `/usr/local/bin` in the guest, never to Apple paths.
+
+### Pass criteria (strict)
+
+A test, probe, fix or feature is **passed only if it passes on both**:
+
+1. the **actual macOS host machine** (real hardware, not a VM), run
+   first; and
+2. the **EdenOS VM** (QEMU guest), with per-check output matching the
+   macOS host output. Differences must be enumerated per check with a
+   specific, observed reason; unexplained differences are failures.
+
+Passing on only one side is **not passed**: record it as `blocked` (or
+host-only, see below) in the commit/PR and in `Docs/status.jsonl`,
+never as `pass`. A clean build or a boot alone is never a pass.
+
+The sole exception is host build tooling that cannot run in the guest
+(compiler/build scripts, image writers, the portable pipeline test
+suite): such tests may pass host-only, must be labelled host-only
+wherever the result is recorded, and never count as OS parity.
+
+## Build and boot rules
+
+- Never run `bmake world`, `bmake Libraries`, `bmake Kernel`, `bmake Developer`
+  or `tools/darwin-gate.sh` inside a worktree: objdirs are keyed by source path
+  and rebuild the whole LLVM toolchain. Use the per-component helpers in
+  `tools/tests/w*-build*.sh` and `bmake -f tools/kbuild-safe.mk kseq`.
+- bmake does not rebuild on header or CFLAGS changes: delete the component's
+  objects.
+- Never leave build products in a source directory: `.PATH` finds them and
+  breaks `world` links.
+- Never install a library under a path another component owns: the last
+  writer wins. Check `otool -L` compatibility versions against the SDK `.tbd`.
+- Timed boots use `--fast`; untimed boots on an idle host run on efficiency
+  cores and are several times slower.
+- Read logs with grep and line ranges; never dump whole logs or disassembly.
+
+## Commits
+
+- One logical change per commit, only after its gate passes.
+- Never commit `out/` (except tracked `out/local/**`, unchanged), build
+  products, images, screenshots or reverse-engineering output.
+- The message says what changed, why, and the source of every Apple fact
+  (see "Sources of truth").
+- If an AI tool wrote or reviewed part of the change, say which part and how
+  it was tested, and end the message with `Co-Authored-By: <model name>`.

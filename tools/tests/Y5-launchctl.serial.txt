@@ -1,0 +1,20 @@
+# Y5 baseline launchctl probe, typed into the root login shell (zsh).
+# One command per line; the sender types one line per second.
+root
+sleep 2
+echo Y5BEG-$((6*7))
+launchctl list > /tmp/y5.list 2>&1; echo Y5-RC-LIST=$?
+head -4 /tmp/y5.list
+launchctl list com.apple.syslogd > /tmp/y5.known 2>&1; echo Y5-RC-KNOWN=$?
+head -6 /tmp/y5.known
+launchctl list com.apple.y5nosuch > /tmp/y5.unk 2>&1; echo Y5-RC-UNK=$?
+cat /tmp/y5.unk
+launchctl load /no/such.plist > /tmp/y5.load 2>&1; echo Y5-RC-LOAD=$?
+cat /tmp/y5.load
+launchctl unload /no/such.plist > /tmp/y5.unload 2>&1; echo Y5-RC-UNLOAD=$?
+cat /tmp/y5.unload
+launchctl start com.apple.y5nosuch > /tmp/y5.start 2>&1; echo Y5-RC-START=$?
+cat /tmp/y5.start
+launchctl y5bogus > /tmp/y5.bogus 2>&1; echo Y5-RC-BOGUS=$?
+head -3 /tmp/y5.bogus
+echo Y5END-$((6*7))

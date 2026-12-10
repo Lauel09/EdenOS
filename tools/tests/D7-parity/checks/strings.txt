@@ -1,0 +1,5 @@
+text	strings txt
+minlen	strings -n 10 txt
+long	strings long
+missing	strings nosuchfile
+stdin	printf 'abc\0def\n' | strings

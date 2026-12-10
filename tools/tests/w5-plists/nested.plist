@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+  <key>name</key><string>ravyn</string>
+  <key>count</key><integer>7</integer>
+  <key>enabled</key><true/>
+  <key>blob</key><data>AQIDBA==</data>
+  <key>when</key><date>2020-01-02T03:04:05Z</date>
+  <key>items</key><array><string>a</string><integer>1</integer></array>
+</dict>
+</plist>

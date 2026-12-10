@@ -1,0 +1,7 @@
+# B4 staging gate (single-user boot).  Markers use arithmetic so the echoed
+# command line can never match the marker text (COMMON section 4).
+echo B4BEG-$((2*3))
+ls /System/Library/Colors
+ls /usr/share/man/man1/ls.1*
+stat -f '%Sp %N' /System/Library/Colors /System/Library/Colors/System.clr /usr/share/man/man1 /usr/share/man/man1/ls.1
+echo B4END-$((5*7))

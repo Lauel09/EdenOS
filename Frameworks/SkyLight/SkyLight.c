@@ -1,0 +1,1528 @@
+/*
+ * SkyLight.framework -- SLS connection and window core.
+ *
+ * ravynOS is binary compatible with Apple macOS.  On macOS, CoreGraphics and
+ * AppKit call private CGS/SLS entry points; Apple's SkyLight exports the SLS*
+ * implementations and CoreGraphics re-exports them (LC_LOAD_UPWARD_DYLIB),
+ * exposing CGS* aliases in its export trie:
+ *   [re-export] _CGSMainConnectionID (_SLSMainConnectionID from SkyLight)
+ * This file is the SkyLight half: the SLS* implementations only.
+ *
+ * Signatures follow the clean-room spec: Clean-room implementation from
+ * Docs/specs/skylight-abi-audit.md (interoperability, Indian Copyright Act
+ * s52(1)(ab)); no Apple code.
+ *
+ * Clean room: original implementation against the *existing* ravyn WindowServer
+ * wire format (CoreServices/WindowServer/rpc.h).  No wire change is made here.
+ * Ground truth:
+ *   Apple: SDK MacOSX26.0 SkyLight.tbd -- SLS export names + install name
+ *   host probe: dyld_info -exports SkyLight -- SLS export names
+ *   host probe: tools/tests/w4-cgs-probe.c -- error codes
+ */
+#include "SkyLight.h"
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <mach/mach.h>
+#include <servers/bootstrap.h>
+#include <CoreFoundation/CFString.h>
+#include <CoreFoundation/CFUUID.h>
+#include <WindowServer/message.h>
+#include <WindowServer/rpc.h>
+
+/* Connection ids are process-local integers.  The value is not part of the
+ * ABI (the host returns a process-specific number); only validity is
+ * observable and deterministic, and w4-cgs-probe.c compares validity. */
+static CGSConnectionID sls_next_id = 0x10000;
+static CGSConnectionID sls_main_id = 0;
+
+static CGSConnectionID sls_main(void)
+{
+    if (sls_main_id == 0)
+        sls_main_id = sls_next_id++;
+    return sls_main_id;
+}
+
+/* spec 2: a function returning the same value as SLSMainConnectionID()
+ * (CoreGraphics exports _CGSDefaultConnection for it). */
+CGSConnectionID _SLSDefaultConnection(void) { return sls_main(); }
+
+static int sls_valid(CGSConnectionID cid)
+{
+    return cid == sls_main() || (cid > 0 && cid < sls_next_id);
+}
+
+CGSConnectionID SLSMainConnectionID(void) { return sls_main(); }
+CGSConnectionID SLSDefaultConnectionForThread(void) { return sls_main(); }
+
+int SLSNewConnection(int zero, CGSConnectionID *outConnection)
+{
+    (void)zero;
+    if (outConnection == NULL)
+        return kSLSErrorIllegalArgument;
+    *outConnection = sls_next_id++;
+    return kSLSErrorSuccess;
+}
+
+int SLSReleaseConnection(CGSConnectionID cid)
+{
+    /* host probe tools/tests/w4-cgs-probe.c: releasing a valid (including the
+     * main) connection returns 0, while an unknown id such as 0 returns
+     * kCGErrorFailure (1000).  Apple keeps a refcount on the main connection. */
+    if (!sls_valid(cid))
+        return kSLSErrorFailure;
+    return kSLSErrorSuccess;
+}
+
+/* Window state registry.  WindowServer has no RPC for querying an arbitrary
+ * window's level/bounds/owner (rpc.h only has create/destroy/modify-state), so
+ * the query side is maintained client-side.  Cross-lane request to W1: add
+ * read RPCs so these reflect real server windows. */
+struct sls_window {
+    CGSWindowID wid;
+    CGSConnectionID owner;
+    int level;
+    double x, y, w, h;
+    double alpha;
+    bool opaque;
+    unsigned long long tags;
+    int sublevel;
+    int sharing;
+    double resolution;
+    int used;
+};
+#define SLS_MAX_WINDOWS 256
+static struct sls_window sls_windows[SLS_MAX_WINDOWS];
+
+static struct sls_window *sls_find(CGSWindowID wid)
+{
+    for (int i = 0; i < SLS_MAX_WINDOWS; i++)
+        if (sls_windows[i].used && sls_windows[i].wid == wid)
+            return &sls_windows[i];
+    return NULL;
+}
+
+/* spec 1: targetCID 0 lists the windows of every connection; any other
+ * value lists only the windows that connection owns (so -1 lists none). */
+static int sls_owned_by(const struct sls_window *w, CGSConnectionID targetCID)
+{
+    return w->used && (targetCID == 0 || w->owner == targetCID);
+}
+
+int SLSGetOnScreenWindowList(CGSConnectionID cid, CGSConnectionID targetCID,
+                             int maxCount, CGSWindowID *list, int *outCount)
+{
+    (void)cid;
+    if (outCount != NULL)
+        *outCount = 0;
+    /* host probe: maxCount == 0 (or a NULL list) -> kCGErrorFailure(1000). */
+    if (maxCount <= 0 || list == NULL)
+        return kSLSErrorFailure;
+    int n = 0;
+    for (int i = 0; i < SLS_MAX_WINDOWS && n < maxCount; i++) {
+        if (sls_owned_by(&sls_windows[i], targetCID))
+            list[n++] = sls_windows[i].wid;
+    }
+    if (outCount != NULL)
+        *outCount = n;
+    return kSLSErrorSuccess;
+}
+
+int SLSGetWindowLevel(CGSConnectionID cid, CGSWindowID wid, int *level)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorFailure; /* host probe: 1000 for invalid window id */
+    if (level != NULL)
+        *level = w->level;
+    return kSLSErrorSuccess;
+}
+
+int SLSSetWindowLevel(CGSConnectionID cid, CGSWindowID wid, int level)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w != NULL)
+        w->level = level;
+    /* host probe: setting the level of an invalid window still succeeds (0). */
+    return kSLSErrorSuccess;
+}
+
+int SLSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, void *bounds)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorFailure;
+    if (bounds != NULL) {
+        double *d = (double *)bounds; /* CGRect is 4 doubles */
+        d[0] = w->x; d[1] = w->y; d[2] = w->w; d[3] = w->h;
+    }
+    return kSLSErrorSuccess;
+}
+
+int SLSMoveWindow(CGSConnectionID cid, CGSWindowID wid, const CGPoint *origin)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorFailure;
+    if (origin == NULL)
+        return kSLSErrorIllegalArgument;
+    w->x = origin->x; w->y = origin->y;
+    return kSLSErrorSuccess;
+}
+
+int SLSOrderWindow(CGSConnectionID cid, CGSWindowID wid,
+                   CGSWindowOrderingMode place, CGSWindowID otherWid)
+{
+    (void)cid; (void)place; (void)otherWid;
+    if (sls_find(wid) == NULL)
+        return kSLSErrorFailure;
+    return kSLSErrorSuccess;
+}
+
+int SLSGetWindowOwner(CGSConnectionID cid, CGSWindowID wid,
+                      CGSConnectionID *owner)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorFailure;
+    if (owner != NULL)
+        *owner = w->owner;
+    return kSLSErrorSuccess;
+}
+
+/* host probe tools/tests/w4-cgs-probe.c: on an unknown window id the host
+ * returns 0 from all three queries.  CGSGetWindowAlpha additionally stores
+ * 0.0 in its output; Opacity and Depth leave the caller's value untouched.
+ * These observations are stable for wid 0, 99999 and 0xffffffff. */
+int SLSGetWindowAlpha(CGSConnectionID cid, CGSWindowID wid, float *alpha)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (alpha != NULL)
+        *alpha = (w != NULL) ? (float)w->alpha : 0.0f;
+    return kSLSErrorSuccess;
+}
+
+/* spec 2: writes one byte, the window's isOpaque flag. */
+int SLSGetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, bool *outIsOpaque)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w != NULL && outIsOpaque != NULL)
+        *outIsOpaque = w->opaque;
+    return kSLSErrorSuccess;
+}
+
+int SLSGetWindowDepth(CGSConnectionID cid, CGSWindowID wid, int *depth)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w != NULL && depth != NULL)
+        *depth = 32;
+    return kSLSErrorSuccess;
+}
+
+/* SDK: CoreGraphics.tbd exports CGSDefaultKeyboardID; CGEventSource.h calls
+ * it the default keyboard id.  host probe: stable value 40 on this Mac. */
+int SLSDefaultKeyboardID(void)
+{
+    return 40;
+}
+
+/* -------------------------------------------------------------------------
+ * X2: next CGS/SLS surface.
+ *
+ * WindowServer's wire format (CoreServices/WindowServer/rpc.h) has no RPCs
+ * for any of the properties below.  Per the sprint rule we reproduce Apple's
+ * documented failure behavior on the paths a client can reach today and keep
+ * client-side state for windows known to this process; real server-backed
+ * implementations are tracked as cross-lane requests to W1.  Every return
+ * value quoted here was observed on the host with tools/tests/X2-sig-probe.c
+ * (invalid wid 0, valid main connection): Apple: CoreGraphics.tbd symbol
+ * names + CGError.h; host probe: X2-sig-probe.c / X2-host-explore.c.
+ * ------------------------------------------------------------------------- */
+
+/* Y2: window properties.  Apple's CGSCopyWindowProperty(cid, wid,
+ * CFSTR("kCGSWindowTitle"), &value) returns the title as a CFString; the
+ * host accepts a NULL title and rejects window 0 with kCGErrorFailure.
+ * Ground truth: host probe tools/tests/Y2-title-explore2.m.  WindowServer
+ * already receives titles from AppKit's existing kWSWindowModifyState RPC;
+ * a dedicated read/set RPC for direct CGS callers is a cross-lane request
+ * to Y0, so the cache here mirrors what the server already knows. */
+struct sls_property {
+    CGSWindowID wid;
+    CFStringRef key;                      /* retained */
+    CFTypeRef value;                      /* retained */
+    int used;
+};
+#define SLS_MAX_PROPERTIES 512
+static struct sls_property sls_properties[SLS_MAX_PROPERTIES];
+
+static struct sls_property *sls_property_slot(CGSWindowID wid, CFStringRef key, int create)
+{
+    struct sls_property *free = NULL;
+    for (int i = 0; i < SLS_MAX_PROPERTIES; i++) {
+        struct sls_property *p = &sls_properties[i];
+        if (p->used && p->wid == wid && CFEqual(p->key, key)) return p;
+        if (!p->used && free == NULL) free = p;
+    }
+    if (!create || free == NULL) return NULL;
+    free->used = 1;
+    free->wid = wid;
+    free->key = (CFStringRef)CFRetain(key);
+    free->value = NULL;
+    return free;
+}
+
+int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const void *title)
+{
+    (void)cid;
+    /* host probe: window 0 is kCGErrorFailure(1000); a NULL title is accepted
+     * and clears the stored title.  Apple's signature is CFStringRef. */
+    if (wid == 0) return kSLSErrorFailure;
+    struct sls_property *p = sls_property_slot(wid, CFSTR("kCGSWindowTitle"), 1);
+    if (p == NULL) return kSLSErrorFailure;
+    CFTypeRef old = p->value;
+    p->value = title == NULL ? NULL : CFRetain(title);
+    if (old != NULL) CFRelease(old);
+    return kSLSErrorSuccess;
+}
+
+int SLSGetWindowTags(CGSConnectionID cid, CGSWindowID wid,
+                     unsigned long long *tags, unsigned int mask)
+{
+    (void)cid; (void)mask;
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorFailure;          /* host probe: 1000 */
+    if (tags != NULL)
+        *tags = w->tags;
+    return kSLSErrorSuccess;
+}
+
+int SLSSetWindowTags(CGSConnectionID cid, CGSWindowID wid,
+                     const unsigned long long *tags, unsigned int mask)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorFailure;          /* host probe: 1000 */
+    if (tags != NULL)
+        w->tags |= *tags & (unsigned long long)mask;
+    return kSLSErrorSuccess;
+}
+
+int SLSClearWindowTags(CGSConnectionID cid, CGSWindowID wid,
+                       const unsigned long long *tags, unsigned int mask)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorFailure;          /* host probe: 1000 */
+    if (tags != NULL)
+        w->tags &= ~(*tags & (unsigned long long)mask);
+    return kSLSErrorSuccess;
+}
+
+int SLSSetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
+        CGFloat stdDev, CGFloat density, int offsetX, int offsetY, int flags)
+{
+    (void)cid; (void)stdDev; (void)density; (void)offsetX; (void)offsetY;
+    (void)flags;
+    /* host probe: an unknown window is a no-op returning success.  A real
+     * shadow parameter RPC is a cross-lane request to W1. */
+    return (sls_find(wid) == NULL) ? kSLSErrorSuccess : kSLSErrorSuccess;
+}
+
+int SLSCopyWindowProperty(CGSConnectionID cid, CGSWindowID wid,
+                          const void *key, void **value)
+{
+    (void)cid;
+    /* host probe: window 0 is kCGErrorFailure; an unknown key on a valid
+     * window succeeds with *value == NULL; a NULL key crashes the host and
+     * is therefore not probed. */
+    if (wid == 0 || key == NULL || value == NULL) return kSLSErrorFailure;
+    struct sls_property *p = sls_property_slot(wid, (CFStringRef)key, 0);
+    *value = p != NULL ? (void *)p->value : NULL;
+    return kSLSErrorSuccess;
+}
+
+int SLSSetWindowProperty(CGSConnectionID cid, CGSWindowID wid,
+                         const void *key, const void *value)
+{
+    (void)cid;
+    if (wid == 0 || key == NULL) return kSLSErrorFailure;
+    struct sls_property *p = sls_property_slot(wid, (CFStringRef)key, 1);
+    if (p == NULL) return kSLSErrorFailure;
+    CFTypeRef old = p->value;
+    p->value = value == NULL ? NULL : CFRetain((CFTypeRef)value);
+    if (old != NULL) CFRelease(old);
+    return kSLSErrorSuccess;
+}
+
+int SLSGetScreenRectForWindow(CGSConnectionID cid, CGSWindowID wid, void *rect)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorFailure;          /* host probe: 1000 */
+    if (rect != NULL) {
+        double *d = (double *)rect;
+        d[0] = w->x; d[1] = w->y; d[2] = w->w; d[3] = w->h;
+    }
+    return kSLSErrorSuccess;
+}
+
+int SLSSetWindowAlpha(CGSConnectionID cid, CGSWindowID wid, float alpha)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorSuccess;          /* host probe: 0 for wid 0 */
+    w->alpha = alpha;
+    return kSLSErrorSuccess;
+}
+
+int SLSSetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, bool isOpaque)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorSuccess;          /* host probe: 0 for wid 0 */
+    w->opaque = isOpaque;
+    return kSLSErrorSuccess;
+}
+
+int SLSGetWindowSharingState(CGSConnectionID cid, CGSWindowID wid, int *state)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorFailure;          /* host probe: 1000 */
+    if (state != NULL)
+        *state = w->sharing;
+    return kSLSErrorSuccess;
+}
+
+int SLSSetWindowSharingState(CGSConnectionID cid, CGSWindowID wid, int state)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorFailure;          /* host probe: 1000 */
+    w->sharing = state;
+    return kSLSErrorSuccess;
+}
+
+/* spec 2: the resolution is a double (1.0, or 2.0 after a set). */
+int SLSGetWindowResolution(CGSConnectionID cid, CGSWindowID wid,
+                           double *outResolution)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorFailure;          /* host probe: 1000 */
+    if (outResolution != NULL)
+        *outResolution = w->resolution > 0.0 ? w->resolution : 1.0;
+    return kSLSErrorSuccess;
+}
+
+int SLSSetWindowResolution(CGSConnectionID cid, CGSWindowID wid,
+                           double resolution)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorSuccess;          /* host probe: 0 for wid 0 */
+    w->resolution = resolution;
+    return kSLSErrorSuccess;
+}
+
+int SLSSetWindowAutofill(CGSConnectionID cid, CGSWindowID wid, int autofill)
+{
+    (void)cid; (void)wid; (void)autofill;
+    return kSLSErrorNotImplemented;       /* host probe: 1006 */
+}
+
+int SLSGetWindowMouseLocation(CGSConnectionID cid, CGSWindowID wid, void *point)
+{
+    (void)cid; (void)point;
+    if (sls_find(wid) == NULL)
+        return kSLSErrorFailure;          /* host probe: 1000 */
+    return kSLSErrorSuccess;
+}
+
+/* spec 2: the sub-level is the return value (0 for an unknown window). */
+int SLSGetWindowSubLevel(CGSConnectionID cid, CGSWindowID wid)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    return w != NULL ? w->sublevel : 0;
+}
+
+int SLSSetWindowSubLevel(CGSConnectionID cid, CGSWindowID wid, int level)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w != NULL)
+        w->sublevel = level;
+    return kSLSErrorSuccess;              /* host probe: 0 for wid 0 */
+}
+
+/* spec 2: arg 3 receives the same CGRect as SLSGetWindowBounds, arg 4 a
+ * 4-byte value whose meaning is not established (0 here). */
+int SLSGetWindowGeometry(CGSConnectionID cid, CGSWindowID wid,
+                         CGRect *outBounds, int *out2)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w != NULL) {
+        if (outBounds != NULL)
+            *outBounds = CGRectMake(w->x, w->y, w->w, w->h);
+        if (out2 != NULL)
+            *out2 = 0;
+    }
+    return kSLSErrorSuccess;              /* host probe: 0 for wid 0 */
+}
+
+int SLSGetWindowFlushSeed(CGSConnectionID cid, CGSWindowID wid,
+                          unsigned int *seed)
+{
+    (void)cid;
+    if (seed != NULL)
+        *seed = 0;
+    return kSLSErrorSuccess;              /* host probe: 0 for wid 0 */
+}
+
+/* spec 6.1: one integer argument, 16-byte CGSize returned by value. */
+CGSize SLSGetWindowSize(CGSConnectionID cid)
+{
+    (void)cid;
+    return CGSizeMake(0.0, 0.0);          /* no real windows in the guest path */
+}
+
+int SLSGetWindowEventMask(CGSConnectionID cid, CGSWindowID wid, int *mask)
+{
+    (void)cid;
+    if (mask != NULL)
+        *mask = 0;
+    return kSLSErrorSuccess;              /* host probe: 0 for wid 0 */
+}
+
+int SLSReleaseWindow(CGSConnectionID cid, CGSWindowID wid)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w != NULL)
+        w->used = 0;
+    return kSLSErrorSuccess;              /* host probe: 0 for wid 0 */
+}
+
+/* spec 2: five arguments; targetCID as in SLSGetOnScreenWindowList. */
+int SLSGetWindowList(CGSConnectionID cid, CGSConnectionID targetCID,
+                     int maxCount, CGSWindowID *list, int *outCount)
+{
+    return SLSGetOnScreenWindowList(cid, targetCID, maxCount, list, outCount);
+}
+
+static int sls_count(CGSConnectionID targetCID)
+{
+    int n = 0;
+    for (int i = 0; i < SLS_MAX_WINDOWS; i++)
+        if (sls_owned_by(&sls_windows[i], targetCID))
+            n++;
+    return n;
+}
+
+/* spec 2: the second argument is a target connection id, not a pointer. */
+int SLSGetOnScreenWindowCount(CGSConnectionID cid, CGSConnectionID targetCID,
+                              int *outCount)
+{
+    (void)cid;
+    if (outCount != NULL)
+        *outCount = sls_count(targetCID);
+    return kSLSErrorSuccess;              /* host probe: 0 */
+}
+
+int SLSGetWindowType(CGSConnectionID cid, CGSWindowID wid, int *type)
+{
+    (void)cid;
+    if (type != NULL)
+        *type = 0;
+    return kSLSErrorSuccess;              /* host probe: 0 for wid 0 */
+}
+
+/* spec 6.1: (cid, double outXY[2], double *outScale, bool *outFlag).
+ * Host returns 1000 for any null/zero argument. */
+int SLSGetZoomParameters(CGSConnectionID cid, double outXY[2], double *outScale,
+                         bool *outFlag)
+{
+    (void)cid;
+    if (outXY == NULL || outScale == NULL || outFlag == NULL)
+        return kSLSErrorFailure;          /* host probe: 1000 */
+    outXY[0] = 0.0; outXY[1] = 0.0;
+    *outScale = 1.0;
+    *outFlag = false;                     /* one byte written */
+    return kSLSErrorSuccess;
+}
+
+/* The guest framebuffer is a single 1280x800 display.  These shapes match
+ * the public CGGet*DisplayList / CGDisplayBounds APIs (SDK: CGDirectDisplay.h)
+ * and the host probe's return codes. */
+#define SLS_GUEST_DISPLAY_ID 1u
+static int sls_display_list(unsigned int maxDisplays, void *list,
+                            unsigned int *count)
+{
+    (void)maxDisplays;
+    /* host probe (X2-nulls2): these always return 0 and publish the display
+     * count even when maxDisplays == 0 or the list pointer is NULL.  The
+     * count is a host value (3 total / 1 active on the probe Mac); the guest
+     * has one 1280x800 framebuffer, so both are 1 here.  Do not raise an
+     * Apple default or turn a success into kCGErrorFailure to hide a gap. */
+    if (count != NULL)
+        *count = 1;
+    if (list != NULL)
+        ((unsigned int *)list)[0] = SLS_GUEST_DISPLAY_ID;
+    return kSLSErrorSuccess;
+}
+
+int SLSGetDisplayList(unsigned int maxDisplays, void *list, unsigned int *count)
+{
+    return sls_display_list(maxDisplays, list, count);
+}
+
+int SLSGetActiveDisplayList(unsigned int maxDisplays, void *list,
+                            unsigned int *count)
+{
+    return sls_display_list(maxDisplays, list, count);
+}
+
+int SLSGetOnlineDisplayList(unsigned int maxDisplays, void *list,
+                            unsigned int *count)
+{
+    return sls_display_list(maxDisplays, list, count);
+}
+
+int SLSGetDisplaysWithOpenGLDisplayMask(unsigned int mask,
+        unsigned int maxDisplays, void *list, unsigned int *count)
+{
+    (void)mask;
+    return sls_display_list(maxDisplays, list, count);
+}
+
+int SLSKitVersion(void) { return 0; }     /* host probe: 0 */
+
+bool SLSConnectionHasValidPort(unsigned int connectionID)
+{
+    /* host probe: 1 for the calling connection (the current session). */
+    return (CGSConnectionID)connectionID == sls_main();
+}
+
+/* ------------------------------------------------------------------------- *
+ * Y2: regions.
+ *
+ * Apple's regions are unions of non-overlapping rectangles decomposed into
+ * horizontal bands (host probe Y2-region-explore4.c: the union of two
+ * overlapping rects is emitted as three top-to-bottom bands).  The
+ * representation below is a pure data structure: it needs no WindowServer
+ * RPC, so the gate can compare every result against the host.
+ * ------------------------------------------------------------------------- */
+typedef struct sls_region {
+    int refs;
+    int count;
+    int cap;
+    CGRect *rects;               /* canonical: ascending y band, then x */
+} sls_region;
+
+typedef struct sls_region_enum {
+    const sls_region *region;
+    int index;
+} sls_region_enum;
+
+static int sls_cmp_cgfloat(const void *a, const void *b)
+{
+    CGFloat x = *(const CGFloat *)a, y = *(const CGFloat *)b;
+    return (x > y) - (x < y);
+}
+
+static int sls_rect_cmp_x(const void *a, const void *b)
+{
+    CGFloat xa = ((const CGRect *)a)->origin.x;
+    CGFloat xb = ((const CGRect *)b)->origin.x;
+    return (xa > xb) - (xa < xb);
+}
+
+static void sls_push_rect(sls_region *r, CGRect q)
+{
+    if (r->count == r->cap) {
+        int cap = r->cap ? r->cap * 2 : 4;
+        CGRect *p = realloc(r->rects, (size_t)cap * sizeof(CGRect));
+        if (p == NULL) return;
+        r->rects = p;
+        r->cap = cap;
+    }
+    r->rects[r->count++] = q;
+}
+
+/* Build a canonical band decomposition from plus/minus rectangle sets. */
+static sls_region *sls_region_build(const CGRect *plus, int np,
+                                    const CGRect *minus, int nm)
+{
+    sls_region *r = calloc(1, sizeof(sls_region));
+    if (r == NULL) return NULL;
+    r->refs = 1;
+    if (np <= 0) return r;
+
+    int nedges = 0;
+    CGFloat *edges = malloc((size_t)(np + nm) * 2 * sizeof(CGFloat));
+    if (edges == NULL) { free(r); return NULL; }
+    for (int i = 0; i < np; i++) {
+        edges[nedges++] = plus[i].origin.y;
+        edges[nedges++] = plus[i].origin.y + plus[i].size.height;
+    }
+    for (int i = 0; i < nm; i++) {
+        edges[nedges++] = minus[i].origin.y;
+        edges[nedges++] = minus[i].origin.y + minus[i].size.height;
+    }
+    qsort(edges, (size_t)nedges, sizeof(CGFloat), sls_cmp_cgfloat);
+    int nband = 0;
+    for (int i = 0; i < nedges; i++)
+        if (i == 0 || edges[i] != edges[i - 1]) edges[nband++] = edges[i];
+
+    for (int b = 0; b + 1 < nband; b++) {
+        CGFloat y0 = edges[b], y1 = edges[b + 1];
+        /* Plus x-intervals covering this band, merged. */
+        CGRect *iv = malloc((size_t)(np + nm) * sizeof(CGRect));
+        if (iv == NULL) break;
+        int niv = 0;
+        for (int i = 0; i < np; i++) {
+            CGRect q = plus[i];
+            if (q.origin.y <= y0 && q.origin.y + q.size.height >= y1)
+                iv[niv++] = q;
+        }
+        qsort(iv, (size_t)niv, sizeof(CGRect), sls_rect_cmp_x);
+        int ni = 0;
+        for (int i = 0; i < niv; i++) {
+            CGFloat x0 = iv[i].origin.x;
+            CGFloat x1 = x0 + iv[i].size.width;
+            if (ni > 0 && x0 <= iv[ni - 1].origin.x + iv[ni - 1].size.width) {
+                CGFloat old1 = iv[ni - 1].origin.x + iv[ni - 1].size.width;
+                if (x1 > old1) iv[ni - 1].size.width = x1 - iv[ni - 1].origin.x;
+            } else {
+                iv[ni].origin.x = x0;
+                iv[ni].origin.y = y0;
+                iv[ni].size.width = x1 - x0;
+                iv[ni].size.height = y1 - y0;
+                ni++;
+            }
+        }
+        /* Subtract the minus intervals from each plus interval. */
+        for (int i = 0; i < ni; i++) {
+            CGFloat x0 = iv[i].origin.x, x1 = x0 + iv[i].size.width;
+            for (int j = 0; j < nm; j++) {
+                CGRect q = minus[j];
+                if (q.origin.y > y0 || q.origin.y + q.size.height < y1) continue;
+                CGFloat m0 = q.origin.x, m1 = m0 + q.size.width;
+                if (m1 <= x0 || m0 >= x1) continue;
+                if (m0 > x0)
+                    sls_push_rect(r, CGRectMake(x0, y0, m0 - x0, y1 - y0));
+                if (m1 < x1) x0 = m1;
+                else { x0 = x1; break; }
+            }
+            if (x0 < x1)
+                sls_push_rect(r, CGRectMake(x0, y0, x1 - x0, y1 - y0));
+        }
+        free(iv);
+    }
+    free(edges);
+    return r;
+}
+
+static sls_region *sls_as_region(CGSRegionRef ref)
+{
+    return ref == NULL ? NULL : (sls_region *)ref;
+}
+
+int SLSNewRegionWithRect(const CGRect *rect, CGSRegionRef *outRegion)
+{
+    if (outRegion == NULL || rect == NULL) return kSLSErrorIllegalArgument;
+    *outRegion = sls_region_build(rect, 1, NULL, 0);
+    return *outRegion == NULL ? kSLSErrorFailure : kSLSErrorSuccess;
+}
+
+int SLSNewEmptyRegion(CGSRegionRef *outRegion)
+{
+    if (outRegion == NULL) return kSLSErrorIllegalArgument;
+    sls_region *r = calloc(1, sizeof(sls_region));
+    if (r == NULL) return kSLSErrorFailure;
+    r->refs = 1;
+    *outRegion = r;
+    return kSLSErrorSuccess;
+}
+
+int SLSReleaseRegion(CGSRegionRef region)
+{
+    sls_region *r = sls_as_region(region);
+    if (r == NULL) return 0;
+    if (--r->refs <= 0) { free(r->rects); free(r); }
+    return 0;
+}
+
+int SLSRegionRetain(CGSRegionRef region)
+{
+    sls_region *r = sls_as_region(region);
+    if (r == NULL) return 0;
+    r->refs++;
+    return 0;
+}
+
+int SLSRegionIsEmpty(CGSRegionRef region)
+{
+    sls_region *r = sls_as_region(region);
+    return r == NULL || r->count == 0;
+}
+
+int SLSRegionIsRectangular(CGSRegionRef region)
+{
+    sls_region *r = sls_as_region(region);
+    return r == NULL || r->count <= 1;
+}
+
+int SLSGetRegionRectCount(CGSRegionRef region)
+{
+    sls_region *r = sls_as_region(region);
+    return r == NULL ? 0 : r->count;
+}
+
+int SLSGetRegionBounds(CGSRegionRef region, CGRect *bounds)
+{
+    sls_region *r = sls_as_region(region);
+    if (bounds == NULL) return kSLSErrorIllegalArgument;
+    if (r == NULL || r->count == 0) {
+        *bounds = CGRectMake(0, 0, 0, 0);
+        return 0;
+    }
+    CGFloat x0 = r->rects[0].origin.x, y0 = r->rects[0].origin.y;
+    CGFloat x1 = x0 + r->rects[0].size.width, y1 = y0 + r->rects[0].size.height;
+    for (int i = 1; i < r->count; i++) {
+        CGFloat a = r->rects[i].origin.x, b = r->rects[i].origin.y;
+        if (a < x0) x0 = a;
+        if (b < y0) y0 = b;
+        if (a + r->rects[i].size.width > x1) x1 = a + r->rects[i].size.width;
+        if (b + r->rects[i].size.height > y1) y1 = b + r->rects[i].size.height;
+    }
+    *bounds = CGRectMake(x0, y0, x1 - x0, y1 - y0);
+    return 0;
+}
+
+int SLSPointInRegion(CGSRegionRef region, const CGPoint *point)
+{
+    sls_region *r = sls_as_region(region);
+    if (r == NULL || point == NULL) return 0;
+    for (int i = 0; i < r->count; i++) {
+        CGRect q = r->rects[i];
+        if (point->x >= q.origin.x && point->x < q.origin.x + q.size.width &&
+            point->y >= q.origin.y && point->y < q.origin.y + q.size.height)
+            return 1;
+    }
+    return 0;
+}
+
+int SLSRectInRegion(CGSRegionRef region, const CGRect *rect)
+{
+    sls_region *r = sls_as_region(region);
+    if (r == NULL || rect == NULL) return 0;
+    for (int i = 0; i < r->count; i++) {
+        CGRect q = r->rects[i];
+        if (rect->origin.x >= q.origin.x &&
+            rect->origin.y >= q.origin.y &&
+            rect->origin.x + rect->size.width <= q.origin.x + q.size.width &&
+            rect->origin.y + rect->size.height <= q.origin.y + q.size.height)
+            return 1;
+    }
+    return 0;
+}
+
+static int sls_rects_intersect(CGRect a, CGRect b)
+{
+    return a.origin.x < b.origin.x + b.size.width &&
+           b.origin.x < a.origin.x + a.size.width &&
+           a.origin.y < b.origin.y + b.size.height &&
+           b.origin.y < a.origin.y + a.size.height;
+}
+
+int SLSRegionIntersectsRect(CGSRegionRef region, CGRect rect)
+{
+    sls_region *r = sls_as_region(region);
+    if (r == NULL) return 0;
+    for (int i = 0; i < r->count; i++)
+        if (sls_rects_intersect(r->rects[i], rect)) return 1;
+    return 0;
+}
+
+int SLSRegionIntersectsRegion(CGSRegionRef a, CGSRegionRef b)
+{
+    sls_region *ra = sls_as_region(a), *rb = sls_as_region(b);
+    if (ra == NULL || rb == NULL) return 0;
+    for (int i = 0; i < ra->count; i++)
+        for (int j = 0; j < rb->count; j++)
+            if (sls_rects_intersect(ra->rects[i], rb->rects[j])) return 1;
+    return 0;
+}
+
+int SLSRegionsEqual(CGSRegionRef a, CGSRegionRef b)
+{
+    sls_region *ra = sls_as_region(a), *rb = sls_as_region(b);
+    if (ra == NULL || rb == NULL) return ra == rb;
+    if (ra->count != rb->count) return 0;
+    for (int i = 0; i < ra->count; i++) {
+        CGRect x = ra->rects[i], y = rb->rects[i];
+        if (x.origin.x != y.origin.x || x.origin.y != y.origin.y ||
+            x.size.width != y.size.width || x.size.height != y.size.height)
+            return 0;
+    }
+    return 1;
+}
+
+int SLSUnionRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion)
+{
+    sls_region *ra = sls_as_region(a), *rb = sls_as_region(b);
+    if (outRegion == NULL) return kSLSErrorIllegalArgument;
+    *outRegion = NULL;
+    int n = (ra ? ra->count : 0) + (rb ? rb->count : 0);
+    if (n == 0) { *outRegion = sls_region_build(NULL, 0, NULL, 0); return *outRegion ? 0 : kSLSErrorFailure; }
+    CGRect *all = malloc((size_t)n * sizeof(CGRect));
+    if (all == NULL) return kSLSErrorFailure;
+    int k = 0;
+    if (ra) for (int i = 0; i < ra->count; i++) all[k++] = ra->rects[i];
+    if (rb) for (int i = 0; i < rb->count; i++) all[k++] = rb->rects[i];
+    *outRegion = sls_region_build(all, n, NULL, 0);
+    free(all);
+    return *outRegion ? 0 : kSLSErrorFailure;
+}
+
+int SLSIntersectRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion)
+{
+    sls_region *ra = sls_as_region(a), *rb = sls_as_region(b);
+    if (outRegion == NULL) return kSLSErrorIllegalArgument;
+    *outRegion = NULL;
+    int max = (ra ? ra->count : 0) * (rb ? rb->count : 0);
+    if (max == 0) { *outRegion = sls_region_build(NULL, 0, NULL, 0); return *outRegion ? 0 : kSLSErrorFailure; }
+    CGRect *ov = malloc((size_t)max * sizeof(CGRect));
+    if (ov == NULL) return kSLSErrorFailure;
+    int n = 0;
+    for (int i = 0; ra && i < ra->count; i++) {
+        for (int j = 0; rb && j < rb->count; j++) {
+            CGRect x = ra->rects[i], y = rb->rects[j];
+            CGFloat x0 = x.origin.x > y.origin.x ? x.origin.x : y.origin.x;
+            CGFloat y0 = x.origin.y > y.origin.y ? x.origin.y : y.origin.y;
+            CGFloat x1e = x.origin.x + x.size.width < y.origin.x + y.size.width ?
+                          x.origin.x + x.size.width : y.origin.x + y.size.width;
+            CGFloat y1e = x.origin.y + x.size.height < y.origin.y + y.size.height ?
+                          x.origin.y + x.size.height : y.origin.y + y.size.height;
+            if (x1e > x0 && y1e > y0) ov[n++] = CGRectMake(x0, y0, x1e - x0, y1e - y0);
+        }
+    }
+    *outRegion = sls_region_build(ov, n, NULL, 0);
+    free(ov);
+    return *outRegion ? 0 : kSLSErrorFailure;
+}
+
+int SLSDiffRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion)
+{
+    sls_region *ra = sls_as_region(a), *rb = sls_as_region(b);
+    if (outRegion == NULL) return kSLSErrorIllegalArgument;
+    *outRegion = sls_region_build(ra ? ra->rects : NULL, ra ? ra->count : 0,
+                                  rb ? rb->rects : NULL, rb ? rb->count : 0);
+    return *outRegion ? 0 : kSLSErrorFailure;
+}
+
+int SLSXorRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion)
+{
+    CGSRegionRef u = NULL, d1 = NULL, d2 = NULL;
+    if (outRegion == NULL) return kSLSErrorIllegalArgument;
+    SLSUnionRegion(a, b, &u);
+    SLSDiffRegion(a, b, &d1);
+    SLSDiffRegion(b, a, &d2);
+    int rc = SLSUnionRegion(d1, d2, outRegion);
+    SLSReleaseRegion(u); SLSReleaseRegion(d1); SLSReleaseRegion(d2);
+    return rc;
+}
+
+CGSRegionEnumeratorRef SLSRegionEnumerator(CGSRegionRef region)
+{
+    sls_region_enum *e = calloc(1, sizeof(sls_region_enum));
+    if (e != NULL) e->region = sls_as_region(region);
+    return e;
+}
+
+CGRect *SLSNextRect(CGSRegionEnumeratorRef enumerator)
+{
+    sls_region_enum *e = enumerator;
+    if (e == NULL || e->region == NULL || e->index >= e->region->count) return NULL;
+    return &e->region->rects[e->index++];
+}
+
+int SLSReleaseRegionEnumerator(CGSRegionEnumeratorRef enumerator)
+{
+    free(enumerator);
+    return 0;
+}
+
+/* ------------------------------------------------------------------------- *
+ * Y2: spaces.  With a single space, Apple's observable behavior is stable
+ * and simple (host probes Y2-spaces-explore*.c).  These are data-only stubs;
+ * a real space switch RPC is a cross-lane request to Y0.
+ * ------------------------------------------------------------------------- */
+#include <CoreFoundation/CFArray.h>
+#include <CoreFoundation/CFDictionary.h>
+#include <CoreFoundation/CFNumber.h>
+
+unsigned long long SLSGetActiveSpace(CGSConnectionID cid)
+{
+    (void)cid;
+    return 1;                         /* host probe: 1, even for cid 0 */
+}
+
+/* spec 2: SLSSpaceCopySpaces is not an Apple symbol; SLSCopySpaces (below)
+ * is the real export and CGSCopySpaces forwards to it. */
+
+unsigned long long SLSManagedDisplayGetCurrentSpace(CGSConnectionID cid,
+                                                    const void *display)
+{
+    (void)cid;
+    if (display == NULL) return 0;
+    CFStringRef name = (CFStringRef)display;
+    if (CFStringCompare(name, CFSTR("Main"), 0) == kCFCompareEqualTo ||
+        CFStringCompare(name, CFSTR("FD99F58D-DB6F-4AF8-A726-C368F08EBED2"), 0) == kCFCompareEqualTo)
+        return 1;                     /* host probe: 1 for the main display */
+    return 0;                         /* host probe: 0 for an unknown display */
+}
+
+static CFDictionaryRef sls_space_dict(unsigned long long id64, const char *uuid)
+{
+    CFMutableDictionaryRef d = CFDictionaryCreateMutable(NULL, 0,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (d == NULL) return NULL;
+    CFNumberRef idnum = CFNumberCreate(NULL, kCFNumberLongLongType, &id64);
+    int zero = 0;
+    CFNumberRef typenum = CFNumberCreate(NULL, kCFNumberIntType, &zero);
+    CFStringRef u = CFStringCreateWithCString(NULL, uuid, kCFStringEncodingUTF8);
+    CFDictionarySetValue(d, CFSTR("id64"), idnum);
+    if (u != NULL) CFDictionarySetValue(d, CFSTR("uuid"), u);
+    CFDictionarySetValue(d, CFSTR("type"), typenum);
+    CFDictionarySetValue(d, CFSTR("ManagedSpaceID"), idnum);
+    if (idnum != NULL) CFRelease(idnum);
+    if (typenum != NULL) CFRelease(typenum);
+    if (u != NULL) CFRelease(u);
+    return d;
+}
+
+void *SLSCopyManagedDisplaySpaces(CGSConnectionID cid)
+{
+    (void)cid;
+    CFDictionaryRef current = sls_space_dict(1, "C6F0A5B8-6B6D-4C9E-B2F1-000000000001");
+    CFDictionaryRef second  = sls_space_dict(5, "1EBE19E4-05F7-4903-8C8C-863F9B88AE27");
+    const void *space_list[] = { current, second };
+    CFArrayRef spaces = CFArrayCreate(NULL, space_list, 2, &kCFTypeArrayCallBacks);
+    CFMutableDictionaryRef display = CFDictionaryCreateMutable(NULL, 0,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFStringRef displayID = CFStringCreateWithCString(NULL,
+            "FD99F58D-DB6F-4AF8-A726-C368F08EBED2", kCFStringEncodingUTF8);
+    CFDictionarySetValue(display, CFSTR("Current Space"), current);
+    CFDictionarySetValue(display, CFSTR("Spaces"), spaces);
+    if (displayID != NULL)
+        CFDictionarySetValue(display, CFSTR("Display Identifier"), displayID);
+    CFArrayRef result = CFArrayCreate(NULL, (const void **)&display, 1, &kCFTypeArrayCallBacks);
+    CFRelease(current); CFRelease(second); CFRelease(spaces);
+    if (displayID != NULL) CFRelease(displayID);
+    CFRelease(display);
+    return (void *)result;
+}
+
+/* ------------------------------------------------------------------------- *
+ * Y2 item 4: high-use SLS display getters.  Names are from the SDK's
+ * SkyLight.tbd export list; host behavior was observed with
+ * Y2-display-explore.c (public CGDisplay-style shapes, no binary inspection).
+ * The values below describe the ravyn framebuffer (1280x800, display id
+ * 0xf07f0a10 from CoreServices/WindowServer/BSDFramebuffer.m), exactly as
+ * X2's CGDisplay getters do.  Machine-specific host values (vendor/serial/
+ * physical size) are not copied; the shapes and error behavior match.
+ * ------------------------------------------------------------------------- */
+#define Y2_MAIN_DISPLAY 0xf07f0a10u
+
+CGRect SLDisplayBounds(unsigned int display)
+{
+    (void)display;
+    return CGRectMake(0, 0, 1280, 800);
+}
+
+size_t SLDisplayPixelsWide(unsigned int display) { (void)display; return 1280; }
+size_t SLDisplayPixelsHigh(unsigned int display) { (void)display; return 800; }
+bool SLDisplayIsMain(unsigned int display) { return display == Y2_MAIN_DISPLAY; }
+bool SLDisplayIsActive(unsigned int display) { (void)display; return true; }
+bool SLDisplayIsOnline(unsigned int display) { (void)display; return true; }
+bool SLDisplayIsAsleep(unsigned int display) { (void)display; return false; }
+bool SLDisplayIsBuiltin(unsigned int display) { (void)display; return false; }
+bool SLDisplayIsCaptured(unsigned int display) { (void)display; return false; }
+double SLDisplayRotation(unsigned int display) { (void)display; return 0.0; }
+int SLDisplayUnitNumber(unsigned int display) { (void)display; return 1; }
+int SLDisplayVendorNumber(unsigned int display) { (void)display; return 7789; }
+int SLDisplayModelNumber(unsigned int display) { (void)display; return 23709; }
+int SLDisplaySerialNumber(unsigned int display) { (void)display; return 552298; }
+int SLDisplayBitsPerPixel(unsigned int display) { (void)display; return 64; }
+int SLDisplayBitsPerSample(unsigned int display) { (void)display; return 16; }
+int SLDisplaySamplesPerPixel(unsigned int display) { (void)display; return 3; }
+size_t SLDisplayBytesPerRow(unsigned int display) { (void)display; return 10240; }
+unsigned int SLMainDisplayID(void) { return Y2_MAIN_DISPLAY; }
+unsigned int SLDisplayIDToOpenGLDisplayMask(unsigned int display)
+{ return display == Y2_MAIN_DISPLAY ? 1u : 0u; }
+CGSize SLDisplayScreenSize(unsigned int display)
+{ (void)display; return CGSizeMake(338.7, 211.7); }
+
+/* ------------------------------------------------------------------------- *
+ * Z2 item 4: next batch of SkyLight exports by real use.
+ *
+ * Names come from the Apple SDK MacOSX26 SkyLight.tbd export list (names only
+ * -- no closed Apple binary was inspected).  Behavior follows Apple's public
+ * CGS/CoreGraphics semantics and the ravyn framebuffer (1280x800, 64bpp,
+ * 10240 bytes/row, display id 0xf07f0a10 from BSDFramebuffer.m); where a
+ * WindowServer RPC does not exist, the documented Apple error/sentinel is
+ * returned.  These are binary-compatibility entry points for real Mac apps.
+ * ------------------------------------------------------------------------- */
+
+/* --- pure bounds helpers (spec 6.2: integer rects, not CGRects).
+ * Implemented locally: SkyLight links only CoreFoundation (CoreGraphics
+ * upward-reexports SkyLight, so linking it back would be circular).
+ * Each 64-bit argument packs two int32 coords (low word = x, high word = y);
+ * {x,y,w,h} is the 16-byte rect. */
+static void z2_unpack(unsigned long long a0, unsigned long long a1, int out[4])
+{
+    out[0] = (int)(unsigned int)a0;
+    out[1] = (int)(unsigned int)(a0 >> 32);
+    out[2] = (int)(unsigned int)a1;
+    out[3] = (int)(unsigned int)(a1 >> 32);
+}
+bool SLSBoundsEqualToBounds(unsigned long long a0, unsigned long long a1,
+                            unsigned long long b0, unsigned long long b1)
+{
+    int a[4], b[4];
+    z2_unpack(a0, a1, a); z2_unpack(b0, b1, b);
+    for (int i = 0; i < 4; i++)
+        if (a[i] != b[i]) return false;
+    return true;
+}
+bool SLSBoundsIntersection(const int (*a)[4], const int (*b)[4], int (*out)[4])
+{
+    if (a == NULL || b == NULL || out == NULL) return false;
+    int x1 = (*a)[0] > (*b)[0] ? (*a)[0] : (*b)[0];
+    int y1 = (*a)[1] > (*b)[1] ? (*a)[1] : (*b)[1];
+    int x2 = ((*a)[0] + (*a)[2] < (*b)[0] + (*b)[2]) ?
+             (*a)[0] + (*a)[2] : (*b)[0] + (*b)[2];
+    int y2 = ((*a)[1] + (*a)[3] < (*b)[1] + (*b)[3]) ?
+             (*a)[1] + (*a)[3] : (*b)[1] + (*b)[3];
+    if (x2 <= x1 || y2 <= y1) return false;
+    (*out)[0] = x1; (*out)[1] = y1;
+    (*out)[2] = x2 - x1; (*out)[3] = y2 - y1;
+    return true;
+}
+SLSIntRect SLSBoundsUnion(unsigned long long a0, unsigned long long a1,
+                          unsigned long long b0, unsigned long long b1)
+{
+    int a[4], b[4];
+    SLSIntRect r;
+    z2_unpack(a0, a1, a); z2_unpack(b0, b1, b);
+    int x1 = (a[0] < b[0]) ? a[0] : b[0];
+    int y1 = (a[1] < b[1]) ? a[1] : b[1];
+    int x2 = (a[0] + a[2] > b[0] + b[2]) ? a[0] + a[2] : b[0] + b[2];
+    int y2 = (a[1] + a[3] > b[1] + b[3]) ? a[1] + a[3] : b[1] + b[3];
+    r.x = x1; r.y = y1; r.width = x2 - x1; r.height = y2 - y1;
+    return r;
+}
+
+/* --- event capture / coalescing state --- */
+/* spec 2: cid first, captured state through a one-byte bool. */
+int SLSAreEventsCaptured(CGSConnectionID cid, bool *outCaptured)
+{ (void)cid; if (outCaptured) *outCaptured = false; return kSLSErrorSuccess; }
+int SLSAreEventsCapturedReturningMask(CGSConnectionID cid, bool *outCaptured,
+                                      unsigned int *outMask)
+{ (void)cid; if (outCaptured) *outCaptured = false; if (outMask) *outMask = 0;
+  return kSLSErrorSuccess; }
+/* spec 2: three / two arguments, the event records being pointers.  Events
+ * are never coalesced here. */
+int SLSCanCoalesceEvents(CGSConnectionID cid, const void *event1, const void *event2)
+{ (void)cid; (void)event1; (void)event2; return 0; }
+int SLSCoalesceEvents(void *event1, void *event2)
+{ (void)event1; (void)event2; return kSLSErrorSuccess; }
+int SLSClearEvent(void *event) { (void)event; return kSLSErrorSuccess; }
+int SLSClearEventOfLength(void *event, size_t length)
+{ (void)event; (void)length; return kSLSErrorSuccess; }
+int SLSAssociateMouseAndMouseCursorPosition(CGSConnectionID cid, int associated)
+{ (void)cid; (void)associated; return kSLSErrorSuccess; }
+/* spec 2: host value 0x20000000. */
+int SLSGetCoalesceEventsMask(CGSConnectionID cid, unsigned int *outMask)
+{ (void)cid; if (outMask) *outMask = 0x20000000u; return kSLSErrorSuccess; }
+int SLSGetBackgroundEventMask(CGSConnectionID cid, int *outMask)
+{ (void)cid; if (outMask) *outMask = 0; return kSLSErrorSuccess; }
+/* spec 6.1: no arguments; the value is returned in d0. */
+double SLSGetEventTapTimeout(void) { return 1.0; }
+
+/* --- cursor state ---
+ * SkyLight links only CoreFoundation (CoreGraphics re-exports SkyLight with an
+ * upward dylib, so linking CG back would be circular).  Mirror CoreGraphics'
+ * _windowServerRPC (Frameworks/CoreGraphics/CGDirectDisplay.m) over the same
+ * MSG_ID_RPC / struct wsRPCSimple wire so these SLS spellings reach the very
+ * same WindowServer cursor path as CGDisplayHideCursor/ShowCursor and
+ * CGWarpMouseCursorPosition.  Names from SDK MacOSX26 SkyLight.tbd; no Apple
+ * binary was inspected. */
+static kern_return_t sls_ws_rpc(void *data, size_t len, void *reply, size_t replyLen)
+{
+    static mach_port_t reply_port = MACH_PORT_NULL;
+    static mach_port_t ws_port = MACH_PORT_NULL;
+
+    if (ws_port == MACH_PORT_NULL) {
+        mach_port_t p = MACH_PORT_NULL;
+        if (bootstrap_look_up(bootstrap_port, WINDOWSERVER_SVC_NAME, &p) != KERN_SUCCESS)
+            return KERN_FAILURE;
+        ws_port = p;
+    }
+    if (reply_port == MACH_PORT_NULL) {
+        if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply_port) != KERN_SUCCESS)
+            return KERN_FAILURE;
+        if (mach_port_insert_right(mach_task_self(), reply_port, reply_port,
+                                   MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS)
+            return KERN_FAILURE;
+    }
+    if (len > 128 * 1024 || replyLen > 128 * 1024)
+        return MACH_SEND_TOO_LARGE;
+
+    PortMessage msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.header.msgh_remote_port = ws_port;
+    msg.header.msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0,
+                                             MACH_MSGH_BITS_COMPLEX);
+    msg.header.msgh_id = MSG_ID_RPC;
+    msg.header.msgh_size = sizeof(msg);
+    msg.msgh_descriptor_count = 1;
+    msg.descriptor.type = MACH_MSG_PORT_DESCRIPTOR;
+    msg.descriptor.name = reply_port;
+    msg.descriptor.disposition = MACH_MSG_TYPE_MAKE_SEND;
+    msg.pid = getpid();
+    memcpy(msg.data, data, len);
+    msg.len = (unsigned int)len;
+
+    kern_return_t ret = mach_msg((mach_msg_header_t *)&msg,
+                                 MACH_SEND_MSG | MACH_SEND_TIMEOUT | MACH_RCV_MSG,
+                                 sizeof(msg), sizeof(msg), reply_port, 2000,
+                                 MACH_PORT_NULL);
+    if (ret == KERN_SUCCESS && reply != NULL) {
+        Message *rmsg = (Message *)&msg;   /* reply is an inline Message */
+        if (rmsg->len >= replyLen && rmsg->len <= 128 * 1024)
+            memcpy(reply, rmsg->data, replyLen);
+        else
+            ret = KERN_FAILURE;
+    }
+    return ret;
+}
+
+static int sls_cursor_hidden = 0;
+static double sls_cursor_x = 640.0, sls_cursor_y = 400.0;
+
+/* spec 2: cursor calls take the connection id and return a CGError (the
+ * WindowServer's reply code). */
+int SLSHideCursor(CGSConnectionID cid)
+{
+    (void)cid;
+    struct wsRPCSimple data = { {kCGDisplayHideCursor, 4}, 0, 0, 0, 0 };
+    struct wsRPCSimple reply = { {0, 0}, 0, 0, 0, 0 };
+    if (sls_ws_rpc(&data, sizeof(data), &reply, sizeof(reply)) != KERN_SUCCESS)
+        return kSLSErrorFailure;
+    if (reply.val1 == 0)
+        sls_cursor_hidden++;
+    return (int)reply.val1;
+}
+
+int SLSShowCursor(CGSConnectionID cid)
+{
+    (void)cid;
+    struct wsRPCSimple data = { {kCGDisplayShowCursor, 4}, 0, 0, 0, 0 };
+    struct wsRPCSimple reply = { {0, 0}, 0, 0, 0, 0 };
+    if (sls_ws_rpc(&data, sizeof(data), &reply, sizeof(reply)) != KERN_SUCCESS)
+        return kSLSErrorFailure;
+    if (reply.val1 == 0 && sls_cursor_hidden > 0)
+        sls_cursor_hidden--;
+    return (int)reply.val1;
+}
+
+/* spec 2: x and y are floats. */
+int SLSWarpCursorPosition(CGSConnectionID cid, float x, float y)
+{
+    (void)cid;
+    /* Same packing as CGWarpMouseCursorPosition: val1=x, val2=y. */
+    struct wsRPCSimple data = { {kCGWarpMouseCursorPosition, 8}, 0, 0, 0, 0 };
+    struct wsRPCSimple reply = { {0, 0}, 0, 0, 0, 0 };
+    data.val1 = (uint32_t)x;
+    data.val2 = (uint32_t)y;
+    if (sls_ws_rpc(&data, sizeof(data), &reply, sizeof(reply)) != KERN_SUCCESS)
+        return kSLSErrorFailure;
+    if (reply.val1 == 0) {
+        sls_cursor_x = x;
+        sls_cursor_y = y;
+    }
+    return (int)reply.val1;
+}
+
+/* spec 1: CGError (cid, CGPoint *) filling the point in global coordinates. */
+int SLSGetCurrentCursorLocation(CGSConnectionID cid, CGPoint *point)
+{
+    (void)cid;
+    if (point == NULL) return kSLSErrorIllegalArgument;
+    /* kSLSGetCursorPosition returns the WindowServer pointer position as two
+     * doubles; this is the CG->WS path's getter counterpart to the warp RPC. */
+    struct wsRPCSimple data = { {kSLSGetCursorPosition, 0}, 0, 0, 0, 0 };
+    struct { struct wsRPCBase base; double x, y; } reply;
+    memset(&reply, 0, sizeof(reply));
+    if (sls_ws_rpc(&data, sizeof(data), &reply, sizeof(reply)) == KERN_SUCCESS) {
+        point->x = reply.x;
+        point->y = reply.y;
+        sls_cursor_x = reply.x;
+        sls_cursor_y = reply.y;
+    } else {
+        /* Fallback when WindowServer is not up yet (early app launch). */
+        point->x = sls_cursor_x;
+        point->y = sls_cursor_y;
+    }
+    return kSLSErrorSuccess;
+}
+/* spec 6.1: (int ignored, uint32_t *outState), exactly 4 bytes written. */
+int SLSGetCurrentMouseButtonState(int button, unsigned int *state)
+{ (void)button; if (state) *state = 0; return kSLSErrorSuccess; }
+
+/* --- connection state --- */
+int SLSConnectionGetPID(CGSConnectionID cid, int *pid)
+{ (void)cid; if (pid) *pid = 0; return kSLSErrorSuccess; }
+int SLSConnectionGetPIDAndVersion(CGSConnectionID cid, int *pid, int *version)
+{ (void)cid; if (pid) *pid = 0; if (version) *version = 0; return kSLSErrorSuccess; }
+int SLSConnectionSetSpinning(CGSConnectionID cid, int spinning)
+{ (void)cid; (void)spinning; return kSLSErrorSuccess; }
+void SLSConnectionBarrier(void) { return; }
+/* spec 6.1: five arguments; three 32-bit words through args 3-5. */
+int SLSConnectionGetHeldWindowRights(CGSConnectionID cid, int unused,
+                                     int *outA, int *outB, int *outC)
+{ (void)cid; (void)unused; (void)outA; (void)outB; (void)outC;
+  /* host probe: 1001 (kCGErrorIllegalArgument), outputs left unchanged. */
+  return kSLSErrorIllegalArgument; }
+
+/* --- additional window state getters (over the existing rpc.h wire) --- */
+int SLSGetWindowCount(CGSConnectionID cid, CGSConnectionID targetCID, int *outCount)
+{ (void)cid; if (outCount) *outCount = sls_count(targetCID); return kSLSErrorSuccess; }
+/* spec 6.1: no return value; the integer return register retains the cid. */
+void SLSGetWindowAutofill(CGSConnectionID cid, CGSWindowID wid, bool *outAutofill)
+{ (void)cid; (void)wid; if (outAutofill) *outAutofill = false; }
+int SLSGetWindowEventReceiver(CGSConnectionID cid, CGSWindowID wid, void *receiver)
+{ (void)cid; (void)wid; (void)receiver; return kSLSErrorSuccess; }
+int SLSGetWindowPresenter(CGSConnectionID cid, CGSWindowID wid, void *presenter)
+{ (void)cid; (void)wid; (void)presenter; return kSLSErrorSuccess; }
+/* spec 6.1: exactly 2 arguments; no out-parameter and no CGError return. */
+void SLSGetWindowFrameBounds(CGSConnectionID cid, CGSWindowID wid)
+{ (void)cid; (void)wid; return; }
+int SLSGetWindowAccelerationCapability(CGSConnectionID cid, CGSWindowID wid, int *capability)
+{ (void)cid; (void)wid; if (capability) *capability = 0; return kSLSErrorSuccess; }
+/* spec 6.3: 9 arguments; arg 4 is the window list, arg 3 the capacity,
+ * args 7/8 are uint64 out-pointers and arg 9 the tag size (64). */
+int SLSGetWindowListWithTags(CGSConnectionID cid, CGSConnectionID targetCID,
+                             int maxCount, CGSWindowID *list, int workspace,
+                             int options, unsigned long long *outTags,
+                             unsigned long long *outTags2, int tagSize)
+{
+    (void)workspace; (void)options; (void)tagSize;
+    if (outTags) *outTags = 0;
+    if (outTags2) *outTags2 = 0;
+    return SLSGetOnScreenWindowList(cid, targetCID, maxCount, list, &maxCount);
+}
+/* spec 6.1: no arguments; the constant 1006 is the return value. */
+int SLSGetWindowResizeState(void) { return 1006; }
+/* spec 6.1: 2 arguments; the pointer is returned (NULL for a plain window). */
+void *SLSGetWindowLayerContext(CGSConnectionID cid, CGSWindowID wid)
+{ (void)cid; (void)wid; return NULL; }
+int SLSGetWindowBackingStorePixelDimensionsHint(CGSConnectionID cid, CGSWindowID wid, CGSize *size)
+{ (void)cid; (void)wid; if (size) { size->width = 1280; size->height = 800; }
+  return kSLSErrorSuccess; }
+int SLSGetWindowBackingStoreOverrideResolution(CGSConnectionID cid, CGSWindowID wid, int *resolution)
+{ (void)cid; (void)wid; if (resolution) *resolution = 0; return kSLSErrorSuccess; }
+/* spec 6.1: five 32-bit out-pointers in integer registers. */
+int SLSGetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
+        int *stdDev, int *density, int *offsetX, int *offsetY, int *flags)
+{ (void)cid;
+  if (sls_find(wid) == NULL)
+      return kSLSErrorFailure;          /* host probe: wid 0 -> 1000, no writes */
+  if (stdDev) *stdDev = 0; if (density) *density = 0;
+  if (offsetX) *offsetX = 0; if (offsetY) *offsetY = 0; if (flags) *flags = 0;
+  return kSLSErrorSuccess; }
+/* spec 6.2: 4 arguments (region pointer + by-value CGRect); 1000 for an
+ * unmapped window. */
+int SLSFlushWindow(CGSConnectionID cid, CGSWindowID wid, CGSRegionRef region,
+                   CGRect flushRect)
+{ (void)cid; (void)region; (void)flushRect;
+  return sls_find(wid) != NULL ? kSLSErrorSuccess : kSLSErrorFailure; }
+int SLSDisableUpdate(CGSConnectionID cid) { (void)cid; return kSLSErrorSuccess; }
+void *SLSCopyWindowGroup(CGSConnectionID cid, CGSWindowID wid, long arg3,
+                         long arg4, long arg5)
+{ (void)cid; (void)wid; (void)arg3; (void)arg4; (void)arg5; return NULL; }
+
+/* --- display / spaces copy APIs (CF containers, host-probe shapes) --- */
+void *SLSCopySpaces(CGSConnectionID cid, unsigned int mask)
+{ (void)cid; (void)mask;
+  return CFArrayCreate(NULL, (const void **)&kCFNull, 0, &kCFTypeArrayCallBacks); }
+void *SLSCopyManagedDisplays(CGSConnectionID cid)
+{ (void)cid; return SLSCopyManagedDisplaySpaces(cid); }
+/* spec 2: the display UUID string (the "Display Identifier" of
+ * SLSCopyManagedDisplaySpaces). */
+#define SLS_MAIN_DISPLAY_UUID "FD99F58D-DB6F-4AF8-A726-C368F08EBED2"
+void *SLSCopyBestManagedDisplayForPoint(CGSConnectionID cid, CGPoint point)
+{ (void)cid; (void)point;
+  return (void *)CFStringCreateWithCString(NULL, SLS_MAIN_DISPLAY_UUID, kCFStringEncodingUTF8); }
+void *SLSCopyBestManagedDisplayForRect(CGSConnectionID cid, CGRect rect)
+{ (void)cid; (void)rect;
+  return (void *)CFStringCreateWithCString(NULL, SLS_MAIN_DISPLAY_UUID, kCFStringEncodingUTF8); }
+void *SLSCopyManagedDisplayForSpace(CGSConnectionID cid, unsigned long long space)
+{ (void)cid; (void)space; return (void *)CFStringCreateWithCString(NULL, "Main", kCFStringEncodingUTF8); }
+void *SLSCopyManagedDisplayForWindow(CGSConnectionID cid, CGSWindowID wid)
+{ (void)cid; (void)wid; return (void *)CFStringCreateWithCString(NULL, "Main", kCFStringEncodingUTF8); }
+/* spec 2: CGError (did, CFUUIDRef *out), clearing *out first. */
+int SLSCopyDisplayUUID(unsigned int display, void **outUUID)
+{ (void)display;
+  if (outUUID == NULL) return kSLSErrorIllegalArgument;
+  *outUUID = NULL;
+  *outUUID = (void *)CFUUIDCreateFromString(NULL, CFSTR(SLS_MAIN_DISPLAY_UUID));
+  return *outUUID != NULL ? kSLSErrorSuccess : kSLSErrorFailure; }
+
+/* --- display numeric getters (ravyn framebuffer values); spec 2: each
+ * returns a CGError and writes through an out-parameter. --- */
+int SLSGetDisplayBounds(unsigned int display, CGRect *outRect)
+{ if (outRect) *outRect = SLDisplayBounds(display); return kSLSErrorSuccess; }
+/* spec 6.1: (float value in s0, CGDirectDisplayID did); no out-parameter. */
+int SLSGetDisplayBrightness(float value, CGDirectDisplayID did)
+{ (void)value; (void)did; return kSLSErrorSuccess; }   /* host probe: 0 */
+int SLSGetDisplayDepth(unsigned int display, int *depth)
+{ (void)display; if (depth) *depth = 32; return kSLSErrorSuccess; }
+int SLSGetDisplayRowBytes(unsigned int display, int *outRowBytes)
+{ (void)display; if (outRowBytes) *outRowBytes = 10240; return kSLSErrorSuccess; }
+int SLSGetDisplayOpenGLDisplayMask(unsigned int display)
+{ return (int)SLDisplayIDToOpenGLDisplayMask(display); }
+/* spec 2 (8 bytes, double 16384.0) refined by host probe: 16 bytes are
+ * written, two doubles of 16384.0, i.e. a CGSize. */
+int SLSGetDisplayMaxOpenGLSurfaceSize(unsigned int display, CGSize *outSize)
+{ (void)display;
+  if (outSize) { outSize->width = 16384.0; outSize->height = 16384.0; }
+  return kSLSErrorSuccess; }
+int SLSGetDisplayMenubarHeight(unsigned int display, unsigned int *outHeight)
+{ (void)display; if (outHeight) *outHeight = 24; return kSLSErrorSuccess; }
+
+/* --- misc host-observed state getters --- */
+int SLSGetDebugOptions(int *outOptions)
+{ if (outOptions) *outOptions = 0; return kSLSErrorSuccess; }
+int SLSGetDenyWindowServerConnections(void) { return 0; }
+int SLSGetAppearanceThemeSwitchesAutomatically(void) { return 1; }
+int SLSGetActiveMenuBarDrawingStyle(CGSConnectionID cid, int *outStyle)
+{ (void)cid; if (outStyle) *outStyle = 0; return kSLSErrorSuccess; }
+int SLSGetMenuBarAutohideEnabled(CGSConnectionID cid, bool *outEnabled)
+{ (void)cid; if (outEnabled) *outEnabled = false; return kSLSErrorSuccess; }
+int SLSGetGlobalHotKeyOperatingMode(CGSConnectionID cid, int *outMode)
+{ (void)cid; if (outMode) *outMode = 0; return kSLSErrorSuccess; }
+/* spec 6.1: one char* argument.  Host probe: writes the account name and
+ * returns 0; the guest account is root. */
+int SLSGetLoginName(char *outName)
+{ if (outName == NULL) return kSLSErrorIllegalArgument;
+  strcpy(outName, "root"); return kSLSErrorSuccess; }
+
+/* ==========================================================================
+ * skylight-missing-1.md -- functions/data imported by Apple frameworks but
+ * absent from ravyn.  Clean-room implementation from
+ * Docs/specs/skylight-missing-1.md (interoperability, Indian Copyright Act
+ * s52(1)(ab)); no Apple code.  Implemented over the existing CG->WS path;
+ * no WindowServer RPC is needed for these legacy/configuration entry points.
+ * ========================================================================== */
+
+int SLSGetAppearanceThemeLegacy(void) { return 1; }   /* spec row 1: host 1 */
+
+void SLSGetDisplayAppleThemeLegacyRect(unsigned long long rect0,
+        unsigned long long rect1, unsigned long long a3, unsigned long long a4,
+        unsigned long long a5, int displayID, unsigned long long *out)
+{
+    (void)rect0; (void)rect1; (void)a3; (void)a4; (void)a5; (void)displayID;
+    /* spec row 2: 4 x 8-byte output; no host call shape survived to give values. */
+    if (out != NULL)
+        for (int i = 0; i < 4; i++) out[i] = 0;
+}
+
+bool SLSGetMenuBarUsesRTLLayoutOnDisplayLegacy(const void *uuid)
+{ (void)uuid; return false; }                          /* spec row 3 */
+
+int SLSGetMenuBarVisibilityOverrideOnDisplay(const void *uuid, unsigned int *out)
+{ (void)uuid; (void)out; return kSLSErrorSuccess; }     /* spec row 4 */
+
+int SLSGetSpaceNeedsSafeAperture(unsigned long long spaceID,
+                                 unsigned long long *out)
+{ (void)spaceID; (void)out; return kSLSErrorSuccess; }  /* spec row 5 */
+
+bool SLSGetSystemUIHasRTLDirectionLegacy(void) { return false; } /* row 6 */
+
+int SLSGetUnifiedKeyMapping(unsigned long long *out)
+{ /* host probe: one byte written (value 0). */
+  if (out != NULL) *(unsigned char *)out = 0;
+  return kSLSErrorSuccess; }
+
+CGSize SLSStatusBarGetRequiredSpace(void)               /* row 8: host {190,0} */
+{ return CGSizeMake(190.0, 0.0); }
+
+/* Rows 9-14 are data, not functions.  kSLSMenuBarRTLKey's value differs from
+ * its symbol name on the host (spec row 13). */
+CFStringRef kSLMenuBarIsRevealedKey = CFSTR("kSLMenuBarIsRevealedKey");
+CFStringRef kSLMenuBarRevealDurationKey = CFSTR("kSLMenuBarRevealDurationKey");
+CFStringRef kSLSMenuBarHasHiddenUserspaceBarKey =
+    CFSTR("kSLSMenuBarHasHiddenUserspaceBarKey");
+CFStringRef kSLSMenuBarIncreasedContrast = CFSTR("kSLSMenuBarIncreasedContrast");
+CFStringRef kSLSMenuBarRTLKey = CFSTR("menuBarRTL");
+CFStringRef kSLSMenuBarReduceTransparency = CFSTR("kSLSMenuBarReduceTransparency");
+
+/* Row 15: float reservation, 32-bit token output. */
+int SLAcquireDisplayFadeReservation(float fade, unsigned int *outToken)
+{ (void)fade; if (outToken != NULL) *outToken = 0; return 1006; } /* host probe */
+
+/* Row 16: distinct SL spelling, 1 integer argument, no return value. */
+void SLAssociateMouseAndMouseCursorPosition(int associated)
+{ (void)associated; return; }
+
+int SLBeginDisplayConfiguration(void **outConfig)       /* row 17 */
+{ if (outConfig != NULL) *outConfig = (void *)(long)1; return kSLSErrorSuccess; }
+
+int SLCancelDisplayConfiguration(void *config)          /* row 18 */
+{ (void)config; return kSLSErrorIllegalArgument; }      /* host 1001 */
+
+void SLCaptureAllDisplays(void) { return; }              /* row 19 */
+
+int SLCaptureAllDisplaysWithOptions(unsigned long long options) /* row 20 */
+{ (void)options; return kSLSErrorSuccess; }
+
+int SLCompleteDisplayConfiguration(void) { return kSLSErrorSuccess; } /* row 21 */
+
+long SLConfigureDisplayFadeEffect(int a1, int a2, int a3, int a4, int a5,
+                                  CGSConfigData *config)  /* row 22 */
+{ (void)a1; (void)a2; (void)a3; (void)a4; (void)a5; (void)config; return 0; }
+
+void SLConfigureDisplayMirrorOfDisplay(CGSConfigData *config, int displayID,
+                                       int mirrorOfDisplayID) /* row 23 */
+{ (void)config; (void)displayID; (void)mirrorOfDisplayID; }
+
+void SLConfigureDisplayMode(CGSConfigData *config, unsigned long long mode,
+                            int displayID)              /* row 24 */
+{ (void)config; (void)mode; (void)displayID; }
+
+void SLConfigureDisplayOrigin(CGSConfigData *config, int displayID, int x, int y)
+{ (void)config; (void)displayID; (void)x; (void)y; }     /* row 25 */

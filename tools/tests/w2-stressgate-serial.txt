@@ -1,0 +1,4 @@
+echo W2STRESS-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/w2-evdev-stress; echo W2STRESS-EXIT=$?
+echo W2STRESS-DONE

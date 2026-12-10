@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.ravynos.WindowServer</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/System/Library/CoreServices/WindowServer.app/Contents/MacOS/WindowServer</string>
+		<string>-x</string>
+		<string>-v</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>LIBINPUT_QUIRKS_DIR</key>
+		<string>/System/Library/CoreServices/WindowServer.app/Contents/Resources</string>
+	</dict>
+	<key>MachServices</key>
+	<dict>
+		<key>com.ravynos.WindowServer</key>
+		<true/>
+	</dict>
+	<key>StandardErrorPath</key>
+	<string>/dev/console</string>
+	<key>StandardOutPath</key>
+	<string>/dev/console</string>
+	<key>RunAtLoad</key>
+	<true/>
+</dict>
+</plist>

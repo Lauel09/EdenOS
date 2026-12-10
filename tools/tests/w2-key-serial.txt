@@ -1,0 +1,7 @@
+echo W2KEY-BEGIN
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/bin/launchctl load /System/Library/LaunchDaemons/org.ravyn.w2cursor.plist
+/bin/sleep 25
+/usr/local/bin/w2-keyapp; echo W2KEY-EXIT=$?
+/bin/sleep 5
+echo W2KEY-STOP-$((6*7))

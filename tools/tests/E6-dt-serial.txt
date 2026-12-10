@@ -1,0 +1,3 @@
+root
+E6-dtprobe
+echo E6-DT-D$(printf ONE)-$((6*7))

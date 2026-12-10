@@ -1,0 +1,7 @@
+# Single-user (-s) console gate for reallogin.sh.  bootcheck's --serial-expect
+# 'Singleuser boot' waits for the shell banner before typing.  Put the marker
+# LAST: early keystrokes can race the console being attached, but the final
+# line reliably lands after the shell prompt.
+mount
+ls /dev >/dev/null
+echo SINGLE-USER-OK

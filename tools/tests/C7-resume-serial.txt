@@ -1,0 +1,4 @@
+# C7 resume script: the checkpoint already logged in and left a live shell, so
+# there is no prompt to wait for -- just run a command.  Arithmetic keeps the
+# echoed command line from matching the expected-output marker.
+echo C7-RESUMED-OK-$((6*7))

@@ -1,0 +1,17 @@
+# QMP input for tools/tests/E9-controls.sh: wait until the host-built app
+# announces its window is ready, then click its real NSButton.
+#
+# WindowServer pointer coordinates use a lower-left origin and negate
+# libinput's dy (CoreServices/WindowServer/WSInput.m:456), so a positive QMP
+# "rel y" moves the pointer *down* in the framebuffer.  Pointer starts at the
+# framebuffer centre (640,400 WS coords); the button bezel spans WS y 323-379
+# and x 471-669, so its centre is (570,351): dx=-70, dy=-51 -> rel y +51.
+wait-serial E9CTL-READY 300
+sleep 1
+rel x -70
+rel y 51
+sleep 0.5
+btn LEFT down
+sleep 0.2
+btn LEFT up
+sleep 3

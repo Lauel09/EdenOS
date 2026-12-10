@@ -1,0 +1,3 @@
+D5P:appkit:launch
+D5P:appkit:window-ok
+D5P:appkit:quit

@@ -1,0 +1,11 @@
+# A5 item-2 probe: per-user /var/folders layout and confstr contract.
+root
+sleep 5
+echo A5BEG-$((6*7))
+a5confstr > /tmp/a5-cs 2>&1
+cat /tmp/a5-cs
+echo A5-TMPDIR=$TMPDIR
+d=$(a5confstr | sed -n 's/^A5-CS-TEMP=//p')
+echo A5-PATH=$d
+echo A5-STAT=$(ls -ld "$d" 2>&1)
+echo A5END-$((6*7))

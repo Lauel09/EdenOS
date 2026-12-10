@@ -1,0 +1,11 @@
+# Y9 batched CLI gate: single-user (-s) console commands.  One boot proves
+# M5 items 1 (plain C), 2 (CoreFoundation/Foundation) and 4 (third-party lua).
+# Markers use arithmetic so the ECHOED command line cannot match the gate.
+echo Y9CLI-BEGIN-$((3*7))
+Y9_MARK=ok /usr/local/bin/y9hostc
+echo Y9CLI-C-DONE-$((4*8))
+/usr/local/bin/y9hostcfr
+echo Y9CLI-CF-DONE-$((5*9))
+/usr/local/bin/y9lua /usr/local/bin/y9lua.script
+echo Y9CLI-LUA-DONE-$((6*8))
+echo Y9CLI-ALL-DONE-$((7*9))

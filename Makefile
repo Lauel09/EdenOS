@@ -1,0 +1,356 @@
+# ------------------------------------------------------------------------
+#  RAVYNOS BUILD SYSTEM - TOP LEVEL
+# ------------------------------------------------------------------------
+
+PROD_VERSION = 0.7.1
+PROD_FAMILY = Pre Alpha
+
+# Target architecture is independent of the host. x86_64 is upstream's
+# supported target and the one QEMU boots; arm64 is an experiment until its
+# userland is complete. Select with: bmake TARGET_ARCH=arm64 world
+TARGET_ARCH ?= x86_64
+.if "${TARGET_ARCH}" == "x86_64"
+    BuildArch = X86
+    CpuArch = x86_64
+    ARCH_CONFIGS = X86_64
+.elif "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+    BuildArch = AArch64
+    CpuArch = aarch64
+    ARCH_CONFIGS = ARM64
+.else
+.error Unsupported TARGET_ARCH=${TARGET_ARCH}; use x86_64 or arm64
+.endif
+KERNEL_CONFIGS = RELEASE
+
+ROOT_SOURCE_DIR = ${.CURDIR}
+
+MACHINE_CPUARCH = ${CpuArch}
+MK_UNIFIED_OBJDIR = no
+MK_AUTO_OBJ = yes
+
+.SYSPATH: ${ROOT_SOURCE_DIR}/BSD/share/mk
+.include "./BSD/share/mk/sys.mk"
+.include "./BSD/share/mk/src.tools.mk"
+.include "./BSD/share/mk/bsd.linker.mk"
+.include "./BSD/share/mk/bsd.compiler.mk"
+
+_ROOT_BINARY_DIR = ${ROOT_SOURCE_DIR}/../build
+ROOT_BINARY_DIR = ${_ROOT_BINARY_DIR:tA}
+SRCTOP = ${ROOT_SOURCE_DIR}
+OBJTOP = ${ROOT_BINARY_DIR}
+SRCROOT = ${ROOT_SOURCE_DIR}
+OBJROOT = ${ROOT_BINARY_DIR}
+MAKEOBJDIRPREFIX = ${ROOT_BINARY_DIR}
+
+# ------------------------------------------------------------------------
+#  Top level targets
+# ------------------------------------------------------------------------
+
+# D9b: BSD builds /bin/launchctl, which links CoreFoundation and IOKit, so
+# Frameworks (CoreFoundation) must finish before BSD.  Frameworks itself
+# depends on Libraries (see below).
+# .WAIT keeps the stages in order under -j: without it bmake started zsh (and
+# the test programs) alongside Developer, so they compiled against an SDK
+# whose headers were still being installed and unifdef'd.  Each stage still
+# parallelises internally; the leaf programs after BSD build concurrently.
+world: version .WAIT Developer .WAIT Kernel .WAIT Libraries/libfirehose_kernel \
+	.WAIT Libraries .WAIT Frameworks .WAIT BSD .WAIT \
+	zsh cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest d16fbprobe evdevtest d16appkit windowserver
+
+# zsh -> sysroot /bin/zsh (BSD/usr.bin/zsh is not in the BSD SUBDIR; it cross-
+# builds with autoconf in its own objdir).
+zsh:
+	${MAKE} -C ${.CURDIR}/BSD/usr.bin/zsh all
+
+# ------------------------------------------------------------------------
+
+# Don't warn about ravynOS.sdk vs MacOSX.sdk naming
+CFLAGS = -Wno-incompatible-sysroot
+
+# If we are building from a different OS, we want to use the host's tools
+# to build our toolchain.
+.if "${.MAKE.OS}" == "Darwin"
+# HOST_CC is what bootstraps the toolchain: mig, cctools, xar and rpcgen are
+# compiled with it *before* llvm has produced ${TOOLCHAIN}/usr/bin/clang (llvm
+# itself depends on ${TOOLCHAIN}/usr/libexec/migcom, so that order cannot be
+# swapped).  Defining HOST_CC = ${CC} made bootstrap depend on the very
+# compiler it is supposed to build: on any host without a system bundle at
+# /Library/Developer/Toolchains/Default.xctoolchain -- every modern macOS
+# runner -- CC resolves into the empty in-tree toolchain and the build dies
+# with "…/usr/bin/clang: No such file or directory".  Use the system compiler
+# when there is one, and keep the old behaviour when the toolchain exists.
+.if exists(${TOOLCHAIN}/usr/bin/clang)
+HOST_CC = ${CC}
+HOST_CXX = ${CXX}
+HOST_AR = ${AR}
+.elif exists(/usr/bin/clang)
+HOST_CC = /usr/bin/clang
+HOST_CXX = /usr/bin/clang++
+HOST_AR = /usr/bin/ar
+.else
+HOST_CC ?= /usr/bin/cc
+HOST_CXX ?= /usr/bin/c++
+HOST_AR ?= /usr/bin/ar
+.endif
+# Command Line Tools' yacc/lex are Xcode shims that refuse to run without a
+# full Xcode selected; fall back to bison/flex in yacc/lex mode when present.
+BISON_PATH != command -v bison 2>/dev/null || true
+FLEX_PATH != command -v flex 2>/dev/null || true
+.if !empty(BISON_PATH)
+YACC = ${BISON_PATH} -y
+.endif
+.if !empty(FLEX_PATH)
+LEX = ${FLEX_PATH}
+.endif
+.export YACC LEX
+.else
+HOST_CC ?= /usr/bin/cc
+HOST_CXX ?= /usr/bin/c++
+HOST_AR ?= /usr/bin/ar
+.endif
+
+# If we have a toolchain bundle, default to not building it again
+# TOOLCHAIN is initially set to /Library/Developer/... by sys.mk
+.if exists(${TOOLCHAIN})
+MK_TOOLCHAIN ?= no
+.else
+MK_TOOLCHAIN ?= yes
+.endif
+
+.if ${MK_TOOLCHAIN} == "yes"
+TOOLCHAIN = ${ROOT_BINARY_DIR}/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+.endif
+
+# On Darwin prefer the in-tree built toolchain whenever it exists.  sys.mk
+# defaults TOOLCHAIN to /Library/Developer/Toolchains/Default.xctoolchain,
+# and if an Xcode-installed bundle occupies that path then MK_TOOLCHAIN
+# stays "no" and XCRUN (${TOOLS}/xcrun) becomes Apple's xcrun, which
+# rejects the DEVELOPER_DIR=${ROOT_BINARY_DIR}/Developer that Kernel/Makefile
+# hands to xnu: "xcrun: error: invalid DEVELOPER_DIR path (…), missing
+# xcrun at: …/usr/bin/xcrun" (Docs/archive/DarwinBoot-log.md, 2026-11-01).  The built
+# xcbuild xcrun accepts that DEVELOPER_DIR -- it finds tools under
+# $DEVELOPER_DIR/Toolchains, which Kernel/Makefile xnu_devdir links --
+# and was hand-verified in §1.
+.if "${.MAKE.OS}" == "Darwin" && exists(${ROOT_BINARY_DIR}/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain)
+MK_TOOLCHAIN = no
+TOOLCHAIN = ${ROOT_BINARY_DIR}/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+.endif
+TOOLS = ${TOOLCHAIN}/usr/bin
+DEVEL = ${ROOT_SOURCE_DIR}/Developer
+
+# The linker built by cctools is installed as ld64; point LD at it on
+# Darwin so the rest of the build does not fall back to the host linker.
+.if "${.MAKE.OS}" == "Darwin"
+LD = ${TOOLCHAIN}/usr/bin/ld64
+.export LD
+.endif
+
+DARWIN_VERSION != head -1 ${ROOT_SOURCE_DIR}/Kernel/xnu/config/MasterVersion
+
+LLVM_VERSION_MAJOR != grep 'set.LLVM_VERSION_MAJOR' Developer/Default.xctoolchain/llvm/llvm/CMakeLists.txt | sed -E 's/^.* ([0-9]+).*$$/\1/'
+LLVM_VERSION_MINOR != grep 'set.LLVM_VERSION_MINOR' Developer/Default.xctoolchain/llvm/llvm/CMakeLists.txt | sed -E 's/^.* ([0-9]+).*$$/\1/'
+LLVM_VERSION_PATCH != grep 'set.LLVM_VERSION_PATCH' Developer/Default.xctoolchain/llvm/llvm/CMakeLists.txt | sed -E 's/^.* ([0-9]+).*$$/\1/'
+
+LLVM_VERSION = ${LLVM_VERSION_MAJOR}.${LLVM_VERSION_MINOR}.${LLVM_VERSION_PATCH}
+LLVM_MAJOR = ${LLVM_VERSION_MAJOR}
+LLVM_MINOR = ${LLVM_VERSION_MINOR}
+LLVM_PATCH = ${LLVM_VERSION_PATCH}
+
+PROD_MAJOR != echo ${PROD_VERSION} | sed 's/^([0-9]+\.\*)/\\1/'
+PROD_MINOR != echo ${PROD_VERSION} | sed 's/^[0-9]+\.([0-9]+)\./\\1/'
+PROD_PATCH != echo ${PROD_VERSION} | sed 's/([0-9]+)$$/\\1/'
+
+DARWIN_MAJOR != echo ${DARWIN_VERSION} | sed 's/^([0-9]+\.\*)/\\1/'
+DARWIN_MINOR != echo ${DARWIN_VERSION} | sed 's/^[0-9]+\.([0-9]+)\./\\1/'
+DARWIN_PATCH != echo ${DARWIN_VERSION} | sed 's/([0-9]+)$$/\\1/'
+
+MACOSX_DEPLOYMENT_TARGET = 10.15
+MACOS_VERSION_MIN = 10.15
+
+RUNTIME_SPEC_PATH = ${ROOT_SOURCE_DIR}/Developer/xcbuild/Specifications
+
+XNU_SOURCE_DIR = ${ROOT_SOURCE_DIR}/Kernel/xnu
+KEXT_SOURCE_DIR = ${ROOT_SOURCE_DIR}/Kernel/Extensions
+SDK_SOURCE_DIR = ${ROOT_SOURCE_DIR}/Developer/ravynOS.sdk
+PLATFORM_SOURCE_DIR = ${ROOT_SOURCE_DIR}/Developer/ravynOS.platform
+RAVYN_SDKROOT = ${ROOT_BINARY_DIR}/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+RAVYN_SDKROOT_MACOSX = ${ROOT_BINARY_DIR}/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
+SYSROOT_DIR = ${ROOT_BINARY_DIR}/sysroot
+
+TARGET_TRIPLE = ${CpuArch}-apple-darwin${DARWIN_MAJOR}
+
+SUBDIR ?= Developer .WAIT Kernel Libraries BSD Frameworks
+
+.export ROOT_SOURCE_DIR ROOT_BINARY_DIR TARGET_ARCH ARCH_CONFIGS KERNEL_CONFIGS \
+	PROD_VERSION PROD_FAMILY CFLAGS DEVEL DARWIN_VERSION \
+	LLVM_VERSION_MAJOR LLVM_VERSION_MINOR LLVM_VERSION_PATCH \
+	LLVM_VERSION PROD_MAJOR PROD_MINOR PROD_PATCH DARWIN_MAJOR \
+	DARWIN_MINOR DARWIN_PATCH MACOS_VERSION_MIN MACOSX_DEPLOYMENT_TARGET \
+	RUNTIME_SPEC_PATH OPSYS MACHINE BuildArch CpuArch XNU_SOURCE_DIR \
+	KEXT_SOURCE_DIR SDK_SOURCE_DIR PLATFORM_SOURCE_DIR RAVYN_SDKROOT \
+	RAVYN_SDKROOT_MACOSX SYSROOT_DIR TARGET_TRIPLE MAKEOBJDIRPREFIX \
+	TOOLCHAIN TOOLS SRCTOP OBJTOP SRCROOT OBJROOT MK_AUTO_OBJ MK_UNIFIED_OBJDIR \
+	HOST_CC HOST_CXX HOST_LD
+
+version:
+	${MAKE} -C ${.CURDIR}/SystemLibrary SystemVersion.plist
+
+# D9a: CoreFoundation consumes ICU, and the guest test links against the
+# framework after it has been installed into the sysroot.
+Frameworks: Libraries
+
+CFTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/cftest.c
+# ${CC} is the host compiler here (the top level does not inherit the subdir
+# toolchain override); cftest is an x86_64 guest binary.
+${SYSROOT_DIR}/usr/local/bin/cftest: ${CFTEST_SRC} Frameworks
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -fconstant-cfstrings -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} \
+	  -F${SYSROOT_DIR}/System/Library/Frameworks \
+	  -o ${.TARGET} ${CFTEST_SRC} -framework CoreFoundation
+
+cftest: ${SYSROOT_DIR}/usr/local/bin/cftest
+
+# D10: arc4random/getentropy draw real kernel entropy in the guest.
+RNGTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/rngtest.c
+${SYSROOT_DIR}/usr/local/bin/rngtest: ${RNGTEST_SRC} Libraries
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${RNGTEST_SRC}
+
+rngtest: ${SYSROOT_DIR}/usr/local/bin/rngtest
+
+# D11: an XPC client and server exchange messages through launchd.
+XPCTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/xpctest.c
+${SYSROOT_DIR}/usr/local/bin/xpctest: ${XPCTEST_SRC} Libraries
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -fblocks -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${XPCTEST_SRC}
+
+xpctest: ${SYSROOT_DIR}/usr/local/bin/xpctest
+
+# D12: libm (msun) and a Foundation tool in the guest.
+MATHTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/mathtest.c
+${SYSROOT_DIR}/usr/local/bin/mathtest: ${MATHTEST_SRC} Libraries
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -fno-builtin -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${MATHTEST_SRC}
+
+mathtest: ${SYSROOT_DIR}/usr/local/bin/mathtest
+
+FDNTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/fdntest.m
+${SYSROOT_DIR}/usr/local/bin/fdntest: ${FDNTEST_SRC} Frameworks
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -fobjc-exceptions -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${FDNTEST_SRC} -framework Foundation
+
+fdntest: ${SYSROOT_DIR}/usr/local/bin/fdntest
+
+# D14: guest probe for the real /dev/fb GOP framebuffer and mmap path.
+D14FBTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/d14fbtest.c
+${SYSROOT_DIR}/usr/local/bin/d14fbtest: ${D14FBTEST_SRC} Libraries
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${D14FBTEST_SRC}
+
+d14fbtest: ${SYSROOT_DIR}/usr/local/bin/d14fbtest
+
+# D16: read a single /dev/fb pixel back to the serial console.  Used before
+# and after WindowServer draws to prove the compositor replaced the pixels
+# that d14drawtest left behind.  Plain LibSystem C like d14fbtest.
+D16FBPROBE_SRC = ${ROOT_SOURCE_DIR}/tools/tests/d16fbprobe.c
+${SYSROOT_DIR}/usr/local/bin/d16fbprobe: ${D16FBPROBE_SRC} Libraries
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${D16FBPROBE_SRC}
+
+d16fbprobe: ${SYSROOT_DIR}/usr/local/bin/d16fbprobe
+
+# Input: exercise the /dev/input/event0 queue (write hook + poll + read).
+EVDEVTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/evdevtest.c
+${SYSROOT_DIR}/usr/local/bin/evdevtest: ${EVDEVTEST_SRC} Libraries
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${EVDEVTEST_SRC}
+
+evdevtest: ${SYSROOT_DIR}/usr/local/bin/evdevtest
+
+# D14: CoreGraphics/Onyx2D draws into /dev/fb.  -F sysroot so the real
+# Foundation binary resolves (the SDK's Foundation.tbd is Apple's stub).
+D14DRAWTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/d14drawtest.m
+${SYSROOT_DIR}/usr/local/bin/d14drawtest: ${D14DRAWTEST_SRC} Frameworks
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -c -fobjc-exceptions -fobjc-arc -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET}.o ${D14DRAWTEST_SRC}
+	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+	  --ld-path=${TOOLS}/ld64 -F${SYSROOT_DIR}/System/Library/Frameworks \
+	  -o ${.TARGET} ${.TARGET}.o \
+	  -framework Foundation -framework CoreGraphics -framework Onyx2D -framework CoreFoundation
+	rm -f ${.TARGET}.o
+
+d14drawtest: ${SYSROOT_DIR}/usr/local/bin/d14drawtest
+
+# D16: AppKit loads in the guest (no window server needed for NSColor).
+D16APPKIT_SRC = ${ROOT_SOURCE_DIR}/tools/tests/d16appkit.m
+${SYSROOT_DIR}/usr/local/bin/d16appkit: ${D16APPKIT_SRC} Frameworks
+	mkdir -p ${SYSROOT_DIR}/usr/local/bin
+	${TOOLS}/clang -c -fobjc-exceptions -fobjc-arc -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  --sysroot=${RAVYN_SDKROOT} -I${ROOT_SOURCE_DIR}/Frameworks -o ${.TARGET}.o ${D16APPKIT_SRC}
+	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+	  --ld-path=${TOOLS}/ld64 -F${SYSROOT_DIR}/System/Library/Frameworks \
+	  -o ${.TARGET} ${.TARGET}.o \
+	  -framework Foundation -framework AppKit -framework CoreFoundation
+	rm -f ${.TARGET}.o
+
+d16appkit: ${SYSROOT_DIR}/usr/local/bin/d16appkit
+
+# D16: WindowServer (compositor) as a plain executable in /usr/local/bin until
+# the .app bundle rules (rvn.app.mk) are ported.  Helper libraries come from
+# CoreServices/WindowServer/{libinput,libevdev,mtdev} and Libraries/MiscLibs.
+WS_SRC = ${ROOT_SOURCE_DIR}/CoreServices/WindowServer
+WS_OBJ = ${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/CoreServices/WindowServer
+WS_MISC = ${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Libraries/MiscLibs
+WS_FILES = main WindowServer WSInput WSDisplay BSDFramebuffer WSAppRecord WSWindowRecord
+WS_CFLAGS = -fobjc-arc -fobjc-exceptions -g -D__WSRPC -D__ravynos__ -pthread \
+	-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+	-I${WS_SRC} -I${WS_SRC}/libinput/src -I${WS_SRC}/libinput/include \
+	-I${ROOT_SOURCE_DIR}/Frameworks -I${WS_SRC}/libxkbcommon/include \
+	-I${ROOT_SOURCE_DIR}/CoreServices -I${ROOT_SOURCE_DIR}/Frameworks/Foundation/Headers \
+	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Frameworks/AppKit/hdr \
+	-Wno-nullability-completeness
+${SYSROOT_DIR}/usr/local/bin/WindowServer: Frameworks
+	mkdir -p ${WS_OBJ}/ws.obj ${SYSROOT_DIR}/usr/local/bin
+.for f in ${WS_FILES}
+	${TOOLS}/clang -c ${WS_CFLAGS} -o ${WS_OBJ}/ws.obj/${f}.o ${WS_SRC}/${f}.m
+.endfor
+	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+	  --ld-path=${TOOLS}/ld64 -pthread -F${SYSROOT_DIR}/System/Library/Frameworks \
+	  -o ${.TARGET} ${WS_FILES:S|^|${WS_OBJ}/ws.obj/|:S|$|.o|} \
+	  ${WS_OBJ}/libinput/libinput.a ${WS_OBJ}/libinput/libquirks.a \
+	  ${WS_OBJ}/libinput/libinput-util.a ${WS_OBJ}/libinput/libfilter.a \
+	  ${WS_OBJ}/libevdev/libevdev.a ${WS_OBJ}/mtdev/libmtdev.a \
+	  ${WS_MISC}/libepoll.a ${WS_MISC}/libudev.a ${WS_MISC}/libxkbcommon-stub.a \
+	  -framework AppKit -framework Foundation -framework CoreGraphics \
+	  -framework Onyx2D -framework CoreFoundation -lobjc -lSystem -lm
+
+windowserver: ${SYSROOT_DIR}/usr/local/bin/WindowServer
+
+# D16: assemble WindowServer.app from the already-built binary.  Deliberately
+# does NOT depend on the binary target (that would drag in Frameworks);
+# run `bmake windowserver` first.  Resources are flat in Contents/Resources
+# (what -[NSBundle pathForResource:ofType:] looks at), quirks included.
+WS_APP = ${SYSROOT_DIR}/System/Library/CoreServices/WindowServer.app
+.PHONY: windowserver-app
+windowserver-app:
+	test -f ${SYSROOT_DIR}/usr/local/bin/WindowServer
+	mkdir -p ${WS_APP}/Contents/MacOS ${WS_APP}/Contents/Resources
+	cp -f ${SYSROOT_DIR}/usr/local/bin/WindowServer ${WS_APP}/Contents/MacOS/WindowServer
+	cp -f ${WS_SRC}/Info.plist ${WS_APP}/Contents/Info.plist
+	cp -f ${WS_SRC}/Icon.png ${WS_SRC}/Cursors/*.png ${WS_SRC}/Decorations/*.png \
+	  ${WS_APP}/Contents/Resources/
+	cp -f ${WS_SRC}/libinput/quirks/* ${WS_APP}/Contents/Resources/
+	mkdir -p ${SYSROOT_DIR}/System/Library/LaunchDaemons
+	cp -f ${ROOT_SOURCE_DIR}/tools/tests/org.ravyn.d16ws-app.plist \
+	  ${SYSROOT_DIR}/System/Library/LaunchDaemons/org.ravyn.d16ws-app.plist
+
+.include "./BSD/share/mk/bsd.subdir.mk"

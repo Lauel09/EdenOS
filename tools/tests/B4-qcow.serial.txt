@@ -1,0 +1,4 @@
+# B4 qcow2/snapshot gate: multi-user login on /dev/console.  The marker uses
+# arithmetic so --stop-on cannot match the echoed command line.
+root
+echo B4QCOW-OK-$((6*7))

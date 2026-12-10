@@ -1,0 +1,9 @@
+# D0 extended parity boot: accented strcoll + login-shell locale with LANG.
+root
+sleep 3
+echo D0BEG-$((6*7))
+d0collate
+echo D0RC-$((6*7)):$?
+env -u LC_ALL LANG=en_US.UTF-8 locale
+echo D0LOC-$((6*7)):$?
+echo D0END-$((6*7))

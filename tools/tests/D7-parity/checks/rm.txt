@@ -1,0 +1,5 @@
+force	rm -f nofile; echo rc=$?
+noargs	rm
+recursive	mkdir -p rd/x; rm -r rd; echo rc=$?
+badopt	rm -Z txt
+dir	rm sub

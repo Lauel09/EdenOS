@@ -1,0 +1,11 @@
+# Y4 item 1: CommonCrypto-backed digest + sort tools.  Digests are identical
+# to the host for fixed inputs (Apple: shell_cmds/md5, Digest::SHA shasum,
+# text_cmds/sort; all use CommonCrypto on macOS).
+md5-file|md5 /tmp/w3-t.txt
+md5-q|md5 -q /tmp/w3-t.txt
+md5-s|md5 -s abc
+shasum1|shasum /tmp/w3-t.txt
+shasum256|shasum -a 256 /tmp/w3-t.txt
+shasum512|shasum -a 512 -b /tmp/w3-t.txt
+sort|sort /tmp/w3-sortme.txt
+sort-r|sort -r /tmp/w3-sortme.txt

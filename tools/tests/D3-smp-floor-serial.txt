@@ -1,0 +1,5 @@
+# D3 SMP regression floor: -smp 1 must still report one CPU.
+root
+echo D3-SMP-FLOOR-BEGIN
+sysctl hw.ncpu hw.activecpu
+echo "D3-SMP-FLOOR-STOP-$((6*7))"

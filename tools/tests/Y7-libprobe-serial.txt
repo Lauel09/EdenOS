@@ -1,0 +1,2 @@
+/usr/local/bin/Y7libprobe
+echo "Y7LIB-$((6*7))-DONE"

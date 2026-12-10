@@ -1,0 +1,5 @@
+echo CHECK-SHELL-OK
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/bin/sleep 2
+echo CHECK-EXITING
+exit

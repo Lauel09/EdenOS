@@ -1,0 +1,34 @@
+# Editor settings for Eden-original code.
+# Vendored imports (Apple APSL trees, FreeBSD BSD/, the LLVM tree) keep
+# their upstream formatting; do not run formatters over them.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{c,h,cpp,cc,cxx,m,mm}]
+indent_style = space
+indent_size = 4
+
+[Makefile]
+indent_style = tab
+
+[*.mk]
+indent_style = tab
+
+[*.sh]
+indent_style = space
+indent_size = 4
+
+[*.py]
+indent_style = space
+indent_size = 4
+
+[*.{json,jsonl,yaml,yml}]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false

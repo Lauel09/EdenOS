@@ -1,0 +1,7 @@
+# B4 phase baseline -- seconds from QEMU-START (phase.table "d-qemu" column).
+# Recorded on the sprint-7 merged tree by tools/tests/B4-qcow-gate.sh from the
+# phase.table of a raw multi-user boot (out/B4-qcow-gate, log dir cleaned).
+# Rows map to bootlog milestones: BSD root: -> KERNEL-ROOT, login: -> LOGIN-PROMPT.
+# B4-phase-gate.sh fails if either regresses by more than 20%.
+KERNEL-ROOT 24
+LOGIN-PROMPT 29

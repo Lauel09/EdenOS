@@ -1,0 +1,5 @@
+file	md5 txt
+quiet	md5 -q txt
+string	md5 -s abc
+reverse	md5 -r txt
+missing	md5 nosuchfile

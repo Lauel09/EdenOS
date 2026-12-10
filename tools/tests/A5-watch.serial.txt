@@ -1,0 +1,10 @@
+# A5 item-3 probe: a WatchPaths job fires when its watched path is touched.
+root
+sleep 5
+echo A5BEG-$((6*7))
+rm -f /private/tmp/a5-watch-result
+echo A5-BEFORE=$(cat /private/tmp/a5-watch-result 2>/dev/null)
+/usr/bin/touch /private/etc/hosts
+sleep 8
+echo A5-AFTER=$(cat /private/tmp/a5-watch-result 2>/dev/null)
+echo A5END-$((6*7))

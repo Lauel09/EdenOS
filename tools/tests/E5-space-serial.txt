@@ -1,0 +1,2 @@
+echo E5SPACESHELL
+echo E5SPACEDONE-$((6*7))

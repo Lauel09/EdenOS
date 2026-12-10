@@ -1,0 +1,6 @@
+# B5 dispatch-ABI probe, typed into the root login shell (zsh).
+root
+sleep 3
+echo B5DSPBEG-$((6*7))
+b5dispatch
+echo B5DSPEND-$((6*7))

@@ -1,0 +1,10 @@
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/y6sysctl
+/usr/local/bin/y6libproc
+/usr/local/bin/y6limits
+/usr/local/bin/y6time
+/usr/local/bin/z6sysctl2
+/usr/local/bin/z6fifo
+/usr/local/bin/z6kqueue
+/usr/local/bin/z6signal
+echo Z6-PROBE-DONE=$((6*7))

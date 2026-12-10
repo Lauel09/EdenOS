@@ -1,0 +1,63 @@
+/* NSRegularExpression.h -- ravynOS Foundation (Apple-compatible API).
+ *
+ * The pattern syntax and option values match Apple's NSRegularExpression;
+ * the implementation uses ICU regular expressions (Apple documents ICU as
+ * its pattern syntax).
+ */
+
+#import <Foundation/NSObject.h>
+#import <Foundation/NSString.h>
+#import <Foundation/NSError.h>
+
+typedef NSUInteger NSRegularExpressionOptions;
+enum {
+    NSRegularExpressionCaseInsensitive             = 1 << 0,
+    NSRegularExpressionAllowCommentsAndWhitespace  = 1 << 1,
+    NSRegularExpressionIgnoreMetacharacters        = 1 << 2,
+    NSRegularExpressionDotMatchesLineSeparators    = 1 << 3,
+    NSRegularExpressionAnchorsMatchLines           = 1 << 4,
+    NSRegularExpressionUseUnixLineSeparators       = 1 << 5,
+    NSRegularExpressionUseUnicodeWordBoundaries    = 1 << 6
+};
+
+typedef NSUInteger NSMatchingOptions;
+enum {
+    NSMatchingReportProgress         = 1 << 0,
+    NSMatchingReportCompletion       = 1 << 1,
+    NSMatchingAnchored               = 1 << 2,
+    NSMatchingWithTransparentBounds  = 1 << 3,
+    NSMatchingWithoutAnchoringBounds = 1 << 4
+};
+
+@class NSArray;
+@class NSTextCheckingResult;
+
+@interface NSRegularExpression : NSObject
+{
+    NSString *_pattern;
+    NSUInteger _options;
+    void *_internal;
+}
+
++ (NSRegularExpression *)regularExpressionWithPattern:(NSString *)pattern
+    options:(NSRegularExpressionOptions)options error:(NSError **)error;
+- (id)initWithPattern:(NSString *)pattern options:(NSRegularExpressionOptions)options
+    error:(NSError **)error;
+
+- (NSString *)pattern;
+- (NSUInteger)options;
+- (NSUInteger)numberOfCaptureGroups;
+
++ (NSString *)escapedPatternForString:(NSString *)string;
+
+- (NSArray *)matchesInString:(NSString *)string options:(NSMatchingOptions)options
+    range:(NSRange)range;
+- (NSUInteger)numberOfMatchesInString:(NSString *)string
+    options:(NSMatchingOptions)options range:(NSRange)range;
+- (NSTextCheckingResult *)firstMatchInString:(NSString *)string
+    options:(NSMatchingOptions)options range:(NSRange)range;
+- (NSRange)rangeOfFirstMatchInString:(NSString *)string
+    options:(NSMatchingOptions)options range:(NSRange)range;
+- (NSString *)stringByReplacingMatchesInString:(NSString *)string
+    options:(NSMatchingOptions)options range:(NSRange)range withTemplate:(NSString *)templ;
+@end

@@ -1,0 +1,357 @@
+/*
+ * SkyLight.framework -- SLS boundary for ravynOS.
+ *
+ * Signatures corrected per the clean-room spec: Clean-room implementation
+ * from Docs/specs/skylight-abi-audit.md (interoperability, Indian Copyright
+ * Act s52(1)(ab)); no Apple code.
+ *
+ * Clean room: this file declares only symbol names and ABI types observed
+ * from the host SDK (.tbd export lists, dyld_info -exports symbol names,
+ * public headers and Apple documentation).  No Apple binary was disassembled.
+ *
+ * Ground truth:
+ *   Apple: SDK MacOSX26.0 SkyLight.tbd (SLS names), CoreGraphics.tbd (CGS names)
+ *   host probe: tools/tests/w4-cgs-probe.c -- return codes
+ */
+#ifndef _SKYLIGHT_H_
+#define _SKYLIGHT_H_
+
+#include <sys/types.h>
+#include <stdbool.h>
+#include <CoreGraphics/CGGeometry.h>
+#include <CoreFoundation/CFBase.h>
+
+/* ABI types -- CGError is int32_t (plain int on this target), matching
+ * Apple's CGError.h.  Avoid <stdint.h> directly: the ravyn SDK's stdint.h
+ * assumes sys/_types headers were pulled in by sys/types.h first. */
+typedef int SLSError;
+typedef int CGSConnectionID;
+typedef unsigned int CGSWindowID;
+typedef unsigned int CGDirectDisplayID;  /* SDK CGDirectDisplay.h */
+typedef unsigned long long CGSSpaceID;   /* spec 2: space IDs are 64-bit */
+
+typedef int CGSWindowOrderingMode;
+typedef int CGSSpaceIDInt;          /* 32-bit integer rect coordinate (spec 6.2) */
+typedef struct { int x, y, width, height; } SLSIntRect; /* 16-byte packed rect */
+typedef struct CGSConfigData CGSConfigData;            /* opaque display config */
+enum {
+    kCGSOrderAbove = 0,
+    kCGSOrderBelow = -1,
+    kCGSOrderOut   = 2,
+};
+
+enum {
+    kSLSErrorSuccess        = 0,
+    kSLSErrorFailure        = 1000,
+    kSLSErrorIllegalArgument= 1001,
+    kSLSErrorInvalidConnection = 1002,
+    kSLSErrorNotImplemented = 1006,
+};
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Connection core (SkyLight exports the SLS spellings; CoreGraphics provides
+ * the CGS aliases via Frameworks/CoreGraphics/CGSSymbols.c). */
+CGSConnectionID SLSMainConnectionID(void);
+CGSConnectionID SLSDefaultConnectionForThread(void);
+/* spec 2: the first argument is an int that callers pass as 0. */
+int SLSNewConnection(int zero, CGSConnectionID *outConnection);
+/* spec 2: functions, not data (SkyLight exports __SLSDefaultConnection; CoreGraphics
+ * exports __CGSDefaultConnection). */
+CGSConnectionID _SLSDefaultConnection(void);
+int SLSReleaseConnection(CGSConnectionID cid);
+
+/* Window core (implemented over the existing rpc.h wire format) */
+/* spec 1: targetCID filters by owning connection: 0 = all connections,
+ * a connection id = only its windows (-1 matches none). */
+int SLSGetOnScreenWindowList(CGSConnectionID cid, CGSConnectionID targetCID,
+                             int maxCount, CGSWindowID *list, int *outCount);
+int SLSGetWindowLevel(CGSConnectionID cid, CGSWindowID wid, int *level);
+int SLSSetWindowLevel(CGSConnectionID cid, CGSWindowID wid, int level);
+int SLSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, void *bounds);
+int SLSMoveWindow(CGSConnectionID cid, CGSWindowID wid, const CGPoint *origin);
+int SLSOrderWindow(CGSConnectionID cid, CGSWindowID wid,
+                   CGSWindowOrderingMode place, CGSWindowID otherWid);
+int SLSGetWindowOwner(CGSConnectionID cid, CGSWindowID wid,
+                      CGSConnectionID *owner);
+int SLSGetWindowAlpha(CGSConnectionID cid, CGSWindowID wid, float *alpha);
+int SLSGetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, bool *outIsOpaque);
+int SLSGetWindowDepth(CGSConnectionID cid, CGSWindowID wid, int *depth);
+int SLSDefaultKeyboardID(void);
+
+/* X2: next CGS/SLS surface.  Signatures and return values come from host
+ * probes (X2-sig-probe.c / X2-host-explore.c) and Apple's public headers;
+ * names come from SkyLight.tbd / CoreGraphics.tbd.  No binary was disassembled.
+ */
+/* Apple: CoreGraphics.tbd CGSSetWindowTitle; host probe Y2-title-explore2.m:
+ * the third argument is a CFStringRef (const void * here), wid 0 -> 1000. */
+int SLSSetWindowTitle(CGSConnectionID cid, CGSWindowID wid, const void *title);
+/* Apple: CGSGetWindowTags / CGSSetWindowTags / CGSClearWindowTags. */
+int SLSGetWindowTags(CGSConnectionID cid, CGSWindowID wid,
+                     unsigned long long *tags, unsigned int mask);
+int SLSSetWindowTags(CGSConnectionID cid, CGSWindowID wid,
+                     const unsigned long long *tags, unsigned int mask);
+int SLSClearWindowTags(CGSConnectionID cid, CGSWindowID wid,
+                       const unsigned long long *tags, unsigned int mask);
+/* Apple: CGSSetWindowShadowAndRimParameters. */
+int SLSSetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
+        CGFloat stdDev, CGFloat density, int offsetX, int offsetY, int flags);
+/* Apple: CGSCopyWindowProperty / CGSSetWindowProperty. */
+int SLSCopyWindowProperty(CGSConnectionID cid, CGSWindowID wid,
+                          const void *key, void **value);
+int SLSSetWindowProperty(CGSConnectionID cid, CGSWindowID wid,
+                         const void *key, const void *value);
+int SLSGetScreenRectForWindow(CGSConnectionID cid, CGSWindowID wid, void *rect);
+/* Apple: CGSSetWindowAlpha / CGSSetWindowOpacity (host: 0 for wid 0). */
+int SLSSetWindowAlpha(CGSConnectionID cid, CGSWindowID wid, float alpha);
+int SLSSetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, bool isOpaque);
+/* Apple: sharing/resolution/autofill. */
+int SLSGetWindowSharingState(CGSConnectionID cid, CGSWindowID wid, int *state);
+int SLSSetWindowSharingState(CGSConnectionID cid, CGSWindowID wid, int state);
+int SLSGetWindowResolution(CGSConnectionID cid, CGSWindowID wid, double *outResolution);
+int SLSSetWindowResolution(CGSConnectionID cid, CGSWindowID wid, double resolution);
+int SLSSetWindowAutofill(CGSConnectionID cid, CGSWindowID wid, int autofill);
+/* Apple: window queries (host probe values in X2-sig-probe.c). */
+int SLSGetWindowMouseLocation(CGSConnectionID cid, CGSWindowID wid, void *point);
+/* spec 2: the sub-level is the return value. */
+int SLSGetWindowSubLevel(CGSConnectionID cid, CGSWindowID wid);
+int SLSSetWindowSubLevel(CGSConnectionID cid, CGSWindowID wid, int level);
+/* spec 2: at least (bounds, 4-byte out); the 4th value is not identified. */
+int SLSGetWindowGeometry(CGSConnectionID cid, CGSWindowID wid, CGRect *outBounds,
+                         int *out2);
+int SLSGetWindowFlushSeed(CGSConnectionID cid, CGSWindowID wid,
+                          unsigned int *seed);
+/* spec 6.1: CGSize returned by value in two FP registers. */
+CGSize SLSGetWindowSize(CGSConnectionID cid);
+int SLSGetWindowEventMask(CGSConnectionID cid, CGSWindowID wid, int *mask);
+int SLSReleaseWindow(CGSConnectionID cid, CGSWindowID wid);
+int SLSGetWindowList(CGSConnectionID cid, CGSConnectionID targetCID, int maxCount,
+                     CGSWindowID *list, int *outCount);
+int SLSGetOnScreenWindowCount(CGSConnectionID cid, CGSConnectionID targetCID,
+                              int *outCount);
+int SLSGetWindowType(CGSConnectionID cid, CGSWindowID wid, int *type);
+/* spec 6.1: two doubles in arg 2, one double in arg 3, a bool in arg 4. */
+int SLSGetZoomParameters(CGSConnectionID cid, double outXY[2], double *outScale,
+                         bool *outFlag);
+/* Apple: display list family (public CGGet*DisplayList shapes). */
+int SLSGetDisplayList(unsigned int maxDisplays, void *list, unsigned int *count);
+int SLSGetActiveDisplayList(unsigned int maxDisplays, void *list,
+                            unsigned int *count);
+int SLSGetOnlineDisplayList(unsigned int maxDisplays, void *list,
+                            unsigned int *count);
+int SLSGetDisplaysWithOpenGLDisplayMask(unsigned int mask,
+        unsigned int maxDisplays, void *list, unsigned int *count);
+int SLSKitVersion(void);
+bool SLSConnectionHasValidPort(unsigned int connectionID);  /* spec 6.2 */
+
+/* Y2: regions.  Apple exports the CGS* spellings from CoreGraphics
+ * (SDK CoreGraphics.tbd; host probe Y2-region-explore*).  It exports no SLS*
+ * region aliases, so the SLS* names here are ravyn-internal implementations
+ * that CoreGraphics' CGSSymbols.c forwards the CGS* names to.  No closed
+ * binary was inspected: signatures and results were observed by calling the
+ * host frameworks. */
+typedef const void *CGSRegionRef;
+typedef void *CGSRegionEnumeratorRef;
+
+int SLSNewRegionWithRect(const CGRect *rect, CGSRegionRef *outRegion);
+int SLSNewEmptyRegion(CGSRegionRef *outRegion);
+int SLSReleaseRegion(CGSRegionRef region);
+int SLSRegionRetain(CGSRegionRef region);
+int SLSRegionIsEmpty(CGSRegionRef region);
+int SLSRegionIsRectangular(CGSRegionRef region);
+int SLSGetRegionRectCount(CGSRegionRef region);
+int SLSGetRegionBounds(CGSRegionRef region, CGRect *bounds);
+int SLSPointInRegion(CGSRegionRef region, const CGPoint *point);
+int SLSRectInRegion(CGSRegionRef region, const CGRect *rect);
+int SLSRegionIntersectsRect(CGSRegionRef region, CGRect rect);
+int SLSRegionIntersectsRegion(CGSRegionRef a, CGSRegionRef b);
+int SLSRegionsEqual(CGSRegionRef a, CGSRegionRef b);
+int SLSUnionRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion);
+int SLSIntersectRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion);
+int SLSDiffRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion);
+int SLSXorRegion(CGSRegionRef a, CGSRegionRef b, CGSRegionRef *outRegion);
+CGSRegionEnumeratorRef SLSRegionEnumerator(CGSRegionRef region);
+CGRect *SLSNextRect(CGSRegionEnumeratorRef enumerator);
+int SLSReleaseRegionEnumerator(CGSRegionEnumeratorRef enumerator);
+
+/* Y2: spaces with Apple's one-space observability.  Host probes
+ * Y2-spaces-explore{,2,3}.c: ActiveSpace is 1 even for an invalid connection;
+ * CopySpaces is an empty CFArray; CurrentSpace is 1 only for a known display;
+ * CopyManagedDisplaySpaces is a one-element CFArray of a display dictionary
+ * with keys "Current Space"/"Spaces"/"Display Identifier", whose space dicts
+ * have keys id64/uuid/type/ManagedSpaceID.  Symbol names: CoreGraphics.tbd
+ * and SkyLight exports (names only -- no binary was disassembled). */
+unsigned long long SLSGetActiveSpace(CGSConnectionID cid);
+unsigned long long SLSManagedDisplayGetCurrentSpace(CGSConnectionID cid, const void *display);
+void *SLSCopyManagedDisplaySpaces(CGSConnectionID cid);
+
+/* Y2 item 4: SLS display getters (SkyLight.tbd names), ravyn framebuffer
+ * 1280x800; see Y2-display-explore.c for host-observed shapes. */
+CGRect SLDisplayBounds(unsigned int display);
+size_t SLDisplayPixelsWide(unsigned int display);
+size_t SLDisplayPixelsHigh(unsigned int display);
+/* spec 6.2: predicates return bool; numeric ids return int. */
+bool SLDisplayIsMain(unsigned int display);
+bool SLDisplayIsActive(unsigned int display);
+bool SLDisplayIsOnline(unsigned int display);
+bool SLDisplayIsAsleep(unsigned int display);
+bool SLDisplayIsBuiltin(unsigned int display);
+bool SLDisplayIsCaptured(unsigned int display);
+double SLDisplayRotation(unsigned int display);
+int SLDisplayUnitNumber(unsigned int display);
+int SLDisplayVendorNumber(unsigned int display);
+int SLDisplayModelNumber(unsigned int display);
+int SLDisplaySerialNumber(unsigned int display);
+int SLDisplayBitsPerPixel(unsigned int display);
+int SLDisplayBitsPerSample(unsigned int display);
+int SLDisplaySamplesPerPixel(unsigned int display);
+size_t SLDisplayBytesPerRow(unsigned int display);
+unsigned int SLMainDisplayID(void);
+unsigned int SLDisplayIDToOpenGLDisplayMask(unsigned int display);
+CGSize SLDisplayScreenSize(unsigned int display);
+
+#ifdef __cplusplus
+}
+#endif
+#endif /* _SKYLIGHT_H_ */
+
+/* Z2 item 4: next SkyLight exports by real use.  Names: Apple SDK MacOSX26
+ * SkyLight.tbd (export names only).  Types follow Apple's public CGS /
+ * CGDirectDisplay shapes; values describe the ravyn framebuffer. */
+/* spec 6.2: integer rects -- 64-bit args pack two int32 coordinates;
+ * intersection writes a 16-byte int32 rect; union returns one by value. */
+bool SLSBoundsEqualToBounds(unsigned long long a0, unsigned long long a1,
+                            unsigned long long b0, unsigned long long b1);
+bool SLSBoundsIntersection(const int (*a)[4], const int (*b)[4], int (*out)[4]);
+SLSIntRect SLSBoundsUnion(unsigned long long a0, unsigned long long a1,
+                          unsigned long long b0, unsigned long long b1);
+int SLSAreEventsCaptured(CGSConnectionID cid, bool *outCaptured);
+int SLSAreEventsCapturedReturningMask(CGSConnectionID cid, bool *outCaptured,
+                                      unsigned int *outMask);
+/* spec 2: argument counts only (R); argument 1's type and both return types
+ * are not established.  Args 2 and 3 / 1 and 2 are event records. */
+int SLSCanCoalesceEvents(CGSConnectionID cid, const void *event1, const void *event2);
+int SLSCoalesceEvents(void *event1, void *event2);
+int SLSClearEvent(void *event);
+int SLSClearEventOfLength(void *event, size_t length);
+int SLSAssociateMouseAndMouseCursorPosition(CGSConnectionID cid, int associated);
+int SLSGetCoalesceEventsMask(CGSConnectionID cid, unsigned int *outMask);
+int SLSGetBackgroundEventMask(CGSConnectionID cid, int *outMask);
+double SLSGetEventTapTimeout(void);   /* spec 6.1: value returned, no out-param */
+int SLSShowCursor(CGSConnectionID cid);
+int SLSHideCursor(CGSConnectionID cid);
+/* spec 2: x and y are single-precision; the leading cid and CGError return
+ * follow the public headers. */
+int SLSWarpCursorPosition(CGSConnectionID cid, float x, float y);
+int SLSGetCurrentCursorLocation(CGSConnectionID cid, CGPoint *outPoint);
+int SLSGetCurrentMouseButtonState(int ignored, unsigned int *outState);
+int SLSConnectionGetPID(CGSConnectionID cid, int *pid);
+int SLSConnectionGetPIDAndVersion(CGSConnectionID cid, int *pid, int *version);
+int SLSConnectionSetSpinning(CGSConnectionID cid, int spinning);
+void SLSConnectionBarrier(void);  /* spec 6.2: no arguments */
+/* spec 6.1: five arguments; three 32-bit words through args 3-5. */
+int SLSConnectionGetHeldWindowRights(CGSConnectionID cid, int unused,
+                                     int *outA, int *outB, int *outC);
+int SLSGetWindowCount(CGSConnectionID cid, CGSConnectionID targetCID, int *outCount);
+void SLSGetWindowAutofill(CGSConnectionID cid, CGSWindowID wid, bool *outAutofill);
+int SLSGetWindowEventReceiver(CGSConnectionID cid, CGSWindowID wid, void *receiver);
+int SLSGetWindowPresenter(CGSConnectionID cid, CGSWindowID wid, void *presenter);
+/* spec 6.1: no out-parameter and no CGError return (the integer return
+ * register holds an internal status). */
+void SLSGetWindowFrameBounds(CGSConnectionID cid, CGSWindowID wid);
+int SLSGetWindowAccelerationCapability(CGSConnectionID cid, CGSWindowID wid, int *capability);
+/* spec 6.3: nine arguments -- connection ids, capacity, list, two unknown
+ * ints, two uint64 out-pointers, tag size. */
+int SLSGetWindowListWithTags(CGSConnectionID cid, CGSConnectionID targetCID,
+                             int maxCount, CGSWindowID *list, int workspace,
+                             int options, unsigned long long *outTags,
+                             unsigned long long *outTags2, int tagSize);
+/* spec 6.1: no arguments; the value 1006 is returned directly. */
+int SLSGetWindowResizeState(void);
+/* spec 6.1: returns a pointer (NULL for an ordinary window); no out-param. */
+void *SLSGetWindowLayerContext(CGSConnectionID cid, CGSWindowID wid);
+int SLSGetWindowBackingStorePixelDimensionsHint(CGSConnectionID cid, CGSWindowID wid, CGSize *size);
+int SLSGetWindowBackingStoreOverrideResolution(CGSConnectionID cid, CGSWindowID wid, int *resolution);
+/* spec 6.1: five 32-bit out-pointers in integer registers; field order
+ * matches the public header. */
+int SLSGetWindowShadowAndRimParameters(CGSConnectionID cid, CGSWindowID wid,
+        int *stdDev, int *density, int *offsetX, int *offsetY, int *flags);
+/* spec 6.2: third argument is a region pointer, fourth a by-value CGRect. */
+int SLSFlushWindow(CGSConnectionID cid, CGSWindowID wid, CGSRegionRef region,
+                   CGRect flushRect);
+int SLSDisableUpdate(CGSConnectionID cid);
+/* spec 2: five arguments; arguments 3-5 are not identified. */
+void *SLSCopyWindowGroup(CGSConnectionID cid, CGSWindowID wid, long arg3,
+                         long arg4, long arg5);
+void *SLSCopySpaces(CGSConnectionID cid, unsigned int mask);
+void *SLSCopyManagedDisplays(CGSConnectionID cid);
+/* spec 2: return the display UUID string. */
+void *SLSCopyBestManagedDisplayForPoint(CGSConnectionID cid, CGPoint point);
+void *SLSCopyBestManagedDisplayForRect(CGSConnectionID cid, CGRect rect);
+void *SLSCopyManagedDisplayForSpace(CGSConnectionID cid, unsigned long long space);
+void *SLSCopyManagedDisplayForWindow(CGSConnectionID cid, CGSWindowID wid);
+/* spec 2: CGError (did, CFUUIDRef *out); *out is cleared first. */
+int SLSCopyDisplayUUID(unsigned int display, void **outUUID);
+int SLSGetDisplayBounds(unsigned int display, CGRect *outRect);
+/* spec 6.1: float value in s0, display id second, no out-pointer. */
+int SLSGetDisplayBrightness(float value, CGDirectDisplayID did);
+int SLSGetDisplayDepth(unsigned int display, int *depth);
+int SLSGetDisplayRowBytes(unsigned int display, int *outRowBytes);
+int SLSGetDisplayOpenGLDisplayMask(unsigned int display);
+/* spec 2 says 8 bytes (a double); a host probe shows a 16-byte write of two
+ * doubles (16384.0, 16384.0), i.e. a CGSize. */
+int SLSGetDisplayMaxOpenGLSurfaceSize(unsigned int display, CGSize *outSize);
+int SLSGetDisplayMenubarHeight(unsigned int display, unsigned int *outHeight);
+int SLSGetDebugOptions(int *outOptions);
+int SLSGetDenyWindowServerConnections(void);
+int SLSGetAppearanceThemeSwitchesAutomatically(void);
+int SLSGetActiveMenuBarDrawingStyle(CGSConnectionID cid, int *outStyle);
+/* spec 2: the host writes one byte. */
+int SLSGetMenuBarAutohideEnabled(CGSConnectionID cid, bool *outEnabled);
+int SLSGetGlobalHotKeyOperatingMode(CGSConnectionID cid, int *outMode);
+int SLSGetLoginName(char *outName);  /* spec 6.1: writes NUL at outName[0] */
+
+/* --- skylight-missing-1.md: functions imported by Apple frameworks but
+ * absent from ravyn.  Clean-room implementation from
+ * Docs/specs/skylight-missing-1.md (interoperability, Indian Copyright Act
+ * s52(1)(ab)); no Apple code.  Signatures follow the spec's settled argument
+ * counts / register classes; field names are not claimed where no probe
+ * succeeded. --- */
+int SLSGetAppearanceThemeLegacy(void);
+/* settled: a 16-byte struct (its two 64-bit words) + three 64-bit values +
+ * an int display id + a uint64 out[4] pointer.  Field names are not claimed. */
+void SLSGetDisplayAppleThemeLegacyRect(unsigned long long rect0,
+        unsigned long long rect1, unsigned long long a3, unsigned long long a4,
+        unsigned long long a5, int displayID, unsigned long long *out);
+bool SLSGetMenuBarUsesRTLLayoutOnDisplayLegacy(const void *displayUUID);
+int SLSGetMenuBarVisibilityOverrideOnDisplay(const void *displayUUID,
+                                             unsigned int *out);
+int SLSGetSpaceNeedsSafeAperture(unsigned long long spaceID,
+                                 unsigned long long *out);
+bool SLSGetSystemUIHasRTLDirectionLegacy(void);
+int SLSGetUnifiedKeyMapping(unsigned long long *out);
+CGSize SLSStatusBarGetRequiredSpace(void);
+/* spec rows 9-14: data symbols, not functions. */
+extern CFStringRef kSLMenuBarIsRevealedKey;
+extern CFStringRef kSLMenuBarRevealDurationKey;
+extern CFStringRef kSLSMenuBarHasHiddenUserspaceBarKey;
+extern CFStringRef kSLSMenuBarIncreasedContrast;
+extern CFStringRef kSLSMenuBarRTLKey;          /* value: "menuBarRTL" */
+extern CFStringRef kSLSMenuBarReduceTransparency;
+
+int SLAcquireDisplayFadeReservation(float fade, unsigned int *outToken);
+void SLAssociateMouseAndMouseCursorPosition(int associated);
+int SLBeginDisplayConfiguration(void **outConfig);
+int SLCancelDisplayConfiguration(void *config);
+void SLCaptureAllDisplays(void);
+int SLCaptureAllDisplaysWithOptions(unsigned long long options);
+int SLCompleteDisplayConfiguration(void);
+long SLConfigureDisplayFadeEffect(int a1, int a2, int a3, int a4, int a5,
+                                  CGSConfigData *config);
+void SLConfigureDisplayMirrorOfDisplay(CGSConfigData *config, int displayID,
+                                       int mirrorOfDisplayID);
+void SLConfigureDisplayMode(CGSConfigData *config, unsigned long long mode,
+                            int displayID);
+void SLConfigureDisplayOrigin(CGSConfigData *config, int displayID, int x, int y);

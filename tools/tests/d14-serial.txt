@@ -1,0 +1,7 @@
+echo D14-SHELL-OK
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/d14fbtest; echo D14FB-EXIT=$?
+/bin/launchctl load /System/Library/LaunchDaemons/com.ravynos.WindowServer.json
+/bin/sleep 8
+/bin/cat /var/log/WindowServer.log
+echo D14-END
