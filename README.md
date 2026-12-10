@@ -1,5 +1,7 @@
 # EdenOS
 
+> The perfection never belonged to the Apple that caused the fall- it belonged to the garden. Welcome back to the heaven
+
 EdenOS is a standalone operating system — XNU kernel, Darwin layout,
 aiming at macOS binary compatibility — continued from the ravynOS
 `fork/darwin-dev` tree (imported at `b78040a57`, plus EdenOS's own
