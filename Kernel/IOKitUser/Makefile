@@ -138,7 +138,11 @@ CFLAGS += \
 	-I${ROOT_SOURCE_DIR}/Frameworks \
 	-I${ROOT_SOURCE_DIR}/Frameworks/Foundation/Headers
 
-ACFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}
+# macbuild: assembler flags must carry -DPRIVATE like CFLAGS (${DEFS}) do.
+# mach/machine/syscall_sw.h (and the i386 header it includes) expose the
+# kernel_trap macro only under PRIVATE; without it IOTrap.s reaches the
+# assembler with kernel_trap unexpanded ("expected ')'").
+ACFLAGS = -DPRIVATE --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}
 
 CXXFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-fcolor-diagnostics ${DEFS} ${CFLAGS.${.TARGET:T}} \
