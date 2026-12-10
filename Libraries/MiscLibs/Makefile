@@ -21,7 +21,8 @@ CFLAGS = --sysroot=${RAVYN_SDKROOT} -I${.CURDIR} \
 	 -I${.CURDIR}/../openbsm/compat -D"__packed=__attribute__((packed))" \
 	 -Wno-nullability-completeness
 
-all: ${.OBJDIR}/libnv.a ${.OBJDIR}/libsbuf.a ${.OBJDIR}/libudev.a ${.OBJDIR}/libepoll.a ${.OBJDIR}/libxkbcommon-stub.a
+all: ${.OBJDIR}/libnv.a ${.OBJDIR}/libsbuf.a ${.OBJDIR}/libudev.a ${.OBJDIR}/libepoll.a ${.OBJDIR}/libxkbcommon-stub.a \
+	${RAVYN_SDKROOT}/usr/include/libudev.h
 
 ${.OBJDIR}/libnv.a: ${NV_OBJS}
 	${AR} rcs ${.TARGET} ${NV_OBJS}
@@ -43,9 +44,8 @@ ${.OBJDIR}/libxkbcommon-stub.a: ${XKBCOMMON_STUB_OBJS}
 	${AR} rcs ${.TARGET} ${XKBCOMMON_STUB_OBJS}
 	cp -f ${.TARGET} ${RAVYN_SDKROOT}/usr/lib/
 
-.for header in libudev.h
+${RAVYN_SDKROOT}/usr/include/libudev.h: ${.CURDIR}/libudev.h
 	mkdir -p ${RAVYN_SDKROOT}/usr/include
-	cp -f ${header} ${RAVYN_SDKROOT}/usr/include/
-.endfor
+	cp -f ${.CURDIR}/libudev.h ${.TARGET}
 
 .include <bsd.lib.mk>
