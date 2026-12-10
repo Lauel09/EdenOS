@@ -57,7 +57,7 @@ jobServer.h jobServer.c job.h: ${.CURDIR}/job.defs helper.h
 	mig ${MIG_FLAGS} -sheader jobServer.h ${.CURDIR}/job.defs
 job_reply.h job_replyUser.c job_replyServer.c job_replyServer.h: ${.CURDIR}/job_reply.defs
 	mig ${MIG_FLAGS} -header job_reply.h -sheader job_replyServer.h ${.CURDIR}/job_reply.defs
-${.CURDIR}/job_forward.h job_forwardUser.c job_forwardServer.h: ${.CURDIR}/job_forward.defs
+job_forward.h job_forwardUser.c job_forwardServer.h: ${.CURDIR}/job_forward.defs
 	mig ${MIG_FLAGS} -header job_forward.h -sheader job_forwardServer.h ${.CURDIR}/job_forward.defs
 notify.h notifyServer.c notifyServer.h: ${.CURDIR}/notify.defs
 	mig ${MIG_FLAGS} -header notify.h -sheader notifyServer.h ${.CURDIR}/notify.defs
@@ -69,7 +69,12 @@ internal.h internalServer.h internalServer.c internalUser.c: ${.CURDIR}/internal
 
 
 SRCS= jobServer.c mach_excServer.c internalServer.c
-SRCS+= job_forwardUser.c  job_replyUser.c job_replyServer.c notifyServer.c
+SRCS+= job_forwardUser.c  job_replyUser.c notifyServer.c
+# job_replyServer.c is not built: the job_reply server routines have no
+# implementations or callers in launchd (the job_mig_*_reply functions are
+# client stubs called from core.c/log.c), and mig generates an
+# uncompilable stub for job_mig_send_signal_reply (bare kr) -- the host
+# mig produces the identical output, so this matches upstream behavior.
 SRCS+= internalUser.c
 SRCS+= launchd.c core.c kill2.c ktrace.c ipc.c log.c runtime.c
 # A5 (ravyn-original): PID 1 sets kern.hostname/osversion/osproductversion.
@@ -88,7 +93,7 @@ SRCS+= sysinit.c
 SRCS+= bsm_wrappers.c bsm_token.c bsm_errno.c
 SRCS+= bsm_audit.c bsm_domain.c bsm_socket_type.c
 # For <config/config.h> (OpenBSM's build selection) and <compat/...> fallbacks.
-CFLAGS+= -I${.CURDIR}/../../../Libraries/openbsm
+CFLAGS+= -I${.CURDIR}/../../../Libraries/openbsm/sys -I${.CURDIR}/../../../Libraries/openbsm
 
 
 MAN=	launchd.conf.5 launchd.plist.5 launchd.8
@@ -107,3 +112,9 @@ to-sysroot: ${PROG}
 	cp -f ${PROG} ${SYSROOT_DIR}/sbin/
 
 .include <bsd.prog.mk>
+
+# The mig-generated headers live in the objdir; core.c/runtime.c/log.c
+# include them, and a clean build has no .depend yet to order the
+# compiles after generation ("internal.h file not found" under -j).
+${OBJS} ${PIEOBJS}: helper.h job.h jobServer.h job_reply.h job_replyServer.h \
+	job_forward.h mach_excServer.h internal.h internalServer.h

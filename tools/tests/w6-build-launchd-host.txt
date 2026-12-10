@@ -1,0 +1,11 @@
+BSD stage exit: 2 (later-component failures do not fail this probe)
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/BSD/sbin/launchd/helper.h exists
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/BSD/sbin/launchd/job.h exists
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/BSD/sbin/launchd/internal.h exists
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/BSD/sbin/launchd/internalServer.h exists
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/BSD/sbin/launchd/mach_excServer.h exists
+PASS: /Users/solus/Documents/build/sysroot/sbin/launchd exists
+PASS: no generated-header-not-found errors in stage log
+PASS: no au_evname_map_t/RB_* errors in stage log
+PASS: launchd source tree clean
+w6-build-launchd: PASS
