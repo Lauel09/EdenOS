@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2003-2007 Apple Inc. All rights reserved.
+ * Copyright (c) 2000-2023 Apple Inc. All rights reserved.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_START@
  *
@@ -18,16 +18,25 @@
  * The Original Code and all software distributed under the License are
  * distributed on an 'AS IS' basis, WITHOUT WARRANTY OF ANY KIND, EITHER
  * EXPRESS OR IMPLIED, AND APPLE HEREBY DISCLAIMS ALL SUCH WARRANTIES,
- * INCLUDING WITHOUT LIMITATION, ANY WARRANTY OF MERCHANTABILITY,
+ * INCLUDING WITHOUT LIMITATION, ANY WARRANTIES OF MERCHANTABILITY,
  * FITNESS FOR A PARTICULAR PURPOSE, QUIET ENJOYMENT OR NON-INFRINGEMENT.
  * Please see the License for the specific language governing rights and
  * limitations under the License.
  *
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
-#ifndef _ARM__TYPES_H_
-#define _ARM__TYPES_H_
+/*
+ * Copyright 1995 NeXT Computer, Inc. All rights reserved.
+ */
+#ifndef _BSD_MACHINE__ENDIAN_H_
+#define _BSD_MACHINE__ENDIAN_H_
 
-typedef __uint32_t	__darwin_natural_t;
+#if defined (__i386__) || defined(__x86_64__)
+#include <i386/_endian.h>
+#elif defined (__arm__) || defined (__arm64__)
+#include <arm/_endian.h>
+#else
+#error architecture not supported
+#endif
 
-#endif /* _ARM__TYPES_H_ */
+#endif /* _BSD_MACHINE__ENDIAN_H_ */
