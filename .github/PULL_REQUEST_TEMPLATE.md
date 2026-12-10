@@ -1,0 +1,41 @@
+## What and why
+
+<!-- One logical change. What defect or gap does this close, in one or
+     two sentences? Link the issue/log line that nominated it. -->
+
+## Sources for every Apple fact
+
+<!-- Name the source for each ABI/layout/constant/behavior claim, per
+     AGENTS.md "Sources of truth". Delete rows that do not apply. -->
+
+- SDK: `<header>`
+- Apple: `<project>-<version>/<file>`
+- host probe: `tools/tests/<probe>`
+- spec: `Docs/specs/<file>`
+- `INFO_NEEDED: <fact> (sources tried: ...)` — if any fact has no source,
+  state the gap here instead of guessing.
+
+## Tests
+
+<!-- Every fix/feature ships with a probe under tools/tests/ plus its
+     host output. Compare per check, never by totals. -->
+
+- Probe: `tools/tests/<probe>`
+- Host run: <!-- command + per-check results -->
+- Guest run (if applicable): <!-- command + per-check results -->
+- Full suite: `tools/tests/run-tests.sh` <!-- PASS / output -->
+
+## Build impact
+
+- Stage/arch affected: <!-- Developer|Kernel|Libraries|BSD|world, TARGET_ARCH -->
+- Host guard needed? <!-- macbuild: prefix + Darwin guard if macOS-only -->
+- Toolchain rebuild triggered? <!-- only if Developer/** changed -->
+
+## Checklist
+
+- [ ] Smallest correct change; no unrelated refactors or reformatting
+      of vendored (APSL/BSD/Apache) code
+- [ ] No build products, images, screenshots, or raw logs committed
+- [ ] License notices preserved (`LICENSES.md` map stays accurate)
+- [ ] If an AI tool wrote/reviewed part of this: noted above, and the
+      commit message ends with `Co-Authored-By: <model name>`
