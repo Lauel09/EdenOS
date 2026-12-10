@@ -71,3 +71,9 @@ mknodes: ${.CURDIR}/mknodes.c
 
 
 .include <bsd.prog.mk>
+
+# The mk* tools generate nodes.h/syntax.h/builtins.h/token.h in the
+# objdir; nearly every TU includes them, and a clean build has no
+# .depend yet to order the compiles. Depend on the generated headers
+# explicitly or -j races generation ("nodes.h file not found").
+${OBJS} ${PIEOBJS}: nodes.h syntax.h token.h builtins.h

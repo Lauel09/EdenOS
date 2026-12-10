@@ -1,0 +1,8 @@
+BSD stage exit: 2 (later-component failures do not fail this probe)
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/BSD/bin/sh/nodes.h exists
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/BSD/bin/sh/syntax.h exists
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/BSD/bin/sh/builtins.h exists
+PASS: /Users/solus/Documents/build/sysroot/bin/sh exists
+PASS: no generated-header-not-found errors in stage log
+PASS: bin/sh source tree clean
+w6-build-sh: PASS
