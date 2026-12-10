@@ -97,11 +97,20 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+      # upload-artifact@v4 does not match ../ paths outside the
+      # workspace (run 48488422959: bundle packaged fine, upload
+      # found no files), so stage the bundle inside it first.
+      - name: Stage bundle for upload
+        run: |
+          mkdir -p bundle-upload
+          cp ../build/dist/eden-toolchain-* bundle-upload/
+          ls -lh bundle-upload/
+
       - name: Upload bundle
         uses: actions/upload-artifact@v4
         with:
           name: toolchain-bundle-${{ matrix.label }}
-          path: ../build/dist/eden-toolchain-*
+          path: bundle-upload/eden-toolchain-*
           if-no-files-found: error
           retention-days: 7
 
