@@ -13,10 +13,15 @@
 #include <mach/mach_vm.h>
 #include <mach/host_priv.h>
 
-#define RB_UPSDELAY (RB_PAUSE << 1)
-#define RB_SAFEBOOT (RB_PAUSE << 2)
-#define RB_UNIPROC (RB_PAUSE << 3)
-#define RB_ALTBOOT (RB_PAUSE << 4)
+/* RB_UPSDELAY/RB_SAFEBOOT/RB_UNIPROC/RB_ALTBOOT come from <sys/reboot.h>;
+ * do not redefine them in terms of RB_PAUSE here.  RB_POWEROFF/RB_PAUSE
+ * are not in the xnu header; values as in the seed SDK sys/reboot.h. */
+#ifndef RB_POWEROFF
+#define RB_POWEROFF 0x4000
+#endif
+#ifndef RB_PAUSE
+#define RB_PAUSE 0x8000
+#endif
 
 typedef unsigned int xpc_service_type_t;
 
