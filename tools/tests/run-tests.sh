@@ -10,6 +10,7 @@
 #   4. loader build      build tools/bootloader and check the PE it emits,
 #                        when a PE toolchain (clang+lld-link, or zig) exists
 #   5. pipeline selftest structure-only mode (unless --no-pipeline)
+#   6b. toolchain bundle   package/fetch-toolchain round-trip on a fixture
 #
 # No QEMU, xorriso, mtools or root is needed.  Runs in a few seconds on any
 # host with a POSIX shell and Python 3.
@@ -546,6 +547,90 @@ else
         bad "SkyLight ABI gate"
     fi
 fi
+
+# --------------------------------------------------------------------------
+banner "6b. toolchain bundle"
+# tools/package-toolchain.sh + tools/fetch-toolchain.sh are the RosBE
+# half of the build: a built toolchain tree is packaged once and fetched
+# thereafter, so fresh machines skip the multi-hour LLVM compile.  The
+# contract pinned here is the one that makes that safe:
+#   * an incomplete tree (LLVM still building) is refused, not packed;
+#   * a tampered archive is refused (SHA256 sidecar);
+#   * an installed bundle is never silently overwritten;
+#   * installed files are touched newer than the checkout, with migcom
+#     older than the LLVM recipe targets, so bmake does not rerun the
+#     LLVM recipe against the bundle.
+TCB="$TMP/tcbundle"
+FIXTC="$TCB/build/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
+mkdir -p "$FIXTC/usr/bin" "$FIXTC/usr/libexec" "$FIXTC/usr/lib" "$TCB"
+for b in ld64 xcrun; do
+    printf '#!/bin/sh\necho fixture %s\n' "$b" > "$FIXTC/usr/bin/$b"
+    chmod +x "$FIXTC/usr/bin/$b"
+done
+printf '#!/bin/sh\nfor a in "$@"; do case $a in --version) echo "clang version 99.0.0 (toolchain bundle fixture)";; -print-targets) printf "  X86\\n  AArch64\\n";; esac; done\n' \
+    > "$FIXTC/usr/bin/clang"
+chmod +x "$FIXTC/usr/bin/clang"
+ln -s clang "$FIXTC/usr/bin/clang++"
+printf 'migcom-fixture\n' > "$FIXTC/usr/libexec/migcom"
+printf 'tapi-fixture\n' > "$FIXTC/usr/lib/libtapi.dylib"
+printf 'libLLVM-fixture\n' > "$FIXTC/usr/lib/libLLVM.a"
+printf '# fixture source Makefile (fetch must install newer than this)\nall:\n' \
+    > "$TCB/Makefile"
+
+expect_ok "package-toolchain bundles a complete tree" \
+    "$TOOLS/package-toolchain.sh" --build-dir "$TCB/build" \
+    --out-dir "$TCB/dist" -q
+TCB_ARCHIVE=$(ls "$TCB"/dist/ravynos-toolchain-*.tar.xz \
+                   "$TCB"/dist/ravynos-toolchain-*.tar.gz 2>/dev/null | head -1)
+if [ -n "$TCB_ARCHIVE" ] && [ -f "$TCB_ARCHIVE.sha256" ] && \
+   ls "$TCB"/dist/*.manifest.txt >/dev/null 2>&1; then
+    ok "bundle produces archive, checksum and manifest"
+else
+    bad "bundle did not produce archive+checksum+manifest in $TCB/dist"
+fi
+
+rm -f "$FIXTC/usr/lib/libtapi.dylib"
+expect_fail "package-toolchain refuses an incomplete tree" \
+    "$TOOLS/package-toolchain.sh" --build-dir "$TCB/build" \
+    --out-dir "$TCB/dist2" -q
+printf 'tapi-fixture\n' > "$FIXTC/usr/lib/libtapi.dylib"
+
+expect_ok "fetch-toolchain installs a local bundle" \
+    "$TOOLS/fetch-toolchain.sh" --file "$TCB_ARCHIVE" \
+    --build-dir "$TCB/fetchbuild" -q
+FETCHED_TC="$TCB/fetchbuild/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
+if "$FETCHED_TC/usr/bin/clang" --version 2>/dev/null | grep -q 'fixture'; then
+    ok "fetched clang runs and reports the fixture version"
+else
+    bad "fetched clang does not run"
+fi
+if "$PYTHON" - "$FETCHED_TC" "$TCB/Makefile" <<'PY'
+import os, sys
+tc, mk = sys.argv[1], os.path.getmtime(sys.argv[2])
+clang = os.path.getmtime(f"{tc}/usr/bin/clang")
+tapi = os.path.getmtime(f"{tc}/usr/lib/libtapi.dylib")
+migcom = os.path.getmtime(f"{tc}/usr/libexec/migcom")
+# make considers a target out of date only when a prerequisite is
+# strictly newer, so >= the source Makefile counts as up to date.
+assert clang >= mk and tapi >= mk, (clang, tapi, mk)
+# ...but migcom must not be newer than the LLVM recipe targets.
+assert migcom <= clang, (migcom, clang)
+PY
+then ok "fetched bundle is touched newer than the checkout (migcom before targets)"
+else bad "fetched bundle mtimes would make bmake rerun the LLVM recipe"
+fi
+
+expect_fail "fetch-toolchain refuses to overwrite an installed bundle" \
+    "$TOOLS/fetch-toolchain.sh" --file "$TCB_ARCHIVE" \
+    --build-dir "$TCB/fetchbuild" -q
+
+cp "$TCB_ARCHIVE" "$TCB/evil.tar.xz" 2>/dev/null || cp "$TCB_ARCHIVE" "$TCB/evil.tar.gz"
+EVIL=$(ls "$TCB"/evil.tar.* | head -1)
+printf 'X' >> "$EVIL"
+cp "$TCB_ARCHIVE.sha256" "$EVIL.sha256"
+expect_fail "fetch-toolchain refuses a tampered archive" \
+    "$TOOLS/fetch-toolchain.sh" --file "$EVIL" \
+    --build-dir "$TCB/evilbuild" -q
 
 # --------------------------------------------------------------------------
 printf '\n'

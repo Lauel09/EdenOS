@@ -24,6 +24,17 @@
 #   --no-preflight      skip the host checks (for CI images that lack a tool)
 #   -q                  quiet (no progress chatter; build output still shown)
 #
+# Environment:
+#   RAVYN_TOOLCHAIN_BASE_URL  bundle download base (fetch-toolchain.sh)
+#   NO_COLOR / QUIET          pipeline output controls (tools/lib/common.sh)
+#   TMPDIR                    keep it short; long paths break CMake steps
+#   SOURCE_DATE_EPOCH         reproducible pipeline timestamps
+#
+# Build knobs (full table in Docs/BUILDING.md): TARGET_ARCH comes from
+# --target-arch; ROOT_BINARY_DIR is fixed at ../build by this driver
+# (per-arch build dirs need bmake directly); MK_TOOLCHAIN=no engages
+# automatically when a toolchain bundle is present in the build tree.
+#
 # State is kept in <build dir>/.macbuild-state as "stage <epoch>" lines so an
 # interrupted run can resume with `--stage` and an operator can see how long
 # each stage took.
@@ -161,6 +172,10 @@ preflight() {
     if [ -d "$BUILD_DIR/Developer" ]; then
         size=$(du -sh "$BUILD_DIR/Developer" 2>/dev/null | cut -f1)
         note "cached toolchain" "$size in ${BUILD_DIR#"$ROOT"/}"
+        _tc=$BUILD_DIR/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
+        if [ -x "$_tc/usr/bin/clang" ] && [ -e "$_tc/usr/libexec/migcom" ]; then
+            note "toolchain bundle" "present (clang + migcom) -- LLVM will not be recompiled"
+        fi
     else
         note "cached toolchain" "none (LLVM will be built: expect hours)"
     fi

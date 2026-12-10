@@ -52,6 +52,63 @@ the QEMU boot tests use. To try the arm64 experiment:
 bmake TARGET_ARCH=arm64 world
 ```
 
+#### Prebuilt toolchain bundle (recommended)
+
+The first `Developer` build compiles the vendored LLVM fork — on Apple
+Silicon that is a multi-hour toll. Once a machine has paid it, the
+installed toolchain can be shipped as a versioned bundle (the same
+model LiberNT’s RosBE toolchain uses) and fetched by every other
+machine in minutes. The bundle is per host (`macos-arm64`,
+`linux-x86_64`, …) and per source revision — CI keys its toolchain
+cache on `Developer/**` for the same reason — but serves both target
+architectures, because the LLVM build includes the X86 and AArch64
+backends.
+
+Produce a bundle from a completed Developer build:
+
+```sh
+tools/package-toolchain.sh
+# writes ../build/dist/ravynos-toolchain-<rev>-<host>.tar.xz
+#        (+ .sha256 sidecar and .manifest.txt)
+```
+
+Consume one on a fresh machine:
+
+```sh
+tools/fetch-toolchain.sh     # download, SHA256-verify, install, touch
+bmake world                  # or tools/macbuild.sh
+```
+
+`fetch-toolchain.sh` installs into
+`../build/Developer/Platforms/ravynOS.platform/Developer/Toolchains/`
+and touches the installed files newer than the checkout (migcom before
+the LLVM recipe targets), so the existing `MK_TOOLCHAIN=no` path kicks
+in and bmake never reruns the LLVM recipe against the bundle. It
+refuses to overwrite an installed toolchain unless `--force` is given.
+
+Building from source remains fully supported and is proven nightly
+(an uncached `bmake world`); the bundle is a cache of that build, not
+a replacement for it. Bundles are published as release assets under
+the tag `toolchain-<rev>`; `--file` installs a locally packaged
+bundle without any download.
+
+#### Build knobs
+
+Every option that changes the build, in one place:
+
+| Knob | Values | Where |
+|---|---|---|
+| `TARGET_ARCH` | `x86_64` (default), `arm64` | `bmake TARGET_ARCH=…`, or `tools/macbuild.sh --target-arch` |
+| `ROOT_BINARY_DIR` | path | bmake variable; default `../build`. Per-arch side-by-side builds need one per arch — `macbuild.sh` hardcodes `../build` today, so use bmake directly for the second arch |
+| `MK_TOOLCHAIN` | `yes`/`no` | `no` consumes an existing toolchain (automatic when the in-tree toolchain or a fetched bundle exists) |
+| `TOOLCHAIN` | path | Toolchain bundle to consume; default derived in `BSD/share/mk/sys.mk` |
+| `--jobs N` | integer | `tools/macbuild.sh --jobs`; propagated to the LLVM build as `.MAKE.JOBS` |
+| `MACBUILD_STAGE` | `version\|Developer\|Kernel\|Libraries\|BSD\|world` | CI environment variable (`build.yml`) |
+| `RAVYN_TOOLCHAIN_BASE_URL` | URL | `tools/fetch-toolchain.sh` bundle download base |
+| `TMPDIR` | short path | Long TMPDIR breaks some CMake steps on macOS (see `Docs/macOS-Host.md`) |
+| `SOURCE_DATE_EPOCH` | epoch | Reproducible image timestamps in the pipeline (`tools/lib/common.sh`) |
+| `NO_COLOR`, `QUIET` | presence / `1` | Pipeline script output |
+
 ### Linux
 
 The Linux host path uses the same BSD make entry point:
