@@ -32,3 +32,8 @@ to-sysroot: ${PROG}
 
 .include <bsd.subdir.mk>
 .include <bsd.prog.mk>
+
+# The link job is ${PROG_FULL}, not ${PROG}: ordering only ${PROG}
+# lets -j link fsck_hfs.full before dfalib built libdfa.a
+# ("ld: library not found for -ldfa").
+${PROG_FULL}: all_subdir_BSD/sbin/fsck_hfs/dfalib

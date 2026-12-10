@@ -1,0 +1,7 @@
+BSD stage exit: 2 (later-component failures do not fail this probe)
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/BSD/sbin/fsck_hfs/dfalib/libdfa.a exists
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/BSD/sbin/fsck_hfs/fsck_hfs.full exists
+PASS: /Users/solus/Documents/build/sysroot/sbin/fsck_hfs exists
+PASS: no -ldfa not-found error in stage log
+PASS: dfalib source tree clean
+w6-build-fsck-hfs: PASS
