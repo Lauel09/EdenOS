@@ -8,7 +8,7 @@ BUILD=$ROOT/../build
 TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
 SYSROOT=$BUILD/sysroot
-SRCKEY=/Users/ariya/Documents/ravyn-os-test/ravynos
+SRCKEY=$ROOT
 HDR=$BUILD$SRCKEY/Frameworks/AppKit/hdr
 TMP=/private/var/folders/70/3sf2jl0x4rz019_1qqpgmfz00000gn/T/opencode
 mkdir -p "$TMP/D2"

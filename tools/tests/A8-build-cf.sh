@@ -36,9 +36,9 @@ export HOST_LD="$TOOLS/ld64"
 
 # The objdirs are keyed by the original source path (captured in the
 # private build clone), not by this worktree's path.
-CFOBJ="$ROOT/../build/Users/ariya/Documents/ravyn-os-test/ravynos/Frameworks/CoreFoundation"
+CFOBJ="$ROOT/../build$ROOT/Frameworks/CoreFoundation"
 SRC="$ROOT/Frameworks/CoreFoundation"
-CRT="$ROOT/../build/Users/ariya/Documents/ravyn-os-test/ravynos/Libraries/llvm_target/compiler-rt/lib/ravynos/libclang_rt.osx.a"
+CRT="$ROOT/../build$ROOT/Libraries/llvm_target/compiler-rt/lib/ravynos/libclang_rt.osx.a"
 VERSION=$(sed -n 's/^VERSION=//p' "$SRC/MakefileVersion")
 FW="$CFOBJ/CoreFoundation.framework/Versions/A/CoreFoundation"
 

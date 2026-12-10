@@ -6,7 +6,7 @@ BUILD=$ROOT/../build
 TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
 SYSROOT=$BUILD/sysroot
-SRCKEY=/Users/ariya/Documents/ravyn-os-test/ravynos
+SRCKEY=$ROOT
 WS=$BUILD$SRCKEY/CoreServices/WindowServer
 MISC=$BUILD$SRCKEY/Libraries/MiscLibs
 

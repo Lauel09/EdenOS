@@ -6,7 +6,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 # Z8: no bmake here, so carry world's strictness lever explicitly.
 . "$ROOT/tools/tests/Z8-worldflags.sh"
 BUILD=$ROOT/../build
-SRCKEY=/Users/ariya/Documents/ravyn-os-test/ravynos
+SRCKEY=$ROOT
 TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
 SYSROOT=$BUILD/sysroot

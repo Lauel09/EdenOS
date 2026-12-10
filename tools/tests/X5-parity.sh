@@ -6,7 +6,7 @@
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
-COORD=/Users/ariya/Documents/ravyn-os-test/coord
+COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 N=${1:-1}
 OUT=out/X5-parity-$N
 cd "$ROOT" || exit 2

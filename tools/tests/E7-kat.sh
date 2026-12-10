@@ -8,7 +8,7 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 GOLDEN=$HERE/E7-kat.host.txt
 OUT=${2:-out/E7-kat-$(basename "${1:-host}")}
-COORD=/Users/ariya/Documents/ravyn-os-test/coord
+COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 mode=${1:?host|guest}
 mkdir -p "$OUT"
 

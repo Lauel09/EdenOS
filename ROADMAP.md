@@ -16,38 +16,41 @@ need-driven reverse engineering (smallest subject first).
 - Apple's observable behavior is the spec (see policies in `Docs/DarwinBoot.md`).
 
 ## Phases
-| Phase | Goal | Status (2026-11-18) |
+| Phase | Goal | Status (2026-12-10) |
 |---|---|---|
-| 0 Fork + env | fork remote, Homebrew tools, rea/Ghidra | done except `gh auth login` for the fork remote |
-| 1 Build on macOS | `bmake world` exits 0 (`tools/macbuild.sh`; x86_64 cross-build, `TARGET_ARCH ?= x86_64`) | green: toolchain, XNU, Libraries, BSD, Frameworks through AppKit |
-| 2 Portable image pipeline | `tools/mkimage.sh` + `tools/bootcheck.sh` (xorriso/mtools or pure-python writers), no root | stub/UEFI verdicts done; `mkimage --format real --root DIR` builds a 2-partition MBR disk (FAT16 ESP 0x0B + Apple_HFS 0xAF) via `tools/image/disk.py`; `bootcheck --profile real` boots it with OVMF/-cpu Penryn/virtio-rng and a cleaned-log regex verdict. `mkimage` also emits a two-drive bundle (`.hfs.img` + `.esp.img`) that the profile prefers; **verdict PASS** with `BSD root:` / `hfs: mounted` (out/realboot-8-check). Login gate still pending |
-| 3 CI | GitHub Actions on mac + linux, nightly rebuild | pipeline/uefi/nightly workflows exist; `build.yml` toolchain build gated by `BUILD_ON_PUSH` |
-| 4 RE loop (rea) | gap → smallest probe → note → fix, evidence in `work/<topic>/` | on demand only |
-| 5 Fidelity | reliable userspace in QEMU then real HW; run real Mac software; arm64 branch; upstream the `macbuild:` fixes and portable pipeline | long term |
+| 0 Fork + env | fork remote, Homebrew tools, rea/Ghidra | done; origin EdenOS, fork/darwin-dev pushed (status.jsonl 12-10) |
+| 1 Build on macOS | `bmake world` exits 0 (`tools/macbuild.sh`; x86_64 cross-build, `TARGET_ARCH ?= x86_64`) | `bmake -j6 world` + run-tests ALL PASSED on host (host-only; PROGRESS/status.jsonl) |
+| 2 Portable image pipeline | `tools/mkimage.sh` + `tools/bootcheck.sh`, portable writers, no root | stub + L1-laptop PASS; real image stalls before `login:` after launchd (vm_swap_create_file failed); login gate open (status.jsonl 12-10) |
+| 3 CI | GitHub Actions on mac + linux, nightly rebuild | real-image structure on push (mac+linux); build/nightly manual (status.jsonl 12-10) |
+| 4 RE loop (rea) | gap → smallest probe → note → fix, evidence in `work/<topic>/` | on demand; SkyLight tier 2, CoreUI/nib/M10-1 specs; none open (status.jsonl 12-10) |
+| 5 Fidelity | reliable userspace in QEMU then real HW; real Mac apps; arm64; upstream `macbuild:` fixes | not started (status.jsonl 12-10) |
 
-Phase 1 conventions: one fix per commit prefixed `macbuild:`; hosts' quirks in
-`Docs/macOS-Host.md`. Pipeline tools: `tools/image/{iso9660,fat,hfs,verify,pe}.py`,
-`tools/tests/run-tests.sh` (30 unit tests).
+Phase 1: one `macbuild:` fix per commit; `Docs/macOS-Host.md`. Pipeline:
+`tools/image/{iso9660,fat,hfs,verify,pe}.py`, `tools/tests/run-tests.sh` (30 tests).
 
 ## Forward steps (next 5)
-These follow the four current priorities (WindowServer SIGBUS, real PS/2 input,
-`d16fbprobe`, portable real image). Each has a verifiable exit.
+From `PROGRESS.md` sprint-12 steps + open defects; exits are committed gates.
 
-1. **Compositor draw proof** — finish the WindowServer userland SIGBUS diagnosis
-   (one-shot breadcrumbs are staged), remove the breadcrumbs, and make
-   `tools/tests/wsdrawshot.sh` pass (`D16WS-DRAW-OK` + magenta pixel readback).
-   Exit: compositor pixels visible in the guest framebuffer.
-2. **Input gate** — `tools/tests/inputgate.sh` injects keys/motion through QMP
-   (`tools/qmp-input.py` -> q35 i8042) and checks the guest evdev queue with
-   `evdevtest`. Exit: `EVDEVTEST OK` with real PS/2 events injected.
-3. **Real-image login gate** — `tools/tests/reallogin.sh` runs
-   `bootcheck --profile real` with `--send`/`--serial-expect login:` and asserts
-   `ZSH-MU-VERIFIED` on the two-partition image. Exit: M2 + M1 on one artifact.
-4. **CI real-image job** — `.github/workflows/real-image.yml` is manual-only;
-   gate it on the disk unit tests and `--format real --print-plan` on mac+linux.
-   Exit: green structure job on both hosts.
-5. **Doc/hygiene sync** — keep `PROGRESS.md` ≤600 words, move old handoffs to
-   `Docs/PROGRESS-archive.md`, and cite the new tools in `Docs/Pipeline.md`.
+1. **Bare-metal stick / loader log** — read `\ravyn\loader.log` off the laptop USB
+   image, check each host line. Exit: `tools/tests/D3-blackbox-gate.sh` →
+   `D3-blackbox PASS`.
+2. **notifyd SMP + AP bring-up** — fix 4-AP notifyd crash loop, re-apply
+   `5d6c00eaff`, clear `D3-ncpu-gate` FAIL. Exit: `tools/tests/E1-smp-login.sh` →
+   `E1-smp-login PASS` (login at -smp 4, ncpu/activecpu=4, no crash).
+3. **Guest disk nodes** — `/dev/disk1` and `/dev/disk1s1` under `rd=md0`.
+   Exit: `tools/tests/E2-disknodes-gate.sh` → `E2-disknodes PASS`.
+4. **Kernel crypto clean room** — corecrypto steps 2-4, no vendoring (`actool`
+   needs Xcode). Exit: `tools/tests/X4-ccgate.sh` → `X4-ccgate: PASS`
+   (18 digests host==guest, symaudit clean).
+5. **Catalina-era KPI parity** — D2 gate paths now tree-relative; fix the `kextstat` hang.
+   Exits: `tools/tests/E3-kpi-gate.sh` → `E3-kpi-gate: PASS`,
+   `tools/tests/E3-kextstat-gate.sh` → `E3-kextstat: PASS`.
+
+### Done since 2026-11-18
+- `tools/tests/wsdrawshot.sh` — script present, PASS not recorded (status.jsonl; git log `e940b14711`).
+- `tools/tests/inputgate.sh` — script present, PASS not recorded (status.jsonl; git log `5a423bfe03`, wraps `w2-inputgate.sh`).
+- `tools/tests/reallogin.sh` — script present, PASS not recorded (status.jsonl; git log `23388aba8a`; login gate open 12-10).
+- `.github/workflows/real-image.yml` — script present on push, PASS not recorded (status.jsonl; git log `782d2a5222`).
 
 ## Milestones
 | # | Milestone | Exit |

@@ -17,7 +17,7 @@ TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.x
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
 
 # Seeded objdir is keyed by the MAIN tree source path.
-SEED=$(CDPATH= cd -- "$BUILD/Users/ariya/Documents/ravyn-os-test/ravynos/Libraries/Libsystem/libsystem_c" && pwd)
+SEED=$(CDPATH= cd -- "$BUILD$ROOT/Libraries/Libsystem/libsystem_c" && pwd)
 LIBBASE=$SEED/libBase
 ARCHIVE=$LIBBASE/libBase.a
 [ -f "$ARCHIVE" ] || { echo "B5-build: no seeded $ARCHIVE" >&2; exit 2; }

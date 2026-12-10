@@ -37,7 +37,7 @@ for src in "$@"; do
     OBJS="$OBJS $obj"
 done
 
-OBJ="$ROOT/../build/Users/ariya/Documents/ravyn-os-test/ravynos/Frameworks/Foundation"
+OBJ="$ROOT/../build$ROOT/Frameworks/Foundation"
 ABS_OBJS=""
 for src in "$@"; do
     obj=${src%.m}.o

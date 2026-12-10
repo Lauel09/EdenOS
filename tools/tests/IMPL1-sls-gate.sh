@@ -32,7 +32,7 @@ mkdir -p "$SYSROOT/usr/local/bin"
     -framework CoreGraphics -framework CoreFoundation -lobjc -lSystem >> "$HOST/build.log" 2>&1 || {
     echo "IMPL1-sls: guest probe build failed (see $HOST/build.log)"; exit 2; }
 
-MAIN=/Users/ariya/Documents/ravyn-os-test/ravynos
+MAIN=$ROOT
 mkdir -p tools/bootloader
 [ -f tools/bootloader/BOOTX64.EFI ] || cp -f "$MAIN/tools/bootloader/BOOTX64.EFI" tools/bootloader/BOOTX64.EFI
 

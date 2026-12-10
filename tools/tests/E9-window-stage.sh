@@ -13,7 +13,7 @@
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 HERE=$ROOT/tools/tests
-COORD=/Users/ariya/Documents/ravyn-os-test/coord
+COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 N=${1:-1}
 OUT=out/E9-window-stage-$N
 WORK=out/E9-window-work-$N

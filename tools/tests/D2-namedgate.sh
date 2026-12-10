@@ -19,7 +19,7 @@ sh "$ROOT/tools/tests/D2-build-carappkit.sh" > "$OUT-build.log" 2>&1 || {
 sh "$ROOT/tools/tests/D2-build-namedprobe.sh" >> "$OUT-build.log" 2>&1 || {
     tail -40 "$OUT-build.log" >&2; fail "guest probe build"; }
 [ -f "$ROOT/tools/bootloader/BOOTX64.EFI" ] || \
-    cp -f /Users/ariya/Documents/ravyn-os-test/ravynos/tools/bootloader/BOOTX64.EFI \
+    cp -f "$ROOT/tools/bootloader/BOOTX64.EFI" \
           "$ROOT/tools/bootloader/BOOTX64.EFI"
 
 cat > "$TMP/D2/named-serial.txt" <<'EOF'

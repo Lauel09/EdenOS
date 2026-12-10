@@ -9,7 +9,7 @@ OUT=${1:-out/E5-gpe-1}
 NAME=$(basename "$OUT")
 RT=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")
 COORD=$RT/coord
-MAIN=/Users/ariya/Documents/ravyn-os-test/ravynos
+MAIN=$ROOT
 
 # --checkpoint makes xnu-boot.sh open its human monitor socket; the helper
 # below uses it to inject an ACPI power button while the boot runs.  No

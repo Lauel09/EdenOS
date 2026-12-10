@@ -19,13 +19,20 @@ set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
-REF=${XNU_REF:-$RT/research/xnu-10.15.6}
+REF=${XNU_REF:-}
+if [ -z "$REF" ]; then
+  for c in "$ROOT/../research/xnu-10.15.6" "$RT/research/xnu-10.15.6" \
+           "$ROOT/../../research/xnu-10.15.6"; do
+    [ -d "$c/config" ] && { REF=$c; break; }
+  done
+  REF=${REF:-$ROOT/../research/xnu-10.15.6}
+fi
 ARCH=${D2_ARCH:-x86_64}
 # Work from the tree's own build clone: main checkout and any wt/<ID>/ravynos
 # both put it next to the source tree.  D2_BUILD overrides it.
 BUILD=${D2_BUILD:-$ROOT/../build}
 SYS="$BUILD/sysroot"
-KOBJ="$BUILD/Users/ariya/Documents/ravyn-os-test/ravynos/Kernel/xnu/RELEASE_X86_64"
+KOBJ="$BUILD$ROOT/Kernel/xnu/RELEASE_X86_64"
 KERN="$KOBJ/kernel"
 
 fail() { echo "D2-kpi-kexts: FAIL $*"; exit 1; }
@@ -41,7 +48,7 @@ for s in "$KOBJ"/*.symbolset; do
   [ -f "$s" ] && nm -gU "$s" 2>/dev/null | awk '{print $NF}'
 done | sort -u >> "$tmp/avail"
 # All built kext Mach-O files, installed or not (objdir copies included).
-find "$BUILD/Users/ariya/Documents/ravyn-os-test/ravynos/Kernel/Extensions" \
+find "$BUILD$ROOT/Kernel/Extensions" \
      "$SYS/System/Library/Extensions" -type f -path '*.kext/Contents/MacOS/*' 2>/dev/null |
 while IFS= read -r k; do nm -gU "$k" 2>/dev/null | awk '{print $NF}'; done |
 sort -u >> "$tmp/avail"

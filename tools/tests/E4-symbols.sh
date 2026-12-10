@@ -10,7 +10,7 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
 BUILD=${E4_BUILD:-$ROOT/../build}
 TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-KOBJ=$BUILD/Users/ariya/Documents/ravyn-os-test/ravynos/Kernel/xnu/RELEASE_X86_64
+KOBJ=$BUILD$ROOT/Kernel/xnu/RELEASE_X86_64
 KEXTBUILD=$RT/wt/E4/kexts-build
 CONF=$ROOT/tools/kexts/kexts.conf
 OUT=$ROOT/tools/tests/E4-symbols.host.txt
@@ -22,7 +22,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 { "$TC/nm" -gU "$KOBJ/kernel" 2>/dev/null | awk '{print $NF}'
   for s in "$KOBJ"/*.symbolset; do [ -f "$s" ] && "$TC/nm" -gU "$s" 2>/dev/null | awk '{print $NF}'; done
-  find "$BUILD/Users/ariya/Documents/ravyn-os-test/ravynos/Kernel/Extensions" \
+  find "$BUILD$ROOT/Kernel/Extensions" \
        "$BUILD/sysroot/System/Library/Extensions" -type f -path '*.kext/Contents/MacOS/*' 2>/dev/null |
   while IFS= read -r k; do "$TC/nm" -gU "$k" 2>/dev/null | awk '{print $NF}'; done
 } | sort -u > "$tmp/avail"

@@ -5,7 +5,7 @@
 # header under $OBJ/hdr would otherwise shadow our new NSColor.h/messages.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-SRCKEY=/Users/ariya/Documents/ravyn-os-test/ravynos
+SRCKEY=$ROOT
 OBJ=$ROOT/../build$SRCKEY/Frameworks/AppKit
 HDR=$OBJ/hdr/AppKit
 

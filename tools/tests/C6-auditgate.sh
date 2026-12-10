@@ -16,8 +16,8 @@ for v in TOOLS RAVYN_SDKROOT; do
 done
 unset SUBDIR
 
-CFOBJ="$ROOT/../build/Users/ariya/Documents/ravyn-os-test/ravynos/Frameworks/CoreFoundation"
-FWOBJ="$ROOT/../build/Users/ariya/Documents/ravyn-os-test/ravynos/Frameworks/Foundation"
+CFOBJ="$ROOT/../build$ROOT/Frameworks/CoreFoundation"
+FWOBJ="$ROOT/../build$ROOT/Frameworks/Foundation"
 CF="$CFOBJ/CoreFoundation.framework/Versions/A/CoreFoundation"
 FW="$FWOBJ/Foundation.framework/Versions/C/Foundation"
 SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk

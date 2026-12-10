@@ -659,7 +659,11 @@ fi
 if [ "$BOOTLOG" = 1 ]; then
     PY=$(find_python) || PY=
     if [ -n "$PY" ]; then
-        "$PY" "$SCRIPT_DIR/bootlog.py" --quiet --goal shell "$OUTDIR" >"$OUTDIR/bootlog.txt" 2>&1 ||
+        stopped_flag=
+        if [ "$pass" = 1 ]; then
+            stopped_flag=--expectations-met
+        fi
+        "$PY" "$SCRIPT_DIR/bootlog.py" --quiet --goal shell $stopped_flag "$OUTDIR" >"$OUTDIR/bootlog.txt" 2>&1 ||
             warn "bootlog: $(tail -1 "$OUTDIR/bootlog.txt" 2>/dev/null)"
         bootlog_verdict=$(tail -1 "$OUTDIR/bootlog.txt" 2>/dev/null)
         log "bootcheck: $bootlog_verdict"

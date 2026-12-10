@@ -28,7 +28,7 @@ export CXX="$TOOLS/clang++"
 export LD="$TOOLS/ld64"
 export HOST_LD="$TOOLS/ld64"
 
-CFOBJ="$ROOT/../build/Users/ariya/Documents/ravyn-os-test/ravynos/Frameworks/CoreFoundation"
+CFOBJ="$ROOT/../build$ROOT/Frameworks/CoreFoundation"
 
 echo "C6-CF: compiling CFBridging.o"
 cd "$ROOT/Frameworks/CoreFoundation"

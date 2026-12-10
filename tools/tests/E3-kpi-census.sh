@@ -30,9 +30,16 @@ export LC_ALL=C
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
-REF=${XNU_REF:-$RT/research/xnu-10.15.6}
+REF=${XNU_REF:-}
+if [ -z "$REF" ]; then
+  for c in "$ROOT/../research/xnu-10.15.6" "$RT/research/xnu-10.15.6" \
+           "$ROOT/../../research/xnu-10.15.6"; do
+    [ -d "$c/config" ] && { REF=$c; break; }
+  done
+  REF=${REF:-$ROOT/../research/xnu-10.15.6}
+fi
 BUILD=${E3_BUILD:-$ROOT/../build}
-KOBJ="$BUILD/Users/ariya/Documents/ravyn-os-test/ravynos/Kernel/xnu/RELEASE_X86_64"
+KOBJ="$BUILD$ROOT/Kernel/xnu/RELEASE_X86_64"
 KERN=${E3_KERNEL:-$KOBJ/kernel}
 ARCH=${E3_ARCH:-x86_64}
 EXPECT=${E3_EXPECT:-$ROOT/tools/tests/E3-kpi-census.host.txt}

@@ -31,7 +31,7 @@ cd "$ROOT/Frameworks/Foundation"
 env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" -j3 \
     NSPropertyList/NSPropertyList.o NSPropertyList/NSPropertyListReader.o
 
-OBJ="$ROOT/../build/Users/ariya/Documents/ravyn-os-test/ravynos/Frameworks/Foundation"
+OBJ="$ROOT/../build$ROOT/Frameworks/Foundation"
 # bmake in this subdir context writes .o files next to the sources (MAKEOBJDIR
 # is not inherited), so copy the freshly compiled objects into the real objdir
 # before archiving -- the objdir copies are stale and would be silently reused.

@@ -88,8 +88,10 @@ static void outn(const char *key, id val) {
 static const char *normpath(const char *s) {
     static char buf[4096];
     char *w = buf;
+    const char *home = getenv("HOME");
+    size_t homelen = home ? strlen(home) : 0;
     while (*s && w < buf + sizeof(buf) - 32) {
-        if (!strncmp(s, "/Users/ariya", 12)) { memcpy(w,"$HOME",5); w+=5; s+=12; }
+        if (homelen > 1 && !strncmp(s, home, homelen) && (s[homelen] == '/' || s[homelen] == '\0')) { memcpy(w,"$HOME",5); w+=5; s+=homelen; }
         else if (!strncmp(s, "/var/root", 9)) { memcpy(w,"$HOME",5); w+=5; s+=9; }
         else if (!strncmp(s, "/private/var/folders", 20)) { memcpy(w,"$TMP",4); w+=4; s+=20; }
         else if (!strncmp(s, "/private/tmp", 12)) { memcpy(w,"/tmp",4); w+=4; s+=12; }

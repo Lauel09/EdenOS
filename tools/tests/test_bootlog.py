@@ -87,6 +87,19 @@ class Verdicts(unittest.TestCase):
         self.assertIn("BOOT FAILED: stalled after launchd", last)
         self.assertIn("login", last)
 
+    def test_expectations_met_is_stopped_not_stalled(self):
+        rc, out, _ = run_cli(UP_TO_LAUNCHD, "--expectations-met")
+        self.assertEqual(rc, 1)  # exit status is unchanged by the new mode
+        last = out.splitlines()[-1]
+        self.assertIn("BOOT STOPPED: expectations met", last)
+        self.assertIn("last milestone reached: launchd", last)
+        self.assertNotIn("BOOT FAILED", last)
+
+    def test_expectations_met_does_not_override_a_reached_goal(self):
+        rc, out, _ = run_cli(UP_TO_LAUNCHD + ["login: "], "--expectations-met")
+        self.assertEqual(rc, 0)
+        self.assertTrue(out.splitlines()[-1].startswith("BOOT OK"), out)
+
     def test_empty_log_is_failed(self):
         rc, out, _ = run_cli(["", ""])
         self.assertEqual(rc, 1)

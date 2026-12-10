@@ -34,7 +34,7 @@ sh "$ROOT/tools/tests/D2-build-colorprobe.sh" >> "$OUT-build.log" 2>&1 || {
     tail -40 "$OUT-build.log" >&2; fail "guest probe build"; }
 
 [ -f "$ROOT/tools/bootloader/BOOTX64.EFI" ] || \
-    cp -f /Users/ariya/Documents/ravyn-os-test/ravynos/tools/bootloader/BOOTX64.EFI \
+    cp -f "$ROOT/tools/bootloader/BOOTX64.EFI" \
           "$ROOT/tools/bootloader/BOOTX64.EFI"
 
 sh "$ROOT/tools/tests/C1-runboot.sh" "$NAME" \

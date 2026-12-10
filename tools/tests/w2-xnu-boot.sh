@@ -80,7 +80,7 @@ KERNEL="$BUILD_DIR/sysroot/System/Library/Kernels/kernel"
 EXT_SRC="$BUILD_DIR/sysroot/System/Library/Extensions"
 # Objdirs in a cloned build are keyed by the ORIGINAL source path, not this
 # worktree's path (COMMON §1).  Point the hfs_encodings.kext lookup there.
-SRCKEY=/Users/ariya/Documents/ravyn-os-test/ravynos
+SRCKEY=$ROOT
 HFS_ENC_SRC="$BUILD_DIR$SRCKEY/Kernel/Extensions/hfs/hfs_encodings/hfs_encodings.kext"
 ROOT_DIR_OPT=""
 USE_ROOT=1

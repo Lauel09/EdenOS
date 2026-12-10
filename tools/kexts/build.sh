@@ -11,7 +11,7 @@ SRC=$RT/wt/E4/kexts-src
 OUT=$RT/wt/E4/kexts-build
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
 TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-XNUOBJ=$BUILD/Users/ariya/Documents/ravyn-os-test/ravynos/Kernel/xnu
+XNUOBJ=$BUILD$ROOT/Kernel/xnu
 # The worktree's build clone is an APFS clone of the main build, so objdirs are
 # keyed by the main tree path (xnu-boot.sh uses the same fallback).
 if [ ! -d "$XNUOBJ/EXPORT_HDRS" ]; then

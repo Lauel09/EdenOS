@@ -9,7 +9,7 @@ BUILD=$ROOT/../build
 TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
 SYS=$BUILD/sysroot
-COORD=/Users/ariya/Documents/ravyn-os-test/coord
+COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 OUT=${1:-out/Z7-crypto}
 cd "$ROOT" || exit 2
 mkdir -p "$OUT"
