@@ -10,6 +10,13 @@ ${.OBJDIR}/Makefile: ${.CURDIR}/configure
         --with-sysroot=${RAVYN_SDKROOT}
 
 build: ${.OBJDIR}/Makefile
+	# Fresh-checkout timestamps can make the pregenerated autotools files
+	# look older than their inputs, and gmake would then require
+	# aclocal/autoconf/automake (not host tools here). Touch them in
+	# dependency order so the shipped generated files are used as-is.
+	touch ${.CURDIR}/aclocal.m4
+	touch ${.CURDIR}/configure ${.CURDIR}/config.h.in
+	find ${.CURDIR} -name Makefile.in -exec touch {} +
 	MAKEFLAGS="" ${GMAKE} -C ${.OBJDIR}
 	mkdir -p ${.OBJDIR:H}/stage
 	cp -f ${.OBJDIR}/src/liblzma/.libs/liblzma.5.dylib ${.OBJDIR:H}/stage/

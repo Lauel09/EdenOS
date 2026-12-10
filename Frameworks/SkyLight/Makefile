@@ -19,6 +19,7 @@ LDFLAGS = -framework CoreFoundation -lSystem
 fmwk-install-hook:
 .for dir in ${RAVYN_SDKROOT}/System/Library/PrivateFrameworks/ ${SYSROOT_DIR}/System/Library/PrivateFrameworks/
 	mkdir -p ${dir}
+	rm -rf ${dir}${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
 .endfor
 
