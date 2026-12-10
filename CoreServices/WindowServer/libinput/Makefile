@@ -214,4 +214,8 @@ LDFLAGS+=	-mmacos-version-min=${MACOS_VERSION_MIN}
 
 .include <bsd.lib.mk>
 
-${OBJS}: libinput-util.a libquirks.a libfilter.a
+# The shared lib links SOBJS (.pico objects), not OBJS: edge the helpers
+# on both, or -j links libinput.so.1.full before they are built.
+${OBJS} ${SOBJS}: libinput-util.a libquirks.a libfilter.a
+tools/libinput-quirks tools/libinput-record: libquirks.a libinput-util.a
+tools/ptraccel-debug: libinput-util.a libfilter.a

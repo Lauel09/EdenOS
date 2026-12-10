@@ -1,0 +1,8 @@
+Libraries stage exit: 0 (later-component failures do not fail this probe)
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/CoreServices/WindowServer/libinput/libinput-util.a exists
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/CoreServices/WindowServer/libinput/libquirks.a exists
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/CoreServices/WindowServer/libinput/libfilter.a exists
+PASS: /Users/solus/Documents/build/Users/solus/Documents/ravyn-os/CoreServices/WindowServer/libinput/libinput.so.1.full exists
+PASS: no -linput-util not-found error in stage log
+PASS: libinput source tree clean
+w6-build-libinput: PASS
