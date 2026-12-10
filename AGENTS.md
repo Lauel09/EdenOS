@@ -15,6 +15,33 @@ under QEMU (x86_64, q35, UEFI). Unmodified Mac binaries must run.
 The host Mac is the reference: what macOS does is correct, and ravynOS is
 measured against it.
 
+## Orientation (read this first)
+
+This checkout is the `fork/darwin-dev` fork of `ravynsoft/ravynos`. The
+fork's program (authoritative detail in `README.md`): Phase 1, building
+on macOS — active, driven by `tools/macbuild.sh` with `macbuild:` fixes;
+Phase 2, the portable root-free image pipeline (`tools/mkimage.sh`,
+`tools/bootcheck.sh`) — working; Phase 3, CI (`.github/workflows/`) —
+manual dispatch; Phase 4, need-driven reverse engineering — on demand,
+facts-only specs in `Docs/specs/`; Phase 5, parity demos — not started.
+Machine-readable state: `Docs/status.jsonl` (format: `Docs/Status.md`).
+
+Code zones — editing rules differ sharply by zone; check `_PROVENANCE`
+files and `git log` before assuming a file is ours:
+
+| Zone | Trees | Rule |
+|---|---|---|
+| Apple imports, APSL-2.0 | `Kernel/xnu`, `Kernel/Extensions`, Libsystem/dyld/libdispatch under `Libraries/`, cctools/mig/ld64 under `Developer/` | Never bend or reformat; smallest guarded host fix only, license headers intact (`LICENSES.md`) |
+| Vendored third-party | `Developer/Default.xctoolchain/llvm` (Apache-2.0 WITH LLVM-exception), `contrib/`, `Libraries/{ICU,zlib,libxml2,...}` | Do not patch casually; ravyn build glue lives in the per-component `Makefile` beside the import |
+| FreeBSD imports, BSD-2-Clause | `BSD/` | Minimal delta from upstream; host guards so Linux stays green |
+| Ravyn-original | `tools/`, `ISO/`, `Kernel/ravynkern/`, `SysApps/`, `Applications/`, glue in `Frameworks/` | The rules below apply in full; when ravyn code conflicts with an Apple-faithful part, fix it here |
+
+Reading order: `README.md` → `LICENSES.md` → `Docs/BUILDING.md` →
+`Docs/macOS-Host.md` → `Docs/Pipeline.md` → `Docs/SourceMap.md` →
+`tools/tests/INDEX.md` (probe map; regenerate with
+`python3 tools/tests/gen-index.py`). Build from this main checkout
+only — never `bmake world` in a worktree (see Build and boot rules).
+
 ## Principles
 
 - **Match Apple exactly**: ABI, struct layouts, symbol and install names,
@@ -35,6 +62,14 @@ measured against it.
 - Whoever submits a change, a person or an agent, is responsible for all of it
   and must be able to justify every line from a source below.
 - When a request can be read more than one way, state the reading you use.
+- **No comment dumps.** Comments in code are concise and explain *why*,
+  never *what* the next line does. Never use comments as a place for
+  long-winded chain-of-thought, investigation narratives or reasoning
+  that belongs in a commit message, a spec or probe output; do that work
+  privately and commit only what the code needs. Short file headers
+  (purpose, usage, license) are fine. If an explanation needs more than
+  a few lines, restructure the code or move the explanation to the
+  commit message or a spec.
 
 ## Sources of truth
 
