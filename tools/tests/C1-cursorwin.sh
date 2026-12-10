@@ -23,7 +23,7 @@ cp -f "$ROOT/../build/sysroot/usr/local/bin/WindowServer" \
 sh "$ROOT/tools/tests/A1-build-demo.sh" > "$OUT/demo-build.log" 2>&1 || \
     fail "A1-Demo build failed (see $OUT/demo-build.log)"
 
-MAIN=/Users/ariya/Documents/ravyn-os-test/ravynos
+MAIN=$ROOT
 mkdir -p "$ROOT/tools/bootloader"
 [ -f "$ROOT/tools/bootloader/BOOTX64.EFI" ] || \
     cp -f "$MAIN/tools/bootloader/BOOTX64.EFI" "$ROOT/tools/bootloader/BOOTX64.EFI"

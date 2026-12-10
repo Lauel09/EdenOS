@@ -45,8 +45,8 @@ cp -f "$ROOT/Libraries/objc4/runtime/NSObject.h" \
       "$RAVYN_SDKROOT/usr/include/objc/NSObject.h"
 
 # Seed the component objdir with the previously built objects if empty.
-OBJDIR="$ROOT/../build/Users/ariya/Documents/ravyn-os-test/ravynos/Libraries/objc4"
-MAINOBJ="$ROOT/../../build/Users/ariya/Documents/ravyn-os-test/ravynos/Libraries/objc4"
+OBJDIR="$ROOT/../build$ROOT/Libraries/objc4"
+MAINOBJ="$ROOT/../../build$ROOT/Libraries/objc4"
 if [ ! -f "$OBJDIR/runtime/NSObject.o" ] && [ -f "$MAINOBJ/runtime/NSObject.o" ]; then
     mkdir -p "$OBJDIR/runtime"
     cp -f "$MAINOBJ"/runtime/*.o "$OBJDIR/runtime/"

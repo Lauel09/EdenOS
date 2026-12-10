@@ -6,7 +6,7 @@ TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.x
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
 SYSROOT=$BUILD/sysroot
 EV=$ROOT/CoreServices/WindowServer/libevdev
-SRCKEY=/Users/ariya/Documents/ravyn-os-test/ravynos
+SRCKEY=$ROOT
 EVOBJ=$BUILD$SRCKEY/CoreServices/WindowServer/libevdev
 
 "$TOOLS/clang" -mmacos-version-min=10.15 --sysroot=$SDK \

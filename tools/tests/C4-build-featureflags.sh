@@ -9,7 +9,7 @@ ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 BUILD=$ROOT/../build
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
 TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
-SEED=$BUILD/Users/ariya/Documents/ravyn-os-test/ravynos/Libraries/Libsystem
+SEED=$BUILD$ROOT/Libraries/Libsystem
 [ -f "$SEED/init.o" ] || { echo "C4-build: no seeded objdir" >&2; exit 2; }
 
 # 1. Apple's libsystem_featureflags dylib: SDK install name and version from

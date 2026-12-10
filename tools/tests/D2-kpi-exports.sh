@@ -20,7 +20,14 @@ set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
-REF=${XNU_REF:-$RT/research/xnu-10.15.6}
+REF=${XNU_REF:-}
+if [ -z "$REF" ]; then
+  for c in "$ROOT/../research/xnu-10.15.6" "$RT/research/xnu-10.15.6" \
+           "$ROOT/../../research/xnu-10.15.6"; do
+    [ -d "$c/config" ] && { REF=$c; break; }
+  done
+  REF=${REF:-$ROOT/../research/xnu-10.15.6}
+fi
 ARCH=${D2_ARCH:-x86_64}
 OURS=${D2_EXPORTS_DIR:-$ROOT/Kernel/xnu/config}
 # The build clone lives next to this tree in both the main checkout
@@ -45,8 +52,8 @@ BUNDLES=(
 
 # Optional built kernel, used only to verify wildcard expansions.
 KERN=""
-for c in "$BUILD/Users/ariya/Documents/ravyn-os-test/ravynos/Kernel/xnu/RELEASE_X86_64/kernel" \
-         "$RT/build/Users/ariya/Documents/ravyn-os-test/ravynos/Kernel/xnu/RELEASE_X86_64/kernel"; do
+for c in "$BUILD$ROOT/Kernel/xnu/RELEASE_X86_64/kernel" \
+         "$RT/build$ROOT/Kernel/xnu/RELEASE_X86_64/kernel"; do
   [ -f "$c" ] && { KERN=$c; break; }
 done
 

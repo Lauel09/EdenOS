@@ -5,7 +5,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$ROOT" || exit 1
 OUT=${1:-out/E5-uuid-1}
 NAME=$(basename "$OUT")
-MAIN=/Users/ariya/Documents/ravyn-os-test/ravynos
+MAIN=$ROOT
 UUID=${E5_UUID:-11111111-2222-3333-4444-555555555555}
 mkdir -p "$ROOT/tools/bootloader"
 [ -f "$ROOT/tools/bootloader/BOOTX64.EFI" ] || \

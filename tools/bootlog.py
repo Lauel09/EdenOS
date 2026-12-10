@@ -165,8 +165,12 @@ def paint(s, sev, color):
     return f"{COLORS.get(sev, '')}{s}{RESET}" if color else s
 
 
-def analyze(raw, goal="any"):
-    """Classify raw serial text; return rows, counts, milestones and verdict."""
+def analyze(raw, goal="any", expectations_met=False):
+    """Classify raw serial text; return rows, counts, milestones and verdict.
+
+    expectations_met means the caller stopped the run on purpose, so a missing
+    login/shell milestone is a deliberate stop rather than a stall.
+    """
     clean = ANSI.sub("", raw).replace("\r", "")
     lines = clean.split("\n")
 
@@ -205,8 +209,15 @@ def analyze(raw, goal="any"):
         verdict, status = f"BOOT FAILED at {first[2]}: {first[3][:90]} (L{first[0]:04d})", 1
     elif not goal_reached:
         last = max(reached, key=lambda k: reached[k]) if reached else None
-        nxt = NEXT_AFTER.get(last, "firmware (no output at all; is QEMU/UEFI firmware OK?)")
-        verdict, status = f"BOOT FAILED: stalled after {last or 'nothing'}; never reached {nxt}", 1
+        if expectations_met:
+            verdict, status = (
+                f"BOOT STOPPED: expectations met; last milestone reached: "
+                f"{last or 'nothing'} (run stopped before login/shell; not a stall)",
+                1,
+            )
+        else:
+            nxt = NEXT_AFTER.get(last, "firmware (no output at all; is QEMU/UEFI firmware OK?)")
+            verdict, status = f"BOOT FAILED: stalled after {last or 'nothing'}; never reached {nxt}", 1
     elif counts["ERROR"]:
         verdict, status = (f"BOOT DEGRADED: reached {max(reached, key=lambda k: reached[k])} "
                            f"with {counts['ERROR']} error line(s), {counts['WARN']} warning(s)"), 0
@@ -267,6 +278,9 @@ def main():
     ap.add_argument("--json", action="store_true",
                     help="emit JSON lines (one per classified line) and a final verdict object")
     ap.add_argument("--quiet", action="store_true", help="print only the verdict line")
+    ap.add_argument("--expectations-met", action="store_true",
+                    help="caller stopped the run after its own expectations matched, so "
+                         "a missing login/shell is a stop, not a stall")
     ap.add_argument("--phases", action="store_true",
                     help="print the xnu-boot.sh phase table from a saved run's host.log")
     args = ap.parse_args()
@@ -287,7 +301,7 @@ def main():
         return 2
 
     color = sys.stdout.isatty() and not args.no_color and not os.environ.get("NO_COLOR")
-    res = analyze(raw, args.goal)
+    res = analyze(raw, args.goal, args.expectations_met)
     rows, counts, reached = res["rows"], res["counts"], res["reached"]
 
     if args.json:

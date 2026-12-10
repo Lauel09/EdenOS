@@ -30,7 +30,7 @@ cd "$ROOT/Frameworks/Foundation"
 env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" \
     NSJSONSerialization.o NSData/NSData.o
 
-OBJ="$ROOT/../build/Users/ariya/Documents/ravyn-os-test/ravynos/Frameworks/Foundation"
+OBJ="$ROOT/../build$ROOT/Frameworks/Foundation"
 for o in NSJSONSerialization NSData/NSData; do
     base=$(basename "$o")
     cp -f "$ROOT/Frameworks/Foundation/$o.o" "$OBJ/$o.o"

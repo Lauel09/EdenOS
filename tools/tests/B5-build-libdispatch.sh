@@ -12,7 +12,7 @@ if [ -d "$ROOT/../coord" ]; then
 fi
 BUILD=$ROOT/../build
 RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
-SEED=$(CDPATH= cd -- "$BUILD/Users/ariya/Documents/ravyn-os-test/ravynos/Libraries/Libsystem/libdispatch" && pwd)
+SEED=$(CDPATH= cd -- "$BUILD$ROOT/Libraries/Libsystem/libdispatch" && pwd)
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
 
 python3 - "$RT/coord/logs/s5-world.log" "$ROOT" "$BUILD" "$RT" "$SEED" <<'PY'

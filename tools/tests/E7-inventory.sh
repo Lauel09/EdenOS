@@ -8,7 +8,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 KXT=$ROOT/Kernel/Extensions/corecrypto
 XNU=$ROOT/Kernel/xnu/EXTERNAL_HEADERS/corecrypto
-OBJ=${1:-$ROOT/../build/Users/ariya/Documents/ravyn-os-test/ravynos/Kernel/Extensions/corecrypto}
+OBJ=${1:-$ROOT/../build$ROOT/Kernel/Extensions/corecrypto}
 
 echo "# E7 corecrypto source inventory"
 echo

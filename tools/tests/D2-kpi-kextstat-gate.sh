@@ -14,7 +14,13 @@ set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
-COORD=$RT/coord
+COORD=${D2_COORD:-}
+if [ -z "$COORD" ]; then
+  for c in "$ROOT/../coord" "$RT/coord" "$ROOT/../../coord"; do
+    [ -d "$c" ] && { COORD=$c; break; }
+  done
+  COORD=${COORD:-$ROOT/../coord}
+fi
 OUT=${D2_OUT:-out/D2-kpi-kextstat}
 BUILD=${D2_BUILD:-$ROOT/../build}
 SYS=$BUILD/sysroot
@@ -22,19 +28,37 @@ SLOT_WAIT=${D2_SLOT_WAIT:-1800}       # seconds to wait for a bootslot
 BOOT_TIMEOUT=${D2_BOOT_TIMEOUT:-900}  # hard wall clock cap on xnu-boot.sh
 
 fail() { echo "D2-kpi-kextstat: FAIL $*"; exit 1; }
+run_capped() {
+  cap=$1; shift
+  if command -v timeout >/dev/null 2>&1; then
+    timeout -k 10 "$cap" "$@"
+    return $?
+  fi
+  python3 - "$cap" "$@" <<'PY'
+import subprocess, sys
+cap = int(sys.argv[1])
+try:
+    sys.exit(subprocess.run(sys.argv[2:], timeout=cap).returncode)
+except subprocess.TimeoutExpired:
+    sys.stderr.write("host command exceeded %ss\n" % cap)
+    sys.exit(124)
+PY
+}
+case $SLOT_WAIT in ''|*[!0-9]*) fail "bad D2_SLOT_WAIT=$SLOT_WAIT";; esac
 cd "$ROOT" || exit 2
 
 free=$(df -g "$ROOT" | awk 'NR==2{print $4}')
 [ "${free:-0}" -ge 10 ] || fail "disk low (${free} GB)"
 
-sh tools/tests/D2-build-kpi-kextstat.sh >/dev/null 2>&1 || fail "probe build"
+run_capped 300 sh tools/tests/D2-build-kpi-kextstat.sh >/dev/null 2>&1 || \
+  fail "probe build (rc=$?)"
 
 # BOOTX64.EFI is an untracked build artifact: a fresh worktree has none.
 # --no-build reuses it, so stage the loader from the main checkout first.
 [ -f "$ROOT/tools/bootloader/BOOTX64.EFI" ] || \
-  cp -f "$RT/ravynos/tools/bootloader/BOOTX64.EFI" \
+  run_capped 120 cp -f "$RT/ravynos/tools/bootloader/BOOTX64.EFI" \
         "$ROOT/tools/bootloader/BOOTX64.EFI" || \
-  fail "no loader at $ROOT/tools/bootloader/BOOTX64.EFI"
+  fail "no loader at $ROOT/tools/bootloader/BOOTX64.EFI (rc=$?)"
 
 SLOT=
 release() {
@@ -104,11 +128,12 @@ canon() {
 
 # Index installed kext bundle id -> CFBundleVersion (numeric canonical form).
 idx=$(mktemp "${TMPDIR:-/tmp}/D2ksidx.XXXXXX") || fail "mktemp"
-for p in $(find "$SYS/System/Library/Extensions" \
-                  "$BUILD/Users/ariya/Documents/ravyn-os-test/ravynos/Kernel/Extensions" \
-                  -name Info.plist 2>/dev/null); do
-  bid=$(plutil -extract CFBundleIdentifier raw -o - "$p" 2>/dev/null) || continue
-  ver=$(plutil -extract CFBundleVersion raw -o - "$p" 2>/dev/null) || continue
+plist_paths=$(run_capped 60 find "$SYS/System/Library/Extensions" \
+                  "$BUILD$ROOT/Kernel/Extensions" \
+                  -name Info.plist 2>/dev/null) || fail "plist index timed out"
+for p in $plist_paths; do
+  bid=$(run_capped 30 plutil -extract CFBundleIdentifier raw -o - "$p" 2>/dev/null) || continue
+  ver=$(run_capped 30 plutil -extract CFBundleVersion raw -o - "$p" 2>/dev/null) || continue
   case "$bid" in ''|'$('*) continue;; esac
   printf '%s\t%s\n' "$bid" "$(printf '%s' "$ver" | canon)" >> "$idx"
 done

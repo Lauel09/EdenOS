@@ -15,12 +15,15 @@ all: ${SUBDIR}
 .else
 all: kernelcache
 .endif
+# hfs_encodings is a SUBDIR of hfs, so the ${SUBDIR} loop misses it;
+# hfs.kext needs it at boot (cf. the kernelcache list below).
 .for target_dir in ${RAVYN_SDKROOT}/System/Library/Extensions \
   ${SYSROOT_DIR}/System/Library/Extensions
 	mkdir -p ${target_dir}
 .for kext in ${SUBDIR}
 	cp -fR ${.OBJDIR}/${kext}/${kext:S/IOGraphics/IOGOPFramebuffer/}.kext ${target_dir}/
 .endfor
+	cp -fR ${.OBJDIR}/hfs/hfs_encodings/hfs_encodings.kext ${target_dir}/
 .endfor
 
 EXTENSIONS = ${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/Extensions

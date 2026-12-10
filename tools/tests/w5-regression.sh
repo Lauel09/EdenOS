@@ -3,7 +3,7 @@
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
-COORD=/Users/ariya/Documents/ravyn-os-test/coord
+COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 cd "$ROOT" || exit 2
 # Avoid the flaky ACPICPU::start stall under load for every gate boot,
 # including drawshot.sh / wsdrawshot.sh which hard-code their own flags.

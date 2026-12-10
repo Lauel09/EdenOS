@@ -45,7 +45,7 @@ sh "$ROOT/tools/tests/D6-build-colorprobe.sh" >> "$OUT-build.log" 2>&1 || {
 echo "D6 CUSTOM guest-probe compiled against ravyn headers" >> "$OUT-build.log"
 
 [ -f "$ROOT/tools/bootloader/BOOTX64.EFI" ] || \
-    cp -f /Users/ariya/Documents/ravyn-os-test/ravynos/tools/bootloader/BOOTX64.EFI \
+    cp -f "$ROOT/tools/bootloader/BOOTX64.EFI" \
           "$ROOT/tools/bootloader/BOOTX64.EFI"
 
 sh "$ROOT/tools/tests/C1-runboot.sh" "$NAME" \

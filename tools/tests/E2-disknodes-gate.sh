@@ -19,7 +19,16 @@ fail() { echo "E2-disknodes FAIL: $*" >&2; exit 1; }
 [ "$(df -g "$ROOT" | awk 'NR==2{print $4}')" -ge 10 ] || fail "less than 10 GiB free"
 mkdir -p "$OUT"
 
-sh "$ROOT/tools/tests/E2-build-kext.sh" RavynAHCIPort > "$OUT/build.log" 2>&1 || fail "AHCI kext build (see $OUT/build.log)"
+# The kext build writes into the shared SDK/sysroot; hold the build lock only
+# for the build, never across the boot below.
+BUILDLOCK="$COORD/buildlock"
+until mkdir "$BUILDLOCK" 2>/dev/null; do sleep 15; done
+printf 'I2 %s kext build\n' "$$" > "$BUILDLOCK/owner"
+if ! sh "$ROOT/tools/tests/E2-build-kext.sh" RavynAHCIPort > "$OUT/build.log" 2>&1; then
+  rm -rf "$BUILDLOCK"
+  fail "AHCI kext build (see $OUT/build.log)"
+fi
+rm -rf "$BUILDLOCK"
 
 python3 "$ROOT/tools/image/usbdisk.py" data --mb 64 -o "$OUT/data0.img" >/dev/null
 python3 "$ROOT/tools/image/usbdisk.py" data --mb 64 -o "$OUT/data1.img" >/dev/null

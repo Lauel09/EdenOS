@@ -29,7 +29,7 @@ export HOST_LD="$TOOLS/ld64"
 # Object paths are relative to Frameworks/Foundation.
 OBJS="NSString/NSStringFormatter NSString/NSUnicodeCaseMapping NSString/NSString NSDate/NSDateFormatter NSPropertyList/NSPropertyList NSDictionary/NSMutableDictionary_mapTable NSKeyedArchiving/NSKeyedArchiver NSUserDefaults/NSUserDefaults platform_posix/NSPersistantDomain_posix"
 
-OBJ="$ROOT/../build/Users/ariya/Documents/ravyn-os-test/ravynos/Frameworks/Foundation"
+OBJ="$ROOT/../build$ROOT/Frameworks/Foundation"
 
 echo "Z3: compiling changed Foundation objects"
 cd "$ROOT/Frameworks/Foundation"

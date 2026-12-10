@@ -42,7 +42,7 @@ host_comp=$(grep '^C1 controlColor r=' "$OUT/host-color.txt" || true)
 sh "$ROOT/tools/tests/C1-build-appkit.sh"
 sh "$ROOT/tools/tests/C1-build-colorprobe.sh"
 
-MAIN=/Users/ariya/Documents/ravyn-os-test/ravynos
+MAIN=$ROOT
 mkdir -p "$ROOT/tools/bootloader"
 [ -f "$ROOT/tools/bootloader/BOOTX64.EFI" ] || \
     cp -f "$MAIN/tools/bootloader/BOOTX64.EFI" "$ROOT/tools/bootloader/BOOTX64.EFI"

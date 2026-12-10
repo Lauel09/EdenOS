@@ -4,7 +4,7 @@
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
-COORD=/Users/ariya/Documents/ravyn-os-test/coord
+COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 cd "$ROOT" || exit 2
 export XNU_BOOT_FAST=1
 for n in 1 2 3; do

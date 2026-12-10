@@ -14,6 +14,7 @@
 #endif
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 static const char *esc(const char *s){
   static char b[2048]; size_t j=0; if(!s) return "(nil)";
   for(;*s&&j<sizeof(b)-5;s++){
@@ -23,8 +24,8 @@ static const char *esc(const char *s){
   } b[j]=0; return b;
 }
 static const char *norm(const char *s){
-  static char b[2048]; const char *w=s;
-  if(!strncmp(s,"/Users/ariya",12)) w=s+12;
+  static char b[2048]; const char *w=s; const char *home=getenv("HOME"); size_t homelen=home?strlen(home):0;
+  if(homelen>1 && !strncmp(s,home,homelen) && (s[homelen]=='/'||s[homelen]=='\0')) w=s+homelen;
   else if(!strncmp(s,"/var/root",9)) w=s+9;
   return esc(w);
 }

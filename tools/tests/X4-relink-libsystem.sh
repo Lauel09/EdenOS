@@ -10,8 +10,9 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=$ROOT/../build
 TOOLS=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
-OBJ=$BUILD/Users/ariya/Documents/ravyn-os-test/ravynos/Libraries/Libsystem
-W5OBJ=/Users/ariya/Documents/ravyn-os-test/wt/W5/build/Users/ariya/Documents/ravyn-os-test/wt/W5/ravynos/Libraries/Libsystem
+OBJ=$BUILD$ROOT/Libraries/Libsystem
+RT=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")
+W5OBJ=${W5OBJ:-$RT/wt/W5/build$RT/wt/W5/ravynos/Libraries/Libsystem}
 
 for f in init.o CompatibilityHacks.o stubs.o corecrypto_stubs.o; do
     [ -f "$OBJ/$f" ] || cp -f "$W5OBJ/$f" "$OBJ/$f"

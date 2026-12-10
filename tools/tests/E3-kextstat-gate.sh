@@ -14,7 +14,13 @@ set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
-COORD=$RT/coord
+COORD=${E3_COORD:-}
+if [ -z "$COORD" ]; then
+  for c in "$ROOT/../coord" "$RT/coord" "$ROOT/../../coord"; do
+    [ -d "$c" ] && { COORD=$c; break; }
+  done
+  COORD=${COORD:-$ROOT/../coord}
+fi
 OUT=${E3_OUT:-out/E3-kextstat}
 EXPECT=$ROOT/tools/tests/E3-kextstat.host.txt
 SLOT_WAIT=${E3_SLOT_WAIT:-1800}
@@ -22,16 +28,35 @@ BOOT_TIMEOUT=${E3_BOOT_TIMEOUT:-900}
 MARKER="E3KS-GATE-$((7*8))"
 
 fail() { echo "E3-kextstat: FAIL $*"; exit 1; }
+run_capped() {
+  cap=$1; shift
+  if command -v timeout >/dev/null 2>&1; then
+    timeout -k 10 "$cap" "$@"
+    return $?
+  fi
+  python3 - "$cap" "$@" <<'PY'
+import subprocess, sys
+cap = int(sys.argv[1])
+try:
+    sys.exit(subprocess.run(sys.argv[2:], timeout=cap).returncode)
+except subprocess.TimeoutExpired:
+    sys.stderr.write("host command exceeded %ss\n" % cap)
+    sys.exit(124)
+PY
+}
+case $SLOT_WAIT in ''|*[!0-9]*) fail "bad E3_SLOT_WAIT=$SLOT_WAIT";; esac
 cd "$ROOT" || exit 2
 [ -f "$EXPECT" ] || fail "no expected file $EXPECT"
 free=$(df -g "$ROOT" | awk 'NR==2{print $4}')
 [ "${free:-0}" -ge 10 ] || fail "disk low (${free} GB)"
 
-sh tools/tests/D2-build-kpi-kextstat.sh >/dev/null 2>&1 || fail "D2 probe build"
-sh tools/tests/E3-build-kextstat.sh >/dev/null 2>&1 || fail "kextstat build"
+run_capped 300 sh tools/tests/D2-build-kpi-kextstat.sh >/dev/null 2>&1 || \
+  fail "D2 probe build (rc=$?)"
+run_capped 300 sh tools/tests/E3-build-kextstat.sh >/dev/null 2>&1 || \
+  fail "kextstat build (rc=$?)"
 [ -f "$ROOT/tools/bootloader/BOOTX64.EFI" ] || \
-  cp -f "$RT/ravynos/tools/bootloader/BOOTX64.EFI" \
-        "$ROOT/tools/bootloader/BOOTX64.EFI" || fail "no loader"
+  run_capped 120 cp -f "$RT/ravynos/tools/bootloader/BOOTX64.EFI" \
+        "$ROOT/tools/bootloader/BOOTX64.EFI" || fail "no loader (rc=$?)"
 
 SLOT=
 release() {

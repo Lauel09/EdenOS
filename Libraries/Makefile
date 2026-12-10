@@ -200,6 +200,8 @@ Libsystem: compiler_rt libcxx
 
 # We want a combined libc++ and libc++abi as our dylib. It needs libSystem
 # for _dlopen and _dlsym. We do not link directly to libdyld.
+# Stage into SYSROOT_DIR as well as the SDK: boot symaudit requires
+# /usr/lib/libc++.1.dylib in the sysroot (cf. compiler_rt RTLIB2 above).
 
 CXXOBJ = ${.OBJDIR}/llvm_target/libcxx/lib/libc++.a
 # libc++abi's abort_message and libc++'s verbose_abort reference
@@ -211,7 +213,7 @@ CXXOBJ = ${.OBJDIR}/llvm_target/libcxx/lib/libc++.a
 # libcompiler_rt.dylib, which compiler_rt is still copying into the SDK when
 # both run in parallel (ld: 'file too small (length=0)').
 libcxx_dylib: libcxx CrashReporterClient compiler_rt
-	mkdir -p ${CXXLIB:H} ${CXXOBJ:H}
+	mkdir -p ${CXXLIB:H} ${SYSROOT_DIR}/usr/lib ${CXXOBJ:H}
 	rm -f ${.OBJDIR}/libc++.1.dylib
 	${CC} -o ${.OBJDIR}/libc++.1.dylib -dylib -shared \
 	  -mmacos-version-min=${MACOS_VERSION_MIN} \
@@ -225,7 +227,9 @@ libcxx_dylib: libcxx CrashReporterClient compiler_rt
 	  ${RAVYN_SDKROOT}/usr/lib/system/libCrashReporterClient.a \
 	  -lSystem #2>&1 | grep -v "addend too large"
 	cp -f ${.OBJDIR}/libc++.1.dylib ${CXXLIB}
+	cp -f ${.OBJDIR}/libc++.1.dylib ${SYSROOT_DIR}/usr/lib/
 	ln -sf libc++.1.dylib ${RAVYN_SDKROOT}/usr/lib/libc++.dylib
+	ln -sf libc++.1.dylib ${SYSROOT_DIR}/usr/lib/libc++.dylib
 
 #add_dependencies(libdyld libsystem_malloc libsystem_c libsystem_pthread)
 #add_dependencies(libSystem

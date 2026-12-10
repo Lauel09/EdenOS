@@ -15,7 +15,7 @@ WS_SRC=$ROOT/CoreServices/WindowServer
 WORLD_WARN_FLAGS=$(z8_world_warn_flags "$WS_SRC")
 WS_OBJ=$BUILD$ROOT/CoreServices/WindowServer/ws.obj
 # Objdirs in the cloned build are keyed by the ORIGINAL source path.
-SRCKEY=/Users/ariya/Documents/ravyn-os-test/ravynos
+SRCKEY=$ROOT
 WS_LIBS=$BUILD$SRCKEY/CoreServices/WindowServer
 WS_MISC=$BUILD$SRCKEY/Libraries/MiscLibs
 MIN=10.15

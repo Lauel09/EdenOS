@@ -22,7 +22,7 @@ cp -f "$ROOT/../build/sysroot/usr/local/bin/WindowServer" \
 sh "$ROOT/tools/tests/C1-build-scrollprobe.sh" > "$OUT/probe-build.log" 2>&1 || \
     fail "probe build failed (see $OUT/probe-build.log)"
 
-MAIN=/Users/ariya/Documents/ravyn-os-test/ravynos
+MAIN=$ROOT
 mkdir -p "$ROOT/tools/bootloader"
 [ -f "$ROOT/tools/bootloader/BOOTX64.EFI" ] || \
     cp -f "$MAIN/tools/bootloader/BOOTX64.EFI" "$ROOT/tools/bootloader/BOOTX64.EFI"

@@ -9,7 +9,7 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd)
 RT=$(CDPATH= cd -- "$ROOT/../../.." && pwd)
-SEED="$BUILD/Users/ariya/Documents/ravyn-os-test/ravynos/Libraries/dyld"
+SEED="$BUILD$ROOT/Libraries/dyld"
 WOBJ="$BUILD/${ROOT#/}/Libraries/dyld"
 # Main tree: SEED and WOBJ are the same objdir and `bmake world` already built
 # libdyld from the real Makefile (as B1/B5 helpers, bc7a4f11ae).

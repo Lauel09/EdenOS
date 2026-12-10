@@ -6,7 +6,7 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 BUILD=$ROOT/../build
 SYS=$BUILD/sysroot
-COORD=/Users/ariya/Documents/ravyn-os-test/coord
+COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
 OUT=${1:-out/Y7-applebin}
 cd "$ROOT" || exit 2
 mkdir -p "$OUT"
