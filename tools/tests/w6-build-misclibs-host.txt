@@ -1,8 +1,9 @@
 MiscLibs build: PASS
-PASS: /Users/solus/Documents/ravyn-os/../build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk/usr/lib/libxkbcommon-stub.a exists
-PASS: /Users/solus/Documents/ravyn-os/../build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk/usr/lib/libudev.a exists
-PASS: /Users/solus/Documents/ravyn-os/../build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk/usr/include/libudev.h exists
+PASS: /Users/solus/Documents/build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk/usr/lib/libxkbcommon-stub.a exists
+PASS: /Users/solus/Documents/build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk/usr/lib/libudev.a exists
+PASS: /Users/solus/Documents/build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk/usr/include/libudev.h exists
 PASS: installed libudev.h identical to source
-PASS: /Users/solus/Documents/ravyn-os/../build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk/usr/lib/libxkbcommon-stub.a exports _xkb_context_new
-PASS: /Users/solus/Documents/ravyn-os/../build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk/usr/lib/libudev.a exports _udev_new
+PASS: /Users/solus/Documents/build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk/usr/lib/libxkbcommon-stub.a exports _xkb_context_new
+PASS: /Users/solus/Documents/build/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk/usr/lib/libudev.a exports _udev_new
+PASS: source tree clean after build
 w6-build-misclibs: PASS

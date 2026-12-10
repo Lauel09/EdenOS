@@ -12,8 +12,8 @@
 # the installed artifacts and their symbols.
 # Exit: 0 = pass, 1 = check failed, 2 = prerequisites missing.
 set -u
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-BUILD=$ROOT/../build
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
 TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
 OBJ=$BUILD$ROOT/Libraries/MiscLibs
@@ -32,7 +32,7 @@ export ROOT_SOURCE_DIR=$ROOT ROOT_BINARY_DIR=$BUILD SYSROOT_DIR=$BUILD/sysroot \
 export PATH="$TC/usr/bin:$PATH"
 
 rm -f "$OBJ/libxkbcommon-stub.a" "$SDK/usr/include/libudev.h"
-if ! bmake -m "$ROOT/BSD/share/mk" -C "$ROOT/Libraries/MiscLibs" all >"$OBJ/w6-build.log" 2>&1; then
+if ! bmake -m "$ROOT/BSD/share/mk" -C "$ROOT/Libraries/MiscLibs" .OBJDIR="$OBJ" all >"$OBJ/w6-build.log" 2>&1; then
     echo "FAIL: MiscLibs build failed (log: $OBJ/w6-build.log)"
     tail -n 20 "$OBJ/w6-build.log"
     exit 1
@@ -60,6 +60,11 @@ else
 fi
 check_sym "$SDK/usr/lib/libxkbcommon-stub.a" xkb_context_new
 check_sym "$SDK/usr/lib/libudev.a" udev_new
+if [ -e "$ROOT/Libraries/MiscLibs/libxkbcommon-stub.a" ]; then
+    echo "FAIL: build products leaked into the source tree"; FAILS=$((FAILS+1))
+else
+    echo "PASS: source tree clean after build"
+fi
 
 if [ "$FAILS" -eq 0 ]; then echo "w6-build-misclibs: PASS"; exit 0; fi
 echo "w6-build-misclibs: FAIL ($FAILS checks)"
