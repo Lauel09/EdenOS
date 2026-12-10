@@ -41,6 +41,10 @@ MIG_FLAGS = -DPRIVATE -DXPC_DEBUG -DMACH -D__APPLE__ -fblocks \
 asl_ipc.h asl_ipcUser.c: ${.CURDIR}/asl_ipc.defs
 	${MIG} ${MIG_FLAGS} -header asl_ipc.h ${.CURDIR}/asl_ipc.defs
 
+# asl.c and asl_client.c include the generated header; without this
+# edge -j compiles them while mig is still generating it.
+asl.o asl_client.o: asl_ipc.h
+
 # liblaunch before libxpc: the seeded CLT libxpc.tbd claims
 # _bootstrap_look_up2 but only liblaunch exports it at runtime.
 LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} -umbrella System \
