@@ -22,6 +22,11 @@ Rules:
   an earlier one for the same component.
 - Every non-`snapshot` verdict must name a `probe` or a `source` a
   reader can re-run or re-read. No guessed causes (see `AGENTS.md`).
+- `pass` is strict (AGENTS.md "Pass criteria"): OS-behavior claims
+  require the probe to pass on the actual macOS host machine **and**
+  in the EdenOS VM with matching per-check output. One-sided results
+  are `blocked`, or labelled host-only for build tooling that cannot
+  run in the guest — never `pass`.
 - Validate with:
 
   ```sh

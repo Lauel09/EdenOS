@@ -132,6 +132,25 @@ Use them in this order, and record which one answered:
 - A gate prints PASS or a specific, observed reason. Never a guessed cause.
 - Probes install to `/usr/local/bin` in the guest, never to Apple paths.
 
+### Pass criteria (strict)
+
+A test, probe, fix or feature is **passed only if it passes on both**:
+
+1. the **actual macOS host machine** (real hardware, not a VM), run
+   first; and
+2. the **EdenOS VM** (QEMU guest), with per-check output matching the
+   macOS host output. Differences must be enumerated per check with a
+   specific, observed reason; unexplained differences are failures.
+
+Passing on only one side is **not passed**: record it as `blocked` (or
+host-only, see below) in the commit/PR and in `Docs/status.jsonl`,
+never as `pass`. A clean build or a boot alone is never a pass.
+
+The sole exception is host build tooling that cannot run in the guest
+(compiler/build scripts, image writers, the portable pipeline test
+suite): such tests may pass host-only, must be labelled host-only
+wherever the result is recorded, and never count as OS parity.
+
 ## Build and boot rules
 
 - Never run `bmake world`, `bmake Libraries`, `bmake Kernel`, `bmake Developer`
