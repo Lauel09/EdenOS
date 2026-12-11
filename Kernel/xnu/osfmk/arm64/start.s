@@ -303,6 +303,14 @@ Lcheck_cpu_data_entry:
 	ldr		x21, [x1, CPU_DATA_PADDR]			// Load physical CPU data address
 	cbz		x21, Lnext_cpu_data_entry
 	ldr		w2, [x21, CPU_PHYS_ID]				// Load ccc cpu phys id
+	/* ravyn virt: DT reg carries the full MPIDR affinity (Aff3 may
+	 * read the host value under HVF); mask to the same affinity
+	 * levels x0 holds so the comparison matches (lane A2g). */
+#if HAS_CLUSTER
+	and		w2, w2, #0xFFFF
+#else
+	and		w2, w2, #0xFF
+#endif
 	cmp		x0, x2						// Compare cpu data phys cpu and MPIDR_EL1 phys cpu
 	b.eq	Lfound_cpu_data_entry				// Branch if match
 Lnext_cpu_data_entry:

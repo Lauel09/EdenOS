@@ -132,6 +132,81 @@ gic_icc_eoi(uint32_t intid)
  */
 static uint64_t gGicIrqCount, gGicTimerCount, gGicSgiCount, gGicSpiCount;
 
+/* Per-CPU SGI receive count (lane A2g SMP evidence): the boot CPU
+ * sends one SGI0 per secondary after its online flag is set and
+ * polls this counter for the ack. Index is the logical cpu id from
+ * ml_get_cpu_number(MPIDR low32); bound generous vs the loader's
+ * publish cap (BOOT-CONTRACT SS6). */
+#define GIC_SGI_COUNT_MAX 64
+static volatile uint32_t gGicSgiCountPerCpu[GIC_SGI_COUNT_MAX];
+
+static unsigned int
+gic_sgi_self_index(void)
+{
+	uint64_t mpidr;
+	int      log_id;
+
+	MRS(mpidr, "MPIDR_EL1");
+	log_id = ml_get_cpu_number((uint32_t)mpidr);
+	if (log_id < 0 || log_id >= GIC_SGI_COUNT_MAX) {
+		return (unsigned int)(mpidr & 0xff) & (GIC_SGI_COUNT_MAX - 1);
+	}
+	return (unsigned int)log_id;
+}
+
+uint32_t
+pe_gicv3_sgi_count(unsigned int log_id)
+{
+	if (log_id >= GIC_SGI_COUNT_MAX) {
+		return 0;
+	}
+	return gGicSgiCountPerCpu[log_id];
+}
+
+/* Per-CPU timer-PPI count + global SGI total (lane A2g round 3
+ * diagnostics): timer>0 with sgi-target==0 splits "handler/DAIF
+ * dead on the secondary" from "SGI misrouted"; global/boot deltas
+ * in the RavynDT probe detect misdelivery to the boot CPU. */
+static volatile uint32_t gGicTimerCountPerCpu[GIC_SGI_COUNT_MAX];
+
+uint32_t
+pe_gicv3_timer_count(unsigned int log_id)
+{
+	if (log_id >= GIC_SGI_COUNT_MAX) {
+		return 0;
+	}
+	return gGicTimerCountPerCpu[log_id];
+}
+
+uint64_t
+pe_gicv3_sgi_count_total(void)
+{
+	return gGicSgiCount;
+}
+
+/* Raw ICC_SGI1R_EL1 write + TYPER affinity readback (lane A2g round 4:
+ * cycle282 tim>0/all=0 proved the current TYPER-derived encode never
+ * routes under HVF while the A2e probe's plain-Aff0 0x2 did; sweep
+ * encodings in the boot probe and record the winner). */
+void
+pe_gicv3_send_sgi_raw(uint64_t sgi1r)
+{
+	MSR("ICC_SGI1R_EL1", sgi1r);
+	__builtin_arm_isb(ISB_SY);
+}
+
+uint32_t
+pe_gicv3_frame_affinity(unsigned int frame)
+{
+	vm_size_t frames = gGicrRegionSize / GICR_FRAME_SIZE;
+
+	if (frame >= frames) {
+		return 0;
+	}
+	return (uint32_t)(gic_rd64(gGicrBase + frame * GICR_FRAME_SIZE,
+	    GICR_TYPER) >> 8);
+}
+
 static void
 pe_gicv3_irq_handler(__unused void *target, __unused void *refCon,
     __unused void *nub, __unused int source)
@@ -145,12 +220,14 @@ pe_gicv3_irq_handler(__unused void *target, __unused void *refCon,
 		gGicIrqCount++;
 		if (intid == gGicTimerPpi) {
 			gGicTimerCount++;
+			gGicTimerCountPerCpu[gic_sgi_self_index()]++;
 			/* timer_intr resyncs via setPop/ml_set_decrementer
 			 * (CNTP_TVAL_EL0 reload clears ISTATUS), so the
 			 * EOI+deactivate below cannot re-fire this PPI. */
 			rtclock_intr(TRUE);
 		} else if (intid <= GIC_SGI_MAX) {
 			gGicSgiCount++;
+			gGicSgiCountPerCpu[gic_sgi_self_index()]++;
 			cpu_signal_handler();
 		} else {
 			gGicSpiCount++;
@@ -375,6 +452,17 @@ pe_gicv3_send_sgi(uint32_t cpu_mpidr, uint32_t intid)
 			}
 		}
 	}
+	/* Lane A2g round 5 (cycle294 proof): QEMU/HVF redistributor
+	 * TYPER reports Aff3=N (frame N aff 0xN00000N) but SGI routing
+	 * there accepts only Aff3=0 shapes (probe winner 0x2; TYPER-full
+	 * encode never acked, cycle282 tim>0/all=0). Encode Aff0-Aff2
+	 * from the matched TYPER affinity (correct within affinity
+	 * group 0 on clustered hardware) and zero Aff3. Limitation:
+	 * multi-group (Aff3!=0) hardware would need the full field;
+	 * same single-group assumption as the loader's reg synthesis
+	 * (BOOT-CONTRACT SS6/SS8). On Aff3=0 hardware this is the spec
+	 * encoding unchanged. */
+	aff &= 0x00ffffffu;
 	uint64_t sgi = ((uint64_t)(intid & 0xf) << 24) |
 	    (1ULL << (aff & 0xf)) |
 	    ((uint64_t)((aff >> 8) & 0xff) << 16) |

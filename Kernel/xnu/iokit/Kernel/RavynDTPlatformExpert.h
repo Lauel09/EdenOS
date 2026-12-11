@@ -15,6 +15,7 @@
 #define _RAVYN_DT_PLATFORM_EXPERT_H
 
 #include <IOKit/IOPlatformExpert.h>
+#include <IOKit/IOCPU.h>
 
 /* Registers this class's personality with the catalogue. Called from
  * StartIOKit immediately before the root nub registers (catalogue is
@@ -41,6 +42,45 @@ public:
 	    APPLE_KEXT_OVERRIDE;
 	virtual const char *deleteList(void) APPLE_KEXT_OVERRIDE;
 	virtual const char *excludeList(void) APPLE_KEXT_OVERRIDE;
+
+private:
+	/* Lane A2g SMP bring-up: create one RavynDTIOCPU per DT cpu,
+	 * register secondary processors with Mach, and start them via
+	 * PSCI (see RavynDTIOCPU::startCPU). No-op for -smp 1 / no PSCI. */
+	void startSMPs(void);
+};
+
+/* Lane A2g: per-CPU IOCPU for DT-described arm64 CPUs (the arm64
+ * counterpart of ACPICPU). startCPU issues PSCI CPU_ON to the low
+ * reset vector (start.s reset_vector path); signalCPU sends SGI0
+ * via ml_cpu_signal when a GICv3 is present, which is how
+ * cpu_signal_internal reaches other cores on virt (HAS_IPI is
+ * undefined there, so the PE_cpu_signal path is the live one). */
+class RavynDTIOCPU : public IOCPU
+{
+	OSDeclareDefaultStructors(RavynDTIOCPU);
+
+private:
+	UInt32   _logId;
+	uint32_t _physId;
+	bool     _boot;
+
+public:
+	bool setupCPU(UInt32 logId, uint32_t physId, bool boot);
+
+	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
+	virtual void initCPU(bool boot) APPLE_KEXT_OVERRIDE;
+	virtual void quiesceCPU(void) APPLE_KEXT_OVERRIDE;
+	virtual kern_return_t startCPU(vm_offset_t start_paddr,
+	    vm_offset_t arg_paddr) APPLE_KEXT_OVERRIDE;
+	virtual void haltCPU(void) APPLE_KEXT_OVERRIDE;
+	virtual void signalCPU(IOCPU *target) APPLE_KEXT_OVERRIDE;
+	virtual const OSSymbol *getCPUName(void) APPLE_KEXT_OVERRIDE;
+
+	/* Secondary only: ml_processor_register() with this object's
+	 * logical/physical ids (the boot CPU is pre-registered by
+	 * arm_init; ml_processor_register admits avail_cpus-1 calls). */
+	kern_return_t registerWithMach(void);
 };
 
 #endif /* _RAVYN_DT_PLATFORM_EXPERT_H */

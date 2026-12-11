@@ -127,14 +127,24 @@ libunwind: runtime
 #                             LIBC++
 # ------------------------------------------------------------------------
 
-# arm64 (lane A3): -isystem${RAVYN_SDKROOT}/usr/include/c++/v1 breaks the
-# <stddef.h> include_next chain (objdir wrapper -> SDK c++/v1 wrapper ->
-# nothing; global size_t/uint64_t undefined in cxxabi.h, host probe).
-# The objdir-generated c++/v1 headers are used anyway; drop it for arm64.
+# The SDK's installed c++/v1 headers must not join the search path when
+# libcxx itself is rebuilt: clang inserts <sysroot>/usr/include/c++/v1
+# after its resource headers, so wrapper include_next chains dead-end
+# there (objdir wrapper -> resource stdint.h -> SDK c++/v1 wrapper ->
+# nothing; size_t/uint64_t/ldiv_t undefined in cxxabi.h; host probes
+# lane A3 arm64, X1 x86_64). It only bites when libcxx is rebuilt with
+# the SDK already populated (incremental builds skip it). The recipe
+# sets SDKROOT only for the cmake process; the gmake/clang children do
+# not inherit it and clang falls back to the host SDK via xcrun, which
+# dead-ends the same chains (X1 probe: identical command fails without
+# SDKROOT, passes with it). The objdir-generated c++/v1 headers are
+# used anyway: drop the SDK dir for arm64 (lane A3); for the other
+# arches, whose SDK is long-lived and populated, pass -nostdinc++ and
+# an explicit -isysroot (X1 host probe: full libcxxabi TU passes).
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 LIBCXX_SDK_CXX =
 .else
-LIBCXX_SDK_CXX = -isystem${RAVYN_SDKROOT}/usr/include/c++/v1
+LIBCXX_SDK_CXX = -nostdinc++ -isysroot${RAVYN_SDKROOT}
 .endif
 
 LIBCXX_FLAGS = --target=${CpuArch}-apple-darwin \

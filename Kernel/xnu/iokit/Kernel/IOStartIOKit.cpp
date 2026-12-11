@@ -45,7 +45,12 @@
 #include <IOKit/IOInterruptAccountingPrivate.h>
 #include <IOKit/assert.h>
 #include <sys/conf.h>
+#if defined(__arm64__)
 #include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1d StartIOKit markers (no-op off arm64/BCM2837) */
+#else
+#define RAVYN_EARLY_TRACE(s) ((void)0)
+#define RAVYN_LATE_PUTC(c) ((void)0)
+#endif
 #include "RavynDTPlatformExpert.h"	/* lane A1d: personality registration hook (no-op off arm64) */
 
 #include "IOKitKernelInternal.h"

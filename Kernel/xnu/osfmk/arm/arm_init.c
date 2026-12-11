@@ -54,6 +54,13 @@
 #include <pexpert/device_tree.h>
 #include <arm/proc_reg.h>
 #include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1b early PL011 trace */
+#if __arm64__
+/* lane A2g: secondary-CPU GIC init; pe_gicv3.h is not in osfmk's
+ * exported headers, so declare locally (same shape as the ravyn
+ * glue in osfmk/arm64/machine_routines.c). */
+extern boolean_t gGicPresent;
+extern void pe_gicv3_cpu_init(void);
+#endif
 #include <arm/pmap.h>
 #include <arm/caches_internal.h>
 #include <arm/cpu_internal.h>
@@ -641,6 +648,19 @@ arm_init_cpu(
 		serial_init();
 		PE_init_platform(TRUE, NULL);
 		commpage_update_timebase();
+	} else {
+#if __arm64__
+		/* ravyn virt SMP (lane A2g): PE_init_platform(TRUE) above is
+		 * boot-only, so a secondary would never init its ICC CPU
+		 * interface or install the IRQ handler (timer PPI + SGI
+		 * delivery dead). pe_gicv3_cpu_init is per-CPU safe here:
+		 * redistributor programming is idempotent, ICC/handler
+		 * install use this CPU's cpu_data. No-op when no GICv3
+		 * was mapped from DT (Apple/BCM paths unchanged). */
+		if (gGicPresent) {
+			pe_gicv3_cpu_init();
+		}
+#endif /* __arm64__ */
 	}
 	PE_init_cpu();
 
@@ -653,6 +673,13 @@ arm_init_cpu(
 #endif
 
 	kprintf("arm_cpu_init(): cpu %d online\n", cpu_data_ptr->cpu_processor->cpu_id);
+
+#if __arm64__
+	/* ravyn virt SMP evidence (lane A2g): flag read back by the boot
+	 * CPU in RavynDTPlatformExpert::startSMPs (staggered bring-up);
+	 * the kprintf above can interleave with boot-CPU prints. */
+	ml_cpu_set_online(cpu_data_ptr->cpu_number);
+#endif /* __arm64__ */
 
 	if (cpu_data_ptr == &BootCpuData) {
 #if CONFIG_TELEMETRY
