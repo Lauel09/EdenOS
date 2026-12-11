@@ -1,3 +1,0 @@
-D1WIN instantiate=1 top=2 title=Organize Library
-D1WIN-READY
-D1WIN-DONE

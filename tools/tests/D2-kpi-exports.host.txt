@@ -1,9 +1,0 @@
-D2-kpi-exports: com.apple.kpi.bsd        apple_specs=852   our_specs=852   missing=0
-D2-kpi-exports: com.apple.kpi.iokit      apple_specs=2236  our_specs=2236  missing=0
-D2-kpi-exports: com.apple.kpi.libkern    apple_specs=947   our_specs=947   missing=0
-D2-kpi-exports: com.apple.kpi.mach       apple_specs=72    our_specs=72    missing=0
-D2-kpi-exports: com.apple.kpi.unsupported apple_specs=267   our_specs=267   missing=0
-D2-kpi-exports: com.apple.kpi.private    apple_specs=757   our_specs=923   missing=0
-D2-kpi-exports: version Kernel=19.6.0 (Apple xnu-10.15.6 = 19.6.0)
-D2-kpi-exports: TOTAL missing=0 version_mismatch=0 arch=x86_64
-D2-kpi-exports: PASS
