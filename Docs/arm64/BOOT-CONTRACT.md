@@ -247,6 +247,37 @@ sum (A1c proposal 2).
   Aff1-masked then Aff0-only on -2 (`pe_psci_cpu_on` does; the probe
   tries plain Aff0 first). PSCI_FEATURES is 0x8400000A (0x84000001
   is CPU_SUSPEND — rounds <=9 mislabelled it).
+  A2g update (Docs/arm64/A2g.md): kernel SMP bring-up landed —
+  `RavynDTIOCPU` (arm64 IOCPU) issues PSCI CPU_ON to the low reset
+  vector phys with the DT `reg` affinity (masked retries above);
+  `start.s` reset_vector now masks `cpu_phys_id` to Aff0 (Aff0+Aff1
+  under HAS_CLUSTER) before matching MPIDR, since DT `reg` carries
+  all four affinity levels; secondaries init ICC via
+  `pe_gicv3_cpu_init` in `arm_init_cpu`; `cpu_signal` reaches
+  `signalCPU` → SGI0 (`ml_cpu_signal`). Loader publish cap stays
+  4 = BCM2837 kernel `CPU_COUNT` (raise together); loader `reg`
+  synthesis remains single-cluster sequential-Aff0 (documented
+  assumption, §6).
+  A2g round 2 update (cycle224 result): `-smp 4` boots to `login:`
+  (R1–R9 PASS, 7 s) with secondaries executing bring-up, but
+  secondary `kprintf` lines byte-interleave with boot prints and
+  the boot CPU never calls `arm_init_cpu` (enters via `arm_init`),
+  so its `cpu N online` line cannot evidence cpu0. Bring-up now
+  staggers `processor_start` per CPU and proves online+SGI delivery
+  by readback (`ml_cpu_is_online` flag set in `arm_init_cpu`;
+  `pe_gicv3_sgi_count` per-CPU SGI counter), printed by the boot
+  CPU as `RavynDTPlatformExpert: cpu N online=1 sgi=1`. Ladder R10
+  greps that readback (Docs/arm64/A2g.md round 2).
+  A2g rounds 3–5 (cycles 282/294): SGI routing under HVF decided —
+  redistributor TYPER reports Aff3=N (frame N aff `0xN00000N`) but
+  SGI1R routing accepts only Aff3=0 shapes; TYPER-full encode
+  (Aff3=N) never routes (tim>0/all=0 proof), plain-Aff0 acked
+  uniformly (FULL LADDER R1–R10 PASS `-smp 4`, cycle294).
+  `pe_gicv3_send_sgi` therefore encodes Aff0–Aff2 from the matched
+  TYPER affinity with Aff3 zeroed — spec-identical where Aff3=0
+  (real hardware single-group), documented limitation for
+  multi-group Aff3≠0 parts, same assumption class as §6 `reg`
+  synthesis.
 * UARTCLK exact value for baud divisors: QEMU virt PL011 clock is fixed
   24.0005 MHz in device model; EDK2 leaves it initialized — loader does not
   reprogram divisors in v1 (verified by boot log), kernel PL011 init likewise

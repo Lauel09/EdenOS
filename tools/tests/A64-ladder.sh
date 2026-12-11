@@ -32,6 +32,8 @@
 # Env: LADDER_TIMEOUT_S (boot deadline, default 120),
 #      LADDER_SILENCE_S (serial-silence hang limit, default 15),
 #      LADDER_FW (firmware path override),
+#      LADDER_SMP (guest vCPU count, default 1, lane A2g; >1 adds the
+#        conditional R10 SMP-online rung, R1-R9 unchanged),
 #      LADDER_BOOT_ARGS (extra ESP \boot-args tokens, lane A1f; empty = none,
 #        loader defaults "-v debug=0x8" always apply).
 set -u
@@ -45,6 +47,9 @@ P=out/arm64-ladder
 mkdir -p "$P"
 TIMEOUT_S=${LADDER_TIMEOUT_S:-120}
 SILENCE_S=${LADDER_SILENCE_S:-15}
+SMP=${LADDER_SMP:-1}
+case "$SMP" in ''|*[!0-9]*) SMP=1 ;; esac
+[ "$SMP" -ge 1 ] || SMP=1
 FW=${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}
 SERIAL="$P/serial.log"
 QEMU_LOG="$P/qemu.log"
@@ -196,7 +201,7 @@ ELAPSED=0
 if [ "$IMAGE_RC" = 0 ]; then
     acquire_bootslot
     : > "$SERIAL"; : > "$QEMU_LOG"
-    set -- -M virt,gic-version=3,highmem=on -accel hvf -cpu host -m 2G \
+    set -- -M virt,gic-version=3,highmem=on -accel hvf -cpu host -m 2G -smp "$SMP" \
         -bios "$FW" \
         -drive "if=none,id=esp,format=raw,file=$ESP_IMG" \
         -device virtio-blk-device,drive=esp \
@@ -361,8 +366,41 @@ else
     report 9 "login:" FAIL "getty/login present but no login prompt (stop: $STOP_REASON)"
 fi
 
+# R10 (lane A2g, conditional on LADDER_SMP>1): every vCPU online with
+# IPI delivery proven. Evidence is the boot CPU's readback lines
+# (`RavynDTPlatformExpert: cpu N online=1 sgi=1`), not arm_init_cpu's
+# secondary kprintf: the boot CPU never calls arm_init_cpu (it enters
+# via arm_init, start.s start_first_cpu) so cpu0 could never print it,
+# and secondary copies interleaved byte-wise with boot prints in
+# cycle224. The readback is stricter than the original pattern: it
+# requires the per-CPU online flag set at the end of arm_init_cpu
+# plus a delivered SGI0 echoed by pe_gicv3's per-CPU counter.
+# R1-R9 verdicts above are unchanged.
+if [ "$SMP" -gt 1 ]; then
+    _smp_ok=1; _smp_missing=""
+    _i=0
+    while [ "$_i" -lt "$SMP" ]; do
+        if ! grepq "RavynDTPlatformExpert: cpu $_i online=1"; then
+            _smp_ok=0; _smp_missing="$_smp_missing cpu$_i"
+        fi
+        _i=$((_i + 1))
+    done
+    _i=1
+    while [ "$_i" -lt "$SMP" ]; do
+        if ! grepq "RavynDTPlatformExpert: cpu $_i online=1 sgi=1"; then
+            _smp_ok=0; _smp_missing="$_smp_missing cpu$_i(sgi)"
+        fi
+        _i=$((_i + 1))
+    done
+    if [ "$_smp_ok" = 1 ]; then
+        report 10 "SMP CPUs online" PASS "cpu 0-$((SMP - 1)) online flag + SGI echo readback"
+    else
+        report 10 "SMP CPUs online" FAIL "missing online lines:$_smp_missing (stop: $STOP_REASON)"
+    fi
+fi
+
 note "highest rung reached: $HIGHEST"
-note "boot mode=$BOOT_MODE stop=\"$STOP_REASON\" elapsed=${ELAPSED}s timeout=${TIMEOUT_S}s silence=${SILENCE_S}s"
+note "boot mode=$BOOT_MODE smp=$SMP stop=\"$STOP_REASON\" elapsed=${ELAPSED}s timeout=${TIMEOUT_S}s silence=${SILENCE_S}s"
 note "serial: $SERIAL"
 note "loader.log: $LOADER_LOG ($(wc -c < "$LOADER_LOG" 2>/dev/null | tr -d ' ') bytes)"
 note "image log: $P/mkimage.log  qemu log: $QEMU_LOG"

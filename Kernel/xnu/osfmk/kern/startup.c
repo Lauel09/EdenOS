@@ -119,7 +119,12 @@
 #include <sys/random.h>
 #include <sys/ktrace.h>
 #include <libkern/section_keywords.h>
+#if defined(__arm64__)
 #include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1e post-PE_init markers (no-op off arm64/BCM2837) */
+#else
+#define RAVYN_EARLY_TRACE(s) ((void)0)
+#define RAVYN_LATE_PUTC(c) ((void)0)
+#endif
 
 #include <kern/ltable.h>
 #include <kern/waitq.h>

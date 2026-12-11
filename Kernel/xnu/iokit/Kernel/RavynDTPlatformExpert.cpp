@@ -13,6 +13,23 @@
 #include <IOKit/IOLib.h>
 #include <machine/machine_routines.h>
 #include <libkern/c++/OSArray.h>
+
+/* Lane A2g: pe_psci.h/pe_gicv3.h are pexpert-private headers (not
+ * exported to the iokit build); declare the three entry points
+ * used here with the same shapes as those headers. */
+extern "C" {
+extern boolean_t pe_psci_present(void);
+extern int32_t pe_psci_cpu_on(uint32_t cpu_affinity, vm_offset_t entry_phys,
+    vm_offset_t context);
+extern boolean_t gGicPresent;
+extern uint32_t pe_gicv3_sgi_count(unsigned int log_id);
+extern uint32_t pe_gicv3_timer_count(unsigned int log_id);
+extern uint64_t pe_gicv3_sgi_count_total(void);
+extern void pe_gicv3_send_sgi_raw(uint64_t sgi1r);
+extern uint32_t pe_gicv3_frame_affinity(unsigned int frame);
+extern char LowResetVectorBase;	/* start.s reset-vector entry */
+}
+#include <mach/mach_time.h>
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSUnserialize.h>
 #include <pexpert/arm64/ravyn_early_trace.h>
@@ -54,6 +71,7 @@ RavynDTPlatformExpert::start(IOService *provider)
 		 * the matched state, or serviceMatching("IOPlatformExpert")
 		 * never finds it (IOSecureBSDRoot waits the full 30s). */
 		registerService();
+		startSMPs();	/* lane A2g: PSCI-start secondary CPUs */
 	}
 	return ok;
 }
@@ -103,6 +121,391 @@ const char *
 RavynDTPlatformExpert::excludeList(void)
 {
 	return "";
+}
+
+/* processor_start has no header declaration in kern/ (IOCPU.cpp
+ * reaches it the same way); declare it here (lane A2g). */
+extern "C" kern_return_t processor_start(processor_t processor);
+
+#undef super
+#define super IOCPU
+
+OSDefineMetaClassAndStructors(RavynDTIOCPU, IOCPU)
+
+bool
+RavynDTIOCPU::setupCPU(UInt32 logId, uint32_t physId, bool boot)
+{
+	_logId = logId;
+	_physId = physId;
+	_boot = boot;
+	return true;
+}
+
+bool
+RavynDTIOCPU::start(IOService *provider)
+{
+	if (provider == NULL || !super::start(provider)) {
+		return false;
+	}
+	setCPUNumber(_logId);	/* IOCPU::start resets it to 0 */
+	setCPUState(_boot ? kIOCPUStateRunning : kIOCPUStateUninitalized);
+	if (_boot) {
+		/* Boot cpu_data is pre-registered by arm_init, which
+		 * leaves cpu_id/cpu_phys_id unset; point them at this
+		 * object so PE_cpu_signal from cpu0 stays valid. */
+		ml_set_boot_cpu_id((cpu_id_t)(uintptr_t)this);
+	}
+	IOLog("RavynDTIOCPU: cpu %u phys 0x%x boot=%d\n",
+	    (unsigned)_logId, (unsigned)_physId, (int)_boot);
+	return true;
+}
+
+void
+RavynDTIOCPU::initCPU(bool __unused boot)
+{
+	setCPUState(kIOCPUStateRunning);
+}
+
+void
+RavynDTIOCPU::quiesceCPU(void)
+{
+	/* Not required for SMP bring-up. */
+}
+
+kern_return_t
+RavynDTIOCPU::startCPU(vm_offset_t __unused start_paddr,
+    vm_offset_t __unused arg_paddr)
+{
+	/* PSCI-standing entry is the low reset vector in the loaded
+	 * kernel image (phys, MMU off): start.s reset_vector finds
+	 * this CPU's cpu_data via ResetHandlerData and calls the
+	 * handler cpu_start() installed (start_cpu). cpu_start()
+	 * passes NULL start_paddr, so derive the entry here.
+	 * pe_psci_cpu_on masks the affinity Aff3..Aff0 on
+	 * INVALID_PARAMETERS retries (QEMU/HVF machine MPIDRs). */
+	vm_offset_t entry = ml_static_vtop((vm_offset_t)&LowResetVectorBase);
+	int32_t     rc = pe_psci_cpu_on(_physId, entry, 0);
+
+	IOLog("RavynDTIOCPU: cpu %u PSCI CPU_ON aff=0x%x entry=0x%lx rc=%d\n",
+	    (unsigned)_logId, (unsigned)_physId, (unsigned long)entry, (int)rc);
+	return rc == 0 ? KERN_SUCCESS : KERN_FAILURE;
+}
+
+void
+RavynDTIOCPU::haltCPU(void)
+{
+	/* No PSCI CPU_OFF wiring yet (lane A2g scope: bring-up only;
+	 * CPUs are never hot-removed in the boot-to-login path). */
+}
+
+void
+RavynDTIOCPU::signalCPU(IOCPU *target)
+{
+	/* cpu_signal path on virt (HAS_IPI undefined): SGI0 to the
+	 * target's DT affinity via ml_cpu_signal -> pe_gicv3_send_sgi.
+	 * Deferred signals arrive here too (base signalCPUDeferred
+	 * forwards to signalCPU) and are delivered immediately. */
+	uint32_t phys;
+
+	if (!gGicPresent || target == NULL) {
+		return;
+	}
+	phys = ml_get_cpu_phys_id(target->getCPUNumber());
+	if (phys != (uint32_t)-1) {
+		ml_cpu_signal(phys);
+	}
+}
+
+const OSSymbol *
+RavynDTIOCPU::getCPUName(void)
+{
+	switch (_logId) {
+	case 0: return OSSymbol::withCStringNoCopy("cpu0");
+	case 1: return OSSymbol::withCStringNoCopy("cpu1");
+	case 2: return OSSymbol::withCStringNoCopy("cpu2");
+	case 3: return OSSymbol::withCStringNoCopy("cpu3");
+	case 4: return OSSymbol::withCStringNoCopy("cpu4");
+	case 5: return OSSymbol::withCStringNoCopy("cpu5");
+	case 6: return OSSymbol::withCStringNoCopy("cpu6");
+	case 7: return OSSymbol::withCStringNoCopy("cpu7");
+	default: return OSSymbol::withCStringNoCopy("cpu");
+	}
+}
+
+kern_return_t
+RavynDTIOCPU::registerWithMach(void)
+{
+	ml_processor_info_t info;
+	ipi_handler_t       ipi = NULL;
+	perfmon_interrupt_handler_func pmi = NULL;
+	kern_return_t       kr;
+
+	memset(&info, 0, sizeof(info));
+	info.cpu_id = (cpu_id_t)(uintptr_t)this;
+	info.phys_id = _physId;
+	info.log_id = _logId;
+	info.cluster_id = 0;
+	info.cluster_type = CLUSTER_TYPE_SMP;
+
+	kr = ml_processor_register(&info, &machProcessor, &ipi, &pmi);
+	ipi_handler = ipi;
+	IOLog("RavynDTIOCPU: cpu %u ml_processor_register rc=%d proc=%p\n",
+	    (unsigned)_logId, (int)kr, (void *)machProcessor);
+	return kr;
+}
+
+#undef super
+#define super IODTPlatformExpert
+
+/* Lane A2g round 2 (BULKTEST cycle224): processor_start returns as
+ * soon as PSCI CPU_ON returns, so boot and secondary kprintf/IOLog
+ * lines otherwise interleave byte-wise and the secondary copies of
+ * arm_cpu_init's online line are unreadable (the boot CPU never
+ * prints one at all: it enters via arm_init, not arm_init_cpu).
+ * Bring secondaries up one at a time instead: start, then poll the
+ * per-CPU online flag set at the end of arm_init_cpu, then an SGI
+ * echo (send SGI0, poll the target's receive counter in
+ * pe_gicv3_irq_handler). Evidence lines are printed here, by the
+ * boot CPU only, after each wait -- intact by construction, and
+ * stronger than a print: flag + delivered IPI read back. */
+static void
+ravyn_smp_yield(void)
+{
+#if defined(__arm64__)
+	__asm__ volatile ("yield" ::: "memory");
+#elif defined(__x86_64__)
+	__asm__ volatile ("pause" ::: "memory");
+#else
+	__asm__ volatile ("" ::: "memory");
+#endif
+}
+
+static uint64_t
+ravyn_smp_deadline(uint64_t timeout_ns)
+{
+	/* mach_timebase_info() is user-only (#ifndef KERNEL); the
+	 * kernel timebase rate is gPEClockFrequencyInfo (same source
+	 * osfmk/arm64/machine_routines.c uses). Fallback: ticks==ns. */
+	uint64_t hz = gPEClockFrequencyInfo.timebase_frequency_hz;
+
+	if (hz == 0) {
+		hz = 1000000000ULL;
+	}
+	return mach_absolute_time() + (timeout_ns * hz) / 1000000000ULL;
+}
+
+static boolean_t
+ravyn_smp_wait_online(unsigned int logId, uint64_t timeout_ns)
+{
+	uint64_t deadline = ravyn_smp_deadline(timeout_ns);
+
+	while (!ml_cpu_is_online(logId)) {
+		if (mach_absolute_time() >= deadline) {
+			return FALSE;
+		}
+		ravyn_smp_yield();
+	}
+	return TRUE;
+}
+
+/* Round 4 (cycle282: tim>0/all=0 — SGI dies in routing; A2e probe
+ * serials show frame1 TYPER affinity 0x01000001 while the winning
+ * probe SGI was plain-Aff0 0x2): sweep encodings per target —
+ * var0 production ml_cpu_signal (TYPER-derived), var1 plain Aff0,
+ * var2 full DT phys affinity — 500 ms each; report winner in
+ * *variant (9 = none). sgi=1 iff any variant acked. */
+static int
+ravyn_smp_probe_sgi(unsigned int logId, uint32_t phys, int boot,
+    unsigned int *timDelta, uint64_t *allDelta, unsigned int *bootDelta,
+    int *variant)
+{
+	uint32_t before, beforeTim, beforeBoot;
+	uint64_t beforeAll;
+	int      ack = 0, v;
+
+	*timDelta = 0;
+	*allDelta = 0;
+	*bootDelta = 0;
+	*variant = 9;
+	if (!gGicPresent || phys == (uint32_t)-1) {
+		return 0;
+	}
+	before = pe_gicv3_sgi_count(logId);
+	beforeTim = pe_gicv3_timer_count(logId);
+	beforeAll = pe_gicv3_sgi_count_total();
+	beforeBoot = (boot >= 0) ?
+	    pe_gicv3_sgi_count((unsigned int)boot) : 0;
+	for (v = 0; v < 3 && !ack; v++) {
+		uint64_t slice = ravyn_smp_deadline(500ULL * NSEC_PER_MSEC);
+
+		if (v == 0) {
+			ml_cpu_signal(phys);
+		} else if (v == 1) {
+			pe_gicv3_send_sgi_raw(1ULL << (phys & 0xf));
+		} else {
+			pe_gicv3_send_sgi_raw(
+			    (1ULL << (phys & 0xf)) |
+			    ((uint64_t)((phys >> 8) & 0xff) << 16) |
+			    ((uint64_t)((phys >> 16) & 0xff) << 32) |
+			    ((uint64_t)((phys >> 24) & 0xff) << 48));
+		}
+		while (mach_absolute_time() < slice) {
+			if (pe_gicv3_sgi_count(logId) != before) {
+				ack = 1;
+				*variant = v;
+				break;
+			}
+			ravyn_smp_yield();
+		}
+	}
+	*timDelta = pe_gicv3_timer_count(logId) - beforeTim;
+	*allDelta = pe_gicv3_sgi_count_total() - beforeAll;
+	if (boot >= 0) {
+		*bootDelta = pe_gicv3_sgi_count((unsigned int)boot) -
+		    beforeBoot;
+	}
+	return ack;
+}
+
+static void
+ravyn_smp_boot_evidence(int boot)
+{
+	uint32_t     phys;
+	int          sgi = 0, var = 9;
+	unsigned int tim = 0, bootDelta = 0;
+	uint64_t     allDelta = 0;
+
+	if (boot < 0) {
+		return;
+	}
+	phys = ml_get_cpu_phys_id((unsigned int)boot);
+	if (gGicPresent && phys != (uint32_t)-1) {
+		sgi = ravyn_smp_probe_sgi((unsigned int)boot, phys, boot,
+		    &tim, &allDelta, &bootDelta, &var);
+	}
+	IOLog("RavynDTPlatformExpert: cpu %d online=1 sgi=%d var=%d tim=%u all=%llu boot=%u\n",
+	    boot, sgi, var, tim, (unsigned long long)allDelta, bootDelta);
+}
+
+void
+RavynDTPlatformExpert::startSMPs(void)
+{
+	unsigned int       count = ml_get_cpu_count();
+	int                boot = ml_get_boot_cpu_number();
+	IOService          *provider = getProvider();
+	IOService          *attachTo = provider;
+	IORegistryEntry    *cpusNode = NULL;
+	RavynDTIOCPU       *objs[16];
+	unsigned int       i, nobj = 0;
+	boolean_t          istate;
+
+	IOLog("RavynDTPlatformExpert: SMP cpus=%u boot=%d psci=%d hw.ncpu=%u\n",
+	    count, boot, (int)pe_psci_present(),
+	    (unsigned)ml_get_max_cpus());
+	if (count <= 1 || !pe_psci_present()) {
+		ravyn_smp_boot_evidence(boot);
+		return;	/* -smp 1 / no PSCI: no secondaries to start */
+	}
+	if (gGicPresent) {
+		/* Round-4 SGI-encoding evidence: TYPER affinity per frame
+		 * (probe serials: frame1 = 0x01000001; winner SGI was 0x2).
+		 * Secondaries not started yet: these prints cannot race. */
+		for (i = 0; i < count; i++) {
+			IOLog("RavynDTPlatformExpert: gicr typer frame %u aff 0x%x\n",
+			    i, pe_gicv3_frame_affinity(i));
+		}
+	}
+	/* Attach the per-CPU services under the /cpus nub when it
+	 * published as a service, else under the platform device. */
+	if (provider != NULL) {
+		cpusNode = provider->childFromPath("cpus", gIODTPlane);
+	}
+	if (cpusNode != NULL) {
+		IOService *cpusSvc = OSDynamicCast(IOService, cpusNode);
+		if (cpusSvc != NULL) {
+			attachTo = cpusSvc;
+		}
+	}
+	if (attachTo == NULL) {
+		IOLog("RavynDTPlatformExpert: SMP no attach provider; skipping\n");
+		if (cpusNode != NULL) cpusNode->release();
+		return;
+	}
+	if (count > 16) {
+		count = 16;	/* array bound; kernel MAX_CPUS is smaller */
+	}
+	for (i = 0; i < count; i++) {
+		uint32_t        phys = ml_get_cpu_phys_id(i);
+		RavynDTIOCPU    *obj;
+
+		if (phys == (uint32_t)-1) {
+			continue;
+		}
+		obj = new RavynDTIOCPU;
+		if (obj == NULL || !obj->init()) {
+			IOLog("RavynDTPlatformExpert: cpu %u IOCPU alloc/init failed\n", i);
+			if (obj != NULL) obj->release();
+			continue;
+		}
+		obj->setupCPU(i, phys, (int)i == boot);
+		obj->attach(attachTo);
+		if (!obj->start(attachTo)) {
+			IOLog("RavynDTPlatformExpert: cpu %u IOCPU start failed\n", i);
+			obj->release();
+			continue;
+		}
+		obj->registerService();
+		objs[nobj++] = obj;
+	}
+	/* Register secondaries with Mach. ACPICPU's x86 note applies:
+	 * processor_init() inside ml_processor_register publishes the
+	 * processor slot last, so keep interrupts off across the loop
+	 * (no allocation of pageable memory happens here). */
+	istate = ml_set_interrupts_enabled(FALSE);
+	for (i = 0; i < nobj; i++) {
+		if (static_cast<int>(objs[i]->getCPUNumber()) == boot) {
+			continue;	/* boot CPU pre-registered by arm_init */
+		}
+		(void)objs[i]->registerWithMach();
+	}
+	ml_set_interrupts_enabled(istate);
+	/* Start each secondary in turn: processor_start -> cpu_start
+	 * -> PE_cpu_start -> RavynDTIOCPU::startCPU (PSCI CPU_ON).
+	 * The secondary runs arm_init_cpu -> slave_main on its own;
+	 * wait for its online flag (and SGI echo) before starting the
+	 * next, so at most one CPU prints at a time and each evidence
+	 * line below is read back, not raced. Bounded waits: a CPU
+	 * that never comes online logs online=0 and boot continues. */
+	for (i = 0; i < nobj; i++) {
+		kern_return_t kr;
+		unsigned int  logId;
+		boolean_t     online;
+		int           sgi = 0, var = 9;
+		unsigned int  tim = 0, bootDelta = 0;
+		uint64_t      allDelta = 0;
+
+		if (static_cast<int>(objs[i]->getCPUNumber()) == boot) {
+			continue;
+		}
+		logId = (unsigned)objs[i]->getCPUNumber();
+		kr = processor_start(objs[i]->getMachProcessor());
+		IOLog("RavynDTPlatformExpert: cpu %u processor_start rc=%d\n",
+		    logId, (int)kr);
+		online = (kr == KERN_SUCCESS) &&
+		    ravyn_smp_wait_online(logId, 5ULL * NSEC_PER_SEC);
+		if (online) {
+			sgi = ravyn_smp_probe_sgi(logId,
+			    ml_get_cpu_phys_id(logId), boot,
+			    &tim, &allDelta, &bootDelta, &var);
+		}
+		IOLog("RavynDTPlatformExpert: cpu %u online=%d sgi=%d var=%d tim=%u all=%llu boot=%u\n",
+		    logId, (int)online, sgi, var, tim,
+		    (unsigned long long)allDelta, bootDelta);
+	}
+	ravyn_smp_boot_evidence(boot);
+	if (cpusNode != NULL) {
+		cpusNode->release();
+	}
 }
 
 /* Same OSUnserialize format as gIOKernelConfigTables

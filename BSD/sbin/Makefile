@@ -6,6 +6,11 @@ IOKITUSER_LIB = ${MAKEOBJDIRPREFIX}${ROOT_SOURCE_DIR}/Kernel/IOKitUser/libIOKit.
 SUBDIR = mount_hfs
 .if exists(${IOKITUSER_LIB})
 SUBDIR += fsck_hfs newfs_hfs
+.elif "${TARGET_ARCH}" == "x86_64"
+# x86_64 always builds libIOKit.a in the Kernel stage; a missing artifact
+# here means a broken invocation (e.g. MAKEOBJDIRPREFIX unset), not a
+# legitimate skip. Warn loudly instead of silently dropping the tools.
+.warning "libIOKit.a not found at ${IOKITUSER_LIB}; fsck_hfs/newfs_hfs skipped on x86_64"
 .endif
 SUBDIR += fsck mount launchd dmesg reboot shutdown
 

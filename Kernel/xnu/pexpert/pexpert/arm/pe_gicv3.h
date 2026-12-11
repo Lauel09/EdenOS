@@ -26,4 +26,16 @@ void pe_gicv3_cpu_init(void);
 /* Send SGI intid (0-15) to the CPU with the given MPIDR affinity. */
 void pe_gicv3_send_sgi(uint32_t cpu_mpidr, uint32_t intid);
 
+/* SGIs received so far by logical cpu log_id (lane A2g SMP evidence). */
+uint32_t pe_gicv3_sgi_count(unsigned int log_id);
+
+/* Timer PPIs received by log_id; SGIs received on all CPUs (lane A2g
+ * round-3 SGI diagnostics). */
+uint32_t pe_gicv3_timer_count(unsigned int log_id);
+uint64_t pe_gicv3_sgi_count_total(void);
+
+/* Raw SGI1R write + GICR_TYPER affinity of frame (lane A2g round 4). */
+void pe_gicv3_send_sgi_raw(uint64_t sgi1r);
+uint32_t pe_gicv3_frame_affinity(unsigned int frame);
+
 #endif /* ! _PEXPERT_ARM_PE_GICV3_H */

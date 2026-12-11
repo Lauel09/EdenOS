@@ -198,6 +198,21 @@ int ml_get_cpu_number(uint32_t phys_id);
 
 int ml_get_max_cpu_number(void);
 
+#if defined(__arm64__)
+/* ravyn virt SMP (lane A2g): DT reg affinity (low 32 bits of the
+ * 64-bit reg cell) for a logical cpu id, (uint32_t)-1 if out of
+ * range; and glue to point the pre-registered boot cpu_data at its
+ * IOCPU object (cpu_id/cpu_phys_id), which arm_init leaves unset. */
+uint32_t ml_get_cpu_phys_id(unsigned int log_id);
+void ml_set_boot_cpu_id(cpu_id_t boot_cpu_id);
+/* ravyn virt SMP evidence (lane A2g): per-CPU online flag, set by
+ * arm_init_cpu at the end of secondary bring-up, read back by the
+ * boot CPU (secondary kprintf lines can interleave with boot prints;
+ * the flag cannot). */
+void ml_cpu_set_online(unsigned int log_id);
+boolean_t ml_cpu_is_online(unsigned int log_id);
+#endif /* defined(__arm64__) */
+
 /* Struct for ml_cpu_get_info */
 struct ml_cpu_info {
 	unsigned long           vector_unit;

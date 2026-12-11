@@ -240,6 +240,10 @@ __dead2
 void
 ml_cpu_signal_retract(unsigned int cpu_mpidr __unused)
 {
+	if (gGicPresent) {
+		/* ravyn virt: SGI is delivered immediately, nothing to retract. */
+		return;
+	}
 #if defined(HAS_IPI)
 	ml_cpu_signal_type(cpu_mpidr, ARM64_REG_IPI_RR_TYPE_RETRACT);
 #else
@@ -1156,6 +1160,49 @@ unsigned int
 ml_get_cpu_count(void)
 {
 	return avail_cpus;
+}
+
+/* ravyn virt SMP (lane A2g): see machine_routines.h. */
+uint32_t
+ml_get_cpu_phys_id(unsigned int log_id)
+{
+	if (log_id >= avail_cpus) {
+		return (uint32_t)-1;
+	}
+	return cpu_phys_ids[log_id];
+}
+
+void
+ml_set_boot_cpu_id(cpu_id_t boot_cpu_id)
+{
+	BootCpuData.cpu_id = boot_cpu_id;
+	if (boot_cpu >= 0 && (unsigned int)boot_cpu < avail_cpus) {
+		BootCpuData.cpu_phys_id = cpu_phys_ids[boot_cpu];
+	}
+}
+
+/* ravyn virt SMP evidence (lane A2g): written by arm_init_cpu on the
+ * incoming CPU just before slave_main, read by the boot CPU while it
+ * waits for that CPU (staggered processor_start). Volatile + DMB so
+ * the boot CPU observes the store once it is visible system-wide. */
+static volatile uint32_t ravyn_cpu_online[MAX_CPUS];
+
+void
+ml_cpu_set_online(unsigned int log_id)
+{
+	if (log_id < MAX_CPUS) {
+		ravyn_cpu_online[log_id] = 1;
+		__asm__ volatile ("dmb ish" ::: "memory");
+	}
+}
+
+boolean_t
+ml_cpu_is_online(unsigned int log_id)
+{
+	if (log_id >= MAX_CPUS) {
+		return FALSE;
+	}
+	return ravyn_cpu_online[log_id] != 0;
 }
 
 int
