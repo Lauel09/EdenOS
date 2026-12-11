@@ -110,7 +110,7 @@ SRCS = A8CFInit.c \
 #add_dependencies(plconvert CoreFoundation)
 
 # Apple used "x86" as shorthand for "little endian" here, so extend as needed
-.if "${CpuArch}" == "x86_64"
+.if "${CpuArch}" == "x86_64" || "${CpuArch}" == "aarch64" || "${CpuArch}" == "arm64"
 unicode_data_file_name = CFUnicodeData-L.mapping
 .else
 unicode_data_file_name = CFUnicodeData-B.mapping
@@ -140,6 +140,25 @@ CFLAGS = -ObjC -DCF_BUILDING_CF -DU_SHOW_CPLUSPLUS_API -DU_SHOW_DRAFT_API \
 	-include${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/mach/mach/mach.h \
 	-include${.CURDIR}/CoreFoundation_Prefix.h
 
+# arm64 (lane A3c): TUs here compile with -I Kernel/xnu/bsd first, whose
+# sys/cdefs.h leaves __DARWIN_ONLY_64_BIT_INO_T undefined for macOS, so
+# stat/fstat/readdir references get the $INODE64 asm suffix. The arm64
+# libSystem exports only the plain symbols (no legacy inode variants,
+# lane A3), so define it like the other -I-bsd-first components. x86_64
+# libsystem_c exports the $INODE64 symbols and is unchanged.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+CFLAGS += -D__DARWIN_ONLY_64_BIT_INO_T=1
+.endif
+
+# arm64 (lane A3c): compiler-rt's objdir is under MAKEOBJDIRPREFIX, not
+# ROOT_BINARY_DIR, and the archive is installed into the (arm64) SDK; use
+# the SDK copy there (Libraries/ICU precedent). x86_64 path unchanged.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+CF_COMPILER_RT = ${RAVYN_SDKROOT}/usr/lib/libclang_rt.osx.a
+.else
+CF_COMPILER_RT = ${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Libraries/llvm_target/compiler-rt/lib/ravynos/libclang_rt.osx.a
+.endif
+
 LDFLAGS = -Wl,-dylib -fexceptions -Wl,-init,___CFInitialize \
 	-Wl,-compatibility_version,150 -Wl,-current_version,${VERSION} \
 	-Wl,-alias_list,${.CURDIR}/SymbolAliases \
@@ -149,7 +168,7 @@ LDFLAGS = -Wl,-dylib -fexceptions -Wl,-init,___CFInitialize \
 	-Wl,-segprot,__UNICODE,r,r \
 	-F${RAVYN_SDKROOT}/System/Library/Frameworks -framework System \
 	-L${RAVYN_SDKROOT}/usr/lib -licucore -lobjc \
-	${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Libraries/llvm_target/compiler-rt/lib/ravynos/libclang_rt.osx.a
+	${CF_COMPILER_RT}
 SUBDIR =
 
 ${.OBJDIR}/mach-o/arch.h:

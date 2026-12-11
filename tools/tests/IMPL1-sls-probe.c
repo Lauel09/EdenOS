@@ -13,6 +13,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <dlfcn.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
@@ -319,8 +320,15 @@ main(void)
 	rc = ((int (*)(unsigned long long *))S("SLSGetUnifiedKeyMapping"))
 	    ((unsigned long long *)buf[0]);
 	printf("UnifiedKeyMapping rc=%d bytes=%d\n", rc, written(0));
-	{ CGSize ss = ((CGSize (*)(void))S("SLSStatusBarGetRequiredSpace"))();
-	  printf("StatusBarRequiredSpace=%.0f,%.0f\n", ss.width, ss.height); }
+	{ /* Only the width is defined on the host (spec R2: second word
+	   * unwritten), and it is WindowServer session state (R5): print its
+	   * machine-independent properties, not a cross-machine value. */
+	  CGSize sa = ((CGSize (*)(void))S("SLSStatusBarGetRequiredSpace"))();
+	  CGSize sb = ((CGSize (*)(void))S("SLSStatusBarGetRequiredSpace"))();
+	  printf("StatusBarRequiredSpace w=%.0f finite=%d integral=%d stable=%d nonneg=%d\n",
+	      sa.width, isfinite(sa.width) ? 1 : 0,
+	      sa.width == floor(sa.width) ? 1 : 0,
+	      sa.width == sb.width ? 1 : 0, sa.width >= 0 ? 1 : 0); }
 	{ const char *keys[] = { "kSLMenuBarIsRevealedKey", "kSLMenuBarRevealDurationKey",
 	      "kSLSMenuBarHasHiddenUserspaceBarKey", "kSLSMenuBarIncreasedContrast",
 	      "kSLSMenuBarRTLKey", "kSLSMenuBarReduceTransparency" };

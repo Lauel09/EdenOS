@@ -75,8 +75,21 @@ OSKextGetCurrentLoadTag(void)
 	return (OSKextLoadTag)KMOD_INFO_NAME.id;
 }
 
+#if defined(__arm64__) || defined(__aarch64__)
+/* C++ global-init callers check the int result; a void stub leaves
+ * x0 holding the dtor pointer and they trap (A6e, cycle153). */
+__private_extern__ int
+__cxa_atexit(void (*func)(void *), void *arg, void *dso_handle)
+{
+	(void)func;
+	(void)arg;
+	(void)dso_handle;
+	return 0;
+}
+#else
 __private_extern__ void
 __cxa_atexit(void)
 {
 	return;
 }
+#endif

@@ -19,6 +19,7 @@
  * IntelliMouse (4-byte wheel) ABI that libinput expects.
  */
 
+#if defined(__x86_64__)
 #include <sys/param.h>
 #include <sys/kernel.h>
 #include <sys/systm.h>
@@ -584,3 +585,7 @@ ps2_poll(void)
 		}
 	}
 }
+#else /* !__x86_64__: no i8042 PIO on arm64; evdev polls are no-ops. */
+void ps2_init(void) {}
+void ps2_poll(void) {}
+#endif /* __x86_64__ */

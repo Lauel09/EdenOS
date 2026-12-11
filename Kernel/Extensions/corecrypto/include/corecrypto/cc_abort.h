@@ -1,3 +1,9 @@
+/*
+ * E7 clean-room cc_abort glue.  Written from the corecrypto header contract
+ * (CC_KERNEL selects the kernel panic path, otherwise stderr + abort);
+ * no Apple corecrypto source was read.  Install name is unchanged because
+ * other components include <corecrypto/cc_abort.h>.
+ */
 #include <corecrypto/cc_config.h>
 
 #if CC_KERNEL

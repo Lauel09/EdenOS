@@ -6,7 +6,14 @@ SUBDIR =
 MK_WERROR = no
 LIB = system_m
 MSUN = ${.CURDIR}/../../../BSD/lib/msun
-.PATH: ${MSUN}/src ${MSUN}/ld80 ${MSUN}/x86 ${MSUN}/amd64 ${MSUN}/bsdsrc
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+MSUN_INCS = -I${MSUN}/src -I${MSUN}/aarch64
+MSUN_PATHS = ${MSUN}/src ${MSUN}/aarch64 ${MSUN}/bsdsrc
+.else
+MSUN_INCS = -I${MSUN}/src -I${MSUN}/ld80 -I${MSUN}/x86 -I${MSUN}/amd64
+MSUN_PATHS = ${MSUN}/src ${MSUN}/ld80 ${MSUN}/x86 ${MSUN}/amd64 ${MSUN}/bsdsrc
+.endif
+.PATH: ${MSUN_PATHS}
 
 SRCS = b_tgamma.c \
 	e_acos.c \
@@ -254,10 +261,18 @@ SRCS = b_tgamma.c \
 	s_ctanhf.c \
 	s_modf.c apple_libm.c apple_fenv.c
 
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+# Darwin arm64 long double is double: drop ld80/ld128 *l sources and the
+# classification sources with quad bit unions; apple_ld_alias.c provides
+# the *l symbols as aliases of the double functions (macOS arm64 ABI).
+SRCS := ${SRCS:Ncatrigl.c:Ne_acoshl.c:Ne_acosl.c:Ne_asinl.c:Ne_atan2l.c:Ne_atanhl.c:Ne_coshl.c:Ne_fmodl.c:Ne_hypotl.c:Ne_lgammal.c:Ne_lgammal_r.c:Ne_powl.c:Ne_remainderl.c:Ne_sinhl.c:Ne_sqrtl.c:Ninvtrig.c:Nk_cosl.c:Nk_sinl.c:Nk_tanl.c:Ns_asinhl.c:Ns_atanl.c:Ns_cargl.c:Ns_cbrtl.c:Ns_ceill.c:Ns_cexpl.c:Ns_cimagl.c:Ns_clogl.c:Ns_conjl.c:Ns_copysignl.c:Ns_cosl.c:Ns_cospil.c:Ns_cprojl.c:Ns_cpowl.c:Ns_creall.c:Ns_csqrtl.c:Ns_erfl.c:Ns_exp2l.c:Ns_expl.c:Ns_fabsl.c:Ns_floorl.c:Ns_fmal.c:Ns_fmaxl.c:Ns_fminl.c:Ns_frexpl.c:Ns_ilogbl.c:Ns_llrintl.c:Ns_logbl.c:Ns_logl.c:Ns_lrintl.c:Ns_modfl.c:Ns_nanl.c:Ns_nextafterl.c:Ns_nexttoward.c:Ns_remquol.c:Ns_rintl.c:Ns_roundl.c:Ns_scalbnl.c:Ns_sinl.c:Ns_sincosl.c:Ns_sinpil.c:Ns_tanhl.c:Ns_tanl.c:Ns_tanpil.c:Ns_truncl.c:Nw_cabsl.c:Nb_tgammal.c:Ns_isfinite.c:Ns_isnan.c:Ns_isnormal.c:Ns_signbit.c}
+SRCS += apple_ld_alias.c
+.endif
+
 CFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
 	-Wno-nullability-completeness -fno-math-errno -fno-builtin -w \
-	-I${.CURDIR}/compat -I${MSUN}/src -I${MSUN}/ld80 -I${MSUN}/x86 \
-	-I${MSUN}/amd64 -include ${.CURDIR}/compat/msun_compat.h
+	-I${.CURDIR}/compat ${MSUN_INCS} \
+	-include ${.CURDIR}/compat/msun_compat.h
 CFLAGS.apple_fenv.c = -DAPPLE_FENV_IMPL
 CXXFLAGS = ${CFLAGS}
 LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \

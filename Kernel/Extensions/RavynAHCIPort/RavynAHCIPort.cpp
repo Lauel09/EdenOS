@@ -854,6 +854,12 @@ RavynAHCIPort::issueCommand(PortState &portState,
         return false;
     }
 
+    /* arm64: push CPU-written command/DMA memory to the point of DMA
+     * coherence before the HBA reads it. QEMU virt is coherent and
+     * prepare() is a no-op there, but the IOKit DMA API is the contract
+     * on every arch (no x86 coherence assumptions in the driver). */
+    portState.mem->prepare(kIODirectionInOut);
+
     portWrite32(portState.port, PORT_CI, 1U);
 
     for (uint32_t i = 0; i < AHCI_TIMEOUT_MS; i++) {
@@ -864,12 +870,16 @@ RavynAHCIPort::issueCommand(PortState &portState,
         if (is & PORT_IS_TFES) {
             AHCI_Log("Command 0x%02x failed port=%u IS=%08x TFD=%08x",
                     ataCommand, portState.port, is, tfd);
+            portState.mem->complete(kIODirectionInOut);
             recoverWedgedPort(portState.port);
             unlock();
             return false;
         }
 
         if ((ciNow & 1U) == 0) {
+            /* DMA-written bounce buffer is visible only after complete()
+             * on non-coherent platforms; harmless no-op on coherent ones. */
+            portState.mem->complete(kIODirectionInOut);
             if (!write)
                 bcopy((const void *)dmaBuf, buffer, byteCount);
             unlock();
@@ -893,6 +903,7 @@ RavynAHCIPort::issueCommand(PortState &portState,
             portRead32(portState.port, PORT_CI),
             portRead32(portState.port, PORT_IS),
             portRead32(portState.port, PORT_TFD));
+    portState.mem->complete(kIODirectionInOut);
     recoverWedgedPort(portState.port);
     unlock();
     return false;

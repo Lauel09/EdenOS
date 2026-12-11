@@ -92,10 +92,28 @@ private:
     RavynAHCIDisk       * fDiskNubs[32];
     PortState             fPorts[32];
 
+#if defined(__arm64__)
+    /* arm64/HVF: plain single-register ldr/str only (Docs/arm64/A2c.md);
+     * a volatile dereference with a computed offset compiles to a scaled
+     * register-indexed form, which HVF cannot emulate (ISV=0 abort). */
+    inline uint32_t hbaRead32(uint32_t offset) const
+    {
+        uint32_t v;
+        uint64_t addr = (uint64_t)(fABAR + offset);
+        __asm__ volatile ("ldr %w0, [%1]" : "=r"(v) : "r"(addr) : "memory");
+        return v;
+    }
+    inline void hbaWrite32(uint32_t offset, uint32_t val) const
+    {
+        uint64_t addr = (uint64_t)(fABAR + offset);
+        __asm__ volatile ("str %w1, [%0]" :: "r"(addr), "r"(val) : "memory");
+    }
+#else
     inline uint32_t hbaRead32(uint32_t offset) const
         { return *(volatile uint32_t *)(fABAR + offset); }
     inline void hbaWrite32(uint32_t offset, uint32_t val) const
         { *(volatile uint32_t *)(fABAR + offset) = val; }
+#endif
     inline uint32_t portRead32(int port, uint32_t reg) const
         { return hbaRead32(PORT_REGS_BASE + port * PORT_REGS_SIZE + reg); }
     inline void portWrite32(int port, uint32_t reg, uint32_t val) const

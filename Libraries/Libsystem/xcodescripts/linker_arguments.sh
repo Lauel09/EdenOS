@@ -9,6 +9,13 @@ shopt -s nullglob
 
 ARCHS="$1"
 VARIANTS="$2"
+
+# arm64 (lane A3): this tree's ${CpuArch} spelling is "aarch64", but
+# lipo -verify_arch and tapi --verify-arch only know "arm64" (host
+# probes: both reject "aarch64"). Map for the verify calls only;
+# output filenames keep ${arch}. Identity for other arches.
+VARCH="$ARCHS"
+[ "$ARCHS" = aarch64 ] && VARCH=arm64
 OUTPUTDIR="$3"
 SDKROOT="$4"
 SRCROOT="$5"
@@ -54,20 +61,23 @@ for arch in ${ARCHS}; do
 	# non-normal variants can always link against normal clients
 	cd ${LSYS} && ls lib*.{dylib,tbd,api,spi} | sed -E -e 's/_(debug|profile|static)\././' | while read l; do
 		if [ "${l: -6}" == ".dylib" ]; then
-			xcrun -sdk "${SDKROOT}" lipo "${LSYS}/${l}" -verify_arch "${arch}" #2>/dev/null
+			xcrun -sdk "${SDKROOT}" lipo "${LSYS}/${l}" -verify_arch "${VARCH}" #2>/dev/null
 		else
-			xcrun -sdk "${SDKROOT}" tapi archive "${LSYS}/${l}" --verify-arch "${arch}" 2>/dev/null
+			xcrun -sdk "${SDKROOT}" tapi archive "${LSYS}/${l}" --verify-arch "${VARCH}" 2>/dev/null
 		fi
 		if [ $? -eq 0 ]; then
 			  echo "${l}"
 		fi
 	done | sed -E -e 's/^lib//' -e 's/\..*$$//'  | sort -u > ${INUSRLIBSYSTEM}
 	[ -d ${LIBSYS} ] && cd ${LIBSYS} && ls lib*.a | sed -E -e 's/_(debug|profile|static)\././' | while read l; do
-	    xcrun -sdk "${SDKROOT}" lipo "${LIBSYS}/${l}" -verify_arch "${arch}" 2>/dev/null
+	    xcrun -sdk "${SDKROOT}" lipo "${LIBSYS}/${l}" -verify_arch "${VARCH}" 2>/dev/null
 	    if [ $? -eq 0 ]; then
 		echo "${l}"
 	    fi
 	done | sed -E -e 's/^lib//' -e 's/\..*$$//' | sort -u > ${INUSRLOCALLIBSYSTEM}
+	# Fresh SDKs may lack usr/local/lib/system entirely (arm64 SDK);
+	# downstream egrep/comm expect the file to exist (empty = no libs).
+	[ -f ${INUSRLOCALLIBSYSTEM} ] || : > ${INUSRLOCALLIBSYSTEM}
 
 	while read line ; do
 	    for lib in ${line} ; do
@@ -110,7 +120,7 @@ for arch in ${ARCHS}; do
 	# Allow static archives to degrade to their non-variant versions
 	cat ${FROMUSRLOCALLIBSYSTEM} | while read lib; do
 	    LPATH="${LIBSYS}/lib${lib}${SUFFIX}.a"
-	    xcrun -sdk "${SDKROOT}" lipo "${LPATH}" -verify_arch "${arch}" 2>/dev/null
+	    xcrun -sdk "${SDKROOT}" lipo "${LPATH}" -verify_arch "${VARCH}" 2>/dev/null
 	    if [ $? -ne 0 ]; then
 		LPATH="${LIBSYS}/lib${lib}.a"
 	    fi

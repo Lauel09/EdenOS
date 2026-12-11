@@ -47,6 +47,11 @@
  * SUCH DAMAGE.
  */
 
+#if defined(__arm64__)
+/* arm64 setters below need __DARWIN_C_FULL (mach/arm/_structs.h:172);
+ * _XOPEN_SOURCE alone caps __DARWIN_C_LEVEL at _POSIX_C_SOURCE. */
+#define _DARWIN_C_SOURCE 1
+#endif
 #define _XOPEN_SOURCE 600L
 #include <ucontext.h>
 #include <errno.h>
@@ -211,6 +216,91 @@ makecontext(ucontext_t *ucp, void (*start)(), int argc, ...)
 		mc->__ss.__eip = (int)_ctx_start;
 #endif
 	}
+}
+
+#elif defined(__arm64__)
+
+/* arm64 branch from libplatform-254.80.2 ucontext/generic/makecontext.c.
+ * Sets up x19=uctx, x20=munged func, fp=stack top, sp=args, lr=_ctx_start
+ * for the arm64 _setcontext/_ctx_start asm. */
+#include <ptrauth.h>
+#include <os/tsd.h>
+#include <platform/compat.h>
+#include <platform/string.h>
+#include <mach/arm/thread_status.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <unistd.h>
+#include <sys/param.h>
+
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+
+extern void _ctx_start(void (*user_func)());
+
+void
+_ctx_done(ucontext_t *uctx)
+{
+	if (uctx->uc_link == NULL) {
+		_exit(0);
+	} else {
+		uctx->uc_mcsize = 0;
+		setcontext((ucontext_t *) uctx->uc_link);
+		__builtin_trap();
+	}
+}
+
+#define ALIGN_TO_16_BYTES(addr) (addr & ~0xf)
+#define ARM64_REGISTER_ARGS 8
+
+void
+makecontext(ucontext_t *uctx, void (*func)(void), int argc, ...)
+{
+	if (uctx == NULL) {
+		return;
+	}
+
+	if (uctx->uc_stack.ss_sp == NULL) {
+		goto error;
+	}
+
+	if (argc < 0 || argc > NCARGS) {
+		goto error;
+	}
+
+	uctx->uc_mcontext = (mcontext_t) &uctx->__mcontext_data;
+
+	bzero(uctx->uc_stack.ss_sp, uctx->uc_stack.ss_size);
+
+	uintptr_t fp = (char *) uctx->uc_stack.ss_sp + uctx->uc_stack.ss_size;
+	fp = ALIGN_TO_16_BYTES(fp);
+
+	int padded_argc = (argc < ARM64_REGISTER_ARGS) ? ARM64_REGISTER_ARGS : argc;
+
+	uintptr_t sp = fp - (sizeof(int) * padded_argc);
+	sp = ALIGN_TO_16_BYTES(sp);
+
+	int *current_arg_addr = (int *) sp;
+
+	va_list argv;
+	va_start(argv, argc);
+	for (int i = 0; i < argc; i++) {
+		*current_arg_addr = va_arg(argv, int);
+		current_arg_addr++;
+	}
+	va_end(argv);
+
+	mcontext_t mctx = uctx->uc_mcontext;
+
+	arm_thread_state64_set_fp(mctx->__ss, fp);
+	arm_thread_state64_set_sp(mctx->__ss, sp);
+	arm_thread_state64_set_lr_fptr(mctx->__ss, (void *) _ctx_start);
+
+	mctx->__ss.__x[19] = uctx;
+	mctx->__ss.__x[20] = _OS_PTR_MUNGE(func);
+	return;
+error:
+	uctx->uc_mcsize = 0;
+	return;
 }
 
 #else

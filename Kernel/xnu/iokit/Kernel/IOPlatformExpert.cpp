@@ -48,6 +48,7 @@
 #include <libkern/c++/OSContainers.h>
 #include <libkern/crypto/sha1.h>
 #include <libkern/OSAtomic.h>
+#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1d initWithArgs markers (no-op off arm64/BCM2837) */
 
 extern "C" {
 #include <machine/machine_routines.h>
@@ -1536,8 +1537,10 @@ IODTPlatformExpert::createNubs( IOService * parent, OSIterator * iter )
 				continue;
 			}
 
+			RAVYN_LATE_PUTC(0x6c);	/* 'l': before nub registerService */
 			nub->attach( parent );
 			nub->registerService();
+			RAVYN_LATE_PUTC(0x6d);	/* 'm': nub registerService returned */
 		}
 		iter->release();
 	}
@@ -1553,6 +1556,7 @@ IODTPlatformExpert::processTopLevel( IORegistryEntry * rootEntry )
 	IORegistryEntry *   cpus;
 	IORegistryEntry *   options;
 
+	RAVYN_LATE_PUTC(0x6f);	/* 'o': processTopLevel entered */
 	// infanticide
 	kids = IODTFindMatchingEntries( rootEntry, 0, deleteList());
 	if (kids) {
@@ -1578,15 +1582,19 @@ IODTPlatformExpert::processTopLevel( IORegistryEntry * rootEntry )
 		}
 	}
 
+	RAVYN_LATE_PUTC(0x69);	/* 'i': processTopLevel past options step */
+
 	// Publish the cpus.
 	cpus = rootEntry->childFromPath( "cpus", gIODTPlane);
 	if (cpus) {
 		createNubs( this, IODTFindMatchingEntries( cpus, kIODTExclusive, NULL));
 		cpus->release();
 	}
+	RAVYN_LATE_PUTC(0x6a);	/* 'j': cpu nubs published */
 
 	// publish top level, minus excludeList
 	createNubs( this, IODTFindMatchingEntries( rootEntry, kIODTExclusive, excludeList()));
+	RAVYN_LATE_PUTC(0x6b);	/* 'k': top-level nubs published */
 }
 
 IOReturn
@@ -1848,18 +1856,21 @@ IOPlatformExpertDevice::initWithArgs(
 	IORegistryEntry *   dt = NULL;
 	bool                ok;
 
+	RAVYN_LATE_PUTC(0x30);	/* '0': initWithArgs entered */
 	// dtTop may be zero on non- device tree systems
 	if (dtTop && (dt = IODeviceTreeAlloc( dtTop ))) {
 		ok = super::init( dt, gIODTPlane );
 	} else {
 		ok = super::init();
 	}
+	RAVYN_LATE_PUTC(0x31);	/* '1': DT alloc + super init done */
 
 	if (!ok) {
 		return false;
 	}
 
 	workLoop = IOWorkLoop::workLoop();
+	RAVYN_LATE_PUTC(0x32);	/* '2': IOWorkLoop::workLoop done */
 	if (!workLoop) {
 		return false;
 	}

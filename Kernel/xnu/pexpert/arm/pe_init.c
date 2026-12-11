@@ -21,6 +21,7 @@
 #include <pexpert/arm/board_config.h>
 #elif defined __arm64__
 #include <pexpert/arm64/board_config.h>
+#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1b early PL011 trace */
 #endif
 
 
@@ -84,6 +85,19 @@ static void
 check_for_panic_log(void)
 {
 #ifdef PLATFORM_PANIC_LOG_PADDR
+	{
+		/* ravyn QEMU virt: the Pi panic region (0x3c0fc000) is
+		 * unimplemented MMIO on virt; there is no panic buffer. */
+		DTEntry armio;
+		char *dtype = NULL;
+		uint32_t dtsz = 0;
+
+		if (DTFindEntry("name", "arm-io", &armio) == kSuccess &&
+		    DTGetProperty(armio, "device_type", (void **)&dtype, &dtsz) == kSuccess &&
+		    dtype != NULL && !strcmp(dtype, "qemu-virt-io")) {
+			return;
+		}
+	}
 	gPanicBase = ml_io_map_wcomb(PLATFORM_PANIC_LOG_PADDR, PLATFORM_PANIC_LOG_SIZE);
 	panic_text_len = PLATFORM_PANIC_LOG_SIZE - sizeof(struct embedded_panic_header);
 	gPanicSize = PLATFORM_PANIC_LOG_SIZE;
@@ -240,6 +254,7 @@ PE_init_iokit(void)
 	PE_init_printf(TRUE);
 
 	printf("iBoot version: %s\n", firmware_version);
+	RAVYN_LATE_PUTC(0x41);	/* 'A': iBoot version printf done */
 
 	if (kSuccess == DTLookupEntry(0, "/chosen/memory-map", &entry)) {
 		boot_progress_element *bootPict;
@@ -334,7 +349,9 @@ PE_init_iokit(void)
 		KDBG_RELEASE(IOKDBG_CODE(DBG_BOOTER, 0), start_time_value, debug_wait_start_value, load_kernel_start_value, populate_registry_time_value);
 	}
 
+	RAVYN_LATE_PUTC(0x42);	/* 'B': before StartIOKit */
 	StartIOKit(PE_state.deviceTreeHead, PE_state.bootArgs, (void *) 0, (void *) 0);
+	RAVYN_LATE_PUTC(0x43);	/* 'C': StartIOKit returned */
 }
 
 void
@@ -352,6 +369,12 @@ PE_init_platform(boolean_t vm_initialized, void *args)
 	unsigned int    size;
 	void          **prop;
 	boot_args      *boot_args_ptr = (boot_args *) args;
+
+	/* Direct-PL011 trace is only valid pre-arm_vm_init (bootstrap V=P
+	 * window); the vm_initialized path runs after TTBRs are switched. */
+	if (!vm_initialized) {
+		RAVYN_EARLY_TRACE("[A1b] PE_init_platform(FALSE)\r\n");
+	}
 
 	if (PE_state.initialized == FALSE) {
 		PE_state.initialized = TRUE;
@@ -449,6 +472,7 @@ PE_init_platform(boolean_t vm_initialized, void *args)
 void
 PE_create_console(void)
 {
+	RAVYN_LATE_PUTC(0x44);	/* 'D': PE_create_console entered */
 	/*
 	 * Check the head of VRAM for a panic log saved on last panic.
 	 * Do this before the VRAM is trashed.
@@ -460,6 +484,7 @@ PE_create_console(void)
 	} else {
 		PE_initialize_console(&PE_state.video, kPETextMode);
 	}
+	RAVYN_LATE_PUTC(0x45);	/* 'E': PE_create_console done */
 }
 
 int

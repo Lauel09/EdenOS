@@ -26,6 +26,12 @@ CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${.CURDIR:H}/xnu/libkern -I${.CURDIR:H}/xnu/EXTERNAL_HEADERS \
 	-I${.CURDIR:H}/xnu/libkern/libkern -DPRIVATE -g \
 	-Wno-nullability-completeness
+# arm64: PAGE_SIZE is vm_page_size (variable), not a compile-time constant,
+# so kxld_util.c's static initializer fails. Pin it via a force-include shim
+# (16K pages, __ARM_16K_PG__=1). x86_64 path unchanged.
+.if ${TARGET_ARCH} == "arm64"
+CFLAGS.kxld_util.o += -include${.CURDIR}/kxld-arm64-pagesize.h
+.endif
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}
 
 all: lib${LIB}.a

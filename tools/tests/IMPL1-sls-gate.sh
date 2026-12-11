@@ -6,6 +6,16 @@
 # boots the guest with WindowServer running and requires the probe output to
 # be byte-identical to the Apple host.  Takes/releases a shared bootslot.
 # Usage: sh tools/tests/IMPL1-sls-gate.sh [out/IMPL1-slsprobe]
+# Determinism (defect 4): SLSStatusBarGetRequiredSpace's width is a uint32
+# maintained in the WindowServer main-connection session object, not derived
+# from status items/display/locale (Docs/specs/sls-statusbar-required-space.md
+# R3/R5). Host-measured 2026-12-10 (macOS 26.3.1): 204, stable over 20 runs,
+# 4 locales and AppKit status-item create/remove; 182 on 2026-11-27, 190 in
+# an earlier session (P4). Its second field is unwritten on the host (R2;
+# measured leftover-register garbage at an AppKit callsite). The probe
+# therefore prints the defined width's properties only (finite/integral/
+# stable/nonneg, two calls), and the compare below requires the same-run
+# host and guest properties to match, enumerating any width difference.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
@@ -44,7 +54,7 @@ release() {
 }
 trap release EXIT HUP INT TERM
 while [ -z "$SLOT" ]; do
-    for n in 1 2 3; do
+    for n in 1 2; do
         if mkdir "$COORD/bootslot.$n" 2>/dev/null; then SLOT="bootslot.$n"; break; fi
     done
     [ -n "$SLOT" ] || sleep 20
@@ -72,6 +82,22 @@ if b is None or e is None:
 # serial console interleaves with the probe's output.
 logline = re.compile(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+ \S+\[\d+:")
 guest = [l for l in lines[b:e + 1] if l and not logline.match(l)]
+# StatusBarRequiredSpace: compare the defined width's properties (same-run
+# host vs guest); the width value itself is per-session WindowServer state
+# and is enumerated below, not byte-compared (see header).
+sb_re = re.compile(r"^StatusBarRequiredSpace w=(-?\d+) finite=(\d) integral=(\d) stable=(\d) nonneg=(\d)$")
+def sb_norm(ls):
+    hits = [i for i, l in enumerate(ls) if l.startswith("StatusBarRequiredSpace ")]
+    if len(hits) != 1:
+        print("IMPL1-sls: FAIL StatusBarRequiredSpace lines=%d (want 1)" % len(hits)); sys.exit(1)
+    m = sb_re.match(ls[hits[0]])
+    if not m or m.groups()[1:] != ("1", "1", "1", "1"):
+        print("IMPL1-sls: FAIL StatusBarRequiredSpace properties %r (want finite/integral/stable/nonneg all 1)" % ls[hits[0]]); sys.exit(1)
+    w = int(m.group(1))
+    ls[hits[0]] = "StatusBarRequiredSpace properties-ok"
+    return w
+host_sb_w = sb_norm(host); guest_sb_w = sb_norm(guest)
+print("IMPL1-sls: note StatusBarRequiredSpace width host=%d guest=%d (WindowServer session state, spec R5/P4; properties compared)" % (host_sb_w, guest_sb_w))
 if guest != host:
     for i, (h, g) in enumerate(zip(host, guest)):
         if h != g:

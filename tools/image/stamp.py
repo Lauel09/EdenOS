@@ -12,7 +12,11 @@ size or mtime change is outside what bmake/cp produce in this workflow.  It is
 used only to decide whether a previously built root.img can be reused.
 
 Usage:
-    stamp.py ROOT BUILD_DIR [--job PLIST ...]
+    stamp.py ROOT BUILD_DIR [--sysroot NAME] [--job PLIST ...]
+
+--sysroot NAME names the sysroot directory under BUILD_DIR (default
+"sysroot"; xnu-boot.sh passes "sysroot-arm64" for --arch arm64 so an arm64
+root image never reuses an x86_64-stamped cache entry, or vice versa).
 """
 import hashlib
 import os
@@ -93,21 +97,31 @@ def walk(h, base, rel):
 def main(argv):
     args = list(argv)
     if len(args) < 2:
-        print("stamp.py: usage: ROOT BUILD_DIR [--job PLIST ...]", file=sys.stderr)
+        print("stamp.py: usage: ROOT BUILD_DIR [--sysroot NAME] [--job PLIST ...]",
+              file=sys.stderr)
         return 2
     root, build = args[0], args[1]
-    sysroot = os.path.join(build, "sysroot")
+    sysroot_name = "sysroot"
     jobs = []
     i = 2
     while i < len(args):
-        if args[i] == "--job" and i + 1 < len(args):
+        if args[i] == "--sysroot" and i + 1 < len(args):
+            sysroot_name = args[i + 1]; i += 2
+        elif args[i] == "--job" and i + 1 < len(args):
             jobs.append(args[i + 1]); i += 2
         else:
             print("stamp.py: unknown arg %s" % args[i], file=sys.stderr)
             return 2
+    sysroot = os.path.join(build, sysroot_name)
 
     h = hashlib.sha256()
-    h.update(b"ravyn-rootimg-stamp-v1\n")
+    # The sysroot name is part of the stamp: identical metadata in sysroot
+    # and sysroot-arm64 must not collide across architectures.  The default
+    # name keeps the exact v1 bytes so existing x86_64 cache entries still hit.
+    if sysroot_name == "sysroot":
+        h.update(b"ravyn-rootimg-stamp-v1\n")
+    else:
+        h.update(("ravyn-rootimg-stamp-v1 sysroot=%s\n" % sysroot_name).encode())
     for rel in SYSROOT_TREES:
         walk(h, sysroot, rel)
     for rel in SYSROOT_FILES:

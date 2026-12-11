@@ -95,6 +95,20 @@
  * Now include the Apple version of sys/cdefs.h
  */
 
+/*
+ * arm64 libc: the include path can reach xnu's bsd/sys/cdefs.h before the
+ * SDK's, and that copy only defines the MacOSX __DARWIN_ONLY_* values for
+ * x86 (0/1/0) or leaves them undefined.  The MacOSX arm64 SDK has 1/1/1
+ * (host ground truth), and libc-features.h checks them.  Defining them
+ * here is harmless when the SDK header is reached instead: it repeats the
+ * same values.
+ */
+#if defined(__arm64__) && !defined(KERNEL)
+#define __DARWIN_ONLY_64_BIT_INO_T	1
+#define __DARWIN_ONLY_UNIX_CONFORMANCE	1
+#define __DARWIN_ONLY_VERS_1050		1
+#endif
+
 #include_next <sys/cdefs.h>
 
 /*

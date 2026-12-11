@@ -18,7 +18,14 @@ SRCS =  asl.c \
 	asl_ipcUser.c
 
 SLF = /System/Library/Frameworks
+# arm64: osfmk/arm/proc_reg.h (reached via Kernel.framework PrivateHeaders)
+# requires a board-config macro.  Match the kernel lane's MACHINE_CONFIG
+# (BCM2837; tools/kbuild-arm64.sh).  x86_64 build unaffected.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+ARCH_DEFINES = -DARM64_BOARD_CONFIG_BCM2837
+.endif
 CFLAGS = -DXPC_DEBUG -DMACH -D__APPLE__ -D__DARWIN_C_LEVEL=__DARWIN_C_FULL \
+	${ARCH_DEFINES} \
 	-D_DARWIN_C_SOURCE -D_POSIX_C_SOURCE=200809L -fblocks \
 	--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wno-implicit-function-declaration -Wno-error \

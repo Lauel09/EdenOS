@@ -470,8 +470,14 @@
  */
 
 /* These settings are particular to each product. */
-/* Platform: MacOSX */
+/* Platform: MacOSX. arm64 (lane A3): only x86 arches keep the $INODE64
+ * compat suffix (host SDK sys/cdefs.h MacOSX block); arm64 libSystem
+ * exports plain symbols. Mirrors the usr/include/sys/cdefs.h fix. */
+#if defined(__i386__) || defined(__x86_64__)
 #define __DARWIN_ONLY_64_BIT_INO_T      0
+#else
+#define __DARWIN_ONLY_64_BIT_INO_T      1
+#endif
 /* #undef __DARWIN_ONLY_UNIX_CONFORMANCE (automatically set for 64-bit) */
 #define __DARWIN_ONLY_VERS_1050         0
 

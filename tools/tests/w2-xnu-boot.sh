@@ -417,6 +417,37 @@ else
     qpid=$!
     input_pid=""
     qmp_pid=""
+    qemu_reaped=0
+    qemu_alive() {
+        _st=$(ps -p "$1" -o stat= 2>/dev/null | tr -d ' ')
+        [ -n "$_st" ] || return 1
+        case $_st in Z*) return 1 ;; esac
+        return 0
+    }
+    stop_pid() {
+        [ -n "$1" ] || return 0
+        if qemu_alive "$1"; then
+            kill "$1" 2>/dev/null || true
+            _n=0
+            while qemu_alive "$1" && [ "$_n" -lt 10 ];
+            do sleep 0.5; _n=$((_n + 1)); done
+            if qemu_alive "$1"; then kill -9 "$1" 2>/dev/null || true; fi
+        fi
+        wait "$1" 2>/dev/null || true
+    }
+    cleanup_qemu() {
+        [ "$qemu_reaped" = 1 ] && return 0
+        qemu_reaped=1
+        stop_pid "$qpid"
+        [ -n "${input_pid:-}" ] && stop_pid "$input_pid" || true
+        [ -n "${qmp_pid:-}" ] && stop_pid "$qmp_pid" || true
+        return 0
+    }
+    trap cleanup_qemu EXIT
+    if [ "$INTERACTIVE" = 0 ]; then
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+    fi
     if [ -n "$INPUT_SCRIPT" ]; then
         python3 "$ROOT/tools/qmp-input.py" "$OUT/qmp.sock" "$INPUT_SCRIPT" \
             "$OUT/serial.log" > "$OUT/qmp-input.log" 2>&1 &
@@ -579,31 +610,64 @@ PY
     }
     i=0
     stopped_on=""
-    while { [ "$SECS" -eq 0 ] || [ "$i" -lt "$SECS" ]; } && kill -0 "$qpid" 2>/dev/null; do
+    ff_reason=""
+    rootwait_since=0
+    rootstill_since=0
+    while { [ "$SECS" -eq 0 ] || [ "$i" -lt "$SECS" ]; } && qemu_alive "$qpid"; do
         [ -z "$SCREENDUMPS" ] || sd_check 0
         if [ -n "$STOP_ON" ] && grep -a -q -E "$STOP_ON" "$OUT/serial.log" 2>/dev/null; then
             stopped_on=1
             break
+        fi
+        if [ -z "$ff_reason" ] && [ "$INTERACTIVE" = 0 ] &&
+           [ "${XNU_BOOT_FASTFAIL:-1}" != 0 ]; then
+            if _ff=$(grep -a -m1 -E 'panic\(|Debugger called:|Kernel trap|Fatal trap|double fault|Triple fault|kxld:.*[Ff]ailed' "$OUT/serial.log" 2>/dev/null); then
+                ff_reason="FAIL fast-fail signature: $_ff"
+            else
+                _rw=$(awk '/BSD root:/{still=0; wait=0} /Still waiting for root device/{still++} /IOFindBSDRoot: waiting for root device to appear/{if (!wait) wait=1} END{print (still+0), (wait+0)}' "$OUT/serial.log" 2>/dev/null)
+                _still=$(printf '%s' "$_rw" | cut -d' ' -f1)
+                _wait=$(printf '%s' "$_rw" | cut -d' ' -f2)
+                _now=$(date +%s)
+                if [ "${_wait:-0}" = 1 ]; then
+                    [ "$rootwait_since" -eq 0 ] && rootwait_since=$_now
+                else
+                    rootwait_since=0
+                fi
+                if [ "${_still:-0}" -ge 1 ]; then
+                    [ "$rootstill_since" -eq 0 ] && rootstill_since=$_now
+                else
+                    rootstill_since=0
+                fi
+                if [ "${_still:-0}" -ge 3 ]; then
+                    ff_reason="FAIL root-wait: Still waiting for root device x${_still} with no BSD root after it"
+                elif [ "${_still:-0}" -ge 1 ] && [ $((_now - rootstill_since)) -ge 20 ]; then
+                    ff_reason="FAIL root-wait: Still waiting for root device, no BSD root 20s after first repeat"
+                fi
+            fi
+            if [ -n "$ff_reason" ]; then
+                log_warn "$ff_reason"
+                break
+            fi
         fi
         sleep 1; i=$((i + 1))
     done
     if [ -n "$stopped_on" ]; then
         log_info "--stop-on matched: $STOP_ON"
     fi
-    if [ -n "$SCREENDUMPS" ] && kill -0 "$qpid" 2>/dev/null; then
+    if [ -z "$ff_reason" ] && [ -z "$stopped_on" ] &&
+       [ "$INTERACTIVE" = 0 ] && ! qemu_alive "$qpid"; then
+        if [ "$SECS" -eq 0 ] || [ "$i" -lt "$SECS" ]; then
+            log_warn "FAIL fast-fail: QEMU exited after ${i}s (before marker/timeout)"
+        fi
+    fi
+    if [ -n "$SCREENDUMPS" ] && qemu_alive "$qpid"; then
         sd_check 1
     fi
-    kill "$qpid" 2>/dev/null || true
-    wait "$qpid" 2>/dev/null || true
-    if [ -n "$input_pid" ]; then
-        kill "$input_pid" 2>/dev/null || true
-        wait "$input_pid" 2>/dev/null || true
-    fi
-    if [ -n "$qmp_pid" ]; then
-        kill "$qmp_pid" 2>/dev/null || true
-        wait "$qmp_pid" 2>/dev/null || true
-        qmp_pid=""
-    fi
+    stop_pid "$qpid"
+    [ -n "$input_pid" ] && stop_pid "$input_pid" || true
+    [ -n "$qmp_pid" ] && stop_pid "$qmp_pid" || true
+    qmp_pid=""
+    qemu_reaped=1
     log_info "QEMU ran ${i}s"
     [ "$INTERACTIVE" = 1 ] && stty sane 2>/dev/null || true
 fi

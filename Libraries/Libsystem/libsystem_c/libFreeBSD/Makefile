@@ -458,8 +458,11 @@ SRCS =  compat-43/FreeBSD/gethostid.c \
 
 .if "${CpuArch}" == "x86_64"
 SRCS += gdtoa/FreeBSD/gdtoa-strtopx.c gdtoa/FreeBSD/machdep_ldisx.c
-.elif "${CpuArch}" == "arm64"
+.elif "${CpuArch}" == "arm64" || "${CpuArch}" == "aarch64"
 SRCS += gdtoa/FreeBSD/machdep_ldisd.c
+# struct statfs64 is not declared when __DARWIN_ONLY_64_BIT_INO_T (arm64),
+# and the arm64 libSystem does not export getmntinfo64.
+SRCS := ${SRCS:Ngen/FreeBSD/getmntinfo64.c}
 .endif
 
 SLF = /System/Library/Frameworks

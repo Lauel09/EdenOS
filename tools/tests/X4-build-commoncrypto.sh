@@ -24,16 +24,19 @@ export CC="$TOOLS/clang" CXX="$TOOLS/clang++" LD="$TOOLS/ld64" HOST_LD="$TOOLS/l
 
 # The first full build deletes the seeded macOS libSystem TBD stubs after
 # linking the umbrella; restore them so -lSystem resolves at link time.
+# tbd-backup (when a sprint setup created it) holds the same host-SDK stubs;
+# fall back to the host SDK directly when it is absent.
 SDK_LIB="$RAVYN_SDKROOT/usr/lib"
-BTD=$(CDPATH= cd -- "$ROOT/../build/tbd-backup" && pwd)
+HOST_SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
+BTD="$ROOT/../build/tbd-backup"
 for t in libSystem.tbd libSystem.B.tbd; do
-    [ -f "$SDK_LIB/$t" ] || cp -f "$BTD/$t" "$SDK_LIB/$t"
+    [ -f "$SDK_LIB/$t" ] || cp -f "$BTD/$t" "$SDK_LIB/$t" 2>/dev/null || \
+        cp -f "$HOST_SDK/usr/lib/$t" "$SDK_LIB/$t"
 done
 
 # Apple SDK .tbd: /usr/lib/system/libcommonCrypto.dylib, parent umbrella
 # System, re-exported by libSystem.B.  Seed it so -lSystem's re-export
 # resolves the CC_SHA* names at link time (host SDK is ground truth).
-HOST_SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
 mkdir -p "$SDK_LIB/system"
 [ -f "$SDK_LIB/system/libcommonCrypto.tbd" ] || \
     cp -f "$HOST_SDK/usr/lib/system/libcommonCrypto.tbd" "$SDK_LIB/system/"

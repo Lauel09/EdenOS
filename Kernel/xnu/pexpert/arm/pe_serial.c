@@ -154,6 +154,86 @@ SECURITY_READ_ONLY_LATE(static struct pe_serial_functions) ln2410_serial_functio
 
 /*****************************************************************************/
 
+#if defined(__arm64__)
+/* PL011 (ARM PrimeCell UART): selected at runtime when the boot-console
+ * node's compatible is "arm,pl011" (QEMU virt, Docs/arm64/BOOT-CONTRACT.md). */
+#define PL011_DR_OFF   0x00
+#define PL011_FR_OFF   0x18
+#define PL011_LCRH_OFF 0x2C
+#define PL011_CR_OFF   0x30
+#define PL011_FR_RXFE  (1u << 4)
+#define PL011_FR_TXFF  (1u << 5)
+
+/*
+ * Plain single-register ldr/str only: HVF traps MMIO accesses with
+ * ISV=0 (pair/writeback/SIMD forms) that a volatile dereference may
+ * be compiled into. See pe_gicv3.c / Docs/arm64/A2c.md.
+ */
+static inline uint32_t
+pl011_rd32(vm_offset_t off)
+{
+	uint32_t v;
+	vm_offset_t addr = uart_base + off;
+
+	__asm__ volatile ("ldr %w0, [%1]" : "=r"(v) : "r"(addr) : "memory");
+	return v;
+}
+static inline void
+pl011_wr32(vm_offset_t off, uint32_t v)
+{
+	vm_offset_t addr = uart_base + off;
+
+	__asm__ volatile ("str %w1, [%0]" :: "r"(addr), "r"(v) : "memory");
+}
+
+static void
+pl011_uart_init(void)
+{
+	/* Baud divisors left as firmware set them (24 MHz UARTCLK on QEMU virt;
+	 * contract §8). 8n1, FIFOs off so TXFF polling is exact. */
+	pl011_wr32(PL011_LCRH_OFF, 0x70);
+	pl011_wr32(PL011_CR_OFF, 0x301); /* UARTEN | TXE | RXE */
+}
+
+static void
+pl011_uart_set_baud_rate(__unused int unit, __unused uint32_t baud_rate)
+{
+}
+
+static int
+pl011_tr0(void)
+{
+	return !(pl011_rd32(PL011_FR_OFF) & PL011_FR_TXFF);
+}
+static void
+pl011_td0(int c)
+{
+	pl011_wr32(PL011_DR_OFF, (uint32_t)(c & 0xff));
+}
+static int
+pl011_rr0(void)
+{
+	return !(pl011_rd32(PL011_FR_OFF) & PL011_FR_RXFE);
+}
+static int
+pl011_rd0(void)
+{
+	return (int)(pl011_rd32(PL011_DR_OFF) & 0xff);
+}
+
+SECURITY_READ_ONLY_LATE(static struct pe_serial_functions) pl011_serial_functions =
+{
+	.uart_init = pl011_uart_init,
+	.uart_set_baud_rate = pl011_uart_set_baud_rate,
+	.tr0 = pl011_tr0,
+	.td0 = pl011_td0,
+	.rr0 = pl011_rr0,
+	.rd0 = pl011_rd0
+};
+#endif /* __arm64__ */
+
+/*****************************************************************************/
+
 static void
 dcc_uart_init(void)
 {
@@ -856,7 +936,15 @@ serial_init(void)
 	soc_base = pe_arm_get_soc_base_phys();
 
 	if (soc_base == 0) {
-		return 0;
+		/* QEMU virt publishes arm-io ranges {0,0}: devices use absolute
+		 * addresses, so base 0 is valid there (Docs/arm64/BOOT-CONTRACT.md §6). */
+		char           *devtype = NULL;
+		uint32_t        dtsz = 0;
+		if (DTFindEntry("name", "arm-io", &entryP) != kSuccess ||
+		    DTGetProperty(entryP, "device_type", (void **)&devtype, &dtsz) != kSuccess ||
+		    devtype == NULL || strcmp(devtype, "qemu-virt-io")) {
+			return 0;
+		}
 	}
 
 #ifdef PI3_UART
@@ -965,6 +1053,12 @@ serial_init(void)
 		register_serial_functions(&ln2410_serial_functions);
 	}
 #endif /* S3CUART */
+
+#if defined(__arm64__)
+	if (NULL != entryP && NULL != serial_compat && !strcmp(serial_compat, "arm,pl011")) {
+		register_serial_functions(&pl011_serial_functions);
+	}
+#endif /* __arm64__ */
 
 	if (gPESF == NULL) {
 		return 0;

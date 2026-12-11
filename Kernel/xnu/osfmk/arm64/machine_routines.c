@@ -91,6 +91,17 @@ extern int mach_assert;
 #endif
 extern volatile uint32_t debug_enabled;
 
+/*
+ * ravyn QEMU virt GICv3 glue (pexpert/arm/pe_gicv3.c, lane A2c):
+ * runtime-selected from DT (arm,gic-v3 on qemu-virt-io). When
+ * gGicPresent is FALSE these are never called and every Apple/BCM
+ * path below is unchanged; HAS_IPI stays undefined on virt because
+ * it would also enable the Apple ACC sysreg IPI paths (IPI_SR/IPI_CR)
+ * that do not exist on QEMU virt.
+ */
+extern boolean_t         gGicPresent;
+extern void              pe_gicv3_send_sgi(uint32_t cpu_mpidr, uint32_t intid);
+
 extern vm_offset_t   segLOWEST;
 extern vm_offset_t   segLOWESTTEXT;
 extern vm_offset_t   segLASTB;
@@ -150,12 +161,14 @@ ml_cpu_signal_type(unsigned int cpu_mpidr, uint32_t type)
 }
 #endif
 
-#if !defined(HAS_IPI)
-__dead2
-#endif
 void
-ml_cpu_signal(unsigned int cpu_mpidr __unused)
+ml_cpu_signal(unsigned int cpu_mpidr)
 {
+	if (gGicPresent) {
+		/* QEMU virt: SGI0 via ICC_SGI1R_EL1 (pe_gicv3.c). */
+		pe_gicv3_send_sgi(cpu_mpidr, 0);
+		return;
+	}
 #if defined(HAS_IPI)
 	ml_cpu_signal_type(cpu_mpidr, ARM64_REG_IPI_RR_TYPE_IMMEDIATE);
 #else
@@ -206,12 +219,14 @@ ml_cpu_signal_deferred_get_timer()
 #endif
 }
 
-#if !defined(HAS_IPI)
-__dead2
-#endif
 void
-ml_cpu_signal_deferred(unsigned int cpu_mpidr __unused)
+ml_cpu_signal_deferred(unsigned int cpu_mpidr)
 {
+	if (gGicPresent) {
+		/* No deferred-IPI timer on virt: deliver immediately. */
+		pe_gicv3_send_sgi(cpu_mpidr, 0);
+		return;
+	}
 #if defined(HAS_IPI)
 	ml_cpu_signal_type(cpu_mpidr, ARM64_REG_IPI_RR_TYPE_DEFERRED);
 #else
@@ -1079,6 +1094,12 @@ ml_parse_cpu_topology(void)
 	while (kSuccess == DTIterateEntries(&iter, &child)) {
 		unsigned int propSize;
 		void *prop = NULL;
+
+		/* ravyn QEMU virt: loader may publish up to 8 cpus (GICR scan)
+		 * while this build's MAX_CPUS is 4; never index past it. */
+		if (avail_cpus >= MAX_CPUS) {
+			break;
+		}
 		int cpu_id = avail_cpus++;
 
 		if (kSuccess == DTGetProperty(child, "cpu-id", &prop, &propSize)) {
@@ -2100,7 +2121,7 @@ fiq_context_init(boolean_t enable_fiq __unused)
 void
 fiq_context_bootstrap(boolean_t enable_fiq)
 {
-#if defined(APPLE_ARM64_ARCH_FAMILY) || defined(BCM2837)
+#if defined(APPLE_ARM64_ARCH_FAMILY) || defined(BCM2837) || defined(QEMU_VIRT)
 	/* Could fill in our own ops here, if we needed them */
 	uint64_t        ticks_per_sec, ticks_per_event;
 	uint32_t        bit_index;

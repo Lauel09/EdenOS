@@ -551,6 +551,38 @@ IODTGetICellCounts( IORegistryEntry * regEntry,
 	}
 }
 
+#if __arm64__
+/* Ravyn arm64 (lane A1e): the loader DT may omit interrupt-parent (and
+ * #interrupt-cells/AAPL,phandle on the controller), so the parent walk
+ * in IODTMapOneInterrupt stalls on a non-controller ancestor forever.
+ * Fall back to the sole "interrupt-controller" node in the DT plane
+ * if there is exactly one; otherwise the caller skips this node. */
+static IORegistryEntry *
+RavynFindSoleInterruptController( void )
+{
+	IORegistryEntry *   found = NULL;
+	IORegistryEntry *   entry;
+	IORegistryIterator *iter;
+
+	iter = IORegistryIterator::iterateOver( gIODTPlane,
+	    kIORegistryIterateRecursively );
+	if (NULL == iter) {
+		return NULL;
+	}
+	while ((entry = (IORegistryEntry *) iter->getNextObject())) {
+		if (entry->getProperty( "interrupt-controller" )) {
+			if (found) {
+				found = NULL;
+				break;
+			}
+			found = entry;
+		}
+	}
+	iter->release();
+	return found;
+}
+#endif
+
 static UInt32
 IODTMapOneInterrupt( IORegistryEntry * regEntry, UInt32 * intSpec, UInt32 index,
     LIBKERN_RETURNS_RETAINED OSData ** spec,
@@ -565,8 +597,19 @@ IODTMapOneInterrupt( IORegistryEntry * regEntry, UInt32 * intSpec, UInt32 index,
 	UInt32                      acells, icells, pacells, picells, cell;
 	UInt32                      i, original_icells;
 	bool                        cmp, ok = false;
+#if __arm64__
+	const char *                ravynOrigName = regEntry->getName();
+	bool                        ravynTriedFallback = false;
+#endif
 
 	parent = IODTFindInterruptParent( regEntry, index );
+#if __arm64__
+	if (NULL == parent) {
+		kprintf("Ravyn: %s: no interrupt parent, skipping interrupt\n",
+		    ravynOrigName ? ravynOrigName : "?");
+		return 0;
+	}
+#endif
 	IODTGetICellCounts( parent, &icells, &acells );
 	addrCmp = NULL;
 	if (acells) {
@@ -672,6 +715,31 @@ IODTMapOneInterrupt( IORegistryEntry * regEntry, UInt32 * intSpec, UInt32 index,
 			}
 		}
 
+#if __arm64__
+		if (parent && !regEntry->getProperty( "interrupt-controller" )
+		    && !regEntry->getProperty( "interrupt-map" )) {
+			/* Neither branch above advanced the walk: looping
+			 * would revisit this node forever. Try the sole
+			 * controller once, else give up on this node. */
+			IORegistryEntry *sole = ravynTriedFallback ? NULL
+			    : RavynFindSoleInterruptController();
+			ravynTriedFallback = true;
+			if (sole && (sole != regEntry)
+			    && sole->getProperty( gIODTPHandleKey )) {
+				kprintf("Ravyn: %s: no interrupt-parent chain "
+				    "to a controller; using sole "
+				    "interrupt-controller %s\n",
+				    ravynOrigName ? ravynOrigName : "?",
+				    sole->getName() ? sole->getName() : "?");
+				parent = sole;
+			} else {
+				kprintf("Ravyn: %s: no interrupt-controller "
+				    "in parent chain, skipping interrupt\n",
+				    ravynOrigName ? ravynOrigName : "?");
+				parent = NULL;
+			}
+		}
+#endif
 		if (parent) {
 			IODTGetICellCounts( parent, &icells, &acells );
 			regEntry = parent;

@@ -4606,8 +4606,16 @@ void IOFramebuffer::initialize()
 	OSDictionary  *     matching;
 
 	gIOFBServerInit      = true;
+#if defined(__arm64__)
+	/* arm64 boot_args has bootFlags (0 in BOOT-CONTRACT v1), no x86
+	 * flags field or kBootArgsFlagBlack bits (pexpert/arm64/boot.h);
+	 * black boot is off, as a zeroed flags field would give on x86. */
+	gIOFBBlackBoot       = false;
+	gIOFBBlackBootTheme  = false;
+#else
 	gIOFBBlackBoot       = (0 != (kBootArgsFlagBlack & ((boot_args *) PE_state.bootArgs)->flags));
 	gIOFBBlackBootTheme  = (0 != (kBootArgsFlagBlackBg & ((boot_args *) PE_state.bootArgs)->flags));
+#endif
 	if (gIOFBBlackBoot || gIOFBBlackBootTheme) gIOFBGrayValue = 0;
     gIOFBVerboseBoot     = PE_parse_boot_argn("-v", NULL,0);
 

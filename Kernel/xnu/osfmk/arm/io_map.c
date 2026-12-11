@@ -60,6 +60,7 @@
 #include <arm/pmap.h>
 #include <arm/io_map_entries.h>
 #include <san/kasan.h>
+#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1c late trace */
 
 extern vm_offset_t      virtual_space_start;     /* Next available kernel VA */
 
@@ -82,6 +83,7 @@ io_map_with_prot(vm_map_offset_t phys_addr, vm_size_t size, unsigned int flags, 
 {
 	vm_offset_t     start, start_offset;
 
+	RAVYN_LATE_PUTC(0x74);	/* 't': io_map_with_prot entered */
 	start_offset = phys_addr & PAGE_MASK;
 	size += start_offset;
 	phys_addr -= start_offset;
@@ -110,6 +112,7 @@ io_map_with_prot(vm_map_offset_t phys_addr, vm_size_t size, unsigned int flags, 
 #if KASAN
 	kasan_notify_address(start + start_offset, size);
 #endif
+	RAVYN_LATE_PUTC(0x75);	/* 'u': io_map_with_prot mapped */
 	return start + start_offset;
 }
 

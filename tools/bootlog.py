@@ -39,10 +39,10 @@ TAG = re.compile(
 # (layer, regex) -- first match wins, so list the specific layers first.
 LAYERS = [
     ("firmware", re.compile(r"^(BdsDxe|UEFI|EFI stub|Boot\d{4}|\[Bds\])|^Shell>|^BootOrder")),
-    ("loader", re.compile(r"^(loader:|ravynOS UEFI loader)")),
+    ("loader", re.compile(r"^(loader:|ravynOS UEFI loader|BOOTAA64|RAVYNOS-LOADER-OK64|RAVYNOS-KERNEL-LOAD64)")),
     ("launchd", re.compile(r"com\.apple\.launchd|launchd(\[\d+\])?[: ]|^Job |^\s*Executing fsck")),
     ("dyld", re.compile(r"dyld[: \[]|Library not loaded|Symbol not found")),
-    ("getty", re.compile(r"^(login:|Password:|Darwin/x86 |getty[: \[]|login[: \[])")),
+    ("getty", re.compile(r"^(login:|Password:|Darwin/\S+ |getty[: \[]|login[: \[])")),
     ("shell", re.compile(r"^(# |[\w.-]+@[\w.-]+ \S+ [#%] ?)")),
     ("daemon", re.compile(r"syslogd|notifyd|WindowServer|libinput|configd|xpc|XPC")),
     ("kernel", re.compile(
@@ -72,7 +72,7 @@ SEVERITY = [
 # produced the evidence we trust; missing the *next* one names where it stalled.
 MILESTONES = [
     ("firmware", "firmware started", re.compile(r"BdsDxe|UEFI QEMU|Boot0001")),
-    ("loader", "loader ran", re.compile(r"ravynOS UEFI loader|^loader: found|^found \S+ \(\d+ bytes at ")),
+    ("loader", "loader ran", re.compile(r"ravynOS UEFI loader|^loader: found|^found \S+ \(\d+ bytes at |BOOTAA64|RAVYNOS-LOADER-OK64")),
     ("kernel", "kernel up", re.compile(r"kernel_bootstrap|Physical memory|Darwin Kernel")),
     ("bsd", "BSD init", re.compile(r"bsd_init|bsd_do_post")),
     ("launchd", "launchd running", re.compile(r"launchd\[1\] has started up|load_init_program: attempting to load /sbin/launchd")),
@@ -81,7 +81,7 @@ MILESTONES = [
 ]
 
 NEXT_AFTER = {
-    "firmware": "loader (EFI loader never printed; check ESP/BOOTX64.EFI)",
+    "firmware": "loader (EFI loader never printed; check the ESP loader: EFI/BOOT/BOOTAA64.EFI on arm64, EFI/BOOT/BOOTX64.EFI on x86_64)",
     "loader": "kernel (kernel never started; check handoff / kernel image)",
     "kernel": "bsd (kernel stalled before bsd_init; check kext load, IOKit matching)",
     "bsd": "launchd (root mounted? check BSD root / fsck / load_init_program)",
@@ -237,12 +237,24 @@ def self_test():
               "login: \n")
     bad_log = ok_log.replace("login: \n", "") + "[kernel] FATAL: boom\n"
     stall_log = "ravynOS UEFI loader\nkernel_bootstrap\n"
+    arm64_ok_log = ("[loader] INFO: BOOTAA64 entry; PL011 at 0x0000000009000000\n"
+                    "[loader] INFO: RAVYNOS-LOADER-OK64\n"
+                    "version = Darwin Kernel Version 19.6.0: Thu Dec 10 16:57:34 IST 2026; "
+                    "solus:xnu/RELEASE_ARM64\n"
+                    "Physical memory: 2048 MB\nbsd_init: done\n"
+                    "launchd[1] has started up.\n[getty] NOTE: login prompt on /dev/console\n"
+                    "login: \n")
+    arm64_stall_log = ("[loader] INFO: BOOTAA64 entry; PL011 at 0x0000000009000000\n"
+                       "[loader] INFO: RAVYNOS-LOADER-OK64\n")
     # (name, text, expected prefix, expected status)
     cases = [
         ("synthetic ok", ok_log, "BOOT OK", 0),
         ("synthetic tagged FATAL", bad_log, "BOOT FAILED at kernel", 1),
         ("synthetic stall", stall_log, "BOOT FAILED: stalled after kernel", 1),
         ("synthetic empty", "", "BOOT FAILED", 1),
+        ("synthetic arm64 ok", arm64_ok_log, "BOOT OK", 0),
+        ("synthetic arm64 stall after loader", arm64_stall_log,
+         "BOOT FAILED: stalled after loader", 1),
     ]
     for name, rel, prefix, st in (
             ("saved good run out/mu-7", "out/mu-7/serial.log", "BOOT ", 0),

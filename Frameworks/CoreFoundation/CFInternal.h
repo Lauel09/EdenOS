@@ -150,6 +150,12 @@ CF_PRIVATE CFIndex __CFActiveProcessorCount();
     #else
         #error Compiler not supported
     #endif
+#elif defined(__arm64__)
+    #if defined(__GNUC__)
+        #define HALT do {asm __volatile__("brk #1"); kill(getpid(), 9); __builtin_unreachable(); } while (0)
+    #else
+        #error Compiler not supported
+    #endif
 #endif
 
 

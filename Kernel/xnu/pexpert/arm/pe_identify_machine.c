@@ -15,6 +15,10 @@
 
 #include <kern/clock.h>
 #include <machine/machine_routines.h>
+#if defined(__arm64__)
+#include <pexpert/arm/pe_gicv3.h>
+#endif
+#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1c late trace */
 #if DEVELOPMENT || DEBUG
 #include <kern/simple_lock.h>
 #include <kern/cpu_number.h>
@@ -54,7 +58,11 @@ pe_identify_machine(boot_args * bootArgs)
 	(void)bootArgs;
 
 	if (pe_arm_get_soc_base_phys() == 0) {
-		return;
+		/* QEMU virt: arm-io ranges {0,0}, absolute device addresses; base 0
+		 * is valid and clocks come from DT (Docs/arm64/BOOT-CONTRACT.md §6). */
+		if (gPESoCDeviceType == NULL || strcmp(gPESoCDeviceType, "qemu-virt-io")) {
+			return;
+		}
 	}
 
 	/* Clear the gPEClockFrequencyInfo struct */
@@ -239,6 +247,7 @@ pe_arm_get_soc_base_phys(void)
 	uint32_t        prop_size;
 	char           *tmpStr;
 
+	RAVYN_LATE_PUTC(0x77);	/* 'w': soc base lookup entered */
 	if (DTFindEntry("name", "arm-io", &entryP) == kSuccess) {
 		if (gPESoCDeviceType == 0) {
 			DTGetProperty(entryP, "device_type", (void **)&tmpStr, &prop_size);
@@ -248,6 +257,7 @@ pe_arm_get_soc_base_phys(void)
 			DTGetProperty(entryP, "ranges", (void **)&ranges_prop, &prop_size);
 			gPESoCBasePhys = *(ranges_prop + 1);
 		}
+		RAVYN_LATE_PUTC(0x78);	/* 'x': soc base found */
 		return gPESoCBasePhys;
 	}
 	return 0;
@@ -335,6 +345,12 @@ static struct tbd_ops    t8030_funcs = {NULL, NULL, NULL};
 #if defined(ARM_BOARD_CLASS_BCM2837)
 static struct tbd_ops    bcm2837_funcs = {NULL, NULL, NULL};
 #endif /* defined(ARM_BOARD_CLASS_BCM2837) */
+
+#if defined(__arm64__)
+/* QEMU virt: sysreg CNTP decrementer fallback (tbd ops NULL), GICv3 CPU
+ * interface EOIs via ICC (eoi addr/val unused), see pe_gicv3.c. */
+static struct tbd_ops    qemu_virt_funcs = {NULL, NULL, NULL};
+#endif /* defined(__arm64__) */
 
 vm_offset_t     gPicBase;
 vm_offset_t     gTimerBase;
@@ -626,6 +642,18 @@ pe_arm_map_interrupt_controller(void)
 	soc_phys = gSocPhys;
 	kprintf("pe_arm_map_interrupt_controller: soc_phys:  0x%lx\n", (unsigned long)soc_phys);
 	if (soc_phys == 0) {
+#if defined(__arm64__)
+		/* QEMU virt: arm-io ranges {0,0} (absolute addrs), GICv3 from
+		 * DT reg, generic timer is CNTP sysregs (no timer reg). */
+		if (gPESoCDeviceType != NULL && !strcmp(gPESoCDeviceType, "qemu-virt-io") &&
+		    pe_gicv3_map_from_dt()) {
+			kprintf("pe_arm_map_interrupt_controller: found interrupt-controller\n");
+			gPicBase = gGicdBase;
+			gTimerBase = 0;
+			pe_gicv3_distributor_init();
+			return 1;
+		}
+#endif
 		return 0;
 	}
 
@@ -684,6 +712,14 @@ pe_arm_init_timer(void *args)
 	pic_base = gPicBase;
 	timer_base = gTimerBase;
 	soc_phys = gSocPhys;
+
+#if defined(__arm64__)
+	/* Per-CPU GICv3 redistributor + ICC init (boot cpu via the args
+	 * path, secondary cpus via PE_init_platform(TRUE, NULL)). */
+	if (gGicPresent) {
+		pe_gicv3_cpu_init();
+	}
+#endif
 
 #if defined(ARM_BOARD_CLASS_T7000)
 	if (!strcmp(gPESoCDeviceType, "t7000-io") ||
@@ -771,6 +807,11 @@ pe_arm_init_timer(void *args)
 #if defined(ARM_BOARD_CLASS_T8030)
 	if (!strcmp(gPESoCDeviceType, "t8030-io")) {
 		tbd_funcs = &t8030_funcs;
+	} else
+#endif
+#if defined(__arm64__)
+	if (gGicPresent) {
+		tbd_funcs = &qemu_virt_funcs;
 	} else
 #endif
 #if defined(ARM_BOARD_CLASS_BCM2837)

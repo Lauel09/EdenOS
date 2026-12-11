@@ -1,0 +1,81 @@
+/*
+ * ravynOS early-boot trace (lane A1b, Docs/arm64/A1b.md).
+ *
+ * Direct PL011 putc for the pre-kprintf window: after start.s enables
+ * the MMU, the V=P bootstrap map plus the PL011 device block it installs
+ * make phys 0x09000000 reachable until arm_vm_init switches TTBRs.
+ * ravyn_pl011_trace_ok (start.s) is cleared when that block cannot be
+ * installed, making every trace a no-op rather than a fault.
+ * Remove once A64-ladder R4 passes on BCM2837 builds.
+ */
+#ifndef _RAVYN_EARLY_TRACE_H
+#define _RAVYN_EARLY_TRACE_H
+
+#if defined(__arm64__)
+#include <pexpert/arm64/board_config.h>
+#endif
+
+#if defined(__arm64__) && defined(BCM2837)
+extern unsigned char ravyn_pl011_trace_ok;
+
+static inline void
+ravyn_early_putc(char c)
+{
+	uintptr_t dr = 0x09000000ULL;	/* PL011 UART0 DR (BOOT-CONTRACT §2) */
+	uintptr_t fr = dr + 0x18;		/* PL011 FR: TXFF is bit 5 */
+	unsigned int frv;
+	unsigned int tries = 0x10000;
+
+	if (!ravyn_pl011_trace_ok) {
+		return;
+	}
+	do {
+		/* Plain single-register forms only: HVF cannot emulate
+		 * faulting MMIO accesses with ISV=0 (Docs/arm64/A2c.md). */
+		__asm__ volatile("ldr %w0, [%1]" : "=r"(frv) : "r"(fr) : "memory");
+		if (!(frv & 0x20)) {
+			break;
+		}
+	} while (--tries != 0);
+	if (tries == 0) {
+		return;
+	}
+	__asm__ volatile("str %w0, [%1]" :: "r"((unsigned int)c), "r"(dr) : "memory");
+}
+
+static inline void
+ravyn_early_puts(const char *s)
+{
+	while (*s != '\0') {
+		ravyn_early_putc(*s++);
+	}
+}
+
+#define RAVYN_EARLY_TRACE(s) ravyn_early_puts(s)
+
+/* Post-TTBR-switch trace: arm_vm_init installs a PL011 device block in
+ * the new kernel tables at LOW_GLOBAL_BASE_ADDRESS+0x09000000 (entry 72),
+ * so this works after set_mmu_ttb(invalid) drops the TTBR0 V=P map that
+ * RAVYN_EARLY_TRACE relies on. Inline asm only: no call, no stack push. */
+#define RAVYN_LATE_PUTC(c) \
+	do { \
+		uintptr_t late_dr = 0xfffffff009000000ULL; \
+		uintptr_t late_fr = late_dr + 0x18; \
+		unsigned int late_frv; \
+		unsigned int late_tries = 0x10000; \
+		do { \
+			__asm__ volatile("ldr %w0, [%1]" : "=r"(late_frv) : "r"(late_fr) : "x16", "x17", "memory"); \
+			if (!(late_frv & 0x20)) { \
+				break; \
+			} \
+		} while (--late_tries != 0); \
+		if (late_tries != 0) { \
+			__asm__ volatile("str %w0, [%1]" :: "r"((unsigned int)(c)), "r"(late_dr) : "x16", "x17", "memory"); \
+		} \
+	} while (0)
+#else
+#define RAVYN_EARLY_TRACE(s) ((void)0)
+#define RAVYN_LATE_PUTC(c) ((void)0)
+#endif /* __arm64__ && BCM2837 */
+
+#endif /* _RAVYN_EARLY_TRACE_H */

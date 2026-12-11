@@ -53,6 +53,7 @@
 #include <pexpert/arm/consistent_debug.h>
 #include <pexpert/device_tree.h>
 #include <arm/proc_reg.h>
+#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1b early PL011 trace */
 #include <arm/pmap.h>
 #include <arm/caches_internal.h>
 #include <arm/cpu_internal.h>
@@ -255,6 +256,8 @@ arm_init(
 	thread_t        thread;
 	processor_t     my_master_proc;
 
+	RAVYN_EARLY_TRACE("[A1b] arm_init\r\n");
+
 	// rebase and sign jops
 	if (&__thread_starts_sect_end[0] != &__thread_starts_sect_start[0]) {
 		uintptr_t mh    = (uintptr_t) &_mh_execute_header;
@@ -402,6 +405,8 @@ arm_init(
 
 	cpu_bootstrap();
 
+	RAVYN_EARLY_TRACE("[A1b] cpu_bootstrap done\r\n");
+
 	rtclock_early_init();
 
 	lck_mod_init();
@@ -412,6 +417,8 @@ arm_init(
 	timer_call_init();
 
 	kernel_early_bootstrap();
+
+	RAVYN_EARLY_TRACE("[A1b] kernel_early_bootstrap done\r\n");
 
 	cpu_init();
 
@@ -460,6 +467,7 @@ arm_init(
 #endif  /* __ARM_PAN_AVAILABLE__ */
 
 	arm_vm_init(xmaxmem, args);
+	RAVYN_LATE_PUTC(0x69);	/* 'i': arm_vm_init returned */
 
 	uint32_t debugmode;
 	if (PE_parse_boot_argn("debug", &debugmode, sizeof(debugmode)) &&
@@ -467,8 +475,11 @@ arm_init(
 		patch_low_glo();
 	}
 
+	RAVYN_LATE_PUTC(0x6a);	/* 'j': patch_low_glo block done */
 	printf_init();
+	RAVYN_LATE_PUTC(0x6b);	/* 'k': printf_init done */
 	panic_init();
+	RAVYN_LATE_PUTC(0x6c);	/* 'l': panic_init done */
 #if __arm64__
 	/* Enable asynchronous exceptions */
 	__builtin_arm_wsr("DAIFClr", DAIFSC_ASYNCF);
@@ -479,10 +490,12 @@ arm_init(
 
 	PE_consistent_debug_inherit();
 
+	RAVYN_LATE_PUTC(0x6d);	/* 'm': before PE_init_kprintf */
 	/* setup debugging output if one has been chosen */
 	PE_init_kprintf(FALSE);
 
 	kprintf("kprintf initialized\n");
+	RAVYN_LATE_PUTC(0x6f);	/* 'o': PE_init_kprintf + kprintf done */
 
 	serialmode = 0;                                                      /* Assume normal keyboard and console */
 	if (PE_parse_boot_argn("serial", &serialmode, sizeof(serialmode))) { /* Do we want a serial
@@ -508,10 +521,12 @@ arm_init(
 		(void)switch_to_serial_console(); /* Switch into serial mode */
 		disableConsoleOutput = FALSE;     /* Allow printfs to happen */
 	}
+	RAVYN_LATE_PUTC(0x46);	/* 'F': before PE_create_console */
 	PE_create_console();
 
 	/* setup console output */
 	PE_init_printf(FALSE);
+	RAVYN_LATE_PUTC(0x47);	/* 'G': PE_init_printf(FALSE) done */
 
 #if __arm64__
 #if DEBUG
@@ -563,6 +578,7 @@ arm_init(
 	 * against string vulnerabilities
 	 */
 	__stack_chk_guard &= ~(0xFFULL << 8);
+	RAVYN_LATE_PUTC(0x48);	/* 'H': before machine_startup */
 	machine_startup(args);
 }
 

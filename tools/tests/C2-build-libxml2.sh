@@ -14,14 +14,22 @@ LD=${TC}/usr/bin/ld64
 SRC=$ROOT/Libraries/libxml2
 OBJ=$BUILD/c2obj/libxml2
 
+# arm64 (lane A3): the in-tree clang's default target is x86_64-apple-darwin;
+# a TARGET_ARCH=arm64 build must pass the target explicitly.  x86_64 path
+# adds no flag.
+ARCHFLAG=
+case "${TARGET_ARCH:-x86_64}" in
+  arm64|aarch64) ARCHFLAG=--target=aarch64-apple-darwin ;;
+esac
+
 [ -x "$CC" ] || { echo "C2-libxml2: no clang at $CC" >&2; exit 2; }
 
 CFLAGS_COMMON=(
-  --sysroot="$SDK" -mmacos-version-min=10.15 -O2 -DHAVE_CONFIG_H
+  $ARCHFLAG --sysroot="$SDK" -mmacos-version-min=10.15 -O2 -DHAVE_CONFIG_H
   -DNO_LARGEFILE_SOURCE -DTRUE=1 -DFALSE=0 -include "$SRC/ravyn-compat.h"
   -I"$SRC/ravyn-include" -I"$SRC" -I"$SRC/include" -I"$ROOT/Libraries/zlib" -Wno-everything
 )
-LDFLAGS_COMMON=(--sysroot="$SDK" -mmacos-version-min=10.15 -fuse-ld="$LD")
+LDFLAGS_COMMON=($ARCHFLAG --sysroot="$SDK" -mmacos-version-min=10.15 -fuse-ld="$LD")
 
 rm -rf "$OBJ" && mkdir -p "$OBJ"
 SRCS=()

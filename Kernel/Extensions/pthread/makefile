@@ -27,4 +27,12 @@ CFLAGS = -DXNU_KERNEL_PRIVATE -DMACH_KERNEL_PRIVATE \
 	-I${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders \
 	-I${ROOT_BINARY_DIR}/${CpuArch}
 
+# arm64 (TARGET_ARCH=arm64): cross-compile for aarch64 against the arm64
+# SDK (RAVYN_SDKROOT staged by the A1 installhdrs); board macro matches
+# the A1 kernel config (Kernel/xnu/makedefs/MakeInc.def:65 BCM2837).
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_BCM2837
+LDFLAGS += --target=aarch64-apple-darwin19
+.endif
+
 .include <rvn.kext.mk>

@@ -119,6 +119,7 @@
 #include <sys/random.h>
 #include <sys/ktrace.h>
 #include <libkern/section_keywords.h>
+#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1e post-PE_init markers (no-op off arm64/BCM2837) */
 
 #include <kern/ltable.h>
 #include <kern/waitq.h>
@@ -595,6 +596,7 @@ kernel_bootstrap_thread(void)
 	ml_spin_debug_clear_self();
 #endif
 	(void) spllo();         /* Allow interruptions */
+	RAVYN_LATE_PUTC('a');	/* lane A1e: past spllo */
 
 #if (defined(__i386__) || defined(__x86_64__)) && NCOPY_WINDOWS > 0
 	/*
@@ -611,8 +613,10 @@ kernel_bootstrap_thread(void)
 	 *	Initialize the shared region module.
 	 */
 	vm_shared_region_init();
+	RAVYN_LATE_PUTC('f');	/* lane A1e: vm_shared_region_init done */
 	vm_commpage_init();
 	vm_commpage_text_init();
+	RAVYN_LATE_PUTC('g');	/* lane A1e: commpage init done */
 
 #if CONFIG_MACF
 	mac_policy_initmach();
@@ -633,6 +637,7 @@ kernel_bootstrap_thread(void)
 	 * Must be done prior to lockdown so that we can free (and possibly relocate)
 	 * the static KVA mappings used for the jettisoned bootstrap segments.
 	 */
+	RAVYN_LATE_PUTC('b');	/* lane A1e: shared-region/commpage done */
 	OSKextRemoveKextBootstrap();
 #if defined(__arm__) || defined(__arm64__)
 #if CONFIG_KERNEL_INTEGRITY
@@ -662,6 +667,7 @@ kernel_bootstrap_thread(void)
 	read_random(&vm_kernel_addrhash_salt, sizeof(vm_kernel_addrhash_salt));
 	read_random(&vm_kernel_addrhash_salt_ext, sizeof(vm_kernel_addrhash_salt_ext));
 
+	RAVYN_LATE_PUTC('c');	/* lane A1e: kext-bootstrap removal/lockdown + read_random done */
 	vm_set_restrictions();
 
 
@@ -677,7 +683,9 @@ kernel_bootstrap_thread(void)
 	 *	Start the user bootstrap.
 	 */
 #ifdef  MACH_BSD
+	RAVYN_LATE_PUTC('d');	/* lane A1e: before bsd_init */
 	bsd_init();
+	RAVYN_LATE_PUTC('e');	/* lane A1e: bsd_init returned */
 #endif
 
 #if defined (__x86_64__)

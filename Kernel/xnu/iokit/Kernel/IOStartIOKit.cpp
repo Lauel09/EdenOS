@@ -45,6 +45,8 @@
 #include <IOKit/IOInterruptAccountingPrivate.h>
 #include <IOKit/assert.h>
 #include <sys/conf.h>
+#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1d StartIOKit markers (no-op off arm64/BCM2837) */
+#include "RavynDTPlatformExpert.h"	/* lane A1d: personality registration hook (no-op off arm64) */
 
 #include "IOKitKernelInternal.h"
 
@@ -151,6 +153,7 @@ StartIOKit( void * p1, void * p2, void * p3, void * p4 )
 	IOPlatformExpertDevice *    rootNub;
 	int                         debugFlags;
 
+	RAVYN_LATE_PUTC(0x53);	/* 'S': StartIOKit entered */
 	if (PE_parse_boot_argn( "io", &debugFlags, sizeof(debugFlags))) {
 		gIOKitDebug = debugFlags;
 	}
@@ -184,18 +187,27 @@ StartIOKit( void * p1, void * p2, void * p3, void * p4 )
 	// initialise as basic OS services.
 	//
 	IOLibInit();
+	RAVYN_LATE_PUTC(0x54);	/* 'T': after IOLibInit */
 	OSlibkernInit();
+	RAVYN_LATE_PUTC(0x55);	/* 'U': after OSlibkernInit */
 	IOMachPortInitialize();
+	RAVYN_LATE_PUTC(0x56);	/* 'V': after IOMachPortInitialize */
 	devsw_init();
+	RAVYN_LATE_PUTC(0x57);	/* 'W': after devsw_init */
 
 	gIOProgressBackbufferKey  = OSSymbol::withCStringNoCopy(kIOProgressBackbufferKey);
 	gIORemoveOnReadProperties = OSSet::withObjects((const OSObject **) &gIOProgressBackbufferKey, 1);
+	RAVYN_LATE_PUTC(0x58);	/* 'X': after progress-backbuffer symbol/set */
 
 	interruptAccountingInit();
+	RAVYN_LATE_PUTC(0x59);	/* 'Y': after interruptAccountingInit */
 
 	rootNub = new IOPlatformExpertDevice;
+	RAVYN_LATE_PUTC(0x5a);	/* 'Z': after new IOPlatformExpertDevice */
 	if (rootNub && rootNub->initWithArgs( p1, p2, p3, p4)) {
+		RAVYN_LATE_PUTC(0x33);	/* '3': initWithArgs ok, before attach */
 		rootNub->attach( NULL );
+		RAVYN_LATE_PUTC(0x34);	/* '4': after attach */
 
 		/* If the bootstrap segment set up a function to record startup
 		 * extensions, call it now.
@@ -203,8 +215,17 @@ StartIOKit( void * p1, void * p2, void * p3, void * p4 )
 		if (record_startup_extensions_function) {
 		  record_startup_extensions_function();
 		}
+		RAVYN_LATE_PUTC(0x35);	/* '5': after startup-extensions hook */
+
+		/* ravyn hook (Kernel/AGENTS.md: logic in the separate ravyn
+		 * file): register the DT platform expert personality before
+		 * the root nub is matched, or only IOPanicPlatform matches.
+		 * Catalogue is initialized by OSlibkernInit above. */
+		RAVYN_REGISTER_DT_PLATFORM_PERSONALITY();
+		RAVYN_LATE_PUTC(0x50);	/* 'P': personality registration returned */
 
 		rootNub->registerService();
+		RAVYN_LATE_PUTC(0x36);	/* '6': after registerService */
 
 #if !NO_KEXTD
 		/* Add a busy count to keep the registry busy until kextd has

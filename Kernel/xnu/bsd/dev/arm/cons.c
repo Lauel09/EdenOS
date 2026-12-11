@@ -13,6 +13,7 @@
  * Indirect driver for console.
  */
 #include <sys/param.h>
+#include <pexpert/pexpert.h>
 #include <sys/systm.h>
 #include <sys/conf.h>
 #include <sys/ioctl.h>
@@ -48,10 +49,36 @@ cndev(void)
 	}
 }
 
+#if defined(__arm64__)
+/* ravyn lane A1f: bounded trace budget for the /dev/console open hunt. */
+static int
+ravyn_a1f_trace_budget(void)
+{
+	static int on = -1;
+	static uint32_t left = 24;
+
+	if (on < 0) {
+		uint32_t v = 0;
+		on = (PE_parse_boot_argn("ravyn_el0trace", &v, sizeof(v)) && v) ? 1 : 0;
+	}
+	if (!on || left == 0) {
+		return 0;
+	}
+	left--;
+	return 1;
+}
+#endif
+
 int
 cnopen(__unused dev_t dev, int flag, int devtype, struct proc *pp)
 {
 	dev = cndev();
+#if defined(__arm64__)
+	if (ravyn_a1f_trace_budget()) {
+		printf("RAVYN_CNOPEN dev maj=%d min=%d flag=0x%x\n",
+		    major(dev), minor(dev), flag);
+	}
+#endif
 	return (*cdevsw[major(dev)].d_open)(dev, flag, devtype, pp);
 }
 

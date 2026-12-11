@@ -41,6 +41,7 @@
 
 #include <machine/atomic.h>
 #include <arm64/proc_reg.h>
+#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1b early PL011 trace */
 #include <arm64/lowglobals.h>
 #include <arm/cpu_data_internal.h>
 #include <arm/misc_protos.h>
@@ -986,7 +987,15 @@ arm_vm_page_granular_prot(vm_offset_t start, unsigned long size, pmap_paddr_t pa
 	arm_vm_page_granular_helper(start, align_start, start, pa_offset, pte_prot_APX, pte_prot_XN, granule, &deferred_pte, &deferred_ptmp);
 
 	while ((_end - align_start) >= ARM_TT_L2_SIZE) {
-		if (!(granule & ARM64_GRANULE_ALLOW_BLOCK)) {
+		/* ravyn QEMU-virt: a 2MB block entry can only map this VA block
+		 * when the PA is also 2MB-aligned. iBoot guarantees virt/phys
+		 * congruence mod 2MB here (assert below); our loader does not
+		 * (physBase block-aligned, virtBase off by 0x4000), which made
+		 * (pa & ARM_TTE_BLOCK_L2_MASK) round down and shift every full
+		 * block by -(2MB-0x4000). Fall back to page granularity then;
+		 * identical behaviour when congruent (Docs/arm64/A1c.md). */
+		if (!(granule & ARM64_GRANULE_ALLOW_BLOCK) ||
+		    (((align_start - gVirtBase + gPhysBase - pa_offset) & ARM_TT_L2_OFFMASK) != 0)) {
 			arm_vm_page_granular_helper(align_start, align_start+ARM_TT_L2_SIZE, align_start + 1, pa_offset,
 			                            pte_prot_APX, pte_prot_XN, granule, NULL, NULL);
 		} else {
@@ -1112,10 +1121,17 @@ arm_vm_prot_init(boot_args * args)
 		/*
 		 * If we have the new segments, we should still protect the gap between kext
 		 * read-only pages and kernel read-only pages, in the event that this gap
-		 * exists.
+		 * exists. The gap starts after the last coalesced segment: kcgen lays
+		 * __PLK_DATA_CONST before __PLK_TEXT_EXEC, so starting at DATA_CONST end
+		 * would reprotect TEXT_EXEC RWNX and its code could not execute.
 		 */
-		if ((segPLKDATACONSTB + segSizePLKDATACONST) < segTEXTB) {
-			arm_vm_page_granular_RWNX(segPLKDATACONSTB + segSizePLKDATACONST, segTEXTB - (segPLKDATACONSTB + segSizePLKDATACONST),
+		vm_offset_t segPLKROEnd = segPLKDATACONSTB + segSizePLKDATACONST;
+		vm_offset_t segPLKTEXTEXECend = segPLKTEXTEXECB + segSizePLKTEXTEXEC;
+		if (segPLKTEXTEXECend > segPLKROEnd) {
+			segPLKROEnd = segPLKTEXTEXECend;
+		}
+		if (segPLKROEnd < segTEXTB) {
+			arm_vm_page_granular_RWNX(segPLKROEnd, segTEXTB - segPLKROEnd,
 			    ARM64_GRANULE_ALLOW_BLOCK | ARM64_GRANULE_ALLOW_HINT);
 		}
 	}
@@ -1312,6 +1328,14 @@ arm_vm_physmap_init(boot_args *args, vm_map_address_t physmap_base, vm_map_addre
 	arm_vm_page_granular_RWNX(end_kern, phystokv(args->topOfKernelData) - end_kern,
 	    ARM64_GRANULE_ALLOW_BLOCK | ARM64_GRANULE_ALLOW_HINT); /* Device Tree, RAM Disk (if present), bootArgs */
 
+	/* ravyn QEMU virt: the XNU_MONITOR branch above re-bases the DT
+	 * pointer with PE_slide_devicetree(); this !XNU_MONITOR build must
+	 * do the same before set_mmu_ttb(invalid_ttep) drops the TTBR0
+	 * identity map, or post-vm-init DT users (serial_init via
+	 * PE_init_kprintf, pe_arm_init_interrupts) dereference the phys
+	 * DT pointer into an invalidated TTBR0. DT is mapped at KV here. */
+	PE_slide_devicetree((vm_offset_t)(phystokv(end_kern) - end_kern));
+
 	arm_vm_physmap_slide(temp_ptov_table, physmap_base, (args->topOfKernelData + BOOTSTRAP_TABLE_SIZE - gPhysBase + gVirtBase),
 	    real_avail_end - (args->topOfKernelData + BOOTSTRAP_TABLE_SIZE), AP_RWNA, ARM64_GRANULE_ALLOW_BLOCK | ARM64_GRANULE_ALLOW_HINT); // rest of physmem
 
@@ -1488,6 +1512,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 	vm_map_address_t dynamic_memory_begin;
 	vm_map_address_t physmap_base;
 
+	RAVYN_EARLY_TRACE("[A1b] arm_vm_init\r\n");
 
 	/*
 	 * Get the virtual and physical memory base from boot_args.
@@ -1580,6 +1605,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 	cpu_ttep = kvtophys((vm_offset_t)cpu_tte);
 	bzero(cpu_tte, ARM_PGBYTES);
 	avail_end = gPhysBase + mem_size;
+	RAVYN_EARLY_TRACE("[A1c] alloc\r\n");
 	assert(!(avail_end & PAGE_MASK));
 
 #if KASAN
@@ -1684,6 +1710,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 	vm_prelink_edata = segPRELINKDATAB + segSizePRELINKDATA;
 
 	arm_vm_prot_init(args);
+	RAVYN_EARLY_TRACE("[A1c] prot\r\n");
 
 
 	/*
@@ -1738,7 +1765,9 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 	set_tbi();
 
 	arm_vm_physmap_init(args, physmap_base, dynamic_memory_begin);
+	RAVYN_EARLY_TRACE("[A1c] phys\r\n");
 	set_mmu_ttb_alternate(cpu_ttep & TTBR_BADDR_MASK);
+	RAVYN_EARLY_TRACE("[A1c] alt\r\n");
 
 
 	set_mmu_ttb(invalid_ttep & TTBR_BADDR_MASK);
@@ -1751,6 +1780,25 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 	// global table pointers may need to be different due to physical aperture remapping
 	cpu_tte = (tt_entry_t*)(phystokv(cpu_ttep));
 	invalid_tte = (tt_entry_t*)(phystokv(invalid_ttep));
+#if defined(__arm64__) && defined(BCM2837)
+	/* ravyn QEMU-virt trace alias (Docs/arm64/A1c.md): map PL011 phys
+	 * 0x09000000 at LOW_GLOBAL+0x09000000 (L2 entry 72) in the new
+	 * tables so RAVYN_LATE_PUTC works after TTBR0 invalidation.
+	 * Installed here, where cpu_tte/phystokv already use physmap VA
+	 * mapped by the new tables. Remove with the other traces. */
+	{
+		tt_entry_t *alias_l1 = cpu_tte + L1_TABLE_INDEX(LOW_GLOBAL_BASE_ADDRESS);
+		if ((*alias_l1 & ARM_TTE_TYPE_MASK) == ARM_TTE_TYPE_TABLE) {
+			tt_entry_t *alias_l2 = (tt_entry_t *)phystokv((*alias_l1) & ARM_TTE_TABLE_MASK);
+			alias_l2[(0x09000000ULL >> ARM_TT_L2_SHIFT)] =
+			    (tt_entry_t)(0x09000000ULL & ARM_TTE_BLOCK_L2_MASK) |
+			    (ARM_TTE_BOOT_BLOCK & ~ARM_TTE_BLOCK_ATTRINDXMASK) |
+			    ARM_TTE_BLOCK_ATTRINDX(CACHE_ATTRINDX_DISABLE);
+		}
+		flush_mmu_tlb();
+	}
+	RAVYN_LATE_PUTC(0x63);	/* 'c': alias live, new TTBR1 active */
+#endif /* __arm64__ && BCM2837 */
 
 	sane_size = mem_size - (avail_start - gPhysBase);
 	max_mem = mem_size;
@@ -1785,7 +1833,9 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 		arm_vm_map(cpu_tte, cur, ARM_PTE_EMPTY);
 	}
 #endif
+	RAVYN_LATE_PUTC(0x64);	/* 'd': before pmap_bootstrap */
 	pmap_bootstrap(dynamic_memory_begin);
+	RAVYN_LATE_PUTC(0x65);	/* 'e': pmap_bootstrap returned */
 
 	disable_preemption();
 
@@ -1842,6 +1892,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 	 *   cover this address range:
 	 *   (VM_MAX_KERNEL_ADDRESS & CPUWINDOWS_BASE_MASK) - VM_MAX_KERNEL_ADDRESS
 	 */
+	RAVYN_LATE_PUTC(0x66);	/* 'f': first post-bootstrap L3 loop done */
 	va_l1 = VM_MAX_KERNEL_ADDRESS & CPUWINDOWS_BASE_MASK;
 	va_l1_end = VM_MAX_KERNEL_ADDRESS;
 
@@ -1916,6 +1967,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 #endif
 	first_avail = avail_start;
 	patch_low_glo_static_region(args->topOfKernelData, avail_start - args->topOfKernelData);
+	RAVYN_LATE_PUTC(0x67);	/* 'g': arm_vm_init body complete */
 	enable_preemption();
 }
 

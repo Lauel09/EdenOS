@@ -113,6 +113,32 @@ IOCatalogueMetaClassSymbol(const OSMetaClass *meta, bool *needsRelease)
 	if ((lead >= 'A' && lead <= 'Z') ||
 	    (lead >= 'a' && lead <= 'z') ||
 	    lead == '_') {
+#if __arm64__
+		/* Ravyn arm64: a real OSSymbol starts with its vtable
+		 * pointer, whose low byte can be alphabetic (cycle138
+		 * printed 'P;' garbage). Only a bounded printable
+		 * identifier can be a raw class-name C string. */
+		{
+			const char *raw = (const char *)classSym;
+			unsigned int n = 0;
+			bool ok = true;
+
+			while (n < 64 && raw[n] != '\0') {
+				char ch = raw[n];
+
+				if (!((ch >= 'A' && ch <= 'Z') ||
+				    (ch >= 'a' && ch <= 'z') ||
+				    (ch >= '0' && ch <= '9') || ch == '_')) {
+					ok = false;
+					break;
+				}
+				n++;
+			}
+			if (!ok || n == 0 || n >= 64) {
+				return classSym;
+			}
+		}
+#endif
 		const char *rawName = (const char *)classSym;
 		if (!gIOCatalogueWarnedRawMetaClassName) {
 			gIOCatalogueWarnedRawMetaClassName = true;

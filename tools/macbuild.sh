@@ -90,6 +90,56 @@ BUILD_DIR=$ROOT/../build
 STATE=$BUILD_DIR/.macbuild-state
 [ -n "$LOG" ] || LOG="$(dirname "$ROOT")/build-$STAGE.log"
 
+# arm64 (lane A3): per-arch objdir/sysroot/SDK so an arm64 run never
+# overwrites the x86_64 ../build/sysroot or ravynOS.sdk (top Makefile
+# hardcodes both under ROOT_BINARY_DIR; command-line variables override
+# its plain `=` assignments). ROOT_BINARY_DIR stays ../build so the
+# shared dual-backend toolchain is reused (MK_TOOLCHAIN=no path).
+# CC/CXX are wrapper scripts rather than "clang --target=..." so that
+# recipes passing -DCMAKE_C_COMPILER=${CC} unquoted do not word-split;
+# HOST_CC/HOST_CXX are the native host compiler (/usr/bin/clang): the
+# toolchain clang's default triple is x86_64 and cannot link host
+# executables on this arm64 host. See Docs/arm64/A3.md.
+ARM64_BMAKE_ARGS=
+if [ "$ARCH" = arm64 ]; then
+    _tc="$BUILD_DIR/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
+    _wrapdir="$BUILD_DIR/out/arm64-obj/tools"
+    mkdir -p "$_wrapdir" "$BUILD_DIR/sysroot-arm64" \
+        "$BUILD_DIR/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+    # Unset MACOSX_DEPLOYMENT_TARGET: the top Makefile exports it (=10.15),
+    # and clang errors "conflicting deployment targets ... present in
+    # environment" when it is set but no -mmacos-version-min flag is given
+    # (host probe; cf. BSD/sbin/launchd/Makefile). Components that need a
+    # minimum version pass -mmacos-version-min explicitly.
+    printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang" --target=aarch64-apple-darwin "$@"\n' "$_tc" > "$_wrapdir/clang-arm64"
+    printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang++" --target=aarch64-apple-darwin "$@"\n' "$_tc" > "$_wrapdir/clang++-arm64"
+    chmod +x "$_wrapdir/clang-arm64" "$_wrapdir/clang++-arm64"
+    MAKEOBJDIRPREFIX="$BUILD_DIR/out/arm64-obj"
+    export MAKEOBJDIRPREFIX
+    # CC/CXX go through the environment, NOT the bmake command line: a
+    # command-line CC would override makefile `CC := ${HOST_CC}` in
+    # host-tool subdirs (Developer mig/cctools/llvm bootstrap), making
+    # them compile target-side. Environment origin loses to those
+    # assignments, as intended, and reaches target subdirs via sys.mk.
+    # Not exported for the Developer stage, which builds host tools
+    # (and must not see the target wrapper at all); run Developer first,
+    # then Libraries/BSD, as the w*-build probes already require.
+    if [ "$STAGE" != Developer ]; then
+        CC="$_wrapdir/clang-arm64"
+        CXX="$_wrapdir/clang++-arm64"
+        export CC CXX
+    fi
+    # Top Makefile derives LLVM_VERSION_* by grepping a relative path
+    # (Makefile:150-154), which fails once auto.obj has chdir'ed into the
+    # arm64 objdir ("No such file or directory" in the log; empty version
+    # would reach libcompiler_rt's -current_version). Parse here, where
+    # $ROOT is known, and pass the values on the command line.
+    _cm="$ROOT/Developer/Default.xctoolchain/llvm/llvm/CMakeLists.txt"
+    _lvmaj=$(grep 'set.LLVM_VERSION_MAJOR' "$_cm" 2>/dev/null | sed -E 's/^.* ([0-9]+).*$/\1/' | head -1)
+    _lvmin=$(grep 'set.LLVM_VERSION_MINOR' "$_cm" 2>/dev/null | sed -E 's/^.* ([0-9]+).*$/\1/' | head -1)
+    _lvpat=$(grep 'set.LLVM_VERSION_PATCH' "$_cm" 2>/dev/null | sed -E 's/^.* ([0-9]+).*$/\1/' | head -1)
+fi
+
 # The tree ships its own BSD make framework in BSD/share/mk (101 files, the
 # full FreeBSD set).  The top-level Makefile adds it via `.SYSPATH:`, which is
 # too late for sys.mk itself: without an explicit search path bmake reads a
@@ -235,7 +285,20 @@ fi
 # --------------------------------------------------------------------------
 [ "$PREFLIGHT" = 0 ] || preflight
 
-set -- "TARGET_ARCH=$ARCH"
+if [ "$ARCH" = arm64 ]; then
+    set -- "TARGET_ARCH=$ARCH" \
+        "SYSROOT_DIR=$BUILD_DIR/sysroot-arm64" \
+        "RAVYN_SDKROOT=$BUILD_DIR/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk" \
+        "MAKEOBJDIRPREFIX=$BUILD_DIR/out/arm64-obj" \
+        "HOST_CC=/usr/bin/clang" \
+        "HOST_CXX=/usr/bin/clang++" \
+        "LLVM_VERSION_MAJOR=$_lvmaj" \
+        "LLVM_VERSION_MINOR=$_lvmin" \
+        "LLVM_VERSION_PATCH=$_lvpat" \
+        "LLVM_VERSION=$_lvmaj.$_lvmin.$_lvpat"
+else
+    set -- "TARGET_ARCH=$ARCH"
+fi
 [ "$KEEP_GOING" = 1 ] && set -- "$@" -k
 [ "$DRY_RUN" = 1 ] && set -- "$@" -n
 [ -n "$JOBS_ARG" ] && set -- "$@" "$JOBS_ARG"

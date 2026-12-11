@@ -27,4 +27,19 @@ CFLAGS = -Wno-implicit-int-conversion -Wno-sign-conversion \
 # mach_init.h macro then breaks).
 CFLAGS += -DMACH_KERNEL_PRIVATE=1 -DXNU_KERNEL_PRIVATE=1
 
+
+# arm64 (TARGET_ARCH=arm64): cross-compile for aarch64 against the arm64
+# SDK; board macro matches the A1 kernel config (makedefs/MakeInc.def:65).
+# arm/machine_routines.h declares ml_install_interrupt_handler outside
+# XNU_KERNEL_PRIVATE (unlike i386) using IOInterruptHandler from
+# IOKit/IOInterrupts.h, which not every TU includes first; force it.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+# CONFIG_EMBEDDED matches the embedded BCM2837 kernel (OSMetaClass.h:161): vtable padding 0.
+# Prepend in-tree libkern so OSMetaClass.h comes from there, not the SDK
+# Kernel.framework copy (which has no XNU_KERNEL_PRIVATE/CONFIG_EMBEDDED branch).
+CFLAGS := -I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern ${CFLAGS}
+CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_BCM2837 -DCONFIG_EMBEDDED
+LDFLAGS += --target=aarch64-apple-darwin19
+.endif
+
 .include <rvn.kext.mk>

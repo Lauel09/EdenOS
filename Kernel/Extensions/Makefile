@@ -1,9 +1,21 @@
+# x86_64 set (unchanged): all 18 kexts.  arm64 set: the QEMU virt guest
+# needs (PCIe via device tree, AHCI on PCIe, USB xHCI) minus the x86-only
+# AppleAPIC/AppleI386PCI/ApplePS2Controller/IOATAFamily/AppleIntelPIIXATA.
+# IOACPIFamily stays x86-only here: the in-tree import is the i386 ACPI
+# platform expert (ACPICPU/ACPIRTC include <i386/...>); arm64 IOPCIFamily
+# gets PCIe ECAM ranges from the device tree instead (Docs/arm64/A5.md).
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+SUBDIR = IOPCIFamily IOStorageFamily msdosfs hfs AppleFileSystemDriver \
+	 RavynAHCIPort IOGraphics corecrypto pthread IOHIDFamily \
+	 RavynXHCIPort IOUSBFamily
+.else
 SUBDIR = AppleAPIC IOACPIFamily IOPCIFamily IOStorageFamily IOATAFamily \
 	 AppleIntelPIIXATA msdosfs hfs AppleFileSystemDriver RavynAHCIPort \
 	 IOGraphics corecrypto pthread IOHIDFamily ApplePS2Controller \
-         AppleI386PCI #RavynXHCIPort IOUSBFamily
+         AppleI386PCI RavynXHCIPort IOUSBFamily
+.endif
 
-# All 16 kexts must build on every host; only the prelinked cache is
+# All 18 kexts must build on every host; only the prelinked cache is
 # host-dependent.  plktool is a Linux port (OpenSSL, glibc <byteswap.h>, the
 # in-tree CoreFoundation) and cannot be built on macOS, so skip the cache there
 # with an explicit message rather than failing after every kext has been built.
@@ -49,13 +61,12 @@ kernelcache: ${SUBDIR}
 	${EXTENSIONS}/hfs/hfs_encodings/hfs_encodings.kext \
 	${EXTENSIONS}/hfs/hfs.kext \
 	${EXTENSIONS}/IOGraphics/IOGOPFramebuffer.kext \
-	${EXTENSIONS}/IOHIDFamily/IOHIDFamily.kext
+	${EXTENSIONS}/IOHIDFamily/IOHIDFamily.kext \
+	${EXTENSIONS}/IOUSBFamily/IOUSBFamily.kext \
+	${EXTENSIONS}/RavynXHCIPort/RavynXHCIPort.kext
 	chmod 0644 ${.TARGET}.tmp
 	${LIPO} -create -output ${.OBJDIR}/${.TARGET} \
 	  -arch x86_64 ${.OBJDIR}/${.TARGET}.tmp
 	cp -f ${.OBJDIR}/${.TARGET} ${ROOT_BINARY_DIR}
-
-#	${EXTENSIONS}/IOUSBFamily/IOUSBFamily.kext \
-	${EXTENSIONS}/RavynXHCIPort/RavynXHCIPort.kext \
 
 .include <bsd.subdir.mk>

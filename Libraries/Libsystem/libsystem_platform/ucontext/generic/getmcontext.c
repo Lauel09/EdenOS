@@ -79,6 +79,55 @@ getmcontext(ucontext_t *uctx, void *sp)
 	return mctx;
 }
 
+#elif defined(__arm64__)
+
+#include <sys/resource.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <signal.h>
+
+extern int __sigaltstack(const stack_t * __restrict, stack_t * __restrict);
+
+#ifdef __DYNAMIC__
+extern int __in_sigtramp;
+#endif /* __DYNAMIC__ */
+
+/* arm64 branch from libplatform-254.80.2 ucontext/generic/getmcontext.c:
+ * getcontext.s calls populate_signal_stack_context(ucp, sp) and then
+ * fills in the machine context itself. */
+__attribute__((visibility("hidden")))
+mcontext_t
+populate_signal_stack_context(ucontext_t *ucp, void *sp)
+{
+	stack_t stack;
+
+	if (0 == __sigaltstack(NULL, &stack) && (stack.ss_flags & SA_ONSTACK)) {
+	} else {
+		stack.ss_sp = sp;
+
+		struct rlimit rlim;
+		if (0 == getrlimit(RLIMIT_STACK, &rlim))
+			stack.ss_size = rlim.rlim_cur;
+	}
+	ucp->uc_stack = stack;
+
+	/* Populate signal information */
+	sigprocmask(SIG_UNBLOCK, NULL, &ucp->uc_sigmask);
+
+	/* Always use the mcontext that is embedded in the struct */
+	mcontext_t mctx = (mcontext_t) &ucp->__mcontext_data;
+	ucp->uc_mcontext = mctx;
+	ucp->uc_mcsize = sizeof(*mctx);
+
+#ifdef __DYNAMIC__
+	ucp->uc_link = (ucontext_t*)(uintptr_t)__in_sigtramp; /* non-zero if in signal handler */
+#else  /* !__DYNAMIC__ */
+	ucp->uc_link = NULL;
+#endif /* __DYNAMIC__ */
+
+	return mctx;
+}
+
 #else
 
 int

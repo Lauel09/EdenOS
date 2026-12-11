@@ -3,7 +3,8 @@
 # verdict: filtered serial output plus the first CPU exceptions.  This is the
 # Docs/archive/DarwinBoot-log.md §3 fat:rw recipe as one command (D6 inner loop).
 #
-# Usage: tools/xnu-boot.sh [--kernel PATH] [--root-dir PATH] [--no-root]
+# Usage: tools/xnu-boot.sh [--arch arm64|x86_64] [--loader PATH]
+#                          [--kernel PATH] [--root-dir PATH] [--no-root]
 #                          [--secs N] [--cpu MODEL] [--gdb] [--no-build]
 #                          [--boot-args STRING] [--serial-input FILE]
 #                          [--test-job PLIST] [--fast] [--trace]
@@ -16,14 +17,24 @@
 #                          [--out DIR]
 #                          [--interactive]
 #                          [--strict] [--no-verdict-exit]
-#   --kernel PATH    Mach-O kernel (default ../build/sysroot/System/Library/Kernels/kernel)
+#   --arch ARCH      arm64 (default) or x86_64.  arm64: qemu-system-aarch64
+#                    -M virt,gic-version=3,highmem=on -accel hvf -cpu host,
+#                    edk2-aarch64-code.fd, BOOTAA64.EFI, sysroot-arm64 paths.
+#                    x86_64: the legacy q35/Penryn/OVMF path, unchanged.
+#   --loader PATH    UEFI loader to stage (default tools/bootloader/
+#                    BOOTAA64.EFI on arm64, BOOTX64.EFI on x86_64)
+#   --kernel PATH    Mach-O kernel (default ../build/sysroot-arm64/... on
+#                    arm64, ../build/sysroot/... on x86_64)
 #   --root-dir PATH  Directory to stage into Apple_HFS root.img (default: minimal / + sysroot userland)
 #   --no-root        Omit the HFS+ root disk (stop at IOFindBSDRoot)
 #   --secs N         let QEMU run N seconds, then kill it (default 60)
-#   --cpu MODEL      QEMU -cpu model (default Penryn: XNU checks for an Intel vendor)
+#   --cpu MODEL      QEMU -cpu model (default: host on arm64, Penryn on x86_64
+#                    where XNU checks for an Intel vendor)
 #   --gdb            start QEMU halted with a gdbstub on :1234 and wait for it to
 #                    exit; attach with the lldb line printed below
-#   --no-build       reuse tools/bootloader/BOOTX64.EFI instead of rebuilding it
+#   --no-build       reuse the staged loader (BOOTAA64.EFI on arm64,
+#                    BOOTX64.EFI on x86_64) instead of rebuilding it;
+#                    on arm64 the loader is always reused as found
 #   --boot-args STR  extra kernel args (e.g. "-s" for Apple single-user shell),
 #                    staged as \boot-args on the ESP; the loader appends them
 #                    to its built-in defaults
@@ -112,6 +123,13 @@
 #                    (root's login shell is /bin/zsh, set in BSD/etc/master.passwd)
 #   XNU_BOOT_DISPLAY=cocoa (env) opens a live QEMU window instead of the
 #                    default headless -display none (watch the framebuffer).
+#   The non-interactive poll stops QEMU at the first terminal signal:
+#   --stop-on / --serial-after / --checkpoint-after (pass), or a fast-fail
+#   signature (panic(, Debugger called:, Kernel trap, Fatal trap, double
+#   fault, Triple fault, kxld:.*failed, root-wait with no BSD root, QEMU
+#   exit).  --secs stays the hard upper bound.  Disable with
+#   XNU_BOOT_FASTFAIL=0.  Root-wait fails on Still-waiting repeats
+#   with no later BSD root (see poll loop).
 #   --laptop         laptop profile (milestone A of real-hardware boot): build
 #                    $OUT/usb.img, the exact GPT + FAT32 image that `dd` writes
 #                    to a USB stick (tools/image/usbdisk.py), and boot it from
@@ -155,6 +173,10 @@ if [ ! -d "$HFS_ENC_SRC" ]; then
 fi
 ROOT_DIR_OPT=""
 USE_ROOT=1
+ARCH=${XNU_BOOT_ARCH:-arm64}
+ARCH_EXPLICIT=0
+KERNEL_SET=0
+LOADER_OPT=""
 SECS=""
 INTERACTIVE=0
 STRICT=0
@@ -195,7 +217,7 @@ QCOW2_FILE=""
 SNAPSHOT=1
 TRACE=0
 [ "${XNU_BOOT_PHASE_TABLE:-0}" = 1 ] && PHASE_TABLE=1
-[ "${XNU_BOOT_REUSE_IMAGE:-0}" = 1 ] && REUSE_IMAGE=1
+case ${XNU_BOOT_REUSE_IMAGE:-} in 1) REUSE_IMAGE=1 ;; 0) REUSE_IMAGE=0 ;; esac
 [ "${XNU_BOOT_QUICK_INPUT:-0}" = 1 ] && QUICK_INPUT=1
 [ "${XNU_BOOT_PCORES:-0}" = 1 ] && PCORES=1
 # Env overrides accept 1 (on) and 0 (off); unset keeps the new defaults.
@@ -216,7 +238,9 @@ SYSROOT="$BUILD_DIR/sysroot"
 
 while [ $# -gt 0 ]; do
     case $1 in
-        --kernel) KERNEL=$2; shift 2 ;;
+        --arch) ARCH=$2; ARCH_EXPLICIT=1; shift 2 ;;
+        --loader) LOADER_OPT=$2; shift 2 ;;
+        --kernel) KERNEL=$2; KERNEL_SET=1; shift 2 ;;
         --root-dir) ROOT_DIR_OPT=$2; shift 2 ;;
         --no-root) USE_ROOT=0; shift ;;
         --secs) SECS=$2; shift 2 ;;
@@ -259,6 +283,32 @@ $2"; shift 2 ;;
     esac
 done
 
+# Architecture derivation.  arm64 is the default (AGENTS.md "Architecture
+# policy"); x86_64 keeps the exact legacy q35/Penryn/OVMF path behind
+# --arch x86_64.  --laptop (RAM-disk rd=md0 protocol) is x86_64-only.
+case $ARCH in
+    arm64)
+        LOADER_NAME=BOOTAA64.EFI
+        SYSROOT_NAME=sysroot-arm64
+        SYSROOT="$BUILD_DIR/sysroot-arm64"
+        EXT_SRC="$SYSROOT/System/Library/Extensions"
+        [ "$KERNEL_SET" = 1 ] || KERNEL="$SYSROOT/System/Library/Kernels/kernel"
+        if [ -d "$SYSROOT/System/Library/Extensions/hfs_encodings.kext" ]; then
+            HFS_ENC_SRC="$SYSROOT/System/Library/Extensions/hfs_encodings.kext"
+        fi
+        [ "$CPU_SET" = 1 ] || CPU=host
+        if [ "$LAPTOP" = 1 ]; then
+            log_fatal "--laptop is x86_64-only (RAM-disk rd=md0 boot); use --arch x86_64" 2
+        fi
+        ;;
+    x86_64)
+        LOADER_NAME=BOOTX64.EFI
+        SYSROOT_NAME=sysroot
+        ;;
+    *) log_fatal "--arch must be arm64 or x86_64, got '$ARCH'" 2 ;;
+esac
+LOADER_SRC=${LOADER_OPT:-"$ROOT/tools/bootloader/$LOADER_NAME"}
+
 if [ "$LAPTOP" = 1 ]; then
     [ "$USE_ROOT" = 1 ] || log_fatal "--laptop needs a root image (drop --no-root)" 2
     [ -z "$CHECKPOINT$FROM_CHECKPOINT" ] || log_fatal "--laptop cannot use checkpoints (the root is a RAM disk)" 2
@@ -295,9 +345,14 @@ if [ "$INTERACTIVE" = 1 ]; then
 fi
 
 [ -f "$KERNEL" ] || log_fatal "no kernel at $KERNEL (build it: tools/macbuild.sh --stage Kernel)" 2
-for f in "$FW/edk2-x86_64-code.fd" "$FW/edk2-i386-vars.fd"; do
-    [ -f "$f" ] || log_fatal "missing firmware $f (set QEMU_FW_DIR)" 2
-done
+if [ "$ARCH" = arm64 ]; then
+    [ -f "$FW/edk2-aarch64-code.fd" ] || \
+        log_fatal "missing firmware $FW/edk2-aarch64-code.fd (set QEMU_FW_DIR)" 2
+else
+    for f in "$FW/edk2-x86_64-code.fd" "$FW/edk2-i386-vars.fd"; do
+        [ -f "$f" ] || log_fatal "missing firmware $f (set QEMU_FW_DIR)" 2
+    done
+fi
 if [ -n "$SERIAL_INPUT" ]; then
     [ -f "$SERIAL_INPUT" ] || log_fatal "no such --serial-input file: $SERIAL_INPUT" 2
     command -v python3 >/dev/null 2>&1 || log_fatal "--serial-input needs python3" 2
@@ -381,22 +436,48 @@ log_info "SETUP-BEGIN epoch=$(date +%s)"
 [ "$QUICK_INPUT" = 1 ] && log_info "A4 quick input enabled (interval ${A4_INPUT_INTERVAL:-0.3}s)"
 [ "$REUSE_IMAGE" = 1 ] && log_info "A4 image reuse enabled"
 if [ "$BUILD" = 1 ]; then
-    # Z8: the loader is a pure function of uefi_stub.c + build.sh.  Rebuilding
-    # it on every boot cost ~0.6 s and was pure ravyn-made wait (X4: no guest
-    # wait; this is host setup).  Reuse it while both inputs are older.
-    _loader=$ROOT/tools/bootloader/BOOTX64.EFI
-    if [ ! -f "$_loader" ] || [ "$_loader" -ot "$ROOT/tools/bootloader/uefi_stub.c" ] ||
-       [ "$_loader" -ot "$ROOT/tools/bootloader/build.sh" ]; then
-        "$ROOT/tools/bootloader/build.sh" -q
-        log_info "loader rebuilt from source"
+    if [ "$ARCH" = arm64 ]; then
+        # The arm64 loader is built by tools/bootloader/build-arm64.sh into
+        # the canonical BOOTAA64.EFI (Docs/arm64/BOOT-CONTRACT.md §1, the
+        # same location mkimage.sh uses); build.sh builds x86_64 only.
+        # Rebuild when missing/stale, mirroring the x86_64 branch below.
+        # A custom --loader PATH is reused exactly as found.
+        if [ -z "$LOADER_OPT" ]; then
+            _loader=$ROOT/tools/bootloader/BOOTAA64.EFI
+            if [ ! -f "$_loader" ] || [ "$_loader" -ot "$ROOT/tools/bootloader/uefi_stub_arm64.c" ] ||
+               [ "$_loader" -ot "$ROOT/tools/bootloader/xnu_handoff_arm64.S" ] ||
+               [ "$_loader" -ot "$ROOT/tools/bootloader/build-arm64.sh" ]; then
+                "$ROOT/tools/bootloader/build-arm64.sh" -q ||
+                    log_fatal "building the arm64 loader failed (tools/bootloader/build-arm64.sh)" 2
+                log_info "arm64 loader rebuilt from source"
+            else
+                log_info "arm64 loader reused (source unchanged)"
+            fi
+        elif [ -f "$LOADER_SRC" ]; then
+            log_info "arm64 loader reused ($LOADER_SRC)"
+        else
+            log_fatal "no arm64 loader at $LOADER_SRC (pass --loader PATH to an existing BOOTAA64.EFI)" 2
+        fi
     else
-        log_info "loader reused (source unchanged)"
+        # Z8: the loader is a pure function of uefi_stub.c + build.sh.  Rebuilding
+        # it on every boot cost ~0.6 s and was pure ravyn-made wait (X4: no guest
+        # wait; this is host setup).  Reuse it while both inputs are older.
+        _loader=$ROOT/tools/bootloader/BOOTX64.EFI
+        if [ ! -f "$_loader" ] || [ "$_loader" -ot "$ROOT/tools/bootloader/uefi_stub.c" ] ||
+           [ "$_loader" -ot "$ROOT/tools/bootloader/build.sh" ]; then
+            "$ROOT/tools/bootloader/build.sh" -q
+            log_info "loader rebuilt from source"
+        else
+            log_info "loader reused (source unchanged)"
+        fi
     fi
 fi
+[ "$BUILD" = 1 ] || [ -f "$LOADER_SRC" ] || \
+    log_fatal "no loader at $LOADER_SRC (pass --loader PATH or drop --no-build)" 2
 log_info "BOOTLOADER-DONE epoch=$(date +%s)"
 
 mkdir -p "$OUT/fat/EFI/BOOT" "$OUT/fat/System/Library/Kernels" "$OUT/fat/System/Library/Extensions"
-cp "$ROOT/tools/bootloader/BOOTX64.EFI" "$OUT/fat/EFI/BOOT/BOOTX64.EFI"
+cp "$LOADER_SRC" "$OUT/fat/EFI/BOOT/$LOADER_NAME"
 cp "$KERNEL" "$OUT/fat/System/Library/Kernels/kernel"
 kext_count=0
 if [ -d "$EXT_SRC" ]; then
@@ -412,7 +493,14 @@ if [ -d "$HFS_ENC_SRC" ] && [ ! -d "$OUT/fat/System/Library/Extensions/hfs_encod
 fi
 find "$OUT/fat/System/Library/Extensions" -name '*.dSYM' -exec rm -rf {} + 2>/dev/null || true
 chmod -R u+rwX "$OUT/fat"
-cp "$FW/edk2-i386-vars.fd" "$OUT/vars.fd"
+# Variable store: x86_64 uses the split i386 vars file.  The Homebrew AArch64
+# code image is unified (no separate vars file), so arm64 copies one only
+# when the firmware directory ships it.
+if [ "$ARCH" = arm64 ]; then
+    [ -f "$FW/edk2-aarch64-vars.fd" ] && cp "$FW/edk2-aarch64-vars.fd" "$OUT/vars.fd"
+else
+    cp "$FW/edk2-i386-vars.fd" "$OUT/vars.fd"
+fi
 
 if [ -n "$BOOT_ARGS" ]; then
     printf '%s\n' "$BOOT_ARGS" > "$OUT/fat/boot-args"
@@ -449,11 +537,17 @@ if [ "$USE_ROOT" = 1 ]; then
     if [ -z "$ROOT_DIR_OPT" ] && [ -f "$ROOT/tools/image/stamp.py" ]; then
         jobargs=""
         for job in $TEST_JOB; do jobargs="$jobargs --job $job"; done
-        img_stamp=$(python3 "$ROOT/tools/image/stamp.py" "$ROOT" "$BUILD_DIR" $jobargs 2>/dev/null || echo "")
+        img_stamp=$(python3 "$ROOT/tools/image/stamp.py" "$ROOT" "$BUILD_DIR" --sysroot "$SYSROOT_NAME" $jobargs 2>/dev/null || echo "")
         # The free-space margin changes the image bytes, so it is part of the key.
         [ -z "$img_stamp" ] || [ "$ROOT_FREE_MB" = 1229 ] || img_stamp="$img_stamp-free$ROOT_FREE_MB"
         if [ "$REUSE_IMAGE" = 1 ]; then
-            A4_CACHE="$ROOT/out/.A4-image-cache"
+            # arm64 gets its own cache: its sysroot differs from x86_64's, and
+            # the x86_64 cache path stays unchanged for existing boots.
+            if [ "$ARCH" = arm64 ]; then
+                A4_CACHE="$ROOT/out/.A4-image-cache-arm64"
+            else
+                A4_CACHE="$ROOT/out/.A4-image-cache"
+            fi
             if [ -n "$img_stamp" ] && [ -s "$A4_CACHE/$img_stamp.img" ]; then
                 cp -c "$A4_CACHE/$img_stamp.img" "$ROOT_IMG" 2>/dev/null || \
                     cp "$A4_CACHE/$img_stamp.img" "$ROOT_IMG"
@@ -821,6 +915,10 @@ if [ -n "$CHECKPOINT" ] || [ -n "$FROM_CHECKPOINT" ]; then
         rm -f "$_esp_raw"
     fi
     if [ ! -s "$CKPT_VARS" ]; then
+        # savevm needs a writable pflash vars device; the unified AArch64
+        # code image has none to convert.
+        [ "$ARCH" = arm64 ] && [ ! -f "$OUT/vars.fd" ] && \
+            log_fatal "--checkpoint needs a split CODE/VARS firmware (none for the unified edk2-aarch64-code.fd)" 2
         qemu-img convert -f raw -O qcow2 "$OUT/vars.fd" "$CKPT_VARS" \
             || log_fatal "vars pflash qcow2 conversion failed" 1
     fi
@@ -828,10 +926,18 @@ if [ -n "$CHECKPOINT" ] || [ -n "$FROM_CHECKPOINT" ]; then
 fi
 
 log_info "kernel $(shasum -a 256 "$KERNEL" | cut -c1-16) $(ls -l "$KERNEL" | awk '{print $6, $7, $8}')"
-log_info "loader $(shasum -a 256 "$OUT/fat/EFI/BOOT/BOOTX64.EFI" | cut -c1-16), kext_bundles $kext_count, cpu $CPU"
+log_info "loader $(shasum -a 256 "$OUT/fat/EFI/BOOT/$LOADER_NAME" | cut -c1-16), kext_bundles $kext_count, cpu $CPU, arch $ARCH"
 
-PFLASH1="-drive if=pflash,format=raw,file=$OUT/vars.fd"
-ESPDRIVE="-drive format=raw,file=fat:rw:$OUT/fat"
+if [ "$ARCH" = arm64 ]; then
+    # ESP attaches as virtio-blk (MMIO); the HFS root attaches as AHCI
+    # over PCIe (lane A7: RavynAHCIPort; see ROOT attach below).
+    PFLASH1=""
+    [ -f "$OUT/vars.fd" ] && PFLASH1="-drive if=pflash,format=raw,file=$OUT/vars.fd"
+    ESPDRIVE="-drive format=raw,file=fat:rw:$OUT/fat,if=virtio"
+else
+    PFLASH1="-drive if=pflash,format=raw,file=$OUT/vars.fd"
+    ESPDRIVE="-drive format=raw,file=fat:rw:$OUT/fat"
+fi
 if [ -n "$CKPT_VARS" ]; then
     PFLASH1="-drive if=pflash,format=qcow2,file=$CKPT_VARS"
     ESPDRIVE="-drive format=qcow2,file=$CKPT_ESP"
@@ -840,11 +946,29 @@ if [ "$LAPTOP" = 1 ]; then
     ESPDRIVE="-device qemu-xhci,id=xhci -drive if=none,id=stick,format=raw,file=$OUT/usb.img -device usb-storage,bus=xhci.0,drive=stick,bootindex=0"
     ROOT_IMG=""
 fi
-set -- qemu-system-x86_64 -machine q35 -cpu "$CPU" -m "$QEMU_MEM" -smp "$QEMU_SMP" \
-    -display "${XNU_BOOT_DISPLAY:-none}" -no-reboot -no-shutdown \
-    -drive if=pflash,format=raw,readonly=on,file="$FW/edk2-x86_64-code.fd" \
-    $PFLASH1 $ESPDRIVE \
-    -device virtio-rng-pci
+if [ "$ARCH" = arm64 ]; then
+    # Native-speed AArch64 guest: HVF on this arm64 Mac, KVM on Linux arm64,
+    # TCG elsewhere (then -cpu max, since -cpu host needs hardware accel).
+    case $(uname -s) in
+        Darwin) XNU_ACCEL=hvf ;;
+        *)      [ -r /dev/kvm ] && XNU_ACCEL=kvm || XNU_ACCEL=tcg ;;
+    esac
+    [ "${XNU_BOOT_ACCEL:-}" != "" ] && XNU_ACCEL=$XNU_BOOT_ACCEL
+    [ "$XNU_ACCEL" = tcg ] && [ "$CPU_SET" = 0 ] && CPU=max
+    log_info "arm64 QEMU accel $XNU_ACCEL cpu $CPU mem ${QEMU_MEM}M machine virt,gic-version=3,highmem=on"
+    set -- qemu-system-aarch64 -machine virt,gic-version=3,highmem=on \
+        -accel "$XNU_ACCEL" -cpu "$CPU" -m "$QEMU_MEM" -smp "$QEMU_SMP" \
+        -display "${XNU_BOOT_DISPLAY:-none}" -no-reboot -no-shutdown \
+        -drive if=pflash,format=raw,readonly=on,file="$FW/edk2-aarch64-code.fd" \
+        $PFLASH1 $ESPDRIVE \
+        -device virtio-rng-device
+else
+    set -- qemu-system-x86_64 -machine q35 -cpu "$CPU" -m "$QEMU_MEM" -smp "$QEMU_SMP" \
+        -display "${XNU_BOOT_DISPLAY:-none}" -no-reboot -no-shutdown \
+        -drive if=pflash,format=raw,readonly=on,file="$FW/edk2-x86_64-code.fd" \
+        $PFLASH1 $ESPDRIVE \
+        -device virtio-rng-pci
+fi
 if [ -n "$ROOT_IMG" ]; then
     # B4: `snapshot=on` is QEMU's per-drive discard-on-exit overlay.  Scope it
     # to the root drive only: the global -snapshot flag also marks the
@@ -853,7 +977,14 @@ if [ -n "$ROOT_IMG" ]; then
     # `savevm` the A4 probe found unsupported on the raw HFS image.
     _snap=""
     [ "$SNAPSHOT" = 1 ] && _snap=",snapshot=on"
-    set -- "$@" -drive format="$ROOT_DRIVE_FORMAT",file="$ROOT_DRIVE_FILE"$_snap
+    if [ "$ARCH" = arm64 ]; then
+        # Lane A7: root disk on AHCI (PCIe) for RavynAHCIPort.
+        set -- "$@" -device ahci,id=ahci0 \
+            -drive if=none,id=root,format="$ROOT_DRIVE_FORMAT",file="$ROOT_DRIVE_FILE"$_snap \
+            -device ide-hd,drive=root,bus=ahci0.0
+    else
+        set -- "$@" -drive format="$ROOT_DRIVE_FORMAT",file="$ROOT_DRIVE_FILE"$_snap
+    fi
     if [ "$SNAPSHOT" = 1 ]; then
         log_info "B4: root drive snapshot=on (guest writes go to a discard-on-exit overlay)"
     fi
@@ -948,6 +1079,37 @@ else
     log_info "QEMU-START epoch=$(date +%s)"
     input_pid=""
     qmp_pid=""
+    qemu_reaped=0
+    qemu_alive() {
+        _st=$(ps -p "$1" -o stat= 2>/dev/null | tr -d ' ')
+        [ -n "$_st" ] || return 1
+        case $_st in Z*) return 1 ;; esac
+        return 0
+    }
+    stop_pid() {
+        [ -n "$1" ] || return 0
+        if qemu_alive "$1"; then
+            kill "$1" 2>/dev/null || true
+            _n=0
+            while qemu_alive "$1" && [ "$_n" -lt 10 ];
+            do sleep 0.5; _n=$((_n + 1)); done
+            if qemu_alive "$1"; then kill -9 "$1" 2>/dev/null || true; fi
+        fi
+        wait "$1" 2>/dev/null || true
+    }
+    cleanup_qemu() {
+        [ "$qemu_reaped" = 1 ] && return 0
+        qemu_reaped=1
+        stop_pid "$qpid"
+        [ -n "${input_pid:-}" ] && stop_pid "$input_pid" || true
+        [ -n "${qmp_pid:-}" ] && stop_pid "$qmp_pid" || true
+        return 0
+    }
+    trap cleanup_qemu EXIT
+    if [ "$INTERACTIVE" = 0 ]; then
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+    fi
     if [ -n "$INPUT_SCRIPT" ]; then
         python3 "$ROOT/tools/qmp-input.py" "$OUT/qmp.sock" "$INPUT_SCRIPT" \
             > "$OUT/qmp-input.log" 2>&1 &
@@ -1201,13 +1363,16 @@ PY
     }
     i=0
     stopped_on=""
+    ff_reason=""
+    rootwait_since=0
+    rootstill_since=0
     fw_seen=0
     kr_seen=0
     ld_seen=0
     lp_seen=0
     ckpt_done=""
     qstart=$(date +%s)
-    while { [ "$SECS" -eq 0 ] || [ "$i" -lt "$SECS" ]; } && kill -0 "$qpid" 2>/dev/null; do
+    while { [ "$SECS" -eq 0 ] || [ "$i" -lt "$SECS" ]; } && qemu_alive "$qpid"; do
         # Y8 flake triage: record when the guest first emits firmware output.
         # An empty serial.log until QEMU exits is "no firmware output", not a
         # guest hang; the delta from QEMU-START says whether QEMU was starved.
@@ -1237,29 +1402,64 @@ PY
             log_warn "C7: savevm $CHECKPOINT failed (see monitor reply above)"
         fi
         [ -z "$SCREENDUMPS" ] || sd_check 0
+        if [ -n "$SERIAL_AFTER" ] && [ -s "$OUT/serial-after.epoch" ]; then
+            stopped_on=1
+            log_info "--serial-after matched: $SERIAL_AFTER"
+            break
+        fi
         if [ -n "$STOP_ON" ] && grep -a -q -E "$STOP_ON" "$OUT/serial.log" 2>/dev/null; then
             stopped_on=1
             break
+        fi
+        if [ -z "$ff_reason" ] && [ "$INTERACTIVE" = 0 ] &&
+           [ "${XNU_BOOT_FASTFAIL:-1}" != 0 ]; then
+            if _ff=$(grep -a -m1 -E 'panic\(|Debugger called:|Kernel trap|Fatal trap|double fault|Triple fault|kxld:.*[Ff]ailed|[Kk]ext.*[Ff]ailed to load|[Ff]ailed to load kext|Can.t load kext' "$OUT/serial.log" 2>/dev/null); then
+                ff_reason="FAIL fast-fail signature: $_ff"
+            else
+                _rw=$(awk '/BSD root:/{still=0; wait=0} /Still waiting for root device/{still++} /IOFindBSDRoot: waiting for root device to appear/{if (!wait) wait=1} END{print (still+0), (wait+0)}' "$OUT/serial.log" 2>/dev/null) || _rw="0 0"
+                _still=$(printf '%s' "$_rw" | cut -d' ' -f1)
+                _wait=$(printf '%s' "$_rw" | cut -d' ' -f2)
+                _now=$(date +%s)
+                if [ "${_wait:-0}" = 1 ]; then
+                    [ "$rootwait_since" -eq 0 ] && rootwait_since=$_now
+                else
+                    rootwait_since=0
+                fi
+                if [ "${_still:-0}" -ge 1 ]; then
+                    [ "$rootstill_since" -eq 0 ] && rootstill_since=$_now
+                else
+                    rootstill_since=0
+                fi
+                if [ "${_still:-0}" -ge 3 ]; then
+                    ff_reason="FAIL root-wait: Still waiting for root device x${_still} with no BSD root after it"
+                elif [ "${_still:-0}" -ge 1 ] && [ $((_now - rootstill_since)) -ge 20 ]; then
+                    ff_reason="FAIL root-wait: Still waiting for root device, no BSD root 20s after first repeat"
+                fi
+            fi
+            if [ -n "$ff_reason" ]; then
+                log_warn "$ff_reason"
+                break
+            fi
         fi
         sleep 1; i=$((i + 1))
     done
     if [ -n "$stopped_on" ] && [ -n "$STOP_ON" ]; then
         log_info "--stop-on matched: $STOP_ON"
     fi
-    if [ -n "$SCREENDUMPS" ] && kill -0 "$qpid" 2>/dev/null; then
+    if [ -z "$ff_reason" ] && [ -z "$stopped_on" ] &&
+       [ "$INTERACTIVE" = 0 ] && ! qemu_alive "$qpid"; then
+        if [ "$SECS" -eq 0 ] || [ "$i" -lt "$SECS" ]; then
+            log_warn "FAIL fast-fail: QEMU exited after ${i}s (before marker/timeout)"
+        fi
+    fi
+    if [ -n "$SCREENDUMPS" ] && qemu_alive "$qpid"; then
         sd_check 1
     fi
-    kill "$qpid" 2>/dev/null || true
-    wait "$qpid" 2>/dev/null || true
-    if [ -n "$input_pid" ]; then
-        kill "$input_pid" 2>/dev/null || true
-        wait "$input_pid" 2>/dev/null || true
-    fi
-    if [ -n "$qmp_pid" ]; then
-        kill "$qmp_pid" 2>/dev/null || true
-        wait "$qmp_pid" 2>/dev/null || true
-        qmp_pid=""
-    fi
+    stop_pid "$qpid"
+    [ -n "$input_pid" ] && stop_pid "$input_pid" || true
+    [ -n "$qmp_pid" ] && stop_pid "$qmp_pid" || true
+    qmp_pid=""
+    qemu_reaped=1
     if [ "$fw_seen" -eq 0 ]; then
         log_warn "no firmware output: QEMU emitted no serial bytes before exit (taskpolicy -b starvation or QEMU startup failure; not a guest hang)"
     fi

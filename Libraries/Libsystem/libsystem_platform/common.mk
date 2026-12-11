@@ -1,3 +1,34 @@
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+# arm64 asm/C from libplatform-254.80.2 (ucontext/arm64, setjmp/arm64);
+# os/atomic.c provides the deprecated OSAtomic* routines on arm64.
+ARCH_UCONTEXT_SRCS = \
+        ucontext/arm64/_ctx_start.s \
+        ucontext/arm64/_setcontext.s \
+        ucontext/arm64/getcontext.s \
+        ucontext/arm64/mcontext.c
+ARCH_SETJMP_SRCS = \
+        setjmp/arm64/setjmp.s
+ARCH_CACHE_SRCS = \
+        cachecontrol/arm64/cache.s
+ARCH_ATOMIC_SRCS = \
+        atomics/arm64/OSAtomic.c \
+        os/atomic.c
+.else
+ARCH_UCONTEXT_SRCS = \
+        ucontext/x86_64/_ctx_start.s \
+        ucontext/x86_64/_setcontext.s \
+        ucontext/x86_64/getcontext.s
+ARCH_SETJMP_SRCS = \
+        setjmp/x86_64/_setjmp.s \
+        setjmp/x86_64/setjmp.s \
+        setjmp/x86_64/_sigtramp.s
+ARCH_CACHE_SRCS = \
+        cachecontrol/x86_64/cache.s
+ARCH_ATOMIC_SRCS = \
+        atomics/x86_64/OSAtomic.s \
+        atomics/x86_64/pfz.s
+.endif
+
 SRCS = \
         simple/asl.c \
         simple/getenv.c \
@@ -24,25 +55,20 @@ SRCS = \
         os/alloc_once.c \
         os/lock.c \
         os/semaphore.c \
-        ucontext/x86_64/_ctx_start.s \
-        ucontext/x86_64/_setcontext.s \
-        ucontext/x86_64/getcontext.s \
+        ${ARCH_UCONTEXT_SRCS} \
         ucontext/generic/setcontext.c \
         ucontext/generic/makecontext.c \
         ucontext/generic/swapcontext.c \
         ucontext/generic/getmcontext.c \
-        setjmp/x86_64/_setjmp.s \
-        setjmp/x86_64/setjmp.s \
-        setjmp/x86_64/_sigtramp.s \
+        ${ARCH_SETJMP_SRCS} \
         setjmp/generic/setjmperr.c \
         setjmp/generic/sigaction.c \
         setjmp/generic/sigtramp.c \
         init.c \
-        cachecontrol/x86_64/cache.s \
+        ${ARCH_CACHE_SRCS} \
         cachecontrol/generic/cache.c \
         atomics/common/MKGetTimeBaseInfo.c \
-        atomics/x86_64/OSAtomic.s \
-        atomics/x86_64/pfz.s \
+        ${ARCH_ATOMIC_SRCS} \
         atomics/init.c \
         introspection/introspection.c
 

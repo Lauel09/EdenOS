@@ -52,6 +52,7 @@ take_slot
 if XNU_BOOT_FAST=1 tools/xnu-boot.sh --no-build \
         --serial-expect 'login: ' \
         --serial-input tools/tests/mu-login-serial.txt \
+        --stop-on 'MU-SHELL-LATE-56' \
         --secs 600 --out out/A1-reg-mulogin > out/A1-reg-mulogin-run.log 2>&1 &&
    grep -aq 'MU-SHELL-LATE-56' out/A1-reg-mulogin/serial.log; then
     echo "A1-regfloor: mu-login PASS (out/A1-reg-mulogin)"

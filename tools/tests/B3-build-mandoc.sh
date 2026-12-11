@@ -14,6 +14,13 @@ LD=$TC/usr/bin/ld64
 OBJ=$BUILD/b3mandoc
 
 SRC=$ROOT/contrib/mandoc
+
+# arm64 (lane A3): the in-tree clang's default target is x86_64-apple-darwin;
+# a TARGET_ARCH=arm64 build must pass the target explicitly.  x86_64 adds none.
+ARCHFLAG=
+case "${TARGET_ARCH:-x86_64}" in
+  arm64|aarch64) ARCHFLAG=--target=aarch64-apple-darwin ;;
+esac
 rm -rf "$OBJ" && mkdir -p "$OBJ"
 # Copy sources + checked-in config.h; never build in the tracked tree.
 ( cd "$SRC" && tar cf - . ) | ( cd "$OBJ" && tar xf - )
@@ -23,8 +30,8 @@ BUILD_TARGETS	=
 INSTALL_TARGETS	=
 AR		= $AR
 CC		= $CC
-CFLAGS		= --sysroot=$SDK -mmacos-version-min=10.15 -Wno-everything
-LDFLAGS		= --sysroot=$SDK -mmacos-version-min=10.15 -fuse-ld=$LD
+CFLAGS		= $ARCHFLAG --sysroot=$SDK -mmacos-version-min=10.15 -Wno-everything
+LDFLAGS		= $ARCHFLAG --sysroot=$SDK -mmacos-version-min=10.15 -fuse-ld=$LD
 LDADD		= -lz
 MANDOC_COBJS	= compat_ohash.o compat_reallocarray.o compat_recallocarray.o
 SOELIM_COBJS	= compat_reallocarray.o

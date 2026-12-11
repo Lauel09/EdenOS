@@ -7,13 +7,17 @@
 #
 # Options:
 #   --profile real      boot the two-partition image from `mkimage --format
-#                       real`: OVMF, -cpu Penryn, virtio-rng, 420 s timeout,
+#                       real`: UEFI firmware, virtio-rng, 420 s timeout,
 #                       line-anchored regexes on a CR/ANSI-cleaned serial log,
 #                       panic/crashed: forbidden, plus a bootlog.py verdict
 #   --expect-regex RE   ERE that must appear on the cleaned serial log
 #                       (repeatable; all must appear unless --expect-any)
 #   --forbid-regex RE   ERE that must NOT appear (repeatable)
-#   --cpu MODEL         -cpu MODEL (real profile defaults to Penryn)
+#   --arch ARCH         arm64 (default) or x86_64.  arm64: qemu-system-aarch64
+#                       -M virt,gic-version=3,highmem=on -cpu host, hvf accel,
+#                       edk2-aarch64-code.fd.  x86_64: -M q35, Penryn, OVMF x86.
+#                       A BIOS .iso image with no explicit --arch stays x86_64.
+#   --cpu MODEL         -cpu MODEL (real: host on arm64, Penryn on x86_64)
 #   --bootlog           run tools/bootlog.py and print its verdict
 #   --serial-expect RE  wait for this regex in serial.log before typing --send
 #   --expect MARKER     marker that must appear on the serial console
@@ -53,7 +57,10 @@
 #   BOOTCHECK_TIMEOUT   default for --timeout
 #   BOOTCHECK_MEM       default for --mem
 #   BOOTCHECK_ACCEL     kvm | hvf | tcg (default: best available)
-#   BOOTCHECK_QEMU      QEMU binary (default qemu-system-x86_64)
+#   BOOTCHECK_QEMU      QEMU binary (default by --arch: qemu-system-aarch64
+#                       for arm64, qemu-system-x86_64 for x86_64)
+#   BOOTCHECK_ARCH      default for --arch (default arm64)
+#   BOOTCHECK_FASTFAIL  0 disables fast-fail signatures (default on)
 #   BOOTCHECK_MACHINE   -machine value (default: q35 for --uefi, QEMU's own
 #                       choice otherwise; q35 is what OVMF's 4 MiB flash
 #                       images are built and tested against)
@@ -73,6 +80,8 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 IMAGE=
 EXPECT=
 PROFILE=
+ARCH=${BOOTCHECK_ARCH:-arm64}
+ARCH_EXPLICIT=0
 bootlog_verdict=
 EXPECT_RE=
 FORBID_RE=
@@ -83,7 +92,7 @@ SERIAL_EXPECT=
 TIMEOUT=${BOOTCHECK_TIMEOUT:-60}
 MEM=${BOOTCHECK_MEM:-2G}
 DISK_IF=${BOOTCHECK_DISK_IF:-virtio}
-QEMU=${BOOTCHECK_QEMU:-qemu-system-x86_64}
+QEMU=${BOOTCHECK_QEMU:-}
 KERNEL=
 APPEND=
 UEFI=0
@@ -113,6 +122,7 @@ while [ $# -gt 0 ]; do
         --forbid-regex)  FORBID_RE="${FORBID_RE:+$FORBID_RE
 }$2"; shift ;;
         --profile)    PROFILE=$2; shift ;;
+        --arch)       ARCH=$2; ARCH_EXPLICIT=1; shift ;;
         --cpu)        CPU=$2; shift ;;
         --bootlog)    BOOTLOG=1 ;;
         --serial-expect) SERIAL_EXPECT=$2; shift ;;
@@ -143,17 +153,39 @@ while [ $# -gt 0 ]; do
 done
 
 # The real profile boots the two-partition image produced by
-# `mkimage.sh --format real` exactly as xnu-boot.sh does: OVMF, -cpu Penryn
-# (XNU checks the Intel vendor), virtio-rng for the entropy gate, enough time
+# `mkimage.sh --format real` exactly as xnu-boot.sh does: UEFI firmware
+# (OVMF x86_64 / EDK2 AArch64), -cpu Penryn on x86_64 (XNU checks the Intel
+# vendor) or -cpu host on arm64, virtio-rng for the entropy gate, enough time
 # for fsck and launchd, and line-anchored markers on a cleaned serial log.
+case $ARCH in
+    arm64|x86_64) ;;
+    *)  printf 'bootcheck: --arch must be arm64 or x86_64, got %s\n' "$ARCH" >&2
+        exit 2 ;;
+esac
+# Compat: a BIOS .iso stub can only run on x86_64.  With no explicit --arch,
+# keep the legacy stub pipeline on x86_64 instead of failing it on aarch64.
+if [ "$ARCH_EXPLICIT" = 0 ]; then
+    case ${IMAGE:-} in
+        *.iso) ARCH=x86_64 ;;
+    esac
+fi
+[ -n "$QEMU" ] || case $ARCH in
+    arm64)  QEMU=qemu-system-aarch64 ;;
+    x86_64) QEMU=qemu-system-x86_64 ;;
+esac
 case $PROFILE in
     "")
         ;;
     real)
         REAL=1
         UEFI=1
-        MACHINE=${MACHINE:-q35}
-        CPU=${CPU:-Penryn}
+        if [ "$ARCH" = arm64 ]; then
+            MACHINE=${MACHINE:-virt,gic-version=3,highmem=on}
+            CPU=${CPU:-host}
+        else
+            MACHINE=${MACHINE:-q35}
+            CPU=${CPU:-Penryn}
+        fi
         TIMEOUT=${BOOTCHECK_TIMEOUT:-420}
         BOOTLOG=1
         DISK_IF=${BOOTCHECK_DISK_IF:-virtio}
@@ -232,8 +264,17 @@ rm -f "$MON"
 try_accel() {
     _accel=$1
     : > "$OUTDIR/accel-$_accel.log"
-    "$QEMU" -accel "$_accel" -S -display none -monitor none -serial none \
-        -parallel none > "$OUTDIR/accel-$_accel.log" 2>&1 &
+    # qemu-system-aarch64 has no default machine; the probe must name virt
+    # or it fails before the accelerator is even tested (and TCG wins by
+    # default).  x86_64 keeps its historical bare invocation.
+    if [ "$ARCH" = arm64 ]; then
+        "$QEMU" -machine virt,gic-version=3,highmem=on -accel "$_accel" -S \
+            -display none -monitor none -serial none \
+            -parallel none > "$OUTDIR/accel-$_accel.log" 2>&1 &
+    else
+        "$QEMU" -accel "$_accel" -S -display none -monitor none -serial none \
+            -parallel none > "$OUTDIR/accel-$_accel.log" 2>&1 &
+    fi
     _pid=$!
     sleep 2
     if kill -0 "$_pid" 2>/dev/null; then
@@ -273,20 +314,29 @@ fi
 FW=
 FW_VARS=
 if [ "$UEFI" = 1 ]; then
-    for candidate in \
-        "${OVMF_CODE:-}" \
-        /opt/homebrew/share/qemu/edk2-x86_64-code.fd \
-        /usr/local/share/qemu/edk2-x86_64-code.fd \
-        /usr/share/OVMF/OVMF_CODE.fd \
-        /usr/share/OVMF/OVMF_CODE_4M.fd \
-        /usr/share/ovmf/OVMF.fd \
-        /usr/share/qemu/OVMF.fd \
-        /usr/share/edk2/ovmf/OVMF_CODE.fd \
-        /usr/share/edk2/ovmf/OVMF_CODE_4M.fd; do
+    if [ "$ARCH" = arm64 ]; then
+        _fw_candidates="${OVMF_CODE:-} \
+            /opt/homebrew/share/qemu/edk2-aarch64-code.fd \
+            /usr/local/share/qemu/edk2-aarch64-code.fd \
+            /usr/share/qemu/edk2-aarch64-code.fd \
+            /opt/homebrew/share/qemu/edk2-arm-code.fd \
+            /usr/share/edk2/aarch64/QEMU_EFI.fd"
+    else
+        _fw_candidates="${OVMF_CODE:-} \
+            /opt/homebrew/share/qemu/edk2-x86_64-code.fd \
+            /usr/local/share/qemu/edk2-x86_64-code.fd \
+            /usr/share/OVMF/OVMF_CODE.fd \
+            /usr/share/OVMF/OVMF_CODE_4M.fd \
+            /usr/share/ovmf/OVMF.fd \
+            /usr/share/qemu/OVMF.fd \
+            /usr/share/edk2/ovmf/OVMF_CODE.fd \
+            /usr/share/edk2/ovmf/OVMF_CODE_4M.fd"
+    fi
+    for candidate in $_fw_candidates; do
         if [ -n "$candidate" ] && [ -f "$candidate" ]; then FW=$candidate; break; fi
     done
     if [ -z "$FW" ]; then
-        printf 'bootcheck: --uefi requested but no OVMF firmware found ' >&2
+        printf 'bootcheck: --uefi requested but no %s firmware found ' "$ARCH" >&2
         printf '(set OVMF_CODE)\n' >&2
         exit 2
     fi
@@ -324,11 +374,30 @@ fi
 set -- -m "$MEM"
 MACHINE=${BOOTCHECK_MACHINE:-${MACHINE:-}}
 if [ -z "$MACHINE" ] && [ "$UEFI" = 1 ]; then
-    MACHINE=q35
+    if [ "$ARCH" = arm64 ]; then
+        MACHINE=virt,gic-version=3,highmem=on
+    else
+        MACHINE=q35
+    fi
 fi
 [ -n "$MACHINE" ] && set -- "$@" -machine "$MACHINE"
+# arm64 defaults to the host CPU under HVF/KVM (native speed); caller --cpu wins.
+if [ -z "$CPU" ] && [ "$ARCH" = arm64 ]; then
+    case ${ACCEL:-} in
+        tcg) CPU=max ;;
+        *)   CPU=host ;;
+    esac
+fi
 [ -n "$CPU" ] && set -- "$@" -cpu "$CPU"
-[ "$REAL" = 1 ] && set -- "$@" -device virtio-rng-pci
+if [ "$REAL" = 1 ]; then
+    # virtio-rng-pci hangs off PCIe on x86 q35; on AArch64 virt the MMIO
+    # device is always present regardless of PCIe topology.
+    if [ "$ARCH" = arm64 ]; then
+        set -- "$@" -device virtio-rng-device
+    else
+        set -- "$@" -device virtio-rng-pci
+    fi
+fi
 if [ -n "$KERNEL" ]; then
     [ -f "$KERNEL" ] || { printf 'bootcheck: no such kernel: %s\n' "$KERNEL" >&2; exit 2; }
     set -- "$@" -kernel "$KERNEL"
@@ -442,15 +511,32 @@ log "bootcheck: $QEMU -m $MEM (accel ${ACCEL:-tcg}), timeout ${TIMEOUT}s"
 "$QEMU" "$@" ${QEMU_FLAGS:-} >"$QEMU_LOG" 2>&1 &
 QPID=$!
 
+pid_alive() {
+    _st=$(ps -p "$1" -o stat= 2>/dev/null | tr -d ' ')
+    [ -n "$_st" ] || return 1
+    case $_st in Z*) return 1 ;; esac
+    return 0
+}
+STOP_STATUS=
+stop_pid() {  # pid: TERM, 5s grace, KILL; reaps and records status
+    [ -n "$1" ] || return 0
+    if pid_alive "$1"; then
+        kill "$1" 2>/dev/null || true
+        _n=0
+        while pid_alive "$1" && [ "$_n" -lt 10 ]; do sleep 0.5; _n=$((_n + 1)); done
+        if pid_alive "$1"; then kill -9 "$1" 2>/dev/null || true; fi
+    fi
+    wait "$1" 2>/dev/null; STOP_STATUS=$?
+    return 0
+}
+
 finished=0
 cleanup() {
     if [ "${SERIAL_PID:-}" != "" ]; then
-        kill "$SERIAL_PID" 2>/dev/null || true
-        wait "$SERIAL_PID" 2>/dev/null || true
+        stop_pid "$SERIAL_PID"
     fi
     if [ "$finished" = 0 ]; then
-        kill "$QPID" 2>/dev/null || true
-        wait "$QPID" 2>/dev/null || true
+        stop_pid "$QPID"
     fi
     return 0
 }
@@ -564,6 +650,11 @@ if sleep 0.2 2>/dev/null; then
     TICKS_PER_SECOND=5
 fi
 ticks=0
+ff_reason=
+ff_hit=
+ff_last=0
+rootwait_since=0
+rootstill_since=0
 limit=$((TIMEOUT * TICKS_PER_SECOND))
 lines_shown=0
 while :; do
@@ -578,6 +669,38 @@ while :; do
     if [ -n "$forbid_hit" ]; then break; fi
     if [ "$EXPECT_ANY" = 1 ] && [ "$found" -gt 0 ]; then break; fi
     if [ "$EXPECT_ANY" = 0 ] && [ -z "$missing" ]; then break; fi
+
+    _ffnow=$(date +%s)
+    if [ -z "$ff_reason" ] && [ "$_ffnow" != "$ff_last" ] &&
+       [ "${BOOTCHECK_FASTFAIL:-1}" != 0 ]; then
+        ff_last=$_ffnow
+        if _ff=$(grep -a -m1 -E 'panic\(|Debugger called:|Kernel trap|Fatal trap|double fault|Triple fault|kxld:.*[Ff]ailed|[Kk]ext.*[Ff]ailed to load|[Ff]ailed to load kext|Can.t load kext' "$LOG" 2>/dev/null); then
+            ff_reason="FAIL fast-fail signature: $_ff"
+        else
+            _rw=$(awk '/BSD root:/{still=0; wait=0} /Still waiting for root device/{still++} /IOFindBSDRoot: waiting for root device to appear/{if (!wait) wait=1} END{print (still+0), (wait+0)}' "$LOG" 2>/dev/null)
+            _still=$(printf '%s' "$_rw" | cut -d' ' -f1)
+            _wait=$(printf '%s' "$_rw" | cut -d' ' -f2)
+            if [ "${_wait:-0}" = 1 ]; then
+                [ "$rootwait_since" -eq 0 ] && rootwait_since=$_ffnow
+            else
+                rootwait_since=0
+            fi
+            if [ "${_still:-0}" -ge 1 ]; then
+                [ "$rootstill_since" -eq 0 ] && rootstill_since=$_ffnow
+            else
+                rootstill_since=0
+            fi
+            if [ "${_still:-0}" -ge 3 ]; then
+                ff_reason="FAIL root-wait: Still waiting for root device x${_still} with no BSD root after it"
+            elif [ "${_still:-0}" -ge 1 ] && [ $((_ffnow - rootstill_since)) -ge 20 ]; then
+                ff_reason="FAIL root-wait: Still waiting for root device, no BSD root 20s after first repeat"
+            fi
+        fi
+        if [ -n "$ff_reason" ]; then
+            ff_hit=1
+            break
+        fi
+    fi
 
     guest_running || break
 
@@ -610,7 +733,7 @@ fi
 # that can change the verdict.
 # --------------------------------------------------------------------------
 poll_pass=0
-if [ -n "$forbid_hit" ]; then
+if [ -n "$forbid_hit" ] || [ -n "$ff_hit" ]; then
     poll_pass=0
 elif [ "$EXPECT_ANY" = 1 ]; then
     [ "$found" -gt 0 ] && poll_pass=1
@@ -632,14 +755,19 @@ if [ "$running" = 1 ] && [ "$POSTMORTEM" = 1 ] && [ "$poll_pass" = 0 ]; then
 fi
 
 if [ "$running" = 1 ]; then
-    mon_cmd "quit" || kill "$QPID" 2>/dev/null || true
+    mon_cmd "quit" || true
+    _n=0
+    while guest_running && [ "$_n" -lt 10 ]; do sleep 0.5; _n=$((_n + 1)); done
 fi
-wait "$QPID" 2>/dev/null
-QSTATUS=$?
+if guest_running; then
+    stop_pid "$QPID"
+    QSTATUS=$STOP_STATUS
+else
+    wait "$QPID" 2>/dev/null; QSTATUS=$?
+fi
 if [ "${SERIAL_PID:-}" != "" ]; then
     sleep 0.3                    # let the driver flush the guest's last output
-    kill "$SERIAL_PID" 2>/dev/null || true
-    wait "$SERIAL_PID" 2>/dev/null || true
+    stop_pid "$SERIAL_PID"
 fi
 finished=1
 
@@ -648,7 +776,7 @@ finished=1
 # --------------------------------------------------------------------------
 check_expect
 
-if [ -n "$forbid_hit" ]; then
+if [ -n "$forbid_hit" ] || [ -n "$ff_hit" ]; then
     pass=0
 elif [ "$EXPECT_ANY" = 1 ]; then
     [ "$found" -gt 0 ] && pass=1 || pass=0
@@ -674,16 +802,20 @@ if [ "$pass" = 1 ]; then
     seen=$(for m in $EXPECT; do
         grep -Fq -- "$m" "$LOG" 2>/dev/null && printf '%s ' "$m"
     done)
-    printf '%sBOOTCHECK PASS%s: %s(accel %s)\n' \
-        "$C_GREEN" "$C_RESET" "$seen" "${ACCEL:-tcg}"
+    printf '%sBOOTCHECK PASS%s: %s(accel %s, %ss)\n' \
+        "$C_GREEN" "$C_RESET" "$seen" "${ACCEL:-tcg}" "$elapsed"
     rc=0
+elif [ -n "$ff_hit" ]; then
+    printf '%sBOOTCHECK FAIL%s: %s (%ss)\n' \
+        "$C_RED" "$C_RESET" "$ff_reason" "$elapsed"
+    rc=1
 elif [ -n "$forbid_hit" ]; then
-    printf '%sBOOTCHECK FAIL%s: forbidden pattern(s):%s\n' \
-        "$C_RED" "$C_RESET" "$forbid_hit"
+    printf '%sBOOTCHECK FAIL%s: forbidden pattern(s):%s (%ss)\n' \
+        "$C_RED" "$C_RESET" "$forbid_hit" "$elapsed"
     rc=1
 elif [ "$running" = 0 ]; then
-    printf '%sBOOTCHECK FAIL%s: QEMU exited (status %s) before:%s\n' \
-        "$C_RED" "$C_RESET" "$QSTATUS" "${missing:- (marker)}"
+    printf '%sBOOTCHECK FAIL%s: QEMU exited (status %s) before:%s (%ss)\n' \
+        "$C_RED" "$C_RESET" "$QSTATUS" "${missing:- (marker)}" "$elapsed"
     rc=1
 else
     printf '%sBOOTCHECK FAIL%s: timed out after %ss waiting for:%s\n' \
@@ -723,17 +855,19 @@ if [ -n "$JSON_OUT" ]; then
         "$PY" - "$JSON_OUT" "$IMAGE" "$rc" "$elapsed" "${ACCEL:-tcg}" \
             "$QSTATUS" "$LOG" "$QEMU_LOG" "$missing" "$markers_arg" \
             "$SCREENSHOT" "$SHOT" "$json_sent" "$POST_LOG" "$post_dumped" \
-            "$PROFILE" "$forbid_hit" "$bootlog_verdict" \
+            "$PROFILE" "$forbid_hit" "$bootlog_verdict" "$ff_reason" "$ARCH" \
             <<'PY' || warn "could not write $JSON_OUT"
 import json, os, sys
 (out, image, rc, elapsed, accel, qstatus, log, qemu_log, missing,
  markers_arg, screenshot, shot, json_sent, post_log, post_dumped, profile,
- forbidden, bootlog_verdict) = sys.argv[1:]
+ forbidden, bootlog_verdict, fast_fail, arch) = sys.argv[1:]
 record = {
     "schema": 1,
     "image": os.path.abspath(image),
+    "arch": arch,
     "profile": profile or "stub",
     "forbidden": forbidden.split(),
+    "fast_fail": fast_fail or None,
     "bootlog": bootlog_verdict or None,
     "image_bytes": os.path.getsize(image),
     "verdict": "pass" if rc == "0" else "fail",

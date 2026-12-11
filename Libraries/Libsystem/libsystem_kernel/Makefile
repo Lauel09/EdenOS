@@ -219,7 +219,26 @@ LDFLAGS = \
 	-Wl,-install_name,/usr/lib/system/libsystem_kernel.dylib \
 	-Wl,-current_version,6153.0.168 -Wl,-compatibility_version,1.0.0
 
-MIG_FLAGS = -novouchers -arch ${CpuArch} -cc ${MIGCC} \
+# arm64 (lane A3): mig -arch and libsyscall's ARCHS scripts expect the
+# Mach-O spelling "arm64", not this tree's ${CpuArch} "aarch64" (clang/mig
+# reject '-arch aarch64'; create-syscalls.pl matches arm64(.*)). Map for
+# mig/ARCHS uses only; ${CpuArch} directory names below are unchanged.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+MIGARCH = arm64
+# -I${XNU}/bsd makes <sys/cdefs.h> leave __DARWIN_ONLY_64_BIT_INO_T
+# undefined -> $INODE64 references (no such alias on arm64); same
+# workaround as objc4/dyld until the Kernel cdefs.h arch default lands.
+CFLAGS += -D__DARWIN_ONLY_64_BIT_INO_T=1
+# Platforms/MacOSX/arm64/syscall.map is missing in Kernel/xnu (A1-owned);
+# the libsyscalls.a recipe below stages syscall-arm64.map (beside this
+# Makefile) plus the generic map into ${.OBJDIR}/platforms for arm64.
+PLATFORMS_DIR = ${.OBJDIR}/platforms
+.else
+MIGARCH = ${CpuArch}
+PLATFORMS_DIR = ${XNU}/libsyscall/Platforms
+.endif
+
+MIG_FLAGS = -novouchers -arch ${MIGARCH} -cc ${MIGCC} \
 	-I${RAVYN_SDKROOT}/usr/include -I${RAVYN_SDKROOT}/usr/local/include \
 	-mmacos-version-min=${MACOS_VERSION_MIN} -fno-stack-check \
 	-fno-stack-protector
@@ -232,19 +251,21 @@ copy_defs: ${MACH_DEFS}
 	cp -f ${MACH_DEFS} ${RAVYN_SDKROOT}${SLF}/${SYSPRIVHDR}/mach/
 
 # Generate syscall stubs - 24614EF311E7C98600E78584 libsyscalls.a
-${.OBJDIR}/libsyscalls.a: ${XNU}/bsd/kern/syscalls.master copy_defs
-	mkdir -p ${.OBJDIR}/sys
+${.OBJDIR}/libsyscalls.a: ${XNU}/bsd/kern/syscalls.master copy_defs ${.CURDIR}/syscall-arm64.map
+	mkdir -p ${.OBJDIR}/platforms/MacOSX/arm64 ${.OBJDIR}/sys
+	cp -f ${XNU}/libsyscall/Platforms/syscall.map ${.OBJDIR}/platforms/
+	cp -f ${.CURDIR}/syscall-arm64.map ${.OBJDIR}/platforms/MacOSX/arm64/syscall.map
 	env SDKROOT=${RAVYN_SDKROOT} BUILT_PRODUCTS_DIR=${.OBJDIR} \
 	DEVELOPER_DIR=${ROOT_BINARY_DIR}/Developer \
-	PATH="${TOOLS}:${PATH}" ARCHS=${CpuArch} SRCROOT=${XNU}/libsyscall \
+	PATH="${TOOLS}:${PATH}" ARCHS=${MIGARCH} SRCROOT=${XNU}/libsyscall \
 	OBJROOT=${.OBJDIR} \
 	${XNU}/libsyscall/xcodescripts/create-syscalls.pl \
 	  ${XNU}/bsd/kern/syscalls.master ${XNU}/libsyscall/custom \
-	  ${XNU}/libsyscall/Platforms MacOSX ${.OBJDIR}/sys
+	  ${PLATFORMS_DIR} MacOSX ${.OBJDIR}/sys
 	env SDKROOT=${RAVYN_SDKROOT} SDK_INSTALL_HEADERS_ROOT=. \
 	BUILT_PRODUCTS_DIR=${.OBJDIR} \
 	DEVELOPER_DIR=${ROOT_BINARY_DIR}/Developer PATH="${TOOLS}:${PATH}" \
-	ARCHS=${CpuArch} SRCROOT=${XNU}/libsyscall OBJROOT=${.OBJDIR} \
+	ARCHS=${MIGARCH} SRCROOT=${XNU}/libsyscall OBJROOT=${.OBJDIR} \
 	${XNU}/libsyscall/xcodescripts/compile-syscalls.pl \
 	  ${.OBJDIR}/sys/stubs.list ${.TARGET}
 
@@ -253,7 +274,7 @@ ${.OBJDIR}/libmach.a: ${MACH_DEFS}
 	  ${.OBJDIR}/obj/mig_hdr/include/servers \
 	  ${.OBJDIR}/obj/internal_hdr/include/mach \
 	  ${.OBJDIR}/${CpuArch}
-	SDKROOT=${RAVYN_SDKROOT} PLATFORM_NAME=MacOSX ARCHS=${CpuArch} \
+	SDKROOT=${RAVYN_SDKROOT} PLATFORM_NAME=MacOSX ARCHS=${MIGARCH} \
 	SRCROOT=${XNU}/libsyscall OBJROOT=${.OBJDIR}/obj \
 	BUILT_PRODUCTS_DIR=${.OBJDIR} \
 	DEVELOPER_DIR=${ROOT_BINARY_DIR}/Developer PATH="${TOOLS}:${PATH}" \

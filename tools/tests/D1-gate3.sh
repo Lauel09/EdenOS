@@ -2,6 +2,14 @@
 # D1 step 3 gate: the instantiated object graph from unmodified host nibs must
 # agree between the Apple host and the guest, per check.  Three host fixtures:
 # a MainMenu.nib and two window nibs.  Usage: sh tools/tests/D1-gate3.sh [out]
+# Determinism (defect 6): NSNib's top-level-object order is not stable on the
+# host -- measured 2026-12-10 over 20 host runs, every fixture's raw order
+# flipped between runs (Win2 roughly half the time), consistent with keyed-
+# archive/hash iteration rather than a loader ordering rule.  There is no
+# stable raw order to compare against, so both the probe (D1-nibgraph.m) and
+# the compare below sort each top-level object's record as a whole block;
+# order inside a record (e.g. menu items) is preserved.  Sorted host output
+# was byte-identical over 10/10 runs and matches D1-nibgraph.host.txt.
 set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 COORD=$(sh "$ROOT/tools/find-rt.sh" "$ROOT")/coord
@@ -67,7 +75,7 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 while [ -z "$SLOT" ]; do
-    for n in 1 2 3; do
+    for n in 1 2; do
         if mkdir "$COORD/bootslot.$n" 2>/dev/null; then SLOT="bootslot.$n"; break; fi
     done
     [ -n "$SLOT" ] || sleep 20
@@ -97,9 +105,9 @@ def checks(ls):
     ls = [l for l in ls
           if re.match(r"^(INSTANTIATE=|EXCEPTION |OBJ |VIEW |MENU |ITEM |=== |NIL-NIB$)", l)
           and not logline.match(l)]
-    # NSNib top-level-object order is not stable on the host.  Within each
-    # fixture, keep the header, sort top-level object records by their first
-    # line, and preserve menu item order inside each record.
+    # NSNib top-level-object order is not stable on the host (see header).
+    # Within each fixture, keep the header, sort whole top-level object
+    # records (same rule as D1-nibgraph.m), preserve order inside a record.
     out, block, record, headers = [], [], None, []
     def flush_record():
         nonlocal record
@@ -109,7 +117,7 @@ def checks(ls):
         nonlocal block, headers
         flush_record()
         out.extend(headers)
-        out.extend(l for r in sorted(block, key=lambda r: r[0]) for l in r)
+        out.extend(l for r in sorted(block, key=lambda r: tuple(r)) for l in r)
         block, headers = [], []
     for l in ls:
         if l.startswith("=== "):

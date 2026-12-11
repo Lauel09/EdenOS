@@ -7,6 +7,8 @@
 # mtools or the dependency-free Python backends in tools/image/.
 #
 # Modes (pick one):
+#   --arch arm64|x86_64    target arch (real defaults to arm64; legacy formats
+#                          to x86_64).  arm64 real: ESP EFI/BOOT/BOOTAA64.EFI.
 #   --stub                 loader-only smoke-test image that writes a marker to
 #                          COM1 (proves the xorriso -> QEMU -> verdict loop)
 #   --stub-milestones      same, but emits a full boot-milestone sequence so
@@ -45,6 +47,7 @@ SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 MODE=
 ROOT_DIR=
 OUT=
+ARCH=${MKIMAGE_ARCH:-}
 FORMAT=iso
 HFS_ONLY=0
 REAL=0
@@ -77,6 +80,11 @@ usage() {
     cat <<'EOF'
 
 Options:
+  --arch ARCH            target architecture: arm64 or x86_64.  Default:
+                         arm64 for --format real, x86_64 otherwise (the BIOS
+                         stub pipeline is x86-only).  arm64 real images stage
+                         EFI/BOOT/BOOTAA64.EFI and fall back to
+                         ../build/sysroot-arm64 for kernel/kexts.
   -o PATH                output path (default: ravynos-<version>-<sha>.<ext>)
   --format iso|img|both|real|hfs
                          output format(s), default iso; 'real' builds the
@@ -126,6 +134,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --stub)            MODE=stub ;;
         --stub-milestones) MODE=stub-milestones ;;
+        --arch)            ARCH=$2; shift ;;
         --root)            MODE=root; ROOT_DIR=$2; shift ;;
         -o|--output)       OUT=$2; shift ;;
         --format)          FORMAT=$2; shift ;;
@@ -169,12 +178,33 @@ print_tools() {
     printf '  %-22s %s\n' "mformat (mtools)" "$(tool_version mformat)"
     printf '  %-22s %s\n' "nasm" "$(tool_version nasm)"
     printf '  %-22s %s\n' "qemu-system-x86_64" "$(tool_version qemu-system-x86_64)"
+    printf '  %-22s %s\n' "qemu-system-aarch64" "$(tool_version qemu-system-aarch64)"
     printf '  %-22s %s\n' "git" "$(tool_version git)"
 }
 
 if [ "$MODE" = list-tools ]; then
     print_tools
     exit 0
+fi
+
+# Architecture derivation first: `mkimage --arch arm64 --format real` with no
+# --root is a supported spelling (default root below), so it must precede the
+# mode-required check.  Explicit --arch (or MKIMAGE_ARCH) wins; unset derives
+# arm64 for the real boot image and x86_64 for the legacy stub/iso/img
+# pipeline, whose BIOS stub is x86-only.
+[ -n "$ARCH" ] || { [ "$FORMAT" = real ] && ARCH=arm64 || ARCH=x86_64; }
+case $ARCH in
+    arm64)  EFI_LOADER_NAME=BOOTAA64.EFI; SYSROOT_FALLBACK=../../build/sysroot-arm64 ;;
+    x86_64) EFI_LOADER_NAME=BOOTX64.EFI;  SYSROOT_FALLBACK=../../build/sysroot ;;
+    *)      die "--arch must be arm64 or x86_64, got '$ARCH'" 2 ;;
+esac
+# `mkimage --arch arm64 --format real` with no --root packages the arm64
+# sysroot by default (built by the arm64 lanes into ../build/sysroot-arm64,
+# never the x86_64 ../build/sysroot).
+if [ "$FORMAT" = real ] && [ -z "$MODE" ] && [ "$ARCH" = arm64 ]; then
+    MODE=root
+    ROOT_DIR="$SCRIPT_DIR/../../build/sysroot-arm64"
+    [ -d "$ROOT_DIR" ] || die "no --root given and default arm64 sysroot missing: $ROOT_DIR" 2
 fi
 
 [ -n "$MODE" ] || die "pick a mode: --stub, --stub-milestones or --root DIR" 2
@@ -373,7 +403,7 @@ stage_minimal_root() {
         link=${pair%%:*}; target=${pair#*:}
         [ -e "$STAGE/root/$link" ] || ln -s "$target" "$STAGE/root/$link"
     done
-    for f in passwd group master.passwd shells profile zprofile zshrc; do
+    for f in passwd group master.passwd shells profile zprofile zshrc hosts; do
         [ -f "$SCRIPT_DIR/../BSD/etc/$f" ] &&
             cp -f "$SCRIPT_DIR/../BSD/etc/$f" "$STAGE/root/private/etc/$f"
     done
@@ -403,6 +433,10 @@ stage_root() {
                 die "cannot read --kernel $KERNEL"
             [ "$kmagic" = cffaedfe ] ||
                 die "--kernel $KERNEL is not a Mach-O 64-bit kernel (magic $kmagic)"
+        elif [ "$ARCH" = arm64 ]; then
+            # tools/image/elf.py validates EM_X86_64 only; arm64 kernels are
+            # Mach-O and reach images through --format real.
+            die "--kernel ELF validation is x86_64-only; for --arch arm64 use --format real with a Mach-O kernel" 2
         else
             "$PYTHON" "$SCRIPT_DIR/image/elf.py" "$KERNEL" --require-load \
                 --min-vaddr 0x100000 --max-end 0x100000000 -q ||
@@ -448,7 +482,8 @@ stage_root() {
         mkdir -p "$wrap/EFI/BOOT" || die "cannot create the EFI boot staging dir"
         case $EFI_PAYLOAD in
             *BOOTAA64.EFI) efifile=BOOTAA64.EFI ;;
-            *)             efifile=BOOTX64.EFI ;;
+            *BOOTX64.EFI)  efifile=BOOTX64.EFI ;;
+            *)             efifile=$EFI_LOADER_NAME ;;
         esac
         cp "$STAGE/root/$EFI_PAYLOAD" "$wrap/EFI/BOOT/$efifile" ||
             die "cannot stage $EFI_PAYLOAD"
@@ -475,8 +510,18 @@ stage_root() {
             die "could not build the FAT boot image for --efi-payload"
         log "  efi payload: $EFI_PAYLOAD -> $EFI_IMAGE ($(human_size "$(file_size "$STAGE/root/$EFI_IMAGE")"), FAT16)"
     fi
-    if [ -z "$EFI_IMAGE" ]; then
-        for candidate in EFI/BOOT/BOOTX64.EFI BOOT/BOOTX64.EFI EFI/BOOT/BOOTAA64.EFI; do
+    # The El Torito UEFI entry only exists on ISO images.  Auto-detecting (and
+    # rejecting a bare PE) for --format img/real would refuse the normal GPT
+    # ESP layout, whose loader legitimately sits at EFI/BOOT/<name>.EFI inside
+    # the FAT volume being written.
+    case $FORMAT in iso|both) _want_efi_entry=1 ;; *) _want_efi_entry=0 ;; esac
+    if [ -z "$EFI_IMAGE" ] && [ "$_want_efi_entry" = 1 ]; then
+        if [ "$ARCH" = arm64 ]; then
+            _efi_candidates="EFI/BOOT/BOOTAA64.EFI BOOT/BOOTAA64.EFI EFI/BOOT/BOOTX64.EFI"
+        else
+            _efi_candidates="EFI/BOOT/BOOTX64.EFI BOOT/BOOTX64.EFI EFI/BOOT/BOOTAA64.EFI"
+        fi
+        for candidate in $_efi_candidates; do
             if [ -f "$STAGE/root/$candidate" ]; then EFI_IMAGE=$candidate; break; fi
         done
     fi
@@ -490,7 +535,7 @@ stage_root() {
     # application; firmware mounts it as a partition.  A bare PE32+ file (the
     # old instruction) is caught here with an actionable message instead of
     # being discovered as a timeout.
-    if [ -n "$EFI_IMAGE" ] && [ -z "$EFI_PAYLOAD" ]; then
+    if [ -n "$EFI_IMAGE" ] && [ -z "$EFI_PAYLOAD" ] && [ "$_want_efi_entry" = 1 ]; then
         [ -n "${PYTHON:-}" ] || die "validating --efi-image needs python3"
         if ! "$PYTHON" "$SCRIPT_DIR/image/verify.py" efiboot \
                 "$STAGE/root/$EFI_IMAGE" -q 2>/dev/null; then
@@ -498,7 +543,7 @@ stage_root() {
                     --require-subsystem 10 -q 2>/dev/null; then
                 die "--efi-image $EFI_IMAGE is a bare PE file.  Firmware mounts \
 the El Torito UEFI entry as a partition and needs a file system on it: pass \
---efi-payload $EFI_IMAGE instead, or a FAT image with EFI/BOOT/BOOTX64.EFI"
+--efi-payload $EFI_IMAGE instead, or a FAT image with EFI/BOOT/$EFI_LOADER_NAME"
             fi
             die "--efi-image $EFI_IMAGE is not a FAT volume with an EFI application"
         fi
@@ -593,6 +638,7 @@ mkdir -p "$(dirname -- "$BASE")" 2>/dev/null || true
 if [ "$DRY_RUN" = 1 ]; then
     step "plan"
     printf '  mode           %s\n' "$MODE"
+    printf '  arch           %s\n' "$ARCH"
     printf '  stage          %s file(s), %s\n' "$STAGED_FILES" "$(human_size "$STAGED_BYTES")"
     printf '  format(s)      %s\n' "$FORMAT"
     if [ "$want_iso" = 1 ]; then printf '  iso            %s.iso  (backend: %s)\n' "$BASE" "$ISO_BACKEND"; fi
@@ -649,6 +695,30 @@ print(time.strftime("%Y%m%d%H%M.%S", time.gmtime(int(sys.argv[1]))))' "$EPOCH") 
 # Writers
 # --------------------------------------------------------------------------
 
+# Ensure the canonical arm64 loader exists and is fresh.  The location
+# contract (Docs/arm64/BOOT-CONTRACT.md §1) is tools/bootloader/BOOTAA64.EFI,
+# built by tools/bootloader/build-arm64.sh; mkimage and xnu-boot.sh share it.
+# Callers hold coord/buildlock, so rebuilding here cannot race another lane.
+ensure_arm64_loader() {
+    _loader="$SCRIPT_DIR/bootloader/BOOTAA64.EFI"
+    _stale=0
+    [ -f "$_loader" ] || _stale=1
+    if [ "$_stale" = 0 ]; then
+        for _src in "$SCRIPT_DIR/bootloader/uefi_stub_arm64.c" \
+                    "$SCRIPT_DIR/bootloader/xnu_handoff_arm64.S" \
+                    "$SCRIPT_DIR/bootloader/build-arm64.sh"; do
+            [ "$_loader" -ot "$_src" ] && _stale=1
+        done
+    fi
+    [ "$_stale" = 0 ] && return 0
+    [ -f "$SCRIPT_DIR/bootloader/build-arm64.sh" ] ||
+        die "arm64 loader is missing/stale and its builder is absent: $SCRIPT_DIR/bootloader/build-arm64.sh"
+    log "  real ESP: building arm64 loader (tools/bootloader/build-arm64.sh)"
+    sh "$SCRIPT_DIR/bootloader/build-arm64.sh" -q ||
+        die "building the arm64 loader failed (tools/bootloader/build-arm64.sh)"
+    [ -f "$_loader" ] || die "arm64 loader build produced no $_loader"
+}
+
 # Build the EFI system partition for a real boot.  OVMF loads
 # EFI/BOOT/BOOTX64.EFI from it, and that loader reads the kernel and kexts from
 # the same volume (tools/bootloader/uefi_stub.c).  The layout mirrors the
@@ -663,14 +733,21 @@ stage_real_esp() {
         cp -R "$ESP_ROOT/." "$esp/" || die "cannot copy --esp-root $ESP_ROOT"
     else
         # The loader: prefer one staged in the root, else this build's own.
-        if [ -f "$STAGE/root/EFI/BOOT/BOOTX64.EFI" ]; then
-            cp "$STAGE/root/EFI/BOOT/BOOTX64.EFI" "$esp/EFI/BOOT/BOOTX64.EFI"
-        elif [ -f "$SCRIPT_DIR/bootloader/BOOTX64.EFI" ]; then
-            cp "$SCRIPT_DIR/bootloader/BOOTX64.EFI" "$esp/EFI/BOOT/BOOTX64.EFI"
+        # arm64 firmware loads \EFI\BOOT\BOOTAA64.EFI; x86_64 loads BOOTX64.EFI.
+        if [ -f "$STAGE/root/EFI/BOOT/$EFI_LOADER_NAME" ]; then
+            cp "$STAGE/root/EFI/BOOT/$EFI_LOADER_NAME" "$esp/EFI/BOOT/$EFI_LOADER_NAME"
+        elif [ "$ARCH" = arm64 ]; then
+            # Canonical location contract (BOOT-CONTRACT §1): build the A2
+            # loader when missing/stale, then stage it.  A loader staged in
+            # the root (above) still wins, so stub/test roots are untouched.
+            ensure_arm64_loader
+            cp "$SCRIPT_DIR/bootloader/$EFI_LOADER_NAME" "$esp/EFI/BOOT/$EFI_LOADER_NAME"
+        elif [ -f "$SCRIPT_DIR/bootloader/$EFI_LOADER_NAME" ]; then
+            cp "$SCRIPT_DIR/bootloader/$EFI_LOADER_NAME" "$esp/EFI/BOOT/$EFI_LOADER_NAME"
         elif [ -n "$EFI_PAYLOAD" ] && [ -f "$STAGE/root/$EFI_PAYLOAD" ]; then
-            cp "$STAGE/root/$EFI_PAYLOAD" "$esp/EFI/BOOT/BOOTX64.EFI"
+            cp "$STAGE/root/$EFI_PAYLOAD" "$esp/EFI/BOOT/$EFI_LOADER_NAME"
         else
-            die "no loader for the ESP: staged EFI/BOOT/BOOTX64.EFI, --efi-payload, or tools/bootloader/BOOTX64.EFI (run tools/bootloader/build.sh)"
+            die "no loader for the ESP: staged EFI/BOOT/$EFI_LOADER_NAME, --efi-payload, or tools/bootloader/$EFI_LOADER_NAME (run tools/bootloader/build.sh)"
         fi
         # The kernel is staged by stage_root() when --kernel was passed;
         # otherwise use the one already in the sysroot.
@@ -684,15 +761,38 @@ stage_real_esp() {
         # 8.3 names, which OVMF resolves even on a FAT volume whose VFAT long
         # names it cannot read.  Stage every alias the loader knows.
         mkdir -p "$esp/EFI" "$esp/BOOT"
-        for dest in EFI/KERNEL.ELF BOOT/KERNEL System/Library/Kernels/kernel; do
-            cp "$kern_src" "$esp/$dest"
+        # Docs/arm64/BOOT-CONTRACT.md: the arm64 loader tries \EFI\KERNEL,
+        # \BOOT\KERNEL, \EFI\KERNEL.ELF in that order; stage every alias.
+        # arm64 kernelcache (tools/image/kcgen.py output in the sysroot,
+        # Docs/arm64/A6b.md): when present it replaces the plain kernel at
+        # the loader aliases -- the prelinked kexts live inside it -- while
+        # the plain kernel stays at System/Library/Kernels/kernel.
+        kc_src=
+        if [ "$ARCH" = arm64 ] && [ -f "$STAGE/root/System/Library/Kernels/kernelcache" ]; then
+            kc_src="$STAGE/root/System/Library/Kernels/kernelcache"
+            _kc_magic=$(od -An -tx1 -N4 "$kc_src" | tr -d ' \n') ||
+                die "cannot read ESP kernelcache"
+            [ "$_kc_magic" = cffaedfe ] ||
+                die "ESP kernelcache is not a Mach-O 64-bit kernelcache (magic $_kc_magic)"
+        fi
+        for dest in EFI/KERNEL EFI/KERNEL.ELF BOOT/KERNEL; do
+            if [ -n "$kc_src" ]; then
+                cp "$kc_src" "$esp/$dest"
+            else
+                cp "$kern_src" "$esp/$dest"
+            fi
         done
+        cp "$kern_src" "$esp/System/Library/Kernels/kernel"
+        if [ -n "$kc_src" ]; then
+            log "  real ESP: kernelcache staged as EFI/KERNEL (+aliases); plain kernel at System/Library/Kernels/kernel"
+        fi
         kext_src="$STAGE/root/System/Library/Extensions"
         if [ ! -d "$kext_src/." ] || [ -z "$(ls -A "$kext_src" 2>/dev/null)" ]; then
             # xnu-boot stages the userland and the ESP separately, so a
             # userland-only staged root has no kexts.  Fall back to the build
-            # sysroot, which is where xnu-boot reads them from too.
-            kext_src="$SCRIPT_DIR/../../build/sysroot/System/Library/Extensions"
+            # sysroot for this arch (sysroot-arm64 for arm64, never the x86_64
+            # sysroot), which is where xnu-boot reads them from too.
+            kext_src="$SCRIPT_DIR/$SYSROOT_FALLBACK/System/Library/Extensions"
         fi
         if [ -d "$kext_src" ]; then
             kext_count=0
@@ -735,8 +835,16 @@ stage_real_esp() {
     fi
 
     [ -n "${PYTHON:-}" ] || die "the real image writer needs python3"
-    "$PYTHON" "$SCRIPT_DIR/image/pe.py" "$esp/EFI/BOOT/BOOTX64.EFI" \
-        --require-subsystem 10 -q || die "ESP loader is not a PE32+ EFI application"
+    _pe_info=$("$PYTHON" "$SCRIPT_DIR/image/pe.py" "$esp/EFI/BOOT/$EFI_LOADER_NAME" \
+        --require-subsystem 10) || die "ESP loader is not a PE32+ EFI application"
+    # Firmware only loads its own architecture; a wrong-machine loader would
+    # surface as a silent boot timeout, so refuse it here.
+    case $ARCH in
+        arm64)  printf '%s\n' "$_pe_info" | grep -q 'machine.*aarch64' ||
+                    die "ESP loader $EFI_LOADER_NAME is not an AArch64 PE (expected for --arch arm64): $(printf '%s\n' "$_pe_info" | grep machine || true)" ;;
+        x86_64) printf '%s\n' "$_pe_info" | grep -q 'machine.*x86_64' ||
+                    die "ESP loader $EFI_LOADER_NAME is not an x86_64 PE (expected for --arch x86_64): $(printf '%s\n' "$_pe_info" | grep machine || true)" ;;
+    esac
     if [ -f "$esp/System/Library/Kernels/kernel" ]; then
         # The real kernel is Mach-O 64-bit (the loader's Mach-O path), not the
         # ELF the stub pipeline wraps; check the magic byte-for-byte.
@@ -785,9 +893,12 @@ write_real() {
         --esp "$STAGE/esp.img" --hfs "$STAGE/root.hfs" -o "$out" ||
         die "disk packer failed"
 
-    # This kernel's disk driver does not expose the Apple_HFS slice of a
-    # two-partition MBR disk to IOFindBSDRoot, so the combined image is a
-    # valid structural artifact but cannot finish the boot.  Also emit the
+    # The combined image boots to login on AHCI/IDE (BSD root disk0s1 via
+    # IOFDiskPartitionScheme), but not from a USB stick: no USB host /
+    # mass-storage driver is staged in the ESP (Kernel/Extensions/Makefile
+    # leaves RavynXHCIPort unbuilt and IOUSBFamily fails to link — see
+    # Docs/handoff/E2.md), so the XHCI device never becomes an IOMedia and
+    # IOFindBSDRoot waits forever.  Until that stack lands, also emit the
     # proven two-drive bundle: an MBR-wrapped HFS root disk plus the bare FAT
     # ESP.  bootcheck --profile real prefers these sidecars and passes them
     # as two drives, exactly like tools/xnu-boot.sh.
@@ -958,6 +1069,7 @@ fi
     echo "version $VERSION"
     echo "commit $SHA"
     echo "mode $MODE"
+    echo "arch $ARCH"
     echo "host $(host_summary)"
     echo "epoch $EPOCH"
     echo "volume_id $VOLUME_ID"
@@ -975,17 +1087,18 @@ fi
 if [ -n "${PYTHON:-}" ]; then
     "$PYTHON" - "$JSON_OUT" "$VERSION" "$SHA" "$MODE" "$EPOCH" "$VOLUME_ID" \
         "$ISO_BACKEND" "$IMG_BACKEND" "$STAGED_FILES" "$STAGED_BYTES" \
-        "$BOOT_IMAGE" "$EFI_IMAGE" "$FORMAT" "$BOOT_ARGS" \
+        "$BOOT_IMAGE" "$EFI_IMAGE" "$FORMAT" "$BOOT_ARGS" "$ARCH" \
         $ARTIFACTS <<'PY'
 import json, os, sys
 (out, version, sha, mode, epoch, volume_id, iso_backend, img_backend,
- staged_files, staged_bytes, boot_image, efi_image, fmt, boot_args,
+ staged_files, staged_bytes, boot_image, efi_image, fmt, boot_args, arch,
  *artifacts) = sys.argv[1:]
 record = {
     "schema": 1,
     "version": version,
     "commit": sha,
     "mode": mode,
+    "arch": arch,
     "format": fmt,
     "boot_args": boot_args or None,
     "host": os.uname().sysname + " " + os.uname().machine,

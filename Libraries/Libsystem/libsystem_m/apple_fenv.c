@@ -6,6 +6,112 @@
  */
 #include "fenv.h"
 
+#if defined(__arm64__)
+/* arm64: Apple fenv_t layout (host SDK fenv.h); flag/round semantics as
+ * FreeBSD aarch64 fenv.h on FPSR/FPCR. Host probes (arm64): feraiseexcept
+ * only sets FPSR bits; feholdexcept leaves FPCR unchanged; an invalid
+ * fesetround argument is returned unchanged. */
+const fenv_t _FE_DFL_ENV = { 0, 0 };
+const fenv_t _FE_DFL_DISABLE_DENORMS_ENV = { 0, 0x01000000 };
+
+static inline unsigned long long get_fpsr(void) { unsigned long long r; __asm__ volatile("mrs %0, fpsr" : "=r"(r)); return r; }
+static inline void set_fpsr(unsigned long long v) { __asm__ volatile("msr fpsr, %0" : : "r"(v)); }
+static inline unsigned long long get_fpcr(void) { unsigned long long r; __asm__ volatile("mrs %0, fpcr" : "=r"(r)); return r; }
+static inline void set_fpcr(unsigned long long v) { __asm__ volatile("msr fpcr, %0" : : "r"(v)); }
+
+int
+feclearexcept(int excepts)
+{
+	set_fpsr(get_fpsr() & ~(unsigned long long)excepts);
+	return 0;
+}
+
+int
+fegetexceptflag(fexcept_t *flagp, int excepts)
+{
+	*flagp = (fexcept_t)(get_fpsr() & (unsigned long long)excepts);
+	return 0;
+}
+
+int
+fesetexceptflag(const fexcept_t *flagp, int excepts)
+{
+	unsigned long long r = get_fpsr();
+
+	r &= ~(unsigned long long)excepts;
+	r |= *flagp & excepts;
+	set_fpsr(r);
+	return 0;
+}
+
+int
+feraiseexcept(int excepts)
+{
+	set_fpsr(get_fpsr() | (unsigned long long)excepts);
+	return 0;
+}
+
+int
+fetestexcept(int excepts)
+{
+	return (int)(get_fpsr() & (unsigned long long)excepts);
+}
+
+int
+fegetround(void)
+{
+	return (int)(get_fpcr() & FE_TOWARDZERO);
+}
+
+int
+fesetround(int round)
+{
+	unsigned long long r;
+
+	if (round & ~FE_TOWARDZERO)
+		return round;
+	r = get_fpcr();
+	r &= ~(unsigned long long)FE_TOWARDZERO;
+	r |= (unsigned long long)round;
+	set_fpcr(r);
+	return 0;
+}
+
+int
+fegetenv(fenv_t *envp)
+{
+	envp->__fpsr = get_fpsr();
+	envp->__fpcr = get_fpcr();
+	return 0;
+}
+
+int
+fesetenv(const fenv_t *envp)
+{
+	set_fpsr(envp->__fpsr);
+	set_fpcr(envp->__fpcr);
+	return 0;
+}
+
+int
+feholdexcept(fenv_t *envp)
+{
+	fegetenv(envp);
+	feclearexcept(FE_ALL_EXCEPT);
+	return 0;
+}
+
+int
+feupdateenv(const fenv_t *envp)
+{
+	int raised = fetestexcept(FE_ALL_EXCEPT);
+
+	fesetenv(envp);
+	feraiseexcept(raised);
+	return 0;
+}
+#else /* !__arm64__ */
+
 #define MXCSR_FLAGS_SHIFT	0
 #define MXCSR_MASKS_SHIFT	7
 #define MXCSR_ROUND_SHIFT	3	/* x87 RC is bits 10-11, MXCSR RC 13-14 */
@@ -137,3 +243,5 @@ feupdateenv(const fenv_t *envp)
 	feraiseexcept(raised);
 	return 0;
 }
+
+#endif /* __arm64__ */

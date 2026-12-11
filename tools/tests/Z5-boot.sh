@@ -47,4 +47,4 @@ for n in 1 2 3; do
 done
 [ -n "$SLOT" ] || { echo "Z5-boot: no free slot" >&2; exit 2; }
 
-sh "$ROOT/tools/xnu-boot.sh" --fast --secs 600 --out "$OUT" "$@"
+sh "$ROOT/tools/xnu-boot.sh" --fast --secs 600 --stop-on 'MU-SHELL-LATE-56' --out "$OUT" "$@"

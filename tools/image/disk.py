@@ -177,8 +177,12 @@ def verify_disk(path: Path) -> dict:
     fat = verifymod.verify_fat16(
         image[esp_part["offset"]:esp_part["offset"] + esp_part["size"]], "ESP")
     fat_files = [f["path"] for f in fat["files"]]
-    if "EFI/BOOT/BOOTX64.EFI" not in fat_files:
-        raise DiskError("ESP has no EFI/BOOT/BOOTX64.EFI (firmware cannot boot it)")
+    # Firmware loads BOOTX64.EFI on x86_64 and BOOTAA64.EFI on AArch64; an ESP
+    # carrying either name is bootable on its own architecture.
+    if not any(n in fat_files for n in
+               ("EFI/BOOT/BOOTX64.EFI", "EFI/BOOT/BOOTAA64.EFI")):
+        raise DiskError("ESP has no EFI/BOOT/BOOTX64.EFI (x86_64) or "
+                        "EFI/BOOT/BOOTAA64.EFI (arm64) (firmware cannot boot it)")
 
     hfsinfo = hfsmod.verify_hfs_image(Path(path), slice_index=hfs_part["index"])
     entries = hfsinfo.get("entries", {})

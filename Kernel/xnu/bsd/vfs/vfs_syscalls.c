@@ -4344,6 +4344,39 @@ int
 open_nocancel(__unused proc_t p, struct open_nocancel_args *uap,
     int32_t *retval)
 {
+#if defined(__arm64__)
+	/* ravyn lane A1f: bounded open() trace (boot-arg ravyn_el0trace=1). */
+	{
+		static int ravyn_open_trace_on = -1;
+		static uint32_t ravyn_open_count = 0;
+		int trace_this = 0;
+
+		if (ravyn_open_trace_on < 0) {
+			uint32_t v = 0;
+			ravyn_open_trace_on = (PE_parse_boot_argn("ravyn_el0trace", &v, sizeof(v)) && v) ? 1 : 0;
+		}
+		if (ravyn_open_trace_on && ravyn_open_count < 16) {
+			char pathbuf[256];
+			vm_size_t copied = 0;
+			ravyn_open_count++;
+			trace_this = 1;
+			if (copyinstr(uap->path, pathbuf, sizeof(pathbuf), &copied) == 0) {
+				printf("RAVYN_OPEN n=%u enter path=%s flags=0x%x\n",
+				    ravyn_open_count, pathbuf, uap->flags);
+			} else {
+				printf("RAVYN_OPEN n=%u enter path=<copyin-failed> flags=0x%x\n",
+				    ravyn_open_count, uap->flags);
+			}
+		}
+		if (trace_this) {
+			int err = openat_internal(vfs_context_current(), uap->path, uap->flags,
+			           uap->mode, AT_FDCWD, UIO_USERSPACE, retval);
+			printf("RAVYN_OPEN n=%u return err=%d fd=%d\n",
+			    ravyn_open_count, err, err == 0 ? *retval : -1);
+			return err;
+		}
+	}
+#endif
 	return openat_internal(vfs_context_current(), uap->path, uap->flags,
 	           uap->mode, AT_FDCWD, UIO_USERSPACE, retval);
 }

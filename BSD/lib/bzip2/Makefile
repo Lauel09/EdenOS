@@ -40,6 +40,10 @@ MLINKS += src/bzmore.1 bzless.1
 
 all: lib${LIB}.dylib bzip2 bzip2recover bzdiff bzmore
 
+# bzip2/bzip2recover link -lbz2 from ${.OBJDIR}: order them after the
+# library or a clean parallel (-j) build races the link.
+bzip2 bzip2recover: lib${LIB}.dylib
+
 bzip2: ${.CURDIR}/src/bzip2.c
 	mkdir -p ${SYSROOT_DIR}/usr/bin
 	${CC} ${CFLAGS} -o ${.TARGET}.o -c ${.CURDIR}/src/bzip2.c

@@ -88,4 +88,4 @@ for n in 1 2 3; do
 done
 [ -n "$SLOT" ] || { echo "C8-boot: no free slot" >&2; exit 2; }
 
-sh "$PATCHED" --fast --secs 600 --no-reuse-image --out "$OUT" "$@"
+sh "$PATCHED" --fast --secs 600 --no-reuse-image --stop-on 'MU-SHELL-LATE-56' --out "$OUT" "$@"

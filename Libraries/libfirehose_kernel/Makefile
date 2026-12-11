@@ -11,6 +11,13 @@ DEFINES = -DKERNEL=1 -DDISPATCH_USE_DTRACE=0 \
 	  -DOS_ATOMIC_CONFIG_MEMORY_ORDER_DEPENDENCY=1 \
 	  -DOS_ATOMIC_CONFIG_STARVATION_FREE_ONLY=0
 
+# arm64: osfmk/arm/proc_reg.h requires a board-config macro (its #error
+# guards otherwise fire). Match the kernel lane's MACHINE_CONFIG
+# (BCM2837; tools/kbuild-arm64.sh). x86_64 build unaffected.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+DEFINES += -DARM64_BOARD_CONFIG_BCM2837
+.endif
+
 INCLUDES = -I${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk \
 	  -I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
 	  -I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern/firehose \

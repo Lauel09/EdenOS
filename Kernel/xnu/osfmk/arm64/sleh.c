@@ -47,6 +47,7 @@
 #include <machine/limits.h>
 
 #include <pexpert/arm/protos.h>
+#include <pexpert/pexpert.h>	/* ravyn EL0 trace boot-arg (lane A1f) */
 
 #include <vm/vm_page.h>
 #include <vm/pmap.h>
@@ -479,6 +480,46 @@ sleh_synchronous(arm_context_t *context, uint32_t esr, vm_offset_t far)
 	if (thread->recover) {
 		recover = thread->recover;
 		thread->recover = (vm_offset_t)NULL;
+	}
+
+	/* ravyn lane A1f: bounded EL0 exception trace (boot-arg
+	 * ravyn_el0trace=1), first 64 user exceptions only. Off by
+	 * default; distinguishes EL0 fault loops from SVC loops. */
+	{
+		static int ravyn_el0trace_on = -1;
+		static uint32_t ravyn_el0trace_count = 0;
+
+		if (ravyn_el0trace_on < 0) {
+			uint32_t v = 0;
+			ravyn_el0trace_on = (PE_parse_boot_argn("ravyn_el0trace", &v, sizeof(v)) && v) ? 1 : 0;
+		}
+		if (ravyn_el0trace_on && !PSR64_IS_USER(get_saved_state_cpsr(state)) &&
+		    class == ESR_EC_DABORT_EL1) {
+			static uint32_t ravyn_el1trace_count = 0;
+
+			if (ravyn_el1trace_count < 64) {
+				ravyn_el1trace_count++;
+				kprintf("RAVYN_EL1FAULT n=%u esr=0x%08x dfsc=0x%x pan=%u far=0x%016llx pc=0x%016llx recover=0x%016llx\n",
+				    ravyn_el1trace_count, esr, esr & ISS_DA_FSC_MASK,
+				    (get_saved_state_cpsr(state) & PSR64_PAN) ? 1 : 0,
+				    (uint64_t)far,
+				    (uint64_t)get_saved_state_pc(state),
+				    (uint64_t)recover);
+			}
+		}
+		if (ravyn_el0trace_on && PSR64_IS_USER(get_saved_state_cpsr(state)) &&
+		    ravyn_el0trace_count < 64) {
+			arm_saved_state64_t *s64 = is_saved_state64(state) ? saved_state64(state) : NULL;
+			ravyn_el0trace_count++;
+			kprintf("RAVYN_EL0TRACE n=%u ec=0x%x esr=0x%08x far=0x%016llx pc=0x%016llx lr=0x%016llx sp=0x%016llx x8=0x%016llx x16=0x%016llx\n",
+			    ravyn_el0trace_count, class, esr,
+			    (uint64_t)far,
+			    (uint64_t)get_saved_state_pc(state),
+			    s64 ? (uint64_t)s64->lr : 0ULL,
+			    s64 ? (uint64_t)s64->sp : 0ULL,
+			    s64 ? (uint64_t)s64->x[8] : 0ULL,
+			    s64 ? (uint64_t)s64->x[16] : 0ULL);
+		}
 	}
 
 	/* Inherit the interrupt masks from previous context */
@@ -1338,6 +1379,30 @@ handle_kernel_abort(arm_saved_state_t *state, uint32_t esr, vm_offset_t fault_ad
 			result = vm_fault(map, fault_addr, fault_type,
 			    /* change_wiring */ FALSE, VM_KERN_MEMORY_NONE, interruptible,
 			    /* caller_pmap */ NULL, /* caller_pmap_addr */ 0);
+		}
+
+		/* ravyn lane A1f: bounded EL1 vm_fault trace (boot-arg
+		 * ravyn_el0trace=1); discriminates vm_fault-success-without-enter
+		 * (findphys=0) from entered-but-refaulting (findphys!=0). */
+		{
+			static int ravyn_el1vm_on = -1;
+			static uint32_t ravyn_el1vm_count = 0;
+
+			if (ravyn_el1vm_on < 0) {
+				uint32_t v = 0;
+				ravyn_el1vm_on = (PE_parse_boot_argn("ravyn_el0trace", &v, sizeof(v)) && v) ? 1 : 0;
+			}
+			if (ravyn_el1vm_on && ravyn_el1vm_count < 96) {
+				uint64_t ttbr0 = 0;
+				MRS(ttbr0, "TTBR0_EL1");
+				ravyn_el1vm_count++;
+				kprintf("RAVYN_EL1VM n=%u far=0x%016llx dfsc=0x%x pan=%u ftype=0x%x result=0x%x findphys=0x%llx ttbr0=0x%016llx pmap_asid=0x%x\n",
+				    ravyn_el1vm_count, (uint64_t)fault_addr, esr & ISS_DA_FSC_MASK,
+				    (get_saved_state_cpsr(state) & PSR64_PAN) ? 1 : 0,
+				    fault_type, result,
+				    (uint64_t)pmap_find_phys(map->pmap, trunc_page(fault_addr)),
+				    (uint64_t)ttbr0, map->pmap ? map->pmap->hw_asid : 0);
+			}
 		}
 
 		if (result == KERN_SUCCESS) {

@@ -24,6 +24,10 @@
 
 OSDefineMetaClassAndStructors(IOUSBDevice, IOUSBNub)
 
+OSMetaClassDefineReservedUnused(IOUSBDevice, 17)
+OSMetaClassDefineReservedUnused(IOUSBDevice, 18)
+OSMetaClassDefineReservedUnused(IOUSBDevice, 19)
+
 static bool
 matchUSBNumber(OSDictionary *table, const char *key, UInt32 value)
 {
@@ -509,4 +513,141 @@ void IOUSBDevice::SetHubParent(IOUSBHubPolicyMaker *hubParent)
 IOUSBHubPolicyMaker *IOUSBDevice::GetHubParent()
 {
     return _expansionData ? _expansionData->_hubPolicyMaker : NULL;
+}
+
+IOUSBPipeV2 *IOUSBDevice::MakePipe(const IOUSBEndpointDescriptor *ep,
+                                   IOUSBSuperSpeedEndpointCompanionDescriptor *sscd,
+                                   IOUSBInterface *interface)
+{
+    if (!ep || !_controller) return NULL;
+    return IOUSBPipeV2::ToEndpoint(ep, sscd, this, _controller, interface);
+}
+
+void IOUSBDevice::SetAddress(USBDeviceAddress address)
+{
+    _address = address;
+}
+
+void IOUSBDevice::OpenOrCloseAllInterfacePipes(bool open)
+{
+    OSIterator *iter = getChildIterator(gIOServicePlane);
+    if (!iter) return;
+    OSObject *child;
+    while ((child = iter->getNextObject()) != NULL) {
+        IOUSBInterface *intf = OSDynamicCast(IOUSBInterface, child);
+        if (!intf) continue;
+        if (open)
+            intf->ReopenPipes();
+        else
+            intf->ClosePipes();
+    }
+    iter->release();
+}
+
+/* USBDeviceInformationBits (SDK USB.h): Internal=2, Connected=3,
+ * Enabled=4, Suspended=5, InReset=6. */
+IOReturn IOUSBDevice::GetDeviceInformation(UInt32 *info)
+{
+    if (!info) return kIOReturnBadArgument;
+    UInt32 value = 0;
+    if (!isInactive())
+        value |= (1u << 3) | (1u << 4);
+    if (_expansionData) {
+        if (_expansionData->_deviceIsInternalIsValid && _expansionData->_deviceIsInternal)
+            value |= (1u << 2);
+        if (_expansionData->_suspendInProgress)
+            value |= (1u << 5);
+        if (_expansionData->_resetInProgress || _expansionData->_portResetThreadActive)
+            value |= (1u << 6);
+    }
+    *info = value;
+    return kIOReturnSuccess;
+}
+
+/* USBPowerRequestTypes (SDK USB.h): Sleep=0, Wake=1, WakeRevocable=6,
+ * WakeUSB3=7. No hub policy maker exists in this stack to reserve bus
+ * power against, so this is device-local accounting in the ExpansionData
+ * counters those fields exist for. */
+UInt32 IOUSBDevice::RequestExtraPower(UInt32 type, UInt32 requestedPower)
+{
+    if (!_expansionData) return 0;
+    switch (type) {
+        case 0: _expansionData->_sleepPowerAllocated += requestedPower; break;
+        case 1: _expansionData->_wakePowerAllocated += requestedPower; break;
+        case 6: _expansionData->_wakeRevocablePowerAllocated += requestedPower; break;
+        case 7: _expansionData->_wakeUSB3PowerAllocated += requestedPower; break;
+        default: return 0;
+    }
+    return requestedPower;
+}
+
+IOReturn IOUSBDevice::ReturnExtraPower(UInt32 type, UInt32 returnedPower)
+{
+    if (!_expansionData) return kIOReturnBadArgument;
+    UInt32 *counter = NULL;
+    switch (type) {
+        case 0: counter = &_expansionData->_sleepPowerAllocated; break;
+        case 1: counter = &_expansionData->_wakePowerAllocated; break;
+        case 6: counter = &_expansionData->_wakeRevocablePowerAllocated; break;
+        case 7: counter = &_expansionData->_wakeUSB3PowerAllocated; break;
+        default: return kIOReturnBadArgument;
+    }
+    if (returnedPower > *counter) return kIOReturnBadArgument;
+    *counter -= returnedPower;
+    return kIOReturnSuccess;
+}
+
+UInt32 IOUSBDevice::GetExtraPowerAllocated(UInt32 type)
+{
+    if (!_expansionData) return 0;
+    switch (type) {
+        case 0: return _expansionData->_sleepPowerAllocated;
+        case 1: return _expansionData->_wakePowerAllocated;
+        case 6: return _expansionData->_wakeRevocablePowerAllocated;
+        case 7: return _expansionData->_wakeUSB3PowerAllocated;
+        default: return 0;
+    }
+}
+
+/* Per IOUSBDevice.h: no OverrideIfAtLocationID property means a match.
+ * Entries are locationIDs, optionally MacModel-restricted dictionaries. */
+bool IOUSBDevice::DoLocationOverrideAndModelMatch()
+{
+    OSObject *prop = getProperty("OverrideIfAtLocationID");
+    if (!prop) return true;
+
+    UInt32 locationID = 0;
+    bool haveLocation = false;
+    OSNumber *locNum = OSDynamicCast(OSNumber, getProperty(kUSBDevicePropertyLocationID));
+    if (locNum) {
+        locationID = locNum->unsigned32BitValue();
+        haveLocation = true;
+    } else if (_expansionData && _expansionData->_locationID) {
+        locationID = _expansionData->_locationID;
+        haveLocation = true;
+    }
+    if (!haveLocation) return false;
+
+    OSString *model = OSDynamicCast(OSString, getProperty("MacModel"));
+    const char *modelStr = model ? model->getCStringNoCopy() : NULL;
+
+    OSArray *array = OSDynamicCast(OSArray, prop);
+    UInt32 count = array ? array->getCount() : 1;
+    for (UInt32 i = 0; i < count; i++) {
+        OSObject *entry = array ? array->getObject(i) : prop;
+        OSNumber *num = OSDynamicCast(OSNumber, entry);
+        if (num) {
+            if (num->unsigned32BitValue() == locationID) return true;
+            continue;
+        }
+        OSDictionary *dict = OSDynamicCast(OSDictionary, entry);
+        if (!dict) continue;
+        OSNumber *entryLoc = OSDynamicCast(OSNumber, dict->getObject("locationID"));
+        if (!entryLoc || entryLoc->unsigned32BitValue() != locationID) continue;
+        OSString *entryModel = OSDynamicCast(OSString, dict->getObject("MacModel"));
+        if (!entryModel) return true;
+        if (modelStr && strcmp(entryModel->getCStringNoCopy(), modelStr) == 0)
+            return true;
+    }
+    return false;
 }

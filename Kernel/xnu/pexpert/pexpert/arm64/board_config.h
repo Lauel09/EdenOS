@@ -280,4 +280,14 @@
 #define CORE_NCTRS 8 /* Placeholder; KPC is not enabled for this target */
 #endif  /* ARM64_BOARD_CONFIG_BCM2837 */
 
+#ifdef ARM64_BOARD_CONFIG_QEMU_VIRT
+#define QEMU_VIRT
+#define ARM_ARCH_TIMER
+#include <pexpert/arm64/QEMU_VIRT.h>
+#define __ARM_L2CACHE_SIZE_LOG__ 19
+#define ARM_BOARD_CLASS_QEMU_VIRT
+#define CPU_COUNT 8 /* static max; runtime count from DT /cpus */
+#define CORE_NCTRS 8 /* Placeholder; KPC is not enabled for this target */
+#endif  /* ARM64_BOARD_CONFIG_QEMU_VIRT */
+
 #endif /* ! _PEXPERT_ARM_BOARD_CONFIG_H */

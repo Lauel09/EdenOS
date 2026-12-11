@@ -44,9 +44,9 @@ extern int __sigreturn(ucontext_t *, int, uintptr_t);
  * Note that the kernel saves/restores all of our register state.
  */
 
-/* On i386, i386/sys/_sigtramp.s defines this. There is no in_sigtramp on arm */
-#if defined(__DYNAMIC__) && defined(__x86_64__)
-OS_NOEXPORT
+/* On i386, i386/sys/_sigtramp.s defines this. */
+#if defined(__DYNAMIC__) && !defined(__i386__)
+OS_NOEXPORT int __in_sigtramp;
 int __in_sigtramp = 0;
 #endif
 
@@ -88,21 +88,25 @@ _sigtramp(
 	ucontext_t		*uctx,
 	uintptr_t		token
 ) {
+#if defined(__DYNAMIC__)
+	__in_sigtramp = sig;
+#endif
 	int ctxstyle = UC_FLAVOR;
 
-	if (sigstyle == UC_TRAD)
-		sa_handler(sig);
-	else {
+	/* Non-x86 dispatch from libplatform-254.80.2: always sa_sigaction
+	 * (rdar://problem/51448812); __in_sigtramp only exists dynamically. */
 #if TARGET_OS_WATCH
-		// <rdar://problem/22016014>
-		sa_sigaction(sig, sinfo, NULL);
+	// <rdar://problem/22016014>
+	sa_sigaction(sig, sinfo, NULL);
 #else
-		sa_sigaction(sig, sinfo, uctx);
+	sa_sigaction(sig, sinfo, uctx);
 #endif
-	}
 
         /* sigreturn(uctx, ctxstyle); */
 	/* syscall (SYS_SIGRETURN, uctx, ctxstyle); */
+#if defined(__DYNAMIC__)
+	__in_sigtramp = 0;
+#endif
 	__sigreturn (uctx, ctxstyle, token);
 	__builtin_trap(); /* __sigreturn returning is a fatal error */
 }
