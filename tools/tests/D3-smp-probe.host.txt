@@ -1,9 +1,0 @@
-# Host output of tools/tests/D3-smp-probe.c on the build Mac (10 CPUs), captured
-# 2026-11-27.  The API works on macOS: the probe sees every CPU of the host and
-# runs four pthreads.  Guest numbers are hardware-dependent (QEMU -smp N), so
-# the gate compares the guest per check, not byte-for-byte with this file.
-D3-NCPU=10
-D3-ACTIVECPU=10
-D3-CPUS=0,1,2,3,4,5,6,7,8,9
-D3-CPUS-USED=10
-D3-THREADS=4

@@ -132,3 +132,6 @@ BSD/bin/launchctl/launchctl
 BSD/bin/launchctl/launchctl.1.gz
 Frameworks/OpenGL/include/include
 __pycache__/
+
+# Generated outputs of tools/tests gate/audit scripts (rerun to regenerate)
+tools/tests/*.host.txt
