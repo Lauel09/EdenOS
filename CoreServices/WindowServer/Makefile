@@ -14,6 +14,7 @@ SRCS=           WindowServer.m \
 		WSDisplay.m \
 		main.m
 RESOURCES=	${.CURDIR}/Icon.png \
+		${.CURDIR}/10-ravyn-virtio.quirks \
 		${.CURDIR}/Cursors/arrowCursor.png \
 		${.CURDIR}/Cursors/resizeCursor.png \
 		${.CURDIR}/Decorations/close.png \

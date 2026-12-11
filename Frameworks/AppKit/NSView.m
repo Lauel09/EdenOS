@@ -7,6 +7,8 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#include <stdlib.h>
+#include <string.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSEvent.h>
@@ -50,7 +52,13 @@ NSString * const NSViewFocusDidChangeNotification=@"NSViewFocusDidChangeNotifica
 static BOOL NSViewLayersEnabled=NO;
 
 +(void)initialize {
-   NSViewLayersEnabled=[[NSUserDefaults standardUserDefaults] boolForKey:@"NSViewLayersEnabled"];
+   if(self!=[NSView class])
+    return;
+
+   /* Debug switch only; NSUserDefaults is not safe to require at class
+    * initialisation (it also runs before Foundation is fully up). */
+   const char *value=getenv("NSViewLayersEnabled");
+   NSViewLayersEnabled=(value!=NULL && *value!='\0' && strcmp(value,"0")!=0);
 }
 
 +(NSView *)focusView {

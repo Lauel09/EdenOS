@@ -9,5 +9,6 @@ echo D12-SHELL-OK
 /usr/local/bin/rngtest
 /usr/local/bin/mathtest
 /usr/local/bin/fdntest; echo FDNTEST-EXIT=$?
+date -u '+A17-GUEST-EPOCH-%s'
 echo D12-END
 exit

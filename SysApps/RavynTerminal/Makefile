@@ -17,8 +17,9 @@ TARGET_ARCH ?= arm64
 SRC      = third_party/gnustep-prompt
 SRCS     = main.m AppController.m TerminalView.m TerminalPreferences.m \
            TerminalWallpaper.m Terminal/TerminalParser_VT100.m
-OBJ      = obj-$(TARGET_ARCH)
-PRODUCT  = build-$(TARGET_ARCH)/Terminal.app/Contents/MacOS/Terminal
+APPOUT   ?= $(REPO)/out/A13/apps
+OBJ      = $(APPOUT)/obj-$(TARGET_ARCH)
+PRODUCT  = $(APPOUT)/Terminal-$(TARGET_ARCH).app/Contents/MacOS/Terminal
 
 ifeq ($(TARGET_ARCH),arm64)
 TRIPLE  = aarch64-apple-darwin
@@ -69,20 +70,20 @@ install: $(PRODUCT)
 
 # Host-SDK validation build of the same sources (no ravynOS SDK).
 host:
-	@mkdir -p host-obj
+	@mkdir -p $(APPOUT)/host-obj
 	@set -e; for f in $(SRCS); do \
-	    o=host-obj/`basename $$f .m`.o; \
+	    o=$(APPOUT)/host-obj/`basename $$f .m`.o; \
 	    echo "  CC(host) $$f"; \
 	    xcrun clang -fno-objc-arc -fobjc-exceptions -Wno-ignored-pragmas \
 	        -include $(CURDIR)/compat/gnustep_compat.h -g -O1 \
 	        -I$(CURDIR)/$(SRC) -c $(SRC)/$$f -o $$o; \
 	done
-	@mkdir -p host-build
-	xcrun clang -o host-build/Terminal host-obj/*.o \
+	@mkdir -p $(APPOUT)/host
+	xcrun clang -o $(APPOUT)/host/Terminal $(APPOUT)/host-obj/*.o \
 	    -framework AppKit -framework Foundation -lm
-	@echo "host Terminal built: host-build/Terminal"
+	@echo "host Terminal built: $(APPOUT)/host/Terminal"
 
 clean:
-	rm -rf $(OBJ) build-$(TARGET_ARCH) host-obj host-build
+	rm -rf $(OBJ) $(APPOUT)/Terminal-$(TARGET_ARCH).app $(APPOUT)/host $(APPOUT)/host-obj
 
 .PHONY: all install host clean

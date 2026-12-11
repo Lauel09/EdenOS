@@ -24,6 +24,7 @@
 #import <CoreGraphics/CGImage.h>
 #import <CoreGraphics/CGDirectDisplay.h>
 #include "a14trace.h"
+#include "wsrawlog.h"
 #import "WSDisplay.h"
 #import "rpc.h" // for flags constants
 

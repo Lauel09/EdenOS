@@ -163,7 +163,7 @@ def macho_slice_info(path):
 _EXPORT_RE = re.compile(
     r"^\s+0x([0-9A-Fa-f]+)\s+(\S+?)(?:\s+\[[^\]]*\])?\s*$")
 _REEXPORT_RE = re.compile(
-    r"^\s+\[re-export\]\s+(\S+?)(?:\s+\((\S+) from (\S+)\))?\s*$")
+    r"^\s+\[re-export\]\s+(\S+?)(?:\s+\((?:(\S+)\s+from\s+)?(?:from\s+)?(\S+)\))?\s*$")
 _IMPORT_RE = re.compile(r"^\s+0x([0-9A-Fa-f]+)\s+(\S+)\s+\(from (.+)\)\s*$")
 _SECTION_RE = re.compile(r"^    -([a-z_]+):")
 
@@ -752,7 +752,7 @@ def main():
             4.0 * len(t.objc_missing) + pen
 
     write_report(args.report, targets, sym_weight, lib_usage, imports,
-                 host_tag, sysroot, started, objc_err)
+                 host_tag, sysroot, started, objc_err, hclosed, oclosed)
     with open(os.path.join(outdir, "gaps.json"), "w") as f:
         json.dump({
             "host": sw_vers(), "sdk": sdk_version(), "sysroot": sysroot,
@@ -799,7 +799,7 @@ def fmt_ver(d):
 
 
 def write_report(path, targets, sym_weight, lib_usage, imports, host_tag,
-                 sysroot, started, objc_err):
+                 sysroot, started, objc_err, hclosed, oclosed):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     ranked = sorted(targets, key=lambda t: (-t.score, t.name))
     lines = []
@@ -867,12 +867,29 @@ def write_report(path, targets, sym_weight, lib_usage, imports, host_tag,
               (t.name, len(t.host.get("exports") or []),
                len(t.host_objc or {}), t.usage))
             blockers += 1
-        elif (t.host_objc or {}) and not (t.ours_objc or {}):
-            w("- **%s has 0 of %d host ObjC classes.** Host binaries bind "
-              "`_OBJC_CLASS_$_*` two-level to the defining library; a "
-              "missing class is `dyld: Symbol not found` at launch." %
-              (t.name, len(t.host_objc or {})))
-            blockers += 1
+        elif (t.host_objc or {}):
+            host_classes = set(t.host_objc or {})
+            have = set(t.ours_objc or {})
+            # A class symbol can also be satisfied by a re-export (ravyn's
+            # CoreFoundation re-exports the toll-free bridged classes from
+            # Foundation); parse_exports includes re-exports.
+            reexp = {c for c in host_classes - have
+                     if ("_OBJC_CLASS_$_" + c) in (t.ours.get("exports") or set())}
+            avail = have | reexp
+            if not avail:
+                w("- **%s exports 0 of %d host ObjC classes.** Host binaries "
+                  "bind `_OBJC_CLASS_$_*` two-level to the defining library; "
+                  "a missing class is `dyld: Symbol not found` at launch." %
+                  (t.name, len(host_classes)))
+                blockers += 1
+            elif len(avail) < len(host_classes):
+                missing = sorted(host_classes - avail)
+                shown = ", ".join(missing[:12])
+                if len(missing) > 12:
+                    shown += ", ... (%d more)" % (len(missing) - 12)
+                w("- **%s exports %d of %d host ObjC classes** "
+                  "(%d re-exported); missing: %s." %
+                  (t.name, len(avail), len(host_classes), len(reexp), shown))
         elif t.kind == "framework" and (t.host.get("lc") or {}).get("reexports") \
                 and not (t.ours.get("lc") or {}).get("reexports"):
             w("- **%s lost Apple's re-export list** (%d re-exported "
@@ -887,19 +904,41 @@ def write_report(path, targets, sym_weight, lib_usage, imports, host_tag,
       "Apple defines the toll-free bridged classes (`NSArray`, "
       "`NSDictionary`, `NSData`, `NSDate`, ...) in CoreFoundation, and "
       "host Foundation binaries bind those class symbols to "
-      "CoreFoundation even when they only `#import <Foundation/...>`.")
+      "CoreFoundation even when they only `#import <Foundation/...>`. "
+      "The staged arm64 CoreFoundation re-exports the bridged classes that "
+      "ravyn's Foundation defines (`Frameworks/CoreFoundation/"
+      "A8ObjCClassReexports`); classes it lists as missing are CF-private "
+      "ones with no Foundation implementation yet.")
     w("")
     w("## Top missing symbols across all libraries")
     w("")
-    w("| symbol | library | host binaries importing |")
-    w("|---|---|---|")
-    allmiss = []
+    w("Only imports whose named library is missing the symbol are listed "
+      "(weight = host binaries importing it from that library), so a symbol "
+      "that another library's re-export already satisfies does not appear.")
+    w("")
+    w("| symbol | imported from | library missing it | host binaries |")
+    w("|---|---|---|---|")
+    from_weight = {}
+    for _p, info in imports.items():
+        for sym, from_lib in info.get("imports", []):
+            from_weight[(sym, from_lib)] = from_weight.get((sym, from_lib), 0) + 1
+    alias_to_target = {}
     for t in targets:
-        for s in t.missing:
-            allmiss.append((sym_weight.get(s, 0), t.name, s))
+        for a in t.aliases:
+            alias_to_target.setdefault(a, t)
+    allmiss = []
+    for (sym, from_lib), wt in from_weight.items():
+        t = alias_to_target.get(from_lib)
+        if t is None:
+            continue
+        if sym in hclosed.get(t.name, set()) and \
+                sym not in oclosed.get(t.name, set()):
+            allmiss.append((wt, t.name, sym, from_lib))
     allmiss.sort(key=lambda x: (-x[0], x[2]))
-    for wt, lib, s in allmiss[:60]:
-        w("| `%s` | %s | %d |" % (s, lib, wt))
+    for wt, lib, s, frm in allmiss[:60]:
+        w("| `%s` | %s | %s | %d |" % (s, frm, lib, wt))
+    if not allmiss:
+        w("| (none) | | | |")
     w("")
     w("## Library detail")
     w("")
@@ -936,13 +975,15 @@ def write_report(path, targets, sym_weight, lib_usage, imports, host_tag,
         w("- ObjC: host %d classes, ours %d, missing %d; methods missing %d" %
           (len(t.host_objc or {}), len(t.ours_objc or {}),
            len(t.objc_missing), t.objc_methods_missing))
-        miss = sorted(t.missing, key=lambda s: (-sym_weight.get(s, 0), s))
+        def tw(sym):
+            return sum(from_weight.get((sym, a), 0) for a in t.aliases)
+        miss = sorted(t.missing, key=lambda s: (-tw(s), s))
         if miss:
             w("")
-            w("| missing symbol | imported by |")
+            w("| missing symbol | imported from this library |")
             w("|---|---|")
             for s in miss[:30]:
-                w("| `%s` | %d |" % (s, sym_weight.get(s, 0)))
+                w("| `%s` | %d |" % (s, tw(s)))
             if len(miss) > 30:
                 w("| … %d more | |" % (len(miss) - 30))
         if t.objc_missing:

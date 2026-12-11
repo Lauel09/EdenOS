@@ -159,6 +159,15 @@ def main():
         time.sleep(1.0)
         if not screendump("shot3.ppm"):
             return 1
+    if qmode == "compat":
+        # A18: the host-SDK Cocoa client's window must reach the scanout.
+        # The driver echoes A15-COCOA-END after waiting for the client's
+        # WINDOW-OK marker; the window is ordered front by then.
+        if not wait_serial(b"A15-COCOA-END-72", 240, "A15-COCOA-END-72"):
+            return 3 if compositor_dead() else 1
+        time.sleep(2.0)
+        if not screendump("shot3.ppm"):
+            return 1
     log("DONE")
     return 0
 

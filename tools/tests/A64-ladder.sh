@@ -199,7 +199,7 @@ elif [ "$KERNEL_PRESENT" = 1 ] && [ "$KERNEL_BAD" = 0 ]; then
         _mk_bootargs=""
     fi
     # shellcheck disable=SC2086  # _mk_bootargs is a fixed flag + token string
-    if tools/mkimage.sh --arch arm64 --format real --root "$SYSROOT_ARM64" \
+    if sh tools/mkimage.sh --arch arm64 --format real --root "$SYSROOT_ARM64" \
             $_mk_bootargs \
             -o "$P/ladder.img" --verify > "$P/mkimage.log" 2>&1; then
         ESP_IMG="$P/ladder.esp.img"

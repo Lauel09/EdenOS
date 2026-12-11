@@ -193,7 +193,7 @@ cp -f "$WS_OBJ/WindowServer" \
     "$SYSROOT/System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer"
 cp -f "$WS_SRC/Info.plist" \
     "$SYSROOT/System/Library/CoreServices/WindowServer.app/Contents/Info.plist"
-cp -f "$WS_SRC/Icon.png" "$WS_SRC"/Cursors/*.png "$WS_SRC"/Decorations/*.png \
+cp -f "$WS_SRC/Icon.png" "$WS_SRC"/*.quirks "$WS_SRC"/Cursors/*.png "$WS_SRC"/Decorations/*.png \
     "$SYSROOT/System/Library/CoreServices/WindowServer.app/Contents/Resources/"
 chmod 755 "$SYSROOT/usr/local/bin/WindowServer" \
     "$SYSROOT/System/Library/CoreServices/WindowServer.app/Contents/MacOS/WindowServer" \
@@ -228,8 +228,25 @@ cat > "$SYSROOT/System/Library/LaunchDaemons/com.apple.WindowServer.plist" <<'PL
 		<key>com.apple.backboard.hid-services.xpc</key><true/>
 		<key>com.apple.SpatialConnect.host</key><true/>
 		<key>com.apple.VirtualDisplay</key><true/>
-		<key>com.ravynos.WindowServer</key><true/>
 	</dict>
+	<!-- A14 draw gate: the proof marker/pixels need these two bring-up
+	     variables.  Apple's plist has no EnvironmentVariables; this is gate
+	     configuration, not a protocol claim (Docs/arm64/A14.md 17). -->
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>RV_DRAW_PROOF</key>
+		<string>1</string>
+		<key>LIBINPUT_QUIRKS_DIR</key>
+		<string>/System/Library/CoreServices/WindowServer.app/Contents/Resources</string>
+	</dict>
+	<!-- Gate-only console capture: launchd gives a job /dev/null when these
+	     are absent, so the A14WS markers (check-in, draw OK) would not reach
+	     the serial log the gate reads.  Apple's plist has neither key; this
+	     changes only where our bring-up diagnostics are written. -->
+	<key>StandardErrorPath</key>
+	<string>/dev/console</string>
+	<key>StandardOutPath</key>
+	<string>/dev/console</string>
 </dict>
 </plist>
 PLIST

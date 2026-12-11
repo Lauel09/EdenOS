@@ -36,11 +36,36 @@ static NSString * const kTerminalDefaultPath =
 - (void)setState:(int)state;
 @end
 
+/* Gate diagnostics: prove whether the WindowServer mouse event reached the
+ * button view before any NSControl tracking logic. */
+@interface DesktopButton : NSButton
+@end
+
+@implementation DesktopButton
+- (void)mouseDown:(NSEvent *)event
+{
+    printf("DESKTOP-BUTTON-DOWN x=%.0f y=%.0f\n",
+           [event locationInWindow].x, [event locationInWindow].y);
+    fflush(stdout);
+    [super mouseDown:event];
+    printf("DESKTOP-BUTTON-TRACKED\n");
+    fflush(stdout);
+}
+@end
+
 @implementation DesktopContentView
 - (void)setState:(int)state
 {
     _state = state;
     [self setNeedsDisplay:YES];
+}
+- (void)mouseDown:(NSEvent *)event
+{
+    printf("DESKTOP-CONTENT-DOWN x=%.0f y=%.0f win=%d\n",
+           [event locationInWindow].x, [event locationInWindow].y,
+           (int)[[self window] windowNumber]);
+    fflush(stdout);
+    [super mouseDown:event];
 }
 - (void)drawRect:(NSRect)rect
 {
@@ -113,7 +138,7 @@ static NSString * const kTerminalDefaultPath =
         NSMakeRect(0, 0, frame.size.width, frame.size.height)];
     [_window setContentView:_content];
 
-    _button = [[NSButton alloc] initWithFrame:
+    _button = [[DesktopButton alloc] initWithFrame:
         NSMakeRect(120, 80, 180, 48)];
     [_button setTitle:@"Click Me"];
     [_button setBezelStyle:NSRoundedBezelStyle];
@@ -138,6 +163,16 @@ static NSString * const kTerminalDefaultPath =
         NSRect wr = [_window frame];
         printf("DESKTOP-WINDOW-RECT %.0f %.0f %.0f %.0f\n",
                wr.origin.x, wr.origin.y, wr.size.width, wr.size.height);
+        printf("DESKTOP-WINDOW-NUM %d\n", (int)[_window windowNumber]);
+        NSRect bb = [_button convertRect:[_button bounds] toView:nil];
+        printf("DESKTOP-BUTTON-BASE %.0f %.0f %.0f %.0f\n",
+               bb.origin.x, bb.origin.y, bb.size.width, bb.size.height);
+        /* WindowServer places the frame origin at the top-left; this is
+         * where the button visually is on the framebuffer (gate hint). */
+        printf("DESKTOP-BUTTON-RECT-TOP %.0f %.0f %.0f %.0f\n",
+               wr.origin.x + br.origin.x,
+               wr.origin.y + wr.size.height - (br.origin.y + br.size.height),
+               br.size.width, br.size.height);
         printf("DESKTOP-SCREEN-H %.0f\n",
                [[NSScreen mainScreen] frame].size.height);
         NSArray *titles = [[NSApp mainMenu] itemArray];
@@ -181,7 +216,14 @@ static NSString * const kTerminalDefaultPath =
 - (void)buttonClicked:(id)sender
 {
     _clicks++;
-    [_content setState:(_clicks & 1)];
+    /* Monotonic feedback: stay orange after the first click (a toggle
+     * would return to blue when a focus+press click pair lands). */
+    [_content setState:1];
+    /* setNeedsDisplay alone does not flush a surface update in this
+     * AppKit; draw synchronously like the launch path does. */
+    [_window display];
+    printf("DESKTOP-BUTTON-DISPLAYED\n");
+    fflush(stdout);
     [_button setTitle:[NSString stringWithFormat:@"Clicked %d", _clicks]];
     [_button display];
     printf("DESKTOP-BUTTON-CLICK %d\n", _clicks);

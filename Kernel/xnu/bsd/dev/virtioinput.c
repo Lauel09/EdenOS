@@ -25,6 +25,8 @@
 #include <sys/evdev.h>
 #include <sys/malloc.h>
 #include <kern/locks.h>
+#include <kern/clock.h>
+#include <kern/thread_call.h>
 #include <mach/vm_param.h>
 #include <vm/vm_kern.h>
 #include <vm/pmap.h>
@@ -94,6 +96,7 @@ struct virtio_device {
 	uint32_t	bus, dev, fn;
 	vm_offset_t	common;		/* virtio common cfg (mapped) */
 	vm_offset_t	notify;		/* notify region (mapped) */
+	vm_offset_t	devcfg;		/* device cfg (mapped) */
 	uint32_t	notify_mult;
 	uint16_t	qnum;		/* negotiated queue size */
 	vm_offset_t	ring_page;	/* desc+avail+used, one page */
@@ -111,6 +114,53 @@ static int virtio_claimed;
 static lck_spin_t virtio_lock;
 static lck_grp_t *virtio_lck_grp;
 static int virtio_lock_ready;
+
+/*
+ * libinput only reads its evdev fd when epoll reports readiness, and
+ * readiness appears only after evdev_inject() runs; inject runs only from
+ * evdev_read/select, which libinput does not call on an idle fd.  A real
+ * virtio-input device is interrupt-driven; this polled transport needs a
+ * timer to drain the queues so the first event ever reaches select().
+ * 20 ms keeps pointer latency under one compositor frame (50 ms).
+ */
+static thread_call_t virtio_in_tcall;
+static int virtio_timer_started;
+
+void virtio_input_poll(void);
+
+static void
+virtio_input_timer(thread_call_param_t p0, thread_call_param_t p1)
+{
+	uint64_t deadline;
+
+	(void)p0;
+	(void)p1;
+	if (!virtio_lock_ready || virtio_claimed <= 0)
+		return;
+	virtio_input_poll();
+	clock_interval_to_deadline(20, NSEC_PER_MSEC, &deadline);
+	thread_call_enter_delayed(virtio_in_tcall, deadline);
+}
+
+static void
+virtio_input_timer_start(void)
+{
+	uint64_t deadline;
+
+	if (virtio_timer_started || virtio_claimed <= 0)
+		return;
+	virtio_in_tcall = thread_call_allocate(virtio_input_timer, NULL);
+	if (virtio_in_tcall == NULL) {
+		ravyn_klog(KLOG_ERROR,
+		    "virtioinput: poll timer allocation failed");
+		return;
+	}
+	virtio_timer_started = 1;
+	ravyn_klog(KLOG_INFO,
+	    "virtioinput: poll timer 20ms for %d device(s)", virtio_claimed);
+	clock_interval_to_deadline(20, NSEC_PER_MSEC, &deadline);
+	thread_call_enter_delayed(virtio_in_tcall, deadline);
+}
 
 #if defined(__arm64__)
 #define virtio_mb() __asm__ volatile("dmb ish" ::: "memory")
@@ -225,6 +275,30 @@ find_cap(vm_offset_t cfg, uint8_t want, uint32_t *mult_out)
 	return 0;
 }
 
+/* VIRTIO_INPUT_CFG_ABS_INFO (virtio 1.0 s5.8.4): device-reported range.
+ * absinfo{min,max,...} sits in the config union at offset 4. */
+#define VIRTIO_INPUT_CFG_ABS_INFO	0x12
+#define VIRTIO_INPUT_ABSINFO_SIZE	20
+
+static int
+virtio_absinfo(struct virtio_device *vd, uint8_t axis,
+    uint32_t *min, uint32_t *max)
+{
+	volatile uint8_t *cfg = (volatile uint8_t *)vd->devcfg;
+
+	if (cfg == NULL)
+		return 0;
+	cfg[0] = VIRTIO_INPUT_CFG_ABS_INFO;
+	cfg[1] = axis;
+	virtio_mb();
+	if (cfg[2] < VIRTIO_INPUT_ABSINFO_SIZE)
+		return 0;
+	virtio_mb();
+	*min = *(volatile uint32_t *)(cfg + 8);
+	*max = *(volatile uint32_t *)(cfg + 12);
+	return *max > *min;
+}
+
 static int
 virtio_setup_device(struct virtio_device *vd, vm_offset_t ecam)
 {
@@ -327,25 +401,32 @@ virtio_setup_device(struct virtio_device *vd, vm_offset_t ecam)
 	*(volatile uint8_t *)(vd->common + VC_QUEUE_ENABLE) = 1;
 	virtio_mb();
 
-	/* Device config name (evidence for the serial log). */
-	{
-		vm_offset_t devcfg = find_cap(cfg, VIRTIO_PCI_CAP_DEVICE, NULL);
+	/* Device config: name (evidence) and absolute axis ranges (published
+	 * to evdev so libinput maps the pointer exactly). */
+	vd->devcfg = find_cap(cfg, VIRTIO_PCI_CAP_DEVICE, NULL);
+	if (vd->devcfg) {
+		char name[64];
+		unsigned int n, len;
 
-		if (devcfg) {
-			char name[64];
-			unsigned int n;
+		/* struct virtio_input_config (virtio 1.0 s5.8.4):
+		 * select u8, subsel u8, size u8, reserved[5], union at +8.
+		 * VIRTIO_INPUT_CFG_ID_NAME = 0x01, name string in the union. */
+		*(volatile uint8_t *)(vd->devcfg + 0) = 0x01;
+		*(volatile uint8_t *)(vd->devcfg + 1) = 0;
+		virtio_mb();
+		len = *(volatile uint8_t *)(vd->devcfg + 2);
+		if (len >= sizeof(name))
+			len = sizeof(name) - 1;
+		virtio_mb();
+		for (n = 0; n < len; n++) {
+			char c = *(volatile char *)(vd->devcfg + 8 + n);
 
-			for (n = 0; n < sizeof(name) - 1; n++) {
-				char c = *(volatile char *)(devcfg + n);
-
-				name[n] = c;
-				if (c == '\0')
-					break;
-			}
-			name[sizeof(name) - 1] = '\0';
-			ravyn_klog(KLOG_INFO, "virtioinput: device \"%s\"\n",
-			    name);
+			name[n] = c;
+			if (c == '\0')
+				break;
 		}
+		name[n] = '\0';
+		ravyn_klog(KLOG_INFO, "virtioinput: device \"%s\"\n", name);
 	}
 
 	/* Notify the event queue, then DRIVER_OK. */
@@ -356,6 +437,23 @@ virtio_setup_device(struct virtio_device *vd, vm_offset_t ecam)
 	ravyn_klog(KLOG_INFO,
 	    "virtioinput: %u:%u.%u ready (queue %u, notify x%u)\n",
 	    vd->bus, vd->dev, vd->fn, qsize, notify_mult);
+
+	/* VIRTIO_INPUT_CFG_ABS_INFO (virtio 1.0 s5.8.4): the device reports
+	 * min/max per absolute axis. Publish them for the pointer node. */
+	{
+		uint32_t xmin, xmax, ymin, ymax;
+
+		if (virtio_absinfo(vd, EVDEV_ABS_X, &xmin, &xmax) &&
+		    virtio_absinfo(vd, EVDEV_ABS_Y, &ymin, &ymax)) {
+			evdev_set_absinfo(1, EVDEV_ABS_X, (int32_t)xmin,
+			    (int32_t)xmax);
+			evdev_set_absinfo(1, EVDEV_ABS_Y, (int32_t)ymin,
+			    (int32_t)ymax);
+			ravyn_klog(KLOG_INFO,
+			    "virtioinput: abs X %u..%u Y %u..%u\n",
+			    xmin, xmax, ymin, ymax);
+		}
+	}
 	return 0;
 }
 
@@ -537,4 +635,5 @@ virtio_input_poll(void)
 			virtio_poll_device(&virtio_devs[i]);
 	}
 	lck_spin_unlock(&virtio_lock);
+	virtio_input_timer_start();
 }

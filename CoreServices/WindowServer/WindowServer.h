@@ -93,6 +93,7 @@ extern pthread_mutex_t renderLock;
 -(void)setDebugLevel:(int)level subsystem:(char)sys;
 -(BOOL)launchShell;
 -(BOOL)isReady;
+-(mach_port_name_t)servicePort;
 -(NSRect)geometry;
 -(void)draw;
 -(WSDisplay *)displayWithID:(uint32_t)ID;

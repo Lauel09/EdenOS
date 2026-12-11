@@ -74,7 +74,10 @@ fn sorted_names(entries: [..]fs.DirEntry) -> [..]string {
     s := sort_idx_str(names, idx)
     mut out := [..]string{}
     for i in 0..s.len {
-        out.push(names[s[i]].clone())
+        si := s[i]
+        if si >= 0 && si < names.len {
+            out.push(names[si].clone())
+        }
     }
     return out
 }
@@ -235,7 +238,7 @@ fn parse_osx_version(s: string) -> i64 {
         if i > start {
             mut v := i64(0)
             for k in start..i {
-                v = v * i64(10) + i64(int(b[k]) - 48)
+                v = v.sat_mul(i64(10)).sat_add(i64(int(b[k]) - 48))
             }
             comps[ci] = v
         }
@@ -263,10 +266,10 @@ fn parse_osx_version(s: string) -> i64 {
             }
             i += 1
         } else if c == u8(102) {
-            if i + 2 < n && b[i + 1] == u8(99) && b[i + 2] >= u8(48) && b[i + 2] <= u8(57) {
+            if n - i > 2 && b[i + 1] == u8(99) && b[i + 2] >= u8(48) && b[i + 2] <= u8(57) {
                 stage = 7
                 i += 2
-            } else if i + 1 < n && b[i + 1] >= u8(48) && b[i + 1] <= u8(57) {
+            } else if n - i > 1 && b[i + 1] >= u8(48) && b[i + 1] <= u8(57) {
                 stage = 7
                 i += 1
             } else {
@@ -284,15 +287,15 @@ fn parse_osx_version(s: string) -> i64 {
         }
         mut lv := 0
         for k in start..i {
-            lv = lv * 10 + int(b[k]) - 48
+            lv = lv.sat_mul(10).sat_add(int(b[k]).sat_sub(48))
         }
         level = lv
         if i < n || level > 255 || (stage == 7 && level == 0) {
             return -1
         }
     }
-    return comps[0] * i64(1000000000000) + comps[1] * i64(100000000) +
-        comps[2] * i64(10000) + i64(stage) * i64(1000) + i64(level)
+    return comps[0].sat_mul(i64(1000000000000)).sat_add(comps[1].sat_mul(i64(100000000))).sat_add(
+        comps[2].sat_mul(i64(10000))).sat_add(i64(stage).sat_mul(i64(1000))).sat_add(i64(level))
 }
 
 fn py_repr(s: Option[string]) -> string {
@@ -348,11 +351,27 @@ fn bundle_libraries(info: Plist) -> [..]string {
     if node_kind(info, dict) != P_DICT {
         return out
     }
+    if dict < 0 || dict >= info.nodes.len {
+        return out
+    }
     mut k := 0
-    for k + 1 < info.nodes[dict].kids.len {
-        key := info.nodes[info.nodes[dict].kids[k]].sval.clone()
-        out.push(own key)
-        k += 2
+    with kids := info.nodes[dict].kids {
+        for _ in 0..kids.len {
+            if k.sat_add(1) >= kids.len {
+                break
+            }
+            if k < 0 || k >= kids.len {
+                break
+            }
+            ki := kids[k]
+            if ki >= 0 {
+                if ki < info.nodes.len {
+                    key := info.nodes[ki].sval.clone()
+                    out.push(own key)
+                }
+            }
+            k = k.sat_add(2)
+        }
     }
     return out
 }
@@ -496,6 +515,9 @@ fn find_kext_in_index(by_id: []IdIdx, id: string) -> int {
 }
 
 fn visit_kext(kexts: [..]Kext, by_id: [..]IdIdx, mut state: [..]int, mut order: [..]int, idx: int, stack: [..]string) -> Result[void, Fail] {
+    if idx < 0 || idx >= state.len || idx >= kexts.len {
+        return Err(fail("internal kext index"))
+    }
     s := state[idx]
     if s == 2 {
         return
@@ -511,14 +533,18 @@ fn visit_kext(kexts: [..]Kext, by_id: [..]IdIdx, mut state: [..]int, mut order: 
     state[idx] = 1
     for dep in kexts[idx].deps {
         di := find_kext_in_index(by_id, dep)
-        if di >= 0 {
+        if di >= 0 && di < kexts.len {
             mut st := stack.clone()
             st.push(kexts[idx].identifier.clone())
             visit_kext(kexts, by_id, mut state, mut order, di, st)?
         }
     }
-    state[idx] = 2
-    order.push(idx)
+    if idx >= 0 && idx < state.len {
+        state[idx] = 2
+    }
+    if idx >= 0 && idx < kexts.len {
+        order.push(idx)
+    }
     return
 }
 
@@ -541,6 +567,9 @@ fn check_library_dependencies(kexts: [..]Kext, order: []int, mut records: [..]Ps
     mut queue_ids := [..]string{}
     mut queue_req := [..]string{}
     for oi in order {
+        if oi < 0 || oi >= kexts.len {
+            continue
+        }
         for lib_id in bundle_libraries(kexts[oi].info) {
             if find_kext(kexts, lib_id) < 0 {
                 queue_ids.push(lib_id.clone())
@@ -549,12 +578,19 @@ fn check_library_dependencies(kexts: [..]Kext, order: []int, mut records: [..]Ps
         }
     }
     mut qi := 0
-    for qi < queue_ids.len {
+    mut cap := queue_ids.len
+    for i in 0..records.len {
+        cap = cap.sat_add(bundle_libraries(records[i].info).len)
+    }
+    for _ in 0..cap {
+        if qi >= queue_ids.len || qi >= queue_req.len {
+            break
+        }
         lib_id := queue_ids[qi].clone()
         requirer := queue_req[qi].clone()
         qi += 1
         ri := find_record(records, lib_id)
-        if ri < 0 {
+        if ri < 0 || ri >= records.len {
             continue
         }
         mut have := false
@@ -580,6 +616,9 @@ fn check_library_dependencies(kexts: [..]Kext, order: []int, mut records: [..]Ps
     mut failures := [..]string{}
     mut seen_req := [..]string{}
     for oi in order {
+        if oi < 0 || oi >= kexts.len {
+            continue
+        }
         check_one_library(kexts, records, selected, providers, kexts[oi].identifier, kexts[oi].info, mut failures, mut seen_req)
     }
     mut sel_sorted := selected.clone()
@@ -590,22 +629,35 @@ fn check_library_dependencies(kexts: [..]Kext, order: []int, mut records: [..]Ps
     // selection order is BFS; Python sorts the selected ids for output order
     mut ids := [..]string{}
     for i in 0..sel_sorted.len {
-        ids.push(records[sel_sorted[i]].identifier.clone())
+        si := sel_sorted[i]
+        if si >= 0 && si < records.len {
+            ids.push(records[si].identifier.clone())
+        }
     }
     sidx := sort_idx_str(ids, idx)
     mut sorted_sel := [..]int{}
     for i in 0..sidx.len {
-        sorted_sel.push(sel_sorted[sidx[i]])
+        si := sidx[i]
+        if si >= 0 && si < sel_sorted.len {
+            sorted_sel.push(sel_sorted[si])
+        }
     }
     for i in 0..sorted_sel.len {
-        rid := records[sorted_sel[i]].identifier.clone()
-        check_one_library(kexts, records, selected, providers, rid, records[sorted_sel[i]].info, mut failures, mut seen_req)
+        si := sorted_sel[i]
+        if si < 0 || si >= records.len {
+            continue
+        }
+        rid := records[si].identifier.clone()
+        check_one_library(kexts, records, selected, providers, rid, records[si].info, mut failures, mut seen_req)
     }
     return LibraryCheck{selected: sorted_sel, failures: failures}
 }
 
 fn find_record_idx(records: [..]PseudoKext, selected: []int, id: string) -> int {
     for si in selected {
+        if si < 0 || si >= records.len {
+            continue
+        }
         if records[si].identifier == id {
             return si
         }
@@ -621,6 +673,9 @@ fn check_one_library(kexts: [..]Kext, records: [..]PseudoKext, selected: []int, 
     }
     sorted := sort_idx_str(libs, idxs)
     for si in sorted {
+        if si < 0 || si >= libs.len {
+            continue
+        }
         lib_id := libs[si].clone()
         libs_dict := dict_find(info, info.root, "OSBundleLibraries") or -1
         req_ver := dict_find_str(info, libs_dict, lib_id) or ""
@@ -638,11 +693,14 @@ fn check_one_library(kexts: [..]Kext, records: [..]PseudoKext, selected: []int, 
         ri := find_record(records, lib_id)
         if real {
             ki := find_kext(kexts, lib_id)
+            if ki < 0 || ki >= kexts.len {
+                continue
+            }
             c := library_compatible(kexts[ki].info, req_ver)
             if !c.ok {
                 failures.push("{requirer}: library kext {lib_id} not compatible with requested version {req_ver} ({c.detail})")
             }
-        } else if ri >= 0 {
+        } else if ri >= 0 && ri < records.len {
             c := library_compatible(records[ri].info, req_ver)
             if !c.ok {
                 failures.push("{requirer}: library kext {lib_id} not compatible with requested version {req_ver} ({c.detail})")

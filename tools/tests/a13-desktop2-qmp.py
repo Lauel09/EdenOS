@@ -160,6 +160,15 @@ def click_abs(fx, fy, what):
     log("CLICK %s at (%.3f,%.3f) abs=(%d,%d)" % (what, fx, fy, ax, ay))
 
 
+def move_abs(fx, fy, what):
+    ax = max(0, min(ABS_MAX, int(fx * ABS_MAX)))
+    ay = max(0, min(ABS_MAX, int(fy * ABS_MAX)))
+    qmp({"execute": "input-send-event", "arguments": {"events": [
+        {"type": "abs", "data": {"axis": "x", "value": ax}},
+        {"type": "abs", "data": {"axis": "y", "value": ay}}]}})
+    log("MOVE %s at (%.3f,%.3f) abs=(%d,%d)" % (what, fx, fy, ax, ay))
+
+
 def send_key(qcode, down=True):
     qmp({"execute": "input-send-event", "arguments": {"events": [
         {"type": "key", "data": {"key": {"type": "qcode", "data": qcode},
@@ -194,13 +203,27 @@ def main():
         return 1
     w, h = ppm_size(os.path.join(out_dir, "shot1.ppm"))
 
-    br = parse_rect("DESKTOP-BUTTON-RECT")
-    if not br:
-        log("FAIL no DESKTOP-BUTTON-RECT marker")
-        return 1
-    bx, by, bw, bh = br
-    # AppKit screen coords are bottom-left; QMP/WS input is top-left.
-    click_abs((bx + bw / 2.0) / w, (h - (by + bh / 2.0)) / h, "button")
+    br = parse_rect("DESKTOP-BUTTON-RECT-TOP")
+    if br:
+        bx, by, bw, bh = br
+        fx = (bx + bw / 2.0) / w
+        fy = (by + bh / 2.0) / h
+    else:
+        br = parse_rect("DESKTOP-BUTTON-RECT")
+        if not br:
+            log("FAIL no DESKTOP-BUTTON-RECT marker")
+            return 1
+        bx, by, bw, bh = br
+        # AppKit screen coords are bottom-left; QMP/WS input is top-left.
+        fx = (bx + bw / 2.0) / w
+        fy = (h - (by + bh / 2.0)) / h
+    # The click that activates an inactive app is swallowed by AppKit
+    # (acceptsFirstMouse defaults to NO; WindowServer logs the
+    # deactivate/activate pair for it), so click once to focus, then
+    # once to press.
+    click_abs(fx, fy, "button-focus")
+    time.sleep(0.6)
+    click_abs(fx, fy, "button")
     if not wait_serial(re.compile(rb"DESKTOP-BUTTON-CLICK \d+"), 90,
                        b"DESKTOP-BUTTON-CLICK"):
         return 1
@@ -212,11 +235,23 @@ def main():
     clicked_menu = False
     if mb:
         mx, my, mw, mh = mb
-        click_abs((mx + mw / 2.0) / w, 12.0 / h, "Shell-menu")
+        # Apple-faithful press-drag-release (A20): press title, drag to
+        # Terminal row, release. R1 hang = WS popup titlebar-drag swallow
+        # (fixed; R2 tracking entered/exited). R2 plain-click run crashed
+        # on tracking exit (_closeTrackingWindow) - A20 R3 carries
+        # A20-CLOSE/A20-DEALLOC diagnostics to pinpoint + fix that crash;
+        # Cmd-T fallback below only if the drag selects nothing.
+        move_abs((mx + mw / 2.0) / w, 12.0 / h, "Shell-title")
+        time.sleep(0.3)
+        qmp({"execute": "input-send-event", "arguments": {"events": [
+            {"type": "btn", "data": {"button": "left", "down": True}}]}})
+        log("PRESS Shell-menu")
         time.sleep(0.8)
-        # The popup menu position is WS-owned; the documented click path is
-        # the title click. Wait briefly for the action, then use the menu
-        # item's key equivalent (AppKit performKeyEquivalent) as fallback.
+        move_abs((mx + mw / 2.0) / w, 40.0 / h, "Terminal-item")
+        time.sleep(0.8)
+        qmp({"execute": "input-send-event", "arguments": {"events": [
+            {"type": "btn", "data": {"button": "left", "down": False}}]}})
+        log("RELEASE Terminal-item")
         deadline = time.time() + 6
         while time.time() < deadline:
             if b"DESKTOP-TERMINAL-START" in read_serial():
@@ -224,8 +259,8 @@ def main():
                 break
             time.sleep(0.25)
         if not clicked_menu:
-            log("NOTE Shell title click did not route (WS menu tracking / "
-                "SystemUIServer absent); falling back to Cmd-T key equivalent")
+            log("NOTE Shell menu drag-release did not select; falling "
+                "back to Cmd-T key equivalent")
             send_key("meta_l", True)
             time.sleep(0.15)
             send_key("t", True)
@@ -242,7 +277,14 @@ def main():
     log("MENU-TERMINAL %s" % ("CLICK" if clicked_menu else "FALLBACK-CMD-T"))
     if not wait_serial(b"A13-SHELL-OK", 120, "A13-SHELL-OK"):
         return 1
-    time.sleep(1.5)
+    # Focus the terminal window the way a user does. AppKit's
+    # -activateIgnoringOtherApps: is unimplemented and WS activates an app
+    # only on a mouse-down inside one of its windows. The Terminal window
+    # is created at content origin (100,100); (140,200) is inside it and
+    # left of the desktop window (x 190..610), so the hit-test selects
+    # Terminal even though WS scans overlapping windows bottom-first.
+    click_abs(140.0 / w, (h - 200.0) / h, "terminal-focus")
+    time.sleep(0.8)
     if not screendump("shot3.ppm"):
         return 1
 

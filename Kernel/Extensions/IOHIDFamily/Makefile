@@ -22,7 +22,8 @@ SRCS = \
         \
         IOHIDFamily/IOHIDEvent.cpp \
         IOHIDFamily/IOHIDFamilyPrivate.cpp \
-        IOHIDFamily/IOHIDResource.cpp
+        IOHIDFamily/IOHIDResource.cpp \
+        IOHIDFamily/IOHIDDeviceMeta.cpp
 
 CSTD = none
 CXXSTD = none

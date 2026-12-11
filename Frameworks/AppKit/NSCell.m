@@ -221,7 +221,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _cellType;
 }
 
--(int)state {
+-(NSControlStateValue)state {
    if (_allowsMixedState) {
       if (_state < 0)
          return -1;
@@ -478,7 +478,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
 }
 
--(void)setState:(int)value {
+-(void)setState:(NSControlStateValue)value {
    if (_allowsMixedState) {
       if (value < 0)
          _state = -1;

@@ -15,6 +15,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSMenuItem
 
+static BOOL _usesUserKeyEquivalents=NO;
+
++(BOOL)usesUserKeyEquivalents {
+   return _usesUserKeyEquivalents;
+}
+
++(void)setUsesUserKeyEquivalents:(BOOL)value {
+   _usesUserKeyEquivalents=value;
+}
+
 +(NSMenuItem *)separatorItem {
    return [[[self alloc] initWithTitle:nil action:NULL keyEquivalent:nil] autorelease];
 }
@@ -81,6 +91,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _indentationLevel = 0;
    _enabled=YES;
    _hidden=NO;
+   _highlighted=NO;
+   _isAlternate=NO;
+   _allowsKeyEquivalentWhenHidden=NO;
+   _state=0;
 
    return self;
 }
@@ -151,11 +165,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return _indentationLevel;
 }
 
--(int)tag {
+-(NSInteger)tag {
    return _tag;
 }
 
--(int)state {
+-(NSInteger)state {
     return _state;
 }
 
@@ -163,7 +177,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _keyEquivalent;
 }
 
--(unsigned)keyEquivalentModifierMask {
+-(NSEventModifierFlags)keyEquivalentModifierMask {
    return _keyEquivalentModifierMask;
 }
 
@@ -207,6 +221,47 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return _hidden;
 }
 
+-(BOOL)isHiddenOrHasHiddenAncestor {
+   if(_hidden)
+    return YES;
+   NSMenuItem *parent=[self parentItem];
+   return (parent!=nil)?[parent isHiddenOrHasHiddenAncestor]:NO;
+}
+
+-(BOOL)isHighlighted {
+   return _highlighted;
+}
+
+-(BOOL)isAlternate {
+   return _isAlternate;
+}
+
+-(BOOL)allowsKeyEquivalentWhenHidden {
+   return _allowsKeyEquivalentWhenHidden;
+}
+
+-(NSMenuItem *)parentItem {
+   NSMenu *menu=[self menu];
+   NSMenu *super=[menu supermenu];
+   if(super!=nil){
+    int i,count=[super numberOfItems];
+    for(i=0;i<count;i++){
+     NSMenuItem *item=[super itemAtIndex:i];
+     if([item submenu]==menu)
+      return item;
+    }
+   }
+   return nil;
+}
+
+-(NSView *)view {
+   return _view;
+}
+
+-(NSString *)toolTip {
+   return _toolTip;
+}
+
 -(void)setTitle:(NSString *)title {
     title=[title copy];
     [_title release];
@@ -243,11 +298,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     _indentationLevel = indentationLevel;
 }
 
--(void)setTag:(int)tag {
+-(void)setTag:(NSInteger)tag {
    _tag=tag;
 }
 
--(void)setState:(int)state {
+-(void)setState:(NSInteger)state {
     _state = state;
 }
 
@@ -257,7 +312,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _keyEquivalent=keyEquivalent;
 }
 
--(void)setKeyEquivalentModifierMask:(unsigned)mask {
+-(void)setKeyEquivalentModifierMask:(NSEventModifierFlags)mask {
    _keyEquivalentModifierMask=mask;
 }
 
@@ -377,6 +432,31 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(int)DBusItemID {
     return _DBusItemID;
+}
+
+-(void)setAlternate:(BOOL)flag {
+   _isAlternate=flag;
+}
+
+-(void)setAllowsKeyEquivalentWhenHidden:(BOOL)flag {
+   _allowsKeyEquivalentWhenHidden=flag;
+}
+
+-(void)setView:(NSView *)view {
+   if(_view!=view){
+    [_view release];
+    _view=[view retain];
+   }
+}
+
+-(void)setToolTip:(NSString *)toolTip {
+   toolTip=[toolTip copy];
+   [_toolTip release];
+   _toolTip=toolTip;
+}
+
+-(void)_setHighlighted:(BOOL)flag {
+   _highlighted=flag;
 }
 
 -(void)setDBusItemID:(int)tag {

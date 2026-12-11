@@ -36,6 +36,7 @@
 /* A14 temporary bring-up trace: stderr, unbuffered, independent of NSLog's
  * formatting path so a crash inside NSLog is still visible on the console. */
 #include "a14trace.h"
+#include "wsrawlog.h"
 
 #include <signal.h>
 #include <sys/ucontext.h>
@@ -249,7 +250,10 @@ int main(int argc, const char *argv[]) {
     [ws setLogLevel:logLevel];
 
     pthread_t machSvcThread;
-    pthread_create(&machSvcThread, NULL, machSvcLoop, (__bridge void *)ws);
+    if([ws servicePort] != MACH_PORT_NULL)
+        pthread_create(&machSvcThread, NULL, machSvcLoop, (__bridge void *)ws);
+    else
+        A14TRACE("A14WS M10b no service port: Mach service loop not started");
 
     pthread_t kqThread;
     pthread_create(&kqThread, NULL, kqSvcLoop, (__bridge void *)ws);

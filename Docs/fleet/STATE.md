@@ -1,34 +1,9 @@
 # Fleet state (maintained by COORD)
-last COORD run: 2026-12-11 23:15
-
-Running (7 workers = max-1; COORD has the last slot; all PIDs alive):
-- A11 savant: launchd/Sockets fd-passing (D9-D11). r4 FAIL: SCT-OK, launch_msg ENOENT
-  follows the Sockets key, daemons never start. Reading r4, fixing launchd/liblaunch.
-- A12 deepseek: Foundation + /dev/fb. D12 fdntest SIGSEGV (Foundation arm64), D14 needs
-  ramfb GOP (virtio-gpu-pci has no linear FB). Actively narrowing fdntest (fdn-run-5 ok to `file`).
-- A13 deepseek: ravyndesk diagnostic desktop. r2 draw-only pixel PASS; full gate (click/menu/
-  terminal echo) r3 RUNNING since 23:09 on kcgen 57f28dc3 of kernel 1421369a (virtioinput);
-  BULKTEST writes fleet/test-results/A13.md when done.
-- A14 deepseek: Apple-exact WindowServer/SkyLight/IOHID. r5: NSDate/timezone OK; crash is
-  libobjc.A.dylib `_objc_msgSend`+8 (off 0x79e8), fault addr 0x2, same in probe Q4 and
-  WindowServer (two slides). Not context-specific; runtime/isa pointer bug. COORD symbolized it.
-- A15 deepseek: macOS binary-compat audit tools + host-SDK arm64 binary gate; writing auditor.
-- P1 deepseek: kcgen.py -> protolang byte-identical port; just started 22:57.
-- BULKTEST savant: only booter; session restarted 23:02, ran A14 r5 (cycle345), now running
-  A13 r3 full desktop gate. COORD retriggered idle poll that had swallowed A13/A14 request edits.
-
-Queued: none (fleet full, max 8 = 7 workers + COORD). Next free slot: X4 (remaining documented
-arm64 portability assumptions: AML _CRS for MMIO32/PIO, GICD size, EL2 PPI29).
-
-Ended + reviewed by COORD: X3 (22:53) — VERIFIED goal met, no requeue. Cycle341: smp1 R1-R9,
-smp4 R1-R10, interactive R1-R12 PASS. pmap /defaults guard fixes generic-firmware boot
-(kernel 1421369a sha verified, 11+3-line diff); loader ACPI/FDT + GIC affinity quirk logged;
-EBS fix in loader 251347f2. Docs/X3.md written.
-
-Verified milestones: ladder R1-R12 both configs (c315); E1/D3/E2/E3/X4 gates (c316); kcgen strict
-rc0; protolang host-built chained-fixups binary runs in guest (PROTO2 c340); A13 draw-only desktop
-pixel PASS c340 (diagnostic only, not the commit gate).
-Top blocker (commit gate): libobjc `_objc_msgSend` crash blocks WindowServer/AppKit. Likely same
-runtime blocks A12 fdntest (NSFileManager message path); COORD cross-noted A12+A14 at 23:09.
-Commit gate NOT met; no commit this run.
-Open questions: none.
+last COORD run: Sat Dec 12 2026 04:33 IST
+- Running (6 work + BULKTEST + BULKTEST2 + COORD = 9 procs, queue P5): A13 (R15 AppController/plist markers filed); A20 (R5 FAIL same pool-drain, NSFont retain insufficient, next dangling autorelease); A21 (R2 c403 menu live PASS first time, pid43 SIGSEGV pool-release blocks echo marker); X5 (R6 filed: IOPCIFamily kext objects stale, force rebuild for INTmap=128); P5 queued (pe.py protolang strict port successor to P4); BULKTEST+BULKTEST2 persistent.
+- Ended since last run: P4 done, goal MET verified — BULKTEST c402 PASS host-only (labelled, 0 boots): proto strict 290/290, parity 11/11, mkimage EDEN_ELF default flip branches all rc correct. Report ../fleet/reports/P4-report.md checked against test-results/P4.md round2.
+- No desktop gate PASS, no commit: A20 R5 + A21 R2 both still pid43 pool-drain SIGSEGV after performAction->sendEvent checks (runBeforePoolRelease, no runAfter); pid44 Terminal SIGABRT plist-format-200 after didFinish entry (A13 R15 diagnosing).
+- Verified new: A21 R2 c403 menu-terminal-qmp live PASS (press-drag-release Shell>Terminal, TERM-OPEN pid44 prog=0) but crash before ECHO-HI; A20 R5 c20 identical crash site with AppKit 3aa77685; X5 R5 ladder PASS but INTmap=64 (kext not rebuilt, objects stale).
+- Blockers: pid43 pool-drain SIGSEGV (another dangling autoreleased object in tracking path, A20 owns) + pid44 plist SIGABRT block Terminal shell/echo; X5 INTmap=128 needs kext force-rebuild (R6 filed).
+- Next: watch A20 post-R5 fix + A13 R15, A21 post-R2, X5 R6, P5 pe port; commit only on verified single-boot live desktop gate PASS.
+- Open questions: none.

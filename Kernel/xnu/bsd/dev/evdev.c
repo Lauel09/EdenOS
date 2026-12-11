@@ -58,6 +58,14 @@ static struct evdev_queue evdev_queues[EVDEV_NODES];
 static lck_grp_t *evdev_lck_grp;
 static lck_attr_t *evdev_lck_attr;
 
+/* Absolute axis ranges are device-reported (virtio input config space,
+ * VIRTIO_INPUT_CFG_ABS_INFO); producers publish them here so
+ * EVIOCGBIT(EV_ABS)/EVIOCGABS describe the real range to libinput. */
+#define EVDEV_ABS_AXES 2
+static int32_t evdev_abs_min[EVDEV_NODES][EVDEV_ABS_AXES];
+static int32_t evdev_abs_max[EVDEV_NODES][EVDEV_ABS_AXES];
+static int evdev_abs_valid[EVDEV_NODES][EVDEV_ABS_AXES];
+
 static int evdev_open(dev_t dev, int flags, int devtype, struct proc *p);
 static int evdev_close(dev_t dev, int flags, int devtype, struct proc *p);
 void ps2_init(void);
@@ -92,6 +100,18 @@ evdev_setbit(uint8_t *bits, size_t nbytes, unsigned int bit)
 {
 	if (bit / 8 < nbytes)
 		bits[bit / 8] |= (uint8_t)(1U << (bit % 8));
+}
+
+void
+evdev_set_absinfo(int node, uint16_t code, int32_t min, int32_t max)
+{
+	if (node < 0 || node >= EVDEV_NODES || code >= EVDEV_ABS_AXES)
+		return;
+	if (max <= min)
+		return;
+	evdev_abs_min[node][code] = min;
+	evdev_abs_max[node][code] = max;
+	evdev_abs_valid[node][code] = 1;
 }
 
 /*
@@ -199,7 +219,7 @@ evdev_inject(int node, uint16_t type, uint16_t code, int32_t value)
 	if (q->count == EVDEV_QUEUE_SZ) {
 		q->head = q->tail = q->count = 0;
 		ev = &q->events[q->tail];
-		microtime(&ev->time);
+		microuptime(&ev->time);
 		ev->type = EVDEV_EV_SYN;
 		ev->code = EVDEV_SYN_DROPPED;
 		ev->value = 0;
@@ -207,7 +227,7 @@ evdev_inject(int node, uint16_t type, uint16_t code, int32_t value)
 		q->count++;
 	} else {
 		ev = &q->events[q->tail];
-		microtime(&ev->time);
+		microuptime(&ev->time);
 		ev->type = type;
 		ev->code = code;
 		ev->value = value;
@@ -343,6 +363,11 @@ evdev_ioctl(dev_t dev, u_long cmd, caddr_t data,
 	if (IOCGROUP(cmd) != 'E')
 		return ENOTTY;
 
+	/* Capability queries must see the producers' advertised axes: the
+	 * virtio probe is lazy (first use) and runs here, before libinput
+	 * caches EVIOCGBIT/EVIOCGABS for the device. */
+	virtio_input_poll();
+
 	/* Bound every write to the ioctl's declared parameter size. */
 #define EVDEV_COPY_OUT(src, sz) do { \
 	n = (len < (sz)) ? len : (sz); \
@@ -464,6 +489,14 @@ evdev_ioctl(dev_t dev, u_long cmd, caddr_t data,
 		EVDEV_COPY_OUT(bits, sizeof(bits));
 		return 0;
 
+	case 0x20 + EVDEV_EV_ABS: /* EVIOCGBIT(EV_ABS, len) */
+		memset(bits, 0, sizeof(bits));
+		for (unsigned a = 0; a < EVDEV_ABS_AXES; a++)
+			if (evdev_abs_valid[minor_no][a])
+				evdev_setbit(bits, sizeof(bits), a);
+		EVDEV_COPY_OUT(bits, sizeof(bits));
+		return 0;
+
 	case 0x18: /* EVIOCGKEY(len) */
 	case 0x19: /* EVIOCGLED(len) */
 	case 0x1a: /* EVIOCGSND(len) */
@@ -480,9 +513,15 @@ evdev_ioctl(dev_t dev, u_long cmd, caddr_t data,
 			return 0;
 		}
 		if (nr >= 0x40 && nr < 0x80) { /* EVIOCGABS(abs) */
+			int axis = nr - 0x40;
 			memset(&abs, 0, sizeof(abs));
 			abs.minimum = 0;
-			abs.maximum = (nr == 0x40) ? 1279 : 799;
+			abs.maximum = (axis == EVDEV_ABS_X) ? 1279 : 799;
+			if (axis < EVDEV_ABS_AXES &&
+			    evdev_abs_valid[minor_no][axis]) {
+				abs.minimum = evdev_abs_min[minor_no][axis];
+				abs.maximum = evdev_abs_max[minor_no][axis];
+			}
 			EVDEV_COPY_OUT(&abs, sizeof(abs));
 			return 0;
 		}

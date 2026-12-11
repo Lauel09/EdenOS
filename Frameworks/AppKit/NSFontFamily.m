@@ -48,8 +48,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 +(void)buildFontFamilies {
-   NSDisplay    *display=[NSDisplay currentDisplay];
-   NSSet        *allNames=[display allFontFamilyNames];
+   NSSet        *allNames=[NSDisplay fontFamilyNames];
    NSEnumerator *next=[allNames objectEnumerator];
    NSString     *name;
    NSArray      *families;
@@ -62,7 +61,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    count=[families count];
    for(i=0;i<count;i++){
     NSFontFamily *family=[families objectAtIndex:i];
-    NSArray      *typefaces=[display fontTypefacesForFamilyName:[family name]];
+    NSArray      *typefaces=[NSDisplay fontTypefacesForFamilyName:[family name]];
 
     [family addTypefaces:typefaces];
    }

@@ -10,7 +10,8 @@ for f in fleet.sh lane.sh clean.sh preamble.txt coord.txt lane-footer.txt persis
     ln -sfn "$SRC/$f" "$f"
 done
 for f in "$SRC"/bin/*; do ln -sfn "$f" "bin/$(basename "$f")"; done
-for f in cli.json opencode.json; do [ -f "oc-xdg/opencode/$f" ] || cp "$SRC/oc-xdg/opencode/$f" "oc-xdg/opencode/$f"; done
+[ -f oc-xdg/opencode/cli.json ] || cp "$SRC/oc-xdg/opencode/cli.json" oc-xdg/opencode/cli.json
+cp "$SRC/oc-xdg/opencode/opencode.json" oc-xdg/opencode/opencode.json
 [ -f max ] || echo 6 > max
 command -v opencode >/dev/null || echo "install opencode first (https://opencode.ai)"
 command -v qemu-system-aarch64 >/dev/null || echo "install qemu (brew install qemu)"

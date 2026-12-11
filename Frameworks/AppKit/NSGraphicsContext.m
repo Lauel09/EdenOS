@@ -5,6 +5,8 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+#include <stdlib.h>
+#include <string.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSWindow-Private.h>
 #import <AppKit/NSCachedImageRep.h>
@@ -19,18 +21,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 + (void)initialize
 {
-	NSAutoreleasePool* pool = [[NSAutoreleasePool alloc] init];
-	NSUserDefaults* defaults = [NSUserDefaults standardUserDefaults];
-	
-	BOOL enabled = [defaults boolForKey: @"NSQuartzDebugEnabled"];
-	
-	if (enabled) {
+	if (self != [NSGraphicsContext class])
+		return;
+
+	/* Do not touch NSUserDefaults here: a debug flag must not make every
+	 * AppKit class unusable when the preference store is unavailable. */
+	const char *value = getenv("NSQuartzDebugEnabled");
+	BOOL enabled = (value != NULL && *value != '\0' && strcmp(value, "0") != 0);
+
+	if (enabled)
 		NSLog(@"enabling Quartz Debugging emulation");
-	}
-	
+
 	[NSGraphicsContext setQuartzDebuggingEnabled: enabled];
-	
-	[pool drain];
 }
 
 -(NSString *)description {

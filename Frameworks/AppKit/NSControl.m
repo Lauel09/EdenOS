@@ -529,6 +529,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
    if(![self isEnabled])
     return;
 
+   [_cell setControlView:self];
    [self lockFocus];
 
    do {

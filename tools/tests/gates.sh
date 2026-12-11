@@ -180,6 +180,7 @@ gate_define() {
 pow=1448\.154688
 ^FDN-OK
 ^FDNTEST-EXIT=0
+^A17-GUEST-EPOCH-[0-9]+
 ^D10-REPORT-1
 ^[0-9]+[[:space:]]+-[[:space:]]+com\.apple\.syslogd
 ^[0-9]+[[:space:]]+-[[:space:]]+com\.apple\.notifyd

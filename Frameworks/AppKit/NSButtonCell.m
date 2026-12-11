@@ -856,13 +856,22 @@ static void drawRoundedBezel(CGContextRef context,CGRect frame){
      break;
 
     default:
-     if(![self isBordered]){
-      [[_controlView graphicsStyle] drawUnborderedButtonInRect:frame defaulted:defaulted];
-     }
-     else {
-      if(([self highlightsBy]&NSPushInCellMask) && [self isHighlighted])
+     {
+      BOOL mouseInside=NO;
+      if([_controlView respondsToSelector:@selector(_isMouseInside)])
+       mouseInside=(BOOL)[(id)_controlView _isMouseInside];
+
+      if(![self isBordered]){
+       [[_controlView graphicsStyle] drawUnborderedButtonInRect:frame defaulted:defaulted];
+      }
+      else if(_showsBorderOnlyWhileMouseInside && !mouseInside && ![self isHighlighted]){
+       /* Apple: -showsBorderOnlyWhileMouseInside draws the bezel only while
+        * the pointer is over the button. */
+      }
+      else if(([self highlightsBy]&NSPushInCellMask) && [self isHighlighted])
        [[_controlView graphicsStyle] drawPushButtonPressedInRect:frame];
-      else if([self isVisuallyHighlighted])
+      else if([self isVisuallyHighlighted] ||
+              (_showsBorderOnlyWhileMouseInside && mouseInside))
        [[_controlView graphicsStyle] drawPushButtonHighlightedInRect:frame];
       else
        [[_controlView graphicsStyle] drawPushButtonNormalInRect:frame defaulted:defaulted];

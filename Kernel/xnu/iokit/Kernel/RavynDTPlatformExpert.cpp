@@ -13,6 +13,7 @@
 #include <IOKit/IOLib.h>
 #include <machine/machine_routines.h>
 #include <libkern/c++/OSArray.h>
+#include <string.h>
 
 /* Lane A2g: pe_psci.h/pe_gicv3.h are pexpert-private headers (not
  * exported to the iokit build); declare the three entry points
@@ -161,6 +162,75 @@ RavynDTPlatformExpert::getModelName(char *name, int maxLength)
 		return name[0] != '\0';
 	}
 	return super::getModelName(name, maxLength);
+}
+
+/* Lane A17 (Docs/arm64/A17.md): the loader reads UTC from the firmware's
+ * runtime time service (UEFI GetTime, UEFI 2.x §8.3) and publishes it as
+ * the DT root "ravyn-boot-time" property (u64 seconds); no RTC device
+ * address is assumed. A boot_args-side handoff cannot carry it: arm_init()
+ * copies only sizeof(boot_args) into const_boot_args
+ * (osfmk/arm/arm_init.c:278-279), so bytes after the original are gone by
+ * the time IOKit runs. getGMTTimeOfDay returns that epoch advanced by the
+ * generic timer (CNTPCT at the DT timebase-frequency), which is what
+ * clock_initialize_calendar (osfmk/kern/clock.c:1044) anchors the kernel
+ * calendar to via PEGetUTCTimeOfDay -> IOPlatformExpert::getUTCTimeOfDay
+ * (IOPlatformExpert.cpp:470). The x86_64 ACPIRTC path
+ * (ACPIPlatformExpert.cpp:1822) is untouched. */
+static int64_t gRavynTimeAdjust;
+
+static uint64_t
+ravyn_loader_boot_time(IOService *provider)
+{
+	OSData *prop;
+	uint64_t boot = 0;
+
+	if (provider == NULL) {
+		return 0;
+	}
+	prop = OSDynamicCast(OSData, provider->getProperty("ravyn-boot-time"));
+	if (prop == NULL || prop->getLength() < sizeof(boot)) {
+		return 0;	/* older loader: keep the inherited epoch-0 clock */
+	}
+	memcpy(&boot, prop->getBytesNoCopy(), sizeof(boot));
+	return boot;
+}
+
+static uint64_t
+ravyn_uptime_seconds(void)
+{
+	uint64_t hz = gPEClockFrequencyInfo.timebase_frequency_hz;
+
+	if (hz == 0) {
+		return 0;
+	}
+	return mach_absolute_time() / hz;
+}
+
+long
+RavynDTPlatformExpert::getGMTTimeOfDay(void)
+{
+	uint64_t boot = ravyn_loader_boot_time(getProvider());
+
+	if (boot == 0) {
+		return super::getGMTTimeOfDay();
+	}
+	return (long)((int64_t)boot + (int64_t)ravyn_uptime_seconds() +
+	    gRavynTimeAdjust);
+}
+
+void
+RavynDTPlatformExpert::setGMTTimeOfDay(long secs)
+{
+	uint64_t boot = ravyn_loader_boot_time(getProvider());
+
+	if (boot == 0) {
+		super::setGMTTimeOfDay(secs);
+		return;
+	}
+	/* No writable RTC is assumed: keep the delta so settimeofday's
+	 * PESetUTCTimeOfDay (clock.c:818) stays coherent with later reads. */
+	gRavynTimeAdjust = (int64_t)secs -
+	    (int64_t)(boot + ravyn_uptime_seconds());
 }
 
 /* processor_start has no header declaration in kern/ (IOCPU.cpp

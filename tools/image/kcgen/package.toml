@@ -3,7 +3,6 @@ name = "kcgen"
 version = "0.1.0"
 
 [checks]
-# Runtime bounds checks stay on for untrusted Mach-O/plist input; every
-# failure is turned into a KcgenError-style message, never a trap on
-# well-formed input. See Docs/arm64/P1.md for the remaining check list.
-unproved = "runtime"
+# runtime is the narrowest setting: dynamic Mach-O/plist offsets cannot be
+# proved today (see Docs/fleet/protolang-feedback.md, strict-mode gaps).
+unproved = "error"

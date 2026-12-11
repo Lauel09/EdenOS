@@ -268,6 +268,28 @@ STAGE=$(mktempdir ravynos-stage)
 register_tmpdir "$STAGE"
 mkdir -p "$STAGE/root"
 
+ensure_proto_bootstub() {
+    _bsbin="${OUT:-$BASE}.bootstub-proto"
+    _proto=$(command -v proto 2>/dev/null || true)
+    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
+    [ -x "$_proto" ] ||
+        die "EDEN_BOOTSTUB=proto needs the proto compiler (~/.local/bin/proto)"
+    _stale=0
+    [ -x "$_bsbin" ] || _stale=1
+    if [ "$_stale" = 0 ]; then
+        for _src in "$SCRIPT_DIR/image/bootstub/src/"*.pk \
+                    "$SCRIPT_DIR/image/bootstub/package.toml"; do
+            [ "$_src" -nt "$_bsbin" ] && _stale=1
+        done
+    fi
+    [ "$_stale" = 0 ] && return 0
+    log "  building protolang bootstub ($_proto)"
+    "$_proto" build "$SCRIPT_DIR/image/bootstub" -o "$_bsbin" ||
+        die "protolang bootstub build failed (tools/image/bootstub)"
+    rm -rf "$SCRIPT_DIR/image/bootstub/out"
+}
+
+
 stage_stub() {
     if [ "$MODE" = stub-milestones ]; then
         STUB_MARKER=RAVYNOS-USERSPACE-OK
@@ -278,7 +300,14 @@ stage_stub() {
     fi
     mkdir -p "$STAGE/root/BOOT"
     [ -n "$BOOT_IMAGE" ] || BOOT_IMAGE=BOOT/BOOTSTUB.BIN
-    if have nasm; then
+    if [ "${EDEN_BOOTSTUB:-auto}" = proto ] || \
+       { [ "${EDEN_BOOTSTUB:-auto}" = auto ] && ! have nasm; }; then
+        ensure_proto_bootstub
+        # shellcheck disable=SC2086 -- the marker list is intentionally split
+        "${OUT:-$BASE}.bootstub-proto" -o "$STAGE/root/$BOOT_IMAGE" $marker_args \
+            || die "boot stub generation failed (protolang)"
+        log "staged boot stub with the protolang generator"
+    elif have nasm; then
         # Keep the readable .asm sources authoritative when an assembler
         # exists; the python generator is the fallback for bare hosts.
         case $MODE in
@@ -415,6 +444,58 @@ stage_minimal_root() {
     rm -f "$STAGE/root/System/Library/LaunchDaemons"/org.ravyn.d16ws*.plist
 }
 
+ensure_proto_elf() {
+    _elfbin="${OUT:-$BASE}.elf-proto"
+    _proto=$(command -v proto 2>/dev/null || true)
+    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
+    [ -x "$_proto" ] ||
+        die "EDEN_ELF=proto needs the proto compiler (~/.local/bin/proto)"
+    _stale=0
+    [ -x "$_elfbin" ] || _stale=1
+    if [ "$_stale" = 0 ]; then
+        for _src in "$SCRIPT_DIR/image/elf/src/"*.pk \
+                    "$SCRIPT_DIR/image/elf/package.toml"; do
+            [ "$_src" -nt "$_elfbin" ] && _stale=1
+        done
+    fi
+    [ "$_stale" = 0 ] && return 0
+    log "  building protolang elf validator ($_proto)"
+    "$_proto" build "$SCRIPT_DIR/image/elf" -o "$_elfbin" ||
+        die "protolang elf validator build failed (tools/image/elf)"
+    rm -rf "$SCRIPT_DIR/image/elf/out"
+}
+
+ensure_proto_pe() {
+    _pebin="${OUT:-$BASE}.pe-proto"
+    _proto=$(command -v proto 2>/dev/null || true)
+    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
+    [ -x "$_proto" ] ||
+        die "EDEN_PE=proto needs the proto compiler (~/.local/bin/proto)"
+    _stale=0
+    [ -x "$_pebin" ] || _stale=1
+    if [ "$_stale" = 0 ]; then
+        for _src in "$SCRIPT_DIR/image/pe/src/"*.pk \
+                    "$SCRIPT_DIR/image/pe/package.toml"; do
+            [ "$_src" -nt "$_pebin" ] && _stale=1
+        done
+    fi
+    [ "$_stale" = 0 ] && return 0
+    log "  building protolang pe validator ($_proto)"
+    "$_proto" build "$SCRIPT_DIR/image/pe" -o "$_pebin" ||
+        die "protolang pe validator build failed (tools/image/pe)"
+    rm -rf "$SCRIPT_DIR/image/pe/out"
+}
+
+run_pe() {
+    if [ "${EDEN_PE:-python}" = proto ]; then
+        ensure_proto_pe
+        "${OUT:-$BASE}.pe-proto" "$@"
+    else
+        "$PYTHON" "$SCRIPT_DIR/image/pe.py" "$@"
+    fi
+}
+
+
 stage_root() {
     [ -d "$ROOT_DIR" ] || die "staging root is not a directory: $ROOT_DIR"
     [ -n "$(ls -A "$ROOT_DIR" 2>/dev/null)" ] || die "staging root is empty: $ROOT_DIR"
@@ -427,7 +508,8 @@ stage_root() {
         # The loader searches EFI/KERNEL.ELF first and BOOT/KERNEL second
         # (see tools/bootloader/uefi_stub.c); stage both names so either
         # convention works and the shell's `kernel` builtin finds it.
-        [ -n "${PYTHON:-}" ] || die "validating --kernel needs python3"
+        [ "${EDEN_ELF:-proto}" = proto ] || [ -n "${PYTHON:-}" ] ||
+            die "validating --kernel needs python3"
         if [ "$REAL" = 1 ]; then
             kmagic=$(od -An -tx1 -N4 "$KERNEL" | tr -d ' \n') ||
                 die "cannot read --kernel $KERNEL"
@@ -437,6 +519,12 @@ stage_root() {
             # tools/image/elf.py validates EM_X86_64 only; arm64 kernels are
             # Mach-O and reach images through --format real.
             die "--kernel ELF validation is x86_64-only; for --arch arm64 use --format real with a Mach-O kernel" 2
+        elif [ "${EDEN_ELF:-proto}" = proto ]; then
+            ensure_proto_elf
+            "${OUT:-$BASE}.elf-proto" "$KERNEL" --require-load \
+                --min-vaddr 0x100000 --max-end 0x100000000 -q ||
+                die "--kernel $KERNEL is not a loadable x86-64 kernel ELF"
+            log "validated --kernel with the protolang elf validator"
         else
             "$PYTHON" "$SCRIPT_DIR/image/elf.py" "$KERNEL" --require-load \
                 --min-vaddr 0x100000 --max-end 0x100000000 -q ||
@@ -449,8 +537,8 @@ stage_root() {
     fi
     if [ -n "$SHELL" ]; then
         [ -f "$SHELL" ] || die "shell not found: $SHELL"
-        [ -n "${PYTHON:-}" ] || die "validating --shell needs python3"
-        "$PYTHON" "$SCRIPT_DIR/image/pe.py" "$SHELL" --require-subsystem 10 -q ||
+        [ "${EDEN_PE:-python}" = proto ] || [ -n "${PYTHON:-}" ] || die "validating --shell needs python3"
+        run_pe "$SHELL" --require-subsystem 10 -q ||
             die "--shell $SHELL is not a PE32+ EFI application"
         mkdir -p "$STAGE/root/EFI"
         cp "$SHELL" "$STAGE/root/EFI/SHELL.EFI"
@@ -472,8 +560,8 @@ stage_root() {
         # wrap the application in the FAT volume every UEFI ISO ships.
         [ -f "$STAGE/root/$EFI_PAYLOAD" ] ||
             die "--efi-payload $EFI_PAYLOAD is not present in the staged root"
-        [ -n "${PYTHON:-}" ] || die "--efi-payload needs python3"
-        if ! "$PYTHON" "$SCRIPT_DIR/image/pe.py" "$STAGE/root/$EFI_PAYLOAD" \
+        [ "${EDEN_PE:-python}" = proto ] || [ -n "${PYTHON:-}" ] || die "--efi-payload needs python3"
+        if ! run_pe "$STAGE/root/$EFI_PAYLOAD" \
                 --require-subsystem 10 -q; then
             die "--efi-payload $EFI_PAYLOAD is not a PE32+ EFI application (see above)"
         fi
@@ -536,10 +624,10 @@ stage_root() {
     # old instruction) is caught here with an actionable message instead of
     # being discovered as a timeout.
     if [ -n "$EFI_IMAGE" ] && [ -z "$EFI_PAYLOAD" ] && [ "$_want_efi_entry" = 1 ]; then
-        [ -n "${PYTHON:-}" ] || die "validating --efi-image needs python3"
+        [ "${EDEN_PE:-python}" = proto ] || [ -n "${PYTHON:-}" ] || die "validating --efi-image needs python3"
         if ! "$PYTHON" "$SCRIPT_DIR/image/verify.py" efiboot \
                 "$STAGE/root/$EFI_IMAGE" -q 2>/dev/null; then
-            if "$PYTHON" "$SCRIPT_DIR/image/pe.py" "$STAGE/root/$EFI_IMAGE" \
+            if run_pe "$STAGE/root/$EFI_IMAGE" \
                     --require-subsystem 10 -q 2>/dev/null; then
                 die "--efi-image $EFI_IMAGE is a bare PE file.  Firmware mounts \
 the El Torito UEFI entry as a partition and needs a file system on it: pass \
@@ -719,6 +807,29 @@ ensure_arm64_loader() {
     [ -f "$_loader" ] || die "arm64 loader build produced no $_loader"
 }
 
+
+ensure_proto_kcgen() {
+    _kcbin="${OUT:-$BASE}.kcgen-proto"
+    _proto=$(command -v proto 2>/dev/null || true)
+    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
+    [ -x "$_proto" ] ||
+        die "EDEN_KCGEN=proto needs the proto compiler (~/.local/bin/proto)"
+    _stale=0
+    [ -x "$_kcbin" ] || _stale=1
+    if [ "$_stale" = 0 ]; then
+        for _src in "$SCRIPT_DIR/image/kcgen/src/"*.pk \
+                    "$SCRIPT_DIR/image/kcgen/package.toml"; do
+            [ "$_src" -nt "$_kcbin" ] && _stale=1
+        done
+    fi
+    [ "$_stale" = 0 ] && return 0
+    log "  real ESP: building protolang kcgen ($_proto)"
+    "$_proto" build "$SCRIPT_DIR/image/kcgen" -o "$_kcbin" ||
+        die "protolang kcgen build failed (tools/image/kcgen)"
+    rm -rf "$SCRIPT_DIR/image/kcgen/out"
+}
+
+
 # Build the EFI system partition for a real boot.  OVMF loads
 # EFI/BOOT/BOOTX64.EFI from it, and that loader reads the kernel and kexts from
 # the same volume (tools/bootloader/uefi_stub.c).  The layout mirrors the
@@ -732,6 +843,26 @@ stage_real_esp() {
     if [ -n "$ESP_ROOT" ]; then
         cp -R "$ESP_ROOT/." "$esp/" || die "cannot copy --esp-root $ESP_ROOT"
     else
+        if [ "$ARCH" = arm64 ] && [ "${EDEN_KCGEN:-proto}" = proto ]; then
+            _kern_in=
+            for candidate in System/Library/Kernels/kernel EFI/KERNEL.ELF BOOT/KERNEL; do
+                [ -f "$STAGE/root/$candidate" ] && { _kern_in="$STAGE/root/$candidate"; break; }
+            done
+            [ -n "$_kern_in" ] || _kern_in="$SCRIPT_DIR/$SYSROOT_FALLBACK/System/Library/Kernels/kernel"
+            [ -f "$_kern_in" ] || die "EDEN_KCGEN=proto: no kernel to build a kernelcache from"
+            _kext_in="$STAGE/root/System/Library/Extensions"
+            if [ ! -d "$_kext_in/." ] || [ -z "$(ls -A "$_kext_in" 2>/dev/null)" ]; then
+                _kext_in="$SCRIPT_DIR/$SYSROOT_FALLBACK/System/Library/Extensions"
+            fi
+            [ -d "$_kext_in" ] || die "EDEN_KCGEN=proto: no kext directory"
+            ensure_proto_kcgen
+            mkdir -p "$STAGE/root/System/Library/Kernels"
+            "${OUT:-$BASE}.kcgen-proto" --format coalesced \
+                --kernel "$_kern_in" --kext-dir "$_kext_in" \
+                --out "$STAGE/root/System/Library/Kernels/kernelcache" ||
+                die "protolang kcgen failed"
+            log "  real ESP: kernelcache regenerated by protolang kcgen"
+        fi
         # The loader: prefer one staged in the root, else this build's own.
         # arm64 firmware loads \EFI\BOOT\BOOTAA64.EFI; x86_64 loads BOOTX64.EFI.
         if [ -f "$STAGE/root/EFI/BOOT/$EFI_LOADER_NAME" ]; then
@@ -835,7 +966,7 @@ stage_real_esp() {
     fi
 
     [ -n "${PYTHON:-}" ] || die "the real image writer needs python3"
-    _pe_info=$("$PYTHON" "$SCRIPT_DIR/image/pe.py" "$esp/EFI/BOOT/$EFI_LOADER_NAME" \
+    _pe_info=$(run_pe "$esp/EFI/BOOT/$EFI_LOADER_NAME" \
         --require-subsystem 10) || die "ESP loader is not a PE32+ EFI application"
     # Firmware only loads its own architecture; a wrong-machine loader would
     # surface as a silent boot timeout, so refuse it here.
