@@ -230,6 +230,7 @@ static NSUInteger cleanup_count;
       _blinkOn = YES;
       _cursorShape = TerminalCursorBlock;
       _font = RETAIN ([TerminalPreferences terminalFont]);
+      NSLog(@"A13KEYDIAG termViewInit font=%@ boldNext", _font);
       _boldFont = RETAIN ([[NSFontManager sharedFontManager]
           convertFont:_font
           toHaveTrait:NSBoldFontMask]);
@@ -256,7 +257,10 @@ static NSUInteger cleanup_count;
           2, (int)(MAX (0, frame.size.width - scrollerWidth) / _cellWidth));
       _terminal = [[TerminalParser_VT100 alloc] initWithTerminalScreen:self
                                    width:_columns height:_rows];
+      NSLog(@"A13KEYDIAG termViewInit parserDone rows=%d cols=%d cell=%.1fx%.1f",
+            _rows, _columns, _cellWidth, _cellHeight);
       [self preferencesChanged:nil];
+      NSLog(@"A13KEYDIAG termViewInit prefsApplied");
       [[NSNotificationCenter defaultCenter]
           addObserver:self
              selector:@selector (preferencesChanged:)
@@ -866,7 +870,9 @@ static NSUInteger cleanup_count;
 {
   /* Use the final visible bounds before creating the PTY, and refresh an
    existing session when a previously hidden tab is selected again. */
+  NSLog(@"A13KEYDIAG startDir entry");
   [self resizeTerminal];
+  NSLog(@"A13KEYDIAG startDir afterResize rows=%d cols=%d", _rows, _columns);
   if ([self isRunning])
     return YES;
   int failure = 0;
@@ -934,7 +940,9 @@ static NSUInteger cleanup_count;
       long maxFD = sysconf (_SC_OPEN_MAX);
       if (maxFD < 0)
         maxFD = 1024;
+      NSLog(@"A13KEYDIAG startDir beforeFork master=%d shell=%@", _master, shell);
       pid_t child = fork ();
+      NSLog(@"A13KEYDIAG startDir afterFork child=%d", (int)child);
       if (child == 0)
         {
           int fd;
@@ -1654,6 +1662,9 @@ static NSUInteger cleanup_count;
 
 - (void)keyDown:(NSEvent *)event
 {
+  NSLog(@"A13KEYDIAG termViewKeyDown chars=%lu mods=0x%lx term=%@",
+        (unsigned long)[[event characters] length],
+        (unsigned long)[event modifierFlags], _terminal);
   NSString *characters = [event characters];
   if (![characters length])
     return;

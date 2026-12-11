@@ -18,7 +18,8 @@ SYSROOT = $(BUILD)/sysroot-$(TARGET_ARCH)
 TC      = $(BUILD)/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
 CC      = $(TC)/usr/bin/clang
 LD      = $(TC)/usr/bin/ld64
-APP     = build-$(TARGET_ARCH)/RavynDesktop.app/Contents/MacOS/RavynDesktopApp
+APPOUT  ?= $(REPO)/out/A13/apps
+APP     = $(APPOUT)/RavynDesktop-$(TARGET_ARCH).app/Contents/MacOS/RavynDesktopApp
 
 CFLAGS  = --target=$(TRIPLE) -fobjc-arc -fobjc-exceptions -g \
           -mmacos-version-min=10.15 --sysroot=$(SDK) \
@@ -43,12 +44,12 @@ install: $(APP)
 	@echo "staged $(SYSROOT)/Applications/RavynDesktop.app"
 
 host:
-	@mkdir -p host-build
-	xcrun clang -fobjc-arc -fobjc-exceptions -g -o host-build/RavynDesktopApp \
+	@mkdir -p $(APPOUT)/host
+	xcrun clang -fobjc-arc -fobjc-exceptions -g -o $(APPOUT)/host/RavynDesktopApp \
 	    RavynDesktopApp.m -framework AppKit -framework Foundation -lm
-	@echo "host RavynDesktopApp built: host-build/RavynDesktopApp"
+	@echo "host RavynDesktopApp built: $(APPOUT)/host/RavynDesktopApp"
 
 clean:
-	rm -rf build-$(TARGET_ARCH) host-build
+	rm -rf $(APPOUT)/RavynDesktop-$(TARGET_ARCH).app $(APPOUT)/host/RavynDesktopApp
 
 .PHONY: all install host clean

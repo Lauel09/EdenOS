@@ -62,6 +62,8 @@ enum {
     NSPlatformSpecificDisplayMask = 1 << NSPlatformSpecificDisplayEvent,
 };
 
+typedef NSUInteger NSEventModifierFlags;
+
 enum {
     NSAlphaShiftKeyMask = 1 << 16,
     NSShiftKeyMask = 1 << 17,

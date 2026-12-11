@@ -14,8 +14,45 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontManager.h>
+#import <AppKit/NSTrackingArea.h>
 
 @implementation NSButton
+
+-(void)updateTrackingAreas {
+   if(_rolloverTrackingArea!=nil){
+    [self removeTrackingArea:_rolloverTrackingArea];
+    [_rolloverTrackingArea release];
+    _rolloverTrackingArea=nil;
+   }
+   NSTrackingAreaOptions options=NSTrackingMouseEnteredAndExited|
+       NSTrackingActiveInKeyWindow|NSTrackingInVisibleRect;
+   _rolloverTrackingArea=[[NSTrackingArea alloc] initWithRect:[self bounds]
+       options:options owner:self userInfo:nil];
+   [self addTrackingArea:_rolloverTrackingArea];
+   [super updateTrackingAreas];
+}
+
+-(void)mouseEntered:(NSEvent *)event {
+   _mouseInside=YES;
+   [self setNeedsDisplay:YES];
+}
+
+-(void)mouseExited:(NSEvent *)event {
+   _mouseInside=NO;
+   [self setNeedsDisplay:YES];
+}
+
+-(BOOL)_isMouseInside {
+   return _mouseInside;
+}
+
+-(void)dealloc {
+   if(_rolloverTrackingArea!=nil){
+    [self removeTrackingArea:_rolloverTrackingArea];
+    [_rolloverTrackingArea release];
+   }
+   [super dealloc];
+}
 
 +(Class)cellClass {
    return [NSButtonCell class];

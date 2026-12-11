@@ -223,8 +223,10 @@ call stalls the whole lane.
 - Boot gates must do the same: return as soon as the guest reaches the pass
   marker or a known failure signature, not after a fixed boot time.
 - Never search from `/` or `$HOME` (`find /`, `grep -r ~`); search inside the
-  repo, the sysroot or a named directory. Use `rg`/`grep -r` with a path, and
-  cap output (`| head`).
+  repo, the sysroot or a named directory, and cap output (`| head`).
+- Search the repo with `rg` or `git grep`, never `grep -r`: `out/` holds ~90 GB
+  of gitignored build output that `grep -r` reads and `rg`/`git grep` skip. Use
+  `grep -r` only on a small named directory outside the repo.
 - Do not rebuild an image or component whose inputs did not change; reuse the
   last artifact.
 - Waiting for a boot slot or the build lock: one bounded loop, not repeated

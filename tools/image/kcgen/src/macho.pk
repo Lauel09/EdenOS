@@ -100,9 +100,13 @@ struct Relocs {
     loc: [..]Reloc
 }
 
-fn is_zerofill(sec: Section) -> bool {
-    typ := sec.flags & u32(0xFF)
+fn is_zerofill_flags(flags: u32) -> bool {
+    typ := flags & u32(0xFF)
     return typ == S_ZEROFILL || typ == S_GB_ZEROFILL
+}
+
+fn is_zerofill(sec: Section) -> bool {
+    return is_zerofill_flags(sec.flags)
 }
 
 fn symbol_defined(s: Symbol) -> bool {
@@ -118,7 +122,7 @@ fn symbol_is_abs(s: Symbol) -> bool {
 }
 
 fn parse_section(b: []u8, off: int) -> Result[Section, Fail] {
-    if off < 0 || off + 80 > b.len {
+    if off < 0 || off > b.len || 80 > b.len - off {
         return Err(fail("truncated section_64"))
     }
     sectname := fixed_str(b, off, 16)?
@@ -134,7 +138,7 @@ fn parse_section(b: []u8, off: int) -> Result[Section, Fail] {
 }
 
 fn parse_segment(b: []u8, off: int) -> Result[Segment, Fail] {
-    if off < 0 || off + 72 > b.len {
+    if off < 0 || off > b.len || 72 > b.len - off {
         return Err(fail("truncated segment_command_64"))
     }
     segname := fixed_str(b, off + 8, 16)?
@@ -146,12 +150,17 @@ fn parse_segment(b: []u8, off: int) -> Result[Segment, Fail] {
     initprot := u32_at(b, off + 60)
     nsects := u32_at(b, off + 64)
     flags := u32_at(b, off + 68)
-    if u64(nsects) * u64(80) + u64(72) > u64(b.len) {
+    if nsects > u32(2147483647) {
+        return Err(fail("segment sections exceed file"))
+    }
+    if u64(nsects).sat_mul(u64(80)).sat_add(u64(72)) > u64(b.len & 2147483647) {
         return Err(fail("segment sections exceed file"))
     }
     mut secs := [..]Section{}
-    for i in 0..int(nsects) {
-        secs.push(parse_section(b, off + 72 + 80 * i)?)
+    mut soff := off + 72
+    for _ in 0..int(nsects) {
+        secs.push(parse_section(b, soff)?)
+        soff = soff.sat_add(80)
     }
     return Segment{segname: segname, vmaddr: vmaddr, vmsize: vmsize,
         fileoff: fileoff, filesize: filesize, maxprot: maxprot,
@@ -175,7 +184,10 @@ pub fn parse_macho(path: string, own data: string) -> Result[MachO, Fail] {
     if cputype != CPU_TYPE_ARM64 {
         return Err(fail("{path}: not arm64 (cputype 0x{cputype:x})"))
     }
-    if u64(32) + u64(sizeofcmds) > u64(buf.len) {
+    if sizeofcmds > u32(2147483647) {
+        return Err(fail("{path}: load commands exceed file"))
+    }
+    if int(sizeofcmds) > buf.len - 32 {
         return Err(fail("{path}: load commands exceed file"))
     }
     mut m := MachO{path: "", data: [..]u8{}, filetype: filetype,
@@ -185,24 +197,27 @@ pub fn parse_macho(path: string, own data: string) -> Result[MachO, Fail] {
         symoff: 0, nsyms: 0, stroff: 0, strsize: 0, has_symtab: false,
         extreloff: 0, nextrel: 0, locreloff: 0, nlocrel: 0,
         has_dysymtab: false, has_split_info: false, cmd_offsets: [..]CmdOff{}}
+    if ncmds > u32(2147483647) {
+        return Err(fail("{path}: bad load command"))
+    }
     mut off := 32
     for _ in 0..int(ncmds) {
-        if off + 8 > buf.len {
+        if off < 0 || off > buf.len || 8 > buf.len - off {
             return Err(fail("{path}: bad load command at {off}"))
         }
         cmd := u32_at(buf, off)
         cmdsize := u32_at(buf, off + 4)
-        if cmdsize < u32(8) || u64(off) + u64(cmdsize) > u64(buf.len) {
+        if cmdsize < u32(8) || cmdsize > u32(2147483647) {
+            return Err(fail("{path}: bad load command at {off}"))
+        }
+        if int(cmdsize) > buf.len - off {
             return Err(fail("{path}: bad load command at {off}"))
         }
         m.cmd_offsets.push(CmdOff{cmd: cmd, off: off, cmdsize: cmdsize})
         if cmd == LC_SEGMENT_64 {
-            if u64(off) + u64(cmdsize) > u64(buf.len) {
-                return Err(fail("{path}: truncated segment command"))
-            }
             m.segments.push(parse_segment(buf, off)?)
         } else if cmd == LC_SYMTAB {
-            if cmdsize < u32(24) {
+            if cmdsize < u32(24) || buf.len - off < 24 {
                 return Err(fail("{path}: truncated symtab command"))
             }
             m.has_symtab = true
@@ -211,7 +226,7 @@ pub fn parse_macho(path: string, own data: string) -> Result[MachO, Fail] {
             m.stroff = u32_at(buf, off + 16)
             m.strsize = u32_at(buf, off + 20)
         } else if cmd == LC_DYSYMTAB {
-            if cmdsize < u32(80) {
+            if cmdsize < u32(80) || buf.len - off < 80 {
                 return Err(fail("{path}: truncated dysymtab command"))
             }
             m.has_dysymtab = true
@@ -234,8 +249,13 @@ pub fn parse_macho(path: string, own data: string) -> Result[MachO, Fail] {
     m.symbols = read_symbols(m)?
     mut flat := [..]Section{}
     for si in 0..m.segments.len {
-        for ci in 0..m.segments[si].sections.len {
-            flat.push(copy_section(m.segments[si].sections[ci]))
+        if si < 0 || si >= m.segments.len {
+            continue
+        }
+        with secs := m.segments[si].sections {
+            for ci in 0..secs.len {
+                flat.push(copy_section(secs[ci]))
+            }
         }
     }
     m.sections_flat = flat
@@ -253,14 +273,21 @@ fn read_symbols(m: MachO) -> Result[[..]Symbol, Fail] {
     if !m.has_symtab {
         return out
     }
-    if u64(m.symoff) + u64(m.nsyms) * u64(16) > u64(m.data.len) {
+    if u64(m.symoff).sat_add(u64(m.nsyms).sat_mul(u64(16))) > u64(m.data.len & 2147483647) {
         return Err(fail("{m.path}: symbol table exceeds file"))
     }
-    if u64(m.stroff) + u64(m.strsize) > u64(m.data.len) {
+    if u64(m.stroff).sat_add(u64(m.strsize)) > u64(m.data.len & 2147483647) {
         return Err(fail("{m.path}: string table exceeds file"))
     }
-    for i in 0..int(m.nsyms) {
-        so := int(m.symoff) + i * 16
+    if m.nsyms > u32(2147483647) || m.symoff > u32(2147483647) ||
+            m.stroff > u32(2147483647) || m.strsize > u32(2147483647) {
+        return Err(fail("{m.path}: symbol table exceeds file"))
+    }
+    mut so := int(m.symoff)
+    for _ in 0..int(m.nsyms) {
+        if so < 0 || so > m.data.len || 16 > m.data.len - so {
+            return Err(fail("{m.path}: symbol table exceeds file"))
+        }
         n_strx := u32_at(m.data, so)
         n_type := m.data[so + 4]
         n_sect := m.data[so + 5]
@@ -268,10 +295,14 @@ fn read_symbols(m: MachO) -> Result[[..]Symbol, Fail] {
         n_value := u64_at(m.data, so + 8)
         mut name := ""
         if n_strx != 0 {
-            name = cstr_at(m.data, int(m.stroff) + int(n_strx))?
+            if n_strx > u32(2147483647) {
+                return Err(fail("{m.path}: bad string index"))
+            }
+            name = cstr_at(m.data, int(m.stroff).sat_add(int(n_strx)))?
         }
         out.push(Symbol{name: name, n_type: n_type, n_sect: n_sect,
             n_desc: n_desc, n_value: n_value})
+        so += 16
     }
     return out
 }
@@ -282,8 +313,11 @@ fn segment_index_for_va(m: MachO, va: u64) -> int {
         if m.segments[i].filesize > span {
             span = m.segments[i].filesize
         }
-        if m.segments[i].vmaddr <= va && va < m.segments[i].vmaddr + span {
-            return i
+        vm := m.segments[i].vmaddr
+        if vm <= va {
+            if va - vm < span {
+                return i
+            }
         }
     }
     return -1
@@ -300,9 +334,12 @@ fn segment_index_by_name(m: MachO, name: string) -> int {
 
 fn section_index_for_va(m: MachO, va: u64) -> int {
     for i in 0..m.sections_flat.len {
-        if m.sections_flat[i].addr <= va &&
-                va < m.sections_flat[i].addr + m.sections_flat[i].size {
-            return i
+        ad := m.sections_flat[i].addr
+        sz := m.sections_flat[i].size
+        if ad <= va {
+            if va - ad < sz {
+                return i
+            }
         }
     }
     return -1
@@ -333,22 +370,39 @@ fn relocs(m: MachO) -> Result[Relocs, Fail] {
     if !m.has_dysymtab {
         return Relocs{ext: ext, loc: loc}
     }
-    if u64(m.extreloff) + u64(m.nextrel) * u64(8) > u64(m.data.len) {
+    if u64(m.extreloff).sat_add(u64(m.nextrel).sat_mul(u64(8))) > u64(m.data.len & 2147483647) {
         return Err(fail("{m.path}: external relocations exceed file"))
     }
-    if u64(m.locreloff) + u64(m.nlocrel) * u64(8) > u64(m.data.len) {
+    if u64(m.locreloff).sat_add(u64(m.nlocrel).sat_mul(u64(8))) > u64(m.data.len & 2147483647) {
         return Err(fail("{m.path}: local relocations exceed file"))
     }
-    for i in 0..int(m.nextrel) {
-        ext.push(read_reloc(m.data, int(m.extreloff) + i * 8))
+    if m.extreloff > u32(2147483647) || m.nextrel > u32(2147483647) ||
+            m.locreloff > u32(2147483647) || m.nlocrel > u32(2147483647) {
+        return Err(fail("{m.path}: relocations exceed file"))
     }
-    for i in 0..int(m.nlocrel) {
-        loc.push(read_reloc(m.data, int(m.locreloff) + i * 8))
+    mut eo := int(m.extreloff)
+    for _ in 0..int(m.nextrel) {
+        if eo < 0 || eo > m.data.len || 8 > m.data.len - eo {
+            return Err(fail("{m.path}: external relocations exceed file"))
+        }
+        ext.push(read_reloc(m.data, eo))
+        eo += 8
+    }
+    mut lo := int(m.locreloff)
+    for _ in 0..int(m.nlocrel) {
+        if lo < 0 || lo > m.data.len || 8 > m.data.len - lo {
+            return Err(fail("{m.path}: local relocations exceed file"))
+        }
+        loc.push(read_reloc(m.data, lo))
+        lo += 8
     }
     return Relocs{ext: ext, loc: loc}
 }
 
 fn read_reloc(b: []u8, off: int) -> Reloc {
+    assert(off >= 0)
+    assert(off <= b.len)
+    assert(8 <= b.len - off)
     addr := i32_at(b, off)
     word := u32_at(b, off + 4)
     return Reloc{r_address: addr, r_symbolnum: word & u32(0xFFFFFF),
@@ -357,5 +411,5 @@ fn read_reloc(b: []u8, off: int) -> Reloc {
 }
 
 fn reloc_scattered(r: Reloc) -> bool {
-    return (u32(r.r_address) & R_SCATTERED) != u32(0)
+    return (u32(w32(r.r_address)) & R_SCATTERED) != u32(0)
 }

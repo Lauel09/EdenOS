@@ -125,15 +125,15 @@ if 2 in shots:
 if 3 in shots:
     w, h, a = shots[2]
     _, _, b = shots[3]
-    d = share_dark(w, h, b, 0.30, 0.30, 0.40, 0.40)
-    f, n = diff_fraction(w, h, a, b, 0.20, 0.20, 0.60, 0.60)
+    d = share_dark(w, h, b, 0.05, 0.05, 0.90, 0.90)
+    f, n = diff_fraction(w, h, a, b, 0.02, 0.02, 0.96, 0.96)
     check("shot3", "terminal-window", d >= 0.10 or f >= 0.05,
           "dark=%.4f changed=%.4f (%d px)" % (d, f, n))
 
 if 4 in shots:
     w, h, a = shots[3]
     _, _, b = shots[4]
-    f, n = diff_fraction(w, h, a, b, 0.20, 0.20, 0.60, 0.60, tol=16)
+    f, n = diff_fraction(w, h, a, b, 0.02, 0.02, 0.96, 0.96, tol=16)
     check("shot4", "typed-echo", n >= 150 and f >= 0.0005,
           "changed=%d px (%.5f) want >=150 px" % (n, f))
 

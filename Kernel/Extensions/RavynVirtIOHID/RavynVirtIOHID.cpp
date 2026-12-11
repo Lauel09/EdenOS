@@ -20,6 +20,7 @@
 
 #include <IOKit/IOLib.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
+#include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOTimerEventSource.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/graphics/IOGraphicsTypes.h>
@@ -304,6 +305,7 @@ private:
     bool                    fStarted;
 
     bool mapCaps(IOPCIDevice *pci);
+    IOMemoryMap *mapBar(IOPCIDevice *pci, UInt8 bar);
     bool inputHasAbs(void);
     bool setupQueue(void);
     void poll(void);
@@ -340,6 +342,59 @@ bool RavynVirtIOHID::init(OSDictionary *dict)
     return true;
 }
 
+/* Map one PCI memory BAR.  Prefer the provider's published resource; when
+ * the platform provider assigned no resource for it (arm64 ECAM providers
+ * leave firmware BARs unpublished), map the firmware address directly, the
+ * way bsd/dev/virtioinput.c's map_bar() does. */
+IOMemoryMap *
+RavynVirtIOHID::mapBar(IOPCIDevice *pci, UInt8 bar)
+{
+    UInt8 reg = (UInt8)(kIOPCIConfigBaseAddress0 + bar * 4);
+    IOMemoryMap *map = pci->mapDeviceMemoryWithRegister(reg, 0);
+    IODeviceMemory *mem;
+    UInt32 lo, hi = 0, loMask, hiMask = 0;
+    UInt64 addr, mask;
+
+    if (map)
+        return map;
+    lo = pci->configRead32(reg);
+    if (lo & 1)
+        return 0;
+    if (((lo >> 1) & 3) == 2) {
+        hi = pci->configRead32(reg + 4);
+        pci->configWrite32(reg, 0xffffffff);
+        pci->configWrite32(reg + 4, 0xffffffff);
+        loMask = pci->configRead32(reg);
+        hiMask = pci->configRead32(reg + 4);
+        pci->configWrite32(reg, lo);
+        pci->configWrite32(reg + 4, hi);
+        addr = ((UInt64)hi << 32) | (lo & ~0xfULL);
+        mask = ((UInt64)hiMask << 32) | (loMask & ~0xfULL);
+    } else {
+        pci->configWrite32(reg, 0xffffffff);
+        loMask = pci->configRead32(reg);
+        pci->configWrite32(reg, lo);
+        addr = lo & ~0xfULL;
+        mask = loMask & ~0xfULL;
+    }
+    if (addr == 0 || mask == 0) {
+        IOLog("RavynVirtIOHID: BAR%u unusable addr=0x%llx mask=0x%llx\n",
+            (unsigned)bar, (unsigned long long)addr,
+            (unsigned long long)mask);
+        return 0;
+    }
+    mem = IODeviceMemory::withRange((IOPhysicalAddress)addr,
+        (IOPhysicalLength)(~mask + 1));
+    if (!mem)
+        return 0;
+    map = mem->map();
+    mem->release();
+    if (map)
+        IOLog("RavynVirtIOHID: BAR%u mapped directly at 0x%llx\n",
+            (unsigned)bar, (unsigned long long)addr);
+    return map;
+}
+
 /* Walk the vendor capability list; map the BAR for `want` and return the
  * virtual address of base+offset. */
 bool
@@ -359,12 +414,11 @@ RavynVirtIOHID::mapCaps(IOPCIDevice *pci)
             UInt32 off = pci->configRead32((UInt8)(cap + 8));
             UInt32 mult = (id == VIRTIO_PCI_CAP_NOTIFY) ?
                 pci->configRead32((UInt8)(cap + 16)) : 0;
-            UInt8 reg = (UInt8)(kIOPCIConfigBaseAddress0 + bar * 4);
             IOMemoryMap *map;
 
             if (bar >= 6)
                 return false;
-            map = pci->mapDeviceMemoryWithRegister(reg, 0);
+            map = mapBar(pci, bar);
             if (!map) {
                 IOLog("RavynVirtIOHID: BAR%u map failed\n", bar);
                 return false;

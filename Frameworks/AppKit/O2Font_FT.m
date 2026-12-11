@@ -84,14 +84,19 @@ FcConfig *O2FontSharedFontConfig() {
     filename=[[self class] filenameForPattern:@""];
 
     if(filename==nil) {
-      filename=@"/System/Library/Fonts/TTF/NimbusSans-Regular.ttf";
+      filename=@"/System/Library/Fonts/NimbusSans-Regular.ttf";
     }
    }
 
    FT_Error ret=FT_New_Face(O2FontSharedFreeTypeLibrary(),[filename fileSystemRepresentation],0,&_face);
 
-   if(ret!=0)
-    NSLog(@"FT_New_Face returned %d",ret);
+   if(ret!=0){
+    /* No usable face: Apple's CTFont path never returns a font with a NULL
+     * face, so fail the init instead of dereferencing NULL below. */
+    NSLog(@"FT_New_Face returned %d for %@ (%@)",ret,name,filename);
+    [self dealloc];
+    return nil;
+   }
 
    FT_Select_Charmap(_face, FT_ENCODING_UNICODE);
  //  FT_Set_Char_Size(_face,0,2048*64,72,72);

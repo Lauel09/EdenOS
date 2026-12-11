@@ -27,6 +27,7 @@
 #include <stdio.h>
 #import "common.h"
 #include "a14trace.h"
+#include "wsrawlog.h"
 #import "message.h"
 #import "WSInput.h"
 /* D1: real libxkbcommon 1.6.0 (MIT) compiled in.  The shared gate helpers
@@ -82,7 +83,8 @@ static BOOL z1_is_modifier_evdev(uint32_t evdev) {
         case 0x1d: case 0x61: case 0x9d: /* L/R Control (PS/2 E0 1D -> 0x9d) */
         case 0x38: case 0x64: case 0xb8: /* L/R Alt (PS/2 E0 38 -> 0xb8) */
         case 0x3a:            /* Caps Lock */
-        case 0x5b: case 0x5c: /* L/R Meta (Command) */
+        case 0x5b: case 0x5c: /* L/R Meta (PS/2 set-1 scancode path) */
+        case 0x7d: case 0x7e: /* L/R Meta (Linux evdev KEY_LEFT/RIGHTMETA) */
             return YES;
         default:
             return NO;
@@ -492,6 +494,7 @@ static size_t c9_key_utf8(struct xkb_state *state,
                 libinput_event_pointer_get_absolute_y_transformed(pe, geometry.size.height);
             pointerX = me.x;
             pointerY = me.y;
+            NSLog(@"A13-ABS x=%.2f y=%.2f", me.x, me.y);
             if(logLevel >= WS_INFO)
                 NSLog(@"Input event: type=MOTION x=%.2f y=%.2f", me.x, me.y);
 
@@ -514,6 +517,8 @@ static size_t c9_key_utf8(struct xkb_state *state,
             me.mods = [self modifierFlagsForState:xkb_state];
             me.x = pointerX;
             me.y = pointerY;
+            NSLog(@"A13-BTN button=%u state=%u at=%.1f,%.1f code=%d",
+                  button, state, me.x, me.y, me.code);
 
             [target sendEventToApp:&me];
             break;
@@ -647,7 +652,8 @@ static size_t c9_key_utf8(struct xkb_state *state,
             if(pressed) z1Mods |= NSAlternateKeyMask;
             else        z1Mods &= ~NSAlternateKeyMask;
             break;
-        case 0x5b: case 0x5c: /* L/R Meta (Command) */
+        case 0x5b: case 0x5c: /* L/R Meta (PS/2 set-1 scancode path) */
+        case 0x7d: case 0x7e: /* L/R Meta (Linux evdev KEY_LEFT/RIGHTMETA) */
             if(pressed) z1Mods |= NSCommandKeyMask;
             else        z1Mods &= ~NSCommandKeyMask;
             break;

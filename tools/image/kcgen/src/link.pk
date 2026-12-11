@@ -68,7 +68,7 @@ struct Delta {
 }
 
 fn neg64(mag: u64) -> u64 {
-    return ~mag + u64(1)
+    return u64(w64(~mag) + w64(1))
 }
 
 fn delta_of(a: u64, b: u64) -> Delta {
@@ -78,10 +78,12 @@ fn delta_of(a: u64, b: u64) -> Delta {
     return Delta{neg: true, mag: b - a}
 }
 
-fn sext_u32(v: u32, bits: int) -> i64 {
+fn sext_u32(v: u32, sign_mask: u32, sign_value: i64) -> i64 {
+    assert(sign_value >= 0)
+    assert(sign_value <= i64(2147483647))
     mut x := i64(v)
-    if (v & (u32(1) << u32(bits - 1))) != u32(0) {
-        x -= i64(1) << i64(bits)
+    if (v & sign_mask) != u32(0) {
+        x -= sign_value
     }
     return x
 }
@@ -95,23 +97,87 @@ fn image_find(image: []SegImage, name: string) -> int {
     return -1
 }
 
-fn img_read64(b: []u8, off: int) -> u64 {
+fn rdh32(b: []u8, off: int) -> Option[u32] {
+    if off < 0 || off > b.len || 4 > b.len - off {
+        return None
+    }
+    return u32_at(b, off)
+}
+
+fn rdh64(b: []u8, off: int) -> Option[u64] {
+    if off < 0 || off > b.len || 8 > b.len - off {
+        return None
+    }
     return u64_at(b, off)
 }
 
-fn img_write64(mut b: []u8, off: int, v: u64) {
+fn wrh32(mut b: []u8, off: int, v: u32) -> bool {
+    if off < 0 || off > b.len || 4 > b.len - off {
+        return false
+    }
+    wr_u32(mut b, off, v)
+    return true
+}
+
+fn wrh64(mut b: []u8, off: int, v: u64) -> bool {
+    if off < 0 || off > b.len || 8 > b.len - off {
+        return false
+    }
     wr_u64(mut b, off, v)
+    return true
+}
+
+fn seg_read32(image: []SegImage, img: int, off: int, what: string) -> Result[u32, Fail] {
+    if img < 0 || img >= image.len {
+        return Err(fail("{what}: image segment missing"))
+    }
+    return rdh32(image[img].buf, off) or {
+        return Err(fail("{what}: read outside segment"))
+    }
+}
+
+fn seg_read64(image: []SegImage, img: int, off: int, what: string) -> Result[u64, Fail] {
+    if img < 0 || img >= image.len {
+        return Err(fail("{what}: image segment missing"))
+    }
+    return rdh64(image[img].buf, off) or {
+        return Err(fail("{what}: read outside segment"))
+    }
+}
+
+fn seg_write32(mut image: [..]SegImage, img: int, off: int, v: u32, what: string) -> Result[void, Fail] {
+    if img < 0 || img >= image.len {
+        return Err(fail("{what}: image segment missing"))
+    }
+    if !wrh32(mut image[img].buf, off, v) {
+        return Err(fail("{what}: write outside segment"))
+    }
+    return
+}
+
+fn seg_write64(mut image: [..]SegImage, img: int, off: int, v: u64, what: string) -> Result[void, Fail] {
+    if img < 0 || img >= image.len {
+        return Err(fail("{what}: image segment missing"))
+    }
+    if !wrh64(mut image[img].buf, off, v) {
+        return Err(fail("{what}: write outside segment"))
+    }
+    return
 }
 
 fn translate_va(k: Kext, va: u64) -> Result[u64, Fail] {
     si := segment_index_for_va(k.macho, va)
-    if si < 0 {
+    if si < 0 || si >= k.macho.segments.len {
         return Err(fail("{k.identifier}: VA 0x{va:x} outside its segments"))
     }
-    return k.macho.segments[si].new_vmaddr + (va - k.macho.segments[si].vmaddr)
+    return u64(w64(k.macho.segments[si].new_vmaddr) +
+        w64(va) - w64(k.macho.segments[si].vmaddr))
 }
 
 fn symbol_new_va(k: Kext, sym_idx: int) -> Result[u64, Fail] {
+    if sym_idx < 0 || sym_idx >= k.macho.symbols.len {
+        return Err(fail("{k.identifier}: symbol index out of range"))
+    }
     if symbol_is_abs(k.macho.symbols[sym_idx]) {
         return k.macho.symbols[sym_idx].n_value
     }
@@ -123,17 +189,20 @@ fn symbol_new_va(k: Kext, sym_idx: int) -> Result[u64, Fail] {
         return Err(fail("{k.identifier}: symbol {k.macho.symbols[sym_idx].name} section out of range"))
     }
     seg_idx := segment_index_by_name(k.macho, k.macho.sections_flat[sec_idx].segname)
-    if seg_idx < 0 {
+    if seg_idx < 0 || seg_idx >= k.macho.segments.len {
         return Err(fail("{k.identifier}: symbol {k.macho.symbols[sym_idx].name} segment missing"))
     }
-    return k.macho.segments[seg_idx].new_vmaddr +
-        (k.macho.symbols[sym_idx].n_value - k.macho.segments[seg_idx].vmaddr)
+    return u64(w64(k.macho.segments[seg_idx].new_vmaddr) +
+        (w64(k.macho.symbols[sym_idx].n_value) - w64(k.macho.segments[seg_idx].vmaddr)))
 }
 
 fn kernel_values(kernel: MachO) -> [..]NamedVa {
     mut out := [..]NamedVa{}
     globals_idx := globals(kernel)
     for gi in globals_idx {
+        if gi < 0 || gi >= kernel.symbols.len {
+            continue
+        }
         out.push(NamedVa{name: kernel.symbols[gi].name.clone(),
             value: kernel.symbols[gi].n_value})
     }
@@ -176,12 +245,44 @@ fn resolver_has_unresolved(r: Resolver, id: string, name: string) -> bool {
 
 fn unresolved_error(k: Kext, r: Resolver, name: string, addr: i32) -> Fail {
     if resolver_has_unresolved(r, k.identifier, name) {
-        return fail("{k.identifier}: cannot resolve {name} (reloc at 0x{u64(addr):x}); provider missing")
+        return fail("{k.identifier}: cannot resolve {name} (reloc at 0x{u64(i64(addr) & i64(0xFFFFFFFF)):x}); provider missing")
     }
     return fail("{k.identifier}: no VA for {name} in check mode (kernel Mach-O required to link)")
 }
 
+fn kext_symbol_hit(kexts: []Kext, ci: int, name: string) -> Option[Hit] {
+    if ci < 0 {
+        return None
+    }
+    if ci >= kexts.len {
+        return None
+    }
+    sym := symbol_by_name(kexts[ci].macho, name)
+    switch sym {
+        case Some(si):
+            if si < 0 {
+                return None
+            }
+            if si >= kexts[ci].macho.symbols.len {
+                return None
+            }
+            with syms := kexts[ci].macho.symbols {
+                if si >= 0 && si < syms.len {
+                    if symbol_external_defined(syms[si]) {
+                        va := symbol_new_va(kexts[ci], si) or { return None }
+                        return Hit{kext_idx: ci, va: va}
+                    }
+                }
+            }
+        case None:
+    }
+    return None
+}
+
 fn resolve_symbol(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, name: string, mut r: Resolver) -> Result[Option[u64], Fail] {
+    if ki < 0 || ki >= kexts.len {
+        return Err(fail("kext index out of range"))
+    }
     own_idx := symbol_by_name(kexts[ki].macho, name)
     switch own_idx {
         case Some(si):
@@ -202,14 +303,8 @@ fn resolve_symbol(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, name: st
     }
     mut hits := [..]Hit{}
     for ci in candidates {
-        sym := symbol_by_name(kexts[ci].macho, name)
-        switch sym {
-            case Some(si):
-                if symbol_external_defined(kexts[ci].macho.symbols[si]) {
-                    va := symbol_new_va(kexts[ci], si)?
-                    hits.push(Hit{kext_idx: ci, va: va})
-                }
-            case None:
+        if h := kext_symbol_hit(kexts, ci, name) {
+            hits.push(h)
         }
     }
     kv := kernel_lookup(r.kernel, name)
@@ -238,14 +333,22 @@ fn resolve_symbol(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, name: st
         }
         if kext_hits > 1 {
             mut ids := ""
+            mut first_id := true
             for h in hits {
-                if h.kext_idx >= 0 {
-                    ids = "{ids}, {kexts[h.kext_idx].identifier}"
+                if h.kext_idx >= 0 && h.kext_idx < kexts.len {
+                    if !first_id {
+                        ids = "{ids}, "
+                    }
+                    ids = "{ids}{kexts[h.kext_idx].identifier}"
+                    first_id = false
                 }
             }
             return Err(fail("{kexts[ki].identifier}: symbol {name} defined by multiple kexts: {ids}"))
         }
         if kernel_hit && kext_hits == 1 {
+            if first_kext < 0 || first_kext >= kexts.len {
+                return Err(fail("{kexts[ki].identifier}: symbol {name} has a bad kext hit"))
+            }
             if !str_contains(kexts[ki].deps, kexts[first_kext].identifier) {
                 return kernel_va
             }
@@ -264,6 +367,9 @@ fn resolve_symbol(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, name: st
 }
 
 fn translate_kext_symbol(kexts: []Kext, ki: int, si: int) -> Result[Option[u64], Fail] {
+    if ki < 0 || ki >= kexts.len {
+        return Err(fail("kext index out of range"))
+    }
     va := symbol_new_va(kexts[ki], si)?
     return va
 }
@@ -277,52 +383,68 @@ fn int_contains(xs: []int, v: int) -> bool {
     return false
 }
 
-fn check_done_strict(r: Resolver, allow_unresolved_kernel: bool) -> Result[void, Fail] {
-    if r.unresolved.len > 0 && !allow_unresolved_kernel {
-        mut msg := "unresolved symbols:"
-        mut ids := [..]string{}
-        for u in r.unresolved {
-            ids.push(u.id.clone())
+fn unresolved_msg(r: Resolver) -> string {
+    mut msg := "unresolved symbols:"
+    mut ids := [..]string{}
+    for u in r.unresolved {
+        ids.push(u.id.clone())
+    }
+    mut idx := [..]int{}
+    for i in 0..ids.len {
+        idx.push(i)
+    }
+    sorted := sort_idx_str(ids, idx)
+    for si in sorted {
+        if si < 0 {
+            continue
         }
-        mut idx := [..]int{}
-        for i in 0..ids.len {
-            idx.push(i)
+        if si >= r.unresolved.len {
+            continue
         }
-        sorted := sort_idx_str(ids, idx)
-        for si in sorted {
-            mut names := [..]string{}
-            for n in r.unresolved[si].names {
-                names.push(n.clone())
+        mut names := [..]string{}
+        for n in r.unresolved[si].names {
+            names.push(n.clone())
+        }
+        mut nidx := [..]int{}
+        for i in 0..names.len {
+            nidx.push(i)
+        }
+        sn := sort_idx_str(names, nidx)
+        mut line := "\n  {r.unresolved[si].id}: {names.len} unresolved: "
+        mut shown := 0
+        for ni in sn {
+            if ni < 0 {
+                continue
             }
-            mut nidx := [..]int{}
-            for i in 0..names.len {
-                nidx.push(i)
+            if ni >= names.len {
+                continue
             }
-            sn := sort_idx_str(names, nidx)
-            mut line := "\n  {r.unresolved[si].id}: {names.len} unresolved: "
-            mut shown := 0
-            for ni in sn {
+            if shown < 20 {
                 if shown > 0 {
                     line = "{line}, "
                 }
-                if shown < 20 {
-                    line = "{line}{names[ni]}"
-                    shown += 1
-                }
+                line = "{line}{names[ni]}"
+                shown += 1
             }
-            if names.len > 20 {
-                line = "{line} ..."
-            }
-            msg = "{msg}{line}"
         }
-        return Err(fail(msg))
+        if names.len > 20 {
+            line = "{line} ..."
+        }
+        msg = "{msg}{line}"
+    }
+    return msg
+}
+
+fn check_done_strict(r: Resolver, allow_unresolved_kernel: bool) -> Result[void, Fail] {
+    if r.unresolved.len > 0 && !allow_unresolved_kernel {
+        return Err(fail(unresolved_msg(r)))
     }
     if r.unresolved.len > 0 && allow_unresolved_kernel {
         mut total := 0
         for u in r.unresolved {
-            total += u.names.len
+            total = total.sat_add(u.names.len)
         }
-        eprint("kcgen: warning: {total} unresolved symbol(s) left unrelocated (--allow-unresolved-kernel)\n")
+        eprint("kcgen: warning: {total} unresolved symbol(s) left unrelocated (--allow-unresolved-kernel)")
     }
     return
 }
@@ -364,11 +486,16 @@ fn is_space_byte(c: u8) -> bool {
 fn segment_image(m: MachO) -> Result[[..]SegImage, Fail] {
     mut out := [..]SegImage{}
     for i in 0..m.segments.len {
-        start := int(m.segments[i].fileoff)
-        end := start + int(m.segments[i].filesize)
-        if start < 0 || end < start || end > m.data.len {
+        fo := m.segments[i].fileoff
+        fs := m.segments[i].filesize
+        if fo > u64(2147483647) || fs > u64(2147483647) {
             return Err(fail("{m.path}: segment {m.segments[i].segname} exceeds file"))
         }
+        start := int(fo)
+        if start < 0 || start > m.data.len || int(fs) > m.data.len - start {
+            return Err(fail("{m.path}: segment {m.segments[i].segname} exceeds file"))
+        }
+        end := start + int(fs)
         out.push(SegImage{name: m.segments[i].segname.clone(),
             buf: m.data[start..end].clone()})
     }
@@ -383,19 +510,22 @@ struct Loc {
 
 fn loc_of(k: Kext, image: []SegImage, orig_va: u64) -> Result[Loc, Fail] {
     si := segment_index_for_va(k.macho, orig_va)
-    if si < 0 {
+    if si < 0 || si >= k.macho.segments.len {
         return Err(fail("{k.identifier}: reloc at 0x{orig_va:x} outside segments"))
     }
-    sec_idx := section_index_for_va(k.macho, orig_va)
+    mut sec_idx := section_index_for_va(k.macho, orig_va)
+    if sec_idx >= k.macho.sections_flat.len {
+        sec_idx = -1
+    }
     if sec_idx >= 0 && is_zerofill(k.macho.sections_flat[sec_idx]) {
         return Err(fail("{k.identifier}: reloc at 0x{orig_va:x} in zerofill section {k.macho.sections_flat[sec_idx].segname},{k.macho.sections_flat[sec_idx].sectname}"))
     }
     img := image_find(image, k.macho.segments[si].segname)
-    if img < 0 {
+    if img < 0 || img >= image.len {
         return Err(fail("{k.identifier}: missing image segment"))
     }
-    diff := orig_va - k.macho.segments[si].vmaddr
-    if diff > u64(image[img].buf.len) {
+    diff := u64(w64(orig_va) - w64(k.macho.segments[si].vmaddr))
+    if diff > u64(2147483647) || diff > u64(image[img].buf.len & 2147483647) {
         return Err(fail("{k.identifier}: reloc at 0x{orig_va:x} outside segment bytes"))
     }
     new_va := translate_va(k, orig_va)?
@@ -404,7 +534,7 @@ fn loc_of(k: Kext, image: []SegImage, orig_va: u64) -> Result[Loc, Fail] {
 
 fn sec_name_at(k: Kext, va: u64) -> string {
     si := section_index_for_va(k.macho, va)
-    if si < 0 {
+    if si < 0 || si >= k.macho.sections_flat.len {
         return ""
     }
     return k.macho.sections_flat[si].sectname.clone()
@@ -422,6 +552,9 @@ fn got_slot_lookup(slots: [..]NamedVa, name: string) -> Option[u64] {
 }
 
 fn apply_relocs(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image: [..]SegImage, apply_local: bool, tolerant_unresolved: bool, mut resolver: Resolver) -> Result[ApplyRes, Fail] {
+    if ki < 0 || ki >= kexts.len {
+        return Err(fail("kext index out of range"))
+    }
     with k := kexts[ki] {
     rel := relocs(k.macho)?
     // GOT slots: __got UNSIGNED external reloc locations.
@@ -430,9 +563,16 @@ fn apply_relocs(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image:
         if reloc_scattered(r) {
             continue
         }
+        if r.r_address < 0 {
+            return Err(fail("{k.identifier}: negative reloc address"))
+        }
         sn := sec_name_at(k, u64(r.r_address))
         if sn == "__got" && r.r_type == ARM64_RELOC_UNSIGNED {
-            sym_name := k.macho.symbols[int(r.r_symbolnum)].name.clone()
+            sidx := int(r.r_symbolnum & u32(0xFFFFFF))
+            if sidx >= k.macho.symbols.len {
+                return Err(fail("{k.identifier}: reloc symbol index out of range"))
+            }
+            sym_name := k.macho.symbols[sidx].name.clone()
             va := translate_va(k, u64(r.r_address))?
             got_slots.push(NamedVa{name: sym_name, value: va})
         }
@@ -450,6 +590,9 @@ fn apply_relocs(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image:
     mut i := 0
     for i < ordered.len {
         r := ordered[i]
+        if r.r_address < 0 {
+            return Err(fail("{k.identifier}: negative reloc address"))
+        }
         if reloc_scattered(r) {
             return Err(fail("{k.identifier}: scattered reloc at 0x{u64(r.r_address):x} not supported"))
         }
@@ -467,11 +610,18 @@ fn apply_relocs(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image:
                 return Err(fail("{k.identifier}: trailing SUBTRACTOR"))
             }
             loc := loc_of(k, image, u64(r.r_address))?
+            if loc.img < 0 || loc.img >= image.len {
+                return Err(fail("{k.identifier}: reloc image segment missing"))
+            }
             nxt := ordered[i + 1]
             mut va1 := u64(0)
             mut va2 := u64(0)
             if r.r_extern == u32(1) {
-                sym_name := k.macho.symbols[int(r.r_symbolnum)].name.clone()
+                sidx := int(r.r_symbolnum & u32(0xFFFFFF))
+                if sidx >= k.macho.symbols.len {
+                    return Err(fail("{k.identifier}: reloc symbol index out of range"))
+                }
+                sym_name := k.macho.symbols[sidx].name.clone()
                 t := resolve_symbol(kexts, order, by_id, ki, sym_name, mut resolver)?
                 switch t {
                     case Some(v):
@@ -484,10 +634,18 @@ fn apply_relocs(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image:
                         return Err(fail("{k.identifier}: no VA for {sym_name} in check mode (kernel Mach-O required to link)"))
                 }
             } else {
-                va1 = translate_va(k, k.macho.sections_flat[int(r.r_symbolnum) - 1].addr)?
+                secnum := int(r.r_symbolnum & u32(0xFFFFFF))
+                if secnum < 1 || secnum > k.macho.sections_flat.len {
+                    return Err(fail("{k.identifier}: reloc section index out of range"))
+                }
+                va1 = translate_va(k, k.macho.sections_flat[secnum - 1].addr)?
             }
             if nxt.r_extern == u32(1) {
-                sym2_name := k.macho.symbols[int(nxt.r_symbolnum)].name.clone()
+                s2idx := int(nxt.r_symbolnum & u32(0xFFFFFF))
+                if s2idx >= k.macho.symbols.len {
+                    return Err(fail("{k.identifier}: reloc symbol index out of range"))
+                }
+                sym2_name := k.macho.symbols[s2idx].name.clone()
                 t2 := resolve_symbol(kexts, order, by_id, ki, sym2_name, mut resolver)?
                 switch t2 {
                     case Some(v):
@@ -500,13 +658,15 @@ fn apply_relocs(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image:
                         return Err(fail("{k.identifier}: no VA for {sym2_name} in check mode (kernel Mach-O required to link)"))
                 }
             } else {
-                va2 = translate_va(k, k.macho.sections_flat[int(nxt.r_symbolnum) - 1].addr)?
+                secnum2 := int(nxt.r_symbolnum & u32(0xFFFFFF))
+                if secnum2 < 1 || secnum2 > k.macho.sections_flat.len {
+                    return Err(fail("{k.identifier}: reloc section index out of range"))
+                }
+                va2 = translate_va(k, k.macho.sections_flat[secnum2 - 1].addr)?
             }
-            if loc.off + 8 > image[loc.img].buf.len {
-                return Err(fail("{k.identifier}: SUBTRACTOR write outside segment"))
-            }
-            img_write64(mut image[loc.img].buf, loc.off,
-                img_read64(image[loc.img].buf, loc.off) + va1 - va2)
+            cur := seg_read64(image, loc.img, loc.off, "{k.identifier}: SUBTRACTOR write outside segment")?
+            seg_write64(mut image, loc.img, loc.off,
+                u64(w64(cur) + w64(va1) - w64(va2)), "{k.identifier}: SUBTRACTOR write outside segment")?
             i += 2
             continue
         }
@@ -519,22 +679,33 @@ fn apply_relocs(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image:
 
 // Result[Option[void], Fail]: Ok(None) means skip (tolerant unresolved).
 fn process_reloc(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image: [..]SegImage, r: Reloc, addend: i64, mut got_slots: [..]NamedVa, apply_local: bool, tolerant_unresolved: bool, mut resolver: Resolver, mut kaslr: [..]u64, mut n_ext: int) -> Result[int, Fail] {
+    if ki < 0 || ki >= kexts.len {
+        return Err(fail("kext index out of range"))
+    }
+    if r.r_address < 0 {
+        return Err(fail("negative reloc address"))
+    }
     with k := kexts[ki] {
     loc := loc_of(k, image, u64(r.r_address))?
+    if loc.img < 0 || loc.img >= image.len {
+        return Err(fail("{k.identifier}: reloc image segment missing"))
+    }
     t := r.r_type
     new_loc_va := loc.new_va
     if t == ARM64_RELOC_UNSIGNED && r.r_length == u32(3) && r.r_pcrel == u32(0) {
-        if loc.off + 8 > image[loc.img].buf.len {
-            return Err(fail("{k.identifier}: UNSIGNED write outside segment"))
-        }
         if r.r_extern == u32(1) {
-            sym_name := k.macho.symbols[int(r.r_symbolnum)].name.clone()
+            sidx := int(r.r_symbolnum & u32(0xFFFFFF))
+            if sidx >= k.macho.symbols.len {
+                return Err(fail("{k.identifier}: reloc symbol index out of range"))
+            }
+            sym_name := k.macho.symbols[sidx].name.clone()
             tv := resolve_symbol(kexts, order, by_id, ki, sym_name, mut resolver)?
             switch tv {
                 case Some(va):
-                    img_write64(mut image[loc.img].buf, loc.off,
-                        add_i64(img_read64(image[loc.img].buf, loc.off) + va, addend))
-                    n_ext += 1
+                    cur := seg_read64(image, loc.img, loc.off, "{k.identifier}: UNSIGNED write outside segment")?
+                    seg_write64(mut image, loc.img, loc.off,
+                        add_i64(u64(w64(cur) + w64(va)), addend), "{k.identifier}: UNSIGNED write outside segment")?
+                    n_ext = n_ext.sat_add(1)
                 case None:
                     if tolerant_unresolved {
                         return 0
@@ -545,10 +716,18 @@ fn process_reloc(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image
             if !apply_local {
                 return 0
             }
-            seg_idx := segment_index_by_name(k.macho, k.macho.sections_flat[int(r.r_symbolnum) - 1].segname)
-            delta := k.macho.segments[seg_idx].new_vmaddr - k.macho.segments[seg_idx].vmaddr
-            img_write64(mut image[loc.img].buf, loc.off,
-                add_i64(img_read64(image[loc.img].buf, loc.off) + delta, addend))
+            secnum := int(r.r_symbolnum & u32(0xFFFFFF))
+            if secnum < 1 || secnum > k.macho.sections_flat.len {
+                return Err(fail("{k.identifier}: reloc section index out of range"))
+            }
+            seg_idx := segment_index_by_name(k.macho, k.macho.sections_flat[secnum - 1].segname)
+            if seg_idx < 0 || seg_idx >= k.macho.segments.len {
+                return Err(fail("{k.identifier}: reloc segment missing"))
+            }
+            delta := u64(w64(k.macho.segments[seg_idx].new_vmaddr) - w64(k.macho.segments[seg_idx].vmaddr))
+            cur := seg_read64(image, loc.img, loc.off, "{k.identifier}: UNSIGNED write outside segment")?
+            seg_write64(mut image, loc.img, loc.off,
+                add_i64(u64(w64(cur) + w64(delta)), addend), "{k.identifier}: UNSIGNED write outside segment")?
         }
         kaslr.push(new_loc_va)
     } else if t == ARM64_RELOC_BRANCH26 && r.r_length == u32(2) && r.r_pcrel == u32(1) {
@@ -557,7 +736,11 @@ fn process_reloc(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image
         }
         mut va := u64(0)
         if r.r_extern == u32(1) {
-            sym_name := k.macho.symbols[int(r.r_symbolnum)].name.clone()
+            sidx := int(r.r_symbolnum & u32(0xFFFFFF))
+            if sidx >= k.macho.symbols.len {
+                return Err(fail("{k.identifier}: reloc symbol index out of range"))
+            }
+            sym_name := k.macho.symbols[sidx].name.clone()
             tv := resolve_symbol(kexts, order, by_id, ki, sym_name, mut resolver)?
             switch tv {
                 case Some(v):
@@ -569,10 +752,7 @@ fn process_reloc(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image
                     return Err(unresolved_error(k, resolver, sym_name, r.r_address))
             }
         }
-        if loc.off + 4 > image[loc.img].buf.len {
-            return Err(fail("{k.identifier}: BRANCH26 write outside segment"))
-        }
-        instr := u32_at(image[loc.img].buf, loc.off)
+        instr := seg_read32(image, loc.img, loc.off, "{k.identifier}: BRANCH26 write outside segment")?
         mut imm := i64((instr & u32(0x03FFFFFF)) << 2)
         if (imm & (i64(1) << 27)) != 0 {
             imm -= i64(1) << 28
@@ -591,15 +771,19 @@ fn process_reloc(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image
         if d.neg {
             bits = (neg64(d.mag)) >> 2
         }
-        wr_u32(mut image[loc.img].buf, loc.off,
-            (instr & u32(0xFC000000)) | (u32(bits & u64(0x03FFFFFF))))
+        seg_write32(mut image, loc.img, loc.off,
+            (instr & u32(0xFC000000)) | (u32(bits & u64(0x03FFFFFF))), "{k.identifier}: BRANCH26 write outside segment")?
     } else if (t == ARM64_RELOC_PAGE21 || t == ARM64_RELOC_GOT_LOAD_PAGE21) && r.r_length == u32(2) && r.r_pcrel == u32(1) {
         if r.r_extern == u32(0) && t == ARM64_RELOC_PAGE21 && !apply_local {
             return 0
         }
         mut va := u64(0)
         if r.r_extern == u32(1) {
-            sym_name := k.macho.symbols[int(r.r_symbolnum)].name.clone()
+            sidx := int(r.r_symbolnum & u32(0xFFFFFF))
+            if sidx >= k.macho.symbols.len {
+                return Err(fail("{k.identifier}: reloc symbol index out of range"))
+            }
+            sym_name := k.macho.symbols[sidx].name.clone()
             tv := resolve_symbol(kexts, order, by_id, ki, sym_name, mut resolver)?
             switch tv {
                 case Some(v):
@@ -611,10 +795,18 @@ fn process_reloc(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image
                     return Err(unresolved_error(k, resolver, sym_name, r.r_address))
             }
         } else {
-            va = translate_va(k, k.macho.sections_flat[int(r.r_symbolnum) - 1].addr)?
+            secnum := int(r.r_symbolnum & u32(0xFFFFFF))
+            if secnum < 1 || secnum > k.macho.sections_flat.len {
+                return Err(fail("{k.identifier}: reloc section index out of range"))
+            }
+            va = translate_va(k, k.macho.sections_flat[secnum - 1].addr)?
         }
         if t == ARM64_RELOC_GOT_LOAD_PAGE21 {
-            sym_name := k.macho.symbols[int(r.r_symbolnum)].name.clone()
+            sidx2 := int(r.r_symbolnum & u32(0xFFFFFF))
+            if sidx2 >= k.macho.symbols.len {
+                return Err(fail("{k.identifier}: reloc symbol index out of range"))
+            }
+            sym_name := k.macho.symbols[sidx2].name.clone()
             gs := got_slot_lookup(got_slots, sym_name)
             switch gs {
                 case Some(v):
@@ -623,10 +815,7 @@ fn process_reloc(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image
                     return Err(fail("{k.identifier}: GOT_LOAD_PAGE21 for {sym_name} has no __got slot"))
             }
         }
-        if loc.off + 4 > image[loc.img].buf.len {
-            return Err(fail("{k.identifier}: PAGE21 write outside segment"))
-        }
-        instr := u32_at(image[loc.img].buf, loc.off)
+        instr := seg_read32(image, loc.img, loc.off, "{k.identifier}: PAGE21 write outside segment")?
         dt := delta_of(add_i64(va, addend) & ~u64(0xFFF), new_loc_va & ~u64(0xFFF))
         if dt.mag >= (u64(1) << 32) {
             return Err(fail("{k.identifier}: PAGE21 overflow at 0x{u64(r.r_address):x}"))
@@ -638,14 +827,18 @@ fn process_reloc(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image
         imm := delta_bits & u64(0x1FFFFF)
         new_instr := (instr & u32(0x9F00001F)) | (u32(imm & u64(3)) << 29) |
             (u32((imm >> 2) & u64(0x7FFFF)) << 5)
-        wr_u32(mut image[loc.img].buf, loc.off, new_instr)
+        seg_write32(mut image, loc.img, loc.off, new_instr, "{k.identifier}: PAGE21 write outside segment")?
     } else if (t == ARM64_RELOC_PAGEOFF12 || t == ARM64_RELOC_GOT_LOAD_PAGEOFF12) && (r.r_length == u32(2) || r.r_length == u32(3)) {
         if r.r_extern == u32(0) && t == ARM64_RELOC_PAGEOFF12 && !apply_local {
             return 0
         }
         mut va := u64(0)
         if r.r_extern == u32(1) {
-            sym_name := k.macho.symbols[int(r.r_symbolnum)].name.clone()
+            sidx := int(r.r_symbolnum & u32(0xFFFFFF))
+            if sidx >= k.macho.symbols.len {
+                return Err(fail("{k.identifier}: reloc symbol index out of range"))
+            }
+            sym_name := k.macho.symbols[sidx].name.clone()
             tv := resolve_symbol(kexts, order, by_id, ki, sym_name, mut resolver)?
             switch tv {
                 case Some(v):
@@ -657,10 +850,18 @@ fn process_reloc(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image
                     return Err(unresolved_error(k, resolver, sym_name, r.r_address))
             }
         } else {
-            va = translate_va(k, k.macho.sections_flat[int(r.r_symbolnum) - 1].addr)?
+            secnum := int(r.r_symbolnum & u32(0xFFFFFF))
+            if secnum < 1 || secnum > k.macho.sections_flat.len {
+                return Err(fail("{k.identifier}: reloc section index out of range"))
+            }
+            va = translate_va(k, k.macho.sections_flat[secnum - 1].addr)?
         }
         if t == ARM64_RELOC_GOT_LOAD_PAGEOFF12 {
-            sym_name := k.macho.symbols[int(r.r_symbolnum)].name.clone()
+            sidx2 := int(r.r_symbolnum & u32(0xFFFFFF))
+            if sidx2 >= k.macho.symbols.len {
+                return Err(fail("{k.identifier}: reloc symbol index out of range"))
+            }
+            sym_name := k.macho.symbols[sidx2].name.clone()
             gs := got_slot_lookup(got_slots, sym_name)
             switch gs {
                 case Some(v):
@@ -669,10 +870,7 @@ fn process_reloc(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image
                     return Err(fail("{k.identifier}: GOT_LOAD_PAGEOFF12 for {sym_name} has no __got slot"))
             }
         }
-        if loc.off + 4 > image[loc.img].buf.len {
-            return Err(fail("{k.identifier}: PAGEOFF12 write outside segment"))
-        }
-        instr := u32_at(image[loc.img].buf, loc.off)
+        instr := seg_read32(image, loc.img, loc.off, "{k.identifier}: PAGEOFF12 write outside segment")?
         pageoff := add_i64(va, addend) & u64(0xFFF)
         mut imm12 := pageoff
         if (instr & u32(0x1F000000)) == u32(0x11000000) &&
@@ -681,17 +879,18 @@ fn process_reloc(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image
         } else {
             imm12 = pageoff >> r.r_length
         }
-        wr_u32(mut image[loc.img].buf, loc.off,
-            (instr & u32(0xFFC003FF)) | (u32(imm12 & u64(0xFFF)) << 10))
+        seg_write32(mut image, loc.img, loc.off,
+            (instr & u32(0xFFC003FF)) | (u32(imm12 & u64(0xFFF)) << 10), "{k.identifier}: PAGEOFF12 write outside segment")?
     } else if t == ARM64_RELOC_POINTER_TO_GOT && r.r_length == u32(3) {
-        sym_name := k.macho.symbols[int(r.r_symbolnum)].name.clone()
+        sidx := int(r.r_symbolnum & u32(0xFFFFFF))
+        if sidx >= k.macho.symbols.len {
+            return Err(fail("{k.identifier}: reloc symbol index out of range"))
+        }
+        sym_name := k.macho.symbols[sidx].name.clone()
         gs := got_slot_lookup(got_slots, sym_name)
         switch gs {
             case Some(v):
-                if loc.off + 8 > image[loc.img].buf.len {
-                    return Err(fail("{k.identifier}: POINTER_TO_GOT write outside segment"))
-                }
-                img_write64(mut image[loc.img].buf, loc.off, add_i64(v, addend))
+                seg_write64(mut image, loc.img, loc.off, add_i64(v, addend), "{k.identifier}: POINTER_TO_GOT write outside segment")?
                 kaslr.push(new_loc_va)
             case None:
                 return Err(fail("{k.identifier}: POINTER_TO_GOT for {sym_name} has no __got slot"))
@@ -703,176 +902,226 @@ fn process_reloc(kexts: []Kext, order: []int, by_id: []IdIdx, ki: int, mut image
     }
 }
 
+fn cov_lt(cm: int, va: u64, v_neg: bool) -> bool {
+    if cm < 0 {
+        if v_neg {
+            return u64(w64(cm)) < va
+        }
+        return true
+    }
+    if v_neg {
+        return false
+    }
+    return u64(w64(cm)) < va
+}
+
 fn has_covered(covered: []int, va: u64) -> bool {
-    // binary search in sorted addresses
-    v := int(va)
+    // binary search in sorted addresses; compares as signed int against the
+    // bit pattern of va without a u64 -> int narrowing
+    v_neg := va >= u64(0x8000000000000000)
     mut lo := 0
     mut hi := covered.len
     for lo < hi {
-        mid := (lo + hi) / 2
-        if covered[mid] < v {
+        mid := lo + (hi - lo) / 2
+        if cov_lt(covered[mid], va, v_neg) {
             lo = mid + 1
         } else {
             hi = mid
         }
     }
-    return lo < covered.len && covered[lo] == v
+    if lo < covered.len {
+        return u64(w64(covered[lo])) == va
+    }
+    return false
 }
 
 fn rewrite_pc_relative(kexts: []Kext, ki: int, mut image: [..]SegImage) -> Result[int, Fail] {
+    if ki < 0 || ki >= kexts.len {
+        return Err(fail("kext index out of range"))
+    }
     with k := kexts[ki] {
-    rel := relocs(k.macho)?
-    mut covered := [..]int{}
-    for r in rel.ext {
-        if !reloc_scattered(r) && r.r_type != ARM64_RELOC_ADDEND {
-            covered.push(int(r.r_address))
+        rel := relocs(k.macho)?
+        mut covered := [..]int{}
+        for r in rel.ext {
+            if !reloc_scattered(r) && r.r_type != ARM64_RELOC_ADDEND {
+                covered.push(int(r.r_address))
+            }
         }
-    }
-    for r in rel.loc {
-        if !reloc_scattered(r) && r.r_type != ARM64_RELOC_ADDEND {
-            covered.push(int(r.r_address))
+        for r in rel.loc {
+            if !reloc_scattered(r) && r.r_type != ARM64_RELOC_ADDEND {
+                covered.push(int(r.r_address))
+            }
         }
+        mut sorted_cov := sort_ints(covered)
+        mut fixed := 0
+        with segs := k.macho.segments {
+            for seg_i in 0..segs.len {
+                seg := segs[seg_i].clone()
+                img := image_find(image, seg.segname)
+                if img < 0 || img >= image.len {
+                    continue
+                }
+                fixed = fixed.sat_add(pc_fix_seg(k, seg, mut image, img, sorted_cov[..])?)
+            }
+        }
+        return fixed
     }
-    mut sorted_cov := sort_ints(covered)
+}
+
+fn pc_fix_seg(k: Kext, seg: Segment, mut image: [..]SegImage, img: int, sorted_cov: []int) -> Result[int, Fail] {
     mut fixed := 0
-    for seg_i in 0..k.macho.segments.len {
-        img := image_find(image, k.macho.segments[seg_i].segname)
-        if img < 0 {
+    for sec_i in 0..seg.sections.len {
+        sec := seg.sections[sec_i].clone()
+        if (sec.flags & u32(0x80000000)) == u32(0) || is_zerofill(sec) {
             continue
         }
-        for sec_i in 0..k.macho.segments[seg_i].sections.len {
-            if (k.macho.segments[seg_i].sections[sec_i].flags & u32(0x80000000)) == u32(0) || is_zerofill(k.macho.segments[seg_i].sections[sec_i]) {
-                continue
-            }
-            n_ins := int(k.macho.segments[seg_i].sections[sec_i].size / u64(4))
-            for idx in 0..n_ins {
-                va := k.macho.segments[seg_i].sections[sec_i].addr + u64(idx) * u64(4)
-                if has_covered(sorted_cov[..], va) {
-                    continue
-                }
-                off64 := va - k.macho.segments[seg_i].vmaddr
-                if off64 + u64(4) > u64(image[img].buf.len) {
-                    continue
-                }
-                off := int(off64)
-                ins := u32_at(image[img].buf, off)
-                mut typ := ""
-                mut tgt := u64(0)
-                if (ins & u32(0x9F000000)) == u32(0x90000000) {
-                    typ = "ADRP"
-                    imm := sext_u32((((ins >> 5) & u32(0x7FFFF)) << 2) | ((ins >> 29) & u32(3)), 21)
-                    tgt = add_i64(va & ~u64(0xFFF), imm << 12)
-                } else if (ins & u32(0x9F000000)) == u32(0x10000000) {
-                    typ = "ADR"
-                    imm := sext_u32((((ins >> 5) & u32(0x7FFFF)) << 2) | ((ins >> 29) & u32(3)), 21)
-                    tgt = add_i64(va, imm)
-                } else if (ins & u32(0x7C000000)) == u32(0x14000000) {
-                    typ = "B/BL"
-                    imm := sext_u32(ins & u32(0x3FFFFFF), 26)
-                    tgt = add_i64(va, imm << 2)
-                } else if ((ins >> 24) & u32(0x3F)) == u32(0x18) || ((ins >> 24) & u32(0x3F)) == u32(0x1C) {
-                    typ = "LDR-literal"
-                    imm := sext_u32((ins >> 5) & u32(0x7FFFF), 19)
-                    tgt = add_i64(va, imm << 2)
-                } else if (ins & u32(0x7E000000)) == u32(0x34000000) {
-                    typ = "CBZ/CBNZ"
-                    imm := sext_u32((ins >> 5) & u32(0x7FFFF), 19)
-                    tgt = add_i64(va, imm << 2)
-                } else if (ins & u32(0x7E000000)) == u32(0x36000000) {
-                    typ = "TBZ/TBNZ"
-                    imm := sext_u32((ins >> 5) & u32(0x3FFF), 14)
-                    tgt = add_i64(va, imm << 2)
-                } else {
-                    continue
-                }
-                if typ == "ADRP" {
-                    ts := segment_index_for_va(k.macho, tgt)
-                    if ts < 0 {
-                        continue
-                    }
-                    mut ok := false
-                    for x in 0..k.macho.segments[ts].sections.len {
-                        if k.macho.segments[ts].sections[x].size != u64(0) &&
-                                k.macho.segments[ts].sections[x].addr < tgt + u64(0x1000) &&
-                                tgt < k.macho.segments[ts].sections[x].addr + k.macho.segments[ts].sections[x].size {
-                            ok = true
-                        }
-                    }
-                    if !ok {
-                        continue
-                    }
-                } else if section_index_for_va(k.macho, tgt) < 0 {
-                    continue
-                }
-                new_pc := translate_va(k, va)?
-                new_tgt := translate_va(k, tgt)?
-                mut new_ins := ins
-                if typ == "ADRP" {
-                    old_d := delta_of(tgt & ~u64(0xFFF), va & ~u64(0xFFF))
-                    new_d := delta_of(new_tgt & ~u64(0xFFF), new_pc & ~u64(0xFFF))
-                    if old_d.neg == new_d.neg && old_d.mag == new_d.mag {
-                        continue
-                    }
-                    if (new_d.mag >> 12) > (u64(1) << 20) {
-                        return Err(fail("{k.identifier}: PC-relative ADRP at 0x{va:x} out of range in coalesced layout"))
-                    }
-                    mut page_delta := new_d.mag >> 12
-                    if new_d.neg {
-                        page_delta = (neg64(new_d.mag)) >> 12
-                    }
-                    imm := page_delta & u64(0x1FFFFF)
-                    new_ins = (ins & u32(0x9F00001F)) | (u32(imm & u64(3)) << 29) |
-                        (u32((imm >> 2) & u64(0x7FFFF)) << 5)
-                } else if typ == "B/BL" {
-                    d := delta_of(new_tgt, new_pc)
-                    if d.mag % 4 != 0 || d.mag >= (u64(128) << 20) {
-                        return Err(fail("{k.identifier}: PC-relative {typ} at 0x{va:x} out of range in coalesced layout"))
-                    }
-                    mut bits := d.mag >> 2
-                    if d.neg {
-                        bits = (neg64(d.mag)) >> 2
-                    }
-                    new_ins = (ins & u32(0xFC000000)) | (u32(bits & u64(0x3FFFFFF)))
-                } else if typ == "TBZ/TBNZ" {
-                    d := delta_of(new_tgt, new_pc)
-                    if d.mag % 4 != 0 || d.mag >= (u64(1) << 16) {
-                        return Err(fail("{k.identifier}: PC-relative {typ} at 0x{va:x} out of range in coalesced layout (target 0x{tgt:x} -> 0x{new_tgt:x})"))
-                    }
-                    mut bits := d.mag >> 2
-                    if d.neg {
-                        bits = (neg64(d.mag)) >> 2
-                    }
-                    new_ins = (ins & u32(0xFFF8001F)) | (u32(bits & u64(0x3FFF)) << 5)
-                } else {
-                    d := delta_of(new_tgt, new_pc)
-                    if d.mag % 4 != 0 || d.mag >= (u64(1) << 20) {
-                        return Err(fail("{k.identifier}: PC-relative {typ} at 0x{va:x} out of range in coalesced layout (target 0x{tgt:x} -> 0x{new_tgt:x})"))
-                    }
-                    if typ == "ADR" {
-                        mut bits := d.mag
-                        if d.neg {
-                            bits = neg64(d.mag)
-                        }
-                        imm := bits & u64(0x1FFFFF)
-                        new_ins = (ins & u32(0x9F00001F)) | (u32(imm & u64(3)) << 29) |
-                            (u32((imm >> 2) & u64(0x7FFFF)) << 5)
-                    } else {
-                        mut bits := d.mag >> 2
-                        if d.neg {
-                            bits = (neg64(d.mag)) >> 2
-                        }
-                        new_ins = (ins & u32(0xFF80001F)) | (u32(bits & u64(0x7FFFF)) << 5)
-                    }
-                }
-                if new_ins != ins {
-                    wr_u32(mut image[img].buf, off, new_ins)
-                    fixed += 1
-                }
-            }
+        sec_size := sec.size
+        if sec_size > u64(2147483647) {
+            continue
         }
+        n_ins := int(sec_size / u64(4))
+        if n_ins < 0 || n_ins > 2147483647 {
+            continue
+        }
+        fixed = fixed.sat_add(pc_fix_sec(k, seg.vmaddr, sec, mut image, img, sorted_cov, n_ins)?)
     }
     return fixed
+}
+
+fn pc_fix_sec(k: Kext, seg_vmaddr: u64, sec: Section, mut image: [..]SegImage, img: int, sorted_cov: []int, n_ins: int) -> Result[int, Fail] {
+    mut fixed := 0
+    for idx in 0..n_ins {
+    va := u64(w64(sec.addr) + w64(u64(idx & 2147483647) * u64(4)))
+    if has_covered(sorted_cov[..], va) {
+        continue
     }
+    off64 := u64(w64(va) - w64(seg_vmaddr))
+    if off64 > u64(2147483647) {
+        continue
+    }
+    off := int(off64)
+    ins := seg_read32(image, img, off, "{k.identifier}: instruction outside segment") or {
+        continue
+    }
+    mut typ := ""
+    mut tgt := u64(0)
+    if (ins & u32(0x9F000000)) == u32(0x90000000) {
+        typ = "ADRP"
+        imm := sext_u32((((ins >> 5) & u32(0x7FFFF)) << 2) | ((ins >> 29) & u32(3)), u32(1) << u32(20), i64(1) << i64(21))
+        tgt = add_i64(va & ~u64(0xFFF), imm << 12)
+    } else if (ins & u32(0x9F000000)) == u32(0x10000000) {
+        typ = "ADR"
+        imm := sext_u32((((ins >> 5) & u32(0x7FFFF)) << 2) | ((ins >> 29) & u32(3)), u32(1) << u32(20), i64(1) << i64(21))
+        tgt = add_i64(va, imm)
+    } else if (ins & u32(0x7C000000)) == u32(0x14000000) {
+        typ = "B/BL"
+        imm := sext_u32(ins & u32(0x3FFFFFF), u32(1) << u32(25), i64(1) << i64(26))
+        tgt = add_i64(va, imm << 2)
+    } else if ((ins >> 24) & u32(0x3F)) == u32(0x18) || ((ins >> 24) & u32(0x3F)) == u32(0x1C) {
+        typ = "LDR-literal"
+        imm := sext_u32((ins >> 5) & u32(0x7FFFF), u32(1) << u32(18), i64(1) << i64(19))
+        tgt = add_i64(va, imm << 2)
+    } else if (ins & u32(0x7E000000)) == u32(0x34000000) {
+        typ = "CBZ/CBNZ"
+        imm := sext_u32((ins >> 5) & u32(0x7FFFF), u32(1) << u32(18), i64(1) << i64(19))
+        tgt = add_i64(va, imm << 2)
+    } else if (ins & u32(0x7E000000)) == u32(0x36000000) {
+        typ = "TBZ/TBNZ"
+        imm := sext_u32((ins >> 5) & u32(0x3FFF), u32(1) << u32(13), i64(1) << i64(14))
+        tgt = add_i64(va, imm << 2)
+    } else {
+        continue
+    }
+    if typ == "ADRP" {
+        ts := segment_index_for_va(k.macho, tgt)
+        if ts < 0 {
+            continue
+        }
+        if ts >= k.macho.segments.len {
+            continue
+        }
+        tseg := k.macho.segments[ts].clone()
+        mut ok := false
+        for x in 0..tseg.sections.len {
+            sec_t := tseg.sections[x].clone()
+            if sec_t.size != u64(0) &&
+                    sec_t.addr < u64(w64(tgt) + w64(0x1000)) &&
+                    tgt < u64(w64(sec_t.addr) + w64(sec_t.size)) {
+                ok = true
+            }
+        }
+        if !ok {
+            continue
+        }
+    } else if section_index_for_va(k.macho, tgt) < 0 {
+        continue
+    }
+    new_pc := translate_va(k, va)?
+    new_tgt := translate_va(k, tgt)?
+    mut new_ins := ins
+    if typ == "ADRP" {
+        old_d := delta_of(tgt & ~u64(0xFFF), va & ~u64(0xFFF))
+        new_d := delta_of(new_tgt & ~u64(0xFFF), new_pc & ~u64(0xFFF))
+        if old_d.neg == new_d.neg && old_d.mag == new_d.mag {
+            continue
+        }
+        if (new_d.mag >> 12) > (u64(1) << 20) {
+            return Err(fail("{k.identifier}: PC-relative ADRP at 0x{va:x} out of range in coalesced layout"))
+        }
+        mut page_delta := new_d.mag >> 12
+        if new_d.neg {
+            page_delta = (neg64(new_d.mag)) >> 12
+        }
+        imm := page_delta & u64(0x1FFFFF)
+        new_ins = (ins & u32(0x9F00001F)) | (u32(imm & u64(3)) << 29) |
+            (u32((imm >> 2) & u64(0x7FFFF)) << 5)
+    } else if typ == "B/BL" {
+        d := delta_of(new_tgt, new_pc)
+        if d.mag % 4 != 0 || d.mag >= (u64(128) << 20) {
+            return Err(fail("{k.identifier}: PC-relative {typ} at 0x{va:x} out of range in coalesced layout"))
+        }
+        mut bits := d.mag >> 2
+        if d.neg {
+            bits = (neg64(d.mag)) >> 2
+        }
+        new_ins = (ins & u32(0xFC000000)) | (u32(bits & u64(0x3FFFFFF)))
+    } else if typ == "TBZ/TBNZ" {
+        d := delta_of(new_tgt, new_pc)
+        if d.mag % 4 != 0 || d.mag >= (u64(1) << 16) {
+            return Err(fail("{k.identifier}: PC-relative {typ} at 0x{va:x} out of range in coalesced layout (target 0x{tgt:x} -> 0x{new_tgt:x})"))
+        }
+        mut bits := d.mag >> 2
+        if d.neg {
+            bits = (neg64(d.mag)) >> 2
+        }
+        new_ins = (ins & u32(0xFFF8001F)) | (u32(bits & u64(0x3FFF)) << 5)
+    } else {
+        d := delta_of(new_tgt, new_pc)
+        if d.mag % 4 != 0 || d.mag >= (u64(1) << 20) {
+            return Err(fail("{k.identifier}: PC-relative {typ} at 0x{va:x} out of range in coalesced layout (target 0x{tgt:x} -> 0x{new_tgt:x})"))
+        }
+        if typ == "ADR" {
+            mut bits := d.mag
+            if d.neg {
+                bits = neg64(d.mag)
+            }
+            imm := bits & u64(0x1FFFFF)
+            new_ins = (ins & u32(0x9F00001F)) | (u32(imm & u64(3)) << 29) |
+                (u32((imm >> 2) & u64(0x7FFFF)) << 5)
+        } else {
+            mut bits := d.mag >> 2
+            if d.neg {
+                bits = (neg64(d.mag)) >> 2
+            }
+            new_ins = (ins & u32(0xFF80001F)) | (u32(bits & u64(0x7FFFF)) << 5)
+        }
+    }
+    if new_ins != ins {
+        seg_write32(mut image, img, off, new_ins, "{k.identifier}: PC-relative patch outside segment")?
+        fixed = fixed.sat_add(1)
+    }
+    }
+    return fixed
 }
 
 fn sort_ints(xs: []int) -> [..]int {
@@ -893,39 +1142,57 @@ fn sort_ints(xs: []int) -> [..]int {
     return out
 }
 
+fn hdr_off(cmd_off: int, hdr_base: int, field: int) -> int {
+    if cmd_off < hdr_base || hdr_base < 0 {
+        return -1
+    }
+    return cmd_off.sat_sub(hdr_base).sat_add(field)
+}
+
 fn rewrite_kext_header(kexts: []Kext, ki: int, mut image: [..]SegImage, zero_ext_relocs: bool, zero_loc_relocs: bool, translate_symtab: bool) -> Result[void, Fail] {
+    if ki < 0 || ki >= kexts.len {
+        return Err(fail("kext index out of range"))
+    }
     with k := kexts[ki] {
     text_img := image_find(image, "__TEXT")
     link_img := image_find(image, "__LINKEDIT")
-    if text_img < 0 {
+    if text_img < 0 || text_img >= image.len {
         return Err(fail("{k.identifier}: no __TEXT segment"))
     }
     text_seg := segment_index_by_name(k.macho, "__TEXT")
-    hdr_base := int(k.macho.segments[text_seg].fileoff)
-    for seg_i in 0..k.macho.segments.len {
-        wr_u64(mut image[text_img].buf, k.macho.segments[seg_i].cmd_off - hdr_base + 24, k.macho.segments[seg_i].new_vmaddr)
-        for sec_i in 0..k.macho.segments[seg_i].sections.len {
-            if k.macho.segments[seg_i].sections[sec_i].size != u64(0) ||
-                    k.macho.segments[seg_i].sections[sec_i].addr != u64(0) {
-                mut addr := k.macho.segments[seg_i].sections[sec_i].addr
-                if k.macho.segments[seg_i].sections[sec_i].addr != u64(0) {
-                    addr = translate_va(k, k.macho.segments[seg_i].sections[sec_i].addr)?
+    if text_seg < 0 || text_seg >= k.macho.segments.len {
+        return Err(fail("{k.identifier}: no __TEXT segment"))
+    }
+    fo := k.macho.segments[text_seg].fileoff
+    if fo > u64(2147483647) {
+        return Err(fail("{k.identifier}: __TEXT file offset exceeds file"))
+    }
+    hdr_base := int(fo)
+    for seg in k.macho.segments {
+        wo := hdr_off(seg.cmd_off, hdr_base, 24)
+        seg_write64(mut image, text_img, wo, seg.new_vmaddr, "{k.identifier}: segment command outside __TEXT header")?
+        for sec in seg.sections {
+            if sec.size != u64(0) || sec.addr != u64(0) {
+                mut addr := sec.addr
+                if sec.addr != u64(0) {
+                    addr = translate_va(k, sec.addr)?
                 }
-                wr_u64(mut image[text_img].buf, k.macho.segments[seg_i].sections[sec_i].cmd_off - hdr_base + 32, addr)
+                so := hdr_off(sec.cmd_off, hdr_base, 32)
+                seg_write64(mut image, text_img, so, addr, "{k.identifier}: section command outside __TEXT header")?
             }
         }
     }
     if k.macho.has_dysymtab && link_img >= 0 {
         for co in k.macho.cmd_offsets {
             if co.cmd == LC_DYSYMTAB {
-                base := co.off - hdr_base + 8 + 14 * 4
+                bo := hdr_off(co.off, hdr_base, 8 + 14 * 4)
                 if zero_ext_relocs {
-                    wr_u32(mut image[text_img].buf, base, u32(0))
-                    wr_u32(mut image[text_img].buf, base + 4, u32(0))
+                    seg_write32(mut image, text_img, bo, u32(0), "{k.identifier}: dysymtab outside __TEXT header")?
+                    seg_write32(mut image, text_img, bo.sat_add(4), u32(0), "{k.identifier}: dysymtab outside __TEXT header")?
                 }
                 if zero_loc_relocs {
-                    wr_u32(mut image[text_img].buf, base + 8, u32(0))
-                    wr_u32(mut image[text_img].buf, base + 12, u32(0))
+                    seg_write32(mut image, text_img, bo.sat_add(8), u32(0), "{k.identifier}: dysymtab outside __TEXT header")?
+                    seg_write32(mut image, text_img, bo.sat_add(12), u32(0), "{k.identifier}: dysymtab outside __TEXT header")?
                 }
                 break
             }
@@ -933,14 +1200,35 @@ fn rewrite_kext_header(kexts: []Kext, ki: int, mut image: [..]SegImage, zero_ext
     }
     if translate_symtab && k.macho.has_symtab && link_img >= 0 {
         le_seg := segment_index_by_name(k.macho, "__LINKEDIT")
-        if le_seg < 0 {
+        if le_seg < 0 || le_seg >= k.macho.segments.len {
             return Err(fail("{k.identifier}: no __LINKEDIT segment"))
         }
-        base_off := int(k.macho.symoff) - int(k.macho.segments[le_seg].fileoff)
+        le_fo := k.macho.segments[le_seg].fileoff
+        if le_fo > u64(2147483647) {
+            return Err(fail("{k.identifier}: symbol table exceeds file"))
+        }
+        if k.macho.symoff > u32(2147483647) {
+            return Err(fail("{k.identifier}: symbol table exceeds file"))
+        }
+        base_off := int(k.macho.symoff) - int(le_fo)
+        if base_off < 0 {
+            return Err(fail("{k.identifier}: symbol table outside __LINKEDIT"))
+        }
         for idx in 0..k.macho.symbols.len {
+            mut va := u64(0)
+            mut do_write := false
             if symbol_defined(k.macho.symbols[idx]) && k.macho.symbols[idx].n_sect != u8(0) {
-                va := symbol_new_va(k, idx) or { continue }
-                wr_u64(mut image[link_img].buf, base_off + idx * 16 + 8, va)
+                switch symbol_new_va(k, idx) {
+                    case Ok(v):
+                        va = v
+                        do_write = true
+                    case Err(_):
+                }
+            }
+            if do_write {
+                seg_write64(mut image, link_img,
+                    base_off.sat_add(idx.sat_mul(16)).sat_add(8), va,
+                    "{k.identifier}: symbol table outside __LINKEDIT")?
             }
         }
     }
@@ -949,6 +1237,9 @@ fn rewrite_kext_header(kexts: []Kext, ki: int, mut image: [..]SegImage, zero_ext
 }
 
 fn patch_kmod_info(kexts: []Kext, ki: int, mut image: [..]SegImage, size: u64, hdr_size: u64) -> Result[u64, Fail] {
+    if ki < 0 || ki >= kexts.len {
+        return Err(fail("kext index out of range"))
+    }
     with k := kexts[ki] {
     sym_opt := symbol_by_name(k.macho, "_kmod_info")
     mut si := 0
@@ -958,35 +1249,39 @@ fn patch_kmod_info(kexts: []Kext, ki: int, mut image: [..]SegImage, size: u64, h
         case None:
             return Err(fail("{k.identifier}: no _kmod_info symbol"))
     }
+    if si < 0 || si >= k.macho.symbols.len {
+        return Err(fail("{k.identifier}: _kmod_info symbol out of range"))
+    }
     kinfo_va := k.macho.symbols[si].n_value
     seg_i := segment_index_for_va(k.macho, kinfo_va)
-    if seg_i < 0 {
+    if seg_i < 0 || seg_i >= k.macho.segments.len {
         return Err(fail("{k.identifier}: _kmod_info outside segments"))
     }
     img := image_find(image, k.macho.segments[seg_i].segname)
-    if img < 0 {
+    if img < 0 || img >= image.len {
         return Err(fail("{k.identifier}: _kmod_info segment missing"))
     }
-    off := int(kinfo_va - k.macho.segments[seg_i].vmaddr)
-    if off < 0 || off + 192 > image[img].buf.len {
+    off64 := u64(w64(kinfo_va) - w64(k.macho.segments[seg_i].vmaddr))
+    if off64 > u64(2147483647) {
         return Err(fail("{k.identifier}: _kmod_info outside segment bytes"))
     }
-    wr_u64(mut image[img].buf, off + KMOD_NEXT, u64(0))
-    wr_u32(mut image[img].buf, off + KMOD_REFERENCE_LIST, u32(0))
-    wr_u32(mut image[img].buf, off + KMOD_REFERENCE_LIST + 4, u32(0))
-    wr_u64(mut image[img].buf, off + KMOD_ADDRESS, k.load_addr)
-    wr_u64(mut image[img].buf, off + KMOD_SIZE, size)
-    wr_u64(mut image[img].buf, off + KMOD_HDR_SIZE, hdr_size)
+    off := int(off64)
+    seg_write64(mut image, img, off.sat_add(KMOD_NEXT), u64(0), "{k.identifier}: _kmod_info outside segment bytes")?
+    seg_write32(mut image, img, off.sat_add(KMOD_REFERENCE_LIST), u32(0), "{k.identifier}: _kmod_info outside segment bytes")?
+    seg_write32(mut image, img, off.sat_add(KMOD_REFERENCE_LIST).sat_add(4), u32(0), "{k.identifier}: _kmod_info outside segment bytes")?
+    seg_write64(mut image, img, off.sat_add(KMOD_ADDRESS), k.load_addr, "{k.identifier}: _kmod_info outside segment bytes")?
+    seg_write64(mut image, img, off.sat_add(KMOD_SIZE), size, "{k.identifier}: _kmod_info outside segment bytes")?
+    seg_write64(mut image, img, off.sat_add(KMOD_HDR_SIZE), hdr_size, "{k.identifier}: _kmod_info outside segment bytes")?
     st := symbol_by_name(k.macho, "_start")
     switch st {
         case Some(sidx):
-            wr_u64(mut image[img].buf, off + KMOD_START, symbol_new_va(k, sidx)?)
+            seg_write64(mut image, img, off.sat_add(KMOD_START), symbol_new_va(k, sidx)?, "{k.identifier}: _kmod_info outside segment bytes")?
         case None:
     }
     sp := symbol_by_name(k.macho, "_stop")
     switch sp {
         case Some(sidx):
-            wr_u64(mut image[img].buf, off + KMOD_STOP, symbol_new_va(k, sidx)?)
+            seg_write64(mut image, img, off.sat_add(KMOD_STOP), symbol_new_va(k, sidx)?, "{k.identifier}: _kmod_info outside segment bytes")?
         case None:
     }
     return translate_va(k, kinfo_va)?

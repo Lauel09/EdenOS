@@ -110,13 +110,18 @@ label (NSView *view, NSString *text, CGFloat y)
   add_item (main, @"Hide Prompt", @selector (hide:), @"h", NSApp);
   add_item (main, @"Quit", @selector (terminate:), @"q", NSApp);
   [NSApp setMainMenu:main];
-  /* GNUstep uses the process name for the menu window when installing it. */
-  [[main window] setTitle:@"Prompt"];
+  /* GNUstep uses the process name for the menu window when installing it.
+   * A20: Apple NSMenu has no -window (host probe out/A20/hostprobe2.log:
+   * respondsToSelector=0, performSelector throws); guard the GNUstep-ism. */
+  if ([main respondsToSelector:@selector(window)])
+    [[main window] setTitle:@"Prompt"];
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification
 {
+  NSLog(@"A13KEYDIAG didFinish entry");
   [self buildMenus];
+  NSLog(@"A13KEYDIAG didFinish afterBuildMenus");
   NSArray *args = [[NSProcessInfo processInfo] arguments];
   NSUInteger index = [args indexOfObject:@"--directory"];
   NSString *directory = index != NSNotFound && index + 1 < [args count]
@@ -134,8 +139,10 @@ label (NSView *view, NSString *text, CGFloat y)
 - (TerminalView *)openDirectory:(NSString *)directory
                         profile:(NSString *)profile
 {
+  NSLog(@"A13KEYDIAG openDir profile=%@", profile);
   TerminalPreferences *preferences
       = AUTORELEASE ([[TerminalPreferences alloc] initWithProfileName:profile]);
+  NSLog(@"A13KEYDIAG openDir prefsDone");
   NSWindow *window = [[NSWindow alloc]
       initWithContentRect:NSMakeRect (100, 100, 100, 100)
                 styleMask:NSTitledWindowMask | NSClosableWindowMask
@@ -152,13 +159,16 @@ label (NSView *view, NSString *text, CGFloat y)
   [window setContentSize:[terminal
                              contentSizeForColumns:[preferences terminalColumns]
                                               rows:[preferences terminalRows]]];
+  NSLog(@"A13KEYDIAG openDir viewDone termRC=%lu", [terminal retainCount]);
   RELEASE (terminal);
+  NSLog(@"A13KEYDIAG openDir afterRelease");
   [window setDelegate:self];
   [_windows addObject:window];
   _lastTerminalWindow = window;
   RELEASE (window);
   [window makeKeyAndOrderFront:nil];
   [window makeFirstResponder:terminal];
+  NSLog(@"A13KEYDIAG openDir beforeStart term=%@", terminal);
   NSError *error = nil;
   if (![terminal startInDirectory:directory error:&error])
     {

@@ -34,6 +34,20 @@ static void *thread_main(void *arg)
     return arg;
 }
 
+/* > 4 KiB frame: forces the compiler to emit a ___chkstk_darwin call, the
+ * Darwin arm64 stack-probe helper exported by libsystem_pthread. */
+__attribute__((noinline)) static int bigframe(int seed)
+{
+    volatile unsigned char buf[64 * 1024];
+    unsigned i;
+    for (i = 0; i < sizeof buf; i += 4096)
+        buf[i] = (unsigned char)(seed + i / 4096);
+    int sum = 0;
+    for (i = 0; i < sizeof buf; i += 4096)
+        sum += buf[i];
+    return sum;
+}
+
 int main(int argc, char **argv)
 {
     printf("A15-C-START argc=%d\n", argc);
@@ -58,6 +72,12 @@ int main(int argc, char **argv)
         return printf("A15-C-SORT-FAIL\n"), 1;
     free(v);
     printf("A15-C-SORT-OK\n");
+
+    /* large stack frame -> ___chkstk_darwin */
+    if (bigframe(7) != 232)
+        return printf("A15-C-BIGFRAME-FAIL %d\n", bigframe(7)), 1;
+    printf("A15-C-BIGFRAME-OK\n");
+
 
     /* stdio on a real file */
     const char *path = "/tmp/a15-compat-c.txt";

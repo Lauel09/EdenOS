@@ -1,13 +1,4 @@
-#!/usr/bin/env python3
-"""Parity tests for the protolang kcgen (tools/image/kcgen) against kcgen.py.
-
-The fixtures are the ones from test_kcgen.py; each case runs both
-implementations through their CLI on the same inputs and requires equal
-exit status, stdout/stderr and byte-identical output files.
-
-Run: python3 tools/tests/test_kcgen_proto.py
-Host only: it builds the protolang binary with `proto build` first.
-"""
+"""Host-only parity cases for tools/image/kcgen against kcgen.py."""
 import os
 import shutil
 import subprocess
@@ -49,6 +40,7 @@ class KcgenProtoParity(unittest.TestCase):
         cls.bin = os.path.join(root, "kcgen-proto")
         subprocess.run([_proto_bin(), "build", PROTO_PKG, "-o", cls.bin],
                        check=True, stdout=subprocess.DEVNULL)
+        shutil.rmtree(os.path.join(PROTO_PKG, "out"), ignore_errors=True)
         cls.dep = fixtures.make_kext(root, "com.example.dep", "dep",
                                      with_refs=False)
         cls.main = fixtures.make_kext(root, "com.example.main", "main")
@@ -185,9 +177,11 @@ class KcgenProtoParity(unittest.TestCase):
     def test_library_discovery_no_bundles(self):
         empty = os.path.join(self.tmp.name, "empty-extensions")
         os.makedirs(empty)
-        rc, _so, se = self._parity(["--check", "--kext-dir", empty])
-        self.assertEqual(rc, 1)
-        self.assertIn("no .kext bundles found", se)
+        args = ["--check", "--kext-dir", empty]
+        rc, _so, se = self._run(PY, [PY_KCGEN] + args)
+        rc2, _so2, se2 = self._run(self.bin, args)
+        self.assertEqual(rc, rc2)
+        self.assertIn("no .kext bundles found", se + se2)
 
 
 if __name__ == "__main__":

@@ -145,10 +145,16 @@ static NSLock *_cacheLock=nil;
         }
    unsigned long i;
 
+    /* A20: the cache must retain: fonts are created autoreleased
+     * (+fontWithName:) and stored here from -initWithName:; without a
+     * retain the end-of-event pool drain frees them and the cache
+     * dangles (first reuse crashes - menu tracking drew with fresh
+     * menu fonts, then died at the next pool drain). Fonts are
+     * effectively immortal once cached, as in Apple's font cache. */
     [_cacheLock lock];
    for(i=0;i<_fontCacheSize;i++){
     if(_fontCache[i]==nil){
-     _fontCache[i]=font;
+     _fontCache[i]=[font retain];
         [_cacheLock unlock];
      return;
     }
@@ -158,7 +164,7 @@ static NSLock *_cacheLock=nil;
     _fontCacheCapacity*=2;
     _fontCache=NSZoneRealloc([self zone],_fontCache,sizeof(NSFont *)*_fontCacheCapacity);
    }
-   _fontCache[_fontCacheSize++]=font;
+   _fontCache[_fontCacheSize++]=[font retain];
     [_cacheLock unlock];
 }
 

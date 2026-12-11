@@ -138,7 +138,9 @@ CFLAGS = -ObjC -DCF_BUILDING_CF -DU_SHOW_CPLUSPLUS_API -DU_SHOW_DRAFT_API \
         -I${.CURDIR:H}/Foundation/Headers \
 	-include${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk/mach/error.h \
 	-include${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/mach/mach/mach.h \
-	-include${.CURDIR}/CoreFoundation_Prefix.h
+	-include${.CURDIR}/CoreFoundation_Prefix.h \
+	-include${.CURDIR}/CFRunLoop.h \
+	-include${.CURDIR}/CFStream.h
 
 # arm64 (lane A3c): TUs here compile with -I Kernel/xnu/bsd first, whose
 # sys/cdefs.h leaves __DARWIN_ONLY_64_BIT_INO_T undefined for macOS, so

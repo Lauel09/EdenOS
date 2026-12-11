@@ -200,10 +200,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)keyUp:(NSEvent *)event {
+   NSLog(@"A13KEYDIAG respKeyUp self=%s next=%s resp=%d",
+         NSStringFromClass([self class]).UTF8String,
+         _nextResponder ? NSStringFromClass([_nextResponder class]).UTF8String : "nil",
+         _nextResponder ? (int)[_nextResponder respondsToSelector:_cmd] : -1);
    [_nextResponder performSelector:_cmd withObject:event];
 }
 
 -(void)keyDown:(NSEvent *)event {
+   NSLog(@"A13KEYDIAG respKeyDown self=%s next=%s resp=%d",
+         NSStringFromClass([self class]).UTF8String,
+         _nextResponder ? NSStringFromClass([_nextResponder class]).UTF8String : "nil",
+         _nextResponder ? (int)[_nextResponder respondsToSelector:_cmd] : -1);
    [_nextResponder performSelector:_cmd withObject:event];
 }
 

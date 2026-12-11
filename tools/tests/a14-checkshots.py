@@ -135,6 +135,31 @@ for name in ("shot1.ppm", "shot2.ppm"):
           (name, w, h, ", ".join("#%02x%02x%02x(x%d)" % (c[0], c[1], c[2], n)
                                  for c, n in top)), flush=True)
 
+if qmode == "compat":
+    # A18: the host-SDK Cocoa client (320x220 content view filled with
+    # NSColor 0.05/0.75/0.15 -> ~0x0cbf26) must be visible on the scanout.
+    path = os.path.join(out, "shot3.ppm")
+    if not os.path.exists(path):
+        check("shot3.ppm", "MISSING", False, "no %s" % path)
+    else:
+        try:
+            w, h, px = read_ppm(path)
+            green = count_close(px, w, h, (0x0C, 0xBF, 0x26), 16)
+            check("shot3.ppm", "cocoa-green", green >= 20000,
+                  "got=%d want>=20000 px rgb=0cbf26" % green)
+            cnt = Counter()
+            for y in range(0, h, 4):
+                row = y * w * 3
+                for x in range(0, w, 4):
+                    o = row + x * 3
+                    cnt[(px[o], px[o + 1], px[o + 2])] += 1
+            top = cnt.most_common(3)
+            print("A14-SHOT shot3.ppm:INFO size=%dx%d dominant=%s" %
+                  (w, h, ", ".join("#%02x%02x%02x(x%d)" % (c[0], c[1], c[2], n)
+                                   for c, n in top)), flush=True)
+        except Exception as e:
+            check("shot3.ppm", "PARSE", False, repr(e))
+
 if qmode == "wswin":
     # Milestone 2: the client window must be visible on the real scanout.
     # The content view is 360x240 = 86400 px; decorations trim a little.

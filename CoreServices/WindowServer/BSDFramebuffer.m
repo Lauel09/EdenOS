@@ -22,6 +22,7 @@
 
 #import "BSDFramebuffer.h"
 #include "a14trace.h"
+#include "wsrawlog.h"
 #include "WSCompat.h"
 #import <sys/types.h>
 #import <sys/ipc.h>

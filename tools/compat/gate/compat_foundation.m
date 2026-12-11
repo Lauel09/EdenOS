@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/ucontext.h>
+#include <time.h>
 #include <unistd.h>
 
 static int failures;
@@ -165,7 +166,13 @@ int main(void)
         stage("PROCINFO");
 
         NSDate *now = [NSDate date];
-        if (now == nil || [now timeIntervalSince1970] < 1600000000.0) {
+        time_t wall = time(NULL);
+        double ts = now ? [now timeIntervalSince1970] : -1.0;
+        double diff = ts - (double)wall;
+        if (diff < 0)
+            diff = -diff;
+        printf("A15-FND-DATE ts=%.0f time=%lld\n", ts, (long long)wall);
+        if (now == nil || ts <= 0 || wall <= 0 || diff > 2.0) {
             printf("A15-FND-DATE-FAIL\n");
             return 1;
         }

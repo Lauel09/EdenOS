@@ -16,3 +16,6 @@ HEAT 2026-12-11 23:04: overheat at 8 lanes (load 13.7) from lane greps/git/host-
 SAFE EDITS 2026-12-11 23:3x: lanes edited A64-gate-boot.sh in place while BULKTEST ran it -> bogus syntax error, lane spent turns investigating. Fix: gate-boot/ladder self-snapshot (GATE_SNAPSHOT/GATE_SELF), preamble SAFE EDITS rule (tmp + sh -n + mv; rerun once on syntax error).
 
 2026-12-11 23:5x: user asked for one more testing flow -> BULKTEST2 (LANE_ROLE=bulktest, persistent), gate scripts use BOOT_SLOTS "1 2", claim protocol fleet/claims/<lane>-<mtime>, out/arm64-bulktest2. fleet/max 8 (heat: 2 guests now possible).
+
+HEAT 2026-12-12 02:18: load 26 from OpenCode per-step git snapshots of the whole eden-os tree (~/.local/share/opencode/snapshot), worse with faster models (Ember). Fix: fleet oc-xdg/opencode/opencode.json = {"snapshot": false} (repo tools/fleet/oc-xdg too); install.sh now always copies it. Running opencode runs only pick up config on restart. Never re-enable snapshots for lanes.
+User 2026-12-12 02:2x: also set "snapshot": false in user's ~/.config/opencode/opencode.json (desktop app + own sessions); backup was in session scratchpad.

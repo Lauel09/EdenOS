@@ -105,6 +105,20 @@ typedef struct {
     UINTN NumberOfTableEntries; void *ConfigurationTable;
 } EFI_SYSTEM_TABLE;
 
+/* UEFI 2.x §8.3 time services: EFI_TIME and the GetTime member of
+ * EFI_RUNTIME_SERVICES (first entry after the table header; only that
+ * member is used, so the rest of the table is not declared). */
+typedef struct {
+    UINT16 Year; UINT8 Month; UINT8 Day; UINT8 Hour; UINT8 Minute; UINT8 Second;
+    UINT8 Pad1; UINT32 Nanosecond; UINT16 TimeZone; UINT8 Daylight; UINT8 Pad2;
+} EFI_TIME;
+typedef struct { UINT32 Resolution; UINT32 Accuracy; UINT8 SetsToZero; } EFI_TIME_CAPABILITIES;
+typedef struct {
+    EFI_TABLE_HEADER Hdr;
+    EFI_STATUS (EFIAPI *GetTime)(EFI_TIME *Time, EFI_TIME_CAPABILITIES *Capabilities);
+} EFI_RUNTIME_SERVICES;
+_Static_assert(sizeof(EFI_TIME) == 16, "EFI_TIME layout (UEFI 2.x §8.3)");
+
 #pragma pack(push, 1)
 typedef struct { UINT8 Type; UINT8 SubType; UINT16 Length; } EFI_DEVICE_PATH_HEADER;
 #pragma pack(pop)
@@ -561,6 +575,60 @@ static UINTN gBootArgsFileLen;
 static UINT64 rd_cntfrq(void) { UINT64 v; __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(v)); return v; }
 static UINT64 rd_mpidr(void) { UINT64 v; __asm__ volatile("mrs %0, mpidr_el1" : "=r"(v)); return v; }
 static UINT64 round_up(UINT64 v, UINT64 a) { return (v + a - 1) & ~(a - 1); }
+
+static int is_leap_year(UINT32 y) { return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0; }
+
+/* EFI_TIME -> Unix UTC seconds; 0 for an implausible date. TimeZone is the
+ * UEFI offset-from-UTC in minutes (0x07ff = unspecified, which is what
+ * QEMU/EDK2's PL031-backed clock returns: treat it as UTC). */
+static UINT64 efi_time_to_unix(const EFI_TIME *t)
+{
+    static const UINT8 mdays[12] = {31,28,31,30,31,30,31,31,30,31,30,31};
+    UINT64 days = 0;
+    UINT32 y, m;
+    int tz;
+    if (t->Year < 1970 || t->Year > 2200 || t->Month < 1 || t->Month > 12 ||
+        t->Day < 1 || t->Day > 31 || t->Hour > 23 || t->Minute > 59 || t->Second > 60) {
+        return 0;
+    }
+    for (y = 1970; y < t->Year; y++) { days += is_leap_year(y) ? 366 : 365; }
+    for (m = 1; m < t->Month; m++) { days += mdays[m - 1] + (m == 2 && is_leap_year(t->Year)); }
+    days += t->Day - 1;
+    {
+        UINT64 secs = days * 86400 + (UINT64)t->Hour * 3600 + (UINT64)t->Minute * 60 + t->Second;
+        tz = (int)(short)t->TimeZone;
+        if (tz != 0x7ff && tz != 0) {
+            if (tz > 0) { secs -= (UINT64)tz * 60; } else { secs += (UINT64)(-tz) * 60; }
+        }
+        return secs;
+    }
+}
+
+/* UTC seconds from the firmware runtime time service (UEFI 2.x §8.3), or 0
+ * when the firmware has none: the kernel keeps its inherited epoch-0 clock
+ * then. Works on QEMU/EDK2 and real UEFI; no device address is assumed. */
+static UINT64 rtc_utc_seconds(EFI_SYSTEM_TABLE *st)
+{
+    EFI_RUNTIME_SERVICES *rs;
+    EFI_TIME et;
+    EFI_TIME_CAPABILITIES ec;
+    UINT64 secs;
+
+    if (!st || !st->RuntimeServices) {
+        return 0;
+    }
+    rs = (EFI_RUNTIME_SERVICES *)st->RuntimeServices;
+    if (!rs->GetTime || EFI_ERROR(rs->GetTime(&et, &ec))) {
+        loader_log(LOG_WARN, "RTC: EFI GetTime unavailable; boot time unknown");
+        return 0;
+    }
+    secs = efi_time_to_unix(&et);
+    loader_log(LOG_INFO, "RTC: EFI GetTime %04u-%02u-%02u %02u:%02u:%02u tz=%d epoch=%llu",
+               (unsigned)et.Year, (unsigned)et.Month, (unsigned)et.Day,
+               (unsigned)et.Hour, (unsigned)et.Minute, (unsigned)et.Second,
+               (int)(short)et.TimeZone, secs);
+    return secs;
+}
 
 static EFI_STATUS read_file(EFI_BOOT_SERVICES *bs, EFI_SIMPLE_FILE_SYSTEM *fs,
                             const CHAR16 *path, void **out_buf, UINTN *out_size, UINTN *out_cap)
@@ -1039,6 +1107,14 @@ typedef struct {
     UINT64 mmio32_base, mmio32_size;
     int have_pio;
     UINT64 pio_base, pio_size;
+    int have_mmio64;
+    UINT64 mmio64_base, mmio64_size;
+
+    int have_prt;
+    const char *dsdt_src;
+    const char *prt_src;
+    UINT32 prt_count;
+    UINT64 prt_map[128][5];
 
     UINT32 ncpu;
     UINT64 cpu_mpidr[16];
@@ -1213,16 +1289,21 @@ static void acpi_parse_madt(const UINT8 *t, UINT32 len)
     }
 }
 
-/* GTDT (§5.2.24): NS EL1 GSIV +56, virtual timer GSIV +64, NS EL2 GSIV +72.
- * Secure EL1 (+48) is not used. EL2 virtual has no GTDT field: the DT
- * entry keeps the architectural PPI 29 as a logged fallback. */
+/* GTDT (§5.2.24): Secure EL1 GSIV +48, NS EL1 +56, virtual +64, NS EL2
+ * +72, then CntReadBase +80, PlatformTimerCount +88, PlatformTimerOffset
+ * +92, and (ACPI 6.5) the EL2 virtual timer GSIV at +96. DT entry [3] is
+ * the EL2 virtual PPI when firmware describes one, else the Secure EL1
+ * GSIV field, else the architectural 29 (last resort, logged). */
 static void acpi_parse_gtdt(const UINT8 *t, UINT32 len)
 {
+    UINT32 secure, el2virt;
     if (len < 80) { return; }
     gFacts.timer_irq[0] = rd_le32(t + 56);
     gFacts.timer_irq[1] = rd_le32(t + 64);
     gFacts.timer_irq[2] = rd_le32(t + 72);
-    gFacts.timer_irq[3] = 29;
+    secure = rd_le32(t + 48);
+    el2virt = (len >= 100) ? rd_le32(t + 96) : 0;
+    gFacts.timer_irq[3] = el2virt ? el2virt : (secure ? secure : 29);
     gFacts.have_timer = 1;
     gFacts.timer_src = "GTDT";
 }
@@ -1268,6 +1349,415 @@ static void acpi_parse_mcfg(const UINT8 *t, UINT32 len)
     }
 }
 
+/* ---- ACPI AML: PCI host bridge _PRT / _CRS (lane X5) ----
+ * Mini-parser for exactly the objects firmware emits for a PCI host
+ * bridge (QEMU gpex-acpi.c acpi_dsdt_add_pci_route_table / _CRS builder;
+ * ACPI 6.x §5.6.5 _PRT, §6.2.2/6.4 resource descriptors, §18.4 packages):
+ *   _PRT  = Name(_PRT, Package|VarPackage{ {addr,pin,source,idx}, ... })
+ *           addr=(dev<<16)|fn (fn may be 0xFFFF = all functions),
+ *           pin 0..3 = INTA..D, source = 0 (direct GSI in idx) or a
+ *           link-device name whose _CRS Interrupt descriptor carries
+ *           the GSI.
+ *   _CRS  = Name(_CRS, ResourceTemplate{ descriptors }) in a Buffer:
+ *           WordBusNumber (0x88 type 2) marks the host bridge, then
+ *           DWord/QWord Memory (0x87/0x8A type 0) and DWord IO (0x87
+ *           type 1) windows; CPU base = RangeMinimum + Translation.
+ * Both are also accepted in the Method form (flags byte, ReturnOp).
+ * The ravyn DT map is exact dev/fn, so a wildcard fn expands to fn 0
+ * only (the pre-X5 QEMU fallback likewise covered fn 0). Any shape we
+ * do not understand discards the whole object: the caller keeps the
+ * documented QEMU-virt fallback, so this can never regress it. */
+static const UINT8 *gAmlStart, *gAmlEnd;
+
+static int aml_pkglen(const UINT8 *p, const UINT8 *end, UINT64 *len,
+                      const UINT8 **data)
+{
+    UINT64 v;
+    UINT32 lead, i;
+    if (p >= end) { return 0; }
+    lead = (UINT32)p[0] >> 6;
+    if ((UINT64)(end - p) < 1u + lead) { return 0; }
+    v = (lead == 0) ? (UINT64)(p[0] & 0x3fu) : (UINT64)(p[0] & 0x0fu);
+    for (i = 0; i < lead; i++) { v |= (UINT64)p[1 + i] << (4 + 8 * i); }
+    /* PkgLength is inclusive of the PkgLength field itself (ACPI 6.x
+     * §18.4; QEMU build_prepend_package_length): payload = v - hdr. */
+    if (v < 1u + lead) { return 0; }
+    *len = v - (1u + lead);
+    *data = p + 1 + lead;
+    return (UINT64)(end - *data) >= *len;
+}
+static int aml_int_term(const UINT8 *p, const UINT8 *end, UINT64 *v,
+                        const UINT8 **next)
+{
+    if (p >= end) { return 0; }
+    switch (*p) {
+    case 0x00: *v = 0; break;
+    case 0x01: *v = 1; break;
+    case 0xff: *v = ~0ULL; break;
+    case 0x0a: if (end - p < 2) { return 0; } *v = p[1]; *next = p + 2; return 1;
+    case 0x0b: if (end - p < 3) { return 0; } *v = rd_le16(p + 1); *next = p + 3; return 1;
+    case 0x0c: if (end - p < 5) { return 0; } *v = rd_le32(p + 1); *next = p + 5; return 1;
+    case 0x0e: if (end - p < 9) { return 0; } *v = rd_le64(p + 1); *next = p + 9; return 1;
+    default: return 0;
+    }
+    *next = p + 1;
+    return 1;
+}
+static int aml_seg_char(UINT8 c, int first)
+{
+    if (c >= 'A' && c <= 'Z') { return 1; }
+    if (c == '_') { return 1; }
+    return !first && c >= '0' && c <= '9';
+}
+static int aml_name_string(const UINT8 *p, const UINT8 *end,
+                           const UINT8 **next, char seg[5])
+{
+    UINT32 nseg = 0;
+    seg[0] = 0;
+    if (p < end && (*p == '\\' || *p == '^')) {
+        while (p < end && (*p == '\\' || *p == '^')) { p++; }
+    }
+    if (p < end && *p == 0x2e) {
+        UINT32 cnt, i;
+        p++;
+        if (p >= end) { return 0; }
+        cnt = *p++;
+        for (i = 0; i < cnt; i++) {
+            UINT32 k;
+            if (end - p < 4) { return 0; }
+            for (k = 0; k < 4; k++) {
+                if (!aml_seg_char(p[k], k == 0)) { return 0; }
+                seg[k] = (char)p[k];
+            }
+            seg[4] = 0;
+            p += 4;
+            nseg++;
+        }
+        *next = p;
+        return nseg > 0;
+    }
+    for (;;) {
+        UINT32 k;
+        if (end - p < 4) { return 0; }
+        for (k = 0; k < 4; k++) {
+            if (!aml_seg_char(p[k], k == 0)) { return 0; }
+            seg[k] = (char)p[k];
+        }
+        seg[4] = 0;
+        p += 4;
+        nseg++;
+        if (p < end && *p == '.') { p++; continue; }
+        break;
+    }
+    *next = p;
+    return nseg > 0;
+}
+static int aml_element(const UINT8 *p, const UINT8 *end, UINT64 *v,
+                       const UINT8 **next, char seg[5], int *is_name)
+{
+    seg[0] = 0;
+    *is_name = 0;
+    if (aml_int_term(p, end, v, next)) { return 1; }
+    if (p < end && *p == 0x0d) {
+        *is_name = 1;
+        *next = p + 1;
+        while (*next < end && **next != 0) { (*next)++; }
+        return *next < end;
+    }
+    if (aml_name_string(p, end, next, seg)) { *is_name = 1; *v = 0; return 1; }
+    return 0;
+}
+typedef struct {
+    int has_bus, has_gsi;
+    UINT32 first_gsi;
+    int has_mem32, has_mem64, has_io;
+    UINT64 mem32_base, mem32_size, mem64_base, mem64_size;
+    UINT64 io_base, io_size;
+} aml_crs_t;
+static void aml_win_union(UINT64 *base, UINT64 *size, int *has,
+                          UINT64 b, UINT64 s)
+{
+    if (!s) { return; }
+    if (!*has) { *base = b; *size = s; *has = 1; return; }
+    if (b < *base) { *size += *base - b; *base = b; }
+    if (b + s > *base + *size) { *size = b + s - *base; }
+}
+static int aml_crs_walk(const UINT8 *d, UINT64 len, aml_crs_t *o)
+{
+    const UINT8 *p = d, *end = d + len;
+    o->has_bus = o->has_gsi = o->has_mem32 = o->has_mem64 = o->has_io = 0;
+    o->first_gsi = 0;
+    o->mem32_base = o->mem32_size = o->mem64_base = o->mem64_size = 0;
+    o->io_base = o->io_size = 0;
+    while (p < end) {
+        UINT8 tag = *p++;
+        UINT64 plen;
+        if (tag == 0x79) { break; }
+        if (tag < 0x80) {
+            plen = tag & 7u;
+            if ((UINT64)(end - p) < plen) { return 0; }
+            p += plen;
+            continue;
+        }
+        if (end - p < 2) { return 0; }
+        plen = rd_le16(p);
+        p += 2;
+        if ((UINT64)(end - p) < plen) { return 0; }
+        switch (tag) {
+        case 0x86:
+            if (plen >= 9) {
+                aml_win_union(&o->mem32_base, &o->mem32_size, &o->has_mem32,
+                              rd_le32(p + 1), rd_le32(p + 5));
+            }
+            break;
+        case 0x88:
+            if (plen >= 13 && p[0] == 2) { o->has_bus = 1; }
+            else if (plen >= 13 && p[0] == 1) {
+                aml_win_union(&o->io_base, &o->io_size, &o->has_io,
+                              (UINT64)rd_le16(p + 5) + rd_le16(p + 9),
+                              rd_le16(p + 11));
+            }
+            break;
+        case 0x87:
+            if (plen >= 23 && p[0] == 0) {
+                UINT64 mn = rd_le32(p + 7), mx = rd_le32(p + 11);
+                UINT64 ln = rd_le32(p + 19);
+                aml_win_union(&o->mem32_base, &o->mem32_size, &o->has_mem32,
+                              mn + rd_le32(p + 15), ln ? ln : (mx - mn + 1));
+            } else if (plen >= 23 && p[0] == 1) {
+                UINT64 mn = rd_le32(p + 7), mx = rd_le32(p + 11);
+                UINT64 ln = rd_le32(p + 19);
+                aml_win_union(&o->io_base, &o->io_size, &o->has_io,
+                              mn + rd_le32(p + 15), ln ? ln : (mx - mn + 1));
+            }
+            break;
+        case 0x8a:
+            if (plen >= 43 && p[0] == 0) {
+                UINT64 mn = rd_le64(p + 11), mx = rd_le64(p + 19);
+                UINT64 ln = rd_le64(p + 35);
+                aml_win_union(&o->mem64_base, &o->mem64_size, &o->has_mem64,
+                              mn + rd_le64(p + 27), ln ? ln : (mx - mn + 1));
+            }
+            break;
+        case 0x89:
+            if (plen >= 6 && !o->has_gsi) {
+                o->first_gsi = rd_le32(p + 2);
+                o->has_gsi = 1;
+            }
+            break;
+        default:
+            break;
+        }
+        p += plen;
+    }
+    return 1;
+}
+static int aml_buffer_at(const UINT8 *p, const UINT8 *end,
+                         const UINT8 **data, UINT64 *len)
+{
+    UINT64 plen, bsz;
+    const UINT8 *q, *pkg_end;
+    if (p >= end || *p != 0x11) { return 0; }
+    if (!aml_pkglen(p + 1, end, &plen, &q)) { return 0; }
+    pkg_end = q + plen;
+    if (!aml_int_term(q, pkg_end, &bsz, &q)) { return 0; }
+    if (bsz > (UINT64)(pkg_end - q)) { return 0; }
+    *data = q;
+    *len = bsz;
+    return 1;
+}
+static int aml_link_gsi(const char seg[5], UINT32 *gsi_out)
+{
+    const UINT8 *p;
+    if (!seg[0]) { return 0; }
+    for (p = gAmlStart; p + 5 <= gAmlEnd; p++) {
+        const UINT8 *q, *lim;
+        /* DefDevice is ExtOpPrefix+DeviceOp (0x5B 0x82) + PkgLength +
+         * NameSeg in both ASL-compiler and QEMU-builder encoding. */
+        UINTN hdr = 0;
+        if (*p == 0x5b && p + 2 < gAmlEnd && p[1] == 0x82) {
+            UINT64 dlen;
+            const UINT8 *dp;
+            if (aml_pkglen(p + 2, gAmlEnd, &dlen, &dp) &&
+                (UINT64)(gAmlEnd - dp) >= 4 && memeq(dp, seg, 4)) {
+                hdr = (UINTN)(dp + 4 - p);
+            }
+        } else if (*p == 0x5b && memeq(p + 1, seg, 4)) {
+            hdr = 5;
+        }
+        if (!hdr) { continue; }
+        lim = (p + 8192 < gAmlEnd) ? p + 8192 : gAmlEnd;
+        for (q = p + hdr; q + 4 <= lim; q++) {
+            const UINT8 *d;
+            UINT64 dl;
+            aml_crs_t crs;
+            if (!memeq(q, "_CRS", 4)) { continue; }
+            q += 4;
+            if (q < lim && *q == 0xa4) { q++; }
+            if (!aml_buffer_at(q, lim, &d, &dl)) { continue; }
+            if (aml_crs_walk(d, dl, &crs) && crs.has_gsi) {
+                *gsi_out = crs.first_gsi;
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+static int aml_seg_ok(const char seg[5])
+{
+    return seg[0] != 0;
+}
+static void aml_seg_copy(char dst[5], const char src[5])
+{
+    UINTN i;
+    for (i = 0; i < 5; i++) { dst[i] = src[i]; }
+}
+static int aml_parse_prt(const UINT8 *p, const UINT8 *end)
+{
+    UINT64 plen, count, i;
+    const UINT8 *q;
+    UINT32 n = 0;
+    if (p >= end || (*p != 0x12 && *p != 0x13)) { return 0; }
+    if (!aml_pkglen(p + 1, end, &plen, &q)) { return 0; }
+    {
+        const UINT8 *pkg_end = q + plen;
+        if (*p == 0x12) {
+            if (q >= pkg_end) { return 0; }
+            count = *q++;
+        } else if (!aml_int_term(q, pkg_end, &count, &q)) {
+            return 0;
+        }
+        if (!count || count > 4096) { return 0; }
+        for (i = 0; i < count; i++) {
+            UINT64 eplen, addr, pin, srcidx, src;
+            const UINT8 *eq, *eend, *nx;
+            char seg[5];
+            int is_name, j;
+            UINT64 el[4];
+            int named = 0;
+            char srcseg[5];
+            UINT32 gsi = 0;
+            srcseg[0] = 0;
+            if (q >= pkg_end || *q != 0x12) { return 0; }
+            if (!aml_pkglen(q + 1, pkg_end, &eplen, &eq)) { return 0; }
+            eend = eq + eplen;
+            if (eq >= eend || *eq != 4) { return 0; }
+            eq++;
+            for (j = 0; j < 4; j++) {
+                is_name = 0;
+                if (!aml_element(eq, eend, &el[j], &nx, seg, &is_name)) { return 0; }
+                if (is_name) {
+                    if (j != 2) { return 0; }
+                    named = 1;
+                    if (!aml_seg_ok(seg)) { return 0; }
+                    aml_seg_copy(srcseg, seg);
+                }
+                eq = nx;
+            }
+            addr = el[0]; pin = el[1]; src = el[2]; srcidx = el[3];
+            if ((addr >> 16) == 0xffffu) { q = eend; continue; }
+            if ((addr >> 16) > 31 || pin > 3) { return 0; }
+            if ((addr & 0xffffu) != 0xffffu && (addr & 0xffffu) > 7) { return 0; }
+            if (named) {
+                if (!aml_link_gsi(srcseg, &gsi)) { return 0; }
+            } else {
+                if (src != 0 || srcidx < 32 || srcidx > 1019) { return 0; }
+                gsi = (UINT32)srcidx;
+            }
+            if (gsi < 32 || gsi > 1019) { return 0; }
+            if (n >= 128) { return 0; }
+            gFacts.prt_map[n][0] = 0;
+            gFacts.prt_map[n][1] = addr >> 16;
+            gFacts.prt_map[n][2] = ((addr & 0xffffu) == 0xffffu) ? 0 : (addr & 0xffffu);
+            gFacts.prt_map[n][3] = pin + 1;
+            gFacts.prt_map[n][4] = gsi;
+            n++;
+            q = eend;
+        }
+    }
+    if (!n) { return 0; }
+    gFacts.prt_count = n;
+    gFacts.have_prt = 1;
+    gFacts.prt_src = "ACPI DSDT _PRT";
+    return 1;
+}
+static void acpi_parse_dsdt_pci(EFI_SYSTEM_TABLE *st)
+{
+    UINT32 len = 0;
+    const UINT8 *t = acpi_find(st, "DSDT", &len);
+    const UINT8 *p;
+    int got_prt = 0, got_crs = 0;
+    if (!t) {
+        /* The DSDT is pointed to by the FADT, not listed in the
+         * XSDT/RSDT (ACPI 6.x §5.2.9): X_DSDT at +140 (u64), DSDT
+         * at +40 (u32) (ACPICA actbl.h ACPI_TABLE_FADT; QEMU
+         * build_fadt patches only X_DSDT for rev>=2). */
+        UINT32 flen = 0;
+        const UINT8 *f = acpi_find(st, "FACP", &flen);
+        UINT64 xd = 0;
+        UINT32 d32 = 0;
+        if (f && flen >= 148) { xd = rd_le64(f + 140); }
+        if (f && flen >= 44) { d32 = rd_le32(f + 40); }
+        if (xd) {
+            t = (const UINT8 *)(UINTN)xd;
+            gFacts.dsdt_src = "FADT X_DSDT";
+        } else if (d32) {
+            t = (const UINT8 *)(UINTN)d32;
+            gFacts.dsdt_src = "FADT Dsdt";
+        }
+        if (t && (!memeq(t, "DSDT", 4) || rd_le32(t + 4) < 37 ||
+                  rd_le32(t + 4) > (1u << 20))) {
+            t = 0;
+        }
+        if (t) { len = rd_le32(t + 4); }
+    } else {
+        gFacts.dsdt_src = "XSDT";
+    }
+    if (!t || len < 37) { return; }
+    gAmlStart = t + 36;
+    gAmlEnd = t + len;
+    for (p = gAmlStart; p + 4 <= gAmlEnd && !got_prt && !gFacts.have_prt; p++) {
+        const UINT8 *q;
+        if (!memeq(p, "_PRT", 4)) { continue; }
+        q = p + 4;
+        if (q < gAmlEnd && *q < 0x10) { q++; if (q < gAmlEnd && *q == 0xa4) { q++; } }
+        if (q < gAmlEnd && (*q == 0x12 || *q == 0x13)) {
+            got_prt = aml_parse_prt(q, gAmlEnd);
+        }
+    }
+    if (gFacts.have_prt) { got_prt = 1; }
+    for (p = gAmlStart; p + 4 <= gAmlEnd && !got_crs; p++) {
+        const UINT8 *q, *d;
+        UINT64 dl;
+        aml_crs_t crs;
+        if (!memeq(p, "_CRS", 4)) { continue; }
+        q = p + 4;
+        if (q < gAmlEnd && *q < 0x10 && q + 1 < gAmlEnd && q[1] == 0xa4) {
+            q += 2;
+        }
+        if (!aml_buffer_at(q, gAmlEnd, &d, &dl)) { continue; }
+        if (!aml_crs_walk(d, dl, &crs)) { continue; }
+        if (!crs.has_bus) { continue; }
+        if (crs.has_mem32 && !gFacts.have_mmio32) {
+            gFacts.mmio32_base = crs.mem32_base;
+            gFacts.mmio32_size = crs.mem32_size;
+            gFacts.have_mmio32 = 1;
+        }
+        if (crs.has_io && !gFacts.have_pio) {
+            gFacts.pio_base = crs.io_base;
+            gFacts.pio_size = crs.io_size;
+            gFacts.have_pio = 1;
+        }
+        if (crs.has_mem64 && !gFacts.have_mmio64 &&
+            crs.mem64_base >= 0x100000000ULL) {
+            gFacts.mmio64_base = crs.mem64_base;
+            gFacts.mmio64_size = crs.mem64_size;
+            gFacts.have_mmio64 = 1;
+        }
+        if ((crs.has_mem32 || crs.has_io || crs.has_mem64)) { got_crs = 1; }
+    }
+}
+
 /* FADT (ACPI 6.x §5.2.9): ARM Boot Architecture Flags at +129 (u16):
  * bit0 = PSCI compliant, bit1 = use HVC conduit (ACPICA actbl.h
  * ACPI_FADT_ARM_PSCI_COMPLIANT / ACPI_FADT_ARM_PSCI_USE_HVC). This is the
@@ -1298,9 +1788,12 @@ typedef struct {
     char name[32];
     char device_type[32];
     char compatible[256];
+    char status[16];
     const UINT8 *reg; UINTN reg_len;
     const UINT8 *interrupts; UINTN int_len;
     const UINT8 *method; UINTN method_len;
+    const UINT8 *ranges; UINTN ranges_len;
+    const UINT8 *intmap; UINTN intmap_len;
     UINT32 address_cells, size_cells;
     UINT32 interrupt_cells;
 } fdt_node_t;
@@ -1382,13 +1875,61 @@ static void fdt_node_facts(int depth)
         gFacts.have_timer = 1;
         gFacts.timer_src = "firmware FDT";
     }
-    if (!gFacts.have_pci && str_has(n->compatible, "pci-host-ecam-generic")) {
+    if (str_has(n->compatible, "pci-host-ecam-generic")) {
         UINT64 a, s;
         fdt_reg_pair(n, ac, sc, 0, &a, &s);
-        if (a && s) {
+        if (!gFacts.have_pci && a && s) {
             gFacts.ecam_base = a; gFacts.ecam_size = s;
             gFacts.have_pci = 1;
             gFacts.pci_src = "firmware FDT";
+        }
+        if (n->ranges && n->ranges_len) {
+            UINT32 ecells = 3u + (UINT32)ac + n->size_cells;
+            UINTN off;
+            for (off = 0; off + ecells * 4u <= n->ranges_len; off += ecells * 4u) {
+                const UINT8 *e = n->ranges + off;
+                UINT32 hi = rd_be32v(e);
+                UINT64 pa = fdt_cells(e + 12, (UINT32)ac);
+                UINT64 sz = fdt_cells(e + 12 + (UINT32)ac * 4, n->size_cells);
+                UINT32 kind = (hi >> 24) & 0xffu;
+                if (!sz) { continue; }
+                if (kind == 1 && !gFacts.have_pio) {
+                    gFacts.pio_base = pa; gFacts.pio_size = sz; gFacts.have_pio = 1;
+                } else if (kind == 2 && !gFacts.have_mmio32) {
+                    gFacts.mmio32_base = pa; gFacts.mmio32_size = sz; gFacts.have_mmio32 = 1;
+                } else if (kind == 3 && !gFacts.have_mmio64) {
+                    gFacts.mmio64_base = pa; gFacts.mmio64_size = sz; gFacts.have_mmio64 = 1;
+                }
+            }
+        }
+        if (n->intmap && n->intmap_len && !gFacts.have_prt) {
+            UINT32 cic = n->interrupt_cells ? n->interrupt_cells : 1;
+            UINT32 ecells = 3u + cic + 1u + gFdtIrqCells;
+            UINT32 cnt = 0;
+            UINTN off;
+            int bad = 0;
+            for (off = 0; off + ecells * 4u <= n->intmap_len && !bad; off += ecells * 4u) {
+                const UINT8 *e = n->intmap + off;
+                UINT32 c0 = rd_be32v(e);
+                UINT32 pin = rd_be32v(e + 12);
+                const UINT8 *sp = e + (3u + cic + 1u) * 4u;
+                UINT32 typ = rd_be32v(sp), num = rd_be32v(sp + 4);
+                UINT32 intid = (typ == 0) ? 32u + num : 16u + num;
+                UINT32 dev = (c0 >> 11) & 0x1fu, fn = (c0 >> 8) & 7u;
+                if (pin < 1 || pin > 4 || intid < 32 || intid > 1019 ||
+                    cnt >= 128) { bad = 1; break; }
+                gFacts.prt_map[cnt][0] = 0;
+                gFacts.prt_map[cnt][1] = dev;
+                gFacts.prt_map[cnt][2] = fn;
+                gFacts.prt_map[cnt][3] = pin;
+                gFacts.prt_map[cnt][4] = intid;
+                cnt++;
+            }
+            if (!bad && cnt) {
+                gFacts.prt_count = cnt;
+                gFacts.have_prt = 1;
+                gFacts.prt_src = "firmware FDT interrupt-map";
+            }
         }
     }
     if (str_has(n->compatible, "arm,psci") && n->method &&
@@ -1401,8 +1942,12 @@ static void fdt_node_facts(int depth)
         gFacts.psci_src = "firmware FDT";
     }
     if ((str_has(n->device_type, "cpu") || str_has(n->name, "cpu@")) &&
+        (!n->status[0] || str_has(n->status, "okay") || str_has(n->status, "ok")) &&
         gFacts.ncpu < 16 && n->reg && n->reg_len >= 4) {
-        gFacts.cpu_mpidr[gFacts.ncpu] = fdt_cells(n->reg, (UINT32)(n->reg_len / 4 > 2 ? 2 : n->reg_len / 4));
+        UINT32 nc = (UINT32)(n->reg_len / 4);
+        if (ac > 0 && nc > (UINT32)ac) { nc = (UINT32)ac; }
+        if (nc > 2) { nc = 2; } /* MPIDR is at most 2 cells */
+        gFacts.cpu_mpidr[gFacts.ncpu] = fdt_cells(n->reg, nc);
         gFacts.ncpu++;
         gFacts.cpu_src = "firmware FDT";
     }
@@ -1438,8 +1983,10 @@ static void fdt_facts(const UINT8 *fdt)
                 for (k = 0; k < sizeof(n->name) - 1 && k < nl; k++) { n->name[k] = (char)fdt[off + k]; }
                 n->name[k < sizeof(n->name) ? k : sizeof(n->name) - 1] = 0;
                 n->device_type[0] = 0; n->compatible[0] = 0;
+                n->status[0] = 0;
                 n->reg = 0; n->reg_len = 0; n->interrupts = 0; n->int_len = 0;
                 n->method = 0; n->method_len = 0;
+                n->ranges = 0; n->ranges_len = 0; n->intmap = 0; n->intmap_len = 0;
                 n->address_cells = 2; n->size_cells = 2;
                 n->interrupt_cells = 0;
             }
@@ -1475,12 +2022,20 @@ static void fdt_facts(const UINT8 *fdt)
                     UINTN k;
                     for (k = 0; k < sizeof(n->device_type) - 1 && k < len; k++) { n->device_type[k] = (char)v[k]; }
                     n->device_type[k] = 0;
+                } else if (memeq(nm, "status", 7)) {
+                    UINTN k;
+                    for (k = 0; k < sizeof(n->status) - 1 && k < len; k++) { n->status[k] = (char)v[k]; }
+                    n->status[k] = 0;
                 } else if (memeq(nm, "reg", 4)) {
                     n->reg = v; n->reg_len = len;
                 } else if (memeq(nm, "interrupts", 11)) {
                     n->interrupts = v; n->int_len = len;
                 } else if (memeq(nm, "method", 7)) {
                     n->method = v; n->method_len = len;
+                } else if (memeq(nm, "ranges", 7)) {
+                    n->ranges = v; n->ranges_len = len;
+                } else if (memeq(nm, "interrupt-map", 14)) {
+                    n->intmap = v; n->intmap_len = len;
                 } else if (memeq(nm, "#address-cells", 15)) {
                     n->address_cells = len >= 4 ? rd_be32v(v) : 2;
                 } else if (memeq(nm, "#size-cells", 12)) {
@@ -1536,6 +2091,7 @@ static void platform_discover(EFI_SYSTEM_TABLE *st)
         const UINT8 *m = acpi_find(st, "MCFG", &l2);
         if (m) { acpi_parse_mcfg(m, l2); }
     }
+    acpi_parse_dsdt_pci(st);
     {
         UINT32 l2 = 0;
         const UINT8 *f = acpi_find(st, "FACP", &l2);
@@ -1620,8 +2176,16 @@ static void platform_log(void)
     loader_log(LOG_INFO, "platform: PCI MMIO32 0x%016llx+0x%llx PIO 0x%016llx+0x%llx (source %s)",
                gFacts.mmio32_base, gFacts.mmio32_size,
                gFacts.pio_base, gFacts.pio_size,
-               (gFacts.have_mmio32 && gFacts.have_pio) ? "FDT/ACPI"
+               (gFacts.have_mmio32 && gFacts.have_pio) ? "firmware _CRS/ranges"
                                                        : "fallback QEMU virt: MCFG has ECAM only");
+    loader_log(LOG_INFO, "platform: PCI MMIO64 0x%016llx+0x%llx (source %s)",
+               gFacts.mmio64_base, gFacts.mmio64_size,
+               gFacts.have_mmio64 ? "firmware _CRS/ranges" : "none published");
+    loader_log(LOG_INFO, "platform: PCI INTx %u entries (source %s)",
+               (unsigned)(gFacts.have_prt ? gFacts.prt_count : 32),
+               gFacts.have_prt ? gFacts.prt_src : "fallback QEMU virt dev0-7");
+    loader_log(LOG_INFO, "platform: PCI AML DSDT (source %s)",
+               gFacts.dsdt_src ? gFacts.dsdt_src : "none found");
     loader_log(LOG_INFO, "platform: cpus %u (source %s) boot mpidr 0x%016llx",
                (unsigned)gFacts.ncpu, gFacts.cpu_src, rd_mpidr());
     loader_log(LOG_INFO, "platform: PSCI method %s (source %s)",
@@ -1630,7 +2194,8 @@ static void platform_log(void)
 
 static UINT64 build_device_tree(EFI_BOOT_SERVICES *bs, UINT8 *buf, UINT64 cntfrq, UINT64 mpidr,
                                 const char *chosen_args, UINTN chosen_len,
-                                UINT32 ncpu, UINT64 redist_size, const char *root_model)
+                                UINT32 ncpu, UINT64 redist_size, const char *root_model,
+                                UINT64 boot_time)
 {
     UINT8 seed[64];
     UINTN i;
@@ -1640,11 +2205,13 @@ static UINT64 build_device_tree(EFI_BOOT_SERVICES *bs, UINT8 *buf, UINT64 cntfrq
     bs->SetMem(buf, (UINTN)BD_DT_CAP, 0);
     gDtBuf = buf; gDtP = buf;
     /* root: name, compatible, model (lane A2h; compatible stays the
-     * expert match key, model carries firmware identity) */
-    WU32(3); WU32(5);
+     * expert match key, model carries firmware identity) and boot time
+     * (lane A17: UTC seconds from EFI GetTime, u64, 0 = unknown). */
+    WU32(4); WU32(5);
     wprop_str("name", "");
     wprop_str("compatible", "qemu-virt");
     wprop_str("model", (root_model && root_model[0]) ? root_model : "ravynOS ARM64");
+    wprop_u64("ravyn-boot-time", boot_time);
     /* chosen (firmware-version: read by pe_init.c on /chosen) */
     WU32(4); WU32(1);
     wprop_str("name", "chosen");
@@ -1729,25 +2296,35 @@ static UINT64 build_device_tree(EFI_BOOT_SERVICES *bs, UINT8 *buf, UINT64 cntfrq
     wprop_str("method", gFacts.psci_method);
     /* pci (root child, lane A2f per A7.md §5): ECAM from MCFG or firmware
      * FDT when described; QEMU virt values are the logged fallback.
-     * mmio64-reg omitted: present only if the host PA space reaches
-     * 0x8000000000 (A7 §7 INFO_NEEDED); the bridge falls back to no MMIO64
-     * range. interrupt-map is the ravyn 5xu64 encoding the bridge parser
-     * expects ({bus,dev,fn,pin,GIC INTID}); INTID = 35 +
-     * ((pin-1+dev) % 4) per QEMU virt.c create_pcie_irq_map (A7 §5),
-     * e.g. AHCI dev2 fn0 pin1 -> INTID 37. Slots 0-7, fn0, pins 1-4. */
-    { UINT64 map[32 * 5]; UINTN n = 0; UINT32 dev, pin;
-      for (dev = 0; dev < 8; dev++)
-        for (pin = 1; pin <= 4; pin++) {
-            map[n++] = 0; map[n++] = dev; map[n++] = 0; map[n++] = pin;
-            map[n++] = 35 + ((pin - 1 + dev) & 3u);
-        }
-      WU32(7); WU32(0);
+     * Lane X5: mmio64-reg published when firmware describes it (_CRS
+     * QWordMemory / FDT ranges). interrupt-map is the ravyn 5xu64
+     * encoding ({bus,dev,fn,pin,GIC INTID}) from firmware _PRT or FDT
+     * interrupt-map when present; the fallback synthesis below stays
+     * the QEMU virt map (INTID = 35 + ((pin-1+dev) % 4), AHCI dev2
+     * fn0 pin1 -> 37) for firmware that describes neither. */
+    { static UINT64 map[128 * 5]; UINTN n = 0; UINT32 dev, pin, i;
+      UINTN map_bytes;
+      if (gFacts.have_prt) {
+          for (i = 0; i < gFacts.prt_count; i++)
+              for (UINT32 k = 0; k < 5; k++) { map[n++] = gFacts.prt_map[i][k]; }
+      } else {
+          for (dev = 0; dev < 8; dev++)
+            for (pin = 1; pin <= 4; pin++) {
+                map[n++] = 0; map[n++] = dev; map[n++] = 0; map[n++] = pin;
+                map[n++] = 35 + ((pin - 1 + dev) & 3u);
+            }
+      }
+      map_bytes = n * 8;
+      WU32(gFacts.have_mmio64 ? 8 : 7); WU32(0);
       wprop_str("name", "pci");
       wprop_str("compatible", "pci-host-ecam-generic");
       wprop_reg2("reg", gFacts.ecam_base, gFacts.ecam_size);
       wprop_reg2("mmio32-reg", gFacts.mmio32_base, gFacts.mmio32_size);
+      if (gFacts.have_mmio64) {
+          wprop_reg2("mmio64-reg", gFacts.mmio64_base, gFacts.mmio64_size);
+      }
       wprop_reg2("pio-reg", gFacts.pio_base, gFacts.pio_size);
-      wprop_bytes("interrupt-map", map, sizeof(map));
+      wprop_bytes("interrupt-map", map, map_bytes);
       wprop_str("interrupt-controller-name", "interrupt-controller");
     }
     return (UINT64)(gDtP - gDtBuf);
@@ -1762,6 +2339,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
     UINTN payload_size = 0;
     UINT64 virt_base = 0, span = 0, entryoff = 0, cntfrq, mpidr;
     UINT64 phys_base = 0, ram_end = 0, entry = 0, dt_len = 0, mem_actual = 0;
+    UINT64 boot_time = 0;
     UINT8 *window = 0;
     EFI_PHYSICAL_ADDRESS window_phys = 0;
     boot_args_arm64_t *ba;
@@ -1873,6 +2451,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
         cmdline[cmd_i] = 0;
     }
 
+    boot_time = rtc_utc_seconds(st);
     { UINT64 redist_sz; UINT32 ncpu_found;
       scan_gicr_frames(gFacts.gicr_base, gFacts.gicr_size, &redist_sz, &ncpu_found);
       firmware_root_model(st);
@@ -1882,7 +2461,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
           loader_log(LOG_INFO, "DT root model=generic fallback (source fallback)");
       }
       dt_len = build_device_tree(bs, window, cntfrq, mpidr, cmdline, cmd_i,
-                                 ncpu_found, redist_sz, gFwModel);
+                                 ncpu_found, redist_sz, gFwModel, boot_time);
     }
     loader_log(LOG_INFO, "DT built %llu bytes at 0x%016llx", dt_len, window_phys);
     loader_log(LOG_NOTE, "DT bytes %llu (detail in contract §6)", dt_len);
@@ -1907,7 +2486,10 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
             (window + BD_BA_OFF + sizeof(boot_args_arm64_t));
         ho->magic = RAVYN_HANDOFF_MAGIC;
         ho->version = RAVYN_HANDOFF_VERSION;
-        ho->early_uart_pa = gFacts.uart_base;
+        /* start.s drives this as a PL011 (DR+0, FR+0x18): publish the
+         * address only when the firmware console really is one, else 0
+         * (early trace disabled) rather than poking a foreign UART. */
+        ho->early_uart_pa = gPl011Usable ? gFacts.uart_base : 0;
         ho->fw_source = gFacts.fw_source;
         loader_log(LOG_INFO, "handoff ext: early_uart_pa=0x%016llx fw_source=0x%x",
                    ho->early_uart_pa, (unsigned)ho->fw_source);

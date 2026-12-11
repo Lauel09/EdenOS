@@ -86,6 +86,13 @@ for sym in _start _stop RavynVirtIOHID RavynVirtIOKeyboard RavynVirtIOPointing; 
         echo "A13-build-hid: WARN symbol $sym not global (may still be resolved dynamically)" | tee -a "$LOG"
     }
 done
+"$TC/usr/bin/clang" -w -O0 --target=aarch64-apple-darwin -mmacos-version-min=10.15 --sysroot="$SDK" \
+    -F"$SDK/System/Library/Frameworks" \
+    -o "$OUT/A13-kextload" "$ROOT/tools/tests/A13-kextload.c" \
+    -framework IOKit -framework CoreFoundation -L"$SDK/usr/lib" -lSystem ||
+    { echo "A13-build-hid: FAIL A13-kextload build" >&2; exit 1; }
+cp -f "$OUT/A13-kextload" "$SYSROOT/usr/local/bin/A13-kextload"
+chmod 755 "$SYSROOT/usr/local/bin/A13-kextload"
 echo "A13-build-hid: staged $(cd "$SYSROOT/usr/local/share/A13" && ls -d RavynVirtIOHID.kext) $(file -b "$BIN")" | tee -a "$LOG"
 clean_products
 echo "A13-build-hid: PASS"

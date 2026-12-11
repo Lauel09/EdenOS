@@ -7,7 +7,7 @@
 	<key>CFBundleDisplayName</key>
 	<string>ravynOS Desktop</string>
 	<key>CFBundleIdentifier</key>
-	<string>org.ravyn.desktopapp</string>
+	<string>org.ravyn.desk</string>
 	<key>CFBundleVersion</key>
 	<string>1.0</string>
 	<key>CFBundleShortVersionString</key>

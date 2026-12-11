@@ -1,0 +1,3 @@
+[ravynOS virtio input]
+MatchName=*ravynOS Virtual*
+ModelBouncingKeys=1

@@ -79,8 +79,9 @@ smp = int(sys.argv[4])
 deadline = time.time() + float(sys.argv[5])
 mode = sys.argv[6] if len(sys.argv) > 6 else "ladder"
 if mode not in ("ladder", "e2", "e3kextstat", "x4cc", "e1smp", "d9d11",
-               "d12", "d14", "desktop", "desktop2", "wsdraw", "wswin",
-               "proto", "proto2", "compat", "hidload"):
+               "d12", "d14", "desktop", "desktop2", "wsdraw", "wswin", "wsapple",
+               "proto", "proto2", "compat", "compat19", "compat21", "hidload",
+               "hidboot", "a16"):
     print("A8-CHECK bad-mode FAIL unknown MODE=%r" % mode, flush=True)
     open(done_path, "w").write("%s FAIL\n" % mode.upper())
     sys.exit(1)
@@ -228,9 +229,12 @@ try:
         _ck_tag = "A10-CHECK" if mode == "e1smp" else \
             "A11-CHECK" if mode == "d9d11" else \
             "A12-CHECK" if mode in ("d12", "d14") else \
-            "A13-CHECK" if mode in ("desktop", "desktop2", "hidload") else \
+            "A13-CHECK" if mode in ("desktop", "desktop2", "hidload", "hidboot") else \
             "A14-CHECK" if mode in ("wsdraw", "wswin") else \
+            "A21-CHECK" if mode == "compat21" else \
+            "A19-CHECK" if mode == "compat19" else \
             "A15-CHECK" if mode == "compat" else \
+            "A16-CHECK" if mode == "a16" else \
             "PROTO-CHECK" if mode in ("proto", "proto2") else "A8-CHECK"
 
         def gate_verdict(cid, ok, evidence):
@@ -698,7 +702,26 @@ try:
             gate_verdict("fdntest-d12", ok_fdn,
                          "FDN-OK rc0" if ok_fdn else
                          "missing FDN-OK/rc0: %r" % (out[-200:] if out else None))
-            gate_done(bool(ok_math and ok_fdn))
+            # Lane A17: arch-neutral wall-clock check. `date -u +%s` is the
+            # same gettimeofday(2) source Foundation and the kernel use, so
+            # this proves the guest UTC epoch, not just libc formatting;
+            # compared against this host's UTC within 15 s.
+            out = send_cmd("date -u '+A17-GUEST-EPOCH-%s'; echo A17-DATE-RC-$?",
+                           rb"A17-DATE-RC-\d+", 60.0)
+            guest_epoch = None
+            if out:
+                m = re.search(rb"A17-GUEST-EPOCH-(\d+)", out)
+                if m:
+                    guest_epoch = int(m.group(1))
+            host_epoch = int(time.time())
+            ok_time = bool(guest_epoch is not None
+                           and abs(guest_epoch - host_epoch) <= 15)
+            gate_verdict("time-d12", ok_time,
+                         "guest=%s host=%s delta=%ss" % (
+                             guest_epoch, host_epoch,
+                             None if guest_epoch is None
+                             else guest_epoch - host_epoch))
+            gate_done(bool(ok_math and ok_fdn and ok_time))
         elif mode == "d14":
             # Lane A12 (DarwinBoot D14 on arm64): /dev/fb is a real,
             # mappable GOP framebuffer and CoreGraphics draws into it.
@@ -974,7 +997,7 @@ try:
                          "the terminal shell)")
             gate_done(bool(ok_nodes and ok_fb and ok_draw and ok_ready
                            and ok_click and ok_term and ok_shell and ok_hi))
-        elif mode in ("wsdraw", "wswin"):
+        elif mode in ("wsdraw", "wswin", "wsapple"):
             # Lane A14 (WindowServer draws on arm64): launch the staged
             # WindowServer.app under launchd with RV_DRAW_PROOF, wait for
             # its own D16WS-DRAW-OK marker (it cleared the desktop and
@@ -1030,16 +1053,31 @@ try:
                          "handoff missing?): %r" % (out[-200:] if out else None,))
             if not ok_fb:
                 gate_done(False)
-            out = send_cmd("/bin/launchctl load "
-                           "/System/Library/LaunchDaemons/org.ravyn.wsdraw.plist; "
+            if mode == "wsapple":
+                # Apple job identity: load com.apple.WindowServer.plist and
+                # start its label; the server must check in
+                # com.apple.windowserver (kr=0) and draw.  The legacy job is
+                # unloaded first so it cannot hold any of the names.
+                _plist = ("/System/Library/LaunchDaemons/"
+                          "com.apple.WindowServer.plist")
+                _label = "com.apple.WindowServer"
+                _pre = ("/bin/launchctl unload "
+                        "/System/Library/LaunchDaemons/org.ravyn.wsdraw.plist "
+                        ">/dev/null 2>&1; ")
+            else:
+                _plist = ("/System/Library/LaunchDaemons/"
+                          "org.ravyn.wsdraw.plist")
+                _label = "com.ravynos.WindowServer"
+                _pre = ""
+            out = send_cmd(_pre + "/bin/launchctl load " + _plist + "; "
                            "echo A14-LOAD-RC-$?; "
-                           "/bin/launchctl start com.ravynos.WindowServer; "
+                           "/bin/launchctl start " + _label + "; "
                            "echo A14-START-RC-$?", rb"A14-START-RC-\d+", 60.0)
             ok_launchctl = bool(out and re.search(rb"A14-LOAD-RC-0\b", out)
                                 and re.search(rb"A14-START-RC-0\b", out))
             ok_draw = wait_count(rb"D16WS-DRAW-OK", 1, 60.0)
             used_direct = False
-            if not ok_draw:
+            if not ok_draw and mode != "wsapple":
                 # A11 r2c: launchctl load/start can return 0 while no daemon
                 # process is created.  Prove the compositor itself by running
                 # the same binary directly; the marker still comes from its
@@ -1123,6 +1161,24 @@ try:
             gate_verdict("ws-alive", ok_alive,
                          "WindowServer process alive" if ok_alive else
                          "WindowServer not in ps (exited after drawing?)")
+            # A14 wsapple: the draw proof alone would also pass when check-in
+            # failed (RV_DRAW_PROOF draws without a service port), so gate the
+            # Apple job identity explicitly on the server's own check-in
+            # trace: com.apple.windowserver must return kr=0 with a live port.
+            ok_apple = True
+            if mode == "wsapple":
+                outap = send_cmd("cat /tmp/a14ws.log 2>/dev/null; "
+                                 "echo A14-APPLE-END-$((5*5))",
+                                 rb"A14-APPLE-END-25", 30.0)
+                ok_apple = bool(outap and re.search(
+                    rb"I1a check-in com\.apple\.windowserver kr=0 port=[1-9]\d*",
+                    outap))
+                gate_verdict("apple-checkin", ok_apple,
+                             "com.apple.windowserver kr=0 with a port"
+                             if ok_apple else
+                             "no successful com.apple.windowserver check-in "
+                             "in wslog: %r" % (
+                                 (outap or b"")[-300:],))
             # A14 milestone 2 (mode wswin): a real AppKit client connects
             # over the WindowServer service port, creates an NSWindow and
             # fills its content green; the compositor must composite that
@@ -1133,6 +1189,18 @@ try:
                 # checks above already failed.  Do not probe with a bogus y.
                 ok_win = ok_green = False
             if mode == "wswin" and fb_h:
+                # The Apple job owns com.apple.windowserver; a client lookup
+                # of it would on-demand start a second WindowServer.  Drop
+                # that job so the client reaches the wsdraw instance.
+                outu = send_cmd(
+                    "/bin/launchctl unload "
+                    "/System/Library/LaunchDaemons/com.apple.WindowServer.plist "
+                    "2>&1; echo A14-UNLOAD-$?",
+                    rb"A14-UNLOAD-\d+", 60.0)
+                if outu:
+                    for _ln in outu.decode("utf-8", "replace").splitlines():
+                        if _ln.strip():
+                            log("A14-DIAG unload %s" % _ln.strip()[:160])
                 outa2 = send_cmd(
                     "/usr/local/bin/a14wsclient > /tmp/a14wsapp.log 2>&1 & "
                     "echo A14-APP-START-$((8*8))",
@@ -1167,7 +1235,8 @@ try:
                 gate_verdict("client-pixel", ok_green,
                              "window pixel 0x%06x (want ~0x00bf1a)" % gv)
             gate_done(bool(ok_nodes and ok_fb and ok_load and ok_draw
-                           and ok_px and ok_alive and ok_win and ok_green))
+                           and ok_px and ok_alive and ok_apple
+                           and ok_win and ok_green))
         elif mode == "compat":
             # A15: host-SDK-built arm64 binaries (plain C, C++, Foundation,
             # Cocoa) staged under /usr/local/bin. The three CLIs are the
@@ -1291,9 +1360,121 @@ try:
                     gate_verdict("cocoa", ok_cocoa,
                                  "window marker + pixel 0x%s (want ~0x0cbf26)"
                                  % ("%06x" % px if px is not None else "none"))
-            # Cocoa is non-gating until A14's WindowServer draws; the CLI
-            # set is this gate's PASS criterion.
-            gate_done(bool(ok_cli))
+            # A18: A14's WindowServer draws and accepts clients, so the
+            # host-SDK Cocoa client is part of the compat gate now.
+            gate_done(bool(ok_cli and ok_cocoa))
+        elif mode in ("compat19", "compat21"):
+            # A19 commit gate: host-SDK compat-cocoa with AppKit menu
+            # (Shell>Terminal), feedback NSButton and a pty terminal
+            # window. Phase A records real QMP input delivery (may be
+            # BLOCKED by the A13 HID path; verdicts printed, not gating).
+            # Phase B relaunches with --a19-selftest and the same actions
+            # run in-process (prog=1); those verdicts gate the driver.
+            # compat21 (A21): live-only - no phase B, no Cmd-T; the
+            # prog=0 verdicts below are the whole gate (see a19-qmp.py).
+            outn = send_cmd(
+                "ls -l /dev/fb /usr/local/bin/WindowServer "
+                "/System/Library/LaunchDaemons/org.ravyn.wsdraw.plist "
+                "/usr/local/bin/compat-cocoa /usr/local/bin/d16fbprobe; "
+                "echo A19-END-NODES-$((9*9))", rb"A19-END-NODES-81", 60.0)
+            ok_nodes = bool(outn and re.search(rb"/dev/fb", outn)
+                            and re.search(rb"WindowServer", outn)
+                            and re.search(rb"compat-cocoa", outn))
+            gate_verdict("nodes", ok_nodes,
+                         "fb+WindowServer+compat-cocoa listed" if ok_nodes
+                         else "missing nodes: %r" % (outn[-240:] if outn else None,))
+            out = send_cmd("/usr/local/bin/d16fbprobe pre 10 10; "
+                           "echo A19-PROBE-RC-$?", rb"A19-PROBE-RC-\d+", 60.0)
+            ok_fb = bool(out and re.search(rb"FBPROBE pre \(10,10\)=0x", out)
+                         and re.search(rb"A19-PROBE-RC-0\b", out))
+            gate_verdict("fb-open", ok_fb,
+                         "FBPROBE pre ok" if ok_fb else
+                         "BLOCKED-VIDEO: /dev/fb unusable: %r"
+                         % (out[-200:] if out else None,))
+            if not ok_fb:
+                gate_done(False)
+            send_cmd("/bin/launchctl load "
+                     "/System/Library/LaunchDaemons/org.ravyn.wsdraw.plist; "
+                     "/bin/launchctl start com.ravynos.WindowServer; "
+                     "echo A19-WS-START-$((6*7))", rb"A19-WS-START-42", 60.0)
+            ok_draw = wait_count(rb"D16WS-DRAW-OK", 1, 60.0)
+            if not ok_draw:
+                send_cmd("/bin/launchctl unload "
+                         "/System/Library/LaunchDaemons/"
+                         "org.ravyn.wsdraw.plist; "
+                         "RV_DRAW_PROOF=1 LIBINPUT_QUIRKS_DIR=/System/"
+                         "Library/CoreServices/WindowServer.app/Contents/"
+                         "Resources /System/Library/CoreServices/"
+                         "WindowServer.app/Contents/MacOS/WindowServer -x "
+                         "-v >/dev/console 2>&1 & "
+                         "echo A19-WS-DIRECT-$((7*7))",
+                         rb"A19-WS-DIRECT-49", 30.0)
+                ok_draw = wait_count(rb"D16WS-DRAW-OK", 1, 90.0)
+            gate_verdict("ws-draw", bool(ok_draw),
+                         "WindowServer D16WS-DRAW-OK" if ok_draw else
+                         "no D16WS-DRAW-OK in 150s (A14 WindowServer)")
+            if not ok_draw:
+                gate_done(False)
+            send_cmd("/usr/local/bin/compat-cocoa >/dev/console 2>&1 & "
+                     "echo A19-APP-A-$((7*7))", rb"A19-APP-A-49", 30.0)
+            ok_main = wait_count(rb"A19-MAIN-OK", 1, 120.0)
+            gate_verdict("main-window", bool(ok_main),
+                         "A19-MAIN-OK seen" if ok_main else
+                         "no A19-MAIN-OK (menu/window/button path fault)")
+            ok_menu = b"A19-MENU-OK" in read_log()
+            gate_verdict("menu-set", bool(ok_menu),
+                         "A19-MENU-OK seen" if ok_menu else
+                         "no A19-MENU-OK (NSMenu/setMainMenu path)")
+            ok_click_q = wait_count(rb"A19-BUTTON-CLICK \d+ prog=0", 1, 120.0)
+            gate_verdict("button-click-qmp", bool(ok_click_q),
+                         "QMP click reached the NSButton action" if ok_click_q
+                         else "BLOCKED-CLICK: no prog=0 button click in 120s "
+                              "(A13 HID/WSInput delivery)")
+            ok_term_q = wait_count(rb"A19-TERM-OPEN .*prog=0", 1, 120.0)
+            gate_verdict("menu-terminal-qmp", bool(ok_term_q),
+                         ("live press-drag-release Shell>Terminal opened the terminal"
+                           if mode == "compat21" else
+                           "menu/Cmd-T opened the terminal via real input")
+                         if ok_term_q else
+                         "BLOCKED-MENU: no prog=0 terminal open in 120s "
+                         "(WS menu tracking / key-equivalent path)")
+            ok_echo_q = wait_count(rb"A19-TERM-ECHO-HI src=keyDown", 1, 90.0)
+            gate_verdict("term-echo-qmp", bool(ok_echo_q),
+                         "typed echo hi reached the pty shell" if ok_echo_q
+                         else "BLOCKED-TYPE: no src=keyDown echo-hi in 90s "
+                              "(keyboard->AppKit->pty path)")
+            if mode == "compat21":
+                time.sleep(20)
+                gate_done(bool(ok_nodes and ok_fb and ok_draw and ok_main
+                               and ok_menu and ok_click_q and ok_term_q
+                               and ok_echo_q))
+            send_cmd("kill %1; echo A19-KILL-A-$((6*7))",
+                     rb"A19-KILL-A-42", 30.0)
+            time.sleep(3)
+            send_cmd("echo A19-PHASE-$((2*8+1))", rb"A19-PHASE-17", 30.0)
+            send_cmd("/usr/local/bin/compat-cocoa --a19-selftest "
+                     ">/dev/console 2>&1 & "
+                     "echo A19-APP-B-$((7*7))", rb"A19-APP-B-49", 30.0)
+            ok_main_b = wait_count(rb"A19-MAIN-OK", 2, 120.0)
+            gate_verdict("main-window-prog", bool(ok_main_b),
+                         "second A19-MAIN-OK seen" if ok_main_b else
+                         "no second A19-MAIN-OK")
+            ok_click_p = wait_count(rb"A19-BUTTON-CLICK \d+ prog=1", 1, 120.0)
+            gate_verdict("button-click-prog", bool(ok_click_p),
+                         "programmatic button action fired" if ok_click_p
+                         else "no prog=1 button click")
+            ok_term_p = wait_count(rb"A19-TERM-OPEN .*prog=1", 1, 120.0)
+            gate_verdict("menu-terminal-prog", bool(ok_term_p),
+                         "programmatic Terminal action opened window" if ok_term_p
+                         else "no prog=1 terminal open")
+            ok_echo_p = wait_count(rb"A19-TERM-ECHO-HI src=selftest", 1, 120.0)
+            gate_verdict("term-echo-prog", bool(ok_echo_p),
+                         "pty shell ran echo hi (hi in output)" if ok_echo_p
+                         else "no src=selftest echo-hi")
+            time.sleep(25)
+            gate_done(bool(ok_nodes and ok_fb and ok_draw and ok_main
+                           and ok_menu and ok_main_b and ok_click_p
+                           and ok_term_p and ok_echo_p))
         elif mode == "proto":
             # First protolang program (coordinator PROTO request): run
             # /usr/local/bin/protohello; PASS iff it prints the expected
@@ -1341,11 +1522,28 @@ try:
                          "control hello line + PROTO-RC=0" if ok_ctl
                          else "control failed: %r" % (out2[-300:] if out2 else None))
             gate_done(bool(ok_hello and ok_rc and ok_ctl))
+        elif mode == "a16":
+            # A16: offscreen AppKit menu/button render (no WindowServer).
+            out = send_cmd("/usr/local/bin/a16-offscreen; echo A16-RC=$?",
+                           rb"A16-RC=\d+", 180.0)
+            text = out.decode("utf-8", "replace") if out else ""
+            ok_ok = "A16-OFFSCREEN-OK" in text
+            ok_rc = bool(out and re.search(rb"A16-RC=0\b", out))
+            fails = [l for l in text.splitlines() if "A16-GATE FAIL" in l]
+            for _ln in text.splitlines():
+                if "A16-GATE" in _ln or "A16-OFFSCREEN" in _ln:
+                    log("A16-DIAG %s" % _ln.strip()[:220])
+            gate_verdict("offscreen", bool(ok_ok and ok_rc and not fails),
+                         "A16-OFFSCREEN-OK + rc0 + no FAIL" if (ok_ok and ok_rc and not fails)
+                         else "ok=%s rc0=%s fails=%d tail=%r" % (
+                             ok_ok, ok_rc, len(fails), text[-300:]))
+            gate_done(bool(ok_ok and ok_rc and not fails))
         elif mode == "hidload":
             # A13 R6: load RavynVirtIOHID.kext (Apple IOHID path) into the
             # live kernel and prove it loads and lists. Nub-publish lines
             # (IOHIKeyboard/IOHIPointing) land in serial, read by the caller.
-            out = send_cmd("kextload /usr/local/share/A13/RavynVirtIOHID.kext; "
+            out = send_cmd("/usr/local/bin/A13-kextload "
+                           "/usr/local/share/A13/RavynVirtIOHID.kext; "
                            "echo HIDLOAD=$?", rb"HIDLOAD=\d+", 180.0)
             ok_load = bool(out and re.search(rb"HIDLOAD=0\b", out))
             if out is not None:
@@ -1353,16 +1551,45 @@ try:
                     _ln = _ln.strip()
                     if _ln:
                         log("HID-DIAG %s" % _ln[:200])
-            out2 = send_cmd("kextstat | grep -i ravynvirtiohid; echo HIDSTAT=$?",
-                            rb"HIDSTAT=\d+", 60.0)
-            ok_stat = bool(out2 and re.search(rb"HIDSTAT=0\b", out2))
+            ok_point = wait_count(rb"RavynVirtIOHID: IOHIPointing published",
+                                  1, 60.0)
+            ok_kbd = wait_count(rb"RavynVirtIOHID: IOHIKeyboard published",
+                                1, 60.0)
+            ok_ready = wait_count(rb"RavynVirtIOHID: ready, ", 2, 60.0)
             gate_verdict("kextload", ok_load,
-                         "HIDLOAD=0" if ok_load
+                         "A13-kextload rc0" if ok_load
                          else "load failed: %r" % (out[-300:] if out else None))
-            gate_verdict("kextstat", ok_stat,
-                         "kext listed" if ok_stat
-                         else "not listed: %r" % (out2[-300:] if out2 else None))
-            gate_done(bool(ok_load and ok_stat))
+            gate_verdict("hid-nubs", bool(ok_point and ok_kbd),
+                         "IOHIPointing+IOHIKeyboard published"
+                         if (ok_point and ok_kbd) else
+                         "pointing=%s keyboard=%s (see HID-DIAG/serial)"
+                         % (bool(ok_point), bool(ok_kbd)))
+            gate_verdict("hid-ready", bool(ok_ready),
+                         "two kext instances reached ready" if ok_ready else
+                         "expected 2 'ready' lines (kbd+tablet)")
+            gate_done(bool(ok_load and ok_point and ok_kbd and ok_ready))
+        elif mode == "hidboot":
+            # A13 R6d: RavynVirtIOHID is prelinked into the kernelcache, so
+            # IOKit matches it at boot (no kextd in the guest). Prove the nubs
+            # publish and IOHIDSystem is up; serial has the IOLog lines.
+            ok_point = wait_count(rb"RavynVirtIOHID: IOHIPointing published",
+                                  1, 60.0)
+            ok_kbd = wait_count(rb"RavynVirtIOHID: IOHIKeyboard published",
+                                1, 60.0)
+            ok_ready = wait_count(rb"RavynVirtIOHID: ready, ", 2, 60.0)
+            ok_sys = wait_count(rb"IOHIDSystem started", 1, 60.0)
+            gate_verdict("hid-nubs", bool(ok_point and ok_kbd),
+                         "IOHIPointing+IOHIKeyboard published"
+                         if (ok_point and ok_kbd) else
+                         "pointing=%s keyboard=%s (see serial)"
+                         % (bool(ok_point), bool(ok_kbd)))
+            gate_verdict("hid-ready", bool(ok_ready),
+                         "two kext instances reached ready" if ok_ready else
+                         "expected 2 'ready' lines (kbd+tablet)")
+            gate_verdict("hid-system", bool(ok_sys),
+                         "IOHIDSystem started" if ok_sys else
+                         "IOHIDSystem not started")
+            gate_done(bool(ok_point and ok_kbd and ok_ready and ok_sys))
         else:  # x4cc
             out = send_cmd("/usr/local/bin/X4ccprobe; "
                            "echo X4CCPROBE-$((6*7))-DONE",

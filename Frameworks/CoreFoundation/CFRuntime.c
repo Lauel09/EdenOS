@@ -87,9 +87,11 @@ extern id objc_msgSend(id, SEL, ...);
     if (CFTYPE_IS_OBJC(obj)) \
         return (rettype)objc_msgSend(obj, @selector(sel))
 
+/* Cast to the exact prototype: a plain variadic call passes a1 on the stack
+ * on arm64 (AAPCS64), so the callee would read garbage from x2. */
 #define CFTYPE_OBJC_FUNCDISPATCH1(rettype, obj, sel, a1) \
     if (CFTYPE_IS_OBJC(obj)) \
-        return (rettype)objc_msgSend(obj, @selector(sel), a1)
+        return (rettype)((rettype (*)(id, SEL, id))objc_msgSend)(obj, @selector(sel), a1)
 
 
 bool __CFOASafe = false;

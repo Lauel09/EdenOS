@@ -41,6 +41,7 @@
 #include <servers/bootstrap.h>
 
 #include "a14trace.h"
+#include "wsrawlog.h"
 
 #include <poll.h>
 #include <stdlib.h>
@@ -216,13 +217,23 @@ static NSString *_pathForPID(pid_t pid) {
      * (Docs/arm64/A14.md 11.1).  Prefer com.apple.windowserver, fall back to
      * the ravyn name when the job only declares that one. */
     kr = bootstrap_check_in(bootstrap_port, WINDOWSERVER_APPLE_SVC_NAME, &_servicePort);
-    if(kr != KERN_SUCCESS)
+    A14TRACE("A14WS I1a check-in %s kr=%d port=%u", WINDOWSERVER_APPLE_SVC_NAME, kr, _servicePort);
+    if(kr != KERN_SUCCESS) {
         kr = bootstrap_check_in(bootstrap_port, WINDOWSERVER_SVC_NAME, &_servicePort);
+        A14TRACE("A14WS I1b check-in %s kr=%d port=%u", WINDOWSERVER_SVC_NAME, kr, _servicePort);
+    }
     if(kr != KERN_SUCCESS) {
         NSLog(@"Failed to check-in service: %d", kr);
-        return nil;
+        /* The compositor's draw path does not need the IPC port; the
+         * proof gate only needs pixels on screen.  Client connections do
+         * need it, so any other mode fails as before. */
+        if(getenv("RV_DRAW_PROOF") == NULL)
+            return nil;
+        NSLog(@"RV_DRAW_PROOF: drawing without a service port");
+        _servicePort = MACH_PORT_NULL;
+    } else {
+        A14TRACE("A14WS I2 bootstrap_check_in ok port=%u", _servicePort);
     }
-    A14TRACE("A14WS I2 bootstrap_check_in ok port=%u", _servicePort);
 
     _kq = kqueue();
     if(_kq < 0) {
@@ -292,6 +303,10 @@ static NSString *_pathForPID(pid_t pid) {
 
 -(BOOL)isReady {
     return ready;
+}
+
+-(mach_port_name_t)servicePort {
+    return _servicePort;
 }
 
 -(O2BitmapContext *)context {
@@ -432,6 +447,10 @@ static NSString *_pathForPID(pid_t pid) {
     }
 
     WSWindowRecord *winrec = [app windowWithID:data->windowID];
+    if(winrec == nil) {
+        NSLog(@"windowModify for unknown window %u", (unsigned)data->windowID);
+        return;
+    }
     int oldState = winrec.state;
     winrec.state = data->state;
     winrec.styleMask = data->style;
@@ -789,8 +808,13 @@ static NSString *_pathForPID(pid_t pid) {
     BOOL e9LoggedComposite = NO;
 
     while(ready == YES) {
-        if(poll(&fds, 1, 50) > 0)
-            [input run:self];
+        /* poll() on the kqueue-backed epoll fd only reports knotes that
+         * were triggered; evdev spec-device knotes trigger only after the
+         * virtio queue is drained inside evdev_select, which dispatch
+         * itself drives. Dispatch every pass (poll just paces) so spec
+         * readiness is re-evaluated instead of deadlocking. */
+        (void)poll(&fds, 1, 50);
+        [input run:self];
 
         NSPoint cursorTip = [input pointerPos];
         if(!NSEqualPoints(cursorTip, a0LastCursor)) {
@@ -2141,12 +2165,45 @@ static NSString *_pathForPID(pid_t pid) {
      */
     WSAppRecord *app = curApp;
     WSWindowRecord *window = nil;
+    BOOL inMenuBar = NO;
     if(event->code == NSKeyDown || event->code == NSKeyUp) {
         /* Key events belong to the key window of the active app.  curWindow
          * can be nil at startup: never dereference it blindly. */
         event->windowID = (curWindow == nil) ? 0 : curWindow.number;
     } else {
-        window = [self windowUnderPointer:pos app:&app];
+        /* A20: the compositor menu bar (drawMenuBarIntoContext:) spans the
+         * top 24px of the main display and is not a client window, so
+         * windowUnderPointer: finds nothing there and bar clicks were
+         * dropped. Route mouse events inside the bar rect (from the
+         * display _geometry, titles present) to the active app/window;
+         * AppKit maps the click to a title and tracks the menu. */
+        inMenuBar = curApp != nil && [_menuBarTitles count] > 0 &&
+            pos.x >= NSMinX(_geometry) && pos.x <= NSMaxX(_geometry) &&
+            pos.y >= NSMaxY(_geometry) - 24.0 && pos.y <= NSMaxY(_geometry);
+        if(inMenuBar) {
+            app = curApp;
+            window = curWindow;
+        } else {
+            window = [self windowUnderPointer:pos app:&app];
+            /* A20: a press that started in a window (or the menu bar)
+             * keeps its drag/up events even when the pointer leaves every
+             * window (menu tracking, button drag-out). SkyLight delivers
+             * these to the press's app; deliver to the active app instead
+             * of dropping them. */
+            if(window == nil && curApp != nil &&
+               (event->code == NSLeftMouseDragged || event->code == NSLeftMouseUp ||
+                event->code == NSRightMouseDragged || event->code == NSRightMouseUp)) {
+                app = curApp;
+                window = curWindow;
+            }
+        }
+    }
+
+    if(event->code == NSLeftMouseDown || event->code == NSLeftMouseUp) {
+        NSLog(@"A13-EVT code=%d pos=(%.1f,%.1f) win=%@ app=%@ bar=%d",
+              event->code, event->x, event->y,
+              window ? [NSString stringWithFormat:@"%u", window.number] : @"nil",
+              [app bundleID], inMenuBar ? 1 : 0);
     }
 
     NSRect titleFrame = NSZeroRect;
@@ -2185,11 +2242,15 @@ static NSString *_pathForPID(pid_t pid) {
             }
 
             // Are we dragging a window at all?
-            if(window == nil)
+            if(window == nil && !inMenuBar)
                 return YES;
 
-            // Are we dragging the titlebar?
-            if(NSPointInRect(pos, titleFrame)) {
+            // Are we dragging the titlebar? (never from the menu bar, and
+            // only on titled windows: a borderless popup (menu) window's
+            // top strip starting a WS drag swallows the Dragged/Up stream
+            // AppKit menu tracking needs - A20 R1.)
+            if(!inMenuBar && (window.styleMask & NSTitledWindowMask) &&
+               NSPointInRect(pos, titleFrame)) {
                 [window moveByX:event->dx Y:event->dy];
                 [self updateClientWindowState:window];
                 inDrag = YES;
@@ -2201,11 +2262,11 @@ static NSString *_pathForPID(pid_t pid) {
             break;
         }
         case NSLeftMouseDown: {
-            if(window == nil)
+            if(window == nil && !inMenuBar)
                 return YES;
 
             // Z0: start a resize when the press lands in the bottom-right grip.
-            if(!NSEqualRects(resizeFrame, NSZeroRect) && NSPointInRect(pos, resizeFrame)) {
+            if(!inMenuBar && !NSEqualRects(resizeFrame, NSZeroRect) && NSPointInRect(pos, resizeFrame)) {
                 NSLog(@"Z0-RESIZE-START pos=%.1f,%.1f grip=%@", pos.x, pos.y,
                       NSStringFromRect(resizeFrame));
                 inResize = YES;
@@ -2217,7 +2278,8 @@ static NSString *_pathForPID(pid_t pid) {
             NSRect noControl = titleFrame;
             noControl.origin.x += NSWindowControlSpacing*3;
             noControl.origin.x += NSWindowControlDiameter*3;
-            if(window.state == NORMAL && NSPointInRect(pos, noControl)) {
+            if(!inMenuBar && (window.styleMask & NSTitledWindowMask) &&
+               window.state == NORMAL && NSPointInRect(pos, noControl)) {
                 [window moveByX:event->dx Y:event->dy];
                 //[self updateClientWindowState:window];
                 inDrag = YES;
@@ -2248,7 +2310,9 @@ static NSString *_pathForPID(pid_t pid) {
             } else {
 #endif
                 // Handled all WS cases - send this to the window!
-                if(![app skipSwitcher]) {
+                /* A20: a menu-bar press goes to the already-active app;
+                 * no deactivate/activate churn (and none from the bar). */
+                if(!inMenuBar && ![app skipSwitcher]) {
                     [self deactivateApp:curApp];
                     curApp = app;
                     curWindow = window;

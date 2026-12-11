@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-12 — bare-minimum desktop gate PASS (single live boot, c405)
+- arm64 guest: desktop drawn, NSButton QMP click feedback, AppKit menu Shell>Terminal opened Cocoa terminal, typed "echo hi" visible; COMPAT21 PASS rc0, checkshots PASS (A21 r3, AppKit 48fd8a4b).
+- Portability: PCI INTmap=128 from firmware _PRT (X5 r6 PASS, ladder R1-R9).
+
 ## 2026-12-12 — arm64 desktop behaviour milestone
 
 - Desktop: ravyndesk /dev/fb desktop (800x600) draws the background, menu bar and

@@ -19,7 +19,7 @@
 #include <IOKit/pci/IOPCIBridge.h>
 #include <IOKit/IOMemoryDescriptor.h>
 
-#define RAVYN_PCI_INT_MAP_MAX 64
+#define RAVYN_PCI_INT_MAP_MAX 128
 
 class RavynPCIECAMBridge : public IOPCIBridge
 {

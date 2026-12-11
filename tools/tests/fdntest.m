@@ -6,6 +6,7 @@
 #import <CoreFoundation/CoreFoundation.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <signal.h>
 #include <sys/ucontext.h>
 #include <dlfcn.h>
@@ -219,7 +220,9 @@ main(int argc, char **argv)
 
 	next("date");
 	NSDate *now = [NSDate date];
-	check("date", [now timeIntervalSince1970] > 1.0e9, [now description]);
+	time_t sysnow = time(NULL);
+	long long delta = (long long)[now timeIntervalSince1970] - (long long)sysnow;
+	check("date", delta >= -5 && delta <= 5, [now description]);
 
 	next("exception");
 	BOOL caught = NO;

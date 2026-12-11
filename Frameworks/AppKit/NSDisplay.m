@@ -213,8 +213,19 @@ SOFTWARE. */
          result=[[check retain] autorelease];
 
          NSEventType _type = [result type];
-         if(_type == NSMouseMoved || _type == NSLeftMouseDragged || _type == NSRightMouseDragged)
-             pointerPos = [result locationInWindow];
+         /* A20: button down/up also move the pointer (menu tracking reads
+          * +mouseLocation from the press point before any move event). */
+         if(_type == NSMouseMoved || _type == NSLeftMouseDragged || _type == NSRightMouseDragged ||
+            _type == NSLeftMouseDown || _type == NSLeftMouseUp ||
+            _type == NSRightMouseDown || _type == NSRightMouseUp) {
+             /* Apple: +[NSEvent mouseLocation] is in screen coordinates, while
+              * an event's location is in its window's base coordinates. */
+             NSWindow *eventWindow = [result window];
+             if(eventWindow != nil)
+                 pointerPos = [eventWindow convertBaseToScreen:[result locationInWindow]];
+             else
+                 pointerPos = [result locationInWindow];
+         }
 
         if(dequeue)
             [_eventQueue removeObjectAtIndex:0];
@@ -282,7 +293,7 @@ SOFTWARE. */
    NSUnimplementedMethod();
 }
 
--(NSSet *)allFontFamilyNames {
++(NSSet *)fontFamilyNames {
    int i;
    FcPattern *pat=FcPatternCreate();
    FcObjectSet *props=FcObjectSetBuild(FC_FAMILY, NULL);
@@ -304,7 +315,7 @@ SOFTWARE. */
    return ret;
 }
 
--(NSArray *)fontTypefacesForFamilyName:(NSString *)familyName {
++(NSArray *)fontTypefacesForFamilyName:(NSString *)familyName {
    int i;
    FcPattern *pat=FcPatternCreate();
    FcPatternAddString(pat, FC_FAMILY, (unsigned char*)[familyName UTF8String]);
@@ -361,6 +372,14 @@ SOFTWARE. */
    FcObjectSetDestroy(props);
    FcFontSetDestroy(set);
    return ret;
+}
+
+-(NSSet *)allFontFamilyNames {
+   return [[self class] fontFamilyNames];
+}
+
+-(NSArray *)fontTypefacesForFamilyName:(NSString *)name {
+   return [[self class] fontTypefacesForFamilyName:name];
 }
 
 -(float)scrollerWidth {

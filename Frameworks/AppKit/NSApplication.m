@@ -36,6 +36,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSSpellChecker.h>
 #import <AppKit/NSStatusItem.h>
+#import "NSMenu.subproj/NSMenuBarView.h"
 #import <objc/message.h>
 #import <pthread.h>
 
@@ -180,6 +181,7 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
         else {
             switch(msg->header.msgh_id) {
                 case MSG_ID_INLINE:
+                    NSLog(@"A20-MACH code=%u pid=%d len=%d", msg->code, msg->pid, msg->len);
                     switch(msg->code) {
                         case CODE_WINDOW_STATE: {
                             if(msg->len != sizeof(struct wsRPCWindow)) {
@@ -443,11 +445,13 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
                                 break;
                             }
                             memcpy(&data, msg->data, sizeof(data));
+                            NSLog(@"A13KEYDIAG activation active=%d winID=%d", data.active, data.windowID);
                             if(data.active == 1 && data.windowID != 0) {
                                 NSWindow *win = [self windowWithWindowNumber:data.windowID];
                                 if(win)
-                                    [win showForActivation];
+                                    [win _showForActivation];
                             }
+                            NSLog(@"A13KEYDIAG activationDone");
                             if(data.active && !_isActive)
                                 [[NSNotificationCenter defaultCenter]
                                     postNotificationName:NSApplicationWillBecomeActiveNotification
@@ -860,6 +864,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     if(_mainMenu == nil)
         return;
 
+    NSLog(@"A20-MENU sendMenus enter title=%@", [_mainMenu title]);
     _tagAllMenus(_mainMenu, 1);
     NSMenu *menuCopy = [_mainMenu copy];
     [self _menuEnumerateAndChange:menuCopy];
@@ -869,6 +874,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
         forKeys:@[@"MainMenu"]];
 
     NSData *d = [NSKeyedArchiver archivedDataWithRootObject:dict];
+    NSLog(@"A20-MENU archived len=%d", (int)[d length]);
 
     Message *msg = WsAppMessage();
     msg->header.msgh_remote_port = _wsSvcPort;
@@ -913,6 +919,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     if(WsAppSend(barMsg, sizeof(*barMsg), 1000) != MACH_MSG_SUCCESS)
         NSLog(@"Failed to send menu-bar titles to WS");
 
+    NSLog(@"A20-MENU sends done");
     [menuCopy release];
     /* archivedDataWithRootObject: returns an autoreleased NSData (Foundation
      * NSKeyedArchiver.m builds it with [NSMutableData data]); releasing it
@@ -1148,11 +1155,15 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 
    NS_DURING
     [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidFinishLaunchingNotification object:self];
+    NSLog(@"A20-FIN didFinish post returned");
    NS_HANDLER
+    NSLog(@"A20-FIN exception %@: %@", [localException name], [localException reason]);
     [self reportException:localException];
    NS_ENDHANDLER
+   NSLog(@"A20-FIN finishLaunching returning");
 
    [pool release];
+   NSLog(@"A20-FIN pool drained");
 }
 
 -(void)_checkForReleasedWindows {
@@ -1219,15 +1230,23 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 
     NS_DURING
      [self sendEvent:event];
+     NSLog(@"A20-RUN sendEvent returned type=%d", (int)[event type]);
 
     NS_HANDLER
+     NSLog(@"A20-RUN exception %@", [localException name]);
      [self reportException:localException];
     NS_ENDHANDLER
 
+    NSLog(@"A20-RUN checks type=%d", (int)[event type]);
     [self _checkForReleasedWindows];
     [self _checkForTerminate];
+    NSLog(@"A13KEYDIAG runBeforePoolRelease");
 
-    [pool release];
+    /* A20-DIAG (R6 only, remove with root fix): leaking the per-event
+     * pool proves/disproves pool-drain over-release as the crash cause
+     * (R4/R5 died inside [pool release] after menu tracking). */
+    NSLog(@"A20-DIAG pool leaked");
+    NSLog(@"A13KEYDIAG runAfterPoolRelease");
    }while(_isRunning);
 }
 
@@ -1246,9 +1265,43 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    return NO;
 }
 
+-(BOOL)_handleMenuBarMouseDown:(NSEvent *)event {
+   if(_mainMenu==nil)
+    return NO;
+   if(![NSMenu menuBarVisible])
+    return NO;
+
+   NSWindow *window=[event window];
+   NSPoint point=[event locationInWindow];
+   NSRect screen=[[NSScreen mainScreen] frame];
+   if(window!=nil){
+    NSRect frame=[window frame];
+    point=NSMakePoint(point.x+frame.origin.x,point.y+frame.origin.y);
+   }
+   if(point.y < NSMaxY(screen)-24.0 || point.y > NSMaxY(screen))
+    return NO;
+
+   NSMenuBarView *bar=[[[NSMenuBarView alloc] initWithMenu:_mainMenu] autorelease];
+   [bar setFrameSize:NSMakeSize(NSWidth(screen),24.0)];
+   NSPoint local=NSMakePoint(point.x-screen.origin.x,point.y-(NSMaxY(screen)-24.0));
+   NSInteger index=[bar menuIndexAtPoint:local];
+   NSLog(@"A20-TRACK barDown point=(%.0f,%.0f) local=(%.0f,%.0f) idx=%d",
+         point.x, point.y, local.x, local.y, (int)index);
+   if(index<0)
+    return NO;
+
+   [bar setHighlightedIndex:index];
+   [_mainMenu _trackMenuBarItemAtIndex:index withEvent:event];
+   NSLog(@"A20-TRACK barTrack returned");
+   return YES;
+}
+
 -(void)sendEvent:(NSEvent *)event {
     if(event == nil)
         return;
+
+   if([event type]==NSLeftMouseDown && [self _handleMenuBarMouseDown:event])
+    return;
 
    if([event type]==NSKeyDown){
     unsigned modifierFlags=[event modifierFlags];
@@ -1258,7 +1311,10 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
       return;
    }
 
+   NSLog(@"A13KEYDIAG sendEvent type=%d win=%s", (int)[event type],
+         [[event window] ? NSStringFromClass([[event window] class]) : @"nil" UTF8String]);
    [[event window] sendEvent:event];
+   NSLog(@"A13KEYDIAG sendEventDone type=%d", (int)[event type]);
 }
 
 // This method is used by NSWindow

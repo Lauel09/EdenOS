@@ -7,7 +7,7 @@
 	<key>CFBundleDisplayName</key>
 	<string>Terminal</string>
 	<key>CFBundleIdentifier</key>
-	<string>org.ravyn.terminal</string>
+	<string>org.ravyn.term</string>
 	<key>CFBundleVersion</key>
 	<string>1.0</string>
 	<key>CFBundleShortVersionString</key>

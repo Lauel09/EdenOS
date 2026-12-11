@@ -1,0 +1,6 @@
+[package]
+name = "pe"
+version = "0.1.0"
+
+[checks]
+unproved = "error"

@@ -10,6 +10,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <AppKit/NSButtonCell.h>
 
 @interface NSButton : NSControl
+{
+    BOOL _mouseInside;
+    NSTrackingArea *_rolloverTrackingArea;
+}
 
 - (BOOL)isTransparent;
 - (NSString *)keyEquivalent;
@@ -54,5 +58,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)highlight:(BOOL)value;
 - (BOOL)performKeyEquivalent:(NSEvent *)event;
 - (void)performClick:sender;
+
+- (BOOL)_isMouseInside;
+
 
 @end

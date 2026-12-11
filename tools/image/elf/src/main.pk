@@ -1,0 +1,1231 @@
+// elf -- ELF64 kernel validator (protolang port of tools/image/elf.py).
+use std.fs
+use std.os
+use std.strings
+
+pub enum Fail {
+    Msg(m: string)
+}
+
+pub fn fail(m: string) -> Fail {
+    return Fail.Msg(m.clone())
+}
+
+pub enum ArgFail {
+    Msg(m: string)
+}
+
+fn argfail(m: string) -> ArgFail {
+    return ArgFail.Msg(m.clone())
+}
+
+pub enum Bound {
+    Pos(m: u64)
+    Neg(m: u64)
+}
+
+struct Args {
+    path: string
+    path_found: bool
+    require_load: bool
+    quiet: bool
+    min_v: Option[Bound]
+    max_v: Option[Bound]
+    json_path: string
+    help: bool
+}
+
+fn default_args() -> Args {
+    return Args{path: "", path_found: false, require_load: false, quiet: false,
+        min_v: None, max_v: None, json_path: "", help: false}
+}
+
+fn eprint_usage() {
+    eprint("usage: elf.py [-h] [--require-load] [--min-vaddr MIN_VADDR]")
+    eprint("              [--max-end MAX_END] [--json PATH] [-q]")
+    eprint("              path")
+}
+
+fn print_help() {
+    print("usage: elf.py [-h] [--require-load] [--min-vaddr MIN_VADDR]")
+    print("              [--max-end MAX_END] [--json PATH] [-q]")
+    print("              path")
+    print("")
+    print("validate a ravynOS kernel ELF64 image")
+    print("")
+    print("positional arguments:")
+    print("  path")
+    print("")
+    print("options:")
+    print("  -h, --help            show this help message and exit")
+    print("  --require-load        fail when there is no PT_LOAD segment")
+    print("  --min-vaddr MIN_VADDR")
+    print("                        minimum virtual address for a PT_LOAD (e.g. 0x100000)")
+    print("  --max-end MAX_END     maximum end address for a PT_LOAD (e.g. 0x100000000)")
+    print("  --json PATH           write a machine-readable report")
+    print("  -q, --quiet")
+}
+
+fn substr_from(s: string, lo: int, hi: int) -> string {
+    b := []u8(s)
+    if lo < 0 || hi < lo || hi > b.len {
+        return ""
+    }
+    return s[lo..hi].clone()
+}
+
+fn is_prefix_of(a: string, b: string) -> bool {
+    ab := []u8(a)
+    bb := []u8(b)
+    if ab.len > bb.len {
+        return false
+    }
+    return a == b[0..ab.len]
+}
+
+fn has_prefix(s: string, p: string) -> bool {
+    return is_prefix_of(p, s)
+}
+
+fn eq_index(s: string) -> int {
+    b := []u8(s)
+    mut i := 0
+    for i < b.len {
+        if b[i] == u8(61) {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+struct Dec {
+    cp: u32
+    nb: int
+    ok: bool
+}
+
+fn decode_utf8(b: []u8, i: int) -> Dec {
+    bad := Dec{cp: u32(0), nb: 1, ok: false}
+    if i < 0 || i >= b.len {
+        return Dec{cp: u32(0), nb: 0, ok: false}
+    }
+    lead := u32(b[i])
+    if lead < u32(0x80) {
+        return Dec{cp: lead, nb: 1, ok: true}
+    }
+    if lead >= u32(0xC2) && lead <= u32(0xDF) {
+        if 1 < b.len - i {
+            c1 := u32(b[i + 1])
+            if c1 >= u32(0x80) && c1 <= u32(0xBF) {
+                return Dec{cp: ((lead & u32(31)) << 6) | (c1 & u32(63)), nb: 2, ok: true}
+            }
+        }
+        return bad
+    }
+    if lead >= u32(0xE0) && lead <= u32(0xEF) {
+        if 2 < b.len - i {
+            c1 := u32(b[i + 1])
+            c2 := u32(b[i + 2])
+            if c1 >= u32(0x80) && c1 <= u32(0xBF) && c2 >= u32(0x80) && c2 <= u32(0xBF) {
+                cp := ((lead & u32(15)) << 12) | ((c1 & u32(63)) << 6) | (c2 & u32(63))
+                if cp >= u32(0x800) && !(cp >= u32(0xD800) && cp <= u32(0xDFFF)) {
+                    return Dec{cp: cp, nb: 3, ok: true}
+                }
+            }
+        }
+        return bad
+    }
+    if lead >= u32(0xF0) && lead <= u32(0xF4) {
+        if 3 < b.len - i {
+            c1 := u32(b[i + 1])
+            c2 := u32(b[i + 2])
+            c3 := u32(b[i + 3])
+            if c1 >= u32(0x80) && c1 <= u32(0xBF) && c2 >= u32(0x80) && c2 <= u32(0xBF) &&
+                    c3 >= u32(0x80) && c3 <= u32(0xBF) {
+                cp := ((lead & u32(7)) << 18) | ((c1 & u32(63)) << 12) |
+                    ((c2 & u32(63)) << 6) | (c3 & u32(63))
+                if cp >= u32(0x10000) && cp <= u32(0x10FFFF) {
+                    return Dec{cp: cp, nb: 4, ok: true}
+                }
+            }
+        }
+        return bad
+    }
+    return bad
+}
+
+fn slice_b(b: []u8, lo: int, hi: int) -> [..]u8 {
+    if lo < 0 || hi < lo || hi > b.len {
+        return [..]u8{}
+    }
+    return b[lo..hi].clone()
+}
+
+fn disp(s: string) -> string {
+    b := []u8(s)
+    mut out := strings.Builder.with_cap(32)
+    mut i := 0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len {
+            break
+        }
+        d := decode_utf8(b, i)
+        mut step := 1
+        if d.ok {
+            step = d.nb
+            if step < 1 || step > 4 {
+                step = 1
+            }
+        }
+        if !d.ok {
+            out.write("\\udc{b[i]:02x}")
+        } else {
+            out.write(slice_b(b, i, i.sat_add(step)))
+        }
+        i = i.sat_add(step)
+    }
+    return out.finish()
+}
+
+fn py_repr(s: string) -> string {
+    b := []u8(s)
+    mut has_single := false
+    mut has_double := false
+    for i in 0..b.len {
+        if b[i] == u8(39) {
+            has_single = true
+        }
+        if b[i] == u8(34) {
+            has_double = true
+        }
+    }
+    mut quote := "'"
+    if has_single && !has_double {
+        quote = "\""
+    }
+    mut out := strings.Builder.with_cap(32)
+    out.write(quote)
+    mut i := 0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len {
+            break
+        }
+        c := b[i]
+        mut step := 1
+        if c == u8(92) {
+            out.write("\\\\")
+        } else if quote == "'" && c == u8(39) {
+            out.write("\\'")
+        } else if quote == "\"" && c == u8(34) {
+            out.write("\\\"")
+        } else if c == u8(10) {
+            out.write("\\n")
+        } else if c == u8(13) {
+            out.write("\\r")
+        } else if c == u8(9) {
+            out.write("\\t")
+        } else if c < u8(0x80) {
+            if c < u8(0x20) || c == u8(0x7f) {
+                out.write("\\x{c:02x}")
+            } else {
+                out.write(slice_b(b, i, i.sat_add(1)))
+            }
+        } else {
+            d := decode_utf8(b, i)
+            step = d.nb
+            if step < 1 || step > 4 {
+                step = 1
+            }
+            if d.ok && d.cp >= u32(0xA0) {
+                out.write(slice_b(b, i, i.sat_add(step)))
+            } else if d.ok && d.cp <= u32(0xFF) {
+                out.write("\\x{d.cp:02x}")
+            } else if d.ok && d.cp <= u32(0xFFFF) {
+                out.write("\\u{d.cp:04x}")
+            } else if d.ok {
+                out.write("\\U{d.cp:08x}")
+            } else {
+                out.write("\\udc{c:02x}")
+                step = 1
+            }
+        }
+        i = i.sat_add(step)
+    }
+    out.write(quote)
+    return out.finish()
+}
+
+fn json_escape(mut out: strings.Builder, s: string) {
+    b := []u8(s)
+    mut i := 0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len {
+            break
+        }
+        d := decode_utf8(b, i)
+        mut step := 1
+        if d.ok {
+            step = d.nb
+            if step < 1 || step > 4 {
+                step = 1
+            }
+        }
+        if !d.ok {
+            out.write("\\udc{b[i]:02x}")
+        } else if d.cp == u32(34) {
+            out.write("\\\"")
+        } else if d.cp == u32(92) {
+            out.write("\\\\")
+        } else if d.cp == u32(10) {
+            out.write("\\n")
+        } else if d.cp == u32(13) {
+            out.write("\\r")
+        } else if d.cp == u32(9) {
+            out.write("\\t")
+        } else if d.cp == u32(8) {
+            out.write("\\b")
+        } else if d.cp == u32(12) {
+            out.write("\\f")
+        } else if d.cp < u32(0x20) || d.cp == u32(0x7f) {
+            out.write("\\u{d.cp:04x}")
+        } else if d.cp < u32(0x7f) {
+            out.write(slice_b(b, i, i.sat_add(1)))
+        } else if d.cp <= u32(0xFFFF) {
+            out.write("\\u{d.cp:04x}")
+        } else {
+            rest := d.cp - u32(0x10000)
+            hi := u32(0xD800) + (rest >> 10)
+            lo := u32(0xDC00) + (rest & u32(0x3FF))
+            out.write("\\u{hi:04x}\\u{lo:04x}")
+        }
+        i = i.sat_add(step)
+    }
+}
+
+fn json_str(mut out: strings.Builder, s: string) {
+    out.write("\"")
+    json_escape(mut out, s)
+    out.write("\"")
+}
+
+fn hex_digits(v: u64) -> string {
+    if v == u64(0) {
+        return "0"
+    }
+    mut buf := [..]u8{}
+    mut rem := v
+    for _ in 0..16 {
+        if rem == u64(0) {
+            break
+        }
+        d := rem & u64(15)
+        if d <= u64(9) {
+            buf.push(u8(d + u64(48)))
+        } else {
+            buf.push(u8(d + u64(87)))
+        }
+        rem = rem >> 4
+    }
+    mut out := strings.Builder.with_cap(16)
+    mut ri := 0
+    for ri < buf.len {
+        out.buf.push(buf[buf.len - 1 - ri])
+        ri += 1
+    }
+    return out.finish()
+}
+
+fn hexalt(v: u64) -> string {
+    mut out := strings.Builder.with_cap(24)
+    out.write("0x")
+    out.write(hex_digits(v))
+    return out.finish()
+}
+
+struct U128 {
+    hi: u64
+    lo: u64
+}
+
+fn add128(a: u64, b: u64) -> U128 {
+    lo := u64(w64(a) + w64(b))
+    mut hi := u64(0)
+    if b != u64(0) && lo < a {
+        hi = u64(1)
+    }
+    return U128{hi: hi, lo: lo}
+}
+
+fn hex128(hi: u64, lo: u64) -> string {
+    if hi == u64(0) {
+        return hexalt(lo)
+    }
+    mut out := strings.Builder.with_cap(40)
+    out.write("0x")
+    out.write(hex_digits(hi))
+    tail := hex_digits(lo)
+    tb := []u8(tail)
+    mut pad := 16 - tb.len
+    if pad < 0 || pad > 16 {
+        pad = 0
+    }
+    for _ in 0..pad {
+        out.write("0")
+    }
+    out.write(tail)
+    return out.finish()
+}
+
+fn pad_spaces(s: string, width: int) -> string {
+    b := []u8(s)
+    if b.len >= width || width < 0 || width > 1000 {
+        return s.clone()
+    }
+    mut out := strings.Builder.with_cap(width)
+    for _ in 0..width - b.len {
+        out.write(" ")
+    }
+    out.write(s)
+    return out.finish()
+}
+
+fn rd16(b: []u8, off: u64) -> u64 {
+    if off > u64(2147483647) {
+        return u64(0)
+    }
+    oi := int(off)
+    if oi < 0 || oi > b.len || 2 > b.len - oi {
+        return u64(0)
+    }
+    return u64(b[oi]) | (u64(b[oi + 1]) << 8)
+}
+
+fn rd32(b: []u8, off: u64) -> u64 {
+    if off > u64(2147483647) {
+        return u64(0)
+    }
+    oi := int(off)
+    if oi < 0 || oi > b.len || 4 > b.len - oi {
+        return u64(0)
+    }
+    return u64(b[oi]) | (u64(b[oi + 1]) << 8) | (u64(b[oi + 2]) << 16) |
+        (u64(b[oi + 3]) << 24)
+}
+
+fn rd64(b: []u8, off: u64) -> u64 {
+    if off > u64(2147483647) {
+        return u64(0)
+    }
+    oi := int(off)
+    if oi < 0 || oi > b.len || 8 > b.len - oi {
+        return u64(0)
+    }
+    return u64(b[oi]) | (u64(b[oi + 1]) << 8) | (u64(b[oi + 2]) << 16) |
+        (u64(b[oi + 3]) << 24) | (u64(b[oi + 4]) << 32) | (u64(b[oi + 5]) << 40) |
+        (u64(b[oi + 6]) << 48) | (u64(b[oi + 7]) << 56)
+}
+
+fn to_int(v: u64) -> int {
+    if v > u64(2147483647) {
+        return 0
+    }
+    return int(v)
+}
+
+fn is_ws(c: u8) -> bool {
+    return c == u8(32) || c == u8(9) || c == u8(10) || c == u8(11) || c == u8(12) ||
+        c == u8(13)
+}
+
+fn digit_val(c: u8) -> int {
+    if c >= u8(48) && c <= u8(57) {
+        return int(c) - 48
+    }
+    if c >= u8(65) && c <= u8(70) {
+        return int(c) - 55
+    }
+    if c >= u8(97) && c <= u8(102) {
+        return int(c) - 87
+    }
+    return -1
+}
+
+fn parse_bound(s: string) -> Option[Bound] {
+    b := []u8(s)
+    mut lo := 0
+    mut hi := b.len
+    for lo < hi {
+        if !is_ws(b[lo]) {
+            break
+        }
+        lo += 1
+    }
+    for hi > lo {
+        if !is_ws(b[hi - 1]) {
+            break
+        }
+        hi -= 1
+    }
+    if lo >= hi {
+        return None
+    }
+    mut neg := false
+    if b[lo] == u8(45) || b[lo] == u8(43) {
+        neg = b[lo] == u8(45)
+        lo += 1
+    }
+    if lo >= hi {
+        return None
+    }
+    mut base := 10
+    mut prefix := false
+    if hi - lo >= 2 && b[lo] == u8(48) {
+        c1 := b[lo + 1]
+        if c1 == u8(120) || c1 == u8(88) {
+            base = 16
+            prefix = true
+            lo += 2
+        } else if c1 == u8(111) || c1 == u8(79) {
+            base = 8
+            prefix = true
+            lo += 2
+        } else if c1 == u8(98) || c1 == u8(66) {
+            base = 2
+            prefix = true
+            lo += 2
+        }
+    }
+    mut v := u64(0)
+    mut seen := false
+    mut prev_digit := false
+    mut first_pos := true
+    mut dec_lead_zero := false
+    mut dec_nonzero := false
+    mut dec_digits := 0
+    for lo < hi {
+        c := b[lo]
+        if c == u8(95) {
+            if !prev_digit && !(prefix && first_pos) {
+                return None
+            }
+            prev_digit = false
+            first_pos = false
+            lo += 1
+            continue
+        }
+        d := digit_val(c)
+        if d < 0 || d >= base {
+            return None
+        }
+        if base == 10 {
+            if dec_digits == 0 && d == 0 {
+                dec_lead_zero = true
+            }
+            if d != 0 {
+                dec_nonzero = true
+            }
+            dec_digits += 1
+        }
+        v = v.sat_mul(u64(base)).sat_add(u64(d))
+        seen = true
+        prev_digit = true
+        first_pos = false
+        lo += 1
+    }
+    if !seen || !prev_digit {
+        return None
+    }
+    if base == 10 && dec_lead_zero && dec_nonzero {
+        return None
+    }
+    if neg && v != u64(0) {
+        return Bound.Neg(v)
+    }
+    return Bound.Pos(v)
+}
+
+fn opt_name(kind: int) -> string {
+    if kind == 1 {
+        return "help"
+    }
+    if kind == 2 {
+        return "require-load"
+    }
+    if kind == 3 {
+        return "min-vaddr"
+    }
+    if kind == 4 {
+        return "max-end"
+    }
+    if kind == 5 {
+        return "json"
+    }
+    if kind == 6 {
+        return "quiet"
+    }
+    return ""
+}
+
+fn resolve_long(name: string) -> int {
+    mut k := 1
+    for k <= 6 {
+        if name == opt_name(k) {
+            return k
+        }
+        k += 1
+    }
+    mut count := 0
+    mut found := 0
+    k = 1
+    for k <= 6 {
+        if is_prefix_of(name, opt_name(k)) {
+            count += 1
+            found = k
+        }
+        k += 1
+    }
+    if count == 1 {
+        return found
+    }
+    if count > 1 {
+        return -1
+    }
+    return 0
+}
+
+fn ambig_list(name: string) -> string {
+    mut out := strings.Builder.with_cap(64)
+    mut first := true
+    mut k := 1
+    for k <= 6 {
+        if is_prefix_of(name, opt_name(k)) {
+            if !first {
+                out.write(", ")
+            }
+            first = false
+            out.write("--{opt_name(k)}")
+        }
+        k += 1
+    }
+    return out.finish()
+}
+
+fn negative_like(s: string) -> bool {
+    b := []u8(s)
+    if b.len < 2 || b[0] != u8(45) {
+        return false
+    }
+    c1 := b[1]
+    if c1 >= u8(48) && c1 <= u8(57) {
+        return true
+    }
+    if c1 == u8(46) && b.len > 2 {
+        c2 := b[2]
+        if c2 >= u8(48) && c2 <= u8(57) {
+            return true
+        }
+    }
+    return false
+}
+
+fn option_like(s: string) -> bool {
+    b := []u8(s)
+    if b.len <= 1 || b[0] != u8(45) {
+        return false
+    }
+    return !negative_like(s)
+}
+
+fn is_short_bundle(s: string) -> bool {
+    b := []u8(s)
+    if b.len < 2 || b[0] != u8(45) {
+        return false
+    }
+    if b[1] == u8(45) {
+        return false
+    }
+    return !negative_like(s)
+}
+
+fn join_space(parts: []string) -> string {
+    mut out := strings.Builder.with_cap(64)
+    for i in 0..parts.len {
+        if i > 0 {
+            out.write(" ")
+        }
+        out.write(disp(parts[i]))
+    }
+    return out.finish()
+}
+
+fn set_bound_arg(a: Args, kind: int, val: string) -> Result[Args, ArgFail] {
+    mut out := a.clone()
+    parsed := parse_bound(val)
+    switch parsed {
+        case Some(v):
+            if kind == 3 {
+                out.min_v = v
+            } else {
+                out.max_v = v
+            }
+            return out
+        case None:
+            return Err(argfail("argument --{opt_name(kind)}: invalid <lambda> value: {py_repr(val)}"))
+    }
+}
+
+fn parse_args(argv: []string) -> Result[Args, ArgFail] {
+    mut a := default_args()
+    mut extras := [..]string{}
+    mut terminated := false
+    mut just_filled := false
+    mut i := 1
+    for i < argv.len {
+        arg := argv[i].clone()
+        if !terminated && arg == "--" {
+            if a.path_found && !just_filled {
+                extras.push("--")
+            }
+            terminated = true
+            i += 1
+        } else if terminated {
+            if !a.path_found {
+                a.path = arg.clone()
+                a.path_found = true
+                just_filled = true
+            } else {
+                extras.push(arg.clone())
+                just_filled = false
+            }
+            i += 1
+        } else if arg.len > 2 && has_prefix(arg, "--") {
+            eq := eq_index(arg)
+            mut name := substr_from(arg, 2, arg.len)
+            mut inline_val := ""
+            mut has_inline := false
+            if eq >= 2 && eq < 2147483647 && eq <= arg.len {
+                name = substr_from(arg, 2, eq)
+                inline_val = substr_from(arg, eq + 1, arg.len)
+                has_inline = true
+            }
+            kind := resolve_long(name)
+            if kind == -1 {
+                return Err(argfail("ambiguous option: {disp(arg)} could match {ambig_list(name)}"))
+            } else if kind == 0 {
+                extras.push(arg.clone())
+                just_filled = false
+                i += 1
+            } else if kind == 1 {
+                if has_inline {
+                    return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(inline_val)}"))
+                }
+                a.help = true
+                return a
+            } else if kind == 2 {
+                if has_inline {
+                    return Err(argfail("argument --require-load: ignored explicit argument {py_repr(inline_val)}"))
+                }
+                a.require_load = true
+                just_filled = false
+                i += 1
+            } else if kind == 6 {
+                if has_inline {
+                    return Err(argfail("argument -q/--quiet: ignored explicit argument {py_repr(inline_val)}"))
+                }
+                a.quiet = true
+                just_filled = false
+                i += 1
+            } else if has_inline {
+                if kind == 5 {
+                    a.json_path = inline_val.clone()
+                    just_filled = false
+                    i += 1
+                } else {
+                    a = set_bound_arg(a, kind, inline_val)?
+                    just_filled = false
+                    i += 1
+                }
+            } else if i + 1 >= argv.len {
+                return Err(argfail("argument --{opt_name(kind)}: expected one argument"))
+            } else if option_like(argv[i + 1].clone()) {
+                return Err(argfail("argument --{opt_name(kind)}: expected one argument"))
+            } else {
+                val := argv[i + 1].clone()
+                if kind == 5 {
+                    a.json_path = val.clone()
+                    just_filled = false
+                    i += 2
+                } else {
+                    a = set_bound_arg(a, kind, val)?
+                    just_filled = false
+                    i += 2
+                }
+            }
+        } else if has_prefix(arg, "-=") {
+            return Err(argfail("ambiguous option: {disp(arg)} could match -h, --help, --require-load, --min-vaddr, --max-end, --json, -q, --quiet"))
+        } else if is_short_bundle(arg) {
+            ab := []u8(arg)
+            eqpos := eq_index(arg)
+            mut eq_val := ""
+            if eqpos >= 0 && eqpos < 2147483647 && eqpos <= arg.len {
+                eq_val = substr_from(arg, eqpos + 1, arg.len)
+            }
+            mut pending_help := false
+            mut last_kind := 0
+            mut j := 1
+            for j < ab.len {
+                c := ab[j]
+                if c == u8(104) {
+                    pending_help = true
+                    last_kind = 1
+                    j += 1
+                } else if c == u8(113) {
+                    a.quiet = true
+                    last_kind = 6
+                    j += 1
+                } else if c == u8(61) && last_kind == 1 {
+                    return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(eq_val)}"))
+                } else if c == u8(61) && last_kind == 6 {
+                    return Err(argfail("argument -q/--quiet: ignored explicit argument {py_repr(eq_val)}"))
+                } else {
+                    mut rest := strings.Builder.with_cap(16)
+                    rest.write("-")
+                    rest.write(slice_b(ab, j, ab.len))
+                    extras.push(rest.finish())
+                    j = ab.len
+                }
+            }
+            if pending_help {
+                a.help = true
+                return a
+            }
+            just_filled = false
+            i += 1
+        } else {
+            if !a.path_found {
+                a.path = arg.clone()
+                a.path_found = true
+                just_filled = true
+            } else {
+                extras.push(arg.clone())
+                just_filled = false
+            }
+            i += 1
+        }
+    }
+    if !a.path_found {
+        return Err(argfail("the following arguments are required: path"))
+    }
+    if extras.len > 0 {
+        return Err(argfail("unrecognized arguments: {join_space(extras)}"))
+    }
+    return a
+}
+
+fn is_dir(path: string) -> bool {
+    switch fs.list(path) {
+        case Ok(_):
+            return true
+        case Err(_):
+            return false
+    }
+}
+
+fn name_too_long(path: string) -> bool {
+    b := []u8(path)
+    if b.len >= 1024 {
+        return true
+    }
+    mut run := 0
+    for i in 0..b.len {
+        if b[i] == u8(47) {
+            run = 0
+        } else {
+            run += 1
+            if run > 255 {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+fn errno_msg(path: string, e: fs.Error, verb: string) -> string {
+    switch e {
+        case fs.Error.NotFound(_):
+            return "{verb} {disp(path)}: [Errno 2] No such file or directory: {py_repr(path)}"
+        case fs.Error.PermissionDenied(_):
+            return "{verb} {disp(path)}: [Errno 13] Permission denied: {py_repr(path)}"
+        case fs.Error.Io(_):
+            if is_dir(path) {
+                return "{verb} {disp(path)}: [Errno 21] Is a directory: {py_repr(path)}"
+            }
+            if name_too_long(path) {
+                return "{verb} {disp(path)}: [Errno 36] File name too long: {py_repr(path)}"
+            }
+            return "{verb} {disp(path)}: [Errno 5] Input/output error: {py_repr(path)}"
+    }
+}
+
+struct Phdr {
+    ptype: u64
+    flags: u64
+    offset: u64
+    vaddr: u64
+    paddr: u64
+    filesz: u64
+    memsz: u64
+    alignv: u64
+}
+
+struct Info {
+    file: string
+    etype: u64
+    machine: u64
+    entry: u64
+    datalen: int
+    phdrs: [..]Phdr
+}
+
+fn parse_info(path: string) -> Result[Info, Fail] {
+    mut data := ""
+    switch fs.read(path) {
+        case Ok(v):
+            data = v.clone()
+        case Err(e):
+            return Err(fail(errno_msg(path, e, "cannot read")))
+    }
+    b := []u8(data)
+    if b.len < 64 {
+        return Err(fail("file is shorter than an ELF64 header"))
+    }
+    if !(b[0] == u8(127) && b[1] == u8(69) && b[2] == u8(76) && b[3] == u8(70)) {
+        return Err(fail("not an ELF file (bad magic)"))
+    }
+    if b[4] != u8(2) {
+        return Err(fail("ELF class {int(b[4])} is not 64-bit"))
+    }
+    if b[5] != u8(1) {
+        return Err(fail("ELF data encoding {int(b[5])} is not little-endian"))
+    }
+    etype := rd16(b, u64(16))
+    machine := rd16(b, u64(18))
+    entry := rd64(b, u64(24))
+    phoff := rd64(b, u64(32))
+    phentsize := rd16(b, u64(54))
+    phnum := rd16(b, u64(56))
+    mut phdrs := [..]Phdr{}
+    if phnum != u64(0) {
+        len_u := u64(b.len & 2147483647)
+        total := phoff.sat_add(phnum.sat_mul(phentsize))
+        if total > len_u {
+            return Err(fail("program header table runs past the end of the file"))
+        }
+        if phentsize < u64(56) {
+            return Err(fail("program header size {phentsize} < 56"))
+        }
+        n := to_int(phnum)
+        mut i := 0
+        for i < n {
+            base := phoff.sat_add(u64(i & 2147483647).sat_mul(phentsize))
+            p := Phdr{ptype: rd32(b, base),
+                flags: rd32(b, base.sat_add(u64(4))),
+                offset: rd64(b, base.sat_add(u64(8))),
+                vaddr: rd64(b, base.sat_add(u64(16))),
+                paddr: rd64(b, base.sat_add(u64(24))),
+                filesz: rd64(b, base.sat_add(u64(32))),
+                memsz: rd64(b, base.sat_add(u64(40))),
+                alignv: rd64(b, base.sat_add(u64(48)))}
+            phdrs.push(p)
+            i += 1
+        }
+    }
+    return Info{file: path.clone(), etype: etype, machine: machine, entry: entry,
+        datalen: b.len, phdrs: phdrs}
+}
+
+fn exceeds_max(vaddr: u64, memsz: u64, maxm: u64) -> bool {
+    if vaddr > maxm {
+        return true
+    }
+    return memsz > maxm - vaddr
+}
+
+fn sorted_load_indices(info: Info) -> [..]int {
+    mut idx := [..]int{}
+    for pi in 0..info.phdrs.len {
+        p := info.phdrs[pi].clone()
+        if p.ptype == u64(1) {
+            idx.push(pi)
+        }
+    }
+    for i in 1..idx.len {
+        if i < 0 || i >= idx.len {
+            continue
+        }
+        v := idx[i]
+        if v < 0 || v >= info.phdrs.len {
+            continue
+        }
+        vv := info.phdrs[v].vaddr
+        mut j := i
+        for j > 0 {
+            pv := idx[j - 1]
+            if pv < 0 || pv >= info.phdrs.len {
+                break
+            }
+            if info.phdrs[pv].vaddr > vv {
+                idx[j] = pv
+                j -= 1
+            } else {
+                break
+            }
+        }
+        idx[j] = v
+    }
+    return idx
+}
+
+fn problems(info: Info, a: Args) -> [..]string {
+    mut out := [..]string{}
+    if info.etype != u64(2) {
+        out.push("e_type is {info.etype}, expected ET_EXEC (2): the loader does not relocate")
+    }
+    if info.machine != u64(62) {
+        out.push("e_machine is {info.machine}, expected EM_X86_64 (62)")
+    }
+    mut nload := 0
+    for pi in 0..info.phdrs.len {
+        if info.phdrs[pi].ptype == u64(1) {
+            nload += 1
+        }
+    }
+    if a.require_load && nload == 0 {
+        out.push("no PT_LOAD segment: there is nothing for the loader to copy")
+    }
+    len_u := u64(info.datalen & 2147483647)
+    for pi in 0..info.phdrs.len {
+        p := info.phdrs[pi].clone()
+        if p.ptype == u64(6) {
+            out.push("segment {pi} is PT_DYNAMIC: the kernel must be freestanding and statically linked")
+        } else if p.ptype == u64(3) {
+            out.push("segment {pi} is PT_INTERP: the kernel must be freestanding and statically linked")
+        }
+        if p.ptype != u64(1) {
+            continue
+        }
+        if p.offset > len_u || p.filesz > len_u - p.offset {
+            out.push("PT_LOAD at {hexalt(p.vaddr)}: file extent {hexalt(p.offset)}+{hexalt(p.filesz)} runs past the end of the {info.datalen}-byte file")
+        }
+        if p.memsz < p.filesz {
+            out.push("PT_LOAD at {hexalt(p.vaddr)}: MemSiz {hexalt(p.memsz)} < FileSiz {hexalt(p.filesz)}")
+        }
+        switch a.min_v {
+            case Some(Bound.Pos(m)):
+                if p.vaddr < m {
+                    out.push("PT_LOAD at {hexalt(p.vaddr)} is below the required minimum {hexalt(m)}")
+                }
+            case Some(Bound.Neg(_)):
+            case None:
+        }
+        switch a.max_v {
+            case Some(Bound.Pos(m)):
+                if exceeds_max(p.vaddr, p.memsz, m) {
+                    e := add128(p.vaddr, p.memsz)
+                    out.push("PT_LOAD ends at {hex128(e.hi, e.lo)}, past the allowed maximum {hexalt(m)}")
+                }
+            case Some(Bound.Neg(m)):
+                e := add128(p.vaddr, p.memsz)
+                out.push("PT_LOAD ends at {hex128(e.hi, e.lo)}, past the allowed maximum -{hexalt(m)}")
+            case None:
+        }
+    }
+    if nload > 0 {
+        mut inside := false
+        for pi in 0..info.phdrs.len {
+            p := info.phdrs[pi].clone()
+            if p.ptype == u64(1) && info.entry >= p.vaddr {
+                if info.entry - p.vaddr < p.memsz {
+                    inside = true
+                }
+            }
+        }
+        if !inside {
+            out.push("e_entry {hexalt(info.entry)} is not inside any PT_LOAD segment")
+        }
+        sorted := sorted_load_indices(info)
+        for si in 1..sorted.len {
+            ai := sorted[si - 1]
+            bi := sorted[si]
+            if ai < 0 || ai >= info.phdrs.len || bi < 0 || bi >= info.phdrs.len {
+                continue
+            }
+            pa := info.phdrs[ai].clone()
+            pb := info.phdrs[bi].clone()
+            if pb.vaddr >= pa.vaddr && pa.memsz > pb.vaddr - pa.vaddr {
+                out.push("PT_LOAD segments overlap: {hexalt(pa.vaddr)}+{hexalt(pa.memsz)} and {hexalt(pb.vaddr)}+{hexalt(pb.memsz)}")
+            }
+        }
+    }
+    return out
+}
+
+fn flags_str(flags: u64) -> string {
+    mut out := strings.Builder.with_cap(4)
+    if (flags & u64(4)) != u64(0) {
+        out.write("R")
+    }
+    if (flags & u64(2)) != u64(0) {
+        out.write("W")
+    }
+    if (flags & u64(1)) != u64(0) {
+        out.write("X")
+    }
+    s := out.finish()
+    if s.len == 0 {
+        return "-"
+    }
+    return s
+}
+
+fn print_summary(info: Info) {
+    print("elf: {disp(info.file)}")
+    print("  entry         {hexalt(info.entry)}")
+    mut nload := 0
+    for pi in 0..info.phdrs.len {
+        if info.phdrs[pi].ptype == u64(1) {
+            nload += 1
+        }
+    }
+    print("  segments      {nload} loadable of {info.phdrs.len}")
+    for pi in 0..info.phdrs.len {
+        p := info.phdrs[pi].clone()
+        if p.ptype != u64(1) {
+            continue
+        }
+        e := add128(p.vaddr, p.memsz)
+        print("    {pad_spaces(hexalt(p.vaddr), 12)} .. {pad_spaces(hex128(e.hi, e.lo), 12)}  filesz {hexalt(p.filesz)}  memsz {hexalt(p.memsz)}  {flags_str(p.flags)}")
+    }
+}
+
+fn json_report(info: Info, path: string, issues: []string) -> string {
+    mut out := strings.Builder.with_cap(1024)
+    out.write("\{\n")
+    out.write("  \"entry\": {info.entry},\n")
+    out.write("  \"file\": ")
+    json_str(mut out, path)
+    out.write(",\n  \"machine\": {info.machine},\n")
+    out.write("  \"problems\": ")
+    if issues.len == 0 {
+        out.write("[]")
+    } else {
+        out.write("[\n")
+        for ii in 0..issues.len {
+            if ii > 0 {
+                out.write(",\n")
+            }
+            out.write("    ")
+            json_str(mut out, issues[ii].clone())
+        }
+        out.write("\n  ]")
+    }
+    out.write(",\n  \"schema\": 1,\n")
+    mut nload := 0
+    for pi in 0..info.phdrs.len {
+        if info.phdrs[pi].ptype == u64(1) {
+            nload += 1
+        }
+    }
+    out.write("  \"segments\": ")
+    if nload == 0 {
+        out.write("[]")
+    } else {
+        out.write("[\n")
+        mut first := true
+        for pi in 0..info.phdrs.len {
+            p := info.phdrs[pi].clone()
+            if p.ptype != u64(1) {
+                continue
+            }
+            if !first {
+                out.write(",\n")
+            }
+            first = false
+            out.write("    \{\n")
+            out.write("      \"filesz\": {p.filesz},\n")
+            out.write("      \"flags\": {p.flags},\n")
+            out.write("      \"memsz\": {p.memsz},\n")
+            out.write("      \"offset\": {p.offset},\n")
+            out.write("      \"type\": {p.ptype},\n")
+            out.write("      \"vaddr\": {p.vaddr}\n")
+            out.write("    \}")
+        }
+        out.write("\n  ]")
+    }
+    out.write(",\n  \"valid\": ")
+    if issues.len == 0 {
+        out.write("true")
+    } else {
+        out.write("false")
+    }
+    out.write("\n\}\n")
+    return out.finish()
+}
+
+fn run(argv: []string) -> Result[int in 0..=255, Fail] {
+    parsed := parse_args(argv)
+    mut a := default_args()
+    switch parsed {
+        case Ok(v):
+            a = v.clone()
+        case Err(ArgFail.Msg(m)):
+            eprint_usage()
+            eprint("elf.py: error: {m}")
+            return 2
+    }
+    if a.help {
+        print_help()
+        return 0
+    }
+    info := parse_info(a.path.clone())?
+    issues := problems(info, a)
+    if !a.quiet {
+        print_summary(info)
+        if issues.len > 0 {
+            eprint("elf: NOT a loadable kernel image:")
+            for ii in 0..issues.len {
+                eprint("  - {issues[ii]}")
+            }
+        } else {
+            print("elf: layout OK")
+        }
+    }
+    if a.json_path.len > 0 {
+        js := json_report(info, a.path.clone(), issues)
+        switch fs.write(a.json_path.clone(), js) {
+            case Ok():
+            case Err(e):
+                return Err(fail(errno_msg(a.json_path.clone(), e, "cannot write")))
+        }
+    }
+    if issues.len > 0 {
+        return 1
+    }
+    return 0
+}
+
+fn main() {
+    argv := os.args()
+    result := run(argv)
+    switch result {
+        case Ok(code):
+            if code < 0 || code > 255 {
+                os.exit(1)
+            }
+            os.exit(code)
+        case Err(Fail.Msg(m)):
+            eprint("elf: {m}")
+            os.exit(1)
+    }
+}

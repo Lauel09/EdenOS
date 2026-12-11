@@ -693,6 +693,13 @@ static inline BOOL isEqualString(NSString *str1,NSString *str2){
    if(other==nil)
     return NO;
 
+   /* isEqual: can be reached from CF's variadic objc_msgSend dispatch
+    * (CFRuntime.c CFTYPE_OBJC_FUNCDISPATCH1), which on arm64 leaves the
+    * argument on the stack, so `other` may be no pointer at all.  Nothing
+    * below the first page can be an object: reject it before touching it. */
+   if((unsigned long)other<4096)
+    return NO;
+
    /* A pure CF instance of a type with no ObjC face (e.g. CFNumber) has a
     * CFRuntimeClass as isa: never message it.  CFGetTypeID is safe for both
     * CF instances and ObjC objects, and _cfTypeID alone does not identify

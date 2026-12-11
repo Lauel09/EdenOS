@@ -280,6 +280,8 @@ _thread_start:
 _thread_chkstk_darwin:
 	.globl ____chkstk_darwin
 ____chkstk_darwin: // %w9/x9 == alloca size
+	.globl ___chkstk_darwin
+___chkstk_darwin: // arm64 clang emits this spelling (host: libcompiler_rt re-exports it from libsystem_pthread)
 	stp     x10, x11, [sp, #-16]
 
 	// validate that the frame pointer is on our stack (no alt stack)

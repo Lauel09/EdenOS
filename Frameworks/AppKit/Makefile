@@ -128,6 +128,8 @@ SRCS = \
     NSMeasurementUnit.m \
     NSMenu.subproj/NSMenu.m \
     NSMenu.subproj/NSMenuItem.m \
+    NSMenu.subproj/NSMenuView.m \
+    NSMenu.subproj/NSMenuBarView.m \
     NSModalSessionX.m \
     NSMutableAttributedString.m \
     NSMutableParagraphStyle.m \

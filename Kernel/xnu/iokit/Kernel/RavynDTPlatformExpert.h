@@ -52,6 +52,11 @@ public:
 	    APPLE_KEXT_OVERRIDE;
 	virtual bool getModelName(char *name, int maxLength)
 	    APPLE_KEXT_OVERRIDE;
+	/* Lane A17: UTC wall clock from the loader handoff (UEFI GetTime at
+	 * boot) advanced by the generic timer, so PEGetUTCTimeOfDay stops
+	 * returning 1970. x86_64 keeps its ACPIRTC-backed path. */
+	virtual long getGMTTimeOfDay(void) APPLE_KEXT_OVERRIDE;
+	virtual void setGMTTimeOfDay(long secs) APPLE_KEXT_OVERRIDE;
 
 private:
 	/* Lane A2g SMP bring-up: create one RavynDTIOCPU per DT cpu,

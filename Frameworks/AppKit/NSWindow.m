@@ -226,10 +226,14 @@ const float WSWindowEdgePad = 2;
 }
 
 -initWithContentRect:(NSRect)contentRect styleMask:(unsigned int)styleMask backing:(unsigned)backing defer:(BOOL)defer screen:(NSScreen *)screen {
+    static int sNextWindowNumber = 0;
     NSRect backgroundFrame;
     NSRect contentViewFrame;
 
-    _number = (int)self;
+    /* Apple's window numbers are small integers; the pointer truncation
+     * used here before made the shm surface name exceed PSHMNAMLEN (31)
+     * on arm64 (e.g. /org.ravyn.desk/43/win/1148000000). */
+    _number = ++sNextWindowNumber;
     _styleMask=styleMask;
     _frame=[self frameRectForContentRect:contentRect];
     _frame=[self constrainFrameRect: _frame toScreen: [NSScreen mainScreen]];
@@ -324,10 +328,13 @@ const float WSWindowEdgePad = 2;
     _isMiniaturized = NO;
 
     buffer = NULL;
-    bundleID = [[NSBundle mainBundle] bundleIdentifier];
+    /* A20: retain bundleID/shmPath: both are used in dealloc (shm_unlink),
+     * which runs after the creating autorelease pool has drained (the
+     * menu-popup close was the first window dealloc to hit this). */
+    bundleID = [[[NSBundle mainBundle] bundleIdentifier] retain];
     if(bundleID == nil)
-        bundleID = [NSString stringWithFormat:@"unix.%u", getpid()];
-    shmPath = [NSString stringWithFormat:@"/%s/%u/win/%u", [bundleID cString], getpid(), _number];
+        bundleID = [[NSString stringWithFormat:@"unix.%u", getpid()] retain];
+    shmPath = [[NSString stringWithFormat:@"/%s/%u/win/%u", [bundleID cString], getpid(), _number] retain];
 
     _context = [self cgContext];
     [[NSDraggingManager draggingManager] registerWindow:self dragTypes:nil];
@@ -345,12 +352,15 @@ const float WSWindowEdgePad = 2;
 }
 
 -(void)dealloc {
+    NSLog(@"A20-DEALLOC win=%d", _number);
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     if(_context)
         [_context release];
     if(buffer && bufsize)
         munmap(buffer, bufsize);
     shm_unlink([shmPath cString]);
+    [shmPath release]; shmPath = nil;
+    [bundleID release]; bundleID = nil;
     //if(_cglContext)
     //    [_cglContext release];
     //if(_caContext)
@@ -2247,11 +2257,15 @@ const float WSWindowEdgePad = 2;
      break;
 
     case NSKeyDown:
+     NSLog(@"A13KEYDIAG winKeyDown fr=%s", _firstResponder ? NSStringFromClass([_firstResponder class]).UTF8String : "nil");
      [_firstResponder keyDown:event];
+     NSLog(@"A13KEYDIAG winKeyDownDone");
      break;
 
     case NSKeyUp:
+     NSLog(@"A13KEYDIAG winKeyUp fr=%s", _firstResponder ? NSStringFromClass([_firstResponder class]).UTF8String : "nil");
      [_firstResponder keyUp:event];
+     NSLog(@"A13KEYDIAG winKeyUpDone");
      break;
 
     case NSFlagsChanged:

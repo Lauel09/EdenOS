@@ -50,11 +50,18 @@ typedef enum {
     NSScaleNone = NSImageScaleNone,
 } NSImageScaling;
 
+typedef NSInteger NSControlStateValue;
+static const NSControlStateValue NSControlStateValueMixed = -1;
+static const NSControlStateValue NSControlStateValueOff = 0;
+static const NSControlStateValue NSControlStateValueOn = 1;
+
 typedef enum {
-    NSMixedState = -1,
-    NSOffState = 0,
-    NSOnState = 1,
+    NSMixedState = NSControlStateValueMixed,
+    NSOffState = NSControlStateValueOff,
+    NSOnState = NSControlStateValueOn,
 } NSCellState;
+
+typedef NSControlStateValue NSCellStateValue;
 
 typedef enum {
     NSRegularControlSize,
@@ -80,7 +87,7 @@ enum {
 };
 
 @interface NSCell : NSObject <NSCopying, NSCoding> {
-    int _state;
+    NSControlStateValue _state;
     NSFont *_font;
     int _entryType;
     id _objectValue;
@@ -126,7 +133,7 @@ enum {
 
 - (NSView *)controlView;
 - (NSCellType)type;
-- (int)state;
+- (NSControlStateValue)state;
 
 - target;
 - (SEL)action;
@@ -168,7 +175,7 @@ enum {
 - (void)setControlView:(NSView *)view;
 - (void)setType:(NSCellType)type;
 
-- (void)setState:(int)value;
+- (void)setState:(NSControlStateValue)value;
 - (int)nextState;
 - (void)setNextState;
 - (BOOL)allowsMixedState;

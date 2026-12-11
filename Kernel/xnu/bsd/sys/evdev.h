@@ -55,6 +55,10 @@ struct evdev_absinfo {
 #define EVDEV_SYN_MT_REPORT 0x02
 #define EVDEV_SYN_DROPPED   0x03
 
+/* Absolute axes (linux/input-event-codes.h) */
+#define EVDEV_ABS_X 0x00
+#define EVDEV_ABS_Y 0x01
+
 /* Key/button codes (subset used by the AT set-1 -> evdev mapping).
  * AT set-1 make codes are numerically the Linux evdev key codes for the
  * standard layout, so ps2.c can inject them directly. */
@@ -169,6 +173,8 @@ struct evdev_absinfo {
 void evdev_inject(int node, uint16_t type, uint16_t code, int32_t value);
 /* Signal end-of-packet framing from the poller. */
 void evdev_inject_syn(int node);
+/* Publish a device-reported absolute axis range (virtio input config). */
+void evdev_set_absinfo(int node, uint16_t code, int32_t min, int32_t max);
 #endif
 
 #endif /* !_SYS_EVDEV_H_ */
