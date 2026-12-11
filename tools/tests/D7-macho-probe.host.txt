@@ -1,0 +1,19 @@
+thin-x86_64 for_each_slice[0] arch=x86_64 off=0 size=56
+thin-x86_64 for_each_slice rc=0 slices=1
+thin-arm64 for_each_slice[0] arch=arm64 off=0 size=56
+thin-arm64 for_each_slice rc=0 slices=1
+fat for_each_slice[0] arch=x86_64 off=4096 size=56
+fat for_each_slice[1] arch=arm64 off=16384 size=56
+fat for_each_slice rc=0 slices=2
+notmacho for_each_slice rc=79 slices=0
+thin-x86_64 best_slice arch=x86_64 off=0 size=56
+thin-x86_64 best_slice rc=0 called=1
+notmacho best_slice rc=79 called=0
+cpu_type x86_64 ret=1 type=16777223 sub=3
+cpu_type arm64 ret=1 type=16777228 sub=0
+cpu_type bogus ret=0 type=0 sub=0
+arch_name x86_64=x86_64
+arch_name bogus=(null)
+install_name non-dylib=(null)
+cache_contains /tmp/D7-fat=0
+cache_contains /definitely/not/here=0

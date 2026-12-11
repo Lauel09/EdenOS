@@ -99,6 +99,13 @@ extern void *last_kernel_symbol;
 extern void arm64_replace_bootstack(cpu_data_t*);
 extern void PE_slide_devicetree(vm_offset_t);
 
+#if defined(__arm64__) && defined(BCM2837)
+/* PL011 PA for the post-TTBR-switch trace alias: resolved from the DT
+ * serial node at arm_vm_init entry (lane X2), QEMU virt fallback until
+ * then. Consumed by RAVYN_LATE_PUTC (ravyn_early_trace.h). */
+uint64_t ravyn_pl011_alias_pa = RAVYN_PL011_FALLBACK_PA;
+#endif
+
 /*
  * KASLR parameters
  */
@@ -1514,6 +1521,42 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 
 	RAVYN_EARLY_TRACE("[A1b] arm_vm_init\r\n");
 
+#if defined(__arm64__) && defined(BCM2837)
+	/*
+	 * Resolve the PL011 PA from the DT now, while the bootstrap
+	 * tables are live: the alias block below is installed after the
+	 * TTBR switch, and helpers that trace via RAVYN_LATE_PUTC (e.g.
+	 * pe_arm_get_soc_base_phys) must not run before it exists. The
+	 * serial node is found exactly as pe_serial.c finds it
+	 * (boot-console, then uart0/uart1); its reg is relative to the
+	 * arm-io ranges parent base (ranges[1], 0 on QEMU virt where
+	 * regs are absolute). No DT node: keep the documented fallback.
+	 */
+	{
+		DTEntry serial_entry;
+		DTEntry armio_entry;
+		uintptr_t *reg_prop = NULL;
+		uintptr_t *ranges_prop = NULL;
+		uint32_t prop_size = 0;
+		uint64_t soc_base = 0;
+
+		if (DTFindEntry("name", "arm-io", &armio_entry) == kSuccess &&
+		    DTGetProperty(armio_entry, "ranges", (void **)&ranges_prop,
+		                  &prop_size) == kSuccess &&
+		    ranges_prop != NULL && prop_size >= 2 * sizeof(uintptr_t)) {
+			soc_base = (uint64_t)ranges_prop[1];
+		}
+		if ((DTFindEntry("boot-console", NULL, &serial_entry) == kSuccess ||
+		     DTFindEntry("name", "uart0", &serial_entry) == kSuccess ||
+		     DTFindEntry("name", "uart1", &serial_entry) == kSuccess) &&
+		    DTGetProperty(serial_entry, "reg", (void **)&reg_prop,
+		                  &prop_size) == kSuccess &&
+		    reg_prop != NULL && prop_size >= 2 * sizeof(uintptr_t)) {
+			ravyn_pl011_alias_pa = soc_base + (uint64_t)reg_prop[0];
+		}
+	}
+#endif /* __arm64__ && BCM2837 */
+
 	/*
 	 * Get the virtual and physical memory base from boot_args.
 	 */
@@ -1781,17 +1824,21 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 	cpu_tte = (tt_entry_t*)(phystokv(cpu_ttep));
 	invalid_tte = (tt_entry_t*)(phystokv(invalid_ttep));
 #if defined(__arm64__) && defined(BCM2837)
-	/* ravyn QEMU-virt trace alias (Docs/arm64/A1c.md): map PL011 phys
-	 * 0x09000000 at LOW_GLOBAL+0x09000000 (L2 entry 72) in the new
+	/* ravyn trace alias (Docs/arm64/A1c.md, lane X2): map the DT PL011
+	 * PA (ravyn_pl011_alias_pa, resolved at arm_vm_init entry above;
+	 * QEMU virt fallback 0x09000000) at LOW_GLOBAL+PA in the new
 	 * tables so RAVYN_LATE_PUTC works after TTBR0 invalidation.
 	 * Installed here, where cpu_tte/phystokv already use physmap VA
-	 * mapped by the new tables. Remove with the other traces. */
+	 * mapped by the new tables. Remove with the other traces.
+	 * The alias lives in the first L1 chunk under LOW_GLOBAL, so a
+	 * PA outside ARM_TT_L1_SIZE cannot be aliased this way. */
 	{
 		tt_entry_t *alias_l1 = cpu_tte + L1_TABLE_INDEX(LOW_GLOBAL_BASE_ADDRESS);
-		if ((*alias_l1 & ARM_TTE_TYPE_MASK) == ARM_TTE_TYPE_TABLE) {
+		if ((*alias_l1 & ARM_TTE_TYPE_MASK) == ARM_TTE_TYPE_TABLE &&
+		    ravyn_pl011_alias_pa < ARM_TT_L1_SIZE) {
 			tt_entry_t *alias_l2 = (tt_entry_t *)phystokv((*alias_l1) & ARM_TTE_TABLE_MASK);
-			alias_l2[(0x09000000ULL >> ARM_TT_L2_SHIFT)] =
-			    (tt_entry_t)(0x09000000ULL & ARM_TTE_BLOCK_L2_MASK) |
+			alias_l2[(ravyn_pl011_alias_pa >> ARM_TT_L2_SHIFT)] =
+			    (tt_entry_t)(ravyn_pl011_alias_pa & ARM_TTE_BLOCK_L2_MASK) |
 			    (ARM_TTE_BOOT_BLOCK & ~ARM_TTE_BLOCK_ATTRINDXMASK) |
 			    ARM_TTE_BLOCK_ATTRINDX(CACHE_ATTRINDX_DISABLE);
 		}

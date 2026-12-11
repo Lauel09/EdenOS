@@ -33,8 +33,46 @@
 
 #define FINISH(x) ret=(x); goto __finish;
 
+/* A14 temporary bring-up trace: stderr, unbuffered, independent of NSLog's
+ * formatting path so a crash inside NSLog is still visible on the console. */
+#include "a14trace.h"
+
+#include <signal.h>
+#include <sys/ucontext.h>
+#include <mach-o/dyld.h>
+#include <dlfcn.h>
+
+/* A14 bring-up: a signal is the only surviving evidence when the crash is
+ * inside a shared library; a14crash.h prints registers, the selector and a
+ * frame-pointer backtrace resolved to image+offset. */
+#include "a14crash.h"
+
+static void a14_crash_handler(int sig, siginfo_t *info, void *ctx)
+{
+    a14crash_dump(sig, info, ctx, "A14WS CRASH");
+}
+
+static void a14_install_crash_handler(void)
+{
+    struct sigaction sa;
+    memset(&sa, 0, sizeof(sa));
+    sa.sa_sigaction = a14_crash_handler;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGSEGV, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+    sigaction(SIGILL, &sa, NULL);
+    sigaction(SIGABRT, &sa, NULL);
+    sigaction(SIGTRAP, &sa, NULL);
+}
+
 extern int optopt;
 static jmp_buf jb;
+
+/* A14 bring-up: proves dyld reached this image's initializers even if a
+ * later startup step crashes before main. */
+__attribute__((constructor)) static void a14_premain_trace(void) {
+    A14TRACE("A14WS M0 pre-main");
+}
 
 void *machSvcLoop(void *arg) {
     WindowServer *ws = (__bridge WindowServer *)arg;
@@ -65,12 +103,16 @@ static void crashHandler(int sig) {
 }
 
 int main(int argc, const char *argv[]) {
+    A14TRACE("A14WS M1 main enter");
+    A14TRACE("A14WS IMAGE slide=%ld", (long)_dyld_get_image_vmaddr_slide(0));
+    a14_install_crash_handler();
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
     int logLevel = WS_ERROR;
     srandomdev();
     int curShell = LOADING;
     WindowServer *ws = nil;
     [pool drain];
+    A14TRACE("A14WS M2 pool drained");
 
     /* Become immortal. Mwahahahaha! 
      * Note: don't trap SIGCHLD - we need it to wait on process exits
@@ -108,27 +150,34 @@ int main(int argc, const char *argv[]) {
     }
 
     setsid(); // Start a new session (EPERM if launchd already made us a leader)
+    A14TRACE("A14WS M3 after setsid");
 
     int ret = 0;
     int vt = 0, origvt = 0;
     int fd = open("/dev/vtty0", O_RDWR|O_CLOEXEC);
+    A14TRACE("A14WS M4 open /dev/vtty0 fd=%d errno=%d", fd, errno);
     if(fd < 0) {
         NSLog(@"Cannot open console: %s", strerror(errno));
         FINISH(1);
     }
 
     ioctl(fd, VT_GETACTIVE, &origvt);
+    A14TRACE("A14WS M5 VT_GETACTIVE orig=%d", origvt);
 
     if(ioctl(fd, VT_OPENQRY, &vt) < 0) {
         NSLog(@"Cannot allocate terminal: %s", strerror(errno));
         FINISH(1);
     }
+    A14TRACE("A14WS M6 VT_OPENQRY vt=%d", vt);
 
     char filename[64];
     sprintf(filename, "/dev/vtty%d", vt - 1);
-    NSLog(@"Allocated vt %d (%s)", vt, filename);
+    A14TRACE("M6b about to NSLog Allocated vt");
+    A14TRACE("Allocated vt %d (%s)", vt, filename);
+    A14TRACE("M6c after Allocated vt NSLog");
 
     int wsfd = open(filename, O_RDWR|O_CLOEXEC);
+    A14TRACE("A14WS M7 open %s fd=%d errno=%d", filename, wsfd, errno);
     if(wsfd < 0) {
         NSLog(@"Cannot open terminal: %s", strerror(errno));
         FINISH(1);
@@ -149,6 +198,7 @@ int main(int argc, const char *argv[]) {
         NSLog(@"Cannot activate terminal: %s", strerror(errno));
         FINISH(1);
     }
+    A14TRACE("A14WS M8 VT_ACTIVATE ok");
 
     /* Apple's WindowServer never steals the text console's controlling
      * terminal: launchd has already made us a session leader with a ctty, so
@@ -163,17 +213,20 @@ int main(int argc, const char *argv[]) {
     new = old;
     new.c_lflag &= ~(ICANON | ECHO);
     tcsetattr(wsfd,TCSANOW, &new);
+    A14TRACE("A14WS M9 after termios");
 
     /* CONS_MOUSECTL is a FreeBSD syscons ioctl that macOS does not have;
      * Apple's WindowServer does not hide a text-console cursor at all.  The
      * framebuffer cursor is drawn by -[WindowServer run] instead. */
 
     ws = [WindowServer new];
+    A14TRACE("A14WS M10 WindowServer new -> %p", (__bridge void *)ws);
     if(ws == nil)
         exit(1);
 
-    while(getopt(argc, argv, "LxvD:") != -1) {
-        switch(optopt) {
+    int opt;
+    while((opt = getopt(argc, argv, "LxvD:")) != -1) {
+        switch(opt) {
             case 'L': // bypass loginwindow, run desktop for current user
                 curShell = DESKTOP;
                 break;
@@ -202,7 +255,9 @@ int main(int argc, const char *argv[]) {
     pthread_create(&kqThread, NULL, kqSvcLoop, (__bridge void *)ws);
 
     [ws setShell:curShell];
+    A14TRACE("A14WS M11 entering run shell=%d", curShell);
     [ws run];
+    A14TRACE("A14WS M12 run returned");
     ws = nil;
 
 __finish:

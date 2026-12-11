@@ -1,0 +1,44 @@
+# E3 KPI export census (arm64): expected values by the same method as
+# E3-kpi-census.host.txt, from Apple's published XNU 10.15.6 source
+# (xnu-6153.141.1): APPLE = config/<Name>.exports+config/<Name>.arm64.exports
+# (or san/Kasan_kasan.exports), PLIST/PLIST-INSTALLED as in the x86_64 file,
+# N/A = config/Makefile:53-55 (RELEASE kernel is not KASAN).  The BUNDLE/
+# TOTAL counts below are the regression baseline for the built arm64 kernel
+# (out/arm64-xnu/RELEASE_ARM64_BCM2837/kernel.release.bcm2837, 19.6.0,
+# 0 missing exports); E3-kpi-census.sh --check ensures APPLE/PLIST facts
+# match, no new GAP lines appear, and bad counts never regress.
+E3-kpi-census: APPLE com.apple.kpi.bsd specs=853 wildcards=0 source=config/BSDKernel.exports+config/BSDKernel.arm64.exports
+E3-kpi-census: PLIST com.apple.kpi.bsd ours=###KERNEL_VERSION_LONG### apple=###KERNEL_VERSION_LONG### status=none source=config/System.kext/PlugIns/BSDKernel.kext/Info.plist
+E3-kpi-census: PLIST-INSTALLED com.apple.kpi.bsd ours=19.6.0 apple_expected=19.6.0 status=OK source=config/System.kext/PlugIns/BSDKernel.kext/Info.plist,config/Makefile:119-123
+E3-kpi-census: BUNDLE com.apple.kpi.bsd symbols=853 built_present=853 missing=0 extra=0 unmatched_wildcards=0 version=OK kpi_status=OK
+E3-kpi-census: APPLE com.apple.kpi.iokit specs=1962 wildcards=0 source=config/IOKit.exports+config/IOKit.arm64.exports
+E3-kpi-census: PLIST com.apple.kpi.iokit ours=###KERNEL_VERSION_LONG### apple=###KERNEL_VERSION_LONG### status=none source=config/System.kext/PlugIns/IOKit.kext/Info.plist
+E3-kpi-census: PLIST-INSTALLED com.apple.kpi.iokit ours=19.6.0 apple_expected=19.6.0 status=OK source=config/System.kext/PlugIns/IOKit.kext/Info.plist,config/Makefile:119-123
+E3-kpi-census: BUNDLE com.apple.kpi.iokit symbols=1962 built_present=1962 missing=0 extra=0 unmatched_wildcards=0 version=OK kpi_status=OK
+E3-kpi-census: APPLE com.apple.kpi.libkern specs=820 wildcards=0 source=config/Libkern.exports+config/Libkern.arm64.exports
+E3-kpi-census: PLIST com.apple.kpi.libkern ours=###KERNEL_VERSION_LONG### apple=###KERNEL_VERSION_LONG### status=none source=config/System.kext/PlugIns/Libkern.kext/Info.plist
+E3-kpi-census: PLIST-INSTALLED com.apple.kpi.libkern ours=19.6.0 apple_expected=19.6.0 status=OK source=config/System.kext/PlugIns/Libkern.kext/Info.plist,config/Makefile:119-123
+E3-kpi-census: BUNDLE com.apple.kpi.libkern symbols=820 built_present=820 missing=0 extra=0 unmatched_wildcards=0 version=OK kpi_status=OK
+E3-kpi-census: APPLE com.apple.kpi.mach specs=71 wildcards=0 source=config/Mach.exports+config/Mach.arm64.exports
+E3-kpi-census: PLIST com.apple.kpi.mach ours=###KERNEL_VERSION_LONG### apple=###KERNEL_VERSION_LONG### status=none source=config/System.kext/PlugIns/Mach.kext/Info.plist
+E3-kpi-census: PLIST-INSTALLED com.apple.kpi.mach ours=19.6.0 apple_expected=19.6.0 status=OK source=config/System.kext/PlugIns/Mach.kext/Info.plist,config/Makefile:119-123
+E3-kpi-census: BUNDLE com.apple.kpi.mach symbols=71 built_present=71 missing=0 extra=0 unmatched_wildcards=0 version=OK kpi_status=OK
+E3-kpi-census: APPLE com.apple.kpi.dsep specs=31 wildcards=0 source=config/MACFramework.exports+config/MACFramework.arm64.exports
+E3-kpi-census: PLIST com.apple.kpi.dsep ours=###KERNEL_VERSION_LONG### apple=###KERNEL_VERSION_LONG### status=none source=config/System.kext/PlugIns/MACFramework.kext/Info.plist
+E3-kpi-census: PLIST-INSTALLED com.apple.kpi.dsep ours=19.6.0 apple_expected=19.6.0 status=OK source=config/System.kext/PlugIns/MACFramework.kext/Info.plist,config/Makefile:119-123
+E3-kpi-census: BUNDLE com.apple.kpi.dsep symbols=31 built_present=31 missing=0 extra=0 unmatched_wildcards=0 version=OK kpi_status=OK
+E3-kpi-census: APPLE com.apple.kpi.private specs=722 wildcards=9 source=config/Private.exports+config/Private.arm64.exports
+E3-kpi-census: PLIST com.apple.kpi.private ours=###KERNEL_VERSION_LONG### apple=###KERNEL_VERSION_LONG### status=none source=config/System.kext/PlugIns/Private.kext/Info.plist
+E3-kpi-census: PLIST-INSTALLED com.apple.kpi.private ours=19.6.0 apple_expected=19.6.0 status=OK source=config/System.kext/PlugIns/Private.kext/Info.plist,config/Makefile:119-123
+E3-kpi-census: BUNDLE com.apple.kpi.private symbols=891 built_present=891 missing=0 extra=1 unmatched_wildcards=0 version=OK kpi_status=OK
+E3-kpi-census: APPLE com.apple.kpi.unsupported specs=254 wildcards=0 source=config/Unsupported.exports+config/Unsupported.arm64.exports
+E3-kpi-census: PLIST com.apple.kpi.unsupported ours=###KERNEL_VERSION_LONG### apple=###KERNEL_VERSION_LONG### status=none source=config/System.kext/PlugIns/Unsupported.kext/Info.plist
+E3-kpi-census: PLIST-INSTALLED com.apple.kpi.unsupported ours=19.6.0 apple_expected=19.6.0 status=OK source=config/System.kext/PlugIns/Unsupported.kext/Info.plist,config/Makefile:119-123
+E3-kpi-census: BUNDLE com.apple.kpi.unsupported symbols=254 built_present=254 missing=0 extra=2 unmatched_wildcards=0 version=OK kpi_status=OK
+E3-kpi-census: N/A com.apple.kpi.kasan specs=163 cause=KASAN=0 source=config/Makefile:53-55,san/Kasan_kasan.exports
+E3-kpi-census: APPLE com.apple.kpi.kasan specs=163 wildcards=0 source=san/Kasan_kasan.exports
+E3-kpi-census: PLIST com.apple.kpi.kasan ours=###KERNEL_VERSION_LONG### apple=###KERNEL_VERSION_LONG### status=none source=config/System.kext/PlugIns/Kasan.kext/Info.plist
+E3-kpi-census: PLIST-INSTALLED com.apple.kpi.kasan ours=19.6.0 apple_expected=19.6.0 status=OK source=config/System.kext/PlugIns/Kasan.kext/Info.plist,config/Makefile:119-123
+E3-kpi-census: BUNDLE com.apple.kpi.kasan symbols=163 built_present=0 missing=0 extra=0 unmatched_wildcards=0 version=OK kpi_status=N/A
+E3-kpi-census: MASTER ours=19.6.0 apple=19.6.0 status=OK source=config/MasterVersion
+E3-kpi-census: TOTAL bundles=8 apple_specs=4876 missing=0 extra=3 unmatched_wildcards=0 version_mismatch=0 kernel=kernel.release.bcm2837

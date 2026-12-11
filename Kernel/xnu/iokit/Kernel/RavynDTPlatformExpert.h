@@ -42,6 +42,16 @@ public:
 	    APPLE_KEXT_OVERRIDE;
 	virtual const char *deleteList(void) APPLE_KEXT_OVERRIDE;
 	virtual const char *excludeList(void) APPLE_KEXT_OVERRIDE;
+	/* Lane A2h: hw.machine is the arch token ("arm64", mirroring
+	 * ACPIPlatformExpert's "x86" and the host Mac); hw.model is the
+	 * DT root "model" (loader publishes the firmware identity),
+	 * falling back to the inherited compatible-based name. The
+	 * inherited IODTPlatformExpert versions have the roles swapped
+	 * for Apple DTs, which is exactly why uname failed EINVAL. */
+	virtual bool getMachineName(char *name, int maxLength)
+	    APPLE_KEXT_OVERRIDE;
+	virtual bool getModelName(char *name, int maxLength)
+	    APPLE_KEXT_OVERRIDE;
 
 private:
 	/* Lane A2g SMP bring-up: create one RavynDTIOCPU per DT cpu,

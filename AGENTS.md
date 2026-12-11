@@ -157,8 +157,10 @@ wherever the result is recorded, and never count as OS parity.
   (`tools/macbuild.sh --target-arch arm64`); every boot/test runs an arm64
   guest with `qemu-system-aarch64 -accel hvf` (native speed on this Mac).
 - **Never boot an x86_64 guest** (`qemu-system-x86_64` is disabled for
-  agents) and never build x86_64. x86_64 is built and checked only at a
-  major milestone, by the coordinator.
+  agents) and never build x86_64 unless a lane prompt authorizes it. At
+  every MAJOR milestone (user, 2026-12-11) the coordinator has x86_64
+  built and lets BULKTEST boot an x86_64 guest to `login:` once (the shim
+  allows it only while `fleet/x86-boot-allowed` exists).
 - x86_64 code must keep compiling in principle: keep arch-specific code
   behind `__x86_64__`/`__arm64__` (or `TARGET_ARCH`) guards; do not delete
   x86_64 paths.

@@ -1,0 +1,688 @@
+/*
+ * RavynVirtIOHID: virtio-pci input -> IOHIDFamily (IOHIKeyboard/IOHIPointing).
+ *
+ * Apple's input path is a HID device driver publishing an IOHIDevice nub;
+ * IOHIDSystem matches it and routes events to its user clients (WindowServer).
+ * The /dev/input evdev producer in bsd/dev/virtioinput.c is the diagnostic
+ * path and must not drive the same virtio queue: boot an image that does not
+ * consume evdev when this kext is staged.
+ *
+ * Transport: virtio 1.0 modern PCI (spec s4.1.4), event queue 0, polled from
+ * an IOTimerEventSource. Discovery is PCI matching (IOPCIFamily already
+ * enumerated the ECAM ranges from the device tree); BARs come from the
+ * vendor capability list at run time. No machine address is compiled in.
+ *
+ * Eden-original; virtio constants from the virtio 1.0 specification. The US
+ * keymap blob is Apple's (APSL-2.0, see ApplePS2KeyboardMap.h) and the
+ * evdev->kVK projection is the same table as
+ * CoreServices/WindowServer/WSInput.h (Eden, Apple HIToolbox/Events.h values).
+ */
+
+#include <IOKit/IOLib.h>
+#include <IOKit/IOBufferMemoryDescriptor.h>
+#include <IOKit/IOTimerEventSource.h>
+#include <IOKit/IOWorkLoop.h>
+#include <IOKit/graphics/IOGraphicsTypes.h>
+#include <IOKit/pci/IOPCIDevice.h>
+#include <IOKit/hidsystem/IOHIKeyboard.h>
+#include <IOKit/hidsystem/IOHIPointing.h>
+#include <IOKit/hidsystem/IOHIDTypes.h>
+#include <pexpert/pexpert.h>
+#include <kern/clock.h>
+
+#include "ApplePS2KeyboardMap.h"
+
+#define VIRTIO_IN_VENDOR        0x1af4
+#define PCI_CFG_COMMAND         0x04
+#define PCI_CFG_CAP_PTR         0x34
+#define PCI_CMD_MEM_BM          0x0006  /* memory space + bus master */
+
+#define PCI_CAP_ID_VNDR         0x09
+#define VIRTIO_PCI_CAP_COMMON   1
+#define VIRTIO_PCI_CAP_NOTIFY   2
+#define VIRTIO_PCI_CAP_DEVICE   4
+
+/* virtio_pci_common_cfg (spec 1.0 s4.1.4.1) */
+#define VC_DEVICE_STATUS        0x14
+#define VC_QUEUE_SELECT         0x16
+#define VC_QUEUE_SIZE           0x18
+#define VC_QUEUE_ENABLE         0x1c
+#define VC_QUEUE_DESC           0x20
+#define VC_QUEUE_AVAIL          0x28
+#define VC_QUEUE_USED           0x30
+
+#define VIRTIO_STATUS_ACK       0x01
+#define VIRTIO_STATUS_DRIVER    0x02
+#define VIRTIO_STATUS_DRIVER_OK 0x04
+#define VIRTIO_STATUS_FEATURES_OK 0x08
+#define VIRTIO_STATUS_RESET     0x00
+#define VIRTIO_F_VERSION_1      32
+
+#define VRING_DESC_F_WRITE      0x2
+#define VQ_MAX                  64
+#define EVBUF_STRIDE            16      /* one virtio_input_event is 8 bytes */
+#define POLL_INTERVAL_US        10000   /* 100 Hz; pointer motion is ABS */
+
+struct vring_desc {
+    UInt64 addr;
+    UInt32 len;
+    UInt16 flags;
+    UInt16 next;
+} __attribute__((packed));
+
+struct vring_used_elem {
+    UInt32 id;
+    UInt32 len;
+} __attribute__((packed));
+
+/* Linux evdev event types (virtio input uses these; spec 5.8.6). */
+#define EV_SYN  0
+#define EV_KEY  1
+#define EV_ABS  3
+#define EV_REL  2
+#define ABS_X   0
+#define ABS_Y   1
+#define BTN_LEFT   0x110
+#define BTN_RIGHT  0x111
+#define BTN_MIDDLE 0x112
+
+/* evdev keycode -> macOS virtual keycode (kVK_*, HIToolbox/Events.h).
+ * Projection kept in sync with CoreServices/WindowServer/WSInput.h
+ * (w2_evdev_to_kvk) and tools/tests/w2-keymap.h. */
+static UInt16
+evdev_to_kvk(UInt32 evdev)
+{
+    struct kvk_pair { UInt16 evdev, kvk; };
+    static const struct kvk_pair map[] = {
+        { 0x1e, 0x00 }, { 0x1f, 0x01 }, { 0x20, 0x02 }, { 0x21, 0x03 },
+        { 0x23, 0x04 }, { 0x22, 0x05 }, { 0x2c, 0x06 }, { 0x2d, 0x07 },
+        { 0x2e, 0x08 }, { 0x2f, 0x09 }, { 0x30, 0x0b }, { 0x10, 0x0c },
+        { 0x11, 0x0d }, { 0x12, 0x0e }, { 0x13, 0x0f }, { 0x15, 0x10 },
+        { 0x14, 0x11 }, { 0x18, 0x1f }, { 0x16, 0x20 }, { 0x17, 0x22 },
+        { 0x19, 0x23 }, { 0x26, 0x25 }, { 0x24, 0x26 }, { 0x25, 0x28 },
+        { 0x39, 0x31 }, { 0x0b, 0x1d }, { 0x02, 0x12 }, { 0x03, 0x13 },
+        { 0x04, 0x14 }, { 0x05, 0x15 }, { 0x06, 0x17 }, { 0x07, 0x16 },
+        { 0x08, 0x1a }, { 0x09, 0x1c }, { 0x0a, 0x19 }, { 0x1c, 0x24 },
+        { 0x0f, 0x30 }, { 0x0e, 0x33 }, { 0x01, 0x35 }, { 0x2a, 0x38 },
+        { 0x3a, 0x39 }, { 0x38, 0x3a }, { 0x1d, 0x3b }, { 0xc8, 0x7e },
+        { 0xd0, 0x7d }, { 0xcb, 0x7b }, { 0xcd, 0x7c },
+        { 0x5b, 0x37 }, { 0x5c, 0x36 },
+        { 0x61, 0x3e }, { 0x9d, 0x3e }, { 0x64, 0x3d }, { 0xb8, 0x3d },
+        { 0x9c, 0x4c }, { 0xb5, 0x4b }, { 0x37, 0x43 },
+        { 0x47, 0x59 }, { 0x48, 0x5b }, { 0x49, 0x5c }, { 0x4a, 0x4e },
+        { 0x4b, 0x56 }, { 0x4c, 0x57 }, { 0x4d, 0x58 }, { 0x4e, 0x45 },
+        { 0x4f, 0x53 }, { 0x50, 0x54 }, { 0x51, 0x55 }, { 0x52, 0x52 },
+        { 0x53, 0x41 }, { 0xc7, 0x73 }, { 0xcf, 0x77 }, { 0xc9, 0x74 },
+        { 0xd1, 0x79 }, { 0xd2, 0x72 }, { 0xd3, 0x75 }, { 0x70, 0x6e },
+        { 0x1c, 0x24 }, { 0x2a, 0x38 },
+        { 0x0a, 0x00 }, /* placeholder keeper: 0x0a is unmapped, loop skips */
+    };
+    unsigned int i;
+
+    for (i = 0; i < sizeof(map) / sizeof(map[0]); i++)
+        if (map[i].evdev == evdev && evdev != 0x0a)
+            return map[i].kvk;
+    return 0xffff;
+}
+
+/* ---- HID nubs --------------------------------------------------------- */
+
+class RavynVirtIOKeyboard : public IOHIKeyboard
+{
+    OSDeclareDefaultStructors(RavynVirtIOKeyboard);
+public:
+    virtual const unsigned char *defaultKeymapOfLength(UInt32 *length);
+    virtual UInt32 maxKeyCodes();
+    virtual UInt32 deviceType();
+    virtual UInt32 interfaceID();
+    void postEvdevKey(UInt32 evdev, bool down);
+};
+
+#define super IOHIKeyboard
+OSDefineMetaClassAndStructors(RavynVirtIOKeyboard, IOHIKeyboard);
+
+const unsigned char *
+RavynVirtIOKeyboard::defaultKeymapOfLength(UInt32 *length)
+{
+    *length = sizeof(applePS2USAKeyMap);
+    return applePS2USAKeyMap;
+}
+
+UInt32 RavynVirtIOKeyboard::maxKeyCodes() { return NX_NUMKEYCODES; }
+
+UInt32 RavynVirtIOKeyboard::deviceType()
+{
+    return NX_EVS_DEVICE_TYPE_KEYBOARD;
+}
+
+UInt32 RavynVirtIOKeyboard::interfaceID()
+{
+    return NX_EVS_DEVICE_INTERFACE_ADB;
+}
+
+void
+RavynVirtIOKeyboard::postEvdevKey(UInt32 evdev, bool down)
+{
+    UInt16 kvk = evdev_to_kvk(evdev);
+    AbsoluteTime now;
+
+    if (kvk == 0xffff) {
+        IOLog("RavynVirtIOHID: no kVK for evdev 0x%x\n", (unsigned)evdev);
+        return;
+    }
+    clock_get_uptime((uint64_t *)&now);
+    dispatchKeyboardEvent(kvk, down, *(AbsoluteTime *)&now);
+    IOLog("RavynVirtIOHID: key evdev=0x%x kvk=0x%x %s\n",
+        (unsigned)evdev, (unsigned)kvk, down ? "down" : "up");
+}
+
+#undef super
+
+class RavynVirtIOPointing : public IOHIPointing
+{
+    OSDeclareDefaultStructors(RavynVirtIOPointing);
+    IOGPoint _loc;
+    UInt32   _buttons;
+public:
+    virtual bool init(OSDictionary *dict = 0);
+    virtual UInt32 deviceType();
+    virtual UInt32 interfaceID();
+    virtual IOFixed resolution();
+    void postAbs(UInt32 axis, SInt32 value);
+    void postButton(UInt32 evdev, bool down);
+};
+
+#define super IOHIPointing
+OSDefineMetaClassAndStructors(RavynVirtIOPointing, IOHIPointing);
+
+bool RavynVirtIOPointing::init(OSDictionary *dict)
+{
+    if (!super::init(dict))
+        return false;
+    _loc.x = 0;
+    _loc.y = 0;
+    _buttons = 0;
+    return true;
+}
+
+UInt32 RavynVirtIOPointing::deviceType()
+{
+    return NX_EVS_DEVICE_TYPE_MOUSE;
+}
+
+UInt32 RavynVirtIOPointing::interfaceID()
+{
+    return NX_EVS_DEVICE_INTERFACE_ADB;
+}
+
+IOFixed RavynVirtIOPointing::resolution()
+{
+    return 300 << 16;   /* virtio tablet reports 0..32767 over the screen */
+}
+
+void
+RavynVirtIOPointing::postAbs(UInt32 axis, SInt32 value)
+{
+    IOGBounds bounds;
+    AbsoluteTime now;
+
+    if (axis == ABS_X)
+        _loc.x = value;
+    else if (axis == ABS_Y)
+        _loc.y = value;
+    else
+        return;
+
+    bounds.minx = 0;
+    bounds.maxx = 0x7fff;
+    bounds.miny = 0;
+    bounds.maxy = 0x7fff;
+    clock_get_uptime((uint64_t *)&now);
+    /* pressure 0 keeps dispatchAbsolutePointerEvent from forcing the left
+     * button down (it ORs EV_LB when pressure > pressureMin). */
+    dispatchAbsolutePointerEvent(&_loc, &bounds, _buttons, true,
+        0, 0, 1, 0, *(AbsoluteTime *)&now);
+}
+
+void
+RavynVirtIOPointing::postButton(UInt32 evdev, bool down)
+{
+    IOGBounds bounds;
+    UInt32 bit;
+    AbsoluteTime now;
+
+    if (evdev == BTN_LEFT)
+        bit = 1;
+    else if (evdev == BTN_RIGHT)
+        bit = 2;
+    else if (evdev == BTN_MIDDLE)
+        bit = 4;
+    else
+        return;
+    if (down)
+        _buttons |= bit;
+    else
+        _buttons &= ~bit;
+    bounds.minx = 0;
+    bounds.maxx = 0x7fff;
+    bounds.miny = 0;
+    bounds.maxy = 0x7fff;
+    clock_get_uptime((uint64_t *)&now);
+    dispatchAbsolutePointerEvent(&_loc, &bounds, _buttons, true, 0, 0, 1, 0,
+        *(AbsoluteTime *)&now);
+}
+
+#undef super
+
+/* ---- transport -------------------------------------------------------- */
+
+class RavynVirtIOHID : public IOService
+{
+    OSDeclareDefaultStructors(RavynVirtIOHID);
+private:
+    IOPCIDevice            *fProvider;
+    IOMemoryMap            *fCommonMap;
+    IOMemoryMap            *fNotifyMap;
+    IOMemoryMap            *fDeviceMap;
+    volatile UInt8         *fCommon;
+    volatile UInt8         *fNotify;
+    volatile UInt8         *fDevice;
+    UInt32                  fNotifyMult;
+    UInt16                  fQNum;
+    UInt16                  fLastUsed;
+    UInt16                  fAvailIdx;
+    IOBufferMemoryDescriptor *fRingMem;
+    IOBufferMemoryDescriptor *fEvMem;
+    UInt8                  *fRing;
+    UInt8                  *fEv;
+    IOWorkLoop             *fWorkLoop;
+    IOTimerEventSource     *fTimer;
+    IOLock                 *fLock;
+    RavynVirtIOKeyboard    *fKeyboard;
+    RavynVirtIOPointing    *fPointing;
+    bool                    fIsTablet;
+    bool                    fStarted;
+
+    bool mapCaps(IOPCIDevice *pci);
+    bool inputHasAbs(void);
+    bool setupQueue(void);
+    void poll(void);
+    static void timerFired(OSObject *owner, IOTimerEventSource *sender);
+public:
+    virtual bool init(OSDictionary *dict = 0) APPLE_KEXT_OVERRIDE;
+    virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;
+    virtual void stop(IOService *provider) APPLE_KEXT_OVERRIDE;
+    virtual void free(void) APPLE_KEXT_OVERRIDE;
+};
+
+#define super IOService
+OSDefineMetaClassAndStructors(RavynVirtIOHID, IOService);
+
+bool RavynVirtIOHID::init(OSDictionary *dict)
+{
+    if (!super::init(dict))
+        return false;
+    fProvider = 0;
+    fCommonMap = fNotifyMap = fDeviceMap = 0;
+    fCommon = fNotify = fDevice = 0;
+    fNotifyMult = 0;
+    fQNum = 0;
+    fLastUsed = fAvailIdx = 0;
+    fRingMem = fEvMem = 0;
+    fRing = fEv = 0;
+    fWorkLoop = 0;
+    fTimer = 0;
+    fLock = 0;
+    fKeyboard = 0;
+    fPointing = 0;
+    fIsTablet = false;
+    fStarted = false;
+    return true;
+}
+
+/* Walk the vendor capability list; map the BAR for `want` and return the
+ * virtual address of base+offset. */
+bool
+RavynVirtIOHID::mapCaps(IOPCIDevice *pci)
+{
+    UInt8 cap = pci->configRead8(PCI_CFG_CAP_PTR);
+    int guard = 0;
+
+    while (cap && guard++ < 32) {
+        UInt8 next = pci->configRead8((UInt8)(cap + 1));
+        UInt8 id = pci->configRead8((UInt8)(cap + 3));
+
+        if (pci->configRead8(cap) == PCI_CAP_ID_VNDR &&
+            (id == VIRTIO_PCI_CAP_COMMON || id == VIRTIO_PCI_CAP_NOTIFY ||
+             id == VIRTIO_PCI_CAP_DEVICE)) {
+            UInt8 bar = pci->configRead8((UInt8)(cap + 4));
+            UInt32 off = pci->configRead32((UInt8)(cap + 8));
+            UInt32 mult = (id == VIRTIO_PCI_CAP_NOTIFY) ?
+                pci->configRead32((UInt8)(cap + 16)) : 0;
+            UInt8 reg = (UInt8)(kIOPCIConfigBaseAddress0 + bar * 4);
+            IOMemoryMap *map;
+
+            if (bar >= 6)
+                return false;
+            map = pci->mapDeviceMemoryWithRegister(reg, 0);
+            if (!map) {
+                IOLog("RavynVirtIOHID: BAR%u map failed\n", bar);
+                return false;
+            }
+            if (id == VIRTIO_PCI_CAP_COMMON) {
+                fCommonMap = map;
+                fCommon = (volatile UInt8 *)map->getVirtualAddress() + off;
+            } else if (id == VIRTIO_PCI_CAP_NOTIFY) {
+                fNotifyMap = map;
+                fNotify = (volatile UInt8 *)map->getVirtualAddress() + off;
+                fNotifyMult = mult;
+            } else {
+                fDeviceMap = map;
+                fDevice = (volatile UInt8 *)map->getVirtualAddress() + off;
+            }
+        }
+        cap = next;
+    }
+    return fCommon && fNotify;
+}
+
+/* virtio-input config space (spec 5.8.4): select/subsel/size/reserved,
+ * then a 128-byte union.  There is no PCI device-id difference between the
+ * QEMU keyboard and tablet (both 1af4:1052), so the EV_ABS capability is the
+ * device-independent way to tell them apart. */
+bool
+RavynVirtIOHID::inputHasAbs(void)
+{
+    if (!fDevice)
+        return false;
+    fDevice[0] = 0x11;      /* VIRTIO_INPUT_CFG_EV_BITS */
+    fDevice[1] = EV_ABS;
+    OSSynchronizeIO();
+    if (fDevice[2] == 0)
+        return false;
+    OSSynchronizeIO();
+    /* ABS_X is bit 0 of the first bitmap byte. */
+    return (fDevice[8] & 0x01) != 0;
+}
+
+bool
+RavynVirtIOHID::setupQueue(void)
+{
+    UInt16 qsize, i;
+    UInt64 ringPhys, evPhys;
+    UInt8 *descVirt;
+    UInt8 *availVirt;
+    UInt8 *usedVirt;
+    struct vring_desc *desc;
+    UInt16 *availRing;
+
+    /* Device init (spec 2.1.2). */
+    fCommon[VC_DEVICE_STATUS] = VIRTIO_STATUS_RESET;
+    for (i = 0; i < 10000; i++)
+        if ((fCommon[VC_DEVICE_STATUS] & VIRTIO_STATUS_ACK) == 0)
+            break;
+    fCommon[VC_DEVICE_STATUS] = VIRTIO_STATUS_ACK;
+    fCommon[VC_DEVICE_STATUS] = VIRTIO_STATUS_ACK | VIRTIO_STATUS_DRIVER;
+
+    /* Modern transport: VIRTIO_F_VERSION_1 only. */
+    *(volatile UInt32 *)(fCommon + 0x08) = 0;   /* driver feature select lo */
+    *(volatile UInt32 *)(fCommon + 0x0c) = 0;
+    *(volatile UInt32 *)(fCommon + 0x08) = 1;   /* select hi */
+    *(volatile UInt32 *)(fCommon + 0x0c) = 1u << (VIRTIO_F_VERSION_1 - 32);
+    fCommon[VC_DEVICE_STATUS] = VIRTIO_STATUS_ACK | VIRTIO_STATUS_DRIVER |
+        VIRTIO_STATUS_FEATURES_OK;
+    if ((fCommon[VC_DEVICE_STATUS] & VIRTIO_STATUS_FEATURES_OK) == 0) {
+        IOLog("RavynVirtIOHID: FEATURES_OK rejected\n");
+        return false;
+    }
+
+    *(volatile UInt16 *)(fCommon + VC_QUEUE_SELECT) = 0;
+    qsize = *(volatile UInt16 *)(fCommon + VC_QUEUE_SIZE);
+    if (qsize == 0 || qsize > VQ_MAX) {
+        IOLog("RavynVirtIOHID: unsupported queue size %u\n", qsize);
+        return false;
+    }
+    fQNum = qsize;
+
+    fRingMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+        kernel_task,
+        kIOMemoryPhysicallyContiguous | kIODirectionInOut,
+        4096, 0x00000000FFFFF000ULL);
+    fEvMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
+        kernel_task,
+        kIOMemoryPhysicallyContiguous | kIODirectionInOut,
+        4096, 0x00000000FFFFF000ULL);
+    if (!fRingMem || !fEvMem) {
+        IOLog("RavynVirtIOHID: DMA alloc failed\n");
+        return false;
+    }
+    fRing = (UInt8 *)fRingMem->getBytesNoCopy();
+    fEv = (UInt8 *)fEvMem->getBytesNoCopy();
+    bzero(fRing, 4096);
+    bzero(fEv, 4096);
+    ringPhys = fRingMem->getPhysicalAddress();
+    evPhys = fEvMem->getPhysicalAddress();
+
+    descVirt = fRing;
+    availVirt = descVirt + (UInt32)qsize * sizeof(struct vring_desc);
+    usedVirt = (UInt8 *)(((uintptr_t)(availVirt + 4 +
+        (UInt32)qsize * 2 + 2) + 3) & ~(uintptr_t)3);
+    desc = (struct vring_desc *)descVirt;
+    availRing = (UInt16 *)(availVirt + 4);
+
+    for (i = 0; i < qsize; i++) {
+        desc[i].addr = evPhys + (UInt64)i * EVBUF_STRIDE;
+        desc[i].len = 8;
+        desc[i].flags = VRING_DESC_F_WRITE;
+        desc[i].next = 0;
+        availRing[i] = i;
+    }
+    *(volatile UInt16 *)(availVirt + 2) = qsize;
+    fAvailIdx = qsize;
+    fLastUsed = 0;
+
+    *(volatile UInt64 *)(fCommon + VC_QUEUE_DESC) = ringPhys;
+    *(volatile UInt64 *)(fCommon + VC_QUEUE_AVAIL) =
+        ringPhys + (UInt32)(availVirt - fRing);
+    *(volatile UInt64 *)(fCommon + VC_QUEUE_USED) =
+        ringPhys + (UInt32)(usedVirt - fRing);
+    *(volatile UInt8 *)(fCommon + VC_QUEUE_ENABLE) = 1;
+    OSSynchronizeIO();
+
+    *(volatile UInt16 *)fNotify = 0;    /* kick queue 0 (notify_mult*0) */
+    fCommon[VC_DEVICE_STATUS] = VIRTIO_STATUS_ACK | VIRTIO_STATUS_DRIVER |
+        VIRTIO_STATUS_FEATURES_OK | VIRTIO_STATUS_DRIVER_OK;
+    IOLog("RavynVirtIOHID: queue ready (size %u)\n", qsize);
+    return true;
+}
+
+void
+RavynVirtIOHID::poll(void)
+{
+    UInt8 *availVirt;
+    UInt8 *usedVirt;
+    volatile UInt16 *usedIdxp;
+    volatile UInt16 *availIdxp;
+    UInt16 *availRing;
+    struct vring_used_elem *usedRing;
+    UInt16 usedIdx;
+
+    if (!fStarted)
+        return;
+    availVirt = fRing + (UInt32)fQNum * sizeof(struct vring_desc);
+    usedVirt = (UInt8 *)(((uintptr_t)(availVirt + 4 +
+        (UInt32)fQNum * 2 + 2) + 3) & ~(uintptr_t)3);
+    usedIdxp = (volatile UInt16 *)(usedVirt + 2);
+    availIdxp = (volatile UInt16 *)(availVirt + 2);
+    usedRing = (struct vring_used_elem *)(usedVirt + 4);
+    availRing = (UInt16 *)(availVirt + 4);
+
+    OSSynchronizeIO();
+    usedIdx = *usedIdxp;
+    if (usedIdx == fLastUsed)
+        return;
+    OSSynchronizeIO();
+
+    while (fLastUsed != usedIdx) {
+        struct vring_used_elem *e = &usedRing[fLastUsed % fQNum];
+        UInt32 id = e->id;
+        volatile UInt8 *evp;
+        UInt16 type, code;
+        SInt32 value;
+
+        if (id >= fQNum) {
+            fLastUsed++;
+            continue;
+        }
+        evp = (volatile UInt8 *)(fEv + id * EVBUF_STRIDE);
+        type = *(volatile UInt16 *)(evp + 0);
+        code = *(volatile UInt16 *)(evp + 2);
+        value = *(volatile SInt32 *)(evp + 4);
+        fLastUsed++;
+
+        if (type == EV_KEY) {
+            if (fIsTablet && code >= BTN_LEFT)
+                fPointing->postButton(code, value != 0);
+            else if (fKeyboard && code < 0x100)
+                fKeyboard->postEvdevKey(code, value != 0);
+        } else if (fIsTablet && type == EV_ABS) {
+            fPointing->postAbs(code, value);
+        }
+
+        availRing[fAvailIdx % fQNum] = (UInt16)id;
+        fAvailIdx++;
+        OSSynchronizeIO();
+        *availIdxp = fAvailIdx;
+    }
+    OSSynchronizeIO();
+    *(volatile UInt16 *)fNotify = 0;
+}
+
+void
+RavynVirtIOHID::timerFired(OSObject *owner, IOTimerEventSource *sender)
+{
+    RavynVirtIOHID *me = OSDynamicCast(RavynVirtIOHID, owner);
+
+    if (!me)
+        return;
+    IOLockLock(me->fLock);
+    me->poll();
+    IOLockUnlock(me->fLock);
+    sender->setTimeoutUS(POLL_INTERVAL_US);
+}
+
+bool
+RavynVirtIOHID::start(IOService *provider)
+{
+    UInt16 vendor, device;
+
+    if (!super::start(provider))
+        return false;
+    fProvider = OSDynamicCast(IOPCIDevice, provider);
+    if (!fProvider) {
+        IOLog("RavynVirtIOHID: provider is not IOPCIDevice\n");
+        return false;
+    }
+    vendor = fProvider->configRead16(kIOPCIConfigVendorID);
+    device = fProvider->configRead16(kIOPCIConfigDeviceID);
+    IOLog("RavynVirtIOHID: start %04x:%04x\n", vendor, device);
+
+    /* The diagnostic evdev producer owns the queue when it runs; this kext
+     * is the Apple-path producer. They are never enabled together. */
+    fLock = IOLockAlloc();
+    if (!fLock) {
+        IOLog("RavynVirtIOHID: IOLockAlloc failed\n");
+        return false;
+    }
+    fProvider->configWrite16(PCI_CFG_COMMAND,
+        fProvider->configRead16(PCI_CFG_COMMAND) | PCI_CMD_MEM_BM);
+    if (!mapCaps(fProvider)) {
+        IOLog("RavynVirtIOHID: transport setup failed\n");
+        return false;
+    }
+    fIsTablet = inputHasAbs();
+    if (!setupQueue()) {
+        IOLog("RavynVirtIOHID: queue setup failed\n");
+        return false;
+    }
+
+    if (fIsTablet) {
+        fPointing = new RavynVirtIOPointing;
+        if (!fPointing || !fPointing->init()) {
+            IOLog("RavynVirtIOHID: pointing alloc failed\n");
+            return false;
+        }
+        fPointing->attach(this);
+        if (!fPointing->start(this))
+            return false;
+        IOLog("RavynVirtIOHID: IOHIPointing published\n");
+    } else {
+        fKeyboard = new RavynVirtIOKeyboard;
+        if (!fKeyboard || !fKeyboard->init()) {
+            IOLog("RavynVirtIOHID: keyboard alloc failed\n");
+            return false;
+        }
+        fKeyboard->attach(this);
+        if (!fKeyboard->start(this))
+            return false;
+        IOLog("RavynVirtIOHID: IOHIKeyboard published\n");
+    }
+
+    fWorkLoop = IOWorkLoop::workLoop();
+    fTimer = IOTimerEventSource::timerEventSource(this,
+        (IOTimerEventSource::Action)RavynVirtIOHID::timerFired);
+    if (!fWorkLoop || !fTimer || fWorkLoop->addEventSource(fTimer) !=
+        kIOReturnSuccess) {
+        IOLog("RavynVirtIOHID: timer setup failed\n");
+        return false;
+    }
+    fStarted = true;
+    fTimer->setTimeoutUS(POLL_INTERVAL_US);
+    IOLog("RavynVirtIOHID: ready, %s\n", fIsTablet ? "tablet" : "keyboard");
+    return true;
+}
+
+void
+RavynVirtIOHID::stop(IOService *provider)
+{
+    fStarted = false;
+    if (fTimer) {
+        fTimer->cancelTimeout();
+        if (fWorkLoop)
+            fWorkLoop->removeEventSource(fTimer);
+        fTimer->release();
+        fTimer = 0;
+    }
+    if (fWorkLoop) {
+        fWorkLoop->release();
+        fWorkLoop = 0;
+    }
+    if (fKeyboard) {
+        fKeyboard->terminate(kIOServiceSynchronous);
+        fKeyboard->release();
+        fKeyboard = 0;
+    }
+    if (fPointing) {
+        fPointing->terminate(kIOServiceSynchronous);
+        fPointing->release();
+        fPointing = 0;
+    }
+    if (fCommonMap) { fCommonMap->release(); fCommonMap = 0; }
+    if (fNotifyMap) { fNotifyMap->release(); fNotifyMap = 0; }
+    if (fDeviceMap) { fDeviceMap->release(); fDeviceMap = 0; }
+    if (fRingMem) { fRingMem->release(); fRingMem = 0; }
+    if (fEvMem) { fEvMem->release(); fEvMem = 0; }
+    super::stop(provider);
+}
+
+void
+RavynVirtIOHID::free(void)
+{
+    if (fLock) {
+        IOLockFree(fLock);
+        fLock = 0;
+    }
+    super::free();
+}
+
+#undef super

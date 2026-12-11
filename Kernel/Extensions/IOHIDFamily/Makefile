@@ -16,6 +16,7 @@ SRCS = \
         IOHIDSystem/IOHIDPrivate.cpp \
         IOHIDSystem/IOHIDSystem.cpp \
         IOHIDSystem/IOHIDSystemCursorHelper.cpp \
+        IOHIDSystem/IOHIPointing.cpp \
         IOHIDSystem/IOHIDUserClient.cpp \
         IOHIDSystem/IOHIDWorkLoop.cpp \
         \

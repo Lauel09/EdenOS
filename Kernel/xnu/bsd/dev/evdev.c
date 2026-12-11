@@ -62,6 +62,8 @@ static int evdev_open(dev_t dev, int flags, int devtype, struct proc *p);
 static int evdev_close(dev_t dev, int flags, int devtype, struct proc *p);
 void ps2_init(void);
 void ps2_poll(void);
+void virtio_input_init(void);
+void virtio_input_poll(void);
 
 static int evdev_ioctl(dev_t dev, u_long cmd, caddr_t data, int flag, struct proc *p);
 static int evdev_read(dev_t dev, struct uio *uio, int ioflag);
@@ -135,6 +137,7 @@ evdev_init(__unused int the_cnt)
 	ravyn_klog(KLOG_INFO, "evdev: /dev/input/event0-1 registered (major %d)",
 	    evdev_major);
 	ps2_init();
+	virtio_input_init();
 	return 0;
 }
 
@@ -236,6 +239,7 @@ evdev_select(dev_t dev, int which, void *wql, struct proc *p)
 		return 1;			/* writes never block */
 	q = &evdev_queues[minor_no];
 	ps2_poll();		/* no IRQ: drain the i8042 on demand */
+	virtio_input_poll();	/* arm64 producer: drain virtio queues */
 	lck_spin_lock(&q->lock);
 	ready = (q->count > 0);
 	lck_spin_unlock(&q->lock);
@@ -258,6 +262,7 @@ evdev_read(dev_t dev, struct uio *uio, int ioflag)
 
 	for (;;) {
 		ps2_poll();		/* readers also drain the i8042 */
+		virtio_input_poll();	/* and any virtio-pci queues */
 		while (uio_resid(uio) >= (int)sizeof(ev)) {
 			int have;
 			lck_spin_lock(&q->lock);

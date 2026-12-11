@@ -15,14 +15,21 @@
 #include <libkern/c++/OSContainers.h>
 #include "RavynPCIECAMBridge.h"
 
-/* QEMU virt static memmap (fallback when the loader DT publishes no pci
- * node yet): MMIO32 {0x10000000,0x2eff0000}, PIO {0x3eff0000,0x10000} are
- * fixed (QEMU 11.1.3 binary memmap pairs at file offsets 0xa675a8/
- * 0xa675b8, Docs/arm64/A7.md). ECAM is NOT fixed: with highmem=on QEMU
- * floats it after RAM at runtime (ROUND_UP(256 GiB + 64 MiB + 1 MiB,
- * 256 MiB) = 0x4010000000 for <=255 GiB RAM, see
- * RAVYN_ECAM_FALLBACK_BASE below). MMIO64 has no fallback: it exists only
- * when the host PA space fits it (INFO_NEEDED, A7.md). */
+/* QEMU virt static memmap (documented LAST-RESORT fallback only, lane
+ * X2): the DT "pci" node published by the loader (compatible
+ * pci-host-ecam-generic; BOOT-CONTRACT §6, A7.md §5) is the source of
+ * truth for ECAM base/size, bus range (size / 1 MiB), MMIO32/MMIO64/PIO
+ * BAR windows and the INTx interrupt-map. These constants are used
+ * only when the DT publishes no (valid) window, and every such use is
+ * logged. MMIO32 {0x10000000,0x2eff0000} and PIO {0x3eff0000,0x10000}
+ * are fixed on QEMU virt (QEMU 11.1.3 binary memmap pairs at file
+ * offsets 0xa675a8/0xa675b8, Docs/arm64/A7.md). ECAM is NOT fixed:
+ * with highmem=on QEMU floats it after RAM at runtime
+ * (ROUND_UP(256 GiB + 64 MiB + 1 MiB, 256 MiB) = 0x4010000000 for
+ * <=255 GiB RAM, see RAVYN_ECAM_FALLBACK_BASE below) — on any other
+ * machine that address is simply wrong, which is why DT discovery,
+ * not this constant, is the mechanism. MMIO64 has no fallback: it
+ * exists only when the host PA space fits it (INFO_NEEDED, A7.md). */
 #define RAVYN_ECAM_FALLBACK_BASE 0x4010000000ULL
 #define RAVYN_ECAM_FALLBACK_SIZE 0x10000000ULL
 #define RAVYN_MMIO32_FALLBACK_BASE 0x10000000ULL
@@ -100,23 +107,47 @@ RavynPCIECAMBridge::start(IOService *provider)
 bool
 RavynPCIECAMBridge::configure(IOService *provider)
 {
-    /* ECAM window: ravyn "ecam-reg" wins, then standard "reg" pair 0. */
+    /* ECAM window: ravyn "ecam-reg" wins, then standard "reg" pair 0.
+     * A DT window counts only if it is a plausible ECAM window
+     * (1 MiB-aligned base, size a positive multiple of 1 MiB, at most
+     * the 256 MiB / 256-bus ECAM space): anything else is rejected
+     * loudly and the documented QEMU virt fallback is used instead.
+     * Bus range derives from the accepted size (lastBusNum). */
     if (!readU64Pair(provider, "ecam-reg", &fEcamBase, &fEcamSize))
         readU64Pair(provider, "reg", &fEcamBase, &fEcamSize);
+    if (fEcamBase && fEcamSize &&
+        ((fEcamBase & 0xfffffULL) || (fEcamSize & 0xfffffULL) ||
+         fEcamSize > 0x10000000ULL)) {
+        IOLog("RavynPCIECAMBridge: invalid DT ECAM window "
+              "base=0x%llx size=0x%llx, ignoring\n", fEcamBase, fEcamSize);
+        fEcamBase = fEcamSize = 0;
+    }
     if (!fEcamBase || !fEcamSize) {
         fEcamBase = RAVYN_ECAM_FALLBACK_BASE;
         fEcamSize = RAVYN_ECAM_FALLBACK_SIZE;
         IOLog("RavynPCIECAMBridge: no DT ECAM window, using QEMU virt "
               "fallback base=0x%llx size=0x%llx\n", fEcamBase, fEcamSize);
     }
-    if (!readU64Pair(provider, "mmio32-reg", &fMmio32Base, &fMmio32Size)) {
+    if (!readU64Pair(provider, "mmio32-reg", &fMmio32Base, &fMmio32Size) ||
+        !fMmio32Size) {
         fMmio32Base = RAVYN_MMIO32_FALLBACK_BASE;
         fMmio32Size = RAVYN_MMIO32_FALLBACK_SIZE;
+        IOLog("RavynPCIECAMBridge: no DT MMIO32 window, using QEMU virt "
+              "fallback base=0x%llx size=0x%llx\n", fMmio32Base, fMmio32Size);
     }
-    readU64Pair(provider, "mmio64-reg", &fMmio64Base, &fMmio64Size);
-    if (!readU64Pair(provider, "pio-reg", &fPioBase, &fPioSize)) {
+    if (!readU64Pair(provider, "mmio64-reg", &fMmio64Base, &fMmio64Size)) {
+        fMmio64Base = fMmio64Size = 0; /* no fallback: runtime-dependent */
+    } else if (!fMmio64Size) {
+        IOLog("RavynPCIECAMBridge: DT MMIO64 window has zero size, "
+              "ignoring\n");
+        fMmio64Base = 0;
+    }
+    if (!readU64Pair(provider, "pio-reg", &fPioBase, &fPioSize) ||
+        !fPioSize) {
         fPioBase = RAVYN_PIO_FALLBACK_BASE;
         fPioSize = RAVYN_PIO_FALLBACK_SIZE;
+        IOLog("RavynPCIECAMBridge: no DT PIO window, using QEMU virt "
+              "fallback base=0x%llx size=0x%llx\n", fPioBase, fPioSize);
     }
 
     /* DT interrupt-map: repeated {bus, dev, fn, pin, GIC INTID} u64s. */
@@ -126,16 +157,44 @@ RavynPCIECAMBridge::configure(IOService *provider)
         if (!data)
             data = OSDynamicCast(OSData,
                 provider->getProperty("interrupt-map"));
+        UInt32 dropped = 0;
+
         if (data && data->getLength() >= 40) {
             const UInt8 *b = (const UInt8 *)data->getBytesNoCopy();
             UInt32 n = data->getLength() / 40;
-            if (n > RAVYN_PCI_INT_MAP_MAX)
-                n = RAVYN_PCI_INT_MAP_MAX;
-            for (UInt32 i = 0; i < n; i++)
+            UInt32 buses = (UInt32)(fEcamSize >> 20);
+
+            if (buses == 0 || buses > 256)
+                buses = 256;
+            for (UInt32 i = 0; i < n; i++) {
+                UInt64 e[5];
+
                 for (int k = 0; k < 5; k++)
-                    fIntMap[i][k] = pairU64(b + i * 40 + k * 8);
-            fIntMapCount = n;
+                    e[k] = pairU64(b + i * 40 + k * 8);
+                /* Plausible INTx entry only: bus inside the ECAM
+                 * window, devfn/pin in PCI range, INTID a GIC
+                 * INTID (32..1019). Anything else is dropped
+                 * loudly, never programmed into a nub. */
+                if (e[0] >= buses || e[1] >= 32 || e[2] >= 8 ||
+                    e[3] < 1 || e[3] > 4 || e[4] < 32 || e[4] > 1019) {
+                    dropped++;
+                    continue;
+                }
+                if (fIntMapCount >= RAVYN_PCI_INT_MAP_MAX) {
+                    dropped++;
+                    continue;
+                }
+                for (int k = 0; k < 5; k++)
+                    fIntMap[fIntMapCount][k] = e[k];
+                fIntMapCount++;
+            }
+            if (dropped)
+                IOLog("RavynPCIECAMBridge: dropped %u invalid/overflow "
+                      "DT interrupt-map entries\n", dropped);
         }
+        if (fIntMapCount == 0)
+            IOLog("RavynPCIECAMBridge: no usable DT interrupt-map; "
+                  "INTx unavailable (drivers poll)\n");
         OSString *ctl = OSDynamicCast(OSString,
             provider->getProperty("interrupt-controller-name", gIODTPlane));
         if (!ctl)
@@ -189,12 +248,14 @@ RavynPCIECAMBridge::configure(IOService *provider)
 
     setProperty("ravyn-pci-ecam-base", fEcamBase, 64);
     setProperty("ravyn-pci-ecam-size", fEcamSize, 64);
+    setProperty("ravyn-pci-bus-count", (UInt64)(fEcamSize >> 20), 64);
     setProperty("ravyn-pci-mmio32-base", fMmio32Base, 64);
     setProperty("ravyn-pci-mmio64-base", fMmio64Base, 64);
-    IOLog("RavynPCIECAMBridge: ECAM 0x%llx+0x%llx MMIO32 0x%llx+0x%llx "
-          "MMIO64 0x%llx+0x%llx INTmap=%u\n",
-          fEcamBase, fEcamSize, fMmio32Base, fMmio32Size,
-          fMmio64Base, fMmio64Size, fIntMapCount);
+    IOLog("RavynPCIECAMBridge: ECAM 0x%llx+0x%llx buses=%llu "
+          "MMIO32 0x%llx+0x%llx MMIO64 0x%llx+0x%llx INTmap=%u\n",
+          fEcamBase, fEcamSize, fEcamSize >> 20,
+          fMmio32Base, fMmio32Size, fMmio64Base, fMmio64Size,
+          fIntMapCount);
     return super::configure(provider);
 }
 
@@ -214,8 +275,13 @@ UInt8 RavynPCIECAMBridge::firstBusNum(void) { return 0; }
 UInt8
 RavynPCIECAMBridge::lastBusNum(void)
 {
+    /* Bus range is the ECAM window size in MiB (DT-discovered size;
+     * configure rejects anything over the 256 MiB ECAM space).
+     * Before configure, or on a zero window, there are no buses. */
     UInt64 buses = fEcamSize >> 20;
-    if (buses == 0 || buses > 256)
+    if (buses == 0)
+        return 0;
+    if (buses > 256)
         buses = 256;
     return (UInt8)(buses - 1);
 }

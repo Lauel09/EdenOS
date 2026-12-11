@@ -1,0 +1,15 @@
+- [Commit on milestones](commit-on-milestones.md) — eden-os: NO commits until a minimal desktop (button + menu with a command line) shows; then commit
+- [Eden worker workflow](eden-worker-workflow.md) — Opus coordinates opencode hy4-flash-free lanes, verifies; ocwatch TUI
+- [Workers run QEMU](workers-run-qemu.md) — Opus never boots/tests itself; delegates, reviews cheaply
+- [arm64-only policy](arm64-only-policy.md) — build/test arm64 only; x86_64 build + one BULKTEST boot at each MAJOR milestone (x86-boot-allowed flag)
+- [Stay in lane](stay-in-lane.md) — act only on explicit asks; ocwatch.py belongs to another model
+- [Fleet state](fleet-state.md) — handoff snapshot: running lanes and next steps; read first after /clear
+- [Leave running lanes alone](leave-running-lanes-alone.md) — never kill browse/child procs of running lanes
+- [Clean when not needed](clean-when-not-needed.md) — delete stale artifacts/logs routinely; keep active/parked/tracked
+- [Fleet models](fleet-models.md) — subq-savant#max then deepseek-v4.1-flash#max via OpenCode Go; ember retired
+- [Portable on any machine](portable-any-machine.md) — eden-os code must work on amd64+arm64, real hw; no QEMU-only constants
+- [Protolang](protolang.md) — user's language at ~/proto; use in eden via emit-C + cross clang
+- [macOS binary compat](macos-binary-compat.md) — run unmodified macOS binaries; Apple-exact WindowServer; fb desktop = diagnostic only
+- [Lanes don't over-coordinate](lanes-dont-overcoordinate.md) — small cross-lane fixes allowed; apply tiny blockers myself
+- [Fleet automated](fleet-automated.md) — fleet runs itself (COORD lane); tooling in eden-os/tools/fleet; don't monitor; read Docs/fleet/STATE.md
+- [Docs minimal](docs-minimal.md) — bare-min md, no code, CHANGELOG with commits, minimal tokens

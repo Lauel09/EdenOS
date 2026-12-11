@@ -34,6 +34,13 @@ BUILD=${D2_BUILD:-$ROOT/../build}
 SYS="$BUILD/sysroot"
 KOBJ="$BUILD$ROOT/Kernel/xnu/RELEASE_X86_64"
 KERN="$KOBJ/kernel"
+# Lane A8: D2_ARCH=arm64 audits the arm64 sysroot + arm64 kernel object
+# (out/arm64-xnu/RELEASE_ARM64_BCM2837, same source as A1-arm64-kernel.sh).
+if [ "$ARCH" = arm64 ]; then
+  SYS="$BUILD/sysroot-arm64"
+  KOBJ=${D2_ARM64_KOBJ:-$ROOT/out/arm64-xnu/RELEASE_ARM64_BCM2837}
+  KERN="$KOBJ/kernel.release.bcm2837"
+fi
 
 fail() { echo "D2-kpi-kexts: FAIL $*"; exit 1; }
 [ -d "$SYS/System/Library/Extensions" ] || fail "no built kexts in $SYS"

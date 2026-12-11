@@ -1,0 +1,26 @@
+GNUstep Prompt (upstream), vendored unmodified for ravynOS.
+
+Upstream:  https://github.com/nu-gap/apps-prompt
+           (formerly https://github.com/gnustep/apps-terminal; GitHub
+            redirects the old name to this repository)
+Commit:    88ed7f1ced8a3a125d4d9dc0904f0c15710ee5c9
+Fetched:   2026-12-11 (master tarball)
+License:   GNU GPL version 2 or later (COPYING); the terminal engine in
+           Terminal/ is additionally covered by COPYING.engine.
+
+The files under third_party/gnustep-prompt/ are byte-for-byte upstream
+except for the removal of the Tests/ directory (upstream's own test
+harness, not part of the application and not built here). Do not edit
+them; ravynOS-specific portability lives outside:
+
+  compat/gnustep_compat.h   GNUstep retain/release macros and the
+                            NSWindowDidExposeNotification constant that
+                            Apple's Foundation/AppKit provide but the
+                            ravynOS SDK snapshot does not.
+  Makefile                  plain-Make build for either SDK.
+
+Upstream describes the app as a VT100/VT220 terminal using NSView text
+drawing and POSIX pty I/O with no GPU or X11 requirement unless optional
+X11 features are enabled (they are not built here). It is the same
+codebase lineage as GNUstep Terminal.app; upstream renamed the application
+to Prompt.

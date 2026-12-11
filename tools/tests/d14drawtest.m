@@ -39,9 +39,11 @@ static void scene(CGContextRef c, size_t w, size_t h)
 }
 
 /* Compare pixels ignoring the unused/alpha byte. */
-/* Points are in CG user space (origin bottom-left); memory row = h-1-y. */
-static int check(const volatile uint32_t *px, size_t stride4, size_t h,
-    const char *tag)
+/* Points are in CG user space (origin bottom-left); memory row = h-1-y.
+ * A point outside the surface is skipped: the same table runs over the
+ * 800x700 bitmap and the 800x600 framebuffer. */
+static int check(const volatile uint32_t *px, size_t stride4, size_t w,
+    size_t h, const char *tag)
 {
 	struct { size_t x, y; uint32_t want; } t[] = {
 		{ 10, 10, BLUE }, { 100, 100, RED }, { 320, 320, GREEN },
@@ -50,7 +52,10 @@ static int check(const volatile uint32_t *px, size_t stride4, size_t h,
 	int i, bad = 0;
 
 	for (i = 0; i < (int)(sizeof(t) / sizeof(t[0])); i++) {
-		uint32_t got = px[(h - 1 - t[i].y) * stride4 + t[i].x] & 0x00ffffffu;
+		uint32_t got;
+		if (t[i].x >= w || t[i].y >= h)
+			continue;
+		got = px[(h - 1 - t[i].y) * stride4 + t[i].x] & 0x00ffffffu;
 		if (got != t[i].want) {
 			printf("D14-DRAW-FAIL %s (%zu,%zu) got 0x%06x want 0x%06x\n",
 			    tag, t[i].x, t[i].y, got, t[i].want);
@@ -87,7 +92,7 @@ int main(void)
 			return 1;
 		}
 		scene(c, w, h);
-		bad = check(mem, mrow / 4, h, "mem");
+		bad = check(mem, mrow / 4, w, h, "mem");
 		CGContextRelease(c);
 		if (bad)
 			return 1;
@@ -117,7 +122,8 @@ int main(void)
 			return 1;
 		}
 		scene(c, fb.fb_width, fb.fb_height);
-		bad = check((volatile uint32_t *)fbmem, stride / 4, fb.fb_height, "fb");
+		bad = check((volatile uint32_t *)fbmem, stride / 4, fb.fb_width,
+		    fb.fb_height, "fb");
 		CGContextRelease(c);
 		if (bad)
 			return 1;

@@ -28,6 +28,13 @@ CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/libproc \
 	-I${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
 MIG_FLAGS = ${CFLAGS} -D__MigTypeCheck
+# arm64 (lane A3c ino64/1050 contract, Frameworks/CoreFoundation/Makefile):
+# the headers this TU chain resolves first leave __DARWIN_ONLY_* undefined,
+# so references get $INODE64/$1050 suffixes the arm64 libSystem does not
+# export (plain symbols only). x86_64 exports the suffixed symbols.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+CFLAGS += -D__DARWIN_ONLY_64_BIT_INO_T=1 -D__DARWIN_ONLY_VERS_1050=1
+.endif
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-fuse-ld=${LD}
 LDADD = -lbsm

@@ -1,0 +1,27 @@
+# Expected loaded-kext id / canonical CFBundleVersion pairs, from the
+# installed and objdir Info.plists (trailing .0 dropped, as IOKit reports).
+# Guest source: KextManagerCopyLoadedKextInfo via D2-kpi-kextstat.
+# __kernel__ has no Info.plist: its version is Kernel/xnu/config/MasterVersion.
+# Gate: tools/tests/D2-kpi-kextstat-gate.sh, out/D2-kpi-kextstat (22/22 OK).
+__kernel__	19.6
+com.apple.driver.AppleAPIC	1.4
+com.apple.driver.AppleI386PCI	1.3
+com.apple.driver.ApplePS2Controller	1.1
+com.apple.filesystems.hfs.encodings.kext	1
+com.apple.filesystems.hfs.kext	1.7
+com.apple.iokit.IOACPIFamily	1
+com.apple.iokit.IOHIDFamily	1.5.2
+com.apple.iokit.IOPCIFamily	2.9
+com.apple.iokit.IOStorageFamily	2.1
+com.apple.kec.corecrypto	1
+com.apple.kec.pthread	1
+com.apple.kpi.bsd	19.6
+com.apple.kpi.dsep	19.6
+com.apple.kpi.iokit	19.6
+com.apple.kpi.kasan	19.6
+com.apple.kpi.libkern	19.6
+com.apple.kpi.mach	19.6
+com.apple.kpi.private	19.6
+com.apple.kpi.unsupported	19.6
+com.ravynos.driver.RavynAHCIPort	1
+com.ravynos.iokit.IOGOPFramebuffer	1

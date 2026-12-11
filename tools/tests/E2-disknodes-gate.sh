@@ -16,6 +16,34 @@ OUT=$ROOT/out/E2-disknodes-gate
 P=$OUT/boot
 fail() { echo "E2-disknodes FAIL: $*" >&2; exit 1; }
 
+# --- Lane A8 arm64 path (default): same topology question on the arm64 ---
+# guest: HFS root on AHCI port 0 (ladder boot) plus a second MBR+FAT32 AHCI
+# data disk on port 1, driven through A64-interactive.py mode e2.  Anchor
+# expectations: tools/tests/E2-disknodes.arm64.host.txt.  The x86_64 path
+# below is untouched; GATE_ARCH=x86_64 selects it.
+if [ "${GATE_ARCH:-arm64}" = arm64 ]; then
+  [ "$(df -g "$ROOT" | awk 'NR==2{print $4}')" -ge 10 ] || fail "less than 10 GiB free"
+  mkdir -p "$OUT"
+  python3 "$ROOT/tools/image/usbdisk.py" data --mb 64 -o "$OUT/data1.img" >/dev/null || \
+    fail "data disk image build (see tools/image/usbdisk.py)"
+  GATE_OUT="$OUT/boot" GATE_MODE=e2 \
+  GATE_EXTRA_QEMU="-drive if=none,id=e2d1,format=raw,file=$OUT/data1.img -device ide-hd,drive=e2d1,bus=ahci0.1" \
+    sh "$ROOT/tools/tests/A64-gate-boot.sh" > "$OUT/run.log" 2>&1
+  _rc=$?
+  P="$OUT/boot"
+  [ -f "$P/serial.log" ] || fail "no serial log (see $OUT/run.log)"
+  grep -a -q 'A8-END-DEV-81' "$P/serial.log" || fail "guest never reached the ls /dev probe (see $OUT/driver.log)"
+  # Per-node checks against the committed expected file (driver-logged
+  # A8-DISK lines come from the ls output slice only, so kernel boot paths
+  # like disk0@0 cannot false-positive a whole-disk node).
+  for node in $(awk '/^CHECK /{print $2}' "$ROOT/tools/tests/E2-disknodes.arm64.host.txt"); do
+    grep -a -q "^A8-DISK $node\$" "$P/driver.log" || fail "/dev/$node missing (driver nodes: $(grep -a '^A8-DISK ' "$P/driver.log" | tr '\n' ' '))"
+  done
+  [ "$_rc" -eq 0 ] || fail "driver session failed rc=$_rc (see $OUT/driver.log)"
+  echo "E2-disknodes PASS (arm64): /dev/disk0, /dev/disk0s1, /dev/disk1, /dev/disk1s1 present (out=$OUT)"
+  exit 0
+fi
+
 [ "$(df -g "$ROOT" | awk 'NR==2{print $4}')" -ge 10 ] || fail "less than 10 GiB free"
 mkdir -p "$OUT"
 

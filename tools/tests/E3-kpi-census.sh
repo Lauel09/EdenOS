@@ -43,6 +43,15 @@ KOBJ="$BUILD$ROOT/Kernel/xnu/RELEASE_X86_64"
 KERN=${E3_KERNEL:-$KOBJ/kernel}
 ARCH=${E3_ARCH:-x86_64}
 EXPECT=${E3_EXPECT:-$ROOT/tools/tests/E3-kpi-census.host.txt}
+SYSROOT_C="$BUILD/sysroot"
+# Lane A8: E3_ARCH=arm64 censuses the arm64 kernel object + sysroot-arm64
+# against Apple's *.arm64.exports and the arm64 expected-values file.
+if [ "$ARCH" = arm64 ]; then
+  KOBJ=${E3_ARM64_KOBJ:-$ROOT/out/arm64-xnu/RELEASE_ARM64_BCM2837}
+  KERN=${E3_KERNEL:-$KOBJ/kernel.release.bcm2837}
+  [ -n "${E3_EXPECT:-}" ] || EXPECT=$ROOT/tools/tests/E3-kpi-census.arm64.host.txt
+  SYSROOT_C="$BUILD/sysroot-arm64"
+fi
 CHECK=0
 LIST=0
 case "${1:-}" in
@@ -204,7 +213,7 @@ PY
     "$bid" "$over" "$aver" "$plural" "$base" >> "$tmp/report"
   # NEWVERS substitutes MasterVersion for ###KERNEL_VERSION_LONG### at install
   # (Apple: config/Makefile:119-123).  Compare the installed plist to that.
-  ip="$BUILD/sysroot/System/Library/Extensions/System.kext/PlugIns/$base.kext/Info.plist"
+  ip="$SYSROOT_C/System/Library/Extensions/System.kext/PlugIns/$base.kext/Info.plist"
   iver="MISSING"
   [ -f "$ip" ] && iver=$(awk '/<key>CFBundleVersion<\/key>/{getline;gsub(/.*<string>|<\/string>.*/,"");print;exit}' "$ip")
   istat=OK

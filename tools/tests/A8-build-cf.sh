@@ -36,16 +36,17 @@ export HOST_LD="$TOOLS/ld64"
 
 # The objdirs are keyed by the original source path (captured in the
 # private build clone), not by this worktree's path.
-CFOBJ="$ROOT/../build$ROOT/Frameworks/CoreFoundation"
+CFOBJ="${A8_CF_OBJDIR:-$ROOT/../build$ROOT/Frameworks/CoreFoundation}"
 SRC="$ROOT/Frameworks/CoreFoundation"
 CRT="$ROOT/../build$ROOT/Libraries/llvm_target/compiler-rt/lib/ravynos/libclang_rt.osx.a"
 VERSION=$(sed -n 's/^VERSION=//p' "$SRC/MakefileVersion")
 FW="$CFOBJ/CoreFoundation.framework/Versions/A/CoreFoundation"
+echo "A8-CF: target=$TARGET_ARCH sysroot=$SYSROOT_DIR sdk=$RAVYN_SDKROOT"
 
 # ravyn's ld64 ignores -Wl,-init, so add __CFInitialize through a normal
 # constructor as well (A8CFInit.c).  __CFInitialize itself is idempotent.
 echo "A8-CF: compiling CF init shim"
-"$TOOLS/clang" -ObjC -DCF_BUILDING_CF -DDEPLOYMENT_TARGET_MACOSX \
+"$TOOLS/clang" -arch "$TARGET_ARCH" -ObjC -DCF_BUILDING_CF -DDEPLOYMENT_TARGET_MACOSX \
   -DVERSION="$VERSION" --sysroot="$RAVYN_SDKROOT" \
   -mmacos-version-min="$MACOS_VERSION_MIN" \
   -c "$SRC/A8CFInit.c" -o "$CFOBJ/A8CFInit.o"
@@ -53,7 +54,7 @@ echo "A8-CF: compiling CF init shim"
 "$TOOLS/ranlib" "$CFOBJ/libCoreFoundation.a" 2>/dev/null || true
 
 echo "A8-CF: relinking CoreFoundation with Foundation ObjC class re-exports"
-"$TOOLS/clang" -shared -dylib -o "$FW" \
+"$TOOLS/clang" -arch "$TARGET_ARCH" -shared -dylib -o "$FW" \
   -Wl,-force_load,"$CFOBJ/libCoreFoundation.a" \
   -fexceptions -Wl,-init,___CFInitialize \
   -Wl,-compatibility_version,150 -Wl,-current_version,"$VERSION" \

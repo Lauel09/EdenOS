@@ -240,6 +240,7 @@ libcxx_dylib: libcxx CrashReporterClient compiler_rt
 	  -mmacos-version-min=${MACOS_VERSION_MIN} \
 	  -fuse-ld=${LD} --sysroot=${RAVYN_SDKROOT} \
 	  -Wl,-install_name,/usr/lib/libc++.1.dylib \
+	  -Wl,-compatibility_version,1.0.0 \
 	  -Wl,-current_version,${LLVM_VERSION} \
 	  -Wl,-force_load,${.OBJDIR}/llvm_target/libcxx/lib/libc++.a \
 	  -Wl,-force_load,${.OBJDIR}/llvm_target/libcxx/lib/libc++abi.a \

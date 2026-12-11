@@ -1,0 +1,20 @@
+D2-kpi-kexts: ref=xnu-6153.141.1 apple_kernel=19.6.0 our_kernel=19.6.0 arch=x86_64
+D2-kpi-kexts: AppleAPIC                  undefined=325  unresolved=0   libs=com.apple.kpi.iokit=8.7.2;com.apple.kpi.libkern=8.7.2
+D2-kpi-kexts: AppleFileSystemDriver      undefined=311  unresolved=0   libs=com.apple.iokit.IOStorageFamily=1.6;com.apple.kpi.iokit=10.0.0d1;com.apple.kpi.libkern=10.0.0d1
+D2-kpi-kexts: AppleI386PCI               undefined=405  unresolved=0   libs=com.apple.iokit.IOPCIFamily=1.1;com.apple.kpi.iokit=8.0.0;com.apple.kpi.libkern=8.0.0;com.apple.kpi.mach=8.0.0
+D2-kpi-kexts: AppleIntelPIIXATA          undefined=490  unresolved=0   libs=com.apple.iokit.IOATAFamily=1.5.0d1;com.apple.iokit.IOPCIFamily=1.1.0;com.apple.kpi.iokit=9.0.0;com.apple.kpi.libkern=9.0.0;com.apple.kpi.mach=9.0.0
+D2-kpi-kexts: ApplePS2Controller         undefined=343  unresolved=0   libs=com.apple.iokit.IOHIDFamily=1.5.2;com.apple.kpi.iokit=1.1;com.apple.kpi.libkern=1.1;com.apple.kpi.mach=1.1
+D2-kpi-kexts: corecrypto                 undefined=13   unresolved=0   libs=com.apple.kpi.bsd=8.0.0;com.apple.kpi.iokit=7.0.0;com.apple.kpi.libkern=8.0.0;com.apple.kpi.mach=8.0.0;com.apple.kpi.private=8.0.0;com.apple.kpi.unsupported=8.0.0
+D2-kpi-kexts: hfs                        undefined=748  unresolved=0   libs=com.apple.filesystems.hfs.encodings.kext=1.0;com.apple.kpi.bsd=10.15;com.apple.kpi.iokit=10.15;com.apple.kpi.libkern=10.15;com.apple.kpi.mach=10.15;com.apple.kpi.private=10.15;com.apple.kpi.unsupported=10.15
+D2-kpi-kexts: IOACPIFamily               undefined=557  unresolved=0   libs=com.apple.driver.AppleAPIC=1.4;com.apple.driver.ApplePS2Controller=1.1.0;com.apple.iokit.IOPCIFamily=2.9;com.apple.kpi.iokit=7.0;com.apple.kpi.libkern=8.0.0;com.apple.kpi.private=8.0.0;com.apple.kpi.unsupported=8.0.0
+D2-kpi-kexts: IOATAFamily                undefined=366  unresolved=0   libs=com.apple.kpi.bsd=8.0.0;com.apple.kpi.iokit=8.0.0;com.apple.kpi.libkern=8.0.0;com.apple.kpi.mach=8.0.0
+D2-kpi-kexts: IOHIDFamily                undefined=463  unresolved=0   libs=com.apple.kpi.bsd=11.0;com.apple.kpi.dsep=11.0;com.apple.kpi.iokit=11.0;com.apple.kpi.libkern=11.0;com.apple.kpi.mach=11.0;com.apple.kpi.private=11.0;com.apple.kpi.unsupported=11.0
+D2-kpi-kexts: IOPCIFamily                undefined=509  unresolved=0   libs=com.apple.kpi.iokit=8.0;com.apple.kpi.libkern=8.0;com.apple.kpi.mach=8.0;com.apple.kpi.private=8.0;com.apple.kpi.unsupported=8.0
+D2-kpi-kexts: IOStorageFamily            undefined=473  unresolved=0   libs=com.apple.kpi.bsd=8.0;com.apple.kpi.iokit=8.0;com.apple.kpi.libkern=8.0;com.apple.kpi.mach=8.0;com.apple.kpi.private=8.0;com.apple.kpi.unsupported=8.0
+D2-kpi-kexts: msdosfs                    undefined=171  unresolved=0   libs=com.apple.kpi.bsd=8.0.0;com.apple.kpi.libkern=9.0.0;com.apple.kpi.mach=8.0.0;com.apple.kpi.unsupported=8.0.0
+D2-kpi-kexts: pthread                    undefined=61   unresolved=0   libs=com.apple.kec.corecrypto=1.0;com.apple.kpi.bsd=8.0.0;com.apple.kpi.iokit=7.0.0;com.apple.kpi.libkern=8.0.0;com.apple.kpi.mach=8.0.0;com.apple.kpi.private=8.0.0;com.apple.kpi.unsupported=8.0.0
+D2-kpi-kexts: kpi_requirements_unsatisfied=0 (kernel 19.6.0 satisfies all declared KPI minimums)
+D2-kpi-kexts: apple_derived_kexts=14 total_unresolved=0
+D2-kpi-kexts: kpi_bundle_version_mismatches=0 (Apple KPI = 19.6.0)
+D2-kpi-kexts: per-kext 10.15 OSBundleLibraries source unavailable (INFO_NEEDED, no guess)
+D2-kpi-kexts: PASS

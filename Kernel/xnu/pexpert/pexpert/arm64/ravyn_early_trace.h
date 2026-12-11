@@ -3,10 +3,17 @@
  *
  * Direct PL011 putc for the pre-kprintf window: after start.s enables
  * the MMU, the V=P bootstrap map plus the PL011 device block it installs
- * make phys 0x09000000 reachable until arm_vm_init switches TTBRs.
- * ravyn_pl011_trace_ok (start.s) is cleared when that block cannot be
- * installed, making every trace a no-op rather than a fault.
- * Remove once A64-ladder R4 passes on BCM2837 builds.
+ * make phys RAVYN_PL011_FALLBACK_PA reachable until arm_vm_init
+ * switches TTBRs. ravyn_pl011_trace_ok (start.s) is cleared when that
+ * block cannot be installed, making every trace a no-op rather than a
+ * fault. Remove once A64-ladder R4 passes on BCM2837 builds.
+ *
+ * Portability (lane X2/X3): the early phys address is now the loader handoff
+ * value (ravyn_early_uart_pa, start.s RAVYN_HANDOFF_INIT), with 0x09000000
+ * only the documented QEMU-virt fallback for an older loader. The
+ * post-switch VA used by RAVYN_LATE_PUTC is DT-driven: arm_vm_init resolves
+ * the serial node reg from the DT and stores its PA in ravyn_pl011_alias_pa
+ * before installing the alias block.
  */
 #ifndef _RAVYN_EARLY_TRACE_H
 #define _RAVYN_EARLY_TRACE_H
@@ -16,17 +23,24 @@
 #endif
 
 #if defined(__arm64__) && defined(BCM2837)
+/* QEMU virt PL011 PA fallback (BOOT-CONTRACT §2): start.s initializes
+ * ravyn_early_uart_pa to this and overwrites it from the loader handoff
+ * extension (lane X3); the late alias PA is resolved separately from the
+ * DT serial node by arm_vm_init (ravyn_pl011_alias_pa). */
+#define RAVYN_PL011_FALLBACK_PA	0x09000000ULL
 extern unsigned char ravyn_pl011_trace_ok;
+extern uint64_t ravyn_early_uart_pa;
+extern uint64_t ravyn_pl011_alias_pa;
 
 static inline void
 ravyn_early_putc(char c)
 {
-	uintptr_t dr = 0x09000000ULL;	/* PL011 UART0 DR (BOOT-CONTRACT §2) */
+	uintptr_t dr = (uintptr_t)ravyn_early_uart_pa;	/* PL011 UART0 DR */
 	uintptr_t fr = dr + 0x18;		/* PL011 FR: TXFF is bit 5 */
 	unsigned int frv;
 	unsigned int tries = 0x10000;
 
-	if (!ravyn_pl011_trace_ok) {
+	if (!ravyn_pl011_trace_ok || dr == 0) {
 		return;
 	}
 	do {
@@ -54,12 +68,13 @@ ravyn_early_puts(const char *s)
 #define RAVYN_EARLY_TRACE(s) ravyn_early_puts(s)
 
 /* Post-TTBR-switch trace: arm_vm_init installs a PL011 device block in
- * the new kernel tables at LOW_GLOBAL_BASE_ADDRESS+0x09000000 (entry 72),
- * so this works after set_mmu_ttb(invalid) drops the TTBR0 V=P map that
+ * the new kernel tables at LOW_GLOBAL_BASE_ADDRESS+ravyn_pl011_alias_pa
+ * (DT serial-node PA, fallback RAVYN_PL011_FALLBACK_PA), so this works
+ * after set_mmu_ttb(invalid) drops the TTBR0 V=P map that
  * RAVYN_EARLY_TRACE relies on. Inline asm only: no call, no stack push. */
 #define RAVYN_LATE_PUTC(c) \
 	do { \
-		uintptr_t late_dr = 0xfffffff009000000ULL; \
+		uintptr_t late_dr = 0xfffffff000000000ULL + ravyn_pl011_alias_pa; \
 		uintptr_t late_fr = late_dr + 0x18; \
 		unsigned int late_frv; \
 		unsigned int late_tries = 0x10000; \

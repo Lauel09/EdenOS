@@ -1,0 +1,22 @@
+# E2-disknodes arm64 expected values (lane A8).
+#
+# Apple naming (same sources as E2-disknodes.host.txt):
+#   IOStorageFamily/IOMediaBSDClient.cpp:3210-3262 anchor IDs allocated from
+#   0 upward in media-attach order; :3557-3586 devfs nodes named
+#   "disk<anchorID><slicePath>".
+#   IOStorageFamily/IOFDiskPartitionScheme.cpp:529-533 partition location
+#   "1" -> slicePath "s1" (whole-media nodes have no slice suffix).
+#
+# arm64 topology (Docs/arm64/A7.md ss3, A64-ladder.sh boot args): EDK2 boots
+# the ESP from virtio-blk, but no virtio-blk kext is staged in sysroot-arm64,
+# so the guest-visible storage stack is RavynAHCIPort only.  The HFS root
+# image (MBR-wrapped, partition 1 = Apple_HFS) is AHCI port 0 and the data
+# image (MBR+FAT32, partition 1) added by the gate is AHCI port 1, hence
+# anchorID 0 = root whole disk, anchorID 1 = data whole disk.  Guest
+# corroboration for the root anchor: ladder serial "BSD root: disk0s1"
+# (out/arm64-bulktest/ladder-A3e-r2smp1/serial.log) binds the root slice to
+# disk0s1, which also pins disk0 as the root whole-media node.
+CHECK disk0
+CHECK disk0s1
+CHECK disk1
+CHECK disk1s1

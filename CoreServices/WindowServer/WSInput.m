@@ -24,7 +24,9 @@
 #include <pthread.h>
 #include <time.h>
 #include <unistd.h>
+#include <stdio.h>
 #import "common.h"
+#include "a14trace.h"
 #import "message.h"
 #import "WSInput.h"
 /* D1: real libxkbcommon 1.6.0 (MIT) compiled in.  The shared gate helpers
@@ -248,15 +250,18 @@ static size_t c9_key_utf8(struct xkb_state *state,
 @implementation WSInput
 
 -init {
+    fprintf(stderr, "A14WS N1 WSInput init enter\n"); fflush(stderr);
     udev = udev_new();
     li = libinput_udev_create_context(&interface, NULL, udev);
     libinput_udev_assign_seat(li, "seat0");
+    fprintf(stderr, "A14WS N2 udev=%p li=%p\n", (void *)udev, (void *)li); fflush(stderr);
 
     /* The US keymap is compiled in: no /usr/share/X11 include root exists in
      * the guest, and xkb_context_new() returns NULL if the default path is
      * missing (src/context.c).  NO_DEFAULT_INCLUDES is the Apple-faithful
      * choice here - it keeps WS independent of X11 data files at runtime. */
     xkbCtx = xkb_context_new(XKB_CONTEXT_NO_DEFAULT_INCLUDES);
+    fprintf(stderr, "A14WS N3 xkbCtx=%p\n", (void *)xkbCtx); fflush(stderr);
     if(!xkbCtx) {
         NSLog(@"C9: FATAL no xkb context");
         return self;
@@ -266,6 +271,7 @@ static size_t c9_key_utf8(struct xkb_state *state,
     xkbComposeTable = NULL;
     xkbCompose = NULL;
     [self setKeymap];
+    fprintf(stderr, "A14WS N4 setKeymap done keymap=%p\n", (void *)xkb_keymap); fflush(stderr);
     /* Dead keys: host-US compose sequences compiled from the public
      * UCKeyTranslate probe; no /usr/share/X11 data is needed in the guest. */
     xkbComposeTable = xkb_compose_table_new_from_buffer(xkbCtx,
@@ -276,6 +282,8 @@ static size_t c9_key_utf8(struct xkb_state *state,
                                            XKB_COMPOSE_STATE_NO_FLAGS);
     else
         NSLog(@"C9: no compose table; dead keys unavailable");
+    fprintf(stderr, "A14WS N5 compose done table=%p state=%p\n",
+            (void *)xkbComposeTable, (void *)xkbCompose); fflush(stderr);
 
     pthread_mutex_init(&repeatLock, NULL);
     repeatKey.evdev = 0;
@@ -283,6 +291,7 @@ static size_t c9_key_utf8(struct xkb_state *state,
     currentMods = 0;
     z1Mods = 0;
 
+    fprintf(stderr, "A14WS N6 WSInput init done\n"); fflush(stderr);
     return self;
 }
 
@@ -305,6 +314,8 @@ static size_t c9_key_utf8(struct xkb_state *state,
 -(void)run:(id)target {
     struct libinput_event *event = NULL;
 
+    if(li == NULL)
+        return;
     libinput_dispatch(li);
     while((event = libinput_get_event(li)) != NULL) {
         [self processEvent:event target:target];
@@ -323,7 +334,8 @@ static size_t c9_key_utf8(struct xkb_state *state,
         case WS_INFO: level = LIBINPUT_LOG_PRIORITY_DEBUG; break; 
         default: level = LIBINPUT_LOG_PRIORITY_ERROR;
     }
-    libinput_log_set_priority(li, level);
+    if(li != NULL)
+        libinput_log_set_priority(li, level);
 }
 
 // Call this whenever the cursor moves to a new screen
@@ -679,6 +691,8 @@ static size_t c9_key_utf8(struct xkb_state *state,
 }
 
 -(int)fileDescriptor {
+    if(li == NULL)
+        return -1;
     return libinput_get_fd(li);
 }
 

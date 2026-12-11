@@ -5,7 +5,8 @@
 # reference Apple open-source xnu tag xnu-6153.141.1 (Kernel version 19.6.0)
 # for every KPI bundle.  Reports, per bundle, the symbols Apple exports that
 # ours does not, and any KPI version mismatch.  PASS only when both counts
-# are zero for x86_64.  Wildcard specs (e.g. __ZN5IOCPU*) are honoured: ours
+# are zero for $ARCH (D2_ARCH, default x86_64; lane A8 added arm64).
+# Wildcard specs (e.g. __ZN5IOCPU*) are honoured: ours
 # may either carry the same wildcard or spell out every matching kernel
 # symbol explicitly; the latter is checked against the built kernel when one
 # is available.  Host-side only: no bootslot needed.
@@ -51,11 +52,19 @@ BUNDLES=(
 )
 
 # Optional built kernel, used only to verify wildcard expansions.
+# Lane A8: ARCH=arm64 also probes the arm64 kernel object's release binary
+# (out/arm64-xnu/RELEASE_ARM64_BCM2837, tools/tests/A1-arm64-kernel.sh).
 KERN=""
 for c in "$BUILD$ROOT/Kernel/xnu/RELEASE_X86_64/kernel" \
          "$RT/build$ROOT/Kernel/xnu/RELEASE_X86_64/kernel"; do
   [ -f "$c" ] && { KERN=$c; break; }
 done
+if [ "$ARCH" = arm64 ]; then
+  KERN=""
+  for c in "$ROOT/out/arm64-xnu/RELEASE_ARM64_BCM2837/kernel.release.bcm2837"; do
+    [ -f "$c" ] && { KERN=$c; break; }
+  done
+fi
 
 # Normalise an exports file into a stream of specs: one per symbol name,
 # aliases contribute both sides, comments/blanks dropped, wildcards kept.

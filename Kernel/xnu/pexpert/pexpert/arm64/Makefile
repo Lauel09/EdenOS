@@ -21,6 +21,7 @@ DATAFILES = \
 	hurricane.h \
 	BCM2837.h \
 	ravyn_early_trace.h \
+	ravyn_handoff.h \
 	spr_locks.h
 
 

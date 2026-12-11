@@ -1,0 +1,4 @@
+#!/bin/sh
+if [ "${LANE_ROLE:-}" = bulktest ]; then for d in /opt/homebrew/bin /usr/local/bin /usr/bin; do [ -x "$d/qemu-system-aarch64" ] && exec "$d/qemu-system-aarch64" "$@"; done; echo "real qemu-system-aarch64 not found" >&2; exit 127; fi
+echo "qemu-system-aarch64 is disabled for bulk-code-writing lanes (host heat). Write what to test (commands, expected markers, files changed) to ../fleet/test-requests/<your lane>.md; the bulk-testing lane BULKTEST runs all requests in one batched boot and writes results to ../fleet/test-results/<your lane>.md. Keep coding meanwhile." >&2
+exit 97

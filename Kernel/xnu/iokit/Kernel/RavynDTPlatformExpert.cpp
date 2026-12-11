@@ -123,6 +123,46 @@ RavynDTPlatformExpert::excludeList(void)
 	return "";
 }
 
+/* Lane A2h (Docs/arm64/A2h.md): hw.machine must be the arch token so
+ * uname()/HW_MACHINE stop failing EINVAL, and hw.model must be the
+ * board identity from the DT root "model" property the loader
+ * publishes from the firmware FDT. Inherited IODTPlatformExpert
+ * reads "model" for the machine name and "compatible" for the model
+ * (correct only for Apple DTs whose compatible list starts with the
+ * board id); on this DT that made hw.machine EINVAL. Host reference:
+ * hw.machine=arm64, hw.model=Mac16,13 (= DT model). x86_64 mirror:
+ * ACPIPlatformExpert::getMachineName returns "x86", getModelName
+ * returns the CPU brand string (ACPIPlatformExpert.cpp:1313-1328),
+ * so uname -a has the same shape on both arches. */
+bool
+RavynDTPlatformExpert::getMachineName(char *name, int maxLength)
+{
+	if (name == NULL || maxLength <= 0) {
+		return false;
+	}
+	strlcpy(name, "arm64", (size_t)maxLength);
+	return true;
+}
+
+bool
+RavynDTPlatformExpert::getModelName(char *name, int maxLength)
+{
+	OSData *prop = NULL;
+
+	if (name == NULL || maxLength <= 0) {
+		return false;
+	}
+	if (getProvider() != NULL) {
+		prop = (OSData *)getProvider()->getProperty(gIODTModelKey);
+	}
+	if (prop != NULL) {
+		strlcpy(name, (const char *)prop->getBytesNoCopy(),
+		    (size_t)maxLength);
+		return name[0] != '\0';
+	}
+	return super::getModelName(name, maxLength);
+}
+
 /* processor_start has no header declaration in kern/ (IOCPU.cpp
  * reaches it the same way); declare it here (lane A2g). */
 extern "C" kern_return_t processor_start(processor_t processor);

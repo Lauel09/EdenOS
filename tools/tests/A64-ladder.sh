@@ -1,4 +1,9 @@
 #!/bin/sh
+if [ -z "${GATE_SNAPSHOT:-}" ]; then
+    GATE_SNAPSHOT=$(mktemp "${TMPDIR:-/tmp}/gate-snap.XXXXXX") && cp "$0" "$GATE_SNAPSHOT" && export GATE_SNAPSHOT GATE_SELF="$0" \
+        && exec sh "$GATE_SNAPSHOT" "$@"
+fi
+GATE_SELF=${GATE_SELF:-$0}; rm -f "$GATE_SNAPSHOT"; unset GATE_SNAPSHOT
 # A64-ladder: the arm64 end-to-end gate ladder (lane A4b).
 #
 # Builds the arm64 image from whatever exists in ../build/sysroot-arm64
@@ -15,6 +20,11 @@
 #   R7 root mounted              BSD root: ... + hfs: mounted ...
 #   R8 launchd started           launchd[1] has started up
 #   R9 login:                    ^login:
+#   R11 login + shell (A3e)      interactive only (below): root login at
+#                                getty, shell executes a computed sentinel
+#   R12 command set (A3e)        interactive only: uname/id/ls/echo/hosts/
+#                                procs/mount/sysctl/date/pipe+redir, exit,
+#                                re-login (per-command terminator sentinels)
 #
 # A rung whose artifacts are absent is NOT-YET (kernel: sysroot-arm64
 # System/Library/Kernels/kernel; kexts: Extensions/*.kext; launchd:
@@ -35,10 +45,19 @@
 #      LADDER_SMP (guest vCPU count, default 1, lane A2g; >1 adds the
 #        conditional R10 SMP-online rung, R1-R9 unchanged),
 #      LADDER_BOOT_ARGS (extra ESP \boot-args tokens, lane A1f; empty = none,
-#        loader defaults "-v debug=0x8" always apply).
+#        loader defaults "-v debug=0x8" always apply),
+#      LADDER_INTERACTIVE (lane A3e; default 0 = today's file: serial,
+#        R1-R10 only).  1 = socket chardev (QEMU logfile still writes
+#        $SERIAL) driven by tools/tests/A64-interactive.py, boot-args
+#        auto-append serial=3 (SERIALMODE_OUTPUT|INPUT, the token the
+#        x86_64 loader supplies by default; without it XNU starts no
+#        serial-input poll thread and typed input never reaches getty),
+#        R11/R12 reported.  LADDER_INTERACTIVE_TIMEOUT_S bounds the
+#        driver session (default 240); pair with a large
+#        LADDER_TIMEOUT_S.
 set -u
 
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+ROOT=$(CDPATH= cd -- "$(dirname -- "$GATE_SELF")/../.." && pwd)
 cd "$ROOT"
 COORD="$ROOT/../coord"
 SYSROOT_ARM64="$ROOT/../build/sysroot-arm64"
@@ -50,6 +69,11 @@ SILENCE_S=${LADDER_SILENCE_S:-15}
 SMP=${LADDER_SMP:-1}
 case "$SMP" in ''|*[!0-9]*) SMP=1 ;; esac
 [ "$SMP" -ge 1 ] || SMP=1
+INTERACTIVE=${LADDER_INTERACTIVE:-0}
+case "$INTERACTIVE" in 1) ;; *) INTERACTIVE=0 ;; esac
+ITIMEOUT_S=${LADDER_INTERACTIVE_TIMEOUT_S:-240}
+case "$ITIMEOUT_S" in ''|*[!0-9]*) ITIMEOUT_S=240 ;; esac
+[ "$ITIMEOUT_S" -ge 30 ] || ITIMEOUT_S=240
 FW=${LADDER_FW:-/opt/homebrew/share/qemu/edk2-aarch64-code.fd}
 SERIAL="$P/serial.log"
 QEMU_LOG="$P/qemu.log"
@@ -63,7 +87,9 @@ HIGHEST=none
 HIGHEST_N=0
 
 BL=0; SLOT=
+INTERACTIVE_PID=; SER_SOCK=
 release_locks() {
+    [ -n "$INTERACTIVE_PID" ] && { kill "$INTERACTIVE_PID" 2>/dev/null || true; INTERACTIVE_PID=; }
     [ "$BL" = 0 ] || { rm -rf "$COORD/buildlock"; BL=0; }
     [ -z "$SLOT" ] || { rm -f "$COORD/bootslot.$SLOT/owner"; rmdir "$COORD/bootslot.$SLOT" 2>/dev/null || true; SLOT=; }
 }
@@ -81,7 +107,7 @@ acquire_buildlock() {
 acquire_bootslot() {
     _deadline=$(( $(date +%s) + 600 ))
     until [ -n "$SLOT" ]; do
-        for n in 1; do  # BULKTEST: bootslot.1 only, one guest at a time
+        for n in ${BOOT_SLOTS:-1 2}; do
             if mkdir "$COORD/bootslot.$n" 2>/dev/null; then SLOT=$n; break; fi
         done
         [ -n "$SLOT" ] && break
@@ -159,8 +185,16 @@ if [ "$LOADER_BUILD_OK" = 0 ]; then
     note "A64-ladder: loader build failed (see $P/build-loader.log)"
 elif [ "$KERNEL_PRESENT" = 1 ] && [ "$KERNEL_BAD" = 0 ]; then
     BOOT_MODE=real
-    if [ -n "${LADDER_BOOT_ARGS:-}" ]; then
-        _mk_bootargs="--boot-args $LADDER_BOOT_ARGS"
+    _ba=${LADDER_BOOT_ARGS:-}
+    # serial=3 (OUTPUT|INPUT) is the arm64 loader default since lane
+    # A2h (mirrors the x86_64 loader), so interactive mode no longer
+    # appends it here (that duplicated the token; harmless — boot-arg
+    # parsing takes the last occurrence — but untidy). An explicit
+    # serial= in LADDER_BOOT_ARGS still wins (appended after the
+    # loader default); R11 then fails strict if INPUT is off, which
+    # is the honest verdict.
+    if [ -n "$_ba" ]; then
+        _mk_bootargs="--boot-args $_ba"
     else
         _mk_bootargs=""
     fi
@@ -201,12 +235,27 @@ ELAPSED=0
 if [ "$IMAGE_RC" = 0 ]; then
     acquire_bootslot
     : > "$SERIAL"; : > "$QEMU_LOG"
-    set -- -M virt,gic-version=3,highmem=on -accel hvf -cpu host -m 2G -smp "$SMP" \
-        -bios "$FW" \
-        -drive "if=none,id=esp,format=raw,file=$ESP_IMG" \
-        -device virtio-blk-device,drive=esp \
-        -device virtio-rng-device -display none \
-        -serial "file:$SERIAL" -monitor none -no-reboot
+    if [ "$INTERACTIVE" = 1 ]; then
+        # Socket chardev with QEMU-side logfile (tools/xnu-boot.sh mechanism):
+        # $SERIAL stays the authoritative transcript the rungs grep, the
+        # socket carries typed input from A64-interactive.py.
+        SER_SOCK="$P/serial.sock"
+        rm -f "$SER_SOCK" "$P/interactive.done"
+        set -- -M virt,gic-version=3,highmem=on -accel hvf -cpu host -m 2G -smp "$SMP" \
+            -bios "$FW" \
+            -drive "if=none,id=esp,format=raw,file=$ESP_IMG" \
+            -device virtio-blk-device,drive=esp \
+            -device virtio-rng-device -display none \
+            -chardev "socket,id=ser0,path=$SER_SOCK,server=on,wait=off,logfile=$SERIAL" \
+            -serial chardev:ser0 -monitor none -no-reboot
+    else
+        set -- -M virt,gic-version=3,highmem=on -accel hvf -cpu host -m 2G -smp "$SMP" \
+            -bios "$FW" \
+            -drive "if=none,id=esp,format=raw,file=$ESP_IMG" \
+            -device virtio-blk-device,drive=esp \
+            -device virtio-rng-device -display none \
+            -serial "file:$SERIAL" -monitor none -no-reboot
+    fi
     if [ "$BOOT_MODE" = real ]; then
         # Lane A7: HFS root on AHCI over PCIe (RavynAHCIPort, class
         # 0x010601); ESP stays virtio-blk so EDK2 still boots it.
@@ -216,6 +265,12 @@ if [ "$IMAGE_RC" = 0 ]; then
     fi
     qemu-system-aarch64 "$@" > "$QEMU_LOG" 2>&1 &
     QPID=$!
+    if [ "$INTERACTIVE" = 1 ]; then
+        python3 -u "$ROOT/tools/tests/A64-interactive.py" "$SER_SOCK" "$SERIAL" \
+            "$P/interactive.done" "$SMP" "$ITIMEOUT_S" \
+            > "$P/interactive.log" 2>&1 &
+        INTERACTIVE_PID=$!
+    fi
     guest_running() {
         _state=$(ps -p "$QPID" -o stat= 2>/dev/null | tr -d ' ')
         [ -n "$_state" ] || return 1
@@ -232,7 +287,18 @@ if [ "$IMAGE_RC" = 0 ]; then
         if _ff=$(grep -a -m1 -E 'panic\(|Debugger called:|Kernel trap|Fatal trap|double fault|Triple fault|kxld:.*[Ff]ailed|[Kk]ext.*[Ff]ailed to load|[Ff]ailed to load kext' "$SERIAL" 2>/dev/null); then
             STOP_REASON="fast-fail signature: $_ff"; break
         fi
-        if grep -aq '^login: ' "$SERIAL" 2>/dev/null || grep -aq '^login:$' "$SERIAL" 2>/dev/null; then
+        if [ "$INTERACTIVE" = 1 ]; then
+            if [ -f "$P/interactive.done" ]; then
+                STOP_REASON="interactive session complete"; break
+            fi
+            if [ -n "$INTERACTIVE_PID" ]; then
+                _dst=$(ps -p "$INTERACTIVE_PID" -o stat= 2>/dev/null | tr -d ' ')
+                case $_dst in
+                    Z*|'') STOP_REASON="interactive driver exited (see $P/interactive.log)"; break ;;
+                esac
+            fi
+        fi
+        if [ "$INTERACTIVE" != 1 ] && { grep -aq '^login: ' "$SERIAL" 2>/dev/null || grep -aq '^login:$' "$SERIAL" 2>/dev/null; }; then
             STOP_REASON="login: reached"; break
         fi
         if [ "$BOOT_MODE" = loader-only ] && grep -aq 'RAVYNOS-LOADER-OK64' "$SERIAL" 2>/dev/null &&
@@ -261,6 +327,12 @@ if [ "$IMAGE_RC" = 0 ]; then
         guest_running && kill -9 "$QPID" 2>/dev/null || true
     fi
     wait "$QPID" 2>/dev/null || true
+    if [ -n "$INTERACTIVE_PID" ]; then
+        kill "$INTERACTIVE_PID" 2>/dev/null || true
+        wait "$INTERACTIVE_PID" 2>/dev/null || true
+        INTERACTIVE_PID=
+    fi
+    [ -z "$SER_SOCK" ] || rm -f "$SER_SOCK"
     # loader.log black box off the ESP (flushed before EBS / return)
     rm -f "$LOADER_LOG"
     mcopy -i "$ESP_IMG" ::/ravyn/loader.log "$LOADER_LOG" >/dev/null 2>&1 || true
@@ -397,6 +469,63 @@ if [ "$SMP" -gt 1 ]; then
     else
         report 10 "SMP CPUs online" FAIL "missing online lines:$_smp_missing (stop: $STOP_REASON)"
     fi
+fi
+
+# R11/R12 (lane A3e, conditional on LADDER_INTERACTIVE=1): interactive
+# login + shell proven from the serial transcript itself, not the driver
+# alone. R11 needs serial INPUT proven: `Serial mode specified: 00000003`
+# (printed single-CPU in arm_init.c:511 before SMP starts; bits
+# OUTPUT|INPUT, serial_protos.h) AND the computed sentinel executed by
+# the shell (input echo shows $((6*7)), only execution prints 42 — typed
+# input can only arrive via the serial_keyboard_init poll thread,
+# serial_general.c:52-61). Lane A2h serializes kprintf against the
+# console ring drain (console_out_lock), so the literal
+# "Serial keyboard started" line must survive intact on -smp 4 too
+# (cycles 309/310 had it garbled away by concurrent-CPU interleave);
+# R11 gates on the literal again, in addition to mode-3 + alive42.
+# R12 needs every per-command terminator sentinel in the transcript
+# plus the driver's all-checks verdict; output contents (uid, ncpu,
+# hosts, ...) are regex-validated by the driver per output slice.
+if [ "$INTERACTIVE" = 1 ]; then
+    _ilog="$P/interactive.log"
+    _kb=0; grepq 'Serial keyboard started' && _kb=1
+    _mode3=0; grepq 'Serial mode specified: 00000003' && _mode3=1
+    _alive=0; grepq 'A3E-R11-ALIVE-42' && _alive=1
+    _drv11=$(grep -a -m1 '^A3E R11 ' "$_ilog" 2>/dev/null || echo none)
+    if [ "$_kb" = 1 ] && [ "$_mode3" = 1 ] && [ "$_alive" = 1 ] && grep -aq 'A3E-CHECK shell-alive PASS' "$_ilog" 2>/dev/null; then
+        report 11 "login + shell" PASS "root login; shell executed A3E-R11-ALIVE-42; serial mode 3 (INPUT) up; literal 'Serial keyboard started' intact (A2h console serialization)"
+    else
+        report 11 "login + shell" FAIL "serialmode3=$_mode3 keyboard_started=$_kb alive42=$_alive driver=$_drv11 (stop: $STOP_REASON; see $_ilog)"
+    fi
+    _r12miss=""
+    _need() { grepq "$1" || _r12miss="$_r12miss $2"; }
+    grepq '^arm64' || _r12miss="$_r12miss uname-arm64"
+    _need 'A3E-END-UNAME-81' uname-term
+    grep -aqF 'uid=0(root)' "$SERIAL" 2>/dev/null || _r12miss="$_r12miss id-uid0"
+    _need 'A3E-END-ID-81' id-term
+    _need 'A3E-END-LS-81' ls-term
+    _need 'A3E-ECHO-56' echo56
+    _need 'broadcasthost' hosts
+    _need 'A3E-END-HOSTS-81' hosts-term
+    _need 'com.apple.getty' launchctl-getty
+    _need 'A3E-END-LC-81' launchctl-term
+    _need 'A3E-END-PS-81' ps-term
+    _need 'A3E-END-MOUNT-81' mount-term
+    grep -aqF "hw.ncpu: $SMP" "$SERIAL" 2>/dev/null || _r12miss="$_r12miss ncpu=$SMP"
+    _need 'A3E-END-NCPU-81' ncpu-term
+    _need 'A3E-END-DATE-81' date-term
+    _need 'A3E-PIPE-MAGIC' pipe
+    _need 'A3E-END-PIPE-81' pipe-term
+    _need 'A3E-RELOGIN-36' relogin
+    _drv12=$(grep -a -m1 '^A3E R12 ' "$_ilog" 2>/dev/null || echo none)
+    if [ -z "$_r12miss" ] && [ "$_drv12" = 'A3E R12 PASS' ]; then
+        report 12 "shell commands" PASS "uname/id/ls/echo/hosts/procs/mount/sysctl/date/pipe+redir/exit+relogin all terminated; driver PASS"
+    else
+        report 12 "shell commands" FAIL "missing:$_r12miss driver=$_drv12 (stop: $STOP_REASON; see $_ilog)"
+    fi
+    note "interactive log: $_ilog  done: $P/interactive.done"
+else
+    note "R11/R12 skipped (LADDER_INTERACTIVE=0)"
 fi
 
 note "highest rung reached: $HIGHEST"

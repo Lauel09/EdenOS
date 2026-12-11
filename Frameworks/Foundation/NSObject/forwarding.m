@@ -6,8 +6,18 @@
 #include <stdio.h>
 
 #define NSABISizeofRegisterReturn 8
+/* Lane A12 (D12 arm64): tail-jump syntax and the clobber barrier below are
+ * per-arch. AAPCS64 uses x0-x7 for the integer argument registers and `b`
+ * for a tail branch; the x86_64 forms are preserved for __x86_64__. */
+#if defined(__arm64__)
+#define NSABIasm_jmp_objc_msgSend __asm__("b _objc_msgSend")
+#define NSABIasm_jmp_objc_msgSend_stret __asm__("b _objc_msgSend_stret")
+#define NSABI_FORWARD_CLOBBERS "memory", "x2", "x3", "x4", "x5", "x6", "x7"
+#else
 #define NSABIasm_jmp_objc_msgSend __asm__("jmp _objc_msgSend")
 #define NSABIasm_jmp_objc_msgSend_stret __asm__("jmp _objc_msgSend_stret")
+#define NSABI_FORWARD_CLOBBERS "memory", "rdx", "rcx", "r8", "r9"
+#endif
 
 static void OBJCRaiseException(const char *name,const char *format,...) {
     va_list arguments;
@@ -101,7 +111,7 @@ void NSObjCForward(id object,SEL selector,...){
    __fastForward(object, selector);
 
    // Erect a barrier here by telling clang we clobbered the regs
-   asm volatile("" ::: "memory", "rdx", "rcx", "r8", "r9");
+   asm volatile("" ::: NSABI_FORWARD_CLOBBERS);
 
    va_list arguments;
    va_start(arguments,selector);
@@ -114,7 +124,7 @@ void NSObjCForward_stret(void *returnValue,id object,SEL selector,...){
    __fastForward(object, selector);
 
    // Erect a barrier here by telling clang we clobbered the regs
-   asm volatile("" ::: "memory", "rdx", "rcx", "r8", "r9");
+   asm volatile("" ::: NSABI_FORWARD_CLOBBERS);
 
    va_list arguments;
    va_start(arguments,selector);

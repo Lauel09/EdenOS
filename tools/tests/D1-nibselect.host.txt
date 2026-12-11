@@ -1,0 +1,12 @@
+D1SEL-BEGIN
+D1SEL Case01.app Case.nib
+D1SEL Case02.app keyedobjects-101300.nib
+D1SEL Case03.app keyedobjects-110000.nib
+D1SEL Case04.app keyedobjects-110000.nib
+D1SEL Case05.app keyedobjects.nib
+D1SEL Case06.app keyedobjects-101300.nib
+D1SEL Case07.app keyedobjects-101300.nib
+D1SEL Case08.app (nil)
+D1SEL Case09.app keyedobjects-150000.nib
+D1SEL Case10.app keyedobjects-110000.nib
+D1SEL-END

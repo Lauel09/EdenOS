@@ -250,11 +250,21 @@ copy_defs: ${MACH_DEFS}
 	mkdir -p ${RAVYN_SDKROOT}${SLF}/${SYSPRIVHDR}/mach
 	cp -f ${MACH_DEFS} ${RAVYN_SDKROOT}${SLF}/${SYSPRIVHDR}/mach/
 
+# syscall-arm64.map is an arm64-only staging input: depend on (and
+# stage) it only for arm64, so an x86_64 build never needs it and a
+# missing map on arm64 fails at make level instead of being skipped.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+SYSCALL_ARM64_MAP = ${.CURDIR}/syscall-arm64.map
+.else
+SYSCALL_ARM64_MAP =
+.endif
+
 # Generate syscall stubs - 24614EF311E7C98600E78584 libsyscalls.a
-${.OBJDIR}/libsyscalls.a: ${XNU}/bsd/kern/syscalls.master copy_defs ${.CURDIR}/syscall-arm64.map
+${.OBJDIR}/libsyscalls.a: ${XNU}/bsd/kern/syscalls.master copy_defs ${XNU}/libsyscall/Platforms/syscall.map ${SYSCALL_ARM64_MAP}
 	mkdir -p ${.OBJDIR}/platforms/MacOSX/arm64 ${.OBJDIR}/sys
 	cp -f ${XNU}/libsyscall/Platforms/syscall.map ${.OBJDIR}/platforms/
-	cp -f ${.CURDIR}/syscall-arm64.map ${.OBJDIR}/platforms/MacOSX/arm64/syscall.map
+	test -s ${XNU}/libsyscall/Platforms/syscall.map
+	if [ "${MIGARCH}" = arm64 ]; then test -s ${.CURDIR}/syscall-arm64.map && cp -f ${.CURDIR}/syscall-arm64.map ${.OBJDIR}/platforms/MacOSX/arm64/syscall.map && test -s ${.OBJDIR}/platforms/MacOSX/arm64/syscall.map; fi
 	env SDKROOT=${RAVYN_SDKROOT} BUILT_PRODUCTS_DIR=${.OBJDIR} \
 	DEVELOPER_DIR=${ROOT_BINARY_DIR}/Developer \
 	PATH="${TOOLS}:${PATH}" ARCHS=${MIGARCH} SRCROOT=${XNU}/libsyscall \
@@ -262,12 +272,14 @@ ${.OBJDIR}/libsyscalls.a: ${XNU}/bsd/kern/syscalls.master copy_defs ${.CURDIR}/s
 	${XNU}/libsyscall/xcodescripts/create-syscalls.pl \
 	  ${XNU}/bsd/kern/syscalls.master ${XNU}/libsyscall/custom \
 	  ${PLATFORMS_DIR} MacOSX ${.OBJDIR}/sys
+	test -s ${.OBJDIR}/sys/stubs.list || { echo "error: create-syscalls.pl produced no stubs for arch ${MIGARCH} (missing Platforms map?)"; exit 1; }
 	env SDKROOT=${RAVYN_SDKROOT} SDK_INSTALL_HEADERS_ROOT=. \
 	BUILT_PRODUCTS_DIR=${.OBJDIR} \
 	DEVELOPER_DIR=${ROOT_BINARY_DIR}/Developer PATH="${TOOLS}:${PATH}" \
 	ARCHS=${MIGARCH} SRCROOT=${XNU}/libsyscall OBJROOT=${.OBJDIR} \
 	${XNU}/libsyscall/xcodescripts/compile-syscalls.pl \
 	  ${.OBJDIR}/sys/stubs.list ${.TARGET}
+	test -s ${.TARGET} || { echo "error: libsyscalls.a missing/empty for arch ${MIGARCH}"; exit 1; }
 
 ${.OBJDIR}/libmach.a: ${MACH_DEFS}
 	mkdir -p ${.OBJDIR}/obj/mig_hdr/include/mach \

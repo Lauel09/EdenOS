@@ -84,6 +84,45 @@ void PE_slide_devicetree(vm_offset_t);
 static void
 check_for_panic_log(void)
 {
+	/*
+	 * DT first (lane X2): iBoot populates pram/reg (panic region PA)
+	 * and /chosen embedded-panic-log-size. A platform constant
+	 * (PLATFORM_PANIC_LOG_PADDR, a board address) is only a fallback
+	 * for DTs that publish neither — on any other machine that
+	 * address is unimplemented MMIO, not a panic buffer.
+	 */
+	{
+		DTEntry entry, chosen;
+		unsigned int reg_size = 0;
+		unsigned int len_size = 0;
+		uintptr_t *reg_prop = NULL;
+		uint32_t *panic_region_length = NULL;
+
+		if (DTLookupEntry(0, "pram", &entry) == kSuccess &&
+		    DTGetProperty(entry, "reg", (void **)&reg_prop, &reg_size) == kSuccess &&
+		    reg_prop != NULL && reg_size >= 2 * sizeof(uintptr_t) &&
+		    DTLookupEntry(0, "/chosen", &chosen) == kSuccess &&
+		    DTGetProperty(chosen, "embedded-panic-log-size", (void **) &panic_region_length, &len_size) == kSuccess &&
+		    panic_region_length != NULL && len_size >= sizeof(uint32_t) &&
+		    panic_region_length[0] > sizeof(struct embedded_panic_header)) {
+			gPanicBase = ml_io_map_wcomb(reg_prop[0], panic_region_length[0]);
+			panic_text_len = panic_region_length[0] - sizeof(struct embedded_panic_header);
+			gPanicSize = panic_region_length[0];
+#if DEVELOPMENT && defined(XNU_TARGET_OS_BRIDGE)
+			if (PE_consistent_debug_enabled()) {
+				uint64_t macos_panic_physbase = 0;
+				uint64_t macos_panic_physlen = 0;
+
+				if (PE_consistent_debug_lookup_entry(kDbgIdMacOSPanicRegion, &macos_panic_physbase, &macos_panic_physlen)) {
+					macos_panic_base = ml_io_map_with_prot(macos_panic_physbase, macos_panic_physlen, VM_PROT_READ);
+					mac_panic_header = (struct macos_panic_header *) ((void *) macos_panic_base);
+					macos_panic_size = macos_panic_physlen;
+				}
+			}
+#endif /* DEVELOPMENT && defined(XNU_TARGET_OS_BRIDGE) */
+			goto panic_log_ready;
+		}
+	}
 #ifdef PLATFORM_PANIC_LOG_PADDR
 	{
 		/* ravyn QEMU virt: the Pi panic region (0x3c0fc000) is
@@ -159,6 +198,7 @@ check_for_panic_log(void)
 #endif /* DEVELOPMENT && defined(XNU_TARGET_OS_BRIDGE) */
 
 #endif
+panic_log_ready:
 	panic_info = (struct embedded_panic_header *)gPanicBase;
 
 	/* Check if a shared memory console is running in the panic buffer */

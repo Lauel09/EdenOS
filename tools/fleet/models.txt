@@ -1,0 +1,4 @@
+# Ranked model pool, best first (#variant = thinking level).
+# User 2026-12-11: deepseek at HIGH thinking (not max) first; savant at max as fallback.
+opencode-go/deepseek-v4.1-flash#high
+opencode-go/subq-savant-1.4-free#max

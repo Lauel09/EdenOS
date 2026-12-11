@@ -42,6 +42,11 @@ helper.h launchd_helperUser.c launchd_helperServer.c: ${.CURDIR}/helper.defs
 
 job.h jobUser.c: ${.CURDIR}/job.defs
 	${MIG} ${MIG_FLAGS} -sheader jobServer.h ${.CURDIR}/job.defs
+# mig leaves the OOL-ports descriptor's copy field uninitialized, and the
+# kernel rejects anything but PHYSICAL/VIRTUAL copy with MACH_SEND_INVALID_TYPE
+# (ipc_kmsg.c ipc_kmsg_copyin_ool_ports_descriptor).  Initialize it.
+	sed -e 's|\(InP->request_fds.type = MACH_MSG_OOL_PORTS_DESCRIPTOR;\)|\1 InP->request_fds.copy = MACH_MSG_PHYSICAL_COPY;|' \
+	  jobUser.c > jobUser.c.new && mv jobUser.c.new jobUser.c
 
 lib${LIB}.a: jobUser.c launchd_helperUser.c
 ${.OBJDIR}/lib${LIB}.dylib: lib${LIB}.a

@@ -1,0 +1,17 @@
+# globs (basenames) clean.sh must never delete
+# milestone proof: arm64 boots to login (R1-R9), 2026-12-11
+ladder-A1f-r9conf
+cycle182*
+cycle183*
+# parked x86 lanes' logs
+N3.log*
+O.log*
+P.log*
+Q.log*
+S.log*
+# milestone proof: real kernel SMP4 to login (R1-R10), 2026-12-11
+ladder-A2g-r5smp4
+ladder-A2g-r5smp1
+cycle299*
+# x86_64 milestone boot to login, 2026-12-11
+cycle306*

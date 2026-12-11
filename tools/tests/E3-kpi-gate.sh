@@ -3,12 +3,25 @@
 # Every check prints its own PASS or a specific failure line; no bootslot.
 # The boot-side floor is tools/tests/E3-regfloor.sh (drawshot, wsdrawshot,
 # multi-user login); the in-guest kextstat gate is E3-kextstat (step 4).
+# Lane A8: GATE_ARCH=arm64 (the default) runs the same three checks against
+# the arm64 kernel object/sysroot via D2_ARCH/E3_ARCH; GATE_ARCH=x86_64
+# keeps the original x86_64 behaviour verbatim.
 set -u
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 cd "$ROOT" || exit 1
 LOG=${E3_GATE_LOG:-out/E3-kpi-gate}
 mkdir -p "$LOG"
+
+GATE_ARCH=${GATE_ARCH:-arm64}
+case "$GATE_ARCH" in
+  arm64)
+    export D2_ARCH=arm64 E3_ARCH=arm64
+    echo "E3-kpi-gate: arch=arm64 (D2_ARCH/E3_ARCH=arm64; GATE_ARCH=x86_64 for the x86_64 run)"
+    ;;
+  x86_64) echo "E3-kpi-gate: arch=x86_64 (original path)" ;;
+  *) echo "E3-kpi-gate: FAIL bad GATE_ARCH=$GATE_ARCH (arm64|x86_64)" >&2; exit 1 ;;
+esac
 
 fail=0
 run() {

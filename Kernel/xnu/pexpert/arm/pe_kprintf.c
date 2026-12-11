@@ -17,6 +17,16 @@
 /* Globals */
 void            (*PE_kputc)(char c) = 0;
 
+/* Lane A2h: the console ring drain (_cnputs) and kprintf (PE_kputc)
+ * write the same UART under different locks, so on SMP their bytes
+ * interleave mid-line. Taking the drain's lock (cnputc_lock, leaf in
+ * every ordering: kprintf_lock -> cnputc_lock, ring locks ->
+ * cnputc_lock) around the whole kprintf message makes lines atomic
+ * across CPUs. Declared here (osfmk/console private) like the
+ * pexpert-private headers in RavynDTPlatformExpert.cpp. */
+extern void console_out_lock(void);
+extern void console_out_unlock(void);
+
 SECURITY_READ_ONLY_LATE(unsigned int)    disable_serial_output = TRUE;
 
 decl_simple_lock_data(static, kprintf_lock);
@@ -109,7 +119,16 @@ kprintf(const char *fmt, ...)
 
 		va_start(listp, fmt);
 		va_copy(listp2, listp);
+		/* Direct-UART path only: when PE_kputc is cnputc the ring
+		 * drain takes cnputc_lock itself, so locking here too
+		 * would self-deadlock on the same CPU. */
+		if (PE_kputc != cnputc) {
+			console_out_lock();
+		}
 		_doprnt_log(fmt, &listp, PE_kputc, 16);
+		if (PE_kputc != cnputc) {
+			console_out_unlock();
+		}
 		va_end(listp);
 
 		simple_unlock(&kprintf_lock);

@@ -1,0 +1,699 @@
+// Kernelcache layouts, __PRELINK_INFO plist and final Mach-O emission.
+use std.fs
+use std.strings
+
+const KC_SEGMENTS = ["__PRELINK_TEXT", "__PLK_DATA_CONST",
+    "__PLK_TEXT_EXEC", "__PRELINK_DATA", "__PLK_LINKEDIT",
+    "__PRELINK_INFO"]
+
+struct BuildResult {
+    kernel: Option[MachO]
+    kexts: [..]Kext
+    order: [..]int
+    kc_va: [..]u64
+    kc_sizes: [..]u64
+    kc_data: [..][..]u8
+    unresolved: [..]Unresolved
+    libraries: [..]PseudoKext
+    lib_selected: [..]int
+}
+
+struct Layout {
+    kc_va: [..]u64
+    kc_sizes: [..]u64
+}
+
+struct CheckRes {
+    lines: [..]string
+    bad: [..]Unresolved
+    libraries: [..]PseudoKext
+    lib_selected: [..]int
+    kexts: [..]Kext
+    order: [..]int
+}
+
+fn kc_index(name: string) -> int {
+    for i in 0..KC_SEGMENTS.len {
+        if KC_SEGMENTS[i] == name {
+            return i
+        }
+    }
+    return -1
+}
+
+fn segname_for_kc(name: string) -> string {
+    if name == "__PRELINK_TEXT" {
+        return "__TEXT"
+    }
+    if name == "__PLK_TEXT_EXEC" {
+        return "__TEXT_EXEC"
+    }
+    if name == "__PLK_DATA_CONST" {
+        return "__DATA_CONST"
+    }
+    if name == "__PRELINK_DATA" {
+        return "__DATA"
+    }
+    if name == "__PLK_LINKEDIT" {
+        return "__LINKEDIT"
+    }
+    return ""
+}
+
+fn kc_index_for_seg(segname: string) -> int {
+    if segname == "__TEXT" {
+        return 0
+    }
+    if segname == "__TEXT_EXEC" {
+        return 2
+    }
+    if segname == "__DATA_CONST" {
+        return 1
+    }
+    if segname == "__DATA" {
+        return 3
+    }
+    if segname == "__LINKEDIT" {
+        return 4
+    }
+    return -1
+}
+
+fn pad_to(mut b: [..]u8, n: int) {
+    for b.len < n {
+        b.push(u8(0))
+    }
+}
+
+fn pad_image_page(mut image: [..]SegImage, page: u64) {
+    for i in 0..image.len {
+        if image[i].buf.len > 0 {
+            want := int(align_up(u64(image[i].buf.len), page))
+            pad_to(mut image[i].buf, want)
+        }
+    }
+}
+
+fn place_chunk(mut kc_data: [..][..]u8, kci: int, offset: int, buf: []u8) {
+    pad_to(mut kc_data[kci], offset)
+    kc_data[kci].append(buf)
+}
+
+fn cloned_chunk(kc_data: [..][..]u8, i: int) -> [..]u8 {
+    with b := kc_data[i] {
+        return b.clone()
+    }
+}
+
+fn overwrite_chunk(mut kc_data: [..][..]u8, kci: int, offset: int, buf: []u8) -> Result[void, Fail] {
+    if offset < 0 || offset + buf.len > kc_data[kci].len {
+        return Err(fail("internal kc chunk overflow"))
+    }
+    for i in 0..buf.len {
+        kc_data[kci][offset + i] = buf[i]
+    }
+    return
+}
+
+fn kernel_end_va(kernel: Option[MachO]) -> u64 {
+    switch kernel {
+        case Some(k):
+            mut best := u64(0)
+            for i in 0..k.segments.len {
+                excluded := kc_index(k.segments[i].segname) >= 0 ||
+                    k.segments[i].segname == "__PLK_LLVM_COV"
+                if !excluded && k.segments[i].vmaddr != u64(0) {
+                    end := k.segments[i].vmaddr + k.segments[i].vmsize
+                    if end > best {
+                        best = end
+                    }
+                }
+            }
+            if best == u64(0) {
+                return DEFAULT_KERNEL_TEXT_VA
+            }
+            return best
+        case None:
+            return DEFAULT_KERNEL_TEXT_VA
+    }
+}
+
+fn build_coalesced(mut kexts: [..]Kext, order: []int, kernel: Option[MachO], page: u64, prelink_text_va: u64) -> Result[Layout, Fail] {
+    mut per := [..][..]u64{}
+    for _ in 0..kexts.len {
+        mut z := [..]u64{}
+        for _ in 0..KC_SEGMENTS.len {
+            z.push(u64(0))
+        }
+        per.push(own z)
+    }
+    for oi in order {
+        for si in 0..kexts[oi].macho.segments.len {
+            kci := kc_index_for_seg(kexts[oi].macho.segments[si].segname)
+            if kci >= 0 {
+                mut span := kexts[oi].macho.segments[si].filesize
+                if kexts[oi].macho.segments[si].vmsize > span {
+                    span = kexts[oi].macho.segments[si].vmsize
+                }
+                if span > u64(0) {
+                    per[oi][kci] = align_up(span, page)
+                }
+            }
+        }
+    }
+    mut kc_va := [..]u64{}
+    for _ in 0..KC_SEGMENTS.len {
+        kc_va.push(u64(0))
+    }
+    mut cursor := prelink_text_va
+    for kci in [0, 2, 1] {
+        kc_va[kci] = cursor
+        src := segname_for_kc(KC_SEGMENTS[kci])
+        for oi in order {
+            si := segment_index_by_name(kexts[oi].macho, src)
+            if si >= 0 {
+                kexts[oi].macho.segments[si].new_vmaddr = cursor
+            }
+            cursor += per[oi][kci]
+        }
+        cursor = align_up(cursor, page)
+    }
+    prelink_end := cursor
+    switch kernel {
+        case Some(k):
+            kt := segment_index_by_name(k, "__TEXT")
+            if kt >= 0 && prelink_end > k.segments[kt].vmaddr {
+                return Err(fail("coalesced prelink segments end at 0x{prelink_end:x}, past kernel __TEXT 0x{k.segments[kt].vmaddr:x} (reserved range is 48MB, MakeInc.def LDFLAGS_KERNEL_GENARM64)"))
+            }
+        case None:
+    }
+    mut after := align_up(cursor, page)
+    switch kernel {
+        case Some(k):
+            after = align_up(kernel_end_va(kernel), page)
+        case None:
+    }
+    mut cursor2 := after
+    for kci in [3, 4] {
+        kc_va[kci] = cursor2
+        src := segname_for_kc(KC_SEGMENTS[kci])
+        for oi in order {
+            si := segment_index_by_name(kexts[oi].macho, src)
+            if si >= 0 {
+                kexts[oi].macho.segments[si].new_vmaddr = cursor2
+            }
+            cursor2 += per[oi][kci]
+        }
+        cursor2 = align_up(cursor2, page)
+    }
+    kc_va[5] = cursor2
+    mut kc_sizes := [..]u64{}
+    for _ in 0..KC_SEGMENTS.len {
+        kc_sizes.push(u64(0))
+    }
+    for kci in 0..5 {
+        mut total := u64(0)
+        for oi in order {
+            total += per[oi][kci]
+        }
+        kc_sizes[kci] = total
+    }
+    return Layout{kc_va: kc_va, kc_sizes: kc_sizes}
+}
+
+fn build_old(mut kexts: [..]Kext, order: []int, kernel: Option[MachO], page: u64, prelink_text_va: u64) -> Result[Layout, Fail] {
+    mut kc_va := [..]u64{}
+    for _ in 0..KC_SEGMENTS.len {
+        kc_va.push(u64(0))
+    }
+    kc_va[0] = prelink_text_va
+    mut cursor := prelink_text_va
+    for oi in order {
+        mut end := u64(0)
+        for si in 0..kexts[oi].macho.segments.len {
+            e := kexts[oi].macho.segments[si].vmaddr + kexts[oi].macho.segments[si].vmsize
+            if e > end {
+                end = e
+            }
+        }
+        if u64(kexts[oi].macho.data.len) > end {
+            end = u64(kexts[oi].macho.data.len)
+        }
+        size := align_up(end, page)
+        kexts[oi].load_addr = cursor
+        for si in 0..kexts[oi].macho.segments.len {
+            kexts[oi].macho.segments[si].new_vmaddr = cursor + kexts[oi].macho.segments[si].vmaddr
+        }
+        kexts[oi].exec_size = size
+        cursor += size
+    }
+    switch kernel {
+        case Some(k):
+            kt := segment_index_by_name(k, "__TEXT")
+            if kt >= 0 && cursor > k.segments[kt].vmaddr {
+                return Err(fail("old-format prelink ends at 0x{cursor:x}, past kernel __TEXT 0x{k.segments[kt].vmaddr:x}"))
+            }
+        case None:
+    }
+    mut data_va := cursor
+    switch kernel {
+        case Some(k):
+            data_va = align_up(kernel_end_va(kernel), page)
+        case None:
+    }
+    kc_va[3] = data_va
+    kc_va[1] = u64(0)
+    kc_va[2] = u64(0)
+    kc_va[4] = data_va
+    switch kernel {
+        case Some(_):
+            kc_va[5] = align_up(data_va, page)
+        case None:
+            kc_va[5] = align_up(cursor, page)
+    }
+    return Layout{kc_va: kc_va, kc_sizes: [..]u64{}}
+}
+
+fn sort_strings(xs: [..]string) -> [..]string {
+    mut out := xs.clone()
+    for i in 1..out.len {
+        v := out[i].clone()
+        mut j := i
+        for j > 0 {
+            if str_lt(v, out[j - 1]) {
+                out[j] = out[j - 1].clone()
+                j -= 1
+            } else {
+                break
+            }
+        }
+        out[j] = v
+    }
+    return out
+}
+
+fn prelink_text_va_for(kernel: Option[MachO]) -> u64 {
+    switch kernel {
+        case Some(k):
+            si := segment_index_by_name(k, "__PRELINK_TEXT")
+            if si >= 0 && k.segments[si].vmaddr != u64(0) {
+                return k.segments[si].vmaddr
+            }
+        case None:
+    }
+    return DEFAULT_PRELINK_TEXT_VA
+}
+
+fn clone_entry(mut top: Plist, src: Plist) -> Result[int, Fail] {
+    mut map := [..]int{}
+    for _ in 0..src.nodes.len {
+        map.push(-1)
+    }
+    idx := clone_tree(src, src.root, mut top.nodes, mut map)
+    return idx
+}
+
+fn add_info_entry(mut top: Plist, src: Plist, lib: bool, bundle: string, exec_relpath: string, load_addr: u64, exec_size: u64, kmod_va: u64) -> Result[int, Fail] {
+    idx := clone_entry(mut top, src)?
+    path_node := add_str(mut top.nodes, bundle)
+    dict_set(mut top, idx, "_PrelinkBundlePath", path_node)
+    if !lib {
+        rp := add_str(mut top.nodes, exec_relpath)
+        dict_set(mut top, idx, "_PrelinkExecutableRelativePath", rp)
+        la := add_int_u(mut top.nodes, load_addr)
+        dict_set(mut top, idx, "_PrelinkExecutableLoadAddr", la)
+        es := add_int_u(mut top.nodes, exec_size)
+        dict_set(mut top, idx, "_PrelinkExecutableSize", es)
+        kv := add_int_u(mut top.nodes, kmod_va)
+        dict_set(mut top, idx, "_PrelinkKmodInfo", kv)
+    }
+    return idx
+}
+
+fn push_u32(mut b: [..]u8, v: u32) {
+    b.push(u8(v & u32(0xFF)))
+    b.push(u8((v >> 8) & u32(0xFF)))
+    b.push(u8((v >> 16) & u32(0xFF)))
+    b.push(u8((v >> 24) & u32(0xFF)))
+}
+
+fn build_prelink_info(kexts: []Kext, order: []int, kc_va: []u64, kaslr_offsets: Option[[..]u64], libraries: []PseudoKext, selected: []int) -> Result[string, Fail] {
+    mut top := Plist{nodes: [..]PNode{}, root: -1}
+    root := add_container(mut top.nodes, P_DICT)
+    top.root = root
+    arr := add_container(mut top.nodes, P_ARR)
+    for si in selected {
+        idx := add_info_entry(mut top, libraries[si].info, true,
+            libraries[si].bundle, "", u64(0), u64(0), u64(0))?
+        top.nodes[arr].kids.push(idx)
+    }
+    for oi in order {
+        idx := add_info_entry(mut top, kexts[oi].info, false,
+            kexts[oi].bundle, kexts[oi].exec_relpath, kexts[oi].load_addr,
+            kexts[oi].exec_size, kexts[oi].kmod_info_va)?
+        top.nodes[arr].kids.push(idx)
+    }
+    dict_set(mut top, root, "_PrelinkInfoDictionary", arr)
+    switch kaslr_offsets {
+        case Some(offs):
+            mut blob := [..]u8{}
+            push_u32(mut blob, u32(offs.len))
+            for o in offs {
+                push_u32(mut blob, u32(o & u64(0xFFFFFFFF)))
+            }
+            data_node := add_data(mut top.nodes, blob.raw_str().clone())
+            dict_set(mut top, root, "_PrelinkLinkKASLROffsets", data_node)
+        case None:
+    }
+    _ := kc_va
+    plist := emit_plist(top)?
+    mut out := strings.Builder.with_cap(plist.len + 1)
+    out.write(plist)
+    out.write("\0")
+    return out.finish()
+}
+
+fn emit_kernelcache(kernel: MachO, kc_va: []u64, kc_sizes: []u64, kc_data: [..][..]u8, out_path: string, page: u64) -> Result[int, Fail] {
+    mut data := kernel.data.clone()
+    mut file_cursor := int(align_up(u64(data.len), page))
+    pad_to(mut data, file_cursor)
+    for kci in 0..KC_SEGMENTS.len {
+        name := KC_SEGMENTS[kci].clone()
+        seg_i := segment_index_by_name(kernel, name)
+        if seg_i < 0 {
+            return Err(fail("kernel has no {name} segment; relink the kernel with LDFLAGS_KERNEL_GENARM64 (makedefs/MakeInc.def) which reserves the __PRELINK_*/__PLK_* segments"))
+        }
+        payload := cloned_chunk(kc_data, kci)
+        wr_u64(mut data, kernel.segments[seg_i].cmd_off + 24, kc_va[kci])
+        wr_u64(mut data, kernel.segments[seg_i].cmd_off + 32, align_up(u64(payload.len), page))
+        wr_u64(mut data, kernel.segments[seg_i].cmd_off + 40, u64(file_cursor))
+        wr_u64(mut data, kernel.segments[seg_i].cmd_off + 48, u64(payload.len))
+        if name == "__PLK_TEXT_EXEC" {
+            wr_u32(mut data, kernel.segments[seg_i].cmd_off + 56, u32(5))
+            wr_u32(mut data, kernel.segments[seg_i].cmd_off + 60, u32(5))
+        }
+        if kernel.segments[seg_i].sections.len == 0 {
+            return Err(fail("kernel segment {name} has no sections"))
+        }
+        sec_off := kernel.segments[seg_i].sections[0].cmd_off
+        wr_u64(mut data, sec_off + 32, kc_va[kci])
+        wr_u64(mut data, sec_off + 40, u64(payload.len))
+        wr_u32(mut data, sec_off + 48, u32(file_cursor))
+        if payload.len > 0 {
+            data.append(payload[..])
+            pad_to(mut data, int(align_up(u64(data.len), page)))
+            file_cursor = data.len
+        }
+    }
+    fs.write(out_path, data.raw_str()) or {
+        return Err(fail("{out_path}: cannot write kernelcache"))
+    }
+    return data.len
+}
+
+fn load_kernel(kernel_path: Option[string]) -> Result[Option[MachO], Fail] {
+    switch kernel_path {
+        case Some(kp):
+            kdata := fs.read(kp) or {
+                return Err(fail("{kp}: cannot read kernel"))
+            }
+            return Some(parse_macho(kp, own kdata)?)
+        case None:
+            return None
+    }
+}
+
+fn fail_libraries(failures: []string) -> Fail {
+    mut msg := "unsatisfied library kext dependencies:"
+    for f in failures {
+        msg = "{msg}\n  {f}"
+    }
+    return fail(msg)
+}
+
+fn build_kernelcache(kernel_path: Option[string], kext_bundles: []string, fmt: string, page: u64, export_paths: []string, allow_unresolved: bool, library_bundles: []string) -> Result[BuildResult, Fail] {
+    kernel := load_kernel(kernel_path)?
+    mut kexts := [..]Kext{}
+    for b in kext_bundles {
+        kexts.push(load_kext(b)?)
+    }
+    topo := topo_sort(kexts)?
+    mut records := load_library_records(library_bundles)?
+    lc := check_library_dependencies(kexts, topo.order, mut records)
+    if lc.failures.len > 0 {
+        return Err(fail_libraries(lc.failures))
+    }
+    for si in lc.selected {
+        records[si].required_by = sort_strings(records[si].required_by)
+    }
+    mut resolver := Resolver{kernel: [..]NamedVa{},
+        exports: [..]string{}, unresolved: [..]Unresolved{}}
+    switch kernel {
+        case Some(k):
+            resolver.kernel = kernel_values(k)
+        case None:
+    }
+    if export_paths.len > 0 {
+        resolver.exports = read_export_lists(export_paths)?
+    }
+    prelink_va := prelink_text_va_for(kernel)
+    if fmt == "coalesced" {
+        layout := build_coalesced(mut kexts, topo.order, kernel, page, prelink_va)?
+        mut kc_data := [..][..]u8{}
+        for _ in 0..KC_SEGMENTS.len {
+            kc_data.push([..]u8{})
+        }
+        mut kaslr_all := [..]u64{}
+        for oi in topo.order {
+            mut image := segment_image(kexts[oi].macho)?
+            pad_image_page(mut image, page)
+            for si in 0..image.len {
+                kci := kc_index_for_seg(image[si].name)
+                if kci >= 0 {
+                    seg_i := segment_index_by_name(kexts[oi].macho, image[si].name)
+                    if seg_i < 0 {
+                        return Err(fail("{kexts[oi].identifier}: image segment missing"))
+                    }
+                    offset := int(kexts[oi].macho.segments[seg_i].new_vmaddr - layout.kc_va[kci])
+                    place_chunk(mut kc_data, kci, offset, image[si].buf[..])
+                }
+            }
+            text_i := segment_index_by_name(kexts[oi].macho, "__TEXT")
+            if text_i < 0 {
+                return Err(fail("{kexts[oi].identifier}: no __TEXT segment"))
+            }
+            kexts[oi].load_addr = kexts[oi].macho.segments[text_i].new_vmaddr
+            kexts[oi].exec_size = u64(kexts[oi].macho.hdr_size)
+            ar := apply_relocs(kexts, topo.order, topo.by_id, oi, mut image, true, allow_unresolved, mut resolver)?
+            _ := rewrite_pc_relative(kexts, oi, mut image)?
+            rewrite_kext_header(kexts, oi, mut image, true, true, true)?
+            kmod := patch_kmod_info(kexts, oi, mut image, kexts[oi].exec_size, kexts[oi].exec_size)?
+            kexts[oi].kmod_info_va = kmod
+            for off in ar.kaslr {
+                kaslr_all.push(off - prelink_va)
+            }
+            kexts[oi].kaslr_offsets = ar.kaslr
+            for si in 0..image.len {
+                kci := kc_index_for_seg(image[si].name)
+                if kci >= 0 {
+                    seg_i := segment_index_by_name(kexts[oi].macho, image[si].name)
+                    offset := int(kexts[oi].macho.segments[seg_i].new_vmaddr - layout.kc_va[kci])
+                    overwrite_chunk(mut kc_data, kci, offset, image[si].buf[..])?
+                }
+            }
+        }
+        check_done_strict(resolver, allow_unresolved)?
+        mut kc_sizes := layout.kc_sizes.clone()
+        kc_sizes[5] = u64(0)
+        info := build_prelink_info(kexts, topo.order, layout.kc_va,
+            Some(uniq_u64(kaslr_all)), records, lc.selected)?
+        kc_data[5] = []u8(info).clone()
+        kc_sizes[5] = u64(info.len)
+        return BuildResult{kernel: kernel, kexts: kexts, order: topo.order,
+            kc_va: layout.kc_va, kc_sizes: kc_sizes, kc_data: kc_data,
+            unresolved: resolver.unresolved, libraries: records,
+            lib_selected: lc.selected}
+    }
+    layout := build_old(mut kexts, topo.order, kernel, page, prelink_va)?
+    mut text := [..]u8{}
+    for oi in topo.order {
+        mut image := segment_image(kexts[oi].macho)?
+        mut max_end := u64(0)
+        for si in 0..kexts[oi].macho.segments.len {
+            e := kexts[oi].macho.segments[si].fileoff + kexts[oi].macho.segments[si].filesize
+            if e > max_end {
+                max_end = e
+            }
+        }
+        mut flat := kexts[oi].macho.data[0..int(max_end)].clone()
+        _ := apply_relocs(kexts, topo.order, topo.by_id, oi, mut image, false, allow_unresolved, mut resolver)?
+        for si in 0..image.len {
+            seg_i := segment_index_by_name(kexts[oi].macho, image[si].name)
+            fo := int(kexts[oi].macho.segments[seg_i].fileoff)
+            if fo + image[si].buf.len > flat.len {
+                return Err(fail("{kexts[oi].identifier}: segment splice outside file"))
+            }
+            for j in 0..image[si].buf.len {
+                flat[fo + j] = image[si].buf[j]
+            }
+        }
+        for seg_i in 0..kexts[oi].macho.segments.len {
+            wr_u64(mut flat, kexts[oi].macho.segments[seg_i].cmd_off + 24,
+                kexts[oi].macho.segments[seg_i].new_vmaddr)
+            for sec_i in 0..kexts[oi].macho.segments[seg_i].sections.len {
+                if kexts[oi].macho.segments[seg_i].sections[sec_i].addr != u64(0) {
+                    addr := translate_va(kexts[oi], kexts[oi].macho.segments[seg_i].sections[sec_i].addr)?
+                    wr_u64(mut flat, kexts[oi].macho.segments[seg_i].sections[sec_i].cmd_off + 32, addr)
+                }
+            }
+        }
+        if kexts[oi].macho.has_dysymtab {
+            for co in kexts[oi].macho.cmd_offsets {
+                if co.cmd == LC_DYSYMTAB {
+                    wr_u32(mut flat, co.off + 8 + 14 * 4, u32(0))
+                    wr_u32(mut flat, co.off + 8 + 15 * 4, u32(0))
+                    break
+                }
+            }
+        }
+        sym_opt := symbol_by_name(kexts[oi].macho, "_kmod_info")
+        mut si := 0
+        switch sym_opt {
+            case Some(v):
+                si = v
+            case None:
+                return Err(fail("{kexts[oi].identifier}: no _kmod_info symbol"))
+        }
+        kinfo_va := kexts[oi].macho.symbols[si].n_value
+        kseg := segment_index_for_va(kexts[oi].macho, kinfo_va)
+        if kseg < 0 {
+            return Err(fail("{kexts[oi].identifier}: _kmod_info outside segments"))
+        }
+        kinfo_off := int(kexts[oi].macho.segments[kseg].fileoff + (kinfo_va - kexts[oi].macho.segments[kseg].vmaddr))
+        wr_u64(mut flat, kinfo_off + KMOD_ADDRESS, kexts[oi].load_addr)
+        wr_u64(mut flat, kinfo_off + KMOD_SIZE, kexts[oi].exec_size)
+        wr_u64(mut flat, kinfo_off + KMOD_HDR_SIZE, u64(kexts[oi].macho.hdr_size))
+        st := symbol_by_name(kexts[oi].macho, "_start")
+        switch st {
+            case Some(sidx):
+                wr_u64(mut flat, kinfo_off + KMOD_START, symbol_new_va(kexts[oi], sidx)?)
+            case None:
+        }
+        sp := symbol_by_name(kexts[oi].macho, "_stop")
+        switch sp {
+            case Some(sidx):
+                wr_u64(mut flat, kinfo_off + KMOD_STOP, symbol_new_va(kexts[oi], sidx)?)
+            case None:
+        }
+        kexts[oi].kmod_info_va = translate_va(kexts[oi], kinfo_va)?
+        text.append(flat[..])
+        pad_to(mut text, int(kexts[oi].exec_size))
+    }
+    check_done_strict(resolver, allow_unresolved)?
+    mut kc_sizes := [..]u64{}
+    for _ in 0..KC_SEGMENTS.len {
+        kc_sizes.push(u64(0))
+    }
+    kc_sizes[0] = u64(text.len)
+    mut kc_data := [..][..]u8{}
+    for _ in 0..KC_SEGMENTS.len {
+        kc_data.push([..]u8{})
+    }
+    kc_data[0] = text
+    info := build_prelink_info(kexts, topo.order, layout.kc_va, None,
+        records, lc.selected)?
+    kc_data[5] = []u8(info).clone()
+    kc_sizes[5] = u64(info.len)
+    return BuildResult{kernel: kernel, kexts: kexts, order: topo.order,
+        kc_va: layout.kc_va, kc_sizes: kc_sizes, kc_data: kc_data,
+        unresolved: resolver.unresolved, libraries: records,
+        lib_selected: lc.selected}
+}
+
+fn check_only(kext_bundles: []string, export_paths: []string, fmt: string, page: u64, library_bundles: []string) -> Result[CheckRes, Fail] {
+    names := read_export_lists(export_paths)?
+    mut kexts := [..]Kext{}
+    for b in kext_bundles {
+        kexts.push(load_kext(b)?)
+    }
+    topo := topo_sort(kexts)?
+    mut records := load_library_records(library_bundles)?
+    lc := check_library_dependencies(kexts, topo.order, mut records)
+    if lc.failures.len > 0 {
+        return Err(fail_libraries(lc.failures))
+    }
+    prelink_va := DEFAULT_PRELINK_TEXT_VA
+    if fmt == "coalesced" {
+        _ := build_coalesced(mut kexts, topo.order, None, page, prelink_va)?
+    } else {
+        _ := build_old(mut kexts, topo.order, None, page, prelink_va)?
+    }
+    sorted_names := sort_strings(names.clone())
+    mut kernel_syms := [..]NamedVa{}
+    for i in 0..sorted_names.len {
+        kernel_syms.push(NamedVa{name: sorted_names[i].clone(),
+            value: DEFAULT_KERNEL_TEXT_VA + u64(i) * u64(0x10)})
+    }
+    mut resolver := Resolver{kernel: kernel_syms, exports: names,
+        unresolved: [..]Unresolved{}}
+    mut lines := [..]string{}
+    for oi in topo.order {
+        mut image := segment_image(kexts[oi].macho)?
+        text_i := segment_index_by_name(kexts[oi].macho, "__TEXT")
+        mut load_addr := u64(0)
+        if text_i >= 0 {
+            load_addr = kexts[oi].macho.segments[text_i].new_vmaddr
+        } else if kexts[oi].macho.segments.len > 0 {
+            load_addr = kexts[oi].macho.segments[0].vmaddr
+        }
+        kexts[oi].load_addr = load_addr
+        mut kmod_va := u64(0)
+        sym := symbol_by_name(kexts[oi].macho, "_kmod_info")
+        switch sym {
+            case Some(si):
+                kexts[oi].kmod_info_va = translate_va(kexts[oi], kexts[oi].macho.symbols[si].n_value)?
+                kmod_va = kexts[oi].kmod_info_va
+            case None:
+        }
+        _ := apply_relocs(kexts, topo.order, topo.by_id, oi, mut image, fmt == "coalesced", true, mut resolver)?
+        if fmt == "coalesced" {
+            _ := rewrite_pc_relative(kexts, oi, mut image)?
+        }
+        lines.push("ok {kexts[oi].identifier} load=0x{load_addr:x} kmod_info=0x{kmod_va:x}")
+    }
+    mut bad := resolver.unresolved.clone()
+    mut ids := [..]string{}
+    for u in bad {
+        ids.push(u.id.clone())
+    }
+    mut idx := [..]int{}
+    for i in 0..ids.len {
+        idx.push(i)
+    }
+    sorted := sort_idx_str(ids, idx)
+    for si in sorted {
+        mut names_sorted := [..]string{}
+        for n in bad[si].names {
+            names_sorted.push(n.clone())
+        }
+        mut nidx := [..]int{}
+        for i in 0..names_sorted.len {
+            nidx.push(i)
+        }
+        sn := sort_idx_str(names_sorted, nidx)
+        mut line := "UNRESOLVED {bad[si].id}: "
+        mut shown := 0
+        for ni in sn {
+            if shown > 0 {
+                line = "{line}, "
+            }
+            if shown < 20 {
+                line = "{line}{names_sorted[ni]}"
+                shown += 1
+            }
+        }
+        lines.push(own line)
+    }
+    return CheckRes{lines: lines, bad: bad, libraries: records,
+        lib_selected: lc.selected, kexts: kexts, order: topo.order}
+}

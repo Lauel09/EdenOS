@@ -149,6 +149,7 @@ bsd/dev/fbdev.c			standard
 bsd/dev/vtty.c			standard
 bsd/dev/evdev.c			standard
 bsd/dev/ps2.c			standard
+bsd/dev/virtioinput.c		standard
 bsd/dev/munge.c 			optional config_requires_u32_munging
 bsd/dev/unix_startup.c			standard
 
