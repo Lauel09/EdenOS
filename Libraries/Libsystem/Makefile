@@ -92,7 +92,10 @@ ${.OBJDIR}/lib${LIB}.dylib: ${SUBDIR_DEPS}
 ${s:R}.o: ${.OBJDIR}/config.${CpuArch}.normal.h
 .endfor
 
-${.OBJDIR}/config.${CpuArch}.normal.h:
+# config scans ${RAVYN_SDKROOT}/usr/lib/system for required libs
+# (linker_arguments.sh); libunwind.dylib must be installed there first
+# (fresh arm64 SDK has no pre-seeded copy; x86_64 SDKs carry one).
+${.OBJDIR}/config.${CpuArch}.normal.h: libunwind.dylib
 	DEVELOPER_DIR=${ROOT_BINARY_DIR}/Developer \
 	RUNTIME_SPEC_PATH=${TOOLCHAIN}/Library/Xcode/Specifications \
 	PATH="${TOOLS}:${PATH}" \

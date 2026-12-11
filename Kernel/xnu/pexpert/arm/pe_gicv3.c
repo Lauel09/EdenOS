@@ -1,0 +1,390 @@
+/*
+ * Copyright (c) 2026 ravynOS contributors. BSD-3-Clause. See LICENSES.md.
+ *
+ * GICv3 interrupt controller + ARM generic timer glue for QEMU virt
+ * (AArch64), lane A2b. Register sequences mirror the stub-kernel probe
+ * (tools/bootloader/test/gic_timer_probe_arm64.c, Docs/arm64/A2b.md)
+ * which validates them under HVF. Runtime-selected from DT
+ * (arm-io device_type "qemu-virt-io", compatible "arm,gic-v3"), so the
+ * BCM2837-config kernel A1 builds runs unmodified on Apple-silicon
+ * paths. All Group1: PPI/SGI/SPI signal the IRQ vector, whose handler
+ * is registered through ml_install_interrupt_handler (the interface
+ * sleh_irq dispatches through); the timer PPI is routed to
+ * rtclock_intr exactly as sleh_fiq routes the AIC timer on Apple
+ * platforms. EOI/deactivate use ICC_EOIR1_EL1/ICC_DIR_EL1
+ * (EOImode=0). The decrementer stays the sysreg fallback in
+ * ml_set_decrementer (CNTP_TVAL_EL0, tbd ops NULL), timebase is
+ * CNTPCT_EL0 at the DT timebase-frequency (= CNTFRQ_EL0).
+ */
+#include <pexpert/pexpert.h>
+#include <pexpert/protos.h>
+#include <pexpert/device_tree.h>
+#include <pexpert/arm/pe_gicv3.h>
+#include <machine/machine_routines.h>
+#include <machine/atomic.h> /* ISB_SY */
+
+/* Declared in <arm/machine_cpu.h> / <arm/rtclock.h>, private headers
+ * unavailable to pexpert; same local-decl shape as osfmk/arm64/sleh.c. */
+extern void cpu_signal_handler(void);
+extern void rtclock_intr(unsigned int is_user_context);
+#if defined(__arm64__)
+#include <arm64/proc_reg.h>
+#include <pexpert/arm64/board_config.h>
+#endif
+
+#if defined(__arm64__)
+
+/* GICv3 distributor offsets. */
+#define GICD_CTLR        0x0000
+#define GICD_TYPER       0x0004
+#define GICD_IGROUPR     0x0080
+#define GICD_ISENABLER   0x0100
+#define GICD_ICENABLER   0x0180
+#define GICD_IPRIORITYR  0x0400
+#define GICD_ITARGETSR   0x0800
+#define GICD_ICFGR       0x0c00
+#define GICD_CTLR_ARE    (1u << 4)
+#define GICD_CTLR_GRP1NS (1u << 1)
+#define GICD_CTLR_GRP1S  (1u << 2)
+
+/* GICv3 redistributor offsets; frames stride 0x20000 (0x10000 RD +
+ * 0x10000 SGI). SGI/PPI regs are SGI-frame-relative: IGROUPR0=0x10080
+ * (lane A2e; RD-relative 0x80 is unimplemented). */
+#define GICR_CTLR        0x0000
+#define GICR_TYPER       0x0008
+#define GICR_WAKER       0x0014
+#define GICR_IGROUPR0    0x10080
+#define GICR_ISENABLER0  0x10100
+#define GICR_IPRIORITYR0 0x10400
+#define GICR_FRAME_SIZE  0x20000ULL
+
+#define GIC_SPURIOUS     1023
+#define GIC_SGI_MAX      15
+
+vm_offset_t gGicdBase;
+vm_offset_t gGicrBase;
+uint32_t    gGicTimerPpi = 30; /* QEMU_VIRT_TIMER_EL1_PHYS_IRQ fallback */
+boolean_t   gGicPresent;
+
+static vm_offset_t gGicrRegionBase;
+static vm_size_t   gGicrRegionSize;
+static uint32_t    gGicLineCount;
+
+/*
+ * HVF cannot emulate MMIO loads/stores whose data abort carries no
+ * valid instruction syndrome (ISV=0): pair, writeback, SIMD and
+ * compiler-merged/scaled-index forms all trap QEMU's HVF backend
+ * (hvf.c assert(isv)) even though real hardware tolerates them.
+ * Route every GIC access through one plain ldr/str of the computed
+ * address in a register — no offset, writeback or pairing is
+ * expressible in these accessors (lane A2c; proof by disassembly
+ * of pe_gicv3.o in Docs/arm64/A2c.md).
+ */
+static inline uint32_t
+gic_rd32(vm_offset_t base, vm_offset_t off)
+{
+	uint32_t v;
+	vm_offset_t addr = base + off;
+
+	__asm__ volatile ("ldr %w0, [%1]" : "=r"(v) : "r"(addr) : "memory");
+	return v;
+}
+static inline void
+gic_wr32(vm_offset_t base, vm_offset_t off, uint32_t v)
+{
+	vm_offset_t addr = base + off;
+
+	__asm__ volatile ("str %w1, [%0]" :: "r"(addr), "r"(v) : "memory");
+}
+static inline uint64_t
+gic_rd64(vm_offset_t base, vm_offset_t off)
+{
+	uint64_t v;
+	vm_offset_t addr = base + off;
+
+	__asm__ volatile ("ldr %0, [%1]" : "=r"(v) : "r"(addr) : "memory");
+	return v;
+}
+
+static uint32_t
+gic_icc_ack(void)
+{
+	uint64_t iar;
+
+	__asm__ volatile ("mrs %0, ICC_IAR1_EL1" : "=r"(iar));
+	return (uint32_t)(iar & 0xffffffULL);
+}
+
+static void
+gic_icc_eoi(uint32_t intid)
+{
+	__asm__ volatile ("msr ICC_EOIR1_EL1, %0" :: "r"((uint64_t)intid) : "memory");
+	__asm__ volatile ("isb" ::: "memory");
+	__asm__ volatile ("msr ICC_DIR_EL1, %0" :: "r"((uint64_t)intid) : "memory");
+	__asm__ volatile ("isb" ::: "memory");
+}
+
+/*
+ * IRQ-vector handler (sleh_irq -> cdp->interrupt_handler): acknowledge
+ * every pending interrupt, route timer PPI to rtclock_intr and SGIs to
+ * cpu_signal_handler (mirroring sleh_fiq), EOI all. Other SPIs are
+ * counted and EOI'd; device drivers register above this later.
+ */
+static uint64_t gGicIrqCount, gGicTimerCount, gGicSgiCount, gGicSpiCount;
+
+static void
+pe_gicv3_irq_handler(__unused void *target, __unused void *refCon,
+    __unused void *nub, __unused int source)
+{
+	for (;;) {
+		uint32_t intid = gic_icc_ack();
+
+		if (intid == GIC_SPURIOUS) {
+			break;
+		}
+		gGicIrqCount++;
+		if (intid == gGicTimerPpi) {
+			gGicTimerCount++;
+			/* timer_intr resyncs via setPop/ml_set_decrementer
+			 * (CNTP_TVAL_EL0 reload clears ISTATUS), so the
+			 * EOI+deactivate below cannot re-fire this PPI. */
+			rtclock_intr(TRUE);
+		} else if (intid <= GIC_SGI_MAX) {
+			gGicSgiCount++;
+			cpu_signal_handler();
+		} else {
+			gGicSpiCount++;
+		}
+		gic_icc_eoi(intid);
+	}
+}
+
+boolean_t
+pe_gicv3_map_from_dt(void)
+{
+	DTEntry entryP;
+	uintptr_t *reg_prop;
+	uint32_t prop_size;
+	char *compat;
+
+	if (DTFindEntry("interrupt-controller", "master", &entryP) != kSuccess) {
+		return FALSE;
+	}
+	if (DTGetProperty(entryP, "compatible", (void **)&compat, &prop_size) != kSuccess ||
+	    strncmp(compat, "arm,gic-v3", 10) != 0) {
+		return FALSE;
+	}
+	if (DTGetProperty(entryP, "reg", (void **)&reg_prop, &prop_size) != kSuccess ||
+	    prop_size < 4 * sizeof(uintptr_t)) {
+		kprintf("pe_gicv3: interrupt-controller reg missing/short (%u bytes)\n", prop_size);
+		return FALSE;
+	}
+	/* arm-io ranges {0,0} on virt: reg addresses are absolute phys. */
+	gGicdBase = (vm_offset_t)reg_prop[0];
+	gGicrRegionBase = (vm_offset_t)reg_prop[2];
+	gGicrRegionSize = (vm_size_t)reg_prop[3];
+	gGicdBase = ml_io_map(gGicdBase, (vm_size_t)reg_prop[1]);
+	gGicrBase = ml_io_map(gGicrRegionBase, gGicrRegionSize);
+	if (gGicdBase == 0 || gGicrBase == 0) {
+		kprintf("pe_gicv3: ml_io_map failed gicd=%lx gicr=%lx\n",
+		    (unsigned long)gGicdBase, (unsigned long)gGicrBase);
+		return FALSE;
+	}
+
+	/* EL1 physical timer PPI from the DT timer node (interrupts[0]). */
+	if (DTFindEntry("device_type", "timer", &entryP) == kSuccess &&
+	    DTGetProperty(entryP, "interrupts", (void **)&reg_prop, &prop_size) == kSuccess &&
+	    prop_size >= sizeof(uint32_t)) {
+		gGicTimerPpi = *(uint32_t *)reg_prop;
+	}
+
+	gGicPresent = TRUE;
+	kprintf("pe_gicv3: GICD virt %lx GICR virt %lx timer PPI %u\n",
+	    (unsigned long)gGicdBase, (unsigned long)gGicrBase, gGicTimerPpi);
+	return TRUE;
+}
+
+void
+pe_gicv3_distributor_init(void)
+{
+	uint32_t typer, i;
+
+	typer = gic_rd32(gGicdBase, GICD_TYPER);
+	gGicLineCount = ((typer & 0x1f) + 1) * 32;
+
+	gic_wr32(gGicdBase, GICD_CTLR, 0);
+	for (i = 32; i < gGicLineCount; i += 32) {
+		gic_wr32(gGicdBase, GICD_ICENABLER + 4 * (i / 32), 0xffffffffu);
+	}
+	for (i = 0; i < gGicLineCount; i += 32) {
+		gic_wr32(gGicdBase, GICD_IGROUPR + 4 * (i / 32), 0xffffffffu);
+	}
+	/* Affinity routing + Group1 enable (S+NS: QEMU DS=1 merges groups);
+	 * Group0 stays off (no FIQ). */
+	gic_wr32(gGicdBase, GICD_CTLR, GICD_CTLR_ARE | GICD_CTLR_GRP1NS | GICD_CTLR_GRP1S);
+}
+
+/* Clear ProcessorSleep, poll ChildrenAsleep==0. Iteration-bounded:
+ * timebase_frequency_hz may not be published yet when cpu_init runs
+ * at pe_arm_init_timer entry, so do not derive the bound from it. */
+static void
+gicr_wake(vm_offset_t frame)
+{
+	uint32_t waker = gic_rd32(frame, GICR_WAKER);
+	uint32_t spins = 2000000;
+
+	gic_wr32(frame, GICR_WAKER, waker & ~(1u << 1));
+	while ((gic_rd32(frame, GICR_WAKER) & (1u << 2)) && spins-- > 0) {
+		/* bounded poll */
+	}
+}
+
+static vm_offset_t
+gicr_frame_for_self(void)
+{
+	uint64_t mpidr, self_aff;
+	vm_size_t frames, f;
+
+	MRS(mpidr, "MPIDR_EL1");
+	self_aff = mpidr & 0x00ffffffULL;
+	frames = gGicrRegionSize / GICR_FRAME_SIZE;
+	if (frames == 0) {
+		frames = 1;
+	}
+	for (f = 0; f < frames; f++) {
+		vm_offset_t frame = gGicrBase + f * GICR_FRAME_SIZE;
+		uint64_t typer;
+
+		gicr_wake(frame); /* TYPER is 0 while ProcessorSleep=1 (probe fact) */
+		typer = gic_rd64(frame, GICR_TYPER);
+		/* TYPER affinity fields [39:8] pack Aff0..Aff3 into the same
+		 * bit layout as MPIDR_EL1[31:0]; compare all four levels
+		 * (lane A2d). Fall through to legacy low-24 match below. */
+		if ((uint32_t)(typer >> 8) == (uint32_t)mpidr) {
+			return frame;
+		}
+		if ((typer & 0x00ffffffULL) == self_aff) {
+			return frame;
+		}
+	}
+	/* No affinity match (e.g. HVF guest MPIDR Aff3 differs from the
+	 * QEMU GIC affinity): fall back to the Aff0 index when in range —
+	 * frame order follows affinity order on QEMU virt — else frame 0.
+	 * pe_gicv3_cpu_init programs every frame anyway (lane A2d), so
+	 * this only affects which frame is reported as "self". */
+	if ((mpidr & 0xffULL) < frames) {
+		kprintf("pe_gicv3: no GICR frame for mpidr %llx, using Aff0 frame %llu\n",
+		    (unsigned long long)mpidr, (unsigned long long)(mpidr & 0xffULL));
+		return gGicrBase + (mpidr & 0xffULL) * GICR_FRAME_SIZE;
+	}
+	kprintf("pe_gicv3: no GICR frame for mpidr %llx, using frame 0\n",
+	    (unsigned long long)mpidr);
+	return gGicrBase;
+}
+
+void
+pe_gicv3_cpu_init(void)
+{
+	vm_offset_t frame;
+	vm_size_t   frames, f;
+
+	frame = gicr_frame_for_self();
+
+	/* Lane A2d: wake + program EVERY published frame, not only the
+	 * self frame. TYPER affinity matching is unreliable under HVF
+	 * (guest MPIDR Aff3 != QEMU GIC affinity; probe cycles5-7 read
+	 * TYPER/WAKER back as 0), and enabling a PPI/SGI in another
+	 * CPU's frame is idempotent and required before that CPU runs
+	 * its own cpu_init. Own-frame identity only matters for the
+	 * log line below; the ICC init remains per-CPU. */
+	frames = gGicrRegionSize / GICR_FRAME_SIZE;
+	if (frames == 0) {
+		frames = 1;
+	}
+	for (f = 0; f < frames; f++) {
+		vm_offset_t fr = gGicrBase + f * GICR_FRAME_SIZE;
+
+		gicr_wake(fr);
+		/* IGROUPR bit=1 selects Group1 (0=Group0): SGIs 0-15 + timer PPI. */
+		gic_wr32(fr, GICR_IGROUPR0, 0xffffu | (1u << gGicTimerPpi));
+		gic_wr32(fr, GICR_ISENABLER0, (1u << gGicTimerPpi) | 0xffffu);
+	}
+	kprintf("pe_gicv3: cpu_init frames=%lu self_frame_offset=%lu "
+	    "isenabler0_self=0x%x\n",
+	    (unsigned long)frames,
+	    (unsigned long)(frame - gGicrBase),
+	    gic_rd32(frame, GICR_ISENABLER0));
+
+	/* CPU interface: SRE on, EOImode=0, unmask all priorities, Group1. */
+	MSR("ICC_SRE_EL1", 1);
+	__builtin_arm_isb(ISB_SY);
+	MSR("ICC_CTLR_EL1", 0);
+	MSR("ICC_PMR_EL1", 0xff);
+	MSR("ICC_BPR1_EL1", 0);
+	MSR("ICC_IGRPEN0_EL1", 0);
+	MSR("ICC_IGRPEN1_EL1", 1);
+	__builtin_arm_isb(ISB_SY);
+
+	ml_install_interrupt_handler(NULL, 0, NULL, pe_gicv3_irq_handler, NULL);
+}
+
+void
+pe_gicv3_send_sgi(uint32_t cpu_mpidr, uint32_t intid)
+{
+	/* ICC_SGI1R_EL1 (GICv3 spec): INTID [27:24], TargetList [15:0] is
+	 * a MASK of Aff0[3:0] (bit n = CPU with Aff0=n in the Aff1/2/3
+	 * group), Aff1 field [23:16] = MPIDR[15:8], Aff2 [39:32] =
+	 * MPIDR[23:16], Aff3 [55:48] = MPIDR[31:24], IRM=0. Lane A2e
+	 * round 8: rounds <=7 had TargetList at [19:16] and Aff3 at
+	 * [47:40] (wrong fields, no variant could match a redistributor;
+	 * probe all ack_cnt=0). Affinity fields must match the target
+	 * REDISTRIBUTOR affinity, which GICR_TYPER reports [39:8] packed
+	 * like MPIDR[31:0]: under HVF the guest MPIDR Aff3 reads the host
+	 * CPU's 0x80 while QEMU GIC affinities are 0..N (probe round 8:
+	 * Aff3=MPIDR variant never routed, Aff3=0 variant delivered).
+	 * Encode from the target frame's TYPER affinity (matched on
+	 * Aff0..Aff2, falling back to the Aff0 frame index as in
+	 * gicr_frame_for_self); on real hardware TYPER affinity equals
+	 * MPIDR, so this is the spec encoding either way. */
+	uint32_t aff = cpu_mpidr;
+	{
+		vm_size_t frames = gGicrRegionSize / GICR_FRAME_SIZE;
+		vm_size_t f;
+		uint32_t by_aff0 = cpu_mpidr & 0xff;
+
+		if (frames > 16) {
+			frames = 16;
+		}
+		for (f = 0; f < frames; f++) {
+			vm_offset_t frame = gGicrBase + f * GICR_FRAME_SIZE;
+			uint64_t typer;
+
+			gicr_wake(frame); /* TYPER is 0 while ProcessorSleep=1 */
+			typer = gic_rd64(frame, GICR_TYPER);
+			if ((uint32_t)(typer >> 8) == cpu_mpidr) {
+				aff = cpu_mpidr;
+				break;
+			}
+			if (((uint32_t)(typer >> 8) & 0xffffffu) ==
+			    (cpu_mpidr & 0xffffffu)) {
+				aff = (uint32_t)(typer >> 8);
+				break;
+			}
+			if (f == by_aff0 && frames > 0) {
+				aff = (uint32_t)(typer >> 8);
+			}
+		}
+	}
+	uint64_t sgi = ((uint64_t)(intid & 0xf) << 24) |
+	    (1ULL << (aff & 0xf)) |
+	    ((uint64_t)((aff >> 8) & 0xff) << 16) |
+	    ((uint64_t)((aff >> 16) & 0xff) << 32) |
+	    ((uint64_t)((aff >> 24) & 0xff) << 48);
+
+	MSR("ICC_SGI1R_EL1", sgi);
+	__builtin_arm_isb(ISB_SY);
+}
+
+#else /* !__arm64__ */
+/* pexpert/arm64 builds only; x86_64 pexpert never lists this file. */
+#endif /* __arm64__ */

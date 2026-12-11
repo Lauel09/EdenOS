@@ -9,13 +9,21 @@ OBJZ = adler32.o crc32.o deflate.o infback.o inffast.o inflate.o inftrees.o \
 OBJG = compress.o uncompr.o gzclose.o gzlib.o gzread.o gzwrite.o
 OBJS = ${OBJZ} ${OBJG}
 
+# arm64 (lane A3): -arch must match TARGET_ARCH (the compiler wrapper's
+# --target would otherwise be overridden back to x86_64 objects).
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+ZARCH = arm64
+.else
+ZARCH = x86_64
+.endif
+
 CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-        -fPIC -arch x86_64 -m64 -DNO_FSEEKO -DNO_STRERROR \
+        -fPIC -arch ${ZARCH} -m64 -DNO_FSEEKO -DNO_STRERROR \
         -DHAVE_vsnprintf -DHAVE_HIDDEN
 ASFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-        -fPIC -arch x86_64 -m64 -DNO_FSEEKO -DNO_STRERROR \
+        -fPIC -arch ${ZARCH} -m64 -DNO_FSEEKO -DNO_STRERROR \
         -DHAVE_vsnprintf -DHAVE_HIDDEN
-LDFLAGS = -fuse-ld=${LD} -arch x86_64
+LDFLAGS = -fuse-ld=${LD} -arch ${ZARCH}
 ARFLAGS = rcs
 
 MK_MANCOMPRESS = no

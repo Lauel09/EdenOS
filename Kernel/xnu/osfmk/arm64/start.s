@@ -113,6 +113,73 @@
 #endif /* defined(KERNEL_INTEGRITY_KTRR) */
 .endmacro
 
+#if defined(BCM2837)
+/*
+ * ravynOS QEMU-virt early trace (lane A1b, Docs/arm64/A1b.md): one PL011
+ * character per macro invocation. Clobbers x14,x15,x16,x17 only. PL011 is
+ * at phys/V=P 0x09000000 in every regime this is used in (firmware identity
+ * map, then the V=P device block installed in start_first_cpu below);
+ * ravyn_pl011_trace_ok gates the access. Plain ldr/str register forms only
+ * (no offset/writeback forms) for HVF MMIO emulation (Docs/arm64/A2c.md).
+ * Remove once A64-ladder R4 passes.
+ */
+.macro RAVYN_EARLY_PUTC ch
+	adrp	x16, EXT(ravyn_pl011_trace_ok)@page
+	add	x16, x16, EXT(ravyn_pl011_trace_ok)@pageoff
+	ldrb	w17, [x16]
+	cbz	w17, 9f
+	mov	x16, #0x09000000
+	add	x15, x16, #0x18
+	mov	w14, #0x10000
+8:	ldr	w17, [x15]
+	tbz	w17, #5, 7f
+	subs	w14, w14, #1
+	b.ne	8b
+	b	9f
+7:	mov	w17, #\ch
+	str	w17, [x16]
+9:
+.endmacro
+
+/*
+ * Register variants for the A1c TTBR1 probe diagnostic dump. PUTCR takes a
+ * w register holding the byte; HEX64 prints \reg as 16 hex digits, using
+ * x11-x13 as scratch (x8-x10 survive, do not pass them as \reg... they may
+ * be printed but are copied first).
+ */
+.macro RAVYN_EARLY_PUTCR wreg
+	adrp	x16, EXT(ravyn_pl011_trace_ok)@page
+	add	x16, x16, EXT(ravyn_pl011_trace_ok)@pageoff
+	ldrb	w17, [x16]
+	cbz	w17, 9f
+	mov	x16, #0x09000000
+	add	x15, x16, #0x18
+	mov	w14, #0x10000
+8:	ldr	w17, [x15]
+	tbz	w17, #5, 7f
+	subs	w14, w14, #1
+	b.ne	8b
+	b	9f
+7:	str	\wreg, [x16]
+9:
+.endmacro
+
+.macro RAVYN_EARLY_HEX64 reg
+	mov	x13, \reg
+	mov	x12, #60
+1:	lsr	x11, x13, x12
+	and	x11, x11, #0xF
+	cmp	x11, #10
+	b.lo	2f
+	add	x11, x11, #('a'-10)
+	b	3f
+2:	add	x11, x11, #('0')
+3:	RAVYN_EARLY_PUTCR w11
+	subs	x12, x12, #4
+	b.pl	1b
+.endmacro
+#endif /* BCM2837 */
+
 /*
  * Checks the reset handler for global and CPU-specific reset-assist functions,
  * then jumps to the reset handler with boot args and cpu data. This is copied
@@ -596,6 +663,10 @@ LEXT(start_first_cpu)
 	mov		x20, x0
 	mov		x21, #0
 
+#if defined(BCM2837)
+	RAVYN_EARLY_PUTC 0x31			// '1': start_first_cpu entered, x20 = boot_args phys
+#endif
+
 	// Set low reset vector before attempting any loads
 	adrp	x0, EXT(LowExceptionVectorBase)@page
 	add		x0, x0, EXT(LowExceptionVectorBase)@pageoff
@@ -631,6 +702,10 @@ LEXT(start_first_cpu)
 	ldr		x24, [x20, BA_MEM_SIZE]				// Get the physical memory size
 	ldr		x25, [x20, BA_TOP_OF_KERNEL_DATA]	// Get the top of the kernel data
 	ldr		x26, [x20, BA_BOOT_FLAGS]			// Get the kernel boot flags
+
+#if defined(BCM2837)
+	RAVYN_EARLY_PUTC 0x32			// '2': boot_args fields loaded (see L3 fixup below for the virt/phys congruence issue)
+#endif
 
 	// Clear the register that will be used to store the userspace thread pointer and CPU number.
 	// We may not actually be booting from ordinal CPU 0, so this register will be updated
@@ -754,8 +829,122 @@ Linvalidate_bootstrap:							// do {
 	lsr		x5,  x24, #(ARM_TT_L2_SHIFT)
 	create_bootstrap_mapping x14, x15, x5, x3, x2, x9, x10, x11, x12, x13
 
+#if defined(BCM2837) && !defined(__ARM_16K_PG__)
+	/*
+	 * ravyn QEMU-virt (Docs/arm64/A1c.md): the KVA block mapping above
+	 * maps [virtBase & ~2MB-1] -> [physBase & ~2MB-1], so link-VA
+	 * conversions (VA = PA + virtBase - physBase) are only exact when
+	 * virtBase and physBase are congruent modulo 2MB. Apple's comment
+	 * above (~812) relies on iBoot guaranteeing that; our loader picks
+	 * a 2MB-aligned physBase while __TEXT virtBase is 0x...4000, which
+	 * made every KVA read land 0x4000 high (build6 dump). Executing at
+	 * block-aligned VAs instead would break arm_vm_init, whose segment
+	 * VAs are raw link vmaddrs and whose new pmap maps link VA.
+	 * Fix: when the offsets differ, replace the first 16 L2 block
+	 * entries of the KVA map with L3 tables mapping each 4K page at
+	 * its true link VA -> PA. Pre-TTBR-switch KVA accesses (kernel
+	 * span, window, bootstrap tables, avail ptpages) are all inside
+	 * the first 32MB; the integer pmap built by arm_vm_init takes over
+	 * at the TTBR switch. No-op when the loader is congruent.
+	 * Clobbers x5-x18; preserves x1, x2 (freeptr, advanced), x20-x26.
+	 */
+	and		x28, x22, #(ARM_TT_L2_OFFMASK)		// virt block offset
+	and		x27, x23, #(ARM_TT_L2_OFFMASK)		// phys block offset
+	cmp		x28, x27
+	beq		Lab_kva_block_ok
+	lsr		x5, x24, #(ARM_TT_L2_SHIFT)			// blocks mapped
+	mov		x6, #16
+	cmp		x5, x6
+	csel	x5, x5, x6, lo						// x5 = min(16, blocks)
+	cbz		x5, Lab_kva_block_ok
+	mov		x7, x25
+	add		x7, x7, PGBYTES						// KVA L1 base (x3 setup above)
+	and		x8, x22, #(ARM_TT_L1_INDEX_MASK)
+	lsr		x8, x8, #(ARM_TT_L1_SHIFT)
+	lsl		x8, x8, #(TTE_SHIFT)
+	ldr		x8, [x7, x8]
+	and		x9, x8, #3
+	cmp		x9, #3
+	b.ne	Lab_kva_block_ok					// L1 entry not a table: leave blocks
+	and		x8, x8, #ARM_TTE_TABLE_MASK			// x8 = first KVA L2 table PA
+	and		x9, x22, #(ARM_TT_L2_INDEX_MASK)
+	lsr		x9, x9, #(ARM_TT_L2_SHIFT)			// x9 = L2 index of first block
+	sub		x13, x23, x28						// PA of VA (x22 & ~2MB-1) page 0
+	mov		x14, x5								// blocks remaining
+Lab_kva_l3_block:
+	mov		x10, x2								// allocate L3 page
+	add		x2, x2, PGBYTES
+	mov		x11, x10
+	mov		x12, #(TTE_PGENTRIES)
+1:	str		xzr, [x11], #(1 << TTE_SHIFT)
+	subs	x12, x12, #1
+	b.ne	1b
+	mov		x11, x10
+	mov		x12, #(TTE_PGENTRIES)
+	mov		x15, #(ARM_PTE_BOOT_PAGE)
+2:	orr		x16, x15, x13
+	str		x16, [x11], #(1 << TTE_SHIFT)
+	add		x13, x13, PGBYTES
+	subs	x12, x12, #1
+	b.ne	2b
+	and		x11, x10, #ARM_TTE_TABLE_MASK
+	orr		x11, x11, #(ARM_TTE_BOOT_TABLE)
+	lsl		x12, x9, #(TTE_SHIFT)
+	str		x11, [x8, x12]						// replaces this block entry
+	add		x9, x9, #1
+	subs	x14, x14, #1
+	b.ne	Lab_kva_l3_block
+Lab_kva_block_ok:
+#endif /* BCM2837 && !__ARM_16K_PG__ */
+
+#if defined(BCM2837)
+	/*
+	 * ravyn QEMU-virt (Docs/arm64/A1b.md): install a 2MB device block for
+	 * PL011 (phys/V=P 0x09000000) in the V=P L2 table for L1[0] (entry 72;
+	 * x1 still holds the V=P L1 base, untouched by the macros above) so
+	 * early trace keeps working after the MMU is enabled. If L1[0] is not
+	 * a table (V=P mapping starts at header phys, root index >= 1), an
+	 * L2 page is allocated from the bootstrap free pointer instead.
+	 */
+	ldr	x16, [x1]
+	tbz	x16, #0, Lab_alloc_pl011_l2
+	and	x16, x16, #ARM_TTE_TABLE_MASK
+	b	Lab_pl011_have_l2
+Lab_alloc_pl011_l2:
+	/* L1[0] not created: the V=P mapping starts at the Mach-O header
+	 * phys (>= 0x50000000 from the loader), so root index 0 (which
+	 * covers PL011 VA 0x09000000 in every granule geometry) is empty.
+	 * Allocate a zeroed L2 page from the bootstrap free pointer (x2)
+	 * and point L1[0] at it; this page sits at avail_start and is
+	 * reclaimed as free RAM by arm_vm_init after the TTBR switch. */
+	add	x16, x2, PGBYTES
+	add	x2, x2, PGBYTES
+	mov	x17, x16
+	mov	x18, #(TTE_PGENTRIES)
+1:	str	xzr, [x17], #(1 << TTE_SHIFT)
+	subs	x18, x18, #1
+	b.ne	1b
+	and	x17, x16, #ARM_TTE_TABLE_MASK
+	orr	x17, x17, #(ARM_TTE_BOOT_TABLE)
+	str	x17, [x1]
+Lab_pl011_have_l2:
+	mov	x17, #(ARM_TTE_BOOT_BLOCK)
+	bic	x17, x17, #ARM_TTE_BLOCK_ATTRINDXMASK
+	mov	x18, #(CACHE_ATTRINDX_DISABLE << 2)
+	orr	x17, x17, x18
+	mov	x18, #0x09000000
+	orr	x17, x17, x18
+	add	x16, x16, #(72 << 3)
+	str	x17, [x16]
+Lab_pl011_done:
+#endif /* BCM2837 */
+
 	/* Ensure TTEs are visible */
 	dsb		ish
+
+#if defined(BCM2837)
+	RAVYN_EARLY_PUTC 0x33			// '3': bootstrap tables built (PL011 block installed)
+#endif
 
 
 	b		common_start
@@ -777,6 +966,9 @@ Linvalidate_bootstrap:							// do {
  *	TPIDRRO_EL0 - CPU number
  */
 common_start:
+#if defined(BCM2837)
+	RAVYN_EARLY_PUTC 0x34			// '4': common_start entered
+#endif
 	// Set the translation control register.
 	adrp	x0,     EXT(sysreg_restore)@page		// Load TCR value from the system register restore structure
 	add		x0, x0, EXT(sysreg_restore)@pageoff
@@ -832,6 +1024,16 @@ common_start:
 #endif
 
 #if defined(BCM2837)
+	RAVYN_EARLY_PUTC 0x35			// '5': before BCM2837 core-timer store to 0x40000040
+	// ravyn QEMU virt: this store programs BCM2837 ARM_LOCAL timer
+	// routing at phys 0x40000040; on virt that address is RAM/firmware
+	// tables and the access never returns (cycle18: serial stops at
+	// digit '5'). Skip unless this is a Cortex-A53 (Pi 3, part 0xD03).
+	mrs		x16, MIDR_EL1
+	lsr		x16, x16, #4
+	and		x16, x16, #0xFFF
+	cmp		x16, #0xD03
+	b.ne	Lab_skip_pi_timer_store
 	// Setup timer interrupt routing; must be done before MMU is enabled
 	mrs		x15, MPIDR_EL1						// Load MPIDR to get CPU number
 	and		x15, x15, #0xFF						// CPU number is in MPIDR Affinity Level 0
@@ -842,6 +1044,8 @@ common_start:
 	mov		w1, #0xF0 						// x1: 0xF0 	  Route to Core FIQs
 	str		w1, [x0]
 	isb		sy
+Lab_skip_pi_timer_store:
+	RAVYN_EARLY_PUTC 0x36			// '6': BCM2837 core-timer store done
 #endif
 
 
@@ -968,6 +1172,10 @@ Lenable_mmu:
 #endif /* HAS_APPLE_PAC */
 	MSR_SCTLR_EL1_X0
 	isb		sy
+
+#if defined(BCM2837)
+	RAVYN_EARLY_PUTC 0x37			// '7': SCTLR written, MMU on (PL011 via V=P block)
+#endif
 
 	MOV32	x1, SCTLR_EL1_DEFAULT
 #if HAS_APPLE_PAC
@@ -1391,9 +1599,114 @@ Lskip_h12_h13_ecore_only:
 	// If x21 != 0, we're doing a warm reset, so we need to trampoline to the kernel pmap.
 	cbnz	x21, Ltrampoline
 
+#if defined(BCM2837)
+	RAVYN_EARLY_PUTC 0x38			// '8': cold path, returning to arm_init
+#endif
+
 	// Set KVA of boot args as first arg
 	add		x0, x20, x22
 	sub		x0, x0, x23
+
+#if defined(BCM2837)
+	/*
+	 * A1c probe (Docs/arm64/A1c.md): the ret below is the first TTBR1
+	 * access of the boot; everything before ran at V=P through TTBR0.
+	 * Cycle45 dumped L1[448]=0, but BCM2837 defines
+	 * __ARM64_PMAP_SUBPAGE_L1__ (T1SZ_BOOT 26, 8-bit L1 index), so the
+	 * KVA L1 entry is at bits [37:30] (index 192), not 448; the
+	 * following L2 read from the zero entry faulted. Dump, 16 hex
+	 * digits each: x20 boot_args PA, x22 virtBase, x23 physBase,
+	 * x24 memSize, x25 topOfKernelData, TTBR1_EL1, TCR_EL1, address and
+	 * value of L1[sw index of x22], value of L1[9-bit index], guarded
+	 * L2[text], L2[boot_args], the PA that L2 entry maps for x0, the
+	 * boot_args word via TTBR1 and via TTBR0/PA, and the first
+	 * instruction word at the KVA stub. Then '0' on word mismatch,
+	 * '9' always, and 'A'/'B' from the KVA stub. lr is stashed in x19.
+	 */
+	ldr		w15, [x0]
+	ldr		w16, [x20]
+	mov		x9, x15					// boot_args word via TTBR1
+	mov		x8, x16					// boot_args word via TTBR0/PA
+	mrs		x10, TTBR1_EL1
+	mrs		x18, TCR_EL1
+	RAVYN_EARLY_HEX64 x20
+	RAVYN_EARLY_HEX64 x22
+	RAVYN_EARLY_HEX64 x23
+	RAVYN_EARLY_HEX64 x24
+	RAVYN_EARLY_HEX64 x25
+	RAVYN_EARLY_HEX64 x10
+	RAVYN_EARLY_HEX64 x18				// TCR_EL1
+	// L1 slot the kernel filled for virtBase, per the kernel's own masks
+	and		x5, x22, #(ARM_TT_L1_INDEX_MASK)
+	lsr		x5, x5, #(ARM_TT_L1_SHIFT)
+	lsl		x5, x5, #(TTE_SHIFT)
+	add		x5, x5, x10
+	RAVYN_EARLY_HEX64 x5				// &L1[sw]
+	ldr		x6, [x5]
+	RAVYN_EARLY_HEX64 x6				// L1[sw]
+	// same slot if the hardware used all 9 VA bits
+	lsr		x5, x22, #30
+	and		x5, x5, #0x1ff
+	lsl		x5, x5, #(TTE_SHIFT)
+	add		x5, x5, x10
+	ldr		x5, [x5]
+	RAVYN_EARLY_HEX64 x5				// L1[9-bit index]
+	// L2 entries under the sw L1 entry (guarded: must be a table)
+	and		x5, x6, #3
+	cmp		x5, #3
+	b.ne	Ldump_no_l2
+	bic		x7, x6, #0xfff
+	and		x5, x22, #(ARM_TT_L2_INDEX_MASK)
+	lsr		x5, x5, #(ARM_TT_L2_SHIFT)
+	lsl		x5, x5, #(TTE_SHIFT)
+	add		x5, x5, x7
+	ldr		x4, [x5]
+	RAVYN_EARLY_HEX64 x4				// L2[text]
+	and		x5, x0, #(ARM_TT_L2_INDEX_MASK)
+	lsr		x5, x5, #(ARM_TT_L2_SHIFT)
+	lsl		x5, x5, #(TTE_SHIFT)
+	add		x5, x5, x7
+	ldr		x4, [x5]
+	RAVYN_EARLY_HEX64 x4				// L2[boot_args]
+	// PA x0 hits: follow an L3 table if the L2 entry is one (build8+)
+	and		x5, x4, #3
+	cmp		x5, #3
+	b.ne	Lab_pa_block
+	and		x4, x4, #ARM_TTE_TABLE_MASK
+	lsr		x5, x0, #12
+	and		x5, x5, #0x1ff
+	lsl		x5, x5, #(TTE_SHIFT)
+	ldr		x4, [x4, x5]
+	and		x4, x4, #ARM_TTE_TABLE_MASK
+	and		x5, x0, #0xfff
+	add		x4, x4, x5
+	b		Lab_pa_done
+Lab_pa_block:
+	and		x4, x4, #(ARM_TTE_BLOCK_L2_MASK)
+	lsl		x5, x0, #(64 - ARM_TT_L2_SHIFT)
+	lsr		x5, x5, #(64 - ARM_TT_L2_SHIFT)
+	add		x4, x4, x5
+Lab_pa_done:
+	RAVYN_EARLY_HEX64 x4				// PA the KVA read of x0 hits
+Ldump_no_l2:
+	RAVYN_EARLY_HEX64 x9
+	RAVYN_EARLY_HEX64 x8
+	cmp		w9, w8
+	b.eq	1f
+	RAVYN_EARLY_PUTC 0x30			// '0': KVA read ok, data mismatch
+1:
+	RAVYN_EARLY_PUTC 0x39			// '9': KVA data read completed
+	mov		x19, lr
+	adrp	x15, EXT(ravyn_kva_roundtrip)@page
+	add		x15, x15, EXT(ravyn_kva_roundtrip)@pageoff
+	add		x15, x15, x22
+	sub		x15, x15, x23
+	ldr		w4, [x15]				// instruction word at stub KVA
+	mov		x8, x15					// HEX64/PUTCR clobber x15 (build7 bug: blr went to PL011 addr)
+	RAVYN_EARLY_HEX64 x4
+	blr		x8
+	mov		lr, x19
+#endif
 
 #if KASAN
 	mov	x20, x0
@@ -1470,6 +1783,36 @@ arm_init_tramp:
 
 	/* Return to arm_init() */
 	ret
+
+#if defined(BCM2837)
+/*
+ * A1c probe stub: entered only through TTBR1 (blr from start_first_cpu).
+ * Runs at KVA; internal adrp references resolve to KVA. The PL011 block
+ * in the TTBR0 V=P table keeps 0x09000000 reachable from here.
+ */
+	.align 2
+	.globl EXT(ravyn_kva_roundtrip)
+LEXT(ravyn_kva_roundtrip)
+	RAVYN_EARLY_PUTC 0x41			// 'A': fetched and ran at KVA
+	sub		sp, sp, #16
+	stp		x29, x30, [sp]
+	ldp		x29, x30, [sp]
+	add		sp, sp, #16
+	RAVYN_EARLY_PUTC 0x42			// 'B': KVA stack round-trip ok
+	ret
+
+/*
+ * ravyn QEMU-virt early-trace gate (Docs/arm64/A1b.md): 1 while PL011 at
+ * phys 0x09000000 is reachable in the current tables (firmware identity,
+ * then the V=P bootstrap block installed in start_first_cpu). Cleared
+ * there if the block cannot be installed. Read by ravyn_early_trace.h.
+ */
+	.section __DATA,__data
+	.globl EXT(ravyn_pl011_trace_ok)
+LEXT(ravyn_pl011_trace_ok)
+	.byte	1
+	.text
+#endif /* BCM2837 */
 
 //#include	"globals_asm.h"
 

@@ -1,6 +1,16 @@
 MK_WERROR = no
 SUBDIR =
 
+# arm64 (lane A3): use the arm64 messenger/trampolines (both shipped in
+# tree); x86_64 build unchanged.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+MSG_S = objc-msg-arm64.s
+TRAMP_S = objc-blocktramps-arm64.s
+.else
+MSG_S = objc-msg-x86_64.s
+TRAMP_S = objc-blocktramps-x86_64.s
+.endif
+
 # Don't try to link System or Foundation to this
 MK_OBJC_RUNTIME = no
 LIB = objc.A
@@ -30,7 +40,7 @@ SRCS =	runtime/hashtable2.mm \
 	runtime/Object.mm \
 	runtime/Protocol.mm \
 	runtime/OldClasses.subproj/List.m \
-	runtime/Messengers.subproj/objc-msg-x86_64.s \
+	runtime/Messengers.subproj/${MSG_S} \
 	runtime/objc-accessors.mm \
 	runtime/objc-references.mm \
 	runtime/objc-os.mm \
@@ -67,6 +77,15 @@ COMMONFLAGS = --sysroot=${RAVYN_SDKROOT} \
 		-I${RAVYN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders \
 		-I${ROOT_BINARY_DIR}/${CpuArch} ${CFLAGS.${.TARGET:T}}
 
+# arm64 (lane A3): <sys/cdefs.h> resolves to Kernel/xnu/bsd/sys/cdefs.h
+# here (-I above), which leaves __DARWIN_ONLY_64_BIT_INO_T undefined in
+# these TUs; the suffix logic then emits $INODE64 symbols that arm64
+# libSystem does not export (host SDK sys/cdefs.h MacOSX block: non-x86
+# arches get 1). Define it for arm64 only; x86_64 unchanged.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+COMMONFLAGS += -D__DARWIN_ONLY_64_BIT_INO_T=1
+.endif
+
 # SUPPORT_PREOPT and __OBJC2__ add support for the dyld objc shared cache
 COMMONFLAGS += -D_LIBC_NO_FEATURE_VERIFICATION -DTARGET_OS_IOSMAC=0 \
 	      -DTARGET_OS_OSX=1 -D__OBJC2__ -DSUPPORT_PREOPT -DNDEBUG \
@@ -99,7 +118,7 @@ LDFLAGS = --sysroot=${RAVYN_SDKROOT} -L${RAVYN_SDKROOT}/usr/lib \
 
 all: ${.OBJDIR}/libobjc-trampolines.dylib ${.OBJDIR}/libobjc.A.dylib
 
-${.OBJDIR}/libobjc-trampolines.dylib: ${.CURDIR}/runtime/objc-blocktramps-x86_64.s
+${.OBJDIR}/libobjc-trampolines.dylib: ${.CURDIR}/runtime/${TRAMP_S}
 	${CC} --target=${CpuArch}-apple-darwin -x assembler-with-cpp \
 	  -mmacos-version-min=${MACOS_VERSION_MIN} \
 	  --sysroot=${RAVYN_SDKROOT} -fpic -shared -Wl,-dylib \

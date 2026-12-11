@@ -254,8 +254,15 @@ void _ZN4dyld4haltEPKc(const char *msg)
     void *callstack[500];
     int frameCount = backtrace(callstack, 500);
     backtrace_symbols_fd(callstack, frameCount, 2);
+#if defined(__arm64__)
+    /* arm64 (lane A3): brk = breakpoint (int3), udf = permanently
+     * undefined (ud2); cf. libsystem_pthread/pthread_asm.s brk. */
+    asm("brk 0");
+    asm("udf 0");
+#else
     asm("int3");
     asm("ud2");
+#endif
 }
 #endif
 

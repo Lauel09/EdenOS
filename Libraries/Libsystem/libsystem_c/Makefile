@@ -82,8 +82,20 @@ SUBDIR = libBase libPlatform libFreeBSD libNetBSD libTRE libFortifySource
 #                             VARIANT TARGETS
 #-------------------------------------------------------------------------
 
-SUBDIR += vCancelable vDarwinExtsn vDarwinExtsnCancelable vPre1050 vLegacy
-SUBDIR += vInode32
+# arm64 has no legacy inode32 or pre-1050 variants: its sys/cdefs.h sets
+# __DARWIN_ONLY_64_BIT_INO_T and __DARWIN_ONLY_VERS_1050.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+LEGACY_VARIANTS =
+LEGACY_ARCHIVES =
+LEGACY_ARCHIVE_PATHS =
+.else
+LEGACY_VARIANTS = vPre1050 vInode32
+LEGACY_ARCHIVES = vInode32 vPre1050
+LEGACY_ARCHIVE_PATHS = ${.OBJDIR}/vInode32/libvInode32.a ${.OBJDIR}/vPre1050/libvPre1050.a
+.endif
+
+SUBDIR += vCancelable vDarwinExtsn vDarwinExtsnCancelable vLegacy
+SUBDIR += ${LEGACY_VARIANTS}
 
 #-------------------------------------------------------------------------
 #                          STATIC LIB TARGETS
@@ -94,7 +106,7 @@ SUBDIR += libc_dyld libc_static
 
 libBase libPlatform libFreeBSD libNetBSD libFortifySource libTRE \
 libc_dyld libc_static vCancelable vDarwinExtsn vDarwinExtsnCancelable \
-vPre1050 vLegacy vInode32: ${ROOT_BINARY_DIR}/${CpuArch}/libc-features.h
+vLegacy ${LEGACY_VARIANTS}: ${ROOT_BINARY_DIR}/${CpuArch}/libc-features.h
 
 #-----------------------------------------------------------------------------
 #                            LIBSYSTEM_C DYLIB
@@ -103,11 +115,11 @@ vPre1050 vLegacy vInode32: ${ROOT_BINARY_DIR}/${CpuArch}/libc-features.h
 all: lib${LIB}.dylib
 
 lib${LIB}.a: generateLinkLists libBase libPlatform libFreeBSD libNetBSD \
-	libFortifySource libTRE vCancelable vDarwinExtsn vPre1050 vInode32 \
+	libFortifySource libTRE vCancelable vDarwinExtsn ${LEGACY_VARIANTS} \
 	libc_static libc_dyld
 
 ARCHIVES = Base NetBSD FortifySource FreeBSD TRE vCancelable 
-ARCHIVES += vDarwinExtsn vInode32 vPre1050
+ARCHIVES += vDarwinExtsn ${LEGACY_ARCHIVES}
 generateLinkLists:
 	NM=${NM} BUILT_PRODUCTS_DIR=${.OBJDIR} \
 	DERIVED_FILES_DIR=${.OBJDIR} \
@@ -128,7 +140,7 @@ LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} \
 	${.OBJDIR}/libFreeBSD/libFreeBSD.a ${.OBJDIR}/libTRE/libTRE.a \
 	${.OBJDIR}/vCancelable/libvCancelable.a \
 	${.OBJDIR}/vDarwinExtsn/libvDarwinExtsn.a \
-	${.OBJDIR}/vInode32/libvInode32.a ${.OBJDIR}/vPre1050/libvPre1050.a \
+	${LEGACY_ARCHIVE_PATHS} \
 	-llaunch \
 	-Wl,-upward-lsystem_blocks -Wl,-upward-lxpc -Wl,-upward-ldispatch \
 	-Wl,-upward-lsystem_asl -Wl,-upward-lsystem_info \

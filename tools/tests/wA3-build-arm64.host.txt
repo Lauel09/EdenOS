@@ -1,0 +1,50 @@
+arm64-arch-usr/lib/libSystem.B.dylib           PASS arm64
+arm64-arch-usr/lib/dyld                        PASS arm64
+arm64-arch-sbin/launchd                        PASS arm64
+arm64-arch-bin/launchctl                       PASS arm64
+arm64-arch-bin/sh                              PASS arm64
+arm64-arch-usr/bin/login                       PASS arm64
+arm64-arch-usr/lib/system/libdispatch.dylib    PASS arm64
+arm64-arch-usr/lib/system/libdyld.dylib        PASS arm64
+arm64-arch-usr/lib/system/libsystem_c.dylib    PASS arm64
+arm64-arch-usr/lib/system/libsystem_kernel.dylib PASS arm64
+arm64-arch-usr/lib/system/libsystem_m.dylib    PASS arm64
+arm64-arch-usr/lib/system/libsystem_platform.dylib PASS arm64
+arm64-arch-usr/lib/system/libsystem_pthread.dylib PASS arm64
+arm64-arch-usr/lib/system/libxpc.dylib         PASS arm64
+arm64-arch-sbin/fsck_hfs                       PASS arm64
+arm64-arch-sbin/newfs_hfs                      PASS arm64
+arm64-arch-System/Library/Frameworks/IOKit.framework/Versions/A/IOKit PASS arm64
+arm64-libIOKit.a                               PASS /Users/solus/Documents/eden/build/out/arm64-obj/Users/solus/Documents/eden/eden-os/Kernel/IOKitUser/libIOKit.a
+arm64-file-System/Library/LaunchDaemons/com.apple.getty.plist PASS /Users/solus/Documents/eden/build/sysroot-arm64/System/Library/LaunchDaemons/com.apple.getty.plist
+arm64-file-private/etc/gettytab                PASS /Users/solus/Documents/eden/build/sysroot-arm64/private/etc/gettytab
+arm64-file-private/etc/paths                   PASS /Users/solus/Documents/eden/build/sysroot-arm64/private/etc/paths
+arm64-file-System/Library/CoreServices/SystemVersion.plist PASS /Users/solus/Documents/eden/build/sysroot-arm64/System/Library/CoreServices/SystemVersion.plist
+arm64-id-libSystem                             PASS /usr/lib/libSystem.B.dylib
+arm64-id-libdispatch                           PASS /usr/lib/system/libdispatch.dylib
+arm64-id-libsystem_c                           PASS /usr/lib/system/libsystem_c.dylib
+arm64-dep-sbin/launchd                         PASS /usr/lib/libSystem.B.dylib
+arm64-dep-bin/sh                               PASS /usr/lib/libSystem.B.dylib
+arm64-dep-usr/bin/login                        PASS /usr/lib/libSystem.B.dylib
+arm64-dep-bin/launchctl                        PASS /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
+arm64-dep-bin/launchctl                        PASS /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+arm64-dep-sbin/fsck_hfs                        PASS /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+arm64-dep-sbin/newfs_hfs                       PASS /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+arm64-id-IOKit                                 PASS /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
+arm64-arch-System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation PASS arm64
+arm64-sdk-arch-System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation PASS arm64
+arm64-id-CoreFoundation                        PASS /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+arm64-dep-System/Library/Frameworks/IOKit.framework/Versions/A/IOKit PASS /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+arm64-cfunicode-data-L                         PASS __UNICODE,__data == CFUnicodeData-L.mapping
+arm64-cfsyms-System/Library/Frameworks/IOKit.framework/Versions/A/IOKit PASS all public CF symbols defined in arm64 CoreFoundation
+arm64-cfsyms-sbin/fsck_hfs                     PASS all public CF symbols defined in arm64 CoreFoundation
+arm64-cfsyms-sbin/newfs_hfs                    PASS all public CF symbols defined in arm64 CoreFoundation
+x86_64-arch-usr/lib/libSystem.B.dylib          PASS x86_64
+x86_64-arch-usr/lib/dyld                       PASS x86_64
+x86_64-arch-sbin/launchd                       PASS x86_64
+x86_64-arch-bin/launchctl                      PASS x86_64
+x86_64-arch-bin/sh                             PASS x86_64
+x86_64-arch-usr/bin/login                      PASS x86_64
+x86_64-arch-sbin/fsck_hfs                      PASS x86_64
+x86_64-arch-System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation PASS x86_64
+wA3-build-arm64: PASS

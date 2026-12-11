@@ -15,6 +15,14 @@ LD=${TC}/usr/bin/ld64
 SRC=$ROOT/Libraries/libiconv
 OBJ=$BUILD/c2obj/libiconv
 
+# arm64 (lane A3): the in-tree clang's default target is x86_64-apple-darwin;
+# a TARGET_ARCH=arm64 build must pass the target explicitly (the wrapper
+# used elsewhere does the same).  x86_64 path adds no flag.
+ARCHFLAG=
+case "${TARGET_ARCH:-x86_64}" in
+  arm64|aarch64) ARCHFLAG=--target=aarch64-apple-darwin ;;
+esac
+
 [ -x "$CC" ] || { echo "C2-iconv: no clang at $CC" >&2; exit 2; }
 
 # libcharset.1.dylib (libiconv's LC_REEXPORT_DYLIB target) is built
@@ -22,7 +30,7 @@ OBJ=$BUILD/c2obj/libiconv
 # ld64 resolves the reexport through --sysroot while linking.
 
 CFLAGS_COMMON=(
-  --sysroot="$SDK" -mmacos-version-min=10.15 -O2 -std=gnu89 -fPIC
+  $ARCHFLAG --sysroot="$SDK" -mmacos-version-min=10.15 -O2 -std=gnu89 -fPIC
   -DBUILDING_LIBICONV -DBUILDING_DLL -DENABLE_RELOCATABLE -DIN_LIBRARY
   -DNO_XMALLOC -DPIC
   '-Drelocate=libiconv_relocate'
@@ -35,7 +43,7 @@ CFLAGS_COMMON=(
 for d in "$SRC"/libiconv_modules/*; do
   [ -d "$d" ] && CFLAGS_COMMON+=("-I$d")
 done
-LDFLAGS_COMMON=(--sysroot="$SDK" -mmacos-version-min=10.15 -fuse-ld="$LD")
+LDFLAGS_COMMON=($ARCHFLAG --sysroot="$SDK" -mmacos-version-min=10.15 -fuse-ld="$LD")
 
 rm -rf "$OBJ" && mkdir -p "$OBJ/core" "$OBJ/mod"
 
@@ -45,7 +53,7 @@ rm -rf "$OBJ" && mkdir -p "$OBJ/core" "$OBJ/mod"
 # usr/lib/libcharset.1.tbd.  <os/variant_private.h> comes from the
 # in-tree libsystem_c copy (not installed in the SDK include path).
 echo "C2-iconv: building libcharset.1.dylib"
-"$CC" --sysroot="$SDK" -mmacos-version-min=10.15 -O2 -fPIC \
+"$CC" $ARCHFLAG --sysroot="$SDK" -mmacos-version-min=10.15 -O2 -fPIC \
   -I"$SRC/libcharset" -I"$ROOT/Libraries/Libsystem/libsystem_c" \
   -c "$SRC/libcharset/libcharset.c" -o "$OBJ/libcharset.o"
 "$CC" -dynamiclib -o "$OBJ/libcharset.1.dylib" "$OBJ/libcharset.o" \

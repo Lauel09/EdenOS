@@ -21,6 +21,7 @@ if [ "${free:-99}" -lt 10 ]; then sleep 300; fi
 if tools/xnu-boot.sh --no-build \
         --serial-expect 'login: ' \
         --serial-input tools/tests/mu-login-serial.txt \
+        --stop-on 'MU-SHELL-LATE-56' \
         --secs 600 --out "$OUT" > "$OUT-run.log" 2>&1 &&
    grep -aq 'MU-SHELL-LATE-56' "$OUT/serial.log"; then
     echo "A3 mulogin: PASS ($OUT)"

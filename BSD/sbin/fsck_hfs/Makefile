@@ -17,14 +17,14 @@ CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -I${.CURDIR} -I${.CURDIR:H}/mount_hfs/include -I${LIBUTIL} \
         '-DPROJ_VER="${PROJ_VER}"'
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-        -fuse-ld=${LD} -L${ROOT_BINARY_DIR}${LIBUTIL} -lutil \
+        -fuse-ld=${LD} -L${MAKEOBJDIRPREFIX}${LIBUTIL} -lutil \
         -L${.OBJDIR}/dfalib -ldfa -framework CoreFoundation \
-        ${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/IOKitUser/libIOKit.a
+        ${MAKEOBJDIRPREFIX}${ROOT_SOURCE_DIR}/Kernel/IOKitUser/libIOKit.a
 
 SUBDIR = dfalib
 
-all: all_subdir_BSD/sbin/fsck_hfs/dfalib to-sysroot
-${PROG}: all_subdir_BSD/sbin/fsck_hfs/dfalib
+all: all_subdir_${DIRPRFX}dfalib to-sysroot
+${PROG}: all_subdir_${DIRPRFX}dfalib
 
 to-sysroot: ${PROG}
 	mkdir -p ${SYSROOT_DIR}/sbin
@@ -36,4 +36,4 @@ to-sysroot: ${PROG}
 # The link job is ${PROG_FULL}, not ${PROG}: ordering only ${PROG}
 # lets -j link fsck_hfs.full before dfalib built libdfa.a
 # ("ld: library not found for -ldfa").
-${PROG_FULL}: all_subdir_BSD/sbin/fsck_hfs/dfalib
+${PROG_FULL}: all_subdir_${DIRPRFX}dfalib

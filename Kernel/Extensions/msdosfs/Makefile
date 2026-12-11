@@ -34,4 +34,17 @@ CFLAGS = -DPRIVATE -DDEBUG=0 -DKERNEL=1 \
 	-I${.CURDIR:H}/IOStorageFamily \
 	-include${ROOT_SOURCE_DIR}/Kernel/xnu/bsd/i386/endian.h
 
+
+# arm64 (TARGET_ARCH=arm64): see IOStorageFamily/Makefile. EXTERNAL_HEADERS
+# TargetConditionals.h has no __arm64__ branch (:176); use the SDK copy.
+# bsd/i386/endian.h -> bsd/arm/endian.h (in-tree source, same contract).
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+CFLAGS := ${CFLAGS:N*EXTERNAL_HEADERS*}
+CFLAGS := ${CFLAGS:N*i386/endian.h}
+CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_BCM2837 \
+	-include${ROOT_SOURCE_DIR}/Kernel/xnu/bsd/arm/endian.h \
+	-include IOKit/IOInterrupts.h
+LDFLAGS += --target=aarch64-apple-darwin19
+.endif
+
 .include <rvn.kext.mk>

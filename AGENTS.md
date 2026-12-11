@@ -151,6 +151,35 @@ The sole exception is host build tooling that cannot run in the guest
 suite): such tests may pass host-only, must be labelled host-only
 wherever the result is recorded, and never count as OS parity.
 
+## Architecture policy (arm64 first)
+
+- **Build and test arm64 only.** Every build uses `TARGET_ARCH=arm64`
+  (`tools/macbuild.sh --target-arch arm64`); every boot/test runs an arm64
+  guest with `qemu-system-aarch64 -accel hvf` (native speed on this Mac).
+- **Never boot an x86_64 guest** (`qemu-system-x86_64` is disabled for
+  agents) and never build x86_64. x86_64 is built and checked only at a
+  major milestone, by the coordinator.
+- x86_64 code must keep compiling in principle: keep arch-specific code
+  behind `__x86_64__`/`__arm64__` (or `TARGET_ARCH`) guards; do not delete
+  x86_64 paths.
+- **Portability (mandatory, 2026-12-11):** every change must keep the OS
+  working on ANY machine, amd64 or arm64, real hardware as well as QEMU.
+  Prefer arch-neutral code; when fixing a shared bug on arm64, fix or verify
+  the x86_64 counterpart too. Never hardcode QEMU-virt addresses, IRQs, CPU
+  counts, RAM sizes or device layouts: discover them from DT/ACPI/PCI, with
+  QEMU values only as documented fallbacks. No test-only hacks.
+
+## Bulk code writing and bulk testing
+
+- To keep the host cool, guests are booted by ONE bulk-testing agent only.
+  Every other agent does bulk code writing: write code, compile only what it
+  changed (`-j2`), and never boot QEMU or run boot gates.
+- To get a change tested, append a request (what to build, which gate or
+  probe, expected markers, files changed) to `fleet/test-requests/<lane>.md`
+  in the coordinator workspace. The bulk tester batches all requests into one
+  build and one serial sequence of boots (never two guests at once) and
+  writes `fleet/test-results/<lane>.md`.
+
 ## Build and boot rules
 
 - Never run `bmake world`, `bmake Libraries`, `bmake Kernel`, `bmake Developer`
@@ -167,6 +196,38 @@ wherever the result is recorded, and never count as OS parity.
   cores and are several times slower.
 - Read logs with grep and line ranges; never dump whole logs or disassembly.
 
+## Fast commands (agents and scripts)
+
+Every command an agent runs must finish quickly or fail fast; a stuck tool
+call stalls the whole lane.
+
+- **Checks and runs go in the background, always.** Start every gate, boot,
+  build or test with `nohup <cmd> > <log> 2>&1 &` (start it early, as soon as
+  its inputs exist), then keep doing the main work. Never sit idle waiting
+  for a check or run to finish; look at its log only between other steps,
+  with a quick `tail`/`grep`, and act on the result when it is there.
+- Guests: 2 GiB RAM (`-m 2G`) by default, never more than 4 GiB; the host
+  has 16 GB shared by every lane and two boot slots, and a big guest only
+  slows TCG boots and makes the host swap. Host tools are native arm64
+  (qemu, python3, bmake, opencode); never run them under Rosetta (`arch -x86_64`).
+- Wrap anything that can block (boots, builds, gates, network, lock waits) in
+  a hard timeout, e.g. `timeout 900 sh tools/tests/X-gate.sh`; give long
+  builds `nohup ... > log 2>&1 &` and poll the log, never a bare foreground
+  wait.
+- Never `sleep N` and then look. Poll for the event with a short interval and
+  a deadline (`until grep -q 'login:' log || [ $SECONDS -gt $T ]; do sleep 2;
+  done`), and stop at the first terminal signal: success, `panic`,
+  `Still waiting for root device`, kxld/kext load errors, QEMU exit.
+- Boot gates must do the same: return as soon as the guest reaches the pass
+  marker or a known failure signature, not after a fixed boot time.
+- Never search from `/` or `$HOME` (`find /`, `grep -r ~`); search inside the
+  repo, the sysroot or a named directory. Use `rg`/`grep -r` with a path, and
+  cap output (`| head`).
+- Do not rebuild an image or component whose inputs did not change; reuse the
+  last artifact.
+- Waiting for a boot slot or the build lock: one bounded loop, not repeated
+  manual `ls`/`sleep` calls.
+
 ## Commits
 
 - One logical change per commit, only after its gate passes.
@@ -176,3 +237,12 @@ wherever the result is recorded, and never count as OS parity.
   (see "Sources of truth").
 - If an AI tool wrote or reviewed part of the change, say which part and how
   it was tested, and end the message with `Co-Authored-By: <model name>`.
+
+## Reporting to the user
+
+- Do not send the user reports, status updates or summaries unless they ask
+  for one.
+- Message the user only for a real achievement (a milestone or gate passed)
+  or a question that needs their decision.
+- Routine work (reviews, lane completions, queued fixes, retries) happens
+  silently.

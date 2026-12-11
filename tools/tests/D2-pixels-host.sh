@@ -5,7 +5,7 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 OUT=${1:-$ROOT/tools/tests/D2-pixels.host.txt}
-TMP=/private/var/folders/70/3sf2jl0x4rz019_1qqpgmfz00000gn/T/opencode
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/ravyn-host.XXXXXX")
 SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
 APP=$TMP/D2-Pixels.app
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"

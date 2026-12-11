@@ -146,7 +146,7 @@ mach_create_server_source(xpc_port_t port, void *context, dispatch_queue_t tq)
 	return (ret);
 }
 
-#ifdef __x86_64__
+#if defined(__x86_64__) || defined(__arm64__)
 #define _ALIGN(x) (((uint64_t)x + 63) & ~63) /* align to register size */
 #else
 #error Unsupported platform!

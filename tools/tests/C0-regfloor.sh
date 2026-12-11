@@ -24,6 +24,7 @@ OUT=out/C0-reg-mulogin-$N
 if tools/xnu-boot.sh --no-build \
         --serial-expect 'login: ' \
         --serial-input tools/tests/mu-login-serial.txt \
+        --stop-on 'MU-SHELL-LATE-56' \
         --secs 600 --out "$OUT" > "$OUT-run.log" 2>&1 &&
    grep -aq 'MU-SHELL-LATE-56' "$OUT/serial.log"; then
     echo "C0-regfloor: mulogin PASS ($OUT)"

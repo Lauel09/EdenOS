@@ -22,27 +22,40 @@ mkdir -p "$OUT"
 # The kext build writes into the shared SDK/sysroot; hold the build lock only
 # for the build, never across the boot below.
 BUILDLOCK="$COORD/buildlock"
-until mkdir "$BUILDLOCK" 2>/dev/null; do sleep 15; done
+BL=0
+BL_DEADLINE=$(( $(date +%s) + 600 ))
+until mkdir "$BUILDLOCK" 2>/dev/null; do
+  [ "$(date +%s)" -lt "$BL_DEADLINE" ] ||
+    fail "buildlock busy >600s (owner: $(cat "$BUILDLOCK/owner" 2>/dev/null))"
+  sleep 5
+done
+BL=1
 printf 'I2 %s kext build\n' "$$" > "$BUILDLOCK/owner"
 if ! sh "$ROOT/tools/tests/E2-build-kext.sh" RavynAHCIPort > "$OUT/build.log" 2>&1; then
-  rm -rf "$BUILDLOCK"
+  rm -rf "$BUILDLOCK"; BL=0
   fail "AHCI kext build (see $OUT/build.log)"
 fi
-rm -rf "$BUILDLOCK"
+rm -rf "$BUILDLOCK"; BL=0
 
 python3 "$ROOT/tools/image/usbdisk.py" data --mb 64 -o "$OUT/data0.img" >/dev/null
 python3 "$ROOT/tools/image/usbdisk.py" data --mb 64 -o "$OUT/data1.img" >/dev/null
 
 SLOT=
 release() {
+  [ "$BL" = 0 ] || { rm -rf "$BUILDLOCK"; BL=0; }
   [ -z "$SLOT" ] || { rm -f "$COORD/$SLOT/owner"; rmdir "$COORD/$SLOT" 2>/dev/null || true; SLOT=; }
 }
 trap 'release' EXIT HUP INT TERM
+SLOT_DEADLINE=$(( $(date +%s) + 600 ))
 until [ -n "$SLOT" ]; do
-  for n in 1 2 3; do
+  for n in 1 2; do
     if mkdir "$COORD/bootslot.$n" 2>/dev/null; then SLOT="bootslot.$n"; break; fi
   done
-  [ -z "$SLOT" ] && sleep 20
+  if [ -z "$SLOT" ]; then
+    [ "$(date +%s)" -lt "$SLOT_DEADLINE" ] ||
+      fail "no bootslot.1/.2 free within 600s"
+    sleep 5
+  fi
 done
 printf 'E2 %s %s disknodes\n' "$$" "$(date +%s)" > "$COORD/$SLOT/owner"
 

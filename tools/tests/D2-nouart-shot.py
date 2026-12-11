@@ -31,7 +31,7 @@ except FileNotFoundError:
 
 args = [
     "qemu-system-x86_64", "-machine", "q35", "-cpu", "Skylake-Client",
-    "-m", "8G", "-smp", "4", "-display", "none", "-no-reboot", "-no-shutdown",
+    "-m", "2G", "-smp", "4", "-display", "none", "-no-reboot", "-no-shutdown",
     "-drive", f"if=pflash,format=raw,readonly=on,file={FW}/edk2-x86_64-code.fd",
     "-drive", f"if=pflash,format=raw,file={os.path.join(OUT, 'vars.fd')}",
     "-device", "qemu-xhci,id=xhci",

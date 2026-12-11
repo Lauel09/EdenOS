@@ -49,6 +49,30 @@ setcontext(const ucontext_t *uctx)
 #endif
 }
 
+#elif defined(__arm64__)
+
+/* arm64 branch from libplatform-254.80.2 ucontext/generic/setcontext.c */
+#include <stddef.h>
+#include <signal.h>
+
+extern int _setcontext(const void *);
+
+int
+setcontext(const ucontext_t *uctx)
+{
+	if (uctx->uc_mcsize == 0) { /* Invalid context */
+		errno = EINVAL;
+		return -1;
+	}
+
+	sigprocmask(SIG_SETMASK, &uctx->uc_sigmask, NULL);
+
+	/* Always use the mcontext embedded in the struct (254.80.2/hack). */
+	mcontext_t mctx = (mcontext_t) &uctx->__mcontext_data;
+
+	return _setcontext(mctx);
+}
+
 #else
 
 int

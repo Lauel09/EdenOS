@@ -6,7 +6,7 @@
 # or images are committed; only this script and its .host.txt output.
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-TMP=/private/var/folders/70/3sf2jl0x4rz019_1qqpgmfz00000gn/T/opencode
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/ravyn-host.XXXXXX")
 mkdir -p "$TMP/E9"
 SDK=$(xcrun --show-sdk-path)
 xcrun clang -arch x86_64 -isysroot "$SDK" -mmacos-version-min=10.15 -O1 -w \

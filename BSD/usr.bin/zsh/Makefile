@@ -32,9 +32,18 @@ MACOS_VERSION_MIN = 10.15
 ZOBJ=		${MAKEOBJDIRPREFIX}${.CURDIR}
 GMAKE?=		gmake
 ZCC=		${TOOLCHAIN}/usr/bin/clang
-ZSYSFLAGS=	--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -arch x86_64
+# arm64 cross build (lane A3): TARGET_ARCH=arm64 comes from the top-level
+# plumbing; standalone builds keep the x86_64 defaults above.
+.if defined(TARGET_ARCH) && ${TARGET_ARCH} == "arm64"
+ZARCH=		arm64
+ZHOST=		aarch64-apple-darwin19
+.else
+ZARCH=		x86_64
+ZHOST=		x86_64-apple-darwin19
+.endif
+ZSYSFLAGS=	--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} -arch ${ZARCH}
 
-CONFIGURE_ARGS+=	--host=x86_64-apple-darwin19 --build=x86_64-apple-darwin23
+CONFIGURE_ARGS+=	--host=${ZHOST} --build=x86_64-apple-darwin23
 CONFIGURE_ARGS+=	--prefix=/usr --sysconfdir=/etc --bindir=/bin
 CONFIGURE_ARGS+=	--with-term-lib=termcap
 CONFIGURE_ARGS+=	--disable-dynamic --disable-gdbm --disable-pcre --disable-cap

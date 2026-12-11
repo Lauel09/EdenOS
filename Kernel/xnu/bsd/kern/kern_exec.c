@@ -5876,7 +5876,17 @@ load_init_program_at_path(proc_t p, user_addr_t scratch_addr, const char* path)
 	 */
 	set_security_token(p);
 
-	return execve(p, &init_exec_args, retval);
+	error = execve(p, &init_exec_args, retval);
+#if defined(__arm64__)
+	/* ravyn lane A1f: exec-return trace for the launchd frontier. */
+	{
+		uint32_t v = 0;
+		if (PE_parse_boot_argn("ravyn_el0trace", &v, sizeof(v)) && v) {
+			printf("load_init_program_at_path: execve(%s) returned %d\n", path, error);
+		}
+	}
+#endif
+	return error;
 }
 
 static const char * init_programs[] = {

@@ -70,6 +70,7 @@ runtime:
 	-DCOMPILER_RT_HAS_ATOMIC_KEYWORD=ON -DCOMPILER_RT_EXCLUDE_ATOMIC_BUILTIN=OFF 
 	env MAKEFLAGS="" .MAKEFLAGS="" \
 		${GMAKE} -C${.OBJDIR}/llvm_target/compiler-rt -j${.MAKE.JOBS}
+	mkdir -p ${RAVYN_SDKROOT}/usr/lib ${RAVYN_SDKROOT}/usr/local/lib/kernel
 	cp -f ${.OBJDIR}/llvm_target/compiler-rt/lib/ravynos/libclang_rt.osx.a \
 	  ${RAVYN_SDKROOT}/usr/lib/
 	cp -f ${.OBJDIR}/llvm_target/compiler-rt/lib/ravynos/libclang_rt.cc_kext.a \
@@ -126,8 +127,18 @@ libunwind: runtime
 #                             LIBC++
 # ------------------------------------------------------------------------
 
+# arm64 (lane A3): -isystem${RAVYN_SDKROOT}/usr/include/c++/v1 breaks the
+# <stddef.h> include_next chain (objdir wrapper -> SDK c++/v1 wrapper ->
+# nothing; global size_t/uint64_t undefined in cxxabi.h, host probe).
+# The objdir-generated c++/v1 headers are used anyway; drop it for arm64.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+LIBCXX_SDK_CXX =
+.else
+LIBCXX_SDK_CXX = -isystem${RAVYN_SDKROOT}/usr/include/c++/v1
+.endif
+
 LIBCXX_FLAGS = --target=${CpuArch}-apple-darwin \
-    -Wno-macro-redefined -isystem${RAVYN_SDKROOT}/usr/include/c++/v1 \
+    -Wno-macro-redefined ${LIBCXX_SDK_CXX} \
     -isystem${TOOLCHAIN}/usr/lib/clang/17/include -std=c++20 \
     -I${RAVYN_SDKROOT}/usr/local/include -I${RAVYN_SDKROOT}/usr/include \
     -DCRT_HAS_128BIT -fuse-ld=${LD} -Wno-unused-command-line-argument \

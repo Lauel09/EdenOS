@@ -5,8 +5,8 @@ E9CTL:colorlists=(
     Crayons,
     "Web Safe Colors"
 )
-E9CTL:systemlist=0x600003c4d630
-E9CTL:controlcolor=0x60000117f5d0
+E9CTL:systemlist=0x6000020fd630
+E9CTL:controlcolor=0x600000ddc8d0
 E9CTL:step=content
 E9CTL:step=field
 E9CTL:step=button

@@ -63,6 +63,26 @@ kminit(void)
 	initialized = 1;
 }
 
+#if defined(__arm64__)
+/* ravyn lane A1f: bounded trace budget for the /dev/console open hunt. */
+static int
+ravyn_a1f_trace_budget(void)
+{
+	static int on = -1;
+	static uint32_t left = 24;
+
+	if (on < 0) {
+		uint32_t v = 0;
+		on = (PE_parse_boot_argn("ravyn_el0trace", &v, sizeof(v)) && v) ? 1 : 0;
+	}
+	if (!on || left == 0) {
+		return 0;
+	}
+	left--;
+	return 1;
+}
+#endif
+
 /*
  * cdevsw interface to km driver.
  */
@@ -74,6 +94,12 @@ kmopen(dev_t dev, int flag, __unused int devtype, proc_t pp)
 	struct winsize *wp;
 	int             ret;
 
+#if defined(__arm64__)
+	if (ravyn_a1f_trace_budget()) {
+		printf("RAVYN_KMOPEN enter maj=%d min=%d flag=0x%x tty=%p\n",
+		    major(dev), minor(dev), flag, (void *)km_tty[minor(dev) < 1 ? minor(dev) : 0]);
+	}
+#endif
 	unit = minor(dev);
 	if (unit >= 1) {
 		return ENXIO;
@@ -82,6 +108,11 @@ kmopen(dev_t dev, int flag, __unused int devtype, proc_t pp)
 	tp = km_tty[unit];
 
 	tty_lock(tp);
+#if defined(__arm64__)
+	if (ravyn_a1f_trace_budget()) {
+		printf("RAVYN_KMOPEN locked state=0x%x line=%d\n", tp->t_state, tp->t_line);
+	}
+#endif
 
 	tp->t_oproc = kmstart;
 	tp->t_param = NULL;
@@ -103,6 +134,11 @@ kmopen(dev_t dev, int flag, __unused int devtype, proc_t pp)
 	tp->t_state |= TS_CARR_ON;      /* lie and say carrier exists and is
 	                                 * on. */
 	ret = ((*linesw[tp->t_line].l_open)(dev, tp));
+#if defined(__arm64__)
+	if (ravyn_a1f_trace_budget()) {
+		printf("RAVYN_KMOPEN l_open returned %d\n", ret);
+	}
+#endif
 	{
 		PE_Video        video;
 		wp = &tp->t_winsize;

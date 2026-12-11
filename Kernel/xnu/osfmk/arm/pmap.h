@@ -138,7 +138,13 @@ typedef struct pmap_cpu_data pmap_cpu_data_t;
 
 #if defined(__arm64__)
 
+#if defined(ARM64_BOARD_CONFIG_BCM2837)
+/* ravyn QEMU-virt: start.s installs up to 16 L3 pages in the KVA bootstrap
+ * map on top of the usual L1/L2 pages (Docs/arm64/A1c.md). */
+#define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 32)
+#else
 #define BOOTSTRAP_TABLE_SIZE (ARM_PGBYTES * 8)
+#endif
 
 typedef uint64_t        tt_entry_t;                                     /* translation table entry type */
 #define TT_ENTRY_NULL    ((tt_entry_t *) 0)

@@ -52,5 +52,16 @@ copyheaders:
 SUBDIR =
 #SUBDIR += user
 
+
+# arm64 (TARGET_ARCH=arm64): cross-compile for aarch64 against the arm64
+# SDK; board macro matches the A1 kernel config (makedefs/MakeInc.def:65).
+# arm/machine_routines.h declares ml_install_interrupt_handler outside
+# XNU_KERNEL_PRIVATE (unlike i386) using IOInterruptHandler from
+# IOKit/IOInterrupts.h, which not every TU includes first; force it.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_BCM2837
+LDFLAGS += --target=aarch64-apple-darwin19
+.endif
+
 .include <rvn.kext.mk>
 .include <bsd.subdir.mk>

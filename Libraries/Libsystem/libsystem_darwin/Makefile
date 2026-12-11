@@ -40,6 +40,14 @@ CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-include${RAVYN_SDKROOT}/usr/include/os/availability.h \
 	-include${.CURDIR}/../../openbsm/sys/bsm/audit.h
 
+# arm64 (lane A3): -I${XNU}/bsd makes <sys/cdefs.h> leave
+# __DARWIN_ONLY_64_BIT_INO_T undefined -> $INODE64 references arm64
+# libSystem does not export; same workaround as objc4/dyld until the
+# Kernel cdefs.h arch default lands. x86_64 unchanged.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+CFLAGS += -D__DARWIN_ONLY_64_BIT_INO_T=1
+.endif
+
 LDFLAGS = --target=${CpuArch}-apple-darwin -Wl,-syslibroot,${RAVYN_SDKROOT} \
 	-mmacos-version-min=${MACOS_VERSION_MIN} -nostdlib -nodefaultlibs \
 	-Wl,-current_version,10.15.0 -Wl,-compatibility_version,1.0.0 \

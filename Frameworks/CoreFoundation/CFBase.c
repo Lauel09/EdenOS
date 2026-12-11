@@ -889,6 +889,8 @@ extern void __HALT() {
 #else
     __asm__("int3");
 #endif
+#elif defined(__arm64__)
+    __asm__("brk #1");
 #endif
 }
 

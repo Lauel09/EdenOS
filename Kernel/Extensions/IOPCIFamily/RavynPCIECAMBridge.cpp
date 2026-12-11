@@ -1,0 +1,433 @@
+/*
+ * RavynPCIECAMBridge: ravyn ECAM PCIe host bridge for QEMU virt (arm64).
+ * See RavynPCIECAMBridge.h and Docs/arm64/A7.md.
+ */
+#if defined(__arm64__)
+
+#include <IOKit/system.h>
+#include <IOKit/pci/IOPCIBridge.h>
+#include <IOKit/pci/IOPCIPrivate.h>
+#include <IOKit/pci/IOPCIDevice.h>
+#include <IOKit/IODeviceMemory.h>
+#include <IOKit/IODeviceTreeSupport.h>
+#include <IOKit/IOLib.h>
+#include <IOKit/IOPlatformExpert.h>
+#include <libkern/c++/OSContainers.h>
+#include "RavynPCIECAMBridge.h"
+
+/* QEMU virt static memmap (fallback when the loader DT publishes no pci
+ * node yet): MMIO32 {0x10000000,0x2eff0000}, PIO {0x3eff0000,0x10000} are
+ * fixed (QEMU 11.1.3 binary memmap pairs at file offsets 0xa675a8/
+ * 0xa675b8, Docs/arm64/A7.md). ECAM is NOT fixed: with highmem=on QEMU
+ * floats it after RAM at runtime (ROUND_UP(256 GiB + 64 MiB + 1 MiB,
+ * 256 MiB) = 0x4010000000 for <=255 GiB RAM, see
+ * RAVYN_ECAM_FALLBACK_BASE below). MMIO64 has no fallback: it exists only
+ * when the host PA space fits it (INFO_NEEDED, A7.md). */
+#define RAVYN_ECAM_FALLBACK_BASE 0x4010000000ULL
+#define RAVYN_ECAM_FALLBACK_SIZE 0x10000000ULL
+#define RAVYN_MMIO32_FALLBACK_BASE 0x10000000ULL
+#define RAVYN_MMIO32_FALLBACK_SIZE 0x2eff0000ULL
+#define RAVYN_PIO_FALLBACK_BASE 0x3eff0000ULL
+#define RAVYN_PIO_FALLBACK_SIZE 0x00010000ULL
+
+#define super IOPCIBridge
+OSDefineMetaClassAndStructors(RavynPCIECAMBridge, IOPCIBridge)
+
+/* Plain single-register MMIO (HVF ISV rule, Docs/arm64/A2c.md). */
+static inline UInt32 ravynRd32(UInt64 addr)
+{
+    UInt32 v;
+    __asm__ volatile ("ldr %w0, [%1]" : "=r"(v) : "r"(addr) : "memory");
+    return v;
+}
+static inline void ravynWr32(UInt64 addr, UInt32 v)
+{
+    __asm__ volatile ("str %w1, [%0]" :: "r"(addr), "r"(v) : "memory");
+}
+
+static UInt64 pairU64(const UInt8 *p)
+{
+    const UInt32 *w = (const UInt32 *)p;
+    return ((UInt64)w[1] << 32) | w[0];
+}
+
+bool
+RavynPCIECAMBridge::readU64Pair(IOService *provider, const char *prop,
+                                UInt64 *addr, UInt64 *size)
+{
+    OSData *data = OSDynamicCast(OSData,
+        provider->getProperty(prop, gIODTPlane));
+    if (!data)
+        data = OSDynamicCast(OSData, provider->getProperty(prop));
+    if (!data || data->getLength() < 16)
+        return false;
+    const UInt8 *b = (const UInt8 *)data->getBytesNoCopy();
+    *addr = pairU64(b);
+    *size = pairU64(b + 8);
+    return true;
+}
+
+bool
+RavynPCIECAMBridge::lookupIntid(UInt32 bus, UInt32 dev, UInt32 fn,
+                                UInt32 pin, UInt64 *intid)
+{
+    for (UInt32 i = 0; i < fIntMapCount; i++) {
+        if (fIntMap[i][0] == bus && fIntMap[i][1] == dev &&
+            fIntMap[i][2] == fn && fIntMap[i][3] == pin) {
+            *intid = fIntMap[i][4];
+            return true;
+        }
+    }
+    return false;
+}
+
+bool
+RavynPCIECAMBridge::start(IOService *provider)
+{
+    fLock = IOSimpleLockAlloc();
+    if (!fLock)
+        return false;
+    fEcamMap = NULL;
+    fEcamBase = fEcamSize = fEcamVirt = 0;
+    fMmio32Base = fMmio32Size = 0;
+    fMmio64Base = fMmio64Size = 0;
+    fPioBase = fPioSize = 0;
+    fIntMapCount = 0;
+    fIntControllerName[0] = 0;
+    return super::start(provider);
+}
+
+bool
+RavynPCIECAMBridge::configure(IOService *provider)
+{
+    /* ECAM window: ravyn "ecam-reg" wins, then standard "reg" pair 0. */
+    if (!readU64Pair(provider, "ecam-reg", &fEcamBase, &fEcamSize))
+        readU64Pair(provider, "reg", &fEcamBase, &fEcamSize);
+    if (!fEcamBase || !fEcamSize) {
+        fEcamBase = RAVYN_ECAM_FALLBACK_BASE;
+        fEcamSize = RAVYN_ECAM_FALLBACK_SIZE;
+        IOLog("RavynPCIECAMBridge: no DT ECAM window, using QEMU virt "
+              "fallback base=0x%llx size=0x%llx\n", fEcamBase, fEcamSize);
+    }
+    if (!readU64Pair(provider, "mmio32-reg", &fMmio32Base, &fMmio32Size)) {
+        fMmio32Base = RAVYN_MMIO32_FALLBACK_BASE;
+        fMmio32Size = RAVYN_MMIO32_FALLBACK_SIZE;
+    }
+    readU64Pair(provider, "mmio64-reg", &fMmio64Base, &fMmio64Size);
+    if (!readU64Pair(provider, "pio-reg", &fPioBase, &fPioSize)) {
+        fPioBase = RAVYN_PIO_FALLBACK_BASE;
+        fPioSize = RAVYN_PIO_FALLBACK_SIZE;
+    }
+
+    /* DT interrupt-map: repeated {bus, dev, fn, pin, GIC INTID} u64s. */
+    {
+        OSData *data = OSDynamicCast(OSData,
+            provider->getProperty("interrupt-map", gIODTPlane));
+        if (!data)
+            data = OSDynamicCast(OSData,
+                provider->getProperty("interrupt-map"));
+        if (data && data->getLength() >= 40) {
+            const UInt8 *b = (const UInt8 *)data->getBytesNoCopy();
+            UInt32 n = data->getLength() / 40;
+            if (n > RAVYN_PCI_INT_MAP_MAX)
+                n = RAVYN_PCI_INT_MAP_MAX;
+            for (UInt32 i = 0; i < n; i++)
+                for (int k = 0; k < 5; k++)
+                    fIntMap[i][k] = pairU64(b + i * 40 + k * 8);
+            fIntMapCount = n;
+        }
+        OSString *ctl = OSDynamicCast(OSString,
+            provider->getProperty("interrupt-controller-name", gIODTPlane));
+        if (!ctl)
+            ctl = OSDynamicCast(OSString,
+                provider->getProperty("interrupt-controller-name"));
+        if (ctl) {
+            const char *s = ctl->getCStringNoCopy();
+            if (s)
+                strncpy(fIntControllerName, s, sizeof(fIntControllerName) - 1);
+        }
+    }
+
+    /* ECAM is device MMIO: the kernel runs with V=P only over RAM, so
+     * config space needs an explicit pmap mapping (same pattern as
+     * RavynAHCIPort's BAR map). */
+    {
+        IOMemoryDescriptor *desc = IOMemoryDescriptor::withPhysicalAddress(
+            (IOPhysicalAddress)fEcamBase, (IOByteCount)fEcamSize,
+            kIODirectionNone | kIOMemoryMapperNone);
+        if (!desc)
+            return false;
+        fEcamMap = desc->map(kIOMapAnywhere);
+        desc->release();
+        if (!fEcamMap) {
+            IOLog("RavynPCIECAMBridge: cannot map ECAM 0x%llx+0x%llx\n",
+                  fEcamBase, fEcamSize);
+            return false;
+        }
+        fEcamVirt = (UInt64)(uintptr_t)fEcamMap->getVirtualAddress();
+    }
+
+    /* Host bridge must answer on ECAM before we claim buses. An
+     * unassigned window reads 0 (round 2/4 evidence) and an absent
+     * function reads 0xffffffff, so both are rejected. */
+    {
+        UInt32 id = ravynRd32(fEcamVirt);
+        if (id == 0 || (id & 0xffffu) == 0xffffu) {
+            IOLog("RavynPCIECAMBridge: no host bridge at ECAM 0x%llx "
+                  "(virt 0x%llx, id=0x%x)\n", fEcamBase, fEcamVirt, id);
+            return false;
+        }
+    }
+
+    /* BAR assignment ranges for IOPCIConfigurator (addHostBridge). */
+    if (fMmio32Size)
+        addBridgeMemoryRange(fMmio32Base, fMmio32Size, true);
+    if (fMmio64Size)
+        addBridgePrefetchableMemoryRange(fMmio64Base, fMmio64Size);
+    /* No IO range: arm64 has no port-I/O space; IO BARs behind the PIO
+     * window are not mapped by IOPCIFamily (A7.md). */
+
+    setProperty("ravyn-pci-ecam-base", fEcamBase, 64);
+    setProperty("ravyn-pci-ecam-size", fEcamSize, 64);
+    setProperty("ravyn-pci-mmio32-base", fMmio32Base, 64);
+    setProperty("ravyn-pci-mmio64-base", fMmio64Base, 64);
+    IOLog("RavynPCIECAMBridge: ECAM 0x%llx+0x%llx MMIO32 0x%llx+0x%llx "
+          "MMIO64 0x%llx+0x%llx INTmap=%u\n",
+          fEcamBase, fEcamSize, fMmio32Base, fMmio32Size,
+          fMmio64Base, fMmio64Size, fIntMapCount);
+    return super::configure(provider);
+}
+
+void
+RavynPCIECAMBridge::free()
+{
+    if (fLock) {
+        IOSimpleLockFree(fLock);
+        fLock = NULL;
+    }
+    OSSafeReleaseNULL(fEcamMap);
+    super::free();
+}
+
+UInt8 RavynPCIECAMBridge::firstBusNum(void) { return 0; }
+
+UInt8
+RavynPCIECAMBridge::lastBusNum(void)
+{
+    UInt64 buses = fEcamSize >> 20;
+    if (buses == 0 || buses > 256)
+        buses = 256;
+    return (UInt8)(buses - 1);
+}
+
+IOPCIAddressSpace
+RavynPCIECAMBridge::getBridgeSpace(void)
+{
+    IOPCIAddressSpace space;
+    space.bits = 0;
+    return space;
+}
+
+IODeviceMemory *
+RavynPCIECAMBridge::ioDeviceMemory(void)
+{
+    return NULL; /* no mapped host IO space on arm64 (see configure) */
+}
+
+/* ECAM address for a config access; extended offset bits live in
+ * space.es.registerNumExtended (IOPCIDevice::extendedConfigRead32). */
+UInt32
+RavynPCIECAMBridge::cfgRead32(IOPCIAddressSpace space, UInt8 offset)
+{
+    UInt32 full = ((UInt32)space.es.registerNumExtended << 8) | offset;
+    UInt64 addr = fEcamVirt
+        + (((UInt64)space.s.busNum << 20) | ((UInt64)space.s.deviceNum << 15)
+           | ((UInt64)space.s.functionNum << 12)) + full;
+    return ravynRd32(addr);
+}
+
+void
+RavynPCIECAMBridge::cfgWrite32(IOPCIAddressSpace space, UInt8 offset, UInt32 data)
+{
+    UInt32 full = ((UInt32)space.es.registerNumExtended << 8) | offset;
+    UInt64 addr = fEcamVirt
+        + (((UInt64)space.s.busNum << 20) | ((UInt64)space.s.deviceNum << 15)
+           | ((UInt64)space.s.functionNum << 12)) + full;
+    ravynWr32(addr, data);
+}
+
+UInt32
+RavynPCIECAMBridge::configRead32(IOPCIAddressSpace space, UInt8 offset)
+{
+    IOSimpleLockLock(fLock);
+    UInt32 v = cfgRead32(space, offset);
+    IOSimpleLockUnlock(fLock);
+    return v;
+}
+
+void
+RavynPCIECAMBridge::configWrite32(IOPCIAddressSpace space, UInt8 offset, UInt32 data)
+{
+    IOSimpleLockLock(fLock);
+    cfgWrite32(space, offset, data);
+    IOSimpleLockUnlock(fLock);
+}
+
+UInt16
+RavynPCIECAMBridge::configRead16(IOPCIAddressSpace space, UInt8 offset)
+{
+    IOSimpleLockLock(fLock);
+    UInt32 v = cfgRead32(space, offset & ~3u);
+    IOSimpleLockUnlock(fLock);
+    return (UInt16)(v >> ((offset & 2u) * 8));
+}
+
+void
+RavynPCIECAMBridge::configWrite16(IOPCIAddressSpace space, UInt8 offset, UInt16 data)
+{
+    IOSimpleLockLock(fLock);
+    UInt32 v = cfgRead32(space, offset & ~3u);
+    v &= ~(0xffffu << ((offset & 2u) * 8));
+    v |= ((UInt32)data << ((offset & 2u) * 8));
+    cfgWrite32(space, offset & ~3u, v);
+    IOSimpleLockUnlock(fLock);
+}
+
+UInt8
+RavynPCIECAMBridge::configRead8(IOPCIAddressSpace space, UInt8 offset)
+{
+    IOSimpleLockLock(fLock);
+    UInt32 v = cfgRead32(space, offset & ~3u);
+    IOSimpleLockUnlock(fLock);
+    return (UInt8)(v >> ((offset & 3u) * 8));
+}
+
+void
+RavynPCIECAMBridge::configWrite8(IOPCIAddressSpace space, UInt8 offset, UInt8 data)
+{
+    IOSimpleLockLock(fLock);
+    UInt32 v = cfgRead32(space, offset & ~3u);
+    v &= ~(0xffu << ((offset & 3u) * 8));
+    v |= ((UInt32)data << ((offset & 3u) * 8));
+    cfgWrite32(space, offset & ~3u, v);
+    IOSimpleLockUnlock(fLock);
+}
+
+/* ECAM config scan for one bus. Base IOPCIBridge::probeBus only publishes
+ * pre-created DT nubs, so scan here and publishNub() each function the
+ * same way the base DT loop does (props -> init -> initializeNub ->
+ * capability subset -> publishNub). Secondary buses behind PCIe bridges
+ * are not rescanned (A7.md limitation). */
+void
+RavynPCIECAMBridge::probeBus(IOService *, UInt8 busNum)
+{
+    UInt32 index = 0;
+    for (UInt32 dev = 0; dev < 32; dev++) {
+        IOPCIAddressSpace sp0;
+        sp0.bits = 0;
+        sp0.s.busNum = busNum;
+        sp0.s.deviceNum = (unsigned)dev;
+        sp0.s.functionNum = 0;
+        UInt32 id0 = configRead32(sp0, 0x00);
+        if (id0 == 0 || (id0 & 0xffff) == 0xffff)
+            continue;
+        UInt32 r0c = configRead32(sp0, 0x0c);
+        UInt32 maxfn = (r0c & (1u << 23)) ? 8 : 1;
+        for (UInt32 fn = 0; fn < maxfn; fn++) {
+            IOPCIAddressSpace sp = sp0;
+            sp.s.functionNum = (unsigned)fn;
+            UInt32 id = fn ? configRead32(sp, 0x00) : id0;
+            if (id == 0 || (id & 0xffff) == 0xffff)
+                continue;
+            UInt32 r08 = configRead32(sp, 0x08);
+            UInt32 r2c = configRead32(sp, 0x2c);
+            UInt32 vendor = id & 0xffff;
+            UInt32 device = id >> 16;
+            UInt32 rev = r08 & 0xff;
+            UInt32 classCode = (r08 >> 8) & 0xffffff;
+
+            char nameBuf[24];
+            snprintf(nameBuf, sizeof(nameBuf), "pci%04x,%04x", vendor, device);
+
+            OSDictionary *props = OSDictionary::withCapacity(10);
+            if (!props)
+                continue;
+            props->setObject("name", OSString::withCString(nameBuf));
+            props->setObject("vendor-id", OSNumber::withNumber(vendor, 32));
+            props->setObject("device-id", OSNumber::withNumber(device, 32));
+            props->setObject("class-code", OSNumber::withNumber(classCode, 32));
+            props->setObject("revision-id", OSNumber::withNumber(rev, 32));
+            props->setObject("subsystem-vendor-id",
+                             OSNumber::withNumber(r2c & 0xffff, 32));
+            props->setObject("subsystem-id",
+                             OSNumber::withNumber(r2c >> 16, 32));
+            IOPCIAddressSpace regSpace = sp;
+            regSpace.s.registerNum = 0;
+            regSpace.s.space = kIOPCIConfigSpace;
+            regSpace.s.reloc = 0;
+            regSpace.s.prefetch = 0;
+            regSpace.s.t = 0;
+            regSpace.s.resv = 0;
+            props->setObject("reg", OSData::withBytes(&regSpace, 4));
+
+            IOPCIDevice *nub = createNub(props);
+            if (!nub) {
+                props->release();
+                continue;
+            }
+            if (!nub->init(props)) {
+                nub->release();
+                props->release();
+                continue;
+            }
+            initializeNub(nub, props);
+            props->release();
+
+            /* headerType/power/msi/express capability fields stay zeroed:
+             * IOPCIDevice::reserved is protected and only IOPCIBridge is a
+             * friend (IOPCIDevice.h:375), so this subclass cannot fill them
+             * without touching Apple files. Consequences: PM, MSI and PCIe
+             * ASPM stay inert; matching and BAR assignment use the props
+             * above. Root mount works via polling (RavynAHCIPort). */
+
+            /* INTx via DT interrupt-map (MSI is a later lane). No entry:
+             * leave InterruptLine untouched; drivers such as
+             * RavynAHCIPort poll when no interrupt source resolves.
+             * The GIC INTID is deliberately NOT written to the PCI
+             * InterruptLine byte: that field is a legacy PIC IRQ number,
+             * not a GIC INTID. SPI enable/routing needs an arm64
+             * IOInterruptController (A1c) plus a pe_gicv3 SPI-enable API
+             * (A2e), neither of which exists yet (Docs/arm64/A7.md). */
+            {
+                UInt32 pin = configRead8(sp, kIOPCIConfigInterruptPin);
+                UInt64 intid = 0;
+                if (pin >= 1 && pin <= 4 &&
+                    lookupIntid(busNum, dev, fn, pin, &intid)) {
+                    nub->setProperty("ravyn-pci-intid", intid, 64);
+                    if (fIntControllerName[0]) {
+                        OSArray *ctls = OSArray::withCapacity(1);
+                        OSArray *specs = OSArray::withCapacity(1);
+                        if (ctls && specs) {
+                            ctls->setObject(OSString::withCString(
+                                fIntControllerName));
+                            UInt32 spec = (UInt32)intid;
+                            specs->setObject(OSData::withBytes(&spec, 4));
+                            nub->setProperty(gIOInterruptControllersKey, ctls);
+                            nub->setProperty(gIOInterruptSpecifiersKey, specs);
+                        }
+                        OSSafeReleaseNULL(ctls);
+                        OSSafeReleaseNULL(specs);
+                    }
+                    IOLog("RavynPCIECAMBridge: %s bus%u dev%u fn%u pin%u "
+                          "-> GIC INTID %llu\n", nameBuf, busNum, dev, fn,
+                          pin, intid);
+                }
+            }
+
+            publishNub(nub, index++);
+            nub->release();
+        }
+    }
+}
+
+#endif /* __arm64__ */

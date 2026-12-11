@@ -178,6 +178,7 @@ enum {
 /* Completion codes (event TRB status[31:24]) */
 #define TRB_CC(status)       (((status) >> 24) & 0xFF)
 #define TRB_CC_SUCCESS        1
+#define TRB_CC_STALL          6
 #define TRB_CC_SHORT_PACKET   13
 
 /* Setup stage TRT (transfer type) field, control[17:16] */

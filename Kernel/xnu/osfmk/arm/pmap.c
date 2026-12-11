@@ -9841,6 +9841,8 @@ arm_fast_fault_internal(
 	pt_entry_t      spte = ARM_PTE_TYPE_FAULT;
 	int             pai;
 	pmap_paddr_t    pa;
+	/* ravyn lane A1f: fast-fault trace state (diagnostic only). */
+	int             ravyn_rf = 0, ravyn_mf = 0, ravyn_clear = -1;
 	VALIDATE_PMAP(pmap);
 
 	PMAP_LOCK(pmap);
@@ -9911,6 +9913,11 @@ arm_fast_fault_internal(
 	}
 #endif /* __APRR_SUPPORTED__*/
 
+	/* ravyn lane A1f: bounded fast-fault trace (boot-arg ravyn_el0trace=1)
+	 * (diagnostic only; distinguishes AF-in-table vs TLB-stale loops). */
+	ravyn_rf = IS_REFFAULT_PAGE(pai) ? 1 : 0;
+	ravyn_mf = IS_MODFAULT_PAGE(pai) ? 1 : 0;
+
 	if ((IS_REFFAULT_PAGE(pai)) ||
 	    ((fault_type & VM_PROT_WRITE) && IS_MODFAULT_PAGE(pai))) {
 		/*
@@ -9930,7 +9937,8 @@ arm_fast_fault_internal(
 			CLR_MODFAULT_PAGE(pai);
 		}
 
-		if (arm_clear_fast_fault((ppnum_t)atop(pa), fault_type)) {
+		ravyn_clear = arm_clear_fast_fault((ppnum_t)atop(pa), fault_type) ? 1 : 0;
+		if (ravyn_clear) {
 			/*
 			 * Should this preserve KERN_PROTECTION_FAILURE?  The
 			 * cost of not doing so is a another fault in a case
@@ -9943,6 +9951,23 @@ arm_fast_fault_internal(
 #if __APRR_SUPPORTED__
 out:
 #endif /* __APRR_SUPPORTED__*/
+	/* ravyn lane A1f: see ravyn_rf above (diagnostic only). */
+	{
+		static int ravyn_ff_on = -1;
+		static uint32_t ravyn_ff_count = 0;
+
+		if (ravyn_ff_on < 0) {
+			uint32_t v = 0;
+			ravyn_ff_on = (PE_parse_boot_argn("ravyn_el0trace", &v, sizeof(v)) && v) ? 1 : 0;
+		}
+		if (ravyn_ff_on && ravyn_ff_count < 96) {
+			ravyn_ff_count++;
+			kprintf("RAVYN_FASTFAULT n=%u va=0x%016llx spte=0x%016llx af=%u rf=%d mf=%d clear=%d result=0x%x ftype=0x%x asid=0x%x\n",
+			    ravyn_ff_count, (uint64_t)va, (uint64_t)spte,
+			    (spte & ARM_PTE_AF) ? 1 : 0, ravyn_rf, ravyn_mf,
+			    ravyn_clear, result, fault_type, pmap->hw_asid);
+		}
+	}
 	UNLOCK_PVH(pai);
 	PMAP_UNLOCK(pmap);
 	return result;

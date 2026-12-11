@@ -29,7 +29,7 @@
 int32_t msgtracer_log_with_keys(const char* domain, ...)
 {
     va_list args;
-    va_start(domain, args);
+    va_start(args, domain);
     int32_t result = msgtracer_vlog_with_keys(domain, args);
     va_end(args);
     return result;

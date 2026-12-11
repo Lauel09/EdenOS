@@ -12,6 +12,7 @@
 #include <kern/simple_lock.h>
 #include <os/log_private.h>
 #include <libkern/section_keywords.h>
+#include <pexpert/arm64/ravyn_early_trace.h>	/* lane A1c late trace */
 
 /* Globals */
 void            (*PE_kputc)(char c) = 0;
@@ -27,6 +28,8 @@ PE_init_kprintf(boolean_t vm_initialized)
 {
 	unsigned int    boot_arg;
 
+	RAVYN_LATE_PUTC(0x70);	/* 'p': PE_init_kprintf entered */
+
 	if (PE_state.initialized == FALSE) {
 		panic("Platform Expert not initialized");
 	}
@@ -37,14 +40,22 @@ PE_init_kprintf(boolean_t vm_initialized)
 		if (PE_parse_boot_argn("debug", &boot_arg, sizeof(boot_arg))) {
 			if (boot_arg & DB_KPRT) {
 				disable_serial_output = FALSE;
+				RAVYN_LATE_PUTC(0x31);	/* '1': debug parse + DB_KPRT */
+			} else {
+				RAVYN_LATE_PUTC(0x32);	/* '2': debug parse, DB_KPRT clear */
 			}
+		} else {
+			RAVYN_LATE_PUTC(0x33);	/* '3': debug parse not found */
 		}
 
+		RAVYN_LATE_PUTC(0x71);	/* 'q': before serial_init */
 		if (serial_init()) {
 			PE_kputc = serial_putc_crlf;
 		} else {
 			PE_kputc = cnputc;
 		}
+		RAVYN_LATE_PUTC(PE_kputc == serial_putc_crlf ? 0x34 : 0x35);	/* '4'/'5': PE_kputc serial/cnputc */
+		RAVYN_LATE_PUTC(0x72);	/* 'r': serial_init returned */
 	}
 }
 

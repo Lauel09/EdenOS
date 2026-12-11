@@ -56,6 +56,14 @@ COMMONFLAGS = -w --target=${CpuArch}-apple-darwin -dylib \
 	-I${RAVYN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/EXTERNAL_HEADERS
 
+# arm64 (lane A3): <sys/stat.h> resolves to Kernel/xnu/bsd/sys/stat.h
+# here (-I above), whose cdefs.h leaves __DARWIN_ONLY_64_BIT_INO_T
+# undefined -> $INODE64 symbols arm64 libSystem does not export (host
+# SDK sys/cdefs.h MacOSX block: non-x86 arches get 1). x86_64 unchanged.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+COMMONFLAGS += -D__DARWIN_ONLY_64_BIT_INO_T=1
+.endif
+
 C_INCS= \
 	-include${SDK_SOURCE_DIR}/usr/include/AvailabilityInternal.h \
 	-include${SDK_SOURCE_DIR}/usr/include/AvailabilityVersions.h \

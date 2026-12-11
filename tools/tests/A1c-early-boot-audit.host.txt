@@ -1,0 +1,27 @@
+PASS plain kernel present (../build/sysroot-arm64/System/Library/Kernels/kernel)
+PASS plain kernel is Mach-O arm64
+PASS symbols _start_first_cpu/_arm_vm_init/_PE_slide_devicetree present
+PASS objdump _start_first_cpu produced output
+PASS Fix1: arm_vm_init calls PE_slide_devicetree
+PASS Fix4: no strb wzr flag-clear in start_first_cpu
+PASS Fix4: xzr zeroing loop in start_first_cpu
+PASS Fix2: qemu-virt-io string in kernel (panic-log skip)
+PASS A1b C traces present ([A1b] arm_init)
+PASS Darwin banner string present (R4 source)
+PASS Fix3: MAX_CPUS guard in machine_routines.c source
+PASS Fix1: PE_slide_devicetree call in arm_vm_init.c source
+PASS loader _Static_assert boot_args offset 8
+PASS loader _Static_assert boot_args offset 16
+PASS loader _Static_assert boot_args offset 24
+PASS loader _Static_assert boot_args offset 32
+PASS loader _Static_assert boot_args offset 40
+PASS loader _Static_assert boot_args offset 88
+PASS loader _Static_assert boot_args offset 96
+PASS loader _Static_assert boot_args offset 104
+PASS loader _Static_assert boot_args offset 108
+PASS loader _Static_assert boot_args offset 720
+PASS loader _Static_assert boot_args offset 728
+PASS loader _Static_assert sizeof(boot_args)==736
+PASS kernelcache absent (no shadowing)
+PASS x86_64 sysroot kernel still x86_64 (untouched)
+A1c-early-boot-audit: pass=26 fail=0

@@ -212,6 +212,23 @@ ifndef ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG
 export ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG := $(shell $(EMBEDDED_DEVICE_MAP) -db $(EDM_DBPATH) -query SELECT DISTINCT KernelMachOArchitecture FROM Targets WHERE KernelPlatform IS \"$(CURRENT_MACHINE_CONFIG_LC)\" LIMIT 1 || echo UNKNOWN )
 endif
 
+# RavynOS (A1): with PLATFORM=MacOSX there is no embedded_device_map, so the
+# query above yields UNKNOWN (or empty: /bin/sh rejects the bare "-db" option
+# before the "|| echo UNKNOWN" can run) and clang would get "-arch UNKNOWN" /
+# "-arch <next flag>". Fall back to plain arm64 for ARM64 configs
+# (T7000/BCM2837 class; arm64e SoCs still get their string from the device map
+# when one is present). x86 paths unaffected.
+ifeq ($(strip $(ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG)),)
+ifeq ($(CURRENT_ARCH_CONFIG),ARM64)
+export ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG := arm64
+endif
+endif
+ifeq ($(filter UNKNOWN,$(ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG)),UNKNOWN)
+ifeq ($(CURRENT_ARCH_CONFIG),ARM64)
+export ARCH_STRING_FOR_CURRENT_MACHINE_CONFIG := arm64
+endif
+endif
+
 #
 # This can have false negatives, and is used to avoid calling CTF when we'll build a static KC
 #
@@ -624,6 +641,7 @@ LDFLAGS_KERNEL_GENARM64 = \
     -Wl,-rename_section,__TEXT,__stubs,__TEXT_EXEC,__stubs \
     -Wl,-rename_section,__TEXT,initcode,__TEXT_EXEC,initcode \
     -Wl,-sectcreate,"__PLK_TEXT_EXEC",__text,/dev/null \
+    -Wl,-segprot,"__PLK_TEXT_EXEC",r-x,r-x \
     -Wl,-sectcreate,__PRELINK_DATA,__data,/dev/null \
     -Wl,-sectcreate,"__PLK_DATA_CONST",__data,/dev/null \
     -Wl,-sectcreate,"__PLK_LLVM_COV",__llvm_covmap,/dev/null \

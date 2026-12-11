@@ -1478,7 +1478,7 @@ int SLSGetUnifiedKeyMapping(unsigned long long *out)
   if (out != NULL) *(unsigned char *)out = 0;
   return kSLSErrorSuccess; }
 
-CGSize SLSStatusBarGetRequiredSpace(void)               /* row 8: host {190,0} */
+CGSize SLSStatusBarGetRequiredSpace(void)               /* row 8: width is WS session state (190 earlier session, 182 2026-11-27, 204 2026-12-10; spec sls-statusbar-required-space.md R5); host leaves height unwritten (R2) */
 { return CGSizeMake(190.0, 0.0); }
 
 /* Rows 9-14 are data, not functions.  kSLSMenuBarRTLKey's value differs from

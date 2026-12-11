@@ -20,6 +20,7 @@ DATAFILES = \
 	twister.h \
 	hurricane.h \
 	BCM2837.h \
+	ravyn_early_trace.h \
 	spr_locks.h
 
 

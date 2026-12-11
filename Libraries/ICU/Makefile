@@ -9,8 +9,16 @@ LDFLAGS =--sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-fuse-ld=${LD}
 # Libraries for the merged libicucore link only.  They cannot be in LDFLAGS:
 # configure's compiler probes run before libicudata.dylib exists.
+# arm64 (lane A3): compiler-rt's objdir is under MAKEOBJDIRPREFIX
+# (../build/out/arm64-obj), not ../build, and its archive is installed
+# into the (arm64) SDK; use the SDK copy there.  x86_64 path unchanged.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+ICU_LINK_LIBS = -L${.OBJDIR}/target/lib -licudata -lc++ \
+	${RAVYN_SDKROOT}/usr/lib/libclang_rt.osx.a
+.else
 ICU_LINK_LIBS = -L${.OBJDIR}/target/lib -licudata -lc++ \
 	${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Libraries/llvm_target/compiler-rt/lib/ravynos/libclang_rt.osx.a
+.endif
 
 # Apple ships /usr/lib/libicucore.A.dylib with unversioned symbol names, so
 # build with renaming disabled to match its ABI (nm -gU must show no _78
@@ -30,6 +38,26 @@ EXTRA_FLAGS += --with-cross-build=${.OBJDIR}/native \
 	--host=${CpuArch}-apple-darwin --build=${CFG_GUESS}
 .endif
 
+# arm64 (lane A3): on Apple silicon the kernel kills a freshly linked
+# in-place Mach-O file whose vnode still carries the stale code-signature
+# blob from ld64's write (observed: target/bin/icupkg and the ICU dylibs
+# SIGKILL on exec; an identical copy at a new vnode runs, and `codesign
+# --force -s -` on the original also fixes it).  Retry the build after
+# replacing each Mach-O file with an identical copy.  arm64-only; the
+# x86_64 build never executes arm64 host tools.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+ICU_MAKE_TARGET = ok=1; for i in 1 2 3; do \
+	  ${GMAKE} -C ${.OBJDIR}/target && { ok=0; break; }; \
+	  find ${.OBJDIR}/target -type f \( -perm -111 -o -name '*.dylib*' \) | \
+	  while read f; do \
+	    file -b "$$f" | grep -q '^Mach-O' || continue; \
+	    cp -p "$$f" "$$f.a3new" && mv "$$f.a3new" "$$f"; \
+	  done; \
+	done; exit $$ok
+.else
+ICU_MAKE_TARGET = ${GMAKE} -C ${.OBJDIR}/target
+.endif
+
 all: libicucore.A.dylib
 
 lib${LIB}.a: ${.CURDIR}/Makefile
@@ -47,8 +75,8 @@ lib${LIB}.a: ${.CURDIR}/Makefile
 	  CC=${CC} CXX=${CXX} CPP="${CC} -E" LD=${LD} AR=${AR} \
 	  STRIP=${STRIP} MAKEFLAGS="" \
 	  ${.CURDIR}/source/runConfigureICU MacOSX ${EXTRA_FLAGS}
-	unset MACOSX_DEPLOYMENT_TARGET; MAKEFLAGS="" \
-	  ${GMAKE} -C ${.OBJDIR}/target
+	unset MACOSX_DEPLOYMENT_TARGET; MAKEFLAGS=; export MAKEFLAGS; \
+	  ${ICU_MAKE_TARGET}
 
 libicucore.A.dylib: lib${LIB}.a
 	${TOOLS}/install_name_tool -id /usr/lib/libicudata.dylib \

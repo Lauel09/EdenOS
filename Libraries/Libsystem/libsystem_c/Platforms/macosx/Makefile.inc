@@ -19,6 +19,10 @@ FEATURE_THERM_NOTIFICATION_APIS = 1
 
 # No pre-1050 variants (should match sys/cdefs.h)
 #FEATURE_ONLY_1050_VARIANTS = 1
+.if CURRENT_ARCH (arm64|aarch64)$
+# MacOSX arm64 sys/cdefs.h has __DARWIN_ONLY_VERS_1050 == 1
+FEATURE_ONLY_1050_VARIANTS = 1
+.endif
 
 # No legacy variants (should match sys/cdefs.h)
 .if CURRENT_ARCH 64$
@@ -27,6 +31,10 @@ FEATURE_ONLY_UNIX_CONFORMANCE = 1
 
 # Only 64-bit ino_t (should match sys/cdefs.h)
 #FEATURE_ONLY_64_BIT_INO_T = 1
+.if CURRENT_ARCH (arm64|aarch64)$
+# MacOSX arm64 sys/cdefs.h has __DARWIN_ONLY_64_BIT_INO_T == 1
+FEATURE_ONLY_64_BIT_INO_T = 1
+.endif
 
 # Patch 3333969
 FEATURE_PATCH_3333969 = 1

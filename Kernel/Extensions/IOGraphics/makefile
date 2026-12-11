@@ -47,5 +47,25 @@ CFLAGS += -include${.CURDIR}/shims.h
 
 #SUBDIR = IOGraphicsFamily IONDRVSupport
 
+
+# arm64 (TARGET_ARCH=arm64): cross-compile for aarch64 against the arm64
+# SDK; board macro matches the A1 kernel config (makedefs/MakeInc.def:65).
+# arm/machine_routines.h declares ml_install_interrupt_handler outside
+# XNU_KERNEL_PRIVATE (unlike i386) using IOInterruptHandler from
+# IOKit/IOInterrupts.h, which not every TU includes first; force it.
+# shims.h must come after IOInterrupts.h: it pulls IOLib.h -> IOLocks.h ->
+# machine_routines.h before any source header runs.
+# GRAPHICS_MODE (PE_Video.v_display) is defined only in pexpert/i386/boot.h
+# (=1, boot.h:108); the arm64 boot.h has no such macro.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+CFLAGS := ${CFLAGS:N*shims.h}
+# CONFIG_EMBEDDED + ravyn-arm64-embedded.h (TARGET_OS_IPHONE=1) match the embedded BCM2837 kernel (OSMetaClass.h:161/171): vtable padding 0.
+CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_BCM2837 -DCONFIG_EMBEDDED \
+	-DGRAPHICS_MODE=1 \
+	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/ravyn-arm64-embedded.h \
+	-include IOKit/IOInterrupts.h -include${.CURDIR}/shims.h
+LDFLAGS += --target=aarch64-apple-darwin19
+.endif
+
 .include <rvn.kext.mk>
 .include <bsd.subdir.mk>

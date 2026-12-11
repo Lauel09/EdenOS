@@ -109,7 +109,7 @@ void  OSAtomicEnqueue( OSQueueHead *__list, void *__new, size_t __offset);
 __OSX_AVAILABLE_STARTING(__MAC_10_5, __IPHONE_4_0)
 void* OSAtomicDequeue( OSQueueHead *__list, size_t __offset);
 
-#if defined(__x86_64__) || defined(__i386__)
+#if defined(__x86_64__) || defined(__i386__) || defined(__arm64__)
 
 /*! @group Lockless atomic fifo enqueue and dequeue
  * These routines manipulate singly-linked FIFO lists.
@@ -120,7 +120,7 @@ void* OSAtomicDequeue( OSQueueHead *__list, size_t __offset);
 	You should always initialize a fifo queue head structure with the
 	initialization vector {@link OS_ATOMIC_FIFO_QUEUE_INIT} before use.
  */
-#if defined(__x86_64__)
+#if defined(__LP64__)
 
 typedef	volatile struct {
 	void	*opaque1;
@@ -184,7 +184,7 @@ void  OSAtomicFifoEnqueue( OSFifoQueueHead *__list, void *__new, size_t __offset
 __OSX_AVAILABLE_STARTING(__MAC_10_7, __IPHONE_NA)
 void* OSAtomicFifoDequeue( OSFifoQueueHead *__list, size_t __offset);
 
-#endif /* __i386__ || __x86_64__ */
+#endif /* __i386__ || __x86_64__ || __arm64__ */
 
 __END_DECLS
 

@@ -290,15 +290,37 @@ iokitHdrs = ${RAVYN_SDKROOT}/System/Library/Frameworks/IOKit.framework/Versions/
 # IOKitUser calls no syscall wrappers from that archive, so the flag was inert
 # even when the file happened to be there.  -lcc_kext stays: it is a compiler
 # support runtime staged by Kernel/Makefile:compiler_rt, not a syscall library.
+# arm64 (lane A3c): the arm64 SDK carries a real arm64 CoreFoundation
+# (Frameworks/CoreFoundation), so -undefined,warning is dropped and the
+# framework links against it (undefineds bind at load, as they already
+# do under -flat_namespace). A strict link still fails on 35 pre-existing
+# undefineds identical on x86_64 (514 total there): 28 IOKit-internal HID
+# symbols with no definition in IOKitUser, 4 CF-private SPI symbols
+# (__CFRunLoopSetOptionsReason, __CFXPC*) exported by neither CF build,
+# and _xpc_dictionary_get_remote_connection. tools/tests/wA3-build-arm64.sh
+# verifies every public CF symbol the framework references resolves in
+# the arm64 CoreFoundation. x86_64 keeps -undefined,warning unchanged.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+IOKIT_UNDEFINED = -Wl,-undefined,dynamic_lookup
+.else
+IOKIT_UNDEFINED = -Wl,-undefined,warning
+.endif
+
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-compatibility_version,1.0.0 -Wl,-current_version,275.0.0 \
-	-Wl,-flat_namespace -Wl,-undefined,warning \
+	-Wl,-flat_namespace ${IOKIT_UNDEFINED} \
         -L${RAVYN_SDKROOT}/usr/local/lib/kernel -lcc_kext -lkxld \
         -framework CoreFoundation -lobjc -lc++ -lz -lSystem
 
-all: copy_headers libkxld.a kext.subproj ${FRAMEWORK} to-sysroot
+# copy_headers must finish before any object compiles: TUs import
+# <IOKit/...> from the SDK framework this target populates (and it
+# recreates the Headers symlink at the end). Under -j the bare prereq
+# list raced ("IOKit/hid/IOHIDEvent.h file not found", and to-sysroot
+# copied an empty framework). .WAIT sequences the phases, as in
+# rvn.framework.mk's own `all:`.
+all: copy_headers .WAIT libkxld.a kext.subproj ${FRAMEWORK} .WAIT to-sysroot
 
-to-sysroot:
+to-sysroot: ${FRAMEWORK}
 	cp -Rf ${.OBJDIR}/IOKit.framework ${RAVYN_SDKROOT}/System/Library/Frameworks/
 	cp -Rf ${.OBJDIR}/IOKit.framework ${SYSROOT_DIR}/System/Library/Frameworks/
 
@@ -485,8 +507,14 @@ iokitmig64.h iokitmig64.c: ${.CURDIR}/iokitmig.defs
 	${MIG} ${MIGFLAGS} -header iokitmig64.h -user iokitmig64.c \
 		${.CURDIR}/iokitmig.defs
 
-libkxld.a:
+# .PHONY: the file target is up-to-date whenever a previous (possibly
+# different-SDK) run left libkxld.a in the objdir, which silently skipped
+# the copy below and broke the framework link ("library not found for
+# -lkxld" on a fresh arm64 SDK). The sub-make is incremental, so this
+# only re-copies.
+libkxld.a: .PHONY
 	${MAKE} -C${.CURDIR} -f Makefile.kxld all
+	mkdir -p ${RAVYN_SDKROOT}/usr/local/lib/kernel
 	cp -f ${.OBJDIR}/${.TARGET} ${RAVYN_SDKROOT}/usr/local/lib/kernel
 
 # kext.subproj is a source directory, not a build directory: it has no

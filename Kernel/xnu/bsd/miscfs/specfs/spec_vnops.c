@@ -289,6 +289,26 @@ set_fsblocksize(struct vnode *vp)
 }
 
 
+#if defined(__arm64__)
+/* ravyn lane A1f: bounded trace budget for the /dev/console open hunt. */
+static int
+ravyn_a1f_trace_budget(void)
+{
+	static int on = -1;
+	static uint32_t left = 24;
+
+	if (on < 0) {
+		uint32_t v = 0;
+		on = (PE_parse_boot_argn("ravyn_el0trace", &v, sizeof(v)) && v) ? 1 : 0;
+	}
+	if (!on || left == 0) {
+		return 0;
+	}
+	left--;
+	return 1;
+}
+#endif
+
 /*
  * Open a special file.
  */
@@ -341,8 +361,19 @@ spec_open(struct vnop_open_args *ap)
 			}
 		}
 
+#if defined(__arm64__)
+		if (ravyn_a1f_trace_budget()) {
+			printf("RAVYN_SPECOPEN enter maj=%d min=%d mode=0x%x\n",
+			    maj, minor(dev), ap->a_mode);
+		}
+#endif
 		devsw_lock(dev, S_IFCHR);
 		error = (*cdevsw[maj].d_open)(dev, ap->a_mode, S_IFCHR, p);
+#if defined(__arm64__)
+		if (ravyn_a1f_trace_budget()) {
+			printf("RAVYN_SPECOPEN d_open returned err=%d\n", error);
+		}
+#endif
 
 		if (error == 0) {
 			vp->v_specinfo->si_opencount++;

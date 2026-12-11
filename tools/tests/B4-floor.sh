@@ -54,6 +54,7 @@ release
 take_slot
 if tools/xnu-boot.sh --no-build --serial-expect 'login: ' \
         --serial-input tools/tests/mu-login-serial.txt \
+        --stop-on 'MU-SHELL-LATE-56' \
         --secs 600 --out out/B4-floor-mulogin > out/B4-floor-mulogin.run.log 2>&1 \
    && grep -a -q 'MU-SHELL-LATE-56' out/B4-floor-mulogin/serial.log; then
     echo 'B4-floor: mu-login PASS (out/B4-floor-mulogin)'

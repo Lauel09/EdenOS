@@ -104,6 +104,7 @@ private:
     UInt32                fMaxPorts;
     UInt32                fContextSize; /* 32 or 64 bytes/context */
     IOLock              * fCmdLock;
+    IOLock              * fBotLock; /* serializes whole CBW/data/CSW transactions */
 
     /* MSI-driven event ring servicing. doCommand()/waitTransferEvent() still
      * poll serviceEventRing() + IOSleep(1) themselves either way (identical
@@ -311,6 +312,7 @@ private:
                                 UInt8 outEp, UInt16 outMaxPkt);
     bool bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
                       IOBufferMemoryDescriptor *xferMem, UInt32 len, UInt32 timeoutMs);
+    void recoverHaltedEndpoint(UInt32 slotId, UInt8 epNum, bool in);
 
     /* Slot Context Hub/NumberOfPorts/TTT update via Configure Endpoint (only
      * the A0 slot-context flag set, no endpoints touched) so the xHC treats

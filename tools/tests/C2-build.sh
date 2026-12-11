@@ -16,10 +16,17 @@ LD=${TC}/usr/bin/ld64
 OBJ=$BUILD/c2obj/libarchive
 WHAT=${1:-all}
 
+# arm64 (lane A3): the in-tree clang's default target is x86_64-apple-darwin;
+# a TARGET_ARCH=arm64 build must pass the target explicitly.  x86_64 adds none.
+ARCHFLAG=
+case "${TARGET_ARCH:-x86_64}" in
+  arm64|aarch64) ARCHFLAG=--target=aarch64-apple-darwin ;;
+esac
+
 [ -x "$CC" ] || { echo "C2-archive: no clang at $CC" >&2; exit 2; }
 
 CFLAGS_COMMON=(
-  --sysroot="$SDK" -mmacos-version-min=10.15 -DHAVE_CONFIG_H
+  $ARCHFLAG --sysroot="$SDK" -mmacos-version-min=10.15 -DHAVE_CONFIG_H
   -include contrib/libarchive/compat/apple_flags.h
   -Icontrib/libarchive -Icontrib/libarchive/libarchive
   -Icontrib/libarchive/compat -Icontrib/libarchive/libarchive_fe
@@ -29,7 +36,7 @@ CFLAGS_COMMON=(
   -DHAVE_LIBXML2=1 -DHAVE_LIBXML_XMLREADER_H=1 -DHAVE_LIBXML_XMLWRITER_H=1
   -Wno-everything
 )
-LDFLAGS_COMMON=(--sysroot="$SDK" -mmacos-version-min=10.15 -fuse-ld="$LD")
+LDFLAGS_COMMON=($ARCHFLAG --sysroot="$SDK" -mmacos-version-min=10.15 -fuse-ld="$LD")
 
 # Apple libarchive sources (BSD-2 / Apple headers retained) + ravyn shims that
 # are NOT iconv/libxml2 (those are now real dylibs).

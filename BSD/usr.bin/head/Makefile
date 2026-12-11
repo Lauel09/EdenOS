@@ -3,7 +3,7 @@
 SUBDIR =
 PROG=	head
 CFLAGS += -I${ROOT_SOURCE_DIR}/BSD/lib/libutil
-LDFLAGS += -L${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/BSD/lib/libutil -lutil
+LDFLAGS += -L${MAKEOBJDIRPREFIX}${ROOT_SOURCE_DIR}/BSD/lib/libutil -lutil
 
 all: to-sysroot
 

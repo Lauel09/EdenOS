@@ -558,12 +558,37 @@
 #define __DARWIN_ONLY_VERS_1050         1
 #endif /* PLATFORM_DriverKit */
 #ifdef PLATFORM_MacOSX
-/* Platform: MacOSX */
+/* Platform: MacOSX. arm64 (lane A3): only x86 arches keep the $INODE64 and
+ * $1050 compat suffixes (host SDK sys/cdefs.h MacOSX block:
+ * __i386__/__x86_64__ -> 0, other arches -> 1); arm64 libSystem exports
+ * plain symbols. */
+#if defined(__i386__) || defined(__x86_64__)
 #define __DARWIN_ONLY_64_BIT_INO_T      0
-/* #undef __DARWIN_ONLY_UNIX_CONFORMANCE (automatically set for 64-bit) */
 #define __DARWIN_ONLY_VERS_1050         0
+#else
+#define __DARWIN_ONLY_64_BIT_INO_T      1
+#define __DARWIN_ONLY_VERS_1050         1
+#endif
+/* #undef __DARWIN_ONLY_UNIX_CONFORMANCE (automatically set for 64-bit) */
 #endif /* PLATFORM_MacOSX */
 #endif /* KERNEL */
+
+/* No PLATFORM_* macro (TargetConditionals.h not included yet, e.g.
+ * libcxx): same arch-based default the host SDK applies to macOS. */
+#if !defined(__DARWIN_ONLY_64_BIT_INO_T)
+#  if defined(__i386__) || defined(__x86_64__)
+#    define __DARWIN_ONLY_64_BIT_INO_T  0
+#  else
+#    define __DARWIN_ONLY_64_BIT_INO_T  1
+#  endif
+#endif
+#if !defined(__DARWIN_ONLY_VERS_1050)
+#  if defined(__i386__) || defined(__x86_64__)
+#    define __DARWIN_ONLY_VERS_1050    0
+#  else
+#    define __DARWIN_ONLY_VERS_1050    1
+#  endif
+#endif
 
 /*
  * The __DARWIN_ALIAS macros are used to do symbol renaming; they allow

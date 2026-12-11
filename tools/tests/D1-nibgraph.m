@@ -2,7 +2,9 @@
  * an unmodified host-compiled nib through the public NSNib API.  The same
  * source runs on the Apple host and in the guest; outputs are compared per
  * check.  No pointer addresses or locale-dependent formatting.  Top-level
- * objects are emitted in sorted order because NSNib's order is not stable. */
+ * objects are emitted sorted by their whole record text because NSNib's
+ * order is not stable (host-measured 2026-12-10: raw order flipped between
+ * runs in all three D1 fixtures; sorted output identical 10/10 runs). */
 #import <Foundation/Foundation.h>
 #import <AppKit/AppKit.h>
 #include <stdio.h>

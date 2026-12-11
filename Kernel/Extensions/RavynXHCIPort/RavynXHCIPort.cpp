@@ -280,6 +280,11 @@ bool RavynXHCIPort::start(IOService *provider)
         XHCI_Log("Failed to alloc event lock");
         return false;
     }
+    fBotLock = IOLockAlloc();
+    if (!fBotLock) {
+        XHCI_Log("Failed to alloc BOT lock");
+        return false;
+    }
     bzero(fXferDone, sizeof(fXferDone));
     fCmdDonePending = false;
 
@@ -443,6 +448,7 @@ void RavynXHCIPort::free()
 
     if (fCmdLock) { IOLockFree(fCmdLock); fCmdLock = NULL; }
     if (fEventLock) { IOLockFree(fEventLock); fEventLock = NULL; }
+    if (fBotLock) { IOLockFree(fBotLock); fBotLock = NULL; }
     if (fBARMap) { fBARMap->release(); fBARMap = NULL; }
     if (fBARDesc) { fBARDesc->release(); fBARDesc = NULL; }
     if (fProvider) { fProvider->release(); fProvider = NULL; }
@@ -914,7 +920,8 @@ void RavynXHCIPort::scanPorts()
             anyNew = true;
             fPortOccupied[p] = true;
             XHCI_Log("Port %u connected, portsc=%08x speed=%u", p, portsc, XHCI_PORTSC_SPEED(portsc));
-            resetAndEnumeratePort(p);
+            if (!resetAndEnumeratePort(p))
+                fPortOccupied[p] = false; /* link may not be trained yet; hotplug retries */
         }
 
         /* Everything else: USB2 protocol ports and unknown protocol ports.
@@ -937,7 +944,8 @@ void RavynXHCIPort::scanPorts()
             anyNew = true;
             fPortOccupied[p] = true;
             XHCI_Log("Port %u connected, portsc=%08x speed=%u", p, portsc, XHCI_PORTSC_SPEED(portsc));
-            resetAndEnumeratePort(p);
+            if (!resetAndEnumeratePort(p))
+                fPortOccupied[p] = false; /* link may not be trained yet; hotplug retries */
         }
 
         if (!anyNew && pass > 0) break;
@@ -980,7 +988,8 @@ void RavynXHCIPort::hotplugLoop()
             fPortOccupied[p] = true;
             XHCI_Log("hotplug: Port %u connected, portsc=%08x speed=%u",
                     p, portsc, XHCI_PORTSC_SPEED(portsc));
-            resetAndEnumeratePort(p);
+            if (!resetAndEnumeratePort(p))
+                fPortOccupied[p] = false; /* retry on a later poll */
         }
         IOSleep(500);
     }
@@ -1598,13 +1607,34 @@ bool RavynXHCIPort::bulkTransfer(UInt32 slotId, UInt8 epNum, bool in,
                 (unsigned)((dc->ep[dci - 1].dword1 >> EP_CTX_TYPE_SHIFT) & 0x7),
                 (unsigned long long)dc->ep[dci - 1].trDequeuePtr,
                 (unsigned long long)pushedPhys, enqueue, opRead32(XHCI_USBSTS));
+        if ((epd0 & 0x7) == 2) /* Halted: un-wedge it so the caller's BOT retry can proceed */
+            recoverHaltedEndpoint(slotId, epNum, in);
         return false;
     }
     if (cc != TRB_CC_SUCCESS && cc != TRB_CC_SHORT_PACKET) {
         XHCI_Log("bulk transfer failed slot=%u ep=%u in=%d len=%u cc=%u", slotId, epNum, in, len, cc);
+        if (cc == TRB_CC_STALL)
+            recoverHaltedEndpoint(slotId, epNum, in);
         return false;
     }
     return true;
+}
+
+void RavynXHCIPort::recoverHaltedEndpoint(UInt32 slotId, UInt8 epNum, bool in)
+{
+    UInt32 dci = in ? (epNum * 2 + 1) : (epNum * 2);
+    UInt8 cc = 0;
+    UInt32 slotOut = 0;
+    bool ok = doCommand(0, 0,
+                        TRB_SET_TYPE(TRB_TYPE_RESET_EP) | TRB_SET_SLOT(slotId) | TRB_SET_EP(dci),
+                        &cc, &slotOut, 1000);
+    XHCI_Log("recover halted EP slot=%u dci=%u: Reset EP ok=%d cc=%u", slotId, dci, ok, cc);
+    /* CLEAR_FEATURE(ENDPOINT_HALT) clears the device-side halt too. */
+    USBSetupPacket clr = { 0x02, 1 /* CLEAR_FEATURE */, 0,
+                           (UInt16)((epNum & USB_EP_ADDR_MASK) | (in ? USB_EP_DIR_IN : 0)), 0 };
+    bool cok = controlTransfer(slotId, clr, NULL, 0, false);
+    XHCI_Log("recover halted EP slot=%u dci=%u: ClearFeature ok=%d", slotId, dci, cok);
+    ringDoorbell(slotId, dci);
 }
 
 bool RavynXHCIPort::markSlotAsHub(UInt32 slotId, UInt8 numPorts, bool multiTT,
@@ -2077,12 +2107,20 @@ IOReturn RavynXHCIPort::botTransfer(UInt32 slotId,
     if (idx < 0) return kIOReturnNoDevice;
     MSCDevice &m = fMSC[idx];
 
+    /* BOT is a multi-phase transaction sharing one CBW/data/CSW stream:
+     * concurrent callers (pagein vs HFS writes) must not interleave phases
+     * or the device stalls the next CBW and the endpoint halts for good. */
+    if (fBotLock) IOLockLock(fBotLock);
+
     static UInt32 tag = 1;
     UInt64 mask = 0xFFFFFFFFFFFFFFFFULL;
 
     IOBufferMemoryDescriptor *cbwMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
         kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut, sizeof(USBBOTCommandBlockWrapper), mask);
-    if (!cbwMem) return kIOReturnNoMemory;
+    if (!cbwMem) {
+        if (fBotLock) IOLockUnlock(fBotLock);
+        return kIOReturnNoMemory;
+    }
     USBBOTCommandBlockWrapper *cbw = (USBBOTCommandBlockWrapper *)cbwMem->getBytesNoCopy();
     bzero(cbw, sizeof(*cbw));
     cbw->dCBWSignature = BOT_CBW_SIGNATURE;
@@ -2098,7 +2136,11 @@ IOReturn RavynXHCIPort::botTransfer(UInt32 slotId,
     if (ok && dataLen > 0) {
         IOBufferMemoryDescriptor *xferMem = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(
             kernel_task, kIOMemoryPhysicallyContiguous | kIODirectionInOut, dataLen, mask);
-        if (!xferMem) { cbwMem->release(); return kIOReturnNoMemory; }
+        if (!xferMem) {
+            cbwMem->release();
+            if (fBotLock) IOLockUnlock(fBotLock);
+            return kIOReturnNoMemory;
+        }
         if (!dataIn && buffer) buffer->readBytes(bufOff, xferMem->getBytesNoCopy(), dataLen);
 
         ok = bulkTransfer(slotId, dataIn ? m.bulkInEp : m.bulkOutEp, dataIn, xferMem, dataLen, 5000);
@@ -2124,5 +2166,6 @@ IOReturn RavynXHCIPort::botTransfer(UInt32 slotId,
     }
 
     cbwMem->release();
+    if (fBotLock) IOLockUnlock(fBotLock);
     return statusOk ? kIOReturnSuccess : kIOReturnIOError;
 }

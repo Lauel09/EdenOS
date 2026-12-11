@@ -51,7 +51,7 @@
 #include <ucontext.h>
 #include <errno.h>
 
-#if defined(__x86_64__) || defined(__i386__)
+#if defined(__x86_64__) || defined(__i386__) || defined(__arm64__)
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
 #include <sys/param.h>
@@ -71,7 +71,14 @@ swapcontext(ucontext_t *oucp, const ucontext_t *ucp)
 		return (-1);
 	}
 	oucp->uc_flags &= ~UCF_SWAPPED;
+#if defined(__arm64__)
+	/* getcontext (254 populate_signal_stack_context) overwrites uc_link. */
+	ucontext_t *next_context = oucp->uc_link;
 	ret = getcontext(oucp);
+	oucp->uc_link = next_context;
+#else
+	ret = getcontext(oucp);
+#endif
 	if ((ret == 0) && !(oucp->uc_flags & UCF_SWAPPED)) {
 		oucp->uc_flags |= UCF_SWAPPED;
 		ret = setcontext(ucp);

@@ -2105,6 +2105,7 @@ task_deliver_crash_notification(
 			ipc_thread_reset(th_iter);
 		}
 
+#if defined(__x86_64__)
                 x86_saved_state64_t *ss = USER_REGS64(th_iter);
 
                 if (ss == NULL || task->mach_header_vm_address == 0)
@@ -2150,6 +2151,7 @@ task_deliver_crash_notification(
                         printf("%016llx\n", (unsigned long long)words[1]); /* ret addr */
                         frame_addr = words[0];
                 }
+#endif /* __x86_64__ */
         }
         task_unlock(task);
 

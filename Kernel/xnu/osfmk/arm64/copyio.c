@@ -34,8 +34,33 @@
 #include <vm/vm_map.h>
 #include <san/kasan.h>
 
+#include <pexpert/pexpert.h>	/* ravyn lane A1f: copyinstr trace boot-arg */
+
 #undef copyin
 #undef copyout
+
+#if defined(__arm64__)
+/* ravyn lane A1f: bounded copyinstr stage trace (boot-arg ravyn_el0trace=1).
+ * Returns 1 while budget remains; prints caller-supplied stage tag. */
+static int
+ravyn_a1f_copyinstr_trace(const char *stage, user_addr_t ua, vm_size_t nb, int result)
+{
+	static int on = -1;
+	static uint32_t left = 512;
+
+	if (on < 0) {
+		uint32_t v = 0;
+		on = (PE_parse_boot_argn("ravyn_el0trace", &v, sizeof(v)) && v) ? 1 : 0;
+	}
+	if (!on || left == 0) {
+		return 0;
+	}
+	left--;
+	kprintf("RAVYN_COPYINSTR %s ua=0x%016llx nbytes=%llu result=%d\n",
+	    stage, (uint64_t)ua, (uint64_t)nb, result);
+	return 1;
+}
+#endif
 
 extern int _bcopyin(const char *src, char *dst, vm_size_t len);
 extern int _bcopyinstr(const char *src, char *dst, vm_size_t max, vm_size_t *actual);
@@ -311,18 +336,30 @@ copyinstr(const user_addr_t user_addr, char *kernel_addr, vm_size_t nbytes, vm_s
 	vm_size_t bytes_copied = 0;
 
 	*lencopied = 0;
+#if defined(__arm64__)
+	ravyn_a1f_copyinstr_trace("enter", user_addr, nbytes, 0);
+#endif
 	if (__improbable(nbytes == 0)) {
 		return ENAMETOOLONG;
 	}
 
 	result = copy_validate(user_addr, (uintptr_t)kernel_addr, nbytes, COPYIO_IN);
+#if defined(__arm64__)
+	ravyn_a1f_copyinstr_trace("after-validate", user_addr, nbytes, result);
+#endif
 	if (__improbable(result)) {
 		return result;
 	}
 	user_access_enable();
+#if defined(__arm64__)
+	ravyn_a1f_copyinstr_trace("before-bcopyinstr", user_addr, nbytes, result);
+#endif
 	result = _bcopyinstr((const char *)user_addr, kernel_addr, nbytes,
 	    &bytes_copied);
 	user_access_disable();
+#if defined(__arm64__)
+	ravyn_a1f_copyinstr_trace("after-bcopyinstr", user_addr, nbytes, result);
+#endif
 	if (result != EFAULT) {
 		*lencopied = bytes_copied;
 	}
