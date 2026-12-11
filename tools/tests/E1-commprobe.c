@@ -7,12 +7,19 @@
  *   CPU_CAPABILITIES64 +0x010 (182), NCPUS +0x022 (188),
  *   PHYSICAL_CPUS +0x035 (197), LOGICAL_CPUS +0x036 (198),
  *   kNumCPUsShift 16 (60).
+ * arm64 base differs (lane A10): osfmk/arm/cpu_capabilities.h:117
+ * _COMM_PAGE64_BASE_ADDRESS 0xFFFFC000 (LP64 userland, lines 134-135);
+ * field offsets are identical (+0x035/+0x036, lines 193-194).
  */
 #include <stdio.h>
 #include <stdint.h>
 #include <sys/sysctl.h>
 
+#if defined(__arm64__)
+#define BASE ((volatile unsigned char *)0x0000000FFFFFC000ULL)
+#else
 #define BASE ((volatile unsigned char *)0x00007fffffe00000ULL)
+#endif
 #define U8(off)  BASE[off]
 #define U64(off) (*(volatile uint64_t *)(void *)(BASE + off))
 

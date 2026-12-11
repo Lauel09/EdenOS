@@ -23,6 +23,7 @@
 #import <Foundation/NSRaise.h>
 #import <CoreGraphics/CGImage.h>
 #import <CoreGraphics/CGDirectDisplay.h>
+#include "a14trace.h"
 #import "WSDisplay.h"
 #import "rpc.h" // for flags constants
 
@@ -30,6 +31,7 @@ extern struct CGDisplayMode *CGDisplayModeRetain(struct CGDisplayMode *);
 
 @implementation WSDisplay
 -init {
+    A14TRACE("A14WS D1 WSDisplay init enter");
     self = [super init];
     _flags = 0;
     _openGLMask = 0x1;
@@ -54,6 +56,8 @@ extern struct CGDisplayMode *CGDisplayModeRetain(struct CGDisplayMode *);
     _currentMode = calloc(sizeof(struct CGDisplayMode), 1);
     CGDisplayModeRetain(_currentMode);
     _allModes = CFArrayCreateMutable(NULL, 32, NULL);
+    A14TRACE("A14WS D2 WSDisplay init done mode=%p modes=%p",
+            (void *)_currentMode, (void *)_allModes);
     return self;
 }
 

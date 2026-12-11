@@ -83,6 +83,7 @@
 #include <machine/commpage.h>
 #include <vm/vm_map.h>
 #include <pexpert/arm64/boot.h>
+#include <pexpert/arm64/ravyn_handoff.h>
 #include <arm64/proc_reg.h>
 #include <prng/random.h>
 
@@ -254,6 +255,11 @@ main(int     argc,
 	DECLARE("BA_MEM_SIZE", offsetof(struct boot_args, memSize));
 	DECLARE("BA_TOP_OF_KERNEL_DATA", offsetof(struct boot_args, topOfKernelData));
 	DECLARE("BA_BOOT_FLAGS", offsetof(struct boot_args, bootFlags));
+
+	/* ravyn handoff extension right after the Apple boot_args (lane X3). */
+	DECLARE("RAVYN_BA_SIZE", sizeof(struct boot_args));
+	DECLARE("RAVYN_HANDOFF_MAGIC", RAVYN_HANDOFF_MAGIC);
+	DECLARE("RAVYN_HANDOFF_EARLY_UART_OFF", offsetof(ravyn_handoff_t, early_uart_pa));
 
 	DECLARE("SR_RESTORE_TCR_EL1", offsetof(struct sysreg_restore, tcr_el1));
 

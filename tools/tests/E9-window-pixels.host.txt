@@ -1,0 +1,43 @@
+E9-window-pixels host reference (leg 1, sprint 12)
+Host: Apple Silicon macOS 26, x86_64 binary run under Rosetta, Apple SDK
+(/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk). Sources: screencapture
+-l <NSWindow.windowNumber> -o of tools/tests/E9-window-hostcap.m (identical
+content drawing to tools/tests/D5-hostbin/d5appkit.m), then
+`sips -s format png --matchTo '/System/Library/ColorSync/Profiles/sRGB Profile.icc'`
+to normalise the embedded host-display ROMM RGB profile to sRGB. No images are
+committed; only these stats and digests.
+
+Host capture: window id=349, PNG 600x464 (2x Retina); content area
+(0,64,600,400) physical = (450,300,300,200) logical, matching the NSWindow
+contentRect and the guest WindowServer frame {{448,297},{302,232}}.
+Host content after sRGB conversion: (0,255,2) uniformly (sRGB conversion of
+the host display profile accounts for the +2 blue).
+
+Gate run: sh tools/tests/E9-window-pixels.sh out/E9-window-stage-3 out/E9-hostcap-1
+E9-window-pixels: guest crop 450,300 300x200 in out/E9-window-stage-3/app.ppm
+E9-window-pixels: host crop 0,64 600x400 @2x downsampled from out/E9-hostcap-1/window-srgb.png
+E9-window-pixels: full max channel delta R=69 G=255 B=17 (tol=8)
+E9-window-pixels: full differing pixels 138/60000 (0.2300%)
+E9-window-pixels: full mean channel delta 0.8128
+E9-window-pixels: interior 268x179 (inset x=16 bottom=21) max delta R=0 G=0 B=2
+E9-window-pixels: interior differing pixels 0/47972
+E9-window-pixels: sha256 guest=5b493d71171b32e0a17bb76c2519cdf4ea4e5dbdf3872da55c806d1f04cd7250
+E9-window-pixels: sha256 host=fe09c9cf17ae276b15a4004acc08a64ec938693ea79afc158a3015f1f99b1149
+E9-window-pixels: PASS content matches host within stated tolerance
+
+Tolerance justification: the 138 full-content differing pixels are entirely
+inside Apple's rounded bottom window corners (host clips them; ravyn paints a
+rectangular surface), bounded to <=0.5% of the content area. The strict
+interior comparison excludes only a 16 px horizontal / 21 px bottom inset and
+requires zero differing pixels with per-channel delta <=8 (the +2 blue comes
+from the host display-profile conversion). Tolerance is not used to hide any
+content-colour or geometry mismatch: those would fail the interior check.
+Known fidelity gap for a follow-up: clip window corners to Apple's radius.
+
+Determinism: a fresh `sh tools/tests/E9-milestone-gate.sh 8` repeated the same
+stats and the same guest/host digests (out/E9-milestone-8.log). The earlier
+D5 strict suite (`sh tools/tests/D5-hostbin/run.sh 9`) reports
+`PASS d5_appkit 3/3 lines` but its own pixel check FAILs because it keys the
+screendump on `D5P:appkit:quit`, which races window teardown; E9's gate keys
+on the post-draw `E9-FLUSH` marker instead. D5-hostbin/run.sh is not in E9's
+ownership: cross-lane request for its owner to change that marker.

@@ -88,6 +88,24 @@ installhdrs: .PHONY xnu_devdir
 		SYMROOT=${ROOT_BINARY_DIR} HOST_CC=${HOST_CC} HOST_BISON=bison \
 		HOST_CXX=${HOST_CXX} HOST_LD=${HOST_LD} \
 		HOST_CODESIGN_ALLOCATE=/bin/true ${XNU_INSTALL_HOST_TOOL_ARGS} installhdrs
+	# Kext Makefiles include exported headers from
+	# ${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS, but
+	# macbuild arm64 stages them under MAKEOBJDIRPREFIX (out/arm64-obj),
+	# leaving the ROOT_BINARY_DIR tree holding the other arch's staging
+	# (x86_64 tree has i386/ but no arm/ or arm64/, so arm64 kexts fail
+	# on arm/locks.h and PAGE_MASK). Mirror this arch's staging to the
+	# path kexts use; on x86_64 (unified objdir) both paths coincide
+	# and this is a no-op. Common headers are arch-identical; only the
+	# arch subdirs differ, and the next x86_64 installhdrs regenerates
+	# its i386/ set into the mirrored tree.
+	@src="${.OBJDIR}/xnu/EXPORT_HDRS"; \
+	dest="${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS"; \
+	if [ "$${src}" != "$${dest}" ] && [ -d "$${src}" ]; then \
+		echo "EXPORT_HDRS mirror: $$src -> $$dest"; \
+		rm -rf "$$dest"; \
+		mkdir -p "$$(dirname "$$dest")"; \
+		cp -a "$$src" "$$dest" || exit 1; \
+	fi
 
 libfirehose_kernel: .PHONY
 	${MAKE} -C ${ROOT_SOURCE_DIR}/Libraries/libfirehose_kernel all
@@ -134,8 +152,14 @@ xnu_all: xnu_devdir installhdrs libfirehose_kernel compiler_rt libclang_rt_profi
 .for target_dir in ${RAVYN_SDKROOT}/System/Library/Kernels \
   ${SYSROOT_DIR}/System/Library/Kernels
 	mkdir -p ${target_dir} ${target_dir:H}/Extensions
-	cp -Rf ${.OBJDIR}/xnu/sym/kernel${DEBUG}.dSYM ${target_dir}/
-	cp -f ${.OBJDIR}/xnu/sym/kernel${DEBUG} ${target_dir}/
+	# xnu names the kernel kernel[.config[.machine]] (MakeInc.def:938-948;
+	# plain "kernel" only for RELEASE+machine NONE, e.g. x86_64; arm64
+	# T7000 yields kernel.release.t7000[.dSYM]). This BSD-make level has
+	# no machine-config variable (xnu gmake defaults it), so copy
+	# whatever kernel* xnu installed in sym/, preserving basenames.
+	for kf in ${.OBJDIR}/xnu/sym/kernel*; do \
+		cp -Rf $$kf ${target_dir}/ || exit 1; \
+	done
 	cp -Rf ${.OBJDIR}/xnu/sym/System.kext ${target_dir:H}/Extensions/
 .endfor
 

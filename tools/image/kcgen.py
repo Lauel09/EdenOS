@@ -678,7 +678,13 @@ def read_export_lists(paths):
         for line in Path(p).read_text(errors="replace").splitlines():
             line = line.strip()
             if line and not line.startswith("#"):
-                names.add(line.split()[0])
+                # .exports entries are `name` or an alias `name:target`;
+                # the kernel linker exports both sides
+                # (config/generate_linker_exports.sh prints $1 and $2),
+                # and kexts import either name.
+                for name in line.split()[0].split(":"):
+                    if name:
+                        names.add(name)
     return names
 
 

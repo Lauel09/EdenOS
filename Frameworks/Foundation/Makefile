@@ -12,8 +12,17 @@ HEADERS != cd ${.CURDIR}; echo Headers/Foundation/* Headers/*.h \
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
+# NSobjc_msgSendv marshaller is per-arch assembly (lane A12, D12 arm64):
+# the x86_64 file cannot assemble for AArch64, so select by TARGET_ARCH.
+# AAPCS64 mirror: NSObject/msgSendv-Darwin_arm64.s (Docs/arm64/A12.md).
+.if ${TARGET_ARCH} == "arm64" || ${TARGET_ARCH} == "aarch64"
+MSGSENDV_SRC = NSObject/msgSendv-Darwin_arm64.s
+.else
+MSGSENDV_SRC = NSObject/msgSendv-Darwin_x86_64.s
+.endif
+
 SRCS = 	NSFormatter.m \
-	NSObject/msgSendv-Darwin_x86_64.s \
+	${MSGSENDV_SRC} \
 	NSDictionary/NSEnumerator_dictionaryObjects.m \
 	NSDictionary/NSMutableDictionary.m \
 	NSDictionary/NSEnumerator_dictionaryKeys.m \

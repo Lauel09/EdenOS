@@ -151,23 +151,30 @@ struct EFI_SIMPLE_FILE_SYSTEM_PROTOCOL {
  * ISV=0 (pair/writeback/SIMD forms) that a volatile dereference may
  * be compiled into — lane A2c, Docs/arm64/A2c.md.
  */
-#define PL011_BASE 0x09000000ULL
+#define PL011_BASE_FALLBACK 0x09000000ULL /* documented QEMU-virt fallback (contract §2) */
 #define PL011_DR_OFF   0x00ULL
 #define PL011_FR_OFF   0x18ULL
 #define PL011_CR_OFF   0x30ULL
 #define PL011_LCRH_OFF 0x2CULL
 #define FR_TXFF    (1u << 5)
 
+/* Lane X3: the loader console UART address is firmware-discovered (ACPI SPCR
+ * or firmware FDT) before the first [loader] line; 0x09000000 is only the
+ * logged last-resort fallback. gPl011Usable stays 0 when the firmware
+ * describes a non-PL011 UART: the ConOut mirror then carries the log. */
+static UINT64 gPl011Base = PL011_BASE_FALLBACK;
+static int gPl011Usable = 1;
+
 static inline UINT32 pl011_rd32(UINT64 off)
 {
     UINT32 v;
-    UINT64 addr = PL011_BASE + off;
+    UINT64 addr = gPl011Base + off;
     __asm__ volatile ("ldr %w0, [%1]" : "=r"(v) : "r"(addr) : "memory");
     return v;
 }
 static inline void pl011_wr32(UINT64 off, UINT32 v)
 {
-    UINT64 addr = PL011_BASE + off;
+    UINT64 addr = gPl011Base + off;
     __asm__ volatile ("str %w1, [%0]" :: "r"(addr), "r"(v) : "memory");
 }
 
@@ -197,6 +204,9 @@ static EFI_SIMPLE_FILE_SYSTEM *gFs = 0;
 
 static void pl011_init(void)
 {
+    if (!gPl011Usable) {
+        return;
+    }
     /* Leave EDK2/QEMU baud setup alone (contract §8); just enable TX/RX. */
     pl011_wr32(PL011_LCRH_OFF, 0x70); /* 8n1, FIFOs off (poll on TXFF) */
     pl011_wr32(PL011_CR_OFF, 0x301);  /* UARTEN | TXE | RXE */
@@ -204,6 +214,9 @@ static void pl011_init(void)
 static void pl011_putc(char c)
 {
     UINT64 spin = 1000000;
+    if (!gPl011Usable) {
+        return;
+    }
     while ((pl011_rd32(PL011_FR_OFF) & FR_TXFF) && --spin)
         ;
     if (spin) {
@@ -444,6 +457,96 @@ _Static_assert(__builtin_offsetof(boot_args_arm64_t, deviceTreeLength) == 104, "
 _Static_assert(__builtin_offsetof(boot_args_arm64_t, CommandLine) == 108, "CommandLine");
 _Static_assert(__builtin_offsetof(boot_args_arm64_t, bootFlags) == 720, "bootFlags");
 _Static_assert(__builtin_offsetof(boot_args_arm64_t, memSizeActual) == 728, "memSizeActual");
+
+/* ravyn loader -> kernel handoff extension (lane X3): immediately after the
+ * Apple boot_args in the same boot-data window. Mirrors
+ * Kernel/xnu/pexpert/pexpert/arm64/ravyn_handoff.h (the loader has no kernel
+ * headers); the offsets are the contract (BOOT-CONTRACT.md §4). The window is
+ * zeroed first, so an older loader leaves magic 0 and the kernel falls back. */
+#define RAVYN_HANDOFF_MAGIC   0x48564152u
+#define RAVYN_HANDOFF_VERSION 1u
+#define RAVYN_FW_FDT          (1u << 0)
+#define RAVYN_FW_ACPI         (1u << 1)
+#define RAVYN_FW_FABRICATED   (1u << 2)
+typedef struct {
+    UINT32 magic;
+    UINT32 version;
+    UINT64 early_uart_pa;
+    UINT32 fw_source;
+    UINT32 reserved;
+} ravyn_handoff_arm64_t;
+_Static_assert(sizeof(ravyn_handoff_arm64_t) == 24, "ravyn handoff size");
+_Static_assert(__builtin_offsetof(ravyn_handoff_arm64_t, magic) == 0, "handoff magic");
+_Static_assert(__builtin_offsetof(ravyn_handoff_arm64_t, version) == 4, "handoff version");
+_Static_assert(__builtin_offsetof(ravyn_handoff_arm64_t, early_uart_pa) == 8, "handoff uart");
+_Static_assert(__builtin_offsetof(ravyn_handoff_arm64_t, fw_source) == 16, "handoff fw_source");
+
+/* EFI GOP -> boot_args.Video (lane A12 proposal, applied by X3). Walks every
+ * GOP handle and keeps the first with a real linear framebuffer (the console
+ * splitter advertises a PixelBltOnly virtual mode). Geometry and base are
+ * discovered from the protocol; nothing machine-specific is assumed. */
+typedef struct {
+    UINT32 Version, HorizontalResolution, VerticalResolution, PixelFormat;
+    UINT32 RedMask, GreenMask, BlueMask, ReservedMask;
+    UINT32 PixelsPerScanLine;
+} EFI_GOP_MODE_INFO;
+typedef struct {
+    UINT32 MaxMode, Mode;
+    EFI_GOP_MODE_INFO *Info;
+    UINTN SizeOfInfo;
+    EFI_PHYSICAL_ADDRESS FrameBufferBase;
+    UINTN FrameBufferSize;
+} EFI_GOP_MODE;
+typedef struct EFI_GOP {
+    void *QueryMode, *SetMode, *Blt;
+    EFI_GOP_MODE *Mode;
+} EFI_GOP;
+#define EFI_GRAPHICS_PIXEL_BLT_ONLY 3
+#define GRAPHICS_MODE_ARM64 1 /* pe_init.c:522 selects graphics iff nonzero */
+typedef EFI_STATUS (EFIAPI *LHB_FN)(UINTN, EFI_GUID *, void *, UINTN *, EFI_HANDLE **);
+
+static void fill_video_from_gop_arm64(EFI_BOOT_SERVICES *bs, boot_args_arm64_t *ba)
+{
+    static EFI_GUID gop_guid = { 0x9042a9de, 0x23dc, 0x4a38,
+        { 0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a } };
+    LHB_FN locate = (LHB_FN)bs->LocateHandleBuffer;
+    EFI_HANDLE *hv = 0;
+    UINTN nh = 0, i;
+
+    if (!locate || EFI_ERROR(locate(2 /*ByProtocol*/, &gop_guid, 0, &nh, &hv)) || !hv) {
+        return; /* Video stays zeroed: serial-only behavior */
+    }
+    for (i = 0; i < nh; i++) {
+        EFI_GOP *g = 0;
+        if (EFI_ERROR(bs->HandleProtocol(hv[i], &gop_guid, (void **)&g)) ||
+            !g || !g->Mode || !g->Mode->Info) {
+            continue;
+        }
+        if (g->Mode->FrameBufferBase != 0 &&
+            g->Mode->Info->PixelFormat != EFI_GRAPHICS_PIXEL_BLT_ONLY) {
+            UINT32 w = g->Mode->Info->HorizontalResolution;
+            UINT32 h = g->Mode->Info->VerticalResolution;
+            UINT32 pitch = g->Mode->Info->PixelsPerScanLine;
+            if (w == 0 || h == 0 || pitch == 0) {
+                continue;
+            }
+            ba->Video.v_display  = GRAPHICS_MODE_ARM64;
+            ba->Video.v_baseAddr = (UINT64)g->Mode->FrameBufferBase;
+            ba->Video.v_rowBytes = (UINT64)pitch * 4;
+            ba->Video.v_width    = w;
+            ba->Video.v_height   = h;
+            ba->Video.v_depth    = 32; /* pe_init decodes rotate/scale from the upper bits */
+            loader_log(LOG_INFO, "GOP framebuffer base=0x%016llx size=%llu geometry=%ux%u pitch=%u",
+                       ba->Video.v_baseAddr, (UINT64)g->Mode->FrameBufferSize,
+                       (unsigned)w, (unsigned)h, (unsigned)pitch);
+            break;
+        }
+    }
+    bs->FreePool(hv);
+    if (ba->Video.v_baseAddr == 0) {
+        loader_log(LOG_WARN, "GOP has no linear framebuffer; boot_args.Video left zeroed");
+    }
+}
 
 #define BD_WINDOW_SIZE 0x20000ULL  /* DT 64K + boot_args 4K + slack, page aligned */
 #define BD_DT_CAP      0x10000ULL
@@ -704,22 +807,32 @@ static void wprop_reg2(const char *nm, UINT64 a0, UINT64 a1) { UINT64 r[2]; r[0]
 
 /* Lane A2d: count GICR frames by TYPER.Last (bit4) so the DT can
  * publish the real redistributor region/cpu count for -smp N. Plain
- * ldr/str only (HVF ISV rule). Bounded: 8 frames max; reads past the
- * QEMU region return 0 (unimplemented MMIO), never a Last bit, so the
- * scan terminates. Fallback (no Last seen, e.g. TYPER reads 0 under
- * HVF): publish 1 frame / 1 cpu; the SMP probe still discovers CPUs
+ * ldr/str only (HVF ISV rule). Bounded: 8 frames max, and never past the
+ * firmware-described GICR discovery range (MADT, lane X3) when known;
+ * reads past the QEMU region return 0 (unimplemented MMIO), never a Last
+ * bit, so the scan terminates. Fallback (no Last seen, e.g. TYPER reads 0
+ * under HVF): publish 1 frame / 1 cpu; the SMP probe still discovers CPUs
  * via PSCI CPU_ON attempts. Waking a frame here is idempotent. */
-#define GICR_SCAN_BASE   0x080A0000ULL /* QEMU 11 virt memmap (see contract §6) */
+#define GICR_SCAN_BASE_FALLBACK 0x080A0000ULL /* QEMU 11 virt memmap (contract §6) */
 #define GICR_FRAME_STRIDE 0x20000ULL
 #define GICR_TYPER_OFF   0x08ULL
 #define GICR_WAKER_OFF   0x14ULL
-static void scan_gicr_frames(UINT64 *redist_size_out, UINT32 *ncpu_out)
+static void scan_gicr_frames(UINT64 base, UINT64 limit, UINT64 *redist_size_out, UINT32 *ncpu_out)
 {
-    UINT32 i;
+    UINT32 i, max_frames = 8;
     *redist_size_out = GICR_FRAME_STRIDE;
     *ncpu_out = 1;
-    for (i = 0; i < 8; i++) {
-        UINT64 frame = GICR_SCAN_BASE + (UINT64)i * GICR_FRAME_STRIDE;
+    if (!base) {
+        loader_log(LOG_WARN, "GICR scan: no firmware GICR base; publishing 1 frame/1 cpu (fallback)");
+        return;
+    }
+    if (limit) {
+        UINT64 n = limit / GICR_FRAME_STRIDE;
+        if (n == 0) { n = 1; }
+        if (n < max_frames) { max_frames = (UINT32)n; }
+    }
+    for (i = 0; i < max_frames; i++) {
+        UINT64 frame = base + (UINT64)i * GICR_FRAME_STRIDE;
         UINT64 ty_pre = mmio_rd64(frame + GICR_TYPER_OFF);
         UINT32 wk_pre = mmio_rd32(frame + GICR_WAKER_OFF);
         UINT32 wk = wk_pre, spins = 1000000;
@@ -736,12 +849,788 @@ static void scan_gicr_frames(UINT64 *redist_size_out, UINT32 *ncpu_out)
             return;
         }
     }
-    loader_log(LOG_WARN, "GICR scan: no Last frame in 8; publishing 1 frame/1 cpu (fallback)");
+    loader_log(LOG_WARN, "GICR scan: no Last frame in %u; publishing 1 frame/1 cpu (fallback)",
+               (unsigned)max_frames);
+}
+
+/* ---- Firmware platform identity (lane A2h) ----
+ * The DT root gets a "model" property so hw.model / getModelName have
+ * the board identity and getMachineName no longer inherits the Apple
+ * DT behaviour (which reads "model" as the machine name; the expert
+ * override in RavynDTPlatformExpert returns the "arm64" arch token,
+ * mirroring ACPIPlatformExpert's "x86" on x86_64 and the host Mac's
+ * hw.machine=arm64 / hw.model=<DT model>). Source, in order: the
+ * UEFI DeviceTreeTable configuration entry (UEFI spec GUID
+ * B1B621D5-F48F-4046-A145-BA6FD3DE666D) flattened device tree root
+ * "model" then "compatible" (first string of the list), else a
+ * generic fallback. The root "compatible" stays "qemu-virt": it is
+ * the IONameMatch key RavynDTPlatformExpert matches on
+ * (IODeviceTreeSupport CompareKey accepts compatible or model), and
+ * firmware strings must not silently unmatch the expert. */
+#define EFI_DEVICE_TREE_TABLE_GUID \
+    { 0xB1B621D5, 0xF48F, 0x4046, { 0xA1, 0x45, 0xBA, 0x6F, 0xD3, 0xDE, 0x66, 0x6D } }
+typedef struct { EFI_GUID Guid; void *Table; } config_table_entry_t;
+
+#define FDT_MAGIC 0xD00DFEEDu
+#define FDT_BEGIN_NODE 1u
+#define FDT_END_NODE   2u
+#define FDT_PROP       3u
+#define FDT_NOP        4u
+#define FDT_END        9u
+
+static char gFwModel[128];       /* firmware FDT root model/compatible, "" if none */
+static const char *gFwModelSrc;  /* "fdt-model" / "fdt-compatible" / "fallback" */
+
+static UINT32 fdt_be32(const UINT8 *p)
+{
+    return ((UINT32)p[0] << 24) | ((UINT32)p[1] << 16) | ((UINT32)p[2] << 8) | (UINT32)p[3];
+}
+/* Copy a bounded, printable, NUL-terminated string; "" stays "". */
+static void fwstr_copy(char *dst, UINTN cap, const char *src)
+{
+    UINTN i = 0;
+    if (cap == 0) { return; }
+    if (src) {
+        while (src[i] && i < cap - 1) {
+            char c = src[i];
+            if (c < 0x20 || c > 0x7e) { break; }
+            dst[i] = c; i++;
+        }
+    }
+    dst[i] = 0;
+}
+/* Walk the FDT structure block (all fields big-endian per the FDT
+ * spec), capturing the root node's first "model" and "compatible"
+ * strings. Every offset is bounds-checked against totalsize. */
+static void fdt_root_identity(const UINT8 *fdt)
+{
+    UINT32 total, off_struct, off_strings;
+    UINT64 off;
+    int depth = 0, seen_root = 0;
+    char compat[128];
+    UINTN guard;
+    compat[0] = 0; gFwModel[0] = 0; gFwModelSrc = "fallback";
+    if (fdt_be32(fdt) != FDT_MAGIC) { return; }
+    total = fdt_be32(fdt + 4);
+    off_struct = fdt_be32(fdt + 8);
+    off_strings = fdt_be32(fdt + 12);
+    if (total < 56 || total > (16u << 20) ||
+        off_struct >= total || off_strings >= total) { return; }
+    off = off_struct;
+    for (guard = 0; guard < 100000; guard++) {
+        UINT32 tok;
+        if (off + 4 > total) { break; }
+        tok = fdt_be32(fdt + off);
+        off += 4;
+        if (tok == FDT_END) { break; }
+        if (tok == FDT_NOP) { continue; }
+        if (tok == FDT_BEGIN_NODE) {
+            UINTN nl = 0;
+            while (off + nl < total && fdt[off + nl] != 0) { nl++; }
+            off += (nl + 1 + 3) & ~(UINT64)3;
+            depth++;
+            if (depth == 1) { seen_root = 1; }
+            continue;
+        }
+        if (tok == FDT_END_NODE) {
+            if (depth > 0) { depth--; }
+            if (seen_root && depth == 0) { break; }
+            continue;
+        }
+        if (tok == FDT_PROP) {
+            UINT32 len, nameoff;
+            const char *nm;
+            if (off + 8 > total) { break; }
+            len = fdt_be32(fdt + off);
+            nameoff = fdt_be32(fdt + off + 4);
+            off += 8;
+            if (len > total || off + len > total ||
+                (UINT64)off_strings + nameoff >= total) { break; }
+            nm = (const char *)(fdt + off_strings + nameoff);
+            if (depth == 1 && seen_root && nm[0] == 'm' &&
+                nm[1] == 'o' && nm[2] == 'd' && nm[3] == 'e' &&
+                nm[4] == 'l' && nm[5] == 0 && gFwModel[0] == 0) {
+                fwstr_copy(gFwModel, sizeof(gFwModel), (const char *)(fdt + off));
+                if (gFwModel[0]) { gFwModelSrc = "fdt-model"; }
+            } else if (depth == 1 && seen_root && compat[0] == 0 &&
+                       nm[0] == 'c' && nm[1] == 'o' && nm[2] == 'm' &&
+                       nm[3] == 'p' && nm[4] == 'a' && nm[5] == 't' &&
+                       nm[6] == 'i' && nm[7] == 'b' && nm[8] == 'l' &&
+                       nm[9] == 'e' && nm[10] == 0) {
+                fwstr_copy(compat, sizeof(compat), (const char *)(fdt + off));
+            }
+            off += (len + 3) & ~(UINT64)3;
+            continue;
+        }
+        break; /* unknown token: stop, keep what we have */
+    }
+    if (gFwModel[0] == 0 && compat[0] != 0) {
+        fwstr_copy(gFwModel, sizeof(gFwModel), compat);
+        if (gFwModel[0]) { gFwModelSrc = "fdt-compatible"; }
+    }
+}
+static void firmware_root_model(EFI_SYSTEM_TABLE *st)
+{
+    static EFI_GUID dt_guid = EFI_DEVICE_TREE_TABLE_GUID;
+    const config_table_entry_t *ct;
+    UINTN i;
+    gFwModel[0] = 0; gFwModelSrc = "fallback";
+    if (!st || !st->ConfigurationTable) { return; }
+    ct = (const config_table_entry_t *)st->ConfigurationTable;
+    for (i = 0; i < st->NumberOfTableEntries; i++) {
+        if (ct[i].Guid.Data1 == dt_guid.Data1 &&
+            ct[i].Guid.Data2 == dt_guid.Data2 &&
+            ct[i].Guid.Data3 == dt_guid.Data3 &&
+            ct[i].Guid.Data4[0] == dt_guid.Data4[0] &&
+            ct[i].Guid.Data4[1] == dt_guid.Data4[1] &&
+            ct[i].Guid.Data4[2] == dt_guid.Data4[2] &&
+            ct[i].Guid.Data4[3] == dt_guid.Data4[3] &&
+            ct[i].Guid.Data4[4] == dt_guid.Data4[4] &&
+            ct[i].Guid.Data4[5] == dt_guid.Data4[5] &&
+            ct[i].Guid.Data4[6] == dt_guid.Data4[6] &&
+            ct[i].Guid.Data4[7] == dt_guid.Data4[7]) {
+            loader_log(LOG_INFO, "firmware FDT found at 0x%016llx; reading root identity",
+                       (UINT64)(UINTN)ct[i].Table);
+            fdt_root_identity((const UINT8 *)ct[i].Table);
+            return;
+        }
+    }
+    loader_log(LOG_INFO, "no firmware FDT config table; generic model fallback");
+}
+
+/* ---- Firmware platform facts (lane X3, BOOT-CONTRACT §2/§6) ----
+ * The DT the kernel consumes is (still) the Apple flattened DT contract
+ * format, but every value in it comes from what the firmware actually
+ * describes: a firmware FDT (UEFI DeviceTreeTable) first, then ACPI (RSDP
+ * in the ACPI config table: MADT -> cpus + GICD/GICR, GTDT -> timer,
+ * SPCR -> serial, MCFG -> PCI ECAM). QEMU-virt values are the LAST
+ * fallback, and each fallback is logged. This replaces the previous
+ * unconditional fabrication of QEMU-virt addresses. */
+#define RAVYN_FW_FDT        (1u << 0)
+#define RAVYN_FW_ACPI       (1u << 1)
+#define RAVYN_FW_FABRICATED (1u << 2)
+
+typedef struct {
+    UINT32 fw_source;
+    const UINT8 *fdt;
+    int have_fdt;
+
+    char root_model[128];
+    const char *root_model_src;
+
+    int have_uart;
+    const char *uart_src;
+    UINT64 uart_base, uart_size;
+    UINT32 uart_irq;
+    int uart_is_pl011;
+
+    int have_gic;
+    const char *gic_src;
+    UINT64 gicd_base, gicd_size, gicr_base, gicr_size;
+
+    int have_timer;
+    const char *timer_src;
+    UINT32 timer_irq[4];
+
+    int have_pci;
+    const char *pci_src;
+    UINT64 ecam_base, ecam_size;
+    int have_mmio32;
+    UINT64 mmio32_base, mmio32_size;
+    int have_pio;
+    UINT64 pio_base, pio_size;
+
+    UINT32 ncpu;
+    UINT64 cpu_mpidr[16];
+    const char *cpu_src;
+
+    char psci_method[8];
+    const char *psci_src;
+} platform_facts_t;
+
+static platform_facts_t gFacts;
+
+static UINT16 rd_le16(const UINT8 *p)
+{
+    return (UINT16)((UINT16)p[0] | ((UINT16)p[1] << 8));
+}
+static UINT32 rd_le32(const UINT8 *p)
+{
+    return (UINT32)p[0] | ((UINT32)p[1] << 8) | ((UINT32)p[2] << 16) | ((UINT32)p[3] << 24);
+}
+static UINT64 rd_le64(const UINT8 *p)
+{
+    return (UINT64)rd_le32(p) | ((UINT64)rd_le32(p + 4) << 32);
+}
+static UINT32 rd_be32v(const UINT8 *p)
+{
+    return ((UINT32)p[0] << 24) | ((UINT32)p[1] << 16) | ((UINT32)p[2] << 8) | (UINT32)p[3];
+}
+static int guid_bytes_eq(const EFI_GUID *a, const EFI_GUID *b)
+{
+    const UINT8 *x = (const UINT8 *)a, *y = (const UINT8 *)b;
+    UINTN i;
+    for (i = 0; i < 16; i++) {
+        if (x[i] != y[i]) { return 0; }
+    }
+    return 1;
+}
+static int memeq(const void *a, const void *b, UINTN n)
+{
+    const UINT8 *x = a, *y = b;
+    UINTN i;
+    for (i = 0; i < n; i++) {
+        if (x[i] != y[i]) { return 0; }
+    }
+    return 1;
+}
+static int str_has(const char *hay, const char *needle)
+{
+    UINTN i, j;
+    for (i = 0; hay[i]; i++) {
+        for (j = 0; needle[j] && hay[i + j] == needle[j]; j++) { }
+        if (!needle[j]) { return 1; }
+    }
+    return 0;
+}
+
+/* UEFI config table lookup by GUID; returns the table pointer or 0. */
+static void *config_table(EFI_SYSTEM_TABLE *st, const EFI_GUID *want)
+{
+    const config_table_entry_t *ct;
+    UINTN i;
+    if (!st || !st->ConfigurationTable) { return 0; }
+    ct = (const config_table_entry_t *)st->ConfigurationTable;
+    for (i = 0; i < st->NumberOfTableEntries; i++) {
+        if (guid_bytes_eq(&ct[i].Guid, want)) { return ct[i].Table; }
+    }
+    return 0;
+}
+
+/* ACPI RSDP -> XSDT/RSDT -> one table by 4-byte signature (ACPI 6.x:
+ * RSDP rev>=2 has the 64-bit XSDT pointer at 24, else RSDT at 16). Every
+ * offset is bounds-checked; a table must at least carry a 36-byte header. */
+static int gAcpiPresent;
+static const UINT8 *acpi_find(EFI_SYSTEM_TABLE *st, const char sig[4], UINT32 *len_out)
+{
+    static EFI_GUID acpi20 = { 0x8868e871, 0xe4f1, 0x11d3, { 0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81 } };
+    static EFI_GUID acpi10 = { 0xeb9d2d30, 0x2d88, 0x11d3, { 0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d } };
+    const UINT8 *rsdp = (const UINT8 *)config_table(st, &acpi20);
+    UINT8 sum = 0;
+    UINTN i;
+    UINT64 xsdt;
+    UINT32 rsdt, sdlen, n, off, esz;
+
+    if (!rsdp) { rsdp = (const UINT8 *)config_table(st, &acpi10); }
+    if (!rsdp || !memeq(rsdp, "RSD PTR ", 8)) { return 0; }
+    for (i = 0; i < 20; i++) { sum = (UINT8)(sum + rsdp[i]); }
+    if (sum != 0) { return 0; }
+    gAcpiPresent = 1;
+    xsdt = (rsdp[15] >= 2) ? rd_le64(rsdp + 24) : 0;
+    rsdt = rd_le32(rsdp + 16);
+    if (xsdt) {
+        const UINT8 *t = (const UINT8 *)(UINTN)xsdt;
+        sdlen = rd_le32(t + 4);
+        esz = 8;
+        if (memeq(t, "XSDT", 4) && sdlen >= 36 && sdlen <= (1u << 20)) {
+            n = (sdlen - 36) / esz;
+            for (i = 0; i < n && i < 64; i++) {
+                UINT64 p = rd_le64(t + 36 + i * esz);
+                const UINT8 *tt = (const UINT8 *)(UINTN)p;
+                UINT32 l;
+                if (!p) { continue; }
+                l = rd_le32(tt + 4);
+                if (l >= 36 && l <= (1u << 20) && memeq(tt, sig, 4)) {
+                    *len_out = l;
+                    return tt;
+                }
+            }
+        }
+    }
+    if (rsdt) {
+        const UINT8 *t = (const UINT8 *)(UINTN)rsdt;
+        sdlen = rd_le32(t + 4);
+        esz = 4;
+        if (memeq(t, "RSDT", 4) && sdlen >= 36 && sdlen <= (1u << 20)) {
+            n = (sdlen - 36) / esz;
+            for (i = 0; i < n && i < 64; i++) {
+                UINT32 p = rd_le32(t + 36 + i * esz);
+                const UINT8 *tt = (const UINT8 *)(UINTN)p;
+                UINT32 l;
+                if (!p) { continue; }
+                l = rd_le32(tt + 4);
+                if (l >= 36 && l <= (1u << 20) && memeq(tt, sig, 4)) {
+                    *len_out = l;
+                    return tt;
+                }
+            }
+        }
+    }
+    off = 0; (void)off;
+    return 0;
+}
+
+/* MADT (ACPI 6.x §5.2.12): GICC type 0x0B (MPIDR at +68, enabled = flags
+ * bit0), GICD 0x0C (base +8 as u64, ACPI 6.0+), GICR 0x0E (discovery base
+ * +4, length +12). Offsets are the ACPICA actbl2.h structures. */
+static void acpi_parse_madt(const UINT8 *t, UINT32 len)
+{
+    UINT32 off = 44; /* 36-byte header + LAPIC address + flags */
+    UINT32 ncpu = 0;
+    int gicd = 0, gicr = 0;
+
+    while (off + 2 <= len) {
+        UINT8 type = t[off], elen = t[off + 1];
+        if (elen < 2 || off + elen > len) { break; }
+        if (type == 0x0b && elen >= 76) {
+            UINT32 flags = rd_le32(t + off + 12);
+            UINT64 mpidr = rd_le64(t + off + 68);
+            if ((flags & 1u) && ncpu < 16) {
+                gFacts.cpu_mpidr[ncpu] = mpidr;
+                ncpu++;
+            }
+        } else if (type == 0x0c && elen >= 24) {
+            gFacts.gicd_base = rd_le64(t + off + 8);
+            gFacts.gicd_size = 0x10000ULL;
+            gicd = 1;
+        } else if (type == 0x0e && elen >= 16) {
+            gFacts.gicr_base = rd_le64(t + off + 4);
+            gFacts.gicr_size = rd_le32(t + off + 12);
+            gicr = 1;
+        }
+        off += elen;
+    }
+    if (ncpu) {
+        gFacts.ncpu = ncpu;
+        gFacts.cpu_src = "MADT";
+    }
+    if (gicd && gicr) {
+        gFacts.have_gic = 1;
+        gFacts.gic_src = "MADT";
+    } else if (gicd) {
+        gFacts.have_gic = 1;
+        gFacts.gic_src = "MADT (GICD only)";
+    }
+}
+
+/* GTDT (§5.2.24): NS EL1 GSIV +56, virtual timer GSIV +64, NS EL2 GSIV +72.
+ * Secure EL1 (+48) is not used. EL2 virtual has no GTDT field: the DT
+ * entry keeps the architectural PPI 29 as a logged fallback. */
+static void acpi_parse_gtdt(const UINT8 *t, UINT32 len)
+{
+    if (len < 80) { return; }
+    gFacts.timer_irq[0] = rd_le32(t + 56);
+    gFacts.timer_irq[1] = rd_le32(t + 64);
+    gFacts.timer_irq[2] = rd_le32(t + 72);
+    gFacts.timer_irq[3] = 29;
+    gFacts.have_timer = 1;
+    gFacts.timer_src = "GTDT";
+}
+
+/* SPCR (§5.2.16, ACPI 6.x): Interface Type +36, Serial Port Register is a
+ * 12-byte Generic Address Structure at +40 (the 8-byte Address is at +44),
+ * Interrupt Type +52, IRQ +53, Global System Interrupt +54 (u32). The
+ * table is 80 bytes. */
+static void acpi_parse_spcr(const UINT8 *t, UINT32 len)
+{
+    UINT64 base;
+    UINT8 itype;
+    UINT32 gsi;
+    if (len < 80) { return; }
+    itype = t[36];
+    base = rd_le64(t + 44);
+    gsi = rd_le32(t + 54);
+    if (base == 0) { return; }
+    gFacts.uart_base = base;
+    gFacts.uart_size = 0x1000;
+    gFacts.uart_irq = gsi;
+    /* 0x03 = ARM SBSA UART, 0x0E = ARM PL011 UART (ACPI 6.x table). */
+    gFacts.uart_is_pl011 = (itype == 0x03 || itype == 0x0e);
+    gFacts.have_uart = 1;
+    gFacts.uart_src = "SPCR";
+}
+
+/* MCFG (§5.2.19 / PCI FW spec): entries at +44, 16 bytes each:
+ * base (8), segment (2), start bus (1), end bus (1), reserved (4). */
+static void acpi_parse_mcfg(const UINT8 *t, UINT32 len)
+{
+    if (len < 60) { return; }
+    gFacts.ecam_base = rd_le64(t + 44);
+    {
+        UINT8 start_bus = t[54], end_bus = t[55];
+        if (end_bus >= start_bus) {
+            gFacts.ecam_size = ((UINT64)(end_bus - start_bus) + 1ULL) << 20;
+        }
+    }
+    if (gFacts.ecam_base && gFacts.ecam_size) {
+        gFacts.have_pci = 1;
+        gFacts.pci_src = "MCFG";
+    }
+}
+
+/* FADT (ACPI 6.x §5.2.9): ARM Boot Architecture Flags at +129 (u16):
+ * bit0 = PSCI compliant, bit1 = use HVC conduit (ACPICA actbl.h
+ * ACPI_FADT_ARM_PSCI_COMPLIANT / ACPI_FADT_ARM_PSCI_USE_HVC). This is the
+ * only ACPI description of the PSCI conduit; a firmware FDT `method`
+ * (parsed earlier) stays authoritative when present. */
+static void acpi_parse_fadt(const UINT8 *t, UINT32 len)
+{
+    UINT16 arm_boot_arch;
+    if (len < 131) { return; }
+    arm_boot_arch = rd_le16(t + 129);
+    if (!(arm_boot_arch & 1u) || !str_has(gFacts.psci_src, "fallback")) { return; }
+    gFacts.psci_method[0] = (arm_boot_arch & 2u) ? 'h' : 's';
+    gFacts.psci_method[1] = (arm_boot_arch & 2u) ? 'v' : 'm';
+    gFacts.psci_method[2] = 'c';
+    gFacts.psci_method[3] = 0;
+    gFacts.psci_src = "ACPI FADT";
+}
+
+/* ---- Firmware FDT facts ----
+ * Standard devicetree bindings on arm64 (compatible strings are normative:
+ * devicetree.org soc/arm/arm,gic-v3.yaml, arm/arm,pl011.yaml, ...). The
+ * kernel consumes Apple DT, not raw FDT (pexpert/device_tree.h), so a
+ * firmware FDT is merged by extracting the same facts ACPI provides.
+ * CPU reg properties are MPIDR-valued. Parent #address/#size-cells are
+ * honoured (default 2/2, the arm64 convention). */
+#define FDT_MAX_DEPTH 16
+typedef struct {
+    char name[32];
+    char device_type[32];
+    char compatible[256];
+    const UINT8 *reg; UINTN reg_len;
+    const UINT8 *interrupts; UINTN int_len;
+    const UINT8 *method; UINTN method_len;
+    UINT32 address_cells, size_cells;
+    UINT32 interrupt_cells;
+} fdt_node_t;
+static fdt_node_t gFdtNodes[FDT_MAX_DEPTH];
+/* #interrupt-cells of the interrupt controller (GICv3 binding: 3). Used to
+ * decode <type number flags>; SPI/PPI types map to the GSI the kernel DT
+ * expects (SPI = 32 + n, PPI = 16 + n, ARM GIC binding). */
+static UINT32 gFdtIrqCells = 3;
+
+static UINT64 fdt_cells(const UINT8 *p, UINT32 ncells)
+{
+    UINT64 v = 0;
+    UINT32 i;
+    for (i = 0; i < ncells && i < 4; i++) {
+        v = (v << 32) | rd_be32v(p + i * 4);
+    }
+    return v;
+}
+static void fdt_reg_pair(fdt_node_t *n, int parent_ac, int parent_sc, int pair,
+                         UINT64 *addr, UINT64 *size)
+{
+    UINTN need = (UINTN)(parent_ac + parent_sc) * 4 * (pair + 1);
+    *addr = 0; *size = 0;
+    if (!n->reg || n->reg_len < need) { return; }
+    *addr = fdt_cells(n->reg + (UINTN)(parent_ac + parent_sc) * 4 * pair, (UINT32)parent_ac);
+    *size = fdt_cells(n->reg + (UINTN)(parent_ac + parent_sc) * 4 * pair + parent_ac * 4, (UINT32)parent_sc);
+}
+/* Interrupt entry `entry` of a node as a GIC GSI (SPI 32+n, PPI 16+n). */
+static UINT32 fdt_irq_gsi(const fdt_node_t *n, UINT32 entry)
+{
+    UINTN base = (UINTN)entry * gFdtIrqCells * 4;
+    UINT32 type, num;
+    if (!n->interrupts || gFdtIrqCells < 2 || base + 8 > n->int_len) { return 0; }
+    type = rd_be32v(n->interrupts + base);
+    num = rd_be32v(n->interrupts + base + 4);
+    return (type == 0 ? 32u : 16u) + num;
+}
+static void fdt_node_facts(int depth)
+{
+    fdt_node_t *n = &gFdtNodes[depth];
+    int ac = depth > 0 ? (int)gFdtNodes[depth - 1].address_cells : 2;
+    int sc = depth > 0 ? (int)gFdtNodes[depth - 1].size_cells : 2;
+
+    if (!gFacts.have_uart &&
+        (str_has(n->compatible, "arm,pl011") || str_has(n->compatible, "arm,sbsa-uart"))) {
+        UINT64 a, s;
+        fdt_reg_pair(n, ac, sc, 0, &a, &s);
+        if (a) {
+            gFacts.uart_base = a;
+            gFacts.uart_size = s ? s : 0x1000;
+            gFacts.uart_irq = fdt_irq_gsi(n, 0);
+            gFacts.uart_is_pl011 = str_has(n->compatible, "arm,pl011");
+            gFacts.have_uart = 1;
+            gFacts.uart_src = "firmware FDT";
+        }
+    }
+    if (!gFacts.have_gic && str_has(n->compatible, "arm,gic-v3")) {
+        UINT64 a0, s0, a1, s1;
+        fdt_reg_pair(n, ac, sc, 0, &a0, &s0);
+        fdt_reg_pair(n, ac, sc, 1, &a1, &s1);
+        if (n->interrupt_cells >= 2) { gFdtIrqCells = n->interrupt_cells; }
+        if (a0 && a1) {
+            gFacts.gicd_base = a0; gFacts.gicd_size = s0;
+            gFacts.gicr_base = a1; gFacts.gicr_size = s1;
+            gFacts.have_gic = 1;
+            gFacts.gic_src = "firmware FDT";
+        }
+    }
+    if (!gFacts.have_timer && str_has(n->compatible, "arm,armv8-timer") &&
+        n->int_len >= 4 * gFdtIrqCells) {
+        /* DT order: secure EL1 phys, NS EL1 phys, virtual, hyp. The kernel
+         * DT wants {EL1 phys, EL1 virt, EL2 phys, EL2 virt}; EL2 virtual is
+         * the secure EL1 physical PPI (29) architecturally. */
+        gFacts.timer_irq[0] = fdt_irq_gsi(n, 1);
+        gFacts.timer_irq[1] = fdt_irq_gsi(n, 2);
+        gFacts.timer_irq[2] = fdt_irq_gsi(n, 3);
+        gFacts.timer_irq[3] = fdt_irq_gsi(n, 0);
+        if (!gFacts.timer_irq[3]) { gFacts.timer_irq[3] = 29; }
+        gFacts.have_timer = 1;
+        gFacts.timer_src = "firmware FDT";
+    }
+    if (!gFacts.have_pci && str_has(n->compatible, "pci-host-ecam-generic")) {
+        UINT64 a, s;
+        fdt_reg_pair(n, ac, sc, 0, &a, &s);
+        if (a && s) {
+            gFacts.ecam_base = a; gFacts.ecam_size = s;
+            gFacts.have_pci = 1;
+            gFacts.pci_src = "firmware FDT";
+        }
+    }
+    if (str_has(n->compatible, "arm,psci") && n->method &&
+        n->method_len >= 4 && str_has(gFacts.psci_src, "fallback")) {
+        UINTN i;
+        for (i = 0; i < sizeof(gFacts.psci_method) - 1 && i + 1 < n->method_len; i++) {
+            gFacts.psci_method[i] = (char)n->method[i];
+        }
+        gFacts.psci_method[i] = 0;
+        gFacts.psci_src = "firmware FDT";
+    }
+    if ((str_has(n->device_type, "cpu") || str_has(n->name, "cpu@")) &&
+        gFacts.ncpu < 16 && n->reg && n->reg_len >= 4) {
+        gFacts.cpu_mpidr[gFacts.ncpu] = fdt_cells(n->reg, (UINT32)(n->reg_len / 4 > 2 ? 2 : n->reg_len / 4));
+        gFacts.ncpu++;
+        gFacts.cpu_src = "firmware FDT";
+    }
+}
+static void fdt_facts(const UINT8 *fdt)
+{
+    UINT32 total, off_struct, off_strings;
+    UINT64 off;
+    int depth = 0;
+    UINTN guard;
+
+    if (rd_be32v(fdt) != FDT_MAGIC) { return; }
+    total = rd_be32v(fdt + 4);
+    off_struct = rd_be32v(fdt + 8);
+    off_strings = rd_be32v(fdt + 12);
+    if (total < 56 || total > (16u << 20) ||
+        off_struct >= total || off_strings >= total) { return; }
+    off = off_struct;
+    for (guard = 0; guard < 200000; guard++) {
+        UINT32 tok;
+        if (off + 4 > total) { break; }
+        tok = rd_be32v(fdt + off);
+        off += 4;
+        if (tok == FDT_END) { break; }
+        if (tok == FDT_NOP) { continue; }
+        if (tok == FDT_BEGIN_NODE) {
+            UINTN nl = 0;
+            fdt_node_t *n;
+            while (off + nl < total && fdt[off + nl] != 0) { nl++; }
+            if (depth < FDT_MAX_DEPTH) {
+                n = &gFdtNodes[depth];
+                UINTN k;
+                for (k = 0; k < sizeof(n->name) - 1 && k < nl; k++) { n->name[k] = (char)fdt[off + k]; }
+                n->name[k < sizeof(n->name) ? k : sizeof(n->name) - 1] = 0;
+                n->device_type[0] = 0; n->compatible[0] = 0;
+                n->reg = 0; n->reg_len = 0; n->interrupts = 0; n->int_len = 0;
+                n->method = 0; n->method_len = 0;
+                n->address_cells = 2; n->size_cells = 2;
+                n->interrupt_cells = 0;
+            }
+            depth++;
+            off += (nl + 1 + 3) & ~(UINT64)3;
+            continue;
+        }
+        if (tok == FDT_END_NODE) {
+            if (depth > 0) {
+                depth--;
+                if (depth < FDT_MAX_DEPTH) { fdt_node_facts(depth); }
+            }
+            continue;
+        }
+        if (tok == FDT_PROP) {
+            UINT32 len, nameoff;
+            const char *nm;
+            if (off + 8 > total) { break; }
+            len = rd_be32v(fdt + off);
+            nameoff = rd_be32v(fdt + off + 4);
+            off += 8;
+            if (len > total || off + len > total ||
+                (UINT64)off_strings + nameoff >= total) { break; }
+            nm = (const char *)(fdt + off_strings + nameoff);
+            if (depth >= 1 && depth <= FDT_MAX_DEPTH) {
+                fdt_node_t *n = &gFdtNodes[depth - 1];
+                const UINT8 *v = fdt + off;
+                if (memeq(nm, "compatible", 11)) {
+                    UINTN k;
+                    for (k = 0; k < sizeof(n->compatible) - 1 && k < len; k++) { n->compatible[k] = (char)v[k]; }
+                    n->compatible[k] = 0;
+                } else if (memeq(nm, "device_type", 12)) {
+                    UINTN k;
+                    for (k = 0; k < sizeof(n->device_type) - 1 && k < len; k++) { n->device_type[k] = (char)v[k]; }
+                    n->device_type[k] = 0;
+                } else if (memeq(nm, "reg", 4)) {
+                    n->reg = v; n->reg_len = len;
+                } else if (memeq(nm, "interrupts", 11)) {
+                    n->interrupts = v; n->int_len = len;
+                } else if (memeq(nm, "method", 7)) {
+                    n->method = v; n->method_len = len;
+                } else if (memeq(nm, "#address-cells", 15)) {
+                    n->address_cells = len >= 4 ? rd_be32v(v) : 2;
+                } else if (memeq(nm, "#size-cells", 12)) {
+                    n->size_cells = len >= 4 ? rd_be32v(v) : 2;
+                } else if (memeq(nm, "#interrupt-cells", 17)) {
+                    n->interrupt_cells = len >= 4 ? rd_be32v(v) : 3;
+                }
+            }
+            off += (len + 3) & ~(UINT64)3;
+            continue;
+        }
+        break;
+    }
+}
+
+/* One discovery pass at loader entry, before the first [loader] line: the
+ * console address itself must come from firmware. Logging happens in
+ * platform_log() after pl011_init(). */
+static void platform_discover(EFI_SYSTEM_TABLE *st)
+{
+    static EFI_GUID dt_guid = EFI_DEVICE_TREE_TABLE_GUID;
+    const UINT8 *t;
+    UINT32 len;
+
+    gFacts.psci_method[0] = 'h'; gFacts.psci_method[1] = 'v'; gFacts.psci_method[2] = 'c';
+    gFacts.psci_method[3] = 0;
+    gFacts.psci_src = "fallback";
+
+    gFacts.fdt = (const UINT8 *)config_table(st, &dt_guid);
+    if (gFacts.fdt) {
+        gFacts.have_fdt = 1;
+        gFacts.fw_source |= RAVYN_FW_FDT;
+        fdt_facts(gFacts.fdt);
+    }
+
+    t = 0; len = 0;
+    {
+        const UINT8 *rsdp = acpi_find(st, "APIC", &len);
+        if (rsdp) { t = rsdp; acpi_parse_madt(t, len); }
+    }
+    {
+        UINT32 l2 = 0;
+        const UINT8 *g = acpi_find(st, "GTDT", &l2);
+        if (g) { acpi_parse_gtdt(g, l2); }
+    }
+    {
+        UINT32 l2 = 0;
+        const UINT8 *s = acpi_find(st, "SPCR", &l2);
+        if (s) { acpi_parse_spcr(s, l2); }
+    }
+    {
+        UINT32 l2 = 0;
+        const UINT8 *m = acpi_find(st, "MCFG", &l2);
+        if (m) { acpi_parse_mcfg(m, l2); }
+    }
+    {
+        UINT32 l2 = 0;
+        const UINT8 *f = acpi_find(st, "FACP", &l2);
+        if (f) { acpi_parse_fadt(f, l2); }
+    }
+    /* ACPI present if the RSDP was found: re-check cheaply (acpi_find of
+     * any signature returns 0 only without a valid RSDP). */
+    {
+        UINT32 l2 = 0;
+        if (acpi_find(st, "APIC", &l2) || acpi_find(st, "SPCR", &l2)) {
+            gFacts.fw_source |= RAVYN_FW_ACPI;
+        }
+    }
+
+    /* Last-resort QEMU-virt fallbacks, each logged by platform_log(). */
+    if (!gFacts.have_uart) {
+        gFacts.uart_base = PL011_BASE_FALLBACK;
+        gFacts.uart_size = 0x1000;
+        gFacts.uart_irq = 33;
+        gFacts.uart_is_pl011 = 1;
+        gFacts.uart_src = "fallback QEMU virt";
+        gFacts.fw_source |= RAVYN_FW_FABRICATED;
+    }
+    if (!gFacts.have_gic) {
+        gFacts.gicd_base = 0x08000000ULL; gFacts.gicd_size = 0x10000ULL;
+        gFacts.gicr_base = 0x080A0000ULL; gFacts.gicr_size = 0;
+        gFacts.gic_src = "fallback QEMU virt";
+        gFacts.fw_source |= RAVYN_FW_FABRICATED;
+    }
+    if (!gFacts.have_timer) {
+        gFacts.timer_irq[0] = 30; gFacts.timer_irq[1] = 27;
+        gFacts.timer_irq[2] = 26; gFacts.timer_irq[3] = 29;
+        gFacts.timer_src = "fallback QEMU virt (EL2 virt PPI 29 always)";
+        gFacts.fw_source |= RAVYN_FW_FABRICATED;
+    }
+    if (!gFacts.have_pci) {
+        gFacts.ecam_base = 0x4010000000ULL; gFacts.ecam_size = 0x10000000ULL;
+        gFacts.pci_src = "fallback QEMU virt";
+        gFacts.fw_source |= RAVYN_FW_FABRICATED;
+    }
+    if (!gFacts.have_mmio32) {
+        gFacts.mmio32_base = 0x10000000ULL; gFacts.mmio32_size = 0x2eff0000ULL;
+        gFacts.fw_source |= RAVYN_FW_FABRICATED;
+    }
+    if (!gFacts.have_pio) {
+        gFacts.pio_base = 0x3eff0000ULL; gFacts.pio_size = 0x00010000ULL;
+        gFacts.fw_source |= RAVYN_FW_FABRICATED;
+    }
+    if (!gFacts.ncpu) {
+        gFacts.ncpu = 1;
+        gFacts.cpu_src = "fallback (GICR scan / PSCI probe)";
+        gFacts.fw_source |= RAVYN_FW_FABRICATED;
+    }
+
+    /* Console driver selection: drive the PL011 directly only when the
+     * firmware-described UART is a PL011 (or SBSA, PL011-compatible). */
+    if (gFacts.have_uart && gFacts.uart_is_pl011) {
+        gPl011Base = gFacts.uart_base;
+        gPl011Usable = 1;
+    } else if (gFacts.have_uart) {
+        gPl011Usable = 0;
+    }
+}
+
+static void platform_log(void)
+{
+    loader_log(LOG_INFO, "platform: firmware source%s%s%s",
+               (gFacts.fw_source & RAVYN_FW_FDT) ? " FDT" : "",
+               (gFacts.fw_source & RAVYN_FW_ACPI) ? " ACPI" : "",
+               (gFacts.fw_source & RAVYN_FW_FABRICATED) ? " + fabricating fallbacks" : "");
+    loader_log(LOG_INFO, "platform: console PL011 0x%016llx %s",
+               (UINT64)gPl011Usable ? gFacts.uart_base : 0,
+               gPl011Usable ? gFacts.uart_src : "(not PL011; ConOut mirror only)");
+    loader_log(LOG_INFO, "platform: GICD 0x%016llx GICR 0x%016llx (source %s)",
+               gFacts.gicd_base, gFacts.gicr_base, gFacts.gic_src);
+    loader_log(LOG_INFO, "platform: timer PPIs %u %u %u %u (source %s)",
+               (unsigned)gFacts.timer_irq[0], (unsigned)gFacts.timer_irq[1],
+               (unsigned)gFacts.timer_irq[2], (unsigned)gFacts.timer_irq[3],
+               gFacts.timer_src);
+    loader_log(LOG_INFO, "platform: PCI ECAM 0x%016llx+0x%llx (source %s)",
+               gFacts.ecam_base, gFacts.ecam_size, gFacts.pci_src);
+    loader_log(LOG_INFO, "platform: PCI MMIO32 0x%016llx+0x%llx PIO 0x%016llx+0x%llx (source %s)",
+               gFacts.mmio32_base, gFacts.mmio32_size,
+               gFacts.pio_base, gFacts.pio_size,
+               (gFacts.have_mmio32 && gFacts.have_pio) ? "FDT/ACPI"
+                                                       : "fallback QEMU virt: MCFG has ECAM only");
+    loader_log(LOG_INFO, "platform: cpus %u (source %s) boot mpidr 0x%016llx",
+               (unsigned)gFacts.ncpu, gFacts.cpu_src, rd_mpidr());
+    loader_log(LOG_INFO, "platform: PSCI method %s (source %s)",
+               gFacts.psci_method, gFacts.psci_src);
 }
 
 static UINT64 build_device_tree(EFI_BOOT_SERVICES *bs, UINT8 *buf, UINT64 cntfrq, UINT64 mpidr,
                                 const char *chosen_args, UINTN chosen_len,
-                                UINT32 ncpu, UINT64 redist_size)
+                                UINT32 ncpu, UINT64 redist_size, const char *root_model)
 {
     UINT8 seed[64];
     UINTN i;
@@ -750,10 +1639,12 @@ static UINT64 build_device_tree(EFI_BOOT_SERVICES *bs, UINT8 *buf, UINT64 cntfrq
      * (pe_gen.c zeroes it in place) so a fixed pattern only hurts entropy, not boot. */
     bs->SetMem(buf, (UINTN)BD_DT_CAP, 0);
     gDtBuf = buf; gDtP = buf;
-    /* root: name, compatible; children: chosen, cpus, arm-io, psci, pci */
-    WU32(2); WU32(5);
+    /* root: name, compatible, model (lane A2h; compatible stays the
+     * expert match key, model carries firmware identity) */
+    WU32(3); WU32(5);
     wprop_str("name", "");
     wprop_str("compatible", "qemu-virt");
+    wprop_str("model", (root_model && root_model[0]) ? root_model : "ravynOS ARM64");
     /* chosen (firmware-version: read by pe_init.c on /chosen) */
     WU32(4); WU32(1);
     wprop_str("name", "chosen");
@@ -763,21 +1654,28 @@ static UINT64 build_device_tree(EFI_BOOT_SERVICES *bs, UINT8 *buf, UINT64 cntfrq
     /* memory-map (required: arm_vm_prot_init asserts it exists, arm64/arm_vm_init.c:1069) */
     WU32(1); WU32(0);
     wprop_str("name", "memory-map");
-    /* cpus (lane A2d: ncpu from the GICR frame scan; secondary reg
-     * affinities provisional sequential, contract §6/§8) */
-    if (ncpu < 1) { ncpu = 1; }
-    /* A1c proposal 1: cap published cpus at the BCM2837 kernel's
-     * CPU_COUNT (4); redist_size still publishes the full scan so
-     * pe_gicv3 programs every frame. Raise with the kernel SMP build. */
-    if (ncpu > 4) { ncpu = 4; }
-    WU32(1); WU32(ncpu);
-    wprop_str("name", "cpus");
-    { UINT32 ci;
-      for (ci = 0; ci < ncpu; ci++) {
+    /* cpus (lane X3: firmware MADT/FDT MPIDRs first; GICR TYPER.Last scan
+     * supplies the count only when firmware described none; sequential
+     * Aff0 synthesis is the last logged fallback, contract §6/§8) */
+    { UINT32 fw = gFacts.ncpu, pub, ci, boot_idx = 0;
+      if (ncpu < 1) { ncpu = 1; }
+      pub = fw > ncpu ? fw : ncpu;
+      /* A1c proposal 1: cap published cpus at the BCM2837 kernel's
+       * CPU_COUNT (4); redist_size still publishes the full scan so
+       * pe_gicv3 programs every frame. Raise with the kernel SMP build. */
+      if (pub > 4) { pub = 4; }
+      for (ci = 0; ci < fw && ci < 16; ci++) {
+          if ((gFacts.cpu_mpidr[ci] & 0xffULL) == (mpidr & 0xffULL)) { boot_idx = ci; }
+      }
+      WU32(1); WU32(pub);
+      wprop_str("name", "cpus");
+      for (ci = 0; ci < pub; ci++) {
+        UINT64 reg = (ci < fw) ? gFacts.cpu_mpidr[ci] :
+            ((ci == boot_idx) ? mpidr : ((mpidr & ~0xffULL) | (UINT64)ci));
         WU32(5); WU32(0);
         wprop_str("name", "cpu");
-        wprop_str("state", ci == 0 ? "running" : "idle");
-        wprop_u64("reg", ci == 0 ? mpidr : ((mpidr & ~0xffULL) | (UINT64)ci));
+        wprop_str("state", ci == boot_idx ? "running" : "idle");
+        wprop_u64("reg", reg);
         wprop_u64("timebase-frequency", cntfrq);
         wprop_u64("clock-frequency", cntfrq);
       }
@@ -789,19 +1687,22 @@ static UINT64 build_device_tree(EFI_BOOT_SERVICES *bs, UINT8 *buf, UINT64 cntfrq
       wprop_bytes("ranges", r, sizeof(r));
       wprop_str("compatible", "arm-io");
     }
-    /* uart0 (interrupt-parent=1: GIC phandle, A1d.md loader DT fix) */
+    /* uart0 (interrupt-parent=1: GIC phandle, A1d.md loader DT fix;
+     * lane X3: base/size/irq from SPCR or firmware FDT) */
     WU32(6); WU32(0);
     wprop_str("name", "uart0");
     wprop_str("compatible", "arm,pl011");
-    wprop_reg2("reg", PL011_BASE, 0x1000ULL);
-    wprop_u32("interrupts", 33);
+    wprop_reg2("reg", gFacts.uart_base, gFacts.uart_size ? gFacts.uart_size : 0x1000ULL);
+    wprop_u32("interrupts", gFacts.uart_irq);
     wprop_u32("interrupt-parent", 1);
     wprop_str("boot-console", "");
     /* interrupt-controller (GICv3). #interrupt-cells/#address-cells/
      * AAPL,phandle register it as an interrupt parent in IOKit's
      * AddPHandle (IODeviceTreeSupport.cpp); without them
-     * IODeviceTreeAlloc loops forever (A1d.md). */
-    { UINT64 r[4]; r[0] = 0x08000000ULL; r[1] = 0x10000ULL; r[2] = 0x080A0000ULL; r[3] = redist_size; /* n RD(64K)+SGI(64K) frames */
+     * IODeviceTreeAlloc loops forever (A1d.md). Lane X3: GICD/GICR
+     * from MADT or firmware FDT. */
+    { UINT64 r[4]; r[0] = gFacts.gicd_base; r[1] = gFacts.gicd_size ? gFacts.gicd_size : 0x10000ULL;
+      r[2] = gFacts.gicr_base; r[3] = redist_size; /* n RD(64K)+SGI(64K) frames */
       WU32(7); WU32(0);
       wprop_str("name", "interrupt-controller");
       wprop_str("interrupt-controller", "master");
@@ -811,27 +1712,26 @@ static UINT64 build_device_tree(EFI_BOOT_SERVICES *bs, UINT8 *buf, UINT64 cntfrq
       wprop_u32("#address-cells", 0);
       wprop_u32("AAPL,phandle", 1);
     }
-    /* timer (interrupt-parent=1: GIC phandle, A1d.md loader DT fix) */
-    { UINT32 irqs[4]; irqs[0] = 30; irqs[1] = 27; irqs[2] = 26; irqs[3] = 29;
-      WU32(5); WU32(0);
+    /* timer (interrupt-parent=1: GIC phandle, A1d.md loader DT fix;
+     * lane X3: PPI numbers from GTDT or firmware FDT) */
+    { WU32(5); WU32(0);
       wprop_str("name", "timer");
       wprop_str("device_type", "timer");
       wprop_str("compatible", "arm,armv8-timer");
-      wprop_bytes("interrupts", irqs, sizeof(irqs));
+      wprop_bytes("interrupts", gFacts.timer_irq, sizeof(gFacts.timer_irq));
       wprop_u32("interrupt-parent", 1);
     }
-    /* psci (lane A2d; QEMU virt conduit HVC — confirmed by the SMP
-     * probe PSCI_VERSION/CPU_ON returns, contract §6) */
+    /* psci (lane A2d; conduit from firmware FDT when described, else the
+     * documented QEMU-virt HVC fallback, contract §6) */
     WU32(3); WU32(0);
     wprop_str("name", "psci");
     wprop_str("compatible", "arm,psci-0.2");
-    wprop_str("method", "hvc");
-    /* pci (root child, lane A2f per A7.md §5): QEMU virt GPEX host
-     * bridge. ECAM 0x4010000000/0x10000000 is exact for -m 2G,
-     * highmem=on (A7.md §1; probe-proved cycle73). mmio64-reg omitted:
-     * present only if the host PA space reaches 0x8000000000 (A7 §7
-     * INFO_NEEDED); the bridge falls back to no MMIO64 range.
-     * interrupt-map is the ravyn 5xu64 encoding the bridge parser
+    wprop_str("method", gFacts.psci_method);
+    /* pci (root child, lane A2f per A7.md §5): ECAM from MCFG or firmware
+     * FDT when described; QEMU virt values are the logged fallback.
+     * mmio64-reg omitted: present only if the host PA space reaches
+     * 0x8000000000 (A7 §7 INFO_NEEDED); the bridge falls back to no MMIO64
+     * range. interrupt-map is the ravyn 5xu64 encoding the bridge parser
      * expects ({bus,dev,fn,pin,GIC INTID}); INTID = 35 +
      * ((pin-1+dev) % 4) per QEMU virt.c create_pcie_irq_map (A7 §5),
      * e.g. AHCI dev2 fn0 pin1 -> INTID 37. Slots 0-7, fn0, pins 1-4. */
@@ -844,9 +1744,9 @@ static UINT64 build_device_tree(EFI_BOOT_SERVICES *bs, UINT8 *buf, UINT64 cntfrq
       WU32(7); WU32(0);
       wprop_str("name", "pci");
       wprop_str("compatible", "pci-host-ecam-generic");
-      wprop_reg2("reg", 0x4010000000ULL, 0x10000000ULL);
-      wprop_reg2("mmio32-reg", 0x10000000ULL, 0x2eff0000ULL);
-      wprop_reg2("pio-reg", 0x3eff0000ULL, 0x00010000ULL);
+      wprop_reg2("reg", gFacts.ecam_base, gFacts.ecam_size);
+      wprop_reg2("mmio32-reg", gFacts.mmio32_base, gFacts.mmio32_size);
+      wprop_reg2("pio-reg", gFacts.pio_base, gFacts.pio_size);
       wprop_bytes("interrupt-map", map, sizeof(map));
       wprop_str("interrupt-controller-name", "interrupt-controller");
     }
@@ -875,9 +1775,12 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
     };
     UINTN ki;
 
+    platform_discover(st); /* before the first line: console address is firmware-described (lane X3) */
     pl011_init();
     if (st && st->ConOut) { gConsole = st->ConOut; }
-    loader_log(LOG_INFO, "BOOTAA64 entry; PL011 at 0x%016llx", (UINT64)PL011_BASE);
+    loader_log(LOG_INFO, "BOOTAA64 entry; PL011 at 0x%016llx (%s)",
+               (UINT64)gPl011Base, gFacts.uart_src);
+    platform_log();
     loader_log(LOG_INFO, "firmware vendor revision 0x%x", st ? (unsigned)st->FirmwareRevision : 0u);
 
     if (!bs) { loader_log(LOG_FATAL, "no BootServices table"); return EFI_UNSUPPORTED; }
@@ -958,7 +1861,12 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
     bs->SetMem(window, (UINTN)BD_WINDOW_SIZE, 0);
 
     {
-        const char *def = "-v debug=0x8";
+        /* serial=3 mirrors the x86_64 loader default (uefi_stub.c,
+         * UART-gated there): OUTPUT|INPUT so plain boots accept typed
+         * input via the serial keyboard poll thread. The arm64 loader
+         * always publishes a PL011 uart0 in the DT it builds, so the
+         * gate is satisfied by construction here. */
+        const char *def = "-v debug=0x8 serial=3";
         while (def[cmd_i] && cmd_i < sizeof(cmdline) - 1) { cmdline[cmd_i] = def[cmd_i]; cmd_i++; }
         if (gBootArgsFileLen && cmd_i < sizeof(cmdline) - 1) { cmdline[cmd_i++] = ' '; }
         { UINTN j = 0; while (j < gBootArgsFileLen && cmd_i < sizeof(cmdline) - 1) { cmdline[cmd_i++] = gBootArgsFile[j++]; } }
@@ -966,9 +1874,15 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
     }
 
     { UINT64 redist_sz; UINT32 ncpu_found;
-      scan_gicr_frames(&redist_sz, &ncpu_found);
+      scan_gicr_frames(gFacts.gicr_base, gFacts.gicr_size, &redist_sz, &ncpu_found);
+      firmware_root_model(st);
+      if (gFwModel[0]) {
+          loader_log(LOG_INFO, "DT root model=%s (source %s)", gFwModel, gFwModelSrc);
+      } else {
+          loader_log(LOG_INFO, "DT root model=generic fallback (source fallback)");
+      }
       dt_len = build_device_tree(bs, window, cntfrq, mpidr, cmdline, cmd_i,
-                                 ncpu_found, redist_sz);
+                                 ncpu_found, redist_sz, gFwModel);
     }
     loader_log(LOG_INFO, "DT built %llu bytes at 0x%016llx", dt_len, window_phys);
     loader_log(LOG_NOTE, "DT bytes %llu (detail in contract §6)", dt_len);
@@ -985,12 +1899,30 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
     ba->deviceTreeLength = (UINT32)dt_len;
     /* A1c proposal 2: sum of usable EFI RAM (was ram_end - 0x40000000). */
     ba->memSizeActual = mem_actual ? mem_actual : ba->memSize;
+    fill_video_from_gop_arm64(bs, ba);   /* D14: zeroed Video if no GOP */
+    /* ravyn handoff extension (lane X3): early UART for start.s before it can
+     * read the DT, plus the firmware source bits for diagnostics. */
+    {
+        ravyn_handoff_arm64_t *ho = (ravyn_handoff_arm64_t *)(void *)
+            (window + BD_BA_OFF + sizeof(boot_args_arm64_t));
+        ho->magic = RAVYN_HANDOFF_MAGIC;
+        ho->version = RAVYN_HANDOFF_VERSION;
+        ho->early_uart_pa = gFacts.uart_base;
+        ho->fw_source = gFacts.fw_source;
+        loader_log(LOG_INFO, "handoff ext: early_uart_pa=0x%016llx fw_source=0x%x",
+                   ho->early_uart_pa, (unsigned)ho->fw_source);
+    }
     { UINTN i; for (i = 0; i <= cmd_i; i++) { ba->CommandLine[i] = cmdline[i]; } }
     loader_log(LOG_INFO, "handoff: kernel phys 0x%016llx entry 0x%016llx boot_args 0x%016llx cmdline=%s",
                phys_base, entry, (UINT64)(UINTN)ba, ba->CommandLine);
     loader_log(LOG_INFO, "RAVYNOS-KERNEL-LOAD64 phys=0x%llx entry=0x%llx", phys_base, entry);
 
     blackbox_flush_to_esp();
+    /* No ConOut output from here on: a GOP-backed ConOut write between the
+     * final GetMemoryMap and ExitBootServices can change the memory map and
+     * invalidate the key (EBS refused with EFI_INVALID_PARAMETER). Serial
+     * output stays on. Same order as the x86_64 loader. */
+    gMirrorConOut = 0;
 
     /* ExitBootServices with fresh key; retry once (UEFI spec practice). */
     {

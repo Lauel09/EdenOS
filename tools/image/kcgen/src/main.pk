@@ -1,0 +1,407 @@
+// kcgen -- portable arm64 kernelcache builder (protolang port).
+use std.fs
+use std.os
+use std.strings
+
+struct Args {
+    kernel: string
+    out: string
+    kexts: [..]string
+    kext_dirs: [..]string
+    library_kexts: [..]string
+    format: string
+    page_size: int
+    exports: [..]string
+    check: bool
+    allow: bool
+    manifest: string
+    help: bool
+}
+
+fn usage_text() {
+    print("usage: kcgen [-h] [--kernel KERNEL] [--out OUT] [--kext KEXT]")
+    print("             [--kext-dir KEXT_DIR] [--library-kext LIBRARY_KEXT]")
+    print("             [--format \{coalesced,old\}] [--page-size PAGE_SIZE]")
+    print("             [--kernel-exports KERNEL_EXPORTS] [--check]")
+    print("             [--allow-unresolved-kernel] [--manifest MANIFEST]")
+}
+
+fn parse_int_base0(s: string) -> Option[int] {
+    b := []u8(s)
+    if b.len == 0 {
+        return None
+    }
+    mut i := 0
+    mut neg := false
+    if b[0] == u8(45) || b[0] == u8(43) {
+        neg = b[0] == u8(45)
+        i = 1
+    }
+    mut base := 10
+    if i + 1 < b.len && b[i] == u8(48) {
+        if b[i + 1] == u8(120) || b[i + 1] == u8(88) {
+            base = 16
+            i += 2
+        } else if b[i + 1] == u8(111) || b[i + 1] == u8(79) {
+            base = 8
+            i += 2
+        } else if b[i + 1] == u8(98) || b[i + 1] == u8(66) {
+            base = 2
+            i += 2
+        }
+    }
+    if i >= b.len {
+        return None
+    }
+    mut v := 0
+    for i < b.len {
+        c := b[i]
+        mut d := 0
+        if c >= u8(48) && c <= u8(57) {
+            d = int(c) - 48
+        } else if c >= u8(65) && c <= u8(70) {
+            d = int(c) - 55
+        } else if c >= u8(97) && c <= u8(102) {
+            d = int(c) - 87
+        } else {
+            return None
+        }
+        if d >= base {
+            return None
+        }
+        v = v * base + d
+        i += 1
+    }
+    if neg {
+        return -v
+    }
+    return v
+}
+
+fn parse_args(argv: []string) -> Result[Args, Fail] {
+    mut a := Args{kernel: "", out: "", kexts: [..]string{},
+        kext_dirs: [..]string{}, library_kexts: [..]string{},
+        format: "coalesced", page_size: PAGE, exports: [..]string{},
+        check: false, allow: false, manifest: "", help: false}
+    mut i := 1
+    for i < argv.len {
+        arg := argv[i].clone()
+        if arg == "-h" || arg == "--help" {
+            a.help = true
+            i += 1
+        } else if arg == "--kernel" || arg == "--out" ||
+                arg == "--kext" || arg == "--kext-dir" ||
+                arg == "--library-kext" || arg == "--format" ||
+                arg == "--page-size" || arg == "--kernel-exports" ||
+                arg == "--manifest" {
+            if i + 1 >= argv.len {
+                return Err(fail("argument {arg}: expected one argument"))
+            }
+            val := argv[i + 1].clone()
+            if arg == "--kernel" {
+                a.kernel = val.clone()
+            } else if arg == "--out" {
+                a.out = val.clone()
+            } else if arg == "--kext" {
+                a.kexts.push(val.clone())
+            } else if arg == "--kext-dir" {
+                a.kext_dirs.push(val.clone())
+            } else if arg == "--library-kext" {
+                a.library_kexts.push(val.clone())
+            } else if arg == "--format" {
+                if val != "coalesced" && val != "old" {
+                    return Err(fail("argument --format: invalid choice: '{val}' (choose from 'coalesced', 'old')"))
+                }
+                a.format = val.clone()
+            } else if arg == "--page-size" {
+                a.page_size = parse_int_base0(val) or {
+                    return Err(fail("argument --page-size: invalid value: '{val}'"))
+                }
+            } else if arg == "--kernel-exports" {
+                a.exports.push(val.clone())
+            } else if arg == "--manifest" {
+                a.manifest = val.clone()
+            }
+            i += 2
+        } else if arg == "--check" {
+            a.check = true
+            i += 1
+        } else if arg == "--allow-unresolved-kernel" {
+            a.allow = true
+            i += 1
+        } else {
+            return Err(fail("unrecognized arguments: {arg}"))
+        }
+    }
+    return a
+}
+
+fn opt_str(v: Option[string]) -> string {
+    switch v {
+        case Some(s):
+            return s.clone()
+        case None:
+            return "None"
+    }
+}
+
+fn json_escape(mut out: strings.Builder, s: string) {
+    b := []u8(s)
+    for i in 0..b.len {
+        c := b[i]
+        if c == u8(34) {
+            out.write("\\\"")
+        } else if c == u8(92) {
+            out.write("\\\\")
+        } else if c == u8(10) {
+            out.write("\\n")
+        } else if c == u8(9) {
+            out.write("\\t")
+        } else if c == u8(13) {
+            out.write("\\r")
+        } else if c < u8(0x20) {
+            out.write("\\u00{c:02x}")
+        } else {
+            out.write(b[i..i + 1])
+        }
+    }
+}
+
+fn json_str(mut out: strings.Builder, s: string) {
+    out.write("\"")
+    json_escape(mut out, s)
+    out.write("\"")
+}
+
+fn json_str_indent(mut out: strings.Builder, s: string, indent: int) {
+    for _ in 0..indent {
+        out.write(" ")
+    }
+    json_str(mut out, s)
+}
+
+fn write_manifest(path: string, kexts: []Kext, order: []int, fmt: string, has_layout: bool, kc_va: []u64, kernel_path: string, libraries: []PseudoKext, selected: []int, unresolved: []Unresolved) -> Result[void, Fail] {
+    mut out := strings.Builder.with_cap(4096)
+    out.write("\{\n \"format\": ")
+    json_str(mut out, fmt)
+    out.write(",\n \"kernel\": ")
+    if kernel_path.len == 0 {
+        out.write("null")
+    } else {
+        json_str(mut out, kernel_path)
+    }
+    out.write(",\n \"segments\": ")
+    if !has_layout {
+        out.write("null")
+    } else {
+        out.write("\{\n")
+        for kci in 0..KC_SEGMENTS.len {
+            if kci > 0 {
+                out.write(",\n")
+            }
+            json_str_indent(mut out, KC_SEGMENTS[kci], 2)
+            out.write(": {kc_va[kci]}")
+        }
+        out.write("\n \}")
+    }
+    out.write(",\n \"kexts\": [")
+    if order.len == 0 {
+        out.write("]")
+    } else {
+        out.write("\n")
+        for oi_pos in 0..order.len {
+            oi := order[oi_pos]
+            out.write("  \{\n   \"id\": ")
+            json_str(mut out, kexts[oi].identifier)
+            out.write(",\n   \"bundle\": ")
+            json_str(mut out, kexts[oi].bundle)
+            out.write(",\n   \"load_addr\": {kexts[oi].load_addr}")
+            out.write(",\n   \"exec_size\": {kexts[oi].exec_size}")
+            out.write(",\n   \"kmod_info\": {kexts[oi].kmod_info_va}")
+            out.write(",\n   \"pc_relocs_fixed\": {kexts[oi].pc_relocs_fixed}")
+            out.write(",\n   \"kaslr_relocs\": {kexts[oi].kaslr_offsets.len}")
+            out.write("\n  \}")
+            if oi_pos + 1 < order.len {
+                out.write(",")
+            }
+            out.write("\n")
+        }
+        out.write(" ]")
+    }
+    out.write(",\n \"library_kexts\": [")
+    if selected.len == 0 {
+        out.write("]")
+    } else {
+        out.write("\n")
+        for sp in 0..selected.len {
+            si := selected[sp]
+            out.write("  \{\n   \"id\": ")
+            json_str(mut out, libraries[si].identifier)
+            out.write(",\n   \"bundle\": ")
+            json_str(mut out, libraries[si].bundle)
+            out.write(",\n   \"version\": ")
+            v := dict_find_str(libraries[si].info, libraries[si].info.root, "CFBundleVersion")
+            switch v {
+                case Some(x):
+                    json_str(mut out, x)
+                case None:
+                    out.write("null")
+            }
+            out.write(",\n   \"compatible_version\": ")
+            cv := dict_find_str(libraries[si].info, libraries[si].info.root, "OSBundleCompatibleVersion")
+            switch cv {
+                case Some(x):
+                    json_str(mut out, x)
+                case None:
+                    out.write("null")
+            }
+            out.write(",\n   \"required_by\": [")
+            if libraries[si].required_by.len == 0 {
+                out.write("]")
+            } else {
+                out.write("\n")
+                sorted := sort_strings(libraries[si].required_by)
+                for ri in 0..sorted.len {
+                    out.write("    ")
+                    json_str(mut out, sorted[ri])
+                    if ri + 1 < sorted.len {
+                        out.write(",")
+                    }
+                    out.write("\n")
+                }
+                out.write("   ]")
+            }
+            out.write("\n  \}")
+            if sp + 1 < selected.len {
+                out.write(",")
+            }
+            out.write("\n")
+        }
+        out.write(" ]")
+    }
+    out.write(",\n \"unresolved\": \{")
+    if unresolved.len == 0 {
+        out.write("\}")
+    } else {
+        for ui in 0..unresolved.len {
+            if ui > 0 {
+                out.write(",")
+            }
+            out.write("\n  ")
+            json_str(mut out, unresolved[ui].id)
+            out.write(": [")
+            mut names := [..]string{}
+            for n in unresolved[ui].names {
+                names.push(n.clone())
+            }
+            sorted := sort_strings(names)
+            for ni in 0..sorted.len {
+                if ni > 0 {
+                    out.write(", ")
+                }
+                json_str(mut out, sorted[ni])
+            }
+            out.write("]")
+        }
+        out.write("\n \}")
+    }
+    out.write("\n\}")
+    fs.write(path, out.finish()) or {
+        return Err(fail("{path}: cannot write manifest"))
+    }
+    return
+}
+
+fn run(argv: []string) -> Result[int, Fail] {
+    args := parse_args(argv)?
+    if args.help {
+        usage_text()
+        return 0
+    }
+    mut real_paths := [..]string{}
+    for p in args.kexts {
+        if !is_library_bundle(p) {
+            real_paths.push(p.clone())
+        }
+    }
+    bundles := discover_kexts(real_paths, args.kext_dirs)?
+    if bundles.len == 0 {
+        return Err(fail("the following arguments are required: --kext/--kext-dir (no kext bundles given)"))
+    }
+    mut lib_explicit := [..]string{}
+    for p in args.library_kexts {
+        lib_explicit.push(p.clone())
+    }
+    for p in args.kexts {
+        if is_library_bundle(p) {
+            lib_explicit.push(p.clone())
+        }
+    }
+    mut library_paths := [..]string{}
+    if args.kernel.len > 0 {
+        library_paths = discover_library_bundles(lib_explicit, args.kext_dirs, Some(args.kernel.clone()))
+    } else {
+        library_paths = discover_library_bundles(lib_explicit, args.kext_dirs, None)
+    }
+    page := u64(args.page_size)
+    if args.check {
+        res := check_only(bundles, args.exports, args.format, page, library_paths)?
+        for ln in res.lines {
+            print(ln)
+        }
+        if res.bad.len > 0 {
+            eprint("CHECK FAIL: unresolved symbols remain\n")
+            return 1
+        }
+        print("CHECK PASS: {res.order.len} kexts, all undefined symbols resolve; {res.lib_selected.len} library kexts satisfied")
+        if args.manifest.len > 0 {
+            mut empty_va := [..]u64{}
+            write_manifest(args.manifest, res.kexts, res.order, args.format,
+                false, empty_va, "", res.libraries, res.lib_selected,
+                res.bad)?
+        }
+        return 0
+    }
+    if args.out.len == 0 {
+        return Err(fail("--out is required unless --check"))
+    }
+    if args.kernel.len == 0 {
+        return Err(fail("--kernel is required unless --check (use --check with --kernel-exports before A1 links)"))
+    }
+    result := build_kernelcache(Some(args.kernel.clone()), bundles, args.format,
+        page, args.exports, args.allow, library_paths)?
+    switch result.kernel {
+        case Some(k):
+            n := emit_kernelcache(k, result.kc_va, result.kc_sizes,
+                result.kc_data, args.out, page)?
+            print("kcgen: wrote {args.out} ({n} bytes, {args.format}, {result.order.len} kexts, {result.lib_selected.len} library kexts)")
+            for oi in result.order {
+                print("  {result.kexts[oi].identifier} load=0x{result.kexts[oi].load_addr:x} size=0x{result.kexts[oi].exec_size:x} kmod_info=0x{result.kexts[oi].kmod_info_va:x}")
+            }
+            for sp in result.lib_selected {
+                v := dict_find_str(result.libraries[sp].info, result.libraries[sp].info.root, "CFBundleVersion")
+                print("  {result.libraries[sp].identifier} (library, v{opt_str(v)}) bundle={result.libraries[sp].bundle}")
+            }
+            if args.manifest.len > 0 {
+                write_manifest(args.manifest, result.kexts, result.order,
+                    args.format, true, result.kc_va, args.kernel,
+                    result.libraries, result.lib_selected,
+                    result.unresolved)?
+            }
+            return 0
+        case None:
+            return Err(fail("kernel Mach-O required for kernelcache output; use --check mode with --kernel-exports instead"))
+    }
+}
+
+fn main() {
+    argv := os.args()
+    result := run(argv)
+    switch result {
+        case Ok(code):
+            os.exit(code)
+        case Err(Fail.Msg(m)):
+            eprint("kcgen: error: {m}\n")
+            os.exit(1)
+    }
+}

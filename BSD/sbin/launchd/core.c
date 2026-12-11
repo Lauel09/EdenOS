@@ -11978,7 +11978,9 @@ job_mig_ipc_request(job_t j, vm_offset_t request,
 	 * sandbox capabilities and EUID of the requestor.
 	 */
 	size_t nout_fdps = 0;
-	size_t nfds = request_fdsCnt / sizeof(request_fds[0]);
+	/* MIG OOL-ports counts are in elements (mach_port_t), the unit
+	 * ipc_kmsg copies and the client sends. */
+	size_t nfds = request_fdsCnt;
 	if (nfds > LAUNCHD_MAX_LEGACY_FDS) {
 		job_log(j, LOG_ERR, "Too many incoming descriptors: %lu", nfds);
 		RETURN_NO_MEMORY();
@@ -12027,6 +12029,15 @@ job_mig_ipc_request(job_t j, vm_offset_t request,
 		job_log(j, LOG_ERR, "Could not pack legacy IPC reply.");
 		LOG_USER_FAIL();
 	}
+	/* The reply OOL descriptor must carry the packed size, not the whole
+	 * 10 MiB buffer: the client unpacks exactly replyCnt bytes.  The OOL
+	 * send only deallocates the descriptor range, so release the tail. */
+	vm_offset_t _tail = round_page((vm_offset_t)*reply + sz);
+	vm_offset_t _end = (vm_offset_t)*reply + *replyCnt;
+	if (_tail < _end) {
+		mig_deallocate(_tail, _end - _tail);
+	}
+	*replyCnt = (mach_msg_type_number_t)sz;
 
 	if (nout_fds) {
 		if (nout_fds > 128) {
@@ -12034,8 +12045,9 @@ job_mig_ipc_request(job_t j, vm_offset_t request,
 			LOG_USER_FAIL();
 		}
 
-		*reply_fdsCnt = nout_fds * sizeof((*reply_fdps)[0]);
-		mig_allocate((vm_address_t *)reply_fdps, *reply_fdsCnt);
+		*reply_fdsCnt = (mach_msg_type_number_t)nout_fds;
+		mig_allocate((vm_address_t *)reply_fdps,
+		    *reply_fdsCnt * sizeof((*reply_fdps)[0]));
 		if (!*reply_fdps) {
 			LOG_USER_FAIL();
 		}

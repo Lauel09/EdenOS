@@ -1,0 +1,822 @@
+// Property-list (XML) parse and emit, matching Python plistlib's XML
+// serialization byte for byte (sorted keys, tab indent, base64 <data>).
+use std.strings
+
+pub const P_STR = 0
+pub const P_INT = 1
+pub const P_BOOL = 2
+pub const P_ARR = 3
+pub const P_DICT = 4
+pub const P_DATA = 5
+
+pub struct PNode {
+    kind: int
+    sval: string
+    ival: i64
+    bval: bool
+    kids: [..]int
+}
+
+pub struct Plist {
+    nodes: [..]PNode
+    root: int
+}
+
+pub fn new_node(kind: int) -> PNode {
+    return PNode{kind: kind, sval: "", ival: 0, bval: false, kids: [..]int{}}
+}
+
+pub fn add_str(mut nodes: [..]PNode, s: string) -> int {
+    idx := nodes.len
+    mut n := new_node(P_STR)
+    n.sval = s.clone()
+    nodes.push(own n)
+    return idx
+}
+
+pub fn add_int(mut nodes: [..]PNode, v: i64) -> int {
+    idx := nodes.len
+    mut n := new_node(P_INT)
+    n.ival = v
+    n.sval = "{v}"
+    nodes.push(own n)
+    return idx
+}
+
+pub fn add_int_u(mut nodes: [..]PNode, v: u64) -> int {
+    idx := nodes.len
+    mut n := new_node(P_INT)
+    n.ival = 0
+    n.sval = "{v}"
+    nodes.push(own n)
+    return idx
+}
+
+pub fn add_bool(mut nodes: [..]PNode, v: bool) -> int {
+    idx := nodes.len
+    mut n := new_node(P_BOOL)
+    n.bval = v
+    nodes.push(own n)
+    return idx
+}
+
+pub fn add_data(mut nodes: [..]PNode, s: string) -> int {
+    idx := nodes.len
+    mut n := new_node(P_DATA)
+    n.sval = s.clone()
+    nodes.push(own n)
+    return idx
+}
+
+pub fn add_container(mut nodes: [..]PNode, kind: int) -> int {
+    idx := nodes.len
+    nodes.push(new_node(kind))
+    return idx
+}
+
+pub fn node_str(pl: Plist, idx: int) -> Option[string] {
+    if idx < 0 || idx >= pl.nodes.len {
+        return None
+    }
+    if pl.nodes[idx].kind != P_STR {
+        return None
+    }
+    return Some(pl.nodes[idx].sval.clone())
+}
+
+pub fn node_int(pl: Plist, idx: int) -> Option[i64] {
+    if idx < 0 || idx >= pl.nodes.len {
+        return None
+    }
+    if pl.nodes[idx].kind != P_INT {
+        return None
+    }
+    return Some(pl.nodes[idx].ival)
+}
+
+pub fn node_kind(pl: Plist, idx: int) -> int {
+    if idx < 0 || idx >= pl.nodes.len {
+        return -1
+    }
+    return pl.nodes[idx].kind
+}
+
+// Dictionary lookup by key; last duplicate wins, as in Python's dict.
+pub fn dict_find(pl: Plist, dict_idx: int, key: string) -> Option[int] {
+    if dict_idx < 0 || dict_idx >= pl.nodes.len {
+        return None
+    }
+    if pl.nodes[dict_idx].kind != P_DICT {
+        return None
+    }
+    mut found := -1
+    mut i := 0
+    for i + 1 < pl.nodes[dict_idx].kids.len {
+        if pl.nodes[pl.nodes[dict_idx].kids[i]].sval == key {
+            found = pl.nodes[dict_idx].kids[i + 1]
+        }
+        i += 2
+    }
+    if found < 0 {
+        return None
+    }
+    return Some(found)
+}
+
+pub fn dict_find_str(pl: Plist, dict_idx: int, key: string) -> Option[string] {
+    val := dict_find(pl, dict_idx, key) or { return None }
+    return node_str(pl, val)
+}
+
+pub fn dict_set(mut pl: Plist, dict_idx: int, key: string, val_idx: int) {
+    mut i := 0
+    for i + 1 < pl.nodes[dict_idx].kids.len {
+        if pl.nodes[pl.nodes[dict_idx].kids[i]].sval == key {
+            pl.nodes[dict_idx].kids[i + 1] = val_idx
+            return
+        }
+        i += 2
+    }
+    k := add_str(mut pl.nodes, key)
+    pl.nodes[dict_idx].kids.push(k)
+    pl.nodes[dict_idx].kids.push(val_idx)
+}
+
+// Append one node tree into `dst`; returns the new root index.
+pub fn clone_tree(src: Plist, old: int, mut dst: [..]PNode, mut map: [..]int) -> int {
+    mut copy := new_node(src.nodes[old].kind)
+    copy.sval = src.nodes[old].sval.clone()
+    copy.ival = src.nodes[old].ival
+    copy.bval = src.nodes[old].bval
+    new_idx := dst.len
+    dst.push(own copy)
+    map[old] = new_idx
+    for k in 0..src.nodes[old].kids.len {
+        child := src.nodes[old].kids[k]
+        mut ni := map[child]
+        if ni < 0 {
+            ni = clone_tree(src, child, mut dst, mut map)
+        }
+        dst[new_idx].kids.push(ni)
+    }
+    return new_idx
+}
+
+pub fn clone_plist(src: Plist) -> Result[Plist, Fail] {
+    mut nodes := [..]PNode{}
+    mut map := [..]int{}
+    for _ in 0..src.nodes.len {
+        map.push(-1)
+    }
+    root := clone_tree(src, src.root, mut nodes, mut map)
+    return Plist{nodes: nodes, root: root}
+}
+
+// ---------- parser ----------
+
+struct Tag {
+    name: string
+    closed: bool
+}
+
+struct XmlParser {
+    data: string
+    pos: int
+    nodes: [..]PNode
+}
+
+fn is_ws(c: u8) -> bool {
+    return c == u8(32) || c == u8(9) || c == u8(10) || c == u8(13)
+}
+
+fn starts_at(p: XmlParser, s: string) -> bool {
+    sb := []u8(s)
+    if p.pos + sb.len > p.data.len {
+        return false
+    }
+    for i in 0..sb.len {
+        if []u8(p.data)[p.pos + i] != sb[i] {
+            return false
+        }
+    }
+    return true
+}
+
+fn skip_ws(mut p: XmlParser) {
+    for p.pos < p.data.len && is_ws([]u8(p.data)[p.pos]) {
+        p.pos += 1
+    }
+}
+
+fn find_from(p: XmlParser, from: int, s: string) -> Option[int] {
+    sb := []u8(s)
+    if sb.len == 0 {
+        return Some(from)
+    }
+    mut i := from
+    for i + sb.len <= p.data.len {
+        mut ok := true
+        for j in 0..sb.len {
+            if []u8(p.data)[i + j] != sb[j] {
+                ok = false
+                break
+            }
+        }
+        if ok {
+            return Some(i)
+        }
+        i += 1
+    }
+    return None
+}
+
+fn skip_misc(mut p: XmlParser) -> Result[void, Fail] {
+    for p.pos < p.data.len {
+        skip_ws(mut p)
+        if starts_at(p, "<!--") {
+            end := find_from(p, p.pos + 4, "-->") or {
+                return Err(fail("unterminated XML comment"))
+            }
+            p.pos = end + 3
+        } else if starts_at(p, "<?") {
+            end := find_from(p, p.pos + 2, "?>") or {
+                return Err(fail("unterminated XML declaration"))
+            }
+            p.pos = end + 2
+        } else if starts_at(p, "<!") {
+            end := find_from(p, p.pos + 2, ">") or {
+                return Err(fail("unterminated XML declaration"))
+            }
+            p.pos = end + 1
+        } else {
+            break
+        }
+    }
+    return
+}
+
+fn read_name(mut p: XmlParser) -> Result[string, Fail] {
+    if p.pos >= p.data.len || []u8(p.data)[p.pos] != u8(60) {
+        return Err(fail("expected XML element"))
+    }
+    p.pos += 1
+    start := p.pos
+    for p.pos < p.data.len {
+        c := []u8(p.data)[p.pos]
+        if c == u8(32) || c == u8(9) || c == u8(10) || c == u8(13) ||
+                c == u8(47) || c == u8(62) {
+            break
+        }
+        p.pos += 1
+    }
+    if p.pos == start {
+        return Err(fail("empty XML element name"))
+    }
+    return []u8(p.data)[start..p.pos].raw_str().clone()
+}
+
+fn finish_tag(mut p: XmlParser) -> Result[bool, Fail] {
+    mut closed := false
+    for p.pos < p.data.len {
+        c := []u8(p.data)[p.pos]
+        p.pos += 1
+        if c == u8(47) {
+            closed = true
+        } else if c == u8(62) {
+            return closed
+        } else if c != u8(32) && c != u8(9) && c != u8(10) && c != u8(13) &&
+                !closed {
+            // attribute text; quotes may hold '>' but plists have no such attributes
+            closed = false
+        }
+    }
+    return Err(fail("unterminated XML tag"))
+}
+
+fn open_tag(mut p: XmlParser) -> Result[Tag, Fail] {
+    skip_misc(mut p)?
+    name := read_name(mut p)?
+    closed := finish_tag(mut p)?
+    return Tag{name: name, closed: closed}
+}
+
+fn utf8_append(mut out: [..]u8, cp: u32) -> Result[void, Fail] {
+    if cp < u32(0x80) {
+        out.push(u8(cp))
+    } else if cp < u32(0x800) {
+        out.push(u8(u32(0xC0) | (cp >> 6)))
+        out.push(u8(u32(0x80) | (cp & u32(0x3F))))
+    } else if cp < u32(0x10000) {
+        out.push(u8(u32(0xE0) | (cp >> 12)))
+        out.push(u8(u32(0x80) | ((cp >> 6) & u32(0x3F))))
+        out.push(u8(u32(0x80) | (cp & u32(0x3F))))
+    } else if cp <= u32(0x10FFFF) {
+        out.push(u8(u32(0xF0) | (cp >> 18)))
+        out.push(u8(u32(0x80) | ((cp >> 12) & u32(0x3F))))
+        out.push(u8(u32(0x80) | ((cp >> 6) & u32(0x3F))))
+        out.push(u8(u32(0x80) | (cp & u32(0x3F))))
+    } else {
+        return Err(fail("invalid XML character entity"))
+    }
+    return
+}
+
+fn hex_digit(c: u8) -> int {
+    if c >= u8(48) && c <= u8(57) {
+        return int(c) - 48
+    }
+    if c >= u8(65) && c <= u8(70) {
+        return int(c) - 55
+    }
+    if c >= u8(97) && c <= u8(102) {
+        return int(c) - 87
+    }
+    return -1
+}
+
+fn decode_text(raw: []u8) -> Result[string, Fail] {
+    mut out := [..]u8{}
+    out.reserve(raw.len)
+    mut i := 0
+    for i < raw.len {
+        c := raw[i]
+        if c == u8(38) {
+            mut end := i + 1
+            for end < raw.len && raw[end] != u8(59) {
+                end += 1
+            }
+            if end >= raw.len {
+                return Err(fail("unterminated XML entity"))
+            }
+            ent := raw[i + 1..end]
+            if ent.len == 2 && ent[0] == u8(97) && ent[1] == u8(109) {
+                out.push(u8(38))
+            } else if ent.len == 2 && ent[0] == u8(108) && ent[1] == u8(116) {
+                out.push(u8(60))
+            } else if ent.len == 2 && ent[0] == u8(103) && ent[1] == u8(116) {
+                out.push(u8(62))
+            } else if ent.len == 3 && ent[0] == u8(97) && ent[1] == u8(109) &&
+                    ent[2] == u8(112) {
+                out.push(u8(38))
+            } else if ent.len == 4 && ent[0] == u8(113) && ent[1] == u8(117) &&
+                    ent[2] == u8(111) && ent[3] == u8(116) {
+                out.push(u8(34))
+            } else if ent.len == 4 && ent[0] == u8(97) && ent[1] == u8(112) &&
+                    ent[2] == u8(111) && ent[3] == u8(115) {
+                out.push(u8(39))
+            } else if ent.len > 1 && ent[0] == u8(35) {
+                mut cp := u32(0)
+                mut base := u32(10)
+                mut j := 1
+                if ent.len > 1 && (ent[1] == u8(120) || ent[1] == u8(88)) {
+                    base = u32(16)
+                    j = 2
+                }
+                if j >= ent.len {
+                    return Err(fail("bad XML character entity"))
+                }
+                for j < ent.len {
+                    d := hex_digit(ent[j])
+                    if d < 0 || u32(d) >= base {
+                        return Err(fail("bad XML character entity"))
+                    }
+                    cp = cp * base + u32(d)
+                    j += 1
+                }
+                utf8_append(mut out, cp)?
+            } else {
+                return Err(fail("unknown XML entity"))
+            }
+            i = end + 1
+        } else if c == u8(13) {
+            out.push(u8(10))
+            i += 1
+            if i < raw.len && raw[i] == u8(10) {
+                i += 1
+            }
+        } else {
+            out.push(c)
+            i += 1
+        }
+    }
+    return out.raw_str().clone()
+}
+
+fn element_text(mut p: XmlParser, name: string) -> Result[string, Fail] {
+    close := "</{name}>"
+    start := p.pos
+    end := find_from(p, start, close) or {
+        return Err(fail("unterminated <{name}> element"))
+    }
+    raw := []u8(p.data)[start..end]
+    p.pos = end + []u8(close).len
+    return decode_text(raw)
+}
+
+fn starts_close(mut p: XmlParser, name: string) -> Result[bool, Fail] {
+    skip_misc(mut p)?
+    if !starts_at(p, "</") {
+        return false
+    }
+    saved := p.pos
+    p.pos += 2
+    start := p.pos
+    for p.pos < p.data.len {
+        c := []u8(p.data)[p.pos]
+        if c == u8(32) || c == u8(9) || c == u8(10) || c == u8(13) ||
+                c == u8(62) {
+            break
+        }
+        p.pos += 1
+    }
+    got := p.data[start..p.pos].clone()
+    if got != name {
+        p.pos = saved
+        return false
+    }
+    _ := finish_tag(mut p)?
+    return true
+}
+
+fn parse_int_text(raw: string) -> Result[i64, Fail] {
+    s := raw.trim()
+    if s.len == 0 {
+        return Err(fail("empty <integer>"))
+    }
+    b := []u8(s)
+    mut i := 0
+    mut neg := false
+    if b[0] == u8(45) || b[0] == u8(43) {
+        neg = b[0] == u8(45)
+        i = 1
+    }
+    mut base := i64(10)
+    if i + 1 < b.len && b[i] == u8(48) && (b[i + 1] == u8(120) || b[i + 1] == u8(88)) {
+        base = 16
+        i += 2
+    }
+    if i >= b.len {
+        return Err(fail("bad <integer>"))
+    }
+    mut v := i64(0)
+    for i < b.len {
+        d := hex_digit(b[i])
+        if d < 0 || i64(d) >= base {
+            return Err(fail("bad <integer>"))
+        }
+        v = v * base + i64(d)
+        i += 1
+    }
+    if neg {
+        v = -v
+    }
+    return v
+}
+
+fn parse_value(mut p: XmlParser) -> Result[int, Fail] {
+    tag := open_tag(mut p)?
+    name := tag.name
+    if name == "dict" {
+        idx := add_container(mut p.nodes, P_DICT)
+        if tag.closed {
+            return idx
+        }
+        for {
+            if starts_close(mut p, "dict")? {
+                return idx
+            }
+            key_tag := open_tag(mut p)?
+            if key_tag.name != "key" {
+                return Err(fail("expected <key> in plist dict"))
+            }
+            mut key := ""
+            if key_tag.closed {
+                key = ""
+            } else {
+                key = element_text(mut p, "key")?
+            }
+            val := parse_value(mut p)?
+            dict_set_nodes(mut p.nodes, idx, key, val)
+        }
+        return idx
+    } else if name == "array" {
+        idx := add_container(mut p.nodes, P_ARR)
+        if tag.closed {
+            return idx
+        }
+        for {
+            if starts_close(mut p, "array")? {
+                return idx
+            }
+            item := parse_value(mut p)?
+            p.nodes[idx].kids.push(item)
+        }
+        return idx
+    } else if name == "string" {
+        mut s := ""
+        if tag.closed {
+            s = ""
+        } else {
+            s = element_text(mut p, "string")?
+        }
+        return add_str(mut p.nodes, s)
+    } else if name == "key" {
+        return Err(fail("unexpected <key>"))
+    } else if name == "integer" {
+        mut raw := ""
+        if tag.closed {
+            return Err(fail("empty <integer>"))
+        } else {
+            raw = element_text(mut p, "integer")?
+        }
+        v := parse_int_text(raw)?
+        return add_int(mut p.nodes, v)
+    } else if name == "true" {
+        if !tag.closed {
+            _ := starts_close(mut p, "true")?
+        }
+        return add_bool(mut p.nodes, true)
+    } else if name == "false" {
+        if !tag.closed {
+            _ := starts_close(mut p, "false")?
+        }
+        return add_bool(mut p.nodes, false)
+    } else if name == "data" {
+        mut raw := ""
+        if tag.closed {
+            raw = ""
+        } else {
+            raw = element_text(mut p, "data")?
+        }
+        bytes := base64_decode(raw)?
+        return add_data(mut p.nodes, bytes)
+    } else if name == "real" || name == "date" {
+        return Err(fail("<{name}> plist values are not supported by kcgen"))
+    }
+    return Err(fail("unknown plist element <{name}>"))
+}
+
+fn dict_set_nodes(mut nodes: [..]PNode, dict_idx: int, key: string, val_idx: int) {
+    mut i := 0
+    for i + 1 < nodes[dict_idx].kids.len {
+        if nodes[nodes[dict_idx].kids[i]].sval == key {
+            nodes[dict_idx].kids[i + 1] = val_idx
+            return
+        }
+        i += 2
+    }
+    k := add_str(mut nodes, key)
+    nodes[dict_idx].kids.push(k)
+    nodes[dict_idx].kids.push(val_idx)
+}
+
+fn parse_plist(own data: string) -> Result[Plist, Fail] {
+    mut p := XmlParser{data: data, pos: 0, nodes: [..]PNode{}}
+    skip_misc(mut p)?
+    root_tag := open_tag(mut p)?
+    if root_tag.name != "plist" {
+        return Err(fail("not a plist: expected <plist>"))
+    }
+    if root_tag.closed {
+        return Err(fail("empty plist"))
+    }
+    root := parse_value(mut p)?
+    if !starts_close(mut p, "plist")? {
+        return Err(fail("expected </plist>"))
+    }
+    return Plist{nodes: p.nodes, root: root}
+}
+
+fn b64_val(c: u8) -> int {
+    if c >= u8(65) && c <= u8(90) {
+        return int(c) - 65
+    }
+    if c >= u8(97) && c <= u8(122) {
+        return int(c) - 97 + 26
+    }
+    if c >= u8(48) && c <= u8(57) {
+        return int(c) - 48 + 52
+    }
+    if c == u8(43) {
+        return 62
+    }
+    if c == u8(47) {
+        return 63
+    }
+    return -1
+}
+
+fn base64_decode(s: string) -> Result[string, Fail] {
+    b := []u8(s)
+    mut out := [..]u8{}
+    mut acc := u32(0)
+    mut nbits := 0
+    mut pad := 0
+    for i in 0..b.len {
+        c := b[i]
+        if is_ws(c) {
+            continue
+        }
+        if c == u8(61) {
+            pad += 1
+            continue
+        }
+        v := b64_val(c)
+        if v < 0 {
+            return Err(fail("bad base64 in plist data"))
+        }
+        acc = (acc << 6) | u32(v)
+        nbits += 6
+        if nbits >= 8 {
+            nbits -= 8
+            out.push(u8((acc >> nbits) & u32(0xFF)))
+        }
+    }
+    if pad > 2 {
+        return Err(fail("bad base64 padding in plist data"))
+    }
+    return out.raw_str().clone()
+}
+
+// ---------- emitter ----------
+
+fn indent(mut out: strings.Builder, level: int) {
+    for _ in 0..level {
+        out.write("\t")
+    }
+}
+
+fn put_line(mut out: strings.Builder, level: int) {
+    indent(mut out, level)
+}
+
+fn escape_write(mut out: strings.Builder, s: string) -> Result[void, Fail] {
+    b := []u8(s)
+    mut i := 0
+    for i < b.len {
+        c := b[i]
+        if c < u8(0x20) && c != u8(9) && c != u8(10) && c != u8(13) {
+            return Err(fail("strings can't contain control characters; use bytes instead"))
+        }
+        if c == u8(13) {
+            out.write("\n")
+            if i + 1 < b.len && b[i + 1] == u8(10) {
+                i += 1
+            }
+        } else if c == u8(38) {
+            out.write("&amp;")
+        } else if c == u8(60) {
+            out.write("&lt;")
+        } else if c == u8(62) {
+            out.write("&gt;")
+        } else {
+            out.write(b[i..i + 1])
+        }
+        i += 1
+    }
+    return
+}
+
+fn simple_element(mut out: strings.Builder, level: int, name: string) {
+    indent(mut out, level)
+    out.write("<")
+    out.write(name)
+    out.write("/>\n")
+}
+
+fn simple_text(mut out: strings.Builder, level: int, name: string, value: string) -> Result[void, Fail] {
+    indent(mut out, level)
+    out.write("<")
+    out.write(name)
+    out.write(">")
+    escape_write(mut out, value)?
+    out.write("</")
+    out.write(name)
+    out.write(">\n")
+    return
+}
+
+fn sort_keys(nodes: []PNode, idx: []int) -> [..]int {
+    mut out := idx.clone()
+    for i in 1..out.len {
+        mut j := i
+        for j > 0 {
+            if str_lt(nodes[out[j]].sval, nodes[out[j - 1]].sval) {
+                t := out[j]
+                out[j] = out[j - 1]
+                out[j - 1] = t
+                j -= 1
+            } else {
+                break
+            }
+        }
+    }
+    return out
+}
+
+fn write_data(mut out: strings.Builder, level: int, s: string) -> Result[void, Fail] {
+    indent(mut out, level)
+    out.write("<data>\n")
+    mut wrap := 76 - 8 * level
+    if wrap < 16 {
+        wrap = 16
+    }
+    txt := base64([]u8(s), wrap)
+    tb := []u8(txt)
+    mut start := 0
+    mut i := 0
+    for i < tb.len {
+        if tb[i] == u8(10) {
+            if i > start {
+                indent(mut out, level)
+                out.write(tb[start..i])
+                out.write("\n")
+            }
+            start = i + 1
+        }
+        i += 1
+    }
+    if start < tb.len {
+        indent(mut out, level)
+        out.write(tb[start..tb.len])
+        out.write("\n")
+    }
+    indent(mut out, level)
+    out.write("</data>\n")
+    return
+}
+
+fn emit_value(nodes: []PNode, idx: int, level: int, mut out: strings.Builder) -> Result[void, Fail] {
+    if nodes[idx].kind == P_STR {
+        simple_text(mut out, level, "string", nodes[idx].sval)?
+    } else if nodes[idx].kind == P_INT {
+        indent(mut out, level)
+        out.write("<integer>{nodes[idx].sval}</integer>\n")
+    } else if nodes[idx].kind == P_BOOL {
+        if nodes[idx].bval {
+            simple_element(mut out, level, "true")
+        } else {
+            simple_element(mut out, level, "false")
+        }
+    } else if nodes[idx].kind == P_DATA {
+        write_data(mut out, level, nodes[idx].sval)?
+    } else if nodes[idx].kind == P_ARR {
+        if nodes[idx].kids.len == 0 {
+            simple_element(mut out, level, "array")
+        } else {
+            indent(mut out, level)
+            out.write("<array>\n")
+            for k in 0..nodes[idx].kids.len {
+                emit_value(nodes, nodes[idx].kids[k], level + 1, mut out)?
+            }
+            indent(mut out, level)
+            out.write("</array>\n")
+        }
+    } else if nodes[idx].kind == P_DICT {
+        if nodes[idx].kids.len == 0 {
+            simple_element(mut out, level, "dict")
+        } else {
+            mut keys := [..]int{}
+            mut i := 0
+            for i + 1 < nodes[idx].kids.len {
+                keys.push(nodes[idx].kids[i])
+                i += 2
+            }
+            sorted := sort_keys(nodes, keys)
+            indent(mut out, level)
+            out.write("<dict>\n")
+            for k in 0..sorted.len {
+                simple_text(mut out, level + 1, "key", nodes[sorted[k]].sval)?
+                // value index sits right after its key
+                mut val := -1
+                mut j := 0
+                for j + 1 < nodes[idx].kids.len {
+                    if nodes[idx].kids[j] == sorted[k] {
+                        val = nodes[idx].kids[j + 1]
+                        break
+                    }
+                    j += 2
+                }
+                if val < 0 {
+                    return Err(fail("internal plist dict mismatch"))
+                }
+                emit_value(nodes, val, level + 1, mut out)?
+            }
+            indent(mut out, level)
+            out.write("</dict>\n")
+        }
+    } else {
+        return Err(fail("internal plist node kind"))
+    }
+    return
+}
+
+pub fn emit_plist(pl: Plist) -> Result[string, Fail] {
+    mut out := strings.Builder.with_cap(4096)
+    out.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    out.write("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n")
+    out.write("<plist version=\"1.0\">\n")
+    emit_value(pl.nodes, pl.root, 0, mut out)?
+    out.write("</plist>\n")
+    return out.finish()
+}

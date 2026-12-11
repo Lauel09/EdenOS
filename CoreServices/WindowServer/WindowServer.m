@@ -40,6 +40,8 @@
 #include <linux/input.h>
 #include <servers/bootstrap.h>
 
+#include "a14trace.h"
+
 #include <poll.h>
 #include <stdlib.h>
 #include <sys/param.h>
@@ -199,6 +201,7 @@ static NSString *_pathForPID(pid_t pid) {
 }
 
 -init {
+    A14TRACE("A14WS I1 WindowServer init enter");
     ready = NO;
     logLevel = WS_ERROR;
     envp = NULL;
@@ -209,36 +212,51 @@ static NSString *_pathForPID(pid_t pid) {
     cursorHideCount = 0;
 
     kern_return_t kr;
-    if((kr = bootstrap_check_in(bootstrap_port, WINDOWSERVER_SVC_NAME, &_servicePort)) != KERN_SUCCESS) {
+    /* Apple's WindowServer checks in the names its launchd plist declares
+     * (Docs/arm64/A14.md 11.1).  Prefer com.apple.windowserver, fall back to
+     * the ravyn name when the job only declares that one. */
+    kr = bootstrap_check_in(bootstrap_port, WINDOWSERVER_APPLE_SVC_NAME, &_servicePort);
+    if(kr != KERN_SUCCESS)
+        kr = bootstrap_check_in(bootstrap_port, WINDOWSERVER_SVC_NAME, &_servicePort);
+    if(kr != KERN_SUCCESS) {
         NSLog(@"Failed to check-in service: %d", kr);
         return nil;
     }
+    A14TRACE("A14WS I2 bootstrap_check_in ok port=%u", _servicePort);
 
     _kq = kqueue();
     if(_kq < 0) {
         perror("kqueue");
         return nil;
     }
+    A14TRACE("A14WS I3 kqueue ok");
 
     kvm = kvm_open(NULL, "/dev/null", NULL, O_RDONLY, "WindowServer(kvm): ");
+    A14TRACE("A14WS I4 kvm_open %p", (void *)kvm);
 
     displays = [NSMutableArray new];
     apps = [NSMutableDictionary new];
 
     for(int i = 0; i < kCGNumReservedWindowLevels; ++i)
         _windows[i] = [NSMutableArray new];
+    A14TRACE("A14WS I5 arrays ok");
 
     input = [WSInput new];
+    A14TRACE("A14WS I6 WSInput new -> %p", (__bridge void *)input);
     [input setLogLevel:logLevel];
 
     // FIXME: try drm/kms first then fall back
     fb = [BSDFramebuffer new];
+    A14TRACE("A14WS I7 BSDFramebuffer new -> %p", (__bridge void *)fb);
     if([fb openFramebuffer:"/dev/fb"] < 0)
         return nil;
+    A14TRACE("A14WS I8 openFramebuffer ok");
     _geometry = [fb geometry];
     [displays addObject:fb];
 
     [fb clear];
+    A14TRACE("A14WS I9 clear ok %dx%d", (int)_geometry.size.width,
+             (int)_geometry.size.height);
 
     // this is to keep our X,Y from leaving the screen bounds and eventually can be used to find
     // edges when there are multiple screens
@@ -246,6 +264,7 @@ static NSString *_pathForPID(pid_t pid) {
     [input setPointerPos:NSMakePoint(_geometry.size.width / 2, _geometry.size.height / 2)];
 
     ready = YES;
+    A14TRACE("A14WS I10 init ready");
     return self;
 }
 
@@ -809,7 +828,7 @@ static NSString *_pathForPID(pid_t pid) {
                 O2ContextSetRGBFillColor(ctx, 1, 0, 1, 1);
                 O2ContextFillRect(ctx, (O2Rect)NSMakeRect(100, 100, 200, 100));
                 if(!drawProofLogged) {
-                    NSLog(@"D16WS-DRAW-OK");
+                    A14TRACE("A14WS D16WS-DRAW-OK");
                     drawProofLogged = YES;
                 }
             }

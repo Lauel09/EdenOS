@@ -4225,7 +4225,11 @@ pmap_compute_io_rgns(void)
 	unsigned int prop_size;
 
 	err = DTLookupEntry(NULL, "/defaults", &entry);
-	assert(err == kSuccess);
+	if (err != kSuccess) {
+		/* Generic firmware (U-Boot FDT, QEMU ACPI) has no Apple
+		 * /defaults node; there are simply no pmap I/O regions. */
+		return 0;
+	}
 
 	if (kSuccess != DTGetProperty(entry, "pmap-io-ranges", &prop, &prop_size)) {
 		return 0;
@@ -4292,10 +4296,14 @@ pmap_load_io_rgns(void)
 	}
 
 	err = DTLookupEntry(NULL, "/defaults", &entry);
-	assert(err == kSuccess);
+	if (err != kSuccess) {
+		return;
+	}
 
 	err = DTGetProperty(entry, "pmap-io-ranges", &prop, &prop_size);
-	assert(err == kSuccess);
+	if (err != kSuccess) {
+		return;
+	}
 
 	ranges = prop;
 	for (unsigned int i = 0; i < (prop_size / sizeof(*ranges)); ++i) {

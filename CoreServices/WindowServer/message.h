@@ -28,6 +28,11 @@
  * but it is manageable for now.
  */
 
+/* Apple's job label and primary Mach service, from the host's
+ * /System/Library/LaunchDaemons/com.apple.WindowServer.plist (machine-readable
+ * evidence in Docs/arm64/A14.md 11.1).  The ravyn name stays as the fallback
+ * so every existing plist and client keeps working during the transition. */
+#define WINDOWSERVER_APPLE_SVC_NAME "com.apple.windowserver"
 #define WINDOWSERVER_SVC_NAME "com.ravynos.WindowServer"
 
 /* Message structure type. PORT conveys a mach_port_t, and INLINE is

@@ -54,10 +54,17 @@ $(GENERATED_IMPL) : $(GENERATED_HEADERS)
 ifeq ($(REBUILD_IIG_CPP),1)
 do_build_all:: $(COMP_FILES)
 else
+# The compile rules look for ./DriverKit/*.iig.cpp under
+# <objdir>/iokit/$(CURRENT_KERNEL_CONFIG)/, where <objdir> is the build
+# config's objdir (e.g. RELEASE_ARM64_T7000, RELEASE_X86_64). Deriving it
+# from ${KERNEL_CONFIGS}_$(MACHINE) only matches when MACHINE happens to
+# name the objdir (x86_64/NONE); on arm64 MACHINE=aarch64 lands in
+# RELEASE_aarch64/, where nothing looks.
+DK_DESTDIR = $(OBJROOT)/$(if $(CURRENT_BUILD_CONFIG),$(call function_convert_build_config_to_objdir,$(CURRENT_BUILD_CONFIG)),${KERNEL_CONFIGS}_$(MACHINE))/iokit/$(if $(CURRENT_KERNEL_CONFIG),$(CURRENT_KERNEL_CONFIG),${KERNEL_CONFIGS})/DriverKit
 do_build_all::
-	mkdir -pv $(OBJROOT)/${KERNEL_CONFIGS}_$(MACHINE)/iokit/${KERNEL_CONFIGS}/DriverKit
+	mkdir -pv $(DK_DESTDIR)
 	cp -fv $(SRCROOT)/iokit/DriverKit/*.iig.cpp \
-		$(OBJROOT)/${KERNEL_CONFIGS}_$(MACHINE)/iokit/${KERNEL_CONFIGS}/DriverKit/
+		$(DK_DESTDIR)/
 endif
 
 include $(MakeInc_rule)

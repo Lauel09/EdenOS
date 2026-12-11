@@ -274,7 +274,9 @@ libSystem_initializer(int argc,
 
 	__stack_logging_early_finished(&malloc_funcs);
 
-        /* __libcxx_init() deferred: symbol not exported in current libc++ build */
+        /* weak import: absent when the program does not link libc++ */
+        if (__libcxx_init != NULL)
+                __libcxx_init();
 
 #if !TARGET_OS_IPHONE
 	/* <rdar://problem/22139800> - Preserve the old behavior of apple[] for

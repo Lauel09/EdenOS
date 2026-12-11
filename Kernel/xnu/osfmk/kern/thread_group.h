@@ -34,7 +34,12 @@
 
 struct thread_group;
 
+#include <stdint.h>
 #include <mach/thread_status.h> /* for proc_reg.h / CONFIG_THREAD_GROUPS */
+
+/* Used by sched_clutch.c KDEBUG sites. This tree's thread_group is opaque
+ * and has no id field, so the implementation returns 0. */
+uint64_t thread_group_get_id(struct thread_group *tg);
 
 
 

@@ -20,14 +20,18 @@ All other lanes: propose changes in your own `Docs/arm64/<lane>.md`; A2 merges h
 
 ## 2. Serial console (loader and kernel)
 
-QEMU virt PL011 UART0 at physical `0x09000000`, size `0x1000`, SPI IRQ 33.
-Loader drives it MMIO-direct (DR=base+0x00, FR=base+0x18; TXFF bit5 poll,
-115200 8n1 via IBRD/FBRD for 24.0005 MHz UARTCLK assumed by EDK2/QEMU — the
-loader does not reprogram baud unless FR indicates PL011; QEMU default works).
-Kernel `kprintf` reaches it only through the guarded PL011 backend in
-`pexpert/arm/pe_serial.c` (`RAVYN_QEMU_VIRT`, §6) and only when the
-`debug` boot arg has `DB_KPRT` (0x8, `kern/debug.h:456`): default CommandLine
-therefore contains `debug=0x8`.
+On QEMU virt the PL011 UART0 is at physical `0x09000000`, size `0x1000`,
+SPI IRQ 33; that address is now only the documented last-resort fallback.
+Lane X3: the loader discovers the console UART from the firmware (ACPI
+SPCR, or a firmware FDT `arm,pl011` node) before its first log line and
+drives it MMIO-direct only when it is a PL011/SBSA UART (DR=base+0x00,
+FR=base+0x18; TXFF bit5 poll, 115200 8n1 via IBRD/FBRD for 24.0005 MHz
+UARTCLK assumed by EDK2/QEMU — the loader does not reprogram baud unless
+FR indicates PL011; QEMU default works). Kernel `kprintf` reaches it only
+through the guarded PL011 backend in `pexpert/arm/pe_serial.c`
+(`RAVYN_QEMU_VIRT`, §6) and only when the `debug` boot arg has `DB_KPRT`
+(0x8, `kern/debug.h:456`): default CommandLine therefore contains
+`debug=0x8`.
 
 ## 3. Kernel image handoff
 
@@ -70,7 +74,7 @@ Source: `Kernel/xnu/pexpert/pexpert/arm64/boot.h:57-71` (Apple). Offsets:
 | physBase | 16 | 8 | loader load phys of `__TEXT` |
 | memSize | 24 | 8 | bytes from physBase to end of RAM (see §5) |
 | topOfKernelData | 32 | 8 | phys end of boot-data window (§5) |
-| Video | 40 | 48 | all zero (no GOP framebuffer contract yet; `PE_init_platform` tolerates zero display → text mode, `pexpert/arm/pe_init.c:458-462`) |
+| Video | 40 | 48 | GOP linear framebuffer when one exists (lane X3/A12: display=1, depth 32, pitch and geometry from the protocol), else all zero (`PE_init_platform` tolerates zero display → text mode, `pexpert/arm/pe_init.c:458-462`) |
 | machineType | 88 | 4 | 0 (unused by arm pexpert today) |
 | deviceTreeP | 96 | 8 | phys addr of Apple DT (§5) |
 | deviceTreeLength | 104 | 4 | DT bytes |
@@ -82,6 +86,24 @@ Struct size 736. Loader keeps `_Static_assert`s in
 `tools/bootloader/handoff_layout_arm64.h` generated from this header's offsets
 (checked against a host probe, same method as `tools/tests/E6-layout.sh`).
 
+### 4.1 ravyn handoff extension (lane X3)
+
+Immediately after the Apple `boot_args` (at boot_args + 736, inside the
+4 KiB boot_args region; the boot-data window is zeroed first), the loader
+writes a 24-byte extension (`Kernel/xnu/pexpert/pexpert/arm64/ravyn_handoff.h`,
+mirrored by `_Static_assert`s in the loader):
+
+| field | off | size | value |
+|---|---|---|---|
+| magic | 0 | 4 | `0x48564152` ("RAVH") |
+| version | 4 | 4 | 1 |
+| early_uart_pa | 8 | 8 | console UART physical base discovered from firmware (SPCR/FDT), fallback `0x09000000` |
+| fw_source | 16 | 4 | bit0 firmware FDT, bit1 ACPI, bit2 fabricating fallbacks |
+| reserved | 20 | 4 | 0 |
+
+`start.s` `RAVYN_HANDOFF_INIT` reads it into `ravyn_early_uart_pa` before
+the first early-trace character; magic 0 (older loader) keeps the previous
+behaviour.
 ## 5. Memory placement owned by the loader
 
 Layout (all physical, slide 0): `[physBase, kernel_end)` Mach-O segments,
@@ -102,8 +124,20 @@ Format: Apple flattened DT (`pexpert/pexpert/device_tree.h:69-83`): node =
 `{u32 nProperties, u32 nChildren}`, then properties `{char name[32], u32 length,
 value padded to 4}`, then children recursively. On arm64 consumers cast values
 to `uintptr_t*` (8-byte cells): `reg`/`ranges` are **pairs of u64**
-`{addr, size}`, not FDT 4-cell tuples. Root: `name=""`,
-`compatible="qemu-virt"`; children:
+`{addr, size}`, not FDT 4-cell tuples.
+
+Lane X3: every address, count and interrupt number below is now discovered
+from the firmware the loader actually runs on -- a firmware FDT merged by
+fact, or ACPI (MADT -> cpus + GICD/GICR, GTDT -> timer, SPCR -> serial,
+MCFG -> PCI ECAM) -- with the QEMU virt values listed here as the last
+logged fallback only (Docs/X3.md has the per-fact table). The bullets
+below describe the QEMU virt values.
+
+Root: `name=""`,
+`compatible="qemu-virt"`, `model` = firmware FDT root model (else
+FDT compatible, else `ravynOS ARM64`; lane A2h — compatible stays
+the expert match key, model carries board identity for
+hw.model); children:
 
 * `chosen`: `name="chosen"`, `boot-args` (same string as CommandLine, +NUL),
   `random-seed` (64-byte blob, `pexpert/gen/pe_gen.c` zeroes in place),
@@ -116,8 +150,11 @@ to `uintptr_t*` (8-byte cells): `reg`/`ranges` are **pairs of u64**
   `CPU_COUNT`=4 in the BCM2837 build; `redist_size` still publishes the
   full scan so `pe_gicv3` programs every frame):
   `name="cpu"`, `state="running"` on boot CPU (`"idle"` others), `reg` =
-  MPIDR_EL1 affinity of that CPU as u64 (boot CPU real; others
-  `(boot_mpidr & ~0xff) | i` sequential aff0 — PROVISIONAL, §8),
+  MPIDR_EL1 affinity of that CPU as u64. Lane X3: firmware MPIDRs come
+  first (MADT GICC entries, or firmware FDT `cpu` node `reg`); when
+  firmware describes none, the boot CPU is real and the others are
+  `(boot_mpidr & ~0xff) | i` sequential aff0 (PROVISIONAL, logged
+  fallback, §8),
   `timebase-frequency` u64 = `CNTFRQ_EL0` read by loader on boot CPU,
   `clock-frequency` u64 = same (generic timer is the timebase on virt).
   `pe_identify_machine.c:110-200` reads exactly these names.
@@ -278,6 +315,16 @@ sum (A1c proposal 2).
   (real hardware single-group), documented limitation for
   multi-group Aff3≠0 parts, same assumption class as §6 `reg`
   synthesis.
+  X3 update (Docs/X3.md §3): the unconditional Aff3 zeroing is gone.
+  `pe_gicv3_cpu_init` detects the HVF mismatch (MPIDR vs GICR_TYPER equal
+  in Aff0–Aff2, differing in Aff3), logs
+  `pe_gicv3: affinity quirk: MPIDR ... vs GICR_TYPER ...` and sets
+  `gGicAffinityQuirk`; `pe_gicv3_send_sgi` always encodes from the target
+  frame's TYPER affinity (full Aff0–Aff3, which equals MPIDR on real
+  hardware), and drops Aff3 whenever the quirk was detected (the HVF GIC
+  model routes plain-Aff0 shapes only; with the quirk active even the
+  TYPER Aff3 does not route). Genuine multi-group (Aff3≠0) hardware keeps
+  the full spec encoding.
 * UARTCLK exact value for baud divisors: QEMU virt PL011 clock is fixed
   24.0005 MHz in device model; EDK2 leaves it initialized — loader does not
   reprogram divisors in v1 (verified by boot log), kernel PL011 init likewise
@@ -286,7 +333,9 @@ sum (A1c proposal 2).
   NULL)` semantics (property present on some node). Loader publishes uart0
   node carrying a `boot-console` property (empty string) so the existing
   lookup finds it; verified against `DeviceTree.c` semantics at build time.
-* Video: zeroed in v1 (serial-only bringup).
+* Video: GOP linear framebuffer when the firmware offers one
+  (boot_args.Video filled by the loader, lane X3/A12); zero otherwise
+  (serial-only bringup).
 
 ## Appendix (A4b note, append-only — A2b owns this file)
 

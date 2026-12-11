@@ -23,6 +23,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #include <math.h>
 
+#include <CoreFoundation/CFString.h>
+
 #import <Foundation/NSString.h>
 #import <Foundation/NSCoder.h>
 #import <Foundation/NSStringSymbol.h>
@@ -691,13 +693,12 @@ static inline BOOL isEqualString(NSString *str1,NSString *str2){
    if(other==nil)
     return NO;
 
-#if 1
-   if([other _cfTypeID]!=kNSCFTypeString)
+   /* A pure CF instance of a type with no ObjC face (e.g. CFNumber) has a
+    * CFRuntimeClass as isa: never message it.  CFGetTypeID is safe for both
+    * CF instances and ObjC objects, and _cfTypeID alone does not identify
+    * a CFString (a Foundation-only NSString reports kNSCFTypeObject). */
+   if(CFGetTypeID((CFTypeRef)other)!=CFStringGetTypeID())
     return NO;
-#else
-   if(!NSObjectIsKindOfClass(other,objc_lookUpClass("NSString")))
-    return NO;
-#endif
 
    return isEqualString(self,other);
 }

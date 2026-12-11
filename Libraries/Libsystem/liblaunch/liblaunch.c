@@ -904,8 +904,11 @@ launch_msg_internal(launch_data_t d)
 			goto out_bad;
 		}
 
-		request_fdsCnt = nout_fds * sizeof(sizeof(out_fds[0]));
-		mig_allocate((vm_address_t *)&request_fds, request_fdsCnt);
+		/* MIG OOL-ports counts are in elements (mach_port_t), the unit
+		 * ipc_kmsg copies and the launchd side consumes. */
+		request_fdsCnt = (mach_msg_type_number_t)nout_fds;
+		mig_allocate((vm_address_t *)&request_fds,
+		    request_fdsCnt * sizeof(request_fds[0]));
 		if (!request_fds) {
 			goto out_bad;
 		}
@@ -948,7 +951,7 @@ launch_msg_internal(launch_data_t d)
 	if (kr != KERN_SUCCESS)
 		goto out_bad;
 
-	nfds = reply_fdsCnt / sizeof((reply_fds)[0]);
+	nfds = reply_fdsCnt;
 	if (nfds > 128) {
 		fprintf(stderr, "Too many incoming descriptors: %zu", nfds);
 		goto out_bad;

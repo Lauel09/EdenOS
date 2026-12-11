@@ -677,4 +677,90 @@ L_method_invoke_small:
 
 	END_ENTRY _method_invoke
 
+/********************************************************************
+ * objc_retain_xN / objc_release_xN
+ *
+ * clang emits calls to these when the object lives in register xN; the
+ * callee returns the argument in x0 and must leave xN untouched.  This
+ * runtime has no inline-refcount fast path, so each entry saves xN around
+ * a call to objc_retain/objc_release.  Apple's ABI-equivalent entries
+ * live in retain-release-helpers-arm64.s.
+ ********************************************************************/
+.macro RETAIN_RELEASE_X name, reg, fn
+ENTRY \name
+	sub	sp, sp, #32
+	stp	x29, x30, [sp, #16]
+	mov	x29, sp
+	str	\reg, [sp, #8]
+	mov	x0, \reg
+	bl	\fn
+	ldr	\reg, [sp, #8]
+	ldp	x29, x30, [sp, #16]
+	add	sp, sp, #32
+	ret
+END_ENTRY \name
+.endmacro
+
+.macro RETAIN_X reg
+	RETAIN_RELEASE_X _objc_retain_\reg, \reg, _objc_retain
+.endmacro
+
+.macro RELEASE_X reg
+	RETAIN_RELEASE_X _objc_release_\reg, \reg, _objc_release
+.endmacro
+
+	RETAIN_X x0
+	RETAIN_X x1
+	RETAIN_X x2
+	RETAIN_X x3
+	RETAIN_X x4
+	RETAIN_X x5
+	RETAIN_X x6
+	RETAIN_X x7
+	RETAIN_X x8
+	RETAIN_X x9
+	RETAIN_X x10
+	RETAIN_X x11
+	RETAIN_X x12
+	RETAIN_X x13
+	RETAIN_X x14
+	RETAIN_X x15
+	RETAIN_X x19
+	RETAIN_X x20
+	RETAIN_X x21
+	RETAIN_X x22
+	RETAIN_X x23
+	RETAIN_X x24
+	RETAIN_X x25
+	RETAIN_X x26
+	RETAIN_X x27
+	RETAIN_X x28
+
+	RELEASE_X x0
+	RELEASE_X x1
+	RELEASE_X x2
+	RELEASE_X x3
+	RELEASE_X x4
+	RELEASE_X x5
+	RELEASE_X x6
+	RELEASE_X x7
+	RELEASE_X x8
+	RELEASE_X x9
+	RELEASE_X x10
+	RELEASE_X x11
+	RELEASE_X x12
+	RELEASE_X x13
+	RELEASE_X x14
+	RELEASE_X x15
+	RELEASE_X x19
+	RELEASE_X x20
+	RELEASE_X x21
+	RELEASE_X x22
+	RELEASE_X x23
+	RELEASE_X x24
+	RELEASE_X x25
+	RELEASE_X x26
+	RELEASE_X x27
+	RELEASE_X x28
+
 #endif

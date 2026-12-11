@@ -155,8 +155,10 @@ SECURITY_READ_ONLY_LATE(static struct pe_serial_functions) ln2410_serial_functio
 /*****************************************************************************/
 
 #if defined(__arm64__)
-/* PL011 (ARM PrimeCell UART): selected at runtime when the boot-console
- * node's compatible is "arm,pl011" (QEMU virt, Docs/arm64/BOOT-CONTRACT.md). */
+/* PL011 (ARM PrimeCell UART): selected at runtime when the DT serial
+ * node's compatible is "arm,pl011" — node chosen by /chosen
+ * stdout-path, boot-console, or uart0/uart1 (serial_init below);
+ * base address always from that node's reg, never assumed. */
 #define PL011_DR_OFF   0x00
 #define PL011_FR_OFF   0x18
 #define PL011_LCRH_OFF 0x2C
@@ -936,15 +938,21 @@ serial_init(void)
 	soc_base = pe_arm_get_soc_base_phys();
 
 	if (soc_base == 0) {
-		/* QEMU virt publishes arm-io ranges {0,0}: devices use absolute
-		 * addresses, so base 0 is valid there (Docs/arm64/BOOT-CONTRACT.md §6). */
-		char           *devtype = NULL;
-		uint32_t        dtsz = 0;
+		/* A zero SoC base is legitimate whenever the DT arm-io node
+		 * publishes ranges: devices then use absolute addresses
+		 * (QEMU virt ranges {0,0}, Docs/arm64/BOOT-CONTRACT.md §6).
+		 * Accept any arm-io ranges parent base, not one machine's
+		 * device_type string; with no arm-io node there is no
+		 * trustworthy base at all. */
+		uintptr_t      *ranges_prop = NULL;
+		uint32_t        ranges_size = 0;
+
 		if (DTFindEntry("name", "arm-io", &entryP) != kSuccess ||
-		    DTGetProperty(entryP, "device_type", (void **)&devtype, &dtsz) != kSuccess ||
-		    devtype == NULL || strcmp(devtype, "qemu-virt-io")) {
+		    DTGetProperty(entryP, "ranges", (void **)&ranges_prop, &ranges_size) != kSuccess ||
+		    ranges_prop == NULL || ranges_size < 2 * sizeof(uintptr_t)) {
 			return 0;
 		}
+		soc_base = (vm_offset_t)ranges_prop[1];
 	}
 
 #ifdef PI3_UART
@@ -1001,27 +1009,140 @@ serial_init(void)
 #endif /* DOCKCHANNEL_UART */
 
 	/*
-	 * The boot serial port should have a property named "boot-console".
-	 * If we don't find it there, look for "uart0" and "uart1".
+	 * The boot serial port, in priority order:
+	 *  1. /chosen stdout-path (the firmware's console choice; FDT
+	 *     style "/arm-io/uart0", optionally with a ":115200n8"
+	 *     suffix, or a name defined under /aliases),
+	 *  2. a node carrying "boot-console" (Apple iBoot marker),
+	 *  3. uart0, then uart1.
+	 * A candidate counts only with a present, long-enough reg:
+	 * an absent/short reg is not a usable serial node (and must
+	 * never be dereferenced). UART type comes from the node's
+	 * "compatible" (arm,pl011 backend below), never assumed.
 	 */
+	{
+		int src;
 
-	if (DTFindEntry("boot-console", NULL, &entryP) == kSuccess) {
-		DTGetProperty(entryP, "reg", (void **)&reg_prop, &prop_size);
-		uart_base = ml_io_map(soc_base + *reg_prop, *(reg_prop + 1));
-		if (serial_compat == 0) {
-			DTGetProperty(entryP, "compatible", (void **)&serial_compat, &prop_size);
-		}
-	} else if (DTFindEntry("name", "uart0", &entryP) == kSuccess) {
-		DTGetProperty(entryP, "reg", (void **)&reg_prop, &prop_size);
-		uart_base = ml_io_map(soc_base + *reg_prop, *(reg_prop + 1));
-		if (serial_compat == 0) {
-			DTGetProperty(entryP, "compatible", (void **)&serial_compat, &prop_size);
-		}
-	} else if (DTFindEntry("name", "uart1", &entryP) == kSuccess) {
-		DTGetProperty(entryP, "reg", (void **)&reg_prop, &prop_size);
-		uart_base = ml_io_map(soc_base + *reg_prop, *(reg_prop + 1));
-		if (serial_compat == 0) {
-			DTGetProperty(entryP, "compatible", (void **)&serial_compat, &prop_size);
+		for (src = 0; src < 4 && uart_base == 0; src++) {
+			DTEntry candidate = NULL;
+
+			switch (src) {
+			case 0: {
+				DTEntry chosen_entry;
+				char *stdout_path = NULL;
+				uint32_t stdout_size = 0;
+
+				if (DTLookupEntry(NULL, "/chosen", &chosen_entry) != kSuccess ||
+				    DTGetProperty(chosen_entry, "stdout-path",
+				                  (void **)&stdout_path, &stdout_size) != kSuccess ||
+				    stdout_path == NULL || stdout_size == 0) {
+					break;
+				}
+				{
+					char pathbuf[128];
+					char namebuf[32];
+					const char *p = stdout_path;
+					size_t avail = stdout_size;
+					size_t len = 0;
+					size_t nlen = 0;
+					const char *base;
+
+					while (avail > 0 && *p == '/') {
+						p++;
+						avail--;
+					}
+					while (len < avail && p[len] != '\0' && p[len] != ':') {
+						len++;
+					}
+					if (len == 0 || len >= sizeof(pathbuf)) {
+						break;
+					}
+					memcpy(pathbuf, p, len);
+					pathbuf[len] = '\0';
+					base = pathbuf;
+					{
+						const char *s = strrchr(pathbuf, '/');
+
+						if (s != NULL) {
+							base = s + 1;
+						}
+					}
+					while (base[nlen] != '\0' && nlen < sizeof(namebuf) - 1) {
+						namebuf[nlen] = base[nlen];
+						nlen++;
+					}
+					namebuf[nlen] = '\0';
+					if (DTLookupEntry(NULL, pathbuf, &candidate) == kSuccess) {
+						break;
+					}
+					if (nlen > 0 && DTFindEntry("name", namebuf, &candidate) == kSuccess) {
+						break;
+					}
+					{
+						DTEntry aliases_entry;
+						char *alias_path = NULL;
+						uint32_t alias_size = 0;
+
+						if (nlen == 0 ||
+						    DTLookupEntry(NULL, "aliases", &aliases_entry) != kSuccess ||
+						    DTGetProperty(aliases_entry, namebuf,
+						                  (void **)&alias_path, &alias_size) != kSuccess ||
+						    alias_path == NULL) {
+							break;
+						}
+						{
+							const char *ap = alias_path;
+							size_t aavail = alias_size;
+							size_t alen = 0;
+
+							while (aavail > 0 && *ap == '/') {
+								ap++;
+								aavail--;
+							}
+							while (alen < aavail && ap[alen] != '\0' && ap[alen] != ':' &&
+							       alen < sizeof(pathbuf) - 1) {
+								pathbuf[alen] = ap[alen];
+								alen++;
+							}
+							pathbuf[alen] = '\0';
+							if (alen > 0) {
+								(void)DTLookupEntry(NULL, pathbuf, &candidate);
+							}
+						}
+					}
+					break;
+				}
+			}
+			case 1:
+				if (DTFindEntry("boot-console", NULL, &candidate) != kSuccess) {
+					candidate = NULL;
+				}
+				break;
+			case 2:
+				if (DTFindEntry("name", "uart0", &candidate) != kSuccess) {
+					candidate = NULL;
+				}
+				break;
+			default:
+				if (DTFindEntry("name", "uart1", &candidate) != kSuccess) {
+					candidate = NULL;
+				}
+				break;
+			}
+			if (candidate == NULL) {
+				continue;
+			}
+			prop_size = 0;
+			reg_prop = NULL;
+			if (DTGetProperty(candidate, "reg", (void **)&reg_prop, &prop_size) != kSuccess ||
+			    reg_prop == NULL || prop_size < 2 * sizeof(uintptr_t)) {
+				continue;
+			}
+			entryP = candidate;
+			uart_base = ml_io_map(soc_base + reg_prop[0], reg_prop[1]);
+			if (serial_compat == 0) {
+				DTGetProperty(entryP, "compatible", (void **)&serial_compat, &prop_size);
+			}
 		}
 	}
 #ifdef  S3CUART

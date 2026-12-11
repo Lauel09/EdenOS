@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key>
+	<string>Terminal</string>
+	<key>CFBundleDisplayName</key>
+	<string>Terminal</string>
+	<key>CFBundleIdentifier</key>
+	<string>org.ravyn.terminal</string>
+	<key>CFBundleVersion</key>
+	<string>1.0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>1.0</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleSignature</key>
+	<string>OBJC</string>
+	<key>CFBundleExecutable</key>
+	<string>Terminal</string>
+	<key>CFBundleIconFile</key>
+	<string>Terminal.png</string>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>GNU GPL v2 or later; GNUstep Prompt (see Resources/COPYING)</string>
+</dict>
+</plist>

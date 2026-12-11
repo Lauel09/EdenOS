@@ -1,17 +1,37 @@
-# A8: ObjC classes that Apple's CoreFoundation.tbd declares in `objc-classes`
+# ObjC classes that Apple's CoreFoundation.tbd declares in `objc-classes`
 # and that ravyn's Foundation defines.  Apple's CoreFoundation binary exports
-# these class symbols directly (SDK: MacOSX.sdk CoreFoundation.tbd objc-classes:
-# NSArray, ..., NSDictionary, ...), so host-built binaries that link
-# `-framework CoreFoundation -framework Foundation` bind
-# `_OBJC_CLASS_$_NSArray` / `_OBJC_CLASS_$_NSDictionary` to CoreFoundation's
-# ordinal.  ravyn's classes live in Foundation, so CoreFoundation re-exports
-# them from Foundation at install time (A8-build-cf.sh).  This cannot be a
-# normal Makefile LDFLAGS step: Frameworks/Makefile builds CoreFoundation
-# before Foundation.
+# these class symbols directly (SDK: MacOSX.sdk CoreFoundation.tbd objc-classes),
+# so host-built binaries that link `-framework CoreFoundation` bind
+# `_OBJC_CLASS_$_NSArray` to CoreFoundation's dylib ordinal even when the
+# source only imports <Foundation/Foundation.h>.  ravyn's classes live in
+# Foundation, so CoreFoundation re-exports them from Foundation at install
+# time (A8-build-cf.sh, run after `world`).  A normal Makefile LDFLAGS step is
+# impossible: Frameworks/Makefile builds CoreFoundation before Foundation.
+# List = tbd objc-classes intersected with Foundation's exported classes
+# (26 of 41; the rest are CF-private classes ravyn's Foundation lacks).
 _OBJC_CLASS_$_NSArray
-_OBJC_CLASS_$_NSDictionary
-# SDK: MacOSX.sdk/CoreFoundation.tbd objc-classes (28 Nov 2026):
-# ... NSData, NSDate, ..., NSUserDefaults ...  D5's NSDate/NSUserDefaults
-# probes bind these class symbols to CoreFoundation in a host-linked binary.
+_OBJC_CLASS_$_NSCalendar
+_OBJC_CLASS_$_NSData
 _OBJC_CLASS_$_NSDate
+_OBJC_CLASS_$_NSDateComponents
+_OBJC_CLASS_$_NSDictionary
+_OBJC_CLASS_$_NSEnumerator
+_OBJC_CLASS_$_NSException
+_OBJC_CLASS_$_NSInputStream
+_OBJC_CLASS_$_NSInvocation
+_OBJC_CLASS_$_NSLocale
+_OBJC_CLASS_$_NSMethodSignature
+_OBJC_CLASS_$_NSMutableArray
+_OBJC_CLASS_$_NSMutableData
+_OBJC_CLASS_$_NSMutableDictionary
+_OBJC_CLASS_$_NSMutableSet
+_OBJC_CLASS_$_NSNull
+_OBJC_CLASS_$_NSOutputStream
+_OBJC_CLASS_$_NSPort
+_OBJC_CLASS_$_NSRunLoop
+_OBJC_CLASS_$_NSSet
+_OBJC_CLASS_$_NSStream
+_OBJC_CLASS_$_NSTimeZone
+_OBJC_CLASS_$_NSTimer
+_OBJC_CLASS_$_NSURL
 _OBJC_CLASS_$_NSUserDefaults

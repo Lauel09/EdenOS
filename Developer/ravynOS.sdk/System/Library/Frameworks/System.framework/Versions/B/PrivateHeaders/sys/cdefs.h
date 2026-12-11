@@ -479,7 +479,14 @@
 #define __DARWIN_ONLY_64_BIT_INO_T      1
 #endif
 /* #undef __DARWIN_ONLY_UNIX_CONFORMANCE (automatically set for 64-bit) */
+/* arm64 (lane A11): same arch split as __DARWIN_ONLY_64_BIT_INO_T above
+ * (host SDK MacOSX block); arm64 libSystem exports plain select/pselect,
+ * x86_64 keeps the $1050 compat symbols. */
+#if defined(__i386__) || defined(__x86_64__)
 #define __DARWIN_ONLY_VERS_1050         0
+#else
+#define __DARWIN_ONLY_VERS_1050         1
+#endif
 
 /*
  * The __DARWIN_ALIAS macros are used to do symbol renaming; they allow

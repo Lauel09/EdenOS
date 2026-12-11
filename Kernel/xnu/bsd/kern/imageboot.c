@@ -50,6 +50,12 @@
 #if CONFIG_IMAGEBOOT_IMG4
 #include <libkern/img4/interface.h>
 #include <img4/img4.h>
+#ifndef IMG4_ENVIRONMENT_PPL
+/* This tree's img4 interface (EXTERNAL_HEADERS/img4/environment.h, v4) has
+ * no PPL environment; use the platform environment until it provides one.
+ * The only caller checks img4if != NULL before evaluating the environment. */
+#define IMG4_ENVIRONMENT_PPL IMG4_ENVIRONMENT_PLATFORM
+#endif
 #endif
 
 #include <kern/kalloc.h>

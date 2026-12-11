@@ -1,0 +1,155 @@
+GNUstep Prompt
+===============
+
+Getting started
+---------------
+New Terminal (Command-N) opens an interactive shell in your home directory.
+New Terminal in Directory (Command-O) lets you choose its working directory.
+You can also launch Prompt.app/Prompt --directory /absolute/path.
+The shell is chosen from executable $SHELL, then your account shell, then
+/bin/sh. It runs interactively with a controlling POSIX pseudo-terminal.
+Use shell commands such as cd to change directory within a session.
+GNUstep's Command modifier is commonly mapped to Alt or Super; check your
+GNUstep keyboard configuration. Control-C, Control-D, Control-Z and other
+Control combinations go to the shell, including while a command is running.
+
+Sessions
+--------
+Each window owns an independent shell. Closing a window or Close Session
+(Command-W) ends that session and hangs up its shell and foreground job.
+Quit ends all sessions. Shells that ignore hangup are killed after a short
+grace period and reaped. On Linux, remaining jobs in the same session are
+also terminated and orphaned descendants are reaped by the app. Programs that deliberately detach into a different
+session are outside the terminal's lifecycle.
+Open Terminal / Close Terminal (Command-T) toggles the most recently active
+terminal window and preserves its shell; the menu title follows visibility.
+Close Session (Command-W) ends the session instead. Minimize and Hide Prompt
+also preserve sessions and continue processing output.
+By default, after shell exit, existing output stays visible. Return starts a new shell.
+Enable “Close terminal session when process exits” in Preferences to close that session
+automatically instead. This also applies to a program replacing the shell with
+exec; finishing an ordinary command within a running shell does not close it.
+Other sessions and the Prompt application remain open.
+Restart Shell (also in the context menu) ends the current shell and clears
+its screen/history before starting again in the original working directory.
+
+Scrolling, selection and clipboard
+----------------------------------
+The right-hand scrollbar, wheel/trackpad, and Shift-Page Up/Down browse
+history. Small trackpad deltas accumulate. Output follows automatically
+when you are at the bottom; otherwise the reading position stays fixed
+until those lines age out of history. Typing or pasting returns to the live
+screen. Default history is 5,000 lines; Preferences accepts 0–50,000.
+Full-screen applications use a separate alternate screen without adding
+their display updates to shell history.
+Drag to select text. Copy (Command-C), Paste (Command-V), Select All
+(Command-A), and the right-click context menu use the native clipboard.
+Mouse selection is available through the GNUstep Selection pasteboard.
+Middle-click pastes it, including after leaving a pager. Shift bypasses
+application mouse reporting for local selection and paste.
+When an application requests mouse reporting, mouse events go to it. Hold
+Shift to select, scroll history, or open the context menu locally.
+Paste uses bracketed paste when requested by the program; escape bytes are
+removed to prevent an embedded escape from ending its bracket. Newlines
+are sent as Return. Multiline paste may execute multiple shell commands.
+
+Preferences
+-----------
+New window size sets the initial columns and rows in characters (2–1,000 each).
+It defaults to 80 columns by 25 rows and applies to newly opened sessions.
+Existing windows keep their current size.
+Preferences (Command-comma) contains named profiles. Existing settings are
+preserved in the built-in Default profile. Select a profile to edit it; changes
+save automatically and apply immediately to terminals using that profile.
+To create a profile, enter a unique name in the field below the profile list
+and click Save Copy. The copy starts with the selected profile's settings.
+Use Rename to change its name, or Delete to remove it. Default cannot be
+renamed or deleted. Deleting a profile switches its terminals to Default.
+Use as Default chooses the profile for ordinary new windows and future launches.
+Open New Terminal opens the selected profile without changing that default.
+Apply to Current Terminal assigns the selected profile to the most recently
+active terminal, preserving its shell and window size. Selecting a profile in
+Preferences alone does not change any terminal's assignment.
+Each profile stores its font, colors, cursor, history, bell, blink and initial
+grid dimensions, plus whether to close the session on process exit (off by default).
+Reducing history can discard older lines in its terminals.
+ The Fonts button opens the native Fonts panel;
+choose a fixed-pitch font from 6 through 72 points. Other choices are ignored
+with a beep. Changing font or window size resizes both emulator and PTY,
+notifies the foreground job via SIGWINCH, and preserves the shell session.
+Color wells open the native Color panel for default foreground, background,
+and cursor. ANSI colors explicitly selected by applications remain intact.
+Cursor color defaults to red. Choose a filled block, outline, vertical line,
+underline, or the shape requested by the program. Filled cursors draw the
+underlying character in contrasting ink. Blink cursor permits program-
+requested blinking in the active terminal only and is enabled by default.
+Inactive terminals show a steady cursor. Turn off Blink active cursor in
+Preferences for a steady cursor in windows using that profile. Audible bell controls BEL.
+Restore Defaults resets only the selected profile’s settings. Invalid saved values fall back to safe defaults.
+
+Compatibility
+-------------
+The application-owned Objective-C engine handles ANSI/VT100 and substantial VT220/
+xterm text behavior: cursor motion, erase, insert/delete, scroll regions,
+saved cursors, alternate screens, DEC graphics, application cursor/keypad,
+function keys, device/status queries, mouse reporting, bracketed paste,
+UTF-8, wide/combining characters, 16/256 colors and RGB truecolor. Rendering
+supports bold, italic, underline (single/double), reverse, conceal, strike,
+and blink. Font fallback and installed glyph coverage affect Unicode display.
+TERM=xterm-256color and COLORTERM=truecolor describe the supported text
+protocol; this is not a complete xterm implementation. Vim, less and top
+can use its interactive PTY and full-screen display.
+
+Limits: no sixel, ReGIS, Tektronix or inline images; no OSC 52 clipboard
+access, clickable OSC 8 links, terminal-driven window manipulation or title
+changes; no full xterm resource/escape-extension compatibility. No bidi,
+complex-script shaping guarantee, input-method composition UI, or extended
+keyboard protocols such as Kitty. Double-width/height DEC lines are parsed
+but not rendered at double size; curly underline is drawn as single.
+Resizing reflows primary-screen output and scrollback, preserving explicit
+line endings. Full-screen applications retain a rectangular alternate screen.
+Copy trims trailing spaces and joins automatically wrapped rows. Selection does not autoscroll beyond
+the window. Very large pastes are queued in memory while the PTY drains.
+The app targets POSIX systems with UNIX 98 PTYs (tested on GNU/Linux).
+
+Licenses
+--------
+TerminalView and terminal preference storage are adapted from Ycode:
+Copyright (C) 2026 Free Software Foundation (terminal view), and
+Copyright (C) 2025 Free Software Foundation; author Gregory Casamento
+(preferences). This standalone application uses GPL version 2 or later;
+see the bundled COPYING. It has no runtime dependency on Ycode classes.
+The engine is adapted from GNUstep Terminal under GPL version 3 or later (COPYING.engine),
+with inspiration from libvterm by Paul Evans and contributors. No libvterm
+library is bundled. Source provenance is in Terminal/README.txt.
+
+Session safety and titles
+-------------------------
+Closing a session or quitting Prompt asks for confirmation when jobs remain.
+An idle shell does not trigger the warning. Hiding a terminal keeps it running.
+“Confirm closing sessions with running jobs” controls this warning per profile.
+“Show running process in window title” adds the foreground command (or the idle
+shell) after the directory. Both options default to on and apply immediately.
+On Linux, the directory follows the shell's working directory; background and
+stopped jobs are also detected for confirmation. Other POSIX systems detect
+foreground jobs, but process names and live directory tracking require /proc.
+
+Background transparency
+-----------------------
+In Preferences, check Enable transparency and move Background transparency right
+to reveal the desktop and windows below the terminal. Uncheck Enable transparency
+to stop all background sampling without losing the slider amount. New profiles
+default to off; existing profiles with transparency retain their setting.
+The Background color supplies the tint. This setting is saved per profile; text,
+selections, cursor, and explicit ANSI background colors stay opaque.
+The Sample interval slider sets the time between background samples from 1 to 10
+seconds (default 5), saved per profile. The cached background follows window
+movement and captures changes to windows behind Prompt at this interval.
+Windows above Prompt are excluded.
+Select Sample only when window moves to capture the background initially and
+refresh it only after moving the terminal. This disables timed sampling and
+preserves the interval setting. The option is saved per profile.
+Requires the GNUstep X11 backend with XComposite and XRender support to sample
+windows. No desktop compositor is needed. Without these extensions, Prompt uses
+the published _XROOTPMAP_ID or ESETROOT_PMAP_ID wallpaper, or a solid background
+when no wallpaper is available.

@@ -15,10 +15,12 @@ typedef enum {
     NSPropertyListMutableContainersAndLeaves,
 } NSPropertyListMutabilityOptions;
 
+/* Values match Apple (CFPropertyListFormat): 1/100/200, not 0/1/2 - the
+ * enum is ABI, callers pass it straight to CoreFoundation. */
 typedef enum {
-    NSPropertyListOpenStepFormat,
-    NSPropertyListXMLFormat_v1_0,
-    NSPropertyListBinaryFormat_v1_0,
+    NSPropertyListOpenStepFormat = 1,
+    NSPropertyListXMLFormat_v1_0 = 100,
+    NSPropertyListBinaryFormat_v1_0 = 200,
 } NSPropertyListFormat;
 
 @interface NSPropertyListSerialization : NSObject

@@ -1187,7 +1187,9 @@ static kern_return_t sls_ws_rpc(void *data, size_t len, void *reply, size_t repl
 
     if (ws_port == MACH_PORT_NULL) {
         mach_port_t p = MACH_PORT_NULL;
-        if (bootstrap_look_up(bootstrap_port, WINDOWSERVER_SVC_NAME, &p) != KERN_SUCCESS)
+        /* Apple's primary name first (A14.md 11.1), ravyn name as fallback. */
+        if (bootstrap_look_up(bootstrap_port, WINDOWSERVER_APPLE_SVC_NAME, &p) != KERN_SUCCESS &&
+            bootstrap_look_up(bootstrap_port, WINDOWSERVER_SVC_NAME, &p) != KERN_SUCCESS)
             return KERN_FAILURE;
         ws_port = p;
     }

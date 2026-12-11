@@ -1,0 +1,7 @@
+#!/bin/sh
+F=${FLEET:-$(cd "$(dirname "$0")/.." && pwd)}
+if [ "${LANE_ROLE:-}" = bulktest ] && [ -f "$F/x86-boot-allowed" ]; then
+    for d in /opt/homebrew/bin /usr/local/bin /usr/bin; do [ -x "$d/qemu-system-x86_64" ] && exec "$d/qemu-system-x86_64" "$@"; done; echo "real qemu-system-x86_64 not found" >&2; exit 127
+fi
+echo "qemu-system-x86_64 is disabled: x86_64 guests boot only at a MAJOR milestone, by BULKTEST, when the coordinator has created $F/x86-boot-allowed. Build-check x86_64 code instead and keep it portable." >&2
+exit 97

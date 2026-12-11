@@ -204,8 +204,26 @@ pe_gicv3_frame_affinity(unsigned int frame)
 		return 0;
 	}
 	return (uint32_t)(gic_rd64(gGicrBase + frame * GICR_FRAME_SIZE,
-	    GICR_TYPER) >> 8);
+	    GICR_TYPER) >> 32);
 }
+
+/* GICR_TYPER Affinity_Value is bits [63:32] with Aff0 at [39:32], Aff1
+ * [47:40], Aff2 [55:48], Aff3 [63:56] (GICv3 spec) -- i.e. a MPIDR-shaped
+ * 32-bit value when shifted down by 32. The earlier >>8 extraction compared
+ * Aff0 against MPIDR Aff3; fixed in lane X3. */
+static uint32_t
+gicr_typer_affinity(uint64_t typer)
+{
+	return (uint32_t)(typer >> 32);
+}
+
+/* True once a CPU's runtime MPIDR and its redistributor TYPER affinity are
+ * seen to differ only in Aff3. QEMU/HVF presents guest MPIDR Aff3=0x80 while
+ * the GIC model's affinity is plain Aff0; on real hardware the two agree.
+ * Routing follows the GIC affinity (what the distributor uses), so no
+ * assumption about Aff3 is baked in: the mismatch is detected and logged. */
+static boolean_t gGicAffinityQuirk;
+static boolean_t gGicAffinityQuirkLogged;
 
 static void
 pe_gicv3_irq_handler(__unused void *target, __unused void *refCon,
@@ -334,13 +352,13 @@ gicr_frame_for_self(void)
 
 		gicr_wake(frame); /* TYPER is 0 while ProcessorSleep=1 (probe fact) */
 		typer = gic_rd64(frame, GICR_TYPER);
-		/* TYPER affinity fields [39:8] pack Aff0..Aff3 into the same
-		 * bit layout as MPIDR_EL1[31:0]; compare all four levels
-		 * (lane A2d). Fall through to legacy low-24 match below. */
-		if ((uint32_t)(typer >> 8) == (uint32_t)mpidr) {
+		/* TYPER affinity [63:32] is MPIDR-shaped (Aff0..Aff3); compare
+		 * all four levels, then the low 24 bits (lane A2d, layout
+		 * fixed lane X3). */
+		if (gicr_typer_affinity(typer) == (uint32_t)mpidr) {
 			return frame;
 		}
-		if ((typer & 0x00ffffffULL) == self_aff) {
+		if ((gicr_typer_affinity(typer) & 0x00ffffffu) == self_aff) {
 			return frame;
 		}
 	}
@@ -366,6 +384,28 @@ pe_gicv3_cpu_init(void)
 	vm_size_t   frames, f;
 
 	frame = gicr_frame_for_self();
+
+	/* Lane X3: detect (do not assume) the HVF GIC affinity quirk -- runtime
+	 * MPIDR and redistributor TYPER differ only in Aff3. */
+	{
+		uint64_t mpidr, typer;
+
+		MRS(mpidr, "MPIDR_EL1");
+		gicr_wake(frame);
+		typer = gic_rd64(frame, GICR_TYPER);
+		if (((uint32_t)mpidr & 0x00ffffffu) ==
+		    (gicr_typer_affinity(typer) & 0x00ffffffu) &&
+		    ((uint32_t)mpidr & 0xff000000u) !=
+		    (gicr_typer_affinity(typer) & 0xff000000u)) {
+			gGicAffinityQuirk = TRUE;
+			if (!gGicAffinityQuirkLogged) {
+				gGicAffinityQuirkLogged = TRUE;
+				kprintf("pe_gicv3: affinity quirk: MPIDR 0x%x vs GICR_TYPER 0x%x"
+				    " (Aff3 differs; SGI routing follows the GIC affinity)\n",
+				    (unsigned)mpidr, (unsigned)gicr_typer_affinity(typer));
+			}
+		}
+	}
 
 	/* Lane A2d: wake + program EVERY published frame, not only the
 	 * self frame. TYPER affinity matching is unreliable under HVF
@@ -408,61 +448,69 @@ pe_gicv3_cpu_init(void)
 void
 pe_gicv3_send_sgi(uint32_t cpu_mpidr, uint32_t intid)
 {
-	/* ICC_SGI1R_EL1 (GICv3 spec): INTID [27:24], TargetList [15:0] is
-	 * a MASK of Aff0[3:0] (bit n = CPU with Aff0=n in the Aff1/2/3
-	 * group), Aff1 field [23:16] = MPIDR[15:8], Aff2 [39:32] =
-	 * MPIDR[23:16], Aff3 [55:48] = MPIDR[31:24], IRM=0. Lane A2e
-	 * round 8: rounds <=7 had TargetList at [19:16] and Aff3 at
-	 * [47:40] (wrong fields, no variant could match a redistributor;
-	 * probe all ack_cnt=0). Affinity fields must match the target
-	 * REDISTRIBUTOR affinity, which GICR_TYPER reports [39:8] packed
-	 * like MPIDR[31:0]: under HVF the guest MPIDR Aff3 reads the host
-	 * CPU's 0x80 while QEMU GIC affinities are 0..N (probe round 8:
-	 * Aff3=MPIDR variant never routed, Aff3=0 variant delivered).
-	 * Encode from the target frame's TYPER affinity (matched on
-	 * Aff0..Aff2, falling back to the Aff0 frame index as in
-	 * gicr_frame_for_self); on real hardware TYPER affinity equals
-	 * MPIDR, so this is the spec encoding either way. */
+	/* ICC_SGI1R_EL1 (GICv3 spec): INTID [27:24], TargetList [15:0] is a
+	 * MASK of Aff0[3:0] (bit n = CPU with Aff0=n in the Aff1/2/3 group),
+	 * Aff1 [23:16] = MPIDR[15:8], Aff2 [39:32] = MPIDR[23:16],
+	 * Aff3 [55:48] = MPIDR[31:24], IRM=0.
+	 *
+	 * Lane X3: encode the full Aff0-Aff3 affinity generally. The target
+	 * redistributor's TYPER affinity [63:32] is the affinity the GIC
+	 * actually routes by; it equals the requested MPIDR on real hardware.
+	 * Under QEMU/HVF the guest MPIDR reads Aff3=0x80 while the GIC model's
+	 * affinity is plain Aff0 -- a detected quirk (gGicAffinityQuirk,
+	 * logged at cpu_init), handled here by preferring the exact TYPER
+	 * affinity. The old code zeroed Aff3 unconditionally, which was wrong
+	 * for genuine multi-group (Aff3!=0) hardware. */
 	uint32_t aff = cpu_mpidr;
-	{
-		vm_size_t frames = gGicrRegionSize / GICR_FRAME_SIZE;
-		vm_size_t f;
-		uint32_t by_aff0 = cpu_mpidr & 0xff;
+	vm_size_t frames = gGicrRegionSize / GICR_FRAME_SIZE;
+	vm_size_t f;
+	int matched = 0;
 
-		if (frames > 16) {
-			frames = 16;
+	if (frames > 16) {
+		frames = 16;
+	}
+	for (f = 0; f < frames; f++) {
+		vm_offset_t frame = gGicrBase + f * GICR_FRAME_SIZE;
+		uint64_t typer;
+
+		gicr_wake(frame); /* TYPER is 0 while ProcessorSleep=1 */
+		typer = gic_rd64(frame, GICR_TYPER);
+		if (gicr_typer_affinity(typer) == cpu_mpidr) {
+			aff = cpu_mpidr;
+			matched = 1;
+			break;
 		}
+	}
+	if (!matched) {
 		for (f = 0; f < frames; f++) {
 			vm_offset_t frame = gGicrBase + f * GICR_FRAME_SIZE;
 			uint64_t typer;
 
-			gicr_wake(frame); /* TYPER is 0 while ProcessorSleep=1 */
+			gicr_wake(frame);
 			typer = gic_rd64(frame, GICR_TYPER);
-			if ((uint32_t)(typer >> 8) == cpu_mpidr) {
-				aff = cpu_mpidr;
+			if ((gicr_typer_affinity(typer) & 0x00ffffffu) ==
+			    (cpu_mpidr & 0x00ffffffu)) {
+				aff = gicr_typer_affinity(typer);
+				matched = 1;
 				break;
-			}
-			if (((uint32_t)(typer >> 8) & 0xffffffu) ==
-			    (cpu_mpidr & 0xffffffu)) {
-				aff = (uint32_t)(typer >> 8);
-				break;
-			}
-			if (f == by_aff0 && frames > 0) {
-				aff = (uint32_t)(typer >> 8);
 			}
 		}
 	}
-	/* Lane A2g round 5 (cycle294 proof): QEMU/HVF redistributor
-	 * TYPER reports Aff3=N (frame N aff 0xN00000N) but SGI routing
-	 * there accepts only Aff3=0 shapes (probe winner 0x2; TYPER-full
-	 * encode never acked, cycle282 tim>0/all=0). Encode Aff0-Aff2
-	 * from the matched TYPER affinity (correct within affinity
-	 * group 0 on clustered hardware) and zero Aff3. Limitation:
-	 * multi-group (Aff3!=0) hardware would need the full field;
-	 * same single-group assumption as the loader's reg synthesis
-	 * (BOOT-CONTRACT SS6/SS8). On Aff3=0 hardware this is the spec
-	 * encoding unchanged. */
-	aff &= 0x00ffffffu;
+	if (!matched && (cpu_mpidr & 0xff) < frames) {
+		/* Frame order follows affinity order: last-resort Aff0 index. */
+		vm_offset_t frame = gGicrBase + (cpu_mpidr & 0xff) * GICR_FRAME_SIZE;
+
+		gicr_wake(frame);
+		aff = gicr_typer_affinity(gic_rd64(frame, GICR_TYPER));
+	}
+	if (gGicAffinityQuirk) {
+		/* Detected HVF GIC model: its topology has no Aff3 (the
+		 * distributor routes plain-Aff0 shapes only). Only in this
+		 * detected and logged case is Aff3 dropped; real multi-group
+		 * hardware keeps the full spec encoding. */
+		aff &= 0x00ffffffu;
+	}
+
 	uint64_t sgi = ((uint64_t)(intid & 0xf) << 24) |
 	    (1ULL << (aff & 0xf)) |
 	    ((uint64_t)((aff >> 8) & 0xff) << 16) |

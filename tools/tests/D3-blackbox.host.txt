@@ -1,0 +1,11 @@
+# Host-side probe output: lines read back from the USB stick's ESP after a
+# --laptop --no-serial boot on the Mac (usbdisk.py read ravyn/loader.log).
+# The gate checks each line against the guest's copy, never a total.
+[loader] INFO: console: no COM1 UART (scratch probe failed); ConOut only
+[loader] INFO: image base 0x
+[loader] INFO: found 
+[loader] INFO: staged 
+[loader] INFO: memmap: 
+[loader] INFO: kernel command line: 
+rd=md0
+[loader] INFO: blackbox: 

@@ -249,7 +249,12 @@ class KcgenTest(unittest.TestCase):
     def test_check_mode_synthetic_kernel_vas(self):
         exp = os.path.join(self.tmp.name, "exp.txt")
         with open(exp, "w") as f:
-            f.write("_kern_data\n")
+            # alias form `name:target` (config/*.exports): both sides are
+            # exported (generate_linker_exports.sh), so either name
+            # resolves; the whole token must not be taken literally.
+            f.write("_kern_data:_kern_data_internal\n")
+        self.assertEqual(kcgen.read_export_lists([exp]),
+                         {"_kern_data", "_kern_data_internal"})
         lines, bad, order, _ = kcgen.check_only(
             [self.dep, self.main], [exp], "coalesced", PAGE,
             library_bundles=[self.pseudo])

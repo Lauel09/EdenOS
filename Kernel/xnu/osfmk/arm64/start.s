@@ -115,20 +115,51 @@
 
 #if defined(BCM2837)
 /*
- * ravynOS QEMU-virt early trace (lane A1b, Docs/arm64/A1b.md): one PL011
- * character per macro invocation. Clobbers x14,x15,x16,x17 only. PL011 is
- * at phys/V=P 0x09000000 in every regime this is used in (firmware identity
- * map, then the V=P device block installed in start_first_cpu below);
- * ravyn_pl011_trace_ok gates the access. Plain ldr/str register forms only
- * (no offset/writeback forms) for HVF MMIO emulation (Docs/arm64/A2c.md).
- * Remove once A64-ladder R4 passes.
+ * ravynOS early trace (lane A1b, Docs/arm64/A1b.md; UART base from the
+ * loader handoff since lane X3): one PL011 character per macro
+ * invocation. Clobbers x14,x15,x16,x17 only. The PL011 physical base comes
+ * from the loader's ravyn_handoff extension after boot_args
+ * (ravyn_early_uart_pa, set by RAVYN_HANDOFF_INIT); 0x09000000 is only the
+ * documented QEMU-virt fallback for an older loader. ravyn_pl011_trace_ok
+ * gates the access. Plain ldr/str register forms only (no offset/writeback
+ * forms) for HVF MMIO emulation (Docs/arm64/A2c.md).
  */
+
+/*
+ * Read the ravyn handoff extension (immediately after the Apple boot_args)
+ * and publish the early UART base for the trace macros below and for
+ * ravyn_early_trace.h. x20 = boot_args physical pointer. Runs before the
+ * MMU is enabled (firmware identity map) and after (V=P map), both of which
+ * cover the boot-data window. No-op with an older loader (magic 0).
+ */
+.macro RAVYN_HANDOFF_INIT
+	mov	x14, #0x09000000			// documented QEMU-virt fallback
+	adrp	x15, EXT(ravyn_early_uart_pa)@page
+	add	x15, x15, EXT(ravyn_early_uart_pa)@pageoff
+	str	x14, [x15]
+	cbz	x20, 9f					// no boot_args yet
+	ldr	w14, [x20, #RAVYN_BA_SIZE]		// handoff magic
+	movz	w15, #(RAVYN_HANDOFF_MAGIC & 0xFFFF)
+	movk	w15, #(RAVYN_HANDOFF_MAGIC >> 16), lsl #16
+	cmp	w14, w15
+	b.ne	9f
+	ldr	x14, [x20, #(RAVYN_BA_SIZE + RAVYN_HANDOFF_EARLY_UART_OFF)]
+	cbz	x14, 9f
+	adrp	x15, EXT(ravyn_early_uart_pa)@page
+	add	x15, x15, EXT(ravyn_early_uart_pa)@pageoff
+	str	x14, [x15]
+9:
+.endm
+
 .macro RAVYN_EARLY_PUTC ch
 	adrp	x16, EXT(ravyn_pl011_trace_ok)@page
 	add	x16, x16, EXT(ravyn_pl011_trace_ok)@pageoff
 	ldrb	w17, [x16]
 	cbz	w17, 9f
-	mov	x16, #0x09000000
+	adrp	x16, EXT(ravyn_early_uart_pa)@page
+	add	x16, x16, EXT(ravyn_early_uart_pa)@pageoff
+	ldr	x16, [x16]
+	cbz	x16, 9f
 	add	x15, x16, #0x18
 	mov	w14, #0x10000
 8:	ldr	w17, [x15]
@@ -152,7 +183,10 @@
 	add	x16, x16, EXT(ravyn_pl011_trace_ok)@pageoff
 	ldrb	w17, [x16]
 	cbz	w17, 9f
-	mov	x16, #0x09000000
+	adrp	x16, EXT(ravyn_early_uart_pa)@page
+	add	x16, x16, EXT(ravyn_early_uart_pa)@pageoff
+	ldr	x16, [x16]
+	cbz	x16, 9f
 	add	x15, x16, #0x18
 	mov	w14, #0x10000
 8:	ldr	w17, [x15]
@@ -672,6 +706,7 @@ LEXT(start_first_cpu)
 	mov		x21, #0
 
 #if defined(BCM2837)
+	RAVYN_HANDOFF_INIT			// early UART base from the loader handoff
 	RAVYN_EARLY_PUTC 0x31			// '1': start_first_cpu entered, x20 = boot_args phys
 #endif
 
@@ -907,43 +942,47 @@ Lab_kva_block_ok:
 
 #if defined(BCM2837)
 	/*
-	 * ravyn QEMU-virt (Docs/arm64/A1b.md): install a 2MB device block for
-	 * PL011 (phys/V=P 0x09000000) in the V=P L2 table for L1[0] (entry 72;
-	 * x1 still holds the V=P L1 base, untouched by the macros above) so
-	 * early trace keeps working after the MMU is enabled. If L1[0] is not
-	 * a table (V=P mapping starts at header phys, root index >= 1), an
-	 * L2 page is allocated from the bootstrap free pointer instead.
+	 * ravyn (Docs/arm64/A1b.md, lane X3): install a 2MB device block for the
+	 * early-trace PL011 in the V=P L2 table so early trace keeps working
+	 * after the MMU is enabled. The UART physical base comes from the loader
+	 * handoff (ravyn_early_uart_pa); its L1/L2 indexes are computed, so
+	 * nothing assumes the QEMU-virt address 0x09000000. x1 still holds the
+	 * V=P L1 base, untouched by the macros above. If the L1 entry is not a
+	 * table, an L2 page is allocated from the bootstrap free pointer (x2).
 	 */
-	ldr	x16, [x1]
-	tbz	x16, #0, Lab_alloc_pl011_l2
-	and	x16, x16, #ARM_TTE_TABLE_MASK
+	adrp	x14, EXT(ravyn_early_uart_pa)@page
+	add	x14, x14, EXT(ravyn_early_uart_pa)@pageoff
+	ldr	x14, [x14]
+	cbz	x14, Lab_pl011_done
+	and	x16, x14, #ARM_TT_L1_INDEX_MASK		// L1 slot of the UART
+	lsr	x16, x16, #ARM_TT_L1_SHIFT
+	lsl	x16, x16, #TTE_SHIFT
+	ldr	x18, [x1, x16]
+	tbz	x18, #0, Lab_alloc_pl011_l2
+	and	x18, x18, #ARM_TTE_TABLE_MASK		// existing L2 table
 	b	Lab_pl011_have_l2
 Lab_alloc_pl011_l2:
-	/* L1[0] not created: the V=P mapping starts at the Mach-O header
-	 * phys (>= 0x50000000 from the loader), so root index 0 (which
-	 * covers PL011 VA 0x09000000 in every granule geometry) is empty.
-	 * Allocate a zeroed L2 page from the bootstrap free pointer (x2)
-	 * and point L1[0] at it; this page sits at avail_start and is
-	 * reclaimed as free RAM by arm_vm_init after the TTBR switch. */
-	add	x16, x2, PGBYTES
+	add	x18, x2, PGBYTES			// allocate a zeroed L2 page
 	add	x2, x2, PGBYTES
-	mov	x17, x16
-	mov	x18, #(TTE_PGENTRIES)
+	mov	x17, x18
+	mov	x15, #(TTE_PGENTRIES)
 1:	str	xzr, [x17], #(1 << TTE_SHIFT)
-	subs	x18, x18, #1
+	subs	x15, x15, #1
 	b.ne	1b
-	and	x17, x16, #ARM_TTE_TABLE_MASK
+	and	x17, x18, #ARM_TTE_TABLE_MASK
 	orr	x17, x17, #(ARM_TTE_BOOT_TABLE)
-	str	x17, [x1]
+	str	x17, [x1, x16]				// L1[UART] = new L2 table
 Lab_pl011_have_l2:
 	mov	x17, #(ARM_TTE_BOOT_BLOCK)
 	bic	x17, x17, #ARM_TTE_BLOCK_ATTRINDXMASK
-	mov	x18, #(CACHE_ATTRINDX_DISABLE << 2)
-	orr	x17, x17, x18
-	mov	x18, #0x09000000
-	orr	x17, x17, x18
-	add	x16, x16, #(72 << 3)
-	str	x17, [x16]
+	mov	x16, #(CACHE_ATTRINDX_DISABLE << 2)
+	orr	x17, x17, x16
+	and	x16, x14, #ARM_TTE_BLOCK_L2_MASK		// device block for the UART
+	orr	x17, x17, x16
+	and	x16, x14, #ARM_TT_L2_INDEX_MASK		// L2 slot of the UART
+	lsr	x16, x16, #ARM_TT_L2_SHIFT
+	lsl	x16, x16, #TTE_SHIFT
+	str	x17, [x18, x16]
 Lab_pl011_done:
 #endif /* BCM2837 */
 
@@ -1810,12 +1849,18 @@ LEXT(ravyn_kva_roundtrip)
 	ret
 
 /*
- * ravyn QEMU-virt early-trace gate (Docs/arm64/A1b.md): 1 while PL011 at
- * phys 0x09000000 is reachable in the current tables (firmware identity,
- * then the V=P bootstrap block installed in start_first_cpu). Cleared
- * there if the block cannot be installed. Read by ravyn_early_trace.h.
+ * ravyn early-trace state (Docs/arm64/A1b.md, lane X3): ravyn_early_uart_pa
+ * is the PL011 physical base published by the loader handoff (read in
+ * start_first_cpu; 0x09000000 is the documented QEMU-virt fallback for an
+ * older loader). ravyn_pl011_trace_ok is 1 while the UART is reachable in
+ * the current tables (firmware identity, then the V=P bootstrap block
+ * installed in start_first_cpu). Read by ravyn_early_trace.h.
  */
 	.section __DATA,__data
+	.align 3
+	.globl EXT(ravyn_early_uart_pa)
+LEXT(ravyn_early_uart_pa)
+	.quad	0x09000000
 	.globl EXT(ravyn_pl011_trace_ok)
 LEXT(ravyn_pl011_trace_ok)
 	.byte	1

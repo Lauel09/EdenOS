@@ -279,12 +279,14 @@ cpu_buffer_size(console_buf_t * cbp)
 	return (int)(cbp->buf_ptr - cbp->buf_base);
 }
 
-static inline void
-_cnputs(char * c, int size)
+/* The console device output routines are assumed to be non-reentrant.
+ * console_out_lock serializes every producer that writes the device
+ * directly (ravynOS arm64 kprintf through PE_kputc, in addition to the
+ * ring drain here) so concurrent CPUs cannot interleave bytes
+ * mid-message; cnputc_lock stays the leaf lock in every ordering. */
+void
+console_out_lock(void)
 {
-	/* The console device output routines are assumed to be
-	 * non-reentrant.
-	 */
 #ifdef __x86_64__
 	uint32_t lock_timeout_ticks = UINT32_MAX;
 #else
@@ -308,6 +310,19 @@ _cnputs(char * c, int size)
 			    _shadow_lock.lock_data, current_thread());
 		}
 	}
+}
+
+void
+console_out_unlock(void)
+{
+	hw_lock_unlock(&cnputc_lock);
+	mp_enable_preemption();
+}
+
+static inline void
+_cnputs(char * c, int size)
+{
+	console_out_lock();
 
 	while (size-- > 0) {
 		if (*c == '\n') {
@@ -317,8 +332,7 @@ _cnputs(char * c, int size)
 		c++;
 	}
 
-	hw_lock_unlock(&cnputc_lock);
-	mp_enable_preemption();
+	console_out_unlock();
 }
 
 void

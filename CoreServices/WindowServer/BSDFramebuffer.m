@@ -21,6 +21,7 @@
  */
 
 #import "BSDFramebuffer.h"
+#include "a14trace.h"
 #include "WSCompat.h"
 #import <sys/types.h>
 #import <sys/ipc.h>
@@ -46,8 +47,10 @@
 - (int)openFramebuffer: (const char *)device
 {
     struct fbtype fb;
+    A14TRACE("A14WS F1 openFramebuffer %s", device);
 
     fbfd = open(device, O_RDWR);
+    A14TRACE("A14WS F2 open fd=%d errno=%d", fbfd, errno);
     if(fbfd < 0) {
         perror(device);
         return -1;
@@ -58,12 +61,14 @@
         close(fbfd);
         return -1;
     }
+    A14TRACE("A14WS F3 FBIOGTYPE %dx%d depth %d", fb.fb_width, fb.fb_height, fb.fb_depth);
 
     if(ioctl(fbfd, FBIO_GETLINEWIDTH, &stride) < 0) {
         perror("FBIO_GETLINEWIDTH");
         close(fbfd);
         return -1;
     }
+    A14TRACE("A14WS F4 stride=%d", stride);
 
     depth = fb.fb_depth;
     width = fb.fb_width;
@@ -85,17 +90,23 @@
         perror("mmap");
         return -1;
     }
+    A14TRACE("A14WS F5 mmap ok size=%zu", size);
 
-    NSLog(@"fb geometry: %dx%d depth %d stride %d size %d", width, height, depth, stride, size);
+    /* A14 bring-up: NSLog's date banner crashes in arm64 Foundation, so the
+     * draw path reports through the trace helper until that is fixed. */
+    A14TRACE("fb geometry: %dx%d depth %d stride %d size %zu", width, height,
+             depth, stride, size);
 
     cs = CGColorSpaceCreateDeviceRGB();
     ctx = [O2Context createWithBytes:NULL width:width height:height 
                 bitsPerComponent:8 bytesPerRow:stride colorSpace:(__bridge O2ColorSpaceRef)cs
                 bitmapInfo:[self format] releaseCallback:NULL releaseInfo:NULL];
+    A14TRACE("A14WS F6 ctx=%p", (__bridge void *)ctx);
     ctxPixels = [[ctx surface] pixelBytes];
     ctx2 = [O2Context createWithBytes:NULL width:width height:height 
             bitsPerComponent:8 bytesPerRow:stride colorSpace:(__bridge O2ColorSpaceRef)cs
             bitmapInfo:[self format] releaseCallback:NULL releaseInfo:NULL];
+    A14TRACE("A14WS F7 ctx2=%p", (__bridge void *)ctx2);
     ctx2Pixels = [[ctx2 surface] pixelBytes];
     activeCtx = ctx;
     return 0;
