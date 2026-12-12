@@ -66,6 +66,10 @@ int SLSReleaseConnection(CGSConnectionID cid);
 /* Window core (implemented over the existing rpc.h wire format) */
 /* spec 1: targetCID filters by owning connection: 0 = all connections,
  * a connection id = only its windows (-1 matches none). */
+int SLSNewWindow(CGSConnectionID cid, int type, float x, float y,
+                 const void *region, CGSWindowID *outWid);
+int SLSSetWindowShape(CGSConnectionID cid, CGSWindowID wid, float offsetX,
+                      float offsetY, const void *shape);
 int SLSGetOnScreenWindowList(CGSConnectionID cid, CGSConnectionID targetCID,
                              int maxCount, CGSWindowID *list, int *outCount);
 int SLSGetWindowLevel(CGSConnectionID cid, CGSWindowID wid, int *level);

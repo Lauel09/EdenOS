@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-12 — W6 gate PASS: SkyLight window lifecycle over Apple MIG ids (create/move/shape/order/release, per-connection cleanup); 32/32 host-identical, W4/W5 regressions PASS (arm64)
+
 ## 2026-12-12 — B7 BREW-GATE curl gate PASS: Apple OSS curl/libcurl.4 (93/93 SDK exports); probe matches host, unmodified Apple arm64e curl agrees; git still blocked (FSEvents, libsystem_trace, libexpat)
 
 ## 2026-12-12 — B6 BREW-GATE trust/umbrella/closure gate PASS: Security TLS + SecTrust on the baseline (tls-rsa/ec, 8/8 trust probes host-identical), CoreServices reexports and libcurl imports resolve (arm64)

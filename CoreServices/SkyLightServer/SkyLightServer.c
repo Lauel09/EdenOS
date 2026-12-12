@@ -37,6 +37,35 @@ static char g_uuid[37];
 static uint32_t g_counter;
 static uint32_t g_seq;
 
+/* Window lifecycle state (W6).  Message ids and body layouts are the host
+ * facts recorded in Docs/arm64/W6.md; a connection's windows die with it. */
+#define MAX_WIN 64
+struct sconn;
+
+struct swin {
+    int used;
+    uint32_t wid;
+    mach_port_t port;          /* server receive right, send right moved out */
+    struct sconn *conn;
+    int x, y, w, h;
+};
+
+struct sconn {
+    mach_port_t port[2];
+    int dead;
+};
+
+struct cleanup_arg {
+    struct sconn *conn;
+    mach_port_t notify;
+};
+
+static void *cleanup_thread_main(void *arg);
+
+static struct swin g_wins[MAX_WIN];
+static uint32_t g_next_wid = 0x100;
+static pthread_mutex_t g_wlock = PTHREAD_MUTEX_INITIALIZER;
+
 static uint32_t rand32(void)
 {
     uint32_t v = 0;
@@ -73,16 +102,17 @@ static mach_port_t new_conn_port(void)
     return p;
 }
 
-typedef struct { mach_port_t port; } serve_arg_t;
+typedef struct { mach_port_t port; struct sconn *conn; } serve_arg_t;
 static void *serve_thread(void *arg);
 
-static int spawn_serve(mach_port_t port)
+static int spawn_serve(mach_port_t port, struct sconn *conn)
 {
     serve_arg_t *a = malloc(sizeof(*a));
     pthread_t th;
     if (a == NULL)
         return -1;
     a->port = port;
+    a->conn = conn;
     if (pthread_create(&th, NULL, serve_thread, a) != 0) {
         free(a);
         return -1;
@@ -115,11 +145,11 @@ static void cleanup_descriptors(mach_msg_header_t *h)
                 mach_port_deallocate(mach_task_self(), pd->name);
             up += 3;
         } else if (type == MACH_MSG_OOL_DESCRIPTOR) {
-            mach_msg_ool_descriptor32_t *od = (mach_msg_ool_descriptor32_t *)up;
-            if (od->size > 0 && od->address != 0)
+            mach_msg_ool_descriptor_t *od = (mach_msg_ool_descriptor_t *)up;
+            if (od->size > 0 && od->address != NULL)
                 vm_deallocate(mach_task_self(), (vm_address_t)od->address,
                               (vm_size_t)od->size);
-            up += 3;
+            up += 4;
         } else if (type == MACH_MSG_OOL_PORTS_DESCRIPTOR) {
             mach_msg_ool_ports_descriptor_t *op =
                 (mach_msg_ool_ports_descriptor_t *)up;
@@ -151,8 +181,9 @@ static void send_simple(mach_port_t reply_port, unsigned int req_bits,
     if (size != 0)
         total = size;
     h->msgh_bits = MACH_MSGH_BITS_SET(
-        MACH_MSGH_BITS_REMOTE(req_bits), 0, 0,
+        MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0,
         complex ? MACH_MSGH_BITS_COMPLEX : 0);
+    (void)req_bits;
     h->msgh_size = (mach_msg_size_t)total;
     h->msgh_remote_port = reply_port;
     h->msgh_local_port = MACH_PORT_NULL;
@@ -177,19 +208,27 @@ static void reply_error(mach_port_t reply_port, unsigned int req_bits,
     send_simple(reply_port, req_bits, req_id, 0, w, 2, 32);
 }
 
-static void handle_40202(mach_port_t reply_port, unsigned int req_bits)
+static void handle_40202(mach_port_t reply_port, unsigned int req_bits,
+                         struct sconn *conn)
 {
+    if (conn == NULL)
+        conn = calloc(1, sizeof(*conn));
     mach_port_t p0 = new_conn_port();
     mach_port_t p1 = new_conn_port();
     uint32_t ticket = rand32();
     if (ticket == 0)
         ticket = 1;
+    if (conn != NULL) {
+        conn->port[0] = p0;
+        conn->port[1] = p1;
+    }
     unsigned char buf[120];
     mach_msg_header_t *h = (mach_msg_header_t *)buf;
     uint32_t *w = (uint32_t *)buf;
     memset(buf, 0, sizeof(buf));
-    h->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSGH_BITS_REMOTE(req_bits), 0, 0,
+    h->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0,
                                       MACH_MSGH_BITS_COMPLEX);
+    (void)req_bits;
     h->msgh_size = 120;
     h->msgh_remote_port = reply_port;
     h->msgh_local_port = MACH_PORT_NULL;
@@ -223,9 +262,33 @@ static void handle_40202(mach_port_t reply_port, unsigned int req_bits)
     if (kr != KERN_SUCCESS)
         fprintf(stderr, "W4SKY 40302 send kr=%d\n", (int)kr);
     if (p0 != MACH_PORT_NULL)
-        spawn_serve(p0);
+        spawn_serve(p0, conn);
     if (p1 != MACH_PORT_NULL)
-        spawn_serve(p1);
+        spawn_serve(p1, conn);
+    if (conn != NULL && p0 != MACH_PORT_NULL) {
+        mach_port_t notify = MACH_PORT_NULL;
+        mach_port_t prev = MACH_PORT_NULL;
+        if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
+                               &notify) == KERN_SUCCESS
+            && mach_port_insert_right(mach_task_self(), notify, notify,
+                                      MACH_MSG_TYPE_MAKE_SEND)
+               == KERN_SUCCESS
+            && mach_port_request_notification(mach_task_self(), p0,
+                    MACH_NOTIFY_NO_SENDERS, 0, notify,
+                    MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev) == KERN_SUCCESS) {
+            pthread_t th;
+            struct cleanup_arg *ca = malloc(sizeof(*ca));
+            if (ca != NULL) {
+                ca->conn = conn;
+                ca->notify = notify;
+                if (pthread_create(&th, NULL, cleanup_thread_main, ca)
+                    == 0)
+                    pthread_detach(th);
+                else
+                    free(ca);
+            }
+        }
+    }
 }
 
 static void handle_40208(mach_port_t reply_port, unsigned int req_bits)
@@ -239,8 +302,9 @@ static void handle_40208(mach_port_t reply_port, unsigned int req_bits)
     mach_msg_header_t *h = (mach_msg_header_t *)buf;
     uint32_t *w = (uint32_t *)buf;
     memset(buf, 0, sizeof(buf));
-    h->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSGH_BITS_REMOTE(req_bits), 0, 0,
+    h->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0,
                                       MACH_MSGH_BITS_COMPLEX);
+    (void)req_bits;
     h->msgh_size = 56;
     h->msgh_remote_port = reply_port;
     h->msgh_local_port = MACH_PORT_NULL;
@@ -264,14 +328,241 @@ static void handle_40208(mach_port_t reply_port, unsigned int req_bits)
     if (kr != KERN_SUCCESS)
         fprintf(stderr, "W4SKY 40308 send kr=%d\n", (int)kr);
     if (p != MACH_PORT_NULL)
-        spawn_serve(p);
+        spawn_serve(p, NULL);
 }
 
-static void dispatch(mach_msg_header_t *h)
+/* ---- W6 window lifecycle (ids/layouts: Docs/arm64/W6.md) ---- */
+
+static struct swin *swin_find(uint32_t wid)
+{
+    for (int i = 0; i < MAX_WIN; i++)
+        if (g_wins[i].used && g_wins[i].wid == wid)
+            return &g_wins[i];
+    return NULL;
+}
+
+/* First OOL payload of a complex request is the serialized bounded region:
+ * 80000000, 2, y0, 4, x0, x1, y1, 2, 7fffffff (host fact, single rect). */
+static void region_from_msg(mach_msg_header_t *h, int *x, int *y, int *w,
+                            int *ht)
+{
+    *x = *y = *w = *ht = 0;
+    if (!(h->msgh_bits & MACH_MSGH_BITS_COMPLEX))
+        return;
+    uint32_t *mw = (uint32_t *)h;
+    if (mw[6] < 1)
+        return;
+    uint64_t addr = (uint64_t)mw[7] | ((uint64_t)mw[8] << 32);
+    if (addr == 0)
+        return;
+    uint32_t *p = (uint32_t *)(uintptr_t)addr;
+    /* OOL byte count is descriptor word 3 (LP64: address 2 words, flags, size);
+     * the empty region (12 B) has no bounds. */
+    if (p[0] != 0x80000000u || mw[10] < 36)
+        return;
+    int y0 = (int)p[2], x0 = (int)p[4], x1 = (int)p[5], y1 = (int)p[6];
+    *x = x0;
+    *y = y0;
+    *w = x1 - x0;
+    *ht = y1 - y0;
+}
+
+static void reply_retcode(mach_port_t reply_port, int req_id, int ret)
+{
+    uint32_t w[3] = { 0, 1, (uint32_t)ret };
+    send_simple(reply_port, 0, req_id, 0, w, 3, 36);
+}
+
+static void handle_30263(mach_port_t reply_port, mach_msg_header_t *h,
+                         struct sconn *conn)
+{
+    int x, y, w, ht;
+    region_from_msg(h, &x, &y, &w, &ht);
+    mach_port_t wp = new_conn_port();
+    uint32_t wid = 0;
+    pthread_mutex_lock(&g_wlock);
+    for (int i = 0; i < MAX_WIN; i++) {
+        if (!g_wins[i].used) {
+            wid = g_next_wid++;
+            g_wins[i].used = 1;
+            g_wins[i].wid = wid;
+            g_wins[i].port = wp;
+            g_wins[i].conn = conn;
+            g_wins[i].x = x;
+            g_wins[i].y = y;
+            g_wins[i].w = w;
+            g_wins[i].h = ht;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_wlock);
+    fprintf(stderr, "W6SKY 30263 create wid=%u bounds=%d,%d,%d,%d port=%u\n",
+            wid, x, y, w, ht, wp);
+    fflush(stderr);
+    unsigned char buf[68];
+    mach_msg_header_t *rh = (mach_msg_header_t *)buf;
+    uint32_t *rw = (uint32_t *)buf;
+    memset(buf, 0, sizeof(buf));
+    rh->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_MOVE_SEND_ONCE, 0, 0,
+                                       MACH_MSGH_BITS_COMPLEX);
+    rh->msgh_size = 68;
+    rh->msgh_remote_port = reply_port;
+    rh->msgh_id = 30363;
+    rw[6] = 1;
+    mach_msg_port_descriptor_t *d =
+        (mach_msg_port_descriptor_t *)(buf + 28);
+    d->name = wp;
+    d->disposition = MACH_MSG_TYPE_MOVE_SEND;
+    d->type = MACH_MSG_PORT_DESCRIPTOR;
+    rw[10] = 0;
+    rw[11] = 1;
+    rw[12] = wid;
+    rw[13] = 0x000d3457;
+    rw[14] = 0x00030007;
+    rw[15] = 1;
+    rw[16] = 0xdf7d28d9;
+    kern_return_t kr = mach_msg(rh, MACH_SEND_MSG, 68, 0, MACH_PORT_NULL,
+                                MACH_PORT_NULL, MACH_PORT_NULL);
+    if (kr != KERN_SUCCESS)
+        fprintf(stderr, "W6SKY 30363 send kr=%d\n", (int)kr);
+}
+
+static void handle_30006(mach_msg_header_t *h)
+{
+    uint32_t *w = (uint32_t *)h;
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(w[8]);
+    if (s != NULL) {
+        s->x = (int)w[9];
+        s->y = (int)w[10];
+    }
+    pthread_mutex_unlock(&g_wlock);
+}
+
+static void handle_30242(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    int x, y, w, ht;
+    region_from_msg(h, &x, &y, &w, &ht);
+    uint32_t wid;
+    /* Two OOL descriptors precede the inline 0,1,wid,offx,offy,0x24,0. */
+    memcpy(&wid, (uint32_t *)h + 17, sizeof(wid));
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(wid);
+    if (s != NULL) {
+        s->x = x;
+        s->y = y;
+        s->w = w;
+        s->h = ht;
+    }
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30242, 0);
+}
+
+static void handle_30010(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    uint32_t wid;
+    memcpy(&wid, (uint32_t *)h + 8, sizeof(wid));
+    pthread_mutex_lock(&g_wlock);
+    int ret = swin_find(wid) != NULL ? 0 : 1000;
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30010, ret);
+}
+
+static void handle_30059(mach_port_t reply_port, mach_msg_header_t *h)
+{
+    uint32_t wid;
+    memcpy(&wid, (uint32_t *)h + 8, sizeof(wid));
+    pthread_mutex_lock(&g_wlock);
+    int ret = swin_find(wid) != NULL ? 0 : 1000;
+    pthread_mutex_unlock(&g_wlock);
+    reply_retcode(reply_port, 30059, ret);
+}
+
+static void handle_30005(mach_msg_header_t *h)
+{
+    uint32_t wid;
+    memcpy(&wid, (uint32_t *)h + 8, sizeof(wid));
+    pthread_mutex_lock(&g_wlock);
+    struct swin *s = swin_find(wid);
+    if (s != NULL) {
+        if (s->port != MACH_PORT_NULL)
+            mach_port_mod_refs(mach_task_self(), s->port,
+                               MACH_PORT_RIGHT_RECEIVE, -1);
+        s->port = MACH_PORT_NULL;
+        s->used = 0;
+    }
+    pthread_mutex_unlock(&g_wlock);
+}
+
+static void *cleanup_thread_main(void *arg)
+{
+    struct cleanup_arg *a = arg;
+    unsigned char *buf = malloc(RECV_BUFSZ);
+    if (buf != NULL) {
+        mach_msg_header_t *h = (mach_msg_header_t *)buf;
+        memset(buf, 0, RECV_BUFSZ);
+        mach_msg(h, MACH_RCV_MSG, 0, RECV_BUFSZ, a->notify, MACH_PORT_NULL,
+                 MACH_PORT_NULL);
+        free(buf);
+    }
+    pthread_mutex_lock(&g_wlock);
+    int freed = 0;
+    for (int i = 0; i < MAX_WIN; i++) {
+        if (g_wins[i].used && g_wins[i].conn == a->conn) {
+            if (g_wins[i].port != MACH_PORT_NULL)
+                mach_port_mod_refs(mach_task_self(), g_wins[i].port,
+                                   MACH_PORT_RIGHT_RECEIVE, -1);
+            g_wins[i].port = MACH_PORT_NULL;
+            g_wins[i].used = 0;
+            freed++;
+        }
+    }
+    a->conn->dead = 1;
+    pthread_mutex_unlock(&g_wlock);
+    for (int i = 0; i < 2; i++) {
+        if (a->conn->port[i] != MACH_PORT_NULL) {
+            mach_port_mod_refs(mach_task_self(), a->conn->port[i],
+                               MACH_PORT_RIGHT_RECEIVE, -1);
+            a->conn->port[i] = MACH_PORT_NULL;
+        }
+    }
+    fprintf(stderr, "W6SKY connection cleanup windows=%d\n", freed);
+    fflush(stderr);
+    mach_port_mod_refs(mach_task_self(), a->notify, MACH_PORT_RIGHT_SEND, -1);
+    mach_port_mod_refs(mach_task_self(), a->notify, MACH_PORT_RIGHT_RECEIVE,
+                       -1);
+    free(a);
+    return NULL;
+}
+
+static void dispatch(mach_msg_header_t *h, struct sconn *conn)
 {
     mach_port_t reply_port = h->msgh_remote_port;
     unsigned int req_bits = h->msgh_bits;
     int32_t id = h->msgh_id;
+    /* On receive, msgh_remote_port is the reply port (a send-once name) or
+     * MACH_PORT_NULL for a one-way message; the local bits are rewritten by
+     * the kernel and do not say whether a reply is expected. */
+    int wants_reply = reply_port != MACH_PORT_NULL;
+    if (!wants_reply) {
+        switch (id) {
+        case 30006:
+            handle_30006(h);
+            break;
+        case 30025:
+            break;
+        case 30005:
+            handle_30005(h);
+            break;
+        default:
+            fprintf(stderr,
+                    "W6SKY [EDEN-UNIMPL] one-way id=%d size=%u\n", id,
+                    h->msgh_size);
+            fflush(stderr);
+            break;
+        }
+        return;
+    }
     if (reply_port == MACH_PORT_NULL) {
         fprintf(stderr, "W4SKY no reply port: dropped id=%d size=%u\n", id,
                 h->msgh_size);
@@ -279,9 +570,10 @@ static void dispatch(mach_msg_header_t *h)
     }
     static const uint32_t r40254[4] = {0, 1, 0, 0x10};
     static const uint32_t r40273[6] = {0, 1, 0, 0x4000, 0x4000, 0x8000};
+    static const uint32_t r30710[3] = {0, 1, 0};
     switch (id) {
     case 40202:
-        handle_40202(reply_port, req_bits);
+        handle_40202(reply_port, req_bits, conn);
         break;
     case 40254:
         send_simple(reply_port, req_bits, id, 0, (uint32_t *)r40254, 4, 40);
@@ -291,6 +583,21 @@ static void dispatch(mach_msg_header_t *h)
         break;
     case 40208:
         handle_40208(reply_port, req_bits);
+        break;
+    case 30263:
+        handle_30263(reply_port, h, conn);
+        break;
+    case 30610:
+        send_simple(reply_port, req_bits, id, 0, (uint32_t *)r30710, 3, 36);
+        break;
+    case 30242:
+        handle_30242(reply_port, h);
+        break;
+    case 30010:
+        handle_30010(reply_port, h);
+        break;
+    case 30059:
+        handle_30059(reply_port, h);
         break;
     default:
         fprintf(stderr,
@@ -307,6 +614,7 @@ static void *serve_thread(void *arg)
 {
     serve_arg_t *a = arg;
     mach_port_t port = a->port;
+    struct sconn *conn = a->conn;
     free(a);
     unsigned char *buf = malloc(RECV_BUFSZ);
     if (buf == NULL)
@@ -326,7 +634,7 @@ static void *serve_thread(void *arg)
                     h->msgh_id);
             continue;
         }
-        dispatch(h);
+        dispatch(h, conn);
         cleanup_descriptors(h);
     }
     free(buf);
@@ -360,7 +668,7 @@ int main(int argc, char **argv)
             carender = p;
         if (kr == KERN_SUCCESS && p != MACH_PORT_NULL) {
             ok++;
-            spawn_serve(p);
+            spawn_serve(p, NULL);
         }
     }
     if (ok == 0) {

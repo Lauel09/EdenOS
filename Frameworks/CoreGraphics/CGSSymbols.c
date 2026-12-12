@@ -18,6 +18,7 @@
  */
 #include <sys/types.h>
 #include <stdbool.h>
+#include <mach/mach.h>
 #include <CoreFoundation/CFArray.h>
 #include <CoreGraphics/CGGeometry.h>
 
@@ -44,6 +45,9 @@ extern int SLSDefaultKeyboardID(void);
 CGSConnectionID CGSMainConnectionID(void) { return SLSMainConnectionID(); }
 int CGSNewConnection(int z, CGSConnectionID *c) { return SLSNewConnection(z, c); }
 int CGSReleaseConnection(CGSConnectionID c) { return SLSReleaseConnection(c); }
+extern int SLSGetEventPort(CGSConnectionID, unsigned int *);
+int CGSGetEventPort(CGSConnectionID c, mach_port_t *p)
+{ return SLSGetEventPort(c, (unsigned int *)p); }
 int CGSGetOnScreenWindowList(CGSConnectionID c, CGSConnectionID t, int m, CGSWindowID *l, int *n)
 { return SLSGetOnScreenWindowList(c, t, m, l, n); }
 int CGSGetWindowLevel(CGSConnectionID c, CGSWindowID w, int *l)

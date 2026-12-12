@@ -256,6 +256,8 @@ int SLSNewConnection(int zero, CGSConnectionID *outConnection)
     return kSLSErrorSuccess;
 }
 
+static void sls_purge_windows(CGSConnectionID cid);
+
 int SLSReleaseConnection(CGSConnectionID cid)
 {
     /* host probe tools/tests/w4-cgs-probe.c: releasing a valid (including the
@@ -269,8 +271,10 @@ int SLSReleaseConnection(CGSConnectionID cid)
         return kSLSErrorSuccess;
     }
     struct sls_conn *c = sls_conn_find(cid);
-    if (c != NULL)
+    if (c != NULL) {
+        sls_purge_windows(cid);
         sls_release_conn(c);
+    }
     pthread_mutex_unlock(&sls_lock);
     return c != NULL ? kSLSErrorSuccess : kSLSErrorFailure;
 }
@@ -300,6 +304,7 @@ int SLSGetEventPort(CGSConnectionID cid, unsigned int *outPort)
 struct sls_window {
     CGSWindowID wid;
     CGSConnectionID owner;
+    mach_port_t winport;      /* per-window server port (W6 create reply) */
     int level;
     double x, y, w, h;
     double alpha;
@@ -327,6 +332,104 @@ static int sls_owned_by(const struct sls_window *w, CGSConnectionID targetCID)
 {
     return w->used && (targetCID == 0 || w->owner == targetCID);
 }
+
+/* --- W6: window lifecycle over the Apple MIG protocol.
+ *
+ * Facts: Docs/arm64/W6.md.  Window messages go to the connection's server
+ * port (first descriptor of the 40202 reply).  Create returns the window id
+ * and a per-window port; bounds are cached client-side like the host's:
+ * create = region bounds offset by (x,y), move = new origin, shape = region
+ * bounds offset by (offx,offy).  Unknown window ids are asked with 30059. */
+
+static int sls_multirect_warned;
+
+/* Send to the connection port and receive the reply into the same buffer.
+ * The receive size must reserve room for the kernel's message trailer (MIG
+ * reply buffers do the same via mig_reply_error_t): an exact reply-size
+ * receive fails with MACH_RCV_TOO_LARGE. */
+static int sls_win_exchange(struct sls_conn *c, uint32_t *buf,
+                            mach_msg_size_t send_size,
+                            mach_msg_size_t recv_size)
+{
+    mach_port_t reply = sls_make_client_port();
+    if (reply == MACH_PORT_NULL)
+        return (int)KERN_FAILURE;
+    mach_msg_header_t *h = (mach_msg_header_t *)buf;
+    h->msgh_remote_port = c->port[0];
+    h->msgh_local_port = reply;
+    h->msgh_size = send_size;
+    kern_return_t kr = mach_msg(h, MACH_SEND_MSG | MACH_RCV_MSG, send_size,
+                                recv_size, reply, 1000, MACH_PORT_NULL);
+    mach_port_deallocate(mach_task_self(), reply);
+    mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
+    return kr == KERN_SUCCESS ? 0 : (int)kr;
+}
+
+static void sls_win_send(struct sls_conn *c, uint32_t *buf,
+                         mach_msg_size_t size)
+{
+    mach_msg_header_t *h = (mach_msg_header_t *)buf;
+    h->msgh_remote_port = c->port[0];
+    h->msgh_local_port = MACH_PORT_NULL;
+    h->msgh_size = size;
+    mach_msg(h, MACH_SEND_MSG, size, 0, MACH_PORT_NULL, MACH_PORT_NULL,
+             MACH_PORT_NULL);
+}
+
+/* Serialized bounded region: 80000000, 2, y0, 4, x0, x1, y1, 2, 7fffffff
+ * for one rect (host fact); empty region is 80000000, 2, 7fffffff. */
+static mach_msg_size_t sls_region_serialize(CGSRegionRef region, uint32_t *w,
+                                            mach_msg_size_t cap)
+{
+    if (region == NULL || SLSRegionIsEmpty(region)) {
+        if (cap < 3)
+            return 0;
+        w[0] = 0x80000000u;
+        w[1] = 2;
+        w[2] = 0x7fffffffu;
+        return 12;
+    }
+    if (SLSGetRegionRectCount(region) > 1 && !sls_multirect_warned) {
+        fprintf(stderr, "[EDEN-UNIMPL] SkyLight region serialize multi-rect; "
+                "bounds used\n");
+        sls_multirect_warned = 1;
+    }
+    if (cap < 9)
+        return 0;
+    CGRect r = CGRectMake(0, 0, 0, 0);
+    SLSGetRegionBounds(region, &r);
+    w[0] = 0x80000000u;
+    w[1] = 2;
+    w[2] = (uint32_t)(int32_t)r.origin.y;
+    w[3] = 4;
+    w[4] = (uint32_t)(int32_t)r.origin.x;
+    w[5] = (uint32_t)(int32_t)(r.origin.x + r.size.width);
+    w[6] = (uint32_t)(int32_t)(r.origin.y + r.size.height);
+    w[7] = 2;
+    w[8] = 0x7fffffffu;
+    return 36;
+}
+
+static vm_address_t sls_blob_alloc(const uint32_t *words,
+                                   mach_msg_size_t bytes)
+{
+    vm_address_t addr = 0;
+    if (vm_allocate(mach_task_self(), &addr, round_page(bytes),
+                    VM_FLAGS_ANYWHERE) != KERN_SUCCESS)
+        return 0;
+    memcpy((void *)addr, words, bytes);
+    return addr;
+}
+
+static void sls_ool_fill(uint32_t *w, vm_address_t addr,
+                         mach_msg_size_t bytes)
+{
+    w[0] = (uint32_t)addr;
+    w[1] = (uint32_t)((uint64_t)addr >> 32);
+    w[2] = 0x01000101u;       /* deallocate, copy, OOL data */
+    w[3] = bytes;
+}
+
 
 int SLSGetOnScreenWindowList(CGSConnectionID cid, CGSConnectionID targetCID,
                              int maxCount, CGSWindowID *list, int *outCount)
@@ -368,38 +471,249 @@ int SLSSetWindowLevel(CGSConnectionID cid, CGSWindowID wid, int level)
     return kSLSErrorSuccess;
 }
 
-int SLSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, void *bounds)
+static void sls_purge_windows(CGSConnectionID cid)
 {
-    (void)cid;
+    for (int i = 0; i < SLS_MAX_WINDOWS; i++) {
+        if (sls_windows[i].used && sls_windows[i].owner == cid) {
+            if (sls_windows[i].winport != MACH_PORT_NULL)
+                mach_port_deallocate(mach_task_self(), sls_windows[i].winport);
+            sls_windows[i].winport = MACH_PORT_NULL;
+            sls_windows[i].used = 0;
+        }
+    }
+}
+
+static struct sls_window *sls_window_slot(CGSWindowID wid,
+                                          CGSConnectionID owner,
+                                          mach_port_t winport)
+{
+    for (int i = 0; i < SLS_MAX_WINDOWS; i++) {
+        if (!sls_windows[i].used) {
+            memset(&sls_windows[i], 0, sizeof(sls_windows[i]));
+            sls_windows[i].wid = wid;
+            sls_windows[i].owner = owner;
+            sls_windows[i].winport = winport;
+            sls_windows[i].alpha = 1.0;
+            sls_windows[i].opaque = true;
+            sls_windows[i].resolution = 1.0;
+            sls_windows[i].used = 1;
+            return &sls_windows[i];
+        }
+    }
+    return NULL;
+}
+
+/* Host signature (yabai extern.h): CGError (cid, int type, float x, float y,
+ * CFTypeRef region, uint32_t *wid).  The create message carries the constant
+ * 5 in its backing-type slot for type 3 and 5 alike (host fact), so the
+ * argument is not forwarded. */
+int SLSNewWindow(CGSConnectionID cid, int type, float x, float y,
+                 CGSRegionRef region, CGSWindowID *outWid)
+{
+    (void)type;
+    if (outWid == NULL)
+        return kSLSErrorIllegalArgument;
+    *outWid = 0;
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c == NULL)
+        return kSLSErrorFailure;
+    uint32_t blob[16];
+    mach_msg_size_t blobsize = sls_region_serialize(region, blob, 16);
+    vm_address_t addr = blobsize ? sls_blob_alloc(blob, blobsize) : 0;
+    if (addr == 0)
+        return kSLSErrorFailure;
+    uint32_t req[25];
+    memset(req, 0, sizeof(req));
+    mach_msg_header_t *h = (mach_msg_header_t *)req;
+    h->msgh_bits = 0x80131513u;
+    h->msgh_id = 30263;
+    req[6] = 1;
+    sls_ool_fill(&req[7], addr, blobsize);
+    req[11] = 0;
+    req[12] = 1;
+    req[13] = 5;
+    req[14] = blobsize;
+    req[15] = 0xd;
+    if (sls_win_exchange(c, req, 76, 100) != 0 || h->msgh_id != 30363
+        || req[6] != 1)
+        return kSLSErrorFailure;
+    mach_port_t winport = req[7];
+    CGSWindowID wid = req[12];
+    struct sls_window *w = sls_window_slot(wid, cid, winport);
+    if (w == NULL) {
+        if (winport != MACH_PORT_NULL)
+            mach_port_deallocate(mach_task_self(), winport);
+        return kSLSErrorFailure;
+    }
+    CGRect rb = CGRectMake(0, 0, 0, 0);
+    SLSGetRegionBounds(region, &rb);
+    w->x = (double)x + rb.origin.x;
+    w->y = (double)y + rb.origin.y;
+    w->w = rb.size.width;
+    w->h = rb.size.height;
+    /* Host follow-up pair after every create: 30610 then a one-way 30025
+     * carrying the empty region. */
+    uint32_t r2[17];
+    memset(r2, 0, sizeof(r2));
+    h = (mach_msg_header_t *)r2;
+    h->msgh_bits = 0x131513u;
+    h->msgh_id = 30610;
+    r2[6] = 0;
+    r2[7] = 1;
+    r2[8] = wid;
+    r2[9] = 5;
+    sls_win_exchange(c, r2, 40, 68);
+    uint32_t empty[4] = { 0x80000000u, 2, 0x7fffffffu, 0 };
+    vm_address_t eaddr = sls_blob_alloc(empty, 12);
+    if (eaddr != 0) {
+        uint32_t r3[15];
+        memset(r3, 0, sizeof(r3));
+        h = (mach_msg_header_t *)r3;
+        h->msgh_bits = 0x80130013u;
+        h->msgh_id = 30025;
+        r3[6] = 1;
+        sls_ool_fill(&r3[7], eaddr, 12);
+        r3[11] = 0;
+        r3[12] = 1;
+        r3[13] = wid;
+        r3[14] = 12;
+        sls_win_send(c, r3, 60);
+    }
+    *outWid = wid;
+    return kSLSErrorSuccess;
+}
+
+/* Public header shape: CGError CGSSetWindowShape(cid, wid, offsetX, offsetY,
+ * CGSRegionRef shape); the offsets affect only the client-side bounds. */
+int SLSSetWindowShape(CGSConnectionID cid, CGSWindowID wid, float offsetX,
+                      float offsetY, CGSRegionRef shape)
+{
     struct sls_window *w = sls_find(wid);
     if (w == NULL)
         return kSLSErrorFailure;
-    if (bounds != NULL) {
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c == NULL)
+        c = sls_conn_find(w->owner);
+    if (c == NULL)
+        return kSLSErrorFailure;
+    uint32_t blob[16];
+    mach_msg_size_t blobsize = sls_region_serialize(shape, blob, 16);
+    vm_address_t addr = blobsize ? sls_blob_alloc(blob, blobsize) : 0;
+    if (addr == 0)
+        return kSLSErrorFailure;
+    uint32_t req[22];
+    memset(req, 0, sizeof(req));
+    mach_msg_header_t *h = (mach_msg_header_t *)req;
+    h->msgh_bits = 0x80131513u;
+    h->msgh_id = 30242;
+    req[6] = 2;
+    sls_ool_fill(&req[7], addr, blobsize);
+    req[11] = 0;
+    req[12] = 0;
+    req[13] = 0x01aa0101u;
+    req[14] = 0;
+    req[15] = 0;
+    req[16] = 1;
+    req[17] = wid;
+    req[18] = 0;
+    req[19] = 0;
+    req[20] = blobsize;
+    req[21] = 0;
+    if (sls_win_exchange(c, req, 88, 68) != 0 || h->msgh_id != 30342)
+        return kSLSErrorFailure;
+    int ret = (int)req[8];
+    if (ret == kSLSErrorSuccess) {
+        CGRect rb = CGRectMake(0, 0, 0, 0);
+        SLSGetRegionBounds(shape, &rb);
+        w->x = (double)offsetX + rb.origin.x;
+        w->y = (double)offsetY + rb.origin.y;
+        w->w = rb.size.width;
+        w->h = rb.size.height;
+    }
+    return ret;
+}
+
+int SLSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, void *bounds)
+{
+    if (bounds == NULL)
+        return kSLSErrorIllegalArgument;
+    if (wid == 0)
+        return kSLSErrorFailure;      /* host: wid 0 -> 1000, no message */
+    struct sls_window *w = sls_find(wid);
+    if (w != NULL) {
         double *d = (double *)bounds; /* CGRect is 4 doubles */
         d[0] = w->x; d[1] = w->y; d[2] = w->w; d[3] = w->h;
+        return kSLSErrorSuccess;
     }
-    return kSLSErrorSuccess;
+    /* Unknown window: the host asks the server (30059) and returns its code. */
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c == NULL)
+        return kSLSErrorFailure;
+    uint32_t req[17];
+    memset(req, 0, sizeof(req));
+    mach_msg_header_t *h = (mach_msg_header_t *)req;
+    h->msgh_bits = 0x131513u;
+    h->msgh_id = 30059;
+    req[6] = 0;
+    req[7] = 1;
+    req[8] = wid;
+    if (sls_win_exchange(c, req, 36, 68) != 0 || h->msgh_id != 30159)
+        return kSLSErrorFailure;
+    return (int)req[8];
 }
 
 int SLSMoveWindow(CGSConnectionID cid, CGSWindowID wid, const CGPoint *origin)
 {
-    (void)cid;
-    struct sls_window *w = sls_find(wid);
-    if (w == NULL)
-        return kSLSErrorFailure;
     if (origin == NULL)
         return kSLSErrorIllegalArgument;
-    w->x = origin->x; w->y = origin->y;
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorFailure;      /* host: released wid -> 1000 */
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c == NULL)
+        c = sls_conn_find(w->owner);
+    if (c == NULL)
+        return kSLSErrorFailure;
+    uint32_t req[11];
+    memset(req, 0, sizeof(req));
+    mach_msg_header_t *h = (mach_msg_header_t *)req;
+    h->msgh_bits = 0x130013u;          /* one-way */
+    h->msgh_id = 30006;
+    req[6] = 0;
+    req[7] = 1;
+    req[8] = wid;
+    req[9] = (uint32_t)(int32_t)origin->x;
+    req[10] = (uint32_t)(int32_t)origin->y;
+    sls_win_send(c, req, 44);
+    w->x = origin->x;
+    w->y = origin->y;
     return kSLSErrorSuccess;
 }
 
 int SLSOrderWindow(CGSConnectionID cid, CGSWindowID wid,
                    CGSWindowOrderingMode place, CGSWindowID otherWid)
 {
-    (void)cid; (void)place; (void)otherWid;
-    if (sls_find(wid) == NULL)
+    struct sls_window *w = sls_find(wid);
+    if (w == NULL)
+        return kSLSErrorFailure;      /* host: released wid -> 1000 */
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c == NULL)
+        c = sls_conn_find(w->owner);
+    if (c == NULL)
         return kSLSErrorFailure;
-    return kSLSErrorSuccess;
+    uint32_t req[17];
+    memset(req, 0, sizeof(req));
+    mach_msg_header_t *h = (mach_msg_header_t *)req;
+    h->msgh_bits = 0x131513u;
+    h->msgh_id = 30010;
+    req[6] = 0;
+    req[7] = 1;
+    req[8] = wid;
+    req[9] = (uint32_t)place;
+    req[10] = otherWid;
+    if (sls_win_exchange(c, req, 44, 68) != 0 || h->msgh_id != 30110)
+        return kSLSErrorFailure;
+    return (int)req[8];
 }
 
 int SLSGetWindowOwner(CGSConnectionID cid, CGSWindowID wid,
@@ -735,11 +1049,30 @@ int SLSGetWindowEventMask(CGSConnectionID cid, CGSWindowID wid, int *mask)
 
 int SLSReleaseWindow(CGSConnectionID cid, CGSWindowID wid)
 {
-    (void)cid;
+    if (wid == 0)
+        return kSLSErrorSuccess;      /* host: release(wid 0) -> 0 */
     struct sls_window *w = sls_find(wid);
-    if (w != NULL)
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c == NULL && w != NULL)
+        c = sls_conn_find(w->owner);
+    if (c != NULL && w != NULL) {
+        uint32_t req[9];
+        memset(req, 0, sizeof(req));
+        mach_msg_header_t *h = (mach_msg_header_t *)req;
+        h->msgh_bits = 0x130013u;      /* one-way */
+        h->msgh_id = 30005;
+        req[6] = 0;
+        req[7] = 1;
+        req[8] = wid;
+        sls_win_send(c, req, 36);
+    }
+    if (w != NULL) {
+        if (w->winport != MACH_PORT_NULL)
+            mach_port_deallocate(mach_task_self(), w->winport);
+        w->winport = MACH_PORT_NULL;
         w->used = 0;
-    return kSLSErrorSuccess;              /* host probe: 0 for wid 0 */
+    }
+    return kSLSErrorSuccess;
 }
 
 /* spec 2: five arguments; targetCID as in SLSGetOnScreenWindowList. */
