@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-12 — H1 lane isolation PASS (CANON Phase 0, host-only)
+- Per-lane worktrees + APFS sysroot clones (tools/fleet/wt.sh), -MMD -MP header deps.
+
 ## 2026-12-12 — SkyLight host probes PASS (CANON 4C, host-only)
 - skylight-probe 13/13 and skylight-probe2 15/15 with bootstrap/MIG specs; no guest parity yet.
 
