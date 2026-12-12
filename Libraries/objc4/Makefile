@@ -17,6 +17,7 @@ LIB = objc.A
 OBJC = ${CC} -ObjC
 OBJCXX = ${CC} -ObjC++
 SRCS =	runtime/hashtable2.mm \
+	runtime/F5HangDump.mm \
 	runtime/maptable.mm \
 	runtime/objc-auto.mm \
 	runtime/objc-cache.mm \

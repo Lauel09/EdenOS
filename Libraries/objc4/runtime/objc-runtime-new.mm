@@ -37,6 +37,7 @@
 #include <Block.h>
 #include <objc/message.h>
 #include <mach/shared_region.h>
+#include <mach/mach_vm.h>
 
 #define newprotocol(p) ((protocol_t *)p)
 
@@ -1312,12 +1313,40 @@ prepareMethodLists(Class cls, method_list_t **addedLists, int addedCount,
     }
 }
 
+static bool EDEN_OBJC_DIAG()
+{
+    static int enabled = -1;
+    if (enabled < 0) enabled = getenv("EDEN_OBJC_DIAG") != NULL;
+    return enabled != 0;
+}
+
+// Fault-proof read: a bad pointer returns false instead of crashing.
+static bool EDEN_PEEK(const void *addr, void *buf, size_t len)
+{
+    vm_size_t got = 0;
+    kern_return_t kr = vm_read_overwrite(mach_task_self(), (vm_address_t)addr,
+                                        (vm_size_t)len, (vm_address_t)buf, &got);
+    return kr == KERN_SUCCESS && got == len;
+}
+
+struct eden_rwe_rec { uintptr_t rwe; uintptr_t ro; };
+static eden_rwe_rec EDEN_RWELog[512];
+static std::atomic<uint32_t> EDEN_RWEIdx;
+
+static void EDEN_RWE_ALLOC(class_rw_ext_t *rwe, const class_ro_t *ro)
+{
+    if (!EDEN_OBJC_DIAG()) return;
+    uint32_t i = EDEN_RWEIdx.fetch_add(1, std::memory_order_relaxed);
+    EDEN_RWELog[i % 512] = { (uintptr_t)rwe, (uintptr_t)ro };
+}
+
 class_rw_ext_t *
 class_rw_t::extAlloc(const class_ro_t *ro, bool deepCopy)
 {
     runtimeLock.assertLocked();
 
     auto rwe = objc::zalloc<class_rw_ext_t>();
+    EDEN_RWE_ALLOC(rwe, ro);
 
     rwe->version = (ro->flags & RO_META) ? 7 : 0;
 
@@ -5668,6 +5697,47 @@ objc_class::demangledName(bool needsLock)
         // Swift metaclasses don't have the is-Swift bit.
         // We can't take this shortcut for them.
         if (!isMetaClass() && !isAnySwift()) {
+            // F5 EDEN-DIAG: a ro_or_rw_ext tag of 1 must point at a readable
+            // class_rw_ext_t; anything else is corrupt metadata.
+            if (slowpath(EDEN_OBJC_DIAG())) {
+                class_rw_t *rw = data();
+                uint32_t flags = 0;
+                uintptr_t raw = 0;
+                uintptr_t peek = 0;
+                bool rwOk = EDEN_PEEK(rw, &flags, sizeof(flags));
+                bool rawOk = rwOk && EDEN_PEEK((char *)rw + offsetof(class_rw_t, ro_or_rw_ext),
+                                              &raw, sizeof(raw));
+                if (rawOk && (raw & 1) &&
+                    !EDEN_PEEK((void *)(raw & ~1), &peek, sizeof(peek))) {
+                    Dl_info dthis = {}, ddata = {}, drwe = {};
+                    const char *thisImg = dladdr((void *)this, &dthis) ? dthis.dli_fname : "?";
+                    const char *dataImg = dladdr(rw, &ddata) ? ddata.dli_fname : "-";
+                    const char *rweImg = dladdr((void *)(raw & ~1), &drwe) ? drwe.dli_fname : "-";
+                    uintptr_t super = 0, isaWord = 0;
+                    EDEN_PEEK((char *)this + offsetof(objc_class, superclass), &super, sizeof(super));
+                    EDEN_PEEK((char *)this, &isaWord, sizeof(isaWord));
+                    const char *allocd = "-", *allocName = "-";
+                    uintptr_t allocRo = 0;
+                    uint32_t n = EDEN_RWEIdx.load(std::memory_order_relaxed);
+                    for (uint32_t i = 0; i < n && i < 512; i++) {
+                        if (EDEN_RWELog[i].rwe == (raw & ~1)) {
+                            allocd = "yes";
+                            allocRo = EDEN_RWELog[i].ro;
+                            const char *nm = NULL;
+                            if (EDEN_PEEK((void *)(allocRo + offsetof(class_ro_t, name)),
+                                          &nm, sizeof(nm)) && nm)
+                                allocName = nm;
+                            break;
+                        }
+                    }
+                    _objc_inform("OBJC-DIAG cls=%p img=%s base=%p bits=%016lx data=%p dataimg=%s rwzone=%d rwOk=%d flags=%08x rowe=%016lx rweimg=%s allocd=%s allocro=%p allocname=%s super=%p isa=%p caller=%p",
+                                 this, thisImg, dthis.dli_fbase, this->bits.bits, rw, dataImg,
+                                 malloc_zone_from_ptr(rw) != NULL, rwOk,
+                                 flags, raw, rweImg, allocd, (void *)allocRo, allocName,
+                                 (void *)super, (void *)isaWord, __builtin_return_address(0));
+                    return "<objc-diag>";
+                }
+            }
             return data()->ro()->name;
         }
         auto rwe = data()->ext();

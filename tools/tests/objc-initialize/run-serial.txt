@@ -1,0 +1,5 @@
+/usr/local/bin/objcinitprobe
+EDEN_OBJC_DIAG=1 /usr/local/bin/objcinitprobe
+EDEN_OBJC_DIAG=1 /usr/local/bin/cgprobe /usr/local/bin
+EDEN_OBJC_DIAG=1 /usr/local/bin/17-tollfree
+echo F5DONE=42

@@ -1,0 +1,13 @@
+OBJCINIT-BEGIN
+nsbundle exists=1 classname-nonnull=1
+mutablearray count=1
+nsobject nonnull=1 same=1
+nsstring nonnull=1 same=1
+nsarray nonnull=1 same=1
+cfarray nonnull=1 same=1
+cfdict nonnull=1 same=1
+cfstring nonnull=1 same=1
+cfnumber nonnull=1 same=1
+NSStringFromClass NSArray=NSArray NSObject=NSObject
+nsarray kindNSArray=1 kindNSObject=1
+OBJCINIT-END
