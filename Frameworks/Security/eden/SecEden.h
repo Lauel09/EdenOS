@@ -1,0 +1,146 @@
+#ifndef SECEDEN_H
+#define SECEDEN_H
+#include <CoreFoundation/CoreFoundation.h>
+#include <stdint.h>
+#include <stdbool.h>
+
+typedef struct {
+    uintptr_t _cfisa;
+    uint8_t _cfinfo[4];
+} SecRuntimeBase;
+
+typedef struct SecRuntimeClass {
+    CFIndex version;
+    const char *className;
+    void (*init)(CFTypeRef);
+    CFTypeRef (*copy)(CFAllocatorRef, CFTypeRef);
+    void (*finalize)(CFTypeRef);
+    Boolean (*equal)(CFTypeRef, CFTypeRef);
+    CFHashCode (*hash)(CFTypeRef);
+    CFStringRef (*copyFormattingDesc)(CFTypeRef, CFDictionaryRef);
+    CFStringRef (*copyDebugDesc)(CFTypeRef);
+    void (*reclaim)(CFTypeRef);
+    uint32_t (*refcount)(intptr_t, CFTypeRef);
+    uintptr_t requiredAlignment;
+} SecRuntimeClass;
+
+CFTypeID _CFRuntimeRegisterClass(const SecRuntimeClass *cls);
+const void *_CFRuntimeCreateInstance(CFAllocatorRef alloc, CFTypeID typeID, CFIndex extraSize, const void *unused);
+
+typedef uint32_t SecTrustResultType;
+typedef struct __SecCertificate *SecCertificateRef;
+typedef struct __SecPolicy *SecPolicyRef;
+typedef struct __SecTrust *SecTrustRef;
+typedef struct __SecKey *SecKeyRef;
+typedef struct __SecIdentity *SecIdentityRef;
+typedef uint32_t SecExternalFormat;
+typedef struct SecItemImportExportKeyParameters *SecItemImportExportKeyParameters;
+
+struct __SecCertificate {
+    SecRuntimeBase base;
+    uint32_t magic;
+    CFDataRef der;
+    const uint8_t *tbs;
+    CFIndex tbsLen;
+    int sigHash;
+    uint8_t *issuer;
+    CFIndex issuerLen;
+    uint8_t *subject;
+    CFIndex subjectLen;
+    int64_t notBefore;
+    int64_t notAfter;
+    int spkiType;
+    uint8_t *rsaN;
+    CFIndex rsaNLen;
+    uint8_t *rsaE;
+    CFIndex rsaELen;
+    const uint8_t *sig;
+    CFIndex sigLen;
+    bool hasBC;
+    bool isCA;
+    long bcPathLen;
+    bool hasKU;
+    uint8_t kuByte0;
+    char **sanDns;
+    int sanCount;
+    char *cn;
+    int ecCurve;
+    uint8_t *ecX;
+    uint8_t *ecY;
+    CFIndex ecCoordLen;
+    uint8_t *spkiDer;
+    CFIndex spkiDerLen;
+    uint8_t *psi; /* raw subjectPublicKey BIT STRING bytes (incl unused-bits byte) */
+    CFIndex psiLen;
+};
+
+struct __SecPolicy {
+    SecRuntimeBase base;
+    uint32_t magic;
+    int kind;
+    bool server;
+    char *hostname;
+};
+
+struct __SecTrust {
+    SecRuntimeBase base;
+    uint32_t magic;
+    CFArrayRef certs;
+    CFArrayRef policies;
+    CFArrayRef anchors;
+    bool anchorsOnly;
+    bool anchorsSet;
+    CFDateRef verifyDate;
+    SecCertificateRef *chain;
+    CFIndex chainCount;
+    bool chainComplete;
+    bool chainBuilt;
+    bool evaluated;
+    OSStatus evalStatus;
+    CFIndex evalResult;
+};
+
+SecCertificateRef sec_cert_create_from_bytes(const uint8_t *bytes, CFIndex len);
+bool sec_parse_cert_into(SecCertificateRef cert, const uint8_t *bytes, CFIndex len);
+int sec_verify_signature(SecCertificateRef child, SecCertificateRef issuer);
+SecCertificateRef *sec_default_roots(CFIndex *count_out);
+void sec_unimpl_once(const char *sym);
+CFTypeID SecCertificateGetTypeID(void);
+CFTypeID SecPolicyGetTypeID(void);
+CFTypeID SecTrustGetTypeID(void);
+CFTypeID SecKeyGetTypeID(void);
+CFTypeID SecIdentityGetTypeID(void);
+
+#define SEC_EC_P256 1
+#define SEC_EC_P384 2
+#define SEC_EC_P521 3
+int sec_ec_curve_from_oid(const uint8_t *oid, CFIndex len);
+CFIndex sec_ec_coord_len(int curve);
+int sec_ecdsa_verify(int curve, const uint8_t *qx, const uint8_t *qy, const uint8_t *hash, CFIndex hlen, const uint8_t *r, const uint8_t *s);
+int sec_ec_pubkey(int curve, const uint8_t *priv, uint8_t *qx, uint8_t *qy);
+int sec_ecdh(int curve, const uint8_t *priv, const uint8_t *px, const uint8_t *py, uint8_t *secret);
+int sec_ec_on_curve(int curve, const uint8_t *qx, const uint8_t *qy);
+int sec_ec_random_scalar(int curve, uint8_t *out);
+OSStatus SecRandomCopyBytes(CFTypeRef alloc, CFIndex count, uint8_t *bytes);
+int sec_rsa_public_op(const uint8_t *n, CFIndex nlen, const uint8_t *e, CFIndex elen, const uint8_t *in, CFIndex inlen, uint8_t *out, CFIndex outlen);
+int sec_rsa_pkcs1_verify(const uint8_t *n, CFIndex nlen, const uint8_t *e, CFIndex elen, int hashAlg, const uint8_t *hash, CFIndex hlen, const uint8_t *sig, CFIndex siglen);
+SecKeyRef sec_key_create_from_cert(SecCertificateRef cert);
+SecCertificateRef sec_identity_cert(SecIdentityRef identity);
+SecCertificateRef SecTrustGetCertificateAtIndex(SecTrustRef trust, CFIndex ix);
+CFStringRef SecCertificateCopySubjectSummary(SecCertificateRef certificate);
+extern CFStringRef kSecClass, kSecReturnRef, kSecReturnData, kSecReturnAttributes, kSecReturnPersistentRef;
+extern CFStringRef kSecMatchLimit, kSecMatchLimitOne, kSecMatchLimitAll;
+extern CFStringRef kSecClassCertificate, kSecClassKey, kSecClassIdentity, kSecClassGenericPassword, kSecClassInternetPassword;
+extern CFStringRef kSecAttrAccount, kSecAttrService, kSecAttrLabel, kSecAttrApplicationLabel, kSecAttrPublicKeyHash;
+extern CFStringRef kSecValueRef, kSecValueData;
+extern CFStringRef kSecImportItemIdentity, kSecMatchPolicy;
+#define SEC_HASH_SHA1 1
+#define SEC_HASH_SHA256 2
+#define SEC_HASH_SHA384 3
+#define SEC_HASH_SHA512 4
+#define SEC_HASH_ECDSA_SHA1 5
+#define SEC_HASH_ECDSA_SHA256 6
+#define SEC_HASH_ECDSA_SHA384 7
+#define SEC_HASH_ECDSA_SHA512 8
+
+#endif

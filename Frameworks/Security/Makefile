@@ -1,0 +1,26 @@
+MK_WERROR = no
+
+FRAMEWORK = Security
+FMWK_VERSION = A
+VERSION = 61901.80.25
+
+HEADERS = eden/Security.h
+SRCS = eden/SecEdenTrust.c eden/SecEdenX509.c eden/SecEdenRSA.c eden/SecEdenEC.c eden/SecEdenKeys.c eden/SecEdenTLS.c eden/SecEdenStubs.c
+
+SLF = /System/Library/Frameworks
+INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
+
+CFLAGS = -I${.CURDIR:H}/CoreFoundation
+LDFLAGS = -Wl,-current_version,61901.80.25 -Wl,-compatibility_version,1.0.0 \
+	-framework CoreFoundation -lSystem
+
+_copy_headers: ${.CURDIR}/eden/Security.h
+
+fmwk-install-hook:
+.for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
+	mkdir -p ${dir}
+	rm -rf ${dir}${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
+.endfor
+
+.include <rvn.framework.mk>

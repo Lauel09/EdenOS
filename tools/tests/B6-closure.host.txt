@@ -1,0 +1,4 @@
+closure.libcurl.checked=84
+closure.curl.imports-from-umbrella=0
+closure.git-remote-https.imports-from-umbrella=0
+closure: PASS

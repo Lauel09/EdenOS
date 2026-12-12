@@ -1,0 +1,24 @@
+kSecAttrApplicationLabel=klbl
+kSecAttrPublicKeyHash=pkhh
+kSecImportItemIdentity=identity
+kSecMatchPolicy=m_Policy
+kSecClass=class
+kSecClassIdentity=idnt
+kSecReturnRef=r_Ref
+kSecMatchLimitAll=m_LimitAll
+kSecAttrLabel=labl
+kSecValueRef=v_Ref
+certs=111111111
+ec256.ok=1 err=-1 count=2
+rsa-by-ec.ok=1 err=-1 count=2
+ec-by-rsa.ok=1 err=-1 count=2
+ec384.ok=1 err=-1 count=2
+rsa.ok=1 err=-1 count=2
+ec-badsig.ok=0 err=-25318 count=1
+ecleaf.key=1 typeIDmatch=1
+ecleaf.replen=65 rephash=143394165086401848 first8=04f794f280a7f7da
+rsaleaf.key=1 typeIDmatch=1
+rsaleaf.replen=270 rephash=788700285406226544 first8=3082010a02820101
+ecca.key=1 typeIDmatch=1
+ecca.replen=65 rephash=7060233229161094169 first8=0407387e14afbf48
+done

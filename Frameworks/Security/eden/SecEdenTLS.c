@@ -1,0 +1,1305 @@
+#include "SecEden.h"
+#include "Security.h"
+#include <string.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <pthread.h>
+#include <time.h>
+#include <unistd.h>
+
+unsigned char *CC_SHA1(const void *data, uint32_t len, unsigned char *md);
+unsigned char *CC_SHA224(const void *data, uint32_t len, unsigned char *md);
+unsigned char *CC_SHA256(const void *data, uint32_t len, unsigned char *md);
+unsigned char *CC_SHA384(const void *data, uint32_t len, unsigned char *md);
+unsigned char *CC_SHA512(const void *data, uint32_t len, unsigned char *md);
+void CCHmac(int alg, const void *key, size_t keyLength, const void *data, size_t dataLength, void *mac);
+#define HMAC_SHA1 0
+#define HMAC_SHA256 2
+#define HMAC_SHA384 3
+#define HMAC_SHA512 4
+
+typedef void *CCCryptorRef;
+typedef int CCCryptorStatus;
+typedef uint32_t CCAlgorithmT, CCModeT;
+CCCryptorStatus CCCryptorCreateWithMode(int op, CCModeT mode, CCAlgorithmT alg, uint32_t padding, const void *iv, const void *key, size_t keyLength, const void *tweak, size_t tweakLength, int numRounds, uint32_t options, CCCryptorRef *cryptorRef);
+CCCryptorStatus CCCryptorUpdate(CCCryptorRef ref, const void *dataIn, size_t dataInLength, void *dataOut, size_t dataOutCapacity, size_t *dataOutMoved);
+CCCryptorStatus CCCryptorFinal(CCCryptorRef ref, void *dataOut, size_t dataOutCapacity, size_t *dataOutMoved);
+CCCryptorStatus CCCryptorRelease(CCCryptorRef ref);
+#define CC_ENCRYPT 0
+#define CC_DECRYPT 1
+#define CC_MODE_ECB 1
+#define CC_MODE_CBC 2
+#define CC_ALG_AES 0
+#define CC_NO_PADDING 0
+
+#define ERR_PARAM2 -50
+#define SSL_MAGIC 0x5ec00021u
+#define TLS_MAGIC_IDENT_NODEL 0
+
+typedef struct CipherParams {
+    uint32_t suite;
+    int prfHash;
+    int keyLen;
+    int macLen;
+    int ivLen;
+    int isGCM;
+    int isCBC;
+    int isECDHE;
+    int certKeyType;
+} CipherParams;
+
+static const CipherParams CIPHERS[] = {
+    {0xC02B, 2, 16, 0, 4, 1, 0, 1, 2},
+    {0xC02F, 2, 16, 0, 4, 1, 0, 1, 1},
+    {0xC02C, 3, 32, 0, 4, 1, 0, 1, 2},
+    {0xC030, 3, 32, 0, 4, 1, 0, 1, 1},
+    {0xC023, 2, 16, 32, 16, 0, 1, 1, 2},
+    {0xC027, 2, 16, 32, 16, 0, 1, 1, 1},
+    {0xC024, 3, 32, 48, 16, 0, 1, 1, 2},
+    {0xC028, 3, 32, 48, 16, 0, 1, 1, 1},
+    {0x009C, 2, 16, 0, 4, 1, 0, 0, 1},
+    {0x009D, 3, 32, 0, 4, 1, 0, 0, 1},
+};
+#define NCIPHERS (sizeof(CIPHERS) / sizeof(CIPHERS[0]))
+
+static const CipherParams *cipher_params(uint32_t suite) {
+    for (size_t i = 0; i < NCIPHERS; i++) if (CIPHERS[i].suite == suite) return &CIPHERS[i];
+    return NULL;
+}
+
+struct SSLContext {
+    SecRuntimeBase base;
+    uint32_t magic;
+    int side;
+    int connType;
+    SSLConnectionRef conn;
+    SSLReadFunc readFunc;
+    SSLWriteFunc writeFunc;
+    char *peerDomain;
+    CFArrayRef clientCerts;
+    uint32_t sessionOptions;
+    int protoMin;
+    int protoMax;
+    bool certVerify;
+    SSLCipherSuite *enabled;
+    size_t enabledCount;
+    bool enabledSet;
+    CFArrayRef alpnList;
+    CFDataRef alpnSelected;
+    uint8_t *peerID;
+    size_t peerIDLen;
+    int hsState;
+    bool cliKeysActive;
+    bool srvKeysActive;
+    bool closed;
+    bool peerClosed;
+    bool certRequested;
+    uint32_t suite;
+    const CipherParams *cp;
+    uint8_t clientRandom[32];
+    uint8_t serverRandom[32];
+    uint8_t master[48];
+    uint8_t cliMac[48], srvMac[48], cliKey[32], srvKey[32], cliIV[48], srvIV[48];
+    uint64_t cliSeq, srvSeq;
+    uint8_t *hsBuf;
+    size_t hsLen, hsCap;
+    uint8_t *inBuf;
+    size_t inLen, inCap, inPos;
+    CFArrayRef peerCertsArr;
+    uint8_t *skeParams;
+    size_t skeParamsLen;
+    uint8_t *skeSigAlg;
+    uint8_t skeHashAlg;
+    uint16_t skeSigAlgVal;
+    uint8_t *skeSig;
+    size_t skeSigLen;
+    bool skeSeen;
+    bool certSeen;
+    bool emsNegotiated;
+};
+
+static CFTypeID sslTypeID = 0;
+static pthread_once_t sslOnce = PTHREAD_ONCE_INIT;
+
+static void ssl_finalize(CFTypeRef cf) {
+    struct SSLContext *c = (struct SSLContext *)cf;
+    free(c->peerDomain);
+    if (c->clientCerts) CFRelease(c->clientCerts);
+    free(c->enabled);
+    if (c->alpnList) CFRelease(c->alpnList);
+    if (c->alpnSelected) CFRelease(c->alpnSelected);
+    free(c->peerID);
+    free(c->hsBuf);
+    free(c->inBuf);
+    if (c->peerCertsArr) CFRelease(c->peerCertsArr);
+    free(c->skeParams);
+    free(c->skeSig);
+}
+
+static void register_ssl(void) {
+    static const SecRuntimeClass sslClass = {0, "SSLContext", NULL, NULL, ssl_finalize, NULL, NULL, NULL, NULL, NULL, NULL, 0};
+    sslTypeID = _CFRuntimeRegisterClass(&sslClass);
+}
+
+static void ensure_ssl(void) { pthread_once(&sslOnce, register_ssl); }
+
+CFTypeID SSLContextGetTypeID(void) { ensure_ssl(); return sslTypeID; }
+
+static bool is_ssl_ctx(SSLContextRef c) {
+    if (!c) return false;
+    if (c->magic == SSL_MAGIC) return true;
+    return CFGetTypeID(c) == SSLContextGetTypeID();
+}
+
+static int ct_memcmp(const uint8_t *a, const uint8_t *b, size_t n) {
+    uint8_t d = 0;
+    for (size_t i = 0; i < n; i++) d |= (uint8_t)(a[i] ^ b[i]);
+    return d ? -1 : 0;
+}
+
+static void hmac_hash(int hashAlg, const uint8_t *key, size_t klen, const uint8_t *data, size_t dlen, uint8_t *out) {
+    int alg = hashAlg == 3 ? HMAC_SHA384 : (hashAlg == 4 ? HMAC_SHA512 : (hashAlg == 1 ? HMAC_SHA1 : HMAC_SHA256));
+    CCHmac(alg, key, klen, data, dlen, out);
+}
+
+static int hash_len(int hashAlg) { return hashAlg == 3 ? 48 : (hashAlg == 4 ? 64 : (hashAlg == 1 ? 20 : 32)); }
+
+static void hash_oneshot(int hashAlg, const uint8_t *data, size_t len, uint8_t *out) {
+    switch (hashAlg) {
+        case 1: CC_SHA1(data, (uint32_t)len, out); break;
+        case 3: CC_SHA384(data, (uint32_t)len, out); break;
+        case 4: CC_SHA512(data, (uint32_t)len, out); break;
+        default: CC_SHA256(data, (uint32_t)len, out); break;
+    }
+}
+
+static void prf(int hashAlg, const uint8_t *secret, size_t slen, const char *label, const uint8_t *seed, size_t seedLen, uint8_t *out, size_t olen) {
+    size_t llen = strlen(label);
+    size_t fullLen = llen + seedLen;
+    uint8_t *full = malloc(fullLen ? fullLen : 1);
+    if (!full) return;
+    memcpy(full, label, llen);
+    if (seedLen) memcpy(full + llen, seed, seedLen);
+    int hl = hash_len(hashAlg);
+    uint8_t *a = malloc(hl);
+    uint8_t *buf = malloc(hl + fullLen);
+    if (!a || !buf) { free(full); free(a); free(buf); return; }
+    hmac_hash(hashAlg, secret, slen, full, fullLen, a);
+    size_t done = 0;
+    while (done < olen) {
+        memcpy(buf, a, hl);
+        memcpy(buf + hl, full, fullLen);
+        uint8_t chunk[64];
+        hmac_hash(hashAlg, secret, slen, buf, hl + fullLen, chunk);
+        size_t take = olen - done < (size_t)hl ? olen - done : (size_t)hl;
+        memcpy(out + done, chunk, take);
+        done += take;
+        if (done < olen) hmac_hash(hashAlg, secret, slen, a, hl, a);
+    }
+    free(full); free(a); free(buf);
+}
+
+static int aes_crypt(int encrypt, int mode, const uint8_t *key, size_t klen, const uint8_t *iv, const uint8_t *in, size_t len, uint8_t *out) {
+    CCCryptorRef ref = NULL;
+    CCCryptorStatus st = CCCryptorCreateWithMode(encrypt ? CC_ENCRYPT : CC_DECRYPT, (CCModeT)mode, CC_ALG_AES, CC_NO_PADDING, iv, key, klen, NULL, 0, 0, 0, &ref);
+    if (st != 0 || !ref) return -1;
+    size_t moved = 0, fimoved = 0;
+    st = CCCryptorUpdate(ref, in, len, out, len, &moved);
+    if (st == 0 && moved < len) {
+        st = CCCryptorFinal(ref, out + moved, len - moved, &fimoved);
+    }
+    CCCryptorRelease(ref);
+    return st == 0 ? 0 : -1;
+}
+
+static void ghash_mul(const uint8_t *x, const uint8_t *y, uint8_t *out) {
+    uint8_t z[16] = {0};
+    uint8_t v[16];
+    memcpy(v, y, 16);
+    for (int i = 0; i < 128; i++) {
+        int bit = (x[i / 8] >> (7 - (i % 8))) & 1;
+        if (bit) for (int j = 0; j < 16; j++) z[j] ^= v[j];
+        int lsb = v[15] & 1;
+        for (int j = 15; j > 0; j--) v[j] = (uint8_t)((v[j] >> 1) | (v[j - 1] << 7));
+        v[0] >>= 1;
+        if (lsb) v[0] ^= 0xe1;
+    }
+    memcpy(out, z, 16);
+}
+
+static void ghash_update(const uint8_t *h, const uint8_t *data, size_t len, uint8_t *y) {
+    size_t off = 0;
+    while (off < len) {
+        uint8_t block[16] = {0};
+        size_t take = len - off < 16 ? len - off : 16;
+        memcpy(block, data + off, take);
+        for (int i = 0; i < 16; i++) y[i] ^= block[i];
+        uint8_t out[16];
+        ghash_mul(y, h, out);
+        memcpy(y, out, 16);
+        off += take;
+    }
+}
+
+static void gcm_crypt(int encrypt, const uint8_t *key, size_t klen, const uint8_t *nonce, size_t nlen, const uint8_t *aad, size_t aadlen, const uint8_t *in, size_t len, uint8_t *out, uint8_t *tag) {
+    uint8_t h[16] = {0};
+    aes_crypt(1, CC_MODE_ECB, key, klen, NULL, h, 16, h);
+    uint8_t j0[16] = {0};
+    if (nlen == 12) {
+        memcpy(j0, nonce, 12);
+        j0[15] = 1;
+    }
+    uint8_t y[16] = {0};
+    ghash_update(h, aad, aadlen, y);
+    ghash_update(h, in == out ? in : NULL, 0, y);
+    if (encrypt) {
+        uint8_t ctr0[16];
+        memcpy(ctr0, j0, 16);
+        size_t off = 0;
+        while (off < len) {
+            uint32_t ctr = ((uint32_t)ctr0[12] << 24) | ((uint32_t)ctr0[13] << 16) | ((uint32_t)ctr0[14] << 8) | ctr0[15];
+            ctr++;
+            ctr0[12] = (uint8_t)(ctr >> 24); ctr0[13] = (uint8_t)(ctr >> 16); ctr0[14] = (uint8_t)(ctr >> 8); ctr0[15] = (uint8_t)ctr;
+            uint8_t ks[16];
+            aes_crypt(1, CC_MODE_ECB, key, klen, NULL, ctr0, 16, ks);
+            size_t take = len - off < 16 ? len - off : 16;
+            for (size_t i = 0; i < take; i++) out[off + i] = (uint8_t)(in[off + i] ^ ks[i]);
+            off += take;
+        }
+        ghash_update(h, out, len, y);
+        uint8_t lens[16];
+        uint64_t alen = (uint64_t)aadlen * 8, clen = (uint64_t)len * 8;
+        for (int i = 0; i < 8; i++) lens[i] = (uint8_t)(alen >> (56 - 8 * i));
+        for (int i = 0; i < 8; i++) lens[8 + i] = (uint8_t)(clen >> (56 - 8 * i));
+        ghash_update(h, lens, 16, y);
+    } else {
+        ghash_update(h, in, len, y);
+        uint8_t lens[16];
+        uint64_t alen = (uint64_t)aadlen * 8, clen = (uint64_t)len * 8;
+        for (int i = 0; i < 8; i++) lens[i] = (uint8_t)(alen >> (56 - 8 * i));
+        for (int i = 0; i < 8; i++) lens[8 + i] = (uint8_t)(clen >> (56 - 8 * i));
+        ghash_update(h, lens, 16, y);
+        uint8_t ctr0[16];
+        memcpy(ctr0, j0, 16);
+        size_t off = 0;
+        while (off < len) {
+            uint32_t ctr = ((uint32_t)ctr0[12] << 24) | ((uint32_t)ctr0[13] << 16) | ((uint32_t)ctr0[14] << 8) | ctr0[15];
+            ctr++;
+            ctr0[12] = (uint8_t)(ctr >> 24); ctr0[13] = (uint8_t)(ctr >> 16); ctr0[14] = (uint8_t)(ctr >> 8); ctr0[15] = (uint8_t)ctr;
+            uint8_t ks[16];
+            aes_crypt(1, CC_MODE_ECB, key, klen, NULL, ctr0, 16, ks);
+            size_t take = len - off < 16 ? len - off : 16;
+            for (size_t i = 0; i < take; i++) out[off + i] = (uint8_t)(in[off + i] ^ ks[i]);
+            off += take;
+        }
+    }
+    uint8_t ej0[16];
+    aes_crypt(1, CC_MODE_ECB, key, klen, NULL, j0, 16, ej0);
+    for (int i = 0; i < 16; i++) tag[i] = (uint8_t)(ej0[i] ^ y[i]);
+}
+
+static OSStatus io_read_exact(struct SSLContext *c, uint8_t *buf, size_t len) {
+    size_t done = 0;
+    int retries = 0;
+    while (done < len) {
+        size_t want = len - done;
+        OSStatus st = c->readFunc(c->conn, buf + done, &want);
+        if (st == errSSLWouldBlock) {
+            if (++retries > 10000) return st;
+            usleep(1000);
+            continue;
+        }
+        if (st != 0) return st;
+        if (want == 0) return errSSLClosedNoNotify;
+        done += want;
+    }
+    return 0;
+}
+
+static OSStatus io_write_all(struct SSLContext *c, const uint8_t *buf, size_t len) {
+    size_t done = 0;
+    int retries = 0;
+    while (done < len) {
+        size_t want = len - done;
+        OSStatus st = c->writeFunc(c->conn, buf + done, &want);
+        if (st == errSSLWouldBlock) {
+            if (++retries > 10000) return st;
+            usleep(1000);
+            continue;
+        }
+        if (st != 0) return st;
+        if (want == 0) return errSSLClosedAbort;
+        done += want;
+    }
+    return 0;
+}
+
+static bool buf_append(uint8_t **buf, size_t *len, size_t *cap, const uint8_t *data, size_t dlen) {
+    if (*len + dlen > *cap) {
+        size_t ncap = (*len + dlen) * 2 + 64;
+        uint8_t *nb = realloc(*buf, ncap);
+        if (!nb) return false;
+        *buf = nb; *cap = ncap;
+    }
+    memcpy(*buf + *len, data, dlen);
+    *len += dlen;
+    return true;
+}
+
+static void put_seq(uint8_t *dst, uint64_t seq) {
+    for (int i = 0; i < 8; i++) dst[i] = (uint8_t)(seq >> (56 - 8 * i));
+}
+
+static OSStatus send_record(struct SSLContext *c, int type, const uint8_t *data, size_t len) {
+    uint8_t hdr[5];
+    hdr[0] = (uint8_t)type;
+    hdr[1] = 0x03; hdr[2] = 0x03;
+    if (!c->cliKeysActive) {
+        hdr[3] = (uint8_t)(len >> 8); hdr[4] = (uint8_t)len;
+        OSStatus st = io_write_all(c, hdr, 5);
+        if (st) return st;
+        return io_write_all(c, data, len);
+    }
+    const CipherParams *cp = c->cp;
+    uint8_t *payload = NULL;
+    size_t plen = 0;
+    uint8_t nonce[12];
+    uint8_t aad[13];
+    if (cp->isGCM) {
+        memcpy(nonce, c->cliIV, 4);
+        put_seq(nonce + 4, c->cliSeq);
+        memcpy(aad, nonce + 4, 8);
+        aad[8] = (uint8_t)type; aad[9] = 0x03; aad[10] = 0x03;
+        aad[11] = (uint8_t)(len >> 8); aad[12] = (uint8_t)len;
+        plen = 8 + len + 16;
+        payload = malloc(plen);
+        if (!payload) return errSSLInternal;
+        memcpy(payload, nonce + 4, 8);
+        uint8_t tag[16];
+        gcm_crypt(1, c->cliKey, cp->keyLen, nonce, 12, aad, 13, data, len, payload + 8, tag);
+        memcpy(payload + 8 + len, tag, 16);
+    } else {
+        int macLen = cp->macLen;
+        size_t contentLen = len + macLen + 1;
+        size_t padLen = 16 - (contentLen % 16);
+        if (padLen == 0) padLen = 16;
+        size_t totalPlain = contentLen + padLen;
+        uint8_t *plain = malloc(totalPlain);
+        if (!plain) return errSSLInternal;
+        memcpy(plain, data, len);
+        size_t macDataLen = len;
+        uint8_t *macBuf = malloc(13 + macDataLen);
+        if (!macBuf) { free(plain); return errSSLInternal; }
+        put_seq(macBuf, c->cliSeq);
+        macBuf[8] = (uint8_t)type; macBuf[9] = 0x03; macBuf[10] = 0x03;
+        macBuf[11] = (uint8_t)(len >> 8); macBuf[12] = (uint8_t)len;
+        memcpy(macBuf + 13, data, len);
+        hmac_hash(cp->prfHash, c->cliMac, macLen, macBuf, 13 + len, plain + len);
+        free(macBuf);
+        for (size_t i = 0; i <= padLen; i++) plain[len + macLen + i] = (uint8_t)padLen;
+        uint8_t iv[16];
+        if (SecRandomCopyBytes(NULL, 16, iv) != 0) { free(plain); return errSSLCrypto; }
+        plen = 16 + totalPlain;
+        payload = malloc(plen);
+        if (!payload) { free(plain); return errSSLInternal; }
+        memcpy(payload, iv, 16);
+        if (aes_crypt(1, CC_MODE_CBC, c->cliKey, cp->keyLen, iv, plain, totalPlain, payload + 16) != 0) { free(plain); free(payload); return errSSLCrypto; }
+        free(plain);
+    }
+    hdr[3] = (uint8_t)(plen >> 8); hdr[4] = (uint8_t)plen;
+    OSStatus st = io_write_all(c, hdr, 5);
+    if (!st) st = io_write_all(c, payload, plen);
+    free(payload);
+    if (!st) c->cliSeq++;
+    return st;
+}
+
+static OSStatus send_alert(struct SSLContext *c, int level, int desc) {
+    uint8_t alert[2] = { (uint8_t)level, (uint8_t)desc };
+    return send_record(c, 21, alert, 2);
+}
+
+static OSStatus recv_record(struct SSLContext *c, int *typeOut, uint8_t **dataOut, size_t *lenOut) {
+    uint8_t hdr[5];
+    OSStatus st = io_read_exact(c, hdr, 5);
+    if (st) return st;
+    int type = hdr[0];
+    size_t plen = ((size_t)hdr[3] << 8) | hdr[4];
+    if (plen > 18432) return errSSLRecordOverflow;
+    uint8_t *raw = malloc(plen ? plen : 1);
+    if (!raw) return errSSLInternal;
+    st = io_read_exact(c, raw, plen);
+    if (st) { free(raw); return st; }
+    *typeOut = type;
+    if (type == 20 || !c->srvKeysActive) {
+        *dataOut = raw;
+        *lenOut = plen;
+        return 0;
+    }
+    const CipherParams *cp = c->cp;
+    if (cp->isGCM) {
+        if (plen < 8 + 16) { free(raw); return errSSLPeerDecryptionFail; }
+        uint8_t nonce[12];
+        memcpy(nonce, c->srvIV, 4);
+        memcpy(nonce + 4, raw, 8);
+        size_t clen = plen - 8 - 16;
+        uint8_t aad[13];
+        put_seq(aad, c->srvSeq);
+        aad[8] = (uint8_t)type; aad[9] = hdr[1]; aad[10] = hdr[2];
+        uint16_t alen = (uint16_t)clen;
+        aad[11] = (uint8_t)(alen >> 8); aad[12] = (uint8_t)alen;
+        uint8_t *plain = malloc(clen ? clen : 1);
+        uint8_t tag[16];
+        gcm_crypt(0, c->srvKey, cp->keyLen, nonce, 12, aad, 13, raw + 8, clen, plain, tag);
+        if (ct_memcmp(tag, raw + 8 + clen, 16) != 0) { free(raw); free(plain); return errSSLPeerBadRecordMac; }
+        free(raw);
+        c->srvSeq++;
+        *dataOut = plain;
+        *lenOut = clen;
+        return 0;
+    }
+    if (plen < 17 || (plen - 16) % 16 != 0) { free(raw); return errSSLPeerDecryptionFail; }
+    size_t clen = plen - 16;
+    uint8_t *plain = malloc(clen);
+    if (aes_crypt(0, CC_MODE_CBC, c->srvKey, cp->keyLen, raw, raw + 16, clen, plain) != 0) { free(raw); free(plain); return errSSLCrypto; }
+    free(raw);
+    uint8_t pad = plain[clen - 1];
+    if (pad >= 16 || pad + 1 > clen) { free(plain); return errSSLPeerDecryptionFail; }
+    for (size_t i = 0; i <= pad; i++) if (plain[clen - 1 - i] != pad) { free(plain); return errSSLPeerDecryptionFail; }
+    size_t dataLen = clen - pad - 1 - cp->macLen;
+    if ((int)dataLen < 0) { free(plain); return errSSLPeerDecryptionFail; }
+    uint8_t *macBuf = malloc(13 + dataLen);
+    put_seq(macBuf, c->srvSeq);
+    macBuf[8] = (uint8_t)type; macBuf[9] = hdr[1]; macBuf[10] = hdr[2];
+    uint16_t alen = (uint16_t)dataLen;
+    macBuf[11] = (uint8_t)(alen >> 8); macBuf[12] = (uint8_t)alen;
+    memcpy(macBuf + 13, plain, dataLen);
+    uint8_t mac[48];
+    hmac_hash(cp->prfHash, c->srvMac, cp->macLen, macBuf, 13 + dataLen, mac);
+    free(macBuf);
+    if (ct_memcmp(mac, plain + dataLen, cp->macLen) != 0) { free(plain); return errSSLPeerBadRecordMac; }
+    c->srvSeq++;
+    *dataOut = plain;
+    *lenOut = dataLen;
+    return 0;
+}
+
+static OSStatus hs_send(struct SSLContext *c, int type, const uint8_t *body, size_t len) {
+    size_t total = 4 + len;
+    uint8_t *msg = malloc(total ? total : 1);
+    if (!msg) return errSSLInternal;
+    msg[0] = (uint8_t)type;
+    msg[1] = (uint8_t)(len >> 16); msg[2] = (uint8_t)(len >> 8); msg[3] = (uint8_t)len;
+    if (len) memcpy(msg + 4, body, len);
+    if (!buf_append(&c->hsBuf, &c->hsLen, &c->hsCap, msg, total)) { free(msg); return errSSLInternal; }
+    OSStatus st = send_record(c, 22, msg, total);
+    free(msg);
+    return st;
+}
+
+static OSStatus read_hs_message(struct SSLContext *c, int *typeOut, uint8_t **bodyOut, size_t *lenOut, bool expectCCS) {
+    while (1) {
+        if (c->inLen - c->inPos >= 4) {
+            size_t mlen = ((size_t)c->inBuf[c->inPos + 1] << 16) | ((size_t)c->inBuf[c->inPos + 2] << 8) | c->inBuf[c->inPos + 3];
+            if (c->inLen - c->inPos >= 4 + mlen) {
+                int type = c->inBuf[c->inPos];
+                uint8_t *body = malloc(mlen ? mlen : 1);
+                if (mlen) memcpy(body, c->inBuf + c->inPos + 4, mlen);
+                *typeOut = type;
+                *bodyOut = body;
+                *lenOut = mlen;
+                c->inPos += 4 + mlen;
+                if (c->inPos == c->inLen) { c->inPos = 0; c->inLen = 0; }
+                return 0;
+            }
+        }
+        int rtype = 0;
+        uint8_t *rec = NULL;
+        size_t rlen = 0;
+        OSStatus st = recv_record(c, &rtype, &rec, &rlen);
+        if (st) return st;
+        if (rtype == 20) {
+            bool badccs = (rlen != 1 || rec[0] != 0x01);
+            free(rec);
+            if (!expectCCS || badccs) return errSSLPeerUnexpectedMsg;
+            c->srvKeysActive = true;
+            c->srvSeq = 0;
+            continue;
+        }
+        if (rtype == 21) {
+            int lvl = rlen >= 1 ? rec[0] : 2;
+            int desc = rlen >= 2 ? rec[1] : 0;
+            free(rec);
+            if (desc == 0 && lvl == 1) { c->peerClosed = true; return errSSLClosedGraceful; }
+            return errSSLFatalAlert;
+        }
+        if (rtype != 22) { free(rec); return errSSLPeerUnexpectedMsg; }
+        if (!buf_append(&c->inBuf, &c->inLen, &c->inCap, rec, rlen)) { free(rec); return errSSLInternal; }
+        free(rec);
+    }
+}
+
+static bool hs_append_received(struct SSLContext *c, int type, const uint8_t *body, size_t len) {
+    uint8_t hdr[4] = { (uint8_t)type, (uint8_t)(len >> 16), (uint8_t)(len >> 8), (uint8_t)len };
+    if (!buf_append(&c->hsBuf, &c->hsLen, &c->hsCap, hdr, 4)) return false;
+    if (len && !buf_append(&c->hsBuf, &c->hsLen, &c->hsCap, body, len)) return false;
+    return true;
+}
+
+static void hs_hash(struct SSLContext *c, int hashAlg, uint8_t *out) {
+    hash_oneshot(hashAlg, c->hsBuf, c->hsLen, out);
+}
+
+static OSStatus verify_trust(struct SSLContext *c) {
+    if (!c->certVerify) return 0;
+    SecPolicyRef pol = SecPolicyCreateSSL(true, c->peerDomain ? CFStringCreateWithCString(kCFAllocatorDefault, c->peerDomain, kCFStringEncodingUTF8) : NULL);
+    if (!pol) return errSSLInternal;
+    CFArrayRef pols = CFArrayCreate(kCFAllocatorDefault, (const void *[]){pol}, 1, &kCFTypeArrayCallBacks);
+    SecTrustRef trust = NULL;
+    OSStatus st = SecTrustCreateWithCertificates(c->peerCertsArr, pols, &trust);
+    CFRelease(pol);
+    CFRelease(pols);
+    if (st != 0 || !trust) return errSSLXCertChainInvalid;
+    CFErrorRef err = NULL;
+    bool ok = SecTrustEvaluateWithError(trust, &err);
+    OSStatus result = 0;
+    if (!ok) {
+        long code = err ? (long)CFErrorGetCode(err) : -25318;
+        if (code == -67818) result = errSSLCertExpired;
+        else if (code == -67819) result = errSSLCertNotYetValid;
+        else if (code == -67900) result = errSSLHostNameMismatch;
+        else result = errSSLXCertChainInvalid;
+    }
+    if (err) CFRelease(err);
+    CFRelease(trust);
+    return result;
+}
+
+static bool parse_der_sig_rs(const uint8_t *sig, size_t siglen, CFIndex coord, uint8_t *rOut, uint8_t *sOut) {
+    const uint8_t *p = sig, *end = sig + siglen;
+    if (p >= end || *p++ != 0x30) return false;
+    if (p >= end) return false;
+    if ((*p & 0x80) != 0) return false;
+    p++;
+    uint8_t *outs[2] = { rOut, sOut };
+    for (int i = 0; i < 2; i++) {
+        if (p >= end || *p++ != 0x02) return false;
+        if (p >= end) return false;
+        size_t ilen = *p++;
+        if (ilen == 0 || p + ilen > end) return false;
+        while (ilen > 1 && p[0] == 0x00) { p++; ilen--; }
+        if ((CFIndex)ilen > coord) return false;
+        memset(outs[i], 0, coord);
+        memcpy(outs[i] + (coord - ilen), p, ilen);
+        p += ilen;
+    }
+    return true;
+}
+
+static OSStatus verify_ske(struct SSLContext *c) {
+    SecCertificateRef leaf = (SecCertificateRef)CFArrayGetValueAtIndex(c->peerCertsArr, 0);
+    if (!leaf) return errSSLBadCert;
+    size_t inputLen = 32 + 32 + c->skeParamsLen;
+    uint8_t *input = malloc(inputLen);
+    if (!input) return errSSLInternal;
+    memcpy(input, c->clientRandom, 32);
+    memcpy(input + 32, c->serverRandom, 32);
+    memcpy(input + 64, c->skeParams, c->skeParamsLen);
+    uint16_t sa = c->skeSigAlgVal;
+    OSStatus result = errSSLPeerHandshakeFail;
+    if (sa == 0x0403 || sa == 0x0503 || sa == 0x0603 || sa == 0x0203) {
+        int hg = sa == 0x0503 ? 3 : (sa == 0x0603 ? 4 : (sa == 0x0203 ? 1 : 2));
+        uint8_t hash[64];
+        hash_oneshot(hg, input, inputLen, hash);
+        if (leaf->spkiType == 2 && leaf->ecCurve && leaf->ecX) {
+            uint8_t r[66], s[66];
+            if (parse_der_sig_rs(c->skeSig, c->skeSigLen, leaf->ecCoordLen, r, s) &&
+                sec_ecdsa_verify(leaf->ecCurve, leaf->ecX, leaf->ecY, hash, hash_len(hg), r, s))
+                result = 0;
+        }
+    } else if (sa == 0x0401 || sa == 0x0501 || sa == 0x0601 || sa == 0x0201) {
+        int hg = sa == 0x0501 ? SEC_HASH_SHA384 : (sa == 0x0601 ? SEC_HASH_SHA512 : (sa == 0x0201 ? SEC_HASH_SHA1 : SEC_HASH_SHA256));
+        uint8_t hash[64];
+        hash_oneshot(hg == SEC_HASH_SHA384 ? 3 : (hg == SEC_HASH_SHA512 ? 4 : (hg == SEC_HASH_SHA1 ? 1 : 2)), input, inputLen, hash);
+        if (leaf->spkiType == 1 &&
+            sec_rsa_pkcs1_verify(leaf->rsaN, leaf->rsaNLen, leaf->rsaE, leaf->rsaELen, hg, hash, hash_len(hg), c->skeSig, c->skeSigLen))
+            result = 0;
+    }
+    free(input);
+    return result;
+}
+
+static bool derive_keys(struct SSLContext *c, const uint8_t *premaster, size_t plen) {
+    const CipherParams *cp = c->cp;
+    uint8_t seed[64];
+    memcpy(seed, c->clientRandom, 32);
+    memcpy(seed + 32, c->serverRandom, 32);
+    prf(cp->prfHash, premaster, plen, "master secret", seed, 64, c->master, 48);
+    size_t need = 2 * (size_t)cp->macLen + 2 * (size_t)cp->keyLen + 2 * (size_t)cp->ivLen;
+    uint8_t *kb = malloc(need);
+    if (!kb) return false;
+    memcpy(seed, c->serverRandom, 32);
+    memcpy(seed + 32, c->clientRandom, 32);
+    prf(cp->prfHash, c->master, 48, "key expansion", seed, 64, kb, need);
+    size_t off = 0;
+    memcpy(c->cliMac, kb + off, cp->macLen); off += cp->macLen;
+    memcpy(c->srvMac, kb + off, cp->macLen); off += cp->macLen;
+    memcpy(c->cliKey, kb + off, cp->keyLen); off += cp->keyLen;
+    memcpy(c->srvKey, kb + off, cp->keyLen); off += cp->keyLen;
+    memcpy(c->cliIV, kb + off, cp->ivLen); off += cp->ivLen;
+    memcpy(c->srvIV, kb + off, cp->ivLen); off += cp->ivLen;
+    free(kb);
+    return true;
+}
+
+static OSStatus do_handshake(struct SSLContext *c) {
+    if (c->side != kSSLClientSide) {
+        sec_unimpl_once("SSLHandshake server side");
+        return errSSLInternal;
+    }
+    if (c->protoMax != 0 && c->protoMax < kTLSProtocol12) {
+        sec_unimpl_once("SSLHandshake TLS<1.2");
+        return errSSLNegotiation;
+    }
+    uint32_t now = (uint32_t)time(NULL);
+    c->clientRandom[0] = (uint8_t)(now >> 24); c->clientRandom[1] = (uint8_t)(now >> 16); c->clientRandom[2] = (uint8_t)(now >> 8); c->clientRandom[3] = (uint8_t)now;
+    if (SecRandomCopyBytes(NULL, 28, c->clientRandom + 4) != 0) return errSSLCrypto;
+    uint8_t ch[4096];
+    size_t cl = 0;
+    ch[cl++] = 0x03; ch[cl++] = 0x03;
+    memcpy(ch + cl, c->clientRandom, 32); cl += 32;
+    ch[cl++] = 0;
+    size_t cipherPos = cl;
+    ch[cl++] = 0; ch[cl++] = 0;
+    uint16_t offered[16];
+    size_t offeredN = 0;
+    if (c->enabledSet) {
+        for (size_t i = 0; i < c->enabledCount && offeredN < 16; i++) if (cipher_params(c->enabled[i])) offered[offeredN++] = (uint16_t)c->enabled[i];
+    } else {
+        for (size_t i = 0; i < NCIPHERS; i++) offered[offeredN++] = (uint16_t)CIPHERS[i].suite;
+    }
+    if (offeredN == 0) return errSSLNegotiation;
+    for (size_t i = 0; i < offeredN; i++) { ch[cl++] = (uint8_t)(offered[i] >> 8); ch[cl++] = (uint8_t)offered[i]; }
+    size_t clenPos = cipherPos;
+    ch[clenPos] = (uint8_t)((cl - cipherPos - 2) >> 8);
+    ch[clenPos + 1] = (uint8_t)(cl - cipherPos - 2);
+    ch[cl++] = 1; ch[cl++] = 0;
+    size_t extLenPos = cl;
+    ch[cl++] = 0; ch[cl++] = 0;
+    size_t extStart = cl;
+    #define PUT_EXT(id) do { ch[cl++] = (uint8_t)((id) >> 8); ch[cl++] = (uint8_t)(id); ch[cl++] = 0; ch[cl++] = 0; _lp = cl - 2; _s = cl; } while (0)
+    #define CLOSE_EXT() do { size_t _l = cl - _s; ch[_lp] = (uint8_t)(_l >> 8); ch[_lp + 1] = (uint8_t)_l; } while (0)
+    /* renegotiation_info intentionally omitted: renegotiation unsupported (no_renegotiation alert instead) */
+    if (c->peerDomain && c->peerDomain[0]) {
+        bool isIP = true;
+        for (const char *p = c->peerDomain; *p; p++) if (!((*p >= '0' && *p <= '9') || *p == '.')) isIP = false;
+        if (!isIP) {
+            size_t _lp, _s;
+            PUT_EXT(0x0000);
+            size_t hl = strlen(c->peerDomain);
+            size_t lp = cl;
+            ch[cl++] = 0; ch[cl++] = 0;
+            ch[cl++] = 0;
+            ch[cl++] = (uint8_t)(hl >> 8); ch[cl++] = (uint8_t)hl;
+            memcpy(ch + cl, c->peerDomain, hl); cl += hl;
+            size_t l = cl - lp - 2;
+            ch[lp] = (uint8_t)(l >> 8); ch[lp + 1] = (uint8_t)l;
+            CLOSE_EXT();
+        }
+    }
+    {
+        size_t _lp, _s;
+        PUT_EXT(0x000b);
+        ch[cl++] = 0x02; ch[cl++] = 0x00; ch[cl++] = 0x01;
+        CLOSE_EXT();
+    }
+    {
+        size_t _lp, _s;
+        PUT_EXT(0x000a);
+        ch[cl++] = 0x00; ch[cl++] = 0x06;
+        ch[cl++] = 0x00; ch[cl++] = 0x17; ch[cl++] = 0x00; ch[cl++] = 0x18; ch[cl++] = 0x00; ch[cl++] = 0x19;
+        CLOSE_EXT();
+    }
+    {
+        size_t _lp, _s;
+        PUT_EXT(0x000d);
+        static const uint16_t sigAlgs[] = {0x0403,0x0503,0x0603,0x0401,0x0501,0x0601,0x0201,0x0203};
+        ch[cl++] = 0; ch[cl++] = (uint8_t)(sizeof(sigAlgs));
+        for (size_t i = 0; i < sizeof(sigAlgs)/sizeof(sigAlgs[0]); i++) { ch[cl++] = (uint8_t)(sigAlgs[i] >> 8); ch[cl++] = (uint8_t)sigAlgs[i]; }
+        CLOSE_EXT();
+    }
+    if (c->alpnList && CFArrayGetCount(c->alpnList) > 0) {
+        size_t _lp, _s;
+        PUT_EXT(0x0010);
+        size_t lp = cl;
+        ch[cl++] = 0; ch[cl++] = 0;
+        CFIndex n = CFArrayGetCount(c->alpnList);
+        for (CFIndex i = 0; i < n; i++) {
+            CFTypeRef item = CFArrayGetValueAtIndex(c->alpnList, i);
+            if (!item) continue;
+            if (CFGetTypeID(item) == CFStringGetTypeID()) {
+                char tmp[256];
+                if (!CFStringGetCString((CFStringRef)item, tmp, sizeof tmp, kCFStringEncodingUTF8)) continue;
+                size_t dl = strlen(tmp);
+                ch[cl++] = (uint8_t)dl;
+                memcpy(ch + cl, tmp, dl); cl += dl;
+            } else if (CFGetTypeID(item) == CFDataGetTypeID()) {
+                CFIndex dl = CFDataGetLength(item);
+                ch[cl++] = (uint8_t)dl;
+                memcpy(ch + cl, CFDataGetBytePtr(item), dl); cl += dl;
+            }
+        }
+        size_t l = cl - lp - 2;
+        ch[lp] = (uint8_t)(l >> 8); ch[lp + 1] = (uint8_t)l;
+        CLOSE_EXT();
+    }
+    size_t extLen = cl - extStart;
+    ch[extLenPos] = (uint8_t)(extLen >> 8); ch[extLenPos + 1] = (uint8_t)extLen;
+    OSStatus st = hs_send(c, 1, ch, cl);
+    if (st) return st;
+    bool gotSH = false, gotSHD = false;
+    uint8_t *skeBodySaved = NULL;
+    size_t skeSavedLen = 0;
+    while (!gotSHD) {
+        int mtype = 0;
+        uint8_t *body = NULL;
+        size_t blen = 0;
+        st = read_hs_message(c, &mtype, &body, &blen, false);
+        if (st) { free(skeBodySaved); return st; }
+        if (!hs_append_received(c, mtype, body, blen)) { free(body); free(skeBodySaved); return errSSLInternal; }
+        if (mtype == 2) {
+            if (gotSH || blen < 38) { free(body); free(skeBodySaved); return errSSLPeerUnexpectedMsg; }
+            if (body[0] != 0x03 || body[1] != 0x03) { free(body); free(skeBodySaved); return errSSLNegotiation; }
+            memcpy(c->serverRandom, body + 2, 32);
+            size_t sidLen = body[34];
+            size_t p = 35 + sidLen;
+            if (p + 3 > blen) { free(body); free(skeBodySaved); return errSSLBufferOverflow; }
+            uint32_t suite = ((uint32_t)body[p] << 8) | body[p + 1];
+            const CipherParams *cp = cipher_params(suite);
+            if (!cp) { free(body); free(skeBodySaved); send_alert(c, 2, 40); return errSSLNegotiation; }
+            bool allowed = false;
+            for (size_t i = 0; i < offeredN; i++) if (offered[i] == suite) allowed = true;
+            if (!allowed) { free(body); free(skeBodySaved); return errSSLNegotiation; }
+            c->suite = suite;
+            c->cp = cp;
+            p += 2;
+            if (p >= blen || body[p] != 0) { free(body); free(skeBodySaved); return errSSLNegotiation; }
+            p++;
+            if (p + 2 <= blen) {
+                size_t elen = ((size_t)body[p] << 8) | body[p + 1];
+                p += 2;
+                size_t eend = p + elen < blen ? p + elen : blen;
+                while (p + 4 <= eend) {
+                    uint16_t et = ((uint16_t)body[p] << 8) | body[p + 1];
+                    size_t evlen = ((size_t)body[p + 2] << 8) | body[p + 3];
+                    p += 4;
+                    if (p + evlen > eend) break;
+                    if (et == 0x0010 && evlen >= 3) {
+                        size_t al = body[p + 2];
+                        if (3 + al <= evlen) {
+                            c->alpnSelected = CFDataCreate(kCFAllocatorDefault, body + p + 3, al);
+                        }
+                    }
+                    p += evlen;
+                }
+            }
+            gotSH = true;
+        } else if (mtype == 11) {
+            if (blen < 3) { free(body); free(skeBodySaved); return errSSLBadCert; }
+            size_t total = ((size_t)body[0] << 16) | ((size_t)body[1] << 8) | body[2];
+            size_t p = 3;
+            CFMutableArrayRef arr = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+            while (p + 3 <= blen && p + 3 <= 3 + total) {
+                size_t certLen = ((size_t)body[p] << 16) | ((size_t)body[p + 1] << 8) | body[p + 2];
+                p += 3;
+                if (p + certLen > blen) { p = blen; break; }
+                SecCertificateRef cert = sec_cert_create_from_bytes(body + p, certLen);
+                if (cert) { CFArrayAppendValue(arr, cert); CFRelease(cert); }
+                p += certLen;
+            }
+            if (c->peerCertsArr) CFRelease(c->peerCertsArr);
+            c->peerCertsArr = arr;
+            c->certSeen = true;
+        } else if (mtype == 12) {
+            if (!c->cp || !c->cp->isECDHE) { free(body); free(skeBodySaved); return errSSLPeerUnexpectedMsg; }
+            if (blen < 4) { free(body); free(skeBodySaved); return errSSLBufferOverflow; }
+            if (body[0] != 3) { free(body); free(skeBodySaved); return errSSLNegotiation; }
+            uint16_t grp = ((uint16_t)body[1] << 8) | body[2];
+            size_t plen = body[3];
+            if (4 + plen + 4 > blen) { free(body); free(skeBodySaved); return errSSLBufferOverflow; }
+            free(c->skeParams);
+            c->skeParams = malloc(4 + plen);
+            memcpy(c->skeParams, body, 4 + plen);
+            c->skeParamsLen = 4 + plen;
+            size_t sp = 4 + plen;
+            c->skeSigAlgVal = ((uint16_t)body[sp] << 8) | body[sp + 1];
+            size_t siglen = ((size_t)body[sp + 2] << 8) | body[sp + 3];
+            sp += 4;
+            if (sp + siglen > blen) { free(body); free(skeBodySaved); return errSSLBufferOverflow; }
+            free(c->skeSig);
+            c->skeSig = malloc(siglen ? siglen : 1);
+            memcpy(c->skeSig, body + sp, siglen);
+            c->skeSigLen = siglen;
+            c->skeSeen = true;
+            (void)grp;
+            skeBodySaved = body;
+            skeSavedLen = blen;
+            body = NULL;
+            continue;
+        } else if (mtype == 15) {
+            c->certRequested = true;
+        } else if (mtype == 14) {
+            gotSHD = true;
+        } else if (mtype == 4) {
+        } else if (mtype == 20) {
+            free(body); free(skeBodySaved); return errSSLPeerUnexpectedMsg;
+        } else {
+            free(body); free(skeBodySaved); return errSSLPeerUnexpectedMsg;
+        }
+        free(body);
+    }
+    free(skeBodySaved);
+    (void)skeSavedLen;
+    if (!gotSH || !c->cp) return errSSLNegotiation;
+    if (!c->peerCertsArr || CFArrayGetCount(c->peerCertsArr) == 0) return errSSLBadCert;
+    SecCertificateRef leaf = (SecCertificateRef)CFArrayGetValueAtIndex(c->peerCertsArr, 0);
+    if (c->cp->certKeyType == 1 && leaf->spkiType != 1) return errSSLNegotiation;
+    if (c->cp->certKeyType == 2 && leaf->spkiType != 2) return errSSLNegotiation;
+    st = verify_trust(c);
+    if (st) { send_alert(c, 2, st == errSSLCertExpired ? 45 : (st == errSSLHostNameMismatch ? 42 : 48)); return st; }
+    if (c->cp->isECDHE) {
+        if (!c->skeSeen) return errSSLPeerUnexpectedMsg;
+        st = verify_ske(c);
+        if (st) { send_alert(c, 2, 40); return st; }
+    }
+    uint8_t premaster[128];
+    size_t premasterLen = 0;
+    uint8_t *cke = NULL;
+    size_t ckeLen = 0;
+    if (c->cp->isECDHE) {
+        uint16_t grp = ((uint16_t)c->skeParams[1] << 8) | c->skeParams[2];
+        int curve = grp == 23 ? SEC_EC_P256 : (grp == 24 ? SEC_EC_P384 : (grp == 25 ? SEC_EC_P521 : 0));
+        if (!curve) { send_alert(c, 2, 40); return errSSLNegotiation; }
+        CFIndex coord = sec_ec_coord_len(curve);
+        uint8_t *serverPoint = c->skeParams + 4;
+        if (c->skeParamsLen < 4 + 1 + 2 * (size_t)coord || serverPoint[0] != 0x04) { send_alert(c, 2, 40); return errSSLNegotiation; }
+        uint8_t priv[66], px[66], py[66];
+        if (!sec_ec_random_scalar(curve, priv)) return errSSLCrypto;
+        if (!sec_ec_pubkey(curve, priv, px, py)) return errSSLCrypto;
+        if (!sec_ecdh(curve, priv, serverPoint + 1, serverPoint + 1 + coord, premaster)) return errSSLCrypto;
+        premasterLen = coord;
+        ckeLen = 1 + 1 + 2 * coord;
+        cke = malloc(ckeLen);
+        cke[0] = (uint8_t)(1 + 2 * coord);
+        cke[1] = 0x04;
+        memcpy(cke + 2, px, coord);
+        memcpy(cke + 2 + coord, py, coord);
+    } else {
+        premaster[0] = 0x03; premaster[1] = 0x03;
+        if (SecRandomCopyBytes(NULL, 46, premaster + 2) != 0) return errSSLCrypto;
+        premasterLen = 48;
+        size_t klen = leaf->rsaNLen;
+        uint8_t *em = malloc(klen);
+        if (!em) return errSSLInternal;
+        memset(em, 0, klen);
+        em[1] = 0x02;
+        size_t psLen = klen - 48 - 3;
+        for (size_t i = 0; i < psLen; i++) {
+            uint8_t b = 0;
+            while (b == 0) if (SecRandomCopyBytes(NULL, 1, &b) != 0) { free(em); return errSSLCrypto; }
+            em[2 + i] = b;
+        }
+        em[2 + psLen] = 0x00;
+        memcpy(em + 3 + psLen, premaster, 48);
+        uint8_t *enc = malloc(klen);
+        if (!enc) { free(em); return errSSLInternal; }
+        if (!sec_rsa_public_op(leaf->rsaN, leaf->rsaNLen, leaf->rsaE, leaf->rsaELen, em, klen, enc, klen)) { free(em); free(enc); return errSSLCrypto; }
+        free(em);
+        cke = malloc(klen + 2);
+        if (!cke) { free(enc); return errSSLInternal; }
+        cke[0] = (uint8_t)(klen >> 8); cke[1] = (uint8_t)klen;
+        memcpy(cke + 2, enc, klen);
+        free(enc);
+        ckeLen = klen + 2;
+    }
+    if (c->certRequested) {
+        sec_unimpl_once("TLS client certificate");
+        st = hs_send(c, 11, NULL, 0);
+        if (st) { free(cke); return st; }
+    }
+    if (!derive_keys(c, premaster, premasterLen)) { free(cke); return errSSLCrypto; }
+    st = hs_send(c, 16, cke, ckeLen);
+    free(cke);
+    if (st) return st;
+    uint8_t ccs = 0x01;
+    st = send_record(c, 20, &ccs, 1);
+    if (st) return st;
+    c->cliKeysActive = true;
+    c->cliSeq = 0;
+    {
+        uint8_t finishedHash[64];
+        hs_hash(c, c->cp->prfHash, finishedHash);
+        uint8_t vd[12];
+        prf(c->cp->prfHash, c->master, 48, "client finished", finishedHash, hash_len(c->cp->prfHash), vd, 12);
+        st = hs_send(c, 20, vd, 12);
+        if (st) return st;
+    }
+    {
+        int mtype = 0;
+        uint8_t *body = NULL;
+        size_t blen = 0;
+        st = read_hs_message(c, &mtype, &body, &blen, true);
+        if (st) return st;
+        if (mtype != 20 || blen != 12) { free(body); return errSSLPeerUnexpectedMsg; }
+        uint8_t finishedHash[64];
+        hs_hash(c, c->cp->prfHash, finishedHash);
+        uint8_t expected[12];
+        prf(c->cp->prfHash, c->master, 48, "server finished", finishedHash, hash_len(c->cp->prfHash), expected, 12);
+        bool ok = ct_memcmp(expected, body, 12) == 0;
+        free(body);
+        if (!ok) { send_alert(c, 2, 20); return errSSLPeerBadRecordMac; }
+    }
+    c->hsState = 2;
+    return 0;
+}
+
+SSLContextRef SSLCreateContext(CFAllocatorRef allocator, SSLProtocolSide protocolSide, SSLConnectionType connectionType) {
+    ensure_ssl();
+    SSLContextRef c = (SSLContextRef)_CFRuntimeCreateInstance(allocator, sslTypeID, sizeof(struct SSLContext) - sizeof(SecRuntimeBase), NULL);
+    if (!c) return NULL;
+    c->magic = SSL_MAGIC;
+    c->side = (int)protocolSide;
+    c->connType = (int)connectionType;
+    c->protoMin = kSSLProtocolUnknown;
+    c->protoMax = kSSLProtocolUnknown;
+    c->certVerify = true;
+    return c;
+}
+
+OSStatus SSLDisposeContext(SSLContextRef context) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    CFRelease(context);
+    return 0;
+}
+
+OSStatus SSLSetConnection(SSLContextRef context, SSLConnectionRef connection) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    context->conn = connection;
+    return 0;
+}
+
+OSStatus SSLGetConnection(SSLContextRef context, SSLConnectionRef *connection) {
+    if (!is_ssl_ctx(context) || !connection) return ERR_PARAM2;
+    *connection = context->conn;
+    return 0;
+}
+
+OSStatus SSLSetIOFuncs(SSLContextRef context, SSLReadFunc readFunc, SSLWriteFunc writeFunc) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    context->readFunc = readFunc;
+    context->writeFunc = writeFunc;
+    return 0;
+}
+
+OSStatus SSLSetPeerDomainName(SSLContextRef context, const char *peerName, size_t peerNameLen) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    free(context->peerDomain);
+    context->peerDomain = NULL;
+    if (peerName && peerNameLen) {
+        context->peerDomain = malloc(peerNameLen + 1);
+        if (!context->peerDomain) return ERR_PARAM2;
+        memcpy(context->peerDomain, peerName, peerNameLen);
+        context->peerDomain[peerNameLen] = 0;
+    }
+    return 0;
+}
+
+OSStatus SSLGetPeerDomainNameLength(SSLContextRef context, size_t *peerNameLen) {
+    if (!is_ssl_ctx(context) || !peerNameLen) return ERR_PARAM2;
+    *peerNameLen = context->peerDomain ? strlen(context->peerDomain) : 0;
+    return 0;
+}
+
+OSStatus SSLGetPeerDomainName(SSLContextRef context, char *peerName, size_t *peerNameLen) {
+    if (!is_ssl_ctx(context) || !peerNameLen) return ERR_PARAM2;
+    size_t need = context->peerDomain ? strlen(context->peerDomain) : 0;
+    if (!peerName || *peerNameLen < need) { *peerNameLen = need; return errSSLBufferOverflow; }
+    if (need) memcpy(peerName, context->peerDomain, need);
+    *peerNameLen = need;
+    return 0;
+}
+
+OSStatus SSLSetCertificate(SSLContextRef context, CFArrayRef certRefs) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    if (context->clientCerts) CFRelease(context->clientCerts);
+    context->clientCerts = certRefs ? (CFArrayRef)CFRetain(certRefs) : NULL;
+    return 0;
+}
+
+OSStatus SSLSetSessionOption(SSLContextRef context, SSLSessionOption option, Boolean value) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    if (value) context->sessionOptions |= (1u << (unsigned)option);
+    else context->sessionOptions &= ~(1u << (unsigned)option);
+    return 0;
+}
+
+OSStatus SSLGetSessionOption(SSLContextRef context, SSLSessionOption option, Boolean *value) {
+    if (!is_ssl_ctx(context) || !value) return ERR_PARAM2;
+    *value = (context->sessionOptions & (1u << (unsigned)option)) ? true : false;
+    return 0;
+}
+
+OSStatus SSLSetPeerID(SSLContextRef context, const void *peerID, size_t peerIDLen) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    free(context->peerID);
+    context->peerID = NULL;
+    context->peerIDLen = 0;
+    if (peerID && peerIDLen) {
+        context->peerID = malloc(peerIDLen);
+        if (!context->peerID) return ERR_PARAM2;
+        memcpy(context->peerID, peerID, peerIDLen);
+        context->peerIDLen = peerIDLen;
+    }
+    sec_unimpl_once("SSLSetPeerID session resumption");
+    return 0;
+}
+
+OSStatus SSLSetProtocolVersionMin(SSLContextRef context, SSLProtocol minVersion) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    context->protoMin = (int)minVersion;
+    return 0;
+}
+
+OSStatus SSLSetProtocolVersionMax(SSLContextRef context, SSLProtocol maxVersion) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    context->protoMax = (int)maxVersion;
+    return 0;
+}
+
+OSStatus SSLGetProtocolVersionMin(SSLContextRef context, SSLProtocol *minVersion) {
+    if (!is_ssl_ctx(context) || !minVersion) return ERR_PARAM2;
+    *minVersion = (SSLProtocol)context->protoMin;
+    return 0;
+}
+
+OSStatus SSLGetProtocolVersionMax(SSLContextRef context, SSLProtocol *maxVersion) {
+    if (!is_ssl_ctx(context) || !maxVersion) return ERR_PARAM2;
+    *maxVersion = (SSLProtocol)context->protoMax;
+    return 0;
+}
+
+OSStatus SSLSetProtocolVersion(SSLContextRef context, SSLProtocol version) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    context->protoMin = (int)version;
+    context->protoMax = (int)version;
+    return 0;
+}
+
+OSStatus SSLSetEnableCertVerify(SSLContextRef context, Boolean verify) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    context->certVerify = verify != false;
+    return 0;
+}
+
+OSStatus SSLGetEnableCertVerify(SSLContextRef context, Boolean *verify) {
+    if (!is_ssl_ctx(context) || !verify) return ERR_PARAM2;
+    *verify = context->certVerify ? true : false;
+    return 0;
+}
+
+OSStatus SSLHandshake(SSLContextRef context) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    if (context->hsState == 2) return 0;
+    if (!context->readFunc || !context->writeFunc) return ERR_PARAM2;
+    if (context->hsState != 0) return errSSLInternal;
+    context->hsState = 1;
+    OSStatus st = do_handshake(context);
+    if (st != 0) context->hsState = 3;
+    if (st == errSSLWouldBlock) context->hsState = 1;
+    return st;
+}
+
+static bool c_buffered_read(struct SSLContext *c, void *data, size_t dataLength, size_t *processed);
+OSStatus SSLRead(SSLContextRef context, void *data, size_t dataLength, size_t *processed) {
+    if (!is_ssl_ctx(context) || !data || !processed) return ERR_PARAM2;
+    *processed = 0;
+    if (context->hsState != 2) return errSSLInternal;
+    if (c_buffered_read(context, data, dataLength, processed)) return 0;
+    while (*processed < dataLength && !context->peerClosed) {
+        int rtype = 0;
+        uint8_t *rec = NULL;
+        size_t rlen = 0;
+        OSStatus st = recv_record(context, &rtype, &rec, &rlen);
+        if (st) {
+            if (st == errSSLWouldBlock && *processed > 0) return 0;
+            return st;
+        }
+        if (rtype == 21) {
+            int desc = rlen >= 2 ? rec[1] : -1;
+            free(rec);
+            context->peerClosed = true;
+            if (desc == 0) return *processed ? 0 : errSSLClosedGraceful;
+            return errSSLFatalAlert;
+        }
+        if (rtype == 23) {
+            if (!buf_append(&context->inBuf, &context->inLen, &context->inCap, rec, rlen)) { free(rec); return errSSLInternal; }
+            free(rec);
+            c_buffered_read(context, data, dataLength, processed);
+            break;
+        }
+        if (rtype == 22) {
+            OSStatus ast = send_alert(context, 1, 100);
+            (void)ast;
+            free(rec);
+            return errSSLPeerUnexpectedMsg;
+        }
+        free(rec);
+        return errSSLPeerUnexpectedMsg;
+    }
+    return 0;
+}
+
+static bool c_buffered_read(struct SSLContext *c, void *data, size_t dataLength, size_t *processed) {
+    size_t avail = c->inLen - c->inPos;
+    if (avail == 0) return false;
+    size_t take = avail < dataLength - *processed ? avail : dataLength - *processed;
+    memcpy((uint8_t *)data + *processed, c->inBuf + c->inPos, take);
+    c->inPos += take;
+    *processed += take;
+    if (c->inPos == c->inLen) { c->inPos = 0; c->inLen = 0; }
+    return *processed > 0;
+}
+
+OSStatus SSLWrite(SSLContextRef context, const void *data, size_t dataLength, size_t *processed) {
+    if (!is_ssl_ctx(context) || !processed) return ERR_PARAM2;
+    *processed = 0;
+    if (context->hsState != 2) return errSSLInternal;
+    if (context->closed) return errSSLClosedAbort;
+    const uint8_t *p = (const uint8_t *)data;
+    size_t left = dataLength;
+    while (left > 0) {
+        size_t chunk = left > 16000 ? 16000 : left;
+        OSStatus st = send_record(context, 23, p, chunk);
+        if (st) {
+            if (st == errSSLWouldBlock) return *processed ? 0 : st;
+            return st;
+        }
+        p += chunk;
+        left -= chunk;
+        *processed += chunk;
+    }
+    return 0;
+}
+
+OSStatus SSLClose(SSLContextRef context) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    if (context->hsState == 2 && !context->closed) {
+        send_alert(context, 1, 0);
+    }
+    context->closed = true;
+    return 0;
+}
+
+OSStatus SSLSetEnabledCiphers(SSLContextRef context, const SSLCipherSuite *ciphers, size_t numCiphers) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    free(context->enabled);
+    context->enabled = NULL;
+    context->enabledCount = 0;
+    context->enabledSet = numCiphers > 0;
+    if (numCiphers && ciphers) {
+        context->enabled = malloc(numCiphers * sizeof(SSLCipherSuite));
+        if (!context->enabled) return ERR_PARAM2;
+        memcpy(context->enabled, ciphers, numCiphers * sizeof(SSLCipherSuite));
+        context->enabledCount = numCiphers;
+    }
+    return 0;
+}
+
+OSStatus SSLGetNumberSupportedCiphers(SSLContextRef context, size_t *numCiphers) {
+    if (!is_ssl_ctx(context) || !numCiphers) return ERR_PARAM2;
+    *numCiphers = NCIPHERS;
+    return 0;
+}
+
+OSStatus SSLGetSupportedCiphers(SSLContextRef context, SSLCipherSuite *ciphers, size_t *numCiphers) {
+    if (!is_ssl_ctx(context) || !numCiphers) return ERR_PARAM2;
+    if (!ciphers || *numCiphers < (size_t)NCIPHERS) { *numCiphers = NCIPHERS; return errSSLBufferOverflow; }
+    for (size_t i = 0; i < NCIPHERS; i++) ciphers[i] = (SSLCipherSuite)CIPHERS[i].suite;
+    *numCiphers = NCIPHERS;
+    return 0;
+}
+
+OSStatus SSLGetNumberEnabledCiphers(SSLContextRef context, size_t *numCiphers) {
+    if (!is_ssl_ctx(context) || !numCiphers) return ERR_PARAM2;
+    *numCiphers = context->enabledSet ? context->enabledCount : NCIPHERS;
+    return 0;
+}
+
+OSStatus SSLGetEnabledCiphers(SSLContextRef context, SSLCipherSuite *ciphers, size_t *numCiphers) {
+    if (!is_ssl_ctx(context) || !numCiphers) return ERR_PARAM2;
+    size_t n = context->enabledSet ? context->enabledCount : NCIPHERS;
+    if (!ciphers || *numCiphers < n) { *numCiphers = n; return errSSLBufferOverflow; }
+    if (context->enabledSet) {
+        for (size_t i = 0; i < n; i++) ciphers[i] = context->enabled[i];
+    } else {
+        for (size_t i = 0; i < NCIPHERS; i++) ciphers[i] = (SSLCipherSuite)CIPHERS[i].suite;
+    }
+    *numCiphers = n;
+    return 0;
+}
+
+OSStatus SSLGetNegotiatedCipher(SSLContextRef context, SSLCipherSuite *cipherSuite) {
+    if (!is_ssl_ctx(context) || !cipherSuite) return ERR_PARAM2;
+    *cipherSuite = (SSLCipherSuite)context->suite;
+    return 0;
+}
+
+OSStatus SSLGetNegotiatedProtocolVersion(SSLContextRef context, SSLProtocol *protocolVersion) {
+    if (!is_ssl_ctx(context) || !protocolVersion) return ERR_PARAM2;
+    *protocolVersion = context->hsState == 2 ? (SSLProtocol)kTLSProtocol12 : (SSLProtocol)kSSLProtocolUnknown;
+    return 0;
+}
+
+OSStatus SSLCopyPeerTrust(SSLContextRef context, SecTrustRef *peerTrust) {
+    if (!is_ssl_ctx(context) || !peerTrust) return ERR_PARAM2;
+    *peerTrust = NULL;
+    if (!context->peerCertsArr) return errSSLInternal;
+    SecPolicyRef pol = SecPolicyCreateSSL(true, context->peerDomain ? CFStringCreateWithCString(kCFAllocatorDefault, context->peerDomain, kCFStringEncodingUTF8) : NULL);
+    CFArrayRef pols = CFArrayCreate(kCFAllocatorDefault, (const void *[]){pol}, 1, &kCFTypeArrayCallBacks);
+    OSStatus st = SecTrustCreateWithCertificates(context->peerCertsArr, pols, peerTrust);
+    CFRelease(pol);
+    CFRelease(pols);
+    return st;
+}
+
+OSStatus SSLCopyPeerCertificates(SSLContextRef context, CFArrayRef *certs) {
+    if (!is_ssl_ctx(context) || !certs) return ERR_PARAM2;
+    *certs = context->peerCertsArr ? (CFArrayRef)CFRetain(context->peerCertsArr) : NULL;
+    return 0;
+}
+
+OSStatus SSLSetALPNProtocols(SSLContextRef context, CFArrayRef alpnProtocols) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    if (context->alpnList) CFRelease(context->alpnList);
+    context->alpnList = alpnProtocols ? (CFArrayRef)CFRetain(alpnProtocols) : NULL;
+    return 0;
+}
+
+OSStatus SSLCopyALPNProtocols(SSLContextRef context, CFArrayRef *alpnProtocols) {
+    if (!is_ssl_ctx(context) || !alpnProtocols) return ERR_PARAM2;
+    if (context->alpnSelected) {
+        CFStringRef s = CFStringCreateWithBytes(kCFAllocatorDefault, CFDataGetBytePtr(context->alpnSelected), CFDataGetLength(context->alpnSelected), kCFStringEncodingUTF8, false);
+        CFTypeRef items[1] = { s };
+        *alpnProtocols = CFArrayCreate(kCFAllocatorDefault, items, 1, &kCFTypeArrayCallBacks);
+        if (s) CFRelease(s);
+    } else {
+        *alpnProtocols = CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
+    }
+    return 0;
+}
+
+OSStatus SSLGetBufferedReadSize(SSLContextRef context, size_t *bufferedSize) {
+    if (!is_ssl_ctx(context) || !bufferedSize) return ERR_PARAM2;
+    *bufferedSize = context->inLen - context->inPos;
+    return 0;
+}

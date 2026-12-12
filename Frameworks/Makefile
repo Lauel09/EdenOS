@@ -6,6 +6,7 @@
 # headers as its subframework) and Foundation.  The rest depend on AppKit or
 # graphics frameworks that are still deferred; add them back one at a time.
 SUBDIR = CoreFoundation
+SUBDIR += Security
 SUBDIR += CoreServices
 SUBDIR += Foundation
 #SUBDIR += CFNetwork
@@ -20,7 +21,8 @@ SUBDIR += AppKit
 
 all: ${SUBDIR}
 
-SUBDIR_DEPEND_CoreServices = CoreFoundation
+SUBDIR_DEPEND_Security = CoreFoundation
+SUBDIR_DEPEND_CoreServices = CoreFoundation Security
 SUBDIR_DEPEND_Foundation = CoreFoundation CoreServices
 SUBDIR_DEPEND_Onyx2D = CoreFoundation Foundation
 SUBDIR_DEPEND_CoreGraphics = CoreFoundation Onyx2D SkyLight

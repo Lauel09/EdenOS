@@ -1,0 +1,10 @@
+pem.count=128
+pem[0] ok=1 result=4 errcode=0
+pem[16] ok=1 result=4 errcode=0
+pem[32] ok=1 result=4 errcode=0
+pem[64] ok=1 result=4 errcode=0
+pem[80] ok=1 result=4 errcode=0
+pem[96] ok=1 result=4 errcode=0
+pem[112] ok=1 result=4 errcode=0
+unknown ok=0 result=5 errcode=-67843
+done
