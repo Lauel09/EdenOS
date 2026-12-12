@@ -37,6 +37,17 @@ __BEGIN_DECLS
 
 #define kIOHIDManagerKey "IOHIDManager"
 
+/* Used by IOHIDDevice/IOHIDEventService/AppleUserHID* (set and read back
+ * within this kext only); absent from this import. */
+#define kIOHIDDKStartKey "IOHIDDKStart"
+
+#define kIOHIDDeviceTypeHintKey "DeviceTypeHint"
+#define kIOHIDDeviceTypeHeadsetKey "Headset"
+
+class OSSymbol;
+extern const OSSymbol * kIOHIDPropagatePropertyKeys;
+extern const OSSymbol * kIOHIDDeviceMessagePropertyUpdateKeys;
+
 /*!
     @defined HID Device Property Keys
     @abstract Keys that represent properties of a paticular device.

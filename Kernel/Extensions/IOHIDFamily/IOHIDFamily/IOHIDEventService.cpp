@@ -2970,6 +2970,9 @@ OSMetaClassDefineReservedUnused(IOHIDEventService, 30);
 OSMetaClassDefineReservedUnused(IOHIDEventService, 31);
 
 
+#if TARGET_OS_DRIVERKIT
+/* IIG-generated DriverKit glue below needs the generated IOHIDEventService
+ * user-server header; it does not compile in kernel (kext) mode. */
 #pragma clang diagnostic ignored "-Wunused-parameter"
 
 #include <IOKit/IOUserServer.h>
@@ -3086,3 +3089,5 @@ IMPL(IOHIDEventService, EventAvailable)
     }
     return ret;
 }
+
+#endif /* TARGET_OS_DRIVERKIT */

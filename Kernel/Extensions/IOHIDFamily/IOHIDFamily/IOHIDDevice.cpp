@@ -2082,6 +2082,8 @@ OSMetaClassDefineReservedUnused(IOHIDDevice, 38);
 OSMetaClassDefineReservedUnused(IOHIDDevice, 39);
 OSMetaClassDefineReservedUnused(IOHIDDevice, 40);
 
+#if TARGET_OS_DRIVERKIT
+/* IIG-generated DriverKit glue; does not compile in kernel (kext) mode. */
 #pragma clang diagnostic ignored "-Wunused-parameter"
 
 #include <IOKit/IOUserServer.h>
@@ -2135,3 +2137,5 @@ IMPL(IOHIDDevice, _CompleteReport)
 }
 
 
+
+#endif /* TARGET_OS_DRIVERKIT */

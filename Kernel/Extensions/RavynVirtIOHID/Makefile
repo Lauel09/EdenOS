@@ -17,6 +17,7 @@ CFLAGS = -Wno-implicit-int-conversion \
 	-Wno-undef-prefix \
 	-I${.CURDIR} \
 	-I${.CURDIR:H}/ApplePS2Controller \
+	-I${.CURDIR:H}/IOHIDFamily \
 	-I${.CURDIR:H}/IOHIDFamily/IOHIDSystem \
 	-I${.CURDIR:H}/IOPCIFamily \
 	-I${.CURDIR}/../../xnu/iokit \
@@ -29,7 +30,7 @@ CFLAGS = -Wno-implicit-int-conversion \
 # SDK; board macro matches the A1 kernel config, CONFIG_EMBEDDED matches the
 # embedded BCM2837 OSMetaClass vtable padding (same as IOStorageFamily).
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
-CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_BCM2837 -DCONFIG_EMBEDDED \
+CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_BCM2837 -DCONFIG_EMBEDDED -DRAVYN_W2_MODERN_HID=1 \
 	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/ravyn-arm64-embedded.h \
 	-include IOKit/IOInterrupts.h
 LDFLAGS += --target=aarch64-apple-darwin19

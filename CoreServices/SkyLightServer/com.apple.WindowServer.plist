@@ -19,7 +19,6 @@
 		<key>com.apple.CARenderServer</key><true/>
 		<key>com.apple.CoreDisplay.master</key><true/>
 		<key>com.apple.CoreDisplay.Notification</key><true/>
-		<key>com.apple.iohideventsystem</key><true/>
 		<key>com.apple.backboard.hid-services.xpc</key><true/>
 		<key>com.apple.SpatialConnect.host</key><true/>
 		<key>com.apple.VirtualDisplay</key><true/>

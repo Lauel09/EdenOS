@@ -671,12 +671,14 @@ void IOHIDInterface::handleReportGated(AbsoluteTime timestamp,
                 reportID,
                 report);
     
-    ReportAvailable(timestamp,
-                    reportID,
-                    (uint32_t)report->getLength(),
-                    type,
-                    poolReport,
-                    (OSAction *)ctx);
+    /* DriverKit ReportAvailable() is IIG-generated; kernel delivery goes
+     * through the interrupt action, as in handleReport() above. */
+    if (_interruptAction) {
+        if (_reportAction)
+            (*_interruptAction)(this, timestamp, poolReport, type, reportID, _interruptRefCon);
+        else
+            (*_interruptAction)(_interruptTarget, timestamp, poolReport, type, reportID, _interruptRefCon);
+    }
     
     poolReport->release();
     
@@ -684,6 +686,8 @@ exit:
     return;
 }
 
+#if TARGET_OS_DRIVERKIT
+/* IIG-generated DriverKit glue; does not compile in kernel (kext) mode. */
 kern_return_t
 IMPL(IOHIDInterface, AddReportToPool)
 {
@@ -972,3 +976,5 @@ exit:
     
     return ret;
 }
+
+#endif /* TARGET_OS_DRIVERKIT */

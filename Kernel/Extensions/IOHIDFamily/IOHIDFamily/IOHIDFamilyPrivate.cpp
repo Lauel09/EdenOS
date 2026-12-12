@@ -459,6 +459,11 @@ void handle_stackshot_keychord(uint32_t keycode)
     HIDLog("IOHIDSystem posted stackshot event 0x%08x", keycode);
 }
 
+/* Single propagated system property (see IOHIDEventService::setSystemProperties);
+ * declared in IOHIDPrivateKeys.h, absent from this import. */
+const OSSymbol *kIOHIDPropagatePropertyKeys = OSSymbol::withCStringNoCopy(kIOHIDDebugConfigKey);
+const OSSymbol *kIOHIDDeviceMessagePropertyUpdateKeys = OSSymbol::withCStringNoCopy(kIOHIDDeviceUsagePairsKey);
+
 bool  isSingleUser ()
 {
     char namep[16];

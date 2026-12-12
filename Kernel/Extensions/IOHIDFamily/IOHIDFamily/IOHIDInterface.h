@@ -104,7 +104,7 @@ private:
 
     struct ExpansionData {
         UInt32                      reportInterval;
-        OSAction                    *reportAction;
+        OSObject                    *reportAction; /* OSAction in DriverKit; OSObject in kernel (no OSAction class) */
         IOWorkLoop                  *workLoop;
         IOCommandGate               *commandGate;
         OSArray                     *deviceElements;

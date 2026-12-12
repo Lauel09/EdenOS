@@ -33,6 +33,15 @@
 
 #include "ApplePS2KeyboardMap.h"
 
+#if RAVYN_W2_MODERN_HID
+/* CANON Phase 4A: modern IOHIDEventService nubs alongside the legacy
+ * IOHIKeyboard/IOHIPointing shims below. arm64-only for now: the modern
+ * stack is built into IOHIDFamily.kext on arm64 (see its Makefile W2
+ * block); x86_64 keeps the legacy-only build until that lands there. */
+#include <IOKit/hid/IOHIDEventService.h>
+#include <IOKit/hid/IOHIDUsageTables.h>
+#endif
+
 #define VIRTIO_IN_VENDOR        0x1af4
 #define PCI_CFG_COMMAND         0x04
 #define PCI_CFG_CAP_PTR         0x34
@@ -125,6 +134,170 @@ evdev_to_kvk(UInt32 evdev)
             return map[i].kvk;
     return 0xffff;
 }
+
+#if RAVYN_W2_MODERN_HID
+/* evdev keycode -> USB HID Keyboard/Keypad usage (page 0x07). HID values
+ * are the kHIDUsage_Keyboard* constants in IOHIDUsageTables.h; each evdev
+ * code is the same physical key as the evdev->kVK table above (cross-checked
+ * against it). Unmapped codes return 0xffff and are logged, never guessed. */
+static UInt16
+evdev_to_hidusage(UInt32 evdev)
+{
+    struct hid_pair { UInt16 evdev, usage; };
+    static const struct hid_pair map[] = {
+        { 0x1e, 0x04 }, { 0x30, 0x05 }, { 0x2e, 0x06 }, { 0x20, 0x07 },
+        { 0x12, 0x08 }, { 0x21, 0x09 }, { 0x22, 0x0a }, { 0x23, 0x0b },
+        { 0x17, 0x0c }, { 0x24, 0x0d }, { 0x25, 0x0e }, { 0x26, 0x0f },
+        { 0x32, 0x10 }, { 0x31, 0x11 }, { 0x18, 0x12 }, { 0x19, 0x13 },
+        { 0x10, 0x14 }, { 0x13, 0x15 }, { 0x1f, 0x16 }, { 0x14, 0x17 },
+        { 0x16, 0x18 }, { 0x2f, 0x19 }, { 0x11, 0x1a }, { 0x2d, 0x1b },
+        { 0x15, 0x1c }, { 0x2c, 0x1d }, { 0x02, 0x1e }, { 0x03, 0x1f },
+        { 0x04, 0x20 }, { 0x05, 0x21 }, { 0x06, 0x22 }, { 0x07, 0x23 },
+        { 0x08, 0x24 }, { 0x09, 0x25 }, { 0x0a, 0x26 }, { 0x0b, 0x27 },
+        { 0x1c, 0x28 }, { 0x01, 0x29 }, { 0x0e, 0x2a }, { 0x0f, 0x2b },
+        { 0x39, 0x2c }, { 0x0c, 0x2d }, { 0x0d, 0x2e }, { 0x1a, 0x2f },
+        { 0x1b, 0x30 }, { 0x2b, 0x31 }, { 0x27, 0x33 }, { 0x28, 0x34 },
+        { 0x29, 0x35 }, { 0x33, 0x36 }, { 0x34, 0x37 }, { 0x35, 0x38 },
+        { 0x3a, 0x39 }, { 0x3b, 0x3a }, { 0x3c, 0x3b }, { 0x3d, 0x3c },
+        { 0x3e, 0x3d }, { 0x3f, 0x3e }, { 0x40, 0x3f }, { 0x41, 0x40 },
+        { 0x42, 0x41 }, { 0x43, 0x42 }, { 0x44, 0x43 }, { 0x45, 0x44 },
+        { 0x46, 0x45 }, { 0x47, 0x46 }, { 0x58, 0x47 }, { 0x37, 0x48 },
+        { 0x63, 0x4c }, { 0x6f, 0x4d }, { 0x69, 0x4e }, { 0x6a, 0x4f },
+        { 0x6b, 0x50 }, { 0x6c, 0x51 }, { 0x6d, 0x52 }, { 0x6e, 0x53 },
+        { 0x67, 0x4a }, { 0x68, 0x4e }, { 0x66, 0x4b }, { 0x6b, 0x50 },
+        { 0x1d, 0xe0 }, { 0x2a, 0xe1 }, { 0x38, 0xe2 }, { 0x7d, 0xe3 },
+        { 0x61, 0xe3 }, { 0x9d, 0xe4 }, { 0x36, 0xe5 }, { 0x64, 0xe6 },
+        { 0xb8, 0xe4 }, { 0x9c, 0xe7 }, { 0x37, 0x53 },
+    };
+    unsigned int i;
+
+    for (i = 0; i < sizeof(map) / sizeof(map[0]); i++)
+        if (map[i].evdev == evdev)
+            return map[i].usage;
+    return 0xffff;
+}
+
+class RavynVirtIOKeyboardService : public IOHIDEventService
+{
+    OSDeclareDefaultStructors(RavynVirtIOKeyboardService);
+public:
+    virtual bool init(OSDictionary *dict = 0);
+    void postEvdevKey(UInt32 evdev, bool down);
+};
+
+#define super IOHIDEventService
+OSDefineMetaClassAndStructors(RavynVirtIOKeyboardService, IOHIDEventService);
+
+bool RavynVirtIOKeyboardService::init(OSDictionary *dict)
+{
+    if (!super::init(dict))
+        return false;
+    /* Primary pair (GD page, Keyboard usage) matches host macOS:
+     * hidutil lists AppleHIDKeyboardEventDriverV2 as page 1 usage 6. */
+    setProperty(kIOHIDDeviceUsagePageKey, (uint64_t)kHIDPage_GenericDesktop, 32);
+    setProperty(kIOHIDDeviceUsageKey, (uint64_t)kHIDUsage_GD_Keyboard, 32);
+    setProperty(kIOHIDProductKey, "ravynOS VirtIO Keyboard");
+    setProperty(kIOHIDManufacturerKey, "ravynOS");
+    return true;
+}
+
+void
+RavynVirtIOKeyboardService::postEvdevKey(UInt32 evdev, bool down)
+{
+    UInt16 usage = evdev_to_hidusage(evdev);
+    AbsoluteTime now;
+
+    if (usage == 0xffff) {
+        IOLog("RavynVirtIOHID: no HID usage for evdev 0x%x\n", (unsigned)evdev);
+        return;
+    }
+    clock_get_uptime((uint64_t *)&now);
+    dispatchKeyboardEvent(now, kHIDPage_KeyboardOrKeypad, usage, down ? 1 : 0);
+    IOLog("RavynVirtIOHID: modern key evdev=0x%x usage=0x%x page=0x07 %s\n",
+        (unsigned)evdev, (unsigned)usage, down ? "down" : "up");
+}
+
+#undef super
+
+class RavynVirtIOPointingService : public IOHIDEventService
+{
+    OSDeclareDefaultStructors(RavynVirtIOPointingService);
+    SInt32 _x, _y;
+    UInt32 _buttons;
+public:
+    virtual bool init(OSDictionary *dict = 0);
+    void postAbs(UInt32 axis, SInt32 value);
+    void postButton(UInt32 evdev, bool down);
+private:
+    void postPointerEvent(void);
+};
+
+#define super IOHIDEventService
+OSDefineMetaClassAndStructors(RavynVirtIOPointingService, IOHIDEventService);
+
+bool RavynVirtIOPointingService::init(OSDictionary *dict)
+{
+    if (!super::init(dict))
+        return false;
+    _x = 0;
+    _y = 0;
+    _buttons = 0;
+    setProperty(kIOHIDDeviceUsagePageKey, (uint64_t)kHIDPage_GenericDesktop, 32);
+    setProperty(kIOHIDDeviceUsageKey, (uint64_t)kHIDUsage_GD_Mouse, 32);
+    setProperty(kIOHIDProductKey, "ravynOS VirtIO Tablet");
+    setProperty(kIOHIDManufacturerKey, "ravynOS");
+    return true;
+}
+
+void
+RavynVirtIOPointingService::postPointerEvent(void)
+{
+    IOGBounds bounds;
+    AbsoluteTime now;
+
+    bounds.minx = 0;
+    bounds.maxx = 0x7fff;
+    bounds.miny = 0;
+    bounds.maxy = 0x7fff;
+    clock_get_uptime((uint64_t *)&now);
+    dispatchAbsolutePointerEvent(now, _x, _y, &bounds, _buttons, true,
+        0, 0, 1, 0);
+}
+
+void
+RavynVirtIOPointingService::postAbs(UInt32 axis, SInt32 value)
+{
+    if (axis == ABS_X)
+        _x = value;
+    else if (axis == ABS_Y)
+        _y = value;
+    else
+        return;
+    postPointerEvent();
+}
+
+void
+RavynVirtIOPointingService::postButton(UInt32 evdev, bool down)
+{
+    UInt32 bit;
+
+    if (evdev == BTN_LEFT)
+        bit = 1;
+    else if (evdev == BTN_RIGHT)
+        bit = 2;
+    else if (evdev == BTN_MIDDLE)
+        bit = 4;
+    else
+        return;
+    if (down)
+        _buttons |= bit;
+    else
+        _buttons &= ~bit;
+    postPointerEvent();
+}
+
+#undef super
+#endif /* RAVYN_W2_MODERN_HID */
 
 /* ---- HID nubs --------------------------------------------------------- */
 
@@ -301,6 +474,10 @@ private:
     IOLock                 *fLock;
     RavynVirtIOKeyboard    *fKeyboard;
     RavynVirtIOPointing    *fPointing;
+#if RAVYN_W2_MODERN_HID
+    RavynVirtIOKeyboardService *fKeyboardService;
+    RavynVirtIOPointingService *fPointingService;
+#endif
     bool                    fIsTablet;
     bool                    fStarted;
 
@@ -337,6 +514,10 @@ bool RavynVirtIOHID::init(OSDictionary *dict)
     fLock = 0;
     fKeyboard = 0;
     fPointing = 0;
+#if RAVYN_W2_MODERN_HID
+    fKeyboardService = 0;
+    fPointingService = 0;
+#endif
     fIsTablet = false;
     fStarted = false;
     return true;
@@ -595,12 +776,27 @@ RavynVirtIOHID::poll(void)
         fLastUsed++;
 
         if (type == EV_KEY) {
-            if (fIsTablet && code >= BTN_LEFT)
-                fPointing->postButton(code, value != 0);
-            else if (fKeyboard && code < 0x100)
+            if (fIsTablet && code >= BTN_LEFT) {
+                if (fPointing)
+                    fPointing->postButton(code, value != 0);
+#if RAVYN_W2_MODERN_HID
+                if (fPointingService)
+                    fPointingService->postButton(code, value != 0);
+#endif
+            } else if (fKeyboard && code < 0x100) {
                 fKeyboard->postEvdevKey(code, value != 0);
+#if RAVYN_W2_MODERN_HID
+                if (fKeyboardService)
+                    fKeyboardService->postEvdevKey(code, value != 0);
+#endif
+            }
         } else if (fIsTablet && type == EV_ABS) {
-            fPointing->postAbs(code, value);
+            if (fPointing)
+                fPointing->postAbs(code, value);
+#if RAVYN_W2_MODERN_HID
+            if (fPointingService)
+                fPointingService->postAbs(code, value);
+#endif
         }
 
         availRing[fAvailIdx % fQNum] = (UInt16)id;
@@ -682,6 +878,55 @@ RavynVirtIOHID::start(IOService *provider)
         IOLog("RavynVirtIOHID: IOHIKeyboard published\n");
     }
 
+#if RAVYN_W2_MODERN_HID
+    /* Modern service nub on the same transport. Publish the usage pair on
+     * the provider first: IOHIDEventService::getDeviceUsagePairs() reads
+     * kIOHIDDeviceUsagePairsKey from its provider. */
+    {
+        OSDictionary *pair = OSDictionary::withCapacity(4);
+        OSArray *pairs = OSArray::withCapacity(1);
+        bool ok = false;
+
+        if (pair && pairs) {
+            pair->setObject(kIOHIDDeviceUsagePageKey,
+                OSNumber::withNumber((uint64_t)kHIDPage_GenericDesktop, 32));
+            pair->setObject(kIOHIDDeviceUsageKey,
+                OSNumber::withNumber(fIsTablet ? (uint64_t)kHIDUsage_GD_Mouse
+                                               : (uint64_t)kHIDUsage_GD_Keyboard, 32));
+            pairs->setObject(pair);
+            setProperty(kIOHIDDeviceUsagePairsKey, pairs);
+            ok = true;
+        }
+        OSSafeReleaseNULL(pair);
+        OSSafeReleaseNULL(pairs);
+        if (!ok) {
+            IOLog("RavynVirtIOHID: usage pairs alloc failed\n");
+            return false;
+        }
+    }
+    if (fIsTablet) {
+        fPointingService = new RavynVirtIOPointingService;
+        if (!fPointingService || !fPointingService->init()) {
+            IOLog("RavynVirtIOHID: pointing service alloc failed\n");
+            return false;
+        }
+        fPointingService->attach(this);
+        if (!fPointingService->start(this))
+            return false;
+        IOLog("RavynVirtIOHID: IOHIDEventService pointing published\n");
+    } else {
+        fKeyboardService = new RavynVirtIOKeyboardService;
+        if (!fKeyboardService || !fKeyboardService->init()) {
+            IOLog("RavynVirtIOHID: keyboard service alloc failed\n");
+            return false;
+        }
+        fKeyboardService->attach(this);
+        if (!fKeyboardService->start(this))
+            return false;
+        IOLog("RavynVirtIOHID: IOHIDEventService keyboard published\n");
+    }
+#endif
+
     fWorkLoop = IOWorkLoop::workLoop();
     fTimer = IOTimerEventSource::timerEventSource(this,
         (IOTimerEventSource::Action)RavynVirtIOHID::timerFired);
@@ -721,6 +966,18 @@ RavynVirtIOHID::stop(IOService *provider)
         fPointing->release();
         fPointing = 0;
     }
+#if RAVYN_W2_MODERN_HID
+    if (fKeyboardService) {
+        fKeyboardService->terminate(kIOServiceSynchronous);
+        fKeyboardService->release();
+        fKeyboardService = 0;
+    }
+    if (fPointingService) {
+        fPointingService->terminate(kIOServiceSynchronous);
+        fPointingService->release();
+        fPointingService = 0;
+    }
+#endif
     if (fCommonMap) { fCommonMap->release(); fCommonMap = 0; }
     if (fNotifyMap) { fNotifyMap->release(); fNotifyMap = 0; }
     if (fDeviceMap) { fDeviceMap->release(); fDeviceMap = 0; }

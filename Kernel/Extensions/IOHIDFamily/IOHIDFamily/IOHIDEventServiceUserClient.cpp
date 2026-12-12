@@ -28,6 +28,7 @@
 #include "IOHIDPrivateKeys.h"
 #include "IOHIDDebug.h"
 #include <sys/proc.h>
+#include <sys/kauth.h>
 #include <IOKit/hidsystem/IOHIDShared.h>
 #include "IOHIDFamilyTrace.h"
 #include <pexpert/pexpert.h>
@@ -251,7 +252,19 @@ bool IOHIDEventServiceUserClient::initWithTask(task_t owningTask, void * securit
         bzero(name, sizeof(name));
         proc_name(proc_pid(process), name, sizeof(name));
         HIDServiceLogError("%s is not entitled", name);
-        goto exit;
+#if __arm64__
+        /* ravynOS arm64: adhoc code signatures are not validated for pages,
+         * so CS_SIGNED never reaches p_csflags and entitlements are invisible
+         * to the kernel. Allow root (the daemon's uid) until that is fixed;
+         * x86_64 keeps Apple's strict check. */
+        if (process && kauth_cred_getuid(proc_ucred(process)) == 0) {
+            IOLog("IOHIDEventServiceUserClient: %s not entitled, allowing root\n", name);
+            result = true;
+        }
+#endif
+        if (!result) {
+            goto exit;
+        }
     }
 
     _owner        = NULL;

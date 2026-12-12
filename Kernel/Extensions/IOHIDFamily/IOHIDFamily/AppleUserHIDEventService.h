@@ -48,7 +48,7 @@ public:
 
     virtual bool start(IOService * provider) APPLE_KEXT_OVERRIDE;
     virtual IOReturn setProperties(OSObject * properties) APPLE_KEXT_OVERRIDE;
-    virtual bool terminate(IOOptionBits options = 0); APPLE_KEXT_OVERRIDE;
+    virtual bool terminate(IOOptionBits options = 0) APPLE_KEXT_OVERRIDE;
     
     // IOHIDEventService overrides
     virtual IOReturn setElementValue(UInt32 usagePage,

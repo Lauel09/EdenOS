@@ -18,4 +18,10 @@
  * is legal where the in-tree header is used instead). */
 #include <stdint.h>
 typedef uint64_t kqueue_id_t;
+/* The SDK IOUSBHostFamily.h is an empty stub (see IOHIDFamily/Makefile
+ * copyheaders); IOHIDKeyboard.cpp needs Apple's vendor ID (0x05AC, as in
+ * host hidutil output). */
+#ifndef kUSBHostVendorIDAppleComputer
+#define kUSBHostVendorIDAppleComputer 0x05AC
+#endif
 #endif /* _ravyn_arm64_private_ */

@@ -25,6 +25,78 @@ SRCS = \
         IOHIDFamily/IOHIDResource.cpp \
         IOHIDFamily/IOHIDDeviceMeta.cpp
 
+# W2 (CANON Phase 4A): arm64 also builds the modern IOHIDEventService stack
+# (dispatch -> IOHIDEventServiceUserClient queues -> hidd). x86_64 keeps the
+# legacy SRCS above unchanged. File set mirrors REAL_SRCS in
+# IOHIDSystem/Makefile minus duplicates already in SRCS.
+.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
+# IOHIDDevice.cpp (below) now compiles, so the metaclass-only shim in the
+# common SRCS would duplicate its symbols; x86_64 keeps the shim.
+SRCS := ${SRCS:NIOHIDFamily/IOHIDDeviceMeta.cpp}
+SRCS += \
+	IOHIDFamily/IOHIDEventServiceFastPathUserClient.cpp \
+	IOHIDFamily/IOHIDEventServiceUserClient.cpp \
+	IOHIDFamily/IOHIDLibUserClient.cpp \
+	IOHIDFamily/IOHIDDevice.cpp \
+	IOHIDFamily/IOHIDEventQueue.cpp \
+	IOHIDSystem/IOHIDDescriptorParser/HIDGetButtonCaps.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDGetCaps.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDGetCollectionNodes.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDGetValueCaps.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDHasUsage.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDMaxUsageListLength.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDNextItem.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDOpenCloseDescriptor.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDParseDescriptor.c \
+	IOHIDFamily/IOHIDElementContainer.cpp \
+	IOHIDSystem/IOHIDDescriptorParser/HIDProcessCollection.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDProcessGlobalItem.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDProcessLocalItem.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDProcessMainItem.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDProcessReportItem.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDUsageInRange.c \
+	IOHIDFamily/IOHIDDeviceElementContainer.cpp \
+	IOHIDSystem/IOHIDDescriptorParser/PoolAlloc.c \
+	IOHIDSystem/IOHIDIO.cpp \
+	IOHIDFamily/IOHIDElementPrivate.cpp \
+	IOHIDFamily/IOHIDInterface.cpp \
+	IOHIDFamily/IOHIDActionQueue.cpp \
+	IOHIDFamily/IOHIDProviderPropertyMerger.cpp \
+	IOHIDSystem/IOHIDDescriptorParser/HIDCountDescriptorItems.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDGetReportLength.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDIsButtonOrValue.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDCheckReport.c \
+	IOHIDFamily/IOHIDEventSource.cpp \
+	IOHIDSystem/IOHIDDescriptorParser/HIDGetButtonsOnPage.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDGetButtons.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDGetUsageValue.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDGetUsageValueArray.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDGetNextUsageValueInfo.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDGetNextButtonInfo.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDGetData.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDInitReport.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDPostProcessRIValue.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDPutData.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDScaleUsageValue.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDUsageListDifference.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDUsageAndPageFromIndex.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDSetUsageValueArray.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDSetUsageValue.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDSetScaledUsageValue.c \
+	IOHIDSystem/IOHIDDescriptorParser/HIDSetButtons.c \
+	IOHIDFamily/Cosmo_USB2ADB.c \
+	IOHIDFamily/IOHIDConsumer.cpp \
+	IOHIDFamily/IOHIDKeyboard.cpp \
+	IOHIDFamily/IOHIDPointing.cpp \
+	IOHIDSystem/IOHIDPointingDevice.cpp \
+	IOHIDSystem/IOHIDKeyboardDevice.cpp \
+	IOHIDSystem/IOHIDDeviceShim.cpp \
+	IOHIDSystem/IOHITablet.cpp \
+	IOHIDSystem/IOHITabletPointer.cpp \
+	IOHIDFamily/IOHIDEventServiceQueue.cpp \
+	IOHIDFamily/IOHIDEventService.cpp
+.endif
+
 CSTD = none
 CXXSTD = none
 
@@ -63,6 +135,10 @@ copyheaders:
 	mkdir -p ${RAVYN_SDKROOT}${SLF}/IOKit.framework/Headers/hidsystem
 	cp -fv ${.CURDIR}/IOHIDFamily/IOHIDUsageTables.h \
 	    ${RAVYN_SDKROOT}${SLF}/IOKit.framework/Headers/hidsystem
+	mkdir -p ${RAVYN_SDKROOT}/usr/local/include/kernel/IOKit/hid
+	cp -fv ${.CURDIR}/IOHIDFamily/*.h ${RAVYN_SDKROOT}/usr/local/include/kernel/IOKit/hid/
+	mkdir -p ${RAVYN_SDKROOT}/usr/local/include/kernel/IOKit/hidevent
+	cp -fv ${.CURDIR}/IOHIDFamily/*.h ${RAVYN_SDKROOT}/usr/local/include/kernel/IOKit/hidevent/
 
 SUBDIR = IOHIDSystem
 #SUBDIR += HID
@@ -75,6 +151,7 @@ SUBDIR = IOHIDSystem
 CFLAGS := ${CFLAGS:N*i386/endian.h}
 # XNU_KERNEL_PRIVATE + CONFIG_EMBEDDED match the embedded BCM2837 kernel (OSMetaClass.h:161/171): vtable padding 0. ravyn-arm64-private.h supplies C11 atomics + kqueue_id_t for the private/EXPORT_HDRS headers (TARGET_OS_IPHONE=1 breaks IOHIDSystem.cpp: SDK IOHIDEvent.h redefines the in-tree class).
 CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_BCM2837 -DCONFIG_EMBEDDED -DXNU_KERNEL_PRIVATE \
+	-I${ROOT_SOURCE_DIR}/Kernel/xnu/iokit \
 	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/ravyn-arm64-private.h \
 	-include${RAVYN_SDKROOT}/usr/include/arm/endian.h \
 	-include IOKit/IOInterrupts.h
