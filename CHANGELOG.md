@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-12 — B7 BREW-GATE curl gate PASS: Apple OSS curl/libcurl.4 (93/93 SDK exports); probe matches host, unmodified Apple arm64e curl agrees; git still blocked (FSEvents, libsystem_trace, libexpat)
+
 ## 2026-12-12 — B6 BREW-GATE trust/umbrella/closure gate PASS: Security TLS + SecTrust on the baseline (tls-rsa/ec, 8/8 trust probes host-identical), CoreServices reexports and libcurl imports resolve (arm64)
 
 ## 2026-12-12 — C10 gate PASS: libsystem_c vfork (fork semantics, as macOS 26); differential probe matches host except user_atfork handlers (known)

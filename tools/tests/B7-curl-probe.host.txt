@@ -1,0 +1,12 @@
+version.1 curl 8.7.1 (Darwin) libcurl/8.7.1 SecureTransport zlib/V
+version.features AsynchDNS HSTS HTTPS-proxy Largefile NTLM SSL UnixSockets alt-svc libz threadsafe 
+version.protocols dict file ftp ftps gopher gophers http https imap imaps ipfs ipns mqtt pop3 pop3s rtsp smb smbs smtp smtps telnet tftp 
+file.hello.txt code=000 size=12 rc=0 sum=f3c63570e64a7af6de89a611f499865d/12
+file.nul.bin code=000 size=9 rc=0 sum=1eb0c167ac7c09c39f52de0a53579ac2/9
+file.16.txt code=000 size=16 rc=0 sum=4032af8d61035123906e58e067140cc5/16
+file.missing rc=37 msg=curl: (37) Couldn't open file DIR/absent
+apple.hello.txt agree
+apple.16.txt agree
+apple.missing rc=37
+http.loopback body=B7-HTTPD-OK
+http.loopback.code 200
