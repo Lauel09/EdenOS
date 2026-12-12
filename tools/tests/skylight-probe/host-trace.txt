@@ -1,0 +1,447 @@
+CALL SLSMainConnectionID x0=948c18038 x1=948c18000 x2=16bdc6f90 x3=16bdc71b0 x4=1 x5=10 x6=41 x7=0 v0=42000000 v1=102000000000000 v2=3fc3f4080d848f81 v3=3fdb07d01caaf671
+XPC_MACH_SERVICE com.apple.tccd.system
+XPC_MACH_SERVICE com.apple.coreservices.launchservicesd
+BOOTSTRAP_LOOKUP com.apple.CARenderServer kr=0 port=8463
+MACHMSG id=40202 size=0 bits=0x80131513 remote=8463 local=1803 send=108 recv=152
+MACHBODY 80131513 00000000 0000210f 0000070b 00001c03 00009d0a 00000005 00002203 00000000 00130000 00002803 00000000 00130000 00000000 00000000 00130000 00000000 00000000 00130000 00000000 00000000 01000100 00000000 00000000 00000001 00000000 00000000
+MACHMSG id=40254 size=0 bits=0x131513 remote=8463 local=1803 send=24 recv=48
+MACHBODY 00131513 00000000 0000210f 0000070b 00001c03 00009d3e
+MACHMSG id=40273 size=0 bits=0x131513 remote=8463 local=1803 send=24 recv=56
+MACHBODY 00131513 00000000 0000210f 0000070b 00001c03 00009d51
+RET SLSMainConnectionID x0=cbc5b v0=4812000000
+CALL CGSNewConnection x0=0 x1=16bdc67f4 x2=104061730 x3=0 x4=0 x5=0 x6=0 x7=0 v0=0 v1=706050403020100 v2=80000000800000 v3=1000000010
+MACHMSG id=40202 size=0 bits=0x80131513 remote=8463 local=1803 send=108 recv=152
+MACHBODY 80131513 00000000 0000210f 0000070b 00001c03 00009d0a 00000005 00002203 00000000 00130000 00003e03 00000000 00130000 00000000 00000000 00130000 00000000 00000000 00130000 00000000 00000000 01000100 00000000 00000000 00000001 00000000 00000000
+RET CGSNewConnection x0=0 v0=0
+XPC_MACH_SERVICE com.apple.cfprefsd.daemon
+XPC_MACH_SERVICE com.apple.cfprefsd.agent
+XPC_MACH_SERVICE com.apple.pasteboard.1
+XPC_MACH_SERVICE com.apple.distributed_notifications@Uv3
+CALL SLSMainConnectionID x0=104846c90 x1=20c179778 x2=e x3=1fe3acbb8 x4=19392b58c x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=706050403020100 v1=949088880 v2=80000000800000 v3=1000000010
+RET SLSMainConnectionID x0=cbc5b v0=706050403020100
+CALL SLSMainConnectionID x0=104846c90 x1=20c179778 x2=d x3=1fe3acbb8 x4=19392b58c x5=0 x6=16bdc61f4 x7=41800 v0=706050403020100 v1=706050403020100 v2=80000000800000 v3=1000000010
+RET SLSMainConnectionID x0=cbc5b v0=706050403020100
+CALL SLSMainConnectionID x0=0 x1=20c11edf8 x2=1fe3764b8 x3=a x4=76ab00001c03 x5=a0300000000 x6=2c x7=0 v0=0 v1=40000000 v2=80000000800000 v3=1000000010
+RET SLSMainConnectionID x0=cbc5b v0=0
+XPC_MACH_SERVICE com.apple.lsd.modifydb
+CALL SLSMainConnectionID x0=198a30590 x1=1f08000c x2=198a30590 x3=0 x4=0 x5=0 x6=0 x7=0 v0=0 v1=706050403020100 v2=1a v3=800000004
+RET SLSMainConnectionID x0=cbc5b v0=0
+XPC_MACH_SERVICE com.apple.analyticsd
+CALL SLSMainConnectionID x0=0 x1=4 x2=0 x3=949084690 x4=949084660 x5=0 x6=1ffd92be8 x7=fffff0003ffff800 v0=40000000 v1=706050403020100 v2=1a v3=800000004
+RET SLSMainConnectionID x0=cbc5b v0=40000000
+CALL CGSGetEventPort x0=cbc5b x1=16bdc63bc x2=192196240 x3=100 x4=2 x5=ffffffffffffffff x6=0 x7=fffff0003ffff800 v0=0 v1=706050403020100 v2=1a v3=800000004
+RET CGSGetEventPort x0=0 v0=c2000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffff0007fc00000 x3=0 x4=5ea058080 x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=706050403020100 v2=48 v3=406fe00000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+XPC_MACH_SERVICE com.apple.runningboard
+BOOTSTRAP_LOOKUP com.apple.dock.server kr=0 port=23555
+MACHMSG id=96519 size=0 bits=0x80130013 remote=23555 local=0 send=56 recv=0
+MACHBODY 80130013 00000000 00005c03 00000000 00001c03 00017907 00000001 00007f13 00000000 00130000 00000000 00000001 00000000 00c3bc3b
+CALL SLSMainConnectionID x0=0 x1=400000011 x2=3880130013 x3=5c03 x4=1790700001c03 x5=1 x6=0 x7=7d0 v0=0 v1=199744708 v2=48 v3=1000000010
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=1 x1=1 x2=19ec9b99c x3=1d x4=19ec8f780 x5=16bdc6168 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=667657374 v1=567657374 v2=48 v3=1000000010
+RET SLSMainConnectionID x0=cbc5b v0=667657374
+CALL SLSMainConnectionID x0=2 x1=1 x2=19ec9b99c x3=1d x4=19ec8f780 x5=16bdc6168 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=48 v3=1000000010
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=4 x1=1 x2=19ec9b99c x3=1d x4=19ec8f780 x5=16bdc6168 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=48 v3=1000000010
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=a x1=1 x2=19ec9b99c x3=1d x4=19ec8f780 x5=16bdc6168 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=48 v3=1000000010
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=6 x1=1 x2=19ec9b99c x3=1d x4=19ec8f780 x5=16bdc6168 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=48 v3=1000000010
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=5 x1=1 x2=19ec9b99c x3=1d x4=19ec8f780 x5=16bdc6168 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=48 v3=1000000010
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=c x1=1 x2=19ec9b99c x3=1d x4=19ec8f780 x5=16bdc6168 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=48 v3=1000000010
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=e x1=1 x2=19ec9b99c x3=1d x4=19ec8f780 x5=16bdc6168 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=48 v3=1000000010
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=f x1=1 x2=19ec9b99c x3=1d x4=19ec8f780 x5=16bdc6168 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=48 v3=1000000010
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffff0007fc00000 x3=1 x4=fffffffe x5=16bdc5848 x6=16bdc5844 x7=16bdc5838 v0=0 v1=706050403020100 v2=48 v3=1000000010
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSCopyDisplayUUID x0=1 x1=16bdc5680 x2=2800131513 x3=a0300000f27 x4=84d300001c03 x5=a0300000000 x6=40 x7=0 v0=0 v1=4096800000000000 v2=3fc3f4670394e48a v3=3fe10f60aede9156
+RET SLSCopyDisplayUUID x0=0 v0=0
+CALL SLSCopyDisplayUUID x0=1 x1=16bdc5a18 x2=1 x3=0 x4=0 x5=20 x6=0 x7=fffff0003ffff800 v0=409d200000000000 v1=4084100000000000 v2=ffffffff v3=3fe10f60aede9156
+RET SLSCopyDisplayUUID x0=0 v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=0 x5=16bdc5948 x6=2d374639422d4143 x7=c v0=0 v1=370000003a v2=ffffffff v3=3fe10f60aede9156
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=1fe3acbb8 x1=20ca7ab83 x2=1 x3=0 x4=94900a700 x5=a0300000000 x6=48 x7=0 v0=0 v1=8000400020001 v2=ffffffff v3=3fe10f60aede9156
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSCopyDisplayUUID x0=1 x1=16bdc5a18 x2=1 x3=0 x4=0 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=403d000000000000 v1=888c7d6890820208 v2=ffffffff v3=3fe10f60aede9156
+RET SLSCopyDisplayUUID x0=0 v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=0 x5=16bdc5948 x6=2d374639422d4143 x7=c v0=0 v1=370000003a v2=ffffffff v3=3fe10f60aede9156
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=1fe3acbb8 x1=20ca7ab83 x2=1 x3=0 x4=94900a5c0 x5=0 x6=0 x7=fffff0003ffff800 v0=0 v1=8000400020001 v2=ffffffff v3=3fe10f60aede9156
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSCopyDisplayUUID x0=1 x1=16bdc5a18 x2=1 x3=0 x4=0 x5=16bdc58d0 x6=a x7=fffff0003ffff800 v0=403d000000000000 v1=706050403020100 v2=ffffffff v3=3fe10f60aede9156
+RET SLSCopyDisplayUUID x0=0 v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=0 x5=16bdc5948 x6=2d374639422d4143 x7=c v0=0 v1=370000003a v2=ffffffff v3=3fe10f60aede9156
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=1fe3acbb8 x1=20ca7ab83 x2=1 x3=0 x4=94900a5c0 x5=0 x6=0 x7=fffff0003ffff800 v0=0 v1=8000400020001 v2=ffffffff v3=3fe10f60aede9156
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=1 x1=20caca15f x2=948c98d20 x3=1fe3acbb8 x4=19392b58c x5=1fe3acbb8 x6=16bdc57e4 x7=41800 v0=0 v1=949089d80 v2=ffffffff v3=3fe10f60aede9156
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=104840010 x1=200000948c98d23 x2=948c98d20 x3=1 x4=5ea058080 x5=a0300000000 x6=2c x7=0 v0=c2000000 v1=41b80000 v2=ffffffff v3=3fe10f60aede9156
+RET SLSMainConnectionID x0=cbc5b v0=c2000000
+CALL SLSCopyDisplayUUID x0=1 x1=16bdc5a18 x2=1 x3=0 x4=0 x5=0 x6=0 x7=fffff0003ffff800 v0=403d000000000000 v1=706050403020100 v2=ffffffff v3=3fe10f60aede9156
+RET SLSCopyDisplayUUID x0=0 v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=0 x5=16bdc5948 x6=2d374639422d4143 x7=c v0=0 v1=370000003a v2=ffffffff v3=3fe10f60aede9156
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=1fe3acbb8 x1=20ca7ab83 x2=1 x3=0 x4=94900a5c0 x5=0 x6=0 x7=fffff0003ffff800 v0=0 v1=8000400020001 v2=ffffffff v3=3fe10f60aede9156
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=1ffd51fd8 x1=196fa00fc x2=196fa00fc x3=1969e7d08 x4=94908cf60 x5=0 x6=94908cf30 x7=fffff0003ffff800 v0=42000000 v1=104857050 v2=4053400000000000 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=42000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=1fe375018 x3=16bdc5d98 x4=7dce41090 x5=10 x6=0 x7=0 v0=949088700 v1=949088880 v2=403d000000000000 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=949088700
+CALL SLSMainConnectionID x0=1 x1=0 x2=120a8 x3=1 x4=948c97d80 x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=706050403020100 v2=0 v3=0
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=0 x1=20c9dc3f8 x2=1fe3764b8 x3=1046d62a0 x4=9490ba700 x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=706050403020100 v2=0 v3=0
+RET SLSMainConnectionID x0=cbc5b v0=0
+XPC_MACH_SERVICE com.apple.linkd.autoShortcut
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=1ffd63540 x3=196a53904 x4=94908d470 x5=0 x6=0 x7=fffff0003ffff800 v0=c2000000 v1=0 v2=48 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=c2000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=192196240 x3=16bdc5eec x4=0 x5=0 x6=0 x7=0 v0=1fe35ba00 v1=40f86a2000000000 v2=48 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=1fe35ba00
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=1fe3764b8 x3=0 x4=0 x5=16bdc5e70 x6=a x7=0 v0=c2000000 v1=706050403020100 v2=48 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=c2000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc5ef8 x4=7dce72ac0 x5=18 x6=10 x7=fffff0003ffff800 v0=4053400000000000 v1=405c800000000000 v2=48 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=4053400000000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc5d80 x4=7dce72c38 x5=10 x6=a x7=fffff0003ffff800 v0=2020000000 v1=405c800000000000 v2=48 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=2020000000
+CALL SLSMainConnectionID x0=948c388c0 x1=2000001fe3acb19 x2=1fe3acb18 x3=16bdc5f18 x4=7dce72aa0 x5=18 x6=0 x7=fffff0003ffff800 v0=4084100000000000 v1=4063800000000000 v2=48 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=4084100000000000
+CALL SLSMainConnectionID x0=0 x1=948c181d8 x2=1fe3764b8 x3=1 x4=949100420 x5=0 x6=0 x7=fffff0003ffff800 v0=4 v1=706050403020100 v2=48 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=4
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc6400 x4=7dce725b8 x5=10 x6=0 x7=0 v0=0 v1=4096800000000000 v2=48 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc63c0 x4=7dce725f8 x5=10 x6=a x7=0 v0=0 v1=4096800000000000 v2=403d000000000000 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffffffffffffff0 x3=16bdc61b0 x4=7dce72808 x5=20 x6=a x7=0 v0=0 v1=405c800000000000 v2=403d000000000000 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc6348 x4=7dce72670 x5=8 x6=0 x7=fffff0003ffff800 v0=ffffffffffffffff v1=4096800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=ffffffffffffffff
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc6140 x4=7dce72878 x5=10 x6=a x7=fffff0003ffff800 v0=2020000000 v1=405c800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=2020000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc6360 x4=7dce72658 x5=10 x6=0 x7=fffff0003ffff800 v0=0 v1=4096800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc6320 x4=7dce72698 x5=10 x6=a x7=fffff0003ffff800 v0=0 v1=4096800000000000 v2=403d000000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffffffffffffff0 x3=16bdc6110 x4=7dce728a8 x5=20 x6=a x7=fffff0003ffff800 v0=0 v1=405c800000000000 v2=403d000000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc62a8 x4=7dce72710 x5=8 x6=0 x7=fffff0003ffff800 v0=ffffffffffffffff v1=4096800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=ffffffffffffffff
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc60a0 x4=7dce72918 x5=10 x6=a x7=fffff0003ffff800 v0=2020000000 v1=405c800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=2020000000
+BOOTSTRAP_LOOKUP com.apple.fonts kr=0 port=27395
+XPC_MACH_SERVICE com.apple.fonts
+CALL SLSMainConnectionID x0=104846c90 x1=20c179778 x2=b x3=949177c00 x4=19392b58c x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=0 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=104846c90 x1=20c179778 x2=1fe3764b8 x3=1 x4=949290640 x5=0 x6=0 x7=fffff0003ffff800 v0=4 v1=706050403020100 v2=0 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=4
+XPC_MACH_SERVICE com.apple.lsd.mapdb
+CALL SLSMainConnectionID x0=2ab67b720 x1=20e794e8d x2=288da4798 x3=10 x4=57 x5=10 x6=0 x7=0 v0=1fe35ba00 v1=706050403020100 v2=c2000000 v3=ffffffffffffffff
+RET SLSMainConnectionID x0=cbc5b v0=1fe35ba00
+MACHMSG id=40208 size=0 bits=0x131513 remote=8463 local=1803 send=24 recv=64
+MACHBODY 00131513 00000000 0000210f 0000070b 00001c03 00009d10
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=8a4 x3=0 x4=0 x5=0 x6=0 x7=fffff0003ffff800 v0=1fe35ba00 v1=40f86a2000000000 v2=948223af403841a6 v3=388a198a3686f9d7
+RET SLSMainConnectionID x0=cbc5b v0=1fe35ba00
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=1fff146d0 x3=2 x4=0 x5=16bdc61f0 x6=a x7=fffff0003ffff800 v0=4069000000000000 v1=407a400000000000 v2=948223af403841a6 v3=388a198a3686f9d7
+RET SLSMainConnectionID x0=cbc5b v0=4069000000000000
+CALL CGSNewWindowWithOpaqueShape x0=cbc5b x1=5 x2=1fe3caac8 x3=1fe3caac8 x4=10000 x5=16bdc6250 x6=40 x7=948ef0e18 v0=0 v1=706050403020100 v2=948223af403841a6 v3=388a198a3686f9d7
+RET CGSNewWindowWithOpaqueShape x0=0 v0=0
+CALL CGSReleaseWindow x0=cbc5b x1=9d1 x2=1fe3764b8 x3=13 x4=948c62220 x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=c2000000 v1=706050403020100 v2=41efffffffe00000 v3=388a198a3686f9d7
+RET CGSReleaseWindow x0=0 v0=c0000000
+CALL SLSMainConnectionID x0=948ef0e00 x1=0 x2=0 x3=0 x4=0 x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=706050403020100 v2=41efffffffe00000 v3=388a198a3686f9d7
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=1fe3abec8 x1=20cae46ae x2=94926de40 x3=1046d5f20 x4=94926de40 x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=c2000000 v1=706050403020100 v2=41efffffffe00000 v3=388a198a3686f9d7
+RET SLSMainConnectionID x0=cbc5b v0=c2000000
+MACHMSG id=40202 size=0 bits=0x80131513 remote=8463 local=1803 send=108 recv=152
+MACHBODY 80131513 00000000 0000210f 0000070b 00001c03 00009d0a 00000005 00002203 00000000 00130000 00008713 00000000 00130000 00000000 00000000 00130000 00000000 00000000 00130000 ea050380 00000005 01000100 0000007e 00000000 00000001 00000000 0000007e
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=120a8 x3=19392b58c x4=3 x5=0 x6=1 x7=fffff0003ffff800 v0=40f4d976586f7fa4 v1=0 v2=0 v3=0
+RET SLSMainConnectionID x0=cbc5b v0=40f4d976586f7fa4
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=8a4 x3=5 x4=9490e5dc0 x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=0 v3=0
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL CGSNewRegionWithRect x0=16bdc6200 x1=16bdc61f8 x2=120a8 x3=1 x4=9492c81c0 x5=0 x6=1 x7=fffff0003ffff800 v0=4079400000000000 v1=4079400000000000 v2=0 v3=0
+RET CGSNewRegionWithRect x0=0 v0=7fffffff00000002
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=948d81e00 x3=0 x4=0 x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=3ff0000000000000 v1=0 v2=ff v3=ffffffffffffffff
+RET SLSMainConnectionID x0=cbc5b v0=3ff0000000000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=f4ee5cffde x3=16bdc6288 x4=10 x5=1 x6=0 x7=0 v0=0 v1=706050403020100 v2=ff v3=ffffffffffffffff
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=103 x3=103 x4=9493ac840 x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=196c4ea90 v1=0 v2=ff v3=ffffffffffffffff
+RET SLSMainConnectionID x0=cbc5b v0=196c4ea90
+CALL SLSMainConnectionID x0=196672cd0 x1=9d1 x2=9491686c0 x3=16bdc62f8 x4=948f019c0 x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=ffffffffffffffff v1=0 v2=ff v3=ffffffffffffffff
+RET SLSMainConnectionID x0=cbc5b v0=ffffffffffffffff
+CALL SLSMainConnectionID x0=196674488 x1=9d1 x2=9491686c0 x3=16bdc62f0 x4=948e63570 x5=0 x6=0 x7=fffff0003ffff800 v0=0 v1=706050403020100 v2=ff v3=ffffffffffffffff
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=3ff800 x3=1046d6220 x4=949277e00 x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=7 v1=706050403020100 v2=ff v3=ffffffffffffffff
+RET SLSMainConnectionID x0=cbc5b v0=7
+CALL SLSMainConnectionID x0=197342cec x1=0 x2=0 x3=16bdc6458 x4=94916cb60 x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=949088700 v1=949088880 v2=ff v3=ffffffffffffffff
+RET SLSMainConnectionID x0=cbc5b v0=949088700
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=10403c198 x3=1 x4=0 x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=40f86a2000000000 v2=0 v3=406bc00000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+XPC_MACH_SERVICE com.apple.dock.fullscreen
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc62a0 x4=7dce72718 x5=10 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=4096800000000000 v2=ff v3=ffffffffffffffff
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc6260 x4=7dce72758 x5=10 x6=a x7=fffff0003ffff800 v0=0 v1=4096800000000000 v2=403d000000000000 v3=ffffffffffffffff
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffffffffffffff0 x3=16bdc6050 x4=7dce72968 x5=20 x6=a x7=fffff0003ffff800 v0=0 v1=405c800000000000 v2=403d000000000000 v3=ffffffffffffffff
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc61e8 x4=7dce727d0 x5=8 x6=0 x7=fffff0003ffff800 v0=ffffffffffffffff v1=4096800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=ffffffffffffffff
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc5fe0 x4=7dce729d8 x5=10 x6=a x7=fffff0003ffff800 v0=2020000000 v1=405c800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=2020000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc6450 x4=7dce72568 x5=20 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=4096800000000000 v2=0 v3=407a400000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc6200 x4=7dce727b8 x5=10 x6=a x7=fffff0003ffff800 v0=2020000000 v1=405c800000000000 v2=0 v3=407a400000000000
+RET SLSMainConnectionID x0=cbc5b v0=2020000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc6398 x4=7dce72620 x5=18 x6=0 x7=fffff0003ffff800 v0=ffffffffffffffff v1=4096800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=ffffffffffffffff
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffffffffffffff0 x3=16bdc6190 x4=7dce72828 x5=20 x6=a x7=fffff0003ffff800 v0=0 v1=405c800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=1 x1=103 x2=103 x3=103 x4=3f900001c03 x5=a0300000000 x6=38 x7=0 v0=3f900000000 v1=706050403020100 v2=0 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=3f900000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc6470 x4=7dce72548 x5=20 x6=94900e3a0 x7=fffff0003ffff800 v0=0 v1=4096800000000000 v2=0 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc6220 x4=7dce72798 x5=10 x6=a x7=fffff0003ffff800 v0=2020000000 v1=405c800000000000 v2=0 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=2020000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc63b8 x4=7dce72600 x5=18 x6=0 x7=fffff0003ffff800 v0=ffffffffffffffff v1=4096800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=ffffffffffffffff
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffffffffffffff0 x3=16bdc61b0 x4=7dce72808 x5=20 x6=a x7=fffff0003ffff800 v0=0 v1=405c800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948ef0e00 x1=b000001fe3abecf x2=0 x3=0 x4=0 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=beb5b39c20dff0c6 v3=3fe62e42f0000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=1ffd4c368 x1=196d39a1c x2=196d39a1c x3=a0300002503 x4=766700001c03 x5=a0300000000 x6=30 x7=0 v0=766700000000 v1=706050403020100 v2=beb5b39c20dff0c6 v3=3fe62e42f0000000
+RET SLSMainConnectionID x0=cbc5b v0=766700000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc61c0 x4=7dce727f8 x5=10 x6=0 x7=0 v0=2020000000 v1=405c800000000000 v2=beb5b39c20dff0c6 v3=3fe62e42f0000000
+RET SLSMainConnectionID x0=cbc5b v0=2020000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc6060 x4=7dce72958 x5=10 x6=94900c780 x7=0 v0=2020000000 v1=405c800000000000 v2=beb5b39c20dff0c6 v3=3fe62e42f0000000
+RET SLSMainConnectionID x0=cbc5b v0=2020000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc6040 x4=7dce72978 x5=10 x6=0 x7=fffff0003ffff800 v0=0 v1=4096800000000000 v2=beb5b39c20dff0c6 v3=3fe62e42f0000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc6000 x4=7dce729b8 x5=10 x6=a x7=fffff0003ffff800 v0=0 v1=4096800000000000 v2=403d000000000000 v3=3fe62e42f0000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffffffffffffff0 x3=16bdc5df0 x4=7dce72bc8 x5=20 x6=a x7=fffff0003ffff800 v0=0 v1=405c800000000000 v2=403d000000000000 v3=3fe62e42f0000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc5f88 x4=7dce72a30 x5=8 x6=0 x7=fffff0003ffff800 v0=ffffffffffffffff v1=4096800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=ffffffffffffffff
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc5d80 x4=7dce72c38 x5=10 x6=a x7=fffff0003ffff800 v0=2020000000 v1=405c800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=2020000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffffffffffffff0 x3=16bdc6070 x4=7dce72948 x5=20 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=4096800000000000 v2=3fb999999999999a v3=3f70000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc6030 x4=7dce72988 x5=20 x6=a x7=fffff0003ffff800 v0=0 v1=4096800000000000 v2=403d000000000000 v3=3f70000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc5e20 x4=7dce72b98 x5=10 x6=a x7=fffff0003ffff800 v0=2020000000 v1=405c800000000000 v2=403d000000000000 v3=3f70000000000000
+RET SLSMainConnectionID x0=cbc5b v0=2020000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc5fb8 x4=7dce72a00 x5=18 x6=0 x7=fffff0003ffff800 v0=ffffffffffffffff v1=4096800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=ffffffffffffffff
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffffffffffffff0 x3=16bdc5db0 x4=7dce72c08 x5=20 x6=a x7=fffff0003ffff800 v0=0 v1=405c800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc6220 x4=7dce72798 x5=10 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=4096800000000000 v2=0 v3=407a400000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffffffffffffff0 x3=16bdc5fd0 x4=7dce729e8 x5=20 x6=a x7=fffff0003ffff800 v0=0 v1=405c800000000000 v2=0 v3=407a400000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc6168 x4=7dce72850 x5=8 x6=0 x7=fffff0003ffff800 v0=ffffffffffffffff v1=4096800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=ffffffffffffffff
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc5f60 x4=7dce72a58 x5=10 x6=a x7=fffff0003ffff800 v0=2020000000 v1=405c800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=2020000000
+CALL SLSMainConnectionID x0=948f074f8 x1=948f07000 x2=94916ce80 x3=1046d5ce0 x4=94916ce80 x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=0 v3=4051400000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=0 x1=0 x2=fffffffffffffff0 x3=9490ece70 x4=9490ecec0 x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=7fffffff00000002 v1=c010000000000000 v2=ff v3=ffffffffffffffff
+RET SLSMainConnectionID x0=cbc5b v0=7fffffff00000002
+XPC_MACH_SERVICE com.apple.uiintelligencesupport.agent
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=9490ecec0 x5=1 x6=0 x7=0 v0=0 v1=706050403020100 v2=ff v3=ffffffffffffffff
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=0 x1=0 x2=0 x3=103 x4=9491f3040 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=c2000000 v1=7fefffffffffffff v2=ff v3=ffffffffffffffff
+RET SLSMainConnectionID x0=cbc5b v0=c2000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffffffffffffff0 x3=16bdc4cf0 x4=7dce73cc8 x5=20 x6=0 x7=0 v0=0 v1=4096800000000000 v2=407a400000000000 v3=3fc0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc4cb0 x4=7dce73d08 x5=20 x6=a x7=0 v0=0 v1=4096800000000000 v2=403d000000000000 v3=3fc0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc4aa0 x4=7dce73f18 x5=10 x6=a x7=0 v0=2020000000 v1=405c800000000000 v2=403d000000000000 v3=3fc0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=2020000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc4c38 x4=7dce73d80 x5=18 x6=0 x7=fffff0003ffff800 v0=ffffffffffffffff v1=4096800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=ffffffffffffffff
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffffffffffffff0 x3=16bdc4a30 x4=7dce73f88 x5=20 x6=a x7=fffff0003ffff800 v0=0 v1=405c800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL CGSNewRegionWithRect x0=16bdc5218 x1=16bdc5210 x2=fffff0007fc00000 x3=1 x4=94947c300 x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=c00ff80000000000 v2=4079501000000000 v3=401c000000000000
+RET CGSNewRegionWithRect x0=0 v0=7fffffff00000002
+CALL CGSNewRegionWithRect x0=16bdc51a0 x1=16bdc51d8 x2=f x3=1 x4=c x5=1976cccc1 x6=0 x7=1 v0=0 v1=407a400000000000 v2=ff v3=ffffffffffffffff
+RET CGSNewRegionWithRect x0=0 v0=7fffffff00000002
+CALL CGSNewRegionWithRect x0=16bdc50f0 x1=16bdc50e8 x2=1fe3a6278 x3=1046d5ec0 x4=9494322e0 x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=404b800000000000 v1=402c000000000000 v2=0 v3=4051400000000000
+RET CGSNewRegionWithRect x0=0 v0=7fffffff00000002
+CALL CGSNewRegionWithRect x0=16bdc5140 x1=16bdc5138 x2=1fe3a6278 x3=a6c0c803d4046bf8 x4=10 x5=0 x6=1fe3caac8 x7=fffff0003ffff800 v0=4022000000000000 v1=402c000000000000 v2=0 v3=4037000000000000
+RET CGSNewRegionWithRect x0=0 v0=7fffffff00000002
+CALL CGSNewRegionWithRect x0=16bdc5140 x1=16bdc5138 x2=1fe3a6278 x3=a6c0c803d4046b78 x4=10 x5=16bdc4fd0 x6=949176700 x7=fffff0003ffff800 v0=4040000000000000 v1=402c000000000000 v2=0 v3=4047000000000000
+RET CGSNewRegionWithRect x0=0 v0=7fffffff00000002
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc4aa0 x4=7dce73f18 x5=10 x6=0 x7=0 v0=0 v1=4096800000000000 v2=407a400000000000 v3=407ac00000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc4a60 x4=7dce73f58 x5=10 x6=a x7=0 v0=0 v1=4096800000000000 v2=403d000000000000 v3=407ac00000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffffffffffffff0 x3=16bdc4850 x4=7dce74168 x5=20 x6=a x7=0 v0=0 v1=405c800000000000 v2=403d000000000000 v3=407ac00000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc49e8 x4=7dce73fd0 x5=8 x6=0 x7=fffff0003ffff800 v0=ffffffffffffffff v1=4096800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=ffffffffffffffff
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc47e0 x4=7dce741d8 x5=10 x6=a x7=fffff0003ffff800 v0=2020000000 v1=405c800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=2020000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffffffffffffff0 x3=16bdc4d90 x4=7dce73c28 x5=20 x6=0 x7=0 v0=0 v1=4096800000000000 v2=4030000000000000 v3=401c000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc4d50 x4=7dce73c68 x5=20 x6=a x7=0 v0=0 v1=4096800000000000 v2=403d000000000000 v3=401c000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc4b40 x4=7dce73e78 x5=10 x6=a x7=0 v0=2020000000 v1=405c800000000000 v2=403d000000000000 v3=401c000000000000
+RET SLSMainConnectionID x0=cbc5b v0=2020000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc4cd8 x4=7dce73ce0 x5=18 x6=0 x7=fffff0003ffff800 v0=ffffffffffffffff v1=4096800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=ffffffffffffffff
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffffffffffffff0 x3=16bdc4ad0 x4=7dce73ee8 x5=20 x6=a x7=fffff0003ffff800 v0=0 v1=405c800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=0 x1=0 x2=0 x3=1 x4=948d2c240 x5=20 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=ff v3=ffffffffffffffff
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=3f v3=500000008
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=ffffffffb0000000 x1=60 x2=fffff0007fc00000 x3=1 x4=949396380 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=0 v2=fffffffffffffff1 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=0 x1=0 x2=0 x3=0 x4=0 x5=1fe35af90 x6=16bdc4934 x7=16bdc4928 v0=400000002 v1=0 v2=8000000000000000 v3=0
+RET SLSMainConnectionID x0=cbc5b v0=400000002
+MACHMSG id=40208 size=0 bits=0x131513 remote=8463 local=1803 send=24 recv=64
+MACHBODY 00131513 00000000 0000210f 0000070b 00001c03 00009d10
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffffffffffffff0 x3=16bdc5ef0 x4=7dce72ac8 x5=20 x6=0 x7=0 v0=0 v1=4096800000000000 v2=4096800000000000 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc5eb0 x4=7dce72b08 x5=20 x6=a x7=0 v0=0 v1=4096800000000000 v2=403d000000000000 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc5ca0 x4=7dce72d18 x5=10 x6=a x7=0 v0=2020000000 v1=405c800000000000 v2=403d000000000000 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=2020000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc5e38 x4=7dce72b80 x5=18 x6=0 x7=fffff0003ffff800 v0=ffffffffffffffff v1=4096800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=ffffffffffffffff
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffffffffffffff0 x3=16bdc5c30 x4=7dce72d88 x5=20 x6=a x7=fffff0003ffff800 v0=0 v1=405c800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffffffffffffff0 x3=16bdc5e70 x4=7dce72b48 x5=20 x6=0 x7=0 v0=0 v1=4096800000000000 v2=4096800000000000 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc5e30 x4=7dce72b88 x5=20 x6=a x7=0 v0=0 v1=4096800000000000 v2=403d000000000000 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc5c20 x4=7dce72d98 x5=10 x6=a x7=0 v0=2020000000 v1=405c800000000000 v2=403d000000000000 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=2020000000
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc5db8 x4=7dce72c00 x5=18 x6=0 x7=fffff0003ffff800 v0=ffffffffffffffff v1=4096800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=ffffffffffffffff
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffffffffffffff0 x3=16bdc5bb0 x4=7dce72e08 x5=20 x6=a x7=fffff0003ffff800 v0=0 v1=405c800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=120a8 x3=0 x4=0 x5=10 x6=100000010484a3a0 x7=fffff0003ffff800 v0=43a6b98cf6051160 v1=0 v2=405e000000000000 v3=4094180000000000
+RET SLSMainConnectionID x0=cbc5b v0=43a6b98cf6051160
+CALL SLSMainConnectionID x0=1 x1=103 x2=103 x3=103 x4=0 x5=193992184 x6=0 x7=193948e2c v0=0 v1=0 v2=405e000000000000 v3=4094180000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=f x1=2 x2=0 x3=1d x4=19ec8f780 x5=16bdc5b98 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=667657374 v1=567657374 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=667657374
+CALL SLSMainConnectionID x0=e x1=2 x2=0 x3=1d x4=19ec8f780 x5=16bdc5b98 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=c x1=2 x2=0 x3=1d x4=19ec8f780 x5=16bdc5b98 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=a x1=2 x2=0 x3=1d x4=19ec8f780 x5=16bdc5b98 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=6 x1=2 x2=0 x3=1d x4=19ec8f780 x5=16bdc5b98 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=5 x1=2 x2=0 x3=1d x4=19ec8f780 x5=16bdc5b98 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=4 x1=2 x2=0 x3=1d x4=19ec8f780 x5=16bdc5b98 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=2 x1=2 x2=0 x3=1d x4=19ec8f780 x5=16bdc5b98 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=1 x1=2 x2=0 x3=1d x4=19ec8f780 x5=16bdc5b98 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=1 x1=1 x2=0 x3=1d x4=19ec8f780 x5=16bdc5ba8 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=667657374 v1=567657374 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=667657374
+CALL SLSMainConnectionID x0=2 x1=1 x2=0 x3=1d x4=19ec8f780 x5=16bdc5ba8 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=4 x1=1 x2=0 x3=1d x4=19ec8f780 x5=16bdc5ba8 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=a x1=1 x2=0 x3=1d x4=19ec8f780 x5=16bdc5ba8 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=6 x1=1 x2=0 x3=1d x4=19ec8f780 x5=16bdc5ba8 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=5 x1=1 x2=0 x3=1d x4=19ec8f780 x5=16bdc5ba8 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=c x1=1 x2=0 x3=1d x4=19ec8f780 x5=16bdc5ba8 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=e x1=1 x2=0 x3=1d x4=19ec8f780 x5=16bdc5ba8 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=f x1=1 x2=0 x3=1d x4=19ec8f780 x5=16bdc5ba8 x6=0 x7=0 v0=aaaaaaaa00000013 v1=706050403020100 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=aaaaaaaa00000013
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=9d1 x3=103 x4=1 x5=0 x6=4000000000000000 x7=fffff0003ffff800 v0=43a6b98cf6051160 v1=0 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=43a6b98cf6051160
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=9d1 x3=103 x4=1 x5=0 x6=6001000104849d20 x7=fffff0003ffff800 v0=43a6b98cf6051160 v1=0 v2=4079800000000000 v3=4078c00000000000
+RET SLSMainConnectionID x0=cbc5b v0=43a6b98cf6051160
+CALL SLSMainConnectionID x0=948f077a0 x1=948f07000 x2=94916cfe0 x3=1046d5ce0 x4=94916cfe0 x5=0 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=0 v1=949089d80 v2=405e000000000000 v3=ffffffffffffffff
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948ef0e00 x1=16000001fe3abecf x2=0 x3=0 x4=0 x5=16bdc6070 x6=a x7=fffff0003ffff800 v0=c2000000 v1=0 v2=405e000000000000 v3=ffffffffffffffff
+RET SLSMainConnectionID x0=cbc5b v0=c2000000
+MACHMSG id=40208 size=0 bits=0x131513 remote=8463 local=1803 send=24 recv=64
+MACHBODY 00131513 00000000 0000210f 0000070b 00001c03 00009d10
+CALL SLSMainConnectionID x0=0 x1=0 x2=0 x3=103 x4=9494a80c0 x5=1 x6=ffffffffbfc007ff x7=fffff0003ffff800 v0=c2000000 v1=ff7fefffffffffff v2=bd622ae60046e6a8 v3=ffffffffffffffff
+RET SLSMainConnectionID x0=cbc5b v0=c2000000
+MACHMSG id=40208 size=0 bits=0x131513 remote=8463 local=1803 send=24 recv=64
+MACHBODY 00131513 00000000 0000210f 0000070b 00001c03 00009d10
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc6140 x4=7dce72878 x5=10 x6=948da58c0 x7=fffff0003ffff800 v0=0 v1=4096800000000000 v2=0 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=fffffffffffffff0 x3=16bdc5ef0 x4=7dce72ac8 x5=20 x6=a x7=fffff0003ffff800 v0=0 v1=405c800000000000 v2=0 v3=3ff0000000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=19683cea0 x3=16bdc6088 x4=7dce72930 x5=8 x6=0 x7=fffff0003ffff800 v0=ffffffffffffffff v1=4096800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=ffffffffffffffff
+CALL SLSMainConnectionID x0=948c68000 x1=20bd57378 x2=0 x3=16bdc5e80 x4=7dce72b38 x5=10 x6=a x7=fffff0003ffff800 v0=2020000000 v1=405c800000000000 v2=4084100000000000 v3=4063800000000000
+RET SLSMainConnectionID x0=cbc5b v0=2020000000
+CALL SLSMainConnectionID x0=1 x1=103 x2=103 x3=103 x4=0 x5=193992184 x6=0 x7=193948e2c v0=0 v1=0 v2=0 v3=4096800000000000
+RET SLSMainConnectionID x0=cbc5b v0=0
