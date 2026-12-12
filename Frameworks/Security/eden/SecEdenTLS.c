@@ -304,14 +304,18 @@ static OSStatus io_read_exact(struct SSLContext *c, uint8_t *buf, size_t len) {
     while (done < len) {
         size_t want = len - done;
         OSStatus st = c->readFunc(c->conn, buf + done, &want);
+        if (st == 0 || st == errSSLWouldBlock) {
+            if (want > len - done) return errSSLInternal;
+            done += want;
+        }
         if (st == errSSLWouldBlock) {
+            if (done == len) return 0;
             if (++retries > 10000) return st;
             usleep(1000);
             continue;
         }
         if (st != 0) return st;
         if (want == 0) return errSSLClosedNoNotify;
-        done += want;
     }
     return 0;
 }
@@ -322,14 +326,18 @@ static OSStatus io_write_all(struct SSLContext *c, const uint8_t *buf, size_t le
     while (done < len) {
         size_t want = len - done;
         OSStatus st = c->writeFunc(c->conn, buf + done, &want);
+        if (st == 0 || st == errSSLWouldBlock) {
+            if (want > len - done) return errSSLInternal;
+            done += want;
+        }
         if (st == errSSLWouldBlock) {
+            if (done == len) return 0;
             if (++retries > 10000) return st;
             usleep(1000);
             continue;
         }
         if (st != 0) return st;
         if (want == 0) return errSSLClosedAbort;
-        done += want;
     }
     return 0;
 }

@@ -2,7 +2,9 @@
 # B7 git differential probe: local-only git operations (no network).
 # Host reference: tools/tests/B7-git-probe.host.txt.  In the guest,
 # --check compares with the installed reference and prints B7-GIT-OK or
-# the diff.  Usage: B7-git-probe.sh [--check]
+# the diff.  Child stderr goes to the console, never into the compared
+# output, so guest-only diagnostic lines cannot change the result.
+# Usage: B7-git-probe.sh [--check]
 set -u
 LC_ALL=C
 LANG=C
@@ -31,38 +33,49 @@ compare() {
 }
 
 run() {
-    $GIT --version 2>&1 | norm
-    printf 'init %s\n' "$($GIT -c init.defaultBranch=main init -q "$W/repo" 2>&1; echo rc=$?)"
+    $GIT --version | norm
+    printf 'init %s\n' "$($GIT -c init.defaultBranch=main init -q "$W/repo"; echo rc=$?)"
     printf 'setup %s\n' "$(
         cd "$W/repo" || exit 1
         $GIT config user.email b7@ravyn.os
         $GIT config user.name B7
         printf 'first\n' > a.txt
         $GIT add a.txt
-        $GIT commit -q -m first 2>&1
+        $GIT commit -q -m first
         echo rc=$?
     )"
     printf 'log %s\n' "$(cd "$W/repo" && $GIT log --format='%s' | norm | tr '\n' ' ')"
     printf 'status-clean %s\n' "$(cd "$W/repo" && $GIT status --porcelain | wc -l | tr -d ' ')"
     printf 'show %s\n' "$(cd "$W/repo" && $GIT show HEAD:a.txt | norm)"
-    printf 'clone %s\n' "$($GIT clone -q "$W/repo" "$W/clone" 2>&1; echo rc=$?)"
+    printf 'clone %s\n' "$($GIT clone -q "$W/repo" "$W/clone"; echo rc=$?)"
     printf 'clone-log %s\n' "$(cd "$W/clone" && $GIT log --format='%s' | norm | tr '\n' ' ')"
     printf 'clone-show %s\n' "$(cd "$W/clone" && $GIT show HEAD:a.txt | norm)"
-    printf 'branch %s\n' "$(cd "$W/clone" && $GIT branch --show-current 2>&1)"
-    printf 'rev-parse %s\n' "$(cd "$W/repo" && $GIT rev-parse --is-inside-work-tree 2>&1)"
+    printf 'branch %s\n' "$(cd "$W/clone" && $GIT branch --show-current)"
+    printf 'rev-parse %s\n' "$(cd "$W/repo" && $GIT rev-parse --is-inside-work-tree)"
 }
 
 if [ "${1:-}" = --check ]; then
-    run > "$W/now.txt" 2>&1
+    run > "$W/now.txt" 2>"$W/err.txt"
     if [ ! -f "$HOSTREF" ]; then
         echo "B7-GIT-DIFF no host reference at $HOSTREF"
         cat "$W/now.txt"
+        sed -n 1,5p "$W/err.txt"
         exit 1
     fi
-    compare "$HOSTREF" "$W/now.txt" > "$W/diff.txt" 2>&1
+    compare "$HOSTREF" "$W/now.txt" > "$W/diff.txt" 2> "$W/err2.txt"
     if [ -s "$W/diff.txt" ]; then
-        echo B7-GIT-DIFF
-        cat "$W/diff.txt"
+        echo "B7-GIT-DIFF bytes=$(wc -c < "$W/diff.txt")"
+        echo B7-DIFF-OD-BEGIN
+        od -An -c "$W/diff.txt" | head -40
+        echo B7-DIFF-OD-END
+        echo B7-DIFF-END
+        echo B7-NOW-OD-BEGIN
+        od -An -c "$W/now.txt" | head -60
+        echo B7-NOW-OD-END
+        echo B7-NOW-BEGIN
+        sed -n 1,20p "$W/now.txt"
+        echo B7-NOW-END
+        grep -v '^\[EDEN-UNIMPL\]' "$W/err2.txt" | head -10
         exit 1
     fi
     echo B7-GIT-OK

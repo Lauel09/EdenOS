@@ -354,6 +354,30 @@ void __os_log_impl(void* dso,
         _typeToStr(type), subsystem, category, format);
 }
 
+/* Target of libtrace's os_log_send_and_compose() macro (used by os_crash()
+ * from os/assumes.h).  Composes the message into the caller's buffer and
+ * returns it; _os_crash_msg() aborts with the result.  Apple: libtrace
+ * os/log_private.h (SPI, not published). */
+char *
+_os_log_send_and_compose_impl(uint32_t flags, const char **fmt_p, char *buf,
+    size_t bufsz, os_log_t log, os_log_type_t type, const char *format, ...)
+{
+    va_list args;
+
+    (void)flags;
+    if (fmt_p)
+        *fmt_p = format;
+    if (!buf || bufsz == 0 || !format)
+        return buf;
+
+    va_start(args, format);
+    vsnprintf(buf, bufsz, format, args);
+    va_end(args);
+
+    __os_log_impl(NULL, log, type, buf, NULL, 0);
+    return buf;
+}
+
 /* Y7: Apple's SDK os/log.h declares these with ONE leading underscore in C
  * (Mach-O symbol `__os_log_error_impl`) and 6 arguments including the
  * os_log_type_t.  The previous ravyn names (`__os_log_*_impl`, 5 args) put an

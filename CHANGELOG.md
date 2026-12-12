@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — B8 git/curl HTTPS gate PASS: req-run 7/7 (FSEvents.framework, libexpat, SecureTransport short I/O, os_log/os_crash SPIs) (arm64)
+
 ## 2026-12-13 — F8 CFAttributedString + CFNotificationCenter gate PASS: 29/29 differential probes (22-dateformatter excluded, known ICU data) (arm64)
 
 ## 2026-12-13 — F7 CF libobjc reexport + NS constants gate PASS: 26/27 differential probes host-identical (22-dateformatter ICU glue) (arm64)

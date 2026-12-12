@@ -8,6 +8,7 @@
 SUBDIR = CoreFoundation
 SUBDIR += Security
 SUBDIR += CoreServices
+SUBDIR += FSEvents
 SUBDIR += Foundation
 #SUBDIR += CFNetwork
 SUBDIR += Onyx2D
@@ -23,6 +24,7 @@ all: ${SUBDIR}
 
 SUBDIR_DEPEND_Security = CoreFoundation
 SUBDIR_DEPEND_CoreServices = CoreFoundation Security
+SUBDIR_DEPEND_FSEvents = CoreServices CoreFoundation
 SUBDIR_DEPEND_Foundation = CoreFoundation CoreServices
 SUBDIR_DEPEND_Onyx2D = CoreFoundation Foundation
 SUBDIR_DEPEND_CoreGraphics = CoreFoundation Onyx2D SkyLight

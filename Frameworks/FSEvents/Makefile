@@ -1,0 +1,22 @@
+FRAMEWORK= FSEvents
+FMWK_VERSION = A
+MK_WERROR = no
+SUBDIR =
+
+SRCS = FSEvents.c
+HEADERS = FSEvents.h
+
+CFLAGS = -I${.CURDIR} -fblocks -Wno-nullability-completeness
+LDFLAGS = -F${SYSROOT_DIR}/System/Library/Frameworks \
+	-framework CoreFoundation -lSystem
+
+INSTALL_NAME_DIR = /System/Library/Frameworks/CoreServices.framework/Versions/${FMWK_VERSION}/Frameworks/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
+
+fmwk-install-hook:
+.for dir in ${RAVYN_SDKROOT} ${SYSROOT_DIR}
+	mkdir -p ${dir}/System/Library/Frameworks/CoreServices.framework/Versions/${FMWK_VERSION}/Frameworks
+	rm -rf ${dir}/System/Library/Frameworks/CoreServices.framework/Versions/${FMWK_VERSION}/Frameworks/${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}/System/Library/Frameworks/CoreServices.framework/Versions/${FMWK_VERSION}/Frameworks/
+.endfor
+
+.include <rvn.framework.mk>
