@@ -85,6 +85,13 @@
 #   endif
 #endif
 
+/* ravyn vendor markup: our dylib always provides the
+ * bad_expected_access<void> key function (upstream LLVM 19
+ * src/expected.cpp), so the out-of-line what() declaration is used. */
+#ifndef _LIBCPP_AVAILABILITY_HAS_BAD_EXPECTED_ACCESS_KEY_FUNCTION
+#   define _LIBCPP_AVAILABILITY_HAS_BAD_EXPECTED_ACCESS_KEY_FUNCTION 1
+#endif
+
 #if defined(_LIBCPP_HAS_NO_VENDOR_AVAILABILITY_ANNOTATIONS)
 
     // This controls the availability of std::shared_mutex and std::shared_timed_mutex,
@@ -155,6 +162,11 @@
     // These overloads were added later than the integer overloads.
 // #   define _LIBCPP_AVAILABILITY_HAS_NO_TO_CHARS_FLOATING_POINT
 #   define _LIBCPP_AVAILABILITY_TO_CHARS_FLOATING_POINT
+
+    // Floating-point std::from_chars (upstream LLVM 20 __charconv header);
+    // ravyn's dylib always provides the key functions.
+// #   define _LIBCPP_AVAILABILITY_HAS_NO_FROM_CHARS_FLOATING_POINT
+#   define _LIBCPP_AVAILABILITY_FROM_CHARS_FLOATING_POINT
 
     // This controls the availability of the C++20 synchronization library,
     // which requires shared library support for various operations
@@ -306,6 +318,12 @@
         __attribute__((availability(ios,strict,introduced=16.3)))               \
         __attribute__((availability(tvos,strict,introduced=16.3)))              \
         __attribute__((availability(watchos,strict,introduced=9.3)))
+
+    // std::from_chars(floating-point): ravyn's dylib always provides the
+    // out-of-line instantiations (upstream LLVM 20), so no availability
+    // restriction is applied by this vendor markup.
+// #   define _LIBCPP_AVAILABILITY_HAS_NO_FROM_CHARS_FLOATING_POINT
+#   define _LIBCPP_AVAILABILITY_FROM_CHARS_FLOATING_POINT
 
     // c++20 synchronization library
 #   if (defined(__ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__) && __ENVIRONMENT_MAC_OS_X_VERSION_MIN_REQUIRED__ < 110000) ||    \

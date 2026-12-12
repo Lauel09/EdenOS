@@ -293,6 +293,8 @@ protected:
     virtual void imbue(const locale& __loc);
 
 private:
+    _LIBCPP_EXPORTED_FROM_ABI friend FILE* __get_ostream_file(ostream&);
+
     FILE* __file_;
     const codecvt<char_type, char, state_type>* __cv_;
     state_type* __st_;

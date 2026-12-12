@@ -1,0 +1,21 @@
+F4CXX-BEGIN
+sym-bad_expected_access_ti=0x1ff960238
+sym-bad_expected_access_ts=0x19200e4c0
+sym-bad_expected_access_tv=0x1ff960210
+sym-from_native=0x191fb3100
+sym-ostream_file=0x1920009f0
+sym-posix_terminal=0x191fb79cc
+sym-from_chars_double=0x191fae9b8 (optional: INFO_NEEDED if 0)
+sym-from_chars_float=0x191fae828 (optional: INFO_NEEDED if 0)
+sym-cxa_call_terminate=0x19204a52c
+sym-cxa_init_primary=0x19204a128
+expected-value=ok
+bad_expected_access-error=ok
+bad_expected_access-what=ok
+bad_expected_access-throws=ok
+primary-nonnull=1
+from_native-retains-primary=ok
+posix_terminal_stdout=0
+ostream_file_nonnull=1
+ostream_file-nonnull=ok
+F4CXX-END fails=0

@@ -46,6 +46,8 @@ public:
 
   friend _LIBCPP_EXPORTED_FROM_ABI exception_ptr current_exception() _NOEXCEPT;
   friend _LIBCPP_EXPORTED_FROM_ABI void rethrow_exception(exception_ptr);
+
+  static exception_ptr __from_native_exception_pointer(void*) _NOEXCEPT;
 };
 
 template <class _Ep>
