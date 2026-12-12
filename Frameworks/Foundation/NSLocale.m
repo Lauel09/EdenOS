@@ -13,25 +13,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #include <locale.h>
 
-NSString * const NSLocaleCountryCode=@"NSLocaleCountryCode";
-NSString * const NSLocaleLanguageCode=@"NSLocaleLanguageCode";
-NSString * const NSLocaleVariantCode=@"NSLocaleVariantCode";
-NSString * const NSLocaleIdentifier=@"NSLocaleIdentifier";
-
-NSString * const NSLocaleGroupingSeparator=@"NSLocaleGroupingSeparator";
-NSString * const NSLocaleDecimalSeparator=@"NSLocaleDecimalSeparator";
-NSString * const NSLocaleCalendar=@"NSLocaleCalendar";
-NSString * const NSLocaleCurrencyCode=@"NSLocaleCurrencyCode";
-NSString * const NSLocaleCurrencySymbol=@"NSLocaleCurrencySymbol";
-NSString * const NSLocaleUsesMetricSystem=@"NSLocaleUsesMetricSystem";
-NSString * const NSLocaleMeasurementSystem=@"NSLocaleMeasurementSystem";
-
-NSString * const NSLocaleScriptCode=@"NSLocaleScriptCode";
-NSString * const NSLocaleExemplarCharacterSet=@"NSLocaleExemplarCharacterSet";
-NSString * const NSLocaleCollationIdentifier=@"NSLocaleCollationIdentifier";
-
-NSString * const NSCurrentLocaleDidChangeNotification=@"NSCurrentLocaleDidChangeNotification";
-
 BOOL NSCurrentLocaleIsMetric();
 
 @implementation NSLocale

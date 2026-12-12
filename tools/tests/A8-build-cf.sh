@@ -65,7 +65,7 @@ echo "A8-CF: relinking CoreFoundation with Foundation ObjC class re-exports"
   -Wl,-segprot,__UNICODE,r,r \
   --sysroot="$RAVYN_SDKROOT" \
   -F"$RAVYN_SDKROOT/System/Library/Frameworks" -framework System \
-  -L"$RAVYN_SDKROOT/usr/lib" -licucore -lobjc \
+  -L"$RAVYN_SDKROOT/usr/lib" -licucore -Xlinker -reexport-lobjc \
   -Wl,-reexported_symbols_list,"$SRC/A8ObjCClassReexports" \
   -framework Foundation "$CRT" \
   -mmacos-version-min="$MACOS_VERSION_MIN" \

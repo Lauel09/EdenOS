@@ -20,17 +20,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSSelectInputSource.h>
 #import <Foundation/NSRaise.h>
 
-NSString * const NSDefaultRunLoopMode=(NSString *)@"kCFRunLoopDefaultMode";
-NSString * const NSRunLoopCommonModes=(NSString *)@"kCFRunLoopCommonModes";
-
-/* kCFRunLoopDefaultMode is an extern CFStringRef, not a compile-time
-   constant, so the globals start as literals and are repointed at CF's
-   constants during load (host: the pointers are identical). */
-__attribute__((constructor)) static void _NSRunLoopModeSetup(void) {
-   *(NSString **)(void *)&NSDefaultRunLoopMode=(NSString *)kCFRunLoopDefaultMode;
-   *(NSString **)(void *)&NSRunLoopCommonModes=(NSString *)kCFRunLoopCommonModes;
-}
-
 @implementation NSRunLoop
 
 +(NSRunLoop *)currentRunLoop {
