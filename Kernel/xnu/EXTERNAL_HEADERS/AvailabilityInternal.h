@@ -511,6 +511,26 @@
     #define __API_UNAVAILABLE_BEGIN_GET_MACRO_93585900(_0,_1,_2,_3,_4,_5,_6,_7,_8,_9,_10,_11,_12,_13,_14,_15,NAME,...) NAME
 
  #endif /* __has_attribute(availability) */
+
+ #ifndef __API_AVAILABLE_GET_MACRO
+    #define __API_AVAILABLE_GET_MACRO __API_AVAILABLE_GET_MACRO_93585900
+    #endif
+    #ifndef __API_UNAVAILABLE_GET_MACRO
+    #define __API_UNAVAILABLE_GET_MACRO __API_UNAVAILABLE_BEGIN_GET_MACRO_93585900
+    #endif
+    #ifndef __API_DEPRECATED_MSG_GET_MACRO
+    #define __API_DEPRECATED_MSG_GET_MACRO __API_DEPRECATED_MSG_GET_MACRO_93585900
+    #endif
+    #ifndef __API_DEPRECATED_REP_GET_MACRO
+    #define __API_DEPRECATED_REP_GET_MACRO __API_DEPRECATED_REP_GET_MACRO_93585900
+    #endif
+    #ifndef __API_OBSOLETED_MSG_GET_MACRO
+    #define __API_OBSOLETED_MSG_GET_MACRO __API_OBSOLETED_MSG_GET_MACRO_93585900
+    #endif
+    #ifndef __API_OBSOLETED_REP_GET_MACRO
+    #define __API_OBSOLETED_REP_GET_MACRO __API_OBSOLETED_REP_GET_MACRO_93585900
+ #endif
+
 #endif /* #if defined(__has_feature) && defined(__has_attribute) */
 
 /*
