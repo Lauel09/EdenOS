@@ -1,0 +1,24 @@
+B3-BEGIN
+B3 sysctl kern.ostype rc=0 value=Darwin
+B3 sysctl kern.osrelease rc=0 value=25.3.0
+B3 sysctl kern.osversion rc=0 value=25D2128
+B3 sysctl kern.osproductversion rc=0 value=26.3.1
+B3 sysctl hw.optional.arm64 rc=0 value=1 size=4
+B3 sysctl hw.pagesize rc=0 value=16384 size=8
+B3 sysctl hw.pagesize32 rc=0 value=16384 size=8
+B3 sysctl hw.machine rc=0 value=arm64
+B3 clonefile rc=0 errno=0
+B3 clonefile-content len=9 match=1
+B3 hardlink rc=0 errno=0
+B3 setattrlist-owner rc=0 errno=0
+B3 owner-after-setattrlist uid=501 gid=20
+B3 getattrlist rc=0 errno=0
+B3 getattrlistbulk rc=3 errno=0
+B3 F_GETPATH rc=0 errno=0 basename=b3src.txt
+B3 proc_pidpath rc=51 errno=0 basename=B3probe3
+B3 copyfile-clone rc=0 errno=0
+B3 copyfile-content len=9 match=1
+B3 fclonefileat rc=0 errno=0
+B3 posix_spawn-attrs rc=0 errno=0 exit=7
+B3-END
+rc=0
