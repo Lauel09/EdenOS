@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-12 — C4 libSystem parity probe PASS (guest vs host, enumerated diffs)
+- Apple <spawn.h> replaces the FreeBSD one (POSIX_SPAWN_* values matched to Darwin); AvailabilityInternal.h gains Apple's __API_AVAILABLE_GET_MACRO fallback.
+
 ## 2026-12-12 — W5 SkyLight client connects to the guest server PASS
 - MIG connect/session/event-port sequence over com.apple.CARenderServer; 19/19 checks equal host, W4 probe 35/35.
 

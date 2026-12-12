@@ -1,0 +1,46 @@
+C4PARITY-BEGIN
+C4 sysctl kern.ostype rc=0 len=7 value=Darwin
+C4 sysctl kern.osrelease rc=0 len=7 value=25.3.0
+C4 sysctl kern.osversion rc=0 len=8 value=25D2128
+C4 sysctl kern.osproductversion rc=0 len=7 value=26.3.1
+C4 sysctl hw.optional.arm64 rc=0 len=4 value=1
+C4 sysctl hw.pagesize rc=0 len=8 value=16384
+C4 sysctl hw.machine rc=0 len=6 value=arm64
+C4 sysctl hw.model rc=0 len=9 value=Mac16,13
+C4 sysctl hw.pagesize32 rc=0 len=8 value=16384
+C4 sysctl hw.ncpu rc=0 len=4 value=10
+C4 sysctl hw.physicalcpu rc=0 len=4 value=10
+C4 sysctl hw.logicalcpu rc=0 len=4 value=10
+C4 sysctl hw.memsize rc=0 len=8 value=17179869184
+C4 sysctl kern.osrevision rc=0 len=4 value=199506
+C4 sysctl machdep.cpu.brand_string rc=0 len=9 value=Apple M4
+C4 sysctl kern.version rc=0 len=102 value=Darwin Kernel Version 25.3.0: Wed Jan 28 20:54:55 PST 2026; root:xnu-12377.91.3~2/RELEASE_ARM64_T8132
+C4 sysctl kern.hostname rc=0 len=29 value=Siddharths-MacBook-Air.local
+C4 sysctl hw.optional.arm64e rc=-1 errno64=2 errno32=2
+C4 sysctl hw.machine_arch rc=-1 errno=2
+C4 pagesize getpagesize=16384 sysconf=16384
+C4 uname rc=0 errno=0 sysname=Darwin release=25.3.0 version=Darwin Kernel Version 25.3.0: Wed Jan 28 20:54:55 PST 2026; root:xnu-12377.91.3~2/RELEASE_ARM64_T8132 machine=arm64 nodename_nonempty=1
+C4 clonefile rc=0 errno=0
+C4 clonefile-content len=9 match=1
+C4 copyfile rc=0 errno=0
+C4 copyfile-content len=9 match=1
+C4 getattrlistbulk rc=3 errno=0
+C4 F_GETPATH rc=0 errno=0 basename=c4src.txt
+C4 proc_pidpath rc=52 errno=0 basename=C4-parity
+C4 spawnattr-init rc=0
+C4 spawnattr-setflags rc=0
+C4 spawnattr-getflags rc=0 flags=4
+C4 posix_spawn rc=0 errno=0 pid_nonzero=1
+C4 spawn-wait exited=1 status=7 signaled=0
+C4 posix_spawn-missing rc=2 errno=0
+C4 spawn-sigdef child_disposition=DFL
+C4 getpwnam-root found=1 errno=0 uid=0 gid=0 shell_base=sh dir_base=root
+C4 getpwnam-missing found=0 errno=0
+C4 getpwuid0 found=1 name=root uid=0
+C4 getaddrinfo numeric4 rc=0 count=1 has4=1 has6=0
+C4 getaddrinfo numeric6 rc=0 count=1 has4=0 has6=1
+C4 getaddrinfo passive-null rc=0 count=2 has4=1 has6=1
+C4 getaddrinfo bad-numeric rc=8 count=0 has4=0 has6=0
+C4 getaddrinfo localhost rc=0 count=2 has4=1 has6=1
+C4 src-stat size=9 mode_ok=1
+C4PARITY-END
