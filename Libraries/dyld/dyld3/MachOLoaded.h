@@ -90,11 +90,15 @@ struct VIS_HIDDEN MachOLoaded : public MachOFile
             dyld_chained_ptr_arm64e_auth_bind   authBind;
             dyld_chained_ptr_arm64e_rebase      rebase;
             dyld_chained_ptr_arm64e_bind        bind;
+            dyld_chained_ptr_arm64e_auth_bind24 authBind24;
+            dyld_chained_ptr_arm64e_bind24      bind24;
 
             uint64_t        signExtendedAddend() const;
             uint64_t        unpackTarget() const;
             const char*     keyName() const;
             uint64_t        signPointer(void* loc, uint64_t target) const;
+            uint32_t        bindOrdinal(uint16_t pointerFormat) const;
+            uint32_t        authBindOrdinal(uint16_t pointerFormat) const;
         };
 
         union Generic64 {

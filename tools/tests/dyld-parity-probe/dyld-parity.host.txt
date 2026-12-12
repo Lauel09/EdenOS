@@ -1,0 +1,130 @@
+DYLDP-BEGIN
+CASE main
+CTOR init1 prio101
+CTOR init1 default
+CTOR init2 prio102
+CTOR init2 default
+CTOR main prio103
+CTOR main prio104
+CTOR main default
+MAIN-BEGIN
+twolevel-dup=1
+weak-def-override=2
+weak-missing-null=1
+weak-dylib-missing-null=1
+init2-value=2
+reexport-direct=42
+rpath-main-dep=11
+self-chained=1
+tls-main-before lib=9 main=5
+tls-thread0 lib=100 main=200
+tls-thread1 lib=101 main=201
+tls-main-after lib=9 main=5
+tls-addr-distinct=1
+dladdr-self rc=1 fname=main sname=probe_marker
+dladdr-printf rc=1 fname=libsystem_c.dylib sname=printf
+dlopen-rpath-handle=1
+dlopen-null-handle=1
+dlsym-null-handle-marker=1
+dlsym-null-handle-missing=1
+dlsym-rp_value found=1 call=7
+dlsym-local-default=1
+dlopen-noload-loaded=1
+dlsym-missing null=1 err-nonnull=1
+dlerror-cleared=1
+dlopen-missing null=1 err-has-name=1
+DTOR librp
+dlclose-rp=1
+dlopen-exe-path-handle=1
+dlsym-global-default=1
+dlsym-ep_value call=9
+dlclose-ep=1
+dlopen-loader-path-handle=1
+dlsym-lp_value call=8
+dlopen-mid-handle=1
+dlsym-mid_value call=11
+dlopen-reexport-handle=1
+dlsym-reexport-value found=1 call=42
+dlopen-arm64e-handle=1
+dlsym-arm64e-value call=21
+interpose-target=1
+MAIN-END
+DTOR main
+DTOR init2
+DTOR init1
+rc=0
+CASE main-insert
+CTOR init1 prio101
+CTOR init1 default
+CTOR init2 prio102
+CTOR init2 default
+CTOR main prio103
+CTOR main prio104
+CTOR main default
+MAIN-BEGIN
+twolevel-dup=1
+weak-def-override=2
+weak-missing-null=1
+weak-dylib-missing-null=1
+init2-value=2
+reexport-direct=42
+rpath-main-dep=11
+self-chained=1
+tls-main-before lib=9 main=5
+tls-thread0 lib=100 main=200
+tls-thread1 lib=101 main=201
+tls-main-after lib=9 main=5
+tls-addr-distinct=1
+dladdr-self rc=1 fname=main sname=probe_marker
+dladdr-printf rc=1 fname=libsystem_c.dylib sname=printf
+dlopen-rpath-handle=1
+dlopen-null-handle=1
+dlsym-null-handle-marker=1
+dlsym-null-handle-missing=1
+dlsym-rp_value found=1 call=7
+dlsym-local-default=1
+dlopen-noload-loaded=1
+dlsym-missing null=1 err-nonnull=1
+dlerror-cleared=1
+dlopen-missing null=1 err-has-name=1
+DTOR librp
+dlclose-rp=1
+dlopen-exe-path-handle=1
+dlsym-global-default=1
+dlsym-ep_value call=9
+dlclose-ep=1
+dlopen-loader-path-handle=1
+dlsym-lp_value call=8
+dlopen-mid-handle=1
+dlsym-mid_value call=11
+dlopen-reexport-handle=1
+dlsym-reexport-value found=1 call=42
+dlopen-arm64e-handle=1
+dlsym-arm64e-value call=21
+interpose-target=99
+MAIN-END
+DTOR main
+DTOR init2
+DTOR init1
+rc=0
+CASE dyldapi
+DYLDAPI-BEGIN
+api-available image_count=1 name=1 header=1 slide=1 cache_contains=1 register_add=1
+image-count-nonzero=1
+image0-name=dyldapi
+image0-header-nonnull=1
+image0-slide-nonzero=1
+main-image-found=1
+main-image-header-matches-dladdr=1
+cache-contains-libsystem=1
+cache-contains-nonexistent=0
+dladdr-marker rc=1 fname=dyldapi sname=api_marker
+add-callback before-nonzero=1 delta=1
+CTOR init1 prio101
+CTOR init1 default
+DTOR init1
+chained-lib-chained=1
+classic-lib-chained=0
+DYLDAPI-END
+rc=0
+DYLDP-END

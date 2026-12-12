@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-12 — C7 dyld parity DYLDP PASS (arm64e/USERLAND24, $INODE64, silent weak-missing)
+
 ## 2026-12-12 — H2 warm-VM runner WARMVM-GATE PASS (20 warm runs <2s)
 - tools/warmvm: persistent arm64 HVF guest, serial exec agent, host Mach-O and dylib runs; 9p pending a driver.
 

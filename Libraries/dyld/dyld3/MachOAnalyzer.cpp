@@ -1972,7 +1972,7 @@ bool MachOAnalyzer::validChainedFixupsInfo(Diagnostics& diag, const char* path) 
             diag.error("chained fixups, page_size not 4KB or 16KB in segment #%d", i);
             return false;
         }
-        if ( segInfo->pointer_format > 10 ) {
+        if ( segInfo->pointer_format > 10 && segInfo->pointer_format != DYLD_CHAINED_PTR_ARM64E_USERLAND24 ) {
             diag.error("chained fixups, unknown pointer_format %d in segment #%d", segInfo->pointer_format, i);
             return false;
         }

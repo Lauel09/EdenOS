@@ -69,6 +69,7 @@ COMMONFLAGS = --target=${CpuArch}-apple-darwin \
 		-I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/libproc \
 		-I${ROOT_SOURCE_DIR}/Kernel/Extensions/corecrypto/include \
 		-I${RAVYN_SDKROOT}/usr/local/include/kernel \
+		-I${RAVYN_SDKROOT}/usr/include \
 		-isystem${RAVYN_SDKROOT}/usr/include \
 		-iframework${RAVYN_SDKROOT}/System/Library/Frameworks
 
@@ -140,3 +141,5 @@ ${.OBJDIR}/${LIB}: ${OBJS}
 .endfor
 
 .include <bsd.lib.mk>
+
+OBJS = ${SRCS:S/.c$/.o/:S/.cpp$/.o/:S/.s$/.o/:S/.S$/.o/:T}

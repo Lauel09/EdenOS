@@ -2675,8 +2675,9 @@ static const cpu_subtype_t kARM64[kARM64_RowCount][4] = {
 	// armv64e can run: 64e, 64
 	{  CPU_SUBTYPE_ARM64E, CPU_SUBTYPE_ARM64_V8, CPU_SUBTYPE_ARM64_ALL, CPU_SUBTYPE_END_OF_LIST },
 
-	// armv64 can run: 64
-	{  CPU_SUBTYPE_ARM64_V8, CPU_SUBTYPE_ARM64_ALL, CPU_SUBTYPE_END_OF_LIST },
+	// armv64 can run: 64e, 64 (arm64e slices execute on arm64; macOS
+	// system binaries ship only the arm64e slice)
+	{  CPU_SUBTYPE_ARM64_V8, CPU_SUBTYPE_ARM64E, CPU_SUBTYPE_ARM64_ALL, CPU_SUBTYPE_END_OF_LIST },
 };
 
 #if __ARM64_ARCH_8_32__
@@ -2762,7 +2763,7 @@ static bool fatFindBestFromOrderedList(cpu_type_t cpu, const cpu_subtype_t list[
 	for (uint32_t subTypeIndex=0; list[subTypeIndex] != CPU_SUBTYPE_END_OF_LIST; ++subTypeIndex) {
 		for(uint32_t fatIndex=0; fatIndex < OSSwapBigToHostInt32(fh->nfat_arch); ++fatIndex) {
 			if ( ((cpu_type_t)OSSwapBigToHostInt32(archs[fatIndex].cputype) == cpu) 
-				&& (list[subTypeIndex] == (cpu_subtype_t)OSSwapBigToHostInt32(archs[fatIndex].cpusubtype)) ) {
+				&& (list[subTypeIndex] == ((cpu_subtype_t)OSSwapBigToHostInt32(archs[fatIndex].cpusubtype) & ~CPU_SUBTYPE_MASK)) ) {
 				*offset = OSSwapBigToHostInt32(archs[fatIndex].offset);
 				*len = OSSwapBigToHostInt32(archs[fatIndex].size);
 				return true;
@@ -2778,7 +2779,7 @@ static bool fatFindExactMatch(cpu_type_t cpu, cpu_subtype_t subtype, const fat_h
 	const fat_arch* archs = (fat_arch*)(((char*)fh)+sizeof(fat_header));
 	for(uint32_t i=0; i < OSSwapBigToHostInt32(fh->nfat_arch); ++i) {
 		if ( ((cpu_type_t)OSSwapBigToHostInt32(archs[i].cputype) == cpu)
-			&& ((cpu_subtype_t)OSSwapBigToHostInt32(archs[i].cpusubtype) == subtype) ) {
+			&& (((cpu_subtype_t)OSSwapBigToHostInt32(archs[i].cpusubtype) & ~CPU_SUBTYPE_MASK) == subtype) ) {
 			*offset = OSSwapBigToHostInt32(archs[i].offset);
 			*len = OSSwapBigToHostInt32(archs[i].size);
 			return true;
@@ -2955,15 +2956,17 @@ bool isCompatibleMachO(const uint8_t* firstPage, const char* path)
 				const cpu_subtype_t* subTypePreferenceList = findCPUSubtypeList(mh->cputype, sHostCPUsubtype);
 				if ( subTypePreferenceList != NULL ) {
 					// if image's subtype is in the list, it is compatible
+					// (mask the capability bits: arm64e images carry the
+					// pointer-auth ABI version in the high byte)
 					for (const cpu_subtype_t* p = subTypePreferenceList; *p != CPU_SUBTYPE_END_OF_LIST; ++p) {
-						if ( *p == mh->cpusubtype )
+						if ( *p == (mh->cpusubtype & ~CPU_SUBTYPE_MASK) )
 							return true;
 					}
 					// have list and not in list, so not compatible
 					throwf("incompatible cpu-subtype: 0x%08X in %s", mh->cpusubtype, path);
 				}
 				// unknown cpu sub-type, but if exact match for current subtype then ok to use
-				if ( mh->cpusubtype == sHostCPUsubtype ) 
+				if ( (mh->cpusubtype & ~CPU_SUBTYPE_MASK) == sHostCPUsubtype )
 					return true;
 			}
 			
@@ -3972,7 +3975,6 @@ ImageLoader* load(const char* path, const LoadContext& context, unsigned& cacheI
 			return NULL;
 		}
 		else {
-		        dyld::log("dyld: could not find image %s\n", path);
 			throw "image not found";
                 }
 	}
