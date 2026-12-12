@@ -35,6 +35,16 @@ static NSMapTable *_globalNameToClass=NULL;
     return data;
 }
 
++(NSData *)archivedDataWithRootObject:(id)rootObject requiringSecureCoding:(BOOL)requiresSecureCoding error:(NSError **)error {
+    NSMutableData *data = [NSMutableData data];
+    NSKeyedArchiver *archiver = [[[self class] alloc] initForWritingWithMutableData:data];
+
+    [archiver encodeObject:rootObject forKey:@"root"];
+    [archiver finishEncoding];
+    [archiver release];
+    return data;
+}
+
 +(BOOL)archiveRootObject:rootObject toFile:(NSString *)path {
    NSData *data=[self archivedDataWithRootObject:rootObject];
    
@@ -236,7 +246,7 @@ static NSMapTable *_globalNameToClass=NULL;
     else if ([archClass isEqualToString:@"NSDictionary"] && flag) {
         [_objects addObject:object];
     }
-    else if (object == nil || [object isKindOfClass:[NSNull class]]) {
+    else if (object == nil) {
         [_objects addObject:@"$null"];
     }
     else {

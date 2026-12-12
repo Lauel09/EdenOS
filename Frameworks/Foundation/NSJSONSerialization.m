@@ -33,7 +33,7 @@ static void appendLiteral(NSMutableData *data, const char *s) {
     appendBytes(data, s, strlen(s));
 }
 
-static void appendJSONString(NSMutableData *data, NSString *str) {
+static void appendJSONString(NSMutableData *data, NSString *str, NSJSONWritingOptions opt) {
     appendLiteral(data, "\"");
     NSUInteger i, n = [str length];
     for (i = 0; i < n; i++) {
@@ -41,6 +41,10 @@ static void appendJSONString(NSMutableData *data, NSString *str) {
         switch (c) {
             case '"': appendLiteral(data, "\\\""); break;
             case '\\': appendLiteral(data, "\\\\"); break;
+            case '/':
+                if (opt & NSJSONWritingWithoutEscapingSlashes) appendLiteral(data, "/");
+                else appendLiteral(data, "\\/");
+                break;
             case '\b': appendLiteral(data, "\\b"); break;
             case '\f': appendLiteral(data, "\\f"); break;
             case '\n': appendLiteral(data, "\\n"); break;
@@ -52,9 +56,6 @@ static void appendJSONString(NSMutableData *data, NSString *str) {
                     snprintf(u, sizeof(u), "\\u%04x", (unsigned)c);
                     appendLiteral(data, u);
                 } else {
-                    // Pass BMP characters through as UTF-8.  For surrogate
-                    // pairs append each code unit's UTF-8 encoding, which is
-                    // how Foundation represents non-BMP UTF-16 strings.
                     char utf8[4];
                     unsigned len = 0;
                     if (c < 0x80) { utf8[len++]=(char)c; }
@@ -72,6 +73,12 @@ static void appendJSONString(NSMutableData *data, NSString *str) {
         }
     }
     appendLiteral(data, "\"");
+}
+
+static void appendIndent(NSMutableData *data, NSUInteger depth) {
+    NSUInteger i;
+    appendLiteral(data, "\n");
+    for (i = 0; i < depth; i++) appendLiteral(data, "  ");
 }
 
 /* -------------------------------------------------------------------------
@@ -367,45 +374,54 @@ static id jvalue(JReader *r) {
     return nil;
 }
 
-static void appendJSONValue(NSMutableData *data, id obj) {
+static void appendJSONValue(NSMutableData *data, id obj, NSJSONWritingOptions opt, NSUInteger depth) {
     if (obj == nil || [obj isKindOfClass:[NSNull class]]) {
         appendLiteral(data, "null");
     } else if ([obj isKindOfClass:[NSString class]]) {
-        appendJSONString(data, (NSString *)obj);
+        appendJSONString(data, (NSString *)obj, opt);
     } else if ([obj isKindOfClass:[NSNumber class]]) {
         const char *type = [(NSNumber *)obj objCType];
-        if (type && strcmp(type, @encode(BOOL)) == 0)
+        BOOL boolean = NO;
+        if (type && (strcmp(type, "c") == 0 || strcmp(type, "B") == 0))
+            boolean = (CFGetTypeID((CFTypeRef)obj) == CFBooleanGetTypeID());
+        if (boolean)
             appendLiteral(data, [(NSNumber *)obj boolValue] ? "true" : "false");
         else
             appendLiteral(data, [[(NSNumber *)obj stringValue] UTF8String]);
     } else if ([obj isKindOfClass:[NSArray class]]) {
         NSArray *a = (NSArray *)obj;
         NSUInteger i, n = [a count];
+        BOOL pretty = (opt & NSJSONWritingPrettyPrinted) != 0;
         appendLiteral(data, "[");
         for (i = 0; i < n; i++) {
             if (i) appendLiteral(data, ",");
-            appendJSONValue(data, [a objectAtIndex:i]);
+            if (pretty) appendIndent(data, depth + 1);
+            appendJSONValue(data, [a objectAtIndex:i], opt, depth + 1);
         }
+        if (pretty && n) appendIndent(data, depth);
         appendLiteral(data, "]");
     } else if ([obj isKindOfClass:[NSDictionary class]]) {
         NSDictionary *d = (NSDictionary *)obj;
-        NSEnumerator *e = [d keyEnumerator];
-        id key;
-        BOOL first = YES;
+        NSArray *keys = (opt & NSJSONWritingSortedKeys)
+            ? [[d allKeys] sortedArrayUsingSelector:@selector(compare:)]
+            : [d allKeys];
+        NSUInteger i, n = [keys count];
+        BOOL pretty = (opt & NSJSONWritingPrettyPrinted) != 0;
         appendLiteral(data, "{");
-        while ((key = [e nextObject]) != nil) {
+        for (i = 0; i < n; i++) {
+            id key = [keys objectAtIndex:i];
             if (![key isKindOfClass:[NSString class]]) continue;
-            if (!first) appendLiteral(data, ",");
-            first = NO;
-            appendJSONString(data, (NSString *)key);
-            appendLiteral(data, ":");
-            appendJSONValue(data, [d objectForKey:key]);
+            if (i) appendLiteral(data, ",");
+            if (pretty) appendIndent(data, depth + 1);
+            appendJSONString(data, (NSString *)key, opt);
+            appendLiteral(data, pretty ? ": " : ":");
+            appendJSONValue(data, [d objectForKey:key], opt, depth + 1);
         }
+        if (pretty && n) appendIndent(data, depth);
         appendLiteral(data, "}");
     } else {
-        // Apple raises NSInvalidArgumentException for non-JSON types; a
-        // nil result with no exception is safer for a minimal writer.
-        appendLiteral(data, "null");
+        [NSException raise:NSInvalidArgumentException
+                    format:@"Invalid type in JSON write (%@)", [obj class]];
     }
 }
 
@@ -435,11 +451,12 @@ static void appendJSONValue(NSMutableData *data, id obj) {
     /* Apple: a top-level value other than NSArray/NSDictionary raises
      * NSInvalidArgumentException ("Invalid top-level type in JSON write").
      * Host probe X5 S6_json_scalar. */
-    if (![self isValidJSONObject:obj])
+    BOOL container = [obj isKindOfClass:[NSArray class]] || [obj isKindOfClass:[NSDictionary class]];
+    if (!container && !(opt & NSJSONWritingFragmentsAllowed))
         [NSException raise:NSInvalidArgumentException
                     format:@"Invalid top-level type in JSON write"];
     NSMutableData *data = [NSMutableData dataWithCapacity:64];
-    appendJSONValue(data, obj);
+    appendJSONValue(data, obj, opt, 0);
     return data;
 }
 

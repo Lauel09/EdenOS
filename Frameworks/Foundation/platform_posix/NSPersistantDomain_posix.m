@@ -9,6 +9,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #ifdef PLATFORM_IS_POSIX
 #import <Foundation/NSPathUtilities.h>
 #import <Foundation/NSPropertyListReader.h>
+#import <Foundation/NSPropertyList.h>
+#import <Foundation/NSData.h>
 #import <Foundation/NSFileManager.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSArray.h>
@@ -18,14 +20,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @implementation NSPersistantDomain_posix
 
 -initWithName:(NSString *)name {
-    NSDictionary *serializedDictionary;
+    NSDictionary *serializedDictionary = nil;
     
     _path = [NSHomeDirectory() stringByAppendingPathComponent:@"Library"];
     _path = [_path stringByAppendingPathComponent:@"Preferences"];
     _path = [_path stringByAppendingPathComponent:name];
     _path = [[_path stringByAppendingPathExtension:@"plist"] retain];
     
-    serializedDictionary = [NSPropertyListReader dictionaryWithContentsOfFile:_path];
+    NSData *fileData = [NSData dataWithContentsOfFile:_path];
+    if (fileData != nil)
+        serializedDictionary = [NSPropertyListSerialization propertyListWithData:fileData
+            options:0 format:NULL error:NULL];
+    if (serializedDictionary == nil)
+        serializedDictionary = [NSPropertyListReader dictionaryWithContentsOfFile:_path];
     if (serializedDictionary != nil)
         _mutableDomain = [serializedDictionary mutableCopy];
     else
@@ -83,7 +90,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)synchronize {
    [self createUserDefaultsDirectoryIfNeeded];
-    if ([NSPropertyListWriter_vintage writePropertyList:_mutableDomain toFile:_path atomically:YES] == NO)
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:_mutableDomain
+        format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+    if (data == nil || [data writeToFile:_path atomically:YES] == NO)
         [NSException raise:NSInternalInconsistencyException
                     format:@"Cannot synchronize NSUserDefaults to %@", _path];
 }

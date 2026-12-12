@@ -1,0 +1,10 @@
+archive errNil=1 lenPos=1 magic=1
+unarchive errNil=1 count=9
+e0 str
+e1 int=42 e2 dbl=3.5 e3 bool=1
+e4 1 e5 len=4 e6 t=0.0
+e7 name=box value=7 classEq=1
+e8 null=1
+corrupt nil=1 domain=NSCocoaErrorDomain code=4864
+plain eq=1
+file wrote=1 eq=1

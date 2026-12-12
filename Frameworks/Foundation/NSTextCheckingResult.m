@@ -1,13 +1,29 @@
 #import <Foundation/NSTextCheckingResult.h>
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSDictionary.h>
+#include <stdlib.h>
+#include <string.h>
 
 @implementation NSTextCheckingResult
 
 -initWithResultType:(NSTextCheckingType)resultType range:(NSRange)range properties:(NSDictionary *)properties {
    _resultType=resultType;
    _range=range;
+   _ranges=NULL;
+   _rangeCount=0;
    _properties=[properties copy];
+   return self;
+}
+
+-initWithResultType:(NSTextCheckingType)resultType range:(NSRange)range ranges:(NSRange *)ranges count:(NSUInteger)count properties:(NSDictionary *)properties {
+   self=[self initWithResultType:resultType range:range properties:properties];
+   if(self!=nil && ranges!=NULL && count>0){
+      _ranges=(NSRange *)malloc(sizeof(NSRange)*count);
+      if(_ranges!=NULL){
+         memcpy(_ranges,ranges,sizeof(NSRange)*count);
+         _rangeCount=count;
+      }
+   }
    return self;
 }
 
@@ -18,8 +34,22 @@
 }
 
 -(void)dealloc {
+   if(_ranges!=NULL)
+      free(_ranges);
    [_properties release];
    [super dealloc];
+}
+
+-(NSUInteger)numberOfRanges {
+   return _rangeCount>0?_rangeCount:1;
+}
+
+-(NSRange)rangeAtIndex:(NSUInteger)idx {
+   if(idx==0)
+      return _range;
+   if(idx<_rangeCount)
+      return _ranges[idx];
+   return NSMakeRange(NSNotFound,0);
 }
 
 +(NSTextCheckingResult *)addressCheckingResultWithRange:(NSRange)range components:(NSDictionary *)components {

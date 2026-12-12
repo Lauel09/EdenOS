@@ -136,6 +136,31 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return NO;
 }
 
+static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
+    NSInteger code = writing ? NSFileWriteUnknownError : NSFileReadUnknownError;
+
+    switch (err) {
+        case ENOENT:
+            code = writing ? NSFileNoSuchFileError : NSFileReadNoSuchFileError;
+            break;
+        case EACCES:
+        case EPERM:
+            code = writing ? NSFileWriteNoPermissionError : NSFileReadNoPermissionError;
+            break;
+        case ENOSPC:
+            code = NSFileWriteOutOfSpaceError;
+            break;
+        case EEXIST:
+            code = NSFileWriteFileExistsError;
+            break;
+        default:
+            break;
+    }
+    return [NSError errorWithDomain:NSCocoaErrorDomain code:code
+        userInfo:[NSDictionary dictionaryWithObject:
+            [NSString stringWithCString:strerror(err)] forKey:NSLocalizedDescriptionKey]];
+}
+
 - (BOOL)removeItemAtPath:(NSString *)path error:(NSError **)error {
     if([path isEqualToString:@"."] || [path isEqualToString:@".."])
         NSRaiseException(NSInvalidArgumentException, self, _cmd, @"%@: invalid path", path);
@@ -143,7 +168,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     if(![self _isDirectory:path]){
         if(remove([path fileSystemRepresentation]) == -1) {
             if(error!=NULL)
-				*error=nil; //TODO set error
+				*error=NSFileManagerErrorForErrno(errno, YES);
             return NO;
         }
     }
@@ -159,16 +184,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                 continue;
             
             fullPath=[path stringByAppendingPathComponent:name];
-            if(![self removeItemAtPath:fullPath error:error]) {
-                if(error!=NULL)
-                    *error=nil; //TODO set error
+            if(![self removeItemAtPath:fullPath error:error])
                 return NO;
-            }
         }
         
         if(rmdir([path fileSystemRepresentation]) == -1) {
             if(error!=NULL)
-				*error=nil; //TODO set error
+				*error=NSFileManagerErrorForErrno(errno, YES);
             return NO;
         }
     }
@@ -363,7 +385,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 // the file attributes (including NSFileSize).  The base NSFileManager stub
 // returned nil, so callers could never read a file's size.
 -(NSDictionary *)attributesOfItemAtPath:(NSString *)path error:(NSError **)error {
-   return [self fileAttributesAtPath:path traverseLink:YES];
+   NSDictionary *result=[self fileAttributesAtPath:path traverseLink:YES];
+
+   if(result==nil && error!=NULL)
+    *error=NSFileManagerErrorForErrno(errno, NO);
+   return result;
 }
 
 -(NSDictionary *)fileAttributesAtPath:(NSString *)path traverseLink:(BOOL)traverse {

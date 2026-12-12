@@ -26,6 +26,7 @@ FOUNDATION_EXPORT NSString *const NSInvalidArchiveOperationException;
 }
 
 + (NSData *)archivedDataWithRootObject:rootObject;
++ (NSData *)archivedDataWithRootObject:(id)rootObject requiringSecureCoding:(BOOL)requiresSecureCoding error:(NSError **)error;
 + (BOOL)archiveRootObject:rootObject toFile:(NSString *)path;
 
 - initForWritingWithMutableData:(NSMutableData *)data;

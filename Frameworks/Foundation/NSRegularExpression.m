@@ -21,6 +21,8 @@
 @interface NSTextCheckingResult (A8RegularExpression)
 - (id)initWithResultType:(NSTextCheckingType)resultType range:(NSRange)range
     properties:(NSDictionary *)properties;
+- (id)initWithResultType:(NSTextCheckingType)resultType range:(NSRange)range
+    ranges:(NSRange *)ranges count:(NSUInteger)count properties:(NSDictionary *)properties;
 @end
 
 static UChar *A8UChars(NSString *string, NSUInteger *lengthp) {
@@ -127,9 +129,24 @@ static int32_t A8ICUOptions(NSRegularExpressionOptions options) {
         int32_t ms = uregex_start((URegularExpression *)_internal, 0, &status);
         int32_t me = uregex_end((URegularExpression *)_internal, 0, &status);
         if (U_FAILURE(status) || me > end) break;
+        int32_t groups = uregex_groupCount((URegularExpression *)_internal, &status);
+        NSUInteger rangeCount = (groups > 0) ? (NSUInteger)groups + 1 : 1;
+        NSRange *ranges = (NSRange *)malloc(sizeof(NSRange) * rangeCount);
+        ranges[0] = NSMakeRange(ms, me - ms);
+        int32_t g;
+        for (g = 1; g <= groups; g++) {
+            int32_t gs = uregex_start((URegularExpression *)_internal, g, &status);
+            int32_t ge = uregex_end((URegularExpression *)_internal, g, &status);
+            if (U_FAILURE(status) || gs < 0 || ge < gs)
+                ranges[g] = NSMakeRange(NSNotFound, 0);
+            else
+                ranges[g] = NSMakeRange(gs, ge - gs);
+        }
         NSTextCheckingResult *match = [[NSTextCheckingResult alloc]
             initWithResultType:NSTextCheckingTypeRegularExpression
-                         range:NSMakeRange(ms, me - ms) properties:nil];
+                         range:NSMakeRange(ms, me - ms)
+                        ranges:ranges count:rangeCount properties:nil];
+        free(ranges);
         if (match != nil) { [result addObject:match]; [match release]; }
         start = (me > ms) ? me : ms + 1;
         if (start > end) break;
@@ -158,23 +175,63 @@ static int32_t A8ICUOptions(NSRegularExpressionOptions options) {
     return match == nil ? NSMakeRange(NSNotFound, 0) : [match range];
 }
 
+static NSString *A8ExpandTemplate(NSString *templ, NSTextCheckingResult *match, NSString *source) {
+    NSMutableString *out = [NSMutableString stringWithCapacity:[templ length]];
+    NSUInteger i, n = [templ length];
+    for (i = 0; i < n; i++) {
+        unichar c = [templ characterAtIndex:i];
+        if (c == '\\' && i + 1 < n) {
+            [out appendFormat:@"%C", [templ characterAtIndex:i + 1]];
+            i++;
+        } else if (c == '$' && i + 1 < n) {
+            NSUInteger j = i + 1, index = 0;
+            BOOL digits = NO;
+            while (j < n) {
+                unichar d = [templ characterAtIndex:j];
+                if (d < '0' || d > '9') break;
+                index = index * 10 + (d - '0');
+                digits = YES;
+                j++;
+            }
+            if (!digits) {
+                [out appendString:@"$"];
+                continue;
+            }
+            NSRange r = [match rangeAtIndex:index];
+            if (r.location != NSNotFound && NSMaxRange(r) <= [source length])
+                [out appendString:[source substringWithRange:r]];
+            i = j - 1;
+        } else {
+            [out appendFormat:@"%C", c];
+        }
+    }
+    return out;
+}
+
 - (NSString *)stringByReplacingMatchesInString:(NSString *)string
     options:(NSMatchingOptions)options range:(NSRange)range withTemplate:(NSString *)templ
 {
     NSMutableString *result = [NSMutableString string];
     NSUInteger cursor = 0;
-    NSUInteger end = range.location + range.length;
     NSArray *matches = [self matchesInString:string options:options range:range];
     for (NSTextCheckingResult *match in matches) {
         NSRange r = [match range];
         if (r.location > cursor)
             [result appendString:[string substringWithRange:NSMakeRange(cursor, r.location - cursor)]];
-        [result appendString:templ];
+        [result appendString:A8ExpandTemplate(templ, match, string)];
         cursor = r.location + r.length;
     }
     if (cursor < [string length])
         [result appendString:[string substringFromIndex:cursor]];
     return result;
+}
+
+- (void)replaceMatchesInString:(NSMutableString *)string
+    options:(NSMatchingOptions)options range:(NSRange)range withTemplate:(NSString *)templ
+{
+    NSString *replaced = [self stringByReplacingMatchesInString:string options:options
+        range:range withTemplate:templ];
+    [string setString:replaced];
 }
 
 @end

@@ -168,6 +168,33 @@ static inline int integerFromCFUID(id object){
    return [unarchiver decodeRootObject];
 }
 
++ (id)unarchivedObjectOfClasses:(NSSet *)classes fromData:(NSData *)data error:(NSError **)error {
+   id result = nil;
+   @try {
+      NSKeyedUnarchiver *unarchiver = [[[self alloc] initForReadingWithData:data] autorelease];
+      result = [unarchiver decodeRootObject];
+      if (result != nil && classes != nil) {
+         BOOL allowed = NO;
+         for (Class cls in classes) {
+            if ([result isKindOfClass:cls]) { allowed = YES; break; }
+         }
+         if (!allowed) result = nil;
+      }
+   } @catch (id exception) {
+      result = nil;
+   }
+   if (result == nil && error != NULL) {
+      *error = [NSError errorWithDomain:NSCocoaErrorDomain code:4864
+         userInfo:[NSDictionary dictionaryWithObject:@"The data couldn\u2019t be read because it isn\u2019t in the correct format."
+                                              forKey:@"NSDebugDescription"]];
+   }
+   return result;
+}
+
++ (id)unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error {
+   return [self unarchivedObjectOfClasses:[NSSet setWithObject:cls] fromData:data error:error];
+}
+
 +unarchiveObjectWithFile:(NSString *)path {
    NSData *data=[NSData dataWithContentsOfFile:path];
 

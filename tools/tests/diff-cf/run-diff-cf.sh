@@ -4,6 +4,7 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../../.." && pwd)
 MODE=${1:-}
 PROBES=$(cd "$HERE/probes" && ls *.m | sed 's/\.m$//')
+OUTDIR=${OUTDIR:-$ROOT/out/F2}
 loadvars() {
     export TARGET_ARCH=arm64
     export SYSROOT_DIR="$ROOT/../build/sysroot-arm64"
@@ -20,13 +21,13 @@ loadvars() {
 }
 case "$MODE" in
 host)
-    mkdir -p "$HERE/expected" "$ROOT/out/F2/hostbins"
+    mkdir -p "$HERE/expected" "$OUTDIR/hostbins"
     fail=0
     for p in $PROBES; do
-        if ! clang -arch arm64 -mmacos-version-min=11.0 -framework Foundation -framework CoreFoundation -o "$ROOT/out/F2/hostbins/$p" "$HERE/probes/$p.m" 2> "$ROOT/out/F2/$p.hostbuild.err"; then
+        if ! clang -arch arm64 -mmacos-version-min=11.0 -framework Foundation -framework CoreFoundation -o "$OUTDIR/hostbins/$p" "$HERE/probes/$p.m" 2> "$OUTDIR/$p.hostbuild.err"; then
             echo "HOSTBUILD-FAIL $p"; fail=1; continue
         fi
-        if "$ROOT/out/F2/hostbins/$p" > "$HERE/expected/$p.txt" 2> "$ROOT/out/F2/$p.host.err"; then
+        if "$OUTDIR/hostbins/$p" > "$HERE/expected/$p.txt" 2> "$OUTDIR/$p.host.err"; then
             echo "HOSTOK $p"
         else
             echo "HOSTRUN-FAIL $p"; fail=1
@@ -40,8 +41,8 @@ build-guest)
     rm -f "$SYSROOT_DIR"/usr/local/bin/diffcf-*
     fail=0
     for p in $PROBES; do
-        if ! "$TOOLS/clang" -arch arm64 -mmacos-version-min="$MACOS_VERSION_MIN" --sysroot="$RAVYN_SDKROOT" -F"$RAVYN_SDKROOT/System/Library/Frameworks" -o "$SYSROOT_DIR/usr/local/bin/$p" "$HERE/probes/$p.m" -framework Foundation -framework CoreFoundation -lSystem 2> "$ROOT/out/F2/$p.guestbuild.err"; then
-            echo "GUESTBUILD-FAIL $p"; head -20 "$ROOT/out/F2/$p.guestbuild.err"; fail=1; continue
+        if ! "$TOOLS/clang" -arch arm64 -mmacos-version-min="$MACOS_VERSION_MIN" --sysroot="$RAVYN_SDKROOT" -F"$RAVYN_SDKROOT/System/Library/Frameworks" -o "$SYSROOT_DIR/usr/local/bin/$p" "$HERE/probes/$p.m" -framework Foundation -framework CoreFoundation -lSystem 2> "$OUTDIR/$p.guestbuild.err"; then
+            echo "GUESTBUILD-FAIL $p"; head -20 "$OUTDIR/$p.guestbuild.err"; fail=1; continue
         fi
         echo "GUESTBUILT $p"
     done

@@ -205,6 +205,15 @@ NSString * const NSUserDefaultsDidChangeNotification=@"NSUserDefaultsDidChangeNo
    return self;
 }
 
+-(instancetype)initWithSuiteName:(NSString *)suitename {
+   self=[self init];
+   if(self!=nil){
+      _suiteName=[suitename copy];
+      [self addSuiteNamed:suitename];
+   }
+   return self;
+}
+
 -initWithUser:(NSString *)user {
    NSUnimplementedMethod();
    return nil;
@@ -231,11 +240,25 @@ static NSUserDefaults* stdUserDefaults = nil;
 }
 
 -(void)addSuiteNamed:(NSString *)name {
-   NSUnimplementedMethod();
+   @synchronized(self) {
+      if([_domains objectForKey:name]==nil){
+         NSPersistantDomain *domain=[[[NSPlatform currentPlatform] persistantDomainClass] persistantDomainWithName:name];
+         [_domains setObject:domain forKey:name];
+      }
+      NSMutableArray *list=[[_searchList mutableCopy] autorelease];
+      [list removeObject:name];
+      [list insertObject:name atIndex:[list count]>0?1:0];
+      [self setSearchList:list];
+   }
 }
 
 -(void)removeSuiteNamed:(NSString *)name {
-   NSUnimplementedMethod();
+   @synchronized(self) {
+      NSMutableArray *list=[[_searchList mutableCopy] autorelease];
+      [list removeObject:name];
+      [self setSearchList:list];
+      [_domains removeObjectForKey:name];
+   }
 }
 
 -(NSArray *)searchList {
@@ -337,7 +360,14 @@ static NSUserDefaults* stdUserDefaults = nil;
 }
 
 -(void)removePersistentDomainForName:(NSString *)name {
-   NSUnimplementedMethod();
+   @synchronized(self) {
+      NSString *path=[[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Preferences"]
+         stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"plist"]];
+      [[NSFileManager defaultManager] removeItemAtPath:path error:NULL];
+      [_domains removeObjectForKey:name];
+      [_dictionaryRep release];
+      _dictionaryRep=nil;
+   }
 }
 
 -(BOOL)synchronize {
@@ -355,7 +385,13 @@ static NSUserDefaults* stdUserDefaults = nil;
 -(NSMutableDictionary *)persistantDomain {
 	NSMutableDictionary *dict = nil;
 	@synchronized(self) {
-		dict = [_domains objectForKey:[[NSProcessInfo processInfo] processName]];
+		NSString *key = _suiteName!=nil?_suiteName:[[NSProcessInfo processInfo] processName];
+		dict = [_domains objectForKey:key];
+		if(dict==nil){
+			dict = (NSMutableDictionary *)[[[NSPlatform currentPlatform] persistantDomainClass] persistantDomainWithName:key];
+			if(dict!=nil)
+				[_domains setObject:dict forKey:key];
+		}
 		[[dict retain] autorelease];
 	}
 	return dict;
@@ -470,7 +506,7 @@ static NSUserDefaults* stdUserDefaults = nil;
 }
 
 -(void)setBool:(BOOL)value forKey:(NSString *)defaultName {
-   [self setObject:value?@"YES":@"NO" forKey:defaultName];
+   [self setObject:[NSNumber numberWithBool:value] forKey:defaultName];
 }
 
 -(void)setInteger:(NSInteger)value forKey:(NSString *)defaultName {

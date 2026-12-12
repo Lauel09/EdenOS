@@ -106,6 +106,7 @@
 #import <Foundation/NSIndexPath.h>
 #import <Foundation/NSIndexSet.h>
 #import <Foundation/NSInvocation.h>
+#import <Foundation/NSJSONSerialization.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSKeyedUnarchiver.h>
 #import <Foundation/NSKeyValueCoding.h>
@@ -146,6 +147,7 @@
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSProxy.h>
 #import <Foundation/NSRange.h>
+#import <Foundation/NSRegularExpression.h>
 #import <Foundation/NSRunLoop.h>
 #import <Foundation/NSScanner.h>
 #import <Foundation/NSSet.h>
@@ -153,6 +155,7 @@
 #import <Foundation/NSStream.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSTask.h>
+#import <Foundation/NSTextCheckingResult.h>
 #import <Foundation/NSThread.h>
 #import <Foundation/NSTimer.h>
 #import <Foundation/NSTimeZone.h>

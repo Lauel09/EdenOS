@@ -334,6 +334,27 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return result;
 }
 
+-(id)decodeObjectOfClass:(Class)aClass forKey:(NSString *)key {
+   id object=[self decodeObjectForKey:key];
+
+   if(object!=nil && ![object isKindOfClass:aClass])
+    return nil;
+
+   return object;
+}
+
+-(id)decodeObjectOfClasses:(NSSet *)classes forKey:(NSString *)key {
+   id object=[self decodeObjectForKey:key];
+
+   if(object==nil)
+    return nil;
+   for(Class cls in classes)
+    if([object isKindOfClass:cls])
+     return object;
+
+   return nil;
+}
+
 -(NSInteger)decodeIntegerForKey:(NSString *)key {
    NSInteger result;
    [self decodeValueOfObjCType:@encode(NSInteger) at:&result];

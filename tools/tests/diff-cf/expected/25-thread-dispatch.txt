@@ -1,0 +1,12 @@
+main main=1
+name diffcf-main
+dict v
+thread wait=0 ran=1 multi=1
+lock counter=2000
+sync main=1 specific=val
+sync value=1 label=diffcf.serial
+async wait=0 value=7
+group wait=0 value=2
+once 1
+apply sum=6
+end

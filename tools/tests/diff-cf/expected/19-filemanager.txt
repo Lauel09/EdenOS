@@ -1,0 +1,20 @@
+default same=1
+root exists=1 isdir=1
+missing exists=0
+mkdir ok=1 errNil=1
+mkdir exists=1 isdir=1
+mkdir2 ok=1 code=-1
+write ok=1 errNil=1
+read eq=1
+readable=1 writable=1 executable=0
+attrs type=1 size=5
+dattrs isdir=1
+createFile ok=1 size=3
+copy ok=1 errNil=1 same=1
+move ok=1 errNil=1 srcGone=1 dstEq=1
+contents count=3 sorted=four.txt,one.txt,two.txt
+enum count=3 sorted=four.txt,one.txt,two.txt
+remove ok=1 errNil=1 gone=1
+remove2 ok=0 err nil=0 domain=NSCocoaErrorDomain code=4
+missingAttr nil=0 domain=NSCocoaErrorDomain code=260
+cleanup exists=0

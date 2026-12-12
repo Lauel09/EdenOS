@@ -19,7 +19,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 /* Boolean singletons are CF booleans, so CFHash/CFEqual (no dispatch for CF
    instances) give Apple's hashes and keep -hash/-isEqual consistent with CF. */
 -(NSUInteger)hash { return (NSUInteger)CFHash((CFTypeRef)self); }
--(BOOL)isEqual:other { return (BOOL)CFEqual((CFTypeRef)self, (CFTypeRef)other); }
+-(BOOL)isEqual:other {
+   if(other==nil)
+    return NO;
+   if(![other isKindOfClass:objc_lookUpClass("NSNumber")])
+    return NO;
+   return (BOOL)CFEqual((CFTypeRef)self, (CFTypeRef)other);
+}
 
 NSNumber *NSNumber_BOOLNew(NSZone *zone,BOOL value) {
    return value?kNSNumberTrue:kNSNumberFalse;

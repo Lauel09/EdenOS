@@ -31,9 +31,11 @@ FOUNDATION_EXPORT NSString *const NSUserDefaultsDidChangeNotification;
     NSMutableDictionary *_domains;
     NSArray *_searchList;
     NSDictionary *_dictionaryRep;
+    NSString *_suiteName;
 }
 
 - init;
+- (instancetype)initWithSuiteName:(NSString *)suitename;
 - initWithUser:(NSString *)user;
 
 + (NSUserDefaults *)standardUserDefaults;

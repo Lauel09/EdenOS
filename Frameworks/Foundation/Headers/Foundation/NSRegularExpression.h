@@ -30,6 +30,7 @@ enum {
 };
 
 @class NSArray;
+@class NSMutableString;
 @class NSTextCheckingResult;
 
 @interface NSRegularExpression : NSObject
@@ -59,5 +60,7 @@ enum {
 - (NSRange)rangeOfFirstMatchInString:(NSString *)string
     options:(NSMatchingOptions)options range:(NSRange)range;
 - (NSString *)stringByReplacingMatchesInString:(NSString *)string
+    options:(NSMatchingOptions)options range:(NSRange)range withTemplate:(NSString *)templ;
+- (void)replaceMatchesInString:(NSMutableString *)string
     options:(NSMatchingOptions)options range:(NSRange)range withTemplate:(NSString *)templ;
 @end

@@ -1,0 +1,11 @@
+iso 2001-01-01 00:00:00
+parse eq=1 t=0.0
+parsebad nil=1
+day Mon Jan 1
+clock 12:00 AM
+zone 2001/01/01 00:00:00 +0000
+style Jan 1, 2001 at 12:00 AM
+year t=-63158400.0
+literal literal 2001
+day2 t=86400.0
+empty fmt nil=1

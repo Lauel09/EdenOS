@@ -1,0 +1,12 @@
+compile errNil=1 groups=2
+matches count=2
+m loc=0 len=5 g1=1,3 g2NotFound=0
+m loc=6 len=2 g1=7,1 g2NotFound=1
+replace <bbb|c> <b|> b
+first loc=0 len=5
+mutate X X b
+ci 1 cs 0
+dot 1 nodot 0
+anchors 1 noanchors 0
+invalid nil=1 domain=NSCocoaErrorDomain code=2048
+textresult groups=3

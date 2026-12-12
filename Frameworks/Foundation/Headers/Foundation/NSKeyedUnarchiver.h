@@ -9,7 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSCoder.h>
 #import <Foundation/NSMapTable.h>
 
-@class NSDictionary, NSMutableArray, NSMutableDictionary;
+@class NSDictionary, NSMutableArray, NSMutableDictionary, NSSet;
 
 FOUNDATION_EXPORT NSString *NSInvalidUnarchiveOperationException;
 
@@ -30,6 +30,8 @@ FOUNDATION_EXPORT NSString *NSInvalidUnarchiveOperationException;
 
 + unarchiveObjectWithData:(NSData *)data;
 + unarchiveObjectWithFile:(NSString *)path;
++ (id)unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error;
++ (id)unarchivedObjectOfClasses:(NSSet *)classes fromData:(NSData *)data error:(NSError **)error;
 
 - (BOOL)containsValueForKey:(NSString *)key;
 

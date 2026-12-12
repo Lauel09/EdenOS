@@ -1,0 +1,8 @@
+default same=1
+n1 count=1 name=diffcf.n1
+n2 count=1
+n1b count=2 object=foo infoa=1 infob=2
+removed count=2
+block count=1
+blockRemoved count=1
+n3 count=1 info=v

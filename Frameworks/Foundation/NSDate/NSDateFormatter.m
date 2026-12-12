@@ -186,7 +186,47 @@ extern const CFStringRef kCFDateFormatterTimeZoneKey;
 }
 
 - (NSDate*)dateFromString:(NSString*)string {
-    return NSDateWithStringDateFormatLocale(string, [self dateFormat], nil, _tz);
+    NSString *format = [self dateFormat];
+    CFLocaleRef loc = NULL;
+    NSString *ident = nil;
+
+    if ([_locale respondsToSelector:@selector(localeIdentifier)])
+        ident = [(NSLocale *)_locale localeIdentifier];
+    if ([ident length] > 0)
+        loc = CFLocaleCreate(NULL, (CFStringRef)ident);
+    if (loc == NULL)
+        loc = (CFLocaleRef)CFLocaleGetSystem();
+
+    CFDateFormatterStyle ds = kCFDateFormatterNoStyle, ts = kCFDateFormatterNoStyle;
+    if ([format length] == 0) {
+        ds = (CFDateFormatterStyle)_dateStyle;
+        ts = (CFDateFormatterStyle)_timeStyle;
+    }
+    CFDateFormatterRef fmt = CFDateFormatterCreate(NULL, loc, ds, ts);
+    if ([format length] > 0)
+        CFDateFormatterSetFormat(fmt, (CFStringRef)format);
+
+    NSString *tzName = nil;
+    if ([_tz respondsToSelector:@selector(name)])
+        tzName = [_tz name];
+    CFTimeZoneRef tz = NULL;
+    if ([tzName length] > 0)
+        tz = CFTimeZoneCreateWithName(NULL, (CFStringRef)tzName, true);
+    if (tz != NULL) {
+        CFDateFormatterSetProperty(fmt, kCFDateFormatterTimeZoneKey, tz);
+        CFRelease(tz);
+    }
+
+    CFDateRef dateRef = CFDateFormatterCreateDateFromString(NULL, fmt, (CFStringRef)string, NULL);
+    NSDate *result = nil;
+    if (dateRef != NULL) {
+        result = [NSDate dateWithTimeIntervalSinceReferenceDate:CFDateGetAbsoluteTime(dateRef)];
+        CFRelease(dateRef);
+    }
+    CFRelease(fmt);
+    if (loc != (CFLocaleRef)CFLocaleGetSystem())
+        CFRelease(loc);
+    return result;
 }
 
 - (NSArray *)shortStandaloneWeekdaySymbols {

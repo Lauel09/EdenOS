@@ -39,6 +39,8 @@ typedef uint64_t NSTextCheckingTypes;
 @interface NSTextCheckingResult : NSObject {
     NSTextCheckingType _resultType;
     NSRange _range;
+    NSRange *_ranges;
+    NSUInteger _rangeCount;
     NSDictionary *_properties;
 }
 
@@ -53,6 +55,9 @@ typedef uint64_t NSTextCheckingTypes;
 + (NSTextCheckingResult *)quoteCheckingResultWithRange:(NSRange)range replacementString:(NSString *)replacement;
 + (NSTextCheckingResult *)replacementCheckingResultWithRange:(NSRange)range replacementString:(NSString *)replacement;
 + (NSTextCheckingResult *)spellCheckingResultWithRange:(NSRange)range;
+
+@property(readonly) NSUInteger numberOfRanges;
+- (NSRange)rangeAtIndex:(NSUInteger)idx;
 
 @property(readonly) NSDictionary *addressComponents;
 @property(readonly) NSDate *date;

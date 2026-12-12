@@ -1,0 +1,15 @@
+sync=1
+s hello
+i 42
+d 3.50
+b 1
+a x,y
+dict 7
+data bytes
+missing nil=1 int=0 bool=0
+domain count=8
+reg R i 42
+removed nil=1
+types i=NSNumber d=NSNumber b=NSNumber a=NSArray
+objcType i=q d=d b=c
+afterRemove count=0
