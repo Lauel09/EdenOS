@@ -86,7 +86,7 @@ case $ARCH in
 esac
 [ "$ARCH" = aarch64 ] && ARCH=arm64
 
-BUILD_DIR=$ROOT/../build
+BUILD_DIR=${EDEN_BUILD_DIR:-$ROOT/../build}
 STATE=$BUILD_DIR/.macbuild-state
 [ -n "$LOG" ] || LOG="$(dirname "$ROOT")/build-$STAGE.log"
 
@@ -103,9 +103,11 @@ STATE=$BUILD_DIR/.macbuild-state
 ARM64_BMAKE_ARGS=
 if [ "$ARCH" = arm64 ]; then
     _tc="$BUILD_DIR/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
-    _wrapdir="$BUILD_DIR/out/arm64-obj/tools"
-    mkdir -p "$_wrapdir" "$BUILD_DIR/sysroot-arm64" \
-        "$BUILD_DIR/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
+    _ARM64_SYSROOT=${SYSROOT_DIR:-$BUILD_DIR/sysroot-arm64}
+    _ARM64_SDKROOT=${RAVYN_SDKROOT:-$BUILD_DIR/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk}
+    _ARM64_OBJDIR=${MAKEOBJDIRPREFIX:-$BUILD_DIR/out/arm64-obj}
+    _wrapdir="$_ARM64_OBJDIR/tools"
+    mkdir -p "$_wrapdir" "$_ARM64_SYSROOT" "$_ARM64_SDKROOT"
     # Unset MACOSX_DEPLOYMENT_TARGET: the top Makefile exports it (=10.15),
     # and clang errors "conflicting deployment targets ... present in
     # environment" when it is set but no -mmacos-version-min flag is given
@@ -114,7 +116,7 @@ if [ "$ARCH" = arm64 ]; then
     printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang" --target=aarch64-apple-darwin "$@"\n' "$_tc" > "$_wrapdir/clang-arm64"
     printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang++" --target=aarch64-apple-darwin "$@"\n' "$_tc" > "$_wrapdir/clang++-arm64"
     chmod +x "$_wrapdir/clang-arm64" "$_wrapdir/clang++-arm64"
-    MAKEOBJDIRPREFIX="$BUILD_DIR/out/arm64-obj"
+    MAKEOBJDIRPREFIX="$_ARM64_OBJDIR"
     export MAKEOBJDIRPREFIX
     # CC/CXX go through the environment, NOT the bmake command line: a
     # command-line CC would override makefile `CC := ${HOST_CC}` in
@@ -287,9 +289,9 @@ fi
 
 if [ "$ARCH" = arm64 ]; then
     set -- "TARGET_ARCH=$ARCH" \
-        "SYSROOT_DIR=$BUILD_DIR/sysroot-arm64" \
-        "RAVYN_SDKROOT=$BUILD_DIR/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk" \
-        "MAKEOBJDIRPREFIX=$BUILD_DIR/out/arm64-obj" \
+        "SYSROOT_DIR=$_ARM64_SYSROOT" \
+        "RAVYN_SDKROOT=$_ARM64_SDKROOT" \
+        "MAKEOBJDIRPREFIX=$_ARM64_OBJDIR" \
         "HOST_CC=/usr/bin/clang" \
         "HOST_CXX=/usr/bin/clang++" \
         "LLVM_VERSION_MAJOR=$_lvmaj" \
@@ -299,6 +301,7 @@ if [ "$ARCH" = arm64 ]; then
 else
     set -- "TARGET_ARCH=$ARCH"
 fi
+[ -n "${EDEN_BUILD_DIR:-}" ] && set -- "$@" "ROOT_BINARY_DIR=$BUILD_DIR"
 [ "$KEEP_GOING" = 1 ] && set -- "$@" -k
 [ "$DRY_RUN" = 1 ] && set -- "$@" -n
 [ -n "$JOBS_ARG" ] && set -- "$@" "$JOBS_ARG"

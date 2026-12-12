@@ -9,12 +9,26 @@ PROG="$FLEET/progress/$LANE.md"; mkdir -p "$FLEET/progress"
 STICKY=""
 DB=${OPENCODE_DB:-$HOME/.local/share/opencode/opencode.db}
 TITLE="eden-lane-$LANE"
+[ "$LANE" = COORD ] && [ -s "$FLEET/coord.engine" ] && exec "$FLEET/coord-claude.sh" "$@"
 cd "${LANE_DIR:-.}" || exit 2
 mkdir -p "$FLEET/cooldown"; touch "$LOG"
 
 log() { echo "[lane.sh $LANE $(date '+%H:%M:%S')] $*" >> "$LOG"; }
 q() { sqlite3 "file:$DB?mode=ro" "$1" 2>/dev/null; }
 key() { echo "$1" | tr '/' '_'; }
+if [ "${LANE_WORKTREE:-0}" = 1 ]; then
+    _wt_parent=${EDEN_PARENT:-$(CDPATH= cd -- "$(dirname -- "${LANE_DIR:-$FLEET/../eden-os}")" && pwd -P)}
+    LANE_WORKTREE_DIR=${LANE_WORKTREE_DIR:-$_wt_parent/wt/$LANE}
+    export LANE_WORKTREE=1 EDEN_LANE=$LANE LANE_WORKTREE_DIR
+    export SYSROOT="$_wt_parent/build/sysroot-$LANE"
+    export SYSROOT_DIR=$SYSROOT
+    export EDEN_BUILD_DIR=${EDEN_BUILD_DIR:-$_wt_parent/build}
+    export MAKEOBJDIRPREFIX=${MAKEOBJDIRPREFIX:-$EDEN_BUILD_DIR/out/arm64-obj-$LANE}
+    mkdir -p "$MAKEOBJDIRPREFIX"
+    if [ -d "$LANE_WORKTREE_DIR" ]; then cd "$LANE_WORKTREE_DIR" || exit 2; else log "LANE_WORKTREE=1 but $LANE_WORKTREE_DIR missing; run: sh tools/fleet/wt.sh create $LANE (staying in $(pwd))"; fi
+    log "worktree mode: cwd=$(pwd) SYSROOT=$SYSROOT MAKEOBJDIRPREFIX=$MAKEOBJDIRPREFIX"
+    unset _wt_parent
+fi
 
 pick_model() {
     local now m until
