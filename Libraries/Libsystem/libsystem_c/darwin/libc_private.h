@@ -36,7 +36,12 @@ struct _libc_functions {
 	void (*atfork_parent)(void); // version 1
 	void (*atfork_child)(void); // version 1
 	char *(*dirhelper)(int, char *, size_t); // version 1
+	void (*atfork_prepare_v2)(unsigned int flags, ...); // version 2
+	void (*atfork_parent_v2)(unsigned int flags, ...); // version 2
+	void (*atfork_child_v2)(unsigned int flags, ...); // version 2
 };
+
+#define LIBSYSTEM_ATFORK_HANDLERS_ONLY_FLAG 1
 
 struct ProgramVars; // forward reference
 

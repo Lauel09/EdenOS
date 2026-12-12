@@ -1,0 +1,8 @@
+ret_child_zero=0
+child_pid_ne_parent=1
+child_ppid_eq_parent=0
+shared_var=1
+exited=1 status=7
+parent_not_blocked=1
+user_atfork_called=0
+exec_status=3
