@@ -1,0 +1,316 @@
+#!/bin/sh
+set -u
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+FLEET=${REQ_FLEET:-$ROOT/../fleet}
+BUILD=${REQ_BUILD:-$ROOT/../build}
+OUTBASE=${REQ_OUT:-$ROOT/out/arm64-bulktest}
+TESTER=${REQ_TESTER:-BULKTEST}
+BASE=${REQ_BASELINE:-$BUILD/sysroot-arm64-good}
+SYS=${REQ_SYSROOT:-$BUILD/sysroot-arm64}
+
+LANE=
+ROUND=1
+DRY=0
+KEEP=0
+NEXT=0
+FORCE=0
+
+usage() {
+    echo "usage: req-run.sh <LANE> [--round N] [--dry] [--keep] [--force]" >&2
+    echo "       req-run.sh --next [--dry]" >&2
+    exit 5
+}
+
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --next) NEXT=1 ;;
+        --dry) DRY=1 ;;
+        --keep) KEEP=1 ;;
+        --force) FORCE=1 ;;
+        --round) shift; [ $# -gt 0 ] || usage; ROUND=$1 ;;
+        --round=*) ROUND=${1#--round=} ;;
+        -*) usage ;;
+        *) [ -z "$LANE" ] || usage; LANE=$1 ;;
+    esac
+    shift
+done
+[ "$NEXT" = 1 ] || [ -n "$LANE" ] || usage
+case "$ROUND" in ''|*[!0-9]*) usage ;; esac
+
+note() { echo "REQ-RUN: $*" >&2; }
+die() { _rc=$1; shift; echo "REQ-RUN: $*" >&2; exit "$_rc"; }
+
+file_mtime() {
+    stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0
+}
+
+extract_block() {
+    awk '/^[ \t]*```req[ \t]*$/{f=1;next} f&&/^[ \t]*```[ \t]*$/{exit} f' "$1"
+}
+
+trim() { printf '%s' "$1" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
+
+parse_req() {
+    _req=$1; _dir=$2
+    rm -rf "$_dir"; mkdir -p "$_dir"
+    extract_block "$_req" > "$_dir/block"
+    [ -s "$_dir/block" ] || return 1
+    _cur=
+    while IFS= read -r _line || [ -n "$_line" ]; do
+        case "$_line" in
+            ''|'#'*) continue ;;
+            ' '*|"	"*)
+                _v=$(trim "$_line")
+                [ -n "$_cur" ] && [ -n "$_v" ] && printf '%s\n' "$_v" >> "$_dir/$_cur"
+                ;;
+            *:*)
+                _k=$(trim "${_line%%:*}")
+                _v=$(trim "${_line#*:}")
+                _cur=$_k
+                [ -n "$_k" ] || return 1
+                [ -n "$_v" ] && printf '%s\n' "$_v" > "$_dir/$_k"
+                ;;
+            *) return 1 ;;
+        esac
+    done < "$_dir/block"
+    return 0
+}
+
+val() {
+    if [ -f "$1/$2" ]; then sed -n 1p "$1/$2"; else printf '%s' "${3:-}"; fi
+}
+
+claim_dir() {
+    _lane=$1; _mt=$2; _root=$3; _force=$4
+    _c="$_root/$_lane-$_mt"
+    if [ -d "$_c" ]; then
+        [ "$_force" = 1 ] || return 1
+        rm -rf "$_c"
+    fi
+    mkdir "$_c" 2>/dev/null || return 1
+    printf '%s %s %s %s\n' "$TESTER" "$$" "$(date)" "$_lane" > "$_c/owner"
+    printf '%s\n' "$_c"
+}
+
+pick_next() {
+    for _f in "$FLEET"/test-requests/*.md; do
+        [ -f "$_f" ] || continue
+        _l=$(basename "$_f" .md)
+        _blk=$(extract_block "$_f")
+        [ -n "$_blk" ] || continue
+        printf '%s\n' "$_blk" | grep -Eq '^ready:[[:space:]]*no[[:space:]]*$' && continue
+        _mt=$(file_mtime "$_f")
+        [ -d "$FLEET/claims/$_l-$_mt" ] && continue
+        printf '%s %s\n' "$_mt" "$_f"
+    done | sort -n | head -1
+}
+
+if [ "$NEXT" = 1 ]; then
+    _pick=$(pick_next)
+    [ -n "$_pick" ] || die 3 "--next: no READY unclaimed request"
+    _mt=${_pick%% *}
+    _req=${_pick#* }
+    LANE=$(basename "$_req" .md)
+    ROUND=1
+else
+    _req="$FLEET/test-requests/$LANE.md"
+    [ -f "$_req" ] || die 4 "no request file: $_req"
+    _mt=$(file_mtime "$_req")
+fi
+
+WORK="$ROOT/out/$LANE/req-run"
+rm -rf "$WORK"; mkdir -p "$WORK"
+parse_req "$_req" "$WORK/parsed" || die 4 "$LANE request has no usable req block (free-form; testers handle those by hand)"
+
+if [ "$(val "$WORK/parsed" shots no)" = yes ]; then
+    die 5 "$LANE: shots: yes is not supported by req-run v1; handle this request by hand"
+fi
+if [ -f "$WORK/parsed/probes" ]; then
+    _n=0
+    while IFS= read -r _p; do
+        _n=$((_n + 1))
+        case "$_p" in *" => "*) ;; *) die 5 "$LANE: probe $_n has no ' => ' separator: $_p" ;; esac
+    done < "$WORK/parsed/probes"
+fi
+
+if [ "$DRY" = 1 ]; then
+    CLAIMS="$WORK/claims"
+    mkdir -p "$CLAIMS"
+    rm -rf "$CLAIMS/$LANE-$_mt"
+    mkdir "$CLAIMS/$LANE-$_mt"
+    OUT="$OUTBASE/req-$LANE-dry"
+else
+    _claim=$(claim_dir "$LANE" "$_mt" "$FLEET/claims" "$FORCE") || \
+        die 3 "$LANE request (mtime $_mt) already claimed: $FLEET/claims/$LANE-$_mt"
+    OUT="$OUTBASE/req-$LANE"
+fi
+CLONE="$OUT/root"
+mkdir -p "$OUT"
+note "lane=$LANE round=$ROUND tester=$TESTER req=$_req mtime=$_mt out=$OUT claim=${_claim:-$CLAIMS/$LANE-$_mt}"
+
+T0=$(date +%s)
+[ -d "$BASE" ] || die 1 "baseline sysroot missing: $BASE"
+rm -rf "$CLONE"
+cp -cR "$BASE" "$CLONE" 2>/dev/null || cp -R "$BASE" "$CLONE" || die 1 "clone failed: $BASE -> $CLONE"
+T1=$(date +%s)
+
+NART=0
+if [ -f "$WORK/parsed/artifacts" ]; then
+    while IFS= read -r _a; do
+        NART=$((NART + 1))
+        _path=$(printf '%s' "$_a" | awk '{print $1}')
+        _sha=$(printf '%s' "$_a" | awk '{print $2}')
+        _src=$(printf '%s' "$_a" | awk '{print $3}')
+        [ -n "$_path" ] && [ -n "$_sha" ] || die 5 "$LANE: bad artifact line: $_a"
+        _sha=$(printf '%s' "$_sha" | tr 'A-F' 'a-f')
+        if [ -z "$_src" ]; then
+            _src="$SYS/$_path"
+        else
+            case "$_src" in /*) ;; *) _src="$ROOT/$_src" ;; esac
+        fi
+        [ -e "$_src" ] || [ -L "$_src" ] || die 1 "$LANE: artifact source missing: $_src ($_path)"
+        _got=$(shasum -a 256 "$_src" | cut -d' ' -f1)
+        case "$_got" in
+            "$_sha"*) ;;
+            *) die 1 "$LANE: artifact sha mismatch $_path want=$_sha got=$_got src=$_src" ;;
+        esac
+        _dst="$CLONE/$_path"
+        mkdir -p "$(dirname "$_dst")"
+        rm -f "$_dst"
+        if [ -L "$_src" ]; then
+            ln -s "$(readlink "$_src")" "$_dst"
+        else
+            cp -c "$_src" "$_dst" 2>/dev/null || cp -p "$_src" "$_dst" || die 1 "$LANE: overlay copy failed: $_path"
+        fi
+        note "artifact ok ${_got%"${_got#????????????????}"} $_path"
+    done < "$WORK/parsed/artifacts"
+fi
+if [ -f "$WORK/parsed/remove" ]; then
+    while IFS= read -r _r; do
+        [ -n "$_r" ] || continue
+        rm -rf "$CLONE/$_r"
+        note "removed $_r"
+    done < "$WORK/parsed/remove"
+fi
+
+if [ -f "$WORK/parsed/probes" ]; then
+    _gs="$CLONE/usr/local/share/gate-cmds.sh"
+    mkdir -p "$(dirname "$_gs")"
+    {
+        echo '#!/bin/sh'
+        _n=0
+        while IFS= read -r _p; do
+            _n=$((_n + 1))
+            _cmd=${_p%%" => "*}
+            echo "echo REQ-BEGIN-$_n"
+            echo "$_cmd"
+            echo "echo REQ-END-$_n rc=\$?"
+        done < "$WORK/parsed/probes"
+        echo 'echo GATE-OK'
+    } > "$_gs"
+    chmod 755 "$_gs"
+fi
+T2=$(date +%s)
+
+BA=$(val "$WORK/parsed" boot_args "")
+SMP=$(val "$WORK/parsed" smp 1)
+TS=$(val "$WORK/parsed" timeout_s 900)
+case "$SMP" in ''|*[!0-9]*) SMP=1 ;; esac
+case "$TS" in ''|*[!0-9]*) TS=900 ;; esac
+
+export EDEN_PE=python EDEN_FAT=python EDEN_HFS=python EDEN_ELF=python EDEN_DISK=python
+export EDEN_VERIFY=python EDEN_KCGEN=python EDEN_STAMP=python
+
+if [ "$DRY" = 1 ]; then
+    note "dry: mkimage only (no boot)"
+    ( cd "$ROOT" && sh tools/mkimage.sh --arch arm64 --format real --root "$CLONE" \
+        --boot-args "${BA:-serial=3}" -o "$OUT/gate.img" --verify ) > "$OUT/mkimage.log" 2>&1
+    _mk=$?
+    T3=$(date +%s)
+    [ "$_mk" = 0 ] || { tail -5 "$OUT/mkimage.log" >&2; die 1 "$LANE: dry mkimage failed (see $OUT/mkimage.log)"; }
+    [ "$KEEP" = 1 ] || rm -rf "$CLONE"
+    _w=$((T3 - T0))
+    echo "REQ-RUN $LANE DRY-PASS wall=${_w}s clone=$((T1-T0))s overlay=$((T2-T1))s mkimage=$((T3-T2))s artifacts=$NART logs=$OUT"
+    exit 0
+fi
+
+note "boot: GATE_MODE=serial smp=$SMP timeout=${TS}s boot_args=${BA:-<none>}"
+GATE_OUT="$OUT" GATE_MODE=serial GATE_SYSROOT="$CLONE" GATE_BOOT_ARGS="$BA" \
+    GATE_SMP="$SMP" GATE_TIMEOUT_S="$TS" GATE_DRIVER_TIMEOUT_S="$TS" \
+    sh tools/tests/A64-gate-boot.sh > "$OUT/gate-boot.log" 2>&1
+GATE_RC=$?
+T3=$(date +%s)
+note "gate rc=$GATE_RC (log $OUT/gate-boot.log)"
+
+VERDICT=PASS
+WHY=
+if [ "$GATE_RC" = 0 ]; then
+    :
+elif [ "$GATE_RC" = 2 ]; then
+    VERDICT=FAIL
+    WHY="serial driver session failed"
+else
+    if grep -aqE 'panic\(|Debugger called:|Kernel trap|Fatal trap|double fault|Triple fault' "$OUT/serial.log" 2>/dev/null; then
+        VERDICT=FAIL
+        WHY="boot fast-fail signature in serial.log"
+    else
+        VERDICT=BLOCKED
+        WHY="boot/image/driver did not complete (gate rc=$GATE_RC)"
+    fi
+fi
+
+NPROBES=0
+NOK=0
+PROBE_LINES=
+if [ -f "$WORK/parsed/probes" ]; then
+    tr -d '\r' < "$OUT/serial.log" > "$WORK/serial-clean.txt" 2>/dev/null || : > "$WORK/serial-clean.txt"
+    _n=0
+    while IFS= read -r _p; do
+        _n=$((_n + 1))
+        NPROBES=$((_n))
+        _cmd=${_p%%" => "*}
+        _re=${_p#*" => "}
+        _slice="$WORK/probe-$_n.txt"
+        awk -v b="REQ-BEGIN-$_n" -v e="REQ-END-$_n" '$0==b{f=1;next} $0==e{f=0} f' \
+            "$WORK/serial-clean.txt" > "$_slice"
+        if [ -s "$_slice" ] && grep -Eq -- "$_re" "$_slice"; then
+            NOK=$((NOK + 1))
+            _st=PASS
+        else
+            _st=FAIL
+            VERDICT=FAIL
+            [ -n "$WHY" ] || WHY="probe $_n marker missing"
+        fi
+        _ev=$(grep -v -e '^[[:space:]]*$' "$_slice" 2>/dev/null | head -1 | cut -c1-160)
+        PROBE_LINES="$PROBE_LINES
+- probe $_n $_st cmd=[$_cmd] expect=[$_re] first=[${_ev:-<no output>}]"
+    done < "$WORK/parsed/probes"
+fi
+
+_w=$((T3 - T0))
+_now=$(date '+%Y-%m-%d %H:%M:%S %Z')
+{
+    printf '\n## REQ-RUN %s r%s %s %s\n' "$LANE" "$ROUND" "$VERDICT" "$_now"
+    printf -- '- req: ../fleet/test-requests/%s.md mtime=%s tester=%s\n' "$LANE" "$_mt" "$TESTER"
+    printf -- '- baseline: ../build/sysroot-arm64-good kernel=%s\n' "$(shasum -a 256 "$BASE/System/Library/Kernels/kernel" 2>/dev/null | cut -c1-16)"
+    printf -- '- artifacts overlaid: %s\n' "$NART"
+    printf -- '- probes: %s/%s matched%s\n' "$NOK" "$NPROBES" "${WHY:+; why: $WHY}"
+    printf -- '%s\n' "$PROBE_LINES" | grep -v '^$'
+    printf -- '- logs: %s/{serial.log,driver.log,gate-boot.log,mkimage.log}\n' "$OUT"
+    printf -- '- timing: wall=%ss clone=%ss overlay=%ss boot=%ss\n' "$_w" "$((T1-T0))" "$((T2-T1))" "$((T3-T2))"
+} >> "$FLEET/test-results/$LANE.md"
+
+printf '| REQ-%s-r%s (%s) | %s | baseline clone + %s artifacts | not run | not run | not run | req-run %s: %s/%s probes%s | R9 |\n' \
+    "$LANE" "$ROUND" "$TESTER" "$(date '+%Y-%m-%d %H:%M')" "$NART" "$VERDICT" "$NOK" "$NPROBES" "${WHY:+ ($WHY)}" \
+    >> "$FLEET/test-results/SUMMARY.md"
+
+[ "$KEEP" = 1 ] || rm -rf "$CLONE"
+
+case "$VERDICT" in
+    PASS) _rc=0 ;;
+    FAIL) _rc=1 ;;
+    *) _rc=2 ;;
+esac
+echo "REQ-RUN $LANE r$ROUND $VERDICT wall=${_w}s probes=$NOK/$NPROBES logs=$OUT"
+exit "$_rc"

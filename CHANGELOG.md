@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-12 — H4 req-run PASS: one-command test request runner (2/2 probes, 40s boot on baseline clone; needs pending mkimage --root and gate-boot changes)
+
 ## 2026-12-12 — C5 XNU/libSystem parity probes PASS (7 differential probes; 3 known XNU 19.6 variances)
 
 ## 2026-12-12 — B3 corpus-cli CORPUS gate PASS (27/38 unmodified macOS arm64 cases; arm64e exec grading, macOS 26.3.1 identity)
