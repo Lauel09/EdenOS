@@ -20,9 +20,11 @@
  *   host probe: tools/tests/w4-cgs-probe.c -- error codes
  */
 #include "SkyLight.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <pthread.h>
 #include <mach/mach.h>
 #include <servers/bootstrap.h>
 #include <CoreFoundation/CFString.h>
@@ -30,37 +32,227 @@
 #include <WindowServer/message.h>
 #include <WindowServer/rpc.h>
 
-/* Connection ids are process-local integers.  The value is not part of the
- * ABI (the host returns a process-specific number); only validity is
- * observable and deterministic, and w4-cgs-probe.c compares validity. */
-static CGSConnectionID sls_next_id = 0x10000;
-static CGSConnectionID sls_main_id = 0;
+/* --- connection core: Apple's first-connection client path.
+ *
+ * Wire facts: Docs/specs/skylight-mig.md (MIG 40202/40254/40273) and the host
+ * trace tools/tests/skylight-probe2/host-trace.txt.  Connection ids are
+ * process-local (host: only validity is observable, w4-cgs-probe.c); the
+ * event port is a client-created receive port whose send right the request
+ * hands to the server (host probe: mach_port_type RECV|SEND, stable per
+ * connection).  The host sends two client ports in 40202; which one
+ * SLSGetEventPort returns is INFO_NEEDED, the first is used here. */
+#define SLS_MAX_CONN 32
 
-static CGSConnectionID sls_main(void)
+struct sls_conn {
+    int used;
+    CGSConnectionID cid;
+    mach_port_t port[2];    /* server send rights from the 40202 reply */
+    mach_port_t event;      /* client event port, receive right kept */
+    mach_port_t event2;     /* second client port the request carries */
+    uint32_t ticket;
+};
+
+static struct sls_conn sls_conns[SLS_MAX_CONN];
+static CGSConnectionID sls_next_id = 0x10000;
+static CGSConnectionID sls_main_id;
+static mach_port_t sls_service_port = MACH_PORT_NULL;
+static pthread_mutex_t sls_lock = PTHREAD_MUTEX_INITIALIZER;
+static int sls_connect_failed;
+
+static struct sls_conn *sls_conn_find(CGSConnectionID cid)
 {
-    if (sls_main_id == 0)
-        sls_main_id = sls_next_id++;
-    return sls_main_id;
+    for (int i = 0; i < SLS_MAX_CONN; i++)
+        if (sls_conns[i].used && sls_conns[i].cid == cid)
+            return &sls_conns[i];
+    return NULL;
+}
+
+static mach_port_t sls_make_client_port(void)
+{
+    mach_port_t p = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &p)
+        != KERN_SUCCESS)
+        return MACH_PORT_NULL;
+    if (mach_port_insert_right(mach_task_self(), p, p,
+                               MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS) {
+        mach_port_destruct(mach_task_self(), p, 0, 0);
+        return MACH_PORT_NULL;
+    }
+    return p;
+}
+
+static void sls_release_conn(struct sls_conn *c)
+{
+    for (int i = 0; i < 2; i++) {
+        if (c->port[i] != MACH_PORT_NULL) {
+            mach_port_deallocate(mach_task_self(), c->port[i]);
+            c->port[i] = MACH_PORT_NULL;
+        }
+    }
+    mach_port_t p[2] = {c->event, c->event2};
+    for (int i = 0; i < 2; i++) {
+        if (p[i] == MACH_PORT_NULL)
+            continue;
+        mach_port_deallocate(mach_task_self(), p[i]);
+        mach_port_mod_refs(mach_task_self(), p[i], MACH_PORT_RIGHT_RECEIVE,
+                           -1);
+    }
+    c->event = c->event2 = MACH_PORT_NULL;
+    c->used = 0;
+}
+
+static int sls_service_lookup(void)
+{
+    if (sls_service_port != MACH_PORT_NULL)
+        return 1;
+    mach_port_t p = MACH_PORT_NULL;
+    if (bootstrap_look_up(bootstrap_port, "com.apple.CARenderServer", &p)
+        != KERN_SUCCESS)
+        return 0;
+    sls_service_port = p;
+    return 1;
+}
+
+/* Send one MIG message to the CARenderServer service port and receive its
+ * reply into the same buffer.  Returns 0 or the mach error. */
+static int sls_exchange(uint32_t *buf, mach_msg_size_t send_size,
+                        mach_msg_size_t recv_size, mach_port_t reply)
+{
+    mach_msg_header_t *h = (mach_msg_header_t *)buf;
+    h->msgh_remote_port = sls_service_port;
+    h->msgh_local_port = reply;
+    h->msgh_size = send_size;
+    kern_return_t kr = mach_msg(h, MACH_SEND_MSG | MACH_RCV_MSG, send_size,
+                                recv_size, reply, 1000, MACH_PORT_NULL);
+    return kr == KERN_SUCCESS ? 0 : (int)kr;
+}
+
+static int sls_connect_one(struct sls_conn *c, int session)
+{
+    uint32_t req[40];
+    mach_port_t reply = sls_make_client_port();
+    int ok = 0;
+    if (reply == MACH_PORT_NULL || !sls_service_lookup())
+        goto out;
+    c->event = sls_make_client_port();
+    c->event2 = sls_make_client_port();
+    if (c->event == MACH_PORT_NULL || c->event2 == MACH_PORT_NULL)
+        goto out;
+    memset(req, 0, sizeof(req));
+    mach_msg_header_t *h = (mach_msg_header_t *)req;
+    /* host trace bits 0x80131513 minus the voucher byte (the kernel supplies
+     * the voucher): complex, remote MOVE_SEND, local MAKE_SEND_ONCE. */
+    h->msgh_bits = 0x80001513u;
+    h->msgh_id = 40202;
+    req[6] = 5; /* 4 port descriptors + 1 OOL descriptor */
+    req[7] = c->event;
+    req[9] = 0x00130000u;
+    req[10] = c->event2;
+    req[12] = 0x00130000u;
+    req[15] = 0x00130000u;
+    req[18] = 0x00130000u;
+    req[21] = 0x01000100u;
+    req[24] = 1;
+    if (sls_exchange(req, 108, 152, reply) != 0)
+        goto out;
+    /* MOVE_SEND left only the receive rights: restore the send rights so the
+     * event ports are RECV|SEND like the host's. */
+    mach_port_insert_right(mach_task_self(), c->event, c->event,
+                           MACH_MSG_TYPE_MAKE_SEND);
+    mach_port_insert_right(mach_task_self(), c->event2, c->event2,
+                           MACH_MSG_TYPE_MAKE_SEND);
+    if (h->msgh_id != 40302 || h->msgh_size != 120 || req[6] != 2
+        || req[7] == MACH_PORT_NULL || req[10] == MACH_PORT_NULL)
+        goto out;
+    c->port[0] = req[7];
+    c->port[1] = req[10];
+    c->ticket = req[15];
+    if (session) {
+        static const int ids[2] = {40254, 40273};
+        static const uint32_t sizes[2] = {40, 48};
+        for (int i = 0; i < 2; i++) {
+            memset(req, 0, 24);
+            h = (mach_msg_header_t *)req;
+            h->msgh_bits = 0x00001513u;
+            h->msgh_id = ids[i];
+            if (sls_exchange(req, 24, 56, reply) != 0
+                || h->msgh_id != ids[i] + 100
+                || h->msgh_size != sizes[i])
+                goto out;
+        }
+    }
+    ok = 1;
+out:
+    if (reply != MACH_PORT_NULL) {
+        mach_port_deallocate(mach_task_self(), reply);
+        mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE,
+                           -1);
+    }
+    return ok;
+}
+
+static CGSConnectionID sls_new_conn_locked(int session)
+{
+    struct sls_conn *c = NULL;
+    for (int i = 0; i < SLS_MAX_CONN; i++)
+        if (!sls_conns[i].used) {
+            c = &sls_conns[i];
+            break;
+        }
+    if (c == NULL)
+        return 0;
+    memset(c, 0, sizeof(*c));
+    if (!sls_connect_one(c, session)) {
+        sls_release_conn(c);
+        return 0;
+    }
+    c->cid = sls_next_id++;
+    c->used = 1;
+    return c->cid;
 }
 
 /* spec 2: a function returning the same value as SLSMainConnectionID()
  * (CoreGraphics exports _CGSDefaultConnection for it). */
-CGSConnectionID _SLSDefaultConnection(void) { return sls_main(); }
+CGSConnectionID _SLSDefaultConnection(void) { return SLSMainConnectionID(); }
 
-static int sls_valid(CGSConnectionID cid)
+CGSConnectionID SLSMainConnectionID(void)
 {
-    return cid == sls_main() || (cid > 0 && cid < sls_next_id);
+    CGSConnectionID cid;
+    pthread_mutex_lock(&sls_lock);
+    if (sls_main_id == 0) {
+        sls_main_id = sls_new_conn_locked(1);
+        if (sls_main_id == 0) {
+            /* Compatibility fallback for boots without the SkyLight server:
+             * keep the old process-local id so CGS callers still work. */
+            sls_main_id = sls_next_id++;
+            if (!sls_connect_failed) {
+                fprintf(stderr, "[EDEN-UNIMPL] SkyLight: no "
+                        "com.apple.CARenderServer connection; local id\n");
+                sls_connect_failed = 1;
+            }
+        }
+    }
+    cid = sls_main_id;
+    pthread_mutex_unlock(&sls_lock);
+    return cid;
 }
 
-CGSConnectionID SLSMainConnectionID(void) { return sls_main(); }
-CGSConnectionID SLSDefaultConnectionForThread(void) { return sls_main(); }
+CGSConnectionID SLSDefaultConnectionForThread(void)
+{
+    return SLSMainConnectionID();
+}
 
 int SLSNewConnection(int zero, CGSConnectionID *outConnection)
 {
     (void)zero;
     if (outConnection == NULL)
         return kSLSErrorIllegalArgument;
-    *outConnection = sls_next_id++;
+    pthread_mutex_lock(&sls_lock);
+    CGSConnectionID cid = sls_new_conn_locked(0);
+    if (cid == 0)
+        cid = sls_next_id++;
+    pthread_mutex_unlock(&sls_lock);
+    *outConnection = cid;
     return kSLSErrorSuccess;
 }
 
@@ -69,9 +261,36 @@ int SLSReleaseConnection(CGSConnectionID cid)
     /* host probe tools/tests/w4-cgs-probe.c: releasing a valid (including the
      * main) connection returns 0, while an unknown id such as 0 returns
      * kCGErrorFailure (1000).  Apple keeps a refcount on the main connection. */
-    if (!sls_valid(cid))
+    if (cid == 0)
         return kSLSErrorFailure;
-    return kSLSErrorSuccess;
+    pthread_mutex_lock(&sls_lock);
+    if (cid == sls_main_id) {
+        pthread_mutex_unlock(&sls_lock);
+        return kSLSErrorSuccess;
+    }
+    struct sls_conn *c = sls_conn_find(cid);
+    if (c != NULL)
+        sls_release_conn(c);
+    pthread_mutex_unlock(&sls_lock);
+    return c != NULL ? kSLSErrorSuccess : kSLSErrorFailure;
+}
+
+/* Docs/specs/skylight-missing-8.md row 29: 2 args incl. an out-pointer,
+ * 8-byte return.  Host probe: invalid cid -> 1000 and the out port is not
+ * written; a valid cid returns the connection's event port every time. */
+int SLSGetEventPort(CGSConnectionID cid, unsigned int *outPort)
+{
+    if (outPort == NULL)
+        return kSLSErrorIllegalArgument;
+    pthread_mutex_lock(&sls_lock);
+    struct sls_conn *c = sls_conn_find(cid);
+    int ret = kSLSErrorFailure;
+    if (c != NULL) {
+        *outPort = c->event;
+        ret = kSLSErrorSuccess;
+    }
+    pthread_mutex_unlock(&sls_lock);
+    return ret;
 }
 
 /* Window state registry.  WindowServer has no RPC for querying an arbitrary
@@ -620,7 +839,7 @@ int SLSKitVersion(void) { return 0; }     /* host probe: 0 */
 bool SLSConnectionHasValidPort(unsigned int connectionID)
 {
     /* host probe: 1 for the calling connection (the current session). */
-    return (CGSConnectionID)connectionID == sls_main();
+    return (CGSConnectionID)connectionID == SLSMainConnectionID();
 }
 
 /* ------------------------------------------------------------------------- *

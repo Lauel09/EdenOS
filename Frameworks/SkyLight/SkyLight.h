@@ -247,6 +247,8 @@ int SLSHideCursor(CGSConnectionID cid);
 int SLSWarpCursorPosition(CGSConnectionID cid, float x, float y);
 int SLSGetCurrentCursorLocation(CGSConnectionID cid, CGPoint *outPoint);
 int SLSGetCurrentMouseButtonState(int ignored, unsigned int *outState);
+/* Docs/specs/skylight-missing-8.md row 29: out-pointer is a mach_port_t. */
+int SLSGetEventPort(CGSConnectionID cid, unsigned int *outPort);
 int SLSConnectionGetPID(CGSConnectionID cid, int *pid);
 int SLSConnectionGetPIDAndVersion(CGSConnectionID cid, int *pid, int *version);
 int SLSConnectionSetSpinning(CGSConnectionID cid, int spinning);
