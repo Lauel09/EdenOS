@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-12 — W4 guest SkyLight server endpoints PASS (35/35, R1-R9 green)
+- SkyLightServer daemon checks in the SkyLight Mach services and answers 40202/40208/40254/40273; other ids log and error. Host file is a host pair-test against this server.
+
 ## 2026-12-12 — F1 observability and B2 CoreServices umbrella PASS (guest, R1-R9 green)
 - EDEN_UNIMPL_LOG, uncaught-exception/fatal-signal printer, logged Libsystem stubs; libxpc fixes land with F4.
 - CoreServices re-exports and install name match the SDK; Security lands with B4.
