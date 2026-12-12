@@ -36,6 +36,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSEnumerator *)objectEnumerator;
 
 - (void)getObjects:(id *)objects andKeys:(id *)keys;
+- (void)getObjects:(id *)objects andKeys:(id *)keys count:(NSUInteger)count;
+- (void)enumerateKeysAndObjectsUsingBlock:(void (^)(id key, id obj, BOOL *stop))block;
 
 - (BOOL)isEqualToDictionary:(NSDictionary *)dictionary;
 

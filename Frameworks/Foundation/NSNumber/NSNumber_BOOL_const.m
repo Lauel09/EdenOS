@@ -7,6 +7,8 @@
  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 
-#if defined(__APPLE__)
-#import "NSNumber_BOOL_const_impl.h"
-#endif
+/* The boolean singletons live only in CoreFoundation (kCFBooleanTrue /
+ * kCFBooleanFalse, CFNumber.c); host binaries bind them to the CF ordinal
+ * and clang emits @YES/@NO references to CF's __kCFBooleanTrue storage.
+ * Defining a second pair here made Foundation-internal identity checks
+ * disagree with client-visible objects, so nothing is defined in this TU. */

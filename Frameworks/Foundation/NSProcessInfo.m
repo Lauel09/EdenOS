@@ -17,6 +17,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSPlatform_win32.h>
 #endif
 #import <objc/runtime.h>
+#include <unistd.h>
+#include <sys/sysctl.h>
+#include <sys/time.h>
 
 #import "NSCFString.h"
 #import "NSDarwinString.h"
@@ -53,18 +56,20 @@ const char * const *NSProcessInfoArgv=NULL;
 }
 
 -(NSUInteger)processorCount {
-   NSUnimplementedMethod();
-   return 0;
+   long n=sysconf(_SC_NPROCESSORS_ONLN);
+   return n>0 ? (NSUInteger)n : 1;
 }
 
 -(NSUInteger)activeProcessorCount {
-   NSUnimplementedMethod();
-   return 0;
+   return [self processorCount];
 }
 
 -(uint64_t)physicalMemory {
-   NSUnimplementedMethod();
-   return 0;
+   uint64_t mem=0;
+   size_t len=sizeof(mem);
+   if(sysctlbyname("hw.memsize",&mem,&len,NULL,0)!=0)
+    return 0;
+   return mem;
 }
 
 -(NSUInteger)operatingSystem {
@@ -139,8 +144,41 @@ const char * const *NSProcessInfoArgv=NULL;
     // Apple: "Version <major>.<minor> (Build <train>)".  The values are
     // OS-specific; the format is part of the ABI and must match exactly.
     // Host probe: Y3-fprobe pi_osver_fmt.
-    return [NSString stringWithFormat:@"Version 1.0 (Build 1A1)"];
+    NSDictionary *sv=[NSDictionary dictionaryWithContentsOfFile:@"/System/Library/CoreServices/SystemVersion.plist"];
+    NSString *ver=[sv objectForKey:@"ProductVersion"];
+    NSString *build=[sv objectForKey:@"ProductBuildVersion"];
+    if(ver==nil) ver=@"0";
+    if(build==nil) build=@"0";
+    return [NSString stringWithFormat:@"Version %@ (Build %@)",ver,build];
 #endif
+}
+
+-(NSOperatingSystemVersion)operatingSystemVersion {
+   NSOperatingSystemVersion v={0,0,0};
+   NSDictionary *sv=[NSDictionary dictionaryWithContentsOfFile:@"/System/Library/CoreServices/SystemVersion.plist"];
+   NSArray *parts=[[sv objectForKey:@"ProductVersion"] componentsSeparatedByString:@"."];
+   if([parts count]>0) v.majorVersion=[[parts objectAtIndex:0] integerValue];
+   if([parts count]>1) v.minorVersion=[[parts objectAtIndex:1] integerValue];
+   if([parts count]>2) v.patchVersion=[[parts objectAtIndex:2] integerValue];
+   return v;
+}
+
+-(BOOL)isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion)version {
+   NSOperatingSystemVersion v=[self operatingSystemVersion];
+   if(v.majorVersion!=version.majorVersion) return v.majorVersion>version.majorVersion;
+   if(v.minorVersion!=version.minorVersion) return v.minorVersion>version.minorVersion;
+   return v.patchVersion>=version.patchVersion;
+}
+
+-(NSTimeInterval)systemUptime {
+   struct timeval boot;
+   size_t len=sizeof(boot);
+   int mib[2]={CTL_KERN,KERN_BOOTTIME};
+   if(sysctl(mib,2,&boot,&len,NULL,0)!=0)
+    return 0;
+   struct timeval now;
+   gettimeofday(&now,NULL);
+   return (now.tv_sec-boot.tv_sec)+(now.tv_usec-boot.tv_usec)/1000000.0;
 }
 
 -(NSString *)hostName {
@@ -221,7 +259,7 @@ FOUNDATION_EXPORT void __NSInitializeProcess(int argc,const char *argv[]) {
     extern int __CFConstantStringClassReference[12];
 #endif
 
-    cls = objc_getClass("NSCFString");
+    cls = objc_getClass("__NSCFConstantString");
     memcpy(&__CFConstantStringClassReference, cls, sizeof(__CFConstantStringClassReference));
     
     // Override the compiler version of the class

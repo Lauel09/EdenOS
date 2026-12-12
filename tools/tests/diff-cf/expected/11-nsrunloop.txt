@@ -1,0 +1,13 @@
+nonNil 1 same 1
+cfEq 0
+defaultMode kCFRunLoopDefaultMode
+commonModes kCFRunLoopCommonModes commonEqCF 1
+defaultEqCF 1
+runModePast 1
+runInModeTimeout 1 elapsedPos 1
+diag preCopy
+diag postCopy 1
+diag postPerform
+performBlockFired 1
+diag preTimer
+timerNonNull 1

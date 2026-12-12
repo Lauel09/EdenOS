@@ -1,0 +1,11 @@
+double class=NSNumber type=d d=3.1400000000000001 f=3.1400001 ll=3 desc=3.14 str=3.14
+float class=NSNumber type=f d=3.1400001049041748 f=3.1400001 ll=3 desc=3.14 str=3.14
+zero class=NSNumber type=d d=0 f=0 ll=0 desc=0 str=0
+negzero class=NSNumber type=d d=-0 f=-0 ll=0 desc=-0 str=-0
+big class=NSNumber type=d d=1.0000000000000001e+300 f=inf ll=9223372036854775807 desc=1e+300 str=1e+300
+negzeroEq 1 negzeroSign 1
+eqInt 1 cmp 1
+inf class=NSNumber type=d d=inf f=inf ll=9223372036854775807 desc=inf str=inf
+neginf class=NSNumber type=d d=-inf f=-inf ll=-9223372036854775808 desc=-inf str=-inf
+nanClass NSNumber isnan 1
+hashEq 1

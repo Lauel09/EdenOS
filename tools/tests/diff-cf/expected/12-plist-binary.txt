@@ -1,0 +1,11 @@
+errNil 1 lenPos 1 magic 1
+roundtripEq 1 errNil 1 count 6
+elemClasses NSString NSNumber NSNumber NSDictionary NSData NSNumber
+badNil 1 errCode 3840
+cfDataEq 1 cfErrNull 1 lenEq 1 memEq 1 len 84 84
+elem 0 serOk 1 cfEq 1
+elem 1 serOk 1 cfEq 1
+elem 2 serOk 1 cfEq 1
+elem 3 serOk 1 cfEq 1
+elem 4 serOk 1 cfEq 1
+elem 5 serOk 1 cfEq 1

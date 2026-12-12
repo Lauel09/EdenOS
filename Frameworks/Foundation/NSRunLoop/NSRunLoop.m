@@ -20,8 +20,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSSelectInputSource.h>
 #import <Foundation/NSRaise.h>
 
-NSString * const NSDefaultRunLoopMode=@"kCFRunLoopDefaultMode";
-NSString * const NSRunLoopCommonModes=@"kCFRunLoopCommonModes";
+NSString * const NSDefaultRunLoopMode=(NSString *)@"kCFRunLoopDefaultMode";
+NSString * const NSRunLoopCommonModes=(NSString *)@"kCFRunLoopCommonModes";
+
+/* kCFRunLoopDefaultMode is an extern CFStringRef, not a compile-time
+   constant, so the globals start as literals and are repointed at CF's
+   constants during load (host: the pointers are identical). */
+__attribute__((constructor)) static void _NSRunLoopModeSetup(void) {
+   *(NSString **)(void *)&NSDefaultRunLoopMode=(NSString *)kCFRunLoopDefaultMode;
+   *(NSString **)(void *)&NSRunLoopCommonModes=(NSString *)kCFRunLoopCommonModes;
+}
 
 @implementation NSRunLoop
 
@@ -289,8 +297,7 @@ NSString * const NSRunLoopCommonModes=@"kCFRunLoopCommonModes";
 }
 
 -(void)performSelector:(SEL)selector target:target argument:argument order:(NSUInteger)order modes:(NSArray *)modes {
-   NSOrderedPerform *perform=[NSOrderedPerform orderedPerformWithSelector:selector target:target argument:argument order:order modes:[self resolveCommonModes:modes]];
-	@synchronized(_orderedPerforms)
+   NSOrderedPerform *perform=[NSOrderedPerform orderedPerformWithSelector:selector target:target argument:argument order:order modes:[self resolveCommonModes:modes]];	@synchronized(_orderedPerforms)
 	{
 		NSInteger count=[_orderedPerforms count];
 
@@ -304,6 +311,19 @@ NSString * const NSRunLoopCommonModes=@"kCFRunLoopCommonModes";
 		[_orderedPerforms insertObject:perform atIndex:count+1];
 	}
    [self _wakeUp];
+}
+
+-(void)_runBlock:(void (^)(void))block {
+   block();
+   [block release];
+}
+
+-(void)performBlock:(void (^)(void))block inModes:(NSArray *)modes {
+   [self performSelector:@selector(_runBlock:) target:self argument:(id)[block copy] order:0 modes:modes];
+}
+
+-(void)performBlock:(void (^)(void))block {
+   [self performBlock:block inModes:[NSArray arrayWithObject:NSDefaultRunLoopMode]];
 }
 
 -(void)cancelPerformSelector:(SEL)selector target:target argument:argument {

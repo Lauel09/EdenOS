@@ -1,0 +1,7 @@
+array class NSMutableArray super NSMutableArray count 2 item one 2 isNSArray 1
+dict class NSMutableDictionary count 1 val 9
+string class NSString len 5 isNSString 1
+data class NSData len 5 bytes ok
+mutstring class NSString len 3
+set class __NSCFSet count 2 contains 1
+setIsNSSet 1

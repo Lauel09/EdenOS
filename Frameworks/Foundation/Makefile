@@ -31,6 +31,8 @@ SRCS = 	NSFormatter.m \
 	NSDictionary/NSDictionary_mapTable.m \
 	NSArchiver.m \
 	NSAssertionHandler.m \
+	NSCFTypeClasses.m \
+	NSBlocks.m \
 	NSTimeZone/NSTimeZone.m \
 	NSTimeZone/NSTimeZone_absolute.m \
 	NSTimeZone/NSTimeZoneTransition.m \
@@ -87,6 +89,12 @@ SRCS = 	NSFormatter.m \
 	NSHashTable.m \
 	NSDirectoryEnumerator.m \
 	NSProcessInfo.m \
+	NSUUID.m \
+	NSNumber/NSConstantIntegerNumber.m \
+	NSNumber/NSConstantDoubleNumber.m \
+	NSNumber/NSConstantFloatNumber.m \
+	NSArray/NSConstantArray.m \
+	NSDictionary/NSConstantDictionary.m \
 	NSData/NSData.m \
 	NSData/NSData_mapped.m \
 	NSData/NSData_concrete.m \
@@ -367,6 +375,7 @@ LDFLAGS = --sysroot=${RAVYN_SDKROOT} -Wl,-current_version,1677.104.0 \
 CFLAGS.${file}.o = -I${.CURDIR}/NSString
 .endfor
 CFLAGS.NSAutoreleasePool.o = -I${ROOT_SOURCE_DIR}/Libraries/objc4
+CFLAGS.NSBlocks.o = -I${ROOT_SOURCE_DIR}/Libraries/Libsystem/libsystem_blocks
 CFLAGS.forwarding.o = -I${ROOT_SOURCE_DIR}/Libraries/objc4 \
 	-I${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders \
 	-I/nest/ravynos/Libraries/Libsystem/private \

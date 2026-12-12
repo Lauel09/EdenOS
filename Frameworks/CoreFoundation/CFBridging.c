@@ -45,7 +45,7 @@ NSRange NSMakeRange(NSUInteger location, NSUInteger length) {
 
 CF_EXPORT int _CFRuntimeRegisterObjCClass(CFTypeID typeID, uintptr_t cls)
 {
-    if (typeID < 0 && typeID >= __CFRuntimeClassTableSize)
+    if (typeID < 0 || typeID >= __CFRuntimeClassTableSize)
         return -1;
     TRACE("Registering ObjC class 0x%lx for type ID %d\n", cls, typeID);
     __CFRuntimeObjCClassTable[typeID] = cls;
@@ -54,6 +54,27 @@ CF_EXPORT int _CFRuntimeRegisterObjCClass(CFTypeID typeID, uintptr_t cls)
 
 CF_EXPORT void CFSetupFoundationBridging(void)
 {
+    extern Boolean __CFInitialized;
     TRACE("Setting up bridging\n");
     _CFRuntimeRegisterObjCClass(kNSCFTypeString, (uintptr_t)objc_lookUpClass("NSCFString"));
+    /* CF may not be initialized yet (Foundation's libmain constructor can run
+     * first), and registering a class then would shift the runtime class
+     * table that __CFInitialize memsets.  The boolean mapping is also set when
+     * the boolean type registers itself (CFNumber.c), so only refresh it here
+     * once CF is initialized. */
+    if (__CFInitialized) {
+        _CFRuntimeRegisterObjCClass(CFBooleanGetTypeID(), (uintptr_t)objc_lookUpClass("NSNumber_BOOL"));
+        _CFRuntimeSetInstanceTypeIDAndIsa((CFTypeRef)kCFBooleanTrue, CFBooleanGetTypeID());
+        _CFRuntimeSetInstanceTypeIDAndIsa((CFTypeRef)kCFBooleanFalse, CFBooleanGetTypeID());
+        /* Real ObjC faces for CF instances (Foundation/NSCFTypeClasses.m).
+         * CF still treats these isas as CF instances (they are in the
+         * table), so CF accessors keep reading the CF storage; ObjC
+         * messages reach the class methods, which forward to CF. */
+        _CFRuntimeRegisterObjCClass(CFArrayGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFArray"));
+        _CFRuntimeRegisterObjCClass(CFDictionaryGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFDictionary"));
+        _CFRuntimeRegisterObjCClass(CFSetGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFSet"));
+        _CFRuntimeRegisterObjCClass(CFDataGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFData"));
+        _CFRuntimeRegisterObjCClass(CFNumberGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFNumber"));
+        _CFRuntimeRegisterObjCClass(CFUUIDGetTypeID(), (uintptr_t)objc_lookUpClass("__NSCFType"));
+    }
 }

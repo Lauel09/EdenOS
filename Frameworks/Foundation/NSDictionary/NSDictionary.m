@@ -13,6 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSDictionary_mapTable.h>
 #import <Foundation/NSEnumerator_dictionaryObjects.h>
 #import <Foundation/NSPropertyListReader.h>
+#import <Foundation/NSPropertyList.h>
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSCoder.h>
 #import <Foundation/NSKeyedUnarchiver.h>
@@ -115,9 +116,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -initWithContentsOfFile:(NSString *)path {
-   NSDictionary *contents=[NSPropertyListReader dictionaryWithContentsOfFile:path];
+   /* Same parser as Apple: the CF-backed property list serialization, so
+      binary/XML/OpenStep files behave like NSPropertyListSerialization. */
+   NSData *data=[NSData dataWithContentsOfFile:path];
+   id contents=nil;
+   if(data!=nil)
+    contents=[NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
 
-   if(contents==nil){
+   if(![contents isKindOfClass:[NSDictionary class]]){
     [self dealloc];
     return nil;
    }
@@ -212,6 +218,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [self retain];
 }
 
+/* CF toll-free interop: CoreFoundation calls these private selectors on ObjC
+ * containers (CFDictionaryApplyFunction, CFBinaryPlist writer).  Apple's
+ * Foundation implements them; without them CF raises
+ * "no such selector: __apply:context:". */
+-(void)__apply:(void (*)(const void *, const void *, void *))applier context:(void *)context {
+   NSEnumerator *keys = [self keyEnumerator];
+   id key;
+   while ((key = [keys nextObject]) != nil)
+    applier(key, [self objectForKey:key], context);
+}
+
+-(BOOL)__getValue:(id *)value forKey:(id)key {
+   id object = [self objectForKey:key];
+   if (value) *value = object;
+   return object != nil;
+}
+
 -mutableCopy {
    return [[NSMutableDictionary allocWithZone:NULL] initWithDictionary:self];
 }
@@ -303,6 +326,26 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     objects[i]=value;
     keys[i]=key;
    }
+}
+
+-(void)getObjects:(id *)objects andKeys:(id *)keys count:(NSUInteger)count {
+   NSEnumerator *state=[self keyEnumerator];
+   id            key;
+   NSUInteger    i;
+
+   for(i=0;i<count && (key=[state nextObject])!=nil;i++){
+    keys[i]=key;
+    objects[i]=[self objectForKey:key];
+   }
+}
+
+-(void)enumerateKeysAndObjectsUsingBlock:(void (^)(id key, id obj, BOOL *stop))block {
+   BOOL stop=NO;
+   NSEnumerator *state=[self keyEnumerator];
+   id key;
+
+   while(!stop && (key=[state nextObject])!=nil)
+    block(key,[self objectForKey:key],&stop);
 }
 
 -(NSUInteger)hash {

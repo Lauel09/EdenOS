@@ -27,8 +27,11 @@ NSString * const NSDecimalNumberExactnessException=@"NSDecimalNumberExactnessExc
 @implementation NSDecimalNumber
 
 -initWithDecimal:(NSDecimal)decimal {
-    NSUnimplementedMethod();
-    return nil;
+    uint64_t mantissa = 0;
+    int i;
+    for (i = (int)decimal._length - 1; i >= 0; i--)
+        mantissa = (mantissa << 16) | decimal._mantissa[i];
+    return [self initWithMantissa:mantissa exponent:decimal._exponent isNegative:decimal._isNegative ? YES : NO];
 }
 
 -initWithMantissa:(uint64_t)mantissa exponent:(int16_t)exponent isNegative:(BOOL)flag {
@@ -64,8 +67,7 @@ NSString * const NSDecimalNumberExactnessException=@"NSDecimalNumberExactnessExc
 }
 
 +(NSDecimalNumber *)decimalNumberWithDecimal:(NSDecimal)decimal {
-    NSUnimplementedMethod();
-    return nil;
+    return [[NSAllocateObject(self, 0, NULL) initWithDecimal:decimal] autorelease];
 }
 
 +(NSDecimalNumber *)decimalNumberWithMantissa:(uint64_t)mantissa exponent:(int16_t)exponent isNegative:(BOOL)negative {
@@ -188,26 +190,28 @@ NSString * const NSDecimalNumberExactnessException=@"NSDecimalNumberExactnessExc
 }
 
 -(NSString *)descriptionWithLocale:(NSDictionary *)locale {
-    char digits[32], result[64];
+    char digits[32], result[256];
     snprintf(digits, sizeof(digits), "%llu", (unsigned long long)_mantissa);
     size_t n = strlen(digits);
     size_t k = 0;
-    if (_negative) result[k++] = '-';
-    if (_exponent >= 0 || n <= (size_t)(-(int)_exponent)) {
-        if (_exponent > 0) {
-            memcpy(result + k, digits, n); k += n;
-            int i; for (i = 0; i < _exponent; i++) result[k++] = '0';
+    if (_negative && _mantissa != 0) result[k++] = '-';
+    if (_exponent >= 0) {
+        if (k + n + (size_t)_exponent + 1 > sizeof(result)) return [NSString stringWithUTF8String:digits];
+        memcpy(result + k, digits, n); k += n;
+        int i; for (i = 0; i < _exponent; i++) result[k++] = '0';
+    } else {
+        size_t frac = (size_t)(-(int)_exponent);
+        if (frac < n) {
+            size_t point = n - frac;
+            memcpy(result + k, digits, point); k += point;
+            result[k++] = '.';
+            memcpy(result + k, digits + point, n - point); k += n - point;
         } else {
-            size_t zeros = (size_t)(-_exponent) - n;
+            if (k + 2 + (frac - n) + n + 1 > sizeof(result)) return [NSString stringWithUTF8String:digits];
             result[k++] = '0'; result[k++] = '.';
-            while (zeros--) result[k++] = '0';
+            size_t z; for (z = 0; z < frac - n; z++) result[k++] = '0';
             memcpy(result + k, digits, n); k += n;
         }
-    } else {
-        size_t point = n - (size_t)(-_exponent);
-        memcpy(result + k, digits, point); k += point;
-        result[k++] = '.';
-        memcpy(result + k, digits + point, n - point); k += n - point;
     }
     result[k] = 0;
     return [NSString stringWithUTF8String:result];

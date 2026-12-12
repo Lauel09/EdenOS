@@ -29,15 +29,19 @@
 #include <limits.h>
 #include <sys/types.h>
 
-typedef enum NSComparisonResult {
+#include <Foundation/NSObjCRuntime.h>
+
+/* Apple: typedef NS_ENUM(NSInteger, NSComparisonResult) - the enum is
+ * NSInteger-wide on the ABI (an int enum truncated compare: results to
+ * 0xFFFFFFFF instead of -1). */
+typedef NSInteger NSComparisonResult;
+enum {
     NSOrderedAscending = -1,
     NSOrderedSame = 0,
     NSOrderedDescending = 1
-} NSComparisonResult;
+};
 
 #define NSNotFound NSIntegerMax
-
-#include <Foundation/NSObjCRuntime.h>
 #include <objc/NSObject.h>
 
 @interface NSObject (Foundation)
@@ -58,6 +62,10 @@ typedef enum NSComparisonResult {
 @protocol NSCoding
 - initWithCoder:(NSCoder *)coder;
 - (void)encodeWithCoder:(NSCoder *)coder;
+@end
+
+@protocol NSSecureCoding <NSCoding>
++ (BOOL)supportsSecureCoding;
 @end
 
 void NSLog(NSString *format,...);

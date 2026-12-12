@@ -1,16 +1,46 @@
-# ObjC classes that Apple's CoreFoundation.tbd declares in `objc-classes`
-# and that ravyn's Foundation defines.  Apple's CoreFoundation binary exports
-# these class symbols directly (SDK: MacOSX.sdk CoreFoundation.tbd objc-classes),
-# so host-built binaries that link `-framework CoreFoundation` bind
-# `_OBJC_CLASS_$_NSArray` to CoreFoundation's dylib ordinal even when the
-# source only imports <Foundation/Foundation.h>.  ravyn's classes live in
-# Foundation, so CoreFoundation re-exports them from Foundation at install
-# time (A8-build-cf.sh, run after `world`).  A normal Makefile LDFLAGS step is
-# impossible: Frameworks/Makefile builds CoreFoundation before Foundation.
-# List = tbd objc-classes intersected with Foundation's exported classes
-# (26 of 41; the rest are CF-private classes ravyn's Foundation lacks).
+# Symbols Apple's CoreFoundation.tbd/dyld exports but ravyn's Foundation
+# defines; CF re-exports them (A8-build-cf.sh relink) so binaries binding
+# these to the CoreFoundation ordinal resolve. Generated 2026-12-12 (F2):
+# host CF exports (dyld_info) intersected with ravyn Foundation exports
+# (nm), minus symbols CF defines itself, plus the NSConstant* class set
+# clang literals bind to CF on macOS.
+_NSCurrentLocaleDidChangeNotification
+_NSDefaultRunLoopMode
+_NSGenericException
+_NSGetSizeAndAlignment
+_NSGregorianCalendar
+_NSInternalInconsistencyException
+_NSInvalidArgumentException
+_NSLocaleCalendar
+_NSLocaleCollationIdentifier
+_NSLocaleCountryCode
+_NSLocaleCurrencyCode
+_NSLocaleCurrencySymbol
+_NSLocaleDecimalSeparator
+_NSLocaleExemplarCharacterSet
+_NSLocaleGroupingSeparator
+_NSLocaleIdentifier
+_NSLocaleLanguageCode
+_NSLocaleMeasurementSystem
+_NSLocaleScriptCode
+_NSLocaleUsesMetricSystem
+_NSLocaleVariantCode
+_NSMallocException
+_NSRangeException
+_NSRunLoopCommonModes
+_NSStreamDataWrittenToMemoryStreamKey
+_NSStreamFileCurrentOffsetKey
+_NSStreamSocketSecurityLevelKey
+_NSStreamSocketSecurityLevelNegotiatedSSL
+_NSStreamSocketSecurityLevelNone
+_NSStreamSocketSecurityLevelSSLv2
+_NSStreamSocketSecurityLevelSSLv3
+_NSStreamSocketSecurityLevelTLSv1
+_NSSystemTimeZoneDidChangeNotification
 _OBJC_CLASS_$_NSArray
 _OBJC_CLASS_$_NSCalendar
+_OBJC_CLASS_$_NSConstantArray
+_OBJC_CLASS_$_NSConstantDictionary
 _OBJC_CLASS_$_NSData
 _OBJC_CLASS_$_NSDate
 _OBJC_CLASS_$_NSDateComponents
@@ -35,3 +65,43 @@ _OBJC_CLASS_$_NSTimeZone
 _OBJC_CLASS_$_NSTimer
 _OBJC_CLASS_$_NSURL
 _OBJC_CLASS_$_NSUserDefaults
+_OBJC_EHTYPE_$_NSException
+_OBJC_IVAR_$_NSConstantArray._count
+_OBJC_IVAR_$_NSConstantArray._objects
+_OBJC_IVAR_$_NSConstantDictionary._count
+_OBJC_IVAR_$_NSConstantDictionary._keys
+_OBJC_IVAR_$_NSConstantDictionary._objects
+_OBJC_IVAR_$_NSConstantDictionary._options
+_OBJC_IVAR_$_NSURL._baseURL
+_OBJC_METACLASS_$_NSArray
+_OBJC_METACLASS_$_NSCalendar
+_OBJC_METACLASS_$_NSConstantArray
+_OBJC_METACLASS_$_NSConstantDictionary
+_OBJC_METACLASS_$_NSData
+_OBJC_METACLASS_$_NSDate
+_OBJC_METACLASS_$_NSDateComponents
+_OBJC_METACLASS_$_NSDictionary
+_OBJC_METACLASS_$_NSEnumerator
+_OBJC_METACLASS_$_NSException
+_OBJC_METACLASS_$_NSInputStream
+_OBJC_METACLASS_$_NSInvocation
+_OBJC_METACLASS_$_NSLocale
+_OBJC_METACLASS_$_NSMethodSignature
+_OBJC_METACLASS_$_NSMutableArray
+_OBJC_METACLASS_$_NSMutableData
+_OBJC_METACLASS_$_NSMutableDictionary
+_OBJC_METACLASS_$_NSMutableSet
+_OBJC_METACLASS_$_NSNull
+_OBJC_METACLASS_$_NSOutputStream
+_OBJC_METACLASS_$_NSPort
+_OBJC_METACLASS_$_NSRunLoop
+_OBJC_METACLASS_$_NSSet
+_OBJC_METACLASS_$_NSStream
+_OBJC_METACLASS_$_NSTimeZone
+_OBJC_METACLASS_$_NSTimer
+_OBJC_METACLASS_$_NSURL
+_OBJC_METACLASS_$_NSUserDefaults
+___NSArray0__
+___NSArray0__struct
+___NSDictionary0__
+___NSDictionary0__struct

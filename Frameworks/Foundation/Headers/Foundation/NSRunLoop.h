@@ -46,6 +46,9 @@ FOUNDATION_EXPORT NSString *const NSRunLoopCommonModes;
 
 - (void)performSelector:(SEL)selector target:target argument:argument order:(NSUInteger)order modes:(NSArray *)modes;
 
+- (void)performBlock:(void (^)(void))block;
+- (void)performBlock:(void (^)(void))block inModes:(NSArray *)modes;
+
 - (void)cancelPerformSelector:(SEL)selector target:target argument:argument;
 - (void)cancelPerformSelectorsWithTarget:target;
 

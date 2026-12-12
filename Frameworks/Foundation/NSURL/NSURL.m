@@ -326,6 +326,8 @@ static void scan_net_loc(urlScanner *scanner,NSURL *url){
  
     if(code==';')
      consume_next(scanner);
+    else if(code=='[' || code==']')
+     consume_next(scanner);  /* RFC 3986 IP-literal delimiters */
     else
      break;
    }
@@ -355,13 +357,36 @@ static void scan_net_loc(urlScanner *scanner,NSURL *url){
 
    NSInteger portEnd=scanner->partLength;   
    int port;
-   
-   for(port=host;port<scanner->partLength;port++)
-    if(scanner->part[port]==':')
-     break;
+   BOOL bracketed=NO;
+   int hostStart=host;
+
+   if(host<scanner->partLength && scanner->part[host]=='['){
+    int close;
+
+    for(close=host+1;close<scanner->partLength;close++)
+     if(scanner->part[close]==']')
+      break;
+
+    if(close<scanner->partLength){
+     bracketed=YES;
+     hostStart=host+1;
+     hostEnd=close;
+     for(port=close+1;port<scanner->partLength;port++)
+      if(scanner->part[port]==':')
+       break;
+    }
+    else
+     port=scanner->partLength;
+   }
+   else {
+    for(port=host;port<scanner->partLength;port++)
+     if(scanner->part[port]==':')
+      break;
+   }
    
    if(port<scanner->partLength){
-    hostEnd=port;
+    if(!bracketed)
+     hostEnd=port;
     
     port++;
     NSString  *string=[[NSString alloc] initWithCharacters:scanner->part+port length:portEnd-port];
@@ -375,8 +400,8 @@ static void scan_net_loc(urlScanner *scanner,NSURL *url){
     [string release];
    }
    
-   if(hostEnd-host>0)
-    url->_host=[[NSString alloc] initWithCharacters:scanner->part+host length:hostEnd-host];
+   if(hostEnd-hostStart>0)
+    url->_host=[[NSString alloc] initWithCharacters:scanner->part+hostStart length:hostEnd-hostStart];
 }
 
 static BOOL scan_scheme(urlScanner *scanner,NSURL *url){
@@ -825,8 +850,49 @@ static NSMutableString *AssembleResourceSpecifier( NSMutableString *result, NSSt
 }
 
 -(NSURL *)standardizedURL {
-   NSUnimplementedMethod();
-   return nil;
+   /* RFC 3986 path normalization; host probe: 08-nsurl std lines. */
+   NSString *string=[self absoluteString];
+
+   if(string==nil)
+    return self;
+
+   NSString *prefix=@"";
+   NSString *rest=string;
+   NSRange scheme=[string rangeOfString:@"://"];
+
+   if(scheme.location!=NSNotFound){
+    prefix=[string substringToIndex:NSMaxRange(scheme)];
+    rest=[string substringFromIndex:NSMaxRange(scheme)];
+   }
+
+   NSString *tail=@"";
+   NSRange tailRange=[rest rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"?#"]];
+
+   if(tailRange.location!=NSNotFound){
+    tail=[rest substringFromIndex:tailRange.location];
+    rest=[rest substringToIndex:tailRange.location];
+   }
+
+   NSString *authority=nil;
+   NSString *path=rest;
+   NSRange slash=[rest rangeOfString:@"/"];
+
+   if(slash.location!=NSNotFound){
+    authority=[rest substringToIndex:slash.location];
+    path=[rest substringFromIndex:slash.location];
+   }
+
+   if([path length]==0)
+    return self;
+
+   NSString *normalized=NormalizePath(path);
+
+   if([path hasPrefix:@"/"] && ![normalized hasPrefix:@"/"])
+    normalized=[@"/" stringByAppendingString:normalized];
+
+   NSString *result=[NSString stringWithFormat:@"%@%@%@%@",prefix,authority?authority:@"",normalized,tail];
+
+   return [NSURL URLWithString:result];
 }
 
 - (NSString *)description;

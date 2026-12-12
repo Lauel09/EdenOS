@@ -228,3 +228,14 @@ extern int _CFStringCheckAndGetCharacters(CFStringRef str, CFRange range, UniCha
 }
 
 @end
+
+/* Host: the compiler's constant-string class is __NSCFConstantString, a
+ * subclass of __NSCFString.  The __CFConstantStringClassReference slot is
+ * pointed at it at process start (NSProcessInfo.m). */
+@implementation __NSCFConstantString
+
+- (BOOL)isNSCFConstantString__ {
+    return YES;
+}
+
+@end

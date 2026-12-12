@@ -1,0 +1,4 @@
+errNil 1 lenPos 1 startsXml 1 doctype 1 endsPlist 1
+roundtripEq 1
+sortedKeys 1
+openstep teeth lenPos 0 errNil 1

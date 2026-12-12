@@ -34,7 +34,7 @@ extern uint32_t _CFKeyedArchiverUIDGetValue(const void *uid);
  * binary, XML or old-style plist has exactly the same success/failure result
  * as CF on the host.  Convert the CF graph into Foundation objects because
  * this Foundation uses GNUstep map tables, not CF-backed toll-free objects. */
-static id W5CFToFoundation(CFTypeRef cf) {
+static id W5CFToFoundation(CFTypeRef cf, BOOL mutableContainers) {
     if (cf == NULL) return nil;
 
     CFTypeID type = CFGetTypeID(cf);
@@ -53,22 +53,27 @@ static id W5CFToFoundation(CFTypeRef cf) {
              * -keyEnumerator still prints it.  Apple: CFDictionary key
              * callbacks; host probe Z3-keyed top/objects_n. */
             id key = (id)keys[i];
-            id value = W5CFToFoundation(vals[i]);
+            id value = W5CFToFoundation(vals[i], mutableContainers);
             if (key != nil && value != nil) [result setObject:value forKey:key];
         }
         free(keys);
         free(vals);
-        return result;
+        /* Apple returns immutable containers for an immutable read: plain
+         * NSDictionary/NSArray, never a mutable subclass (host probe:
+         * [[plist objectAtIndex:3] isKindOfClass:[NSMutableDictionary class]]
+         * is NO).  -copy of the CF-backed mutable class yields a class that
+         * still inherits NSMutableDictionary, so build the plain class. */
+        return mutableContainers ? result : [[[NSDictionary alloc] initWithDictionary:result] autorelease];
     }
     if (type == CFArrayGetTypeID()) {
         CFArrayRef array = (CFArrayRef)cf;
         CFIndex count = CFArrayGetCount(array);
         NSMutableArray *result = [NSMutableArray arrayWithCapacity:count];
         for (CFIndex i = 0; i < count; i++) {
-            id item = W5CFToFoundation(CFArrayGetValueAtIndex(array, i));
+            id item = W5CFToFoundation(CFArrayGetValueAtIndex(array, i), mutableContainers);
             if (item != nil) [result addObject:item];
         }
-        return result;
+        return mutableContainers ? result : [[[NSArray alloc] initWithArray:result] autorelease];
     }
     if (type == CFStringGetTypeID()) {
         CFStringRef string = (CFStringRef)cf;
@@ -194,6 +199,11 @@ static CFTypeRef W5FoundationToCF(id obj) {
             (uint32_t)[(CFUID *)obj unsignedLongLongValue]);
     if ([obj isKindOfClass:[NSNumber class]]) {
         NSNumber *n = (NSNumber *)obj;
+        /* @YES/@NO ARE the CF boolean singletons (NSNumber_BOOL_const.h), and
+         * Apple's writer emits them as booleans (0x09/0x08), not integers.
+         * objCType is "c" like __NSCFBoolean, so compare identity. */
+        if (n == (NSNumber *)kCFBooleanTrue || n == (NSNumber *)kCFBooleanFalse)
+            return CFRetain((CFTypeRef)n);
         const char *type = [n objCType];
         if (type != NULL && strcmp(type, @encode(BOOL)) == 0)
             return CFRetain([n boolValue] ? kCFBooleanTrue : kCFBooleanFalse);
@@ -276,7 +286,7 @@ static CFTypeRef W5FoundationToCF(id obj) {
 
    id result = nil;
    if (plist != NULL) {
-       result = W5CFToFoundation(plist);
+       result = W5CFToFoundation(plist, (mutability & (NSPropertyListMutableContainers|NSPropertyListMutableContainersAndLeaves)) != 0);
        CFRelease(plist);
        if (result != nil) {
            if (format) {
@@ -301,6 +311,29 @@ static CFTypeRef W5FoundationToCF(id obj) {
        *errorDescriptionp = @"The data is not a valid property list";
    if (error != NULL) CFRelease(error);
    return nil;
+}
+
++(NSData *)dataWithPropertyList:(id)plist format:(NSPropertyListFormat)format options:(NSUInteger)options error:(NSError **)error {
+   /* Host: only XML and binary are writable; OpenStep returns nil. */
+   if(format==NSPropertyListOpenStepFormat)
+    return nil;
+   NSString *description=nil;
+   NSData *result=[self dataFromPropertyList:plist format:format errorDescription:&description];
+
+   if(result==nil && error!=NULL)
+    *error=[NSError errorWithDomain:NSCocoaErrorDomain code:3840 userInfo:nil];
+
+   return result;
+}
+
++(id)propertyListWithData:(NSData *)data options:(NSUInteger)options format:(NSPropertyListFormat *)format error:(NSError **)error {
+   NSString *description=nil;
+   id result=[self propertyListFromData:data mutabilityOption:options format:format errorDescription:&description];
+
+   if(result==nil && error!=NULL)
+    *error=[NSError errorWithDomain:NSCocoaErrorDomain code:3840 userInfo:nil];
+
+   return result;
 }
 
 @end

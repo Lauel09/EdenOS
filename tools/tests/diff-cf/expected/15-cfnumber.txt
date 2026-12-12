@@ -1,0 +1,8 @@
+double 3.14159 typeEq 1
+ll -1234567890123 eq 1
+ullBack -1
+fmt 2.500|42|x
+descDouble {value = +3.14158999999999988262, type = kCFNumberFloat64Type} descLL {value = -1234567890123, type = kCFNumberSInt64Type}
+nanType 0 nanIsNaN 1 infIsInf 1
+compare -1 0
+nsbridge 1 desc 3.14159

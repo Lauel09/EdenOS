@@ -15,6 +15,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSCoder.h>
 #import <Foundation/NSAutoreleasePool-private.h>
 #import <Foundation/NSPropertyListReader.h>
+#import <Foundation/NSPropertyList.h>
 #import <Foundation/NSKeyedUnarchiver.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSPredicate.h>
@@ -76,9 +77,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -initWithContentsOfFile:(NSString *)path {
-    id contents = [NSPropertyListReader arrayWithContentsOfFile: path]; 
+    NSData *data=[NSData dataWithContentsOfFile:path];
+    id contents=nil;
+    if(data!=nil)
+     contents=[NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
 
-    if(contents==nil) { 
+    if(![contents isKindOfClass:[NSArray class]]) { 
         [self dealloc]; 
         return nil; 
     } 

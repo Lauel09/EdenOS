@@ -1,0 +1,12 @@
+eqCF 1 1
+cfgetval 1 0
+typeid 1
+isNSNumber 1 1
+objcType c c
+desc 1 0
+values 1 0 1 1 0 1
+eqNum 1 1 neq 0
+hashEqCFHash 1 hashT1 1
+classSuper NSNumber
+retain 1 rcIsMax 0
+cfnumBoolEq 0

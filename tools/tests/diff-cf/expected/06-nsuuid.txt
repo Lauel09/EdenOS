@@ -1,0 +1,10 @@
+str E621E1F8-C36C-495A-93FC-0C247A3E6E5F bytes e621e1f8c36c495a93fc0c247a3e6e5f descEq 1 class __NSConcreteUUID
+hash 138764559
+lower eq 1 hashEq 1 cmp 0
+zero str 00000000-0000-0000-0000-000000000000 hash 0
+cmp -1 1 eq 0
+bad nil 1 1 1 1
+copyEq 1 copyClass __NSConcreteUUID
+archRoundtrip 1 class __NSConcreteUUID
+rand len 36 ver 4 varOk 1 hex 1 neq 1
+bytesInit 00010203-0405-0607-0809-0A0B0C0D0E0F hash 183413583

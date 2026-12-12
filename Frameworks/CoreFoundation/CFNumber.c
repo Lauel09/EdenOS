@@ -28,6 +28,7 @@
 
 #include <CoreFoundation/CFNumber.h>
 #include "CFInternal.h"
+#include "CFBridging.h"
 #include <CoreFoundation/CFPriv.h>
 #include <math.h>
 #include <float.h>
@@ -45,12 +46,12 @@ struct __CFBoolean {
     CFRuntimeBase _base;
 };
 
-static struct __CFBoolean __kCFBooleanTrue = {
+struct __CFBoolean __kCFBooleanTrue = {
     INIT_CFRUNTIME_BASE()
 };
 const CFBooleanRef kCFBooleanTrue = &__kCFBooleanTrue;
 
-static struct __CFBoolean __kCFBooleanFalse = {
+struct __CFBoolean __kCFBooleanFalse = {
     INIT_CFRUNTIME_BASE()
 };
 const CFBooleanRef kCFBooleanFalse = &__kCFBooleanFalse;
@@ -92,6 +93,9 @@ CFTypeID CFBooleanGetTypeID(void) {
     static dispatch_once_t initOnce;
     dispatch_once(&initOnce, ^{
         __kCFBooleanTypeID = _CFRuntimeRegisterClass(&__CFBooleanClass); // initOnce covered
+        /* ObjC class mapping must be in place before the isa is assigned:
+         * __CFISAForTypeID prefers __CFRuntimeObjCClassTable. */
+        _CFRuntimeRegisterObjCClass(__kCFBooleanTypeID, (uintptr_t)objc_lookUpClass("NSNumber_BOOL"));
         _CFRuntimeSetInstanceTypeIDAndIsa(&__kCFBooleanTrue, __kCFBooleanTypeID);
         _CFRuntimeSetInstanceTypeIDAndIsa(&__kCFBooleanFalse, __kCFBooleanTypeID);
     });

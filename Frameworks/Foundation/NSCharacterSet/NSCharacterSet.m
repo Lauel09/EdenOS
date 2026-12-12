@@ -149,33 +149,22 @@ static NSCharacterSet *sharedSetWithName(Class cls,NSString *name){
 }
 
 +whitespaceAndNewlineCharacterSet {
-    static NSString *setName = @"whitespaceAndNewlineCharacterSet";
-    id set;
-    if ( !(set = NSMapGet(nameToSet,setName)) || self != [NSCharacterSet class]) {
-    // Doc.s do not mention 0xA0 but it is implemented as a member
-        unichar chars[] = { 0x20, 0x09,  0x0A, 0x0B, 0x0C, 0x0D,  0x85, 0xA0, 0x2028, 0x2029 };
-        set = [self characterSetWithCharactersInString:[NSString stringWithCharacters:chars length:
-                                                                  sizeof(chars)/sizeof(unichar)]];
-        if (self == [NSCharacterSet class]) NSMapInsert(nameToSet,setName,set);
-    }
-    return set;
+    return sharedSetWithName(self, @"whitespaceAndNewlineCharacterSet");
 }
 
 +whitespaceCharacterSet {
-    static NSString *setName = @"whitespaceCharacterSet";
-    id set;
-    if ( !(set = NSMapGet(nameToSet,setName)) || self != [NSCharacterSet class]) {
-    // Doc.s do not mention 0xA0 but it is implemented as a member
-        unichar chars[3] = { 0x20, 0x09, 0xA0 };
-        set = [self characterSetWithCharactersInString:[NSString stringWithCharacters:chars length:3]];
-        if (self == [NSCharacterSet class]) NSMapInsert(nameToSet,setName,set);
-    }
-    return set;
+    return sharedSetWithName(self, @"whitespaceCharacterSet");
 }
 
 -(BOOL)characterIsMember:(unichar)character {
    NSInvalidAbstractInvocation();
    return NO;
+}
+
+-(BOOL)longCharacterIsMember:(UTF32Char)theChar {
+   if(theChar > 0xFFFF)
+    return NO;
+   return [self characterIsMember:(unichar)theChar];
 }
 
 -(NSCharacterSet *)invertedSet {

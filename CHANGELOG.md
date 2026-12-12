@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — F2 CF/Foundation gate PASS: 17/17 differential probes host-identical (arm64)
+
 ## 2026-12-12 — B1 NET gate PASS: virtio-net + IONetworkingFamily (Apple OSS) + ifnamer + edenresolv; guest DHCP, ping, DNS, TCP/80 all pass (arm64)
 
 ## 2026-12-12 — W6 gate PASS: SkyLight window lifecycle over Apple MIG ids (create/move/shape/order/release, per-connection cleanup); 32/32 host-identical, W4/W5 regressions PASS (arm64)

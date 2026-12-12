@@ -81,8 +81,13 @@ typedef char * SEL;
 #endif
 extern id objc_msgSend(id, SEL, ...);
 
-#define CFTYPE_IS_OBJC(obj) (obj && *(uintptr_t *)obj && *(uintptr_t *)obj == \
-    __CFRuntimeObjCClassTable[(*((uintptr_t *)obj+1) & 0xff00) >> 8])
+/* Apple's predicate: a genuine ObjC object (Foundation object, tagged
+ * pointer) needs ObjC dispatch; a CF instance -- including one whose isa is
+ * its bridged ObjC face -- is read as a CF struct.  The old test compared the
+ * isa with the bridged-class table, which is true only for CF instances and
+ * false for real Foundation objects (their _cfinfo is garbage), so
+ * CFGetTypeID/CFEqual/CFHash read Foundation objects as CF structs. */
+#define CFTYPE_IS_OBJC(obj) __CFIsObjCObject(obj)
 #define CFTYPE_OBJC_FUNCDISPATCH0(rettype, obj, sel) \
     if (CFTYPE_IS_OBJC(obj)) \
         return (rettype)objc_msgSend(obj, @selector(sel))
@@ -928,6 +933,36 @@ CF_PRIVATE Boolean __CFProphylacticAutofsAccess = false;
 CF_PRIVATE Boolean __CFInitializing = 0;
 CF_PRIVATE Boolean __CFInitialized = 0;
 
+/* See __CFISAForTypeID in CFInternal.h.  The faces are Foundation classes;
+ * dyld may initialize Foundation before CF, in which case its bridging call
+ * is wiped by the memset in __CFInitialize.  Register each type's face on
+ * first use after init, and keep the CFRuntimeClass* fallback for processes
+ * that do not load Foundation. */
+CF_PRIVATE uintptr_t _CFRuntimeFaceForTypeID(CFTypeID t) {
+    if (t >= __CFRuntimeClassTableSize) return 0;
+    uintptr_t cls = __CFRuntimeObjCClassTable[t];
+    if (cls) return cls;
+    if (__CFInitialized) {
+        static int registering = 0;
+        if (!registering) {
+            registering = 1;
+            const char *name = NULL;
+            if (t == CFArrayGetTypeID()) name = "__NSCFArray";
+            else if (t == CFDictionaryGetTypeID()) name = "__NSCFDictionary";
+            else if (t == CFSetGetTypeID()) name = "__NSCFSet";
+            else if (t == CFDataGetTypeID()) name = "__NSCFData";
+            else if (t == CFNumberGetTypeID()) name = "__NSCFNumber";
+            else if (t == CFStringGetTypeID()) name = "NSCFString";
+            else if (t == CFUUIDGetTypeID()) name = "__NSCFType";
+            else if (t == CFBooleanGetTypeID()) name = "NSNumber_BOOL";
+            if (name) cls = (uintptr_t)objc_lookUpClass(name);
+            if (cls) __CFRuntimeObjCClassTable[t] = cls;
+            registering = 0;
+        }
+    }
+    return cls ? cls : (uintptr_t)_CFRuntimeGetClassWithTypeID(t);
+}
+
 // move the next 2 lines down into the #if below, and make it static, after Foundation gets off this symbol on other platforms
 CF_EXPORT pthread_t _CFMainPThread;
 pthread_t _CFMainPThread = kNilPthreadT;
@@ -1147,6 +1182,12 @@ void __CFInitialize(void) {
         __CFProphylacticAutofsAccess = false;
         __CFInitializing = 0;
         __CFInitialized = 1;
+
+        /* Foundation may have been initialized before CF by dyld (CF links
+         * Foundation for bridging), in which case its CFSetupFoundationBridging
+         * call ran too early.  Register the bridge classes now that the
+         * runtime tables exist, if Foundation is loaded. */
+        if (objc_lookUpClass("__NSCFArray") != nil) CFSetupFoundationBridging();
     }
 }
 

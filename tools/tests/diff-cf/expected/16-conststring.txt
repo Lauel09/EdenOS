@@ -1,0 +1,8 @@
+class __NSCFConstantString len 11
+utf8 68c3a96c6c6f2077c3b6726c64
+char1 233 eqComputed 1
+upper 48c3894c4c4f2057c396524c44 lower 68c3a96c6c6f2077c3b6726c64
+substr 6c6c6f2077c3b6726c64 range 6,5
+empty class __NSCFConstantString len 0 samePtr 1
+isNSCFConst 1
+hashEqComputed 1

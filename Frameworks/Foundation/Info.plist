@@ -9,15 +9,19 @@
 	<key>CFBundleIconFile</key>
 	<string></string>
 	<key>CFBundleIdentifier</key>
-	<string>com.ravynos.Foundation</string>
+	<string>com.apple.Foundation</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Foundation</string>
 	<key>CFBundlePackageType</key>
 	<string>FMWK</string>
+	<key>CFBundleShortVersionString</key>
+	<string>6.9</string>
 	<key>CFBundleSignature</key>
 	<string>OBJC</string>
 	<key>CFBundleVersion</key>
-	<string>1.0</string>
+	<string>4302</string>
 	<key>NSPrincipalClass</key>
 	<string></string>
 </dict>

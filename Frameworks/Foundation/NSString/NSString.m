@@ -883,6 +883,14 @@ static inline void reverseString(unichar *buf, NSUInteger len) {
    return [self rangeOfString:string options:0];
 }
 
+-(BOOL)containsString:(NSString *)string {
+   return [self rangeOfString:string].location!=NSNotFound;
+}
+
+-(BOOL)isNSCFConstantString__ {
+   return NO;
+}
+
 -(NSRange)rangeOfCharacterFromSet:(NSCharacterSet *)set
                           options:(NSStringCompareOptions)options range:(NSRange)range {
     NSRange  result=NSMakeRange(NSNotFound,0);

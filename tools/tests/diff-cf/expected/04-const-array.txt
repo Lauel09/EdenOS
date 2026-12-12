@@ -1,0 +1,14 @@
+class=NSArray count=3 super=NSArray
+items x 42 1 1 NSNumber
+contains 1 0 idx 1 9223372036854775807
+joined x;42;1;
+descOK 1
+getObjects 42 1
+enumerator 3 1
+copySame 1 copyClass NSArray mutIsMutable 1
+mutCount 4 origCount 3
+empty class=NSArray count=0 samePtr 1 eq 1
+emptyDesc (
+)
+oob NSRangeException
+one class=NSArray first=only

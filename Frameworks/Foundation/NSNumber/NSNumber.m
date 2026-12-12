@@ -8,8 +8,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <string.h>
 
 #import <Foundation/NSValue.h>
+#import <Foundation/NSDecimal.h>
 #import <Foundation/NSCoder.h>
 #import <Foundation/NSRaise.h>
+#import <CoreFoundation/ForFoundationOnly.h>
 
 #import <Foundation/NSAutoreleasePool-private.h>
 
@@ -435,7 +437,38 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 -(NSUInteger)hash {
-   return [self doubleValue];
+   /* Apple's NSNumber is CF-backed, so -hash agrees with CFHash: probes pin
+    * [@(1) hash] == CFHash(kCFBooleanTrue) (both HASHFACTOR). */
+   return (NSUInteger)_CFHashDouble([self doubleValue]);
+}
+
+/* CF toll-free interop: CFNumberGetType/CFNumberGetValue dispatch these to
+ * ObjC numbers (Apple's __NSCFNumber implements them). */
+-(CFNumberType)_cfNumberType {
+   const char *type = [self objCType];
+   switch (type ? type[0] : 'q') {
+    case 'c': case 'C': case 'B': return kCFNumberCharType;
+    case 's': case 'S': return kCFNumberShortType;
+    case 'i': case 'I': return kCFNumberIntType;
+    case 'l': case 'L': return kCFNumberLongType;
+    case 'q': case 'Q': return kCFNumberLongLongType;
+    case 'f': return kCFNumberFloatType;
+    case 'd': return kCFNumberDoubleType;
+   }
+   return kCFNumberLongLongType;
+}
+
+-(Boolean)_getValue:(void *)value forType:(CFNumberType)type {
+   if (value == NULL) return false;
+   switch (type) {
+    case kCFNumberSInt8Type: { int8_t v = (int8_t)[self longLongValue]; memcpy(value, &v, sizeof(v)); return true; }
+    case kCFNumberSInt16Type: { int16_t v = (int16_t)[self longLongValue]; memcpy(value, &v, sizeof(v)); return true; }
+    case kCFNumberSInt32Type: { int32_t v = (int32_t)[self longLongValue]; memcpy(value, &v, sizeof(v)); return true; }
+    case kCFNumberSInt64Type: { int64_t v = (int64_t)[self longLongValue]; memcpy(value, &v, sizeof(v)); return true; }
+    case kCFNumberFloat32Type: { float v = (float)[self doubleValue]; memcpy(value, &v, sizeof(v)); return true; }
+    case kCFNumberFloat64Type: { double v = [self doubleValue]; memcpy(value, &v, sizeof(v)); return true; }
+    default: return false;
+   }
 }
 
 -(BOOL)boolValue {
@@ -479,8 +512,34 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSDecimal)decimalValue {
-   NSDecimal result = {0};
-   NSInvalidAbstractInvocation();
+   /* Parse our own decimal text into Apple's NSDecimal (base-65536
+      mantissa, base-10 exponent).  The base implementation serves every
+      concrete NSNumber subclass. */
+   NSDecimal result;
+   memset(&result, 0, sizeof(result));
+   const char *s = [[self stringValue] UTF8String];
+   BOOL negative = NO;
+   if (s != NULL && (*s == '-' || *s == '+')) { negative = (*s == '-'); s++; }
+   unsigned __int128 mantissa = 0;
+   int exponent = 0;
+   BOOL fractional = NO;
+   for (; s != NULL && *s != 0; s++) {
+       if (*s == '.') { fractional = YES; continue; }
+       if (*s < '0' || *s > '9') continue;
+       mantissa = mantissa * 10 + (unsigned)(*s - '0');
+       if (fractional) exponent--;
+   }
+   result._exponent = exponent;
+   result._isNegative = negative ? 1 : 0;
+   result._isCompact = 1;
+   unsigned length = 0;
+   int i;
+   for (i = 0; i < 8; i++) {
+       result._mantissa[i] = (unsigned short)(mantissa & 0xffff);
+       mantissa >>= 16;
+       if (result._mantissa[i] != 0) length = (unsigned)(i + 1);
+   }
+   result._length = length != 0 ? length : 1;
    return result;
 }
 

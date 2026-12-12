@@ -1,0 +1,26 @@
+control count=108 first=0 last=65531
+control cfMember 0 0 cfCountSample 0
+whitespace count=19 first=9 last=12288
+whitespace cfMember 0 1 cfCountSample 0
+wsNL count=26 first=9 last=12288
+wsNL cfMember 0 1 cfCountSample 0
+digit count=370 first=48 last=65305
+digit cfMember 0 0 cfCountSample 0
+letter count=50312 first=65 last=65500
+letter cfMember 1 0 cfCountSample 1
+lower count=1448 first=97 last=65370
+lower cfMember 1 0 cfCountSample 0
+upper count=1163 first=65 last=65338
+upper cfMember 0 0 cfCountSample 0
+punct count=628 first=33 last=65381
+punct cfMember 0 0 cfCountSample 0
+alnum count=51047 first=48 last=65500
+alnum cfMember 1 0 cfCountSample 1
+illegal count=1432 first=888 last=65535
+illegal cfMember 0 0 cfCountSample 0
+nonBase count=1339 first=768 last=65071
+nonBase cfMember 0 0 cfCountSample 0
+diag ws objcCount=19 cfCount=19 bitmapLen=8192
+invA 0 invSpace 1
+mutable A 1 a 0 countCheck 1
+afterRemove A 0 B 1

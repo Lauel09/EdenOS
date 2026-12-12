@@ -1,0 +1,6 @@
+str E621E1F8-C36C-495A-93FC-0C247A3E6E5F typeEq 1 isNSUUID 0
+bytes e621e1f8c36c495a93fc0c247a3e6e5f
+badNull 0
+lowerEq 1 samePtr 1
+randNonNull 1 strLen 36
+eqObjHash 1

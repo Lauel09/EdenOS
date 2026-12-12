@@ -1,0 +1,9 @@
+mainNonNil 1 class NSBundle execEqProc 1
+bundlePathIsExecDir 1
+foundationBundle 1 id com.apple.Foundation name Foundation
+foundationPathFramework 1
+missingResourceNil 1
+infoHasVersion 1
+sameBundle 1 1
+mainInfoNilOrDict 1
+bundleForClassCached 1

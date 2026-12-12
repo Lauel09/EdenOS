@@ -1,0 +1,28 @@
+int class=NSNumber type=i ll=42 ull=42 i=42 ui=42 c=42 s=42 d=42 f=42 b=1
+int desc=42 str=42 cmp0=1
+uint class=NSNumber type=I ll=42 ull=42 i=42 ui=42 c=42 s=42 d=42 f=42 b=1
+uint desc=42 str=42 cmp0=1
+char class=NSNumber type=c ll=97 ull=97 i=97 ui=97 c=97 s=97 d=97 f=97 b=1
+char desc=97 str=97 cmp0=1
+short class=NSNumber type=s ll=-3 ull=18446744073709551613 i=-3 ui=4294967293 c=-3 s=-3 d=-3 f=-3 b=1
+short desc=-3 str=-3 cmp0=-1
+uchar class=NSNumber type=C ll=200 ull=200 i=200 ui=200 c=-56 s=200 d=200 f=200 b=1
+uchar desc=200 str=200 cmp0=1
+ushort class=NSNumber type=S ll=60000 ull=60000 i=60000 ui=60000 c=96 s=-5536 d=60000 f=60000 b=1
+ushort desc=60000 str=60000 cmp0=1
+long class=NSNumber type=q ll=-7 ull=18446744073709551609 i=-7 ui=4294967289 c=-7 s=-7 d=-7 f=-7 b=1
+long desc=-7 str=-7 cmp0=-1
+llong class=NSNumber type=q ll=42 ull=42 i=42 ui=42 c=42 s=42 d=42 f=42 b=1
+llong desc=42 str=42 cmp0=1
+ulong class=NSNumber type=Q ll=7 ull=7 i=7 ui=7 c=7 s=7 d=7 f=7 b=1
+ulong desc=7 str=7 cmp0=1
+ullongm1 class=NSNumber type=Q ll=-1 ull=18446744073709551615 i=-1 ui=4294967295 c=-1 s=-1 d=1.84467e+19 f=1.84467e+19 b=1
+ullongm1 desc=18446744073709551615 str=18446744073709551615 cmp0=1
+zero class=NSNumber type=i ll=0 ull=0 i=0 ui=0 c=0 s=0 d=0 f=0 b=0
+zero desc=0 str=0 cmp0=0
+eq 1 1 0 hashEq 1
+cmp -1 0 1
+getValue 42
+getValueUchar 200
+decimal 42
+isNSNumber 1 copyEq 1 copyClass=NSNumber

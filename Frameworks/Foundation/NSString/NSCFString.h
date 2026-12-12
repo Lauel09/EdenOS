@@ -111,4 +111,7 @@ NSUInteger NSGetCFStringWithMaxLength(const unichar *characters,
 -(const char *)_fastCStringContents:(BOOL)getContents;
 @end
 
+@interface __NSCFConstantString : NSCFString
+@end
+
 #endif /* __FOUNDATION_NSCFSTRING_H__ */

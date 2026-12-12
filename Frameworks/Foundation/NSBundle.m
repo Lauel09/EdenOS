@@ -333,7 +333,7 @@ static NSMapTable *pathToObject=NULL;
         name = [name substringToIndex:version.location];
     }
 
-    if (![extension isEqualToString:NSPlatformLoadableObjectFileExtension]) {
+        if (![extension isEqualToString:NSPlatformLoadableObjectFileExtension]) {
         // Support for MyProgram.app/MyProgram[.exe]
         if ([[directory lastPathComponent] isEqualToString:[NSString stringWithFormat:@"%@.app", name]] == YES) {
             return directory;
@@ -344,7 +344,16 @@ static NSMapTable *pathToObject=NULL;
             if ([[NSFileManager defaultManager] fileExistsAtPath:check]) {
                 result = check;
             } else {
-                result = [[directory stringByDeletingLastPathComponent] stringByDeletingLastPathComponent];
+                /* Host probe: for a plain executable, mainBundle bundlePath is
+                   the directory holding it; only an enclosing .app is used. */
+                NSString *walk = directory;
+                while ([walk length] > 1) {
+                    if ([[walk pathExtension] isEqualToString:@"app"]) {
+                        return walk;
+                    }
+                    walk = [walk stringByDeletingLastPathComponent];
+                }
+                result = directory;
             }
         }
     } else {
@@ -379,10 +388,15 @@ static NSMapTable *pathToObject=NULL;
 
 +(NSBundle *)bundleWithModulePath:(NSString *)path {
    NSBundle *result;
+   NSString *modulePath=[path stringByStandardizingPath];
+   BOOL isExecutable=![[[modulePath pathExtension] lowercaseString] isEqualToString:NSPlatformLoadableObjectFileExtension];
 
-   path=[self bundlePathFromModulePath:path];
+   path=[self bundlePathFromModulePath:modulePath];
 
    result=[NSBundle bundleWithPath:path];
+
+   if(isExecutable && [result executablePath]==nil)
+    result->_executablePath=[modulePath retain];
 
    [result _setLoaded:YES];
 
@@ -575,7 +589,7 @@ static NSMapTable *pathToObject=NULL;
      path=nil;
 
     if(path==nil)
-     path=[self pathForResource:@"Info" ofType:@"plist" inDirectory:@"Resources"];
+     path=[self pathForResource:@"Info" ofType:@"plist"];
        
     if(![[NSFileManager defaultManager] fileExistsAtPath:path])
         path=[[_path stringByAppendingPathComponent:@"Info"] stringByAppendingPathExtension:@"plist"];
@@ -708,20 +722,32 @@ static NSMapTable *pathToObject=NULL;
    for(i=0;i<count;i++){
     NSString *check=[contents objectAtIndex:i];
 
-    if([check hasPrefix:name]){
-     NSString *ext=[check pathExtension];
+    if([type isEqualToString:@"framework"]){
+     /* Versions/<ver>/<name>; framework executables have no extension. */
+     NSString *candidate=[[checkDir stringByAppendingPathComponent:check] stringByAppendingPathComponent:name];
+     if([[NSFileManager defaultManager] fileExistsAtPath:candidate])
+      return candidate;
+     candidate=[candidate stringByAppendingPathExtension:NSPlatformLoadableObjectFileExtension];
+     if([[NSFileManager defaultManager] fileExistsAtPath:candidate])
+      return candidate;
+     continue;
+    }
 
-     if([ext isEqualToString:NSPlatformLoadableObjectFileExtension] ||
-        [ext isEqualToString:NSPlatformExecutableFileExtension])
-      return [checkDir stringByAppendingPathComponent:check];
-    }
+    if(![check hasPrefix:name])
+     continue;
+    NSString *ext=[check pathExtension];
+    if([ext isEqualToString:NSPlatformLoadableObjectFileExtension] ||
+       [ext isEqualToString:NSPlatformExecutableFileExtension])
+     return [checkDir stringByAppendingPathComponent:check];
    }
-    if ([type isEqualToString:@"app"] == YES) {
-        return [[_path stringByAppendingPathComponent:name] stringByAppendingPathExtension:NSPlatformExecutableFileExtension];
-    }
-    else {
-        return [[_path stringByAppendingPathComponent:name] stringByAppendingPathExtension:NSPlatformLoadableObjectFileExtension];
-    }
+    NSString *candidate;
+    if ([type isEqualToString:@"app"] == YES)
+        candidate = [[_path stringByAppendingPathComponent:name] stringByAppendingPathExtension:NSPlatformExecutableFileExtension];
+    else
+        candidate = [[_path stringByAppendingPathComponent:name] stringByAppendingPathExtension:NSPlatformLoadableObjectFileExtension];
+    /* A plain executable's bundle has no dylib next to it: returning a made-up
+     * path broke mainBundle's executablePath (probe 09). */
+    return [[NSFileManager defaultManager] fileExistsAtPath:candidate] ? candidate : nil;
 }
 
 -(NSString *)executablePath {

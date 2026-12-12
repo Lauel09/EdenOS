@@ -16,6 +16,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSNumber_BOOL
 
+/* Boolean singletons are CF booleans, so CFHash/CFEqual (no dispatch for CF
+   instances) give Apple's hashes and keep -hash/-isEqual consistent with CF. */
+-(NSUInteger)hash { return (NSUInteger)CFHash((CFTypeRef)self); }
+-(BOOL)isEqual:other { return (BOOL)CFEqual((CFTypeRef)self, (CFTypeRef)other); }
+
 NSNumber *NSNumber_BOOLNew(NSZone *zone,BOOL value) {
    return value?kNSNumberTrue:kNSNumberFalse;
 }
@@ -46,79 +51,77 @@ NSNumber *NSNumber_BOOLNew(NSZone *zone,BOOL value) {
 }
 
 -(NSUInteger)retainCount {
-   /* "For objects that never get released (that is, their release method
-      does nothing), this method should return UINT_MAX, as defined in
-      <limits.h>." -- NSObject Protocol Reference
-   */
-   return UINT_MAX;
+   /* Host probe: [__NSCFBoolean retainCount] == 1, not UINT_MAX. */
+   return 1;
 }
 
 -(void)getValue:(void *)value {
-   *((BOOL *)value)=_value;
+   *((BOOL *)value)=((self == (id)kCFBooleanTrue) ? 1 : 0);
 }
 
 -(const char *)objCType {
-   return @encode(BOOL);
+   /* Host probe: [__NSCFBoolean objCType] is "c" (char), not "B". */
+   return @encode(char);
 }
 
 -(char)charValue {
-   return _value;
+   return ((self == (id)kCFBooleanTrue) ? 1 : 0);
 }
 
 -(unsigned char)unsignedCharValue {
-   return _value;
+   return ((self == (id)kCFBooleanTrue) ? 1 : 0);
 }
 
 -(short)shortValue {
-   return _value;
+   return ((self == (id)kCFBooleanTrue) ? 1 : 0);
 }
 
 -(unsigned short)unsignedShortValue {
-   return _value;
+   return ((self == (id)kCFBooleanTrue) ? 1 : 0);
 }
 
 -(int)intValue {
-   return _value;
+   return ((self == (id)kCFBooleanTrue) ? 1 : 0);
 }
 
 -(unsigned int)unsignedIntValue {
-   return _value;
+   return ((self == (id)kCFBooleanTrue) ? 1 : 0);
 }
 
 -(long)longValue {
-   return _value;
+   return ((self == (id)kCFBooleanTrue) ? 1 : 0);
 }
 
 -(unsigned long)unsignedLongValue {
-   return _value;
+   return ((self == (id)kCFBooleanTrue) ? 1 : 0);
 }
 
 -(long long)longLongValue {
-   return _value;
+   return ((self == (id)kCFBooleanTrue) ? 1 : 0);
 }
 
 -(unsigned long long)unsignedLongLongValue {
-   return _value;
+   return ((self == (id)kCFBooleanTrue) ? 1 : 0);
 }
 
 -(float)floatValue {
-   return _value;
+   return ((self == (id)kCFBooleanTrue) ? 1 : 0);
 }
 
 -(double)doubleValue {
-   return _value;
+   return ((self == (id)kCFBooleanTrue) ? 1 : 0);
 }
 
 -(BOOL)boolValue {
-   return _value;
+   return ((self == (id)kCFBooleanTrue) ? 1 : 0);
 }
 
 -(NSInteger)integerValue {
-   return (NSInteger)_value;
+   return (NSInteger)((self == (id)kCFBooleanTrue) ? 1 : 0);
 }
 
 -(NSUInteger)unsignedIntegerValue {
-   return (NSUInteger)_value;
+   return (NSUInteger)((self == (id)kCFBooleanTrue) ? 1 : 0);
 }
 
 -(NSString *)descriptionWithLocale:(NSDictionary *)locale {

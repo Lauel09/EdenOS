@@ -1,0 +1,13 @@
+class=NSDictionary count=3 super=NSDictionary
+vals 1 v 1 1
+pairs a=v;k=1;z=1;
+getObjectsKeys 1
+keyEnumCount 3 valIsString 1
+copySame 1 mutIsMutable 1 copyEq 1
+mutCount 4 origCount 3
+empty class=NSDictionary count=0 samePtr 1
+emptyDesc {
+}
+one class=NSDictionary val=5
+enumKeys 1
+countByEnum 3

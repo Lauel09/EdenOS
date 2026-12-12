@@ -1,0 +1,11 @@
+abs https://user@example.com:8080/a/b/../c?q=1&r=hello%20world#frag
+scheme https host example.com port 8080 user user
+path /a/b/../c query q=1&r=hello%20world frag frag
+std https://user@example.com:8080/a/c?q=1&r=hello%20world#frag
+v6 host 2001:db8::1 port 81 path /x
+file file:///tmp/../tmp/a.txt isFile 1 std file:///tmp/a.txt name a.txt ext txt
+comps /|tmp|..|tmp|a.txt
+rel ../up abs https://ex.com/a/up
+app https://ex.com/a/b/d
+noport 1 empty 1 badNil 1
+query a=1&b=2

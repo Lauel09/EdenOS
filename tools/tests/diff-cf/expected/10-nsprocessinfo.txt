@@ -1,0 +1,7 @@
+processName 10-nsprocessinfo
+arg0base 10-nsprocessinfo argc 1
+osverSel 1 atLeastSel 1
+uptimePos 1 pidPos 1 ppidPos 1
+envCountPos 1 hostNonEmpty 1 cpuPos 1 memPos 1
+globallyUniqueFmt 1
+envHomeBool 1

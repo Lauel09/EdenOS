@@ -643,11 +643,14 @@ CF_INLINE Boolean __CFIsObjCObject(const void *cf) {
 #endif
 #define CF_OBJC_CALLV(obj, ...) (0)
 
-#define __CFISAForTypeID(t) (t < __CFRuntimeClassTableSize \
-    ? __CFRuntimeObjCClassTable[t] \
-        ? (uintptr_t)__CFRuntimeObjCClassTable[t] \
-        : (uintptr_t)_CFRuntimeGetClassWithTypeID(t) \
-    : 0)
+/* The toll-free bridging faces are Foundation classes, and dyld may run
+ * Foundation's initializer (and its CFSetupFoundationBridging call) before
+ * __CFInitialize memsets the face table; register a type's face on first use
+ * so CF instances get a real class isa once the runtime tables exist.  The
+ * lookup does not run +initialize, so it is safe inside CF instance
+ * creation.  Foundation/NSCFTypeClasses.m defines the classes. */
+extern uintptr_t _CFRuntimeFaceForTypeID(CFTypeID t);
+#define __CFISAForTypeID(t) _CFRuntimeFaceForTypeID(t)
 
 /* See comments in CFBase.c
 */

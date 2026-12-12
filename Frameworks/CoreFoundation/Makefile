@@ -169,7 +169,7 @@ LDFLAGS = -Wl,-dylib -fexceptions -Wl,-init,___CFInitialize \
 	-Wl,-sectcreate,__UNICODE,__data,${.CURDIR}/${unicode_data_file_name} \
 	-Wl,-segprot,__UNICODE,r,r \
 	-F${RAVYN_SDKROOT}/System/Library/Frameworks -framework System \
-	-L${RAVYN_SDKROOT}/usr/lib -licucore -lobjc \
+	-L${RAVYN_SDKROOT}/usr/lib -licucore -Xlinker -reexport-lobjc \
 	${CF_COMPILER_RT}
 SUBDIR =
 

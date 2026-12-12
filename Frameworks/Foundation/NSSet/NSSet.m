@@ -248,6 +248,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return nil;
 }
 
+/* CF toll-free interop (CFSetApplyFunction dispatches __applyValues:context:). */
+-(void)__applyValues:(void (*)(const void *, void *))applier context:(void *)context {
+   NSEnumerator *state = [self objectEnumerator];
+   id object;
+   while ((object = [state nextObject]) != nil)
+    applier(object, context);
+}
+
 -(NSUInteger)hash {
 	return [self count];
 }

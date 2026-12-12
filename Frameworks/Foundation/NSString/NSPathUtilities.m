@@ -48,6 +48,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
    [self getCharacters:unicode];
 
+   if(length>0 && unicode[0]=='/')
+    [array addObject:@"/"];
+
    e=0;
    do{
     b=e;
