@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-12 — C11 gate PASS: Darwin 25.3.0 identity and exact sysctls/uname (13/13 guest checks, arm64)
+
 ## 2026-12-12 — W2 IOHID event stream gate PASS (arm64 guest keyboard+pointer via com.apple.iohideventsystem; host run lists services and delivers events, key/pointer comparison blocked: no host input injection)
 
 ## 2026-12-12 — C8 Mach IPC gate PASS: port/msg, mach_vm and launchd on-demand differential probes (known variants: XNU 19.6 release, 63 GiB user VA)

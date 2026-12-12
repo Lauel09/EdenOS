@@ -47,6 +47,6 @@ E3-kpi-census: APPLE com.apple.kpi.kasan specs=163 wildcards=0 source=san/Kasan_
 E3-kpi-census: PLIST com.apple.kpi.kasan ours=###KERNEL_VERSION_LONG### apple=###KERNEL_VERSION_LONG### status=none source=config/System.kext/PlugIns/Kasan.kext/Info.plist
 E3-kpi-census: PLIST-INSTALLED com.apple.kpi.kasan ours=19.6.0 apple_expected=19.6.0 status=OK source=config/System.kext/PlugIns/Kasan.kext/Info.plist,config/Makefile:119-123
 E3-kpi-census: BUNDLE com.apple.kpi.kasan symbols=163 built_present=0 missing=0 extra=0 unmatched_wildcards=0 version=OK kpi_status=N/A
-E3-kpi-census: MASTER ours=19.6.0 apple=19.6.0 status=OK source=config/MasterVersion
+E3-kpi-census: MASTER ours=25.3.0 apple=19.6.0 status=IDENTITY source=config/MasterVersion
 E3-kpi-census: TOTAL bundles=8 apple_specs=5335 missing=0 extra=0 unmatched_wildcards=0 version_mismatch=0 kernel=kernel
 E3-kpi-census: PASS (every Apple export spec is present in the built KPI)

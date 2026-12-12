@@ -151,12 +151,17 @@ for entry in "${BUNDLES[@]}"; do
 done
 
 # Version checks: kernel master version and the KPI bundle plists.
+# MasterVersion is the Darwin identity (uname -r); the Apple reference is the
+# XNU import. Either value is accepted, the host's own is preferred (C11).
 av=$(head -1 "$REF/config/MasterVersion" | tr -d '[:space:]')
 ov=$(head -1 "$OURS/MasterVersion" | tr -d '[:space:]')
+hv=$(sysctl -n kern.osrelease 2>/dev/null || true)
 if [ "$av" = "$ov" ]; then
   echo "D2-kpi-exports: version Kernel=$ov (Apple $(basename "$REF") = $av)"
+elif [ -n "$hv" ] && [ "$hv" = "$ov" ]; then
+  echo "D2-kpi-exports: version Kernel=$ov (Darwin identity = host $hv; Apple import $(basename "$REF") = $av; Docs/compat/C11.md)"
 else
-  echo "D2-kpi-exports: version MISMATCH ours=$ov Apple=$av"
+  echo "D2-kpi-exports: version MISMATCH ours=$ov Apple=$av host=$hv"
   total_ver=$((total_ver + 1))
 fi
 

@@ -79,6 +79,7 @@ tmp=$(mktemp -d "${TMPDIR:-/tmp}/E3kpicensus.XXXXXX") || fail "mktemp"
 trap 'rm -rf "$tmp"' EXIT
 nm -gU "$KERN" 2>/dev/null | awk '{print $NF}' | sort -u > "$tmp/kern"
 mver=$(head -1 "$REF/config/MasterVersion" | tr -d '[:space:]')
+omver=$(head -1 "$ROOT/Kernel/xnu/config/MasterVersion" | tr -d '[:space:]')
 
 # Exports specs: drop comments/blanks, split aliases into both symbol names.
 specs() {
@@ -217,7 +218,9 @@ PY
   iver="MISSING"
   [ -f "$ip" ] && iver=$(awk '/<key>CFBundleVersion<\/key>/{getline;gsub(/.*<string>|<\/string>.*/,"");print;exit}' "$ip")
   istat=OK
-  if [ "$iver" != "$mver" ]; then istat=MISMATCH; total_ver=$((total_ver + 1)); fi
+  if [ "$iver" != "$mver" ] && [ "$iver" != "$omver" ]; then
+    istat=MISMATCH; total_ver=$((total_ver + 1))
+  fi
   printf 'E3-kpi-census: PLIST-INSTALLED %s ours=%s apple_expected=%s status=%s source=config/System.kext/PlugIns/%s.kext/Info.plist,config/Makefile:119-123\n' \
     "$bid" "$iver" "$mver" "$istat" "$base" >> "$tmp/report"
   printf 'E3-kpi-census: BUNDLE %s symbols=%s built_present=%s missing=%s extra=%s unmatched_wildcards=%s version=%s kpi_status=%s\n' \
@@ -230,10 +233,17 @@ PY
   total_unmatched=$((total_unmatched + n_unmatched))
 done
 
-over=$(head -1 "$ROOT/Kernel/xnu/config/MasterVersion" | tr -d '[:space:]')
-[ "$mver" = "$over" ] || total_ver=$((total_ver + 1))
+hv=$(sysctl -n kern.osrelease 2>/dev/null || true)
+mstat=OK
+if [ "$mver" != "$omver" ]; then
+  if [ -n "$hv" ] && [ "$hv" = "$omver" ]; then
+    mstat=IDENTITY
+  else
+    mstat=MISMATCH; total_ver=$((total_ver + 1))
+  fi
+fi
 printf 'E3-kpi-census: MASTER ours=%s apple=%s status=%s source=config/MasterVersion\n' \
-  "$over" "$mver" "$( [ "$mver" = "$over" ] && echo OK || echo MISMATCH )" >> "$tmp/report"
+  "$omver" "$mver" "$mstat" >> "$tmp/report"
 printf 'E3-kpi-census: TOTAL bundles=%s apple_specs=%s missing=%s extra=%s unmatched_wildcards=%s version_mismatch=%s kernel=%s\n' \
   "${#BUNDLES[@]}" "$total_apple" "$total_missing" "$total_extra" \
   "$total_unmatched" "$total_ver" "$(basename "$KERN")" >> "$tmp/report"
