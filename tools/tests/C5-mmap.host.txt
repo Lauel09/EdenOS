@@ -1,0 +1,21 @@
+C5MMAP-BEGIN
+C5MMAP anon ok=1
+C5MMAP anon-rw value=A
+C5MMAP anon-munmap rc=0
+C5MMAP len0 failed=1 errno=22 einval=1
+C5MMAP badfd failed=1 errno=9 ebadf=1
+C5MMAP shared-anon ok=1 errno=0
+C5MMAP tmpfile fd_ok=1
+C5MMAP file-ro ok=1 match=1
+C5MMAP private-no-writeback file0=h
+C5MMAP shared-writeback msync=0 file1=Y
+C5MMAP mprotect-ro rc=0
+C5MMAP mprotect-unaligned rc=-1 errno=22 einval=1
+C5MMAP madvise rc=0
+C5MMAP mincore rc=0 resident=1
+C5MMAP offset-unaligned rc=-1 errno=22 einval=1
+C5MMAP fixed same=1
+C5MMAP munmap-unmapped rc=0 errno=0 einval=0
+C5MMAP munmap-unaligned rc=-1 errno=22 einval=1
+C5MMAP msync-anon rc=0 errno=0
+C5MMAP-END

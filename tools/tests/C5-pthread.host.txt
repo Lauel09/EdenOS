@@ -1,0 +1,20 @@
+C5THR-BEGIN
+C5THR mutex-init rc=0 lock=0
+C5THR mutex-trylock-held rc=16 busy=1
+C5THR mutex-unlock rc=0
+C5THR recursive lock=0 lock2=0
+C5THR errorcheck-relock rc=11 edeadlk=1
+C5THR errorcheck-unlock-unheld rc=1 eperm=1
+C5THR mutexattr-bad-type rc=22 einval=1
+C5THR cond-signal woke=1
+C5THR cond-broadcast woke=2
+C5THR cond-timedwait-past rc=60 etimedout=1
+C5THR rwlock rdlock=0 rdlock2=0
+C5THR rwlock tryrdlock-vs-writer rc=16 busy=1
+C5THR tsd create=0 main=1
+C5THR tsd destructor-on-thread-exit=1
+C5THR tsd delete=0
+C5THR once count=1
+C5THR join-detached rc=22 einval=1
+C5THR self main=1 thread_equal_main=0
+C5THR-END

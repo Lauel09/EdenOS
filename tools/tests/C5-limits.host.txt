@@ -1,0 +1,100 @@
+C5LIM-BEGIN
+C5LIM rlimit cpu rc=0 errno=0 cur=9223372036854775807 max=9223372036854775807 cur_le_max=1 inf=1
+C5LIM rlimit fsize rc=0 errno=0 cur=9223372036854775807 max=9223372036854775807 cur_le_max=1 inf=1
+C5LIM rlimit data rc=0 errno=0 cur=9223372036854775807 max=9223372036854775807 cur_le_max=1 inf=1
+C5LIM rlimit stack rc=0 errno=0 cur=8372224 max=67092480 cur_le_max=1 inf=0
+C5LIM rlimit core rc=0 errno=0 cur=0 max=9223372036854775807 cur_le_max=1 inf=0
+C5LIM rlimit rss rc=0 errno=0 cur=9223372036854775807 max=9223372036854775807 cur_le_max=1 inf=1
+C5LIM rlimit memlock rc=0 errno=0 cur=9223372036854775807 max=9223372036854775807 cur_le_max=1 inf=1
+C5LIM rlimit nproc rc=0 errno=0 cur=2666 max=2666 cur_le_max=1 inf=0
+C5LIM rlimit nofile rc=0 errno=0 cur=1048576 max=9223372036854775807 cur_le_max=1 inf=0
+C5LIM rlimit as rc=0 errno=0 cur=9223372036854775807 max=9223372036854775807 cur_le_max=1 inf=1
+C5LIM getrlimit-bad rc=-1 errno=22 einval=1
+C5LIM setrlimit-finite rc=0 errno=0 took=1
+C5LIM setrlimit-infinity rc=0 errno=0 took=1
+C5LIM setrlimit-above-max skipped=1
+C5LIM setrlimit-bad rc=-1 errno=22 einval=1
+C5LIM sysconf pagesize v=16384 errno=0
+C5LIM sysconf page_size v=16384 errno=0
+C5LIM sysconf clk_tck v=100 errno=0
+C5LIM sysconf version v=200112 errno=0
+C5LIM sysconf arg_max v=1048576 errno=0
+C5LIM sysconf child_max v=2666 errno=0
+C5LIM sysconf open_max v=1048576 errno=0
+C5LIM sysconf ngroups_max v=16 errno=0
+C5LIM sysconf symloop_max v=32 errno=0
+C5LIM sysconf login_name_max v=255 errno=0
+C5LIM sysconf tty_name_max v=255 errno=0
+C5LIM sysconf host_name_max v=255 errno=0
+C5LIM sysconf line_max v=2048 errno=0
+C5LIM sysconf nproc_onln v=10 errno=0
+C5LIM sysconf nproc_conf v=10 errno=0
+C5LIM sysconf phys_pages v=1048576 errno=0
+C5LIM sysconf-bad v=-1 errno=22 einval=1
+C5LIM strerror 1=Operation not permitted
+C5LIM strerror 2=No such file or directory
+C5LIM strerror 3=No such process
+C5LIM strerror 4=Interrupted system call
+C5LIM strerror 5=Input/output error
+C5LIM strerror 6=Device not configured
+C5LIM strerror 7=Argument list too long
+C5LIM strerror 8=Exec format error
+C5LIM strerror 9=Bad file descriptor
+C5LIM strerror 10=No child processes
+C5LIM strerror 35=Resource temporarily unavailable
+C5LIM strerror 12=Cannot allocate memory
+C5LIM strerror 13=Permission denied
+C5LIM strerror 14=Bad address
+C5LIM strerror 16=Resource busy
+C5LIM strerror 17=File exists
+C5LIM strerror 18=Cross-device link
+C5LIM strerror 19=Operation not supported by device
+C5LIM strerror 20=Not a directory
+C5LIM strerror 21=Is a directory
+C5LIM strerror 22=Invalid argument
+C5LIM strerror 23=Too many open files in system
+C5LIM strerror 24=Too many open files
+C5LIM strerror 25=Inappropriate ioctl for device
+C5LIM strerror 26=Text file busy
+C5LIM strerror 27=File too large
+C5LIM strerror 28=No space left on device
+C5LIM strerror 29=Illegal seek
+C5LIM strerror 30=Read-only file system
+C5LIM strerror 31=Too many links
+C5LIM strerror 32=Broken pipe
+C5LIM strerror 33=Numerical argument out of domain
+C5LIM strerror 34=Result too large
+C5LIM strerror 11=Resource deadlock avoided
+C5LIM strerror 63=File name too long
+C5LIM strerror 77=No locks available
+C5LIM strerror 78=Function not implemented
+C5LIM strerror 66=Directory not empty
+C5LIM strerror 62=Too many levels of symbolic links
+C5LIM strerror 45=Operation not supported
+C5LIM strerror 100=Protocol error
+C5LIM strerror 84=Value too large to be stored in data type
+C5LIM strerror 89=Operation canceled
+C5LIM strerror 105=Previous owner died
+C5LIM strerror 104=State not recoverable
+C5LIM strerror 92=Illegal byte sequence
+C5LIM strerror 70=Stale NFS file handle
+C5LIM strerror 69=Disc quota exceeded
+C5LIM strerror 97=ENOLINK (Reserved)
+C5LIM strerror 67=Too many processes
+C5LIM strerror 95=EMULTIHOP (Reserved)
+C5LIM strerror 72=RPC struct is bad
+C5LIM strerror 73=RPC version wrong
+C5LIM strerror 74=RPC prog. not avail
+C5LIM strerror 75=Program version wrong
+C5LIM strerror 76=Bad procedure for program
+C5LIM strerror 79=Inappropriate file type or format
+C5LIM strerror 80=Authentication error
+C5LIM strerror 81=Need authenticator
+C5LIM strerror 82=Device power is off
+C5LIM strerror 83=Device error
+C5LIM strerror 85=Bad executable (or shared library)
+C5LIM strerror 86=Bad CPU type in executable
+C5LIM strerror 87=Shared library version mismatch
+C5LIM strerror 88=Malformed Mach-o file
+C5LIM strerror 12345=Unknown error: 12345
+C5LIM-END
