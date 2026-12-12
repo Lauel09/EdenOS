@@ -1,0 +1,26 @@
+C5PTY-BEGIN
+C5PTY pipe-read n=5 match=1
+C5PTY pipe-eof n=0
+C5PTY pipe-empty-nonblock n=-1 errno=35 eagain=1
+C5PTY pipe-fill capacity=65536 errno=35 eagain=1
+C5PTY pipe-drain match=1
+C5PTY pipe-write-read-end n=-1 errno=9 ebadf=1
+C5PTY pipe-read-write-end n=-1 errno=9 ebadf=1
+C5PTY pipe-sigpipe n=-1 errno=32 epipe=1
+C5PTY poll read rc=1 revents_in=1
+C5PTY poll write rc=1 revents_out=1
+C5PTY pty-open fd_ok=1
+C5PTY pty-grantpt rc=0
+C5PTY pty-unlockpt rc=0
+C5PTY pty-ptsname prefix_dev=1
+C5PTY pty-slave-open fd_ok=1
+C5PTY isatty master=1 slave=1
+C5PTY termios-get rc=0 icanon=1 echo=1
+C5PTY termios-raw rc=0 icanon=0 echo=0
+C5PTY pty-m2s poll=1 n=6 match=1
+C5PTY pty-s2m poll=1 n=5 match=1
+C5PTY winsize rc=0 rows=24 cols=80
+C5PTY ttyname matches_ptsname=1
+C5PTY ctermid is_dev_tty=1
+C5PTY termios-on-pipe rc=-1 errno=25 enotty=1
+C5PTY-END

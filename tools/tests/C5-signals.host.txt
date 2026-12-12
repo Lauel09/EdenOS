@@ -1,0 +1,18 @@
+C5SIG-BEGIN
+C5SIG sigaction rc=0 errno=0 old_dfl=1
+C5SIG query rc=0 handler_ours=1 flags=0
+C5SIG blocked-raise hits=0
+C5SIG pending usr1=1 usr2=0
+C5SIG unblock hits=1 usr2_masked_in_handler=1
+C5SIG sigwait rc=0 errno=0 sig=30 hits=1
+C5SIG sigsuspend rc=-1 errno=4 eintr=1 hits=2
+C5SIG sigchld rc=0 dfl=1 flags=0x0
+C5SIG wait-exit rc_pos=1 ifexited=1 code=7 ifsig=0
+C5SIG wait-signal rc_pos=1 ifsig=1 term=15 core=0
+C5SIG kill0 rc=0 errno=0
+C5SIG kill-bad-signal rc=-1 errno=22 einval=1
+C5SIG kill-pgrp0 rc=0 errno=0
+C5SIG catch-sigkill rc=-1 errno=22 einval=1
+C5SIG altstack set=0 get=0 size=1 flags=0
+C5SIG fork-mask-inherit exited=1 code=1
+C5SIG-END

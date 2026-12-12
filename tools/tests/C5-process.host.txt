@@ -1,0 +1,15 @@
+C5PROC-BEGIN
+C5PROC ids pid_pos=1 ppid_pos=1 pgrp_pos=1 sid_pos=1
+C5PROC child-ppid rc_pos=1 ifexited=1 code=1
+C5PROC wait-exit rc_pos=1 ifexited=1 code=42 ifsig=0
+C5PROC wait-killed rc_pos=1 ifsig=1 term=9 core=0
+C5PROC wait-stopped rc_pos=1 ifstopped=1 stopsig=17
+C5PROC wait-continued rc_pos=1 ifexited=1 code=0
+C5PROC wait4 rc_pos=1 code=5 maxrss_pos=1
+C5PROC wait-nochild rc=-1 errno=10 echld=1
+C5PROC wait-badopts rc=-1 errno=22 einval=1
+C5PROC fork-pipe child_n=3 match=1 eof=0
+C5PROC exec-child argc=2
+C5PROC exec-self rc_pos=1 ifexited=1 code=42
+C5PROC exec-missing rc_pos=1 code=2 enoent=1
+C5PROC-END

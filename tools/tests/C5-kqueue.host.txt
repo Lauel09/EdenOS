@@ -1,0 +1,21 @@
+C5KQ-BEGIN
+C5KQ kqueue fd_ok=1
+C5KQ read-empty n=0
+C5KQ read-data n=1 filter_read=1 data=5
+C5KQ read-clear-drained n=0
+C5KQ write-ready n=1 filter_write=1 data_gt0=1
+C5KQ write-oneshot-gone n=0
+C5KQ read-eof-pending n=1 data=3 eof=1
+C5KQ read-eof-drained n=1 data=0 eof=1
+C5KQ delete rc=0 after-delete-n=0
+C5KQ signal n=1 filter_signal=1 ident_match=1
+C5KQ proc n=1 filter_proc=1 ident_match=1 note_exit=1 data=0
+C5KQ proc wait code=3
+C5KQ timer n=1 filter_timer=1 fired=1
+C5KQ vnode-write n=1 filter_vnode=1 note_write=1
+C5KQ user n=1 filter_user=1 triggered=0
+C5KQ bad-kq rc=-1 errno=9 ebadf=1
+C5KQ bad-filter rc=-1 errno=22 einval=1
+C5KQ bad-fd rc=-1 errno=9 ebadf=1
+C5KQ timeout-noevent n=0
+C5KQ-END
