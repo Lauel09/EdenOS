@@ -27,9 +27,60 @@
  */
 
 #include <sys/types.h>
+#include <mach/message.h>
+#include "../eden_unimpl.h"
 #include "xpc/xpc.h"
 #include "xpc_internal.h"
 #include "mpack.h"
+
+int
+xpc_resource_list_add(struct xpc_resource_list *list, int type, int disp,
+    mach_port_t port, int fd)
+{
+	struct xpc_resource *res;
+
+	if (list->count == list->cap) {
+		size_t ncap = list->cap ? list->cap * 2 : 4;
+		struct xpc_resource *nitems = realloc(list->items,
+		    ncap * sizeof(*nitems));
+		if (nitems == NULL)
+			return (-1);
+		list->items = nitems;
+		list->cap = ncap;
+	}
+	res = &list->items[list->count];
+	memset(res, 0, sizeof(*res));
+	res->xr_type = type;
+	res->xr_disp = disp;
+	if (type == XPC_RESOURCE_PORT) {
+#ifdef __MACH__
+		res->xr_port = port;
+#else
+		(void)port;
+#endif
+	} else {
+		res->xr_fd = fd;
+	}
+	return ((int)list->count++);
+}
+
+/* Resource placeholder payloads are uint64 indices in traversal order,
+ * matching the order the transport receives/sends descriptors. */
+static int
+xpc_ext_resource_index(int8_t type, const char *data, size_t len,
+    struct xpc_resource *res, size_t nres, size_t *next)
+{
+	uint64_t idx;
+
+	(void)type;
+	if (len != sizeof(idx) || next == NULL)
+		return (-1);
+	memcpy(&idx, data, sizeof(idx));
+	if (idx != *next || idx >= nres)
+		return (-1);
+	(*next)++;
+	return ((int)idx);
+}
 
 static struct xpc_object *
 mpack2xpc_extension(int8_t type, const char *data, size_t len)
@@ -55,8 +106,55 @@ mpack2xpc_extension(int8_t type, const char *data, size_t len)
 	return (NULL);
 }
 
+static struct xpc_object *
+mpack2xpc_extension_r(int8_t type, const char *data, size_t len,
+    struct xpc_resource *res, size_t nres, size_t *next)
+{
+	struct xpc_object *xo = mpack2xpc_extension(type, data, len);
+	int idx;
+	xpc_u val;
+
+	if (xo != NULL)
+		return (xo);
+	switch (type) {
+	case XPC_MPACK_EXT_ENDPOINT:
+	case XPC_MPACK_EXT_MACH_SEND:
+	case XPC_MPACK_EXT_MACH_SEND_ONCE:
+	case XPC_MPACK_EXT_MACH_RECV:
+	case XPC_MPACK_EXT_FD:
+		break;
+	default:
+		return (NULL);
+	}
+	idx = xpc_ext_resource_index(type, data, len, res, nres, next);
+	memset(&val, 0, sizeof(val));
+	if (idx < 0) {
+		EDEN_UNIMPL_LOG("libxpc", xpc_mpack_resource_missing);
+	} else if (type == XPC_MPACK_EXT_FD) {
+		val.fd = res[idx].xr_fd;
+	} else {
+#ifdef __MACH__
+		val.port = res[idx].xr_port;
+#endif
+	}
+	switch (type) {
+	case XPC_MPACK_EXT_ENDPOINT:
+		return (_xpc_prim_create(_XPC_TYPE_ENDPOINT, val, 0));
+	case XPC_MPACK_EXT_MACH_SEND:
+		return (_xpc_prim_create(_XPC_TYPE_MACH_SEND, val, 0));
+	case XPC_MPACK_EXT_MACH_SEND_ONCE:
+		return (_xpc_prim_create(_XPC_TYPE_MACH_SEND_ONCE, val, 0));
+	case XPC_MPACK_EXT_MACH_RECV:
+		return (_xpc_prim_create(_XPC_TYPE_MACH_RECV, val, 0));
+	case XPC_MPACK_EXT_FD:
+		return (_xpc_prim_create(_XPC_TYPE_FD, val, 0));
+	}
+	return (NULL);
+}
+
 struct xpc_object *
-mpack2xpc(const mpack_node_t node)
+mpack2xpc_r(const mpack_node_t node, struct xpc_resource *res, size_t nres,
+    size_t *next)
 {
 	xpc_object_t xotmp;
 	size_t i;
@@ -100,8 +198,8 @@ mpack2xpc(const mpack_node_t node)
 	case mpack_type_array:
 		xotmp = xpc_array_create(NULL, 0);
 		for (i = 0; i < mpack_node_array_length(node); i++) {
-			xpc_object_t item = mpack2xpc(
-			    mpack_node_array_at(node, i));
+			xpc_object_t item = mpack2xpc_r(
+			    mpack_node_array_at(node, i), res, nres, next);
 			xpc_array_append_value(xotmp, item);
 		}
 		break;
@@ -111,15 +209,16 @@ mpack2xpc(const mpack_node_t node)
 		for (i = 0; i < mpack_node_map_count(node); i++) {
 			char *key = mpack_node_cstr_alloc(
 			    mpack_node_map_key_at(node, i), 1024);
-			xpc_object_t value = mpack2xpc(
-			    mpack_node_map_value_at(node, i));
+			xpc_object_t value = mpack2xpc_r(
+			    mpack_node_map_value_at(node, i), res, nres, next);
 			xpc_dictionary_set_value(xotmp, key, value);
 		}
 		break;
 
 	case mpack_type_ext:
-		xotmp = mpack2xpc_extension(mpack_node_exttype(node),
-		    mpack_node_data(node), mpack_node_data_len(node));
+		xotmp = mpack2xpc_extension_r(mpack_node_exttype(node),
+		    mpack_node_data(node), mpack_node_data_len(node), res,
+		    nres, next);
 		break;
 
 	default:
@@ -130,8 +229,29 @@ mpack2xpc(const mpack_node_t node)
 	return (xotmp);
 }
 
+struct xpc_object *
+mpack2xpc(const mpack_node_t node)
+{
+	return (mpack2xpc_r(node, NULL, 0, NULL));
+}
+
+static void
+xpc2mpack_resource(mpack_writer_t *writer, int ext, int rtype, int disp,
+    mach_port_t port, int fd, struct xpc_resource_list *list)
+{
+	uint64_t idx = 0;
+
+	if (list != NULL) {
+		int i = xpc_resource_list_add(list, rtype, disp, port, fd);
+		if (i >= 0)
+			idx = (uint64_t)i;
+	}
+	mpack_write_ext(writer, ext, (const char *)&idx, sizeof(idx));
+}
+
 void
-xpc2mpack(mpack_writer_t *writer, xpc_object_t obj)
+xpc2mpack_r(mpack_writer_t *writer, xpc_object_t obj,
+    struct xpc_resource_list *list)
 {
 	struct xpc_object *xotmp = obj;
 
@@ -140,7 +260,7 @@ xpc2mpack(mpack_writer_t *writer, xpc_object_t obj)
 		mpack_start_map(writer, xpc_dictionary_get_count(obj));
 		xpc_dictionary_apply(obj, ^(const char *k, xpc_object_t v) {
 		    mpack_write_cstr(writer, k);
-		    xpc2mpack(writer, v);
+		    xpc2mpack_r(writer, v, list);
 		    return ((bool)true);
 		});
 		mpack_finish_map(writer);
@@ -149,10 +269,51 @@ xpc2mpack(mpack_writer_t *writer, xpc_object_t obj)
 	case _XPC_TYPE_ARRAY:
 		mpack_start_array(writer, xpc_array_get_count(obj));
 		xpc_array_apply(obj, ^(size_t index __unused, xpc_object_t v) {
-		    xpc2mpack(writer, v);
+		    xpc2mpack_r(writer, v, list);
 		    return ((bool)true);
 		});
 		mpack_finish_array(writer);
+		break;
+
+	case _XPC_TYPE_ENDPOINT:
+		/* Send right to the endpoint's listener port; the sender
+		 * keeps its own rights (SDK: set_mach_send disposition
+		 * is COPY_SEND, endpoint transfer likewise). */
+		xpc2mpack_resource(writer, XPC_MPACK_EXT_ENDPOINT,
+		    XPC_RESOURCE_PORT, MACH_MSG_TYPE_COPY_SEND,
+		    xotmp->xo_port, 0, list);
+		break;
+
+	case _XPC_TYPE_CONNECTION:
+		/* Legacy values stored by old set_connection: travel as
+		 * an endpoint over the connection's listener port. */
+		xpc2mpack_resource(writer, XPC_MPACK_EXT_ENDPOINT,
+		    XPC_RESOURCE_PORT, MACH_MSG_TYPE_COPY_SEND,
+		    (mach_port_t)(uintptr_t)((struct xpc_connection *)obj)->xc_local_port,
+		    0, list);
+		break;
+
+	case _XPC_TYPE_MACH_SEND:
+		xpc2mpack_resource(writer, XPC_MPACK_EXT_MACH_SEND,
+		    XPC_RESOURCE_PORT, MACH_MSG_TYPE_COPY_SEND,
+		    xotmp->xo_port, 0, list);
+		break;
+
+	case _XPC_TYPE_MACH_SEND_ONCE:
+		xpc2mpack_resource(writer, XPC_MPACK_EXT_MACH_SEND_ONCE,
+		    XPC_RESOURCE_PORT, MACH_MSG_TYPE_MOVE_SEND_ONCE,
+		    xotmp->xo_port, 0, list);
+		break;
+
+	case _XPC_TYPE_MACH_RECV:
+		xpc2mpack_resource(writer, XPC_MPACK_EXT_MACH_RECV,
+		    XPC_RESOURCE_PORT, MACH_MSG_TYPE_MOVE_SEND,
+		    xotmp->xo_port, 0, list);
+		break;
+
+	case _XPC_TYPE_FD:
+		xpc2mpack_resource(writer, XPC_MPACK_EXT_FD,
+		    XPC_RESOURCE_FD, 0, 0, xotmp->xo_fd, list);
 		break;
 
 	case _XPC_TYPE_NULL:
@@ -198,7 +359,20 @@ xpc2mpack(mpack_writer_t *writer, xpc_object_t obj)
 		mpack_write_ext(writer, XPC_MPACK_EXT_UUID,
 		    (const char *)xpc_uuid_get_bytes(obj), sizeof(uuid_t));
 		break;
+
+	default:
+		/* Unknown/unhandled type: write nil so the map stays
+		 * well-formed instead of silently corrupting framing. */
+		EDEN_UNIMPL_LOG("libxpc", xpc2mpack_unhandled_type);
+		mpack_write_nil(writer);
+		break;
 	}
+}
+
+void
+xpc2mpack(mpack_writer_t *writer, xpc_object_t obj)
+{
+	xpc2mpack_r(writer, obj, NULL);
 }
 
 xpc_object_t
@@ -287,12 +461,11 @@ void
 xpc_dictionary_set_mach_recv(xpc_object_t xdict, const char *key,
     mach_port_t port)
 {
-	struct xpc_object *xo = xdict;
 	struct xpc_object *xotmp;
 	xpc_u val;
 
 	val.port = port;
-	xotmp = _xpc_prim_create(_XPC_TYPE_ENDPOINT, val, 0);
+	xotmp = _xpc_prim_create(_XPC_TYPE_MACH_RECV, val, 0);
 
 	xpc_dictionary_set_value(xdict, key, xotmp);
 }
@@ -305,7 +478,7 @@ xpc_dictionary_set_mach_send(xpc_object_t xdict, const char *key,
 	xpc_u val;
 
 	val.port = port;
-	xotmp = _xpc_prim_create(_XPC_TYPE_ENDPOINT, val, 0);
+	xotmp = _xpc_prim_create(_XPC_TYPE_MACH_SEND, val, 0);
 
 	xpc_dictionary_set_value(xdict, key, xotmp);
 }
@@ -313,9 +486,38 @@ xpc_dictionary_set_mach_send(xpc_object_t xdict, const char *key,
 mach_port_t
 xpc_dictionary_copy_mach_send(xpc_object_t xdict, const char *key)
 {
-	struct xpc_object *xo;
-	const struct xpc_object *xotmp;
+	struct xpc_object *xotmp;
+	mach_port_t port;
+	mach_port_right_t right_type;
+	kern_return_t kr;
 
+	xotmp = xpc_dictionary_get_value(xdict, key);
+	if (xotmp == NULL)
+		return (MACH_PORT_NULL);
+	if (xotmp->xo_xpc_type == _XPC_TYPE_MACH_SEND_ONCE)
+		right_type = MACH_PORT_RIGHT_SEND_ONCE;
+	else if (xotmp->xo_xpc_type == _XPC_TYPE_MACH_SEND)
+		right_type = MACH_PORT_RIGHT_SEND;
+	else
+		return (MACH_PORT_NULL);
+	port = xotmp->xo_port;
+	if (port == MACH_PORT_NULL)
+		return (port);
+	/* SDK: the runtime copies the send right (mach_port_mod_refs)
+	 * before returning it. */
+	kr = mach_port_mod_refs(mach_task_self(), port, right_type, 1);
+	return (kr == KERN_SUCCESS ? port : MACH_PORT_NULL);
+}
+
+mach_port_t
+xpc_dictionary_copy_mach_recv(xpc_object_t xdict, const char *key)
+{
+	struct xpc_object *xotmp;
+
+	xotmp = xpc_dictionary_get_value(xdict, key);
+	if (xotmp == NULL || xotmp->xo_xpc_type != _XPC_TYPE_MACH_RECV)
+		return (MACH_PORT_NULL);
+	return (xotmp->xo_port);
 }
 #endif
 

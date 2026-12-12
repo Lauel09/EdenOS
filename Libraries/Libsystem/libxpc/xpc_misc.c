@@ -86,7 +86,8 @@ xpc_array_destroy(struct xpc_object *dict)
 }
 
 static int
-xpc_pack(struct xpc_object *xo, void **buf, uint64_t id, size_t *size)
+xpc_pack(struct xpc_object *xo, void **buf, uint64_t id, size_t *size,
+    struct xpc_resource_list *list)
 {
 	struct xpc_frame_header *header;
 	mpack_writer_t writer;
@@ -94,7 +95,7 @@ xpc_pack(struct xpc_object *xo, void **buf, uint64_t id, size_t *size)
 	size_t packed_size;
 
 	mpack_writer_init_growable(&writer, &packed, &packed_size);
-	xpc2mpack(&writer, xo);
+	xpc2mpack_r(&writer, xo, list);
 
 	if (mpack_writer_destroy(&writer) != mpack_ok)
 		return (-1);
@@ -116,10 +117,11 @@ xpc_pack(struct xpc_object *xo, void **buf, uint64_t id, size_t *size)
 }
 
 static struct xpc_object *
-xpc_unpack(void *buf, size_t size)
+xpc_unpack(void *buf, size_t size, struct xpc_resource *res, size_t nres)
 {
 	mpack_tree_t tree;
 	struct xpc_object *xo;
+	size_t next = 0;
 
 	mpack_tree_init(&tree, (const char *)buf, size);
 	if (mpack_tree_error(&tree) != mpack_ok) {
@@ -127,7 +129,7 @@ xpc_unpack(void *buf, size_t size)
 		return (NULL);
 	}
 
-	xo = mpack2xpc(mpack_tree_root(&tree));
+	xo = mpack2xpc_r(mpack_tree_root(&tree), res, nres, &next);
 	return (xo);
 }
 
@@ -360,17 +362,24 @@ int
 xpc_pipe_send(xpc_object_t xobj, uint64_t id, xpc_port_t local, xpc_port_t remote)
 {
 	struct xpc_transport *transport = xpc_get_transport();
+	struct xpc_resource_list list = { 0 };
 	void *buf;
 	size_t size;
+	int err;
 
 	assert(xpc_get_type(xobj) == &_xpc_type_dictionary);
 
-	if (xpc_pack(xobj, &buf, id, &size) != 0) {
+	if (xpc_pack(xobj, &buf, id, &size, &list) != 0) {
 		debugf("pack failed");
+		free(list.items);
 		return (-1);
 	}
 
-	if (transport->xt_send(local, remote, buf, size, NULL, 0) != 0) {
+	err = transport->xt_send(local, remote, buf, size, list.items,
+	    list.count);
+	free(buf);
+	free(list.items);
+	if (err != 0) {
 		debugf("transport send function failed: %s", strerror(errno));
 		return (-1);
 	}
@@ -389,28 +398,39 @@ xpc_pipe_receive(xpc_port_t local, xpc_port_t *remote, xpc_object_t *result,
 	size_t nresources;
 	int ret;
 
+	resources = NULL;
+	nresources = 0;
+	memset(creds, 0, sizeof(*creds));
 	buffer = malloc(RECV_BUFFER_SIZE);
 
 	ret = transport->xt_recv(local, remote, buffer, RECV_BUFFER_SIZE,
 	    &resources, &nresources, creds);
 	if (ret < 0) {
 		debugf("transport receive function failed: %s", strerror(errno));
+		free(buffer);
+		free(resources);
 		return (-1);
 	}
 
 	if (ret == 0) {
 		debugf("remote side closed connection, port=%s", transport->xt_port_to_string(local));
+		free(buffer);
+		free(resources);
 		return (ret);
 	}
 
 	header = (struct xpc_frame_header *)buffer;
 	if (header->length > (ret - sizeof(*header))) {
 		debugf("invalid message length");
+		free(buffer);
+		free(resources);
 		return (-1);
 	}
 
 	if (header->version != XPC_PROTOCOL_VERSION) {
 		debugf("invalid protocol version")
+		free(buffer);
+		free(resources);
 		return (-1);
 	}
 
@@ -418,10 +438,15 @@ xpc_pipe_receive(xpc_port_t local, xpc_port_t *remote, xpc_object_t *result,
 
 	debugf("length=%ld", header->length);
 
-	*result = xpc_unpack(buffer + sizeof(*header), header->length);
+	*result = xpc_unpack(buffer + sizeof(*header), header->length,
+	    resources, nresources);
+	/* Received rights are now owned by the unpacked prim objects. */
+	free(resources);
 
-	if (*result == NULL)
+	if (*result == NULL) {
+		free(buffer);
 		return (-1);
+	}
 
 	/* Remember where it came from: xpc_dictionary_create_reply() needs it. */
 	((struct xpc_object *)*result)->xo_flags |= _XPC_FROM_WIRE;

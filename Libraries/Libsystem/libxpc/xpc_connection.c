@@ -40,6 +40,21 @@
 static void xpc_send(xpc_connection_t xconn, xpc_object_t message, uint64_t id);
 char *strerror(int);
 
+#ifdef MACH
+#include <mach/mach.h>
+static int
+xpc_alloc_local_port(xpc_port_t *out)
+{
+	mach_port_t mp;
+	if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &mp) != KERN_SUCCESS)
+		return (-1);
+	if (mach_port_insert_right(mach_task_self(), mp, mp, MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS)
+		return (-1);
+	*out = (xpc_port_t)mp;
+	return (0);
+}
+#endif
+
 xpc_connection_t
 xpc_connection_create(const char *name, dispatch_queue_t targetq)
 {
@@ -76,6 +91,18 @@ xpc_connection_create(const char *name, dispatch_queue_t targetq)
 
 	/* Receive queue is initially suspended */
 	dispatch_suspend(conn->xc_recv_queue);
+
+#ifdef MACH
+	if (name == NULL) {
+		/* Anonymous listener (SDK xpc/connection.h): own Mach port,
+		 * no bootstrap registration. Endpoints carry this port. */
+		if (xpc_alloc_local_port(&conn->xc_local_port) != 0) {
+			errno = EPERM;
+			return (NULL);
+		}
+		conn->xc_flags |= XPC_CONNECTION_MACH_SERVICE_LISTENER;
+	}
+#endif
 
 	return ((xpc_connection_t)conn);
 }
@@ -115,12 +142,19 @@ xpc_connection_t
 xpc_connection_create_from_endpoint(xpc_endpoint_t endpoint)
 {
 	struct xpc_connection *conn;
+	struct xpc_object *xo = (struct xpc_object *)endpoint;
 
-	conn = (struct xpc_connection *)xpc_connection_create("anonymous", NULL);
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_ENDPOINT ||
+	    xo->xo_u.ui == 0)
+		return (NULL);
+	conn = (struct xpc_connection *)xpc_connection_create("", NULL);
 	if (conn == NULL)
 		return (NULL);
-
-	conn->xc_remote_port = (xpc_port_t)endpoint;
+#ifdef MACH
+	if (xpc_alloc_local_port(&conn->xc_local_port) != 0)
+		return (NULL);
+#endif
+	conn->xc_remote_port = (xpc_port_t)(uintptr_t)xo->xo_u.ui;
 	return ((xpc_connection_t)conn);
 }
 
@@ -351,7 +385,18 @@ xpc_connection_set_finalizer_f(xpc_connection_t connection,
 xpc_endpoint_t
 xpc_endpoint_create(xpc_connection_t connection)
 {
-	return (NULL);
+	struct xpc_connection *conn = (struct xpc_connection *)connection;
+	xpc_u val;
+
+	if (conn == NULL || conn->xc_local_port == 0)
+		return (NULL);
+	/* Endpoint prim object holds the listener Mach port. In-process
+	 * (and same-task) peers connect via create_from_endpoint; sending
+	 * an endpoint through mpack to another process needs Mach right
+	 * transfer in xpc_pipe (INFO_NEEDED, Docs/compat/F1.md). */
+	val.ui = (uint64_t)(uintptr_t)conn->xc_local_port;
+	xpc_retain(connection);
+	return ((xpc_endpoint_t)_xpc_prim_create(_XPC_TYPE_ENDPOINT, val, 1));
 }
 
 void
@@ -439,6 +484,13 @@ xpc_connection_new_peer(void *context, xpc_port_t local, xpc_port_t remote, disp
 	conn = context;
 	peer = (struct xpc_connection *)xpc_connection_create(NULL, NULL);
 	peer->xc_parent = conn;
+	/* create(NULL) allocated a fresh anonymous-listener port + flag;
+	 * the peer uses the listener's local port instead. */
+	peer->xc_flags &= ~XPC_CONNECTION_MACH_SERVICE_LISTENER;
+#ifdef MACH
+	if (peer->xc_local_port != 0 && (xpc_port_t)peer->xc_local_port != local)
+		mach_port_deallocate(mach_task_self(), (mach_port_t)peer->xc_local_port);
+#endif
 	peer->xc_local_port = local;
 	peer->xc_remote_port = remote;
 	peer->xc_recv_source = src;

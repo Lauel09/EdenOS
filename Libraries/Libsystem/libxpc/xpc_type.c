@@ -57,6 +57,19 @@ xt _xpc_type_uuid;
 xt _xpc_type_double;
 xt _xpc_type_pointer;
 xt _xpc_type_mach_send;
+xt _xpc_type_mach_send_once;
+xt _xpc_type_mach_recv;
+xt _xpc_type_activity;
+xt _xpc_type_bundle;
+xt _xpc_type_file_transfer;
+xt _xpc_type_pipe;
+xt _xpc_type_rich_error;
+xt _xpc_type_serializer;
+xt _xpc_type_service;
+xt _xpc_type_service_instance;
+xt _xpc_type_session;
+xt _xpc_type_string_cache;
+xt _xpc_type_base;
 
 
 struct _xpc_bool_s {
@@ -95,7 +108,20 @@ static xpc_type_t xpc_typemap[] = {
 	XPC_TYPE_ERROR,
 	XPC_TYPE_DOUBLE,
 	XPC_TYPE_POINTER,
-	XPC_TYPE_MACH_SEND
+	XPC_TYPE_MACH_SEND,
+	&_xpc_type_mach_send_once,
+	&_xpc_type_mach_recv,
+	&_xpc_type_activity,
+	&_xpc_type_bundle,
+	&_xpc_type_file_transfer,
+	&_xpc_type_pipe,
+	&_xpc_type_rich_error,
+	&_xpc_type_serializer,
+	&_xpc_type_service,
+	&_xpc_type_service_instance,
+	&_xpc_type_session,
+	&_xpc_type_string_cache,
+	&_xpc_type_base
 };
 
 static const char *xpc_typestr[] = {
@@ -118,7 +144,20 @@ static const char *xpc_typestr[] = {
 	"error",
 	"double",
 	"pointer",
-	"mach send right"
+	"mach send right",
+	"mach send once right",
+	"mach receive right",
+	"activity",
+	"bundle",
+	"file transfer",
+	"pipe",
+	"rich error",
+	"serializer",
+	"service",
+	"service instance",
+	"<unknown>",
+	"string cache",
+	"base"
 };
 
 __private_extern__ struct xpc_object *

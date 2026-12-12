@@ -1,0 +1,15 @@
+F4X server ready
+F4X client lookup-ok
+F4X server raw-handshake magic=4242
+F4X server la-sent
+F4X client raw-la magic=99
+F4X server ep-reply-sent
+F4X client stage=1
+F4X client ep-ok
+F4X server machsend kr=0
+F4X client echo=42
+F4X client machrecv kr=0 val=4242
+F4X client-ok
+F4X server stage=11
+F4X parent srv=0 cli=0
+F4-XPXPROC-PASS

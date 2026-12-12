@@ -91,6 +91,10 @@ mach_listen(const char *name, xpc_port_t *port)
 		return (-1);
 	}
 
+	/* Endpoints transfer this port with COPY_SEND, which needs a
+	 * send right on it in this task. */
+	(void)mach_port_insert_right(mach_task_self(), mp, mp,
+	    MACH_MSG_TYPE_MAKE_SEND);
 	*(mach_port_t *)port = mp;
 	return (0);
 }
@@ -157,33 +161,75 @@ mach_send(xpc_port_t local, xpc_port_t remote, void *buf, size_t len,
     struct xpc_resource *res, size_t nres)
 {
 	mach_port_t src, dst;
-	struct xpc_object *xo;
-	size_t size, msg_size;
+	size_t size, msg_size, i, nports = 0;
+	struct {
+		mach_msg_header_t header;
+		mach_msg_body_t body;
+		mach_msg_port_descriptor_t descs[1];
+	} *cpx;
 	struct xpc_message *message;
 	kern_return_t kr;
 	int err = 0;
 
-	message = malloc(sizeof(struct xpc_message) + len);
 	src = (mach_port_t)local;
 	dst = (mach_port_t)remote;
 
-	debugf("local=%d remote=%d", src, dst);
-
-	msg_size = _ALIGN(len + sizeof(struct xpc_message));
-	message->header.msgh_size = msg_size;
-	message->header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
-	    MACH_MSG_TYPE_MAKE_SEND);
-	message->header.msgh_remote_port = dst;
-	message->header.msgh_local_port = src;
-	memcpy(&message->body, buf, len);
-	kr = mach_msg_send(&message->header);
-
-	if (kr != KERN_SUCCESS) {
-		debugf("failed, kr=%d", kr);
-		err = (kr == KERN_INVALID_TASK) ? EPIPE : EINVAL;
+	for (i = 0; i < nres; i++) {
+		if (res[i].xr_type == XPC_RESOURCE_PORT)
+			nports++;
+		else {
+			/* Mach messages cannot carry fds; fail loudly
+			 * instead of silently dropping the value. */
+			debugf("mach transport: unsupported resource type %d", res[i].xr_type);
+			errno = EOPNOTSUPP;
+			return (-1);
+		}
 	}
 
-	free(message);
+	debugf("local=%d remote=%d nports=%zu", src, dst, nports);
+
+	if (nports == 0) {
+		message = malloc(sizeof(struct xpc_message) + len);
+		msg_size = _ALIGN(len + sizeof(struct xpc_message));
+		message->header.msgh_size = msg_size;
+		message->header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
+		    MACH_MSG_TYPE_MAKE_SEND);
+		message->header.msgh_remote_port = dst;
+		message->header.msgh_local_port = src;
+		memcpy(&message->body, buf, len);
+		kr = mach_msg_send(&message->header);
+		if (kr != KERN_SUCCESS) {
+			debugf("failed, kr=%d", kr);
+			err = (kr == KERN_INVALID_TASK) ? EPIPE : EINVAL;
+		}
+		free(message);
+		return (err);
+	}
+
+	size = sizeof(mach_msg_header_t) + sizeof(mach_msg_body_t) +
+	    nports * sizeof(mach_msg_port_descriptor_t) + len;
+	cpx = malloc(size);
+	memset(cpx, 0, size);
+	msg_size = _ALIGN(size);
+	cpx->header.msgh_size = msg_size;
+	cpx->header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
+	    MACH_MSG_TYPE_MAKE_SEND) | MACH_MSGH_BITS_COMPLEX;
+	cpx->header.msgh_remote_port = dst;
+	cpx->header.msgh_local_port = src;
+	cpx->body.msgh_descriptor_count = nports;
+	for (i = 0; i < nres; i++) {
+		mach_msg_port_descriptor_t *d = &cpx->descs[i];
+		d->name = res[i].xr_port;
+		d->disposition = (mach_msg_type_name_t)res[i].xr_disp;
+		d->type = MACH_MSG_PORT_DESCRIPTOR;
+	}
+	memcpy((char *)&cpx->descs[nports], buf, len);
+	kr = mach_msg_send(&cpx->header);
+	if (kr != KERN_SUCCESS) {
+		debugf("complex failed, kr=%d", kr);
+		err = (kr == KERN_INVALID_TASK) ? EPIPE : EINVAL;
+	}
+	free(cpx);
 	return (err);
 }
 
@@ -191,20 +237,22 @@ static int
 mach_recv(xpc_port_t local, xpc_port_t *remote, void *buf, size_t len,
     struct xpc_resource **res, size_t *nres, struct xpc_credentials *creds)
 {
+	size_t alloc, i, payload_off, payload_len;
 	struct xpc_message *message;
 	mach_port_t src;
 	mach_msg_header_t *request;
 	kern_return_t kr;
-	mig_reply_error_t response;
 	mach_msg_trailer_t *tr;
-	int data_size;
 	audit_token_t *auditp;
 
-	message = malloc(sizeof(struct xpc_message) + sizeof(mach_msg_trailer_t) + len);
+	*res = NULL;
+	*nres = 0;
+	alloc = sizeof(struct xpc_message) + sizeof(mach_msg_trailer_t) + len + 512;
+	message = malloc(alloc);
 	src = (mach_port_t)local;
 
 	request = &message->header;
-	request->msgh_size = MAX_RECV;
+	request->msgh_size = alloc - sizeof(mach_msg_trailer_t);
 	request->msgh_local_port = src;
 
 	kr = mach_msg(request, MACH_RCV_MSG |
@@ -215,18 +263,75 @@ mach_recv(xpc_port_t local, xpc_port_t *remote, void *buf, size_t len,
 
 	if (kr != 0) {
 		debugf("failed, kr=%d", kr);
+		free(message);
 		return (-1);
 	}
 
-	debugf("msgh_size=%d", message->header.msgh_size);
+	debugf("msgh_size=%d bits=%x", message->header.msgh_size,
+	    message->header.msgh_bits);
 
 	*remote = (xpc_port_t)request->msgh_remote_port;
-	memcpy(buf, &message->body, message->header.msgh_size);
 
-	tr = (mach_msg_trailer_t *)(((char *)&message) + request->msgh_size);
+	if (message->header.msgh_bits & MACH_MSGH_BITS_COMPLEX) {
+		mach_msg_body_t *body;
+		mach_msg_port_descriptor_t *descs;
+		uint32_t count;
+
+		body = (mach_msg_body_t *)((char *)request +
+		    sizeof(mach_msg_header_t));
+		count = body->msgh_descriptor_count;
+		descs = (mach_msg_port_descriptor_t *)(body + 1);
+		payload_off = sizeof(mach_msg_header_t) +
+		    sizeof(mach_msg_body_t) +
+		    count * sizeof(mach_msg_port_descriptor_t);
+		if (count > 0) {
+			*res = calloc(count, sizeof(**res));
+			if (*res == NULL) {
+				free(message);
+				return (-1);
+			}
+			*nres = count;
+			for (i = 0; i < count; i++) {
+				/* Only port descriptors are produced by
+				 * mach_send above; other kinds are
+				 * destroyed by mach_msg_destroy rules and
+				 * reported as NULL ports. */
+				(*res)[i].xr_type = XPC_RESOURCE_PORT;
+				(*res)[i].xr_disp = descs[i].disposition;
+				(*res)[i].xr_port = descs[i].name;
+				if (descs[i].type != MACH_MSG_PORT_DESCRIPTOR)
+					(*res)[i].xr_port = MACH_PORT_NULL;
+			}
+		}
+	} else {
+		payload_off = sizeof(mach_msg_header_t);
+	}
+	if (message->header.msgh_size < payload_off) {
+		free(*res);
+		*res = NULL;
+		*nres = 0;
+		free(message);
+		return (-1);
+	}
+	payload_len = message->header.msgh_size - payload_off;
+	if (payload_len > len)
+		payload_len = len;
+	memcpy(buf, (char *)request + payload_off, payload_len);
+
+	tr = (mach_msg_trailer_t *)((char *)message + request->msgh_size);
 	auditp = &((mach_msg_audit_trailer_t *)tr)->msgh_audit;
-
-	return (message->header.msgh_size - sizeof(struct xpc_message));
+	if (creds != NULL) {
+		/* Same field mapping as openbsm audit_token_to_au32()
+		 * (Libraries/openbsm/libbsm/bsm_wrappers.c:472), inlined so
+		 * libxpc does not depend on libbsm. */
+		creds->xc_audit_token = *auditp;
+		creds->xc_remote_euid = (uid_t)auditp->val[1];
+		creds->xc_remote_guid = (gid_t)auditp->val[2];
+		creds->xc_remote_pid = (pid_t)auditp->val[5];
+		creds->xc_remote_asid = (au_asid_t)auditp->val[6];
+	}
+	free(message);
+	return ((int)payload_len);
 }
 
 struct xpc_transport mach_transport = {

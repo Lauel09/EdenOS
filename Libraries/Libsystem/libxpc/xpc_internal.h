@@ -64,7 +64,20 @@
 #define _XPC_TYPE_DOUBLE		17
 #define _XPC_TYPE_POINTER		18
 #define _XPC_TYPE_MACH_SEND		19
-#define _XPC_TYPE_MAX			_XPC_TYPE_MACH_SEND
+#define _XPC_TYPE_MACH_SEND_ONCE	20
+#define _XPC_TYPE_MACH_RECV		21
+#define _XPC_TYPE_ACTIVITY		22
+#define _XPC_TYPE_BUNDLE		23
+#define _XPC_TYPE_FILE_TRANSFER		24
+#define _XPC_TYPE_PIPE			25
+#define _XPC_TYPE_RICH_ERROR		26
+#define _XPC_TYPE_SERIALIZER		27
+#define _XPC_TYPE_SERVICE		28
+#define _XPC_TYPE_SERVICE_INSTANCE	29
+#define _XPC_TYPE_SESSION		30
+#define _XPC_TYPE_STRING_CACHE		31
+#define _XPC_TYPE_BASE			32
+#define _XPC_TYPE_MAX			_XPC_TYPE_BASE
 
 #define	XPC_SEQID		"XPC sequence number"
 
@@ -72,6 +85,14 @@
 #define XPC_MPACK_EXT_INT64	1
 #define XPC_MPACK_EXT_DATE	2
 #define XPC_MPACK_EXT_UUID	3
+/* Mach-right / fd placeholders: payload is a uint64 index into the
+ * resource array carried out-of-band by the transport (Mach message
+ * port descriptors for the Mach transport). */
+#define XPC_MPACK_EXT_ENDPOINT	4
+#define XPC_MPACK_EXT_MACH_SEND	5
+#define XPC_MPACK_EXT_MACH_SEND_ONCE	6
+#define XPC_MPACK_EXT_MACH_RECV	7
+#define XPC_MPACK_EXT_FD	8
 #define	XPC_PROTOCOL_VERSION	1
 
 struct xpc_object;
@@ -190,9 +211,20 @@ struct xpc_resource {
     	int			xr_type;
 #define XPC_RESOURCE_FD		0x01
 #define XPC_RESOURCE_SHMEM	0x02
+#define XPC_RESOURCE_PORT	0x04
+    	int			xr_disp;	/* MACH_MSG_TYPE_* for PORT */
     	union {
 	    int 		xr_fd;
+#ifdef __MACH__
+	    mach_port_t		xr_port;
+#endif
 	};
+};
+
+struct xpc_resource_list {
+	struct xpc_resource *	items;
+	size_t			count;
+	size_t			cap;
 };
 
 struct xpc_transport {
@@ -236,6 +268,12 @@ __private_extern__ struct xpc_object *_xpc_prim_create_flags(int type,
 __private_extern__ const char *_xpc_get_type_name(xpc_object_t obj);
 __private_extern__ struct xpc_object *mpack2xpc(mpack_node_t node);
 __private_extern__ void xpc2mpack(mpack_writer_t *writer, xpc_object_t xo);
+__private_extern__ struct xpc_object *mpack2xpc_r(mpack_node_t node,
+    struct xpc_resource *res, size_t nres, size_t *next);
+__private_extern__ void xpc2mpack_r(mpack_writer_t *writer, xpc_object_t xo,
+    struct xpc_resource_list *list);
+__private_extern__ int xpc_resource_list_add(struct xpc_resource_list *list,
+    int type, int disp, mach_port_t port, int fd);
 __private_extern__ void xpc_object_destroy(struct xpc_object *xo);
 __private_extern__ void xpc_connection_recv_message(void *);
 __private_extern__ void xpc_connection_recv_mach_message(void *);

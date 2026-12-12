@@ -210,18 +210,23 @@ xpc_array_set_uuid(xpc_object_t xarray, size_t index, const uuid_t value)
 void
 xpc_array_set_fd(xpc_object_t xarray, size_t index, int value)
 {
-	struct xpc_object *xo, *xotmp;
+	xpc_object_t xotmp = xpc_fd_create(value);
 
-	xo = xarray;
-	//xotmp = xpc_fd_create(value);
-	return (xpc_array_set_value(xarray, index, xotmp));
+	if (xotmp != NULL)
+		xpc_array_set_value(xarray, index, xotmp);
 }
 
 void
 xpc_array_set_connection(xpc_object_t xarray, size_t index,
     xpc_connection_t value)
 {
+	xpc_endpoint_t endpoint;
 
+	if (xarray == NULL || value == NULL)
+		return;
+	endpoint = xpc_endpoint_create(value);
+	if (endpoint != NULL)
+		xpc_array_set_value(xarray, index, (xpc_object_t)endpoint);
 }
 
 bool
