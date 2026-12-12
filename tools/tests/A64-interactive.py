@@ -1714,6 +1714,21 @@ try:
             # (already-loaded errors are expected in the prelinked
             # case), then run the differential probe and gate on its
             # per-check B1-CHECK lines.
+            out = send_cmd("if [ -f /usr/local/share/gate-cmds.sh ]; then "
+                           "sh /usr/local/share/gate-cmds.sh; "
+                           "else echo NO-GATE-CMDS; fi; echo GATE-RC=$?",
+                           rb"GATE-RC=\d+", 600.0)
+            _text = out.decode("utf-8", "replace") if out else ""
+            for _ln in _text.splitlines():
+                if _ln.strip():
+                    log("NET-PROBE %s" % _ln.strip()[:300])
+            if "GATE-OK" in _text:
+                _ok = ("GATE-OK" in _text and
+                       bool(out and re.search(rb"GATE-RC=0\b", out)))
+                gate_verdict("net-probes", _ok,
+                             "GATE-OK + rc0" if _ok
+                             else "gate-cmds.sh did not complete")
+                gate_done(_ok)
             out = send_cmd("/usr/local/bin/A13-kextload "
                            "/usr/local/share/B1/IONetworkingFamily.kext; "
                            "echo B1-LOAD-FAM=$?; "

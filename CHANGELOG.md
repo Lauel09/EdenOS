@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — B9 plain-boot DHCP/resolver/getaddrinfo/curl gate PASS (arm64)
+
 ## 2026-12-13 — F6 CF/Foundation batch 2 gate PASS: 24/25 differential probes host-identical (22-dateformatter differs in ICU date/time glue) (arm64)
 
 ## 2026-12-13 — H3 warm-VM gate PASS: virtio-console transport (new RavynVirtIOConsole kext), 16 MiB put/get with sha match, 20 warm runs <2s (arm64)
