@@ -4,10 +4,10 @@ FRAMEWORK = CoreFoundation
 FMWK_VERSION = A
 INFO_PLIST = Info.plist
 
-HEADERS = CFArray.h CFBag.h CFBase.h CFBinaryHeap.h CFBitVector.h CFBundle.h \
+HEADERS = CFArray.h CFAttributedString.h CFBag.h CFBase.h CFBinaryHeap.h CFBitVector.h CFBundle.h \
 	CFByteOrder.h CFCalendar.h CFCharacterSet.h CFData.h CFDate.h \
 	CFDateFormatter.h CFDictionary.h CFError.h CFLocale.h CFMessagePort.h \
-	CFMachPort.h CFNumber.h CFNumberFormatter.h CFPlugIn.h CFPlugInCOM.h \
+	CFMachPort.h CFNotificationCenter.h CFNumber.h CFNumberFormatter.h CFPlugIn.h CFPlugInCOM.h \
 	CFPreferences.h CFPropertyList.h CFRunLoop.h CFSet.h CFSocket.h \
 	CFStream.h CFString.h CFStringEncodingExt.h CFTimeZone.h CFTree.h \
 	CFURL.h CFURLAccess.h CFURLEnumerator.h CFUUID.h CFUserNotification.h \
@@ -15,7 +15,7 @@ HEADERS = CFArray.h CFBag.h CFBase.h CFBinaryHeap.h CFBitVector.h CFBundle.h \
 	CoreFoundation.h
 
 PRIVATE_HEADERS = CFBundlePriv.h CFCharacterSetPriv.h CFError_Private.h \
-	CFLogUtilities.h CFPriv.h CFRuntime.h CFStorage.h CFStreamAbstract.h \
+	CFLogUtilities.h CFPriv.h CFRunArray.h CFRuntime.h CFStorage.h CFStreamAbstract.h \
 	CFStreamPriv.h CFStreamInternal.h CFStringDefaultEncoding.h \
 	CFStringEncodingConverter.h CFStringEncodingConverterExt.h \
 	CFUniChar.h CFUnicodeDecomposition.h CFUnicodePrecomposition.h \
@@ -27,9 +27,11 @@ INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 .include "MakefileVersion"
 
 SRCS = A8CFInit.c \
+	A8CFNotificationCenter.c \
 	A8NSConstants.c \
 	CFApplicationPreferences.c \
 	CFArray.c \
+	CFAttributedString.c \
 	CFBag.c \
 	CFBase.c \
 	CFBasicHash.c \
@@ -73,6 +75,7 @@ SRCS = A8CFInit.c \
 	CFPlugIn_PlugIn.c \
 	CFPreferences.c \
 	CFPropertyList.c \
+	CFRunArray.c \
 	CFRunLoop.c \
 	CFRuntime.c \
 	CFSet.c \

@@ -298,6 +298,10 @@ CF_EXTERN_C_BEGIN
 #define CF_RELATED_TYPE(T,C,I)
 #endif
 
+#ifndef CF_EXTENSIBLE_STRING_ENUM
+#define CF_EXTENSIBLE_STRING_ENUM
+#endif
+
 
 CF_EXPORT double kCFCoreFoundationVersionNumber;
 

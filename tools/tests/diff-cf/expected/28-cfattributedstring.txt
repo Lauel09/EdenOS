@@ -1,0 +1,46 @@
+typeid nonzero=1 match=1 notstring=1
+stringEqual=1
+base len=12 str=Hello, world
+base run 0,12 kA=A kB=B kC=-
+attrs count=2 kA=A effContains=1
+attr kA=A effContains=1
+attrMissing=1
+mut len=12 str=Hello, world
+mut run 0,2 kA=A kB=- kC=-
+mut run 2,3 kA=A kB=B kC=C
+mut run 5,4 kA=A2 kB=B kC=-
+mut run 9,3 kA=A kB=B kC=-
+longest 2,3 count=3 kC=C
+replaced len=12 str=HXYlo, world
+replaced run 0,3 kA=A kB=- kC=-
+replaced run 3,2 kA=A kB=B kC=C
+replaced run 5,4 kA=A2 kB=B kC=-
+replaced run 9,3 kA=A kB=B kC=-
+sub len=6 str=llo, w
+sub run 0,6 kA=A kB=B kC=-
+copy len=6 str=llo, w
+copy run 0,6 kA=A kB=B kC=-
+replattr len=16 str=HXllo, wo, world
+replattr run 0,2 kA=A kB=- kC=-
+replattr run 2,6 kA=A kB=B kC=-
+replattr run 8,1 kA=A kB=B kC=C
+replattr run 9,4 kA=A2 kB=B kC=-
+replattr run 13,3 kA=A kB=B kC=-
+mutstring nonnull=0 mutable=0
+editing1 len=16 str=HXllo, wo, world
+editing1 run 0,2 kA=A kB=BB kC=-
+editing1 run 2,6 kA=A kB=B kC=-
+editing1 run 8,1 kA=A kB=B kC=C
+editing1 run 9,4 kA=A2 kB=B kC=-
+editing1 run 13,3 kA=A kB=B kC=-
+editing2 len=16 str=HXllo, wo, world
+editing2 run 0,2 kA=A kB=BB kC=-
+editing2 run 2,6 kA=A kB=B kC=-
+editing2 run 8,1 kA=A kB=B kC=C
+editing2 run 9,4 kA=A2 kB=B kC=-
+editing2 run 13,3 kA=A kB=B kC=-
+empty len=0 str=
+emptyfill len=3 str=abc
+emptyfill run 0,1 kA=- kB=- kC=-
+emptyfill run 1,1 kA=E kB=- kC=-
+emptyfill run 2,1 kA=- kB=- kC=-

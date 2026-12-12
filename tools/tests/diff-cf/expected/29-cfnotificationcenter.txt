@@ -1,0 +1,17 @@
+local nonnull=1 same=1
+dist nonnull=1 same=1 distinct=1
+post n1/- c1=1 name=diffcf.n1 object=- info=-1
+post n1/- c2=0 name=diffcf.n1 object=- info=-1
+post n1/obj c1=2 name=diffcf.n1 object=obj info=1
+post n1/obj c2=1 name=diffcf.n1 object=obj info=1
+post n2/obj c1=2 name=diffcf.n2 object=obj info=-1
+post n2/obj c2=2 name=diffcf.n2 object=obj info=-1
+post n2/- c1=2 name=diffcf.n2 object=obj info=-1
+post n2/- c2=2 name=diffcf.n2 object=obj info=-1
+removed1 c1=2 name=diffcf.n2 object=obj info=-1
+removed1 n1/obj c2=3 name=diffcf.n1 object=obj info=-1
+removed2 c2=3 name=diffcf.n1 object=obj info=-1
+delayed before c3=1 name=diffcf.n1 object=- info=-1
+delayed after c3=1 name=diffcf.n1 object=- info=-1
+options c3=2 name=diffcf.n1 object=- info=-1
+dist post c4=1 name=diffcf.n1 object=- info=-1
