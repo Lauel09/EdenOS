@@ -1,0 +1,26 @@
+F4DSP-BEGIN
+queue-create=ok
+serial 0
+serial 1
+serial 2
+serial 3
+serial MARK
+apply sum=6
+barrier
+barrier MARK
+group-create=ok
+group 0
+group 1
+group 2
+group NOTIFY
+group MARK
+once n=1
+sem rc=0
+timer-create=ok
+timer FIRED
+timer wait=ok fired=1
+machport-alloc=ok
+machrecv-create=ok
+mach send kr=0
+machrecv wait=ok got-positive=1
+F4DSP-END

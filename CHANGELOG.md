@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-12 — F4 libxpc cross-process endpoint transfer and dispatch PASS (guest)
+- libxpc sends endpoints and Mach send rights between processes; C3 symbol set (fails=0). libc++/libc++abi split follows after its guest proof.
+
 ## 2026-12-12 — W4 guest SkyLight server endpoints PASS (35/35, R1-R9 green)
 - SkyLightServer daemon checks in the SkyLight Mach services and answers 40202/40208/40254/40273; other ids log and error. Host file is a host pair-test against this server.
 

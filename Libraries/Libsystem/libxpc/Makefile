@@ -5,6 +5,10 @@ MK_OBJC_RUNTIME = no
 LIB = xpc
 SRCS = mpack.c \
 	d7_exports.c \
+	c3_impl.c \
+	c3_wrap.c \
+	c3_stubs.c \
+	c3_objc.m \
 	xpc_array.c \
 	xpc_connection.c \
 	xpc_dictionary.c \
@@ -35,7 +39,7 @@ LDFLAGS = -Wl,-syslibroot,${RAVYN_SDKROOT}/usr/lib \
 	-lsystem_platform -lsystem_kernel -lsystem_blocks -lsystem_malloc \
 	-llaunch -ldyld -lsystem_pthread \
 	-Wl,-install_name,/usr/lib/system/libxpc.dylib \
-	-Wl,-current_version,1738.0.17 \
+	-Wl,-current_version,3089.60.7 \
 	-Wl,-compatibility_version,1.0.0
 
 all: ${.OBJDIR}/lib${LIB}.dylib
