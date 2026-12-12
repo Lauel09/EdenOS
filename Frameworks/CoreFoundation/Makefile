@@ -6,10 +6,10 @@ INFO_PLIST = Info.plist
 
 HEADERS = CFArray.h CFAttributedString.h CFBag.h CFBase.h CFBinaryHeap.h CFBitVector.h CFBundle.h \
 	CFByteOrder.h CFCalendar.h CFCharacterSet.h CFData.h CFDate.h \
-	CFDateFormatter.h CFDictionary.h CFError.h CFLocale.h CFMessagePort.h \
+	CFDateFormatter.h CFDictionary.h CFError.h CFFileDescriptor.h CFLocale.h CFMessagePort.h \
 	CFMachPort.h CFNotificationCenter.h CFNumber.h CFNumberFormatter.h CFPlugIn.h CFPlugInCOM.h \
 	CFPreferences.h CFPropertyList.h CFRunLoop.h CFSet.h CFSocket.h \
-	CFStream.h CFString.h CFStringEncodingExt.h CFTimeZone.h CFTree.h \
+	CFStream.h CFString.h CFStringEncodingExt.h CFStringTokenizer.h CFTimeZone.h CFTree.h \
 	CFURL.h CFURLAccess.h CFURLEnumerator.h CFUUID.h CFUserNotification.h \
 	CFXMLNode.h CFXMLParser.h CFXPCBridge.h CFAvailability.h CFUtilities.h \
 	CoreFoundation.h
@@ -28,6 +28,8 @@ INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
 SRCS = A8CFInit.c \
 	A8CFNotificationCenter.c \
+	A8CFStringTokenizer.c \
+	A8CFFileDescriptor.c \
 	A8NSConstants.c \
 	CFApplicationPreferences.c \
 	CFArray.c \
@@ -85,6 +87,7 @@ SRCS = A8CFInit.c \
 	CFStorage.c \
 	CFStream.c \
 	CFString.c \
+	CFStringTransform.c \
 	CFStringEncodingConverter.c \
 	CFStringEncodingDatabase.c \
 	CFStringEncodings.c \

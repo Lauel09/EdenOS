@@ -1,0 +1,8 @@
+typeid nonzero=1
+fd match=1 valid=1
+ctx info match=1
+callout types=0x1 valid=1 fd match=1 info match=1
+fired=1 types=0x1
+after invalidate valid=0 fd still open=1
+g valid=1
+g after invalidate valid=0 fd closed=1

@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — F8 CFStringTransform, CFStringTokenizer, CFFileDescriptor gate PASS: 32/32 differential probes (22-dateformatter excluded, known ICU data) (arm64)
+
 ## 2026-12-13 — F5 libobjc +initialize gate PASS: objcinitprobe matches host; CF instances get Foundation faces (arm64)
 
 ## 2026-12-13 — B8 git/curl HTTPS gate PASS: req-run 7/7 (FSEvents.framework, libexpat, SecureTransport short I/O, os_log/os_crash SPIs) (arm64)
