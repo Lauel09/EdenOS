@@ -3,19 +3,16 @@
 <plist version="1.0">
     <dict>
         <key>ProductName</key>
-        <string>ravynOS</string>
-        <key>ProductFamily</key>
-        <string>@PROD_FAMILY@</string>
+        <string>macOS</string>
         <key>ProductCopyright</key>
         <string>2021-2026 Zoe Knox</string>
         <key>ProductVersion</key>
-        <string>@PROD_VERSION@</string>
+        <string>26.3.1</string>
         <key>ProductUserVisibleVersion</key>
-        <string>@PROD_VERSION@</string>
+        <string>26.3.1</string>
         <key>ProductBuildVersion</key>
-        <string>@BUILD_STAMP@</string>
+        <string>25D2128</string>
         <key>iOSSupportVersion</key>
-        <string>1.0</string>
+        <string>26.3</string>
     </dict>
 </plist>
-

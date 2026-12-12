@@ -65,6 +65,33 @@ grade_binary(cpu_type_t exectype, cpu_subtype_t execsubtype, bool allow_simulato
 				return 10;
 			case CPU_SUBTYPE_ARM64_ALL:
 				return 9;
+			case CPU_SUBTYPE_ARM64E:
+				/* macOS system binaries ship arm64e slices; the guest
+				 * CPU is arm64e-capable and dyld is arm64, so accept the
+				 * arm64e slice below native arm64 slices. */
+				return 8;
+			}
+			break;
+
+		case CPU_SUBTYPE_ARM64E:
+			switch (execsubtype) {
+			case CPU_SUBTYPE_ARM64E:
+				return 10;
+			case CPU_SUBTYPE_ARM64_V8:
+				return 9;
+			case CPU_SUBTYPE_ARM64_ALL:
+				return 9;
+			}
+			break;
+
+		case CPU_SUBTYPE_ARM64_ALL:
+			switch (execsubtype) {
+			case CPU_SUBTYPE_ARM64_V8:
+				return 9;
+			case CPU_SUBTYPE_ARM64E:
+				return 8;
+			case CPU_SUBTYPE_ARM64_ALL:
+				return 9;
 			}
 			break;
 

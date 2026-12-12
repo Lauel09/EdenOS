@@ -1,0 +1,134 @@
+CORPUS-BEGIN
+CASE-BEGIN sh
+| hello-sh
+|ERR| err-sh
+CASE-END sh rc=3
+CASE-BEGIN zsh
+| hello-zsh
+CASE-END zsh rc=0
+CASE-BEGIN env
+| CORPUS=1
+CASE-END env rc=0
+CASE-BEGIN uname-s
+| Darwin
+CASE-END uname-s rc=0
+CASE-BEGIN uname-m
+| arm64
+CASE-END uname-m rc=0
+CASE-BEGIN uname-p
+| arm
+CASE-END uname-p rc=0
+CASE-BEGIN sw_vers
+| ProductName:		macOS
+| ProductVersion:		26.3.1
+| BuildVersion:		25D2128
+CASE-END sw_vers rc=0
+CASE-BEGIN sw_vers-productVersion
+| 26.3.1
+CASE-END sw_vers-productVersion rc=0
+CASE-BEGIN sw_vers-buildVersion
+| 25D2128
+CASE-END sw_vers-buildVersion rc=0
+CASE-BEGIN tar-list
+| f.txt
+| sub/g.txt
+CASE-END tar-list rc=0
+CASE-BEGIN gzip
+| hello
+CASE-END gzip rc=0
+CASE-BEGIN bzip2
+| hello
+CASE-END bzip2 rc=0
+CASE-BEGIN xz
+| hello
+CASE-END xz rc=0
+CASE-BEGIN sed
+| aX
+| bX
+CASE-END sed rc=0
+CASE-BEGIN awk
+| y
+CASE-END awk rc=0
+CASE-BEGIN grep
+| 1
+CASE-END grep rc=0
+CASE-BEGIN grep-nomatch
+CASE-END grep-nomatch rc=1
+CASE-BEGIN find
+| sub/g.txt
+| sub/h.txt
+CASE-END find rc=0
+CASE-BEGIN sqlite3
+| 42
+CASE-END sqlite3 rc=0
+CASE-BEGIN plutil
+| {
+|   "alpha" => 42
+|   "beta" => [
+|     0 => "one"
+|     1 => "two"
+|   ]
+| }
+CASE-END plutil rc=0
+CASE-BEGIN file
+| f.txt: ASCII text
+CASE-END file rc=0
+CASE-BEGIN cat
+| alpha
+| beta one
+| gamma two
+CASE-END cat rc=0
+CASE-BEGIN echo
+| hello-echo
+CASE-END echo rc=0
+CASE-BEGIN ls
+| g.txt
+| h.txt
+CASE-END ls rc=0
+CASE-BEGIN cp
+| alpha
+| beta one
+| gamma two
+CASE-END cp rc=0
+CASE-BEGIN mkdir
+CASE-END mkdir rc=0
+CASE-BEGIN sort
+| a
+| b
+| c
+CASE-END sort rc=0
+CASE-BEGIN uniq
+|    2 a
+|    1 b
+CASE-END uniq rc=0
+CASE-BEGIN head
+| 1
+| 2
+CASE-END head rc=0
+CASE-BEGIN wc
+|        3 f.txt
+CASE-END wc rc=0
+CASE-BEGIN tr
+| ABC
+CASE-END tr rc=0
+CASE-BEGIN basename
+| c.txt
+CASE-END basename rc=0
+CASE-BEGIN dirname
+| /a/b
+CASE-END dirname rc=0
+CASE-BEGIN printf
+| x-42
+CASE-END printf rc=0
+CASE-BEGIN true
+CASE-END true rc=0
+CASE-BEGIN false
+CASE-END false rc=1
+CASE-BEGIN cut
+| b
+CASE-END cut rc=0
+CASE-BEGIN tee
+| hi
+| hi
+CASE-END tee rc=0
+CORPUS-END
