@@ -8,13 +8,13 @@
 SUBDIR = IOPCIFamily IOStorageFamily msdosfs hfs AppleFileSystemDriver \
 	 RavynAHCIPort IOGraphics corecrypto pthread IOHIDFamily \
 	 RavynVirtIOHID RavynXHCIPort IOUSBFamily \
-	 IONetworkingFamily RavynVirtIONet
+	 IONetworkingFamily RavynVirtIONet RavynVirtIOConsole
 .else
 SUBDIR = AppleAPIC IOACPIFamily IOPCIFamily IOStorageFamily IOATAFamily \
 	 AppleIntelPIIXATA msdosfs hfs AppleFileSystemDriver RavynAHCIPort \
 	 IOGraphics corecrypto pthread IOHIDFamily ApplePS2Controller \
          RavynVirtIOHID RavynXHCIPort IOUSBFamily \
-	 IONetworkingFamily RavynVirtIONet
+	 IONetworkingFamily RavynVirtIONet RavynVirtIOConsole
 .endif
 
 # All 18 kexts must build on every host; only the prelinked cache is
@@ -65,7 +65,8 @@ kernelcache: ${SUBDIR}
 	${EXTENSIONS}/IOGraphics/IOGOPFramebuffer.kext \
 	${EXTENSIONS}/IOHIDFamily/IOHIDFamily.kext \
 	${EXTENSIONS}/IOUSBFamily/IOUSBFamily.kext \
-	${EXTENSIONS}/RavynXHCIPort/RavynXHCIPort.kext
+	${EXTENSIONS}/RavynXHCIPort/RavynXHCIPort.kext \
+	${EXTENSIONS}/RavynVirtIOConsole/RavynVirtIOConsole.kext
 	chmod 0644 ${.TARGET}.tmp
 	${LIPO} -create -output ${.OBJDIR}/${.TARGET} \
 	  -arch x86_64 ${.OBJDIR}/${.TARGET}.tmp

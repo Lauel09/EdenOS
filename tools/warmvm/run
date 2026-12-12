@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -16,16 +17,27 @@ HERE = Path(__file__).resolve()
 ROOT = HERE.parents[2]
 BUILD = ROOT.parent / "build"
 COORD = ROOT.parent / "coord"
-STATE = ROOT / "out/H2/warmvm"
+STATE = Path(os.environ["WARMVM_STATE"]) if os.environ.get("WARMVM_STATE") \
+    else ROOT / "out/H2/warmvm"
 IMG = STATE / "image"
 FAT = IMG / "fat"
 SOCK = STATE / "serial.sock"
+VPORT = None  # TCP port of the virtio-console chardev; set by launch_qemu or the proto test
 SLOG = STATE / "serial.log"
 STATEF = STATE / "state.json"
 LOCKF = STATE / "cli.lock"
 FW = Path(os.environ.get("QEMU_FW_DIR", "/opt/homebrew/share/qemu"))
 AGENT_GUEST = "/usr/libexec/warmvm-agent"
 WW_TMP = "/private/tmp/.warmvm"
+TRANSPORT_ORDER = os.environ.get("WARMVM_TRANSPORT_ORDER", "virtio,esp,serial").split(",")
+
+# virtio console framing (tools/warmvm/agent/warmvm-agent.c)
+VF_MAGIC = 0x574d5631
+VT_PING, VT_PONG, VT_XFER, VT_XFEROK, VT_EXEC, VT_BEGIN, VT_OUT, VT_ERR, VT_END = range(1, 10)
+VT_FETCH, VT_DATA, VT_FETCHOK = range(10, 13)
+VT_ACK = 13
+VT_RESTART = 14
+EXEC_GRACE = 60
 
 
 def log(*a):
@@ -44,6 +56,16 @@ def save_state(st):
     tmp = STATEF.with_suffix(".tmp")
     tmp.write_text(json.dumps(st))
     os.rename(tmp, STATEF)
+
+
+def virtio_port():
+    global VPORT
+    if VPORT is None:
+        st = load_state()
+        if not st.get("vport"):
+            raise SystemExit("warmvm: no virtio-console port in state (VM never booted)")
+        VPORT = st["vport"]
+    return VPORT
 
 
 class CliLock:
@@ -249,6 +271,263 @@ def type_paced(s, text, burst=16, gap=0.022):
         time.sleep(gap)
 
 
+class VirtioLink:
+    """Binary framed channel over the virtio-console port
+    (/dev/virtiocon0 in the guest, a QEMU chardev socket on the host)."""
+
+    def __init__(self, timeout=30):
+        self.s = None
+        self.buf = b""
+        self.timeout = timeout
+
+    def connect(self, timeout=None):
+        deadline = time.time() + (timeout if timeout is not None else self.timeout)
+        port = virtio_port()
+        while time.time() < deadline:
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            # A generous receive window keeps QEMU's guest->host chardev writes
+            # from ever hitting EAGAIN (it silently drops the tail there).
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
+            try:
+                s.connect(("127.0.0.1", port))
+                s.settimeout(self.timeout)
+                self.s = s
+                self.buf = b""
+                self._drain_stale()
+                return self
+            except OSError:
+                s.close()
+                time.sleep(0.1)
+        raise SystemExit("warmvm: cannot connect to virtio socket")
+
+    def _drain_stale(self):
+        stale = b""
+        self.s.settimeout(0.2)
+        try:
+            while len(stale) < 4 * 1024 * 1024:
+                d = self.s.recv(65536)
+                if not d:
+                    break
+                stale += d
+        except socket.timeout:
+            pass
+        finally:
+            self.s.settimeout(self.timeout)
+        if stale:
+            log("virtio: dropped %d stale bytes on connect: %r" % (len(stale), stale[:64]))
+
+    def close(self):
+        if self.s is not None:
+            try:
+                self.s.close()
+            except OSError:
+                pass
+            self.s = None
+
+    def _recv(self, n, soft=False):
+        out = bytearray(n)
+        off = 0
+        while off < n and self.buf:
+            take = min(n - off, len(self.buf))
+            out[off:off + take] = self.buf[:take]
+            self.buf = self.buf[take:]
+            off += take
+        while off < n:
+            try:
+                got = self.s.recv_into(memoryview(out)[off:])
+            except socket.timeout:
+                # A timed-out frame is presumed lost (the chardev drops tails);
+                # fetch() realigns the stream with resync() after a restart.
+                if soft:
+                    raise TimeoutError
+                raise SystemExit("warmvm: virtio read timeout")
+            if not got:
+                raise SystemExit("warmvm: virtio link closed")
+            off += got
+        return bytes(out)
+
+    def send(self, mtype, payload=b""):
+        self.s.sendall(struct.pack("<III", VF_MAGIC, mtype, len(payload)) + payload)
+
+    KNOWN_G2H = (VT_PONG, VT_XFEROK, VT_BEGIN, VT_OUT, VT_ERR, VT_END,
+                 VT_DATA, VT_FETCHOK)
+
+    def resync(self):
+        """Drop bytes until a plausible guest->host frame header appears.
+
+        After the chardev dropped a frame tail the stream is misaligned; the
+        agent's next frame (16 KiB DATA at most) is found by its magic."""
+        deadline = time.time() + 10
+        while True:
+            if len(self.buf) >= 12:
+                magic, mtype, ln = struct.unpack("<III", self.buf[:12])
+                if magic == VF_MAGIC and mtype in self.KNOWN_G2H \
+                        and ln <= 8 + 64 * 1024:
+                    return
+                self.buf = self.buf[1:]
+                continue
+            if time.time() > deadline:
+                raise SystemExit("warmvm: virtio resync timed out")
+            try:
+                d = self.s.recv(65536)
+            except socket.timeout:
+                continue
+            if not d:
+                raise SystemExit("warmvm: virtio link closed")
+            self.buf += d
+
+    def recv(self, soft=False):
+        raw = self._recv(12, soft)
+        magic, mtype, ln = struct.unpack("<III", raw)
+        if magic != VF_MAGIC:
+            raise SystemExit(f"warmvm: bad virtio frame magic {magic:#x} raw={raw.hex()} mtype={mtype} len={ln}")
+        return mtype, (self._recv(ln, soft) if ln else b"")
+
+    def ping(self, timeout=3):
+        old = self.s.gettimeout()
+        self.s.settimeout(timeout)
+        try:
+            self.send(VT_PING)
+            mtype, _ = self.recv()
+            return mtype == VT_PONG
+        except (SystemExit, OSError):
+            return False
+        finally:
+            if self.s is not None:
+                self.s.settimeout(old)
+
+    def xfer(self, dest, data):
+        sha = hashlib.sha256(data).hexdigest()
+        d = dest.encode()
+        self.send(VT_XFER, struct.pack("<H", len(d)) + d +
+                  struct.pack("<Q", len(data)) + bytes.fromhex(sha) + data)
+        mtype, p = self.recv()
+        if mtype != VT_XFEROK:
+            raise SystemExit(f"warmvm: xfer reply type {mtype}")
+        parts = p.decode(errors="replace").split()
+        if parts[:1] != ["ok"] or len(parts) < 3 or int(parts[1]) != len(data) \
+                or parts[2] != sha:
+            raise SystemExit(f"warmvm: xfer failed: {p[:200]!r}")
+        return sha
+
+    def exec_req(self, reqtext, rid, timeout):
+        self.send(VT_EXEC, reqtext)
+        out = err = b""
+        deadline = time.time() + timeout + EXEC_GRACE
+        while True:
+            left = deadline - time.time()
+            if left <= 0:
+                raise SystemExit(f"warmvm: virtio exec {rid} timed out")
+            self.s.settimeout(left)
+            mtype, p = self.recv()
+            if mtype == VT_OUT:
+                out += p
+            elif mtype == VT_ERR:
+                err += p
+            elif mtype == VT_END:
+                parts = p.decode(errors="replace").split()
+                return int(parts[-2]), int(parts[-1]), out, err
+            elif mtype == VT_BEGIN:
+                pass
+            else:
+                raise SystemExit(f"warmvm: unexpected virtio frame {mtype}")
+
+    FETCH_TIMEOUT = 2.0
+    FETCH_RETRIES = 120
+
+    def fetch(self, guest_path):
+        """Read a guest file over the console link.
+
+        DATA frames carry their file offset and the agent keeps a bounded
+        window, because QEMU's console chardev silently drops guest->host
+        bytes when the host socket is full. A gap or a stall is recovered by
+        asking the agent to restart the stream at the first missing offset.
+        """
+        d = guest_path.encode()
+        out = bytearray()
+        expected = 0
+        seen = []
+        restarts = 0
+        last_restart = 0.0
+        deadline = time.time() + 300
+
+        def restart(why):
+            nonlocal restarts, last_restart
+            if time.time() - last_restart <= 0.05:
+                return
+            restarts += 1
+            if restarts > self.FETCH_RETRIES:
+                raise SystemExit(f"warmvm: fetch {guest_path} {why} at {expected} "
+                                 f"({restarts} restarts, frames {seen[-8:]})")
+            log(f"virtio: fetch {why} at {expected}, restart {restarts}")
+            self.send(VT_RESTART, struct.pack("<Q", expected))
+            last_restart = time.time()
+
+        self.send(VT_FETCH, struct.pack("<H", len(d)) + d + struct.pack("<Q", 0))
+        while True:
+            if time.time() > deadline:
+                raise SystemExit(f"warmvm: fetch {guest_path} gave up at {expected} "
+                                 f"({restarts} restarts, frames {seen[-8:]})")
+            self.s.settimeout(self.FETCH_TIMEOUT)
+            try:
+                mtype, p = self.recv(soft=True)
+            except TimeoutError:
+                restart("stalled")
+                self.resync()
+                continue
+            if mtype == VT_DATA:
+                seq = struct.unpack("<Q", p[:8])[0] if len(p) >= 8 else -1
+                data = p[8:]
+                if seq == expected:
+                    out += data
+                    expected += len(data)
+                    seen.append((seq, len(data)))
+                    self.send(VT_ACK, struct.pack("<Q", expected))
+                elif seq > expected:
+                    restart(f"gap (got {seq})")
+                # seq < expected: stale frame from before a restart, drop it
+            elif mtype == VT_FETCHOK:
+                parts = p.decode(errors="replace").split()
+                if parts[:1] != ["ok"] or len(parts) < 3:
+                    raise SystemExit(f"warmvm: fetch {guest_path} failed: {p[:200]!r} frames {seen[-8:]}")
+                data = bytes(out)
+                if len(data) != int(parts[1]) or hashlib.sha256(data).hexdigest() != parts[2]:
+                    raise SystemExit(f"warmvm: fetch {guest_path} sha/size mismatch got {len(data)}")
+                return data
+            else:
+                raise SystemExit(f"warmvm: unexpected virtio frame {mtype} in fetch (frames {seen[-8:]})")
+
+
+_VLINK = None
+
+
+def vlink(timeout=30):
+    global _VLINK
+    if _VLINK is None:
+        _VLINK = VirtioLink().connect(timeout)
+    return _VLINK
+
+
+def vlink_try(timeout=10):
+    global _VLINK
+    if _VLINK is not None:
+        return _VLINK
+    v = VirtioLink()
+    try:
+        v.connect(timeout)
+    except SystemExit:
+        return None
+    _VLINK = v
+    return v
+
+
+def vlink_reset():
+    global _VLINK
+    if _VLINK is not None:
+        _VLINK.close()
+        _VLINK = None
+
+
 def shell_probe(s, timeout=20):
     nonce = f"{int(time.time() * 1000) % 100000}"
     start = SLOG.stat().st_size if SLOG.exists() else 0
@@ -297,6 +576,7 @@ def ensure_login(s):
 
 
 def launch_qemu(st):
+    global VPORT
     STATE.mkdir(parents=True, exist_ok=True)
     accel = os.environ.get("WARMVM_ACCEL", "hvf")
     cpu = "host" if accel != "tcg" else "max"
@@ -306,6 +586,13 @@ def launch_qemu(st):
         "-display", "none", "-no-reboot", "-no-shutdown",
         "-bios", f"{FW}/edk2-aarch64-code.fd",
     ]
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        probe.bind(("127.0.0.1", 0))
+        VPORT = probe.getsockname()[1]
+    finally:
+        probe.close()
+    st["vport"] = VPORT
     args += [
         "-drive", f"if=none,id=esp,format=raw,file={IMG}/esp.img",
         "-device", "virtio-blk-device,drive=esp",
@@ -315,6 +602,12 @@ def launch_qemu(st):
         "-device", "ide-hd,drive=root,bus=ahci0.0",
         "-chardev", f"socket,id=s0,path={SOCK},server=on,wait=off,logfile={SLOG}",
         "-serial", "chardev:s0",
+        # TCP loopback (not a unix socket): its default buffers are large
+        # enough for the agent's fetch window, while macOS unix sockets hold
+        # only 8 KiB and QEMU drops the overflow instead of throttling.
+        "-chardev", f"socket,id=v0,host=127.0.0.1,port={VPORT},server=on,wait=off,nodelay=on",
+        "-device", "virtio-serial-pci",
+        "-device", "virtconsole,chardev=v0",
         "-monitor", "none",
     ]
     try:
@@ -453,6 +746,18 @@ def run_req(st, path, argv, env, cwd, timeout, payload=None, dest=None):
             req = build_req(rid, guest_path, argv, env, cwd, timeout,
                             esp_file=esp_file, dest=req_dest)
             return esp_exec(st, req, rid, payload, esp_file or payload.name, timeout)
+        if st.get("transport") == "virtio":
+            v = vlink()
+            if dest:
+                v.xfer(dest, data)
+            elif sha not in st.get("cache", []):
+                v.xfer(guest_path, data)
+                st.setdefault("cache", []).append(sha)
+                save_state(st)
+            if argv == [guest_path]:
+                argv = None
+            req = build_req(rid, guest_path, argv, env, cwd, timeout)
+            return v.exec_req(req, rid, timeout)
         s = ser()
         if dest:
             serial_xfer(st, s, payload.read_bytes(), dest)
@@ -469,6 +774,8 @@ def run_req(st, path, argv, env, cwd, timeout, payload=None, dest=None):
     req = build_req(rid, guest_path, argv, env, cwd, timeout)
     if st.get("transport") == "esp":
         return esp_exec(st, req, rid, None, None, timeout)
+    if st.get("transport") == "virtio":
+        return vlink().exec_req(req, rid, timeout)
     return serial_exec(st, ser(), req, rid, timeout)
 
 
@@ -490,6 +797,14 @@ def ensure_shell(st):
 def vm_shell_alive(st):
     if not pid_alive(st.get("pid")):
         return False
+    if st.get("transport") == "virtio":
+        v = vlink_try(5)
+        if v is not None:
+            ok = v.ping(3)
+            if not ok:
+                vlink_reset()
+            else:
+                return True
     try:
         s = ser(timeout=10)
     except SystemExit:
@@ -526,7 +841,7 @@ def do_boot():
             launch_qemu(st)
             try:
                 ensure_login(ser(timeout=60))
-                m, _ = wait_in_log(rb"WARMVM-AGENT-READY esp=(\d)", 0, 300, "guest agent ready")
+                m, _ = wait_in_log(rb"WARMVM-AGENT-READY esp=(\d)(?: virtio=(\d))?", 0, 300, "guest agent ready")
                 break
             except BootRetry as e:
                 last_err = e
@@ -534,8 +849,23 @@ def do_boot():
         else:
             raise SystemExit(f"warmvm: boot failed after 3 attempts: {last_err}")
         agent_esp = m.group(1) == b"1"
+        agent_virtio = m.group(2) == b"1"
         transport = "serial"
-        if agent_esp:
+        # The agent may open /dev/virtiocon0 a moment after launchd starts it
+        # (kext loading race); give a late device a short window to answer.
+        if "virtio" in TRANSPORT_ORDER:
+            window = 2 if agent_virtio else 6
+            vdeadline = time.time() + window
+            while time.time() < vdeadline:
+                v = vlink_try(1)
+                if v is not None and v.ping(1):
+                    transport = "virtio"
+                    break
+                log("virtio: %s" % ("ping timed out" if v is not None
+                                    else f"cannot connect to 127.0.0.1:{virtio_port()}"))
+                vlink_reset()
+                time.sleep(0.5)
+        if transport == "serial" and agent_esp and "esp" in TRANSPORT_ORDER:
             ready = FAT / "warmvm/outbox/agent.ready"
             deadline = time.time() + 30
             while time.time() < deadline and not ready.exists():
@@ -546,9 +876,10 @@ def do_boot():
         save_state(st)
         rc, sig, out, err = run_req(st, "/bin/echo", ["/bin/echo", "warmvm-boot-ok"], [], None, 30)
         if rc != 0 or out.strip() != b"warmvm-boot-ok":
-            if transport == "esp":
-                log("esp probe exec failed; falling back to serial transport")
+            if transport != "serial":
+                log(f"{transport} probe exec failed; falling back to serial transport")
                 st["transport"] = transport = "serial"
+                vlink_reset()
                 save_state(st)
                 rc, sig, out, err = run_req(st, "/bin/echo", ["/bin/echo", "warmvm-boot-ok"], [], None, 30)
             if rc != 0 or out.strip() != b"warmvm-boot-ok":
@@ -572,6 +903,7 @@ def do_stop():
         st["pid"] = None
         release_bootslot(st)
         save_state(st)
+        vlink_reset()
         try:
             SOCK.unlink()
         except OSError:
@@ -649,7 +981,8 @@ def do_exec(argv):
         st = load_state()
         if not pid_alive(st.get("pid")) or st.get("broken"):
             raise SystemExit("warmvm: VM died before exec (rerun to reboot)")
-        ensure_shell(st)
+        if st.get("transport") != "virtio":
+            ensure_shell(st)
         rc, sig, out, err = run_req(st, guest_path, argv_guest, env, cwd, timeout,
                                     payload=payload)
     ms = (time.time() - t0) * 1000
@@ -679,7 +1012,8 @@ def do_put(argv):
         st = load_state()
         if not pid_alive(st.get("pid")) or st.get("broken"):
             raise SystemExit("warmvm: VM died before put (rerun to reboot)")
-        ensure_shell(st)
+        if st.get("transport") != "virtio":
+            ensure_shell(st)
         rc, sig, out, err = run_req(st, "/bin/sh", ["/bin/sh", "-c", ":"], [], None, 120,
                                     payload=payload, dest=argv[1])
     if out:
@@ -687,6 +1021,32 @@ def do_put(argv):
     if err:
         sys.stderr.buffer.write(err)
     return rc if rc >= 0 else 70
+
+
+def do_get(argv):
+    if len(argv) != 2:
+        raise SystemExit("usage: run get <guestpath> <hostdest>")
+    guest_path, host_dest = argv
+    st = load_state()
+    if not pid_alive(st.get("pid")) or st.get("broken"):
+        log("VM not warm; booting ...")
+        do_boot()
+        st = load_state()
+    with CliLock():
+        st = load_state()
+        if not pid_alive(st.get("pid")) or st.get("broken"):
+            raise SystemExit("warmvm: VM died before get (rerun to reboot)")
+        if st.get("transport") == "virtio":
+            out = vlink().fetch(guest_path)
+        else:
+            rc, sig, out, err = run_req(st, "/bin/cat", ["/bin/cat", guest_path],
+                                        [], None, 300)
+            if rc != 0:
+                if err:
+                    sys.stderr.buffer.write(err)
+                raise SystemExit(f"warmvm: get {guest_path} failed rc={rc}")
+    Path(host_dest).write_bytes(out)
+    return 0
 
 
 def do_putdir(argv):
@@ -716,12 +1076,14 @@ def main():
         return 0
     if argv and argv[0] == "put":
         return do_put(argv[1:])
+    if argv and argv[0] == "get":
+        return do_get(argv[1:])
     if argv and argv[0] == "putdir":
         return do_putdir(argv[1:])
     if argv and argv[0] == "exec":
         argv = argv[1:]
     if not argv:
-        print(__doc__ or "usage: run [boot|stop|status|put|putdir] | run [--env K=V]... <target> [args...]", file=sys.stderr)
+        print(__doc__ or "usage: run [boot|stop|status|put|get|putdir] | run [--env K=V]... <target> [args...]", file=sys.stderr)
         return 2
     return do_exec(argv)
 

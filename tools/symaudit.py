@@ -9,6 +9,12 @@ root = sys.argv[1]
 def run(*a):
     return subprocess.run(a, capture_output=True, text=True).stdout
 
+ARCHS = {'arm64': ('arm64e', 'arm64'), 'x86_64': ('x86_64h', 'x86_64')}.get(os.environ.get('TARGET_ARCH'), ())
+
+def slice_args(p):
+    have = run('lipo', '-archs', p).split()
+    return next((['-arch', a] for a in ARCHS if a in have), [])
+
 class Img: pass
 imgs = {}
 
@@ -20,7 +26,8 @@ def load(install):
     i.loadtime = set(); i.lazy = set()
     imgs[install] = i
     if i.missing: return i
-    l = run('otool', '-l', p).splitlines()
+    arch = slice_args(p)
+    l = run('otool', *arch, '-l', p).splitlines()
     k = 0
     while k < len(l):
         m = re.match(r'\s+cmd (LC_\w+)', l[k])
@@ -30,7 +37,7 @@ def load(install):
                 i.deps.append((n.group(1), m.group(1)))
                 if m.group(1) == 'LC_REEXPORT_DYLIB': i.reexports.append(n.group(1))
         k += 1
-    for line in run('nm', '-m', p).splitlines():
+    for line in run('nm', *arch, '-m', p).splitlines():
         m = re.match(r'\s*[0-9a-f]*\s*\(undefined\)\s*(weak )?(?:\[?\w*\]?\s*)?external (\S+)(?: \(from (\S+)\))?', line.strip())
         if '(undefined)' in line and m:
             i.undef.append((m.group(2), m.group(3), bool(m.group(1)) or 'weak' in line))
@@ -43,7 +50,7 @@ def load(install):
     # from calls bound on first use (__la_symbol_ptr).  An unresolved lazy
     # import only crashes if that call is made; an unresolved non-lazy bind
     # kills the process at load, so only the latter is a gate failure.
-    for line in run('dyld_info', '-fixups', p).splitlines():
+    for line in run('dyld_info', *arch, '-fixups', p).splitlines():
         m = re.match(r'\s*(\S+)\s+(\S+)\s+0x[0-9A-Fa-f]+\s+(\S+)\s+(\S+)', line)
         if not m:
             continue

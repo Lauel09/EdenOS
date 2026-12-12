@@ -2,9 +2,17 @@
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
 COORD="$ROOT/../coord"
-IMG="$ROOT/out/H2/warmvm/image"
+VMDIR=${WARMVM_STATE:-$ROOT/out/H2/warmvm}
+IMG="$VMDIR/image"
 SR=${WARMVM_SYSROOT:-$ROOT/../build/sysroot-arm64}
-mkdir -p "$ROOT/out/H2/warmvm"
+# A named sysroot is a complete root: stage its userland too, not only the
+# kernel below (xnu-boot defaults to the shared live sysroot).
+[ -z "${WARMVM_SYSROOT:-}" ] || export XNU_BOOT_ARM64_SYSROOT="$SR"
+# /usr/bin/curl in the current image needs _stat$INODE64, which ravyn
+# libSystem does not export (it was built against the stale arm64 cdefs.h);
+# the warm VM does not use it, and the strict load-time audit is kept.
+export XNU_BOOT_STAGE_EXCLUDE="usr/bin/curl"
+mkdir -p "$ROOT/out/H2/warmvm" "$VMDIR"
 _deadline=$(( $(date +%s) + 600 ))
 until mkdir "$COORD/buildlock" 2>/dev/null; do
     [ "$(date +%s)" -lt "$_deadline" ] || { echo "warmvm boot.sh: buildlock busy >600s" >&2; exit 1; }

@@ -290,8 +290,11 @@ case $ARCH in
     arm64)
         LOADER_NAME=BOOTAA64.EFI
         SYSROOT_NAME=sysroot-arm64
-        SYSROOT="$BUILD_DIR/sysroot-arm64"
-        EXT_SRC="$SYSROOT/System/Library/Extensions"
+        # XNU_BOOT_ARM64_SYSROOT selects another complete sysroot (the warm-VM
+        # image does this when WARMVM_SYSROOT names a test clone); default is
+        # the shared live sysroot, unchanged.
+        SYSROOT="${XNU_BOOT_ARM64_SYSROOT:-$BUILD_DIR/sysroot-arm64}"
+        EXT_SRC="${XNU_BOOT_EXT_SRC:-$SYSROOT/System/Library/Extensions}"
         [ "$KERNEL_SET" = 1 ] || KERNEL="$SYSROOT/System/Library/Kernels/kernel"
         if [ -d "$SYSROOT/System/Library/Extensions/hfs_encodings.kext" ]; then
             HFS_ENC_SRC="$SYSROOT/System/Library/Extensions/hfs_encodings.kext"
@@ -479,6 +482,7 @@ log_info "BOOTLOADER-DONE epoch=$(date +%s)"
 mkdir -p "$OUT/fat/EFI/BOOT" "$OUT/fat/System/Library/Kernels" "$OUT/fat/System/Library/Extensions"
 cp "$LOADER_SRC" "$OUT/fat/EFI/BOOT/$LOADER_NAME"
 cp "$KERNEL" "$OUT/fat/System/Library/Kernels/kernel"
+if [ "$ARCH" = arm64 ]; then cp "$KERNEL" "$OUT/fat/EFI/KERNEL"; fi
 kext_count=0
 if [ -d "$EXT_SRC" ]; then
     for kx in "$EXT_SRC"/*.kext; do
@@ -506,6 +510,64 @@ if [ -n "$BOOT_ARGS" ]; then
     printf '%s\n' "$BOOT_ARGS" > "$OUT/fat/boot-args"
     log_info "ESP boot-args '$BOOT_ARGS'"
 fi
+
+ensure_proto_stamp() {
+    _stampbin="$OUT/.stamp-proto"
+    _proto=$(command -v proto 2>/dev/null || true)
+    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
+    [ -x "$_proto" ] ||
+        log_fatal "EDEN_STAMP=proto needs the proto compiler (~/.local/bin/proto)" 2
+    _stale=0
+    [ -x "$_stampbin" ] || _stale=1
+    if [ "$_stale" = 0 ]; then
+        for _src in "$ROOT/tools/image/stamp/src/"*.pk \
+                    "$ROOT/tools/image/stamp/package.toml"; do
+            [ "$_src" -nt "$_stampbin" ] && _stale=1
+        done
+    fi
+    [ "$_stale" = 0 ] && return 0
+    log_info "building protolang stamp ($_proto)"
+    "$_proto" build "$ROOT/tools/image/stamp" -o "$_stampbin" ||
+        log_fatal "protolang stamp build failed (tools/image/stamp)" 2
+    rm -rf "$ROOT/tools/image/stamp/out"
+}
+
+run_stamp() {
+    if [ "${EDEN_STAMP:-python}" = proto ]; then
+        "$OUT/.stamp-proto" "$@"
+    else
+        python3 "$ROOT/tools/image/stamp.py" "$@"
+    fi
+}
+
+ensure_proto_symaudit() {
+    _symbin="$OUT/.symaudit-proto"
+    _proto=$(command -v proto 2>/dev/null || true)
+    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
+    [ -x "$_proto" ] ||
+        log_fatal "EDEN_SYMAUDIT=proto needs the proto compiler (~/.local/bin/proto)" 2
+    _stale=0
+    [ -x "$_symbin" ] || _stale=1
+    if [ "$_stale" = 0 ]; then
+        for _src in "$ROOT/tools/symaudit/src/"*.pk \
+                    "$ROOT/tools/symaudit/package.toml"; do
+            [ "$_src" -nt "$_symbin" ] && _stale=1
+        done
+    fi
+    [ "$_stale" = 0 ] && return 0
+    log_info "building protolang symaudit ($_proto)"
+    "$_proto" build "$ROOT/tools/symaudit" -o "$_symbin" ||
+        log_fatal "protolang symaudit build failed (tools/symaudit)" 2
+    rm -rf "$ROOT/tools/symaudit/out"
+}
+
+run_symaudit() {
+    if [ "${EDEN_SYMAUDIT:-python}" = proto ]; then
+        "$OUT/.symaudit-proto" "$@"
+    else
+        python3 -I "$ROOT/tools/symaudit.py" "$@"
+    fi
+}
 
 ROOT_IMG=""
 if [ "$USE_ROOT" = 1 ]; then
@@ -535,9 +597,10 @@ if [ "$USE_ROOT" = 1 ]; then
     # --qcow2 uses the same stamp as its conversion-cache key.  Reuse itself is
     # still gated on REUSE_IMAGE exactly as before.
     if [ -z "$ROOT_DIR_OPT" ] && [ -f "$ROOT/tools/image/stamp.py" ]; then
+        [ "${EDEN_STAMP:-python}" = proto ] && ensure_proto_stamp
         jobargs=""
         for job in $TEST_JOB; do jobargs="$jobargs --job $job"; done
-        img_stamp=$(python3 "$ROOT/tools/image/stamp.py" "$ROOT" "$BUILD_DIR" --sysroot "$SYSROOT_NAME" $jobargs 2>/dev/null || echo "")
+        img_stamp=$(run_stamp "$ROOT" "$BUILD_DIR" --sysroot "$SYSROOT_NAME" $jobargs 2>/dev/null || echo "")
         # The free-space margin changes the image bytes, so it is part of the key.
         [ -z "$img_stamp" ] || [ "$ROOT_FREE_MB" = 1229 ] || img_stamp="$img_stamp-free$ROOT_FREE_MB"
         if [ "$REUSE_IMAGE" = 1 ]; then
@@ -764,6 +827,13 @@ if [ "$USE_ROOT" = 1 ]; then
                 rm -f "$ROOT_STAGE/$rel/crashp2dyld"
             fi
         done
+        # Opt-in: a caller whose image does not need a binary that currently
+        # fails the load-time audit (e.g. built against a stale SDK) lists it
+        # here; default empty, so the audit set is unchanged for every other
+        # image.  Paths are relative to the sysroot.
+        for rel in ${XNU_BOOT_STAGE_EXCLUDE:-}; do
+            rm -f "$ROOT_STAGE/$rel"
+        done
         # The staged executables must not reference a library the image
         # lacks: symaudit's MISSING LIBS section must be empty.
         # Z8: the old loop forked `file -b` once per staged binary (~124 on a
@@ -792,7 +862,8 @@ for rel in ('bin', 'usr/bin', 'usr/libexec', 'sbin', 'usr/sbin', 'usr/local/bin'
 PY
 )
         if [ -n "$audit_roots" ] && [ -f "$ROOT/tools/symaudit.py" ] && command -v otool >/dev/null 2>&1; then
-            if audit=$(python3 -I "$ROOT/tools/symaudit.py" "$SYSROOT" $audit_roots); then
+            [ "${EDEN_SYMAUDIT:-python}" = proto ] && ensure_proto_symaudit
+            if audit=$(run_symaudit "$SYSROOT" $audit_roots); then
                 audit_rc=0
             else
                 audit_rc=$?
@@ -883,10 +954,40 @@ if [ "$QCOW2" = 1 ] && [ -n "$ROOT_IMG" ]; then
     log_info "B4: root drive format=qcow2 file=$QCOW_IMG"
 fi
 
+ensure_proto_usbdisk() {
+    _usbdiskbin="$OUT/usbdisk-proto"
+    _proto=$(command -v proto 2>/dev/null || true)
+    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
+    [ -x "$_proto" ] ||
+        log_fatal "EDEN_USBDISK=proto needs the proto compiler (~/.local/bin/proto)" 1
+    _stale=0
+    [ -x "$_usbdiskbin" ] || _stale=1
+    if [ "$_stale" = 0 ]; then
+        for _src in "$ROOT/tools/image/usbdisk/src/"*.pk \
+                    "$ROOT/tools/image/usbdisk/package.toml"; do
+            [ "$_src" -nt "$_usbdiskbin" ] && _stale=1
+        done
+    fi
+    [ "$_stale" = 0 ] && return 0
+    log_info "building protolang usbdisk ($_proto)"
+    "$_proto" build "$ROOT/tools/image/usbdisk" -o "$_usbdiskbin" ||
+        log_fatal "protolang usbdisk build failed (tools/image/usbdisk)" 1
+    rm -rf "$ROOT/tools/image/usbdisk/out"
+}
+
+run_usbdisk() {
+    if [ "${EDEN_USBDISK:-proto}" = proto ]; then
+        ensure_proto_usbdisk
+        "$OUT/usbdisk-proto" "$@"
+    else
+        python3 "$ROOT/tools/image/usbdisk.py" "$@"
+    fi
+}
+
 if [ "$LAPTOP" = 1 ]; then
-    python3 "$ROOT/tools/image/usbdisk.py" build --esp-dir "$OUT/fat" \
+    run_usbdisk build --esp-dir "$OUT/fat" \
         --root-img "$ROOT_IMG" -o "$OUT/usb.img" || log_fatal "usb.img build failed" 1
-    python3 "$ROOT/tools/image/usbdisk.py" verify "$OUT/usb.img" || log_fatal "usb.img verify failed" 1
+    run_usbdisk verify "$OUT/usb.img" || log_fatal "usb.img verify failed" 1
     log_info "LAPTOP: $OUT/usb.img is the stick image (dd it as is)"
 fi
 

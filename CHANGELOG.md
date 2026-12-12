@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — H3 warm-VM gate PASS: virtio-console transport (new RavynVirtIOConsole kext), 16 MiB put/get with sha match, 20 warm runs <2s (arm64)
+
 ## 2026-12-13 — F2 CF/Foundation gate PASS: 17/17 differential probes host-identical (arm64)
 
 ## 2026-12-12 — B1 NET gate PASS: virtio-net + IONetworkingFamily (Apple OSS) + ifnamer + edenresolv; guest DHCP, ping, DNS, TCP/80 all pass (arm64)
