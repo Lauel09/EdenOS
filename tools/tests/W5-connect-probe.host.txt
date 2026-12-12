@@ -1,0 +1,20 @@
+W5CHK main-nonzero 1
+W5CHK main-stable 1
+W5CHK default-eq-main 1
+W5CHK cgsmain-eq-main 1
+W5CHK event-main-rc 0
+W5CHK event-main-rights 3
+W5CHK event-main-stable 1
+W5CHK new-rc 0
+W5CHK new-differs 1
+W5CHK event-new-rc 0
+W5CHK event-new-rights 3
+W5CHK event-new-differs 1
+W5CHK event-bad-rc 1000
+W5CHK event-bad-unwritten 1
+W5CHK cgsnew-rc 0
+W5CHK cgsnew-differs 1
+W5CHK release-new 0
+W5CHK release-invalid 1000
+W5CHK release-main 0
+W5-DONE fail=0

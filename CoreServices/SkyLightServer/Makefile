@@ -14,6 +14,6 @@ all: to-sysroot
 to-sysroot: ${PROG}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin ${SYSROOT_DIR}/System/Library/LaunchDaemons
 	cp -f ${PROG} ${SYSROOT_DIR}/usr/local/bin/
-	cp -f ${.CURDIR}/org.ravynos.SkyLightServer.plist ${SYSROOT_DIR}/System/Library/LaunchDaemons/
+	cp -f ${.CURDIR}/com.apple.WindowServer.plist ${SYSROOT_DIR}/System/Library/LaunchDaemons/
 
 .include <bsd.prog.mk>

@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-12 — W5 SkyLight client connects to the guest server PASS
+- MIG connect/session/event-port sequence over com.apple.CARenderServer; 19/19 checks equal host, W4 probe 35/35.
+
 ## 2026-12-12 — F4 libxpc cross-process endpoint transfer and dispatch PASS (guest)
 - libxpc sends endpoints and Mach send rights between processes; C3 symbol set (fails=0). libc++/libc++abi split follows after its guest proof.
 

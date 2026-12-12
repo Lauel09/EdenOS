@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>Label</key>
-	<string>org.ravynos.SkyLightServer</string>
+	<string>com.apple.WindowServer</string>
 	<key>ProgramArguments</key>
 	<array>
 		<string>/usr/local/bin/SkyLightServer</string>
