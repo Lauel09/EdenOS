@@ -1,0 +1,70 @@
+MARK phase-start
+HELLO2 maincid=429055
+MARK direct-SLSNewConnection-begin
+HELLO2 SLSNewConnection kr=0 cid=753155
+MARK direct-SLSNewConnection-end
+MARK direct-CGSNewConnection-begin
+HELLO2 CGSNewConnection kr=0 cid=856203
+MARK direct-CGSNewConnection-end
+MARK direct-SLSGetEventPort-begin
+HELLO2 SLSGetEventPort kr=0 port=5127
+MARK direct-SLSGetEventPort-end
+MARK sharedApp-begin
+MARK sharedApp-end
+MARK menu-begin
+MARK menu-end
+MARK window1-A-begin
+MARK window1-A-alloc-end
+MARK window1-A-title-end
+MARK window1-A-subview-end
+MARK window1-A-activate-end
+MARK window1-A-orderfront-end
+MARK window1-A-end
+HELLO2 windowA wid=2603 frame=200,200,420,352
+MARK direct-SLSConnectionBarrier-begin
+MARK direct-SLSConnectionBarrier-end
+MARK direct-SLSGetWindowBounds-begin
+HELLO2 SLSGetWindowBounds kr=0 200.0 380.0 420.0 352.0
+MARK direct-SLSGetWindowBounds-end
+MARK direct-SLSMoveWindow-begin
+HELLO2 SLSMoveWindow kr=0 frame=200,200
+MARK direct-SLSMoveWindow-end
+MARK direct-SLSSetWindowAlpha-begin
+HELLO2 SLSSetWindowAlpha kr=0
+MARK direct-SLSSetWindowAlpha-end
+MARK direct-SLSGetWindowEventMask-begin
+HELLO2 SLSGetWindowEventMask kr=0 mask=0xee5cffde
+MARK direct-SLSGetWindowEventMask-end
+MARK direct-SLSSetWindowTitle-begin
+HELLO2 SLSSetWindowTitle kr=0
+MARK direct-SLSSetWindowTitle-end
+MARK resize-draw-begin
+MARK resize-draw-end
+MARK window2-B-begin
+MARK window2-B-title-end
+MARK window2-B-orderfront-end
+MARK window2-B-end
+HELLO2 windowB wid=2604 frame=50,174,300,232
+HELLO-CLICKED
+HELLO2 done clicked=1
+MARK setmenubars-experiments-begin
+HELLO2 SLSSetMenuBars(cid,&wid,1) child status=0xb exited=0 code=-1 signaled=1 sig=11
+HELLO2 SLSSetMenuBars(cid,1,&wid) child status=0xb exited=0 code=-1 signaled=1 sig=11
+HELLO2 SLSSetMenuBars(cid,&wid,0) child status=0xb exited=0 code=-1 signaled=1 sig=11
+HELLO2 CHILD SLSSetMenuBars(cid,NULL,0) kr=0
+HELLO2 SLSSetMenuBars(cid,NULL,0) child status=0x0 exited=1 code=0 signaled=0 sig=-1
+HELLO2 CGSSetMenuBars(cid,&wid,1) child status=0xb exited=0 code=-1 signaled=1 sig=11
+HELLO2 CGSSetMenuBars(cid,1,&wid) child status=0xb exited=0 code=-1 signaled=1 sig=11
+HELLO2 SLSSetMenuBars(cid,CFArray) child status=0x5 exited=0 code=-1 signaled=1 sig=5
+HELLO2 SLSSetMenuBars(cid,CFArray,0) child status=0xb exited=0 code=-1 signaled=1 sig=11
+HELLO2 SLSSetMenuBars(cid,widArrayPtr)2arg child status=0x5 exited=0 code=-1 signaled=1 sig=5
+HELLO2 SLSSetMenuBars(cid,widArr,&cnt) child status=0x5 exited=0 code=-1 signaled=1 sig=5
+HELLO2 SLSSetMenuBars(cid,CFArrayProper,0) child status=0xb exited=0 code=-1 signaled=1 sig=11
+HELLO2 SLSSetMenuBars(cid,1,widArr,1) child status=0xb exited=0 code=-1 signaled=1 sig=11
+HELLO2 SLSSetMenuBars(cid,CFArrayProper,&cnt) child status=0x5 exited=0 code=-1 signaled=1 sig=5
+MARK flush-experiments-begin
+HELLO2 CHILD SLSFlushWindow(cid,wid,NULL,rect) kr=0
+HELLO2 SLSFlushWindow child status=0x0 exited=1 code=0 signaled=0 sig=-1
+HELLO2 CGSFlushWindow child status=0xb exited=0 code=-1 signaled=1 sig=11
+MARK flush-experiments-end
+MARK setmenubars-experiments-end
