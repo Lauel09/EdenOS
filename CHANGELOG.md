@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-12 — H2 warm-VM runner WARMVM-GATE PASS (20 warm runs <2s)
+- tools/warmvm: persistent arm64 HVF guest, serial exec agent, host Mach-O and dylib runs; 9p pending a driver.
+
 ## 2026-12-12 — F4 libc++/libc++abi split PASS (guest f4cxxprobe fails=0)
 - Standalone libc++abi.dylib re-exported by libc++.1 (host structure); 9 missing arm64 symbols from upstream LLVM 19; 2 from_chars float/double remain INFO_NEEDED.
 
