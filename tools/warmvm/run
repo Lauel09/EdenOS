@@ -1,0 +1,730 @@
+#!/usr/bin/env python3
+import base64
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve()
+ROOT = HERE.parents[2]
+BUILD = ROOT.parent / "build"
+COORD = ROOT.parent / "coord"
+STATE = ROOT / "out/H2/warmvm"
+IMG = STATE / "image"
+FAT = IMG / "fat"
+SOCK = STATE / "serial.sock"
+SLOG = STATE / "serial.log"
+STATEF = STATE / "state.json"
+LOCKF = STATE / "cli.lock"
+FW = Path(os.environ.get("QEMU_FW_DIR", "/opt/homebrew/share/qemu"))
+AGENT_GUEST = "/usr/libexec/warmvm-agent"
+WW_TMP = "/private/tmp/.warmvm"
+
+
+def log(*a):
+    print("warmvm:", *a, file=sys.stderr, flush=True)
+
+
+def load_state():
+    try:
+        return json.loads(STATEF.read_text())
+    except Exception:
+        return {}
+
+
+def save_state(st):
+    STATE.mkdir(parents=True, exist_ok=True)
+    tmp = STATEF.with_suffix(".tmp")
+    tmp.write_text(json.dumps(st))
+    os.rename(tmp, STATEF)
+
+
+class CliLock:
+    def __enter__(self):
+        STATE.mkdir(parents=True, exist_ok=True)
+        self.f = open(LOCKF, "w")
+        fcntl.flock(self.f, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *a):
+        fcntl.flock(self.f, fcntl.LOCK_UN)
+        self.f.close()
+
+
+def pid_alive(pid):
+    if not pid:
+        return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+def claim_bootslot(st):
+    if st.get("slot") and (COORD / f"bootslot.{st['slot']}").is_dir() \
+            and pid_alive(st.get("pid")):
+        return st["slot"]
+    deadline = time.time() + 600
+    while time.time() < deadline:
+        for n in (1, 2):
+            d = COORD / f"bootslot.{n}"
+            try:
+                d.mkdir()
+            except FileExistsError:
+                continue
+            (d / "owner").write_text(f"H2 warmvm pid={st.get('pid')} {time.time():.0f}\n")
+            st["slot"] = n
+            save_state(st)
+            log(f"claimed bootslot.{n}")
+            return n
+        if st.get("slot") and not pid_alive(st.get("pid")):
+            d = COORD / f"bootslot.{st['slot']}"
+            try:
+                (d / "owner").exists() and (d / "owner").unlink()
+                d.rmdir()
+            except OSError:
+                pass
+        time.sleep(2)
+    raise SystemExit("warmvm: no bootslot free within 600s")
+
+
+def release_bootslot(st):
+    n = st.get("slot")
+    if n:
+        d = COORD / f"bootslot.{n}"
+        try:
+            (d / "owner").unlink()
+        except OSError:
+            pass
+        try:
+            d.rmdir()
+        except OSError:
+            pass
+    st["slot"] = None
+
+
+def ensure_image():
+    if (IMG / "root.qcow2").is_file() and (IMG / "esp.img").is_file():
+        return
+    log("building warmvm image (tools/warmvm/boot.sh) ...")
+    r = subprocess.run(["sh", str(HERE.parent / "boot.sh")], timeout=1800)
+    if r.returncode:
+        raise SystemExit("warmvm: image build failed (see out/H2/boot-*.log)")
+
+
+def log_tail(n=4000):
+    try:
+        return SLOG.read_bytes()[-n:]
+    except OSError:
+        return b""
+
+
+class BootRetry(Exception):
+    pass
+
+
+def wait_in_log(pattern, start, timeout, what, silence=0):
+    deadline = time.time() + timeout
+    last_size = -1
+    last_change = time.time()
+    while time.time() < deadline:
+        try:
+            data = SLOG.read_bytes()[start:]
+        except OSError:
+            data = b""
+        if len(data) != last_size:
+            last_size = len(data)
+            last_change = time.time()
+        m = re.search(pattern, data)
+        if m:
+            return m, start + m.end()
+        if re.search(rb"panic\(|Debugger called:", data):
+            raise BootRetry(f"guest panic while waiting for {what}")
+        if silence and time.time() - last_change > silence:
+            raise BootRetry(f"serial silent {silence}s while waiting for {what}; tail: {log_tail()[-400:]!r}")
+        time.sleep(0.1)
+    raise BootRetry(f"timeout waiting for {what} ({timeout}s); tail: {log_tail()[-500:]!r}")
+
+
+def connect_serial(timeout=30):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        try:
+            s.connect(str(SOCK))
+            s.setblocking(False)
+            return s
+        except OSError:
+            s.close()
+            time.sleep(0.25)
+    raise SystemExit("warmvm: cannot connect to serial socket")
+
+
+def drain(s):
+    try:
+        while s.recv(65536):
+            pass
+    except (BlockingIOError, OSError):
+        pass
+
+
+_SER = None
+
+
+def _drainer_loop():
+    global _SER
+    import select
+    import threading  # noqa: F401  (kept local: only this loop needs it)
+    while True:
+        s = _SER
+        if s is None:
+            time.sleep(0.05)
+            continue
+        try:
+            r, _, _ = select.select([s], [], [], 0.2)
+            if r:
+                if not s.recv(65536):
+                    raise OSError("eof")
+        except OSError:
+            try:
+                s.close()
+            except OSError:
+                pass
+            if _SER is s:
+                _SER = None
+
+
+_DRAINER_STARTED = False
+
+
+def ser_reset():
+    global _SER
+    if _SER is not None:
+        try:
+            _SER.close()
+        except OSError:
+            pass
+        _SER = None
+
+
+def ser(timeout=30):
+    """Persistent serial connection; a background thread drains guest output
+    so QEMU's socket buffer never fills and the guest UART never blocks."""
+    global _SER, _DRAINER_STARTED
+    if not _DRAINER_STARTED:
+        import threading
+        threading.Thread(target=_drainer_loop, daemon=True).start()
+        _DRAINER_STARTED = True
+    if _SER is None:
+        _SER = connect_serial(timeout)
+    return _SER
+
+
+def _send(s, data):
+    for attempt in range(2):
+        try:
+            s.sendall(data)
+            return s
+        except OSError:
+            if attempt:
+                raise
+            ser_reset()
+            s = ser()
+    return s
+
+
+def type_paced(s, text, burst=16, gap=0.022):
+    b = text.encode()
+    for i in range(0, len(b), burst):
+        s = _send(s, b[i:i + burst])
+        drain(s)
+        time.sleep(gap)
+
+
+def shell_probe(s, timeout=20):
+    nonce = f"{int(time.time() * 1000) % 100000}"
+    start = SLOG.stat().st_size if SLOG.exists() else 0
+    type_paced(s, f"echo WARMVM-ALIVE-$((6*7))-{nonce}\n")
+    want = rb"WARMVM-ALIVE-42-" + nonce.encode()
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if want in SLOG.read_bytes()[start:]:
+            return True
+        drain(s)
+        time.sleep(0.1)
+    return False
+
+
+def arm_shell(s):
+    type_paced(s, "stty -echo 2>/dev/null\n")
+    time.sleep(0.3)
+
+
+def ensure_login(s):
+    wait_in_log(rb"login: ", 0, 900, "login prompt", silence=240)
+    time.sleep(0.5)
+    type_paced(s, "root\n")
+    for _ in range(20):
+        if b"Password: " in log_tail():
+            type_paced(s, "\n")
+            break
+        time.sleep(0.1)
+    for slow in (False, True):
+        if shell_probe(s, timeout=30):
+            arm_shell(s)
+            return
+        if slow:
+            break
+        type_paced(s, "\x03")  # Ctrl-C: clear a half-typed line, retry slow
+        time.sleep(0.5)
+        orig = type_paced
+        globals()["type_paced"] = lambda ss, t, **k: orig(ss, t, burst=1, gap=0.035)
+        try:
+            start = SLOG.stat().st_size if SLOG.exists() else 0
+            if re.search(rb"login: ", SLOG.read_bytes()[start:]):
+                type_paced(s, "root\n")
+        finally:
+            globals()["type_paced"] = orig
+    raise SystemExit("warmvm: could not get a root shell on the console (see serial.log)")
+
+
+def launch_qemu(st):
+    STATE.mkdir(parents=True, exist_ok=True)
+    accel = os.environ.get("WARMVM_ACCEL", "hvf")
+    cpu = "host" if accel != "tcg" else "max"
+    args = [
+        "qemu-system-aarch64", "-machine", "virt,gic-version=3,highmem=on",
+        "-accel", accel, "-cpu", cpu, "-m", "2G", "-smp", "1",
+        "-display", "none", "-no-reboot", "-no-shutdown",
+        "-bios", f"{FW}/edk2-aarch64-code.fd",
+    ]
+    args += [
+        "-drive", f"if=none,id=esp,format=raw,file={IMG}/esp.img",
+        "-device", "virtio-blk-device,drive=esp",
+        "-device", "virtio-rng-device",
+        "-device", "ahci,id=ahci0",
+        "-drive", f"if=none,id=root,format=qcow2,file={IMG}/root.qcow2,snapshot=on",
+        "-device", "ide-hd,drive=root,bus=ahci0.0",
+        "-chardev", f"socket,id=s0,path={SOCK},server=on,wait=off,logfile={SLOG}",
+        "-serial", "chardev:s0",
+        "-monitor", "none",
+    ]
+    try:
+        SOCK.unlink()
+    except OSError:
+        pass
+    qlog = open(STATE / "qemu.log", "ab")
+    p = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=qlog,
+                         stderr=subprocess.STDOUT, start_new_session=True,
+                         close_fds=True)
+    st["pid"] = p.pid
+    st["gen"] = st.get("gen", 0) + 1
+    st["cache"] = []
+    save_state(st)
+    log(f"qemu started pid={p.pid} gen={st['gen']}")
+
+
+def build_req(rid, path, argv, env, cwd, timeout, esp_file=None, dest=None):
+    lines = [f"id={rid}"]
+    if path:
+        lines.append("path_b64=" + base64.b64encode(path.encode()).decode())
+    if argv:
+        lines.append("argv_b64=" + base64.b64encode(b"\0".join(a.encode() for a in argv) + b"\0").decode())
+    if env:
+        lines.append("env_b64=" + base64.b64encode(b"\0".join(e.encode() for e in env) + b"\0").decode())
+    if cwd:
+        lines.append("cwd_b64=" + base64.b64encode(cwd.encode()).decode())
+    if dest:
+        lines.append("dest_b64=" + base64.b64encode(dest.encode()).decode())
+    if esp_file:
+        lines.append(f"esp_file={esp_file}")
+    lines.append(f"timeout={timeout}")
+    return ("\n".join(lines) + "\n").encode()
+
+
+def esp_exec(st, reqtext, rid, payload_path, payload_name, timeout):
+    inbox = FAT / "warmvm/inbox"
+    if payload_path:
+        dst = inbox / payload_name
+        if not dst.exists() or dst.stat().st_size != payload_path.stat().st_size:
+            tmp = inbox / f".{payload_name}.tmp{os.getpid()}"
+            shutil.copyfile(payload_path, tmp)
+            os.rename(tmp, dst)
+    tmp = inbox / f".{rid}.req.tmp{os.getpid()}"
+    (inbox / tmp.name).write_bytes(reqtext + b"\n")
+    os.rename(inbox / tmp.name, inbox / f"{rid}.req")
+    deadline = time.time() + timeout + 60
+    rcfile = inbox / f"{rid}.rc"
+    while time.time() < deadline:
+        if rcfile.exists():
+            break
+        time.sleep(0.02)
+    else:
+        st["broken"] = True
+        save_state(st)
+        raise SystemExit(f"warmvm: esp exec {rid} timed out (guest wedged? next run reboots)")
+    rcinfo = {}
+    for ln in rcfile.read_text(errors="replace").splitlines():
+        if "=" in ln:
+            k, v = ln.split("=", 1)
+            rcinfo[k] = v
+    out = (inbox / f"{rid}.out").read_bytes() if (inbox / f"{rid}.out").exists() else b""
+    err = (inbox / f"{rid}.err").read_bytes() if (inbox / f"{rid}.err").exists() else b""
+    for suf in (".req", ".rc", ".out", ".err"):
+        try:
+            (inbox / f"{rid}{suf}").unlink()
+        except OSError:
+            pass
+    return int(rcinfo.get("rc", -1)), int(rcinfo.get("signal", 0)), out, err
+
+
+def serial_type_cmd(s, cmd):
+    type_paced(s, cmd + "\n")
+
+
+def serial_xfer(st, s, data, dest):
+    b64 = base64.b64encode(data).decode()
+    want = len(data)
+    for attempt in range(3):
+        serial_type_cmd(s, ": > " + WW_TMP + "/xfer.b64")
+        for i in range(0, len(b64), 700):
+            chunk = b64[i:i + 700]
+            serial_type_cmd(s, f"echo {chunk} >> {WW_TMP}/xfer.b64")
+        start = SLOG.stat().st_size if SLOG.exists() else 0
+        serial_type_cmd(s, f"{AGENT_GUEST} xfer {WW_TMP}/xfer.b64 {dest}")
+        m, _ = wait_in_log(rb"XFEROK (\d+)", start, 120, "xfer completion")
+        if int(m.group(1)) == want:
+            return
+        log(f"xfer size mismatch attempt {attempt + 1}/3: got {int(m.group(1))} want {want}")
+    raise BootRetry(f"xfer to {dest} never reached the expected {want} bytes")
+
+
+def serial_exec(st, s, reqtext, rid, timeout):
+    for attempt in range(2):
+        rid_a = rid if attempt == 0 else rid + "r"
+        body = reqtext if attempt == 0 else reqtext.replace(
+            b"id=" + rid.encode(), b"id=" + rid_a.encode())
+        b64 = base64.b64encode(body).decode()
+        start = SLOG.stat().st_size if SLOG.exists() else 0
+        serial_type_cmd(s, f"printf %s {b64} | {AGENT_GUEST} enqueue {rid_a}")
+        deadline = time.time() + (60 if attempt == 0 else timeout + 120)
+        while time.time() < deadline:
+            data = SLOG.read_bytes()[start:]
+            m = re.search(rb"WARMVM-END " + rid_a.encode() + rb" rc=(-?\d+) sig=(\d+)", data)
+            if m:
+                seg = data[:m.end()]
+                out = b"".join(base64.b64decode(c) for c in
+                               re.findall(rb"WARMVM-OUT \S+ (\S+)", seg))
+                err = b"".join(base64.b64decode(c) for c in
+                               re.findall(rb"WARMVM-ERR \S+ (\S+)", seg))
+                return int(m.group(1)), int(m.group(2)), out, err
+            if b"WARMVM-BEGIN " + rid_a.encode() in data:
+                deadline = max(deadline, time.time() + timeout + 30)
+            time.sleep(0.05)
+        log(f"no completion for {rid_a} (attempt {attempt + 1}/2); retyping enqueue")
+    st["broken"] = True
+    save_state(st)
+    raise SystemExit(f"warmvm: serial exec {rid} timed out (guest wedged? next run reboots)")
+
+
+def run_req(st, path, argv, env, cwd, timeout, payload=None, dest=None):
+    """payload: Path of host file to transfer. Returns (rc, sig, out, err)."""
+    rid = hashlib.sha256(f"{time.time_ns()}-{os.getpid()}".encode()).hexdigest()[:16]
+    esp_file = None
+    guest_path = path
+    if payload is not None:
+        data = payload.read_bytes()
+        sha = hashlib.sha256(data).hexdigest()
+        esp_file = sha
+        if dest:
+            req_dest = dest
+        else:
+            req_dest = None
+            guest_path = f"{WW_TMP}/cache/{sha[:16]}"
+        if st.get("transport") == "esp":
+            req = build_req(rid, guest_path, argv, env, cwd, timeout,
+                            esp_file=esp_file, dest=req_dest)
+            return esp_exec(st, req, rid, payload, esp_file or payload.name, timeout)
+        s = ser()
+        if dest:
+            serial_xfer(st, s, payload.read_bytes(), dest)
+        elif sha not in st.get("cache", []):
+            serial_xfer(st, s, payload.read_bytes(), guest_path)
+            st.setdefault("cache", []).append(sha)
+            save_state(st)
+        if argv == [guest_path]:
+            argv = None
+        req = build_req(rid, guest_path, argv, env, cwd, timeout)
+        return serial_exec(st, s, req, rid, timeout)
+    if argv == [guest_path]:
+        argv = None
+    req = build_req(rid, guest_path, argv, env, cwd, timeout)
+    if st.get("transport") == "esp":
+        return esp_exec(st, req, rid, None, None, timeout)
+    return serial_exec(st, ser(), req, rid, timeout)
+
+
+def ensure_shell(st):
+    try:
+        s = ser(timeout=10)
+    except SystemExit:
+        return
+    for _ in range(2):
+        if shell_probe(s, timeout=6):
+            return
+        type_paced(s, "\x03")
+        time.sleep(0.4)
+    st["broken"] = True
+    save_state(st)
+    raise BootRetry("guest shell unresponsive (Ctrl-C did not recover it)")
+
+
+def vm_shell_alive(st):
+    if not pid_alive(st.get("pid")):
+        return False
+    try:
+        s = ser(timeout=10)
+    except SystemExit:
+        return False
+    return shell_probe(s, timeout=8)
+
+
+def do_boot():
+    with CliLock():
+        st = load_state()
+        if pid_alive(st.get("pid")) and not st.get("broken") and vm_shell_alive(st):
+            log(f"VM already running pid={st['pid']} transport={st.get('transport')}")
+            return
+        if pid_alive(st.get("pid")):
+            log(f"VM pid={st['pid']} alive but shell dead; restarting")
+        ensure_image()
+        claim_bootslot(st)
+        last_err = None
+        for attempt in range(3):
+            if pid_alive(st.get("pid")) or st.get("broken"):
+                old = st.get("pid")
+                if pid_alive(old):
+                    os.kill(old, 15)
+                    for _ in range(50):
+                        if not pid_alive(old):
+                            break
+                        time.sleep(0.2)
+                    if pid_alive(old):
+                        os.kill(old, 9)
+                st["broken"] = False
+                save_state(st)
+            SLOG.write_bytes(b"") if SLOG.exists() else None
+            ser_reset()
+            launch_qemu(st)
+            try:
+                ensure_login(ser(timeout=60))
+                m, _ = wait_in_log(rb"WARMVM-AGENT-READY esp=(\d)", 0, 300, "guest agent ready")
+                break
+            except BootRetry as e:
+                last_err = e
+                log(f"boot attempt {attempt + 1}/3 failed: {e}")
+        else:
+            raise SystemExit(f"warmvm: boot failed after 3 attempts: {last_err}")
+        agent_esp = m.group(1) == b"1"
+        transport = "serial"
+        if agent_esp:
+            ready = FAT / "warmvm/outbox/agent.ready"
+            deadline = time.time() + 30
+            while time.time() < deadline and not ready.exists():
+                time.sleep(0.2)
+            if ready.exists():
+                transport = "esp"
+        st["transport"] = transport
+        save_state(st)
+        rc, sig, out, err = run_req(st, "/bin/echo", ["/bin/echo", "warmvm-boot-ok"], [], None, 30)
+        if rc != 0 or out.strip() != b"warmvm-boot-ok":
+            if transport == "esp":
+                log("esp probe exec failed; falling back to serial transport")
+                st["transport"] = transport = "serial"
+                save_state(st)
+                rc, sig, out, err = run_req(st, "/bin/echo", ["/bin/echo", "warmvm-boot-ok"], [], None, 30)
+            if rc != 0 or out.strip() != b"warmvm-boot-ok":
+                raise SystemExit(f"warmvm: boot probe failed rc={rc} out={out!r} err={err!r}")
+        log(f"VM warm: pid={st['pid']} slot={st.get('slot')} transport={transport}")
+
+
+def do_stop():
+    with CliLock():
+        st = load_state()
+        pid = st.get("pid")
+        if pid_alive(pid):
+            os.kill(pid, 15)
+            for _ in range(50):
+                if not pid_alive(pid):
+                    break
+                time.sleep(0.2)
+            if pid_alive(pid):
+                os.kill(pid, 9)
+            log(f"stopped pid={pid}")
+        st["pid"] = None
+        release_bootslot(st)
+        save_state(st)
+        try:
+            SOCK.unlink()
+        except OSError:
+            pass
+
+
+def do_status():
+    st = load_state()
+    print(f"pid={st.get('pid')} alive={pid_alive(st.get('pid'))} "
+          f"slot={st.get('slot')} transport={st.get('transport')} gen={st.get('gen')}")
+
+
+def parse_exec_args(argv):
+    env = []
+    timeout = 120
+    cwd = None
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--":
+            i += 1
+            break
+        if a.startswith("--env="):
+            env.append(a[6:])
+        elif a.startswith("--dyld-root="):
+            env.append("DYLD_ROOT_PATH=" + a[12:])
+        elif a.startswith("--dyld-library-path="):
+            env.append("DYLD_LIBRARY_PATH=" + a[20:])
+        elif a.startswith("--timeout="):
+            timeout = int(a[10:])
+        elif a.startswith("--cwd="):
+            cwd = a[6:]
+        elif a in ("--env", "--dyld-root", "--dyld-library-path", "--timeout", "--cwd"):
+            v = argv[i + 1]
+            i += 1
+            if a == "--env":
+                env.append(v)
+            elif a == "--dyld-root":
+                env.append("DYLD_ROOT_PATH=" + v)
+            elif a == "--dyld-library-path":
+                env.append("DYLD_LIBRARY_PATH=" + v)
+            elif a == "--timeout":
+                timeout = int(v)
+            else:
+                cwd = v
+        else:
+            break
+        i += 1
+    rest = argv[i:]
+    if not rest:
+        raise SystemExit("warmvm: no target given (usage: run [--env K=V]... <host Mach-O | guest path> [args...])")
+    return rest[0], rest[1:], env, cwd, timeout
+
+
+def do_exec(argv):
+    target, args, env, cwd, timeout = parse_exec_args(argv)
+    if target.startswith("guest:"):
+        target = target[6:]
+        payload = None
+    else:
+        payload = Path(target) if Path(target).is_file() else None
+    if payload is not None:
+        guest_path = f"{WW_TMP}/cache/{hashlib.sha256(payload.read_bytes()).hexdigest()}"
+        argv_guest = [guest_path] + args
+    else:
+        guest_path = target
+        argv_guest = [target] + args
+    st = load_state()
+    if not pid_alive(st.get("pid")) or st.get("broken"):
+        log("VM not warm; booting ...")
+        do_boot()
+        st = load_state()
+    t0 = time.time()
+    with CliLock():
+        st = load_state()
+        if not pid_alive(st.get("pid")) or st.get("broken"):
+            raise SystemExit("warmvm: VM died before exec (rerun to reboot)")
+        ensure_shell(st)
+        rc, sig, out, err = run_req(st, guest_path, argv_guest, env, cwd, timeout,
+                                    payload=payload)
+    ms = (time.time() - t0) * 1000
+    sys.stdout.buffer.write(out)
+    sys.stdout.buffer.flush()
+    if err:
+        sys.stderr.buffer.write(err)
+        sys.stderr.buffer.flush()
+    log(f"{ms:.0f}ms transport={st.get('transport')} target={target}")
+    if sig:
+        log(f"guest process killed by signal {sig}")
+        return 128 + sig
+    return rc if rc >= 0 else 70
+
+
+def do_put(argv):
+    if len(argv) != 2:
+        raise SystemExit("usage: run put <hostfile> <guestdest>")
+    payload = Path(argv[0])
+    if not payload.is_file():
+        raise SystemExit(f"warmvm: no such host file: {payload}")
+    st = load_state()
+    if not pid_alive(st.get("pid")) or st.get("broken"):
+        do_boot()
+        st = load_state()
+    with CliLock():
+        st = load_state()
+        if not pid_alive(st.get("pid")) or st.get("broken"):
+            raise SystemExit("warmvm: VM died before put (rerun to reboot)")
+        ensure_shell(st)
+        rc, sig, out, err = run_req(st, "/bin/sh", ["/bin/sh", "-c", ":"], [], None, 120,
+                                    payload=payload, dest=argv[1])
+    if out:
+        sys.stdout.buffer.write(out)
+    if err:
+        sys.stderr.buffer.write(err)
+    return rc if rc >= 0 else 70
+
+
+def do_putdir(argv):
+    if len(argv) != 2:
+        raise SystemExit("usage: run putdir <hostdir> <guestdestdir>")
+    src = Path(argv[0])
+    if not src.is_dir():
+        raise SystemExit(f"warmvm: no such host dir: {src}")
+    rc = 0
+    for p in sorted(src.rglob("*")):
+        if p.is_file():
+            one = do_put([str(p), argv[1].rstrip("/") + "/" + str(p.relative_to(src))])
+            rc = rc or one
+    return rc
+
+
+def main():
+    argv = sys.argv[1:]
+    if argv and argv[0] == "boot":
+        do_boot()
+        return 0
+    if argv and argv[0] == "stop":
+        do_stop()
+        return 0
+    if argv and argv[0] == "status":
+        do_status()
+        return 0
+    if argv and argv[0] == "put":
+        return do_put(argv[1:])
+    if argv and argv[0] == "putdir":
+        return do_putdir(argv[1:])
+    if argv and argv[0] == "exec":
+        argv = argv[1:]
+    if not argv:
+        print(__doc__ or "usage: run [boot|stop|status|put|putdir] | run [--env K=V]... <target> [args...]", file=sys.stderr)
+        return 2
+    return do_exec(argv)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
