@@ -961,6 +961,7 @@ si_module_static_search(void)
 			"ds",
 #endif
 			"mdns",
+			"edenresolv",
 			"file",
 		};
 

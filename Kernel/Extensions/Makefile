@@ -7,12 +7,14 @@
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 SUBDIR = IOPCIFamily IOStorageFamily msdosfs hfs AppleFileSystemDriver \
 	 RavynAHCIPort IOGraphics corecrypto pthread IOHIDFamily \
-	 RavynVirtIOHID RavynXHCIPort IOUSBFamily
+	 RavynVirtIOHID RavynXHCIPort IOUSBFamily \
+	 IONetworkingFamily RavynVirtIONet
 .else
 SUBDIR = AppleAPIC IOACPIFamily IOPCIFamily IOStorageFamily IOATAFamily \
 	 AppleIntelPIIXATA msdosfs hfs AppleFileSystemDriver RavynAHCIPort \
 	 IOGraphics corecrypto pthread IOHIDFamily ApplePS2Controller \
-         RavynVirtIOHID RavynXHCIPort IOUSBFamily
+         RavynVirtIOHID RavynXHCIPort IOUSBFamily \
+	 IONetworkingFamily RavynVirtIONet
 .endif
 
 # All 18 kexts must build on every host; only the prelinked cache is

@@ -80,8 +80,9 @@ deadline = time.time() + float(sys.argv[5])
 mode = sys.argv[6] if len(sys.argv) > 6 else "ladder"
 if mode not in ("ladder", "e2", "e3kextstat", "x4cc", "e1smp", "d9d11",
                "d12", "d14", "desktop", "desktop2", "wsdraw", "wswin", "wsapple",
-               "proto", "proto2", "compat", "compat19", "compat21", "hidload",
-               "hidboot", "a16"):
+               "proto", "proto2", "compat", "compat19", "compat21", "compat22",
+               "hidload",
+               "hidboot", "a16", "net", "b4", "dyldp", "serial"):
     print("A8-CHECK bad-mode FAIL unknown MODE=%r" % mode, flush=True)
     open(done_path, "w").write("%s FAIL\n" % mode.upper())
     sys.exit(1)
@@ -135,6 +136,127 @@ def send_cmd(cmd, term_pat, timeout=WAIT_CMD_S):
     if not wait_count(term_pat, 1, timeout, start):
         return None
     return read_log()[start:]
+
+
+b4_hung = False
+
+
+def b4_stdio_relay(tag, port, pace=0.005, timeout=150.0):
+    global b4_hung
+    b4_hung = False
+    """Bridge the serial socket to the host TLS server while B4-tls-probe
+    runs in --stdio mode (no guest network needed). True iff done + rc0."""
+    start = len(read_log())
+    for _ch in "/usr/local/bin/B4-tls-probe --stdio; echo B4-STDIO-RC-$?\n":
+        sock.sendall(_ch.encode("utf-8"))
+        time.sleep(CHAR_GAP_S)
+    buf = b""
+    end = time.time() + 30.0
+    while time.time() < end:
+        if select.select([sock], [], [], 0.2)[0]:
+            try:
+                d = sock.recv(4096)
+            except OSError:
+                return False
+            if not d:
+                return False
+            buf += d
+            if b"B4-STDIO-BEGIN" in buf and b"\n" in buf[buf.index(b"B4-STDIO-BEGIN"):]:
+                break
+    if b"B4-STDIO-BEGIN" not in buf:
+        log("B4-DIAG %s stdio-no-begin" % tag)
+        return False
+    i = buf.index(b"B4-STDIO-BEGIN")
+    j = buf.index(b"\n", i)
+    pending = buf[j + 1:]
+    try:
+        srv = socket.create_connection(("127.0.0.1", port), timeout=5)
+    except OSError as e:
+        log("B4-DIAG %s stdio-connect-fail %r" % (tag, e))
+        try:
+            sock.sendall(b"\x15\x03\x03\x00\x02\x02\x28")
+        except OSError:
+            pass
+        wait_count(rb"B4-STDIO-RC-\d+", 1, 20.0, start)
+        return False
+    srv_open = True
+    g = pending
+    ok_end = False
+    srvbuf = b""
+    rr = None
+    CH = 64
+    end = time.time() + timeout
+    while time.time() < end:
+        if rr is not None and rr < len(srvbuf):
+            _chunk = srvbuf[rr:rr + CH]
+            _ck = rr & 0xff
+            for _x in _chunk:
+                _ck = (_ck + _x) & 0xff
+            _frame = ("RX %d %s %02x\n" % (rr, _chunk.hex(), _ck)).encode()
+            for _b in _frame:
+                sock.sendall(bytes([_b]))
+                time.sleep(pace)
+            rr = None
+        elif rr is not None and not srv_open:
+            for _b in ("RE %d\n" % rr).encode():
+                sock.sendall(bytes([_b]))
+                time.sleep(pace)
+            rr = None
+        rl = [sock] + ([srv] if srv_open else [])
+        r, _, _ = select.select(rl, [], [], 0.5)
+        if sock in r:
+            try:
+                d = sock.recv(65536)
+            except OSError:
+                break
+            if not d:
+                break
+            g += d
+            if b"B4-STDIO-END" in g:
+                g = g[:g.index(b"B4-STDIO-END")]
+                ok_end = True
+            while b"\n" in g:
+                _line, g = g.split(b"\n", 1)
+                _line = _line.rstrip(b"\r")
+                if _line.startswith(b"TX ") and srv_open:
+                    try:
+                        srv.sendall(bytes.fromhex(_line[3:].decode("ascii", "ignore")))
+                    except (OSError, ValueError):
+                        srv_open = False
+                elif _line.startswith(b"RR "):
+                    try:
+                        rr = int(_line[3:])
+                    except ValueError:
+                        rr = None
+                elif _line.startswith(b"B4-STDIO-END") or _line.strip() == b"done":
+                    # probe finished: END (stdio_end) or the final done line.
+                    ok_end = True
+                    srv_open = False
+            if ok_end:
+                break
+        if srv_open and srv in r:
+            d = srv.recv(65536)
+            if not d:
+                srv_open = False
+                continue
+            srvbuf += d
+    srv.close()
+    if not ok_end:
+        b4_hung = True
+        log("B4-DIAG %s stdio-relay-timeout" % tag)
+        try:
+            for _b in b"AB\n":
+                sock.sendall(bytes([_b]))
+                time.sleep(pace)
+        except OSError:
+            pass
+    wait_count(rb"B4-STDIO-RC-\d+", 1, 60.0, start)
+    text = read_log()[start:].decode("utf-8", "replace")
+    okrc = "B4-STDIO-RC-0" in text
+    for _ln in text.splitlines():
+        if "=" in _ln and "B4-STDIO" not in _ln:
+            log("B4-DIAG %s %s" % (tag, _ln.strip()[:200]))
+    return bool(okrc and "done" in text)
 
 
 def verdict(check_id, ok, evidence):
@@ -231,10 +353,13 @@ try:
             "A12-CHECK" if mode in ("d12", "d14") else \
             "A13-CHECK" if mode in ("desktop", "desktop2", "hidload", "hidboot") else \
             "A14-CHECK" if mode in ("wsdraw", "wswin") else \
+            "A22-CHECK" if mode == "compat22" else \
             "A21-CHECK" if mode == "compat21" else \
             "A19-CHECK" if mode == "compat19" else \
             "A15-CHECK" if mode == "compat" else \
             "A16-CHECK" if mode == "a16" else \
+            "B1-CHECK" if mode == "net" else \
+            "B4-CHECK" if mode == "b4" else \
             "PROTO-CHECK" if mode in ("proto", "proto2") else "A8-CHECK"
 
         def gate_verdict(cid, ok, evidence):
@@ -905,6 +1030,9 @@ try:
             # AppKit. A14's WindowServer must be up and composing; this
             # driver then launches RavynDesktop.app (NSMenu Shell>Terminal,
             # NSButton) and waits for the markers its qmp stimulus causes.
+            # A24: env-gated key-routing trace markers (WS + AppKit).
+            send_cmd("export A24_TRACE=1; echo A24-TRACE-$((3*3))",
+                     rb"A24-TRACE-9", 30.0)
             for _ln in read_log().decode("utf-8", "replace").splitlines():
                 if "GOP framebuffer" in _ln or "no linear framebuffer" in _ln:
                     log("A13-DIAG loader %s" % _ln.strip()[:160])
@@ -933,6 +1061,11 @@ try:
                          % (out[-200:] if out else None,))
             if not ok_fb:
                 gate_done(False)
+            # A24: launchd-started WindowServer does not inherit the shell
+            # export above; setenv makes A24_TRACE visible to it too.
+            send_cmd("launchctl setenv A24_TRACE 1; echo A24-LCTL-$?; "
+                     "launchctl getenv A24_TRACE; echo A24-LGET-$?",
+                     rb"A24-LGET-", 30.0)
             out = send_cmd("/bin/launchctl load "
                            "/System/Library/LaunchDaemons/org.ravyn.wsdraw.plist; "
                            "echo A13-WSL-RC-$?; "
@@ -962,7 +1095,8 @@ try:
                 gate_done(False)
             # Run the AppKit desktop client; stdout to the serial console so
             # its markers are visible to this driver and the host QMP script.
-            send_cmd("SHELL=/usr/local/bin/a13-shell "
+            send_cmd("MallocScribble=1 A13_POOLPRINT=1 "
+                     "SHELL=/usr/local/bin/a13-shell "
                      "RAVYN_TERMINAL=/Applications/Terminal.app/Contents/MacOS/"
                      "Terminal /Applications/RavynDesktop.app/Contents/MacOS/"
                      "RavynDesktopApp >/dev/console 2>&1 & "
@@ -1363,7 +1497,7 @@ try:
             # A18: A14's WindowServer draws and accepts clients, so the
             # host-SDK Cocoa client is part of the compat gate now.
             gate_done(bool(ok_cli and ok_cocoa))
-        elif mode in ("compat19", "compat21"):
+        elif mode in ("compat19", "compat21", "compat22"):
             # A19 commit gate: host-SDK compat-cocoa with AppKit menu
             # (Shell>Terminal), feedback NSButton and a pty terminal
             # window. Phase A records real QMP input delivery (may be
@@ -1433,7 +1567,7 @@ try:
             ok_term_q = wait_count(rb"A19-TERM-OPEN .*prog=0", 1, 120.0)
             gate_verdict("menu-terminal-qmp", bool(ok_term_q),
                          ("live press-drag-release Shell>Terminal opened the terminal"
-                           if mode == "compat21" else
+                           if mode in ("compat21", "compat22") else
                            "menu/Cmd-T opened the terminal via real input")
                          if ok_term_q else
                          "BLOCKED-MENU: no prog=0 terminal open in 120s "
@@ -1443,11 +1577,46 @@ try:
                          "typed echo hi reached the pty shell" if ok_echo_q
                          else "BLOCKED-TYPE: no src=keyDown echo-hi in 90s "
                               "(keyboard->AppKit->pty path)")
-            if mode == "compat21":
+            ok_pwd_q = ok_ls_q = ok_drag_q = ok_resize_q = ok_quit_q = True
+            if mode == "compat22":
+                ok_pwd_q = wait_count(
+                    rb"(?s)A19-TERM-KEY p.*A19-TERM-KEY w.*A19-TERM-KEY d",
+                    1, 90.0)
+                gate_verdict("term-pwd-qmp", bool(ok_pwd_q),
+                             "typed pwd reached the pty shell" if ok_pwd_q
+                             else "BLOCKED-TYPE-PWD: no TERM-KEY p/w/d "
+                                  "sequence in 90s")
+                ok_ls_q = wait_count(
+                    rb"(?s)A19-TERM-KEY l.*A19-TERM-KEY s", 1, 90.0)
+                gate_verdict("term-ls-qmp", bool(ok_ls_q),
+                             "typed ls reached the pty shell" if ok_ls_q
+                             else "BLOCKED-TYPE-LS: no TERM-KEY l/s "
+                                  "sequence in 90s")
+                ok_drag_q = wait_count(rb"A22-WIN-MOVED Terminal", 1, 60.0)
+                gate_verdict("win-drag-qmp", bool(ok_drag_q),
+                             "terminal window moved via titlebar drag"
+                             if ok_drag_q else
+                             "BLOCKED-DRAG: no A22-WIN-MOVED Terminal in 60s "
+                             "(WS titlebar drag / client state update)")
+                ok_resize_q = wait_count(rb"Z0-RESIZE-START", 1, 60.0)
+                gate_verdict("win-resize-qmp", bool(ok_resize_q),
+                             "terminal window resize grip drag reached WS"
+                             if ok_resize_q else
+                             "BLOCKED-RESIZE: no Z0-RESIZE-START in 60s "
+                             "(bottom-right grip / resizable mask)")
+                ok_quit_q = wait_count(
+                    rb"A20-TRACK item=Quit .*action=terminate:", 1, 60.0)
+                gate_verdict("menu-quit-qmp", bool(ok_quit_q),
+                             "app-menu Quit item fired terminate:"
+                             if ok_quit_q else
+                             "BLOCKED-QUIT: no Quit terminate: in 60s "
+                             "(WS menu tracking)")
+            if mode in ("compat21", "compat22"):
                 time.sleep(20)
                 gate_done(bool(ok_nodes and ok_fb and ok_draw and ok_main
                                and ok_menu and ok_click_q and ok_term_q
-                               and ok_echo_q))
+                               and ok_echo_q and ok_pwd_q and ok_ls_q
+                               and ok_drag_q and ok_resize_q and ok_quit_q))
             send_cmd("kill %1; echo A19-KILL-A-$((6*7))",
                      rb"A19-KILL-A-42", 30.0)
             time.sleep(3)
@@ -1538,6 +1707,108 @@ try:
                          else "ok=%s rc0=%s fails=%d tail=%r" % (
                              ok_ok, ok_rc, len(fails), text[-300:]))
             gate_done(bool(ok_ok and ok_rc and not fails))
+        elif mode == "net":
+            # B1 (CANON Phase 2): guest networking. The kexts are staged
+            # prelinked (System/Library/Extensions) and at
+            # /usr/local/share/B1 for on-demand load; try the loads
+            # (already-loaded errors are expected in the prelinked
+            # case), then run the differential probe and gate on its
+            # per-check B1-CHECK lines.
+            out = send_cmd("/usr/local/bin/A13-kextload "
+                           "/usr/local/share/B1/IONetworkingFamily.kext; "
+                           "echo B1-LOAD-FAM=$?; "
+                           "/usr/local/bin/A13-kextload "
+                           "/usr/local/share/B1/RavynVirtIONet.kext; "
+                           "echo B1-LOAD-NET=$?", rb"B1-LOAD-NET=\d+", 180.0)
+            if out is not None:
+                for _ln in out.decode("utf-8", "replace").splitlines():
+                    _ln = _ln.strip()
+                    if _ln:
+                        log("B1-DIAG %s" % _ln[:200])
+            ok_ready = wait_count(rb"RavynVirtIONet: ready", 1, 30.0)
+            gate_verdict("driver-ready", bool(ok_ready),
+                         "RavynVirtIONet ready on serial" if ok_ready
+                         else "no ready line (see serial/kextload diag)")
+            out = send_cmd("/usr/local/bin/B1-regprobe; "
+                           "echo B1REG-RC=$?", rb"B1REG-RC=\d+", 120.0)
+            if out is not None:
+                for _ln in out.decode("utf-8", "replace").splitlines():
+                    _ln = _ln.strip()
+                    if "B1-REG" in _ln:
+                        log("B1-DIAG %s" % _ln[:220])
+            out = send_cmd("/usr/local/bin/B1-netprobe full; "
+                           "echo B1PROBE-RC=$?", rb"B1PROBE-RC=\d+", 300.0)
+            text = out.decode("utf-8", "replace") if out else ""
+            for _ln in text.splitlines():
+                _ln = _ln.strip()
+                if "B1-CHECK" in _ln or "B1-INTERFACES" in _ln:
+                    log("B1-DIAG %s" % _ln[:220])
+            _names = ["iface", "iface-up", "dhcp", "addr",
+                      "ping", "dns", "name", "tcp"]
+            _oks = {}
+            for _nm in _names:
+                _oks[_nm] = ("B1-CHECK %s PASS" % _nm) in text
+                gate_verdict(_nm, _oks[_nm],
+                             "%s PASS in probe output" % _nm if _oks[_nm]
+                             else "%s missing/FAIL (see B1-DIAG)" % _nm)
+            gate_done(bool(ok_ready) and all(_oks.values()))
+        elif mode == "b4":
+            # TLS first over the serial relay: it needs no network stack, so
+            # a B1 netprobe hang cannot cost the verdict.
+            ok_all = True
+            for _tag, _port in (("rsa", os.environ.get("B4_TLS_PORT_RSA", "19443")),
+                                ("ec", os.environ.get("B4_TLS_PORT_EC", "19444"))):
+                _ok = b4_stdio_relay(_tag, _port, 0.010)
+                if not _ok:
+                    # make sure the probe exited (AB is understood even in
+                    # raw mode; Ctrl-C is not, ISIG is off) before retrying
+                    send_paced("AB\n")
+                    wait_count(rb"B4-STDIO-RC-\d+", 1, 20.0)
+                    _ok = b4_stdio_relay(_tag, _port, 0.025)
+                ok_all = gate_verdict("tls-" + _tag, bool(_ok),
+                                      "serial relay hs/roundtrip ok" if _ok
+                                      else "serial relay failed (see B4-DIAG)") and ok_all
+            # Network below is bounded diagnostics only: the TCP path is
+            # optional while B1 networking is open, and none of it changes
+            # the TLS verdict above.
+            send_cmd("/usr/local/bin/A13-kextload "
+                     "/usr/local/share/B1/IONetworkingFamily.kext; "
+                     "/usr/local/bin/A13-kextload "
+                     "/usr/local/share/B1/RavynVirtIONet.kext", rb"$", 60.0)
+            wait_count(rb"RavynVirtIONet: ready", 1, 30.0)
+            out = send_cmd("ifconfig en0 2>/dev/null | grep 'inet '; echo B4-IFC-$?",
+                           rb"B4-IFC-\d+", 30.0)
+            _hasaddr = bool(out and re.search(rb"inet ", out))
+            gate_verdict("net-addr", _hasaddr,
+                         "en0 has an inet address" if _hasaddr
+                         else "no en0 address (B1 networking open)")
+            _tcp_ports = (("rsa", os.environ.get("B4_TLS_PORT_RSA", "19443")),
+                          ("ec", os.environ.get("B4_TLS_PORT_EC", "19444")))
+            if _hasaddr:
+                for _tag, _port in _tcp_ports:
+                    out = send_cmd("/usr/local/bin/B4-tls-probe 10.0.2.2 %s; "
+                                   "echo B4-RC-$?" % _port, rb"B4-RC-\d+", 90.0)
+                    text = out.decode("utf-8", "replace") if out else ""
+                    for _ln in text.splitlines():
+                        if "=" in _ln:
+                            log("B4-DIAG tcp-%s %s" % (_tag, _ln.strip()[:200]))
+                    gate_verdict("tcp-" + _tag,
+                                 ("hs.status=0" in text and "done" in text),
+                                 "tcp hs/roundtrip ok" if "hs.status=0" in text
+                                 else "tcp path failed (diagnostic)")
+            else:
+                out = send_cmd("/usr/local/bin/B1-netprobe full; "
+                               "echo B4-NET-$?", rb"B4-NET-\d+", 90.0)
+                for _ln in (out.decode("utf-8", "replace") if out else "").splitlines():
+                    if "B1-CHECK" in _ln or "B1-INTERFACES" in _ln:
+                        log("B4-NETDIAG %s" % _ln.strip()[:200])
+                gate_verdict("net-setup", bool(out and re.search(rb"B4-NET-0\b", out)),
+                             "diagnostic only: %r" % (out[-120:] if out else None))
+            out = send_cmd("/usr/local/bin/B4-sectrust-probe /usr/local/lib/B2certs; "
+                           "echo B2SRC-$?", rb"B2SRC-\d+", 60.0)
+            for _ln in (out.decode("utf-8", "replace") if out else "").splitlines():
+                log("B2-DIAG %s" % _ln.strip()[:200])
+            gate_done(ok_all)
         elif mode == "hidload":
             # A13 R6: load RavynVirtIOHID.kext (Apple IOHID path) into the
             # live kernel and prove it loads and lists. Nub-publish lines
@@ -1590,6 +1861,56 @@ try:
                          "IOHIDSystem started" if ok_sys else
                          "IOHIDSystem not started")
             gate_done(bool(ok_point and ok_kbd and ok_ready and ok_sys))
+        elif mode == "dyldp":
+            # C7: dyld parity differential probe. /usr/local/dyld-parity is
+            # staged by the requester; run.sh prints DYLDP-BEGIN, one CASE
+            # block per probe (rc=N on its own line) and DYLDP-END. The full
+            # output is logged as DYLDP-OUT for the line-by-line host
+            # comparison; the gate itself only checks the structure.
+            out = send_cmd("sh /usr/local/dyld-parity/run.sh; "
+                           "echo DYLDP-RC=$?", rb"DYLDP-RC=\d+", 300.0)
+            text = out.decode("utf-8", "replace") if out else ""
+            for _ln in text.splitlines():
+                if _ln.strip():
+                    log("DYLDP-OUT %s" % _ln.strip()[:400])
+            ok_end = "DYLDP-END" in text
+            ok_rc = bool(out and re.search(rb"DYLDP-RC=0\b", out))
+            bad = []
+            pending = None
+            for _ln in text.splitlines():
+                _s = _ln.strip()
+                if _s.startswith("CASE "):
+                    pending = _s[5:]
+                elif pending is not None and re.match(r"rc=\d+$", _s):
+                    if _s != "rc=0":
+                        bad.append("%s %s" % (pending, _s))
+                    pending = None
+            gate_verdict("run", bool(ok_end and ok_rc),
+                         "DYLDP-END + rc0" if (ok_end and ok_rc) else
+                         "end=%s rc0=%s tail=%r" % (
+                             ok_end, ok_rc, text[-300:]))
+            gate_verdict("cases", not bad,
+                         "every CASE rc=0" if not bad else
+                         "nonzero: %s" % (", ".join(bad[:6])))
+            gate_done(bool(ok_end and ok_rc and not bad))
+        elif mode == "serial":
+            # Generic staged command script (/usr/local/share/gate-cmds.sh)
+            # for requests that only need serial commands run after login.
+            # Every output line is logged as SERIAL-OUT; the script must end
+            # with GATE-OK and exit 0 for the gate to PASS.
+            out = send_cmd("sh /usr/local/share/gate-cmds.sh; echo GATE-RC=$?",
+                           rb"GATE-RC=\d+", 900.0)
+            text = out.decode("utf-8", "replace") if out else ""
+            for _ln in text.splitlines():
+                if _ln.strip():
+                    log("SERIAL-OUT %s" % _ln.strip()[:400])
+            ok_ok = "GATE-OK" in text
+            ok_rc = bool(out and re.search(rb"GATE-RC=0\b", out))
+            gate_verdict("cmds", bool(ok_ok and ok_rc),
+                         "GATE-OK + rc0" if (ok_ok and ok_rc) else
+                         "GATE-OK=%s rc0=%s tail=%r" % (
+                             ok_ok, ok_rc, text[-300:]))
+            gate_done(bool(ok_ok and ok_rc))
         else:  # x4cc
             out = send_cmd("/usr/local/bin/X4ccprobe; "
                            "echo X4CCPROBE-$((6*7))-DONE",

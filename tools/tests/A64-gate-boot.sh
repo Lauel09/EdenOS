@@ -59,12 +59,12 @@ set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$GATE_SELF")/../.." && pwd)
 cd "$ROOT" || exit 1
 COORD="$ROOT/../coord"
-SYSROOT_ARM64="$ROOT/../build/sysroot-arm64"
+SYSROOT_ARM64="${GATE_SYSROOT:-$ROOT/../build/sysroot-arm64}"
 OUT=${GATE_OUT:?GATE_OUT required}
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd -P)
 MODE=${GATE_MODE:?GATE_MODE required (e2|e3kextstat|x4cc|e1smp|d9d11|d12|d14|desktop|desktop2|proto)}
-case "$MODE" in e2|e3kextstat|x4cc|e1smp|d9d11|d12|d14|desktop|desktop2|wsdraw|wswin|wsapple|proto|proto2|compat|compat19|compat21|hidload|hidboot|a16) ;; *) echo "A64-gate-boot: FAIL bad GATE_MODE=$MODE" >&2; exit 1;; esac
+case "$MODE" in e2|e3kextstat|x4cc|e1smp|d9d11|d12|d14|desktop|desktop2|wsdraw|wswin|wsapple|proto|proto2|compat|compat19|compat21|compat22|hidload|hidboot|a16|net|b4|dyldp|serial) ;; *) echo "A64-gate-boot: FAIL bad GATE_MODE=$MODE" >&2; exit 1;; esac
 EXTRA_QEMU=${GATE_EXTRA_QEMU:-}
 # D14 (lane A12): EDK2 needs a GOP device on QEMU virt or the loader finds
 # no linear framebuffer (boot_args.Video stays zero, /dev/fb ENXIO).
@@ -91,7 +91,7 @@ if { [ "$MODE" = desktop ] || [ "$MODE" = desktop2 ]; } && [ -z "$EXTRA_QEMU" ];
     EXTRA_QEMU="-device ramfb -device virtio-keyboard-pci,id=vkbd -device virtio-tablet-pci,id=vtab -qmp unix:$OUT/qmp.sock,server,nowait"
 fi
 # A19 compat19 gate: same device set as desktop2 (ramfb + virtio input + QMP).
-if { [ "$MODE" = compat19 ] || [ "$MODE" = compat21 ]; } && [ -z "$EXTRA_QEMU" ]; then
+if { [ "$MODE" = compat19 ] || [ "$MODE" = compat21 ] || [ "$MODE" = compat22 ]; } && [ -z "$EXTRA_QEMU" ]; then
     EXTRA_QEMU="-device ramfb -device virtio-keyboard-pci,id=vkbd -device virtio-tablet-pci,id=vtab -qmp unix:$OUT/qmp.sock,server,nowait"
 fi
 # WindowServer draw gate (lane A14): ramfb is the aarch64 GOP source with a
@@ -102,6 +102,11 @@ fi
 # dependency for the CLI set.
 if { [ "$MODE" = wsdraw ] || [ "$MODE" = wswin ] || [ "$MODE" = wsapple ] || [ "$MODE" = compat ]; } && [ -z "$EXTRA_QEMU" ]; then
     EXTRA_QEMU="-device ramfb -qmp unix:$OUT/qmp.sock,server,nowait"
+fi
+# B1 guest networking (CANON Phase 2): QEMU user-mode backend (SLIRP:
+# DHCP 10.0.2.15/24, gateway/DHCP/DNS at 10.0.2.2/.3) + virtio-net-pci.
+if { [ "$MODE" = net ] || [ "$MODE" = b4 ]; } && [ -z "$EXTRA_QEMU" ]; then
+    EXTRA_QEMU="-netdev user,id=net0 -device virtio-net-pci,netdev=net0"
 fi
 SMP=${GATE_SMP:-1}
 case "$SMP" in ''|*[!0-9]*) SMP=1;; esac
@@ -136,6 +141,11 @@ release_locks() {
 trap release_locks EXIT INT TERM
 
 # --- image build under the build lock ---------------------------------------
+# The lock guards the shared sysroot only: a private --root clone (testers'
+# baseline+overlay, preamble LAST-GOOD BASELINE) builds without waiting.
+_shared_sr=$(cd "$ROOT/../build/sysroot-arm64" 2>/dev/null && pwd -P)
+_this_sr=$(cd "$SYSROOT_ARM64" 2>/dev/null && pwd -P)
+if [ "$_this_sr" = "$_shared_sr" ] || [ "${GATE_LOCK_IMAGE:-0}" = 1 ]; then
 _deadline=$(( $(date +%s) + 600 ))
 until mkdir "$COORD/buildlock" 2>/dev/null; do
     [ "$(date +%s)" -lt "$_deadline" ] || fail "buildlock busy >600s (owner: $(cat "$COORD/buildlock/owner" 2>/dev/null))"
@@ -143,6 +153,7 @@ until mkdir "$COORD/buildlock" 2>/dev/null; do
 done
 BL=1
 printf 'A8 %s A64-gate-boot %s image\n' "$$" "$MODE" > "$COORD/buildlock/owner"
+fi
 
 _ba=${GATE_BOOT_ARGS:-}
 case " $_ba " in
@@ -198,7 +209,7 @@ if [ "$MODE" = desktop ]; then
     python3 -u "$ROOT/tools/tests/a13-qmp.py" "$OUT/qmp.sock" "$SERIAL" \
         "$OUT/shots" > "$OUT/qmp.log" 2>&1 &
     QMP_PID=$!
-elif [ "$MODE" = compat19 ] || [ "$MODE" = compat21 ]; then
+elif [ "$MODE" = compat19 ] || [ "$MODE" = compat21 ] || [ "$MODE" = compat22 ]; then
     python3 -u "$ROOT/tools/tests/a19-qmp.py" "$OUT/qmp.sock" \
         "$SERIAL" "$OUT/shots" "$MODE" > "$OUT/qmp.log" 2>&1 &
     QMP_PID=$!
@@ -261,7 +272,7 @@ _qmp_alive() {
     return 0
 }
 _qmp_rc=none
-if { [ "$MODE" = desktop ] || [ "$MODE" = desktop2 ] || [ "$MODE" = compat19 ] || [ "$MODE" = compat21 ] || [ "$MODE" = wsdraw ] || [ "$MODE" = wswin ] || [ "$MODE" = wsapple ] || [ "$MODE" = compat ]; } && [ -n "$QMP_PID" ]; then
+if { [ "$MODE" = desktop ] || [ "$MODE" = desktop2 ] || [ "$MODE" = compat19 ] || [ "$MODE" = compat21 ] || [ "$MODE" = compat22 ] || [ "$MODE" = wsdraw ] || [ "$MODE" = wswin ] || [ "$MODE" = wsapple ] || [ "$MODE" = compat ]; } && [ -n "$QMP_PID" ]; then
     _n=0
     while _qmp_alive && [ "$_n" -lt 30 ]; do sleep 0.5; _n=$((_n + 1)); done
     if _qmp_alive; then
@@ -293,11 +304,11 @@ esac
 # Desktop (lane A13): the serial driver alone is not the gate — the QMP
 # stimulus must have completed (rc=0; rc=3 = BLOCKED-VIDEO, DESK-FAIL
 # seen) and the screendump pixel checks must pass.
-if [ "$MODE" = desktop ] || [ "$MODE" = desktop2 ] || [ "$MODE" = compat19 ] || [ "$MODE" = compat21 ] || [ "$MODE" = wsdraw ] || [ "$MODE" = wswin ] || [ "$MODE" = wsapple ] || [ "$MODE" = compat ]; then
+if [ "$MODE" = desktop ] || [ "$MODE" = desktop2 ] || [ "$MODE" = compat19 ] || [ "$MODE" = compat21 ] || [ "$MODE" = compat22 ] || [ "$MODE" = wsdraw ] || [ "$MODE" = wswin ] || [ "$MODE" = wsapple ] || [ "$MODE" = compat ]; then
     case "$MODE" in
         desktop)  _shotcheck="$ROOT/tools/tests/a13-checkshots.py" ;;
         desktop2) _shotcheck="$ROOT/tools/tests/a13-desktop2-checkshots.py" ;;
-        compat19|compat21) _shotcheck="$ROOT/tools/tests/a19-checkshots.py" ;;
+        compat19|compat21|compat22) _shotcheck="$ROOT/tools/tests/a19-checkshots.py" ;;
         *)        _shotcheck="$ROOT/tools/tests/a14-checkshots.py" ;;
     esac
     python3 -u "$_shotcheck" "$OUT/shots" "$MODE" \

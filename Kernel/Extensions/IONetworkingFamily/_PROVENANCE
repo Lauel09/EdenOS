@@ -1,0 +1,10 @@
+Apple open source import, unmodified except layout (headers under
+IOKit/network/, as Apple's InstallHeaders installs them).
+
+Source: apple-oss-distributions/IONetworkingFamily
+Tag:    IONetworkingFamily-139.140.2 (2020-07-29, commit 47de9549c41)
+License: APSL-2.0 (see APPLE_LICENSE). Same tag built and guest-proven
+on x86_64 by tools/kexts (E4, Docs/tools/kexts/NOTES.md in tools/kexts/NOTES.md).
+
+ravyn-only additions beside this import: Makefile (build glue only).
+No source file is edited; arch selection is via TARGET_ARCH in the Makefile.

@@ -126,6 +126,8 @@ parse_req "$_req" "$WORK/parsed" || die 4 "$LANE request has no usable req block
 if [ "$(val "$WORK/parsed" shots no)" = yes ]; then
     die 5 "$LANE: shots: yes is not supported by req-run v1; handle this request by hand"
 fi
+MODE=$(val "$WORK/parsed" mode serial)
+case "$MODE" in serial|net) ;; *) die 5 "$LANE: unsupported mode '$MODE' (serial|net)" ;; esac
 if [ -f "$WORK/parsed/probes" ]; then
     _n=0
     while IFS= read -r _p; do
@@ -235,8 +237,8 @@ if [ "$DRY" = 1 ]; then
     exit 0
 fi
 
-note "boot: GATE_MODE=serial smp=$SMP timeout=${TS}s boot_args=${BA:-<none>}"
-GATE_OUT="$OUT" GATE_MODE=serial GATE_SYSROOT="$CLONE" GATE_BOOT_ARGS="$BA" \
+note "boot: GATE_MODE=$MODE smp=$SMP timeout=${TS}s boot_args=${BA:-<none>}"
+GATE_OUT="$OUT" GATE_MODE="$MODE" GATE_SYSROOT="$CLONE" GATE_BOOT_ARGS="$BA" \
     GATE_SMP="$SMP" GATE_TIMEOUT_S="$TS" GATE_DRIVER_TIMEOUT_S="$TS" \
     sh tools/tests/A64-gate-boot.sh > "$OUT/gate-boot.log" 2>&1
 GATE_RC=$?

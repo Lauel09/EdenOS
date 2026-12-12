@@ -14,6 +14,7 @@ SRCS = 	./dns.subproj/herror.c \
 	./gen.subproj/vars.c \
 	./lookup.subproj/cache_module.c \
 	./lookup.subproj/ds_module.c \
+	./lookup.subproj/edenresolv_module.c \
 	./lookup.subproj/file_module.c \
 	./lookup.subproj/ils.c \
 	./lookup.subproj/kvbuf.c \
