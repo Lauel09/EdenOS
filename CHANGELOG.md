@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — C12 syscall parity gate PASS: 94 checks match host; dyld opens /dev/console only for pid 1; ATTR_VOL_FSTYPENAME (arm64)
+
 ## 2026-12-13 — F8 CFStringTransform, CFStringTokenizer, CFFileDescriptor gate PASS: 32/32 differential probes (22-dateformatter excluded, known ICU data) (arm64)
 
 ## 2026-12-13 — F5 libobjc +initialize gate PASS: objcinitprobe matches host; CF instances get Foundation faces (arm64)

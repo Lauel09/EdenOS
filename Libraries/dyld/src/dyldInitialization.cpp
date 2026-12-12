@@ -138,9 +138,15 @@ uintptr_t start(const dyld3::MachOLoaded* appsMachHeader, int argc, const char* 
 	while(*apple != NULL) { ++apple; }
 	++apple;
 
-        open("/dev/console", O_RDONLY); // stdin
-        open("/dev/console", O_WRONLY); // stdout
-        open("/dev/console", O_WRONLY); // stderr
+	// ravynOS: the kernel does not yet give init its stdio, so pid 1 (launchd)
+	// opens the console itself and every other process inherits fds from it.
+	// Opening it in every process would resurrect fds a parent deliberately
+	// closed (posix_spawn file actions / CLOEXEC_DEFAULT), unlike macOS.
+	if (getpid() == 1) {
+		open("/dev/console", O_RDONLY); // stdin
+		open("/dev/console", O_WRONLY); // stdout
+		open("/dev/console", O_WRONLY); // stderr
+	}
 
 	// set up random value for stack canary
 	__guard_setup(apple);
