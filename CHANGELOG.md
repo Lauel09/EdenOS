@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-12 — F4 libc++/libc++abi split PASS (guest f4cxxprobe fails=0)
+- Standalone libc++abi.dylib re-exported by libc++.1 (host structure); 9 missing arm64 symbols from upstream LLVM 19; 2 from_chars float/double remain INFO_NEEDED.
+
 ## 2026-12-12 — C4 libSystem parity probe PASS (guest vs host, enumerated diffs)
 - Apple <spawn.h> replaces the FreeBSD one (POSIX_SPAWN_* values matched to Darwin); AvailabilityInternal.h gains Apple's __API_AVAILABLE_GET_MACRO fallback.
 

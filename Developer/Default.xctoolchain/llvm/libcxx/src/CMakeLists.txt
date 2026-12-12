@@ -13,6 +13,7 @@ set(LIBCXX_SOURCES
   condition_variable.cpp
   condition_variable_destructor.cpp
   exception.cpp
+  expected.cpp
   filesystem/filesystem_clock.cpp
   filesystem/filesystem_error.cpp
   filesystem/path_parser.h
@@ -82,6 +83,7 @@ if (LIBCXX_ENABLE_LOCALIZATION)
     ios.cpp
     ios.instantiations.cpp
     iostream.cpp
+    ostream.cpp
     locale.cpp
     regex.cpp
     strstream.cpp

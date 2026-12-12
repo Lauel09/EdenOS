@@ -19,6 +19,8 @@
 #  include <__system_error/system_error.h>
 
 #  include "filesystem/error.h"
+#elif __has_include(<unistd.h>)
+#  include <unistd.h>
 #endif
 
 _LIBCPP_BEGIN_NAMESPACE_STD
@@ -57,6 +59,9 @@ __write_to_windows_console([[maybe_unused]] FILE* __stream, [[maybe_unused]] wst
 }
 #  endif // _LIBCPP_HAS_NO_WIDE_CHARACTERS
 
-#endif // _WIN32
+#elif __has_include(<unistd.h>) // !_LIBCPP_WIN32API
+
+_LIBCPP_EXPORTED_FROM_ABI bool __is_posix_terminal(FILE* __stream) { return isatty(fileno(__stream)); }
+#endif
 
 _LIBCPP_END_NAMESPACE_STD

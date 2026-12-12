@@ -149,7 +149,7 @@ LIBCXX_SDK_CXX = -nostdinc++ -isysroot${RAVYN_SDKROOT}
 
 LIBCXX_FLAGS = --target=${CpuArch}-apple-darwin \
     -Wno-macro-redefined ${LIBCXX_SDK_CXX} \
-    -isystem${TOOLCHAIN}/usr/lib/clang/17/include -std=c++20 \
+    -isystem${TOOLCHAIN}/usr/lib/clang/17/include -std=c++23 \
     -I${RAVYN_SDKROOT}/usr/local/include -I${RAVYN_SDKROOT}/usr/include \
     -DCRT_HAS_128BIT -fuse-ld=${LD} -Wno-unused-command-line-argument \
     -Wno-incompatible-sysroot -Wno-user-defined-literals \
@@ -206,7 +206,7 @@ compiler_rt: runtime libunwind libcxx
 	  --sysroot=${RAVYN_SDKROOT} -shared -umbrella System \
 	  -mmacosx-version-min=${MACOS_VERSION_MIN} \
 	  -Wl,-install_name,/usr/lib/system/libcompiler_rt.dylib \
-	  -Wl,-current_version,${LLVM_VERSION}  \
+	  -Wl,-current_version,103.3 -Wl,-compatibility_version,1.0.0 \
 	  -Wl,-force_load,${RTOBJ} -Wl,-undefined,warning -Wl,-flat_namespace \
 	  -L${RAVYN_SDKROOT}/usr/lib -lSystem -lunwind
 	@echo after making dylib, copying to SDK
@@ -225,6 +225,8 @@ Libsystem: compiler_rt libcxx
 # /usr/lib/libc++.1.dylib in the sysroot (cf. compiler_rt RTLIB2 above).
 
 CXXOBJ = ${.OBJDIR}/llvm_target/libcxx/lib/libc++.a
+CXXABIOBJ = ${.OBJDIR}/llvm_target/libcxx/lib/libc++abi.a
+CXXABIDYLIB = ${.OBJDIR}/libc++abi.dylib
 # libc++abi's abort_message and libc++'s verbose_abort reference
 # CRSetCrashLogMessage.  Its CMake looks for libCrashReporterClient.a under
 # <sysroot>/usr/local/lib, which this tree does not populate.  Link the .a
@@ -233,7 +235,29 @@ CXXOBJ = ${.OBJDIR}/llvm_target/libcxx/lib/libc++.a
 # compiler_rt first: this link uses -lSystem, and libSystem re-exports
 # libcompiler_rt.dylib, which compiler_rt is still copying into the SDK when
 # both run in parallel (ld: 'file too small (length=0)').
-libcxx_dylib: libcxx CrashReporterClient compiler_rt
+# Host structure (dyld_info -dependents on the macOS host): libc++.1.dylib
+# loads /usr/lib/libc++abi.dylib, which loads only libSystem.B.dylib, and
+# libc++ re-exports the ABI symbols through libc++ (vendored libcxx
+# src/CMakeLists.txt links libcxx-abi-shared PUBLIC and applies
+# libc++abi.exp/libc++unexp.exp/notweak.exp/weak.exp).  Mirror that: build
+# libc++abi.dylib separately and link it (not force-loaded) into libc++.
+libcxxabi_dylib: libcxx CrashReporterClient compiler_rt
+	mkdir -p ${CXXLIB:H} ${SYSROOT_DIR}/usr/lib ${CXXABIOBJ:H}
+	rm -f ${CXXABIDYLIB}
+	${CC} -o ${CXXABIDYLIB} -dylib -shared \
+	  -mmacos-version-min=${MACOS_VERSION_MIN} \
+	  -fuse-ld=${LD} --sysroot=${RAVYN_SDKROOT} \
+	  -Wl,-install_name,/usr/lib/libc++abi.dylib \
+	  -Wl,-compatibility_version,1.0.0 \
+	  -Wl,-current_version,${LLVM_VERSION} \
+	  -Wl,-force_load,${CXXABIOBJ} \
+	  ${RTOBJ} -L${RAVYN_SDKROOT}/usr/lib \
+	  ${RAVYN_SDKROOT}/usr/lib/system/libCrashReporterClient.a \
+	  -lSystem #2>&1 | grep -v "addend too large"
+	cp -f ${CXXABIDYLIB} ${CXXLIB:H}/libc++abi.dylib
+	cp -f ${CXXABIDYLIB} ${SYSROOT_DIR}/usr/lib/
+
+libcxx_dylib: libcxxabi_dylib libcxx CrashReporterClient compiler_rt
 	mkdir -p ${CXXLIB:H} ${SYSROOT_DIR}/usr/lib ${CXXOBJ:H}
 	rm -f ${.OBJDIR}/libc++.1.dylib
 	${CC} -o ${.OBJDIR}/libc++.1.dylib -dylib -shared \
@@ -243,8 +267,14 @@ libcxx_dylib: libcxx CrashReporterClient compiler_rt
 	  -Wl,-compatibility_version,1.0.0 \
 	  -Wl,-current_version,${LLVM_VERSION} \
 	  -Wl,-force_load,${.OBJDIR}/llvm_target/libcxx/lib/libc++.a \
-	  -Wl,-force_load,${.OBJDIR}/llvm_target/libcxx/lib/libc++abi.a \
 	  -Wl,-force_load,${.OBJDIR}/llvm_target/libcxx/lib/libc++experimental.a \
+	  -Wl,-reexport_library,${CXXABIDYLIB} \
+	  -Wl,-reexported_symbols_list,${DEVEL}/Default.xctoolchain/llvm/libcxx/lib/libc++abi.exp \
+	  -Wl,-reexported_symbols_list,${.CURDIR}/libcxxabi-personality.exp \
+	  -Wl,-reexported_symbols_list,${DEVEL}/Default.xctoolchain/llvm/libcxxabi/lib/new-delete.exp \
+	  -Wl,-unexported_symbols_list,${DEVEL}/Default.xctoolchain/llvm/libcxx/lib/libc++unexp.exp \
+	  -Wl,-force_symbols_not_weak_list,${DEVEL}/Default.xctoolchain/llvm/libcxx/lib/notweak.exp \
+	  -Wl,-force_symbols_weak_list,${DEVEL}/Default.xctoolchain/llvm/libcxx/lib/weak.exp \
 	  ${RTOBJ} -L${RAVYN_SDKROOT}/usr/lib \
 	  ${RAVYN_SDKROOT}/usr/lib/system/libCrashReporterClient.a \
 	  -lSystem #2>&1 | grep -v "addend too large"
