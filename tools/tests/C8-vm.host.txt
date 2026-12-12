@@ -1,0 +1,17 @@
+C8VM probe=begin
+C8VM allocate kr=0 valid=1 aligned=1
+C8VM write kr=0
+C8VM read_overwrite kr=0 size_ok=1 data_ok=1
+C8VM protect_ro kr=0
+C8VM write_ro kr=1
+C8VM protect_rw kr=0
+C8VM region kr=0 base_ok=1 size_ok=1 prot_ok=1 shared_ok=1
+C8VM inherit kr=0
+C8VM deallocate kr=0
+C8VM region_gone kr=0
+C8VM read_gone kr=1
+C8VM fixed_mid kr=0 base_ok=1
+C8VM fixed_mid_dealloc kr=0
+C8VM fixed_high kr=0 base_ok=1
+C8VM fixed_top kr=0 base_ok=1
+C8VM probe=end

@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-12 — C8 Mach IPC gate PASS: port/msg, mach_vm and launchd on-demand differential probes (known variants: XNU 19.6 release, 63 GiB user VA)
+
 ## 2026-12-12 — H4 req-run PASS: one-command test request runner (2/2 probes, 40s boot on baseline clone; needs pending mkimage --root and gate-boot changes)
 
 ## 2026-12-12 — C5 XNU/libSystem parity probes PASS (7 differential probes; 3 known XNU 19.6 variances)

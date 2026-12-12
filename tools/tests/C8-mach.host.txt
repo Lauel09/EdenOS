@@ -1,0 +1,39 @@
+C8 probe=begin
+C8 port_alloc_recv kr=0 valid=1
+C8 port_make_send kr=0
+C8 port_refs_send kr=0 refs=1
+C8 port_mod_send_plus kr=0 refs=2
+C8 port_mod_send_minus kr=0 refs=1
+C8 port_mod_send_zero kr=0 refs=0
+C8 port_mod_send_underflow kr=17
+C8 port_dealloc_nosend kr=17
+C8 port_refs_recv kr=0 refs=1
+C8 port_make_send_again kr=0
+C8 portset_alloc kr=0 valid=1
+C8 portset_move_in kr=0
+C8 portset_roundtrip send=0 recv=0 id_ok=1 data_ok=1 local_ok=1
+C8 portset_move_out kr=0
+C8 inline_roundtrip send=0 recv=0 id_ok=1 data_ok=1
+C8 recv_timeout kr=268451843
+C8 send_full qlimit=0 first=0 second=268435460 drain=0
+C8 errors dead_setup=0/0/0 send_dead=268435459 recv_bad=268451842 send_tiny=268435464
+C8 audit_trailer send=0 recv=0 type_ok=1 pid_ok=1 uid_ok=1
+C8 ool send=0 recv=0 size_ok=1 hash_ok=1
+C8 ool_toolarge send=0 small=268451844 needed_ok=1 full=0 data_ok=1
+C8 portdesc send=0 recv=0 type_ok=1 disp_ok=1 used=0/0 id_ok=1
+C8 recvtransfer queued=0 send=0 recv=0 disp_recv=0 got_valid=1 recv_queued=0 id_ok=1
+C8 nosenders request=0 release=0 recv=0 id_ok=1 mscount_ok=1
+C8 deadname request=0 kill_recv=0 recv=0 id_ok=1 name_valid=1
+C8 special_bootstrap kr=0 valid=1 same=1
+C8 special_host kr=0 valid=1 info=0 pagesize_ok=1 cpu_ok=1
+C8 special_name kr=0 valid=1
+C8 special_task self_stable=1 thread_valid=1 thread_info=0 run_state_ok=1
+C8 sem_create kr=0 valid=1
+C8 sem timedwait=49 elapsed_ge_50ms=1 signal=0 wait=0
+C8 sem_destroy kr=0
+C8 time timebase_kr=0 numer=125 denom=3 mono=1 cont_ge_abs=1 delta_agree=1
+C8 boot checkin=0 checkin_dup=1103 lookup=0 lookup_missing=1102
+C8 boot_roundtrip send=0 recv=0 id_ok=1
+C8 uname rc=0 sysname=Darwin machine=arm64 release=25.3.0
+C8 uname osrelease_sysctl=0 value=25.3.0 osproductversion=26.3.1 darwin_major=25 modern_gate=1
+C8 probe=end
