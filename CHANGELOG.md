@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-12 — F1 observability and B2 CoreServices umbrella PASS (guest, R1-R9 green)
+- EDEN_UNIMPL_LOG, uncaught-exception/fatal-signal printer, logged Libsystem stubs; libxpc fixes land with F4.
+- CoreServices re-exports and install name match the SDK; Security lands with B4.
+
 ## 2026-12-12 — H1 lane isolation PASS (CANON Phase 0, host-only)
 - Per-lane worktrees + APFS sysroot clones (tools/fleet/wt.sh), -MMD -MP header deps.
 
