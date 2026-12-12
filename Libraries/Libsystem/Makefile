@@ -57,7 +57,10 @@ SUBDIR = copyfile removefile liblaunch libdispatch libsystem_blocks libsystem_ke
 	libsystem_platform libsystem_malloc libsystem_pthread libsystem_notify \
 	libsystem_dnssd libsystem_info libmacho libsystem_m libsystem_trace libsystem_c libsystem_asl \
 	libxpc libsystem_darwin libcache \
-	libsystem_coreservices libsystem_sandbox libquarantine libsystem_featureflags CommonCrypto
+	libsystem_coreservices libsystem_sandbox libquarantine libsystem_featureflags CommonCrypto \
+	libsystem_containermanager libsystem_collections libsystem_configuration \
+	libsystem_networkextension libsystem_eligibility libsystem_symptoms libsystem_secinit \
+	libcompiler_rt
 
 # libSystem bootstrap order (build-Libraries-2..5.log; 2026-11-05 probe).
 # bmake expands dependency lines at parse time, so this block MUST come

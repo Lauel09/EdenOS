@@ -1,7 +1,4 @@
 #include "CoreServices.h"
 
-/* placeholder until we write more of this */
-int __stub(void)
-{
-    return 0;
-}
+double CoreServicesVersionNumber = 1226.0;
+char CoreServicesVersionString[] = "@(#)PROGRAM:CoreServices  PROJECT:CoreServices-1226\n";

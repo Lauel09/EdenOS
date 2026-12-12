@@ -31,6 +31,7 @@ ARCH_ATOMIC_SRCS = \
 
 SRCS = \
         simple/asl.c \
+        simple/eden_unimpl.c \
         simple/getenv.c \
         simple/string_io.c \
         string/generic/memmove.c \
