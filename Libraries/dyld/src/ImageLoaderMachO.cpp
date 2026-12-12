@@ -29,6 +29,7 @@
 
 #define __STDC_LIMIT_MACROS
 #include <string.h>
+#include <stdlib.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <sys/types.h>
@@ -1685,7 +1686,7 @@ const ImageLoader::Symbol* ImageLoaderMachO::findExportedSymbol(const char* name
 	const ImageLoader::Symbol* result = this->findShallowExportedSymbol(name, foundIn);
 	if ( result != NULL )
 		return result;
-	
+
 	if ( searchReExports ) {
 		for(unsigned int i=0; i < libraryCount(); ++i){
 			if ( libReExported(i) ) {
@@ -1699,7 +1700,32 @@ const ImageLoader::Symbol* ImageLoaderMachO::findExportedSymbol(const char* name
 			}
 		}
 	}
-	
+
+	// macOS binaries built with 64-bit inode compat reference $INODE64-suffixed
+	// names (e.g. _stat$INODE64); libSystem exports only the plain names and
+	// Apple dyld resolves these references against the plain symbol.
+	{
+		size_t len = strlen(name);
+		const char* suffix = "$INODE64";
+		size_t slen = strlen(suffix);
+
+		if ( len > slen && strcmp(name + len - slen, suffix) == 0 ) {
+			char* stripped = (char*)malloc(len - slen + 1);
+
+			if ( stripped != NULL ) {
+				size_t strippedLen = len - slen;
+
+				memcpy(stripped, name, strippedLen);
+				stripped[strippedLen] = '\0';
+				if ( strippedLen <= slen || strcmp(stripped + strippedLen - slen, suffix) != 0 ) {
+					result = this->findExportedSymbol(stripped, searchReExports, thisPath, foundIn);
+				}
+				free(stripped);
+				if ( result != NULL )
+					return result;
+			}
+		}
+	}
 
 	return NULL;
 }

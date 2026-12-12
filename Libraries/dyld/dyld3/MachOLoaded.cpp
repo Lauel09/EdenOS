@@ -963,6 +963,20 @@ uint64_t MachOLoaded::ChainedFixupPointerOnDisk::Arm64e::unpackTarget() const
     return ((uint64_t)(this->rebase.high8) << 56) | (this->rebase.target);
 }
 
+uint32_t MachOLoaded::ChainedFixupPointerOnDisk::Arm64e::bindOrdinal(uint16_t pointerFormat) const
+{
+    if ( pointerFormat == DYLD_CHAINED_PTR_ARM64E_USERLAND24 )
+        return this->bind24.ordinal;
+    return this->bind.ordinal;
+}
+
+uint32_t MachOLoaded::ChainedFixupPointerOnDisk::Arm64e::authBindOrdinal(uint16_t pointerFormat) const
+{
+    if ( pointerFormat == DYLD_CHAINED_PTR_ARM64E_USERLAND24 )
+        return this->authBind24.ordinal;
+    return this->authBind.ordinal;
+}
+
 uint64_t MachOLoaded::ChainedFixupPointerOnDisk::Arm64e::signExtendedAddend() const
 {
     assert(this->authBind.bind == 1);
@@ -1037,6 +1051,7 @@ bool MachOLoaded::ChainedFixupPointerOnDisk::isRebase(uint16_t pointerFormat, ui
             break;
        case DYLD_CHAINED_PTR_ARM64E_OFFSET:
        case DYLD_CHAINED_PTR_ARM64E_USERLAND:
+       case DYLD_CHAINED_PTR_ARM64E_USERLAND24:
             if ( this->arm64e.bind.bind )
                 return false;
             if ( this->arm64e.authRebase.auth ) {
@@ -1078,14 +1093,15 @@ bool MachOLoaded::ChainedFixupPointerOnDisk::isBind(uint16_t pointerFormat, uint
         case DYLD_CHAINED_PTR_ARM64E:
         case DYLD_CHAINED_PTR_ARM64E_OFFSET:
         case DYLD_CHAINED_PTR_ARM64E_USERLAND:
+        case DYLD_CHAINED_PTR_ARM64E_USERLAND24:
             if ( !this->arm64e.authBind.bind )
                 return false;
             if ( this->arm64e.authBind.auth ) {
-                bindOrdinal = this->arm64e.authBind.ordinal;
+                bindOrdinal = this->arm64e.authBindOrdinal(pointerFormat);
                 return true;
             }
             else {
-                bindOrdinal = this->arm64e.bind.ordinal;
+                bindOrdinal = this->arm64e.bindOrdinal(pointerFormat);
                 return true;
             }
             break;
@@ -1116,7 +1132,7 @@ void MachOLoaded::fixupAllChainedFixups(Diagnostics& diag, const dyld_chained_st
         void* newValue;
         switch (segInfo->pointer_format) {
 #if __LP64__
-  #if  __has_feature(ptrauth_calls)
+  #if  __has_feature(ptrauth_calls) || defined(__arm64__)
            case DYLD_CHAINED_PTR_ARM64E:
                if ( fixupLoc->arm64e.authRebase.auth ) {
                     if ( fixupLoc->arm64e.authBind.bind ) {
@@ -1160,16 +1176,18 @@ void MachOLoaded::fixupAllChainedFixups(Diagnostics& diag, const dyld_chained_st
                 break;
             case DYLD_CHAINED_PTR_ARM64E_OFFSET:
             case DYLD_CHAINED_PTR_ARM64E_USERLAND:
+            case DYLD_CHAINED_PTR_ARM64E_USERLAND24:
                 if ( fixupLoc->arm64e.authRebase.auth ) {
                      if ( fixupLoc->arm64e.authBind.bind ) {
-                         if ( fixupLoc->arm64e.authBind.ordinal >= bindTargets.count() ) {
-                             diag.error("out of range bind ordinal %d (max %lu)", fixupLoc->arm64e.authBind.ordinal, bindTargets.count());
+                         uint32_t authBindOrdinal = fixupLoc->arm64e.authBindOrdinal(segInfo->pointer_format);
+                         if ( authBindOrdinal >= bindTargets.count() ) {
+                             diag.error("out of range bind ordinal %d (max %lu)", authBindOrdinal, bindTargets.count());
                              stop = true;
                              break;
                          }
                          else {
                              // authenticated bind
-                             newValue = (void*)(bindTargets[fixupLoc->arm64e.bind.ordinal]);
+                             newValue = (void*)(bindTargets[authBindOrdinal]);
                              if (newValue != 0)  // Don't sign missing weak imports
                                  newValue = (void*)fixupLoc->arm64e.signPointer(fixupLoc, (uintptr_t)newValue);
                          }
@@ -1181,14 +1199,15 @@ void MachOLoaded::fixupAllChainedFixups(Diagnostics& diag, const dyld_chained_st
                  }
                  else {
                      if ( fixupLoc->arm64e.bind.bind ) {
-                         if ( fixupLoc->arm64e.bind.ordinal >= bindTargets.count() ) {
-                             diag.error("out of range bind ordinal %d (max %lu)", fixupLoc->arm64e.bind.ordinal, bindTargets.count());
+                         uint32_t bindOrdinal = fixupLoc->arm64e.bindOrdinal(segInfo->pointer_format);
+                         if ( bindOrdinal >= bindTargets.count() ) {
+                             diag.error("out of range bind ordinal %d (max %lu)", bindOrdinal, bindTargets.count());
                              stop = true;
                              break;
                          }
                          else {
                              // plain bind
-                             newValue = (void*)((long)bindTargets[fixupLoc->arm64e.bind.ordinal] + fixupLoc->arm64e.signExtendedAddend());
+                             newValue = (void*)((long)bindTargets[bindOrdinal] + fixupLoc->arm64e.signExtendedAddend());
                          }
                      }
                      else {
@@ -1288,6 +1307,7 @@ bool MachOLoaded::walkChain(Diagnostics& diag, const dyld_chained_starts_in_segm
             switch (segInfo->pointer_format) {
                 case DYLD_CHAINED_PTR_ARM64E:
                 case DYLD_CHAINED_PTR_ARM64E_USERLAND:
+                case DYLD_CHAINED_PTR_ARM64E_USERLAND24:
                     if ( chainContent.arm64e.rebase.next == 0 )
                         chainEnd = true;
                     else
