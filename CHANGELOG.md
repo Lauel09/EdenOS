@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — H7 gate PASS: commit debt wave 2 (mkimage --dtb and minimal-root fixes, ended-lane tests)
+
 ## 2026-12-13 — C23 gate PASS: unmodified zsh/bash/awk/perl/sqlite3/bsdtar/vim match the host 33/33; rootless_check_trusted_fd added (query only)
 
 ## 2026-12-13 — C22 gate PASS: cp/dd/stty/pax/diff/cmp/libmd/sync/link/unlink base tools match the host (BULKTEST r4 10/10; /tmp sticky-bit diff open)

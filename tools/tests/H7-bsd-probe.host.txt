@@ -1,0 +1,32 @@
+H7BEGIN
+alpha
+beta
+gamma
+CP-CMP-RC=0
+a.txt b.txt differ: char 7, line 2
+CP-CMPDIFF-RC=1
+nested
+CP-RECURSE-OK
+DIFF-NORMAL-BEGIN
+2c2
+< beta
+---
+> BETA
+3a4
+> delta
+DIFF-NORMAL-RC=1
+DIFF-UNIFIED-BEGIN
+--- a.txt	2020-01-01 00:00:00
++++ b.txt	2020-01-01 00:00:00
+@@ -1,3 +1,4 @@
+ alpha
+-beta
++BETA
+ gamma
++delta
+DIFF-UNIFIED-RC=1
+DIFF-SAME-RC=0
+MD5ABC 900150983cd24fb0d6963f7d28e17f72
+MD5HELLO 5d41402abc4b2a76b9719d911017c592
+MD5FILE MD5 (md5in.txt) = 900150983cd24fb0d6963f7d28e17f72
+H7END

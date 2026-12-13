@@ -1,6 +1,6 @@
 #!/bin/sh
 # Arm64 XNU kernel-only build (lane A1). Arm64 counterpart of tools/kbuild-safe.sh:
-# same gmake xnu invocation, but TARGET_CONFIGS=RELEASE ARM64 BCM2837, all outputs
+# same gmake xnu invocation, but TARGET_CONFIGS=RELEASE ARM64 QEMU_VIRT, all outputs
 # under out/arm64-* with the install landing in ../build/sysroot-arm64 (the x86_64
 # ../build/sysroot and its SDK are never written).
 #
@@ -8,7 +8,7 @@
 # REPO/BUILD are set there; TARGET_ARCH=arm64 is passed by the mk target)
 # or directly: REPO=$PWD BUILD=$PWD/../build sh tools/kbuild-arm64.sh
 #
-# Env overrides: KERNEL_CONFIG (RELEASE), MACHINE_CONFIG (BCM2837).
+# Env overrides: KERNEL_CONFIG (RELEASE), MACHINE_CONFIG (QEMU_VIRT; BCM2837 = old default).
 # See Docs/arm64/A1.md for the MACHINE_CONFIG choice and known blockers.
 set -ex
 : "${REPO:?}" "${BUILD:?}"
@@ -16,7 +16,7 @@ set -ex
 # deployment targets" on plain -arch arm64 assembles. All mins below are explicit.
 unset MACOSX_DEPLOYMENT_TARGET
 KERNEL_CONFIG=${KERNEL_CONFIG:-RELEASE}
-MACHINE_CONFIG=${MACHINE_CONFIG:-BCM2837}
+MACHINE_CONFIG=${MACHINE_CONFIG:-QEMU_VIRT}
 TC=${BUILD}/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
 SRCSDK=${BUILD}/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
 SDK=${REPO}/out/arm64-sdk
@@ -37,7 +37,7 @@ cp -f /Library/Developer/CommandLineTools/usr/lib/clang/17/lib/darwin/libclang_r
 cp -f /Library/Developer/CommandLineTools/usr/lib/clang/17/lib/darwin/libclang_rt.cc_kext.a \
   ${SDK}/usr/local/lib/kernel/libcc_kext.a
 
-GMAKE="PATH=${TC}/usr/bin:$PATH SHELL=/bin/bash gmake -C ${REPO}/Kernel/xnu LOGCOLORS=y PLATFORM=MacOSX BUILD_LTO=0 BUILD_WERROR=0 DO_CTFMERGE=0 SDKVERSION=10.15 SRCROOT=${REPO}/Kernel/xnu MIGCOM=${TC}/usr/libexec/migcom MIG=${TC}/usr/bin/mig IIG=${TC}/usr/bin/iig CC=${TC}/usr/bin/clang CXX=${TC}/usr/bin/clang++ UNIFDEF=${TC}/usr/bin/unifdef CTFCONVERT=${TC}/usr/bin/ctfconvert CTFMERGE=${TC}/usr/bin/ctfmerge CTFINSERT=${TC}/usr/bin/ctfinsert AR=${TC}/usr/bin/ar NM=${TC}/usr/bin/nm NMEDIT=${TC}/usr/bin/nmedit DSYMUTIL=${TC}/usr/bin/dsymutil LIPO=${TC}/usr/bin/lipo STRIP=${TC}/usr/bin/strip AS=${TC}/usr/bin/as AVAILABILITY_PL=${SDK}/usr/local/libexec/availability.pl AVAILABILITY_PL_PATH=${SDK}/usr/local/libexec/availability.pl XCRUN=env\\ DEVELOPER_DIR=${BUILD}/Developer\\ ${TC}/usr/bin/xcrun SDKROOT=macosx HOST_OS_VERSION=10.15 VERBOSE=YES DEVELOPER_DIR=/Library/Developer/CommandLineTools HOST_SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk HOST_SDKROOT_RESOLVED=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk HOST_FLEX=flex HOST_BISON=bison HOST_GM4=m4 HOST_CODESIGN_ALLOCATE=/bin/true LIBTOOL=${TC}/usr/bin/libtool KERNEL_CONFIGS=${KERNEL_CONFIG} ARCH_CONFIGS=ARM64 MACHINE_CONFIGS=${MACHINE_CONFIG} HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ HOST_LD="
+GMAKE="PATH=${TC}/usr/bin:$PATH SHELL=/bin/bash gmake -C ${REPO}/Kernel/xnu LOGCOLORS=y${JOBS:+ MAKEJOBS=--jobs=${JOBS}} PLATFORM=MacOSX BUILD_LTO=0 BUILD_WERROR=0 DO_CTFMERGE=0 SDKVERSION=10.15 SRCROOT=${REPO}/Kernel/xnu MIGCOM=${TC}/usr/libexec/migcom MIG=${TC}/usr/bin/mig IIG=${TC}/usr/bin/iig CC=${TC}/usr/bin/clang CXX=${TC}/usr/bin/clang++ UNIFDEF=${TC}/usr/bin/unifdef CTFCONVERT=${TC}/usr/bin/ctfconvert CTFMERGE=${TC}/usr/bin/ctfmerge CTFINSERT=${TC}/usr/bin/ctfinsert AR=${TC}/usr/bin/ar NM=${TC}/usr/bin/nm NMEDIT=${TC}/usr/bin/nmedit DSYMUTIL=${TC}/usr/bin/dsymutil LIPO=${TC}/usr/bin/lipo STRIP=${TC}/usr/bin/strip AS=${TC}/usr/bin/as AVAILABILITY_PL=${SDK}/usr/local/libexec/availability.pl AVAILABILITY_PL_PATH=${SDK}/usr/local/libexec/availability.pl XCRUN=env\\ DEVELOPER_DIR=${BUILD}/Developer\\ ${TC}/usr/bin/xcrun SDKROOT=macosx HOST_OS_VERSION=10.15 VERBOSE=YES DEVELOPER_DIR=/Library/Developer/CommandLineTools HOST_SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk HOST_SDKROOT_RESOLVED=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk HOST_FLEX=flex HOST_BISON=bison HOST_GM4=m4 HOST_CODESIGN_ALLOCATE=/bin/true LIBTOOL=${TC}/usr/bin/libtool KERNEL_CONFIGS=${KERNEL_CONFIG} ARCH_CONFIGS=ARM64 MACHINE_CONFIGS=${MACHINE_CONFIG} HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ HOST_LD="
 
 # Headers first: the staged SDK copy still has x86_64 machine headers, and the
 # kernel libs below include <pexpert/arm64/board_config.h> from it.

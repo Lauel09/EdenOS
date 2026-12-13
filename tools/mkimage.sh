@@ -52,6 +52,7 @@ FORMAT=iso
 HFS_ONLY=0
 REAL=0
 BOOT_ARGS=
+DTB=
 HFS_FREE_MB=64
 ESP_ROOT=
 SIZE_MB=
@@ -95,6 +96,7 @@ Options:
   --hfs-free-mb N        free headroom for the HFS+ root in --format real
                          (default 64, what xnu-boot uses)
   --boot-args STRING     write STRING to /boot-args on the ESP (real only)
+  --dtb FILE             stage FILE as \EFI\DTB on the ESP (real only; the arm64 loader reads it after config/fw_cfg FDT)
   --esp-root DIR         use DIR verbatim as the ESP tree instead of
                          auto-staging loader, kernel and kexts (real only)
   --backend auto|xorriso|python|mtools
@@ -141,6 +143,7 @@ while [ $# -gt 0 ]; do
         --size-mb)         SIZE_MB=$2; shift ;;
         --hfs-free-mb)     HFS_FREE_MB=$2; shift ;;
         --boot-args)       BOOT_ARGS=$2; shift ;;
+        --dtb)             DTB=$2; shift ;;
         --esp-root)        ESP_ROOT=$2; shift ;;
         --backend)         BACKEND=$2; shift ;;
         --boot-image)      BOOT_IMAGE=$2; shift ;;
@@ -228,8 +231,8 @@ if [ "$FORMAT" = hfs ]; then
     HFS_ONLY=1
     [ "$MODE" = root ] || die "--format hfs needs --root DIR" 2
 fi
-if [ -n "$BOOT_ARGS$ESP_ROOT" ]; then
-    [ "$REAL" = 1 ] || die "--boot-args/--esp-root are only valid with --format real" 2
+if [ -n "$BOOT_ARGS$ESP_ROOT$DTB" ]; then
+    [ "$REAL" = 1 ] || die "--boot-args/--esp-root/--dtb are only valid with --format real" 2
 fi
 case $HFS_FREE_MB in ''|*[!0-9]*)
     die "--hfs-free-mb must be a whole number of MiB" 2 ;;
@@ -430,6 +433,11 @@ stage_minimal_root() {
     # exactly as on macOS (xnu-boot.sh stages the same three links).
     for pair in etc:private/etc var:private/var tmp:private/tmp; do
         link=${pair%%:*}; target=${pair#*:}
+        if [ -d "$STAGE/root/$link" ] && [ ! -L "$STAGE/root/$link" ]; then
+            mkdir -p "$STAGE/root/$target"
+            cp -a "$STAGE/root/$link/." "$STAGE/root/$target/" || die "cannot stage $link into $target"
+            rm -rf "$STAGE/root/$link"
+        fi
         [ -e "$STAGE/root/$link" ] || ln -s "$target" "$STAGE/root/$link"
     done
     for f in passwd group master.passwd shells profile zprofile zshrc hosts; do
@@ -492,6 +500,96 @@ run_pe() {
         "${OUT:-$BASE}.pe-proto" "$@"
     else
         "$PYTHON" "$SCRIPT_DIR/image/pe.py" "$@"
+    fi
+}
+
+ensure_proto_verify() {
+    _verifybin="${OUT:-$BASE}.verify-proto"
+    _proto=$(command -v proto 2>/dev/null || true)
+    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
+    [ -x "$_proto" ] ||
+        die "EDEN_VERIFY=proto needs the proto compiler (~/.local/bin/proto)"
+    _stale=0
+    [ -x "$_verifybin" ] || _stale=1
+    if [ "$_stale" = 0 ]; then
+        for _src in "$SCRIPT_DIR/image/verify/src/"*.pk \
+                    "$SCRIPT_DIR/image/verify/package.toml"; do
+            [ "$_src" -nt "$_verifybin" ] && _stale=1
+        done
+    fi
+    [ "$_stale" = 0 ] && return 0
+    log "  building protolang verify ($_proto)"
+    "$_proto" build "$SCRIPT_DIR/image/verify" -o "$_verifybin" ||
+        die "protolang verify build failed (tools/image/verify)"
+    rm -rf "$SCRIPT_DIR/image/verify/out"
+}
+
+run_verify() {
+    if [ "${EDEN_VERIFY:-python}" = proto ]; then
+        ensure_proto_verify
+        "${OUT:-$BASE}.verify-proto" "$@"
+    else
+        "$PYTHON" "$SCRIPT_DIR/image/verify.py" "$@"
+    fi
+}
+
+ensure_proto_disk() {
+    _diskbin="${OUT:-$BASE}.disk-proto"
+    _proto=$(command -v proto 2>/dev/null || true)
+    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
+    [ -x "$_proto" ] ||
+        die "EDEN_DISK=proto needs the proto compiler (~/.local/bin/proto)"
+    _stale=0
+    [ -x "$_diskbin" ] || _stale=1
+    if [ "$_stale" = 0 ]; then
+        for _src in "$SCRIPT_DIR/image/disk/src/"*.pk \
+                    "$SCRIPT_DIR/image/disk/package.toml"; do
+            [ "$_src" -nt "$_diskbin" ] && _stale=1
+        done
+    fi
+    [ "$_stale" = 0 ] && return 0
+    log "  building protolang disk packer ($_proto)"
+    "$_proto" build "$SCRIPT_DIR/image/disk" -o "$_diskbin" ||
+        die "protolang disk packer build failed (tools/image/disk)"
+    rm -rf "$SCRIPT_DIR/image/disk/out"
+}
+
+run_disk() {
+    if [ "${EDEN_DISK:-python}" = proto ]; then
+        ensure_proto_disk
+        "${OUT:-$BASE}.disk-proto" "$@"
+    else
+        "$PYTHON" "$SCRIPT_DIR/image/disk.py" "$@"
+    fi
+}
+
+ensure_proto_fat() {
+    _fatbin="${OUT:-$BASE}.fat-proto"
+    _proto=$(command -v proto 2>/dev/null || true)
+    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
+    [ -x "$_proto" ] ||
+        die "EDEN_FAT=proto needs the proto compiler (~/.local/bin/proto)"
+    _stale=0
+    [ -x "$_fatbin" ] || _stale=1
+    if [ "$_stale" = 0 ]; then
+        for _src in "$SCRIPT_DIR/image/fat/src/"*.pk \
+                    "$SCRIPT_DIR/image/fat/package.toml"; do
+            [ "$_src" -nt "$_fatbin" ] && _stale=1
+        done
+    fi
+    [ "$_stale" = 0 ] && return 0
+    log "  building protolang fat writer ($_proto)"
+    "$_proto" build "$SCRIPT_DIR/image/fat" -o "$_fatbin" ||
+        die "protolang fat writer build failed (tools/image/fat)"
+    rm -rf "$SCRIPT_DIR/image/fat/out"
+}
+
+run_fat() {
+    if [ "${EDEN_FAT:-python}" = proto ]; then
+        ensure_proto_fat
+        "${OUT:-$BASE}.fat-proto" "$@"
+    else
+        "$PYTHON" "$SCRIPT_DIR/image/fat.py" "$@"
     fi
 }
 
@@ -592,7 +690,7 @@ stage_root() {
         # fit" even though fat.py can grow the image.
         EFI_IMAGE=BOOT/EFIBOOT.IMG
         mkdir -p "$STAGE/root/BOOT"
-        "$PYTHON" "$SCRIPT_DIR/image/fat.py" build "$wrap" \
+        run_fat build "$wrap" \
             -o "$STAGE/root/$EFI_IMAGE" --no-gpt \
             --label EFIBOOT --timestamp "$EPOCH" >/dev/null ||
             die "could not build the FAT boot image for --efi-payload"
@@ -624,8 +722,8 @@ stage_root() {
     # old instruction) is caught here with an actionable message instead of
     # being discovered as a timeout.
     if [ -n "$EFI_IMAGE" ] && [ -z "$EFI_PAYLOAD" ] && [ "$_want_efi_entry" = 1 ]; then
-        [ "${EDEN_PE:-python}" = proto ] || [ -n "${PYTHON:-}" ] || die "validating --efi-image needs python3"
-        if ! "$PYTHON" "$SCRIPT_DIR/image/verify.py" efiboot \
+        [ "${EDEN_PE:-python}" = proto ] || [ "${EDEN_VERIFY:-python}" = proto ] || [ -n "${PYTHON:-}" ] || die "validating --efi-image needs python3"
+        if ! run_verify efiboot \
                 "$STAGE/root/$EFI_IMAGE" -q 2>/dev/null; then
             if run_pe "$STAGE/root/$EFI_IMAGE" \
                     --require-subsystem 10 -q 2>/dev/null; then
@@ -843,7 +941,7 @@ stage_real_esp() {
     if [ -n "$ESP_ROOT" ]; then
         cp -R "$ESP_ROOT/." "$esp/" || die "cannot copy --esp-root $ESP_ROOT"
     else
-        if [ "$ARCH" = arm64 ] && [ "${EDEN_KCGEN:-proto}" = proto ]; then
+        if [ "$ARCH" = arm64 ] && [ "${EDEN_KCGEN:-python}" = proto ]; then
             _kern_in=
             for candidate in System/Library/Kernels/kernel EFI/KERNEL.ELF BOOT/KERNEL; do
                 [ -f "$STAGE/root/$candidate" ] && { _kern_in="$STAGE/root/$candidate"; break; }
@@ -964,6 +1062,14 @@ stage_real_esp() {
             printf '%s\n' "$BOOT_ARGS" > "$esp/boot-args"
         fi
     fi
+    if [ -n "$DTB" ]; then
+        [ -f "$DTB" ] || die "--dtb file not found: $DTB"
+        _dtb_magic=$(od -An -tx1 -N4 "$DTB" | tr -d ' \n') || die "cannot read --dtb $DTB"
+        [ "$_dtb_magic" = d00dfeed ] || die "--dtb $DTB is not an FDT (magic $_dtb_magic, expected d00dfeed)"
+        mkdir -p "$esp/EFI" || die "cannot create ESP EFI dir"
+        cp "$DTB" "$esp/EFI/DTB" || die "cannot stage --dtb $DTB into the ESP"
+        log "  real ESP: DTB staged as EFI/DTB ($(human_size "$(file_size "$DTB")"))"
+    fi
 
     [ -n "${PYTHON:-}" ] || die "the real image writer needs python3"
     _pe_info=$(run_pe "$esp/EFI/BOOT/$EFI_LOADER_NAME" \
@@ -988,6 +1094,37 @@ stage_real_esp() {
     log "  real ESP: $(find "$esp" -type f | wc -l | tr -d ' ') files"
 }
 
+ensure_proto_hfs() {
+    _hfsbin="${OUT:-$BASE}.hfs-proto"
+    _proto=$(command -v proto 2>/dev/null || true)
+    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
+    [ -x "$_proto" ] ||
+        die "EDEN_HFS=proto needs the proto compiler (~/.local/bin/proto)"
+    _stale=0
+    [ -x "$_hfsbin" ] || _stale=1
+    if [ "$_stale" = 0 ]; then
+        for _src in "$SCRIPT_DIR/image/hfs/src/"*.pk \
+                    "$SCRIPT_DIR/image/hfs/package.toml"; do
+            [ "$_src" -nt "$_hfsbin" ] && _stale=1
+        done
+    fi
+    [ "$_stale" = 0 ] && return 0
+    log "  building protolang hfs writer ($_proto)"
+    "$_proto" build "$SCRIPT_DIR/image/hfs" -o "$_hfsbin" ||
+        die "protolang hfs writer build failed (tools/image/hfs)"
+    rm -rf "$SCRIPT_DIR/image/hfs/out"
+}
+
+run_hfs() {
+    if [ "${EDEN_HFS:-python}" = proto ]; then
+        ensure_proto_hfs
+        "${OUT:-$BASE}.hfs-proto" "$@"
+    else
+        "$PYTHON" "$SCRIPT_DIR/image/hfs.py" "$@"
+    fi
+}
+
+
 # Build a single bootable disk: MBR with a FAT16 ESP (0x0B) and an Apple_HFS
 # root (0xAF), using only the pure-Python writers (no root, no mount).
 # Build only the MBR-wrapped Apple_HFS root volume.  This is the same root
@@ -996,9 +1133,9 @@ stage_real_esp() {
 # host.  Used by tools/tests/w3-fsck.sh and the CI structure job.
 write_hfs_root() {
     out=$1
-    [ -n "${PYTHON:-}" ] || die "--format hfs needs python3"
+    [ "${EDEN_HFS:-python}" = proto ] || [ -n "${PYTHON:-}" ] || die "--format hfs needs python3"
     normalize_mtimes
-    "$PYTHON" "$SCRIPT_DIR/image/hfs.py" build -o "$out" \
+    run_hfs build -o "$out" \
         --root "$STAGE/root" --partition mbr --label "$VOLUME_ID" \
         --free-mb "$HFS_FREE_MB" ||
         die "HFS+ root writer failed"
@@ -1006,21 +1143,21 @@ write_hfs_root() {
 
 write_real() {
     out=$1
-    [ -n "${PYTHON:-}" ] || die "--format real needs python3"
+    [ "${EDEN_HFS:-python}" = proto ] || [ -n "${PYTHON:-}" ] || die "--format real needs python3"
     normalize_mtimes
 
     stage_real_esp "$STAGE/esp"
-    "$PYTHON" "$SCRIPT_DIR/image/fat.py" build "$STAGE/esp" \
+    run_fat build "$STAGE/esp" \
         -o "$STAGE/esp.img" --no-gpt --label EFIBOOT --timestamp "$EPOCH" ||
         die "FAT16 ESP writer failed"
 
     # hfs.py stores symlinks as slnk entries; cp -R above preserved them.
-    "$PYTHON" "$SCRIPT_DIR/image/hfs.py" build -o "$STAGE/root.hfs" \
+    run_hfs build -o "$STAGE/root.hfs" \
         --root "$STAGE/root" --partition none --label "$VOLUME_ID" \
         --free-mb "$HFS_FREE_MB" ||
         die "HFS+ root writer failed"
 
-    "$PYTHON" "$SCRIPT_DIR/image/disk.py" build \
+    run_disk build \
         --esp "$STAGE/esp.img" --hfs "$STAGE/root.hfs" -o "$out" ||
         die "disk packer failed"
 
@@ -1034,13 +1171,43 @@ write_real() {
     # ESP.  bootcheck --profile real prefers these sidecars and passes them
     # as two drives, exactly like tools/xnu-boot.sh.
     base=${out%.img}
-    "$PYTHON" "$SCRIPT_DIR/image/hfs.py" build -o "$base.hfs.img" \
+    run_hfs build -o "$base.hfs.img" \
         --root "$STAGE/root" --partition mbr --label "$VOLUME_ID" \
         --free-mb "$HFS_FREE_MB" ||
         die "two-drive HFS root writer failed"
     cp "$STAGE/esp.img" "$base.esp.img" ||
         die "could not write the ESP sidecar image"
     log "  two-drive bundle: $(basename "$base.hfs.img") + $(basename "$base.esp.img")"
+}
+
+ensure_proto_iso9660() {
+    _isobin="${OUT:-$BASE}.iso9660-proto"
+    _proto=$(command -v proto 2>/dev/null || true)
+    [ -n "$_proto" ] || _proto="$HOME/.local/bin/proto"
+    [ -x "$_proto" ] ||
+        die "EDEN_ISO9660=proto needs the proto compiler (~/.local/bin/proto)"
+    _stale=0
+    [ -x "$_isobin" ] || _stale=1
+    if [ "$_stale" = 0 ]; then
+        for _src in "$SCRIPT_DIR/image/iso9660/src/"*.pk \
+                    "$SCRIPT_DIR/image/iso9660/package.toml"; do
+            [ "$_src" -nt "$_isobin" ] && _stale=1
+        done
+    fi
+    [ "$_stale" = 0 ] && return 0
+    log "  building protolang iso9660 writer ($_proto)"
+    "$_proto" build "$SCRIPT_DIR/image/iso9660" -o "$_isobin" ||
+        die "protolang iso9660 writer build failed (tools/image/iso9660)"
+    rm -rf "$SCRIPT_DIR/image/iso9660/out"
+}
+
+run_iso9660() {
+    if [ "${EDEN_ISO9660:-python}" = proto ]; then
+        ensure_proto_iso9660
+        "${OUT:-$BASE}.iso9660-proto" "$@"
+    else
+        "$PYTHON" "$SCRIPT_DIR/image/iso9660.py" "$@"
+    fi
 }
 
 write_iso() {
@@ -1070,7 +1237,7 @@ write_iso() {
             --boot-load-size "$BOOT_LOAD_SIZE"
         [ -n "$EFI_IMAGE" ] && set -- "$@" --efi-image "$EFI_IMAGE" \
             --efi-load-size "$EFI_LOAD_SIZE"
-        "$PYTHON" "$SCRIPT_DIR/image/iso9660.py" build "$STAGE/root" -o "$out" "$@" ||
+        run_iso9660 build "$STAGE/root" -o "$out" "$@" ||
             die "python ISO writer failed"
     fi
 }
@@ -1097,13 +1264,13 @@ write_img() {
         size_opt=
         [ -n "$SIZE_MB" ] && size_opt="--size-mb $SIZE_MB"
         # shellcheck disable=SC2086
-        "$PYTHON" "$SCRIPT_DIR/image/fat.py" wrap --fat "$fat_img" -o "$out" \
+        run_fat wrap --fat "$fat_img" -o "$out" \
             --offset-sectors 2048 --label "$FAT_LABEL" $size_opt ||
             die "GPT wrap failed"
     else
         set -- --label "$FAT_LABEL" --timestamp "$EPOCH"
         [ -n "$SIZE_MB" ] && set -- "$@" --size-mb "$SIZE_MB"
-        "$PYTHON" "$SCRIPT_DIR/image/fat.py" build "$STAGE/root" -o "$out" "$@" ||
+        run_fat build "$STAGE/root" -o "$out" "$@" ||
             die "python FAT/GPT writer failed"
     fi
 }
@@ -1157,13 +1324,13 @@ if [ "$HFS_ONLY" = 1 ]; then make_one hfs; fi
 # --------------------------------------------------------------------------
 verify_failed=0
 if [ "$VERIFY" = 1 ]; then
-    [ -n "${PYTHON:-}" ] || die "--verify needs python3"
+    [ "${EDEN_VERIFY:-python}" = proto ] || [ -n "${PYTHON:-}" ] || die "--verify needs python3"
     for artifact in $ARTIFACTS; do
         step "verifying $artifact"
         if [ "$HFS_ONLY" = 1 ]; then
             case $artifact in
                 *.img)
-                    "$PYTHON" "$SCRIPT_DIR/image/hfs.py" verify "$artifact" ||
+                    run_hfs verify "$artifact" ||
                         verify_failed=1 ;;
             esac
             continue
@@ -1171,12 +1338,12 @@ if [ "$VERIFY" = 1 ]; then
         if [ "$REAL" = 1 ]; then
             case $artifact in
                 *.hfs.img)
-                    "$PYTHON" "$SCRIPT_DIR/image/hfs.py" verify "$artifact" ||
+                    run_hfs verify "$artifact" ||
                         verify_failed=1 ;;
                 *.esp.img)
                     log "verifying $artifact as part of the combined image" ;;
                 *)
-                    "$PYTHON" "$SCRIPT_DIR/image/disk.py" verify "$artifact" ||
+                    run_disk verify "$artifact" ||
                         verify_failed=1 ;;
             esac
             continue
@@ -1186,7 +1353,7 @@ if [ "$VERIFY" = 1 ]; then
             *.img) kind=img ;;
             *) kind=auto ;;
         esac
-        if ! "$PYTHON" "$SCRIPT_DIR/image/verify.py" "$kind" "$artifact"; then
+        if ! run_verify "$kind" "$artifact"; then
             verify_failed=1
         fi
     done
