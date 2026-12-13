@@ -16,7 +16,7 @@ mkdir -p "$FLEET/cooldown"; touch "$LOG"
 log() { echo "[lane.sh $LANE $(date '+%H:%M:%S')] $*" >> "$LOG"; }
 q() { sqlite3 "file:$DB?mode=ro" "$1" 2>/dev/null; }
 key() { echo "$1" | tr '/' '_'; }
-if [ "${LANE_WORKTREE:-0}" = 1 ]; then
+if [ "${LANE_WORKTREE:-1}" = 1 ]; then
     _wt_parent=${EDEN_PARENT:-$(CDPATH= cd -- "$(dirname -- "${LANE_DIR:-$FLEET/../eden-os}")" && pwd -P)}
     LANE_WORKTREE_DIR=${LANE_WORKTREE_DIR:-$_wt_parent/wt/$LANE}
     export LANE_WORKTREE=1 EDEN_LANE=$LANE LANE_WORKTREE_DIR

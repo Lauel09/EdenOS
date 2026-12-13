@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — H9 gate PASS: per-lane isolation on by default (lane.sh worktree default, probe verified)
+
 ## 2026-12-13 — H8 commit-debt wave 3 (archived docs, tracked .o, PASS records, B1 NET re-proved); K4 probe SPDX headers
 
 ## 2026-12-13 — C28 gate PASS: dyld/Mach-O differential parity (72/72 lines vs host, 2 FREEDOM, 1 dlerror-body VARIANT); upward deps left out of dlsym handle scope, dlopen mode printed as host
