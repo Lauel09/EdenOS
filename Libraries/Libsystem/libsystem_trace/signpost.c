@@ -28,77 +28,167 @@
  * THE SOFTWARE.
  */
 
-/* NOTE! This is all placeholder for now */
-
+#include <stdarg.h>
+#include <stdint.h>
 #include "signpost.h"
+#include "log_internal.h"
+#include "../eden_unimpl.h"
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
 
-void __os_signpost_emit_impl(os_log_t log,
-    os_signpost_type_t type,
-    os_signpost_id_t spid,
-    const char *name,
-    const char *format,
-    ...)
+static uint64_t signpost_next_id;
+
+os_signpost_id_t
+os_signpost_id_generate(os_log_t log)
 {
+    (void)log;
+    /* Host: a per-process counter starting at 1. */
+    return __atomic_add_fetch(&signpost_next_id, 1, __ATOMIC_RELAXED);
 }
 
-/* Y7: Apple's SDK os/signpost.h:376-381 declares ONE leading underscore in C
- * (Mach-O `__os_signpost_emit_with_name_impl`) and a fixed 8-arg signature
- * (dso, log, type, spid, name, format, buf, size).  The old ravyn name and
- * variadic placeholder did not match the ABI used by Apple-built binaries. */
-void _os_signpost_emit_with_name_impl(void *dso,
-    os_log_t log,
-    os_signpost_type_t type,
-    os_signpost_id_t spid,
-    const char *name,
-    const char *format,
-    uint8_t *buf,
-    uint32_t size)
+static uint64_t
+signpost_mix(uint64_t x)
 {
+    x += 0x9E3779B97F4A7C15ULL;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ULL;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBULL;
+    return x ^ (x >> 31);
 }
 
-void __os_signpost_emit_unreliably_impl(os_log_t log,
-    os_signpost_type_t type,
-    os_signpost_id_t spid,
-    const char *name,
-    const char *format,
-    ...)
+os_signpost_id_t
+os_signpost_id_make_with_pointer(os_log_t log, const void *ptr)
 {
+    /* Host: stable for a given (log, pointer) pair, distinct for distinct
+     * pointers, never zero.  The exact hash is private; the probe compares
+     * these properties, not the value (VARIANT). */
+    uint64_t h = signpost_mix((uint64_t)(uintptr_t)ptr
+        ^ signpost_mix((uint64_t)(uintptr_t)log));
+    return h ? h : 1;
 }
 
-bool os_signpost_enabled(os_log_t log)
+bool
+os_signpost_enabled(os_log_t log)
 {
-    return false;
+    (void)log;
+    return true;
 }
 
-os_signpost_id_t os_signpost_id_generate(os_log_t log)
+static void
+signpost_emit(os_log_t log, os_signpost_type_t type, os_signpost_id_t spid,
+    const char *name, const char *format, uint8_t *buf, uint32_t size)
 {
+    char msg[2048];
+    char line[2304];
+
+    (void)type;
+    (void)spid;
+    if (!format)
+        format = "";
+    _libtrace_expand(format, buf, size, errno, true, msg, sizeof(msg));
+    const char *dt = getenv("OS_ACTIVITY_DT_MODE");
+    if (dt && *dt && strcmp(dt, "0"))
+        return;
+    snprintf(line, sizeof(line), "%s: %s", name ? name : "", msg);
+    /* Host DT mode does not print signposts to stderr; they go to the trace
+     * stream, which the guest text log stands in for. */
+    _libtrace_emit((struct os_log_s *)log, OS_LOG_TYPE_INFO, line);
 }
 
-os_signpost_id_t os_signpost_id_make_with_pointer(os_log_t log,
-                                                  const void *ptr)
+void
+_os_signpost_emit_with_name_impl(void *dso, os_log_t log,
+    os_signpost_type_t type, os_signpost_id_t spid, const char *name,
+    const char *format, uint8_t *buf, uint32_t size)
 {
+    (void)dso;
+    signpost_emit(log, type, spid, name, format, buf, size);
 }
 
-void os_signpost_interval_begin(os_log_t log,
-    os_signpost_id_t spid,
-    const char *name,
-    const char *format,
-    ...)
+void
+_os_signpost_emit_unreliably_with_name_impl(void *dso, os_log_t log,
+    os_signpost_type_t type, os_signpost_id_t spid, const char *name,
+    const char *format, uint8_t *buf, uint32_t size)
 {
+    (void)dso;
+    signpost_emit(log, type, spid, name, format, buf, size);
 }
 
-void os_signpost_interval_end(os_log_t log,
-    os_signpost_id_t spid,
-    const char *name,
-    const char *format,
-    ...)
+void
+_os_signpost_emit_impl(void *dso, os_log_t log, os_signpost_type_t type,
+    os_signpost_id_t spid, const char *format, uint8_t *buf, uint32_t size)
 {
+    (void)dso;
+    signpost_emit(log, type, spid, "", format, buf, size);
 }
 
-void os_signpost_event_emit(os_log_t log,
-    os_signpost_id_t spid,
-    const char *name,
-    const char *format,
-    ...)
+void
+_os_signpost_pack_fill(void)
 {
+    EDEN_UNIMPL_LOG("libsystem_trace", _os_signpost_pack_fill);
+}
+
+void
+_os_signpost_pack_send(void)
+{
+    EDEN_UNIMPL_LOG("libsystem_trace", _os_signpost_pack_send);
+}
+
+void
+os_signpost_set_introspection_hook_4Perf(void)
+{
+    EDEN_UNIMPL_LOG("libsystem_trace", os_signpost_set_introspection_hook_4Perf);
+}
+
+/* Legacy ravyn entry points kept for in-tree callers. */
+void
+__os_signpost_emit_impl(os_log_t log, os_signpost_type_t type,
+    os_signpost_id_t spid, const char *name, const char *format, ...)
+{
+    (void)log;
+    (void)type;
+    (void)spid;
+    (void)name;
+    (void)format;
+}
+
+void
+__os_signpost_emit_unreliably_impl(os_log_t log, os_signpost_type_t type,
+    os_signpost_id_t spid, const char *name, const char *format, ...)
+{
+    (void)log;
+    (void)type;
+    (void)spid;
+    (void)name;
+    (void)format;
+}
+
+void
+os_signpost_interval_begin(os_log_t log, os_signpost_id_t spid,
+    const char *name, const char *format, ...)
+{
+    (void)log;
+    (void)spid;
+    (void)name;
+    (void)format;
+}
+
+void
+os_signpost_interval_end(os_log_t log, os_signpost_id_t spid,
+    const char *name, const char *format, ...)
+{
+    (void)log;
+    (void)spid;
+    (void)name;
+    (void)format;
+}
+
+void
+os_signpost_event_emit(os_log_t log, os_signpost_id_t spid,
+    const char *name, const char *format, ...)
+{
+    (void)log;
+    (void)spid;
+    (void)name;
+    (void)format;
 }

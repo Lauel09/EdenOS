@@ -1,7 +1,7 @@
 SUBDIR =
 MK_WERROR = no
 LIB = system_trace
-SRCS = log.c signpost.c init.c d7_trace.c
+SRCS = log.c signpost.c init.c d7_trace.c os_activity.c trace_stubs.c
 
 SLF = /System/Library/Frameworks
 CFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \

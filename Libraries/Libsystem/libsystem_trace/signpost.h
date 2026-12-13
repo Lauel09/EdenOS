@@ -36,8 +36,8 @@
 #include <Availability.h>
 #include <os/log.h>
 
-typedef uint8_t os_signpost_type_t; // FIXME: probably wrong
-typedef uint8_t os_signpost_id_t;   // FIXME: probably wrong
+typedef uint8_t os_signpost_type_t;
+typedef uint64_t os_signpost_id_t;
 
 void __os_signpost_emit_impl(os_log_t log,
     os_signpost_type_t type,

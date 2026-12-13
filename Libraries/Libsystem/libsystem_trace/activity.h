@@ -1,0 +1,51 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#ifndef __OS_ACTIVITY_LOCAL_H__
+#define __OS_ACTIVITY_LOCAL_H__
+
+#include <stdint.h>
+
+typedef struct os_activity_s *os_activity_t;
+typedef uint64_t os_activity_id_t;
+typedef struct os_activity_scope_state_s {
+    uint64_t opaque[2];
+} *os_activity_scope_state_t;
+typedef uint32_t os_activity_flag_t;
+
+enum {
+    OS_ACTIVITY_FLAG_DEFAULT = 0,
+    OS_ACTIVITY_FLAG_DETACHED = 0x1,
+    OS_ACTIVITY_FLAG_IF_NONE_PRESENT = 0x2,
+};
+
+extern struct os_activity_s _os_activity_none;
+extern struct os_activity_s _os_activity_current;
+
+#define OS_ACTIVITY_NULL ((os_activity_t)0)
+#define OS_ACTIVITY_NONE ((os_activity_t)&_os_activity_none)
+#define OS_ACTIVITY_CURRENT ((os_activity_t)&_os_activity_current)
+
+typedef void (^os_block_t)(void);
+typedef void (*os_function_t)(void *);
+
+os_activity_t _os_activity_create(void *dso, const char *description,
+    os_activity_t activity, os_activity_flag_t flags);
+void _os_activity_initiate(void *dso, const char *description,
+    os_activity_flag_t flags, os_block_t activity_block);
+void _os_activity_initiate_f(void *dso, const char *description,
+    os_activity_flag_t flags, void *context, os_function_t function);
+void _os_activity_label_useraction(void *dso, const char *name);
+void _os_activity_set_breadcrumb(void *dso, const char *name);
+os_activity_t _os_activity_start(void *dso, const char *description,
+    os_activity_flag_t flags);
+
+void os_activity_apply(os_activity_t activity, os_block_t block);
+void os_activity_apply_f(os_activity_t activity, void *context,
+    os_function_t function);
+void os_activity_scope_enter(os_activity_t activity, os_activity_scope_state_t state);
+void os_activity_scope_leave(os_activity_scope_state_t state);
+os_activity_id_t os_activity_get_identifier(os_activity_t activity,
+    os_activity_id_t *parent_id);
+unsigned int os_activity_get_active(os_activity_id_t *entries, unsigned int *count);
+void os_activity_end(os_activity_t activity);
+
+#endif

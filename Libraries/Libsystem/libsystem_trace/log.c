@@ -53,8 +53,11 @@
 extern void ravyn_syslog_legacy(int, const char*, ...) __asm__("_syslog");
 #include <mach/mach_time.h>
 #include <objc/runtime.h>
+#include <objc/message.h>
+#include <strings.h>
 #include <CoreFoundation/CFString.h>
 #include "log_internal.h"
+#include "../eden_unimpl.h"
 #include <os/log_private.h>
 #include <os/log_encode_types.h>
 #include <os/log_encode.h>
@@ -102,13 +105,32 @@ static Class os_log_class(void)
 
 __BEGIN_DECLS
 
+void _libtrace_emit(struct os_log_s* log, os_log_type_t type, const char* msg);
+static void log_emit_va(struct os_log_s* log, os_log_type_t type,
+    const char* format, va_list args);
+
 os_log_t
 os_log_create(const char* subsystem, const char* category)
 {
+    static pthread_mutex_t registry_lock = PTHREAD_MUTEX_INITIALIZER;
+    static struct os_log_s* registry;
     Class cls = os_log_class();
+    const char* sub = subsystem ? subsystem : "";
+    const char* cat = category ? category : "";
+
+    pthread_mutex_lock(&registry_lock);
+    for (struct os_log_s* it = registry; it; it = it->next) {
+        if (!strcmp(it->subsystem, sub) && !strcmp(it->category, cat)) {
+            pthread_mutex_unlock(&registry_lock);
+            return (os_log_t)it;
+        }
+    }
+
     struct os_log_s* log = calloc(1, sizeof(struct os_log_s));
-    if (!log)
+    if (!log) {
+        pthread_mutex_unlock(&registry_lock);
         return (os_log_t)NULL;
+    }
 
     /* Real os_object: isa at offset 0, so os_retain() below (objc_retain)
      * sees a valid class and does not fault on a NULL vtable. */
@@ -117,34 +139,33 @@ os_log_create(const char* subsystem, const char* category)
     /* Keep the subsystem/category as C strings.  The previous code stored
      * CFStringRefs here but __os_log_impl printed them with %s, and the
      * CFString symbol is unresolved in a flat-namespace probe anyway. */
-    log->subsystem = strdup(subsystem ? subsystem : "");
-    log->category = strdup(category ? category : "");
+    log->subsystem = strdup(sub);
+    log->category = strdup(cat);
 
     /* Apple routes os_log(3) through the unified log / ASL text store. */
     log->sink_type = OS_LOG_SINK_TYPE_SYSLOG;
     log->sink_dest = 0;
 
+    log->next = registry;
+    registry = log;
     os_retain(log);
+    pthread_mutex_unlock(&registry_lock);
     return (os_log_t)log;
 }
 
 bool
 os_log_shim_enabled(os_log_t log, os_log_type_t type)
 {
-    switch (type) {
-        case OS_LOG_TYPE_DEFAULT:
-        case OS_LOG_TYPE_DEBUG:
-        case OS_LOG_TYPE_INFO:
-            return true;
-        default:
-            return false;
-    }
+    (void)log;
+    (void)type;
     return true;
 }
 
 bool os_log_type_enabled(os_log_t log, os_log_type_t type)
 {
-    return true; // FIXME
+    (void)log;
+    /* Host probe: DEBUG is off by default, every other level is on. */
+    return type != OS_LOG_TYPE_DEBUG;
 }
 
 bool
@@ -178,6 +199,10 @@ OS_EXPORT OS_NOTHROW
 void
 os_log_with_args(os_log_t oslog, os_log_type_t type, const char* format, va_list args, void* ret_addr)
 {
+    (void)ret_addr;
+    if (!format)
+        return;
+    log_emit_va((struct os_log_s*)oslog, type, format, args);
 }
 
 __WATCHOS_AVAILABLE(3.0) __OSX_AVAILABLE(10.12) __IOS_AVAILABLE(10.0) __TVOS_AVAILABLE(10.0)
@@ -185,6 +210,13 @@ OS_EXPORT OS_NOTHROW
 void
 _os_log_internal(void* dso, os_log_t log, os_log_type_t type, const char* message, ...)
 {
+    (void)dso;
+    va_list args;
+    if (!message)
+        return;
+    va_start(args, message);
+    log_emit_va((struct os_log_s*)log, type, message, args);
+    va_end(args);
 }
 
 __WATCHOS_AVAILABLE(3.0) __OSX_AVAILABLE(10.12) __IOS_AVAILABLE(10.0) __TVOS_AVAILABLE(10.0)
@@ -328,6 +360,425 @@ _typeToPriority(os_log_type_t type)
     }
 }
 
+struct log_argbuf {
+    const uint8_t* p;
+    const uint8_t* end;
+    uint8_t cnt;
+    uint8_t idx;
+};
+
+static bool
+log_argbuf_init(struct log_argbuf* a, const uint8_t* buf, uint32_t size)
+{
+    if (!buf || size < 2)
+        return false;
+    a->p = buf + 2;
+    a->end = buf + size;
+    a->cnt = buf[1];
+    a->idx = 0;
+    return true;
+}
+
+static const uint8_t*
+log_argbuf_next(struct log_argbuf* a, uint8_t* desc, uint16_t* size)
+{
+    if (a->idx >= a->cnt || a->p + 2 > a->end)
+        return NULL;
+    *desc = a->p[0];
+    *size = a->p[1];
+    a->p += 2;
+    if (a->p + *size > a->end)
+        return NULL;
+    const uint8_t* value = a->p;
+    a->p += *size;
+    a->idx++;
+    return value;
+}
+
+static uint64_t
+load_le(const uint8_t* p, uint16_t n)
+{
+    uint64_t v = 0;
+    for (uint16_t i = 0; i < n && i < 8; i++)
+        v |= (uint64_t)p[i] << (8 * i);
+    return v;
+}
+
+static bool
+log_dt_mode(void)
+{
+    static int cached = -1;
+    if (cached < 0) {
+        const char* e = getenv("OS_ACTIVITY_DT_MODE");
+        cached = (e && *e && strcmp(e, "0") && strcasecmp(e, "NO")
+            && strcasecmp(e, "false")) ? 1 : 0;
+    }
+    return cached != 0;
+}
+
+/* An os_log %@ argument can be an ObjC object or a plain CoreFoundation
+ * object (a CFString from CFSTR, NSData bridged the other way, ...).  A CF
+ * object's isa is a CF runtime class, not an ObjC class, so objc_msgSend on
+ * it is undefined.  Only message objects whose isa is a registered ObjC
+ * class (or a tagged pointer, which the runtime handles itself); everything
+ * else is described through CoreFoundation when it is loaded. */
+static bool
+log_is_objc_object(id obj, Class* out)
+{
+    uintptr_t isa = *(uintptr_t*)(void*)obj;
+    if (!isa)
+        return false;
+#if defined(__arm64__)
+    if (isa & (UINT64_C(1) << 63)) {
+        if (out)
+            *out = Nil;
+        return true;
+    }
+#else
+    if (isa & 1) {
+        if (out)
+            *out = Nil;
+        return true;
+    }
+#endif
+    unsigned int count = objc_getClassList(NULL, 0);
+    if (!count)
+        return false;
+    Class stack_classes[256];
+    Class* classes = count <= 256 ? stack_classes
+        : malloc(count * sizeof(Class));
+    if (!classes)
+        return false;
+    count = objc_getClassList(classes, count);
+    bool found = false;
+    for (unsigned int i = 0; i < count; i++) {
+        if ((uintptr_t)classes[i] == isa) {
+            found = true;
+            if (out)
+                *out = classes[i];
+            break;
+        }
+    }
+    if (classes != stack_classes)
+        free(classes);
+    return found;
+}
+
+static void
+log_cf_object_description(const void* obj, char* out, size_t outsz)
+{
+    static CFStringRef (*copy_description)(CFTypeRef);
+    static Boolean (*get_c_string)(CFStringRef, char*, CFIndex, CFStringEncoding);
+    static void (*cf_release)(CFTypeRef);
+    static CFTypeID (*get_type_id)(CFTypeRef);
+    static CFTypeID (*string_type_id)(void);
+
+    if (!copy_description) {
+        copy_description = (CFStringRef (*)(CFTypeRef))
+            dlsym(RTLD_DEFAULT, "CFCopyDescription");
+        get_c_string = (Boolean (*)(CFStringRef, char*, CFIndex, CFStringEncoding))
+            dlsym(RTLD_DEFAULT, "CFStringGetCString");
+        cf_release = (void (*)(CFTypeRef))dlsym(RTLD_DEFAULT, "CFRelease");
+        get_type_id = (CFTypeID (*)(CFTypeRef))dlsym(RTLD_DEFAULT, "CFGetTypeID");
+        string_type_id = (CFTypeID (*)(void))dlsym(RTLD_DEFAULT, "CFStringGetTypeID");
+    }
+    out[0] = '\0';
+    if (get_c_string) {
+        /* A CFString logs its contents, like the bridged NSString does on
+         * the host; other CF objects log their CFCopyDescription. */
+        if (get_type_id && string_type_id
+            && get_type_id((CFTypeRef)obj) == string_type_id()) {
+            if (get_c_string((CFStringRef)obj, out, (CFIndex)outsz - 1,
+                kCFStringEncodingUTF8))
+                return;
+            out[0] = '\0';
+        }
+        if (copy_description && cf_release) {
+            CFStringRef desc = copy_description((CFTypeRef)obj);
+            if (desc) {
+                if (!get_c_string(desc, out, (CFIndex)outsz - 1, kCFStringEncodingUTF8))
+                    out[0] = '\0';
+                cf_release(desc);
+            }
+        }
+    }
+    if (!out[0])
+        snprintf(out, outsz, "<%p>", obj);
+}
+
+static void
+log_object_description(id obj, char* out, size_t outsz)
+{
+    if (!obj) {
+        snprintf(out, outsz, "(null)");
+        return;
+    }
+    Class cls = Nil;
+    if (log_is_objc_object(obj, &cls)) {
+        SEL desc_sel = sel_registerName("description");
+        id desc = (!cls || class_respondsToSelector(cls, desc_sel))
+            ? ((id(*)(id, SEL))objc_msgSend)(obj, desc_sel) : nil;
+        const char* utf8 = NULL;
+        if (desc) {
+            Class desc_cls = object_getClass(desc);
+            SEL utf8_sel = sel_registerName("UTF8String");
+            if (desc_cls && class_respondsToSelector(desc_cls, utf8_sel))
+                utf8 = ((const char*(*)(id, SEL))objc_msgSend)(desc, utf8_sel);
+        }
+        if (utf8) {
+            snprintf(out, outsz, "%s", utf8);
+            return;
+        }
+    }
+    log_cf_object_description((const void*)obj, out, outsz);
+}
+
+static void
+log_append(char** o, char* end, const char* s, size_t n)
+{
+    if (*o + n > end)
+        n = (size_t)(end - *o);
+    memcpy(*o, s, n);
+    *o += n;
+}
+
+__attribute__((visibility("hidden")))
+void
+_libtrace_expand(const char* format, const uint8_t* buf, uint32_t size,
+    int saved_errno, bool show_private, char* out, size_t outsz)
+{
+    struct log_argbuf a;
+    bool have_args = log_argbuf_init(&a, buf, size);
+    char* o = out;
+    char* end = out + outsz - 1;
+    const char* f = format;
+
+    while (*f && o < end) {
+        if (*f != '%') {
+            *o++ = *f++;
+            continue;
+        }
+        if (f[1] == '%') {
+            *o++ = '%';
+            f += 2;
+            continue;
+        }
+        const char* p = f + 1;
+        bool annot_private = false, annot_public = false;
+        if (*p == '{') {
+            const char* e = strchr(p, '}');
+            if (e) {
+                char ann[96];
+                size_t n = (size_t)(e - p - 1);
+                if (n >= sizeof(ann))
+                    n = sizeof(ann) - 1;
+                memcpy(ann, p + 1, n);
+                ann[n] = '\0';
+                if (strstr(ann, "private"))
+                    annot_private = true;
+                if (strstr(ann, "public"))
+                    annot_public = true;
+                p = e + 1;
+            }
+        }
+
+        char spec[64];
+        size_t si = 0;
+        spec[si++] = '%';
+        while (*p && strchr("-+ #0'", *p) && si < 48)
+            spec[si++] = *p++;
+        bool star_width = false, star_prec = false;
+        if (*p == '*') {
+            star_width = true;
+            p++;
+        } else {
+            while (isdigit((unsigned char)*p) && si < 52)
+                spec[si++] = *p++;
+        }
+        if (*p == '.') {
+            spec[si++] = '.';
+            p++;
+            if (*p == '*') {
+                star_prec = true;
+                p++;
+            } else {
+                while (isdigit((unsigned char)*p) && si < 56)
+                    spec[si++] = *p++;
+            }
+        }
+        char lenmod[3] = { 0 };
+        int li = 0;
+        while (*p && strchr("hljztLq", *p) && li < 2)
+            lenmod[li++] = *p++;
+        char conv = *p ? *p++ : 0;
+        f = p;
+        spec[si] = '\0';
+
+        int star_values[2] = { 0, 0 };
+        for (int s = 0; s < 2; s++) {
+            if ((s == 0 && star_width) || (s == 1 && star_prec)) {
+                uint8_t d = 0;
+                uint16_t vs = 0;
+                const uint8_t* v = have_args ? log_argbuf_next(&a, &d, &vs) : NULL;
+                star_values[s] = v ? (int)(int32_t)load_le(v, vs) : 0;
+                char tmp[16];
+                snprintf(tmp, sizeof(tmp), "%d", star_values[s]);
+                log_append(&o, end, tmp, strlen(tmp));
+            }
+        }
+
+        uint8_t desc = 0;
+        uint16_t vsize = 0;
+        const uint8_t* value = NULL;
+        if (have_args)
+            value = log_argbuf_next(&a, &desc, &vsize);
+        uint8_t type = desc >> 4;
+        bool priv = (desc & 0x1) != 0;
+        if (annot_public)
+            priv = false;
+        else if (annot_private)
+            priv = true;
+
+        char piece[1024];
+        piece[0] = '\0';
+        if (conv == 'm') {
+            snprintf(piece, sizeof(piece), "%s", strerror(saved_errno));
+        } else if (!value && conv != 's' && conv != '@' && conv != 'p') {
+            snprintf(piece, sizeof(piece), "<decode: missing>");
+        } else if (type == 2 || (type == 4 && vsize == 4)) {
+            /* string: clang stores a pointer, the XNU encoder an arginfo */
+            const char* str = NULL;
+            if (vsize == 8 || vsize == 4) {
+                if (type == 2 && vsize == 8)
+                    str = (const char*)(uintptr_t)load_le(value, 8);
+                else
+                    str = NULL;
+            }
+            if (priv && !show_private) {
+                snprintf(piece, sizeof(piece), "<private>");
+            } else if (!str) {
+                snprintf(piece, sizeof(piece), "(null)");
+            } else {
+                snprintf(piece, sizeof(piece), "%.*s", (int)sizeof(piece) - 1, str);
+            }
+        } else if (type == 4) {
+            char tmp[512];
+            log_object_description((id)(uintptr_t)load_le(value, vsize), tmp, sizeof(tmp));
+            if (priv && !show_private)
+                snprintf(piece, sizeof(piece), "<private>");
+            else
+                snprintf(piece, sizeof(piece), "%s", tmp);
+        } else if (type == 3 || conv == 'p') {
+            if (priv && !show_private)
+                snprintf(piece, sizeof(piece), "<private>");
+            else
+                snprintf(piece, sizeof(piece), "0x%llx",
+                    (unsigned long long)load_le(value, vsize));
+        } else if (conv == 's') {
+            const char* str = value ? (const char*)(uintptr_t)load_le(value, vsize) : NULL;
+            if (priv && !show_private)
+                snprintf(piece, sizeof(piece), "<private>");
+            else
+                snprintf(piece, sizeof(piece), "%s", str ? str : "(null)");
+        } else if (conv == 'c') {
+            snprintf(piece, sizeof(piece), "%c", (int)load_le(value, vsize));
+        } else if (strchr("diouxX", conv)) {
+            uint64_t raw = load_le(value, vsize);
+            if (vsize < 8 && (conv == 'd' || conv == 'i')) {
+                int shift = 64 - 8 * vsize;
+                raw = (uint64_t)((int64_t)(raw << shift) >> shift);
+            }
+            char fmt2[80];
+            snprintf(fmt2, sizeof(fmt2), "%sll%c", spec, conv);
+            if (conv == 'd' || conv == 'i')
+                snprintf(piece, sizeof(piece), fmt2, (long long)raw);
+            else
+                snprintf(piece, sizeof(piece), fmt2, (unsigned long long)raw);
+        } else if (strchr("fFeEgGaA", conv)) {
+            double d;
+            uint64_t raw = load_le(value, vsize);
+            memcpy(&d, &raw, sizeof(d));
+            char fmt2[80];
+            snprintf(fmt2, sizeof(fmt2), "%s%c", spec, conv);
+            snprintf(piece, sizeof(piece), fmt2, d);
+        } else if (conv == '@') {
+            char tmp[512];
+            log_object_description((id)(uintptr_t)load_le(value, vsize), tmp, sizeof(tmp));
+            if (priv && !show_private)
+                snprintf(piece, sizeof(piece), "<private>");
+            else
+                snprintf(piece, sizeof(piece), "%s", tmp);
+        } else {
+            snprintf(piece, sizeof(piece), "<decode: %%%c>", conv ? conv : '?');
+        }
+        log_append(&o, end, piece, strlen(piece));
+    }
+    *o = '\0';
+}
+
+__attribute__((visibility("hidden")))
+void
+_libtrace_emit(struct os_log_s* log, os_log_type_t type, const char* msg)
+{
+    const char* subsystem = (log && log->subsystem && *log->subsystem)
+        ? log->subsystem : getprogname();
+    const char* category = (log && log->category && *log->category)
+        ? log->category : "default";
+
+    if (log_dt_mode()) {
+        struct timespec now;
+        struct tm tm;
+        clock_gettime(CLOCK_REALTIME, &now);
+        localtime_r(&now.tv_sec, &tm);
+        char ts[32], zone[8];
+        strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tm);
+        strftime(zone, sizeof(zone), "%z", &tm);
+        if (category != NULL && strcmp(category, "default"))
+            fprintf(stderr, "%s.%06d%s %s[%d:%llu] [%s] %s\n", ts,
+                (int)(now.tv_nsec / 1000), zone, getprogname(), getpid(),
+                (unsigned long long)(uintptr_t)pthread_self(), category, msg);
+        else
+            fprintf(stderr, "%s.%06d%s %s[%d:%llu] %s\n", ts,
+                (int)(now.tv_nsec / 1000), zone, getprogname(), getpid(),
+                (unsigned long long)(uintptr_t)pthread_self(), msg);
+        fflush(stderr);
+    } else {
+        ravyn_syslog_legacy(LOG_USER | _typeToPriority(type),
+            "[%s] %s/%s: %s", _typeToStr(type), subsystem, category, msg);
+    }
+}
+
+static void
+log_emit_va(struct os_log_s* log, os_log_type_t type, const char* format,
+    va_list args)
+{
+    char clean[1024];
+    size_t ci = 0;
+
+    for (const char* p = format; *p && ci < sizeof(clean) - 1;) {
+        if (p[0] == '%' && p[1] == '{') {
+            const char* e = strchr(p, '}');
+            if (e) {
+                clean[ci++] = '%';
+                p = e + 1;
+                continue;
+            }
+        }
+        if (p[0] == '%' && p[1] == '@') {
+            clean[ci++] = '%';
+            clean[ci++] = 'p';
+            p += 2;
+            continue;
+        }
+        clean[ci++] = *p++;
+    }
+    clean[ci] = '\0';
+
+    char msg[4096];
+    vsnprintf(msg, sizeof(msg), clean, args);
+    _libtrace_emit(log, type, msg);
+}
+
 void __os_log_impl(void* dso,
     os_log_t log,
     os_log_type_t type,
@@ -335,23 +786,13 @@ void __os_log_impl(void* dso,
     uint8_t* buffer,
     uint32_t buffer_size)
 {
-    (void)dso; (void)buffer; (void)buffer_size;
+    (void)dso;
     if (!format)
         return;
-
-    struct os_log_s* s = (struct os_log_s*)log;
-    const char* subsystem = (s && s->isa) ? s->subsystem : NULL;
-    const char* category = (s && s->isa) ? s->category : NULL;
-    if (!subsystem || !*subsystem)
-        subsystem = getprogname();
-    if (!category || !*category)
-        category = "default";
-
-    /* Apple-shaped os_log line in the ASL/syslogd text store: the level, the
-     * subsystem/category pair and the message.  syslog(3) supplies the date
-     * and proc[pid] prefix (ASL -> syslogd -> /var/log/system.log). */
-    ravyn_syslog_legacy(LOG_USER | _typeToPriority(type), "[%s] %s/%s: %s",
-        _typeToStr(type), subsystem, category, format);
+    char msg[4096];
+    _libtrace_expand(format, buffer, buffer_size, errno, log_dt_mode(),
+        msg, sizeof(msg));
+    _libtrace_emit((struct os_log_s*)log, type, msg);
 }
 
 /* Target of libtrace's os_log_send_and_compose() macro (used by os_crash()
@@ -374,7 +815,7 @@ _os_log_send_and_compose_impl(uint32_t flags, const char **fmt_p, char *buf,
     vsnprintf(buf, bufsz, format, args);
     va_end(args);
 
-    __os_log_impl(NULL, log, type, buf, NULL, 0);
+    _libtrace_emit((struct os_log_s*)log, type, buf);
     return buf;
 }
 
@@ -491,50 +932,46 @@ void _os_log_simple_impl(void* dso,
 
 void _os_log_error(void* dso, os_log_t log, const char* format, ...)
 {
-    char buffer[4096] = {0};
-    size_t buffer_size = sizeof(buffer);
+    (void)dso;
     va_list args;
-
+    if (!format)
+        return;
     va_start(args, format);
-    size_t len = os_log_encode(buffer, buffer_size, format, args, 0);
+    log_emit_va((struct os_log_s*)log, OS_LOG_TYPE_ERROR, format, args);
     va_end(args);
-    __os_log_impl(dso, log, OS_LOG_TYPE_ERROR, format, buffer, buffer_size);
 }
 
 void _os_log_fault(void* dso, os_log_t log, const char* format, ...)
 {
-    char buffer[4096] = {0};
-    size_t buffer_size = sizeof(buffer);
+    (void)dso;
     va_list args;
-
+    if (!format)
+        return;
     va_start(args, format);
-    size_t len = os_log_encode(buffer, buffer_size, format, args, 0);
+    log_emit_va((struct os_log_s*)log, OS_LOG_TYPE_FAULT, format, args);
     va_end(args);
-    __os_log_impl(dso, log, OS_LOG_TYPE_FAULT, format, buffer, buffer_size);
 }
 
 void _os_log_info(void* dso, os_log_t log, const char* format, ...)
 {
-    char buffer[4096] = {0};
-    size_t buffer_size = sizeof(buffer);
+    (void)dso;
     va_list args;
-
+    if (!format)
+        return;
     va_start(args, format);
-    size_t len = os_log_encode(buffer, buffer_size, format, args, 0);
+    log_emit_va((struct os_log_s*)log, OS_LOG_TYPE_INFO, format, args);
     va_end(args);
-    __os_log_impl(dso, log, OS_LOG_TYPE_INFO, format, buffer, buffer_size);
 }
 
 void _os_log_debug(void* dso, os_log_t log, const char* format, ...)
 {
-    char buffer[4096] = {0};
-    size_t buffer_size = sizeof(buffer);
+    (void)dso;
     va_list args;
-
+    if (!format)
+        return;
     va_start(args, format);
-    size_t len = os_log_encode(buffer, buffer_size, format, args, 0);
+    log_emit_va((struct os_log_s*)log, OS_LOG_TYPE_DEBUG, format, args);
     va_end(args);
-    __os_log_impl(dso, log, OS_LOG_TYPE_DEBUG, format, buffer, buffer_size);
 }
 
 void _os_log_set_mode(uint32_t mode)
@@ -627,3 +1064,132 @@ bool _os_log_string_is_public(const char* str)
 {
     return true; // FIXME
 }
+
+/* Export-parity surface: SPI names the host tbd exports.  Implementations
+ * with known semantics delegate; the rest log EDEN_UNIMPL and return a
+ * benign default (see Docs/compat/C38.md). */
+
+size_t
+_os_log_pack_size(const char* format, void* args, uint32_t flags)
+{
+    return os_log_pack_size(format, args, flags);
+}
+
+uint8_t*
+_os_log_pack_fill(void* pack, size_t pack_size, int saved_errno,
+    const void* dso, const char* format)
+{
+    return os_log_pack_fill(pack, pack_size, saved_errno, dso, format);
+}
+
+void
+_os_log_release(os_log_t log)
+{
+    if (log && ((struct os_log_s *)log)->isa)
+        os_release((id)log);
+}
+
+void
+_os_log_unreliable_impl(void* dso, os_log_t log, os_log_type_t type,
+    const char* format, uint8_t* buffer, uint32_t buffer_size)
+{
+    __os_log_impl(dso, log, type, format, buffer, buffer_size);
+}
+
+const char*
+os_log_type_get_name(os_log_type_t type)
+{
+    switch (type) {
+    case OS_LOG_TYPE_DEFAULT: return "Default";
+    case OS_LOG_TYPE_INFO: return "Info";
+    case OS_LOG_TYPE_DEBUG: return "Debug";
+    case OS_LOG_TYPE_ERROR: return "Error";
+    case OS_LOG_TYPE_FAULT: return "Fault";
+    }
+    return "Unknown";
+}
+
+bool
+os_log_is_enabled(os_log_t log, os_log_type_t type)
+{
+    return os_log_type_enabled(log, type);
+}
+
+bool
+os_log_is_debug_enabled(os_log_t log)
+{
+    return os_log_type_enabled(log, OS_LOG_TYPE_DEBUG);
+}
+
+void
+os_log_with_args_4syslog(os_log_t log, os_log_type_t type, const char* format,
+    va_list args, void* ret_addr)
+{
+    os_log_with_args(log, type, format, args, ret_addr);
+}
+
+static void
+_os_log_stub_null(const char* name)
+{
+    eden_unimpl_report("libsystem_trace", name);
+}
+
+void* _os_log_get_nscf_formatter(void) { _os_log_stub_null("_os_log_get_nscf_formatter"); return NULL; }
+void _os_log_set_nscf_formatter(void* f) { (void)f; _os_log_stub_null("_os_log_set_nscf_formatter"); }
+void* _os_log_preferences_compute(void) { _os_log_stub_null("_os_log_preferences_compute"); return NULL; }
+void* _os_log_preferences_copy_cache(void) { _os_log_stub_null("_os_log_preferences_copy_cache"); return NULL; }
+void* _os_log_preferences_load(void) { _os_log_stub_null("_os_log_preferences_load"); return NULL; }
+void* _os_log_preferences_load_sysprefs(void) { _os_log_stub_null("_os_log_preferences_load_sysprefs"); return NULL; }
+void* _os_log_preferences_merge(void) { _os_log_stub_null("_os_log_preferences_merge"); return NULL; }
+os_log_type_t os_log_get_type(os_log_t log) { (void)log; _os_log_stub_null("os_log_get_type"); return OS_LOG_TYPE_DEFAULT; }
+bool os_log_compare_enablement(void) { _os_log_stub_null("os_log_compare_enablement"); return false; }
+char* os_log_copy_decorated_message(void) { _os_log_stub_null("os_log_copy_decorated_message"); return NULL; }
+char* os_log_copy_message_string(void) { _os_log_stub_null("os_log_copy_message_string"); return NULL; }
+unsigned long long os_log_errors_count(void) { _os_log_stub_null("os_log_errors_count"); return 0; }
+unsigned long long os_log_faults_count(void) { _os_log_stub_null("os_log_faults_count"); return 0; }
+void os_log_fault_default_callback(void) { _os_log_stub_null("os_log_fault_default_callback"); }
+void os_log_fmt_compose(void) { _os_log_stub_null("os_log_fmt_compose"); }
+void os_log_fmt_convert_trace(void) { _os_log_stub_null("os_log_fmt_convert_trace"); }
+void os_log_fmt_extract_pubdata(void) { _os_log_stub_null("os_log_fmt_extract_pubdata"); }
+void* os_log_fmt_get_plugin(void) { _os_log_stub_null("os_log_fmt_get_plugin"); return NULL; }
+void os_log_pack_compose(void) { _os_log_stub_null("os_log_pack_compose"); }
+void os_log_pack_send_and_compose(void) { _os_log_stub_null("os_log_pack_send_and_compose"); }
+void os_log_set_client_type(void) { _os_log_stub_null("os_log_set_client_type"); }
+void os_log_set_enabled(void) { _os_log_stub_null("os_log_set_enabled"); }
+void os_log_set_fault_callback(void) { _os_log_stub_null("os_log_set_fault_callback"); }
+void os_log_set_hook(void) { _os_log_stub_null("os_log_set_hook"); }
+void os_log_set_hook_with_params(void) { _os_log_stub_null("os_log_set_hook_with_params"); }
+void os_log_set_test_callback(void) { _os_log_stub_null("os_log_set_test_callback"); }
+bool os_log_shim_legacy_logging_enabled(void) { _os_log_stub_null("os_log_shim_legacy_logging_enabled"); return false; }
+void os_log_shim_to_stdout(void) { _os_log_stub_null("os_log_shim_to_stdout"); }
+void os_log_shim_with_CFString(void) { _os_log_stub_null("os_log_shim_with_CFString"); }
+void os_log_shim_with_CFString_4NSLog(void) { _os_log_stub_null("os_log_shim_with_CFString_4NSLog"); }
+void os_metric_dimensions_add(void) { _os_log_stub_null("os_metric_dimensions_add"); }
+void* os_metric_dimensions_create(void) { _os_log_stub_null("os_metric_dimensions_create"); return NULL; }
+void* os_metric_group_create(void) { _os_log_stub_null("os_metric_group_create"); return NULL; }
+void os_set_logging_unreliable_for_current_thread(void) { _os_log_stub_null("os_set_logging_unreliable_for_current_thread"); }
+void* os_state_add_handler(void) { _os_log_stub_null("os_state_add_handler"); return NULL; }
+void os_state_remove_handler(void) { _os_log_stub_null("os_state_remove_handler"); }
+void* _os_state_request_for_pidlist(void) { _os_log_stub_null("_os_state_request_for_pidlist"); return NULL; }
+void* _os_metric_double_create_impl(void) { _os_log_stub_null("_os_metric_double_create_impl"); return NULL; }
+void _os_metric_double_op_impl(void) { _os_log_stub_null("_os_metric_double_op_impl"); }
+void* _os_metric_int64_create_impl(void) { _os_log_stub_null("_os_metric_int64_create_impl"); return NULL; }
+void _os_metric_int64_op_impl(void) { _os_log_stub_null("_os_metric_int64_op_impl"); }
+void* _os_metric_label_create_impl(void) { _os_log_stub_null("_os_metric_label_create_impl"); return NULL; }
+void* _os_metric_label_create_v(void) { _os_log_stub_null("_os_metric_label_create_v"); return NULL; }
+void _os_metric_reset_impl(void) { _os_log_stub_null("_os_metric_reset_impl"); }
+void _os_metric_set_scale_impl(void) { _os_log_stub_null("_os_metric_set_scale_impl"); }
+void _os_metric_set_unit_impl(void) { _os_log_stub_null("_os_metric_set_unit_impl"); }
+void* _os_metric_uint64_create_impl(void) { _os_log_stub_null("_os_metric_uint64_create_impl"); return NULL; }
+void _os_metric_uint64_op_impl(void) { _os_log_stub_null("_os_metric_uint64_op_impl"); }
+void* os_log_backtrace_create_from_current(void) { _os_log_stub_null("os_log_backtrace_create_from_current"); return NULL; }
+void* os_log_backtrace_create_from_buffer(void) { _os_log_stub_null("os_log_backtrace_create_from_buffer"); return NULL; }
+void* os_log_backtrace_create_from_pcs(void) { _os_log_stub_null("os_log_backtrace_create_from_pcs"); return NULL; }
+void* os_log_backtrace_create_from_return_address(void) { _os_log_stub_null("os_log_backtrace_create_from_return_address"); return NULL; }
+void os_log_backtrace_destroy(void) { _os_log_stub_null("os_log_backtrace_destroy"); }
+void* os_log_backtrace_get_frames(void) { _os_log_stub_null("os_log_backtrace_get_frames"); return NULL; }
+unsigned long os_log_backtrace_get_length(void) { _os_log_stub_null("os_log_backtrace_get_length"); return 0; }
+char* os_log_backtrace_copy_description(void) { _os_log_stub_null("os_log_backtrace_copy_description"); return NULL; }
+void* os_log_backtrace_copy_serialized_buffer(void) { _os_log_stub_null("os_log_backtrace_copy_serialized_buffer"); return NULL; }
+void os_log_backtrace_print_to_blob(void) { _os_log_stub_null("os_log_backtrace_print_to_blob"); }
+void os_log_backtrace_serialize_to_blob(void) { _os_log_stub_null("os_log_backtrace_serialize_to_blob"); }

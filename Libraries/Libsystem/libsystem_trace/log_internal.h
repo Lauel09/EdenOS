@@ -38,6 +38,7 @@
 #include <os/object.h>
 #include <os/log.h>
 #include <CoreFoundation/CFRuntime.h>
+#include <unistd.h>
 #include <os/log_private.h>
 
 typedef enum : uint32_t {
@@ -62,6 +63,7 @@ struct os_log_s {
     _os_log_sink_type_t sink_type;
     uint64_t generate_symptoms;
     uint32_t flags;
+    struct os_log_s* next;            /* registry chain, one object per subsystem/category */
 };
 
 typedef void (^os_block_t)(void);
@@ -83,5 +85,8 @@ extern bool os_log_type_enabled(os_log_t oslog, os_log_type_t type);
 
 extern bool os_signpost_enabled(os_log_t log);
 
+void _libtrace_emit(struct os_log_s* log, os_log_type_t type, const char* msg);
+void _libtrace_expand(const char* format, const uint8_t* buf, uint32_t size,
+    int saved_errno, bool show_private, char* out, size_t outsz);
 
 #endif /* __LOG_INTERNAL_H */
