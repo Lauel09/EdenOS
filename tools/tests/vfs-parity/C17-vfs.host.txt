@@ -1,0 +1,62 @@
+C17V-BEGIN
+C17V fstype name=apfs
+C17V getattrlist rc=0 name=src.txt objtype=1 datalen=10 fileid_nonzero=1
+C17V getattrlist-dir rc=0 objtype=2 datalen_pos=1
+C17V getattrlist-link-nofollow rc=0 objtype=5 name=alink
+C17V getattrlist-missing rc=-1 errno=2
+C17V getattrlist-volattr rc=0 errno=0
+C17V getattrlist-tinybuf rc=0 errno=0
+C17V getattrlist-badbitmap rc=-1 errno=22
+C17V getattrlistbulk rc=3 errno=0 count=3 names=alpha.txt,beta.txt,gamma types_first=1
+C17V getattrlistbulk-eof rc=0 errno=0
+C17V getattrlistbulk-notdir rc=-1 errno=20
+C17V getattrlistbulk-noreturned rc=-1 errno=22
+C17V getattrlistbulk-tinybuf rc=-1 errno=34
+C17V getattrlistbulk-badfd rc=-1 errno=9
+C17V clonefile rc=0 errno=0 dst_content=1
+C17V clonefile-exists rc=-1 errno=17 dst_unchanged=1
+C17V clonefile-missing rc=-1 errno=2 dst_created=0
+C17V clonefile-badflags rc=-1 errno=22 dst_created=0
+C17V clonefile-aclflag rc=0 errno=0 dst_created=1
+C17V clonefile-dir rc=0 errno=0 dst_isdir=1
+C17V clonefileat rc=0 errno=0 dst_content=1
+C17V clonefileat-badfd rc=-1 errno=9
+C17V fclonefileat rc=0 errno=0 dst_content=1
+C17V fclonefileat-writeonly rc=-1 errno=9
+C17V copyfile rc=0 errno=0 content=1 mode_match=1
+C17V copyfile-wascloned cloned=0
+C17V copyfile-cloneforce rc=0 errno=0 content=1
+C17V copyfile-clone rc=0 errno=0 content=1
+C17V copyfile-excl rc=-1 errno=17 dst_unchanged=1
+C17V copyfile-missing rc=-1 errno=2 dst_created=0
+C17V fcopyfile rc=0 errno=0 content=1
+C17V F_GETPATH rc=0 errno=0 basename=src.txt suffix=1
+C17V F_GETPATH-dir rc=0 errno=0 basename=c17vfs
+C17V F_GETPATH-pipe rc=-1 errno=9
+C17V F_GETPATH-badfd rc=-1 errno=9
+C17V F_FULLFSYNC rc=0 errno=0
+C17V F_FULLFSYNC-rdonly rc=0 errno=0
+C17V F_FULLFSYNC-pipe rc=-1 errno=9
+C17V F_FULLFSYNC-dir rc=0 errno=0
+C17V fsgetpath pos=1 errno=0 match=1 suffix=1 len_ok=1
+C17V fsgetpath-root pos=1 errno=0 isabs=1
+C17V fsgetpath-badobj rc=-1 errno=2
+C17V fsgetpath-badfsid rc=-1 errno=45
+C17V fsgetpath-zerobuf rc=-1 errno=22
+C17V fsgetpath-bigbuf rc=-1 errno=22
+C17V renamex rc=0 errno=0 a_gone=1 content=1
+C17V renamex-excl rc=-1 errno=17 dst_unchanged=1
+C17V renamex-swap rc=0 errno=0 swapped=1
+C17V renamex-seclude rc=0 errno=0 b_gone=1 c_content=1
+C17V renamex-excl-new rc=0 errno=0 content=1 b_gone=1
+C17V renamex-missing rc=-1 errno=2
+C17V renamex-badflags rc=-1 errno=22
+C17V renamex-swap-missingdst rc=-1 errno=2
+C17V renameatx-swap rc=0 errno=0 swapped=1
+C17V renameatx-badfd rc=-1 errno=9
+C17V proc_pidpath-self pos=1 len_ok=1 basename=C17-vfs
+C17V proc_pidpath-pid1 pos=1 nonempty=1
+C17V proc_pidpath-ppid pos=1 nonempty=1
+C17V proc_pidpath-badpid rc=0 errno=3
+C17V proc_pidpath-smallbuf rc=0 errno=12
+C17V-END

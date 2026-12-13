@@ -7806,7 +7806,9 @@ clonefile_internal(vnode_t fvp, boolean_t data_read_authorised, int dst_dirfd,
 	VATTR_WANTED(&va, va_gid);
 	VATTR_WANTED(&va, va_mode);
 	VATTR_WANTED(&va, va_flags);
-	VATTR_WANTED(&va, va_acl);
+	if (flags & CLONE_ACL) {
+		VATTR_WANTED(&va, va_acl);
+	}
 
 	if ((error = vnode_getattr(fvp, &va, ctx)) != 0) {
 		goto out;
@@ -7954,7 +7956,8 @@ clonefileat(__unused proc_t p, struct clonefileat_args *uap,
 	vfs_context_t ctx = vfs_context_current();
 
 	/* Check that the flags are valid. */
-	if (uap->flags & ~(CLONE_NOFOLLOW | CLONE_NOOWNERCOPY)) {
+	if (uap->flags & ~(CLONE_NOFOLLOW | CLONE_NOOWNERCOPY | CLONE_ACL |
+	    CLONE_NOFOLLOW_ANY | CLONE_RESOLVE_BENEATH)) {
 		return EINVAL;
 	}
 
@@ -7987,7 +7990,8 @@ fclonefileat(__unused proc_t p, struct fclonefileat_args *uap,
 	vfs_context_t ctx = vfs_context_current();
 
 	/* Check that the flags are valid. */
-	if (uap->flags & ~(CLONE_NOFOLLOW | CLONE_NOOWNERCOPY)) {
+	if (uap->flags & ~(CLONE_NOFOLLOW | CLONE_NOOWNERCOPY | CLONE_ACL |
+	    CLONE_NOFOLLOW_ANY | CLONE_RESOLVE_BENEATH)) {
 		return EINVAL;
 	}
 
