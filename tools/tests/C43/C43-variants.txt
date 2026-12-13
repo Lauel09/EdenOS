@@ -1,0 +1,5 @@
+# C43 probe expected host/guest differences: <check name> <host value> <guest value> <reason>
+# Every entry needs an observed reason (from the guest serial log).
+c43.cache_range_present 1 0 no dyld shared cache on ravynOS: images load from disk, no cache range
+c43.cache_uuid_present 1 0 no dyld shared cache on ravynOS: no cache UUID to report
+c43.root_path_env 0 1 dyld2 honors DYLD_ROOT_PATH (kept: tools/warmvm --dyld-root uses it in-guest); dyld4 ignores it

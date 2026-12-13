@@ -1910,14 +1910,6 @@ static void paths_dump(const char **paths)
 
 
 
-static void printOptions(const char* argv[])
-{
-	uint32_t i = 0;
-	while ( NULL != argv[i] ) {
-		dyld::log("opt[%i] = \"%s\"\n", i, argv[i]);
-		i++;
-	}
-}
 
 static void printEnvironmentVariables(const char* envp[])
 {
@@ -3975,7 +3967,7 @@ ImageLoader* load(const char* path, const LoadContext& context, unsigned& cacheI
 			return NULL;
 		}
 		else {
-			throw "image not found";
+			throw dyld::mkstringf("tried: '%s' (no such file)", orgPath);
                 }
 	}
 	else {
@@ -6415,8 +6407,6 @@ _main(const macho_header* mainExecutableMH, uintptr_t mainExecutableSlide,
 		gLinkContext.sharedRegionMode = ImageLoader::kDontUseSharedRegion;
 	}
 #endif
-	if ( sEnv.DYLD_PRINT_OPTS )
-		printOptions(argv);
 	if ( sEnv.DYLD_PRINT_ENV ) 
 		printEnvironmentVariables(envp);
 

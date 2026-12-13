@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C43 gate PASS: dyld runtime surface parity (108-check host-golden probe: _dyld_* introspection, dlopen/dlsym/dlerror/dladdr/preflight, RTLD handles, image callbacks, DYLD_* env vars and DYLD_PRINT_*; 105 matched, 3 documented variants - no shared cache in ravynOS, DYLD_ROOT_PATH honored by dyld2; missing-dylib message now dyld4's "tried:" form)
+
 
 ## 2026-12-14 — B14 gate PASS: launchd/launchctl parity (host launchctl byte copy vs guest: LaunchAgent and LaunchDaemon bootstrap/print/list/enable/disable/kickstart/bootout/load/unload, duplicate and missing-plist error codes, KeepAlive restart; launchd XPC pipe front-end, libxpc strerror/ownership/audit-token/plist conversions; B14-PAR-SUMMARY diff=0)
 
