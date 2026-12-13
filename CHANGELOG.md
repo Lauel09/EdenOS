@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C37 gate PASS: dyld Mach-O load-command parity (platform 0 or >18 is refused with the host message "unknown platform in <path>"; the LC_ID_DYLIB string-offset error is byte-identical to dyld4; 30 crafted Mach-O variants exercised, chained fixups and LC_DYLD_INFO accepted)
+
 ## 2026-12-14 — B19 gate PASS: CoreServices umbrella re-exports (11 subframework install names and LC_ID_DYLIB versions match the host runtime; FSEvents real framework version 1407; probe links only -framework CoreServices)
 
 ## 2026-12-14 — F17 gate PASS: offscreen CG/CT/ImageIO/IOSurface parity (5/5 probe markers; CTLine truncation, framesetter sizing, O2 shadow, PNG properties, ImageIO UTI list)

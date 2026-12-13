@@ -312,7 +312,7 @@ void ImageLoaderMachO::sniffLoadCommands(const macho_header* mh, const char* pat
 			case LC_ID_DYLIB:
 				dylibCmd = (dylib_command*)cmd;
 				if ( dylibCmd->dylib.name.offset > cmdLength )
-					dyld::throwf("malformed mach-o image: dylib load command #%d has offset (%u) outside its size (%u)", i, dylibCmd->dylib.name.offset, cmdLength);
+					dyld::throwf("load command #%d string offset (%u) outside its size (%u) in %s", i + 1, dylibCmd->dylib.name.offset, cmdLength, path);
 				if ( (dylibCmd->dylib.name.offset + strlen((char*)dylibCmd + dylibCmd->dylib.name.offset) + 1) > cmdLength )
 					dyld::throwf("malformed mach-o image: dylib load command #%d string extends beyond end of load command", i);
 				break;

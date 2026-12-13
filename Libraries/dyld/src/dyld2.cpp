@@ -6267,7 +6267,7 @@ _main(const macho_header* mainExecutableMH, uintptr_t mainExecutableSlide,
 			gProcessInfo->platform = (uint32_t)platform;
 			platformFound = true;
 		});
-		if (gProcessInfo->platform == (uint32_t)dyld3::Platform::unknown) {
+		if ( !platformFound ) {
 			// There were no platforms found in the binary. This may occur on macOS for alternate toolchains and old binaries.
 			// It should never occur on any of our embedded platforms.
 #if __MAC_OS_X_VERSION_MIN_REQUIRED
@@ -6275,6 +6275,11 @@ _main(const macho_header* mainExecutableMH, uintptr_t mainExecutableSlide,
 #else
 			halt("MH_EXECUTE binaries must specify a minimum supported OS version");
 #endif
+		}
+		else if ( (gProcessInfo->platform == 0) || (gProcessInfo->platform > 18) ) {
+			// matches dyld4: platform 0, or a value past the PLATFORM_* set (macOS 26 SDK mach-o/loader.h: 1..18), is refused
+			const char* execPath = _simple_getenv(apple, "executable_path");
+			halt(dyld::mkstringf("unknown platform in %s", execPath ? execPath : apple[0]));
 		}
 	}
 
