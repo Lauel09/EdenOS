@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-13 — F12 CF constants + Foundation classes gate PASS: NSProgress, NSUserActivity, NSDateComponentsFormatter, NSFileWrapper, ~110 keys (arm64)
+
+## 2026-12-13 — F11 offscreen CG drawing + ImageIO parity gate PASS: clip masks, glyph clip modes, clipBoundingBox, PNG/JPEG roundtrip (arm64)
+
 ## 2026-12-13 — C13 libSystem umbrella + v2 atfork gate PASS: relink with secinit/containermanager reexports, vfork skips user atfork handlers (arm64)
 
 ## 2026-12-13 — C15 libc++/libc++abi parity gate PASS: from_chars floating point, typed new/delete, RTTI name exports; export audit missing=0 (arm64)

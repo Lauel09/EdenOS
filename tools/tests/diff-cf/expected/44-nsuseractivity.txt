@@ -1,0 +1,22 @@
+init type=com.example.act title=(nil) userInfoCount=0 userInfoNil=0 reqKeysNil=1 needsSave=1 webpage=(nil) referrerNil=1 expNil=1 keywordsNil=1 supports=0 handoff=1 search=0 indexing=0 persistNil=1 target=(nil)
+set type=com.example.act title=My Title userInfoCount=2 userInfoNil=0 reqKeysNil=0 needsSave=1 webpage=https://example.com/x referrerNil=1 expNil=0 keywordsNil=0 supports=1 handoff=1 search=0 indexing=0 persistNil=1 target=tid
+set k1=v1 n=42 reqHasK1=1 kwHasAlpha=1 exp=2023-11-14 22:13:20 +0000
+addentries k1=over k2=v2 count=3
+addnil count=3
+userInfo-nil-setter nil=0 count=0
+willSave count=1 needsSaveDuring=0 type=com.example.b
+become1 willSave=1 needsSave=0
+become2 willSave=1 needsSave=0
+resign willSave=1 needsSave=0
+invalidate willSave=1 needsSave=1
+become-after-invalidate willSave=1 needsSave=1
+nodelegate-become needsSave=1
+-- streams unsupported
+streams-err inNil=1 outNil=1 domain=NSCocoaErrorDomain code=3328 underDomain=NSPOSIXErrorDomain underCode=45 underLoc=[Activity doesn't support streams] loc=[The requested operation couldn’t be completed because the feature is not supported.]
+-- streams not-current
+streams-notcurrent inNil=1 outNil=1 errNil=0 code=3328
+-- streams after become+resign
+streams-resigned inNil=1 outNil=1 errNil=0 code=3328
+deleteAll count=1
+deleteSaved count=2
+nil-init EXC name=NSInvalidArgumentException reason=Caller did not provide an activityType, and this process does not have a NSUserActivityTypes in its Info.plist.

@@ -95,6 +95,10 @@ SRCS = 	NSFormatter.m \
 	NSConstantKeys.m \
 	NSByteCountFormatter.m \
 	NSISO8601DateFormatter.m \
+	NSProgress.m \
+	NSUserActivity.m \
+	NSDateComponentsFormatter.m \
+	NSFileWrapper.m \
 	NSURLComponents.m \
 	NSNumber/NSConstantIntegerNumber.m \
 	NSNumber/NSConstantDoubleNumber.m \

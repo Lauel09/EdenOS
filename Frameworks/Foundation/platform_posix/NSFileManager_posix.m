@@ -430,7 +430,7 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
                forKey:NSFileIdentifier];
     [result setObject:[NSNumber numberWithUnsignedLong:statBuf.st_dev]
                forKey:NSFileDeviceIdentifier];
-    [result setObject:[NSNumber numberWithUnsignedLong:statBuf.st_mode]
+    [result setObject:[NSNumber numberWithUnsignedLong:(statBuf.st_mode & 07777)]
                forKey:NSFilePosixPermissions];
 
     // ugh.. skip this if we can

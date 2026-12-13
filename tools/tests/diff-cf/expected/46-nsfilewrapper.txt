@@ -1,0 +1,45 @@
+regular dir=0 reg=1 link=0 pref=(nil) fname=(nil) perms=438 type=NSFileTypeRegular modPresent=1 contents=[hello] serNonNil=1
+regular-fileWrappers EXC NSInternalInconsistencyException
+regular-linkDest EXC NSInternalInconsistencyException
+nil-contents len=0 nil=0
+dir dir=1 reg=0 link=0 pref=(nil) fname=(nil) perms=511 type=NSFileTypeDirectory modPresent=0 contents=[-] serNonNil=1
+dir-contents EXC NSInternalInconsistencyException
+dir-keys=(
+    "one.txt",
+    "two.txt"
+) child1pref=one.txt key2=two.txt keyDir=(nil)
+dirempty-children-count=0
+add-nopref EXC NSInvalidArgumentException
+add-named key=named.txt count=1
+add-regular key=z.txt
+add-dup1 key=1__#$!@%!#__named.txt
+add-dup2 key=2__#$!@%!#__named.txt count=4
+after-remove count=3 keyNamed=(nil)
+add-to-regular EXC NSInternalInconsistencyException
+add-regular-nilpref EXC NSInvalidArgumentException
+setpref-empty EXC NSInvalidArgumentException
+setpref-nil EXC NSInvalidArgumentException
+symlink dir=0 reg=0 link=1 pref=(nil) fname=(nil) perms=438 type=NSFileTypeSymbolicLink modPresent=0 contents=[-] serNonNil=1
+link-dest=file:///tmp/target.txt
+link-contents EXC NSInternalInconsistencyException
+roundtrip-regular dir=0 reg=1 link=0 pref=greeting.txt fname=(nil) perms=438 type=NSFileTypeRegular modPresent=1 contents=[hello] serNonNil=1
+roundtrip-dir children=2 one=one two=two
+badser-nil=1
+attrs-set-empty EXC NSInvalidArgumentException
+attrs-set-nil EXC NSInvalidArgumentException
+attrs-set-valid ok
+attrs-valid perms=420 mod=2023-11-14 22:13:20 +0000
+write-dir ok=1 errNil=1 content1=one fname=(nil)
+dir-matches-inmemory=0
+read-dir dir=1 reg=0 link=0 pref=outdir fname=outdir perms=493 type=NSFileTypeDirectory modPresent=1 contents=[-] serNonNil=1
+read-dir children=2 matches-self=1 childContent=(null)
+write-missing-parent ok=0 domain=NSCocoaErrorDomain code=4 underCode=2
+write-file ok=1 fname=(nil) matches=1
+matches-contentChanged-modRestored=1
+link writeOk=1 readIsLink=1 matches=1
+read-dangling nil=1 domain=NSCocoaErrorDomain code=257
+read-missing nil=1 domain=NSCocoaErrorDomain code=260 underCode=2
+write-dir2 ok=1 dirFname=(nil) kidFname=kid2.txt
+rewrite-dir2 ok=0 errNull=0
+write-empty-over-dir2 ok=1 errNull=1
+readFromURL ok=1 children=2

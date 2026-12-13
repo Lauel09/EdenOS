@@ -22,6 +22,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _hour=NSUndefinedDateComponent;
    _minute=NSUndefinedDateComponent;
    _second=NSUndefinedDateComponent;
+   _weekOfYear=NSUndefinedDateComponent;
+   _nanosecond=NSUndefinedDateComponent;
    return self;
 }
 
@@ -69,6 +71,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _second;
 }
 
+-(NSInteger)weekOfMonth {
+   return _week;
+}
+
+-(NSInteger)weekOfYear {
+   return _weekOfYear;
+}
+
+-(NSInteger)nanosecond {
+   return _nanosecond;
+}
+
 -(void)setEra:(NSInteger)value {
    _era=value;
 }
@@ -111,6 +125,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)setSecond:(NSInteger)value {
    _second=value;
+}
+
+-(void)setWeekOfMonth:(NSInteger)value {
+   _week=value;
+}
+
+-(void)setWeekOfYear:(NSInteger)value {
+   _weekOfYear=value;
+}
+
+-(void)setNanosecond:(NSInteger)value {
+   _nanosecond=value;
 }
 
 @end

@@ -612,7 +612,7 @@ unichar *NSCharactersNewWithFormatAndGrouping(NSString *format,NSDictionary *loc
 
      case STATE_CONVERSION:
       eff=0;
-      if(argMap.maxIndex>0)
+      if(argMap.maxIndex>0 && unicode!='%')
        eff=(argIndex>0)?argIndex:++seqIndex;
       switch(unicode){
 

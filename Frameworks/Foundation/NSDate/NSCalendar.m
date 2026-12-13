@@ -12,7 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSDateFormatter.h>
 
-NSString * const NSGregorianCalendar=@"NSGregorianCalendar";
+NSString * const NSGregorianCalendar=@"gregorian";
 
 @implementation NSCalendar 
 
@@ -27,6 +27,10 @@ NSString * const NSGregorianCalendar=@"NSGregorianCalendar";
 }
 
 +currentCalendar {
+   return [[[self alloc] initWithCalendarIdentifier:NSGregorianCalendar] autorelease];
+}
+
++autoupdatingCurrentCalendar {
    return [[[self alloc] initWithCalendarIdentifier:NSGregorianCalendar] autorelease];
 }
 

@@ -1,0 +1,37 @@
+p10 total=10 completed=0 fraction=0 indet=0 finished=0 cancellable=1 pausable=0 cancelled=0 paused=0 desc=[0% completed] addl=[0 of 10]
+p10c3 total=10 completed=3 fraction=0.29999999999999999 indet=0 finished=0 cancellable=1 pausable=0 cancelled=0 paused=0 desc=[30% completed] addl=[3 of 10]
+p10c15 total=10 completed=15 fraction=1.5 indet=0 finished=1 cancellable=1 pausable=0 cancelled=0 paused=0 desc=[150% completed] addl=[15 of 10]
+p10cm2 total=10 completed=-2 fraction=0 indet=1 finished=0 cancellable=1 pausable=0 cancelled=0 paused=0 desc=[] addl=[]
+p0 total=0 completed=0 fraction=0 indet=1 finished=0 cancellable=1 pausable=0 cancelled=0 paused=0 desc=[] addl=[]
+pm1 total=-1 completed=0 fraction=0 indet=1 finished=0 cancellable=1 pausable=0 cancelled=0 paused=0 desc=[] addl=[]
+parent-halfchild total=100 completed=0 fraction=0.20000000000000001 indet=0 finished=0 cancellable=1 pausable=0 cancelled=0 paused=0 desc=[20% completed] addl=[0 of 100]
+parent-fullchild total=100 completed=40 fraction=0.40000000000000002 indet=0 finished=0 cancellable=1 pausable=0 cancelled=0 paused=0 desc=[40% completed] addl=[40 of 100]
+current-is-par2=1
+par2-inside total=100 completed=25 fraction=0.25 indet=0 finished=0 cancellable=1 pausable=0 cancelled=0 paused=0 desc=[25% completed] addl=[25 of 100]
+par2-after total=100 completed=25 fraction=0.25 indet=0 finished=0 cancellable=1 pausable=0 cancelled=0 paused=0 desc=[25% completed] addl=[25 of 100]
+current-after=1
+par3-disc-unfinished-inside total=100 completed=0 fraction=0 indet=0 finished=0 cancellable=1 pausable=0 cancelled=0 paused=0 desc=[0% completed] addl=[0 of 100]
+par3-disc-after-resign total=100 completed=30 fraction=0.29999999999999999 indet=0 finished=0 cancellable=1 pausable=0 cancelled=0 paused=0 desc=[30% completed] addl=[30 of 100]
+grandchild-mid p9frac=0.125 chfrac=0.5
+grandchild-done p9frac=0.25 chcompleted=10 p9completed=25
+child-done p9completed=25 p9frac=0.25
+cancel-nocancelable handler=1 childHandler=1 pcCancelled=1 childCancelled=1
+cancel2 handler=2 childHandler=2
+pause handler=1 paused=1 pausable=0
+resume handler=1 paused=0
+perform-after total=100 completed=20 fraction=0.20000000000000001 indet=0 finished=0 cancellable=1 pausable=0 cancelled=0 paused=0 desc=[20% completed] addl=[20 of 100]
+perform-current-nil=1
+viainit-parent total=100 completed=33 fraction=0.33000000000000002 indet=0 finished=0 cancellable=1 pausable=0 cancelled=0 paused=0 desc=[33% completed] addl=[33 of 100]
+custom desc=[Custom] addl=[0 of 10]
+custom2 desc=[Custom] addl=[Extra]
+reset desc=[0% completed] addl=[0 of 10]
+empty desc=[]
+addnilchild EXC NSInvalidArgumentException
+kindfile-noparam total=10 completed=0 fraction=0 indet=0 finished=0 cancellable=1 pausable=0 cancelled=0 paused=0 desc=[Processing files…] addl=[Zero KB of 10 bytes]
+kindfile-downloading total=10 completed=0 fraction=0 indet=0 finished=0 cancellable=1 pausable=0 cancelled=0 paused=0 desc=[Downloading 10 files…] addl=[Zero KB of 10 bytes (123 bytes/s) — About 42 seconds remaining]
+k2 ui est=42.5 tp=123 ftc=10 fcc=3 opk=NSProgressFileOperationKindDownloading url=file:///tmp/x kind=NSProgressKindFile uicount=6
+kindfile-copying total=1000 completed=250 fraction=0.25 indet=0 finished=0 cancellable=1 pausable=0 cancelled=0 paused=0 desc=[Copying 1 file…] addl=[250 bytes of 1 KB]
+kindfile-copying-est total=2048 completed=1024 fraction=0.5 indet=0 finished=0 cancellable=1 pausable=0 cancelled=0 paused=0 desc=[Copying 1 file…] addl=[1 KB of 2 KB — About 1 minute, 30 seconds remaining]
+initparent ui-k=v total=0
+ui-mykey=hello count=2
+ui-after-nil mykey=(nil) count=1

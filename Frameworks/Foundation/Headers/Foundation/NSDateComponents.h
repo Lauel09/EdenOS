@@ -24,6 +24,8 @@ enum {
     NSInteger _hour;
     NSInteger _minute;
     NSInteger _second;
+    NSInteger _weekOfYear;
+    NSInteger _nanosecond;
 }
 
 - (NSInteger)era;
@@ -37,6 +39,9 @@ enum {
 - (NSInteger)hour;
 - (NSInteger)minute;
 - (NSInteger)second;
+- (NSInteger)weekOfMonth;
+- (NSInteger)weekOfYear;
+- (NSInteger)nanosecond;
 
 - (void)setEra:(NSInteger)value;
 - (void)setYear:(NSInteger)value;
@@ -49,5 +54,8 @@ enum {
 - (void)setHour:(NSInteger)value;
 - (void)setMinute:(NSInteger)value;
 - (void)setSecond:(NSInteger)value;
+- (void)setWeekOfMonth:(NSInteger)value;
+- (void)setWeekOfYear:(NSInteger)value;
+- (void)setNanosecond:(NSInteger)value;
 
 @end

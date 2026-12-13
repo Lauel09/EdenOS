@@ -27,6 +27,22 @@ enum {
 };
 typedef NSUInteger NSCalendarUnit;
 
+enum {
+    NSCalendarUnitEra = kCFCalendarUnitEra,
+    NSCalendarUnitYear = kCFCalendarUnitYear,
+    NSCalendarUnitMonth = kCFCalendarUnitMonth,
+    NSCalendarUnitDay = kCFCalendarUnitDay,
+    NSCalendarUnitHour = kCFCalendarUnitHour,
+    NSCalendarUnitMinute = kCFCalendarUnitMinute,
+    NSCalendarUnitSecond = kCFCalendarUnitSecond,
+    NSCalendarUnitWeekOfMonth = kCFCalendarUnitWeekOfMonth,
+    NSCalendarUnitWeekOfYear = kCFCalendarUnitWeekOfYear,
+    NSCalendarUnitWeekday = kCFCalendarUnitWeekday,
+    NSCalendarUnitWeekdayOrdinal = kCFCalendarUnitWeekdayOrdinal,
+    NSCalendarUnitQuarter = kCFCalendarUnitQuarter,
+    NSCalendarUnitNanosecond = (1UL << 15)
+};
+
 FOUNDATION_EXPORT NSString *const NSGregorianCalendar;
 
 @interface NSCalendar : NSObject <NSCopying> {
@@ -38,6 +54,7 @@ FOUNDATION_EXPORT NSString *const NSGregorianCalendar;
 }
 
 + currentCalendar;
++ autoupdatingCurrentCalendar;
 
 - initWithCalendarIdentifier:(NSString *)identifier;
 

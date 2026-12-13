@@ -300,6 +300,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return nil;
 }
 
+-objectForKeyedSubscript:key {
+   return [self objectForKey:key];
+}
+
 -(NSUInteger)count {
    //NSInvalidAbstractInvocation();
    return 0;

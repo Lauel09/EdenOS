@@ -55,6 +55,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    //NSInvalidAbstractInvocation();
 }
 
+-(void)setObject:object forKeyedSubscript:aKey {
+   [self setObject:object forKey:aKey];
+}
+
 -(void)addEntriesFromDictionary:(NSDictionary *)dictionary {
    NSEnumerator *keyEnum=[dictionary keyEnumerator];
    id key;

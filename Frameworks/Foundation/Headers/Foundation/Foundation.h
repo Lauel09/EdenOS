@@ -173,6 +173,10 @@
 #import <Foundation/NSURLComponents.h>
 #import <Foundation/NSByteCountFormatter.h>
 #import <Foundation/NSISO8601DateFormatter.h>
+#import <Foundation/NSDateComponentsFormatter.h>
+#import <Foundation/NSFileWrapper.h>
+#import <Foundation/NSProgress.h>
+#import <Foundation/NSUserActivity.h>
 #import <Foundation/NSValue.h>
 #import <Foundation/NSValueTransformer.h>
 #import <Foundation/NSXMLDocument.h>
