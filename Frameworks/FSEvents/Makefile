@@ -8,6 +8,7 @@ HEADERS = FSEvents.h
 
 CFLAGS = -I${.CURDIR} -fblocks -Wno-nullability-completeness
 LDFLAGS = -F${SYSROOT_DIR}/System/Library/Frameworks \
+	-Wl,-current_version,1407.0.0 -Wl,-compatibility_version,1.0.0 \
 	-framework CoreFoundation -lSystem
 
 INSTALL_NAME_DIR = /System/Library/Frameworks/CoreServices.framework/Versions/${FMWK_VERSION}/Frameworks/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}

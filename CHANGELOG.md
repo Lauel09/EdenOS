@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — B19 gate PASS: CoreServices umbrella re-exports (11 subframework install names and LC_ID_DYLIB versions match the host runtime; FSEvents real framework version 1407; probe links only -framework CoreServices)
+
 ## 2026-12-14 — F17 gate PASS: offscreen CG/CT/ImageIO/IOSurface parity (5/5 probe markers; CTLine truncation, framesetter sizing, O2 shadow, PNG properties, ImageIO UTI list)
 
 ## 2026-12-14 — F15 gate PASS: CF/Foundation host-vs-guest parity (106/106 probe lines; framework Info.plist install fix, libxpc owned-string copy)

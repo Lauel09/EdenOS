@@ -71,17 +71,22 @@ fmwk-install-hook:
 
 #SUBDIR = LaunchServices
 
-CS_SUBFRAMEWORKS = AE CarbonCore DictionaryServices FSEvents LaunchServices \
-	Metadata OSServices SearchKit SharedFileList
 CS_SUBFW_REL = System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks
 
+# Stub versions are the host's LC_ID_DYLIB values (B19 probe, 2026-12-14);
+# a matching .version stamp means the staged stub is current, and a dylib
+# with no stamp is a real framework (FSEvents) that must never be replaced.
 _stage_subframework_stubs: .PHONY
 	@mkdir -p ${.OBJDIR}/stubs
 	@stage_stub() { \
-	  _name="$$1"; _destfw="$$2"; _install="$$3"; \
+	  _name="$$1"; _destfw="$$2"; _install="$$3"; _cur="$$4"; _comp="$$5"; \
+	  _stamp="${.OBJDIR}/stubs/$$_name.version"; \
 	  if [ -f "${RAVYN_SDKROOT}/$$_destfw/Versions/A/$$_name" ] && \
 	     [ -f "${SYSROOT_DIR}/$$_destfw/Versions/A/$$_name" ]; then \
-	    return 0; \
+	    if [ ! -f "$$_stamp" ] || \
+	       [ "$$(cat "$$_stamp")" = "$$_cur/$$_comp" ]; then \
+	      return 0; \
+	    fi; \
 	  fi; \
 	  _bin="${.OBJDIR}/stubs/$$_name"; \
 	  ${CC} -shared -dylib --sysroot=${RAVYN_SDKROOT} \
@@ -89,8 +94,8 @@ _stage_subframework_stubs: .PHONY
 	    -o "$$_bin" ${ROOT_SOURCE_DIR}/tools/tests/B2-substub.c \
 	    ${SYSROOT_DIR}/usr/lib/libSystem.B.dylib \
 	    -Wl,-install_name,"$$_install" \
-	    -Wl,-current_version,1.0.0 -Wl,-compatibility_version,1.0.0 \
-	    -fuse-ld=${LD} || exit 1; \
+	    -Wl,-current_version,$$_cur -Wl,-compatibility_version,$$_comp \
+	    --ld-path=${LD} || exit 1; \
 	  for _base in "${RAVYN_SDKROOT}" "${SYSROOT_DIR}"; do \
 	    _dir="$$_base/$$_destfw/Versions/A"; \
 	    mkdir -p "$$_dir"; \
@@ -98,13 +103,29 @@ _stage_subframework_stubs: .PHONY
 	    ln -sfn A "$$_base/$$_destfw/Versions/Current"; \
 	    ln -sfn "Versions/A/$$_name" "$$_base/$$_destfw/$$_name"; \
 	  done; \
+	  printf '%s' "$$_cur/$$_comp" > "$$_stamp"; \
 	}; \
 	stage_stub CFNetwork System/Library/Frameworks/CFNetwork.framework \
-	  /System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork; \
-	for _sub in ${CS_SUBFRAMEWORKS}; do \
-	  stage_stub "$$_sub" "${CS_SUBFW_REL}/$$_sub.framework" \
-	    "/${CS_SUBFW_REL}/$$_sub.framework/Versions/A/$$_sub"; \
-	done
+	  /System/Library/Frameworks/CFNetwork.framework/Versions/A/CFNetwork \
+	  3860.100.1 1.0.0; \
+	stage_stub AE "${CS_SUBFW_REL}/AE.framework" \
+	  "/${CS_SUBFW_REL}/AE.framework/Versions/A/AE" 944.0.0 0.0.0; \
+	stage_stub CarbonCore "${CS_SUBFW_REL}/CarbonCore.framework" \
+	  "/${CS_SUBFW_REL}/CarbonCore.framework/Versions/A/CarbonCore" 1382.0.0 1.0.0; \
+	stage_stub DictionaryServices "${CS_SUBFW_REL}/DictionaryServices.framework" \
+	  "/${CS_SUBFW_REL}/DictionaryServices.framework/Versions/A/DictionaryServices" 372.0.0 1.0.0; \
+	stage_stub FSEvents "${CS_SUBFW_REL}/FSEvents.framework" \
+	  "/${CS_SUBFW_REL}/FSEvents.framework/Versions/A/FSEvents" 1407.0.0 1.0.0; \
+	stage_stub LaunchServices "${CS_SUBFW_REL}/LaunchServices.framework" \
+	  "/${CS_SUBFW_REL}/LaunchServices.framework/Versions/A/LaunchServices" 1141.1.0 1.0.0; \
+	stage_stub Metadata "${CS_SUBFW_REL}/Metadata.framework" \
+	  "/${CS_SUBFW_REL}/Metadata.framework/Versions/A/Metadata" 2393.255.0 1.0.0; \
+	stage_stub OSServices "${CS_SUBFW_REL}/OSServices.framework" \
+	  "/${CS_SUBFW_REL}/OSServices.framework/Versions/A/OSServices" 1141.1.0 1.0.0; \
+	stage_stub SearchKit "${CS_SUBFW_REL}/SearchKit.framework" \
+	  "/${CS_SUBFW_REL}/SearchKit.framework/Versions/A/SearchKit" 417.5.0 1.0.0; \
+	stage_stub SharedFileList "${CS_SUBFW_REL}/SharedFileList.framework" \
+	  "/${CS_SUBFW_REL}/SharedFileList.framework/Versions/A/SharedFileList" 225.0.0 1.0.0
 
 .include <rvn.framework.mk>
 .include <bsd.subdir.mk>
