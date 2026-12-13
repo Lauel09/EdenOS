@@ -106,7 +106,8 @@ SRCS = 	./dns.subproj/herror.c \
 	./gen.subproj/ether_addr.c \
 	./gen.subproj/getifmaddrs.c \
 	./lookup.subproj/getnameinfo_link.c \
-	./gen.subproj/configuration_profile.c
+	./gen.subproj/configuration_profile.c \
+	./c29_info.c
 
 .PATH: ${.OBJDIR}
 SRCS += notify_ipcUser.c

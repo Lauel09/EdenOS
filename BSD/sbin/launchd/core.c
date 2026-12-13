@@ -7218,6 +7218,14 @@ jobmgr_new(jobmgr_t jm, mach_port_t requestorport, mach_port_t transfer_port, bo
 			goto out_bad;
 		}
 	}
+	if (pid1_magic && !jm && jmr->jm_port != MACH_PORT_NULL) {
+		mach_port_t mhp = mach_host_self();
+		if (mhp != MACH_PORT_NULL) {
+			(void)mach_port_insert_right(mach_task_self(), jmr->jm_port, jmr->jm_port, MACH_MSG_TYPE_MAKE_SEND);
+			(void)host_set_special_port(mhp, HOST_LAUNCHCTL_PORT, jmr->jm_port);
+			launchd_mport_deallocate(mhp);
+		}
+	}
 	syslog(LOG_ERR, "jobmgr created!!!!");
 	jobmgr_log(jmr, LOG_DEBUG, "Created job manager%s%s", jm ? " with parent: " : ".", jm ? jm->name : "");
 

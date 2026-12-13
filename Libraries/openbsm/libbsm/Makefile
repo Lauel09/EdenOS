@@ -7,7 +7,7 @@ LIB = bsm
 OPENBSM = ${.CURDIR}/..
 SRCS = bsm_audit.c bsm_class.c bsm_control.c bsm_domain.c bsm_errno.c \
 	bsm_event.c bsm_fcntl.c bsm_flags.c bsm_io.c bsm_mask.c bsm_notify.c \
-	bsm_socket_type.c bsm_token.c bsm_user.c bsm_wrappers.c
+	bsm_socket_type.c bsm_token.c bsm_user.c bsm_wrappers.c bsm_sflags.c
 
 # config.h leaves every USE_*_ENDIAN_H undefined, so bsm_io.c would see no
 # be32toh declaration at all; the SDK <sys/endian.h> provides it on both

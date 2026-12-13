@@ -118,7 +118,7 @@ xpc_pack(struct xpc_object *xo, void **buf, uint64_t id, size_t *size,
 	return (0);
 }
 
-static struct xpc_object *
+struct xpc_object *
 xpc_unpack(void *buf, size_t size, struct xpc_resource *res, size_t nres)
 {
 	mpack_tree_t tree;

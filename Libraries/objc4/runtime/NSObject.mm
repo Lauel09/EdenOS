@@ -777,6 +777,10 @@ private:
             page->protect();
 
             if (obj != POOL_BOUNDARY) {
+                if (getenv("A13_POOLTRACE") != NULL)
+                    _objc_inform("POOLREL %p %s rc=%lu", obj,
+                                 object_getClassName(obj),
+                                 (unsigned long)_objc_rootRetainCount(obj));
                 objc_release(obj);
             }
         }
@@ -1127,8 +1131,10 @@ public:
             if (*p == POOL_BOUNDARY) {
                 _objc_inform("[%p]  ################  POOL %p", p, p);
             } else {
-                _objc_inform("[%p]  %#16lx  %s", 
-                             p, (unsigned long)*p, object_getClassName(*p));
+                unsigned long rc = (unsigned long)_objc_rootRetainCount(*p);
+                if (rc != 1)
+                    _objc_inform("[%p]  %#16lx  %s rc=%lu", 
+                                 p, (unsigned long)*p, object_getClassName(*p), rc);
             }
         }
     }

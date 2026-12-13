@@ -230,14 +230,20 @@ xpc_connection_resume(xpc_connection_t xconn)
 #ifdef MACH
 			if (conn->xc_remote_port != 0) {
 				/* The peer's death is how a connection learns
-				 * that it was interrupted (as on macOS). */
+				 * that it was interrupted (as on macOS).
+				 * xc_remote_port is a send right, so request
+				 * MACH_NOTIFY_DEAD_NAME (not NO_SENDERS, which
+				 * requires a receive right and would fail with
+				 * KERN_INVALID_RIGHT and trigger SEND_ONCE). */
 				mach_port_t prev = MACH_PORT_NULL;
-				(void)mach_port_request_notification(
+				kern_return_t nkr = mach_port_request_notification(
 				    mach_task_self(),
 				    (mach_port_t)conn->xc_remote_port,
-				    MACH_NOTIFY_NO_SENDERS, 0,
+				    MACH_NOTIFY_DEAD_NAME, 1,
 				    (mach_port_t)conn->xc_local_port,
 				    MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
+				if (nkr == KERN_SUCCESS && prev != MACH_PORT_NULL)
+					mach_port_deallocate(mach_task_self(), prev);
 			}
 #endif
 		}

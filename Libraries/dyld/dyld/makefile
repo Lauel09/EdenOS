@@ -142,4 +142,3 @@ ${.OBJDIR}/${LIB}: ${OBJS}
 
 .include <bsd.lib.mk>
 
-OBJS = ${SRCS:S/.c$/.o/:S/.cpp$/.o/:S/.s$/.o/:S/.S$/.o/:T}

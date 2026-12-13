@@ -7,7 +7,8 @@ SRCS = \
 	malloc_common.c malloc_printf.c malloc.c nano_malloc.c \
 	msl_lite_support.c nano_malloc_common.c nanov2_malloc.c \
 	purgeable_malloc.c vm.c resolver/resolver.c Y7mallocType.c \
-	d7_malloc.c
+	d7_malloc.c \
+	c29_malloc.c
 
 SLF = /System/Library/Frameworks
 SYSPRIVHDR = System.framework/Versions/B/PrivateHeaders

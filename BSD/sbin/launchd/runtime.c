@@ -1146,6 +1146,8 @@ launchd_runtime2(mach_msg_size_t msg_size)
 				handled = true;
 			} else if (xpc_process_demux(recvp, request, &reply)) {
 				handled = true;
+			} else if (eden_launchd_pipe_demux(recvp, request, &reply)) {
+				handled = true;
 			}
 
 			if (!handled) {

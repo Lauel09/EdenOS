@@ -71,7 +71,8 @@ SRCS = \
         atomics/common/MKGetTimeBaseInfo.c \
         ${ARCH_ATOMIC_SRCS} \
         atomics/init.c \
-        introspection/introspection.c
+        introspection/introspection.c \
+        c29_platform.c
 
 CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -w -Wno-implicit-function-declaration -Wno-int-conversion \

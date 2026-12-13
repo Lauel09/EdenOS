@@ -100,7 +100,7 @@ killcmd(int argc, char **argv)
 				return (2);
 			}
 			sigstr = argv[i];
-		} else if (a[1] == 's' && a[2] != '\0') {
+		} else if (a[1] == 's' && a[2] != '\0' && signum(a + 1) < 0) {
 			sigstr = a + 2;
 		} else {
 			sigstr = a + 1;

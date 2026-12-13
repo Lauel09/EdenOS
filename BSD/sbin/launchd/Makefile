@@ -81,7 +81,7 @@ SRCS+= job_forwardUser.c  job_replyUser.c notifyServer.c
 # uncompilable stub for job_mig_send_signal_reply (bare kr) -- the host
 # mig produces the identical output, so this matches upstream behavior.
 SRCS+= internalUser.c
-SRCS+= launchd.c core.c kill2.c ktrace.c ipc.c log.c runtime.c
+SRCS+= launchd.c core.c kill2.c ktrace.c ipc.c log.c runtime.c b14xpc.c
 # A5 (ravyn-original): PID 1 sets kern.hostname/osversion/osproductversion.
 SRCS+= sysinit.c
 # D9b: the single-user shell is launchctl's job now.  Nothing else calls into

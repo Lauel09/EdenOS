@@ -66,6 +66,7 @@ void job_log(job_t j, int pri, const char *msg, ...) __attribute__((format(print
 void job_set_pid_crashed(pid_t p);
 
 bool xpc_event_demux(mach_port_t p, xpc_object_t request, xpc_object_t *reply);
+bool eden_launchd_pipe_demux(mach_port_t p, xpc_object_t request, xpc_object_t *reply);
 bool xpc_process_demux(mach_port_t p, xpc_object_t request, xpc_object_t *reply);
 
 #endif /* __LAUNCHD_CORE_LOGIC__ */

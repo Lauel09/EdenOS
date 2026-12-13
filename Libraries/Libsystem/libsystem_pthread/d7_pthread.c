@@ -9,7 +9,12 @@
 int
 pthread_jit_write_protect_supported_np(void)
 {
+	/* C29 (arm64 host probe): macOS arm64 returns 1, x86_64 returns 0. */
+#if defined(__arm64__)
+	return 1;
+#else
 	return 0;
+#endif
 }
 
 int

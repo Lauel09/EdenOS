@@ -274,6 +274,16 @@ mach_recv(xpc_port_t local, xpc_port_t *remote, void *buf, size_t len,
 		free(message);
 		return (0);
 	}
+	if (request->msgh_id == MACH_NOTIFY_SEND_ONCE ||
+	    request->msgh_id == MACH_NOTIFY_PORT_DELETED) {
+		/* A dropped send-once or deleted-port notification is not a
+		 * peer-death EOF and carries a 0-byte payload; ignore it so
+		 * callers do not mistake payload_len==0 for a disconnect. */
+		mach_msg_destroy(request);
+		free(message);
+		errno = EAGAIN;
+		return (-1);
+	}
 
 	debugf("msgh_size=%d bits=%x", message->header.msgh_size,
 	    message->header.msgh_bits);

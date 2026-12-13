@@ -37,7 +37,6 @@ long _xpc_fd_get_port(void) { EDEN_UNIMPL_LOG("libxpc", _xpc_fd_get_port); retur
 long _xpc_payload_create_from_mach_msg(void) { EDEN_UNIMPL_LOG("libxpc", _xpc_payload_create_from_mach_msg); return 0; }
 long _xpc_peer_requirement_match_token(void) { EDEN_UNIMPL_LOG("libxpc", _xpc_peer_requirement_match_token); return 0; }
 long _xpc_pipe_handle_mig(void) { EDEN_UNIMPL_LOG("libxpc", _xpc_pipe_handle_mig); return 0; }
-long _xpc_pipe_interface_routine(void) { EDEN_UNIMPL_LOG("libxpc", _xpc_pipe_interface_routine); return 0; }
 long _xpc_pipe_interface_routine_async(void) { EDEN_UNIMPL_LOG("libxpc", _xpc_pipe_interface_routine_async); return 0; }
 long _xpc_pipe_interface_simpleroutine(void) { EDEN_UNIMPL_LOG("libxpc", _xpc_pipe_interface_simpleroutine); return 0; }
 long _xpc_runtime_get_entitlements_data(void) { EDEN_UNIMPL_LOG("libxpc", _xpc_runtime_get_entitlements_data); return 0; }
