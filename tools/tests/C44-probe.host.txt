@@ -1,0 +1,303 @@
+c44.self.nonzero=1
+c44.equal.self=1
+c44.main_np=1
+c44.is_threaded.before=0
+c44.create.rc=0
+c44.thread.equal_self=1
+c44.thread.equal_main=0
+c44.thread.main_np=0
+c44.create.thread_ran=1
+c44.join.rc=0
+c44.join.value=1
+c44.join.twice.rc=3
+c44.is_threaded.after=1
+c44.exit.create.rc=0
+c44.exit.join.rc=0
+c44.exit.value=1
+c44.detach.create.rc=0
+c44.detach.rc=0
+c44.detach.join.rc=22
+c44.detachattr.create.rc=0
+c44.detachattr.join.rc=22
+c44.attr.init.rc=0
+c44.attr.detachstate.default=rc=0 v=1
+c44.attr.detachstate.set.rc=0
+c44.attr.detachstate.get=rc=0 v=2
+c44.attr.detachstate.bad.rc=22
+c44.attr.inheritsched.default=rc=0 v=1
+c44.attr.inheritsched.set.rc=0
+c44.attr.inheritsched.get=rc=0 v=2
+c44.attr.schedpolicy.other.set.rc=0
+c44.attr.schedpolicy.other.get=rc=0 v=1
+c44.attr.schedpolicy.rr.set.rc=0
+c44.attr.schedpolicy.rr.get=rc=0 v=2
+c44.attr.schedpolicy.bad.rc=22
+c44.attr.scope.default=rc=0 v=1
+c44.attr.scope.system.set.rc=0
+c44.attr.scope.process.set.rc=45
+c44.attr.scope.get=rc=0 v=1
+c44.attr.stacksize.default=rc=0 sz=524288
+c44.attr.stacksize.toosmall.rc=0
+c44.attr.stacksize.64k.rc=0
+c44.attr.stacksize.64k.get=rc=0 sz=65536
+c44.attr.stacksize.zero.rc=22
+c44.attr.guardsize.default=rc=0 sz=16384
+c44.attr.guardsize.4k.rc=0
+c44.attr.guardsize.4k.get=rc=0 sz=16384
+c44.attr.guardsize.zero.rc=0
+c44.attr.guardsize.zero.get=rc=0 sz=0
+c44.attr.stack.default=rc=0 null=0
+c44.attr.stack.set.rc=22
+c44.attr.stack.get=rc=0 same=0 sz=65536
+c44.attr.schedparam.default=rc=0 prio=31
+c44.attr.schedparam.set.rc=0
+c44.attr.schedparam.get=rc=0 prio=10
+c44.attr.schedparam.bad.rc=0
+c44.attr.qos.default=rc=0 v=0
+c44.attr.qos.user_interactive=set=0 get=0 same=1
+c44.attr.qos.user_initiated=set=0 get=0 same=1
+c44.attr.qos.default=set=0 get=0 same=1
+c44.attr.qos.utility=set=0 get=0 same=1
+c44.attr.qos.background=set=0 get=0 same=1
+c44.attr.qos.unspecified=set=0 get=0 same=1
+c44.attr.qos.negative.rc=0
+c44.attr.copy.init.rc=0
+c44.attr.copy.destroy.rc=0
+c44.attr.destroy.rc=0
+c44.attr.qos.create.rc=0
+c44.attr.qos.child_class=17
+c44.attr.stacksize.honored.create.rc=0
+c44.attr.stacksize.honored=size=77824
+c44.stack_np.main=size=8372224 addr_nonnull=1
+c44.mutex.normal.lock=0
+c44.mutex.normal.trylock_self=16
+c44.mutex.normal.unlock=0
+c44.mutex.normal.unlock_unheld=0
+c44.mutex.err.lock=0
+c44.mutex.err.relock=11
+c44.mutex.err.trylock_self=16
+c44.mutex.err.unlock_nonowner=1
+c44.mutex.err.unlock=0
+c44.mutex.rec.lock1=0
+c44.mutex.rec.lock2=0
+c44.mutex.rec.trylock3=0
+c44.mutex.rec.unlock1=0
+c44.mutex.rec.unlock2=0
+c44.mutex.rec.unlock3=0
+c44.mutex.rec.unlock4=1
+c44.mutexattr.type.default=rc=0 v=0
+c44.mutexattr.type.normal=set=0 get=0 same=1
+c44.mutexattr.type.error=set=0 get=0 same=1
+c44.mutexattr.type.recursive=set=0 get=0 same=1
+c44.mutexattr.type.bad=22
+c44.mutexattr.pshared.default=rc=0 v=2
+c44.mutexattr.pshared.shared=0
+c44.mutexattr.pshared.private=0
+c44.mutexattr.protocol.default=rc=0 v=0
+c44.mutexattr.protocol.inherit=0
+c44.mutexattr.protocol.protect=0
+c44.mutexattr.protocol.none=0
+c44.mutexattr.prioceiling.default=rc=0 v=0
+c44.mutexattr.prioceiling.set=0
+c44.mutexattr.policy.default=rc=0 v=3
+c44.mutexattr.policy.fairshare.set=0
+c44.mutexattr.policy.fairshare.get=rc=0 v=1
+c44.mutexattr.policy.firstfit.set=0
+c44.mutexattr.policy.firstfit.get=rc=0 v=3
+c44.mutexattr.policy.bad=22
+c44.mutex.destroy.free=0
+c44.mutex.destroy.locked=16
+c44.mutex.rec.after_attr_destroy=lock=0 lock2=0
+c44.cond.signal.none=0
+c44.cond.broadcast.none=0
+c44.cond.signal.one=woke=1 value=1
+c44.cond.broadcast.four.woke=4
+c44.cond.timedwait.past=60
+c44.cond.timedwait.20ms=60
+c44.cond.timedwait_relative.10ms=60
+c44.condattr.init=0
+c44.condattr.pshared.default=rc=0 v=2
+c44.condattr.pshared.shared=0
+c44.condattr.pshared.private=0
+c44.cond.attr.timedwait_past=60
+c44.cond.signal_thread.rc=0
+c44.cond.signal_thread.woke=1
+c44.cond.destroy.after_waiters=0
+c44.rw.static.tryrd=0
+c44.rw.trywr.free=0
+c44.rw.rdlock.twice=rc1=0 rc2=0
+c44.rw.writer.tryrd=16
+c44.rw.writer.trywr=16
+c44.rw.reader.trywr=16
+c44.rw.reader.tryrd=0
+c44.rw.unlock_nonowner.rc=0
+c44.rw.unlock_nonowner.released=1
+c44.rw.unlock_nonowner.after.unlock=0
+c44.rw.unlock_nonowner.destroy=0
+c44.rw.destroy.rdlocked=16
+c44.rwattr.pshared.default=rc=0 v=2
+c44.rwattr.pshared.shared=0
+c44.rwattr.pshared.private=0
+c44.tsd.key_create=0
+c44.tsd.get.initial_null=1
+c44.tsd.set=0
+c44.tsd.get.roundtrip=1
+c44.tsd.dtor.on_thread_exit=1
+c44.tsd.key_delete=0
+c44.tsd.set_after_delete=22
+c44.tsd.iter.key_create=0
+c44.tsd.iter.count=4
+c44.tsd.keys_max_macro=512
+c44.tsd.keys_available=n=510 last=35
+c44.cancel.state.disable.old=1
+c44.cancel.state.enable.old=0
+c44.cancel.state.bad=22
+c44.cancel.type.async.old=2
+c44.cancel.type.deferred.old=0
+c44.cancel.type.bad=22
+c44.cancel.cleanup.push_pop=1
+c44.cancel.exit.create=0
+c44.cancel.exit.join=rc=0 canceled=0 order=21
+c44.cancel.deferred.create=0
+c44.cancel.deferred.cancel=0
+c44.cancel.deferred.join=rc=0 canceled=1 cleanup=1
+c44.cancel.disabled.create=0
+c44.cancel.disabled.cancel=0
+c44.cancel.disabled.join=rc=0 canceled=1
+c44.qos.self.initial=33
+c44.qos.get.initial=rc=0 class=33 override=0
+c44.qos.set.self.utility.rc=0
+c44.qos.class_self.after_utility=17
+c44.qos.get.after_utility=rc=0 class=17 override=0
+c44.qos.override.start.nonnull=1
+c44.qos.override.end.rc=0
+c44.qos.restore.rc=0
+c44.qos.class_self.restored=1
+c44.qos.attr.init=0
+c44.once.count=1
+c44.atfork.register.rc=0
+c44.atfork.counts=prepare=1 parent=1 child=1
+c44.sigmask.block.rc=0
+c44.sigmask.blocked=1
+c44.sigmask.restore.rc=0
+c44.kill.zero.rc=0
+c44.kill.usr1.rc=0
+c44.kill.usr1.seen=1
+c44.threadid.main=rc=0 nonzero=1
+c44.thread.equal_self=1
+c44.thread.equal_main=0
+c44.thread.main_np=0
+c44.threadid.child=nonzero=1 differs=1
+c44.mach.thread.nonzero=1
+c44.mach.thread.roundtrip=1
+c44.name.default=rc=0 nonempty=0
+c44.name.set.main.rc=0
+c44.name.get.main=rc=0 is=1
+c44.name.set.63.rc=0
+c44.name.set.64.rc=-1
+c44.name.child=rc=0 is=1
+c44.schedparam.default=rc=0 policy=1 prio=31
+c44.schedparam.set.rc=0
+c44.schedparam.get.prio=20
+c44.concurrency.default=0
+c44.concurrency.set.rc=0
+c44.concurrency.get=2
+c44.cpu_number=rc=0 in_range=1
+c44.yield.done=1
+c44.macho.arm64=nonnull=1 name=arm64
+c44.macho.x86_64=nonnull=1 name=x86_64
+c44.macho.by_name.arm64=1
+c44.macho.by_name.bogus=1
+c44.macho.get_etext=present=1
+c44.macho.get_edata=present=1
+c44.macho.get_end=present=1
+c44.macho.order=text<=data=1 data<=end=1
+c44.removefile.mkdtemp=1
+c44.removefile.state_alloc=1
+c44.removefile.tree_create=0
+c44.removefile.recursive.rc=0
+c44.removefile.recursive.gone=1
+c44.removefile.missing=rc=-1 errno=2 stateget=0 stateerr=2
+c44.removefile.nonempty=rc=0 errno=0
+c44.removefile.cancel.fresh=0
+c44.removefile.state_free=0
+c44.removefileat.mkdtemp=1
+c44.removefileat.present=1
+c44.removefileat.rc=0
+c44.removefileat.gone=1
+c44.asl.new.msg=1
+c44.asl.set=0
+c44.asl.get=is=1
+c44.asl.unset=0
+c44.asl.get.after_unset=1
+c44.asl.new.query=1
+c44.asl.set_query=0
+c44.asl.count.query=1
+c44.asl.open.nonnull=1
+c44.asl.close.done=1
+c44.sym.pthread.___pthread_late_init=1
+c44.sym.pthread.__pthread_mutex_enable_legacy_mode=1
+c44.sym.pthread.__pthread_qos_class_and_override_decode=1
+c44.sym.pthread.__pthread_qos_class_and_override_encode=1
+c44.sym.pthread.__pthread_sched_pri_decode=1
+c44.sym.pthread.__pthread_sched_pri_encode=1
+c44.sym.pthread.__pthread_tsd_shared_cache_first=1
+c44.sym.pthread.__pthread_tsd_shared_cache_last=1
+c44.sym.pthread.__pthread_workqueue_add_cooperativethreads=1
+c44.sym.pthread.__pthread_workqueue_allow_send_signals=1
+c44.sym.pthread.__pthread_yield_to_enqueuer_4dispatch=1
+c44.sym.pthread._pthread_attr_setworkinterval_np=1
+c44.sym.pthread._pthread_create_with_workgroup_np=1
+c44.sym.pthread._pthread_install_workgroup_functions_np=1
+c44.sym.pthread._pthread_introspection_getspecific_np=1
+c44.sym.pthread._pthread_introspection_setspecific_np=1
+c44.sym.pthread._pthread_jit_write_freeze_callbacks_np=1
+c44.sym.pthread._pthread_jit_write_protect_np=1
+c44.sym.pthread._pthread_jit_write_with_callback_np=0
+c44.sym.pthread._pthread_prefer_alternate_cluster_self=1
+c44.sym.macho._get_edata=1
+c44.sym.macho._get_end=1
+c44.sym.macho._get_etext=1
+c44.sym.macho._swap_fileset_entry_command=1
+c44.sym.macho._swap_i386_thread_state=1
+c44.sym.macho._swap_x86_thread_state64=1
+c44.sym.macho._swap_x86_exception_state64=1
+c44.sym.macho._swap_x86_float_state64=1
+c44.sym.macho._swap_x86_debug_state64=1
+c44.sym.removefile.___removefile_tree_walker_slim=1
+c44.sym.removefile._removefileat=1
+c44.sym.darwin._os_boot_arg_string_to_int=1
+c44.sym.darwin._os_enumerate_boot_args=1
+c44.sym.darwin._os_enumerate_boot_args_b=1
+c44.sym.darwin._os_enumerate_boot_args_from_buffer=1
+c44.sym.darwin._os_enumerate_boot_args_from_buffer_b=1
+c44.sym.darwin._os_parse_boot_arg_from_buffer_int=1
+c44.sym.darwin._os_parse_boot_arg_from_buffer_string=1
+c44.sym.darwin._os_variant_allows_security_research=1
+c44.sym.darwin._os_variant_copy_description=1
+c44.sym.darwin._os_variant_init_4launchd=1
+c44.sym.coreservices._NSStartSearchPathEnumerationPrivate=1
+c44.sym.coreservices.___user_local_dirname=1
+c44.sym.coreservices.___user_relative_dirname=1
+c44.sym.coreservices.___user_relative_dirname_with_hints=1
+c44.sym.coreservices.__dirhelper=1
+c44.sym.coreservices.__dirhelper_relative=1
+c44.sym.coreservices.__dirhelper_relative_with_hints=1
+c44.sym.coreservices.__dirhelper_remove_test=1
+c44.sym.coreservices.__dirhelper_test=1
+c44.sym.coreservices.__get_user_dir_suffix=1
+c44.sym.coreservices.__idle_exit=1
+c44.sym.coreservices.__libcoreservices_fork_child=1
+c44.sym.coreservices.__set_user_dir_suffix=1
+c44.sym.coreservices._sysdir_start_search_path_enumeration_private=1
+c44.sym.sandbox.sandbox_check=1
+c44.sym.sandbox.sandbox_init=1
+c44.sym.sandbox.sandbox_free_error=1
+c44.sym.sandbox._rootless_allows_task_for_pid=1
+c44.sym.sandbox._rootless_apply=1
+c44.sym.sandbox._gpu_bundle_is_path_trusted=1
+c44.sym.sandbox._kSandboxAppBundleAnySigningId=1
+c44.sym.sandbox._kSandboxAppContainerAnySigningId=1
+c44.sym.featureflags.__os_feature_enabled_impl=1
+c44.sym.featureflags.__os_feature_enabled_simple_impl=1
+c44.end=1

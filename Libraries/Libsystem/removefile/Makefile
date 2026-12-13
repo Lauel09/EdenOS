@@ -4,6 +4,7 @@ SRCS = 	./removefile_random.c \
 	./removefile_rename_unlink.c \
 	./removefile_sunlink.c \
 	./removefile_tree_walker.c \
+	./removefile_at.c \
 	./removefile.c
 MK_WERROR = no
 

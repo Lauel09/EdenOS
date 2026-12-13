@@ -124,7 +124,7 @@ sandbox_extension_issue_file_to_self(const char *extension, int flags,
 
 /* Host probe: a valid (version 1) profile initialises with r=0, err=NULL. */
 int
-sandbox_init_with_parameters(const char *profile, unsigned long flags,
+sandbox_init_with_parameters(const char *profile, uint64_t flags,
     const char * const parameters[], char **errorbuf)
 {
 	(void)flags;
@@ -137,4 +137,10 @@ sandbox_init_with_parameters(const char *profile, unsigned long flags,
 	if (strncmp(profile, "(version 1)", 11) == 0)
 		return 0;
 	return -1;
+}
+
+int
+sandbox_init(const char *profile, uint64_t flags, char **errorbuf)
+{
+	return sandbox_init_with_parameters(profile, flags, NULL, errorbuf);
 }

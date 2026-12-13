@@ -38,6 +38,11 @@ int sandbox_check(pid_t pid, const char *operation, enum sandbox_filter_type typ
 int sandbox_check_by_audit_token(audit_token_t token, const char *operation,
     enum sandbox_filter_type type, ...);
 
+int sandbox_init(const char *profile, uint64_t flags, char **errorbuf);
+int sandbox_init_with_parameters(const char *profile, uint64_t flags,
+    const char * const parameters[], char **errorbuf);
+void sandbox_free_error(char *errorbuf);
+
 __END_DECLS
 
 #endif /* _SANDBOX_H_ */

@@ -474,12 +474,16 @@ _pthread_attr_stacksize(const pthread_attr_t *attr)
 	return attr->stacksize ? attr->stacksize : DEFAULT_STACK_SIZE;
 }
 
+/* Host probe: macOS accepts 4 KiB-aligned attr sizes (the minimum page
+ * size) and rounds the getters up to vm_page_size. */
+#define PTHREAD_ATTR_MIN_PAGE 4096
+
 int
 pthread_attr_getstacksize(const pthread_attr_t *attr, size_t *stacksize)
 {
 	int ret = EINVAL;
 	if (attr->sig == _PTHREAD_ATTR_SIG) {
-		*stacksize = _pthread_attr_stacksize(attr);
+		*stacksize = round_page(_pthread_attr_stacksize(attr));
 		ret = 0;
 	}
 	return ret;
@@ -490,8 +494,8 @@ pthread_attr_setstacksize(pthread_attr_t *attr, size_t stacksize)
 {
 	int ret = EINVAL;
 	if (attr->sig == _PTHREAD_ATTR_SIG &&
-			(stacksize % vm_page_size) == 0 &&
-			stacksize >= PTHREAD_STACK_MIN) {
+			stacksize > 0 &&
+			(stacksize % PTHREAD_ATTR_MIN_PAGE) == 0) {
 		attr->stacksize = stacksize;
 		ret = 0;
 	}
@@ -531,7 +535,8 @@ int
 pthread_attr_setguardsize(pthread_attr_t *attr, size_t guardsize)
 {
 	int ret = EINVAL;
-	if (attr->sig == _PTHREAD_ATTR_SIG && (guardsize % vm_page_size) == 0) {
+	if (attr->sig == _PTHREAD_ATTR_SIG &&
+			(guardsize % PTHREAD_ATTR_MIN_PAGE) == 0) {
 		/* Guardsize of 0 is valid, means no guard */
 		attr->defaultguardpage = false;
 		attr->guardsize = guardsize;
@@ -551,7 +556,7 @@ pthread_attr_getguardsize(const pthread_attr_t *attr, size_t *guardsize)
 {
 	int ret = EINVAL;
 	if (attr->sig == _PTHREAD_ATTR_SIG) {
-		*guardsize = _pthread_attr_guardsize(attr);
+		*guardsize = round_page(_pthread_attr_guardsize(attr));
 		ret = 0;
 	}
 	return ret;

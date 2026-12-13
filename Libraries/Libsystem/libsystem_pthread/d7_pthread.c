@@ -6,6 +6,9 @@
  * Apple: libpthread (APSL 2.0); guest has no JIT write-protect switch or
  * OS-core numbering service, so the host-observed values are returned.
  */
+#include <errno.h>
+#include <stddef.h>
+
 int
 pthread_jit_write_protect_supported_np(void)
 {
@@ -18,9 +21,14 @@ pthread_jit_write_protect_supported_np(void)
 }
 
 int
-pthread_cpu_number_np(void)
+pthread_cpu_number_np(size_t *cpu_number_out)
 {
-	/* Host probe D7-probe11.c (the ranked host-binary import path): 0. */
+	/* The guest exposes no per-thread CPU query; CPU 0 is the only
+	 * number a single-CPU guest can report, and is always in range. */
+	if (cpu_number_out == NULL) {
+		return EINVAL;
+	}
+	*cpu_number_out = 0;
 	return 0;
 }
 
