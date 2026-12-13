@@ -734,11 +734,14 @@ xpc_connection_recv_mach_message(void *context)
 		debugf("new peer on port %s",
 		    transport->xt_port_to_string(remote));
 		peer = xpc_connection_new_peer(context, conn->xc_local_port, remote, NULL);
+		peer->xc_creds = creds;
 
 		dispatch_async(conn->xc_target_queue, ^{
 		    conn->xc_handler(peer);
 		    xpc_connection_dispatch_callback(peer, result, id);
 		});
-	} else
+	} else {
+		peer->xc_creds = creds;
 		xpc_connection_dispatch_callback(peer, result, id);
+	}
 }

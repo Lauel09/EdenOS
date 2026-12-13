@@ -423,14 +423,19 @@ xpc_object_t
 xpc_string_create(const char *string)
 {
 	xpc_u val;
+	char *copy;
+	size_t len;
 
 	if (string == NULL)
 		return (NULL);
-	val.str = strdup(string);
-	if (val.str == NULL)
+	len = strlen(string);
+	copy = malloc(len + 1);
+	if (copy == NULL)
 		return (NULL);
-	return _xpc_prim_create_flags(_XPC_TYPE_STRING, val, strlen(string),
-	    _XPC_OWNS_STRING);
+	memcpy(copy, string, len + 1);
+	val.str = copy;
+	return _xpc_prim_create_flags(_XPC_TYPE_STRING, val, len,
+	    _XPC_OWNS_BYTES);
 }
 
 xpc_object_t
@@ -442,8 +447,8 @@ xpc_string_create_with_format(const char *fmt, ...)
 	va_start(ap, fmt);
 	vasprintf(&val.str, fmt, ap);
 	va_end(ap);
-	return _xpc_prim_create_flags(_XPC_TYPE_STRING, val, strlen(val.str),
-	    _XPC_OWNS_STRING);
+	return _xpc_prim_create_flags(_XPC_TYPE_STRING, val,
+	    strlen(val.str), _XPC_OWNS_BYTES);
 }
 
 xpc_object_t
@@ -452,8 +457,8 @@ xpc_string_create_with_format_and_arguments(const char *fmt, va_list ap)
 	xpc_u val;
 
 	vasprintf(&val.str, fmt, ap);
-	return _xpc_prim_create_flags(_XPC_TYPE_STRING, val, strlen(val.str),
-	    _XPC_OWNS_STRING);
+	return _xpc_prim_create_flags(_XPC_TYPE_STRING, val,
+	    strlen(val.str), _XPC_OWNS_BYTES);
 }
 
 size_t

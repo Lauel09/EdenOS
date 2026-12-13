@@ -501,7 +501,9 @@ xpc_create_with_format_and_arguments(const char *format, va_list arguments)
 		return NULL;
 	if (vasprintf(&buf, format, arguments) < 0)
 		return NULL;
-	return xpc_string_create(buf);
+	xpc_object_t obj = xpc_string_create(buf);
+	free(buf);
+	return obj;
 }
 
 xpc_object_t

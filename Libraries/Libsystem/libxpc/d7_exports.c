@@ -30,9 +30,8 @@ const char * const XPC_COALITION_INFO_KEY_BUNDLE_IDENTIFIER =
     "bundle_identifier";
 
 /*
- * Apple's xpc_string_create() copies the caller's buffer; the _no_copy SPI
- * is the same object constructor without that copy, so the caller's buffer
- * must outlive the object.
+ * The no-copy SPI keeps the caller's buffer (the public constructor copies,
+ * as on Apple); the caller must keep it alive for the object's lifetime.
  */
 xpc_object_t
 xpc_string_create_no_copy(const char *string)

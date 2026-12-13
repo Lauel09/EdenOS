@@ -55,35 +55,39 @@ xpc_pipe_state_find_nolock(xpc_pipe_t handle)
 xpc_pipe_t
 xpc_pipe_create(const char *name, uint64_t flags)
 {
-    int fds[2];
+    struct xpc_transport *transport = xpc_get_transport();
     struct xpc_pipe_state *state;
     xpc_pipe_t handle;
+    xpc_port_t local = 0, remote = 0;
 
-    (void)name;
-
-    if (pipe(fds) != 0)
+    /* As on macOS, a pipe exists only for a name the bootstrap server
+     * knows; the pipe then speaks Mach to that service. */
+    if (name == NULL)
+        return NULL;
+    if (transport->xt_lookup(name, &local, &remote) != 0)
         return NULL;
 
     handle = xpc_dictionary_create(NULL, NULL, 0);
     if (handle == NULL) {
-        close(fds[0]);
-        close(fds[1]);
+        mach_port_deallocate(mach_task_self(), (mach_port_t)local);
         return NULL;
     }
 
     state = calloc(1, sizeof(*state));
     if (state == NULL) {
-        close(fds[0]);
-        close(fds[1]);
+        mach_port_deallocate(mach_task_self(), (mach_port_t)local);
         xpc_release(handle);
         return NULL;
     }
 
     state->handle = handle;
-    state->read_fd = fds[0];
-    state->write_fd = fds[1];
+    state->read_fd = -1;
+    state->write_fd = -1;
     state->flags = flags;
     state->valid = 1;
+    state->is_mach = 1;
+    state->local_port = (mach_port_t)local;
+    state->remote_port = (mach_port_t)remote;
 
     pthread_mutex_lock(&s_pipe_lock);
     state->next = s_pipes;
@@ -246,7 +250,7 @@ xpc_pipe_routine(xpc_pipe_t pipe, xpc_object_t msg, xpc_object_t *reply)
         uint64_t rid;
         struct xpc_credentials creds;
         if (xpc_pipe_send(msg, id, (xpc_port_t)local, (xpc_port_t)remote) != 0)
-            return EIO;
+            return EPIPE; /* host: dead service send reports EPIPE */
         if (reply == NULL)
             return 0;
         if (xpc_pipe_receive((xpc_port_t)local, &src, reply, &rid, &creds) < 0 || *reply == NULL)

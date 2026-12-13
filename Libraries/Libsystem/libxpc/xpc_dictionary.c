@@ -218,13 +218,11 @@ mpack2xpc_r(const mpack_node_t node, struct xpc_resource *res, size_t nres,
 		xotmp = xpc_double_create(val.d);
 		break;
 
-	case mpack_type_str: {
-		char *str = mpack_node_cstr_alloc(node, 65536);
-
-		xotmp = xpc_string_create(str);
-		free(str);
+	case mpack_type_str:
+		val.str = mpack_node_cstr_alloc(node, 65536);
+		xotmp = xpc_string_create(val.str);
+		free(val.str);
 		break;
-	}
 
 	case mpack_type_bin:
 		xotmp = xpc_data_create(mpack_node_data(node),
