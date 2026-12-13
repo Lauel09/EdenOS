@@ -39,6 +39,7 @@ FOUNDATION_EXPORT NSString *const NSFileDeviceIdentifier;
 FOUNDATION_EXPORT NSString *const NSFileSystemNumber;
 FOUNDATION_EXPORT NSString *const NSFileSystemSize;
 FOUNDATION_EXPORT NSString *const NSFileSystemFreeSize;
+FOUNDATION_EXPORT NSString *NSFileTypeForHFSTypeCode(unsigned int hfsFileTypeCode);
 
 @interface NSFileManager : NSObject
 

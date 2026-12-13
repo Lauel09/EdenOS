@@ -68,3 +68,13 @@ extern NSString *const NSInvocationOperationCancelledException;
 - result;
 
 @end
+
+@interface NSBlockOperation : NSOperation {
+    NSMutableArray *_blocks;
+}
+
++ (instancetype)blockOperationWithBlock:(void (^)(void))block;
+- (void)addExecutionBlock:(void (^)(void))block;
+@property (readonly, copy) NSArray *executionBlocks;
+
+@end

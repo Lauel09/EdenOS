@@ -1,0 +1,11 @@
+empty 1 count 0
+name0 
+name cache-name
+get v1 v2 miss 1
+removed 1
+keycopy (null) found
+del-after-remove 1
+all 1 del 2
+lim count 2 a 1 c c evict 1
+cost x 1 y 0
+defaults 2 0 1

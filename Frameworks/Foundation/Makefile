@@ -90,6 +90,12 @@ SRCS = 	NSFormatter.m \
 	NSDirectoryEnumerator.m \
 	NSProcessInfo.m \
 	NSUUID.m \
+	NSOrderedSet.m \
+	NSCache.m \
+	NSConstantKeys.m \
+	NSByteCountFormatter.m \
+	NSISO8601DateFormatter.m \
+	NSURLComponents.m \
 	NSNumber/NSConstantIntegerNumber.m \
 	NSNumber/NSConstantDoubleNumber.m \
 	NSNumber/NSConstantFloatNumber.m \
@@ -195,6 +201,7 @@ SRCS = 	NSFormatter.m \
 	NSOperation/NSOperationQueue.m \
 	NSOperation/NSAtomicList.m \
 	NSOperation/NSOperation.m \
+	NSOperation/NSBlockOperation.m \
 	NSObjCRuntime.m \
 	NSDistributedNotificationCenter.m \
 	NSMethodSignature.m \

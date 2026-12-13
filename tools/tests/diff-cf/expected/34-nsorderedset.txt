@@ -1,0 +1,29 @@
+count 3 first a last c
+at a c idx 1 9223372036854775807 contains 1 0
+array a,b,c set 3
+rev c,b,a
+desc {(
+    a,
+    b,
+    c
+)}
+class NSOrderedSet copy NSOrderedSet mutable NSMutableOrderedSet
+eq 0 1 inter 1 1 sub 1 0
+enum a b c 
+reverse c b a 
+mut z,q,w
+move q,w,z
+set s,w,z
+mutdesc {(
+    s,
+    w,
+    z
+)}
+sorted c,b,a
+bsearch 1
+block 0:a 1:b 
+empty 0 0x0 0x0
+emptydesc [{(
+)}] onedesc [{(
+    x
+)}]

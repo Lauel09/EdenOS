@@ -1,0 +1,29 @@
+full scheme=https user=user pass=pass host=example.com port=8080 path=/a/b c query=x=1&y=two frag=frag
+full enc path=/a/b%20c query=x=1&y=two string=https://user:pass@example.com:8080/a/b%20c?x=1&y=two#frag
+mailto scheme=mailto user=(nil) pass=(nil) host=(nil) port=(nil) path=foo@example.com query=(nil) frag=(nil)
+mailto enc path=foo@example.com query=(nil) string=mailto:foo@example.com
+case scheme=HTTP user=(nil) pass=(nil) host=Example.COM port=(nil) path=/Path query=(nil) frag=(nil)
+case enc path=/Path query=(nil) string=HTTP://Example.COM/Path
+ipv6 scheme=http user=(nil) pass=(nil) host=[::1] port=80 path=/ query=(nil) frag=(nil)
+ipv6 enc path=/ query=(nil) string=http://[::1]:80/
+file-space scheme=file user=(nil) pass=(nil) host= port=(nil) path=/tmp/a b query=(nil) frag=(nil)
+file-space enc path=/tmp/a%20b query=(nil) string=file:///tmp/a%20b
+empty scheme=(nil) user=(nil) pass=(nil) host=(nil) port=(nil) path= query=(nil) frag=(nil)
+empty enc path= query=(nil) string=
+bad-space nil
+bad-pct scheme=http user=(nil) pass=(nil) host=x port=(nil) path=/%zz query=(nil) frag=(nil)
+bad-pct enc path=/%25zz query=(nil) string=http://x/%25zz
+items 5: [x=1] [y=two] [flag=(nil)] [e=] [a=b=c]
+item k v a&b
+setitems query=k v=a&b&z enc=k%20v=a%26b&z
+built scheme=http user=(nil) pass=(nil) host=example.com port=(nil) path=/a b/c query=q=1 2 frag=frag ment
+built enc path=/a%20b/c query=q=1%202 string=http://example.com/a%20b/c?q=1%202#frag%20ment
+fromurl scheme=https user=(nil) pass=(nil) host=h port=42 path=/p query=q frag=f
+fromurl enc path=/p query=q string=https://h:42/p?q#f
+relresolve scheme=(nil) user=(nil) pass=(nil) host=(nil) port=(nil) path=/x/y query=(nil) frag=(nil)
+relresolve enc path=/x/y query=(nil) string=/x/y
+port 8080
+portnil 1
+url https://user:pass@example.com:8080/a/b%20c?x=1#frag
+badscheme throw NSInvalidArgumentException
+badport throw NSInvalidArgumentException

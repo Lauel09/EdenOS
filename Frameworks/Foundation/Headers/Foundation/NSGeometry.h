@@ -29,6 +29,12 @@ typedef CGPoint NSPoint;
 typedef CGSize NSSize;
 typedef CGRect NSRect;
 
+typedef struct NSEdgeInsets {
+    CGFloat top, left, bottom, right;
+} NSEdgeInsets;
+
+FOUNDATION_EXPORT const NSEdgeInsets NSEdgeInsetsZero;
+
 typedef NSPoint *NSPointArray;
 typedef NSPoint *NSPointPointer;
 

@@ -21,6 +21,8 @@ static inline const char *canonClass(id object) {
         return "NSString";
     if ([object isKindOfClass:[NSUUID class]])
         return "NSUUID";
+    if ([object isKindOfClass:[NSOrderedSet class]])
+        return [object isKindOfClass:[NSMutableOrderedSet class]] ? "NSMutableOrderedSet" : "NSOrderedSet";
     if ([object isKindOfClass:[NSData class]])
         return "NSData";
     if ([object isKindOfClass:[NSDate class]])

@@ -1,0 +1,12 @@
+NSDebugDescriptionErrorKey Foundation NSDebugDescription
+NSURLErrorKey Foundation NSURL
+NSFileExtensionHidden Foundation NSFileExtensionHidden
+NSKeyedArchiveRootObjectKey Foundation root
+NSUserActivityTypeBrowsingWeb Foundation NSUserActivityTypeBrowsingWeb
+NSEdgeInsetsZero 0 0 0 0
+hfs 00000000 ['']
+hfs 54455854 ['TEXT']
+hfs 61626364 ['abcd']
+hfs 3f3f3f3f ['????']
+hfs 4150504c ['APPL']
+hfs 54585420 ['TXT ']

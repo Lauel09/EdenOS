@@ -10,6 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @class NSURLHandle, NSNumber, NSData, NSArray;
 
 FOUNDATION_EXPORT NSString *const NSURLFileScheme;
+FOUNDATION_EXPORT NSString *const NSFileExtensionHidden;
 
 @interface NSURL : NSObject <NSCopying, NSCoding> {
     NSURL *_baseURL;

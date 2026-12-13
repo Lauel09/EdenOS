@@ -168,6 +168,11 @@
 #import <Foundation/NSURLResponse.h>
 #import <Foundation/NSUserDefaults.h>
 #import <Foundation/NSUUID.h>
+#import <Foundation/NSOrderedSet.h>
+#import <Foundation/NSCache.h>
+#import <Foundation/NSURLComponents.h>
+#import <Foundation/NSByteCountFormatter.h>
+#import <Foundation/NSISO8601DateFormatter.h>
 #import <Foundation/NSValue.h>
 #import <Foundation/NSValueTransformer.h>
 #import <Foundation/NSXMLDocument.h>

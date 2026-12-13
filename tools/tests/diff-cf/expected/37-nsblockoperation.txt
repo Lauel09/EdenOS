@@ -1,0 +1,7 @@
+count 3 ready 1 exec 0 fin 0
+after a,b,c exec 0 fin 1
+empty 0
+emptyAfter fin 1
+cancelled a,b,c cancelled 1
+late throw NSInvalidArgumentException
+restart a,b,c

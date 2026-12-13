@@ -28,6 +28,7 @@ FOUNDATION_EXPORT NSString *const NSStringEncodingErrorKey;
 FOUNDATION_EXPORT NSString *const NSFilePathErrorKey;
 FOUNDATION_EXPORT NSString *const NSErrorFailingURLStringKey;
 FOUNDATION_EXPORT NSString *const NSURLErrorKey;
+FOUNDATION_EXPORT NSString *const NSDebugDescriptionErrorKey;
 
 @interface NSError : NSObject <NSCoding, NSCopying> {
     NSString *_domain;
