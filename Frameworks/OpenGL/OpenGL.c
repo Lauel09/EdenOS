@@ -51,6 +51,16 @@ int CGLSetParameter(void *context, int parameter, const int *value) {
     EDEN_UNIMPL_LOG("OpenGL", CGLSetParameter);
     return 0;
 }
+void *CGLRetainContext(void *context) {
+    EDEN_UNIMPL_LOG("OpenGL", CGLRetainContext);
+    return context;
+}
+
+void CGLUseShaders(void *context) {
+    (void)context;
+    EDEN_UNIMPL_LOG("OpenGL", CGLUseShaders);
+}
+
 int CGLUnlockContext(void *context) {
     (void)context;
     EDEN_UNIMPL_LOG("OpenGL", CGLUnlockContext);

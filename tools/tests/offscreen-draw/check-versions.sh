@@ -23,7 +23,7 @@ for fw in CoreGraphics CoreText ImageIO AppKit; do
   [ "$ok" = OK ] || fail=1
   case "$id" in *"/Versions/$verdir/$fw") : ;; *) echo "FAIL $fw install_name dir != $verdir"; fail=1;; esac
 done
-cur=$(readlink ../build/sysroot-arm64/System/Library/Frameworks/AppKit.framework/Versions/Current 2>/dev/null || true)
+cur=$(readlink "$SYSROOT/System/Library/Frameworks/AppKit.framework/Versions/Current" 2>/dev/null || true)
 echo "AppKit Versions/Current -> $cur"
 [ "$cur" = C ] || fail=1
 echo "CHECK-VERSIONS $([ $fail = 0 ] && echo PASS || echo FAIL)"

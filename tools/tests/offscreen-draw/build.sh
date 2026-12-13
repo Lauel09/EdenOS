@@ -3,7 +3,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd -P)
 BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-SYSROOT=$BUILD/sysroot-arm64
+SYSROOT=${SYSROOT:-$BUILD/sysroot-arm64}
 TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
 COORD=$ROOT/../coord
 OUT=$ROOT/out/F14
@@ -22,7 +22,7 @@ printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang" --tar
 printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang++" --target=aarch64-apple-darwin "$@"\n' "$TC" > "$_wrapdir/clang++-arm64"
 chmod +x "$_wrapdir/clang-arm64" "$_wrapdir/clang++-arm64"
 export CC="$_wrapdir/clang-arm64" CXX="$_wrapdir/clang++-arm64"
-export MAKEOBJDIRPREFIX="$BUILD/out/arm64-obj"
+export MAKEOBJDIRPREFIX="${MAKEOBJDIRPREFIX:-$BUILD/out/arm64-obj}"
 export MAKESYSPATH="$ROOT/BSD/share/mk"
 export SYSROOT_DIR="$SYSROOT"
 export RAVYN_SDKROOT="$SDK"
@@ -49,10 +49,10 @@ for v in $VARS; do
 done
 unset SUBDIR
 set -- "$@" TARGET_ARCH=arm64 SYSROOT_DIR=$SYSROOT RAVYN_SDKROOT=$SDK \
-    MAKEOBJDIRPREFIX=$BUILD/out/arm64-obj HOST_CC=/usr/bin/clang \
+    MAKEOBJDIRPREFIX=$MAKEOBJDIRPREFIX HOST_CC=/usr/bin/clang \
     HOST_CXX=/usr/bin/clang++
 mkdir -p "$OUT"
-OBJ=$BUILD/out/arm64-obj$ROOT/Frameworks
+OBJ=$MAKEOBJDIRPREFIX$ROOT/Frameworks
 rm -rf "$OBJ/AppKit/AppKit.framework" "$OBJ/AppKit/libAppKit.a"
 rm -f "$OBJ/CoreGraphics/CGLPixelSurface."* "$OBJ/CoreGraphics/libCoreGraphics.a"
 rm -rf "$OBJ/CoreGraphics/CoreGraphics.framework"

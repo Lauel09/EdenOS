@@ -30,7 +30,7 @@ def main():
         ss = ssim(la, lb)
         fmax, mmax, smax = (0.05, 3.0, 0.90) if name == "text" else (0.02, 2.0, 0.98)
         ok = frac < fmax and mad < mmax and ss > smax and gc[name][4] == "OK"
-        exact = hc[name][0] == gc[name][0]
+        exact = hc[name][1] == gc[name][1]
         print(f"CASE {name} {'PASS' if ok else 'FAIL'} mad={mad:.3f} frac={frac:.4f} ssim={ss:.4f} fnvexact={exact} pngsig={gc[name][4]}")
         if not ok: fails += 1
     print(f"RESULT fails={fails}")

@@ -77,12 +77,12 @@ const CFStringRef kCTForegroundColorAttributeName = (CFStringRef)@"CTForegroundC
 CTLineRef CTLineCreateWithAttributedString(CFAttributedStringRef attributed) {
     if (attributed == NULL) return NULL;
     _EdenCTLine *line = [[_EdenCTLine alloc] init];
-    line->_string = [[(NSAttributedString *)attributed string] copy];
+    CFStringRef raw = CFAttributedStringGetString(attributed);
+    line->_string = raw ? [(NSString *)raw copy] : [@"" copy];
     id fontObj = nil, colorObj = nil;
-    NSAttributedString *as = (NSAttributedString *)attributed;
-    if ([as length] > 0) {
-        fontObj = [as attribute:(NSString *)kCTFontAttributeName atIndex:0 effectiveRange:NULL];
-        colorObj = [as attribute:(NSString *)kCTForegroundColorAttributeName atIndex:0 effectiveRange:NULL];
+    if (CFAttributedStringGetLength(attributed) > 0) {
+        fontObj = (id)CFAttributedStringGetAttribute(attributed, 0, kCTFontAttributeName, NULL);
+        colorObj = (id)CFAttributedStringGetAttribute(attributed, 0, kCTForegroundColorAttributeName, NULL);
     }
     if (fontObj) line->_font = (CTFontRef)[(id)fontObj retain];
     else {

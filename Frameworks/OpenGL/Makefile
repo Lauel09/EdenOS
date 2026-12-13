@@ -4,7 +4,7 @@ INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 SUBDIR =
 MK_INSTALLLIB = no
 MK_WERROR = no
-SRCS =	OpenGL.c
+SRCS =	OpenGL.c glstubs.c
 HEADERS = \
 	include/CGLCurrent.h \
 	include/CGLTypes.h \
