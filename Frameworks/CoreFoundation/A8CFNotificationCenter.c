@@ -7,9 +7,8 @@
  * observer matches when its name is NULL or equal and its object is NULL
  * or pointer-identical; callbacks run with the registry unlocked.
  *
- * The distributed center uses the same in-process registry (cross-process
- * delivery needs a distnoted server, which ravynOS does not have yet).
- * The Darwin notify center is not implemented and says so on stderr.
+ * The distributed center delegates to F16CFDistClient.c (distnoted XPC,
+ * lane F16). The Darwin notify center is not implemented and says so.
  */
 
 #include "CFInternal.h"
@@ -33,7 +32,16 @@ struct __CFNotificationCenter {
     CFIndex count;
     CFIndex capacity;
     Boolean darwin;
+    Boolean distributed;
 };
+
+/* Lane F16: distributed center delegates to the distnoted XPC client. */
+extern void F16CFDistAddObserver(CFNotificationCenterRef center, const void *observer,
+    CFNotificationCallback callback, CFStringRef name, const void *object,
+    CFIndex suspensionBehavior);
+extern void F16CFDistRemoveObserver(const void *observer, CFStringRef name, const void *object);
+extern void F16CFDistRemoveEveryObserver(const void *observer);
+extern void F16CFDistPost(CFStringRef name, const void *object, CFDictionaryRef userInfo, CFOptionFlags options);
 
 static CFTypeID __kCFNotificationCenterTypeID = _kCFRuntimeNotATypeID;
 
@@ -65,32 +73,33 @@ CFTypeID CFNotificationCenterGetTypeID(void) {
     return __kCFNotificationCenterTypeID;
 }
 
-static CFNotificationCenterRef __CFNCCreate(Boolean darwin) {
+static CFNotificationCenterRef __CFNCCreate(Boolean darwin, Boolean distributed) {
     CFIndex size = sizeof(struct __CFNotificationCenter) - sizeof(CFRuntimeBase);
     CFNotificationCenterRef center = (CFNotificationCenterRef)_CFRuntimeCreateInstance(kCFAllocatorSystemDefault, CFNotificationCenterGetTypeID(), size, NULL);
     center->lock = CFLockInit;
     center->darwin = darwin;
+    center->distributed = distributed;
     return center;
 }
 
 CFNotificationCenterRef CFNotificationCenterGetLocalCenter(void) {
     static CFNotificationCenterRef center = NULL;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ center = __CFNCCreate(false); });
+    dispatch_once(&once, ^{ center = __CFNCCreate(false, false); });
     return center;
 }
 
 CFNotificationCenterRef CFNotificationCenterGetDistributedCenter(void) {
     static CFNotificationCenterRef center = NULL;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ center = __CFNCCreate(false); });
+    dispatch_once(&once, ^{ center = __CFNCCreate(false, true); });
     return center;
 }
 
 CFNotificationCenterRef CFNotificationCenterGetDarwinNotifyCenter(void) {
     static CFNotificationCenterRef center = NULL;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ center = __CFNCCreate(true); });
+    dispatch_once(&once, ^{ center = __CFNCCreate(true, false); });
     return center;
 }
 
@@ -103,6 +112,10 @@ static Boolean __CFNCMatches(__CFNCObserver *entry, CFStringRef name, const void
 void CFNotificationCenterAddObserver(CFNotificationCenterRef center, const void *observer,
     CFNotificationCallback callback, CFStringRef name, const void *object,
     CFNotificationSuspensionBehavior suspensionBehavior) {
+    if (center->distributed) {
+        F16CFDistAddObserver(center, observer, callback, name, object, suspensionBehavior);
+        return;
+    }
     if (center->darwin) {
         fprintf(stderr, "CFNotificationCenterAddObserver: Darwin notify center not implemented on ravynOS\n");
     }
@@ -123,6 +136,7 @@ void CFNotificationCenterAddObserver(CFNotificationCenterRef center, const void 
 
 void CFNotificationCenterRemoveObserver(CFNotificationCenterRef center, const void *observer,
     CFNotificationName name, const void *object) {
+    if (center->distributed) { F16CFDistRemoveObserver(observer, name, object); return; }
     __CFLock(&center->lock);
     CFIndex out = 0;
     for (CFIndex i = 0; i < center->count; i++) {
@@ -143,6 +157,7 @@ void CFNotificationCenterRemoveObserver(CFNotificationCenterRef center, const vo
 }
 
 void CFNotificationCenterRemoveEveryObserver(CFNotificationCenterRef center, const void *observer) {
+    if (center->distributed) { F16CFDistRemoveEveryObserver(observer); return; }
     __CFLock(&center->lock);
     CFIndex out = 0;
     for (CFIndex i = 0; i < center->count; i++) {
@@ -188,10 +203,18 @@ static void __CFNCPost(CFNotificationCenterRef center, CFStringRef name, const v
 
 void CFNotificationCenterPostNotification(CFNotificationCenterRef center, CFNotificationName name,
     const void *object, CFDictionaryRef userInfo, Boolean deliverImmediately) {
+    if (center->distributed) {
+        F16CFDistPost(name, object, userInfo, deliverImmediately ? kCFNotificationDeliverImmediately : 0);
+        return;
+    }
     __CFNCPost(center, name, object, userInfo);
 }
 
 void CFNotificationCenterPostNotificationWithOptions(CFNotificationCenterRef center, CFNotificationName name,
     const void *object, CFDictionaryRef userInfo, CFOptionFlags options) {
+    if (center->distributed) {
+        F16CFDistPost(name, object, userInfo, options);
+        return;
+    }
     __CFNCPost(center, name, object, userInfo);
 }

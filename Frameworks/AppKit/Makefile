@@ -3,6 +3,7 @@
 
 MK_WERROR = no
 FRAMEWORK = AppKit
+FMWK_VERSION = C
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 # xkeyboard-config needs meson (not in the host toolchain yet); layouts are
@@ -579,6 +580,7 @@ RESOURCES = Info.plist en.lproj de.lproj fr.lproj \
 	NSKeyboardBinding/StandardKeyBindings.keyBindings
 
 CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+    -I${.OBJDIR}/hdr \
     -I${.CURDIR:H} -I${.CURDIR}/Headers -I${.CURDIR:H}/Foundation/Headers \
     -I${.CURDIR:H}/Foundation/platform_posix \
     -I${.CURDIR} -I${.OBJDIR} -I${ROOT_SOURCE_DIR}/CoreServices \
@@ -586,12 +588,14 @@ CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${ROOT_SOURCE_DIR}/Frameworks/CoreText/fontconfig/include \
 	-I${ROOT_SOURCE_DIR}/Frameworks/CoreText/fontconfig/fontconfig \
 	-I${ROOT_SOURCE_DIR}/Libraries/zlib \
-	-D_BuildingFramework -DFREETYPE_PRESENT -pthread -I${.OBJDIR}/hdr
+	-D_BuildingFramework -DFREETYPE_PRESENT -pthread
 
+# LC versions per SDK AppKit.tbd (MacOSX26.2.sdk): cur 2685.30.107 compat 45.
 LDFLAGS = -pthread -F${SYSROOT_DIR}/System/Library/Frameworks -framework Foundation -framework CoreFoundation \
     -framework CoreGraphics -framework CoreText -framework CoreData \
     -framework QuartzCore -framework OpenGL -framework Onyx2D \
-	-lfontconfig -lxml2 ${SYSROOT_DIR}/usr/lib/libiconv.2.dylib ${SYSROOT_DIR}/usr/lib/liblzma.5.dylib -lz -lobjc -lSystem
+	-lfontconfig -lxml2 ${SYSROOT_DIR}/usr/lib/libiconv.2.dylib ${SYSROOT_DIR}/usr/lib/liblzma.5.dylib -lz -lobjc -lSystem \
+	-Wl,-current_version,2685.30.107 -Wl,-compatibility_version,45
 
 # fontconfig is linked statically (libfontconfig.a, built by
 # Frameworks/CoreText/fontconfig).  Not available yet: an OpenGL implementation, and CGSOrderedWindowNumbers (declared extern in
@@ -643,22 +647,21 @@ clean-deps:
 
 
 fmwk-install-hook:
-	-mv ${FRAMEWORK}.framework/Versions/A/Resources/NSKeyboardBinding/StandardKeyBindings.keyBindings \
-		${FRAMEWORK}.framework/Versions/A/Resources/
-	-rmdir ${FRAMEWORK}.framework/Versions/A/Resources/NSKeyboardBinding
+	-mv ${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources/NSKeyboardBinding/StandardKeyBindings.keyBindings \
+		${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources/
+	-rmdir ${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources/NSKeyboardBinding
 .for lproj in en.lproj fr.lproj de.lproj
 	-cp -R ${.CURDIR}/NSSystemInfoPanel/${lproj}/NSSystemInfoPanel.nib \
-                ${FRAMEWORK}.framework/Versions/A/Resources/${lproj}/
+                ${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources/${lproj}/
 .endfor
 .for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
 	mkdir -p ${dir}
 	rm -rf ${dir}/${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
-# Apple SDK links AppKit at .../AppKit.framework/Versions/C/AppKit.  ravyn
-# builds the binary at Versions/A; expose the Apple-faithful path as the
-# current version so unmodified Mac binaries load without a staging shim
-# (Apple: AppKit.framework/Versions/C is the current version).
-	ln -sfn A ${dir}/${FRAMEWORK}.framework/Versions/C
+# Binary now lives at Versions/C (Apple SDK layout, FMWK_VERSION=C above);
+# keep a Versions/A alias only so in-tree diagnostic relinkers that still
+# reference the old A path keep working. Stock binaries use C/Current.
+	ln -sfn C ${dir}/${FRAMEWORK}.framework/Versions/A
 .endfor
 # Keyboard layouts (xkeyboard-config) are installed separately once a
 # guest keyboard path exists.

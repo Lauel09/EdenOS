@@ -51,7 +51,8 @@
     int stride;
     uint8_t *data;
     int offset;
-    int size;
+    int size;     /* exact frame bytes: stride * height */
+    int mapSize;  /* page-rounded mmap length of size */
     O2Context *ctx, *ctx2;
     void *ctxPixels;
     void *ctx2Pixels;

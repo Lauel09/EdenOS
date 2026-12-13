@@ -15,8 +15,11 @@ HEADERS= \
 RESOURCES=Info.plist
 CFLAGS+= -I${.CURDIR:H} -fblocks -Wno-implicit-function-declaration
 LDFLAGS+= -Wl,-upward_library,${SYSROOT_DIR}/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
+# LC versions: SDK ImageIO.tbd (MacOSX26.2.sdk) carries no version fields;
+# host LC_ID is 1.0.0/1.0.0 (host dyld_info, per F13).
 LDFLAGS+= -F${SYSROOT_DIR}/System/Library/Frameworks \
-	-framework CoreGraphics -framework Foundation -framework CoreFoundation -lobjc -lSystem
+	-framework CoreGraphics -framework Foundation -framework CoreFoundation -lobjc -lSystem \
+	-Wl,-current_version,1.0.0 -Wl,-compatibility_version,1.0.0
 
 fmwk-install-hook:
 .for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/

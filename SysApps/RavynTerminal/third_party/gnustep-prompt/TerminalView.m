@@ -35,6 +35,8 @@
 #include <sys/wait.h>
 #include <sys/stat.h>
 #include <pwd.h>
+#include <stdlib.h>
+#define A23LOG(...) do { if (!getenv("A23_TRACE_OFF")) NSLog(__VA_ARGS__); } while (0)
 #ifdef __linux__
 #include <sys/prctl.h>
 #include <dirent.h>
@@ -234,24 +236,32 @@ static NSUInteger cleanup_count;
       _boldFont = RETAIN ([[NSFontManager sharedFontManager]
           convertFont:_font
           toHaveTrait:NSBoldFontMask]);
+      NSLog(@"A20KEYDIAG termViewInit afterBold bold=%@", _boldFont);
       _cellWidth = ceil (
           [@"M"
               sizeWithAttributes:[NSDictionary
                                      dictionaryWithObject:_font
                                                    forKey:NSFontAttributeName]]
               .width);
+      NSLog(@"A20KEYDIAG termViewInit afterCellW %.1f", _cellWidth);
       _cellHeight = ceil ([_font ascender] - [_font descender]);
+      NSLog(@"A20KEYDIAG termViewInit afterCellH %.1f", _cellHeight);
       _history = [[TerminalHistory alloc] init];
+      NSLog(@"A20KEYDIAG termViewInit historyDone");
       _pendingInput = [[NSMutableData alloc] init];
+      NSLog(@"A20KEYDIAG termViewInit pendingDone");
       CGFloat scrollerWidth = [NSScroller scrollerWidth];
+      NSLog(@"A20KEYDIAG termViewInit scrollerWidth %.1f", scrollerWidth);
       _historyScroller = [[NSScroller alloc]
           initWithFrame:NSMakeRect (0, 0, scrollerWidth, frame.size.height)];
       [_historyScroller
           setAutoresizingMask:NSViewMaxXMargin | NSViewHeightSizable];
       [_historyScroller setTarget:self];
       [_historyScroller setAction:@selector (scrollHistory:)];
+      NSLog(@"A20KEYDIAG termViewInit scrollerDone");
       [self addSubview:_historyScroller];
       RELEASE (_historyScroller);
+      NSLog(@"A20KEYDIAG termViewInit scrollerAdded");
       _rows = MAX (2, (int)(frame.size.height / _cellHeight));
       _columns = MAX (
           2, (int)(MAX (0, frame.size.width - scrollerWidth) / _cellWidth));
@@ -276,6 +286,7 @@ static NSUInteger cleanup_count;
 
 - (void)dealloc
 {
+  A23LOG(@"A23 termViewDealloc");
   [[NSNotificationCenter defaultCenter] removeObserver:self];
   [self stop];
   if (_terminal)
@@ -397,6 +408,7 @@ static NSUInteger cleanup_count;
 
 - (BOOL)becomeFirstResponder
 {
+  A23LOG(@"A23 becomeFirstResponder");
   _blinkOn = YES;
   _lastBlink = [NSDate timeIntervalSinceReferenceDate];
   [[self window] setAcceptsMouseMovedEvents:YES];
@@ -407,6 +419,7 @@ static NSUInteger cleanup_count;
 
 - (BOOL)resignFirstResponder
 {
+  A23LOG(@"A23 resignFirstResponder");
   [_terminal focusChanged:NO];
   [self setNeedsDisplay:YES];
   return YES;
@@ -447,6 +460,7 @@ static NSUInteger cleanup_count;
 
 - (void)windowFocusChanged:(NSNotification *)notification
 {
+  A23LOG(@"A23 windowFocusChanged name=%@", [notification name]);
   /* Show the cursor immediately on either side of a focus change. */
   _blinkOn = YES;
   _lastBlink = [NSDate timeIntervalSinceReferenceDate];
@@ -784,6 +798,7 @@ static NSUInteger cleanup_count;
 
 - (void)viewDidMoveToWindow
 {
+  A23LOG(@"A23 viewDidMoveToWindow");
   [super viewDidMoveToWindow];
   [self updateWindowSizeHints];
 }
@@ -1250,11 +1265,18 @@ static NSUInteger cleanup_count;
       ? [NSString stringWithFormat:@"Prompt — %@ — %@", _directory, process]
       : [NSString stringWithFormat:@"Prompt — %@", _directory];
   if (![[[self window] title] isEqual:title])
-    [[self window] setTitle:title];
+    {
+      A23LOG(@"A23 setTitle %@", title);
+      [[self window] setTitle:title];
+      A23LOG(@"A23 setTitleDone");
+    }
 }
 
 - (void)poll:(NSTimer *)timer
 {
+  static unsigned a23polls = 0;
+  if ((++a23polls % 250) == 0)
+    A23LOG(@"A23 poll tick=%u master=%d child=%d", a23polls, _master, _child);
   NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
   if (_transparency > 0 && !_transparencySampleOnMoveOnly
       && now - _lastWallpaperUpdate >= _transparencySampleInterval)
@@ -1297,6 +1319,15 @@ static NSUInteger cleanup_count;
           if (count == 0 || (errno != EAGAIN && errno != EWOULDBLOCK))
             finished = YES;
           break;
+        }
+    }
+  if (finished)
+    {
+      static BOOL a23finLogged = NO;
+      if (!a23finLogged)
+        {
+          a23finLogged = YES;
+          A23LOG(@"A23 poll finished master=%d child=%d", _master, _child);
         }
     }
   if (!finished && [_pendingInput length])
@@ -1484,6 +1515,11 @@ static NSUInteger cleanup_count;
 
 - (void)drawRect:(NSRect)dirty
 {
+  static unsigned a23draws = 0;
+  unsigned a23n = ++a23draws;
+  BOOL a23trace = (a23n <= 40 || (a23n % 200) == 0);
+  if (a23trace)
+    A23LOG(@"A23 drawRect enter n=%u dirty=%.0f,%.0f %.0fx%.0f", a23n, dirty.origin.x, dirty.origin.y, dirty.size.width, dirty.size.height);
   [_backgroundColor set];
   NSRectFill (dirty);
   BOOL wallpaperDrawn = [self drawWallpaper:dirty];
@@ -1658,6 +1694,8 @@ static NSUInteger cleanup_count;
       [text drawAtPoint:NSMakePoint (box.origin.x + 12, box.origin.y + 8)
           withAttributes:attributes];
     }
+  if (a23trace)
+    A23LOG(@"A23 drawRect exit n=%u", a23n);
 }
 
 - (void)keyDown:(NSEvent *)event

@@ -94,9 +94,20 @@ static WSAppRecord *WSAppForMessage(NSMutableDictionary *apps, PortMessage *msg)
     return nil;
 }
 
+/* A20 (R34): send true wire size (header..data+len); full-struct
+ * 128KiB sends poisoned the sender in the guest (R33 wire-size guilty,
+ * symmetric for WS->app sends). len now precedes data (message.h). */
 static inline kern_return_t WSSendMessage(Message *msg, mach_msg_timeout_t timeout) {
+    /* R35: RPC replies keep full-size send - PortMessage clients read
+     * the trailing len field at the old offset (R34 truncation broke
+     * display enumeration: SCREEN-H garbage). Computed size applies
+     * only to inline app-bound messages. */
+    mach_msg_size_t sz = (msg->code == MSG_ID_RPC)
+        ? (mach_msg_size_t)(sizeof(*msg) - sizeof(mach_msg_trailer_t))
+        : (mach_msg_size_t)(offsetof(Message, data) + msg->len);
+    msg->header.msgh_size = sz;
     kern_return_t r = mach_msg((mach_msg_header_t *)msg, MACH_SEND_MSG|MACH_SEND_TIMEOUT,
-        sizeof(*msg) - sizeof(mach_msg_trailer_t), 0, MACH_PORT_NULL, timeout, MACH_PORT_NULL);
+        sz, 0, MACH_PORT_NULL, timeout, MACH_PORT_NULL);
     free(msg);
     return r;
 }
@@ -391,6 +402,15 @@ static NSString *_pathForPID(pid_t pid) {
     NSRect fbBounds = [fb geometry];
     winrec.bufSize = ([fb getDepth]/8) * fbBounds.size.width * fbBounds.size.height;
 
+    /* The surface is 4*w*h bytes in the fb-sized shm; refuse windows (or
+     * resizes) whose surface would overrun it on smaller displays. */
+    if(!(data->w > 0) || !(data->h > 0) ||
+       4.0 * data->w * data->h > (double)winrec.bufSize) {
+        NSLog(@"windowCreate surface %gx%g exceeds framebuffer backing %lu",
+              data->w, data->h, (unsigned long)winrec.bufSize);
+        return 0;
+    }
+
     int shmfd = shm_open([winrec.shmPath cString], O_RDWR|O_CREAT, 0600);
     if(shmfd < 0) {
         NSLog(@"Cannot open shm fd: %s", strerror(errno));
@@ -449,6 +469,12 @@ static NSString *_pathForPID(pid_t pid) {
     WSWindowRecord *winrec = [app windowWithID:data->windowID];
     if(winrec == nil) {
         NSLog(@"windowModify for unknown window %u", (unsigned)data->windowID);
+        return;
+    }
+    if(!(data->w > 0) || !(data->h > 0) ||
+       4.0 * data->w * data->h > (double)winrec.bufSize) {
+        NSLog(@"windowModify surface %gx%g exceeds backing %lu, keeping frame",
+              data->w, data->h, (unsigned long)winrec.bufSize);
         return;
     }
     int oldState = winrec.state;
@@ -2168,7 +2194,20 @@ static NSString *_pathForPID(pid_t pid) {
     BOOL inMenuBar = NO;
     if(event->code == NSKeyDown || event->code == NSKeyUp) {
         /* Key events belong to the key window of the active app.  curWindow
-         * can be nil at startup: never dereference it blindly. */
+         * can be nil at startup: never dereference it blindly.  A24: repair
+         * a nil/stale curWindow from the active app's first visible window
+         * (same rule as switchFromApp:toWindow:) instead of sending a
+         * windowID=0 key event, which AppKit resolves to mainWindow and
+         * drops when that is nil too. */
+        if(curWindow == nil && curApp != nil) {
+            for(int i = 0; i < [[curApp windows] count]; ++i) {
+                WSWindowRecord *win = [[curApp windows] objectAtIndex:i];
+                if(win.state == HIDDEN || win.state == MINIMIZED || win.state == CLOSED)
+                    continue;
+                curWindow = win;
+                break;
+            }
+        }
         event->windowID = (curWindow == nil) ? 0 : curWindow.number;
     } else {
         /* A20: the compositor menu bar (drawMenuBarIntoContext:) spans the
@@ -2280,6 +2319,20 @@ static NSString *_pathForPID(pid_t pid) {
             noControl.origin.x += NSWindowControlDiameter*3;
             if(!inMenuBar && (window.styleMask & NSTitledWindowMask) &&
                window.state == NORMAL && NSPointInRect(pos, noControl)) {
+                /* A24: a title-bar press on an inactive app's window
+                 * activates that app first (Apple click-to-activate),
+                 * then starts the drag; previously the drag swallowed
+                 * the press and keys kept going to the old active app. */
+                if(![app skipSwitcher] && app != curApp) {
+                    [self deactivateApp:curApp];
+                    curApp = app;
+                    curWindow = window;
+                    [self activateApp:curApp];
+                }
+                if(getenv("A24_TRACE") != NULL)
+                    NSLog(@"A24-H2F titlebarDown win=%u app=%@ curWin=%u",
+                          window.number, app ? [app bundleID] : @"nil",
+                          curWindow ? curWindow.number : 0);
                 [window moveByX:event->dx Y:event->dy];
                 //[self updateClientWindowState:window];
                 inDrag = YES;
@@ -2339,18 +2392,32 @@ static NSString *_pathForPID(pid_t pid) {
         }
     }
 
-    if(app == nil)
+    if(app == nil) {
+        if(getenv("A24_TRACE") != NULL &&
+           (event->code == NSKeyDown || event->code == NSKeyUp))
+            NSLog(@"A24-H2 keyDropNilApp code=%u keycode=%u winID=%u",
+                  event->code, event->keycode, event->windowID);
         return YES;
+    }
 
     /* For key events `window` is nil; preserve the key window's ID set above
      * instead of overwriting it with 0 (the AppKit event lookup needs it). */
     if(window != nil)
         event->windowID = window.number;
 
-    return [self sendInlineData:event
-                         length:sizeof(struct mach_event)
-                       withCode:CODE_INPUT_EVENT
-                          toPort:[app port]];
+    {
+        BOOL sent = [self sendInlineData:event
+                                  length:sizeof(struct mach_event)
+                                withCode:CODE_INPUT_EVENT
+                                  toPort:[app port]];
+        if(getenv("A24_TRACE") != NULL &&
+           (event->code == NSKeyDown || event->code == NSKeyUp))
+            NSLog(@"A24-H2 keySend code=%u keycode=%u winID=%u curWin=%u app=%@ pid=%u port=%u sent=%d",
+                  event->code, event->keycode, event->windowID,
+                  curWindow ? curWindow.number : 0,
+                  [app bundleID], [app pid], [app port], sent ? 1 : 0);
+        return sent;
+    }
 }
 
 - (void)updateClientWindowState:(WSWindowRecord *)window {

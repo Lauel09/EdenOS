@@ -28,6 +28,7 @@ INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
 SRCS = A8CFInit.c \
 	A8CFNotificationCenter.c \
+	F16CFDistClient.c \
 	A8CFStringTokenizer.c \
 	A8CFFileDescriptor.c \
 	A8NSConstants.c \
@@ -105,6 +106,8 @@ SRCS = A8CFInit.c \
 	CFUnicodePrecomposition.c \
 	CFUserNotification.c \
 	CFUtilities.c \
+	CFXPCBridge.c \
+	F15Shim.c \
 	CFVersion.c \
 	CFWindowsUtilities.c \
 	CFXMLInputStream.c \

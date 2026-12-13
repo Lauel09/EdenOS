@@ -33,14 +33,19 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 +(Class)cellClass {
-    if ([cellClassDictionary objectForKey:[[self class] description]] == nil)
+    /* [[self class] description] is fragile for Class receivers (our
+     * -description routes through the metaclass and can yield a bad
+     * key); NSStringFromClass(self) is the stable class-name key. */
+    NSString *key = NSStringFromClass(self);
+    NSLog(@"A13-CELLCLASS lookup key=%@", key);
+    if ([cellClassDictionary objectForKey:key] == nil)
         [self setCellClass:[NSCell class]];
 
-    return [cellClassDictionary objectForKey:[[self class] description]];
+    return [cellClassDictionary objectForKey:key];
 }
 
 +(void)setCellClass:(Class)aClass {
-    [cellClassDictionary setObject:aClass forKey:[[self class] description]];
+    [cellClassDictionary setObject:aClass forKey:NSStringFromClass(self)];
 }
 
 -(void)encodeWithCoder:(NSCoder *)coder {
@@ -65,8 +70,11 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
 -initWithFrame:(NSRect)frame {
    [super initWithFrame:frame];
-// FIX, verify in subclasses
-    [self setCell:[[[[[self class] cellClass] alloc] init] autorelease]];
+   Class cc = [[self class] cellClass];
+   NSLog(@"A13-CELLCLASS got class=%@", NSStringFromClass(cc));
+   NSCell *cell = [[[cc alloc] init] autorelease];
+   NSLog(@"A13-CELLCLASS allocInit done cell=%@", cell);
+   [self setCell:cell];
    return self;
 }
 

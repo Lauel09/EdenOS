@@ -129,13 +129,18 @@ struct mach_activation_data {
     uint32_t active;
 };
 
+/* A20 (R33/R34): len moved before data so sends can use their true
+ * wire size (offsetof(data)+len). Full 128KiB mach sends poisoned the
+ * sender's heap pool in the guest (wire-size guilty, BULKTEST R33);
+ * computed-size sends are both safe and correct MIG practice. Struct
+ * size is unchanged (field reorder only). */
 typedef struct {
     mach_msg_header_t header;
     char bundleID[128];
     unsigned int code;
     unsigned int pid;
-    unsigned char data[128*1024]; // 128 KB
     unsigned int len;
+    unsigned char data[128*1024]; // 128 KB
 #ifdef WINDOWSERVER
     mach_msg_trailer_t trailer;
 #endif
@@ -165,8 +170,8 @@ typedef struct {
     char bundleID[128];
     unsigned int code;
     unsigned int pid;
-    unsigned char data[128*1024];
     unsigned int len;
+    unsigned char data[128*1024];
     mach_msg_trailer_t trailer;
 } ReceiveMessage;
 #endif

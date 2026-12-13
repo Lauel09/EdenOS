@@ -130,6 +130,7 @@ int SLSGetWindowFlushSeed(CGSConnectionID cid, CGSWindowID wid,
 /* spec 6.1: CGSize returned by value in two FP registers. */
 CGSize SLSGetWindowSize(CGSConnectionID cid);
 int SLSGetWindowEventMask(CGSConnectionID cid, CGSWindowID wid, int *mask);
+int SLSSetWindowEventMask(CGSConnectionID cid, CGSWindowID wid, int mask);
 int SLSReleaseWindow(CGSConnectionID cid, CGSWindowID wid);
 int SLSGetWindowList(CGSConnectionID cid, CGSConnectionID targetCID, int maxCount,
                      CGSWindowID *list, int *outCount);

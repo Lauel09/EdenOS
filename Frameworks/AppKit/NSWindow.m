@@ -352,7 +352,6 @@ const float WSWindowEdgePad = 2;
 }
 
 -(void)dealloc {
-    NSLog(@"A20-DEALLOC win=%d", _number);
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     if(_context)
         [_context release];

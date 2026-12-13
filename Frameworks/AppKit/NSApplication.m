@@ -9,10 +9,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <sys/param.h>
 #import <mach/mach.h>
+extern void _objc_autoreleasePoolPrint(void);
 #import <servers/bootstrap.h>
 #import <Foundation/NSSocket_bsd.h>
 #import <Foundation/NSSelectInputSource.h>
 #import <AppKit/NSApplication.h>
+
 #import <AppKit/NSWindow-Private.h>
 #import <AppKit/NSPanel.h>
 #import <AppKit/NSMenu.h>
@@ -58,6 +60,13 @@ static inline kern_return_t WsAppSend(void *msg, mach_msg_size_t size, mach_msg_
         size, 0, MACH_PORT_NULL, timeout, MACH_PORT_NULL);
     free(msg);
     return r;
+}
+/* A20: Message sends use their true wire size (header..data+len);
+ * full-struct 128KiB sends pool-poisoned the sender (R33). */
+static inline kern_return_t WsAppSendMessage(Message *msg, mach_msg_timeout_t timeout) {
+    mach_msg_size_t sz = (mach_msg_size_t)(offsetof(Message, data) + msg->len);
+    msg->header.msgh_size = sz;
+    return WsAppSend(msg, sz, timeout);
 }
 
 NSString * const NSModalPanelRunLoopMode=@"NSModalPanelRunLoopMode";
@@ -163,6 +172,76 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
     return nil;
 }
 
+-(void)_handleWindowStateData:(NSDictionary *)boxed {
+    NSData *d = [boxed objectForKey:@"data"];
+    int pid = [[boxed objectForKey:@"pid"] intValue];
+    NSString *senderBundle = [boxed objectForKey:@"bundleID"];
+    struct wsRPCWindow *data = (struct wsRPCWindow *)[d bytes];
+    if([d length] != sizeof(struct wsRPCWindow)) {
+        NSLog(@"WINDOW_STATE: bad size %d", (int)[d length]);
+        return;
+    }
+    int _id = data->windowID;
+    if([senderBundle isEqualToString:@"com.ravynos.Dock"]) {
+        NSMutableDictionary *md = [NSMutableDictionary new];
+        [md setObject:[NSNumber numberWithInt:pid] forKey:@"ProcessID"];
+        [md setObject:senderBundle forKey:@"BundleID"];
+        [md setObject:[NSNumber numberWithInt:_id] forKey:@"WindowID"];
+        [md setObject:[NSNumber numberWithInt:data->state] forKey:@"State"];
+        [[NSNotificationCenter defaultCenter]
+            postNotificationName:@"WSWindowDidChangeState" object:nil
+                          userInfo:md];
+        if(![senderBundle isEqualToString:@"com.ravynos.Dock"])
+            return;
+    }
+    NSWindow *window = [self windowWithWindowNumber:_id];
+    if(window == nil) {
+        NSLog(@"WINDOW_STATE: ID %u, not found in window list!", _id);
+        return;
+    }
+    [window processStateUpdate:data];
+}
+
+-(void)_handleActivationData:(NSDictionary *)boxed {
+    int active = [[boxed objectForKey:@"active"] intValue];
+    int windowID = [[boxed objectForKey:@"windowID"] intValue];
+    int pid = [[boxed objectForKey:@"pid"] intValue];
+    NSString *senderBundle = [boxed objectForKey:@"bundleID"];
+    NSLog(@"A13KEYDIAG activation active=%d winID=%d", active, windowID);
+    if(active == 1 && windowID != 0) {
+        NSWindow *win = [self windowWithWindowNumber:windowID];
+        if(win)
+            [win _showForActivation];
+    }
+    NSLog(@"A13KEYDIAG activationDone");
+    if(active && !_isActive)
+        [[NSNotificationCenter defaultCenter]
+            postNotificationName:NSApplicationWillBecomeActiveNotification
+                          object:self];
+    else if(!active && _isActive)
+        [[NSNotificationCenter defaultCenter]
+            postNotificationName:NSApplicationWillResignActiveNotification
+                          object:self];
+    _isActive = active;
+    [self _checkForAppActivation];
+
+    if([senderBundle isEqualToString:@"com.ravynos.SystemUIServer"]) {
+        NSMutableDictionary *md = [NSMutableDictionary new];
+        [md setObject:[NSNumber numberWithInt:pid] forKey:@"ProcessID"];
+        [md setObject:senderBundle forKey:@"BundleID"];
+        [[NSNotificationCenter defaultCenter]
+            postNotificationName: (_isActive ? NSApplicationDidBecomeActiveNotification
+                                             : NSApplicationDidResignActiveNotification)
+                           object:nil
+                         userInfo:md];
+    } else {
+        [[NSNotificationCenter defaultCenter]
+            postNotificationName: (_isActive ? NSApplicationDidBecomeActiveNotification
+                                             : NSApplicationDidResignActiveNotification)
+                            object:self];
+    }
+}
+
 -(void)machServiceLoop:(id)object {
     //NSLog(@"starting mach service loop");
     NSTimeInterval lastClickTime = 0;
@@ -181,7 +260,6 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
         else {
             switch(msg->header.msgh_id) {
                 case MSG_ID_INLINE:
-                    NSLog(@"A20-MACH code=%u pid=%d len=%d", msg->code, msg->pid, msg->len);
                     switch(msg->code) {
                         case CODE_WINDOW_STATE: {
                             if(msg->len != sizeof(struct wsRPCWindow)) {
@@ -189,31 +267,23 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
                                         msg->len, sizeof(struct wsRPCWindow));
                                 break;
                             }
-                            struct wsRPCWindow *data = (struct wsRPCWindow *)msg->data;
-                            int _id = data->windowID;
-
-                            if([bundleID isEqualToString:@"com.ravynos.Dock"]) {
-                                NSMutableDictionary *md = [NSMutableDictionary new];
-                                [md setObject:[NSNumber numberWithInt:msg->pid] forKey:@"ProcessID"];
-                                [md setObject:[NSString stringWithCString:msg->bundleID] forKey:@"BundleID"];
-                                [md setObject:[NSNumber numberWithInt:_id] forKey:@"WindowID"];
-                                [md setObject:[NSNumber numberWithInt:data->state] forKey:@"State"];
-
-                                [[NSNotificationCenter defaultCenter]
-                                    postNotificationName:@"WSWindowDidChangeState" object:nil
-                                    userInfo:md];
-
-                                // We're done here if this message wasn't about Dock.
-                                if(strcmp(msg->bundleID, "com.ravynos.Dock"))
-                                    break;
+                            /* A20: processStateUpdate mutates window state
+                             * (visible/mini/zoom/frame/style) and may post
+                             * notifications; Apple applies WS state on the
+                             * main thread. Doing it on the mach service
+                             * thread races main-thread draw/event handling
+                             * of the same windows (pool-drain crash family,
+                             * R22). Box a copy and hop to main thread. */
+                            {
+                                NSDictionary *boxed = [NSDictionary dictionaryWithObjectsAndKeys:
+                                    [NSData dataWithBytes:msg->data length:msg->len], @"data",
+                                    [NSNumber numberWithInt:msg->pid], @"pid",
+                                    [NSString stringWithCString:msg->bundleID], @"bundleID",
+                                    nil];
+                                [self performSelectorOnMainThread:@selector(_handleWindowStateData:)
+                                                       withObject:boxed
+                                                    waitUntilDone:NO];
                             }
-
-                            NSWindow *window = [self windowWithWindowNumber:_id];
-                            if(window == nil) {
-                                NSLog(@"WINDOW_STATE: ID %u, not found in window list!", _id);
-                                break;
-                            }
-                            [window processStateUpdate:data];
                             break;
                         }
                         // and all of these should really use Quartz Event Services
@@ -227,6 +297,16 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
                             NSWindow *window = (me.windowID == 0)
                                 ? [self mainWindow]
                                 : [self windowWithWindowNumber:me.windowID];
+                            /* A24-H3 (A20-owned file, marker only): proves
+                             * the mach thread received and resolved a
+                             * mouse/key event before posting it. */
+                            if(getenv("A24_TRACE") != NULL &&
+                               (me.code == NSKeyDown || me.code == NSKeyUp ||
+                                me.code == NSLeftMouseDown || me.code == NSLeftMouseUp))
+                                NSLog(@"A24-H3 code=%d winID=%u win=%s keycode=%u charsIg=%s",
+                                      me.code, me.windowID,
+                                      window ? NSStringFromClass([window class]).UTF8String : "nil",
+                                      me.keycode, me.charsIg);
 
                             // translate screen to window coords
                             me.x -= [window frame].origin.x;
@@ -445,39 +525,23 @@ static NSMenuItem *itemWithTag(NSMenu *root, int tag) {
                                 break;
                             }
                             memcpy(&data, msg->data, sizeof(data));
-                            NSLog(@"A13KEYDIAG activation active=%d winID=%d", data.active, data.windowID);
-                            if(data.active == 1 && data.windowID != 0) {
-                                NSWindow *win = [self windowWithWindowNumber:data.windowID];
-                                if(win)
-                                    [win _showForActivation];
-                            }
-                            NSLog(@"A13KEYDIAG activationDone");
-                            if(data.active && !_isActive)
-                                [[NSNotificationCenter defaultCenter]
-                                    postNotificationName:NSApplicationWillBecomeActiveNotification
-                                                  object:self];
-                            else if(!data.active && _isActive)
-                                [[NSNotificationCenter defaultCenter]
-                                    postNotificationName:NSApplicationWillResignActiveNotification
-                                                  object:self];
-                            _isActive = data.active;
-                            [self _checkForAppActivation];
-
-                            if([bundleID isEqualToString:@"com.ravynos.SystemUIServer"]) {
-                                NSMutableDictionary *md = [NSMutableDictionary new];
-                                [md setObject:[NSNumber numberWithInt:msg->pid] forKey:@"ProcessID"];
-                                [md setObject:[NSString stringWithCString:msg->bundleID] forKey:@"BundleID"];
-
-                                [[NSNotificationCenter defaultCenter]
-                                    postNotificationName: (_isActive ? NSApplicationDidBecomeActiveNotification
-                                                                     : NSApplicationDidResignActiveNotification)
-                                                               object:nil
-                                                             userInfo:md];
-                            } else {
-                                [[NSNotificationCenter defaultCenter]
-                                    postNotificationName: (_isActive ? NSApplicationDidBecomeActiveNotification
-                                                                     : NSApplicationDidResignActiveNotification)
-                                                               object:self];
+                            /* A20: activation notifications and window
+                             * activation mutate AppKit state and invoke
+                             * observers; Apple posts them on the main
+                             * thread. The mach service thread must not do
+                             * this work directly (Terminal aborted when
+                             * observers ran on the mach thread): box the
+                             * data and hop to the main thread. */
+                            {
+                                NSDictionary *boxed = [NSDictionary dictionaryWithObjectsAndKeys:
+                                    [NSNumber numberWithInt:data.active], @"active",
+                                    [NSNumber numberWithInt:data.windowID], @"windowID",
+                                    [NSNumber numberWithInt:msg->pid], @"pid",
+                                    [NSString stringWithCString:msg->bundleID], @"bundleID",
+                                    nil];
+                                [self performSelectorOnMainThread:@selector(_handleActivationData:)
+                                                       withObject:boxed
+                                                    waitUntilDone:NO];
                             }
                             break;
                         }
@@ -864,7 +928,6 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     if(_mainMenu == nil)
         return;
 
-    NSLog(@"A20-MENU sendMenus enter title=%@", [_mainMenu title]);
     _tagAllMenus(_mainMenu, 1);
     NSMenu *menuCopy = [_mainMenu copy];
     [self _menuEnumerateAndChange:menuCopy];
@@ -874,7 +937,6 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
         forKeys:@[@"MainMenu"]];
 
     NSData *d = [NSKeyedArchiver archivedDataWithRootObject:dict];
-    NSLog(@"A20-MENU archived len=%d", (int)[d length]);
 
     Message *msg = WsAppMessage();
     msg->header.msgh_remote_port = _wsSvcPort;
@@ -888,7 +950,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     memcpy(msg->data, [d bytes], len);
     msg->len = len;
 
-    if(WsAppSend(msg, sizeof(*msg), 1000) != MACH_MSG_SUCCESS)
+    if(WsAppSendMessage(msg, 1000) != MACH_MSG_SUCCESS)
         NSLog(@"Failed to send menus to WS");
 
     /* Z0: also send a compact list of the top-level menu titles so
@@ -916,10 +978,12 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     int barLen = MIN([barData length], sizeof(barMsg->data));
     memcpy(barMsg->data, [barData bytes], barLen);
     barMsg->len = barLen;
-    if(WsAppSend(barMsg, sizeof(*barMsg), 1000) != MACH_MSG_SUCCESS)
-        NSLog(@"Failed to send menu-bar titles to WS");
+    {
+        kern_return_t barRet = WsAppSendMessage(barMsg, 1000);
+        if(barRet != MACH_MSG_SUCCESS)
+            NSLog(@"Failed to send menu-bar titles to WS (ret 0x%x)", barRet);
+    }
 
-    NSLog(@"A20-MENU sends done");
     [menuCopy release];
     /* archivedDataWithRootObject: returns an autoreleased NSData (Foundation
      * NSKeyedArchiver.m builds it with [NSMutableData data]); releasing it
@@ -937,7 +1001,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     strncpy(msg->data, [[url absoluteString] UTF8String], sizeof(msg->data));
     msg->len = strlen(msg->data);
 
-    if(WsAppSend(msg, sizeof(*msg), 1000) != MACH_MSG_SUCCESS)
+    if(WsAppSendMessage(msg, 1000) != MACH_MSG_SUCCESS)
         NSLog(@"Failed to send recent item to WS");
 }
 
@@ -973,7 +1037,7 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
     [d release];
     [dict release];
 
-    if(WsAppSend(msg, sizeof(*msg), 2000) != MACH_MSG_SUCCESS)
+    if(WsAppSendMessage(msg, 2000) != MACH_MSG_SUCCESS)
         NSLog(@"Failed to send NSStatusItem to WS");
 }
 
@@ -1155,15 +1219,11 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 
    NS_DURING
     [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidFinishLaunchingNotification object:self];
-    NSLog(@"A20-FIN didFinish post returned");
    NS_HANDLER
-    NSLog(@"A20-FIN exception %@: %@", [localException name], [localException reason]);
     [self reportException:localException];
    NS_ENDHANDLER
-   NSLog(@"A20-FIN finishLaunching returning");
 
    [pool release];
-   NSLog(@"A20-FIN pool drained");
 }
 
 -(void)_checkForReleasedWindows {
@@ -1230,22 +1290,17 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
 
     NS_DURING
      [self sendEvent:event];
-     NSLog(@"A20-RUN sendEvent returned type=%d", (int)[event type]);
 
     NS_HANDLER
-     NSLog(@"A20-RUN exception %@", [localException name]);
      [self reportException:localException];
     NS_ENDHANDLER
 
-    NSLog(@"A20-RUN checks type=%d", (int)[event type]);
     [self _checkForReleasedWindows];
     [self _checkForTerminate];
     NSLog(@"A13KEYDIAG runBeforePoolRelease");
-
-    /* A20-DIAG (R6 only, remove with root fix): leaking the per-event
-     * pool proves/disproves pool-drain over-release as the crash cause
-     * (R4/R5 died inside [pool release] after menu tracking). */
-    NSLog(@"A20-DIAG pool leaked");
+    if (getenv("A13_POOLPRINT") != NULL)
+        _objc_autoreleasePoolPrint();
+    [pool release];
     NSLog(@"A13KEYDIAG runAfterPoolRelease");
    }while(_isRunning);
 }
@@ -1285,14 +1340,11 @@ static int _tagAllMenus(NSMenu *menu, int tag) {
    [bar setFrameSize:NSMakeSize(NSWidth(screen),24.0)];
    NSPoint local=NSMakePoint(point.x-screen.origin.x,point.y-(NSMaxY(screen)-24.0));
    NSInteger index=[bar menuIndexAtPoint:local];
-   NSLog(@"A20-TRACK barDown point=(%.0f,%.0f) local=(%.0f,%.0f) idx=%d",
-         point.x, point.y, local.x, local.y, (int)index);
    if(index<0)
     return NO;
 
    [bar setHighlightedIndex:index];
    [_mainMenu _trackMenuBarItemAtIndex:index withEvent:event];
-   NSLog(@"A20-TRACK barTrack returned");
    return YES;
 }
 
@@ -1997,7 +2049,7 @@ standardAboutPanel] retain];
             msg->len = sizeof(pid);
             memcpy(msg->data, &pid, msg->len);
 
-            if(WsAppSend(msg, sizeof(*msg), 1000) != MACH_MSG_SUCCESS)
+            if(WsAppSendMessage(msg, 1000) != MACH_MSG_SUCCESS)
                 NSLog(@"Failed to send activation state to WS");
         }
         [[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationDidBecomeActiveNotification object:self];
@@ -2024,7 +2076,7 @@ standardAboutPanel] retain];
             msg->len = sizeof(pid);
             memcpy(msg->data, &pid, msg->len);
 
-            if(WsAppSend(msg, sizeof(*msg), 1000) != MACH_MSG_SUCCESS)
+            if(WsAppSendMessage(msg, 1000) != MACH_MSG_SUCCESS)
                 NSLog(@"Failed to send activation state to WS");
         }
         // Exposed menus are running tight event tracking loops and would remain visible when the app deactivates (making

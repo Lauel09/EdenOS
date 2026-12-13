@@ -15,6 +15,7 @@
 #include <mach/mig_errors.h>
 #include <mach/task.h>
 #include <servers/bootstrap.h>
+#include <CoreFoundation/CoreFoundation.h>
 
 #define RECV_BUFSZ 8192
 
@@ -52,8 +53,12 @@ struct swin {
 
 struct sconn {
     mach_port_t port[2];
+    mach_port_t client[2];     /* send rights to the client's 40202 ports */
+    struct sconn *next;        /* live connection list (event delivery) */
     int dead;
 };
+
+static struct sconn *g_conns;
 
 struct cleanup_arg {
     struct sconn *conn;
@@ -209,10 +214,29 @@ static void reply_error(mach_port_t reply_port, unsigned int req_bits,
 }
 
 static void handle_40202(mach_port_t reply_port, unsigned int req_bits,
-                         struct sconn *conn)
+                         struct sconn *conn, mach_msg_header_t *req)
 {
     if (conn == NULL)
         conn = calloc(1, sizeof(*conn));
+    /* The request carries the client's two receive ports (W5/W6: the first is
+     * the port SLSGetEventPort returns).  Keep a send right past the
+     * post-dispatch descriptor cleanup so input events can be delivered. */
+    uint32_t *mw = (uint32_t *)req;
+    if (conn != NULL && (req->msgh_bits & MACH_MSGH_BITS_COMPLEX) && mw[6] >= 2) {
+        mach_port_t c0 = mw[7], c1 = mw[10];
+        pthread_mutex_lock(&g_wlock);
+        if (c0 != MACH_PORT_NULL &&
+            mach_port_mod_refs(mach_task_self(), c0, MACH_PORT_RIGHT_SEND, 1)
+                == KERN_SUCCESS)
+            conn->client[0] = c0;
+        if (c1 != MACH_PORT_NULL &&
+            mach_port_mod_refs(mach_task_self(), c1, MACH_PORT_RIGHT_SEND, 1)
+                == KERN_SUCCESS)
+            conn->client[1] = c1;
+        conn->next = g_conns;
+        g_conns = conn;
+        pthread_mutex_unlock(&g_wlock);
+    }
     mach_port_t p0 = new_conn_port();
     mach_port_t p1 = new_conn_port();
     uint32_t ticket = rand32();
@@ -518,6 +542,19 @@ static void *cleanup_thread_main(void *arg)
         }
     }
     a->conn->dead = 1;
+    for (struct sconn **pp = &g_conns; *pp != NULL; pp = &(*pp)->next) {
+        if (*pp == a->conn) {
+            *pp = a->conn->next;
+            break;
+        }
+    }
+    for (int i = 0; i < 2; i++) {
+        if (a->conn->client[i] != MACH_PORT_NULL) {
+            mach_port_mod_refs(mach_task_self(), a->conn->client[i],
+                               MACH_PORT_RIGHT_SEND, -1);
+            a->conn->client[i] = MACH_PORT_NULL;
+        }
+    }
     pthread_mutex_unlock(&g_wlock);
     for (int i = 0; i < 2; i++) {
         if (a->conn->port[i] != MACH_PORT_NULL) {
@@ -533,6 +570,87 @@ static void *cleanup_thread_main(void *arg)
                        -1);
     free(a);
     return NULL;
+}
+
+/* ---- W7: input events to the connection event ports ----
+ * W2's hidd forwards IOHID events to clients of com.apple.iohideventsystem.
+ * The full host event record is not known yet (Docs/arm64/W7.md: the only
+ * observed host delivery to the event port is a 24-byte header-only message,
+ * id 0), so the server sends exactly that observed wakeup to the client's
+ * first 40202 port (the one SLSGetEventPort returns). */
+typedef struct __IOHIDEventSystemClient *IOHIDEventSystemClientRef;
+extern IOHIDEventSystemClientRef IOHIDEventSystemClientCreateSimpleClient(CFAllocatorRef);
+extern void IOHIDEventSystemClientRegisterEventCallback(IOHIDEventSystemClientRef,
+    void (*)(void *, void *, void *, void *), void *, void *);
+extern void IOHIDEventSystemClientScheduleWithRunLoop(IOHIDEventSystemClientRef,
+    CFRunLoopRef, CFStringRef);
+
+static int g_event_seq;
+
+static void deliver_event(void)
+{
+    int n = 0;
+    pthread_mutex_lock(&g_wlock);
+    g_event_seq++;
+    for (struct sconn *c = g_conns; c != NULL; c = c->next) {
+        if (c->dead || c->client[0] == MACH_PORT_NULL)
+            continue;
+        mach_msg_header_t h;
+        memset(&h, 0, sizeof(h));
+        h.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+        h.msgh_size = sizeof(h);
+        h.msgh_remote_port = c->client[0];
+        h.msgh_id = 0;
+        kern_return_t kr = mach_msg(&h, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
+                                    sizeof(h), 0, MACH_PORT_NULL, 10,
+                                    MACH_PORT_NULL);
+        if (kr == KERN_SUCCESS) {
+            n++;
+        } else if (kr == MACH_SEND_INVALID_DEST) {
+            mach_port_mod_refs(mach_task_self(), c->client[0],
+                               MACH_PORT_RIGHT_SEND, -1);
+            c->client[0] = MACH_PORT_NULL;
+        }
+    }
+    pthread_mutex_unlock(&g_wlock);
+    fprintf(stderr, "W7SKY event seq=%d delivered=%d\n", g_event_seq, n);
+    fflush(stderr);
+}
+
+static void hid_event_cb(void *target, void *refcon, void *sender, void *event)
+{
+    (void)target;
+    (void)refcon;
+    (void)sender;
+    (void)event;
+    deliver_event();
+}
+
+static void *hid_thread_main(void *arg)
+{
+    (void)arg;
+    IOHIDEventSystemClientRef client =
+        IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault);
+    if (client == NULL) {
+        fprintf(stderr, "W7SKY [EDEN-UNIMPL] no IOHIDEventSystemClient; "
+                "input events are not delivered\n");
+        fflush(stderr);
+        return NULL;
+    }
+    IOHIDEventSystemClientRegisterEventCallback(client, hid_event_cb, NULL, NULL);
+    IOHIDEventSystemClientScheduleWithRunLoop(client, CFRunLoopGetCurrent(),
+                                             kCFRunLoopDefaultMode);
+    fprintf(stderr, "W7SKY input client ready\n");
+    fflush(stderr);
+    CFRunLoopRun();
+    return NULL;
+}
+
+static void spawn_hid_thread(void)
+{
+    pthread_t th;
+    if (pthread_create(&th, NULL, hid_thread_main, NULL) == 0)
+        pthread_detach(th);
 }
 
 static void dispatch(mach_msg_header_t *h, struct sconn *conn)
@@ -573,7 +691,7 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn)
     static const uint32_t r30710[3] = {0, 1, 0};
     switch (id) {
     case 40202:
-        handle_40202(reply_port, req_bits, conn);
+        handle_40202(reply_port, req_bits, conn, h);
         break;
     case 40254:
         send_simple(reply_port, req_bits, id, 0, (uint32_t *)r40254, 4, 40);
@@ -678,6 +796,7 @@ int main(int argc, char **argv)
     fprintf(stderr, "W4SKY ready ports=%d CARenderServer=%u uuid=%s\n", ok,
             carender, g_uuid);
     fflush(stderr);
+    spawn_hid_thread();
     for (;;)
         pause();
     return 0;

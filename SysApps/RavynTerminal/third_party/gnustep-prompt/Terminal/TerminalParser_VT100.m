@@ -390,7 +390,7 @@ enum
   else if (code == '#' && charset[active] == 2)
     code = 0x00a3;
   size = 1;
-  if ([[NSCharacterSet nonBaseCharacterSet] longCharacterIsMember:code]
+  if (code <= 0xFFFF && [[NSCharacterSet nonBaseCharacterSet] characterIsMember:(unichar)code]
       || code == 0x200b || code == 0x200c || code == 0x200d || code == 0xfeff)
     size = 0;
   else if (code >= 0x1100

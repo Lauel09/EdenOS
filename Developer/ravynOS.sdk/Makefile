@@ -29,7 +29,9 @@ CLT_STUB_SYSLIBS = libsystem_platform.tbd libsystem_malloc.tbd \
 CLT_LIBSYSTEM_COPY = mkdir -p ${RAVYN_SDKROOT}/usr/lib/system && \
 	cp -f ${CLTSDK}/usr/lib/libSystem.tbd ${CLTSDK}/usr/lib/libSystem.B.tbd ${RAVYN_SDKROOT}/usr/lib/ && \
 	for lib in ${CLT_STUB_SYSLIBS}; do \
-		cp -f ${CLTSDK}/usr/lib/system/$$lib ${RAVYN_SDKROOT}/usr/lib/system/; \
+		if [ ! -f ${RAVYN_SDKROOT}/usr/lib/system/$${lib%.tbd}.dylib ]; then \
+			cp -f ${CLTSDK}/usr/lib/system/$$lib ${RAVYN_SDKROOT}/usr/lib/system/; \
+		fi; \
 	done
 .else
 CLT_LIBSYSTEM_COPY = :
@@ -120,7 +122,12 @@ all: ${PLATFORM_DIR} ${TOOLS}/unifdef .EXEC
 		${RAVYN_SDKROOT}/usr/include/os/
 .if "${.MAKE.OS}" == "Darwin"
 	for lib in ${CLT_STUB_LIBS}; do \
-	  if [ -f ${CLTSDK}/usr/lib/$$lib ]; then \
+	  real=$${lib%.tbd}.dylib; \
+	  case $$lib in \
+	    libobjc.tbd) real=libobjc.A.dylib ;; \
+	    libc++.tbd) real=libc++.1.dylib ;; \
+	  esac; \
+	  if [ -f ${CLTSDK}/usr/lib/$$lib ] && [ ! -f ${RAVYN_SDKROOT}/usr/lib/$$real ]; then \
 	    cp -f ${CLTSDK}/usr/lib/$$lib ${RAVYN_SDKROOT}/usr/lib/; \
 	  fi; \
 	done

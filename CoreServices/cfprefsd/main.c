@@ -1,0 +1,281 @@
+/*
+ * SPDX-License-Identifier: BSD-2-Clause
+ * Copyright (c) 2026 EdenOS Project
+ *
+ * /usr/sbin/cfprefsd — EdenOS clean-room Darwin preferences daemon & agent.
+ * Registers com.apple.cfprefsd.daemon (daemon mode) or
+ * com.apple.cfprefsd.agent (agent mode) via XPC Mach services.
+ */
+
+#include "bplist.h"
+#include "store.h"
+
+#include <dispatch/dispatch.h>
+#include <errno.h>
+#include <pwd.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/sysctl.h>
+#include <unistd.h>
+#include <xpc/xpc.h>
+
+enum {
+	CFPREFS_OP_GET           = 1,
+	CFPREFS_OP_SET           = 2,
+	CFPREFS_OP_SYNC          = 3,
+	CFPREFS_OP_COPY_KEY_LIST = 4,
+	CFPREFS_OP_APP_VALUE     = 5,
+	CFPREFS_OP_SHMEM_INFO    = 6,
+};
+
+static cfprefs_store_t g_store;
+static bool g_daemon_mode = false;
+
+static void detect_host_uuid(char *buf, size_t sz) {
+	size_t len = sz;
+	if (sysctlbyname("kern.uuid", buf, &len, NULL, 0) == 0 && len > 1 && buf[0] != '\0') {
+		buf[sz - 1] = '\0';
+		return;
+	}
+	/* Portable fallback if kern.uuid is absent during early bring-up */
+	snprintf(buf, sz, "00000000-0000-0000-0000-000000000000");
+}
+
+static void handle_message(xpc_connection_t peer, xpc_object_t req) {
+	if (xpc_get_type(req) != XPC_TYPE_DICTIONARY) return;
+
+	xpc_object_t reply = xpc_dictionary_create_reply(req);
+	if (!reply) return;
+
+	int64_t op = xpc_dictionary_get_int64(req, "CFPreferencesOperation");
+	const char *domain = xpc_dictionary_get_string(req, "CFPreferencesDomain");
+	bool any_user = xpc_dictionary_get_bool(req, "CFPreferencesAnyUser");
+	bool cur_host = xpc_dictionary_get_bool(req, "CFPreferencesCurrentHost");
+	cfprefs_user_scope_t u_scope = (g_daemon_mode || any_user)
+		? CFPREFS_USER_ANY : CFPREFS_USER_CURRENT;
+	cfprefs_host_scope_t h_scope = cur_host
+		? CFPREFS_HOST_CURRENT : CFPREFS_HOST_ANY;
+
+	switch (op) {
+	case CFPREFS_OP_GET: {
+		bp_node_t *dict = NULL;
+		uint32_t slot = 0, gen = 0;
+		int rc = cfprefs_store_get_domain(&g_store, domain, u_scope, h_scope,
+		                                  &dict, &slot, &gen);
+		if (rc == 0) {
+			uint8_t *buf = NULL;
+			size_t len = 0;
+			rc = bp_encode(dict, &buf, &len);
+			bp_free(dict);
+			if (rc == 0) {
+				xpc_dictionary_set_data(reply, "CFPreferencesPayload", buf, len);
+				xpc_dictionary_set_uint64(reply, "CFPreferencesShmemIndex", slot);
+				xpc_dictionary_set_uint64(reply, "CFPreferencesGeneration", gen);
+				free(buf);
+			}
+		}
+		xpc_dictionary_set_int64(reply, "CFPreferencesError", rc);
+		break;
+	}
+
+	case CFPREFS_OP_SET: {
+		size_t plen = 0;
+		const void *pdata = xpc_dictionary_get_data(req, "CFPreferencesPayload", &plen);
+		bp_node_t *updates = NULL;
+		int rc = 0;
+		if (pdata && plen > 0) {
+			rc = bp_decode((const uint8_t *)pdata, plen, &updates);
+		}
+		const char **del_keys = NULL;
+		size_t del_count = 0;
+		xpc_object_t del_arr = xpc_dictionary_get_value(req, "CFPreferencesDeleteKeys");
+		if (rc == 0 && del_arr && xpc_get_type(del_arr) == XPC_TYPE_ARRAY) {
+			del_count = xpc_array_get_count(del_arr);
+			if (del_count > 0) {
+				del_keys = calloc(del_count, sizeof(const char *));
+				if (!del_keys) {
+					rc = -ENOMEM;
+				} else {
+					for (size_t i = 0; i < del_count; i++) {
+						del_keys[i] = xpc_array_get_string(del_arr, i);
+					}
+				}
+			}
+		}
+		uint32_t slot = 0, gen = 0;
+		if (rc == 0) {
+			rc = cfprefs_store_apply_delta(&g_store, domain, u_scope, h_scope,
+			                               updates, del_keys, del_count,
+			                               &slot, &gen);
+		}
+		free(del_keys);
+		bp_free(updates);
+		if (rc == 0) {
+			xpc_dictionary_set_uint64(reply, "CFPreferencesShmemIndex", slot);
+			xpc_dictionary_set_uint64(reply, "CFPreferencesGeneration", gen);
+		}
+		xpc_dictionary_set_int64(reply, "CFPreferencesError", rc);
+		break;
+	}
+
+	case CFPREFS_OP_SYNC: {
+		uint32_t gen = 0;
+		int rc = cfprefs_store_sync(&g_store, domain, u_scope, h_scope, &gen);
+		if (rc == 0) {
+			xpc_dictionary_set_uint64(reply, "CFPreferencesGeneration", gen);
+		}
+		xpc_dictionary_set_int64(reply, "CFPreferencesError", rc);
+		break;
+	}
+
+	case CFPREFS_OP_COPY_KEY_LIST: {
+		bp_node_t *dict = NULL;
+		uint32_t slot = 0, gen = 0;
+		int rc = cfprefs_store_get_domain(&g_store, domain, u_scope, h_scope,
+		                                  &dict, &slot, &gen);
+		if (rc == 0 && dict && dict->type == BP_DICT) {
+			xpc_object_t keys = xpc_array_create(NULL, 0);
+			for (size_t i = 0; i < dict->u.dict.count; i++) {
+				const bp_node_t *k = dict->u.dict.entries[i].key;
+				if (k && k->type == BP_STRING) {
+					xpc_array_set_string(keys, XPC_ARRAY_APPEND, k->u.str.utf8);
+				}
+			}
+			xpc_dictionary_set_value(reply, "CFPreferencesKeyList", keys);
+			xpc_release(keys);
+		}
+		bp_free(dict);
+		xpc_dictionary_set_int64(reply, "CFPreferencesError", rc);
+		break;
+	}
+
+	case CFPREFS_OP_APP_VALUE: {
+		const char *key = xpc_dictionary_get_string(req, "CFPreferencesKey");
+		bp_node_t *val = NULL;
+		int tier = -1;
+		int rc = cfprefs_store_copy_app_value(&g_store, domain, key, &val, &tier);
+		if (rc == 0 && val) {
+			uint8_t *buf = NULL;
+			size_t len = 0;
+			rc = bp_encode(val, &buf, &len);
+			bp_free(val);
+			if (rc == 0) {
+				xpc_dictionary_set_data(reply, "CFPreferencesPayload", buf, len);
+				xpc_dictionary_set_int64(reply, "CFPreferencesTier", tier);
+				free(buf);
+			}
+		}
+		xpc_dictionary_set_int64(reply, "CFPreferencesError", rc);
+		break;
+	}
+
+	case CFPREFS_OP_SHMEM_INFO: {
+		bp_node_t *dict = NULL;
+		uint32_t slot = 0, gen = 0;
+		int rc = cfprefs_store_get_domain(&g_store, domain, u_scope, h_scope,
+		                                  &dict, &slot, &gen);
+		bp_free(dict);
+		if (rc == 0) {
+			xpc_dictionary_set_string(reply, "CFPreferencesShmemPath", g_store.shmem.path);
+			xpc_dictionary_set_uint64(reply, "CFPreferencesShmemIndex", slot);
+			xpc_dictionary_set_uint64(reply, "CFPreferencesGeneration", gen);
+		}
+		xpc_dictionary_set_int64(reply, "CFPreferencesError", rc);
+		break;
+	}
+
+	default:
+		fprintf(stderr, "[EDEN-UNIMPL] cfprefsd pid=%d op=%lld\n",
+		        (int)getpid(), (long long)op);
+		xpc_dictionary_set_int64(reply, "CFPreferencesError", -ENOTSUP);
+		break;
+	}
+
+	xpc_connection_send_message(peer, reply);
+	xpc_release(reply);
+}
+
+int main(int argc, char **argv) {
+	const char *mode = "agent";
+	const char *root_prefix = "";
+	const char *shmem_override = NULL;
+
+	for (int i = 1; i < argc; i++) {
+		if (strcmp(argv[i], "daemon") == 0 || strcmp(argv[i], "agent") == 0) {
+			mode = argv[i];
+		} else if (strcmp(argv[i], "--root") == 0 && i + 1 < argc) {
+			root_prefix = argv[++i];
+		} else if (strcmp(argv[i], "--shmem") == 0 && i + 1 < argc) {
+			shmem_override = argv[++i];
+		}
+	}
+
+	g_daemon_mode = (strcmp(mode, "daemon") == 0);
+	const char *service_name = g_daemon_mode
+		? "com.apple.cfprefsd.daemon"
+		: "com.apple.cfprefsd.agent";
+
+	struct passwd *pw = getpwuid(getuid());
+	const char *home = getenv("HOME");
+	if ((!home || !home[0]) && pw) home = pw->pw_dir;
+	const char *username = (pw && pw->pw_name) ? pw->pw_name : "root";
+
+	char host_uuid[64];
+	detect_host_uuid(host_uuid, sizeof(host_uuid));
+
+	cfprefs_env_t env = {
+		.root_prefix  = root_prefix,
+		.home_dir     = home ? home : "/var/root",
+		.username     = username,
+		.host_uuid    = host_uuid,
+		.container_id = NULL,
+	};
+
+	char shmem_path[512];
+	if (shmem_override) {
+		snprintf(shmem_path, sizeof(shmem_path), "%s", shmem_override);
+	} else if (g_daemon_mode) {
+		snprintf(shmem_path, sizeof(shmem_path), "%s/var/run/cfprefsd.daemon.shmem",
+		         root_prefix);
+	} else {
+		snprintf(shmem_path, sizeof(shmem_path), "%s/tmp/cfprefsd.%u.shmem",
+		         root_prefix, (unsigned)getuid());
+	}
+
+	int rc = cfprefs_store_init(&g_store, &env, shmem_path);
+	if (rc != 0) {
+		fprintf(stderr, "cfprefsd: store init failed (%s): %s\n",
+		        shmem_path, strerror(-rc));
+		return 1;
+	}
+
+	dispatch_queue_t q = dispatch_queue_create("com.apple.cfprefsd.main",
+	                                           DISPATCH_QUEUE_SERIAL);
+	xpc_connection_t listener = xpc_connection_create_mach_service(
+		service_name, q, XPC_CONNECTION_MACH_SERVICE_LISTENER);
+	if (!listener) {
+		fprintf(stderr, "cfprefsd: failed to create Mach service %s\n", service_name);
+		cfprefs_store_destroy(&g_store);
+		return 1;
+	}
+
+	xpc_connection_set_event_handler(listener, ^(xpc_object_t event) {
+		if (xpc_get_type(event) == XPC_TYPE_CONNECTION) {
+			xpc_connection_t peer = (xpc_connection_t)event;
+			xpc_connection_set_target_queue(peer, q);
+			xpc_connection_set_event_handler(peer, ^(xpc_object_t msg) {
+				if (xpc_get_type(msg) == XPC_TYPE_DICTIONARY) {
+					handle_message(peer, msg);
+				}
+			});
+			xpc_connection_resume(peer);
+		}
+	});
+
+	signal(SIGPIPE, SIG_IGN);
+	xpc_connection_resume(listener);
+	dispatch_main();
+	return 0;
+}

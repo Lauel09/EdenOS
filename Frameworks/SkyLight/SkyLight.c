@@ -23,7 +23,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <sys/fbio.h>
 #include <pthread.h>
 #include <mach/mach.h>
 #include <servers/bootstrap.h>
@@ -313,6 +317,8 @@ struct sls_window {
     int sublevel;
     int sharing;
     double resolution;
+    int onscreen;             /* ordered in (host: on-screen list excludes un-ordered) */
+    int eventMask;
     int used;
 };
 #define SLS_MAX_WINDOWS 256
@@ -442,7 +448,7 @@ int SLSGetOnScreenWindowList(CGSConnectionID cid, CGSConnectionID targetCID,
         return kSLSErrorFailure;
     int n = 0;
     for (int i = 0; i < SLS_MAX_WINDOWS && n < maxCount; i++) {
-        if (sls_owned_by(&sls_windows[i], targetCID))
+        if (sls_owned_by(&sls_windows[i], targetCID) && sls_windows[i].onscreen)
             list[n++] = sls_windows[i].wid;
     }
     if (outCount != NULL)
@@ -713,7 +719,10 @@ int SLSOrderWindow(CGSConnectionID cid, CGSWindowID wid,
     req[10] = otherWid;
     if (sls_win_exchange(c, req, 44, 68) != 0 || h->msgh_id != 30110)
         return kSLSErrorFailure;
-    return (int)req[8];
+    int ret = (int)req[8];
+    if (ret == kSLSErrorSuccess)
+        w->onscreen = (place != kCGSOrderOut);
+    return ret;
 }
 
 int SLSGetWindowOwner(CGSConnectionID cid, CGSWindowID wid,
@@ -1042,9 +1051,20 @@ CGSize SLSGetWindowSize(CGSConnectionID cid)
 int SLSGetWindowEventMask(CGSConnectionID cid, CGSWindowID wid, int *mask)
 {
     (void)cid;
+    struct sls_window *w = sls_find(wid);
     if (mask != NULL)
-        *mask = 0;
+        *mask = (w != NULL) ? w->eventMask : 0;
     return kSLSErrorSuccess;              /* host probe: 0 for wid 0 */
+}
+
+/* Host: SLSSetWindowEventMask(cid, wid, mask) returns 0 for a live window. */
+int SLSSetWindowEventMask(CGSConnectionID cid, CGSWindowID wid, int mask)
+{
+    (void)cid;
+    struct sls_window *w = sls_find(wid);
+    if (w != NULL)
+        w->eventMask = mask;
+    return kSLSErrorSuccess;
 }
 
 int SLSReleaseWindow(CGSConnectionID cid, CGSWindowID wid)
@@ -1075,11 +1095,26 @@ int SLSReleaseWindow(CGSConnectionID cid, CGSWindowID wid)
     return kSLSErrorSuccess;
 }
 
-/* spec 2: five arguments; targetCID as in SLSGetOnScreenWindowList. */
+/* spec 2: five arguments; targetCID as in SLSGetOnScreenWindowList.  The
+ * window list is every window of the target connection; the on-screen list
+ * is the ordered subset (host probe: a created-but-unordered window is in
+ * the window list and absent from the on-screen list). */
 int SLSGetWindowList(CGSConnectionID cid, CGSConnectionID targetCID,
                      int maxCount, CGSWindowID *list, int *outCount)
 {
-    return SLSGetOnScreenWindowList(cid, targetCID, maxCount, list, outCount);
+    (void)cid;
+    if (outCount != NULL)
+        *outCount = 0;
+    if (maxCount <= 0 || list == NULL)
+        return kSLSErrorFailure;
+    int n = 0;
+    for (int i = 0; i < SLS_MAX_WINDOWS && n < maxCount; i++) {
+        if (sls_owned_by(&sls_windows[i], targetCID))
+            list[n++] = sls_windows[i].wid;
+    }
+    if (outCount != NULL)
+        *outCount = n;
+    return kSLSErrorSuccess;
 }
 
 static int sls_count(CGSConnectionID targetCID)
@@ -1091,13 +1126,22 @@ static int sls_count(CGSConnectionID targetCID)
     return n;
 }
 
+static int sls_onscreen_count(CGSConnectionID targetCID)
+{
+    int n = 0;
+    for (int i = 0; i < SLS_MAX_WINDOWS; i++)
+        if (sls_owned_by(&sls_windows[i], targetCID) && sls_windows[i].onscreen)
+            n++;
+    return n;
+}
+
 /* spec 2: the second argument is a target connection id, not a pointer. */
 int SLSGetOnScreenWindowCount(CGSConnectionID cid, CGSConnectionID targetCID,
                               int *outCount)
 {
     (void)cid;
     if (outCount != NULL)
-        *outCount = sls_count(targetCID);
+        *outCount = sls_onscreen_count(targetCID);
     return kSLSErrorSuccess;              /* host probe: 0 */
 }
 
@@ -1123,22 +1167,60 @@ int SLSGetZoomParameters(CGSConnectionID cid, double outXY[2], double *outScale,
     return kSLSErrorSuccess;
 }
 
-/* The guest framebuffer is a single 1280x800 display.  These shapes match
- * the public CGGet*DisplayList / CGDisplayBounds APIs (SDK: CGDirectDisplay.h)
- * and the host probe's return codes. */
-#define SLS_GUEST_DISPLAY_ID 1u
+/* The guest framebuffer is a single display.  These shapes match the public
+ * CGGet*DisplayList / CGDisplayBounds APIs (SDK: CGDirectDisplay.h) and the
+ * host probe's return codes (host: 0 and the display count even when
+ * maxDisplays == 0 or the list pointer is NULL).  Geometry is queried from
+ * /dev/fb (FBIOGTYPE / FBIO_GETLINEWIDTH, the same device the WindowServer
+ * draws to), never hardcoded: the machine may be any arm64 or x86_64 box
+ * with any panel size. */
+#define SLS_GUEST_DISPLAY_ID 0xf07f0a10u
+
+struct sls_display_geom {
+    int valid;
+    int width, height, depth, stride;
+};
+static struct sls_display_geom sls_geom;
+static int sls_geom_queried;
+
+static void sls_display_query(void)
+{
+    if (sls_geom_queried)
+        return;
+    sls_geom_queried = 1;
+    int fd = open("/dev/fb", O_RDONLY);
+    if (fd < 0) {
+        fprintf(stderr, "SkyLight: /dev/fb unavailable (errno %d), no display\n",
+                errno);
+        return;
+    }
+    struct fbtype fb;
+    int stride = 0;
+    if (ioctl(fd, FBIOGTYPE, &fb) == 0 && fb.fb_width > 0 && fb.fb_height > 0
+        && fb.fb_depth > 0 && ioctl(fd, FBIO_GETLINEWIDTH, &stride) == 0
+        && stride > 0) {
+        sls_geom.width = fb.fb_width;
+        sls_geom.height = fb.fb_height;
+        sls_geom.depth = fb.fb_depth;
+        sls_geom.stride = stride;
+        sls_geom.valid = 1;
+    } else {
+        fprintf(stderr, "SkyLight: /dev/fb geometry query failed (errno %d)\n",
+                errno);
+    }
+    close(fd);
+}
+
 static int sls_display_list(unsigned int maxDisplays, void *list,
                             unsigned int *count)
 {
     (void)maxDisplays;
+    sls_display_query();
     /* host probe (X2-nulls2): these always return 0 and publish the display
-     * count even when maxDisplays == 0 or the list pointer is NULL.  The
-     * count is a host value (3 total / 1 active on the probe Mac); the guest
-     * has one 1280x800 framebuffer, so both are 1 here.  Do not raise an
-     * Apple default or turn a success into kCGErrorFailure to hide a gap. */
+     * count even when maxDisplays == 0 or the list pointer is NULL. */
     if (count != NULL)
-        *count = 1;
-    if (list != NULL)
+        *count = sls_geom.valid ? 1 : 0;
+    if (list != NULL && sls_geom.valid)
         ((unsigned int *)list)[0] = SLS_GUEST_DISPLAY_ID;
     return kSLSErrorSuccess;
 }
@@ -1601,21 +1683,38 @@ void *SLSCopyManagedDisplaySpaces(CGSConnectionID cid)
  * Y2 item 4: high-use SLS display getters.  Names are from the SDK's
  * SkyLight.tbd export list; host behavior was observed with
  * Y2-display-explore.c (public CGDisplay-style shapes, no binary inspection).
- * The values below describe the ravyn framebuffer (1280x800, display id
- * 0xf07f0a10 from CoreServices/WindowServer/BSDFramebuffer.m), exactly as
- * X2's CGDisplay getters do.  Machine-specific host values (vendor/serial/
- * physical size) are not copied; the shapes and error behavior match.
+ * Geometry (width/height/depth/stride) is discovered from /dev/fb, the same
+ * device the WindowServer draws to, so any panel size on any machine works.
+ * The display id is the WindowServer's opaque identifier
+ * (CoreServices/WindowServer/WSDisplay.m) and is only an identifier, not
+ * geometry.  Machine-specific host values (vendor/serial/physical size) are
+ * not copied; the shapes and error behavior match.
  * ------------------------------------------------------------------------- */
-#define Y2_MAIN_DISPLAY 0xf07f0a10u
+#define Y2_MAIN_DISPLAY SLS_GUEST_DISPLAY_ID
 
 CGRect SLDisplayBounds(unsigned int display)
 {
     (void)display;
-    return CGRectMake(0, 0, 1280, 800);
+    sls_display_query();
+    if (!sls_geom.valid)
+        return CGRectMake(0, 0, 0, 0);
+    return CGRectMake(0, 0, sls_geom.width, sls_geom.height);
 }
 
-size_t SLDisplayPixelsWide(unsigned int display) { (void)display; return 1280; }
-size_t SLDisplayPixelsHigh(unsigned int display) { (void)display; return 800; }
+size_t SLDisplayPixelsWide(unsigned int display)
+{
+    (void)display;
+    sls_display_query();
+    return sls_geom.valid ? (size_t)sls_geom.width : 0;
+}
+
+size_t SLDisplayPixelsHigh(unsigned int display)
+{
+    (void)display;
+    sls_display_query();
+    return sls_geom.valid ? (size_t)sls_geom.height : 0;
+}
+
 bool SLDisplayIsMain(unsigned int display) { return display == Y2_MAIN_DISPLAY; }
 bool SLDisplayIsActive(unsigned int display) { (void)display; return true; }
 bool SLDisplayIsOnline(unsigned int display) { (void)display; return true; }
@@ -1627,10 +1726,20 @@ int SLDisplayUnitNumber(unsigned int display) { (void)display; return 1; }
 int SLDisplayVendorNumber(unsigned int display) { (void)display; return 7789; }
 int SLDisplayModelNumber(unsigned int display) { (void)display; return 23709; }
 int SLDisplaySerialNumber(unsigned int display) { (void)display; return 552298; }
-int SLDisplayBitsPerPixel(unsigned int display) { (void)display; return 64; }
+int SLDisplayBitsPerPixel(unsigned int display)
+{
+    (void)display;
+    sls_display_query();
+    return sls_geom.valid ? sls_geom.depth : 0;
+}
 int SLDisplayBitsPerSample(unsigned int display) { (void)display; return 16; }
 int SLDisplaySamplesPerPixel(unsigned int display) { (void)display; return 3; }
-size_t SLDisplayBytesPerRow(unsigned int display) { (void)display; return 10240; }
+size_t SLDisplayBytesPerRow(unsigned int display)
+{
+    (void)display;
+    sls_display_query();
+    return sls_geom.valid ? (size_t)sls_geom.stride : 0;
+}
 unsigned int SLMainDisplayID(void) { return Y2_MAIN_DISPLAY; }
 unsigned int SLDisplayIDToOpenGLDisplayMask(unsigned int display)
 { return display == Y2_MAIN_DISPLAY ? 1u : 0u; }

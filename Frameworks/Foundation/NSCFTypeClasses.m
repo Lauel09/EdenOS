@@ -151,6 +151,7 @@ NSCF_BRIDGE_REFCOUNT
 #include <unistd.h>
 #include <dlfcn.h>
 #include <mach/mach.h>
+#if defined(__arm64__)
 #include <mach/arm/thread_status.h>
 
 static void f2_dump_thread(thread_t th, int idx)
@@ -181,6 +182,9 @@ static void f2_dump_thread(thread_t th, int idx)
     }
     fflush(NULL);
 }
+#else
+static void f2_dump_thread(thread_t th, int idx) { (void)th; (void)idx; }
+#endif
 
 static void *f2_hang_watchdog(void *unused)
 {

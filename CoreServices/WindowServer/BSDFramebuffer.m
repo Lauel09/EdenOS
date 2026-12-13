@@ -40,6 +40,7 @@
     stride = -1;
     data = NULL;
     size = 0;
+    mapSize = 0;
     ctx = NULL;
     ctx2 = NULL;
     return self;
@@ -64,12 +65,27 @@
     }
     A14TRACE("A14WS F3 FBIOGTYPE %dx%d depth %d", fb.fb_width, fb.fb_height, fb.fb_depth);
 
+    /* Geometry is discovered via FBIOGTYPE/FBIO_GETLINEWIDTH; refuse nonsense
+     * instead of guessing a fallback size. GOP handoff is always 32bpp. */
+    if(fb.fb_width <= 0 || fb.fb_height <= 0 || fb.fb_depth != 32) {
+        A14TRACE("A14WS F3bad geometry %dx%d depth %d", fb.fb_width, fb.fb_height, fb.fb_depth);
+        close(fbfd);
+        return -1;
+    }
+
     if(ioctl(fbfd, FBIO_GETLINEWIDTH, &stride) < 0) {
         perror("FBIO_GETLINEWIDTH");
         close(fbfd);
         return -1;
     }
     A14TRACE("A14WS F4 stride=%d", stride);
+
+    if(stride < fb.fb_width * 4 ||
+       (long long)stride * fb.fb_height > 0x3fffffffLL) {
+        A14TRACE("A14WS F4bad stride=%d width=%d height=%d", stride, fb.fb_width, fb.fb_height);
+        close(fbfd);
+        return -1;
+    }
 
     depth = fb.fb_depth;
     width = fb.fb_width;
@@ -84,8 +100,9 @@
     CFArrayAppendValue(_allModes, CGDisplayModeRetain(_currentMode));
 
     size_t pagemask = getpagesize() - 1;
-    size = (stride * height + pagemask) & ~pagemask;
-    data = mmap(NULL, size, PROT_READ|PROT_WRITE, MAP_SHARED|MAP_NOCORE|MAP_NOSYNC, fbfd, 0);
+    size = stride * height;
+    mapSize = (size + pagemask) & ~pagemask;
+    data = mmap(NULL, mapSize, PROT_READ|PROT_WRITE, MAP_SHARED|MAP_NOCORE|MAP_NOSYNC, fbfd, 0);
 
     if(data == MAP_FAILED) {
         perror("mmap");
@@ -117,7 +134,7 @@
 {
     [self releaseCapture];
     if(fbfd >= 0) {
-        munmap(data, size);
+        munmap(data, mapSize);
         close(fbfd);
     }
     if(cs)
@@ -127,27 +144,47 @@
     ctx2 = nil;
 }
 
+/* Present an offscreen context to the framebuffer. The uncaptured contexts
+ * use the fb stride; a captured context is tightly packed (width*4, the
+ * CGDirectDisplay contract), so copy per row when strides differ. */
+- (void)presentPixels: (void *)pixels srcStride: (int)srcStride
+{
+    if(srcStride == stride) {
+        memcpy(data, pixels, size);
+    } else {
+        int rowBytes = width * 4;
+        for(int y = 0; y < height; ++y)
+            memcpy(data + y * stride, (uint8_t *)pixels + y * srcStride, rowBytes);
+    }
+}
+
 // clear screen. does not swap active buffer
 -(void)clear {
     void *pixels = NULL;
-    if(_captured)
+    int srcStride = stride;
+    if(_captured) {
         pixels = [[captureCtx surface] pixelBytes];
-    else 
+        srcStride = width * 4;
+    }
+    else
         pixels = ctxPixels;
 
     O2ContextSetRGBFillColor(activeCtx, 0, 0, 0, 1);
     O2ContextFillRect(activeCtx, (O2Rect)NSMakeRect(0, 0, width, height));
-    memcpy(data, pixels, size);
+    [self presentPixels:pixels srcStride:srcStride];
 }
 
 - (void)draw
 {
     void *pixels = 0;
-    if(_captured)
+    int srcStride = stride;
+    if(_captured) {
         pixels = [[captureCtx surface] pixelBytes];
+        srcStride = width * 4;
+    }
     else
         pixels = ctxPixels;
-    memcpy(data, pixels, size); // FIXME: this is slooowwww
+    [self presentPixels:pixels srcStride:srcStride]; // FIXME: this is slooowwww
 }
 
 /* A0: stage the captured display into the overlay buffer, let the compositor
@@ -164,7 +201,7 @@
 }
 
 - (void)presentCursorOverlay {
-    memcpy(data, ctx2Pixels, size); // FIXME: this is slooowwww
+    [self presentPixels:ctx2Pixels srcStride:stride]; // FIXME: this is slooowwww
 }
 
 // return the context for drawing, i.e. the back buffer
@@ -183,8 +220,8 @@
     pthread_mutex_lock(&renderLock);
     _captured = pid;
 
-    int reserved = 6*sizeof(int); // save space for dimensions info 
-    shmSize = size + reserved;
+    int reserved = 6*sizeof(int); // save space for dimensions info
+    shmSize = reserved + width * 4 * height; // captured surface is tightly packed
     shmid = shmget([self getDisplayID] ^ random(), shmSize, IPC_CREAT|0666);
     if(shmid == 0)
         return NO;

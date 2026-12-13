@@ -686,6 +686,24 @@ void *CFAllocatorReallocate(CFAllocatorRef allocator, void *ptr, CFIndex newsize
     return newptr;
 }
 
+void *CFAllocatorAllocateTyped(CFAllocatorRef allocator, CFIndex size, CFAllocatorTypeID descriptor, CFOptionFlags hint) {
+    (void)descriptor;
+    return CFAllocatorAllocate(allocator, size, hint);
+}
+
+void *CFAllocatorReallocateTyped(CFAllocatorRef allocator, void *ptr, CFIndex newsize, CFAllocatorTypeID descriptor, CFOptionFlags hint) {
+    (void)descriptor;
+    return CFAllocatorReallocate(allocator, ptr, newsize, hint);
+}
+
+void *CFAllocatorAllocateBytes(CFAllocatorRef allocator, CFIndex size, CFOptionFlags hint) {
+    return CFAllocatorAllocate(allocator, size, hint);
+}
+
+void *CFAllocatorReallocateBytes(CFAllocatorRef allocator, void *ptr, CFIndex newsize, CFOptionFlags hint) {
+    return CFAllocatorReallocate(allocator, ptr, newsize, hint);
+}
+
 void CFAllocatorDeallocate(CFAllocatorRef allocator, void *ptr) {
     CFAllocatorDeallocateCallBack deallocateFunc;
 

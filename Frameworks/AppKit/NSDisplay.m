@@ -27,8 +27,16 @@ SOFTWARE. */
 #import <Onyx2D/O2Font.h>
 #import <AppKit/O2Font_FT.h>
 #import <fontconfig.h>
+#include <pthread.h>
 
 #define MENU_BAR_HEIGHT 24  // exclude from visibleFrame height
+
+/* A20: _eventQueue is appended on the mach service thread (postEvent:)
+ * while the main thread dequeues/discards it here - concurrent
+ * NSMutableArray mutation corrupts the heap (pool-drain crash family,
+ * R14-R22). One static lock serializes queue access; the runMode wait
+ * itself stays outside the lock. */
+static pthread_mutex_t _eventQueueLock = PTHREAD_MUTEX_INITIALIZER;
 
 /* Apple exposes NSEvent.doubleClickInterval as a class method.  ravyn's
  * NSEvent.m does not implement it (that file is owned by another lane), so
@@ -196,21 +204,34 @@ SOFTWARE. */
 -(NSEvent *)nextEventMatchingMask:(unsigned)mask untilDate:(NSDate *)untilDate inMode:(NSString *)mode dequeue:(BOOL)dequeue {
     NSEvent *result=nil;
 
+    pthread_mutex_lock(&_eventQueueLock);
     if([_eventQueue count])
         untilDate=[NSDate date];
+    /* A24-H4 (A20-owned file, marker only): queue depth on entry. */
+    if(getenv("A24_TRACE") != NULL)
+        NSLog(@"A24-H4 enter count=%d mask=0x%x", (int)[_eventQueue count], mask);
+    pthread_mutex_unlock(&_eventQueueLock);
    
     [[NSRunLoop currentRunLoop] addInputSource:[NSApp inputSource] forMode:mode];
     [[NSRunLoop currentRunLoop] runMode:mode beforeDate:untilDate];
     [NSApp _drainPipe]; // if there are events, read one at a time
     [[NSRunLoop currentRunLoop] removeInputSource:[NSApp inputSource] forMode:mode];
 
+    pthread_mutex_lock(&_eventQueueLock);
     while(result==nil && [_eventQueue count]>0) {
         NSEvent *check=[_eventQueue objectAtIndex:0];
     
-    if(!(NSEventMaskFromType([check type])&mask))
+    if(!(NSEventMaskFromType([check type])&mask)) {
+         /* A24-H4: silent discard of a posted event (mask mismatch). */
+         if(getenv("A24_TRACE") != NULL)
+             NSLog(@"A24-H4 discard type=%d mask=0x%x", (int)[check type], mask);
          [_eventQueue removeObjectAtIndex:0];
+    }
     else {
          result=[[check retain] autorelease];
+         if(getenv("A24_TRACE") != NULL)
+             NSLog(@"A24-H4 dequeue type=%d win=%s", (int)[result type],
+                   [[result window] ? NSStringFromClass([[result window] class]) : @"nil" UTF8String]);
 
          NSEventType _type = [result type];
          /* A20: button down/up also move the pointer (menu tracking reads
@@ -232,6 +253,8 @@ SOFTWARE. */
        }
    }
 
+    pthread_mutex_unlock(&_eventQueueLock);
+
     if(result==nil)
         result=[[[NSEvent alloc] initWithType:NSAppKitSystem location:NSMakePoint(0,0) modifierFlags:0 window:nil] autorelease];
    
@@ -239,6 +262,7 @@ SOFTWARE. */
 }
 
 -(void)discardEventsMatchingMask:(unsigned)mask beforeEvent:(NSEvent *)event {
+   pthread_mutex_lock(&_eventQueueLock);
    int count=[_eventQueue count];
 
    while(--count>=0){
@@ -252,16 +276,20 @@ SOFTWARE. */
     if(NSEventMaskFromType([event type])&mask)
      [_eventQueue removeObjectAtIndex:count];
    }
+   pthread_mutex_unlock(&_eventQueueLock);
 }
 
 -(void)postEvent:(NSEvent *)event atStart:(BOOL)atStart {
+   pthread_mutex_lock(&_eventQueueLock);
    if(atStart)
     [_eventQueue insertObject:event atIndex:0];
    else
     [_eventQueue addObject:event];
+   pthread_mutex_unlock(&_eventQueueLock);
 }
 
 -(BOOL)containsAndRemovePeriodicEvents {
+   pthread_mutex_lock(&_eventQueueLock);
    BOOL result=NO;
    int  count=[_eventQueue count];
 
@@ -272,6 +300,7 @@ SOFTWARE. */
     }
    }
 
+   pthread_mutex_unlock(&_eventQueueLock);
    return result;
 }
 

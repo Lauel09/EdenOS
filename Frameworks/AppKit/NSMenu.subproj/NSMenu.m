@@ -445,21 +445,15 @@ static BOOL _menuBarVisible=YES;
 }
 
 -(void)performActionForItemAtIndex:(NSInteger)index {
-   NSLog(@"A20-TRACK performAction idx=%d", (int)index);
    if(index<0 || index>=[_itemArray count])
     return;
    NSMenuItem *item=[_itemArray objectAtIndex:index];
-   NSLog(@"A20-TRACK item=%@ action=%@ target=%@ enabled=%d sep=%d",
-         [item title], NSStringFromSelector([item action]),
-         [item target] ? @"set" : @"nil",
-         [item isEnabled] ? 1 : 0, [item isSeparatorItem] ? 1 : 0);
    if([item isSeparatorItem] || ![item isEnabled])
     return;
    if(_autoenablesItems)
     [self update];
    if(itemIsEnabled(item))
     [NSApp sendAction:[item action] to:[item target] from:item];
-   NSLog(@"A20-TRACK performAction returned");
 }
 
 -(void)cancelTracking {
@@ -477,13 +471,11 @@ static BOOL _menuBarVisible=YES;
     NSMenuWindow *window=_menuWindow;
     NSMenuView *view=[window menuView];
     _menuWindow=nil;
-    NSLog(@"A20-CLOSE before orderOut winNum=%d rc=%lu",
-          [window windowNumber], (unsigned long)[window retainCount]);
     [view setHighlightedIndex:-1];
-    [window orderOut:nil];
-    NSLog(@"A20-CLOSE after orderOut rc=%lu", (unsigned long)[window retainCount]);
-    [window release];
-    NSLog(@"A20-CLOSE after release");
+    {
+        [window orderOut:nil];
+        [window release];
+    }
    }
    if([_delegate respondsToSelector:@selector(menuDidClose:)])
     [_delegate menuDidClose:self];
@@ -494,9 +486,6 @@ static BOOL _menuBarVisible=YES;
    NSPoint location;
    BOOL selected=NO;
 
-   NSLog(@"A20-TRACK enter win=%@ items=%d mouse=(%.0f,%.0f)",
-         NSStringFromRect([window frame]), (int)[_itemArray count],
-         [NSEvent mouseLocation].x, [NSEvent mouseLocation].y);
    _isTracking=YES;
    _menuWindow=window;
    if([_delegate respondsToSelector:@selector(menuWillOpen:)])
@@ -512,10 +501,6 @@ static BOOL _menuBarVisible=YES;
     location=[view convertPoint:location fromView:nil];
 
     NSInteger index=[view indexOfItemAtPoint:location];
-    if(event!=nil)
-     NSLog(@"A20-TRACK evt type=%d mouse=(%.0f,%.0f) loc=(%.0f,%.0f) idx=%d",
-           (int)[event type], [NSEvent mouseLocation].x, [NSEvent mouseLocation].y,
-           location.x, location.y, (int)index);
     NSMenuItem *item=(index>=0)?[_itemArray objectAtIndex:index]:nil;
     if([item isSeparatorItem])
      item=nil;
@@ -536,9 +521,6 @@ static BOOL _menuBarVisible=YES;
     }
    }
 
-   NSLog(@"A20-TRACK exit selected=%d highlighted=%@",
-         selected ? 1 : 0,
-         _highlightedItem ? [(NSMenuItem *)_highlightedItem title] : @"nil");
    if(selected){
     NSInteger index=[_itemArray indexOfObjectIdenticalTo:_highlightedItem];
     _isTracking=NO;

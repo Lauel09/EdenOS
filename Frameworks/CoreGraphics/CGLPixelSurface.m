@@ -6,6 +6,7 @@
 //#import <GLES2/gl2.h>
 //#import <GLES2/gl2ext.h>
 #import <Onyx2D/O2Surface.h>
+#include "../Libraries/Libsystem/eden_unimpl.h"
 
 @implementation CGLPixelSurface
 
@@ -42,10 +43,8 @@
    if(_validBuffers)
     return;
 
-// 0's are silently ignored per spec.
-   if(_numberOfBuffers>0 && _bufferObjects!=NULL) // nVidia driver will crash if bufferObjects is NULL, does not conform to spec.
-    CGLDeleteBuffers(_numberOfBuffers,_bufferObjects);
-      
+// Buffer objects are always 0 in eden (no GL allocation below), and 0 is
+   // silently ignored per spec, so there is nothing to delete.
    if(_bufferObjects!=NULL)
     free(_bufferObjects);
     
@@ -78,15 +77,7 @@
    for(i=0;i<_numberOfBuffers;i++){    
     _staticPixels[i]=((uint8_t *)[_surface pixelBytes])+row*bytesPerRow;
 
-    if(_bufferObjects[i]==0){
-     _readPixels[i]=_staticPixels[i];
-    }
-    else {
-     _readPixels[i]=NULL;
-     CGLBindBuffer(GL_ARRAY_BUFFER, _bufferObjects[i]);
-     CGLBufferData(GL_ARRAY_BUFFER, _width*_rowsPerBuffer*4, NULL,GL_STREAM_DRAW);
-     CGLBindBuffer(GL_ARRAY_BUFFER, 0);
-    }
+    _readPixels[i]=_staticPixels[i];
     
     row+=_rowsPerBuffer;
    }
@@ -145,62 +136,24 @@ static inline uint32_t premultiplyPixel(uint32_t value){
 }
 
 -(void)readBuffer {
-    
+
    [self validateBuffersIfNeeded];
 
    int bytesPerRow=_width*4;
    int i,row=0;
 
-   if(glGetError()!=GL_NO_ERROR)
-    return;
-#if 0
-   glPixelStorei(GL_PACK_ALIGNMENT, 4);
-   glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-   glPixelStorei(GL_PACK_SKIP_ROWS, 0);
-   glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
-#endif
+   // No GL context/readback exists in eden; surface pixels are already the
+   // readback buffer (_readPixels == _staticPixels), so only the alpha /
+   // premultiply pass below has an effect. Logged, not silent.
+   EDEN_UNIMPL_LOG("CoreGraphics", CGLPixelSurface_readBuffer);
 
-   // Technically shouldn't need unbind, but to be safe
-   BOOL unbind=NO;
-   
-   for(i=0;i<_numberOfBuffers;i++){
-    int rowCount=MIN(_height-row,_rowsPerBuffer);
-
-    if(_bufferObjects[i]==0)
-     glReadPixels(0,row,_width,rowCount,PIXEL_FORMAT, GL_UNSIGNED_BYTE,_readPixels[i]);
-    else {
-     CGLBindBuffer(GL_ARRAY_BUFFER,_bufferObjects[i]);
-     unbind=YES;
-     
-     glReadPixels(0,row,_width,rowCount,PIXEL_FORMAT, GL_UNSIGNED_BYTE, _readPixels[i]);
-    }
-    
-    GLenum error=glGetError();
-    if(error!=GL_NO_ERROR){
-     NSLog(@"glReadPixels error=%d",error);
-    }
-    row+=rowCount;
-   }
-   
-   if(unbind)
-    CGLBindBuffer(GL_ARRAY_BUFFER,0);          
-
-   row=0;
-   unbind=NO;
-      
    for(i=0;i<_numberOfBuffers;i++){
     int            r,rowCount=MIN(_height-row,_rowsPerBuffer);
     unsigned char *inputRow;
     unsigned char *outputRow=_staticPixels[i];
     
-    //if(_bufferObjects[i]==0)
-     inputRow=_readPixels[i];
-    //else {
-    // unbind=YES;
-    // CGLBindBuffer(GL_ARRAY_BUFFER,_bufferObjects[i]); 
-    // inputRow=(GLubyte*)CGLMapBuffer(GL_ARRAY_BUFFER,GL_READ_ONLY);
-    //}
-    
+    inputRow=_readPixels[i];
+
     if(_isOpaque){
      // Opaque contexts ignore alpha so we set it to 0xFF to get proper results when blending
      // E.g. application clears context with color and zero alpha, this will display as the color on OS X
@@ -240,18 +193,6 @@ static inline uint32_t premultiplyPixel(uint32_t value){
     
     row+=rowCount;
    }
-   
-   if(unbind)
-    CGLBindBuffer(GL_ARRAY_BUFFER,0);          
-      
-#if 0    
-   if(_usePixelBuffer){
-    CGLBindBuffer(GL_ARRAY_BUFFER,0);
-    if(inputBytes!=NULL){
-     CGLUnmapBuffer(GL_ARRAY_BUFFER);
-}
-   }
-#endif
 }
 
 -(NSString *)description {

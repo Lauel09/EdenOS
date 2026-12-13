@@ -105,3 +105,9 @@ ___NSArray0__
 ___NSArray0__struct
 ___NSDictionary0__
 ___NSDictionary0__struct
+_OBJC_CLASS_$_NSCache
+_OBJC_CLASS_$_NSOrderedSet
+_OBJC_CLASS_$_NSMutableOrderedSet
+_OBJC_METACLASS_$_NSCache
+_OBJC_METACLASS_$_NSOrderedSet
+_OBJC_METACLASS_$_NSMutableOrderedSet

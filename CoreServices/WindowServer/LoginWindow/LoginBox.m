@@ -36,15 +36,19 @@ extern int fd;
 - initWithWindow:(NSWindow *)window {
     NSRect rect = [window frame];
     NSPoint center = NSMakePoint(rect.size.width / 2, rect.size.height / 2);
+    int boxW = width;
+    if(rect.size.width > 0 && rect.size.width < boxW) boxW = (int)rect.size.width;
+    int boxH = height;
+    if(rect.size.height > 0 && rect.size.height < boxH) boxH = (int)rect.size.height;
 
-    NSRect boxRect = NSMakeRect(center.x - width/2, center.y - height / 2, width, height); 
+    NSRect boxRect = NSMakeRect(center.x - boxW/2, center.y - boxH / 2, boxW, boxH); 
     self = [super initWithFrame:boxRect];
 
     // give us a background for the fields
-    center.x = width / 2;
-    center.y = height / 2;
+    center.x = boxW / 2;
+    center.y = boxH / 2;
 
-    NSBox *bg = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+    NSBox *bg = [[NSBox alloc] initWithFrame:NSMakeRect(0, 0, boxW, boxH)];
     [bg setTransparent:NO];
     [bg setBoxType:NSBoxCustom];
     [bg setCornerRadius:12.0];
@@ -60,8 +64,8 @@ extern int fd;
 
     NSAttributedString *osnameString = [[NSAttributedString alloc] initWithString:@"ravynOS" attributes:attr];
     osname = [[Label alloc] initWithText:osnameString
-                                 atPoint:NSMakePoint(width/2 - [osnameString size].width / 2, height - 120)
-                            withMaxWidth:width];
+                                 atPoint:NSMakePoint(boxW/2 - [osnameString size].width / 2, boxH - 120)
+                            withMaxWidth:boxW];
     [osname setSelectable:NO];
     [bg addSubview:osname];
 
@@ -98,7 +102,7 @@ extern int fd;
     NSAttributedString *v  = [[NSAttributedString alloc] initWithString:versionString attributes:attr];
     Label *versionLabel = [Label labelWithText:v
                                        atPoint:NSMakePoint(center.x - [v size].width / 2, 80)
-                                  withMaxWidth:width/2];
+                                  withMaxWidth:boxW/2];
     [versionLabel setSelectable:NO];
     [bg addSubview:versionLabel];
 
@@ -106,15 +110,15 @@ extern int fd;
     v  = [[NSAttributedString alloc] initWithString:versionString attributes:attr];
     versionLabel = [Label labelWithText:v
                                 atPoint:NSMakePoint(center.x - [v size].width / 2, 50)
-                           withMaxWidth:width/2];
+                           withMaxWidth:boxW/2];
     [versionLabel setSelectable:NO];
     [bg addSubview:versionLabel];
 
-    int ypos = height / 2 + 150;
+    int ypos = boxH / 2 + 150;
     Label *l = [Label labelWithText:[[NSAttributedString alloc] initWithString:@"Username"
                                                                     attributes:attr]
                             atPoint:NSMakePoint(center.x - 70, ypos)
-                       withMaxWidth:width/2];
+                       withMaxWidth:boxW/2];
     [l setSelectable:NO];
     [bg addSubview:l];
     ypos -= 36;
@@ -128,7 +132,7 @@ extern int fd;
     l = [Label labelWithText:[[NSAttributedString alloc] initWithString:@"Password"
                                                              attributes:attr]
                      atPoint:NSMakePoint(center.x - 70, ypos)
-                withMaxWidth:width/2];
+                withMaxWidth:boxW/2];
     [l setSelectable:NO];
     [bg addSubview:l];
     ypos -= 36;
@@ -146,7 +150,7 @@ extern int fd;
     credsFailed = [[NSAttributedString alloc] initWithString:@"Try Again" attributes:credsAttr];
     badCredsLabel = [Label labelWithText:credsFailed
                                  atPoint:NSMakePoint(center.x - 35, ypos)
-                            withMaxWidth:width/2];
+                            withMaxWidth:boxW/2];
     [badCredsLabel setAttributedStringValue:@""];
     [badCredsLabel setSelectable:NO];
     [bg addSubview:badCredsLabel];

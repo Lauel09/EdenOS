@@ -8,9 +8,11 @@ INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 SRCS = CTFont.m KTFont.m CTLine.m
 HEADERS = CoreText.h CoreTextExport.h CTFont.h KTFont.h CTLine.h
 RESOURCES = Info.plist
+# LC versions per SDK CoreText.tbd (MacOSX26.2.sdk): cur 877.2, compat absent (=1).
 LDFLAGS = -F${SYSROOT_DIR}/System/Library/Frameworks \
 	-framework Onyx2D -framework CoreGraphics -framework Foundation \
-	-framework CoreFoundation -L${.OBJDIR}/libxml2 -lxml2 -lintl -lobjc
+	-framework CoreFoundation -L${.OBJDIR}/libxml2 -lxml2 -lintl -lobjc \
+	-Wl,-current_version,877.2 -Wl,-compatibility_version,1.0.0
 
 # fontconfig is built as a static library (libfontconfig.a, staged into the SDK
 # sysroot) and linked into AppKit; gperf is run from the host.

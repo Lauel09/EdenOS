@@ -6,6 +6,8 @@
 #import "AppController.h"
 #import "TerminalView.h"
 #import "TerminalPreferences.h"
+#include <stdlib.h>
+#define A23LOG(...) do { if (!getenv("A23_TRACE_OFF")) NSLog(__VA_ARGS__); } while (0)
 
 /* Font actions travel through the main window responder chain. */
 @interface TerminalFontButton : NSButton
@@ -120,6 +122,21 @@ label (NSView *view, NSString *text, CGFloat y)
 - (void)applicationDidFinishLaunching:(NSNotification *)notification
 {
   NSLog(@"A13KEYDIAG didFinish entry");
+  {
+    NSBundle *a23b = [NSBundle bundleForClass:[NSCharacterSet class]];
+    NSString *a23bp = [a23b bundlePath];
+    A23LOG(@"A23 bundleForClass path=%@ resourcePath=%@", a23bp, [a23b resourcePath]);
+    A23LOG(@"A23 pathForResource=%@", [a23b pathForResource:@"nonBaseCharacterSet" ofType:@"bitmap"]);
+    NSArray *a23cand = [NSArray arrayWithObjects:
+        [a23bp stringByAppendingPathComponent:@"Resources/nonBaseCharacterSet.bitmap"],
+        [a23bp stringByAppendingPathComponent:@"Versions/C/Resources/nonBaseCharacterSet.bitmap"],
+        @"/System/Library/Frameworks/Foundation.framework/Versions/C/Resources/nonBaseCharacterSet.bitmap",
+        @"/System/Library/Frameworks/Foundation.framework/Resources/nonBaseCharacterSet.bitmap", nil];
+    for (NSString *a23p in a23cand)
+      A23LOG(@"A23 cand exists=%d %@", (int)[[NSFileManager defaultManager] fileExistsAtPath:a23p], a23p);
+    @try { A23LOG(@"A23 nonBase ok=%@", [NSCharacterSet nonBaseCharacterSet]); }
+    @catch (id a23e) { A23LOG(@"A23 nonBase raised %@", a23e); }
+  }
   [self buildMenus];
   NSLog(@"A13KEYDIAG didFinish afterBuildMenus");
   NSArray *args = [[NSProcessInfo processInfo] arguments];
@@ -128,6 +145,7 @@ label (NSView *view, NSString *text, CGFloat y)
                             ? [args objectAtIndex:index + 1]
                             : NSHomeDirectory ();
   [self openDirectory:directory];
+  A23LOG(@"A23 didFinish end");
 }
 
 - (TerminalView *)openDirectory:(NSString *)directory
@@ -167,7 +185,9 @@ label (NSView *view, NSString *text, CGFloat y)
   _lastTerminalWindow = window;
   RELEASE (window);
   [window makeKeyAndOrderFront:nil];
+  A23LOG(@"A23 openDir afterMakeKey");
   [window makeFirstResponder:terminal];
+  A23LOG(@"A23 openDir afterFirstResponder");
   NSLog(@"A13KEYDIAG openDir beforeStart term=%@", terminal);
   NSError *error = nil;
   if (![terminal startInDirectory:directory error:&error])
@@ -176,6 +196,7 @@ label (NSView *view, NSString *text, CGFloat y)
       [window close];
       return nil;
     }
+  A23LOG(@"A23 openDir afterStart");
   return terminal;
 }
 
@@ -186,8 +207,44 @@ label (NSView *view, NSString *text, CGFloat y)
 
 - (void)windowDidBecomeMain:(NSNotification *)notification
 {
+  A23LOG(@"A23 windowDidBecomeMain win=%@", [notification object]);
   if ([_windows containsObject:[notification object]])
     _lastTerminalWindow = [notification object];
+}
+
+- (void)windowDidBecomeKey:(NSNotification *)notification
+{
+  A23LOG(@"A23 windowDidBecomeKey win=%@", [notification object]);
+}
+
+- (void)windowDidResignKey:(NSNotification *)notification
+{
+  A23LOG(@"A23 windowDidResignKey win=%@", [notification object]);
+}
+
+- (void)windowDidMove:(NSNotification *)notification
+{
+  A23LOG(@"A23 windowDidMove win=%@", [notification object]);
+}
+
+- (void)windowDidResize:(NSNotification *)notification
+{
+  A23LOG(@"A23 windowDidResize win=%@", [notification object]);
+}
+
+- (void)applicationDidBecomeActive:(NSNotification *)notification
+{
+  A23LOG(@"A23 appDidBecomeActive");
+}
+
+- (void)applicationWillBecomeActive:(NSNotification *)notification
+{
+  A23LOG(@"A23 appWillBecomeActive");
+}
+
+- (void)applicationDidResignActive:(NSNotification *)notification
+{
+  A23LOG(@"A23 appDidResignActive");
 }
 
 - (void)toggleTerminal:(id)sender
@@ -265,6 +322,7 @@ label (NSView *view, NSString *text, CGFloat y)
 
 - (void)applicationWillTerminate:(NSNotification *)notification
 {
+  A23LOG(@"A23 appWillTerminate");
   NSEnumerator *enumerator = [_windows objectEnumerator];
   NSWindow *window;
   while ((window = [enumerator nextObject]))
