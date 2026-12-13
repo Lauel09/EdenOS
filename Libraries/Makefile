@@ -288,6 +288,7 @@ libcxx_dylib: libcxxabi_dylib libcxx CrashReporterClient compiler_rt
 	  -Wl,-reexported_symbols_list,${DEVEL}/Default.xctoolchain/llvm/libcxx/lib/libc++abi.exp \
 	  -Wl,-reexported_symbols_list,${.CURDIR}/libcxxabi-personality.exp \
 	  -Wl,-reexported_symbols_list,${DEVEL}/Default.xctoolchain/llvm/libcxxabi/lib/new-delete.exp \
+	  -Wl,-reexported_symbols_list,${.CURDIR}/libcxxabi-reexport.exp \
 	  -Wl,-unexported_symbols_list,${.OBJDIR}/libc++unexp-c15.exp \
 	  -Wl,-force_symbols_not_weak_list,${DEVEL}/Default.xctoolchain/llvm/libcxx/lib/notweak.exp \
 	  -Wl,-force_symbols_weak_list,${DEVEL}/Default.xctoolchain/llvm/libcxx/lib/weak.exp \
