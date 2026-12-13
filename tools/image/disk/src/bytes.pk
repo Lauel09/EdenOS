@@ -1,0 +1,693 @@
+// Shared byte/string helpers for the disk port (patterns from the pe port).
+use std.strings
+
+pub enum Fail {
+    Msg(m: string)
+}
+
+pub fn fail(m: string) -> Fail {
+    return Fail.Msg(m.clone())
+}
+
+pub enum Bound {
+    Pos(m: u64)
+    Neg(m: u64)
+}
+
+fn substr_from(s: string, lo: int, hi: int) -> string {
+    b := []u8(s)
+    if lo < 0 || hi < lo || hi > b.len {
+        return ""
+    }
+    return s[lo..hi].clone()
+}
+
+fn is_prefix_of(a: string, b: string) -> bool {
+    ab := []u8(a)
+    bb := []u8(b)
+    if ab.len > bb.len {
+        return false
+    }
+    return a == b[0..ab.len]
+}
+
+fn has_prefix(s: string, p: string) -> bool {
+    return is_prefix_of(p, s)
+}
+
+fn eq_index(s: string) -> int {
+    b := []u8(s)
+    mut i := 0
+    for i < b.len {
+        if b[i] == u8(61) {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+struct Dec {
+    cp: u32
+    nb: int
+    ok: bool
+}
+
+fn decode_utf8(b: []u8, i: int) -> Dec {
+    bad := Dec{cp: u32(0), nb: 1, ok: false}
+    if i < 0 || i >= b.len {
+        return Dec{cp: u32(0), nb: 0, ok: false}
+    }
+    lead := u32(b[i])
+    if lead < u32(0x80) {
+        return Dec{cp: lead, nb: 1, ok: true}
+    }
+    if lead >= u32(0xC2) && lead <= u32(0xDF) {
+        if 1 < b.len - i {
+            c1 := u32(b[i + 1])
+            if c1 >= u32(0x80) && c1 <= u32(0xBF) {
+                return Dec{cp: ((lead & u32(31)) << 6) | (c1 & u32(63)), nb: 2, ok: true}
+            }
+        }
+        return bad
+    }
+    if lead >= u32(0xE0) && lead <= u32(0xEF) {
+        if 2 < b.len - i {
+            c1 := u32(b[i + 1])
+            c2 := u32(b[i + 2])
+            if c1 >= u32(0x80) && c1 <= u32(0xBF) && c2 >= u32(0x80) && c2 <= u32(0xBF) {
+                cp := ((lead & u32(15)) << 12) | ((c1 & u32(63)) << 6) | (c2 & u32(63))
+                if cp >= u32(0x800) && !(cp >= u32(0xD800) && cp <= u32(0xDFFF)) {
+                    return Dec{cp: cp, nb: 3, ok: true}
+                }
+            }
+        }
+        return bad
+    }
+    if lead >= u32(0xF0) && lead <= u32(0xF4) {
+        if 3 < b.len - i {
+            c1 := u32(b[i + 1])
+            c2 := u32(b[i + 2])
+            c3 := u32(b[i + 3])
+            if c1 >= u32(0x80) && c1 <= u32(0xBF) && c2 >= u32(0x80) && c2 <= u32(0xBF) &&
+                    c3 >= u32(0x80) && c3 <= u32(0xBF) {
+                cp := ((lead & u32(7)) << 18) | ((c1 & u32(63)) << 12) |
+                    ((c2 & u32(63)) << 6) | (c3 & u32(63))
+                if cp >= u32(0x10000) && cp <= u32(0x10FFFF) {
+                    return Dec{cp: cp, nb: 4, ok: true}
+                }
+            }
+        }
+        return bad
+    }
+    return bad
+}
+
+fn slice_b(b: []u8, lo: int, hi: int) -> [..]u8 {
+    if lo < 0 || hi < lo || hi > b.len {
+        return [..]u8{}
+    }
+    return b[lo..hi].clone()
+}
+
+fn disp(s: string) -> string {
+    b := []u8(s)
+    mut out := strings.Builder.with_cap(32)
+    mut i := 0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len {
+            break
+        }
+        d := decode_utf8(b, i)
+        mut step := 1
+        if d.ok {
+            step = d.nb
+            if step < 1 || step > 4 {
+                step = 1
+            }
+        }
+        if !d.ok {
+            out.write("\\udc{b[i]:02x}")
+        } else {
+            out.write(slice_b(b, i, i.sat_add(step)))
+        }
+        i = i.sat_add(step)
+    }
+    return out.finish()
+}
+
+fn py_repr(s: string) -> string {
+    b := []u8(s)
+    mut has_single := false
+    mut has_double := false
+    for i in 0..b.len {
+        if b[i] == u8(39) {
+            has_single = true
+        }
+        if b[i] == u8(34) {
+            has_double = true
+        }
+    }
+    mut quote := "'"
+    if has_single && !has_double {
+        quote = "\""
+    }
+    mut out := strings.Builder.with_cap(32)
+    out.write(quote)
+    mut i := 0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len {
+            break
+        }
+        c := b[i]
+        mut step := 1
+        if c == u8(92) {
+            out.write("\\\\")
+        } else if quote == "'" && c == u8(39) {
+            out.write("\\'")
+        } else if quote == "\"" && c == u8(34) {
+            out.write("\\\"")
+        } else if c == u8(10) {
+            out.write("\\n")
+        } else if c == u8(13) {
+            out.write("\\r")
+        } else if c == u8(9) {
+            out.write("\\t")
+        } else if c < u8(0x80) {
+            if c < u8(0x20) || c == u8(0x7f) {
+                out.write("\\x{c:02x}")
+            } else {
+                out.write(slice_b(b, i, i.sat_add(1)))
+            }
+        } else {
+            d := decode_utf8(b, i)
+            step = d.nb
+            if step < 1 || step > 4 {
+                step = 1
+            }
+            if d.ok && d.cp >= u32(0xA0) {
+                out.write(slice_b(b, i, i.sat_add(step)))
+            } else if d.ok && d.cp <= u32(0xFF) {
+                out.write("\\x{d.cp:02x}")
+            } else if d.ok && d.cp <= u32(0xFFFF) {
+                out.write("\\u{d.cp:04x}")
+            } else if d.ok {
+                out.write("\\U{d.cp:08x}")
+            } else {
+                out.write("\\udc{c:02x}")
+                step = 1
+            }
+        }
+        i = i.sat_add(step)
+    }
+    out.write(quote)
+    return out.finish()
+}
+
+fn json_escape(mut out: strings.Builder, s: string) {
+    b := []u8(s)
+    mut i := 0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len {
+            break
+        }
+        d := decode_utf8(b, i)
+        mut step := 1
+        if d.ok {
+            step = d.nb
+            if step < 1 || step > 4 {
+                step = 1
+            }
+        }
+        if !d.ok {
+            out.write("\\udc{b[i]:02x}")
+        } else if d.cp == u32(34) {
+            out.write("\\\"")
+        } else if d.cp == u32(92) {
+            out.write("\\\\")
+        } else if d.cp == u32(10) {
+            out.write("\\n")
+        } else if d.cp == u32(13) {
+            out.write("\\r")
+        } else if d.cp == u32(9) {
+            out.write("\\t")
+        } else if d.cp == u32(8) {
+            out.write("\\b")
+        } else if d.cp == u32(12) {
+            out.write("\\f")
+        } else if d.cp < u32(0x20) || d.cp == u32(0x7f) {
+            out.write("\\u{d.cp:04x}")
+        } else if d.cp < u32(0x7f) {
+            out.write(slice_b(b, i, i.sat_add(1)))
+        } else if d.cp <= u32(0xFFFF) {
+            out.write("\\u{d.cp:04x}")
+        } else {
+            rest := d.cp - u32(0x10000)
+            hi := u32(0xD800) + (rest >> 10)
+            lo := u32(0xDC00) + (rest & u32(0x3FF))
+            out.write("\\u{hi:04x}\\u{lo:04x}")
+        }
+        i = i.sat_add(step)
+    }
+}
+
+fn json_str(mut out: strings.Builder, s: string) {
+    out.write("\"")
+    json_escape(mut out, s)
+    out.write("\"")
+}
+
+fn hex_digits(v: u64) -> string {
+    if v == u64(0) {
+        return "0"
+    }
+    mut buf := [..]u8{}
+    mut rem := v
+    for _ in 0..16 {
+        if rem == u64(0) {
+            break
+        }
+        d := rem & u64(15)
+        if d <= u64(9) {
+            buf.push(u8(d + u64(48)))
+        } else {
+            buf.push(u8(d + u64(87)))
+        }
+        rem = rem >> 4
+    }
+    mut out := strings.Builder.with_cap(16)
+    mut ri := 0
+    for ri < buf.len {
+        out.buf.push(buf[buf.len - 1 - ri])
+        ri += 1
+    }
+    return out.finish()
+}
+
+fn hexalt(v: u64) -> string {
+    mut out := strings.Builder.with_cap(24)
+    out.write("0x")
+    out.write(hex_digits(v))
+    return out.finish()
+}
+
+fn hex02(v: u64) -> string {
+    return "{v:02x}"
+}
+
+fn hex04(v: u64) -> string {
+    return "{v:04x}"
+}
+
+fn rd16le(b: []u8, off: u64) -> u64 {
+    if off > u64(2147483647) {
+        return u64(0)
+    }
+    oi := int(off)
+    if oi < 0 || oi > b.len || 2 > b.len - oi {
+        return u64(0)
+    }
+    return u64(b[oi]) | (u64(b[oi + 1]) << 8)
+}
+
+fn rd32le(b: []u8, off: u64) -> u64 {
+    if off > u64(2147483647) {
+        return u64(0)
+    }
+    oi := int(off)
+    if oi < 0 || oi > b.len || 4 > b.len - oi {
+        return u64(0)
+    }
+    return u64(b[oi]) | (u64(b[oi + 1]) << 8) | (u64(b[oi + 2]) << 16) |
+        (u64(b[oi + 3]) << 24)
+}
+
+fn rd16be(b: []u8, off: u64) -> u64 {
+    if off > u64(2147483647) {
+        return u64(0)
+    }
+    oi := int(off)
+    if oi < 0 || oi > b.len || 2 > b.len - oi {
+        return u64(0)
+    }
+    return (u64(b[oi]) << 8) | u64(b[oi + 1])
+}
+
+fn rd32be(b: []u8, off: u64) -> u64 {
+    if off > u64(2147483647) {
+        return u64(0)
+    }
+    oi := int(off)
+    if oi < 0 || oi > b.len || 4 > b.len - oi {
+        return u64(0)
+    }
+    return (u64(b[oi]) << 24) | (u64(b[oi + 1]) << 16) |
+        (u64(b[oi + 2]) << 8) | u64(b[oi + 3])
+}
+
+fn rd64be(b: []u8, off: u64) -> u64 {
+    if off > u64(2147483647) {
+        return u64(0)
+    }
+    oi := int(off)
+    if oi < 0 || oi > b.len || 8 > b.len - oi {
+        return u64(0)
+    }
+    return (u64(b[oi]) << 56) | (u64(b[oi + 1]) << 48) |
+        (u64(b[oi + 2]) << 40) | (u64(b[oi + 3]) << 32) |
+        (u64(b[oi + 4]) << 24) | (u64(b[oi + 5]) << 16) |
+        (u64(b[oi + 6]) << 8) | u64(b[oi + 7])
+}
+
+fn byte_at(b: []u8, off: u64) -> u64 {
+    if off > u64(2147483647) {
+        return u64(0)
+    }
+    oi := int(off)
+    if oi < 0 || oi >= b.len {
+        return u64(0)
+    }
+    return u64(b[oi])
+}
+
+fn s8_at(b: []u8, off: u64) -> int {
+    v := byte_at(b, off)
+    if v >= u64(128) {
+        return int(v) - 256
+    }
+    return int(v)
+}
+
+fn to_int(v: u64) -> int {
+    if v > u64(2147483647) {
+        return 0
+    }
+    return int(v)
+}
+
+fn len_u64(n: int) -> u64 {
+    if n < 0 {
+        return u64(0)
+    }
+    return u64(n & 2147483647)
+}
+
+fn is_ws(c: u8) -> bool {
+    return c == u8(32) || c == u8(9) || c == u8(10) || c == u8(11) || c == u8(12) ||
+        c == u8(13)
+}
+
+fn parse_int10(s: string) -> Option[Bound] {
+    b := []u8(s)
+    mut lo := 0
+    mut hi := b.len
+    for lo < hi {
+        if !is_ws(b[lo]) {
+            break
+        }
+        lo += 1
+    }
+    for hi > lo {
+        if !is_ws(b[hi - 1]) {
+            break
+        }
+        hi -= 1
+    }
+    if lo >= hi {
+        return None
+    }
+    mut neg := false
+    if b[lo] == u8(45) || b[lo] == u8(43) {
+        neg = b[lo] == u8(45)
+        lo += 1
+    }
+    if lo >= hi {
+        return None
+    }
+    mut v := u64(0)
+    mut seen := false
+    mut prev_digit := false
+    for lo < hi {
+        c := b[lo]
+        if c == u8(95) {
+            if !prev_digit {
+                return None
+            }
+            prev_digit = false
+            lo += 1
+            continue
+        }
+        if c < u8(48) || c > u8(57) {
+            return None
+        }
+        d := u64(int(c) - 48)
+        v = v.sat_mul(u64(10)).sat_add(d)
+        seen = true
+        prev_digit = true
+        lo += 1
+    }
+    if !seen || !prev_digit {
+        return None
+    }
+    if neg && v != u64(0) {
+        return Bound.Neg(v)
+    }
+    return Bound.Pos(v)
+}
+
+fn u8_of(v: u64) -> u8 {
+    if v <= u64(255) {
+        return u8(v)
+    }
+    return u8(0)
+}
+
+fn u64_at(xs: []u64, idx: u64) -> u64 {
+    if idx > u64(2147483647) {
+        return u64(0)
+    }
+    oi := int(idx)
+    if oi < 0 || oi >= xs.len {
+        return u64(0)
+    }
+    return xs[oi]
+}
+
+fn u8_at(b: []u8, off: u64) -> u8 {
+    if off > u64(2147483647) {
+        return u8(0)
+    }
+    oi := int(off)
+    if oi < 0 || oi >= b.len {
+        return u8(0)
+    }
+    return b[oi]
+}
+
+fn rd16be32(b: []u8, off: u64) -> u32 {
+    return (u32(u8_at(b, off)) << 8) | u32(u8_at(b, off.sat_add(u64(1))))
+}
+
+fn pow2_u64(k: u64) -> u64 {
+    if k == u64(0) {
+        return u64(1)
+    }
+    if k == u64(1) {
+        return u64(2)
+    }
+    if k == u64(2) {
+        return u64(4)
+    }
+    if k == u64(3) {
+        return u64(8)
+    }
+    if k == u64(4) {
+        return u64(16)
+    }
+    if k == u64(5) {
+        return u64(32)
+    }
+    if k == u64(6) {
+        return u64(64)
+    }
+    if k == u64(7) {
+        return u64(128)
+    }
+    return u64(1)
+}
+
+fn pow2_bit7(k: int) -> u64 {
+    if k == 0 {
+        return u64(128)
+    }
+    if k == 1 {
+        return u64(64)
+    }
+    if k == 2 {
+        return u64(32)
+    }
+    if k == 3 {
+        return u64(16)
+    }
+    if k == 4 {
+        return u64(8)
+    }
+    if k == 5 {
+        return u64(4)
+    }
+    if k == 6 {
+        return u64(2)
+    }
+    return u64(1)
+}
+
+fn put_byte(mut b: [..]u8, off: int, v: u8) {
+    if off < 0 || off >= b.len {
+        return
+    }
+    b[off] = v
+}
+
+fn push_cp(mut out: strings.Builder, cp: u32) {
+    if cp < u32(0x80) {
+        out.buf.push(u8(cp))
+    } else if cp < u32(0x800) {
+        out.buf.push(u8_of(u64((u32(0xC0) | (cp >> 6)) & u32(0xFF))))
+        out.buf.push(u8_of(u64((u32(0x80) | (cp & u32(0x3F))) & u32(0xFF))))
+    } else if cp < u32(0x10000) {
+        out.buf.push(u8_of(u64((u32(0xE0) | (cp >> 12)) & u32(0xFF))))
+        out.buf.push(u8_of(u64((u32(0x80) | ((cp >> 6) & u32(0x3F))) & u32(0xFF))))
+        out.buf.push(u8_of(u64((u32(0x80) | (cp & u32(0x3F))) & u32(0xFF))))
+    } else {
+        out.buf.push(u8_of(u64((u32(0xF0) | (cp >> 18)) & u32(0xFF))))
+        out.buf.push(u8_of(u64((u32(0x80) | ((cp >> 12) & u32(0x3F))) & u32(0xFF))))
+        out.buf.push(u8_of(u64((u32(0x80) | ((cp >> 6) & u32(0x3F))) & u32(0xFF))))
+        out.buf.push(u8_of(u64((u32(0x80) | (cp & u32(0x3F))) & u32(0xFF))))
+    }
+}
+
+fn cps_to_string(cps: []u32) -> string {
+    mut out := strings.Builder.with_cap(32)
+    for i in 0..cps.len {
+        push_cp(mut out, cps[i])
+    }
+    return out.finish()
+}
+
+fn is_py_ws(cp: u32) -> bool {
+    if cp == u32(0x20) || (cp >= u32(0x09) && cp <= u32(0x0D)) {
+        return true
+    }
+    if cp >= u32(0x1C) && cp <= u32(0x1F) {
+        return true
+    }
+    if cp == u32(0x85) || cp == u32(0xA0) || cp == u32(0x1680) {
+        return true
+    }
+    if cp >= u32(0x2000) && cp <= u32(0x200A) {
+        return true
+    }
+    return cp == u32(0x2028) || cp == u32(0x2029) || cp == u32(0x202F) ||
+        cp == u32(0x205F) || cp == u32(0x3000)
+}
+
+fn cps_rstrip_ws(cps: []u32) -> [..]u32 {
+    mut end := cps.len
+    for end > 0 {
+        if !is_py_ws(cps[end - 1]) {
+            break
+        }
+        end -= 1
+    }
+    mut out := [..]u32{}
+    for i in 0..end {
+        out.push(cps[i])
+    }
+    return out
+}
+
+fn ascii_replace_cps(b: []u8, lo: int, hi: int) -> [..]u32 {
+    mut out := [..]u32{}
+    if lo < 0 || hi < lo || hi > b.len {
+        return out
+    }
+    for i in lo..hi {
+        c := u32(b[i])
+        if c < u32(0x80) {
+            out.push(c)
+        } else {
+            out.push(u32(0xFFFD))
+        }
+    }
+    return out
+}
+
+fn utf16_units_cps(units: []u32) -> [..]u32 {
+    mut out := [..]u32{}
+    mut i := 0
+    for _ in 0..units.len {
+        if i < 0 || i >= units.len {
+            break
+        }
+        u := units[i]
+        mut step := 1
+        if u >= u32(0xD800) && u <= u32(0xDBFF) {
+            if i + 1 < units.len {
+                u2 := units[i + 1]
+                if u2 >= u32(0xDC00) && u2 <= u32(0xDFFF) {
+                    out.push(u32(0x10000) + ((u - u32(0xD800)) << 10) +
+                        (u2 - u32(0xDC00)))
+                    step = 2
+                } else {
+                    out.push(u32(0xFFFD))
+                }
+            } else {
+                out.push(u32(0xFFFD))
+            }
+        } else if u >= u32(0xDC00) && u <= u32(0xDFFF) {
+            out.push(u32(0xFFFD))
+        } else {
+            out.push(u)
+        }
+        i = i.sat_add(step)
+    }
+    return out
+}
+
+fn utf16le_cps(b: []u8, lo: int, hi: int) -> [..]u32 {
+    mut units := [..]u32{}
+    if lo < 0 || hi < lo || hi > b.len {
+        return [..]u32{}
+    }
+    mut i := lo
+    for _ in 0..((hi - lo) / 2).sat_add(1) {
+        if i < 0 || i >= hi {
+            break
+        }
+        if 1 >= hi - i {
+            units.push(u32(0xFFFD))
+            break
+        }
+        units.push(u32(b[i]) | (u32(b[i + 1]) << 8))
+        i += 2
+    }
+    return utf16_units_cps(units)
+}
+
+fn contains_u64(xs: []u64, v: u64) -> bool {
+    for i in 0..xs.len {
+        if xs[i] == v {
+            return true
+        }
+    }
+    return false
+}
+
+fn contains_str(xs: []string, v: string) -> bool {
+    for i in 0..xs.len {
+        if xs[i] == v {
+            return true
+        }
+    }
+    return false
+}

@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""kxld-symcheck: static kext symbol resolver check against dependencies and kernel.
+
+Walks every kext (including nested PlugIns/*.kext) under a sysroot's
+System/Library/Extensions directory, reads each kext's Info.plist
+(CFBundleIdentifier, CFBundleExecutable, OSBundleLibraries), runs `nm` over
+each kext binary, its transitive OSBundleLibraries dependency kexts, and the
+kernel, and fails (exit 1) if any undefined symbol remains unresolved.
+
+Usage:
+    tools/compat/kxld-symcheck [--sysroot DIR] [--kernel PATH] [--ext-dir DIR]
+                               [--arch x86_64|arm64] [--kext NAME]...
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import plistlib
+import subprocess
+import sys
+from pathlib import Path
+
+
+def run_nm(binary: Path, arch: str | None) -> tuple[set[str], set[str]]:
+    """Return (defined_symbols, undefined_symbols) for a Mach-O binary."""
+    cmd = ["nm", "-g", "-j"]
+    if arch:
+        cmd.extend(["-arch", arch])
+
+    # Undefined external symbols (-u)
+    undef_proc = subprocess.run(
+        cmd + ["-u", str(binary)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if undef_proc.returncode != 0:
+        # Retry without -arch if the binary is thin/single-arch and nm complained
+        undef_proc = subprocess.run(
+            ["nm", "-g", "-j", "-u", str(binary)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    if undef_proc.returncode != 0:
+        raise RuntimeError(f"nm -u failed on {binary}: {undef_proc.stderr.strip()}")
+    undef = {line.strip() for line in undef_proc.stdout.splitlines() if line.strip()}
+
+    # Defined external symbols (-U)
+    def_proc = subprocess.run(
+        cmd + ["-U", str(binary)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if def_proc.returncode != 0:
+        def_proc = subprocess.run(
+            ["nm", "-g", "-j", "-U", str(binary)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    if def_proc.returncode != 0:
+        raise RuntimeError(f"nm -U failed on {binary}: {def_proc.stderr.strip()}")
+    defined = {line.strip() for line in def_proc.stdout.splitlines() if line.strip()}
+    return defined, undef
+
+
+def load_plist(path: Path) -> dict:
+    with path.open("rb") as f:
+        return plistlib.load(f)
+
+
+def discover_kexts(ext_dir: Path) -> dict[str, dict]:
+    """Discover all .kext bundles (including PlugIns/*.kext) indexed by bundle ID."""
+    kexts: dict[str, dict] = {}
+    for root, dirs, _files in os.walk(ext_dir):
+        for d in sorted(dirs):
+            if not d.endswith(".kext"):
+                continue
+            kext_path = Path(root) / d
+            info_plist = kext_path / "Contents" / "Info.plist"
+            if not info_plist.is_file():
+                info_plist = kext_path / "Info.plist"
+            if not info_plist.is_file():
+                continue
+            try:
+                plist = load_plist(info_plist)
+            except Exception as exc:
+                print(f"kxld-symcheck: WARN: failed to parse {info_plist}: {exc}", file=sys.stderr)
+                continue
+            bundle_id = plist.get("CFBundleIdentifier")
+            if not bundle_id:
+                continue
+            exe_name = plist.get("CFBundleExecutable")
+            exe_path = None
+            if exe_name:
+                cand = kext_path / "Contents" / "MacOS" / exe_name
+                if not cand.is_file():
+                    cand = kext_path / exe_name
+                if cand.is_file():
+                    exe_path = cand
+            deps = list((plist.get("OSBundleLibraries") or {}).keys())
+            kexts[bundle_id] = {
+                "id": bundle_id,
+                "name": kext_path.name,
+                "path": kext_path,
+                "exe": exe_path,
+                "deps": deps,
+            }
+    return kexts
+
+
+def transitive_deps(bundle_id: str, kexts: dict[str, dict]) -> set[str]:
+    visited: set[str] = set()
+    stack = list(kexts[bundle_id]["deps"])
+    while stack:
+        dep = stack.pop()
+        if dep in visited:
+            continue
+        visited.add(dep)
+        if dep in kexts:
+            stack.extend(kexts[dep]["deps"])
+    return visited
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Static kxld symbol resolution checker.")
+    repo_root = Path(__file__).resolve().parents[2]
+    default_sysroot = repo_root.parent / "build" / "sysroot"
+    ap.add_argument("--sysroot", type=Path, default=default_sysroot,
+                    help="Target sysroot (default: ../build/sysroot)")
+    ap.add_argument("--kernel", type=Path, default=None,
+                    help="Kernel Mach-O path (default: <sysroot>/System/Library/Kernels/kernel)")
+    ap.add_argument("--ext-dir", type=Path, default=None,
+                    help="Extensions directory (default: <sysroot>/System/Library/Extensions)")
+    ap.add_argument("--arch", default=None,
+                    help="Optional Mach-O arch slice passed to nm (e.g. x86_64, arm64)")
+    ap.add_argument("--kext", action="append", default=[],
+                    help="Check only specific kext name(s) or bundle ID(s) (repeatable)")
+    ap.add_argument("--verbose", "-v", action="store_true",
+                    help="Print per-kext pass lines")
+    args = ap.parse_args()
+
+    kernel = args.kernel or (args.sysroot / "System" / "Library" / "Kernels" / "kernel")
+    ext_dir = args.ext_dir or (args.sysroot / "System" / "Library" / "Extensions")
+
+    if not kernel.is_file():
+        print(f"kxld-symcheck: FAIL: kernel not found: {kernel}", file=sys.stderr)
+        return 2
+    if not ext_dir.is_dir():
+        print(f"kxld-symcheck: FAIL: extensions dir not found: {ext_dir}", file=sys.stderr)
+        return 2
+
+    kernel_defs, _ = run_nm(kernel, args.arch)
+    kexts = discover_kexts(ext_dir)
+    if not kexts:
+        print(f"kxld-symcheck: FAIL: no kexts found in {ext_dir}", file=sys.stderr)
+        return 2
+
+    # Cache nm results per kext bundle ID
+    nm_cache: dict[str, tuple[set[str], set[str]]] = {}
+    for bid, info in kexts.items():
+        if info["exe"] is not None:
+            nm_cache[bid] = run_nm(info["exe"], args.arch)
+        else:
+            nm_cache[bid] = (set(), set())
+
+    # Filter targets if --kext specified
+    targets = sorted(kexts.keys())
+    if args.kext:
+        wanted = set(args.kext)
+        targets = [
+            bid for bid in targets
+            if bid in wanted or kexts[bid]["name"] in wanted or kexts[bid]["name"].removesuffix(".kext") in wanted
+        ]
+
+    # Symbols synthesized by kxld itself at link time
+    kxld_builtins = {
+        "__kmod_info",
+        "_kmod_info",
+        "__mh_execute_header",
+        "___dso_handle",
+    }
+
+    failures = 0
+    checked = 0
+    for bid in targets:
+        info = kexts[bid]
+        if info["exe"] is None:
+            continue
+        checked += 1
+        own_defs, own_undefs = nm_cache[bid]
+        avail = set(kernel_defs) | own_defs | kxld_builtins
+        missing_deps: list[str] = []
+        for dep_id in transitive_deps(bid, kexts):
+            if dep_id in nm_cache:
+                avail |= nm_cache[dep_id][0]
+            elif not dep_id.startswith("com.apple.kpi."):
+                missing_deps.append(dep_id)
+
+        unresolved = sorted(sym for sym in own_undefs if sym not in avail)
+        if unresolved:
+            failures += 1
+            print(f"kxld-symcheck: FAIL {info['name']} ({bid}): {len(unresolved)} unresolved symbol(s):",
+                  file=sys.stderr)
+            for sym in unresolved:
+                print(f"  U {sym}", file=sys.stderr)
+            if missing_deps:
+                print(f"  (note: missing dep bundles: {', '.join(sorted(missing_deps))})",
+                      file=sys.stderr)
+        elif args.verbose:
+            print(f"kxld-symcheck: OK {info['name']} ({bid}) [undef={len(own_undefs)}]")
+
+    if failures:
+        print(f"kxld-symcheck: FAIL ({failures}/{checked} kexts have unresolved symbols)", file=sys.stderr)
+        return 1
+
+    print(f"kxld-symcheck: PASS ({checked} kexts verified against {kernel.name})")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

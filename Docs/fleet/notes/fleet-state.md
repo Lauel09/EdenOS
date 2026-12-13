@@ -10,7 +10,7 @@ clean.sh hooked into fleet.sh (effective on next fleet restart); interim loop pi
 Requeue BULKTEST (rm logs/BULKTEST.log.sid, copy done/BULKTEST.*) whenever it ends.
 Previous: 2026-12-10 23:20: FLEET STOPPED by user ("let's stop all work"). fleet.sh, all lane.sh, bulktest-requeue.sh and monitors stopped; no QEMU/builds/opencode lanes left. Cause: muse-ember (only model in models.txt, see [[ember-only]]) hit OpenCode free usage limit; it persisted past the 1h cooldown.
 Paused lanes (prompts in fleet/running/, sessions in logs/*.sid, resume by restarting `FLEET_MAX=6 nohup ./fleet.sh &` only when user asks): A1c kernel stuck after early marker 8 (R3); A2e TIMER-OK64 on 1/4 cpus, SGI not delivered; A3b libIOKit+fsck_hfs+HFS root image; A7b PCIe/AHCI kernel side (probe gate GREEN at ECAM 0x4010000000); BULKTEST. Done today: A1-A1b, A2-A2d, A3 (arm64 userland built, verified), A4, A4b, A5, A6, A6b, A7. Ladder highest R3.
-Lane reports: ../fleet/reports/<LANE>-report.md; test results fleet/test-results/; progress fleet/progress/.
+Lane reports: /private/tmp/claude-501/s/279101233834/scratchpad/lanes/<LANE>-report.md; test results fleet/test-results/; progress fleet/progress/.
 On lane done: read report, queue successor with the CONTEXT/RULES block copied from a done/*.txt prompt (python, not shell heredoc with apostrophes), keep 5+ lanes busy, stay silent unless milestone/question ([[eden-worker-workflow]]).
 
 Commits: user loaded the signing key into ssh-agent (2026-12-11); try `git commit` directly first, fall back to giving the user the command for their own terminal.
@@ -33,3 +33,8 @@ A2h DONE 19:35 (verified): first FULL ladder R1-R12 PASS smp1+smp4 (cycle315), u
 22:3x USER DECISION: terminal = libvterm inside A13's /dev/fb desktop (ravyndesk) for the first commit milestone; GNUstep Terminal.app on WindowServer later (A14). Passed to A13 (prompt + progress).
 22:4x USER: full macOS binary compat + Apple-exact WindowServer. preamble BINARY COMPATIBILITY line; A14 retargeted (Apple WS/SkyLight/IOHID, host-SDK Cocoa app gate); A13 -> AppKit desktop + GNUstep Terminal (fb/libvterm diagnostic only); A15 queued on deepseek (compat audit tools/compat + host-built binary gate + dyld/libSystem gaps).
 22:5x Coordinator applied loader EBS fix (gMirrorConOut=0 before final GetMemoryMap). preamble: COORDINATION BUDGET rule (small cross-lane fixes allowed, note in owner progress).
+
+SUPERSEDED 2026-12-11 23:00: live state is eden-os/Docs/fleet/STATE.md (COORD maintains it).
+
+2026-12-13 17:25: H1 isolation LIVE: wt/<LANE> worktrees (branch lane/<LANE> from HEAD, APFS clone of shared tree incl. dirty files; wt/{fleet,build,coord} symlinks; wt/<L>/out -> eden-os/out), build/sysroot-<L>, build/out/arm64-obj-<L>. Lanes B11 B14 C29 F14 F15 F16 K5 W7 W8 requeued with LANE_WORKTREE=1; X15 + NEON (user's other model) worktrees ready. req-run.sh warm-VM path (out/warmvm-req, coord/warmlock, `warm: no` opt-out) untested until a tester runs it. COORD on deepseek-v4.1-flash (fleet/models-coord.txt). Snapshot commit to integration/arm64 was blocked; no commits.
+2026-12-13 17:32: user: lanes on agy Gemini 4 Hydrogen High for 6h (until 23:30 IST) instead of free models. Engine fleet/lane-agy.sh (lane.sh execs it when LANE_ENGINE=agy; env LANE_AGY_UNTIL epoch, LANE_AGY_MODEL; conv id in logs/<L>.log.agy-cid; falls back to opencode on quota). agy print mode needs --mode auto + "never ask" prompt (--dangerously-skip-permissions is blocked). COORD stays deepseek-v4.1-flash.

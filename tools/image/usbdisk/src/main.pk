@@ -1,0 +1,1745 @@
+// usbdisk -- bootable USB stick image builder/verifier (protolang port of tools/image/usbdisk.py).
+use std.fs
+use std.io
+use std.os
+use std.proc
+use std.strings
+
+pub enum ArgFail {
+    Msg(m: string, level: int)
+}
+
+fn argfail(m: string, level: int) -> ArgFail {
+    return ArgFail.Msg(m.clone(), level)
+}
+
+struct Args {
+    cmd: int
+    help_level: int
+    esp_dir: string
+    esp_found: bool
+    root_img: string
+    root_found: bool
+    output: string
+    output_found: bool
+    image: string
+    image_found: bool
+    path: string
+    path_found: bool
+    extra_mb: Bound
+    mb: Bound
+    files: [..]string
+}
+
+fn default_args() -> Args {
+    return Args{cmd: 0, help_level: -1, esp_dir: "", esp_found: false,
+        root_img: "", root_found: false, output: "", output_found: false,
+        image: "", image_found: false, path: "", path_found: false,
+        extra_mb: Bound.Pos(u64(64)), mb: Bound.Pos(u64(64)),
+        files: [..]string{}}
+}
+
+fn eprint_usage(level: int) {
+    if level == 1 {
+        eprint("usage: usbdisk.py build [-h] --esp-dir ESP_DIR --root-img ROOT_IMG")
+        eprint("                        [--extra-mb EXTRA_MB] -o OUTPUT")
+    } else if level == 2 {
+        eprint("usage: usbdisk.py verify [-h] image")
+    } else if level == 3 {
+        eprint("usage: usbdisk.py read [-h] image path")
+    } else if level == 4 {
+        eprint("usage: usbdisk.py data [-h] [--mb MB] [--file HOST:PATH] -o OUTPUT")
+    } else if level == 5 {
+        eprint("usage: usbdisk.py read-data [-h] image path")
+    } else {
+        eprint("usage: usbdisk.py [-h] \{build,verify,read,data,read-data\} ...")
+    }
+}
+
+fn err_prefix(level: int) -> string {
+    if level == 1 {
+        return "usbdisk.py build: error:"
+    }
+    if level == 2 {
+        return "usbdisk.py verify: error:"
+    }
+    if level == 3 {
+        return "usbdisk.py read: error:"
+    }
+    if level == 4 {
+        return "usbdisk.py data: error:"
+    }
+    if level == 5 {
+        return "usbdisk.py read-data: error:"
+    }
+    return "usbdisk.py: error:"
+}
+
+fn print_help_level(level: int) {
+    if level == 1 {
+        print("usage: usbdisk.py build [-h] --esp-dir ESP_DIR --root-img ROOT_IMG")
+        print("                        [--extra-mb EXTRA_MB] -o OUTPUT")
+        print("")
+        print("options:")
+        print("  -h, --help           show this help message and exit")
+        print("  --esp-dir ESP_DIR")
+        print("  --root-img ROOT_IMG")
+        print("  --extra-mb EXTRA_MB  free space left on the ESP for logs (default 64)")
+        print("  -o, --output OUTPUT")
+        return
+    }
+    if level == 2 {
+        print("usage: usbdisk.py verify [-h] image")
+        print("")
+        print("positional arguments:")
+        print("  image")
+        print("")
+        print("options:")
+        print("  -h, --help  show this help message and exit")
+        return
+    }
+    if level == 3 {
+        print("usage: usbdisk.py read [-h] image path")
+        print("")
+        print("positional arguments:")
+        print("  image")
+        print("  path")
+        print("")
+        print("options:")
+        print("  -h, --help  show this help message and exit")
+        return
+    }
+    if level == 4 {
+        print("usage: usbdisk.py data [-h] [--mb MB] [--file HOST:PATH] -o OUTPUT")
+        print("")
+        print("options:")
+        print("  -h, --help           show this help message and exit")
+        print("  --mb MB              data partition size in MiB")
+        print("  --file HOST:PATH     copy a host file into the data disk (repeatable)")
+        print("  -o, --output OUTPUT")
+        return
+    }
+    if level == 5 {
+        print("usage: usbdisk.py read-data [-h] image path")
+        print("")
+        print("positional arguments:")
+        print("  image")
+        print("  path")
+        print("")
+        print("options:")
+        print("  -h, --help  show this help message and exit")
+        return
+    }
+    print("usage: usbdisk.py [-h] \{build,verify,read,data,read-data\} ...")
+    print("")
+    print("Build and verify a bootable USB stick image for a real x86_64 UEFI laptop.")
+    print("")
+    print("positional arguments:")
+    print("  \{build,verify,read,data,read-data\}")
+    print("    read                print a file from the ESP on the host")
+    print("    data                build an MBR+FAT32 data disk")
+    print("    read-data           print a file from the data disk")
+    print("")
+    print("options:")
+    print("  -h, --help            show this help message and exit")
+}
+
+fn negative_like(s: string) -> bool {
+    b := []u8(s)
+    if b.len < 2 || b[0] != u8(45) {
+        return false
+    }
+    c1 := b[1]
+    if c1 >= u8(48) && c1 <= u8(57) {
+        return true
+    }
+    if c1 == u8(46) && b.len > 2 {
+        c2 := b[2]
+        if c2 >= u8(48) && c2 <= u8(57) {
+            return true
+        }
+    }
+    return false
+}
+
+fn option_like(s: string) -> bool {
+    b := []u8(s)
+    if b.len <= 1 || b[0] != u8(45) {
+        return false
+    }
+    return !negative_like(s)
+}
+
+fn is_short_bundle(s: string) -> bool {
+    b := []u8(s)
+    if b.len < 2 || b[0] != u8(45) {
+        return false
+    }
+    if b[1] == u8(45) {
+        return false
+    }
+    return !negative_like(s)
+}
+
+fn join_space(parts: []string) -> string {
+    mut out := strings.Builder.with_cap(64)
+    for i in 0..parts.len {
+        if i > 0 {
+            out.write(" ")
+        }
+        out.write(disp(parts[i].clone()))
+    }
+    return out.finish()
+}
+
+fn join_comma(parts: []string) -> string {
+    mut out := strings.Builder.with_cap(64)
+    for i in 0..parts.len {
+        if i > 0 {
+            out.write(", ")
+        }
+        out.write(parts[i].clone())
+    }
+    return out.finish()
+}
+
+fn opt_name_for(kind: int, level: int) -> string {
+    if level == 1 {
+        if kind == 2 {
+            return "esp-dir"
+        }
+        if kind == 3 {
+            return "root-img"
+        }
+        if kind == 4 {
+            return "extra-mb"
+        }
+        if kind == 5 {
+            return "output"
+        }
+        return "help"
+    }
+    if level == 4 {
+        if kind == 2 {
+            return "mb"
+        }
+        if kind == 3 {
+            return "file"
+        }
+        if kind == 4 {
+            return "output"
+        }
+        return "help"
+    }
+    return "help"
+}
+
+fn opt_count(level: int) -> int {
+    if level == 1 {
+        return 5
+    }
+    if level == 4 {
+        return 4
+    }
+    return 1
+}
+
+fn is_output_kind(kind: int, level: int) -> bool {
+    if level == 1 && kind == 5 {
+        return true
+    }
+    if level == 4 && kind == 4 {
+        return true
+    }
+    return false
+}
+
+fn expected_name(kind: int, level: int) -> string {
+    if is_output_kind(kind, level) {
+        return "-o/--output"
+    }
+    return "--{opt_name_for(kind, level)}"
+}
+
+fn resolve_n(name: string, level: int) -> int {
+    cnt_max := opt_count(level)
+    mut k := 1
+    for k <= cnt_max {
+        if name == opt_name_for(k, level) {
+            return k
+        }
+        k += 1
+    }
+    mut cnt := 0
+    mut found := 0
+    k = 1
+    for k <= cnt_max {
+        if is_prefix_of(name.clone(), opt_name_for(k, level)) {
+            cnt += 1
+            found = k
+        }
+        k += 1
+    }
+    if cnt == 1 {
+        return found
+    }
+    if cnt > 1 {
+        return -1
+    }
+    return 0
+}
+
+fn ambig_n(name: string, level: int) -> string {
+    cnt_max := opt_count(level)
+    mut out := strings.Builder.with_cap(128)
+    mut first := true
+    mut k := 1
+    for k <= cnt_max {
+        if is_prefix_of(name.clone(), opt_name_for(k, level)) {
+            if !first {
+                out.write(", ")
+            }
+            first = false
+            out.write("--{opt_name_for(k, level)}")
+        }
+        k += 1
+    }
+    return out.finish()
+}
+
+fn dash_eq_list(level: int) -> string {
+    if level == 1 {
+        return "-h, --help, --esp-dir, --root-img, --extra-mb, -o, --output"
+    }
+    if level == 4 {
+        return "-h, --help, --mb, --file, -o, --output"
+    }
+    return "-h, --help"
+}
+
+fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
+        bhi: int) -> int {
+    if alo < 0 || blo < 0 || ahi < alo || bhi < blo || ahi > a.len ||
+            bhi > b.len {
+        return 0
+    }
+    mut bi := alo
+    mut bj := blo
+    mut bk := 0
+    for i in alo..ahi {
+        for j in blo..bhi {
+            mut k := 0
+            for _ in 0..ahi {
+                ii := i.sat_add(k)
+                jj := j.sat_add(k)
+                if ii >= ahi || jj >= bhi {
+                    break
+                }
+                if byte_at(a, len_u64(ii)) != byte_at(b, len_u64(jj)) {
+                    break
+                }
+                k = k.sat_add(1)
+            }
+            if k > bk {
+                bk = k
+                bi = i
+                bj = j
+            }
+        }
+    }
+    if bk == 0 {
+        return 0
+    }
+    left := match_count(a, alo, bi, b, blo, bj)
+    right := match_count(a, bi.sat_add(bk), ahi, b, bj.sat_add(bk), bhi)
+    return bk.sat_add(left).sat_add(right)
+}
+
+fn choice_suggest(val: string) -> string {
+    a := []u8(val)
+    if a.len > 200 {
+        return ""
+    }
+    mut best := ""
+    mut best_m := 0
+    mut best_t := 1
+    mut have := false
+    for ci in 0..5 {
+        mut cand := "build"
+        if ci == 1 {
+            cand = "verify"
+        } else if ci == 2 {
+            cand = "read"
+        } else if ci == 3 {
+            cand = "data"
+        } else if ci == 4 {
+            cand = "read-data"
+        }
+        bb := []u8(cand)
+        m := match_count(a, 0, a.len, bb, 0, bb.len)
+        t := a.len.sat_add(bb.len)
+        if t > 0 && m.sat_mul(10) >= t.sat_mul(3) {
+            mut take := false
+            if !have {
+                take = true
+            } else if m.sat_mul(best_t) > best_m.sat_mul(t) {
+                take = true
+            } else if m.sat_mul(best_t) == best_m.sat_mul(t) && cmp_str(cand.clone(), best.clone()) > 0 {
+                take = true
+            }
+            if take {
+                best = cand.clone()
+                best_m = m
+                best_t = t
+                have = true
+            }
+        }
+    }
+    return best
+}
+
+fn invalid_choice_msg(val: string) -> string {
+    sugg := choice_suggest(val.clone())
+    if sugg.len > 0 {
+        return "argument cmd: invalid choice: {py_repr(val)}, maybe you meant {py_repr(sugg)}? (choose from 'build', 'verify', 'read', 'data', 'read-data')"
+    }
+    return "argument cmd: invalid choice: {py_repr(val)} (choose from 'build', 'verify', 'read', 'data', 'read-data')"
+}
+
+fn set_extra_mb(a: Args, val: string) -> Result[Args, ArgFail] {
+    mut out := a.clone()
+    parsed := parse_int10(val)
+    switch parsed {
+        case Some(v):
+            out.extra_mb = v.clone()
+            return out
+        case None:
+            return Err(argfail("argument --extra-mb: invalid int value: {py_repr(val)}", 1))
+    }
+}
+
+fn set_mb(a: Args, val: string) -> Result[Args, ArgFail] {
+    mut out := a.clone()
+    parsed := parse_int10(val)
+    switch parsed {
+        case Some(v):
+            out.mb = v.clone()
+            return out
+        case None:
+            return Err(argfail("argument --mb: invalid int value: {py_repr(val)}", 4))
+    }
+}
+
+fn next_value_ok(argv: []string, i: int) -> bool {
+    if i < 0 || i >= argv.len {
+        return false
+    }
+    if 1 >= argv.len - i {
+        return false
+    }
+    ii := i.sat_add(1)
+    if ii < 0 || ii >= argv.len {
+        return false
+    }
+    if option_like(argv[ii].clone()) {
+        return false
+    }
+    return true
+}
+
+fn fill_pos(a: Args, level: int, arg: string,
+        mut extras: [..]string) -> Args {
+    mut out := a.clone()
+    if level == 2 {
+        if !out.image_found {
+            out.image = arg.clone()
+            out.image_found = true
+            return out
+        }
+    } else if level == 3 || level == 5 {
+        if !out.image_found {
+            out.image = arg.clone()
+            out.image_found = true
+            return out
+        }
+        if !out.path_found {
+            out.path = arg.clone()
+            out.path_found = true
+            return out
+        }
+    }
+    extras.push(arg.clone())
+    return out
+}
+
+fn cmd_level(arg: string) -> int {
+    if arg == "build" {
+        return 1
+    }
+    if arg == "verify" {
+        return 2
+    }
+    if arg == "read" {
+        return 3
+    }
+    if arg == "data" {
+        return 4
+    }
+    if arg == "read-data" {
+        return 5
+    }
+    return 0
+}
+
+fn parse_args(argv: []string) -> Result[Args, ArgFail] {
+    mut a := default_args()
+    mut extras_top := [..]string{}
+    mut extras_sub := [..]string{}
+    mut mode := 0
+    mut terminated := false
+    mut i := 1
+    for i < argv.len {
+        arg := argv[i].clone()
+        if mode == 0 {
+            if !terminated && arg == "--" {
+                terminated = true
+                i += 1
+                continue
+            }
+            if terminated || !option_like(arg) {
+                lvl := cmd_level(arg.clone())
+                if lvl > 0 {
+                    a.cmd = lvl
+                    mode = lvl
+                    terminated = false
+                    i += 1
+                    continue
+                }
+                return Err(argfail(invalid_choice_msg(arg.clone()), 0))
+            }
+            if arg.len > 2 && has_prefix(arg.clone(), "--") {
+                eq := eq_index(arg.clone())
+                mut name := substr_from(arg.clone(), 2, arg.len)
+                mut inline_val := ""
+                mut has_inline := false
+                if eq >= 2 && eq < 2147483647 && eq <= arg.len {
+                    name = substr_from(arg.clone(), 2, eq)
+                    inline_val = substr_from(arg.clone(), eq + 1, arg.len)
+                    has_inline = true
+                }
+                kind := resolve_n(name.clone(), 0)
+                if kind == -1 {
+                    return Err(argfail("ambiguous option: {disp(arg.clone())} could match {ambig_n(name.clone(), 0)}", 0))
+                }
+                if kind == 0 {
+                    extras_top.push(arg.clone())
+                    i += 1
+                    continue
+                }
+                if has_inline {
+                    return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(inline_val)}", 0))
+                }
+                a.help_level = 0
+                return a
+            }
+            if has_prefix(arg.clone(), "-=") {
+                return Err(argfail("ambiguous option: {disp(arg.clone())} could match {dash_eq_list(0)}", 0))
+            }
+            if is_short_bundle(arg.clone()) {
+                ab := []u8(arg)
+                eqpos := eq_index(arg.clone())
+                mut eq_val := ""
+                if eqpos >= 0 && eqpos < 2147483647 && eqpos <= arg.len {
+                    eq_val = substr_from(arg.clone(), eqpos + 1, arg.len)
+                }
+                mut pending_help := false
+                mut last_kind := 0
+                mut j := 1
+                for j < ab.len {
+                    c := ab[j]
+                    if c == u8(104) {
+                        pending_help = true
+                        last_kind = 1
+                        j += 1
+                    } else if c == u8(61) && last_kind == 1 {
+                        return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(eq_val)}", 0))
+                    } else {
+                        mut rest := strings.Builder.with_cap(16)
+                        rest.write("-")
+                        rest.write(slice_b(ab, j, ab.len))
+                        extras_top.push(rest.finish())
+                        j = ab.len
+                    }
+                }
+                if pending_help {
+                    a.help_level = 0
+                    return a
+                }
+                i += 1
+                continue
+            }
+            extras_top.push(arg.clone())
+            i += 1
+            continue
+        }
+        level := mode
+        if !terminated && arg == "--" {
+            terminated = true
+            i += 1
+            continue
+        }
+        if terminated {
+            a = fill_pos(a.clone(), level, arg.clone(), mut extras_sub)
+            i += 1
+            continue
+        }
+        if arg.len > 2 && has_prefix(arg.clone(), "--") {
+            eq := eq_index(arg.clone())
+            mut name := substr_from(arg.clone(), 2, arg.len)
+            mut inline_val := ""
+            mut has_inline := false
+            if eq >= 2 && eq < 2147483647 && eq <= arg.len {
+                name = substr_from(arg.clone(), 2, eq)
+                inline_val = substr_from(arg.clone(), eq + 1, arg.len)
+                has_inline = true
+            }
+            kind := resolve_n(name.clone(), level)
+            if kind == -1 {
+                return Err(argfail("ambiguous option: {disp(arg.clone())} could match {ambig_n(name.clone(), level)}", level))
+            } else if kind == 0 {
+                extras_sub.push(arg.clone())
+                i += 1
+                continue
+            } else if kind == 1 {
+                if has_inline {
+                    return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(inline_val)}", level))
+                }
+                a.help_level = level
+                return a
+            }
+            mut val := ""
+            if has_inline {
+                val = inline_val.clone()
+                i += 1
+            } else if !next_value_ok(argv, i) {
+                return Err(argfail("argument {expected_name(kind, level)}: expected one argument", level))
+            } else {
+                val = argv[i + 1].clone()
+                i += 2
+            }
+            if level == 1 {
+                if kind == 2 {
+                    a.esp_dir = val.clone()
+                    a.esp_found = true
+                } else if kind == 3 {
+                    a.root_img = val.clone()
+                    a.root_found = true
+                } else if kind == 4 {
+                    a = set_extra_mb(a.clone(), val.clone())?
+                } else {
+                    a.output = val.clone()
+                    a.output_found = true
+                }
+            } else if level == 4 {
+                if kind == 2 {
+                    a = set_mb(a.clone(), val.clone())?
+                } else if kind == 3 {
+                    a.files.push(val.clone())
+                } else {
+                    a.output = val.clone()
+                    a.output_found = true
+                }
+            }
+            continue
+        }
+        if has_prefix(arg.clone(), "-=") {
+            return Err(argfail("ambiguous option: {disp(arg.clone())} could match {dash_eq_list(level)}", level))
+        }
+        if is_short_bundle(arg.clone()) {
+            ab := []u8(arg)
+            eqpos := eq_index(arg.clone())
+            mut eq_val := ""
+            if eqpos >= 0 && eqpos < 2147483647 && eqpos <= arg.len {
+                eq_val = substr_from(arg.clone(), eqpos + 1, arg.len)
+            }
+            mut pending_help := false
+            mut last_kind := 0
+            mut j := 1
+            mut consumed_next := false
+            for j < ab.len {
+                c := ab[j]
+                if c == u8(104) {
+                    pending_help = true
+                    last_kind = 1
+                    j += 1
+                } else if c == u8(111) && (level == 1 || level == 4) {
+                    rest := substr_from(arg.clone(), j + 1, arg.len)
+                    mut oval := ""
+                    if rest.len > 0 {
+                        rb := []u8(rest)
+                        if rb[0] == u8(61) {
+                            oval = substr_from(rest.clone(), 1, rest.len)
+                        } else {
+                            oval = rest.clone()
+                        }
+                    } else if !next_value_ok(argv, i) {
+                        return Err(argfail("argument -o/--output: expected one argument", level))
+                    } else {
+                        oval = argv[i + 1].clone()
+                        consumed_next = true
+                    }
+                    a.output = oval.clone()
+                    a.output_found = true
+                    last_kind = 2
+                    j = ab.len
+                } else if c == u8(61) && last_kind == 1 {
+                    return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(eq_val)}", level))
+                } else {
+                    mut restb := strings.Builder.with_cap(16)
+                    restb.write("-")
+                    restb.write(slice_b(ab, j, ab.len))
+                    extras_sub.push(restb.finish())
+                    j = ab.len
+                }
+            }
+            if pending_help {
+                a.help_level = level
+                return a
+            }
+            if consumed_next {
+                i += 2
+            } else {
+                i += 1
+            }
+            continue
+        }
+        a = fill_pos(a.clone(), level, arg.clone(), mut extras_sub)
+        i += 1
+    }
+    if mode == 0 {
+        return Err(argfail("the following arguments are required: cmd", 0))
+    }
+    mut missing := [..]string{}
+    if mode == 1 {
+        if !a.esp_found {
+            missing.push("--esp-dir")
+        }
+        if !a.root_found {
+            missing.push("--root-img")
+        }
+        if !a.output_found {
+            missing.push("-o/--output")
+        }
+    } else if mode == 2 {
+        if !a.image_found {
+            missing.push("image")
+        }
+    } else if mode == 3 || mode == 5 {
+        if !a.image_found {
+            missing.push("image")
+        }
+        if !a.path_found {
+            missing.push("path")
+        }
+    } else if mode == 4 {
+        if !a.output_found {
+            missing.push("-o/--output")
+        }
+    }
+    if missing.len > 0 {
+        return Err(argfail("the following arguments are required: {join_comma(missing.clone())}", mode))
+    }
+    mut all_extras := [..]string{}
+    for i in 0..extras_top.len {
+        all_extras.push(extras_top[i].clone())
+    }
+    for i in 0..extras_sub.len {
+        all_extras.push(extras_sub[i].clone())
+    }
+    if all_extras.len > 0 {
+        return Err(argfail("unrecognized arguments: {join_space(all_extras.clone())}", 0))
+    }
+    return a
+}
+
+fn is_dir_path(path: string) -> bool {
+    switch fs.list(path.clone()) {
+        case Ok(_):
+            return true
+        case Err(_):
+            return false
+    }
+}
+
+fn name_too_long(path: string) -> bool {
+    b := []u8(path)
+    if b.len >= 1024 {
+        return true
+    }
+    mut run := 0
+    for i in 0..b.len {
+        if b[i] == u8(47) {
+            run = 0
+        } else {
+            run += 1
+            if run > 255 {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+fn errno_text_io(path: string) -> string {
+    if is_dir_path(path.clone()) {
+        return "[Errno 21] Is a directory: {py_repr(path)}"
+    }
+    return "[Errno 5] Input/output error: {py_repr(path)}"
+}
+
+fn errno_text(path: string, e: fs.Error) -> string {
+    switch e {
+        case fs.Error.NotFound(_):
+            return "[Errno 2] No such file or directory: {py_repr(path)}"
+        case fs.Error.PermissionDenied(_):
+            return "[Errno 13] Permission denied: {py_repr(path)}"
+        case fs.Error.Io(_):
+            if is_dir_path(path.clone()) {
+                return "[Errno 21] Is a directory: {py_repr(path)}"
+            }
+            if name_too_long(path.clone()) {
+                return "[Errno 63] File name too long: {py_repr(path)}"
+            }
+            return "[Errno 5] Input/output error: {py_repr(path)}"
+    }
+}
+
+fn proc_exit_code(e: proc.Exit) -> int {
+    switch e.clone() {
+        case proc.Exit.Code(c):
+            return c
+        case proc.Exit.Signal(s):
+            return s.sat_mul(-1)
+    }
+}
+
+fn proc_fail_text(bin: string, e: proc.Error) -> string {
+    switch e.clone() {
+        case proc.Error.NotFound(b):
+            return "[Errno 2] No such file or directory: {py_repr(b)}"
+        case proc.Error.BadDir(d):
+            return "[Errno 2] No such file or directory: {py_repr(d)}"
+        case proc.Error.NotPermitted:
+            return "[Errno 13] Permission denied: {py_repr(bin)}"
+        case proc.Error.FailedToStart:
+            return "[Errno 5] Input/output error: {py_repr(bin)}"
+        case proc.Error.OutOfMemory:
+            return "[Errno 12] Cannot allocate memory: {py_repr(bin)}"
+    }
+}
+
+struct StatRes {
+    kind: u64
+    size: u64
+    ok: bool
+}
+
+fn parse_stat_pair(s: string) -> StatRes {
+    b := []u8(s)
+    mut sp := -1
+    mut i := 0
+    for i < b.len {
+        if b[i] == u8(32) {
+            sp = i
+            break
+        }
+        i += 1
+    }
+    mut mode := u64(0)
+    mut size := u64(0)
+    if sp > 0 {
+        mode = parse_octal_str(substr_from(s.clone(), 0, sp))
+        size = parse_dec_u64(substr_from(s.clone(), sp.sat_add(1), b.len))
+    }
+    t := mode & u64(61440)
+    mut kind := u64(3)
+    if t == u64(16384) {
+        kind = u64(0)
+    } else if t == u64(40960) {
+        kind = u64(1)
+    } else if t == u64(32768) {
+        kind = u64(2)
+    }
+    return StatRes{kind: kind, size: size, ok: true}
+}
+
+fn lstat_path(path: string) -> StatRes {
+    unk := StatRes{kind: u64(4), size: u64(0), ok: false}
+    switch proc.run(proc.Cmd{bin: "/usr/bin/stat",
+            args: list("-f", "%p %z", path.clone()), dir: None, input: ""}) {
+        case Ok(r):
+            if proc_exit_code(r.exit.clone()) != 0 {
+                return unk
+            }
+            return parse_stat_pair(r.stdout.clone())
+        case Err(_):
+            return unk
+    }
+}
+
+fn trim_nl(s: string) -> string {
+    b := []u8(s)
+    if b.len > 0 && b[b.len - 1] == u8(10) {
+        return substr_from(s.clone(), 0, b.len.sat_sub(1))
+    }
+    return s.clone()
+}
+
+fn readlink_str(path: string) -> string {
+    switch proc.run(proc.Cmd{bin: "/usr/bin/readlink",
+            args: list(path.clone()), dir: None, input: ""}) {
+        case Ok(r):
+            if proc_exit_code(r.exit.clone()) != 0 {
+                return ""
+            }
+            return trim_nl(r.stdout.clone())
+        case Err(_):
+            return ""
+    }
+}
+
+fn dir_raw(s: string) -> string {
+    b := []u8(s)
+    mut last := -1
+    mut i := 0
+    for i < b.len {
+        if b[i] == u8(47) {
+            last = i
+        }
+        i += 1
+    }
+    if last < 0 {
+        return "."
+    }
+    if last == 0 {
+        return "/"
+    }
+    return substr_from(s.clone(), 0, last)
+}
+
+fn stat_follow(path: string) -> StatRes {
+    mut cur := path.clone()
+    for _ in 0..40 {
+        st := lstat_path(cur.clone())
+        if !st.ok || st.kind != u64(1) {
+            return st
+        }
+        tgt := readlink_str(cur.clone())
+        if tgt.len == 0 {
+            return st
+        }
+        tb := []u8(tgt)
+        if tb.len > 0 && tb[0] == u8(47) {
+            cur = tgt.clone()
+        } else {
+            cur = join_raw(dir_raw(cur.clone()), tgt.clone())
+        }
+    }
+    return StatRes{kind: u64(4), size: u64(0), ok: false}
+}
+
+fn is_file_follow(path: string) -> bool {
+    st := stat_follow(path.clone())
+    return st.ok && st.kind == u64(2)
+}
+
+fn file_size_follow(path: string) -> Result[u64, Fail] {
+    st := stat_follow(path.clone())
+    if st.ok {
+        return st.size
+    }
+    switch fs.read(path.clone()) {
+        case Ok(v):
+            vb := []u8(v)
+            return len_u64(vb.len)
+        case Err(e):
+            return Err(fail(errno_text(path.clone(), e.clone())))
+    }
+}
+
+fn env_set(mut env: [..]os.Var, key: string, val: string) -> [..]os.Var {
+    mut out := [..]os.Var{}
+    mut replaced := false
+    for i in 0..env.len {
+        v := env[i].clone()
+        if v.name == key {
+            out.push(os.Var{name: key.clone(), value: val.clone()})
+            replaced = true
+        } else {
+            out.push(v.clone())
+        }
+    }
+    if !replaced {
+        out.push(os.Var{name: key.clone(), value: val.clone()})
+    }
+    return out
+}
+
+fn cmd_env(vfat: bool) -> [..]os.Var {
+    mut e0 := os.vars()
+    mut e := env_set(mut e0, "MTOOLS_SKIP_CHECK", "1")
+    if vfat {
+        mut e1 := e.clone()
+        e = env_set(mut e1, "MTOOLS_NO_VFAT", "0")
+    }
+    return e
+}
+
+fn run_capture(bin: string, args: [..]string,
+        vfat: bool) -> Result[proc.Output, Fail] {
+    switch proc.run(proc.Cmd{bin: bin.clone(), args: args.clone(), dir: None,
+            env: cmd_env(vfat), input: ""}) {
+        case Ok(r):
+            return r.clone()
+        case Err(e):
+            return Err(fail(proc_fail_text(bin.clone(), e.clone())))
+    }
+}
+
+fn run_tool(args: [..]string) -> Result[void, Fail] {
+    mut bin := ""
+    if args.len > 0 {
+        bin = args[0].clone()
+    }
+    mut subargs := [..]string{}
+    for i in 1..args.len {
+        subargs.push(args[i].clone())
+    }
+    r := run_capture(bin.clone(), subargs.clone(), true)?
+    if proc_exit_code(r.exit.clone()) != 0 {
+        mut head := strings.Builder.with_cap(64)
+        mut n := args.len
+        if n > 3 {
+            n = 3
+        }
+        for i in 0..n {
+            if i > 0 {
+                head.write(" ")
+            }
+            head.write(disp(args[i].clone()))
+        }
+        return Err(fail("{head.finish()}... failed: {strip_ws(r.stderr.clone())}"))
+    }
+    return
+}
+
+fn open_read(path: string) -> Result[io.Stream, Fail] {
+    switch fs.open(path.clone()) {
+        case Ok(v):
+            if is_dir_path(path.clone()) {
+                close_quiet(own v)
+                return Err(fail("[Errno 21] Is a directory: {py_repr(path)}"))
+            }
+            return v
+        case Err(e):
+            return Err(fail(errno_text(path.clone(), e.clone())))
+    }
+}
+
+fn create_write(path: string) -> Result[io.Stream, Fail] {
+    switch fs.create(path.clone()) {
+        case Ok(v):
+            return v
+        case Err(e):
+            return Err(fail(errno_text(path.clone(), e.clone())))
+    }
+}
+
+fn close_quiet(own st: io.Stream) {
+    switch st.close() {
+        case Ok():
+            return
+        case Err(_):
+            return
+    }
+}
+
+fn write_all_p(path: string, st: io.Stream, data: []u8) -> Result[void, Fail] {
+    switch st.write_all(data) {
+        case Ok():
+            return
+        case Err(_):
+            return Err(fail(errno_text_io(path.clone())))
+    }
+}
+
+fn read_upto(st: io.Stream, n: int) -> [..]u8 {
+    mut buf := zeros_vec(n)
+    mut filled := 0
+    for _ in 0..n {
+        if filled >= n {
+            break
+        }
+        bl := buf.len
+        if filled < 0 || filled > bl {
+            break
+        }
+        mut tail := buf[filled..bl]
+        switch st.read(mut tail) {
+            case Ok(k):
+                if k <= 0 {
+                    break
+                }
+                filled = filled.sat_add(k)
+            case Err(_):
+                break
+        }
+    }
+    mut out := [..]u8{}
+    for i in 0..filled {
+        if i < buf.len {
+            out.push(buf[i])
+        }
+    }
+    return out
+}
+
+fn ticks_for(total: u64) -> int {
+    t := total / u64(65536)
+    if t > u64(2147483647) {
+        return 2147483647
+    }
+    return int(t)
+}
+
+fn skip_bytes(st: io.Stream, n: u64) -> bool {
+    mut rem := n
+    ticks := ticks_for(n).sat_add(2)
+    for _ in 0..ticks {
+        if rem == u64(0) {
+            return true
+        }
+        want := rem
+        mut w := want
+        if w > u64(65536) {
+            w = u64(65536)
+        }
+        got := read_upto(st, to_int(w))
+        gl := len_u64(got.len)
+        rem = rem.sat_sub(gl)
+        if gl < w {
+            return false
+        }
+    }
+    return rem == u64(0)
+}
+
+fn write_zeros(path: string, st: io.Stream, n: u64) -> Result[void, Fail] {
+    chunk := zeros_vec(65536)
+    ticks := ticks_for(n)
+    for _ in 0..ticks {
+        _ := write_all_p(path.clone(), st, chunk.clone())?
+    }
+    written := len_u64(ticks).sat_mul(u64(65536))
+    rem := n.sat_sub(written)
+    if rem > u64(0) {
+        part := slice_b(chunk.clone(), 0, to_int(rem))
+        _ := write_all_p(path.clone(), st, part)?
+    }
+    return
+}
+
+fn rm_f(path: string) {
+    switch proc.run(proc.Cmd{bin: "/bin/rm", args: list("-f", path.clone()),
+            dir: None, input: ""}) {
+        case Ok(_):
+            return
+        case Err(_):
+            return
+    }
+}
+
+fn mv_file(tmp: string, out: string) -> Result[void, Fail] {
+    switch proc.run(proc.Cmd{bin: "/bin/mv",
+            args: list(tmp.clone(), out.clone()), dir: None, input: ""}) {
+        case Ok(r):
+            if proc_exit_code(r.exit.clone()) != 0 {
+                return Err(fail(errno_text_io(out.clone())))
+            }
+            return
+        case Err(e):
+            return Err(fail(proc_fail_text("/bin/mv", e.clone())))
+    }
+}
+
+fn is_hfs_sig(b: []u8) -> bool {
+    if b.len != 2 {
+        return false
+    }
+    if b[0] == u8(72) && b[1] == u8(43) {
+        return true
+    }
+    return b[0] == u8(72) && b[1] == u8(88)
+}
+
+struct SliceRes {
+    path: string
+    extracted: bool
+}
+
+fn hfs_slice(root_norm: string, scratch: string) -> Result[SliceRes, Fail] {
+    mut st := open_read(root_norm.clone())?
+    head := read_upto(st, 512)
+    mut _sk := skip_bytes(st, u64(512))
+    sig := read_upto(st, 2)
+    close_quiet(own st)
+    if is_hfs_sig(sig.clone()) {
+        return SliceRes{path: root_norm.clone(), extracted: false}
+    }
+    mut sig_ok := false
+    if head.len >= 512 && byte_at(head.clone(), u64(510)) == u64(85) &&
+            byte_at(head.clone(), u64(511)) == u64(170) {
+        sig_ok = true
+    }
+    mut type_ok := false
+    if head.len > 450 && byte_at(head.clone(), u64(450)) == u64(175) {
+        type_ok = true
+    }
+    if !sig_ok || !type_ok {
+        return Err(fail("{root_norm} is neither a bare HFS+ volume nor an 0xAF MBR disk"))
+    }
+    if head.len < 462 {
+        return Err(fail(struct_error_msg(462, 8, 454, head.len)))
+    }
+    start := le32_at(head.clone(), 454)
+    count := le32_at(head.clone(), 458)
+    dst := join_path2(scratch.clone(), "root.hfs")
+    mut dst_st := create_write(dst.clone())?
+    mut sig_ok2 := false
+    switch open_read(root_norm.clone()) {
+        case Ok(srcv):
+            mut src := srcv.clone()
+            mut _sk3 := skip_bytes(src, start.sat_mul(u64(512)).sat_add(u64(1024)))
+            sig2 := read_upto(src, 2)
+            sig_ok2 = is_hfs_sig(sig2.clone())
+            close_quiet(own src)
+        case Err(e):
+            close_quiet(own dst_st)
+            return Err(e.clone())
+    }
+    if !sig_ok2 {
+        close_quiet(own dst_st)
+        return Err(fail("{root_norm}: partition 1 has no HFS+ volume header"))
+    }
+    switch open_read(root_norm.clone()) {
+        case Ok(srcv2):
+            mut src := srcv2.clone()
+            mut _sk4 := skip_bytes(src, start.sat_mul(u64(512)))
+            mut rem := count.sat_mul(u64(512))
+            ticks := ticks_for(rem).sat_add(1)
+            mut failed := false
+            mut fmsg := ""
+            for _ in 0..ticks {
+                if rem == u64(0) || failed {
+                    break
+                }
+                mut w := rem
+                if w > u64(65536) {
+                    w = u64(65536)
+                }
+                got := read_upto(src, to_int(w))
+                gl := len_u64(got.len)
+                if gl > u64(0) {
+                    switch write_all_p(dst.clone(), dst_st, got.clone()) {
+                        case Ok():
+                            mut _z := 0
+                        case Err(Fail.Msg(m)):
+                            failed = true
+                            fmsg = m.clone()
+                    }
+                }
+                rem = rem.sat_sub(gl)
+                if gl < w && !failed {
+                    failed = true
+                    fmsg = "{root_norm}: partition 1 runs past end of file"
+                }
+            }
+            close_quiet(own src)
+            close_quiet(own dst_st)
+            if failed {
+                return Err(fail(fmsg.clone()))
+            }
+            return SliceRes{path: dst.clone(), extracted: true}
+        case Err(e):
+            close_quiet(own dst_st)
+            return Err(e.clone())
+    }
+}
+
+fn tree_add(path: string, mut total: u64, depth: int) -> Result[void, Fail] {
+    if depth > 64 {
+        return
+    }
+    mut entries := [..]fs.DirEntry{}
+    switch fs.list(path.clone()) {
+        case Ok(v):
+            entries = v.clone()
+        case Err(_):
+            return
+    }
+    for i in 0..entries.len {
+        e := entries[i].clone()
+        full := join_path2(path.clone(), e.name.clone())
+        st := lstat_path(full.clone())
+        if st.ok && st.kind == u64(1) {
+            continue
+        }
+        if st.ok && st.kind == u64(0) {
+            _ := tree_add(full.clone(), mut total, depth.sat_add(1))?
+            continue
+        }
+        if st.ok {
+            total = total.sat_add(st.size)
+            continue
+        }
+        if e.is_dir {
+            _ := tree_add(full.clone(), mut total, depth.sat_add(1))?
+        } else {
+            switch fs.read(full.clone()) {
+                case Ok(v):
+                    vb := []u8(v)
+                    total = total.sat_add(len_u64(vb.len))
+                case Err(_):
+                    mut _z2 := 0
+            }
+        }
+    }
+    return
+}
+
+fn dec_bound(b: Bound) -> string {
+    switch b.clone() {
+        case Bound.Pos(m):
+            return dec_u64(m)
+        case Bound.Neg(m):
+            return "-{dec_u64(m)}"
+    }
+}
+
+fn write_gpt_stream(path: string, st: io.Stream, total_sectors: u64,
+        part_sectors: u64) -> Result[void, Fail] {
+    part_end := u64(2048).sat_add(part_sectors).sat_sub(u64(1))
+    last_usable := total_sectors.sat_sub(u64(1)).sat_sub(u64(32)).sat_sub(u64(1))
+    if part_end > last_usable {
+        return Err(fail("partition does not fit in the disk"))
+    }
+    disk_guid := det_guid_le("RAVYNUSB:disk")
+    part_guid := det_guid_le("RAVYNUSB:esp")
+    entries := gpt_entries_u(u64(2048), part_end, part_guid.clone())
+    crc := crc32_of(entries.clone())
+    backup_entries := total_sectors.sat_sub(u64(1)).sat_sub(u64(32))
+    mut prefix := zeros_vec(17408)
+    put_bytes_at(mut prefix, 0, protective_mbr_u(total_sectors))
+    hdr1 := gpt_header_u(u64(1), total_sectors.sat_sub(u64(1)), u64(34),
+        last_usable, disk_guid.clone(), u64(2), crc)
+    put_bytes_at(mut prefix, 512, hdr1.clone())
+    put_bytes_at(mut prefix, 1024, entries.clone())
+    _ := write_all_p(path.clone(), st, prefix.clone())?
+    zeros_n := backup_entries.sat_mul(u64(512)).sat_sub(u64(17408))
+    _ := write_zeros(path.clone(), st, zeros_n)?
+    _ := write_all_p(path.clone(), st, entries.clone())?
+    hdr2 := gpt_header_u(total_sectors.sat_sub(u64(1)), u64(1), u64(34),
+        last_usable, disk_guid.clone(), backup_entries, crc)
+    _ := write_all_p(path.clone(), st, hdr2.clone())?
+    return
+}
+
+fn stage_build(esp: string, tmp: string, root_path: string,
+        total_sectors: u64, part_sectors: u64) -> Result[void, Fail] {
+    mut st := create_write(tmp.clone())?
+    _ := write_gpt_stream(tmp.clone(), st, total_sectors, part_sectors)?
+    close_quiet(own st)
+    dev := "{tmp}@@1048576"
+    _ := run_tool(list("mformat", "-i", dev.clone(), "-F", "-T",
+        dec_u64(part_sectors), "-h", "64", "-s", "32", "-v", "RAVYNUSB",
+        "-N", "52564e55", "::"))?
+    mut names := [..]string{}
+    switch fs.list(esp.clone()) {
+        case Ok(v):
+            for i in 0..v.len {
+                names.push(v[i].name.clone())
+            }
+        case Err(e):
+            return Err(fail(errno_text(esp.clone(), e.clone())))
+    }
+    idx := sorted_indices(names.clone())
+    mut mcopy := list("mcopy", "-i", dev.clone(), "-s", "-Q", "-m")
+    for i in 0..idx.len {
+        ni := idx[i]
+        if ni >= 0 && ni < names.len {
+            mcopy.push(join_path2(esp.clone(), names[ni].clone()))
+        }
+    }
+    mcopy.push("::/")
+    _ := run_tool(mcopy.clone())?
+    _ := run_tool(list("mmd", "-i", dev.clone(), "::/ravyn"))?
+    _ := run_tool(list("mcopy", "-i", dev.clone(), "-Q",
+        root_path.clone(), "::/ravyn/root.img"))?
+    return
+}
+
+fn do_build_inner(esp: string, out_norm: string, tmp: string,
+        root_path: string, extracted: bool, total_sectors: u64,
+        part_sectors: u64) -> Result[void, Fail] {
+    res := stage_build(esp.clone(), tmp.clone(), root_path.clone(),
+        total_sectors, part_sectors)
+    switch res {
+        case Ok():
+            mvres := mv_file(tmp.clone(), out_norm.clone())
+            rm_f(tmp.clone())
+            if extracted {
+                rm_f(root_path.clone())
+            }
+            switch mvres {
+                case Ok():
+                    return
+                case Err(e):
+                    return Err(e.clone())
+            }
+        case Err(e):
+            rm_f(tmp.clone())
+            if extracted {
+                rm_f(root_path.clone())
+            }
+            return Err(e.clone())
+    }
+}
+
+fn do_build(a: Args) -> Result[void, Fail] {
+    esp := py_path(a.esp_dir.clone())
+    out_norm := py_path(a.output.clone())
+    root_norm := py_path(a.root_img.clone())
+    scratch := path_parent(out_norm.clone())
+    slice := hfs_slice(root_norm.clone(), scratch.clone())?
+    root_path := slice.path.clone()
+    extracted := slice.extracted
+    if !is_file_follow(join_path2(esp.clone(), "EFI/BOOT/BOOTX64.EFI")) {
+        return Err(fail("{esp} has no EFI/BOOT/BOOTX64.EFI"))
+    }
+    rsize := file_size_follow(root_path.clone())?
+    if rsize % u64(4096) != u64(0) {
+        return Err(fail("{root_path} size {dec_u64(rsize)} is not a multiple of 4096 (the loader maps it in whole pages)"))
+    }
+    if rsize >= u64(4294967296) {
+        return Err(fail("root.img is 4 GiB or larger; FAT32 cannot hold it"))
+    }
+    mut total := u64(0)
+    _ := tree_add(esp.clone(), mut total, 0)?
+    payload := total.sat_add(rsize)
+    mut part_mib := ((payload.sat_mul(u64(103)) / u64(100)) >> 20).sat_add(u64(128))
+    switch a.extra_mb.clone() {
+        case Bound.Pos(m):
+            part_mib = part_mib.sat_add(m)
+        case Bound.Neg(m):
+            part_mib = part_mib.sat_sub(m)
+    }
+    if part_mib < u64(64) {
+        part_mib = u64(64)
+    }
+    part_sectors := part_mib.sat_mul(u64(2048))
+    total_sectors := part_sectors.sat_add(u64(4096))
+    tmp := with_tmp_suffix(out_norm.clone())
+    _ := do_build_inner(esp.clone(), out_norm.clone(), tmp.clone(),
+        root_path.clone(), extracted, total_sectors, part_sectors)?
+    mib_total := total_sectors.sat_mul(u64(512)) >> 20
+    print("usbdisk: wrote {out_norm} ({dec_u64(mib_total)} MiB, FAT32 ESP {dec_u64(part_mib)} MiB at 1 MiB, root.img {dec_u64(rsize >> 20)} MiB)")
+    return
+}
+
+fn colon_index(s: string) -> int {
+    b := []u8(s)
+    mut i := 0
+    for i < b.len {
+        if b[i] == u8(58) {
+            return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+fn stage_data(tmp: string, part_sectors: u64, total_bytes: u64,
+        files: [..]string) -> Result[void, Fail] {
+    mut st := create_write(tmp.clone())?
+    _ := write_all_p(tmp.clone(), st, data_mbr_sector(part_sectors))?
+    _ := write_zeros(tmp.clone(), st, total_bytes.sat_sub(u64(512)))?
+    close_quiet(own st)
+    dev := "{tmp}@@1048576"
+    _ := run_tool(list("mformat", "-i", dev.clone(), "-F", "-T",
+        dec_u64(part_sectors), "-h", "64", "-s", "32", "-v", "RAVYNDATA",
+        "-N", "52564e55", "::"))?
+    for i in 0..files.len {
+        spec := files[i].clone()
+        ci := colon_index(spec.clone())
+        if ci < 0 {
+            return Err(fail("data file {py_repr(spec.clone())} must be HOST:PATH"))
+        }
+        host := substr_from(spec.clone(), 0, ci)
+        guest := lstrip_slashes(substr_from(spec.clone(),
+            ci.sat_add(1), spec.len))
+        _ := run_tool(list("mcopy", "-i", dev.clone(), "-Q",
+            host.clone(), "::/{guest}"))?
+    }
+    return
+}
+
+fn do_data_inner(out_norm: string, tmp: string, part_sectors: u64,
+        total_bytes: u64, files: [..]string) -> Result[void, Fail] {
+    res := stage_data(tmp.clone(), part_sectors, total_bytes, files.clone())
+    switch res {
+        case Ok():
+            mvres := mv_file(tmp.clone(), out_norm.clone())
+            rm_f(tmp.clone())
+            switch mvres {
+                case Ok():
+                    return
+                case Err(e):
+                    return Err(e.clone())
+            }
+        case Err(e):
+            rm_f(tmp.clone())
+            return Err(e.clone())
+    }
+}
+
+fn do_data(a: Args) -> Result[void, Fail] {
+    out_norm := py_path(a.output.clone())
+    mut part_sectors := u64(0)
+    switch a.mb.clone() {
+        case Bound.Pos(m):
+            part_sectors = m.sat_mul(u64(2048))
+            if part_sectors > u64(4294967295) {
+                return Err(fail("struct.error: 'I' format requires 0 <= number <= 4294967295"))
+            }
+        case Bound.Neg(m):
+            if m.sat_mul(u64(2048)) > u64(3072) {
+                return Err(fail("[Errno 22] Invalid argument"))
+            }
+            return Err(fail("struct.error: 'I' format requires 0 <= number <= 4294967295"))
+    }
+    total_sectors := part_sectors.sat_add(u64(3072))
+    total_bytes := total_sectors.sat_mul(u64(512))
+    tmp := with_tmp_suffix(out_norm.clone())
+    _ := do_data_inner(out_norm.clone(), tmp.clone(), part_sectors,
+        total_bytes, a.files.clone())?
+    print("usbdisk: wrote data disk {out_norm} ({dec_bound(a.mb.clone())} MiB FAT32 at LBA 2048, MBR type 0x0c)")
+    return
+}
+
+fn sig_is(b: []u8, expect: string) -> bool {
+    return cmp_bytes(slice_b(b.clone(), 0, 8), owned_bytes(expect.clone())) == 0
+}
+
+fn check_hdr(mut errs: [..]string, name: string, h: [..]u8,
+        lba: u64) -> Result[void, Fail] {
+    if !sig_is(h.clone(), "EFI PART") {
+        errs.push("{name} GPT header missing")
+        return
+    }
+    raw := slice_clamp(h.clone(), 0, 92)
+    if raw.len < 20 {
+        return Err(fail(struct_error_msg(20, 4, 16, raw.len)))
+    }
+    want := le32_at(raw.clone(), 16)
+    mut rawz := raw.clone()
+    put_le32(mut rawz, 16, u64(0))
+    if crc32_of(rawz.clone()) != want {
+        errs.push("{name} GPT header CRC mismatch")
+    }
+    if h.len < 32 {
+        return Err(fail(struct_error_msg(32, 8, 24, h.len)))
+    }
+    if le64_at(h.clone(), 24) != lba {
+        errs.push("{name} GPT header at wrong LBA")
+    }
+    return
+}
+
+fn do_verify(a: Args) -> Result[int, Fail] {
+    img := py_path(a.image.clone())
+    mut st := open_read(img.clone())?
+    size := file_size_follow(img.clone())?
+    mbr := read_upto(st, 512)
+    hdr := read_upto(st, 512)
+    entries := read_upto(st, 16384)
+    close_quiet(own st)
+    if size / u64(512) == u64(0) {
+        return Err(fail("[Errno 22] Invalid argument"))
+    }
+    total := size / u64(512)
+    mut st2 := open_read(img.clone())?
+    mut _sk2 := skip_bytes(st2, total.sat_sub(u64(1)).sat_mul(u64(512)))
+    bhdr := read_upto(st2, 512)
+    close_quiet(own st2)
+    mut errs := [..]string{}
+    mut mbr_ok := false
+    if mbr.len >= 512 && byte_at(mbr.clone(), u64(510)) == u64(85) &&
+            byte_at(mbr.clone(), u64(511)) == u64(170) &&
+            byte_at(mbr.clone(), u64(450)) == u64(238) {
+        mbr_ok = true
+    }
+    if !mbr_ok {
+        errs.push("no protective MBR (0xEE)")
+    }
+    _ := check_hdr(mut errs, "primary", hdr.clone(), u64(1))?
+    _ := check_hdr(mut errs, "backup", bhdr.clone(), total.sat_sub(u64(1)))?
+    if sig_is(hdr.clone(), "EFI PART") {
+        if hdr.len < 92 {
+            return Err(fail(struct_error_msg(92, 4, 88, hdr.len)))
+        }
+        if crc32_of(entries.clone()) != le32_at(hdr.clone(), 88) {
+            errs.push("GPT entry array CRC mismatch")
+        }
+        if cmp_bytes(slice_b(entries.clone(), 0, 16), esp_guid_le()) != 0 {
+            errs.push("partition 1 is not an EFI System Partition")
+        }
+        if entries.len < 40 {
+            return Err(fail(struct_error_msg(40, 8, 32, entries.len)))
+        }
+        start := le64_at(entries.clone(), 32)
+        if start != u64(2048) {
+            errs.push("ESP starts at LBA {dec_u64(start)}, expected 2048")
+        }
+    }
+    if errs.len == 0 {
+        dev := "{img}@@1048576"
+        for ri in 0..4 {
+            mut rel := "EFI/BOOT/BOOTX64.EFI"
+            if ri == 1 {
+                rel = "System/Library/Kernels/kernel"
+            } else if ri == 2 {
+                rel = "boot-args"
+            } else if ri == 3 {
+                rel = "ravyn/root.img"
+            }
+            r := run_capture("mdir", list("-i", dev.clone(), "-b",
+                "::/{rel}"), false)?
+            if proc_exit_code(r.exit.clone()) != 0 {
+                errs.push("ESP lacks {rel}")
+            }
+        }
+        r := run_capture("mtype", list("-i", dev.clone(),
+            "::/ravyn/root.img"), false)?
+        outb := owned_bytes(r.stdout.clone())
+        s2 := slice_b(outb.clone(), 1024, 1026)
+        if !is_hfs_sig(s2.clone()) {
+            errs.push("ravyn/root.img is not a bare HFS+ volume (md0 needs one)")
+        }
+        r2 := run_capture("mtype", list("-i", dev.clone(),
+            "::/boot-args"), false)?
+        if !has_ws_token(r2.stdout.clone(), "rd=md0") {
+            errs.push("boot-args lacks rd=md0")
+        }
+    }
+    for i in 0..errs.len {
+        print("usbdisk: FAIL {errs[i]}")
+    }
+    if errs.len > 0 {
+        return 1
+    }
+    print("usbdisk: OK {img} (GPT, FAT32 ESP at LBA 2048, loader, kernel, boot-args rd=md0, ravyn/root.img)")
+    return 0
+}
+
+fn do_read(a: Args, is_data: bool) -> Result[void, Fail] {
+    img := py_path(a.image.clone())
+    dev := "{img}@@1048576"
+    stripped := lstrip_slashes(a.path.clone())
+    r := run_capture("mtype", list("-i", dev.clone(),
+        "::/{stripped}"), false)?
+    if proc_exit_code(r.exit.clone()) != 0 {
+        msg := strip_ws(r.stderr.clone())
+        if is_data {
+            return Err(fail("cannot read data {a.path}: {msg}"))
+        }
+        return Err(fail("cannot read {a.path}: {msg}"))
+    }
+    mut so := io.stdout()
+    _ := so.write_all(owned_bytes(r.stdout.clone()))
+    return
+}
+
+fn run(argv: []string) -> Result[int in 0..=255, Fail] {
+    mut a := default_args()
+    switch parse_args(argv) {
+        case Ok(v):
+            a = v.clone()
+        case Err(ArgFail.Msg(m, level)):
+            eprint_usage(level)
+            eprint("{err_prefix(level)} {m}")
+            return 2
+    }
+    if a.help_level >= 0 {
+        print_help_level(a.help_level)
+        return 0
+    }
+    if a.cmd == 1 {
+        switch do_build(a.clone()) {
+            case Ok():
+                return 0
+            case Err(e):
+                return Err(e.clone())
+        }
+    }
+    if a.cmd == 2 {
+        switch do_verify(a.clone()) {
+            case Ok(code):
+                if code == 0 {
+                    return 0
+                }
+                return 1
+            case Err(e):
+                return Err(e.clone())
+        }
+    }
+    if a.cmd == 3 {
+        switch do_read(a.clone(), false) {
+            case Ok():
+                return 0
+            case Err(e):
+                return Err(e.clone())
+        }
+    }
+    if a.cmd == 4 {
+        switch do_data(a.clone()) {
+            case Ok():
+                return 0
+            case Err(e):
+                return Err(e.clone())
+        }
+    }
+    if a.cmd == 5 {
+        switch do_read(a.clone(), true) {
+            case Ok():
+                return 0
+            case Err(e):
+                return Err(e.clone())
+        }
+    }
+    return Err(fail("the following arguments are required: cmd"))
+}
+
+fn main() {
+    argv := os.args()
+    result := run(argv)
+    switch result {
+        case Ok(code):
+            if code < 0 || code > 255 {
+                os.exit(1)
+            }
+            os.exit(code)
+        case Err(Fail.Msg(m)):
+            eprint("usbdisk: {m}")
+            os.exit(1)
+    }
+}

@@ -1,0 +1,4 @@
+/sbin/mount_hfs -o update /dev/disk1s1 /
+/usr/local/bin/cgprobe /usr/local/bin
+/usr/local/bin/iosurfprobe
+echo F3DONE=$((6*7))

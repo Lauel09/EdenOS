@@ -29,3 +29,4 @@ User 2026-12-12 01:2x TRIAL: pool = nemotron-super free (big limits), then unlim
 2026-12-12 02:14: user: Go Ember (opencode-go/muse-ember-1.1-free) is free+unlimited -> FIRST in pool, then nemotron free, Go savant#max, beam, iceman. Measured: Go savant#max 21s/step, 8s TTFT (slow); Go deepseek#max 12.8s/step.
 
 GHOST USAGE 2026-12-12 02:1x-02:52: lane runs I killed mid-step got marked suspended in ~/.local/share/opencode/opencode.db (session_v2.time_suspended, resume_attempts); the OpenCode background service (`opencode-cli serve --service`, started 02:11) auto-resumed them with their STORED model (Go deepseek#max) in parallel with the lanes (~1.5k paid steps). Stopped when the 02:52 fleet restart killed the service. 18 eden-lane sessions still flagged suspended. Avoid killing lane runs mid-step; check for deepseek steps in the DB after any restart.
+Also: backup at ~/.local/share/opencode/opencode.db.bak-20261212 (delete after 2026-12-14 if fleet fine).

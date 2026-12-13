@@ -1,0 +1,887 @@
+// verify -- structural image verifier (protolang port of tools/image/verify.py).
+use std.fs
+use std.os
+use std.strings
+
+pub enum ArgFail {
+    Msg(m: string)
+}
+
+fn argfail(m: string) -> ArgFail {
+    return ArgFail.Msg(m.clone())
+}
+
+struct Args {
+    kind: string
+    kind_found: bool
+    image: string
+    image_found: bool
+    json: bool
+    quiet: bool
+    help: bool
+}
+
+fn default_args() -> Args {
+    return Args{kind: "", kind_found: false, image: "", image_found: false,
+        json: false, quiet: false, help: false}
+}
+
+fn eprint_usage() {
+    eprint("usage: verify.py [-h] [--json] [-q] \{iso,img,auto,efiboot\} image")
+}
+
+fn print_help() {
+    print("usage: verify.py [-h] [--json] [-q] \{iso,img,auto,efiboot\} image")
+    print("")
+    print("Verify pipeline image structure")
+    print("")
+    print("positional arguments:")
+    print("  \{iso,img,auto,efiboot\}")
+    print("  image")
+    print("")
+    print("options:")
+    print("  -h, --help            show this help message and exit")
+    print("  --json                emit the report as JSON")
+    print("  -q, --quiet           print nothing on success (exit status only)")
+}
+
+fn opt_name(kind: int) -> string {
+    if kind == 1 {
+        return "help"
+    }
+    if kind == 2 {
+        return "json"
+    }
+    if kind == 3 {
+        return "quiet"
+    }
+    return ""
+}
+
+fn resolve_long(name: string) -> int {
+    mut k := 1
+    for k <= 3 {
+        if name == opt_name(k) {
+            return k
+        }
+        k += 1
+    }
+    mut count := 0
+    mut found := 0
+    k = 1
+    for k <= 3 {
+        if is_prefix_of(name.clone(), opt_name(k)) {
+            count += 1
+            found = k
+        }
+        k += 1
+    }
+    if count == 1 {
+        return found
+    }
+    if count > 1 {
+        return -1
+    }
+    return 0
+}
+
+fn ambig_list(name: string) -> string {
+    mut out := strings.Builder.with_cap(64)
+    mut first := true
+    mut k := 1
+    for k <= 3 {
+        if is_prefix_of(name.clone(), opt_name(k)) {
+            if !first {
+                out.write(", ")
+            }
+            first = false
+            out.write("--{opt_name(k)}")
+        }
+        k += 1
+    }
+    return out.finish()
+}
+
+fn ignored_msg(kind: int, val: string) -> string {
+    if kind == 1 {
+        return "argument -h/--help: ignored explicit argument {py_repr(val)}"
+    }
+    if kind == 2 {
+        return "argument --json: ignored explicit argument {py_repr(val)}"
+    }
+    return "argument -q/--quiet: ignored explicit argument {py_repr(val)}"
+}
+
+fn negative_like(s: string) -> bool {
+    b := []u8(s)
+    if b.len < 2 || b[0] != u8(45) {
+        return false
+    }
+    c1 := b[1]
+    if c1 >= u8(48) && c1 <= u8(57) {
+        return true
+    }
+    if c1 == u8(46) && b.len > 2 {
+        c2 := b[2]
+        if c2 >= u8(48) && c2 <= u8(57) {
+            return true
+        }
+    }
+    return false
+}
+
+fn is_short_bundle(s: string) -> bool {
+    b := []u8(s)
+    if b.len < 2 || b[0] != u8(45) {
+        return false
+    }
+    if b[1] == u8(45) {
+        return false
+    }
+    return !negative_like(s.clone())
+}
+
+fn join_space(parts: []string) -> string {
+    mut out := strings.Builder.with_cap(64)
+    for i in 0..parts.len {
+        if i > 0 {
+            out.write(" ")
+        }
+        out.write(disp(parts[i].clone()))
+    }
+    return out.finish()
+}
+
+fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
+        bhi: int) -> int {
+    if alo < 0 || blo < 0 || ahi < alo || bhi < blo || ahi > a.len ||
+            bhi > b.len {
+        return 0
+    }
+    mut bi := alo
+    mut bj := blo
+    mut bk := 0
+    for i in alo..ahi {
+        for j in blo..bhi {
+            mut k := 0
+            for _ in 0..ahi {
+                ii := i.sat_add(k)
+                jj := j.sat_add(k)
+                if ii >= ahi || jj >= bhi {
+                    break
+                }
+                if byte_at(a, len_u64(ii)) != byte_at(b, len_u64(jj)) {
+                    break
+                }
+                k = k.sat_add(1)
+            }
+            if k > bk {
+                bk = k
+                bi = i
+                bj = j
+            }
+        }
+    }
+    if bk == 0 {
+        return 0
+    }
+    left := match_count(a, alo, bi, b, blo, bj)
+    right := match_count(a, bi.sat_add(bk), ahi, b, bj.sat_add(bk), bhi)
+    return bk.sat_add(left).sat_add(right)
+}
+
+fn valid_kind(s: string) -> bool {
+    return s == "iso" || s == "img" || s == "auto" || s == "efiboot"
+}
+
+fn choice_suggest(val: string) -> string {
+    a := []u8(val)
+    if a.len > 200 {
+        return ""
+    }
+    mut best := ""
+    mut best_m := 0
+    mut best_t := 1
+    mut have := false
+    for ci in 0..4 {
+        mut cand := "iso"
+        if ci == 1 {
+            cand = "img"
+        } else if ci == 2 {
+            cand = "auto"
+        } else if ci == 3 {
+            cand = "efiboot"
+        }
+        bb := []u8(cand)
+        m := match_count(a, 0, a.len, bb, 0, bb.len)
+        t := a.len.sat_add(bb.len)
+        if t > 0 && m.sat_mul(10) >= t.sat_mul(3) {
+            mut take := false
+            if !have {
+                take = true
+            } else if m.sat_mul(best_t) > best_m.sat_mul(t) {
+                take = true
+            } else if m.sat_mul(best_t) == best_m.sat_mul(t) && cmp_str(cand.clone(), best.clone()) > 0 {
+                take = true
+            }
+            if take {
+                best = cand.clone()
+                best_m = m
+                best_t = t
+                have = true
+            }
+        }
+    }
+    return best
+}
+
+fn invalid_kind_msg(val: string) -> string {
+    sugg := choice_suggest(val.clone())
+    if sugg.len > 0 {
+        return "argument kind: invalid choice: {py_repr(val)}, maybe you meant {py_repr(sugg)}? (choose from 'iso', 'img', 'auto', 'efiboot')"
+    }
+    return "argument kind: invalid choice: {py_repr(val)} (choose from 'iso', 'img', 'auto', 'efiboot')"
+}
+
+fn try_fill(a: Args, arg: string) -> Result[Args, ArgFail] {
+    mut out := a.clone()
+    if !out.kind_found {
+        if !valid_kind(arg.clone()) {
+            return Err(argfail(invalid_kind_msg(arg.clone())))
+        }
+        out.kind = arg.clone()
+        out.kind_found = true
+        return out
+    }
+    if !out.image_found {
+        out.image = arg.clone()
+        out.image_found = true
+        return out
+    }
+    return out
+}
+
+fn fill_or_extra(a: Args, arg: string,
+        mut extras: [..]string) -> Result[Args, ArgFail] {
+    mut out := a.clone()
+    if !out.kind_found || !out.image_found {
+        out = try_fill(out.clone(), arg.clone())?
+        return out
+    }
+    extras.push(arg.clone())
+    return out
+}
+
+fn parse_args(argv: []string) -> Result[Args, ArgFail] {
+    mut a := default_args()
+    mut extras := [..]string{}
+    mut terminated := false
+    mut i := 1
+    for i < argv.len {
+        arg := argv[i].clone()
+        if !terminated && arg == "--" {
+            terminated = true
+            i += 1
+        } else if terminated {
+            a = fill_or_extra(a.clone(), arg.clone(), mut extras)?
+            i += 1
+        } else if arg.len > 2 && has_prefix(arg.clone(), "--") {
+            eq := eq_index(arg.clone())
+            mut name := substr_from(arg.clone(), 2, arg.len)
+            mut inline_val := ""
+            mut has_inline := false
+            if eq >= 2 && eq < 2147483647 && eq <= arg.len {
+                name = substr_from(arg.clone(), 2, eq)
+                inline_val = substr_from(arg.clone(), eq + 1, arg.len)
+                has_inline = true
+            }
+            kind := resolve_long(name.clone())
+            if kind == -1 {
+                return Err(argfail("ambiguous option: {disp(arg)} could match {ambig_list(name.clone())}"))
+            } else if kind == 0 {
+                extras.push(arg.clone())
+                i += 1
+            } else if has_inline {
+                return Err(argfail(ignored_msg(kind, inline_val.clone())))
+            } else if kind == 1 {
+                a.help = true
+                return a
+            } else if kind == 2 {
+                a.json = true
+                i += 1
+            } else {
+                a.quiet = true
+                i += 1
+            }
+        } else if has_prefix(arg.clone(), "-=") {
+            return Err(argfail("ambiguous option: {disp(arg)} could match -h, --help, --json, -q, --quiet"))
+        } else if (arg == "-" || negative_like(arg.clone())) &&
+                (!a.kind_found || !a.image_found) {
+            a = try_fill(a.clone(), arg.clone())?
+            i += 1
+        } else if is_short_bundle(arg.clone()) {
+            ab := []u8(arg)
+            eqpos := eq_index(arg.clone())
+            mut eq_val := ""
+            if eqpos >= 0 && eqpos < 2147483647 && eqpos <= arg.len {
+                eq_val = substr_from(arg.clone(), eqpos + 1, arg.len)
+            }
+            mut pending_help := false
+            mut last_kind := 0
+            mut j := 1
+            for j < ab.len {
+                c := ab[j]
+                if c == u8(104) {
+                    pending_help = true
+                    last_kind = 1
+                    j += 1
+                } else if c == u8(113) {
+                    a.quiet = true
+                    last_kind = 3
+                    j += 1
+                } else if c == u8(61) && last_kind == 1 {
+                    return Err(argfail(ignored_msg(1, eq_val.clone())))
+                } else if c == u8(61) && last_kind == 3 {
+                    return Err(argfail(ignored_msg(3, eq_val.clone())))
+                } else {
+                    mut rest := strings.Builder.with_cap(16)
+                    rest.write("-")
+                    rest.write(slice_b(ab, j, ab.len))
+                    extras.push(rest.finish())
+                    j = ab.len
+                }
+            }
+            if pending_help {
+                a.help = true
+                return a
+            }
+            i += 1
+        } else {
+            a = fill_or_extra(a.clone(), arg.clone(), mut extras)?
+            i += 1
+        }
+    }
+    if !a.kind_found || !a.image_found {
+        mut missing := ""
+        if !a.kind_found && !a.image_found {
+            missing = "kind, image"
+        } else if !a.kind_found {
+            missing = "kind"
+        } else {
+            missing = "image"
+        }
+        return Err(argfail("the following arguments are required: {missing}"))
+    }
+    if extras.len > 0 {
+        return Err(argfail("unrecognized arguments: {join_space(extras.clone())}"))
+    }
+    return a
+}
+
+fn is_dir(path: string) -> bool {
+    switch fs.list(path) {
+        case Ok(_):
+            return true
+        case Err(_):
+            return false
+    }
+}
+
+fn name_too_long(path: string) -> bool {
+    b := []u8(path)
+    if b.len >= 1024 {
+        return true
+    }
+    mut run := 0
+    for i in 0..b.len {
+        if b[i] == u8(47) {
+            run = 0
+        } else {
+            run += 1
+            if run > 255 {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+fn errno_text(path: string, e: fs.Error) -> string {
+    switch e {
+        case fs.Error.NotFound(_):
+            return "[Errno 2] No such file or directory: {py_repr(path)}"
+        case fs.Error.PermissionDenied(_):
+            return "[Errno 13] Permission denied: {py_repr(path)}"
+        case fs.Error.Io(_):
+            if is_dir(path.clone()) {
+                return "[Errno 21] Is a directory: {py_repr(path)}"
+            }
+            if name_too_long(path.clone()) {
+                return "[Errno 63] File name too long: {py_repr(path)}"
+            }
+            return "[Errno 5] Input/output error: {py_repr(path)}"
+    }
+}
+
+fn read_image(path: string) -> Result[string, Fail] {
+    switch fs.read(path.clone()) {
+        case Ok(v):
+            return v.clone()
+        case Err(e):
+            return Err(fail(errno_text(path.clone(), e)))
+    }
+}
+
+fn is_img_name(path: string) -> bool {
+    up := upper_str(path.clone())
+    return ends_with_str(up, ".IMG")
+}
+
+fn summarise_iso(res: IsoRes, path: string) {
+    print("iso: {path}")
+    print("  volume id     {res.volume_id}")
+    print("  size          {res.nbytes} bytes ({res.sectors} sectors)")
+    print("  files         {res.files.len}")
+    mut lim := res.files.len
+    if lim > 20 {
+        lim = 20
+    }
+    for i in 0..lim {
+        f := res.files[i].clone()
+        print("    {fmt_size10(f.size)}  {f.path}")
+    }
+    if res.files.len > 20 {
+        print("    ... {res.files.len - 20} more")
+    }
+    if !res.boot_found {
+        print("  boot          none (not bootable)")
+    } else {
+        print("  boot catalog  LBA {res.boot.catalog_lba} (platform {res.boot.platform})")
+        for ei in 0..res.boot.entries.len {
+            e := res.boot.entries[ei].clone()
+            mut by := "no"
+            if e.bootable {
+                by = "yes"
+            }
+            print("    {pad_right(e.kind.clone(), 5)} lba={pad_right(dec_u64(e.load_lba), 8)} sectors={pad_right(dec_u64(e.load_sectors), 5)} bootable={by}")
+            if e.has_warning {
+                print("          warning: {e.warning}")
+            }
+            if e.has_payload {
+                p := e.payload.clone()
+                print("          payload: {p.path} ({p.size} B, fat16) -> {p.boot} ({p.machine} {p.subsystem}, entry {hexalt(p.entry_rva)})")
+            }
+        }
+    }
+}
+
+fn summarise_img(res: ImgRes, path: string) {
+    print("img: {path}")
+    print("  size          {res.nbytes} bytes ({res.sectors} sectors)")
+    for pi in 0..res.partitions.len {
+        p := res.partitions[pi].clone()
+        mut gt := p.type_guid.clone()
+        if p.is_esp {
+            gt = "ESP"
+        }
+        print("  partition {p.index}   {p.sectors} sectors at LBA {p.start}  {gt}  {py_repr(p.name.clone())}")
+    }
+    esp := res.esp.clone()
+    csbytes := len_u64(esp.sectors_per_cluster).sat_mul(u64(512))
+    print("  FAT16         label {py_repr(esp.label.clone())}, {esp.cluster_count} clusters of {csbytes} B, {esp.free_clusters} free")
+    print("  files         {esp.files.len}")
+    mut lim := esp.files.len
+    if lim > 20 {
+        lim = 20
+    }
+    for i in 0..lim {
+        f := esp.files[i].clone()
+        print("    {fmt_size10(f.size)}  /{f.path}")
+    }
+    if esp.files.len > 20 {
+        print("    ... {esp.files.len - 20} more")
+    }
+    if res.kernel.found {
+        k := res.kernel.clone()
+        print("  kernel        /{k.path} (ELF64, entry {hexalt(k.entry)}, {k.segments} PT_LOAD)")
+    }
+    for ii in 0..res.efi_images.len {
+        e := res.efi_images[ii].clone()
+        print("  EFI image     /{e.path} ({e.machine} {e.subsystem}, entry {hexalt(e.entry_rva)})")
+    }
+}
+
+fn summarise_efiboot(res: EfiBootRes, path: string) {
+    print("efiboot: {path}")
+    print("  size          {res.nbytes} bytes")
+    print("  files         {res.files.len}")
+    mut lim := res.files.len
+    if lim > 20 {
+        lim = 20
+    }
+    for i in 0..lim {
+        f := res.files[i].clone()
+        print("    {fmt_size10(f.size)}  /{f.path}")
+    }
+    b := res.boot.clone()
+    print("  boot          /{b.path} ({b.size} B, {b.machine} {b.subsystem}, entry {hexalt(b.entry_rva)})")
+}
+
+fn json_kernel(mut out: strings.Builder, k: KernelRes) {
+    if !k.found {
+        out.write("null")
+        return
+    }
+    out.write("\{\n")
+    out.write("            \"path\": ")
+    json_str(mut out, k.path.clone())
+    out.write(",\n            \"size\": {k.size},\n")
+    out.write("            \"entry\": {k.entry},\n")
+    out.write("            \"segments\": {k.segments}\n")
+    out.write("          \}")
+}
+
+fn error_json(path: string, err: string) -> string {
+    mut out := strings.Builder.with_cap(256)
+    out.write("\{\n")
+    out.write("  \"path\": ")
+    json_str(mut out, path.clone())
+    out.write(",\n  \"valid\": false,\n  \"error\": ")
+    json_str(mut out, err.clone())
+    out.write("\n\}")
+    return out.finish()
+}
+
+fn fail_out(a: Args, msg: string) {
+    if a.json {
+        print(error_json(a.image.clone(), msg.clone()))
+    } else {
+        print("VERIFY FAIL: {msg}")
+    }
+}
+
+fn iso_json(res: IsoRes, path: string) -> string {
+    mut out := strings.Builder.with_cap(1024)
+    out.write("\{\n")
+    out.write("  \"valid\": true,\n")
+    out.write("  \"format\": \"iso9660\",\n")
+    out.write("  \"path\": ")
+    json_str(mut out, path.clone())
+    out.write(",\n  \"volume_id\": ")
+    json_str(mut out, res.volume_id.clone())
+    out.write(",\n  \"sectors\": {res.sectors},\n")
+    out.write("  \"bytes\": {res.nbytes},\n")
+    out.write("  \"root_entries\": {res.files.len},\n")
+    out.write("  \"files\": ")
+    if res.files.len == 0 {
+        out.write("[]")
+    } else {
+        out.write("[\n")
+        for i in 0..res.files.len {
+            f := res.files[i].clone()
+            if i > 0 {
+                out.write(",\n")
+            }
+            out.write("    \{\n")
+            out.write("      \"path\": ")
+            json_str(mut out, f.path.clone())
+            out.write(",\n      \"lba\": {f.lba},\n")
+            out.write("      \"size\": {f.size}\n")
+            out.write("    \}")
+        }
+        out.write("\n  ]")
+    }
+    out.write(",\n  \"boot\": ")
+    if !res.boot_found {
+        out.write("null")
+    } else {
+        b := res.boot.clone()
+        out.write("\{\n")
+        out.write("    \"catalog_lba\": {b.catalog_lba},\n")
+        out.write("    \"platform\": {b.platform},\n")
+        out.write("    \"entries\": ")
+        if b.entries.len == 0 {
+            out.write("[]")
+        } else {
+            out.write("[\n")
+            for ei in 0..b.entries.len {
+                e := b.entries[ei].clone()
+                if ei > 0 {
+                    out.write(",\n")
+                }
+                out.write("      \{\n")
+                out.write("        \"kind\": ")
+                json_str(mut out, e.kind.clone())
+                out.write(",\n        \"bootable\": ")
+                if e.bootable {
+                    out.write("true")
+                } else {
+                    out.write("false")
+                }
+                out.write(",\n        \"media\": {e.media},\n")
+                out.write("        \"load_segment\": {e.load_segment},\n")
+                out.write("        \"load_sectors\": {e.load_sectors},\n")
+                out.write("        \"load_lba\": {e.load_lba}")
+                if e.has_warning {
+                    out.write(",\n        \"warning\": ")
+                    json_str(mut out, e.warning.clone())
+                }
+                if e.has_payload {
+                    p := e.payload.clone()
+                    out.write(",\n        \"payload\": \{\n")
+                    out.write("          \"path\": ")
+                    json_str(mut out, p.path.clone())
+                    out.write(",\n          \"size\": {p.size},\n")
+                    out.write("          \"format\": \"fat16\",\n")
+                    out.write("          \"kernel\": ")
+                    json_kernel(mut out, p.kernel.clone())
+                    out.write(",\n          \"boot\": ")
+                    json_str(mut out, p.boot.clone())
+                    out.write(",\n          \"machine\": ")
+                    json_str(mut out, p.machine.clone())
+                    out.write(",\n          \"subsystem\": ")
+                    json_str(mut out, p.subsystem.clone())
+                    out.write(",\n          \"entry_rva\": {p.entry_rva}\n")
+                    out.write("        \}")
+                }
+                out.write("\n      \}")
+            }
+            out.write("\n    ]")
+        }
+        out.write("\n  \}")
+    }
+    out.write(",\n  \"problems\": []\n\}")
+    return out.finish()
+}
+
+fn json_efi_images(mut out: strings.Builder, images: [..]EfiImage, indent: string) {
+    if images.len == 0 {
+        out.write("[]")
+        return
+    }
+    out.write("[\n")
+    for i in 0..images.len {
+        e := images[i].clone()
+        if i > 0 {
+            out.write(",\n")
+        }
+        out.write("{indent}  \{\n")
+        out.write("{indent}    \"path\": ")
+        json_str(mut out, e.path.clone())
+        out.write(",\n{indent}    \"machine\": ")
+        json_str(mut out, e.machine.clone())
+        out.write(",\n{indent}    \"subsystem\": ")
+        json_str(mut out, e.subsystem.clone())
+        out.write(",\n{indent}    \"entry_rva\": {e.entry_rva},\n")
+        out.write("{indent}    \"size\": {e.size}\n")
+        out.write("{indent}  \}")
+    }
+    out.write("\n{indent}]")
+}
+
+fn img_json(res: ImgRes, path: string) -> string {
+    mut out := strings.Builder.with_cap(1024)
+    out.write("\{\n")
+    out.write("  \"valid\": true,\n")
+    out.write("  \"format\": \"gpt-fat16\",\n")
+    out.write("  \"path\": ")
+    json_str(mut out, path.clone())
+    out.write(",\n  \"sectors\": {res.sectors},\n")
+    out.write("  \"bytes\": {res.nbytes},\n")
+    out.write("  \"partitions\": ")
+    if res.partitions.len == 0 {
+        out.write("[]")
+    } else {
+        out.write("[\n")
+        for i in 0..res.partitions.len {
+            p := res.partitions[i].clone()
+            if i > 0 {
+                out.write(",\n")
+            }
+            out.write("    \{\n")
+            out.write("      \"index\": {p.index},\n")
+            out.write("      \"type_guid\": ")
+            json_str(mut out, p.type_guid.clone())
+            out.write(",\n      \"is_esp\": ")
+            if p.is_esp {
+                out.write("true")
+            } else {
+                out.write("false")
+            }
+            out.write(",\n      \"start_lba\": {p.start},\n")
+            out.write("      \"end_lba\": {p.end},\n")
+            out.write("      \"sectors\": {p.sectors},\n")
+            out.write("      \"name\": ")
+            json_str(mut out, p.name.clone())
+            out.write("\n    \}")
+        }
+        out.write("\n  ]")
+    }
+    esp := res.esp.clone()
+    out.write(",\n  \"esp\": \{\n")
+    out.write("    \"label\": ")
+    json_str(mut out, esp.label.clone())
+    out.write(",\n    \"cluster_count\": {esp.cluster_count},\n")
+    out.write("    \"sectors_per_cluster\": {esp.sectors_per_cluster},\n")
+    out.write("    \"sectors_per_fat\": {esp.sectors_per_fat},\n")
+    out.write("    \"files\": ")
+    if esp.files.len == 0 {
+        out.write("[]")
+    } else {
+        out.write("[\n")
+        for i in 0..esp.files.len {
+            f := esp.files[i].clone()
+            if i > 0 {
+                out.write(",\n")
+            }
+            out.write("      \{\n")
+            out.write("        \"path\": ")
+            json_str(mut out, f.path.clone())
+            out.write(",\n        \"size\": {f.size}\n")
+            out.write("      \}")
+        }
+        out.write("\n    ]")
+    }
+    out.write(",\n    \"free_clusters\": {esp.free_clusters},\n")
+    out.write("    \"kernel\": ")
+    if !res.kernel.found {
+        out.write("null")
+    } else {
+        k := res.kernel.clone()
+        out.write("\{\n")
+        out.write("      \"path\": ")
+        json_str(mut out, k.path.clone())
+        out.write(",\n      \"size\": {k.size},\n")
+        out.write("      \"entry\": {k.entry},\n")
+        out.write("      \"segments\": {k.segments}\n")
+        out.write("    \}")
+    }
+    out.write(",\n    \"efi_images\": ")
+    json_efi_images(mut out, res.efi_images.clone(), "    ")
+    out.write("\n  \},\n  \"problems\": []\n\}")
+    return out.finish()
+}
+
+fn efiboot_json(res: EfiBootRes, path: string) -> string {
+    mut out := strings.Builder.with_cap(1024)
+    out.write("\{\n")
+    out.write("  \"valid\": true,\n")
+    out.write("  \"format\": \"fat16-efiboot\",\n")
+    out.write("  \"path\": ")
+    json_str(mut out, path.clone())
+    out.write(",\n  \"bytes\": {res.nbytes},\n")
+    out.write("  \"files\": ")
+    if res.files.len == 0 {
+        out.write("[]")
+    } else {
+        out.write("[\n")
+        for i in 0..res.files.len {
+            f := res.files[i].clone()
+            if i > 0 {
+                out.write(",\n")
+            }
+            out.write("    \{\n")
+            out.write("      \"path\": ")
+            json_str(mut out, f.path.clone())
+            out.write(",\n      \"size\": {f.size}\n")
+            out.write("    \}")
+        }
+        out.write("\n  ]")
+    }
+    out.write(",\n  \"efi_images\": ")
+    json_efi_images(mut out, res.efi_images.clone(), "  ")
+    b := res.boot.clone()
+    out.write(",\n  \"boot\": \{\n")
+    out.write("    \"path\": ")
+    json_str(mut out, b.path.clone())
+    out.write(",\n    \"machine\": ")
+    json_str(mut out, b.machine.clone())
+    out.write(",\n    \"subsystem\": ")
+    json_str(mut out, b.subsystem.clone())
+    out.write(",\n    \"entry_rva\": {b.entry_rva},\n")
+    out.write("    \"size\": {b.size}\n")
+    out.write("  \},\n  \"problems\": []\n\}")
+    return out.finish()
+}
+
+fn run(argv: []string) -> int in 0..=255 {
+    parsed := parse_args(argv.clone())
+    mut a := default_args()
+    switch parsed {
+        case Ok(v):
+            a = v.clone()
+        case Err(ArgFail.Msg(m)):
+            eprint_usage()
+            eprint("verify.py: error: {m}")
+            return 2
+    }
+    if a.help {
+        print_help()
+        return 0
+    }
+    mut kind := a.kind.clone()
+    if kind == "auto" {
+        if is_img_name(a.image.clone()) {
+            kind = "img"
+        } else {
+            kind = "iso"
+        }
+    }
+    mut data := ""
+    switch read_image(a.image.clone()) {
+        case Ok(v):
+            data = v.clone()
+        case Err(Fail.Msg(m)):
+            fail_out(a.clone(), m.clone())
+            return 1
+    }
+    b := []u8(data)
+    if kind == "iso" {
+        switch verify_iso(b.clone(), a.image.clone()) {
+            case Ok(res):
+                if a.json {
+                    print(iso_json(res.clone(), a.image.clone()))
+                } else if !a.quiet {
+                    summarise_iso(res.clone(), a.image.clone())
+                    print("VERIFY OK")
+                }
+                return 0
+            case Err(Fail.Msg(m)):
+                fail_out(a.clone(), m.clone())
+                return 1
+        }
+    }
+    if kind == "efiboot" {
+        switch verify_efiboot(b.clone(), a.image.clone()) {
+            case Ok(res):
+                if a.json {
+                    print(efiboot_json(res.clone(), a.image.clone()))
+                } else if !a.quiet {
+                    summarise_efiboot(res.clone(), a.image.clone())
+                    print("VERIFY OK")
+                }
+                return 0
+            case Err(Fail.Msg(m)):
+                fail_out(a.clone(), m.clone())
+                return 1
+        }
+    }
+    switch verify_img(b.clone(), a.image.clone()) {
+        case Ok(res):
+            if a.json {
+                print(img_json(res.clone(), a.image.clone()))
+            } else if !a.quiet {
+                summarise_img(res.clone(), a.image.clone())
+                print("VERIFY OK")
+            }
+            return 0
+        case Err(Fail.Msg(m)):
+            fail_out(a.clone(), m.clone())
+            return 1
+    }
+}
+
+fn main() {
+    argv := os.args()
+    os.exit(run(argv))
+}

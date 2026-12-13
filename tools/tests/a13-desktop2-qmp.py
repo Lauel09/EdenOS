@@ -241,23 +241,27 @@ def main():
         # on tracking exit (_closeTrackingWindow) - A20 R3 carries
         # A20-CLOSE/A20-DEALLOC diagnostics to pinpoint + fix that crash;
         # Cmd-T fallback below only if the drag selects nothing.
-        move_abs((mx + mw / 2.0) / w, 12.0 / h, "Shell-title")
-        time.sleep(0.3)
-        qmp({"execute": "input-send-event", "arguments": {"events": [
-            {"type": "btn", "data": {"button": "left", "down": True}}]}})
-        log("PRESS Shell-menu")
-        time.sleep(0.8)
-        move_abs((mx + mw / 2.0) / w, 40.0 / h, "Terminal-item")
-        time.sleep(0.8)
-        qmp({"execute": "input-send-event", "arguments": {"events": [
-            {"type": "btn", "data": {"button": "left", "down": False}}]}})
-        log("RELEASE Terminal-item")
-        deadline = time.time() + 6
-        while time.time() < deadline:
-            if b"DESKTOP-TERMINAL-START" in read_serial():
-                clicked_menu = True
-                break
-            time.sleep(0.25)
+        if os.environ.get("A13_MENU_FALLBACK_ONLY") == "1":
+            log("NOTE A13_MENU_FALLBACK_ONLY=1: skipping menu mouse "
+                "tracking (drain crash), straight to Cmd-T fallback")
+        else:
+            move_abs((mx + mw / 2.0) / w, 12.0 / h, "Shell-title")
+            time.sleep(0.3)
+            qmp({"execute": "input-send-event", "arguments": {"events": [
+                {"type": "btn", "data": {"button": "left", "down": True}}]}})
+            log("PRESS Shell-menu")
+            time.sleep(0.8)
+            move_abs((mx + mw / 2.0) / w, 40.0 / h, "Terminal-item")
+            time.sleep(0.8)
+            qmp({"execute": "input-send-event", "arguments": {"events": [
+                {"type": "btn", "data": {"button": "left", "down": False}}]}})
+            log("RELEASE Terminal-item")
+            deadline = time.time() + 6
+            while time.time() < deadline:
+                if b"DESKTOP-TERMINAL-START" in read_serial():
+                    clicked_menu = True
+                    break
+                time.sleep(0.25)
         if not clicked_menu:
             log("NOTE Shell menu drag-release did not select; falling "
                 "back to Cmd-T key equivalent")
@@ -284,6 +288,17 @@ def main():
     # left of the desktop window (x 190..610), so the hit-test selects
     # Terminal even though WS scans overlapping windows bottom-first.
     click_abs(140.0 / w, (h - 200.0) / h, "terminal-focus")
+    # A24: if the first focus click missed (window not yet registered in
+    # WS), WS logs no term EVT; a user would click again - do that once,
+    # bounded, instead of typing into the still-active Desktop app.
+    _term_evt = re.compile(rb"A13-EVT code=1 .*app=org\.ravyn\.term")
+    _deadline = time.time() + 3
+    while time.time() < _deadline and not _term_evt.search(read_serial()):
+        time.sleep(0.25)
+    if not _term_evt.search(read_serial()):
+        log("A24-FOCUS-RECLICK no term A13-EVT after first click")
+        click_abs(140.0 / w, (h - 200.0) / h, "terminal-focus-retry")
+        time.sleep(0.8)
     time.sleep(0.8)
     if not screendump("shot3.ppm"):
         return 1

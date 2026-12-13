@@ -1,0 +1,343 @@
+// FAT16 verifier: port of verify.verify_fat16 (tools/image/verify.py).
+use std.strings
+
+struct FatInfo {
+    label: string
+    files: [..]string
+}
+
+fn cluster_chain(entries: []u64, spc: int, first: u64, size: u64,
+        what: string) -> Result[[..]u64, Fail] {
+    cs := len_u64(spc).sat_mul(u64(512))
+    mut need := u64(0)
+    if cs > u64(0) && size > u64(0) {
+        need = size.sat_add(cs - u64(1)) / cs
+    }
+    mut chain := [..]u64{}
+    mut seen := [..]u64{}
+    mut cluster := first
+    for _ in 0..entries.len.sat_add(2) {
+        if len_u64(chain.len) >= need {
+            break
+        }
+        if contains_u64(seen, cluster) {
+            return Err(fail("{what}: cluster chain loops at {cluster}"))
+        }
+        if cluster < u64(2) || cluster >= len_u64(entries.len) {
+            return Err(fail("{what}: cluster {cluster} is outside the FAT"))
+        }
+        seen.push(cluster)
+        chain.push(cluster)
+        nxt := u64_at(entries, cluster)
+        if nxt >= u64(0xFFF8) {
+            break
+        }
+        if nxt == u64(0) || nxt == u64(0xFFF7) {
+            return Err(fail("{what}: cluster chain hits a free/bad cluster {hexalt(nxt)}"))
+        }
+        cluster = nxt
+    }
+    if len_u64(chain.len) < need {
+        return Err(fail("{what}: cluster chain has {chain.len} clusters, needs {need}"))
+    }
+    return chain
+}
+
+fn cps_rstrip_ff(cps: []u32) -> [..]u32 {
+    mut end := cps.len
+    for end > 0 {
+        if cps[end - 1] != u32(0xFFFF) {
+            break
+        }
+        end -= 1
+    }
+    mut out := [..]u32{}
+    for i in 0..end {
+        out.push(cps[i])
+    }
+    return out
+}
+
+fn cps_before_nul(cps: []u32) -> [..]u32 {
+    mut end := cps.len
+    for i in 0..cps.len {
+        if cps[i] == u32(0) {
+            end = i
+            break
+        }
+    }
+    mut out := [..]u32{}
+    for i in 0..end {
+        out.push(cps[i])
+    }
+    return out
+}
+
+fn append_chain_bytes(b: []u8, chain: []u64, data_start: int,
+        spc: int) -> [..]u8 {
+    mut rawb := strings.Builder.with_cap(512)
+    ds_u := len_u64(data_start)
+    spc_u := len_u64(spc)
+    cs_u := spc_u.sat_mul(u64(512))
+    plen := len_u64(b.len)
+    for ci in 0..chain.len {
+        cc := chain[ci]
+        coff := ds_u.sat_add(cc.sat_sub(u64(2)).sat_mul(spc_u)).sat_mul(u64(512))
+        mut lo_u := coff
+        if lo_u > plen {
+            lo_u = plen
+        }
+        mut hi_u := coff.sat_add(cs_u)
+        if hi_u > plen {
+            hi_u = plen
+        }
+        if hi_u < lo_u {
+            hi_u = lo_u
+        }
+        rawb.write(slice_b(b, to_int(lo_u), to_int(hi_u)))
+    }
+    return rawb.buf.clone()
+}
+
+fn lfn_text(data: []u8, pos: int) -> string {
+    mut chunk := [..]u8{}
+    mut k := 1
+    for k < 11 {
+        chunk.push(u8_at(data, len_u64(pos.sat_add(k))))
+        k += 1
+    }
+    k = 14
+    for k < 26 {
+        chunk.push(u8_at(data, len_u64(pos.sat_add(k))))
+        k += 1
+    }
+    k = 28
+    for k < 32 {
+        chunk.push(u8_at(data, len_u64(pos.sat_add(k))))
+        k += 1
+    }
+    cps := utf16le_cps(chunk, 0, chunk.len)
+    return cps_to_string(cps_rstrip_ff(cps_before_nul(cps)))
+}
+
+fn entry_short_name(data: []u8, pos: int) -> string {
+    base_cps := cps_rstrip_ws(ascii_replace_cps(data, pos, pos.sat_add(8)))
+    ext_cps := cps_rstrip_ws(ascii_replace_cps(data, pos.sat_add(8),
+        pos.sat_add(11)))
+    mut name_cps := [..]u32{}
+    for i in 0..base_cps.len {
+        name_cps.push(base_cps[i])
+    }
+    if ext_cps.len > 0 {
+        if base_cps.len > 0 {
+            name_cps.push(u32(46))
+        }
+        for i in 0..ext_cps.len {
+            name_cps.push(ext_cps[i])
+        }
+    }
+    return cps_to_string(name_cps)
+}
+
+fn join_lfn(lfn_rev: []string) -> string {
+    mut nb := strings.Builder.with_cap(64)
+    mut ri := lfn_rev.len
+    for ri > 0 {
+        ri -= 1
+        nb.write(lfn_rev[ri].clone())
+    }
+    return nb.finish()
+}
+
+fn collect_dir_chain(entries: []u64, cluster: u64, clusters: int,
+        full: string) -> Result[[..]u64, Fail] {
+    mut chain := [..]u64{}
+    mut c := cluster
+    for _ in 0..entries.len.sat_add(2) {
+        if contains_u64(chain, c) {
+            return Err(fail("{full}: directory cluster chain loops"))
+        }
+        chain.push(c)
+        if c >= len_u64(entries.len) {
+            return Err(fail("{full}: cluster {c} is outside the FAT"))
+        }
+        nxt := u64_at(entries, c)
+        if nxt >= u64(0xFFF8) {
+            break
+        }
+        if nxt == u64(0) {
+            return Err(fail("{full}: directory chain hits a free cluster"))
+        }
+        c = nxt
+        if chain.len > clusters {
+            return Err(fail("{full}: directory chain is unbounded"))
+        }
+    }
+    return chain
+}
+
+fn handle_subdir(b: []u8, entries: []u64, spc: int, clusters: int,
+        data_start: int, cluster: u64, full: string, depth: int,
+        follow: bool, mut dirs_seen: [..]u64,
+        mut files: [..]string) -> Result[void, Fail] {
+    _ := cluster_chain(entries, spc, cluster,
+        len_u64(spc).sat_mul(u64(512)), full.clone())?
+    chain := collect_dir_chain(entries, cluster, clusters, full.clone())?
+    raw := append_chain_bytes(b, chain, data_start, spc)
+    parse_entries(b, raw, full.clone(), depth.sat_add(1), follow, entries,
+        spc, clusters, data_start, mut dirs_seen, mut files)?
+    return
+}
+
+fn parse_entries(b: []u8, data: []u8, path: string, depth: int, follow: bool,
+        entries: []u64, spc: int, clusters: int, data_start: int,
+        mut dirs_seen: [..]u64,
+        mut files: [..]string) -> Result[void, Fail] {
+    if depth > 64 {
+        return Err(fail("directory tree is deeper than 64 levels (loop?)"))
+    }
+    mut lfn_rev := [..]string{}
+    mut pos := 0
+    for _ in 0..data.len {
+        if pos < 0 || pos > data.len || 32 > data.len - pos {
+            break
+        }
+        e0 := u64(u8_at(data, len_u64(pos)))
+        if e0 == u64(0) {
+            break
+        }
+        if e0 == u64(0xE5) {
+            lfn_rev = [..]string{}
+            pos = pos.sat_add(32)
+            continue
+        }
+        attr := u64(u8_at(data, len_u64(pos.sat_add(11))))
+        if attr == u64(0x0F) {
+            lfn_rev.push(own lfn_text(data, pos))
+            pos = pos.sat_add(32)
+            continue
+        }
+        mut name := entry_short_name(data, pos)
+        if lfn_rev.len > 0 {
+            name = join_lfn(lfn_rev)
+        }
+        lfn_rev = [..]string{}
+        if (attr & u64(0x08)) != u64(0) {
+            pos = pos.sat_add(32)
+            continue
+        }
+        cluster := rd16le(data, len_u64(pos.sat_add(26)))
+        size := rd32le(data, len_u64(pos.sat_add(28)))
+        if name == "." || name == ".." {
+            pos = pos.sat_add(32)
+            continue
+        }
+        mut full := name.clone()
+        if path.len > 0 {
+            mut fb := strings.Builder.with_cap(64)
+            fb.write(path.clone())
+            fb.write("/")
+            fb.write(name.clone())
+            full = fb.finish()
+        }
+        if (attr & u64(0x10)) != u64(0) {
+            if !follow || cluster == u64(0) {
+                pos = pos.sat_add(32)
+                continue
+            }
+            if contains_u64(dirs_seen, cluster) {
+                pos = pos.sat_add(32)
+                continue
+            }
+            dirs_seen.push(cluster)
+            handle_subdir(b, entries, spc, clusters, data_start, cluster,
+                full.clone(), depth, follow, mut dirs_seen, mut files)?
+            pos = pos.sat_add(32)
+            continue
+        }
+        if size == u64(0) {
+            files.push(full.clone())
+            pos = pos.sat_add(32)
+            continue
+        }
+        _ := cluster_chain(entries, spc, cluster, size, full.clone())?
+        files.push(full.clone())
+        pos = pos.sat_add(32)
+    }
+    return
+}
+
+fn verify_fat16(part: []u8, label: string) -> Result[FatInfo, Fail] {
+    if rd16le(part, u64(510)) != u64(0xAA55) {
+        return Err(fail("{label}: boot sector does not end with 0x55AA"))
+    }
+    bps := rd16le(part, u64(11))
+    if bps != u64(512) {
+        return Err(fail("{label}: bytes per sector is {bps}, expected 512"))
+    }
+    spc := byte_at(part, u64(13))
+    if spc == u64(0) || (spc & (spc - u64(1))) != u64(0) {
+        return Err(fail("{label}: sectors per cluster {spc} is not a power of two"))
+    }
+    reserved := rd16le(part, u64(14))
+    nfats := byte_at(part, u64(16))
+    root_entries := rd16le(part, u64(17))
+    total16 := rd16le(part, u64(19))
+    total32 := rd32le(part, u64(32))
+    mut total := total16
+    if total == u64(0) {
+        total = total32
+    }
+    if total == u64(0) {
+        return Err(fail("{label}: total sector count is zero"))
+    }
+    plen := len_u64(part.len)
+    if total.sat_mul(u64(512)) > plen {
+        return Err(fail("{label}: filesystem claims {total} sectors but the partition holds {plen / u64(512)}"))
+    }
+    fat_sectors := rd16le(part, u64(22))
+    if reserved == u64(0) || nfats == u64(0) || fat_sectors == u64(0) {
+        return Err(fail("{label}: reserved/FAT counts are zero"))
+    }
+    root_sectors := root_entries.sat_mul(u64(32)).sat_add(u64(511)) / u64(512)
+    data_start_u := reserved.sat_add(nfats.sat_mul(fat_sectors)).sat_add(root_sectors)
+    spc_i := to_int(spc)
+    mut clusters := 0
+    if total >= data_start_u {
+        clusters = to_int(total.sat_sub(data_start_u) / spc)
+    } else {
+        diff := data_start_u.sat_sub(total)
+        neg := to_int(diff.sat_add(spc.sat_sub(u64(1))) / spc)
+        clusters = -neg
+    }
+    if clusters < 4085 || clusters > 65524 {
+        return Err(fail("{label}: {clusters} clusters is not a legal FAT16 count (4085..65524)"))
+    }
+    fat_off_u := len_u64(to_int(reserved)).sat_mul(u64(512))
+    fat_bytes_u := len_u64(to_int(fat_sectors)).sat_mul(u64(512))
+    mut entries := [..]u64{}
+    mut eoff := fat_off_u
+    for _ in 0..(to_int(fat_bytes_u) / 2).sat_add(1) {
+        if eoff > plen {
+            break
+        }
+        if u64(2) > plen.sat_sub(eoff) {
+            break
+        }
+        if eoff.sat_sub(fat_off_u) >= fat_bytes_u {
+            break
+        }
+        entries.push(rd16le(part, eoff))
+        eoff = eoff.sat_add(u64(2))
+    }
+    root_off_u := len_u64(to_int(reserved).sat_add(
+        to_int(nfats).sat_mul(to_int(fat_sectors)))).sat_mul(u64(512))
+    root_len_u := len_u64(to_int(root_sectors)).sat_mul(u64(512))
+    root_data := vol_slice(part, root_off_u, root_off_u.sat_add(root_len_u))
+    mut dirs_seen := [..]u64{}
+    mut files := [..]string{}
+    parse_entries(part, root_data, "", 0, true, entries, spc_i, clusters,
+        to_int(data_start_u), mut dirs_seen, mut files)?
+    lab := cps_to_string(cps_rstrip_ws(ascii_replace_cps(part, 43, 54)))
+    return FatInfo{label: lab, files: files}
+}

@@ -1,0 +1,52 @@
+BEGIN f15-cf probe
+MZENABLED=unavailable
+EUID match=unavailable
+LOGTEST unavailable
+ALLOC-TYPED nonnull
+REALLOC-TYPED nonnull preserve=1
+ALLOC-BYTES nonnull
+REALLOC-BYTES nonnull preserve=1
+FORCED before=0
+FORCED current=0
+KEY FileSize=NSURLFileSizeKey
+KEY IsRegularFile=NSURLIsRegularFileKey
+KEY IsSymbolicLink=NSURLIsSymbolicLinkKey
+KEY LocalizedName=NSURLLocalizedNameKey
+KEY Name=NSURLNameKey
+KEY Path=_NSURLPathKey
+KEY TypeIdentifier=NSURLTypeIdentifierKey
+KEY ContentModDate=NSURLContentModificationDateKey
+KEY IsDirectory=NSURLIsDirectoryKey
+PROP FILE NSURLIsDirectoryKey ok=1 bool=0
+PROP DIR NSURLIsDirectoryKey ok=1 bool=1
+PROP FILE NSURLIsRegularFileKey ok=1 bool=1
+PROP DIR NSURLIsRegularFileKey ok=1 bool=0
+PROP FILE NSURLIsSymbolicLinkKey ok=1 bool=0
+PROP DIR NSURLIsSymbolicLinkKey ok=1 bool=0
+PROP FILE NSURLFileSizeKey ok=1 num=10
+PROP DIR NSURLFileSizeKey ok=1 value=NULL
+PROP FILE NSURLNameKey ok=1 str=f15probe-file.txt
+PROP DIR NSURLNameKey ok=1 str=f15probe-dir
+PROP FILE NSURLLocalizedNameKey ok=1 str=f15probe-file.txt
+PROP DIR NSURLLocalizedNameKey ok=1 str=f15probe-dir
+PROP FILE NSURLTypeIdentifierKey ok=1 str=public.plain-text
+PROP DIR NSURLTypeIdentifierKey ok=1 str=public.folder
+PROP FILE _NSURLPathKey ok=1 str=/tmp/f15probe-file.txt
+PROP DIR _NSURLPathKey ok=1 str=/tmp/f15probe-dir
+PROP FILE NSURLContentModificationDateKey ok=1 date=yes
+PROP DIR NSURLContentModificationDateKey ok=1 date=yes
+PROP FILE NSURLCreationDateKey ok=1 date=yes
+PROP DIR NSURLCreationDateKey ok=1 date=yes
+PROP FILE NSURLIsExecutableKey ok=1 bool=0
+PROP DIR NSURLIsExecutableKey ok=1 bool=1
+PROP FILE NSURLIsReadableKey ok=1 bool=1
+PROP DIR NSURLIsReadableKey ok=1 bool=1
+PROP FILE NSURLIsWritableKey ok=1 bool=1
+PROP DIR NSURLIsWritableKey ok=1 bool=1
+PROP FILE NSURLFileAllocatedSizeKey ok=1 num=4096
+PROP DIR NSURLFileAllocatedSizeKey ok=1 value=NULL
+PROP FILE NSURLTotalFileSizeKey ok=1 num=10
+PROP DIR NSURLTotalFileSizeKey ok=1 value=NULL
+NUMSYS unavailable
+NSIS unavailable
+END f15-cf probe

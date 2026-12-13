@@ -50,6 +50,8 @@
     BOOL _loggedEchoHi;
     NSString *_lastWriteSrc;
     NSTimer *_pollTimer;
+    NSRect _lastTermFrame;
+    BOOL _termFrameInit;
 }
 - (void)buildMenu;
 - (void)printRects;
@@ -287,6 +289,20 @@ static A19Controller *gCtl;
         if (n < (ssize_t)sizeof(chunk))
             break;
     }
+    if (_termWin && [_termWin respondsToSelector:@selector(frame)]) {
+        NSRect fr = [_termWin frame];
+        if (_termFrameInit) {
+            if (!NSEqualPoints(fr.origin, _lastTermFrame.origin))
+                printf("A22-WIN-MOVED Terminal %.0f %.0f %.0f %.0f\n",
+                       fr.origin.x, fr.origin.y, fr.size.width, fr.size.height);
+            if (!NSEqualSizes(fr.size, _lastTermFrame.size))
+                printf("A22-WIN-RESIZED Terminal %.0f %.0f %.0f %.0f\n",
+                       fr.origin.x, fr.origin.y, fr.size.width, fr.size.height);
+            fflush(stdout);
+        }
+        _lastTermFrame = fr;
+        _termFrameInit = YES;
+    }
     if (!grew)
         return;
     if (_textView) {
@@ -359,7 +375,8 @@ static A19Controller *gCtl;
         return;
     _termWin = [[NSWindow alloc]
         initWithContentRect:NSMakeRect(40, 360, 480, 220)
-                  styleMask:(NSTitledWindowMask | NSClosableWindowMask)
+                  styleMask:(NSTitledWindowMask | NSClosableWindowMask |
+                           NSResizableWindowMask)
                     backing:NSBackingStoreBuffered defer:NO];
     if (_termWin == nil) {
         printf("A19-TERM-WIN-FAIL\n");
@@ -374,9 +391,13 @@ static A19Controller *gCtl;
             [_textView setFont:[NSFont systemFontOfSize:12.0f]];
         [_textView setString:@""];
         _termView = _textView;
+        [_termView setAutoresizingMask:(NSViewWidthSizable |
+                                        NSViewHeightSizable)];
         printf("A19-TERMVIEW-OK\n");
     } else {
         _termView = [[A19FallbackView alloc] initWithFrame:bounds];
+        [_termView setAutoresizingMask:(NSViewWidthSizable |
+                                        NSViewHeightSizable)];
         printf("A19-TERMVIEW-FALLBACK\n");
     }
     fflush(stdout);

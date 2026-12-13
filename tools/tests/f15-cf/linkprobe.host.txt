@@ -1,0 +1,6 @@
+CLASS _OBJC_CLASS_$_NSCache=<missing>
+CLASS _OBJC_CLASS_$_NSOrderedSet=<missing>
+CLASS _OBJC_CLASS_$_NSMutableOrderedSet=<missing>
+META _OBJC_METACLASS_$_NSCache=<missing>
+META _OBJC_METACLASS_$_NSOrderedSet=<missing>
+META _OBJC_METACLASS_$_NSMutableOrderedSet=<missing>

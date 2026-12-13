@@ -1,0 +1,1105 @@
+// stamp -- content stamp for xnu-boot.sh staging (protolang port of tools/image/stamp.py).
+use std.os
+use std.proc
+use std.strings
+
+pub enum Fail {
+    Msg(m: string)
+}
+
+fn fail(m: string) -> Fail {
+    return Fail.Msg(m.clone())
+}
+
+fn len_u64(n: int) -> u64 {
+    if n < 0 {
+        return u64(0)
+    }
+    return u64(n & 2147483647)
+}
+
+fn u8_of(v: u64) -> u8 {
+    if v <= u64(255) {
+        return u8(v)
+    }
+    return u8(0)
+}
+
+fn byte_at(b: []u8, off: u64) -> u64 {
+    if off > u64(2147483647) {
+        return u64(0)
+    }
+    oi := int(off)
+    if oi < 0 || oi >= b.len {
+        return u64(0)
+    }
+    return u64(b[oi])
+}
+
+fn u64_at(xs: []u64, idx: int) -> u64 {
+    if idx < 0 || idx >= xs.len {
+        return u64(0)
+    }
+    return xs[idx]
+}
+
+fn set_u64(mut xs: [..]u64, idx: int, v: u64) {
+    if idx < 0 || idx >= xs.len {
+        return
+    }
+    xs[idx] = v
+}
+
+fn substr_from(s: string, lo: int, hi: int) -> string {
+    b := []u8(s)
+    if lo < 0 || hi < lo || hi > b.len {
+        return ""
+    }
+    return s[lo..hi].clone()
+}
+
+fn slice_b(b: []u8, lo: int, hi: int) -> [..]u8 {
+    if lo < 0 || hi < lo || hi > b.len {
+        return [..]u8{}
+    }
+    return b[lo..hi].clone()
+}
+
+struct Dec {
+    cp: u32
+    nb: int
+    ok: bool
+}
+
+fn decode_utf8(b: []u8, i: int) -> Dec {
+    bad := Dec{cp: u32(0), nb: 1, ok: false}
+    if i < 0 || i >= b.len {
+        return Dec{cp: u32(0), nb: 0, ok: false}
+    }
+    lead := u32(b[i])
+    if lead < u32(0x80) {
+        return Dec{cp: lead, nb: 1, ok: true}
+    }
+    if lead >= u32(0xC2) && lead <= u32(0xDF) {
+        if 1 < b.len - i {
+            c1 := u32(b[i + 1])
+            if c1 >= u32(0x80) && c1 <= u32(0xBF) {
+                return Dec{cp: ((lead & u32(31)) << 6) | (c1 & u32(63)), nb: 2, ok: true}
+            }
+        }
+        return bad
+    }
+    if lead >= u32(0xE0) && lead <= u32(0xEF) {
+        if 2 < b.len - i {
+            c1 := u32(b[i + 1])
+            c2 := u32(b[i + 2])
+            if c1 >= u32(0x80) && c1 <= u32(0xBF) && c2 >= u32(0x80) && c2 <= u32(0xBF) {
+                cp := ((lead & u32(15)) << 12) | ((c1 & u32(63)) << 6) | (c2 & u32(63))
+                if cp >= u32(0x800) && !(cp >= u32(0xD800) && cp <= u32(0xDFFF)) {
+                    return Dec{cp: cp, nb: 3, ok: true}
+                }
+            }
+        }
+        return bad
+    }
+    if lead >= u32(0xF0) && lead <= u32(0xF4) {
+        if 3 < b.len - i {
+            c1 := u32(b[i + 1])
+            c2 := u32(b[i + 2])
+            c3 := u32(b[i + 3])
+            if c1 >= u32(0x80) && c1 <= u32(0xBF) && c2 >= u32(0x80) && c2 <= u32(0xBF) &&
+                    c3 >= u32(0x80) && c3 <= u32(0xBF) {
+                cp := ((lead & u32(7)) << 18) | ((c1 & u32(63)) << 12) |
+                    ((c2 & u32(63)) << 6) | (c3 & u32(63))
+                if cp >= u32(0x10000) && cp <= u32(0x10FFFF) {
+                    return Dec{cp: cp, nb: 4, ok: true}
+                }
+            }
+        }
+        return bad
+    }
+    return bad
+}
+
+fn utf8_replace(b: []u8) -> [..]u8 {
+    mut out := [..]u8{}
+    mut i := 0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len {
+            break
+        }
+        d := decode_utf8(b, i)
+        mut step := 1
+        if d.ok {
+            step = d.nb
+            if step < 1 || step > 4 {
+                step = 1
+            }
+            part := slice_b(b, i, i.sat_add(step))
+            for j in 0..part.len {
+                out.push(part[j])
+            }
+        } else {
+            out.push(u8(63))
+        }
+        i = i.sat_add(step)
+    }
+    return out
+}
+
+struct BadRes {
+    found: bool
+    cp_idx: int
+    bad: u8
+}
+
+fn strict_first_bad(b: []u8) -> BadRes {
+    mut i := 0
+    mut cp_idx := 0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len {
+            break
+        }
+        d := decode_utf8(b, i)
+        if !d.ok {
+            return BadRes{found: true, cp_idx: cp_idx, bad: b[i]}
+        }
+        mut step := d.nb
+        if step < 1 || step > 4 {
+            step = 1
+        }
+        i = i.sat_add(step)
+        cp_idx = cp_idx.sat_add(1)
+    }
+    return BadRes{found: false, cp_idx: cp_idx, bad: u8(0)}
+}
+
+fn disp_backslash(s: string) -> string {
+    b := []u8(s)
+    mut out := strings.Builder.with_cap(32)
+    mut i := 0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len {
+            break
+        }
+        d := decode_utf8(b, i)
+        mut step := 1
+        if d.ok {
+            step = d.nb
+            if step < 1 || step > 4 {
+                step = 1
+            }
+            out.write(slice_b(b, i, i.sat_add(step)))
+        } else {
+            out.write("\\udc{b[i]:02x}")
+        }
+        i = i.sat_add(step)
+    }
+    return out.finish()
+}
+
+fn hex_val(c: u8) -> u64 {
+    if c >= u8(48) && c <= u8(57) {
+        return u64(int(c) - 48)
+    }
+    if c >= u8(97) && c <= u8(102) {
+        return u64(int(c) - 87)
+    }
+    if c >= u8(65) && c <= u8(70) {
+        return u64(int(c) - 55)
+    }
+    return u64(0)
+}
+
+fn hex_decode(s: string) -> [..]u8 {
+    b := []u8(s)
+    mut out := [..]u8{}
+    mut i := 0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len {
+            break
+        }
+        j := i.sat_add(1)
+        if j >= b.len {
+            break
+        }
+        v := hex_val(ubyte(b.clone(), i)).sat_mul(u64(16)).sat_add(hex_val(ubyte(b.clone(), j)))
+        out.push(u8_of(v))
+        i = i.sat_add(2)
+    }
+    return out
+}
+
+fn parse_dec_u64(s: string) -> u64 {
+    b := []u8(s)
+    mut v := u64(0)
+    mut i := 0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len {
+            break
+        }
+        c := b[i]
+        if c >= u8(48) && c <= u8(57) {
+            v = v.sat_mul(u64(10)).sat_add(u64(int(c) - 48))
+        }
+        i = i.sat_add(1)
+    }
+    return v
+}
+
+fn str_at(xs: []string, idx: int) -> string {
+    if idx < 0 || idx >= xs.len {
+        return ""
+    }
+    return xs[idx].clone()
+}
+
+fn octal_digits(d: u64) -> string {
+    if d == u64(1) {
+        return "1"
+    }
+    if d == u64(2) {
+        return "2"
+    }
+    if d == u64(3) {
+        return "3"
+    }
+    if d == u64(4) {
+        return "4"
+    }
+    if d == u64(5) {
+        return "5"
+    }
+    if d == u64(6) {
+        return "6"
+    }
+    if d == u64(7) {
+        return "7"
+    }
+    return "0"
+}
+
+fn octal_str(v0: u64) -> string {
+    if v0 == u64(0) {
+        return "0"
+    }
+    mut rev := [..]string{}
+    mut v := v0
+    for _ in 0..24 {
+        if v == u64(0) {
+            break
+        }
+        rev.push(octal_digits(v % u64(8)))
+        v = v / u64(8)
+    }
+    mut out := strings.Builder.with_cap(16)
+    for ri in 0..rev.len {
+        idx := rev.len.sat_sub(1).sat_sub(ri)
+        out.write(str_at(rev.clone(), idx))
+    }
+    return out.finish()
+}
+
+fn app_b(mut out: [..]u8, b: []u8) {
+    for i in 0..b.len {
+        out.push(b[i])
+    }
+}
+
+fn app_s(mut out: [..]u8, s: string) {
+    b := []u8(s)
+    for i in 0..b.len {
+        out.push(b[i])
+    }
+}
+
+fn pjoin(a: string, b: string) -> string {
+    bb := []u8(b)
+    if bb.len > 0 && bb[0] == u8(47) {
+        return b.clone()
+    }
+    ab := []u8(a)
+    if ab.len == 0 {
+        return b.clone()
+    }
+    mut lastb := u8(0)
+    for i in 0..ab.len {
+        lastb = ab[i]
+    }
+    mut sb := strings.Builder.with_cap(64)
+    sb.write(a.clone())
+    if lastb != u8(47) {
+        sb.write("/")
+    }
+    sb.write(b.clone())
+    return sb.finish()
+}
+
+fn basename_of(s: string) -> string {
+    b := []u8(s)
+    mut last := -1
+    for i in 0..b.len {
+        if b[i] == u8(47) {
+            last = i
+        }
+    }
+    return substr_from(s.clone(), last.sat_add(1), b.len)
+}
+
+fn bytes_to_string(b: []u8) -> string {
+    mut sb := strings.Builder.with_cap(64)
+    sb.write(b.clone())
+    return sb.finish()
+}
+
+fn split_on(s: string, sep: u8) -> [..]string {
+    b := []u8(s)
+    mut out := [..]string{}
+    mut start := 0
+    mut i := 0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len {
+            break
+        }
+        if b[i] == sep {
+            out.push(bytes_to_string(slice_b(b, start, i)))
+            start = i.sat_add(1)
+        }
+        i = i.sat_add(1)
+    }
+    if start < b.len {
+        out.push(bytes_to_string(slice_b(b, start, b.len)))
+    }
+    return out
+}
+
+fn sysroot_trees() -> [..]string {
+    return list("bin", "usr/bin", "usr/libexec", "sbin", "usr/sbin", "usr/local/bin",
+        "usr/lib", "usr/share/zsh", "usr/share/man", "usr/share/i18n",
+        "System/Library/Colors", "System/Library/Frameworks",
+        "System/Library/PrivateFrameworks", "System/Library/LaunchDaemons",
+        "private/etc")
+}
+
+fn sysroot_files() -> [..]string {
+    return list("System/Library/CoreServices/SystemVersion.plist")
+}
+
+fn sysroot_dirs() -> [..]string {
+    return list("System/Library/CoreServices/WindowServer.app")
+}
+
+fn source_files() -> [..]string {
+    return list("BSD/etc/master.passwd", "BSD/etc/passwd", "BSD/etc/group",
+        "BSD/etc/hosts", "BSD/etc/shells", "BSD/etc/profile",
+        "BSD/etc/zprofile", "BSD/etc/zshrc",
+        "tools/xnu-boot.sh", "tools/image/hfs.py", "tools/symaudit.py")
+}
+
+fn source_dirs() -> [..]string {
+    return list("BSD/usr.bin/man/pages", "BSD/share/locale")
+}
+
+fn push_triple(mut args: [..]string, op: string, a: string, b: string) {
+    args.push(op.clone())
+    args.push(a.clone())
+    args.push(b.clone())
+}
+
+fn proc_exit_code(e: proc.Exit) -> int {
+    switch e.clone() {
+        case proc.Exit.Code(c):
+            return c
+        case proc.Exit.Signal(s):
+            return s.sat_mul(-1)
+    }
+}
+
+fn ruby_src() -> string {
+    mut sb := strings.Builder.with_cap(3072)
+    sb.write("def pjoin(a, b)\n")
+    sb.write("  return b if b.start_with?('/')\n")
+    sb.write("  return b if a.empty?\n")
+    sb.write("  return a + b if a.end_with?('/')\n")
+    sb.write("  a + '/' + b\n")
+    sb.write("end\n")
+    sb.write("def jn(a, b)\n")
+    sb.write("  return a + b if a.end_with?('/')\n")
+    sb.write("  a + '/' + b\n")
+    sb.write("end\n")
+    sb.write("def hx(s)\n")
+    sb.write("  s.b.unpack1('H*')\n")
+    sb.write("end\n")
+    sb.write("def add(recs, path, rel)\n")
+    sb.write("  begin\n")
+    sb.write("    st = File.lstat(path)\n")
+    sb.write("  rescue SystemCallError => e\n")
+    sb.write("    recs << 'M ' + hx(rel) + ' ' + e.errno.to_s\n")
+    sb.write("    return nil\n")
+    sb.write("  end\n")
+    sb.write("  m = st.mode\n")
+    sb.write("  t = m & 61440\n")
+    sb.write("  k = 'f'\n")
+    sb.write("  k = 'l' if t == 40960\n")
+    sb.write("  k = 'd' if t == 16384\n")
+    sb.write("  tgt = ''\n")
+    sb.write("  if k == 'l'\n")
+    sb.write("    begin\n")
+    sb.write("      tgt = File.readlink(path)\n")
+    sb.write("    rescue SystemCallError\n")
+    sb.write("      tgt = ''\n")
+    sb.write("    end\n")
+    sb.write("  end\n")
+    sb.write("  ns = st.mtime.to_i * 1000000000 + st.mtime.nsec\n")
+    sb.write("  recs << 'O ' + hx(rel) + ' ' + k + ' ' + hx(tgt) + ' ' + st.size.to_s + ' ' + ns.to_s + ' ' + (m & 4095).to_s\n")
+    sb.write("  k\n")
+    sb.write("end\n")
+    sb.write("def walk_children(recs, dirpath, rel)\n")
+    sb.write("  begin\n")
+    sb.write("    names = Dir.children(dirpath)\n")
+    sb.write("  rescue SystemCallError\n")
+    sb.write("    return nil\n")
+    sb.write("  end\n")
+    sb.write("  files = []\n")
+    sb.write("  dirs = []\n")
+    sb.write("  names.each do |name|\n")
+    sb.write("    full = jn(dirpath, name)\n")
+    sb.write("    isd = false\n")
+    sb.write("    begin\n")
+    sb.write("      isd = File.stat(full).directory?\n")
+    sb.write("    rescue SystemCallError\n")
+    sb.write("      isd = false\n")
+    sb.write("    end\n")
+    sb.write("    if isd\n")
+    sb.write("      dirs << name\n")
+    sb.write("    else\n")
+    sb.write("      files << name\n")
+    sb.write("    end\n")
+    sb.write("  end\n")
+    sb.write("  files.sort_by! do |n|\n")
+    sb.write("    n.b\n")
+    sb.write("  end\n")
+    sb.write("  dirs.sort_by! do |n|\n")
+    sb.write("    n.b\n")
+    sb.write("  end\n")
+    sb.write("  (files + dirs).each do |name|\n")
+    sb.write("    add(recs, jn(dirpath, name), jn(rel, name))\n")
+    sb.write("  end\n")
+    sb.write("  dirs.each do |name|\n")
+    sb.write("    full = jn(dirpath, name)\n")
+    sb.write("    unless File.symlink?(full)\n")
+    sb.write("      walk_children(recs, full, jn(rel, name))\n")
+    sb.write("    end\n")
+    sb.write("  end\n")
+    sb.write("  nil\n")
+    sb.write("end\n")
+    sb.write("def do_walk(recs, base, rel)\n")
+    sb.write("  path = pjoin(base, rel)\n")
+    sb.write("  k = add(recs, path, rel)\n")
+    sb.write("  return nil unless k == 'd'\n")
+    sb.write("  walk_children(recs, path, rel)\n")
+    sb.write("end\n")
+    sb.write("recs = []\n")
+    sb.write("i = 0\n")
+    sb.write("while i < ARGV.length\n")
+    sb.write("  if ARGV[i] == 'W'\n")
+    sb.write("    do_walk(recs, ARGV[i + 1], ARGV[i + 2])\n")
+    sb.write("  else\n")
+    sb.write("    add(recs, ARGV[i + 1], ARGV[i + 2])\n")
+    sb.write("  end\n")
+    sb.write("  i += 3\n")
+    sb.write("end\n")
+    sb.write("out = recs.join(10.chr)\n")
+    sb.write("puts(out) unless out.empty?\n")
+    return sb.finish()
+}
+
+fn rotr32(x: u64, n: int) -> u64 {
+    mask := u64(0xFFFFFFFF)
+    v := x & mask
+    if n == 2 {
+        return ((v >> 2) | ((v << 30) & mask)) & mask
+    }
+    if n == 3 {
+        return ((v >> 3) | ((v << 29) & mask)) & mask
+    }
+    if n == 6 {
+        return ((v >> 6) | ((v << 26) & mask)) & mask
+    }
+    if n == 7 {
+        return ((v >> 7) | ((v << 25) & mask)) & mask
+    }
+    if n == 10 {
+        return ((v >> 10) | ((v << 22) & mask)) & mask
+    }
+    if n == 11 {
+        return ((v >> 11) | ((v << 21) & mask)) & mask
+    }
+    if n == 13 {
+        return ((v >> 13) | ((v << 19) & mask)) & mask
+    }
+    if n == 17 {
+        return ((v >> 17) | ((v << 15) & mask)) & mask
+    }
+    if n == 18 {
+        return ((v >> 18) | ((v << 14) & mask)) & mask
+    }
+    if n == 19 {
+        return ((v >> 19) | ((v << 13) & mask)) & mask
+    }
+    if n == 22 {
+        return ((v >> 22) | ((v << 10) & mask)) & mask
+    }
+    if n == 25 {
+        return ((v >> 25) | ((v << 7) & mask)) & mask
+    }
+    return v
+}
+
+fn k_at(i: int) -> u64 {
+    if i == 0 {
+        return u64(0x428A2F98)
+    }
+    if i == 1 {
+        return u64(0x71374491)
+    }
+    if i == 2 {
+        return u64(0xB5C0FBCF)
+    }
+    if i == 3 {
+        return u64(0xE9B5DBA5)
+    }
+    if i == 4 {
+        return u64(0x3956C25B)
+    }
+    if i == 5 {
+        return u64(0x59F111F1)
+    }
+    if i == 6 {
+        return u64(0x923F82A4)
+    }
+    if i == 7 {
+        return u64(0xAB1C5ED5)
+    }
+    if i == 8 {
+        return u64(0xD807AA98)
+    }
+    if i == 9 {
+        return u64(0x12835B01)
+    }
+    if i == 10 {
+        return u64(0x243185BE)
+    }
+    if i == 11 {
+        return u64(0x550C7DC3)
+    }
+    if i == 12 {
+        return u64(0x72BE5D74)
+    }
+    if i == 13 {
+        return u64(0x80DEB1FE)
+    }
+    if i == 14 {
+        return u64(0x9BDC06A7)
+    }
+    if i == 15 {
+        return u64(0xC19BF174)
+    }
+    if i == 16 {
+        return u64(0xE49B69C1)
+    }
+    if i == 17 {
+        return u64(0xEFBE4786)
+    }
+    if i == 18 {
+        return u64(0x0FC19DC6)
+    }
+    if i == 19 {
+        return u64(0x240CA1CC)
+    }
+    if i == 20 {
+        return u64(0x2DE92C6F)
+    }
+    if i == 21 {
+        return u64(0x4A7484AA)
+    }
+    if i == 22 {
+        return u64(0x5CB0A9DC)
+    }
+    if i == 23 {
+        return u64(0x76F988DA)
+    }
+    if i == 24 {
+        return u64(0x983E5152)
+    }
+    if i == 25 {
+        return u64(0xA831C66D)
+    }
+    if i == 26 {
+        return u64(0xB00327C8)
+    }
+    if i == 27 {
+        return u64(0xBF597FC7)
+    }
+    if i == 28 {
+        return u64(0xC6E00BF3)
+    }
+    if i == 29 {
+        return u64(0xD5A79147)
+    }
+    if i == 30 {
+        return u64(0x06CA6351)
+    }
+    if i == 31 {
+        return u64(0x14292967)
+    }
+    if i == 32 {
+        return u64(0x27B70A85)
+    }
+    if i == 33 {
+        return u64(0x2E1B2138)
+    }
+    if i == 34 {
+        return u64(0x4D2C6DFC)
+    }
+    if i == 35 {
+        return u64(0x53380D13)
+    }
+    if i == 36 {
+        return u64(0x650A7354)
+    }
+    if i == 37 {
+        return u64(0x766A0ABB)
+    }
+    if i == 38 {
+        return u64(0x81C2C92E)
+    }
+    if i == 39 {
+        return u64(0x92722C85)
+    }
+    if i == 40 {
+        return u64(0xA2BFE8A1)
+    }
+    if i == 41 {
+        return u64(0xA81A664B)
+    }
+    if i == 42 {
+        return u64(0xC24B8B70)
+    }
+    if i == 43 {
+        return u64(0xC76C51A3)
+    }
+    if i == 44 {
+        return u64(0xD192E819)
+    }
+    if i == 45 {
+        return u64(0xD6990624)
+    }
+    if i == 46 {
+        return u64(0xF40E3585)
+    }
+    if i == 47 {
+        return u64(0x106AA070)
+    }
+    if i == 48 {
+        return u64(0x19A4C116)
+    }
+    if i == 49 {
+        return u64(0x1E376C08)
+    }
+    if i == 50 {
+        return u64(0x2748774C)
+    }
+    if i == 51 {
+        return u64(0x34B0BCB5)
+    }
+    if i == 52 {
+        return u64(0x391C0CB3)
+    }
+    if i == 53 {
+        return u64(0x4ED8AA4A)
+    }
+    if i == 54 {
+        return u64(0x5B9CCA4F)
+    }
+    if i == 55 {
+        return u64(0x682E6FF3)
+    }
+    if i == 56 {
+        return u64(0x748F82EE)
+    }
+    if i == 57 {
+        return u64(0x78A5636F)
+    }
+    if i == 58 {
+        return u64(0x84C87814)
+    }
+    if i == 59 {
+        return u64(0x8CC70208)
+    }
+    if i == 60 {
+        return u64(0x90BEFFFA)
+    }
+    if i == 61 {
+        return u64(0xA4506CEB)
+    }
+    if i == 62 {
+        return u64(0xBEF9A3F7)
+    }
+    if i == 63 {
+        return u64(0xC67178F2)
+    }
+    return u64(0)
+}
+
+fn w_at(w: []u64, idx: int) -> u64 {
+    if idx < 0 || idx >= w.len {
+        return u64(0)
+    }
+    return w[idx]
+}
+
+fn w_set(mut w: [..]u64, idx: int, v: u64) {
+    if idx < 0 || idx >= w.len {
+        return
+    }
+    w[idx] = v
+}
+
+fn sha_block(msg: []u8, blk: int, mut hs: [..]u64) {
+    mask := u64(0xFFFFFFFF)
+    mut w := [..]u64{}
+    for _ in 0..64 {
+        w.push(u64(0))
+    }
+    for i in 0..16 {
+        off := blk.sat_mul(64).sat_add(i.sat_mul(4))
+        b0 := byte_at(msg, len_u64(off))
+        b1 := byte_at(msg, len_u64(off.sat_add(1)))
+        b2 := byte_at(msg, len_u64(off.sat_add(2)))
+        b3 := byte_at(msg, len_u64(off.sat_add(3)))
+        w_set(mut w, i, ((b0 << 24) | (b1 << 16) | (b2 << 8) | b3) & mask)
+    }
+    for t in 16..64 {
+        x15 := w_at(w, t.sat_sub(15))
+        x2 := w_at(w, t.sat_sub(2))
+        s0 := rotr32(x15, 7) ^ rotr32(x15, 18) ^ (x15 >> 3)
+        s1 := rotr32(x2, 17) ^ rotr32(x2, 19) ^ (x2 >> 10)
+        v := (s1.sat_add(w_at(w, t.sat_sub(7))).sat_add(s0).sat_add(w_at(w, t.sat_sub(16)))) & mask
+        w_set(mut w, t, v)
+    }
+    mut a := u64_at(hs.clone(), 0)
+    mut b := u64_at(hs.clone(), 1)
+    mut c := u64_at(hs.clone(), 2)
+    mut d := u64_at(hs.clone(), 3)
+    mut e := u64_at(hs.clone(), 4)
+    mut f := u64_at(hs.clone(), 5)
+    mut g := u64_at(hs.clone(), 6)
+    mut h := u64_at(hs.clone(), 7)
+    for t in 0..64 {
+        s1 := rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25)
+        note := (mask ^ e) & mask
+        ch := (e & f) ^ (note & g)
+        t1 := (h.sat_add(s1).sat_add(ch).sat_add(k_at(t)).sat_add(w_at(w, t))) & mask
+        s0 := rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22)
+        maj := (a & b) ^ (a & c) ^ (b & c)
+        t2 := (s0.sat_add(maj)) & mask
+        h = g
+        g = f
+        f = e
+        e = (d.sat_add(t1)) & mask
+        d = c
+        c = b
+        b = a
+        a = (t1.sat_add(t2)) & mask
+    }
+    set_u64(mut hs, 0, (u64_at(hs.clone(), 0).sat_add(a)) & mask)
+    set_u64(mut hs, 1, (u64_at(hs.clone(), 1).sat_add(b)) & mask)
+    set_u64(mut hs, 2, (u64_at(hs.clone(), 2).sat_add(c)) & mask)
+    set_u64(mut hs, 3, (u64_at(hs.clone(), 3).sat_add(d)) & mask)
+    set_u64(mut hs, 4, (u64_at(hs.clone(), 4).sat_add(e)) & mask)
+    set_u64(mut hs, 5, (u64_at(hs.clone(), 5).sat_add(f)) & mask)
+    set_u64(mut hs, 6, (u64_at(hs.clone(), 6).sat_add(g)) & mask)
+    set_u64(mut hs, 7, (u64_at(hs.clone(), 7).sat_add(h)) & mask)
+}
+
+fn sha256(data: []u8) -> [..]u8 {
+    mut msg := [..]u8{}
+    for i in 0..data.len {
+        msg.push(data[i])
+    }
+    bitlen := len_u64(data.len).sat_mul(u64(8))
+    msg.push(u8(128))
+    for _ in 0..128 {
+        if msg.len % 64 == 56 {
+            break
+        }
+        msg.push(u8(0))
+    }
+    msg.push(u8_of((bitlen >> 56) & u64(0xFF)))
+    msg.push(u8_of((bitlen >> 48) & u64(0xFF)))
+    msg.push(u8_of((bitlen >> 40) & u64(0xFF)))
+    msg.push(u8_of((bitlen >> 32) & u64(0xFF)))
+    msg.push(u8_of((bitlen >> 24) & u64(0xFF)))
+    msg.push(u8_of((bitlen >> 16) & u64(0xFF)))
+    msg.push(u8_of((bitlen >> 8) & u64(0xFF)))
+    msg.push(u8_of(bitlen & u64(0xFF)))
+    mut hs := [..]u64{}
+    hs.push(u64(0x6A09E667))
+    hs.push(u64(0xBB67AE85))
+    hs.push(u64(0x3C6EF372))
+    hs.push(u64(0xA54FF53A))
+    hs.push(u64(0x510E527F))
+    hs.push(u64(0x9B05688C))
+    hs.push(u64(0x1F83D9AB))
+    hs.push(u64(0x5BE0CD19))
+    blocks := msg.len / 64
+    for blk in 0..blocks {
+        sha_block(msg.clone(), blk, mut hs)
+    }
+    mut out := [..]u8{}
+    for hi in 0..hs.len {
+        v := u64_at(hs.clone(), hi)
+        out.push(u8_of((v >> 24) & u64(0xFF)))
+        out.push(u8_of((v >> 16) & u64(0xFF)))
+        out.push(u8_of((v >> 8) & u64(0xFF)))
+        out.push(u8_of(v & u64(0xFF)))
+    }
+    return out
+}
+fn hex_digest(data: [..]u8) -> string {
+    digest := sha256(data.clone())
+    mut sb := strings.Builder.with_cap(64)
+    for i in 0..digest.len {
+        d := digest[i]
+        sb.write("{d:02x}")
+    }
+    return sb.finish()
+}
+
+fn unicode_err_text(bad: u8, pos: int) -> string {
+    return "UnicodeEncodeError: 'utf-8' codec can't encode character '\\udc{bad:02x}' in position {pos}: surrogates not allowed"
+}
+
+fn ubyte(b: []u8, idx: int) -> u8 {
+    if idx < 0 || idx >= b.len {
+        return u8(0)
+    }
+    return b[idx]
+}
+
+struct Parsed {
+    root: string
+    build: string
+    sysroot_name: string
+    jobs: [..]string
+    err_arg: string
+    has_err: bool
+}
+
+fn parse_args(argv: []string) -> Parsed {
+    mut p := Parsed{root: "", build: "", sysroot_name: "sysroot",
+        jobs: [..]string{}, err_arg: "", has_err: false}
+    if argv.len < 3 {
+        return p
+    }
+    p.root = argv[1].clone()
+    p.build = argv[2].clone()
+    mut i := 3
+    for _ in 0..argv.len {
+        if i < 0 || i >= argv.len {
+            break
+        }
+        tok := argv[i].clone()
+        if tok == "--sysroot" {
+            j := i.sat_add(1)
+            if j >= 0 && j < argv.len {
+                p.sysroot_name = argv[j].clone()
+                i = i.sat_add(2)
+            } else {
+                p.err_arg = tok.clone()
+                p.has_err = true
+                return p
+            }
+        } else if tok == "--job" {
+            j := i.sat_add(1)
+            if j >= 0 && j < argv.len {
+                p.jobs.push(argv[j].clone())
+                i = i.sat_add(2)
+            } else {
+                p.err_arg = tok.clone()
+                p.has_err = true
+                return p
+            }
+        } else {
+            p.err_arg = tok.clone()
+                p.has_err = true
+            return p
+        }
+    }
+    return p
+}
+
+fn push_walks(mut ops: [..]string, base: string, rels: [..]string) {
+    for i in 0..rels.len {
+        push_triple(mut ops, "W", base.clone(), rels[i].clone())
+    }
+}
+
+fn push_adds(mut ops: [..]string, base: string, prefix: string, rels: [..]string) {
+    for i in 0..rels.len {
+        rel0 := rels[i].clone()
+        mut relb := strings.Builder.with_cap(24)
+        relb.write(prefix.clone())
+        relb.write(rel0.clone())
+        push_triple(mut ops, "A", pjoin(base.clone(), rel0.clone()), relb.finish())
+    }
+}
+
+fn push_jobs(mut ops: [..]string, jobs: [..]string) {
+    for i in 0..jobs.len {
+        job := jobs[i].clone()
+        mut relb := strings.Builder.with_cap(16)
+        relb.write("job:")
+        relb.write(basename_of(job.clone()))
+        push_triple(mut ops, "A", job.clone(), relb.finish())
+    }
+}
+
+fn build_rargs(root: string, build: string, sysroot_name: string,
+        jobs: [..]string) -> [..]string {
+    sysroot := pjoin(build.clone(), sysroot_name.clone())
+    mut ops := [..]string{}
+    push_walks(mut ops, sysroot.clone(), sysroot_trees())
+    push_adds(mut ops, sysroot.clone(), "sysroot:", sysroot_files())
+    push_walks(mut ops, sysroot.clone(), sysroot_dirs())
+    push_adds(mut ops, root.clone(), "source:", source_files())
+    push_walks(mut ops, root.clone(), source_dirs())
+    push_jobs(mut ops, jobs.clone())
+    mut rargs := [..]string{}
+    rargs.push("-e")
+    rargs.push(ruby_src())
+    rargs.push("--")
+    for i in 0..ops.len {
+        rargs.push(ops[i].clone())
+    }
+    return rargs
+}
+
+fn process_records(stdout: string, mut out: [..]u8) -> Result[int in 0..=255, Fail] {
+    lines := split_on(stdout, u8(10))
+    for li in 0..lines.len {
+        line := lines[li].clone()
+        if line.len == 0 {
+            continue
+        }
+        toks := split_on(line.clone(), u8(32))
+        if toks.len == 0 {
+            continue
+        }
+        tag := str_at(toks.clone(), 0)
+        if tag == "M" {
+            if toks.len < 3 {
+                return Err(fail("ruby metadata helper returned a bad record"))
+            }
+            relb := hex_decode(str_at(toks.clone(), 1))
+            bad2 := strict_first_bad(relb.clone())
+            if bad2.found {
+                eprint(unicode_err_text(bad2.bad, bad2.cp_idx.sat_add(8)))
+                return 1
+            }
+            app_s(mut out, "MISSING ")
+            app_b(mut out, relb.clone())
+            app_s(mut out, " ")
+            app_s(mut out, str_at(toks.clone(), 2))
+            app_s(mut out, "\n")
+        } else if tag == "O" {
+            if toks.len < 7 {
+                return Err(fail("ruby metadata helper returned a bad record"))
+            }
+            relb2 := hex_decode(str_at(toks.clone(), 1))
+            tgtb := hex_decode(str_at(toks.clone(), 3))
+            app_b(mut out, utf8_replace(relb2.clone()))
+            app_s(mut out, "|")
+            app_s(mut out, str_at(toks.clone(), 2))
+            app_s(mut out, "|")
+            app_b(mut out, utf8_replace(tgtb.clone()))
+            app_s(mut out, "|")
+            app_s(mut out, str_at(toks.clone(), 4))
+            app_s(mut out, "|")
+            app_s(mut out, str_at(toks.clone(), 5))
+            app_s(mut out, "|")
+            app_s(mut out, octal_str(parse_dec_u64(str_at(toks.clone(), 6))))
+            app_s(mut out, "\n")
+        } else {
+            return Err(fail("ruby metadata helper returned a bad record"))
+        }
+    }
+    return 0
+}
+
+fn run(argv: []string) -> Result[int in 0..=255, Fail] {
+    if argv.len < 3 {
+        eprint("stamp.py: usage: ROOT BUILD_DIR [--sysroot NAME] [--job PLIST ...]")
+        return 2
+    }
+    p := parse_args(argv)
+    if p.has_err {
+        eprint("stamp.py: unknown arg {disp_backslash(p.err_arg.clone())}")
+        return 2
+    }
+    mut out := [..]u8{}
+    if p.sysroot_name == "sysroot" {
+        app_s(mut out, "ravyn-rootimg-stamp-v1\n")
+    } else {
+        sn := p.sysroot_name.clone()
+        nb := []u8(sn)
+        bad := strict_first_bad(nb.clone())
+        if bad.found {
+            eprint(unicode_err_text(bad.bad, bad.cp_idx.sat_add(31)))
+            return 1
+        }
+        app_s(mut out, "ravyn-rootimg-stamp-v1 sysroot=")
+        app_s(mut out, p.sysroot_name.clone())
+        app_s(mut out, "\n")
+    }
+    rargs := build_rargs(p.root.clone(), p.build.clone(),
+        p.sysroot_name.clone(), p.jobs.clone())
+    mut stdout := ""
+    switch proc.run(proc.Cmd{bin: "/usr/bin/ruby", args: rargs.clone(), dir: None, input: ""}) {
+        case Ok(r):
+            if proc_exit_code(r.exit.clone()) != 0 {
+                eprint("stamp.py: ruby metadata helper failed")
+                return 1
+            }
+            stdout = r.stdout.clone()
+        case Err(_):
+            eprint("stamp.py: ruby metadata helper failed")
+            return 1
+    }
+    switch process_records(stdout, mut out) {
+        case Ok(code):
+            if code == 1 {
+                return 1
+            }
+        case Err(e):
+            return Err(e.clone())
+    }
+    print(hex_digest(out.clone()))
+    return 0
+}
+
+fn main() {
+    argv := os.args()
+    result := run(argv)
+    switch result {
+        case Ok(code):
+            if code < 0 || code > 255 {
+                os.exit(1)
+            }
+            os.exit(code)
+        case Err(Fail.Msg(m)):
+            eprint("stamp.py: {m}")
+            os.exit(1)
+    }
+}

@@ -1,0 +1,534 @@
+// ISO9660 + El Torito verifier: port of verify.py ISO parts.
+use std.strings
+
+struct DirRecV {
+    name: string
+    extent: u64
+    size: u64
+    flags: u64
+    length: u64
+    is_dir: bool
+}
+
+struct IsoFile {
+    path: string
+    lba: u64
+    size: u64
+}
+
+struct Payload {
+    path: string
+    size: u64
+    kernel: KernelRes
+    boot: string
+    machine: string
+    subsystem: string
+    entry_rva: u64
+}
+
+struct BootEntry {
+    kind: string
+    bootable: bool
+    media: u64
+    load_segment: u64
+    load_sectors: u64
+    load_lba: u64
+    warning: string
+    has_warning: bool
+    has_payload: bool
+    payload: Payload
+}
+
+struct BootInfo {
+    catalog_lba: u64
+    platform: u64
+    entries: [..]BootEntry
+}
+
+fn default_payload() -> Payload {
+    return Payload{path: "", size: u64(0), kernel: default_kernel(),
+        boot: "", machine: "", subsystem: "", entry_rva: u64(0)}
+}
+
+fn default_boot_entry() -> BootEntry {
+    return BootEntry{kind: "", bootable: false, media: u64(0),
+        load_segment: u64(0), load_sectors: u64(0), load_lba: u64(0),
+        warning: "", has_warning: false, has_payload: false,
+        payload: default_payload()}
+}
+
+fn default_boot_info() -> BootInfo {
+    return BootInfo{catalog_lba: u64(0), platform: u64(0),
+        entries: [..]BootEntry{}}
+}
+
+struct IsoRes {
+    volume_id: string
+    sectors: u64
+    nbytes: u64
+    files: [..]IsoFile
+    boot_found: bool
+    boot: BootInfo
+}
+
+fn check_both32(buf: []u8, off: u64, what: string) -> Result[u64, Fail] {
+    le := rd32le(buf, off)
+    be := rd32be(buf, off.sat_add(u64(4)))
+    if le != be {
+        return Err(fail("{what}: little-endian {le} != big-endian {be}"))
+    }
+    return le
+}
+
+fn check_both16(buf: []u8, off: u64, what: string) -> Result[u64, Fail] {
+    le := rd16le(buf, off)
+    be := rd16be(buf, off.sat_add(u64(2)))
+    if le != be {
+        return Err(fail("{what}: little-endian {le} != big-endian {be}"))
+    }
+    return le
+}
+
+fn at_u64(pos: int, add: int) -> u64 {
+    return len_u64(pos.sat_add(add))
+}
+
+fn parse_dir_record(data: []u8, pos: int, end: int) -> Result[DirRecV, Fail] {
+    if pos < 0 || pos > end || 33 > end - pos {
+        return Err(fail("directory record at offset {pos} is truncated"))
+    }
+    length := byte_at(data, at_u64(pos, 0))
+    if length < u64(33) {
+        return Err(fail("directory record at offset {pos} has length {length}"))
+    }
+    if len_u64(pos).sat_add(length) > len_u64(end) {
+        return Err(fail("directory record at offset {pos} runs past its extent"))
+    }
+    extent := check_both32(data, at_u64(pos, 2), "directory record extent")?
+    size := check_both32(data, at_u64(pos, 10), "directory record size")?
+    flags := byte_at(data, at_u64(pos, 25))
+    ident_len := byte_at(data, at_u64(pos, 32))
+    if u64(33).sat_add(ident_len) > length {
+        return Err(fail("directory record identifier overruns the record"))
+    }
+    mut name := ""
+    first := byte_at(data, at_u64(pos, 33))
+    if ident_len == u64(1) && first == u64(0) {
+        name = "."
+    } else if ident_len == u64(1) && first == u64(1) {
+        name = ".."
+    } else {
+        if ident_len == u64(0) {
+            return Err(fail("directory record has an empty identifier"))
+        }
+        lo := pos.sat_add(33)
+        hi := lo.sat_add(to_int(ident_len))
+        name = cps_to_string(ascii_replace_cps(data, lo, hi))
+        if ends_with_str(name.clone(), ";1") {
+            nb := []u8(name)
+            name = substr_from(name.clone(), 0, nb.len - 2)
+        }
+    }
+    return DirRecV{name: name, extent: extent, size: size, flags: flags,
+        length: length, is_dir: (flags & u64(2)) != u64(0)}
+}
+
+struct EntryRes {
+    found: bool
+    entry: BootEntry
+}
+
+fn torito_entry(cat: []u8, off: int, label: string, total: u64) -> Result[EntryRes, Fail] {
+    mut e := default_boot_entry()
+    e.kind = label.clone()
+    mut any := false
+    for k in 0..32 {
+        if byte_at(cat, at_u64(off, k)) != u64(0) {
+            any = true
+        }
+    }
+    if !any {
+        return EntryRes{found: false, entry: e}
+    }
+    indicator := byte_at(cat, at_u64(off, 0))
+    media := byte_at(cat, at_u64(off, 1))
+    load_segment := rd16le(cat, at_u64(off, 2))
+    load_count := rd16le(cat, at_u64(off, 6))
+    lba := rd32le(cat, at_u64(off, 8))
+    e.bootable = (indicator & u64(0x88)) != u64(0)
+    e.media = media
+    e.load_segment = load_segment
+    e.load_sectors = load_count
+    e.load_lba = lba
+    if e.bootable {
+        if media != u64(0) {
+            e.warning = "non-zero emulation media {media}"
+            e.has_warning = true
+        }
+        mut need := load_count.sat_mul(u64(512)).sat_add(u64(2047)) / u64(2048)
+        if need < u64(1) {
+            need = u64(1)
+        }
+        if lba.sat_add(need) > total {
+            return Err(fail("{label} boot entry points past the end of the image"))
+        }
+        if load_count == u64(0) {
+            return Err(fail("{label} boot entry loads zero sectors"))
+        }
+        if load_segment != u64(0) && load_segment != u64(0x7C0) && label == "bios" {
+            e.warning = "unusual load segment {hexalt(load_segment)} (0 and 0x7C0 are the portable choices)"
+            e.has_warning = true
+        }
+    }
+    return EntryRes{found: true, entry: e}
+}
+
+fn parse_el_torito(image: []u8, catalog_lba: u64, total: u64) -> Result[BootInfo, Fail] {
+    off := catalog_lba.sat_mul(u64(2048))
+    if off.sat_add(u64(64)) > len_u64(image.len) {
+        return Err(fail("El Torito catalog at LBA {catalog_lba} is outside the image"))
+    }
+    cat := vol_slice(image, off, off.sat_add(u64(2048)))
+    if byte_at(cat, u64(0)) != u64(1) {
+        return Err(fail("El Torito validation entry header id is {hexalt(byte_at(cat, u64(0)))}, expected 0x01"))
+    }
+    if byte_at(cat, u64(30)) != u64(0x55) || byte_at(cat, u64(31)) != u64(0xAA) {
+        return Err(fail("El Torito validation entry keys are not 0x55AA"))
+    }
+    mut sumv := u64(0)
+    for wi in 0..16 {
+        sumv = sumv.sat_add(rd16le(cat, len_u64(wi.sat_mul(2))))
+    }
+    if (sumv & u64(0xFFFF)) != u64(0) {
+        return Err(fail("El Torito validation entry checksum is wrong"))
+    }
+    platform := byte_at(cat, u64(1))
+    mut result := default_boot_info()
+    result.catalog_lba = catalog_lba
+    result.platform = platform
+    mut def_label := "bios"
+    if platform == u64(0xEF) {
+        def_label = "uefi"
+    }
+    dflt := torito_entry(cat.clone(), 32, def_label.clone(), total)?
+    if dflt.found {
+        result.entries.push(dflt.entry.clone())
+    }
+    mut pos := 64
+    for _ in 0..2048 {
+        if pos < 0 || pos.sat_add(32) > 2048 {
+            break
+        }
+        mut any := false
+        for k in 0..32 {
+            if byte_at(cat, at_u64(pos, k)) != u64(0) {
+                any = true
+            }
+        }
+        if !any {
+            break
+        }
+        h0 := byte_at(cat, at_u64(pos, 0))
+        if h0 != u64(0x90) && h0 != u64(0x91) {
+            break
+        }
+        count := rd16le(cat, at_u64(pos, 2))
+        pid := byte_at(cat, at_u64(pos, 1))
+        pos = pos.sat_add(32)
+        mut label := "platform-{hexalt(pid)}"
+        if pid == u64(0xEF) {
+            label = "uefi"
+        }
+        for _ in 0..to_int(count) {
+            er := torito_entry(cat.clone(), pos, label.clone(), total)?
+            if er.found {
+                result.entries.push(er.entry.clone())
+            }
+            pos = pos.sat_add(32)
+        }
+        if h0 == u64(0x91) {
+            break
+        }
+    }
+    if result.entries.len == 0 {
+        return Err(fail("El Torito catalog has no boot entries"))
+    }
+    return result
+}
+
+fn str_of_chunk(b: []u8) -> string {
+    mut sb := strings.Builder.with_cap(512)
+    sb.write(b.clone())
+    return sb.finish()
+}
+
+fn check_uefi_payload(image: []u8, boot_in: BootInfo,
+        files: [..]IsoFile) -> Result[BootInfo, Fail] {
+    mut boot := boot_in.clone()
+    mut entries := boot.entries.clone()
+    mut ei := 0
+    for _ in 0..entries.len.sat_add(1) {
+        if ei < 0 || ei >= entries.len {
+            break
+        }
+        e0 := entries[ei].clone()
+        if e0.kind == "uefi" && e0.bootable {
+            mut rec := IsoFile{path: "", lba: u64(0), size: u64(0)}
+            mut have_rec := false
+            for fi in 0..files.len {
+                f := files[fi].clone()
+                if f.lba == e0.load_lba && !have_rec {
+                    rec = f.clone()
+                    have_rec = true
+                }
+            }
+            if !have_rec {
+                return Err(fail("UEFI boot entry points at LBA {e0.load_lba}, which is not the extent of any file in the directory tree"))
+            }
+            loaded := e0.load_sectors.sat_mul(u64(512))
+            if loaded < rec.size {
+                return Err(fail("UEFI boot image {rec.path}: El Torito entry claims {e0.load_sectors} sector(s) = {loaded} bytes but the file is {rec.size} bytes; firmware would load a truncated image"))
+            }
+            start := e0.load_lba.sat_mul(u64(2048))
+            payload_b := vol_slice(image, start, start.sat_add(rec.size))
+            payload_s := str_of_chunk(payload_b.clone())
+            switch validate_pe(payload_s.clone(), true) {
+                case Ok(_):
+                    return Err(fail("UEFI boot image {rec.path} is a bare PE32+ application, but firmware mounts an El Torito UEFI entry as a partition and needs a FAT volume containing EFI/BOOT/BOOTX64.EFI (mkimage --efi-payload wraps one)"))
+                case Err(_):
+            }
+            mut fat := verify_fat16(payload_b.clone(), "El Torito UEFI entry {rec.path}")?
+            fat.files = sort_fat_files(fat.files.clone())
+            kernel := check_kernel_files(fat.clone(), "El Torito UEFI entry")?
+            images := check_efi_files(fat.clone(), "El Torito UEFI entry")?
+            mut has_boot_file := false
+            for fi in 0..fat.files.len {
+                up := upper_str(fat.files[fi].path.clone())
+                if up == "EFI/BOOT/BOOTX64.EFI" || up == "EFI/BOOT/BOOTAA64.EFI" {
+                    has_boot_file = true
+                }
+            }
+            if !has_boot_file {
+                return Err(fail("UEFI boot image {rec.path} has no EFI/BOOT/BOOTX64.EFI (or BOOTAA64.EFI)"))
+            }
+            mut bimg := EfiImage{path: "", machine: "", subsystem: "",
+                entry_rva: u64(0), size: u64(0)}
+            mut have_img := false
+            mut pi := 0
+            for _ in 0..3 {
+                if pi >= 2 {
+                    break
+                }
+                mut want := "EFI/BOOT/BOOTAA64.EFI"
+                if pi == 0 {
+                    want = "EFI/BOOT/BOOTX64.EFI"
+                }
+                mut ii := 0
+                for _ in 0..images.len.sat_add(1) {
+                    if ii < 0 || ii >= images.len {
+                        break
+                    }
+                    cand := images[ii].clone()
+                    if upper_str(cand.path.clone()) == want && !have_img {
+                        bimg = cand.clone()
+                        have_img = true
+                    }
+                    ii = ii.sat_add(1)
+                }
+                pi = pi.sat_add(1)
+            }
+            if !have_img {
+                return Err(fail("UEFI boot image {rec.path} has no EFI/BOOT/BOOTX64.EFI (or BOOTAA64.EFI)"))
+            }
+            if bimg.subsystem != "efi_application" {
+                return Err(fail("{bimg.path} in {rec.path} is a {bimg.subsystem}, not an EFI application"))
+            }
+            if ei >= 0 && ei < entries.len {
+                mut e := entries[ei].clone()
+                e.has_payload = true
+                e.payload = Payload{path: rec.path.clone(), size: rec.size,
+                    kernel: kernel.clone(), boot: bimg.path.clone(),
+                    machine: bimg.machine.clone(), subsystem: bimg.subsystem.clone(),
+                    entry_rva: bimg.entry_rva}
+                entries[ei] = e.clone()
+            }
+        }
+        ei = ei.sat_add(1)
+    }
+    boot.entries = entries.clone()
+    return boot
+}
+
+fn walk_dir(image: []u8, rec: DirRecV, prefix: string, depth: int,
+        total: u64, mut visited: [..]u64,
+        mut files: [..]IsoFile) -> Result[void, Fail] {
+    if depth > 32 {
+        return Err(fail("directory tree is deeper than 32 levels (loop?)"))
+    }
+    mut disp_prefix := "/"
+    if prefix.len > 0 {
+        disp_prefix = prefix.clone()
+    }
+    if rec.extent.sat_add(rec.size / u64(2048)) > total {
+        return Err(fail("directory {disp_prefix} extends past the end of the image"))
+    }
+    data := vol_slice(image, rec.extent.sat_mul(u64(2048)),
+        rec.extent.sat_mul(u64(2048)).sat_add(rec.size))
+    if len_u64(data.len) != rec.size {
+        return Err(fail("directory {disp_prefix} is truncated"))
+    }
+    if contains_u64(visited, rec.extent) {
+        if rec.size > u64(2048) {
+            return Err(fail("directory {disp_prefix} is linked into a loop"))
+        }
+    } else {
+        visited.push(rec.extent)
+    }
+    mut pos := 0
+    for _ in 0..data.len.sat_add(1) {
+        if pos < 0 || pos >= data.len {
+            break
+        }
+        length := byte_at(data, len_u64(pos))
+        if length == u64(0) {
+            pos = (pos / 2048).sat_add(1).sat_mul(2048)
+            continue
+        }
+        child := parse_dir_record(data.clone(), pos, data.len)?
+        pos = pos.sat_add(to_int(length))
+        if child.name == "." || child.name == ".." {
+            continue
+        }
+        mut name := child.name.clone()
+        if prefix.len > 0 {
+            mut nb := strings.Builder.with_cap(64)
+            nb.write(prefix.clone())
+            nb.write("/")
+            nb.write(child.name.clone())
+            name = nb.finish()
+        }
+        if child.size != u64(0) {
+            cneed := child.size.sat_add(u64(2047)) / u64(2048)
+            if child.extent.sat_add(cneed) > total {
+                return Err(fail("{name}: extent runs past the end of the image"))
+            }
+        }
+        if child.is_dir {
+            walk_dir(image, child.clone(), name.clone(), depth.sat_add(1),
+                total, mut visited, mut files)?
+        } else {
+            files.push(IsoFile{path: name.clone(), lba: child.extent,
+                size: child.size})
+            if child.size != u64(0) && (child.flags & u64(0xFFF0)) != u64(0) {
+                return Err(fail("{name}: reserved directory record flags are set"))
+            }
+        }
+    }
+    return
+}
+
+fn verify_iso(image: []u8, path: string) -> Result[IsoRes, Fail] {
+    ilen := len_u64(image.len)
+    if ilen < u64(18 * 2048) {
+        return Err(fail("file is smaller than the minimum ISO volume descriptor set"))
+    }
+    if (ilen % u64(2048)) != u64(0) {
+        return Err(fail("image size {ilen} is not a multiple of 2048"))
+    }
+    pvd := vol_slice(image, u64(16 * 2048), u64(17 * 2048))
+    if byte_at(pvd, u64(0)) != u64(1) {
+        return Err(fail("volume descriptor at sector 16 has type {byte_at(pvd, u64(0))}, expected 1 (primary)"))
+    }
+    if byte_at(pvd, u64(1)) != u64(67) || byte_at(pvd, u64(2)) != u64(68) ||
+            byte_at(pvd, u64(3)) != u64(48) || byte_at(pvd, u64(4)) != u64(48) ||
+            byte_at(pvd, u64(5)) != u64(49) {
+        return Err(fail("volume descriptor identifier is {bytes_repr(pvd.clone(), 1, 6)}, expected b'CD001'"))
+    }
+    if byte_at(pvd, u64(6)) != u64(1) {
+        return Err(fail("volume descriptor version is {byte_at(pvd, u64(6))}, expected 1"))
+    }
+    total := check_both32(pvd.clone(), u64(80), "volume space size")?
+    if total != ilen / u64(2048) {
+        return Err(fail("declared space size {total} sectors != file size {ilen / u64(2048)} sectors"))
+    }
+    block_size := check_both16(pvd.clone(), u64(128), "logical block size")?
+    if block_size != u64(2048) {
+        return Err(fail("logical block size is {block_size}, expected 2048"))
+    }
+    path_table_size := check_both32(pvd.clone(), u64(132), "path table size")?
+    l_path := rd32le(pvd.clone(), u64(140))
+    m_path := rd32be(pvd.clone(), u64(148))
+    if path_table_size == u64(0) {
+        return Err(fail("path table size is zero"))
+    }
+    mut pt_need := path_table_size.sat_add(u64(2047)) / u64(2048)
+    if pt_need < u64(1) {
+        pt_need = u64(1)
+    }
+    if l_path.sat_add(pt_need) > total {
+        return Err(fail("L path table at LBA {l_path} runs past the end of the image"))
+    }
+    if m_path.sat_add(pt_need) > total {
+        return Err(fail("M path table at LBA {m_path} runs past the end of the image"))
+    }
+    root := parse_dir_record(pvd.clone(), 156, 190)?
+    if !root.is_dir {
+        return Err(fail("root directory record is not marked as a directory"))
+    }
+    if (root.size % u64(2048)) != u64(0) {
+        return Err(fail("root directory size is not a multiple of the logical block size"))
+    }
+    mut catalog_found := false
+    mut catalog_lba := u64(0)
+    mut saw_term := false
+    mut lba := u64(16)
+    for _ in 0..image.len {
+        if lba >= total {
+            break
+        }
+        voff := lba.sat_mul(u64(2048))
+        vd := vol_slice(image, voff, voff.sat_add(u64(2048)))
+        if byte_at(vd.clone(), u64(1)) != u64(67) || byte_at(vd.clone(), u64(2)) != u64(68) ||
+                byte_at(vd.clone(), u64(3)) != u64(48) || byte_at(vd.clone(), u64(4)) != u64(48) ||
+                byte_at(vd.clone(), u64(5)) != u64(49) {
+            return Err(fail("volume descriptor at LBA {lba} lost the CD001 identifier"))
+        }
+        vtype := byte_at(vd.clone(), u64(0))
+        if vtype == u64(255) {
+            saw_term = true
+            break
+        }
+        if vtype == u64(0) {
+            mut sysend := 39
+            for sysend > 7 {
+                if byte_at(vd.clone(), len_u64(sysend - 1)) != u64(0) {
+                    break
+                }
+                sysend -= 1
+            }
+            sysid := str_of_chunk(vol_slice(vd.clone(), u64(7), len_u64(sysend)))
+            if sysid != "EL TORITO SPECIFICATION" {
+                return Err(fail("boot record descriptor has an unexpected system identifier"))
+            }
+            catalog_lba = rd32le(vd.clone(), u64(71))
+            catalog_found = true
+        }
+        lba = lba.sat_add(u64(1))
+    }
+    if !saw_term {
+        return Err(fail("volume descriptor set has no terminator"))
+    }
+    mut visited := [..]u64{}
+    mut files := [..]IsoFile{}
+    walk_dir(image, root.clone(), "", 0, total, mut visited, mut files)?
+    volid := cps_to_string(cps_rstrip_ws(ascii_replace_cps(pvd.clone(), 40, 72)))
+    mut res := IsoRes{volume_id: volid, sectors: total, nbytes: ilen,
+        files: files.clone(), boot_found: false, boot: default_boot_info()}
+    if catalog_found {
+        mut boot := parse_el_torito(image, catalog_lba, total)?
+        boot = check_uefi_payload(image, boot.clone(), files.clone())?
+        res.boot_found = true
+        res.boot = boot.clone()
+    }
+    return res
+}

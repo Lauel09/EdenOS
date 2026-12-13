@@ -1,0 +1,742 @@
+// HFS+/HFSX slice verifier: port of hfs.verify_hfs_image with slice_index
+// set (tools/image/hfs.py), as used by disk.verify_disk.
+use std.strings
+
+struct HfsInfo {
+    has_mbr: bool
+    folder_count: u64
+    file_count: u64
+    entries: u64
+}
+
+struct Ext {
+    sb: u64
+    bc: u64
+}
+
+struct OvRec {
+    file_id: u64
+    fork_type: u64
+    start_block: u64
+    vals: [..]Ext
+}
+
+struct ForkData {
+    data: [..]u8
+    lsize: u64
+}
+
+fn vol_slice(b: []u8, lo: u64, hi: u64) -> [..]u8 {
+    bl := len_u64(b.len)
+    if lo > bl {
+        return [..]u8{}
+    }
+    mut hic := hi
+    if hic > bl {
+        hic = bl
+    }
+    if hic < lo {
+        hic = lo
+    }
+    return slice_b(b, to_int(lo), to_int(hic))
+}
+
+fn py_slice(b: []u8, lo: int, hi: int) -> [..]u8 {
+    n := b.len
+    mut a := lo
+    mut c := hi
+    if a < 0 {
+        a += n
+        if a < 0 {
+            a = 0
+        }
+    }
+    if c < 0 {
+        c += n
+        if c < 0 {
+            c = 0
+        }
+    }
+    if a > n {
+        a = n
+    }
+    if c > n {
+        c = n
+    }
+    if c < a {
+        return [..]u8{}
+    }
+    return slice_b(b, a, c)
+}
+
+fn bytes_eq(a: []u8, b: []u8) -> bool {
+    if a.len != b.len {
+        return false
+    }
+    for i in 0..a.len {
+        if a[i] != b[i] {
+            return false
+        }
+    }
+    return true
+}
+
+fn s16be(b: []u8, off: u64) -> int {
+    v := rd16be(b, off)
+    if v >= u64(32768) {
+        return to_int(v) - 65536
+    }
+    return to_int(v)
+}
+
+fn ov_lookup(ov: []OvRec, fid: u64, fabn: u64) -> Option[[..]Ext] {
+    mut i := ov.len
+    for i > 0 {
+        i -= 1
+        r := ov[i].clone()
+        if r.file_id == fid && r.fork_type == u64(0) &&
+                r.start_block == fabn {
+            return r.vals.clone()
+        }
+    }
+    return None
+}
+
+fn read_fork(vol: []u8, fork_b: []u8, total_blocks: u64, block_size: u64,
+        ov: []OvRec, has_fid: bool, fid: u64) -> Result[ForkData, Fail] {
+    lsize := rd64be(fork_b, u64(0))
+    tblks := rd32be(fork_b, u64(12))
+    mut extents := [..]Ext{}
+    for i in 0..8 {
+        sb := rd32be(fork_b, len_u64(i.sat_mul(8).sat_add(16)))
+        bc := rd32be(fork_b, len_u64(i.sat_mul(8).sat_add(20)))
+        if bc != u64(0) {
+            if sb.sat_add(bc) > total_blocks {
+                return Err(fail("fork extent out of volume bounds"))
+            }
+            extents.push(Ext{sb: sb, bc: bc})
+        }
+    }
+    if has_fid {
+        for _ in 0..4096 {
+            mut fabn := u64(0)
+            for ei in 0..extents.len {
+                fabn = fabn.sat_add(extents[ei].bc)
+            }
+            if fabn >= tblks {
+                break
+            }
+            switch ov_lookup(ov, fid, fabn) {
+                case Some(vals):
+                    mut added := false
+                    for vi in 0..vals.len {
+                        if vals[vi].bc != u64(0) {
+                            extents.push(vals[vi].clone())
+                            added = true
+                        }
+                    }
+                    if !added {
+                        break
+                    }
+                case None:
+                    break
+            }
+        }
+    }
+    mut out := [..]u8{}
+    for ei in 0..extents.len {
+        e := extents[ei].clone()
+        if e.sb.sat_add(e.bc) > total_blocks {
+            return Err(fail("fork extent out of volume bounds"))
+        }
+        start := vol_slice(vol, e.sb.sat_mul(block_size),
+            e.sb.sat_add(e.bc).sat_mul(block_size))
+        for bi in 0..start.len {
+            out.push(start[bi])
+        }
+    }
+    if len_u64(out.len) != tblks.sat_mul(block_size) ||
+            lsize > len_u64(out.len) {
+        return Err(fail("fork block count mismatch"))
+    }
+    data := slice_b(out, 0, to_int(lsize))
+    return ForkData{data: data, lsize: lsize}
+}
+
+fn parse_extents_tree(ext_b: []u8) -> [..]OvRec {
+    mut result := [..]OvRec{}
+    if ext_b.len < 120 {
+        return result
+    }
+    if s8_at(ext_b, u64(8)) != 1 {
+        return result
+    }
+    first_leaf := rd32be(ext_b, u64(24))
+    node_size := rd16be(ext_b, u64(32))
+    total_nodes := rd32be(ext_b, u64(36))
+    if node_size == u64(0) ||
+            total_nodes.sat_mul(node_size) > len_u64(ext_b.len) {
+        return result
+    }
+    mut node := first_leaf
+    mut seen := [..]u64{}
+    for _ in 0..to_int(total_nodes).sat_add(2) {
+        if node == u64(0) || node >= total_nodes {
+            break
+        }
+        if contains_u64(seen, node) {
+            break
+        }
+        seen.push(node)
+        blk := vol_slice(ext_b, node.sat_mul(node_size),
+            node.sat_add(u64(1)).sat_mul(node_size))
+        if s8_at(blk, u64(8)) != -1 {
+            break
+        }
+        fl := rd32be(blk, u64(0))
+        nrecs := to_int(rd16be(blk, u64(10)))
+        ns_i := to_int(node_size)
+        mut offs := [..]u64{}
+        for i in 0..nrecs.sat_add(1) {
+            mut off := u64(0)
+            two := i.sat_add(1).sat_mul(2)
+            if two <= ns_i {
+                off = rd16be(blk, len_u64(ns_i.sat_sub(two)))
+            }
+            offs.push(off)
+        }
+        for i in 0..nrecs {
+            rs := u64_at(offs, len_u64(i))
+            re := u64_at(offs, len_u64(i.sat_add(1)))
+            rec := vol_slice(blk, rs, re)
+            if rec.len < 76 {
+                continue
+            }
+            fork_type := byte_at(rec, u64(2))
+            file_id := rd32be(rec, u64(4))
+            start_block := rd32be(rec, u64(8))
+            mut vals := [..]Ext{}
+            for j in 0..8 {
+                vals.push(Ext{sb: rd32be(rec, len_u64(j.sat_mul(8).sat_add(12))),
+                    bc: rd32be(rec, len_u64(j.sat_mul(8).sat_add(16)))})
+            }
+            result.push(OvRec{file_id: file_id, fork_type: fork_type,
+                start_block: start_block, vals: vals})
+        }
+        node = fl
+    }
+    return result
+}
+
+struct NodeInfo {
+    fl: u64
+    bl: u64
+    kind: int
+    height: int
+    base: u64
+    offs: [..]u64
+}
+
+fn parse_node(cat: []u8, node_size: u64, total_nodes: u64,
+        node_num: u64) -> Result[NodeInfo, Fail] {
+    if node_num >= total_nodes {
+        return Err(fail("node_num {node_num} out of range"))
+    }
+    base := node_num.sat_mul(node_size)
+    node := vol_slice(cat, base, base.sat_add(node_size))
+    fl := rd32be(node, u64(0))
+    bl := rd32be(node, u64(4))
+    kind := s8_at(node, u64(8))
+    height := to_int(byte_at(node, u64(9)))
+    nrecs := to_int(rd16be(node, u64(10)))
+    if node_num != u64(0) && (fl == node_num || bl == node_num) {
+        return Err(fail("node {node_num} links to itself"))
+    }
+    ns_i := to_int(node_size)
+    two_n := nrecs.sat_add(1).sat_mul(2)
+    mut offs := [..]u64{}
+    for idx in 0..nrecs.sat_add(1) {
+        two := idx.sat_add(1).sat_mul(2)
+        mut off := u64(0)
+        if two <= ns_i {
+            off = rd16be(node, len_u64(ns_i.sat_sub(two)))
+        }
+        off_i := to_int(off)
+        if (off_i & 1) != 0 {
+            return Err(fail("odd record offset 0x{hex04(off)} in node {node_num}"))
+        }
+        if two_n > ns_i {
+            return Err(fail("out-of-bounds offset 0x{hex04(off)} in node {node_num}"))
+        }
+        if off_i < 14 || off_i > ns_i.sat_sub(two_n) {
+            return Err(fail("out-of-bounds offset 0x{hex04(off)} in node {node_num}"))
+        }
+        if offs.len > 0 && off <= offs[offs.len - 1] {
+            return Err(fail("non-increasing offsets in node {node_num}"))
+        }
+        offs.push(off)
+    }
+    return NodeInfo{fl: fl, bl: bl, kind: kind, height: height,
+        base: base, offs: offs}
+}
+
+fn fold_unit(u: u32, sensitive: bool) -> u32 {
+    if sensitive {
+        return u
+    }
+    if u >= u32(0x41) && u <= u32(0x5A) {
+        return u + u32(0x20)
+    }
+    if (u >= u32(0xC0) && u <= u32(0xD6)) || (u >= u32(0xD8) && u <= u32(0xDE)) {
+        return u + u32(0x20)
+    }
+    return u
+}
+
+fn key_cmp(pa: u64, ua: []u32, pb: u64, ub: []u32) -> int {
+    if pa < pb {
+        return -1
+    }
+    if pa > pb {
+        return 1
+    }
+    mut i := 0
+    for i < ua.len {
+        if i >= ub.len {
+            return 1
+        }
+        if ua[i] < ub[i] {
+            return -1
+        }
+        if ua[i] > ub[i] {
+            return 1
+        }
+        i += 1
+    }
+    if ua.len < ub.len {
+        return -1
+    }
+    return 0
+}
+
+fn key_repr(p: u64, units: []u32) -> string {
+    mut out := strings.Builder.with_cap(64)
+    out.write("({p}, (")
+    for i in 0..units.len {
+        if i > 0 {
+            out.write(", ")
+        }
+        out.write("{units[i]}")
+    }
+    if units.len == 1 {
+        out.write(",")
+    }
+    out.write("))")
+    return out.finish()
+}
+
+fn decode_units(units: []u32) -> string {
+    cps := utf16_units_cps(units)
+    mut fixed := [..]u32{}
+    for i in 0..cps.len {
+        if cps[i] == u32(0x2F) {
+            fixed.push(u32(0x3A))
+        } else {
+            fixed.push(cps[i])
+        }
+    }
+    return cps_to_string(fixed)
+}
+
+struct FolderRec {
+    fid: u64
+    parent: u64
+    name: string
+}
+
+struct FileRec {
+    fid: u64
+    parent: u64
+    name: string
+}
+
+struct ThreadRec {
+    cnid: u64
+    rtype: int
+    parent: u64
+    name: string
+}
+
+struct RawRec {
+    parent: u64
+    units: [..]u32
+    pstart: u64
+    pend: u64
+}
+
+fn find_folder(folders: []FolderRec, fid: u64) -> int {
+    for i in 0..folders.len {
+        if folders[i].fid == fid {
+            return i
+        }
+    }
+    return -1
+}
+
+fn find_thread(threads: []ThreadRec, cnid: u64) -> int {
+    for i in 0..threads.len {
+        if threads[i].cnid == cnid {
+            return i
+        }
+    }
+    return -1
+}
+
+fn folder_path(folders: []FolderRec, fid: u64) -> Option[string] {
+    if fid == u64(2) {
+        return "/"
+    }
+    mut names_rev := [..]string{}
+    mut cur := fid
+    for _ in 0..folders.len.sat_add(2) {
+        if cur == u64(2) {
+            mut out := strings.Builder.with_cap(64)
+            mut ri := names_rev.len
+            for ri > 0 {
+                ri -= 1
+                out.write("/")
+                out.write(names_rev[ri].clone())
+            }
+            return out.finish()
+        }
+        idx := find_folder(folders, cur)
+        if idx < 0 || idx >= folders.len {
+            return None
+        }
+        fr := folders[idx].clone()
+        names_rev.push(fr.name.clone())
+        cur = fr.parent
+    }
+    return None
+}
+
+fn verify_hfs_slice(raw: []u8, slice_index: int) -> Result[HfsInfo, Fail] {
+    if len_u64(raw.len) < u64(8192) || raw.len % 512 != 0 {
+        return Err(fail("image size is too small or not a multiple of 512B"))
+    }
+    probe_sig := rd16be(raw, u64(1024))
+    if probe_sig == u64(0x482B) || probe_sig == u64(0x4858) {
+        return Err(fail("slice_index given for a bare HFS+/HFSX volume"))
+    }
+    if rd16le(raw, u64(510)) != u64(0xAA55) {
+        return Err(fail("no valid 0xAA55 MBR on the multi-partition disk"))
+    }
+    if slice_index < 0 || slice_index > 3 {
+        return Err(fail("slice_index must be in 0..3"))
+    }
+    eoff := len_u64(slice_index.sat_mul(16).sat_add(446))
+    boot_id := byte_at(raw, eoff)
+    systid := byte_at(raw, eoff.sat_add(u64(4)))
+    relsect := rd32le(raw, eoff.sat_add(u64(8)))
+    numsect := rd32le(raw, eoff.sat_add(u64(12)))
+    if (boot_id & u64(0x7F)) != u64(0) {
+        return Err(fail("corrupt MBR bootid: 0x{hex02(boot_id)}"))
+    }
+    if systid != u64(0xAF) {
+        return Err(fail("expected MBR partition type 0xAF, got 0x{hex02(systid)}"))
+    }
+    if relsect == u64(0) || numsect == u64(0) {
+        return Err(fail("empty MBR partition"))
+    }
+    part_off := relsect.sat_mul(u64(512))
+    part_size := numsect.sat_mul(u64(512))
+    if part_off.sat_add(part_size) > len_u64(raw.len) {
+        return Err(fail("MBR partition extends past end of image"))
+    }
+    vol := vol_slice(raw, part_off, part_off.sat_add(part_size))
+    vh := py_slice(vol, 1024, 1536)
+    alt := py_slice(vol, vol.len - 1024, vol.len - 512)
+    if !bytes_eq(vh, alt) {
+        return Err(fail("primary and alternate HFSPlusVolumeHeader differ"))
+    }
+    sig := rd16be(vh, u64(0))
+    ver := rd16be(vh, u64(2))
+    attrs := rd32be(vh, u64(4))
+    jib := rd32be(vh, u64(12))
+    file_count := rd32be(vh, u64(32))
+    folder_count := rd32be(vh, u64(36))
+    block_size := rd32be(vh, u64(40))
+    total_blocks := rd32be(vh, u64(44))
+    free_blocks := rd32be(vh, u64(48))
+    next_cnid := rd32be(vh, u64(64))
+    mut sensitive := false
+    if sig == u64(0x4858) {
+        if ver != u64(5) {
+            return Err(fail("invalid HFSX version {ver}"))
+        }
+        sensitive = true
+    } else if sig == u64(0x482B) {
+        if ver != u64(4) {
+            return Err(fail("invalid HFS+ version {ver}"))
+        }
+        sensitive = false
+    } else {
+        return Err(fail("unknown HFS signature 0x{hex04(sig)}"))
+    }
+    if jib == u64(0) && (attrs & u64(0x100)) == u64(0) {
+        return Err(fail("non-journaled volume lacks kHFSVolumeUnmountedMask"))
+    }
+    if block_size < u64(512) ||
+            (block_size & (block_size.sat_sub(u64(1)))) != u64(0) {
+        return Err(fail("invalid blockSize {block_size}"))
+    }
+    if total_blocks.sat_mul(block_size) != len_u64(vol.len) {
+        return Err(fail("totalBlocks * blockSize != partition byte size"))
+    }
+    empty_ov := [..]OvRec{}
+    ext_res := read_fork(vol, slice_b(vh, 192, 272), total_blocks,
+        block_size, empty_ov, false, u64(0))?
+    ov := parse_extents_tree(ext_res.data)
+    alloc_res := read_fork(vol, slice_b(vh, 112, 192), total_blocks,
+        block_size, empty_ov, false, u64(0))?
+    for mi in 0..2 {
+        mut must_blk := u64(0)
+        if mi == 1 {
+            must_blk = total_blocks.sat_sub(u64(1))
+        }
+        bit := byte_at(alloc_res.data, must_blk >> 3)
+        pw := pow2_u64(u64(7).sat_sub(must_blk & u64(7)))
+        if (bit & pw) == u64(0) {
+            return Err(fail("reserved block {must_blk} not marked in bitmap"))
+        }
+    }
+    mut used := u64(0)
+    for bi in 0..to_int(total_blocks) {
+        bit := byte_at(alloc_res.data, len_u64(bi >> 3))
+        if (bit & pow2_bit7(bi & 7)) != u64(0) {
+            used += u64(1)
+        }
+    }
+    if total_blocks.sat_sub(used) != free_blocks {
+        return Err(fail("freeBlocks ({free_blocks}) != bitmap free ({total_blocks.sat_sub(used)})"))
+    }
+    cat_res := read_fork(vol, slice_b(vh, 272, 352), total_blocks,
+        block_size, empty_ov, false, u64(0))?
+    cat := cat_res.data.clone()
+    if s8_at(cat, u64(8)) != 1 || byte_at(cat, u64(9)) != u64(0) ||
+            rd16be(cat, u64(10)) != u64(3) {
+        return Err(fail("invalid catalog B-tree header node descriptor"))
+    }
+    tree_depth := to_int(rd16be(cat, u64(14)))
+    root_node := rd32be(cat, u64(16))
+    leaf_records := rd32be(cat, u64(20))
+    first_leaf := rd32be(cat, u64(24))
+    last_leaf := rd32be(cat, u64(28))
+    node_size := rd16be(cat, u64(32))
+    total_nodes := rd32be(cat, u64(36))
+    key_cmp_type := byte_at(cat, u64(51))
+    if len_u64(cat.len) != total_nodes.sat_mul(node_size) {
+        return Err(fail("catalog fork size != totalNodes * nodeSize"))
+    }
+    if sensitive && key_cmp_type != u64(0xBC) {
+        return Err(fail("HFSX catalog must use kHFSBinaryCompare"))
+    }
+    mut cur := root_node
+    mut expect_h := tree_depth
+    for _ in 0..tree_depth {
+        if expect_h < 2 {
+            break
+        }
+        nd := parse_node(cat, node_size, total_nodes, cur)?
+        if nd.kind != 0 || nd.height != expect_h || nd.offs.len < 2 {
+            return Err(fail("bad index node {cur} at height {expect_h}"))
+        }
+        rs0 := nd.base.sat_add(u64_at(nd.offs, u64(0)))
+        klen := rd16be(cat, rs0)
+        cur = rd32be(cat, rs0.sat_add(u64(2)).sat_add(klen))
+        expect_h -= 1
+    }
+    if cur != first_leaf {
+        return Err(fail("leftmost index walk reached {cur}, expected {first_leaf}"))
+    }
+    mut records := [..]RawRec{}
+    mut has_prev := false
+    mut prev_parent := u64(0)
+    mut prev_units := [..]u32{}
+    mut leaf := first_leaf
+    mut prev_leaf := u64(0)
+    mut seen_leaves := u64(0)
+    for _ in 0..to_int(total_nodes).sat_add(2) {
+        if leaf == u64(0) {
+            break
+        }
+        nd := parse_node(cat, node_size, total_nodes, leaf)?
+        if nd.kind != -1 || nd.height != 1 || nd.bl != prev_leaf {
+            return Err(fail("corrupt leaf link/header on node {leaf}"))
+        }
+        nrecs := nd.offs.len.sat_sub(1)
+        for ri in 0..nrecs {
+            rs := nd.base.sat_add(u64_at(nd.offs, len_u64(ri)))
+            re := nd.base.sat_add(u64_at(nd.offs, len_u64(ri.sat_add(1))))
+            klen := rd16be(cat, rs)
+            parent := rd32be(cat, rs.sat_add(u64(2)))
+            ulen := rd16be(cat, rs.sat_add(u64(6)))
+            if klen != u64(6).sat_add(u64(2).sat_mul(ulen)) {
+                return Err(fail("inconsistent catalog keyLength vs unicode length"))
+            }
+            mut units := [..]u32{}
+            mut folded := [..]u32{}
+            for ui in 0..to_int(ulen) {
+                uu := rd16be32(cat, rs.sat_add(u64(8)).sat_add(
+                    len_u64(ui.sat_mul(2))))
+                units.push(uu)
+                folded.push(fold_unit(uu, sensitive))
+            }
+            if has_prev && key_cmp(parent, folded, prev_parent,
+                    prev_units) <= 0 {
+                return Err(fail("catalog keys not strictly sorted: {key_repr(prev_parent, prev_units)} >= {key_repr(parent, folded)}"))
+            }
+            prev_parent = parent
+            prev_units = folded.clone()
+            has_prev = true
+            mut rr := RawRec{parent: parent, units: [..]u32{},
+                pstart: rs.sat_add(u64(2)).sat_add(klen), pend: re}
+            rr.units = units
+            records.push(own rr)
+        }
+        prev_leaf = leaf
+        leaf = nd.fl
+        seen_leaves = seen_leaves.sat_add(u64(1))
+        if seen_leaves > total_nodes {
+            return Err(fail("cycle in leaf fLink chain"))
+        }
+    }
+    if prev_leaf != last_leaf {
+        return Err(fail("leaf chain ended at {prev_leaf}, expected {last_leaf}"))
+    }
+    if len_u64(records.len) != leaf_records {
+        return Err(fail("leafRecords header mismatch"))
+    }
+    mut folders := [..]FolderRec{}
+    mut files := [..]FileRec{}
+    mut threads := [..]ThreadRec{}
+    for ri in 0..records.len {
+        rec := records[ri].clone()
+        payload := vol_slice(cat, rec.pstart, rec.pend)
+        rtype := s16be(payload, u64(0))
+        nm := decode_units(rec.units.clone())
+        if rtype == 1 {
+            fid := rd32be(payload, u64(8))
+            frec := FolderRec{fid: fid, parent: rec.parent,
+                name: nm.clone()}
+            ex := find_folder(folders, fid)
+            if ex >= 0 && ex < folders.len {
+                folders[ex] = frec
+            } else {
+                folders.push(own frec)
+            }
+        } else if rtype == 2 {
+            fid := rd32be(payload, u64(8))
+            fmode := rd16be(payload, u64(42))
+            if (fmode & u64(0xF000)) == u64(0xA000) {
+                fd_type := rd32be(payload, u64(48))
+                fd_creator := rd32be(payload, u64(52))
+                if fd_type != u64(0x736C6E6B) || fd_creator != u64(0x72686170) {
+                    return Err(fail("symlink missing slnk/rhap Finder type/creator"))
+                }
+            }
+            dfork := slice_b(payload, 88, 168)
+            _ := read_fork(vol, dfork, total_blocks, block_size, ov,
+                true, fid)?
+            files.push(FileRec{fid: fid, parent: rec.parent,
+                name: nm.clone()})
+        } else if rtype == 3 || rtype == 4 {
+            if rec.units.len != 0 {
+                return Err(fail("thread record key must have empty nodeName"))
+            }
+            t_parent := rd32be(payload, u64(4))
+            t_ulen := to_int(rd16be(payload, u64(8)))
+            mut t_units := [..]u32{}
+            for ui in 0..t_ulen {
+                t_units.push(rd16be32(payload,
+                    len_u64(ui.sat_mul(2).sat_add(10))))
+            }
+            trec := ThreadRec{cnid: rec.parent, rtype: rtype,
+                parent: t_parent, name: decode_units(t_units)}
+            ex := find_thread(threads, rec.parent)
+            if ex >= 0 && ex < threads.len {
+                threads[ex] = trec
+            } else {
+                threads.push(own trec)
+            }
+        } else {
+            return Err(fail("unknown catalog recordType {rtype}"))
+        }
+    }
+    if find_folder(folders, u64(2)) < 0 {
+        return Err(fail("missing root folder (CNID 2)"))
+    }
+    if len_u64(folders.len).sat_sub(u64(1)) != folder_count {
+        return Err(fail("VolumeHeader folderCount mismatch"))
+    }
+    if len_u64(files.len) != file_count {
+        return Err(fail("VolumeHeader fileCount mismatch"))
+    }
+    mut paths := [..]string{}
+    for fi in 0..folders.len {
+        fr := folders[fi].clone()
+        ti := find_thread(threads, fr.fid)
+        mut tok := false
+        if ti >= 0 && ti < threads.len {
+            tr := threads[ti].clone()
+            tok = tr.rtype == 3 && tr.parent == fr.parent &&
+                tr.name == fr.name
+        }
+        if !tok {
+            return Err(fail("missing/mismatched folder thread for CNID {fr.fid}"))
+        }
+        if fr.fid >= next_cnid {
+            return Err(fail("folder CNID {fr.fid} >= nextCatalogID {next_cnid}"))
+        }
+        switch folder_path(folders, fr.fid) {
+            case Some(p):
+                if !contains_str(paths, p.clone()) {
+                    paths.push(p.clone())
+                }
+            case None:
+                return Err(fail("missing root folder (CNID 2)"))
+        }
+    }
+    for fi in 0..files.len {
+        fr := files[fi].clone()
+        ti := find_thread(threads, fr.fid)
+        mut tok := false
+        if ti >= 0 && ti < threads.len {
+            tr := threads[ti].clone()
+            tok = tr.rtype == 4 && tr.parent == fr.parent &&
+                tr.name == fr.name
+        }
+        if !tok {
+            return Err(fail("missing/mismatched file thread for CNID {fr.fid}"))
+        }
+        if fr.fid >= next_cnid {
+            return Err(fail("file CNID {fr.fid} >= nextCatalogID {next_cnid}"))
+        }
+        switch folder_path(folders, fr.parent) {
+            case Some(pp):
+                mut full := ""
+                if pp == "/" {
+                    full = "/{fr.name}"
+                } else {
+                    full = "{pp}/{fr.name}"
+                }
+                if !contains_str(paths, full.clone()) {
+                    paths.push(full.clone())
+                }
+            case None:
+                return Err(fail("missing root folder (CNID 2)"))
+        }
+    }
+    return HfsInfo{has_mbr: true, folder_count: folder_count,
+        file_count: file_count, entries: len_u64(paths.len)}
+}

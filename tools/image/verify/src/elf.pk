@@ -1,0 +1,221 @@
+// ELF64 parser for verify (patterns from the elf port).
+use std.strings
+
+struct U128 {
+    hi: u64
+    lo: u64
+}
+
+fn add128(a: u64, b: u64) -> U128 {
+    lo := u64(w64(a) + w64(b))
+    mut hi := u64(0)
+    if b != u64(0) && lo < a {
+        hi = u64(1)
+    }
+    return U128{hi: hi, lo: lo}
+}
+
+fn hex128(hi: u64, lo: u64) -> string {
+    if hi == u64(0) {
+        return hexalt(lo)
+    }
+    mut out := strings.Builder.with_cap(40)
+    out.write("0x")
+    out.write(hex_digits(hi))
+    tail := hex_digits(lo)
+    tb := []u8(tail)
+    mut pad := 16 - tb.len
+    if pad < 0 || pad > 16 {
+        pad = 0
+    }
+    for _ in 0..pad {
+        out.write("0")
+    }
+    out.write(tail)
+    return out.finish()
+}
+
+struct ElfPhdr {
+    ptype: u64
+    flags: u64
+    offset: u64
+    vaddr: u64
+    paddr: u64
+    filesz: u64
+    memsz: u64
+    alignv: u64
+}
+
+struct ElfInfo {
+    file: string
+    etype: u64
+    machine: u64
+    entry: u64
+    datalen: int
+    phdrs: [..]ElfPhdr
+}
+
+fn parse_elf_bytes(data_str: string) -> Result[ElfInfo, Fail] {
+    data := data_str.clone()
+    b := []u8(data)
+    if b.len < 64 {
+        return Err(fail("file is shorter than an ELF64 header"))
+    }
+    if !(b[0] == u8(127) && b[1] == u8(69) && b[2] == u8(76) && b[3] == u8(70)) {
+        return Err(fail("not an ELF file (bad magic)"))
+    }
+    if b[4] != u8(2) {
+        return Err(fail("ELF class {int(b[4])} is not 64-bit"))
+    }
+    if b[5] != u8(1) {
+        return Err(fail("ELF data encoding {int(b[5])} is not little-endian"))
+    }
+    etype := rd16(b, u64(16))
+    machine := rd16(b, u64(18))
+    entry := rd64(b, u64(24))
+    phoff := rd64(b, u64(32))
+    phentsize := rd16(b, u64(54))
+    phnum := rd16(b, u64(56))
+    mut phdrs := [..]ElfPhdr{}
+    if phnum != u64(0) {
+        len_u := u64(b.len & 2147483647)
+        total := phoff.sat_add(phnum.sat_mul(phentsize))
+        if total > len_u {
+            return Err(fail("program header table runs past the end of the file"))
+        }
+        if phentsize < u64(56) {
+            return Err(fail("program header size {phentsize} < 56"))
+        }
+        n := to_int(phnum)
+        mut i := 0
+        for i < n {
+            base := phoff.sat_add(u64(i & 2147483647).sat_mul(phentsize))
+            p := ElfPhdr{ptype: rd32(b, base),
+                flags: rd32(b, base.sat_add(u64(4))),
+                offset: rd64(b, base.sat_add(u64(8))),
+                vaddr: rd64(b, base.sat_add(u64(16))),
+                paddr: rd64(b, base.sat_add(u64(24))),
+                filesz: rd64(b, base.sat_add(u64(32))),
+                memsz: rd64(b, base.sat_add(u64(40))),
+                alignv: rd64(b, base.sat_add(u64(48)))}
+            phdrs.push(p)
+            i += 1
+        }
+    }
+    return ElfInfo{file: "", etype: etype, machine: machine, entry: entry,
+        datalen: b.len, phdrs: phdrs}
+}
+
+fn exceeds_max(vaddr: u64, memsz: u64, maxm: u64) -> bool {
+    if vaddr > maxm {
+        return true
+    }
+    return memsz > maxm - vaddr
+}
+
+fn elf_sorted_load_indices(info: ElfInfo) -> [..]int {
+    mut idx := [..]int{}
+    for pi in 0..info.phdrs.len {
+        p := info.phdrs[pi].clone()
+        if p.ptype == u64(1) {
+            idx.push(pi)
+        }
+    }
+    for i in 1..idx.len {
+        if i < 0 || i >= idx.len {
+            continue
+        }
+        v := idx[i]
+        if v < 0 || v >= info.phdrs.len {
+            continue
+        }
+        vv := info.phdrs[v].vaddr
+        mut j := i
+        for j > 0 {
+            pv := idx[j - 1]
+            if pv < 0 || pv >= info.phdrs.len {
+                break
+            }
+            if info.phdrs[pv].vaddr > vv {
+                idx[j] = pv
+                j -= 1
+            } else {
+                break
+            }
+        }
+        idx[j] = v
+    }
+    return idx
+}
+
+fn elf_problems(info: ElfInfo) -> [..]string {
+    mut out := [..]string{}
+    if info.etype != u64(2) {
+        out.push("e_type is {info.etype}, expected ET_EXEC (2): the loader does not relocate")
+    }
+    if info.machine != u64(62) {
+        out.push("e_machine is {info.machine}, expected EM_X86_64 (62)")
+    }
+    mut nload := 0
+    for pi in 0..info.phdrs.len {
+        if info.phdrs[pi].ptype == u64(1) {
+            nload += 1
+        }
+    }
+    if nload == 0 {
+        out.push("no PT_LOAD segment: there is nothing for the loader to copy")
+    }
+    len_u := u64(info.datalen & 2147483647)
+    for pi in 0..info.phdrs.len {
+        p := info.phdrs[pi].clone()
+        if p.ptype == u64(6) {
+            out.push("segment {pi} is PT_DYNAMIC: the kernel must be freestanding and statically linked")
+        } else if p.ptype == u64(3) {
+            out.push("segment {pi} is PT_INTERP: the kernel must be freestanding and statically linked")
+        }
+        if p.ptype != u64(1) {
+            continue
+        }
+        if p.offset > len_u || p.filesz > len_u - p.offset {
+            out.push("PT_LOAD at {hexalt(p.vaddr)}: file extent {hexalt(p.offset)}+{hexalt(p.filesz)} runs past the end of the {info.datalen}-byte file")
+        }
+        if p.memsz < p.filesz {
+            out.push("PT_LOAD at {hexalt(p.vaddr)}: MemSiz {hexalt(p.memsz)} < FileSiz {hexalt(p.filesz)}")
+        }
+        if p.vaddr < u64(0x100000) {
+            out.push("PT_LOAD at {hexalt(p.vaddr)} is below the required minimum 0x100000")
+        }
+        if exceeds_max(p.vaddr, p.memsz, u64(0x100000000)) {
+            e := add128(p.vaddr, p.memsz)
+            out.push("PT_LOAD ends at {hex128(e.hi, e.lo)}, past the allowed maximum 0x100000000")
+        }
+    }
+    if nload > 0 {
+        mut inside := false
+        for pi in 0..info.phdrs.len {
+            p := info.phdrs[pi].clone()
+            if p.ptype == u64(1) && info.entry >= p.vaddr {
+                if info.entry - p.vaddr < p.memsz {
+                    inside = true
+                }
+            }
+        }
+        if !inside {
+            out.push("e_entry {hexalt(info.entry)} is not inside any PT_LOAD segment")
+        }
+        sorted := elf_sorted_load_indices(info.clone())
+        for si in 1..sorted.len {
+            ai := sorted[si - 1]
+            bi := sorted[si]
+            if ai < 0 || ai >= info.phdrs.len || bi < 0 || bi >= info.phdrs.len {
+                continue
+            }
+            pa := info.phdrs[ai].clone()
+            pb := info.phdrs[bi].clone()
+            if pb.vaddr >= pa.vaddr && pa.memsz > pb.vaddr - pa.vaddr {
+                out.push("PT_LOAD segments overlap: {hexalt(pa.vaddr)}+{hexalt(pa.memsz)} and {hexalt(pb.vaddr)}+{hexalt(pb.memsz)}")
+            }
+        }
+    }
+    return out
+}

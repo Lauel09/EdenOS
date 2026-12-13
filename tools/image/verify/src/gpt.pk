@@ -1,0 +1,281 @@
+// GPT + ESP verifier: port of verify.py GPT parts.
+use std.strings
+
+struct GptHead {
+    current: u64
+    backup: u64
+    first: u64
+    last: u64
+    entries_lba: u64
+    entry_count: u64
+    entry_size: u64
+    entries_crc: u64
+}
+
+struct Partition {
+    index: int
+    type_guid: string
+    is_esp: bool
+    start: u64
+    end: u64
+    sectors: u64
+    name: string
+}
+
+struct ImgRes {
+    sectors: u64
+    nbytes: u64
+    partitions: [..]Partition
+    esp: FatRes
+    kernel: KernelRes
+    efi_images: [..]EfiImage
+}
+
+fn gpt_header_check(header: []u8, what: string) -> Result[GptHead, Fail] {
+    mut sig_ok := true
+    target := "EFI PART"
+    tb := []u8(target)
+    for i in 0..8 {
+        if byte_at(header, len_u64(i)) != byte_at(tb.clone(), len_u64(i)) {
+            sig_ok = false
+        }
+    }
+    if !sig_ok {
+        return Err(fail("{what}: signature is {bytes_repr(header.clone(), 0, 8)}, expected b'EFI PART'"))
+    }
+    revision := rd32le(header, u64(8))
+    if revision != u64(0x00010000) {
+        return Err(fail("{what}: revision is {hexalt(revision)}, expected 0x00010000"))
+    }
+    header_size := rd32le(header, u64(12))
+    if header_size < u64(92) || header_size > u64(512) {
+        return Err(fail("{what}: header size {header_size} is out of range"))
+    }
+    stored := rd32le(header, u64(16))
+    mut body := vol_slice(header, u64(0), header_size)
+    put_byte(mut body, 16, u8(0))
+    put_byte(mut body, 17, u8(0))
+    put_byte(mut body, 18, u8(0))
+    put_byte(mut body, 19, u8(0))
+    if crc32_of(body.clone()) != stored {
+        return Err(fail("{what}: header CRC32 mismatch"))
+    }
+    fields := GptHead{current: rd64le(header, u64(24)),
+        backup: rd64le(header, u64(32)), first: rd64le(header, u64(40)),
+        last: rd64le(header, u64(48)), entries_lba: rd64le(header, u64(72)),
+        entry_count: rd32le(header, u64(80)),
+        entry_size: rd32le(header, u64(84)),
+        entries_crc: rd32le(header, u64(88))}
+    if fields.entry_size != u64(128) {
+        return Err(fail("{what}: partition entry size {fields.entry_size} != 128"))
+    }
+    if fields.entry_count != u64(128) {
+        return Err(fail("{what}: partition entry count {fields.entry_count} != 128"))
+    }
+    thresh := u64(2).sat_add(fields.entry_count.sat_mul(fields.entry_size) / u64(512))
+    if fields.first < thresh {
+        return Err(fail("{what}: first usable LBA overlaps the entry array"))
+    }
+    return fields
+}
+
+fn esp_guid_bytes() -> [..]u8 {
+    mut out := [..]u8{}
+    out.push(u8(0x28))
+    out.push(u8(0x73))
+    out.push(u8(0x2A))
+    out.push(u8(0xC1))
+    out.push(u8(0x1F))
+    out.push(u8(0xF8))
+    out.push(u8(0xD2))
+    out.push(u8(0x11))
+    out.push(u8(0xBA))
+    out.push(u8(0x4B))
+    out.push(u8(0x00))
+    out.push(u8(0xA0))
+    out.push(u8(0xC9))
+    out.push(u8(0x3E))
+    out.push(u8(0xC9))
+    out.push(u8(0x3B))
+    return out
+}
+
+fn guid_hex(b: []u8, off: int) -> string {
+    mut out := strings.Builder.with_cap(32)
+    for k in 0..16 {
+        out.write(hex02(byte_at(b, at_u64(off, k))))
+    }
+    return out.finish()
+}
+
+fn verify_img(image: []u8, path: string) -> Result[ImgRes, Fail] {
+    ilen := len_u64(image.len)
+    if ilen < u64(3 * 512) {
+        return Err(fail("file is too small to hold a partition table"))
+    }
+    if (ilen % u64(512)) != u64(0) {
+        return Err(fail("image size {ilen} is not a multiple of 512"))
+    }
+    total := ilen / u64(512)
+    mbr := vol_slice(image, u64(0), u64(512))
+    if byte_at(mbr.clone(), u64(510)) != u64(0x55) || byte_at(mbr.clone(), u64(511)) != u64(0xAA) {
+        return Err(fail("MBR does not end with the 0x55AA signature"))
+    }
+    mut prot_found := false
+    mut prot_start := u64(0)
+    mut prot_sectors := u64(0)
+    for i in 0..4 {
+        eoff := i.sat_mul(16).sat_add(446)
+        if byte_at(mbr.clone(), len_u64(eoff.sat_add(4))) == u64(0xEE) && !prot_found {
+            prot_found = true
+            prot_start = rd32le(mbr.clone(), len_u64(eoff.sat_add(8)))
+            prot_sectors = rd32le(mbr.clone(), len_u64(eoff.sat_add(12)))
+        }
+    }
+    if !prot_found {
+        return Err(fail("MBR has no 0xEE protective partition (not a GPT disk)"))
+    }
+    if prot_start != u64(1) {
+        return Err(fail("protective partition does not start at LBA 1"))
+    }
+    if prot_sectors != total.sat_sub(u64(1)) && prot_sectors != u64(0xFFFFFFFF) {
+        return Err(fail("protective partition covers {prot_sectors} sectors, disk has {total.sat_sub(u64(1))}"))
+    }
+    primary := gpt_header_check(vol_slice(image, u64(512), u64(1024)), "primary GPT header")?
+    if primary.current != u64(1) {
+        return Err(fail("primary GPT header is not at LBA 1"))
+    }
+    if primary.backup != total.sat_sub(u64(1)) {
+        return Err(fail("primary GPT header points at the wrong backup LBA"))
+    }
+    entries_off := primary.entries_lba.sat_mul(u64(512))
+    entries := vol_slice(image, entries_off, entries_off.sat_add(u64(128 * 128)))
+    if len_u64(entries.len) != u64(128 * 128) {
+        return Err(fail("partition entry array is truncated"))
+    }
+    if crc32_of(entries.clone()) != primary.entries_crc {
+        return Err(fail("partition entry array CRC32 mismatch"))
+    }
+    last_off := total.sat_sub(u64(1)).sat_mul(u64(512))
+    backup := gpt_header_check(vol_slice(image, last_off, last_off.sat_add(u64(512))), "backup GPT header")?
+    if backup.current != total.sat_sub(u64(1)) {
+        return Err(fail("backup GPT header is not at the last LBA"))
+    }
+    if backup.backup != u64(1) {
+        return Err(fail("backup GPT header does not point back at LBA 1"))
+    }
+    if backup.entries_crc != primary.entries_crc {
+        return Err(fail("backup GPT entry array CRC differs from the primary"))
+    }
+    boff := backup.entries_lba.sat_mul(u64(512))
+    backup_entries := vol_slice(image, boff, boff.sat_add(u64(128 * 128)))
+    if crc32_of(backup_entries.clone()) != backup.entries_crc {
+        return Err(fail("backup partition entry array CRC32 mismatch"))
+    }
+    if !bytes_eq(backup_entries.clone(), entries.clone()) {
+        return Err(fail("backup partition entry array differs from the primary"))
+    }
+    mut partitions := [..]Partition{}
+    espb := esp_guid_bytes()
+    for i in 0..128 {
+        eoff := i.sat_mul(128)
+        mut any := false
+        for k in 0..16 {
+            if byte_at(entries.clone(), at_u64(eoff, k)) != u64(0) {
+                any = true
+            }
+        }
+        if !any {
+            continue
+        }
+        start := rd64le(entries.clone(), at_u64(eoff, 32))
+        endv := rd64le(entries.clone(), at_u64(eoff, 40))
+        if start < primary.first || endv > primary.last {
+            return Err(fail("partition {i} [{start}, {endv}] lies outside the usable range [{primary.first}, {primary.last}]"))
+        }
+        if endv < start {
+            return Err(fail("partition {i} ends before it starts"))
+        }
+        name := cps_to_string(cps_before_nul(utf16le_cps(entries.clone(), eoff.sat_add(56), eoff.sat_add(128))))
+        mut is_esp := true
+        for k in 0..16 {
+            if byte_at(entries.clone(), at_u64(eoff, k)) != byte_at(espb.clone(), len_u64(k)) {
+                is_esp = false
+            }
+        }
+        partitions.push(Partition{index: i,
+            type_guid: guid_hex(entries.clone(), eoff), is_esp: is_esp,
+            start: start, end: endv,
+            sectors: endv.sat_sub(start).sat_add(u64(1)), name: name})
+    }
+    if partitions.len == 0 {
+        return Err(fail("GPT has no partitions"))
+    }
+    mut esp := Partition{index: 0, type_guid: "", is_esp: false, start: u64(0),
+        end: u64(0), sectors: u64(0), name: ""}
+    mut have_esp := false
+    for pi in 0..partitions.len {
+        cand := partitions[pi].clone()
+        if cand.is_esp && !have_esp {
+            esp = cand.clone()
+            have_esp = true
+        }
+    }
+    if !have_esp {
+        return Err(fail("GPT has no EFI System Partition"))
+    }
+    part := vol_slice(image, esp.start.sat_mul(u64(512)),
+        esp.end.sat_add(u64(1)).sat_mul(u64(512)))
+    mut fat := verify_fat16(part, "ESP")?
+    fat.files = sort_fat_files(fat.files.clone())
+    kernel := check_kernel_files(fat.clone(), "ESP")?
+    images := check_efi_files(fat.clone(), "ESP")?
+    return ImgRes{sectors: total, nbytes: ilen, partitions: partitions,
+        esp: fat.clone(), kernel: kernel.clone(), efi_images: images}
+}
+
+fn verify_efiboot(part: []u8, path: string) -> Result[EfiBootRes, Fail] {
+    mut fat := verify_fat16(part, "EFI boot image")?
+    fat.files = sort_fat_files(fat.files.clone())
+    images := check_efi_files(fat.clone(), "EFI boot image")?
+    mut boot_file := FatFile{path: "", size: u64(0), clusters: [..]u64{}, data: ""}
+    mut have_file := false
+    for pi in 0..2 {
+        mut want := "EFI/BOOT/BOOTAA64.EFI"
+        if pi == 0 {
+            want = "EFI/BOOT/BOOTX64.EFI"
+        }
+        for fi in 0..fat.files.len {
+            cand := fat.files[fi].clone()
+            if upper_str(cand.path.clone()) == want && !have_file {
+                boot_file = cand.clone()
+                have_file = true
+            }
+        }
+    }
+    if !have_file {
+        return Err(fail("EFI boot image has no EFI/BOOT/BOOTX64.EFI (or BOOTAA64.EFI), so firmware would find nothing to load"))
+    }
+    mut info := EfiImage{path: "", machine: "", subsystem: "",
+        entry_rva: u64(0), size: u64(0)}
+    mut have_info := false
+    for ii in 0..images.len {
+        cand := images[ii].clone()
+        if upper_str(cand.path.clone()) == upper_str(boot_file.path.clone()) && !have_info {
+            info = cand.clone()
+            have_info = true
+        }
+    }
+    if !have_info || info.subsystem != "efi_application" {
+        return Err(fail("{boot_file.path} in the EFI boot image is not a PE32+ EFI application"))
+    }
+    return EfiBootRes{nbytes: len_u64(part.len), files: fat.files.clone(),
+        efi_images: images, boot: info.clone()}
+}
+
+struct EfiBootRes {
+    nbytes: u64
+    files: [..]FatFile
+    efi_images: [..]EfiImage
+    boot: EfiImage
+}

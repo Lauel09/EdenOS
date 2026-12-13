@@ -1,0 +1,1765 @@
+// symaudit -- read-only dyld audit over a sysroot (protolang port of tools/symaudit.py).
+use std.math
+use std.os
+use std.proc
+use std.strings
+
+pub enum Fail {
+    Msg(m: string)
+}
+
+fn fail(m: string) -> Fail {
+    return Fail.Msg(m.clone())
+}
+
+fn substr_from(s: string, lo: int, hi: int) -> string {
+    b := []u8(s)
+    if lo < 0 || hi < lo || hi > b.len {
+        return ""
+    }
+    return s[lo..hi].clone()
+}
+
+fn slice_b(b: []u8, lo: int, hi: int) -> [..]u8 {
+    if lo < 0 || hi < lo || hi > b.len {
+        return [..]u8{}
+    }
+    return b[lo..hi].clone()
+}
+
+fn bytes_to_string(b: []u8, lo: int, hi: int) -> string {
+    mut sb := strings.Builder.with_cap(32)
+    sb.write(slice_b(b, lo, hi))
+    return sb.finish()
+}
+
+fn ubyte(b: []u8, idx: int) -> u8 {
+    if idx < 0 || idx >= b.len {
+        return u8(0)
+    }
+    return b[idx]
+}
+
+fn str_at(xs: []string, idx: int) -> string {
+    if idx < 0 || idx >= xs.len {
+        return ""
+    }
+    return xs[idx].clone()
+}
+
+fn is_ws(c: u8) -> bool {
+    return c == u8(32) || c == u8(9) || c == u8(10) || c == u8(11) || c == u8(12) ||
+        c == u8(13)
+}
+
+fn is_word(c: u8) -> bool {
+    return (c >= u8(48) && c <= u8(57)) || (c >= u8(65) && c <= u8(90)) ||
+        (c >= u8(97) && c <= u8(122)) || c == u8(95)
+}
+
+fn is_hexlower(c: u8) -> bool {
+    return (c >= u8(48) && c <= u8(57)) || (c >= u8(97) && c <= u8(102))
+}
+
+fn is_hex(c: u8) -> bool {
+    return (c >= u8(48) && c <= u8(57)) || (c >= u8(65) && c <= u8(70)) ||
+        (c >= u8(97) && c <= u8(102))
+}
+
+struct Dec {
+    cp: u32
+    nb: int
+    ok: bool
+}
+
+fn decode_utf8(b: []u8, i: int) -> Dec {
+    bad := Dec{cp: u32(0), nb: 1, ok: false}
+    if i < 0 || i >= b.len {
+        return Dec{cp: u32(0), nb: 0, ok: false}
+    }
+    lead := u32(b[i])
+    if lead < u32(0x80) {
+        return Dec{cp: lead, nb: 1, ok: true}
+    }
+    if lead >= u32(0xC2) && lead <= u32(0xDF) {
+        if 1 < b.len - i {
+            c1 := u32(b[i + 1])
+            if c1 >= u32(0x80) && c1 <= u32(0xBF) {
+                return Dec{cp: ((lead & u32(31)) << 6) | (c1 & u32(63)), nb: 2, ok: true}
+            }
+        }
+        return bad
+    }
+    if lead >= u32(0xE0) && lead <= u32(0xEF) {
+        if 2 < b.len - i {
+            c1 := u32(b[i + 1])
+            c2 := u32(b[i + 2])
+            if c1 >= u32(0x80) && c1 <= u32(0xBF) && c2 >= u32(0x80) && c2 <= u32(0xBF) {
+                cp := ((lead & u32(15)) << 12) | ((c1 & u32(63)) << 6) | (c2 & u32(63))
+                if cp >= u32(0x800) && !(cp >= u32(0xD800) && cp <= u32(0xDFFF)) {
+                    return Dec{cp: cp, nb: 3, ok: true}
+                }
+            }
+        }
+        return bad
+    }
+    if lead >= u32(0xF0) && lead <= u32(0xF4) {
+        if 3 < b.len - i {
+            c1 := u32(b[i + 1])
+            c2 := u32(b[i + 2])
+            c3 := u32(b[i + 3])
+            if c1 >= u32(0x80) && c1 <= u32(0xBF) && c2 >= u32(0x80) && c2 <= u32(0xBF) &&
+                    c3 >= u32(0x80) && c3 <= u32(0xBF) {
+                cp := ((lead & u32(7)) << 18) | ((c1 & u32(63)) << 12) |
+                    ((c2 & u32(63)) << 6) | (c3 & u32(63))
+                if cp >= u32(0x10000) && cp <= u32(0x10FFFF) {
+                    return Dec{cp: cp, nb: 4, ok: true}
+                }
+            }
+        }
+        return bad
+    }
+    return bad
+}
+
+fn cps_of(s: string) -> [..]u32 {
+    b := []u8(s)
+    mut out := [..]u32{}
+    mut i := 0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len {
+            break
+        }
+        d := decode_utf8(b, i)
+        mut step := 1
+        if d.ok {
+            step = d.nb
+            if step < 1 || step > 4 {
+                step = 1
+            }
+            out.push(d.cp)
+        } else {
+            out.push(u32(0xDC00) + u32(b[i]))
+        }
+        i = math.sat_add(i, step)
+    }
+    return out
+}
+
+fn cmp_cps(a: []u32, b: []u32) -> int {
+    mut n := a.len
+    if b.len < n {
+        n = b.len
+    }
+    for i in 0..n {
+        if a[i] < b[i] {
+            return -1
+        }
+        if a[i] > b[i] {
+            return 1
+        }
+    }
+    if a.len < b.len {
+        return -1
+    }
+    if a.len > b.len {
+        return 1
+    }
+    return 0
+}
+
+fn cmp_str(a: string, b: string) -> int {
+    return cmp_cps(cps_of(a.clone()), cps_of(b))
+}
+
+fn contains_str(xs: []string, v: string) -> bool {
+    for i in 0..xs.len {
+        if xs[i] == v {
+            return true
+        }
+    }
+    return false
+}
+
+fn py_repr(s: string) -> string {
+    b := []u8(s)
+    mut has_single := false
+    mut has_double := false
+    for i in 0..b.len {
+        if b[i] == u8(39) {
+            has_single = true
+        }
+        if b[i] == u8(34) {
+            has_double = true
+        }
+    }
+    mut quote := "'"
+    if has_single && !has_double {
+        quote = "\""
+    }
+    mut out := strings.Builder.with_cap(32)
+    out.write(quote)
+    mut i := 0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len {
+            break
+        }
+        c := b[i]
+        mut step := 1
+        if c == u8(92) {
+            out.write("\\\\")
+        } else if quote == "'" && c == u8(39) {
+            out.write("\\'")
+        } else if quote == "\"" && c == u8(34) {
+            out.write("\\\"")
+        } else if c == u8(10) {
+            out.write("\\n")
+        } else if c == u8(13) {
+            out.write("\\r")
+        } else if c == u8(9) {
+            out.write("\\t")
+        } else if c < u8(0x80) {
+            if c < u8(0x20) || c == u8(0x7f) {
+                out.write("\\x{c:02x}")
+            } else {
+                out.write(slice_b(b, i, math.sat_add(i, 1)))
+            }
+        } else {
+            d := decode_utf8(b, i)
+            step = d.nb
+            if step < 1 || step > 4 {
+                step = 1
+            }
+            if d.ok && d.cp >= u32(0xA0) {
+                out.write(slice_b(b, i, math.sat_add(i, step)))
+            } else if d.ok && d.cp <= u32(0xFF) {
+                out.write("\\x{d.cp:02x}")
+            } else if d.ok && d.cp <= u32(0xFFFF) {
+                out.write("\\u{d.cp:04x}")
+            } else if d.ok {
+                out.write("\\U{d.cp:08x}")
+            } else {
+                out.write("\\udc{c:02x}")
+                step = 1
+            }
+        }
+        i = math.sat_add(i, step)
+    }
+    out.write(quote)
+    return out.finish()
+}
+
+fn sorted_name_indices(names: []string) -> [..]int {
+    mut out := [..]int{}
+    for i in 0..names.len {
+        out.push(i)
+    }
+    for i in 1..out.len {
+        mut j := i
+        for _ in 0..i {
+            if j == 0 {
+                break
+            }
+            prev := out[j - 1]
+            cur := out[j]
+            mut lt := false
+            if prev >= 0 && prev < names.len && cur >= 0 && cur < names.len {
+                lt = cmp_str(str_at(names, cur), str_at(names, prev)) < 0
+            }
+            if lt {
+                t := out[j]
+                out[j] = out[j - 1]
+                out[j - 1] = t
+                j -= 1
+            } else {
+                break
+            }
+        }
+    }
+    return out
+}
+
+fn basename_of(s: string) -> string {
+    b := []u8(s)
+    mut last := -1
+    for i in 0..b.len {
+        if b[i] == u8(47) {
+            last = i
+        }
+    }
+    return substr_from(s.clone(), math.sat_add(last, 1), b.len)
+}
+
+fn short_name(s: string) -> string {
+    if s.len == 0 {
+        return ""
+    }
+    return basename_of(s.clone())
+}
+
+fn trunc_cps(s: string, maxn: int) -> string {
+    b := []u8(s)
+    mut i := 0
+    mut count := 0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len {
+            break
+        }
+        if count >= maxn {
+            break
+        }
+        d := decode_utf8(b, i)
+        mut step := 1
+        if d.ok {
+            step = d.nb
+            if step < 1 || step > 4 {
+                step = 1
+            }
+        }
+        i = math.sat_add(i, step)
+        count = math.sat_add(count, 1)
+    }
+    return bytes_to_string(b, 0, i)
+}
+
+fn join_strs(xs: []string, sep: string) -> string {
+    mut sb := strings.Builder.with_cap(64)
+    for i in 0..xs.len {
+        if i > 0 {
+            sb.write(sep.clone())
+        }
+        sb.write(str_at(xs, i))
+    }
+    return sb.finish()
+}
+
+fn concat2(a: string, b: string) -> string {
+    mut sb := strings.Builder.with_cap(64)
+    sb.write(a.clone())
+    sb.write(b)
+    return sb.finish()
+}
+
+fn sep_len_at(b: []u8, i: int) -> int {
+    if i < 0 || i >= b.len {
+        return 0
+    }
+    c := b[i]
+    if c == u8(10) {
+        return 1
+    }
+    if c == u8(13) {
+        if math.sat_add(i, 1) < b.len && ubyte(b, math.sat_add(i, 1)) == u8(10) {
+            return 2
+        }
+        return 1
+    }
+    if c == u8(11) || c == u8(12) || c == u8(28) || c == u8(29) || c == u8(30) {
+        return 1
+    }
+    if c == u8(194) && math.sat_add(i, 1) < b.len && ubyte(b, math.sat_add(i, 1)) == u8(133) {
+        return 2
+    }
+    if c == u8(226) && math.sat_add(i, 2) < b.len && ubyte(b, math.sat_add(i, 1)) == u8(128) &&
+            (ubyte(b, math.sat_add(i, 2)) == u8(168) || ubyte(b, math.sat_add(i, 2)) == u8(169)) {
+        return 3
+    }
+    return 0
+}
+
+fn split_lines(out: string) -> [..]string {
+    b := []u8(out)
+    mut lines := [..]string{}
+    mut start := 0
+    mut i := 0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len {
+            break
+        }
+        sl := sep_len_at(b, i)
+        if sl > 0 {
+            lines.push(bytes_to_string(b, start, i))
+            i = math.sat_add(i, sl)
+            start = i
+        } else {
+            i = math.sat_add(i, 1)
+        }
+    }
+    if start < b.len {
+        lines.push(bytes_to_string(b, start, b.len))
+    }
+    return lines
+}
+
+fn matches_at(b: []u8, pos: int, lit: string) -> bool {
+    lb := []u8(lit)
+    if pos < 0 || pos > b.len {
+        return false
+    }
+    if lb.len > math.sat_sub(b.len, pos) {
+        return false
+    }
+    for k in 0..lb.len {
+        idx := math.sat_add(pos, k)
+        if idx < 0 || idx >= b.len {
+            return false
+        }
+        if b[idx] != lb[k] {
+            return false
+        }
+    }
+    return true
+}
+
+fn contains_sub(b: []u8, lit: string) -> bool {
+    lb := []u8(lit)
+    if lb.len == 0 {
+        return true
+    }
+    for s in 0..b.len {
+        if matches_at(b, s, lit.clone()) {
+            return true
+        }
+    }
+    return false
+}
+
+fn skip_ws(b: []u8, i0: int, hi: int) -> int {
+    mut i := i0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len || i >= hi {
+            break
+        }
+        if !is_ws(b[i]) {
+            break
+        }
+        i = math.sat_add(i, 1)
+    }
+    return i
+}
+
+fn word_run_end(b: []u8, i0: int, hi: int) -> int {
+    mut i := i0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len || i >= hi {
+            break
+        }
+        if !is_word(b[i]) {
+            break
+        }
+        i = math.sat_add(i, 1)
+    }
+    return i
+}
+
+fn nonws_run_end(b: []u8, i0: int, hi: int) -> int {
+    mut i := i0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len || i >= hi {
+            break
+        }
+        if is_ws(b[i]) {
+            break
+        }
+        i = math.sat_add(i, 1)
+    }
+    return i
+}
+
+fn hexlower_run_end(b: []u8, i0: int, hi: int) -> int {
+    mut i := i0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len || i >= hi {
+            break
+        }
+        if !is_hexlower(b[i]) {
+            break
+        }
+        i = math.sat_add(i, 1)
+    }
+    return i
+}
+
+struct TokRes {
+    ok: bool
+    tok: string
+}
+
+fn match_cmd_word(line: string) -> TokRes {
+    no := TokRes{ok: false, tok: ""}
+    b := []u8(line)
+    mut i := 0
+    mut seen_ws := false
+    mut p := 0
+    for _ in 0..b.len {
+        if p < 0 || p >= b.len {
+            break
+        }
+        if !is_ws(b[p]) {
+            break
+        }
+        seen_ws = true
+        p = math.sat_add(p, 1)
+    }
+    i = p
+    if !seen_ws {
+        return no
+    }
+    if !matches_at(b, i, "cmd ") {
+        return no
+    }
+    start := math.sat_add(i, 4)
+    if !matches_at(b, start, "LC_") {
+        return no
+    }
+    end := word_run_end(b, start, b.len)
+    if math.sat_sub(end, start) < 4 {
+        return no
+    }
+    return TokRes{ok: true, tok: bytes_to_string(b, start, end)}
+}
+
+fn match_name_word(line: string) -> TokRes {
+    no := TokRes{ok: false, tok: ""}
+    b := []u8(line)
+    mut p := 0
+    mut seen_ws := false
+    for _ in 0..b.len {
+        if p < 0 || p >= b.len {
+            break
+        }
+        if !is_ws(b[p]) {
+            break
+        }
+        seen_ws = true
+        p = math.sat_add(p, 1)
+    }
+    if !seen_ws {
+        return no
+    }
+    if !matches_at(b, p, "name ") {
+        return no
+    }
+    start := math.sat_add(p, 5)
+    end := nonws_run_end(b, start, b.len)
+    if end <= start {
+        return no
+    }
+    return TokRes{ok: true, tok: bytes_to_string(b, start, end)}
+}
+
+fn is_lc_dep(tok: string) -> bool {
+    return tok == "LC_LOAD_DYLIB" || tok == "LC_REEXPORT_DYLIB" ||
+        tok == "LC_LOAD_WEAK_DYLIB" || tok == "LC_LOAD_UPWARD_DYLIB"
+}
+
+struct Undef {
+    sym: string
+    has_frm: bool
+    frm: string
+    weak: bool
+}
+
+struct SymRes {
+    ok: bool
+    sym: string
+    endpos: int
+}
+
+fn try_sym_at(b: []u8, pos: int, hi: int) -> SymRes {
+    no := SymRes{ok: false, sym: "", endpos: -1}
+    if !matches_at(b, pos, "external ") {
+        return no
+    }
+    start := math.sat_add(pos, 9)
+    end := nonws_run_end(b, start, hi)
+    if end <= start {
+        return no
+    }
+    return SymRes{ok: true, sym: bytes_to_string(b, start, end), endpos: end}
+}
+
+fn bracket_end(b: []u8, pos: int, hi: int, want_open: bool, want_close: bool,
+        minword: int) -> int {
+    mut p := pos
+    if want_open {
+        if ubyte(b, p) != u8(91) {
+            return -1
+        }
+        p = math.sat_add(p, 1)
+    }
+    wstart := p
+    p = word_run_end(b, p, hi)
+    if math.sat_sub(p, wstart) < minword {
+        return -1
+    }
+    if want_close {
+        if ubyte(b, p) != u8(93) {
+            return -1
+        }
+        p = math.sat_add(p, 1)
+    }
+    return skip_ws(b, p, hi)
+}
+
+fn try_tail(b: []u8, pos: int, hi: int) -> SymRes {
+    e1 := bracket_end(b, pos, hi, true, true, 1)
+    if e1 >= 0 {
+        r1 := try_sym_at(b, e1, hi)
+        if r1.ok {
+            return r1
+        }
+    }
+    e2 := bracket_end(b, pos, hi, true, false, 1)
+    if e2 >= 0 {
+        r2 := try_sym_at(b, e2, hi)
+        if r2.ok {
+            return r2
+        }
+    }
+    e3 := bracket_end(b, pos, hi, false, true, 1)
+    if e3 >= 0 {
+        r3 := try_sym_at(b, e3, hi)
+        if r3.ok {
+            return r3
+        }
+    }
+    e4 := bracket_end(b, pos, hi, false, false, 1)
+    if e4 >= 0 {
+        r4 := try_sym_at(b, e4, hi)
+        if r4.ok {
+            return r4
+        }
+    }
+    e5 := bracket_end(b, pos, hi, true, true, 0)
+    if e5 >= 0 {
+        r5 := try_sym_at(b, e5, hi)
+        if r5.ok {
+            return r5
+        }
+    }
+    e6 := bracket_end(b, pos, hi, true, false, 0)
+    if e6 >= 0 {
+        r6 := try_sym_at(b, e6, hi)
+        if r6.ok {
+            return r6
+        }
+    }
+    return try_sym_at(b, pos, hi)
+}
+
+struct UndefRes {
+    matched: bool
+    sym: string
+    has_frm: bool
+    frm: string
+    weak_group: bool
+}
+
+fn apply_from(b: []u8, sr: SymRes, hi: int, weak_group: bool) -> UndefRes {
+    mut has_frm := false
+    mut frm := ""
+    end := sr.endpos
+    if matches_at(b, end, " (from ") {
+        p := math.sat_add(end, 7)
+        q := nonws_run_end(b, p, hi)
+        mut last := -1
+        mut i := p
+        for _ in 0..b.len {
+            if i < 0 || i >= q || i >= b.len {
+                break
+            }
+            if b[i] == u8(41) {
+                last = i
+            }
+            i = math.sat_add(i, 1)
+        }
+        if last >= math.sat_add(p, 1) {
+            has_frm = true
+            frm = bytes_to_string(b, p, last)
+        }
+    }
+    return UndefRes{matched: true, sym: sr.sym.clone(), has_frm: has_frm,
+        frm: frm, weak_group: weak_group}
+}
+
+fn parse_undef(b: []u8, lo: int, hi: int) -> UndefRes {
+    no := UndefRes{matched: false, sym: "", has_frm: false, frm: "",
+        weak_group: false}
+    mut pos := lo
+    pos = skip_ws(b, pos, hi)
+    pos = hexlower_run_end(b, pos, hi)
+    pos = skip_ws(b, pos, hi)
+    if !matches_at(b, pos, "(undefined)") {
+        return no
+    }
+    pos = math.sat_add(pos, 11)
+    pos = skip_ws(b, pos, hi)
+    if matches_at(b, pos, "weak ") {
+        r := try_tail(b, math.sat_add(pos, 5), hi)
+        if r.ok {
+            return apply_from(b, r, hi, true)
+        }
+    }
+    r2 := try_tail(b, pos, hi)
+    if r2.ok {
+        return apply_from(b, r2, hi, false)
+    }
+    return no
+}
+
+fn range_of(b: []u8) -> Range2 {
+    mut lo := 0
+    lo = skip_ws(b, 0, b.len)
+    mut hi := b.len
+    for _ in 0..b.len {
+        if hi <= lo {
+            break
+        }
+        idx := math.sat_sub(hi, 1)
+        if idx < 0 || idx >= b.len {
+            break
+        }
+        if !is_ws(b[idx]) {
+            break
+        }
+        hi = idx
+    }
+    return Range2{lo: lo, hi: hi}
+}
+
+struct Range2 {
+    lo: int
+    hi: int
+}
+
+fn alt1_end(b: []u8, start: int) -> int {
+    if ubyte(b, start) != u8(40) {
+        return -1
+    }
+    mut p := math.sat_add(start, 1)
+    if !matches_at(b, p, "__") {
+        return -1
+    }
+    p = math.sat_add(p, 2)
+    mut q := word_run_end(b, p, b.len)
+    if q <= p {
+        return -1
+    }
+    p = q
+    if ubyte(b, p) != u8(44) {
+        return -1
+    }
+    p = math.sat_add(p, 1)
+    if !matches_at(b, p, "__") {
+        return -1
+    }
+    p = math.sat_add(p, 2)
+    q = word_run_end(b, p, b.len)
+    if q <= p {
+        return -1
+    }
+    p = q
+    if ubyte(b, p) != u8(41) {
+        return -1
+    }
+    return math.sat_add(p, 1)
+}
+
+fn try_export_capture(b: []u8, p: int) -> TokRes {
+    no := TokRes{ok: false, tok: ""}
+    if ubyte(b, p) == u8(91) {
+        q := word_run_end(b, math.sat_add(p, 1), b.len)
+        if q > math.sat_add(p, 1) && ubyte(b, q) == u8(93) &&
+                ubyte(b, math.sat_add(q, 1)) == u8(32) {
+            tstart := math.sat_add(q, 2)
+            tend := nonws_run_end(b, tstart, b.len)
+            if tend > tstart {
+                return TokRes{ok: true,
+                    tok: bytes_to_string(b, tstart, tend)}
+            }
+        }
+    }
+    tend2 := nonws_run_end(b, p, b.len)
+    if tend2 > p {
+        return TokRes{ok: true, tok: bytes_to_string(b, p, tend2)}
+    }
+    return no
+}
+
+fn match_export(b: []u8) -> TokRes {
+    no := TokRes{ok: false, tok: ""}
+    for start in 0..b.len {
+        mut pend := -1
+        v1 := alt1_end(b, start)
+        if v1 >= 0 {
+            pend = v1
+        }
+        if pend < 0 && matches_at(b, start, "(indirect)") {
+            pend = math.sat_add(start, 10)
+        }
+        if pend < 0 && matches_at(b, start, "(absolute)") {
+            pend = math.sat_add(start, 10)
+        }
+        if pend >= 0 {
+            mut p := math.sat_sub(b.len, 9)
+            for _ in 0..b.len {
+                if p < pend {
+                    break
+                }
+                if matches_at(b, p, "external ") {
+                    r := try_export_capture(b, math.sat_add(p, 9))
+                    if r.ok {
+                        return r
+                    }
+                }
+                p = math.sat_sub(p, 1)
+            }
+        }
+    }
+    return no
+}
+
+struct FixRes {
+    matched: bool
+    sec: string
+    typ: string
+    sym: string
+}
+
+fn parse_fixup(line: string) -> FixRes {
+    no := FixRes{matched: false, sec: "", typ: "", sym: ""}
+    b := []u8(line)
+    mut pos := 0
+    pos = skip_ws(b, pos, b.len)
+    t1e := nonws_run_end(b, pos, b.len)
+    if t1e <= pos {
+        return no
+    }
+    pos = t1e
+    if pos >= b.len {
+        return no
+    }
+    pos = skip_ws(b, pos, b.len)
+    s2 := pos
+    t2e := nonws_run_end(b, pos, b.len)
+    if t2e <= s2 {
+        return no
+    }
+    sec := bytes_to_string(b, s2, t2e)
+    pos = t2e
+    if pos >= b.len {
+        return no
+    }
+    pos = skip_ws(b, pos, b.len)
+    s3 := pos
+    t3e := nonws_run_end(b, pos, b.len)
+    if t3e <= s3 {
+        return no
+    }
+    if !matches_at(b, s3, "0x") {
+        return no
+    }
+    mut k := math.sat_add(s3, 2)
+    mut hexok := true
+    for _ in 0..b.len {
+        if k >= t3e {
+            break
+        }
+        idx := k
+        if idx < 0 || idx >= b.len {
+            hexok = false
+            break
+        }
+        if !is_hex(b[idx]) {
+            hexok = false
+            break
+        }
+        k = math.sat_add(k, 1)
+    }
+    if !hexok || math.sat_sub(t3e, s3) < 3 {
+        return no
+    }
+    pos = t3e
+    if pos >= b.len {
+        return no
+    }
+    pos = skip_ws(b, pos, b.len)
+    s4 := pos
+    t4e := nonws_run_end(b, pos, b.len)
+    if t4e <= s4 {
+        return no
+    }
+    typ := bytes_to_string(b, s4, t4e)
+    pos = t4e
+    if pos >= b.len {
+        return no
+    }
+    pos = skip_ws(b, pos, b.len)
+    s5 := pos
+    t5e := nonws_run_end(b, pos, b.len)
+    if t5e <= s5 {
+        return no
+    }
+    tgt := bytes_to_string(b, s5, t5e)
+    tb := []u8(tgt)
+    mut last := -1
+    for i in 0..tb.len {
+        if tb[i] == u8(47) {
+            last = i
+        }
+    }
+    sym := substr_from(tgt.clone(), math.sat_add(last, 1), tb.len)
+    return FixRes{matched: true, sec: sec, typ: typ, sym: sym}
+}
+
+struct DepsRes {
+    deps: [..]string
+    reexports: [..]string
+}
+
+fn parse_otool(lines: []string) -> Result[DepsRes, Fail] {
+    mut deps := [..]string{}
+    mut reexports := [..]string{}
+    for k in 0..lines.len {
+        line := str_at(lines, k)
+        m := match_cmd_word(line.clone())
+        if m.ok && is_lc_dep(m.tok.clone()) {
+            if math.sat_add(k, 2) >= lines.len {
+                return Err(fail("IndexError: list index out of range"))
+            }
+            nline := str_at(lines, math.sat_add(k, 2))
+            n := match_name_word(nline.clone())
+            if n.ok {
+                deps.push(n.tok.clone())
+                if m.tok == "LC_REEXPORT_DYLIB" {
+                    reexports.push(n.tok.clone())
+                }
+            }
+        }
+    }
+    return DepsRes{deps: deps, reexports: reexports}
+}
+
+struct NmRes {
+    exports: [..]string
+    undef: [..]Undef
+}
+
+fn parse_nm(lines: []string) -> NmRes {
+    mut exports := [..]string{}
+    mut undef := [..]Undef{}
+    for li in 0..lines.len {
+        line := str_at(lines, li)
+        b := []u8(line)
+        mut handled := false
+        if contains_sub(b, "(undefined)") {
+            rg := range_of(b)
+            ur := parse_undef(b, rg.lo, rg.hi)
+            if ur.matched {
+                weakflag := ur.weak_group ||
+                    contains_sub(b, "weak")
+                undef.push(Undef{sym: ur.sym.clone(), has_frm: ur.has_frm,
+                    frm: ur.frm.clone(), weak: weakflag})
+                handled = true
+            }
+        }
+        if !handled {
+            if !contains_sub(b, "non-external") {
+                er := match_export(b)
+                if er.ok && !contains_str(exports, er.tok.clone()) {
+                    exports.push(er.tok.clone())
+                }
+            }
+        }
+    }
+    return NmRes{exports: exports, undef: undef}
+}
+
+struct DyldRes {
+    loadtime: [..]string
+    lazy: [..]string
+}
+
+fn parse_dyld(lines: []string) -> DyldRes {
+    mut loadtime := [..]string{}
+    mut lazy := [..]string{}
+    for li in 0..lines.len {
+        line := str_at(lines, li)
+        fr := parse_fixup(line.clone())
+        if fr.matched {
+            if contains_sub([]u8(fr.typ.clone()), "lazy") ||
+                    fr.sec == "__la_symbol_ptr" {
+                if !contains_str(lazy.clone(), fr.sym.clone()) {
+                    lazy.push(fr.sym.clone())
+                }
+            } else if fr.typ == "bind" ||
+                    contains_sub([]u8(fr.sec.clone()), "got") ||
+                    fr.sec == "__nl_symbol_ptr" {
+                if !contains_str(loadtime.clone(), fr.sym.clone()) {
+                    loadtime.push(fr.sym.clone())
+                }
+            }
+        }
+    }
+    return DyldRes{loadtime: loadtime, lazy: lazy}
+}
+
+struct Img {
+    install: string
+    missing: bool
+    deps: [..]string
+    reexports: [..]string
+    exports: [..]string
+    undef: [..]Undef
+    loadtime: [..]string
+    lazy: [..]string
+}
+
+fn find_img(imgs: []Img, install: string) -> int {
+    for i in 0..imgs.len {
+        if imgs[i].install == install {
+            return i
+        }
+    }
+    return -1
+}
+
+fn img_has_export(imgs: []Img, idx: int, sym: string) -> bool {
+    if idx < 0 || idx >= imgs.len {
+        return false
+    }
+    return contains_str(imgs[idx].exports, sym.clone())
+}
+
+fn exported(imgs: []Img, inst: string, sym: string) -> bool {
+    mut seen := [..]string{}
+    mut stack := [..]string{}
+    stack.push(inst.clone())
+    for _ in 0..100000000 {
+        if stack.len == 0 {
+            break
+        }
+        mut cur := ""
+        switch stack.pop() {
+            case Some(v):
+                cur = v.clone()
+            case None:
+                cur = ""
+        }
+        if contains_str(seen, cur.clone()) {
+            continue
+        }
+        seen.push(cur.clone())
+        idx := find_img(imgs, cur.clone())
+        if idx < 0 {
+            continue
+        }
+        if img_has_export(imgs, idx, sym.clone()) {
+            return true
+        }
+        if idx >= 0 && idx < imgs.len {
+            with rex := imgs[idx].reexports {
+                for ri in 0..rex.len {
+                    stack.push(str_at(rex, ri))
+                }
+            }
+        }
+    }
+    return false
+}
+
+fn any_exports(imgs: []Img, sym: string) -> bool {
+    for i in 0..imgs.len {
+        if img_has_export(imgs, i, sym.clone()) {
+            return true
+        }
+    }
+    return false
+}
+
+fn proc_trace_text(bin: string, e: proc.Error) -> string {
+    switch e.clone() {
+        case proc.Error.NotFound(b):
+            return "FileNotFoundError: [Errno 2] No such file or directory: {py_repr(b)}"
+        case proc.Error.BadDir(d):
+            return "FileNotFoundError: [Errno 2] No such file or directory: {py_repr(d.clone())}"
+        case proc.Error.NotPermitted:
+            return "PermissionError: [Errno 13] Permission denied: {py_repr(bin.clone())}"
+        case proc.Error.FailedToStart:
+            return "OSError: [Errno 5] Input/output error: {py_repr(bin.clone())}"
+        case proc.Error.OutOfMemory:
+            return "OSError: [Errno 12] Cannot allocate memory: {py_repr(bin.clone())}"
+    }
+}
+
+fn run_tool_text(bin: string, args: [..]string) -> Result[string, Fail] {
+    switch proc.run(proc.Cmd{bin: bin.clone(), args: args.clone(), dir: None,
+            input: ""}) {
+        case Ok(r):
+            return r.stdout.clone()
+        case Err(e):
+            return Err(fail(proc_trace_text(bin.clone(), e.clone())))
+    }
+}
+
+struct StatRes {
+    kind: u64
+    ok: bool
+}
+
+fn lstat_kind(path: string) -> StatRes {
+    unk := StatRes{kind: u64(4), ok: false}
+    switch proc.run(proc.Cmd{bin: "/usr/bin/stat",
+            args: list("-f", "%p", "--", path.clone()), dir: None, input: ""}) {
+        case Ok(r):
+            if r.stdout.len == 0 {
+                return unk
+            }
+            so := r.stdout.clone()
+            b := []u8(so)
+            mut v := u64(0)
+            mut i := 0
+            for _ in 0..b.len {
+                if i < 0 || i >= b.len {
+                    break
+                }
+                c := b[i]
+                if c >= u8(48) && c <= u8(55) {
+                    v = math.sat_add(math.sat_mul(v, u64(8)), u64(int(c) - 48))
+                } else {
+                    break
+                }
+                i = math.sat_add(i, 1)
+            }
+            t := v & u64(61440)
+            mut kind := u64(3)
+            if t == u64(16384) {
+                kind = u64(0)
+            } else if t == u64(40960) {
+                kind = u64(1)
+            } else if t == u64(32768) {
+                kind = u64(2)
+            }
+            return StatRes{kind: kind, ok: true}
+        case Err(_):
+            return unk
+    }
+}
+
+fn trim_one_nl(s: string) -> string {
+    b := []u8(s)
+    if b.len > 0 && b[b.len - 1] == u8(10) {
+        return substr_from(s.clone(), 0, math.sat_sub(b.len, 1))
+    }
+    return s.clone()
+}
+
+fn readlink_str(path: string) -> string {
+    switch proc.run(proc.Cmd{bin: "/usr/bin/readlink",
+            args: list("--", path.clone()), dir: None, input: ""}) {
+        case Ok(r):
+            return trim_one_nl(r.stdout.clone())
+        case Err(_):
+            return ""
+    }
+}
+
+fn dir_raw(s: string) -> string {
+    b := []u8(s)
+    mut last := -1
+    for i in 0..b.len {
+        if b[i] == u8(47) {
+            last = i
+        }
+    }
+    if last < 0 {
+        return "."
+    }
+    if last == 0 {
+        return "/"
+    }
+    return substr_from(s.clone(), 0, last)
+}
+
+fn join_raw(a: string, b: string) -> string {
+    ab := []u8(a)
+    mut sb := strings.Builder.with_cap(32)
+    sb.write(a.clone())
+    if ab.len == 0 || ab[ab.len - 1] != u8(47) {
+        sb.write("/")
+    }
+    sb.write(b)
+    return sb.finish()
+}
+
+fn exists_follow(path: string) -> bool {
+    mut cur := path.clone()
+    for _ in 0..40 {
+        st := lstat_kind(cur.clone())
+        if !st.ok {
+            return false
+        }
+        if st.kind != u64(1) {
+            return true
+        }
+        tgt := readlink_str(cur.clone())
+        if tgt.len == 0 {
+            return false
+        }
+        tb := []u8(tgt)
+        if tb.len > 0 && tb[0] == u8(47) {
+            cur = tgt.clone()
+        } else {
+            cur = join_raw(dir_raw(cur.clone()), tgt.clone())
+        }
+    }
+    return false
+}
+
+struct Entry {
+    sym: string
+    has_frm: bool
+    frm: string
+    where2: [..]string
+}
+
+struct Group {
+    key: string
+    entries: [..]Entry
+}
+
+fn group_add(mut groups: [..]Group, key: string, e: Entry) {
+    for i in 0..groups.len {
+        if groups[i].key == key {
+            groups[i].entries.push(e.clone())
+            return
+        }
+    }
+    mut g := Group{key: key.clone(), entries: [..]Entry{}}
+    g.entries.push(e.clone())
+    groups.push(own g)
+}
+
+fn group_count(groups: []Group, idx: int) -> int {
+    if idx < 0 || idx >= groups.len {
+        return 0
+    }
+    return groups[idx].entries.len
+}
+
+fn group_order(groups: []Group) -> [..]int {
+    mut out := [..]int{}
+    for i in 0..groups.len {
+        out.push(i)
+    }
+    for i in 1..out.len {
+        mut j := i
+        for _ in 0..i {
+            if j == 0 {
+                break
+            }
+            prev := out[j - 1]
+            cur := out[j]
+            mut gt := false
+            if prev >= 0 && prev < groups.len && cur >= 0 && cur < groups.len {
+                gt = group_count(groups, cur) > group_count(groups, prev)
+            }
+            if gt {
+                t := out[j]
+                out[j] = out[j - 1]
+                out[j - 1] = t
+                j -= 1
+            } else {
+                break
+            }
+        }
+    }
+    return out
+}
+
+fn cmp_str_list(a: []string, b: []string) -> int {
+    mut n := a.len
+    if b.len < n {
+        n = b.len
+    }
+    for i in 0..n {
+        c := cmp_str(str_at(a, i), str_at(b, i))
+        if c != 0 {
+            return c
+        }
+    }
+    if a.len < b.len {
+        return -1
+    }
+    if a.len > b.len {
+        return 1
+    }
+    return 0
+}
+
+fn cmp_entry(a: Entry, b: Entry) -> int {
+    c := cmp_str(a.sym.clone(), b.sym.clone())
+    if c != 0 {
+        return c
+    }
+    if a.has_frm && b.has_frm {
+        c2 := cmp_str(a.frm.clone(), b.frm.clone())
+        if c2 != 0 {
+            return c2
+        }
+    } else if a.has_frm && !b.has_frm {
+        return 1
+    } else if !a.has_frm && b.has_frm {
+        return -1
+    }
+    return cmp_str_list(a.where2, b.where2)
+}
+
+fn sort_entries(entries: []Entry) -> [..]Entry {
+    mut out := [..]Entry{}
+    for i in 0..entries.len {
+        out.push(entries[i].clone())
+    }
+    for i in 1..out.len {
+        mut j := i
+        for _ in 0..i {
+            if j == 0 {
+                break
+            }
+            prev := out[j - 1].clone()
+            cur := out[j].clone()
+            if cmp_entry(prev, cur) > 0 {
+                t := out[j].clone()
+                out[j] = out[j - 1].clone()
+                out[j - 1] = t
+                j -= 1
+            } else {
+                break
+            }
+        }
+    }
+    return out
+}
+
+fn stem_of(base: string) -> string {
+    b := []u8(base)
+    mut dot := -1
+    for i in 0..b.len {
+        if b[i] == u8(46) && dot < 0 {
+            dot = i
+            break
+        }
+    }
+    if dot < 0 {
+        return base.clone()
+    }
+    return substr_from(base.clone(), 0, dot)
+}
+
+fn remove_first_lib(s: string) -> string {
+    b := []u8(s)
+    mut idx := -1
+    for i in 0..b.len {
+        if matches_at(b, i, "lib") {
+            idx = i
+            break
+        }
+    }
+    if idx < 0 {
+        return s.clone()
+    }
+    mut sb := strings.Builder.with_cap(32)
+    sb.write(slice_b(b, 0, idx))
+    sb.write(slice_b(b, math.sat_add(idx, 3), b.len))
+    return sb.finish()
+}
+
+struct ResFound {
+    found: bool
+    val: string
+}
+
+fn resolve_ord(keys: []string, vals: []string, frm: string) -> ResFound {
+    for i in 0..keys.len {
+        bname := str_at(keys, i)
+        stem := stem_of(bname.clone())
+        stripped := remove_first_lib(stem.clone())
+        if frm == stem || frm == stripped || frm == bname {
+            return ResFound{found: true, val: str_at(vals, i)}
+        }
+    }
+    return ResFound{found: false, val: ""}
+}
+
+fn pop_str(mut xs: [..]string) -> Option[string] {
+    if xs.len == 0 {
+        return None
+    }
+    return xs.pop()
+}
+
+fn where_repr(where2: []string) -> string {
+    mut sb := strings.Builder.with_cap(32)
+    sb.write("[")
+    for i in 0..where2.len {
+        if i > 0 {
+            sb.write(", ")
+        }
+        sb.write(py_repr(str_at(where2, i)))
+    }
+    sb.write("]")
+    return sb.finish()
+}
+
+fn write_entry(mut sb: strings.Builder, e: Entry) {
+    mut frm_disp := "None"
+    if e.has_frm {
+        frm_disp = e.frm.clone()
+    }
+    mut line := strings.Builder.with_cap(64)
+    line.write("     {e.sym.clone()}  (from {frm_disp})")
+    if e.where2.len > 0 {
+        line.write("  [exists in {where_repr(e.where2)}]")
+    }
+    sb.write(line.finish())
+    sb.write("\n")
+}
+
+fn int_at(xs: []int, idx: int) -> int {
+    if idx < 0 || idx >= xs.len {
+        return -1
+    }
+    return xs[idx]
+}
+
+fn total_entries(groups: []Group) -> int {
+    mut total := 0
+    mut i := 0
+    for _ in 0..groups.len {
+        if i < 0 || i >= groups.len {
+            break
+        }
+        total = math.sat_add(total, group_count(groups, i))
+        i = math.sat_add(i, 1)
+    }
+    return total
+}
+
+fn load_all(root: string, argv: []string) -> Result[[..]Img, Fail] {
+    mut imgs := [..]Img{}
+    mut stack := [..]string{}
+    nroots := math.sat_sub(argv.len, 2)
+    mut ri := 0
+    for _ in 0..nroots {
+        idx := math.sat_sub(math.sat_sub(nroots, 1), ri)
+        if idx >= 0 && idx < nroots {
+            stack.push(str_at(argv, math.sat_add(idx, 2)))
+        }
+        ri = math.sat_add(ri, 1)
+    }
+    for _ in 0..100000000 {
+        if stack.len == 0 {
+            break
+        }
+        mut install := ""
+        switch pop_str(mut stack) {
+            case Some(v):
+                install = v.clone()
+            case None:
+                install = ""
+        }
+        if find_img(imgs, install.clone()) >= 0 {
+            continue
+        }
+        path := concat2(root.clone(), install.clone())
+        if !exists_follow(path.clone()) {
+            imgs.push(Img{install: install.clone(), missing: true,
+                deps: [..]string{}, reexports: [..]string{},
+                exports: [..]string{}, undef: [..]Undef{},
+                loadtime: [..]string{}, lazy: [..]string{}})
+            continue
+        }
+        oto := run_tool_text("otool", list("-l", path.clone()))?
+        dres := parse_otool(split_lines(oto))?
+        nmt := run_tool_text("nm", list("-m", path.clone()))?
+        nres := parse_nm(split_lines(nmt))
+        dyt := run_tool_text("dyld_info", list("-fixups", path.clone()))?
+        yres := parse_dyld(split_lines(dyt))
+        imgs.push(Img{install: install.clone(), missing: false,
+            deps: dres.deps.clone(), reexports: dres.reexports,
+            exports: nres.exports, undef: nres.undef.clone(),
+            loadtime: yres.loadtime.clone(), lazy: yres.lazy.clone()})
+        mut di := dres.deps.len
+        for _ in 0..dres.deps.len {
+            di = math.sat_sub(di, 1)
+            if di < 0 || di >= dres.deps.len {
+                break
+            }
+            stack.push(str_at(dres.deps, di))
+        }
+    }
+    return imgs
+}
+
+struct ClassRes {
+    loadbad: [..]Group
+    lazybad: [..]Group
+    weakbad: int
+}
+
+fn classify(imgs: []Img) -> ClassRes {
+    mut loadsyms := [..]string{}
+    mut lazysyms := [..]string{}
+    for i in 0..imgs.len {
+        lt := imgs[i].loadtime.clone()
+        for k in 0..lt.len {
+            v := str_at(lt, k)
+            if !contains_str(loadsyms, v.clone()) {
+                loadsyms.push(v.clone())
+            }
+        }
+        lz := imgs[i].lazy.clone()
+        for k in 0..lz.len {
+            v := str_at(lz, k)
+            if !contains_str(lazysyms, v.clone()) {
+                lazysyms.push(v.clone())
+            }
+        }
+    }
+    mut names := [..]string{}
+    for i in 0..imgs.len {
+        names.push(imgs[i].install.clone())
+    }
+    order := sorted_name_indices(names)
+    mut loadbad := [..]Group{}
+    mut lazybad := [..]Group{}
+    mut weakbad := 0
+    mut oi := 0
+    for _ in 0..order.len {
+        if oi < 0 || oi >= order.len {
+            break
+        }
+        ii := int_at(order, oi)
+        oi = math.sat_add(oi, 1)
+        if ii < 0 || ii >= imgs.len {
+            continue
+        }
+        if imgs[ii].missing {
+            continue
+        }
+        mut ordkeys := [..]string{}
+        mut ordvals := [..]string{}
+        with deps := imgs[ii].deps {
+            mut di := 0
+            for _ in 0..deps.len {
+                if di < 0 || di >= deps.len {
+                    break
+                }
+                dep := str_at(deps, di)
+                di = math.sat_add(di, 1)
+                bname := short_name(dep.clone())
+                mut found_at := -1
+                for k in 0..ordkeys.len {
+                    if str_at(ordkeys, k) == bname {
+                        found_at = k
+                        break
+                    }
+                }
+                if found_at >= 0 && found_at < ordvals.len {
+                    ordvals[found_at] = dep.clone()
+                } else if found_at < 0 {
+                    ordkeys.push(bname.clone())
+                    ordvals.push(dep.clone())
+                }
+            }
+        }
+        undefs := imgs[ii].undef.clone()
+        inst_key := short_name(imgs[ii].install.clone())
+        mut ui := 0
+        for _ in 0..undefs.len {
+            if ui < 0 || ui >= undefs.len {
+                break
+            }
+            u := undefs[ui].clone()
+            ui = math.sat_add(ui, 1)
+            if u.sym == "dyld_stub_binder" {
+                continue
+            }
+            if !contains_str(loadsyms, u.sym.clone()) &&
+                    !contains_str(lazysyms, u.sym.clone()) {
+                continue
+            }
+            mut ok := false
+            if !u.has_frm || u.frm == "dynamically" || u.frm == "flat" {
+                ok = any_exports(imgs, u.sym.clone())
+            } else if u.frm == "executable" {
+                ok = true
+            } else {
+                rr := resolve_ord(ordkeys, ordvals,
+                    u.frm.clone())
+                if rr.found && rr.val.len > 0 {
+                    ok = exported(imgs, rr.val.clone(), u.sym.clone())
+                } else {
+                    ok = false
+                }
+            }
+            if !ok {
+                if u.weak {
+                    weakbad = math.sat_add(weakbad, 1)
+                } else {
+                    mut where2 := [..]string{}
+                    for wi in 0..imgs.len {
+                        if where2.len >= 2 {
+                            break
+                        }
+                        if img_has_export(imgs, wi, u.sym.clone()) {
+                            where2.push(short_name(imgs[wi].install.clone()))
+                        }
+                    }
+                    entry := Entry{sym: u.sym.clone(), has_frm: u.has_frm,
+                        frm: u.frm.clone(), where2: where2}
+                    if contains_str(lazysyms, u.sym.clone()) &&
+                            !contains_str(loadsyms, u.sym.clone()) {
+                        group_add(mut lazybad, inst_key.clone(), entry)
+                    } else {
+                        group_add(mut loadbad, inst_key.clone(), entry)
+                    }
+                }
+            }
+        }
+    }
+    return ClassRes{loadbad: loadbad, lazybad: lazybad, weakbad: weakbad}
+}
+
+fn render_text(imgs: []Img, own cls: ClassRes) -> string {
+    loadbad := cls.loadbad
+    lazybad := cls.lazybad
+    weakbad := cls.weakbad
+    loadn := total_entries(loadbad)
+    lazyn := total_entries(lazybad)
+    mut names := [..]string{}
+    for i in 0..imgs.len {
+        names.push(imgs[i].install.clone())
+    }
+    order := sorted_name_indices(names)
+    mut out := strings.Builder.with_cap(2048)
+    out.write("images: {imgs.len}\n")
+    out.write("MISSING LIBS:\n")
+    mut oi := 0
+    for _ in 0..order.len {
+        if oi < 0 || oi >= order.len {
+            break
+        }
+        ii := int_at(order, oi)
+        oi = math.sat_add(oi, 1)
+        if ii < 0 || ii >= imgs.len {
+            continue
+        }
+        if !imgs[ii].missing {
+            continue
+        }
+        k := imgs[ii].install.clone()
+        mut who := [..]string{}
+        for wi in 0..imgs.len {
+            if contains_str(imgs[wi].deps, k.clone()) {
+                who.push(short_name(imgs[wi].install.clone()))
+            }
+        }
+        joined := trunc_cps(join_strs(who.clone(), ","), 200)
+        out.write("  {k} <- {joined}\n")
+    }
+    out.write("LOAD-TIME UNRESOLVED (non-weak): {loadn}\n")
+    lorder := group_order(loadbad)
+    mut li := 0
+    for _ in 0..lorder.len {
+        if li < 0 || li >= lorder.len {
+            break
+        }
+        gi := int_at(lorder, li)
+        li = math.sat_add(li, 1)
+        if gi < 0 || gi >= loadbad.len {
+            continue
+        }
+        gkey := loadbad[gi].key.clone()
+        gcount := group_count(loadbad, gi)
+        out.write("  {gkey}: {gcount}\n")
+        ents := sort_entries(loadbad[gi].entries.clone())
+        mut shown := 0
+        mut ei := 0
+        for _ in 0..ents.len {
+            if shown >= 40 {
+                break
+            }
+            if ei < 0 || ei >= ents.len {
+                break
+            }
+            write_entry(mut out, ents[ei].clone())
+            ei = math.sat_add(ei, 1)
+            shown = math.sat_add(shown, 1)
+        }
+    }
+    out.write("LAZY UNRESOLVED (warning): {lazyn}  weak-unresolved: {weakbad}\n")
+    zorder := group_order(lazybad)
+    mut zi := 0
+    for _ in 0..zorder.len {
+        if zi < 0 || zi >= zorder.len {
+            break
+        }
+        gi := int_at(zorder, zi)
+        zi = math.sat_add(zi, 1)
+        if gi < 0 || gi >= lazybad.len {
+            continue
+        }
+        gkey := lazybad[gi].key.clone()
+        gcount := group_count(lazybad, gi)
+        out.write("  {gkey}: {gcount}\n")
+        ents := sort_entries(lazybad[gi].entries.clone())
+        mut shown := 0
+        mut ei := 0
+        for _ in 0..ents.len {
+            if shown >= 15 {
+                break
+            }
+            if ei < 0 || ei >= ents.len {
+                break
+            }
+            write_entry(mut out, ents[ei].clone())
+            ei = math.sat_add(ei, 1)
+            shown = math.sat_add(shown, 1)
+        }
+    }
+    return out.finish()
+}
+
+fn run(argv: []string) -> Result[int in 0..=255, Fail] {
+    if argv.len < 2 {
+        return Err(fail("IndexError: list index out of range"))
+    }
+    root := str_at(argv, 1)
+    imgs := load_all(root.clone(), argv)?
+    cls := classify(imgs)
+    loadn := total_entries(cls.loadbad)
+    text := render_text(imgs, own cls)
+    tb := []u8(text)
+    print(substr_from(text.clone(), 0, math.sat_sub(tb.len, 1)))
+    if loadn > 0 {
+        return 1
+    }
+    return 0
+}
+
+fn main() {
+    argv := os.args()
+    result := run(argv)
+    switch result {
+        case Ok(code):
+            if code < 0 || code > 255 {
+                os.exit(1)
+            }
+            os.exit(code)
+        case Err(Fail.Msg(m)):
+            eprint("{m}")
+            os.exit(1)
+    }
+}

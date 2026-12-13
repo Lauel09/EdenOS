@@ -8,9 +8,9 @@ metadata:
   modified: 2026-12-10T10:18:45.442Z
 ---
 
-SUPERSEDED 2026-12-12 by canon.md: commit atomically at every verified lane gate (Docs/CANON.md Phase 0.4).
+SUPERSEDED 2026-12-12 by [[canon]]: atomic commit per verified gate.
 
-Old rule: In /Users/solus/Documents/eden/eden-os, do not commit after each fix or worker lane; commits happen only on milestones (ROADMAP.md milestones / gate passes). Do not offer per-lane commits.
+In /Users/solus/Documents/eden/eden-os, do not commit after each fix or worker lane; commits happen only on milestones (ROADMAP.md milestones / gate passes). Do not offer per-lane commits.
 
 **Why:** user said "We only commit on milestones" (2026-12-10) when offered three per-lane commits.
 

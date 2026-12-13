@@ -1,0 +1,366 @@
+// PE32+ parser for verify (patterns from the pe port).
+use std.strings
+
+fn machine_name(m: u64) -> string {
+    if m == u64(0x8664) {
+        return "x86_64"
+    }
+    if m == u64(0xAA64) {
+        return "aarch64"
+    }
+    if m == u64(0x014C) {
+        return "i386"
+    }
+    if m == u64(0x01C4) {
+        return "arm"
+    }
+    if m == u64(0x5064) {
+        return "riscv64"
+    }
+    if m == u64(0x6264) {
+        return "loongarch64"
+    }
+    return ""
+}
+
+fn subsystem_name(v: u64) -> string {
+    if v == u64(10) {
+        return "efi_application"
+    }
+    if v == u64(11) {
+        return "efi_boot_service_driver"
+    }
+    if v == u64(12) {
+        return "efi_runtime_driver"
+    }
+    if v == u64(13) {
+        return "efi_rom"
+    }
+    return "unknown-{v}"
+}
+
+fn dir_name(i: int) -> string {
+    if i == 0 {
+        return "export"
+    }
+    if i == 1 {
+        return "import"
+    }
+    if i == 2 {
+        return "resource"
+    }
+    if i == 3 {
+        return "exception"
+    }
+    if i == 4 {
+        return "certificate"
+    }
+    if i == 5 {
+        return "relocation"
+    }
+    if i == 6 {
+        return "debug"
+    }
+    if i == 7 {
+        return "architecture"
+    }
+    if i == 8 {
+        return "global_ptr"
+    }
+    if i == 9 {
+        return "tls"
+    }
+    if i == 10 {
+        return "load_config"
+    }
+    if i == 11 {
+        return "bound_import"
+    }
+    if i == 12 {
+        return "iat"
+    }
+    if i == 13 {
+        return "delay_import"
+    }
+    if i == 14 {
+        return "com_descriptor"
+    }
+    return "reserved"
+}
+
+struct PeSection {
+    name: string
+    vsize: u64
+    vaddr: u64
+    rawsize: u64
+    rawptr: u64
+    exec: bool
+}
+
+struct PeDirEnt {
+    idx: int
+    name: string
+    rva: u64
+    size: u64
+}
+
+struct PeInfo {
+    file: string
+    machine: u64
+    mname: string
+    subsystem: u64
+    sname: string
+    uefi: bool
+    entry_rva: u64
+    entry_section: string
+    image_base: u64
+    image_size: u64
+    size_of_headers: u64
+    section_align: u64
+    file_align: u64
+    characteristics: u64
+    exec_image: bool
+    dll: bool
+    sections: [..]PeSection
+    dirs: [..]PeDirEnt
+    nbytes: int
+}
+
+fn default_pe_info() -> PeInfo {
+    return PeInfo{file: "", machine: u64(0), mname: "", subsystem: u64(0),
+        sname: "", uefi: false, entry_rva: u64(0), entry_section: "",
+        image_base: u64(0), image_size: u64(0), size_of_headers: u64(0),
+        section_align: u64(0), file_align: u64(0), characteristics: u64(0),
+        exec_image: false, dll: false, sections: [..]PeSection{},
+        dirs: [..]PeDirEnt{}, nbytes: 0}
+}
+
+fn parse_pe(data: string) -> Result[PeInfo, Fail] {
+    b := []u8(data)
+    len_n := b.len
+    if len_n < 64 {
+        return Err(fail("file is {len_n} bytes, too small to hold a DOS header"))
+    }
+    if !(b[0] == u8(77) && b[1] == u8(90)) {
+        return Err(fail("missing the DOS 'MZ' signature: not a PE image"))
+    }
+    len_u := u64(len_n & 2147483647)
+    e_lfanew := rd32(b, u64(0x3C))
+    if e_lfanew < u64(0x40) || e_lfanew.sat_add(u64(4)) > len_u {
+        return Err(fail("PE header offset {e_lfanew} is outside the file"))
+    }
+    if e_lfanew > u64(2147483647) {
+        return Err(fail("PE header offset {e_lfanew} is outside the file"))
+    }
+    eoff := int(e_lfanew)
+    if eoff < 0 || eoff > len_n || 4 > len_n - eoff {
+        return Err(fail("PE header offset {e_lfanew} is outside the file"))
+    }
+    if !(b[eoff] == u8(80) && b[eoff + 1] == u8(69) && b[eoff + 2] == u8(0) && b[eoff + 3] == u8(0)) {
+        return Err(fail("no 'PE\\0\\0' signature at offset {e_lfanew}"))
+    }
+    coff := e_lfanew.sat_add(u64(4))
+    if coff.sat_add(u64(20)) > len_u {
+        return Err(fail("COFF header: header field at offset {coff} runs past the end of the {len_n}-byte file"))
+    }
+    machine := rd16(b, coff)
+    nsections := rd16(b, coff.sat_add(u64(2)))
+    opt_size := rd16(b, coff.sat_add(u64(16)))
+    characteristics := rd16(b, coff.sat_add(u64(18)))
+    if nsections == u64(0) {
+        return Err(fail("COFF header declares zero sections"))
+    }
+    if nsections > u64(96) {
+        return Err(fail("COFF header declares {nsections} sections (limit 96)"))
+    }
+    opt := coff.sat_add(u64(20))
+    if opt_size < u64(112) {
+        return Err(fail("optional header is {opt_size} bytes; a PE32+ header needs at least 112"))
+    }
+    if opt.sat_add(opt_size) > len_u {
+        return Err(fail("optional header runs past the end of the file"))
+    }
+    magic := rd16(b, opt)
+    if magic == u64(0x10B) {
+        return Err(fail("image is PE32 (32-bit); UEFI requires PE32+ (subsystem images are 64-bit)"))
+    }
+    if magic != u64(0x20B) {
+        return Err(fail("optional header magic is {hexalt(magic)}, expected 0x20b (PE32+)"))
+    }
+    entry_rva := rd32(b, opt.sat_add(u64(16)))
+    image_base := rd64(b, opt.sat_add(u64(24)))
+    section_align := rd32(b, opt.sat_add(u64(32)))
+    file_align := rd32(b, opt.sat_add(u64(36)))
+    size_of_image := rd32(b, opt.sat_add(u64(56)))
+    size_of_headers := rd32(b, opt.sat_add(u64(60)))
+    subsystem := rd16(b, opt.sat_add(u64(68)))
+    num_dirs := rd32(b, opt.sat_add(u64(108)))
+    if !(file_align >= u64(0x200) && file_align <= u64(0x10000)) ||
+            (file_align & file_align.sat_sub(u64(1))) != u64(0) {
+        return Err(fail("file alignment {hexalt(file_align)} is not a power of two in 0x200..0x10000"))
+    }
+    if section_align == u64(0) || (section_align & section_align.sat_sub(u64(1))) != u64(0) {
+        return Err(fail("section alignment {hexalt(section_align)} is not a power of two"))
+    }
+    if size_of_image == u64(0) || size_of_image % section_align != u64(0) {
+        return Err(fail("size of image {hexalt(size_of_image)} is not a non-zero multiple of the section alignment {hexalt(section_align)}"))
+    }
+    if size_of_headers == u64(0) || size_of_headers > len_u {
+        return Err(fail("size of headers {size_of_headers} is empty or larger than the {len_n}-byte file"))
+    }
+    if size_of_headers > size_of_image {
+        return Err(fail("size of headers exceeds size of image"))
+    }
+    mname := machine_name(machine)
+    if mname.len == 0 {
+        return Err(fail("COFF machine {hex06(machine)} is not a known architecture"))
+    }
+    section_table := opt.sat_add(opt_size)
+    nsec := to_int(nsections)
+    mut sections := [..]PeSection{}
+    for i in 0..nsec {
+        off_u := section_table.sat_add(u64(i & 2147483647).sat_mul(u64(40)))
+        if off_u.sat_add(u64(40)) > len_u {
+            return Err(fail("section header {i} runs past the end of the file"))
+        }
+        if off_u > u64(2147483647) {
+            return Err(fail("section header {i} runs past the end of the file"))
+        }
+        oi := int(off_u)
+        if oi < 0 || oi > len_n || 40 > len_n - oi {
+            return Err(fail("section header {i} runs past the end of the file"))
+        }
+        raw := slice_b(b, oi, oi.sat_add(8))
+        mut nn := 0
+        for t in 0..raw.len {
+            if raw[t] != u8(0) {
+                nn = t + 1
+            }
+        }
+        mut nb := strings.Builder.with_cap(16)
+        for t in 0..nn {
+            if t < 0 || t >= raw.len {
+                continue
+            }
+            c := raw[t]
+            if c < u8(0x80) {
+                nb.buf.push(c)
+            } else {
+                nb.buf.push(u8(0xEF))
+                nb.buf.push(u8(0xBF))
+                nb.buf.push(u8(0xBD))
+            }
+        }
+        name := nb.finish()
+        mut name_or := name.clone()
+        if name.len == 0 {
+            name_or = "{i}"
+        }
+        base := off_u.sat_add(u64(8))
+        vsize := rd32(b, base)
+        vaddr := rd32(b, base.sat_add(u64(4)))
+        rawsize := rd32(b, base.sat_add(u64(8)))
+        rawptr := rd32(b, base.sat_add(u64(12)))
+        chars := rd32(b, base.sat_add(u64(28)))
+        if rawsize != u64(0) {
+            if rawptr == u64(0) {
+                return Err(fail("section {name_or} has raw data of {rawsize} bytes at offset 0"))
+            }
+            if rawptr.sat_add(rawsize) > len_u {
+                return Err(fail("section {name_or} declares {rawsize} raw bytes at offset {rawptr}, past the end of the {len_n}-byte file"))
+            }
+            if rawptr < size_of_headers {
+                return Err(fail("section {name_or} raw data overlaps the headers"))
+            }
+        }
+        sections.push(PeSection{name: name, vsize: vsize, vaddr: vaddr,
+            rawsize: rawsize, rawptr: rawptr,
+            exec: (chars & u64(0x20000000)) != u64(0)})
+    }
+    mut any_exec := false
+    for si in 0..sections.len {
+        if sections[si].exec {
+            any_exec = true
+        }
+    }
+    if !any_exec {
+        return Err(fail("no section is marked executable (IMAGE_SCN_MEM_EXECUTE)"))
+    }
+    if entry_rva == u64(0) {
+        return Err(fail("address of entry point is zero"))
+    }
+    if entry_rva >= size_of_image {
+        return Err(fail("entry point {hexalt(entry_rva)} is outside the image ({hexalt(size_of_image)} bytes)"))
+    }
+    mut found := false
+    mut entry_name := ""
+    mut entry_exec := false
+    for si in 0..sections.len {
+        s := sections[si].clone()
+        mut span := s.vsize
+        if s.rawsize > span {
+            span = s.rawsize
+        }
+        if entry_rva >= s.vaddr && entry_rva - s.vaddr < span {
+            found = true
+            entry_name = s.name.clone()
+            entry_exec = s.exec
+            break
+        }
+    }
+    if !found {
+        return Err(fail("entry point {hexalt(entry_rva)} is not inside any section"))
+    }
+    if !entry_exec {
+        return Err(fail("entry point {hexalt(entry_rva)} is in {entry_name}, which is not executable"))
+    }
+    mut dirs := [..]PeDirEnt{}
+    mut maxd := to_int(num_dirs)
+    if maxd > 16 {
+        maxd = 16
+    }
+    if maxd < 0 {
+        maxd = 0
+    }
+    opt_limit := opt.sat_add(opt_size)
+    for i in 0..maxd {
+        doff := opt.sat_add(u64(112)).sat_add(u64(i & 2147483647).sat_mul(u64(8)))
+        if doff.sat_add(u64(8)) > opt_limit {
+            break
+        }
+        rva := rd32(b, doff)
+        dsize := rd32(b, doff.sat_add(u64(4)))
+        if rva != u64(0) || dsize != u64(0) {
+            dirs.push(PeDirEnt{idx: i, name: dir_name(i), rva: rva, size: dsize})
+        }
+    }
+    uefi_m := machine == u64(0x8664) || machine == u64(0xAA64)
+    uefi_s := subsystem >= u64(10) && subsystem <= u64(13)
+    return PeInfo{file: "", machine: machine, mname: mname.clone(),
+        subsystem: subsystem, sname: subsystem_name(subsystem),
+        uefi: uefi_m && uefi_s, entry_rva: entry_rva,
+        entry_section: entry_name.clone(), image_base: image_base,
+        image_size: size_of_image, size_of_headers: size_of_headers,
+        section_align: section_align, file_align: file_align,
+        characteristics: characteristics,
+        exec_image: (characteristics & u64(0x0002)) != u64(0),
+        dll: (characteristics & u64(0x2000)) != u64(0),
+        sections: sections, dirs: dirs, nbytes: len_n}
+}
+
+fn validate_pe(data: string, require10: bool) -> Result[PeInfo, Fail] {
+    mut info := parse_pe(data.clone())?
+    if !(info.machine == u64(0x8664) || info.machine == u64(0xAA64)) {
+        return Err(fail("COFF machine is {info.mname} ({hex06(info.machine)}); firmware can only load x86_64 (0x8664) or aarch64 (0xaa64) UEFI images"))
+    }
+    if !(info.subsystem >= u64(10) && info.subsystem <= u64(13)) {
+        return Err(fail("subsystem is {info.subsystem} ({info.sname}); a UEFI image must use 10 (efi_application), 11 (boot service driver), 12 (runtime driver) or 13 (ROM)"))
+    }
+    if !info.exec_image {
+        return Err(fail("IMAGE_FILE_EXECUTABLE_IMAGE is not set, so firmware will not treat this as a loadable image"))
+    }
+    if require10 && info.subsystem != u64(10) {
+        return Err(fail("subsystem is {info.subsystem} ({info.sname}), but 10 (efi_application) is required here"))
+    }
+    return info
+}

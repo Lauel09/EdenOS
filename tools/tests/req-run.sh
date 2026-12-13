@@ -8,6 +8,13 @@ OUTBASE=${REQ_OUT:-$ROOT/out/arm64-bulktest}
 TESTER=${REQ_TESTER:-BULKTEST}
 BASE=${REQ_BASELINE:-$BUILD/sysroot-arm64-good}
 SYS=${REQ_SYSROOT:-$BUILD/sysroot-arm64}
+WT_BASE=${WT_BASE:-$ROOT/../wt}
+COORD=${REQ_COORD:-$ROOT/../coord}
+# Warm path (H2/H3 warm VM): userspace-only requests run in one persistent
+# baseline guest instead of a cold mkimage + boot. REQ_WARM=0 disables it.
+REQ_WARM=${REQ_WARM:-1}
+WARM_STATE=${REQ_WARM_STATE:-$ROOT/out/warmvm-req}
+WARM_IDLE_S=${REQ_WARM_IDLE_S:-1800}
 
 LANE=
 ROUND=1
@@ -119,6 +126,11 @@ else
     _mt=$(file_mtime "$_req")
 fi
 
+# H1 isolation: a lane with its own worktree/sysroot is resolved there.
+LROOT=$ROOT
+[ -d "$WT_BASE/$LANE" ] && LROOT="$WT_BASE/$LANE"
+if [ -z "${REQ_SYSROOT:-}" ] && [ -d "$BUILD/sysroot-$LANE" ]; then SYS="$BUILD/sysroot-$LANE"; fi
+
 WORK="$ROOT/out/$LANE/req-run"
 rm -rf "$WORK"; mkdir -p "$WORK"
 parse_req "$_req" "$WORK/parsed" || die 4 "$LANE request has no usable req block (free-form; testers handle those by hand)"
@@ -153,8 +165,7 @@ note "lane=$LANE round=$ROUND tester=$TESTER req=$_req mtime=$_mt out=$OUT claim
 
 T0=$(date +%s)
 [ -d "$BASE" ] || die 1 "baseline sysroot missing: $BASE"
-rm -rf "$CLONE"
-cp -cR "$BASE" "$CLONE" 2>/dev/null || cp -R "$BASE" "$CLONE" || die 1 "clone failed: $BASE -> $CLONE"
+: > "$WORK/art.list"
 T1=$(date +%s)
 
 NART=0
@@ -169,7 +180,7 @@ if [ -f "$WORK/parsed/artifacts" ]; then
         if [ -z "$_src" ]; then
             _src="$SYS/$_path"
         else
-            case "$_src" in /*) ;; *) _src="$ROOT/$_src" ;; esac
+            case "$_src" in /*) ;; *) _src="$LROOT/$_src" ;; esac
         fi
         [ -e "$_src" ] || [ -L "$_src" ] || die 1 "$LANE: artifact source missing: $_src ($_path)"
         _got=$(shasum -a 256 "$_src" | cut -d' ' -f1)
@@ -177,30 +188,15 @@ if [ -f "$WORK/parsed/artifacts" ]; then
             "$_sha"*) ;;
             *) die 1 "$LANE: artifact sha mismatch $_path want=$_sha got=$_got src=$_src" ;;
         esac
-        _dst="$CLONE/$_path"
-        mkdir -p "$(dirname "$_dst")"
-        rm -f "$_dst"
-        if [ -L "$_src" ]; then
-            ln -s "$(readlink "$_src")" "$_dst"
-        else
-            cp -c "$_src" "$_dst" 2>/dev/null || cp -p "$_src" "$_dst" || die 1 "$LANE: overlay copy failed: $_path"
-        fi
+        printf '%s\t%s\n' "$_path" "$_src" >> "$WORK/art.list"
         note "artifact ok ${_got%"${_got#????????????????}"} $_path"
     done < "$WORK/parsed/artifacts"
 fi
-if [ -f "$WORK/parsed/remove" ]; then
-    while IFS= read -r _r; do
-        [ -n "$_r" ] || continue
-        rm -rf "$CLONE/$_r"
-        note "removed $_r"
-    done < "$WORK/parsed/remove"
-fi
-
 if [ -f "$WORK/parsed/probes" ]; then
-    _gs="$CLONE/usr/local/share/gate-cmds.sh"
-    mkdir -p "$(dirname "$_gs")"
+    _gs="$WORK/gate-cmds.sh"
     {
         echo '#!/bin/sh'
+        echo 'exec 2>&1'
         _n=0
         while IFS= read -r _p; do
             _n=$((_n + 1))
@@ -213,6 +209,158 @@ if [ -f "$WORK/parsed/probes" ]; then
     } > "$_gs"
     chmod 755 "$_gs"
 fi
+
+cold_prep() {
+    rm -rf "$CLONE"
+    cp -cR "$BASE" "$CLONE" 2>/dev/null || cp -R "$BASE" "$CLONE" || die 1 "clone failed: $BASE -> $CLONE"
+    while IFS="$(printf '\t')" read -r _path _src; do
+        [ -n "$_path" ] || continue
+        _dst="$CLONE/$_path"
+        mkdir -p "$(dirname "$_dst")"
+        rm -f "$_dst"
+        if [ -L "$_src" ]; then
+            ln -s "$(readlink "$_src")" "$_dst"
+        else
+            cp -c "$_src" "$_dst" 2>/dev/null || cp -p "$_src" "$_dst" || die 1 "$LANE: overlay copy failed: $_path"
+        fi
+    done < "$WORK/art.list"
+    if [ -f "$WORK/parsed/remove" ]; then
+        while IFS= read -r _r; do
+            [ -n "$_r" ] || continue
+            rm -rf "$CLONE/$_r"
+            note "removed $_r"
+        done < "$WORK/parsed/remove"
+    fi
+    if [ -f "$WORK/gate-cmds.sh" ]; then
+        mkdir -p "$CLONE/usr/local/share"
+        cp "$WORK/gate-cmds.sh" "$CLONE/usr/local/share/gate-cmds.sh"
+    fi
+}
+
+# ---- warm path (H2/H3 persistent baseline guest) ---------------------------
+WLOCK="$COORD/warmlock"
+WRUN() { WARMVM_STATE="$WARM_STATE" WARMVM_SYSROOT="$BASE" python3 -I "$ROOT/tools/warmvm/run" "$@"; }
+warm_lock() {
+    _dl=$(( $(date +%s) + ${1:-1800} ))
+    until mkdir "$WLOCK" 2>/dev/null; do
+        _o=$(awk '{print $2; exit}' "$WLOCK/owner" 2>/dev/null)
+        if [ -n "$_o" ] && ! kill -0 "$_o" 2>/dev/null; then rm -rf "$WLOCK"; continue; fi
+        [ "$(date +%s)" -lt "$_dl" ] || return 1
+        sleep 3
+    done
+    printf '%s %s %s\n' "$TESTER" "$$" "$LANE" > "$WLOCK/owner"
+}
+warm_unlock() { rm -rf "$WLOCK"; }
+# Stop an idle warm VM so it does not hold a bootslot (and heat) for nothing.
+warm_idle_stop() {
+    [ -f "$WARM_STATE/state.json" ] || return 0
+    _lu=$(file_mtime "$WARM_STATE/last-use")
+    [ $(( $(date +%s) - _lu )) -ge "$WARM_IDLE_S" ] || return 0
+    WRUN status 2>/dev/null | grep -q 'alive=True' || return 0
+    warm_lock 5 || return 0
+    note "warm: VM idle >${WARM_IDLE_S}s, stopping"
+    WRUN stop >/dev/null 2>&1
+    warm_unlock
+}
+# Prints why a request needs a cold boot; prints nothing if the warm path fits.
+warm_ineligible() {
+    [ "$REQ_WARM" = 1 ] || { echo "REQ_WARM=0"; return; }
+    [ "$(val "$WORK/parsed" warm auto)" != no ] || { echo "request says warm: no"; return; }
+    [ "$MODE" = serial ] || { echo "mode $MODE"; return; }
+    [ -f "$WORK/gate-cmds.sh" ] || { echo "no probes"; return; }
+    [ -z "$BA" ] || { echo "boot_args set"; return; }
+    [ -z "$EQ" ] || { echo "extra_qemu set"; return; }
+    [ -z "$QMP" ] || { echo "qmp set"; return; }
+    [ -z "$HF" ] || { echo "hfs_free_mb set"; return; }
+    [ "$SMP" -le 1 ] || { echo "smp $SMP"; return; }
+    [ ! -f "$WORK/parsed/remove" ] || { echo "remove: set"; return; }
+    while IFS="$(printf '\t')" read -r _path _src; do
+        [ -n "$_path" ] || continue
+        case "/${_path#/}" in
+            /System/Library/Kernels/*|/System/Library/Extensions/*|*.kext|*.kext/*|/sbin/*|/usr/sbin/*|/usr/libexec/*|\
+            /System/Library/LaunchDaemons/*|/System/Library/LaunchAgents/*|/System/Library/CoreServices/*|\
+            /usr/lib/dyld|/usr/standalone/*|/boot/*|/EFI/*|/etc/*|/private/etc/*)
+                echo "boot-time artifact $_path"; return ;;
+        esac
+    done < "$WORK/art.list"
+}
+q1() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+# rc 0: probes ran (GATE_RC set); rc 1: warm infra problem, WARM_WHY set, use cold.
+run_warm() {
+    _wl="$OUT/warm.log"; : > "$_wl"
+    warm_lock 1800 || { WARM_WHY="warm lock busy"; return 1; }
+    _want=$( { shasum -a 256 "$BASE/System/Library/Kernels/kernel" "$BASE/System/Library/Kernels/kernelcache" \
+                 "$BASE/usr/libexec/warmvm-agent" 2>/dev/null | cut -d' ' -f1
+               cat "$ROOT/tools/warmvm/agent/com.ravyn.warmvm.agent.plist" "$ROOT/tools/warmvm/boot.sh"; } | shasum -a 256 | cut -c1-16)
+    _have=$(cat "$WARM_STATE/image/.reqstamp" 2>/dev/null || echo none)
+    if [ "$_want" != "$_have" ]; then
+        note "warm: building image from baseline (stamp $_want, had $_have)"
+        WRUN stop >> "$_wl" 2>&1
+        rm -rf "$WARM_STATE/image"
+        WARMVM_STATE="$WARM_STATE" WARMVM_SYSROOT="$BASE" sh "$ROOT/tools/warmvm/boot.sh" >> "$_wl" 2>&1 || \
+            { warm_unlock; WARM_WHY="warm image build failed"; return 1; }
+        printf '%s' "$_want" > "$WARM_STATE/image/.reqstamp"
+    fi
+    WRUN boot >> "$_wl" 2>&1 || { WRUN stop >> "$_wl" 2>&1; warm_unlock; WARM_WHY="warm boot failed"; return 1; }
+    WRUN status 2>/dev/null | grep -q 'transport=virtio' || \
+        { WRUN stop >> "$_wl" 2>&1; warm_unlock; WARM_WHY="warm transport not virtio"; return 1; }
+    touch "$WARM_STATE/last-use"
+    _g="/private/tmp/.warmvm/req-$LANE"
+    _h="$WORK/warm"; rm -rf "$_h"; mkdir -p "$_h"
+    # install: copy new files beside the originals, back the originals up, then
+    # rename into place (a rename never leaves a path missing for a live process)
+    printf '#!/bin/sh\nset -e\n' > "$_h/stage.sh"
+    printf '#!/bin/sh\nset -e\n' > "$_h/swap.sh"
+    printf '#!/bin/sh\nrc=0\n' > "$_h/restore.sh"
+    _i=0
+    while IFS="$(printf '\t')" read -r _path _src; do
+        [ -n "$_path" ] || continue
+        _i=$((_i + 1)); _p="/${_path#/}"; _q=$(q1 "$_p"); _qn=$(q1 "$_p.wmnew"); _qb=$(q1 "$_p.wmbak")
+        echo "mkdir -p $(q1 "$(dirname "$_p")")" >> "$_h/stage.sh"
+        if [ -L "$_src" ]; then
+            echo "rm -f $_qn; ln -s $(q1 "$(readlink "$_src")") $_qn" >> "$_h/stage.sh"
+        else
+            WRUN put "$_src" "$_g/a$_i" >> "$_wl" 2>&1 || { WRUN stop >> "$_wl" 2>&1; warm_unlock; WARM_WHY="warm put failed ($_path)"; return 1; }
+            echo "cp $_g/a$_i $_qn; chmod $(stat -f %Lp "$_src") $_qn" >> "$_h/stage.sh"
+        fi
+        echo "if [ -L $_q ]; then ln -s \"\$(readlink $_q)\" $_qb; elif [ -e $_q ]; then cp -p $_q $_qb; fi" >> "$_h/stage.sh"
+        echo "mv -f $_qn $_q" >> "$_h/swap.sh"
+        echo "if [ -e $_qb ] || [ -L $_qb ]; then mv -f $_qb $_q || rc=1; else rm -f $_q || rc=1; fi" >> "$_h/restore.sh"
+    done < "$WORK/art.list"
+    echo 'exit $rc' >> "$_h/restore.sh"
+    for _f in stage.sh swap.sh restore.sh; do
+        WRUN put "$_h/$_f" "$_g/$_f" >> "$_wl" 2>&1 || { WRUN stop >> "$_wl" 2>&1; warm_unlock; WARM_WHY="warm put failed ($_f)"; return 1; }
+    done
+    WRUN put "$WORK/gate-cmds.sh" "$_g/gate-cmds.sh" >> "$_wl" 2>&1 || { WRUN stop >> "$_wl" 2>&1; warm_unlock; WARM_WHY="warm put failed (gate-cmds)"; return 1; }
+    _c0=$(stat -f %z "$WARM_STATE/serial.log" 2>/dev/null || echo 0)
+    if ! WRUN --timeout=300 guest:/bin/sh "$_g/stage.sh" >> "$_wl" 2>&1; then
+        WRUN stop >> "$_wl" 2>&1; warm_unlock; WARM_WHY="warm staging failed (see warm.log)"; return 1
+    fi
+    if ! WRUN --timeout=120 guest:/bin/sh "$_g/swap.sh" >> "$_wl" 2>&1; then
+        # a broken system library can stop mv itself; the snapshot disk resets on stop
+        WRUN stop >> "$_wl" 2>&1; warm_unlock; WARM_WHY="warm swap failed (artifact breaks basic tools?)"; return 1
+    fi
+    note "warm: probes running (timeout ${TS}s)"
+    WRUN --timeout="$TS" guest:/bin/sh "$_g/gate-cmds.sh" > "$OUT/serial.log" 2>> "$_wl"
+    _prc=$?
+    GATE_RC=0
+    if ! WRUN status 2>/dev/null | grep -q 'alive=True'; then
+        GATE_RC=1; note "warm: guest died during probes"
+    elif ! WRUN --timeout=120 guest:/bin/sh "$_g/restore.sh" >> "$_wl" 2>&1; then
+        note "warm: restore failed, stopping VM (snapshot disk discards the change)"
+        WRUN stop >> "$_wl" 2>&1
+    else
+        WRUN --timeout=60 guest:/bin/rm -rf "$_g" >> "$_wl" 2>&1 || :
+    fi
+    {
+        echo "=== warm console (probe rc=$_prc) ==="
+        tail -c +$((_c0 + 1)) "$WARM_STATE/serial.log" 2>/dev/null
+    } >> "$OUT/serial.log"
+    [ "$GATE_RC" = 0 ] || WRUN stop >> "$_wl" 2>&1
+    touch "$WARM_STATE/last-use"
+    warm_unlock
+    return 0
+}
 T2=$(date +%s)
 
 BA=$(val "$WORK/parsed" boot_args "")
@@ -234,6 +382,7 @@ export EDEN_VERIFY=python EDEN_KCGEN=python EDEN_STAMP=python
 
 if [ "$DRY" = 1 ]; then
     note "dry: mkimage only (no boot)"
+    cold_prep
     ( cd "$ROOT" && sh tools/mkimage.sh --arch arm64 --format real --root "$CLONE" \
         --boot-args "${BA:-serial=3}" -o "$OUT/gate.img" --verify ) > "$OUT/mkimage.log" 2>&1
     _mk=$?
@@ -245,15 +394,27 @@ if [ "$DRY" = 1 ]; then
     exit 0
 fi
 
-note "boot: GATE_MODE=$MODE smp=$SMP timeout=${TS}s boot_args=${BA:-<none>} extra_qemu=${EQ:-<none>} qmp=${QMP:-<none>}"
-GATE_OUT="$OUT" GATE_MODE="$MODE" GATE_SYSROOT="$CLONE" GATE_BOOT_ARGS="$BA" \
-    GATE_SMP="$SMP" GATE_TIMEOUT_S="$TS" GATE_DRIVER_TIMEOUT_S="$TS" \
-    GATE_HFS_FREE_MB="$HF" \
-    GATE_EXTRA_QEMU="$EQ" GATE_QMP_SCRIPT="$QMP" \
-    sh tools/tests/A64-gate-boot.sh > "$OUT/gate-boot.log" 2>&1
-GATE_RC=$?
+PATHMODE=cold
+WARM_WHY=$(warm_ineligible)
+rm -f "$OUT/qmp.exit"
+if [ -z "$WARM_WHY" ]; then
+    note "warm: userspace-only request, running in the warm baseline guest"
+    if run_warm; then PATHMODE=warm; else note "warm: $WARM_WHY; falling back to a cold boot"; fi
+else
+    warm_idle_stop
+fi
+if [ "$PATHMODE" = cold ]; then
+    cold_prep
+    note "boot: GATE_MODE=$MODE smp=$SMP timeout=${TS}s boot_args=${BA:-<none>} extra_qemu=${EQ:-<none>} qmp=${QMP:-<none>}"
+    ( cd "$ROOT" && GATE_OUT="$OUT" GATE_MODE="$MODE" GATE_SYSROOT="$CLONE" GATE_BOOT_ARGS="$BA" \
+        GATE_SMP="$SMP" GATE_TIMEOUT_S="$TS" GATE_DRIVER_TIMEOUT_S="$TS" \
+        GATE_HFS_FREE_MB="$HF" \
+        GATE_EXTRA_QEMU="$EQ" GATE_QMP_SCRIPT="$QMP" \
+        sh tools/tests/A64-gate-boot.sh ) > "$OUT/gate-boot.log" 2>&1
+    GATE_RC=$?
+fi
 T3=$(date +%s)
-note "gate rc=$GATE_RC (log $OUT/gate-boot.log)"
+if [ "$PATHMODE" = warm ]; then note "gate rc=$GATE_RC path=warm (log $OUT/warm.log)"; else note "gate rc=$GATE_RC (log $OUT/gate-boot.log)"; fi
 
 VERDICT=PASS
 WHY=
@@ -269,6 +430,7 @@ else
     else
         VERDICT=BLOCKED
         WHY="boot/image/driver did not complete (gate rc=$GATE_RC)"
+        [ "$PATHMODE" = warm ] && { VERDICT=FAIL; WHY="warm guest died during probes (console tail in serial.log)"; }
     fi
 fi
 if [ -f "$OUT/qmp.exit" ]; then
@@ -314,10 +476,11 @@ _now=$(date '+%Y-%m-%d %H:%M:%S %Z')
     printf '\n## REQ-RUN %s r%s %s %s\n' "$LANE" "$ROUND" "$VERDICT" "$_now"
     printf -- '- req: ../fleet/test-requests/%s.md mtime=%s tester=%s\n' "$LANE" "$_mt" "$TESTER"
     printf -- '- baseline: ../build/sysroot-arm64-good kernel=%s\n' "$(shasum -a 256 "$BASE/System/Library/Kernels/kernel" 2>/dev/null | cut -c1-16)"
+    printf -- '- path: %s%s\n' "$PATHMODE" "${WARM_WHY:+ (cold because: $WARM_WHY)}"
     printf -- '- artifacts overlaid: %s\n' "$NART"
     printf -- '- probes: %s/%s matched%s\n' "$NOK" "$NPROBES" "${WHY:+; why: $WHY}"
     printf -- '%s\n' "$PROBE_LINES" | grep -v '^$'
-    printf -- '- logs: %s/{serial.log,driver.log,gate-boot.log,mkimage.log}\n' "$OUT"
+    printf -- '- logs: %s/{serial.log,driver.log,gate-boot.log,mkimage.log,warm.log}\n' "$OUT"
     printf -- '- timing: wall=%ss clone=%ss overlay=%ss boot=%ss\n' "$_w" "$((T1-T0))" "$((T2-T1))" "$((T3-T2))"
 } >> "$FLEET/test-results/$LANE.md"
 

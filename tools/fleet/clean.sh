@@ -18,6 +18,24 @@ protected() {
     return 1
 }
 
+
+protected_keep() {
+    local n=$1 g
+    for g in $keep_globs; do case "$n" in $g) return 0;; esac; done
+    return 1
+}
+
+IMG_AGE=${IMG_AGE_MIN:-60}
+if [ -d "$OUT" ]; then
+    openimg=$(lsof -Fn 2>/dev/null | sed -n 's/^n//p' | grep -E '\.img$' | sort -u)
+    find "$OUT" -type f \( -name 'gate*.img' -o -name 'ladder*.img' \) -mmin +"$IMG_AGE" 2>/dev/null |
+    while read -r f; do
+        printf '%s\n' "$openimg" | grep -qxF "$f" && continue
+        hit=0; for c in $(printf %s "${f#"$OUT"/}" | tr / " "); do protected_keep "$c" && hit=1; done
+        [ "$hit" = 1 ] || rmv "$f"
+    done
+fi
+
 B="$OUT/arm64-bulktest"
 if [ -d "$B" ]; then
     cd "$B" || exit 0

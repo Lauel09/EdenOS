@@ -1,0 +1,1270 @@
+// disk -- two-partition MBR packer/verifier (protolang port of tools/image/disk.py).
+use std.fs
+use std.io
+use std.os
+use std.strings
+
+pub enum ArgFail {
+    Msg(m: string, level: int)
+}
+
+fn argfail(m: string, level: int) -> ArgFail {
+    return ArgFail.Msg(m.clone(), level)
+}
+
+struct Args {
+    cmd: int
+    help_level: int
+    esp: string
+    esp_found: bool
+    hfs: string
+    hfs_found: bool
+    output: string
+    output_found: bool
+    align: Bound
+    image: string
+    image_found: bool
+    json: bool
+}
+
+fn default_args() -> Args {
+    return Args{cmd: 0, help_level: 0, esp: "", esp_found: false, hfs: "",
+        hfs_found: false, output: "", output_found: false,
+        align: Bound.Pos(u64(2048)), image: "", image_found: false,
+        json: false}
+}
+
+fn eprint_top_usage() {
+    eprint("usage: disk.py [-h] \{build,verify\} ...")
+}
+
+fn eprint_build_usage() {
+    eprint("usage: disk.py build [-h] --esp ESP --hfs HFS -o OUTPUT")
+    eprint("                     [--align-lba ALIGN_LBA]")
+}
+
+fn eprint_verify_usage() {
+    eprint("usage: disk.py verify [-h] [--json] image")
+}
+
+fn eprint_usage(level: int) {
+    if level == 1 {
+        eprint_build_usage()
+    } else if level == 2 {
+        eprint_verify_usage()
+    } else {
+        eprint_top_usage()
+    }
+}
+
+fn err_prefix(level: int) -> string {
+    if level == 1 {
+        return "disk.py build: error:"
+    }
+    if level == 2 {
+        return "disk.py verify: error:"
+    }
+    return "disk.py: error:"
+}
+
+fn print_top_help() {
+    print("usage: disk.py [-h] \{build,verify\} ...")
+    print("")
+    print("Assemble and verify a two-partition MBR disk for real ravynOS boots.")
+    print("")
+    print("positional arguments:")
+    print("  \{build,verify\}")
+    print("    build         pack a bare FAT ESP and a bare HFS volume")
+    print("    verify        verify both slices of a packed disk")
+    print("")
+    print("options:")
+    print("  -h, --help      show this help message and exit")
+}
+
+fn print_build_help() {
+    print("usage: disk.py build [-h] --esp ESP --hfs HFS -o OUTPUT")
+    print("                     [--align-lba ALIGN_LBA]")
+    print("")
+    print("options:")
+    print("  -h, --help            show this help message and exit")
+    print("  --esp ESP             bare FAT16 ESP image")
+    print("  --hfs HFS             bare HFS+/HFSX root image")
+    print("  -o, --output OUTPUT")
+    print("  --align-lba ALIGN_LBA")
+}
+
+fn print_verify_help() {
+    print("usage: disk.py verify [-h] [--json] image")
+    print("")
+    print("positional arguments:")
+    print("  image")
+    print("")
+    print("options:")
+    print("  -h, --help  show this help message and exit")
+    print("  --json")
+}
+
+fn print_help_level(level: int) {
+    if level == 1 {
+        print_build_help()
+    } else if level == 2 {
+        print_verify_help()
+    } else {
+        print_top_help()
+    }
+}
+
+fn normalize_path(s: string) -> string {
+    if s.len == 0 {
+        return "."
+    }
+    b := []u8(s)
+    mut lead := 0
+    for lead < b.len {
+        if b[lead] != u8(47) {
+            break
+        }
+        lead += 1
+    }
+    mut prefix := ""
+    mut start := 0
+    if lead >= 2 {
+        prefix = "//"
+        start = lead
+    } else if lead == 1 {
+        prefix = "/"
+        start = 1
+    }
+    mut end := b.len
+    for end > start {
+        if b[end - 1] != u8(47) {
+            break
+        }
+        end -= 1
+    }
+    rest0 := substr_from(s, start, end)
+    rb := []u8(rest0)
+    mut collapsed := strings.Builder.with_cap(32)
+    mut i := 0
+    for _ in 0..rb.len {
+        if i < 0 || i >= rb.len {
+            break
+        }
+        if rb[i] == u8(47) {
+            collapsed.buf.push(u8(47))
+            for i < rb.len && rb[i] == u8(47) {
+                i += 1
+            }
+            continue
+        }
+        collapsed.buf.push(rb[i])
+        i += 1
+    }
+    restf := collapsed.finish()
+    rbf := []u8(restf)
+    mut rend := rbf.len
+    for rend >= 2 {
+        if !(rbf[rend - 2] == u8(47) && rbf[rend - 1] == u8(46)) {
+            break
+        }
+        rend -= 2
+    }
+    rest := substr_from(restf, 0, rend)
+    if rest.len == 0 {
+        if prefix.len == 0 {
+            return "."
+        }
+        return prefix.clone()
+    }
+    if rest == "." {
+        if prefix.len > 0 {
+            return prefix.clone()
+        }
+        return "."
+    }
+    mut out := strings.Builder.with_cap(32)
+    out.write(prefix.clone())
+    out.write(rest.clone())
+    return out.finish()
+}
+
+fn negative_like(s: string) -> bool {
+    b := []u8(s)
+    if b.len < 2 || b[0] != u8(45) {
+        return false
+    }
+    c1 := b[1]
+    if c1 >= u8(48) && c1 <= u8(57) {
+        return true
+    }
+    if c1 == u8(46) && b.len > 2 {
+        c2 := b[2]
+        if c2 >= u8(48) && c2 <= u8(57) {
+            return true
+        }
+    }
+    return false
+}
+
+fn option_like(s: string) -> bool {
+    b := []u8(s)
+    if b.len <= 1 || b[0] != u8(45) {
+        return false
+    }
+    return !negative_like(s)
+}
+
+fn is_short_bundle(s: string) -> bool {
+    b := []u8(s)
+    if b.len < 2 || b[0] != u8(45) {
+        return false
+    }
+    if b[1] == u8(45) {
+        return false
+    }
+    return !negative_like(s)
+}
+
+fn join_space(parts: []string) -> string {
+    mut out := strings.Builder.with_cap(64)
+    for i in 0..parts.len {
+        if i > 0 {
+            out.write(" ")
+        }
+        out.write(disp(parts[i]))
+    }
+    return out.finish()
+}
+
+fn opt_name(level: int, kind: int) -> string {
+    if level == 1 {
+        if kind == 1 {
+            return "help"
+        }
+        if kind == 2 {
+            return "esp"
+        }
+        if kind == 3 {
+            return "hfs"
+        }
+        if kind == 4 {
+            return "output"
+        }
+        if kind == 5 {
+            return "align-lba"
+        }
+        return ""
+    }
+    if level == 2 {
+        if kind == 1 {
+            return "help"
+        }
+        if kind == 2 {
+            return "json"
+        }
+        return ""
+    }
+    if kind == 1 {
+        return "help"
+    }
+    return ""
+}
+
+fn resolve_n(name: string, count: int) -> int {
+    mut cnt_max := count
+    if cnt_max < 0 {
+        cnt_max = 0
+    }
+    if cnt_max > 8 {
+        cnt_max = 8
+    }
+    mut k := 1
+    for k <= cnt_max {
+        if name == opt_name_for(k, count) {
+            return k
+        }
+        k += 1
+    }
+    mut cnt := 0
+    mut found := 0
+    k = 1
+    for k <= cnt_max {
+        if is_prefix_of(name, opt_name_for(k, count)) {
+            cnt += 1
+            found = k
+        }
+        k += 1
+    }
+    if cnt == 1 {
+        return found
+    }
+    if cnt > 1 {
+        return -1
+    }
+    return 0
+}
+
+fn opt_name_for(kind: int, count: int) -> string {
+    if count == 5 {
+        if kind == 2 {
+            return "esp"
+        }
+        if kind == 3 {
+            return "hfs"
+        }
+        if kind == 4 {
+            return "output"
+        }
+        if kind == 5 {
+            return "align-lba"
+        }
+        return "help"
+    }
+    if count == 2 {
+        if kind == 2 {
+            return "json"
+        }
+        return "help"
+    }
+    return "help"
+}
+
+fn resolve_long(level: int, name: string) -> int {
+    if level == 1 {
+        return resolve_n(name.clone(), 5)
+    }
+    if level == 2 {
+        return resolve_n(name.clone(), 2)
+    }
+    return resolve_n(name.clone(), 1)
+}
+
+fn ambig_n(name: string, count: int) -> string {
+    mut cnt_max := count
+    if cnt_max < 0 {
+        cnt_max = 0
+    }
+    if cnt_max > 8 {
+        cnt_max = 8
+    }
+    mut out := strings.Builder.with_cap(64)
+    mut first := true
+    mut k := 1
+    for k <= cnt_max {
+        if is_prefix_of(name, opt_name_for(k, count)) {
+            if !first {
+                out.write(", ")
+            }
+            first = false
+            out.write("--{opt_name_for(k, count)}")
+        }
+        k += 1
+    }
+    return out.finish()
+}
+
+fn ambig_list(level: int, name: string) -> string {
+    if level == 1 {
+        return ambig_n(name.clone(), 5)
+    }
+    if level == 2 {
+        return ambig_n(name.clone(), 2)
+    }
+    return ambig_n(name.clone(), 1)
+}
+
+fn dash_eq_list(level: int) -> string {
+    if level == 1 {
+        return "-h, --help, --esp, --hfs, -o, --output, --align-lba"
+    }
+    if level == 2 {
+        return "-h, --help, --json"
+    }
+    return "-h, --help"
+}
+
+fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
+        bhi: int) -> int {
+    if alo < 0 || blo < 0 || ahi < alo || bhi < blo || ahi > a.len ||
+            bhi > b.len {
+        return 0
+    }
+    mut bi := alo
+    mut bj := blo
+    mut bk := 0
+    for i in alo..ahi {
+        for j in blo..bhi {
+            mut k := 0
+            for _ in 0..ahi {
+                ii := i.sat_add(k)
+                jj := j.sat_add(k)
+                if ii >= ahi || jj >= bhi {
+                    break
+                }
+                if byte_at(a, len_u64(ii)) != byte_at(b, len_u64(jj)) {
+                    break
+                }
+                k = k.sat_add(1)
+            }
+            if k > bk {
+                bk = k
+                bi = i
+                bj = j
+            }
+        }
+    }
+    if bk == 0 {
+        return 0
+    }
+    left := match_count(a, alo, bi, b, blo, bj)
+    right := match_count(a, bi.sat_add(bk), ahi, b, bj.sat_add(bk), bhi)
+    return bk.sat_add(left).sat_add(right)
+}
+
+fn choice_suggestion(val: string) -> string {
+    a := []u8(val)
+    if a.len > 200 {
+        return ""
+    }
+    b1 := []u8("build")
+    b2 := []u8("verify")
+    m1 := match_count(a, 0, a.len, b1, 0, b1.len)
+    m2 := match_count(a, 0, a.len, b2, 0, b2.len)
+    t1 := a.len.sat_add(b1.len)
+    t2 := a.len.sat_add(b2.len)
+    q1 := t1 > 0 && m1.sat_mul(10) >= t1.sat_mul(3)
+    q2 := t2 > 0 && m2.sat_mul(10) >= t2.sat_mul(3)
+    if q1 && q2 {
+        if m1.sat_mul(t2) >= m2.sat_mul(t1) {
+            return "build"
+        }
+        return "verify"
+    }
+    if q1 {
+        return "build"
+    }
+    if q2 {
+        return "verify"
+    }
+    return ""
+}
+
+fn invalid_choice_msg(val: string) -> string {
+    sugg := choice_suggestion(val)
+    if sugg.len > 0 {
+        return "argument cmd: invalid choice: {py_repr(val)}, maybe you meant {py_repr(sugg)}? (choose from 'build', 'verify')"
+    }
+    return "argument cmd: invalid choice: {py_repr(val)} (choose from 'build', 'verify')"
+}
+
+fn set_align_arg(a: Args, val: string) -> Result[Args, ArgFail] {
+    mut out := a.clone()
+    parsed := parse_int10(val)
+    switch parsed {
+        case Some(v):
+            out.align = v.clone()
+            return out
+        case None:
+            return Err(argfail("argument --align-lba: invalid int value: {py_repr(val)}", 1))
+    }
+}
+
+fn next_value_ok(argv: []string, i: int) -> bool {
+    if i < 0 || i >= argv.len {
+        return false
+    }
+    if 1 >= argv.len - i {
+        return false
+    }
+    ii := i.sat_add(1)
+    if ii < 0 || ii >= argv.len {
+        return false
+    }
+    if option_like(argv[ii].clone()) {
+        return false
+    }
+    return true
+}
+
+fn parse_args(argv: []string) -> Result[Args, ArgFail] {
+    mut a := default_args()
+    mut extras_top := [..]string{}
+    mut extras_sub := [..]string{}
+    mut mode := 0
+    mut terminated := false
+    mut just_filled := false
+    mut i := 1
+    for i < argv.len {
+        arg := argv[i].clone()
+        if mode == 0 {
+            if !terminated && arg == "--" {
+                terminated = true
+                i += 1
+                continue
+            }
+            if terminated || !option_like(arg) {
+                if arg == "build" {
+                    a.cmd = 1
+                    mode = 1
+                    terminated = false
+                    i += 1
+                    continue
+                }
+                if arg == "verify" {
+                    a.cmd = 2
+                    mode = 2
+                    terminated = false
+                    i += 1
+                    continue
+                }
+                return Err(argfail(invalid_choice_msg(arg.clone()), 0))
+            }
+            if arg.len > 2 && has_prefix(arg, "--") {
+                eq := eq_index(arg)
+                mut name := substr_from(arg, 2, arg.len)
+                mut inline_val := ""
+                mut has_inline := false
+                if eq >= 2 && eq < 2147483647 && eq <= arg.len {
+                    name = substr_from(arg, 2, eq)
+                    inline_val = substr_from(arg, eq + 1, arg.len)
+                    has_inline = true
+                }
+                kind := resolve_long(0, name.clone())
+                if kind == 0 {
+                    extras_top.push(arg.clone())
+                    i += 1
+                    continue
+                }
+                if has_inline {
+                    return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(inline_val)}", 0))
+                }
+                a.help_level = 0
+                a.cmd = -1
+                return a
+            }
+            if has_prefix(arg, "-=") {
+                return Err(argfail("ambiguous option: {disp(arg)} could match {dash_eq_list(0)}", 0))
+            }
+            if is_short_bundle(arg) {
+                ab := []u8(arg)
+                eqpos := eq_index(arg)
+                mut eq_val := ""
+                if eqpos >= 0 && eqpos < 2147483647 && eqpos <= arg.len {
+                    eq_val = substr_from(arg, eqpos + 1, arg.len)
+                }
+                mut pending_help := false
+                mut last_kind := 0
+                mut j := 1
+                for j < ab.len {
+                    c := ab[j]
+                    if c == u8(104) {
+                        pending_help = true
+                        last_kind = 1
+                        j += 1
+                    } else if c == u8(61) && last_kind == 1 {
+                        return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(eq_val)}", 0))
+                    } else {
+                        mut rest := strings.Builder.with_cap(16)
+                        rest.write("-")
+                        rest.write(slice_b(ab, j, ab.len))
+                        extras_top.push(rest.finish())
+                        j = ab.len
+                    }
+                }
+                if pending_help {
+                    a.help_level = 0
+                    a.cmd = -1
+                    return a
+                }
+                i += 1
+                continue
+            }
+            extras_top.push(arg.clone())
+            i += 1
+            continue
+        }
+        if mode == 1 {
+            if !terminated && arg == "--" {
+                extras_sub.push("--")
+                terminated = true
+                i += 1
+                continue
+            }
+            if terminated {
+                extras_sub.push(arg.clone())
+                i += 1
+                continue
+            }
+            if arg.len > 2 && has_prefix(arg, "--") {
+                eq := eq_index(arg)
+                mut name := substr_from(arg, 2, arg.len)
+                mut inline_val := ""
+                mut has_inline := false
+                if eq >= 2 && eq < 2147483647 && eq <= arg.len {
+                    name = substr_from(arg, 2, eq)
+                    inline_val = substr_from(arg, eq + 1, arg.len)
+                    has_inline = true
+                }
+                kind := resolve_long(1, name.clone())
+                if kind == -1 {
+                    return Err(argfail("ambiguous option: {disp(arg)} could match {ambig_list(1, name.clone())}", 1))
+                } else if kind == 0 {
+                    extras_sub.push(arg.clone())
+                    i += 1
+                    continue
+                } else if kind == 1 {
+                    if has_inline {
+                        return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(inline_val)}", 1))
+                    }
+                    a.help_level = 1
+                    return a
+                }
+                mut val := ""
+                if has_inline {
+                    val = inline_val.clone()
+                    i += 1
+                } else if !next_value_ok(argv, i) {
+                    mut dname := "--{opt_name(1, kind)}"
+                    if kind == 4 {
+                        dname = "-o/--output"
+                    }
+                    return Err(argfail("argument {dname}: expected one argument", 1))
+                } else {
+                    val = argv[i + 1].clone()
+                    i += 2
+                }
+                if kind == 2 {
+                    a.esp = normalize_path(val.clone())
+                    a.esp_found = true
+                } else if kind == 3 {
+                    a.hfs = normalize_path(val.clone())
+                    a.hfs_found = true
+                } else if kind == 4 {
+                    a.output = normalize_path(val.clone())
+                    a.output_found = true
+                } else {
+                    a = set_align_arg(a, val.clone())?
+                }
+                continue
+            }
+            if has_prefix(arg, "-=") {
+                return Err(argfail("ambiguous option: {disp(arg)} could match {dash_eq_list(1)}", 1))
+            }
+            if is_short_bundle(arg) {
+                ab := []u8(arg)
+                eqpos := eq_index(arg)
+                mut eq_val := ""
+                if eqpos >= 0 && eqpos < 2147483647 && eqpos <= arg.len {
+                    eq_val = substr_from(arg, eqpos + 1, arg.len)
+                }
+                mut pending_help := false
+                mut last_kind := 0
+                mut j := 1
+                mut consumed_next := false
+                for j < ab.len {
+                    c := ab[j]
+                    if c == u8(104) {
+                        pending_help = true
+                        last_kind = 1
+                        j += 1
+                    } else if c == u8(111) {
+                        rest := substr_from(arg, j + 1, arg.len)
+                        mut oval := ""
+                        if rest.len > 0 {
+                            rb := []u8(rest)
+                            if rb[0] == u8(61) {
+                                oval = substr_from(rest, 1, rest.len)
+                            } else {
+                                oval = rest.clone()
+                            }
+                        } else if !next_value_ok(argv, i) {
+                            return Err(argfail("argument -o/--output: expected one argument", 1))
+                        } else {
+                            oval = argv[i + 1].clone()
+                            consumed_next = true
+                        }
+                        a.output = normalize_path(oval.clone())
+                        a.output_found = true
+                        last_kind = 4
+                        j = ab.len
+                    } else if c == u8(61) && last_kind == 1 {
+                        return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(eq_val)}", 1))
+                    } else {
+                        mut restb := strings.Builder.with_cap(16)
+                        restb.write("-")
+                        restb.write(slice_b(ab, j, ab.len))
+                        extras_sub.push(restb.finish())
+                        j = ab.len
+                    }
+                }
+                if pending_help {
+                    a.help_level = 1
+                    return a
+                }
+                if consumed_next {
+                    i += 2
+                } else {
+                    i += 1
+                }
+                continue
+            }
+            extras_sub.push(arg.clone())
+            i += 1
+            continue
+        }
+        if !terminated && arg == "--" {
+            if a.image_found && !just_filled {
+                extras_sub.push("--")
+            }
+            terminated = true
+            i += 1
+            continue
+        }
+        if terminated {
+            if !a.image_found {
+                a.image = normalize_path(arg.clone())
+                a.image_found = true
+                just_filled = true
+            } else {
+                extras_sub.push(arg.clone())
+                just_filled = false
+            }
+            i += 1
+            continue
+        }
+        if arg.len > 2 && has_prefix(arg, "--") {
+            eq := eq_index(arg)
+            mut name := substr_from(arg, 2, arg.len)
+            mut inline_val := ""
+            mut has_inline := false
+            if eq >= 2 && eq < 2147483647 && eq <= arg.len {
+                name = substr_from(arg, 2, eq)
+                inline_val = substr_from(arg, eq + 1, arg.len)
+                has_inline = true
+            }
+            kind := resolve_long(2, name.clone())
+            if kind == -1 {
+                return Err(argfail("ambiguous option: {disp(arg)} could match {ambig_list(2, name.clone())}", 2))
+            }
+            if kind == 0 {
+                extras_sub.push(arg.clone())
+                just_filled = false
+                i += 1
+                continue
+            }
+            if kind == 1 {
+                if has_inline {
+                    return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(inline_val)}", 2))
+                }
+                a.help_level = 2
+                return a
+            }
+            if has_inline {
+                return Err(argfail("argument --json: ignored explicit argument {py_repr(inline_val)}", 2))
+            }
+            a.json = true
+            just_filled = false
+            i += 1
+            continue
+        }
+        if has_prefix(arg, "-=") {
+            return Err(argfail("ambiguous option: {disp(arg)} could match {dash_eq_list(2)}", 2))
+        }
+        if is_short_bundle(arg) {
+            ab := []u8(arg)
+            eqpos := eq_index(arg)
+            mut eq_val := ""
+            if eqpos >= 0 && eqpos < 2147483647 && eqpos <= arg.len {
+                eq_val = substr_from(arg, eqpos + 1, arg.len)
+            }
+            mut pending_help := false
+            mut last_kind := 0
+            mut j := 1
+            for j < ab.len {
+                c := ab[j]
+                if c == u8(104) {
+                    pending_help = true
+                    last_kind = 1
+                    j += 1
+                } else if c == u8(61) && last_kind == 1 {
+                    return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(eq_val)}", 2))
+                } else {
+                    mut rest := strings.Builder.with_cap(16)
+                    rest.write("-")
+                    rest.write(slice_b(ab, j, ab.len))
+                    extras_sub.push(rest.finish())
+                    j = ab.len
+                }
+            }
+            if pending_help {
+                a.help_level = 2
+                return a
+            }
+            just_filled = false
+            i += 1
+            continue
+        }
+        if !a.image_found {
+            a.image = normalize_path(arg.clone())
+            a.image_found = true
+            just_filled = true
+        } else {
+            extras_sub.push(arg.clone())
+            just_filled = false
+        }
+        i += 1
+    }
+    if mode == 0 {
+        return Err(argfail("the following arguments are required: cmd", 0))
+    }
+    if mode == 1 {
+        mut missing := [..]string{}
+        if !a.esp_found {
+            missing.push("--esp")
+        }
+        if !a.hfs_found {
+            missing.push("--hfs")
+        }
+        if !a.output_found {
+            missing.push("-o/--output")
+        }
+        if missing.len > 0 {
+            return Err(argfail("the following arguments are required: {join_space_plain(missing)}", 1))
+        }
+    }
+    if mode == 2 {
+        if !a.image_found {
+            return Err(argfail("the following arguments are required: image", 2))
+        }
+    }
+    mut all_extras := [..]string{}
+    for i in 0..extras_top.len {
+        all_extras.push(extras_top[i].clone())
+    }
+    for i in 0..extras_sub.len {
+        all_extras.push(extras_sub[i].clone())
+    }
+    if all_extras.len > 0 {
+        return Err(argfail("unrecognized arguments: {join_space(all_extras)}", 0))
+    }
+    return a
+}
+
+fn join_space_plain(parts: []string) -> string {
+    mut out := strings.Builder.with_cap(64)
+    for i in 0..parts.len {
+        if i > 0 {
+            out.write(", ")
+        }
+        out.write(parts[i].clone())
+    }
+    return out.finish()
+}
+
+fn is_dir(path: string) -> bool {
+    switch fs.list(path) {
+        case Ok(_):
+            return true
+        case Err(_):
+            return false
+    }
+}
+
+fn name_too_long(path: string) -> bool {
+    b := []u8(path)
+    if b.len >= 1024 {
+        return true
+    }
+    mut run := 0
+    for i in 0..b.len {
+        if b[i] == u8(47) {
+            run = 0
+        } else {
+            run += 1
+            if run > 255 {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+fn path_valid_utf8(s: string) -> bool {
+    b := []u8(s)
+    mut i := 0
+    for _ in 0..b.len {
+        if i < 0 || i >= b.len {
+            break
+        }
+        d := decode_utf8(b, i)
+        if !d.ok {
+            return false
+        }
+        mut step := d.nb
+        if step < 1 || step > 4 {
+            step = 1
+        }
+        i = i.sat_add(step)
+    }
+    return i >= b.len
+}
+
+fn errno_text(path: string, e: fs.Error) -> string {
+    switch e {
+        case fs.Error.NotFound(_):
+            return "[Errno 2] No such file or directory: {py_repr(path)}"
+        case fs.Error.PermissionDenied(_):
+            return "[Errno 13] Permission denied: {py_repr(path)}"
+        case fs.Error.Io(_):
+            if !path_valid_utf8(path) {
+                return "[Errno 92] Illegal byte sequence: {py_repr(path)}"
+            }
+            if is_dir(path) {
+                return "[Errno 21] Is a directory: {py_repr(path)}"
+            }
+            if name_too_long(path) {
+                return "[Errno 63] File name too long: {py_repr(path)}"
+            }
+            return "[Errno 5] Input/output error: {py_repr(path)}"
+    }
+}
+
+fn errno_text_io(path: string) -> string {
+    if !path_valid_utf8(path) {
+        return "[Errno 92] Illegal byte sequence: {py_repr(path)}"
+    }
+    if is_dir(path) {
+        return "[Errno 21] Is a directory: {py_repr(path)}"
+    }
+    if name_too_long(path) {
+        return "[Errno 63] File name too long: {py_repr(path)}"
+    }
+    return "[Errno 5] Input/output error: {py_repr(path)}"
+}
+
+fn read_file(path: string) -> Result[string, Fail] {
+    switch fs.read(path) {
+        case Ok(v):
+            return v.clone()
+        case Err(e):
+            return Err(fail(errno_text(path.clone(), e)))
+    }
+}
+
+fn write_stream_all(path: string, st: io.Stream, data: []u8) -> Result[void, Fail] {
+    switch st.write_all(data) {
+        case Ok():
+            return
+        case Err(_):
+            return Err(fail(errno_text_io(path)))
+    }
+}
+
+fn write_zeros(path: string, st: io.Stream, zeros: []u8,
+        total: u64) -> Result[void, Fail] {
+    if zeros.len == 0 {
+        return
+    }
+    chunk := len_u64(zeros.len)
+    if chunk == u64(0) {
+        return
+    }
+    mut remaining := total
+    mut ticks := total / chunk
+    if ticks > u64(2000000000) {
+        ticks = u64(2000000000)
+    }
+    for _ in 0..to_int(ticks).sat_add(1) {
+        if remaining == u64(0) {
+            break
+        }
+        if remaining > chunk {
+            _ := write_stream_all(path, st, slice_b(zeros, 0, zeros.len))?
+            remaining -= chunk
+        } else {
+            _ := write_stream_all(path, st,
+                slice_b(zeros, 0, to_int(remaining)))?
+            remaining = u64(0)
+        }
+    }
+    return
+}
+
+struct PartSpec {
+    bootid: u64
+    typ: u64
+    start: u64
+    count: u64
+}
+
+struct PartEnt {
+    idx: int
+    bootid: u64
+    typ: u64
+    start: u64
+    count: u64
+}
+
+fn default_part() -> PartEnt {
+    return PartEnt{idx: -1, bootid: u64(0), typ: u64(0), start: u64(0),
+        count: u64(0)}
+}
+
+fn do_build(a: Args) -> Result[void, Fail] {
+    esp := read_file(a.esp.clone())?
+    hfs := read_file(a.hfs.clone())?
+    if esp.len == 0 {
+        return Err(fail("esp image is empty"))
+    }
+    if esp.len % 512 != 0 {
+        return Err(fail("esp image is not a multiple of 512 bytes"))
+    }
+    if hfs.len == 0 {
+        return Err(fail("hfs image is empty"))
+    }
+    if hfs.len % 512 != 0 {
+        return Err(fail("hfs image is not a multiple of 512 bytes"))
+    }
+    mut align := u64(0)
+    switch a.align.clone() {
+        case Bound.Pos(m):
+            align = m
+            if align == u64(0) || align % u64(8) != u64(0) {
+                return Err(fail("align_lba must be a positive multiple of 8"))
+            }
+        case Bound.Neg(_):
+            return Err(fail("align_lba must be a positive multiple of 8"))
+    }
+    esp_sectors := len_u64(esp.len) / u64(512)
+    hfs_sectors := len_u64(hfs.len) / u64(512)
+    hfs_start := align
+    esp_start := ((hfs_start.sat_add(hfs_sectors).sat_add(align.sat_sub(u64(1)))) / align).sat_mul(align)
+    total_sectors := esp_start.sat_add(esp_sectors)
+    mut parts := [..]PartSpec{}
+    parts.push(PartSpec{bootid: u64(0), typ: u64(0xAF), start: hfs_start,
+        count: hfs_sectors})
+    parts.push(PartSpec{bootid: u64(0x80), typ: u64(0x0B), start: esp_start,
+        count: esp_sectors})
+    mut mbr := [..]u8{}
+    for _ in 0..512 {
+        mbr.push(u8(0))
+    }
+    for pi in 0..parts.len {
+        p := parts[pi].clone()
+        if p.start == u64(0) || p.count == u64(0) ||
+                p.start.sat_add(p.count) > u64(0xFFFFFFFF) {
+            return Err(fail("invalid partition geometry"))
+        }
+        if (p.bootid & u64(0x7F)) != u64(0) && p.typ == u64(0xAF) {
+            return Err(fail("Apple_HFS slice must have (bootid & 0x7F) == 0"))
+        }
+        off := 446.sat_add(pi.sat_mul(16))
+        put_byte(mut mbr, off, u8_of(p.bootid))
+        put_byte(mut mbr, off.sat_add(1), u8(0xFE))
+        put_byte(mut mbr, off.sat_add(2), u8(0xFF))
+        put_byte(mut mbr, off.sat_add(3), u8(0xFF))
+        put_byte(mut mbr, off.sat_add(4), u8_of(p.typ))
+        put_byte(mut mbr, off.sat_add(5), u8(0xFE))
+        put_byte(mut mbr, off.sat_add(6), u8(0xFF))
+        put_byte(mut mbr, off.sat_add(7), u8(0xFF))
+        s32 := p.start & u64(0xFFFFFFFF)
+        c32 := p.count & u64(0xFFFFFFFF)
+        put_byte(mut mbr, off.sat_add(8), u8_of(s32 & u64(0xFF)))
+        put_byte(mut mbr, off.sat_add(9), u8_of((s32 >> 8) & u64(0xFF)))
+        put_byte(mut mbr, off.sat_add(10), u8_of((s32 >> 16) & u64(0xFF)))
+        put_byte(mut mbr, off.sat_add(11), u8_of((s32 >> 24) & u64(0xFF)))
+        put_byte(mut mbr, off.sat_add(12), u8_of(c32 & u64(0xFF)))
+        put_byte(mut mbr, off.sat_add(13), u8_of((c32 >> 8) & u64(0xFF)))
+        put_byte(mut mbr, off.sat_add(14), u8_of((c32 >> 16) & u64(0xFF)))
+        put_byte(mut mbr, off.sat_add(15), u8_of((c32 >> 24) & u64(0xFF)))
+    }
+    put_byte(mut mbr, 510, u8(0x55))
+    put_byte(mut mbr, 511, u8(0xAA))
+    mut st := match_stream(fs.create(a.output.clone()), a.output.clone())?
+    write_stream_all(a.output.clone(), st, mbr)?
+    mut zeros := [..]u8{}
+    for _ in 0..1048576 {
+        zeros.push(u8(0))
+    }
+    write_zeros(a.output.clone(), st, zeros,
+        (hfs_start.sat_sub(u64(1))).sat_mul(u64(512)))?
+    write_stream_all(a.output.clone(), st, []u8(hfs))?
+    write_zeros(a.output.clone(), st, zeros,
+        esp_start.sat_sub(hfs_start).sat_sub(hfs_sectors).sat_mul(u64(512)))?
+    write_stream_all(a.output.clone(), st, []u8(esp))?
+    _ := st.close()
+    image_bytes := total_sectors.sat_mul(u64(512))
+    print("disk: wrote {a.output} ({image_bytes} bytes, 2 partitions)")
+    return
+}
+
+fn match_stream(r: Result[io.Stream, fs.Error],
+        path: string) -> Result[io.Stream, Fail] {
+    switch r {
+        case Ok(v):
+            return v.clone()
+        case Err(e):
+            return Err(fail(errno_text(path.clone(), e)))
+    }
+}
+
+fn json_report(a: Args, b: []u8, live_parts: []PartEnt, fat: FatInfo,
+        hfs: HfsInfo) -> string {
+    mut out := strings.Builder.with_cap(1024)
+    out.write("\{\n")
+    out.write("  \"esp\": \{\n")
+    out.write("    \"files\": {fat.files.len},\n")
+    out.write("    \"label\": ")
+    json_str(mut out, fat.label.clone())
+    out.write("\n  \},\n")
+    out.write("  \"hfs\": \{\n")
+    out.write("    \"entries\": {hfs.entries},\n")
+    out.write("    \"files\": {hfs.file_count},\n")
+    out.write("    \"folders\": {hfs.folder_count},\n")
+    out.write("    \"mbr\": true\n")
+    out.write("  \},\n")
+    out.write("  \"image\": ")
+    json_str(mut out, a.image.clone())
+    out.write(",\n")
+    out.write("  \"image_bytes\": {b.len},\n")
+    out.write("  \"partitions\": ")
+    if live_parts.len == 0 {
+        out.write("[]")
+    } else {
+        out.write("[\n")
+        for li in 0..live_parts.len {
+            part := live_parts[li].clone()
+            out.write("    \{\n")
+            out.write("      \"index\": {part.idx},\n")
+            out.write("      \"sectors\": {part.count},\n")
+            out.write("      \"start_lba\": {part.start},\n")
+            out.write("      \"type\": \"0x{hex02(part.typ)}\"\n")
+            if li.sat_add(1) < live_parts.len {
+                out.write("    \},\n")
+            } else {
+                out.write("    \}\n")
+            }
+        }
+        out.write("  ]")
+    }
+    out.write("\n\}")
+    return out.finish()
+}
+
+fn do_verify(a: Args) -> Result[void, Fail] {
+    data := read_file(a.image.clone())?
+    b := []u8(data)
+    if b.len < 512 {
+        return Err(fail("image is smaller than one 512-byte sector"))
+    }
+    if rd16le(b, u64(510)) != u64(0xAA55) {
+        return Err(fail("missing 0xAA55 MBR signature at offset 510"))
+    }
+    mut parts := [..]PartEnt{}
+    for idx in 0..4 {
+        off := len_u64(idx.sat_mul(16).sat_add(446))
+        parts.push(PartEnt{idx: idx, bootid: byte_at(b, off),
+            typ: byte_at(b, off.sat_add(u64(4))),
+            start: rd32le(b, off.sat_add(u64(8))),
+            count: rd32le(b, off.sat_add(u64(12)))})
+    }
+    mut live_parts := [..]PartEnt{}
+    for pi in 0..parts.len {
+        part := parts[pi].clone()
+        if part.typ != u64(0) && part.count != u64(0) {
+            offb := part.start.sat_mul(u64(512))
+            sizeb := part.count.sat_mul(u64(512))
+            if offb.sat_add(sizeb) > len_u64(b.len) {
+                return Err(fail("partition {part.idx} extends past end of image"))
+            }
+            live_parts.push(own part)
+        }
+    }
+    mut esp_part := default_part()
+    mut hfs_part := default_part()
+    mut have_esp := false
+    mut have_hfs := false
+    for li in 0..live_parts.len {
+        part := live_parts[li].clone()
+        if !have_esp && (part.typ == u64(0x06) || part.typ == u64(0x0B) ||
+                part.typ == u64(0x0C) || part.typ == u64(0xEF)) {
+            esp_part = part.clone()
+            have_esp = true
+        }
+        if !have_hfs && part.typ == u64(0xAF) {
+            hfs_part = part.clone()
+            have_hfs = true
+        }
+    }
+    if !have_esp {
+        return Err(fail("no FAT/ESP partition (expected type 0x0B)"))
+    }
+    if !have_hfs {
+        return Err(fail("no Apple_HFS partition (expected type 0xAF)"))
+    }
+    if (hfs_part.bootid & u64(0x7F)) != u64(0) {
+        return Err(fail("Apple_HFS slice bootid has bits 0..6 set"))
+    }
+    esp_slice := vol_slice(b, esp_part.start.sat_mul(u64(512)),
+        esp_part.start.sat_add(esp_part.count).sat_mul(u64(512)))
+    fat := verify_fat16(esp_slice, "ESP")?
+    if !contains_str(fat.files, "EFI/BOOT/BOOTX64.EFI") &&
+            !contains_str(fat.files, "EFI/BOOT/BOOTAA64.EFI") {
+        return Err(fail("ESP has no EFI/BOOT/BOOTX64.EFI (x86_64) or EFI/BOOT/BOOTAA64.EFI (arm64) (firmware cannot boot it)"))
+    }
+    hfs := verify_hfs_slice(b, hfs_part.idx)?
+    if a.json {
+        print(json_report(a.clone(), b, live_parts, fat.clone(),
+            hfs.clone()))
+    } else {
+        print("VERIFY OK: disk({live_parts.len} partitions, esp={fat.files.len} files, hfs={hfs.file_count} files)")
+    }
+    return
+}
+
+fn run(argv: []string) -> Result[int in 0..=255, Fail] {
+    mut a := default_args()
+    switch parse_args(argv) {
+        case Ok(v):
+            a = v.clone()
+        case Err(ArgFail.Msg(m, level)):
+            eprint_usage(level)
+            eprint("{err_prefix(level)} {m}")
+            return 2
+    }
+    if a.cmd == -1 || a.help_level > 0 || a.cmd == 0 {
+        print_help_level(a.help_level)
+        return 0
+    }
+    if a.cmd == 1 {
+        switch do_build(a.clone()) {
+            case Ok():
+                return 0
+            case Err(Fail.Msg(m)):
+                eprint("disk: {m}")
+                return 1
+        }
+    }
+    switch do_verify(a.clone()) {
+        case Ok():
+            return 0
+        case Err(Fail.Msg(m)):
+            eprint("disk: {m}")
+            return 1
+    }
+}
+
+fn main() {
+    argv := os.args()
+    result := run(argv)
+    switch result {
+        case Ok(code):
+            if code < 0 || code > 255 {
+                os.exit(1)
+            }
+            os.exit(code)
+        case Err(Fail.Msg(m)):
+            eprint("disk: {m}")
+            os.exit(1)
+    }
+}

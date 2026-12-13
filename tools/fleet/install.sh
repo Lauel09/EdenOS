@@ -6,7 +6,7 @@ F=${FLEET:-$(dirname "$REPO")/fleet}
 mkdir -p "$F" "$(dirname "$REPO")/coord"
 cd "$F"
 mkdir -p queue running done logs progress reports test-requests test-results cooldown parked bin oc-xdg/opencode
-for f in fleet.sh lane.sh clean.sh preamble.txt coord.txt lane-footer.txt persistent.txt keep.txt models.txt models-deepseek.txt; do
+for f in fleet.sh lane.sh lane-agy.sh wt.sh clean.sh coord-claude.sh coord.engine preamble.txt models-coord.txt coord.txt lane-footer.txt persistent.txt keep.txt models.txt models-deepseek.txt; do
     ln -sfn "$SRC/$f" "$f"
 done
 for f in "$SRC"/bin/*; do ln -sfn "$f" "bin/$(basename "$f")"; done

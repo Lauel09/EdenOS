@@ -1,0 +1,2 @@
+# User 2026-12-13: COORD runs on DeepSeek V4.1 Flash only (sonnet removed).
+opencode-go/deepseek-v4.1-flash

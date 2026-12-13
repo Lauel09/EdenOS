@@ -1,0 +1,989 @@
+// iso9660 -- ISO 9660 + El Torito writer (protolang port of tools/image/iso9660.py).
+use std.fs
+use std.io
+use std.os
+use std.strings
+
+pub enum ArgFail {
+    Msg(m: string, level: int)
+}
+
+fn argfail(m: string, level: int) -> ArgFail {
+    return ArgFail.Msg(m.clone(), level)
+}
+
+struct Args {
+    cmd: int
+    help_level: int
+    srcdir: string
+    srcdir_found: bool
+    output: string
+    output_found: bool
+    volume_id: string
+    boot_image: string
+    boot_load_size: Bound
+    efi_image: string
+    efi_load_size: string
+    level: int
+    timestamp: string
+    print_manifest: string
+}
+
+fn default_args() -> Args {
+    return Args{cmd: 0, help_level: 0, srcdir: "", srcdir_found: false,
+        output: "", output_found: false, volume_id: "RAVYNOS",
+        boot_image: "", boot_load_size: Bound.Pos(u64(4)), efi_image: "",
+        efi_load_size: "auto", level: 2, timestamp: "", print_manifest: ""}
+}
+
+fn eprint_top_usage() {
+    eprint("usage: iso9660.py [-h] \{build\} ...")
+}
+
+fn eprint_build_usage() {
+    eprint("usage: iso9660.py build [-h] -o OUTPUT [--volume-id VOLUME_ID]")
+    eprint("                        [--boot-image BOOT_IMAGE]")
+    eprint("                        [--boot-load-size BOOT_LOAD_SIZE]")
+    eprint("                        [--efi-image EFI_IMAGE]")
+    eprint("                        [--efi-load-size EFI_LOAD_SIZE] [--level \{1,2\}]")
+    eprint("                        [--timestamp TIMESTAMP] [--print-manifest PATH]")
+    eprint("                        srcdir")
+}
+
+fn eprint_usage(level: int) {
+    if level == 1 {
+        eprint_build_usage()
+    } else {
+        eprint_top_usage()
+    }
+}
+
+fn err_prefix(level: int) -> string {
+    if level == 1 {
+        return "iso9660.py build: error:"
+    }
+    return "iso9660.py: error:"
+}
+
+fn print_top_help() {
+    print("usage: iso9660.py [-h] \{build\} ...")
+    print("")
+    print("Dependency-free ISO 9660 + El Torito writer")
+    print("")
+    print("positional arguments:")
+    print("  \{build\}")
+    print("    build     build an ISO from a staging directory")
+    print("")
+    print("options:")
+    print("  -h, --help  show this help message and exit")
+}
+
+fn print_build_help() {
+    print("usage: iso9660.py build [-h] -o OUTPUT [--volume-id VOLUME_ID]")
+    print("                        [--boot-image BOOT_IMAGE]")
+    print("                        [--boot-load-size BOOT_LOAD_SIZE]")
+    print("                        [--efi-image EFI_IMAGE]")
+    print("                        [--efi-load-size EFI_LOAD_SIZE] [--level \{1,2\}]")
+    print("                        [--timestamp TIMESTAMP] [--print-manifest PATH]")
+    print("                        srcdir")
+    print("")
+    print("positional arguments:")
+    print("  srcdir")
+    print("")
+    print("options:")
+    print("  -h, --help            show this help message and exit")
+    print("  -o, --output OUTPUT")
+    print("  --volume-id VOLUME_ID")
+    print("  --boot-image BOOT_IMAGE")
+    print("                        staged path of the BIOS El Torito image")
+    print("  --boot-load-size BOOT_LOAD_SIZE")
+    print("                        512-byte sectors the BIOS loads (default 4)")
+    print("  --efi-image EFI_IMAGE")
+    print("                        staged path of the UEFI boot image")
+    print("  --efi-load-size EFI_LOAD_SIZE")
+    print("                        512-byte sectors the firmware loads for the UEFI")
+    print("                        image; 'auto' (default) covers the whole file")
+    print("  --level \{1,2\}")
+    print("  --timestamp TIMESTAMP")
+    print("                        fixed epoch seconds or the literal SOURCE_DATE_EPOCH")
+    print("  --print-manifest PATH")
+}
+
+fn print_help_level(level: int) {
+    if level == 1 {
+        print_build_help()
+    } else {
+        print_top_help()
+    }
+}
+
+fn negative_like(s: string) -> bool {
+    b := []u8(s)
+    if b.len < 2 || b[0] != u8(45) {
+        return false
+    }
+    c1 := b[1]
+    if c1 >= u8(48) && c1 <= u8(57) {
+        return true
+    }
+    if c1 == u8(46) && b.len > 2 {
+        c2 := b[2]
+        if c2 >= u8(48) && c2 <= u8(57) {
+            return true
+        }
+    }
+    return false
+}
+
+fn option_like(s: string) -> bool {
+    b := []u8(s)
+    if b.len <= 1 || b[0] != u8(45) {
+        return false
+    }
+    return !negative_like(s)
+}
+
+fn is_short_bundle(s: string) -> bool {
+    b := []u8(s)
+    if b.len < 2 || b[0] != u8(45) {
+        return false
+    }
+    if b[1] == u8(45) {
+        return false
+    }
+    return !negative_like(s)
+}
+
+fn join_space(parts: []string) -> string {
+    mut out := strings.Builder.with_cap(64)
+    for i in 0..parts.len {
+        if i > 0 {
+            out.write(" ")
+        }
+        out.write(disp(parts[i]))
+    }
+    return out.finish()
+}
+
+fn join_comma(parts: []string) -> string {
+    mut out := strings.Builder.with_cap(64)
+    for i in 0..parts.len {
+        if i > 0 {
+            out.write(", ")
+        }
+        out.write(parts[i].clone())
+    }
+    return out.finish()
+}
+
+fn opt_name_for(kind: int, count: int) -> string {
+    if count == 10 {
+        if kind == 2 {
+            return "output"
+        }
+        if kind == 3 {
+            return "volume-id"
+        }
+        if kind == 4 {
+            return "boot-image"
+        }
+        if kind == 5 {
+            return "boot-load-size"
+        }
+        if kind == 6 {
+            return "efi-image"
+        }
+        if kind == 7 {
+            return "efi-load-size"
+        }
+        if kind == 8 {
+            return "level"
+        }
+        if kind == 9 {
+            return "timestamp"
+        }
+        if kind == 10 {
+            return "print-manifest"
+        }
+        return "help"
+    }
+    return "help"
+}
+
+fn resolve_n(name: string, count: int) -> int {
+    mut cnt_max := count
+    if cnt_max < 0 {
+        cnt_max = 0
+    }
+    if cnt_max > 16 {
+        cnt_max = 16
+    }
+    mut k := 1
+    for k <= cnt_max {
+        if name == opt_name_for(k, count) {
+            return k
+        }
+        k += 1
+    }
+    mut cnt := 0
+    mut found := 0
+    k = 1
+    for k <= cnt_max {
+        if is_prefix_of(name, opt_name_for(k, count)) {
+            cnt += 1
+            found = k
+        }
+        k += 1
+    }
+    if cnt == 1 {
+        return found
+    }
+    if cnt > 1 {
+        return -1
+    }
+    return 0
+}
+
+fn resolve_long(level: int, name: string) -> int {
+    if level == 1 {
+        return resolve_n(name.clone(), 10)
+    }
+    return resolve_n(name.clone(), 1)
+}
+
+fn ambig_n(name: string, count: int) -> string {
+    mut cnt_max := count
+    if cnt_max < 0 {
+        cnt_max = 0
+    }
+    if cnt_max > 16 {
+        cnt_max = 16
+    }
+    mut out := strings.Builder.with_cap(96)
+    mut first := true
+    mut k := 1
+    for k <= cnt_max {
+        if is_prefix_of(name, opt_name_for(k, count)) {
+            if !first {
+                out.write(", ")
+            }
+            first = false
+            out.write("--{opt_name_for(k, count)}")
+        }
+        k += 1
+    }
+    return out.finish()
+}
+
+fn ambig_list(level: int, name: string) -> string {
+    if level == 1 {
+        return ambig_n(name.clone(), 10)
+    }
+    return ambig_n(name.clone(), 1)
+}
+
+fn dash_eq_list(level: int) -> string {
+    if level == 1 {
+        return "-h, --help, -o, --output, --volume-id, --boot-image, --boot-load-size, --efi-image, --efi-load-size, --level, --timestamp, --print-manifest"
+    }
+    return "-h, --help"
+}
+
+fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
+        bhi: int) -> int {
+    if alo < 0 || blo < 0 || ahi < alo || bhi < blo || ahi > a.len ||
+            bhi > b.len {
+        return 0
+    }
+    mut bi := alo
+    mut bj := blo
+    mut bk := 0
+    for i in alo..ahi {
+        for j in blo..bhi {
+            mut k := 0
+            for _ in 0..ahi {
+                ii := i.sat_add(k)
+                jj := j.sat_add(k)
+                if ii >= ahi || jj >= bhi {
+                    break
+                }
+                if byte_at(a, len_u64(ii)) != byte_at(b, len_u64(jj)) {
+                    break
+                }
+                k = k.sat_add(1)
+            }
+            if k > bk {
+                bk = k
+                bi = i
+                bj = j
+            }
+        }
+    }
+    if bk == 0 {
+        return 0
+    }
+    left := match_count(a, alo, bi, b, blo, bj)
+    right := match_count(a, bi.sat_add(bk), ahi, b, bj.sat_add(bk), bhi)
+    return bk.sat_add(left).sat_add(right)
+}
+
+fn byte_at(b: []u8, off: u64) -> u64 {
+    if off > u64(2147483647) {
+        return u64(0)
+    }
+    oi := int(off)
+    if oi < 0 || oi >= b.len {
+        return u64(0)
+    }
+    return u64(b[oi])
+}
+
+fn invalid_choice_msg(val: string) -> string {
+    a := []u8(val)
+    mut sugg := ""
+    if a.len <= 200 {
+        b := []u8("build")
+        m := match_count(a, 0, a.len, b, 0, b.len)
+        t := a.len.sat_add(b.len)
+        if t > 0 && m.sat_mul(10) >= t.sat_mul(3) {
+            sugg = "build"
+        }
+    }
+    if sugg.len > 0 {
+        return "argument cmd: invalid choice: {py_repr(val)}, maybe you meant {py_repr(sugg)}? (choose from 'build')"
+    }
+    return "argument cmd: invalid choice: {py_repr(val)} (choose from 'build')"
+}
+
+fn set_boot_load(a: Args, val: string) -> Result[Args, ArgFail] {
+    mut out := a.clone()
+    parsed := parse_int10(val)
+    switch parsed {
+        case Some(v):
+            out.boot_load_size = v.clone()
+            return out
+        case None:
+            return Err(argfail("argument --boot-load-size: invalid int value: {py_repr(val)}", 1))
+    }
+}
+
+fn set_level(a: Args, val: string) -> Result[Args, ArgFail] {
+    mut out := a.clone()
+    parsed := parse_int10(val)
+    switch parsed {
+        case Some(v):
+            switch v.clone() {
+                case Bound.Pos(m):
+                    if m == u64(1) {
+                        out.level = 1
+                        return out
+                    }
+                    if m == u64(2) {
+                        out.level = 2
+                        return out
+                    }
+                    return Err(argfail("argument --level: invalid choice: '{m}' (choose from '1', '2')", 1))
+                case Bound.Neg(m):
+                    return Err(argfail("argument --level: invalid choice: '-{m}' (choose from '1', '2')", 1))
+            }
+        case None:
+            return Err(argfail("argument --level: invalid int value: {py_repr(val)}", 1))
+    }
+}
+
+fn next_value_ok(argv: []string, i: int) -> bool {
+    if i < 0 || i >= argv.len {
+        return false
+    }
+    if 1 >= argv.len - i {
+        return false
+    }
+    ii := i.sat_add(1)
+    if ii < 0 || ii >= argv.len {
+        return false
+    }
+    if option_like(argv[ii].clone()) {
+        return false
+    }
+    return true
+}
+
+fn parse_args(argv: []string) -> Result[Args, ArgFail] {
+    mut a := default_args()
+    mut extras_top := [..]string{}
+    mut extras_sub := [..]string{}
+    mut mode := 0
+    mut terminated := false
+    mut just_filled := false
+    mut i := 1
+    for i < argv.len {
+        arg := argv[i].clone()
+        if mode == 0 {
+            if !terminated && arg == "--" {
+                terminated = true
+                i += 1
+                continue
+            }
+            if terminated || !option_like(arg) {
+                if arg == "build" {
+                    a.cmd = 1
+                    mode = 1
+                    terminated = false
+                    i += 1
+                    continue
+                }
+                return Err(argfail(invalid_choice_msg(arg.clone()), 0))
+            }
+            if arg.len > 2 && has_prefix(arg, "--") {
+                eq := eq_index(arg)
+                mut name := substr_from(arg, 2, arg.len)
+                mut inline_val := ""
+                mut has_inline := false
+                if eq >= 2 && eq < 2147483647 && eq <= arg.len {
+                    name = substr_from(arg, 2, eq)
+                    inline_val = substr_from(arg, eq + 1, arg.len)
+                    has_inline = true
+                }
+                kind := resolve_long(0, name.clone())
+                if kind == -1 {
+                    return Err(argfail("ambiguous option: {disp(arg)} could match {ambig_list(0, name.clone())}", 0))
+                }
+                if kind == 0 {
+                    extras_top.push(arg.clone())
+                    i += 1
+                    continue
+                }
+                if has_inline {
+                    return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(inline_val)}", 0))
+                }
+                a.help_level = 0
+                a.cmd = -1
+                return a
+            }
+            if has_prefix(arg, "-=") {
+                return Err(argfail("ambiguous option: {disp(arg)} could match {dash_eq_list(0)}", 0))
+            }
+            if is_short_bundle(arg) {
+                ab := []u8(arg)
+                eqpos := eq_index(arg)
+                mut eq_val := ""
+                if eqpos >= 0 && eqpos < 2147483647 && eqpos <= arg.len {
+                    eq_val = substr_from(arg, eqpos + 1, arg.len)
+                }
+                mut pending_help := false
+                mut last_kind := 0
+                mut j := 1
+                for j < ab.len {
+                    c := ab[j]
+                    if c == u8(104) {
+                        pending_help = true
+                        last_kind = 1
+                        j += 1
+                    } else if c == u8(61) && last_kind == 1 {
+                        return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(eq_val)}", 0))
+                    } else {
+                        mut rest := strings.Builder.with_cap(16)
+                        rest.write("-")
+                        rest.write(slice_b(ab, j, ab.len))
+                        extras_top.push(rest.finish())
+                        j = ab.len
+                    }
+                }
+                if pending_help {
+                    a.help_level = 0
+                    a.cmd = -1
+                    return a
+                }
+                i += 1
+                continue
+            }
+            extras_top.push(arg.clone())
+            i += 1
+            continue
+        }
+        if !terminated && arg == "--" {
+            if a.srcdir_found && !just_filled {
+                extras_sub.push("--")
+            }
+            terminated = true
+            i += 1
+            continue
+        }
+        if terminated {
+            if !a.srcdir_found {
+                a.srcdir = arg.clone()
+                a.srcdir_found = true
+                just_filled = true
+            } else {
+                extras_sub.push(arg.clone())
+                just_filled = false
+            }
+            i += 1
+            continue
+        }
+        if arg.len > 2 && has_prefix(arg, "--") {
+            eq := eq_index(arg)
+            mut name := substr_from(arg, 2, arg.len)
+            mut inline_val := ""
+            mut has_inline := false
+            if eq >= 2 && eq < 2147483647 && eq <= arg.len {
+                name = substr_from(arg, 2, eq)
+                inline_val = substr_from(arg, eq + 1, arg.len)
+                has_inline = true
+            }
+            kind := resolve_long(1, name.clone())
+            if kind == -1 {
+                return Err(argfail("ambiguous option: {disp(arg)} could match {ambig_list(1, name.clone())}", 1))
+            } else if kind == 0 {
+                extras_sub.push(arg.clone())
+                just_filled = false
+                i += 1
+                continue
+            } else if kind == 1 {
+                if has_inline {
+                    return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(inline_val)}", 1))
+                }
+                a.help_level = 1
+                return a
+            }
+            mut val := ""
+            if has_inline {
+                val = inline_val.clone()
+                i += 1
+            } else if !next_value_ok(argv, i) {
+                mut dname := "--{opt_name_for(kind, 10)}"
+                if kind == 2 {
+                    dname = "-o/--output"
+                }
+                return Err(argfail("argument {dname}: expected one argument", 1))
+            } else {
+                val = argv[i + 1].clone()
+                i += 2
+            }
+            just_filled = false
+            if kind == 2 {
+                a.output = val.clone()
+                a.output_found = true
+            } else if kind == 3 {
+                a.volume_id = val.clone()
+            } else if kind == 4 {
+                a.boot_image = val.clone()
+            } else if kind == 5 {
+                a = set_boot_load(a, val.clone())?
+            } else if kind == 6 {
+                a.efi_image = val.clone()
+            } else if kind == 7 {
+                a.efi_load_size = val.clone()
+            } else if kind == 8 {
+                a = set_level(a, val.clone())?
+            } else if kind == 9 {
+                a.timestamp = val.clone()
+            } else {
+                a.print_manifest = val.clone()
+            }
+            continue
+        }
+        if has_prefix(arg, "-=") {
+            return Err(argfail("ambiguous option: {disp(arg)} could match {dash_eq_list(1)}", 1))
+        }
+        if is_short_bundle(arg) {
+            ab := []u8(arg)
+            eqpos := eq_index(arg)
+            mut eq_val := ""
+            if eqpos >= 0 && eqpos < 2147483647 && eqpos <= arg.len {
+                eq_val = substr_from(arg, eqpos + 1, arg.len)
+            }
+            mut pending_help := false
+            mut last_kind := 0
+            mut j := 1
+            mut consumed_next := false
+            for j < ab.len {
+                c := ab[j]
+                if c == u8(104) {
+                    pending_help = true
+                    last_kind = 1
+                    j += 1
+                } else if c == u8(111) {
+                    rest := substr_from(arg, j + 1, arg.len)
+                    mut oval := ""
+                    if rest.len > 0 {
+                        rb := []u8(rest)
+                        if rb[0] == u8(61) {
+                            oval = substr_from(rest, 1, rest.len)
+                        } else {
+                            oval = rest.clone()
+                        }
+                    } else if !next_value_ok(argv, i) {
+                        return Err(argfail("argument -o/--output: expected one argument", 1))
+                    } else {
+                        oval = argv[i + 1].clone()
+                        consumed_next = true
+                    }
+                    a.output = oval.clone()
+                    a.output_found = true
+                    last_kind = 2
+                    j = ab.len
+                } else if c == u8(61) && last_kind == 1 {
+                    return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(eq_val)}", 1))
+                } else {
+                    mut restb := strings.Builder.with_cap(16)
+                    restb.write("-")
+                    restb.write(slice_b(ab, j, ab.len))
+                    extras_sub.push(restb.finish())
+                    j = ab.len
+                }
+            }
+            just_filled = false
+            if pending_help {
+                a.help_level = 1
+                return a
+            }
+            if consumed_next {
+                i += 2
+            } else {
+                i += 1
+            }
+            continue
+        }
+        if !a.srcdir_found {
+            a.srcdir = arg.clone()
+            a.srcdir_found = true
+            just_filled = true
+        } else {
+            extras_sub.push(arg.clone())
+            just_filled = false
+        }
+        i += 1
+    }
+    if mode == 0 {
+        return Err(argfail("the following arguments are required: cmd", 0))
+    }
+    mut missing := [..]string{}
+    if !a.srcdir_found {
+        missing.push("srcdir")
+    }
+    if !a.output_found {
+        missing.push("-o/--output")
+    }
+    if missing.len > 0 {
+        return Err(argfail("the following arguments are required: {join_comma(missing)}", 1))
+    }
+    mut all_extras := [..]string{}
+    for i in 0..extras_top.len {
+        all_extras.push(extras_top[i].clone())
+    }
+    for i in 0..extras_sub.len {
+        all_extras.push(extras_sub[i].clone())
+    }
+    if all_extras.len > 0 {
+        return Err(argfail("unrecognized arguments: {join_space(all_extras)}", 0))
+    }
+    return a
+}
+
+fn root_list_check(srcdir: string) -> Result[void, Fail] {
+    switch fs.list(srcdir.clone()) {
+        case Ok(_):
+            return
+        case Err(e):
+            return Err(fail(err_text_for_list_root(srcdir.clone(), e.clone())))
+    }
+}
+
+fn write_text_file(path: string, text: string) -> Result[void, Fail] {
+    switch fs.write(path.clone(), text.clone()) {
+        case Ok():
+            return
+        case Err(e):
+            return Err(fail(errno_text(path.clone(), e.clone())))
+    }
+}
+
+fn boot_too_small(b: Bound) -> bool {
+    switch b.clone() {
+        case Bound.Pos(m):
+            return m < u64(1)
+        case Bound.Neg(_):
+            return true
+    }
+}
+
+fn epoch_bound(ts: string) -> Result[Bound, Fail] {
+    if ts.len == 0 {
+        return Bound.Pos(u64(315532800))
+    }
+    if ascii_case_eq(ts, "SOURCE_DATE_EPOCH") {
+        mut raw := ""
+        switch os.var("SOURCE_DATE_EPOCH") {
+            case Some(v):
+                raw = v.clone()
+            case None:
+                raw = ""
+        }
+        if is_all_digits(raw) {
+            parsed := parse_int10(raw.clone())
+            switch parsed {
+                case Some(bv):
+                    return bv.clone()
+                case None:
+                    return Bound.Pos(u64(315532800))
+            }
+        }
+        return Bound.Pos(u64(315532800))
+    }
+    parsed := parse_int10(ts)
+    switch parsed {
+        case Some(bv):
+            return bv.clone()
+        case None:
+            return Err(fail("invalid literal for int() with base 10: {py_repr(ts)}"))
+    }
+}
+
+fn match_stream(r: Result[io.Stream, fs.Error],
+        path: string) -> Result[io.Stream, Fail] {
+    switch r {
+        case Ok(v):
+            return v.clone()
+        case Err(e):
+            return Err(fail(errno_text(path.clone(), e.clone())))
+    }
+}
+
+fn write_all(path: string, st: io.Stream, data: []u8) -> Result[void, Fail] {
+    switch st.write_all(data) {
+        case Ok():
+            return
+        case Err(_):
+            return Err(fail(errno_text_io(path.clone())))
+    }
+}
+
+fn write_zeros(path: string, st: io.Stream, zeros: [..]u8,
+        total: u64) -> Result[void, Fail] {
+    if zeros.len == 0 {
+        return
+    }
+    chunk := len_u64(zeros.len)
+    if chunk == u64(0) {
+        return
+    }
+    mut remaining := total
+    mut ticks := total / chunk
+    if ticks > u64(2000000000) {
+        ticks = u64(2000000000)
+    }
+    for _ in 0..to_int(ticks).sat_add(1) {
+        if remaining == u64(0) {
+            break
+        }
+        if remaining > chunk {
+            _ := write_all(path, st, slice_b(zeros, 0, zeros.len))?
+            remaining -= chunk
+        } else {
+            _ := write_all(path, st, slice_b(zeros, 0, to_int(remaining)))?
+            remaining = u64(0)
+        }
+    }
+    return
+}
+
+fn mib_str(total_bytes: u64) -> string {
+    num := total_bytes.sat_mul(u64(100))
+    den := u64(1048576)
+    mut q := num / den
+    rem := num % den
+    twice := rem.sat_mul(u64(2))
+    if twice > den {
+        q = q.sat_add(u64(1))
+    } else if twice == den && q % u64(2) == u64(1) {
+        q = q.sat_add(u64(1))
+    }
+    whole := dec_u64(q / u64(100))
+    frac := pad_left(dec_u64(q % u64(100)), 2, u8(48))
+    mut out := strings.Builder.with_cap(24)
+    out.write(whole.clone())
+    out.write(".")
+    out.write(frac.clone())
+    return out.finish()
+}
+
+fn manifest_text(lay: Layout, files: []FileRec, boot_idx: int,
+        boot_load: u64, efi_idx: int, efi_load: u64,
+        volume_id: string) -> string {
+    mut out := strings.Builder.with_cap(1024)
+    out.write("# ravynos iso manifest\n")
+    out.write("volume {volume_id}\n")
+    out.write("bytes {lay.total.sat_mul(u64(2048))}\n")
+    out.write("sectors {lay.total}\n")
+    if boot_idx >= 0 && boot_idx < files.len {
+        out.write("bios_boot {files[boot_idx].rel} lba={files[boot_idx].extent} load_sectors={boot_load}\n")
+    }
+    if efi_idx >= 0 && efi_idx < files.len {
+        out.write("uefi_boot {files[efi_idx].rel} lba={files[efi_idx].extent} load_sectors={efi_load}\n")
+    }
+    out.write("# lba size path\n")
+    for mi in 0..lay.manifest.len {
+        ent := lay.manifest[mi].clone()
+        out.write("{fmt_extent(ent.extent)} {fmt_size10(ent.size)} {ent.path}\n")
+    }
+    return out.finish()
+}
+
+fn do_build(a: Args) -> Result[void, Fail] {
+    eb := epoch_bound(a.timestamp.clone())?
+    mut civil := Civil{year: 1980, mon: 1, day: 1, hour: 0, min: 0, sec: 0}
+    switch civil_from_epoch(eb.clone()) {
+        case Some(c):
+            civil = c.clone()
+        case None:
+            return Err(fail("timestamp out of range for platform time_t"))
+    }
+    _ := root_list_check(a.srcdir.clone())?
+    mut dirs := [..]DirRec{}
+    mut files := [..]FileRec{}
+    dirs.push(DirRec{name: "", parent: -1, rel: "", ident: [..]u8{},
+        extent: u64(0), size: u64(0), number: 0})
+    _ := walk(mut dirs, mut files, a.srcdir.clone(), 0, "", a.level)?
+    mut boot_idx := -1
+    if a.boot_image.len > 0 {
+        boot_idx = find_entry(dirs.clone(), files.clone(), a.boot_image.clone())?
+    }
+    mut efi_idx := -1
+    if a.efi_image.len > 0 {
+        efi_idx = find_entry(dirs.clone(), files.clone(), a.efi_image.clone())?
+    }
+    mut boot_load := u64(4)
+    switch a.boot_load_size.clone() {
+        case Bound.Pos(m):
+            boot_load = m
+        case Bound.Neg(_):
+            boot_load = u64(4)
+    }
+    efi_load := resolve_efi_load(efi_idx, files.clone(), a.efi_load_size.clone())?
+    has_boot := boot_idx >= 0 || efi_idx >= 0
+    lay := layout(mut dirs, mut files, has_boot, civil)?
+    mut root_extent := u64(0)
+    mut root_size := u64(0)
+    if dirs.len > 0 {
+        root_extent = dirs[0].extent
+        root_size = dirs[0].size
+    }
+    pvd := primary_volume_descriptor(a.volume_id.clone(), lay.total,
+        lay.pt_size, lay.l_path_lba, lay.m_path_lba, root_extent,
+        root_size, civil)?
+    mut br := [..]u8{}
+    if has_boot {
+        br = boot_record_descriptor(lay.catalog_lba)?
+    }
+    term := terminator_sector()
+    mut catalog := [..]u8{}
+    if has_boot {
+        mut bios_lba := u64(0)
+        if boot_idx >= 0 && boot_idx < files.len {
+            bios_lba = files[boot_idx].extent
+        }
+        mut efi_lba := u64(0)
+        if efi_idx >= 0 && efi_idx < files.len {
+            efi_lba = files[efi_idx].extent
+        }
+        catalog = boot_catalog(boot_idx >= 0, bios_lba, boot_load,
+            efi_idx >= 0, efi_lba, efi_load)?
+    }
+    lpt := path_table(lay.ordered.clone(), dirs.clone(), false)?
+    mpt := path_table(lay.ordered.clone(), dirs.clone(), true)?
+    mut dir_datas := [..][..]u8{}
+    for oi in 0..lay.ordered.len {
+        idx := lay.ordered[oi]
+        dd := dir_data(idx, dirs.clone(), files.clone(), civil)?
+        dir_datas.push(dd.clone())
+    }
+    mut st := match_stream(fs.create(a.output.clone()), a.output.clone())?
+    mut zeros := [..]u8{}
+    for _ in 0..65536 {
+        zeros.push(u8(0))
+    }
+    _ := write_zeros(a.output.clone(), st, zeros.clone(), u64(16 * 2048))?
+    _ := write_all(a.output.clone(), st, pvd)?
+    if has_boot {
+        _ := write_all(a.output.clone(), st, br)?
+    }
+    _ := write_all(a.output.clone(), st, term)?
+    if has_boot {
+        _ := write_all(a.output.clone(), st, catalog)?
+    }
+    _ := write_all(a.output.clone(), st, lpt)?
+    pt_pad := lay.pt_sectors.sat_mul(u64(2048)).sat_sub(lay.pt_size)
+    _ := write_zeros(a.output.clone(), st, zeros.clone(), pt_pad)?
+    _ := write_all(a.output.clone(), st, mpt)?
+    _ := write_zeros(a.output.clone(), st, zeros.clone(), pt_pad)?
+    for di in 0..dir_datas.len {
+        _ := write_all(a.output.clone(), st, dir_datas[di].clone())?
+    }
+    for oi in 0..lay.ordered.len {
+        idx := lay.ordered[oi]
+        kids := dir_child_files(files.clone(), idx)
+        for ki in 0..kids.len {
+            k := kids[ki]
+            if k < 0 || k >= files.len {
+                continue
+            }
+            if files[k].size > u64(0) {
+                _ := write_all(a.output.clone(), st, []u8(files[k].data.clone()))?
+            }
+            fpad := sectors_for(files[k].size).sat_mul(u64(2048)).sat_sub(files[k].size)
+            _ := write_zeros(a.output.clone(), st, zeros.clone(), fpad)?
+        }
+    }
+    _ := st.close()
+    if a.print_manifest.len > 0 {
+        text := manifest_text(lay.clone(), files.clone(), boot_idx,
+            boot_load, efi_idx, efi_load, a.volume_id.clone())
+        _ := write_text_file(a.print_manifest.clone(), text)?
+    }
+    print("iso9660: wrote {a.output} ({lay.total} sectors, {mib_str(lay.total.sat_mul(u64(2048)))} MiB)")
+    return
+}
+
+fn run(argv: []string) -> Result[int in 0..=255, Fail] {
+    mut a := default_args()
+    switch parse_args(argv) {
+        case Ok(v):
+            a = v.clone()
+        case Err(ArgFail.Msg(m, level)):
+            eprint_usage(level)
+            eprint("{err_prefix(level)} {m}")
+            return 2
+    }
+    if a.cmd == -1 || a.help_level > 0 || a.cmd == 0 {
+        print_help_level(a.help_level)
+        return 0
+    }
+    if boot_too_small(a.boot_load_size.clone()) {
+        eprint_usage(0)
+        eprint("iso9660.py: error: --boot-load-size is counted in 512-byte sectors and must be >= 1")
+        return 2
+    }
+    switch do_build(a.clone()) {
+        case Ok():
+            return 0
+        case Err(Fail.Msg(m)):
+            eprint("iso9660: {m}")
+            return 1
+    }
+}
+
+fn main() {
+    argv := os.args()
+    result := run(argv)
+    switch result {
+        case Ok(code):
+            if code < 0 || code > 255 {
+                os.exit(1)
+            }
+            os.exit(code)
+        case Err(Fail.Msg(m)):
+            eprint("iso9660: {m}")
+            os.exit(1)
+    }
+}

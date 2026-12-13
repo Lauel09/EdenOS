@@ -98,12 +98,31 @@ def load(name):
         return None
 
 
+def term_rect(w, h, px):
+    def isw(x, y):
+        o = (y * w + x) * 3
+        return (abs(px[o] - 250) <= 5 and abs(px[o + 1] - 250) <= 5
+                and abs(px[o + 2] - 250) <= 5)
+    rowmin = max(40, min(200, w // 4))
+    rows = [y for y in range(24, h)
+            if sum(1 for x in range(w) if isw(x, y)) >= rowmin]
+    if not rows:
+        return None
+    y0, y1 = min(rows), max(rows)
+    colmin = max(20, (y1 - y0 + 1) // 2)
+    cols = [x for x in range(w)
+            if sum(1 for y in range(y0, y1 + 1) if isw(x, y)) >= colmin]
+    if not cols:
+        return None
+    return (min(cols), y0, max(cols), y1)
+
+
 GREEN = (0x0C, 0xBF, 0x26)
 ORANGE = (0xCC, 0x73, 0x1A)
 WHITE = (255, 255, 255)
 BLACK = (0, 0, 0)
 
-if mode == "compat21":
+if mode in ("compat21", "compat22"):
     def _rdiff(pxa, pxb, w, h, x0, y0, x1, y1):
         n = 0
         for y in range(y0, min(y1, h)):
@@ -147,16 +166,89 @@ if mode == "compat21":
               "got=%d want>=40000 px near-white (live menu opened term)"
               % white)
         describe("shot3.ppm", w, h, px)
+    rect3 = term_rect(s3[0], s3[1], s3[2]) if s3 else None
+    print("A19-SHOT shot3.ppm:INFO derived-term-rect=%s" % (rect3,),
+          flush=True)
     s4 = load("shot4.ppm")
     if s4 is None or s3 is None:
         check("shot4.ppm", "MISSING", False, "no shot4.ppm (or no shot3)")
     else:
         w, h, px = s4
-        diff = _rdiff(s3[2], px, w, h, 40, 20, 520, 240)
+        if rect3:
+            diff = _rdiff(s3[2], px, w, h, rect3[0], rect3[1],
+                          rect3[2] + 1, rect3[3] + 1)
+            _where = "derived-rect%s" % (rect3,)
+        else:
+            diff = _rdiff(s3[2], px, w, h, 40, 20, 520, 240)
+            _where = "fallback-fixed-rect(40,20,520,240)"
         check("shot4.ppm", "term-text-live", diff >= 100,
               "region-diff got=%d want>=100 px vs shot3 (typed echo hi "
-              "drawn)" % diff)
+              "drawn, %s)" % (diff, _where))
         describe("shot4.ppm", w, h, px)
+    if mode == "compat22":
+        def _rectdiff(sa, sb, rect):
+            if not sa or not sb or not rect:
+                return -1
+            return _rdiff(sa[2], sb[2], sb[0], sb[1], rect[0], rect[1],
+                          rect[2] + 1, rect[3] + 1)
+        s5 = load("shot5.ppm")
+        if s5 is None or s4 is None:
+            check("shot5.ppm", "MISSING", False, "no shot5.ppm (or shot4)")
+        else:
+            d5 = _rectdiff(s4, s5, rect3)
+            check("shot5.ppm", "pwd-text-live", d5 >= 40,
+                  "region-diff got=%d want>=40 px vs shot4 (typed pwd "
+                  "drawn)" % d5)
+            describe("shot5.ppm", s5[0], s5[1], s5[2])
+        s6 = load("shot6.ppm")
+        if s6 is None or s5 is None:
+            check("shot6.ppm", "MISSING", False, "no shot6.ppm (or shot5)")
+        else:
+            d6 = _rectdiff(s5, s6, rect3)
+            check("shot6.ppm", "ls-text-live", d6 >= 100,
+                  "region-diff got=%d want>=100 px vs shot5 (typed ls "
+                  "drawn)" % d6)
+            describe("shot6.ppm", s6[0], s6[1], s6[2])
+        rect6 = term_rect(s6[0], s6[1], s6[2]) if s6 else None
+        s7 = load("shot7.ppm")
+        rect7 = term_rect(s7[0], s7[1], s7[2]) if s7 else None
+        if s7 is None:
+            check("shot7.ppm", "MISSING", False, "no shot7.ppm")
+        else:
+            _base = rect6 or rect3
+            _mv = bool(_base and rect7 and rect7[0] - _base[0] >= 50
+                       and rect7[1] - _base[1] >= 25
+                       and abs((rect7[2] - rect7[0]) - (_base[2] - _base[0]))
+                       <= max(20, (_base[2] - _base[0]) // 4)
+                       and abs((rect7[3] - rect7[1]) - (_base[3] - _base[1]))
+                       <= max(20, (_base[3] - _base[1]) // 4))
+            check("shot7.ppm", "win-drag-live", _mv,
+                  "term-rect before=%s after=%s want moved>=(50,25)px "
+                  "same size" % (_base, rect7))
+            describe("shot7.ppm", s7[0], s7[1], s7[2])
+        s8 = load("shot8.ppm")
+        rect8 = term_rect(s8[0], s8[1], s8[2]) if s8 else None
+        if s8 is None:
+            check("shot8.ppm", "MISSING", False, "no shot8.ppm")
+        else:
+            _gr = bool(rect7 and rect8
+                       and (rect8[2] - rect8[0]) >= (rect7[2] - rect7[0]) + 50
+                       and (rect8[3] - rect8[1]) >= (rect7[3] - rect7[1]) + 40)
+            check("shot8.ppm", "win-resize-live", _gr,
+                  "term-rect before=%s after=%s want grew>=(50,40)px"
+                  % (rect7, rect8))
+            describe("shot8.ppm", s8[0], s8[1], s8[2])
+        s9 = load("shot9.ppm")
+        if s9 is None:
+            check("shot9.ppm", "MISSING", False, "no shot9.ppm")
+        else:
+            _or9 = count_close(s9[2], s9[0], s9[1], ORANGE, 20)
+            _rect9 = term_rect(s9[0], s9[1], s9[2])
+            check("shot9.ppm", "menu-quit-live",
+                  _or9 <= 1000 and _rect9 is None,
+                  "orange got=%d want<=1000, term-rect=%s want None "
+                  "(app Quit via menu)" % (_or9, _rect9))
+            describe("shot9.ppm", s9[0], s9[1], s9[2])
     print("A19-SHOT SUMMARY %s (%d failures)" %
           ("PASS" if fails == 0 else "FAIL", fails))
     sys.exit(0 if fails == 0 else 1)
@@ -228,7 +320,14 @@ else:
     # Region = terminal window (40,20,480,220 top-origin in the 800x600
     # frame; the app prints A19-TERM-RECT-TOP from the same geometry).
     # Round-2 measured: echo-hi text ink+AA = 234 changed px step-1.
-    diff = region_diff(s6[2], px, w, h, 40, 20, 520, 240)
+    _rect6 = term_rect(s6[0], s6[1], s6[2])
+    if _rect6:
+        diff = region_diff(s6[2], px, w, h, _rect6[0], _rect6[1],
+                           _rect6[2] + 1, _rect6[3] + 1)
+    else:
+        print("A19-SHOT shot7.ppm:INFO no derived term rect in shot6; "
+              "fallback fixed rect", flush=True)
+        diff = region_diff(s6[2], px, w, h, 40, 20, 520, 240)
     check("shot7.ppm", "term-text", diff >= 100,
           "region-diff got=%d want>=100 px (echo hi drawn); black=%d "
           "(shot6 %d)" % (diff, black7, black6))

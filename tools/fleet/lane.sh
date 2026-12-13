@@ -29,6 +29,7 @@ if [ "${LANE_WORKTREE:-1}" = 1 ]; then
     log "worktree mode: cwd=$(pwd) SYSROOT=$SYSROOT MAKEOBJDIRPREFIX=$MAKEOBJDIRPREFIX"
     unset _wt_parent
 fi
+[ "${LANE_ENGINE:-opencode}" = agy ] && FLEET="$FLEET" exec "$FLEET/lane-agy.sh" "$LANE" "$PROMPT_FILE" "$LOG"
 
 pick_model() {
     local now m until
@@ -98,7 +99,7 @@ reset_ctx() {
 T0=$(( $(date +%s) * 1000 ))
 SID=$(cat "$LOG.sid" 2>/dev/null || true)
 [ -n "$SID" ] && T0=0
-NICE=""; [ "${LANE_ROLE:-}" != bulktest ] && [ "${LANE_NICE:-1}" = 1 ] && command -v taskpolicy >/dev/null && NICE="taskpolicy -b"
+NICE=""; [ "${LANE_ROLE:-}" != bulktest ] && [ "${LANE_NICE:-0}" = 1 ] && command -v taskpolicy >/dev/null && NICE="taskpolicy -b"
 fails=0; runs=0; nudges=0; NUDGE=0; LANE_T_START=$(date +%s)
 while [ "$fails" -lt "$TRIES" ] && [ "$runs" -lt 400 ]; do
     runs=$((runs + 1))

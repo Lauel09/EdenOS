@@ -1,0 +1,998 @@
+// fat -- FAT16 + GPT disk image writer (protolang port of tools/image/fat.py).
+use std.fs
+use std.io
+use std.os
+use std.strings
+
+pub enum ArgFail {
+    Msg(m: string, level: int)
+}
+
+fn argfail(m: string, level: int) -> ArgFail {
+    return ArgFail.Msg(m.clone(), level)
+}
+
+struct Args {
+    cmd: int
+    help_level: int
+    srcdir: string
+    srcdir_found: bool
+    output: string
+    output_found: bool
+    fat_path: string
+    fat_found: bool
+    size_found: bool
+    size_mb: Bound
+    offset_sectors: Bound
+    label: string
+    partition_name: string
+    no_gpt: bool
+    spc_found: bool
+    spc: int
+    timestamp: string
+    print_manifest: string
+}
+
+fn default_args() -> Args {
+    return Args{cmd: 0, help_level: 0, srcdir: "", srcdir_found: false,
+        output: "", output_found: false, fat_path: "", fat_found: false,
+        size_found: false, size_mb: Bound.Pos(u64(0)),
+        offset_sectors: Bound.Pos(u64(2048)), label: "RAVYNOS",
+        partition_name: "EFI System Partition", no_gpt: false,
+        spc_found: false, spc: 0, timestamp: "", print_manifest: ""}
+}
+
+fn eprint_top_usage() {
+    eprint("usage: fat.py [-h] \{build,wrap\} ...")
+}
+
+fn eprint_build_usage() {
+    eprint("usage: fat.py build [-h] -o OUTPUT [--size-mb SIZE_MB]")
+    eprint("                    [--offset-sectors OFFSET_SECTORS] [--label LABEL]")
+    eprint("                    [--partition-name PARTITION_NAME] [--no-gpt]")
+    eprint("                    [--sectors-per-cluster \{1,2,4,8,16,32,64\}]")
+    eprint("                    [--timestamp TIMESTAMP] [--print-manifest PATH]")
+    eprint("                    srcdir")
+}
+
+fn eprint_wrap_usage() {
+    eprint("usage: fat.py wrap [-h] --fat FAT -o OUTPUT [--offset-sectors OFFSET_SECTORS]")
+    eprint("                   [--size-mb SIZE_MB] [--label LABEL]")
+    eprint("                   [--partition-name PARTITION_NAME]")
+}
+
+fn eprint_usage(level: int) {
+    if level == 1 {
+        eprint_build_usage()
+    } else if level == 2 {
+        eprint_wrap_usage()
+    } else {
+        eprint_top_usage()
+    }
+}
+
+fn err_prefix(level: int) -> string {
+    if level == 1 {
+        return "fat.py build: error:"
+    }
+    if level == 2 {
+        return "fat.py wrap: error:"
+    }
+    return "fat.py: error:"
+}
+
+fn print_top_help() {
+    print("usage: fat.py [-h] \{build,wrap\} ...")
+    print("")
+    print("Dependency-free FAT16 + GPT writer")
+    print("")
+    print("positional arguments:")
+    print("  \{build,wrap\}")
+    print("    build       build a disk image from a staging directory")
+    print("    wrap        wrap an existing FAT image in a GPT disk")
+    print("")
+    print("options:")
+    print("  -h, --help    show this help message and exit")
+}
+
+fn print_build_help() {
+    print("usage: fat.py build [-h] -o OUTPUT [--size-mb SIZE_MB]")
+    print("                    [--offset-sectors OFFSET_SECTORS] [--label LABEL]")
+    print("                    [--partition-name PARTITION_NAME] [--no-gpt]")
+    print("                    [--sectors-per-cluster \{1,2,4,8,16,32,64\}]")
+    print("                    [--timestamp TIMESTAMP] [--print-manifest PATH]")
+    print("                    srcdir")
+    print("")
+    print("positional arguments:")
+    print("  srcdir")
+    print("")
+    print("options:")
+    print("  -h, --help            show this help message and exit")
+    print("  -o, --output OUTPUT")
+    print("  --size-mb SIZE_MB")
+    print("  --offset-sectors OFFSET_SECTORS")
+    print("  --label LABEL")
+    print("  --partition-name PARTITION_NAME")
+    print("  --no-gpt              write a bare FAT image (no MBR/GPT)")
+    print("  --sectors-per-cluster \{1,2,4,8,16,32,64\}")
+    print("  --timestamp TIMESTAMP")
+    print("                        fixed epoch seconds or the literal SOURCE_DATE_EPOCH")
+    print("  --print-manifest PATH")
+}
+
+fn print_wrap_help() {
+    print("usage: fat.py wrap [-h] --fat FAT -o OUTPUT [--offset-sectors OFFSET_SECTORS]")
+    print("                   [--size-mb SIZE_MB] [--label LABEL]")
+    print("                   [--partition-name PARTITION_NAME]")
+    print("")
+    print("options:")
+    print("  -h, --help            show this help message and exit")
+    print("  --fat FAT")
+    print("  -o, --output OUTPUT")
+    print("  --offset-sectors OFFSET_SECTORS")
+    print("  --size-mb SIZE_MB")
+    print("  --label LABEL")
+    print("  --partition-name PARTITION_NAME")
+}
+
+fn print_help_level(level: int) {
+    if level == 1 {
+        print_build_help()
+    } else if level == 2 {
+        print_wrap_help()
+    } else {
+        print_top_help()
+    }
+}
+
+fn negative_like(s: string) -> bool {
+    b := []u8(s)
+    if b.len < 2 || b[0] != u8(45) {
+        return false
+    }
+    c1 := b[1]
+    if c1 >= u8(48) && c1 <= u8(57) {
+        return true
+    }
+    if c1 == u8(46) && b.len > 2 {
+        c2 := b[2]
+        if c2 >= u8(48) && c2 <= u8(57) {
+            return true
+        }
+    }
+    return false
+}
+
+fn option_like(s: string) -> bool {
+    b := []u8(s)
+    if b.len <= 1 || b[0] != u8(45) {
+        return false
+    }
+    return !negative_like(s)
+}
+
+fn is_short_bundle(s: string) -> bool {
+    b := []u8(s)
+    if b.len < 2 || b[0] != u8(45) {
+        return false
+    }
+    if b[1] == u8(45) {
+        return false
+    }
+    return !negative_like(s)
+}
+
+fn join_space(parts: []string) -> string {
+    mut out := strings.Builder.with_cap(64)
+    for i in 0..parts.len {
+        if i > 0 {
+            out.write(" ")
+        }
+        out.write(disp(parts[i]))
+    }
+    return out.finish()
+}
+
+fn join_comma(parts: []string) -> string {
+    mut out := strings.Builder.with_cap(64)
+    for i in 0..parts.len {
+        if i > 0 {
+            out.write(", ")
+        }
+        out.write(parts[i].clone())
+    }
+    return out.finish()
+}
+
+fn opt_name_for(kind: int, level: int) -> string {
+    if level == 1 {
+        if kind == 2 {
+            return "output"
+        }
+        if kind == 3 {
+            return "size-mb"
+        }
+        if kind == 4 {
+            return "offset-sectors"
+        }
+        if kind == 5 {
+            return "label"
+        }
+        if kind == 6 {
+            return "partition-name"
+        }
+        if kind == 7 {
+            return "no-gpt"
+        }
+        if kind == 8 {
+            return "sectors-per-cluster"
+        }
+        if kind == 9 {
+            return "timestamp"
+        }
+        if kind == 10 {
+            return "print-manifest"
+        }
+        return "help"
+    }
+    if level == 2 {
+        if kind == 2 {
+            return "fat"
+        }
+        if kind == 3 {
+            return "output"
+        }
+        if kind == 4 {
+            return "offset-sectors"
+        }
+        if kind == 5 {
+            return "size-mb"
+        }
+        if kind == 6 {
+            return "label"
+        }
+        if kind == 7 {
+            return "partition-name"
+        }
+        return "help"
+    }
+    return "help"
+}
+
+fn opt_count(level: int) -> int {
+    if level == 1 {
+        return 10
+    }
+    if level == 2 {
+        return 7
+    }
+    return 1
+}
+
+fn is_output_kind(kind: int, level: int) -> bool {
+    if level == 1 && kind == 2 {
+        return true
+    }
+    if level == 2 && kind == 3 {
+        return true
+    }
+    return false
+}
+
+fn expected_name(kind: int, level: int) -> string {
+    if is_output_kind(kind, level) {
+        return "-o/--output"
+    }
+    return "--{opt_name_for(kind, level)}"
+}
+
+fn resolve_n(name: string, level: int) -> int {
+    cnt_max := opt_count(level)
+    mut k := 1
+    for k <= cnt_max {
+        if name == opt_name_for(k, level) {
+            return k
+        }
+        k += 1
+    }
+    mut cnt := 0
+    mut found := 0
+    k = 1
+    for k <= cnt_max {
+        if is_prefix_of(name, opt_name_for(k, level)) {
+            cnt += 1
+            found = k
+        }
+        k += 1
+    }
+    if cnt == 1 {
+        return found
+    }
+    if cnt > 1 {
+        return -1
+    }
+    return 0
+}
+
+fn ambig_n(name: string, level: int) -> string {
+    cnt_max := opt_count(level)
+    mut out := strings.Builder.with_cap(128)
+    mut first := true
+    mut k := 1
+    for k <= cnt_max {
+        if is_prefix_of(name, opt_name_for(k, level)) {
+            if !first {
+                out.write(", ")
+            }
+            first = false
+            out.write("--{opt_name_for(k, level)}")
+        }
+        k += 1
+    }
+    return out.finish()
+}
+
+fn dash_eq_list(level: int) -> string {
+    if level == 1 {
+        return "-h, --help, -o, --output, --size-mb, --offset-sectors, --label, --partition-name, --no-gpt, --sectors-per-cluster, --timestamp, --print-manifest"
+    }
+    if level == 2 {
+        return "-h, --help, --fat, -o, --output, --offset-sectors, --size-mb, --label, --partition-name"
+    }
+    return "-h, --help"
+}
+
+fn match_count(a: []u8, alo: int, ahi: int, b: []u8, blo: int,
+        bhi: int) -> int {
+    if alo < 0 || blo < 0 || ahi < alo || bhi < blo || ahi > a.len ||
+            bhi > b.len {
+        return 0
+    }
+    mut bi := alo
+    mut bj := blo
+    mut bk := 0
+    for i in alo..ahi {
+        for j in blo..bhi {
+            mut k := 0
+            for _ in 0..ahi {
+                ii := i.sat_add(k)
+                jj := j.sat_add(k)
+                if ii >= ahi || jj >= bhi {
+                    break
+                }
+                if byte_at(a, len_u64(ii)) != byte_at(b, len_u64(jj)) {
+                    break
+                }
+                k = k.sat_add(1)
+            }
+            if k > bk {
+                bk = k
+                bi = i
+                bj = j
+            }
+        }
+    }
+    if bk == 0 {
+        return 0
+    }
+    left := match_count(a, alo, bi, b, blo, bj)
+    right := match_count(a, bi.sat_add(bk), ahi, b, bj.sat_add(bk), bhi)
+    return bk.sat_add(left).sat_add(right)
+}
+
+fn invalid_choice_msg(val: string) -> string {
+    a := []u8(val)
+    mut sugg := ""
+    if a.len <= 200 {
+        bb := []u8("build")
+        mb := match_count(a, 0, a.len, bb, 0, bb.len)
+        tb := a.len.sat_add(bb.len)
+        bw := []u8("wrap")
+        mw := match_count(a, 0, a.len, bw, 0, bw.len)
+        tw := a.len.sat_add(bw.len)
+        if mb.sat_mul(10) >= tb.sat_mul(3) || mw.sat_mul(10) >= tw.sat_mul(3) {
+            if mw.sat_mul(tb) > mb.sat_mul(tw) {
+                sugg = "wrap"
+            } else {
+                sugg = "build"
+            }
+        }
+    }
+    if sugg.len > 0 {
+        return "argument cmd: invalid choice: {py_repr(val)}, maybe you meant {py_repr(sugg)}? (choose from 'build', 'wrap')"
+    }
+    return "argument cmd: invalid choice: {py_repr(val)} (choose from 'build', 'wrap')"
+}
+
+fn set_size_mb(a: Args, val: string, level: int) -> Result[Args, ArgFail] {
+    mut out := a.clone()
+    parsed := parse_int10(val)
+    switch parsed {
+        case Some(v):
+            out.size_mb = v.clone()
+            out.size_found = true
+            return out
+        case None:
+            return Err(argfail("argument --size-mb: invalid int value: {py_repr(val)}", level))
+    }
+}
+
+fn set_offset(a: Args, val: string, level: int) -> Result[Args, ArgFail] {
+    mut out := a.clone()
+    parsed := parse_int10(val)
+    switch parsed {
+        case Some(v):
+            out.offset_sectors = v.clone()
+            return out
+        case None:
+            return Err(argfail("argument --offset-sectors: invalid int value: {py_repr(val)}", level))
+    }
+}
+
+fn set_spc(a: Args, val: string) -> Result[Args, ArgFail] {
+    mut out := a.clone()
+    parsed := parse_int10(val)
+    switch parsed {
+        case Some(v):
+            switch v.clone() {
+                case Bound.Pos(m):
+                    if m == u64(1) {
+                        out.spc = 1
+                        out.spc_found = true
+                        return out
+                    }
+                    if m == u64(2) {
+                        out.spc = 2
+                        out.spc_found = true
+                        return out
+                    }
+                    if m == u64(4) {
+                        out.spc = 4
+                        out.spc_found = true
+                        return out
+                    }
+                    if m == u64(8) {
+                        out.spc = 8
+                        out.spc_found = true
+                        return out
+                    }
+                    if m == u64(16) {
+                        out.spc = 16
+                        out.spc_found = true
+                        return out
+                    }
+                    if m == u64(32) {
+                        out.spc = 32
+                        out.spc_found = true
+                        return out
+                    }
+                    if m == u64(64) {
+                        out.spc = 64
+                        out.spc_found = true
+                        return out
+                    }
+                    return Err(argfail("argument --sectors-per-cluster: invalid choice: '{dec_u64(m)}' (choose from '1', '2', '4', '8', '16', '32', '64')", 1))
+                case Bound.Neg(m):
+                    return Err(argfail("argument --sectors-per-cluster: invalid choice: '-{dec_u64(m)}' (choose from '1', '2', '4', '8', '16', '32', '64')", 1))
+            }
+        case None:
+            return Err(argfail("argument --sectors-per-cluster: invalid int value: {py_repr(val)}", 1))
+    }
+}
+
+fn next_value_ok(argv: []string, i: int) -> bool {
+    if i < 0 || i >= argv.len {
+        return false
+    }
+    if 1 >= argv.len - i {
+        return false
+    }
+    ii := i.sat_add(1)
+    if ii < 0 || ii >= argv.len {
+        return false
+    }
+    if option_like(argv[ii].clone()) {
+        return false
+    }
+    return true
+}
+
+fn parse_args(argv: []string) -> Result[Args, ArgFail] {
+    mut a := default_args()
+    mut extras_top := [..]string{}
+    mut extras_sub := [..]string{}
+    mut mode := 0
+    mut terminated := false
+    mut just_filled := false
+    mut i := 1
+    for i < argv.len {
+        arg := argv[i].clone()
+        if mode == 0 {
+            if !terminated && arg == "--" {
+                terminated = true
+                i += 1
+                continue
+            }
+            if terminated || !option_like(arg) {
+                if arg == "build" {
+                    a.cmd = 1
+                    mode = 1
+                    terminated = false
+                    i += 1
+                    continue
+                }
+                if arg == "wrap" {
+                    a.cmd = 2
+                    mode = 2
+                    terminated = false
+                    i += 1
+                    continue
+                }
+                return Err(argfail(invalid_choice_msg(arg.clone()), 0))
+            }
+            if arg.len > 2 && has_prefix(arg, "--") {
+                eq := eq_index(arg)
+                mut name := substr_from(arg, 2, arg.len)
+                mut inline_val := ""
+                mut has_inline := false
+                if eq >= 2 && eq < 2147483647 && eq <= arg.len {
+                    name = substr_from(arg, 2, eq)
+                    inline_val = substr_from(arg, eq + 1, arg.len)
+                    has_inline = true
+                }
+                kind := resolve_n(name.clone(), 0)
+                if kind == -1 {
+                    return Err(argfail("ambiguous option: {disp(arg)} could match {ambig_n(name.clone(), 0)}", 0))
+                }
+                if kind == 0 {
+                    extras_top.push(arg.clone())
+                    i += 1
+                    continue
+                }
+                if has_inline {
+                    return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(inline_val)}", 0))
+                }
+                a.help_level = 0
+                a.cmd = -1
+                return a
+            }
+            if has_prefix(arg, "-=") {
+                return Err(argfail("ambiguous option: {disp(arg)} could match {dash_eq_list(0)}", 0))
+            }
+            if is_short_bundle(arg) {
+                ab := []u8(arg)
+                eqpos := eq_index(arg)
+                mut eq_val := ""
+                if eqpos >= 0 && eqpos < 2147483647 && eqpos <= arg.len {
+                    eq_val = substr_from(arg, eqpos + 1, arg.len)
+                }
+                mut pending_help := false
+                mut last_kind := 0
+                mut j := 1
+                for j < ab.len {
+                    c := ab[j]
+                    if c == u8(104) {
+                        pending_help = true
+                        last_kind = 1
+                        j += 1
+                    } else if c == u8(61) && last_kind == 1 {
+                        return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(eq_val)}", 0))
+                    } else {
+                        mut rest := strings.Builder.with_cap(16)
+                        rest.write("-")
+                        rest.write(slice_b(ab, j, ab.len))
+                        extras_top.push(rest.finish())
+                        j = ab.len
+                    }
+                }
+                if pending_help {
+                    a.help_level = 0
+                    a.cmd = -1
+                    return a
+                }
+                i += 1
+                continue
+            }
+            extras_top.push(arg.clone())
+            i += 1
+            continue
+        }
+        level := mode
+        if !terminated && arg == "--" {
+            if level == 1 && a.srcdir_found && !just_filled {
+                extras_sub.push("--")
+            } else if level == 2 {
+                extras_sub.push("--")
+            }
+            terminated = true
+            i += 1
+            continue
+        }
+        if terminated {
+            if level == 1 && !a.srcdir_found {
+                a.srcdir = arg.clone()
+                a.srcdir_found = true
+                just_filled = true
+            } else {
+                extras_sub.push(arg.clone())
+                just_filled = false
+            }
+            i += 1
+            continue
+        }
+        if arg.len > 2 && has_prefix(arg, "--") {
+            eq := eq_index(arg)
+            mut name := substr_from(arg, 2, arg.len)
+            mut inline_val := ""
+            mut has_inline := false
+            if eq >= 2 && eq < 2147483647 && eq <= arg.len {
+                name = substr_from(arg, 2, eq)
+                inline_val = substr_from(arg, eq + 1, arg.len)
+                has_inline = true
+            }
+            kind := resolve_n(name.clone(), level)
+            if kind == -1 {
+                return Err(argfail("ambiguous option: {disp(arg)} could match {ambig_n(name.clone(), level)}", level))
+            } else if kind == 0 {
+                extras_sub.push(arg.clone())
+                just_filled = false
+                i += 1
+                continue
+            } else if kind == 1 {
+                if has_inline {
+                    return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(inline_val)}", level))
+                }
+                a.help_level = level
+                return a
+            }
+            if level == 1 && kind == 7 {
+                if has_inline {
+                    return Err(argfail("argument --no-gpt: ignored explicit argument {py_repr(inline_val)}", 1))
+                }
+                a.no_gpt = true
+                just_filled = false
+                i += 1
+                continue
+            }
+            mut val := ""
+            if has_inline {
+                val = inline_val.clone()
+                i += 1
+            } else if !next_value_ok(argv, i) {
+                return Err(argfail("argument {expected_name(kind, level)}: expected one argument", level))
+            } else {
+                val = argv[i + 1].clone()
+                i += 2
+            }
+            just_filled = false
+            if level == 1 {
+                if kind == 2 {
+                    a.output = val.clone()
+                    a.output_found = true
+                } else if kind == 3 {
+                    a = set_size_mb(a, val.clone(), 1)?
+                } else if kind == 4 {
+                    a = set_offset(a, val.clone(), 1)?
+                } else if kind == 5 {
+                    a.label = val.clone()
+                } else if kind == 6 {
+                    a.partition_name = val.clone()
+                } else if kind == 8 {
+                    a = set_spc(a, val.clone())?
+                } else if kind == 9 {
+                    a.timestamp = val.clone()
+                } else {
+                    a.print_manifest = val.clone()
+                }
+            } else {
+                if kind == 2 {
+                    a.fat_path = val.clone()
+                    a.fat_found = true
+                } else if kind == 3 {
+                    a.output = val.clone()
+                    a.output_found = true
+                } else if kind == 4 {
+                    a = set_offset(a, val.clone(), 2)?
+                } else if kind == 5 {
+                    a = set_size_mb(a, val.clone(), 2)?
+                } else if kind == 6 {
+                    a.label = val.clone()
+                } else {
+                    a.partition_name = val.clone()
+                }
+            }
+            continue
+        }
+        if has_prefix(arg, "-=") {
+            return Err(argfail("ambiguous option: {disp(arg)} could match {dash_eq_list(level)}", level))
+        }
+        if is_short_bundle(arg) {
+            ab := []u8(arg)
+            eqpos := eq_index(arg)
+            mut eq_val := ""
+            if eqpos >= 0 && eqpos < 2147483647 && eqpos <= arg.len {
+                eq_val = substr_from(arg, eqpos + 1, arg.len)
+            }
+            mut pending_help := false
+            mut last_kind := 0
+            mut j := 1
+            mut consumed_next := false
+            for j < ab.len {
+                c := ab[j]
+                if c == u8(104) {
+                    pending_help = true
+                    last_kind = 1
+                    j += 1
+                } else if c == u8(111) {
+                    rest := substr_from(arg, j + 1, arg.len)
+                    mut oval := ""
+                    if rest.len > 0 {
+                        rb := []u8(rest)
+                        if rb[0] == u8(61) {
+                            oval = substr_from(rest, 1, rest.len)
+                        } else {
+                            oval = rest.clone()
+                        }
+                    } else if !next_value_ok(argv, i) {
+                        return Err(argfail("argument -o/--output: expected one argument", level))
+                    } else {
+                        oval = argv[i + 1].clone()
+                        consumed_next = true
+                    }
+                    a.output = oval.clone()
+                    a.output_found = true
+                    last_kind = 2
+                    j = ab.len
+                } else if c == u8(61) && last_kind == 1 {
+                    return Err(argfail("argument -h/--help: ignored explicit argument {py_repr(eq_val)}", level))
+                } else {
+                    mut restb := strings.Builder.with_cap(16)
+                    restb.write("-")
+                    restb.write(slice_b(ab, j, ab.len))
+                    extras_sub.push(restb.finish())
+                    j = ab.len
+                }
+            }
+            just_filled = false
+            if pending_help {
+                a.help_level = level
+                return a
+            }
+            if consumed_next {
+                i += 2
+            } else {
+                i += 1
+            }
+            continue
+        }
+        if level == 1 && !a.srcdir_found {
+            a.srcdir = arg.clone()
+            a.srcdir_found = true
+            just_filled = true
+        } else {
+            extras_sub.push(arg.clone())
+            just_filled = false
+        }
+        i += 1
+    }
+    if mode == 0 {
+        return Err(argfail("the following arguments are required: cmd", 0))
+    }
+    mut missing := [..]string{}
+    if mode == 1 {
+        if !a.srcdir_found {
+            missing.push("srcdir")
+        }
+        if !a.output_found {
+            missing.push("-o/--output")
+        }
+    } else {
+        if !a.fat_found {
+            missing.push("--fat")
+        }
+        if !a.output_found {
+            missing.push("-o/--output")
+        }
+    }
+    if missing.len > 0 {
+        return Err(argfail("the following arguments are required: {join_comma(missing)}", mode))
+    }
+    mut all_extras := [..]string{}
+    for i in 0..extras_top.len {
+        all_extras.push(extras_top[i].clone())
+    }
+    for i in 0..extras_sub.len {
+        all_extras.push(extras_sub[i].clone())
+    }
+    if all_extras.len > 0 {
+        return Err(argfail("unrecognized arguments: {join_space(all_extras)}", 0))
+    }
+    return a
+}
+
+fn epoch_for(a: Args) -> Result[Bound, Fail] {
+    ts := a.timestamp.clone()
+    if ts.len == 0 {
+        return Bound.Pos(u64(315532800))
+    }
+    if ascii_case_eq(ts, "SOURCE_DATE_EPOCH") {
+        mut raw := ""
+        switch os.var("SOURCE_DATE_EPOCH") {
+            case Some(v):
+                raw = v.clone()
+            case None:
+                raw = ""
+        }
+        if is_all_digits(raw) {
+            parsed := parse_int10(raw.clone())
+            switch parsed {
+                case Some(bv):
+                    return bv.clone()
+                case None:
+                    return Bound.Pos(u64(315532800))
+            }
+        }
+        return Bound.Pos(u64(315532800))
+    }
+    parsed := parse_int10(ts)
+    switch parsed {
+        case Some(bv):
+            return bv.clone()
+        case None:
+            return Err(fail("invalid literal for int() with base 10: {py_repr(ts)}"))
+    }
+}
+
+fn match_stream(r: Result[io.Stream, fs.Error],
+        path: string) -> Result[io.Stream, Fail] {
+    switch r {
+        case Ok(v):
+            return v.clone()
+        case Err(e):
+            return Err(fail(errno_text(path.clone(), e.clone())))
+    }
+}
+
+fn write_all(path: string, st: io.Stream, data: []u8) -> Result[void, Fail] {
+    switch st.write_all(data) {
+        case Ok():
+            return
+        case Err(_):
+            return Err(fail(errno_text_io(path.clone())))
+    }
+}
+
+fn write_text_file(path: string, text: string) -> Result[void, Fail] {
+    switch fs.write(path.clone(), text.clone()) {
+        case Ok():
+            return
+        case Err(e):
+            return Err(fail(errno_text(path.clone(), e.clone())))
+    }
+}
+
+fn write_image(path: string, data: []u8) -> Result[void, Fail] {
+    mut st := match_stream(fs.create(path.clone()), path.clone())?
+    _ := write_all(path.clone(), st, data)?
+    _ := st.close()
+    return
+}
+
+fn do_build(a: Args, epoch: Bound) -> Result[void, Fail] {
+    mut dirs := [..]DirRec{}
+    mut files := [..]FileRec{}
+    _ := scan_tree(a.srcdir.clone(), mut dirs, mut files)?
+    mut built := Built{image: [..]u8{}, total: 0, part_start: 0,
+        part_sectors: 0, spc: 0, clusters: 0, spf: 0, used: 0,
+        label_s: "", gpt: false}
+    switch build_disk_image(mut dirs, mut files, a.size_found,
+            a.size_mb.clone(), a.offset_sectors.clone(), a.label.clone(),
+            a.partition_name.clone(), epoch.clone(), !a.no_gpt,
+            a.spc_found, a.spc) {
+        case Ok(v):
+            built = v.clone()
+        case Err(BuildFail.Msg(m)):
+            return Err(fail(m))
+        case Err(BuildFail.Fatal(m)):
+            return Err(fail(m))
+    }
+    _ := write_image(a.output.clone(), built.image.clone())?
+    if a.print_manifest.len > 0 {
+        _ := write_text_file(a.print_manifest.clone(),
+            manifest_text(built.clone()))?
+    }
+    kib := built.total / 2
+    if built.gpt {
+        print("fat: wrote {a.output} ({kib} KiB, FAT16 {built.clusters} clusters of {built.spc.sat_mul(512)} B, GPT)")
+    } else {
+        print("fat: wrote {a.output} ({kib} KiB, FAT16 {built.clusters} clusters of {built.spc.sat_mul(512)} B, no partition table)")
+    }
+    return
+}
+
+fn do_wrap(a: Args) -> Result[void, Fail] {
+    mut fat_s := ""
+    switch fs.read(a.fat_path.clone()) {
+        case Ok(v):
+            fat_s = v.clone()
+        case Err(e):
+            return Err(fail(errno_text(a.fat_path.clone(), e.clone())))
+    }
+    fat_bytes := owned_bytes(fat_s.clone())
+    if fat_bytes.len % 512 != 0 {
+        return Err(fail("FAT image size {fat_bytes.len} is not a multiple of 512"))
+    }
+    part_sectors := fat_bytes.len / 512
+    offset_int := bound_to_int_sat(a.offset_sectors.clone())
+    mut total := roundup_mib(offset_int.sat_add(part_sectors).sat_add(33))
+    if a.size_found {
+        size_int := bound_to_int_sat(a.size_mb.clone())
+        requested := size_int.sat_mul(2048)
+        if requested < offset_int.sat_add(part_sectors).sat_add(33) {
+            return Err(fail("--size-mb {size_int} is too small for a {part_sectors}-sector filesystem"))
+        }
+        total = requested
+    }
+    mut image := [..]u8{}
+    switch wrap_gpt_image(fat_bytes.clone(), offset_int, total,
+            a.label.clone(), a.partition_name.clone()) {
+        case Ok(v):
+            image = v.clone()
+        case Err(BuildFail.Msg(m)):
+            return Err(fail(m))
+        case Err(BuildFail.Fatal(m)):
+            return Err(fail(m))
+    }
+    _ := write_image(a.output.clone(), image.clone())?
+    kib := total / 2
+    print("fat: wrapped {a.fat_path} in GPT -> {a.output} ({kib} KiB, partition at LBA {offset_int})")
+    return
+}
+
+fn run(argv: []string) -> Result[int in 0..=255, Fail] {
+    mut a := default_args()
+    switch parse_args(argv) {
+        case Ok(v):
+            a = v.clone()
+        case Err(ArgFail.Msg(m, level)):
+            eprint_usage(level)
+            eprint("{err_prefix(level)} {m}")
+            return 2
+    }
+    if a.cmd == -1 || a.help_level > 0 || a.cmd == 0 {
+        print_help_level(a.help_level)
+        return 0
+    }
+    epoch := epoch_for(a.clone())?
+    if a.cmd == 2 {
+        switch do_wrap(a.clone()) {
+            case Ok():
+                return 0
+            case Err(Fail.Msg(m)):
+                eprint("fat: {m}")
+                return 1
+        }
+    }
+    switch do_build(a.clone(), epoch.clone()) {
+        case Ok():
+            return 0
+        case Err(Fail.Msg(m)):
+            eprint("fat: {m}")
+            return 1
+    }
+}
+
+fn main() {
+    argv := os.args()
+    result := run(argv)
+    switch result {
+        case Ok(code):
+            if code < 0 || code > 255 {
+                os.exit(1)
+            }
+            os.exit(code)
+        case Err(Fail.Msg(m)):
+            eprint("fat: {m}")
+            os.exit(1)
+    }
+}

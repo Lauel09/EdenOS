@@ -27,7 +27,7 @@ import time
 
 sock_path, serial_path, out_dir = sys.argv[1], sys.argv[2], sys.argv[3]
 MODE = sys.argv[4] if len(sys.argv) > 4 else "compat19"
-if MODE not in ("compat19", "compat21"):
+if MODE not in ("compat19", "compat21", "compat22"):
     print("A19QMP FAIL bad mode %r (want compat19|compat21)" % MODE,
           flush=True)
     sys.exit(1)
@@ -35,8 +35,8 @@ os.makedirs(out_dir, exist_ok=True)
 
 
 def log(msg):
-    print("%s %s" % ("A21QMP" if MODE == "compat21" else "A19QMP", msg),
-          flush=True)
+    _p = {"compat21": "A21QMP", "compat22": "A22QMP"}.get(MODE, "A19QMP")
+    print("%s %s" % (_p, msg), flush=True)
 
 
 def read_serial():
@@ -59,7 +59,7 @@ BLOCKED21 = BLOCKED + (b"killed by signal 11 (SIGSEGV)",
 
 def blocked_reason():
     data = read_serial()
-    for sig in (BLOCKED21 if MODE == "compat21" else BLOCKED):
+    for sig in (BLOCKED21 if MODE in ("compat21", "compat22") else BLOCKED):
         if sig in data:
             return sig.decode("utf-8", "replace")
     return None
@@ -259,6 +259,182 @@ def menubar_clusters(path):
     return spans
 
 
+def drag_steps(x0, y0, x1, y1, w, h, what, steps=9):
+    move_abs(x0 / w, y0 / h, what + "-press-pt")
+    time.sleep(0.3)
+    btn_abs(True, "PRESS " + what)
+    time.sleep(0.3)
+    for i in range(1, steps + 1):
+        xi = x0 + (x1 - x0) * i / steps
+        yi = y0 + (y1 - y0) * i / steps
+        move_abs(xi / w, yi / h, "%s-step%d" % (what, i))
+        time.sleep(0.12)
+    time.sleep(0.3)
+    btn_abs(False, "RELEASE " + what)
+
+
+def _term_rect(path):
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    toks = []
+    i = 0
+    while len(toks) < 4:
+        while i < len(data) and data[i:i + 1].isspace():
+            i += 1
+        if data[i:i + 1] == b"#":
+            while data[i:i + 1] != b"\n":
+                i += 1
+            continue
+        j = i
+        while j < len(data) and not data[j:j + 1].isspace():
+            j += 1
+        toks.append(data[i:j])
+        i = j
+    i += 1
+    tw, th = int(toks[1]), int(toks[2])
+    px = data[i:i + tw * th * 3]
+    if len(px) < tw * th * 3:
+        return None
+
+    def isw(x, y):
+        o = (y * tw + x) * 3
+        return (abs(px[o] - 250) <= 5 and abs(px[o + 1] - 250) <= 5
+                and abs(px[o + 2] - 250) <= 5)
+
+    rowmin = max(40, min(200, tw // 4))
+    rows = [y for y in range(24, th)
+            if sum(1 for x in range(tw) if isw(x, y)) >= rowmin]
+    if not rows:
+        return None
+    y0, y1 = min(rows), max(rows)
+    colmin = max(20, (y1 - y0 + 1) // 2)
+    cols = [x for x in range(tw)
+            if sum(1 for y in range(y0, y1 + 1) if isw(x, y)) >= colmin]
+    if not cols:
+        return None
+    return (min(cols), y0, max(cols), y1)
+
+
+def live_extra(w, h, clusters):
+    pwd_ok = ls_ok = drag_ok = resize_ok = quit_ok = False
+    tr = parse_rect("A19-TERM-RECT-TOP")
+    if tr:
+        tx, ty, tw, th = tr
+        click_abs((tx + 40.0) / w, (ty + th / 2.0) / h, "terminal-focus2")
+    time.sleep(0.8)
+    type_text("pwd")
+    pwd_ok = wait_serial(
+        re.compile(rb"(?s)A19-TERM-KEY p.*A19-TERM-KEY w.*A19-TERM-KEY d"),
+        60, b"TERM-KEY pwd sequence")
+    log("TYPE-OK pwd reached the pty shell" if pwd_ok else
+        "BLOCKED-TYPE-PWD no TERM-KEY p/w/d sequence in 60s")
+    time.sleep(1.5)
+    if not screendump("shot5.ppm"):
+        return (pwd_ok, ls_ok, drag_ok, resize_ok, quit_ok)
+    type_text("ls")
+    ls_ok = wait_serial(
+        re.compile(rb"(?s)A19-TERM-KEY l.*A19-TERM-KEY s"),
+        60, b"TERM-KEY ls sequence")
+    log("TYPE-OK ls reached the pty shell" if ls_ok else
+        "BLOCKED-TYPE-LS no TERM-KEY l/s sequence in 60s")
+    time.sleep(1.5)
+    if not screendump("shot6.ppm"):
+        return (pwd_ok, ls_ok, drag_ok, resize_ok, quit_ok)
+    tf = parse_rect("A19-TERM-FRAME")
+    if tf:
+        wx, wy, ww, wh = tf
+        title_y = (h - wy - wh) + 16.0
+        drag_steps(wx + 170.0, title_y, wx + 260.0, title_y + 45.0,
+                   w, h, "term-titlebar-drag")
+        drag_ok = wait_serial(rb"A22-WIN-MOVED Terminal", 30,
+                              b"A22-WIN-MOVED Terminal")
+        if not drag_ok:
+            log("NOTE no A22-WIN-MOVED marker; pixel gate (shot7) decides")
+    else:
+        log("BLOCKED-DRAG no A19-TERM-FRAME marker")
+    time.sleep(1.5)
+    if not screendump("shot7.ppm"):
+        return (pwd_ok, ls_ok, drag_ok, resize_ok, quit_ok)
+    r6 = _term_rect(os.path.join(out_dir, "shot6.ppm"))
+    r7 = _term_rect(os.path.join(out_dir, "shot7.ppm"))
+    pix_drag = bool(r6 and r7 and r7[0] - r6[0] >= 50 and r7[1] - r6[1] >= 25)
+    log("DRAG-PIXEL shot6rect=%s shot7rect=%s moved=%s"
+        % (r6, r7, pix_drag))
+    drag_ok = bool(drag_ok or pix_drag)
+    mf = re.findall(r"A22-WIN-MOVED Terminal (-?\d+) (-?\d+) (\d+) (\d+)",
+                    serial_text())
+    if mf:
+        fx, fy, fw, fh = (int(v) for v in mf[-1])
+    elif tf:
+        fx, fy, fw, fh = tf[0] + 90, tf[1] - 45, tf[2], tf[3]
+        log("NOTE no moved-frame marker; computed grip from drag delta")
+    else:
+        fx = fy = fw = fh = None
+    if fx is not None:
+        gx = fx + fw - 8.0
+        gy = h - fy - 8.0
+        drag_steps(gx, gy, gx + 110.0, gy + 70.0, w, h,
+                   "term-grip-resize", steps=11)
+        z_ok = wait_serial(rb"Z0-RESIZE-START", 20, b"Z0-RESIZE-START")
+        r_ok = b"A22-WIN-RESIZED Terminal" in read_serial()
+        resize_ok = bool(z_ok or r_ok)
+        log("RESIZE-OK via %s" % ("WS Z0-RESIZE-START" if z_ok else
+            "A22-WIN-RESIZED marker") if resize_ok else
+            "BLOCKED-RESIZE no Z0-RESIZE-START/RESIZED marker in 20s")
+    else:
+        log("BLOCKED-RESIZE no terminal frame (marker or computed)")
+    time.sleep(1.5)
+    if not screendump("shot8.ppm"):
+        return (pwd_ok, ls_ok, drag_ok, resize_ok, quit_ok)
+    r8 = _term_rect(os.path.join(out_dir, "shot8.ppm"))
+    pix_resize = bool(r7 and r8
+                      and (r8[2] - r8[0]) >= (r7[2] - r7[0]) + 50
+                      and (r8[3] - r8[1]) >= (r7[3] - r7[1]) + 40)
+    log("RESIZE-PIXEL shot7rect=%s shot8rect=%s grew=%s" % (r7, r8, pix_resize))
+    resize_ok = bool(resize_ok or pix_resize)
+    cx0 = None
+    if clusters:
+        cx0 = (clusters[0][0] + clusters[0][1]) / 2.0
+    if cx0 is not None:
+        before = serial_text().count("A20-TRACK enter")
+        move_abs(cx0 / w, 12.0 / h, "appmenu-title")
+        time.sleep(0.3)
+        btn_abs(True, "PRESS appmenu-Quit")
+        time.sleep(0.8)
+        win_x = None
+        end4 = time.time() + 3
+        while time.time() < end4:
+            m4 = re.findall(r"A20-TRACK enter win=\{\{(-?\d+) -?\d+\} "
+                            r"\{\d+ \d+\}\} items=\d+", serial_text())
+            if len(m4) > before:
+                win_x = int(m4[-1])
+                break
+            time.sleep(0.25)
+        if win_x is not None and win_x > 60:
+            move_abs(cx0 / w, 12.0 / h, "appmenu-title-cancel")
+            time.sleep(0.3)
+            btn_abs(False, "RELEASE-appmenu-Cancel")
+            log("WRONG-TITLE popup win.x=%d is not the app menu; "
+                "cancelled at title row" % win_x)
+        else:
+            move_abs(cx0 / w, 40.0 / h, "Quit-item")
+            time.sleep(0.8)
+            btn_abs(False, "RELEASE Quit-item")
+            quit_ok = wait_serial(
+                re.compile(rb"A20-TRACK item=Quit .*action=terminate:"),
+                30, b"item=Quit action=terminate:")
+            log("MENU-QUIT %s" % ("CLICK" if quit_ok else
+                "BLOCKED-QUIT no terminate: marker in 30s"))
+    else:
+        log("BLOCKED-QUIT no app-menu title0 center from shot1 clusters")
+    time.sleep(2.5)
+    screendump("shot9.ppm")
+    return (pwd_ok, ls_ok, drag_ok, resize_ok, quit_ok)
+
+
 def live_main():
     if not wait_serial(b"A19-MAIN-OK", 420, "A19-MAIN-OK"):
         why = blocked_reason()
@@ -379,13 +555,22 @@ def live_main():
     if not screendump("shot4.ppm"):
         return 1
     ok = click_ok and menu_ok and echo_ok
+    if MODE == "compat22":
+        log("DONE live-only click=%s menu=%s echo=%s"
+            % (click_ok, menu_ok, echo_ok))
+        if not (click_ok and menu_ok and echo_ok):
+            return 1
+        extra = live_extra(w, h, clusters)
+        log("DONE compat22-extra pwd=%s ls=%s drag=%s resize=%s quit=%s"
+            % tuple(extra))
+        return 0 if all(extra) else 1
     log("DONE live-only click=%s menu=%s echo=%s"
         % (click_ok, menu_ok, echo_ok))
     return 0 if ok else 1
 
 
 def main():
-    if MODE == "compat21":
+    if MODE in ("compat21", "compat22"):
         return live_main()
     if not wait_serial(b"A19-MAIN-OK", 420, "A19-MAIN-OK"):
         why = blocked_reason()
