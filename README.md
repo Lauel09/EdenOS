@@ -113,8 +113,10 @@ xorriso mtools nasm openssl@3 libxml2 zlib`. See
 
 ## License
 
-This fork inherits the licensing of upstream ravynOS and its components. See
-the per-component license files in the tree (for example `ISO/LICENSE`).
+Files written for EdenOS are licensed under the Mozilla Public License 2.0
+(`LICENSES/MPL-2.0.txt`): use them freely; ship a modified Eden file and its
+source must be available under MPL-2.0. Imported Apple, FreeBSD, ravynOS and
+third-party components keep their own licenses; see [LICENSES.md](LICENSES.md).
 
 ---
 

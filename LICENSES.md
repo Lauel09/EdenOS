@@ -25,7 +25,7 @@ when redistributing any part of this tree.
 | `contrib/libarchive` | BSD-2-Clause | `contrib/libarchive/COPYING` |
 | `contrib/mandoc` | ISC-style (see file) | `contrib/mandoc/LICENSE` |
 | `Frameworks/Foundation`, `Frameworks/CoreFoundation.old`, `Frameworks/CoreServices` | Copyright-notice lists; per-file headers govern | `<dir>/LICENSE.txt` |
-| Eden-original code (e.g. `tools/`, `Kernel/ravynkern/`, new work) | As stated in each file; unmarked files are all-rights-reserved by their authors | File headers |
+| Eden-original code (files written in this fork, e.g. `tools/`, new kexts, Eden frameworks and probes) | MPL-2.0 | `LICENSES/MPL-2.0.txt`; `SPDX-License-Identifier: MPL-2.0` header |
 
 ## What this means for redistribution and rebranding
 
@@ -40,8 +40,15 @@ when redistributing any part of this tree.
   notices and conditions travel with the files.
 - APSL components: keep the license header in every file; when
   distributing modifications, honor APSL’s source-availability terms.
-- Your own new code: license it as you choose and say so in the file
-  header. That choice governs only the files you authored.
+- Eden-original files are MPL-2.0 (file-level copyleft): anyone may use,
+  modify and ship them, in any product; a shipped modified Eden file
+  must have its source made available under MPL-2.0. Their own separate
+  files stay under their own terms. Without the "Incompatible With
+  Secondary Licenses" notice, so GPL projects can use them too.
+- Every new Eden file starts with `SPDX-License-Identifier: MPL-2.0` (in
+  the file's comment syntax). Files edited inside Apple, FreeBSD or
+  other imported code keep their original license; never add MPL there.
+- Outside contributions carry a DCO sign-off (`git commit -s`).
 - Rebranding checklist: change product-name strings, installer/volume
   names, and logos freely; do **not** rename Apple-compatibility paths
   (`/System/Library/…`, install names, Mach-O identifiers) — those are

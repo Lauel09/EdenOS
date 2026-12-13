@@ -31,6 +31,7 @@ files and `git log` before assuming a file is ours:
 
 | Zone | Trees | Rule |
 |---|---|---|
+| Eden-original files (new files written in this fork) | MPL-2.0 | First line (in comment syntax): `SPDX-License-Identifier: MPL-2.0`; never add it to imported Apple/FreeBSD/third-party files (`LICENSES.md`) |
 | Apple imports, APSL-2.0 | `Kernel/xnu`, `Kernel/Extensions`, Libsystem/dyld/libdispatch under `Libraries/`, cctools/mig/ld64 under `Developer/` | Never bend or reformat; smallest guarded host fix only, license headers intact (`LICENSES.md`) |
 | Vendored third-party | `Developer/Default.xctoolchain/llvm` (Apache-2.0 WITH LLVM-exception), `contrib/`, `Libraries/{ICU,zlib,libxml2,...}` | Do not patch casually; Eden build glue lives in the per-component `Makefile` beside the import |
 | FreeBSD imports, BSD-2-Clause | `BSD/` | Minimal delta from upstream; host guards so Linux stays green |
