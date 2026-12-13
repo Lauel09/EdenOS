@@ -1,0 +1,83 @@
+C45-BEGIN
+spawn.attr_roundtrip: all_eq=1
+spawn.setflags_null: rc=22
+spawn.basic: rc=0 errno=0 status=0 out=fd5=extra fd7=0 fd8=0 cwd=. sid_eq=0 pgid_eq=0
+spawn.cloexec_inherit: rc=0 errno=0 status=0 out=fd5=extra fd7=0 fd8=0 cwd=. sid_eq=0 pgid_eq=0
+spawn.cloexec_noinherit: rc=0 errno=0 status=0 out=fd5=closed fd7=0 fd8=0 cwd=. sid_eq=0 pgid_eq=0
+spawn.addinherit_badfd: rc=9 errno=0
+spawn.addopen: rc=0 errno=0 status=0 out=fd5=extra fd7=1 fd8=0 cwd=. sid_eq=0 pgid_eq=0
+spawn.addchdir: rc=0 errno=0 status=0 out=fd5=extra fd7=0 fd8=0 cwd=. sid_eq=0 pgid_eq=0
+spawn.addchdir_np: rc=0 errno=0 status=0 out=fd5=extra fd7=0 fd8=0 cwd=. sid_eq=0 pgid_eq=0
+spawn.addchdir_missing: rc=2 errno=0
+spawn.addfchdir: rc=0 errno=0 status=0 out=fd5=extra fd7=0 fd8=0 cwd=. sid_eq=0 pgid_eq=0
+spawn.addfchdir_badfd: rc=9 errno=0
+spawn.fileportdup2: rc=0 errno=0 status=0 out=fd5=closed fd7=0 fd8=1 cwd=. sid_eq=0 pgid_eq=0
+spawn.setsid: rc=0 errno=0 status=0 out=fd5=extra fd7=0 fd8=0 cwd=. sid_eq=1 pgid_eq=1
+spawn.pgroup: rc=0 errno=0 status=0 out=fd5=extra fd7=0 fd8=0 cwd=. sid_eq=0 pgid_eq=1
+spawn.binpref: rc=0 errno=0 status=0 out=fd5=extra fd7=0 fd8=0 cwd=. sid_eq=0 pgid_eq=0
+spawn.exceptionports: rc=0 errno=0 status=0 out=fd5=extra fd7=0 fd8=0 cwd=. sid_eq=0 pgid_eq=0
+spawn.reslide: rc=0 errno=0 status=0 out=fd5=extra fd7=0 fd8=0 cwd=. sid_eq=0 pgid_eq=0
+spawn.flag_0x2000: rc=0 errno=0 status=0 out=fd5=extra fd7=0 fd8=0 cwd=. sid_eq=0 pgid_eq=0
+spawn.start_suspended: rc=0 errno=0 stopped=1
+spawn.setexec: status=0 exited=1 code=0 out=fd5=extra fd7=0 fd8=0 cwd=. sid_eq=0 pgid_eq=0
+spawn.spawnp: rc=0 exit=7
+spawn.binpref_roundtrip: set=0 get=0 n_eq1=1 flag_eq=1
+spawn.fa_addopen_null: rc=22
+spawn.fa_addclose_bad: rc=9
+spawn.fa_adddup2_neg: rc=9
+spawn.fa_addinherit_neg: rc=9
+clone.basic: rc=0 errno=0 content_eq=1 mode_eq=1 xattr_eq=1
+clone.exists: rc=-1 errno=17
+clone.missing: rc=-1 errno=2
+clone.badflags: rc=-1 errno=22
+clone.follow: rc=0 errno=0 is_link=0
+clone.nofollow: rc=0 errno=0 is_link=1
+clone.dir: rc=0 errno=0 is_dir=1 file_eq=1
+clone.same: rc=-1 errno=17
+clone.at: rc=0 errno=0 content_eq=1
+clone.at_badfd: rc=-1 errno=9
+clone.fd: rc=0 errno=0 content_eq=1
+clone.fd_badsrc: rc=-1 errno=9
+bulk.names: n=4 a=1 b=1 c=1 link=1
+bulk.eof: rc=0 errno=0
+bulk.objtype: n=4 files=3 links=1 ret_ok=1
+bulk.fileid: n=4 id_pos=1
+bulk.vol: rc=-1 errno=22
+bulk.tinybuf: rc=-1 err_class=range
+bulk.notdir: rc=-1 errno=20
+bulk.badfd: rc=-1 errno=9
+cf.data: rc=0 errno=0 content_eq=1
+cf.excl: rc=0 errno=0
+cf.excl_flag: rc=-1 errno=17
+cf.unlink: rc=0 errno=0
+cf.check: nonzero=0 data_bit=0
+cf.callback: rc=0 errno=0 calls_pos=1 cb_eq=1 ctx_eq=1
+cf.callback_quit: canceled=1 calls_pos=1
+cf.fcopyfile: rc=0 errno=0 src_eq=1 dst_eq=1 content_eq=1
+cf.clone: rc=0 errno=0 content_eq=1
+cf.clone_force: rc=0 errno=0
+cf.missing: rc=-1 errno=2
+cf.dstdir: rc=-1 errno=21
+cf.xattr: got=2 eq=1
+cf.dataonly: rc=0 errno=0 mode_mask=0
+path.file: rc=0 sfx=/gp/f errno=0
+path.dir: rc=0 sfx=/gp errno=0
+path.unlinked: rc=0 sfx=/gp/unlinked errno=0
+path.pipe: rc=-1 errno=9
+path.socket: rc=-1 errno=9
+path.devnull: rc=0 eq=1 errno=0
+path.badfd: rc=-1 errno=9
+path.null: rc=-1 errno=14
+path.nofirmlink: rc=0 sfx=/gp/f errno=0
+path.mtminfo: rc=0 sfx=/gp/f errno=0
+path.renamed: rc=0 ends_g=1 errno=0
+proc.self: rc_pos=1 base_eq=1 errno=0
+proc.pid1: rc_pos=1 ends_launchd=1 errno=0
+proc.small16: rc=0 errno=12
+proc.buf1024: rc_pos=1 errno=0
+proc.badpid: rc=0 errno=3
+proc.negpid: rc=0 errno=3
+proc.pid0: rc_pos=0 errno=3
+proc.child: rc_pos=1 ends_exe=1 errno=0
+proc.vnode: info=1 cwd_suffix=.
+C45-END rc=0
