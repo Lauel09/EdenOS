@@ -14,6 +14,8 @@
  * source libsystem_sandbox (APS L 2.0); no corecrypto involved.
  */
 #include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -64,6 +66,16 @@ int
 rootless_restricted_environment(void)
 {
 	return 0;
+}
+
+int
+rootless_check_trusted_fd(int fd)
+{
+	char path[PATH_MAX];
+
+	if (fcntl(fd, F_GETPATH, path) != 0)
+		return -1;
+	return rootless_check_trusted(path);
 }
 
 void

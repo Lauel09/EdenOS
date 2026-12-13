@@ -1,0 +1,7 @@
+zsh	/bin/zsh
+bash	/bin/bash
+awk	/usr/bin/awk
+perl	/usr/bin/perl
+sqlite3	/usr/bin/sqlite3
+bsdtar	/usr/bin/bsdtar
+vim	/usr/bin/vim
