@@ -100,7 +100,12 @@ unsigned int cs_debug_unsigned_mmap_failures = 0;
  *  is set by default. Processes can then be opted into code signing enforcement on a case by case basis.)
  */
 const int cs_system_enforcement_enable = 1;
-const int cs_process_enforcement_enable = 1;
+/*
+ * EdenOS freedom policy (AGENTS.md): no codesigning enforcement against
+ * the owner; processes are not opted into enforcement by default here
+ * either. Matches macOS non-secure default (process enforcement 0).
+ */
+const int cs_process_enforcement_enable = 0;
 const int cs_library_val_enable = 1;
 #else /* !SECURE_KERNEL */
 int cs_enforcement_panic = 0;
@@ -248,31 +253,15 @@ cs_invalid_page(addr64_t vaddr, boolean_t *cs_killed)
 
 	proc_lock(p);
 
-	/* XXX for testing */
-	if (cs_force_kill) {
-		p->p_csflags |= CS_KILL;
-	}
-	if (cs_force_hard) {
-		p->p_csflags |= CS_HARD;
-	}
-
-	/* CS_KILL triggers a kill signal, and no you can't have the page. Nothing else. */
-	if (p->p_csflags & CS_KILL) {
-		p->p_csflags |= CS_KILLED;
-		cs_procs_killed++;
-		send_kill = 1;
-		retval = 1;
-	}
-
-	/* CS_HARD means fail the mapping operation so the process stays valid. */
-	if (p->p_csflags & CS_HARD) {
-		retval = 1;
-	} else {
-		if (p->p_csflags & CS_VALID) {
-			p->p_csflags &= ~CS_VALID;
-			cs_procs_invalidated++;
-			verbose = 1;
-		}
+	/*
+	 * EdenOS freedom policy (AGENTS.md): modified or unsigned pages
+	 * always run; never kill or reject here. Record the invalidation
+	 * (csops keeps answering like macOS) and allow the page.
+	 */
+	if (p->p_csflags & CS_VALID) {
+		p->p_csflags &= ~CS_VALID;
+		cs_procs_invalidated++;
+		verbose = 1;
 	}
 	csflags = p->p_csflags;
 	proc_unlock(p);

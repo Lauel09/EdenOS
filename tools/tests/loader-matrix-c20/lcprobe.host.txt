@@ -1,0 +1,179 @@
+LCP-BEGIN
+CASE m11-chained
+LCP-hdr platform=1 minos=0x000b0000 sdk=0x001a0200 chained=1
+LCP-libs classic=11 chained=22 weak-missing-null=1 dup-null=1 dup=-1
+LCP-spi-null minos=0 sdk=0 prog=0 plat=0
+LCP-spi minos-ge17=10000000000000000 sdk-ge26=1 sdk-ge27=0 prog-ge27=0 platform=1
+LCP-END
+rc=0
+CASE m11-classic
+LCP-hdr platform=1 minos=0x000b0000 sdk=0x001a0200 chained=0
+LCP-libs classic=11 chained=22 weak-missing-null=1 dup-null=1 dup=-1
+LCP-spi-null minos=0 sdk=0 prog=0 plat=0
+LCP-spi minos-ge17=10000000000000000 sdk-ge26=1 sdk-ge27=0 prog-ge27=0 platform=1
+LCP-END
+rc=0
+CASE m12-chained
+LCP-hdr platform=1 minos=0x000c0000 sdk=0x001a0200 chained=1
+LCP-libs classic=11 chained=22 weak-missing-null=1 dup-null=1 dup=-1
+LCP-spi-null minos=0 sdk=0 prog=0 plat=0
+LCP-spi minos-ge17=11000000000000000 sdk-ge26=1 sdk-ge27=0 prog-ge27=0 platform=1
+LCP-END
+rc=0
+CASE m12-classic
+LCP-hdr platform=1 minos=0x000c0000 sdk=0x001a0200 chained=0
+LCP-libs classic=11 chained=22 weak-missing-null=1 dup-null=1 dup=-1
+LCP-spi-null minos=0 sdk=0 prog=0 plat=0
+LCP-spi minos-ge17=11000000000000000 sdk-ge26=1 sdk-ge27=0 prog-ge27=0 platform=1
+LCP-END
+rc=0
+CASE m13-chained
+LCP-hdr platform=1 minos=0x000d0000 sdk=0x001a0200 chained=1
+LCP-libs classic=11 chained=22 weak-missing-null=1 dup-null=0 dup=1
+LCP-spi-null minos=0 sdk=0 prog=0 plat=0
+LCP-spi minos-ge17=11100000000000000 sdk-ge26=1 sdk-ge27=0 prog-ge27=0 platform=1
+LCP-END
+rc=0
+CASE m13-classic
+LCP-hdr platform=1 minos=0x000d0000 sdk=0x001a0200 chained=0
+LCP-libs classic=11 chained=22 weak-missing-null=1 dup-null=1 dup=-1
+LCP-spi-null minos=0 sdk=0 prog=0 plat=0
+LCP-spi minos-ge17=11100000000000000 sdk-ge26=1 sdk-ge27=0 prog-ge27=0 platform=1
+LCP-END
+rc=0
+CASE m14-chained
+LCP-hdr platform=1 minos=0x000e0000 sdk=0x001a0200 chained=1
+LCP-libs classic=11 chained=22 weak-missing-null=1 dup-null=1 dup=-1
+LCP-spi-null minos=0 sdk=0 prog=0 plat=0
+LCP-spi minos-ge17=11110000000000000 sdk-ge26=1 sdk-ge27=0 prog-ge27=0 platform=1
+LCP-END
+rc=0
+CASE m14-classic
+LCP-hdr platform=1 minos=0x000e0000 sdk=0x001a0200 chained=0
+LCP-libs classic=11 chained=22 weak-missing-null=1 dup-null=1 dup=-1
+LCP-spi-null minos=0 sdk=0 prog=0 plat=0
+LCP-spi minos-ge17=11110000000000000 sdk-ge26=1 sdk-ge27=0 prog-ge27=0 platform=1
+LCP-END
+rc=0
+CASE m15-chained
+LCP-hdr platform=1 minos=0x000f0000 sdk=0x001a0200 chained=1
+LCP-libs classic=11 chained=22 weak-missing-null=1 dup-null=1 dup=-1
+LCP-spi-null minos=0 sdk=0 prog=0 plat=0
+LCP-spi minos-ge17=11111000000000000 sdk-ge26=1 sdk-ge27=0 prog-ge27=0 platform=1
+LCP-END
+rc=0
+CASE m15-classic
+LCP-hdr platform=1 minos=0x000f0000 sdk=0x001a0200 chained=0
+LCP-libs classic=11 chained=22 weak-missing-null=1 dup-null=1 dup=-1
+LCP-spi-null minos=0 sdk=0 prog=0 plat=0
+LCP-spi minos-ge17=11111000000000000 sdk-ge26=1 sdk-ge27=0 prog-ge27=0 platform=1
+LCP-END
+rc=0
+CASE m26-chained
+LCP-hdr platform=1 minos=0x001a0000 sdk=0x001a0200 chained=1
+LCP-libs classic=11 chained=22 weak-missing-null=1 dup-null=1 dup=-1
+LCP-spi-null minos=0 sdk=0 prog=0 plat=0
+LCP-spi minos-ge17=11111111111111110 sdk-ge26=1 sdk-ge27=0 prog-ge27=0 platform=1
+LCP-END
+rc=0
+CASE m26-classic
+LCP-hdr platform=1 minos=0x001a0000 sdk=0x001a0200 chained=0
+LCP-libs classic=11 chained=22 weak-missing-null=1 dup-null=1 dup=-1
+LCP-spi-null minos=0 sdk=0 prog=0 plat=0
+LCP-spi minos-ge17=11111111111111110 sdk-ge26=1 sdk-ge27=0 prog-ge27=0 platform=1
+LCP-END
+rc=0
+CASE m27-chained
+LCP-hdr platform=1 minos=0x001b0000 sdk=0x001a0200 chained=1
+LCP-libs classic=11 chained=22 weak-missing-null=1 dup-null=1 dup=-1
+LCP-spi-null minos=0 sdk=0 prog=0 plat=0
+LCP-spi minos-ge17=11111111111111111 sdk-ge26=1 sdk-ge27=0 prog-ge27=1 platform=1
+LCP-END
+rc=0
+CASE m27-classic
+LCP-hdr platform=1 minos=0x001b0000 sdk=0x001a0200 chained=0
+LCP-libs classic=11 chained=22 weak-missing-null=1 dup-null=1 dup=-1
+LCP-spi-null minos=0 sdk=0 prog=0 plat=0
+LCP-spi minos-ge17=11111111111111111 sdk-ge26=1 sdk-ge27=0 prog-ge27=1 platform=1
+LCP-END
+rc=0
+CASE m13-chained-full
+LCP-hdr platform=1 minos=0x000d0000 sdk=0x001a0200 chained=1
+LCP-libs classic=11 chained=22 weak-missing-null=1 dup-null=0 dup=1
+LCP-spi-null minos=0 sdk=0 prog=0 plat=0
+LCP-spi minos-ge17=11100000000000000 sdk-ge26=1 sdk-ge27=0 prog-ge27=0 platform=1
+LCP-sysctl kern.ostype rc=0 errno=0 val=Darwin
+LCP-sysctl kern.osrelease rc=0 errno=0 val=25.3.0
+LCP-sysctl kern.osversion rc=0 errno=0 val=25D2128
+LCP-sysctl kern.osproductversion rc=0 errno=0 val=26.3.1
+LCP-sysctl hw.machine rc=0 errno=0 val=arm64
+LCP-sysctl hw.pagesize rc=0 errno=0 val=16384 len=8
+LCP-sysctl hw.optional.arm64 rc=0 errno=0 val=1 len=4
+LCP-sysctl hw.pagesize-mib rc=0 errno=0 val=16384
+LCP-sysctl libsys getpagesize=16384 sysconf=16384
+LCP-mmap-fresh-signed-rx: failed errno=1
+LCP-mmapcall-fresh-signed-rx: exited=92
+LCP-mmap-fresh-signed-rx-shared: failed errno=1
+LCP-mmapcall-fresh-signed-rx-shared: exited=92
+LCP-mmap-fresh-signed-r: ok
+LCP-mmapcall-fresh-signed-r: exited=93
+LCP-mmap-fresh-signed-xonly: failed errno=1
+LCP-mmapcall-fresh-signed-xonly: exited=92
+LCP-mmap-fresh-tampered-rx: failed errno=1
+LCP-mmapcall-fresh-tampered-rx: exited=92
+LCP-mmap-fresh-brokensig-rx: failed errno=1
+LCP-mmapcall-fresh-brokensig-rx: exited=92
+LCP-mmap-fresh-unsigned-rx: failed errno=1
+LCP-mmapcall-fresh-unsigned-rx: exited=92
+LCP-mmap-fresh-text-rx: failed errno=1
+LCP-mmapcall-fresh-text-rx: exited=92
+LCP-mmap-fresh-devnull-rx: failed errno=19
+LCP-mmapcall-fresh-devnull-rx: exited=92
+LCP-mprot-fresh-signed-rx: rc=0 errno=0
+LCP-mprotcall-fresh-signed-rx: exited=94
+LCP-mprot-anon-rx: rc=0 errno=0
+LCP-mprotcall-anon-rx: exited=94
+LCP-addsig rc=0 errno=0
+LCP-mmap-addsig-signed-rx: ok
+LCP-mmapcall-addsig-signed-rx: exited=93
+LCP-addsig rc=0 errno=0
+LCP-mmap-addsig-signed-rx-offbeyond: failed errno=1
+LCP-mmapcall-addsig-signed-rx-offbeyond: exited=92
+LCP-addsig rc=0 errno=0
+LCP-mmap-addsig-tampered-rx: ok
+LCP-mmapcall-addsig-tampered-rx: exited=93
+LCP-addsig rc=0 errno=0
+LCP-mmap-addsig-brokensig-rx: ok
+LCP-mmapcall-addsig-brokensig-rx: exited=93
+LCP-addsig r=-2
+LCP-mmap-addsig-unsigned-rx: failed errno=1
+LCP-mmapcall-addsig-unsigned-rx: exited=92
+LCP-exec-signed: exited=0
+LCP-exec-tampered: signaled=9
+LCP-exec-brokensig: signaled=9
+LCP-exec-unsigned: signaled=9
+LCP-dlopen-signed: ok sym=1 val=77
+LCP-dlopencall-signed: exited=97
+LCP-dlopencall-tampered: signaled=9
+LCP-dlopencall-brokensig: signaled=9
+LCP-dlopen-unsigned: null err-nonnull=1 err-unsigned=1 err-signature=1 err-name=1
+LCP-dlopencall-unsigned: exited=96
+LCP-dlopen-chained: ok sym=1 val=33
+LCP-dlopencall-chained: exited=97
+LCP-dlopen-classic: ok sym=1 val=44
+LCP-dlopencall-classic: exited=97
+LCP-dlopen-textfile: null err-nonnull=1 err-unsigned=0 err-signature=0 err-name=1
+LCP-dlopencall-textfile: exited=96
+LCP-dlopen-missing: null err-nonnull=1 err-unsigned=0 err-signature=0 err-name=1
+LCP-dlopencall-missing: exited=96
+LCP-END
+rc=0
+CASE flat
+LCP-hdr platform=1 minos=0x000d0000 sdk=0x001a0200 chained=0
+LCP-libs classic=11 chained=22 weak-missing-null=1 dup-null=0 dup=1
+LCP-spi-null minos=0 sdk=0 prog=0 plat=0
+LCP-spi minos-ge17=11100000000000000 sdk-ge26=1 sdk-ge27=0 prog-ge27=0 platform=1
+LCP-END
+rc=0
+LCP-END
+PROBE-HOST rc=0

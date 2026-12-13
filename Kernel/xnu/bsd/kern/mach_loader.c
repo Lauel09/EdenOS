@@ -1144,10 +1144,12 @@ parse_machfile(
 								printf("CODE SIGNING: %s[%d]: invalid initial page at offset %lld validated:%d tainted:%d csflags:0x%x\n",
 								    vp->v_name, p->p_pid, (long long)(file_offset + off), valid, tainted, result->csflags);
 							}
-							if (cs_process_global_enforcement() ||
-							    (result->csflags & (CS_HARD | CS_KILL | CS_ENFORCEMENT))) {
-								ret = LOAD_FAILURE;
-							}
+							/*
+							 * EdenOS freedom policy
+							 * (AGENTS.md): unsigned or
+							 * modified images always
+							 * load; only record it.
+							 */
 							result->csflags &= ~CS_VALID;
 						}
 						off += PAGE_SIZE;

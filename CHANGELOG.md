@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — C20 gate PASS: loader matrix; no codesign kills or rejects (freedom policy); libicudata re-signed
+
 ## 2026-12-13 — C21 gate PASS: startup U-state hang fixed (vm_pageout.c wakes the shadow object after UPL commit/abort)
 
 ## 2026-12-13 — H5 gate PASS: boot reliability 10/10 (arm64 start.s DSB/ISB after IC invalidate; H5-health probe)

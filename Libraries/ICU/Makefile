@@ -81,6 +81,7 @@ lib${LIB}.a: ${.CURDIR}/Makefile
 libicucore.A.dylib: lib${LIB}.a
 	${TOOLS}/install_name_tool -id /usr/lib/libicudata.dylib \
 	  ${.OBJDIR}/target/lib/libicudata.dylib
+	codesign -f -s - ${.OBJDIR}/target/lib/libicudata.dylib
 	${CC} -v -o ${.TARGET} -shared -dylib -Wl,-all_load \
 	  -Wl,-install_name,/usr/lib/${.TARGET} \
 	  -Wl,-current_version,78.3 -Wl,-compatibility_version,1 \
