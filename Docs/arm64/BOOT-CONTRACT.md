@@ -13,7 +13,10 @@ All other lanes: propose changes in your own `Docs/arm64/<lane>.md`; A2 merges h
 * ESP layout (FAT volume firmware mounts):
   `\EFI\BOOT\BOOTAA64.EFI`, kernel `\EFI\KERNEL` (arm64 Mach-O, tried in order
   `\EFI\KERNEL`, `\BOOT\KERNEL`, `\EFI\KERNEL.ELF`), boot-args file `\boot-args`
-  (ASCII tokens, appended to built-in CommandLine), black box `\ravyn\loader.log`.
+  (ASCII tokens, appended to built-in CommandLine), black box `\ravyn\loader.log`,
+  `\EFI\DTB` (optional; flattened device tree blob the loader tries only after a
+  DeviceTreeTable/config miss and an fw_cfg miss; staged by
+  `mkimage --format real --dtb FILE`; absent = current behaviour byte-identical).
 * Loader-only mode (no kernel payload): prints `[loader] ...` lines to PL011
   UART0 + ConOut mirror, appends black box to `\ravyn\loader.log`, prints
   `RAVYNOS-LOADER-OK64`, returns to firmware. Never hangs silently.
