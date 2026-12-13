@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
