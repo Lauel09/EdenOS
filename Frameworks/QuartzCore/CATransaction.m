@@ -1,5 +1,6 @@
 #import <QuartzCore/CATransaction.h>
 #import <QuartzCore/CALayerContext.h>
+#import <QuartzCore/CARenderServer.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSArray.h>
@@ -93,10 +94,15 @@ static CATransactionGroup *createImplicitTransactionGroupIfNeeded(){
 }
 
 +(void)commit {
-   [transactionStack() removeLastObject];
+   NSMutableArray *stack = transactionStack();
+   if ([stack count] > 0)
+       [stack removeLastObject];
+   if ([stack count] == 0)
+       _CACommitAllClients();
 }
 
 +(void)flush {
+   _CACommitAllClients();
 }
 
 +(void)lock {

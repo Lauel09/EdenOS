@@ -63,19 +63,23 @@ static CFMutableDictionaryRef __displayContexts = NULL;
 static const CFDictionaryKeyCallBacks __CGDispCtxKeyCallback = {0}; // all NULL - use defaults
 static const CFDictionaryValueCallBacks __CGDispCtxValCallback = {0}; // same
 
-// make a RPC to WindowServer with optional reply
+// SkyLight display query functions (CANON Phase 4D: CoreGraphics links
+// SkyLight via upward_library; display queries no longer use rpc.h).
+extern unsigned int SLMainDisplayID(void);
+extern CGRect SLDisplayBounds(unsigned int display);
+extern int SLSGetActiveDisplayList(unsigned int maxDisplays, void *list, unsigned int *count);
+extern int SLSGetOnlineDisplayList(unsigned int maxDisplays, void *list, unsigned int *count);
+extern bool SLDisplayIsMain(unsigned int display);
+extern bool SLDisplayIsActive(unsigned int display);
+extern bool SLDisplayIsOnline(unsigned int display);
+
+// make a RPC to WindowServer with optional reply (legacy non-display paths)
 kern_return_t _windowServerRPC(void *data, size_t len, void *replyBuf, int *replyLen);
 static uint32_t CGDisplayStateFlags(CGDirectDisplayID display);
 
-// Finding displays
+// Finding displays -- backed by SkyLight (/dev/fb runtime geometry)
 CGDirectDisplayID CGMainDisplayID(void) {
-    struct wsRPCBase data = { kCGMainDisplayID, 0 };
-    struct wsRPCSimple ID;
-    int len = sizeof(ID);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &ID, &len);
-    if(ret == KERN_SUCCESS)
-        return ID.val1;
-    return kCGNullDirectDisplay;
+    return (CGDirectDisplayID)SLMainDisplayID();
 }
 
 CGError CGGetDisplayList(uint32_t code, uint32_t maxDisplays, CGDirectDisplayID *displays, uint32_t *displayCount) {
@@ -119,11 +123,11 @@ CGError CGGetDisplayList(uint32_t code, uint32_t maxDisplays, CGDirectDisplayID 
 }
 
 CGError CGGetOnlineDisplayList(uint32_t maxDisplays, CGDirectDisplayID *onlineDisplays, uint32_t *displayCount) {
-    return CGGetDisplayList(kCGGetOnlineDisplayList, maxDisplays, onlineDisplays, displayCount);
+    return (CGError)SLSGetOnlineDisplayList(maxDisplays, onlineDisplays, displayCount);
 }
 
 CGError CGGetActiveDisplayList(uint32_t maxDisplays, CGDirectDisplayID *activeDisplays, uint32_t *displayCount) {
-    return CGGetDisplayList(kCGGetActiveDisplayList, maxDisplays, activeDisplays, displayCount);
+    return (CGError)SLSGetActiveDisplayList(maxDisplays, activeDisplays, displayCount);
 }
 
 CGError CGGetDisplaysWithOpenGLDisplayMask(CGOpenGLDisplayMask mask, uint32_t maxDisplays, CGDirectDisplayID *displays, uint32_t *matchingDisplayCount) {
@@ -527,7 +531,7 @@ CGColorSpaceRef CGDisplayCopyColorSpace(CGDirectDisplayID display) {
 }
 
 boolean_t CGDisplayIsActive(CGDirectDisplayID display) {
-    return (CGDisplayStateFlags(display) & kWSDisplayActive);
+    return SLDisplayIsActive((unsigned int)display) ? TRUE : FALSE;
 }
 
 boolean_t CGDisplayIsAlwaysInMirrorSet(CGDirectDisplayID display) {
@@ -551,13 +555,11 @@ boolean_t CGDisplayIsInMirrorSet(CGDirectDisplayID display) {
 }
 
 boolean_t CGDisplayIsMain(CGDirectDisplayID display) {
-    /* boolean_t is 0/1 on Apple (host probe: CGDisplayIsMain(main) == 1);
-     * do not leak WindowServer's flag bit value (kWSDisplayMain == 32). */
-    return (CGDisplayStateFlags(display) & kWSDisplayMain) ? TRUE : FALSE;
+    return SLDisplayIsMain((unsigned int)display) ? TRUE : FALSE;
 }
 
 boolean_t CGDisplayIsOnline(CGDirectDisplayID display) {
-    return (CGDisplayStateFlags(display) & kWSDisplayOnline);
+    return SLDisplayIsOnline((unsigned int)display) ? TRUE : FALSE;
 }
 
 boolean_t CGDisplayIsStereo(CGDirectDisplayID display) {
@@ -657,16 +659,9 @@ CGError CGDisplayRemoveReconfigurationCallback(CGDisplayReconfigurationCallBack 
     return kCGErrorFailure; // FIXME: not yet implemented
 }
 
-// Retrieving Display Parameters
-// FIXME: these are returning info on the current mode, not the display itself
+// Retrieving Display Parameters -- backed by SkyLight (/dev/fb runtime geometry)
 CGRect CGDisplayBounds(CGDirectDisplayID display) {
-    struct wsRPCSimple data = { {kCGDisplayBounds, 4} };
-    data.val1 = display;
-    int len = sizeof(data);
-    kern_return_t ret = _windowServerRPC(&data, sizeof(data), &data, &len);
-    if(ret == KERN_SUCCESS) 
-        return NSMakeRect(data.val1, data.val2, data.val3, data.val4);
-    return NSZeroRect;
+    return SLDisplayBounds((unsigned int)display);
 }
 
 size_t CGDisplayPixelsHigh(CGDirectDisplayID display) {

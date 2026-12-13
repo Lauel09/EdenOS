@@ -1,0 +1,144 @@
+/* SPDX-License-Identifier: MPL-2.0
+ * CARenderProto.h -- Eden-private Mach IPC wire protocol between
+ * QuartzCore/SkyLight clients and SkyLightServer (com.apple.CARenderServer).
+ * CANON Phase 4D.
+ *
+ * Message IDs 50101..50106 (replies 50201..50206) sit outside Apple's
+ * observed 30xxx (window) and 40xxx (session/connect) MIG ranges.
+ */
+#ifndef _CA_RENDER_PROTO_H_
+#define _CA_RENDER_PROTO_H_
+
+#include <stdint.h>
+#include <mach/mach.h>
+
+#define CA_RENDER_SERVICE_NAME "com.apple.CARenderServer"
+
+/* Request message IDs (reply = req + 100) */
+#define CA_MSG_CREATE_CONTEXT   50101
+#define CA_MSG_DESTROY_CONTEXT  50102
+#define CA_MSG_COMMIT_TREE      50103
+#define CA_MSG_RENDER_TO_SURF   50104
+#define CA_MSG_PRESENT_SURF     50105
+#define CA_MSG_GET_DISPLAY_INFO 50106
+
+/* Layer node flags */
+#define CA_NODE_HIDDEN          (1u << 0)
+#define CA_NODE_MASKS_TO_BOUNDS (1u << 1)
+#define CA_NODE_HAS_BGCOLOR     (1u << 2)
+#define CA_NODE_HAS_IOSURFACE   (1u << 3)
+
+#define CA_MAX_TREE_NODES 512
+
+typedef struct ca_layer_node {
+    uint32_t node_id;
+    int32_t  parent_index;      /* -1 for root layer */
+    float    x, y, w, h;        /* frame in parent coordinates */
+    float    opacity;           /* 0.0 .. 1.0 */
+    float    z_position;
+    float    corner_radius;
+    uint32_t flags;
+    float    bg_r, bg_g, bg_b, bg_a;
+    uint32_t iosurface_id;      /* W8 global IOSurfaceID, 0 if none */
+    uint32_t content_w;
+    uint32_t content_h;
+    uint32_t reserved;
+} ca_layer_node_t;
+
+typedef struct ca_msg_create_req {
+    mach_msg_header_t header;
+    uint32_t client_pid;
+    uint32_t display_id;
+    float    level;
+    uint32_t flags;
+} ca_msg_create_req_t;
+
+typedef struct ca_msg_create_rep {
+    mach_msg_header_t header;
+    int32_t  status;
+    uint32_t context_id;
+} ca_msg_create_rep_t;
+
+typedef struct ca_msg_destroy_req {
+    mach_msg_header_t header;
+    uint32_t context_id;
+} ca_msg_destroy_req_t;
+
+typedef struct ca_msg_destroy_rep {
+    mach_msg_header_t header;
+    int32_t  status;
+} ca_msg_destroy_rep_t;
+
+typedef struct ca_msg_commit_req {
+    mach_msg_header_t header;
+    mach_msg_body_t   body;
+    mach_msg_ool_descriptor_t nodes_ool;
+    uint32_t context_id;
+    uint32_t node_count;
+    uint32_t present_now;       /* 1 = composite & present to /dev/fb */
+    uint32_t reserved;
+} ca_msg_commit_req_t;
+
+typedef struct ca_msg_commit_rep {
+    mach_msg_header_t header;
+    int32_t  status;
+    uint32_t commit_seq;
+    uint32_t compositor_surface_id;
+    uint32_t presented;
+    uint32_t disp_width;
+    uint32_t disp_height;
+    uint32_t disp_bpp;
+    uint32_t disp_stride;
+} ca_msg_commit_rep_t;
+
+typedef struct ca_msg_render_req {
+    mach_msg_header_t header;
+    uint32_t context_id;        /* 0 = all committed contexts */
+    uint32_t target_surface_id; /* W8 global IOSurfaceID */
+    int32_t  offset_x;
+    int32_t  offset_y;
+} ca_msg_render_req_t;
+
+typedef struct ca_msg_render_rep {
+    mach_msg_header_t header;
+    int32_t  status;
+    uint32_t rendered_nodes;
+    uint32_t surface_seed;
+} ca_msg_render_rep_t;
+
+typedef struct ca_msg_present_req {
+    mach_msg_header_t header;
+    uint32_t display_id;
+    uint32_t surface_id;        /* W8 global IOSurfaceID */
+} ca_msg_present_req_t;
+
+typedef struct ca_msg_present_rep {
+    mach_msg_header_t header;
+    int32_t  status;
+    uint32_t present_seq;
+    uint32_t disp_width;
+    uint32_t disp_height;
+    uint32_t disp_bpp;
+    uint32_t disp_stride;
+    uint32_t frame_crc;
+} ca_msg_present_rep_t;
+
+typedef struct ca_msg_dispinfo_req {
+    mach_msg_header_t header;
+    uint32_t display_id;
+} ca_msg_dispinfo_req_t;
+
+typedef struct ca_msg_dispinfo_rep {
+    mach_msg_header_t header;
+    int32_t  status;
+    uint32_t fb_available;
+    uint32_t disp_width;
+    uint32_t disp_height;
+    uint32_t disp_bpp;
+    uint32_t disp_stride;
+    uint32_t compositor_surface_id;
+    uint32_t present_seq;
+    uint32_t last_frame_crc;
+} ca_msg_dispinfo_rep_t;
+
+#endif /* _CA_RENDER_PROTO_H_ */

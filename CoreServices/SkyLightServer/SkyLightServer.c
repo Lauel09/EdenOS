@@ -16,6 +16,7 @@
 #include <mach/task.h>
 #include <servers/bootstrap.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include "CARenderServerCore.h"
 
 #define RECV_BUFSZ 8192
 
@@ -718,6 +719,8 @@ static void dispatch(mach_msg_header_t *h, struct sconn *conn)
         handle_30059(reply_port, h);
         break;
     default:
+        if (ca_render_server_dispatch(h))
+            break;
         fprintf(stderr,
                 "W4SKY [EDEN-UNIMPL] SkyLightServer id=%d size=%u -- "
                 "error reply MIG_BAD_ID\n",
@@ -793,6 +796,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "W4SKY FAIL no service checked in\n");
         return 1;
     }
+    ca_render_server_init();
     fprintf(stderr, "W4SKY ready ports=%d CARenderServer=%u uuid=%s\n", ok,
             carender, g_uuid);
     fflush(stderr);

@@ -2,12 +2,13 @@ PROG = SkyLightServer
 MAN =
 MK_WERROR = no
 MK_PIE = no
-SRCS = SkyLightServer.c
+SRCS = SkyLightServer.c CARenderServerCore.c
 CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-I${.CURDIR} -Wno-nullability-completeness
+	-I${.CURDIR} -I${ROOT_SOURCE_DIR}/Frameworks -Wno-nullability-completeness
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-fuse-ld=${LD} -L${RAVYN_SDKROOT}/usr/lib/system
-LDADD = -lSystem -lpthread -framework IOKit -framework CoreFoundation
+	-fuse-ld=${LD} -L${RAVYN_SDKROOT}/usr/lib/system \
+	-F${SYSROOT_DIR}/System/Library/Frameworks
+LDADD = -lSystem -lpthread -framework IOKit -framework CoreFoundation -framework IOSurface
 
 all: to-sysroot
 

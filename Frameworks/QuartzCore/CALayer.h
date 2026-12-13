@@ -39,6 +39,14 @@ CA_EXPORT NSString *const kCAFilterTrilinear;
     BOOL _needsDisplay;
     NSMutableDictionary *_animations;
     NSNumber *_textureId;
+    CGColorRef _backgroundColor;
+    BOOL _hidden;
+    CGFloat _cornerRadius;
+    BOOL _masksToBounds;
+    CGFloat _zPosition;
+    CGFloat _contentsScale;
+    NSString *_name;
+    uint32_t _remoteClientId;
 }
 
 + layer;
@@ -53,6 +61,13 @@ CA_EXPORT NSString *const kCAFilterTrilinear;
 @property float opacity;
 @property BOOL opaque;
 @property(retain) id contents;
+@property CGColorRef backgroundColor;
+@property(getter=isHidden) BOOL hidden;
+@property CGFloat cornerRadius;
+@property BOOL masksToBounds;
+@property CGFloat zPosition;
+@property CGFloat contentsScale;
+@property(copy) NSString *name;
 //@property CATransform3D transform;
 @property CATransform3D sublayerTransform;
 
@@ -66,6 +81,7 @@ CA_EXPORT NSString *const kCAFilterTrilinear;
 - (void)display;
 - (void)displayIfNeeded;
 - (void)drawInContext:(CGContextRef)context;
+- (void)renderInContext:(CGContextRef)context;
 - (BOOL)needsDisplay;
 - (void)removeFromSuperlayer;
 - (void)setNeedsDisplay;

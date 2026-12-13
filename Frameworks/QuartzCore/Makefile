@@ -13,6 +13,7 @@ SRCS= \
 	CALayerContext.m \
 	CAMediaTimingFunction.m \
 	CAPropertyAnimation.m \
+	CARenderServer.m \
 	CARenderer.m \
 	CATransaction.m \
 	CATransactionGroup.m \
@@ -36,11 +37,15 @@ INCS= \
 	CAAnimationGroup.h \
 	CABase.h \
 	CABasicAnimation.h \
+	CAContext.h \
 	CALayer.h \
 	CALayerContext.h \
 	CAMediaTiming.h \
 	CAMediaTimingFunction.h \
 	CAPropertyAnimation.h \
+	CARemoteLayerClient.h \
+	CARemoteLayerServer.h \
+	CARenderServer.h \
 	CIBloom.h \
 	CARenderer.h \
 	CATransaction.h \
@@ -64,7 +69,8 @@ INCS= \
 
 RESOURCES=Info.plist English.lproj
 CFLAGS+= -I${.CURDIR:H} -I${.CURDIR:H}/Foundation/Headers \
-	-I${.CURDIR:H}/AppKit/Headers -I${.CURDIR:H}/OpenGL/include -fblocks \
+	-I${.CURDIR:H}/AppKit/Headers -I${.CURDIR:H}/OpenGL/include \
+	-I${ROOT_SOURCE_DIR}/CoreServices -fblocks \
 	-Wno-implicit-function-declaration -Wno-error -Wno-deprecated-objc-isa-usage
 # No OpenGL implementation is built yet (Frameworks/OpenGL is headers only), so
 # the GL entry points QuartzCore calls are allowed undefined *by name* rather
@@ -74,7 +80,9 @@ GL_UNDEFINED = CGLChoosePixelFormat CGLCreateContext CGLReleaseContext CGLRetain
 LDFLAGS+= -Wl,-U,_${sym}
 .endfor
 LDFLAGS+= -F${SYSROOT_DIR}/System/Library/Frameworks \
+	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 	-framework OpenGL -framework CoreGraphics -framework Onyx2D \
+	-framework IOSurface -framework SkyLight \
 	-framework Foundation -framework CoreFoundation -lobjc -lSystem
 
 fmwk-install-hook:

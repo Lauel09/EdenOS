@@ -2,7 +2,9 @@
 #import <QuartzCore/CAAnimation.h>
 #import <QuartzCore/CALayerContext.h>
 #import <QuartzCore/CATransaction.h>
+#import <QuartzCore/CARemoteLayerServer.h>
 #import <Foundation/NSDictionary.h>
+#import <IOSurface/IOSurface.h>
 
 NSString * const kCAFilterLinear=@"linear";
 NSString * const kCAFilterNearest=@"nearest";
@@ -193,6 +195,68 @@ NSString * const kCAFilterTrilinear=@"trilinear";
    _magnificationFilter=value;
 }
 
+-(CGColorRef)backgroundColor {
+   return _backgroundColor;
+}
+
+-(void)setBackgroundColor:(CGColorRef)color {
+   if (_backgroundColor != color) {
+      if (color != NULL) CGColorRetain(color);
+      if (_backgroundColor != NULL) CGColorRelease(_backgroundColor);
+      _backgroundColor = color;
+   }
+}
+
+-(BOOL)isHidden {
+   return _hidden;
+}
+
+-(void)setHidden:(BOOL)value {
+   _hidden = value;
+}
+
+-(CGFloat)cornerRadius {
+   return _cornerRadius;
+}
+
+-(void)setCornerRadius:(CGFloat)value {
+   _cornerRadius = value;
+}
+
+-(BOOL)masksToBounds {
+   return _masksToBounds;
+}
+
+-(void)setMasksToBounds:(BOOL)value {
+   _masksToBounds = value;
+}
+
+-(CGFloat)zPosition {
+   return _zPosition;
+}
+
+-(void)setZPosition:(CGFloat)value {
+   _zPosition = value;
+}
+
+-(CGFloat)contentsScale {
+   return _contentsScale;
+}
+
+-(void)setContentsScale:(CGFloat)value {
+   _contentsScale = value;
+}
+
+-(NSString *)name {
+   return _name;
+}
+
+-(void)setName:(NSString *)value {
+   value = [value copy];
+   [_name release];
+   _name = value;
+}
+
 -init {
    _superlayer=nil;
    _sublayers=[NSArray new];
@@ -203,6 +267,14 @@ NSString * const kCAFilterTrilinear=@"trilinear";
    _opacity=1.0;
    _opaque=YES;
    _contents=nil;
+   _backgroundColor=NULL;
+   _hidden=NO;
+   _cornerRadius=0.0;
+   _masksToBounds=NO;
+   _zPosition=0.0;
+   _contentsScale=1.0;
+   _name=nil;
+   _remoteClientId=0;
    _transform=CATransform3DIdentity;
    _sublayerTransform=CATransform3DIdentity;
    _minificationFilter=kCAFilterLinear;
@@ -212,6 +284,10 @@ NSString * const kCAFilterTrilinear=@"trilinear";
 }
 
 -(void)dealloc {
+   if (_backgroundColor != NULL)
+      CGColorRelease(_backgroundColor);
+   [_contents release];
+   [_name release];
    [_sublayers release];
    [_animations release];
    [_minificationFilter release];
@@ -268,6 +344,91 @@ NSString * const kCAFilterTrilinear=@"trilinear";
 -(void)drawInContext:(CGContextRef)context {
    if([_delegate respondsToSelector:@selector(drawLayer:inContext:)])
     [_delegate drawLayer:self inContext:context];
+}
+
+-(void)renderInContext:(CGContextRef)context {
+   if (context == NULL || _hidden || _opacity <= 0.0f)
+      return;
+
+   CGContextSaveGState(context);
+   if (_opacity < 1.0f)
+      CGContextSetAlpha(context, _opacity);
+
+   CGRect drawRect = CGRectMake(0, 0, _bounds.size.width, _bounds.size.height);
+   if (_masksToBounds)
+      CGContextClipToRect(context, drawRect);
+
+   if (_backgroundColor != NULL) {
+      CGContextSetFillColorWithColor(context, _backgroundColor);
+      CGContextFillRect(context, drawRect);
+   }
+
+   if (_contents != nil) {
+      Class o2ImgCls = NSClassFromString(@"O2Image");
+      if (o2ImgCls != Nil && [_contents isKindOfClass:o2ImgCls]) {
+         CGContextDrawImage(context, drawRect, (CGImageRef)_contents);
+      } else if (CFGetTypeID((CFTypeRef)_contents) == IOSurfaceGetTypeID()) {
+         IOSurfaceRef surf = (IOSurfaceRef)_contents;
+         if (IOSurfaceLock(surf, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS) {
+            void *base = IOSurfaceGetBaseAddress(surf);
+            size_t sw = IOSurfaceGetWidth(surf);
+            size_t sh = IOSurfaceGetHeight(surf);
+            size_t sbpr = IOSurfaceGetBytesPerRow(surf);
+            if (base != NULL && sw > 0 && sh > 0 && sbpr >= sw * 4) {
+               CFDataRef cfd = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)base, sbpr * sh);
+               if (cfd != NULL) {
+                  CGDataProviderRef prov = CGDataProviderCreateWithCFData(cfd);
+                  CFRelease(cfd);
+                  if (prov != NULL) {
+                     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+                     CGImageRef img = CGImageCreate(
+                        sw, sh, 8, 32, sbpr, cs,
+                        kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst,
+                        prov, NULL, false, kCGRenderingIntentDefault);
+                     CGColorSpaceRelease(cs);
+                     CGDataProviderRelease(prov);
+                     if (img != NULL) {
+                        CGContextDrawImage(context, drawRect, img);
+                        CGImageRelease(img);
+                     }
+                  }
+               }
+            }
+            IOSurfaceUnlock(surf, kIOSurfaceLockReadOnly, NULL);
+         }
+      }
+   }
+
+   NSUInteger count = [_sublayers count];
+   if (count > 0) {
+      /* Stable sort sublayers by zPosition */
+      CALayer **ordered = malloc(count * sizeof(CALayer *));
+      if (ordered != NULL) {
+         for (NSUInteger i = 0; i < count; i++)
+            ordered[i] = [_sublayers objectAtIndex:i];
+         for (NSUInteger i = 1; i < count; i++) {
+            CALayer *key = ordered[i];
+            CGFloat kz = [key zPosition];
+            NSInteger j = (NSInteger)i - 1;
+            while (j >= 0 && [ordered[j] zPosition] > kz) {
+               ordered[j + 1] = ordered[j];
+               j--;
+            }
+            ordered[j + 1] = key;
+         }
+         for (NSUInteger i = 0; i < count; i++) {
+            CALayer *child = ordered[i];
+            CGRect cf = [child frame];
+            CGContextSaveGState(context);
+            CGContextTranslateCTM(context, cf.origin.x, cf.origin.y);
+            [child renderInContext:context];
+            CGContextRestoreGState(context);
+         }
+         free(ordered);
+      }
+   }
+
+   CGContextRestoreGState(context);
 }
 
 -(BOOL)needsDisplay {
@@ -339,6 +500,12 @@ NSString * const kCAFilterTrilinear=@"trilinear";
    value=[value copy];
    [_textureId release];
    _textureId=value;
+}
+
++ (CALayer *)layerWithRemoteClientId:(uint32_t)client_id {
+   CALayer *layer = [self layer];
+   layer->_remoteClientId = client_id;
+   return layer;
 }
 
 @end

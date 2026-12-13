@@ -3,3 +3,7 @@
 #import <QuartzCore/CARenderer.h>
 #import <QuartzCore/CAMediaTimingFunction.h>
 #import <QuartzCore/CATransaction.h>
+#import <QuartzCore/CARemoteLayerClient.h>
+#import <QuartzCore/CARemoteLayerServer.h>
+#import <QuartzCore/CAContext.h>
+#import <QuartzCore/CARenderServer.h>

@@ -1214,13 +1214,13 @@ static void sls_display_query(void)
 static int sls_display_list(unsigned int maxDisplays, void *list,
                             unsigned int *count)
 {
-    (void)maxDisplays;
     sls_display_query();
-    /* host probe (X2-nulls2): these always return 0 and publish the display
-     * count even when maxDisplays == 0 or the list pointer is NULL. */
+    /* host probe (X2-nulls2, NEON-cgdisplay-probe): return 0 and publish the
+     * display count even when maxDisplays == 0 or list == NULL; never write
+     * into list when maxDisplays == 0. */
     if (count != NULL)
         *count = sls_geom.valid ? 1 : 0;
-    if (list != NULL && sls_geom.valid)
+    if (list != NULL && maxDisplays > 0 && sls_geom.valid)
         ((unsigned int *)list)[0] = SLS_GUEST_DISPLAY_ID;
     return kSLSErrorSuccess;
 }
@@ -1692,32 +1692,32 @@ void *SLSCopyManagedDisplaySpaces(CGSConnectionID cid)
  * ------------------------------------------------------------------------- */
 #define Y2_MAIN_DISPLAY SLS_GUEST_DISPLAY_ID
 
+static int sls_display_matches(unsigned int display)
+{
+    sls_display_query();
+    return sls_geom.valid && display == Y2_MAIN_DISPLAY;
+}
+
 CGRect SLDisplayBounds(unsigned int display)
 {
-    (void)display;
-    sls_display_query();
-    if (!sls_geom.valid)
+    if (!sls_display_matches(display))
         return CGRectMake(0, 0, 0, 0);
     return CGRectMake(0, 0, sls_geom.width, sls_geom.height);
 }
 
 size_t SLDisplayPixelsWide(unsigned int display)
 {
-    (void)display;
-    sls_display_query();
-    return sls_geom.valid ? (size_t)sls_geom.width : 0;
+    return sls_display_matches(display) ? (size_t)sls_geom.width : 0;
 }
 
 size_t SLDisplayPixelsHigh(unsigned int display)
 {
-    (void)display;
-    sls_display_query();
-    return sls_geom.valid ? (size_t)sls_geom.height : 0;
+    return sls_display_matches(display) ? (size_t)sls_geom.height : 0;
 }
 
-bool SLDisplayIsMain(unsigned int display) { return display == Y2_MAIN_DISPLAY; }
-bool SLDisplayIsActive(unsigned int display) { (void)display; return true; }
-bool SLDisplayIsOnline(unsigned int display) { (void)display; return true; }
+bool SLDisplayIsMain(unsigned int display) { return sls_display_matches(display); }
+bool SLDisplayIsActive(unsigned int display) { return sls_display_matches(display); }
+bool SLDisplayIsOnline(unsigned int display) { return sls_display_matches(display); }
 bool SLDisplayIsAsleep(unsigned int display) { (void)display; return false; }
 bool SLDisplayIsBuiltin(unsigned int display) { (void)display; return false; }
 bool SLDisplayIsCaptured(unsigned int display) { (void)display; return false; }
@@ -1728,21 +1728,21 @@ int SLDisplayModelNumber(unsigned int display) { (void)display; return 23709; }
 int SLDisplaySerialNumber(unsigned int display) { (void)display; return 552298; }
 int SLDisplayBitsPerPixel(unsigned int display)
 {
-    (void)display;
-    sls_display_query();
-    return sls_geom.valid ? sls_geom.depth : 0;
+    return sls_display_matches(display) ? sls_geom.depth : 0;
 }
-int SLDisplayBitsPerSample(unsigned int display) { (void)display; return 16; }
-int SLDisplaySamplesPerPixel(unsigned int display) { (void)display; return 3; }
+int SLDisplayBitsPerSample(unsigned int display) { (void)display; return 8; }
+int SLDisplaySamplesPerPixel(unsigned int display) { (void)display; return 4; }
 size_t SLDisplayBytesPerRow(unsigned int display)
 {
-    (void)display;
-    sls_display_query();
-    return sls_geom.valid ? (size_t)sls_geom.stride : 0;
+    return sls_display_matches(display) ? (size_t)sls_geom.stride : 0;
 }
-unsigned int SLMainDisplayID(void) { return Y2_MAIN_DISPLAY; }
+unsigned int SLMainDisplayID(void)
+{
+    sls_display_query();
+    return sls_geom.valid ? Y2_MAIN_DISPLAY : 0u;
+}
 unsigned int SLDisplayIDToOpenGLDisplayMask(unsigned int display)
-{ return display == Y2_MAIN_DISPLAY ? 1u : 0u; }
+{ return sls_display_matches(display) ? 1u : 0u; }
 CGSize SLDisplayScreenSize(unsigned int display)
 { (void)display; return CGSizeMake(338.7, 211.7); }
 
@@ -2014,7 +2014,12 @@ int SLSGetWindowResizeState(void) { return 1006; }
 void *SLSGetWindowLayerContext(CGSConnectionID cid, CGSWindowID wid)
 { (void)cid; (void)wid; return NULL; }
 int SLSGetWindowBackingStorePixelDimensionsHint(CGSConnectionID cid, CGSWindowID wid, CGSize *size)
-{ (void)cid; (void)wid; if (size) { size->width = 1280; size->height = 800; }
+{ (void)cid; (void)wid;
+  sls_display_query();
+  if (size) {
+      size->width = sls_geom.valid ? (CGFloat)sls_geom.width : 0;
+      size->height = sls_geom.valid ? (CGFloat)sls_geom.height : 0;
+  }
   return kSLSErrorSuccess; }
 int SLSGetWindowBackingStoreOverrideResolution(CGSConnectionID cid, CGSWindowID wid, int *resolution)
 { (void)cid; (void)wid; if (resolution) *resolution = 0; return kSLSErrorSuccess; }
@@ -2073,9 +2078,9 @@ int SLSGetDisplayBounds(unsigned int display, CGRect *outRect)
 int SLSGetDisplayBrightness(float value, CGDirectDisplayID did)
 { (void)value; (void)did; return kSLSErrorSuccess; }   /* host probe: 0 */
 int SLSGetDisplayDepth(unsigned int display, int *depth)
-{ (void)display; if (depth) *depth = 32; return kSLSErrorSuccess; }
+{ if (depth) *depth = SLDisplayBitsPerPixel(display); return kSLSErrorSuccess; }
 int SLSGetDisplayRowBytes(unsigned int display, int *outRowBytes)
-{ (void)display; if (outRowBytes) *outRowBytes = 10240; return kSLSErrorSuccess; }
+{ if (outRowBytes) *outRowBytes = (int)SLDisplayBytesPerRow(display); return kSLSErrorSuccess; }
 int SLSGetDisplayOpenGLDisplayMask(unsigned int display)
 { return (int)SLDisplayIDToOpenGLDisplayMask(display); }
 /* spec 2 (8 bytes, double 16384.0) refined by host probe: 16 bytes are

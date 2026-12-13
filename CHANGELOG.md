@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — NEON: CANON 4D CGDirectDisplay on SkyLight runtime queries; minimal QuartzCore CARenderServer (IOSurface compositor, /dev/fb present); host probes 11/11, REQ-RUN DRY-PASS, guest run pending
+
 ## 2026-12-13 — H9 gate PASS: per-lane isolation on by default (lane.sh worktree default, probe verified)
 
 ## 2026-12-13 — H8 commit-debt wave 3 (archived docs, tracked .o, PASS records, B1 NET re-proved); K4 probe SPDX headers
