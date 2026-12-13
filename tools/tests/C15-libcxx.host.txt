@@ -1,0 +1,20 @@
+C15-BEGIN
+C15 syms ok=1 fromchars_d=1 fromchars_f=1 zts_codecvt_utf8Di=1 zts_codecvt_utf8Ds=1 zts_shared_count=1 zts_assoc_sub=1 zts_narrow16=1 zts_widen32=1 zts_byname_c=1 zts_utf8_utf16Di=1 typed_new=1 typed_newarr=1 typed_delete=1 unwind_resume=1 personality=1 
+C15 syms_typed_call ok=1 typed_call=1
+C15 exc_basic ok=1 
+C15 exc_ptr ok=1 
+C15 exc_dylib ok=1 
+C15 rtti ok=1 
+C15 iostream ok=1 oss=42 3.5 ff true
+C15 locale ok=1 
+C15 filesystem ok=1 
+C15 thread_mutex_cv ok=1 
+C15 atomic_wait ok=1 
+C15 thread_local_static ok=1 tl=1 statics=1 helper_static=142
+C15 chrono ok=1 ymd=2024-2-29 wd=4
+C15 charconv_int ok=1 
+C15 regex ok=1 
+C15 format ok=1 00042|3.14|ff|str
+C15 expected_containers ok=1 
+C15 charconv_float ok=1 
+C15-DONE fails=0

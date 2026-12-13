@@ -224,6 +224,9 @@ Libsystem: compiler_rt libcxx
 # Stage into SYSROOT_DIR as well as the SDK: boot symaudit requires
 # /usr/lib/libc++.1.dylib in the sysroot (cf. compiler_rt RTLIB2 above).
 
+# Apple current_version from the host SDK libc++.tbd (macOS 26 SDK);
+# compatibility_version stays 1.0.0 as in the .tbd.
+LIBCXX_CURRENT_VERSION = 2000.67
 CXXOBJ = ${.OBJDIR}/llvm_target/libcxx/lib/libc++.a
 CXXABIOBJ = ${.OBJDIR}/llvm_target/libcxx/lib/libc++abi.a
 CXXABIDYLIB = ${.OBJDIR}/libc++abi.dylib
@@ -244,14 +247,15 @@ CXXABIDYLIB = ${.OBJDIR}/libc++abi.dylib
 libcxxabi_dylib: libcxx CrashReporterClient compiler_rt
 	mkdir -p ${CXXLIB:H} ${SYSROOT_DIR}/usr/lib ${CXXABIOBJ:H}
 	rm -f ${CXXABIDYLIB}
+	${CXX} -std=c++17 -O2 -c ${.CURDIR}/C15-typed-new-delete.cpp -o ${.OBJDIR}/C15-typed-new-delete.o --sysroot=${RAVYN_SDKROOT} -mmacosx-version-min=${MACOS_VERSION_MIN}
 	${CC} -o ${CXXABIDYLIB} -dylib -shared \
 	  -mmacos-version-min=${MACOS_VERSION_MIN} \
 	  -fuse-ld=${LD} --sysroot=${RAVYN_SDKROOT} \
 	  -Wl,-install_name,/usr/lib/libc++abi.dylib \
 	  -Wl,-compatibility_version,1.0.0 \
-	  -Wl,-current_version,${LLVM_VERSION} \
+	  -Wl,-current_version,${LIBCXX_CURRENT_VERSION} \
 	  -Wl,-force_load,${CXXABIOBJ} \
-	  ${RTOBJ} -L${RAVYN_SDKROOT}/usr/lib \
+	  ${.OBJDIR}/C15-typed-new-delete.o ${RTOBJ} -L${RAVYN_SDKROOT}/usr/lib \
 	  ${RAVYN_SDKROOT}/usr/lib/system/libCrashReporterClient.a \
 	  -lSystem #2>&1 | grep -v "addend too large"
 	cp -f ${CXXABIDYLIB} ${CXXLIB:H}/libc++abi.dylib
@@ -260,19 +264,24 @@ libcxxabi_dylib: libcxx CrashReporterClient compiler_rt
 libcxx_dylib: libcxxabi_dylib libcxx CrashReporterClient compiler_rt
 	mkdir -p ${CXXLIB:H} ${SYSROOT_DIR}/usr/lib ${CXXOBJ:H}
 	rm -f ${.OBJDIR}/libc++.1.dylib
+	${CXX} -std=c++17 -O2 -c ${.CURDIR}/C15-fromchars.cpp -o ${.OBJDIR}/C15-fromchars.o --sysroot=${RAVYN_SDKROOT} -mmacosx-version-min=${MACOS_VERSION_MIN}
+	grep -v '^__ZTSNSt3__1' ${DEVEL}/Default.xctoolchain/llvm/libcxx/lib/libc++unexp.exp > ${.OBJDIR}/libc++unexp-c15.exp
+	nm ${CXXOBJ} 2>/dev/null | grep -oE '__ZTSNSt3__1[0-9][0-9]+_[A-Za-z0-9_]*' | sort -u > ${.OBJDIR}/zts-all-c15.txt || true
+	while read s; do grep -qx "$$s" ${.CURDIR}/libcxx-zts-keep.exp || echo "$$s" >> ${.OBJDIR}/libc++unexp-c15.exp; done < ${.OBJDIR}/zts-all-c15.txt
 	${CC} -o ${.OBJDIR}/libc++.1.dylib -dylib -shared \
 	  -mmacos-version-min=${MACOS_VERSION_MIN} \
 	  -fuse-ld=${LD} --sysroot=${RAVYN_SDKROOT} \
 	  -Wl,-install_name,/usr/lib/libc++.1.dylib \
 	  -Wl,-compatibility_version,1.0.0 \
-	  -Wl,-current_version,${LLVM_VERSION} \
+	  -Wl,-current_version,${LIBCXX_CURRENT_VERSION} \
 	  -Wl,-force_load,${.OBJDIR}/llvm_target/libcxx/lib/libc++.a \
 	  -Wl,-force_load,${.OBJDIR}/llvm_target/libcxx/lib/libc++experimental.a \
+	  ${.OBJDIR}/C15-fromchars.o \
 	  -Wl,-reexport_library,${CXXABIDYLIB} \
 	  -Wl,-reexported_symbols_list,${DEVEL}/Default.xctoolchain/llvm/libcxx/lib/libc++abi.exp \
 	  -Wl,-reexported_symbols_list,${.CURDIR}/libcxxabi-personality.exp \
 	  -Wl,-reexported_symbols_list,${DEVEL}/Default.xctoolchain/llvm/libcxxabi/lib/new-delete.exp \
-	  -Wl,-unexported_symbols_list,${DEVEL}/Default.xctoolchain/llvm/libcxx/lib/libc++unexp.exp \
+	  -Wl,-unexported_symbols_list,${.OBJDIR}/libc++unexp-c15.exp \
 	  -Wl,-force_symbols_not_weak_list,${DEVEL}/Default.xctoolchain/llvm/libcxx/lib/notweak.exp \
 	  -Wl,-force_symbols_weak_list,${DEVEL}/Default.xctoolchain/llvm/libcxx/lib/weak.exp \
 	  ${RTOBJ} -L${RAVYN_SDKROOT}/usr/lib \

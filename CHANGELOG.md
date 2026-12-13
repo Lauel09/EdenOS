@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — C15 libc++/libc++abi parity gate PASS: from_chars floating point, typed new/delete, RTTI name exports; export audit missing=0 (arm64)
+
 ## 2026-12-13 — F10 Foundation ObjC exports gate PASS: NSOrderedSet, NSCache, NSBlockOperation, NSURLComponents, byte-count and ISO8601 formatters; diff-cf 39/39 (arm64)
 
 ## 2026-12-13 — C14 libxpc/libdispatch parity gate PASS: host-identical dispatch and XPC probe; real connection cancel, errors and object lifetimes (arm64)
