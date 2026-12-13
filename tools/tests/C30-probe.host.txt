@@ -1,0 +1,113 @@
+C30-BEGIN
+C30-REF ___atomic_compare_exchange ok=1
+C30-REF ___atomic_compare_exchange_1 ok=1
+C30-REF ___atomic_compare_exchange_2 ok=1
+C30-REF ___atomic_compare_exchange_4 ok=1
+C30-REF ___atomic_compare_exchange_8 ok=1
+C30-REF ___atomic_exchange ok=1
+C30-REF ___atomic_exchange_1 ok=1
+C30-REF ___atomic_exchange_2 ok=1
+C30-REF ___atomic_exchange_4 ok=1
+C30-REF ___atomic_exchange_8 ok=1
+C30-REF ___atomic_fetch_add_1 ok=1
+C30-REF ___atomic_fetch_add_2 ok=1
+C30-REF ___atomic_fetch_add_4 ok=1
+C30-REF ___atomic_fetch_add_8 ok=1
+C30-REF ___atomic_fetch_and_1 ok=1
+C30-REF ___atomic_fetch_and_2 ok=1
+C30-REF ___atomic_fetch_and_4 ok=1
+C30-REF ___atomic_fetch_and_8 ok=1
+C30-REF ___atomic_fetch_or_1 ok=1
+C30-REF ___atomic_fetch_or_2 ok=1
+C30-REF ___atomic_fetch_or_4 ok=1
+C30-REF ___atomic_fetch_or_8 ok=1
+C30-REF ___atomic_fetch_sub_1 ok=1
+C30-REF ___atomic_fetch_sub_2 ok=1
+C30-REF ___atomic_fetch_sub_4 ok=1
+C30-REF ___atomic_fetch_sub_8 ok=1
+C30-REF ___atomic_fetch_xor_1 ok=1
+C30-REF ___atomic_fetch_xor_2 ok=1
+C30-REF ___atomic_fetch_xor_4 ok=1
+C30-REF ___atomic_fetch_xor_8 ok=1
+C30-REF ___atomic_is_lock_free ok=1
+C30-REF ___atomic_load ok=1
+C30-REF ___atomic_load_1 ok=1
+C30-REF ___atomic_load_2 ok=1
+C30-REF ___atomic_load_4 ok=1
+C30-REF ___atomic_load_8 ok=1
+C30-REF ___atomic_store ok=1
+C30-REF ___atomic_store_1 ok=1
+C30-REF ___atomic_store_2 ok=1
+C30-REF ___atomic_store_4 ok=1
+C30-REF ___atomic_store_8 ok=1
+C30-REF ___clear_cache ok=1
+C30-REF ___clzti2 ok=1
+C30-REF ___divti3 ok=1
+C30-REF ___enable_execute_stack ok=1
+C30-REF ___extendhfsf2 ok=1
+C30-REF ___fixdfti ok=1
+C30-REF ___fixsfti ok=1
+C30-REF ___fixunsdfti ok=1
+C30-REF ___fixunssfti ok=1
+C30-REF ___floattidf ok=1
+C30-REF ___floattisf ok=1
+C30-REF ___floatuntidf ok=1
+C30-REF ___floatuntisf ok=1
+C30-REF ___gcc_personality_v0 ok=1
+C30-REF ___gnu_f2h_ieee ok=1
+C30-REF ___gnu_h2f_ieee ok=1
+C30-REF ___modti3 ok=1
+C30-REF ___muldc3 ok=1
+C30-REF ___mulsc3 ok=1
+C30-REF ___powidf2 ok=1
+C30-REF ___powisf2 ok=1
+C30-REF ___truncdfhf2 ok=1
+C30-REF ___truncsfhf2 ok=1
+C30-REF ___udivmodti4 ok=1
+C30-REF ___udivti3 ok=1
+C30-REF ___umodti3 ok=1
+C30-REF _atomic_flag_clear ok=1
+C30-REF _atomic_flag_clear_explicit ok=1
+C30-REF _atomic_flag_test_and_set ok=1
+C30-REF _atomic_flag_test_and_set_explicit ok=1
+C30-REF _atomic_signal_fence ok=1
+C30-REF _atomic_thread_fence ok=1
+C30-FUNC divti3=-34260827033195389229640627505
+C30-FUNC modti3=36
+C30-FUNC udivti3=120838908707719624809437005480031415
+C30-FUNC umodti3=10
+C30-FUNC udivmodti4.q=120838908707719624809437005480031415
+C30-FUNC udivmodti4.r=10
+C30-FUNC clzti2_100=27
+C30-FUNC fixdfti=3989999999999999800679426162688
+C30-FUNC fixsfti=-12345
+C30-FUNC fixunsdfti=15000000000000000285212672
+C30-FUNC fixunssfti=150000003006131601408
+C30-FUNC floattidf=4450000000000000
+C30-FUNC floattisf=dd800000
+C30-FUNC floatuntidf=4590000000000000
+C30-FUNC floatuntisf=67800000
+C30-FUNC extendhfsf2=3f800000
+C30-FUNC truncsfhf2=3e00
+C30-FUNC truncdfhf2=c080
+C30-FUNC gnu_f2h=7bff
+C30-FUNC gnu_h2f=33800000
+C30-FUNC muldc3=c014000000000000,4024000000000000
+C30-FUNC mulsc3=c0a00000,41200000
+C30-FUNC powidf2=4090000000000000
+C30-FUNC powisf2=40580000
+C30-FUNC fetch_add_4 old=40 now=42
+C30-FUNC fetch_sub_8 old=100 now=99
+C30-FUNC cas_4 ok=1 now=7 expected=42
+C30-FUNC cas_4_fail ok=0 now=7 expected=7
+C30-FUNC exchange_4 old=7 now=55
+C30-FUNC store_4 now=77 load=77
+C30-FUNC generic_load=11223344
+C30-FUNC generic_store=aabbccdd
+C30-FUNC generic_exchange ret=aabbccdd now=01020304
+C30-FUNC generic_cas ok=1 now=deadbeef expected=01020304
+C30-FUNC flag=010
+C30-FUNC fences=ok
+C30-FUNC clear_cache=ok
+C30-FUNC is_lock_free 1=1 4=1 16=0
+C30-PROBE-DONE fails=0

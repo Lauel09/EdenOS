@@ -201,6 +201,10 @@ libcxx: libunwind
 		${RAVYN_SDKROOT}/usr/lib/
 
 RTOBJ = ${.OBJDIR}/llvm_target/compiler-rt/lib/ravynos/libclang_rt.osx.a
+# libcompiler_rt.dylib is the complete in-tree implementation
+# (Libsystem/libcompiler_rt/builtins.c): compiler-rt compiles its Darwin
+# builtins hidden, so a force_load of the archive exports nothing.
+RTSRC = ${.CURDIR}/Libsystem/libcompiler_rt/builtins.c
 compiler_rt: runtime libunwind libcxx
 	@echo compiler_rt dependencies built
 	mkdir -p ${RTLIB:H} ${RTOBJ:H} ${RTLIB2:H}
@@ -210,7 +214,7 @@ compiler_rt: runtime libunwind libcxx
 	  -mmacosx-version-min=${MACOS_VERSION_MIN} \
 	  -Wl,-install_name,/usr/lib/system/libcompiler_rt.dylib \
 	  -Wl,-current_version,103.3 -Wl,-compatibility_version,1.0.0 \
-	  -Wl,-force_load,${RTOBJ} -Wl,-undefined,warning -Wl,-flat_namespace \
+	  ${RTSRC} \
 	  -L${RAVYN_SDKROOT}/usr/lib -lSystem -lunwind
 	@echo after making dylib, copying to SDK
 	cp -f ${.OBJDIR}/libcompiler_rt.dylib ${RTLIB}

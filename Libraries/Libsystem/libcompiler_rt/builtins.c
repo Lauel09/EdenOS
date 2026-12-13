@@ -16,7 +16,6 @@
 typedef unsigned __int128 u128;
 typedef __int128 i128;
 typedef struct { u128 quotient, remainder; } udivmod_ti4;
-typedef struct { unsigned long long quotient, remainder; } udivmod_tdi4;
 
 /* ---- unsigned 128 division by binary long division (shifts/sub only) ---- */
 static udivmod_ti4 udivmodti4(u128 a, u128 b) {
@@ -31,7 +30,11 @@ static udivmod_ti4 udivmodti4(u128 a, u128 b) {
 }
 u128 __udivti3(u128 a, u128 b) { return b ? udivmodti4(a, b).quotient : 0; }
 u128 __umodti3(u128 a, u128 b) { return b ? udivmodti4(a, b).remainder : 0; }
-udivmod_ti4 __udivmodti4(u128 a, u128 b) { return udivmodti4(a, b); }
+u128 __udivmodti4(u128 a, u128 b, u128 *rem) {
+    udivmod_ti4 r = udivmodti4(a, b);
+    if (rem) *rem = r.remainder;
+    return r.quotient;
+}
 i128 __divti3(i128 a, i128 b) {
     if (!b) return 0;
     if (a == (i128)(~(u128)0 >> 1) - 1 && b == -1) return a;
@@ -234,7 +237,12 @@ long long __divdi3(long long a, long long b) { return b ? a / b : 0; }
 unsigned long long __udivdi3(unsigned long long a, unsigned long long b) { return b ? a / b : 0; }
 long long __moddi3(long long a, long long b) { return b ? a % b : 0; }
 unsigned long long __umoddi3(unsigned long long a, unsigned long long b) { return b ? a % b : 0; }
-udivmod_tdi4 __udivmoddi4(unsigned long long a, unsigned long long b) { udivmod_tdi4 r = {0, 0}; if (b) { r.quotient = a / b; r.remainder = a % b; } return r; }
+unsigned long long __udivmoddi4(unsigned long long a, unsigned long long b, unsigned long long *rem) {
+    unsigned long long q = 0, r = a;
+    if (b) { q = a / b; r = a % b; }
+    if (rem) *rem = r;
+    return q;
+}
 long long __muldi3(long long a, long long b) { return a * b; }
 int __paritysi2(unsigned int a) { return __builtin_parity(a); }
 int __paritydi2(unsigned long long a) { return __builtin_parityll(a); }
@@ -339,13 +347,11 @@ void atomic_signal_fence(memory_order order) { __atomic_signal_fence((int)order)
 void atomic_thread_fence(memory_order order) { __atomic_thread_fence((int)order); }
 
 /* ---- misc / stubs ---- */
+/* Apple's Darwin clear_cache calls sys_icache_invalidate; the generic
+   __builtin___clear_cache recurses into this same symbol on arm64. */
+extern void sys_icache_invalidate(void *start, size_t len);
 void __clear_cache(void *beg, void *end) {
-#if defined(__has_builtin)
-#if __has_builtin(__builtin___clear_cache)
-    __builtin___clear_cache((char *)beg, (char *)end); return;
-#endif
-#endif
-    (void)beg; (void)end;
+    if (end > beg) sys_icache_invalidate(beg, (size_t)((char *)end - (char *)beg));
 }
 void __enable_execute_stack(void *addr) { (void)addr; }
 int __gcc_personality_v0(int version, int actions, unsigned long long class_, void *ex, void *ctx) {
