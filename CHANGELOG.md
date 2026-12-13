@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C41 gate PASS: libsystem_malloc/blocks/platform parity (219-line host-vs-guest probe: malloc classes/good_size, memalign, zone APIs, Blocks ABI, os_unfair_lock, os_once, workgroup basics; 206 lines exact, 15 enumerated variants - older guest libmalloc import and a kernel workgroup port, no Eden glue defect)
+
 ## 2026-12-14 — C37 gate PASS: dyld Mach-O load-command parity (platform 0 or >18 is refused with the host message "unknown platform in <path>"; the LC_ID_DYLIB string-offset error is byte-identical to dyld4; 30 crafted Mach-O variants exercised, chained fixups and LC_DYLD_INFO accepted)
 
 ## 2026-12-14 — B19 gate PASS: CoreServices umbrella re-exports (11 subframework install names and LC_ID_DYLIB versions match the host runtime; FSEvents real framework version 1407; probe links only -framework CoreServices)
