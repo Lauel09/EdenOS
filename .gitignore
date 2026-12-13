@@ -135,3 +135,11 @@ __pycache__/
 
 # Generated outputs of tools/tests gate/audit scripts (rerun to regenerate)
 tools/tests/*.host.txt
+
+# In-tree build products (lane builds)
+*.a
+*.dylib
+/Frameworks/CoreFoundation/CoreFoundation.framework/
+/tools/tests/x1*-audit.log
+/tools/tests/x10-fwcfg-probe.log
+*.tmp
