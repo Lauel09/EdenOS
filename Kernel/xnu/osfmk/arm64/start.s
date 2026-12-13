@@ -1119,6 +1119,12 @@ Lab_skip_pi_timer_store:
 	 */
 	tlbi	vmalle1
 	ic		iallu
+#if defined(QEMU_VIRT)
+	/* ravyn: IC maintenance needs DSB+ISB before later fetch relies on
+	 * it; without it the SCTLR.M enable was layout-sensitive (C8 k12). */
+	dsb		sy
+	isb		sy
+#endif
 #endif
 
 	/* If x21 is not 0, then this is either the start_cpu path or
