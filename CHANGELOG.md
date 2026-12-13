@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C47 gate PASS: libsystem_info + netdb/ifaddrs parity (207-check host-golden probe: getaddrinfo matrix incl. flags and bad hints, gethostbyname, getserv/getproto, getifaddrs/if_nameindex, getpwnam/getgrnam with _r edges, getgroups, sysctlnametomib, /etc/resolv.conf; 207/207 host-identical, 0 variants; /etc/protocols now staged by mkimage.sh and xnu-boot.sh)
+
 ## 2026-12-14 — C44 gate PASS: libSystem members - pthread + small libs parity (303-check host-golden probe: pthread attrs/stack/guard page rounding, mutex/cond/rwlock edges, TSD, cancel, QoS; libmacho get_etext/edata/end; libremovefile removefileat; libsystem_sandbox sandbox_init; 254 matched, 49 enumerated variants with reasons)
 
 ## 2026-12-14 — C46 gate PASS: libc++/libc++abi/libunwind runtime parity (one host-differential arm64 probe: exceptions across frames, rethrow, nested, exception_ptr, foreign _Unwind exception, noexcept terminate, throw-in-dtor, personality; RTTI dynamic_cast cross-casts and typeid names; terminate_handler; __cxa_* incl. atexit LIFO; sized/aligned/nothrow new and OOM handler; containers, iostream, ranges, threads, _Unwind_Backtrace; 89/89 lines host-identical, 0 variants; libunwind now exports the 2 host .tbd symbols via libunwind-glue.c, export audit missing=0)

@@ -1,0 +1,207 @@
+gai_strerror.1=Address family for nodename not supported
+gai_strerror.2=Temporary failure in name resolution
+gai_strerror.3=Invalid value for ai_flags
+gai_strerror.4=Non-recoverable failure in name resolution
+gai_strerror.5=ai_family not supported
+gai_strerror.6=Memory allocation failure
+gai_strerror.7=No address associated with nodename
+gai_strerror.8=nodename nor servname provided, or not known
+gai_strerror.9=servname not supported for ai_socktype
+gai_strerror.10=ai_socktype not supported
+gai_strerror.11=System error
+gai_strerror.12=Bad hints
+gai_strerror.13=ai_protocol not supported
+gai_strerror.14=argument buffer overflow
+gai_strerror.12345=Unknown error
+gai.localhost n=4
+gai.localhost [0] family=2 type=1 proto=6 port=0 addr=127.0.0.1 canon=-
+gai.localhost [1] family=2 type=2 proto=17 port=0 addr=127.0.0.1 canon=-
+gai.localhost [2] family=30 type=1 proto=6 port=0 addr=::1 canon=-
+gai.localhost [3] family=30 type=2 proto=17 port=0 addr=::1 canon=-
+gai.localhost-stream-http n=2
+gai.localhost-stream-http [0] family=2 type=1 proto=6 port=80 addr=127.0.0.1 canon=-
+gai.localhost-stream-http [1] family=30 type=1 proto=6 port=80 addr=::1 canon=-
+gai.localhost-dgram-domain n=2
+gai.localhost-dgram-domain [0] family=2 type=2 proto=17 port=53 addr=127.0.0.1 canon=-
+gai.localhost-dgram-domain [1] family=30 type=2 proto=17 port=53 addr=::1 canon=-
+gai.localhost-raw-http n=4
+gai.localhost-raw-http [0] family=2 type=1 proto=6 port=80 addr=127.0.0.1 canon=-
+gai.localhost-raw-http [1] family=2 type=2 proto=17 port=80 addr=127.0.0.1 canon=-
+gai.localhost-raw-http [2] family=30 type=1 proto=6 port=80 addr=::1 canon=-
+gai.localhost-raw-http [3] family=30 type=2 proto=17 port=80 addr=::1 canon=-
+gai.localhost-tcp-http n=2
+gai.localhost-tcp-http [0] family=2 type=1 proto=6 port=80 addr=127.0.0.1 canon=-
+gai.localhost-tcp-http [1] family=30 type=1 proto=6 port=80 addr=::1 canon=-
+gai.localhost-udp-http n=2
+gai.localhost-udp-http [0] family=2 type=2 proto=17 port=80 addr=127.0.0.1 canon=-
+gai.localhost-udp-http [1] family=30 type=2 proto=17 port=80 addr=::1 canon=-
+gai.localhost-mismatch err=12 str=Bad hints
+gai.localhost-in6 n=2
+gai.localhost-in6 [0] family=30 type=1 proto=6 port=0 addr=::1 canon=-
+gai.localhost-in6 [1] family=30 type=2 proto=17 port=0 addr=::1 canon=-
+gai.localhost-in4 n=2
+gai.localhost-in4 [0] family=2 type=1 proto=6 port=0 addr=127.0.0.1 canon=-
+gai.localhost-in4 [1] family=2 type=2 proto=17 port=0 addr=127.0.0.1 canon=-
+gai.passive-null n=4
+gai.passive-null [0] family=2 type=1 proto=6 port=80 addr=0.0.0.0 canon=-
+gai.passive-null [1] family=2 type=2 proto=17 port=80 addr=0.0.0.0 canon=-
+gai.passive-null [2] family=30 type=1 proto=6 port=80 addr=:: canon=-
+gai.passive-null [3] family=30 type=2 proto=17 port=80 addr=:: canon=-
+gai.passive-null-null err=8 str=nodename nor servname provided, or not known
+gai.null-null err=8 str=nodename nor servname provided, or not known
+gai.empty-node err=8 str=nodename nor servname provided, or not known
+gai.empty-service n=4
+gai.empty-service [0] family=2 type=1 proto=6 port=0 addr=127.0.0.1 canon=-
+gai.empty-service [1] family=2 type=2 proto=17 port=0 addr=127.0.0.1 canon=-
+gai.empty-service [2] family=30 type=1 proto=6 port=0 addr=::1 canon=-
+gai.empty-service [3] family=30 type=2 proto=17 port=0 addr=::1 canon=-
+gai.numeric-v4 n=2
+gai.numeric-v4 [0] family=2 type=1 proto=6 port=0 addr=127.0.0.1 canon=-
+gai.numeric-v4 [1] family=2 type=2 proto=17 port=0 addr=127.0.0.1 canon=-
+gai.numeric-v6 n=2
+gai.numeric-v6 [0] family=30 type=1 proto=6 port=0 addr=::1 canon=-
+gai.numeric-v6 [1] family=30 type=2 proto=17 port=0 addr=::1 canon=-
+gai.numeric-v4-serv n=2
+gai.numeric-v4-serv [0] family=2 type=1 proto=6 port=80 addr=127.0.0.1 canon=-
+gai.numeric-v4-serv [1] family=2 type=2 proto=17 port=80 addr=127.0.0.1 canon=-
+gai.numerichost-nonnum err=8 str=nodename nor servname provided, or not known
+gai.numericserv-name err=8 str=nodename nor servname provided, or not known
+gai.bad-flags n=4
+gai.bad-flags [0] family=2 type=1 proto=6 port=0 addr=127.0.0.1 canon=-
+gai.bad-flags [1] family=2 type=2 proto=17 port=0 addr=127.0.0.1 canon=-
+gai.bad-flags [2] family=30 type=1 proto=6 port=0 addr=::1 canon=-
+gai.bad-flags [3] family=30 type=2 proto=17 port=0 addr=::1 canon=-
+gai.bad-flags2 n=4
+gai.bad-flags2 [0] family=2 type=1 proto=6 port=0 addr=127.0.0.1 canon=-
+gai.bad-flags2 [1] family=2 type=2 proto=17 port=0 addr=127.0.0.1 canon=-
+gai.bad-flags2 [2] family=30 type=1 proto=6 port=0 addr=::1 canon=-
+gai.bad-flags2 [3] family=30 type=2 proto=17 port=0 addr=::1 canon=-
+gai.bad-family err=5 str=ai_family not supported
+gai.bad-socktype err=12 str=Bad hints
+gai.bad-protocol err=12 str=Bad hints
+gai.unknown-service err=8 str=nodename nor servname provided, or not known
+gai.v4mapped n=2
+gai.v4mapped [0] family=30 type=1 proto=6 port=0 addr=v4map:127.0.0.1 canon=-
+gai.v4mapped [1] family=30 type=2 proto=17 port=0 addr=v4map:127.0.0.1 canon=-
+gai.v4mapped-all n=2
+gai.v4mapped-all [0] family=30 type=1 proto=6 port=0 addr=v4map:127.0.0.1 canon=-
+gai.v4mapped-all [1] family=30 type=2 proto=17 port=0 addr=v4map:127.0.0.1 canon=-
+gai.addrconfig n=4
+gai.addrconfig [0] family=2 type=1 proto=6 port=0 addr=127.0.0.1 canon=-
+gai.addrconfig [1] family=2 type=2 proto=17 port=0 addr=127.0.0.1 canon=-
+gai.addrconfig [2] family=30 type=1 proto=6 port=0 addr=::1 canon=-
+gai.addrconfig [3] family=30 type=2 proto=17 port=0 addr=::1 canon=-
+gai.canonname n=4
+gai.canonname [0] family=2 type=1 proto=6 port=0 addr=127.0.0.1 canon=localhost
+gai.canonname [1] family=2 type=2 proto=17 port=0 addr=127.0.0.1 canon=localhost
+gai.canonname [2] family=30 type=1 proto=6 port=0 addr=::1 canon=localhost
+gai.canonname [3] family=30 type=2 proto=17 port=0 addr=::1 canon=localhost
+freeaddrinfo.null ok=1
+hbn.localhost name=localhost addrtype=2 length=4 aliases>=1=0
+hbn.localhost addrs=1
+hbn.localhost [0] 127.0.0.1
+hbn.localhost-in4 name=localhost addrtype=2 length=4 aliases>=1=0
+hbn.localhost-in4 addrs=1
+hbn.localhost-in4 [0] 127.0.0.1
+hbn.localhost-in6 name=localhost addrtype=30 length=16 aliases>=1=0
+hbn.localhost-in6 addrs=1
+hbn.localhost-in6 [0] ::1
+hbn.numeric name=127.0.0.1 addrtype=2 length=4 aliases>=1=0
+hbn.numeric addrs=1
+hbn.numeric [0] 127.0.0.1
+hbn.empty null=1 herr=1
+hbn.bad-family null=1 herr=1
+hba.v4 name=localhost addrtype=2 length=4
+hba.v4 addrs=1
+hba.v4 [0] 127.0.0.1
+hba.v4-badlen name=localhost addrtype=2 length=4
+hba.v4-badlen addrs=1
+hba.v4-badlen [0] 127.0.0.1
+hba.v4-badtype null=1 herr=1
+hba.v6 name=localhost addrtype=30 length=16
+hba.v6 addrs=1
+hba.v6 [0] ::1
+hstrerror.1=Unknown host
+hstrerror.2=Host name lookup failure
+hstrerror.3=Unknown server error
+hstrerror.4=No address associated with name
+hstrerror.99=Unknown resolver error
+serv.http-tcp name=http port=80 proto=tcp
+serv.http-udp name=http port=80 proto=udp
+serv.http-null found=1 port=80
+serv.domain-udp name=domain port=53 proto=udp
+serv.ssh-tcp name=ssh port=22 proto=tcp
+serv.ftp-tcp name=ftp port=21 proto=tcp
+serv.unknown null=1
+serv.http-badproto found=1 port=80
+servport.80-tcp name=http port=80 proto=tcp
+servport.80-udp name=http port=80 proto=udp
+servport.80-null found=1 port=80
+servport.53-udp name=domain port=53 proto=udp
+servport.22-tcp name=ssh port=22 proto=tcp
+servport.0-tcp null=1
+servport.80-badproto null=1
+proto.tcp name=tcp number=6
+proto.udp name=udp number=17
+proto.icmp name=icmp number=1
+proto.unknown null=1
+proto.number-6 found=1 name=tcp
+ifaddrs.rc=0
+ifaddrs.n>=1=1
+ifaddrs.inet>=1=1
+ifaddrs.inet6>=1=1
+ifaddrs.link>=1=1
+ifaddrs.loop>=1=1
+ifaddrs.loop_inet=1
+ifaddrs.loop_mask=1
+ifaddrs.loop_dstaddr=1
+ifaddrs.bad_name=0
+ifaddrs.bad_salen=0
+ifaddrs.inet_no_netmask=0
+ifaddrs.bad_netmask=0
+ifaddrs.loop_index=1
+ifaddrs.index1_name=1
+ifaddrs.reget rc=0
+ifaddrs.free_null ok=1
+if_nameindex.n>=1=1 terminated=1 first_index=1
+pwnam.root uid=0 gid=0 name=root dir_abs=1 gecos=[System Administrator] shell_sh=1
+pwuid.0 uid=0 name=root
+pwnam.missing null=1 errno=0
+pwnam.empty null=1 errno=0
+pwuid.max null=1 errno=0
+pwnam_r.ok rc=0 found=1 uid=0
+pwnam_r.tiny rc=34 resnull=1
+pwnam_r.nullbuf rc=34 resnull=1
+pwnam_r.missing rc=0 resnull=1
+grnam.wheel gid=0 name=wheel members>=1=1
+grgid.0 name=wheel
+grnam.missing null=1 errno=0
+grnam_r.ok rc=0 found=1 gid=0
+grnam_r.tiny rc=34 resnull=1
+groups.count_ge0=1 fits=1
+groups.fill=1
+groups.zero_eq_count=1
+grouplist.root rc_ok=1 has0=1 ng_ge1=1
+mib.kern.ostype rc=0 n=2 usable=1
+mib.kern.osversion rc=0 n=2 usable=1
+mib.hw.machine rc=0 n=2 usable=1
+mib.hw.ncpu rc=0 n=2 usable=1
+mib.hw.pagesize rc=0 n=2 usable=1
+mib.net.inet.ip.forwarding rc=0 n=4 usable=1
+mib.net.inet.tcp.keepidle rc=0 n=4 usable=1
+mib.net.inet.udp.maxdgram rc=0 n=4 usable=1
+mib.net.link.generic.system.ifcount rc=0 n=5 usable=1
+mib.kern.nosuchsysctl rc=-1 errno=2
+sysctl.kern.ostype rc=0 value=Darwin
+sysctl.kern.osversion rc=0 len>=1=1 digits_dots=1
+sysctl.hw.machine rc=0 value=arm64
+sysctl.hw.pagesize rc=0 int=1
+sysctl.net.inet.ip.forwarding rc=0 in01=1
+sysctl.bad_mib rc=-1 errno_set=1
+sysctlbyname.kern.ostype rc=0 value=Darwin
+resolv.exists=1
+resolv.lines_ge1=1
+resolv.nameservers_ge1=1
+resolv.all_nameservers_parse=1
+resolv.other_directives_ge0=1
+C47-BEGIN checks done
