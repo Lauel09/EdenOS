@@ -156,6 +156,10 @@ xpc_object_destroy(struct xpc_object *xo)
 	    (xo->xo_flags & _XPC_OWNS_BYTES))
 		free((void *)xo->xo_ptr);
 
+	if (xo->xo_xpc_type == _XPC_TYPE_STRING &&
+	    (xo->xo_flags & _XPC_OWNS_STRING))
+		free(xo->xo_str);
+
 	if (xo->xo_xpc_type == _XPC_TYPE_SHMEM) {
 		struct xpc_shmem_state *sh = (struct xpc_shmem_state *)xo->xo_u.ptr;
 		if (sh != NULL) {

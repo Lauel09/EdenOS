@@ -202,5 +202,9 @@ fmwk-install-hook:
 	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${RAVYN_SDKROOT}/System/Library/Frameworks
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks
+.for _fwdir in ${RAVYN_SDKROOT}/System/Library/Frameworks ${SYSROOT_DIR}/System/Library/Frameworks
+	sed -e 's/\$$(EXECUTABLE_NAME)/${FRAMEWORK}/' -e 's/\$$(CURRENT_PROJECT_VERSION)/${VERSION}/' \
+	  ${.CURDIR}/Info.plist > ${_fwdir}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources/Info.plist
+.endfor
 
 .include <rvn.framework.mk>

@@ -424,8 +424,9 @@ xpc_string_create(const char *string)
 {
 	xpc_u val;
 
-	val.str = __DECONST(char *, string);
-	return _xpc_prim_create(_XPC_TYPE_STRING, val, strlen(string));
+	val.str = strdup(string);
+	return _xpc_prim_create_flags(_XPC_TYPE_STRING, val, strlen(string),
+	    _XPC_OWNS_STRING);
 }
 
 xpc_object_t
@@ -437,7 +438,8 @@ xpc_string_create_with_format(const char *fmt, ...)
 	va_start(ap, fmt);
 	vasprintf(&val.str, fmt, ap);
 	va_end(ap);
-	return _xpc_prim_create(_XPC_TYPE_STRING, val, strlen(val.str));
+	return _xpc_prim_create_flags(_XPC_TYPE_STRING, val, strlen(val.str),
+	    _XPC_OWNS_STRING);
 }
 
 xpc_object_t
@@ -446,7 +448,8 @@ xpc_string_create_with_format_and_arguments(const char *fmt, va_list ap)
 	xpc_u val;
 
 	vasprintf(&val.str, fmt, ap);
-	return _xpc_prim_create(_XPC_TYPE_STRING, val, strlen(val.str));
+	return _xpc_prim_create_flags(_XPC_TYPE_STRING, val, strlen(val.str),
+	    _XPC_OWNS_STRING);
 }
 
 size_t
@@ -607,8 +610,8 @@ xpc_copy(xpc_object_t obj)
 			return _xpc_prim_create(xo->xo_xpc_type, xo->xo_u, 1);
 
 		case _XPC_TYPE_STRING:
-			return xpc_string_create(strdup(
-			    xpc_string_get_string_ptr(xo)));
+			return xpc_string_create(
+			    xpc_string_get_string_ptr(xo));
 
 		case _XPC_TYPE_DATA:
 			newdata = xpc_data_get_bytes_ptr(obj);

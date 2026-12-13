@@ -81,7 +81,7 @@ echo "F15-CF: relinking"
   -Wl,-sectcreate,__UNICODE,__data,"$SRC/CFUnicodeData-L.mapping" \
   -Wl,-segprot,__UNICODE,r,r \
   --sysroot="$RAVYN_SDKROOT" \
-  -F"$RAVYN_SDKROOT/System/Library/Frameworks" -framework System \
+  -F"$SYSROOT_DIR/System/Library/Frameworks" -F"$RAVYN_SDKROOT/System/Library/Frameworks" -I"$ROOT/Frameworks" -framework System \
   -L"$RAVYN_SDKROOT/usr/lib" -licucore \
   -Wl,-reexported_symbols_list,"$SRC/A8ObjCClassReexports" \
   -framework Foundation -Xlinker -reexport-lobjc "$CRT" \
@@ -100,16 +100,20 @@ echo "F15-CF: OK sha=$(shasum -a 256 "$FW" | cut -d' ' -f1)"
 echo "F15: building guest probes"
 mkdir -p "$SYSROOT_DIR/usr/local/bin"
 "$CC" -arch "$TARGET_ARCH" -O0 -w -Wno-incompatible-sysroot -o "$SYSROOT_DIR/usr/local/bin/f15-cf-probe" "$ROOT/tools/tests/f15-cf/probe.m" \
-  --sysroot="$RAVYN_SDKROOT" -F"$RAVYN_SDKROOT/System/Library/Frameworks" \
+  --sysroot="$RAVYN_SDKROOT" -F"$SYSROOT_DIR/System/Library/Frameworks" -F"$RAVYN_SDKROOT/System/Library/Frameworks" -I"$ROOT/Frameworks" \
   "$SYSROOT_DIR/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation" \
   -framework Foundation -mmacos-version-min="$MACOS_VERSION_MIN"
 "$CC" -arch "$TARGET_ARCH" -O0 -w -Wno-incompatible-sysroot -o "$SYSROOT_DIR/usr/local/bin/f15-cf-linkprobe" "$ROOT/tools/tests/f15-cf/linkprobe.c" \
-  --sysroot="$RAVYN_SDKROOT" -F"$RAVYN_SDKROOT/System/Library/Frameworks" \
+  --sysroot="$RAVYN_SDKROOT" -F"$SYSROOT_DIR/System/Library/Frameworks" -F"$RAVYN_SDKROOT/System/Library/Frameworks" -I"$ROOT/Frameworks" \
   -lobjc -mmacos-version-min="$MACOS_VERSION_MIN"
 "$CC" -arch "$TARGET_ARCH" -O0 -w -Wno-incompatible-sysroot -o "$SYSROOT_DIR/usr/local/bin/f15-cf-xpcprobe" "$ROOT/tools/tests/f15-cf/xpcprobe.m" \
-  --sysroot="$RAVYN_SDKROOT" -F"$RAVYN_SDKROOT/System/Library/Frameworks" \
+  --sysroot="$RAVYN_SDKROOT" -F"$SYSROOT_DIR/System/Library/Frameworks" -F"$RAVYN_SDKROOT/System/Library/Frameworks" -I"$ROOT/Frameworks" \
   "$SYSROOT_DIR/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation" \
   -mmacos-version-min="$MACOS_VERSION_MIN"
-chmod +x "$SYSROOT_DIR/usr/local/bin/f15-cf-probe" "$SYSROOT_DIR/usr/local/bin/f15-cf-linkprobe" "$SYSROOT_DIR/usr/local/bin/f15-cf-xpcprobe"
-shasum -a 256 "$SYSROOT_DIR/usr/local/bin/f15-cf-probe" "$SYSROOT_DIR/usr/local/bin/f15-cf-linkprobe" "$SYSROOT_DIR/usr/local/bin/f15-cf-xpcprobe"
+"$CC" -arch "$TARGET_ARCH" -O0 -w -Wno-incompatible-sysroot -o "$SYSROOT_DIR/usr/local/bin/f15-cf-errprobe" "$ROOT/tools/tests/f15-cf/errprobe.m" \
+  --sysroot="$RAVYN_SDKROOT" -F"$SYSROOT_DIR/System/Library/Frameworks" -F"$RAVYN_SDKROOT/System/Library/Frameworks" -I"$ROOT/Frameworks" \
+  "$SYSROOT_DIR/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation" \
+  -framework Foundation -mmacos-version-min="$MACOS_VERSION_MIN"
+chmod +x "$SYSROOT_DIR/usr/local/bin/f15-cf-probe" "$SYSROOT_DIR/usr/local/bin/f15-cf-linkprobe" "$SYSROOT_DIR/usr/local/bin/f15-cf-xpcprobe" "$SYSROOT_DIR/usr/local/bin/f15-cf-errprobe"
+shasum -a 256 "$SYSROOT_DIR/usr/local/bin/f15-cf-probe" "$SYSROOT_DIR/usr/local/bin/f15-cf-linkprobe" "$SYSROOT_DIR/usr/local/bin/f15-cf-xpcprobe" "$SYSROOT_DIR/usr/local/bin/f15-cf-errprobe"
 echo "F15-BUILD: DONE"

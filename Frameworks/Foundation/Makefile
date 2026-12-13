@@ -404,6 +404,7 @@ fmwk-install-hook:
 	mkdir -p ${dir}
 	rm -rf ${dir}${FRAMEWORK}.framework
 	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
+	cp -f ${.CURDIR}/Info.plist ${dir}${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources/Info.plist
 .endfor
 	mkdir -p ${CG_SDK_DIR}
 .for h in ${CG_SDK_HEADERS}

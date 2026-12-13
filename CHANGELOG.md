@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — F15 gate PASS: CF/Foundation host-vs-guest parity (106/106 probe lines; framework Info.plist install fix, libxpc owned-string copy)
+
 ## 2026-12-14 — C35 gate PASS: libsystem_kernel/info/copyfile surface (132 host-golden lines; all 13 diffs are the HFS clonefile gap enumerated as variants and handed to K5)
 
 ## 2026-12-14 — C33 gate PASS: cross-process XPC parity (libxpc Mach transport sized from the message, owned data buffers, endpoint transfer; 9/9 host-golden checks in a warm guest)

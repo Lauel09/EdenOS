@@ -10,6 +10,7 @@ typedef void *xpc_type_t;
 
 static xpc_type_t T_STRING, T_INT64, T_UINT64, T_DOUBLE, T_BOOL, T_DATA, T_DATE, T_UUID, T_ARRAY, T_DICT, T_NULL;
 static xpc_type_t (*get_type)(xpc_object_t);
+static void *(*get_val)(void *, const char *);
 static const char *(*str_ptr)(xpc_object_t);
 static int64_t (*i64_val)(xpc_object_t);
 static uint64_t (*u64_val)(xpc_object_t);
@@ -58,6 +59,7 @@ int main(void) {
     printf("conv=%s libxpc=%s\n", conv ? "found" : "missing", h ? "loaded" : "missing");
     if (!conv || !h) return 0;
     LOAD(get_type, h, "xpc_get_type");
+    LOAD(get_val, h, "xpc_dictionary_get_value");
     LOADT(T_STRING, h, "_xpc_type_string"); LOADT(T_INT64, h, "_xpc_type_int64");
     LOADT(T_UINT64, h, "_xpc_type_uint64"); LOADT(T_DOUBLE, h, "_xpc_type_double");
     LOADT(T_BOOL, h, "_xpc_type_bool"); LOADT(T_DATA, h, "_xpc_type_data");
@@ -101,7 +103,29 @@ int main(void) {
             if (rdate) CFRelease(rdate);
             CFURLRef base = CFURLCreateWithString(0, CFSTR("http://example.com/dir/"), NULL);
             CFURLRef rel = CFURLCreateWithString(0, CFSTR("sub/file.txt"), base);
-            CFTypeRef rurl = rev(conv(rel));
+            printf("RT url pre rel=%d str=%d base=%d\n", rel != NULL, rel && CFURLGetString(rel) != NULL, rel && CFURLGetBaseURL(rel) != NULL);
+            xpc_object_t enc = conv(rel);
+            printf("RT url enc=%d count=%zu\n", enc != NULL, enc ? dict_count(enc) : 0);
+            xpc_object_t estr = enc ? get_val(enc, "com.apple.CFURL.string") : NULL;
+            xpc_object_t ebase = enc ? get_val(enc, "com.apple.CFURL.base") : NULL;
+            printf("RT url parts str=%d base=%d\n", estr != NULL, ebase != NULL);
+            xpc_object_t ebstr = ebase ? get_val(ebase, "com.apple.CFURL.string") : NULL;
+            printf("RT url base magic=%d count=%zu str=%d\n", ebase && get_val(ebase, "com.apple.CFURL.magic") != NULL, ebase ? dict_count(ebase) : 0, ebstr != NULL);
+            const char *bstrval = ebstr ? str_ptr(ebstr) : NULL;
+            printf("RT url base strval=%s\n", bstrval ? bstrval : "<null>");
+            CFURLRef base2 = CFURLCreateWithString(0, CFSTR("http://example.com/dir/"), NULL);
+            printf("RT url base literal=%d\n", base2 != NULL);
+            if (base2) CFRelease(base2);
+            CFTypeRef rbase = ebase ? rev(ebase) : NULL;
+            printf("RT url rbase=%d isurl=%d\n", rbase != NULL, rbase && CFGetTypeID(rbase) == CFURLGetTypeID());
+            if (rbase && CFGetTypeID(rbase) == CFURLGetTypeID()) {
+                char bb[128] = "<null>";
+                CFStringGetCString(CFURLGetString((CFURLRef)rbase), bb, sizeof bb, kCFStringEncodingUTF8);
+                printf("RT url rbasestr=%s\n", bb);
+            }
+            if (rbase) CFRelease(rbase);
+            CFTypeRef rurl = enc ? rev(enc) : NULL;
+            printf("RT url back=%d isurl=%d\n", rurl != NULL, rurl && CFGetTypeID(rurl) == CFURLGetTypeID());
             char ub[128] = "<null>";
             if (rurl && CFGetTypeID(rurl) == CFURLGetTypeID())
                 CFStringGetCString(CFURLGetString((CFURLRef)rurl), ub, sizeof ub, kCFStringEncodingUTF8);

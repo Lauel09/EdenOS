@@ -145,6 +145,7 @@ struct xpc_frame_header {
 
 #define _XPC_FROM_WIRE 0x1
 #define _XPC_IMMORTAL 0x2
+#define _XPC_OWNS_STRING 0x4
 #define _XPC_IS_REPLY 0x4	/* from xpc_dictionary_create_reply() */
 #define _XPC_OWNS_BYTES 0x8	/* xo_ptr was allocated by the object */
 /* xc_flags bit (above the public XPC_CONNECTION_MACH_SERVICE_* flags): the

@@ -29,8 +29,8 @@ PROP FILE NSURLNameKey ok=1 str=f15probe-file.txt
 PROP DIR NSURLNameKey ok=1 str=f15probe-dir
 PROP FILE NSURLLocalizedNameKey ok=1 str=f15probe-file.txt
 PROP DIR NSURLLocalizedNameKey ok=1 str=f15probe-dir
-PROP FILE NSURLTypeIdentifierKey ok=0 err=yes
-PROP DIR NSURLTypeIdentifierKey ok=0 err=yes
+PROP FILE NSURLTypeIdentifierKey ok=1 str=public.plain-text
+PROP DIR NSURLTypeIdentifierKey ok=1 str=public.folder
 PROP FILE _NSURLPathKey ok=1 str=/tmp/f15probe-file.txt
 PROP DIR _NSURLPathKey ok=1 str=/tmp/f15probe-dir
 PROP FILE NSURLContentModificationDateKey ok=1 date=yes
@@ -52,6 +52,11 @@ FILESEC NEW getMode=0
 FILESEC SET getMode=1 mode=0640 getOwner=1 owner=100
 FILESEC COPYCLEAR getMode=0 getOwner=1
 SUPVER nonnull=1 hasPV=1
+READDIR ok=1 entries_positive=1
+EMPTYPLIST nonnull=0
+CFLOG exit=0
+PLISTDATA nonnull=1
+INFODICT nonnull=1
 BUNIQUE b1=1 b2=1 b3=1 uniq12=1 uniq23=1
 KEY Thumbnail=NSURLThumbnailDictionaryKey
 PREFCONT sync=1 bool=1 valid=1 match=1

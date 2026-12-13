@@ -16,4 +16,13 @@ dict -> dict:1
 dict nonstring key -> (null)
 url -> dict:3
 RT date0=0.0
+RT url pre rel=1 str=1 base=1
+RT url enc=1 count=3
+RT url parts str=1 base=1
+RT url base magic=1 count=3 str=1
+RT url base strval=http://example.com/dir/
+RT url base literal=1
+RT url rbase=1 isurl=1
+RT url rbasestr=http://example.com/dir/
+RT url back=1 isurl=1
 RT url str=sub/file.txt hasBase=1

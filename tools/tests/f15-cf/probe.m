@@ -4,12 +4,16 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/wait.h>
 
 extern void *CFAllocatorAllocateTyped(CFAllocatorRef, CFIndex, unsigned long long, CFOptionFlags);
 extern void *CFAllocatorReallocateTyped(CFAllocatorRef, void *, CFIndex, unsigned long long, CFOptionFlags);
 extern void *CFAllocatorAllocateBytes(CFAllocatorRef, CFIndex, CFOptionFlags);
 extern void *CFAllocatorReallocateBytes(CFAllocatorRef, void *, CFIndex, CFOptionFlags);
 extern Boolean CFPreferencesAppValueIsForced(CFStringRef, CFStringRef);
+extern void CFLog(int32_t lev, CFStringRef format, ...);
 #ifndef __COREFOUNDATION_CFFILESECURITY__
 typedef struct __CFFileSecurity *CFFileSecurityRef;
 typedef CF_OPTIONS(CFOptionFlags, CFFileSecurityClearOptions) {
@@ -30,6 +34,17 @@ extern Boolean CFFileSecurityClearProperties(CFFileSecurityRef, CFFileSecurityCl
 #endif
 
 #include <dlfcn.h>
+#include <signal.h>
+
+static const char *volatile gStage = "init";
+static void f15Alarm(int sig) {
+    (void)sig;
+    char b[160];
+    int n = snprintf(b, sizeof b, "HANG stage=%s\n", gStage);
+    if (n > 0 && write(1, b, (size_t)n) < 0) {}
+    _exit(9);
+}
+
 typedef Boolean (*IsFn)(id);
 static IsFn pStr,pArr,pDict,pData,pDate,pNum,pSet,pOSet,pUrl,pVal,pTZ,pAttr,pObj,pCStr,pIdx;
 static Boolean (*pMZ)(void);
@@ -90,6 +105,8 @@ static void prop(CFURLRef url, const char *tag, CFStringRef key) {
 
 int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
+    signal(SIGALRM, f15Alarm);
+    alarm(90);
     printf("BEGIN f15-cf probe\n");
 
     resolvePriv();
@@ -174,14 +191,57 @@ int main(void) {
         printf("SUPVER nonnull=%d hasPV=%d\n", vd != NULL, pv && CFGetTypeID(pv) == CFStringGetTypeID());
         if (vd) CFRelease(vd);
 
+        gStage = "readdir";
+        DIR *dp = opendir("/System/Library/Frameworks/CoreFoundation.framework");
+        int dentries = 0;
+        struct dirent *de = NULL;
+        while (dp && (de = readdir(dp)) != NULL && dentries < 10000) dentries++;
+        if (dp) closedir(dp);
+        printf("READDIR ok=%d entries_positive=%d\n", dp != NULL, dentries > 0);
+        gStage = "parse-empty";
+        CFDataRef ed = CFDataCreate(kCFAllocatorDefault, NULL, 0);
+        CFPropertyListRef ep = CFPropertyListCreateWithData(kCFAllocatorDefault, ed, 0, NULL, NULL);
+        printf("EMPTYPLIST nonnull=%d\n", ep != NULL);
+        if (ep) CFRelease(ep);
+        CFRelease(ed);
+        gStage = "cf-log";
+        pid_t lp = fork();
+        if (lp == 0) {
+            alarm(60);
+            int dn = open("/dev/null", O_WRONLY);
+            if (dn >= 0) { dup2(dn, 2); close(dn); }
+            CFLog(3, CFSTR("f15 probe log"));
+            _exit(0);
+        }
+        int lst = 0;
+        if (lp > 0) waitpid(lp, &lst, 0);
+        printf("CFLOG exit=%d\n", (lp > 0 && WIFEXITED(lst)) ? WEXITSTATUS(lst) : -1);
+        gStage = "read-plist";
+        CFURLRef pu = CFURLCreateWithFileSystemPath(kCFAllocatorDefault, CFSTR("/System/Library/Frameworks/CoreFoundation.framework/Resources/Info.plist"), kCFURLPOSIXPathStyle, false);
+        CFDataRef pd = NULL;
+        CFURLCreateDataAndPropertiesFromResource(kCFAllocatorDefault, pu, &pd, NULL, NULL, NULL);
+        printf("PLISTDATA nonnull=%d\n", pd != NULL);
+        if (pd) CFRelease(pd);
+        CFRelease(pu);
+        gStage = "infodict";
+        CFURLRef iu = CFURLCreateWithFileSystemPath(kCFAllocatorDefault, CFSTR("/System/Library/Frameworks/CoreFoundation.framework"), kCFURLPOSIXPathStyle, true);
+        CFDictionaryRef idict = CFBundleCopyInfoDictionaryInDirectory(iu);
+        printf("INFODICT nonnull=%d\n", idict != NULL);
+        if (idict) CFRelease(idict);
+        CFRelease(iu);
+
         typedef CFBundleRef (*BUniqFn)(CFAllocatorRef, CFURLRef);
         BUniqFn bu = (BUniqFn)dlsym(RTLD_DEFAULT, "_CFBundleCreateUnique");
         CFURLRef bUrl = CFURLCreateWithFileSystemPath(kCFAllocatorDefault, CFSTR("/System/Library/Frameworks/CoreFoundation.framework"), kCFURLPOSIXPathStyle, true);
+        gStage = "bundle-create";
         CFBundleRef b1 = CFBundleCreate(kCFAllocatorDefault, bUrl);
+        gStage = "bundle-unique1";
         CFBundleRef b2 = bu ? bu(kCFAllocatorDefault, bUrl) : NULL;
+        gStage = "bundle-unique2";
         CFBundleRef b3 = bu ? bu(kCFAllocatorDefault, bUrl) : NULL;
         printf("BUNIQUE b1=%d b2=%d b3=%d uniq12=%d uniq23=%d\n",
                b1 != NULL, b2 != NULL, b3 != NULL, b1 && b2 && b1 != b2, b2 && b3 && b2 != b3);
+        gStage = "bundle-release";
         if (b3) CFRelease(b3);
         if (b2) CFRelease(b2);
         if (b1) CFRelease(b1);

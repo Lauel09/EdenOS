@@ -30,14 +30,17 @@ const char * const XPC_COALITION_INFO_KEY_BUNDLE_IDENTIFIER =
     "bundle_identifier";
 
 /*
- * Apple's in-tree xpc_string_create() already stores the caller's buffer
- * without copying (it uses __DECONST); the _no_copy SPI is the same object
- * constructor exposed under its SPI name.
+ * Apple's xpc_string_create() copies the caller's buffer; the _no_copy SPI
+ * is the same object constructor without that copy, so the caller's buffer
+ * must outlive the object.
  */
 xpc_object_t
 xpc_string_create_no_copy(const char *string)
 {
-	return xpc_string_create(string);
+	xpc_u val;
+
+	val.str = __DECONST(char *, string);
+	return _xpc_prim_create(_XPC_TYPE_STRING, val, strlen(string));
 }
 
 xpc_object_t
