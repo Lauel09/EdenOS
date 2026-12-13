@@ -3481,6 +3481,17 @@ ubc_cs_blob_add(
 	}
 #endif
 
+	/*
+	 * No AMFI policy module is linked in this tree, so the
+	 * mac_vnode_check_signature() call above never sets the bits
+	 * AMFI sets on macOS for an accepted signature (host probe:
+	 * tools/tests/codesign-parity/csprobe.host.txt).
+	 */
+	blob->csb_flags |= CS_SIGNED;
+	if ((blob->csb_flags & CS_ADHOC) && !(blob->csb_flags & CS_PLATFORM_BINARY)) {
+		blob->csb_flags |= CS_KILL;
+	}
+
 #if CONFIG_ENFORCE_SIGNED_CODE
 	/*
 	 * Reconstitute code signature
@@ -3919,6 +3930,11 @@ ubc_cs_blob_revalidate(
 	(void)flags;
 	(void)signer_type;
 #endif
+
+	cs_flags |= CS_SIGNED;
+	if ((cs_flags & CS_ADHOC) && !(cs_flags & CS_PLATFORM_BINARY)) {
+		cs_flags |= CS_KILL;
+	}
 
 	/* update generation number if success */
 	vnode_lock_spin(vp);

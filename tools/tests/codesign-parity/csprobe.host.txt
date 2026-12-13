@@ -1,0 +1,36 @@
+C19-self-begin
+C19-self-status: rc=0 errno=0 flags=0x22000201
+C19-self-cdhash: rc=0 errno=0 hash=a2b50adbad9b8e597577f168cc13537efd638598
+C19-self-identity: rc=0 errno=0 len=0x00000039 str=csprobe-55554944f119bc495aeb46ee9dbba9aaa51f7dc3
+C19-self-teamid: rc=-1 errno=2 len=0x00000000 str=
+C19-self-entitlements: rc=0 errno=0 magic=0x00000000 len=0x00000000
+C19-self-blob: rc=0 errno=0 magic=0xfade0cc0 len=0x00000161
+C19-self-pidoffset: rc=0 errno=0 off=0
+C19-self-cdhash10: rc=-1 errno=22
+C19-nosuch-status: rc=-1 errno=3
+C19-audittoken-badver: rc=-1 errno=3 flags=0x00000000
+C19-audittoken-null: rc=-1 errno=22
+C19-child-ready: C19-CHILD-ALIVE
+C19-child-status: rc=0 errno=0 flags=0x22000201
+C19-child-cdhash: rc=0 errno=0 hash=a2b50adbad9b8e597577f168cc13537efd638598
+C19-child-identity: rc=0 errno=0 len=0x00000039 str=csprobe-55554944f119bc495aeb46ee9dbba9aaa51f7dc3
+C19-child-teamid: rc=-1 errno=2 len=0x00000000 str=
+C19-child-entitlements: rc=0 errno=0 magic=0x00000000 len=0x00000000
+C19-child-blob: rc=0 errno=0 magic=0xfade0cc0 len=0x00000161
+C19-child-pidoffset: rc=0 errno=0 off=0
+C19-child-cdhash10: rc=-1 errno=22
+C19-child-exit: exited=7
+C19-CHILD-QUICK-OK ret=1234
+C19-exec-signed: exited=42 exec_errno=0
+C19-CHILD-QUICK-OK ret=1234
+C19-exec-adhoc: exited=42 exec_errno=0
+C19-exec-tampered: signaled=9 exec_errno=0
+C19-exec-unsigned: signaled=9 exec_errno=0
+C19-exec-brokensig: signaled=9 exec_errno=0
+C19-mmap-tampered: ok
+C19-mmapcall-tampered: exited=93
+C19-mmap-unsigned: failed errno=1
+C19-mmapcall-unsigned: exited=92
+C19-mmap-brokensig: ok
+C19-mmapcall-brokensig: exited=93
+C19-self-end
