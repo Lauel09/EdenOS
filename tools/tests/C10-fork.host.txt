@@ -1,0 +1,5 @@
+prepare_in_parent=1
+parent_in_parent=1
+child_in_parent=0
+shared_var=1
+exited=1 status=42

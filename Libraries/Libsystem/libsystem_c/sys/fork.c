@@ -40,13 +40,14 @@ static void (*_libSystem_atfork_child_v2)(unsigned int flags, ...) = 0;
 __private_extern__
 void _libc_fork_init(const struct _libc_functions *funcs)
 {
-	_libSystem_atfork_prepare = funcs->atfork_prepare;
-	_libSystem_atfork_parent = funcs->atfork_parent;
-	_libSystem_atfork_child = funcs->atfork_child;
 	if (funcs->version >= 2) {
 		_libSystem_atfork_prepare_v2 = funcs->atfork_prepare_v2;
 		_libSystem_atfork_parent_v2 = funcs->atfork_parent_v2;
 		_libSystem_atfork_child_v2 = funcs->atfork_child_v2;
+	} else {
+		_libSystem_atfork_prepare = funcs->atfork_prepare;
+		_libSystem_atfork_parent = funcs->atfork_parent;
+		_libSystem_atfork_child = funcs->atfork_child;
 	}
 }
 

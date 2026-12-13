@@ -104,9 +104,9 @@ extern char *_dirhelper(int, char *, size_t);
 #endif
 
 // advance decls for below;
-void libSystem_atfork_prepare(void);
-void libSystem_atfork_parent(void);
-void libSystem_atfork_child(void);
+void libSystem_atfork_prepare(unsigned int flags, ...);
+void libSystem_atfork_parent(unsigned int flags, ...);
+void libSystem_atfork_child(unsigned int flags, ...);
 
 #if CURRENT_VARIANT_asan
 const char *__asan_default_options(void);
@@ -194,10 +194,10 @@ libSystem_initializer(int argc,
 	};
 
 	static const struct _libc_functions libc_funcs = {
-		.version = 1,
-		.atfork_prepare = libSystem_atfork_prepare,
-		.atfork_parent = libSystem_atfork_parent,
-		.atfork_child = libSystem_atfork_child,
+		.version = 2,
+		.atfork_prepare_v2 = libSystem_atfork_prepare,
+		.atfork_parent_v2 = libSystem_atfork_parent,
+		.atfork_child_v2 = libSystem_atfork_child,
 #if defined(HAVE_SYSTEM_CORESERVICES)
 		.dirhelper = _dirhelper,
 #endif
@@ -301,13 +301,17 @@ libSystem_initializer(int argc,
 }
 
 /*
- * libSystem_atfork_{prepare,parent,child}() are called by libc during fork(2).
+ * libSystem_atfork_{prepare,parent,child}() are called by libc during fork(2)
+ * and vfork(2) now that vfork is just an alias for fork - but vfork doesn't
+ * call API pthread_atfork handlers, only the Libsystem-internal handlers.
  */
 void
-libSystem_atfork_prepare(void)
+libSystem_atfork_prepare(unsigned int flags, ...)
 {
 	// first call client prepare handlers registered with pthread_atfork()
-	_pthread_atfork_prepare_handlers();
+	if ((flags & LIBSYSTEM_ATFORK_HANDLERS_ONLY_FLAG) == 0) {
+		_pthread_atfork_prepare_handlers();
+	}
 
 	// second call hardwired fork prepare handlers for Libsystem components
 	// in the _reverse_ order of library initalization above
@@ -323,7 +327,7 @@ libSystem_atfork_prepare(void)
 }
 
 void
-libSystem_atfork_parent(void)
+libSystem_atfork_parent(unsigned int flags, ...)
 {
 	// first call hardwired fork parent handlers for Libsystem components
 	// in the order of library initalization above
@@ -338,11 +342,13 @@ libSystem_atfork_parent(void)
 #endif // !TARGET_OS_DRIVERKIT
 
 	// second call client parent handlers registered with pthread_atfork()
-	_pthread_atfork_parent_handlers();
+	if ((flags & LIBSYSTEM_ATFORK_HANDLERS_ONLY_FLAG) == 0) {
+		_pthread_atfork_parent_handlers();
+	}
 }
 
 void
-libSystem_atfork_child(void)
+libSystem_atfork_child(unsigned int flags, ...)
 {
 	// first call hardwired fork child handlers for Libsystem components
 	// in the order of library initalization above
@@ -367,7 +373,9 @@ libSystem_atfork_child(void)
 #endif // !TARGET_OS_DRIVERKIT
 
 	// second call client parent handlers registered with pthread_atfork()
-	_pthread_atfork_child_handlers();
+	if ((flags & LIBSYSTEM_ATFORK_HANDLERS_ONLY_FLAG) == 0) {
+		_pthread_atfork_child_handlers();
+	}
 }
 
 #if CURRENT_VARIANT_asan

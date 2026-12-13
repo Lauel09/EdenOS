@@ -16,7 +16,7 @@ unsigned char CONTAINER_NOTIFY_USER_INVALIDATED[256];
 unsigned char CONTAINER_PERSONA_CURRENT[256];
 unsigned char CONTAINER_PERSONA_PRIMARY[256];
 unsigned char CONTAINER_SYSTEM_UID[256];
-long _container_init(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", _container_init); return 0; }
+long _container_init(void) { return 0; }
 long _container_notify_copy_notify_name(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", _container_notify_copy_notify_name); return 0; }
 long _container_query_get_next_result_sync(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", _container_query_get_next_result_sync); return 0; }
 long _container_query_get_result_at_index(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", _container_query_get_result_at_index); return 0; }

@@ -46,6 +46,7 @@ LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-reexport-lremovefile -Wl,-reexport-lsystem_trace \
 	-Wl,-reexport-lsystem_dnssd -Wl,-reexport-lsystem_sandbox -Wl,-reexport-lquarantine \
 	-Wl,-reexport-lsystem_featureflags \
+	-Wl,-reexport-lsystem_containermanager -Wl,-reexport-lsystem_secinit \
 	-lcompiler_rt -ldyld -lsystem_c -lc++ -lCrashReporterClient\
 	-lsystem_platform -lsystem_kernel -lsystem_blocks -lsystem_malloc \
 	-lsystem_info -lsystem_notify -lsystem_trace -lsystem_asl \
