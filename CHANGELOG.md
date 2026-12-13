@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — C9 gate PASS: CORPUS-CLI-100 (100 unmodified macOS arm64 CLI binaries, 139 cases); libxo, pcre, libedit, ncurses, libutil
+
 ## 2026-12-13 — B5 gate PASS: brew prerequisites (otool, install_name_tool, sw_vers, codesign, /opt/homebrew, Portable Ruby)
 
 ## 2026-12-13 — B12 gate PASS: Security.framework parity for brew tools (SecItem file keychain, SecKey, kSec constants; 16/16)

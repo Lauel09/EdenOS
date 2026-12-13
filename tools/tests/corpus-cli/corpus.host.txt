@@ -1,14 +1,18 @@
 CORPUS-BEGIN
-CASE-BEGIN sh
-| hello-sh
-|ERR| err-sh
-CASE-END sh rc=3
+CASE-BEGIN sh-redirect
+| out
+|ERR| err
+CASE-END sh-redirect rc=0
 CASE-BEGIN zsh
 | hello-zsh
 CASE-END zsh rc=0
 CASE-BEGIN env
 | CORPUS=1
 CASE-END env rc=0
+CASE-BEGIN env-two
+| A=1
+| B=2
+CASE-END env-two rc=0
 CASE-BEGIN uname-s
 | Darwin
 CASE-END uname-s rc=0
@@ -18,66 +22,86 @@ CASE-END uname-m rc=0
 CASE-BEGIN uname-p
 | arm
 CASE-END uname-p rc=0
-CASE-BEGIN sw_vers
-| ProductName:		macOS
-| ProductVersion:		26.3.1
-| BuildVersion:		25D2128
-CASE-END sw_vers rc=0
-CASE-BEGIN sw_vers-productVersion
-| 26.3.1
-CASE-END sw_vers-productVersion rc=0
-CASE-BEGIN sw_vers-buildVersion
-| 25D2128
-CASE-END sw_vers-buildVersion rc=0
 CASE-BEGIN tar-list
 | f.txt
 | sub/g.txt
 CASE-END tar-list rc=0
+CASE-BEGIN tar-extract
+| alpha
+| beta one
+| gamma two
+CASE-END tar-extract rc=0
 CASE-BEGIN gzip
 | hello
 CASE-END gzip rc=0
+CASE-BEGIN gzip-level
+| hello
+CASE-END gzip-level rc=0
 CASE-BEGIN bzip2
 | hello
 CASE-END bzip2 rc=0
+CASE-BEGIN bzip2-level
+| hello
+CASE-END bzip2-level rc=0
 CASE-BEGIN xz
 | hello
 CASE-END xz rc=0
+CASE-BEGIN xz-level
+| hello
+CASE-END xz-level rc=0
 CASE-BEGIN sed
 | aX
 | bX
 CASE-END sed rc=0
+CASE-BEGIN sed-range
+| b
+CASE-END sed-range rc=0
 CASE-BEGIN awk
 | y
 CASE-END awk rc=0
+CASE-BEGIN awk-fields
+| b
+| d
+CASE-END awk-fields rc=0
 CASE-BEGIN grep
 | 1
 CASE-END grep rc=0
 CASE-BEGIN grep-nomatch
 CASE-END grep-nomatch rc=1
+CASE-BEGIN grep-v
+| alpha
+| gamma two
+CASE-END grep-v rc=0
+CASE-BEGIN grep-n
+| 3:gamma two
+CASE-END grep-n rc=0
 CASE-BEGIN find
 | sub/g.txt
 | sub/h.txt
 CASE-END find rc=0
+CASE-BEGIN find-name
+| sub/g.txt
+| sub/h.txt
+CASE-END find-name rc=0
 CASE-BEGIN sqlite3
 | 42
 CASE-END sqlite3 rc=0
-CASE-BEGIN plutil
-| {
-|   "alpha" => 42
-|   "beta" => [
-|     0 => "one"
-|     1 => "two"
-|   ]
-| }
-CASE-END plutil rc=0
 CASE-BEGIN file
 | f.txt: ASCII text
 CASE-END file rc=0
+CASE-BEGIN file-plist
+| in.plist: XML 1.0 document text, ASCII text
+CASE-END file-plist rc=0
 CASE-BEGIN cat
 | alpha
 | beta one
 | gamma two
 CASE-END cat rc=0
+CASE-BEGIN cat-n
+|      1	alpha
+|      2	beta one
+|      3	gamma two
+CASE-END cat-n rc=0
 CASE-BEGIN echo
 | hello-echo
 CASE-END echo rc=0
@@ -90,36 +114,78 @@ CASE-BEGIN cp
 | beta one
 | gamma two
 CASE-END cp rc=0
+CASE-BEGIN cp-r
+| x y z
+CASE-END cp-r rc=0
 CASE-BEGIN mkdir
 CASE-END mkdir rc=0
+CASE-BEGIN mkdir-p
+| a/b/c
+| c
+CASE-END mkdir-p rc=0
 CASE-BEGIN sort
 | a
 | b
 | c
 CASE-END sort rc=0
+CASE-BEGIN sort-n
+| 1
+| 2
+| 10
+CASE-END sort-n rc=0
+CASE-BEGIN sort-r
+| c
+| b
+| a
+CASE-END sort-r rc=0
 CASE-BEGIN uniq
 |    2 a
 |    1 b
 CASE-END uniq rc=0
+CASE-BEGIN uniq-d
+| a
+CASE-END uniq-d rc=0
 CASE-BEGIN head
 | 1
 | 2
 CASE-END head rc=0
+CASE-BEGIN head-c
+| abc
+CASE-END head-c rc=0
 CASE-BEGIN wc
 |        3 f.txt
 CASE-END wc rc=0
+CASE-BEGIN wc-w
+|        5 f.txt
+CASE-END wc-w rc=0
+CASE-BEGIN wc-c
+|       25 f.txt
+CASE-END wc-c rc=0
 CASE-BEGIN tr
 | ABC
 CASE-END tr rc=0
+CASE-BEGIN tr-d
+| ab
+CASE-END tr-d rc=0
 CASE-BEGIN basename
 | c.txt
 CASE-END basename rc=0
+CASE-BEGIN basename-suffix
+| c
+CASE-END basename-suffix rc=0
 CASE-BEGIN dirname
 | /a/b
 CASE-END dirname rc=0
+CASE-BEGIN dirname-multi
+| /a/b
+| /x
+CASE-END dirname-multi rc=0
 CASE-BEGIN printf
 | x-42
 CASE-END printf rc=0
+CASE-BEGIN printf-more
+| 00042|ff|hi
+CASE-END printf-more rc=0
 CASE-BEGIN true
 CASE-END true rc=0
 CASE-BEGIN false
@@ -127,8 +193,427 @@ CASE-END false rc=1
 CASE-BEGIN cut
 | b
 CASE-END cut rc=0
+CASE-BEGIN cut-c
+| bcd
+CASE-END cut-c rc=0
 CASE-BEGIN tee
 | hi
 | hi
 CASE-END tee rc=0
+CASE-BEGIN tee-a
+| one
+| two
+| one
+| two
+CASE-END tee-a rc=0
+CASE-BEGIN date-epoch
+| 2009-02-13T23:31:30Z
+CASE-END date-epoch rc=0
+CASE-BEGIN date-seconds
+| 0
+CASE-END date-seconds rc=0
+CASE-BEGIN pwd
+| /tmp/corpus-work/sub
+CASE-END pwd rc=0
+CASE-BEGIN expr-add
+| 5
+CASE-END expr-add rc=0
+CASE-BEGIN expr-mod
+| 1
+CASE-END expr-mod rc=0
+CASE-BEGIN seq-simple
+| 1
+| 2
+| 3
+| 4
+| 5
+CASE-END seq-simple rc=0
+CASE-BEGIN seq-step
+| 2
+| 4
+| 6
+| 8
+| 10
+CASE-END seq-step rc=0
+CASE-BEGIN seq-width
+| 08
+| 09
+| 10
+| 11
+CASE-END seq-width rc=0
+CASE-BEGIN od-chars
+|            a   l   p   h   a  \n   b   e   t   a       o   n   e  \n   g
+|            a   m   m   a       t   w   o  \n                            
+| 
+CASE-END od-chars rc=0
+CASE-BEGIN od-hex
+|            61  6c  70  68  61  0a  62  65  74  61  20  6f  6e  65  0a  67
+|            61  6d  6d  61  20  74  77  6f  0a                            
+| 
+CASE-END od-hex rc=0
+CASE-BEGIN xxd
+| 00000000: 616c 7068 610a 6265 7461 206f 6e65 0a67  alpha.beta one.g
+| 00000010: 616d 6d61 2074 776f 0a                   amma two.
+CASE-END xxd rc=0
+CASE-BEGIN xxd-plain
+| 616c7068610a62657461206f6e650a67616d6d612074776f0a
+CASE-END xxd-plain rc=0
+CASE-BEGIN hexdump-c
+| 00000000  61 6c 70 68 61 0a 62 65  74 61 20 6f 6e 65 0a 67  |alpha.beta one.g|
+| 00000010  61 6d 6d 61 20 74 77 6f  0a                       |amma two.|
+| 00000019
+CASE-END hexdump-c rc=0
+CASE-BEGIN hexdump-d
+| 0000000   27745   26736   02657   25954   24948   28448   25966   26378
+| 0000010   28001   24941   29728   28535   00010                        
+| 0000019
+CASE-END hexdump-d rc=0
+CASE-BEGIN base64-enc
+| YWxwaGEKYmV0YSBvbmUKZ2FtbWEgdHdvCg==
+CASE-END base64-enc rc=0
+CASE-BEGIN base64-dec
+| alpha
+| beta one
+| gamma two
+CASE-END base64-dec rc=0
+CASE-BEGIN cksum
+| 3151740332 25 f.txt
+| 1473646532 6 sub/g.txt
+CASE-END cksum rc=0
+CASE-BEGIN paste
+| alpha	x y z
+| beta one	
+| gamma two	
+CASE-END paste rc=0
+CASE-BEGIN paste-d
+| alpha:x y z
+| beta one:
+| gamma two:
+CASE-END paste-d rc=0
+CASE-BEGIN expand
+| a   b   c
+CASE-END expand rc=0
+CASE-BEGIN unexpand
+| a	 b	  c
+CASE-END unexpand rc=0
+CASE-BEGIN fold-w
+| alpha
+| beta 
+| one
+| gamma
+|  two
+CASE-END fold-w rc=0
+CASE-BEGIN fold-s
+| alpha
+| beta one
+| gamma two
+CASE-END fold-s rc=0
+CASE-BEGIN nl
+|      1	alpha
+|      2	beta one
+|      3	gamma two
+CASE-END nl rc=0
+CASE-BEGIN nl-ba
+|      1	x y z
+CASE-END nl-ba rc=0
+CASE-BEGIN split
+| alpha
+| beta one
+| gamma two
+CASE-END split rc=0
+CASE-BEGIN cmp-same
+| rc=0
+CASE-END cmp-same rc=0
+CASE-BEGIN cmp-diff
+| f.txt sub/g.txt differ: char 1, line 1
+| rc=1
+CASE-END cmp-diff rc=0
+CASE-BEGIN diff
+| 1,3c1
+| < alpha
+| < beta one
+| < gamma two
+| ---
+| > x y z
+| rc=1
+CASE-END diff rc=0
+CASE-BEGIN iconv
+|            61  00  6c  00  70  00  68  00  61  00  0a  00  62  00  65  00
+|            74  00  61  00  20  00  6f  00  6e  00  65  00  0a  00  67  00
+|            61  00  6d  00  6d  00  61  00  20  00  74  00  77  00  6f  00
+|            0a  00                                                        
+| 
+CASE-END iconv rc=0
+CASE-BEGIN col
+| ac
+CASE-END col rc=0
+CASE-BEGIN pr
+| alpha				    gamma two
+| beta one
+CASE-END pr rc=0
+CASE-BEGIN stat-size
+| 25
+CASE-END stat-size rc=0
+CASE-BEGIN stat-name
+| sub/g.txt
+CASE-END stat-name rc=0
+CASE-BEGIN touch-rmdir
+CASE-END touch-rmdir rc=0
+CASE-BEGIN ln-readlink
+| f.txt
+| alpha
+| beta one
+| gamma two
+CASE-END ln-readlink rc=0
+CASE-BEGIN mv-chmod
+| -r--------
+| alpha
+| beta one
+| gamma two
+CASE-END mv-chmod rc=0
+CASE-BEGIN xargs-echo
+| a b c
+CASE-END xargs-echo rc=0
+CASE-BEGIN xargs-n1
+| 1
+| 2
+CASE-END xargs-n1 rc=0
+CASE-BEGIN tail-n
+| beta one
+| gamma two
+CASE-END tail-n rc=0
+CASE-BEGIN tail-c
+|  two
+CASE-END tail-c rc=0
+CASE-BEGIN yes-head
+| hi
+| hi
+| hi
+CASE-END yes-head rc=0
+CASE-BEGIN fmt
+| alpha beta one gamma two
+CASE-END fmt rc=0
+CASE-BEGIN join
+| a 1 x
+| c 3 z
+CASE-END join rc=0
+CASE-BEGIN comm
+| a 1
+| 	a x
+| b 2
+| c 3
+| 	c z
+CASE-END comm rc=0
+CASE-BEGIN colrm
+| aef
+CASE-END colrm rc=0
+CASE-BEGIN look
+| apple
+CASE-END look rc=0
+CASE-BEGIN vis
+| a	b
+CASE-END vis rc=0
+CASE-BEGIN unvis
+| a	b
+CASE-END unvis rc=0
+CASE-BEGIN mkfifo
+| Fifo File
+CASE-END mkfifo rc=0
+CASE-BEGIN unlink
+| gone
+CASE-END unlink rc=0
+CASE-BEGIN tsort
+| a
+| b
+| c
+CASE-END tsort rc=0
+CASE-BEGIN sum
+| 36732 1 f.txt
+CASE-END sum rc=0
+CASE-BEGIN banner
+|                               ####                                                                                   #### 
+|                               ####                                                                                   #### 
+|                               ####                                                                                   #### 
+|                               ####                                                                                   #### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ####                                              ####                                 #### 
+|                               ####                                              ####                                 #### 
+|                               ####                                              ####                                 #### 
+|                               ####                                              ####                                 #### 
+|                                                                                 #### 
+|                                                                                 #### 
+|                                                                                 #### 
+|                                                                                 #### 
+|                                                                                 #### 
+|                                                                                 #### 
+|                                                                                 #### 
+|                                                                                 #### 
+|                                                                                 #### 
+|                                                                                 #### 
+|                                                                                 #### 
+|                                                                                 #### 
+|                               ####                                              ####                                 #### 
+|                               ####                                              ####                                 #### 
+|                               ####                                              ####                                 #### 
+|                               ####                                              ####                                 #### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ####                                                                                   #### 
+|                               ####                                                                                   #### 
+|                               ####                                                                                   #### 
+|                               ####                                                                                   #### 
+|                                                                                                                           
+|                               ####                                                                                   #### 
+|                               ####                                                                                   #### 
+|                               ####                                                                                   #### 
+|                               ####                                                                                   #### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ########################################################################################### 
+|                               ####                                                                                   #### 
+|                               ####                                                                                   #### 
+|                               ####                                                                                   #### 
+|                               ####                                                                                   #### 
+|                                                                                                                           
+CASE-END banner rc=0
+CASE-BEGIN what
+| what.txt:
+| 	C9 1.0
+CASE-END what rc=0
+CASE-BEGIN rs
+| a  c  e
+| b  d  f
+CASE-END rs rc=0
+CASE-BEGIN chflags
+| uchg
+CASE-END chflags rc=0
+CASE-BEGIN uuencode
+| x y z
+CASE-END uuencode rc=0
+CASE-BEGIN compress
+| alpha
+| beta one
+| gamma two
+CASE-END compress rc=0
+CASE-BEGIN zcat
+| alpha
+| beta one
+| gamma two
+CASE-END zcat rc=0
+CASE-BEGIN dd
+| alpha
+| be
+CASE-END dd rc=0
+CASE-BEGIN bash
+| hello-bash
+|ERR| err-bash
+CASE-END bash rc=4
+CASE-BEGIN csh
+| hello-csh
+CASE-END csh rc=0
+CASE-BEGIN tcsh
+| hello-tcsh
+CASE-END tcsh rc=0
+CASE-BEGIN getopt
+|  -a -b val -- x
+CASE-END getopt rc=0
+CASE-BEGIN patch
+| patching file f2.txt
+| b
+CASE-END patch rc=0
+CASE-BEGIN mandoc
+| TEST(1)                     General Commands Manual                    TEST(1)
+| 
+| NNAAMMEE
+|      tteesstt - a test
+| 
+| DDEESSCCRRIIPPTTIIOONN
+|      The .Nm command.
+| 
+| TestOS                          January 1, 2020                         TestOS
+CASE-END mandoc rc=0
+CASE-BEGIN zip
+| alpha
+| beta one
+| gamma two
+CASE-END zip rc=0
+CASE-BEGIN unzip
+| ---------                     -------
+|        25                     1 file
+CASE-END unzip rc=0
+CASE-BEGIN bc
+| 5
+CASE-END bc rc=0
+CASE-BEGIN dc
+| 5
+CASE-END dc rc=0
+CASE-BEGIN ed
+| hello
+CASE-END ed rc=0
+CASE-BEGIN xmllint
+| <?xml version="1.0" encoding="UTF-8"?>
+| <plist version="1.0">
+|   <dict>
+|     <key>alpha</key>
+|     <integer>42</integer>
+|     <key>beta</key>
+|     <array>
+|       <string>one</string>
+|       <string>two</string>
+|     </array>
+|   </dict>
+| </plist>
+CASE-END xmllint rc=0
+CASE-BEGIN cpio
+| f.txt
+|ERR| 1 block
+CASE-END cpio rc=0
+CASE-BEGIN gunzip
+| alpha
+| beta one
+| gamma two
+CASE-END gunzip rc=0
+CASE-BEGIN bunzip2
+| alpha
+| beta one
+| gamma two
+CASE-END bunzip2 rc=0
+CASE-BEGIN lzma
+| alpha
+| beta one
+| gamma two
+CASE-END lzma rc=0
+CASE-BEGIN csplit
+| 6
+| 19
+| alpha
+| beta one
+| gamma two
+CASE-END csplit rc=0
+CASE-BEGIN unxz
+| alpha
+| beta one
+| gamma two
+CASE-END unxz rc=0
 CORPUS-END

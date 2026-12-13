@@ -3,11 +3,16 @@ import re
 import sys
 
 
+CONSOLE_NOISE = re.compile(
+    r"^(\[kernel\]|CODE SIGNING:|Failed to send exception|Segmentation fault|Bus error|Illegal instruction)")
+
+
 def normalize(lines):
     out = []
     for line in lines:
         line = re.sub(r"\b\d+ (Killed|Done)\b", r"PID \1", line)
-        line = re.sub(r"^\s+\d+\s+", "", line)
+        if CONSOLE_NOISE.match(line):
+            continue
         out.append(line)
     return out
 

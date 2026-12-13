@@ -47,11 +47,12 @@ CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${.CURDIR}/src -I${.CURDIR} -I${.OBJDIR}
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -fuse-ld=${LD}
+LDFLAGS += -L${SYSROOT_DIR}/usr/lib/system -L${SYSROOT_DIR}/usr/lib -Wl,-search_paths_first
 
 AHDR = vi.h emacs.h common.h 
 ASRC = $(.CURDIR)/src/vi.c $(.CURDIR)/src/emacs.c $(.CURDIR)/src/common.c
 
-all: lib${LIB}.dylib
+all: lib${LIB}.dylib lib${LIB}.3.dylib
 
 .for f in emacs vi common
 ${f}.h: ${.CURDIR}/src/${f}.c
@@ -74,6 +75,14 @@ lib${LIB}.dylib: lib${LIB}.a
 	  -Wl,-force_load,${.OBJDIR}/lib${LIB}.a 
 	cp -f ${.OBJDIR}/lib${LIB}.dylib ${RAVYN_SDKROOT}/usr/lib/
 	cp -f ${.OBJDIR}/lib${LIB}.dylib ${SYSROOT_DIR}/usr/lib/
+
+lib${LIB}.3.dylib: lib${LIB}.a
+	${CC} ${LDFLAGS} -shared -o ${.TARGET} \
+	  -Wl,-install_name,/usr/lib/libedit.3.dylib \
+	  -Wl,-current_version,3.0 -Wl,-compatibility_version,2.0 \
+	  -Wl,-force_load,${.OBJDIR}/lib${LIB}.a
+	cp -f ${.OBJDIR}/lib${LIB}.3.dylib ${RAVYN_SDKROOT}/usr/lib/
+	cp -f ${.OBJDIR}/lib${LIB}.3.dylib ${SYSROOT_DIR}/usr/lib/
 
 .include <bsd.lib.mk>
 

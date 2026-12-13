@@ -2,7 +2,9 @@ SUBDIR =
 MK_WERROR = no
 
 LIB = util
+.PATH: ${.CURDIR}/../../usr.bin/du
 SRCS =  ExtentManager.cpp \
+	expand_number.c \
 	getmntopts.c \
 	humanize_number.c \
 	pidfile.c \
@@ -24,12 +26,22 @@ MAN = getmntopts.3 \
 
 CFLAGS = -ObjC --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -I${.CURDIR} -I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/spawn \
-        -I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern ${CFLAGS.${.TARGET}}
+        -I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern \
+        -include${RAVYN_SDKROOT}/usr/include/os/object.h ${CFLAGS.${.TARGET}}
 CXXFLAGS = -ObjC++ --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -I${.CURDIR} -I${ROOT_SOURCE_DIR}/Kernel/xnu/libsyscall/wrappers/spawn \
         -I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
         -fuse-ld=${LD}
+LDFLAGS += -L${SYSROOT_DIR}/usr/lib/system -L${SYSROOT_DIR}/usr/lib -Wl,-search_paths_first
+all: libutil.dylib
+
+libutil.dylib: libutil.a
+	${CXX} ${LDFLAGS} -dynamiclib -o ${.TARGET} \
+	    -Wl,-force_load,libutil.a \
+	    -Wl,-current_version,1.0.0 -Wl,-compatibility_version,1.0.0 \
+	    -Wl,-install_name,/usr/lib/libutil.dylib
+	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/libutil.dylib
 
 CFLAGS.tzlink.o = -I${ROOT_SOURCE_DIR}/Libraries/Libsystem/liblaunch \
         -include${RAVYN_SDKROOT}/usr/include/os/object.h

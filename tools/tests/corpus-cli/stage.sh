@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 SRC=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
-OUT=${1:-"$SRC/out/B3/corpus"}
+OUT=${1:-"$SRC/out/corpus-cli"}
 BIN=$OUT/bin
 rm -rf "$BIN"
 mkdir -p "$BIN"
