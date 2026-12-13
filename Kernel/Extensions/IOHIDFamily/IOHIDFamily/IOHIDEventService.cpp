@@ -28,6 +28,9 @@
 #include <IOKit/hid/IOHIDUsageTables.h>
 #include <IOKit/IOLib.h>
 #include <IOKit/usb/IOUSBHostFamily.h>
+#ifndef kUSBHostVendorIDAppleComputer
+#define kUSBHostVendorIDAppleComputer 0x05AC
+#endif
 #include <IOKit/hid/IOHIDEventServiceTypes.h>
 
 #include "IOHIDKeys.h"

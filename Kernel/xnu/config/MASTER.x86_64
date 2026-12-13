@@ -81,3 +81,4 @@ options     NO_NESTED_PMAP                  # <no_nested_pmap>
 options		HYPERVISOR				# Apple hypervisor kext support	# <hypervisor>
 
 options     CONFIG_MACH_APPROXIMATE_TIME
+

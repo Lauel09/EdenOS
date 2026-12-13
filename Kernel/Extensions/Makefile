@@ -8,13 +8,13 @@
 SUBDIR = IOPCIFamily IOStorageFamily msdosfs hfs AppleFileSystemDriver \
 	 RavynAHCIPort IOGraphics corecrypto pthread IOHIDFamily \
 	 RavynVirtIOHID RavynXHCIPort IOUSBFamily \
-	 IONetworkingFamily RavynVirtIONet RavynVirtIOConsole
+	 IONetworkingFamily RavynVirtIONet RavynVirtIOConsole IOSurface
 .else
 SUBDIR = AppleAPIC IOACPIFamily IOPCIFamily IOStorageFamily IOATAFamily \
 	 AppleIntelPIIXATA msdosfs hfs AppleFileSystemDriver RavynAHCIPort \
 	 IOGraphics corecrypto pthread IOHIDFamily ApplePS2Controller \
          RavynVirtIOHID RavynXHCIPort IOUSBFamily \
-	 IONetworkingFamily RavynVirtIONet RavynVirtIOConsole
+	 IONetworkingFamily RavynVirtIONet RavynVirtIOConsole IOSurface
 .endif
 
 # All 18 kexts must build on every host; only the prelinked cache is
@@ -35,7 +35,7 @@ all: kernelcache
   ${SYSROOT_DIR}/System/Library/Extensions
 	mkdir -p ${target_dir}
 .for kext in ${SUBDIR}
-	cp -fR ${.OBJDIR}/${kext}/${kext:S/IOGraphics/IOGOPFramebuffer/}.kext ${target_dir}/
+	cp -fR ${.OBJDIR}/${kext}/${kext:S/IOGraphics/IOGOPFramebuffer/:S/IOSurface/IOSurfaceRoot/}.kext ${target_dir}/
 .endfor
 	cp -fR ${.OBJDIR}/hfs/hfs_encodings/hfs_encodings.kext ${target_dir}/
 .endfor
@@ -66,7 +66,8 @@ kernelcache: ${SUBDIR}
 	${EXTENSIONS}/IOHIDFamily/IOHIDFamily.kext \
 	${EXTENSIONS}/IOUSBFamily/IOUSBFamily.kext \
 	${EXTENSIONS}/RavynXHCIPort/RavynXHCIPort.kext \
-	${EXTENSIONS}/RavynVirtIOConsole/RavynVirtIOConsole.kext
+	${EXTENSIONS}/RavynVirtIOConsole/RavynVirtIOConsole.kext \
+	${EXTENSIONS}/IOSurface/IOSurfaceRoot.kext
 	chmod 0644 ${.TARGET}.tmp
 	${LIPO} -create -output ${.OBJDIR}/${.TARGET} \
 	  -arch x86_64 ${.OBJDIR}/${.TARGET}.tmp

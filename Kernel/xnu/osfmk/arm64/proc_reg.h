@@ -1348,6 +1348,7 @@ typedef enum {
 	ESR_EC_SVC_32              = 0x11,
 	ESR_EC_SVC_64              = 0x15,
 	ESR_EC_MSR_TRAP            = 0x18,
+	ESR_EC_SME_TRAP            = 0x1d,
 	ESR_EC_IABORT_EL0          = 0x20,
 	ESR_EC_IABORT_EL1          = 0x21,
 	ESR_EC_PC_ALIGN            = 0x22,

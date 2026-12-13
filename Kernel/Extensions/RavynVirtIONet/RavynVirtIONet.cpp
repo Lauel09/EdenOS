@@ -23,6 +23,7 @@
 #include <IOKit/IOLib.h>
 #include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IODeviceMemory.h>
+#include <IOKit/IOInterruptEventSource.h>
 #include <IOKit/IOTimerEventSource.h>
 #include <IOKit/IOWorkLoop.h>
 #include <IOKit/pci/IOPCIDevice.h>
@@ -41,6 +42,7 @@
 #define PCI_CAP_ID_VNDR         0x09
 #define VIRTIO_PCI_CAP_COMMON   1
 #define VIRTIO_PCI_CAP_NOTIFY   2
+#define VIRTIO_PCI_CAP_ISR      3
 #define VIRTIO_PCI_CAP_DEVICE   4
 
 /* virtio_pci_common_cfg (spec 1.0 s4.1.4.1) */
@@ -68,7 +70,9 @@
 #define VQ_MAX                  256
 #define NET_HDR_LEN             10      /* virtio_net_hdr, no MRG_RXBUF */
 #define SLOT_SIZE               2048    /* hdr + max frame (1518) */
-#define POLL_INTERVAL_US        5000
+#define POLL_FAST_US            200
+#define POLL_IDLE_US            5000
+#define POLL_IRQ_FALLBACK_US    50000
 
 struct vring_desc {
     UInt64 addr;
@@ -101,9 +105,11 @@ private:
     IOPCIDevice            *fProvider;
     IOMemoryMap            *fCommonMap;
     IOMemoryMap            *fNotifyMap;
+    IOMemoryMap            *fIsrMap;
     IOMemoryMap            *fDeviceMap;
     volatile UInt8         *fCommon;
     volatile UInt8         *fNotify;
+    volatile UInt8         *fIsr;
     volatile UInt8         *fDevice;
     UInt32                  fNotifyMult;
     UInt8                   fMac[kIOEthernetAddressSize];
@@ -113,9 +119,11 @@ private:
     IONetworkInterface     *fInterface;
     IONetworkMedium        *fMedium;
     IOWorkLoop             *fWorkLoop;
+    IOInterruptEventSource *fInterrupt;
     IOTimerEventSource     *fTimer;
     IOLock                 *fLock;
     bool                    fStarted;
+    bool                    fIrqEnabled;
     UInt32                  fTxKicks;
     UInt32                  fRxDone;
     UInt32                  fTxDone;
@@ -126,9 +134,10 @@ private:
     bool setupQueue(struct virtQueue *q, UInt16 index, bool isRx);
     void freeQueue(struct virtQueue *q);
     void kick(UInt16 index);
-    void pollRx(void);
+    UInt32 pollRx(void);
     UInt32 pollTx(void);
-    UInt32 poll(void);
+    bool drainQueues(void);
+    static void interruptOccurred(OSObject *owner, IOInterruptEventSource *sender, int count);
     static void timerFired(OSObject *owner, IOTimerEventSource *sender);
 public:
     virtual bool init(OSDictionary *dict = 0) APPLE_KEXT_OVERRIDE;
@@ -154,8 +163,8 @@ bool RavynVirtIONet::init(OSDictionary *dict)
     if (!super::init(dict))
         return false;
     fProvider = 0;
-    fCommonMap = fNotifyMap = fDeviceMap = 0;
-    fCommon = fNotify = fDevice = 0;
+    fCommonMap = fNotifyMap = fIsrMap = fDeviceMap = 0;
+    fCommon = fNotify = fIsr = fDevice = 0;
     fNotifyMult = 0;
     bzero(fMac, sizeof(fMac));
     fLinkUp = false;
@@ -164,9 +173,11 @@ bool RavynVirtIONet::init(OSDictionary *dict)
     fInterface = 0;
     fMedium = 0;
     fWorkLoop = 0;
+    fInterrupt = 0;
     fTimer = 0;
     fLock = 0;
     fStarted = false;
+    fIrqEnabled = false;
     fTxKicks = 0;
     fRxDone = 0;
     fTxDone = 0;
@@ -235,7 +246,7 @@ RavynVirtIONet::mapCaps(IOPCIDevice *pci)
 
         if (pci->configRead8(cap) == PCI_CAP_ID_VNDR &&
             (id == VIRTIO_PCI_CAP_COMMON || id == VIRTIO_PCI_CAP_NOTIFY ||
-             id == VIRTIO_PCI_CAP_DEVICE)) {
+             id == VIRTIO_PCI_CAP_ISR || id == VIRTIO_PCI_CAP_DEVICE)) {
             UInt8 bar = pci->configRead8((UInt8)(cap + 4));
             UInt32 off = pci->configRead32((UInt8)(cap + 8));
             UInt32 mult = (id == VIRTIO_PCI_CAP_NOTIFY) ?
@@ -256,6 +267,9 @@ RavynVirtIONet::mapCaps(IOPCIDevice *pci)
                 fNotifyMap = map;
                 fNotify = (volatile UInt8 *)map->getVirtualAddress() + off;
                 fNotifyMult = mult;
+            } else if (id == VIRTIO_PCI_CAP_ISR) {
+                fIsrMap = map;
+                fIsr = (volatile UInt8 *)map->getVirtualAddress() + off;
             } else {
                 fDeviceMap = map;
                 fDevice = (volatile UInt8 *)map->getVirtualAddress() + off;
@@ -492,6 +506,7 @@ RavynVirtIONet::outputPacket(mbuf_t m, void *param)
     }
 
     IOLockLock(fLock);
+    pollTx();
     for (i = 0; i < q->qnum; i++) {
         slot = (UInt16)((q->availIdx + i) % q->qnum);
         if (!q->inUse[slot])
@@ -501,7 +516,7 @@ RavynVirtIONet::outputPacket(mbuf_t m, void *param)
         IOLockUnlock(fLock);
         return kIOReturnOutputStall;
     }
-    bzero(q->slotPtr[slot], NET_HDR_LEN + len);
+    bzero(q->slotPtr[slot], NET_HDR_LEN);
     if (mbuf_copydata(m, 0, len, q->slotPtr[slot] + NET_HDR_LEN) != 0) {
         IOLockUnlock(fLock);
         return kIOReturnOutputDropped;
@@ -531,7 +546,7 @@ RavynVirtIONet::outputPacket(mbuf_t m, void *param)
     return kIOReturnOutputSuccess;
 }
 
-void
+UInt32
 RavynVirtIONet::pollRx(void)
 {
     struct virtQueue *q = &fRxQ;
@@ -539,9 +554,10 @@ RavynVirtIONet::pollRx(void)
     volatile UInt16 *usedIdxp, *availIdxp;
     struct vring_used_elem *usedRing;
     UInt16 usedIdx, reposted = 0;
+    UInt32 queued = 0;
 
     if (!q->ring || !fInterface)
-        return;
+        return 0;
     avail = vringAvail(q);
     used = vringUsed(q);
     usedIdxp = (volatile UInt16 *)(used + 2);
@@ -551,7 +567,7 @@ RavynVirtIONet::pollRx(void)
     OSSynchronizeIO();
     usedIdx = *usedIdxp;
     if (usedIdx == q->lastUsed)
-        return;
+        return 0;
 
     while (q->lastUsed != usedIdx) {
         struct vring_used_elem *e = &usedRing[q->lastUsed % q->qnum];
@@ -569,10 +585,13 @@ RavynVirtIONet::pollRx(void)
             fRxDone++;
             if (m) {
                 if (mbuf_copyback(m, 0, frameLen,
-                        q->slotPtr[id] + NET_HDR_LEN, MBUF_WAITOK) == 0)
-                    fInterface->inputPacket(m, frameLen, 0, 0);
-                else
+                        q->slotPtr[id] + NET_HDR_LEN, MBUF_WAITOK) == 0) {
+                    fInterface->inputPacket(m, frameLen,
+                        IONetworkInterface::kInputOptionQueuePacket, 0);
+                    queued++;
+                } else {
                     freePacket(m);
+                }
             }
         }
         if (id < q->qnum) {
@@ -587,6 +606,7 @@ RavynVirtIONet::pollRx(void)
         *availIdxp = q->availIdx;
         kick(0);
     }
+    return queued;
 }
 
 UInt32
@@ -622,36 +642,62 @@ RavynVirtIONet::pollTx(void)
     return freed;
 }
 
-UInt32
-RavynVirtIONet::poll(void)
+bool
+RavynVirtIONet::drainQueues(void)
 {
+    UInt32 rxQueued = 0, txFreed = 0;
+
     if (!fStarted)
-        return 0;
-    pollRx();
-    return pollTx();
+        return false;
+    IOLockLock(fLock);
+    rxQueued = pollRx();
+    txFreed = pollTx();
+    IOLockUnlock(fLock);
+
+    /* Flush RX and service TX outside fLock so TCP ACKs can re-enter outputPacket. */
+    if (rxQueued && fInterface)
+        fInterface->flushInputQueue();
+    if (txFreed) {
+        IOOutputQueue *oq = getOutputQueue();
+        if (oq)
+            oq->service();
+    }
+    return (rxQueued != 0 || txFreed != 0);
+}
+
+void
+RavynVirtIONet::interruptOccurred(OSObject *owner,
+    IOInterruptEventSource *sender, int count)
+{
+    RavynVirtIONet *me = OSDynamicCast(RavynVirtIONet, owner);
+    (void)sender;
+    (void)count;
+    if (!me || !me->fStarted)
+        return;
+    if (me->fIsr) {
+        volatile UInt8 isr = *me->fIsr;
+        (void)isr;
+    }
+    while (me->drainQueues())
+        ;
 }
 
 void
 RavynVirtIONet::timerFired(OSObject *owner, IOTimerEventSource *sender)
 {
     RavynVirtIONet *me = OSDynamicCast(RavynVirtIONet, owner);
-    UInt32 freed;
+    bool active;
 
     if (!me)
         return;
     if (me->fPolls < 3)
         IOLog("RavynVirtIONet: poll #%u\n", (unsigned)me->fPolls);
     me->fPolls++;
-    IOLockLock(me->fLock);
-    freed = me->poll();
-    IOLockUnlock(me->fLock);
-    /* Outside fLock: service() may re-enter outputPacket, which locks it. */
-    if (freed) {
-        IOOutputQueue *oq = me->getOutputQueue();
-        if (oq)
-            oq->service();
-    }
-    sender->setTimeoutUS(POLL_INTERVAL_US);
+    active = me->drainQueues();
+    if (me->fIrqEnabled)
+        sender->setTimeoutUS(POLL_IRQ_FALLBACK_US);
+    else
+        sender->setTimeoutUS(active ? POLL_FAST_US : POLL_IDLE_US);
 }
 
 bool
@@ -770,15 +816,32 @@ RavynVirtIONet::start(IOService *provider)
         return false;
     }
 
+    /* Enable PCI interrupts on RX when ISR capability is available; fall
+     * back to adaptive polling if the platform cannot register an IRQ. */
+    if (fIsr) {
+        fInterrupt = IOInterruptEventSource::interruptEventSource(
+            this, RavynVirtIONet::interruptOccurred, fProvider, 0);
+        if (fInterrupt && fWorkLoop->addEventSource(fInterrupt) == kIOReturnSuccess) {
+            *(volatile UInt16 *)vringAvail(&fRxQ) = 0;
+            OSSynchronizeIO();
+            fInterrupt->enable();
+            fIrqEnabled = true;
+        } else if (fInterrupt) {
+            fInterrupt->release();
+            fInterrupt = 0;
+        }
+    }
+
     setLinkStatus(kIONetworkLinkValid | kIONetworkLinkActive, fMedium, 0);
     fStarted = true;
     if (getOutputQueue())
         getOutputQueue()->start();
-    fTimer->setTimeoutUS(POLL_INTERVAL_US);
+    fTimer->setTimeoutUS(fIrqEnabled ? POLL_IRQ_FALLBACK_US : POLL_IDLE_US);
     IOLog("RavynVirtIONet: ready mac=%02x:%02x:%02x:%02x:%02x:%02x "
-        "link=%d rxq=%u txq=%u\n",
+        "link=%d rxq=%u txq=%u irq=%d\n",
         fMac[0], fMac[1], fMac[2], fMac[3], fMac[4], fMac[5],
-        (int)fLinkUp, (unsigned)fRxQ.qnum, (unsigned)fTxQ.qnum);
+        (int)fLinkUp, (unsigned)fRxQ.qnum, (unsigned)fTxQ.qnum,
+        (int)fIrqEnabled);
     return true;
 }
 
@@ -786,6 +849,13 @@ void
 RavynVirtIONet::stop(IOService *provider)
 {
     fStarted = false;
+    if (fInterrupt) {
+        fInterrupt->disable();
+        if (fWorkLoop)
+            fWorkLoop->removeEventSource(fInterrupt);
+        fInterrupt->release();
+        fInterrupt = 0;
+    }
     if (fTimer) {
         fTimer->cancelTimeout();
         if (fWorkLoop)
@@ -813,6 +883,7 @@ RavynVirtIONet::stop(IOService *provider)
     freeQueue(&fTxQ);
     if (fCommonMap) { fCommonMap->release(); fCommonMap = 0; }
     if (fNotifyMap) { fNotifyMap->release(); fNotifyMap = 0; }
+    if (fIsrMap) { fIsrMap->release(); fIsrMap = 0; }
     if (fDeviceMap) { fDeviceMap->release(); fDeviceMap = 0; }
     super::stop(provider);
 }

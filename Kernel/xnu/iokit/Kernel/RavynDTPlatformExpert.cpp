@@ -34,6 +34,9 @@ extern char LowResetVectorBase;	/* start.s reset-vector entry */
 #include <libkern/c++/OSDictionary.h>
 #include <libkern/c++/OSUnserialize.h>
 #include <pexpert/arm64/ravyn_early_trace.h>
+#include <IOKit/IOKitKeys.h>
+#include <libkern/crypto/sha1.h>
+#include <uuid/uuid.h>
 #include "RavynDTPlatformExpert.h"
 
 #define super IODTPlatformExpert
@@ -56,6 +59,82 @@ RavynDTPlatformExpert::probe(IOService *provider, SInt32 *score)
 	return this;
 }
 
+/* Lane F16: publish IOPlatformUUID. Apple's publish lives in
+ * IOPlatformExpert::registerNVRAMController, which never runs here (no
+ * DT NVRAM controller in the plain kernel), so gethostuuid() waits
+ * forever and CFPreferences ByHost domains hang. Sources in order:
+ * /options "platform-uuid" (Apple firmware DT), /chosen
+ * unique-chip-id+chip-id (Apple embedded derivation), else SHA1 of
+ * the DT root "model" (QEMU virt fallback, stable per machine type;
+ * real machines hit one of the first two). */
+static void
+ravynPublishPlatformUUID(RavynDTPlatformExpert *expert, IOService *provider)
+{
+	OSString *string = NULL;
+	uuid_string_t uuidStr;
+	IORegistryEntry *entry;
+
+	entry = IORegistryEntry::fromPath("/options", gIODTPlane);
+	if (entry) {
+		OSData *data = OSDynamicCast(OSData, entry->getProperty("platform-uuid"));
+		if (data && data->getLength() == sizeof(uuid_t)) {
+			uuid_unparse((uint8_t *)data->getBytesNoCopy(), uuidStr);
+			string = OSString::withCString(uuidStr);
+		}
+		entry->release();
+	}
+	if (!string) {
+		entry = IORegistryEntry::fromPath("/chosen", gIODTPlane);
+		if (entry) {
+			OSData *d1 = OSDynamicCast(OSData, entry->getProperty("unique-chip-id"));
+			OSData *d2 = OSDynamicCast(OSData, entry->getProperty("chip-id"));
+			if (d1 && d1->getLength() == 8 && d2 && d2->getLength() == 4) {
+				SHA1_CTX ctx;
+				uint8_t digest[SHA_DIGEST_LENGTH];
+				const uuid_t space = { 0xA6, 0xDD, 0x4C, 0xCB, 0xB5, 0xE8, 0x4A, 0xF5, 0xAC, 0xDD, 0xB6, 0xDC, 0x6A, 0x05, 0x42, 0xB8 };
+				SHA1Init(&ctx);
+				SHA1Update(&ctx, space, sizeof(space));
+				SHA1Update(&ctx, d1->getBytesNoCopy(), d1->getLength());
+				SHA1Update(&ctx, d2->getBytesNoCopy(), d2->getLength());
+				SHA1Final(digest, &ctx);
+				digest[6] = (digest[6] & 0x0F) | 0x50;
+				digest[8] = (digest[8] & 0x3F) | 0x80;
+				uuid_unparse(digest, uuidStr);
+				string = OSString::withCString(uuidStr);
+			}
+			entry->release();
+		}
+	}
+	if (!string) {
+		SHA1_CTX ctx;
+		uint8_t digest[SHA_DIGEST_LENGTH];
+		const uuid_t space = { 0x2A, 0x06, 0x19, 0x90, 0xD3, 0x8D, 0x44, 0x40, 0xA1, 0x39, 0xC4, 0x97, 0x70, 0x37, 0x65, 0xAC };
+		const char *model = "ravyn-dt";
+		OSString *m = NULL;
+		entry = IORegistryEntry::fromPath("/", gIODTPlane);
+		if (entry) {
+			m = OSDynamicCast(OSString, entry->getProperty("model"));
+			if (m && m->getCStringNoCopy()) model = m->getCStringNoCopy();
+		}
+		SHA1Init(&ctx);
+		SHA1Update(&ctx, space, sizeof(space));
+		SHA1Update(&ctx, (const uint8_t *)model, strlen(model) + 1);
+		SHA1Final(digest, &ctx);
+		digest[6] = (digest[6] & 0x0F) | 0x50;
+		digest[8] = (digest[8] & 0x3F) | 0x80;
+		uuid_unparse(digest, uuidStr);
+		string = OSString::withCString(uuidStr);
+		if (entry) entry->release();
+	}
+	if (string) {
+		if (provider) provider->setProperty(kIOPlatformUUIDKey, string);
+		expert->setProperty(kIOPlatformUUIDKey, string);
+		IOService::publishResource(kIOPlatformUUIDKey, string);
+		IOLog("RavynDTPlatformExpert: IOPlatformUUID %s\n", uuidStr);
+		string->release();
+	}
+}
+
 bool
 RavynDTPlatformExpert::start(IOService *provider)
 {
@@ -72,6 +151,7 @@ RavynDTPlatformExpert::start(IOService *provider)
 		 * the matched state, or serviceMatching("IOPlatformExpert")
 		 * never finds it (IOSecureBSDRoot waits the full 30s). */
 		registerService();
+		ravynPublishPlatformUUID(this, provider);	/* lane F16 */
 		startSMPs();	/* lane A2g: PSCI-start secondary CPUs */
 	}
 	return ok;

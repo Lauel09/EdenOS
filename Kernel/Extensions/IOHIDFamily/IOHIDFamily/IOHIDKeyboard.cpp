@@ -36,6 +36,10 @@
 #include <IOKit/hid/IOHIDPrivateKeys.h>
 #include <IOKit/usb/IOUSBHostFamily.h>
 
+#ifndef kUSBHostVendorIDAppleComputer
+#define kUSBHostVendorIDAppleComputer 0x05AC
+#endif
+
 #include "IOHIDKeyboard.h"
 #include "IOHIDKeys.h"
 #include "IOHIDElement.h"

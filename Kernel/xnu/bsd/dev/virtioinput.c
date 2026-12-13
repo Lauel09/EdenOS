@@ -36,6 +36,9 @@
  * <vm/pmap.h> hides it; decl arm/pmap.h:410). Declared here. */
 extern vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
 extern vm_offset_t pmap_extract(pmap_t pmap, vm_map_offset_t va);
+#if defined(__x86_64__)
+extern ppnum_t pmap_find_phys(pmap_t map, addr64_t va);
+#endif
 
 #define VIRTIO_IN_VENDOR	0x1af4
 #define VIRTIO_ID_INPUT		18	/* virtio device type */
@@ -367,8 +370,13 @@ virtio_setup_device(struct virtio_device *vd, vm_offset_t ecam)
 		ravyn_klog(KLOG_ERROR, "virtioinput: DMA page alloc failed\n");
 		return -1;
 	}
+#if defined(__x86_64__)
+	vd->ring_phys = (vm_offset_t)pmap_find_phys(kernel_pmap, vd->ring_page) * PAGE_SIZE;
+	vd->ev_phys = (vm_offset_t)pmap_find_phys(kernel_pmap, vd->ev_page) * PAGE_SIZE;
+#else
 	vd->ring_phys = pmap_extract(kernel_pmap, vd->ring_page);
 	vd->ev_phys = pmap_extract(kernel_pmap, vd->ev_page);
+#endif
 	if (vd->ring_phys == 0 || vd->ev_phys == 0) {
 		ravyn_klog(KLOG_ERROR, "virtioinput: pmap_extract failed\n");
 		return -1;

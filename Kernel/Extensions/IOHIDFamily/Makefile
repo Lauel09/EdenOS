@@ -23,21 +23,17 @@ SRCS = \
         IOHIDFamily/IOHIDEvent.cpp \
         IOHIDFamily/IOHIDFamilyPrivate.cpp \
         IOHIDFamily/IOHIDResource.cpp \
-        IOHIDFamily/IOHIDDeviceMeta.cpp
+        IOHIDFamily/IOHIDDevice.cpp
 
-# W2 (CANON Phase 4A): arm64 also builds the modern IOHIDEventService stack
-# (dispatch -> IOHIDEventServiceUserClient queues -> hidd). x86_64 keeps the
-# legacy SRCS above unchanged. File set mirrors REAL_SRCS in
-# IOHIDSystem/Makefile minus duplicates already in SRCS.
-.if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
-# IOHIDDevice.cpp (below) now compiles, so the metaclass-only shim in the
-# common SRCS would duplicate its symbols; x86_64 keeps the shim.
-SRCS := ${SRCS:NIOHIDFamily/IOHIDDeviceMeta.cpp}
+# W2 (CANON Phase 4A): the modern IOHIDEventService stack
+# (dispatch -> IOHIDEventServiceUserClient queues -> hidd) builds on both
+# arches; IOHIDDevice.cpp (common SRCS) needs its classes on x86_64 too.
+# File set mirrors REAL_SRCS in IOHIDSystem/Makefile minus duplicates
+# already in SRCS.
 SRCS += \
 	IOHIDFamily/IOHIDEventServiceFastPathUserClient.cpp \
 	IOHIDFamily/IOHIDEventServiceUserClient.cpp \
 	IOHIDFamily/IOHIDLibUserClient.cpp \
-	IOHIDFamily/IOHIDDevice.cpp \
 	IOHIDFamily/IOHIDEventQueue.cpp \
 	IOHIDSystem/IOHIDDescriptorParser/HIDGetButtonCaps.c \
 	IOHIDSystem/IOHIDDescriptorParser/HIDGetCaps.c \
@@ -95,7 +91,6 @@ SRCS += \
 	IOHIDSystem/IOHITabletPointer.cpp \
 	IOHIDFamily/IOHIDEventServiceQueue.cpp \
 	IOHIDFamily/IOHIDEventService.cpp
-.endif
 
 CSTD = none
 CXXSTD = none
@@ -112,6 +107,7 @@ CFLAGS = -Wno-implicit-int-conversion -Wno-sign-conversion \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/bsd \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/libkern \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk \
+	-I${ROOT_SOURCE_DIR}/Kernel/xnu/iokit \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/san \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/security \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/osfmk \

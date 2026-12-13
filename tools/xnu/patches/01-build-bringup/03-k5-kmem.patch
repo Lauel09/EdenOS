@@ -1,0 +1,130 @@
+diff --git a/osfmk/kern/zalloc.c b/osfmk/kern/zalloc.c
+index 9edf8c5..365c1e4 100644
+--- a/osfmk/kern/zalloc.c
++++ b/osfmk/kern/zalloc.c
+@@ -404,6 +404,7 @@ __security_const_late struct {
+ 
+ __startup_data static struct mach_vm_range  zone_map_range;
+ __startup_data static vm_map_size_t         zone_meta_size;
++SECURITY_READ_ONLY_LATE(vm_size_t)          zone_map_va_size = ZONE_MAP_VA_SIZE;
+ __startup_data static vm_map_size_t         zone_bits_size;
+ __startup_data static vm_map_size_t         zone_xtra_size;
+ #if HAS_MTE
+@@ -10083,6 +10084,27 @@ zone_set_map_sizes(void)
+ 		zsize = ZONE_MAP_MAX;
+ 	}
+ 
++	/*
++	 * Size the zone VA reservation from the actual largest free hole in
++	 * kernel_map and real RAM, rather than assuming the platform's maximum
++	 * VA ceiling always fits. Reserve at most 1/3 of the largest hole so
++	 * zone_meta, compressor, kmem_io, ptr, and data ranges always fit
++	 * without underflowing free_size in kmem_add_extra_claims().
++	 */
++	extern vm_map_size_t kmem_largest_free_hole(void);
++	vm_map_size_t max_hole = kmem_largest_free_hole();
++	vm_size_t va_size = ZONE_MAP_VA_SIZE;
++	if (max_hole > 0 && va_size > (vm_size_t)(max_hole / 3)) {
++		va_size = trunc_page((vm_size_t)(max_hole / 3));
++		if (va_size < CONFIG_ZONE_MAP_MIN && max_hole / 2 >= CONFIG_ZONE_MAP_MIN) {
++			va_size = CONFIG_ZONE_MAP_MIN;
++		}
++	}
++	if (zsize > va_size / 2) {
++		zsize = trunc_page(va_size / 2);
++	}
++	zone_map_va_size = va_size;
++
+ 	zone_pages_wired_max = (uint32_t)atop(trunc_page(zsize));
+ 
+ 
+@@ -10090,7 +10112,7 @@ zone_set_map_sizes(void)
+ 	 * Declare restrictions on zone max
+ 	 */
+ 	vm_offset_t vm_submap_size = round_page(
+-		(submap_ratios[Z_SUBMAP_IDX_VM] * ZONE_MAP_VA_SIZE) /
++		(submap_ratios[Z_SUBMAP_IDX_VM] * zone_map_va_size) /
+ 		zone_submap_ratios_denom()) +
+ 	    zone_submap_left_guard_size(Z_SUBMAP_IDX_VM) +
+ 	    zone_submap_right_guard_size(Z_SUBMAP_IDX_VM);
+@@ -10104,7 +10126,7 @@ zone_set_map_sizes(void)
+ 	vm_submap_restriction_size_debug = vm_submap_size;
+ #endif /* MACH_ASSERT */
+ 
+-	zone_meta_size = round_page(atop(ZONE_MAP_VA_SIZE) *
++	zone_meta_size = round_page(atop(zone_map_va_size) *
+ 	    sizeof(struct zone_page_metadata)) + ZONE_GUARD_SIZE * 2;
+ 
+ 	static_assert(ZONE_MAP_MAX / (CHAR_BIT * KALLOC_MINSIZE) <=
+@@ -10136,7 +10158,9 @@ STARTUP(KMEM, STARTUP_RANK_FIRST, zone_set_map_sizes);
+  * store the range of early pmap memory that was stolen to bootstrap the
+  * necessary VM zones.
+  */
+-KMEM_RANGE_REGISTER_STATIC(zones, &zone_map_range, ZONE_MAP_VA_SIZE);
++KMEM_RANGE_REGISTER_DYNAMIC(zones, &zone_map_range, ^{
++	return (vm_map_size_t)zone_map_va_size;
++});
+ KMEM_RANGE_REGISTER_DYNAMIC(zone_meta, &zone_info.zi_meta_range, ^{
+ 	return zone_meta_size + zone_bits_size + zone_xtra_size;
+ });
+@@ -10149,7 +10173,7 @@ __startup_func
+ static void
+ zone_init(void)
+ {
+-	vm_size_t           remaining_size = ZONE_MAP_VA_SIZE;
++	vm_size_t           remaining_size = zone_map_va_size;
+ 	mach_vm_offset_t    submap_min = 0;
+ 	uint64_t            denom = zone_submap_ratios_denom();
+ 	/*
+diff --git a/osfmk/vm/vm_kern.c b/osfmk/vm/vm_kern.c
+index 34de1af..fc132a6 100644
+--- a/osfmk/vm/vm_kern.c
++++ b/osfmk/vm/vm_kern.c
+@@ -2869,6 +2869,35 @@ kmem_insert_entry(vm_map_address_t start, vm_map_address_t end, bool guard)
+ 	vm_entry_unlock_exclusive(kernel_map, entry);
+ }
+ 
++__startup_func
++vm_map_size_t
++kmem_largest_free_hole(void)
++{
++	vm_map_store_rsv_t   rsv = { };
++	vm_map_size_t        largest = 0;
++	struct mach_vm_range range = {
++		vm_map_min(kernel_map),
++		vm_map_max(kernel_map),
++	};
++
++	vm_map_ilk_lock(kernel_map);
++	while (vm_map_store_find_space(kernel_map, range,
++	    VM_MAP_KERNEL_FLAGS_NONE, PAGE_SIZE, 0, &rsv) == KERN_SUCCESS) {
++		vm_map_size_t hole_size = vm_map_store_lookup_hole(kernel_map,
++		    vmsr_start(rsv), vm_map_max(kernel_map));
++		if (hole_size == 0) {
++			break;
++		}
++		if (hole_size > largest) {
++			largest = hole_size;
++		}
++		range.min_address = vmsr_start(rsv) + hole_size;
++	}
++	vm_map_ilk_unlock(kernel_map);
++
++	return largest;
++}
++
+ __attribute__((always_inline))
+ static struct mach_vm_range
+ kmem_fuzz_start(void)
+@@ -3043,7 +3072,10 @@ kmem_add_extra_claims(struct mach_vm_range km_range)
+ 			sp_i.kc_size, /* known_last */ false);
+ 	}
+ 	assert((total_claims & PAGE_MASK) == 0);
+-
++	if (total_claims >= free_size) {
++		panic("kmem_add_extra_claims: static claims %#llx >= free_size %#llx",
++		    (uint64_t)total_claims, (uint64_t)free_size);
++	}
+ 
+ 	free_size -= total_claims;
+ 

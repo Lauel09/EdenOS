@@ -32,7 +32,7 @@ DATAFILES = \
 	ttydefaults.h ttydev.h  types.h ubc.h ucontext.h ucred.h uio.h un.h unistd.h unpcb.h \
 	user.h utfconv.h utsname.h vadvise.h vcmd.h \
 	vm.h vmmeter.h vmparam.h vnioctl.h vnode.h vnode_if.h vstat.h wait.h xattr.h \
-	_select.h _structs.h _types.h _endian.h domain.h protosw.h \
+	_select.h _structs.h _types.h _endian.h __endian.h domain.h protosw.h \
 	spawn.h timex.h commpage.h log_data.h
 
 # Installs header file for DriverKit drivers -
@@ -129,7 +129,7 @@ KERNELFILES = \
 	sysctl.h syslimits.h syslog.h systm.h sys_domain.h  time.h \
 	types.h ubc.h ucontext.h ucred.h uio.h un.h unistd.h unpcb.h \
 	utfconv.h vm.h vmparam.h vnode.h vnode_if.h xattr.h \
-	_select.h _structs.h _types.h _endian.h protosw.h domain.h \
+	_select.h _structs.h _types.h _endian.h __endian.h protosw.h domain.h \
 	kpi_mbuf.h kpi_socket.h kpi_socketfilter.h \
 	ttycom.h termios.h msg.h \
 	wait.h \

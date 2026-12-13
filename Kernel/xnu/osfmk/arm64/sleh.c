@@ -142,6 +142,7 @@ static void handle_abort(arm_saved_state_t *, uint32_t, vm_offset_t, vm_offset_t
 static void handle_user_trapped_instruction32(arm_saved_state_t *, uint32_t esr) __dead2;
 
 static void handle_simd_trap(arm_saved_state_t *, uint32_t esr) __dead2;
+static void handle_sme_trap(arm_saved_state_t *, uint32_t esr) __dead2;
 
 extern void mach_kauth_cred_uthread_update(void);
 void   mach_syscall_trace_exit(unsigned int retval, unsigned int call_number);
@@ -646,6 +647,10 @@ sleh_synchronous(arm_context_t *context, uint32_t esr, vm_offset_t far)
 
 	case ESR_EC_TRAP_SIMD_FP:
 		handle_simd_trap(state, esr);
+		__builtin_unreachable();
+
+	case ESR_EC_SME_TRAP:
+		handle_sme_trap(state, esr);
 		__builtin_unreachable();
 
 	case ESR_EC_ILLEGAL_INSTR_SET:
@@ -1585,6 +1590,26 @@ handle_simd_trap(arm_saved_state_t *state, uint32_t esr)
 	if (PSR64_IS_KERNEL(get_saved_state_cpsr(state))) {
 		panic("ESR (0x%x) for SIMD trap from userland, actually came from kernel?", esr);
 	}
+
+	COPYIN(get_saved_state_pc(state), (char *)&instr, sizeof(instr));
+	codes[1] = instr;
+
+	exception_triage(exception, codes, numcodes);
+	__builtin_unreachable();
+}
+
+static void
+handle_sme_trap(arm_saved_state_t *state, uint32_t esr)
+{
+	exception_type_t           exception = EXC_BAD_INSTRUCTION;
+	mach_exception_data_type_t codes[2]  = {EXC_ARM_UNDEFINED};
+	mach_msg_type_number_t     numcodes  = 2;
+	uint32_t                   instr     = 0;
+
+	if (PSR64_IS_KERNEL(get_saved_state_cpsr(state))) {
+		panic_with_thread_kernel_state("SME access trap (EC 0x1d) from kernel", state);
+	}
+	(void)esr;
 
 	COPYIN(get_saved_state_pc(state), (char *)&instr, sizeof(instr));
 	codes[1] = instr;

@@ -7,7 +7,7 @@ include $(MakeInc_cmd)
 include $(MakeInc_def)
 
 DATAFILES = \
-	endian.h fasttrap_isa.h param.h \
+	endian.h _endian.h fasttrap_isa.h param.h \
 	profile.h signal.h limits.h _limits.h \
 	types.h vmparam.h _types.h _param.h \
 	_mcontext.h
@@ -19,7 +19,7 @@ PRIVATE_DATAFILES = \
 	disklabel.h
 
 KERNELFILES = \
-	endian.h param.h \
+	endian.h _endian.h param.h \
 	profile.h signal.h limits.h _limits.h \
 	types.h vmparam.h _types.h _param.h \
 	_mcontext.h
