@@ -1,0 +1,26 @@
+CTP-BEGIN
+CTP font=1 size=24.000 glyphs=2252 asc=18.480 desc=5.520 lead=0.000
+CTP line=1 width=136.945 asc=18.480 desc=5.520 lead=0.000 range=0,13
+CTP opt offset=1 indexFor=1
+CTP offset i=0 off=0.000 sec=0.000
+CTP offset i=5 off=54.691 sec=54.691
+CTP offset i=12 off=130.277 sec=130.277
+CTP indexAt x=0.0 idx=0
+CTP indexAt x=20.0 idx=1
+CTP opt truncated=1
+CTP trunc t=0 w=60 width=53.344 range=0,13
+CTP trunc t=0 w=100 width=88.922 range=0,13
+CTP trunc t=1 w=60 width=56.016 range=0,13
+CTP trunc t=1 w=100 width=81.363 range=0,12
+CTP trunc t=2 w=60 width=44.004 range=0,13
+CTP trunc t=2 w=100 width=89.355 range=0,13
+CTP opt framesetter=1 suggest=1 frame=1 lines=1 origins=1 visible=1
+CTP suggest w=117.375 h=174.000 fit=0,55
+CTP frame=1 lines=6 visible=0,55
+CTP fline 0 w=110.719 range=0,10 origin=0.000,177.000
+CTP fline 1 w=110.719 range=10,10 origin=0.000,148.000
+CTP fline 2 w=124.043 range=20,11 origin=0.000,119.000
+CTP fline 3 w=89.379 range=31,9 origin=0.000,90.000
+CTP fline 4 w=100.980 range=40,9 origin=0.000,61.000
+CTP fline 5 w=62.695 range=49,6 origin=0.000,32.000
+CTP-END

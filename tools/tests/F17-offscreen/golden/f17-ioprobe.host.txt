@@ -1,0 +1,40 @@
+IOP-BEGIN
+IOP fixed src=1 count=1
+IOP fixed type=public.png
+IOP props count=6
+IOP prop PixelHeight=2
+IOP prop ColorModel=RGB
+IOP prop HasAlpha=?
+IOP prop {PNG}={dict}
+IOP prop PixelWidth=2
+IOP prop Depth=8
+IOP fixed W=2 H=2 BPC=8 BPP=32 BPR=8 alpha=3 model=1 big=0
+IOP fixed bytes=16 fnv=7db6be57
+IOP enc dest=1 img=1
+IOP enc ok=1 bytes=189
+IOP rt src=1 count=1
+IOP props count=8
+IOP prop {Exif}={dict}
+IOP prop ProfileName=sRGB IEC61966-2.1
+IOP prop ColorModel=RGB
+IOP prop PixelHeight=24
+IOP prop Depth=8
+IOP prop HasAlpha=?
+IOP prop {PNG}={dict}
+IOP prop PixelWidth=32
+IOP rt W=32 H=24 BPC=8 BPP=32 BPR=128 alpha=3 model=1 big=0
+IOP rt bytes=3072 fnv=f1048985
+IOP destids count=22
+IOP destid public.jpeg
+IOP destid public.png
+IOP destid com.compuserve.gif
+IOP destid public.tiff
+IOP destid public.jpeg-2000
+IOP destid com.apple.atx
+IOP destid org.khronos.ktx
+IOP destid org.khronos.ktx2
+IOP destid org.khronos.astc
+IOP destid com.microsoft.dds
+IOP destid public.heic
+IOP destid public.heics
+IOP-END

@@ -1,0 +1,16 @@
+IOSURF-BEGIN
+IOSURF create=1 idne0=1 typeidne0=1
+IOSURF W=64 H=48 BPE=4 BPR=256 ALLOC=16384 FMT=42475241 PLANES=0 SEED0=0
+IOSURF plane0 W=64 H=48 BPR=256 BPE=4 baseSame=1
+IOSURF lockW r=0 seed=1 basene0=1
+IOSURF unlockW r=0 seed=1 getseed=1
+IOSURF lockR r=0 seed=1
+IOSURF unlockR r=0 seed=1
+IOSURF lockW2 seed=2 unlockW2 seed=2
+IOSURF portne0=1
+IOSURF machport lookup=1 sameid=1
+IOSURF machport pixel=11223344 lockseed=2
+IOSURF lookupByID=1 sameid=1
+IOSURF lockNull r=e00002c2 unlockNull r=e00002c2 lookupBadNull=1 lookupID0Null=1 createPortNull0=1 nullW=0
+IOSURF odd65 create=1 BPR=384 ALLOC=16384
+IOSURF-END

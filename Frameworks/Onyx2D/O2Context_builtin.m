@@ -184,7 +184,7 @@ void O2DContextClipAndFillEdges(O2Context_builtin *self,int fillRuleMask);
 
 -(void)endTransparencyLayer {
    O2LayerRef layer=O2LayerRetain([self->_layerStack lastObject]);
-   
+
    O2ContextRestoreGState(self);
    [self->_layerStack removeLastObject];
 
@@ -192,11 +192,20 @@ void O2DContextClipAndFillEdges(O2Context_builtin *self,int fillRuleMask);
 
    if (O2ContextCurrentGState(self)->_shadowKernel) {
     O2Surface *shadow=[self createSurfaceWithWidth:O2ImageGetWidth(_surface) height:O2ImageGetHeight(_surface)];
-   
-    O2SurfaceGaussianBlur(shadow,O2LayerGetSurface(layer),O2ContextCurrentGState(self)->_shadowKernel,O2ContextCurrentGState(self)->_shadowColor);
-    O2ContextDrawImage(self,O2RectMake(O2ContextCurrentGState(self)->_shadowOffset.width,O2ContextCurrentGState(self)->_shadowOffset.height,size.width,size.height),shadow);
+    O2GState *shadowState=O2ContextCurrentGState(self);
+    O2Size shadowOffset=shadowState->_shadowOffset;
+    O2GaussianKernelRef kernel=O2GaussianKernelRetain((O2GaussianKernelRef)shadowState->_shadowKernel);
+    O2ColorRef shadowColor=O2ColorRetain(shadowState->_shadowColor);
+
+    O2ContextSaveGState(self);
+    [O2ContextCurrentGState(self) setShadowOffset:O2SizeZero blur:0. color:nil];
+    O2SurfaceGaussianBlur(shadow,O2LayerGetSurface(layer),kernel,shadowColor);
+    O2ContextDrawImage(self,O2RectMake(shadowOffset.width,shadowOffset.height,size.width,size.height),shadow);
+    O2ContextRestoreGState(self);
+    O2GaussianKernelRelease(kernel);
+    O2ColorRelease(shadowColor);
    }
-   
+
    O2ContextDrawLayerInRect(self,O2RectMake(0,0,size.width,size.height),layer);
    O2LayerRelease(layer);
 }

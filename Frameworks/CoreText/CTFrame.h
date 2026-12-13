@@ -1,0 +1,17 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#import <CoreText/CoreTextExport.h>
+#import <CoreText/CTLine.h>
+#import <CoreGraphics/CGPath.h>
+#import <CoreFoundation/CFArray.h>
+
+typedef struct __CTFrame *CTFrameRef;
+
+CORETEXT_EXPORT CFTypeID CTFrameGetTypeID(void);
+CORETEXT_EXPORT CFArrayRef CTFrameGetLines(CTFrameRef frame);
+CORETEXT_EXPORT void CTFrameGetLineOrigins(CTFrameRef frame, CFRange range, CGPoint origins[]);
+CORETEXT_EXPORT CGPathRef CTFrameGetPath(CTFrameRef frame);
+CORETEXT_EXPORT CFRange CTFrameGetStringRange(CTFrameRef frame);
+CORETEXT_EXPORT CFRange CTFrameGetVisibleStringRange(CTFrameRef frame);
+CORETEXT_EXPORT CFDictionaryRef CTFrameGetFrameAttributes(CTFrameRef frame);
+CORETEXT_EXPORT CTFrameRef CTFrameRetain(CTFrameRef frame);
+CORETEXT_EXPORT void CTFrameRelease(CTFrameRef frame);

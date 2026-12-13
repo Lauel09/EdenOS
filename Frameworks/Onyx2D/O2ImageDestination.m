@@ -53,8 +53,16 @@ CFTypeID O2ImageDestinationGetTypeID(void) {
 }
 
 CFArrayRef O2ImageDestinationCopyTypeIdentifiers(void) {
-   O2UnimplementedFunction();
-   return NULL;
+   CFMutableArrayRef result=CFArrayCreateMutable(NULL,0,&kCFTypeArrayCallBacks);
+
+   if(result==NULL)
+    return NULL;
+#ifdef LIBJPEG_PRESENT
+   CFArrayAppendValue(result,CFSTR("public.jpeg"));
+#endif
+   CFArrayAppendValue(result,CFSTR("public.png"));
+   CFArrayAppendValue(result,CFSTR("public.tiff"));
+   return result;
 }
 
 

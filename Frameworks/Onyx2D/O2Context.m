@@ -1156,11 +1156,21 @@ void O2ContextFillEllipseInRect(O2ContextRef self,O2Rect rect) {
    O2ContextFillPath(self);
 }
 
+static BOOL O2ContextHasShadow(O2ContextRef self) {
+   return O2ContextCurrentGState(self)->_shadowKernel!=NULL;
+}
+
 void O2ContextDrawPath(O2ContextRef self,O2PathDrawingMode pathMode) {
    if(self==nil)
     return;
 
-   [self drawPath:pathMode];
+   if(O2ContextHasShadow(self)){
+    O2ContextBeginTransparencyLayer(self,NULL);
+    [self drawPath:pathMode];
+    O2ContextEndTransparencyLayer(self);
+   }
+   else
+    [self drawPath:pathMode];
 }
 
 void O2ContextStrokePath(O2ContextRef self) {
@@ -1299,7 +1309,13 @@ void O2ContextDrawImage(O2ContextRef self,O2Rect rect,O2ImageRef image) {
    if(self==nil)
     return;
 
-   [self drawImage:image inRect:rect];
+   if(O2ContextHasShadow(self)){
+    O2ContextBeginTransparencyLayer(self,NULL);
+    [self drawImage:image inRect:rect];
+    O2ContextEndTransparencyLayer(self);
+   }
+   else
+    [self drawImage:image inRect:rect];
 }
 
 void O2ContextDrawLayerAtPoint(O2ContextRef self,O2Point point,O2LayerRef layer) {

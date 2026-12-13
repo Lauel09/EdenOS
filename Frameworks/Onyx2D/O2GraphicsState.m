@@ -456,7 +456,9 @@ void O2GStateSetAlpha(O2GState *self,float alpha){
    [_shadowColor release];
    _shadowColor=color;
    O2GaussianKernelRelease(_shadowKernel);
-   _shadowKernel=(_shadowColor==nil)?NULL:O2CreateGaussianKernelWithDeviation(blur);
+   /* CG blur b has an effective Gaussian sigma of ~0.469*b (measured on the
+      host for b=2..40; the kernel needs a positive deviation). */
+   _shadowKernel=(_shadowColor==nil)?NULL:O2CreateGaussianKernelWithDeviation(blur>0.0f?blur*0.469f:0.5f);
 }
 
 -(void)setShadowOffset:(O2Size)offset blur:(float)blur {

@@ -11,6 +11,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Onyx2D/O2ImageSource_PNG.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSData.h>
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSNumber.h>
+#import <string.h>
 #import <Onyx2D/O2zlib.h>
 #import <Onyx2D/O2DataProvider.h>
 #import <Onyx2D/O2ColorSpace.h>
@@ -684,6 +687,67 @@ unsigned char *stbi_png_load_from_memory(const unsigned char *buffer, int len, i
 
 -(unsigned)count {
    return 1;
+}
+
+static uint32_t png_be32(const unsigned char *p) {
+   return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|p[3];
+}
+
+-(CFDictionaryRef)copyPropertiesAtIndex:(unsigned)index options:(CFDictionaryRef)options {
+   const unsigned char *bytes=[_png bytes];
+   NSUInteger length=[_png length];
+   NSUInteger pos=8;
+   unsigned width=0,height=0,depth=0,colorType=0;
+   BOOL hasAlpha=NO;
+   NSString *profileName=nil;
+   NSMutableDictionary *props;
+
+   if(index!=0 || length<16)
+    return NULL;
+   while(pos+12<=length){
+    uint32_t chunkLength=png_be32(bytes+pos);
+    const unsigned char *type=bytes+pos+4;
+    const unsigned char *data=bytes+pos+8;
+
+    if(pos+12+(NSUInteger)chunkLength>length)
+     break;
+    if(memcmp(type,"IHDR",4)==0 && chunkLength>=13){
+     width=png_be32(data);
+     height=png_be32(data+4);
+     depth=data[8];
+     colorType=data[9];
+    }
+    else if(memcmp(type,"sRGB",4)==0)
+     profileName=@"sRGB IEC61966-2.1";
+    else if(memcmp(type,"iCCP",4)==0 && chunkLength>1){
+     char name[80];
+     NSUInteger n=0;
+     while(n<(NSUInteger)chunkLength && n<sizeof(name)-1 && data[n]!='\0')
+      n++;
+     memcpy(name,data,n);
+     name[n]='\0';
+     profileName=[NSString stringWithUTF8String:name];
+    }
+    else if(memcmp(type,"tRNS",4)==0)
+     hasAlpha=YES;
+    else if(memcmp(type,"IEND",4)==0)
+     break;
+    pos+=12+chunkLength;
+   }
+   if(width==0 || height==0)
+    return NULL;
+   if(colorType==4 || colorType==6)
+    hasAlpha=YES;
+   props=[NSMutableDictionary dictionary];
+   [props setObject:[NSNumber numberWithUnsignedInt:width] forKey:kO2ImagePropertyPixelWidth];
+   [props setObject:[NSNumber numberWithUnsignedInt:height] forKey:kO2ImagePropertyPixelHeight];
+   [props setObject:[NSNumber numberWithUnsignedInt:depth] forKey:@"Depth"];
+   [props setObject:((colorType==0 || colorType==4)?@"Gray":@"RGB") forKey:@"ColorModel"];
+   [props setObject:[NSNumber numberWithBool:hasAlpha] forKey:@"HasAlpha"];
+   [props setObject:[NSDictionary dictionary] forKey:@"{PNG}"];
+   if(profileName!=nil)
+    [props setObject:profileName forKey:@"ProfileName"];
+   return (CFDictionaryRef)[props copy];
 }
 
 -(O2Image *)createImageAtIndex:(unsigned)index options:(CFDictionaryRef)options {

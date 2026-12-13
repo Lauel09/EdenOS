@@ -38,6 +38,13 @@ FT_Library freeTypeLibrary;
     [self dealloc];
     return nil;
    }
+
+   if(_name==nil){
+    const char *postScript=FT_Get_Postscript_Name(_face);
+
+    if(postScript!=NULL)
+     _name=[[NSString alloc] initWithUTF8String:postScript];
+   }
    
    int i,numberOfCharMaps=_face->num_charmaps;
    bool hasUnicode=FALSE;
@@ -200,7 +207,7 @@ static NSArray *O2FontCandidatePaths(void) {
 
    if(paths==nil){
     NSMutableArray *result=[NSMutableArray array];
-    const char *directories[]={"/System/Library/Fonts","/Library/Fonts",NULL};
+    const char *directories[]={"/System/Library/Fonts","/System/Library/Fonts/TTF","/Library/Fonts",NULL};
     int d;
 
     for(d=0;directories[d]!=NULL;d++){

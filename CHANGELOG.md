@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — F17 gate PASS: offscreen CG/CT/ImageIO/IOSurface parity (5/5 probe markers; CTLine truncation, framesetter sizing, O2 shadow, PNG properties, ImageIO UTI list)
+
 ## 2026-12-14 — F15 gate PASS: CF/Foundation host-vs-guest parity (106/106 probe lines; framework Info.plist install fix, libxpc owned-string copy)
 
 ## 2026-12-14 — C35 gate PASS: libsystem_kernel/info/copyfile surface (132 host-golden lines; all 13 diffs are the HFS clonefile gap enumerated as variants and handed to K5)

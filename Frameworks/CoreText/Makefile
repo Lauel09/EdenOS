@@ -6,7 +6,7 @@ SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
 SRCS = CTFont.m KTFont.m CTLine.m
-HEADERS = CoreText.h CoreTextExport.h CTFont.h KTFont.h CTLine.h
+HEADERS = CoreText.h CoreTextExport.h CTFont.h KTFont.h CTLine.h CTFrame.h CTFramesetter.h
 RESOURCES = Info.plist
 # LC versions per SDK CoreText.tbd (MacOSX26.2.sdk): cur 877.2, compat absent (=1).
 LDFLAGS = -F${SYSROOT_DIR}/System/Library/Frameworks \

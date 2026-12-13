@@ -25,3 +25,13 @@ CORETEXT_EXPORT CFRange CTRunGetStringRange(CTRunRef run);
 CORETEXT_EXPORT CFDictionaryRef CTRunGetAttributes(CTRunRef run);
 CORETEXT_EXPORT CTRunRef CTRunRetain(CTRunRef run);
 CORETEXT_EXPORT void CTRunRelease(CTRunRef run);
+
+typedef enum {
+    kCTLineTruncationStart = 0,
+    kCTLineTruncationEnd = 1,
+    kCTLineTruncationMiddle = 2
+} CTLineTruncationType;
+
+CORETEXT_EXPORT CTLineRef CTLineCreateTruncatedLine(CTLineRef line, double width, CTLineTruncationType truncationType, CTLineRef truncationToken);
+CORETEXT_EXPORT CGFloat CTLineGetOffsetForStringIndex(CTLineRef line, CFIndex charIndex, CGFloat *secondaryOffset);
+CORETEXT_EXPORT CFIndex CTLineGetStringIndexForPosition(CTLineRef line, CGPoint position);
