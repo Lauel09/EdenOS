@@ -16,6 +16,7 @@
  * SPDX-License-Identifier: MPL-2.0
  */
 #include <errno.h>
+#include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -23,7 +24,7 @@
 #include <unistd.h>
 
 extern void _tlv_atexit(void (*)(void *), void *);
-extern int pause(void);
+extern int __sigsuspend_nocancel(sigset_t);
 extern int strvis(char *, const char *, int);
 extern int backtrace(void **, int);
 
@@ -126,5 +127,10 @@ int pause$NOCANCEL(void);
 int
 pause$NOCANCEL(void)
 {
-	return pause();
+	sigset_t set = 0;
+
+	/* Calling pause() here would recurse via __DARWIN_ALIAS_C(pause);
+	 * __sigsuspend_nocancel takes sigset_t by value (syscalls.master 410). */
+	sigprocmask(0, NULL, &set);
+	return __sigsuspend_nocancel(set);
 }

@@ -70,7 +70,7 @@ task_inspect_for_pid(unsigned int target_tport, int pid, unsigned int *t)
 }
 #endif
 
-static int
+static ssize_t
 c29_preadv_impl(int fd, const struct iovec *iov, int iovcnt, off_t offset)
 {
 	int i;
@@ -102,7 +102,7 @@ c29_preadv_impl(int fd, const struct iovec *iov, int iovcnt, off_t offset)
 	return total;
 }
 
-static int
+static ssize_t
 c29_pwritev_impl(int fd, const struct iovec *iov, int iovcnt, off_t offset)
 {
 	int i;
@@ -262,14 +262,18 @@ proc_pidpath_audittoken(struct c29_audit_token *audittoken, void *buffer,
 {
 	/* The host validates the full token kernel-side (fabricated
 	 * tokens get ESRCH); the Eden kernel proc_info has no
-	 * audittoken flavour, so the pid in val[0] (BSM token layout)
-	 * selects the process.  Size checks mirror proc_pidpath. */
-	if (audittoken == NULL) {
-		/* Host probe: NULL token returns 0 with ENOMEM. */
+	 * audittoken flavour, so the pid in val[5] (BSM token layout,
+	 * matching audit_token_to_pid) selects the process. */
+	if (buffersize < 1024) {
+		/* Host checks PROC_PIDPATHINFO_SIZE (MAXPATHLEN=1024) before token deref. */
 		errno = ENOMEM;
 		return 0;
 	}
-	return proc_pidpath((int)audittoken->val[0], buffer, buffersize);
+	if (audittoken == NULL) {
+		errno = EFAULT;
+		return 0;
+	}
+	return proc_pidpath((int)audittoken->val[5], buffer, buffersize);
 }
 
 int
@@ -285,14 +289,26 @@ posix_spawn_file_actions_addfchdir(void *file_actions, int fd)
 }
 
 /* Host __ulock_wait2 (SYS 544) does not exist in the Eden kernel
- * (table ends at 539).  Emulate over __ulock_wait (515): the
- * absolute-deadline argument is dropped for timeout-relative
- * callers (0 = wait forever).  Mismatch returns 0 without waiting,
- * matching the host. */
+ * (table ends at 539).  Its 4th arg is timeout in nanoseconds and 5th
+ * arg is value2 (verified on host: 50_000_000 -> 50ms ETIMEDOUT).
+ * Emulate over __ulock_wait (515, microsecond timeout). */
 int
 __ulock_wait2(uint32_t operation, void *addr, uint64_t value,
-    uint32_t timeout, uint64_t deadline)
+    uint64_t timeout_ns, uint64_t value2)
 {
-	(void)deadline;
-	return __ulock_wait(operation, addr, value, timeout);
+	uint32_t timeout_us;
+
+	(void)value2;
+	if (timeout_ns == 0) {
+		timeout_us = 0;
+	} else {
+		uint64_t us = timeout_ns / 1000ULL;
+		if (us == 0)
+			timeout_us = 1;
+		else if (us > 0xffffffffULL)
+			timeout_us = 0xffffffffU;
+		else
+			timeout_us = (uint32_t)us;
+	}
+	return __ulock_wait(operation, addr, value, timeout_us);
 }

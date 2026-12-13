@@ -121,6 +121,17 @@ static void child_intro(void){
   void *v=pthread_introspection_getspecific_np(pthread_self(),key);
   P("intro-child set=%d get_match=%d", s, B(v==(void*)(uintptr_t)0x1234));
 }
+static void child_sme_call(void){
+  void *(*p_sme_memcpy)(void *, const void *, size_t) = (void *)dlsym(RTLD_DEFAULT, "__sme_memcpy");
+  void *(*p_sme_memset)(void *, int, size_t) = (void *)dlsym(RTLD_DEFAULT, "__sme_memset");
+  void *(*p_sme_memmove)(void *, const void *, size_t) = (void *)dlsym(RTLD_DEFAULT, "__sme_memmove");
+  void *(*p_sme_memchr)(const void *, int, size_t) = (void *)dlsym(RTLD_DEFAULT, "__sme_memchr");
+  char sm_dst[16]={0}; void *sr1=p_sme_memcpy?p_sme_memcpy(sm_dst,"abcdef",7):NULL;
+  unsigned char sm_b[8]={0}; void *sr2=p_sme_memset?p_sme_memset(sm_b,0x5a,8):NULL;
+  char sm_mv[8]={0}; void *sr3=p_sme_memmove?p_sme_memmove(sm_mv,"xyz",4):NULL;
+  const char *hay="hello"; void *sr4=p_sme_memchr?p_sme_memchr(hay,'l',5):NULL;
+  P("sme_call memcpy=%d memset=%d memmove=%d memchr_off=%ld", B(sr1==sm_dst&&strcmp(sm_dst,"abcdef")==0), B(sr2==sm_b&&sm_b[0]==0x5a&&sm_b[7]==0x5a), B(sr3==sm_mv&&strcmp(sm_mv,"xyz")==0), sr4?(long)((char*)sr4-hay):-1L);
+}
 static void run_child(const char *name, void (*fn)(void)){
   pid_t pid=fork(); if(pid==0){ alarm(5); fn(); _exit(0); }
   int st=0; waitpid(pid,&st,0);
@@ -129,14 +140,10 @@ static void run_child(const char *name, void (*fn)(void)){
 }
 
 int main(void){
-  (void)!write(2,"MARK-ENTRY\n",11);
   setvbuf(stdout,NULL,_IONBF,0);
   mach_port_name_t self=mach_task_self();
-  (void)!write(2,"MARK-SELF-OK\n",13);
   mach_port_name_t t=0; int r; errno=0;
-  (void)!write(2,"MARK-BEFORE-TASKREAD\n",21);
   r=task_read_for_pid(self, getpid(), &t);
-  (void)!write(2,"MARK-AFTER-TASKREAD\n",20);
   P("task_read_self ret=%d nonnull=%d distinct=%d err=%d", r, B(t!=0), B(t!=0&&t!=self), errno);
   if(t) mach_port_deallocate(self, t);
   errno=0; t=0xdead; r=task_read_for_pid(self, 999999, &t);
@@ -193,10 +200,15 @@ int main(void){
   errno=0; ssize_t fl4=freadlink(9999,lb,sizeof lb);
   P("freadlink_badfd ret=%zd err=%d", fl4, errno);
 
-  audit_token_t tok; memset(&tok,0,sizeof tok); tok.val[0]=(unsigned)getpid();
+  audit_token_t real_tok; memset(&real_tok,0,sizeof real_tok);
+  mach_msg_type_number_t tcnt=TASK_AUDIT_TOKEN_COUNT;
+  kern_return_t tkr=task_info(self,TASK_AUDIT_TOKEN,(task_info_t)&real_tok,&tcnt);
+  char pb0[1024]={0}; errno=0; int pr0=(tkr==KERN_SUCCESS)?proc_pidpath_audittoken(&real_tok,pb0,sizeof pb0):-1;
+  P("pidpath_token_self retpos=%d err=%d", B(pr0>0), errno);
+  audit_token_t tok; memset(&tok,0,sizeof tok); tok.val[5]=(unsigned)getpid();
   char pb[1024]={0}; errno=0; int pr=proc_pidpath_audittoken(&tok,pb,sizeof pb);
   P("pidpath_token_fake retpos=%d err=%d", B(pr>0), errno);
-  char sb4[4]={0}; errno=0; int pr2=proc_pidpath_audittoken(&tok,sb4,sizeof sb4);
+  char sb4[4]={0}; errno=0; int pr2=proc_pidpath_audittoken(&real_tok,sb4,sizeof sb4);
   P("pidpath_token_tiny ret=%d err=%d", pr2, errno);
   run_child("pidpath_null",child_pidpath_null);
 
@@ -234,7 +246,7 @@ int main(void){
   P("backtrace_async pos=%d tid0=%d", B(bn>0), B(tid==0));
 
   pid_t pid=fork();
-  if(pid==0){ void *f=dlsym(RTLD_DEFAULT,"pause$NOCANCEL"); if(!f) _exit(90);
+  if(pid==0){ alarm(5); void *f=dlsym(RTLD_DEFAULT,"pause$NOCANCEL"); if(!f) _exit(90);
     signal(SIGUSR1,on_sig); errno=0; int prc=((int(*)(void))f)(); _exit(prc==-1&&errno==EINTR&&got_sig?42:43); }
   usleep(200000); kill(pid,SIGUSR1); int wst2=0; waitpid(pid,&wst2,0);
   P("pause_nocancel child=%d", WIFEXITED(wst2)?WEXITSTATUS(wst2):-1);
@@ -245,8 +257,10 @@ int main(void){
     atexit(a_atexit); int gar1=at_quick_exit(q_atexit1); int gar2=at_quick_exit(q_atexit2);
     (void)dup2(qpipe[1],2);
     quick_exit(7); (void)gar1;(void)gar2; _exit(99); }
-  close(qpipe[1]); char qb[128]={0}; ssize_t qn=read(qpipe[0],qb,sizeof qb-1); close(qpipe[0]);
-  int wst3=0; waitpid(pid,&wst3,0); if(qn<0) qn=0; qb[qn]=0;
+  close(qpipe[1]); char qb[128]={0}; size_t qoff=0;
+  while(qoff<sizeof qb-1){ ssize_t qn=read(qpipe[0],qb+qoff,sizeof qb-1-qoff); if(qn<=0) break; qoff+=(size_t)qn; }
+  close(qpipe[0]);
+  int wst3=0; waitpid(pid,&wst3,0); qb[qoff]=0;
   P("quick_exit code=%d handlers=%s", WIFEXITED(wst3)?WEXITSTATUS(wst3):-1, qb);
 
   malloc_zone_t *zone=malloc_default_zone();
@@ -301,6 +315,19 @@ int main(void){
   P("os_sync_badclock ret=%d err=%d", sw3, errno);
   errno=0; int sw4=os_sync_wait_on_address(&sync_addr32,2,3,0);
   P("os_sync_size3 ret=%d err=%d", sw4, errno);
+  errno=0; int sw_s1=os_sync_wait_on_address(&sync_addr32,2,1,0);
+  P("os_sync_size1 ret=%d err=%d", sw_s1, errno);
+  errno=0; int sw_hi=os_sync_wait_on_address(&sync_addr32,0xdeadbeef00000002ULL,4,0);
+  P("os_sync_size4_hi ret=%d err=%d", sw_hi, errno);
+  errno=0; int sw_al=os_sync_wait_on_address((char *)&sync_addr32+1,0,4,0);
+  P("os_sync_unaligned ret=%d err=%d", sw_al, errno);
+  errno=0; int sw_fl=os_sync_wait_on_address(&sync_addr32,0,4,2);
+  P("os_sync_badflags ret=%d err=%d", sw_fl, errno);
+  int (*uw2)(uint32_t,void*,uint64_t,uint64_t,uint64_t)=(void*)dlsym(RTLD_DEFAULT,"__ulock_wait2");
+  uint32_t ulw=1; uint64_t t0=mach_absolute_time();
+  int uw2r=uw2?uw2(1|0x01000000,&ulw,1,50000000ULL,0):-999;
+  uint64_t dt_ns=(mach_absolute_time()-t0);
+  P("ulock_wait2 ret=%d nonzero_dt=%d", uw2r, B(dt_ns>1000000ULL));
   uint64_t past_deadline=mach_absolute_time()-1000000ULL;
   errno=0; int sw5=os_sync_wait_on_address_with_deadline(&sync_addr32,1,sizeof(sync_addr32),0,32,past_deadline);
   P("os_sync_deadline_past ret=%d err=%d", sw5, errno);
@@ -329,15 +356,12 @@ int main(void){
   usleep(50000); spinword=0; pthread_join(spt,NULL);
   P("spinlock_slow joined=1");
 
-  void *(*p_sme_memcpy)(void *, const void *, size_t) = (void *)dlsym(RTLD_DEFAULT, "__sme_memcpy");
-  void *(*p_sme_memset)(void *, int, size_t) = (void *)dlsym(RTLD_DEFAULT, "__sme_memset");
-  void *(*p_sme_memmove)(void *, const void *, size_t) = (void *)dlsym(RTLD_DEFAULT, "__sme_memmove");
-  void *(*p_sme_memchr)(const void *, int, size_t) = (void *)dlsym(RTLD_DEFAULT, "__sme_memchr");
-  char sm_dst[16]={0}; void *sr1=p_sme_memcpy?p_sme_memcpy(sm_dst,"abcdef",7):NULL;
-  unsigned char sm_b[8]={0}; void *sr2=p_sme_memset?p_sme_memset(sm_b,0x5a,8):NULL;
-  char sm_mv[8]={0}; void *sr3=p_sme_memmove?p_sme_memmove(sm_mv,"xyz",4):NULL;
-  const char *hay="hello"; void *sr4=p_sme_memchr?p_sme_memchr(hay,'l',5):NULL;
-  P("sme memcpy=%d memset=%d memmove=%d memchr_off=%ld", B(sr1==sm_dst&&strcmp(sm_dst,"abcdef")==0), B(sr2==sm_b&&sm_b[0]==0x5a&&sm_b[7]==0x5a), B(sr3==sm_mv&&strcmp(sm_mv,"xyz")==0), sr4?(long)((char*)sr4-hay):-1L);
+  void *p_sme_memcpy = dlsym(RTLD_DEFAULT, "__sme_memcpy");
+  void *p_sme_memset = dlsym(RTLD_DEFAULT, "__sme_memset");
+  void *p_sme_memmove = dlsym(RTLD_DEFAULT, "__sme_memmove");
+  void *p_sme_memchr = dlsym(RTLD_DEFAULT, "__sme_memchr");
+  P("sme_dlsym all_nonnull=%d", B(p_sme_memcpy && p_sme_memset && p_sme_memmove && p_sme_memchr));
+  run_child("sme_call", child_sme_call);
 
   int (*simpsn)(char*,size_t,const char*,...)=(void*)dlsym(RTLD_DEFAULT,"_simple_snprintf");
   char snb[64]={0}; int snr=simpsn?simpsn(snb,sizeof snb,"v=%d-%s",41,"x"):-999;

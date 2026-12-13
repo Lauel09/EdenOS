@@ -48,7 +48,7 @@ __FBSDID("$FreeBSD: src/lib/libc/stdlib/exit.c,v 1.9 2007/01/09 00:28:09 imp Exp
 
 void (*__cleanup)(void);
 extern void __exit(int) __attribute__((noreturn));
-#if !TARGET_IPHONE_SIMULATOR && (__i386__ || __x86_64__)
+#if !TARGET_IPHONE_SIMULATOR && (__i386__ || __x86_64__ || __arm64__)
 extern void _tlv_exit();
 #endif
 
@@ -58,7 +58,7 @@ extern void _tlv_exit();
 void
 exit(int status)
 {
-#if !TARGET_IPHONE_SIMULATOR && (__i386__ || __x86_64__)
+#if !TARGET_IPHONE_SIMULATOR && (__i386__ || __x86_64__ || __arm64__)
 	_tlv_exit(); // C++11 requires thread_local objects to be destroyed before global objects
 #endif
 	__cxa_finalize(NULL);

@@ -12,12 +12,9 @@ else
 fi
 rm -rf "$WORK"; mkdir -p "$WORK"; cd "$WORK" || exit 2
 echo "C29-BEGIN"
-if [ "$MODE" = host ]; then
-  "$BIN" > /tmp/C29.out 2>&1
-else
-  "$BIN" > /tmp/C29.out
-fi
+TMP=/tmp/c29_bin.out
+"$BIN" > "$TMP" 2>&1
 RC=$?
-cat /tmp/C29.out
+cat "$TMP"
 echo "C29-RUN rc=$RC"
 exit $RC

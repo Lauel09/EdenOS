@@ -70,12 +70,24 @@ c29_sync_op(size_t size, uint32_t shared)
 }
 
 static int
+c29_sync_validate(const void *addr, size_t size, uint32_t flags)
+{
+	if (addr == NULL || (size != 4 && size != 8))
+		return 0;
+	if (((uintptr_t)addr & (size - 1)) != 0)
+		return 0;
+	if ((flags & ~1u) != 0)
+		return 0;
+	return 1;
+}
+
+static int
 c29_sync_wait(void *addr, uint64_t value, size_t size, uint32_t flags,
     uint32_t timeout_us)
 {
 	int ret;
 
-	if (addr == NULL || (size != 1 && size != 2 && size != 4 && size != 8)) {
+	if (!c29_sync_validate(addr, size, flags)) {
 		errno = EINVAL;
 		return -1;
 	}
@@ -85,7 +97,7 @@ c29_sync_wait(void *addr, uint64_t value, size_t size, uint32_t flags,
 		errno = -ret;
 		return -1;
 	}
-	return 0;
+	return ret;
 }
 
 static uint32_t
@@ -108,8 +120,8 @@ c29_abs_to_timeout_us(uint32_t clockid, uint64_t deadline_ns_or_abs,
 		delta = deadline_ns_or_abs;
 	}
 	/* mach ticks -> ns -> us (timeout input is already ns). */
-	if (is_deadline)
-		delta = delta * tbi.numer / tbi.denom;
+	if (is_deadline && tbi.denom != 0)
+		delta = (uint64_t)(((__uint128_t)delta * tbi.numer) / tbi.denom);
 	if (delta > 0xffffffffULL * 1000ULL)
 		return 0xffffffffu;
 	if (is_deadline && delta > 0 && delta < 1000)
@@ -124,13 +136,27 @@ os_sync_wait_on_address(void *addr, uint64_t value, size_t size,
 	return c29_sync_wait(addr, value, size, flags, 0);
 }
 
+static int
+c29_sync_matches(const void *addr, uint64_t value, size_t size)
+{
+	if (size == 8) {
+		uint64_t cur64;
+		memcpy(&cur64, addr, 8);
+		return cur64 == value;
+	} else {
+		uint32_t cur32;
+		memcpy(&cur32, addr, 4);
+		return cur32 == (uint32_t)value;
+	}
+}
+
 int
 os_sync_wait_on_address_with_timeout(void *addr, uint64_t value,
     size_t size, uint32_t flags, uint32_t clockid, uint64_t timeout_ns)
 {
 	uint32_t timeout_us;
 
-	if (addr == NULL || (size != 1 && size != 2 && size != 4 && size != 8)) {
+	if (!c29_sync_validate(addr, size, flags)) {
 		errno = EINVAL;
 		return -1;
 	}
@@ -141,18 +167,7 @@ os_sync_wait_on_address_with_timeout(void *addr, uint64_t value,
 	/* timeout 0 in ulock means wait forever; a 0ns timeout request
 	 * over a matching value times out immediately on the host. */
 	if (timeout_ns == 0) {
-		uint32_t cur = 0;
-		memcpy(&cur, addr, size < 4 ? size : 4);
-		if (size == 8) {
-			uint64_t cur64;
-			memcpy(&cur64, addr, 8);
-			if (cur64 == value) {
-				errno = ETIMEDOUT;
-				return -1;
-			}
-			return 0;
-		}
-		if ((uint64_t)cur == value) {
+		if (c29_sync_matches(addr, value, size)) {
 			errno = ETIMEDOUT;
 			return -1;
 		}
@@ -167,10 +182,7 @@ os_sync_wait_on_address_with_timeout(void *addr, uint64_t value,
 static int
 c29_sync_timed_out_now(void *addr, uint64_t value, size_t size)
 {
-	uint64_t cur = 0;
-
-	memcpy(&cur, addr, size);
-	if (cur == value) {
+	if (c29_sync_matches(addr, value, size)) {
 		errno = ETIMEDOUT;
 		return -1;
 	}
@@ -183,7 +195,7 @@ os_sync_wait_on_address_with_deadline(void *addr, uint64_t value,
 {
 	uint32_t timeout_us;
 
-	if (addr == NULL || (size != 1 && size != 2 && size != 4 && size != 8)) {
+	if (!c29_sync_validate(addr, size, flags)) {
 		errno = EINVAL;
 		return -1;
 	}
@@ -202,7 +214,7 @@ c29_sync_wake(void *addr, size_t size, uint32_t flags, int wake_all)
 {
 	int ret;
 
-	if (addr == NULL || (size != 1 && size != 2 && size != 4 && size != 8)) {
+	if (!c29_sync_validate(addr, size, flags)) {
 		errno = EINVAL;
 		return -1;
 	}

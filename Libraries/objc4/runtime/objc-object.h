@@ -30,6 +30,9 @@
 #define _OBJC_OBJCOBJECT_H_
 
 #include "objc-private.h"
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
+#include <string.h>
 
 
 enum ReturnDisposition : bool {
@@ -450,11 +453,61 @@ objc_object::rootDealloc()
 }
 
 
+// Eden: Apple binaries may call objc_retain/release/autorelease on
+// C objects whose first word is not an isa (guest libxpc returns bare
+// C structs where Apple libxpc returns OS_xpc_object instances).
+// Validate isa against loaded images' __objc_data ranges before
+// dereferencing it in hasCustomRR/rootRetain paths. Invalid isa is
+// treated as a non-ObjC object: retain/autorelease are no-ops.
+static inline bool
+eden_isa_is_valid_class(Class cls)
+{
+    uintptr_t p = (uintptr_t)cls;
+    if (p == 0 || (p & 7) || p < 0x100000000ULL) return false;
+    static uintptr_t ranges[1024][2];
+    static unsigned int nranges = 0;
+    static unsigned int nimages_at_build = 0;
+    static uintptr_t last_valid = 0;
+    if (p == last_valid) return true;
+    unsigned int nimg = _dyld_image_count();
+    if (nimages_at_build != nimg) {
+        nranges = 0;
+        for (unsigned int i = 0; i < nimg; i++) {
+            const struct mach_header_64 *hdr = (const struct mach_header_64 *)_dyld_get_image_header(i);
+            intptr_t slide = _dyld_get_image_vmaddr_slide(i);
+            if (!hdr || hdr->magic != MH_MAGIC_64) continue;
+            const struct load_command *lc = (const struct load_command *)((const uint8_t *)hdr + sizeof(struct mach_header_64));
+            for (uint32_t ci = 0; ci < hdr->ncmds; ci++) {
+                if (lc->cmd == LC_SEGMENT_64) {
+                    const struct segment_command_64 *seg = (const struct segment_command_64 *)lc;
+                    const struct section_64 *sec = (const struct section_64 *)((const uint8_t *)seg + sizeof(struct segment_command_64));
+                    for (uint32_t si = 0; si < seg->nsects; si++) {
+                        if (strcmp(sec[si].sectname, "__objc_data") == 0 && nranges < 1024) {
+                            ranges[nranges][0] = (uintptr_t)(slide + (intptr_t)sec[si].addr);
+                            ranges[nranges][1] = ranges[nranges][0] + sec[si].size;
+                            nranges++;
+                        }
+                    }
+                }
+                lc = (const struct load_command *)((const uint8_t *)lc + lc->cmdsize);
+            }
+        }
+        nimages_at_build = nimg;
+        last_valid = 0;
+    }
+    for (unsigned int i = 0; i < nranges; i++) {
+        if (p >= ranges[i][0] && p < ranges[i][1]) { last_valid = p; return true; }
+    }
+    return false;
+}
+
+
 // Equivalent to calling [this retain], with shortcuts if there is no override
 inline id 
 objc_object::retain()
 {
     ASSERT(!isTaggedPointer());
+    if (slowpath(!eden_isa_is_valid_class(ISA()))) return (id)this;
 
     if (fastpath(!ISA()->hasCustomRR())) {
         return rootRetain();
@@ -547,6 +600,7 @@ inline void
 objc_object::release()
 {
     ASSERT(!isTaggedPointer());
+    if (slowpath(!eden_isa_is_valid_class(ISA()))) return;
 
     if (fastpath(!ISA()->hasCustomRR())) {
         rootRelease();
@@ -711,6 +765,7 @@ inline id
 objc_object::autorelease()
 {
     ASSERT(!isTaggedPointer());
+    if (slowpath(!eden_isa_is_valid_class(ISA()))) return (id)this;
     if (fastpath(!ISA()->hasCustomRR())) {
         return rootAutorelease();
     }
@@ -906,6 +961,7 @@ objc_object::retain()
 {
     ASSERT(!isTaggedPointer());
 
+    if (slowpath(!eden_isa_is_valid_class(ISA()))) return (id)this;
     if (fastpath(!ISA()->hasCustomRR())) {
         return sidetable_retain();
     }
@@ -931,6 +987,7 @@ objc_object::release()
 {
     ASSERT(!isTaggedPointer());
 
+    if (slowpath(!eden_isa_is_valid_class(ISA()))) return;
     if (fastpath(!ISA()->hasCustomRR())) {
         sidetable_release();
         return;
@@ -965,6 +1022,7 @@ inline id
 objc_object::autorelease()
 {
     if (isTaggedPointer()) return (id)this;
+    if (slowpath(!eden_isa_is_valid_class(ISA()))) return (id)this;
     if (fastpath(!ISA()->hasCustomRR())) return rootAutorelease();
 
     return ((id(*)(objc_object *, SEL))objc_msgSend)(this, @selector(autorelease));
