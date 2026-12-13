@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — C24 gate PASS: HFS /private/tmp 1777, df, wait4path, diff -y, pax AppleDouble (guest 20/20)
+
 ## 2026-12-13 — C27 gate PASS: corpus set runs from macOS system paths on the arm64 guest (139/139 CLI + 36/36 interpreter cases match host; macbuild stages the set)
 
 ## 2026-12-13 — C26 gate PASS: CORPUS-CLI-100 (Phase 1 exit) 139/139 CLI + 33/33 interpreter cases identical host vs arm64 guest (baseline + overlay; libperl and magic.mgc still overlay-only)
@@ -105,7 +107,6 @@
 ## 2026-12-12 — C7 dyld parity DYLDP PASS (arm64e/USERLAND24, $INODE64, silent weak-missing)
 
 ## 2026-12-12 — H2 warm-VM runner WARMVM-GATE PASS (20 warm runs <2s)
-- C24: HFS /private/tmp 1777, df, wait4path, diff -y, pax AppleDouble gate PASS (guest 20/20).
 - tools/warmvm: persistent arm64 HVF guest, serial exec agent, host Mach-O and dylib runs; 9p pending a driver.
 
 ## 2026-12-12 — F4 libc++/libc++abi split PASS (guest f4cxxprobe fails=0)
