@@ -1,0 +1,132 @@
+C35-BEGIN
+realpath.dot: ok=1 eq_cwd=1 errno=0
+realpath.norm: ok=1 suffix=/rp_a/rp_b/rp_f errno=0
+realpath.alloc: ok=1 exists=1
+realpath.missing: ok=0 errno=2
+realpath.empty: ok=0 errno=2
+realpath.symlink: ok=1 suffix=/rp_a/rp_b errno=0
+realpath.file_slash: ok=1 errno=0
+realpath.dotslash: ok=1 eq_cwd=1 errno=0
+getpath.dir: rc=0 errno=0 eq_cwd=1
+getpath.file: rc=0 errno=0 suffix=/extra.txt
+getpath.unlinked: rc=0 errno=0 suffix=/gone.txt
+getpath.closed: rc=-1 errno=9
+getpath.null: rc=-1 errno=14
+lock.child: lock: rc=0 errno=0 
+lock.getlk_conflict: rc=0 errno=0 type=3 pid_is_child=1 start=100 len=50
+lock.setlk_rd_conflict: rc=-1 errno=35
+lock.getlk_free: rc=0 errno=0 type=2
+lock.setlk_ok: rc=0 errno=0
+lock.unlock: rc=0 errno=0
+lock.wr_on_rdonly: rc=-1 errno=9
+lock.badfd: rc=-1 errno=9
+lock.getlk_badfd: rc=-1 errno=9
+lock.ofd_setlk: rc=0 errno=0
+ga.dir_name: rc=0 len=40 vlen=8 ret=1
+ga.dir_name.value: name=ga_dir dlen_eq=1
+ga.dir_objtype: rc=0 len=28 vlen=4 ret=1
+ga.dir_objtype.value: objtype=2
+ga.dir_mode: rc=0 len=28 vlen=4 ret=1
+ga.dir_mode.value: type=16384
+ga.dir_fileid: rc=0 len=32 vlen=8 ret=1
+ga.dir_fileid.value: nonzero=1
+ga.dir_owner: rc=0 len=28 vlen=4 ret=1
+ga.dir_owner.value: owner_me=1
+ga.dir_grp: rc=0 len=28 vlen=4 ret=1
+ga.dir_grp.value: grp_eq_stat=1
+ga.dir_flags: rc=0 len=28 vlen=4 ret=1
+ga.dir_flags.value: flags=0
+ga.dir_mtime: rc=0 len=40 vlen=16 ret=1
+ga.dir_mtime.value: tv_nsec_ok=1
+ga.dir_crtime: rc=0 len=40 vlen=16 ret=1
+ga.dir_crtime.value: tv_nsec_ok=1
+ga.dir_acctime: rc=0 len=40 vlen=16 ret=1
+ga.dir_acctime.value: tv_nsec_ok=1
+ga.dir_bkuptime: rc=0 len=40 vlen=16 ret=1
+ga.dir_bkuptime.value: tv_nsec_ok=1
+ga.dir_entrycount: rc=0 len=28 vlen=4 ret=1
+ga.dir_entrycount.value: entrycount_pos=1
+ga.dir_mountstatus: rc=0 len=28 vlen=4 ret=1
+ga.dir_mountstatus.value: notmountpoint=1
+ga.file_name: rc=0 len=36 vlen=8 ret=1
+ga.file_name.value: name=f dlen_eq=1
+ga.link_nofollow: rc=0 len=28 vlen=4 ret=1
+ga.link_nofollow.value: objtype=5
+ga.link_follow: rc=0 len=28 vlen=4 ret=1
+ga.link_follow.value: objtype=1
+ga.combined: rc=0 errno=0 name=1 objtype=1 modtime=1 fileid=1 amask=1 owner=1 grp=1 flags=1
+ga.noattrs: rc=0 errno=0
+ga.missing: rc=-1 errno=2
+ga.emptypath: rc=-1 errno=2
+ga.nullbuf: rc=-1 errno=34
+ga.badbitmap: rc=-1 errno=22
+ga.error_missing: rc=-1 errno=2
+bulk.names: total=3 calls_pos=1 names=f1,f2,sub
+bulk.objtype: rc_pos=1 len_pos=1 ot_valid=1
+bulk.small: rc=-1 errno=34
+bulk.badfd: rc=-1 errno=9
+bulk.nullbuf: rc=-1 errno=34
+bulk.notdir: rc=-1 errno=20
+proc.sizes: bsdinfo=136 taskinfo=96 vnode=2352 short=64 taskall=232 fdinfo=8
+proc.pidpath_self: rc_pos=1 base_eq=1 errno=0
+proc.pidpath_small: rc=0 errno=12
+proc.pidpath_bad: rc=0 errno=3
+proc.bsdinfo: ret_eq=1 pid_eq=1 ppid_pos=1 name_eq=1 comm_eq=1 uid_eq=1
+proc.taskinfo: ret_eq=1 threads_pos=1 rss_pos=1
+proc.vnode: ret_eq=1 cwd_suffix=.
+proc.short: ret_eq=1 pid_eq=1
+proc.bad_pid: rc=0 errno=3
+proc.listthreads: rc_mod=0 count_pos=1 errno=0
+proc.listfds: rc_mod=0 have012=111
+proc.pidpath_child: rc_pos=1 base_eq=1
+proc.child_bsdinfo: pid_eq=1 ppid_eq=1
+proc.taskall: ret_eq=1 bsd_off=1 task_off=1
+proc.name: rc_pos=1 eq=1 errno=0
+cf.all: rc=0 errno=0 content_eq=1 mode_eq=1 mtime_eq=1 xattr_eq=1
+cf.data: rc=0 errno=0 content_eq=1 mode_kept=1 mtime_kept=1
+cf.excl: rc=-1 errno=17
+cf.check: rc_ge0=1 errno=0
+cf.missing: rc=-1 errno=2
+cf.dstdir: rc=-1 errno=21
+cf.state_copied: rc=0 errno=0 copied_eq=1
+cf.state_cb: rc=0 calls_pos=1
+cf.unlink: rc=0 errno=0
+cf.nofollow_src: rc=0 errno=0 dst_is_link=1
+cf.follow_src: rc=0 errno=0 dst_is_reg=1 content_eq=1
+cf.clone: rc=0 errno=0 exists=1
+cf.nullsrc: rc=-1 errno=9
+cf.nulldst: rc=-1 errno=22
+cf.same: rc=0 errno=0
+cf.state_bad: rc=-1 errno=22
+clone.basic: rc=0 errno=0 exists=1 content_eq=1
+clone.exists: rc=-1 errno=17
+clone.missing_src: rc=-1 errno=2
+clone.dst_dir: rc=-1 errno=17
+clone.nofollow: rc=0 errno=0
+clone.nofollow.dst: is_link=1
+clone.badflag: rc=-1 errno=22
+clone.at: rc=0 errno=0 exists=1
+clone.at_emptysrc: rc=-1 errno=2
+clone.fd: rc=0 errno=0 exists=1
+clone.dir: rc=0 errno=0 is_dir=1
+spawn.basic: spawn_rc=0 fds=0x2f fd5=extra cwd=. usr1=dfl usr2=dfl mask1=0 mask2=0 wstatus=0
+spawn.cloexec_default: spawn_rc=0 fds=0xa fd5=closed cwd=. usr1=dfl usr2=dfl mask1=0 mask2=0 wstatus=0
+spawn.cloexec_keep_open: spawn_rc=0 fds=0x10a fd5=closed cwd=. usr1=dfl usr2=dfl mask1=0 mask2=0 wstatus=0
+spawn.addopen: spawn_rc=0 fds=0xaf fd5=extra cwd=. usr1=dfl usr2=dfl mask1=0 mask2=0 wstatus=0
+spawn.addclose1: spawn_rc=0 fds=0x2d fd5=extra cwd=. usr1=dfl usr2=dfl mask1=0 mask2=0 wstatus=0
+spawn.addclose_closed: spawn_rc=9
+spawn.adddup2: spawn_rc=0 fds=0x22f fd5=extra cwd=. usr1=dfl usr2=dfl mask1=0 mask2=0 wstatus=0
+spawn.adddup2_closed: spawn_rc=9
+spawn.adddup2_badnew: spawn_rc=0 fds=0x2f fd5=extra cwd=. usr1=dfl usr2=dfl mask1=0 mask2=0 wstatus=0
+spawn.order: spawn_rc=0 fds=0x12f fd5=extra cwd=. usr1=dfl usr2=dfl mask1=0 mask2=0 wstatus=0
+spawn.addchdir: spawn_rc=0 fds=0x2f fd5=extra cwd=/spawndir usr1=dfl usr2=dfl mask1=0 mask2=0 wstatus=0
+spawn.addchdir_missing: spawn_rc=2
+spawn.addfchdir: spawn_rc=0 fds=0x2f fd5=extra cwd=/spawndir usr1=dfl usr2=dfl mask1=0 mask2=0 wstatus=0
+spawn.addfchdir_bad: spawn_rc=9
+spawn.setsigdef: spawn_rc=0 fds=0x2f fd5=extra cwd=. usr1=dfl usr2=dfl mask1=0 mask2=0 wstatus=0
+spawn.inherit_ign: spawn_rc=0 fds=0x2f fd5=extra cwd=. usr1=ign usr2=dfl mask1=0 mask2=0 wstatus=0
+spawn.setsigmask: spawn_rc=0 fds=0x2f fd5=extra cwd=. usr1=dfl usr2=dfl mask1=0 mask2=1 wstatus=0
+spawn.spawnp: rc=0 errno=0 fds=0x2f fd5=extra cwd=. usr1=dfl usr2=dfl mask1=0 mask2=0 
+spawn.exe_missing: rc=2 errno=0
+spawn.addopen_missing: spawn_rc=2
+C35-END rc=0
