@@ -158,9 +158,12 @@ wherever the result is recorded, and never count as OS parity.
 
 ## Architecture policy (arm64 first)
 
-- **Build and test arm64 only.** Every build uses `TARGET_ARCH=arm64`
-  (`tools/macbuild.sh --target-arch arm64`); every boot/test runs an arm64
-  guest with `qemu-system-aarch64 -accel hvf` (native speed on this Mac).
+- **Build and test arm64 only.** Every build uses `TARGET_ARCH=arm64` via the
+  unified CMake + Ninja + `ccache` build (`cmake --preset arm64 && cmake --build
+  --preset arm64 --target <target>`, or `tools/macbuild.sh --target-arch arm64`,
+  or `tools/cold-build-gate.sh` for a cold build + boot gate); every boot/test
+  runs an arm64 guest with `qemu-system-aarch64 -accel hvf` (native speed on
+  this Mac).
 - **Never boot an x86_64 guest** (`qemu-system-x86_64` is disabled for
   agents) and never build x86_64 unless a lane prompt authorizes it. At
   every MAJOR milestone (user, 2026-12-11) the coordinator has x86_64
@@ -198,10 +201,14 @@ wherever the result is recorded, and never count as OS parity.
 
 ## Build and boot rules
 
+- **Prefer the unified CMake + Ninja + `ccache` build** (`cmake --preset arm64`
+  + `cmake --build --preset arm64 --target <target>`, e.g. `AppKit`,
+  `WindowServer`, `B2-targets`, `sysroot`). Shared `ccache` (`../build/ccache`)
+  is enabled automatically across all worktrees; never disable `ccache`.
 - Never run `bmake world`, `bmake Libraries`, `bmake Kernel`, `bmake Developer`
-  or `tools/darwin-gate.sh` inside a worktree: objdirs are keyed by source path
-  and rebuild the whole LLVM toolchain. Use the per-component helpers in
-  `tools/tests/w*-build*.sh` and `bmake -f tools/kbuild-safe.mk kseq`.
+  or `tools/darwin-gate.sh` inside a worktree: raw `bmake` objdirs are keyed by
+  source path and rebuild the whole LLVM toolchain. Use CMake targeted builds
+  or `tools/macbuild.sh --target-arch arm64` from the main checkout.
 - bmake does not rebuild on header or CFLAGS changes: delete the component's
   objects.
 - Never leave build products in a source directory: `.PATH` finds them and

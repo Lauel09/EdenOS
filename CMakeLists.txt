@@ -1,0 +1,116 @@
+# SPDX-License-Identifier: MPL-2.0
+# EdenOS Unified CMake + Ninja + ccache Build Graph (Phase 2 Stage A).
+#
+# Quick start:
+#   cmake --preset arm64
+#   cmake --build --preset arm64 --target sysroot
+#   cmake --build --preset arm64 --target boot-gate
+
+cmake_minimum_required(VERSION 3.24)
+project(EdenOS LANGUAGES C CXX OBJC OBJCXX ASM)
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
+include(EdenCommon)
+include(EdenFramework)
+include(EdenExternal)
+
+# ----------------------------------------------------------------------------
+# Layer 0: Version + Developer SDK skeleton (host tools / prebuilt toolchain)
+# ----------------------------------------------------------------------------
+eden_add_bmake_stage(eden-version
+    STAGE_NAME version
+    OUTPUTS "${EDEN_SYSROOT}/System/Library/CoreServices/SystemVersion.plist"
+)
+
+eden_add_bmake_stage(eden-developer
+    HOST_STAGE
+    STAGE_NAME Developer
+    TOP_SUBDIR Developer
+    OUTPUTS "${EDEN_SDKROOT}/usr/include/stdlib.h"
+    DEPENDS eden-version
+)
+
+# ----------------------------------------------------------------------------
+# Layer 1: Kernel headers, kexts, and Apple base libraries (untouched trees)
+# ----------------------------------------------------------------------------
+eden_add_bmake_stage(eden-kernel
+    STAGE_NAME Kernel
+    TOP_SUBDIR Kernel
+    OUTPUTS "${EDEN_SDKROOT}/usr/include/mach/mach.h"
+    DEPENDS eden-developer
+)
+
+eden_add_bmake_stage(eden-libraries
+    STAGE_NAME Libraries
+    TOP_SUBDIR Libraries
+    OUTPUTS
+        "${EDEN_SYSROOT}/usr/lib/libSystem.B.dylib"
+        "${EDEN_SYSROOT}/usr/lib/dyld"
+    DEPENDS eden-kernel
+)
+
+eden_add_bmake_stage(eden-liblzma
+    STAGE_NAME liblzma
+    OUTPUTS "${EDEN_SYSROOT}/usr/lib/liblzma.5.dylib"
+    DEPENDS eden-libraries
+)
+
+# ----------------------------------------------------------------------------
+# Layer 2: Per-framework Ninja DAG, BSD userland, WindowServer, and probes
+# ----------------------------------------------------------------------------
+include(targets/40-frameworks)
+
+eden_add_bmake_stage(eden-bsd
+    STAGE_NAME BSD
+    TOP_SUBDIR BSD
+    OUTPUTS
+        "${EDEN_SYSROOT}/sbin/launchd"
+        "${EDEN_SYSROOT}/bin/sh"
+    DEPENDS eden-frameworks
+)
+
+include(targets/50-userland-and-probes)
+
+# ----------------------------------------------------------------------------
+# Layer 3: arm64 QEMU_VIRT kernel + kernelcache + unified sysroot + boot gate
+# ----------------------------------------------------------------------------
+set(_sysroot_deps eden-world-extras)
+
+if(EDEN_TARGET_ARCH STREQUAL "arm64")
+    set(_qemu_kernel "${EDEN_SYSROOT}/System/Library/Kernels/kernel")
+    add_custom_command(
+        OUTPUT "${_qemu_kernel}"
+        COMMAND ${CMAKE_COMMAND} -E env
+            "REPO=${CMAKE_SOURCE_DIR}"
+            "BUILD=${EDEN_BUILD_DIR}"
+            "JOBS=${EDEN_JOBS}"
+            sh "${CMAKE_SOURCE_DIR}/tools/kbuild-arm64.sh"
+        DEPENDS eden-kernel
+        USES_TERMINAL
+        COMMENT "[EdenOS/arm64] Building QEMU_VIRT XNU kernel"
+    )
+    add_custom_target(eden-kernel-qemu DEPENDS "${_qemu_kernel}")
+
+    set(_kernelcache "${EDEN_SYSROOT}/System/Library/Kernels/kernelcache")
+    add_custom_command(
+        OUTPUT "${_kernelcache}"
+        COMMAND sh "${CMAKE_SOURCE_DIR}/tools/tests/B1-kc.sh" "${EDEN_SYSROOT}"
+        DEPENDS eden-kernel-qemu eden-kernel
+        USES_TERMINAL
+        COMMENT "[EdenOS/arm64] Generating coalesced kernelcache"
+    )
+    add_custom_target(eden-kernelcache DEPENDS "${_kernelcache}")
+    list(APPEND _sysroot_deps eden-kernelcache)
+endif()
+
+add_custom_target(sysroot ALL DEPENDS ${_sysroot_deps})
+
+if(EDEN_TARGET_ARCH STREQUAL "arm64")
+    add_custom_target(boot-gate
+        COMMAND sh "${CMAKE_SOURCE_DIR}/tools/tests/A64-ladder.sh"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        DEPENDS sysroot
+        USES_TERMINAL
+        COMMENT "[EdenOS/arm64] Running A64-ladder.sh boot gate (R1-R9)"
+    )
+endif()

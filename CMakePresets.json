@@ -1,0 +1,42 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 24,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "arm64",
+      "displayName": "EdenOS arm64 (Ninja + ccache)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/../build/ninja-arm64",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/eden-arm64.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "x86_64",
+      "displayName": "EdenOS x86_64 (Ninja + ccache)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/../build/ninja-x86_64",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/eden-x86_64.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "arm64",
+      "configurePreset": "arm64"
+    },
+    {
+      "name": "x86_64",
+      "configurePreset": "x86_64"
+    }
+  ]
+}

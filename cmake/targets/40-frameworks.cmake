@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: MPL-2.0
+# Per-framework Ninja DAG targets (each framework is an independent node in
+# the unified Ninja graph with explicit outputs and inter-framework edges).
+
+function(eden_add_framework_node NAME VERSION)
+    set(_stamp "${EDEN_STAMP_DIR}/fw-${NAME}.stamp")
+    if(NAME STREQUAL "SkyLight")
+        set(_out_bin "${EDEN_SYSROOT}/System/Library/PrivateFrameworks/${NAME}.framework/Versions/${VERSION}/${NAME}")
+    elseif(NAME STREQUAL "FSEvents")
+        set(_out_bin "${EDEN_SYSROOT}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/${NAME}.framework/Versions/${VERSION}/${NAME}")
+    else()
+        set(_out_bin "${EDEN_SYSROOT}/System/Library/Frameworks/${NAME}.framework/Versions/${VERSION}/${NAME}")
+    endif()
+
+    add_custom_command(
+        OUTPUT "${_stamp}" "${_out_bin}"
+        COMMAND ${CMAKE_COMMAND} -E env
+            "MAKESYSPATH=${CMAKE_SOURCE_DIR}/BSD/share/mk"
+            "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+            "CC=${EDEN_WRAP_DIR}/cc"
+            "CXX=${EDEN_WRAP_DIR}/cxx"
+            "TARGET_CLANG=${EDEN_WRAP_DIR}/cc"
+            ${EDEN_BMAKE}
+            -C "${CMAKE_SOURCE_DIR}"
+            "-j${EDEN_JOBS}"
+            "TARGET_ARCH=${EDEN_TARGET_ARCH}"
+            "ROOT_BINARY_DIR=${EDEN_BUILD_DIR}"
+            "SYSROOT_DIR=${EDEN_SYSROOT}"
+            "RAVYN_SDKROOT=${EDEN_SDKROOT}"
+            "MAKEOBJDIRPREFIX=${CMAKE_BINARY_DIR}/bmake-obj"
+            "HOST_CC=/usr/bin/clang"
+            "HOST_CXX=/usr/bin/clang++"
+            "LLVM_VERSION_MAJOR=${EDEN_LLVM_MAJOR}"
+            "LLVM_VERSION_MINOR=${EDEN_LLVM_MINOR}"
+            "LLVM_VERSION_PATCH=${EDEN_LLVM_PATCH}"
+            "LLVM_VERSION=${EDEN_LLVM_VERSION}"
+            "SKIP_STAGE_DEPS=1"
+            "TOP_SUBDIR=Frameworks"
+            "FMWK_SUBDIR=${NAME}"
+            Frameworks
+        COMMAND ${CMAKE_COMMAND} -E touch "${_stamp}"
+        DEPENDS ${ARGN}
+        COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] framework ${NAME}"
+    )
+
+    add_custom_target(${NAME} DEPENDS "${_stamp}" "${_out_bin}")
+endfunction()
+
+eden_add_framework_node(CoreFoundation      A eden-liblzma)
+eden_add_framework_node(Security            A CoreFoundation)
+eden_add_framework_node(CoreServices        A CoreFoundation Security)
+eden_add_framework_node(FSEvents            A CoreFoundation CoreServices)
+eden_add_framework_node(Foundation          C CoreFoundation CoreServices)
+eden_add_framework_node(Onyx2D              A CoreFoundation Foundation)
+eden_add_framework_node(SkyLight            A CoreFoundation Foundation)
+eden_add_framework_node(IOSurface           A CoreFoundation Foundation)
+eden_add_framework_node(OpenGL              A CoreFoundation Foundation)
+eden_add_framework_node(ColorSync           A CoreFoundation)
+eden_add_framework_node(CoreGraphics        A CoreFoundation Onyx2D SkyLight IOSurface)
+eden_add_framework_node(ImageIO             A CoreFoundation Foundation CoreGraphics)
+eden_add_framework_node(CoreText            A CoreFoundation Foundation Onyx2D CoreGraphics)
+eden_add_framework_node(CoreData            A CoreFoundation Foundation)
+eden_add_framework_node(QuartzCore          A CoreFoundation Foundation CoreGraphics Onyx2D OpenGL)
+eden_add_framework_node(AppKit              C CoreFoundation CoreServices Foundation CoreGraphics CoreText CoreData QuartzCore OpenGL Onyx2D)
+eden_add_framework_node(ApplicationServices A CoreGraphics CoreText ImageIO CoreServices ColorSync)
+eden_add_framework_node(Cocoa               A AppKit CoreData Foundation ApplicationServices)
+
+add_custom_target(eden-frameworks DEPENDS
+    CoreFoundation Security CoreServices FSEvents Foundation Onyx2D
+    SkyLight IOSurface OpenGL ColorSync CoreGraphics ImageIO CoreText
+    CoreData QuartzCore AppKit ApplicationServices Cocoa
+)

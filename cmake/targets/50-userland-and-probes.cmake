@@ -1,0 +1,252 @@
+# SPDX-License-Identifier: MPL-2.0
+# Native CMake + Ninja + ccache targets for WindowServer, guest probes,
+# zsh, and sysroot corpus staging (folding B2 / A12 / A13 / A14 into one graph).
+
+# Helper for native guest probe executables installed into ${EDEN_SYSROOT}/usr/local/bin
+function(eden_add_guest_probe NAME)
+    cmake_parse_arguments(GP
+        "OBJC_ARC;OBJC_EXCEPTIONS;BLOCKS;NO_BUILTIN;CFSTRINGS"
+        ""
+        "SRCS;INCLUDE_DIRS;COMPILE_OPTIONS;LINK_OPTIONS;FRAMEWORKS;DEPENDS"
+        ${ARGN}
+    )
+
+    add_executable(${NAME} ${GP_SRCS})
+    set_target_properties(${NAME} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${EDEN_SYSROOT}/usr/local/bin"
+    )
+    target_compile_options(${NAME} PRIVATE
+        "-mmacos-version-min=${EDEN_MACOS_VERSION_MIN}"
+        "--sysroot=${EDEN_SDKROOT}"
+        -Wno-deprecated-declarations
+        ${GP_COMPILE_OPTIONS}
+    )
+    if(GP_OBJC_ARC)
+        target_compile_options(${NAME} PRIVATE -fobjc-arc)
+    endif()
+    if(GP_OBJC_EXCEPTIONS)
+        target_compile_options(${NAME} PRIVATE -fobjc-exceptions)
+    endif()
+    if(GP_BLOCKS)
+        target_compile_options(${NAME} PRIVATE -fblocks)
+    endif()
+    if(GP_NO_BUILTIN)
+        target_compile_options(${NAME} PRIVATE -fno-builtin)
+    endif()
+    if(GP_CFSTRINGS)
+        target_compile_options(${NAME} PRIVATE -fconstant-cfstrings)
+    endif()
+    if(GP_INCLUDE_DIRS)
+        target_include_directories(${NAME} PRIVATE ${GP_INCLUDE_DIRS})
+    endif()
+
+    target_link_options(${NAME} PRIVATE
+        "-mmacos-version-min=${EDEN_MACOS_VERSION_MIN}"
+        "--sysroot=${EDEN_SDKROOT}"
+        "--ld-path=${CMAKE_LINKER}"
+        "-F${EDEN_SYSROOT}/System/Library/Frameworks"
+        "-F${EDEN_SDKROOT}/System/Library/Frameworks"
+        ${GP_LINK_OPTIONS}
+    )
+    foreach(_fw IN LISTS GP_FRAMEWORKS)
+        target_link_options(${NAME} PRIVATE "SHELL:-framework ${_fw}")
+    endforeach()
+    if(GP_DEPENDS)
+        add_dependencies(${NAME} ${GP_DEPENDS})
+    endif()
+endfunction()
+
+# ----------------------------------------------------------------------------
+# Guest Probes (native CMake + Ninja + ccache, depfile-tracked)
+# ----------------------------------------------------------------------------
+eden_add_guest_probe(cftest
+    CFSTRINGS
+    SRCS "${CMAKE_SOURCE_DIR}/tools/tests/cftest.c"
+    FRAMEWORKS CoreFoundation
+    DEPENDS CoreFoundation
+)
+
+eden_add_guest_probe(rngtest
+    SRCS "${CMAKE_SOURCE_DIR}/tools/tests/rngtest.c"
+    DEPENDS eden-libraries
+)
+
+eden_add_guest_probe(xpctest
+    BLOCKS
+    SRCS "${CMAKE_SOURCE_DIR}/tools/tests/xpctest.c"
+    DEPENDS eden-libraries
+)
+
+eden_add_guest_probe(mathtest
+    NO_BUILTIN
+    SRCS "${CMAKE_SOURCE_DIR}/tools/tests/mathtest.c"
+    DEPENDS eden-libraries
+)
+
+eden_add_guest_probe(fdntest
+    OBJC_EXCEPTIONS
+    SRCS "${CMAKE_SOURCE_DIR}/tools/tests/fdntest.m"
+    FRAMEWORKS Foundation
+    DEPENDS Foundation
+)
+
+eden_add_guest_probe(d14fbtest
+    SRCS "${CMAKE_SOURCE_DIR}/tools/tests/d14fbtest.c"
+    DEPENDS eden-libraries
+)
+
+eden_add_guest_probe(d16fbprobe
+    SRCS "${CMAKE_SOURCE_DIR}/tools/tests/d16fbprobe.c"
+    DEPENDS eden-libraries
+)
+
+eden_add_guest_probe(evdevtest
+    SRCS "${CMAKE_SOURCE_DIR}/tools/tests/evdevtest.c"
+    DEPENDS eden-libraries
+)
+
+eden_add_guest_probe(d14drawtest
+    OBJC_ARC OBJC_EXCEPTIONS
+    SRCS "${CMAKE_SOURCE_DIR}/tools/tests/d14drawtest.m"
+    FRAMEWORKS Foundation CoreGraphics Onyx2D CoreFoundation
+    DEPENDS Foundation CoreGraphics Onyx2D CoreFoundation
+)
+
+eden_add_guest_probe(d16appkit
+    OBJC_ARC OBJC_EXCEPTIONS
+    SRCS "${CMAKE_SOURCE_DIR}/tools/tests/d16appkit.m"
+    INCLUDE_DIRS "${CMAKE_SOURCE_DIR}/Frameworks"
+    FRAMEWORKS Foundation AppKit CoreFoundation
+    DEPENDS Foundation AppKit CoreFoundation
+)
+
+eden_add_guest_probe(B2-sectrust-probe
+    SRCS "${CMAKE_SOURCE_DIR}/tools/tests/B2-sectrust-probe.c"
+    FRAMEWORKS Security CoreFoundation
+    LINK_OPTIONS "-Wl,-rpath,/System/Library/Frameworks/Security.framework/Versions/A"
+    DEPENDS Security CoreFoundation
+)
+
+eden_add_guest_probe(B2-csload-probe
+    SRCS "${CMAKE_SOURCE_DIR}/tools/tests/B2-csload-probe.c"
+    DEPENDS CoreServices Security
+)
+
+# ----------------------------------------------------------------------------
+# WindowServer (native CMake + Ninja + ccache) + WindowServer.app bundle
+# ----------------------------------------------------------------------------
+set(_ws_src "${CMAKE_SOURCE_DIR}/CoreServices/WindowServer")
+set(_ws_obj "${CMAKE_BINARY_DIR}/bmake-obj${CMAKE_SOURCE_DIR}/CoreServices/WindowServer")
+set(_ws_misc "${CMAKE_BINARY_DIR}/bmake-obj${CMAKE_SOURCE_DIR}/Libraries/MiscLibs")
+set(_appkit_hdr "${CMAKE_BINARY_DIR}/bmake-obj${CMAKE_SOURCE_DIR}/Frameworks/AppKit/hdr")
+
+add_executable(WindowServer
+    "${_ws_src}/main.m"
+    "${_ws_src}/WindowServer.m"
+    "${_ws_src}/WSInput.m"
+    "${_ws_src}/WSDisplay.m"
+    "${_ws_src}/BSDFramebuffer.m"
+    "${_ws_src}/WSAppRecord.m"
+    "${_ws_src}/WSWindowRecord.m"
+)
+set_target_properties(WindowServer PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "${EDEN_SYSROOT}/usr/local/bin"
+)
+target_include_directories(WindowServer PRIVATE
+    "${_ws_src}"
+    "${_ws_src}/libinput/src"
+    "${_ws_src}/libinput/include"
+    "${CMAKE_SOURCE_DIR}/Frameworks"
+    "${_ws_src}/libxkbcommon/include"
+    "${CMAKE_SOURCE_DIR}/CoreServices"
+    "${CMAKE_SOURCE_DIR}/Frameworks/Foundation/Headers"
+    "${_appkit_hdr}"
+)
+target_compile_options(WindowServer PRIVATE
+    -fobjc-arc -fobjc-exceptions -g -D__WSRPC -D__ravynos__ -pthread
+    "-mmacos-version-min=${EDEN_MACOS_VERSION_MIN}"
+    "--sysroot=${EDEN_SDKROOT}"
+)
+target_link_options(WindowServer PRIVATE
+    "-mmacos-version-min=${EDEN_MACOS_VERSION_MIN}"
+    "--sysroot=${EDEN_SDKROOT}"
+    "--ld-path=${CMAKE_LINKER}"
+    -pthread
+    "-F${EDEN_SYSROOT}/System/Library/Frameworks"
+    "${_ws_obj}/libinput/libinput.a"
+    "${_ws_obj}/libinput/libquirks.a"
+    "${_ws_obj}/libinput/libinput-util.a"
+    "${_ws_obj}/libinput/libfilter.a"
+    "${_ws_obj}/libevdev/libevdev.a"
+    "${_ws_obj}/mtdev/libmtdev.a"
+    "${_ws_misc}/libepoll.a"
+    "${_ws_misc}/libudev.a"
+    "${_ws_misc}/libxkbcommon-stub.a"
+    "SHELL:-framework AppKit" "SHELL:-framework Foundation"
+    "SHELL:-framework CoreGraphics" "SHELL:-framework Onyx2D"
+    "SHELL:-framework CoreFoundation" -lobjc -lSystem -lm
+)
+add_dependencies(WindowServer eden-libraries AppKit Foundation CoreGraphics Onyx2D CoreFoundation)
+
+set(_ws_app "${EDEN_SYSROOT}/System/Library/CoreServices/WindowServer.app")
+add_custom_command(
+    OUTPUT "${_ws_app}/Contents/MacOS/WindowServer"
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        "${_ws_app}/Contents/MacOS"
+        "${_ws_app}/Contents/Resources"
+        "${EDEN_SYSROOT}/System/Library/LaunchDaemons"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${EDEN_SYSROOT}/usr/local/bin/WindowServer"
+        "${_ws_app}/Contents/MacOS/WindowServer"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${_ws_src}/Info.plist"
+        "${_ws_app}/Contents/Info.plist"
+    COMMAND /bin/sh -c "cp -f '${_ws_src}/Icon.png' '${_ws_src}'/Cursors/*.png '${_ws_src}'/Decorations/*.png '${_ws_src}'/libinput/quirks/* '${_ws_app}/Contents/Resources/'"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${CMAKE_SOURCE_DIR}/tools/tests/org.ravyn.d16ws-app.plist"
+        "${EDEN_SYSROOT}/System/Library/LaunchDaemons/org.ravyn.d16ws-app.plist"
+    DEPENDS WindowServer
+    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Assembling WindowServer.app"
+)
+add_custom_target(WindowServer-app DEPENDS "${_ws_app}/Contents/MacOS/WindowServer")
+
+# ----------------------------------------------------------------------------
+# zsh + C27 corpus staging
+# ----------------------------------------------------------------------------
+eden_add_bmake_stage(eden-zsh
+    STAGE_NAME zsh
+    OUTPUTS "${EDEN_SYSROOT}/bin/zsh"
+    DEPENDS eden-bsd
+)
+
+set(_c27_stamp "${EDEN_STAMP_DIR}/c27-stage.stamp")
+if(EXISTS "${CMAKE_SOURCE_DIR}/tools/tests/C27-stage.sh")
+    add_custom_command(
+        OUTPUT "${_c27_stamp}"
+        COMMAND /bin/sh "${CMAKE_SOURCE_DIR}/tools/tests/C27-stage.sh" "${EDEN_SYSROOT}" "${EDEN_TARGET_ARCH}" --corpus
+        COMMAND ${CMAKE_COMMAND} -E touch "${_c27_stamp}"
+        DEPENDS eden-bsd
+        COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Staging C27 corpus"
+    )
+else()
+    add_custom_command(
+        OUTPUT "${_c27_stamp}"
+        COMMAND ${CMAKE_COMMAND} -E touch "${_c27_stamp}"
+        DEPENDS eden-bsd
+    )
+endif()
+add_custom_target(eden-c27-stage DEPENDS "${_c27_stamp}")
+
+# Umbrella targets replacing ad-hoc side build scripts
+add_custom_target(B2-targets DEPENDS Security CoreServices B2-sectrust-probe B2-csload-probe)
+add_custom_target(A12-targets DEPENDS CoreServices Foundation Onyx2D SkyLight CoreGraphics mathtest fdntest d14fbtest d14drawtest)
+add_custom_target(A13-targets DEPENDS AppKit d16appkit)
+add_custom_target(A14-targets DEPENDS WindowServer WindowServer-app)
+
+add_custom_target(eden-world-extras DEPENDS
+    eden-zsh eden-c27-stage
+    cftest rngtest xpctest mathtest fdntest
+    d14fbtest d14drawtest d16fbprobe evdevtest d16appkit
+    B2-sectrust-probe B2-csload-probe
+    WindowServer WindowServer-app
+)

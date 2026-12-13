@@ -1,55 +1,84 @@
-# Building ravynOS From Source
+# Building EdenOS From Source
 
-This guide covers the current Darwin-based ravynOS tree. The build is driven by
-**BSD make** from the top level; there is no top-level CMake project. CMake and
-Ninja are used internally to build the host toolchain (LLVM, cctools, xcbuild).
+This guide covers the Darwin-based EdenOS tree. The primary build system is a
+**unified CMake + Ninja + `ccache` build graph** (`CMakeLists.txt` + `CMakePresets.json`)
+that drives native CMake targets for Eden-owned components and wraps untouched
+Apple/BSD subtrees (`Kernel/xnu`, `Libraries/Libsystem`, `dyld`, etc.) with
+explicit file-level dependencies. `tools/macbuild.sh` remains supported as the
+staged BSD-make driver.
 
-The build creates a host toolchain first, then uses it to build the kernel, the
-ravynOS SDK and the userland. LLVM is the slow part; its build tree is cached
-under `<build_dir>` and increments are much faster.
+The build creates (or consumes) a host toolchain first, then builds the kernel,
+the ravynOS SDK, userland, frameworks, `QEMU_VIRT` arm64 kernel, and coalesced
+`kernelcache` into `../build/sysroot-arm64` in one command.
 
-The build directory is `../build` relative to the source checkout (it can be
-overridden with `ROOT_BINARY_DIR`, but the default keeps source and objects
-separate).
+The build directory is `../build` relative to the source checkout (shared across
+isolated fleet worktrees, including the shared `../build/ccache` cache).
 
 ## Host requirements
 
 * clang 17 or newer
-* cmake 3.15+ and ninja
+* cmake 3.24+ and ninja
+* `ccache` (strongly recommended; auto-enabled and shared across worktrees)
 * GNU make (`gmake`)
 * BSD make (`bmake`)
 * Python 3
 * OpenSSL development headers
 * libxml2, zlib
 
-### macOS
+### macOS (Apple Silicon — primary target)
 
 Install the build tools with Homebrew:
 
 ```sh
-brew install bmake cmake ninja make openssl@3
+brew install bmake cmake ninja ccache make openssl@3
 ```
-
-`make` is the Homebrew formula; its binary is `gmake`. `bmake` is the entry
-point for this tree.
 
 A full Xcode installation is not required, but the Command Line Tools must be
 installed (`xcode-select --install`). The tree's yacc/lex shims fall back to
 Homebrew `bison`/`flex` when present.
 
-Build:
+#### Quick start (unified CMake + Ninja + `ccache`, arm64)
 
 ```sh
-cd /path/to/ravynos
-bmake world
+cd /path/to/EdenOS
+cmake --preset arm64
+cmake --build --preset arm64 --target sysroot
 ```
 
-The target architecture is independent of the host. It defaults to **x86_64**,
-including on Apple Silicon, because that is the supported target and the one
-the QEMU boot tests use. To try the arm64 experiment:
+One-command cold-build + boot gate (wipes `../build/sysroot-arm64`,
+`ravynOS-arm64.sdk`, and `ninja-arm64` while keeping `../build/ccache` and the
+toolchain bundle, builds everything, and runs `tools/tests/A64-ladder.sh`):
 
 ```sh
-bmake TARGET_ARCH=arm64 world
+tools/cold-build-gate.sh
+```
+
+Targeted rebuilds (per-framework Ninja nodes, native `WindowServer`, and guest
+probes — no ad-hoc side scripts needed):
+
+```sh
+cmake --build --preset arm64 --target AppKit
+cmake --build --preset arm64 --target WindowServer WindowServer-app
+cmake --build --preset arm64 --target B2-targets A12-targets A13-targets A14-targets
+cmake --build --preset arm64 --target boot-gate
+```
+
+To build `x86_64` (kept intact for major milestones):
+
+```sh
+cmake --preset x86_64
+cmake --build --preset x86_64 --target sysroot
+```
+
+#### Legacy / staged `macbuild.sh` driver
+
+`tools/macbuild.sh --target-arch arm64` automatically enables `ccache`, skips
+already-completed stages on resume (`--fresh` forces a full rebuild), and builds
+the `QEMU_VIRT` arm64 kernel + `kernelcache`:
+
+```sh
+tools/macbuild.sh --target-arch arm64          # resume / single-command arm64 build
+tools/macbuild.sh --target-arch arm64 --fresh  # full rebuild ignoring stage state
 ```
 
 #### Prebuilt toolchain bundle (recommended)
