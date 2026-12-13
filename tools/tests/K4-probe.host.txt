@@ -1,0 +1,57 @@
+K4-PROBE mode=host check=all
+K4-BEGIN pagein
+K4P-begin
+K4P-cxx-0: ok
+K4P-cxx-1: ok
+K4P-cxx-2: ok
+K4P-cxx-3: ok
+K4P-cxx-4: ok
+K4P-objc-0: ok
+K4P-objc-1: ok
+K4P-objc-2: ok
+K4P-mmap-0: sum=368640
+K4P-mmap-1: sum=368640
+K4P-mmap-2: sum=368640
+K4P-RESULT: PASS
+pagein-rc=0
+K4-END pagein
+K4-BEGIN cxxfirst
+cxxfirst-ok=10/10
+K4-END cxxfirst
+K4-BEGIN killbuiltin
+kill0-alive=0
+kill0-alive2=0
+kill9-rc=0
+kill9-wait=137
+killTERM-rc=0
+killTERM-wait=143
+kill-sTERM-rc=0
+kill-sTERM-wait=143
+kill-s9-rc=0
+kill-s9-wait=137
+kill0-dead=1
+KILL
+TERM
+kill0-lastbg=0
+killbuiltin-done
+K4-END killbuiltin
+K4-BEGIN pattern
+pattern-ok=15/15
+K4-END pattern
+K4-BEGIN exitstatus
+bg-exit7=7
+bg-sleep-exit2=2
+fg-sh-exit5=5
+bg-echo-rc=0
+bg-echo-file: bg-echo
+fg-echo-file: fore-echo
+K4-END exitstatus
+K4-BEGIN stress
+K4C-forkexit: fails=0/100
+K4C-kill0poll: fails=0/50
+K4C-pipe: fails=0/50
+K4C-file: fails=0/50
+K4C-exec: fails=0/20
+K4C-RESULT: PASS
+stress-rc=0
+K4-END stress

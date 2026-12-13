@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — K4 gate PASS 5/5: sh builtin kill no longer SIGTERMs probed children via stale getopt state (arm64)
+
 ## 2026-12-13 — B10 mDNSResponder/DNS-SD gate PASS: 12/12 on net boot, per-question UDP sockets, /etc/hosts records (arm64)
 
 ## 2026-12-13 — F13 umbrella re-exports gate PASS: ApplicationServices 11 subs, Cocoa, ColorSync match SDK topology (arm64)

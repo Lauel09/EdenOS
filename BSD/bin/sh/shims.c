@@ -69,27 +69,58 @@ killcmd(int argc, char **argv)
 {
 	int numsig = SIGTERM;
 	int errors = 0;
-	int ch, list = 0;
+	int list = 0;
+	int i;
 	pid_t pid;
 	char *ep;
 
-	while ((ch = getopt(argc, argv, "ls:")) != -1) {
-		switch (ch) {
-		case 'l':
-			list = 1;
+	/* Manual parse: libc getopt globals (optind/place) persist across
+	 * builtin invocations in this process, so "kill -0 pid" misparsed
+	 * into kill(pid, SIGTERM) on later calls. Support -0, -9, -NAME,
+	 * -s NAME, -s NUM and -l like the standalone /bin/kill. */
+	for (i = 1; i < argc; i++) {
+		const char *a = argv[i];
+		const char *sigstr;
+		int n;
+
+		if (a[0] != '-' || a[1] == '\0')
 			break;
-		case 's':
-			numsig = signum(optarg);
-			if (numsig < 0)
-				return (2);
+		if (strcmp(a, "--") == 0) {
+			i++;
 			break;
-		default:
-			fprintf(stderr, "usage: kill [-s signal] pid ...\n");
-			return (2);
 		}
+		if (strcmp(a, "-l") == 0) {
+			list = 1;
+			continue;
+		}
+		if (strcmp(a, "-s") == 0) {
+			if (++i >= argc) {
+				fprintf(stderr,
+				    "usage: kill [-s signal] pid ...\n");
+				return (2);
+			}
+			sigstr = argv[i];
+		} else if (a[1] == 's' && a[2] != '\0') {
+			sigstr = a + 2;
+		} else {
+			sigstr = a + 1;
+		}
+		n = signum(sigstr);
+		if (n < 0) {
+			long v = strtol(sigstr, &ep, 10);
+
+			if (*sigstr == '\0' || *ep != '\0' ||
+			    v < 0 || v >= NSIG) {
+				fprintf(stderr, "kill: %s: invalid "
+				    "signal specification\n", sigstr);
+				return (2);
+			}
+			n = (int)v;
+		}
+		numsig = n;
 	}
-	argc -= optind;
-	argv += optind;
+	argc -= i;
+	argv += i;
 
 	if (list) {
 		for (; *argv != NULL; argv++) {
