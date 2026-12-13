@@ -1,0 +1,14 @@
+B17-WAIT iface=192.168.29.189 wait_ms=0
+B17-CHECK daemon.socket PASS /var/run/mDNSResponder
+B17-CHECK daemon.pid SKIP hostcheck does not inspect the host daemon
+B17-CHECK dnssd.register PASS instance=B17-16435 port=64218 err=0
+B17-CHECK dnssd.browse PASS instance=B17-16435 found=1 err=0
+B17-CHECK dnssd.resolve PASS host=Siddharths-Mac-mini.local. port=64218 err=0
+B17-CHECK dnssd.gai PASS host=Siddharths-Mac-mini.local. af=AF_INET addr=127.0.0.1 err=0
+B17-CHECK dnssd.connect PASS port=64218 connected=1
+B17-CHECK dnssd.gai-mdns PASS host=B17host-16435.local. af=AF_INET addr=203.0.113.7 err=0 reg=0
+B17-CHECK mdns.multicast PASS port=5353 iface=192.168.29.189 sent=33 recv=1 an=4 from=192.168.29.189
+B17-CHECK daemon.stable SKIP hostcheck does not inspect the host daemon
+B17-SUMMARY pass=8 fail=0 skip=2
+B17-RESULT PASS
+B17-TIME total_ms=2012

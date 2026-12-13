@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — B17 gate PASS: mDNSResponder/Bonjour + BSD networking parity (ravyn-ifnamer now attaches en0; probe: dnssd getaddrinfo via mDNS, mDNS-only record, multicast on en0; B17-SUMMARY pass=10 fail=0, golden diffs=0)
+
 ## 2026-12-14 — C43 gate PASS: dyld runtime surface parity (108-check host-golden probe: _dyld_* introspection, dlopen/dlsym/dlerror/dladdr/preflight, RTLD handles, image callbacks, DYLD_* env vars and DYLD_PRINT_*; 105 matched, 3 documented variants - no shared cache in ravynOS, DYLD_ROOT_PATH honored by dyld2; missing-dylib message now dyld4's "tried:" form)
 
 

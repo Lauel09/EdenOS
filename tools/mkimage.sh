@@ -1042,7 +1042,7 @@ stage_real_esp() {
             enc_src="$SCRIPT_DIR/../../build$(repo_root)/Kernel/Extensions/hfs/hfs_encodings/hfs_encodings.kext"
             if [ ! -d "$enc_src" ]; then
                 enc_src=$(find "$SCRIPT_DIR/../../build" -type d \
-                    -name hfs_encodings.kext -print -quit 2>/dev/null)
+                    -name hfs_encodings.kext -print -quit 2>/dev/null || true)
             fi
             if [ -n "$enc_src" ] && [ -d "$enc_src" ] &&
                [ ! -d "$esp/System/Library/Extensions/hfs_encodings.kext" ]; then
