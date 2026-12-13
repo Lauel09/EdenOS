@@ -1,0 +1,78 @@
+C25-BEGIN
+sysctl kern.ostype rc=0 len=7 value=Darwin
+sysctl kern.osproductversion rc=0 len=7 value=26.3.1
+sysctl kern.osversion rc=0 len=8 value=25D2128
+sysctl kern.osrelease rc=0 len=7 value=25.3.0
+sysctl kern.osrevision rc=0 len=4 v0=199506 v1=-99
+sysctl hw.machine rc=0 len=6 value=arm64
+sysctl hw.model rc=0 len=9 value=Mac16,13
+sysctl hw.optional.arm64 rc=0 len=4 v0=1 v1=-99
+sysctl hw.optional.arm64e rc=-1 errno=2
+sysctl hw.optional.floatingpoint rc=0 len=4 v0=1 v1=-99
+sysctl hw.optional.neon rc=0 len=4 v0=1 v1=-99
+sysctl hw.optional.neon_hpfp rc=0 len=4 v0=1 v1=-99
+sysctl hw.optional.neon_fp16 rc=0 len=4 v0=1 v1=-99
+sysctl hw.optional.armv8_1_atomics rc=0 len=4 v0=1 v1=-99
+sysctl hw.optional.armv8_crc32 rc=0 len=4 v0=1 v1=-99
+sysctl hw.optional.armv8_2_fhm rc=0 len=4 v0=1 v1=-99
+sysctl hw.optional.watchpoint rc=0 len=4 v0=4 v1=-99
+sysctl hw.optional.breakpoint rc=0 len=4 v0=6 v1=-99
+sysctl hw.optional.x86_64 rc=-1 errno=45
+sysctl hw.optional.sse2 rc=-1 errno=45
+sysctl hw.optional.avx2_0 rc=-1 errno=45
+sysctl hw.optional.aes rc=-1 errno=45
+sysctl hw.optional.avx512f rc=-1 errno=45
+sysctl hw.optional.mmx rc=-1 errno=45
+sysctl hw.pagesize rc=0 len=8 value=16384
+sysctl hw.pagesize32 rc=0 len=8 value=16384
+sysctl vm.pagesize rc=0 len=4 value=16384 errno=0
+pagesize getpagesize=16384 sysconf=16384
+flags spawn RESETIDS=0x1 SETPGROUP=0x2 SETSIGMASK=0x8 SETSIGDEF=0x4 START_SUSPENDED=0x80 SETEXEC=0x40 CLOEXEC_DEFAULT=0x4000
+clonefile ok rc=0 errno=0
+clonefile-out c25work/clone.txt read=10 mode=640 size=10 data=hello-c25
+
+clonefile-out xattr=3 data=xv1 errno=0
+clonefile-exists rc=-1 errno=17
+clonefile-missing rc=-1 errno=2
+clonefile-dir rc=-1 errno=22
+copyfile ok rc=0 errno=0
+copyfile-out c25work/copy.txt read=10 mode=640 size=10 data=hello-c25
+
+copyfile-out xattr=3 data=xv1 errno=0
+copyfile-missing rc=-1 errno=2
+copyclone rc=0 errno=0
+copyclone-out c25work/copyclone.txt read=10 mode=640 size=10 data=hello-c25
+
+copycloneforce rc=0 errno=0
+clonefileat rc=0 errno=0
+fclonefileat rc=0 errno=0
+fcopyfile rc=0 errno=0
+fcopyfile-out c25work/fcopy.txt read=10 mode=600 size=10 data=hello-c25
+
+fgetpath-file rc=0 errno=0 path=CWD/c25work/src.txt
+fgetpath-pipe rc=-1 errno=9
+fgetpath-dir rc=0 errno=0 path=CWD/c25work
+fgetpath-badfd rc=-1 errno=9
+fgetpath-nofirmlink rc=0 errno=0 tailmatch=1
+getattrlistbulk rc=11 errno=0 count=11 names=aaa.txt,clone.txt,cloneat.txt,copy.txt,copyclone.txt,copycloneforce.txt,fclone.txt,fcopy.txt,src.txt,subdir,zzz.txt
+getattrlist-file rc=0 errno=0
+proc_pidpath-self rcok=1 errno=0 basename=C25probe selfmatch=1
+proc_pidpath-pid1 rc=13 errno=0 basename=launchd
+proc_pidpath-bad rc=0 errno=3
+proc_pidpath-small rc=0 errno=12
+spawnattr-init getflags rc=0 flags=0
+spawnattr-set getflags=0xb
+spawnattr-pgroup get=0 rc-set0
+spawnattr-sigmask rc=0 term=1
+spawnattr-cloexec getflags=0x4000
+CHILD basic-ok
+spawn-basic rc=0 pidgt0=1 waitok=1 status=1 exit=7
+CHILD pgrp-eq=0
+spawn-pgrp rc=0 waitok=1 exit=3
+spawn-fileaction rc=86 waitok=0 exit=-1
+spawnout c25work/spawnout.txt open=-1 errno=2
+spawn-missing rc=2
+CHILD susp-ok
+spawn-suspended rc=0 waitok=1 exit=5
+C25-END
+C25-RUN rc=0

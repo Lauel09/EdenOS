@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — C25 gate PASS: libSystem differential probe 9/9 markers in guest (open diffs: neon_fp16, x86 hw.optional errno for K3; clonefile ENOTSUP on HFS+)
+
 ## 2026-12-13 — H7 gate PASS: commit debt wave 2 (mkimage --dtb and minimal-root fixes, ended-lane tests)
 
 ## 2026-12-13 — C23 gate PASS: unmodified zsh/bash/awk/perl/sqlite3/bsdtar/vim match the host 33/33; rootless_check_trusted_fd added (query only)
