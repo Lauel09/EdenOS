@@ -477,3 +477,116 @@ Boolean SecTrustGetNetworkFetchAllowed(SecTrustRef trust) {
     sec_unimpl_once("SecTrustGetNetworkFetchAllowed");
     return false;
 }
+
+CFDataRef SecCertificateCopyNormalizedIssuerSequence(SecCertificateRef cert) {
+    return SecCertificateCopyIssuerSequence(cert);
+}
+
+CFDataRef SecCertificateCopyNormalizedSubjectSequence(SecCertificateRef cert) {
+    return SecCertificateCopySubjectSequence(cert);
+}
+
+CFDictionaryRef SecPolicyCopyProperties(SecPolicyRef policy) {
+    if (!policy) return NULL;
+    struct __SecPolicy *p = (struct __SecPolicy *)policy;
+    if (p->magic != SEC_MAGIC_POLICY && CFGetTypeID(policy) != SecPolicyGetTypeID()) return NULL;
+    CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!d) return NULL;
+    CFStringRef oid = CFStringCreateWithCString(kCFAllocatorDefault, p->kind == 1 ? "1.2.840.113635.100.1.3" : "1.2.840.113635.100.1.2", kCFStringEncodingUTF8);
+    if (oid) { CFDictionarySetValue(d, kSecPolicyOid, oid); CFRelease(oid); }
+    if (p->kind == 1 && p->hostname) {
+        CFStringRef hn = CFStringCreateWithCString(kCFAllocatorDefault, p->hostname, kCFStringEncodingUTF8);
+        if (hn) { CFDictionarySetValue(d, kSecPolicyName, hn); CFRelease(hn); }
+    }
+    return d;
+}
+
+CFArrayRef SecTrustCopyCertificateChain(SecTrustRef trust) {
+    if (!trust) return NULL;
+    struct __SecTrust *t = (struct __SecTrust *)trust;
+    if (t->magic != SEC_MAGIC_TRUST && CFGetTypeID(trust) != SecTrustGetTypeID()) return NULL;
+    build_chain(trust);
+    CFMutableArrayRef out = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!out) return NULL;
+    if (t->chainCount > 0) {
+        for (CFIndex i = 0; i < t->chainCount; i++) CFArrayAppendValue(out, t->chain[i]);
+    } else if (t->certs) {
+        CFIndex n = CFArrayGetCount(t->certs);
+        for (CFIndex i = 0; i < n; i++) CFArrayAppendValue(out, CFArrayGetValueAtIndex(t->certs, i));
+    }
+    return out;
+}
+
+OSStatus SecTrustSetOCSPResponse(SecTrustRef trust, CFDictionaryRef response) {
+    if (!trust) return ERR_PARAM;
+    struct __SecTrust *t = (struct __SecTrust *)trust;
+    if (t->magic != SEC_MAGIC_TRUST && CFGetTypeID(trust) != SecTrustGetTypeID()) return ERR_PARAM;
+    if (!response) return 0;
+    if (CFGetTypeID(response) != CFDictionaryGetTypeID() || CFDictionaryGetCount(response) == 0) return ERR_PARAM;
+    sec_unimpl_once("SecTrustSetOCSPResponse revocation checking");
+    return 0;
+}
+
+#define ERR_NO_TRUST_SETTINGS -25263
+OSStatus SecTrustSettingsCopyTrustSettings(SecCertificateRef cert, uint32_t domain, CFArrayRef *trustSettings) {
+    if (!trustSettings) return ERR_PARAM;
+    *trustSettings = NULL;
+    if (!cert || !cert->der) return ERR_PARAM;
+    if (domain != 2) return ERR_NOT_FOUND;
+    CFIndex n = 0;
+    SecCertificateRef *roots = sec_default_roots(&n);
+    for (CFIndex i = 0; i < n; i++) {
+        SecCertificateRef r = roots[i];
+        if (r && r->der && CFDataGetLength(r->der) == CFDataGetLength(cert->der) &&
+            memcmp(CFDataGetBytePtr(r->der), CFDataGetBytePtr(cert->der), CFDataGetLength(cert->der)) == 0) {
+            CFMutableDictionaryRef entry = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            long result = 1;
+            CFNumberRef rn = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongType, &result);
+            CFStringRef rk = CFStringCreateWithCString(kCFAllocatorDefault, "kSecTrustSettingsResult", kCFStringEncodingUTF8);
+            if (entry && rn && rk) CFDictionarySetValue(entry, rk, rn);
+            const void *vals[1];
+            vals[0] = entry;
+            CFArrayRef arr = entry ? CFArrayCreate(kCFAllocatorDefault, vals, 1, &kCFTypeArrayCallBacks) : NULL;
+            if (rk) CFRelease(rk);
+            if (rn) CFRelease(rn);
+            if (entry) CFRelease(entry);
+            *trustSettings = arr;
+            return arr ? 0 : ERR_PARAM;
+        }
+    }
+    return ERR_NOT_FOUND;
+}
+
+OSStatus SecTrustSettingsSetTrustSettings(SecCertificateRef cert, uint32_t domain, CFTypeRef settings) {
+    (void)settings;
+    if (!cert) return ERR_PARAM;
+    (void)domain;
+    sec_unimpl_once("SecTrustSettingsSetTrustSettings");
+    return ERR_UNIMPLEMENTED;
+}
+
+OSStatus SecTrustSettingsRemoveTrustSettings(SecCertificateRef cert, uint32_t domain) {
+    (void)domain;
+    if (!cert) return ERR_PARAM;
+    return ERR_NOT_FOUND;
+}
+
+OSStatus SecTrustSettingsCopyCertificates(uint32_t domain, CFArrayRef *certArray) {
+    if (!certArray) return ERR_PARAM;
+    *certArray = NULL;
+    if (domain != 2) return ERR_NO_TRUST_SETTINGS;
+    CFIndex n = 0;
+    SecCertificateRef *roots = sec_default_roots(&n);
+    CFMutableArrayRef out = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!out) return ERR_PARAM;
+    for (CFIndex i = 0; i < n; i++) if (roots[i]) CFArrayAppendValue(out, roots[i]);
+    *certArray = out;
+    return 0;
+}
+
+OSStatus SecTrustSettingsCopyModificationDate(SecCertificateRef cert, uint32_t domain, CFDateRef *date) {
+    (void)domain;
+    if (!cert || !date) return ERR_PARAM;
+    *date = NULL;
+    return ERR_NOT_FOUND;
+}

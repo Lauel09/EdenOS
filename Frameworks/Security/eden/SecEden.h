@@ -33,6 +33,7 @@ typedef struct __SecPolicy *SecPolicyRef;
 typedef struct __SecTrust *SecTrustRef;
 typedef struct __SecKey *SecKeyRef;
 typedef struct __SecIdentity *SecIdentityRef;
+typedef CFStringRef SecKeyAlgorithm;
 typedef uint32_t SecExternalFormat;
 typedef struct SecItemImportExportKeyParameters *SecItemImportExportKeyParameters;
 
@@ -121,7 +122,7 @@ int sec_ec_pubkey(int curve, const uint8_t *priv, uint8_t *qx, uint8_t *qy);
 int sec_ecdh(int curve, const uint8_t *priv, const uint8_t *px, const uint8_t *py, uint8_t *secret);
 int sec_ec_on_curve(int curve, const uint8_t *qx, const uint8_t *qy);
 int sec_ec_random_scalar(int curve, uint8_t *out);
-OSStatus SecRandomCopyBytes(CFTypeRef alloc, CFIndex count, uint8_t *bytes);
+OSStatus SecRandomCopyBytes(void *rnd, size_t count, uint8_t *bytes);
 int sec_rsa_public_op(const uint8_t *n, CFIndex nlen, const uint8_t *e, CFIndex elen, const uint8_t *in, CFIndex inlen, uint8_t *out, CFIndex outlen);
 int sec_rsa_pkcs1_verify(const uint8_t *n, CFIndex nlen, const uint8_t *e, CFIndex elen, int hashAlg, const uint8_t *hash, CFIndex hlen, const uint8_t *sig, CFIndex siglen);
 SecKeyRef sec_key_create_from_cert(SecCertificateRef cert);
@@ -142,5 +143,28 @@ extern CFStringRef kSecImportItemIdentity, kSecMatchPolicy;
 #define SEC_HASH_ECDSA_SHA256 6
 #define SEC_HASH_ECDSA_SHA384 7
 #define SEC_HASH_ECDSA_SHA512 8
+
+int sec_rsa_private_op(const uint8_t *n, CFIndex nlen, const uint8_t *d, CFIndex dlen, const uint8_t *in, CFIndex inlen, uint8_t *out, CFIndex outlen);
+int sec_rsa_pkcs1_sign(const uint8_t *n, CFIndex nlen, const uint8_t *d, CFIndex dlen, int hashAlg, const uint8_t *hash, CFIndex hlen, uint8_t *sig, CFIndex *siglenOut);
+int sec_rsa_gen_key(int bits, uint8_t *nOut, CFIndex *nLenOut, uint8_t *eOut, CFIndex *eLenOut, uint8_t *dOut, CFIndex *dLenOut, uint8_t *pOut, CFIndex *pLenOut, uint8_t *qOut, CFIndex *qLenOut, CFIndex bufMax);
+void sec_rsa_crt(const uint8_t *p, CFIndex plen, const uint8_t *q, CFIndex qlen, const uint8_t *d, CFIndex dlen, uint8_t *dpOut, uint8_t *dqOut, uint8_t *qinvOut);
+int sec_ecdsa_sign(int curve, const uint8_t *priv, const uint8_t *hash, CFIndex hlen, uint8_t *sigOut, CFIndex *sigLenOut, CFIndex sigMax);
+extern CFStringRef kSecMatchItemList, kSecMatchSearchList;
+extern CFStringRef kSecAttrServer, kSecAttrProtocol, kSecAttrPort, kSecAttrPath, kSecAttrSecurityDomain, kSecAttrAuthenticationType, kSecAttrAuthenticationTypeDefault, kSecAttrAuthenticationTypeHTTPBasic, kSecAttrAuthenticationTypeHTTPDigest, kSecAttrAuthenticationTypeNTLM, kSecAttrAuthenticationTypeRPA, kSecAttrAuthenticationTypeHTMLForm, kSecAttrAuthenticationTypeMSN, kSecAttrAuthenticationTypeDPA;
+extern CFStringRef kSecAttrAccessible, kSecAttrAccessibleWhenUnlocked, kSecAttrAccessibleAfterFirstUnlock, kSecAttrAccessibleAlways, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, kSecAttrAccessibleAlwaysThisDeviceOnly;
+extern CFStringRef kSecAttrSynchronizable, kSecAttrSynchronizableAny, kSecAttrCreationDate, kSecAttrModificationDate, kSecAttrDescription, kSecAttrComment, kSecAttrCreator, kSecAttrType, kSecAttrIsInvisible, kSecAttrIsNegative, kSecAttrGeneric, kSecAttrAccess, kSecAttrAccessControl, kSecAttrAccessGroup;
+extern CFStringRef kSecAttrKeyType, kSecAttrKeyClass;
+extern CFStringRef kSecAttrKeyTypeRSA, kSecAttrKeyTypeEC, kSecAttrKeyTypeECSECPrimeRandom, kSecAttrKeyTypeECDSA, kSecAttrKeyTypeAES, kSecAttrKeyTypeDES, kSecAttrKeyType3DES, kSecAttrKeyTypeRC4, kSecAttrKeyTypeRC2, kSecAttrKeyTypeCAST, kSecAttrKeyTypeDSA;
+extern CFStringRef kSecAttrKeyClassPublic, kSecAttrKeyClassPrivate, kSecAttrKeyClassSymmetric, kSecAttrKeySizeInBits, kSecAttrEffectiveKeySize, kSecAttrIsPermanent, kSecAttrApplicationTag, kSecAttrIsSensitive, kSecAttrIsExtractable;
+extern CFStringRef kSecAttrCanEncrypt, kSecAttrCanDecrypt, kSecAttrCanDerive, kSecAttrCanSign, kSecAttrCanVerify, kSecAttrCanWrap, kSecAttrCanUnwrap;
+extern CFStringRef kSecAttrSubject, kSecAttrIssuer, kSecAttrSerialNumber, kSecAttrSubjectKeyID, kSecAttrCertificateType, kSecAttrCertificateEncoding;
+extern CFStringRef kSecAttrTokenID, kSecAttrTokenIDSecureEnclave, kSecAttrPRF, kSecAttrPRFHmacAlgSHA1, kSecAttrPRFHmacAlgSHA224, kSecAttrPRFHmacAlgSHA256, kSecAttrPRFHmacAlgSHA384, kSecAttrPRFHmacAlgSHA512, kSecAttrSalt, kSecAttrRounds, kSecAttrSyncViewHint;
+extern CFStringRef kSecAttrProtocolAFP, kSecAttrProtocolAppleTalk, kSecAttrProtocolDAAP, kSecAttrProtocolEPPC, kSecAttrProtocolFTP, kSecAttrProtocolFTPAccount, kSecAttrProtocolFTPProxy, kSecAttrProtocolFTPS, kSecAttrProtocolHTTP, kSecAttrProtocolHTTPProxy, kSecAttrProtocolHTTPS, kSecAttrProtocolHTTPSProxy, kSecAttrProtocolIMAP, kSecAttrProtocolIMAPS, kSecAttrProtocolIPP, kSecAttrProtocolIRC, kSecAttrProtocolIRCS, kSecAttrProtocolLDAP, kSecAttrProtocolLDAPS, kSecAttrProtocolNNTP, kSecAttrProtocolNNTPS, kSecAttrProtocolPOP3, kSecAttrProtocolPOP3S, kSecAttrProtocolRTSP, kSecAttrProtocolRTSPProxy, kSecAttrProtocolSMB, kSecAttrProtocolSMTP, kSecAttrProtocolSOCKS, kSecAttrProtocolSSH, kSecAttrProtocolTelnet, kSecAttrProtocolTelnetS;
+extern CFStringRef kSecValuePersistentRef, kSecUseKeychain, kSecUseDataProtectionKeychain, kSecUseItemList, kSecUseAuthenticationUI, kSecUseAuthenticationUIAllow, kSecUseAuthenticationUIFail, kSecUseAuthenticationUISkip, kSecUseNoAuthenticationUI, kSecUseAuthenticationContext, kSecUseOperationPrompt;
+extern CFStringRef kSecMatchCaseInsensitive, kSecMatchDiacriticInsensitive, kSecMatchWidthInsensitive, kSecMatchSubjectContains, kSecMatchSubjectStartsWith, kSecMatchSubjectEndsWith, kSecMatchSubjectWholeString, kSecMatchIssuers, kSecMatchValidOnDate, kSecMatchTrustedOnly, kSecMatchEmailAddressIfPresent, kSecMatchHostOrSubdomainOfHost;
+extern CFStringRef kSecPolicyOid, kSecPolicyName, kSecPolicyAppleSSL, kSecPolicyAppleX509Basic;
+extern CFStringRef kSecPropertyKeyType, kSecPropertyKeyLabel, kSecPropertyKeyLocalizedLabel, kSecPropertyKeyValue;
+extern CFStringRef kSecPropertyTypeString, kSecPropertyTypeData, kSecPropertyTypeNumber, kSecPropertyTypeArray, kSecPropertyTypeDate, kSecPropertyTypeURL, kSecPropertyTypeSection, kSecPropertyTypeTitle, kSecPropertyTypeSuccess, kSecPropertyTypeWarning, kSecPropertyTypeError;
+extern CFStringRef kSecOIDCommonName, kSecOIDCountryName, kSecOIDLocalityName, kSecOIDStateProvinceName, kSecOIDOrganizationName, kSecOIDOrganizationalUnitName, kSecOIDSerialNumber, kSecOIDEmailAddress;
 
 #endif

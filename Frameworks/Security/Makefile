@@ -5,7 +5,7 @@ FMWK_VERSION = A
 VERSION = 61901.80.25
 
 HEADERS = eden/Security.h
-SRCS = eden/SecEdenTrust.c eden/SecEdenX509.c eden/SecEdenRSA.c eden/SecEdenEC.c eden/SecEdenKeys.c eden/SecEdenTLS.c eden/SecEdenStubs.c
+SRCS = eden/SecEdenTrust.c eden/SecEdenX509.c eden/SecEdenRSA.c eden/SecEdenEC.c eden/SecEdenKeys.c eden/SecEdenKeychain.c eden/SecEdenTLS.c eden/SecEdenStubs.c
 
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}

@@ -7,6 +7,7 @@ unsigned char *CC_SHA1(const void *data, uint32_t len, unsigned char *md);
 unsigned char *CC_SHA256(const void *data, uint32_t len, unsigned char *md);
 unsigned char *CC_SHA384(const void *data, uint32_t len, unsigned char *md);
 unsigned char *CC_SHA512(const void *data, uint32_t len, unsigned char *md);
+unsigned char *CC_SHA224(const void *data, uint32_t len, unsigned char *md);
 
 #define HASH_SHA1 1
 #define HASH_SHA256 2
@@ -17,6 +18,8 @@ static const uint8_t DI_SHA1[] = {0x30,0x21,0x30,0x09,0x06,0x05,0x2b,0x0e,0x03,0
 static const uint8_t DI_SHA256[] = {0x30,0x31,0x30,0x0d,0x06,0x09,0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x01,0x05,0x00,0x04,0x20};
 static const uint8_t DI_SHA384[] = {0x30,0x41,0x30,0x0d,0x06,0x09,0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x02,0x05,0x00,0x04,0x30};
 static const uint8_t DI_SHA512[] = {0x30,0x51,0x30,0x0d,0x06,0x09,0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x03,0x05,0x00,0x04,0x40};
+static const uint8_t DI_SHA224[] = {0x30,0x2d,0x30,0x0d,0x06,0x09,0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x04,0x05,0x00,0x04,0x1c};
+#define HASH_SHA224 10
 
 typedef uint32_t limb;
 #define MAXLIMBS 512
@@ -143,6 +146,7 @@ int sec_rsa_pkcs1_verify(const uint8_t *n, CFIndex nlen, const uint8_t *e, CFInd
         case SEC_HASH_SHA256: di = DI_SHA256; dilen = sizeof DI_SHA256; if (hlen != 32) return 0; break;
         case SEC_HASH_SHA384: di = DI_SHA384; dilen = sizeof DI_SHA384; if (hlen != 48) return 0; break;
         case SEC_HASH_SHA512: di = DI_SHA512; dilen = sizeof DI_SHA512; if (hlen != 64) return 0; break;
+        case HASH_SHA224: di = DI_SHA224; dilen = sizeof DI_SHA224; if (hlen != 28) return 0; break;
         default: return 0;
     }
     if (k - (sep + 1) != dilen + hlen) return 0;
@@ -220,4 +224,360 @@ int sec_verify_signature(SecCertificateRef child, SecCertificateRef issuer) {
     CFIndex hlen = 0;
     if (!sec_hash_tbs(child, child->sigHash, hash, &hlen)) return 0;
     return sec_rsa_pkcs1_verify(issuer->rsaN, issuer->rsaNLen, issuer->rsaE, issuer->rsaELen, child->sigHash, hash, hlen, child->sig, child->sigLen);
+}
+
+int sec_rsa_private_op(const uint8_t *n, CFIndex nlen, const uint8_t *d, CFIndex dlen, const uint8_t *in, CFIndex inlen, uint8_t *out, CFIndex outlen) {
+    return sec_rsa_public_op(n, nlen, d, dlen, in, inlen, out, outlen);
+}
+
+int sec_rsa_pkcs1_sign(const uint8_t *n, CFIndex nlen, const uint8_t *d, CFIndex dlen, int hashAlg, const uint8_t *hash, CFIndex hlen, uint8_t *sig, CFIndex *siglenOut) {
+    uint8_t em[1024];
+    CFIndex k = nlen;
+    if (k <= 0 || k > (CFIndex)sizeof em) return 0;
+    const uint8_t *di = NULL; CFIndex dilen = 0;
+    switch (hashAlg) {
+        case SEC_HASH_SHA1: di = DI_SHA1; dilen = sizeof DI_SHA1; if (hlen != 20) return 0; break;
+        case SEC_HASH_SHA256: di = DI_SHA256; dilen = sizeof DI_SHA256; if (hlen != 32) return 0; break;
+        case SEC_HASH_SHA384: di = DI_SHA384; dilen = sizeof DI_SHA384; if (hlen != 48) return 0; break;
+        case SEC_HASH_SHA512: di = DI_SHA512; dilen = sizeof DI_SHA512; if (hlen != 64) return 0; break;
+        case HASH_SHA224: di = DI_SHA224; dilen = sizeof DI_SHA224; if (hlen != 28) return 0; break;
+        default: return 0;
+    }
+    if (k < dilen + hlen + 11) return 0;
+    em[0] = 0x00; em[1] = 0x01;
+    CFIndex pslen = k - dilen - hlen - 3;
+    memset(em + 2, 0xff, pslen);
+    em[2 + pslen] = 0x00;
+    memcpy(em + 3 + pslen, di, dilen);
+    memcpy(em + 3 + pslen + dilen, hash, hlen);
+    if (!sec_rsa_private_op(n, nlen, d, dlen, em, k, sig, k)) return 0;
+    *siglenOut = k;
+    return 1;
+}
+
+static void limbs_zero(limb *a, int n) { for (int i = 0; i < n; i++) a[i] = 0; }
+static int limbs_bitlen(const limb *a, int n) { return highest_bit(a, n) + ((n > 0 && a[n-1]) || highest_bit(a, n) >= 0 ? 1 : 0); }
+static int limbs_is_zero(const limb *a, int n) { for (int i = 0; i < n; i++) if (a[i]) return 0; return 1; }
+static int limbs_is_one(const limb *a, int n) { if (a[0] != 1) return 0; for (int i = 1; i < n; i++) if (a[i]) return 0; return 1; }
+static int limbs_is_even(const limb *a) { return (a[0] & 1) == 0; }
+static void limbs_shr1(limb *a, int n) {
+    for (int i = 0; i < n; i++) {
+        limb hi = (i + 1 < n) ? (a[i+1] & 1) << 31 : 0;
+        a[i] = (a[i] >> 1) | hi;
+    }
+}
+static void limbs_add_raw(limb *a, const limb *b, int n) {
+    __uint128_t carry = 0;
+    for (int i = 0; i < n; i++) { __uint128_t cur = (__uint128_t)a[i] + b[i] + carry; a[i] = (limb)cur; carry = cur >> 32; }
+}
+static void limbs_mul_raw(const limb *a, int na, const limb *b, int nb, limb *out) {
+    int no = na + nb;
+    limbs_zero(out, no);
+    for (int i = 0; i < na; i++) {
+        __uint128_t carry = 0;
+        for (int j = 0; j < nb; j++) {
+            __uint128_t cur = (__uint128_t)out[i+j] + (__uint128_t)a[i] * b[j] + carry;
+            out[i+j] = (limb)cur; carry = cur >> 32;
+        }
+        int k = i + nb;
+        while (carry && k < no) { __uint128_t cur = (__uint128_t)out[k] + carry; out[k] = (limb)cur; carry = cur >> 32; k++; }
+    }
+}
+static uint32_t limbs_mod_small(const limb *a, int n, uint32_t p) {
+    uint64_t rem = 0;
+    for (int i = n - 1; i >= 0; i--) rem = ((rem << 32) | a[i]) % p;
+    return (uint32_t)rem;
+}
+static uint32_t mont_nprime(const limb *mod) {
+    uint32_t n0 = mod[0];
+    uint32_t inv = 1;
+    for (int i = 0; i < 5; i++) inv = inv * (2u - n0 * inv);
+    return (uint32_t)(0u - inv);
+}
+static void mont_mul(const limb *a, const limb *b, const limb *mod, int n, uint32_t nprime, limb *out) {
+    limb t[MAXLIMBS + 2];
+    limbs_zero(t, n + 2);
+    for (int i = 0; i < n; i++) {
+        __uint128_t carry = 0;
+        for (int j = 0; j < n; j++) {
+            __uint128_t cur = (__uint128_t)t[j] + (__uint128_t)a[i] * b[j] + carry;
+            t[j] = (limb)cur; carry = cur >> 32;
+        }
+        __uint128_t cur = (__uint128_t)t[n] + carry; t[n] = (limb)cur; t[n+1] += (limb)(cur >> 32);
+        uint32_t m = t[0] * nprime;
+        carry = 0;
+        for (int j = 0; j < n; j++) {
+            __uint128_t cur2 = (__uint128_t)t[j] + (__uint128_t)m * mod[j] + carry;
+            t[j] = (limb)cur2; carry = cur2 >> 32;
+        }
+        cur = (__uint128_t)t[n] + carry; t[n] = (limb)cur; t[n+1] += (limb)(cur >> 32);
+        for (int j = 0; j <= n; j++) t[j] = t[j+1];
+        t[n+1] = 0;
+    }
+    limb outp[MAXLIMBS], modp[MAXLIMBS];
+    for (int i = 0; i < n + 1; i++) { outp[i] = t[i]; modp[i] = i < n ? mod[i] : 0; }
+    if (cmp_limbs(outp, modp, n + 1) >= 0) sub_limbs(outp, modp, n + 1);
+    for (int i = 0; i < n; i++) out[i] = outp[i];
+}
+static void mont_r2(const limb *mod, int n, limb *out) {
+    limb rem[MAXLIMBS], modp[MAXLIMBS];
+    limbs_zero(rem, n + 1);
+    limbs_zero(modp, n + 1);
+    for (int i = 0; i < n; i++) modp[i] = mod[i];
+    rem[0] = 1;
+    for (int bit = 0; bit < 2 * n * 32; bit++) {
+        uint32_t carry = 0;
+        for (int i = 0; i < n + 1; i++) { uint32_t nc = rem[i] >> 31; rem[i] = (rem[i] << 1) | carry; carry = nc; }
+        if (cmp_limbs(rem, modp, n + 1) >= 0) sub_limbs(rem, modp, n + 1);
+    }
+    for (int i = 0; i < n; i++) out[i] = rem[i];
+}
+static void mont_powmod(const limb *base, int nb, const limb *expo, int ne, const limb *mod, int n, const limb *r2, uint32_t nprime, limb *out) {
+    limb result[MAXLIMBS], bmont[MAXLIMBS], tmp[MAXLIMBS], one[MAXLIMBS];
+    limbs_zero(one, n); one[0] = 1;
+    limbs_zero(result, n); result[0] = 1;
+    mont_mul(result, r2, mod, n, nprime, result);
+    limbs_zero(bmont, n);
+    for (int i = 0; i < nb && i < n; i++) bmont[i] = base[i];
+    mont_mul(bmont, r2, mod, n, nprime, bmont);
+    int topbit = highest_bit(expo, ne);
+    for (int bit = topbit; bit >= 0; bit--) {
+        mont_mul(result, result, mod, n, nprime, tmp);
+        for (int i = 0; i < n; i++) result[i] = tmp[i];
+        if ((expo[bit / 32] >> (bit % 32)) & 1) {
+            mont_mul(result, bmont, mod, n, nprime, tmp);
+            for (int i = 0; i < n; i++) result[i] = tmp[i];
+        }
+    }
+    mont_mul(result, one, mod, n, nprime, out);
+}
+static const uint32_t SMALL_PRIMES[] = {2,3,5,7,11,13,17,19,23,29,31,37,41,43,47,53,59,61,67,71,73,79,83,89,97,101,103,107,109,113,127,131,137,139,149,151,157,163,167,173,179,181,191,193,197,199,211,223,227,229,233,239,241,251,257,263,269,271,277,281,283,293,307,311,313,317,331,337,347,349,353,359,367,373,379,383,389,397,401,409,419,421,431,433,439,443,449,457,461,463,467,479,487,491,499,503,509,521,523,541};
+static int is_prime_mr(const limb *cand, int n, const limb *r2, uint32_t nprime) {
+    limb nm1[MAXLIMBS], d[MAXLIMBS], x[MAXLIMBS], acc[MAXLIMBS], tmp[MAXLIMBS];
+    for (int i = 0; i < n; i++) { nm1[i] = cand[i]; d[i] = cand[i]; }
+    nm1[0] -= 1; d[0] -= 1;
+    int s = 0;
+    while (s < n * 32 && limbs_is_even(d)) { limbs_shr1(d, n); s++; }
+    static const uint32_t bases[] = {2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37};
+    for (unsigned bi = 0; bi < sizeof(bases) / sizeof(bases[0]); bi++) {
+        limbs_zero(x, n); x[0] = bases[bi];
+        mont_powmod(x, n, d, n, cand, n, r2, nprime, acc);
+        if (limbs_is_one(acc, n) || cmp_limbs(acc, nm1, n) == 0) continue;
+        int composite = 1;
+        for (int r = 1; r < s; r++) {
+            mont_mul(acc, acc, cand, n, nprime, tmp);
+            for (int i = 0; i < n; i++) acc[i] = tmp[i];
+            if (cmp_limbs(acc, nm1, n) == 0) { composite = 0; break; }
+        }
+        if (composite) return 0;
+    }
+    (void)tmp;
+    return 1;
+}
+static void limbs_copy(limb *dst, const limb *src, int n) { for (int i = 0; i < n; i++) dst[i] = src[i]; }
+static int gen_prime(int pbits, limb *out, int nlimbs) {
+    int pbytes = (pbits + 7) / 8;
+    uint8_t buf[512];
+    if (pbytes > (int)sizeof buf) return 0;
+    for (int attempt = 0; attempt < 20000; attempt++) {
+        if (SecRandomCopyBytes(NULL, (size_t)pbytes, buf) != 0) return 0;
+        int excess = pbytes * 8 - pbits;
+        if (excess > 0) buf[0] &= (uint8_t)(0xff >> excess);
+        buf[0] |= (uint8_t)(0x80 >> excess);
+        if (pbits >= 2) {
+            int bit1pos = pbits - 2;
+            buf[(pbits - 1 - bit1pos) / 8] |= (uint8_t)(1u << (7 - ((pbits - 1 - bit1pos) % 8)));
+        }
+        buf[pbytes - 1] |= 1;
+        int nn = bytes_to_limbs(buf, pbytes, out);
+        if (nn <= 0) continue;
+        int divisible = 0;
+        for (unsigned pi = 0; pi < sizeof(SMALL_PRIMES) / sizeof(SMALL_PRIMES[0]); pi++) {
+            if (limbs_mod_small(out, nn, SMALL_PRIMES[pi]) == 0) { divisible = 1; break; }
+        }
+        if (divisible) continue;
+        limb r2[MAXLIMBS];
+        mont_r2(out, nn, r2);
+        uint32_t np = mont_nprime(out);
+        if (is_prime_mr(out, nn, r2, np)) {
+            limbs_copy(out, out, nlimbs);
+            return 1;
+        }
+    }
+    return 0;
+}
+static void bin_inverse(const limb *a_in, const limb *m_in, int n0, limb *out) {
+    int n = n0 + 1;
+    limb u[MAXLIMBS], v[MAXLIMBS], x1[MAXLIMBS], x2[MAXLIMBS], tmp[MAXLIMBS];
+    limb mpad[MAXLIMBS];
+    limbs_zero(mpad, n);
+    for (int i = 0; i < n0; i++) mpad[i] = m_in[i];
+    limbs_zero(u, n); limbs_zero(v, n); limbs_zero(x1, n); limbs_zero(x2, n); limbs_zero(tmp, n);
+    limbs_copy(u, a_in, n0); limbs_copy(v, m_in, n0);
+    limbs_zero(x1, n); x1[0] = 1;
+    limbs_zero(x2, n);
+    for (int guard = 0; guard < 200000; guard++) {
+        if (limbs_is_one(u, n)) { limbs_copy(out, x1, n0); out[n0-1]=x1[n0-1]; return; }
+        if (limbs_is_one(v, n)) { limbs_copy(out, x2, n0); return; }
+        while (limbs_is_even(u) && !limbs_is_zero(u, n)) {
+            limbs_shr1(u, n);
+            if (limbs_is_even(x1)) limbs_shr1(x1, n);
+            else { limbs_add_raw(x1, mpad, n); limbs_shr1(x1, n); }
+        }
+        while (limbs_is_even(v) && !limbs_is_zero(v, n)) {
+            limbs_shr1(v, n);
+            if (limbs_is_even(x2)) limbs_shr1(x2, n);
+            else { limbs_add_raw(x2, mpad, n); limbs_shr1(x2, n); }
+        }
+        if (cmp_limbs(u, v, n) >= 0) {
+            sub_limbs(u, v, n);
+            if (cmp_limbs(x1, x2, n) >= 0) sub_limbs(x1, x2, n);
+            else { limbs_copy(tmp, x1, n); limbs_add_raw(tmp, mpad, n); sub_limbs(tmp, x2, n); limbs_copy(x1, tmp, n); }
+        } else {
+            sub_limbs(v, u, n);
+            if (cmp_limbs(x2, x1, n) >= 0) sub_limbs(x2, x1, n);
+            else { limbs_copy(tmp, x2, n); limbs_add_raw(tmp, mpad, n); sub_limbs(tmp, x1, n); limbs_copy(x2, tmp, n); }
+        }
+        if (limbs_is_zero(u, n) || limbs_is_zero(v, n)) break;
+    }
+    limbs_zero(out, n);
+}
+static void inv_pow2(const limb *a, int tbits, limb *out, int nlimbs) {
+    int nl = (tbits + 31) / 32;
+    if (nl > nlimbs) nl = nlimbs;
+    limb inv[MAXLIMBS], prod[MAXLIMBS], cur[MAXLIMBS];
+    limbs_zero(inv, nl); inv[0] = 1;
+    for (int it = 0; it < 6; it++) {
+        limbs_mul_raw(inv, nl, a, nl, prod);
+        uint64_t borrow = 0;
+        for (int i = 0; i < nl; i++) { uint64_t cur64 = (uint64_t)prod[i] + borrow; cur[i] = (limb)(0ULL - cur64); borrow = (cur64 != 0) ? 1 : 0; }
+        cur[0] += 2;
+        limb tmp2[MAXLIMBS];
+        limbs_mul_raw(inv, nl, cur, nl, tmp2);
+        for (int i = 0; i < nl; i++) inv[i] = tmp2[i];
+        if (tbits % 32) inv[nl - 1] &= (uint32_t)((1ULL << (tbits % 32)) - 1);
+    }
+    if (tbits % 32) inv[nl - 1] &= (uint32_t)((1ULL << (tbits % 32)) - 1);
+    limbs_zero(out, nlimbs);
+    for (int i = 0; i < nl; i++) out[i] = inv[i];
+}
+static int mod_inverse_phi(const limb *e_limbs, const limb *phi, int nphi, limb *dout) {
+    int t = 0;
+    for (int i = 0; i < nphi; i++) {
+        uint32_t w = phi[i];
+        if (!w) { t += 32; continue; }
+        while ((w & 1) == 0) { t++; w >>= 1; }
+        break;
+    }
+    if (t == 0) { bin_inverse(e_limbs, phi, nphi, dout); return 1; }
+    limb u[MAXLIMBS];
+    limbs_copy(u, phi, nphi);
+    for (int i = 0; i < t; i++) limbs_shr1(u, nphi);
+    limb x[MAXLIMBS], emodu[MAXLIMBS];
+    for (int i = 0; i < nphi; i++) emodu[i] = e_limbs[i];
+    bin_inverse(emodu, u, nphi, x);
+    limb y[MAXLIMBS], uinv[MAXLIMBS];
+    inv_pow2(e_limbs, t, y, nphi);
+    inv_pow2(u, t, uinv, nphi);
+    int nl = (t + 31) / 32;
+    limb diff[MAXLIMBS], prod[MAXLIMBS], coeff[MAXLIMBS];
+    limbs_zero(diff, nphi);
+    {
+        uint64_t br = 0;
+        for (int i = 0; i < nl; i++) {
+            uint64_t av = (uint64_t)y[i];
+            uint64_t bv = (uint64_t)x[i] + br;
+            diff[i] = (limb)(av - bv);
+            br = (av < bv) ? 1 : 0;
+        }
+        if (t % 32) diff[nl - 1] &= (uint32_t)((1ULL << (t % 32)) - 1);
+    }
+    limbs_mul_raw(diff, nl, uinv, nl, prod);
+    limbs_zero(coeff, nphi);
+    for (int i = 0; i < nl; i++) coeff[i] = prod[i];
+    if (t % 32) coeff[nl - 1] &= (uint32_t)((1ULL << (t % 32)) - 1);
+    limb term[MAXLIMBS];
+    limbs_mul_raw(u, nphi, coeff, nl, term);
+    limbs_copy(dout, x, nphi);
+    limbs_add_raw(dout, term, nphi);
+    if (cmp_limbs(dout, phi, nphi) >= 0) sub_limbs(dout, phi, nphi);
+    return 1;
+}
+int sec_rsa_gen_key(int bits, uint8_t *nOut, CFIndex *nLenOut, uint8_t *eOut, CFIndex *eLenOut, uint8_t *dOut, CFIndex *dLenOut, uint8_t *pOut, CFIndex *pLenOut, uint8_t *qOut, CFIndex *qLenOut, CFIndex bufMax) {
+    if (bits < 512 || bits > 4096 || bufMax < bits / 8) return 0;
+    int pbits = bits / 2;
+    int plen = (pbits + 31) / 32;
+    int nlimbs = plen * 2 + 1;
+    limb p[MAXLIMBS], q[MAXLIMBS];
+    if (!gen_prime(pbits, p, plen)) return 0;
+    if (!gen_prime(pbits, q, plen)) return 0;
+    if (cmp_limbs(p, q, plen) == 0) return 0;
+    limb pm1[MAXLIMBS], qm1[MAXLIMBS], phi[MAXLIMBS], nprod[MAXLIMBS + 1];
+    limbs_copy(pm1, p, plen); pm1[0] -= 1;
+    limbs_copy(qm1, q, plen); qm1[0] -= 1;
+    limbs_mul_raw(pm1, plen, qm1, plen, phi);
+    int nphi = plen * 2;
+    if (limbs_mod_small(phi, nphi, 65537) == 0) return 0;
+    limb e65537[MAXLIMBS];
+    limbs_zero(e65537, nphi); e65537[0] = 65537;
+    limb d[MAXLIMBS];
+    if (!mod_inverse_phi(e65537, phi, nphi, d)) return 0;
+    limbs_mul_raw(p, plen, q, plen, nprod);
+    int nbytes = bits / 8;
+    uint8_t nbuf[512];
+    limbs_to_bytes(nprod, nlimbs, nbuf, nbytes);
+    if (nbuf[0] == 0) memset(nOut, 0, nbytes);
+    memcpy(nOut, nbuf, nbytes);
+    *nLenOut = nbytes;
+    eOut[0] = 1; eOut[1] = 0; eOut[2] = 1;
+    *eLenOut = 3;
+    limbs_to_bytes(d, nphi, dOut, nbytes);
+    *dLenOut = nbytes;
+    int pbytes2 = (pbits + 7) / 8;
+    limbs_to_bytes(p, plen, pOut, pbytes2);
+    *pLenOut = pbytes2;
+    limbs_to_bytes(q, plen, qOut, pbytes2);
+    *qLenOut = pbytes2;
+    (void)bufMax;
+    return 1;
+}
+
+static void limbs_mod_bytes(const uint8_t *a, CFIndex alen, const uint8_t *modb, CFIndex mlen, uint8_t *out, CFIndex outlen) {
+    limb am[MAXLIMBS], mm[MAXLIMBS], rem[MAXLIMBS + 1], modp[MAXLIMBS + 1];
+    int na = bytes_to_limbs(a, alen, am);
+    int nm = bytes_to_limbs(modb, mlen, mm);
+    if (na <= 0 || nm <= 0) { memset(out, 0, outlen); return; }
+    limbs_zero(rem, nm + 1);
+    limbs_zero(modp, nm + 1);
+    for (int i = 0; i < nm; i++) modp[i] = mm[i];
+    int bits = highest_bit(am, na);
+    for (int bit = bits - 1; bit >= 0; bit--) {
+        uint32_t carry = 0;
+        for (int i = 0; i < nm + 1; i++) { uint32_t nc = rem[i] >> 31; rem[i] = (rem[i] << 1) | carry; carry = nc; }
+        if ((am[bit / 32] >> (bit % 32)) & 1) rem[0] |= 1;
+        if (cmp_limbs(rem, modp, nm + 1) >= 0) sub_limbs(rem, modp, nm + 1);
+    }
+    limbs_to_bytes(rem, nm + 1, out, outlen);
+}
+void sec_rsa_crt(const uint8_t *p, CFIndex plen, const uint8_t *q, CFIndex qlen, const uint8_t *d, CFIndex dlen, uint8_t *dpOut, uint8_t *dqOut, uint8_t *qinvOut) {
+    uint8_t pm1[512], qm1[512];
+    memcpy(pm1, p, plen); pm1[plen - 1] -= 1;
+    memcpy(qm1, q, qlen); qm1[qlen - 1] -= 1;
+    limbs_mod_bytes(d, dlen, pm1, plen, dpOut, plen);
+    limbs_mod_bytes(d, dlen, qm1, qlen, dqOut, qlen);
+    limb ql[MAXLIMBS], pl[MAXLIMBS], qinv[MAXLIMBS];
+    int np = bytes_to_limbs(p, plen, pl);
+    int nq = bytes_to_limbs(q, qlen, ql);
+    limbs_zero(ql, np);
+    {
+        uint8_t qb[512];
+        memset(qb, 0, sizeof qb);
+        memcpy(qb + (512 - qlen), q, qlen);
+        limb tmp2[MAXLIMBS];
+        bytes_to_limbs(qb + (512 - qlen), qlen, tmp2);
+        for (int i = 0; i < np && i < nq + 2; i++) ql[i] = tmp2[i];
+        for (int i = 0; i < np; i++) if (i >= nq) ql[i] = 0;
+    }
+    bin_inverse(ql, pl, np, qinv);
+    limbs_to_bytes(qinv, np, qinvOut, plen);
 }

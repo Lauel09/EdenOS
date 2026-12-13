@@ -308,3 +308,136 @@ bool sec_parse_cert_into(SecCertificateRef cert, const uint8_t *bytes, CFIndex l
     }
     return cert->issuer && cert->subject;
 }
+
+static void oid_to_string(const uint8_t *oid, CFIndex len, char *out, size_t outsz) {
+    if (len < 1 || outsz < 8) { if (outsz) out[0] = 0; return; }
+    size_t pos = 0;
+    unsigned first = oid[0];
+    pos += (size_t)snprintf(out + pos, outsz - pos, "%u.%u", first / 40, first % 40);
+    CFIndex i = 1;
+    while (i < len) {
+        uint64_t v = 0;
+        while (i < len) {
+            uint8_t b = oid[i++];
+            v = (v << 7) | (b & 0x7f);
+            if (!(b & 0x80)) break;
+        }
+        if (pos < outsz) pos += (size_t)snprintf(out + pos, outsz - pos, ".%llu", (unsigned long long)v);
+    }
+}
+
+static CFStringRef dn_value_to_string(int tag, const uint8_t *data, CFIndex len) {
+    if (tag == 0x1e) {
+        CFIndex n = len / 2;
+        char *tmp = malloc((size_t)n * 3 + 1);
+        if (!tmp) return NULL;
+        size_t pos = 0;
+        for (CFIndex i = 0; i < n; i++) {
+            unsigned cp = (data[2*i] << 8) | data[2*i+1];
+            if (cp < 0x80) tmp[pos++] = (char)cp;
+            else if (cp < 0x800) { tmp[pos++] = (char)(0xc0 | (cp >> 6)); tmp[pos++] = (char)(0x80 | (cp & 0x3f)); }
+            else { tmp[pos++] = (char)(0xe0 | (cp >> 12)); tmp[pos++] = (char)(0x80 | ((cp >> 6) & 0x3f)); tmp[pos++] = (char)(0x80 | (cp & 0x3f)); }
+        }
+        tmp[pos] = 0;
+        CFStringRef r = CFStringCreateWithCString(kCFAllocatorDefault, tmp, kCFStringEncodingUTF8);
+        free(tmp);
+        return r;
+    }
+    if (tag == 0x0c) {
+        return CFStringCreateWithBytes(kCFAllocatorDefault, data, len, kCFStringEncodingUTF8, false);
+    }
+    char *tmp = malloc((size_t)len * 2 + 1);
+    if (!tmp) return NULL;
+    size_t pos = 0;
+    for (CFIndex i = 0; i < len; i++) {
+        uint8_t b = data[i];
+        if (b < 0x80) tmp[pos++] = (char)b;
+        else { tmp[pos++] = (char)(0xc0 | (b >> 6)); tmp[pos++] = (char)(0x80 | (b & 0x3f)); }
+    }
+    tmp[pos] = 0;
+    CFStringRef r = CFStringCreateWithCString(kCFAllocatorDefault, tmp, kCFStringEncodingUTF8);
+    free(tmp);
+    return r;
+}
+
+static const char *dn_label_for_oid(const char *oidstr) {
+    if (strcmp(oidstr, "2.5.4.3") == 0) return "CN";
+    if (strcmp(oidstr, "2.5.4.6") == 0) return "C";
+    if (strcmp(oidstr, "2.5.4.7") == 0) return "L";
+    if (strcmp(oidstr, "2.5.4.8") == 0) return "ST";
+    if (strcmp(oidstr, "2.5.4.10") == 0) return "O";
+    if (strcmp(oidstr, "2.5.4.11") == 0) return "OU";
+    if (strcmp(oidstr, "2.5.4.5") == 0) return "Serial Number";
+    if (strcmp(oidstr, "1.2.840.113549.1.9.1") == 0) return "E";
+    return oidstr;
+}
+
+CFDictionaryRef SecCertificateCopyValues(SecCertificateRef cert, CFArrayRef keys, CFErrorRef *error) {
+    if (error) *error = NULL;
+    if (!cert || !cert->subject || !cert->subjectLen) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -50, NULL);
+        return NULL;
+    }
+    CFMutableDictionaryRef result = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!result) return NULL;
+    Cur top = { cert->subject, cert->subject + cert->subjectLen };
+    const uint8_t *sct; CFIndex scl; const uint8_t *wh; CFIndex wl;
+    if (!rd_expect(&top, 0x30, &sct, &scl, &wh, &wl)) return result;
+    Cur rdns = { sct, sct + scl };
+    while (1) {
+        int tag; const uint8_t *ct; CFIndex cl;
+        if (!rd_tlv(&rdns, &tag, &ct, &cl, &wh, &wl)) break;
+        if (tag != 0x31 && tag != 0x30) continue;
+        Cur setc = { ct, ct + cl };
+        while (1) {
+            int t2; const uint8_t *c2; CFIndex l2;
+            if (!rd_tlv(&setc, &t2, &c2, &l2, &wh, &wl)) break;
+            if (t2 != 0x30) continue;
+            Cur ava = { c2, c2 + l2 };
+            const uint8_t *oidb; CFIndex oidl;
+            if (!rd_expect(&ava, 0x06, &oidb, &oidl, &wh, &wl)) continue;
+            int vtag; const uint8_t *vb; CFIndex vbl;
+            if (!rd_tlv(&ava, &vtag, &vb, &vbl, &wh, &wl)) continue;
+            char oidstr[64];
+            oid_to_string(oidb, oidl, oidstr, sizeof oidstr);
+            if (keys) {
+                bool wanted = false;
+                for (CFIndex ki = 0; ki < CFArrayGetCount(keys); ki++) {
+                    CFTypeRef kv = CFArrayGetValueAtIndex(keys, ki);
+                    if (kv && CFGetTypeID(kv) == CFStringGetTypeID()) {
+                        char kb[64];
+                        if (CFStringGetCString(kv, kb, sizeof kb, kCFStringEncodingUTF8) && strcmp(kb, oidstr) == 0) wanted = true;
+                    }
+                }
+                if (!wanted) continue;
+            }
+            CFStringRef vstr = dn_value_to_string(vtag, vb, vbl);
+            if (!vstr) continue;
+            CFStringRef kstr = CFStringCreateWithCString(kCFAllocatorDefault, oidstr, kCFStringEncodingUTF8);
+            CFDictionaryRef existing = kstr ? (CFDictionaryRef)CFDictionaryGetValue(result, kstr) : NULL;
+            CFMutableArrayRef vals = NULL;
+            if (existing) {
+                CFTypeRef ev = CFDictionaryGetValue(existing, kSecPropertyKeyValue);
+                if (ev && CFGetTypeID(ev) == CFArrayGetTypeID()) vals = CFArrayCreateMutableCopy(kCFAllocatorDefault, 0, ev);
+            }
+            if (!vals) vals = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+            CFArrayAppendValue(vals, vstr);
+            CFRelease(vstr);
+            const char *label = dn_label_for_oid(oidstr);
+            CFStringRef lab = CFStringCreateWithCString(kCFAllocatorDefault, label, kCFStringEncodingUTF8);
+            CFMutableDictionaryRef entry = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            if (entry && lab) {
+                CFDictionarySetValue(entry, kSecPropertyKeyValue, vals);
+                CFDictionarySetValue(entry, kSecPropertyKeyLabel, lab);
+                CFDictionarySetValue(entry, kSecPropertyKeyLocalizedLabel, lab);
+                CFDictionarySetValue(entry, kSecPropertyKeyType, kSecPropertyTypeArray);
+                if (kstr) CFDictionarySetValue(result, kstr, entry);
+            }
+            if (entry) CFRelease(entry);
+            if (lab) CFRelease(lab);
+            CFRelease(vals);
+            if (kstr) CFRelease(kstr);
+        }
+    }
+    return result;
+}

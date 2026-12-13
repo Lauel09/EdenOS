@@ -433,3 +433,66 @@ int sec_ecdh(int curve, const uint8_t *priv, const uint8_t *px, const uint8_t *p
     else memset(secret, 0, c->coord);
     return inf ? 0 : 1;
 }
+
+static CFIndex der_int_len(const uint8_t *b, CFIndex len) {
+    CFIndex i = 0;
+    while (i + 1 < len && b[i] == 0) i++;
+    if (b[i] & 0x80) i--;
+    return len - i;
+}
+static CFIndex der_write_int(uint8_t *out, const uint8_t *b, CFIndex len) {
+    CFIndex i = 0;
+    while (i + 1 < len && b[i] == 0) i++;
+    CFIndex body = len - i;
+    int pad = (b[i] & 0x80) ? 1 : 0;
+    out[0] = 0x02;
+    out[1] = (uint8_t)(body + pad);
+    CFIndex pos = 2;
+    if (pad) out[pos++] = 0x00;
+    memcpy(out + pos, b + i, body);
+    return pos + body;
+}
+int sec_ecdsa_sign(int curve, const uint8_t *priv, const uint8_t *hash, CFIndex hlen, uint8_t *sigOut, CFIndex *sigLenOut, CFIndex sigMax) {
+    const ECCurve *c = curve_of(curve);
+    if (!c || !priv || !hash || !sigOut) return 0;
+    BN p, n, gx, gy, dval, e;
+    curve_bn(c, c->p, &p);
+    curve_bn(c, c->n, &n);
+    curve_bn(c, c->gx, &gx);
+    curve_bn(c, c->gy, &gy);
+    bn_from_be(&dval, priv, c->coord, c->limbs);
+    hash_to_bn(hash, hlen, c, &e);
+    uint8_t kb[66];
+    for (int tries = 0; tries < 64; tries++) {
+        if (!sec_ec_random_scalar(curve, kb)) return 0;
+        BN k, x, y;
+        bn_from_be(&k, kb, c->coord, c->limbs);
+        scalar_mul(&k, &gx, &gy, &p, c->limbs, &x, &y);
+        (void)y;
+        BN r = x;
+        bn_mod_reduce(&r, &n, c->limbs);
+        BN zero;
+        bn_zero(&zero, c->limbs);
+        if (bn_cmp(&r, &zero, c->limbs) == 0) continue;
+        BN kinv, rd, s;
+        mod_inv(&k, &n, c->limbs, &kinv);
+        mod_mul(&r, &dval, &n, c->limbs, &rd);
+        mod_addmod(&e, &rd, &n, c->limbs, &s);
+        mod_mul(&s, &kinv, &n, c->limbs, &s);
+        if (bn_cmp(&s, &zero, c->limbs) == 0) continue;
+        uint8_t rb[66], sb[66];
+        bn_to_be(&r, rb, c->coord);
+        bn_to_be(&s, sb, c->coord);
+        CFIndex rlen = der_int_len(rb, c->coord) + 2;
+        CFIndex slen = der_int_len(sb, c->coord) + 2;
+        if (rlen + slen + 2 > sigMax) return 0;
+        sigOut[0] = 0x30;
+        sigOut[1] = (uint8_t)(rlen + slen);
+        CFIndex pos = 2;
+        pos += der_write_int(sigOut + pos, rb, c->coord);
+        pos += der_write_int(sigOut + pos, sb, c->coord);
+        *sigLenOut = pos;
+        return 1;
+    }
+    return 0;
+}
