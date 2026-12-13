@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — Fleet wrap: gates PASS C29 (libSystem exports 28/28), F14 (offscreen 31/31), W7 (SkyLight display/window/events 41/41), W8 (IOSurface cross-process); WIP folded: B11, B14, F15, F16, K5 (guest runs pending)
+
 ## 2026-12-13 — NEON: CANON 4D CGDirectDisplay on SkyLight runtime queries; minimal QuartzCore CARenderServer (IOSurface compositor, /dev/fb present); host probes 11/11, REQ-RUN DRY-PASS, guest run pending
 
 ## 2026-12-13 — H9 gate PASS: per-lane isolation on by default (lane.sh worktree default, probe verified)
