@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C42 gate PASS: libsystem_notify/launchd-client parity (127-check host-vs-guest probe: notify self/daemon suites, fd and dispatch variants, tokens, state, cancel, post; launch_data encode/decode and cross-type getters; launch_msg GetJobs; bootstrap_look_up; xpc lookup error path; 126 exact matches, 3 documented set_integer variants where the host traps and the guest succeeds; liblaunch type guards, dict_remove absent key, new_fd dup; libvproc 3-arg strcpy compile fix)
+
 ## 2026-12-14 — C39 gate PASS: libdispatch host-identical behavior (30-check host-vs-guest differential probe: queues, sync/async, timers, apply, semaphores, groups, sources, dispatch_data, QoS, lifecycle; exports are a superset of the host arm64 tbd, 361 host symbols covered, 0 missing)
 
 ## 2026-12-14 — B20 gate PASS: ApplicationServices/Cocoa umbrella topology (11 re-exported libraries in host order, ATSUI placeholder added, ATS 236.0/HIServices 815.0/PrintCore 601.0 versions, QD re-exports ATSUI; probe links only the umbrellas and matches 9 host golden image version lines)

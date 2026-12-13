@@ -603,7 +603,7 @@ _spawn_via_launchd(const char *label, const char *const *argv, const struct spaw
 			for (tmpp = spawn_attrs->spawn_env; *tmpp; tmpp++) {
 				char *eqoff, tmpstr[strlen(*tmpp) + 1];
 
-				strcpy(tmpstr, *tmpp, strlen(*tmpp));
+				strcpy(tmpstr, *tmpp);
 
 				eqoff = strchr(tmpstr, '=');
 

@@ -421,7 +421,8 @@ launch_data_dict_remove(launch_data_t dict, const char *key)
 			break;
 	}
 	if (i == dict->_array_cnt)
-		return false;
+		/* host launchd reports success for an absent key (C42 probe) */
+		return true;
 	launch_data_free(dict->_array[i]);
 	launch_data_free(dict->_array[i + 1]);
 	memmove(dict->_array + i, dict->_array + i + 2, (dict->_array_cnt - (i + 2)) * sizeof(launch_data_t));
@@ -571,30 +572,40 @@ launch_data_get_errno(launch_data_t d)
 int
 launch_data_get_fd(launch_data_t d)
 {
+	if (LAUNCH_DATA_FD != d->type)
+		return -1;
 	return d->fd;
 }
 
 mach_port_t
 launch_data_get_machport(launch_data_t d)
 {
+	if (LAUNCH_DATA_MACHPORT != d->type)
+		return MACH_PORT_NULL;
 	return d->mp;
 }
 
 long long
 launch_data_get_integer(launch_data_t d)
 {
+	if (LAUNCH_DATA_INTEGER != d->type)
+		return 0;
 	return d->number;
 }
 
 bool
 launch_data_get_bool(launch_data_t d)
 {
+	if (LAUNCH_DATA_BOOL != d->type)
+		return false;
 	return d->boolean;
 }
 
 double
 launch_data_get_real(launch_data_t d)
 {
+	if (LAUNCH_DATA_REAL != d->type)
+		return 0;
 	return d->float_num;
 }
 
@@ -617,6 +628,8 @@ launch_data_get_opaque(launch_data_t d)
 size_t
 launch_data_get_opaque_size(launch_data_t d)
 {
+	if (LAUNCH_DATA_OPAQUE != d->type)
+		return 0;
 	return d->opaque_size;
 }
 
@@ -1528,7 +1541,8 @@ launch_data_new_fd(int fd)
 	launch_data_t r = launch_data_alloc(LAUNCH_DATA_FD);
 
 	if (r)
-		launch_data_set_fd(r, fd);
+		/* host launchd takes a dup of fd and leaves the caller's open */
+		launch_data_set_fd(r, fd >= 0 ? dup(fd) : fd);
 
 	return r;
 }

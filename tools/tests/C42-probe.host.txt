@@ -1,0 +1,127 @@
+C42-BEGIN
+self.check.reg: rc=0 valid=1
+self.check.isvalid: valid=1
+self.check.state.set: rc=0
+self.check.state.get: rc=0 state=77
+self.check.first: rc=0 check=1
+self.check.clear: rc=0 check=0
+self.check.post: rc=0
+self.check.posted: observed=1
+self.check.posted.drain: drained=0
+self.check.coalesce.post: rc=0 rc2=0
+self.check.coalesce: observed=1
+self.check.coalesce.drain: drained=0
+self.check.reg2: rc=0 valid=1 differ=1
+self.check2.first: rc=0 check=1
+self.check2.clear: rc=0 check=0
+self.check2.state.set: rc=0
+self.check1.state.get: rc=0 state=88
+self.check1.cancel: rc=0
+self.check1.valid.after: valid=0
+self.check1.getstate.cancelled: rc=2
+self.check1.check.cancelled: rc=2
+self.check.post.aftercancel: rc=0
+self.check2.posted: observed=1
+self.check2.posted.drain: drained=0
+self.check2.cancel: rc=0
+self.check2.check.cancelled: rc=2
+self.fd.reg: rc=0 fd_ok=1 valid=1
+self.fd.empty: poll=0 readable=0
+self.fd.post: rc=0
+self.fd.poll: poll=1 readable=1
+self.fd.read: n=4 token_match=0
+self.fd.cancel: rc=0
+self.dispatch.reg: rc=0 valid=1
+self.dispatch.post: waited=1 count=1 token_match=1
+self.dispatch.cancel: rc=0
+self.dispatch.aftercancel: waited=0 count=1
+daemon.check.reg: rc=0 valid=1
+daemon.check.isvalid: valid=1
+daemon.check.state.set: rc=0
+daemon.check.state.get: rc=0 state=77
+daemon.check.first: rc=0 check=1
+daemon.check.clear: rc=0 check=0
+daemon.check.post: rc=0
+daemon.check.posted: observed=1
+daemon.check.posted.drain: drained=0
+daemon.check.coalesce.post: rc=0 rc2=0
+daemon.check.coalesce: observed=1
+daemon.check.coalesce.drain: drained=0
+daemon.check.reg2: rc=0 valid=1 differ=1
+daemon.check2.first: rc=0 check=1
+daemon.check2.clear: rc=0 check=0
+daemon.check2.state.set: rc=0
+daemon.check1.state.get: rc=0 state=88
+daemon.check1.cancel: rc=0
+daemon.check1.valid.after: valid=0
+daemon.check1.getstate.cancelled: rc=2
+daemon.check1.check.cancelled: rc=2
+daemon.check.post.aftercancel: rc=0
+daemon.check2.posted: observed=1
+daemon.check2.posted.drain: drained=0
+daemon.check2.cancel: rc=0
+daemon.check2.check.cancelled: rc=2
+daemon.fd.reg: rc=0 fd_ok=1 valid=1
+daemon.fd.empty: poll=0 readable=0
+daemon.fd.post: rc=0
+daemon.fd.poll: poll=1 readable=1
+daemon.fd.read: n=4 token_match=0
+daemon.fd.cancel: rc=0
+daemon.dispatch.reg: rc=0 valid=1
+daemon.dispatch.post: waited=1 count=1 token_match=1
+daemon.dispatch.cancel: rc=0
+daemon.dispatch.aftercancel: waited=0 count=1
+ld.string.type: type=7
+ld.string.get: len=3 eq=1
+ld.string.set: ok=1
+ld.string.set.get: eq=1
+ld.string.integer.get: eq0=1
+ld.integer.get: v=-42
+ld.bool.get: v=1
+ld.real.get: v=3.250
+ld.opaque.size: n=4
+ld.opaque.get: match=1
+ld.fd.get: eq=0
+ld.port.get: eq=1
+ld.crosstype.bool: v=0
+ld.crosstype.real: v=0.000
+ld.crosstype.opaque_size: n=0
+ld.crosstype.fd: v=-1
+ld.crosstype.opaque: null=1
+ld.crosstype.string: null=1
+ld.crosstype.bool_int: v=0
+ld.crosstype.real_int: v=0.000
+ld.crosstype.opaque_size_int: n=0
+ld.crosstype.fd_int: v=-1
+ld.crosstype.integer_dict: v=0
+ld.dict.new: type=1 count=0
+ld.dict.insert1: ok=1
+ld.dict.insert2: ok=1
+ld.dict.count: n=2
+ld.dict.lookup1: eq=1
+ld.dict.lookup.missing: null=1
+ld.dict.wrongtype.get: null=1
+ld.dict.insert.dup: ok=1
+ld.dict.dup: count=2 eq=1
+ld.dict.iter: n=2 key0=k1 key1=k2
+ld.dict.remove: ok=1 count=1
+ld.dict.remove.missing: ok=1
+ld.array.new: type=2 count=0
+ld.array.set0: ok=1
+ld.array.set1: ok=1
+ld.array.set2: ok=1
+ld.array.count: n=3
+ld.array.get1: eq=1
+ld.array.replace: ok=1
+ld.array.replace.get: count=3 eq=1
+ld.copy.nested: type=2 count=1 eq=1
+ld.set_integer.exit: signaled=1 sig=5
+launch.msg.getjobs: resp_null=0 type=1 count_positive=1
+launch.msg.getjobs.exit: signaled=0 status=0
+bootstrap.special_port: kr=0 port_ok=1
+bootstrap.lookup.notify: kr=0 port_ok=1
+bootstrap.lookup.missing: kr=1102 port_ok=0
+bootstrap.lookup.exit: signaled=0 status=0
+xpc.lookup.missing: waited=1 error=1 kind=1
+xpc.lookup.exit: signaled=0 status=0
+C42-END
