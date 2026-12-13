@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
 import re, sys
-KNOWN = ("W8MM", "W8B bootreg2", "W8B afterdeath", "W8 afterportdealloc")
+KNOWN = ("W8B afterdeath", "W8 afterportdealloc")
 def keyed(path):
     d = {}
     order = []
     for raw in open(path):
-        l = re.sub(r"id=\d+", "id=N", raw.rstrip("\r\n"))
+        l = re.sub(r"\bid=\d+", "id=N", raw.rstrip("\r\n"))
         if not l.startswith("W8"):
             continue
         parts = l.split(" ")

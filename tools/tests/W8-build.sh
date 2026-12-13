@@ -2,11 +2,16 @@
 # SPDX-License-Identifier: MPL-2.0
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
-BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd -P)
-SYSROOT=$BUILD/sysroot-arm64
+if [ -d "$ROOT/../build" ]; then
+    EDEN=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
+else
+    EDEN=$(CDPATH= cd -- "$ROOT/../.." && pwd -P)
+fi
+BUILD=$EDEN/build
+SYSROOT=${SYSROOT:-$BUILD/sysroot-W8}
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 TC=$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
-COORD=$ROOT/../coord
+COORD=$EDEN/coord
 KDIR=$ROOT/Kernel/Extensions/IOSurface
 OUT=$ROOT/out/W8
 LOG=$OUT/build.log
@@ -50,12 +55,12 @@ export AR="$TC/usr/bin/ar" NM="$TC/usr/bin/nm" LD="$TC/usr/bin/ld64"
 export MIGCOM="$TC/usr/libexec/migcom" MIG="$TC/usr/bin/mig" IIG="$TC/usr/bin/iig"
 export UNIFDEF="$TC/usr/bin/unifdef"
 export MACOS_VERSION_MIN=10.15 KERNEL_CONFIGS=RELEASE ARCH_CONFIGS=ARM64
-export TARGET_ARCH=arm64 MAKEOBJDIRPREFIX="$BUILD/out/arm64-obj"
+export TARGET_ARCH=arm64 MAKEOBJDIRPREFIX="${MAKEOBJDIRPREFIX:-$BUILD/out/arm64-obj-W8}"
 echo "W8-build: framework IOSurface (arm64)" | tee -a "$LOG"
-rm -rf "$BUILD/out/arm64-obj$ROOT/Frameworks/IOSurface" "$ROOT/Frameworks/IOSurface/IOSurface.framework"
+rm -rf "$MAKEOBJDIRPREFIX$ROOT/Frameworks/IOSurface" "$ROOT/Frameworks/IOSurface/IOSurface.framework"
 bmake -m "$ROOT/BSD/share/mk" -j2 -C "$ROOT/Frameworks/IOSurface" \
     CC="$_wrapdir/clang-arm64" CXX="$_wrapdir/clang++-arm64" HOST_CC=/usr/bin/clang \
-    HOST_CXX=/usr/bin/clang++ MAKEOBJDIRPREFIX="$BUILD/out/arm64-obj" all >>"$LOG" 2>&1 || {
+    HOST_CXX=/usr/bin/clang++ MAKEOBJDIRPREFIX="${MAKEOBJDIRPREFIX:-$BUILD/out/arm64-obj-W8}" all >>"$LOG" 2>&1 || {
     echo "W8-build: FAIL framework bmake (log $LOG)" >&2; exit 1; }
 FWBIN="$SYSROOT/System/Library/Frameworks/IOSurface.framework/Versions/A/IOSurface"
 [ -f "$FWBIN" ] || { echo "W8-build: FAIL no framework binary" >&2; exit 1; }
@@ -68,9 +73,9 @@ clean_kext_products
 mkdir -p "$KDIR/IOSurfaceRoot.kext/Contents/MacOS"
 bmake -m "$ROOT/BSD/share/mk" -j2 -C "$KDIR" \
     CC="$_wrapdir/clang-arm64" CXX="$_wrapdir/clang++-arm64" HOST_CC=/usr/bin/clang \
-    HOST_CXX=/usr/bin/clang++ MAKEOBJDIRPREFIX="$BUILD/out/arm64-obj" all >>"$LOG" 2>&1 || {
+    HOST_CXX=/usr/bin/clang++ MAKEOBJDIRPREFIX="${MAKEOBJDIRPREFIX:-$BUILD/out/arm64-obj-W8}" all >>"$LOG" 2>&1 || {
     echo "W8-build: FAIL kext bmake (log $LOG)" >&2; clean_kext_products; exit 1; }
-KEXT="$BUILD/out/arm64-obj$ROOT/Kernel/Extensions/IOSurface/IOSurfaceRoot.kext"
+KEXT="$MAKEOBJDIRPREFIX$ROOT/Kernel/Extensions/IOSurface/IOSurfaceRoot.kext"
 [ -d "$KEXT" ] || KEXT="$KDIR/IOSurfaceRoot.kext"
 KBIN="$KEXT/Contents/MacOS/IOSurfaceRoot"
 [ -f "$KBIN" ] || { echo "W8-build: FAIL no kext binary" >&2; clean_kext_products; exit 1; }
@@ -86,7 +91,7 @@ GOOD="$BUILD/sysroot-arm64-good"
 KCDIR="$OUT/kexts-for-kcgen"
 rm -rf "$KCDIR"; mkdir -p "$KCDIR"
 cp -Rf "$GOOD/System/Library/Extensions/." "$KCDIR/" || cp -Rf "$SYSROOT/System/Library/Extensions/." "$KCDIR/"
-rm -rf "$KCDIR/IOSurfaceRoot.kext"
+rm -rf "$KCDIR/System.kext" "$KCDIR/IOSurfaceRoot.kext"
 cp -Rf "$SYSROOT/System/Library/Extensions/IOSurfaceRoot.kext" "$KCDIR/"
 python3 "$ROOT/tools/image/kcgen.py" \
     --kernel "$GOOD/System/Library/Kernels/kernel" \

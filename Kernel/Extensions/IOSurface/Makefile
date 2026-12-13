@@ -26,6 +26,12 @@ CFLAGS = -Wno-implicit-int-conversion \
 	-I${.CURDIR}/../../xnu \
 	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Kernel/xnu/EXPORT_HDRS/osfmk
 
+# The SDK's user-space mach/mach_init.h defines current_task() as a macro,
+# which breaks kern/task.h's current_task() declaration when the generated
+# kernel mach headers are absent (fresh objdir). Kernel code does not use the
+# user-space mach_init definitions, so skip that header.
+CFLAGS += -D_MACH_INIT_=1
+
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_BCM2837 -DCONFIG_EMBEDDED \
 	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/ravyn-arm64-embedded.h \

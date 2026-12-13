@@ -66,9 +66,9 @@ static uint32_t *px(IOSurfaceRef s, size_t x, size_t y)
 
 static int send_port(mach_port_t dest, mach_port_t port)
 {
-    struct { mach_msg_header_t h; mach_msg_body_t b; uint32_t pad; mach_msg_port_descriptor_t d[1]; } msg;
+    struct { mach_msg_header_t h; mach_msg_body_t b; mach_msg_port_descriptor_t d[1]; } msg;
     memset(&msg, 0, sizeof(msg));
-    msg.h.msgh_bits = MACH_MSGH_BITS_REMOTE(MACH_MSG_TYPE_COPY_SEND);
+    msg.h.msgh_bits = MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS_REMOTE(MACH_MSG_TYPE_COPY_SEND);
     msg.h.msgh_remote_port = dest; msg.h.msgh_id = 0x1234;
     msg.b.msgh_descriptor_count = 1;
     msg.d[0].name = port; msg.d[0].disposition = MACH_MSG_TYPE_COPY_SEND; msg.d[0].type = MACH_MSG_PORT_DESCRIPTOR;
@@ -78,7 +78,7 @@ static int send_port(mach_port_t dest, mach_port_t port)
 
 static int recv_port(mach_port_t rp, mach_port_t *out)
 {
-    struct { mach_msg_header_t h; mach_msg_body_t b; uint32_t pad; mach_msg_port_descriptor_t d[1]; char trailer[128]; } msg;
+    struct { mach_msg_header_t h; mach_msg_body_t b; mach_msg_port_descriptor_t d[1]; char trailer[128]; } msg;
     memset(&msg, 0, sizeof(msg));
     msg.h.msgh_local_port = rp; msg.h.msgh_size = sizeof(msg);
     kern_return_t kr = mach_msg(&msg.h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(msg), rp, 3000, MACH_PORT_NULL);
@@ -274,6 +274,7 @@ int main(int argc, char **argv)
     if (bl) CFRelease(bl);
     if (bg) CFRelease(bg);
     if (bport) mach_port_deallocate(mach_task_self(), bport);
+    usleep(50000);
     IOSurfaceRef b2 = IOSurfaceLookup(bid);
     printf("W8B afterrelease lookupnull=%d\n", b2 == NULL);
     if (b2) CFRelease(b2);
