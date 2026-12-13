@@ -1650,7 +1650,7 @@ void* dlopen_internal(const char* path, int mode, void* callerAddress)
 			if ( image->dlopenCount() == 0 )
 				dyld::garbageCollectImages();
 		}
-		const char* str = dyld::mkstringf("dlopen(%s, %d): %s", path, mode, msg);
+		const char* str = dyld::mkstringf("dlopen(%s, 0x%04x): %s", path, mode, msg);
 		if ( dyld::gLogAPIs )
 			dyld::log("  %s() failed, error: '%s'\n", __func__, str);
 		dlerrorSet(str);

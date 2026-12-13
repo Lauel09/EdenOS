@@ -331,10 +331,10 @@ const ImageLoader::Symbol* ImageLoader::findExportedSymbolInDependentImagesExcep
 		*dsiCur++ = this;
 	}
 
-	// search directly dependent libraries
+	// search directly dependent libraries (upward libs are not in this image's scope: host probe C28)
 	for(unsigned int i=0; i < libraryCount(); ++i) {
 		ImageLoader* dependentImage = libImage(i);
-		if ( (dependentImage != NULL) && notInImgageList(dependentImage, dsiStart, dsiCur) ) {
+		if ( (dependentImage != NULL) && !libIsUpward(i) && notInImgageList(dependentImage, dsiStart, dsiCur) ) {
 			sym = dependentImage->findExportedSymbol(name, false, libPath(i), foundIn);
 			if ( sym != NULL )
 				return sym;
@@ -344,7 +344,7 @@ const ImageLoader::Symbol* ImageLoader::findExportedSymbolInDependentImagesExcep
 	// search indirectly dependent libraries
 	for(unsigned int i=0; i < libraryCount(); ++i) {
 		ImageLoader* dependentImage = libImage(i);
-		if ( (dependentImage != NULL) && notInImgageList(dependentImage, dsiStart, dsiCur) ) {
+		if ( (dependentImage != NULL) && !libIsUpward(i) && notInImgageList(dependentImage, dsiStart, dsiCur) ) {
 			*dsiCur++ = dependentImage; 
 			sym = dependentImage->findExportedSymbolInDependentImagesExcept(name, dsiStart, dsiCur, dsiEnd, foundIn);
 			if ( sym != NULL )
