@@ -105,6 +105,7 @@
 ## 2026-12-12 — C7 dyld parity DYLDP PASS (arm64e/USERLAND24, $INODE64, silent weak-missing)
 
 ## 2026-12-12 — H2 warm-VM runner WARMVM-GATE PASS (20 warm runs <2s)
+- C24: HFS /private/tmp 1777, df, wait4path, diff -y, pax AppleDouble gate PASS (guest 20/20).
 - tools/warmvm: persistent arm64 HVF guest, serial exec agent, host Mach-O and dylib runs; 9p pending a driver.
 
 ## 2026-12-12 — F4 libc++/libc++abi split PASS (guest f4cxxprobe fails=0)

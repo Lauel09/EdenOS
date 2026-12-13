@@ -1,0 +1,56 @@
+C24-BEGIN
+MODE-PRE-PRIVATETMP 041777
+rm: /tmp/C24probe-work/d0000: Permission denied
+rm: /tmp/C24probe-work: Directory not empty
+MODE-D1-DIR1777 041777
+MODE-D2-DIR2777 040777
+MODE-D3-DIR4755 044755
+MODE-F1-FILE4755 0104755
+MODE-F2-FILE2755 0100755
+MODE-F3-FILE1755 0101755
+MODE-F4-FILE6755 0104755
+MODE-D4-DIR0000 040000
+W4-EXIST-BEGIN
+W4-EXIST-RC=0
+W4-USAGE-RC=1
+W4-USAGE-TEXT usage: /bin/wait4path <object on mount point>
+W4-MISSING BLOCKED
+DF-HDR Filesystem 512-blocks Used Available Capacity iused ifree %iused Mounted on
+DF-HDR-H Filesystem Size Used Avail Capacity iused ifree %iused Mounted on
+DF-HDR-P Filesystem 512-blocks Used Available Capacity Mounted on
+DF-HDR-I Filesystem Size Used Avail Capacity iused ifree %iused Mounted on
+DF-BADPATH-RC=1 MSG df: /nonexistent-c24probe-xyz: No such file or directory
+DF-BADOPT-RC=64
+df: invalid option -- Z
+usage: df [--libxo] [-b | -g | -H | -h | -k | -m | -P] [-acIilnY] [-,] [-T type] [-t type]
+          [file | filesystem ...]
+DF-C-TOTAL total 8
+DIFFY-LEN-W80 77
+DIFFY-LEN-W120 117
+DIFFY-LEN-DEF 125
+DIFFY-SHORT-BEGIN
+alpha					alpha
+beta				      |	BETA
+gamma					gamma
+				      >	delta
+DIFFY-SHORT-RC=1
+DIFFY-SHORT-END
+PAX-SETXATTR-RC=0
+PAX-WRITE-RC=0
+PAX-LIST-BEGIN
+._.
+.
+._f.txt
+./f.txt
+PAX-LIST-END
+PAX-EXTRACT-RC=0
+PAX-FILES f.txt 
+PAX-XATTR VAL
+PAX-CONTENT hello
+PAXH-BEGIN
+PAXH-EXTRACT-RC=0
+PAXH-FILES f.txt 
+PAXH-XATTR VAL
+PAXH-CONTENT hello
+PAXH-END
+C24-END

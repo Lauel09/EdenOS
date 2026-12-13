@@ -140,6 +140,424 @@ list(void)
  *	pattern(s) (no patterns extracts all members)
  */
 
+
+#ifdef __APPLE__
+#include <sys/xattr.h>
+#include <stdlib.h>
+
+struct adxq {
+	char *target;
+	char *name;
+	void *val;
+	size_t len;
+	struct adxq *next;
+};
+static struct adxq *adxq_head;
+static struct adxq *adxq_tail;
+
+static u_int32_t
+ad_be32(const unsigned char *p)
+{
+	return (((u_int32_t)p[0] << 24) | ((u_int32_t)p[1] << 16) |
+	    ((u_int32_t)p[2] << 8) | (u_int32_t)p[3]);
+}
+
+static u_int16_t
+ad_be16(const unsigned char *p)
+{
+	return ((u_int16_t)p[0] << 8) | (u_int16_t)p[1];
+}
+
+static void
+ad_queue(const char *target, const unsigned char *name, size_t nlen,
+    const unsigned char *val, size_t vlen)
+{
+	struct adxq *q = malloc(sizeof(*q));
+
+	if (q == NULL)
+		return;
+	q->target = strdup(target);
+	q->name = malloc(nlen + 1);
+	q->val = malloc(vlen ? vlen : 1);
+	q->len = vlen;
+	q->next = NULL;
+	if (q->target == NULL || q->name == NULL || q->val == NULL) {
+		free(q->target);
+		free(q->name);
+		free(q->val);
+		free(q);
+		return;
+	}
+	memcpy(q->name, name, nlen);
+	q->name[nlen] = '\0';
+	memcpy(q->val, val, vlen);
+	if (adxq_tail != NULL)
+		adxq_tail->next = q;
+	else
+		adxq_head = q;
+	adxq_tail = q;
+}
+
+static void
+ad_apply(void)
+{
+	struct adxq *q, *next;
+	struct stat sb;
+
+	for (q = adxq_head; q != NULL; q = next) {
+		next = q->next;
+		if (lstat(q->target, &sb) == 0 && !S_ISLNK(sb.st_mode))
+			(void)setxattr(q->target, q->name, q->val, q->len, 0, 0);
+		free(q->target);
+		free(q->name);
+		free(q->val);
+		free(q);
+	}
+	adxq_head = adxq_tail = NULL;
+}
+
+static int
+ad_parse(const unsigned char *p, size_t len, const char *target)
+{
+	u_int16_t nent;
+	size_t fi_off = 0, fi_len = 0, i;
+	int found = 0;
+
+	if (len < 26)
+		return (0);
+	if (ad_be32(p) != 0x00051607 && ad_be32(p) != 0x00051600)
+		return (0);
+	if (ad_be32(p + 4) != 0x00020000)
+		return (0);
+	nent = ad_be16(p + 24);
+	for (i = 0; i < nent; i++) {
+		const unsigned char *e = p + 26 + i * 12;
+		u_int32_t type, off, elen;
+
+		if ((size_t)(e + 12 - p) > len)
+			return (1);
+		type = ad_be32(e);
+		off = ad_be32(e + 4);
+		elen = ad_be32(e + 8);
+		if (type == 9 && off + elen <= len && elen >= 36) {
+			fi_off = off;
+			fi_len = elen;
+			found = 1;
+			break;
+		}
+	}
+	if (!found)
+		return (1);
+	{
+		const unsigned char *ah = p + fi_off + 34;
+		u_int16_t num;
+		const unsigned char *e;
+
+		if (fi_off + 36 > len || memcmp(ah, "ATTR", 4) != 0)
+			return (1);
+		(void)fi_len;
+		num = ad_be16(ah + 34);
+		e = ah + 36;
+		for (i = 0; i < num; i++) {
+			u_int32_t off, vl;
+			unsigned elen;
+			unsigned nl;
+
+			if ((size_t)(e + 11 - p) > len)
+				break;
+			off = ad_be32(e);
+			vl = ad_be32(e + 4);
+			nl = e[10];
+			elen = (11 + nl + 3) & ~3u;
+			if (nl >= 1 && (size_t)(e + 11 + nl - p) <= len &&
+			    e[11 + nl - 1] == '\0' &&
+			    off <= len && vl <= len - off)
+				ad_queue(target, e + 11, nl - 1, p + off, vl);
+			e += elen;
+		}
+	}
+	return (1);
+}
+
+static char *
+ad_target(const char *name)
+{
+	const char *base;
+	size_t dirlen;
+	char *t;
+
+	base = strrchr(name, '/');
+	base = (base != NULL) ? base + 1 : name;
+	if (base[0] != '.' || base[1] != '_' || base[2] == '\0')
+		return (NULL);
+	dirlen = (size_t)(base - name);
+	t = malloc(dirlen + strlen(base + 2) + 1);
+	if (t == NULL)
+		return (NULL);
+	memcpy(t, name, dirlen);
+	strcpy(t + dirlen, base + 2);
+	return (t);
+}
+
+
+static void
+ad_put32(unsigned char *p, u_int32_t v)
+{
+	p[0] = (unsigned char)(v >> 24);
+	p[1] = (unsigned char)(v >> 16);
+	p[2] = (unsigned char)(v >> 8);
+	p[3] = (unsigned char)v;
+}
+
+static void
+ad_put16(unsigned char *p, u_int16_t v)
+{
+	p[0] = (unsigned char)(v >> 8);
+	p[1] = (unsigned char)v;
+}
+
+struct adtab {
+	const char *name;
+	size_t nlen;
+	size_t vlen;
+	size_t off;
+};
+
+static int
+ad_build(const char *path, unsigned char **outp, size_t *lenp)
+{
+	char *names, *np;
+	size_t nsz, count, i, entries, datalen, data_start, total;
+	unsigned char *buf, *p;
+	struct adtab *tab = NULL;
+	size_t tcap = 0;
+	ssize_t n;
+
+	nsz = (size_t)listxattr(path, NULL, 0, 0);
+	if (nsz == 0)
+		return (-1);
+	names = malloc(nsz);
+	if (names == NULL || listxattr(path, names, nsz, 0) != (ssize_t)nsz) {
+		free(names);
+		return (-1);
+	}
+	count = 0;
+	entries = 0;
+	datalen = 0;
+	for (np = names; np < names + nsz; np += strlen(np) + 1) {
+		size_t nl = strlen(np);
+		ssize_t vl;
+
+		if (nl == 0 || nl > 127)
+			continue;
+		vl = getxattr(path, np, NULL, 0, 0, 0);
+		if (vl < 0)
+			continue;
+		if (count == tcap) {
+			size_t ncap = tcap ? tcap * 2 : 8;
+			void *nt = realloc(tab, ncap * sizeof(*tab));
+
+			if (nt == NULL)
+				break;
+			tab = nt;
+			tcap = ncap;
+		}
+		tab[count].name = np;
+		tab[count].nlen = nl;
+		tab[count].vlen = (size_t)vl;
+		tab[count].off = 0;
+		entries += (11 + nl + 1 + 3) & ~3u;
+		datalen += (size_t)vl;
+		count++;
+	}
+	if (count == 0) {
+		free(tab);
+		free(names);
+		return (-1);
+	}
+	data_start = 120 + entries;
+	total = data_start + datalen;
+	buf = calloc(1, total ? total : 1);
+	if (buf == NULL) {
+		free(tab);
+		free(names);
+		return (-1);
+	}
+	ad_put32(buf, 0x00051607);
+	ad_put32(buf + 4, 0x00020000);
+	memcpy(buf + 8, "Mac OS X        ", 16);
+	ad_put16(buf + 24, 2);
+	ad_put32(buf + 26, 9);
+	ad_put32(buf + 30, 50);
+	ad_put32(buf + 34, (u_int32_t)(total - 50));
+	ad_put32(buf + 38, 2);
+	ad_put32(buf + 42, (u_int32_t)total);
+	ad_put32(buf + 46, 0);
+	memcpy(buf + 84, "ATTR", 4);
+	ad_put32(buf + 92, (u_int32_t)total);
+	ad_put32(buf + 96, (u_int32_t)data_start);
+	ad_put32(buf + 100, (u_int32_t)datalen);
+	ad_put16(buf + 116, 0);
+	ad_put16(buf + 118, (u_int16_t)count);
+	p = buf + 120;
+	for (i = 0; i < count; i++) {
+		tab[i].off = data_start;
+		data_start += tab[i].vlen;
+		ad_put32(p, (u_int32_t)tab[i].off);
+		ad_put32(p + 4, (u_int32_t)tab[i].vlen);
+		ad_put16(p + 8, 0);
+		p[10] = (unsigned char)(tab[i].nlen + 1);
+		memcpy(p + 11, tab[i].name, tab[i].nlen + 1);
+		p += (11 + tab[i].nlen + 1 + 3) & ~3u;
+	}
+	for (i = 0; i < count; i++) {
+		ssize_t got = getxattr(path, tab[i].name, buf + tab[i].off,
+		    tab[i].vlen, 0, 0);
+
+		if (got < 0)
+			memset(buf + tab[i].off, 0, tab[i].vlen);
+	}
+	(void)n;
+	free(tab);
+	free(names);
+	*outp = buf;
+	*lenp = total;
+	return (0);
+}
+
+static void
+ad_write_sidecar(ARCHD *arcn, int (*wrf)(ARCHD *))
+{
+	unsigned char *blob;
+	size_t bloblen;
+	const char *base;
+	char tmpl[] = "/tmp/paxadXXXXXX";
+	int tfd, fd;
+	ARCHD sad;
+	off_t cnt;
+	size_t dirlen, need;
+
+	if (docrc || arcn->org_name == NULL)
+		return;
+	if (arcn->type != PAX_REG && arcn->type != PAX_DIR)
+		return;
+	if (strcmp(frmt->name, "ustar") != 0 && strcmp(frmt->name, "tar") != 0)
+		return;
+	base = strrchr(arcn->name, '/');
+	base = (base != NULL) ? base + 1 : arcn->name;
+	if (base[0] == '.' && base[1] == '_')
+		return;
+	if (ad_build(arcn->org_name, &blob, &bloblen) != 0)
+		return;
+	sad = *arcn;
+	dirlen = (size_t)(base - arcn->name);
+	if (dirlen == 2 && arcn->name[0] == '.' && arcn->name[1] == '/')
+		dirlen = 0;
+	need = dirlen + 2 + strlen(base) + 1;
+	if (need > sizeof(sad.name)) {
+		free(blob);
+		return;
+	}
+	memcpy(sad.name, arcn->name, dirlen);
+	memcpy(sad.name + dirlen, "._", 2);
+	strcpy(sad.name + dirlen + 2, base);
+	sad.nlen = (int)(need - 1);
+	tfd = mkstemp(tmpl);
+	if (tfd < 0) {
+		free(blob);
+		return;
+	}
+	(void)write(tfd, blob, bloblen);
+	free(blob);
+	(void)close(tfd);
+	{
+		struct stat tsb;
+
+		if (stat(tmpl, &tsb) == 0) {
+			sad.sb.st_mtime = tsb.st_mtime;
+			sad.sb.st_atime = tsb.st_atime;
+		}
+	}
+	sad.type = PAX_REG;
+	sad.sb.st_mode = S_IFREG | 0644;
+	sad.sb.st_size = (off_t)bloblen;
+	sad.sb.st_nlink = 1;
+	sad.org_name = tmpl;
+	sad.ln_name[0] = '\0';
+	sad.ln_nlen = 0;
+	sad.pat = NULL;
+	if ((*wrf)(&sad) == 0 && (fd = open(tmpl, O_RDONLY)) >= 0) {
+		int r = (*frmt->wr_data)(&sad, fd, &cnt);
+
+		(void)close(fd);
+		if (r == 0) {
+			if (cnt > 0)
+				(void)wr_skip(cnt);
+			if (sad.pad > 0)
+				(void)wr_skip(sad.pad);
+		}
+	}
+	(void)unlink(tmpl);
+}
+
+static int
+ad_extract(ARCHD *arcn)
+{
+	char *target;
+	FILE *tf;
+	int tfd, fd, res;
+	off_t cnt = 0;
+	struct stat sb;
+	unsigned char *buf;
+	size_t len, got;
+	ssize_t r;
+
+	target = ad_target(arcn->name);
+	if (target == NULL)
+		return (0);
+	tf = tmpfile();
+	if (tf == NULL) {
+		free(target);
+		return (0);
+	}
+	tfd = fileno(tf);
+	res = (*frmt->rd_data)(arcn, tfd, &cnt);
+	if (fstat(tfd, &sb) >= 0 && lseek(tfd, 0, SEEK_SET) >= 0 &&
+	    (buf = malloc((len = (size_t)sb.st_size) ? len : 1)) != NULL) {
+		got = 0;
+		while (got < len && (r = read(tfd, buf + got, len - got)) > 0)
+			got += (size_t)r;
+		if (ad_parse(buf, got, target)) {
+		} else if ((fd = file_creat(arcn)) >= 0) {
+			if (lseek(tfd, 0, SEEK_SET) >= 0) {
+				unsigned char io[8192];
+				ssize_t n;
+
+				while ((n = read(tfd, io, sizeof(io))) > 0) {
+					ssize_t done = 0;
+
+					while (done < n) {
+						ssize_t w = write(fd, io + done,
+						    (size_t)(n - done));
+
+						if (w <= 0)
+							break;
+						done += w;
+					}
+				}
+			}
+			file_close(arcn, fd);
+		}
+		free(buf);
+	}
+	fclose(tf);
+	free(target);
+	if (!res)
+		(void)rd_skip(cnt + arcn->pad);
+	return (1);
+}
+#endif
+
 void
 extract(void)
 {
@@ -276,6 +694,15 @@ extract(void)
 		/*
 		 * all ok, extract this member based on type
 		 */
+#ifdef __APPLE__
+		if (arcn->type == PAX_REG && ad_extract(arcn) > 0) {
+			if (vflag && vfpart) {
+				(void)putc('\n', listf);
+				vfpart = 0;
+			}
+			continue;
+		}
+#endif
 		if ((arcn->type != PAX_REG) && (arcn->type != PAX_CTG)) {
 			/*
 			 * process archive members that are not regular files.
@@ -333,6 +760,9 @@ extract(void)
 	 * all patterns supplied by the user were matched; block off signals
 	 * to avoid chance for multiple entry into the cleanup code.
 	 */
+#ifdef __APPLE__
+	ad_apply();
+#endif
 	(void)(*frmt->end_rd)();
 	(void)sigprocmask(SIG_BLOCK, &s_mask, NULL);
 	ar_close();
@@ -466,6 +896,9 @@ wr_archive(ARCHD *arcn, int is_app)
 		}
 		++flcnt;
 
+#ifdef __APPLE__
+		ad_write_sidecar(arcn, wrf);
+#endif
 		/*
 		 * looks safe to store the file, have the format specific
 		 * routine write routine store the file header on the archive

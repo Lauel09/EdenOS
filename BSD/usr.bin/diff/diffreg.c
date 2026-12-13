@@ -285,6 +285,25 @@ diffreg(char *file1, char *file2, int flags, int capsicum)
 	  * the second column always starts from the closest tab stop
 	  */
 	if (diff_format == D_SIDEBYSIDE) {
+#ifdef __APPLE__
+		if ((flags & D_EXPANDTABS) == 0) {
+			static const int sbs_efix[16] = {
+			    6, 7, 8, 9, 10, 11, 10, 9, 8, 7, 6, 5, 4, 3, 4, 5 };
+			static const int sbs_pad[16] = {
+			    1, 1, 1, 1, 1, 5, 4, 4, 3, 3, 2, 2, 1, 1, 1, 1 };
+
+			if (width < 8) {
+				hw = 0;
+				padding = (width - 1) / 2;
+			} else {
+				hw = (width - sbs_efix[width & 15]) / 2;
+				if (hw < 0)
+					hw = 0;
+				padding = (hw == 0) ? 3 : sbs_pad[width & 15];
+			}
+		} else
+#endif
+		{
 		hw = width >> 1;
 		padding = tabsize - (hw % tabsize);
 		if ((flags & D_EXPANDTABS) != 0 || (padding % tabsize == 0))
@@ -292,6 +311,7 @@ diffreg(char *file1, char *file2, int flags, int capsicum)
 	
 		hw = (width >> 1) -
 		    ((padding == MIN_PAD) ? (padding << 1) : padding) - 1;
+		}
 	}
 	
 
@@ -934,9 +954,15 @@ output(char *file1, FILE *f1, char *file2, FILE *f2, int flags)
 				    suppress_common != 1) {
 					nc = fetch(ixold, i0, i0, f1, '\0',
 					    1, flags);
+#ifdef __APPLE__
+					print_space(nc,
+					    (((hw + padding + 1) / tabsize) + 1) *
+					    tabsize - nc, flags);
+#else
 					print_space(nc,
 					    (hw - nc) + (padding << 1) + 1,
 					    flags);
+#endif
 					fetch(ixnew, J[i0], J[i0], f2, '\0',
 					    0, flags);
 					printf("\n");
@@ -1220,7 +1246,10 @@ proceed:
 		}
 		printf("%c", (a>b)? '>' : ((c>d)? '<' : '|'));
 #ifdef __APPLE__
-		printf("\t");
+		if (width < 8)
+			printf("%*s", width - 1 - padding, "");
+		else
+			printf("\t");
 #else
 		print_space(hw + padding + 1 , padding, *pflags);
 #endif
@@ -1737,6 +1766,18 @@ print_space(int nc, int n, int flags) {
 	int i, col;
 
 	col = n;
+#ifdef __APPLE__
+	if ((flags & D_EXPANDTABS) == 0) {
+		int target = nc + n;
+
+		while (nc + (tabsize - (nc % tabsize)) <= target) {
+			printf("\t");
+			nc += tabsize - (nc % tabsize);
+		}
+		printf("%*s", target - nc, "");
+		return;
+	}
+#endif
 	if ((flags & D_EXPANDTABS) == 0) {
 		/* first tabstop may be closer than tabsize */
 		i = tabsize - (nc % tabsize);

@@ -67,7 +67,7 @@ int	 lflag, Nflag, Pflag, rflag, sflag, Tflag, cflag, Wflag;
 int	 diff_format, diff_context, status, ignore_file_case, suppress_common;
 int	 tabsize = 8,
 #ifdef __APPLE__
-	width = 120;
+	width = 130;
 #else
 	width = 130;
 #endif

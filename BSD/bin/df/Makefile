@@ -1,0 +1,14 @@
+PROG=	df
+SRCS=	df.c
+
+MAN=
+LDADD+= -L${SYSROOT_DIR}/usr/lib -lutil
+CFLAGS+= -I${ROOT_SOURCE_DIR}/BSD/lib/libutil
+
+all: to-sysroot
+
+to-sysroot: ${PROG}
+	mkdir -p ${SYSROOT_DIR}/bin
+	cp -f ${PROG} ${SYSROOT_DIR}/bin/
+
+.include <bsd.prog.mk>

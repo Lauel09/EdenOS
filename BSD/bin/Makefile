@@ -11,7 +11,7 @@ LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 # C22: cp enabled with Darwin API guards in cp.c/utils.c (O_SEARCH,
 # copy_file_range, mkfifoat/mknodat/chflagsat, ACL_TYPE_NFS4).
 # Y4 userland round 3: ed (scripted POSIX editor) enabled.
-SUBDIR = cat chmod cp date dd echo ed expr hostname kill launchctl link ln ls mkdir \
-         pax pkill ps pwd realpath rm rmdir rvlog sh sleep sync stty test unlink
+SUBDIR = cat chmod cp date dd df echo ed expr hostname kill launchctl link ln ls mkdir \
+         pax pkill ps pwd realpath rm rmdir rvlog sh sleep sync stty test unlink wait4path
 
 .include <bsd.subdir.mk>
