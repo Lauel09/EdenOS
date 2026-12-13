@@ -154,7 +154,13 @@ extern unsigned         PAGE_SHIFT_CONST;
 
 /* system-wide values */
 #define MACH_VM_MIN_ADDRESS_RAW 0x0ULL
+#if defined(ARM64_BOARD_CONFIG_QEMU_VIRT)
+/* C16: matches SDK mach/arm/vm_param.h and Apple XNU xnu-12377
+ * XNU_PLATFORM_MacOSX (host-probed boundary 0x7FFFFE000000). */
+#define MACH_VM_MAX_ADDRESS_RAW 0x00007FFFFE000000ULL
+#else /* !defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
 #define MACH_VM_MAX_ADDRESS_RAW 0x0000000FC0000000ULL
+#endif /* !defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
 #define MACH_VM_MIN_ADDRESS     ((mach_vm_offset_t) MACH_VM_MIN_ADDRESS_RAW)
 #define MACH_VM_MAX_ADDRESS     ((mach_vm_offset_t) MACH_VM_MAX_ADDRESS_RAW)
 

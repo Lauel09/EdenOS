@@ -12520,6 +12520,15 @@ vm_map_fork(
 		entry_size = old_entry->vme_end - old_entry->vme_start;
 
 		old_entry_inheritance = old_entry->inheritance;
+#if defined(__arm64__) && defined(ARM64_BOARD_CONFIG_QEMU_VIRT)
+		/* Commpage nesting reservation must survive fork (see
+		 * vm_commpage_enter); its objectless COPY is trivial. */
+		if (old_entry_inheritance == VM_INHERIT_NONE &&
+		    old_entry->vme_start == (vm_map_offset_t)_COMM_PAGE64_NESTING_START &&
+		    entry_size == (vm_map_offset_t)_COMM_PAGE64_NESTING_SIZE) {
+			old_entry_inheritance = VM_INHERIT_COPY;
+		}
+#endif /* __arm64__ && QEMU_VIRT */
 		/*
 		 * If caller used the VM_MAP_FORK_SHARE_IF_INHERIT_NONE option
 		 * share VM_INHERIT_NONE entries that are not backed by a
@@ -12673,7 +12682,25 @@ slow_vm_map_fork_copy:
 
 #if defined(__arm64__)
 	pmap_insert_sharedpage(new_map->pmap);
-#endif
+#if defined(ARM64_BOARD_CONFIG_QEMU_VIRT)
+	/* Entry copy clears permanent; restore it on the commpage
+	 * nesting reservation (created in vm_commpage_enter). */
+	{
+		vm_map_entry_t e;
+
+		for (e = vm_map_first_entry(new_map);
+		     e != vm_map_to_entry(new_map);
+		     e = e->vme_next) {
+			if (e->vme_start == (vm_map_offset_t)_COMM_PAGE64_NESTING_START &&
+			    e->vme_end == (vm_map_offset_t)(_COMM_PAGE64_NESTING_START +
+			    _COMM_PAGE64_NESTING_SIZE)) {
+				e->permanent = TRUE;
+				break;
+			}
+		}
+	}
+#endif /* QEMU_VIRT */
+#endif /* __arm64__ */
 
 	new_map->size = new_size;
 

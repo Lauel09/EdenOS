@@ -1,0 +1,389 @@
+diff --git a/osfmk/arm/cpu_capabilities.h b/osfmk/arm/cpu_capabilities.h
+index b0f2b3fdad..b51dc8b944 100644
+--- a/osfmk/arm/cpu_capabilities.h
++++ b/osfmk/arm/cpu_capabilities.h
+@@ -126,6 +126,11 @@ __END_DECLS
+ #define _COMM_PAGE_RW_OFFSET                    (0)
+ #define _COMM_PAGE_AREA_LENGTH                  (PAGE_SIZE)
+ 
++/* 1GiB block nested for the commpage, reserved in every 64-bit user
++ * map (Apple XNU xnu-12377 osfmk/arm/cpu_capabilities.h). */
++#define _COMM_PAGE64_NESTING_START              (0x0000000FC0000000ULL)
++#define _COMM_PAGE64_NESTING_SIZE               (0x40000000ULL)
++
+ #define _COMM_PAGE_BASE_ADDRESS                 (_get_commpage_priv_address())
+ #define _COMM_PAGE_START_ADDRESS                (_get_commpage_priv_address())
+ #else /* KERNEL_PRIVATE */
+diff --git a/osfmk/arm/pmap.c b/osfmk/arm/pmap.c
+index 8da40ac6a7..e61c0566bb 100644
+--- a/osfmk/arm/pmap.c
++++ b/osfmk/arm/pmap.c
+@@ -11925,10 +11925,22 @@ pmap_create_sharedpage(
+  * with user controlled TTEs.
+  */
+ #if (ARM_PGSHIFT == 14)
++#if defined(ARM64_BOARD_CONFIG_QEMU_VIRT)
++static_assert((_COMM_PAGE64_BASE_ADDRESS >= _COMM_PAGE64_NESTING_START) &&
++    (_COMM_PAGE64_BASE_ADDRESS < (_COMM_PAGE64_NESTING_START + _COMM_PAGE64_NESTING_SIZE)));
++static_assert((_COMM_PAGE64_NESTING_START + _COMM_PAGE64_NESTING_SIZE) <= MACH_VM_MAX_ADDRESS);
++#else /* !defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
+ static_assert((_COMM_PAGE64_BASE_ADDRESS & ~ARM_TT_L2_OFFMASK) >= MACH_VM_MAX_ADDRESS);
++#endif /* !defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
+ static_assert((_COMM_PAGE32_BASE_ADDRESS & ~ARM_TT_L2_OFFMASK) >= VM_MAX_ADDRESS);
+ #elif (ARM_PGSHIFT == 12)
++#if defined(ARM64_BOARD_CONFIG_QEMU_VIRT)
++static_assert((_COMM_PAGE64_BASE_ADDRESS >= _COMM_PAGE64_NESTING_START) &&
++    (_COMM_PAGE64_BASE_ADDRESS < (_COMM_PAGE64_NESTING_START + _COMM_PAGE64_NESTING_SIZE)));
++static_assert((_COMM_PAGE64_NESTING_START + _COMM_PAGE64_NESTING_SIZE) <= MACH_VM_MAX_ADDRESS);
++#else /* !defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
+ static_assert((_COMM_PAGE64_BASE_ADDRESS & ~ARM_TT_L1_OFFMASK) >= MACH_VM_MAX_ADDRESS);
++#endif /* !defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
+ static_assert((_COMM_PAGE32_BASE_ADDRESS & ~ARM_TT_L1_OFFMASK) >= VM_MAX_ADDRESS);
+ #else
+ #error Nested shared page mapping is unsupported on this config
+diff --git a/osfmk/arm/proc_reg.h b/osfmk/arm/proc_reg.h
+index b18f06cfda..bfd431d15d 100644
+--- a/osfmk/arm/proc_reg.h
++++ b/osfmk/arm/proc_reg.h
+@@ -208,14 +208,20 @@
+ #define __APCFG_SUPPORTED__                  1
+ #define __ARM_RANGE_TLBI__                   1
+ 
+-#elif defined (BCM2837)
++#elif defined (BCM2837) || defined (QEMU_VIRT)
+ #define __ARM_ARCH__              8
+ #define __ARM_VMSA__              8
+ #define __ARM_SMP__               1
+ #define __ARM_VFP__               4
+ #define __ARM_COHERENT_CACHE__    1
+ #define __ARM_DEBUG__             7
++#if defined(ARM64_BOARD_CONFIG_QEMU_VIRT)
++/* C16: 16K granule, full L1 (T0SZ=17, 47-bit VA) so the user address
++ * space can reach the macOS MACH_VM_MAX_ADDRESS 0x7FFFFE000000. */
++#define __ARM_16K_PG__            1
++#else /* !defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
+ #define __ARM64_PMAP_SUBPAGE_L1__ 1
++#endif /* !defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
+ /* ravyn: this config boots only on QEMU virt -cpu host (PAN implemented;
+  * real BCM2837 silicon lacks PAN and would trap on MSR PAN). Without it
+  * user_access_enable() is a no-op and EL1 copyin of EL0 pages PAN-faults. */
+@@ -372,7 +378,7 @@
+ 
+ #define DFSR_WRITE     0x00000800 /* write data abort fault */
+ 
+-#if defined (ARMA7) || defined (APPLE_ARM64_ARCH_FAMILY) || defined (BCM2837)
++#if defined (ARMA7) || defined (APPLE_ARM64_ARCH_FAMILY) || defined (BCM2837) || defined (QEMU_VIRT)
+ 
+ #define TEST_FSR_VMFAULT(status) \
+ 	(((status) == FSR_PFAULT)     \
+@@ -620,7 +626,7 @@
+ #define L2_SWAY         (L2_CSIZE - L2_NWAY)     /* set size 1<<L2_SWAY */
+ #define L2_NSET         (L2_SWAY - L2_CLINE)     /* lines per way 1<<L2_NSET */
+ 
+-#elif defined (BCM2837) /* Raspberry Pi 3 */
++#elif defined (BCM2837) || defined (QEMU_VIRT) /* Raspberry Pi 3 / QEMU virt (generic ARMv8-A) */
+ 
+ /* I-Cache. We don't have detailed spec so we just follow the ARM technical reference. */
+ #define MMU_I_CLINE 6
+diff --git a/osfmk/arm64/arm_vm_init.c b/osfmk/arm64/arm_vm_init.c
+index bc0abd1196..3ef00b5a9d 100644
+--- a/osfmk/arm64/arm_vm_init.c
++++ b/osfmk/arm64/arm_vm_init.c
+@@ -99,7 +99,7 @@ extern void *last_kernel_symbol;
+ extern void arm64_replace_bootstack(cpu_data_t*);
+ extern void PE_slide_devicetree(vm_offset_t);
+ 
+-#if defined(__arm64__) && defined(BCM2837)
++#if defined(__arm64__) && (defined(BCM2837) || defined(QEMU_VIRT))
+ /* PL011 PA for the post-TTBR-switch trace alias: resolved from the DT
+  * serial node at arm_vm_init entry (lane X2), QEMU virt fallback until
+  * then. Consumed by RAVYN_LATE_PUTC (ravyn_early_trace.h). */
+@@ -919,8 +919,10 @@ arm_vm_page_granular_helper(vm_offset_t start, vm_offset_t _end, vm_offset_t va,
+ 				 * be fully covered by this mapping request.
+ 				 */
+ 				if ((va >= round_up_pte_hint_address(start)) && (round_up_pte_hint_address(va + 1) <= _end) &&
+-				    (granule & ARM64_GRANULE_ALLOW_HINT) && use_contiguous_hint) {
+-					assert((va & ((1 << ARM_PTE_HINT_ADDR_SHIFT) - 1)) == ((pa & ((1 << ARM_PTE_HINT_ADDR_SHIFT) - 1))));
++				    (granule & ARM64_GRANULE_ALLOW_HINT) && use_contiguous_hint &&
++				    ((va & ((1 << ARM_PTE_HINT_ADDR_SHIFT) - 1)) == (pa & ((1 << ARM_PTE_HINT_ADDR_SHIFT) - 1)))) {
++					/* Hint requires VA/PA congruence mod hint size; skip
++					 * it when the loader does not guarantee congruence. */
+ 					ptmp |= ARM_PTE_HINT;
+ 					/* Do not attempt to reapply the hint bit to an already-active mapping.
+ 					 * This very likely means we're attempting to change attributes on an already-active mapping,
+@@ -1521,7 +1523,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ 
+ 	RAVYN_EARLY_TRACE("[A1b] arm_vm_init\r\n");
+ 
+-#if defined(__arm64__) && defined(BCM2837)
++#if defined(__arm64__) && (defined(BCM2837) || defined(QEMU_VIRT))
+ 	/*
+ 	 * Resolve the PL011 PA from the DT now, while the bootstrap
+ 	 * tables are live: the alias block below is installed after the
+@@ -1823,7 +1825,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
+ 	// global table pointers may need to be different due to physical aperture remapping
+ 	cpu_tte = (tt_entry_t*)(phystokv(cpu_ttep));
+ 	invalid_tte = (tt_entry_t*)(phystokv(invalid_ttep));
+-#if defined(__arm64__) && defined(BCM2837)
++#if defined(__arm64__) && (defined(BCM2837) || defined(QEMU_VIRT))
+ 	/* ravyn trace alias (Docs/arm64/A1c.md, lane X2): map the DT PL011
+ 	 * PA (ravyn_pl011_alias_pa, resolved at arm_vm_init entry above;
+ 	 * QEMU virt fallback 0x09000000) at LOW_GLOBAL+PA in the new
+diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
+index 1c461b7b69..f656809c8d 100644
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -113,7 +113,7 @@
+ #endif /* defined(KERNEL_INTEGRITY_KTRR) */
+ .endmacro
+ 
+-#if defined(BCM2837)
++#if (defined(BCM2837) || defined(QEMU_VIRT))
+ /*
+  * ravynOS early trace (lane A1b, Docs/arm64/A1b.md; UART base from the
+  * loader handoff since lane X3): one PL011 character per macro
+@@ -144,7 +144,10 @@
+ 	cmp	w14, w15
+ 	b.ne	9f
+ 	ldr	x14, [x20, #(RAVYN_BA_SIZE + RAVYN_HANDOFF_EARLY_UART_OFF)]
+-	cbz	x14, 9f
++	/* lane X11: a published 0 means "no PL011 console" (loader gates on
++	 * gPl011Usable); store it so trace stays off instead of keeping the
++	 * QEMU-virt fallback above. PUTC macros and the PL011 block install
++	 * both cbz on pa==0. Magic mismatch (older loader) keeps fallback. */
+ 	adrp	x15, EXT(ravyn_early_uart_pa)@page
+ 	add	x15, x15, EXT(ravyn_early_uart_pa)@pageoff
+ 	str	x14, [x15]
+@@ -705,7 +708,7 @@ LEXT(start_first_cpu)
+ 	mov		x20, x0
+ 	mov		x21, #0
+ 
+-#if defined(BCM2837)
++#if (defined(BCM2837) || defined(QEMU_VIRT))
+ 	RAVYN_HANDOFF_INIT			// early UART base from the loader handoff
+ 	RAVYN_EARLY_PUTC 0x31			// '1': start_first_cpu entered, x20 = boot_args phys
+ #endif
+@@ -746,7 +749,7 @@ LEXT(start_first_cpu)
+ 	ldr		x25, [x20, BA_TOP_OF_KERNEL_DATA]	// Get the top of the kernel data
+ 	ldr		x26, [x20, BA_BOOT_FLAGS]			// Get the kernel boot flags
+ 
+-#if defined(BCM2837)
++#if (defined(BCM2837) || defined(QEMU_VIRT))
+ 	RAVYN_EARLY_PUTC 0x32			// '2': boot_args fields loaded (see L3 fixup below for the virt/phys congruence issue)
+ #endif
+ 
+@@ -872,12 +875,13 @@ Linvalidate_bootstrap:							// do {
+ 	lsr		x5,  x24, #(ARM_TT_L2_SHIFT)
+ 	create_bootstrap_mapping x14, x15, x5, x3, x2, x9, x10, x11, x12, x13
+ 
+-#if defined(BCM2837) && !defined(__ARM_16K_PG__)
++#if (defined(BCM2837) || defined(QEMU_VIRT))
+ 	/*
+ 	 * ravyn QEMU-virt (Docs/arm64/A1c.md): the KVA block mapping above
+ 	 * maps [virtBase & ~2MB-1] -> [physBase & ~2MB-1], so link-VA
+ 	 * conversions (VA = PA + virtBase - physBase) are only exact when
+-	 * virtBase and physBase are congruent modulo 2MB. Apple's comment
++	 * virtBase and physBase are congruent modulo 2MB (32MB with the
++	 * 16K granule, C16: the loop below is granule-generic). Apple's comment
+ 	 * above (~812) relies on iBoot guaranteeing that; our loader picks
+ 	 * a 2MB-aligned physBase while __TEXT virtBase is 0x...4000, which
+ 	 * made every KVA read land 0x4000 high (build6 dump). Executing at
+@@ -938,9 +942,9 @@ Lab_kva_l3_block:
+ 	subs	x14, x14, #1
+ 	b.ne	Lab_kva_l3_block
+ Lab_kva_block_ok:
+-#endif /* BCM2837 && !__ARM_16K_PG__ */
++#endif /* BCM2837 || QEMU_VIRT (KVA congruence fixup) */
+ 
+-#if defined(BCM2837)
++#if (defined(BCM2837) || defined(QEMU_VIRT))
+ 	/*
+ 	 * ravyn (Docs/arm64/A1b.md, lane X3): install a 2MB device block for the
+ 	 * early-trace PL011 in the V=P L2 table so early trace keeps working
+@@ -989,7 +993,7 @@ Lab_pl011_done:
+ 	/* Ensure TTEs are visible */
+ 	dsb		ish
+ 
+-#if defined(BCM2837)
++#if (defined(BCM2837) || defined(QEMU_VIRT))
+ 	RAVYN_EARLY_PUTC 0x33			// '3': bootstrap tables built (PL011 block installed)
+ #endif
+ 
+@@ -1013,9 +1017,21 @@ Lab_pl011_done:
+  *	TPIDRRO_EL0 - CPU number
+  */
+ common_start:
+-#if defined(BCM2837)
++#if (defined(BCM2837) || defined(QEMU_VIRT))
+ 	RAVYN_EARLY_PUTC 0x34			// '4': common_start entered
+ #endif
++#if defined(QEMU_VIRT)
++	/* C16: EDK2 leaves the MMU on with 4K-granule identity tables.
++	 * Writing the 16K-granule TCR while fetching through them faults
++	 * at once, so on cold boot drop to PA-only fetch first (the
++	 * bootstrap tables below are loaded before SCTLR.M is set). */
++	cbnz	x21, 1f
++	mrs	x0, SCTLR_EL1
++	bic	x0, x0, #1
++	msr	SCTLR_EL1, x0
++	isb	sy
++1:
++#endif /* QEMU_VIRT */
+ 	// Set the translation control register.
+ 	adrp	x0,     EXT(sysreg_restore)@page		// Load TCR value from the system register restore structure
+ 	add		x0, x0, EXT(sysreg_restore)@pageoff
+@@ -1070,7 +1086,7 @@ common_start:
+ 
+ #endif
+ 
+-#if defined(BCM2837)
++#if (defined(BCM2837) || defined(QEMU_VIRT))
+ 	RAVYN_EARLY_PUTC 0x35			// '5': before BCM2837 core-timer store to 0x40000040
+ 	// ravyn QEMU virt: this store programs BCM2837 ARM_LOCAL timer
+ 	// routing at phys 0x40000040; on virt that address is RAM/firmware
+@@ -1217,10 +1233,18 @@ Lenable_mmu:
+ 	mov		x1, #(SCTLR_EL1_DEFAULT & 0xFFFF0000)
+ 	orr		x0, x0, x1
+ #endif /* HAS_APPLE_PAC */
++#if (defined(BCM2837) || defined(QEMU_VIRT))
++	RAVYN_EARLY_PUTC 0x57			// 'W': before SCTLR write (MMU still off)
++#endif
+ 	MSR_SCTLR_EL1_X0
+ 	isb		sy
+ 
+-#if defined(BCM2837)
++#if (defined(BCM2837) || defined(QEMU_VIRT))
++	RAVYN_EARLY_PUTC 0x59			// 'Y': after SCTLR write, MMU on
++#endif
++
++
++#if (defined(BCM2837) || defined(QEMU_VIRT))
+ 	RAVYN_EARLY_PUTC 0x37			// '7': SCTLR written, MMU on (PL011 via V=P block)
+ #endif
+ 
+@@ -1646,7 +1670,7 @@ Lskip_h12_h13_ecore_only:
+ 	// If x21 != 0, we're doing a warm reset, so we need to trampoline to the kernel pmap.
+ 	cbnz	x21, Ltrampoline
+ 
+-#if defined(BCM2837)
++#if (defined(BCM2837) || defined(QEMU_VIRT))
+ 	RAVYN_EARLY_PUTC 0x38			// '8': cold path, returning to arm_init
+ #endif
+ 
+@@ -1654,7 +1678,7 @@ Lskip_h12_h13_ecore_only:
+ 	add		x0, x20, x22
+ 	sub		x0, x0, x23
+ 
+-#if defined(BCM2837)
++#if (defined(BCM2837) || defined(QEMU_VIRT))
+ 	/*
+ 	 * A1c probe (Docs/arm64/A1c.md): the ret below is the first TTBR1
+ 	 * access of the boot; everything before ran at V=P through TTBR0.
+@@ -1831,7 +1855,7 @@ arm_init_tramp:
+ 	/* Return to arm_init() */
+ 	ret
+ 
+-#if defined(BCM2837)
++#if (defined(BCM2837) || defined(QEMU_VIRT))
+ /*
+  * A1c probe stub: entered only through TTBR1 (blr from start_first_cpu).
+  * Runs at KVA; internal adrp references resolve to KVA. The PL011 block
+diff --git a/osfmk/mach/arm/vm_param.h b/osfmk/mach/arm/vm_param.h
+index 12939b6eeb..851fd0928b 100644
+--- a/osfmk/mach/arm/vm_param.h
++++ b/osfmk/mach/arm/vm_param.h
+@@ -154,7 +154,13 @@ extern unsigned         PAGE_SHIFT_CONST;
+ 
+ /* system-wide values */
+ #define MACH_VM_MIN_ADDRESS_RAW 0x0ULL
++#if defined(ARM64_BOARD_CONFIG_QEMU_VIRT)
++/* C16: matches SDK mach/arm/vm_param.h and Apple XNU xnu-12377
++ * XNU_PLATFORM_MacOSX (host-probed boundary 0x7FFFFE000000). */
++#define MACH_VM_MAX_ADDRESS_RAW 0x00007FFFFE000000ULL
++#else /* !defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
+ #define MACH_VM_MAX_ADDRESS_RAW 0x0000000FC0000000ULL
++#endif /* !defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
+ #define MACH_VM_MIN_ADDRESS     ((mach_vm_offset_t) MACH_VM_MIN_ADDRESS_RAW)
+ #define MACH_VM_MAX_ADDRESS     ((mach_vm_offset_t) MACH_VM_MAX_ADDRESS_RAW)
+ 
+diff --git a/osfmk/vm/vm_map.c b/osfmk/vm/vm_map.c
+index 9aa1eb9b5a..3422ac597a 100644
+--- a/osfmk/vm/vm_map.c
++++ b/osfmk/vm/vm_map.c
+@@ -12520,6 +12520,15 @@ vm_map_fork(
+ 		entry_size = old_entry->vme_end - old_entry->vme_start;
+ 
+ 		old_entry_inheritance = old_entry->inheritance;
++#if defined(__arm64__) && defined(ARM64_BOARD_CONFIG_QEMU_VIRT)
++		/* Commpage nesting reservation must survive fork (see
++		 * vm_commpage_enter); its objectless COPY is trivial. */
++		if (old_entry_inheritance == VM_INHERIT_NONE &&
++		    old_entry->vme_start == (vm_map_offset_t)_COMM_PAGE64_NESTING_START &&
++		    entry_size == (vm_map_offset_t)_COMM_PAGE64_NESTING_SIZE) {
++			old_entry_inheritance = VM_INHERIT_COPY;
++		}
++#endif /* __arm64__ && QEMU_VIRT */
+ 		/*
+ 		 * If caller used the VM_MAP_FORK_SHARE_IF_INHERIT_NONE option
+ 		 * share VM_INHERIT_NONE entries that are not backed by a
+@@ -12673,7 +12682,25 @@ slow_vm_map_fork_copy:
+ 
+ #if defined(__arm64__)
+ 	pmap_insert_sharedpage(new_map->pmap);
+-#endif
++#if defined(ARM64_BOARD_CONFIG_QEMU_VIRT)
++	/* Entry copy clears permanent; restore it on the commpage
++	 * nesting reservation (created in vm_commpage_enter). */
++	{
++		vm_map_entry_t e;
++
++		for (e = vm_map_first_entry(new_map);
++		     e != vm_map_to_entry(new_map);
++		     e = e->vme_next) {
++			if (e->vme_start == (vm_map_offset_t)_COMM_PAGE64_NESTING_START &&
++			    e->vme_end == (vm_map_offset_t)(_COMM_PAGE64_NESTING_START +
++			    _COMM_PAGE64_NESTING_SIZE)) {
++				e->permanent = TRUE;
++				break;
++			}
++		}
++	}
++#endif /* QEMU_VIRT */
++#endif /* __arm64__ */
+ 
+ 	new_map->size = new_size;
+ 
+diff --git a/osfmk/vm/vm_shared_region.c b/osfmk/vm/vm_shared_region.c
+index 341ce4754e..029b359dac 100644
+--- a/osfmk/vm/vm_shared_region.c
++++ b/osfmk/vm/vm_shared_region.c
+@@ -2822,9 +2822,28 @@ vm_commpage_enter(
+ 	(void)map;
+ 	return KERN_SUCCESS;
+ #elif   defined(__arm64__)
+-#pragma unused(is64bit)
+ 	(void)task;
++#if defined(ARM64_BOARD_CONFIG_QEMU_VIRT)
++	if (is64bit) {
++		mach_vm_address_t nesting_addr = _COMM_PAGE64_NESTING_START;
++		vm_map_kernel_flags_t vmk_flags = VM_MAP_KERNEL_FLAGS_NONE;
++		kern_return_t kr;
++
++		vmk_flags.vmkf_permanent = TRUE;
++		vm_map_set_jumbo(map);	/* full user VA, as on macOS */
++		kr = vm_map_enter_mem_object(map, &nesting_addr,
++		    _COMM_PAGE64_NESTING_SIZE, 0, VM_FLAGS_FIXED, vmk_flags,
++		    VM_MEMORY_GUARD, IPC_PORT_NULL, 0, FALSE,
++		    VM_PROT_NONE, VM_PROT_NONE, VM_INHERIT_NONE);
++		if (kr != KERN_SUCCESS) {
++			SHARED_REGION_TRACE_ERROR(
++			    ("commpage: nesting reservation failed 0x%x\n", kr));
++		}
++	}
++#else /* !defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
++	(void)is64bit;
+ 	(void)map;
++#endif /* !defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
+ 	pmap_insert_sharedpage(vm_map_pmap(map));
+ 	return KERN_SUCCESS;
+ #else

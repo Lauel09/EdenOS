@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — C16 gate PASS: arm64 user VA max matches macOS (C8-vm 17/17, C8-mach 39/39, ladder R1-R9)
+
 ## 2026-12-13 — K4 gate PASS 5/5: sh builtin kill no longer SIGTERMs probed children via stale getopt state (arm64)
 
 ## 2026-12-13 — B10 mDNSResponder/DNS-SD gate PASS: 12/12 on net boot, per-question UDP sockets, /etc/hosts records (arm64)

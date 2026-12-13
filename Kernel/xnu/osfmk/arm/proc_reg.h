@@ -208,14 +208,20 @@
 #define __APCFG_SUPPORTED__                  1
 #define __ARM_RANGE_TLBI__                   1
 
-#elif defined (BCM2837)
+#elif defined (BCM2837) || defined (QEMU_VIRT)
 #define __ARM_ARCH__              8
 #define __ARM_VMSA__              8
 #define __ARM_SMP__               1
 #define __ARM_VFP__               4
 #define __ARM_COHERENT_CACHE__    1
 #define __ARM_DEBUG__             7
+#if defined(ARM64_BOARD_CONFIG_QEMU_VIRT)
+/* C16: 16K granule, full L1 (T0SZ=17, 47-bit VA) so the user address
+ * space can reach the macOS MACH_VM_MAX_ADDRESS 0x7FFFFE000000. */
+#define __ARM_16K_PG__            1
+#else /* !defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
 #define __ARM64_PMAP_SUBPAGE_L1__ 1
+#endif /* !defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
 /* ravyn: this config boots only on QEMU virt -cpu host (PAN implemented;
  * real BCM2837 silicon lacks PAN and would trap on MSR PAN). Without it
  * user_access_enable() is a no-op and EL1 copyin of EL0 pages PAN-faults. */
@@ -372,7 +378,7 @@
 
 #define DFSR_WRITE     0x00000800 /* write data abort fault */
 
-#if defined (ARMA7) || defined (APPLE_ARM64_ARCH_FAMILY) || defined (BCM2837)
+#if defined (ARMA7) || defined (APPLE_ARM64_ARCH_FAMILY) || defined (BCM2837) || defined (QEMU_VIRT)
 
 #define TEST_FSR_VMFAULT(status) \
 	(((status) == FSR_PFAULT)     \
@@ -620,7 +626,7 @@
 #define L2_SWAY         (L2_CSIZE - L2_NWAY)     /* set size 1<<L2_SWAY */
 #define L2_NSET         (L2_SWAY - L2_CLINE)     /* lines per way 1<<L2_NSET */
 
-#elif defined (BCM2837) /* Raspberry Pi 3 */
+#elif defined (BCM2837) || defined (QEMU_VIRT) /* Raspberry Pi 3 / QEMU virt (generic ARMv8-A) */
 
 /* I-Cache. We don't have detailed spec so we just follow the ARM technical reference. */
 #define MMU_I_CLINE 6

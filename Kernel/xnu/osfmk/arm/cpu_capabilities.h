@@ -126,6 +126,11 @@ __END_DECLS
 #define _COMM_PAGE_RW_OFFSET                    (0)
 #define _COMM_PAGE_AREA_LENGTH                  (PAGE_SIZE)
 
+/* 1GiB block nested for the commpage, reserved in every 64-bit user
+ * map (Apple XNU xnu-12377 osfmk/arm/cpu_capabilities.h). */
+#define _COMM_PAGE64_NESTING_START              (0x0000000FC0000000ULL)
+#define _COMM_PAGE64_NESTING_SIZE               (0x40000000ULL)
+
 #define _COMM_PAGE_BASE_ADDRESS                 (_get_commpage_priv_address())
 #define _COMM_PAGE_START_ADDRESS                (_get_commpage_priv_address())
 #else /* KERNEL_PRIVATE */

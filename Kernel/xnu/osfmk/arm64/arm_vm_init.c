@@ -99,7 +99,7 @@ extern void *last_kernel_symbol;
 extern void arm64_replace_bootstack(cpu_data_t*);
 extern void PE_slide_devicetree(vm_offset_t);
 
-#if defined(__arm64__) && defined(BCM2837)
+#if defined(__arm64__) && (defined(BCM2837) || defined(QEMU_VIRT))
 /* PL011 PA for the post-TTBR-switch trace alias: resolved from the DT
  * serial node at arm_vm_init entry (lane X2), QEMU virt fallback until
  * then. Consumed by RAVYN_LATE_PUTC (ravyn_early_trace.h). */
@@ -919,8 +919,10 @@ arm_vm_page_granular_helper(vm_offset_t start, vm_offset_t _end, vm_offset_t va,
 				 * be fully covered by this mapping request.
 				 */
 				if ((va >= round_up_pte_hint_address(start)) && (round_up_pte_hint_address(va + 1) <= _end) &&
-				    (granule & ARM64_GRANULE_ALLOW_HINT) && use_contiguous_hint) {
-					assert((va & ((1 << ARM_PTE_HINT_ADDR_SHIFT) - 1)) == ((pa & ((1 << ARM_PTE_HINT_ADDR_SHIFT) - 1))));
+				    (granule & ARM64_GRANULE_ALLOW_HINT) && use_contiguous_hint &&
+				    ((va & ((1 << ARM_PTE_HINT_ADDR_SHIFT) - 1)) == (pa & ((1 << ARM_PTE_HINT_ADDR_SHIFT) - 1)))) {
+					/* Hint requires VA/PA congruence mod hint size; skip
+					 * it when the loader does not guarantee congruence. */
 					ptmp |= ARM_PTE_HINT;
 					/* Do not attempt to reapply the hint bit to an already-active mapping.
 					 * This very likely means we're attempting to change attributes on an already-active mapping,
@@ -1521,7 +1523,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 
 	RAVYN_EARLY_TRACE("[A1b] arm_vm_init\r\n");
 
-#if defined(__arm64__) && defined(BCM2837)
+#if defined(__arm64__) && (defined(BCM2837) || defined(QEMU_VIRT))
 	/*
 	 * Resolve the PL011 PA from the DT now, while the bootstrap
 	 * tables are live: the alias block below is installed after the
@@ -1823,7 +1825,7 @@ arm_vm_init(uint64_t memory_size, boot_args * args)
 	// global table pointers may need to be different due to physical aperture remapping
 	cpu_tte = (tt_entry_t*)(phystokv(cpu_ttep));
 	invalid_tte = (tt_entry_t*)(phystokv(invalid_ttep));
-#if defined(__arm64__) && defined(BCM2837)
+#if defined(__arm64__) && (defined(BCM2837) || defined(QEMU_VIRT))
 	/* ravyn trace alias (Docs/arm64/A1c.md, lane X2): map the DT PL011
 	 * PA (ravyn_pl011_alias_pa, resolved at arm_vm_init entry above;
 	 * QEMU virt fallback 0x09000000) at LOW_GLOBAL+PA in the new

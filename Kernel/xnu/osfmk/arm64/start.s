@@ -113,7 +113,7 @@
 #endif /* defined(KERNEL_INTEGRITY_KTRR) */
 .endmacro
 
-#if defined(BCM2837)
+#if (defined(BCM2837) || defined(QEMU_VIRT))
 /*
  * ravynOS early trace (lane A1b, Docs/arm64/A1b.md; UART base from the
  * loader handoff since lane X3): one PL011 character per macro
@@ -144,7 +144,10 @@
 	cmp	w14, w15
 	b.ne	9f
 	ldr	x14, [x20, #(RAVYN_BA_SIZE + RAVYN_HANDOFF_EARLY_UART_OFF)]
-	cbz	x14, 9f
+	/* lane X11: a published 0 means "no PL011 console" (loader gates on
+	 * gPl011Usable); store it so trace stays off instead of keeping the
+	 * QEMU-virt fallback above. PUTC macros and the PL011 block install
+	 * both cbz on pa==0. Magic mismatch (older loader) keeps fallback. */
 	adrp	x15, EXT(ravyn_early_uart_pa)@page
 	add	x15, x15, EXT(ravyn_early_uart_pa)@pageoff
 	str	x14, [x15]
@@ -705,7 +708,7 @@ LEXT(start_first_cpu)
 	mov		x20, x0
 	mov		x21, #0
 
-#if defined(BCM2837)
+#if (defined(BCM2837) || defined(QEMU_VIRT))
 	RAVYN_HANDOFF_INIT			// early UART base from the loader handoff
 	RAVYN_EARLY_PUTC 0x31			// '1': start_first_cpu entered, x20 = boot_args phys
 #endif
@@ -746,7 +749,7 @@ LEXT(start_first_cpu)
 	ldr		x25, [x20, BA_TOP_OF_KERNEL_DATA]	// Get the top of the kernel data
 	ldr		x26, [x20, BA_BOOT_FLAGS]			// Get the kernel boot flags
 
-#if defined(BCM2837)
+#if (defined(BCM2837) || defined(QEMU_VIRT))
 	RAVYN_EARLY_PUTC 0x32			// '2': boot_args fields loaded (see L3 fixup below for the virt/phys congruence issue)
 #endif
 
@@ -872,12 +875,13 @@ Linvalidate_bootstrap:							// do {
 	lsr		x5,  x24, #(ARM_TT_L2_SHIFT)
 	create_bootstrap_mapping x14, x15, x5, x3, x2, x9, x10, x11, x12, x13
 
-#if defined(BCM2837) && !defined(__ARM_16K_PG__)
+#if (defined(BCM2837) || defined(QEMU_VIRT))
 	/*
 	 * ravyn QEMU-virt (Docs/arm64/A1c.md): the KVA block mapping above
 	 * maps [virtBase & ~2MB-1] -> [physBase & ~2MB-1], so link-VA
 	 * conversions (VA = PA + virtBase - physBase) are only exact when
-	 * virtBase and physBase are congruent modulo 2MB. Apple's comment
+	 * virtBase and physBase are congruent modulo 2MB (32MB with the
+	 * 16K granule, C16: the loop below is granule-generic). Apple's comment
 	 * above (~812) relies on iBoot guaranteeing that; our loader picks
 	 * a 2MB-aligned physBase while __TEXT virtBase is 0x...4000, which
 	 * made every KVA read land 0x4000 high (build6 dump). Executing at
@@ -938,9 +942,9 @@ Lab_kva_l3_block:
 	subs	x14, x14, #1
 	b.ne	Lab_kva_l3_block
 Lab_kva_block_ok:
-#endif /* BCM2837 && !__ARM_16K_PG__ */
+#endif /* BCM2837 || QEMU_VIRT (KVA congruence fixup) */
 
-#if defined(BCM2837)
+#if (defined(BCM2837) || defined(QEMU_VIRT))
 	/*
 	 * ravyn (Docs/arm64/A1b.md, lane X3): install a 2MB device block for the
 	 * early-trace PL011 in the V=P L2 table so early trace keeps working
@@ -989,7 +993,7 @@ Lab_pl011_done:
 	/* Ensure TTEs are visible */
 	dsb		ish
 
-#if defined(BCM2837)
+#if (defined(BCM2837) || defined(QEMU_VIRT))
 	RAVYN_EARLY_PUTC 0x33			// '3': bootstrap tables built (PL011 block installed)
 #endif
 
@@ -1013,9 +1017,21 @@ Lab_pl011_done:
  *	TPIDRRO_EL0 - CPU number
  */
 common_start:
-#if defined(BCM2837)
+#if (defined(BCM2837) || defined(QEMU_VIRT))
 	RAVYN_EARLY_PUTC 0x34			// '4': common_start entered
 #endif
+#if defined(QEMU_VIRT)
+	/* C16: EDK2 leaves the MMU on with 4K-granule identity tables.
+	 * Writing the 16K-granule TCR while fetching through them faults
+	 * at once, so on cold boot drop to PA-only fetch first (the
+	 * bootstrap tables below are loaded before SCTLR.M is set). */
+	cbnz	x21, 1f
+	mrs	x0, SCTLR_EL1
+	bic	x0, x0, #1
+	msr	SCTLR_EL1, x0
+	isb	sy
+1:
+#endif /* QEMU_VIRT */
 	// Set the translation control register.
 	adrp	x0,     EXT(sysreg_restore)@page		// Load TCR value from the system register restore structure
 	add		x0, x0, EXT(sysreg_restore)@pageoff
@@ -1070,7 +1086,7 @@ common_start:
 
 #endif
 
-#if defined(BCM2837)
+#if (defined(BCM2837) || defined(QEMU_VIRT))
 	RAVYN_EARLY_PUTC 0x35			// '5': before BCM2837 core-timer store to 0x40000040
 	// ravyn QEMU virt: this store programs BCM2837 ARM_LOCAL timer
 	// routing at phys 0x40000040; on virt that address is RAM/firmware
@@ -1217,10 +1233,18 @@ Lenable_mmu:
 	mov		x1, #(SCTLR_EL1_DEFAULT & 0xFFFF0000)
 	orr		x0, x0, x1
 #endif /* HAS_APPLE_PAC */
+#if (defined(BCM2837) || defined(QEMU_VIRT))
+	RAVYN_EARLY_PUTC 0x57			// 'W': before SCTLR write (MMU still off)
+#endif
 	MSR_SCTLR_EL1_X0
 	isb		sy
 
-#if defined(BCM2837)
+#if (defined(BCM2837) || defined(QEMU_VIRT))
+	RAVYN_EARLY_PUTC 0x59			// 'Y': after SCTLR write, MMU on
+#endif
+
+
+#if (defined(BCM2837) || defined(QEMU_VIRT))
 	RAVYN_EARLY_PUTC 0x37			// '7': SCTLR written, MMU on (PL011 via V=P block)
 #endif
 
@@ -1646,7 +1670,7 @@ Lskip_h12_h13_ecore_only:
 	// If x21 != 0, we're doing a warm reset, so we need to trampoline to the kernel pmap.
 	cbnz	x21, Ltrampoline
 
-#if defined(BCM2837)
+#if (defined(BCM2837) || defined(QEMU_VIRT))
 	RAVYN_EARLY_PUTC 0x38			// '8': cold path, returning to arm_init
 #endif
 
@@ -1654,7 +1678,7 @@ Lskip_h12_h13_ecore_only:
 	add		x0, x20, x22
 	sub		x0, x0, x23
 
-#if defined(BCM2837)
+#if (defined(BCM2837) || defined(QEMU_VIRT))
 	/*
 	 * A1c probe (Docs/arm64/A1c.md): the ret below is the first TTBR1
 	 * access of the boot; everything before ran at V=P through TTBR0.
@@ -1831,7 +1855,7 @@ arm_init_tramp:
 	/* Return to arm_init() */
 	ret
 
-#if defined(BCM2837)
+#if (defined(BCM2837) || defined(QEMU_VIRT))
 /*
  * A1c probe stub: entered only through TTBR1 (blr from start_first_cpu).
  * Runs at KVA; internal adrp references resolve to KVA. The PL011 block

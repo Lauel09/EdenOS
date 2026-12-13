@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
 """C8-vm per-check classifier: host vs guest output.
 
-KNOWN (enumerated, not a failure): fixed_high/fixed_top fixed-address
-allocations above the guest user VA limit. Guest MACH_VM_MAX_ADDRESS is
-0xFC0000000 (63 GiB, osfmk/mach/arm/vm_param.h:159) while the macOS 26 host
-accepts up to 0x7FFFFE000000; the comm page at 0xFFFFFC000 sits just above
-the guest limit (osfmk/arm/cpu_capabilities.h:117) so raising it needs the
-pmap shared-page nesting reworked (osfmk/arm/pmap.c:11928).
+No KNOWN rules remain (C16): the guest user VA limit now matches the
+macOS 26 host (MACH_VM_MAX_ADDRESS 0x7FFFFE000000, commpage nesting
+block 0xFC0000000/1GiB reserved per task). Any DIFF is a failure.
 """
 import sys
 
-KNOWN = ("fixed_high", "fixed_top")
+KNOWN = ()
 
 
 def key(line):

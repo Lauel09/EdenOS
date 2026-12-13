@@ -2822,9 +2822,28 @@ vm_commpage_enter(
 	(void)map;
 	return KERN_SUCCESS;
 #elif   defined(__arm64__)
-#pragma unused(is64bit)
 	(void)task;
+#if defined(ARM64_BOARD_CONFIG_QEMU_VIRT)
+	if (is64bit) {
+		mach_vm_address_t nesting_addr = _COMM_PAGE64_NESTING_START;
+		vm_map_kernel_flags_t vmk_flags = VM_MAP_KERNEL_FLAGS_NONE;
+		kern_return_t kr;
+
+		vmk_flags.vmkf_permanent = TRUE;
+		vm_map_set_jumbo(map);	/* full user VA, as on macOS */
+		kr = vm_map_enter_mem_object(map, &nesting_addr,
+		    _COMM_PAGE64_NESTING_SIZE, 0, VM_FLAGS_FIXED, vmk_flags,
+		    VM_MEMORY_GUARD, IPC_PORT_NULL, 0, FALSE,
+		    VM_PROT_NONE, VM_PROT_NONE, VM_INHERIT_NONE);
+		if (kr != KERN_SUCCESS) {
+			SHARED_REGION_TRACE_ERROR(
+			    ("commpage: nesting reservation failed 0x%x\n", kr));
+		}
+	}
+#else /* !defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
+	(void)is64bit;
 	(void)map;
+#endif /* !defined(ARM64_BOARD_CONFIG_QEMU_VIRT) */
 	pmap_insert_sharedpage(vm_map_pmap(map));
 	return KERN_SUCCESS;
 #else
