@@ -5,6 +5,9 @@
 # D9a built CoreFoundation; D12 adds CoreServices (with CFNetwork's public
 # headers as its subframework) and Foundation.  The rest depend on AppKit or
 # graphics frameworks that are still deferred; add them back one at a time.
+.if defined(FMWK_SUBDIR) && !empty(FMWK_SUBDIR)
+SUBDIR = ${FMWK_SUBDIR}
+.else
 SUBDIR = CoreFoundation
 SUBDIR += Security
 SUBDIR += CoreServices
@@ -24,14 +27,21 @@ SUBDIR += AppKit
 SUBDIR += ColorSync
 SUBDIR += ApplicationServices
 SUBDIR += Cocoa
+.endif
 
 all: ${SUBDIR}
+
+.if !defined(FMWK_SUBDIR) || empty(FMWK_SUBDIR)
+SUBDIR_PARALLEL=
 
 SUBDIR_DEPEND_Security = CoreFoundation
 SUBDIR_DEPEND_CoreServices = CoreFoundation Security
 SUBDIR_DEPEND_FSEvents = CoreServices CoreFoundation
 SUBDIR_DEPEND_Foundation = CoreFoundation CoreServices
 SUBDIR_DEPEND_Onyx2D = CoreFoundation Foundation
+SUBDIR_DEPEND_SkyLight = CoreFoundation Foundation
+SUBDIR_DEPEND_OpenGL = CoreFoundation Foundation
+SUBDIR_DEPEND_ColorSync = CoreFoundation
 SUBDIR_DEPEND_CoreGraphics = CoreFoundation Onyx2D SkyLight IOSurface
 SUBDIR_DEPEND_IOSurface = CoreFoundation Foundation
 SUBDIR_DEPEND_ImageIO = CoreFoundation Foundation CoreGraphics
@@ -41,5 +51,6 @@ SUBDIR_DEPEND_QuartzCore = CoreFoundation Foundation CoreGraphics Onyx2D OpenGL
 SUBDIR_DEPEND_AppKit = CoreFoundation CoreServices Foundation CoreGraphics CoreText CoreData QuartzCore OpenGL Onyx2D
 SUBDIR_DEPEND_ApplicationServices = CoreGraphics CoreText ImageIO CoreServices ColorSync
 SUBDIR_DEPEND_Cocoa = AppKit CoreData Foundation ApplicationServices
+.endif
 
 .include <bsd.subdir.mk>

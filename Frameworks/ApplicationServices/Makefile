@@ -43,4 +43,38 @@ fmwk-install-hook:
 	  fi; \
 	done
 
+AS_SUBFRAMEWORKS = ATS HIServices PrintCore QD ColorSyncLegacy SpeechSynthesis
+AS_SUBFW_REL = System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks
+
+_stage_subframework_stubs: .PHONY
+	@mkdir -p ${.OBJDIR}/stubs
+	@stage_stub() { \
+	  _name="$$1"; _destfw="$$2"; _install="$$3"; \
+	  if [ -f "${RAVYN_SDKROOT}/$$_destfw/Versions/A/$$_name" ] && \
+	     [ -f "${SYSROOT_DIR}/$$_destfw/Versions/A/$$_name" ]; then \
+	    return 0; \
+	  fi; \
+	  _bin="${.OBJDIR}/stubs/$$_name"; \
+	  ${CC} -shared -dylib --sysroot=${RAVYN_SDKROOT} \
+	    -mmacos-version-min=${MACOS_VERSION_MIN} \
+	    -o "$$_bin" ${ROOT_SOURCE_DIR}/tools/tests/B2-substub.c \
+	    ${SYSROOT_DIR}/usr/lib/libSystem.B.dylib \
+	    -Wl,-install_name,"$$_install" \
+	    -Wl,-current_version,1.0.0 -Wl,-compatibility_version,1.0.0 \
+	    -fuse-ld=${LD} || exit 1; \
+	  for _base in "${RAVYN_SDKROOT}" "${SYSROOT_DIR}"; do \
+	    _dir="$$_base/$$_destfw/Versions/A"; \
+	    mkdir -p "$$_dir"; \
+	    cp -f "$$_bin" "$$_dir/$$_name"; \
+	    ln -sfn A "$$_base/$$_destfw/Versions/Current"; \
+	    ln -sfn "Versions/A/$$_name" "$$_base/$$_destfw/$$_name"; \
+	  done; \
+	}; \
+	for _sub in ${AS_SUBFRAMEWORKS}; do \
+	  stage_stub "$$_sub" "${AS_SUBFW_REL}/$$_sub.framework" \
+	    "/${AS_SUBFW_REL}/$$_sub.framework/Versions/A/$$_sub"; \
+	done
+
 .include <rvn.framework.mk>
+
+${FRAMEWORK}: _stage_subframework_stubs

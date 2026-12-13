@@ -49,27 +49,39 @@ LDFLAGS+= -lSystem -Wl,-flat_namespace -undefined dynamic_lookup
 # export it, so use the real clang runtime like Apple's own binaries do.
 LDADD+= ${RAVYN_SDKROOT}/usr/lib/libclang_rt.osx.a
 
-helper.h launchd_helperServer.h: ${.CURDIR}/helper.defs
+helper.h: ${.CURDIR}/helper.defs
 	mig ${MIG_FLAGS} -user /dev/null -server /dev/null -header helper.h \
 	-sheader launchd_helperServer.h ${.CURDIR}/helper.defs
+launchd_helperServer.h: helper.h
 
-jobServer.h jobServer.c job.h: ${.CURDIR}/job.defs helper.h
+jobServer.c: ${.CURDIR}/job.defs helper.h
 	mig ${MIG_FLAGS} -sheader jobServer.h ${.CURDIR}/job.defs
 # mig leaves the OOL-ports descriptor's copy field uninitialized, and the
 # kernel rejects anything but PHYSICAL/VIRTUAL copy with MACH_SEND_INVALID_TYPE
 # (ipc_kmsg.c ipc_kmsg_copyin_ool_ports_descriptor).  Initialize it.
 	sed -e 's|\(OutP->reply_fds.type = MACH_MSG_OOL_PORTS_DESCRIPTOR;\)|\1 OutP->reply_fds.copy = MACH_MSG_PHYSICAL_COPY;|' \
 	  jobServer.c > jobServer.c.new && mv jobServer.c.new jobServer.c
-job_reply.h job_replyUser.c job_replyServer.c job_replyServer.h: ${.CURDIR}/job_reply.defs
+jobServer.h job.h: jobServer.c
+
+job_replyUser.c: ${.CURDIR}/job_reply.defs
 	mig ${MIG_FLAGS} -header job_reply.h -sheader job_replyServer.h ${.CURDIR}/job_reply.defs
-job_forward.h job_forwardUser.c job_forwardServer.h: ${.CURDIR}/job_forward.defs
+job_reply.h job_replyServer.c job_replyServer.h: job_replyUser.c
+
+job_forwardUser.c: ${.CURDIR}/job_forward.defs
 	mig ${MIG_FLAGS} -header job_forward.h -sheader job_forwardServer.h ${.CURDIR}/job_forward.defs
-notify.h notifyServer.c notifyServer.h: ${.CURDIR}/notify.defs
+job_forward.h job_forwardServer.h: job_forwardUser.c
+
+notifyServer.c: ${.CURDIR}/notify.defs
 	mig ${MIG_FLAGS} -header notify.h -sheader notifyServer.h ${.CURDIR}/notify.defs
-mach_excServer.h mach_excServer.c: ${.CURDIR}/mach_exc.defs
+notify.h notifyServer.h: notifyServer.c
+
+mach_excServer.c: ${.CURDIR}/mach_exc.defs
 	mig ${MIG_FLAGS} -sheader mach_excServer.h ${.CURDIR}/mach_exc.defs
-internal.h internalServer.h internalServer.c internalUser.c: ${.CURDIR}/internal.defs
+mach_excServer.h: mach_excServer.c
+
+internalServer.c: ${.CURDIR}/internal.defs
 	mig ${MIG_FLAGS} -header internal.h -sheader internalServer.h ${.CURDIR}/internal.defs
+internal.h internalServer.h internalUser.c: internalServer.c
 
 
 

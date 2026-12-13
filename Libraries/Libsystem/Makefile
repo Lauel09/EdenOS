@@ -50,7 +50,8 @@ LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-lcompiler_rt -ldyld -lsystem_c -lc++ -lCrashReporterClient\
 	-lsystem_platform -lsystem_kernel -lsystem_blocks -lsystem_malloc \
 	-lsystem_info -lsystem_notify -lsystem_trace -lsystem_asl \
-	-lsystem_blocks -lsystem_pthread -ldispatch -lxpc -llaunch -lsystem_m
+	-lsystem_blocks -lsystem_pthread -ldispatch -lxpc -llaunch -lsystem_m \
+	-Wl,-U,___libcxx_init
 
 all: lib${LIB}.dylib
 

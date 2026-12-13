@@ -9,7 +9,7 @@ INSTALLFLAGS=-U
 .endif
 
 .if defined(MACOS_VERSION_MIN)
-CFLAGS += -mmacos-version-min=${MACOS_VERSION_MIN}
+CFLAGS += -mmacos-version-min=${MACOS_VERSION_MIN} -Wno-nullability-completeness
 LDFLAGS += -mmacos-version-min=${MACOS_VERSION_MIN}
 .endif
 
@@ -62,6 +62,9 @@ ${FRAMEWORK}: _copy_headers
 .endif
 
 .if defined(PRIVATE_HEADERS) && !empty(PRIVATE_HEADERS)
+${PRIVHDR_DIR}:
+	mkdir -p ${PRIVHDR_DIR}
+
 _copy_private_headers: ${PRIVHDR_DIR}
 .for hdr in ${PRIVATE_HEADERS}
 	mkdir -p ${PRIVHDR_DIR}/${hdr:R}

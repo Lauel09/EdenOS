@@ -61,6 +61,7 @@ lib${LIB}.${MAJOR}.dylib: lib${LIB}.a
 	    -Wl,-unexported_symbols_list,${.OBJDIR}/unexported.txt \
 	    -Wl,-current_version,6.3 -Wl,-compatibility_version,6 \
 	    -Wl,-install_name,/usr/lib/lib${LIB}.${MAJOR}.dylib
+	mkdir -p ${SYSROOT_DIR}/usr/lib
 	cp -f ${.TARGET} ${SYSROOT_DIR}/usr/lib/lib${LIB}.${MAJOR}.dylib
 
 .include <bsd.lib.mk>

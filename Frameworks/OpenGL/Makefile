@@ -23,7 +23,9 @@ HEADERS = \
 RESOURCES = Info.plist
 
 CFLAGS = -I${ROOT_SOURCE_DIR}/Frameworks -I${.CURDIR}/include \
-	-I${ROOT_SOURCE_DIR}/Frameworks/Foundation/Headers
+	-I${ROOT_SOURCE_DIR}/Frameworks/Foundation/Headers -F${.OBJDIR}
+
+glstubs.o: ${FRAMEWORK_DIR} _copy_headers
 
 fmwk-install-hook:
 .for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/

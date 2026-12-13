@@ -120,8 +120,15 @@ c29_abs_to_timeout_us(uint32_t clockid, uint64_t deadline_ns_or_abs,
 		delta = deadline_ns_or_abs;
 	}
 	/* mach ticks -> ns -> us (timeout input is already ns). */
-	if (is_deadline && tbi.denom != 0)
-		delta = (uint64_t)(((__uint128_t)delta * tbi.numer) / tbi.denom);
+	if (is_deadline && tbi.denom != 0 && tbi.numer != tbi.denom) {
+		uint64_t q = delta / tbi.denom;
+		uint64_t r = delta % tbi.denom;
+		if (tbi.numer != 0 && q > UINT64_MAX / tbi.numer)
+			return 0xffffffffu;
+		uint64_t hi = q * tbi.numer;
+		uint64_t lo = (r * tbi.numer) / tbi.denom;
+		delta = (hi > UINT64_MAX - lo) ? UINT64_MAX : hi + lo;
+	}
 	if (delta > 0xffffffffULL * 1000ULL)
 		return 0xffffffffu;
 	if (is_deadline && delta > 0 && delta < 1000)

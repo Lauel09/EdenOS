@@ -12,12 +12,13 @@ RTLIB2 = ${SYSROOT_DIR}/usr/lib/system/libcompiler_rt.dylib
 # /usr/lib/dyld executable is a separate nested target and links against the
 # startup archives produced by Libsystem, so schedule it after Libsystem.
 SUBDIR = libfirehose_kernel CrashReporterClient MiscLibs objc4 dyld Libsystem \
-	ICU zlib libiconv libxml2 dyld/dyld \
+	openbsm/libbsm ICU zlib libiconv libxml2 dyld/dyld \
 	../CoreServices/WindowServer/mtdev \
 	../CoreServices/WindowServer/libevdev \
 	../CoreServices/WindowServer/libinput
 # Preserve this edge when a caller opts into SUBDIR_PARALLEL.
 SUBDIR_DEPEND_dyld/dyld = Libsystem
+SUBDIR_DEPEND_openbsm/libbsm = Libsystem
 # C2: the two system dylibs link ICU/zlib (libxml2) and libcharset (libiconv).
 SUBDIR_DEPEND_libxml2 = ICU zlib
 SUBDIR_DEPEND_libiconv = Libsystem
@@ -58,6 +59,7 @@ runtime:
 	-DCMAKE_C_COMPILER_TARGET=${CpuArch}-apple-darwin \
 	-DCMAKE_CXX_COMPILER_TARGET=${CpuArch}-apple-darwin \
 	-DCMAKE_C_CFLAGS_INIT=${RUNTIME_FLAGS} -DCMAKE_LIPO=${LIPO} \
+	-DCMAKE_LIBTOOL=${TOOLS}/libtool \
 	"-DCMAKE_SHARED_LINKER_FLAGS=-L${RAVYN_SDKROOT}/usr/lib -L${RAVYN_SDKROOT}/usr/lib/system" \
 	-DCMAKE_INSTALL_PREFIX=${RAVYN_SDKROOT}/usr \
 	-DCOMPILER_RT_ENABLE_WERROR=OFF -DCOMPILER_RT_HAS_G_FLAG=ON \
@@ -170,6 +172,7 @@ libcxx: libunwind
         -DCMAKE_C_COMPILER=${CC} -DCMAKE_CXX_COMPILER=${CXX} \
         -DCMAKE_C_COMPILER_WORKS=ON -DCMAKE_CXX_COMPILER_WORKS=ON \
         -DCMAKE_LINKER=${LD} -DCMAKE_ASM_COMPILER=${CC} \
+        -DCMAKE_LIBTOOL=${TOOLS}/libtool \
         -DCMAKE_LINK_DEPENDS_USE_LINKER=OFF \
         -DCMAKE_INSTALL_PREFIX=${RAVYN_SDKROOT}/usr -DCMAKE_BUILD_TYPE=Release \
         "-DCMAKE_SHARED_LINKER_FLAGS=-nodefaultlibs -Wl,-install_name,/usr/lib/libc++.1.dylib -L${RAVYN_SDKROOT}/usr/lib -L${ROOT_BINARY_DIR}/Libraries/llvm_target/libunwind/lib -lunwind -lSystem" \

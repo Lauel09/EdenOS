@@ -43,22 +43,25 @@ LDFLAGS+=	-shared --sysroot=${RAVYN_SDKROOT} \
 		-L${RAVYN_SDKROOT}/usr/lib \
 		-Wl,-rpath,'$$ORIGIN/../Resources'
 
-config.h: .PHONY
-	echo '#define _IOC_NONE IOC_VOID' >${.TARGET}
-	echo '#define _IOC_READ IOC_OUT' >>${.TARGET}
-	echo '#define _IOC_WRITE IOC_IN' >>${.TARGET}
-	echo '#define _STANDALONE' >>${.TARGET}
-	echo '#include <linux/types.h>' >>${.TARGET}
-	echo '#undef _STANDALONE' >>${.TARGET}
+config.h:
+	{ echo '#define _IOC_NONE IOC_VOID'; \
+	  echo '#define _IOC_READ IOC_OUT'; \
+	  echo '#define _IOC_WRITE IOC_IN'; \
+	  echo '#define _STANDALONE'; \
+	  echo '#include <linux/types.h>'; \
+	  echo '#undef _STANDALONE'; } > ${.TARGET}.tmp && mv -f ${.TARGET}.tmp ${.TARGET}
 
 
 ${INCSDIR}: .PHONY
 	mkdir -vp ${OBJTOP}/tmp/${INCSDIR}
 
-event-names.h: .PHONY
+event-names.h: ${.CURDIR}/libevdev/make-event-names.py \
+	${.CURDIR}/include/linux/linux/input.h \
+	${.CURDIR}/include/linux/linux/input-event-codes.h
 	python3 ${.CURDIR}/libevdev/make-event-names.py \
         	${.CURDIR}/include/linux/linux/input.h \
-        	${.CURDIR}/include/linux/linux/input-event-codes.h >${.TARGET}
+        	${.CURDIR}/include/linux/linux/input-event-codes.h > ${.TARGET}.tmp && \
+	mv -f ${.TARGET}.tmp ${.TARGET}
 
 # No sub-directories here (an inherited SUBDIR from a parent make must not recurse).
 SUBDIR=
@@ -72,4 +75,4 @@ LDFLAGS+=	-mmacos-version-min=${MACOS_VERSION_MIN}
 
 .include <bsd.lib.mk>
 
-${OBJS}: ${INCSDIR} config.h event-names.h
+${OBJS} ${SOBJS} ${POBJS}: ${INCSDIR} config.h event-names.h

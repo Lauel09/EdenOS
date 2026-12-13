@@ -265,3 +265,5 @@ fmwk-install-hook:
 .endfor
 
 .include <rvn.framework.mk>
+
+${OBJS}: libjpeg.a libpng.a libtiff.a

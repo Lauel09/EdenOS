@@ -54,7 +54,7 @@ MAKEOBJDIRPREFIX = ${ROOT_BINARY_DIR}
 # whose headers were still being installed and unifdef'd.  Each stage still
 # parallelises internally; the leaf programs after BSD build concurrently.
 world: version .WAIT Developer .WAIT Kernel .WAIT Libraries/libfirehose_kernel \
-	.WAIT Libraries .WAIT Frameworks .WAIT BSD .WAIT \
+	.WAIT Libraries .WAIT liblzma .WAIT Frameworks .WAIT BSD .WAIT \
 	zsh cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest d16fbprobe evdevtest d16appkit windowserver
 
 # zsh -> sysroot /bin/zsh (BSD/usr.bin/zsh is not in the BSD SUBDIR; it cross-
@@ -135,6 +135,7 @@ TOOLCHAIN = ${ROOT_BINARY_DIR}/Developer/Platforms/ravynOS.platform/Developer/To
 MK_TOOLCHAIN = no
 TOOLCHAIN = ${ROOT_BINARY_DIR}/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
 .endif
+.export MK_TOOLCHAIN
 TOOLS = ${TOOLCHAIN}/usr/bin
 DEVEL = ${ROOT_SOURCE_DIR}/Developer
 
@@ -179,7 +180,8 @@ SYSROOT_DIR = ${ROOT_BINARY_DIR}/sysroot
 
 TARGET_TRIPLE = ${CpuArch}-apple-darwin${DARWIN_MAJOR}
 
-SUBDIR ?= Developer .WAIT Kernel Libraries Frameworks BSD
+TOP_SUBDIR ?= Developer .WAIT Kernel Libraries Frameworks BSD
+SUBDIR ?= ${TOP_SUBDIR}
 
 .export ROOT_SOURCE_DIR ROOT_BINARY_DIR TARGET_ARCH ARCH_CONFIGS KERNEL_CONFIGS \
 	PROD_VERSION PROD_FAMILY CFLAGS DEVEL DARWIN_VERSION \
@@ -195,16 +197,32 @@ SUBDIR ?= Developer .WAIT Kernel Libraries Frameworks BSD
 version:
 	${MAKE} -C ${.CURDIR}/SystemLibrary SystemVersion.plist
 
+.if !defined(SKIP_STAGE_DEPS)
+_DEP_LIBRARIES = Libraries
+_DEP_FRAMEWORKS = Frameworks
+_DEP_LIBLZMA = liblzma
+.else
+_DEP_LIBRARIES =
+_DEP_FRAMEWORKS =
+_DEP_LIBLZMA =
+.endif
+
+# AppKit links ${SYSROOT_DIR}/usr/lib/liblzma.5.dylib, built under BSD/lib/liblzma.
+liblzma: ${_DEP_LIBRARIES}
+	${MAKE} -C ${.CURDIR}/BSD/lib/liblzma all
+
 # D9a: CoreFoundation consumes ICU, and the guest test links against the
 # framework after it has been installed into the sysroot.
-Frameworks: Libraries
+Frameworks: ${_DEP_LIBRARIES} ${_DEP_LIBLZMA}
+
+TARGET_CLANG ?= ${TOOLS}/clang --target=${CpuArch}-apple-darwin
 
 CFTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/cftest.c
 # ${CC} is the host compiler here (the top level does not inherit the subdir
-# toolchain override); cftest is an x86_64 guest binary.
-${SYSROOT_DIR}/usr/local/bin/cftest: ${CFTEST_SRC} Frameworks
+# toolchain override); use TARGET_CLANG for guest binaries.
+${SYSROOT_DIR}/usr/local/bin/cftest: ${CFTEST_SRC} ${_DEP_FRAMEWORKS}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
-	${TOOLS}/clang -fconstant-cfstrings -mmacos-version-min=${MACOS_VERSION_MIN} \
+	${TARGET_CLANG} -fconstant-cfstrings -mmacos-version-min=${MACOS_VERSION_MIN} \
 	  --sysroot=${RAVYN_SDKROOT} \
 	  -F${SYSROOT_DIR}/System/Library/Frameworks \
 	  -o ${.TARGET} ${CFTEST_SRC} -framework CoreFoundation
@@ -213,44 +231,44 @@ cftest: ${SYSROOT_DIR}/usr/local/bin/cftest
 
 # D10: arc4random/getentropy draw real kernel entropy in the guest.
 RNGTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/rngtest.c
-${SYSROOT_DIR}/usr/local/bin/rngtest: ${RNGTEST_SRC} Libraries
+${SYSROOT_DIR}/usr/local/bin/rngtest: ${RNGTEST_SRC} ${_DEP_LIBRARIES}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
-	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} \
+	${TARGET_CLANG} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${RNGTEST_SRC}
 
 rngtest: ${SYSROOT_DIR}/usr/local/bin/rngtest
 
 # D11: an XPC client and server exchange messages through launchd.
 XPCTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/xpctest.c
-${SYSROOT_DIR}/usr/local/bin/xpctest: ${XPCTEST_SRC} Libraries
+${SYSROOT_DIR}/usr/local/bin/xpctest: ${XPCTEST_SRC} ${_DEP_LIBRARIES}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
-	${TOOLS}/clang -fblocks -mmacos-version-min=${MACOS_VERSION_MIN} \
+	${TARGET_CLANG} -fblocks -mmacos-version-min=${MACOS_VERSION_MIN} \
 	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${XPCTEST_SRC}
 
 xpctest: ${SYSROOT_DIR}/usr/local/bin/xpctest
 
 # D12: libm (msun) and a Foundation tool in the guest.
 MATHTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/mathtest.c
-${SYSROOT_DIR}/usr/local/bin/mathtest: ${MATHTEST_SRC} Libraries
+${SYSROOT_DIR}/usr/local/bin/mathtest: ${MATHTEST_SRC} ${_DEP_LIBRARIES}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
-	${TOOLS}/clang -fno-builtin -mmacos-version-min=${MACOS_VERSION_MIN} \
+	${TARGET_CLANG} -fno-builtin -mmacos-version-min=${MACOS_VERSION_MIN} \
 	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${MATHTEST_SRC}
 
 mathtest: ${SYSROOT_DIR}/usr/local/bin/mathtest
 
 FDNTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/fdntest.m
-${SYSROOT_DIR}/usr/local/bin/fdntest: ${FDNTEST_SRC} Frameworks
+${SYSROOT_DIR}/usr/local/bin/fdntest: ${FDNTEST_SRC} ${_DEP_FRAMEWORKS}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
-	${TOOLS}/clang -fobjc-exceptions -mmacos-version-min=${MACOS_VERSION_MIN} \
+	${TARGET_CLANG} -fobjc-exceptions -mmacos-version-min=${MACOS_VERSION_MIN} \
 	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${FDNTEST_SRC} -framework Foundation
 
 fdntest: ${SYSROOT_DIR}/usr/local/bin/fdntest
 
 # D14: guest probe for the real /dev/fb GOP framebuffer and mmap path.
 D14FBTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/d14fbtest.c
-${SYSROOT_DIR}/usr/local/bin/d14fbtest: ${D14FBTEST_SRC} Libraries
+${SYSROOT_DIR}/usr/local/bin/d14fbtest: ${D14FBTEST_SRC} ${_DEP_LIBRARIES}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
-	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} \
+	${TARGET_CLANG} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${D14FBTEST_SRC}
 
 d14fbtest: ${SYSROOT_DIR}/usr/local/bin/d14fbtest
@@ -259,18 +277,18 @@ d14fbtest: ${SYSROOT_DIR}/usr/local/bin/d14fbtest
 # and after WindowServer draws to prove the compositor replaced the pixels
 # that d14drawtest left behind.  Plain LibSystem C like d14fbtest.
 D16FBPROBE_SRC = ${ROOT_SOURCE_DIR}/tools/tests/d16fbprobe.c
-${SYSROOT_DIR}/usr/local/bin/d16fbprobe: ${D16FBPROBE_SRC} Libraries
+${SYSROOT_DIR}/usr/local/bin/d16fbprobe: ${D16FBPROBE_SRC} ${_DEP_LIBRARIES}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
-	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} \
+	${TARGET_CLANG} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${D16FBPROBE_SRC}
 
 d16fbprobe: ${SYSROOT_DIR}/usr/local/bin/d16fbprobe
 
 # Input: exercise the /dev/input/event0 queue (write hook + poll + read).
 EVDEVTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/evdevtest.c
-${SYSROOT_DIR}/usr/local/bin/evdevtest: ${EVDEVTEST_SRC} Libraries
+${SYSROOT_DIR}/usr/local/bin/evdevtest: ${EVDEVTEST_SRC} ${_DEP_LIBRARIES}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
-	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} \
+	${TARGET_CLANG} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET} ${EVDEVTEST_SRC}
 
 evdevtest: ${SYSROOT_DIR}/usr/local/bin/evdevtest
@@ -278,11 +296,11 @@ evdevtest: ${SYSROOT_DIR}/usr/local/bin/evdevtest
 # D14: CoreGraphics/Onyx2D draws into /dev/fb.  -F sysroot so the real
 # Foundation binary resolves (the SDK's Foundation.tbd is Apple's stub).
 D14DRAWTEST_SRC = ${ROOT_SOURCE_DIR}/tools/tests/d14drawtest.m
-${SYSROOT_DIR}/usr/local/bin/d14drawtest: ${D14DRAWTEST_SRC} Frameworks
+${SYSROOT_DIR}/usr/local/bin/d14drawtest: ${D14DRAWTEST_SRC} ${_DEP_FRAMEWORKS}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
-	${TOOLS}/clang -c -fobjc-exceptions -fobjc-arc -mmacos-version-min=${MACOS_VERSION_MIN} \
+	${TARGET_CLANG} -c -fobjc-exceptions -fobjc-arc -mmacos-version-min=${MACOS_VERSION_MIN} \
 	  --sysroot=${RAVYN_SDKROOT} -o ${.TARGET}.o ${D14DRAWTEST_SRC}
-	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+	${TARGET_CLANG} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
 	  --ld-path=${TOOLS}/ld64 -F${SYSROOT_DIR}/System/Library/Frameworks \
 	  -o ${.TARGET} ${.TARGET}.o \
 	  -framework Foundation -framework CoreGraphics -framework Onyx2D -framework CoreFoundation
@@ -292,11 +310,11 @@ d14drawtest: ${SYSROOT_DIR}/usr/local/bin/d14drawtest
 
 # D16: AppKit loads in the guest (no window server needed for NSColor).
 D16APPKIT_SRC = ${ROOT_SOURCE_DIR}/tools/tests/d16appkit.m
-${SYSROOT_DIR}/usr/local/bin/d16appkit: ${D16APPKIT_SRC} Frameworks
+${SYSROOT_DIR}/usr/local/bin/d16appkit: ${D16APPKIT_SRC} ${_DEP_FRAMEWORKS}
 	mkdir -p ${SYSROOT_DIR}/usr/local/bin
-	${TOOLS}/clang -c -fobjc-exceptions -fobjc-arc -mmacos-version-min=${MACOS_VERSION_MIN} \
+	${TARGET_CLANG} -c -fobjc-exceptions -fobjc-arc -mmacos-version-min=${MACOS_VERSION_MIN} \
 	  --sysroot=${RAVYN_SDKROOT} -I${ROOT_SOURCE_DIR}/Frameworks -o ${.TARGET}.o ${D16APPKIT_SRC}
-	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+	${TARGET_CLANG} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
 	  --ld-path=${TOOLS}/ld64 -F${SYSROOT_DIR}/System/Library/Frameworks \
 	  -o ${.TARGET} ${.TARGET}.o \
 	  -framework Foundation -framework AppKit -framework CoreFoundation
@@ -308,22 +326,22 @@ d16appkit: ${SYSROOT_DIR}/usr/local/bin/d16appkit
 # the .app bundle rules (rvn.app.mk) are ported.  Helper libraries come from
 # CoreServices/WindowServer/{libinput,libevdev,mtdev} and Libraries/MiscLibs.
 WS_SRC = ${ROOT_SOURCE_DIR}/CoreServices/WindowServer
-WS_OBJ = ${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/CoreServices/WindowServer
-WS_MISC = ${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Libraries/MiscLibs
+WS_OBJ = ${MAKEOBJDIRPREFIX}${ROOT_SOURCE_DIR}/CoreServices/WindowServer
+WS_MISC = ${MAKEOBJDIRPREFIX}${ROOT_SOURCE_DIR}/Libraries/MiscLibs
 WS_FILES = main WindowServer WSInput WSDisplay BSDFramebuffer WSAppRecord WSWindowRecord
 WS_CFLAGS = -fobjc-arc -fobjc-exceptions -g -D__WSRPC -D__ravynos__ -pthread \
 	-mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
 	-I${WS_SRC} -I${WS_SRC}/libinput/src -I${WS_SRC}/libinput/include \
 	-I${ROOT_SOURCE_DIR}/Frameworks -I${WS_SRC}/libxkbcommon/include \
 	-I${ROOT_SOURCE_DIR}/CoreServices -I${ROOT_SOURCE_DIR}/Frameworks/Foundation/Headers \
-	-I${ROOT_BINARY_DIR}${ROOT_SOURCE_DIR}/Frameworks/AppKit/hdr \
+	-I${MAKEOBJDIRPREFIX}${ROOT_SOURCE_DIR}/Frameworks/AppKit/hdr \
 	-Wno-nullability-completeness
-${SYSROOT_DIR}/usr/local/bin/WindowServer: Frameworks
+${SYSROOT_DIR}/usr/local/bin/WindowServer: ${_DEP_FRAMEWORKS}
 	mkdir -p ${WS_OBJ}/ws.obj ${SYSROOT_DIR}/usr/local/bin
 .for f in ${WS_FILES}
-	${TOOLS}/clang -c ${WS_CFLAGS} -o ${WS_OBJ}/ws.obj/${f}.o ${WS_SRC}/${f}.m
+	${TARGET_CLANG} -c ${WS_CFLAGS} -o ${WS_OBJ}/ws.obj/${f}.o ${WS_SRC}/${f}.m
 .endfor
-	${TOOLS}/clang -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
+	${TARGET_CLANG} -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
 	  --ld-path=${TOOLS}/ld64 -pthread -F${SYSROOT_DIR}/System/Library/Frameworks \
 	  -o ${.TARGET} ${WS_FILES:S|^|${WS_OBJ}/ws.obj/|:S|$|.o|} \
 	  ${WS_OBJ}/libinput/libinput.a ${WS_OBJ}/libinput/libquirks.a \

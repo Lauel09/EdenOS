@@ -37,7 +37,7 @@ enum {
 - (instancetype)initWithObjects:(const id [])objects count:(NSUInteger)cnt;
 - (instancetype)initWithCoder:(NSCoder *)coder;
 
-- (void)getObjects:(id [])objects range:(NSRange)range;
+- (void)getObjects:(id __unsafe_unretained [])objects range:(NSRange)range;
 - (NSArray *)objectsAtIndexes:(NSIndexSet *)indexes;
 @property (nullable, nonatomic, readonly) id firstObject;
 @property (nullable, nonatomic, readonly) id lastObject;

@@ -77,8 +77,8 @@ while [ $# -gt 0 ]; do
 done
 
 case $STAGE in
-    version|Developer|Kernel|Libraries|BSD|world) ;;
-    *) die "unknown stage: $STAGE (version|Developer|Kernel|Libraries|BSD|world)" 2 ;;
+    version|Developer|Kernel|Libraries|liblzma|Frameworks|BSD|kernel-qemu|kernelcache|world) ;;
+    *) die "unknown stage: $STAGE (version|Developer|Kernel|Libraries|liblzma|Frameworks|BSD|kernel-qemu|kernelcache|world)" 2 ;;
 esac
 case $ARCH in
     x86_64|arm64|aarch64) ;;
@@ -87,8 +87,25 @@ esac
 [ "$ARCH" = aarch64 ] && ARCH=arm64
 
 BUILD_DIR=${EDEN_BUILD_DIR:-$ROOT/../build}
-STATE=$BUILD_DIR/.macbuild-state
+mkdir -p "$BUILD_DIR"
+BUILD_DIR=$(CDPATH= cd -- "$BUILD_DIR" && pwd -P)
+STATE=$BUILD_DIR/.macbuild-state-$ARCH
 [ -n "$LOG" ] || LOG="$(dirname "$ROOT")/build-$STAGE.log"
+
+# Shared ccache across all fleet worktrees when ccache is installed.
+CCACHE_BIN=
+if [ "${EDEN_NO_CCACHE:-0}" != "1" ]; then
+    CCACHE_BIN=$(command -v ccache 2>/dev/null || true)
+    [ -z "$CCACHE_BIN" ] && [ -x /opt/homebrew/bin/ccache ] && CCACHE_BIN=/opt/homebrew/bin/ccache
+fi
+if [ -n "$CCACHE_BIN" ]; then
+    CCACHE_DIR=${EDEN_CCACHE_DIR:-$BUILD_DIR/ccache}
+    CCACHE_BASEDIR=${CCACHE_BASEDIR:-$(dirname "$ROOT")}
+    CCACHE_SLOPPINESS=${CCACHE_SLOPPINESS:-time_macros,include_file_mtime,pch_defines,file_stat_matches}
+    CCACHE_MAXSIZE=${EDEN_CCACHE_MAXSIZE:-20G}
+    mkdir -p "$CCACHE_DIR"
+    export CCACHE_DIR CCACHE_BASEDIR CCACHE_SLOPPINESS CCACHE_MAXSIZE
+fi
 
 # arm64 (lane A3): per-arch objdir/sysroot/SDK so an arm64 run never
 # overwrites the x86_64 ../build/sysroot or ravynOS.sdk (top Makefile
@@ -113,8 +130,13 @@ if [ "$ARCH" = arm64 ]; then
     # environment" when it is set but no -mmacos-version-min flag is given
     # (host probe; cf. BSD/sbin/launchd/Makefile). Components that need a
     # minimum version pass -mmacos-version-min explicitly.
-    printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang" --target=aarch64-apple-darwin "$@"\n' "$_tc" > "$_wrapdir/clang-arm64"
-    printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang++" --target=aarch64-apple-darwin "$@"\n' "$_tc" > "$_wrapdir/clang++-arm64"
+    if [ -n "$CCACHE_BIN" ]; then
+        printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s" "%s/usr/bin/clang" --target=aarch64-apple-darwin "$@"\n' "$CCACHE_BIN" "$_tc" > "$_wrapdir/clang-arm64"
+        printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s" "%s/usr/bin/clang++" --target=aarch64-apple-darwin "$@"\n' "$CCACHE_BIN" "$_tc" > "$_wrapdir/clang++-arm64"
+    else
+        printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang" --target=aarch64-apple-darwin "$@"\n' "$_tc" > "$_wrapdir/clang-arm64"
+        printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/usr/bin/clang++" --target=aarch64-apple-darwin "$@"\n' "$_tc" > "$_wrapdir/clang++-arm64"
+    fi
     chmod +x "$_wrapdir/clang-arm64" "$_wrapdir/clang++-arm64"
     MAKEOBJDIRPREFIX="$_ARM64_OBJDIR"
     export MAKEOBJDIRPREFIX
@@ -124,12 +146,12 @@ if [ "$ARCH" = arm64 ]; then
     # them compile target-side. Environment origin loses to those
     # assignments, as intended, and reaches target subdirs via sys.mk.
     # Not exported for the Developer stage, which builds host tools
-    # (and must not see the target wrapper at all); run Developer first,
-    # then Libraries/BSD, as the w*-build probes already require.
-    if [ "$STAGE" != Developer ]; then
+    # (and must not see the target wrapper at all).
+    if [ "$STAGE" != Developer ] && [ "$STAGE" != world ]; then
         CC="$_wrapdir/clang-arm64"
         CXX="$_wrapdir/clang++-arm64"
-        export CC CXX
+        TARGET_CLANG="$_wrapdir/clang-arm64"
+        export CC CXX TARGET_CLANG
     fi
     # Top Makefile derives LLVM_VERSION_* by grepping a relative path
     # (Makefile:150-154), which fails once auto.obj has chdir'ed into the
@@ -188,6 +210,12 @@ preflight() {
         if have "$tool"; then note "$tool" "$("$tool" --version 2>/dev/null | head -1)"
         else note "$tool" "missing"; fi
     done
+
+    if [ -n "$CCACHE_BIN" ]; then
+        note "ccache" "$("$CCACHE_BIN" --version 2>/dev/null | head -1) (dir: $CCACHE_DIR)"
+    else
+        note "ccache" "not installed (brew install ccache for fast rebuilds)"
+    fi
 
     py=$(find_python) || py=
     if [ -n "$py" ]; then note "python3" "$("$py" --version 2>&1)"
@@ -263,6 +291,74 @@ record_stage() {
     printf '%s %s\n' "$1" "$(date +%s)" >> "$STATE" 2>/dev/null || true
 }
 
+stage_sentinel_ok() {
+    _sr=${SYSROOT_DIR:-$BUILD_DIR/sysroot}
+    _sdk=${RAVYN_SDKROOT:-$BUILD_DIR/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk}
+    if [ "$ARCH" = arm64 ]; then
+        _sr=$_ARM64_SYSROOT
+        _sdk=$_ARM64_SDKROOT
+    fi
+    _tc="$BUILD_DIR/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain"
+    case "$1" in
+        version)      [ -f "$_sr/System/Library/CoreServices/SystemVersion.plist" ] ;;
+        Developer)    [ -x "$_tc/usr/bin/clang" ] && [ -f "$_sdk/usr/include/stdlib.h" ] ;;
+        Kernel)       [ -f "$_sdk/usr/include/mach/mach.h" ] && [ -d "$_sr/System/Library/Extensions/System.kext" ] ;;
+        Libraries)    [ -f "$_sr/usr/lib/libSystem.B.dylib" ] && [ -f "$_sr/usr/lib/dyld" ] ;;
+        liblzma)      [ -f "$_sr/usr/lib/liblzma.5.dylib" ] ;;
+        Frameworks)   [ -f "$_sr/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit" ] ;;
+        BSD)          [ -f "$_sr/sbin/launchd" ] && [ -f "$_sr/bin/sh" ] ;;
+        world-extras) [ -f "$_sr/bin/zsh" ] && [ -f "$_sr/usr/local/bin/WindowServer" ] ;;
+        kernel-qemu)  [ -f "$_sr/System/Library/Kernels/kernel" ] ;;
+        kernelcache)  [ -f "$_sr/System/Library/Kernels/kernelcache" ] ;;
+        *)            return 1 ;;
+    esac
+}
+
+stage_is_done() {
+    [ "$FRESH" = 0 ] || return 1
+    [ -f "$STATE" ] || return 1
+    grep -q "^$1 " "$STATE" 2>/dev/null || return 1
+    stage_sentinel_ok "$1"
+}
+
+run_logged() {
+    if ( set -o pipefail ) 2>/dev/null; then
+        set -o pipefail
+        "$@" 2>&1 | tee -a "$LOG"
+        return $?
+    else
+        "$@" >> "$LOG" 2>&1
+        _rc=$?
+        tail -n 40 "$LOG"
+        return "$_rc"
+    fi
+}
+
+run_bmake_stage() {
+    _st=$1; shift
+    if [ "$ARCH" = arm64 ]; then
+        if [ "$_st" = Developer ]; then
+            ( unset CC CXX TARGET_CLANG; cd "$ROOT" && bmake "$@" )
+        else
+            ( CC="$_wrapdir/clang-arm64" CXX="$_wrapdir/clang++-arm64" TARGET_CLANG="$_wrapdir/clang-arm64" \
+              export CC CXX TARGET_CLANG; cd "$ROOT" && bmake "$@" )
+        fi
+    else
+        ( cd "$ROOT" && bmake "$@" )
+    fi
+}
+
+run_kernel_qemu() {
+    _jobs_num=${JOBS:-$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null || echo 2)}
+    ( cd "$ROOT" && REPO="$ROOT" BUILD="$BUILD_DIR" JOBS="$_jobs_num" sh "$ROOT/tools/kbuild-arm64.sh" )
+}
+
+run_kernelcache() {
+    _sr=${SYSROOT_DIR:-$BUILD_DIR/sysroot}
+    [ "$ARCH" = arm64 ] && _sr=$_ARM64_SYSROOT
+    ( cd "$ROOT" && sh "$ROOT/tools/tests/B1-kc.sh" "$_sr" )
+}
+
 JOBS_ARG=
 if [ -n "$JOBS" ]; then
     JOBS_ARG="-j$JOBS"
@@ -305,33 +401,92 @@ fi
 [ "$KEEP_GOING" = 1 ] && set -- "$@" -k
 [ "$DRY_RUN" = 1 ] && set -- "$@" -n
 [ -n "$JOBS_ARG" ] && set -- "$@" "$JOBS_ARG"
-set -- "$@" "$STAGE"
 
-step "bmake $*"
-log "  log file: $LOG"
 start=$(date +%s)
 
 if [ "$DRY_RUN" = 1 ]; then
+    set -- "$@" "$STAGE"
+    step "bmake $*"
+    log "  log file: $LOG"
     ( cd "$ROOT" && bmake "$@" ) 2>&1 | tee "$LOG"
     rc=$?
     step "dry run finished (exit $rc)"
     exit "$rc"
 fi
 
-record_stage "start-$STAGE"
-# Capture bmake's exit status, not tee's, while still logging.  The old line
-# read ${PIPESTATUS[0]:-$?}, a bash array in a #!/bin/sh script: under dash
-# (Linux /bin/sh) it silently evaluated to tee's status, so a failed build
-# could be reported as a success.  Use pipefail where it exists, otherwise
-# redirect and replay.
-if ( set -o pipefail ) 2>/dev/null; then
-    set -o pipefail
-    ( cd "$ROOT" && bmake "$@" ) 2>&1 | tee "$LOG"
-    rc=$?
+: > "$LOG"
+
+if [ "$STAGE" = kernel-qemu ]; then
+    step "kernel-qemu ($ARCH)"
+    log "  log file: $LOG"
+    record_stage "start-kernel-qemu"
+    if run_logged run_kernel_qemu; then rc=0; else rc=$?; fi
+elif [ "$STAGE" = kernelcache ]; then
+    step "kernelcache ($ARCH)"
+    log "  log file: $LOG"
+    record_stage "start-kernelcache"
+    if run_logged run_kernelcache; then rc=0; else rc=$?; fi
+elif [ "$STAGE" = world ]; then
+    step "world ($ARCH) staged build"
+    log "  log file: $LOG"
+    record_stage "start-world"
+    rc=0
+    _world_stages="version Developer Kernel Libraries liblzma Frameworks BSD world-extras"
+    [ "$ARCH" = arm64 ] && _world_stages="$_world_stages kernel-qemu kernelcache"
+    for _st in $_world_stages; do
+        if stage_is_done "$_st"; then
+            log "  skipping $_st (already completed; use --fresh to rebuild)"
+            continue
+        fi
+        _st_start=$(date +%s)
+        step "stage: $_st"
+        record_stage "start-$_st"
+        case "$_st" in
+            Developer|Kernel|Libraries|Frameworks|BSD)
+                if run_logged run_bmake_stage "$_st" "$@" SKIP_STAGE_DEPS=1 "TOP_SUBDIR=$_st" "$_st"; then
+                    _st_rc=0
+                else
+                    _st_rc=$?
+                fi
+                ;;
+            world-extras)
+                if run_logged run_bmake_stage "$_st" "$@" SKIP_STAGE_DEPS=1 "TOP_SUBDIR=" \
+                    zsh cftest rngtest xpctest mathtest fdntest d14fbtest d14drawtest d16fbprobe evdevtest d16appkit windowserver; then
+                    _st_rc=0
+                else
+                    _st_rc=$?
+                fi
+                ;;
+            kernel-qemu)
+                if run_logged run_kernel_qemu; then _st_rc=0; else _st_rc=$?; fi
+                ;;
+            kernelcache)
+                if run_logged run_kernelcache; then _st_rc=0; else _st_rc=$?; fi
+                ;;
+            *)
+                if run_logged run_bmake_stage "$_st" "$@" SKIP_STAGE_DEPS=1 "TOP_SUBDIR=" "$_st"; then _st_rc=0; else _st_rc=$?; fi
+                ;;
+        esac
+        _st_elapsed=$(( $(date +%s) - _st_start ))
+        if [ "$_st_rc" != 0 ]; then
+            record_stage "failed-$_st"
+            STAGE="$_st"
+            rc="$_st_rc"
+            break
+        fi
+        record_stage "$_st"
+        log "  stage $_st succeeded in ${_st_elapsed}s"
+    done
 else
-    ( cd "$ROOT" && bmake "$@" ) > "$LOG" 2>&1
-    rc=$?
-    tail -n +1 "$LOG"
+    case "$STAGE" in
+        Developer|Kernel|Libraries|Frameworks|BSD) set -- "$@" "TOP_SUBDIR=$STAGE" ;;
+        *) set -- "$@" "TOP_SUBDIR=" ;;
+    esac
+    set -- "$@" "$STAGE"
+    step "bmake $*"
+    log "  log file: $LOG"
+    record_stage "start-$STAGE"
+    if run_logged run_bmake_stage "$STAGE" "$@"; then rc=0; else rc=$?; fi
 fi
 
 elapsed=$(( $(date +%s) - start ))
@@ -341,6 +496,10 @@ if [ "$rc" = 0 ]; then
         _sr=${SYSROOT_DIR:-$BUILD_DIR/sysroot}
         [ "$ARCH" = arm64 ] && _sr=$_ARM64_SYSROOT
         [ -x "$ROOT/tools/tests/C27-stage.sh" ] && sh "$ROOT/tools/tests/C27-stage.sh" "$_sr" "$ARCH" --corpus >> "$LOG" 2>&1 || true
+    fi
+    if [ -n "$CCACHE_BIN" ]; then
+        _cc_line=$("$CCACHE_BIN" -s 2>/dev/null | grep -E 'Hits:|Cache size' | tr '\n' '; ' || true)
+        [ -n "$_cc_line" ] && log "  ccache: $_cc_line"
     fi
     step "bmake $STAGE succeeded in ${elapsed}s"
     [ "$STAGE" = world ] && printf '  artifacts under %s\n' "$BUILD_DIR"

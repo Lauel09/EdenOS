@@ -9,7 +9,13 @@ KC=$TARGET/System/Library/Kernels/kernelcache
 [ -d "$KEXTDIR" ] || { echo "B1-kc: FAIL no kext dir at $KEXTDIR" >&2; exit 2; }
 TMP=$KC.tmp.$$
 trap 'rm -f "$TMP"' EXIT INT TERM
-python3 "$ROOT/tools/image/kcgen.py" --kernel "$KERNEL" --kext-dir "$KEXTDIR" \
+PY=python3
+if ! "$PY" -c 'import plistlib' >/dev/null 2>&1; then
+    if [ -x /usr/bin/python3 ] && /usr/bin/python3 -c 'import plistlib' >/dev/null 2>&1; then
+        PY=/usr/bin/python3
+    fi
+fi
+"$PY" "$ROOT/tools/image/kcgen.py" --kernel "$KERNEL" --kext-dir "$KEXTDIR" \
     --out "$TMP" --format coalesced --manifest "$KC.manifest.json" || {
     echo "B1-kc: FAIL kcgen" >&2; exit 1; }
 [ -s "$TMP" ] || { echo "B1-kc: FAIL empty kcgen output" >&2; exit 1; }

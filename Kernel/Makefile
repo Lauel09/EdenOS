@@ -107,7 +107,7 @@ installhdrs: .PHONY xnu_devdir
 		cp -a "$$src" "$$dest" || exit 1; \
 	fi
 
-libfirehose_kernel: .PHONY
+libfirehose_kernel: installhdrs .PHONY
 	${MAKE} -C ${ROOT_SOURCE_DIR}/Libraries/libfirehose_kernel all
 
 # XNU's PGO support needs the LLVM instrumentation runtime, but only the

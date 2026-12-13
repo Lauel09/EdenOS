@@ -18,11 +18,34 @@ unset MACOSX_DEPLOYMENT_TARGET
 KERNEL_CONFIG=${KERNEL_CONFIG:-RELEASE}
 MACHINE_CONFIG=${MACHINE_CONFIG:-QEMU_VIRT}
 TC=${BUILD}/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain
-SRCSDK=${BUILD}/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+if [ -d "${BUILD}/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk/usr/include" ]; then
+  SRCSDK=${BUILD}/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
+else
+  SRCSDK=${BUILD}/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS.sdk
+fi
 SDK=${REPO}/out/arm64-sdk
 OBJ=${REPO}/out/arm64-xnu
 SYSROOT_ARM64=${BUILD}/sysroot-arm64
 export RAVYN_SDKROOT=${SDK}
+
+# Optional ccache wrapper for XNU C/C++ compiles (never wraps the linker).
+_XNU_CC=${TC}/usr/bin/clang
+_XNU_CXX=${TC}/usr/bin/clang++
+if [ "${EDEN_NO_CCACHE:-0}" != "1" ]; then
+  _CCACHE=$(command -v ccache 2>/dev/null || true)
+  [ -z "$_CCACHE" ] && [ -x /opt/homebrew/bin/ccache ] && _CCACHE=/opt/homebrew/bin/ccache
+  if [ -n "$_CCACHE" ]; then
+    export CCACHE_DIR=${CCACHE_DIR:-${BUILD}/ccache}
+    export CCACHE_BASEDIR=${CCACHE_BASEDIR:-$(dirname "${REPO}")}
+    export CCACHE_SLOPPINESS=${CCACHE_SLOPPINESS:-time_macros,include_file_mtime,pch_defines,file_stat_matches}
+    mkdir -p "${OBJ}/tools" "${CCACHE_DIR}"
+    printf '#!/bin/sh\nexec "%s" "%s/usr/bin/clang" "$@"\n' "$_CCACHE" "$TC" > "${OBJ}/tools/clang"
+    printf '#!/bin/sh\nexec "%s" "%s/usr/bin/clang++" "$@"\n' "$_CCACHE" "$TC" > "${OBJ}/tools/clang++"
+    chmod +x "${OBJ}/tools/clang" "${OBJ}/tools/clang++"
+    _XNU_CC=${OBJ}/tools/clang
+    _XNU_CXX=${OBJ}/tools/clang++
+  fi
+fi
 
 # Staged SDK: copy of the x86_64 ravynOS.sdk (headers/tools tree). installhdrs
 # below re-points machine/ at arm64; the x86 SDK itself is left untouched.
@@ -37,7 +60,8 @@ cp -f /Library/Developer/CommandLineTools/usr/lib/clang/17/lib/darwin/libclang_r
 cp -f /Library/Developer/CommandLineTools/usr/lib/clang/17/lib/darwin/libclang_rt.cc_kext.a \
   ${SDK}/usr/local/lib/kernel/libcc_kext.a
 
-GMAKE="PATH=${TC}/usr/bin:$PATH SHELL=/bin/bash gmake -C ${REPO}/Kernel/xnu LOGCOLORS=y${JOBS:+ MAKEJOBS=--jobs=${JOBS}} PLATFORM=MacOSX BUILD_LTO=0 BUILD_WERROR=0 DO_CTFMERGE=0 SDKVERSION=10.15 SRCROOT=${REPO}/Kernel/xnu MIGCOM=${TC}/usr/libexec/migcom MIG=${TC}/usr/bin/mig IIG=${TC}/usr/bin/iig CC=${TC}/usr/bin/clang CXX=${TC}/usr/bin/clang++ UNIFDEF=${TC}/usr/bin/unifdef CTFCONVERT=${TC}/usr/bin/ctfconvert CTFMERGE=${TC}/usr/bin/ctfmerge CTFINSERT=${TC}/usr/bin/ctfinsert AR=${TC}/usr/bin/ar NM=${TC}/usr/bin/nm NMEDIT=${TC}/usr/bin/nmedit DSYMUTIL=${TC}/usr/bin/dsymutil LIPO=${TC}/usr/bin/lipo STRIP=${TC}/usr/bin/strip AS=${TC}/usr/bin/as AVAILABILITY_PL=${SDK}/usr/local/libexec/availability.pl AVAILABILITY_PL_PATH=${SDK}/usr/local/libexec/availability.pl XCRUN=env\\ DEVELOPER_DIR=${BUILD}/Developer\\ ${TC}/usr/bin/xcrun SDKROOT=macosx HOST_OS_VERSION=10.15 VERBOSE=YES DEVELOPER_DIR=/Library/Developer/CommandLineTools HOST_SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk HOST_SDKROOT_RESOLVED=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk HOST_FLEX=flex HOST_BISON=bison HOST_GM4=m4 HOST_CODESIGN_ALLOCATE=/bin/true LIBTOOL=${TC}/usr/bin/libtool KERNEL_CONFIGS=${KERNEL_CONFIG} ARCH_CONFIGS=ARM64 MACHINE_CONFIGS=${MACHINE_CONFIG} HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ HOST_LD="
+export PATH="${TC}/usr/bin:${PATH}"
+GMAKE="SHELL=/bin/bash gmake -C ${REPO}/Kernel/xnu LOGCOLORS=y${JOBS:+ MAKEJOBS=--jobs=${JOBS}} PLATFORM=MacOSX BUILD_LTO=0 BUILD_WERROR=0 DO_CTFMERGE=0 SDKVERSION=10.15 SRCROOT=${REPO}/Kernel/xnu MIGCOM=${TC}/usr/libexec/migcom MIG=${TC}/usr/bin/mig IIG=${TC}/usr/bin/iig CC=${_XNU_CC} CXX=${_XNU_CXX} UNIFDEF=${TC}/usr/bin/unifdef CTFCONVERT=${TC}/usr/bin/ctfconvert CTFMERGE=${TC}/usr/bin/ctfmerge CTFINSERT=${TC}/usr/bin/ctfinsert AR=${TC}/usr/bin/ar NM=${TC}/usr/bin/nm NMEDIT=${TC}/usr/bin/nmedit DSYMUTIL=${TC}/usr/bin/dsymutil LIPO=${TC}/usr/bin/lipo STRIP=${TC}/usr/bin/strip AS=${TC}/usr/bin/as AVAILABILITY_PL=${SDK}/usr/local/libexec/availability.pl AVAILABILITY_PL_PATH=${SDK}/usr/local/libexec/availability.pl XCRUN=env\\ DEVELOPER_DIR=${BUILD}/Developer\\ ${TC}/usr/bin/xcrun SDKROOT=macosx HOST_OS_VERSION=10.15 VERBOSE=YES DEVELOPER_DIR=/Library/Developer/CommandLineTools HOST_SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk HOST_SDKROOT_RESOLVED=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk HOST_FLEX=flex HOST_BISON=bison HOST_GM4=m4 HOST_CODESIGN_ALLOCATE=/bin/true LIBTOOL=${TC}/usr/bin/libtool KERNEL_CONFIGS=${KERNEL_CONFIG} ARCH_CONFIGS=ARM64 MACHINE_CONFIGS=${MACHINE_CONFIG} HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ HOST_LD="
 
 # Headers first: the staged SDK copy still has x86_64 machine headers, and the
 # kernel libs below include <pexpert/arm64/board_config.h> from it.

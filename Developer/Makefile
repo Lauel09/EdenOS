@@ -7,6 +7,10 @@ HOST_CXX ?= /usr/bin/c++
 HOST_AR ?= /usr/bin/ar
 .export HOST_CC HOST_AR HOST_CXX
 
-SUBDIR = ravynOS.platform Default.xctoolchain ravynOS.sdk
+SUBDIR = ravynOS.platform
+.if ${MK_TOOLCHAIN:Uyes} == "yes"
+SUBDIR += Default.xctoolchain
+.endif
+SUBDIR += ravynOS.sdk
 
 .include <bsd.subdir.mk>
