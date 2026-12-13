@@ -1,15 +1,29 @@
 #!/bin/bash
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
-BASE=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
+if [ -d "$ROOT/../build" ]; then
+    BASE=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
+else
+    BASE=$(CDPATH= cd -- "$ROOT/../.." && pwd -P)
+fi
 BUILD="$BASE/build"
 SDK="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-SYSROOT="$BUILD/sysroot-arm64"
+case "$ROOT" in
+    */wt/*)
+        _lane=${ROOT##*/}
+        SYSROOT="${SYSROOT_DIR:-$BUILD/sysroot-$_lane}"
+        _obj="${MAKEOBJDIRPREFIX:-$BUILD/out/arm64-obj-$_lane}"
+        ;;
+    *)
+        SYSROOT="${SYSROOT_DIR:-$BUILD/sysroot-arm64}"
+        _obj="${MAKEOBJDIRPREFIX:-$BUILD/out/arm64-obj}"
+        ;;
+esac
 TOOLS="$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
 export TARGET_ARCH=arm64
 export SYSROOT_DIR="$SYSROOT"
 export RAVYN_SDKROOT="$SDK"
-export MAKEOBJDIRPREFIX="$BUILD/out/arm64-obj"
+export MAKEOBJDIRPREFIX="$_obj"
 export MAKESYSPATH="$ROOT/BSD/share/mk"
 VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR TARGET_ARCH RAVYN_SDKROOT SYSROOT_DIR TOOLS MACOS_VERSION_MIN SRCTOP OBJTOP MAKEOBJDIRPREFIX DEVEL"
 export SUBDIR=""
@@ -21,7 +35,7 @@ unset SUBDIR
 export TARGET_ARCH=arm64
 export SYSROOT_DIR="$SYSROOT"
 export RAVYN_SDKROOT="$SDK"
-export MAKEOBJDIRPREFIX="$BUILD/out/arm64-obj"
+export MAKEOBJDIRPREFIX="$_obj"
 _wrapdir="$MAKEOBJDIRPREFIX/tools"
 mkdir -p "$_wrapdir"
 printf '#!/bin/sh\nunset MACOSX_DEPLOYMENT_TARGET\nexec "%s/clang" --target=aarch64-apple-darwin "$@"\n' "$TOOLS" > "$_wrapdir/clang-arm64"
@@ -41,8 +55,10 @@ until mkdir "$LOCK" 2>/dev/null; do
 done
 trap 'rm -rf "$LOCK"' EXIT
 printf 'F16 %s F16-build\n' "$$" > "$LOCK/owner"
-echo "F16: kernelcache regen"
-sh "$ROOT/tools/tests/B1-kc.sh" "$SYSROOT"
+if [ "${F16_REBUILD_KC:-0}" = 1 ]; then
+    echo "F16: kernelcache regen"
+    sh "$ROOT/tools/tests/B1-kc.sh" "$SYSROOT"
+fi
 echo "F16: building daemons"
 mkdir -p "$SYSROOT/usr/sbin" "$SYSROOT/System/Library/LaunchDaemons" "$SYSROOT/System/Library/LaunchAgents"
 "$CC" -arch arm64 -O2 -std=c11 -Wall -fblocks --sysroot="$SDK" -mmacos-version-min="$MACOS_VERSION_MIN" \
@@ -66,6 +82,7 @@ SRC="$ROOT/Frameworks/CoreFoundation"
 CRT="$SDK/usr/lib/libclang_rt.osx.a"
 VERSION=$(sed -n 's/^VERSION=//p' "$SRC/MakefileVersion")
 FW="$CFOBJ/CoreFoundation.framework/Versions/A/CoreFoundation"
+mkdir -p "$(dirname "$FW")"
 echo "F16-CF: target=$TARGET_ARCH obj=$CFOBJ sysroot=$SYSROOT_DIR"
 cd "$SRC"
 rm -f "$CFOBJ/A8CFNotificationCenter.o" "$SRC/A8CFNotificationCenter.o" "$SRC/A8CFNotificationCenter.d"
@@ -132,8 +149,6 @@ mkdir -p "$SYSROOT_DIR/usr/local/bin"
 chmod +x "$SYSROOT_DIR/usr/local/bin/f16-prefs-probe" "$SYSROOT_DIR/usr/local/bin/f16-distnoted-probe" "$SYSROOT_DIR/usr/local/bin/f16-bootstrap-probe" "$SYSROOT_DIR/usr/local/bin/f16-xpc-probe"
 echo "F16: staged artifacts"
 shasum -a 256 \
-  "$SYSROOT_DIR/System/Library/Kernels/kernelcache" \
-  "$SYSROOT_DIR/System/Library/Kernels/kernel" \
   "$SYSROOT_DIR/usr/sbin/cfprefsd" \
   "$SYSROOT_DIR/usr/sbin/distnoted" \
   "$SYSROOT_DIR/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation" \
