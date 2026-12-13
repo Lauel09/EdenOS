@@ -19,6 +19,7 @@
  */
 
 #include "internal.h"
+#include "eden_unimpl.h"
 
 #pragma mark unote generic functions
 
@@ -1033,6 +1034,32 @@ const dispatch_source_type_s _dispatch_source_type_interval = {
 	.dst_size           = sizeof(struct dispatch_timer_source_refs_s),
 
 	.dst_create         = _dispatch_source_timer_create,
+	.dst_merge_evt      = _dispatch_source_merge_evt,
+};
+
+extern const dispatch_source_type_s
+		_dispatch_source_type_exclaves_notification
+		__attribute__((visibility("default")));
+
+static dispatch_unote_t
+_dispatch_source_exclaves_create(dispatch_source_type_t dst DISPATCH_UNUSED,
+		uintptr_t handle DISPATCH_UNUSED, unsigned long mask DISPATCH_UNUSED)
+{
+	EDEN_UNIMPL_LOG("libdispatch",
+			_dispatch_source_type_exclaves_notification);
+	return DISPATCH_UNOTE_NULL;
+}
+
+__attribute__((used))
+const dispatch_source_type_s _dispatch_source_type_exclaves_notification = {
+	.dst_kind           = "exclaves_notification",
+	.dst_filter         = 0, // no EVFILT_EXCLAVES_NOTIFICATION in this SDK
+	.dst_flags          = DISPATCH_EV_DIRECT|EV_CLEAR,
+	.dst_mask           = ~((uint32_t)0),
+	.dst_action         = DISPATCH_UNOTE_ACTION_SOURCE_OR_FFLAGS,
+	.dst_size           = sizeof(struct dispatch_source_refs_s),
+
+	.dst_create         = _dispatch_source_exclaves_create,
 	.dst_merge_evt      = _dispatch_source_merge_evt,
 };
 

@@ -1262,6 +1262,31 @@ _dispatch_log(const char *msg, ...)
 
 #endif // DISPATCH_USE_OS_DEBUG_LOG
 
+#if DISPATCH_USE_OS_DEBUG_LOG
+// The host still exports the _dispatch_log ABI symbol even though callers
+// compile against os_debug_log.
+#undef _dispatch_log
+__attribute__((used))
+DISPATCH_EXPORT DISPATCH_NOINLINE DISPATCH_COLD
+__attribute__((__format__(__printf__,1,2)))
+void
+_dispatch_log(const char *msg, ...)
+{
+	va_list ap;
+	char *str = NULL;
+
+	va_start(ap, msg);
+	if (vasprintf(&str, msg, ap) < 0) {
+		str = NULL;
+	}
+	va_end(ap);
+	if (str) {
+		os_debug_log("libdispatch", "%s", str);
+		free(str);
+	}
+}
+#endif // DISPATCH_USE_OS_DEBUG_LOG
+
 #pragma mark -
 #pragma mark dispatch_debug
 

@@ -90,6 +90,13 @@ _os_object_init(void)
 #endif
 }
 
+__attribute__((used, visibility("default")))
+_os_object_t
+_os_object_alloc_bridged(const void *cls, size_t size)
+{
+	return _os_objc_alloc(cls, size);
+}
+
 _os_object_t
 _os_object_alloc_realized(const void *cls, size_t size)
 {

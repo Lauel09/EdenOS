@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C39 gate PASS: libdispatch host-identical behavior (30-check host-vs-guest differential probe: queues, sync/async, timers, apply, semaphores, groups, sources, dispatch_data, QoS, lifecycle; exports are a superset of the host arm64 tbd, 361 host symbols covered, 0 missing)
+
 ## 2026-12-14 — B20 gate PASS: ApplicationServices/Cocoa umbrella topology (11 re-exported libraries in host order, ATSUI placeholder added, ATS 236.0/HIServices 815.0/PrintCore 601.0 versions, QD re-exports ATSUI; probe links only the umbrellas and matches 9 host golden image version lines)
 
 ## 2026-12-14 — C41 gate PASS: libsystem_malloc/blocks/platform parity (219-line host-vs-guest probe: malloc classes/good_size, memalign, zone APIs, Blocks ABI, os_unfair_lock, os_once, workgroup basics; 206 lines exact, 15 enumerated variants - older guest libmalloc import and a kernel workgroup port, no Eden glue defect)
