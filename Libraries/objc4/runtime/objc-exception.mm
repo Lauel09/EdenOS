@@ -466,6 +466,30 @@ static void _objc_default_uncaught_exception_handler(id exception)
 }
 static objc_uncaught_exception_handler uncaught_handler = _objc_default_uncaught_exception_handler;
 
+#if defined(__arm64__) || defined(__x86_64__)
+static void _eden_fatal_signal_handler(int sig)
+{
+    const char msg[] = "[EDEN-FATAL] signal\n";
+    (void)!write(2, msg, sizeof(msg)-1);
+    void *frames[32];
+    int n = backtrace(frames, 32);
+    if (n > 0) backtrace_symbols_fd(frames, n, 2);
+    signal(sig, SIG_DFL);
+    raise(sig);
+    _exit(128 + sig);
+}
+__attribute__((constructor)) static void _eden_install_fatal_handlers(void)
+{
+    // Apple's runtime installs no signal handlers; default must stay parity.
+    if (!getenv("EDEN_OBJC_FATAL_BT")) return;
+    signal(SIGSEGV, _eden_fatal_signal_handler);
+    signal(SIGBUS, _eden_fatal_signal_handler);
+    signal(SIGILL, _eden_fatal_signal_handler);
+    signal(SIGABRT, _eden_fatal_signal_handler);
+    signal(SIGFPE, _eden_fatal_signal_handler);
+}
+#endif
+
 
 /***********************************************************************
 * objc_setExceptionPreprocessor
