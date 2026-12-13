@@ -35,7 +35,18 @@
 
 #include <sys/types.h>
 #include <sys/ioctl.h>
+#ifdef __APPLE__
+#include <stdint.h>
+struct mtop { short mt_op; int32_t mt_count; };
+#define MTBSF 2
+#define MTFSR 3
+#define MTBSR 4
+#define MTIOCTOP _IOW('m', 1, struct mtop)
+#define MTIOCGET _IOR('m', 2, struct mtget)
+struct mtget { short mt_type; short mt_dsreg; short mt_erreg; short mt_resid; int32_t mt_filecnt; int32_t mt_blockno; };
+#else
 #include <sys/mtio.h>
+#endif
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <err.h>
@@ -93,7 +104,9 @@ static void ar_start_gzip(int, const char *, int);
 int
 ar_open(const char *name)
 {
+#ifndef __APPLE__
 	struct mtget mb;
+#endif
 
 	if (arfd != -1)
 		(void)close(arfd);
@@ -171,7 +184,11 @@ ar_open(const char *name)
 	}
 
 	if (S_ISCHR(arsb.st_mode))
+#ifdef __APPLE__
+		artyp = ISCHR;
+#else
 		artyp = ioctl(arfd, MTIOCGET, &mb) ? ISCHR : ISTAPE;
+#endif
 	else if (S_ISBLK(arsb.st_mode))
 		artyp = ISBLK;
 	else if ((lseek(arfd, (off_t)0L, SEEK_CUR) == -1) && (errno == ESPIPE))

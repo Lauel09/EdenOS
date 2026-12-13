@@ -46,6 +46,13 @@
 
 #include "extern.h"
 
+#ifndef AT_RESOLVE_BENEATH
+#define AT_RESOLVE_BENEATH 0
+#endif
+#ifndef O_RESOLVE_BENEATH
+#define O_RESOLVE_BENEATH 0
+#endif
+
 #define	cp_pct(x, y)	((y == 0) ? 0 : (int)(100.0 * (x) / (y)))
 
 /*
@@ -105,7 +112,11 @@ copy_file(const FTSENT *entp, bool dne, bool beneath)
 	ssize_t wcount;
 	off_t wtotal;
 	int ch, checkch, from_fd, rval, to_fd;
+#ifdef __FreeBSD__
 	bool use_copy_file_range = true;
+#else
+	bool use_copy_file_range = false;
+#endif
 
 	fs = entp->fts_statp;
 	from_fd = to_fd = -1;
@@ -206,12 +217,14 @@ copy_file(const FTSENT *entp, bool dne, bool beneath)
 	wtotal = 0;
 	do {
 		if (use_copy_file_range) {
+#ifdef __FreeBSD__
 			wcount = copy_file_range(from_fd, NULL,
 			    to_fd, NULL, SSIZE_MAX, 0);
 			if (wcount < 0 && errno == EINVAL) {
 				/* probably a non-seekable descriptor */
 				use_copy_file_range = false;
 			}
+#endif
 		}
 		if (!use_copy_file_range) {
 			wcount = copy_fallback(from_fd, to_fd);
@@ -279,6 +292,63 @@ copy_link(const FTSENT *p, bool dne, bool beneath)
 	return (pflag ? setfile(p->fts_statp, -1, beneath) : 0);
 }
 
+#ifndef __FreeBSD__
+static int
+cp_mkfifoat(int dirfd, const char *path, mode_t mode)
+{
+	int rval, saved;
+
+	if (dirfd == AT_FDCWD || path[0] == '/')
+		return (mkfifo(path, mode));
+	saved = open(".", O_RDONLY | O_DIRECTORY);
+	if (saved < 0)
+		return (-1);
+	(void)fchdir(dirfd);
+	rval = mkfifo(path, mode);
+	(void)fchdir(saved);
+	(void)close(saved);
+	return (rval);
+}
+
+static int
+cp_mknodat(int dirfd, const char *path, mode_t mode, dev_t dev)
+{
+	int rval, saved;
+
+	if (dirfd == AT_FDCWD || path[0] == '/')
+		return (mknod(path, mode, dev));
+	saved = open(".", O_RDONLY | O_DIRECTORY);
+	if (saved < 0)
+		return (-1);
+	(void)fchdir(dirfd);
+	rval = mknod(path, mode, dev);
+	(void)fchdir(saved);
+	(void)close(saved);
+	return (rval);
+}
+
+static int
+cp_chflagsat(int dirfd, const char *path, unsigned long flags, int atflags)
+{
+	int rval, saved, nofollow;
+
+	if (flags == 0)
+		return (0);
+	nofollow = (atflags & AT_SYMLINK_NOFOLLOW) != 0;
+	if (dirfd == AT_FDCWD || path[0] == '/')
+		return (nofollow ? lchflags(path, flags) :
+		    chflags(path, flags));
+	saved = open(".", O_RDONLY | O_DIRECTORY);
+	if (saved < 0)
+		return (-1);
+	(void)fchdir(dirfd);
+	rval = nofollow ? lchflags(path, flags) : chflags(path, flags);
+	(void)fchdir(saved);
+	(void)close(saved);
+	return (rval);
+}
+#endif
+
 int
 copy_fifo(struct stat *from_stat, bool dne, bool beneath)
 {
@@ -293,7 +363,11 @@ copy_fifo(struct stat *from_stat, bool dne, bool beneath)
 		warn("unlink: %s%s", to.base, to.path);
 		return (1);
 	}
+#ifdef __FreeBSD__
 	if (mkfifoat(to.dir, to.path, from_stat->st_mode) != 0) {
+#else
+	if (cp_mkfifoat(to.dir, to.path, from_stat->st_mode) != 0) {
+#endif
 		warn("mkfifo: %s%s", to.base, to.path);
 		return (1);
 	}
@@ -314,7 +388,11 @@ copy_special(struct stat *from_stat, bool dne, bool beneath)
 		warn("unlink: %s%s", to.base, to.path);
 		return (1);
 	}
+#ifdef __FreeBSD__
 	if (mknodat(to.dir, to.path, from_stat->st_mode, from_stat->st_rdev) != 0) {
+#else
+	if (cp_mknodat(to.dir, to.path, from_stat->st_mode, from_stat->st_rdev) != 0) {
+#endif
 		warn("mknod: %s%s", to.base, to.path);
 		return (1);
 	}
@@ -337,8 +415,13 @@ setfile(struct stat *fs, int fd, bool beneath)
 	fs->st_mode &= S_ISUID | S_ISGID | S_ISVTX |
 	    S_IRWXU | S_IRWXG | S_IRWXO;
 
+#ifdef __FreeBSD__
 	tspec[0] = fs->st_atim;
 	tspec[1] = fs->st_mtim;
+#else
+	tspec[0] = fs->st_atimespec;
+	tspec[1] = fs->st_mtimespec;
+#endif
 	if (fdval ? futimens(fd, tspec) :
 	    utimensat(to.dir, to.path, tspec, atflags)) {
 		warn("utimensat: %s%s", to.base, to.path);
@@ -378,8 +461,13 @@ setfile(struct stat *fs, int fd, bool beneath)
 	}
 
 	if (!Nflag && (!gotstat || fs->st_flags != ts.st_flags)) {
+#ifdef __FreeBSD__
 		if (fdval ? fchflags(fd, fs->st_flags) :
 		    chflagsat(to.dir, to.path, fs->st_flags, atflags)) {
+#else
+		if (fdval ? fchflags(fd, fs->st_flags) :
+		    cp_chflagsat(to.dir, to.path, fs->st_flags, atflags)) {
+#endif
 			/*
 			 * NFS doesn't support chflags; ignore errors unless
 			 * there's reason to believe we're losing bits.  (Note,
@@ -401,9 +489,10 @@ int
 preserve_fd_acls(int source_fd, int dest_fd)
 {
 	acl_t acl;
-	acl_type_t acl_type;
-	int acl_supported = 0, ret, trivial;
+	acl_type_t acl_type = 0;
+	int acl_supported = 0, ret = 0, trivial = 0;
 
+#ifdef _PC_ACL_NFS4
 	ret = fpathconf(source_fd, _PC_ACL_NFS4);
 	if (ret > 0 ) {
 		acl_supported = 1;
@@ -413,7 +502,12 @@ preserve_fd_acls(int source_fd, int dest_fd)
 		    to.base, to.path);
 		return (-1);
 	}
+#else
+	ret = -1;
+	errno = EINVAL;
+#endif
 	if (acl_supported == 0) {
+#ifdef _PC_ACL_EXTENDED
 		ret = fpathconf(source_fd, _PC_ACL_EXTENDED);
 		if (ret > 0 ) {
 			acl_supported = 1;
@@ -423,9 +517,12 @@ preserve_fd_acls(int source_fd, int dest_fd)
 			    to.base, to.path);
 			return (-1);
 		}
+#endif
 	}
-	if (acl_supported == 0)
+	if (acl_supported == 0) {
+		(void)ret;
 		return (0);
+	}
 
 	acl = acl_get_fd_np(source_fd, acl_type);
 	if (acl == NULL) {
@@ -433,12 +530,16 @@ preserve_fd_acls(int source_fd, int dest_fd)
 		    to.base, to.path);
 		return (-1);
 	}
+#ifdef __FreeBSD__
 	if (acl_is_trivial_np(acl, &trivial)) {
 		warn("acl_is_trivial() failed for %s%s",
 		    to.base, to.path);
 		acl_free(acl);
 		return (-1);
 	}
+#else
+	trivial = 0;
+#endif
 	if (trivial) {
 		acl_free(acl);
 		return (0);

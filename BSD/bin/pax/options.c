@@ -35,7 +35,9 @@
 
 #include <sys/types.h>
 #include <sys/stat.h>
+#ifndef __APPLE__
 #include <sys/mtio.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <errno.h>

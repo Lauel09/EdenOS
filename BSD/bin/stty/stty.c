@@ -41,6 +41,31 @@
 #include "stty.h"
 #include "extern.h"
 
+#ifdef __APPLE__
+static long long
+strtonum(const char *nptr, long long minval, long long maxval,
+    const char **errstrp)
+{
+	char *ep;
+	long long val;
+
+	val = strtoll(nptr, &ep, 10);
+	if (nptr[0] == '\0' || *ep != '\0') {
+		if (errstrp != NULL)
+			*errstrp = "invalid number";
+		return (0);
+	}
+	if (val < minval || val > maxval) {
+		if (errstrp != NULL)
+			*errstrp = "number out of range";
+		return (0);
+	}
+	if (errstrp != NULL)
+		*errstrp = NULL;
+	return (val);
+}
+#endif
+
 int
 main(int argc, char *argv[])
 {

@@ -36,6 +36,10 @@
 /*
  * defines and data structures common to all tar formats
  */
+#ifndef __aligned
+#define __aligned(x) __attribute__((aligned(x)))
+#endif
+
 #define CHK_LEN		8		/* length of checksum field */
 #define TNMSZ		100		/* size of name field */
 #ifdef _PAX_

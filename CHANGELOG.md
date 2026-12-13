@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — C22 gate PASS: cp/dd/stty/pax/diff/cmp/libmd/sync/link/unlink base tools match the host (BULKTEST r4 10/10; /tmp sticky-bit diff open)
+
 ## 2026-12-13 — B13 gate PASS: unmodified curl/git HTTPS verdicts match the host; tls-ec relay deadlock fixed
 
 ## 2026-12-13 — H6 gate PASS: commit debt wave 1 (arm64 loader, XHCI/PCIe ECAM/fbdev portability, X6-X14)

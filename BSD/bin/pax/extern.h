@@ -38,6 +38,8 @@
  */
 
 #include <sys/cdefs.h>
+#include <sys/types.h>
+#include <signal.h>
 
 /*
  * ar_io.c

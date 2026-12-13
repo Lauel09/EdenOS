@@ -15,8 +15,8 @@ LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 # A9 sprint 6: logger/notifyutil promoted to real BSD leaf Makefiles (Z5
 # request) so `bmake world` builds and installs them; bsdtar is /usr/bin/tar;
 # man/mandoc render the tools' man pages.
-SUBDIR = awk basename bsdtar comm cut dirname du env false find fold grep head \
-         hexdump id join killall logger man md5 mkfifo nc nl notifyutil paste \
+SUBDIR = awk basename bsdtar cmp comm cut dirname du env false find fold grep head \
+         diff hexdump id join killall logger man md5 mkfifo nc nl notifyutil paste \
          patch printenv printf rev sed shasum sort split stat strings sw_vers \
          tail tee time touch tr true uname uniq wc which xargs xxd yes
 # mandoc is a compiled leaf; keep it separate from the SCRIPTS-only man leaf.

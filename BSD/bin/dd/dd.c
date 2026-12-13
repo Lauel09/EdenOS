@@ -35,15 +35,23 @@
 
 #include <sys/param.h>
 #include <sys/stat.h>
+#ifndef __APPLE__
 #include <sys/capsicum.h>
+#endif
 #include <sys/conf.h>
+#ifndef __APPLE__
 #include <sys/disklabel.h>
+#endif
 #include <sys/filio.h>
+#ifndef __APPLE__
 #include <sys/mtio.h>
+#endif
 #include <sys/time.h>
 
 #include <assert.h>
+#ifndef __APPLE__
 #include <capsicum_helpers.h>
+#endif
 #include <ctype.h>
 #include <err.h>
 #include <errno.h>
@@ -59,6 +67,23 @@
 
 #include "dd.h"
 #include "extern.h"
+
+#ifdef __APPLE__
+#include <sys/ioctl.h>
+#ifndef O_DIRECT
+#define O_DIRECT 0
+#endif
+#ifndef D_TAPE
+#define D_TAPE 0x10000000
+#endif
+#ifndef D_DISK
+#define D_DISK 0x20000000
+#endif
+#ifndef D_MEM
+#define D_MEM 0x40000000
+#endif
+int fdatasync(int);
+#endif
 
 static void dd_close(void);
 static void dd_in(void);
@@ -91,9 +116,11 @@ main(int argc __unused, char *argv[])
 	jcl(argv);
 	setup();
 
+#ifndef __APPLE__
 	caph_cache_catpages();
 	if (caph_enter() < 0)
 		err(1, "unable to enter capability mode");
+#endif
 
 	(void)signal(SIGINFO, siginfo_handler);
 	if (ddflags & C_PROGRESS) {
@@ -133,8 +160,10 @@ setup(void)
 {
 	u_int cnt;
 	int iflags, oflags;
+#ifndef __APPLE__
 	cap_rights_t rights;
 	unsigned long cmds[] = { FIODTYPE, MTIOCTOP };
+#endif
 
 	if (in.name == NULL) {
 		in.name = "stdin";
@@ -152,16 +181,20 @@ setup(void)
 
 	getfdtype(&in);
 
+#ifndef __APPLE__
 	cap_rights_init(&rights, CAP_READ, CAP_SEEK);
 	if (caph_rights_limit(in.fd, &rights) == -1)
 		err(1, "unable to limit capability rights");
+#endif
 
 	if (files_cnt > 1 && !(in.flags & ISTAPE))
 		errx(1, "files is not supported for non-tape devices");
 
+#ifndef __APPLE__
 	cap_rights_set(&rights, CAP_FTRUNCATE, CAP_IOCTL, CAP_WRITE);
 	if (ddflags & (C_FDATASYNC | C_FSYNC))
 		cap_rights_set(&rights, CAP_FSYNC);
+#endif
 	if (out.name == NULL) {
 		/* No way to check for read access here. */
 		out.fd = STDOUT_FILENO;
@@ -195,7 +228,9 @@ setup(void)
 			out.fd = open(out.name, O_WRONLY | oflags, DEFFILEMODE);
 			after_io();
 			out.flags |= NOREAD;
+#ifndef __APPLE__
 			cap_rights_clear(&rights, CAP_READ);
+#endif
 		}
 		if (out.fd == -1)
 			err(1, "%s", out.name);
@@ -203,11 +238,14 @@ setup(void)
 
 	getfdtype(&out);
 
+#ifndef __APPLE__
 	if (caph_rights_limit(out.fd, &rights) == -1)
 		err(1, "unable to limit capability rights");
 	if (caph_ioctls_limit(out.fd, cmds, nitems(cmds)) == -1)
 		err(1, "unable to limit capability rights");
+#endif
 
+#ifndef __APPLE__
 	if (in.fd != STDIN_FILENO && out.fd != STDIN_FILENO) {
 		if (caph_limit_stdin() == -1)
 			err(1, "unable to limit capability rights");
@@ -222,6 +260,7 @@ setup(void)
 		if (caph_limit_stderr() == -1)
 			err(1, "unable to limit capability rights");
 	}
+#endif
 
 	/*
 	 * Allocate space for the input and output buffers.  If not doing

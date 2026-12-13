@@ -66,6 +66,13 @@
 
 #include "extern.h"
 
+#ifndef O_SEARCH
+#define O_SEARCH 0
+#endif
+#ifndef AT_RESOLVE_BENEATH
+#define AT_RESOLVE_BENEATH 0
+#endif
+
 static char dot[] = ".";
 
 #define END(buf) (buf + sizeof(buf))
@@ -337,7 +344,7 @@ copy(char *argv[], enum op type, int fts_options, struct stat *root_stat)
 	}
 
 	level = FTS_ROOTLEVEL;
-	if ((ftsp = fts_open(argv, fts_options, Sflag ? ftscmp : NULL)) == NULL)
+	if ((ftsp = fts_open(argv, fts_options, Sflag ? (int (*)(const FTSENT **, const FTSENT **))ftscmp : NULL)) == NULL)
 		err(1, "fts_open");
 	for (badcp = rval = 0;
 	     (curr = fts_read(ftsp)) != NULL;

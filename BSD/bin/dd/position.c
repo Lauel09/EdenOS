@@ -34,7 +34,9 @@
  */
 
 #include <sys/types.h>
+#ifndef __APPLE__
 #include <sys/mtio.h>
+#endif
 
 #include <err.h>
 #include <errno.h>
@@ -150,7 +152,9 @@ pos_in(void)
 void
 pos_out(void)
 {
+#ifndef __APPLE__
 	struct mtop t_op;
+#endif
 	off_t cnt;
 	ssize_t n;
 
@@ -173,12 +177,16 @@ pos_out(void)
 
 	/* If no read access, try using mtio. */
 	if (out.flags & NOREAD) {
+#ifdef __APPLE__
+		errx(1, "%s: tape positioning not supported", out.name);
+#else
 		t_op.mt_op = MTFSR;
 		t_op.mt_count = out.offset;
 
 		if (ioctl(out.fd, MTIOCTOP, &t_op) == -1)
 			err(1, "%s", out.name);
 		return;
+#endif
 	}
 
 	/* Read it. */
@@ -196,10 +204,12 @@ pos_out(void)
 		 * the EOF mark.  Note, cnt has not yet been incremented, so
 		 * the EOF read does not count as a seek'd block.
 		 */
+#ifndef __APPLE__
 		t_op.mt_op = MTBSR;
 		t_op.mt_count = 1;
 		if (ioctl(out.fd, MTIOCTOP, &t_op) == -1)
 			err(1, "%s", out.name);
+#endif
 
 		while (cnt++ < out.offset) {
 			before_io();

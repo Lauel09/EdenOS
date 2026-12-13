@@ -82,8 +82,10 @@ static const struct modes cmodes[] = {
 	{ "-rtsflow",	0, CRTS_IFLOW },
 	{ "mdmbuf",	MDMBUF, 0 },
 	{ "-mdmbuf",	0, MDMBUF },
+#ifndef __APPLE__
 	{ "rtsdtr",	0, CNO_RTSDTR },
 	{ "-rtsdtr",	CNO_RTSDTR, 0 },
+#endif
 	{ NULL,		0, 0 },
 };
 

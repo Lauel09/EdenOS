@@ -1,0 +1,69 @@
+C22-BEGIN
+DEV stdin LINK fd/0
+DEV stdout LINK fd/1
+DEV stderr LINK fd/2
+DEV fd NODE
+DEVSTDOUT-HELLO
+VA-STDIN
+PROC procsub
+TMP LINK private/tmp
+drwxrwxrwt
+alpha
+beta
+gamma
+CP-SAME
+DIFF-NORMAL-BEGIN
+2c2
+< beta
+---
+> BETA
+3a4
+> delta
+DIFF-NORMAL-RC=1
+DIFF-UNIFIED-BEGIN
+--- a.txt	2020-01-01 00:00:00
++++ b.txt	2020-01-01 00:00:00
+@@ -1,3 +1,4 @@
+ alpha
+-beta
++BETA
+ gamma
++delta
+DIFF-UNIFIED-RC=1
+DIFF-CONTEXT-BEGIN
+*** a.txt	Wed Jan  1 00:00:00 2020
+--- b.txt	Wed Jan  1 00:00:00 2020
+***************
+*** 1,3 ****
+  alpha
+! beta
+  gamma
+--- 1,4 ----
+  alpha
+! BETA
+  gamma
++ delta
+DIFF-CONTEXT-RC=1
+DIFF-SAME-RC=0
+MD5HOST 900150983cd24fb0d6963f7d28e17f72
+MD5 (md5in.txt) = 900150983cd24fb0d6963f7d28e17f72
+900150983cd24fb0d6963f7d28e17f72
+5d41402abc4b2a76b9719d911017c592
+alp
+STTY-PRESENT
+DIFF-SBS-BEGIN
+alpha					alpha
+beta				      |	BETA
+gamma					gamma
+				      >	delta
+DIFF-SBS-RC=1
+paxout/g.txt
+paxout/sub/f.txt
+pax-one
+pax-two
+LINK-SAME
+UNLINK-OK
+SYNC-OK
+LINK-USAGE-RC=1
+C22STATMODE 041777
+C22-END

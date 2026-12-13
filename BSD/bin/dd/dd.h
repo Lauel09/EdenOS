@@ -33,6 +33,14 @@
  * SUCH DAMAGE.
  */
 
+#ifdef __APPLE__
+#include <sys/time.h>
+#include <time.h>
+#ifndef nitems
+#define nitems(x) (sizeof((x)) / sizeof((x)[0]))
+#endif
+#endif
+
 /* Input/output stream state. */
 typedef struct {
 	u_char		*db;		/* buffer address */

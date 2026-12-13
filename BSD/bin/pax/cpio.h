@@ -33,6 +33,10 @@
  * SUCH DAMAGE.
  */
 
+#ifndef __aligned
+#define __aligned(x) __attribute__((aligned(x)))
+#endif
+
 /*
  * Defines common to all versions of cpio
  */

@@ -1,0 +1,12 @@
+PROG=	link
+SRCS=	link.c
+
+MAN=
+
+all: to-sysroot
+
+to-sysroot: ${PROG}
+	mkdir -p ${SYSROOT_DIR}/bin
+	cp -f ${PROG} ${SYSROOT_DIR}/bin/
+
+.include <bsd.prog.mk>

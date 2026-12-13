@@ -3,7 +3,8 @@
 PACKAGE=runtime
 PROG=	dd
 SRCS=	args.c conv.c conv_tab.c dd.c misc.c position.c
-LIBADD= util
+LDADD+= -L${SYSROOT_DIR}/usr/lib -lutil
+CFLAGS+= -I${ROOT_SOURCE_DIR}/BSD/lib/libutil
 
 #
 # Test the character conversion functions.  We have to be explicit about
@@ -38,5 +39,11 @@ test: ${PROG} gen
 
 HAS_TESTS=
 SUBDIR.${MK_TESTS}+= tests
+
+all: to-sysroot
+
+to-sysroot: ${PROG}
+	mkdir -p ${SYSROOT_DIR}/bin
+	cp -f ${PROG} ${SYSROOT_DIR}/bin/
 
 .include <bsd.prog.mk>

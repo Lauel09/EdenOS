@@ -37,6 +37,24 @@
 #include "stty.h"
 #include "extern.h"
 
+#ifdef __APPLE__
+#define TTYDEFCHARS 1
+#include <sys/ttydefaults.h>
+static void
+c22_cfmakesane(struct termios *t)
+{
+
+	t->c_cflag = TTYDEF_CFLAG;
+	t->c_iflag = TTYDEF_IFLAG;
+	t->c_lflag = TTYDEF_LFLAG;
+	t->c_oflag = TTYDEF_OFLAG;
+	t->c_ispeed = TTYDEF_SPEED;
+	t->c_ospeed = TTYDEF_SPEED;
+	memcpy(&t->c_cc, ttydefchars, sizeof(ttydefchars));
+}
+#define cfmakesane c22_cfmakesane
+#endif
+
 __BEGIN_DECLS
 static int c_key(const void *, const void *);
 void	f_all(struct info *);
