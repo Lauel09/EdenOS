@@ -33,6 +33,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/sockio.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
@@ -541,22 +542,58 @@ static void route_change(int add, struct in_addr gw, const char *tag)
     close(s);
 }
 
+static int iface_alias_ioctl(const char *name, unsigned long req,
+                             struct ifaliasreq *ifra)
+{
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    int ret;
+
+    if (s < 0)
+        return -1;
+    memset(ifra->ifra_name, 0, sizeof(ifra->ifra_name));
+    strlcpy(ifra->ifra_name, name, sizeof(ifra->ifra_name));
+    ret = ioctl(s, req, ifra);
+    close(s);
+    return ret;
+}
+
 static void configure_addr(const struct dhcp_lease *lease)
 {
-    struct sockaddr_in sin;
+    struct ifaliasreq ifra;
+    struct sockaddr_in *sin;
+    struct sockaddr_in addr;
 
-    memset(&sin, 0, sizeof(sin));
-    sin.sin_family = AF_INET;
-    sin.sin_addr = lease->ip;
-    if (iface_ioctl(g_ifname, SIOCSIFADDR, &sin) != 0)
-        logmsg("ravyn-ipconfigd: SIOCSIFADDR failed errno=%d %s", errno,
-               strerror(errno));
-    memset(&sin, 0, sizeof(sin));
-    sin.sin_family = AF_INET;
-    sin.sin_addr = lease->mask;
-    if (iface_ioctl(g_ifname, SIOCSIFNETMASK, &sin) != 0)
-        logmsg("ravyn-ipconfigd: SIOCSIFNETMASK failed errno=%d %s", errno,
-               strerror(errno));
+    memset(&ifra, 0, sizeof(ifra));
+    sin = (struct sockaddr_in *)&ifra.ifra_addr;
+    sin->sin_len = sizeof(struct sockaddr_in);
+    sin->sin_family = AF_INET;
+    sin->sin_addr = lease->ip;
+    sin = (struct sockaddr_in *)&ifra.ifra_broadaddr;
+    sin->sin_len = sizeof(struct sockaddr_in);
+    sin->sin_family = AF_INET;
+    sin->sin_addr.s_addr = lease->ip.s_addr | ~lease->mask.s_addr;
+    sin = (struct sockaddr_in *)&ifra.ifra_mask;
+    sin->sin_len = sizeof(struct sockaddr_in);
+    sin->sin_family = AF_INET;
+    sin->sin_addr = lease->mask;
+    if (iface_alias_ioctl(g_ifname, SIOCAIFADDR, &ifra) != 0) {
+        logmsg("ravyn-ipconfigd: SIOCAIFADDR failed errno=%d %s, falling back",
+               errno, strerror(errno));
+        memset(&addr, 0, sizeof(addr));
+        addr.sin_len = sizeof(addr);
+        addr.sin_family = AF_INET;
+        addr.sin_addr = lease->ip;
+        if (iface_ioctl(g_ifname, SIOCSIFADDR, &addr) != 0)
+            logmsg("ravyn-ipconfigd: SIOCSIFADDR failed errno=%d %s", errno,
+                   strerror(errno));
+        memset(&addr, 0, sizeof(addr));
+        addr.sin_len = sizeof(addr);
+        addr.sin_family = AF_INET;
+        addr.sin_addr = lease->mask;
+        if (iface_ioctl(g_ifname, SIOCSIFNETMASK, &addr) != 0)
+            logmsg("ravyn-ipconfigd: SIOCSIFNETMASK failed errno=%d %s", errno,
+                   strerror(errno));
+    }
     if (lease->gw.s_addr == 0 || lease->gw.s_addr == g_route_gw.s_addr)
         return;
     if (g_route_gw.s_addr != 0)
@@ -618,6 +655,18 @@ static int dns_usable(struct in_addr server)
     return ok;
 }
 
+static void notify_mdnsresponder(void)
+{
+    FILE *p = fopen("/var/run/mDNSResponder.pid", "r");
+    long pid = 0;
+
+    if (!p)
+        return;
+    if (fscanf(p, "%ld", &pid) == 1 && pid > 1)
+        kill((pid_t)pid, SIGHUP);
+    fclose(p);
+}
+
 static void write_resolv(const struct dhcp_lease *lease)
 {
     FILE *f;
@@ -648,6 +697,7 @@ static void write_resolv(const struct dhcp_lease *lease)
                 fprintf(f, "nameserver %s\n", inet_ntoa(lease->dns[i]));
     }
     fclose(f);
+    notify_mdnsresponder();
 }
 
 static int run_dhcp(struct dhcp_lease *lease)

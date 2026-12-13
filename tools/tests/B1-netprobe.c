@@ -1052,6 +1052,7 @@ int main(int argc, char **argv)
     struct in_addr host_ip;
     char detail[256];
     const char *dns_str = "10.0.2.3";
+    static char dns_buf[16];
 
     if (argc > 1 && strcmp(argv[1], "altname") == 0) {
         FILE *cf = fopen("/etc/sysinfo.conf", "w");
@@ -1111,7 +1112,8 @@ int main(int argc, char **argv)
         iface_up();
         if (run_dhcp(&lease) == 0) {
             configure_addr(&lease, "addr");
-            dns_str = inet_ntoa(lease.dns);
+            snprintf(dns_buf, sizeof dns_buf, "%s", inet_ntoa(lease.dns));
+            dns_str = dns_buf;
             run_ping("10.0.2.2");
         } else {
             struct dhcp_lease fb;
