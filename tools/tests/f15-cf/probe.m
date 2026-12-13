@@ -10,6 +10,24 @@ extern void *CFAllocatorReallocateTyped(CFAllocatorRef, void *, CFIndex, unsigne
 extern void *CFAllocatorAllocateBytes(CFAllocatorRef, CFIndex, CFOptionFlags);
 extern void *CFAllocatorReallocateBytes(CFAllocatorRef, void *, CFIndex, CFOptionFlags);
 extern Boolean CFPreferencesAppValueIsForced(CFStringRef, CFStringRef);
+#ifndef __COREFOUNDATION_CFFILESECURITY__
+typedef struct __CFFileSecurity *CFFileSecurityRef;
+typedef CF_OPTIONS(CFOptionFlags, CFFileSecurityClearOptions) {
+    kCFFileSecurityClearOwner = 1UL << 0,
+    kCFFileSecurityClearGroup = 1UL << 1,
+    kCFFileSecurityClearMode  = 1UL << 2
+};
+extern CFTypeID CFFileSecurityGetTypeID(void);
+extern CFFileSecurityRef CFFileSecurityCreate(CFAllocatorRef);
+extern CFFileSecurityRef CFFileSecurityCreateCopy(CFAllocatorRef, CFFileSecurityRef);
+extern Boolean CFFileSecurityGetOwner(CFFileSecurityRef, uid_t *);
+extern Boolean CFFileSecuritySetOwner(CFFileSecurityRef, uid_t);
+extern Boolean CFFileSecurityGetGroup(CFFileSecurityRef, gid_t *);
+extern Boolean CFFileSecuritySetGroup(CFFileSecurityRef, gid_t);
+extern Boolean CFFileSecurityGetMode(CFFileSecurityRef, mode_t *);
+extern Boolean CFFileSecuritySetMode(CFFileSecurityRef, mode_t);
+extern Boolean CFFileSecurityClearProperties(CFFileSecurityRef, CFFileSecurityClearOptions);
+#endif
 
 #include <dlfcn.h>
 typedef Boolean (*IsFn)(id);
@@ -18,17 +36,17 @@ static Boolean (*pMZ)(void);
 static void (*pLogTest)(void);
 static uid_t (*pEUID)(void);
 static void resolvePriv(void){
-    pStr=(IsFn)dlsym(RTLD_DEFAULT,"__NSIsNSString"); pArr=(IsFn)dlsym(RTLD_DEFAULT,"__NSIsNSArray");
-    pDict=(IsFn)dlsym(RTLD_DEFAULT,"__NSIsNSDictionary"); pData=(IsFn)dlsym(RTLD_DEFAULT,"__NSIsNSData");
-    pDate=(IsFn)dlsym(RTLD_DEFAULT,"__NSIsNSDate"); pNum=(IsFn)dlsym(RTLD_DEFAULT,"__NSIsNSNumber");
-    pSet=(IsFn)dlsym(RTLD_DEFAULT,"__NSIsNSSet"); pOSet=(IsFn)dlsym(RTLD_DEFAULT,"__NSIsNSOrderedSet");
-    pUrl=(IsFn)dlsym(RTLD_DEFAULT,"__NSIsNSURL"); pVal=(IsFn)dlsym(RTLD_DEFAULT,"__NSIsNSValue");
-    pTZ=(IsFn)dlsym(RTLD_DEFAULT,"__NSIsNSTimeZone"); pAttr=(IsFn)dlsym(RTLD_DEFAULT,"__NSIsNSAttributedString");
-    pObj=(IsFn)dlsym(RTLD_DEFAULT,"__NSIsNSObject"); pCStr=(IsFn)dlsym(RTLD_DEFAULT,"__NSIsNSCFConstantString");
-    pIdx=(IsFn)dlsym(RTLD_DEFAULT,"__NSIsNSIndexSet");
-    pMZ=(Boolean(*)(void))dlsym(RTLD_DEFAULT,"__CFMZEnabled");
-    pLogTest=(void(*)(void))dlsym(RTLD_DEFAULT,"_CFLogTest");
-    pEUID=(uid_t(*)(void))dlsym(RTLD_DEFAULT,"__CFGetEUID");
+    pStr=(IsFn)dlsym(RTLD_DEFAULT,"_NSIsNSString"); pArr=(IsFn)dlsym(RTLD_DEFAULT,"_NSIsNSArray");
+    pDict=(IsFn)dlsym(RTLD_DEFAULT,"_NSIsNSDictionary"); pData=(IsFn)dlsym(RTLD_DEFAULT,"_NSIsNSData");
+    pDate=(IsFn)dlsym(RTLD_DEFAULT,"_NSIsNSDate"); pNum=(IsFn)dlsym(RTLD_DEFAULT,"_NSIsNSNumber");
+    pSet=(IsFn)dlsym(RTLD_DEFAULT,"_NSIsNSSet"); pOSet=(IsFn)dlsym(RTLD_DEFAULT,"_NSIsNSOrderedSet");
+    pUrl=(IsFn)dlsym(RTLD_DEFAULT,"_NSIsNSURL"); pVal=(IsFn)dlsym(RTLD_DEFAULT,"_NSIsNSValue");
+    pTZ=(IsFn)dlsym(RTLD_DEFAULT,"_NSIsNSTimeZone"); pAttr=(IsFn)dlsym(RTLD_DEFAULT,"_NSIsNSAttributedString");
+    pObj=(IsFn)dlsym(RTLD_DEFAULT,"_NSIsNSObject"); pCStr=(IsFn)dlsym(RTLD_DEFAULT,"_NSIsNSCFConstantString");
+    pIdx=(IsFn)dlsym(RTLD_DEFAULT,"_NSIsNSIndexSet");
+    pMZ=(Boolean(*)(void))dlsym(RTLD_DEFAULT,"_CFMZEnabled");
+    pLogTest=(void(*)(void))dlsym(RTLD_DEFAULT,"CFLogTest");
+    pEUID=(uid_t(*)(void))dlsym(RTLD_DEFAULT,"_CFGetEUID");
 }
 
 static void showstr(const char *label, CFStringRef s) {
@@ -77,7 +95,8 @@ int main(void) {
     resolvePriv();
     printf("MZENABLED=%s\n", pMZ ? (pMZ() ? "1" : "0") : "unavailable");
     printf("EUID match=%s\n", pEUID ? (pEUID() == geteuid() ? "1" : "0") : "unavailable");
-    if (pLogTest) { printf("LOGTEST-BEGIN\n"); pLogTest(); printf("LOGTEST-END\n"); } else printf("LOGTEST unavailable\n");
+    /* host CFLogTest() segfaults when called outside CF's test harness (out/F15/logtest2), so pin presence only */
+    printf("LOGTEST %s\n", pLogTest ? "found" : "missing");
 
     /* typed allocator */
     unsigned char *p = (unsigned char *)CFAllocatorAllocateTyped(kCFAllocatorDefault, 64, 0, 0);
@@ -119,12 +138,95 @@ int main(void) {
         prop(furl, "FILE", keys[i]);
         prop(durl, "DIR", keys[i]);
     }
+    {
+        CFFileSecurityRef fs = NULL; CFErrorRef ferr = NULL;
+        Boolean fok = CFURLCopyResourcePropertyForKey(furl, kCFURLFileSecurityKey, &fs, &ferr);
+        mode_t fm = 0; uid_t fu = 0; gid_t fg = 0;
+        printf("FILESEC URL ok=%d nonnull=%d hasMode=%d mode=0%o hasOwner=%d hasGroup=%d\n",
+               fok ? 1 : 0, fs != NULL,
+               (fs && CFFileSecurityGetMode(fs, &fm)) ? 1 : 0, (unsigned)fm,
+               (fs && CFFileSecurityGetOwner(fs, &fu)) ? 1 : 0,
+               (fs && CFFileSecurityGetGroup(fs, &fg)) ? 1 : 0);
+        if (fs) CFRelease(fs);
+        CFFileSecurityRef nfs = CFFileSecurityCreate(kCFAllocatorDefault);
+        mode_t m2 = 0; uid_t u2 = 0;
+        printf("FILESEC NEW getMode=%d\n", CFFileSecurityGetMode(nfs, &m2) ? 1 : 0);
+        CFFileSecuritySetMode(nfs, 0640);
+        CFFileSecuritySetOwner(nfs, 100);
+        printf("FILESEC SET getMode=%d mode=0%o getOwner=%d owner=%u\n",
+               CFFileSecurityGetMode(nfs, &m2) ? 1 : 0, (unsigned)m2,
+               CFFileSecurityGetOwner(nfs, &u2) ? 1 : 0, (unsigned)u2);
+        CFFileSecurityRef cfs = CFFileSecurityCreateCopy(kCFAllocatorDefault, nfs);
+        CFFileSecurityClearProperties(cfs, kCFFileSecurityClearMode);
+        printf("FILESEC COPYCLEAR getMode=%d getOwner=%d\n",
+               CFFileSecurityGetMode(cfs, &m2) ? 1 : 0,
+               CFFileSecurityGetOwner(cfs, &u2) ? 1 : 0);
+        CFRelease(cfs); CFRelease(nfs);
+    }
     CFRelease(furl); CFRelease(durl);
     unlink(fpath); rmdir(dpath);
 
     {
+        typedef CFDictionaryRef (*VerFn)(void);
+        VerFn sup = (VerFn)dlsym(RTLD_DEFAULT, "_CFCopySupplementalVersionDictionary");
+        CFDictionaryRef vd = sup ? sup() : NULL;
+        CFStringRef pv = vd ? (CFStringRef)CFDictionaryGetValue(vd, CFSTR("ProductVersion")) : NULL;
+        printf("SUPVER nonnull=%d hasPV=%d\n", vd != NULL, pv && CFGetTypeID(pv) == CFStringGetTypeID());
+        if (vd) CFRelease(vd);
+
+        typedef CFBundleRef (*BUniqFn)(CFAllocatorRef, CFURLRef);
+        BUniqFn bu = (BUniqFn)dlsym(RTLD_DEFAULT, "_CFBundleCreateUnique");
+        CFURLRef bUrl = CFURLCreateWithFileSystemPath(kCFAllocatorDefault, CFSTR("/System/Library/Frameworks/CoreFoundation.framework"), kCFURLPOSIXPathStyle, true);
+        CFBundleRef b1 = CFBundleCreate(kCFAllocatorDefault, bUrl);
+        CFBundleRef b2 = bu ? bu(kCFAllocatorDefault, bUrl) : NULL;
+        CFBundleRef b3 = bu ? bu(kCFAllocatorDefault, bUrl) : NULL;
+        printf("BUNIQUE b1=%d b2=%d b3=%d uniq12=%d uniq23=%d\n",
+               b1 != NULL, b2 != NULL, b3 != NULL, b1 && b2 && b1 != b2, b2 && b3 && b2 != b3);
+        if (b3) CFRelease(b3);
+        if (b2) CFRelease(b2);
+        if (b1) CFRelease(b1);
+        CFRelease(bUrl);
+
+        CFStringRef *tk = (CFStringRef *)dlsym(RTLD_DEFAULT, "NSURLThumbnailDictionaryKey");
+        showstr("KEY Thumbnail", tk ? *tk : NULL);
+
+        typedef CFPropertyListRef (*CAppFn)(CFStringRef, CFStringRef, CFStringRef);
+        typedef void (*SAppFn)(CFStringRef, CFPropertyListRef, CFStringRef, CFStringRef);
+        typedef Boolean (*SyncFn)(CFStringRef, CFStringRef, CFStringRef, CFStringRef);
+        typedef Boolean (*BAppFn)(CFStringRef, CFStringRef, CFStringRef, Boolean *);
+        CAppFn capp = (CAppFn)dlsym(RTLD_DEFAULT, "_CFPreferencesCopyAppValueWithContainer");
+        SAppFn sapp = (SAppFn)dlsym(RTLD_DEFAULT, "_CFPreferencesSetAppValueWithContainer");
+        SyncFn csync = (SyncFn)dlsym(RTLD_DEFAULT, "_CFPreferencesSynchronizeWithContainer");
+        BAppFn cbool = (BAppFn)dlsym(RTLD_DEFAULT, "_CFPreferencesGetAppBooleanValueWithContainer");
+        if (capp && sapp && csync && cbool) {
+            const char *cdir = "/tmp/f15probe-cont";
+            mkdir(cdir, 0755);
+            mkdir("/tmp/f15probe-cont/Library", 0755);
+            mkdir("/tmp/f15probe-cont/Library/Preferences", 0755);
+            CFStringRef cs = CFStringCreateWithCString(kCFAllocatorDefault, cdir, kCFStringEncodingUTF8);
+            CFStringRef cappID = CFSTR("com.example.f15cont");
+            sapp(CFSTR("Flag"), kCFBooleanTrue, cappID, cs);
+            Boolean sy = csync(cappID, kCFPreferencesCurrentUser, kCFPreferencesAnyHost, cs);
+            Boolean valid = false;
+            Boolean bv = cbool(CFSTR("Flag"), cappID, cs, &valid);
+            CFPropertyListRef cv = capp(CFSTR("Flag"), cappID, cs);
+            printf("PREFCONT sync=%d bool=%d valid=%d match=%d\n", sy ? 1 : 0, bv ? 1 : 0, valid ? 1 : 0, cv == kCFBooleanTrue);
+            if (cv) CFRelease(cv);
+            sapp(CFSTR("Flag"), NULL, cappID, cs);
+            csync(cappID, kCFPreferencesCurrentUser, kCFPreferencesAnyHost, cs);
+            CFRelease(cs);
+            unlink("/tmp/f15probe-cont/Library/Preferences/com.example.f15cont.plist");
+            rmdir("/tmp/f15probe-cont/Library/Preferences");
+            rmdir("/tmp/f15probe-cont/Library");
+            rmdir(cdir);
+        } else {
+            printf("PREFCONT unavailable\n");
+        }
+    }
+
+    {
         typedef CFStringRef (*NumFn)(CFStringRef);
-        NumFn numFn = (NumFn)dlsym(RTLD_DEFAULT, "__CFLocaleCopyNumberingSystemForLocaleIdentifier");
+        NumFn numFn = (NumFn)dlsym(RTLD_DEFAULT, "_CFLocaleCopyNumberingSystemForLocaleIdentifier");
         if (!numFn) {
             printf("NUMSYS unavailable\n");
         } else {

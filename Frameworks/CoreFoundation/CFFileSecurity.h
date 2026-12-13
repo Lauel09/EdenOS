@@ -28,14 +28,45 @@
 #ifndef __COREFOUNDATION_CFFILESECURITY__
 #define __COREFOUNDATION_CFFILESECURITY__
 
-// FIXME: is this supposed to be bridged?
+#include <sys/types.h>
+#include <sys/acl.h>
+#include <sys/fcntl.h>
+#include <CoreFoundation/CFUUID.h>
+
+CF_IMPLICIT_BRIDGING_ENABLED
 CF_EXTERN_C_BEGIN
 
-typedef const struct __CFFileSecurity* CFFileSecurityRef;
+typedef struct CF_BRIDGED_MUTABLE_TYPE(NSFileSecurity) __CFFileSecurity* CFFileSecurityRef;
 
-extern CFTypeID
-CFFileSecurityGetTypeID();
+CF_EXPORT CFTypeID CFFileSecurityGetTypeID(void);
+CF_EXPORT CFFileSecurityRef CFFileSecurityCreate(CFAllocatorRef allocator);
+CF_EXPORT CFFileSecurityRef CFFileSecurityCreateCopy(CFAllocatorRef allocator, CFFileSecurityRef fileSec);
+CF_EXPORT Boolean CFFileSecurityCopyOwnerUUID(CFFileSecurityRef fileSec, CFUUIDRef *ownerUUID);
+CF_EXPORT Boolean CFFileSecuritySetOwnerUUID(CFFileSecurityRef fileSec, CFUUIDRef ownerUUID);
+CF_EXPORT Boolean CFFileSecurityCopyGroupUUID(CFFileSecurityRef fileSec, CFUUIDRef *groupUUID);
+CF_EXPORT Boolean CFFileSecuritySetGroupUUID(CFFileSecurityRef fileSec, CFUUIDRef groupUUID);
+CF_EXPORT Boolean CFFileSecurityCopyAccessControlList(CFFileSecurityRef fileSec, acl_t *accessControlList);
+#define kCFFileSecurityRemoveACL (acl_t) _FILESEC_REMOVE_ACL
+CF_EXPORT Boolean CFFileSecuritySetAccessControlList(CFFileSecurityRef fileSec, acl_t accessControlList);
+CF_EXPORT Boolean CFFileSecurityGetOwner(CFFileSecurityRef fileSec, uid_t *owner);
+CF_EXPORT Boolean CFFileSecuritySetOwner(CFFileSecurityRef fileSec, uid_t owner);
+CF_EXPORT Boolean CFFileSecurityGetGroup(CFFileSecurityRef fileSec, gid_t *group);
+CF_EXPORT Boolean CFFileSecuritySetGroup(CFFileSecurityRef fileSec, gid_t group);
+CF_EXPORT Boolean CFFileSecurityGetMode(CFFileSecurityRef fileSec, mode_t *mode);
+CF_EXPORT Boolean CFFileSecuritySetMode(CFFileSecurityRef fileSec, mode_t mode);
+
+typedef CF_OPTIONS(CFOptionFlags, CFFileSecurityClearOptions) {
+    kCFFileSecurityClearOwner             = 1UL << 0,
+    kCFFileSecurityClearGroup             = 1UL << 1,
+    kCFFileSecurityClearMode              = 1UL << 2,
+    kCFFileSecurityClearOwnerUUID         = 1UL << 3,
+    kCFFileSecurityClearGroupUUID         = 1UL << 4,
+    kCFFileSecurityClearAccessControlList = 1UL << 5
+};
+
+CF_EXPORT Boolean CFFileSecurityClearProperties(CFFileSecurityRef fileSec, CFFileSecurityClearOptions clearPropertyMask);
 
 CF_EXTERN_C_END
+CF_IMPLICIT_BRIDGING_DISABLED
 
 #endif // __COREFOUNDATION_CFFILESECURITY__

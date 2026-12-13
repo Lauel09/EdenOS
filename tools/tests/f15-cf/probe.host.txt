@@ -1,7 +1,7 @@
 BEGIN f15-cf probe
-MZENABLED=unavailable
-EUID match=unavailable
-LOGTEST unavailable
+MZENABLED=0
+EUID match=1
+LOGTEST found
 ALLOC-TYPED nonnull
 REALLOC-TYPED nonnull preserve=1
 ALLOC-BYTES nonnull
@@ -29,8 +29,8 @@ PROP FILE NSURLNameKey ok=1 str=f15probe-file.txt
 PROP DIR NSURLNameKey ok=1 str=f15probe-dir
 PROP FILE NSURLLocalizedNameKey ok=1 str=f15probe-file.txt
 PROP DIR NSURLLocalizedNameKey ok=1 str=f15probe-dir
-PROP FILE NSURLTypeIdentifierKey ok=1 str=public.plain-text
-PROP DIR NSURLTypeIdentifierKey ok=1 str=public.folder
+PROP FILE NSURLTypeIdentifierKey ok=0 err=yes
+PROP DIR NSURLTypeIdentifierKey ok=0 err=yes
 PROP FILE _NSURLPathKey ok=1 str=/tmp/f15probe-file.txt
 PROP DIR _NSURLPathKey ok=1 str=/tmp/f15probe-dir
 PROP FILE NSURLContentModificationDateKey ok=1 date=yes
@@ -47,6 +47,44 @@ PROP FILE NSURLFileAllocatedSizeKey ok=1 num=4096
 PROP DIR NSURLFileAllocatedSizeKey ok=1 value=NULL
 PROP FILE NSURLTotalFileSizeKey ok=1 num=10
 PROP DIR NSURLTotalFileSizeKey ok=1 value=NULL
-NUMSYS unavailable
-NSIS unavailable
+FILESEC URL ok=1 nonnull=1 hasMode=1 mode=0100644 hasOwner=1 hasGroup=1
+FILESEC NEW getMode=0
+FILESEC SET getMode=1 mode=0640 getOwner=1 owner=100
+FILESEC COPYCLEAR getMode=0 getOwner=1
+SUPVER nonnull=1 hasPV=1
+BUNIQUE b1=1 b2=1 b3=1 uniq12=1 uniq23=1
+KEY Thumbnail=NSURLThumbnailDictionaryKey
+PREFCONT sync=1 bool=1 valid=1 match=1
+NUMSYS en_US=latn
+NUMSYS ar_EG=arab
+NUMSYS fa_IR=arabext
+NUMSYS de_DE=latn
+NUMSYS bogus_LOCALE_XYZ=latn
+NUMSYS NULL=nonnull
+IS CFString                     str=1 arr=0 dict=0 data=0 date=0 num=0 set=0 oset=0 url=0 val=0 tz=0 attr=0 obj=1 cstr=1 idxset=0
+IS NSStringLiteral              str=1 arr=0 dict=0 data=0 date=0 num=0 set=0 oset=0 url=0 val=0 tz=0 attr=0 obj=1 cstr=1 idxset=0
+IS NSStringAlloc                str=1 arr=0 dict=0 data=0 date=0 num=0 set=0 oset=0 url=0 val=0 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS NSMutableString              str=1 arr=0 dict=0 data=0 date=0 num=0 set=0 oset=0 url=0 val=0 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS CFArray                      str=0 arr=1 dict=0 data=0 date=0 num=0 set=0 oset=0 url=0 val=0 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS NSArrayLiteral               str=0 arr=1 dict=0 data=0 date=0 num=0 set=0 oset=0 url=0 val=0 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS NSMutableArray               str=0 arr=1 dict=0 data=0 date=0 num=0 set=0 oset=0 url=0 val=0 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS CFDictionary                 str=0 arr=0 dict=1 data=0 date=0 num=0 set=0 oset=0 url=0 val=0 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS NSDictionaryLiteral          str=0 arr=0 dict=1 data=0 date=0 num=0 set=0 oset=0 url=0 val=0 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS CFNumber                     str=0 arr=0 dict=0 data=0 date=0 num=1 set=0 oset=0 url=0 val=1 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS NSNumberLiteral              str=0 arr=0 dict=0 data=0 date=0 num=1 set=0 oset=0 url=0 val=1 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS NSValue                      str=0 arr=0 dict=0 data=0 date=0 num=0 set=0 oset=0 url=0 val=1 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS NSDateNow                    str=0 arr=0 dict=0 data=0 date=1 num=0 set=0 oset=0 url=0 val=0 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS NSNull                       str=0 arr=0 dict=0 data=0 date=0 num=0 set=0 oset=0 url=0 val=0 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS CFData                       str=0 arr=0 dict=0 data=1 date=0 num=0 set=0 oset=0 url=0 val=0 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS NSData                       str=0 arr=0 dict=0 data=1 date=0 num=0 set=0 oset=0 url=0 val=0 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS NSSet                        str=0 arr=0 dict=0 data=0 date=0 num=0 set=1 oset=0 url=0 val=0 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS NSMutableSet                 str=0 arr=0 dict=0 data=0 date=0 num=0 set=1 oset=0 url=0 val=0 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS NSOrderedSet                 str=0 arr=0 dict=0 data=0 date=0 num=0 set=0 oset=1 url=0 val=0 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS NSMutableOrderedSet          str=0 arr=0 dict=0 data=0 date=0 num=0 set=0 oset=1 url=0 val=0 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS NSURL                        str=0 arr=0 dict=0 data=0 date=0 num=0 set=0 oset=0 url=1 val=0 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS NSTimeZone                   str=0 arr=0 dict=0 data=0 date=0 num=0 set=0 oset=0 url=0 val=0 tz=1 attr=0 obj=1 cstr=0 idxset=0
+IS NSAttributedString           str=0 arr=0 dict=0 data=0 date=0 num=0 set=0 oset=0 url=0 val=0 tz=0 attr=1 obj=1 cstr=0 idxset=0
+IS NSIndexSet                   str=0 arr=0 dict=0 data=0 date=0 num=0 set=0 oset=0 url=0 val=0 tz=0 attr=0 obj=1 cstr=0 idxset=1
+IS NSCache                      str=0 arr=0 dict=0 data=0 date=0 num=0 set=0 oset=0 url=0 val=0 tz=0 attr=0 obj=1 cstr=0 idxset=0
+IS NSObject                     str=0 arr=0 dict=0 data=0 date=0 num=0 set=0 oset=0 url=0 val=0 tz=0 attr=0 obj=1 cstr=0 idxset=0
 END f15-cf probe

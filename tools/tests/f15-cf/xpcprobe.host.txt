@@ -1,0 +1,19 @@
+conv=found libxpc=loaded
+NULL -> (null)
+CFNull -> null
+string -> string:hello
+int32 -7 -> int64:-7
+int64 -> int64:1234567890123
+double 2.5 -> double:2.500000
+char 1 -> int64:1
+bool true -> bool:true
+bool false -> bool:false
+data abc -> data:3:616263
+date 0 -> date:978307200000000000
+uuid -> uuid:0102030405060708090a0b0c0d0e0f10
+array -> array:2
+dict -> dict:1
+dict nonstring key -> (null)
+url -> dict:3
+RT date0=0.0
+RT url str=sub/file.txt hasBase=1

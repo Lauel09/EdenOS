@@ -6,7 +6,7 @@ INFO_PLIST = Info.plist
 
 HEADERS = CFArray.h CFAttributedString.h CFBag.h CFBase.h CFBinaryHeap.h CFBitVector.h CFBundle.h \
 	CFByteOrder.h CFCalendar.h CFCharacterSet.h CFData.h CFDate.h \
-	CFDateFormatter.h CFDictionary.h CFError.h CFFileDescriptor.h CFLocale.h CFMessagePort.h \
+	CFDateFormatter.h CFDictionary.h CFError.h CFFileDescriptor.h CFFileSecurity.h CFLocale.h CFMessagePort.h \
 	CFMachPort.h CFNotificationCenter.h CFNumber.h CFNumberFormatter.h CFPlugIn.h CFPlugInCOM.h \
 	CFPreferences.h CFPropertyList.h CFRunLoop.h CFSet.h CFSocket.h \
 	CFStream.h CFString.h CFStringEncodingExt.h CFStringTokenizer.h CFTimeZone.h CFTree.h \
@@ -60,6 +60,7 @@ SRCS = A8CFInit.c \
 	CFDateFormatter.c \
 	CFDictionary.c \
 	CFError.c \
+	CFFileSecurity.c \
 	CFFileUtilities.c \
 	CFICUConverters.c \
 	CFLocale.c \

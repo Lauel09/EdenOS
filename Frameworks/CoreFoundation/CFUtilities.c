@@ -314,6 +314,14 @@ CFDictionaryRef _CFCopySystemVersionDictionary(void) {
     return (CFDictionaryRef)plist;
 }
 
+CFDictionaryRef _CFCopySupplementalVersionDictionary(void) {
+    CFStringRef path = copySystemVersionPath(CFSTR("/System/Library/CoreServices/SupplementalVersion.plist"));
+    CFPropertyListRef plist = _CFCopyVersionDictionary(path);
+    CFRelease(path);
+    if (!plist) return _CFCopySystemVersionDictionary();
+    return (CFDictionaryRef)plist;
+}
+
 CFDictionaryRef _CFCopyServerVersionDictionary(void) {
     CFStringRef path = copySystemVersionPath(CFSTR("/System/Library/CoreServices/ServerVersion.plist"));
     CFPropertyListRef plist = _CFCopyVersionDictionary(path);

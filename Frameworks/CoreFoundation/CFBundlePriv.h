@@ -144,6 +144,9 @@ CFURLRef _CFBundleCopyMainBundleExecutableURL(Boolean *looksLikeBundle);
 CF_EXPORT
 CFBundleRef _CFBundleGetExistingBundleWithBundleURL(CFURLRef bundleURL);
 
+CF_EXPORT
+CFBundleRef _CFBundleCreateUnique(CFAllocatorRef allocator, CFURLRef bundleURL);
+
 // This function is obsolete.
 CF_EXPORT
 CFArrayRef _CFBundleGetSupportedPlatforms(CFBundleRef bundle);
