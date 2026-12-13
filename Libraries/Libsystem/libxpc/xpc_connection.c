@@ -719,8 +719,11 @@ xpc_connection_recv_mach_message(void *context)
 	debugf("connection=%p", context);
 
 	conn = context;
+	/* A zero return means the transport consumed a port notification
+	 * (no senders / dead name), not a message: there is no result to
+	 * dispatch. A negative return is a transport error. */
 	if (xpc_pipe_receive(conn->xc_local_port, &remote, &result, &id,
-	    &creds) < 0)
+	    &creds) <= 0)
 		return;
 
 	debugf("message=%p, id=%lu, remote=%s", result, id,

@@ -113,8 +113,10 @@ typedef int (*xpc_transport_port_compare)(xpc_port_t, xpc_port_t);
 typedef int (*xpc_transport_release)(xpc_port_t);
 typedef int (*xpc_transport_send)(xpc_port_t, xpc_port_t, void *buf,
     size_t len, struct xpc_resource *, size_t);
-typedef int(*xpc_transport_recv)(xpc_port_t, xpc_port_t*, void *buf,
-    size_t len, struct xpc_resource **, size_t *, struct xpc_credentials *);
+/* *buf is transport-allocated; *len is a capacity hint on entry and the
+ * payload length on return. */
+typedef int(*xpc_transport_recv)(xpc_port_t, xpc_port_t*, void **buf,
+    size_t *len, struct xpc_resource **, size_t *, struct xpc_credentials *);
 typedef dispatch_source_t (*xpc_transport_create_source)(xpc_port_t,
     void *, dispatch_queue_t);
 
@@ -144,6 +146,7 @@ struct xpc_frame_header {
 #define _XPC_FROM_WIRE 0x1
 #define _XPC_IMMORTAL 0x2
 #define _XPC_IS_REPLY 0x4	/* from xpc_dictionary_create_reply() */
+#define _XPC_OWNS_BYTES 0x8	/* xo_ptr was allocated by the object */
 /* xc_flags bit (above the public XPC_CONNECTION_MACH_SERVICE_* flags): the
  * named service was not found. */
 #define XPC_CONNECTION_INVALID_STATE	(1ULL << 62)	/* exported global object: never freed */

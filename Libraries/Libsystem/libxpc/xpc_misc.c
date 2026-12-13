@@ -152,6 +152,10 @@ xpc_object_destroy(struct xpc_object *xo)
 	if (xo->xo_xpc_type == _XPC_TYPE_ARRAY)
 		xpc_array_destroy(xo);
 
+	if (xo->xo_xpc_type == _XPC_TYPE_DATA &&
+	    (xo->xo_flags & _XPC_OWNS_BYTES))
+		free((void *)xo->xo_ptr);
+
 	if (xo->xo_xpc_type == _XPC_TYPE_SHMEM) {
 		struct xpc_shmem_state *sh = (struct xpc_shmem_state *)xo->xo_u.ptr;
 		if (sh != NULL) {
@@ -481,15 +485,16 @@ xpc_pipe_receive(xpc_port_t local, xpc_port_t *remote, xpc_object_t *result,
 	struct xpc_resource *resources;
 	struct xpc_frame_header *header;
 	void *buffer;
-	size_t nresources;
+	size_t nresources, size;
 	int ret;
 
 	resources = NULL;
 	nresources = 0;
 	memset(creds, 0, sizeof(*creds));
-	buffer = malloc(RECV_BUFFER_SIZE);
+	buffer = NULL;
+	size = RECV_BUFFER_SIZE;
 
-	ret = transport->xt_recv(local, remote, buffer, RECV_BUFFER_SIZE,
+	ret = transport->xt_recv(local, remote, &buffer, &size,
 	    &resources, &nresources, creds);
 	if (ret < 0) {
 		debugf("transport receive function failed: %s", strerror(errno));
@@ -506,7 +511,7 @@ xpc_pipe_receive(xpc_port_t local, xpc_port_t *remote, xpc_object_t *result,
 	}
 
 	header = (struct xpc_frame_header *)buffer;
-	if (header->length > (ret - sizeof(*header))) {
+	if (size < sizeof(*header) || header->length > (size - sizeof(*header))) {
 		debugf("invalid message length");
 		free(buffer);
 		free(resources);

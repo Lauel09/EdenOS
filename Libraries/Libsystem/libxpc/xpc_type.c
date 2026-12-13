@@ -336,9 +336,19 @@ xpc_object_t
 xpc_data_create(const void *bytes, size_t length)
 {
 	xpc_u val;
+	void *copy = NULL;
 
-	val.ptr = (uintptr_t)bytes;
-	return _xpc_prim_create(_XPC_TYPE_DATA, val, length);
+	/* SDK xpc/xpc.h: the buffer is copied into internal storage, so
+	 * callers may dispose of it and wire buffers may be freed. */
+	if (bytes != NULL && length > 0) {
+		copy = malloc(length);
+		if (copy == NULL)
+			return (NULL);
+		memcpy(copy, bytes, length);
+	}
+	val.ptr = (uintptr_t)copy;
+	return (_xpc_prim_create_flags(_XPC_TYPE_DATA, val, length,
+	    _XPC_OWNS_BYTES));
 }
 
 #ifdef MACH

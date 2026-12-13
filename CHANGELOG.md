@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C33 gate PASS: cross-process XPC parity (libxpc Mach transport sized from the message, owned data buffers, endpoint transfer; 9/9 host-golden checks in a warm guest)
+
 ## 2026-12-14 — B18 gate PASS: codesign/sw_vers/otool CLI parity (Eden codesign ad-hoc sign/display/verify, install_name_tool, otool -L/-l; 12 checks match the host golden; unsigned code allowed = FREEDOM)
 
 ## 2026-12-14 — C32 gate PASS: ObjC runtime parity (arm64 MSB tagged-pointer config; no fatal-signal handlers by default like Apple; probe 15/15 sections, 2/2 warm guest probes, hard-diffs=0)

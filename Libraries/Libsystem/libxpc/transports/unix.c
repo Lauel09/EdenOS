@@ -245,17 +245,23 @@ unix_send(xpc_port_t local, xpc_port_t remote __unused, void *buf, size_t len,
 }
 
 static int
-unix_recv(xpc_port_t local, xpc_port_t *remote, void *buf, size_t len,
+unix_recv(xpc_port_t local, xpc_port_t *remote, void **buf, size_t *len,
     struct xpc_resource **res, size_t *nres, struct xpc_credentials *creds)
 {
 	int fd = (int)local;
 	struct msghdr msg;
 	struct cmsghdr *cmsg;
 	struct cmsgcred *recv_creds = NULL;
-	struct iovec iov = { .iov_base = buf, .iov_len = len };
+	struct iovec iov;
 	int *recv_fds = NULL;
 	size_t recv_fds_count = 0;
 	ssize_t recvd;
+
+	*buf = malloc(*len > 0 ? *len : 65536);
+	if (*buf == NULL)
+		return (-1);
+	iov.iov_base = *buf;
+	iov.iov_len = *len > 0 ? *len : 65536;
 
 	msg.msg_name = NULL;
 	msg.msg_namelen = 0;
@@ -270,6 +276,7 @@ unix_recv(xpc_port_t local, xpc_port_t *remote, void *buf, size_t len,
 
 	if (recvd == 0)
 		return (0);
+	*len = (size_t)recvd;
 
 	for (cmsg = CMSG_FIRSTHDR(&msg); cmsg != NULL;
 	     cmsg = CMSG_NXTHDR(&msg, cmsg)) {
@@ -306,7 +313,7 @@ unix_recv(xpc_port_t local, xpc_port_t *remote, void *buf, size_t len,
 	*remote = NULL;
 	debugf("local=%s, remote=%s, msg=%p, len=%ld",
 	    unix_port_to_string(local), unix_port_to_string(*remote),
-	    buf, recvd);
+	    *buf, recvd);
 
 	return (recvd);
 }

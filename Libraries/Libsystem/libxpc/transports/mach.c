@@ -41,8 +41,6 @@
 
 #include "../xpc_internal.h"
 
-#define MAX_RECV 8192
-
 struct xpc_message {
     mach_msg_header_t header;
     char body[];
@@ -190,8 +188,12 @@ mach_send(xpc_port_t local, xpc_port_t remote, void *buf, size_t len,
 	debugf("local=%d remote=%d nports=%zu", src, dst, nports);
 
 	if (nports == 0) {
-		message = malloc(sizeof(struct xpc_message) + len);
 		msg_size = _ALIGN(len + sizeof(struct xpc_message));
+		/* The kernel sends msgh_size bytes: the alignment padding
+		 * must be defined, not heap remnants. */
+		message = calloc(1, msg_size);
+		if (message == NULL)
+			return (ENOMEM);
 		message->header.msgh_size = msg_size;
 		message->header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
 		    MACH_MSG_TYPE_MAKE_SEND);
@@ -209,9 +211,11 @@ mach_send(xpc_port_t local, xpc_port_t remote, void *buf, size_t len,
 
 	size = sizeof(mach_msg_header_t) + sizeof(mach_msg_body_t) +
 	    nports * sizeof(mach_msg_port_descriptor_t) + len;
-	cpx = malloc(size);
-	memset(cpx, 0, size);
 	msg_size = _ALIGN(size);
+	cpx = malloc(msg_size);
+	if (cpx == NULL)
+		return (ENOMEM);
+	memset(cpx, 0, msg_size);
 	cpx->header.msgh_size = msg_size;
 	cpx->header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
 	    MACH_MSG_TYPE_MAKE_SEND) | MACH_MSGH_BITS_COMPLEX;
@@ -251,7 +255,7 @@ mach_send(xpc_port_t local, xpc_port_t remote, void *buf, size_t len,
 }
 
 static int
-mach_recv(xpc_port_t local, xpc_port_t *remote, void *buf, size_t len,
+mach_recv(xpc_port_t local, xpc_port_t *remote, void **buf, size_t *len,
     struct xpc_resource **res, size_t *nres, struct xpc_credentials *creds)
 {
 	size_t alloc, i, payload_off, payload_len;
@@ -259,24 +263,46 @@ mach_recv(xpc_port_t local, xpc_port_t *remote, void *buf, size_t len,
 	mach_port_t src;
 	mach_msg_header_t *request;
 	kern_return_t kr;
+	mach_msg_option_t opts;
 	mach_msg_trailer_t *tr;
 	audit_token_t *auditp;
 
 	*res = NULL;
 	*nres = 0;
-	alloc = sizeof(struct xpc_message) + sizeof(mach_msg_trailer_t) + len + 512;
-	message = malloc(alloc);
+	*buf = NULL;
+	*len = 0;
 	src = (mach_port_t)local;
-
-	request = &message->header;
-	request->msgh_size = alloc - sizeof(mach_msg_trailer_t);
-	request->msgh_local_port = src;
-
-	kr = mach_msg(request, MACH_RCV_MSG |
+	opts = MACH_RCV_MSG | MACH_RCV_LARGE |
 	    MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
-	    MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT), 0,
-	    request->msgh_size, request->msgh_local_port,
+	    MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT);
+
+	/* Size the receive from the message itself. With MACH_RCV_LARGE a
+	 * message that does not fit stays queued and the kernel reports its
+	 * size in msgh_size, so nothing is lost. */
+	alloc = sizeof(mach_msg_header_t) + 64 +
+	    sizeof(mach_msg_audit_trailer_t);
+	message = malloc(alloc);
+	if (message == NULL)
+		return (-1);
+	request = &message->header;
+	request->msgh_size = alloc - sizeof(mach_msg_audit_trailer_t);
+	request->msgh_local_port = src;
+	kr = mach_msg(request, opts, 0, request->msgh_size, src,
 	    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	if (kr == MACH_RCV_TOO_LARGE) {
+		/* ipc_mqueue.c compares message size + trailer against
+		 * rcv_size, so the receive size includes the trailer. */
+		alloc = request->msgh_size + sizeof(mach_msg_audit_trailer_t);
+		free(message);
+		message = malloc(alloc);
+		if (message == NULL)
+			return (-1);
+		request = &message->header;
+		request->msgh_size = alloc;
+		request->msgh_local_port = src;
+		kr = mach_msg(request, opts, 0, request->msgh_size, src,
+		    MACH_MSG_TIMEOUT_NONE, MACH_PORT_NULL);
+	}
 
 	if (kr != 0) {
 		debugf("failed, kr=%d", kr);
@@ -348,9 +374,16 @@ mach_recv(xpc_port_t local, xpc_port_t *remote, void *buf, size_t len,
 		return (-1);
 	}
 	payload_len = message->header.msgh_size - payload_off;
-	if (payload_len > len)
-		payload_len = len;
-	memcpy(buf, (char *)request + payload_off, payload_len);
+	*buf = malloc(payload_len > 0 ? payload_len : 1);
+	if (*buf == NULL) {
+		free(*res);
+		*res = NULL;
+		*nres = 0;
+		free(message);
+		return (-1);
+	}
+	memcpy(*buf, (char *)request + payload_off, payload_len);
+	*len = payload_len;
 
 	tr = (mach_msg_trailer_t *)((char *)message + request->msgh_size);
 	auditp = &((mach_msg_audit_trailer_t *)tr)->msgh_audit;
