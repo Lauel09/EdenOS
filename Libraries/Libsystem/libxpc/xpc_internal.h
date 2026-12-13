@@ -146,6 +146,9 @@ struct xpc_frame_header {
 /* xc_flags bit (above the public XPC_CONNECTION_MACH_SERVICE_* flags): the
  * named service was not found. */
 #define XPC_CONNECTION_INVALID_STATE	(1ULL << 62)	/* exported global object: never freed */
+#define XPC_CONNECTION_CANCELLED	(1ULL << 61)
+#define XPC_CONNECTION_ERROR_SENT	(1ULL << 60)
+#define XPC_CONNECTION_SEND_ERROR_SENT	(1ULL << 59)
 struct xpc_object {
 	uint8_t			xo_xpc_type;
 	uint16_t		xo_flags;
@@ -158,6 +161,9 @@ struct xpc_object {
 	TAILQ_ENTRY(xpc_object) xo_link;
 	uint64_t		xo_wire_id;	/* received message: its sequence id;
 						 * reply: the request's id */
+	void *			xo_remote_conn;	/* received message: the connection
+						 * that sent it (xpc_dictionary_get_
+						 * remote_connection) */
 };
 
 struct xpc_dict_pair {
@@ -205,6 +211,11 @@ struct xpc_connection {
 	TAILQ_HEAD(, xpc_pending_call) xc_pending;
 	TAILQ_HEAD(, xpc_connection) xc_peers;
 	TAILQ_ENTRY(xpc_connection) xc_link;
+	/* In-process peers of an endpoint listener: the client side of a
+	 * connection made by xpc_connection_create_from_endpoint. */
+	struct xpc_connection *	xc_listener;
+	TAILQ_HEAD(, xpc_connection) xc_clients;
+	TAILQ_ENTRY(xpc_connection) xc_client_link;
 };
 
 struct xpc_resource {

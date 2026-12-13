@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — C14 libxpc/libdispatch parity gate PASS: host-identical dispatch and XPC probe; real connection cancel, errors and object lifetimes (arm64)
+
 ## 2026-12-13 — F9 offscreen CG/CT text gate PASS: matches host advances and layout, SSIM 0.9946 (arm64)
 
 ## 2026-12-13 — C12 syscall parity gate PASS: 94 checks match host; dyld opens /dev/console only for pid 1; ATTR_VOL_FSTYPENAME (arm64)

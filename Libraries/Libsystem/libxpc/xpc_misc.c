@@ -66,7 +66,8 @@ xpc_dictionary_destroy(struct xpc_object *dict)
 
 	TAILQ_FOREACH_SAFE(p, head, xo_link, ptmp) {
 		TAILQ_REMOVE(head, p, xo_link);
-		xpc_object_destroy(p->value);
+		xpc_release(p->value);
+		free(p->key);
 		free(p);
 	}
 }
@@ -81,7 +82,7 @@ xpc_array_destroy(struct xpc_object *dict)
 
 	TAILQ_FOREACH_SAFE(p, head, xo_link, ptmp) {
 		TAILQ_REMOVE(head, p, xo_link);
-		xpc_object_destroy(p);
+		xpc_release(p);
 	}
 }
 
@@ -140,6 +141,9 @@ xpc_object_destroy(struct xpc_object *xo)
 	 * blocks may still reference them (needs cancel/drain, as on macOS). */
 	if (xo->xo_xpc_type == _XPC_TYPE_CONNECTION)
 		return;
+
+	if (xo->xo_remote_conn != NULL)
+		xpc_release((xpc_object_t)xo->xo_remote_conn);
 
 	if (xo->xo_xpc_type == _XPC_TYPE_DICTIONARY)
 		xpc_dictionary_destroy(xo);

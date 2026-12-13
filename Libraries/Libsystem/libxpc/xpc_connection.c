@@ -72,6 +72,7 @@ xpc_connection_create(const char *name, dispatch_queue_t targetq)
 	conn->xc_obj.xo_refcnt = 1;
 	conn->xc_last_id = 1;
 	TAILQ_INIT(&conn->xc_peers);
+	TAILQ_INIT(&conn->xc_clients);
 	TAILQ_INIT(&conn->xc_pending);
 
 	/* Create send queue */
@@ -155,6 +156,11 @@ xpc_connection_create_from_endpoint(xpc_endpoint_t endpoint)
 		return (NULL);
 #endif
 	conn->xc_remote_port = (xpc_port_t)(uintptr_t)xo->xo_u.ui;
+	if (xo->xo_remote_conn != NULL) {
+		struct xpc_connection *listener = xo->xo_remote_conn;
+		conn->xc_listener = listener;
+		TAILQ_INSERT_TAIL(&listener->xc_clients, conn, xc_client_link);
+	}
 	return ((xpc_connection_t)conn);
 }
 
@@ -221,6 +227,19 @@ xpc_connection_resume(xpc_connection_t xconn)
 			conn->xc_recv_source = transport->xt_create_client_source(
 			    conn->xc_local_port, conn, conn->xc_recv_queue);
 			dispatch_resume(conn->xc_recv_source);
+#ifdef MACH
+			if (conn->xc_remote_port != 0) {
+				/* The peer's death is how a connection learns
+				 * that it was interrupted (as on macOS). */
+				mach_port_t prev = MACH_PORT_NULL;
+				(void)mach_port_request_notification(
+				    mach_task_self(),
+				    (mach_port_t)conn->xc_remote_port,
+				    MACH_NOTIFY_NO_SENDERS, 0,
+				    (mach_port_t)conn->xc_local_port,
+				    MACH_MSG_TYPE_MAKE_SEND_ONCE, &prev);
+			}
+#endif
 		}
 	}
 
@@ -235,8 +254,17 @@ xpc_connection_send_message(xpc_connection_t xconn,
 	uint64_t id;
 
 	conn = (struct xpc_connection *)xconn;
-	if (conn->xc_flags & XPC_CONNECTION_INVALID_STATE)
-		return;		/* discarded; the event handler got the error */
+	if (conn->xc_flags & XPC_CONNECTION_INVALID_STATE) {
+		if (conn->xc_handler != NULL &&
+		    !(conn->xc_flags & XPC_CONNECTION_SEND_ERROR_SENT)) {
+			xpc_handler_t handler = conn->xc_handler;
+			conn->xc_flags |= XPC_CONNECTION_SEND_ERROR_SENT;
+			dispatch_async(conn->xc_target_queue, ^{
+				handler(XPC_ERROR_CONNECTION_INVALID);
+			});
+		}
+		return;
+	}
 	if (((struct xpc_object *)message)->xo_flags & _XPC_IS_REPLY)
 		id = ((struct xpc_object *)message)->xo_wire_id;
 	else
@@ -311,7 +339,64 @@ xpc_connection_send_barrier(xpc_connection_t xconn, dispatch_block_t barrier)
 void
 xpc_connection_cancel(xpc_connection_t connection)
 {
+	struct xpc_connection *conn;
 
+	if (connection == NULL)
+		return;
+	conn = (struct xpc_connection *)connection;
+	if (conn->xc_flags & XPC_CONNECTION_CANCELLED)
+		return;
+	conn->xc_flags |= XPC_CONNECTION_CANCELLED |
+	    XPC_CONNECTION_INVALID_STATE;
+
+	if (conn->xc_recv_source != NULL)
+		dispatch_source_cancel(conn->xc_recv_source);
+
+	/* As on macOS: the cancelled connection and its server-side children
+	 * observe CONNECTION_INVALID; the receiving end observes INTERRUPTED
+	 * through the Mach no-senders/dead-name notification. */
+	if (conn->xc_handler != NULL &&
+	    !(conn->xc_flags & XPC_CONNECTION_ERROR_SENT)) {
+		xpc_handler_t handler = conn->xc_handler;
+		conn->xc_flags |= XPC_CONNECTION_ERROR_SENT;
+		dispatch_async(conn->xc_target_queue, ^{
+			handler(XPC_ERROR_CONNECTION_INVALID);
+		});
+	}
+	struct xpc_connection *peer;
+	TAILQ_FOREACH(peer, &conn->xc_peers, xc_link) {
+		xpc_handler_t ph = peer->xc_handler;
+		if (ph == NULL || (peer->xc_flags & XPC_CONNECTION_ERROR_SENT))
+			continue;
+		peer->xc_flags |= XPC_CONNECTION_ERROR_SENT |
+		    XPC_CONNECTION_INVALID_STATE;
+		dispatch_async(peer->xc_target_queue, ^{
+			ph(XPC_ERROR_CONNECTION_INVALID);
+		});
+	}
+	/* In-process clients of this endpoint observe INTERRUPTED, exactly
+	 * as a remote peer does when the Mach port goes away. */
+	struct xpc_connection *client;
+	TAILQ_FOREACH(client, &conn->xc_clients, xc_client_link) {
+		xpc_handler_t ch = client->xc_handler;
+		client->xc_flags |= XPC_CONNECTION_INVALID_STATE;
+		if (ch == NULL || (client->xc_flags & XPC_CONNECTION_ERROR_SENT))
+			continue;
+		client->xc_flags |= XPC_CONNECTION_ERROR_SENT;
+		dispatch_async(client->xc_target_queue, ^{
+			ch(XPC_ERROR_CONNECTION_INTERRUPTED);
+		});
+	}
+#ifdef MACH
+	/* Release the send right the listener holds, so peers waiting on the
+	 * port receive the no-senders notification. */
+	if (conn->xc_parent == NULL && conn->xc_local_port != 0) {
+		mach_port_t port = (mach_port_t)conn->xc_local_port;
+		dispatch_async(conn->xc_recv_queue, ^{
+			(void)mach_port_deallocate(mach_task_self(), port);
+		});
+	}
+#endif
 }
 
 const char *
@@ -390,13 +475,20 @@ xpc_endpoint_create(xpc_connection_t connection)
 
 	if (conn == NULL || conn->xc_local_port == 0)
 		return (NULL);
-	/* Endpoint prim object holds the listener Mach port. In-process
+	/* Endpoint prim object holds the listener Mach port and, for
+	 * in-process peers, the listener connection itself. In-process
 	 * (and same-task) peers connect via create_from_endpoint; sending
 	 * an endpoint through mpack to another process needs Mach right
 	 * transfer in xpc_pipe (INFO_NEEDED, Docs/compat/F1.md). */
 	val.ui = (uint64_t)(uintptr_t)conn->xc_local_port;
-	xpc_retain(connection);
-	return ((xpc_endpoint_t)_xpc_prim_create(_XPC_TYPE_ENDPOINT, val, 1));
+	{
+		xpc_endpoint_t ep = (xpc_endpoint_t)_xpc_prim_create(
+		    _XPC_TYPE_ENDPOINT, val, 1);
+		if (ep != NULL)
+			((struct xpc_object *)ep)->xo_remote_conn =
+			    xpc_retain(connection);
+		return (ep);
+	}
 }
 
 void
@@ -533,6 +625,11 @@ xpc_connection_dispatch_callback(struct xpc_connection *conn,
 {
 	struct xpc_pending_call *call;
 
+	if (xpc_get_type(result) == XPC_TYPE_DICTIONARY &&
+	    !(((struct xpc_object *)result)->xo_flags & _XPC_IMMORTAL))
+		((struct xpc_object *)result)->xo_remote_conn =
+		    xpc_retain((xpc_object_t)conn);
+
 	TAILQ_FOREACH(call, &conn->xc_pending, xp_link) {
 		if (call->xp_id == id) {
 			dispatch_async(call->xp_queue ? call->xp_queue :
@@ -577,7 +674,17 @@ xpc_connection_recv_message(void *context)
 		return;
 
 	if (err == 0) {
+		/* The peer's port died: deliver INTERRUPTED, then stop. */
+		conn->xc_flags |= XPC_CONNECTION_INVALID_STATE;
 		dispatch_source_cancel(conn->xc_recv_source);
+		if (conn->xc_handler != NULL &&
+		    !(conn->xc_flags & XPC_CONNECTION_ERROR_SENT)) {
+			xpc_handler_t handler = conn->xc_handler;
+			conn->xc_flags |= XPC_CONNECTION_ERROR_SENT;
+			dispatch_async(conn->xc_target_queue, ^{
+				handler(XPC_ERROR_CONNECTION_INTERRUPTED);
+			});
+		}
 		return;
 	}
 

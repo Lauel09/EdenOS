@@ -27,11 +27,14 @@
  */
 
 #include <sys/types.h>
+#include <string.h>
 #include <mach/message.h>
 #include "../eden_unimpl.h"
 #include "xpc/xpc.h"
 #include "xpc_internal.h"
 #include "mpack.h"
+
+char *strdup(const char *);
 
 int
 xpc_resource_list_add(struct xpc_resource_list *list, int type, int disp,
@@ -425,6 +428,16 @@ xpc_dictionary_set_uuid(xpc_object_t xdict, const char *key, const uuid_t uuid)
 	xpc_dictionary_set_value(xdict, key, xpc_uuid_create(uuid));
 }
 
+xpc_connection_t
+xpc_dictionary_get_remote_connection(xpc_object_t xdict)
+{
+	struct xpc_object *xo = xdict;
+
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_DICTIONARY)
+		return (NULL);
+	return ((xpc_connection_t)xo->xo_remote_conn);
+}
+
 xpc_object_t
 xpc_dictionary_create_reply(xpc_object_t original)
 {
@@ -534,6 +547,8 @@ xpc_dictionary_set_value(xpc_object_t xdict, const char *key,
 
 	TAILQ_FOREACH(pair, head, xo_link) {
 		if (!strcmp(pair->key, key)) {
+			xpc_retain(value);
+			xpc_release(pair->value);
 			pair->value = value;
 			return;
 		}
@@ -541,7 +556,7 @@ xpc_dictionary_set_value(xpc_object_t xdict, const char *key,
 
 	xo->xo_size++;
 	pair = malloc(sizeof(struct xpc_dict_pair));
-	pair->key = key;
+	pair->key = strdup(key);
 	pair->value = value;
 	TAILQ_INSERT_TAIL(&xo->xo_dict, pair, xo_link);
 	xpc_retain(value);

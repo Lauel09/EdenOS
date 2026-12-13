@@ -31,6 +31,7 @@
 #include <string.h>
 #include <errno.h>
 #include <mach/mach.h>
+#include <mach/notify.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <stdbool.h>
@@ -265,6 +266,13 @@ mach_recv(xpc_port_t local, xpc_port_t *remote, void *buf, size_t len,
 		debugf("failed, kr=%d", kr);
 		free(message);
 		return (-1);
+	}
+
+	if (request->msgh_id == MACH_NOTIFY_NO_SENDERS ||
+	    request->msgh_id == MACH_NOTIFY_DEAD_NAME) {
+		mach_msg_destroy(request);
+		free(message);
+		return (0);
 	}
 
 	debugf("msgh_size=%d bits=%x", message->header.msgh_size,

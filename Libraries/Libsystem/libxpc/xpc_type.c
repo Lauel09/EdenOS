@@ -181,6 +181,7 @@ _xpc_prim_create_flags(int type, xpc_u value, size_t size, uint16_t flags)
 	xo->xo_u = value;
 	xo->xo_refcnt = 1;
 	xo->xo_wire_id = 0;
+	xo->xo_remote_conn = NULL;
 #if MACH
 	xo->xo_audit_token = NULL;
 #endif
@@ -517,9 +518,61 @@ xpc_equal(xpc_object_t x1, xpc_object_t x2)
 
 	xo1 = x1;
 	xo2 = x2;
+	if (xo1 == xo2)
+		return (true);
+	if (xo1 == NULL || xo2 == NULL)
+		return (false);
+	if (xo1->xo_xpc_type != xo2->xo_xpc_type)
+		return (false);
 
-	/* FIXME */
-	return (false);
+	switch (xo1->xo_xpc_type) {
+	case _XPC_TYPE_BOOL:
+		return (xo1->xo_bool == xo2->xo_bool);
+	case _XPC_TYPE_INT64:
+	case _XPC_TYPE_DATE:
+		return (xo1->xo_int == xo2->xo_int);
+	case _XPC_TYPE_UINT64:
+		return (xo1->xo_uint == xo2->xo_uint);
+	case _XPC_TYPE_DOUBLE:
+		return (xo1->xo_d == xo2->xo_d);
+	case _XPC_TYPE_STRING:
+		return (strcmp(xpc_string_get_string_ptr(x1),
+		    xpc_string_get_string_ptr(x2)) == 0);
+	case _XPC_TYPE_DATA:
+		return (xpc_data_get_length(x1) == xpc_data_get_length(x2) &&
+		    memcmp(xpc_data_get_bytes_ptr(x1),
+		    xpc_data_get_bytes_ptr(x2), xpc_data_get_length(x1)) == 0);
+	case _XPC_TYPE_UUID:
+		return (memcmp(xo1->xo_uuid, xo2->xo_uuid,
+		    sizeof(uuid_t)) == 0);
+	case _XPC_TYPE_ARRAY: {
+		size_t i, count = xpc_array_get_count(x1);
+		if (count != xpc_array_get_count(x2))
+			return (false);
+		for (i = 0; i < count; i++)
+			if (!xpc_equal(xpc_array_get_value(x1, i),
+			    xpc_array_get_value(x2, i)))
+				return (false);
+		return (true);
+	}
+	case _XPC_TYPE_DICTIONARY: {
+		__block bool equal = true;
+		if (xpc_dictionary_get_count(x1) !=
+		    xpc_dictionary_get_count(x2))
+			return (false);
+		xpc_dictionary_apply(x1, ^(const char *k, xpc_object_t v) {
+			if (!xpc_equal(v, xpc_dictionary_get_value(x2, k)))
+				equal = false;
+			return equal;
+		});
+		return (equal);
+	}
+	case _XPC_TYPE_ENDPOINT:
+	case _XPC_TYPE_CONNECTION:
+		return (xo1->xo_port == xo2->xo_port);
+	default:
+		return (xo1->xo_u.ui == xo2->xo_u.ui);
+	}
 }
 
 xpc_object_t
@@ -534,6 +587,9 @@ xpc_copy(xpc_object_t obj)
 		case _XPC_TYPE_INT64:
 		case _XPC_TYPE_UINT64:
 		case _XPC_TYPE_DATE:
+		case _XPC_TYPE_DOUBLE:
+		case _XPC_TYPE_NULL:
+		case _XPC_TYPE_UUID:
 		case _XPC_TYPE_ENDPOINT:
 			return _xpc_prim_create(xo->xo_xpc_type, xo->xo_u, 1);
 
@@ -557,7 +613,8 @@ xpc_copy(xpc_object_t obj)
 		case _XPC_TYPE_ARRAY:
 			xotmp = xpc_array_create(NULL, 0);
 			xpc_array_apply(obj, ^(size_t idx, xpc_object_t v) {
-			    xpc_array_set_value(xotmp, idx, xpc_copy(v));
+			    (void)idx;
+			    xpc_array_append_value(xotmp, xpc_copy(v));
 			    return ((bool)true);
 			});
 			return (xotmp);
