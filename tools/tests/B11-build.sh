@@ -4,13 +4,21 @@
 # and the macOS /bin/bash + readlink binaries this guest does not build yet.
 # arm64 only, like every build in this checkout.
 set -eu
-ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
-BUILD=$(CDPATH= cd -- "$ROOT/../build" && pwd)
-COORD=$ROOT/../coord
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+PARENT=$(dirname "$ROOT")
+[ -d "$PARENT/build" ] || PARENT=$(dirname "$PARENT")
+BUILD=$(CDPATH= cd -- "$PARENT/build" && pwd -P)
+COORD=$PARENT/coord
 OUT=$ROOT/out/B11
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
-SYSROOT=$BUILD/sysroot-arm64
-AOBJDIR=$BUILD/out/arm64-obj
+LANE=$(basename "$ROOT")
+if [ -d "$BUILD/sysroot-$LANE" ]; then
+    SYSROOT=${SYSROOT_DIR:-$BUILD/sysroot-$LANE}
+    AOBJDIR=${MAKEOBJDIRPREFIX:-$BUILD/out/arm64-obj-$LANE}
+else
+    SYSROOT=${SYSROOT_DIR:-$BUILD/sysroot-arm64}
+    AOBJDIR=${MAKEOBJDIRPREFIX:-$BUILD/out/arm64-obj}
+fi
 INSTALL_SHA=1a3e980f037257256f665a6dd3a67091d6f760e62459ea73c1bbd2e454c6530b
 mkdir -p "$OUT"
 cd "$ROOT"
@@ -27,7 +35,7 @@ set --
 export SUBDIR=""
 export TARGET_ARCH=arm64
 for v in $VARS; do
-    val=$(env -u SUBDIR bmake TARGET_ARCH=arm64 -V "$v" 2>/dev/null || true)
+    val=$(env -u SUBDIR bmake TARGET_ARCH=arm64 ROOT_BINARY_DIR="$BUILD" OBJTOP="$BUILD" -V "$v" 2>/dev/null || true)
     [ -n "$val" ] && set -- "$@" "$v=$val"
 done
 unset SUBDIR
@@ -81,12 +89,16 @@ build_tool() {
     unlock
 }
 echo "B11-build: mktemp chown (Homebrew needs both; not in the world SUBDIR yet)"
-build_tool BSD/usr.bin/mktemp
-build_tool BSD/usr.bin/chown
-lock
-mkdir -p "$SYSROOT/usr/bin"
-cp -f "$SYSROOT/usr/sbin/chown" "$SYSROOT/usr/bin/chgrp"
-unlock
+if [ ! -x "$SYSROOT/usr/bin/mktemp" ]; then
+    build_tool BSD/usr.bin/mktemp
+fi
+if [ ! -x "$SYSROOT/usr/sbin/chown" ]; then
+    build_tool BSD/usr.bin/chown
+    lock
+    mkdir -p "$SYSROOT/usr/bin"
+    cp -f "$SYSROOT/usr/sbin/chown" "$SYSROOT/usr/bin/chgrp"
+    unlock
+fi
 
 echo "B11-build: GNU bash 5.2 (dev_fd process substitution: kernel FDESC)"
 BASHBUILD=$OUT/bash-build-devfd

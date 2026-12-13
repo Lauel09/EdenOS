@@ -55,7 +55,7 @@ setup() {
 	else
 		say BASH-MISSING
 	fi
-	for _t in mv cp flock shasum sha256sum python3 perl install tar; do
+	for _t in mv cp flock lockf shasum sha256sum python3 perl install tar codesign otool install_name_tool sw_vers; do
 		_say=$(command -v "$_t" 2>/dev/null || echo MISSING)
 		say "TOOL $_t $_say"
 	done
@@ -124,10 +124,13 @@ install_brew() {
 			sleep 1
 		done
 		if [ "$_n" -lt 15 ]; then echo B11-GIT-WARM-OK; else echo B11-GIT-WARM-FAIL; fi
+		env -u GIT_SSL_CAINFO git ls-remote https://github.com/Homebrew/brew.git HEAD >/dev/null 2>&1
+		echo "B11-GIT-NOCERT RC=$?"
+		echo "B11-CURL-API $(curl -sS -o /dev/null -w "%{http_code}" https://api.github.com/repos/Homebrew/brew/commits/main 2>&1 | head -1)"
 	' 2>&1 | grep -v '^\[EDEN-UNIMPL\]'
 	_attempt=0
 	_rc=1
-	while [ "$_attempt" -lt 3 ]; do
+	while [ "$_attempt" -lt 2 ]; do
 		_attempt=$((_attempt + 1))
 		say "INSTALL-ATTEMPT $_attempt"
 		(
@@ -148,6 +151,10 @@ install_brew() {
 	say "INSTALL-RC=$_rc"
 	grep -aE '^(==>|Error|Warning|fatal|Failed|curl: )' "$LOG/install.log" | head -40 | sed 's/^/B11-I /'
 	tail -8 "$LOG/install.log" | grep -v '^\[EDEN-UNIMPL\]' | sed 's/^/B11-TAIL /'
+	if [ "$_rc" -ne 0 ]; then
+		ls -l "$PREFIX/bin/brew" 2>&1 | sed 's/^/B11-BREWBIN /'
+		grep -av '^\[EDEN-UNIMPL\]' "$LOG/install.log" | tail -n 60 | sed 's/^/B11-ILOG /'
+	fi
 	if [ "$CHECK" = 1 ]; then
 		check install-rc "$([ "$_rc" -eq 0 ] && echo 1 || echo 0)" "rc=$_rc"
 		check brew-bin "$([ -x "$PREFIX/bin/brew" ] && echo 1 || echo 0)" "no $PREFIX/bin/brew"
@@ -211,7 +218,10 @@ brew_run() {
 	wait "$_pid"
 	_rc=$?
 	say "$(echo "$_tag" | tr 'a-z' 'A-Z')-RC=$_rc"
-	head -40 "$LOG/$_tag.log" | grep -v '^\[EDEN-UNIMPL\]' | sed "s/^/B11-$_tag /"
+	grep -av '^\[EDEN-UNIMPL\]' "$LOG/$_tag.log" | head -60 | sed "s/^/B11-$_tag /"
+	if [ "$_rc" -ne 0 ]; then
+		grep -av '^\[EDEN-UNIMPL\]' "$LOG/$_tag.log" | tail -n 30 | sed "s/^/B11-$_tag-ERR /"
+	fi
 	[ "$CHECK" = 1 ] && check "$_tag-rc" "$([ "$_rc" -eq 0 ] && echo 1 || echo 0)" "rc=$_rc"
 	return $_rc
 }
@@ -230,8 +240,9 @@ ruby_run() {
 	ruby_check() {
 		_tag=$1
 		shift
-		_out=$("$_r" "$@" 2>&1)
+		"$_r" "$@" > "$LOG/ruby-$_tag.out" 2>&1
 		_rc=$?
+		_out=$(grep -av '^\[EDEN-UNIMPL\]' "$LOG/ruby-$_tag.out" | tr -d '\r')
 		echo "B11-RUBY-$_tag $_out"
 		say "RUBY-$_tag-RC=$_rc"
 		if [ "$CHECK" = 1 ]; then
