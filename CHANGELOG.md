@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — F18 gate PASS: framework re-export topology (AppKit -> Foundation/ApplicationServices, QuartzCore -> libobjc); compat_audit weighted gaps AppKit 33771->11244, Cocoa absent->11323
+
 ## 2026-12-13 — Fleet wrap-up: notes single store + protocol, STATE handoff for Mac mini, lane branches folded and removed
 
 ## 2026-12-13 — Fleet wrap: gates PASS C29 (libSystem exports 28/28), F14 (offscreen 31/31), W7 (SkyLight display/window/events 41/41), W8 (IOSurface cross-process); WIP folded: B11, B14, F15, F16, K5 (guest runs pending)

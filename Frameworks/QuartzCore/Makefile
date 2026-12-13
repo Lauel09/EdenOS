@@ -83,7 +83,8 @@ LDFLAGS+= -F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 	-framework OpenGL -framework CoreGraphics -framework Onyx2D \
 	-framework IOSurface -framework SkyLight \
-	-framework Foundation -framework CoreFoundation -lobjc -lSystem
+	-framework Foundation -framework CoreFoundation -Wl,-reexport-lobjc -lSystem
+LDFLAGS+= -Wl,-current_version,1193.18.35 -Wl,-compatibility_version,1.2
 
 fmwk-install-hook:
 .for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/

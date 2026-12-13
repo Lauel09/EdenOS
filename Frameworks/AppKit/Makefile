@@ -590,12 +590,14 @@ CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${ROOT_SOURCE_DIR}/Libraries/zlib \
 	-D_BuildingFramework -DFREETYPE_PRESENT -pthread
 
-# LC versions per SDK AppKit.tbd (MacOSX26.2.sdk): cur 2685.30.107 compat 45.
-LDFLAGS = -pthread -F${SYSROOT_DIR}/System/Library/Frameworks -framework Foundation -framework CoreFoundation \
+# LC versions per SDK AppKit.tbd: cur 2685.10.108 compat 45.  Re-exports
+# Foundation and ApplicationServices as the host AppKit does (dyld_info).
+LDFLAGS = -pthread -F${SYSROOT_DIR}/System/Library/Frameworks -Wl,-reexport_framework,Foundation -framework CoreFoundation \
     -framework CoreGraphics -framework CoreText -framework CoreData \
     -framework QuartzCore -framework OpenGL -framework Onyx2D \
 	-lfontconfig -lxml2 ${SYSROOT_DIR}/usr/lib/libiconv.2.dylib ${SYSROOT_DIR}/usr/lib/liblzma.5.dylib -lz -lobjc -lSystem \
-	-Wl,-current_version,2685.30.107 -Wl,-compatibility_version,45
+	-Wl,-current_version,2685.10.108 -Wl,-compatibility_version,45 \
+	-Wl,-reexport_framework,ApplicationServices
 
 # fontconfig is linked statically (libfontconfig.a, built by
 # Frameworks/CoreText/fontconfig).  Not available yet: an OpenGL implementation, and CGSOrderedWindowNumbers (declared extern in
