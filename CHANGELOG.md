@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — B15 gate PASS: BSD sockets + resolver parity (76-line host-vs-guest probe; /etc/services staged in image/boot paths; IP_DONTFRAG gap handed to K5)
+
 ## 2026-12-14 — F18 gate PASS: framework re-export topology (AppKit -> Foundation/ApplicationServices, QuartzCore -> libobjc); compat_audit weighted gaps AppKit 33771->11244, Cocoa absent->11323
 
 ## 2026-12-13 — Fleet wrap-up: notes single store + protocol, STATE handoff for Mac mini, lane branches folded and removed

@@ -795,7 +795,7 @@ if [ "$USE_ROOT" = 1 ]; then
         # D12: user and group databases (getpwuid() for NSHomeDirectory etc.).
         # X4: /etc/hosts (Apple's exact file) so getaddrinfo("localhost")
         # resolves via libsystem_info's file_module (/etc/hosts) on the guest.
-        for f in master.passwd passwd group hosts; do
+        for f in master.passwd passwd group hosts services; do
             [ -f "$ROOT/BSD/etc/$f" ] && cp -f "$ROOT/BSD/etc/$f" "$ROOT_STAGE/private/etc/$f"
         done
         chmod 600 "$ROOT_STAGE/private/etc/master.passwd" 2>/dev/null || true
