@@ -1,0 +1,140 @@
+INTERP-BEGIN
+CASE-BEGIN zsh-basic
+| hello-zsh
+CASE-END zsh-basic rc=0
+CASE-BEGIN zsh-arith
+| sum=10
+CASE-END zsh-arith rc=0
+CASE-BEGIN zsh-string
+| a-b-c
+| 5
+CASE-END zsh-string rc=0
+CASE-BEGIN zsh-job
+| bgdone
+CASE-END zsh-job rc=0
+CASE-BEGIN zsh-exit
+| out-zsh
+CASE-END zsh-exit rc=7
+CASE-BEGIN bash-basic
+| hello-bash
+|ERR| err-bash
+CASE-END bash-basic rc=4
+CASE-BEGIN bash-arith
+| sum=10
+CASE-END bash-arith rc=0
+CASE-BEGIN bash-pipe
+| a b 
+CASE-END bash-pipe rc=0
+CASE-BEGIN bash-job
+| rc=0
+CASE-END bash-job rc=0
+CASE-BEGIN bash-trap
+| body
+| trapped
+CASE-END bash-trap rc=0
+CASE-BEGIN awk-fields
+| y
+| b
+CASE-END awk-fields rc=0
+CASE-BEGIN awk-compute
+| 6
+CASE-END awk-compute rc=0
+CASE-BEGIN awk-func
+| 81
+CASE-END awk-func rc=0
+CASE-BEGIN awk-regex
+| banana
+CASE-END awk-regex rc=0
+CASE-BEGIN perl-basic
+| 2,4,6
+CASE-END perl-basic rc=0
+CASE-BEGIN perl-sub
+| aXbX
+CASE-END perl-sub rc=0
+CASE-BEGIN perl-exit
+| per-out
+CASE-END perl-exit rc=3
+CASE-BEGIN perl-read
+| L:alpha one
+| L:beta two
+| L:gamma three
+CASE-END perl-read rc=0
+CASE-BEGIN sqlite-mem
+| 42
+CASE-END sqlite-mem rc=0
+CASE-BEGIN sqlite-agg
+| 7|2
+CASE-END sqlite-agg rc=0
+CASE-BEGIN sqlite-file
+| 7
+CASE-END sqlite-file rc=0
+CASE-BEGIN bsdtar-list
+| f.txt
+| sub/g.txt
+CASE-END bsdtar-list rc=0
+CASE-BEGIN bsdtar-extract
+| alpha one
+| beta two
+| gamma three
+| x y z
+CASE-END bsdtar-extract rc=0
+CASE-BEGIN bsdtar-gzip
+| f.txt
+CASE-END bsdtar-gzip rc=0
+CASE-BEGIN vim-sub
+| rc=0
+| alpha 1
+| beta two
+| gamma three
+CASE-END vim-sub rc=0
+CASE-BEGIN vim-lines
+| rc=0
+| alpha one
+| gamma three
+| added
+CASE-END vim-lines rc=0
+CASE-BEGIN vim-version
+| VIM - Vi IMproved 9.1 (2024 Jan 02, compiled Jan 16 2026 08:21:37)
+| macOS version - arm64
+CASE-END vim-version rc=0
+CASE-BEGIN bash-signal
+| got-term
+| after
+CASE-END bash-signal rc=0
+CASE-BEGIN perl-signal
+| perl-term
+| after
+CASE-END perl-signal rc=0
+CASE-BEGIN perl-system
+| sys-ok
+| rc=0
+CASE-END perl-system rc=0
+CASE-BEGIN awk-getline
+| alpha one
+| beta two
+| gamma three
+CASE-END awk-getline rc=0
+CASE-BEGIN bsdtar-stdin
+| f.txt
+CASE-END bsdtar-stdin rc=0
+CASE-BEGIN zsh-procsub
+| inner
+CASE-END zsh-procsub rc=0
+CASE-BEGIN perl-mod-strict
+| strict=42
+CASE-END perl-mod-strict rc=0
+CASE-BEGIN perl-mod-filespec
+| |/a/b/|c.txt
+| a/b/c.txt
+| /a/b/../c
+CASE-END perl-mod-filespec rc=0
+CASE-BEGIN perl-mod-dumper
+| $VAR1 = [
+|           1,
+|           'x',
+|           {
+|             'k' => 42
+|           }
+|         ];
+CASE-END perl-mod-dumper rc=0
+INTERP-END

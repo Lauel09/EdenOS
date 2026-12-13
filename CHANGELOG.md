@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — C27 gate PASS: corpus set runs from macOS system paths on the arm64 guest (139/139 CLI + 36/36 interpreter cases match host; macbuild stages the set)
+
 ## 2026-12-13 — C26 gate PASS: CORPUS-CLI-100 (Phase 1 exit) 139/139 CLI + 33/33 interpreter cases identical host vs arm64 guest (baseline + overlay; libperl and magic.mgc still overlay-only)
 
 ## 2026-12-13 — C25 gate PASS: libSystem differential probe 9/9 markers in guest (open diffs: neon_fp16, x86 hw.optional errno for K3; clonefile ENOTSUP on HFS+)

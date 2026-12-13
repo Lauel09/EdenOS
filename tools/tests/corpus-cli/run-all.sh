@@ -111,10 +111,62 @@ compare_guest() {
 	fi
 	exit "$rc"
 }
+
+system_host() {
+	mkdir -p "$OUT"
+	C27_FARM=/tmp/c27farm C27_WORK=/tmp/c27-system-work sh tools/tests/corpus-cli/run-system.sh > "$OUT/system.host.txt" 2> "$OUT/system.host.err"
+	split_system "$OUT/system.host.txt"
+	echo "system host cases=$(grep -c '^CASE-BEGIN' "$OUT/system.host.txt") cli=$OUT/system-cli.host.txt interp=$OUT/system-interp.host.txt"
+}
+split_system() {
+	python3 - "$1" "$OUT/system-cli.host.txt" "$OUT/system-interp.host.txt" <<'PYEOF'
+import sys
+src, cli_out, interp_out = sys.argv[1], sys.argv[2], sys.argv[3]
+lines = open(src, errors="replace").read().split("\n")
+cli, interp, cur = [], [], None
+for line in lines:
+    if line == "CORPUS-BEGIN":
+        cur = cli; cur.append(line); continue
+    if line == "CORPUS-END":
+        if cur is cli: cur.append(line)
+        cur = None; continue
+    if line == "INTERP-BEGIN":
+        cur = interp; cur.append(line); continue
+    if line == "INTERP-END":
+        if cur is interp: cur.append(line)
+        cur = None; continue
+    if cur is not None:
+        cur.append(line)
+open(cli_out, "w").write("\n".join(cli) + "\n")
+open(interp_out, "w").write("\n".join(interp) + "\n")
+print("SPLIT cli cases=%d interp cases=%d" % (cli.count("CASE-BEGIN") if False else sum(1 for l in cli if l.startswith("CASE-BEGIN")), sum(1 for l in interp if l.startswith("CASE-BEGIN"))))
+PYEOF
+}
+system_compare() {
+	SERIAL=${1:?"usage: run-all.sh system-compare <serial.log>"}
+	mkdir -p "$OUT"
+	if [ ! -f "$OUT/system.host.txt" ]; then
+		system_host
+	fi
+	extract "$SERIAL"
+	rc=0
+	echo "== system corpus-cli guest vs host =="
+	if python3 tools/tests/corpus-cli/compare.py "$OUT/system-cli.host.txt" "$OUT/guest-cli.txt" > "$OUT/system-compare-cli.txt"; then cat "$OUT/system-compare-cli.txt"; else cat "$OUT/system-compare-cli.txt"; rc=1; fi
+	echo "== system corpus-interp guest vs host =="
+	if python3 tools/tests/corpus-interp/compare.py "$OUT/system-interp.host.txt" "$OUT/guest-interp.txt" > "$OUT/system-compare-interp.txt"; then cat "$OUT/system-compare-interp.txt"; else cat "$OUT/system-compare-interp.txt"; rc=1; fi
+	if [ "$rc" -eq 0 ]; then
+		echo "C27-COMPARE PASS"
+	else
+		echo "C27-COMPARE FAIL"
+	fi
+	exit "$rc"
+}
 case "$MODE" in
 	host) host_run ;;
 	stage) stage_guest ;;
 	compare) compare_guest "${2:-}" ;;
 	all) host_run; compare_guest "${2:-}" ;;
+	system) system_host ;;
+	system-compare) system_compare "${2:-}" ;;
 	*) echo "usage: run-all.sh [host|stage|compare <serial.log>|all <serial.log>]" >&2; exit 2 ;;
 esac

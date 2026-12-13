@@ -337,6 +337,11 @@ fi
 elapsed=$(( $(date +%s) - start ))
 if [ "$rc" = 0 ]; then
     record_stage "$STAGE"
+    if [ "$STAGE" = BSD ] || [ "$STAGE" = world ]; then
+        _sr=${SYSROOT_DIR:-$BUILD_DIR/sysroot}
+        [ "$ARCH" = arm64 ] && _sr=$_ARM64_SYSROOT
+        [ -x "$ROOT/tools/tests/C27-stage.sh" ] && sh "$ROOT/tools/tests/C27-stage.sh" "$_sr" "$ARCH" --corpus >> "$LOG" 2>&1 || true
+    fi
     step "bmake $STAGE succeeded in ${elapsed}s"
     [ "$STAGE" = world ] && printf '  artifacts under %s\n' "$BUILD_DIR"
     exit 0
