@@ -519,8 +519,7 @@ xpc_create_with_format(const char *format, ...)
 	return obj;
 }
 
-/* ---- shmem (layout mirrors d7_exports.c) ---- */
-struct c3_shmem { void *region; size_t length; };
+/* ---- shmem (layout in xpc_internal.h) ---- */
 extern xpc_object_t xpc_shmem_create(void *, size_t);
 
 xpc_object_t
@@ -533,10 +532,10 @@ size_t
 xpc_shmem_get_length(xpc_object_t object)
 {
 	struct xpc_object *xo = object;
-	struct c3_shmem *sh;
+	struct xpc_shmem_state *sh;
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_SHMEM)
 		return 0;
-	sh = (struct c3_shmem *)xo->xo_u.ptr;
+	sh = (struct xpc_shmem_state *)xo->xo_u.ptr;
 	return sh ? sh->length : 0;
 }
 

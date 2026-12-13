@@ -34,7 +34,10 @@ const char *const xpc_error_key_description_value
  * getters work on them, as on macOS).  Each holds one pair, XPCErrorDescription -> string, with
  * its TAILQ links spelled out.
  */
+extern void *OBJC_CLASS_$_OS_xpc_object __asm__("_OBJC_CLASS_$_OS_xpc_object");
+
 #define IMMORTAL_HDR(type, size) \
+	.isa = &OBJC_CLASS_$_OS_xpc_object, \
 	.xo_xpc_type = (type), .xo_flags = _XPC_IMMORTAL, .xo_refcnt = 1, \
 	.xo_size = (size)
 

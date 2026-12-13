@@ -257,27 +257,6 @@ xpc_pipe_create_from_port(mach_port_t port, uint64_t flags)
     return handle;
 }
 
-static xpc_object_t
-xpc_pipe_merged_message(xpc_object_t msg, xpc_object_t aux)
-{
-    xpc_object_t copy;
-
-    if (aux == NULL || xpc_get_type(aux) != XPC_TYPE_DICTIONARY)
-        return msg;
-    copy = xpc_dictionary_create(NULL, NULL, 0);
-    if (copy == NULL)
-        return msg;
-    xpc_dictionary_apply(msg, ^bool(const char *k, xpc_object_t v) {
-        xpc_dictionary_set_value(copy, k, v);
-        return true;
-    });
-    xpc_dictionary_apply(aux, ^bool(const char *k, xpc_object_t v) {
-        xpc_dictionary_set_value(copy, k, v);
-        return true;
-    });
-    return copy;
-}
-
 int
 _xpc_pipe_interface_routine(xpc_pipe_t pipe, uint64_t routine, xpc_object_t msg,
     xpc_object_t *reply, uint64_t flags)
@@ -447,11 +426,16 @@ xpc_pipe_try_receive(mach_port_t ipc_port_set, xpc_object_t *request,
 					}
 					((struct xpc_object *)obj)->xo_flags |= _XPC_FROM_WIRE;
 					((struct xpc_object *)obj)->xo_wire_id = fh->id;
+					if (g_pipe_remote != MACH_PORT_NULL) {
+						mach_port_deallocate(mach_task_self(), g_pipe_remote);
+						g_pipe_remote = MACH_PORT_NULL;
+					}
 					g_pipe_remote = req->msgh_remote_port;
 					g_pipe_local = req->msgh_local_port;
 					*request = obj;
 					*recvp = req->msgh_local_port;
-					mach_msg_destroy(req);
+					/* Keep msgh_remote_port (moved to g_pipe_remote) and descriptor
+					 * ports (moved to obj); only skip mach_msg_destroy on unpack success. */
 					ret = 0;
 					goto out;
 				}
@@ -500,13 +484,15 @@ out:
 int
 xpc_pipe_routine_reply(xpc_object_t reply)
 {
+	int rc;
+
 	if (reply == NULL || g_pipe_remote == MACH_PORT_NULL)
 		return EPIPE;
-	if (xpc_pipe_send(reply, ((struct xpc_object *)reply)->xo_wire_id,
-	    (xpc_port_t)g_pipe_local, (xpc_port_t)g_pipe_remote) != 0)
-		return EPIPE;
+	rc = xpc_pipe_send(reply, ((struct xpc_object *)reply)->xo_wire_id,
+	    (xpc_port_t)g_pipe_local, (xpc_port_t)g_pipe_remote);
+	mach_port_deallocate(mach_task_self(), g_pipe_remote);
 	g_pipe_remote = MACH_PORT_NULL;
-	return 0;
+	return rc != 0 ? EPIPE : 0;
 }
 
 /*

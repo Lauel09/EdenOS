@@ -28,7 +28,11 @@
 
 #include <sys/types.h>
 #include <string.h>
+#ifdef __MACH__
+#include <mach/mach.h>
 #include <mach/message.h>
+#include <sys/fileport.h>
+#endif
 #include "../eden_unimpl.h"
 #include "xpc/xpc.h"
 #include "xpc_internal.h"
@@ -119,6 +123,24 @@ mpack2xpc_extension_r(int8_t type, const char *data, size_t len,
 
 	if (xo != NULL)
 		return (xo);
+	if (type == XPC_MPACK_EXT_SHMEM) {
+		struct { uint64_t idx; uint64_t length; } sh_wire;
+		if (len != sizeof(sh_wire))
+			return (NULL);
+		memcpy(&sh_wire, data, sizeof(sh_wire));
+		if (next == NULL || sh_wire.idx != *next || sh_wire.idx >= nres)
+			return (NULL);
+		(*next)++;
+		struct xpc_shmem_state *sh = calloc(1, sizeof(*sh));
+		if (sh == NULL)
+			return (NULL);
+		sh->length = (size_t)sh_wire.length;
+#ifdef __MACH__
+		sh->port = res[sh_wire.idx].xr_port;
+#endif
+		val.ptr = (uintptr_t)sh;
+		return (_xpc_prim_create(_XPC_TYPE_SHMEM, val, sizeof(*sh)));
+	}
 	switch (type) {
 	case XPC_MPACK_EXT_ENDPOINT:
 	case XPC_MPACK_EXT_MACH_SEND:
@@ -134,7 +156,15 @@ mpack2xpc_extension_r(int8_t type, const char *data, size_t len,
 	if (idx < 0) {
 		EDEN_UNIMPL_LOG("libxpc", xpc_mpack_resource_missing);
 	} else if (type == XPC_MPACK_EXT_FD) {
-		val.fd = res[idx].xr_fd;
+		if (res[idx].xr_type == XPC_RESOURCE_FD) {
+			val.fd = res[idx].xr_fd;
+		} else {
+#ifdef __MACH__
+			val.fd = fileport_makefd(res[idx].xr_port);
+			if (res[idx].xr_port != MACH_PORT_NULL)
+				mach_port_deallocate(mach_task_self(), res[idx].xr_port);
+#endif
+		}
 	} else {
 #ifdef __MACH__
 		val.port = res[idx].xr_port;
@@ -318,6 +348,26 @@ xpc2mpack_r(mpack_writer_t *writer, xpc_object_t obj,
 		xpc2mpack_resource(writer, XPC_MPACK_EXT_FD,
 		    XPC_RESOURCE_FD, 0, 0, xotmp->xo_fd, list);
 		break;
+
+	case _XPC_TYPE_SHMEM: {
+		struct xpc_shmem_state *sh = (struct xpc_shmem_state *)xotmp->xo_u.ptr;
+#ifdef __MACH__
+		if (sh != NULL && sh->port != MACH_PORT_NULL) {
+			struct { uint64_t idx; uint64_t length; } sh_wire = { 0, (uint64_t)sh->length };
+			if (list != NULL) {
+				int ri = xpc_resource_list_add(list, XPC_RESOURCE_PORT,
+				    MACH_MSG_TYPE_COPY_SEND, sh->port, 0);
+				if (ri >= 0)
+					sh_wire.idx = (uint64_t)ri;
+			}
+			mpack_write_ext(writer, XPC_MPACK_EXT_SHMEM,
+			    (const char *)&sh_wire, sizeof(sh_wire));
+			break;
+		}
+#endif
+		mpack_write_nil(writer);
+		break;
+	}
 
 	case _XPC_TYPE_NULL:
 		mpack_write_nil(writer);
@@ -736,12 +786,6 @@ xpc_dictionary_apply(xpc_object_t xdict, xpc_dictionary_applier_t applier)
 	}
 
 	return (true);
-}
-
-xpc_object_t
-xpc_create_from_plist(uint8_t *buf, size_t length)
-{
-    return NULL; /* FIXME: stub */
 }
 
 int

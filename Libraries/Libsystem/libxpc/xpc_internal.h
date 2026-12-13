@@ -93,6 +93,7 @@
 #define XPC_MPACK_EXT_MACH_SEND_ONCE	6
 #define XPC_MPACK_EXT_MACH_RECV	7
 #define XPC_MPACK_EXT_FD	8
+#define XPC_MPACK_EXT_SHMEM	9
 #define	XPC_PROTOCOL_VERSION	1
 
 struct xpc_object;
@@ -150,6 +151,7 @@ struct xpc_frame_header {
 #define XPC_CONNECTION_ERROR_SENT	(1ULL << 60)
 #define XPC_CONNECTION_SEND_ERROR_SENT	(1ULL << 59)
 struct xpc_object {
+	void *			isa;
 	uint8_t			xo_xpc_type;
 	uint16_t		xo_flags;
 	volatile _Atomic(uint32_t)	xo_refcnt;
@@ -216,6 +218,14 @@ struct xpc_connection {
 	struct xpc_connection *	xc_listener;
 	TAILQ_HEAD(, xpc_connection) xc_clients;
 	TAILQ_ENTRY(xpc_connection) xc_client_link;
+};
+
+struct xpc_shmem_state {
+	void *region;
+	size_t length;
+#ifdef __MACH__
+	mach_port_t port;
+#endif
 };
 
 struct xpc_resource {

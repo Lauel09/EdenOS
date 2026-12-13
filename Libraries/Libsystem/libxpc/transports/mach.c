@@ -34,6 +34,7 @@
 #include <mach/notify.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/fileport.h>
 #include <stdbool.h>
 #include <xpc/xpc.h>
 #include <servers/bootstrap.h>
@@ -176,11 +177,10 @@ mach_send(xpc_port_t local, xpc_port_t remote, void *buf, size_t len,
 	dst = (mach_port_t)remote;
 
 	for (i = 0; i < nres; i++) {
-		if (res[i].xr_type == XPC_RESOURCE_PORT)
+		if (res[i].xr_type == XPC_RESOURCE_PORT ||
+		    res[i].xr_type == XPC_RESOURCE_FD)
 			nports++;
 		else {
-			/* Mach messages cannot carry fds; fail loudly
-			 * instead of silently dropping the value. */
 			debugf("mach transport: unsupported resource type %d", res[i].xr_type);
 			errno = EOPNOTSUPP;
 			return (-1);
@@ -220,8 +220,24 @@ mach_send(xpc_port_t local, xpc_port_t remote, void *buf, size_t len,
 	cpx->body.msgh_descriptor_count = nports;
 	for (i = 0; i < nres; i++) {
 		mach_msg_port_descriptor_t *d = &cpx->descs[i];
-		d->name = res[i].xr_port;
-		d->disposition = (mach_msg_type_name_t)res[i].xr_disp;
+		if (res[i].xr_type == XPC_RESOURCE_FD) {
+			fileport_t fp = MACH_PORT_NULL;
+			if (fileport_makeport(res[i].xr_fd, &fp) != 0) {
+				for (size_t j = 0; j < i; j++) {
+					if (res[j].xr_type == XPC_RESOURCE_FD &&
+					    cpx->descs[j].name != MACH_PORT_NULL)
+						mach_port_deallocate(mach_task_self(), cpx->descs[j].name);
+				}
+				free(cpx);
+				errno = EBADF;
+				return (-1);
+			}
+			d->name = fp;
+			d->disposition = MACH_MSG_TYPE_MOVE_SEND;
+		} else {
+			d->name = res[i].xr_port;
+			d->disposition = (mach_msg_type_name_t)res[i].xr_disp;
+		}
 		d->type = MACH_MSG_PORT_DESCRIPTOR;
 	}
 	memcpy((char *)&cpx->descs[nports], buf, len);

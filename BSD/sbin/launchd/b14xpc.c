@@ -89,34 +89,34 @@ b14_log_obj(xpc_object_t obj, int depth, const char *key)
 	memset(indent, ' ', sizeof(indent));
 	indent[n] = '\0';
 	if (obj == NULL) {
-		b14_console_log( "B14PIPE %s%s=NULL", indent, key ? key : "");
+		b14_console_log( "B14PIPE %s%s=NULL\n", indent, key ? key : "");
 		return;
 	}
 	xpc_type_t type = xpc_get_type(obj);
 	if (type == XPC_TYPE_DICTIONARY) {
-		b14_console_log( "B14PIPE %s%s DICT", indent, key ? key : "");
+		b14_console_log( "B14PIPE %s%s DICT\n", indent, key ? key : "");
 		xpc_dictionary_apply(obj, ^bool(const char *k, xpc_object_t v) {
 			b14_log_obj(v, depth + 1, k);
 			return true;
 		});
 	} else if (type == XPC_TYPE_ARRAY) {
-		b14_console_log( "B14PIPE %s%s ARRAY[%zu]", indent, key ? key : "", xpc_array_get_count(obj));
+		b14_console_log( "B14PIPE %s%s ARRAY[%zu]\n", indent, key ? key : "", xpc_array_get_count(obj));
 		xpc_array_apply(obj, ^bool(size_t i, xpc_object_t v) {
 			b14_log_obj(v, depth + 1, "");
 			return true;
 		});
 	} else if (type == XPC_TYPE_STRING) {
-		b14_console_log( "B14PIPE %s%s STR=%s", indent, key ? key : "", xpc_string_get_string_ptr(obj));
+		b14_console_log( "B14PIPE %s%s STR=%s\n", indent, key ? key : "", xpc_string_get_string_ptr(obj));
 	} else if (type == XPC_TYPE_INT64) {
-		b14_console_log( "B14PIPE %s%s I64=%lld", indent, key ? key : "", (long long)xpc_int64_get_value(obj));
+		b14_console_log( "B14PIPE %s%s I64=%lld\n", indent, key ? key : "", (long long)xpc_int64_get_value(obj));
 	} else if (type == XPC_TYPE_UINT64) {
-		b14_console_log( "B14PIPE %s%s U64=%llu", indent, key ? key : "", (unsigned long long)xpc_uint64_get_value(obj));
+		b14_console_log( "B14PIPE %s%s U64=%llu\n", indent, key ? key : "", (unsigned long long)xpc_uint64_get_value(obj));
 	} else if (type == XPC_TYPE_BOOL) {
-		b14_console_log( "B14PIPE %s%s BOOL=%d", indent, key ? key : "", xpc_bool_get_value(obj));
+		b14_console_log( "B14PIPE %s%s BOOL=%d\n", indent, key ? key : "", xpc_bool_get_value(obj));
 	} else if (type == XPC_TYPE_DATA) {
-		b14_console_log( "B14PIPE %s%s DATA len=%zu", indent, key ? key : "", xpc_data_get_length(obj));
+		b14_console_log( "B14PIPE %s%s DATA len=%zu\n", indent, key ? key : "", xpc_data_get_length(obj));
 	} else {
-		b14_console_log( "B14PIPE %s%s TYPE=%p", indent, key ? key : "", (void *)type);
+		b14_console_log( "B14PIPE %s%s TYPE=%p\n", indent, key ? key : "", (void *)type);
 	}
 }
 
@@ -127,11 +127,11 @@ eden_launchd_pipe_demux(mach_port_t port, xpc_object_t request, xpc_object_t *re
 	audit_token_t token;
 	memset(&token, 0, sizeof(token));
 	xpc_dictionary_get_audit_token(request, &token);
-	b14_console_log( "B14PIPE client pid=%u uid=%u gid=%u msg:", token.val[5], token.val[1], token.val[2]);
+	b14_console_log( "B14PIPE client pid=%u uid=%u gid=%u msg:\n", token.val[5], token.val[1], token.val[2]);
 	b14_log_obj(request, 1, NULL);
 	xpc_object_t r = xpc_dictionary_create_reply(request);
 	if (r != NULL) {
-		xpc_dictionary_set_uint64(r, "error", 22);
+		xpc_dictionary_set_int64(r, "error", 22);
 		*reply = r;
 	}
 	return true;

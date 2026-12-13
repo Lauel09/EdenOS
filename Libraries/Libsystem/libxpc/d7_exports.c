@@ -66,27 +66,39 @@ xpc_pointer_get_value(xpc_object_t xpo)
 	return (void *)xo->xo_u.ptr;
 }
 
-/* Batch 8: xpc_shmem_create/map (host probe D7-probe8.c).  The host returns
- * an opaque shmem object; xpc_shmem_map yields the byte length and the
- * original region pointer (same contents, no copy). */
-struct d7_shmem {
-	void *region;
-	size_t length;
-};
+#ifdef __MACH__
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <mach/vm_map.h>
+#endif
 
+/* Batch 8: xpc_shmem_create/map (host probe D7-probe8.c).  Creates a Mach
+ * memory entry when possible so xpc_shmem travels across Mach IPC; falls back
+ * to local copy if the region is not page-aligned. */
 void *
 xpc_shmem_create(void *region, size_t length)
 {
-	struct d7_shmem *sh;
+	struct xpc_shmem_state *sh;
 	xpc_u val;
 
 	if (region == NULL)
 		return NULL;
-	sh = malloc(sizeof(*sh));
+	sh = calloc(1, sizeof(*sh));
 	if (sh == NULL)
 		return NULL;
 	sh->region = region;
 	sh->length = length;
+#ifdef __MACH__
+	sh->port = MACH_PORT_NULL;
+	if (length > 0) {
+		memory_object_size_t sz = (memory_object_size_t)length;
+		if (mach_make_memory_entry_64(mach_task_self(), &sz,
+		    (memory_object_offset_t)(uintptr_t)region,
+		    VM_PROT_READ | VM_PROT_WRITE, &sh->port,
+		    MACH_PORT_NULL) != KERN_SUCCESS)
+			sh->port = MACH_PORT_NULL;
+	}
+#endif
 	val.ptr = (uintptr_t)sh;
 	return _xpc_prim_create(_XPC_TYPE_SHMEM, val, sizeof(*sh));
 }
@@ -95,15 +107,27 @@ size_t
 xpc_shmem_map(void *object, void **region)
 {
 	struct xpc_object *xo = object;
-	struct d7_shmem *sh;
+	struct xpc_shmem_state *sh;
 
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_SHMEM || region == NULL)
 		return 0;
-	sh = (struct d7_shmem *)xo->xo_u.ptr;
+	sh = (struct xpc_shmem_state *)xo->xo_u.ptr;
 	if (sh == NULL)
 		return 0;
-	/* Host probe: xpc_shmem_map returns a *different* address with the same
-	 * contents (and the byte length as its return value). */
+#ifdef __MACH__
+	if (sh->port != MACH_PORT_NULL && sh->length > 0) {
+		mach_vm_address_t addr = 0;
+		if (mach_vm_map(mach_task_self(), &addr,
+		    (mach_vm_size_t)sh->length, 0, VM_FLAGS_ANYWHERE,
+		    sh->port, 0, FALSE, VM_PROT_READ | VM_PROT_WRITE,
+		    VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_NONE) == KERN_SUCCESS) {
+			*region = (void *)(uintptr_t)addr;
+			return sh->length;
+		}
+	}
+#endif
+	if (sh->region == NULL)
+		return 0;
 	void *mapped = malloc(sh->length);
 	if (mapped == NULL)
 		return 0;
@@ -156,14 +180,6 @@ xpc_create_from_serialization(const void *data, size_t length, void *error)
 	(void)data;
 	(void)length;
 	(void)error;
-	return NULL;
-}
-
-void *
-xpc_create_from_plist_with_string_cache(void *plist, void *cache)
-{
-	(void)plist;
-	(void)cache;
 	return NULL;
 }
 

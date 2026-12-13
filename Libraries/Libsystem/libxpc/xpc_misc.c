@@ -152,6 +152,17 @@ xpc_object_destroy(struct xpc_object *xo)
 	if (xo->xo_xpc_type == _XPC_TYPE_ARRAY)
 		xpc_array_destroy(xo);
 
+	if (xo->xo_xpc_type == _XPC_TYPE_SHMEM) {
+		struct xpc_shmem_state *sh = (struct xpc_shmem_state *)xo->xo_u.ptr;
+		if (sh != NULL) {
+#ifdef __MACH__
+			if (sh->port != MACH_PORT_NULL)
+				mach_port_deallocate(mach_task_self(), sh->port);
+#endif
+			free(sh);
+		}
+	}
+
 	free(xo);
 }
 
