@@ -637,7 +637,7 @@ CFDictionaryRef SecKeyCopyAttributes(SecKeyRef key) {
     return d;
 }
 
-static int alg_hash_code(CFStringRef alg, int *isECDSA, int *isDigest) {
+static int alg_hash_code(CFStringRef alg, int *isECDSA, int *isDigest, int *isPSS) {
     char buf[160];
     if (!alg || CFGetTypeID(alg) != CFStringGetTypeID()) return 0;
     if (!CFStringGetCString(alg, buf, sizeof buf, kCFStringEncodingUTF8)) return 0;
@@ -679,8 +679,8 @@ CFDataRef SecKeyCreateSignature(SecKeyRef key, SecKeyAlgorithm algorithm, CFData
         return NULL;
     }
     struct __SecKey *k = (struct __SecKey *)key;
-    int isEC = 0, isDigest = 0;
-    int code = alg_hash_code(algorithm, &isEC, &isDigest);
+    int isEC = 0, isDigest = 0, isPSS = 0;
+    int code = alg_hash_code(algorithm, &isEC, &isDigest, &isPSS);
     CFIndex hlen = hash_len_for(code);
     if (!code || !hlen) {
         sec_unimpl_once("SecKeyCreateSignature algorithm");
@@ -707,7 +707,9 @@ CFDataRef SecKeyCreateSignature(SecKeyRef key, SecKeyAlgorithm algorithm, CFData
         uint8_t *sig = malloc(k->nLen);
         if (!sig) return NULL;
         CFIndex slen = 0;
-        if (!sec_rsa_pkcs1_sign(k->n, k->nLen, k->d, k->dLen, rsa_hash_code_for(code), hash, hlen, sig, &slen)) {
+        int ok = isPSS ? sec_rsa_pss_sign(k->n, k->nLen, k->d, k->dLen, rsa_hash_code_for(code), hash, hlen, sig, &slen)
+                       : sec_rsa_pkcs1_sign(k->n, k->nLen, k->d, k->dLen, rsa_hash_code_for(code), hash, hlen, sig, &slen);
+        if (!ok) {
             free(sig);
             if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
             return NULL;
@@ -736,8 +738,8 @@ Boolean SecKeyVerifySignature(SecKeyRef key, SecKeyAlgorithm algorithm, CFDataRe
         return false;
     }
     struct __SecKey *k = (struct __SecKey *)key;
-    int isEC = 0, isDigest = 0;
-    int code = alg_hash_code(algorithm, &isEC, &isDigest);
+    int isEC = 0, isDigest = 0, isPSS = 0;
+    int code = alg_hash_code(algorithm, &isEC, &isDigest, &isPSS);
     CFIndex hlen = hash_len_for(code);
     if (!code || !hlen) {
         sec_unimpl_once("SecKeyVerifySignature algorithm");
@@ -757,7 +759,10 @@ Boolean SecKeyVerifySignature(SecKeyRef key, SecKeyAlgorithm algorithm, CFDataRe
     CFIndex siglen = CFDataGetLength(signature);
     if (!isEC) {
         if (k->kind != 1 || !k->n || !k->e) return false;
-        return sec_rsa_pkcs1_verify(k->n, k->nLen, k->e, k->eLen, rsa_hash_code_for(code), hash, hlen, sig, siglen) ? true : false;
+        int ok = isPSS ? sec_rsa_pss_verify(k->n, k->nLen, k->e, k->eLen, rsa_hash_code_for(code), hash, hlen, sig, siglen)
+                       : sec_rsa_pkcs1_verify(k->n, k->nLen, k->e, k->eLen, rsa_hash_code_for(code), hash, hlen, sig, siglen);
+        if (!ok && error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -67808, NULL);
+        return ok ? true : false;
     }
     if (k->kind != 2 || !k->ecX || !k->ecY) return false;
     CFIndex coord = k->ecCoordLen;
@@ -800,5 +805,220 @@ Boolean SecKeyVerifySignature(SecKeyRef key, SecKeyAlgorithm algorithm, CFDataRe
         memcpy(outs[i] + (coord - ilen), p, ilen);
         p = iend;
     }
-    return sec_ecdsa_verify(k->ecCurve, k->ecX, k->ecY, hash, hlen, r, s) ? true : false;
+    Boolean ok = sec_ecdsa_verify(k->ecCurve, k->ecX, k->ecY, hash, hlen, r, s) ? true : false;
+    if (!ok && error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -67808, NULL);
+    return ok;
+}
+
+size_t SecKeyGetBlockSize(SecKeyRef key) {
+    if (!is_key_obj(key)) return 0;
+    struct __SecKey *k = (struct __SecKey *)key;
+    if (k->kind == 1) return (size_t)k->nLen;
+    if (k->kind == 2) return (size_t)(2 * k->ecCoordLen + 8);
+    return 0;
+}
+
+static int rsa_enc_kind(CFStringRef alg, int *hashCode) {
+    char buf[160];
+    *hashCode = 0;
+    if (!alg || CFGetTypeID(alg) != CFStringGetTypeID()) return 0;
+    if (!CFStringGetCString(alg, buf, sizeof buf, kCFStringEncodingUTF8)) return 0;
+    if (strncmp(buf, "algid:encrypt:RSA:", 18) != 0) return 0;
+    if (strstr(buf, ":PKCS1")) return 1;
+    if (!strstr(buf, ":OAEP")) return 0;
+    if (strstr(buf, "SHA512")) *hashCode = SEC_HASH_SHA512;
+    else if (strstr(buf, "SHA384")) *hashCode = SEC_HASH_SHA384;
+    else if (strstr(buf, "SHA256")) *hashCode = SEC_HASH_SHA256;
+    else if (strstr(buf, "SHA224")) *hashCode = HASH_SHA224_CODE;
+    else *hashCode = SEC_HASH_SHA1;
+    return 2;
+}
+
+Boolean SecKeyIsAlgorithmSupported(SecKeyRef key, SecKeyOperationType operation, SecKeyAlgorithm algorithm) {
+    if (!is_key_obj(key) || !algorithm || CFGetTypeID(algorithm) != CFStringGetTypeID()) return false;
+    struct __SecKey *k = (struct __SecKey *)key;
+    int isEC = 0, isDigest = 0, isPSS = 0, eh = 0;
+    int code = alg_hash_code(algorithm, &isEC, &isDigest, &isPSS);
+    int enc = rsa_enc_kind(algorithm, &eh);
+    if (k->kind == 1) {
+        switch (operation) {
+            case kSecKeyOperationTypeSign: return !isEC && code != 0 && k->d != NULL;
+            case kSecKeyOperationTypeVerify: return !isEC && code != 0;
+            case kSecKeyOperationTypeEncrypt: return !isEC && enc != 0 && k->keyClass == 0;
+            case kSecKeyOperationTypeDecrypt: return !isEC && enc != 0;
+            default: return false;
+        }
+    }
+    if (k->kind == 2) {
+        if (operation == kSecKeyOperationTypeSign) return k->ecPriv && isEC && code != 0;
+        if (operation == kSecKeyOperationTypeVerify) return isEC && code != 0;
+        return false;
+    }
+    return false;
+}
+
+static int mgf1(int code, const uint8_t *seed, CFIndex seedLen, uint8_t *out, CFIndex outLen) {
+    uint8_t h[64], cnt[4];
+    CFIndex hlen = hash_len_for(code);
+    if (!hlen || seedLen < 0 || outLen < 0) return 0;
+    uint8_t *buf = malloc((size_t)seedLen + 4);
+    if (!buf) return 0;
+    memcpy(buf, seed, (size_t)seedLen);
+    CFIndex done = 0;
+    for (uint32_t i = 0; done < outLen; i++) {
+        cnt[0] = (uint8_t)(i >> 24); cnt[1] = (uint8_t)(i >> 16); cnt[2] = (uint8_t)(i >> 8); cnt[3] = (uint8_t)i;
+        memcpy(buf + seedLen, cnt, 4);
+        if (!hash_data(code, buf, seedLen + 4, h)) { free(buf); return 0; }
+        CFIndex n = outLen - done < hlen ? outLen - done : hlen;
+        memcpy(out + done, h, (size_t)n);
+        done += n;
+    }
+    free(buf);
+    return 1;
+}
+
+static int mgf1_xor(int code, const uint8_t *seed, CFIndex seedLen, uint8_t *data, CFIndex dataLen) {
+    uint8_t h[64], cnt[4];
+    CFIndex hlen = hash_len_for(code);
+    if (!hlen || seedLen < 0 || dataLen < 0) return 0;
+    uint8_t *buf = malloc((size_t)seedLen + 4);
+    if (!buf) return 0;
+    memcpy(buf, seed, (size_t)seedLen);
+    CFIndex done = 0;
+    for (uint32_t i = 0; done < dataLen; i++) {
+        cnt[0] = (uint8_t)(i >> 24); cnt[1] = (uint8_t)(i >> 16); cnt[2] = (uint8_t)(i >> 8); cnt[3] = (uint8_t)i;
+        memcpy(buf + seedLen, cnt, 4);
+        if (!hash_data(code, buf, seedLen + 4, h)) { free(buf); return 0; }
+        CFIndex n = dataLen - done < hlen ? dataLen - done : hlen;
+        for (CFIndex j = 0; j < n; j++) data[done + j] ^= h[j];
+        done += n;
+    }
+    free(buf);
+    return 1;
+}
+
+static int rsa_pkcs1_enc_pad(const uint8_t *msg, CFIndex mlen, uint8_t *em, CFIndex k) {
+    if (k < 11 || mlen > k - 11) return 0;
+    em[0] = 0x00; em[1] = 0x02;
+    CFIndex pslen = k - mlen - 3;
+    if (SecRandomCopyBytes(NULL, (size_t)pslen, em + 2) != 0) return 0;
+    for (CFIndex i = 0; i < pslen; i++) {
+        while (em[2 + i] == 0) if (SecRandomCopyBytes(NULL, 1, em + 2 + i) != 0) return 0;
+    }
+    em[2 + pslen] = 0x00;
+    memcpy(em + 3 + pslen, msg, (size_t)mlen);
+    return 1;
+}
+
+static int rsa_oaep_enc_pad(int code, const uint8_t *msg, CFIndex mlen, uint8_t *em, CFIndex k) {
+    CFIndex hlen = hash_len_for(code);
+    if (!hlen || k < 2 * hlen + 2 || mlen > k - 2 * hlen - 2) return 0;
+    uint8_t lhash[64], seed[64], seedMask[64];
+    if (!hash_data(code, (const uint8_t *)"", 0, lhash)) return 0;
+    uint8_t *db = em + 1 + hlen;
+    CFIndex dblen = k - hlen - 1;
+    memcpy(db, lhash, (size_t)hlen);
+    CFIndex pslen = k - mlen - 2 * hlen - 2;
+    memset(db + hlen, 0, (size_t)pslen);
+    db[hlen + pslen] = 0x01;
+    memcpy(db + hlen + pslen + 1, msg, (size_t)mlen);
+    if (SecRandomCopyBytes(NULL, (size_t)hlen, seed) != 0) return 0;
+    if (!mgf1_xor(code, seed, hlen, db, dblen)) return 0;
+    if (!mgf1(code, db, dblen, seedMask, hlen)) return 0;
+    for (CFIndex i = 0; i < hlen; i++) em[1 + i] = seed[i] ^ seedMask[i];
+    em[0] = 0x00;
+    return 1;
+}
+
+static int rsa_pkcs1_dec_unpad(uint8_t *em, CFIndex k, uint8_t **msg, CFIndex *mlen) {
+    if (k < 11 || em[0] != 0x00 || em[1] != 0x02) return 0;
+    CFIndex i = 2;
+    while (i < k && em[i] != 0x00) i++;
+    if (i < 10 || i >= k) return 0;
+    *msg = em + i + 1;
+    *mlen = k - i - 1;
+    return 1;
+}
+
+static int rsa_oaep_dec_unpad(int code, uint8_t *em, CFIndex k, uint8_t **msg, CFIndex *mlen) {
+    CFIndex hlen = hash_len_for(code);
+    if (!hlen || k < 2 * hlen + 2 || em[0] != 0x00) return 0;
+    uint8_t lhash[64], seed[64];
+    if (!hash_data(code, (const uint8_t *)"", 0, lhash)) return 0;
+    uint8_t *db = em + 1 + hlen;
+    CFIndex dblen = k - hlen - 1;
+    if (!mgf1(code, db, dblen, seed, hlen)) return 0;
+    for (CFIndex i = 0; i < hlen; i++) seed[i] ^= em[1 + i];
+    if (!mgf1_xor(code, seed, hlen, db, dblen)) return 0;
+    if (memcmp(db, lhash, (size_t)hlen) != 0) return 0;
+    CFIndex i = hlen;
+    while (i < dblen && db[i] == 0) i++;
+    if (i >= dblen || db[i] != 0x01) return 0;
+    *msg = db + i + 1;
+    *mlen = dblen - i - 1;
+    return 1;
+}
+
+CFDataRef SecKeyCreateEncryptedData(SecKeyRef key, SecKeyAlgorithm algorithm, CFDataRef plaintext, CFErrorRef *error) {
+    if (error) *error = NULL;
+    if (!is_key_obj(key) || !plaintext || CFGetTypeID(plaintext) != CFDataGetTypeID()) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        return NULL;
+    }
+    struct __SecKey *k = (struct __SecKey *)key;
+    int hcode = 0;
+    int kind = rsa_enc_kind(algorithm, &hcode);
+    if (!kind || k->kind != 1 || k->keyClass != 0 || !k->n || !k->e) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        return NULL;
+    }
+    CFIndex klen = k->nLen;
+    uint8_t *em = malloc((size_t)klen);
+    uint8_t *ct = malloc((size_t)klen);
+    CFDataRef r = NULL;
+    if (em && ct) {
+        const uint8_t *m = CFDataGetBytePtr(plaintext);
+        CFIndex mlen = CFDataGetLength(plaintext);
+        int ok = kind == 1 ? rsa_pkcs1_enc_pad(m, mlen, em, klen) : rsa_oaep_enc_pad(hcode, m, mlen, em, klen);
+        if (ok) ok = sec_rsa_public_op(k->n, k->nLen, k->e, k->eLen, em, klen, ct, klen);
+        if (ok) r = CFDataCreate(kCFAllocatorDefault, ct, klen);
+    }
+    free(em); free(ct);
+    if (!r && error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+    return r;
+}
+
+CFDataRef SecKeyCreateDecryptedData(SecKeyRef key, SecKeyAlgorithm algorithm, CFDataRef ciphertext, CFErrorRef *error) {
+    if (error) *error = NULL;
+    if (!is_key_obj(key) || !ciphertext || CFGetTypeID(ciphertext) != CFDataGetTypeID()) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        return NULL;
+    }
+    struct __SecKey *k = (struct __SecKey *)key;
+    int hcode = 0;
+    int kind = rsa_enc_kind(algorithm, &hcode);
+    if (!kind || k->kind != 1 || !k->n || (!k->d && !k->e)) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        return NULL;
+    }
+    CFIndex klen = k->nLen;
+    CFIndex clen = CFDataGetLength(ciphertext);
+    if (clen != klen) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        return NULL;
+    }
+    uint8_t *em = malloc((size_t)klen);
+    CFDataRef r = NULL;
+    if (em) {
+        const uint8_t *ct = CFDataGetBytePtr(ciphertext);
+        int ok = k->d ? sec_rsa_private_op(k->n, k->nLen, k->d, k->dLen, ct, clen, em, klen)
+                      : sec_rsa_public_op(k->n, k->nLen, k->e, k->eLen, ct, clen, em, klen);
+        uint8_t *m = NULL;
+        CFIndex mlen = 0;
+        if (ok) ok = kind == 1 ? rsa_pkcs1_dec_unpad(em, klen, &m, &mlen) : rsa_oaep_dec_unpad(hcode, em, klen, &m, &mlen);
+        if (ok) r = CFDataCreate(kCFAllocatorDefault, m, mlen);
+    }
+    free(em);
+    if (!r && error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+    return r;
 }

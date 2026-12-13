@@ -34,6 +34,11 @@ typedef struct __SecTrust *SecTrustRef;
 typedef struct __SecKey *SecKeyRef;
 typedef struct __SecIdentity *SecIdentityRef;
 typedef CFStringRef SecKeyAlgorithm;
+#ifndef SEC_KEY_OPERATION_TYPE_DEFINED
+#define SEC_KEY_OPERATION_TYPE_DEFINED
+typedef CFIndex SecKeyOperationType;
+enum { kSecKeyOperationTypeSign = 0, kSecKeyOperationTypeVerify = 1, kSecKeyOperationTypeEncrypt = 2, kSecKeyOperationTypeDecrypt = 3, kSecKeyOperationTypeKeyExchange = 4 };
+#endif
 typedef uint32_t SecExternalFormat;
 typedef struct SecItemImportExportKeyParameters *SecItemImportExportKeyParameters;
 
@@ -64,6 +69,10 @@ struct __SecCertificate {
     uint8_t kuByte0;
     char **sanDns;
     int sanCount;
+    char **sanEmails;
+    int sanEmailCount;
+    uint8_t *serial;
+    CFIndex serialLen;
     char *cn;
     int ecCurve;
     uint8_t *ecX;
@@ -146,6 +155,8 @@ extern CFStringRef kSecImportItemIdentity, kSecMatchPolicy;
 
 int sec_rsa_private_op(const uint8_t *n, CFIndex nlen, const uint8_t *d, CFIndex dlen, const uint8_t *in, CFIndex inlen, uint8_t *out, CFIndex outlen);
 int sec_rsa_pkcs1_sign(const uint8_t *n, CFIndex nlen, const uint8_t *d, CFIndex dlen, int hashAlg, const uint8_t *hash, CFIndex hlen, uint8_t *sig, CFIndex *siglenOut);
+int sec_rsa_pss_sign(const uint8_t *n, CFIndex nlen, const uint8_t *d, CFIndex dlen, int hashAlg, const uint8_t *hash, CFIndex hlen, uint8_t *sig, CFIndex *siglenOut);
+int sec_rsa_pss_verify(const uint8_t *n, CFIndex nlen, const uint8_t *e, CFIndex elen, int hashAlg, const uint8_t *hash, CFIndex hlen, const uint8_t *sig, CFIndex siglen);
 int sec_rsa_gen_key(int bits, uint8_t *nOut, CFIndex *nLenOut, uint8_t *eOut, CFIndex *eLenOut, uint8_t *dOut, CFIndex *dLenOut, uint8_t *pOut, CFIndex *pLenOut, uint8_t *qOut, CFIndex *qLenOut, CFIndex bufMax);
 void sec_rsa_crt(const uint8_t *p, CFIndex plen, const uint8_t *q, CFIndex qlen, const uint8_t *d, CFIndex dlen, uint8_t *dpOut, uint8_t *dqOut, uint8_t *qinvOut);
 int sec_ecdsa_sign(int curve, const uint8_t *priv, const uint8_t *hash, CFIndex hlen, uint8_t *sigOut, CFIndex *sigLenOut, CFIndex sigMax);

@@ -186,6 +186,16 @@ static void parse_extensions(SecCertificateRef cert, Cur *seq) {
                 Cur ic = { sct, sct + scl };
                 int t3; const uint8_t *c3; CFIndex l3; const uint8_t *w4; CFIndex wl4;
                 while (rd_tlv(&ic, &t3, &c3, &l3, &w4, &wl4)) {
+                    if (t3 == 0x81 && l3 > 0) {
+                        char *em = malloc(l3 + 1);
+                        if (em) {
+                            memcpy(em, c3, l3); em[l3] = 0;
+                            char **nl = realloc(cert->sanEmails, sizeof(char*) * (cert->sanEmailCount + 1));
+                            if (nl) { cert->sanEmails = nl; cert->sanEmails[cert->sanEmailCount++] = em; }
+                            else free(em);
+                        }
+                        continue;
+                    }
                     char *s = NULL;
                     if (t3 == 0x82 && l3 > 0) {
                         s = malloc(l3 + 1);
@@ -296,6 +306,8 @@ bool sec_parse_cert_into(SecCertificateRef cert, const uint8_t *bytes, CFIndex l
         if (!rd_tlv(&tbsc, &tag, &c2, &l2, &w2, &wl2)) return false;
     }
     if (tag != 0x02) return false;
+    cert->serial = dup_bytes(c2, l2);
+    cert->serialLen = cert->serial ? l2 : 0;
     if (!rd_expect(&tbsc, 0x30, &c2, &l2, &w2, &wl2)) return false;
     {
         Cur a = { c2, c2 + l2 };

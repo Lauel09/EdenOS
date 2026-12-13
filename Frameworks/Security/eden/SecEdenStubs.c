@@ -305,9 +305,11 @@ CFStringRef kSecPropertyKeyType, kSecPropertyKeyLabel, kSecPropertyKeyLocalizedL
 CFStringRef kSecPropertyTypeString, kSecPropertyTypeData, kSecPropertyTypeNumber, kSecPropertyTypeArray, kSecPropertyTypeDate, kSecPropertyTypeURL, kSecPropertyTypeSection, kSecPropertyTypeTitle, kSecPropertyTypeSuccess, kSecPropertyTypeWarning, kSecPropertyTypeError;
 CFStringRef kSecOIDCommonName, kSecOIDCountryName, kSecOIDLocalityName, kSecOIDStateProvinceName, kSecOIDOrganizationName, kSecOIDOrganizationalUnitName, kSecOIDSerialNumber, kSecOIDEmailAddress;
 CFStringRef kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA1, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA224, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA256, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA384, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA512;
+CFStringRef kSecKeyAlgorithmRSASignatureMessagePSSSHA1, kSecKeyAlgorithmRSASignatureMessagePSSSHA224, kSecKeyAlgorithmRSASignatureMessagePSSSHA256, kSecKeyAlgorithmRSASignatureMessagePSSSHA384, kSecKeyAlgorithmRSASignatureMessagePSSSHA512;
 CFStringRef kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA1, kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA224, kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA256, kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA384, kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA512;
 CFStringRef kSecKeyAlgorithmECDSASignatureMessageX962SHA1, kSecKeyAlgorithmECDSASignatureMessageX962SHA224, kSecKeyAlgorithmECDSASignatureMessageX962SHA256, kSecKeyAlgorithmECDSASignatureMessageX962SHA384, kSecKeyAlgorithmECDSASignatureMessageX962SHA512;
 CFStringRef kSecKeyAlgorithmECDSASignatureDigestX962SHA1, kSecKeyAlgorithmECDSASignatureDigestX962SHA224, kSecKeyAlgorithmECDSASignatureDigestX962SHA256, kSecKeyAlgorithmECDSASignatureDigestX962SHA384, kSecKeyAlgorithmECDSASignatureDigestX962SHA512;
+CFStringRef kSecKeyAlgorithmRSAEncryptionPKCS1, kSecKeyAlgorithmRSAEncryptionOAEPSHA1, kSecKeyAlgorithmRSAEncryptionOAEPSHA224, kSecKeyAlgorithmRSAEncryptionOAEPSHA256, kSecKeyAlgorithmRSAEncryptionOAEPSHA384, kSecKeyAlgorithmRSAEncryptionOAEPSHA512;
 
 static CFStringRef CS(const char *s) { return CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8); }
 
@@ -502,6 +504,11 @@ __attribute__((constructor)) static void sec_init_constants(void) {
     kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA1 = CS("algid:sign:RSA:message-PKCS1v15:SHA1");
     kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA224 = CS("algid:sign:RSA:message-PKCS1v15:SHA224");
     kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA256 = CS("algid:sign:RSA:message-PKCS1v15:SHA256");
+    kSecKeyAlgorithmRSASignatureMessagePSSSHA1 = CS("algid:sign:RSA:message-PSS:SHA1:SHA1:20");
+    kSecKeyAlgorithmRSASignatureMessagePSSSHA224 = CS("algid:sign:RSA:message-PSS:SHA224:SHA224:24");
+    kSecKeyAlgorithmRSASignatureMessagePSSSHA256 = CS("algid:sign:RSA:message-PSS:SHA256:SHA256:32");
+    kSecKeyAlgorithmRSASignatureMessagePSSSHA384 = CS("algid:sign:RSA:message-PSS:SHA384:SHA384:48");
+    kSecKeyAlgorithmRSASignatureMessagePSSSHA512 = CS("algid:sign:RSA:message-PSS:SHA512:SHA512:64");
     kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA384 = CS("algid:sign:RSA:message-PKCS1v15:SHA384");
     kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA512 = CS("algid:sign:RSA:message-PKCS1v15:SHA512");
     kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA1 = CS("algid:sign:RSA:digest-PKCS1v15:SHA1");
@@ -519,4 +526,10 @@ __attribute__((constructor)) static void sec_init_constants(void) {
     kSecKeyAlgorithmECDSASignatureDigestX962SHA256 = CS("algid:sign:ECDSA:digest-X962:SHA256");
     kSecKeyAlgorithmECDSASignatureDigestX962SHA384 = CS("algid:sign:ECDSA:digest-X962:SHA384");
     kSecKeyAlgorithmECDSASignatureDigestX962SHA512 = CS("algid:sign:ECDSA:digest-X962:SHA512");
+    kSecKeyAlgorithmRSAEncryptionPKCS1 = CS("algid:encrypt:RSA:PKCS1");
+    kSecKeyAlgorithmRSAEncryptionOAEPSHA1 = CS("algid:encrypt:RSA:OAEP:SHA1");
+    kSecKeyAlgorithmRSAEncryptionOAEPSHA224 = CS("algid:encrypt:RSA:OAEP:SHA224");
+    kSecKeyAlgorithmRSAEncryptionOAEPSHA256 = CS("algid:encrypt:RSA:OAEP:SHA256");
+    kSecKeyAlgorithmRSAEncryptionOAEPSHA384 = CS("algid:encrypt:RSA:OAEP:SHA384");
+    kSecKeyAlgorithmRSAEncryptionOAEPSHA512 = CS("algid:encrypt:RSA:OAEP:SHA512");
 }

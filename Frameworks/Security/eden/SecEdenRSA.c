@@ -255,6 +255,102 @@ int sec_rsa_pkcs1_sign(const uint8_t *n, CFIndex nlen, const uint8_t *d, CFIndex
     return 1;
 }
 
+static int bytes_bitlen(const uint8_t *b, CFIndex len) {
+    CFIndex i = 0;
+    while (i < len && b[i] == 0) i++;
+    if (i == len) return 0;
+    int bits = (int)((len - i - 1) * 8);
+    uint8_t v = b[i];
+    while (v) { bits++; v >>= 1; }
+    return bits;
+}
+
+static int pss_hash(int alg, const uint8_t *d, CFIndex len, uint8_t *out, CFIndex *outLen) {
+    switch (alg) {
+        case HASH_SHA1: CC_SHA1(d, (uint32_t)len, out); *outLen = 20; return 1;
+        case HASH_SHA256: CC_SHA256(d, (uint32_t)len, out); *outLen = 32; return 1;
+        case HASH_SHA384: CC_SHA384(d, (uint32_t)len, out); *outLen = 48; return 1;
+        case HASH_SHA512: CC_SHA512(d, (uint32_t)len, out); *outLen = 64; return 1;
+        case HASH_SHA224: CC_SHA224(d, (uint32_t)len, out); *outLen = 28; return 1;
+        default: return 0;
+    }
+}
+
+static int mgf1(int alg, const uint8_t *seed, CFIndex seedLen, uint8_t *out, CFIndex outLen) {
+    uint8_t buf[128], tmp[64];
+    CFIndex tlen = 0, done = 0;
+    uint32_t counter = 0;
+    if (seedLen + 4 > (CFIndex)sizeof buf) return 0;
+    memcpy(buf, seed, seedLen);
+    while (done < outLen) {
+        buf[seedLen] = (uint8_t)(counter >> 24);
+        buf[seedLen + 1] = (uint8_t)(counter >> 16);
+        buf[seedLen + 2] = (uint8_t)(counter >> 8);
+        buf[seedLen + 3] = (uint8_t)counter;
+        if (!pss_hash(alg, buf, seedLen + 4, tmp, &tlen)) return 0;
+        for (CFIndex i = 0; i < tlen && done < outLen; i++) out[done++] = tmp[i];
+        counter++;
+    }
+    return 1;
+}
+
+int sec_rsa_pss_sign(const uint8_t *n, CFIndex nlen, const uint8_t *d, CFIndex dlen, int hashAlg, const uint8_t *hash, CFIndex hlen, uint8_t *sig, CFIndex *siglenOut) {
+    uint8_t em[1024], mask[1024], m[136], h[64];
+    CFIndex k = nlen, hout = 0;
+    int modBits = bytes_bitlen(n, nlen);
+    if (!modBits || k > (CFIndex)sizeof em) return 0;
+    int emBits = modBits - 1;
+    CFIndex emLen = (emBits + 7) / 8;
+    if (emLen > k) emLen = k;
+    if (emLen < 2 * hlen + 2) return 0;
+    CFIndex dbLen = emLen - hlen - 1;
+    memset(em, 0, (size_t)k);
+    uint8_t *p = em + (k - emLen);
+    uint8_t *salt = p + dbLen - hlen;
+    if (SecRandomCopyBytes(NULL, (size_t)hlen, salt) != 0) return 0;
+    p[dbLen - hlen - 1] = 0x01;
+    memset(m, 0, 8);
+    memcpy(m + 8, hash, (size_t)hlen);
+    memcpy(m + 8 + hlen, salt, (size_t)hlen);
+    if (!pss_hash(hashAlg, m, 8 + 2 * hlen, h, &hout) || hout != hlen) return 0;
+    if (!mgf1(hashAlg, h, hlen, mask, dbLen)) return 0;
+    for (CFIndex i = 0; i < dbLen; i++) p[i] ^= mask[i];
+    p[0] &= (uint8_t)(0xff >> (8 * emLen - emBits));
+    memcpy(p + dbLen, h, (size_t)hlen);
+    p[emLen - 1] = 0xbc;
+    if (!sec_rsa_private_op(n, nlen, d, dlen, em, k, sig, k)) return 0;
+    *siglenOut = k;
+    return 1;
+}
+
+int sec_rsa_pss_verify(const uint8_t *n, CFIndex nlen, const uint8_t *e, CFIndex elen, int hashAlg, const uint8_t *hash, CFIndex hlen, const uint8_t *sig, CFIndex siglen) {
+    uint8_t em[1024], mask[1024], db[1024], m[136], h2[64];
+    CFIndex k = nlen, hout = 0;
+    int modBits = bytes_bitlen(n, nlen);
+    if (!modBits || k > (CFIndex)sizeof em || siglen > k) return 0;
+    if (!sec_rsa_public_op(n, nlen, e, elen, sig, siglen, em, k)) return 0;
+    int emBits = modBits - 1;
+    CFIndex emLen = (emBits + 7) / 8;
+    if (emLen > k || emLen < 2 * hlen + 2) return 0;
+    for (CFIndex i = 0; i < k - emLen; i++) if (em[i]) return 0;
+    const uint8_t *p = em + (k - emLen);
+    if (p[emLen - 1] != 0xbc) return 0;
+    CFIndex dbLen = emLen - hlen - 1;
+    const uint8_t *h = p + dbLen;
+    if (!mgf1(hashAlg, h, hlen, mask, dbLen)) return 0;
+    for (CFIndex i = 0; i < dbLen; i++) db[i] = p[i] ^ mask[i];
+    db[0] &= (uint8_t)(0xff >> (8 * emLen - emBits));
+    CFIndex j = 0;
+    while (j < dbLen - hlen - 1 && db[j] == 0) j++;
+    if (j != dbLen - hlen - 1 || db[j] != 0x01) return 0;
+    const uint8_t *salt = db + dbLen - hlen;
+    memset(m, 0, 8);
+    memcpy(m + 8, hash, (size_t)hlen);
+    memcpy(m + 8 + hlen, salt, (size_t)hlen);
+    if (!pss_hash(hashAlg, m, 8 + 2 * hlen, h2, &hout) || hout != hlen) return 0;
+    return memcmp(h2, h, (size_t)hlen) == 0;
+}
+
 static void limbs_zero(limb *a, int n) { for (int i = 0; i < n; i++) a[i] = 0; }
 static int limbs_bitlen(const limb *a, int n) { return highest_bit(a, n) + ((n > 0 && a[n-1]) || highest_bit(a, n) >= 0 ? 1 : 0); }
 static int limbs_is_zero(const limb *a, int n) { for (int i = 0; i < n; i++) if (a[i]) return 0; return 1; }

@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — B16 gate PASS: Security.framework breadth (owner keychain SecItem, RSA/ECDSA SecKey sign/verify/encrypt, certificate/trust anchor chain, SecCode/SecStaticCode always valid FREEDOM; 6 warm guest runs)
+
 ## 2026-12-14 — C31 gate PASS: libc/libm behavioral parity corpus (240 host-differential checks: printf/strtod/strtol/qsort/locale/strerror/iconv/fnmatch/glob/regex, diff=0; 4 xfail on the vm_region_64 kernel issue reported to K5)
 
 ## 2026-12-14 — H10 gate PASS: EDEN_UNIMPL_LOG + crash diagnostics (fatal-signal backtrace and default ObjC uncaught-exception handler on fd2/serial, 4/4 warm probes; host gate PASS)

@@ -22,6 +22,8 @@ static void cert_finalize(CFTypeRef cf) {
     if (c->der) CFRelease(c->der);
     free(c->issuer); free(c->subject); free(c->rsaN); free(c->rsaE); free(c->cn); free(c->ecX); free(c->ecY); free(c->spkiDer); free(c->psi);
     if (c->sanDns) { for (int i = 0; i < c->sanCount; i++) free(c->sanDns[i]); free(c->sanDns); }
+    if (c->sanEmails) { for (int i = 0; i < c->sanEmailCount; i++) free(c->sanEmails[i]); free(c->sanEmails); }
+    free(c->serial);
 }
 
 static void policy_finalize(CFTypeRef cf) {
@@ -117,6 +119,41 @@ CFStringRef SecCertificateCopySubjectSummary(SecCertificateRef cert) {
     if (!cert) return NULL;
     if (cert->cn) return CFStringCreateWithCString(kCFAllocatorDefault, cert->cn, kCFStringEncodingUTF8);
     return CFStringCreateWithCString(kCFAllocatorDefault, "", kCFStringEncodingUTF8);
+}
+
+CFDataRef SecCertificateCopySerialNumberData(SecCertificateRef cert, CFErrorRef *error) {
+    if (error) *error = NULL;
+    if (!sec_is_cert(cert) || !cert->serial) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        return NULL;
+    }
+    return CFDataCreate(kCFAllocatorDefault, cert->serial, cert->serialLen);
+}
+
+static CFDateRef cert_date_copy(int64_t unixSec) {
+    return CFDateCreate(kCFAllocatorDefault, (CFAbsoluteTime)unixSec - 978307200.0);
+}
+
+CFDateRef SecCertificateCopyNotValidBeforeDate(SecCertificateRef cert) {
+    if (!sec_is_cert(cert)) return NULL;
+    return cert_date_copy(cert->notBefore);
+}
+
+CFDateRef SecCertificateCopyNotValidAfterDate(SecCertificateRef cert) {
+    if (!sec_is_cert(cert)) return NULL;
+    return cert_date_copy(cert->notAfter);
+}
+
+OSStatus SecCertificateCopyEmailAddresses(SecCertificateRef cert, CFArrayRef *emailAddresses) {
+    if (!sec_is_cert(cert) || !emailAddresses) return ERR_PARAM;
+    CFMutableArrayRef a = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!a) return ERR_PARAM;
+    for (int i = 0; i < cert->sanEmailCount; i++) {
+        CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, cert->sanEmails[i], kCFStringEncodingUTF8);
+        if (s) { CFArrayAppendValue(a, s); CFRelease(s); }
+    }
+    *emailAddresses = a;
+    return 0;
 }
 
 static SecPolicyRef policy_new(int kind, bool server, CFStringRef hostname) {
@@ -517,6 +554,73 @@ CFArrayRef SecTrustCopyCertificateChain(SecTrustRef trust) {
         for (CFIndex i = 0; i < n; i++) CFArrayAppendValue(out, CFArrayGetValueAtIndex(t->certs, i));
     }
     return out;
+}
+
+static CFStringRef cert_title(SecCertificateRef cert) {
+    if (!cert) return CFStringCreateWithCString(kCFAllocatorDefault, "", kCFStringEncodingUTF8);
+    if (cert->cn) return CFStringCreateWithCString(kCFAllocatorDefault, cert->cn, kCFStringEncodingUTF8);
+    if (cert->subject && cert->subjectLen > 0) {
+        CFDataRef d = CFDataCreate(kCFAllocatorDefault, cert->subject, cert->subjectLen);
+        if (d) {
+            CFStringRef s = CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("subject %@"), d);
+            CFRelease(d);
+            if (s) return s;
+        }
+    }
+    return CFStringCreateWithCString(kCFAllocatorDefault, "", kCFStringEncodingUTF8);
+}
+
+CFArrayRef SecTrustCopyProperties(SecTrustRef trust) {
+    if (!trust) return NULL;
+    struct __SecTrust *t = (struct __SecTrust *)trust;
+    if (t->magic != SEC_MAGIC_TRUST && CFGetTypeID(trust) != SecTrustGetTypeID()) return NULL;
+    evaluate_trust(trust);
+    CFMutableArrayRef out = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!out) return NULL;
+    CFIndex n = t->chainCount > 0 ? t->chainCount : 0;
+    for (CFIndex i = 0; i < n; i++) {
+        CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        if (!d) continue;
+        CFStringRef title = cert_title(t->chain[i]);
+        if (title) { CFDictionarySetValue(d, CFSTR("title"), title); CFRelease(title); }
+        if (i == 0) {
+            const char *err = (t->evalStatus == 0 && t->evalResult == 4) ? "No error." : "CSSMERR_TP_NOT_TRUSTED";
+            CFStringRef e = CFStringCreateWithCString(kCFAllocatorDefault, err, kCFStringEncodingUTF8);
+            if (e) { CFDictionarySetValue(d, CFSTR("error"), e); CFRelease(e); }
+        }
+        CFArrayAppendValue(out, d);
+        CFRelease(d);
+    }
+    return out;
+}
+
+CFDictionaryRef SecTrustCopyResult(SecTrustRef trust) {
+    if (!trust) return NULL;
+    struct __SecTrust *t = (struct __SecTrust *)trust;
+    if (t->magic != SEC_MAGIC_TRUST && CFGetTypeID(trust) != SecTrustGetTypeID()) return NULL;
+    evaluate_trust(trust);
+    CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!d) return NULL;
+    int value = t->evalResult;
+    CFNumberRef v = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &value);
+    if (v) { CFDictionarySetValue(d, CFSTR("TrustResultValue"), v); CFRelease(v); }
+    CFMutableArrayRef details = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (details) {
+        CFIndex n = t->chainCount > 0 ? t->chainCount : 1;
+        if (t->evalStatus != 0 || t->evalResult != 4) n = 1;
+        for (CFIndex i = 0; i < n; i++) {
+            CFMutableDictionaryRef dd = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            if (!dd) continue;
+            if (t->evalStatus != 0 || t->evalResult != 4) {
+                CFDictionarySetValue(dd, CFSTR("AnchorTrusted"), kCFBooleanFalse);
+            }
+            CFArrayAppendValue(details, dd);
+            CFRelease(dd);
+        }
+        CFDictionarySetValue(d, CFSTR("TrustResultDetails"), details);
+        CFRelease(details);
+    }
+    return d;
 }
 
 OSStatus SecTrustSetOCSPResponse(SecTrustRef trust, CFDictionaryRef response) {
