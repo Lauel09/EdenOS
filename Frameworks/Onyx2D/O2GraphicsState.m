@@ -14,6 +14,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Onyx2D/O2MutablePath.h>
 #import <Onyx2D/O2Font.h>
 #import <Onyx2D/O2ClipState.h>
+#import <Onyx2D/O2ClipPhase.h>
+#import <Onyx2D/O2Path.h>
 #import <Foundation/NSArray.h>
 #import <Onyx2D/O2Exceptions.h>
 #import <Onyx2D/O2Surface.h>
@@ -113,8 +115,29 @@ O2AffineTransform O2GStateUserSpaceTransform(O2GState *self) {
 }
 
 -(O2Rect)clipBoundingBox {
-   O2UnimplementedMethod();
-   return O2RectZero;
+   O2ClipState *clipState=O2GStateClipState(self);
+   NSArray *phases=[clipState clipPhases];
+   O2Rect result=O2RectZero;
+   BOOL haveRect=NO;
+   unsigned i;
+
+   for(i=0;i<[phases count];i++){
+    O2ClipPhase *phase=[phases objectAtIndex:i];
+
+    if(O2ClipPhasePhaseType(phase)==O2ClipPhaseMask)
+     continue;
+    O2Rect pathRect=O2PathGetBoundingBox(O2ClipPhaseObject(phase));
+
+    if(!haveRect){
+     result=pathRect;
+     haveRect=YES;
+    }
+    else
+     result=O2RectIntersection(result,pathRect);
+   }
+   if(!haveRect)
+    return O2RectMake(0,0,-1,-1);
+   return [self convertRectToUserSpace:result];
 }
 
 -(O2InterpolationQuality)interpolationQuality {
@@ -138,13 +161,29 @@ O2AffineTransform O2GStateUserSpaceTransform(O2GState *self) {
 }
 
 -(O2Rect)convertRectToDeviceSpace:(O2Rect)rect {
-   O2UnimplementedMethod();
-   return O2RectZero;
+   O2Point p0=[self convertPointToDeviceSpace:rect.origin];
+   O2Point p1=[self convertPointToDeviceSpace:O2PointMake(rect.origin.x+rect.size.width,rect.origin.y)];
+   O2Point p2=[self convertPointToDeviceSpace:O2PointMake(rect.origin.x,rect.origin.y+rect.size.height)];
+   O2Point p3=[self convertPointToDeviceSpace:O2PointMake(rect.origin.x+rect.size.width,rect.origin.y+rect.size.height)];
+   O2Float x0=p0.x,x1=p0.x,y0=p0.y,y1=p0.y;
+
+   if(p1.x<x0)x0=p1.x; if(p1.x>x1)x1=p1.x; if(p1.y<y0)y0=p1.y; if(p1.y>y1)y1=p1.y;
+   if(p2.x<x0)x0=p2.x; if(p2.x>x1)x1=p2.x; if(p2.y<y0)y0=p2.y; if(p2.y>y1)y1=p2.y;
+   if(p3.x<x0)x0=p3.x; if(p3.x>x1)x1=p3.x; if(p3.y<y0)y0=p3.y; if(p3.y>y1)y1=p3.y;
+   return O2RectMake(x0,y0,x1-x0,y1-y0);
 }
 
 -(O2Rect)convertRectToUserSpace:(O2Rect)rect {
-   O2UnimplementedMethod();
-   return O2RectZero;
+   O2Point p0=[self convertPointToUserSpace:rect.origin];
+   O2Point p1=[self convertPointToUserSpace:O2PointMake(rect.origin.x+rect.size.width,rect.origin.y)];
+   O2Point p2=[self convertPointToUserSpace:O2PointMake(rect.origin.x,rect.origin.y+rect.size.height)];
+   O2Point p3=[self convertPointToUserSpace:O2PointMake(rect.origin.x+rect.size.width,rect.origin.y+rect.size.height)];
+   O2Float x0=p0.x,x1=p0.x,y0=p0.y,y1=p0.y;
+
+   if(p1.x<x0)x0=p1.x; if(p1.x>x1)x1=p1.x; if(p1.y<y0)y0=p1.y; if(p1.y>y1)y1=p1.y;
+   if(p2.x<x0)x0=p2.x; if(p2.x>x1)x1=p2.x; if(p2.y<y0)y0=p2.y; if(p2.y>y1)y1=p2.y;
+   if(p3.x<x0)x0=p3.x; if(p3.x>x1)x1=p3.x; if(p3.y<y0)y0=p3.y; if(p3.y>y1)y1=p3.y;
+   return O2RectMake(x0,y0,x1-x0,y1-y0);
 }
 
 void O2GStateSetDeviceSpaceCTM(O2GState *self,O2AffineTransform transform){

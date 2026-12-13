@@ -19,6 +19,7 @@ typedef void *CGContextRef;
 #import <CoreGraphics/CGPath.h>
 #import <CoreGraphics/CGPattern.h>
 #import <CoreGraphics/CGShading.h>
+#import <CoreGraphics/CGGradient.h>
 #import <CoreGraphics/CGPDFPage.h>
 #import <CoreGraphics/CGLayer.h>
 
@@ -88,7 +89,16 @@ typedef enum {
     kCGBlendModePlusLighter,
 } CGBlendMode;
 
-typedef int CGTextDrawingMode;
+typedef enum {
+    kCGTextFill = 0,
+    kCGTextStroke = 1,
+    kCGTextFillStroke = 2,
+    kCGTextInvisible = 3,
+    kCGTextFillClip = 4,
+    kCGTextStrokeClip = 5,
+    kCGTextFillStrokeClip = 6,
+    kCGTextClip = 7,
+} CGTextDrawingMode;
 
 COREGRAPHICS_EXPORT CGContextRef CGContextRetain(CGContextRef context);
 COREGRAPHICS_EXPORT void CGContextRelease(CGContextRef context);
@@ -236,6 +246,8 @@ COREGRAPHICS_EXPORT void CGContextShowText(CGContextRef context, const char *tex
 COREGRAPHICS_EXPORT void CGContextShowTextAtPoint(CGContextRef context, CGFloat x, CGFloat y, const char *text, size_t count);
 
 COREGRAPHICS_EXPORT void CGContextDrawShading(CGContextRef context, CGShadingRef shading);
+COREGRAPHICS_EXPORT void CGContextDrawLinearGradient(CGContextRef context, CGGradientRef gradient, CGPoint startPoint, CGPoint endPoint, CGGradientDrawingOptions options);
+COREGRAPHICS_EXPORT void CGContextDrawRadialGradient(CGContextRef context, CGGradientRef gradient, CGPoint startPoint, CGFloat startRadius, CGPoint endPoint, CGFloat endRadius, CGGradientDrawingOptions options);
 COREGRAPHICS_EXPORT void CGContextDrawImage(CGContextRef context, CGRect rect, CGImageRef image);
 COREGRAPHICS_EXPORT void CGContextDrawLayerAtPoint(CGContextRef context, CGPoint point, CGLayerRef layer);
 COREGRAPHICS_EXPORT void CGContextDrawLayerInRect(CGContextRef context, CGRect rect, CGLayerRef layer);

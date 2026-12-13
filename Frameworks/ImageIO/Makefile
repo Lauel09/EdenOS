@@ -1,0 +1,28 @@
+FRAMEWORK=ImageIO
+SLF = /System/Library/Frameworks
+INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
+SUBDIR =
+MK_WERROR = no
+
+SRCS= ImageIO.m
+
+HEADERS= \
+	ImageIO.h \
+	CGImageSource.h \
+	CGImageDestination.h \
+	CGImageProperties.h
+
+RESOURCES=Info.plist
+CFLAGS+= -I${.CURDIR:H} -fblocks -Wno-implicit-function-declaration
+LDFLAGS+= -Wl,-upward_library,${SYSROOT_DIR}/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
+LDFLAGS+= -F${SYSROOT_DIR}/System/Library/Frameworks \
+	-framework CoreGraphics -framework Foundation -framework CoreFoundation -lobjc -lSystem
+
+fmwk-install-hook:
+.for dir in ${RAVYN_SDKROOT}/System/Library/Frameworks/ ${SYSROOT_DIR}/System/Library/Frameworks/
+	mkdir -p ${dir}
+	rm -rf ${dir}${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${dir}
+.endfor
+
+.include <rvn.framework.mk>

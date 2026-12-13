@@ -98,6 +98,7 @@ ONYX2D_STATIC BOOL initFunctionsForRGBColorSpace(O2Image *self,size_t bitsPerCom
 					   
 				   case kO2BitmapByteOrder16Big:
 				   case kO2BitmapByteOrder32Big:
+				   case kO2BitmapByteOrderDefault:
 					   self->_read_argb8u=O2ImageRead_RGBA8888_to_argb8u;
 					   return YES;
 			   }
@@ -120,6 +121,7 @@ ONYX2D_STATIC BOOL initFunctionsForRGBColorSpace(O2Image *self,size_t bitsPerCom
 
            case kO2BitmapByteOrder16Big:
            case kO2BitmapByteOrder32Big:
+           case kO2BitmapByteOrderDefault:
             self->_read_argb8u=O2ImageRead_RGBA8888_to_argb8u;
             return YES;
           }
@@ -146,11 +148,12 @@ ONYX2D_STATIC BOOL initFunctionsForRGBColorSpace(O2Image *self,size_t bitsPerCom
 
            case kO2BitmapByteOrder16Big:
            case kO2BitmapByteOrder32Big:
+           case kO2BitmapByteOrderDefault:
             self->_read_argb8u=O2ImageRead_RGBA8888_to_argb8u;
             return YES;
           }
           break;
-          
+
          case kO2ImageAlphaNoneSkipFirst:
           switch(bitmapInfo&kO2BitmapByteOrderMask){
            
@@ -273,11 +276,22 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,size_t bitsPerCompon
    self->_read_argb32f=O2ImageRead_ANY_to_argb8u_to_argb32f;
 
 	if((bitmapInfo&kO2BitmapByteOrderMask)==kO2BitmapByteOrderDefault) {
+		switch(bitmapInfo&kO2BitmapAlphaInfoMask){
+		case kO2ImageAlphaLast:
+		case kO2ImageAlphaPremultipliedLast:
+		case kO2ImageAlphaNoneSkipLast:
+		case kO2ImageAlphaNoneSkipFirst:
+		case kO2ImageAlphaNone:
+			bitmapInfo|=kO2BitmapByteOrder32Big;
+			break;
+
+		default:
 #ifdef __LITTLE_ENDIAN__
-		bitmapInfo|=kO2BitmapByteOrder32Little;
+			bitmapInfo|=kO2BitmapByteOrder32Little;
 #else
-		bitmapInfo|=kO2BitmapByteOrder32Big;
+			bitmapInfo|=kO2BitmapByteOrder32Big;
 #endif
+		}
 	}
 	
    switch([colorSpace type]){

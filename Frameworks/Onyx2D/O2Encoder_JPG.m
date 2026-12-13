@@ -4,6 +4,27 @@
 #ifdef LIBJPEG_PRESENT
 #import <jpeglib.h>
 
+static const unsigned int kAppleJPEGQuant0[64] = {
+  2, 2, 2, 3, 5, 6, 8, 10,
+  2, 2, 2, 3, 5, 6, 8, 10,
+  2, 2, 3, 5, 6, 8, 10, 12,
+  3, 3, 5, 6, 8, 10, 12, 14,
+  5, 5, 6, 8, 10, 12, 14, 15,
+  6, 6, 8, 10, 12, 14, 15, 15,
+  8, 8, 10, 12, 14, 15, 15, 15,
+  10, 10, 12, 14, 15, 15, 15, 15,
+};
+static const unsigned int kAppleJPEGQuant1[64] = {
+  2, 2, 4, 7, 16, 16, 16, 16,
+  2, 4, 4, 11, 16, 16, 16, 16,
+  4, 4, 9, 16, 16, 16, 16, 16,
+  7, 11, 16, 16, 16, 16, 16, 16,
+  16, 16, 16, 16, 16, 16, 16, 16,
+  16, 16, 16, 16, 16, 16, 16, 16,
+  16, 16, 16, 16, 16, 16, 16, 16,
+  16, 16, 16, 16, 16, 16, 16, 16,
+};
+
 O2JPGEncoderRef O2JPGEncoderCreate(O2DataConsumerRef consumer) {
    O2JPGEncoderRef self=NSZoneCalloc(NULL,1,sizeof(struct O2JPGEncoder));
    self->_consumer=(id)CFRetain(consumer);
@@ -61,7 +82,11 @@ void O2JPGEncoderWriteImage(O2JPGEncoderRef self,O2ImageRef image,CFDictionaryRe
 	if (compression) {
 		jpeg_set_quality(&cinfo, 100*[compression floatValue], TRUE);
 	}
-	cinfo.dct_method = JDCT_FASTEST;
+	else {
+		jpeg_add_quant_table(&cinfo, 0, kAppleJPEGQuant0, 100, TRUE);
+		jpeg_add_quant_table(&cinfo, 1, kAppleJPEGQuant1, 100, TRUE);
+	}
+	cinfo.dct_method = JDCT_ISLOW;
 	
 	jpeg_start_compress(&cinfo, TRUE);
 	

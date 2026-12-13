@@ -231,15 +231,23 @@ void O2ContextDeviceClipToEvenOddPath_builtin(O2Context_builtin *self,O2Path *pa
    O2GState *gState=O2ContextCurrentGState(self);
    NSArray *phases=[O2GStateClipState(gState) clipPhases];
    int      i,count=[phases count];
-   
+   BOOL     hasMaskPhase=NO;
+
    O2ContextDeviceClipReset_builtin(self);
-   
+
+   for(i=0;i<count;i++){
+    O2ClipPhase *phase=[phases objectAtIndex:i];
+
+    if(O2ClipPhasePhaseType(phase)==O2ClipPhaseMask)
+     hasMaskPhase=YES;
+   }
+
    for(i=0;i<count;i++){
     O2ClipPhase *phase=[phases objectAtIndex:i];
     O2Path       *path;
-    
+
     switch(O2ClipPhasePhaseType(phase)){
-    
+
      case O2ClipPhaseNonZeroPath:;
       path=O2ClipPhaseObject(phase);
    O2ContextDeviceClipToNonZeroPath_builtin(self,path);
@@ -249,12 +257,63 @@ void O2ContextDeviceClipToEvenOddPath_builtin(O2Context_builtin *self,O2Path *pa
       path=O2ClipPhaseObject(phase);
    O2ContextDeviceClipToEvenOddPath_builtin(self,path);
       break;
-      
+
      case O2ClipPhaseMask:
       break;
 }
 
-}
+   }
+
+   [_clipContext release];
+   _clipContext=nil;
+   if(count>0 && !hasMaskPhase){
+    O2Surface *maskSurface=[self createSurfaceWithWidth:O2ImageGetWidth(_surface) height:O2ImageGetHeight(_surface)];
+    size_t mw=O2ImageGetWidth(_surface), mh=O2ImageGetHeight(_surface);
+
+    _clipContext=[[O2Context_builtin alloc] initWithSurface:maskSurface flipped:YES];
+    [maskSurface release];
+    for(i=0;i<count;i++){
+     O2ClipPhase *phase=[phases objectAtIndex:i];
+     O2Context_builtin *targetCtx=_clipContext;
+     O2Surface *targetSurface=maskSurface;
+
+     if(i>0){
+      O2Surface *phaseSurface=[self createSurfaceWithWidth:mw height:mh];
+
+      targetCtx=[[O2Context_builtin alloc] initWithSurface:phaseSurface flipped:YES];
+      [phaseSurface release];
+      targetSurface=phaseSurface;
+     }
+     O2ContextSetRGBFillColor(targetCtx,1,1,1,1);
+     O2ContextSetBlendMode(targetCtx,kO2BlendModeNormal);
+     O2ContextAddPath(targetCtx,O2ClipPhaseObject(phase));
+     if(O2ClipPhasePhaseType(phase)==O2ClipPhaseEOPath)
+      O2ContextEOFillPath(targetCtx);
+     else
+      O2ContextFillPath(targetCtx);
+     if(i>0){
+      size_t x,y;
+      O2argb8u *mskBuf=__builtin_alloca(mw*sizeof(O2argb8u));
+      O2argb8u *phBuf=__builtin_alloca(mw*sizeof(O2argb8u));
+      O2argb8u *outBuf=__builtin_alloca(mw*sizeof(O2argb8u));
+
+      for(y=0;y<mh;y++){
+       O2argb8u *msk=maskSurface->_read_argb8u(maskSurface,0,y,mskBuf,mw);
+       O2argb8u *ph=targetSurface->_read_argb8u(targetSurface,0,y,phBuf,mw);
+
+       if(msk==NULL) msk=mskBuf;
+       if(ph==NULL) ph=phBuf;
+       for(x=0;x<mw;x++){
+        unsigned a=(unsigned)((unsigned)msk[x].a*ph[x].a/255);
+
+        outBuf[x].a=a; outBuf[x].r=a; outBuf[x].g=a; outBuf[x].b=a;
+       }
+       O2SurfaceWriteSpan_argb8u_PRE(maskSurface,0,y,outBuf,mw);
+      }
+      [targetCtx release];
+     }
+    }
+   }
 }
 
 ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self,O2ColorRef color,O2AffineTransform surfaceToPaintMatrix){
@@ -434,6 +493,7 @@ static const FT_Outline_Funcs O2GlyphOutlineFuncs={
     O2Float    unitsPerEm=O2FontGetUnitsPerEm(font);
     int        textDrawingMode=gState->_textDrawingMode;
     BOOL       draws=YES;
+    BOOL       clips=NO;
     O2PathDrawingMode pathMode=kO2PathFill;
 
     switch(textDrawingMode){
@@ -441,6 +501,10 @@ static const FT_Outline_Funcs O2GlyphOutlineFuncs={
      case kO2TextStroke: pathMode=kO2PathStroke; break;
      case kO2TextFillStroke: pathMode=kO2PathFillStroke; break;
      case kO2TextInvisible: draws=NO; break;
+     case kO2TextFillClip: pathMode=kO2PathFill; clips=YES; break;
+     case kO2TextStrokeClip: pathMode=kO2PathStroke; clips=YES; break;
+     case kO2TextFillStrokeClip: pathMode=kO2PathFillStroke; clips=YES; break;
+     case kO2TextClip: draws=NO; clips=YES; break;
      default: {
       static int warned=0;
 
@@ -470,7 +534,18 @@ static const FT_Outline_Funcs O2GlyphOutlineFuncs={
      O2ContextConcatAdvancesToTextMatrix(self,advances+i,1);
     }
 
-    if(draws && !O2PathIsEmpty(_path))
+    if(clips && !O2PathIsEmpty(_path)){
+     O2MutablePathRef savedPath=O2PathCreateMutableCopy(_path);
+
+     if(draws)
+      [self drawPath:pathMode];
+     else
+      O2PathReset(_path);
+     [_path release];
+     _path=savedPath;
+     O2ContextClip(self);
+    }
+    else if(draws && !O2PathIsEmpty(_path))
      [self drawPath:pathMode];
     else
      O2PathReset(_path);
@@ -757,9 +832,18 @@ ONYX2D_STATIC_INLINE void O2RasterizeWriteCoverageSpan8888_Normal(O2Surface *sur
            
      if(chunk<0) // skip
       chunk=-chunk;
+     else if(mask!=NULL){
+      uint8_t maskSpan[chunk];
+      int mi;
+
+      O2Image_read_a8u(mask,x,y,maskSpan,chunk);
+      for(mi=0;mi<chunk;mi++)
+       O2argb8u_sover_by_coverage(src+mi,dst+mi,coverage*maskSpan[mi]/255,1);
+      if(direct==NULL)
+       O2SurfaceWriteSpan_argb8u_PRE(surface,x,y,dst,chunk);
+     }
      else {
       O2argb8u_sover_by_coverage(src,dst,coverage,chunk);
-     // FIXME: doesnt handle mask if present
 
       if(direct==NULL){
    	 //write result to the destination surface
@@ -791,9 +875,18 @@ ONYX2D_STATIC_INLINE void O2RasterizeWriteCoverageSpan8888_Copy(O2Surface *surfa
            
     if(chunk<0) // skip
      chunk=-chunk;
+     else if(mask!=NULL){
+      uint8_t maskSpan[chunk];
+      int mi;
+
+      O2Image_read_a8u(mask,x,y,maskSpan,chunk);
+      for(mi=0;mi<chunk;mi++)
+       O2argb8u_copy_by_coverage(src+mi,dst+mi,coverage*maskSpan[mi]/255,1);
+      if(direct==NULL)
+       O2SurfaceWriteSpan_argb8u_PRE(surface,x,y,dst,chunk);
+     }
     else {
      O2argb8u_copy_by_coverage(src,dst,coverage,chunk);
-     // FIXME: doesnt handle mask if present
 
      if(direct==NULL){
      //write result to the destination surface

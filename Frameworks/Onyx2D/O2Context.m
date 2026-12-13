@@ -579,10 +579,20 @@ O2AffineTransform      O2ContextGetCTM(O2ContextRef self){
 }
 
 O2Rect                 O2ContextGetClipBoundingBox(O2ContextRef self) {
+   O2GState *gState;
+   O2Rect result;
+
    if(self==nil)
     return O2RectZero;
 
-   return [O2ContextCurrentGState(self) clipBoundingBox];
+   gState=O2ContextCurrentGState(self);
+   result=[gState clipBoundingBox];
+   if(result.size.width<0){
+    O2Surface *surface=[self surface];
+
+    return [gState convertRectToUserSpace:O2RectMake(0,0,O2ImageGetWidth(surface),O2ImageGetHeight(surface))];
+   }
+   return result;
 }
 
 O2AffineTransform      O2ContextGetTextMatrix(O2ContextRef self) {
