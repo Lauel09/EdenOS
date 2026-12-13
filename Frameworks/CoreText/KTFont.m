@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "KTFont.h"
 #import <Onyx2D/O2Exceptions.h>
+#import <Onyx2D/O2Encoding.h>
 #import <Foundation/NSArray.h>
 
 @implementation KTFont
@@ -105,18 +106,38 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return CGPointMake(((CGFloat)advancement/_unitsPerEm)*_size,0);
 }
 
+-(CGFontRef)cgFont {
+   return _font;
+}
+
+/* Unicode -> glyph via the font's MacRoman encoding table (covers ASCII and
+   Latin-1 range); characters outside it fall back to the single-character
+   glyph name lookup.  Previously _twoLevel was never built, so every glyph
+   resolved to 0 (.notdef). */
 -(void)getGlyphs:(CGGlyph *)glyphs forCharacters:(const unichar *)characters length:(unsigned)length {
-   int i;
-   
-   for(i=0;i<length;i++){
-    uint16_t code=characters[i];
-    uint8_t  group=code>>8;
-    uint8_t  index=code&0xFF;
-    
-    if(_twoLevel[group]==NULL)
-     glyphs[i]=0;
-    else
-     glyphs[i]=_twoLevel[group][index];
+   if(_twoLevel==NULL){
+    _twoLevel=(CGGlyph **)NSZoneMalloc(NULL,sizeof(CGGlyph *)*256);
+    memset(_twoLevel,0,sizeof(CGGlyph *)*256);
+   }
+   O2Encoding *enc=[(O2Font *)_font createEncodingForTextEncoding:kO2EncodingMacRoman];
+   if(enc==NULL){
+    for(unsigned i=0;i<length;i++) glyphs[i]=0;
+    return;
+   }
+   O2Glyph encGlyphs[256]; unichar encUnicode[256];
+   [enc getGlyphs:encGlyphs];
+   [enc getUnicode:encUnicode];
+   [enc release];
+   for(unsigned i=0;i<length;i++){
+    unichar code=characters[i];
+    CGGlyph g=0;
+    for(int j=0;j<256;j++) if(encUnicode[j]==code){ g=encGlyphs[j]; break; }
+    if(g==0 && code<256){
+     /* direct unicode codepoint via glyph name for ASCII letters/digits */
+     NSString *name=[NSString stringWithCharacters:&code length:1];
+     g=[(O2Font *)_font glyphWithGlyphName:name];
+    }
+    glyphs[i]=(CGGlyph)g;
    }
 }
 
@@ -133,6 +154,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(CGPathRef)createPathForGlyph:(CGGlyph)glyph transform:(CGAffineTransform *)xform {
    O2InvalidAbstractInvocation();
    return nil;
+}
+
+/* Apple: default line height is ascent + descent + leading for the font. */
+-(CGFloat)defaultLineHeightForFont {
+   return [self ascender] + [self descender] + [self leading];
 }
 
 @end

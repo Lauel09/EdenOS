@@ -5,8 +5,8 @@ FRAMEWORK = CoreText
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
-SRCS = CTFont.m KTFont.m
-HEADERS = CoreText.h CoreTextExport.h CTFont.h KTFont.h
+SRCS = CTFont.m KTFont.m CTLine.m
+HEADERS = CoreText.h CoreTextExport.h CTFont.h KTFont.h CTLine.h
 RESOURCES = Info.plist
 LDFLAGS = -F${SYSROOT_DIR}/System/Library/Frameworks \
 	-framework Onyx2D -framework CoreGraphics -framework Foundation \

@@ -1,6 +1,11 @@
 #import <Onyx2D/O2Font_freetype.h>
 #ifdef FREETYPE_PRESENT
 #import <Onyx2D/O2Encoding.h>
+#import <Foundation/NSString.h>
+#import <Foundation/NSArray.h>
+#import <Foundation/NSData.h>
+#include <dirent.h>
+#include <string.h>
 
 @implementation O2Font_freetype
 
@@ -186,4 +191,145 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
 }
 
 @end
+
+/* Font files are resolved by name against the installed font directories.
+   Families that macOS ships but this image does not (Helvetica, Times,
+   Courier) map to their metric-compatible URW clones. */
+static NSArray *O2FontCandidatePaths(void) {
+   static NSArray *paths=nil;
+
+   if(paths==nil){
+    NSMutableArray *result=[NSMutableArray array];
+    const char *directories[]={"/System/Library/Fonts","/Library/Fonts",NULL};
+    int d;
+
+    for(d=0;directories[d]!=NULL;d++){
+     DIR *dir=opendir(directories[d]);
+     struct dirent *entry;
+
+     if(dir==NULL)
+      continue;
+
+     while((entry=readdir(dir))!=NULL){
+      const char *extension=strrchr(entry->d_name,'.');
+
+      if(extension==NULL)
+       continue;
+      if(strcasecmp(extension,".ttf")!=0 && strcasecmp(extension,".otf")!=0 && strcasecmp(extension,".ttc")!=0)
+       continue;
+      [result addObject:[NSString stringWithFormat:@"%s/%s",directories[d],entry->d_name]];
+     }
+     closedir(dir);
+    }
+    [result sortUsingSelector:@selector(compare:)];
+    paths=[result copy];
+   }
+   return paths;
+}
+
+static NSString *O2FontNormalizedName(NSString *name) {
+   name=[name lowercaseString];
+   name=[name stringByReplacingOccurrencesOfString:@" " withString:@""];
+   name=[name stringByReplacingOccurrencesOfString:@"-" withString:@""];
+   return name;
+}
+
+static NSString *O2FontFamilyAlias(NSString *normalized) {
+   if([normalized hasPrefix:@"helvetica"] || [normalized hasPrefix:@"arial"])
+    return @"nimbussans";
+   if([normalized hasPrefix:@"times"])
+    return @"nimbusroman";
+   if([normalized hasPrefix:@"courier"])
+    return @"nimbusmono";
+   return normalized;
+}
+
+static NSString *O2FontPathForName(NSString *name) {
+   NSArray *candidates=O2FontCandidatePaths();
+   NSString *wanted=O2FontNormalizedName(name);
+   NSString *alias=O2FontFamilyAlias(wanted);
+   BOOL wantedBold=[wanted rangeOfString:@"bold"].location!=NSNotFound;
+   BOOL wantedItalic=[wanted rangeOfString:@"italic"].location!=NSNotFound || [wanted rangeOfString:@"oblique"].location!=NSNotFound;
+   NSString *best=nil;
+   int bestScore=-1;
+   NSUInteger i,count=[candidates count];
+
+   for(i=0;i<count;i++){
+    NSString *path=[candidates objectAtIndex:i];
+    NSString *base=O2FontNormalizedName([[path lastPathComponent] stringByDeletingPathExtension]);
+    BOOL bold=[base rangeOfString:@"bold"].location!=NSNotFound;
+    BOOL italic=[base rangeOfString:@"italic"].location!=NSNotFound || [base rangeOfString:@"oblique"].location!=NSNotFound;
+    int score=-1;
+
+    if([base isEqualToString:wanted])
+     score=100;
+    else if([base hasPrefix:alias])
+     score=50;
+    else if([alias hasPrefix:base] && [base length]>3)
+     score=40;
+
+    if(score>=0){
+     if(bold==wantedBold)
+      score+=4;
+     if(italic==wantedItalic)
+      score+=2;
+     if([base rangeOfString:@"regular"].location!=NSNotFound)
+      score+=1;
+    }
+    if(score>bestScore){
+     bestScore=score;
+     best=path;
+    }
+   }
+
+   if(best==nil){
+    NSArray *preferred=[O2Font preferredFontNames];
+
+    for(i=0;i<[preferred count] && best==nil;i++){
+     NSString *preferredName=O2FontNormalizedName([preferred objectAtIndex:i]);
+     NSUInteger j;
+
+     for(j=0;j<count;j++){
+      NSString *path=[candidates objectAtIndex:j];
+      NSString *base=O2FontNormalizedName([[path lastPathComponent] stringByDeletingPathExtension]);
+
+      if([base isEqualToString:preferredName]){
+       best=path;
+       break;
+      }
+     }
+    }
+   }
+   if(best==nil && count>0)
+    best=[candidates objectAtIndex:0];
+
+   static int logged=0;
+   if(best!=nil && !logged && ![O2FontNormalizedName([[best lastPathComponent] stringByDeletingPathExtension]) hasPrefix:alias]){
+    logged=1;
+    NSLog(@"O2Font: no exact match for %@, using %@",name,[best lastPathComponent]);
+   }
+   return best;
+}
+
+O2FontRef O2FontCreateWithFontName_platform(NSString *name) {
+   NSString *path=O2FontPathForName(name);
+   NSData *data;
+   O2DataProviderRef provider;
+   O2Font_freetype *font;
+
+   if(path==nil)
+    return nil;
+   data=[NSData dataWithContentsOfFile:path];
+   if(data==nil)
+    return nil;
+   provider=[[O2DataProvider alloc] initWithData:data];
+   font=[[O2Font_freetype alloc] initWithDataProvider:provider];
+   O2DataProviderRelease(provider);
+   return font;
+}
+
+O2FontRef O2FontCreateWithDataProvider_platform(O2DataProviderRef provider) {
+   return [[O2Font_freetype alloc] initWithDataProvider:provider];
+}
+
 #endif

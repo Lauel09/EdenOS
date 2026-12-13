@@ -29,6 +29,7 @@ typedef void (*O2DataProviderReleaseDataCallback)(void *info, const void *data, 
 
 - initWithURL:(NSURL *)url;
 - initWithBytes:(const void *)bytes length:(size_t)length;
+- initWithData:(NSData *)data;
 
 O2DataProviderRef O2DataProviderCreateWithData(void *info, const void *data, size_t size, O2DataProviderReleaseDataCallback releaseCallback);
 O2DataProviderRef O2DataProviderCreateWithCFData(CFDataRef data);

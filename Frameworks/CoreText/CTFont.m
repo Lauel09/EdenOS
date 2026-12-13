@@ -13,6 +13,22 @@ CTFontRef CTFontCreateWithGraphicsFont(CGFontRef cgFont,CGFloat size,CGAffineTra
    return [[KTFont alloc] initWithFont:cgFont size:size];
 }
 
+CTFontRef CTFontCreateWithName(CFStringRef name,CGFloat size,CGAffineTransform *matrix) {
+   if(name==NULL) return NULL;
+   CGFontRef cgFont=CGFontCreateWithFontName(name);
+   if(cgFont==NULL) return NULL;
+   return [[KTFont alloc] initWithFont:cgFont size:size];
+}
+
+CFStringRef CTFontCopyPostScriptName(CTFontRef self) {
+   /* ravyn's O2Font exposes the full/display name only; the PostScript name
+      differs by having no spaces, so strip spaces from the full name. */
+   CFStringRef full=CTFontCopyFullName(self);
+   if(full==NULL) return NULL;
+   NSString *s=[(NSString *)full stringByReplacingOccurrencesOfString:@" " withString:@""];
+   return (CFStringRef)[s retain];
+}
+
 CTFontRef CTFontCreateUIFontForLanguage(CTFontUIFontType uiFontType,CGFloat size,NSString *language ) {
    return [[KTFont alloc] initWithUIFontType:uiFontType size:size language:language];
 }

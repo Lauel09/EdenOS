@@ -28,6 +28,11 @@
 #import <Onyx2D/O2Surface.h>
 #import <Onyx2D/O2Exceptions.h>
 #import <Onyx2D/O2GraphicsState.h>
+#import <Onyx2D/O2Font.h>
+#import <Onyx2D/O2Font_freetype.h>
+#ifdef FREETYPE_PRESENT
+#include FT_OUTLINE_H
+#endif
 #import "VGPath.h"
 #import <Onyx2D/O2Paint_image.h>
 #import <Onyx2D/O2Paint_color.h>
@@ -340,16 +345,145 @@ ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self,O2ColorRef color,O
    O2PathReset(_path);
 }
 
--(void)showGlyphs:(const O2Glyph *)glyphs advances:(const O2Size *)advances count:(unsigned)count {
-#if 0
-   O2FontRef font=O2ContextCurrentGState(self)->_font;
-   int i;
-   
-   for(i=0;i<count;i++){
-    O2Glyph    glyph=glyphs[i];
-    O2ImageRef stencil;
-   }
+#ifdef FREETYPE_PRESENT
+typedef struct {
+   O2Context_builtin *context;
+   O2AffineTransform   transform;
+   O2Point             current;
+} O2GlyphOutline;
+
+static O2Point O2GlyphOutlinePoint(O2GlyphOutline *info,const FT_Vector *vector) {
+   O2Point point=O2PointMake(vector->x/64.0,vector->y/64.0);
+
+   return O2PointApplyAffineTransform(point,info->transform);
+}
+
+static int O2GlyphOutlineMoveTo(const FT_Vector *to,void *info) {
+   O2GlyphOutline *outline=info;
+   O2Point         point=O2GlyphOutlinePoint(outline,to);
+
+   outline->current=O2PointMake(to->x/64.0,to->y/64.0);
+   O2ContextMoveToPoint(outline->context,point.x,point.y);
+   return 0;
+}
+
+static int O2GlyphOutlineLineTo(const FT_Vector *to,void *info) {
+   O2GlyphOutline *outline=info;
+   O2Point         point=O2GlyphOutlinePoint(outline,to);
+
+   outline->current=O2PointMake(to->x/64.0,to->y/64.0);
+   O2ContextAddLineToPoint(outline->context,point.x,point.y);
+   return 0;
+}
+
+static int O2GlyphOutlineConicTo(const FT_Vector *control,const FT_Vector *to,void *info) {
+   O2GlyphOutline *outline=info;
+   O2Point         start=outline->current;
+   O2Point         quadControl=O2PointMake(control->x/64.0,control->y/64.0);
+   O2Point         end=O2PointMake(to->x/64.0,to->y/64.0);
+   O2Point         control1=O2PointMake(start.x+(quadControl.x-start.x)*2.0/3.0,start.y+(quadControl.y-start.y)*2.0/3.0);
+   O2Point         control2=O2PointMake(end.x+(quadControl.x-end.x)*2.0/3.0,end.y+(quadControl.y-end.y)*2.0/3.0);
+   O2Point         p1=O2PointApplyAffineTransform(control1,outline->transform);
+   O2Point         p2=O2PointApplyAffineTransform(control2,outline->transform);
+   O2Point         p3=O2PointApplyAffineTransform(end,outline->transform);
+
+   outline->current=end;
+   O2ContextAddCurveToPoint(outline->context,p1.x,p1.y,p2.x,p2.y,p3.x,p3.y);
+   return 0;
+}
+
+static int O2GlyphOutlineCubicTo(const FT_Vector *control1,const FT_Vector *control2,const FT_Vector *to,void *info) {
+   O2GlyphOutline *outline=info;
+   O2Point         p1=O2GlyphOutlinePoint(outline,control1);
+   O2Point         p2=O2GlyphOutlinePoint(outline,control2);
+   O2Point         p3=O2GlyphOutlinePoint(outline,to);
+
+   outline->current=O2PointMake(to->x/64.0,to->y/64.0);
+   O2ContextAddCurveToPoint(outline->context,p1.x,p1.y,p2.x,p2.y,p3.x,p3.y);
+   return 0;
+}
+
+static const FT_Outline_Funcs O2GlyphOutlineFuncs={
+   O2GlyphOutlineMoveTo,
+   O2GlyphOutlineLineTo,
+   O2GlyphOutlineConicTo,
+   O2GlyphOutlineCubicTo,
+   0,0
+};
 #endif
+
+-(void)showGlyphs:(const O2Glyph *)glyphs advances:(const O2Size *)advances count:(unsigned)count {
+   O2GState *gState=O2ContextCurrentGState(self);
+   O2Font   *font=O2GStateFont(gState);
+   O2Size   *defaultAdvances=NULL;
+   unsigned  i;
+
+   if(font==nil)
+    return;
+
+   if(advances==NULL){
+    defaultAdvances=NSZoneMalloc(NULL,sizeof(O2Size)*count);
+    O2ContextGetDefaultAdvances(self,glyphs,defaultAdvances,count);
+    advances=defaultAdvances;
+   }
+
+#ifdef FREETYPE_PRESENT
+   if(O2FontGetPlatformType(font)==O2FontPlatformTypeFreeType){
+    FT_Face    face=O2FontFreeTypeFace((O2Font_freetype *)font);
+    O2Float    pointSize=O2GStatePointSize(gState);
+    O2Float    unitsPerEm=O2FontGetUnitsPerEm(font);
+    int        textDrawingMode=gState->_textDrawingMode;
+    BOOL       draws=YES;
+    O2PathDrawingMode pathMode=kO2PathFill;
+
+    switch(textDrawingMode){
+     case kO2TextFill: pathMode=kO2PathFill; break;
+     case kO2TextStroke: pathMode=kO2PathStroke; break;
+     case kO2TextFillStroke: pathMode=kO2PathFillStroke; break;
+     case kO2TextInvisible: draws=NO; break;
+     default: {
+      static int warned=0;
+
+      draws=NO;
+      if(!warned){
+       warned=1;
+       NSLog(@"[EDEN-UNIMPL] O2Context showGlyphs: text drawing mode %d",textDrawingMode);
+      }
+     } break;
+    }
+
+    for(i=0;i<count;i++){
+     O2AffineTransform textMatrix=O2ContextGetTextMatrix(self);
+     O2AffineTransform transform=O2AffineTransformMakeScale(pointSize/unitsPerEm,pointSize/unitsPerEm);
+
+     transform=O2AffineTransformConcat(transform,textMatrix);
+
+     FT_Set_Char_Size(face,0,(FT_F26Dot6)(unitsPerEm*64),72,72);
+     if(FT_Load_Glyph(face,glyphs[i],FT_LOAD_NO_HINTING|FT_LOAD_NO_BITMAP)==0){
+      O2GlyphOutline outline;
+
+      outline.context=self;
+      outline.transform=transform;
+      outline.current=O2PointMake(0,0);
+      FT_Outline_Decompose(&face->glyph->outline,&O2GlyphOutlineFuncs,&outline);
+     }
+     O2ContextConcatAdvancesToTextMatrix(self,advances+i,1);
+    }
+
+    if(draws && !O2PathIsEmpty(_path))
+     [self drawPath:pathMode];
+    else
+     O2PathReset(_path);
+   }
+   else
+#endif
+   {
+    for(i=0;i<count;i++)
+     O2ContextConcatAdvancesToTextMatrix(self,advances+i,1);
+   }
+
+   if(defaultAdvances!=NULL)
+    NSZoneFree(NULL,defaultAdvances);
 }
 
 -(void)drawShading:(O2Shading *)shading {

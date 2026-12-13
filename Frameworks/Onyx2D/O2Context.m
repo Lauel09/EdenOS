@@ -1231,7 +1231,17 @@ void O2ContextDefaultShowText(O2ContextRef self,const char *text,unsigned length
    O2Encoding      *encoding=O2GStateEncoding(gState);
    O2PDFCharWidths *widths=O2GStateCharWidths(gState);
    O2Glyph          glyphs[length];
-   
+
+   if(encoding==nil){
+    static int warned=0;
+
+    if(!warned){
+     warned=1;
+     NSLog(@"[EDEN-UNIMPL] O2ContextDefaultShowText: no font encoding selected");
+    }
+    return;
+   }
+
    O2EncodingGetGlyphsForBytes(encoding,glyphs,(const uint8_t *)text,length);
    if(widths==nil && gState->_characterSpacing==0)
     self->_showGlyphsFunction(self,NULL,glyphs,NULL,length);
