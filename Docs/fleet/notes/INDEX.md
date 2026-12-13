@@ -1,17 +1,15 @@
-- [CANON](canon.md) — Docs/CANON.md is the plan (2026-12-12): phases 0-5 bottom-up; rpc.h WS/P-lanes/return-0 stubs frozen
-- [Commit on milestones](commit-on-milestones.md) — SUPERSEDED: atomic commit per verified gate
-- [Eden worker workflow](eden-worker-workflow.md) — Opus coordinates opencode hy4-flash-free lanes, verifies; ocwatch TUI
-- [Workers run QEMU](workers-run-qemu.md) — Opus never boots/tests itself; delegates, reviews cheaply
-- [arm64-only policy](arm64-only-policy.md) — build/test arm64 only; x86_64 build + one BULKTEST boot at each MAJOR milestone (x86-boot-allowed flag)
-- [Stay in lane](stay-in-lane.md) — act only on explicit asks; ocwatch.py belongs to another model
-- [Fleet state](fleet-state.md) — handoff snapshot: running lanes and next steps; read first after /clear
-- [Leave running lanes alone](leave-running-lanes-alone.md) — never kill browse/child procs of running lanes
-- [Clean when not needed](clean-when-not-needed.md) — delete stale artifacts/logs routinely; keep active/parked/tracked
-- [Fleet models](fleet-models.md) — subq-savant#max then deepseek-v4.1-flash#max via OpenCode Go; ember retired
-- [Portable on any machine](portable-any-machine.md) — eden-os code must work on amd64+arm64, real hw; no QEMU-only constants
-- [Protolang](protolang.md) — user's language at ~/proto; use in eden via emit-C + cross clang
-- [macOS binary compat](macos-binary-compat.md) — run unmodified macOS binaries; Apple-exact WindowServer; fb desktop = diagnostic only
-- [Lanes don't over-coordinate](lanes-dont-overcoordinate.md) — small cross-lane fixes allowed; apply tiny blockers myself
-- [Fleet automated](fleet-automated.md) — fleet runs itself (COORD lane); tooling in eden-os/tools/fleet; don't monitor; read Docs/fleet/STATE.md
-- [Docs minimal](docs-minimal.md) — bare-min md, no code, CHANGELOG with commits, minimal tokens
-- [Fleet size](fleet-size.md) — always 10 work lanes + 2 bulk testers + COORD (max 13)
+# Fleet notes index
+Read Docs/fleet/STATE.md first, then these. Protocol: [notes-protocol](notes-protocol.md).
+- [Notes protocol](notes-protocol.md) — where/how any model records notes (this folder only)
+- [Coordinator role](coordinator-role.md) — delegate, verify cheaply, silent, stay in lane
+- [Fleet operations](fleet-operations.md) — size, engines/models, isolation, heat, cost
+- [CANON](canon.md) — Docs/CANON.md phases 0-5; frozen items
+- [arm64-only](arm64-only-policy.md) — arm64 builds/boots; x86_64 at MAJOR milestones
+- [Portable](portable-any-machine.md) — amd64+arm64, real hw; no QEMU-only constants
+- [macOS binary compat](macos-binary-compat.md) — unmodified macOS binaries; Apple-exact WindowServer
+- [Freedom policy](freedom-policy.md) — no signing/Gatekeeper/SIP/TCC enforcement
+- [License](eden-license.md) — MPL-2.0 for Eden-original files; SPDX headers
+- [xnu-12377](xnu-12377-move.md) — kernel move via patch stack; no KDK
+- [Protolang](protolang.md) — ~/proto; emit-C or host build; strict checks
+- [Docs minimal](docs-minimal.md) — no code in md, CHANGELOG per commit
+- [Clean when not needed](clean-when-not-needed.md) — delete stale outputs; keep baselines

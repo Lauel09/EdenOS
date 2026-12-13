@@ -176,6 +176,15 @@ wherever the result is recorded, and never count as OS parity.
   counts, RAM sizes or device layouts: discover them from DT/ACPI/PCI, with
   QEMU values only as documented fallbacks. No test-only hacks.
 
+## Fleet and notes
+
+- Running or coordinating the worker fleet: `tools/fleet/README.md`, live
+  state `Docs/fleet/STATE.md`, standing user rules `Docs/fleet/notes/INDEX.md`.
+- Notes live only in `Docs/fleet/notes/` (protocol:
+  `Docs/fleet/notes/notes-protocol.md`); open user questions in
+  `Docs/fleet/QUESTIONS.md`. No private model memory or scratch files hold
+  anything needed.
+
 ## Bulk code writing and bulk testing
 
 - To keep the host cool, guests are booted by ONE bulk-testing agent only.

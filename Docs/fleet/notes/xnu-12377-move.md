@@ -1,10 +1,9 @@
 ---
 name: xnu-12377-move
-description: User decided 2026-12-13 to move guest kernel from xnu-6153 to Apple OSS xnu-12377.121.6 with an auto-update design; paid DeepSeek limited to F5/B8/H3
+description: Kernel moving from xnu-6153 to xnu-12377.121.6 via pristine import + patch stack; no KDK
 metadata:
   type: project
 ---
-2026-12-13: user chose to move from in-tree xnu-6153 (10.15 era) to xnu-12377.121.6 (latest Apple OSS; host 26.3.1 = 12377.91.3), built so new XNU releases patch in automatically: pristine import + per-feature patch stack, platform code in Eden kexts/pexpert, generated interfaces, tools/xnu/update.sh pipeline. Lane K1 queued (feasibility; corecrypto question first; live 6153 kernel untouched until 12377 passes R1-R9).
-Same day: paid DeepSeek 4.1 Flash allowed ONLY for the three hard-blocker lanes F5, B8, H3, one session each (fleet/models-ds3.txt); everything else stays on free models ([[fleet-models]]).
-**Why:** old kernel caps macOS binary compat ([[macos-binary-compat]]).
-**How to apply:** don't give paid models to other lanes without asking; K1 successor = first 12377 boot on QEMU virt.
+2026-12-13: target kernel xnu-12377.121.6 (pristine import + per-feature patch stack under tools/xnu, platform code in Eden kexts/pexpert, tools/xnu/update.sh). Live kernel stays 6153 until 12377 passes R1-R9. User will not install a KDK: KDK-private features stay configured out or get minimal Eden-written code. K5 is the bring-up lane (R11: zone_array panic next).
+**Why:** the old kernel caps macOS binary compatibility ([[macos-binary-compat]]).
+**How to apply:** no Apple binaries or private headers; paid models only for lanes the user names.
