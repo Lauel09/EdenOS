@@ -107,18 +107,25 @@ ${.OBJDIR}/config.${CpuArch}.normal.h: libunwind.dylib
 	${.CURDIR}/xcodescripts/linker_arguments.sh \
 	${CpuArch} normal ${.OBJDIR} ${RAVYN_SDKROOT} ${.CURDIR}
 
-libunwind.dylib: ${.OBJDIR}/../llvm_target/libunwind/lib/libunwind.a
+libunwind.dylib: ${.OBJDIR}/libunwind-glue.o ${.OBJDIR}/../llvm_target/libunwind/lib/libunwind.a
 	mkdir -p ${RAVYN_SDKROOT}/usr/lib/system ${SYSROOT_DIR}/usr/lib/system
 	${CC} -umbrella System -Wl,-all_load -fuse-ld=${LD} -shared \
 	  -dylib -o ${RAVYN_SDKROOT}/usr/lib/system/libunwind.dylib \
 	  -Wl,-install_name,/usr/lib/system/libunwind.dylib \
-	  -Wl,-compatibility_version,1.0.0 -Wl,-current_version,35.4 \
+	  -Wl,-compatibility_version,1.0.0 -Wl,-current_version,1900.125 \
 	  -L${RAVYN_SDKROOT}/usr/lib -L${RAVYN_SDKROOT}/usr/lib/system \
 	  -mmacosx-version-min=${MACOS_VERSION_MIN} ${.ALLSRC} \
 	  -lsystem_c -lsystem_pthread -lsystem_platform -lcompiler_rt \
 	  -lsystem_malloc -ldyld
 	cp -f ${RAVYN_SDKROOT}/usr/lib/system/libunwind.dylib \
 		${SYSROOT_DIR}/usr/lib/system/
+
+# Host SDK libunwind.tbd exports these two; LLVM 17 libunwind does not have
+# them. Facts and implementation: libunwind-glue.c.
+${.OBJDIR}/libunwind-glue.o: ${.CURDIR}/libunwind-glue.c
+	${CC} -c -o ${.TARGET} --sysroot=${RAVYN_SDKROOT} \
+	  -I${RAVYN_SDKROOT}/usr/include \
+	  -mmacosx-version-min=${MACOS_VERSION_MIN} ${.ALLSRC}
 
 ${.OBJDIR}/lib${LIB}.dylib: ${.OBJDIR}/config.${CpuArch}.normal.h \
 lib${LIB}.a libunwind.dylib copyfile
@@ -173,7 +180,7 @@ lib${LIB}.dylib: ${.OBJDIR}/lib${LIB}.dylib
 # libsystem_sandbox.dylib 1217.0.27
 # libsystem_secinit.dylib 62.0.2
 # libsystem_trace.dylib 1147.0.3
-# libunwind.dylib 35.4
+# libunwind.dylib 1900.125 (host macOS 26 SDK libunwind.tbd)
 # libxpc.dylib 1738.0.17
 # libSystem.B.dylib 1281
 
