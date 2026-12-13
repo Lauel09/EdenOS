@@ -109,6 +109,7 @@ SRCS = A8CFInit.c \
 	CFUtilities.c \
 	CFXPCBridge.c \
 	F15Shim.c \
+	F19Shim.c \
 	CFVersion.c \
 	CFWindowsUtilities.c \
 	CFXMLInputStream.c \
@@ -206,5 +207,25 @@ fmwk-install-hook:
 	sed -e 's/\$$(EXECUTABLE_NAME)/${FRAMEWORK}/' -e 's/\$$(CURRENT_PROJECT_VERSION)/${VERSION}/' \
 	  ${.CURDIR}/Info.plist > ${_fwdir}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}/Resources/Info.plist
 .endfor
+
+# Apple's CoreFoundation vends the toll-free bridged ObjC classes (NSArray,
+# NSDictionary, ...); ravyn's Foundation defines them, so CF must re-export
+# them for host binaries that bind those class symbols to CF's ordinal.
+# Foundation is built after CF, so this runs as a post-link step invoked
+# from Frameworks/Makefile once both frameworks exist.
+.if defined(CF_CLASS_REEXPORTS) && !empty(CF_CLASS_REEXPORTS)
+cf-class-reexports: ${FRAMEWORK}
+	${NM} -gU ${.OBJDIR}/lib${LIB}.a | awk '$$2 != "U" && NF >= 3 {print $$3}' | sort -u > ${.OBJDIR}/cf-defined.syms
+	grep -v -x -f ${.OBJDIR}/cf-defined.syms ${.CURDIR}/A8ObjCClassReexports > ${.OBJDIR}/cf-reexports.syms
+	${CC} -shared -dylib -o ${FRAMEWORK_LIB}.reexports \
+	  -Wl,-force_load,${.OBJDIR}/lib${LIB}.a ${LDFLAGS} \
+	  -Wl,-reexported_symbols_list,${.OBJDIR}/cf-reexports.syms \
+	  -F${SYSROOT_DIR}/System/Library/Frameworks \
+	  -F${RAVYN_SDKROOT}/System/Library/Frameworks \
+	  -framework Foundation
+	${NM} -m ${FRAMEWORK_LIB}.reexports | grep -q 'indirect.*_OBJC_CLASS_\$$_NSDictionary'
+	mv -f ${FRAMEWORK_LIB}.reexports ${FRAMEWORK_LIB}
+	${MAKE} -C ${.CURDIR} fmwk-install-hook
+.endif
 
 .include <rvn.framework.mk>

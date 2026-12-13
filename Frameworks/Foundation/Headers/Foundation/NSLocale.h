@@ -36,6 +36,8 @@ FOUNDATION_EXPORT NSString *const NSCurrentLocaleDidChangeNotification;
 + currentLocale;
 + autoupdatingCurrentLocale;
 
++ (instancetype)localeWithLocaleIdentifier:(NSString *)ident;
+
 + (NSArray *)availableLocaleIdentifiers;
 
 + (NSString *)canonicalLocaleIdentifierFromString:(NSString *)string;

@@ -30,6 +30,15 @@ SUBDIR += Cocoa
 .endif
 
 all: ${SUBDIR}
+.if !defined(FMWK_SUBDIR) || empty(FMWK_SUBDIR)
+all: .WAIT cf-class-reexports
+
+# Post-link step (see CoreFoundation/Makefile): CF re-exports the ObjC
+# classes Foundation defines, so it can only run once every framework that
+# links against CF has been built and installed.
+cf-class-reexports: ${SUBDIR}
+	${MAKE} -C ${.CURDIR}/CoreFoundation CF_CLASS_REEXPORTS=yes cf-class-reexports
+.endif
 
 .if !defined(FMWK_SUBDIR) || empty(FMWK_SUBDIR)
 SUBDIR_PARALLEL=

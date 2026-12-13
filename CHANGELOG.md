@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — F19 gate PASS: CF/Foundation breadth 3 (f19-cf differential probes 4/4 against committed host goldens: CF re-exports the 88 ObjC classes Foundation defines, so binaries binding NSDictionary/NSArray to the CF ordinal launch; CF weighted missing 2083 -> 70; +[NSLocale localeWithLocaleIdentifier:] implemented from NSLocale.h; hyphenation symbols exist and report unavailable via EDEN_UNIMPL_LOG, en_US pattern data remains a documented divergence)
+
 ## 2026-12-14 — C42 gate PASS: libsystem_notify/launchd-client parity (127-check host-vs-guest probe: notify self/daemon suites, fd and dispatch variants, tokens, state, cancel, post; launch_data encode/decode and cross-type getters; launch_msg GetJobs; bootstrap_look_up; xpc lookup error path; 126 exact matches, 3 documented set_integer variants where the host traps and the guest succeeds; liblaunch type guards, dict_remove absent key, new_fd dup; libvproc 3-arg strcpy compile fix)
 
 ## 2026-12-14 — C39 gate PASS: libdispatch host-identical behavior (30-check host-vs-guest differential probe: queues, sync/async, timers, apply, semaphores, groups, sources, dispatch_data, QoS, lifecycle; exports are a superset of the host arm64 tbd, 361 host symbols covered, 0 missing)

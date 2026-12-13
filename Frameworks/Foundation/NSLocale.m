@@ -55,6 +55,10 @@ static NSLocale *_sharedCurrentLocale = nil;
    return 0;
 }
 
++localeWithLocaleIdentifier:(NSString *)identifier {
+   return [[[self alloc] initWithLocaleIdentifier:identifier] autorelease];
+}
+
 +(NSArray *)availableLocaleIdentifiers {
    NSUnimplementedMethod();
    return 0;
