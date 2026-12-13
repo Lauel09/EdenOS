@@ -7,9 +7,14 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 // Original - Christopher Lloyd <cjwl@objc.net>
-#import <Cocoa/Cocoa.h>
+#import <Foundation/Foundation.h>
+
+extern Class objc_getClass(const char *name);
 
 static void Cocoa(){
    [NSObject class];
-   [NSApplication class];
+   objc_getClass("NSApplication");
 }
+
+double CocoaVersionNumber = 24.0;
+char CocoaVersionString[] = "@(#)PROGRAM:Cocoa  PROJECT:Cocoa-24\n";

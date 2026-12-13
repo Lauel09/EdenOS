@@ -1,0 +1,38 @@
+IMAGE ApplicationServices OPEN
+IMAGE Cocoa OPEN
+VER ApplicationServices 66
+STR ApplicationServices @(#)PROGRAM:ApplicationServices  PROJECT:ApplicationServices-66\n
+VER Cocoa 24
+STR Cocoa @(#)PROGRAM:Cocoa  PROJECT:Cocoa-24\n
+SYM CoreGraphics CGColorSpaceCreateDeviceRGB EXISTS
+SYM CoreText CTFontCreateWithName EXISTS
+SYM ImageIO CGImageSourceCreateWithURL EXISTS
+SYM CoreServices CFBundleGetMainBundle EXISTS
+SYM OpenGL CGLBindBuffer MISSING
+SYM ColorSync ColorSyncAPIVersion EXISTS
+SYM HIServices AXAPIEnabled EXISTS
+SYM HIServices AXIsProcessTrusted EXISTS
+SYM ATS ATSFontFindFromName EXISTS
+SYM PrintCore PMPrinterCreateFromPrinter MISSING
+SYM QD NewRgn EXISTS
+SYM ColorSyncLegacy CMOpenProfile EXISTS
+SYM SpeechSynthesis SpeakText EXISTS
+SYM SpeechSynthesis SpeechManagerVersion EXISTS
+SYM AppKit OBJC_CLASS_$_NSApplication EXISTS
+SYM Foundation OBJC_CLASS_$_NSString EXISTS
+SYM CoreData OBJC_CLASS_$_NSManagedObjectContext EXISTS
+CALL ColorSyncAPIVersion yes
+VAL ColorSyncAPIVersion 0x1a010000
+VAL AXAPIEnabled 1
+VAL AXIsProcessTrusted 1
+VAL AXIsProcessTrustedWithOptionsNULL 1
+IMAGE ATS OPEN
+IMAGE ATSUI OPEN
+IMAGE ColorSyncLegacy OPEN
+IMAGE HIServices OPEN
+IMAGE PrintCore OPEN
+IMAGE QD OPEN
+IMAGE SpeechSynthesis OPEN
+IMAGE ColorSync OPEN
+SYM ColorSync ColorSyncAPIVersion EXISTS
+PROBE DONE

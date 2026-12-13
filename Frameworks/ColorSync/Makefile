@@ -1,0 +1,19 @@
+MK_WERROR = no
+FRAMEWORK = ColorSync
+FMWK_VERSION = A
+SRCS = ColorSync.c
+HEADERS = ColorSync.h
+RESOURCES = Info.plist
+SLF = /System/Library/Frameworks
+INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
+LDFLAGS = -lSystem -Wl,-compatibility_version,1.0.0 -Wl,-current_version,3813.2.2
+
+fmwk-install-hook:
+	mkdir -p ${RAVYN_SDKROOT}/System/Library/Frameworks \
+	  ${SYSROOT_DIR}/System/Library/Frameworks
+	rm -rf ${RAVYN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework \
+	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${RAVYN_SDKROOT}/System/Library/Frameworks
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks
+
+.include <rvn.framework.mk>

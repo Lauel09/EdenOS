@@ -19,6 +19,9 @@ SUBDIR += CoreText
 SUBDIR += CoreData
 SUBDIR += QuartzCore
 SUBDIR += AppKit
+SUBDIR += ColorSync
+SUBDIR += ApplicationServices
+SUBDIR += Cocoa
 
 all: ${SUBDIR}
 
@@ -32,5 +35,7 @@ SUBDIR_DEPEND_CoreText = CoreFoundation Foundation Onyx2D CoreGraphics
 SUBDIR_DEPEND_CoreData = CoreFoundation Foundation
 SUBDIR_DEPEND_QuartzCore = CoreFoundation Foundation CoreGraphics Onyx2D OpenGL
 SUBDIR_DEPEND_AppKit = CoreFoundation CoreServices Foundation CoreGraphics CoreText CoreData QuartzCore OpenGL Onyx2D
+SUBDIR_DEPEND_ApplicationServices = CoreGraphics CoreText CoreServices ColorSync
+SUBDIR_DEPEND_Cocoa = AppKit CoreData Foundation ApplicationServices
 
 .include <bsd.subdir.mk>

@@ -8,3 +8,29 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <CoreGraphics/CoreGraphics.h>
 #import <CoreText/CoreText.h>
+#if defined(__has_include)
+#if __has_include(<CoreServices/CoreServices.h>)
+#import <CoreServices/CoreServices.h>
+#endif
+#if __has_include(<ImageIO/ImageIO.h>)
+#import <ImageIO/ImageIO.h>
+#endif
+#if __has_include(<ColorSync/ColorSync.h>)
+#import <ColorSync/ColorSync.h>
+#endif
+#if __has_include(<ATS/ATS.h>)
+#import <ATS/ATS.h>
+#endif
+#if __has_include(<HIServices/HIServices.h>)
+#import <HIServices/HIServices.h>
+#endif
+#if __has_include(<PrintCore/PrintCore.h>)
+#import <PrintCore/PrintCore.h>
+#endif
+#if __has_include(<QD/QD.h>)
+#import <QD/QD.h>
+#endif
+#if __has_include(<SpeechSynthesis/SpeechSynthesis.h>)
+#import <SpeechSynthesis/SpeechSynthesis.h>
+#endif
+#endif

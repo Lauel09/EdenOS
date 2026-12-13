@@ -1,0 +1,16 @@
+LINKPROBE BEGIN
+ApplicationServicesVersionNumber 66
+ApplicationServicesVersionString @(#)PROGRAM:ApplicationServices  PROJECT:ApplicationServices-66
+CocoaVersionNumber 24
+CocoaVersionString @(#)PROGRAM:Cocoa  PROJECT:Cocoa-24
+ColorSyncAPIVersion 0x1a010000
+AXAPIEnabled 1
+AXIsProcessTrusted 1
+SpeechManagerVersion 0x00000000
+BIND CoreGraphics 1
+BIND CoreText 1
+BIND ImageIO 1
+BIND AppKit 1
+BIND Foundation 1
+BIND CoreData 1
+LINKPROBE PASS

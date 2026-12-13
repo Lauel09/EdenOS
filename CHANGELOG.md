@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — F13 umbrella re-exports gate PASS: ApplicationServices 11 subs, Cocoa, ColorSync match SDK topology (arm64)
+
 ## 2026-12-13 — F12 CF constants + Foundation classes gate PASS: NSProgress, NSUserActivity, NSDateComponentsFormatter, NSFileWrapper, ~110 keys (arm64)
 
 ## 2026-12-13 — F11 offscreen CG drawing + ImageIO parity gate PASS: clip masks, glyph clip modes, clipBoundingBox, PNG/JPEG roundtrip (arm64)

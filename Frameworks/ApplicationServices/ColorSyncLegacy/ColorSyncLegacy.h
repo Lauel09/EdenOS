@@ -1,0 +1,4 @@
+#ifndef COLORSYNCLEGACY_H
+#define COLORSYNCLEGACY_H
+
+#endif

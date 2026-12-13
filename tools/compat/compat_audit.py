@@ -56,6 +56,8 @@ FRAMEWORKS = [
     ("CoreText", False),
     ("CoreServices", False),
     ("CoreData", False),
+    ("ApplicationServices", False),
+    ("Cocoa", False),
     ("QuartzCore", False),
     ("OpenGL", False),
     ("IOKit", False),

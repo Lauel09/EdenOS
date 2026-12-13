@@ -1,0 +1,2 @@
+SpeechManagerVersion packed 0x00000000 major=0x00 minorAndBug=0x00 stage=0x00 nonRel=0x00
+SPEECHPROBE DONE

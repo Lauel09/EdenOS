@@ -1,21 +1,22 @@
-FRAMEWORK=Cocoa
-.include "../framework.common.mk"
+MK_WERROR = no
+FRAMEWORK = Cocoa
+FMWK_VERSION = A
+SRCS = Cocoa.m
+HEADERS = Cocoa.h
+RESOURCES = Info.plist
+SLF = /System/Library/Frameworks
+INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
+LDFLAGS = -F${RAVYN_SDKROOT}/System/Library/Frameworks \
+	-Wl,-reexport_framework,AppKit -Wl,-reexport_framework,CoreData \
+	-framework Foundation -lSystem \
+	-Wl,-compatibility_version,1.0.0 -Wl,-current_version,24.0.0
 
-SRCS=Cocoa.m
-INCS=Cocoa.h
-
-RESOURCES=Info.plist
-CFLAGS+= ${FMWK_CFLAGS} -I../Foundation/Headers \
-	-I${.CURDIR}/../AppKit/Headers -F../OpenGL \
-	-I${SRCTOP}/CoreServices -framework OpenGL
-LDFLAGS+= -L${OBJTOP}/Frameworks/AppKit/AppKit.framework \
-	-L${OBJTOP}/Frameworks/Foundation/Foundation.framework \
-	-L${OBJTOP}/Frameworks/CoreFoundation/CoreFoundation.framework \
-        -lAppKit -lFoundation -lCoreFoundation -lobjc -lmach \
-        -Wl,-R/System/Library/Frameworks/AppKit.framework/Versions/A \
-        -Wl,-R/System/Library/Frameworks/Foundation.framework/Versions/A \
-        -Wl,-R/System/Library/Frameworks/CoreFoundation.framework/Versions/A 
+fmwk-install-hook:
+	mkdir -p ${RAVYN_SDKROOT}/System/Library/Frameworks \
+	  ${SYSROOT_DIR}/System/Library/Frameworks
+	rm -rf ${RAVYN_SDKROOT}/System/Library/Frameworks/${FRAMEWORK}.framework \
+	  ${SYSROOT_DIR}/System/Library/Frameworks/${FRAMEWORK}.framework
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${RAVYN_SDKROOT}/System/Library/Frameworks
+	cp -Rf ${.OBJDIR}/${FRAMEWORK}.framework ${SYSROOT_DIR}/System/Library/Frameworks
 
 .include <rvn.framework.mk>
-
-installresources: std_install_hook
