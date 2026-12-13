@@ -1,0 +1,11 @@
+B10-UDPS start in=441990 hdrop=0 badsum=0 badlen=0 noport=10167 noportbcast=72 fullsock=116 pcbcachemiss=0 pcbhashmiss=0 out=223085 fastout=0 nosum=0 noportmcast=0 filtermcast=0
+B10-CB localhost flags=0x40000002 err=0 af=2
+B10-CHECK dnssd-local PASS localhost af=2 err=0 setup_ms=0 wait_ms=0
+B10-CB example.com flags=0x3 err=0 af=2
+B10-CB example.com flags=0x2 err=0 af=2
+B10-CHECK dnssd-addr PASS example.com af=2 err=0 setup_ms=1 wait_ms=5
+B10-CHECK dnssd-query PASS example.com rdlen=4 err=0 setup_ms=0 wait_ms=1
+B10-CHECK gai PASS example.com af=AF_INET err=0 ms=3
+B10-CHECK daemon SKIP hostcheck does not inspect the host daemon
+B10-UDPS end in=441991 hdrop=0 badsum=0 badlen=0 noport=10167 noportbcast=72 fullsock=116 pcbcachemiss=0 pcbhashmiss=0 out=223086 fastout=0 nosum=0 noportmcast=0 filtermcast=0
+B10-TIME total_ms=10 under_2s=PASS

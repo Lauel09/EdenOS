@@ -110,9 +110,13 @@ mDNSlocal void ParseCmdLinArgs(int argc, char **argv)
 
     if (!mDNS_DebugMode)
     {
+#if defined(__RAVYNOS__)
+        // launchd runs the daemon in the foreground
+#else
         int result = daemon(0, 0);
         if (result != 0) { LogMsg("Could not run as daemon - exiting"); exit(result); }
-#if __APPLE__
+#endif
+#if __APPLE__ && !defined(__RAVYNOS__)
         LogMsg("The POSIX mdnsd should only be used on OS X for testing - exiting");
         exit(-1);
 #endif
@@ -170,7 +174,13 @@ mDNSlocal mStatus MainLoop(mDNS *m) // Loop until we quit.
 
         (void) mDNSPosixRunEventLoopOnce(m, &timeout, &signals, &gotData);
 
-        if (sigismember(&signals, SIGHUP )) Reconfigure(m);
+        if (sigismember(&signals, SIGHUP ))
+        {
+#if defined(__RAVYNOS__)
+            mDNSPlatformPosixRefreshInterfaceList(m);
+#endif
+            Reconfigure(m);
+        }
         if (sigismember(&signals, SIGUSR1)) DumpStateLog();
         // SIGPIPE happens when we try to write to a dead client; death should be detected soon in request_callback() and cleaned up.
         if (sigismember(&signals, SIGPIPE)) LogMsg("Received SIGPIPE - ignoring");
@@ -185,6 +195,10 @@ int main(int argc, char **argv)
 
     ParseCmdLinArgs(argc, argv);
 
+#if defined(__RAVYNOS__)
+    if (getenv("MDNS_DEBUG_LOG") != NULL) { mDNS_LoggingEnabled = mDNStrue; mDNS_PacketLoggingEnabled = mDNStrue; }
+#endif
+
     LogMsg("%s starting", mDNSResponderVersionString);
 
     err = mDNS_Init(&mDNSStorage, &PlatformStorage, gRRCache, RR_CACHE_SIZE, mDNS_Init_AdvertiseLocalAddresses,
@@ -192,6 +206,10 @@ int main(int argc, char **argv)
 
     if (mStatus_NoError == err)
         err = udsserver_init(mDNSNULL, 0);
+
+#if defined(__RAVYNOS__)
+    if (mStatus_NoError == err) mDNSPlatformRegisterEtcHosts(&mDNSStorage);
+#endif
 
     Reconfigure(&mDNSStorage);
 

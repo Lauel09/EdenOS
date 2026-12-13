@@ -67,6 +67,19 @@ struct IfChangeRec
 };
 typedef struct IfChangeRec IfChangeRec;
 
+#if defined(__RAVYNOS__)
+// UDPSocket support. The core has its own view of UDPSocket_struct that only
+// looks at the leading mDNSIPPort, so the rest of the state is private here.
+typedef struct PosixUDPSocket
+{
+    mDNSIPPort port;                // must be first: the core's UDPSocket view
+    int fd;
+    struct PosixUDPSocket *next;
+} PosixUDPSocket;
+
+static PosixUDPSocket *gUDPSockets = mDNSNULL;
+#endif
+
 // Note that static data is initialized to zero in (modern) C.
 static PosixEventSource *gEventSources;             // linked list of PosixEventSource's
 static sigset_t gEventSignalSet;                // Signals which event loop listens for
@@ -159,6 +172,10 @@ mDNSexport mStatus mDNSPlatformSendUDP(const mDNS *const m, const void *const ms
     assert(end != NULL);
     assert((((char *) end) - ((char *) msg)) > 0);
 
+#if defined(__RAVYNOS__)
+    LogMsg("B10-UDPCALL dst=%#a:%d intf=%p uni4=%d", dst, mDNSVal16(dstPort), thisIntf, m->p->unicastSocket4);
+#endif
+
     if (dstPort.NotAnInteger == 0)
     {
         LogMsg("mDNSPlatformSendUDP: Invalid argument -dstPort is set to 0");
@@ -174,6 +191,9 @@ mDNSexport mStatus mDNSPlatformSendUDP(const mDNS *const m, const void *const ms
         sin->sin_port           = dstPort.NotAnInteger;
         sin->sin_addr.s_addr    = dst->ip.v4.NotAnInteger;
         sendingsocket           = thisIntf ? thisIntf->multicastSocket4 : m->p->unicastSocket4;
+#if defined(__RAVYNOS__)
+        if (src) sendingsocket  = ((PosixUDPSocket *)src)->fd;
+#endif
     }
 
 #if HAVE_IPV6
@@ -188,11 +208,33 @@ mDNSexport mStatus mDNSPlatformSendUDP(const mDNS *const m, const void *const ms
         sin6->sin6_port           = dstPort.NotAnInteger;
         sin6->sin6_addr           = *(struct in6_addr*)&dst->ip.v6;
         sendingsocket             = thisIntf ? thisIntf->multicastSocket6 : m->p->unicastSocket6;
+#if defined(__RAVYNOS__)
+        if (src) sendingsocket    = ((PosixUDPSocket *)src)->fd;
+#endif
     }
 #endif
 
     if (sendingsocket >= 0)
+    {
         err = sendto(sendingsocket, msg, (char*)end - (char*)msg, 0, (struct sockaddr *)&to, GET_SA_LEN(to));
+#if defined(__RAVYNOS__)
+        if (!mDNSAddressIsAllDNSLinkGroup(dst))
+        {
+            int senderrno = errno;
+            struct sockaddr_storage local;
+            socklen_t localLen = sizeof(local);
+            mDNSAddr localAddr;
+            mDNSIPPort localPort;
+            localAddr.type = mDNSAddrType_None;
+            localPort.NotAnInteger = 0;
+            if (getsockname(sendingsocket, (struct sockaddr *)&local, &localLen) == 0)
+                SockAddrTomDNSAddr((struct sockaddr *)&local, &localAddr, &localPort);
+            LogMsg("B10-SEND fd=%d uni4=%d dst=%#a:%d sendto=%d errno=%d src=%#a:%d",
+                   sendingsocket, m->p->unicastSocket4, dst, mDNSVal16(dstPort), (int)err, senderrno,
+                   &localAddr, mDNSVal16(localPort));
+        }
+#endif
+    }
 
     if      (err > 0) err = 0;
     else if (err < 0)
@@ -306,6 +348,11 @@ mDNSlocal void SocketDataReady(mDNS *const m, PosixNetworkInterface *intf, int s
     {
         SockAddrTomDNSAddr((struct sockaddr*)&from, &senderAddr, &senderPort);
         SockAddrTomDNSAddr((struct sockaddr*)&packetInfo.ipi_addr, &destAddr, NULL);
+#if defined(__RAVYNOS__)
+        if (!intf || mDNSVal16(senderPort) == 53)
+            LogMsg("B10-RECV fd=%d len=%d sender=%#a:%d dest=%#a ifindex=%d flags=%x",
+                   skt, (int)packetLen, &senderAddr, mDNSVal16(senderPort), &destAddr, packetInfo.ipi_ifindex, flags);
+#endif
 
         // If we have broken IP_RECVDSTADDR functionality (so far
         // I've only seen this on OpenBSD) then apply a hack to
@@ -375,10 +422,42 @@ mDNSlocal void SocketDataReady(mDNS *const m, PosixNetworkInterface *intf, int s
         }
     }
 
+#if defined(__RAVYNOS__)
+    else if (packetLen < 0 && !intf)
+        LogMsg("B10-RECVERR fd=%d errno=%d", skt, errno);
+#endif
     if (packetLen >= 0)
         mDNSCoreReceive(m, &packet, (mDNSu8 *)&packet + packetLen,
                         &senderAddr, senderPort, &destAddr, MulticastDNSPort, InterfaceID);
 }
+
+#if defined(__RAVYNOS__)
+// Data on a per-question UDP socket created by mDNSPlatformUDPSocket.
+mDNSlocal void UDPDataReady(mDNS *const m, PosixUDPSocket *sock)
+{
+    DNSMessage packet;
+    struct sockaddr_storage from;
+    struct sockaddr_storage local;
+    socklen_t fromLen = sizeof(from);
+    socklen_t localLen = sizeof(local);
+    mDNSAddr senderAddr, destAddr;
+    mDNSIPPort senderPort;
+    ssize_t packetLen;
+
+    packetLen = recvfrom(sock->fd, &packet, sizeof(packet), 0, (struct sockaddr *)&from, &fromLen);
+    if (packetLen < 0) return;
+    SockAddrTomDNSAddr((struct sockaddr *)&from, &senderAddr, &senderPort);
+    if (getsockname(sock->fd, (struct sockaddr *)&local, &localLen) == 0)
+        SockAddrTomDNSAddr((struct sockaddr *)&local, &destAddr, mDNSNULL);
+    else
+    {
+        destAddr.type = mDNSAddrType_IPv4;
+        destAddr.ip.v4.NotAnInteger = 0;
+    }
+    mDNSCoreReceive(m, &packet, (mDNSu8 *)&packet + packetLen,
+                    &senderAddr, senderPort, &destAddr, sock->port, mDNSInterface_Any);
+}
+#endif
 
 mDNSexport TCPSocket *mDNSPlatformTCPSocket(TCPSocketFlags flags, mDNSAddr_Type addrType, mDNSIPPort * port,
                                             domainname *hostname, mDNSBool useBackgroundTrafficClass)
@@ -692,13 +771,53 @@ mDNSexport long mDNSPlatformWriteTCP(TCPSocket *sock, const char *msg, unsigned 
 
 mDNSexport UDPSocket *mDNSPlatformUDPSocket(mDNSIPPort port)
 {
+#if defined(__RAVYNOS__)
+    PosixUDPSocket *sock;
+    struct sockaddr_in sin;
+    socklen_t sinLen = sizeof(sin);
+    int s;
+
+    s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) return mDNSNULL;
+    mDNSPlatformMemZero(&sin, sizeof(sin));
+    sin.sin_len         = sizeof(sin);
+    sin.sin_family      = AF_INET;
+    sin.sin_port        = port.NotAnInteger;
+    sin.sin_addr.s_addr = INADDR_ANY;
+    if (bind(s, (struct sockaddr *)&sin, sizeof(sin)) < 0 ||
+        getsockname(s, (struct sockaddr *)&sin, &sinLen) < 0)
+    {
+        close(s);
+        return mDNSNULL;
+    }
+    sock = (PosixUDPSocket *)calloc(1, sizeof(*sock));
+    if (!sock) { close(s); return mDNSNULL; }
+    sock->port.NotAnInteger = sin.sin_port;
+    sock->fd = s;
+    sock->next = gUDPSockets;
+    gUDPSockets = sock;
+    debugf("mDNSPlatformUDPSocket: fd %d port %d", s, mDNSVal16(sock->port));
+    return (UDPSocket *)sock;
+#else
     (void)port;         // Unused
     return NULL;
+#endif
 }
 
 mDNSexport void           mDNSPlatformUDPClose(UDPSocket *sock)
 {
+#if defined(__RAVYNOS__)
+    PosixUDPSocket *s = (PosixUDPSocket *)sock;
+    PosixUDPSocket **p;
+
+    if (!s) return;
+    for (p = &gUDPSockets; *p; p = &(*p)->next)
+        if (*p == s) { *p = s->next; break; }
+    close(s->fd);
+    free(s);
+#else
     (void)sock;         // Unused
+#endif
 }
 
 mDNSexport void mDNSPlatformUpdateProxyList(const mDNSInterfaceID InterfaceID)
@@ -746,6 +865,69 @@ mDNSexport void FreeEtcHosts(mDNS *const m, AuthRecord *const rr, mStatus result
     (void)rr;
     (void)result;
 }
+
+#if defined(__RAVYNOS__)
+// The POSIX port never reads /etc/hosts, so LocalOnly questions such as
+// "localhost" have nothing to answer them. Register the file's entries as
+// LocalOnly auth records, which is what the macOS platform layer does.
+mDNSlocal mDNSBool RavynDomainNameFromString(const char *name, domainname *d)
+{
+    mDNSu8 *p = d->c;
+
+    while (*name)
+    {
+        const char *dot = strchr(name, '.');
+        size_t len = dot ? (size_t)(dot - name) : strlen(name);
+
+        if (len == 0 || len > MAX_DOMAIN_LABEL || (size_t)(p - d->c) + len + 2 > MAX_DOMAIN_NAME) return mDNSfalse;
+        *p++ = (mDNSu8)len;
+        memcpy(p, name, len);
+        p += len;
+        name += len;
+        if (*name == '.') name++;
+    }
+    *p = 0;
+    return mDNStrue;
+}
+
+mDNSexport void mDNSPlatformRegisterEtcHosts(mDNS *const m)
+{
+    FILE *fp = fopen("/etc/hosts", "r");
+    char line[256];
+
+    if (!fp) return;
+    while (fgets(line, sizeof(line), fp))
+    {
+        char *save = mDNSNULL;
+        char *addr, *name, *hash = strchr(line, '#');
+        struct in_addr a4;
+        struct in6_addr a6;
+        mDNSBool is4;
+
+        if (hash) *hash = 0;
+        addr = strtok_r(line, " \t\r\n", &save);
+        if (!addr) continue;
+        is4 = inet_pton(AF_INET, addr, &a4) == 1;
+        if (!is4 && inet_pton(AF_INET6, addr, &a6) != 1) continue;
+        while ((name = strtok_r(mDNSNULL, " \t\r\n", &save)) != mDNSNULL)
+        {
+            domainname d;
+            AuthRecord *rr;
+
+            if (!RavynDomainNameFromString(name, &d)) continue;
+            rr = (AuthRecord *)calloc(1, sizeof(*rr));
+            if (!rr) continue;
+            mDNS_SetupResourceRecord(rr, mDNSNULL, mDNSInterface_LocalOnly, is4 ? kDNSType_A : kDNSType_AAAA,
+                                     kStandardTTL, kDNSRecordTypeUnique, AuthRecordLocalOnly, FreeEtcHosts, mDNSNULL);
+            AssignDomainName(&rr->namestorage, &d);
+            rr->resrec.rdlength = is4 ? 4 : 16;
+            mDNSPlatformMemCopy(rr->resrec.rdata->u.data, is4 ? (void *)&a4 : (void *)&a6, rr->resrec.rdlength);
+            if (mDNS_Register(m, rr) != mStatus_NoError) free(rr);
+        }
+    }
+    fclose(fp);
+}
+#endif
 
 
 #if COMPILER_LIKES_PRAGMA_MARK
@@ -1986,6 +2168,9 @@ mDNSexport mStatus mDNSPlatformStoreOwnerOptRecord(char *ifname, DNSMessage *msg
 
 mDNSexport mDNSu16 mDNSPlatformGetUDPPort(UDPSocket *sock)
 {
+#if defined(__RAVYNOS__)
+    if (sock) return mDNSVal16(((PosixUDPSocket *)sock)->port);
+#endif
     (void) sock; // unused
 
     return (mDNSu16)-1;
@@ -2036,6 +2221,13 @@ mDNSexport void mDNSPosixGetFDSetForSelect(mDNS *m, int *nfds, fd_set *readfds, 
 #endif
         info = (PosixNetworkInterface *)(info->coreIntf.next);
     }
+#if defined(__RAVYNOS__)
+    {
+        PosixUDPSocket *sock;
+        for (sock = gUDPSockets; sock; sock = sock->next)
+            mDNSPosixAddToFDSet(&numFDs, readfds, sock->fd);
+    }
+#endif
 
     // Copy over the event fds.   We have to do it this way because client-provided event loops expect
     // to initialize their FD sets first and then call mDNSPosixGetFDSet()
@@ -2114,6 +2306,20 @@ mDNSexport void mDNSPosixProcessFDSet(mDNS *const m, fd_set *readfds, fd_set *wr
 #endif
         info = (PosixNetworkInterface *)(info->coreIntf.next);
     }
+#if defined(__RAVYNOS__)
+    {
+        PosixUDPSocket *sock, *next;
+        for (sock = gUDPSockets; sock; sock = next)
+        {
+            next = sock->next;      // the callback may close and free sock
+            if (FD_ISSET(sock->fd, readfds))
+            {
+                FD_CLR(sock->fd, readfds);
+                UDPDataReady(m, sock);
+            }
+        }
+    }
+#endif
 
     // Now process routing socket events, discovery relay events and anything else of that ilk.
     for (iSource = gEventSources; iSource; iSource = iSource->next)

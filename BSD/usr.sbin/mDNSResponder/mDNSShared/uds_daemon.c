@@ -48,7 +48,11 @@
 #include <sys/un.h>         // for LOCAL_PEEREPID
 #include <sys/socket.h>     // for getsockopt
 #include <sys/proc_info.h>  // for struct proc_bsdshortinfo
+#if defined(__RAVYNOS__)
+#include <apple/libproc.h>  // for proc_pidinfo()
+#else
 #include <libproc.h>        // for proc_pidinfo()
+#endif
 #endif //LOCAL_PEEREPID
 
 #if MDNSRESPONDER_SUPPORTS(APPLE, D2D)
