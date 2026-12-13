@@ -7179,7 +7179,7 @@ process_upl_to_commit:
 	if (upl->flags & UPL_ACCESS_BLOCKED) {
 		assert(shadow_object->blocked_access);
 		shadow_object->blocked_access = FALSE;
-		vm_object_wakeup(object, VM_OBJECT_EVENT_UNBLOCKED);
+		vm_object_wakeup(shadow_object, VM_OBJECT_EVENT_UNBLOCKED);
 	}
 
 	if (shadow_object->code_signed) {
@@ -7907,7 +7907,7 @@ process_upl_to_abort:
 	if (upl->flags & UPL_ACCESS_BLOCKED) {
 		assert(shadow_object->blocked_access);
 		shadow_object->blocked_access = FALSE;
-		vm_object_wakeup(object, VM_OBJECT_EVENT_UNBLOCKED);
+		vm_object_wakeup(shadow_object, VM_OBJECT_EVENT_UNBLOCKED);
 	}
 
 	dwp = &dw_array[0];
