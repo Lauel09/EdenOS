@@ -1,0 +1,48 @@
+B5-PROBE mode=host check=all
+B5-BEGIN otool
+@PREFIX@/bin/hello:
+	@rpath/libhello.dylib (compatibility version 0.0.0, current version 0.0.0)
+	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1356.0.0)
+@PREFIX@/bin/hello:
+Mach header
+      magic  cputype cpusubtype  caps    filetype ncmds sizeofcmds      flags
+MH_MAGIC_64    ARM64        ALL  0x00     EXECUTE    19       1136   NOUNDEFS DYLDLINK TWOLEVEL PIE
+B5-END otool rc=0
+B5-BEGIN inametool
+id-rc=0
+@T@/libhello2.dylib:
+	@rpath/libhello2.dylib (compatibility version 0.0.0, current version 0.0.0)
+	/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1356.0.0)
+B5-END inametool rc=0
+B5-BEGIN swvers-sys
+ProductName:		macOS
+ProductVersion:		26.3.1
+BuildVersion:		25D2128
+26.3.1
+25D2128
+B5-END swvers-sys rc=0
+B5-BEGIN swvers-bin
+ProductName:		macOS
+ProductVersion:		26.3.1
+BuildVersion:		25D2128
+rc=0
+B5-END swvers-bin rc=0
+B5-BEGIN homebrew
+writable=yes
+B5-END homebrew rc=0
+B5-BEGIN hello
+B5-HELLO-OK lib
+B5-END hello rc=0
+B5-BEGIN ruby
+B5-RUBY 4.0.10 2
+B5-END ruby rc=0
+B5-BEGIN codesign
+@T@/hello2: replacing existing signature
+sign-rc=0
+verify-rc=0
+Identifier=hello2-55554944e83682a29cfa3d2b890376f73b277d5e
+Format=Mach-O thin (arm64)
+CodeDirectory v=20400 size=296 flags=0x2(adhoc) hashes=3+2 location=embedded
+Signature=adhoc
+TeamIdentifier=not set
+B5-END codesign rc=0

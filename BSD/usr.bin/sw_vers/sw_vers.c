@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <getopt.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <CoreFoundation/CoreFoundation.h>
@@ -17,8 +18,7 @@ char* getValue(const void* plist, CFStringRef key)
 			plist,
 			key,
 			&value)) {
-		fprintf(stderr, "system plist is missing keys\n");
-		return NULL;
+		return strdup("");
 	}
 
 	if (!value)
@@ -92,23 +92,60 @@ int main(int argc, char* argv[])
 	prodVer = getValue(plist, CFSTR("ProductVersion"));
 	prodBuild = getValue(plist, CFSTR("ProductBuildVersion"));
 
-	if (argc > 1) {
-		if (!strcmp(argv[1], "-productName")) {
-			printf("%s\n", prodName);
-		}
-		else if (!strncmp(argv[1], "-productVersion", 15)) {
-			printf("%s\n", prodVer);
-		}
-		else if (!strcmp(argv[1], "-buildVersion")) {
-			printf("%s\n", prodBuild);
-		}
-	}
-	else {
+	{
+		static struct option longopts[] = {
+			{ "help", no_argument, NULL, 'h' },
+			{ "productName", no_argument, NULL, 'n' },
+			{ "productVersion", no_argument, NULL, 'v' },
+			{ "productVersionExtra", no_argument, NULL, 'e' },
+			{ "buildVersion", no_argument, NULL, 'b' },
+			{ NULL, 0, NULL, 0 }
+		};
+		int mode = 0;
+		int c;
 
-		/* no options: print all */
-		/* Apple: shell_cmds/sw_vers.c -- tab-aligned, no trailing blank. */
-		printf("ProductName:\t\t%s\nProductVersion:\t\t%s\nBuildVersion:\t\t%s\n",
-			prodName, prodVer, prodBuild);
+		while ((c = getopt_long_only(argc, argv, "bex", longopts, NULL)) != -1) {
+			switch (c) {
+			case 'h':
+				printf("Usage: sw_vers [--help|--productName|--productVersion|--productVersionExtra|--buildVersion]\n");
+				rc = 0;
+				goto out;
+			case 'n':
+				mode = 1;
+				break;
+			case 'v':
+				mode = 2;
+				break;
+			case 'e':
+			case 'x':
+				mode = 3;
+				break;
+			case 'b':
+				mode = 4;
+				break;
+			default:
+				printf("Usage: sw_vers [--help|--productName|--productVersion|--productVersionExtra|--buildVersion]\n");
+				rc = 1;
+				goto out;
+			}
+		}
+		if (mode == 1) {
+			printf("%s\n", prodName);
+		} else if (mode == 2) {
+			printf("%s\n", prodVer);
+		} else if (mode == 3) {
+			const char *extra = getValue(plist, CFSTR("ProductVersionExtra"));
+
+			if (extra != NULL && extra[0] != '\0') {
+				printf("%s\n", extra);
+			}
+			free((void*)extra);
+		} else if (mode == 4) {
+			printf("%s\n", prodBuild);
+		} else {
+			printf("ProductName:\t\t%s\nProductVersion:\t\t%s\nBuildVersion:\t\t%s\n",
+				prodName, prodVer, prodBuild);
+		}
 	}
 
 	rc = 0;

@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — B5 gate PASS: brew prerequisites (otool, install_name_tool, sw_vers, codesign, /opt/homebrew, Portable Ruby)
+
 ## 2026-12-13 — B12 gate PASS: Security.framework parity for brew tools (SecItem file keychain, SecKey, kSec constants; 16/16)
 
 ## 2026-12-13 — Freedom policy: no macOS lockdown (signing, Gatekeeper, SIP, TCC enforcement); APIs answer allowed/valid
