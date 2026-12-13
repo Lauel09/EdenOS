@@ -131,7 +131,7 @@ LROOT=$ROOT
 [ -d "$WT_BASE/$LANE" ] && LROOT="$WT_BASE/$LANE"
 if [ -z "${REQ_SYSROOT:-}" ] && [ -d "$BUILD/sysroot-$LANE" ]; then SYS="$BUILD/sysroot-$LANE"; fi
 
-WORK="$ROOT/out/$LANE/req-run"
+WORK="$ROOT/out/$LANE/req-run-${TESTER}-$$"
 rm -rf "$WORK"; mkdir -p "$WORK"
 parse_req "$_req" "$WORK/parsed" || die 4 "$LANE request has no usable req block (free-form; testers handle those by hand)"
 
