@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — K3 gate PASS (R4 marker): XNU 12377.121.6 arm64 (RELEASE_ARM64_QEMU_VIRT) prints its banner and reaches vm_page_bootstrap; not yet the live kernel
+
 ## 2026-12-13 — C24 gate PASS: HFS /private/tmp 1777, df, wait4path, diff -y, pax AppleDouble (guest 20/20)
 
 ## 2026-12-13 — C27 gate PASS: corpus set runs from macOS system paths on the arm64 guest (139/139 CLI + 36/36 interpreter cases match host; macbuild stages the set)
