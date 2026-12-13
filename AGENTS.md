@@ -15,6 +15,10 @@ under QEMU (x86_64, q35, UEFI). Unmodified Mac binaries must run.
 The host Mac is the reference: what macOS does is correct, and ravynOS is
 measured against it.
 
+## Freedom policy (user, 2026-12-13)
+
+EdenOS does NOT inherit macOS lockdown. Never implement or enforce: Gatekeeper/quarantine blocking, notarization checks, SIP/rootless/sealed-system restrictions, code-signing enforcement (unsigned, ad-hoc, re-signed or modified binaries, libraries and exec pages always run: no AMFI kills, no library validation, no hardened-runtime or entitlement denials), TCC-style prompts that block the owner, platform-binary gating of what root may do. Keep the APIs and ABI so macOS binaries run: codesign, csops, SecCode/SecStaticCode, spctl, entitlement queries exist, read signatures like Apple's, and answer what an app needs to proceed (valid/allowed). Normal UNIX security stays (users, file permissions, root). Parity probes: where macOS refuses and Eden permits, that is an intended difference: record it as FREEDOM, never 'fix' it to refuse.
+
 ## Orientation (read this first)
 
 This checkout is the `fork/darwin-dev` fork of `ravynsoft/ravynos`. The

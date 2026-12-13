@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-13 — Freedom policy: no macOS lockdown (signing, Gatekeeper, SIP, TCC enforcement); APIs answer allowed/valid
+
 ## 2026-12-13 — C18 gate PASS: libxpc/libdispatch parity (C18-xpc 10/10), os_workgroup, libdns_services
 
 ## 2026-12-13 — C19 gate PASS: arm64 ad-hoc codesign parity (CS_SIGNED/CS_KILL); 3 enumerated diffs
