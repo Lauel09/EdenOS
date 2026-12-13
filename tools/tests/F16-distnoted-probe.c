@@ -66,6 +66,10 @@ int main(int argc, char **argv) {
             kCFNotificationDeliverImmediately);
         if (ui) CFRelease(ui);
         printf("POSTED\n");
+        fflush(stdout);
+        double deadline = CFAbsoluteTimeGetCurrent() + 1.0;
+        while (CFAbsoluteTimeGetCurrent() < deadline)
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.2, true);
         return 0;
     }
     fprintf(stderr, "usage: %s observe|post\n", argv[0]);

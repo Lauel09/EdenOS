@@ -3,6 +3,7 @@
 #include <mach/mach.h>
 #include <mach/notify.h>
 #include <mach/task.h>
+#include <CoreFoundation/CoreFoundation.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -137,6 +138,68 @@ int main(int argc, char **argv) {
         });
         dispatch_main();
         return 0;
+    }
+    if (argc > 1 && strcmp(argv[1], "obsloop") == 0) {
+        dispatch_queue_t q = dispatch_queue_create("com.eden.f16obsloop", DISPATCH_QUEUE_SERIAL);
+        xpc_connection_t a = connect_svc(q);
+        printf("CONN-A %s\n", a ? "ok" : "null"); fflush(stdout);
+        if (!a) return 2;
+        xpc_connection_set_event_handler(a, ^(xpc_object_t ev) {
+            if (xpc_get_type(ev) == XPC_TYPE_DICTIONARY) {
+                const char *op = xpc_dictionary_get_string(ev, "op");
+                printf("A-EVENT op=%s\n", op ? op : "(null)"); fflush(stdout);
+                if (op && strcmp(op, "deliver") == 0) g_delivered = 1;
+            } else {
+                const char *d = xpc_dictionary_get_string(ev, XPC_ERROR_KEY_DESCRIPTION);
+                printf("A-ERROR %s\n", d ? d : "?"); fflush(stdout);
+            }
+        });
+        xpc_connection_resume(a);
+        xpc_object_t m = xpc_dictionary_create(NULL, NULL, 0);
+        xpc_dictionary_set_string(m, "op", "register");
+        xpc_dictionary_set_string(m, "name", "com.eden.f16probe.Notification");
+        xpc_dictionary_set_uint64(m, "suspension", 4);
+        xpc_connection_send_message_with_reply(a, m, q, ^(xpc_object_t r) {
+            if (xpc_get_type(r) == XPC_TYPE_DICTIONARY)
+                printf("REG-REPLY status=%lld token=%llu\n",
+                       (long long)xpc_dictionary_get_int64(r, "status"),
+                       (unsigned long long)xpc_dictionary_get_uint64(r, "token"));
+            else
+                printf("REG-REPLY-ERROR\n");
+            fflush(stdout);
+        });
+        xpc_release(m);
+        xpc_connection_t b = connect_svc(q);
+        printf("CONN-B %s\n", b ? "ok" : "null"); fflush(stdout);
+        if (b) {
+            xpc_connection_set_event_handler(b, ^(xpc_object_t ev) {
+                const char *d = xpc_dictionary_get_string(ev, XPC_ERROR_KEY_DESCRIPTION);
+                printf("B-EVENT %s\n", d ? d : "dict"); fflush(stdout);
+            });
+            xpc_connection_resume(b);
+            xpc_object_t p = xpc_dictionary_create(NULL, NULL, 0);
+            xpc_dictionary_set_string(p, "op", "post");
+            xpc_dictionary_set_string(p, "name", "com.eden.f16probe.Notification");
+            xpc_dictionary_set_string(p, "object", "com.eden.f16poster");
+            const char *ui = "x";
+            xpc_dictionary_set_data(p, "userinfo", ui, 1);
+            xpc_dictionary_set_uint64(p, "options", 1);
+            xpc_connection_send_message_with_reply(b, p, q, ^(xpc_object_t r) {
+                if (xpc_get_type(r) == XPC_TYPE_DICTIONARY)
+                    printf("POST-REPLY status=%lld delivered=%llu\n",
+                           (long long)xpc_dictionary_get_int64(r, "status"),
+                           (unsigned long long)xpc_dictionary_get_uint64(r, "delivered"));
+                else
+                    printf("POST-REPLY-ERROR\n");
+                fflush(stdout);
+            });
+            xpc_release(p);
+        }
+        double deadline = CFAbsoluteTimeGetCurrent() + 4.0;
+        while (!g_delivered && CFAbsoluteTimeGetCurrent() < deadline)
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.2, true);
+        printf("XPROBE-DONE delivered=%d\n", g_delivered);
+        return g_delivered ? 0 : 3;
     }
     if (argc > 1 && strcmp(argv[1], "daemon") == 0)
         g_svc = "com.apple.distributed_notifications@1v3";

@@ -1,8 +1,10 @@
 #!/bin/bash
 set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
-if [ -d "$ROOT/../build" ]; then
+if [ -d "$ROOT/../build/Developer" ]; then
     BASE=$(CDPATH= cd -- "$ROOT/.." && pwd -P)
+elif [ -d "$ROOT/../../build/Developer" ]; then
+    BASE=$(CDPATH= cd -- "$ROOT/../.." && pwd -P)
 else
     BASE=$(CDPATH= cd -- "$ROOT/../.." && pwd -P)
 fi
@@ -20,12 +22,13 @@ case "$ROOT" in
         ;;
 esac
 TOOLS="$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin"
+export TOOLS
 export TARGET_ARCH=arm64
 export SYSROOT_DIR="$SYSROOT"
 export RAVYN_SDKROOT="$SDK"
 export MAKEOBJDIRPREFIX="$_obj"
 export MAKESYSPATH="$ROOT/BSD/share/mk"
-VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR TARGET_ARCH RAVYN_SDKROOT SYSROOT_DIR TOOLS MACOS_VERSION_MIN SRCTOP OBJTOP MAKEOBJDIRPREFIX DEVEL"
+VARS="ROOT_SOURCE_DIR ROOT_BINARY_DIR TARGET_ARCH RAVYN_SDKROOT MACOS_VERSION_MIN SRCTOP OBJTOP DEVEL"
 export SUBDIR=""
 for v in $VARS; do
     val=$(env -u SUBDIR bmake -C "$ROOT" -V "$v" 2>/dev/null || true)
@@ -85,6 +88,10 @@ FW="$CFOBJ/CoreFoundation.framework/Versions/A/CoreFoundation"
 mkdir -p "$(dirname "$FW")"
 echo "F16-CF: target=$TARGET_ARCH obj=$CFOBJ sysroot=$SYSROOT_DIR"
 cd "$SRC"
+if [ ! -f "$CFOBJ/libCoreFoundation.a" ] || [ "$(ar t "$CFOBJ/libCoreFoundation.a" 2>/dev/null | wc -l)" -lt 80 ]; then
+    echo "F16-CF: archive incomplete, building libCoreFoundation.a"
+    env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" -j2 TARGET_ARCH=arm64 SYSROOT_DIR="$SYSROOT_DIR" RAVYN_SDKROOT="$RAVYN_SDKROOT" MAKEOBJDIRPREFIX="$MAKEOBJDIRPREFIX" libCoreFoundation.a || { echo "F16-CF: FAIL archive build"; exit 1; }
+fi
 rm -f "$CFOBJ/A8CFNotificationCenter.o" "$SRC/A8CFNotificationCenter.o" "$SRC/A8CFNotificationCenter.d"
 env -u SUBDIR bmake -m "$ROOT/BSD/share/mk" TARGET_ARCH=arm64 SYSROOT_DIR="$SYSROOT_DIR" RAVYN_SDKROOT="$RAVYN_SDKROOT" MAKEOBJDIRPREFIX="$MAKEOBJDIRPREFIX" A8CFNotificationCenter.o
 if [ -f "$SRC/A8CFNotificationCenter.o" ]; then
@@ -145,8 +152,11 @@ mkdir -p "$SYSROOT_DIR/usr/local/bin"
   -mmacos-version-min="$MACOS_VERSION_MIN"
 "$CC" -arch "$TARGET_ARCH" -O0 -Wall -Wno-incompatible-sysroot -o "$SYSROOT_DIR/usr/local/bin/f16-xpc-probe" "$ROOT/tools/tests/F16-xpc-probe.c" \
   --sysroot="$RAVYN_SDKROOT" -F"$RAVYN_SDKROOT/System/Library/Frameworks" \
-  -mmacos-version-min="$MACOS_VERSION_MIN"
-chmod +x "$SYSROOT_DIR/usr/local/bin/f16-prefs-probe" "$SYSROOT_DIR/usr/local/bin/f16-distnoted-probe" "$SYSROOT_DIR/usr/local/bin/f16-bootstrap-probe" "$SYSROOT_DIR/usr/local/bin/f16-xpc-probe"
+  -framework CoreFoundation -mmacos-version-min="$MACOS_VERSION_MIN"
+"$CC" -arch "$TARGET_ARCH" -O0 -Wall -Wno-incompatible-sysroot -o "$SYSROOT_DIR/usr/local/bin/f16-loopq-probe" "$ROOT/tools/tests/F16-loopq-probe.c" \
+  --sysroot="$RAVYN_SDKROOT" -F"$RAVYN_SDKROOT/System/Library/Frameworks" \
+  -framework CoreFoundation -mmacos-version-min="$MACOS_VERSION_MIN"
+chmod +x "$SYSROOT_DIR/usr/local/bin/f16-prefs-probe" "$SYSROOT_DIR/usr/local/bin/f16-distnoted-probe" "$SYSROOT_DIR/usr/local/bin/f16-bootstrap-probe" "$SYSROOT_DIR/usr/local/bin/f16-xpc-probe" "$SYSROOT_DIR/usr/local/bin/f16-loopq-probe"
 echo "F16: staged artifacts"
 shasum -a 256 \
   "$SYSROOT_DIR/usr/sbin/cfprefsd" \

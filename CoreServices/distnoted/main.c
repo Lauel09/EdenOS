@@ -21,8 +21,12 @@
 #include <string.h>
 #include <xpc/xpc.h>
 
+#ifndef DN_SERVICE_AGENT
 #define DN_SERVICE_AGENT  "com.apple.distributed_notifications@Uv3"
+#endif
+#ifndef DN_SERVICE_DAEMON
 #define DN_SERVICE_DAEMON "com.apple.distributed_notifications@1v3"
+#endif
 
 typedef struct {
     uint64_t peer_id;
@@ -98,19 +102,38 @@ static void xpc_deliver_notification(const dn_delivery_t *del, void *ctx) {
     xpc_connection_t conn = retain_peer_conn(d, del->peer_id);
     if (!conn) return;
 
+    /* libxpc keeps the pointers given to xpc_dictionary_set_string/data and
+     * the send runs later on the connection's send queue; the broker frees
+     * del->* when this callback returns. Own copies, released after the
+     * queued send by a barrier on the same queue. */
+    char *name = del->name ? strdup(del->name) : NULL;
+    char *object = del->object ? strdup(del->object) : NULL;
+    void *userinfo = NULL;
+    if (del->userinfo && del->userinfo_len > 0u) {
+        userinfo = malloc(del->userinfo_len);
+        if (userinfo) memcpy(userinfo, del->userinfo, del->userinfo_len);
+    }
+
     xpc_object_t evt = xpc_dictionary_create(NULL, NULL, 0);
     xpc_dictionary_set_string(evt, "op", "deliver");
     xpc_dictionary_set_uint64(evt, "token", del->token);
-    xpc_dictionary_set_string(evt, "name", del->name);
-    if (del->object) {
-        xpc_dictionary_set_string(evt, "object", del->object);
+    if (name) {
+        xpc_dictionary_set_string(evt, "name", name);
     }
-    if (del->userinfo && del->userinfo_len > 0u) {
-        xpc_dictionary_set_data(evt, "userinfo", del->userinfo, del->userinfo_len);
+    if (object) {
+        xpc_dictionary_set_string(evt, "object", object);
+    }
+    if (userinfo) {
+        xpc_dictionary_set_data(evt, "userinfo", userinfo, del->userinfo_len);
     }
     xpc_dictionary_set_uint64(evt, "options", del->post_options);
 
     xpc_connection_send_message(conn, evt);
+    xpc_connection_send_barrier(conn, ^{
+        free(name);
+        free(object);
+        free(userinfo);
+    });
     xpc_release(evt);
     xpc_release(conn);
 }

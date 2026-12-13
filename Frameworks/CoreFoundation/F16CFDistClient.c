@@ -26,7 +26,9 @@ extern kern_return_t bootstrap_look_up(mach_port_t bp, const char *service_name,
 extern kern_return_t bootstrap_look_up_per_user(mach_port_t bp, const char *service_name, unsigned int target_user, mach_port_t *sp);
 extern xpc_endpoint_t xpc_endpoint_create_bs_from_port(mach_port_t port);
 
+#ifndef F16_DN_SERVICE
 #define F16_DN_SERVICE "com.apple.distributed_notifications@Uv3"
+#endif
 #define F16_DN_BUFSZ 2048
 
 typedef struct {
@@ -50,6 +52,24 @@ static int f16_dn_conn_failed_logged = 0;
 static int f16_dn_utf8(CFStringRef s, char *buf, size_t sz) {
     if (!s || CFGetTypeID(s) != CFStringGetTypeID()) return 0;
     return CFStringGetCString(s, buf, (CFIndex)sz, kCFStringEncodingUTF8) ? 1 : 0;
+}
+
+/* libxpc keeps the caller's string/data pointers instead of copying them
+ * (xpc_string_create/xpc_data_create store val.str/val.ptr as given), and the
+ * actual send runs later on the connection's send queue. Own a heap copy per
+ * message and release it from the reply handler so the queued send never
+ * reads freed or reused memory. */
+static char *f16_dn_utf8_dup(CFStringRef s) {
+    if (!s || CFGetTypeID(s) != CFStringGetTypeID()) return NULL;
+    CFIndex n = CFStringGetMaximumSizeForEncoding(CFStringGetLength(s),
+                                                 kCFStringEncodingUTF8) + 1;
+    char *b = malloc((size_t)n);
+    if (!b) return NULL;
+    if (!CFStringGetCString(s, b, n, kCFStringEncodingUTF8)) {
+        free(b);
+        return NULL;
+    }
+    return b;
 }
 
 static CFStringRef f16_dn_object_string(const void *object) {
@@ -194,13 +214,20 @@ void F16CFDistAddObserver(CFNotificationCenterRef center, const void *observer,
     }
     xpc_object_t msg = xpc_dictionary_create(NULL, NULL, 0);
     xpc_dictionary_set_string(msg, "op", "register");
-    char buf[F16_DN_BUFSZ];
-    if (name && f16_dn_utf8(name, buf, sizeof(buf))) xpc_dictionary_set_string(msg, "name", buf);
-    if (objStr && f16_dn_utf8(objStr, buf, sizeof(buf))) xpc_dictionary_set_string(msg, "object", buf);
+    const char *nbuf = f16_dn_utf8_dup(name);
+    if (nbuf) xpc_dictionary_set_string(msg, "name", nbuf);
+    const char *obuf = f16_dn_utf8_dup(objStr);
+    if (obuf) xpc_dictionary_set_string(msg, "object", obuf);
     xpc_dictionary_set_uint64(msg, "suspension", (uint64_t)suspensionBehavior);
     dispatch_queue_t q = f16_dn_queue;
     xpc_connection_send_message_with_reply(f16_dn_conn, msg, q, ^(xpc_object_t reply) {
-        if (xpc_get_type(reply) != XPC_TYPE_DICTIONARY) return;
+        if (xpc_get_type(reply) != XPC_TYPE_DICTIONARY) {
+            const char *d = xpc_dictionary_get_string(reply, XPC_ERROR_KEY_DESCRIPTION);
+            fprintf(stderr, "F16CFDistClient: register reply error %s\n", d ? d : "?");
+            free((void *)nbuf); free((void *)obuf);
+            return;
+        }
+        free((void *)nbuf); free((void *)obuf);
         if (xpc_dictionary_get_int64(reply, "status") != 0) return;
         uint64_t tok = xpc_dictionary_get_uint64(reply, "token");
         pthread_mutex_lock(&f16_dn_lock);
@@ -283,18 +310,19 @@ void F16CFDistPost(CFStringRef name, const void *object, CFDictionaryRef userInf
     }
     xpc_object_t msg = xpc_dictionary_create(NULL, NULL, 0);
     xpc_dictionary_set_string(msg, "op", "post");
-    char buf[F16_DN_BUFSZ];
-    if (name && f16_dn_utf8(name, buf, sizeof(buf))) xpc_dictionary_set_string(msg, "name", buf);
+    const char *nbuf = f16_dn_utf8_dup(name);
+    if (nbuf) xpc_dictionary_set_string(msg, "name", nbuf);
     CFStringRef objStr = f16_dn_object_string(object);
-    if (objStr && f16_dn_utf8(objStr, buf, sizeof(buf))) xpc_dictionary_set_string(msg, "object", buf);
+    const char *obuf = f16_dn_utf8_dup(objStr);
+    if (obuf) xpc_dictionary_set_string(msg, "object", obuf);
     if (objStr) CFRelease((CFTypeRef)objStr);
+    CFDataRef data = NULL;
     if (userInfo) {
-        CFDataRef data = CFPropertyListCreateData(kCFAllocatorDefault, userInfo,
-                                                  kCFPropertyListBinaryFormat_v1_0, 0, NULL);
+        data = CFPropertyListCreateData(kCFAllocatorDefault, userInfo,
+                                        kCFPropertyListBinaryFormat_v1_0, 0, NULL);
         if (data) {
             xpc_dictionary_set_data(msg, "userinfo",
                                     CFDataGetBytePtr(data), (size_t)CFDataGetLength(data));
-            CFRelease(data);
         }
     }
     xpc_dictionary_set_uint64(msg, "options", (uint64_t)options);
@@ -304,7 +332,12 @@ void F16CFDistPost(CFStringRef name, const void *object, CFDictionaryRef userInf
             int64_t st = xpc_dictionary_get_int64(reply, "status");
             if (st != 0)
                 fprintf(stderr, "F16CFDistClient: post status=%lld\n", (long long)st);
+        } else {
+            const char *d = xpc_dictionary_get_string(reply, XPC_ERROR_KEY_DESCRIPTION);
+            fprintf(stderr, "F16CFDistClient: post reply error %s\n", d ? d : "?");
         }
+        free((void *)nbuf); free((void *)obuf);
+        if (data) CFRelease(data);
     });
     xpc_release(msg);
 }
