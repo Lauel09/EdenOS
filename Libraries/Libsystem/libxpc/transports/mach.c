@@ -30,6 +30,8 @@
 #include <unistd.h>
 #include <string.h>
 #include <errno.h>
+#include <stdarg.h>
+#include <fcntl.h>
 #include <mach/mach.h>
 #include <mach/notify.h>
 #include <sys/socket.h>
@@ -40,6 +42,30 @@
 #include <servers/bootstrap.h>
 
 #include "../xpc_internal.h"
+
+#define MAX_RECV 8192
+
+static void
+mach_trace(const char *fmt, ...)
+{
+	static int fd = -2;
+	char buf[512];
+	va_list ap;
+	int n;
+
+	const char *e = getenv("EDEN_XPC_PIPE_DEBUG");
+	if (e == NULL || e[0] == '\0' || e[0] == '0')
+		return;
+	if (fd == -2)
+		fd = open("/dev/console", O_WRONLY);
+	if (fd < 0)
+		return;
+	va_start(ap, fmt);
+	n = vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
+	if (n > 0)
+		(void)write(fd, buf, n);
+}
 
 struct xpc_message {
     mach_msg_header_t header;
@@ -69,9 +95,11 @@ mach_lookup(const char *name, xpc_port_t *local, xpc_port_t *remote)
 	kr = bootstrap_look_up(bootstrap_port, name, &rmp);
 	if (kr != KERN_SUCCESS) {
 		debugf("bootstrap_look_up failed kr=%d", kr);
+		mach_trace("B14MACH lookup name=%s kr=%d\n", name, kr);
 		errno = EBUSY;
 		return (-1);
 	}
+	mach_trace("B14MACH lookup name=%s ok port=%x\n", name, rmp);
 
 	*local = (xpc_port_t)mp;
 	*remote = (xpc_port_t)rmp;
@@ -87,9 +115,11 @@ mach_listen(const char *name, xpc_port_t *port)
 	kr = bootstrap_check_in(bootstrap_port, name, &mp);
 	if (kr != KERN_SUCCESS) {
 		debugf("bootstrap_check_in failed kr=%d", kr);
+		mach_trace("B14MACH checkin name=%s kr=%d\n", name, kr);
 		errno = EBUSY;
 		return (-1);
 	}
+	mach_trace("B14MACH checkin name=%s ok port=%x\n", name, mp);
 
 	/* Endpoints transfer this port with COPY_SEND, which needs a
 	 * send right on it in this task. */

@@ -424,7 +424,11 @@ xpc_string_create(const char *string)
 {
 	xpc_u val;
 
+	if (string == NULL)
+		return (NULL);
 	val.str = strdup(string);
+	if (val.str == NULL)
+		return (NULL);
 	return _xpc_prim_create_flags(_XPC_TYPE_STRING, val, strlen(string),
 	    _XPC_OWNS_STRING);
 }

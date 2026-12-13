@@ -47,8 +47,15 @@ jobmgr_t jobmgr_delete_anything_with_port(jobmgr_t jm, mach_port_t port);
 
 launch_data_t job_export_all(void);
 
+/* B14: text generators for the modern launchctl XPC front-end. */
+size_t jobmgr_b14_print_domain(jobmgr_t jm, const char *name, uint64_t type,
+    uint64_t handle, char *buf, size_t cap);
+size_t job_b14_print(job_t j, const char *domname, const char *path, const char *type,
+    char *buf, size_t cap);
+void jobmgr_b14_list(jobmgr_t jm, const char *name, xpc_object_t reply);
 job_t job_dispatch(job_t j, bool kickstart); /* returns j on success, NULL on job removal */
 job_t job_find(jobmgr_t jm, const char *label);
+void job_b14_kickstart(job_t j, bool kill);
 job_t job_find_by_service_port(mach_port_t p);
 bool job_ack_port_destruction(mach_port_t p);
 bool job_is_anonymous(job_t j);
@@ -67,6 +74,11 @@ void job_set_pid_crashed(pid_t p);
 
 bool xpc_event_demux(mach_port_t p, xpc_object_t request, xpc_object_t *reply);
 bool eden_launchd_pipe_demux(mach_port_t p, xpc_object_t request, xpc_object_t *reply);
+void b14_diag(const char *fmt, ...);
+void jobmgr_b14_check(jobmgr_t jm, const char *label);
+jobmgr_t job_b14_mgr(job_t j);
+void b14_console_note(const char *fmt, ...);
+bool b14_trace_enabled(void);
 bool xpc_process_demux(mach_port_t p, xpc_object_t request, xpc_object_t *reply);
 
 #endif /* __LAUNCHD_CORE_LOGIC__ */

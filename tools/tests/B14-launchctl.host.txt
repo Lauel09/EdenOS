@@ -1,0 +1,35 @@
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+B14-LC-SHA=d7438b071aa024162a0881167580c422df6f2a99ee0b62389ad474d596665e2d
+B14-MODE=host UID=501
+B14-DISABLE=0
+B14-PD1=[		"com.eden.b14.agent" => disabled]
+B14-ENABLE=0
+B14-PD2=[		"com.eden.b14.agent" => enabled]
+B14-BOOTSTRAP=0 []
+B14-BOOTSTRAP2=5 [Bootstrap failed: 5: Input/output error]
+B14-PRINT1-RC=0
+B14-PRINT1-STATE=[	state = running]
+B14-PRINT1-PATH=[	path = /private/tmp/B14/com.eden.b14.agent.plist]
+B14-PRINT1-PROG=[	program = /bin/sh]
+B14-PRINT1-OUT=[	stdout path = /tmp/B14/agent.log]
+B14-PRINT1-PIDPRES=1
+B14-LIST-RC=0 [37299	0	com.eden.b14.agent]
+B14-LISTLABEL-RC=0 LABEL=[	"Label" = "com.eden.b14.agent";] FIRST=[{]
+B14-LOG1=1
+B14-KICKSTART=0 []
+B14-LOG2=2
+B14-BOOTOUT=0 []
+B14-PRINTGONE=113 [Bad request.]
+B14-LOAD=0 []
+B14-PRINT3-RC=0 STATE=[	state = running]
+B14-UNLOAD=0 []
+B14-PRINTGONE2=113 [Bad request.]
+B14-DBOOTSTRAP=5 [Bootstrap failed: 5: Input/output error]
+B14-DPRINT-RC=113 STATE=[] PIDPRES=0 OUT=[]
+B14-DLOG1=
+B14-DKEEPALIVE=SKIP
+B14-DKICKSTART=113 [Could not find service "com.eden.b14.daemon" in domain for system]
+B14-DBOOTOUT=1 [Boot-out failed: 1: Operation not permitted]
+B14-BOGUS=1 [Unrecognized subcommand: b14bogusitem]
+B14-BADPLIST=5 [Bootstrap failed: 5: Input/output error]
+B14-DONE

@@ -3,7 +3,7 @@ set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 EDEN_TOP=$ROOT/..
-[ -d "$EDEN_TOP/build" ] || EDEN_TOP=$ROOT/../..
+[ -d "$EDEN_TOP/build" ] && [ -d "$EDEN_TOP/coord" ] || EDEN_TOP=$ROOT/../..
 BUILD=$(CDPATH= cd -- "$EDEN_TOP/build" && pwd -P)
 COORD=$(CDPATH= cd -- "$EDEN_TOP/coord" && pwd -P)
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
@@ -64,7 +64,12 @@ if want "$@"; then
 	shasum -a 256 "$OUT/libbsm.0.dylib"
 fi
 export TARGET_ARCH=arm64 SYSROOT_DIR RAVYN_SDKROOT=$SDK MAKEOBJDIRPREFIX MAKESYSPATH=$ROOT/BSD/share/mk MACOS_VERSION_MIN=10.15
+_b14_sysroot=$SYSROOT_DIR
+_b14_obj=$MAKEOBJDIRPREFIX
 for v in ROOT_SOURCE_DIR ROOT_BINARY_DIR TOOLS DEVEL; do eval "val=\$(env -u SUBDIR bmake -C "$ROOT" -V "$v" 2>/dev/null || true)"; [ -n "$val" ] && export "$v=$val"; done
+SYSROOT_DIR=$_b14_sysroot
+MAKEOBJDIRPREFIX=$_b14_obj
+export SYSROOT_DIR MAKEOBJDIRPREFIX
 TOOLS=$TC/usr/bin
 _t=cf
 if want "$@"; then
@@ -99,6 +104,7 @@ if want "$@"; then
 fi
 _t=xpc
 if want "$@"; then
+	( export ROOT_SOURCE_DIR=$ROOT ROOT_BINARY_DIR=$BUILD SYSROOT_DIR RAVYN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 TARGET_ARCH=arm64 TOOLCHAIN=$TC TOOLS=$TC/usr/bin MAKEOBJDIRPREFIX DEVEL=$ROOT/Developer CpuArch=arm64 CC=$WRAP/clang-arm64 CXX=$WRAP/clang++-arm64 LD=$TC/usr/bin/ld64; bmake -m "$ROOT/BSD/share/mk" -j2 -C "$ROOT/Libraries/MiscLibs" all ) || { echo "B14-build: misc rc=$?" >&2; exit 1; }
 	( export ROOT_SOURCE_DIR=$ROOT ROOT_BINARY_DIR=$BUILD SYSROOT_DIR RAVYN_SDKROOT=$SDK MACOS_VERSION_MIN=10.15 TARGET_ARCH=arm64 TOOLCHAIN=$TC TOOLS=$TC/usr/bin MAKEOBJDIRPREFIX DEVEL=$ROOT/Developer CpuArch=arm64 CC=$WRAP/clang-arm64 CXX=$WRAP/clang++-arm64 LD=$TC/usr/bin/ld64; bmake -m "$ROOT/BSD/share/mk" -j2 -C "$ROOT/Libraries/Libsystem/libxpc" all ) || { echo "B14-build: xpc rc=$?" >&2; exit 1; }
 	XPCDY=$SYSROOT_DIR/usr/lib/system/libxpc.dylib
 	[ -f "$XPCDY" ] || { echo "B14-build: missing $XPCDY" >&2; exit 1; }
@@ -114,5 +120,20 @@ if want "$@"; then
 	cp -f "$OBJLIB" "$OUT/libobjc.A.dylib"
 	otool -L "$OUT/libobjc.A.dylib" | head -2
 	shasum -a 256 "$OUT/libobjc.A.dylib"
+fi
+_t=lcshim
+if want "$@"; then
+	$CC -O2 -w -fblocks --sysroot=$SDK -mmacos-version-min=10.15 -dynamiclib -o "$OUT/B14-lcshim.dylib" "$ROOT/tools/tests/B14-lcshim.c" -L$SDK/usr/lib/system -lxpc -lSystem -Wl,-undefined,dynamic_lookup
+	shasum -a 256 "$OUT/B14-lcshim.dylib"
+fi
+_t=sniffd
+if want "$@"; then
+	$CC -O2 -w -fblocks --sysroot=$SDK -mmacos-version-min=10.15 -o "$OUT/B14-sniffd" "$ROOT/tools/tests/B14-sniffd.c" -L$SDK/usr/lib/system -lxpc -lSystem
+	shasum -a 256 "$OUT/B14-sniffd"
+fi
+_t=xpctrip
+if want "$@"; then
+	$CC -O2 -w -fblocks --sysroot=$SDK -mmacos-version-min=10.15 -I"$ROOT/Libraries/Libsystem/libxpc" -o "$OUT/B14-xpctrip" "$ROOT/tools/tests/B14-xpctrip.c" -L$SDK/usr/lib/system -lxpc -lSystem
+	shasum -a 256 "$OUT/B14-xpctrip"
 fi
 echo "B14-build: OK SYSROOT=$SYSROOT_DIR OBJ=$MAKEOBJDIRPREFIX"

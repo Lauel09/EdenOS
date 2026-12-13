@@ -1095,6 +1095,10 @@ launchd_mig_demux(mach_msg_header_t *request, mach_msg_header_t *reply)
 	boolean_t result = false;
 
 	time_of_mach_msg_return = runtime_get_opaque_time();
+	if (b14_trace_enabled()) {
+		b14_console_note("B14MIG id=%u port=%x size=%u bits=%x\n",
+		    request->msgh_id, request->msgh_local_port, request->msgh_size, request->msgh_bits);
+	}
 #ifdef _EXTRA_LAUNCHD_SPEW
 	_launchd_syslog(LOG_DEBUG, "MIG callout: %u", request->msgh_id);
 #endif

@@ -15,6 +15,8 @@
 #include <mach/mach.h>
 #include <mach/message.h>
 #include <mach/mig_errors.h>
+#include <mach/host_special_ports.h>
+#include <servers/bootstrap.h>
 
 #include "xpc/launchd.h"
 #include "xpc_internal.h"
@@ -36,6 +38,7 @@ static struct xpc_pipe_state *s_pipes;
 static mach_port_t g_pipe_remote = MACH_PORT_NULL;
 static mach_port_t g_pipe_local = MACH_PORT_NULL;
 extern xpc_object_t xpc_unpack(void *buf, size_t size, struct xpc_resource *res, size_t nres);
+xpc_pipe_t xpc_pipe_create_from_port(mach_port_t port, uint64_t flags);
 
 static struct xpc_pipe_state *
 xpc_pipe_state_find_nolock(xpc_pipe_t handle)
@@ -131,6 +134,53 @@ xpc_pipe_debug_enabled(void)
 		enabled = (e != NULL && e[0] != '\0' && e[0] != '0') ? 1 : 0;
 	}
 	return enabled;
+}
+
+static int
+b14_trace(void)
+{
+	return access("/tmp/B14-trace", F_OK) == 0;
+}
+
+/*
+ * Modern launchctl passes a NULL pipe to _xpc_pipe_interface_routine: the
+ * real libxpc is expected to use launchd's HOST_LAUNCHCTL_PORT for it.
+ * Fall back to the bootstrap port when that special port is unavailable
+ * (unprivileged callers).
+ */
+static xpc_pipe_t
+b14_default_pipe(void)
+{
+	static xpc_pipe_t pipe;
+	mach_port_t sp = MACH_PORT_NULL;
+
+	if (pipe != NULL)
+		return pipe;
+	if (host_get_special_port(mach_host_self(), HOST_LOCAL_NODE,
+	    HOST_LAUNCHCTL_PORT, &sp) != KERN_SUCCESS || !MACH_PORT_VALID(sp))
+		sp = bootstrap_port;
+	if (MACH_PORT_VALID(sp))
+		pipe = xpc_pipe_create_from_port(sp, 0);
+	return pipe;
+}
+
+static void
+b14_trace_printf(const char *fmt, ...)
+{
+	static int fd = -2;
+	va_list ap;
+	char buf[512];
+	int n;
+
+	if (fd == -2)
+		fd = open("/dev/console", O_WRONLY);
+	if (fd < 0)
+		return;
+	va_start(ap, fmt);
+	n = vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
+	if (n > 0)
+		(void)write(fd, buf, n);
 }
 
 static void
@@ -272,8 +322,13 @@ _xpc_pipe_interface_routine(xpc_pipe_t pipe, uint64_t routine, xpc_object_t msg,
     (void)flags;
     if (reply != NULL)
         *reply = NULL;
-    if (pipe == NULL || msg == NULL)
+    if (msg == NULL)
         return EINVAL;
+    if (pipe == NULL) {
+        pipe = b14_default_pipe();
+        if (pipe == NULL)
+            return EINVAL;
+    }
 
     pthread_mutex_lock(&s_pipe_lock);
     state = xpc_pipe_state_find_nolock(pipe);
@@ -368,6 +423,15 @@ xpc_pipe_try_receive(mach_port_t ipc_port_set, xpc_object_t *request,
 	if (mr != MACH_MSG_SUCCESS) {
 		ret = EINVAL;
 		goto out;
+	}
+
+	if (b14_trace()) {
+		uint32_t w[4] = {0, 0, 0, 0};
+		if (req->msgh_size >= (int)sizeof(mach_msg_header_t) + 16)
+			memcpy(w, (char *)req + sizeof(mach_msg_header_t), sizeof(w));
+		b14_trace_printf("B14RX id=%d bits=%x size=%d local=%x remote=%x w=%08x %08x %08x %08x\n",
+		    req->msgh_id, req->msgh_bits, req->msgh_size,
+		    req->msgh_local_port, req->msgh_remote_port, w[0], w[1], w[2], w[3]);
 	}
 
 	/* Eden: XPC pipe frame (guest mpack framing) instead of MIG. */

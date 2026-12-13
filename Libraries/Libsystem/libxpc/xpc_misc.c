@@ -204,14 +204,16 @@ static const char *xpc_errors[] = {
 	"No Error Found",
 	"No Memory",
 	"Invalid Argument",
-	"No Such Process"
+	"No Such Process",
+	"BAD ERROR",
+	"Input/output error"
 };
 
 const char *
 xpc_strerror(int error)
 {
 
-	if (error > EXMAX || error < 0)
+	if (error < 0 || (size_t)error >= sizeof(xpc_errors) / sizeof(xpc_errors[0]))
 		return "BAD ERROR";
 	return (xpc_errors[error]);
 }
@@ -416,6 +418,17 @@ static uint8_t ld_to_xpc_type[] = {
 	_XPC_TYPE_ENDPOINT
 };
 	
+xpc_object_t ld2xpc(launch_data_t);
+
+static void
+xpc_misc_ld_iter(launch_data_t v, const char *k, void *ctx)
+{
+	xpc_object_t d = ctx;
+	xpc_object_t xv = ld2xpc(v);
+	if (xv != NULL)
+		xpc_dictionary_set_value(d, k, xv);
+}
+
 xpc_object_t
 ld2xpc(launch_data_t ld)
 {
@@ -432,6 +445,10 @@ ld2xpc(launch_data_t ld)
 	} else if (ld->type == LAUNCH_DATA_BOOL) {
 		val.b = (bool)ld->boolean;
 		xo = _xpc_prim_create(ld_to_xpc_type[ld->type], val, 0);
+	} else if (ld->type == LAUNCH_DATA_DICTIONARY) {
+		xo = xpc_dictionary_create(NULL, NULL, 0);
+		if (xo != NULL)
+			launch_data_dict_iterate(ld, xpc_misc_ld_iter, xo);
 	} else if (ld->type == LAUNCH_DATA_ARRAY) {
 		xo = xpc_array_create(NULL, 0);
 		for (uint64_t i = 0; i < ld->_array_cnt; i++)
@@ -546,6 +563,17 @@ xpc_pipe_receive(xpc_port_t local, xpc_port_t *remote, xpc_object_t *result,
 	/* Remember where it came from: xpc_dictionary_create_reply() needs it. */
 	((struct xpc_object *)*result)->xo_flags |= _XPC_FROM_WIRE;
 	((struct xpc_object *)*result)->xo_wire_id = header->id;
+
+	/* The sender's audit token travels with the message; callers such as
+	 * launchctl verify the reply really came from launchd (PID 1). */
+	if (creds != NULL && ((struct xpc_object *)*result)->xo_audit_token == NULL) {
+		audit_token_t *tok = malloc(sizeof(*tok));
+
+		if (tok != NULL) {
+			*tok = creds->xc_audit_token;
+			((struct xpc_object *)*result)->xo_audit_token = tok;
+		}
+	}
 
 	free(buffer);
 	return (ret);

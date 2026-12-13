@@ -4218,6 +4218,18 @@ job_dispatch(job_t j, bool kickstart)
 }
 
 void
+job_b14_kickstart(job_t j, bool kill)
+{
+	if (kill && job_active(j)) {
+		j->start_pending = true;
+		j->unthrottle = true;
+		job_kill(j);
+		return;
+	}
+	(void)job_dispatch(j, true);
+}
+
+void
 job_kill(job_t j)
 {
 	if (unlikely(!j->p || j->anonymous)) {
@@ -9388,6 +9400,10 @@ job_mig_look_up2(job_t j, mach_port_t srp, name_t servicename, mach_port_t *serv
 	}
 
 	bool xpc_req = (j->mgr->properties & BOOTSTRAP_PROPERTY_XPC_DOMAIN);
+	if (b14_trace_enabled()) {
+		b14_console_note("B14LOOKUP uid=%u euid=%u name=%s flags=%llx pid=%d xpcreq=%d\n",
+		    ldc->uid, ldc->euid, servicename, (unsigned long long)flags, target_pid, xpc_req);
+	}
 
 	// 5641783 for the embedded hack
 #if !TARGET_OS_EMBEDDED
@@ -9488,6 +9504,8 @@ job_mig_look_up2(job_t j, mach_port_t srp, name_t servicename, mach_port_t *serv
 		*serviceportp = machservice_port(ms);
 
 		job_log(j, LOG_DEBUG, "Service port: <%d>\n", *serviceportp);
+		if (b14_trace_enabled())
+			b14_console_note("B14LOOKUP ok name=%s port=%x\n", servicename, *serviceportp);
 
 		kr = BOOTSTRAP_SUCCESS;
 	} else if (strict_lookup && !privileged) {
@@ -9515,8 +9533,26 @@ job_mig_look_up2(job_t j, mach_port_t srp, name_t servicename, mach_port_t *serv
 		 */
 		return VPROC_ERR_TRY_PER_USER;
 	} else {
-		job_log(j, LOG_DEBUG, "%sMach service lookup failed: %s", per_pid_lookup ? "Per PID " : "", servicename);
-		kr = BOOTSTRAP_UNKNOWN_SERVICE;
+		/*
+		 * com.apple.launchd.peruser.<uid> is the per-user bootstrap
+		 * service owned by the root launchd.  PID 1 never registers it
+		 * via bootstrap_check_in() (that only runs in the !pid1_magic
+		 * per-user branch), so a lookup of it must resolve to the root
+		 * job manager's port here, otherwise launchctl cannot connect
+		 * to launchd over the XPC pipe.
+		 */
+		if (strncmp(servicename, "com.apple.launchd.peruser.",
+		    sizeof("com.apple.launchd.peruser.") - 1) == 0) {
+			job_log(j, LOG_DEBUG, "peruser bootstrap lookup: %s", servicename);
+			*serviceportp = root_jobmgr->jm_port;
+			(void)job_assumes_zero(j, launchd_mport_make_send(root_jobmgr->jm_port));
+			kr = BOOTSTRAP_SUCCESS;
+		} else {
+			job_log(j, LOG_DEBUG, "%sMach service lookup failed: %s", per_pid_lookup ? "Per PID " : "", servicename);
+			if (b14_trace_enabled())
+				b14_console_note("B14LOOKUP fail name=%s\n", servicename);
+			kr = BOOTSTRAP_UNKNOWN_SERVICE;
+		}
 	}
 
 	return kr;
@@ -12383,4 +12419,158 @@ launchd_fork(void)
 {
 
 	return (runtime_fork(root_jobmgr->jm_port));
+}
+
+/* Text generation for the modern launchctl XPC front-end (B14).  The client
+ * passes a shared-memory buffer and prints exactly the bytes reported back in
+ * "bytes-written", so these strings are the user-visible launchctl output. */
+static size_t
+b14_text_append(char *buf, size_t cap, size_t off, const char *fmt, ...)
+{
+	va_list ap;
+	int n;
+
+	if (off >= cap)
+		return off;
+	va_start(ap, fmt);
+	n = vsnprintf(buf + off, cap - off, fmt, ap);
+	va_end(ap);
+	if (n < 0)
+		return off;
+	if ((size_t)n >= cap - off)
+		return cap;
+	return off + (size_t)n;
+}
+
+size_t
+jobmgr_b14_print_domain(jobmgr_t jm, const char *name, uint64_t type,
+    uint64_t handle, char *buf, size_t cap)
+{
+	unsigned int services = 0, active = 0;
+	const char *typename = "system";
+	job_t j;
+	size_t off = 0;
+
+	switch (type) {
+	case 2: typename = "user"; break;
+	case 3: typename = "login"; break;
+	case 5: typename = "pid"; break;
+	case 8: typename = "gui"; break;
+	default: break;
+	}
+	if (jm != NULL) {
+		LIST_FOREACH(j, &jm->jobs, sle) {
+			services++;
+			if (j->p != 0)
+				active++;
+		}
+	}
+	off = b14_text_append(buf, cap, off, "%s = {\n", name);
+	off = b14_text_append(buf, cap, off, "\ttype = %s\n", typename);
+	off = b14_text_append(buf, cap, off, "\thandle = %llu\n", (unsigned long long)handle);
+	off = b14_text_append(buf, cap, off, "\tactive count = %u\n", active);
+	off = b14_text_append(buf, cap, off, "\tservice count = %u\n", services);
+	off = b14_text_append(buf, cap, off, "}\n");
+	return off;
+}
+
+size_t
+job_b14_print(job_t j, const char *domname, const char *path, const char *type,
+    char *buf, size_t cap)
+{
+	const char *prog = j->prog;
+	size_t off = 0;
+	size_t i;
+
+	if (prog == NULL && j->argc > 0)
+		prog = j->argv[0];
+	off = b14_text_append(buf, cap, off, "%s/%s = {\n", domname, j->label);
+	off = b14_text_append(buf, cap, off, "\tactive count = %d\n", j->p != 0 ? 1 : 0);
+	if (path != NULL)
+		off = b14_text_append(buf, cap, off, "\tpath = %s\n", path);
+	off = b14_text_append(buf, cap, off, "\ttype = %s\n", type);
+	off = b14_text_append(buf, cap, off, "\tstate = %s\n", j->p != 0 ? "running" : "not running");
+	off = b14_text_append(buf, cap, off, "\n");
+	if (prog != NULL)
+		off = b14_text_append(buf, cap, off, "\tprogram = %s\n", prog);
+	if (j->argc != 0) {
+		off = b14_text_append(buf, cap, off, "\targuments = {\n");
+		for (i = 0; i < j->argc; i++)
+			off = b14_text_append(buf, cap, off, "\t\t%s\n", j->argv[i]);
+		off = b14_text_append(buf, cap, off, "\t}\n");
+	}
+	if (j->stdoutpath != NULL)
+		off = b14_text_append(buf, cap, off, "\tstdout path = %s\n", j->stdoutpath);
+	if (j->stderrpath != NULL)
+		off = b14_text_append(buf, cap, off, "\tstderr path = %s\n", j->stderrpath);
+	if (j->p != 0)
+		off = b14_text_append(buf, cap, off, "\tpid = %d\n", j->p);
+	off = b14_text_append(buf, cap, off, "}\n");
+	return off;
+}
+
+/* B14 parity diagnostics (see b14_diag). */
+jobmgr_t
+job_b14_mgr(job_t j)
+{
+	return j != NULL ? j->mgr : NULL;
+}
+
+void
+jobmgr_b14_check(jobmgr_t jm, const char *label)
+{
+	job_t j;
+	int n = 0;
+	bool found = false;
+
+	if (jm == NULL)
+		return;
+	LIST_FOREACH(j, &jm->jobs, sle) {
+		n++;
+		if (label != NULL && strcmp(j->label, label) == 0)
+			found = true;
+	}
+	b14_diag("B14CHECK pid=%d jm=%p jobs=%d found=%d label=%s\n",
+	    getpid(), jm, n, found, label ? label : "-");
+}
+
+void
+jobmgr_b14_list(jobmgr_t jm, const char *name, xpc_object_t reply)
+{
+	job_t j;
+
+	if (name != NULL) {
+		xpc_object_t sd;
+
+		j = job_find(jm, name);
+		if (j == NULL) {
+			xpc_dictionary_set_int64(reply, "error", 113);
+			return;
+		}
+		sd = xpc_dictionary_create(NULL, NULL, 0);
+		xpc_dictionary_set_string(sd, "Label", j->label);
+		if (j->prog != NULL)
+			xpc_dictionary_set_string(sd, "Program", j->prog);
+		xpc_dictionary_set_value(reply, "service", sd);
+		xpc_release(sd);
+	} else {
+		xpc_object_t services = xpc_dictionary_create(NULL, NULL, 0);
+
+		LIST_FOREACH(j, &jm->jobs, sle) {
+			xpc_object_t sd = xpc_dictionary_create(NULL, NULL, 0);
+			xpc_dictionary_set_int64(sd, "pid", j->p);
+			xpc_dictionary_set_int64(sd, "status", j->last_exit_status);
+			xpc_dictionary_set_value(services, j->label, sd);
+			b14_diag("B14LIST add j=%p label=%s pid=%d n=%zu\n",
+			    j, j->label, j->p, xpc_dictionary_get_count(services));
+			xpc_release(sd);
+		}
+		b14_diag("B14LIST done count=%zu reply=%p\n",
+		    xpc_dictionary_get_count(services), reply);
+		xpc_dictionary_set_value(reply, "services", services);
+		b14_diag("B14LIST reply count=%zu\n",
+		    xpc_dictionary_get_count(reply));
+		xpc_release(services);
+	}
+	xpc_dictionary_set_int64(reply, "error", 0);
 }

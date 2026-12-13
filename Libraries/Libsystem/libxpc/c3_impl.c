@@ -240,11 +240,9 @@ xpc_array_apply_f(xpc_object_t xarray, void *context, c3_array_applier_f_t appli
 	size_t i = 0;
 	if (xo == NULL || applier == NULL)
 		return false;
-	TAILQ_FOREACH(xotmp, &xo->xo_array, xo_link) {
-		if (!applier(i++, xotmp, context))
-			return false;
-	}
-	return true;
+	TAILQ_FOREACH(xotmp, &xo->xo_array, xo_link)
+		(void)applier(i++, xotmp, context);
+	return false; /* host probe: applier's bool return is ignored */
 }
 
 bool
@@ -254,11 +252,9 @@ xpc_dictionary_apply_f(xpc_object_t xdict, void *context, c3_dict_applier_f_t ap
 	struct xpc_dict_pair *pair;
 	if (xo == NULL || applier == NULL)
 		return true;
-	TAILQ_FOREACH(pair, &xo->xo_dict, xo_link) {
-		if (!applier(pair->key, pair->value, context))
-			return true;
-	}
-	return false; /* host probe4: false after complete iteration */
+	TAILQ_FOREACH(pair, &xo->xo_dict, xo_link)
+		(void)applier(pair->key, pair->value, context);
+	return false; /* host probe: applier's bool return is ignored */
 }
 
 /* ---- pointer slots ---- */

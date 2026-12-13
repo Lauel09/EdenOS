@@ -1,5 +1,8 @@
 # Changelog
 
+
+## 2026-12-14 — B14 gate PASS: launchd/launchctl parity (host launchctl byte copy vs guest: LaunchAgent and LaunchDaemon bootstrap/print/list/enable/disable/kickstart/bootout/load/unload, duplicate and missing-plist error codes, KeepAlive restart; launchd XPC pipe front-end, libxpc strerror/ownership/audit-token/plist conversions; B14-PAR-SUMMARY diff=0)
+
 ## 2026-12-14 — C47 gate PASS: libsystem_info + netdb/ifaddrs parity (207-check host-golden probe: getaddrinfo matrix incl. flags and bad hints, gethostbyname, getserv/getproto, getifaddrs/if_nameindex, getpwnam/getgrnam with _r edges, getgroups, sysctlnametomib, /etc/resolv.conf; 207/207 host-identical, 0 variants; /etc/protocols now staged by mkimage.sh and xnu-boot.sh)
 
 ## 2026-12-14 — C44 gate PASS: libSystem members - pthread + small libs parity (303-check host-golden probe: pthread attrs/stack/guard page rounding, mutex/cond/rwlock edges, TSD, cancel, QoS; libmacho get_etext/edata/end; libremovefile removefileat; libsystem_sandbox sandbox_init; 254 matched, 49 enumerated variants with reasons)
