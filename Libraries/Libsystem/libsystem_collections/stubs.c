@@ -1,5 +1,5 @@
 #include "../eden_unimpl.h"
-/* libsystem_collections stubs: symbols from SDK libsystem_collections.tbd only; functions return 0, data zero-filled. */
+/* libsystem_collections stubs: host dyld_info export surface; functions return 0, data zero-filled. */
 long os_map_128_clear(void) { EDEN_UNIMPL_LOG("libsystem_collections", os_map_128_clear); return 0; }
 long os_map_128_count(void) { EDEN_UNIMPL_LOG("libsystem_collections", os_map_128_count); return 0; }
 long os_map_128_delete(void) { EDEN_UNIMPL_LOG("libsystem_collections", os_map_128_delete); return 0; }

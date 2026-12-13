@@ -1,5 +1,11 @@
 #include "../eden_unimpl.h"
-/* libsystem_networkextension stubs: symbols from SDK libsystem_networkextension.tbd only; functions return 0, data zero-filled. */
+/* libsystem_networkextension stubs: host dyld_info export surface; functions return 0, data zero-filled. */
+unsigned char NEHelperInterfaceSetAddressInternal[256];
+unsigned char NE_TRACKER_MAX_BACKTRACE_SIZE[256];
+unsigned char NE_TRACKER_MAX_PROCNAME_SIZE[256];
+unsigned char g_ne_read_uuid_cache[256];
+unsigned char g_ne_uuid_cache_hit[256];
+unsigned char nehelper_queue[256];
 long NEHelperCacheAddRedirectedAddress(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", NEHelperCacheAddRedirectedAddress); return 0; }
 long NEHelperCacheClearRedirectedAddresses(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", NEHelperCacheClearRedirectedAddresses); return 0; }
 long NEHelperCacheClearUUIDs(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", NEHelperCacheClearUUIDs); return 0; }
@@ -48,14 +54,14 @@ long NEHelperSettingsSetBool(void) { EDEN_UNIMPL_LOG("libsystem_networkextension
 long NEHelperSettingsSetNumber(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", NEHelperSettingsSetNumber); return 0; }
 long NEHelperVPNConfigurationExists(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", NEHelperVPNConfigurationExists); return 0; }
 long NEHelperVPNSetEnabled(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", NEHelperVPNSetEnabled); return 0; }
-unsigned char g_ne_read_uuid_cache[256];
-unsigned char g_ne_uuid_cache_hit[256];
+long check_alf_plist_if_enabled(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", check_alf_plist_if_enabled); return 0; }
 long ne_copy_cached_bundle_identifier_for_uuid(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_copy_cached_bundle_identifier_for_uuid); return 0; }
 long ne_copy_cached_uuids_for_bundle_identifier(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_copy_cached_uuids_for_bundle_identifier); return 0; }
 long ne_copy_signature_info_for_pid(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_copy_signature_info_for_pid); return 0; }
 long ne_copy_signing_identifier_for_pid(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_copy_signing_identifier_for_pid); return 0; }
 long ne_copy_signing_identifier_for_pid_with_audit_token(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_copy_signing_identifier_for_pid_with_audit_token); return 0; }
 long ne_copy_uuid_cache(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_copy_uuid_cache); return 0; }
+long ne_copy_uuid_cache_locked(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_copy_uuid_cache_locked); return 0; }
 long ne_force_reset_uuid_cache(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_force_reset_uuid_cache); return 0; }
 long ne_get_configuration_generation(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_get_configuration_generation); return 0; }
 long ne_is_sockaddr_valid(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_is_sockaddr_valid); return 0; }
@@ -100,6 +106,7 @@ long ne_session_get_status(void) { EDEN_UNIMPL_LOG("libsystem_networkextension",
 long ne_session_get_type(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_session_get_type); return 0; }
 long ne_session_info_type_to_string(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_session_info_type_to_string); return 0; }
 long ne_session_initialize_necp_drop_all(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_session_initialize_necp_drop_all); return 0; }
+long ne_session_initialize_necp_drop_dest(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_session_initialize_necp_drop_dest); return 0; }
 long ne_session_is_always_on_vpn_enabled(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_session_is_always_on_vpn_enabled); return 0; }
 long ne_session_is_safeboot(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_session_is_safeboot); return 0; }
 long ne_session_local_communication_configs_present(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_session_local_communication_configs_present); return 0; }
@@ -142,7 +149,6 @@ long ne_session_type_to_string(void) { EDEN_UNIMPL_LOG("libsystem_networkextensi
 long ne_session_urlfilter_configs_present(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_session_urlfilter_configs_present); return 0; }
 long ne_session_use_as_system_vpn(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_session_use_as_system_vpn); return 0; }
 long ne_session_vod_evaluate_connection_present(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_session_vod_evaluate_connection_present); return 0; }
-long ne_session_vpn_configs_present(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_session_vpn_configs_present); return 0; }
 long ne_session_vpn_include_all_networks_configs_present(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_session_vpn_include_all_networks_configs_present); return 0; }
 long ne_socket_set_attribution(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_socket_set_attribution); return 0; }
 long ne_socket_set_domains(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_socket_set_domains); return 0; }
@@ -161,6 +167,7 @@ long ne_tracker_context_is_from_app_list(void) { EDEN_UNIMPL_LOG("libsystem_netw
 long ne_tracker_context_is_from_web_list(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_tracker_context_is_from_web_list); return 0; }
 long ne_tracker_copy_current_stacktrace(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_tracker_copy_current_stacktrace); return 0; }
 long ne_tracker_create_xcode_issue(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_tracker_create_xcode_issue); return 0; }
+long ne_tracker_domain_is_known_tracker(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_tracker_domain_is_known_tracker); return 0; }
 long ne_tracker_get_ddg_dictionary(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_tracker_get_ddg_dictionary); return 0; }
 long ne_tracker_get_disposition(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_tracker_get_disposition); return 0; }
 long ne_tracker_lookup_app_domains(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_tracker_lookup_app_domains); return 0; }
@@ -176,7 +183,6 @@ long ne_trie_save_to_file(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", 
 long ne_trie_search(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", ne_trie_search); return 0; }
 long necp_drop_dest_copy_dest_entry_list(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", necp_drop_dest_copy_dest_entry_list); return 0; }
 long nehelper_copy_connection_for_delegate_class(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", nehelper_copy_connection_for_delegate_class); return 0; }
-unsigned char nehelper_queue[256];
 long nelog_is_debug_logging_enabled(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", nelog_is_debug_logging_enabled); return 0; }
 long nelog_is_extra_vpn_logging_enabled(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", nelog_is_extra_vpn_logging_enabled); return 0; }
 long nelog_is_info_logging_enabled(void) { EDEN_UNIMPL_LOG("libsystem_networkextension", nelog_is_info_logging_enabled); return 0; }

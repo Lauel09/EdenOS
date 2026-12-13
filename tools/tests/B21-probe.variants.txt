@@ -1,0 +1,16 @@
+# B21 intended variants: host macOS 26 vs EdenOS stubs, each with its observed reason.
+# Host has no libsystem_{extension,kmod,mach,network}: dyld_info -exports says file not
+# found and no SDK .tbd exists in 15.5/26.0. EdenOS ships empty compatibility dylibs
+# (no exports) so old binaries can still resolve the install name; nothing is faked.
+B21 LOAD libsystem_extension 0 => 1
+B21 LOAD libsystem_kmod 0 => 1
+B21 LOAD libsystem_mach 0 => 1
+B21 LOAD libsystem_network 0 => 1
+# CALL variants: every EdenOS function below is an EDEN-UNIMPL stub that logs and
+# returns 0. Host behavior observed on this machine:
+# os_map_32_count(NULL) and nwi_state_get_generation(NULL) dereference NULL (SIGSEGV);
+# libsecinit_fileoperation_save() and NEHelperGetPid() return nonzero; stubs return 0.
+B21 CALL libsystem_collections os_map_32_count 0 0 11 => 0 0 0
+B21 CALL libsystem_configuration nwi_state_get_generation 0 0 11 => 0 0 0
+B21 CALL libsystem_secinit libsecinit_fileoperation_save 1 0 0 => 0 0 0
+B21 CALL libsystem_networkextension NEHelperGetPid 1 0 0 => 0 0 0

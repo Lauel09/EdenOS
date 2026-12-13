@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — B21 gate PASS: small libSystem members (11 members staged with the host export surface; 744-check host-golden probe, 8 enumerated variants, 0 unexplained diffs; 4 host-absent members are empty compatibility dylibs with canonical install names)
+
 ## 2026-12-14 — C38 gate PASS: libsystem_trace/os_log parity (195/195 host arm64 .tbd exports defined; host-golden probe 0 hard diffs, 1 variant: os_log_create(NULL,NULL) host traps, Eden permissive; fixed _libtrace_expand non-NUL-terminated spec and %@ object printing)
 
 ## 2026-12-14 — B17 gate PASS: mDNSResponder/Bonjour + BSD networking parity (ravyn-ifnamer now attaches en0; probe: dnssd getaddrinfo via mDNS, mDNS-only record, multicast on en0; B17-SUMMARY pass=10 fail=0, golden diffs=0)

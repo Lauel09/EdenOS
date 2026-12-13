@@ -1,11 +1,10 @@
 #include "../eden_unimpl.h"
-/* libsystem_containermanager stubs: symbols from SDK libsystem_containermanager.tbd only; functions return 0, data zero-filled. */
+/* libsystem_containermanager stubs: host dyld_info export surface; functions return 0, data zero-filled. */
 unsigned char CMCONTAINERSEAM_DEFAULT[256];
 unsigned char CMDISPATCHSEAM_DEFAULT[256];
 unsigned char CMFSSEAM_DEFAULT[256];
 unsigned char CMNOTIFYSEAM_DEFAULT[256];
 unsigned char CMPWDSEAM_DEFAULT[256];
-unsigned char CMQUARANTINESEAM_DEFAULT[256];
 unsigned char CMSANDBOXSEAM_DEFAULT[256];
 unsigned char CONTAINER_CLASS_NAMES[256];
 unsigned char CONTAINER_CURRENT_MOBILE_UID[256];
@@ -39,7 +38,6 @@ long container_audit_token_copy_codesign_identifier(void) { EDEN_UNIMPL_LOG("lib
 long container_audit_token_copy_codesign_team_identifier(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_audit_token_copy_codesign_team_identifier); return 0; }
 long container_audit_token_copy_entitlement(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_audit_token_copy_entitlement); return 0; }
 long container_audit_token_copy_executable_name(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_audit_token_copy_executable_name); return 0; }
-long container_audit_token_copy_executable_name_with_pid(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_audit_token_copy_executable_name_with_pid); return 0; }
 long container_audit_token_for_pid(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_audit_token_for_pid); return 0; }
 long container_audit_token_get_codesign_status(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_audit_token_get_codesign_status); return 0; }
 long container_audit_token_get_egid(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_audit_token_get_egid); return 0; }
@@ -84,7 +82,7 @@ long container_client_is_test_client(void) { EDEN_UNIMPL_LOG("libsystem_containe
 long container_codesign_copy_cdhash(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_codesign_copy_cdhash); return 0; }
 long container_codesign_copy_cs_identity(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_codesign_copy_cs_identity); return 0; }
 long container_codesign_copy_cs_team_identifier(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_codesign_copy_cs_team_identifier); return 0; }
-long container_codesign_get_current_identifier(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_codesign_get_current_identifier); return 0; }
+long container_codesign_copy_current_identifier(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_codesign_copy_current_identifier); return 0; }
 long container_codesign_get_self_audit_token(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_codesign_get_self_audit_token); return 0; }
 long container_codesign_get_status(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_codesign_get_status); return 0; }
 long container_copy_client(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_copy_client); return 0; }
@@ -342,8 +340,6 @@ long container_seam_notify_reset(void) { EDEN_UNIMPL_LOG("libsystem_containerman
 long container_seam_notify_set_common(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_seam_notify_set_common); return 0; }
 long container_seam_pwd_reset(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_seam_pwd_reset); return 0; }
 long container_seam_pwd_set_common(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_seam_pwd_set_common); return 0; }
-long container_seam_quarantine_reset(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_seam_quarantine_reset); return 0; }
-long container_seam_quarantine_set_common(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_seam_quarantine_set_common); return 0; }
 long container_seam_sandbox_reset(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_seam_sandbox_reset); return 0; }
 long container_seam_sandbox_set_common(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_seam_sandbox_set_common); return 0; }
 long container_serialize_copy_deserialized_reference(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", container_serialize_copy_deserialized_reference); return 0; }
@@ -420,5 +416,4 @@ long gCMDispatchSeam(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", gCMDi
 long gCMFSSeam(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", gCMFSSeam); return 0; }
 long gCMNotifySeam(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", gCMNotifySeam); return 0; }
 long gCMPWDSeam(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", gCMPWDSeam); return 0; }
-long gCMQuarantineSeam(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", gCMQuarantineSeam); return 0; }
 long gCMSandboxSeam(void) { EDEN_UNIMPL_LOG("libsystem_containermanager", gCMSandboxSeam); return 0; }

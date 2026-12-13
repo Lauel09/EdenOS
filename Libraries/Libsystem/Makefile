@@ -62,6 +62,7 @@ SUBDIR = copyfile removefile liblaunch libdispatch libsystem_blocks libsystem_ke
 	libsystem_coreservices libsystem_sandbox libquarantine libsystem_featureflags CommonCrypto \
 	libsystem_containermanager libsystem_collections libsystem_configuration \
 	libsystem_networkextension libsystem_eligibility libsystem_symptoms libsystem_secinit \
+	libsystem_extension libsystem_kmod libsystem_mach libsystem_network \
 	libcompiler_rt
 
 # libSystem bootstrap order (build-Libraries-2..5.log; 2026-11-05 probe).

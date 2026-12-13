@@ -1,5 +1,5 @@
 #include "../eden_unimpl.h"
-/* libsystem_symptoms stubs: symbols from SDK libsystem_symptoms.tbd only; functions return 0, data zero-filled. */
+/* libsystem_symptoms stubs: host dyld_info export surface; functions return 0, data zero-filled. */
 long _symptoms_daemon_fallback_initial_disposition(void) { EDEN_UNIMPL_LOG("libsystem_symptoms", _symptoms_daemon_fallback_initial_disposition); return 0; }
 long _symptoms_daemon_fallback_subseq_disposition(void) { EDEN_UNIMPL_LOG("libsystem_symptoms", _symptoms_daemon_fallback_subseq_disposition); return 0; }
 long _symptoms_is_daemon_fallback_blacklisted(void) { EDEN_UNIMPL_LOG("libsystem_symptoms", _symptoms_is_daemon_fallback_blacklisted); return 0; }

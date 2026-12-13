@@ -1,5 +1,5 @@
 #include "../eden_unimpl.h"
-/* libsystem_configuration stubs: symbols from SDK libsystem_configuration.tbd only; functions return 0, data zero-filled. */
+/* libsystem_configuration stubs: host dyld_info export surface; functions return 0, data zero-filled. */
 long _dns_configuration_ack(void) { EDEN_UNIMPL_LOG("libsystem_configuration", _dns_configuration_ack); return 0; }
 long _libSC_info_fork_child(void) { EDEN_UNIMPL_LOG("libsystem_configuration", _libSC_info_fork_child); return 0; }
 long _libSC_info_fork_parent(void) { EDEN_UNIMPL_LOG("libsystem_configuration", _libSC_info_fork_parent); return 0; }
