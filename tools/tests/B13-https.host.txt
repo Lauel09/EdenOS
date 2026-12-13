@@ -1,0 +1,8 @@
+B13-CURL good rc=0 code=200 body=B13OK err=none
+B13-CURL wronghost rc=60 code=000 body=none err=SSL: no alternative certificate subject name matches target ipv4 address 'IP'
+B13-CURL expired rc=60 code=000 body=none err=SSL certificate problem: certificate has expired
+B13-CURL unknownca rc=60 code=000 body=none err=SSL certificate problem: unable to get local issuer certificate
+B13-GIT good rc=0 out=HEAD err=none
+B13-GIT wronghost rc=128 out=none err=SSL: no alternative certificate subject name matches target ipv4 address 'IP'
+B13-GIT expired rc=128 out=none err=SSL certificate problem: certificate has expired
+B13-GIT unknownca rc=128 out=none err=SSL certificate problem: unable to get local issuer certificate

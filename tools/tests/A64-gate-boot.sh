@@ -64,7 +64,7 @@ OUT=${GATE_OUT:?GATE_OUT required}
 mkdir -p "$OUT"
 OUT=$(CDPATH= cd -- "$OUT" && pwd -P)
 MODE=${GATE_MODE:?GATE_MODE required (e2|e3kextstat|x4cc|e1smp|d9d11|d12|d14|desktop|desktop2|proto)}
-case "$MODE" in e2|e3kextstat|x4cc|e1smp|d9d11|d12|d14|desktop|desktop2|wsdraw|wswin|wsapple|proto|proto2|compat|compat19|compat21|compat22|hidload|hidboot|a16|net|b4|dyldp|serial) ;; *) echo "A64-gate-boot: FAIL bad GATE_MODE=$MODE" >&2; exit 1;; esac
+case "$MODE" in e2|e3kextstat|x4cc|e1smp|d9d11|d12|d14|desktop|desktop2|wsdraw|wswin|wsapple|proto|proto2|compat|compat19|compat21|compat22|hidload|hidboot|a16|net|b4|b13|dyldp|serial) ;; *) echo "A64-gate-boot: FAIL bad GATE_MODE=$MODE" >&2; exit 1;; esac
 EXTRA_QEMU=${GATE_EXTRA_QEMU:-}
 # D14 (lane A12): EDK2 needs a GOP device on QEMU virt or the loader finds
 # no linear framebuffer (boot_args.Video stays zero, /dev/fb ENXIO).
@@ -161,8 +161,10 @@ case " $_ba " in
     *) _ba="${_ba:+$_ba }serial=3" ;;
 esac
 # shellcheck disable=SC2086  # fixed flag + token string
+_hf=
+[ -n "${GATE_HFS_FREE_MB:-}" ] && _hf="--hfs-free-mb $GATE_HFS_FREE_MB"
 sh tools/mkimage.sh --arch arm64 --format real --root "$SYSROOT_ARM64" \
-    --boot-args "$_ba" -o "$OUT/gate.img" --verify > "$OUT/mkimage.log" 2>&1 || \
+    --boot-args "$_ba" -o "$OUT/gate.img" --verify $_hf > "$OUT/mkimage.log" 2>&1 || \
     fail "mkimage --format real failed (see $OUT/mkimage.log)"
 ESP_IMG="$OUT/gate.esp.img"; HFS_IMG="$OUT/gate.hfs.img"
 [ -f "$ESP_IMG" ] && [ -f "$HFS_IMG" ] || fail "mkimage sidecars missing (see $OUT/mkimage.log)"
@@ -222,6 +224,10 @@ elif { [ "$MODE" = wsdraw ] || [ "$MODE" = wswin ] || [ "$MODE" = wsapple ] || [
         "$OUT/shots" "$MODE" > "$OUT/qmp.log" 2>&1 &
     QMP_PID=$!
 fi
+if [ -z "${QMP_PID:-}" ] && [ -n "${GATE_QMP_SCRIPT:-}" ]; then
+    python3 -u "$GATE_QMP_SCRIPT" "$OUT/qmp.sock" "$SERIAL" "$OUT" > "$OUT/qmp.log" 2>&1 &
+    QMP_PID=$!
+fi
 
 guest_running() {
     _state=$(ps -p "$QPID" -o stat= 2>/dev/null | tr -d ' ')
@@ -272,7 +278,7 @@ _qmp_alive() {
     return 0
 }
 _qmp_rc=none
-if { [ "$MODE" = desktop ] || [ "$MODE" = desktop2 ] || [ "$MODE" = compat19 ] || [ "$MODE" = compat21 ] || [ "$MODE" = compat22 ] || [ "$MODE" = wsdraw ] || [ "$MODE" = wswin ] || [ "$MODE" = wsapple ] || [ "$MODE" = compat ]; } && [ -n "$QMP_PID" ]; then
+if { [ -n "${GATE_QMP_SCRIPT:-}" ] || [ "$MODE" = desktop ] || [ "$MODE" = desktop2 ] || [ "$MODE" = compat19 ] || [ "$MODE" = compat21 ] || [ "$MODE" = compat22 ] || [ "$MODE" = wsdraw ] || [ "$MODE" = wswin ] || [ "$MODE" = wsapple ] || [ "$MODE" = compat ]; } && [ -n "${QMP_PID:-}" ]; then
     _n=0
     while _qmp_alive && [ "$_n" -lt 30 ]; do sleep 0.5; _n=$((_n + 1)); done
     if _qmp_alive; then
@@ -285,7 +291,8 @@ if { [ "$MODE" = desktop ] || [ "$MODE" = desktop2 ] || [ "$MODE" = compat19 ] |
         wait "$QMP_PID" 2>/dev/null; _qmp_rc=$?
     fi
     QMP_PID=
-    echo "A64-gate-boot: $MODE-qmp rc=$_qmp_rc (log $OUT/qmp.log)" >&2
+    echo "A64-gate-boot: qmp rc=$_qmp_rc (log $OUT/qmp.log)" >&2
+    echo "$_qmp_rc" > "$OUT/qmp.exit"
 fi
 rm -f "$SER_SOCK"
 rm -f "$OUT/loader.log"

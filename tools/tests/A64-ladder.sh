@@ -232,6 +232,8 @@ release_locks
 # --- one HVF boot ------------------------------------------------------------
 STOP_REASON=not-booted
 ELAPSED=0
+# A failed image build must never let rungs match a previous boot's transcript.
+: > "$SERIAL"
 if [ "$IMAGE_RC" = 0 ]; then
     acquire_bootslot
     : > "$SERIAL"; : > "$QEMU_LOG"
@@ -241,7 +243,7 @@ if [ "$IMAGE_RC" = 0 ]; then
         # socket carries typed input from A64-interactive.py.
         SER_SOCK="$P/serial.sock"
         rm -f "$SER_SOCK" "$P/interactive.done"
-        set -- -M virt,gic-version=3,highmem=on -accel hvf -cpu host -m 2G -smp "$SMP" \
+        set -- -M "${LADDER_MACHINE:-virt,gic-version=3,highmem=on}" -accel hvf -cpu host -m 2G -smp "$SMP" \
             -bios "$FW" \
             -drive "if=none,id=esp,format=raw,file=$ESP_IMG" \
             -device virtio-blk-device,drive=esp \
@@ -249,7 +251,7 @@ if [ "$IMAGE_RC" = 0 ]; then
             -chardev "socket,id=ser0,path=$SER_SOCK,server=on,wait=off,logfile=$SERIAL" \
             -serial chardev:ser0 -monitor none -no-reboot
     else
-        set -- -M virt,gic-version=3,highmem=on -accel hvf -cpu host -m 2G -smp "$SMP" \
+        set -- -M "${LADDER_MACHINE:-virt,gic-version=3,highmem=on}" -accel hvf -cpu host -m 2G -smp "$SMP" \
             -bios "$FW" \
             -drive "if=none,id=esp,format=raw,file=$ESP_IMG" \
             -device virtio-blk-device,drive=esp \
@@ -263,6 +265,9 @@ if [ "$IMAGE_RC" = 0 ]; then
             -drive "if=none,id=root,format=raw,file=$HFS_IMG" \
             -device ide-hd,drive=root,bus=ahci0.0
     fi
+    # LADDER_QEMU_EXTRA: extra qemu args (word-split, e.g. -dtb FILE; X6)
+    # shellcheck disable=SC2086
+    set -- "$@" ${LADDER_QEMU_EXTRA:-}
     qemu-system-aarch64 "$@" > "$QEMU_LOG" 2>&1 &
     QPID=$!
     if [ "$INTERACTIVE" = 1 ]; then

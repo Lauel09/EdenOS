@@ -12,6 +12,7 @@
 #define ERR_CERT_EXPIRED -67818
 #define ERR_CERT_NOT_YET -67819
 #define ERR_NAME_NOT_ALLOWED -67900
+#define ERR_CERT_VALIDITY_TOO_LONG -67901
 
 static CFTypeID certTypeID = 0, policyTypeID = 0, trustTypeID = 0;
 static pthread_once_t typesOnce = PTHREAD_ONCE_INIT;
@@ -411,6 +412,7 @@ static void evaluate_trust(SecTrustRef t) {
         for (CFIndex i = 0; i < pn; i++) {
             SecPolicyRef p = (SecPolicyRef)CFArrayGetValueAtIndex(t->policies, i);
             if (!p || (p->magic != SEC_MAGIC_POLICY && CFGetTypeID(p) != SecPolicyGetTypeID())) continue;
+            if (p->kind == 1 && t->chainCount > 0 && t->chain[0]->notAfter - t->chain[0]->notBefore > (int64_t)398 * 86400) { t->evalStatus = ERR_CERT_VALIDITY_TOO_LONG; t->evalResult = 5; return; }
             if (p->kind == 1 && p->hostname) {
                 SecCertificateRef leaf = t->chain[0];
                 bool ok = false;

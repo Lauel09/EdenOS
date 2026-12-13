@@ -116,6 +116,7 @@ struct SSLContext {
     bool skeSeen;
     bool certSeen;
     bool emsNegotiated;
+    bool authBreakDone;
 };
 
 static CFTypeID sslTypeID = 0;
@@ -669,6 +670,9 @@ static OSStatus do_handshake(struct SSLContext *c) {
         sec_unimpl_once("SSLHandshake TLS<1.2");
         return errSSLNegotiation;
     }
+    SecCertificateRef leaf = NULL;
+    OSStatus st = 0;
+    if (!c->authBreakDone) {
     uint32_t now = (uint32_t)time(NULL);
     c->clientRandom[0] = (uint8_t)(now >> 24); c->clientRandom[1] = (uint8_t)(now >> 16); c->clientRandom[2] = (uint8_t)(now >> 8); c->clientRandom[3] = (uint8_t)now;
     if (SecRandomCopyBytes(NULL, 28, c->clientRandom + 4) != 0) return errSSLCrypto;
@@ -763,7 +767,7 @@ static OSStatus do_handshake(struct SSLContext *c) {
     }
     size_t extLen = cl - extStart;
     ch[extLenPos] = (uint8_t)(extLen >> 8); ch[extLenPos + 1] = (uint8_t)extLen;
-    OSStatus st = hs_send(c, 1, ch, cl);
+    st = hs_send(c, 1, ch, cl);
     if (st) return st;
     bool gotSH = false, gotSHD = false;
     uint8_t *skeBodySaved = NULL;
@@ -870,11 +874,14 @@ static OSStatus do_handshake(struct SSLContext *c) {
     (void)skeSavedLen;
     if (!gotSH || !c->cp) return errSSLNegotiation;
     if (!c->peerCertsArr || CFArrayGetCount(c->peerCertsArr) == 0) return errSSLBadCert;
-    SecCertificateRef leaf = (SecCertificateRef)CFArrayGetValueAtIndex(c->peerCertsArr, 0);
+    leaf = (SecCertificateRef)CFArrayGetValueAtIndex(c->peerCertsArr, 0);
     if (c->cp->certKeyType == 1 && leaf->spkiType != 1) return errSSLNegotiation;
     if (c->cp->certKeyType == 2 && leaf->spkiType != 2) return errSSLNegotiation;
+    if ((c->sessionOptions & 1u) && c->certVerify) { c->authBreakDone = true; return errSSLPeerAuthCompleted; }
     st = verify_trust(c);
     if (st) { send_alert(c, 2, st == errSSLCertExpired ? 45 : (st == errSSLHostNameMismatch ? 42 : 48)); return st; }
+    }
+    if (!leaf && c->peerCertsArr && CFArrayGetCount(c->peerCertsArr) > 0) leaf = (SecCertificateRef)CFArrayGetValueAtIndex(c->peerCertsArr, 0);
     if (c->cp->isECDHE) {
         if (!c->skeSeen) return errSSLPeerUnexpectedMsg;
         st = verify_ske(c);
@@ -1119,11 +1126,12 @@ OSStatus SSLHandshake(SSLContextRef context) {
     if (!is_ssl_ctx(context)) return ERR_PARAM2;
     if (context->hsState == 2) return 0;
     if (!context->readFunc || !context->writeFunc) return ERR_PARAM2;
-    if (context->hsState != 0) return errSSLInternal;
+    if (context->hsState == 1 && context->authBreakDone) {
+    } else if (context->hsState != 0) return errSSLInternal;
     context->hsState = 1;
     OSStatus st = do_handshake(context);
     if (st != 0) context->hsState = 3;
-    if (st == errSSLWouldBlock) context->hsState = 1;
+    if (st == errSSLWouldBlock || st == errSSLPeerAuthCompleted) context->hsState = 1;
     return st;
 }
 

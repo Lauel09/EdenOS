@@ -82,7 +82,7 @@ if mode not in ("ladder", "e2", "e3kextstat", "x4cc", "e1smp", "d9d11",
                "d12", "d14", "desktop", "desktop2", "wsdraw", "wswin", "wsapple",
                "proto", "proto2", "compat", "compat19", "compat21", "compat22",
                "hidload",
-               "hidboot", "a16", "net", "b4", "dyldp", "serial"):
+               "hidboot", "a16", "net", "b4", "b13", "dyldp", "serial"):
     print("A8-CHECK bad-mode FAIL unknown MODE=%r" % mode, flush=True)
     open(done_path, "w").write("%s FAIL\n" % mode.upper())
     sys.exit(1)
@@ -184,9 +184,32 @@ def b4_stdio_relay(tag, port, pace=0.005, timeout=150.0):
     ok_end = False
     srvbuf = b""
     rr = None
+    _lastrr = None
+    _txb = 0
     CH = 64
     end = time.time() + timeout
     while time.time() < end:
+        while b"\n" in g and not ok_end:
+            _line, g = g.split(b"\n", 1)
+            _line = _line.rstrip(b"\r")
+            if _line.startswith(b"TX ") and srv_open:
+                try:
+                    _raw = bytes.fromhex(_line[3:].decode("ascii", "ignore"))
+                    srv.sendall(_raw)
+                    _txb += len(_raw)
+                except (OSError, ValueError):
+                    srv_open = False
+            elif _line.startswith(b"RR "):
+                try:
+                    rr = int(_line[3:])
+                    _lastrr = rr
+                except ValueError:
+                    rr = None
+            elif _line.startswith(b"B4-STDIO-END") or _line.strip() == b"done":
+                ok_end = True
+                srv_open = False
+        if ok_end:
+            break
         if rr is not None and rr < len(srvbuf):
             _chunk = srvbuf[rr:rr + CH]
             _ck = rr & 0xff
@@ -212,34 +235,17 @@ def b4_stdio_relay(tag, port, pace=0.005, timeout=150.0):
             if not d:
                 break
             g += d
-            if b"B4-STDIO-END" in g:
-                g = g[:g.index(b"B4-STDIO-END")]
-                ok_end = True
-            while b"\n" in g:
-                _line, g = g.split(b"\n", 1)
-                _line = _line.rstrip(b"\r")
-                if _line.startswith(b"TX ") and srv_open:
-                    try:
-                        srv.sendall(bytes.fromhex(_line[3:].decode("ascii", "ignore")))
-                    except (OSError, ValueError):
-                        srv_open = False
-                elif _line.startswith(b"RR "):
-                    try:
-                        rr = int(_line[3:])
-                    except ValueError:
-                        rr = None
-                elif _line.startswith(b"B4-STDIO-END") or _line.strip() == b"done":
-                    # probe finished: END (stdio_end) or the final done line.
-                    ok_end = True
-                    srv_open = False
-            if ok_end:
-                break
         if srv_open and srv in r:
-            d = srv.recv(65536)
+            try:
+                d = srv.recv(65536)
+            except OSError:
+                srv_open = False
+                continue
             if not d:
                 srv_open = False
                 continue
             srvbuf += d
+    log("B4-DIAG %s relay-stats srvbytes=%d txbytes=%d lastrr=%s okend=%d" % (tag, len(srvbuf), _txb, _lastrr, 1 if ok_end else 0))
     srv.close()
     if not ok_end:
         b4_hung = True
@@ -1767,6 +1773,21 @@ try:
                              "%s PASS in probe output" % _nm if _oks[_nm]
                              else "%s missing/FAIL (see B1-DIAG)" % _nm)
             gate_done(bool(ok_ready) and all(_oks.values()))
+        elif mode == "b13":
+            send_cmd("rm -rf /tmp/g13 && mkdir -p /tmp/g13 && tar xf /usr/local/share/B8/git-stage.tar -C /tmp/g13; echo B13-UNTAR-$?", rb"B13-UNTAR-\d+", 300.0)
+            _b = "/tmp/g13/Library/Developer/CommandLineTools"
+            _ports = "B13_PORT_GOOD=%s B13_PORT_WRONGHOST=%s B13_PORT_EXPIRED=%s B13_PORT_UNKNOWNCA=%s" % (
+                os.environ.get("B13_PORT_GOOD", "23443"), os.environ.get("B13_PORT_WRONGHOST", "23444"),
+                os.environ.get("B13_PORT_EXPIRED", "23445"), os.environ.get("B13_PORT_UNKNOWNCA", "23446"))
+            _env = "GIT=%s/usr/bin/git GIT_EXEC_PATH=%s/usr/libexec/git-core GIT_TEMPLATE_DIR=%s/usr/share/git-core %s B13_IP=10.0.2.2" % (_b, _b, _b, _ports)
+            out = send_cmd(_env + " /usr/local/bin/B13-https-probe.sh --check; echo B13-RC-$?", rb"B13-RC-\d+", 900.0)
+            _ok = bool(out and b"B13-HTTPS-OK" in out)
+            if out:
+                for _ln in out.decode("utf-8", "replace").splitlines():
+                    if _ln.strip().startswith("B13-"):
+                        log("B13-DIAG %s" % _ln.strip()[:220])
+            gate_verdict("https", _ok, "curl+git TLS verdicts identical to host" if _ok else "see B13-DIAG lines")
+            gate_done(_ok)
         elif mode == "b4":
             # TLS first over the serial relay: it needs no network stack, so
             # a B1 netprobe hang cannot cost the verdict.
@@ -1914,7 +1935,8 @@ try:
             # Every output line is logged as SERIAL-OUT; the script must end
             # with GATE-OK and exit 0 for the gate to PASS.
             out = send_cmd("sh /usr/local/share/gate-cmds.sh; echo GATE-RC=$?",
-                           rb"GATE-RC=\d+", 900.0)
+                           rb"GATE-RC=\d+",
+                           float(__import__("os").environ.get("GATE_CMD_TIMEOUT_S", "900")))
             text = out.decode("utf-8", "replace") if out else ""
             for _ln in text.splitlines():
                 if _ln.strip():

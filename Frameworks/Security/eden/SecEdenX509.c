@@ -186,10 +186,36 @@ static void parse_extensions(SecCertificateRef cert, Cur *seq) {
                 Cur ic = { sct, sct + scl };
                 int t3; const uint8_t *c3; CFIndex l3; const uint8_t *w4; CFIndex wl4;
                 while (rd_tlv(&ic, &t3, &c3, &l3, &w4, &wl4)) {
-                    if (t3 != 0x82 || l3 == 0) continue;
-                    char *s = malloc(l3 + 1);
+                    char *s = NULL;
+                    if (t3 == 0x82 && l3 > 0) {
+                        s = malloc(l3 + 1);
+                        if (s) { memcpy(s, c3, l3); s[l3] = 0; }
+                    } else if (t3 == 0x87 && l3 == 4) {
+                        s = malloc(16);
+                        if (s) snprintf(s, 16, "%u.%u.%u.%u", c3[0], c3[1], c3[2], c3[3]);
+                    } else if (t3 == 0x87 && l3 == 16) {
+                        s = malloc(48);
+                        if (s) {
+                            uint16_t g[8];
+                            for (int k = 0; k < 8; k++) g[k] = (uint16_t)((c3[2 * k] << 8) | c3[2 * k + 1]);
+                            int best = -1, blen = 0, cur = -1, clen2 = 0;
+                            for (int k = 0; k < 8; k++) {
+                                if (g[k] == 0) { if (cur < 0) { cur = k; clen2 = 1; } else clen2++; if (clen2 > blen) { blen = clen2; best = cur; } }
+                                else cur = -1;
+                            }
+                            if (blen < 2) best = -1;
+                            char *w = s;
+                            for (int k = 0; k < 8;) {
+                                if (k == best) { *w++ = ':'; if (k == 0) *w++ = ':'; k += blen; if (k >= 8) break; continue; }
+                                if (w != s && w[-1] != ':') *w++ = ':';
+                                w += sprintf(w, "%x", g[k]);
+                                k++;
+                            }
+                            if (best >= 0 && best + blen == 8 && (w == s + 1 || w[-1] != ':')) *w++ = ':';
+                            *w = 0;
+                        }
+                    }
                     if (!s) continue;
-                    memcpy(s, c3, l3); s[l3] = 0;
                     char **nl = realloc(cert->sanDns, sizeof(char*) * (cert->sanCount + 1));
                     if (!nl) { free(s); continue; }
                     cert->sanDns = nl;

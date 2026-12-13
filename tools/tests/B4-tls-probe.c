@@ -48,13 +48,26 @@ static int stdio_getc(void) {
     do { r = read(g_rfd, &c, 1); } while (r < 0 && errno == EINTR);
     return r == 1 ? c : -1;
 }
+static int g_saved_fl = -1;
 static int stdio_getc_to(int ms) {
-    struct pollfd pfd;
-    pfd.fd = g_rfd; pfd.events = POLLIN; pfd.revents = 0;
-    int pr = poll(&pfd, 1, ms);
-    if (pr < 0) return -1;
-    if (pr == 0) return -2;
-    return stdio_getc();
+    if (g_rfd >= 0 && g_saved_fl < 0) {
+        int fl = fcntl(g_rfd, F_GETFL);
+        if (fl >= 0) {
+            g_saved_fl = fl;
+            fcntl(g_rfd, F_SETFL, fl | O_NONBLOCK);
+        }
+    }
+    int waited = 0;
+    for (;;) {
+        unsigned char c;
+        ssize_t r = read(g_rfd, &c, 1);
+        if (r == 1) return c;
+        if (r == 0) return -1;
+        if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) return -1;
+        if (waited >= ms) return -2;
+        usleep(5000);
+        waited += 5;
+    }
 }
 static int stdio_puts(const char *s) {
     size_t n = strlen(s), off = 0;
@@ -184,6 +197,7 @@ static int http_done(const unsigned char *p, size_t n) {
     return want < 0 || n >= hlen + (size_t)want;
 }
 static void stdio_end(void) {
+    if (g_saved_fl >= 0) fcntl(g_rfd, F_SETFL, g_saved_fl);
     if (g_have_tio) tcsetattr(g_rfd, TCSANOW, &g_saved_tio);
     if (g_have_tio2) tcsetattr(1, TCSANOW, &g_saved_tio2);
     printf("B4-STDIO-END\n");

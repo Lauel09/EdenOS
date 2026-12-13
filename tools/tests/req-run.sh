@@ -218,6 +218,14 @@ T2=$(date +%s)
 BA=$(val "$WORK/parsed" boot_args "")
 SMP=$(val "$WORK/parsed" smp 1)
 TS=$(val "$WORK/parsed" timeout_s 900)
+HF=$(val "$WORK/parsed" hfs_free_mb "")
+EQ=$(val "$WORK/parsed" extra_qemu "")
+EQ=$(printf '%s' "$EQ" | sed "s|@OUT@|$OUT|g")
+QMP=$(val "$WORK/parsed" qmp "")
+case "$QMP" in
+    ''|/*) ;;
+    *) QMP="$ROOT/$QMP" ;;
+esac
 case "$SMP" in ''|*[!0-9]*) SMP=1 ;; esac
 case "$TS" in ''|*[!0-9]*) TS=900 ;; esac
 
@@ -237,9 +245,11 @@ if [ "$DRY" = 1 ]; then
     exit 0
 fi
 
-note "boot: GATE_MODE=$MODE smp=$SMP timeout=${TS}s boot_args=${BA:-<none>}"
+note "boot: GATE_MODE=$MODE smp=$SMP timeout=${TS}s boot_args=${BA:-<none>} extra_qemu=${EQ:-<none>} qmp=${QMP:-<none>}"
 GATE_OUT="$OUT" GATE_MODE="$MODE" GATE_SYSROOT="$CLONE" GATE_BOOT_ARGS="$BA" \
     GATE_SMP="$SMP" GATE_TIMEOUT_S="$TS" GATE_DRIVER_TIMEOUT_S="$TS" \
+    GATE_HFS_FREE_MB="$HF" \
+    GATE_EXTRA_QEMU="$EQ" GATE_QMP_SCRIPT="$QMP" \
     sh tools/tests/A64-gate-boot.sh > "$OUT/gate-boot.log" 2>&1
 GATE_RC=$?
 T3=$(date +%s)
@@ -259,6 +269,14 @@ else
     else
         VERDICT=BLOCKED
         WHY="boot/image/driver did not complete (gate rc=$GATE_RC)"
+    fi
+fi
+if [ -f "$OUT/qmp.exit" ]; then
+    _qrc=$(cat "$OUT/qmp.exit")
+    note "qmp stimulus rc=$_qrc (log $OUT/qmp.log)"
+    if [ "$VERDICT" = PASS ] && [ "$_qrc" != 0 ]; then
+        VERDICT=FAIL
+        WHY="qmp stimulus failed (rc=$_qrc)"
     fi
 fi
 
