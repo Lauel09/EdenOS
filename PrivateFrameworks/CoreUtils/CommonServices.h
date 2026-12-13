@@ -1465,6 +1465,38 @@ int NumVersionCompare( uint32_t inLeft, uint32_t inRight );
 #define HEX_DIGIT_11111110                  FE
 #define HEX_DIGIT_11111111                  FF
 
+#ifndef countof
+#define countof(ARRAY) (sizeof(ARRAY) / sizeof((ARRAY)[0]))
+#endif
+
+#ifndef FreeNullSafe
+#define FreeNullSafe(PTR) do { free(PTR); (PTR) = NULL; } while (0)
+#endif
+
+#ifndef dispatch_release_null_safe
+#define dispatch_release_null_safe(OBJ) do { if (OBJ) { dispatch_release(OBJ); (OBJ) = NULL; } } while (0)
+#endif
+
+#ifndef dispatch_forget
+#define dispatch_forget(POBJ) dispatch_release_null_safe(*(POBJ))
+#endif
+
+#ifndef dispatch_source_forget
+#define dispatch_source_forget(PSRC) dispatch_forget(PSRC)
+#endif
+
+#ifndef xpc_forget
+#define xpc_forget(POBJ) do { if (*(POBJ)) { xpc_release(*(POBJ)); *(POBJ) = NULL; } } while (0)
+#endif
+
+#ifndef BlockForget
+#define BlockForget(PBLK) do { if (*(PBLK)) { Block_release(*(PBLK)); *(PBLK) = NULL; } } while (0)
+#endif
+
+#ifndef ForgetCustom
+#define ForgetCustom(POBJ, FUNC) do { if (*(POBJ)) { FUNC(*(POBJ)); *(POBJ) = NULL; } } while (0)
+#endif
+
 #if 0
 #pragma mark == Debugging ==
 #endif

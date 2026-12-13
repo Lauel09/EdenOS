@@ -366,3 +366,58 @@ dispatch_apply(size_t iterations, dispatch_queue_t dq, void (^work)(size_t))
 			(dispatch_apply_function_t)_dispatch_Block_invoke(work));
 }
 #endif
+
+struct dispatch_apply_attr_s {
+	size_t parallelism;
+};
+
+typedef struct dispatch_apply_attr_s *dispatch_apply_attr_t;
+
+__attribute__((visibility("default"))) dispatch_apply_attr_t
+dispatch_apply_attr_init(void)
+{
+	dispatch_apply_attr_t attr = malloc(sizeof(*attr));
+
+	if (attr) {
+		attr->parallelism = 0;
+	}
+	return attr;
+}
+
+__attribute__((visibility("default"))) void
+dispatch_apply_attr_destroy(dispatch_apply_attr_t attr)
+{
+	free(attr);
+}
+
+__attribute__((visibility("default"))) void
+dispatch_apply_attr_set_parallelism(dispatch_apply_attr_t attr, size_t parallelism)
+{
+	if (attr) {
+		attr->parallelism = parallelism;
+	}
+}
+
+__attribute__((visibility("default"))) size_t
+dispatch_apply_attr_query(dispatch_apply_attr_t attr)
+{
+	return attr ? attr->parallelism : 0;
+}
+
+__attribute__((visibility("default"))) void
+dispatch_apply_with_attr_f(size_t iterations, dispatch_queue_t dq,
+    dispatch_apply_attr_t attr, void *ctxt, dispatch_apply_function_t func)
+{
+	(void)attr;
+	dispatch_apply_f(iterations, dq, ctxt, func);
+}
+
+#ifdef __BLOCKS__
+__attribute__((visibility("default"))) void
+dispatch_apply_with_attr(size_t iterations, dispatch_queue_t dq,
+    dispatch_apply_attr_t attr, void (^work)(size_t))
+{
+	(void)attr;
+	dispatch_apply(iterations, dq, work);
+}
+#endif

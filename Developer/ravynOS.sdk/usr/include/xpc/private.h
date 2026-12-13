@@ -61,4 +61,8 @@ XPC_EXPORT
 xpc_object_t
 xpc_create_from_plist(uint8_t *buf, size_t length);
 
+XPC_EXPORT
+void
+xpc_connection_activate(xpc_connection_t connection);
+
 #endif /* __XPC_PRIVATE_H__ */

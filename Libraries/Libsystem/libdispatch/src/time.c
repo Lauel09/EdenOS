@@ -162,6 +162,38 @@ dispatch_walltime(const struct timespec *inval, int64_t delta)
 	return (dispatch_time_t)-nsec;
 }
 
+__attribute__((visibility("default")))
+uint64_t
+dispatch_time_to_nsec(dispatch_time_t when)
+{
+	if (when == DISPATCH_TIME_FOREVER) {
+		return DISPATCH_TIME_FOREVER;
+	}
+	dispatch_clock_t clock;
+	uint64_t value;
+	_dispatch_time_to_clock_and_value(when, &clock, &value);
+	if (clock == DISPATCH_CLOCK_WALL) {
+		return value;
+	}
+	value = _dispatch_time_mach2nano(value);
+	return value;
+}
+
+__attribute__((visibility("default")))
+uint64_t
+dispatch_time_to_nsecs(dispatch_time_t when)
+{
+	return dispatch_time_to_nsec(when);
+}
+
+__attribute__((visibility("default")))
+dispatch_time_t
+dispatch_time_from_nsec(uint64_t nsec)
+{
+	return _dispatch_clock_and_value_to_time(DISPATCH_CLOCK_MONOTONIC,
+	    _dispatch_time_nano2mach(nsec));
+}
+
 uint64_t
 _dispatch_timeout(dispatch_time_t when)
 {

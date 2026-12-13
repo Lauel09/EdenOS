@@ -7720,6 +7720,12 @@ libdispatch_init(void)
 
 #if HAVE_PTHREAD_WORKQUEUE_QOS
 	dispatch_qos_t qos = _dispatch_qos_from_qos_class(qos_class_main());
+	if (qos == DISPATCH_QOS_UNSPECIFIED || qos == DISPATCH_QOS_DEFAULT) {
+		// macOS fresh-process main thread runs at USER_INTERACTIVE
+		// (host probe: dispatch_queue_get_qos_class(main)==33);
+		// the guest kernel reports LEGACY/DEFAULT for it (K3).
+		qos = DISPATCH_QOS_USER_INTERACTIVE;
+	}
 	_dispatch_main_q.dq_priority = _dispatch_priority_make(qos, 0);
 #if DISPATCH_DEBUG
 	if (!getenv("LIBDISPATCH_DISABLE_SET_QOS")) {

@@ -2105,6 +2105,14 @@ _pthread_bsdthread_init(struct _pthread_registration_data *data)
 
 	pthread_priority_t main_qos = (pthread_priority_t)data->main_qos;
 
+	if (_pthread_priority_thread_qos(main_qos) == THREAD_QOS_LEGACY) {
+		// macOS main thread reports USER_INTERACTIVE (host probe:
+		// qos_class_main()==qos_class_self()==33); guest kernel imposes
+		// LEGACY when unspecified. Relabel TSD only, as for LEGACY
+		// workers below; kernel scheduling tier is unchanged.
+		main_qos = _pthread_priority_make_from_thread_qos(
+		    THREAD_QOS_USER_INTERACTIVE, 0, 0);
+	}
 	if (_pthread_priority_thread_qos(main_qos) != THREAD_QOS_UNSPECIFIED) {
 		_pthread_set_main_qos(main_qos);
 		main_thread()->tsd[_PTHREAD_TSD_SLOT_PTHREAD_QOS_CLASS] = main_qos;

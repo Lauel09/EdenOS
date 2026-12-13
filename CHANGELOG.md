@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-13 — C18 gate PASS: libxpc/libdispatch parity (C18-xpc 10/10), os_workgroup, libdns_services
+
+## 2026-12-13 — C19 gate PASS: arm64 ad-hoc codesign parity (CS_SIGNED/CS_KILL); 3 enumerated diffs
+
 ## 2026-12-13 — License: Eden-original files under MPL-2.0 (LICENSES/MPL-2.0.txt); SPDX header rule for new files
 
 ## 2026-12-13 — C17 gate PASS: VFS syscall parity (C17-vfs 62/62 vs HFS+ host); clonefile modern flags and CLONE_ACL gating

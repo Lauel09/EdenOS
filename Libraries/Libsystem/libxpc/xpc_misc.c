@@ -34,6 +34,7 @@
 #include <assert.h>
 #include <syslog.h>
 #include <pthread.h>
+#include <fcntl.h>
 #include "xpc/xpc.h"
 #include "xpc/launchd.h"
 #include "xpc_internal.h"
@@ -212,77 +213,147 @@ xpc_copy_description(xpc_object_t obj)
 }
 
 static void
+xpc_desc_indent(struct sbuf *sbuf, int level)
+{
+	int i;
+
+	for (i = 0; i < level; i++)
+		sbuf_printf(sbuf, "\t");
+}
+
+static void
 xpc_copy_description_level(xpc_object_t obj, struct sbuf *sbuf, int level)
 {
 	struct xpc_object *xo = obj;
-	struct uuid *id;
-	char *uuid_str;
-	uint32_t uuid_status;
 
 	if (obj == NULL) {
-		sbuf_printf(sbuf, "<null value>\n");
+		sbuf_printf(sbuf, "<null value>");
 		return;
 	}
 
-	sbuf_printf(sbuf, "(%s) ", _xpc_get_type_name(obj));
-
 	switch (xo->xo_xpc_type) {
 	case _XPC_TYPE_DICTIONARY:
-		sbuf_printf(sbuf, "\n");
+	case _XPC_TYPE_ERROR:
+		sbuf_printf(sbuf, "<dictionary: %p> { count = %zu, "
+		    "transaction: %llu, voucher = %p, contents =\n", obj,
+		    xpc_dictionary_get_count(obj),
+		    (unsigned long long)((xo->xo_flags & _XPC_FROM_WIRE) ?
+		    xo->xo_wire_id : 0), (void *)NULL);
 		xpc_dictionary_apply(xo, ^(const char *k, xpc_object_t v) {
-			sbuf_printf(sbuf, "%*s\"%s\": ", level * 4, " ", k);
+			xpc_desc_indent(sbuf, level + 1);
+			sbuf_printf(sbuf, "\"%s\" => ", k);
 			xpc_copy_description_level(v, sbuf, level + 1);
+			sbuf_printf(sbuf, "\n");
 			return ((bool)true);
 		});
+		xpc_desc_indent(sbuf, level);
+		sbuf_printf(sbuf, "}");
 		break;
 
-	case _XPC_TYPE_ARRAY:
-		sbuf_printf(sbuf, "\n");
+	case _XPC_TYPE_ARRAY: {
+		size_t count = xpc_array_get_count(obj);
+		size_t capacity = 8;
+
+		while (capacity < count)
+			capacity *= 2;
+		sbuf_printf(sbuf, "<array: %p> { count = %zu, "
+		    "capacity = %zu, contents =\n", obj, count, capacity);
 		xpc_array_apply(xo, ^(size_t idx, xpc_object_t v) {
-			sbuf_printf(sbuf, "%*s%ld: ", level * 4, " ", idx);
+			xpc_desc_indent(sbuf, level + 1);
+			sbuf_printf(sbuf, "%zu: ", idx);
 			xpc_copy_description_level(v, sbuf, level + 1);
+			sbuf_printf(sbuf, "\n");
 			return ((bool)true);
 		});
+		xpc_desc_indent(sbuf, level);
+		sbuf_printf(sbuf, "}");
 		break;
+	}
 
 	case _XPC_TYPE_BOOL:
-		sbuf_printf(sbuf, "%s\n",
+		sbuf_printf(sbuf, "<bool: %p>: %s", obj,
 		    xpc_bool_get_value(obj) ? "true" : "false");
 		break;
 
-	case _XPC_TYPE_STRING:
-		sbuf_printf(sbuf, "\"%s\"\n",
-		    xpc_string_get_string_ptr(obj));
+	case _XPC_TYPE_STRING: {
+		const char *str = xpc_string_get_string_ptr(obj);
+
+		sbuf_printf(sbuf, "<string: %p> { string cache = %p, "
+		    "length = %zu, contents = \"%s\" }", obj, (void *)NULL,
+		    str ? strlen(str) : 0, str ? str : "");
 		break;
+	}
 
 	case _XPC_TYPE_INT64:
-		sbuf_printf(sbuf, "%ld\n",
-		    xpc_int64_get_value(obj));
+		sbuf_printf(sbuf, "<int64: %p>: %lld", obj,
+		    (long long)xpc_int64_get_value(obj));
 		break;
 
 	case _XPC_TYPE_UINT64:
-		sbuf_printf(sbuf, "%lx\n",
-		    xpc_uint64_get_value(obj));
+		sbuf_printf(sbuf, "<uint64: %p>: %llu", obj,
+		    (unsigned long long)xpc_uint64_get_value(obj));
+		break;
+
+	case _XPC_TYPE_DOUBLE:
+		sbuf_printf(sbuf, "<double: %p>: %f", obj,
+		    xpc_double_get_value(obj));
 		break;
 
 	case _XPC_TYPE_DATE:
-		sbuf_printf(sbuf, "%lu\n",
-		    xpc_date_get_value(obj));
-		break;	
-
-	case _XPC_TYPE_UUID:
-		id = (struct uuid *)xpc_uuid_get_bytes(obj);
-		uuid_unparse(id, &uuid_str);
-		sbuf_printf(sbuf, "%s\n", uuid_str);
-		free(uuid_str);
+		sbuf_printf(sbuf, "<date: %p>: %llu", obj,
+		    (unsigned long long)xpc_date_get_value(obj));
 		break;
 
+	case _XPC_TYPE_DATA: {
+		const void *bytes = xpc_data_get_bytes_ptr(obj);
+		size_t len = xpc_data_get_length(obj);
+		size_t i;
+
+		sbuf_printf(sbuf, "<data: %p>: { length = %zu bytes, "
+		    "contents = 0x", obj, len);
+		for (i = 0; i < len; i++)
+			sbuf_printf(sbuf, "%02x",
+			    ((const unsigned char *)bytes)[i]);
+		sbuf_printf(sbuf, " }");
+		break;
+	}
+
+	case _XPC_TYPE_UUID: {
+		const uint8_t *u = xpc_uuid_get_bytes(obj);
+
+		sbuf_printf(sbuf, "<uuid: %p> "
+		    "%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-"
+		    "%02X%02X%02X%02X%02X%02X", obj,
+		    u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7],
+		    u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]);
+		break;
+	}
+
+	case _XPC_TYPE_FD: {
+		char pathbuf[1024];
+		const char *path = "(null)";
+
+		if (fcntl(xo->xo_fd, F_GETPATH, pathbuf) == 0)
+			path = pathbuf;
+		sbuf_printf(sbuf, "<fd: %p> { type = "
+		    "(invalid descriptor), path = %s }", obj, path);
+		break;
+	}
+
 	case _XPC_TYPE_ENDPOINT:
-		sbuf_printf(sbuf, "<%ld>\n", xo->xo_int);
+		sbuf_printf(sbuf, "<endpoint: %p>", obj);
+		break;
+
+	case _XPC_TYPE_CONNECTION:
+		sbuf_printf(sbuf, "<connection: %p>", obj);
 		break;
 
 	case _XPC_TYPE_NULL:
-		sbuf_printf(sbuf, "<null>\n");
+		sbuf_printf(sbuf, "<null: %p>", obj);
+		break;
+
+	default:
+		sbuf_printf(sbuf, "<%s: %p>", _xpc_get_type_name(obj), obj);
 		break;
 	}
 }

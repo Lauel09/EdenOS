@@ -23,6 +23,8 @@ SRCS =	allocator.c \
 	semaphore.c \
 	source.c \
 	time.c \
+	workgroup.c \
+	spi_shims.c \
 	transform.c \
 	voucher.c \
 	event/event.c \

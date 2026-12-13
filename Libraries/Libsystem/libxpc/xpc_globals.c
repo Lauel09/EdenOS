@@ -68,4 +68,4 @@ XPC_ERROR_OBJECT(xpc_err_interrupted_obj, "__xpc_error_connection_interrupted",
 XPC_ERROR_OBJECT(xpc_err_invalid_obj, "__xpc_error_connection_invalid",
     "Connection invalid");
 XPC_ERROR_OBJECT(xpc_err_imminent_obj, "__xpc_error_termination_imminent",
-    "Process termination imminent");
+    "Termination imminent");
