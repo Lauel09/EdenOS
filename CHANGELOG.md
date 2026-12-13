@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — B20 gate PASS: ApplicationServices/Cocoa umbrella topology (11 re-exported libraries in host order, ATSUI placeholder added, ATS 236.0/HIServices 815.0/PrintCore 601.0 versions, QD re-exports ATSUI; probe links only the umbrellas and matches 9 host golden image version lines)
+
 ## 2026-12-14 — C41 gate PASS: libsystem_malloc/blocks/platform parity (219-line host-vs-guest probe: malloc classes/good_size, memalign, zone APIs, Blocks ABI, os_unfair_lock, os_once, workgroup basics; 206 lines exact, 15 enumerated variants - older guest libmalloc import and a kernel workgroup port, no Eden glue defect)
 
 ## 2026-12-14 — C37 gate PASS: dyld Mach-O load-command parity (platform 0 or >18 is refused with the host message "unknown platform in <path>"; the LC_ID_DYLIB string-offset error is byte-identical to dyld4; 30 crafted Mach-O variants exercised, chained fixups and LC_DYLD_INFO accepted)

@@ -1,0 +1,13 @@
+as.dlopen=ok
+as.num=66
+ck.dlopen=ok
+ck.num=24
+lib /System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices cur=66.0.0 compat=1.0.0
+lib /System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATS.framework/Versions/A/ATS cur=236.0.0 compat=1.0.0
+lib /System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ATSUI.framework/Versions/A/ATSUI cur=1.0.0 compat=1.0.0
+lib /System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/ColorSyncLegacy.framework/Versions/A/ColorSyncLegacy cur=1.0.0 compat=1.0.0
+lib /System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A/HIServices cur=815.0.0 compat=1.0.0
+lib /System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/PrintCore.framework/Versions/A/PrintCore cur=601.0.0 compat=1.0.0
+lib /System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/QD.framework/Versions/A/QD cur=1.0.0 compat=1.0.0
+lib /System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/SpeechSynthesis.framework/Versions/A/SpeechSynthesis cur=1.0.0 compat=1.0.0
+lib /System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa cur=24.0.0 compat=1.0.0
