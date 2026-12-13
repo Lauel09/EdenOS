@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — H10 gate PASS: EDEN_UNIMPL_LOG + crash diagnostics (fatal-signal backtrace and default ObjC uncaught-exception handler on fd2/serial, 4/4 warm probes; host gate PASS)
+
 ## 2026-12-14 — F16 gate PASS: cfprefsd + distnoted parity (CFPreferences set/read and distributed-center post/observe across processes, 5/5 probes; libxpc resume/send ownership fixes are B14's)
 
 ## 2026-12-14 — C30 gate PASS: libcompiler_rt arm64 builtins (73/73 Apple exports, host-identical probe); fix __udivmodti4 ABI and __clear_cache

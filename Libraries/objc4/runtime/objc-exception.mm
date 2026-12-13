@@ -242,10 +242,6 @@ void _destroyAltHandlerList(struct alt_handler_list *list)
 #include <objc/objc-exception.h>
 #include <objc/NSObject.h>
 #include <execinfo.h>
-#if defined(__arm64__) || defined(__x86_64__)
-#include <signal.h>
-#include <unistd.h>
-#endif
 
 // unwind library types and functions
 // Mostly adapted from Itanium C++ ABI: Exception Handling
@@ -461,38 +457,14 @@ static objc_exception_matcher exception_matcher = _objc_default_exception_matche
 static void _objc_default_uncaught_exception_handler(id exception)
 {
 #if defined(__arm64__) || defined(__x86_64__)
-    // ravynOS: default handler when Foundation has not installed one.
-    // Log to stderr (serial in guest) then abort via terminate path.
-    fprintf(stderr, "[EDEN-UNCAUGHT] %s %p\n", object_getClassName(exception), exception);
-    void *frames[32];
-    int n = backtrace(frames, 32);
-    if (n > 0) backtrace_symbols_fd(frames, n, fileno(stderr));
+    // EdenOS: one summary line; libsystem_c's fatal-signal reporter prints
+    // the signal name, fault address and backtrace for the following abort.
+    fprintf(stderr, "[EDEN-UNCAUGHT] class=%s exception=%p\n",
+            object_getClassName(exception), exception);
     abort();
 #endif
 }
 static objc_uncaught_exception_handler uncaught_handler = _objc_default_uncaught_exception_handler;
-
-#if defined(__arm64__) || defined(__x86_64__)
-static void _eden_fatal_signal_handler(int sig)
-{
-    const char msg[] = "[EDEN-FATAL] signal\n";
-    (void)!write(2, msg, sizeof(msg)-1);
-    void *frames[32];
-    int n = backtrace(frames, 32);
-    if (n > 0) backtrace_symbols_fd(frames, n, 2);
-    signal(sig, SIG_DFL);
-    raise(sig);
-    _exit(128 + sig);
-}
-__attribute__((constructor)) static void _eden_install_fatal_handlers(void)
-{
-    signal(SIGSEGV, _eden_fatal_signal_handler);
-    signal(SIGBUS, _eden_fatal_signal_handler);
-    signal(SIGILL, _eden_fatal_signal_handler);
-    signal(SIGABRT, _eden_fatal_signal_handler);
-    signal(SIGFPE, _eden_fatal_signal_handler);
-}
-#endif
 
 
 /***********************************************************************

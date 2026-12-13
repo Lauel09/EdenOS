@@ -13,6 +13,7 @@ SRCS = \
 	emulated/statvfs.c \
 	gen/backtrace.c \
 	gen/clock_gettime.c \
+	gen/eden_crash.c \
 	gen/confstr.c \
 	gen/crypt.c \
 	gen/devname.c \
