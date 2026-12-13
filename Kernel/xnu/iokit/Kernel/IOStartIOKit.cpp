@@ -94,7 +94,7 @@ IOKitInitializeTime( void )
 	t.tv_nsec = 0;
 
 // RTC is not present on this target
-#ifndef BCM2837
+#if !defined(BCM2837) && !defined(QEMU_VIRT)
 	rtc = IOService::waitForService(
 		IOService::resourceMatching("IORTC"), &t );
 #endif
@@ -105,7 +105,7 @@ IOKitInitializeTime( void )
 
 	clock_initialize_calendar();
 
-#ifndef BCM2837
+#if !defined(BCM2837) && !defined(QEMU_VIRT)
 	if (rtc == NULL) {
 		IOService::addMatchingNotification(gIOPublishNotification,
 		    IOService::resourceMatching("IORTC"),

@@ -36,6 +36,33 @@
 int fbdev_major = -1;
 static void *fbdev_node = NULL;
 
+/*
+ * Geometry validity for the discovered GOP mode. IOGOPFramebuffer stores
+ * v_baseAddr with the low "force mapping" bit set (cf. video_console.c,
+ * which masks & ~3), so mask it before any use. Refuse modes whose stride
+ * cannot hold a row instead of publishing a geometry userspace cannot map.
+ */
+static int
+fbdev_video_ok(const PE_Video *video)
+{
+	unsigned long rowBytes;
+
+	if ((video->v_baseAddr & ~(unsigned long)3) == 0 ||
+	    video->v_width == 0 || video->v_height == 0 ||
+	    video->v_rowBytes == 0 ||
+	    (video->v_depth != 24 && video->v_depth != 32)) {
+		return 0;
+	}
+	rowBytes = video->v_width * (video->v_depth / 8);
+	if (video->v_rowBytes < rowBytes) {
+		return 0;
+	}
+	if ((uint64_t)video->v_rowBytes * video->v_height > 0x7fffffffULL) {
+		return 0;
+	}
+	return 1;
+}
+
 /* Forward declarations */
 static int fbdev_open(dev_t dev, int flags, int devtype, struct proc *p);
 static int fbdev_close(dev_t dev, int flags, int devtype, struct proc *p);
@@ -96,7 +123,7 @@ fbdev_open(__unused dev_t dev, __unused int flags,
 {
 	/* Just verify the framebuffer is present */
 	PE_Video video;
-	if (PE_current_console(&video) != 0 || video.v_baseAddr == 0) {
+	if (PE_current_console(&video) != 0 || !fbdev_video_ok(&video)) {
 		return ENXIO;
 	}
 	return 0;
@@ -121,7 +148,7 @@ fbdev_ioctl(__unused dev_t dev, u_long cmd, caddr_t data,
 {
 	PE_Video video;
 
-	if (PE_current_console(&video) != 0 || video.v_baseAddr == 0) {
+	if (PE_current_console(&video) != 0 || !fbdev_video_ok(&video)) {
 		return ENXIO;
 	}
 
@@ -144,7 +171,7 @@ fbdev_ioctl(__unused dev_t dev, u_long cmd, caddr_t data,
 	}
 	case FBIO_GETBASEADDR: {
 		uintptr_t *addr = (uintptr_t *)data;
-		*addr = video.v_baseAddr;
+		*addr = (uintptr_t)(video.v_baseAddr & ~(unsigned long)3);
 		return 0;
 	}
 	default:
@@ -176,7 +203,7 @@ fbdev_mmap(dev_t dev, vm_map_t map, vm_map_offset_t addr,
 	int error = 0;
 
 	/* Verify the framebuffer is present */
-	if (PE_current_console(&video) != 0 || video.v_baseAddr == 0) {
+	if (PE_current_console(&video) != 0 || !fbdev_video_ok(&video)) {
 		return ENXIO;
 	}
 

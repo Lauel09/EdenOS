@@ -211,6 +211,21 @@ static inline void mmio_wr32(UINT64 addr, UINT32 v)
     __asm__ volatile ("str %w1, [%0]" :: "r"(addr), "r"(v) : "memory");
 }
 
+/* fw_cfg MMIO (lane X7): selector is a 16-bit write at base+8, data a
+ * byte-stream read window at base+0 (QEMU hw/nvram/fw_cfg.c,
+ * fw_cfg_init_mem_dma: ctl at base+8, data at base). Plain
+ * single-register forms only (same HVF ISV rule as PL011 above). */
+static inline UINT8 fw_rd8(UINT64 addr)
+{
+    UINT8 v;
+    __asm__ volatile ("ldrb %w0, [%1]" : "=r"(v) : "r"(addr) : "memory");
+    return v;
+}
+static inline void fw_wr16(UINT64 addr, UINT16 v)
+{
+    __asm__ volatile ("strh %w1, [%0]" :: "r"(addr), "r"((UINT32)v) : "memory");
+}
+
 static EFI_SIMPLE_TEXT_OUTPUT *gConsole = 0;
 static int gBootServicesGone = 0;
 static int gMirrorConOut = 1;
@@ -244,15 +259,18 @@ static void serial_putc(char c)
     }
     pl011_putc(c);
 }
+#define LOADER_LOG_MAX 200
 static void console_puts(const char *s)
 {
-    CHAR16 line[160];
+    /* Sized for a full loader_log line: the old 160-wide buffer overflowed
+     * its terminator on lines >=158 chars (lane X13 negative control). */
+    CHAR16 line[LOADER_LOG_MAX + 3];
     UINTN i = 0;
     if (!gConsole || !gMirrorConOut || gBootServicesGone) {
         return;
     }
-    while (*s && i < 158) {
-        if (*s == '\n') {
+    while (*s && i < LOADER_LOG_MAX) {
+        if (*s == '\n' && i + 1 < LOADER_LOG_MAX) {
             line[i++] = '\r';
         }
         line[i++] = (CHAR16)(UINT8)*s++;
@@ -266,7 +284,6 @@ static void console_puts(const char *s)
 
 /* ---- [loader] log + D3 black box (same format as uefi_stub.c) ---- */
 typedef enum { LOG_DEBUG = 0, LOG_INFO, LOG_NOTE, LOG_WARN, LOG_ERROR, LOG_FATAL } loader_log_level;
-#define LOADER_LOG_MAX 200
 #define BLACKBOX_LOG_CAP (64 * 1024)
 static char gBlackboxLog[BLACKBOX_LOG_CAP];
 static UINTN gBlackboxLen;
@@ -718,6 +735,10 @@ static int macho_layout(const UINT8 *data, UINTN size, UINT64 *virt_base_out,
                 loader_log(LOG_ERROR, "segment %s extent past end of payload", seg->segname);
                 return 0;
             }
+            if (seg->vmsize > ~0ULL - seg->vmaddr) {
+                loader_log(LOG_ERROR, "segment %s vmaddr+vmsize wraps", seg->segname);
+                return 0;
+            }
             if (seg->vmaddr < lo) { lo = seg->vmaddr; }
             if (seg->vmaddr + seg->vmsize > hi) { hi = seg->vmaddr + seg->vmsize; }
             if (seg->segname[0] == '_' && seg->segname[1] == '_') { have_text = 1; }
@@ -808,19 +829,24 @@ static UINT64 macho_copy_and_entry(EFI_BOOT_SERVICES *bs, const UINT8 *data, UIN
 }
 
 /* Find a conventional region for [phys, phys+need); returns aligned base or 0.
- * Also returns ram_end (top of usable RAM) via ram_end_out. */
+ * Also returns ram_base (bottom of usable RAM), ram_end (top of usable RAM)
+ * and the sum of usable RAM via the out pointers. */
 static UINT64 find_load_base(EFI_BOOT_SERVICES *bs, UINT64 need, UINT64 *ram_end_out,
-                             UINT64 *mem_actual_out)
+                             UINT64 *mem_actual_out, UINT64 *ram_base_out)
 {
     UINTN mapsize = 0, descsize = 0, key = 0, off;
     UINT32 descver = 0;
     EFI_MEMORY_DESCRIPTOR *map = 0;
-    UINT64 best = 0, ram_end = 0, mem_actual = 0;
+    UINT64 best = 0, ram_base = 0, ram_end = 0, mem_actual = 0;
     bs->GetMemoryMap(&mapsize, 0, &key, &descsize, &descver);
     mapsize += 4 * descsize;
     if (EFI_ERROR(bs->AllocatePool(EfiLoaderData, mapsize, (void **)&map)) ||
         EFI_ERROR(bs->GetMemoryMap(&mapsize, map, &key, &descsize, &descver))) {
         if (map) { bs->FreePool(map); }
+        return 0;
+    }
+    if (descsize < sizeof(EFI_MEMORY_DESCRIPTOR)) {
+        bs->FreePool(map);
         return 0;
     }
     for (off = 0; off < mapsize; off += descsize) {
@@ -830,6 +856,7 @@ static UINT64 find_load_base(EFI_BOOT_SERVICES *bs, UINT64 need, UINT64 *ram_end
         if (d->Type == EfiConventionalMemory || d->Type == EfiLoaderCode ||
             d->Type == EfiLoaderData || d->Type == EfiBootServicesCode ||
             d->Type == EfiBootServicesData) {
+            if (ram_base == 0 || s0 < ram_base) { ram_base = s0; }
             if (e0 > ram_end) { ram_end = e0; }
             mem_actual += d->NumberOfPages * EFI_PAGE_SIZE;
         }
@@ -840,6 +867,7 @@ static UINT64 find_load_base(EFI_BOOT_SERVICES *bs, UINT64 need, UINT64 *ram_end
     bs->FreePool(map);
     *ram_end_out = ram_end;
     if (mem_actual_out) { *mem_actual_out = mem_actual; }
+    if (ram_base_out) { *ram_base_out = ram_base; }
     return best;
 }
 
@@ -881,7 +909,14 @@ static void wprop_reg2(const char *nm, UINT64 a0, UINT64 a1) { UINT64 r[2]; r[0]
  * bit, so the scan terminates. Fallback (no Last seen, e.g. TYPER reads 0
  * under HVF): publish 1 frame / 1 cpu; the SMP probe still discovers CPUs
  * via PSCI CPU_ON attempts. Waking a frame here is idempotent. */
+/* Lane X11: last-resort QEMU-virt fallbacks, used only in
+ * platform_discover when firmware (FDT/ACPI) described none; each use is
+ * logged via platform_log() (source "fallback QEMU virt"). */
+#define GICD_BASE_FALLBACK 0x08000000ULL /* QEMU 11 virt memmap (contract §6) */
 #define GICR_SCAN_BASE_FALLBACK 0x080A0000ULL /* QEMU 11 virt memmap (contract §6) */
+#define ECAM_BASE_FALLBACK 0x4010000000ULL /* virt, highmem=on, 2G (contract §6) */
+#define MMIO32_BASE_FALLBACK 0x10000000ULL /* virt PCI window (contract §6) */
+#define PIO_BASE_FALLBACK 0x3eff0000ULL /* virt PCI PIO window (contract §6) */
 #define GICR_FRAME_STRIDE 0x20000ULL
 #define GICR_TYPER_OFF   0x08ULL
 #define GICR_WAKER_OFF   0x14ULL
@@ -948,6 +983,15 @@ typedef struct { EFI_GUID Guid; void *Table; } config_table_entry_t;
 
 static char gFwModel[128];       /* firmware FDT root model/compatible, "" if none */
 static const char *gFwModelSrc;  /* "fdt-model" / "fdt-compatible" / "fallback" */
+static const UINT8 *gFwAltFdt;       /* lane X7: fw_cfg/ESP FDT buffer, 0 if config-table/none */
+static const char *gFwAltFdtChan;    /* "fw_cfg" / "ESP" */
+static UINT64 gFwAltFdtBytes;        /* accepted alt-FDT byte count */
+static UINT32 gFwCfgDirCount;        /* fw_cfg file-dir entries seen, 0 = no usable device */
+static UINT8 gFwCfgSig[4];           /* raw fw_cfg signature bytes (diagnostics) */
+static UINT32 gFwCfgRawCount;        /* raw file-dir count value (diagnostics) */
+static UINT64 gFwCfgProbeBase;       /* lane X10: base of last fw_cfg probe, 0 = never probed */
+static const char *gFwCfgBaseSrc;    /* lane X10: where gFwCfgProbeBase came from */
+static int gFwCfgNodeAbsent;         /* lane X10: ESP FDT had no usable fw-cfg node (probe skipped) */
 
 static UINT32 fdt_be32(const UINT8 *p)
 {
@@ -1043,6 +1087,12 @@ static void firmware_root_model(EFI_SYSTEM_TABLE *st)
     const config_table_entry_t *ct;
     UINTN i;
     gFwModel[0] = 0; gFwModelSrc = "fallback";
+    if (gFwAltFdt) {
+        loader_log(LOG_INFO, "firmware FDT via %s at 0x%016llx; reading root identity",
+                   gFwAltFdtChan, (UINT64)(UINTN)gFwAltFdt);
+        fdt_root_identity(gFwAltFdt);
+        return;
+    }
     if (!st || !st->ConfigurationTable) { return; }
     ct = (const config_table_entry_t *)st->ConfigurationTable;
     for (i = 0; i < st->NumberOfTableEntries; i++) {
@@ -1103,6 +1153,15 @@ typedef struct {
     int have_pci;
     const char *pci_src;
     UINT64 ecam_base, ecam_size;
+    /* Lane X12: QEMU-virt ECAM/windows fallbacks are probe-validated
+     * last resorts, never assumed. pci_fallback_valid set only when the
+     * fallback ECAM probe finds a plausible host bridge; the window
+     * fallbacks are accepted only in that case. */
+    int pci_fallback_valid;
+    int ecam_fallback_checked;
+    UINT32 ecam_fallback_id;
+    int mmio32_fallback_valid;
+    int pio_fallback_valid;
     int have_mmio32;
     UINT64 mmio32_base, mmio32_size;
     int have_pio;
@@ -1187,7 +1246,7 @@ static void *config_table(EFI_SYSTEM_TABLE *st, const EFI_GUID *want)
  * RSDP rev>=2 has the 64-bit XSDT pointer at 24, else RSDT at 16). Every
  * offset is bounds-checked; a table must at least carry a 36-byte header. */
 static int gAcpiPresent;
-static const UINT8 *acpi_find(EFI_SYSTEM_TABLE *st, const char sig[4], UINT32 *len_out)
+static const UINT8 *acpi_find_idx(EFI_SYSTEM_TABLE *st, const char sig[4], UINT32 idx, UINT32 *len_out)
 {
     static EFI_GUID acpi20 = { 0x8868e871, 0xe4f1, 0x11d3, { 0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81 } };
     static EFI_GUID acpi10 = { 0xeb9d2d30, 0x2d88, 0x11d3, { 0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d } };
@@ -1195,7 +1254,7 @@ static const UINT8 *acpi_find(EFI_SYSTEM_TABLE *st, const char sig[4], UINT32 *l
     UINT8 sum = 0;
     UINTN i;
     UINT64 xsdt;
-    UINT32 rsdt, sdlen, n, off, esz;
+    UINT32 rsdt, sdlen, n, off, esz, seen = 0;
 
     if (!rsdp) { rsdp = (const UINT8 *)config_table(st, &acpi10); }
     if (!rsdp || !memeq(rsdp, "RSD PTR ", 8)) { return 0; }
@@ -1217,8 +1276,8 @@ static const UINT8 *acpi_find(EFI_SYSTEM_TABLE *st, const char sig[4], UINT32 *l
                 if (!p) { continue; }
                 l = rd_le32(tt + 4);
                 if (l >= 36 && l <= (1u << 20) && memeq(tt, sig, 4)) {
-                    *len_out = l;
-                    return tt;
+                    if (seen == idx) { *len_out = l; return tt; }
+                    seen++;
                 }
             }
         }
@@ -1236,14 +1295,18 @@ static const UINT8 *acpi_find(EFI_SYSTEM_TABLE *st, const char sig[4], UINT32 *l
                 if (!p) { continue; }
                 l = rd_le32(tt + 4);
                 if (l >= 36 && l <= (1u << 20) && memeq(tt, sig, 4)) {
-                    *len_out = l;
-                    return tt;
+                    if (seen == idx) { *len_out = l; return tt; }
+                    seen++;
                 }
             }
         }
     }
     off = 0; (void)off;
     return 0;
+}
+static const UINT8 *acpi_find(EFI_SYSTEM_TABLE *st, const char sig[4], UINT32 *len_out)
+{
+    return acpi_find_idx(st, sig, 0, len_out);
 }
 
 /* MADT (ACPI 6.x §5.2.12): GICC type 0x0B (MPIDR at +68, enabled = flags
@@ -1681,39 +1744,10 @@ static int aml_parse_prt(const UINT8 *p, const UINT8 *end)
     gFacts.prt_src = "ACPI DSDT _PRT";
     return 1;
 }
-static void acpi_parse_dsdt_pci(EFI_SYSTEM_TABLE *st)
+static void aml_scan_table(const UINT8 *t, UINT32 len, int is_ssdt)
 {
-    UINT32 len = 0;
-    const UINT8 *t = acpi_find(st, "DSDT", &len);
     const UINT8 *p;
     int got_prt = 0, got_crs = 0;
-    if (!t) {
-        /* The DSDT is pointed to by the FADT, not listed in the
-         * XSDT/RSDT (ACPI 6.x §5.2.9): X_DSDT at +140 (u64), DSDT
-         * at +40 (u32) (ACPICA actbl.h ACPI_TABLE_FADT; QEMU
-         * build_fadt patches only X_DSDT for rev>=2). */
-        UINT32 flen = 0;
-        const UINT8 *f = acpi_find(st, "FACP", &flen);
-        UINT64 xd = 0;
-        UINT32 d32 = 0;
-        if (f && flen >= 148) { xd = rd_le64(f + 140); }
-        if (f && flen >= 44) { d32 = rd_le32(f + 40); }
-        if (xd) {
-            t = (const UINT8 *)(UINTN)xd;
-            gFacts.dsdt_src = "FADT X_DSDT";
-        } else if (d32) {
-            t = (const UINT8 *)(UINTN)d32;
-            gFacts.dsdt_src = "FADT Dsdt";
-        }
-        if (t && (!memeq(t, "DSDT", 4) || rd_le32(t + 4) < 37 ||
-                  rd_le32(t + 4) > (1u << 20))) {
-            t = 0;
-        }
-        if (t) { len = rd_le32(t + 4); }
-    } else {
-        gFacts.dsdt_src = "XSDT";
-    }
-    if (!t || len < 37) { return; }
     gAmlStart = t + 36;
     gAmlEnd = t + len;
     for (p = gAmlStart; p + 4 <= gAmlEnd && !got_prt && !gFacts.have_prt; p++) {
@@ -1726,6 +1760,7 @@ static void acpi_parse_dsdt_pci(EFI_SYSTEM_TABLE *st)
         }
     }
     if (gFacts.have_prt) { got_prt = 1; }
+    if (is_ssdt && got_prt) { gFacts.prt_src = "ACPI SSDT _PRT"; }
     for (p = gAmlStart; p + 4 <= gAmlEnd && !got_crs; p++) {
         const UINT8 *q, *d;
         UINT64 dl;
@@ -1755,6 +1790,52 @@ static void acpi_parse_dsdt_pci(EFI_SYSTEM_TABLE *st)
             gFacts.have_mmio64 = 1;
         }
         if ((crs.has_mem32 || crs.has_io || crs.has_mem64)) { got_crs = 1; }
+    }
+}
+static void acpi_parse_dsdt_pci(EFI_SYSTEM_TABLE *st)
+{
+    UINT32 len = 0;
+    const UINT8 *t = acpi_find(st, "DSDT", &len);
+    if (!t) {
+        /* The DSDT is pointed to by the FADT, not listed in the
+         * XSDT/RSDT (ACPI 6.x §5.2.9): X_DSDT at +140 (u64), DSDT
+         * at +40 (u32) (ACPICA actbl.h ACPI_TABLE_FADT; QEMU
+         * build_fadt patches only X_DSDT for rev>=2). */
+        UINT32 flen = 0;
+        const UINT8 *f = acpi_find(st, "FACP", &flen);
+        UINT64 xd = 0;
+        UINT32 d32 = 0;
+        if (f && flen >= 148) { xd = rd_le64(f + 140); }
+        if (f && flen >= 44) { d32 = rd_le32(f + 40); }
+        if (xd) {
+            t = (const UINT8 *)(UINTN)xd;
+            gFacts.dsdt_src = "FADT X_DSDT";
+        } else if (d32) {
+            t = (const UINT8 *)(UINTN)d32;
+            gFacts.dsdt_src = "FADT Dsdt";
+        }
+        if (t && (!memeq(t, "DSDT", 4) || rd_le32(t + 4) < 37 ||
+                  rd_le32(t + 4) > (1u << 20))) {
+            t = 0;
+        }
+        if (t) { len = rd_le32(t + 4); }
+    } else {
+        gFacts.dsdt_src = "XSDT";
+    }
+    if (t && len >= 37) { aml_scan_table(t, len, 0); }
+    /* SSDT-located host bridges (lane X6): consulted only for facts the
+     * DSDT did not provide; first complete SSDT wins per fact. */
+    if (!gFacts.have_prt || !gFacts.have_mmio32) {
+        UINT32 si;
+        for (si = 0; si < 8; si++) {
+            UINT32 slen = 0;
+            const UINT8 *s = acpi_find_idx(st, "SSDT", si, &slen);
+            if (!s) { break; }
+            if (slen < 37) { continue; }
+            aml_scan_table(s, slen, 1);
+            if (!gFacts.dsdt_src) { gFacts.dsdt_src = "XSDT SSDT"; }
+            if (gFacts.have_prt && gFacts.have_mmio32) { break; }
+        }
     }
 }
 
@@ -1862,16 +1943,35 @@ static void fdt_node_facts(int depth)
             gFacts.gic_src = "firmware FDT";
         }
     }
-    if (!gFacts.have_timer && str_has(n->compatible, "arm,armv8-timer") &&
+    /* arm,armv7-timer: QEMU emits it when the DTB-generating cpu lacks
+     * the AArch64 feature (e.g. dumpdtb without -cpu host); same PPI
+     * list semantics, identity selection below is order-independent. */
+    if (!gFacts.have_timer &&
+        (str_has(n->compatible, "arm,armv8-timer") || str_has(n->compatible, "arm,armv7-timer")) &&
         n->int_len >= 4 * gFdtIrqCells) {
-        /* DT order: secure EL1 phys, NS EL1 phys, virtual, hyp. The kernel
-         * DT wants {EL1 phys, EL1 virt, EL2 phys, EL2 virt}; EL2 virtual is
-         * the secure EL1 physical PPI (29) architecturally. */
-        gFacts.timer_irq[0] = fdt_irq_gsi(n, 1);
-        gFacts.timer_irq[1] = fdt_irq_gsi(n, 2);
-        gFacts.timer_irq[2] = fdt_irq_gsi(n, 3);
-        gFacts.timer_irq[3] = fdt_irq_gsi(n, 0);
-        if (!gFacts.timer_irq[3]) { gFacts.timer_irq[3] = 29; }
+        /* DT order (arm gic binding): secure EL1 phys, NS EL1 phys,
+         * virtual, hyp phys[, hyp virt]. The kernel consumes the tuple
+         * {30,27,26,29} (fallback above; pe_gicv3.c uses [0] as the CNTP
+         * PPI and the CNTP line is INTID 30 on QEMU virt), so select by
+         * PPI identity, not position: firmware DTB order differs from
+         * the old positional assumption (lane X7; QEMU virt.c emits
+         * {14,11,10,13} PPIs in binding order). */
+        {
+            UINT32 g[5];
+            int i;
+            for (i = 0; i < 5; i++) { g[i] = fdt_irq_gsi(n, (UINT32)i); }
+            gFacts.timer_irq[0] = g[0];
+            gFacts.timer_irq[1] = g[1];
+            gFacts.timer_irq[2] = g[2];
+            gFacts.timer_irq[3] = g[3];
+            for (i = 0; i < 5; i++) {
+                if (g[i] == 30) { gFacts.timer_irq[0] = 30; }
+                if (g[i] == 27) { gFacts.timer_irq[1] = 27; }
+                if (g[i] == 26) { gFacts.timer_irq[2] = 26; }
+                if (g[i] == 29) { gFacts.timer_irq[3] = 29; }
+            }
+            if (!gFacts.timer_irq[3]) { gFacts.timer_irq[3] = 29; }
+        }
         gFacts.have_timer = 1;
         gFacts.timer_src = "firmware FDT";
     }
@@ -1903,32 +2003,52 @@ static void fdt_node_facts(int depth)
             }
         }
         if (n->intmap && n->intmap_len && !gFacts.have_prt) {
+            /* Parent specifier length is the parent's #interrupt-cells
+             * (here gFdtIrqCells, the GIC node's), but QEMU virt.dtb
+             * entries carry a 5-cell parent specifier {0,0,type,num,flags}
+             * (hw/arm/virt.c create_pcie_irq_map; lane X7). The GIC
+             * <type num flags> triple is the LAST 3 parent cells in both
+             * encodings, so try the spec stride first, then pc=5; an
+             * entry walk that fails validation discards its candidate
+             * (previous all-or-nothing semantics kept). */
             UINT32 cic = n->interrupt_cells ? n->interrupt_cells : 1;
-            UINT32 ecells = 3u + cic + 1u + gFdtIrqCells;
-            UINT32 cnt = 0;
-            UINTN off;
-            int bad = 0;
-            for (off = 0; off + ecells * 4u <= n->intmap_len && !bad; off += ecells * 4u) {
-                const UINT8 *e = n->intmap + off;
-                UINT32 c0 = rd_be32v(e);
-                UINT32 pin = rd_be32v(e + 12);
-                const UINT8 *sp = e + (3u + cic + 1u) * 4u;
-                UINT32 typ = rd_be32v(sp), num = rd_be32v(sp + 4);
-                UINT32 intid = (typ == 0) ? 32u + num : 16u + num;
-                UINT32 dev = (c0 >> 11) & 0x1fu, fn = (c0 >> 8) & 7u;
-                if (pin < 1 || pin > 4 || intid < 32 || intid > 1019 ||
-                    cnt >= 128) { bad = 1; break; }
-                gFacts.prt_map[cnt][0] = 0;
-                gFacts.prt_map[cnt][1] = dev;
-                gFacts.prt_map[cnt][2] = fn;
-                gFacts.prt_map[cnt][3] = pin;
-                gFacts.prt_map[cnt][4] = intid;
-                cnt++;
-            }
-            if (!bad && cnt) {
-                gFacts.prt_count = cnt;
-                gFacts.have_prt = 1;
-                gFacts.prt_src = "firmware FDT interrupt-map";
+            UINT32 pcands[2];
+            int ci;
+            pcands[0] = gFdtIrqCells;
+            pcands[1] = 5;
+            for (ci = 0; ci < 2; ci++) {
+                UINT32 pc = pcands[ci];
+                UINT32 ecells, cnt = 0;
+                UINTN off;
+                int bad = 0;
+                if (pc < 3 || pc > 8) { continue; }
+                if (ci && pc == pcands[0]) { continue; }
+                ecells = 3u + cic + 1u + pc;
+                if ((UINT64)ecells * 4u > n->intmap_len ||
+                    n->intmap_len % (ecells * 4u)) { continue; }
+                for (off = 0; off + ecells * 4u <= n->intmap_len && !bad; off += ecells * 4u) {
+                    const UINT8 *e = n->intmap + off;
+                    UINT32 c0 = rd_be32v(e);
+                    UINT32 pin = rd_be32v(e + 12);
+                    const UINT8 *sp = e + (ecells - 3u) * 4u;
+                    UINT32 typ = rd_be32v(sp), num = rd_be32v(sp + 4);
+                    UINT32 intid = (typ == 0) ? 32u + num : 16u + num;
+                    UINT32 dev = (c0 >> 11) & 0x1fu, fn = (c0 >> 8) & 7u;
+                    if (pin < 1 || pin > 4 || typ > 1 || intid < 32 || intid > 1019 ||
+                        cnt >= 128) { bad = 1; break; }
+                    gFacts.prt_map[cnt][0] = 0;
+                    gFacts.prt_map[cnt][1] = dev;
+                    gFacts.prt_map[cnt][2] = fn;
+                    gFacts.prt_map[cnt][3] = pin;
+                    gFacts.prt_map[cnt][4] = intid;
+                    cnt++;
+                }
+                if (!bad && cnt) {
+                    gFacts.prt_count = cnt;
+                    gFacts.have_prt = 1;
+                    gFacts.prt_src = "firmware FDT interrupt-map";
+                    break;
+                }
             }
         }
     }
@@ -2051,10 +2171,300 @@ static void fdt_facts(const UINT8 *fdt)
     }
 }
 
+/* ---- Firmware FDT via fw_cfg / ESP (lane X7) ----
+ * EDK2 on QEMU virt installs no DeviceTreeTable config entry even with
+ * acpi=off + QEMU -dtb (X6, BULKTEST c408): -dtb bytes go to guest RAM
+ * for the arm64 Linux boot protocol, and QEMU adds no automatic fw_cfg
+ * DTB entry (hw/arm/virt.c create_fw_cfg). So when the config-table
+ * scan misses, look for a real flattened DTB over two standard
+ * channels, in order: (1) fw_cfg file "opt/ravyn/dtb" (QEMU -fw_cfg
+ * name=...,file=...; opt/ prefix for externally provided items), or
+ * "etc/dtb" if a producer used that name; (2) ESP file \EFI\DTB staged
+ * by the image builder. Both are header-validated against the bytes
+ * actually read before fdt_facts() trusts them; a miss changes nothing.
+ * Lane X10: the fw_cfg base comes from the DT when a DT source that
+ * needs no fw_cfg is at hand (the ESP \EFI\DTB is peeked facts-free for
+ * its "qemu,fw-cfg-mmio" node before acceptance, so fw_cfg priority is
+ * preserved); with no DT source at all (fw_cfg-only boot) the QEMU-virt
+ * memmap value below is the documented last-resort fallback. Either way
+ * a probe is accepted only when selector 0 answers "QEMU"
+ * (fw_cfg_common_realize). An ESP FDT describing no fw_cfg device skips
+ * the fallback probe entirely: its base may be unrelated MMIO on real
+ * hardware. */
+#define FWCFG_BASE_FALLBACK 0x09020000ULL /* documented QEMU-virt fallback (virt.c VIRT_FW_CFG) */
+#define FWCFG_MIN_SIZE      0x10ULL /* data window + selector reg must fit the DT reg size */
+#define FWCFG_OFF_DATA  0x0ULL
+#define FWCFG_OFF_SEL   0x8ULL
+#define FWCFG_SEL_SIG   0x0000u
+#define FWCFG_SEL_DIR   0x0019u
+#define FWCFG_DIR_ENT   64u   /* qemu_fw_cfg.h struct fw_cfg_file */
+
+/* The ctl region is DEVICE_BIG_ENDIAN in QEMU (fw_cfg_ctl_mem_ops):
+ * a native LE strh of 0x0019 lands as bytes 19 00 and selects 0x1900
+ * (invalid, reads 0) — selector 0 masks the bug (swap-invariant),
+ * which is why the signature read succeeded in round 1 (BULKTEST
+ * c24/c27: sig=51454d55 count=0). Store the byte-swapped key. */
+static void fwcfg_select(UINT16 key) { fw_wr16(gFwCfgProbeBase + FWCFG_OFF_SEL, (UINT16)((key >> 8) | (key << 8))); }
+static UINT8 fwcfg_rd8(void) { return fw_rd8(gFwCfgProbeBase + FWCFG_OFF_DATA); }
+static UINT32 fwcfg_rd_be32(void)
+{
+    UINT32 v = 0;
+    int i;
+    for (i = 0; i < 4; i++) { v = (v << 8) | fwcfg_rd8(); }
+    return v;
+}
+static int fdt_header_ok(const UINT8 *buf, UINT64 len)
+{
+    UINT32 total, os, ostr;
+    if (!buf || len < 56) { return 0; }
+    if (rd_be32v(buf) != FDT_MAGIC) { return 0; }
+    total = rd_be32v(buf + 4);
+    os = rd_be32v(buf + 8);
+    ostr = rd_be32v(buf + 12);
+    return total >= 56 && (UINT64)total <= len && total <= (16u << 20) &&
+           os < total && ostr < total;
+}
+static int fw_name_eq(const char *entry, const char *want)
+{
+    UINTN i = 0;
+    while (want[i]) {
+        if (entry[i] != want[i]) { return 0; }
+        i++;
+    }
+    return entry[i] == 0;
+}
+/* x10-probe:begin */
+/* Shallow FDT scan for a "qemu,fw-cfg-mmio" node: returns its first reg
+ * pair decoded with the parent node's cell counts. No loader facts are
+ * touched, so a candidate FDT (ESP \EFI\DTB) may be peeked before it is
+ * accepted or loses to fw_cfg. */
+static int x10_prop_eq(const char *nm, const char *want)
+{
+    UINTN i = 0;
+    while (want[i] && nm[i] == want[i]) { i++; }
+    return want[i] == 0 && nm[i] == 0;
+}
+static int x10_bytes_has(const UINT8 *v, UINT32 len, const char *needle)
+{
+    UINT32 nl = 0, i, j;
+    while (needle[nl]) { nl++; }
+    if (len < nl) { return 0; }
+    for (i = 0; i + nl <= len; i++) {
+        for (j = 0; j < nl && v[i + j] == (UINT8)needle[j]; j++) { }
+        if (j == nl) { return 1; }
+    }
+    return 0;
+}
+static int fdt_fwcfg_reg(const UINT8 *fdt, UINT64 *addr, UINT64 *size)
+{
+    UINT32 total, off_struct, off_strings;
+    UINT64 off;
+    UINT32 ac[16], sc[16];
+    const UINT8 *regp[16];
+    UINT32 regl[16];
+    int compat[16], dis[16];
+    int depth = -1, ret = 0;
+    UINTN guard;
+    *addr = 0; *size = 0;
+    if (!fdt || fdt_be32(fdt) != FDT_MAGIC) { return 0; }
+    total = fdt_be32(fdt + 4);
+    off_struct = fdt_be32(fdt + 8);
+    off_strings = fdt_be32(fdt + 12);
+    if (total < 56 || total > (16u << 20) ||
+        off_struct >= total || off_strings >= total) { return 0; }
+    off = off_struct;
+    for (guard = 0; guard < 200000; guard++) {
+        UINT32 tok;
+        if (off + 4 > total) { break; }
+        tok = fdt_be32(fdt + off);
+        off += 4;
+        if (tok == FDT_END) { break; }
+        if (tok == FDT_NOP) { continue; }
+        if (tok == FDT_BEGIN_NODE) {
+            UINTN nl = 0;
+            while (off + nl < total && fdt[off + nl] != 0) { nl++; }
+            if (off + nl >= total) { break; }
+            off += (nl + 1 + 3) & ~(UINT64)3;
+            depth++;
+            if (depth >= 16) { break; }
+            ac[depth] = 2; sc[depth] = 2; regp[depth] = 0; regl[depth] = 0;
+            compat[depth] = 0; dis[depth] = 0;
+            continue;
+        }
+        if (tok == FDT_END_NODE) {
+            if (depth < 0) { break; }
+            if (compat[depth] && !dis[depth] && regp[depth]) {
+                UINT32 pac = depth ? ac[depth - 1] : 2;
+                UINT32 psc = depth ? sc[depth - 1] : 2;
+                if (pac >= 1 && pac <= 2 && psc <= 2 &&
+                    regl[depth] >= (pac + psc) * 4) {
+                    UINT32 i;
+                    UINT64 a = 0, s = 0;
+                    for (i = 0; i < pac; i++) { a = (a << 32) | fdt_be32(regp[depth] + i * 4); }
+                    for (i = 0; i < psc; i++) { s = (s << 32) | fdt_be32(regp[depth] + (pac + i) * 4); }
+                    if (a) { *addr = a; *size = s; ret = 1; }
+                }
+            }
+            depth--;
+            if (ret) { break; }
+            continue;
+        }
+        if (tok == FDT_PROP) {
+            UINT32 len, nameoff;
+            const char *nm;
+            if (off + 8 > total) { break; }
+            len = fdt_be32(fdt + off);
+            nameoff = fdt_be32(fdt + off + 4);
+            off += 8;
+            if (len > total || off + len > total ||
+                (UINT64)off_strings + nameoff >= total) { break; }
+            nm = (const char *)(fdt + off_strings + nameoff);
+            if (depth >= 0) {
+                const UINT8 *v = fdt + off;
+                if (x10_prop_eq(nm, "compatible")) {
+                    compat[depth] = x10_bytes_has(v, len, "qemu,fw-cfg-mmio");
+                } else if (x10_prop_eq(nm, "reg")) {
+                    regp[depth] = v; regl[depth] = len;
+                } else if (x10_prop_eq(nm, "status") && len >= 8 &&
+                           x10_bytes_has(v, len, "disabled")) {
+                    dis[depth] = 1;
+                } else if (x10_prop_eq(nm, "#address-cells") && len >= 4) {
+                    ac[depth] = fdt_be32(v);
+                } else if (x10_prop_eq(nm, "#size-cells") && len >= 4) {
+                    sc[depth] = fdt_be32(v);
+                }
+            }
+            off += (len + 3) & ~(UINT64)3;
+            continue;
+        }
+        break;
+    }
+    return ret;
+}
+/* x10-probe:end */
+static int fwcfg_try_dtb(EFI_SYSTEM_TABLE *st, UINT64 base, const char *base_src)
+{
+    static const char *names[2] = { "opt/ravyn/dtb", "etc/dtb" };
+    UINT16 sels[2] = { 0, 0 };
+    UINT32 sizes[2] = { 0, 0 };
+    UINT8 sig[4];
+    UINT32 count, i;
+    int k, hit = -1;
+    EFI_BOOT_SERVICES *bs = st ? st->BootServices : 0;
+    EFI_PHYSICAL_ADDRESS addr = 0;
+    UINT8 *buf;
+    UINTN pages;
+
+    if (!base) { return 0; }
+    gFwCfgProbeBase = base;
+    gFwCfgBaseSrc = base_src;
+    fwcfg_select(FWCFG_SEL_SIG);
+    for (i = 0; i < 4; i++) { sig[i] = fwcfg_rd8(); }
+    for (i = 0; i < 4; i++) { gFwCfgSig[i] = sig[i]; }
+    if (!memeq(sig, "QEMU", 4)) { return 0; }
+    fwcfg_select(FWCFG_SEL_DIR);
+    count = fwcfg_rd_be32();
+    gFwCfgRawCount = count;
+    if (!count || count > 64) { return 0; }
+    gFwCfgDirCount = count;
+    for (i = 0; i < count; i++) {
+        UINT32 sz = fwcfg_rd_be32();
+        UINT16 esel = (UINT16)(((UINT16)fwcfg_rd8() << 8) | fwcfg_rd8());
+        char nm[57];
+        UINT32 j;
+        (void)fwcfg_rd8(); (void)fwcfg_rd8(); /* reserved */
+        for (j = 0; j < 56; j++) { nm[j] = (char)fwcfg_rd8(); }
+        nm[56] = 0;
+        for (k = 0; k < 2; k++) {
+            if (fw_name_eq(nm, names[k])) { sels[k] = esel; sizes[k] = sz; }
+        }
+    }
+    for (k = 0; k < 2; k++) {
+        if (sizes[k] && sels[k]) { hit = k; break; }
+    }
+    if (hit < 0 || sizes[hit] < 56 || sizes[hit] > (16u << 20) || !bs) { return 0; }
+    pages = (sizes[hit] + EFI_PAGE_SIZE - 1) >> EFI_PAGE_SHIFT;
+    if (EFI_ERROR(bs->AllocatePages(0 /*AnyPages*/, EfiLoaderData, pages, &addr))) { return 0; }
+    buf = (UINT8 *)(UINTN)addr;
+    fwcfg_select(sels[hit]);
+    for (i = 0; i < sizes[hit]; i++) { buf[i] = fwcfg_rd8(); }
+    if (!fdt_header_ok(buf, sizes[hit])) {
+        bs->FreePages(addr, pages);
+        return 0;
+    }
+    gFacts.fdt = buf;
+    gFacts.have_fdt = 1;
+    gFacts.fw_source |= RAVYN_FW_FDT;
+    gFwAltFdt = buf;
+    gFwAltFdtChan = "fw_cfg";
+    gFwAltFdtBytes = sizes[hit];
+    fdt_facts(buf);
+    return 1;
+}
+/* Lane X10: load without accepting, so platform_discover can peek at
+ * the ESP FDT (fw_cfg node) before deciding the channel winner. */
+static int esp_load_dtb(EFI_SYSTEM_TABLE *st, EFI_HANDLE image_handle,
+                        UINT8 **out_buf, UINT64 *out_sz, UINTN *out_cap)
+{
+    static EFI_GUID loaded_guid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
+    static EFI_GUID sfs_guid = SIMPLE_FILE_SYSTEM_PROTOCOL_GUID;
+    EFI_BOOT_SERVICES *bs = st ? st->BootServices : 0;
+    EFI_LOADED_IMAGE_PROTOCOL *loaded = 0;
+    EFI_SIMPLE_FILE_SYSTEM *fs = 0;
+    void *buf = 0;
+    UINTN sz = 0, cap = 0;
+
+    *out_buf = 0; *out_sz = 0; *out_cap = 0;
+    if (!bs || !image_handle) { return 0; }
+    if (EFI_ERROR(bs->HandleProtocol(image_handle, &loaded_guid, (void **)&loaded)) || !loaded) { return 0; }
+    if (EFI_ERROR(bs->HandleProtocol(loaded->DeviceHandle, &sfs_guid, (void **)&fs)) || !fs) { return 0; }
+    if (EFI_ERROR(read_file(bs, fs, u"\\EFI\\DTB", &buf, &sz, &cap))) { return 0; }
+    if (!fdt_header_ok((const UINT8 *)buf, sz)) {
+        bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)buf, cap >> EFI_PAGE_SHIFT);
+        return 0;
+    }
+    *out_buf = (UINT8 *)buf;
+    *out_sz = sz;
+    *out_cap = cap;
+    return 1;
+}
+static void esp_accept_dtb(const UINT8 *buf, UINT64 sz)
+{
+    gFacts.fdt = buf;
+    gFacts.have_fdt = 1;
+    gFacts.fw_source |= RAVYN_FW_FDT;
+    gFwAltFdt = buf;
+    gFwAltFdtChan = "ESP";
+    gFwAltFdtBytes = sz;
+    fdt_facts(buf);
+}
+
+/* Lane X12: validity probe for the QEMU-virt ECAM fallback geometry
+ * (0x4010000000+0x10000000, highmem+2G virt). Accepted only when bus 0
+ * device 0 function 0 reads back a stable, plausible PCI header:
+ * vendor/device neither 0 nor 0xffff (an unassigned window reads 0 and
+ * an absent function reads 0xffffffff, the kernel bridge's evidence,
+ * RavynPCIECAMBridge.cpp) and header type 0. Runs only when firmware
+ * described no PCI at all; the caller logs the verdict, never silent. */
+static int ecam_fallback_probe(UINT64 base, UINT32 *id_out)
+{
+    UINT32 id1, id2, hdr;
+    if (base & 0xfffffULL) { if (id_out) { *id_out = 0; } return 0; }
+    id1 = mmio_rd32(base);
+    id2 = mmio_rd32(base);
+    hdr = mmio_rd32(base + 0x0c);
+    if (id_out) { *id_out = id1; }
+    if (id1 != id2) { return 0; }
+    if ((id1 & 0xffffu) == 0 || (id1 & 0xffffu) == 0xffffu) { return 0; }
+    if ((id1 >> 16) == 0 || (id1 >> 16) == 0xffffu) { return 0; }
+    if (((hdr >> 16) & 0x7fu) != 0) { return 0; }
+    return 1;
+}
+
 /* One discovery pass at loader entry, before the first [loader] line: the
  * console address itself must come from firmware. Logging happens in
  * platform_log() after pl011_init(). */
-static void platform_discover(EFI_SYSTEM_TABLE *st)
+static void platform_discover(EFI_SYSTEM_TABLE *st, EFI_HANDLE image_handle)
 {
     static EFI_GUID dt_guid = EFI_DEVICE_TREE_TABLE_GUID;
     const UINT8 *t;
@@ -2069,6 +2479,33 @@ static void platform_discover(EFI_SYSTEM_TABLE *st)
         gFacts.have_fdt = 1;
         gFacts.fw_source |= RAVYN_FW_FDT;
         fdt_facts(gFacts.fdt);
+    } else {
+        /* Lane X10: peek the ESP FDT for its fw-cfg node first. A DT
+         * base keeps fw_cfg priority (X9) without the hardcoded value;
+         * an ESP FDT with no usable fw-cfg node is accepted directly
+         * (fallback probe skipped, see FWCFG_BASE_FALLBACK note); only
+         * with no ESP DTB at all does the documented fallback apply. */
+        UINT8 *esp_buf = 0;
+        UINT64 esp_sz = 0, fw_base = 0, fw_size = 0;
+        UINTN esp_cap = 0;
+        EFI_BOOT_SERVICES *bs = st ? st->BootServices : 0;
+        if (esp_load_dtb(st, image_handle, &esp_buf, &esp_sz, &esp_cap) &&
+            fdt_fwcfg_reg(esp_buf, &fw_base, &fw_size) &&
+            fw_size >= FWCFG_MIN_SIZE) {
+            if (fwcfg_try_dtb(st, fw_base, "firmware FDT fw-cfg node")) {
+                if (bs) {
+                    bs->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)esp_buf,
+                                  esp_cap >> EFI_PAGE_SHIFT);
+                }
+            } else {
+                esp_accept_dtb(esp_buf, esp_sz);
+            }
+        } else if (esp_buf) {
+            gFwCfgNodeAbsent = 1;
+            esp_accept_dtb(esp_buf, esp_sz);
+        } else if (fwcfg_try_dtb(st, FWCFG_BASE_FALLBACK, "QEMU-virt fallback")) {
+            /* fw_cfg FDT facts + fw_source set by fwcfg_try_dtb (lane X7). */
+        }
     }
 
     t = 0; len = 0;
@@ -2116,8 +2553,8 @@ static void platform_discover(EFI_SYSTEM_TABLE *st)
         gFacts.fw_source |= RAVYN_FW_FABRICATED;
     }
     if (!gFacts.have_gic) {
-        gFacts.gicd_base = 0x08000000ULL; gFacts.gicd_size = 0x10000ULL;
-        gFacts.gicr_base = 0x080A0000ULL; gFacts.gicr_size = 0;
+        gFacts.gicd_base = GICD_BASE_FALLBACK; gFacts.gicd_size = 0x10000ULL;
+        gFacts.gicr_base = GICR_SCAN_BASE_FALLBACK; gFacts.gicr_size = 0;
         gFacts.gic_src = "fallback QEMU virt";
         gFacts.fw_source |= RAVYN_FW_FABRICATED;
     }
@@ -2128,16 +2565,34 @@ static void platform_discover(EFI_SYSTEM_TABLE *st)
         gFacts.fw_source |= RAVYN_FW_FABRICATED;
     }
     if (!gFacts.have_pci) {
-        gFacts.ecam_base = 0x4010000000ULL; gFacts.ecam_size = 0x10000000ULL;
-        gFacts.pci_src = "fallback QEMU virt";
+        /* Lane X12: the virt ECAM geometry is a last resort accepted
+         * only if a host bridge actually answers there (probe above);
+         * on firmware describing no PCI and no such bridge, publish no
+         * ECAM at all instead of a guessed address. */
+        gFacts.ecam_fallback_checked = 1;
+        if (ecam_fallback_probe(ECAM_BASE_FALLBACK, &gFacts.ecam_fallback_id)) {
+            gFacts.ecam_base = ECAM_BASE_FALLBACK; gFacts.ecam_size = 0x10000000ULL;
+            gFacts.pci_fallback_valid = 1;
+            gFacts.pci_src = "fallback QEMU virt (ECAM probe-validated)";
+            gFacts.fw_source |= RAVYN_FW_FABRICATED;
+        } else {
+            gFacts.ecam_base = 0; gFacts.ecam_size = 0;
+            gFacts.pci_src = "none (QEMU-virt ECAM fallback refused: no host bridge)";
+        }
+    }
+    /* MMIO32/PIO windows: firmware _CRS/FDT ranges win. The virt windows
+     * are accepted only together with a probe-validated virt ECAM (same
+     * machine identification); with firmware ECAM but unparseable _CRS
+     * (Docs/X3.md INFO_NEEDED) no window is published -- a guessed
+     * window on a real machine would misdirect BAR assignment. */
+    if (!gFacts.have_mmio32 && gFacts.pci_fallback_valid) {
+        gFacts.mmio32_base = MMIO32_BASE_FALLBACK; gFacts.mmio32_size = 0x2eff0000ULL;
+        gFacts.mmio32_fallback_valid = 1;
         gFacts.fw_source |= RAVYN_FW_FABRICATED;
     }
-    if (!gFacts.have_mmio32) {
-        gFacts.mmio32_base = 0x10000000ULL; gFacts.mmio32_size = 0x2eff0000ULL;
-        gFacts.fw_source |= RAVYN_FW_FABRICATED;
-    }
-    if (!gFacts.have_pio) {
-        gFacts.pio_base = 0x3eff0000ULL; gFacts.pio_size = 0x00010000ULL;
+    if (!gFacts.have_pio && gFacts.pci_fallback_valid) {
+        gFacts.pio_base = PIO_BASE_FALLBACK; gFacts.pio_size = 0x00010000ULL;
+        gFacts.pio_fallback_valid = 1;
         gFacts.fw_source |= RAVYN_FW_FABRICATED;
     }
     if (!gFacts.ncpu) {
@@ -2162,6 +2617,25 @@ static void platform_log(void)
                (gFacts.fw_source & RAVYN_FW_FDT) ? " FDT" : "",
                (gFacts.fw_source & RAVYN_FW_ACPI) ? " ACPI" : "",
                (gFacts.fw_source & RAVYN_FW_FABRICATED) ? " + fabricating fallbacks" : "");
+    if (gFwAltFdt) {
+        loader_log(LOG_INFO, "platform: FDT via %s %llu bytes (source firmware FDT)",
+                   gFwAltFdtChan, (unsigned long long)gFwAltFdtBytes);
+    } else if (!gFacts.have_fdt && gFwCfgDirCount) {
+        loader_log(LOG_INFO, "platform: fw_cfg present (%u file entries), no DTB entry; fallback unchanged",
+                   (unsigned)gFwCfgDirCount);
+    } else if (!gFacts.have_fdt) {
+        loader_log(LOG_INFO, "platform: no usable fw_cfg DTB sig=%02x%02x%02x%02x count=%u; fallback unchanged",
+                   (unsigned)gFwCfgSig[0], (unsigned)gFwCfgSig[1],
+                   (unsigned)gFwCfgSig[2], (unsigned)gFwCfgSig[3],
+                   (unsigned)gFwCfgRawCount);
+    }
+    if (gFwCfgProbeBase) {
+        loader_log(LOG_INFO, "platform: fw_cfg base 0x%016llx (source %s)",
+                   (unsigned long long)gFwCfgProbeBase,
+                   gFwCfgBaseSrc ? gFwCfgBaseSrc : "unknown");
+    } else if (gFwCfgNodeAbsent) {
+        loader_log(LOG_INFO, "platform: fw_cfg: no usable fw-cfg node in firmware FDT; fallback probe skipped");
+    }
     loader_log(LOG_INFO, "platform: console PL011 0x%016llx %s",
                (UINT64)gPl011Usable ? gFacts.uart_base : 0,
                gPl011Usable ? gFacts.uart_src : "(not PL011; ConOut mirror only)");
@@ -2173,11 +2647,18 @@ static void platform_log(void)
                gFacts.timer_src);
     loader_log(LOG_INFO, "platform: PCI ECAM 0x%016llx+0x%llx (source %s)",
                gFacts.ecam_base, gFacts.ecam_size, gFacts.pci_src);
+    if (gFacts.ecam_fallback_checked) {
+        loader_log(LOG_INFO, "platform: ECAM fallback probe 0x%016llx id=0x%08x: %s",
+                   (UINT64)ECAM_BASE_FALLBACK, gFacts.ecam_fallback_id,
+                   gFacts.pci_fallback_valid ? "host bridge present, fallback accepted"
+                                             : "no host bridge, fallback refused");
+    }
     loader_log(LOG_INFO, "platform: PCI MMIO32 0x%016llx+0x%llx PIO 0x%016llx+0x%llx (source %s)",
                gFacts.mmio32_base, gFacts.mmio32_size,
                gFacts.pio_base, gFacts.pio_size,
                (gFacts.have_mmio32 && gFacts.have_pio) ? "firmware _CRS/ranges"
-                                                       : "fallback QEMU virt: MCFG has ECAM only");
+                   : (gFacts.pci_fallback_valid ? "fallback QEMU virt (ECAM probe-validated; _CRS unparseable, Docs/X3.md)"
+                                                : "none published (QEMU-virt window fallback refused; Docs/X3.md INFO_NEEDED)"));
     loader_log(LOG_INFO, "platform: PCI MMIO64 0x%016llx+0x%llx (source %s)",
                gFacts.mmio64_base, gFacts.mmio64_size,
                gFacts.have_mmio64 ? "firmware _CRS/ranges" : "none published");
@@ -2195,29 +2676,34 @@ static void platform_log(void)
 static UINT64 build_device_tree(EFI_BOOT_SERVICES *bs, UINT8 *buf, UINT64 cntfrq, UINT64 mpidr,
                                 const char *chosen_args, UINTN chosen_len,
                                 UINT32 ncpu, UINT64 redist_size, const char *root_model,
-                                UINT64 boot_time)
+                                UINT64 boot_time, UINT64 dram_base, UINT64 dram_size)
 {
-    UINT8 seed[64];
+    UINT8 seed[256];
     UINTN i;
     for (i = 0; i < sizeof(seed); i++) { seed[i] = (UINT8)(i * 37u + 11u); }
     /* Randomness beyond this is booter work; seed content is opaque to consumers
-     * (pe_gen.c zeroes it in place) so a fixed pattern only hurts entropy, not boot. */
+     * (pe_gen.c zeroes it in place) so a fixed pattern only hurts entropy, not boot.
+     * 256 = 4 * SHA512_DIGEST_LENGTH: osfmk/prng/prng_random.c requests that much
+     * on arm64 and panics on a short read. */
     bs->SetMem(buf, (UINTN)BD_DT_CAP, 0);
     gDtBuf = buf; gDtP = buf;
     /* root: name, compatible, model (lane A2h; compatible stays the
      * expert match key, model carries firmware identity) and boot time
      * (lane A17: UTC seconds from EFI GetTime, u64, 0 = unknown). */
-    WU32(4); WU32(5);
+    WU32(4); WU32(gFacts.ecam_base ? 5 : 4); /* lane X12: no pci child when ECAM refused */
     wprop_str("name", "");
     wprop_str("compatible", "qemu-virt");
     wprop_str("model", (root_model && root_model[0]) ? root_model : "ravynOS ARM64");
     wprop_u64("ravyn-boot-time", boot_time);
-    /* chosen (firmware-version: read by pe_init.c on /chosen) */
-    WU32(4); WU32(1);
+    /* chosen (firmware-version: read by pe_init.c on /chosen; dram-base/size:
+     * read by osfmk/arm/arm_init.c before arm_vm_init) */
+    WU32(6); WU32(1);
     wprop_str("name", "chosen");
     wprop_bytes("boot-args", chosen_args, chosen_len + 1);
     wprop_bytes("random-seed", seed, sizeof(seed));
     wprop_str("firmware-version", "ravynOS BOOTAA64");
+    wprop_u64("dram-base", dram_base);
+    wprop_u64("dram-size", dram_size);
     /* memory-map (required: arm_vm_prot_init asserts it exists, arm64/arm_vm_init.c:1069) */
     WU32(1); WU32(0);
     wprop_str("name", "memory-map");
@@ -2227,10 +2713,12 @@ static UINT64 build_device_tree(EFI_BOOT_SERVICES *bs, UINT8 *buf, UINT64 cntfrq
     { UINT32 fw = gFacts.ncpu, pub, ci, boot_idx = 0;
       if (ncpu < 1) { ncpu = 1; }
       pub = fw > ncpu ? fw : ncpu;
-      /* A1c proposal 1: cap published cpus at the BCM2837 kernel's
-       * CPU_COUNT (4); redist_size still publishes the full scan so
-       * pe_gicv3 programs every frame. Raise with the kernel SMP build. */
-      if (pub > 4) { pub = 4; }
+      /* A1c proposal 1: cap published cpus at the kernel's CPU_COUNT;
+       * redist_size still publishes the full scan so pe_gicv3 programs
+       * every frame. Lane X6: kernel default is now QEMU_VIRT
+       * (CPU_COUNT 8, board_config.h); a BCM2837-config kernel (4)
+       * truncates kernel-side (machine_routines avail guard). */
+      if (pub > 8) { pub = 8; }
       for (ci = 0; ci < fw && ci < 16; ci++) {
           if ((gFacts.cpu_mpidr[ci] & 0xffULL) == (mpidr & 0xffULL)) { boot_idx = ci; }
       }
@@ -2302,8 +2790,12 @@ static UINT64 build_device_tree(EFI_BOOT_SERVICES *bs, UINT8 *buf, UINT64 cntfrq
      * interrupt-map when present; the fallback synthesis below stays
      * the QEMU virt map (INTID = 35 + ((pin-1+dev) % 4), AHCI dev2
      * fn0 pin1 -> 37) for firmware that describes neither. */
+    if (gFacts.ecam_base) { /* lane X12: omitted entirely when the ECAM fallback was refused */
     { static UINT64 map[128 * 5]; UINTN n = 0; UINT32 dev, pin, i;
       UINTN map_bytes;
+      int have_mmio32_pub = gFacts.have_mmio32 || gFacts.mmio32_fallback_valid;
+      int have_pio_pub = gFacts.have_pio || gFacts.pio_fallback_valid;
+      int windows_refused = !have_mmio32_pub || !have_pio_pub;
       if (gFacts.have_prt) {
           for (i = 0; i < gFacts.prt_count; i++)
               for (UINT32 k = 0; k < 5; k++) { map[n++] = gFacts.prt_map[i][k]; }
@@ -2315,17 +2807,27 @@ static UINT64 build_device_tree(EFI_BOOT_SERVICES *bs, UINT8 *buf, UINT64 cntfrq
             }
       }
       map_bytes = n * 8;
-      WU32(gFacts.have_mmio64 ? 8 : 7); WU32(0);
+      WU32(5 + (have_mmio32_pub ? 1 : 0) + (have_pio_pub ? 1 : 0) +
+           (gFacts.have_mmio64 ? 1 : 0) + (windows_refused ? 1 : 0)); WU32(0);
       wprop_str("name", "pci");
       wprop_str("compatible", "pci-host-ecam-generic");
       wprop_reg2("reg", gFacts.ecam_base, gFacts.ecam_size);
-      wprop_reg2("mmio32-reg", gFacts.mmio32_base, gFacts.mmio32_size);
+      if (have_mmio32_pub) {
+          wprop_reg2("mmio32-reg", gFacts.mmio32_base, gFacts.mmio32_size);
+      }
       if (gFacts.have_mmio64) {
           wprop_reg2("mmio64-reg", gFacts.mmio64_base, gFacts.mmio64_size);
       }
-      wprop_reg2("pio-reg", gFacts.pio_base, gFacts.pio_size);
+      if (have_pio_pub) {
+          wprop_reg2("pio-reg", gFacts.pio_base, gFacts.pio_size);
+      }
+      if (windows_refused) {
+          /* Kernel must not substitute its virt windows (lane X12). */
+          wprop_str("ravyn-pci-no-window-fallback", "1");
+      }
       wprop_bytes("interrupt-map", map, map_bytes);
       wprop_str("interrupt-controller-name", "interrupt-controller");
+    }
     }
     return (UINT64)(gDtP - gDtBuf);
 }
@@ -2338,7 +2840,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
     void *payload = 0;
     UINTN payload_size = 0;
     UINT64 virt_base = 0, span = 0, entryoff = 0, cntfrq, mpidr;
-    UINT64 phys_base = 0, ram_end = 0, entry = 0, dt_len = 0, mem_actual = 0;
+    UINT64 phys_base = 0, ram_base = 0, ram_end = 0, entry = 0, dt_len = 0, mem_actual = 0;
     UINT64 boot_time = 0;
     UINT8 *window = 0;
     EFI_PHYSICAL_ADDRESS window_phys = 0;
@@ -2353,7 +2855,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
     };
     UINTN ki;
 
-    platform_discover(st); /* before the first line: console address is firmware-described (lane X3) */
+    platform_discover(st, image_handle); /* before the first line: console address is firmware-described (lane X3) */
     pl011_init();
     if (st && st->ConOut) { gConsole = st->ConOut; }
     loader_log(LOG_INFO, "BOOTAA64 entry; PL011 at 0x%016llx (%s)",
@@ -2417,7 +2919,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
     loader_log(LOG_INFO, "kernel virtBase=0x%016llx span=%llu bytes entryoff=0x%llx",
                virt_base, span, entryoff);
 
-    phys_base = find_load_base(bs, round_up(span, EFI_PAGE_SIZE) + BD_WINDOW_SIZE + BOOTKSTACK_SIZE + 0x100000ULL, &ram_end, &mem_actual);
+    phys_base = find_load_base(bs, round_up(span, EFI_PAGE_SIZE) + BD_WINDOW_SIZE + BOOTKSTACK_SIZE + 0x100000ULL, &ram_end, &mem_actual, &ram_base);
     if (!phys_base) {
         loader_log(LOG_ERROR, "no conventional RAM window for kernel+bootdata (need %llu bytes, ram_end 0x%016llx)",
                    round_up(span, EFI_PAGE_SIZE) + BD_WINDOW_SIZE + BOOTKSTACK_SIZE + 0x100000ULL, ram_end);
@@ -2434,6 +2936,11 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
         }
     }
     entry = macho_copy_and_entry(bs, (const UINT8 *)payload, payload_size, phys_base, virt_base, entryoff);
+    if (!entry) {
+        loader_log(LOG_ERROR, "Mach-O entry could not be resolved (refusing jump to 0)");
+        blackbox_flush_to_esp();
+        return EFI_UNSUPPORTED;
+    }
     window_phys = phys_base + round_up(span, EFI_PAGE_SIZE);
     window = (UINT8 *)(UINTN)window_phys;
     bs->SetMem(window, (UINTN)BD_WINDOW_SIZE, 0);
@@ -2461,9 +2968,12 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
           loader_log(LOG_INFO, "DT root model=generic fallback (source fallback)");
       }
       dt_len = build_device_tree(bs, window, cntfrq, mpidr, cmdline, cmd_i,
-                                 ncpu_found, redist_sz, gFwModel, boot_time);
+                                 ncpu_found, redist_sz, gFwModel, boot_time,
+                                 ram_base, ram_end > ram_base ? ram_end - ram_base : 0);
     }
     loader_log(LOG_INFO, "DT built %llu bytes at 0x%016llx", dt_len, window_phys);
+    loader_log(LOG_INFO, "handoff: dram-base 0x%016llx dram-size 0x%016llx",
+               ram_base, ram_end > ram_base ? ram_end - ram_base : 0);
     loader_log(LOG_NOTE, "DT bytes %llu (detail in contract §6)", dt_len);
 
     ba = (boot_args_arm64_t *)(void *)(window + BD_BA_OFF);
@@ -2514,13 +3024,23 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image_handle, EFI_SYSTEM_TABLE *st)
             UINTN mapsize = 0, descsize = 0, key = 0;
             UINT32 descver = 0;
             EFI_MEMORY_DESCRIPTOR *map = 0;
-            bs->GetMemoryMap(&mapsize, 0, &key, &descsize, &descver);
-            mapsize += 4 * descsize;
-            if (EFI_ERROR(bs->AllocatePool(EfiLoaderData, mapsize, (void **)&map)) ||
-                EFI_ERROR(bs->GetMemoryMap(&mapsize, map, &key, &descsize, &descver))) {
-                loader_log(LOG_ERROR, "handoff: final GetMemoryMap failed");
-                if (map) { bs->FreePool(map); }
-                return EFI_UNSUPPORTED;
+            {
+                int gm_ok = 0, gm_try;
+                for (gm_try = 0; gm_try < 4 && !gm_ok; gm_try++) {
+                    bs->GetMemoryMap(&mapsize, 0, &key, &descsize, &descver);
+                    if (descsize < sizeof(EFI_MEMORY_DESCRIPTOR)) { break; }
+                    mapsize += 4 * descsize;
+                    if (map) { bs->FreePool(map); map = 0; }
+                    if (!EFI_ERROR(bs->AllocatePool(EfiLoaderData, mapsize, (void **)&map)) &&
+                        !EFI_ERROR(bs->GetMemoryMap(&mapsize, map, &key, &descsize, &descver))) {
+                        gm_ok = 1;
+                    }
+                }
+                if (!gm_ok) {
+                    loader_log(LOG_ERROR, "handoff: final GetMemoryMap failed");
+                    if (map) { bs->FreePool(map); }
+                    return EFI_UNSUPPORTED;
+                }
             }
             loader_log(LOG_INFO, "handoff: ExitBootServices (attempt %d)...", attempt + 1);
             stt = bs->ExitBootServices(image_handle, key);

@@ -24,18 +24,11 @@
 
 #ifndef ASSEMBLER
 
-/* PL011 fallback (DT serial node reg[0] wins; see pe_serial.c). */
-#define QEMU_VIRT_PL011_BASE        0x09000000ULL
-#define QEMU_VIRT_PL011_SIZE        0x1000ULL
-#define QEMU_VIRT_PL011_IRQ         33
-/* GIC fallback reference only: pe_gicv3.c is DT-driven (discovered
- * interrupt-controller reg). GICR base corrected 0x08010000 ->
- * 0x080A0000 (lane A2e: 0x08010000 is the GICv2 CPU-interface region
- * on current QEMU virt; BOOT-CONTRACT §6). */
-#define QEMU_VIRT_GICD_BASE         0x08000000ULL
-#define QEMU_VIRT_GICD_SIZE         0x10000ULL
-#define QEMU_VIRT_GICR_BASE         0x080A0000ULL
-#define QEMU_VIRT_GICR_SIZE_PER_CPU 0x20000ULL
+/* Lane X12: PL011/GIC base defines removed -- they had zero consumers
+ * (pe_serial.c and pe_gicv3.c are DT-reg-driven) and a virt address in
+ * a header invites hardcoding. Discover from the loader DT instead;
+ * virt values live in Docs/arm64/BOOT-CONTRACT.md §6 and the probe
+ * tools/tests/x12-virt-audit.sh re-proves zero consumers. */
 
 /* ARM generic timer PPIs: EL1 physical, EL1 virtual, EL2 physical, EL2 virtual. */
 #define QEMU_VIRT_TIMER_EL1_PHYS_IRQ 30

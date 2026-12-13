@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-13 — B13 gate PASS: unmodified curl/git HTTPS verdicts match the host; tls-ec relay deadlock fixed
+
+## 2026-12-13 — H6 gate PASS: commit debt wave 1 (arm64 loader, XHCI/PCIe ECAM/fbdev portability, X6-X14)
+
 ## 2026-12-13 — C20 gate PASS: loader matrix; no codesign kills or rejects (freedom policy); libicudata re-signed
 
 ## 2026-12-13 — C21 gate PASS: startup U-state hang fixed (vm_pageout.c wakes the shadow object after UPL commit/abort)

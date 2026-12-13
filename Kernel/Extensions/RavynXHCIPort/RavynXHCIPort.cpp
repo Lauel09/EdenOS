@@ -146,10 +146,33 @@ mapBARFromAssignedAddresses(IOPCIDevice         * provider,
  * memory space, zero address). Real PCI BIOS/UEFI normally does this during
  * POST; when it hasn't, do the standard BAR-sizing dance ourselves: disable
  * decode, write all-1s, read back the size mask, then program a real base.
- * MMIO32_FALLBACK_BASE sits just past the MCFG ECAM window (observed at
- * 0xE0000000, spanning 256 buses * 1MB = 0x10000000, ending at 0xF0000000)
- * - a conventional, normally-unused gap on q35-style chipsets. */
-#define MMIO32_FALLBACK_BASE 0xF0000000ULL
+ * Lane X13: that base must come from the host bridge's enumerated MMIO32
+ * window (ravyn-pci-mmio32-base/size properties the bridge publishes on
+ * itself, RavynPCIECAMBridge.cpp), never a compiled-in address: a guessed
+ * base is wrong on any machine whose windows differ. No window discovered
+ * (e.g. loader refused windows, lane X12) means refuse, not guess. */
+static bool
+bridgeMMIO32Window(IOPCIDevice *provider, uint64_t *outBase, uint64_t *outSize)
+{
+    IORegistryEntry *svc = provider;
+    for (int depth = 0; svc && depth < 8; depth++) {
+        OSNumber *baseNum = OSDynamicCast(OSNumber,
+            svc->getProperty("ravyn-pci-mmio32-base"));
+        OSNumber *sizeNum = OSDynamicCast(OSNumber,
+            svc->getProperty("ravyn-pci-mmio32-size"));
+        if (baseNum && sizeNum) {
+            uint64_t b = baseNum->unsigned64BitValue();
+            uint64_t s = sizeNum->unsigned64BitValue();
+            if (b && s) {
+                *outBase = b;
+                *outSize = s;
+                return true;
+            }
+        }
+        svc = svc->getParentEntry(gIOServicePlane);
+    }
+    return false;
+}
 
 /* Always run the standard BAR-sizing dance (disable decode, write all-1s,
  * read back the size mask, restore) to learn the BAR's real size - needed
@@ -198,7 +221,31 @@ sizeAndAssignBAR0(IOPCIDevice *provider, uint64_t *outBase, uint64_t *outSize)
 
     uint64_t base = *outBase;
     if (!haveBase) {
-        base = (MMIO32_FALLBACK_BASE + (size - 1)) & ~(size - 1);
+        uint64_t winBase = 0, winSize = 0;
+        if (!bridgeMMIO32Window(provider, &winBase, &winSize) ||
+            size > winSize || (size & (size - 1))) {
+            XHCI_Log("BAR0 unassigned and no usable bridge MMIO32 window "
+                     "discovered; refusing guessed base");
+            provider->configWrite16(kIOPCIConfigCommand, cmd);
+            return false;
+        }
+        /* End of the discovered window, size-aligned: firmware assigns
+         * BARs upward from the window start, so the tail is the least
+         * likely to collide with an enumerated device. */
+        base = (winBase + (winSize - size)) & ~(size - 1);
+        if (base < winBase || base + size > winBase + winSize) {
+            XHCI_Log("BAR0 size=0x%llx does not fit bridge MMIO32 window "
+                     "base=0x%llx size=0x%llx; refusing",
+                     (unsigned long long)size,
+                     (unsigned long long)winBase,
+                     (unsigned long long)winSize);
+            provider->configWrite16(kIOPCIConfigCommand, cmd);
+            return false;
+        }
+        XHCI_Log("BAR0 assigning from bridge MMIO32 window base=0x%llx "
+                 "size=0x%llx -> base=0x%llx",
+                 (unsigned long long)winBase, (unsigned long long)winSize,
+                 (unsigned long long)base);
         provider->configWrite32(kIOPCIConfigBaseAddress0, (uint32_t)(base & 0xFFFFFFF0U) | (origBar0 & 0xFU));
         if (is64) provider->configWrite32(kIOPCIConfigBaseAddress1, (uint32_t)(base >> 32));
     }

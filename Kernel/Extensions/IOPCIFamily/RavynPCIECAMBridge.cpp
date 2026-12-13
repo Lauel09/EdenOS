@@ -21,7 +21,8 @@
  * truth for ECAM base/size, bus range (size / 1 MiB), MMIO32/MMIO64/PIO
  * BAR windows and the INTx interrupt-map. These constants are used
  * only when the DT publishes no (valid) window, and every such use is
- * logged. MMIO32 {0x10000000,0x2eff0000} and PIO {0x3eff0000,0x10000}
+ * logged; lane X12: never when the loader publishes
+ * "ravyn-pci-no-window-fallback" (windows not substituted). MMIO32 {0x10000000,0x2eff0000} and PIO {0x3eff0000,0x10000}
  * are fixed on QEMU virt (QEMU 11.1.3 binary memmap pairs at file
  * offsets 0xa675a8/0xa675b8, Docs/arm64/A7.md). ECAM is NOT fixed:
  * with highmem=on QEMU floats it after RAM at runtime
@@ -107,6 +108,28 @@ RavynPCIECAMBridge::start(IOService *provider)
 bool
 RavynPCIECAMBridge::configure(IOService *provider)
 {
+    /* Loader lane X12/X13: read the refusal flag first so no virt
+     * constant (ECAM included) is substituted when it is set. DT string
+     * properties import as OSData, not OSString (IODeviceTreeSupport
+     * MakeReferenceTable), so accept both -- the OSString-only read
+     * silently never fired in the guest (lane X13 round 2). */
+    bool noWindowFallback = false;
+    {
+        OSObject *o = provider->getProperty(
+            "ravyn-pci-no-window-fallback", gIODTPlane);
+        if (!o)
+            o = provider->getProperty("ravyn-pci-no-window-fallback");
+        OSString *p = OSDynamicCast(OSString, o);
+        if (p && p->getCStringNoCopy() &&
+            p->getCStringNoCopy()[0] == '1')
+            noWindowFallback = true;
+        else {
+            OSData *d = OSDynamicCast(OSData, o);
+            if (d && d->getLength() >= 1 &&
+                ((const char *)d->getBytesNoCopy())[0] == '1')
+                noWindowFallback = true;
+        }
+    }
     /* ECAM window: ravyn "ecam-reg" wins, then standard "reg" pair 0.
      * A DT window counts only if it is a plausible ECAM window
      * (1 MiB-aligned base, size a positive multiple of 1 MiB, at most
@@ -123,17 +146,32 @@ RavynPCIECAMBridge::configure(IOService *provider)
         fEcamBase = fEcamSize = 0;
     }
     if (!fEcamBase || !fEcamSize) {
+        if (noWindowFallback) {
+            IOLog("RavynPCIECAMBridge: no DT ECAM window, "
+                  "QEMU virt fallback refused by loader\n");
+            return false;
+        }
         fEcamBase = RAVYN_ECAM_FALLBACK_BASE;
         fEcamSize = RAVYN_ECAM_FALLBACK_SIZE;
         IOLog("RavynPCIECAMBridge: no DT ECAM window, using QEMU virt "
               "fallback base=0x%llx size=0x%llx\n", fEcamBase, fEcamSize);
     }
+    /* Loader lane X12: "ravyn-pci-no-window-fallback"="1" means the
+     * loader refused the QEMU-virt windows (no probe-validated ECAM;
+     * _CRS unparseable per Docs/X3.md) -- publish no window instead of
+     * substituting virt constants on a non-virt machine. */
     if (!readU64Pair(provider, "mmio32-reg", &fMmio32Base, &fMmio32Size) ||
         !fMmio32Size) {
-        fMmio32Base = RAVYN_MMIO32_FALLBACK_BASE;
-        fMmio32Size = RAVYN_MMIO32_FALLBACK_SIZE;
-        IOLog("RavynPCIECAMBridge: no DT MMIO32 window, using QEMU virt "
-              "fallback base=0x%llx size=0x%llx\n", fMmio32Base, fMmio32Size);
+        if (noWindowFallback) {
+            fMmio32Base = fMmio32Size = 0;
+            IOLog("RavynPCIECAMBridge: no DT MMIO32 window, "
+                  "QEMU virt fallback refused by loader\n");
+        } else {
+            fMmio32Base = RAVYN_MMIO32_FALLBACK_BASE;
+            fMmio32Size = RAVYN_MMIO32_FALLBACK_SIZE;
+            IOLog("RavynPCIECAMBridge: no DT MMIO32 window, using QEMU virt "
+                  "fallback base=0x%llx size=0x%llx\n", fMmio32Base, fMmio32Size);
+        }
     }
     if (!readU64Pair(provider, "mmio64-reg", &fMmio64Base, &fMmio64Size)) {
         fMmio64Base = fMmio64Size = 0; /* no fallback: runtime-dependent */
@@ -144,10 +182,16 @@ RavynPCIECAMBridge::configure(IOService *provider)
     }
     if (!readU64Pair(provider, "pio-reg", &fPioBase, &fPioSize) ||
         !fPioSize) {
-        fPioBase = RAVYN_PIO_FALLBACK_BASE;
-        fPioSize = RAVYN_PIO_FALLBACK_SIZE;
-        IOLog("RavynPCIECAMBridge: no DT PIO window, using QEMU virt "
-              "fallback base=0x%llx size=0x%llx\n", fPioBase, fPioSize);
+        if (noWindowFallback) {
+            fPioBase = fPioSize = 0;
+            IOLog("RavynPCIECAMBridge: no DT PIO window, "
+                  "QEMU virt fallback refused by loader\n");
+        } else {
+            fPioBase = RAVYN_PIO_FALLBACK_BASE;
+            fPioSize = RAVYN_PIO_FALLBACK_SIZE;
+            IOLog("RavynPCIECAMBridge: no DT PIO window, using QEMU virt "
+                  "fallback base=0x%llx size=0x%llx\n", fPioBase, fPioSize);
+        }
     }
 
     /* DT interrupt-map: repeated {bus, dev, fn, pin, GIC INTID} u64s. */
@@ -195,15 +239,30 @@ RavynPCIECAMBridge::configure(IOService *provider)
         if (fIntMapCount == 0)
             IOLog("RavynPCIECAMBridge: no usable DT interrupt-map; "
                   "INTx unavailable (drivers poll)\n");
-        OSString *ctl = OSDynamicCast(OSString,
-            provider->getProperty("interrupt-controller-name", gIODTPlane));
-        if (!ctl)
-            ctl = OSDynamicCast(OSString,
-                provider->getProperty("interrupt-controller-name"));
+        /* DT string properties import as OSData (see refusal read above). */
+        OSObject *ctlObj = provider->getProperty(
+            "interrupt-controller-name", gIODTPlane);
+        if (!ctlObj)
+            ctlObj = provider->getProperty("interrupt-controller-name");
+        OSString *ctl = OSDynamicCast(OSString, ctlObj);
         if (ctl) {
             const char *s = ctl->getCStringNoCopy();
             if (s)
                 strncpy(fIntControllerName, s, sizeof(fIntControllerName) - 1);
+        } else {
+            OSData *d = OSDynamicCast(OSData, ctlObj);
+            if (d && d->getLength() >= 1) {
+                const char *s = (const char *)d->getBytesNoCopy();
+                UInt32 n = (UInt32)d->getLength();
+                if (n >= sizeof(fIntControllerName))
+                    n = (UInt32)sizeof(fIntControllerName) - 1;
+                while (n && s[n - 1] == 0)
+                    n--;
+                if (n) {
+                    strncpy(fIntControllerName, s, n);
+                    fIntControllerName[n] = 0;
+                }
+            }
         }
     }
 
@@ -250,7 +309,11 @@ RavynPCIECAMBridge::configure(IOService *provider)
     setProperty("ravyn-pci-ecam-size", fEcamSize, 64);
     setProperty("ravyn-pci-bus-count", (UInt64)(fEcamSize >> 20), 64);
     setProperty("ravyn-pci-mmio32-base", fMmio32Base, 64);
+    setProperty("ravyn-pci-mmio32-size", fMmio32Size, 64);
     setProperty("ravyn-pci-mmio64-base", fMmio64Base, 64);
+    setProperty("ravyn-pci-mmio64-size", fMmio64Size, 64);
+    setProperty("ravyn-pci-pio-base", fPioBase, 64);
+    setProperty("ravyn-pci-pio-size", fPioSize, 64);
     IOLog("RavynPCIECAMBridge: ECAM 0x%llx+0x%llx buses=%llu "
           "MMIO32 0x%llx+0x%llx MMIO64 0x%llx+0x%llx INTmap=%u\n",
           fEcamBase, fEcamSize, fEcamSize >> 20,

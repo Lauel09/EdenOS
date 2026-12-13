@@ -22,7 +22,7 @@
 #include <pexpert/arm64/board_config.h>
 #endif
 
-#if defined(__arm64__) && defined(BCM2837)
+#if defined(__arm64__) && (defined(BCM2837) || defined(QEMU_VIRT))
 /* QEMU virt PL011 PA fallback (BOOT-CONTRACT §2): start.s initializes
  * ravyn_early_uart_pa to this and overwrites it from the loader handoff
  * extension (lane X3); the late alias PA is resolved separately from the

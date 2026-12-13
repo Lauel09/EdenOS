@@ -467,16 +467,19 @@ static void serial_puts(const char *s)
 }
 
 /* Mirror to ConOut so a graphical console shows the same text. */
+#define LOADER_LOG_MAX 200
 static void console_puts(const char *s)
 {
-    CHAR16 line[160];
+    /* Sized for a full loader_log line: the old 160-wide buffer overflowed
+     * its terminator on lines >=158 chars (lane X13 negative control). */
+    CHAR16 line[LOADER_LOG_MAX + 3];
     UINTN i = 0;
 
     if (!gConsole || !gMirrorConOut || gBootServicesGone) {
         return;
     }
-    while (*s && i < 158) {
-        if (*s == '\n') {
+    while (*s && i < LOADER_LOG_MAX) {
+        if (*s == '\n' && i + 1 < LOADER_LOG_MAX) {
             line[i++] = '\r';
         }
         line[i++] = (CHAR16)(UINT8)*s++;
@@ -540,8 +543,6 @@ static void say_hex(UINT64 v, int width)
 typedef enum {
     LOG_DEBUG = 0, LOG_INFO, LOG_NOTE, LOG_WARN, LOG_ERROR, LOG_FATAL
 } loader_log_level;
-
-#define LOADER_LOG_MAX 200
 
 typedef struct { char *p; char *end; } lbuf;
 
