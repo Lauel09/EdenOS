@@ -215,29 +215,37 @@ int main(int argc, char **argv)
         int secs = atoi(wait_s);
         IOHIDEventSystemClientRef hc =
             IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault);
+        /* 4-byte vendor payload keeps W2's kW2MsgDispatch Mach message 4-byte
+         * aligned (XNU rejects unaligned msgh_size with MACH_SEND_MSG_TOO_SMALL). */
         IOHIDEventRef he = hc != NULL
             ? IOHIDEventCreateVendorDefinedEvent(kCFAllocatorDefault, 0,
                                                 0xff00, 1, 0,
-                                                (const uint8_t *)"w7", 2, 0)
+                                                (const uint8_t *)"w7ok", 4, 0)
             : NULL;
         Boolean dispatched = (hc != NULL && he != NULL)
             ? IOHIDEventSystemClientDispatchEvent(hc, he) : false;
         printf("W7-EVENTWAIT ready port=%u hidclient=%d event=%d dispatched=%d\n",
                ep, hc != NULL, he != NULL, dispatched);
         fflush(stdout);
-        struct { mach_msg_header_t h; char body[256]; } msg;
-        memset(&msg, 0, sizeof(msg));
-        mach_msg_return_t kr = mach_msg(&msg.h,
-            MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(msg),
-            (mach_port_t)ep, secs > 0 ? secs * 1000 : 1000, MACH_PORT_NULL);
-        if (kr == MACH_MSG_SUCCESS)
-            printf("W7-EVENTWAIT got id=%d size=%u\n",
-                   msg.h.msgh_id, msg.h.msgh_size);
-        else {
-            printf("W7-EVENTWAIT timeout kr=0x%x\n", kr);
-            /* Guest-only delivery proof: the env var is only set when the
-             * boot is expected to deliver (W2 hidd + SkyLightServer live). */
+        if (!dispatched) {
             g_fail++;
+        } else {
+            struct { mach_msg_header_t h; char body[256]; } msg;
+            memset(&msg, 0, sizeof(msg));
+            mach_msg_return_t kr = mach_msg(&msg.h,
+                MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(msg),
+                (mach_port_t)ep, secs > 0 ? secs * 1000 : 1000, MACH_PORT_NULL);
+            if (kr == MACH_MSG_SUCCESS) {
+                printf("W7-EVENTWAIT got id=%d size=%u\n",
+                       msg.h.msgh_id, msg.h.msgh_size);
+                if (msg.h.msgh_id != 0 || msg.h.msgh_size != 24)
+                    g_fail++;
+            } else {
+                printf("W7-EVENTWAIT timeout kr=0x%x\n", kr);
+                /* Guest-only delivery proof: the env var is only set when the
+                 * boot is expected to deliver (W2 hidd + SkyLightServer live). */
+                g_fail++;
+            }
         }
         fflush(stdout);
     }
