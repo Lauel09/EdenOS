@@ -1,4 +1,5 @@
-- [Commit on milestones](commit-on-milestones.md) — eden-os: NO commits until a minimal desktop (button + menu with a command line) shows; then commit
+- [CANON](canon.md) — Docs/CANON.md is the plan (2026-12-12): phases 0-5 bottom-up; rpc.h WS/P-lanes/return-0 stubs frozen
+- [Commit on milestones](commit-on-milestones.md) — SUPERSEDED: atomic commit per verified gate
 - [Eden worker workflow](eden-worker-workflow.md) — Opus coordinates opencode hy4-flash-free lanes, verifies; ocwatch TUI
 - [Workers run QEMU](workers-run-qemu.md) — Opus never boots/tests itself; delegates, reviews cheaply
 - [arm64-only policy](arm64-only-policy.md) — build/test arm64 only; x86_64 build + one BULKTEST boot at each MAJOR milestone (x86-boot-allowed flag)
@@ -13,3 +14,4 @@
 - [Lanes don't over-coordinate](lanes-dont-overcoordinate.md) — small cross-lane fixes allowed; apply tiny blockers myself
 - [Fleet automated](fleet-automated.md) — fleet runs itself (COORD lane); tooling in eden-os/tools/fleet; don't monitor; read Docs/fleet/STATE.md
 - [Docs minimal](docs-minimal.md) — bare-min md, no code, CHANGELOG with commits, minimal tokens
+- [Fleet size](fleet-size.md) — always 10 work lanes + 2 bulk testers + COORD (max 13)
