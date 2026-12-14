@@ -1,0 +1,133 @@
+F77 b b0 created=1
+F77 b b0 set192 count=195
+F77 b b0 spot=1
+F77 b b0 overwr snap-old=1 now-new=1
+F77 b b0 overwr count=195
+F77 b b0 rm96 wrap=1 count=99 has-137=0 has-138=1
+F77 b b0 big len=65536 eq=1 fnv-eq=1 mut-safe=1
+F77 b b0 null-set present=1
+F77 b b0 seed-same=1 geom-same=1
+F77 r r0 created=1
+F77 r r0 init=0 old=0
+F77 r r0 vol=0 old=0 first=5a
+F77 r r0 empty=0 old=1 first=00
+F77 r r0 empty2=0 old=2
+F77 r r0 keep=0 old=2
+F77 r r0 vol-sticky=0 old=2
+F77 r r0 nv=0 old=2
+F77 r r0 vol-keep=0 old=0 first=66
+F77 r r0 empty3=0 old=1 first=00
+F77 r r0 empty4=0 old=2 first=00
+F77 r r0 bad4=e00002c2 old=0
+F77 r r0 null-old=0
+F77 r r0 wrap=0 old=1
+F77 r r0 wrapempty=0 old=1 first=00
+F77 r r0 locked=0 old=2 first=00
+F77 r r0 inuse=0 old=2 first=00
+F77 r r0 port=0 old=2 inuse=1
+F77 g g0 created=1
+F77 g g0 start use=0 inuse=0
+F77 g g0 w1 use-s=1 use-w=1 inuse-s=1 inuse-w=1
+F77 g g0 w2 use=2
+F77 g g0 dec1 use=1
+F77 g g0 dec2 use=0 inuse=0
+F77 g g0 thr-inc use=1000
+F77 g g0 thr-dec use=0
+F77 g g0 cat0 use=1 c0s=1 c0w=1 any=0
+F77 g g0 cat1 use=2 c1=1
+F77 g g0 catend use=0 c0=0 c1=0
+F77 g g0 ncat=2
+F77 g g0 port use=0 inuse=1
+F77 a a0 created=1
+F77 a a0 cycles mono=1 base-stable=1 plane-stable=1 seed=5
+F77 a a0 rlock seed=5,5 same=1
+F77 a a0 cross lock=0 unlock=0 seed=6,6
+F77 a a0 plane0 rel=1 off=0
+F77 a a0 purge base-same=1
+F77 m m0 created=1
+F77 m m0 port=1
+F77 m m0 double w1=1 w2=1 same-id=1 distinct=1
+F77 m m0 meta-share=1
+F77 m m0 rel-w1 w2-geom=1
+F77 m m0 two ports=1 distinct=1
+F77 m m0 dealloc-one lookup=1
+F77 m m0 dead-name lookup=0
+F77 m m0 bogus lookup=0
+F77 m m0 xfer-fail skr-nz=1 lookup=1
+F77 m m0 death lookup=0
+F77 l 41524742.4.4 created=1
+F77 l 41524742.4.4 bpr=128 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 41524742.4.4 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 41524742.4.33 created=1
+F77 l 41524742.4.33 bpr=256 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 41524742.4.33 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 41524742.4.129 created=1
+F77 l 41524742.4.129 bpr=640 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 41524742.4.129 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 41424752.4.4 created=1
+F77 l 41424752.4.4 bpr=128 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 41424752.4.4 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 41424752.4.33 created=1
+F77 l 41424752.4.33 bpr=256 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 41424752.4.33 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 41424752.4.129 created=1
+F77 l 41424752.4.129 bpr=640 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 41424752.4.129 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 34323266.2.4 created=1
+F77 l 34323266.2.4 bpr=128 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 34323266.2.4 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 34323266.2.33 created=1
+F77 l 34323266.2.33 bpr=128 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 34323266.2.33 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 34323266.2.129 created=1
+F77 l 34323266.2.129 bpr=384 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 34323266.2.129 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 34343466.2.4 created=1
+F77 l 34343466.2.4 bpr=128 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 34343466.2.4 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 34343466.2.33 created=1
+F77 l 34343466.2.33 bpr=128 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 34343466.2.33 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 34343466.2.129 created=1
+F77 l 34343466.2.129 bpr=384 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 34343466.2.129 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 4c303038.1.4 created=1
+F77 l 4c303038.1.4 bpr=128 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 4c303038.1.4 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 4c303038.1.33 created=1
+F77 l 4c303038.1.33 bpr=128 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 4c303038.1.33 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 4c303038.1.129 created=1
+F77 l 4c303038.1.129 bpr=256 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 4c303038.1.129 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 41303038.1.4 created=1
+F77 l 41303038.1.4 bpr=128 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 41303038.1.4 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 41303038.1.33 created=1
+F77 l 41303038.1.33 bpr=128 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 41303038.1.33 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 41303038.1.129 created=1
+F77 l 41303038.1.129 bpr=256 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 41303038.1.129 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 79757673.2.4 created=1
+F77 l 79757673.2.4 bpr=128 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 79757673.2.4 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 79757673.2.33 created=1
+F77 l 79757673.2.33 bpr=128 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 79757673.2.33 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 79757673.2.129 created=1
+F77 l 79757673.2.129 bpr=384 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 79757673.2.129 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 00000000.4.4 created=1
+F77 l 00000000.4.4 bpr=128 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 00000000.4.4 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 00000000.4.33 created=1
+F77 l 00000000.4.33 bpr=256 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 00000000.4.33 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 00000000.4.129 created=1
+F77 l 00000000.4.129 bpr=640 bpr128=1 bprge=1 alloc16k=1 base4k=1 p0rel=0
+F77 l 00000000.4.129 planes=0 mono=1 page=1 szok=1 fit=1 zeq=-1
+F77 l 3plane created=1
+F77 l 3plane planes=3 alloc=32768 off=0,16384,24576 sz=4096,2048,2048
+F77 l zero created=1
+F77 l zero w=0 h=0 alloc=16384 bpr=0 base=1
