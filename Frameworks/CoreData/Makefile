@@ -6,6 +6,7 @@ MK_WERROR = no
 
 SRCS= \
 CoreDataErrors.m \
+CoreDataConstants.m \
 NSAtomicStore.m \
 NSAtomicStoreCacheNode.m \
 NSAttributeDescription.m \

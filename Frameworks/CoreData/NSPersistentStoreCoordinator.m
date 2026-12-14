@@ -217,14 +217,10 @@ static NSMutableDictionary *_storeTypes=nil;
    }
    
    for(check in _stores){
-    NSString *configurationName=[check configurationName];
-    
-    if(configurationName==nil){
-     NSArray  *entities=[model entitiesForConfiguration:configurationName];
-        
-     if([entities containsObject:entity])
-      return check;
-    }
+    NSArray  *entities=[model entitiesForConfiguration:[check configurationName]];
+
+    if([entities containsObject:entity])
+     return check;
    }
 
    return [_stores objectAtIndex:0];

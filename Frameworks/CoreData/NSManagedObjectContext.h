@@ -24,6 +24,14 @@ COREDATA_EXPORT NSString *const NSDeletedObjectsKey;
 COREDATA_EXPORT NSString *const NSRefreshedObjectsKey;
 COREDATA_EXPORT NSString *const NSInvalidatedObjectsKey;
 COREDATA_EXPORT NSString *const NSInvalidatedAllObjectsKey;
+COREDATA_EXPORT NSString * const NSDeletedObjectIDsKey;
+COREDATA_EXPORT NSString * const NSInsertedObjectIDsKey;
+COREDATA_EXPORT NSString * const NSInvalidatedObjectIDsKey;
+COREDATA_EXPORT NSString * const NSManagedObjectContextDidMergeChangesObjectIDsNotification;
+COREDATA_EXPORT NSString * const NSManagedObjectContextObjectsDidChangeNotification;
+COREDATA_EXPORT NSString * const NSManagedObjectContextQueryGenerationKey;
+COREDATA_EXPORT NSString * const NSRefreshedObjectIDsKey;
+COREDATA_EXPORT NSString * const NSUpdatedObjectIDsKey;
 
 COREDATA_EXPORT id NSErrorMergePolicy;
 COREDATA_EXPORT id NSMergeByPropertyStoreTrumpMergePolicy;

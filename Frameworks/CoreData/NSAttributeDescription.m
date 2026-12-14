@@ -8,6 +8,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreData/NSAttributeDescription.h>
 #import <CoreData/NSEntityDescription.h>
 #import <Foundation/NSKeyedUnarchiver.h>
+#include <string.h>
+#include <stdint.h>
 
 @implementation NSAttributeDescription
 
@@ -52,7 +54,103 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 - (NSString *) attributeValueClassName {
-    return _valueClassName;
+    if(_valueClassName!=nil)
+     return _valueClassName;
+    switch(_attributeType){
+     case NSInteger16AttributeType:
+     case NSInteger32AttributeType:
+     case NSInteger64AttributeType:
+     case NSDoubleAttributeType:
+     case NSFloatAttributeType:
+     case NSBooleanAttributeType: return @"NSNumber";
+     case NSStringAttributeType: return @"NSString";
+     case NSDateAttributeType: return @"NSDate";
+     case NSBinaryDataAttributeType: return @"NSData";
+     case NSDecimalAttributeType: return @"NSDecimalNumber";
+     case NSUUIDAttributeType: return @"NSUUID";
+     case NSURIAttributeType: return @"NSURL";
+     default: return nil;
+    }
+}
+
+- (void) setAttributeValueClassName:(NSString *)value {
+    if([_entity _hasBeenInstantiated]) {
+	NSLog(@"Attempt to modify entity after instantiating it.");
+	return;
+    }
+    value=[value copy];
+    [_valueClassName release];
+    _valueClassName=value;
+}
+
+- (NSData *) versionHash {
+    NSMutableString *canonical=[NSMutableString stringWithFormat:@"%@:%lu:%d:%d:%d:%d;", _propertyName, (unsigned long)_attributeType, [self isOptional], [self isTransient], _preservesValueInHistoryOnDeletion, _allowsExternalBinaryDataStorage];
+    const char *bytes=[canonical UTF8String];
+    uint64_t hash=1469598103934665603ULL;
+    for(const char *p=bytes; p!=NULL && *p; p++){
+     hash^=(unsigned char)*p;
+     hash*=1099511628211ULL;
+    }
+    unsigned char digest[32];
+    uint64_t base=hash;
+    for(int i=0;i<4;i++){
+     uint64_t block=hash^(base+(uint64_t)i*0x9e3779b97f4a7c15ULL);
+     block^=block>>33;
+     block*=0xff51afd7ed558ccdULL;
+     block^=block>>33;
+     memcpy(digest+i*8,&block,8);
+    }
+    return [NSData dataWithBytes:digest length:sizeof(digest)];
+}
+
+- (NSString *) valueTransformerName {
+    return _valueTransformerName;
+}
+
+- (void) setValueTransformerName:(NSString *)value {
+    if([_entity _hasBeenInstantiated]) {
+	NSLog(@"Attempt to modify entity after instantiating it.");
+	return;
+    }
+    value=[value copy];
+    [_valueTransformerName release];
+    _valueTransformerName=value;
+}
+
+- (BOOL) preservesValueInHistoryOnDeletion {
+    return _preservesValueInHistoryOnDeletion;
+}
+
+- (void) setPreservesValueInHistoryOnDeletion:(BOOL)value {
+    if([_entity _hasBeenInstantiated]) {
+	NSLog(@"Attempt to modify entity after instantiating it.");
+	return;
+    }
+    _preservesValueInHistoryOnDeletion=value;
+}
+
+- (BOOL) allowsExternalBinaryDataStorage {
+    return _allowsExternalBinaryDataStorage;
+}
+
+- (void) setAllowsExternalBinaryDataStorage:(BOOL)value {
+    if([_entity _hasBeenInstantiated]) {
+	NSLog(@"Attempt to modify entity after instantiating it.");
+	return;
+    }
+    _allowsExternalBinaryDataStorage=value;
+}
+
+- (BOOL) allowsCloudEncryption {
+    return _allowsCloudEncryption;
+}
+
+- (void) setAllowsCloudEncryption:(BOOL)value {
+    if([_entity _hasBeenInstantiated]) {
+	NSLog(@"Attempt to modify entity after instantiating it.");
+	return;
+    }
+    _allowsCloudEncryption=value;
 }
 
 

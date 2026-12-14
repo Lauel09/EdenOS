@@ -1,7 +1,15 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #import <Foundation/Foundation.h>
+#import <CoreData/CoreDataExports.h>
 
 @class NSEntityMapping, NSMigrationManager, NSManagedObject;
+
+COREDATA_EXPORT NSString * const NSMigrationDestinationObjectKey;
+COREDATA_EXPORT NSString * const NSMigrationEntityMappingKey;
+COREDATA_EXPORT NSString * const NSMigrationEntityPolicyKey;
+COREDATA_EXPORT NSString * const NSMigrationManagerKey;
+COREDATA_EXPORT NSString * const NSMigrationPropertyMappingKey;
+COREDATA_EXPORT NSString * const NSMigrationSourceObjectKey;
 
 @interface NSEntityMigrationPolicy : NSObject
 

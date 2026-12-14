@@ -8,6 +8,8 @@ COREDATA_EXPORT NSString *const NSValidationObjectErrorKey;
 COREDATA_EXPORT NSString *const NSValidationKeyErrorKey;
 COREDATA_EXPORT NSString *const NSValidationPredicateErrorKey;
 COREDATA_EXPORT NSString *const NSValidationValueErrorKey;
+COREDATA_EXPORT NSString * const NSAffectedObjectsErrorKey;
+COREDATA_EXPORT NSString * const NSSQLiteErrorDomain;
 
 enum {
     NSManagedObjectValidationError = 1550,
@@ -36,6 +38,7 @@ enum {
     NSPersistentStoreOperationError = 134070,
     NSPersistentStoreOpenError = 134080,
     NSPersistentStoreTimeoutError = 134090,
+    NSPersistentStoreUnsupportedRequestTypeError = 134091,
     NSPersistentStoreIncompatibleVersionHashError = 134100,
     NSPersistentHistoryTokenExpiredError = 134301,
 };

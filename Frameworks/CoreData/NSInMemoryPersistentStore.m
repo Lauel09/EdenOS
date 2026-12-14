@@ -1,4 +1,5 @@
 #import "NSInMemoryPersistentStore.h"
+#import "NSPersistentHistory-Private.h"
 #import <CoreData/NSPersistentStoreCoordinator.h>
 #import <CoreData/NSAtomicStoreCacheNode.h>
 #import <CoreData/NSPropertyDescription.h>
@@ -21,6 +22,10 @@
 
 -(BOOL)save:(NSError **)error {
    return YES;
+}
+
+- (BOOL)_historyTrackingEnabled {
+   return NO;
 }
 
 -(id)newReferenceObjectForManagedObject:(NSManagedObject *)managedObject {

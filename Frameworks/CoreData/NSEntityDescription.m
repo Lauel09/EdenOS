@@ -523,7 +523,7 @@ static NSString *propertyNameForSelector(SEL selector) {
     [canonical appendFormat:@"%@:%@:%d:%d;",[property name],NSStringFromClass([property class]),[property isOptional],[property isTransient]];
 
     if([property isKindOfClass:[NSAttributeDescription class]])
-     [canonical appendFormat:@"t%lu;",(unsigned long)[(NSAttributeDescription *)property attributeType]];
+     [canonical appendFormat:@"t%lu:p%d:e%d;",(unsigned long)[(NSAttributeDescription *)property attributeType],[(NSAttributeDescription *)property preservesValueInHistoryOnDeletion],[(NSAttributeDescription *)property allowsExternalBinaryDataStorage]];
     else if([property isKindOfClass:[NSRelationshipDescription class]]){
      NSRelationshipDescription *relationship=(NSRelationshipDescription *)property;
 

@@ -26,6 +26,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSEntityDescription-Private.h"
 #import <CoreData/NSEntityDescription.h>
 #import <CoreData/NSAtomicStore.h>
+#import <CoreData/NSInMemoryPersistentStore.h>
 #import <CoreData/CoreDataErrors.h>
 #import "NSPersistentStoreCoordinator-Private.h"
 #import <Foundation/NSUndoManager.h>
@@ -448,6 +449,28 @@ id NSRollbackMergePolicy=nil;
    return result;
 }
 
+static NSError *F31HistoryExpiredError(NSPersistentStore *store) {
+   NSDictionary *userInfo=[NSDictionary dictionaryWithObjectsAndKeys:
+     [NSString stringWithFormat:@"Persistent History Token is expired for store at %@",[[store URL] absoluteString]],@"message",
+     [store identifier]!=nil?[store identifier]:@"",@"NSStoreUUID",
+     [[store URL] path]!=nil?[[store URL] path]:@"",@"NSFilePath",nil];
+   return [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentHistoryTokenExpiredError userInfo:userInfo];
+}
+
+static NSError *F31HistoryErrorForExpiredStore(NSPersistentStore *expiredStore, NSArray *queriedStores, NSPersistentHistoryChangeRequest *request) {
+   NSError *direct=[F31HistoryExpiredError(expiredStore) retain];
+   NSError *result=direct;
+   if([queriedStores count]>1){
+    NSDictionary *userInfo=[NSDictionary dictionaryWithObjectsAndKeys:
+      [NSArray arrayWithObject:direct],@"Underlying errors",
+      @"One or more stores returned an error.",@"reason",
+      request,@"NSPersistentStoreRequest",nil];
+    result=[[NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreOperationError userInfo:userInfo] retain];
+    [direct release];
+   }
+   return [result autorelease];
+}
+
 -(id)executeRequest:(NSPersistentStoreRequest *)request error:(NSError **)error {
    if([request isKindOfClass:[NSBatchInsertRequest class]]){
     NSBatchInsertRequest *batch=(NSBatchInsertRequest *)request;
@@ -590,10 +613,68 @@ id NSRollbackMergePolicy=nil;
 
    if([request isKindOfClass:[NSPersistentHistoryChangeRequest class]]){
     NSPersistentHistoryChangeRequest *historyRequest=(NSPersistentHistoryChangeRequest *)request;
-    NSArray *stores=[historyRequest affectedStores];
+    NSPersistentHistoryToken *historyToken=[historyRequest token];
+    NSMutableArray *stores=[NSMutableArray array];
 
-    if(stores==nil)
-     stores=[_storeCoordinator persistentStores];
+    if(historyToken!=nil){
+     NSDictionary *numbers=[historyToken _numbers];
+
+     for(NSPersistentStore *store in [_storeCoordinator persistentStores]){
+      NSString *storeID=[store identifier];
+
+      if(storeID!=nil && [numbers objectForKey:storeID]!=nil)
+       [stores addObject:store];
+     }
+
+     for(NSPersistentStore *store in stores){
+      if(![store isKindOfClass:[NSAtomicStore class]])
+       continue;
+
+      NSAtomicStore *atomicStore=(NSAtomicStore *)store;
+      int64_t cutoff=[historyToken _numberForStoreID:[store identifier]];
+      int64_t deletedThrough=[atomicStore _historyDeletedThrough];
+
+      if(deletedThrough>0 && cutoff<=deletedThrough){
+       if(error!=NULL)
+        *error=F31HistoryErrorForExpiredStore(store, stores, historyRequest);
+       return nil;
+      }
+     }
+    }
+    else {
+     NSArray *affected=[historyRequest affectedStores];
+
+     if(affected!=nil && [affected count]>0)
+      [stores addObjectsFromArray:affected];
+     else
+      [stores addObjectsFromArray:[_storeCoordinator persistentStores]];
+
+     NSMutableArray *supported=[NSMutableArray array];
+     BOOL sawUnsupportedType=NO;
+     BOOL sawTrackingless=NO;
+
+     for(NSPersistentStore *store in stores){
+      if([store isKindOfClass:[NSInMemoryPersistentStore class]])
+       sawUnsupportedType=YES;
+      else if([store isKindOfClass:[NSAtomicStore class]] && [(NSAtomicStore *)store _historyTrackingEnabled])
+       [supported addObject:store];
+      else if([store isKindOfClass:[NSAtomicStore class]])
+       sawTrackingless=YES;
+      else
+       sawUnsupportedType=YES;
+     }
+
+     if([supported count]==0){
+      NSString *reason=(sawUnsupportedType && !sawTrackingless) ? @"Store Type does not support Persistent History" : (sawTrackingless && !sawUnsupportedType) ? @"No history tracking option detected on store" : (sawUnsupportedType ? @"Store Type does not support Persistent History" : @"No history tracking option detected on store");
+
+      if(error!=NULL)
+       *error=[NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreUnsupportedRequestTypeError userInfo:[NSDictionary dictionaryWithObject:reason forKey:@"Reason"]];
+      return nil;
+     }
+
+     [stores removeAllObjects];
+     [stores addObjectsFromArray:supported];
+    }
 
     if([historyRequest _isDelete]){
      for(NSPersistentStore *store in stores){
@@ -642,13 +723,8 @@ id NSRollbackMergePolicy=nil;
      else if([historyRequest _date]!=nil)
       cutoffDate=[historyRequest _date];
 
-     if(hasCutoffNumber && cutoffNumber<[atomicStore _historyDeletedThrough]){
-      NSDictionary *userInfo=[NSDictionary dictionaryWithObjectsAndKeys:
-        [NSString stringWithFormat:@"Persistent History Token is expired for store at %@",[[store URL] absoluteString]],@"message",
-        [store identifier]!=nil?[store identifier]:@"",@"NSStoreUUID",
-        [[store URL] path]!=nil?[[store URL] path]:@"",@"NSFilePath",nil];
-
-      historyError=[NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentHistoryTokenExpiredError userInfo:userInfo];
+     if(hasCutoffNumber && [atomicStore _historyDeletedThrough]>0 && cutoffNumber<=[atomicStore _historyDeletedThrough]){
+      historyError=F31HistoryErrorForExpiredStore(store, stores, historyRequest);
       break;
      }
 
@@ -999,7 +1075,7 @@ id NSRollbackMergePolicy=nil;
      transaction,@"_tx",nil];
 }
 
--(void)_recordPersistentHistoryWithInserted:(NSArray *)inserted updated:(NSArray *)updated deleted:(NSArray *)deleted {
+-(void)_recordPersistentHistoryWithInserted:(NSArray *)inserted updated:(NSArray *)updated deleted:(NSArray *)deleted tombstones:(NSDictionary *)tombstones {
    if(_storeCoordinator==nil)
     return;
 
@@ -1075,7 +1151,7 @@ id NSRollbackMergePolicy=nil;
      [changesByStoreID setObject:changes forKey:storeID];
      [storesByID setObject:store forKey:storeID];
     }
-    NSPersistentHistoryChange *change=[[NSPersistentHistoryChange alloc] _initWithChangeID:0 changedObjectID:[object objectID] changeType:NSPersistentHistoryChangeTypeDelete tombstone:nil updatedProperties:nil transaction:nil];
+    NSPersistentHistoryChange *change=[[NSPersistentHistoryChange alloc] _initWithChangeID:0 changedObjectID:[object objectID] changeType:NSPersistentHistoryChangeTypeDelete tombstone:[tombstones objectForKey:[object objectID]] updatedProperties:nil transaction:nil];
     [changes addObject:change];
     [change release];
    }
@@ -1091,6 +1167,7 @@ id NSRollbackMergePolicy=nil;
    NSMutableSet   *affectedStores=[NSMutableSet set];
    NSArray        *savedInserted=nil;
    NSArray        *historyDeleted=nil;
+   NSDictionary   *historyTombstones=nil;
    
    NSError *validationError=nil;
 
@@ -1163,6 +1240,32 @@ id NSRollbackMergePolicy=nil;
 // delete cache nodes
    historyDeleted=[_deletedObjects allObjects];
 
+   {
+    NSMutableDictionary *tombstones=[NSMutableDictionary dictionary];
+
+    for(NSManagedObject *deletedObject in historyDeleted){
+     NSDictionary *committed=[deletedObject _committedValues];
+
+     if(committed!=nil){
+      NSMutableDictionary *tombstone=[NSMutableDictionary dictionary];
+
+      for(NSAttributeDescription *attribute in [[[deletedObject entity] attributesByName] allValues]){
+       if([attribute preservesValueInHistoryOnDeletion]){
+        id value=[committed objectForKey:[attribute name]];
+
+        if(value!=nil)
+         [tombstone setObject:value forKey:[attribute name]];
+       }
+      }
+
+      if([tombstone count]>0)
+       [tombstones setObject:tombstone forKey:[deletedObject objectID]];
+     }
+    }
+
+    historyTombstones=tombstones;
+   }
+
    for(NSManagedObject *deleted in _deletedObjects){
     NSAtomicStore          *store=(NSAtomicStore *)[_storeCoordinator _persistentStoreForObject:deleted];
     NSAtomicStoreCacheNode *node=[store cacheNodeForObjectID:[deleted objectID]];
@@ -1227,7 +1330,7 @@ id NSRollbackMergePolicy=nil;
    [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextDidSaveNotification object:self];
    
    if([errors count]==0){
-    [self _recordPersistentHistoryWithInserted:savedInserted updated:[_updatedObjects allObjects] deleted:historyDeleted];
+    [self _recordPersistentHistoryWithInserted:savedInserted updated:[_updatedObjects allObjects] deleted:historyDeleted tombstones:historyTombstones];
 
     for(NSManagedObject *saved in savedInserted)
      [saved didSave];

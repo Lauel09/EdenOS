@@ -16,6 +16,8 @@
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSFileManager.h>
 #import <Foundation/NSPropertyList.h>
+#import <Foundation/NSKeyedArchiver.h>
+#import <Foundation/NSKeyedUnarchiver.h>
 #import <Foundation/NSSet.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSURL.h>
@@ -36,12 +38,14 @@ static sqlite3_stmt *F23Prepare(sqlite3 *database, const char *sql) {
 }
 
 static BOOL F23CreateSchema(sqlite3 *database) {
-    return F23Exec(database, "CREATE TABLE IF NOT EXISTS Z_METADATA (Z_KEY TEXT PRIMARY KEY, Z_VALUE BLOB)")
+    BOOL ok = F23Exec(database, "CREATE TABLE IF NOT EXISTS Z_METADATA (Z_KEY TEXT PRIMARY KEY, Z_VALUE BLOB)")
         && F23Exec(database, "CREATE TABLE IF NOT EXISTS Z_OBJECT (Z_ENTITY TEXT NOT NULL, Z_REFERENCE TEXT NOT NULL, Z_DATA BLOB, PRIMARY KEY (Z_ENTITY, Z_REFERENCE))")
         && F23Exec(database, "CREATE TABLE IF NOT EXISTS Z_PRIMARYKEY (Z_ENTITY TEXT PRIMARY KEY, Z_NEXT INTEGER)")
         && F23Exec(database, "CREATE TABLE IF NOT EXISTS Z_HISTORY_TX (Z_NUM INTEGER PRIMARY KEY, Z_TS REAL, Z_BUNDLE TEXT, Z_PROCESS TEXT, Z_CONTEXT TEXT, Z_AUTHOR TEXT)")
-        && F23Exec(database, "CREATE TABLE IF NOT EXISTS Z_HISTORY_CH (Z_ID INTEGER PRIMARY KEY, Z_TX INTEGER, Z_TYPE INTEGER, Z_ENTITY TEXT, Z_REFERENCE TEXT, Z_UPDATED BLOB)")
+        && F23Exec(database, "CREATE TABLE IF NOT EXISTS Z_HISTORY_CH (Z_ID INTEGER PRIMARY KEY, Z_TX INTEGER, Z_TYPE INTEGER, Z_ENTITY TEXT, Z_REFERENCE TEXT, Z_UPDATED BLOB, Z_TOMBSTONE BLOB)")
         && F23Exec(database, "CREATE TABLE IF NOT EXISTS Z_HISTORY_STATE (Z_KEY TEXT PRIMARY KEY, Z_VALUE INTEGER)");
+    (void)F23Exec(database, "ALTER TABLE Z_HISTORY_CH ADD COLUMN Z_TOMBSTONE BLOB");
+    return ok;
 }
 
 static sqlite3 *F23OpenDatabase(NSString *path, int flags) {
@@ -129,6 +133,13 @@ static BOOL F23SetMetadataAtPath(NSString *path, NSDictionary *metadata) {
     return ok;
 }
 
+static NSDictionary *F23HashesForConfiguration(NSManagedObjectModel *model, NSString *configurationName) {
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    for(NSEntityDescription *entity in [model entitiesForConfiguration:configurationName])
+        [result setObject:[entity versionHash] forKey:[entity name]];
+    return result;
+}
+
 @interface NSSQLitePersistentStore (_historyLoad)
 - (void)_loadHistory;
 @end
@@ -170,7 +181,7 @@ static BOOL F23SetMetadataAtPath(NSString *path, NSDictionary *metadata) {
         metadata=[NSDictionary dictionaryWithObjectsAndKeys:
                  [self identifier], NSStoreUUIDKey,
                  NSSQLiteStoreType, NSStoreTypeKey,
-                 [model entityVersionHashesByName], NSStoreModelVersionHashesKey,
+                 F23HashesForConfiguration(model, [self configurationName]), NSStoreModelVersionHashesKey,
                  versionIdentifiers, NSStoreModelVersionIdentifiersKey, nil];
         F23WriteMetadata(_database, metadata);
     }
@@ -404,7 +415,7 @@ static BOOL F23SetMetadataAtPath(NSString *path, NSDictionary *metadata) {
         NSMutableDictionary *updated=[NSMutableDictionary dictionaryWithDictionary:metadata];
         NSArray *versionIdentifiers=[model versionIdentifiers] ? [[model versionIdentifiers] allObjects] : [NSArray array];
 
-        [updated setObject:[model entityVersionHashesByName] forKey:NSStoreModelVersionHashesKey];
+        [updated setObject:F23HashesForConfiguration(model, [self configurationName]) forKey:NSStoreModelVersionHashesKey];
         [updated setObject:versionIdentifiers forKey:NSStoreModelVersionIdentifiersKey];
         ok=F23WriteMetadata(_database, updated);
 
@@ -452,7 +463,7 @@ static BOOL F23SetMetadataAtPath(NSString *path, NSDictionary *metadata) {
         NSMutableDictionary *updated=[NSMutableDictionary dictionaryWithDictionary:metadata];
         NSArray *versionIdentifiers=[model versionIdentifiers] ? [[model versionIdentifiers] allObjects] : [NSArray array];
 
-        [updated setObject:[model entityVersionHashesByName] forKey:NSStoreModelVersionHashesKey];
+        [updated setObject:F23HashesForConfiguration(model, [self configurationName]) forKey:NSStoreModelVersionHashesKey];
         [updated setObject:versionIdentifiers forKey:NSStoreModelVersionIdentifiersKey];
         F23WriteMetadata(_database, updated);
         [self setMetadata:updated];
@@ -651,7 +662,7 @@ static BOOL F23SetMetadataAtPath(NSString *path, NSDictionary *metadata) {
             const unsigned char *contextName = sqlite3_column_text(statement, 4);
             const unsigned char *author = sqlite3_column_text(statement, 5);
             NSMutableArray *changes = [NSMutableArray array];
-            sqlite3_stmt *changeStatement = F23Prepare(_database, "SELECT Z_ID, Z_TYPE, Z_ENTITY, Z_REFERENCE, Z_UPDATED FROM Z_HISTORY_CH WHERE Z_TX=? ORDER BY Z_ID");
+            sqlite3_stmt *changeStatement = F23Prepare(_database, "SELECT Z_ID, Z_TYPE, Z_ENTITY, Z_REFERENCE, Z_UPDATED, Z_TOMBSTONE FROM Z_HISTORY_CH WHERE Z_TX=? ORDER BY Z_ID");
             if(changeStatement != NULL) {
                 sqlite3_bind_int64(changeStatement, 1, number);
                 while(sqlite3_step(changeStatement) == SQLITE_ROW) {
@@ -678,7 +689,27 @@ static BOOL F23SetMetadataAtPath(NSString *path, NSDictionary *metadata) {
                             }
                         }
                     }
-                    NSPersistentHistoryChange *change = [[NSPersistentHistoryChange alloc] _initWithChangeID:changeID changedObjectID:objectID changeType:(NSPersistentHistoryChangeType)type tombstone:nil updatedProperties:updated transaction:nil];
+                    NSDictionary *tombstone = nil;
+                    {
+                        const void *tbytes = sqlite3_column_blob(changeStatement, 5);
+                        int tlength = sqlite3_column_bytes(changeStatement, 5);
+                        if(tbytes != NULL && tlength > 0) {
+                            NSData *tdata = [NSData dataWithBytes:tbytes length:tlength];
+                            id tpl = [NSPropertyListSerialization propertyListWithData:tdata options:NSPropertyListImmutable format:NULL error:NULL];
+                            if([tpl isKindOfClass:[NSDictionary class]])
+                                tombstone = tpl;
+                            else {
+                                @try {
+                                    id tun = [NSKeyedUnarchiver unarchivedObjectOfClass:[NSDictionary class] fromData:tdata error:NULL];
+                                    if([tun isKindOfClass:[NSDictionary class]])
+                                        tombstone = tun;
+                                } @catch(id exception) {
+                                    tombstone = nil;
+                                }
+                            }
+                        }
+                    }
+                    NSPersistentHistoryChange *change = [[NSPersistentHistoryChange alloc] _initWithChangeID:changeID changedObjectID:objectID changeType:(NSPersistentHistoryChangeType)type tombstone:tombstone updatedProperties:updated transaction:nil];
                     [changes addObject:change];
                     [change release];
                 }
@@ -723,7 +754,18 @@ static BOOL F23SetMetadataAtPath(NSString *path, NSDictionary *metadata) {
                 [names addObject:[property name]];
             [names sortUsingSelector:@selector(compare:)];
             NSData *updatedData = [names count] ? [NSPropertyListSerialization dataWithPropertyList:names format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL] : nil;
-            sqlite3_stmt *statement = F23Prepare(_database, "INSERT OR REPLACE INTO Z_HISTORY_CH (Z_ID, Z_TX, Z_TYPE, Z_ENTITY, Z_REFERENCE, Z_UPDATED) VALUES (?, ?, ?, ?, ?, ?)");
+            NSData *tombstoneData = nil;
+            if([change tombstone] != nil) {
+                tombstoneData = [NSPropertyListSerialization dataWithPropertyList:[change tombstone] format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+                if(tombstoneData == nil) {
+                    @try {
+                        tombstoneData = [NSKeyedArchiver archivedDataWithRootObject:[change tombstone] requiringSecureCoding:YES error:NULL];
+                    } @catch(id exception) {
+                        tombstoneData = nil;
+                    }
+                }
+            }
+            sqlite3_stmt *statement = F23Prepare(_database, "INSERT OR REPLACE INTO Z_HISTORY_CH (Z_ID, Z_TX, Z_TYPE, Z_ENTITY, Z_REFERENCE, Z_UPDATED, Z_TOMBSTONE) VALUES (?, ?, ?, ?, ?, ?, ?)");
             NSString *reference = [NSString stringWithFormat:@"%@", [[change changedObjectID] referenceObject]];
             ok = statement != NULL
                 && sqlite3_bind_int64(statement, 1, [change changeID]) == SQLITE_OK
@@ -732,6 +774,7 @@ static BOOL F23SetMetadataAtPath(NSString *path, NSDictionary *metadata) {
                 && sqlite3_bind_text(statement, 4, [[[[change changedObjectID] entity] name] UTF8String], -1, SQLITE_TRANSIENT) == SQLITE_OK
                 && sqlite3_bind_text(statement, 5, [reference UTF8String], -1, SQLITE_TRANSIENT) == SQLITE_OK
                 && (updatedData != nil ? sqlite3_bind_blob(statement, 6, [updatedData bytes], [updatedData length], SQLITE_TRANSIENT) : sqlite3_bind_null(statement, 6)) == SQLITE_OK
+                && (tombstoneData != nil ? sqlite3_bind_blob(statement, 7, [tombstoneData bytes], [tombstoneData length], SQLITE_TRANSIENT) : sqlite3_bind_null(statement, 7)) == SQLITE_OK
                 && sqlite3_step(statement) == SQLITE_DONE;
             if(statement != NULL)
                 sqlite3_finalize(statement);

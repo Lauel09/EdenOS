@@ -17,6 +17,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSOrderedSet.h>
 #import <Foundation/NSDate.h>
 #import <Foundation/NSData.h>
+#import <Foundation/NSUUID.h>
+#import <Foundation/NSURL.h>
 #import <Foundation/NSNumber.h>
 #import "NSManagedObjectSet.h"
 #import "NSManagedObjectSetEnumerator.h"
@@ -34,6 +36,8 @@ static Class F27AttributeValueClass(NSAttributeType type) {
     case NSDoubleAttributeType:
     case NSFloatAttributeType:
     case NSBooleanAttributeType: return [NSNumber class];
+    case NSUUIDAttributeType: return [NSUUID class];
+    case NSURIAttributeType: return [NSURL class];
     default: return Nil;
    }
 }

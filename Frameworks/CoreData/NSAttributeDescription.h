@@ -6,6 +6,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSPropertyDescription.h>
+#import <Foundation/NSData.h>
 
 typedef enum {
     NSUndefinedAttributeType = 0,
@@ -19,7 +20,10 @@ typedef enum {
     NSBooleanAttributeType = 800,
     NSDateAttributeType = 900,
     NSBinaryDataAttributeType = 1000,
-    NSTransformableAttributeType = 1800
+    NSUUIDAttributeType = 1100,
+    NSURIAttributeType = 1200,
+    NSTransformableAttributeType = 1800,
+    NSObjectIDAttributeType = 2000
 } NSAttributeType;
 
 @interface NSAttributeDescription : NSPropertyDescription {
@@ -27,9 +31,22 @@ typedef enum {
     NSString *_valueClassName;
     id _defaultValue;
     NSString *_valueTransformerName;
+    BOOL _preservesValueInHistoryOnDeletion;
+    BOOL _allowsExternalBinaryDataStorage;
+    BOOL _allowsCloudEncryption;
 }
 
 - (NSString *)attributeValueClassName;
+- (void)setAttributeValueClassName:(NSString *)value;
+- (NSData *)versionHash;
+- (NSString *)valueTransformerName;
+- (void)setValueTransformerName:(NSString *)value;
+- (BOOL)preservesValueInHistoryOnDeletion;
+- (void)setPreservesValueInHistoryOnDeletion:(BOOL)value;
+- (BOOL)allowsExternalBinaryDataStorage;
+- (void)setAllowsExternalBinaryDataStorage:(BOOL)value;
+- (BOOL)allowsCloudEncryption;
+- (void)setAllowsCloudEncryption:(BOOL)value;
 
 - (NSAttributeType)attributeType;
 - (id)defaultValue;
