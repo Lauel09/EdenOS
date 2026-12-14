@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C48 gate PASS: CORPUS-CLI-100 (100 unmodified macOS arm64 CLI binaries, 139 deterministic cases LC_ALL=C, guest output matches the committed host golden case by case: SUMMARY pass=139 diff=0 missing=0 total=139; guest harness guest-run/extract/reqgen/guest-compare added; warmvm agent now resets SIGPIPE/SIGHUP in the exec child so pipelines such as yes|head behave)
+
 ## 2026-12-14 — C46 gate PASS: libc++/libc++abi/libunwind runtime parity (one host-differential arm64 probe: exceptions across frames, rethrow, nested, exception_ptr, foreign _Unwind exception, noexcept terminate, throw-in-dtor, personality; RTTI dynamic_cast cross-casts and typeid names; terminate_handler; __cxa_* incl. atexit LIFO; sized/aligned/nothrow new and OOM handler; containers, iostream, ranges, threads, _Unwind_Backtrace; 89/89 lines host-identical, 0 variants; libunwind now exports the 2 host .tbd symbols via libunwind-glue.c, export audit missing=0)
 
 ## 2026-12-14 — F19 gate PASS: CF/Foundation breadth 3 (f19-cf differential probes 4/4 against committed host goldens: CF re-exports the 88 ObjC classes Foundation defines, so binaries binding NSDictionary/NSArray to the CF ordinal launch; CF weighted missing 2083 -> 70; +[NSLocale localeWithLocaleIdentifier:] implemented from NSLocale.h; hyphenation symbols exist and report unavailable via EDEN_UNIMPL_LOG, en_US pattern data remains a documented divergence)
