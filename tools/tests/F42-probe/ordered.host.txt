@@ -1,0 +1,18 @@
+chg.ins.type|0
+chg.ins.index|1
+chg.ins.object|b
+chg.ins.assoc|9223372036854775807
+chg.mov.assoc|0
+chg.rem.type|1
+diff.hasChanges|YES
+diff.insertions|[0 idx=1 obj=b assoc=9223372036854775807]
+diff.removals|[1 idx=2 obj=c assoc=9223372036854775807]
+diff.empty.hasChanges|NO
+diff.empty.insertions|
+d2.insertions|[0 idx=0 obj=x assoc=9223372036854775807]
+d2.removals|[1 idx=2 obj=y assoc=9223372036854775807]
+d2.inverse.insertions|[0 idx=2 obj=y assoc=9223372036854775807]
+d2.inverse.removals|[1 idx=0 obj=x assoc=9223372036854775807]
+d2.transformed.insertions|[0 idx=0 obj=X assoc=9223372036854775807]
+d2.transformed.removals|[1 idx=2 obj=Y assoc=9223372036854775807]
+d2.enumerated|(1,2,y)(0,0,x)

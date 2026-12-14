@@ -95,6 +95,16 @@ SRCS = 	NSFormatter.m \
 	NSCache.m \
 	NSConstantKeys.m \
 	NSByteCountFormatter.m \
+	NSQuantityFormatters.m \
+	NSListFormatter.m \
+	NSRelativeDateTimeFormatter.m \
+	NSMeasurementFormatter.m \
+	NSPersonNameComponents.m \
+	NSPersonNameComponentsFormatter.m \
+	NSOrderedCollectionChange.m \
+	NSOrderedCollectionDifference.m \
+	NSMorphology.m \
+	NSInflectionRule.m \
 	NSISO8601DateFormatter.m \
 	NSProgress.m \
 	NSUserActivity.m \

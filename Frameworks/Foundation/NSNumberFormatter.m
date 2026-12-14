@@ -515,7 +515,7 @@ static void extractFormat(NSString *format,
    if(v)
     return [v unsignedIntValue];
    if(_numberStyle==NSNumberFormatterDecimalStyle)
-    return 6;
+    return 3;
    if(_numberStyle==NSNumberFormatterCurrencyStyle||_numberStyle==NSNumberFormatterCurrencyISOCodeStyle||_numberStyle==NSNumberFormatterCurrencyPluralStyle||_numberStyle==NSNumberFormatterCurrencyAccountingStyle)
     return 2;
    return 0;

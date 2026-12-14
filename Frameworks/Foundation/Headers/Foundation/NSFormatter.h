@@ -10,6 +10,24 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSAttributedString, NSDictionary;
 
+typedef NSInteger NSFormattingContext;
+enum {
+    NSFormattingContextUnknown = 0,
+    NSFormattingContextDynamic = 1,
+    NSFormattingContextStandalone = 2,
+    NSFormattingContextListItem = 3,
+    NSFormattingContextBeginningOfSentence = 4,
+    NSFormattingContextMiddleOfSentence = 5
+};
+
+typedef NSInteger NSFormattingUnitStyle;
+enum {
+    NSFormattingUnitStyleShort = 1,
+    NSFormattingUnitStyleMedium,
+    NSFormattingUnitStyleLong
+};
+
+
 @interface NSFormatter : NSObject <NSCoding>
 
 - (BOOL)isPartialStringValid:(NSString *)partial newEditingString:(NSString **)editing errorDescription:(NSString **)error;

@@ -10,6 +10,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSProcessInfo.h>
+#import <Foundation/NSNumber.h>
 
 #include <locale.h>
 
@@ -33,9 +35,20 @@ static NSLocale *_sharedCurrentLocale = nil;
 +currentLocale {
    if (_sharedCurrentLocale == nil)
    {
-      NSString *localeIdentifier;
-      
-      if([self respondsToSelector:@selector(_platformCurrentLocaleIdentifier)])
+      NSString *localeIdentifier=nil;
+      NSArray *arguments=[[NSProcessInfo processInfo] arguments];
+      NSUInteger i, count=[arguments count];
+      id appleLocale=nil;
+
+      /* -AppleLocale <id> overrides, as the defaults argument domain does on
+         the host; reading NSUserDefaults here would recurse through its init. */
+      for(i=0;i+1<count;i++)
+       if([[arguments objectAtIndex:i] isEqualToString:@"-AppleLocale"])
+        appleLocale=[arguments objectAtIndex:i+1];
+
+      if([appleLocale isKindOfClass:[NSString class]] && [appleLocale length]>0)
+       localeIdentifier=appleLocale;
+      else if([self respondsToSelector:@selector(_platformCurrentLocaleIdentifier)])
        localeIdentifier=[self performSelector:@selector(_platformCurrentLocaleIdentifier)];
       else
        localeIdentifier=@"en_US";
@@ -154,6 +167,16 @@ static NSLocale *_sharedCurrentLocale = nil;
 		
 		// Restore the initial locale
 		setlocale(LC_ALL, currentLocale);
+	}
+	if ([identifier hasPrefix:@"en_US"]) {
+		if ([localeInfo objectForKey:NSLocaleDecimalSeparator] == nil)
+			[localeInfo setObject:@"." forKey:NSLocaleDecimalSeparator];
+		if ([localeInfo objectForKey:NSLocaleGroupingSeparator] == nil)
+			[localeInfo setObject:@"," forKey:NSLocaleGroupingSeparator];
+		if ([localeInfo objectForKey:NSLocaleCurrencySymbol] == nil)
+			[localeInfo setObject:@"$" forKey:NSLocaleCurrencySymbol];
+		if ([localeInfo objectForKey:NSLocaleUsesMetricSystem] == nil)
+			[localeInfo setObject:[NSNumber numberWithBool:NO] forKey:NSLocaleUsesMetricSystem];
 	}
 	_locale = [[NSDictionary allocWithZone:NULL] initWithDictionary:localeInfo];
 	return self;

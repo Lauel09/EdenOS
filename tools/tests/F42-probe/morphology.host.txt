@@ -1,0 +1,62 @@
+locale.current|en_US
+morph.default|g=0 p=0 n=0 c=0 d=0 pe=0 pr=0 de=0 u=1
+morph.set|g=1 p=2 n=3 c=3 d=2 pe=3 pr=1 de=2 u=0
+morph.copy|g=1 p=2 n=3 c=3 d=2 pe=3 pr=1 de=2 u=0
+morph.equal.default|NO
+morph.equal.copy|YES
+morph.equal.self|YES
+morph.hash.copy|YES
+morph.desc.default|<NSMorphology: 0xADDR> { grammaticalGender = NotSet, number = NotSet, partOfSpeech = NotSet, case = NotSet, definiteness = NotSet, determination = NotSet, grammaticalPerson = NotSet, pronounType = NotSet, customPronouns = (null) }
+morph.desc.set|<NSMorphology: 0xADDR> { grammaticalGender = Feminine, number = Plural, partOfSpeech = Pronoun, case = Dative, definiteness = Definite, determination = Dependent, grammaticalPerson = Third, pronounType = Personal, customPronouns = (null) }
+morph.copy.independent|g=1 p=2 n=3 c=3 d=2 pe=3 pr=1 de=2 u=0
+morph.user.class|NSMorphology
+morph.user.morph|g=0 p=0 n=0 c=0 d=0 pe=0 pr=0 de=0 u=1
+pronoun.pronoun|she
+pronoun.morph|g=1 p=2 n=3 c=3 d=2 pe=3 pr=1 de=2 u=0
+pronoun.dep|<nil>
+pronoun.desc|<NSMorphologyPronoun: 0xADDR>
+pronoun2.dep|g=1 p=2 n=3 c=3 d=2 pe=3 pr=1 de=2 u=0
+cpron.supported.en|YES
+cpron.keys.en|subjectForm,objectForm,possessiveForm,possessiveAdjectiveForm,reflexiveForm
+cpron.supported.en_US|YES
+cpron.keys.en_US|subjectForm,objectForm,possessiveForm,possessiveAdjectiveForm,reflexiveForm
+cpron.supported.es|NO
+cpron.keys.es|
+cpron.supported.fr|NO
+cpron.keys.fr|
+cpron.supported.de|NO
+cpron.keys.de|
+cpron.supported.ja|NO
+cpron.keys.ja|
+cpron.supported.xx|NO
+cpron.keys.xx|
+cpron.supported.|NO
+cpron.keys.|
+cpron.subject|they
+cpron.reflexive|themself
+cpron.desc|<NSMorphologyCustomPronoun: 0xADDR> { subject: 'they', object: 'them', possessive: 'theirs', possessive adjective: 'their', reflexive: 'themself' }
+setcp.en.ok|YES
+setcp.en.err|<nil>
+getcp.en|they,them,theirs,their,themself
+getcp.es|<nil>
+setcp.xx.ok|NO
+setcp.xx.err|NSCocoaErrorDomain/1024/The value \u201cself\u201d is invalid.
+setcp.nil.ok|YES
+getcp.en.after.nil|<nil>
+inflect.can.en|YES
+inflect.can.en_US|YES
+inflect.can.es|YES
+inflect.can.fr|YES
+inflect.can.de|YES
+inflect.can.ja|NO
+inflect.can.xx|NO
+inflect.can.|NO
+inflect.can.english|NO
+inflect.can.pref|YES
+inflect.auto.class|_NSInflectionRuleAutomatic
+inflect.auto.desc|<_NSInflectionRuleAutomatic: 0xADDR> (automatic inflection rule)
+inflect.explicit.morph|g=1 p=2 n=3 c=3 d=2 pe=3 pr=1 de=2 u=0
+inflect.explicit.desc|<NSInflectionRuleExplicit: 0xADDR> { morphology = <NSMorphology: 0xADDR> { grammaticalGender = Feminine, number = Plural, partOfSpeech = Pronoun, case = Dative, definiteness = Definite, determination = Dependent, grammaticalPerson = Third, pronounType = Personal, customPronouns = (null) } }
+inflect.explicit.equal.same|YES
+inflect.explicit.equal.diff|NO
+inflect.auto.copy|YES

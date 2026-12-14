@@ -1,0 +1,338 @@
+locale.current|en_US
+locale.en_US.decimal|.
+locale.en_US.grouping|,
+locale.en_US.currency|$
+locale.en_US.metric|0
+energy.default.numberStyle|1
+energy.default.unitStyle|medium
+energy.default.food|NO
+energy.J.short.value|1,234.5J
+energy.J.short.unit|J
+energy.J.medium.value|1,234.5 J
+energy.J.medium.unit|J
+energy.J.long.value|1,234.5 joules
+energy.J.long.unit|joules
+energy.kJ.short.value|1,234.5kJ
+energy.kJ.short.unit|kJ
+energy.kJ.medium.value|1,234.5 kJ
+energy.kJ.medium.unit|kJ
+energy.kJ.long.value|1,234.5 kilojoules
+energy.kJ.long.unit|kilojoules
+energy.cal.short.value|1,234.5cal
+energy.cal.short.unit|cal
+energy.cal.medium.value|1,234.5 cal
+energy.cal.medium.unit|cal
+energy.cal.long.value|1,234.5 calories
+energy.cal.long.unit|calories
+energy.kcal.short.value|1,234.5kcal
+energy.kcal.short.unit|kcal
+energy.kcal.medium.value|1,234.5 kcal
+energy.kcal.medium.unit|kcal
+energy.kcal.long.value|1,234.5 kilocalories
+energy.kcal.long.unit|kilocalories
+energy.food.kcal|250 Cal
+energy.food.kcal.short|250Cal
+energy.food.kcal.long|250 Calories
+energy.joules.0|0 kcal
+energy.joules.1|0.239 cal
+energy.joules.1.5|0.359 cal
+energy.joules.1000|239.006 cal
+energy.joules.4184|1,000 cal
+energy.joules.12345.6|2.951 kcal
+energy.joules.-3|-0.001 kcal
+energy.joules.0.1|0.024 cal
+energy.joules.0.5|0.12 cal
+energy.joules.4183|999.761 cal
+energy.joules.4185|1 kcal
+energy.joules.8367|2 kcal
+energy.joules.8368|2 kcal
+energy.joules.20000|4.78 kcal
+energy.joules.100000|23.901 kcal
+energy.joules.-1|-0 kcal
+energy.joules.-4184|-1 kcal
+energy.joules.-4185|-1 kcal
+energy.joules.0.999|0.239 cal
+energy.joules.4184.5|1 kcal
+energy.joules.usedUnit|cal
+energy.joules.usedUnit.value|1793
+energy.parse.ok|NO
+energy.parse.obj|<nil>
+energy.parse.bad.ok|NO
+energy.parse.bad.err|<nil>
+length.default.numberStyle|1
+length.default.unitStyle|medium
+length.default.height|NO
+length.mm.short.value|1,234.5mm
+length.mm.short.unit|mm
+length.mm.medium.value|1,234.5 mm
+length.mm.medium.unit|mm
+length.mm.long.value|1,234.5 millimeters
+length.mm.long.unit|millimeters
+length.cm.short.value|1,234.5cm
+length.cm.short.unit|cm
+length.cm.medium.value|1,234.5 cm
+length.cm.medium.unit|cm
+length.cm.long.value|1,234.5 centimeters
+length.cm.long.unit|centimeters
+length.m.short.value|1,234.5m
+length.m.short.unit|m
+length.m.medium.value|1,234.5 m
+length.m.medium.unit|m
+length.m.long.value|1,234.5 meters
+length.m.long.unit|meters
+length.km.short.value|1,234.5km
+length.km.short.unit|km
+length.km.medium.value|1,234.5 km
+length.km.medium.unit|km
+length.km.long.value|1,234.5 kilometers
+length.km.long.unit|kilometers
+length.in.short.value|1,234.5\u2033
+length.in.short.unit|\u2033
+length.in.medium.value|1,234.5 in
+length.in.medium.unit|in
+length.in.long.value|1,234.5 inches
+length.in.long.unit|inches
+length.ft.short.value|1,234.5\u2032
+length.ft.short.unit|\u2032
+length.ft.medium.value|1,234.5 ft
+length.ft.medium.unit|ft
+length.ft.long.value|1,234.5 feet
+length.ft.long.unit|feet
+length.yd.short.value|1,234.5yd
+length.yd.short.unit|yd
+length.yd.medium.value|1,234.5 yd
+length.yd.medium.unit|yd
+length.yd.long.value|1,234.5 yards
+length.yd.long.unit|yards
+length.mi.short.value|1,234.5mi
+length.mi.short.unit|mi
+length.mi.medium.value|1,234.5 mi
+length.mi.medium.unit|mi
+length.mi.long.value|1,234.5 miles
+length.mi.long.unit|miles
+length.height.short|6\u2032 0.047\u2033
+length.height.medium|6 ft, 0.047 in
+length.height.long|6 feet, 0.047 inches
+length.height.meters15|4 ft, 11.055 in
+length.height.meters20|6 ft, 6.74 in
+length.meters.0|0 yd
+length.meters.0.001|0.039 in
+length.meters.1|1.094 yd
+length.meters.1.5|1.64 yd
+length.meters.1000|1,093.6 yd
+length.meters.12345.7|7.671 mi
+length.meters.-3|-0.002 mi
+length.meters.0.01|0.394 in
+length.meters.0.1|3.937 in
+length.meters.0.3|11.811 in
+length.meters.0.9|2.953 ft
+length.meters.0.9144|3 ft
+length.meters.0.9145|1 yd
+length.meters.100|109.36 yd
+length.meters.1609|1,759.602 yd
+length.meters.1609.34|1,759.979 yd
+length.meters.1609.4|1 mi
+length.meters.5000|3.107 mi
+length.meters.0.3047|11.996 in
+length.meters.0.3048|1 ft
+length.meters.0.3049|1 ft
+length.meters.0.9143|3 ft
+length.meters.1609.34|1,759.978 yd
+length.meters.1609.35|1,759.98 yd
+length.meters.0.0001|0.004 in
+length.meters.-0.001|-0 mi
+length.meters.-0.1|-0 mi
+length.meters.-1|-0.001 mi
+length.meters.-0.9|-0.001 mi
+length.meters.-1609|-1 mi
+length.meters.-1609.4|-1 mi
+length.meters.-5000|-3.107 mi
+length.meters.1609.35|1 mi
+length.meters.1609.36|1 mi
+length.meters.1609.37|1 mi
+length.meters.1609.38|1 mi
+length.meters.1609.39|1 mi
+length.meters.914.4|999.988 yd
+length.meters.1600|1,749.76 yd
+length.meters.usedUnit|mi
+length.meters.usedUnit.value|1284
+length.parse.ok|NO
+length.parse.obj|<nil>
+mass.default.numberStyle|1
+mass.default.unitStyle|medium
+mass.default.person|NO
+mass.g.short.value|1,234.5g
+mass.g.short.unit|g
+mass.g.medium.value|1,234.5 g
+mass.g.medium.unit|g
+mass.g.long.value|1,234.5 grams
+mass.g.long.unit|grams
+mass.kg.short.value|1,234.5kg
+mass.kg.short.unit|kg
+mass.kg.medium.value|1,234.5 kg
+mass.kg.medium.unit|kg
+mass.kg.long.value|1,234.5 kilograms
+mass.kg.long.unit|kilograms
+mass.oz.short.value|1,234.5oz
+mass.oz.short.unit|oz
+mass.oz.medium.value|1,234.5 oz
+mass.oz.medium.unit|oz
+mass.oz.long.value|1,234.5 ounces
+mass.oz.long.unit|ounces
+mass.lb.short.value|1,234.5#
+mass.lb.short.unit|lb
+mass.lb.medium.value|1,234.5 lb
+mass.lb.medium.unit|lb
+mass.lb.long.value|1,234.5 pounds
+mass.lb.long.unit|pounds
+mass.st.short.value|1,234st 7#
+mass.st.short.unit|st
+mass.st.medium.value|1,234 st, 7 lb
+mass.st.medium.unit|st
+mass.st.long.value|1,234 stones, 7 pounds
+mass.st.long.unit|stone
+mass.person.short|159.835#
+mass.person.medium|159.835 lb
+mass.person.long|159.835 pounds
+mass.person.kg50|110.231 lb
+mass.kg.0|0 lb
+mass.kg.0.001|0.035 oz
+mass.kg.1|2.205 lb
+mass.kg.1.5|3.307 lb
+mass.kg.72.5|159.835 lb
+mass.kg.12345.7|27,217.561 lb
+mass.kg.-3|-6.614 lb
+mass.kg.0.01|0.353 oz
+mass.kg.0.1|3.527 oz
+mass.kg.0.2|7.055 oz
+mass.kg.0.28|9.877 oz
+mass.kg.0.283|9.983 oz
+mass.kg.0.3|10.582 oz
+mass.kg.1000|2,204.623 lb
+mass.kg.0.4535|15.997 oz
+mass.kg.0.453592|16 oz
+mass.kg.0.4536|1 lb
+mass.kg.0.5|1.102 lb
+mass.kg.-0.1|-0.22 lb
+mass.kg.-0.001|-0.002 lb
+mass.kg.0.0001|0.004 oz
+mass.kg.usedUnit|lb
+mass.kg.usedUnit.value|1538
+list.default.locale|en_US
+list.join.0|
+list.join.1|a
+list.join.2|a and b
+list.join.3|a, b, and c
+list.join.4|a, b, c, and d
+list.items.0|
+list.items.1|a
+list.items.2|a and b
+list.items.3|a, b, and c
+list.items.4|a, b, c, and d
+list.obj.array|x and y
+list.obj.string|<nil>
+list.items.numbers|1, 2, and 3.5
+rel.default.dateTimeStyle|0
+rel.default.unitsStyle|0
+rel.default.locale|en_US
+rel.ds0.c0|1 day ago
+rel.ds0.c1|2 days ago
+rel.ds0.c2|in 1 day
+rel.ds0.c3|in 2 weeks
+rel.ds0.c4|3 hours ago
+rel.ds0.c5|in 5 minutes
+rel.ds0.c6|1 month ago
+rel.ds0.c7|in 1 year
+rel.ds0.c8|in 30 seconds
+rel.ds1.c0|yesterday
+rel.ds1.c1|2 days ago
+rel.ds1.c2|tomorrow
+rel.ds1.c3|in 2 weeks
+rel.ds1.c4|3 hours ago
+rel.ds1.c5|in 5 minutes
+rel.ds1.c6|last month
+rel.ds1.c7|next year
+rel.ds1.c8|in 30 seconds
+rel.us0.day|2 days ago
+rel.us0.hour|3 hours ago
+rel.us1.day|two days ago
+rel.us1.hour|three hours ago
+rel.us2.day|2 days ago
+rel.us2.hour|3 hr. ago
+rel.us3.day|2d ago
+rel.us3.hour|3h ago
+rel.us0.year.1|1 year ago
+rel.us0.year.2|2 years ago
+rel.us0.month.1|1 month ago
+rel.us0.month.2|2 months ago
+rel.us0.week.1|1 week ago
+rel.us0.week.2|2 weeks ago
+rel.us0.day.1|1 day ago
+rel.us0.day.2|2 days ago
+rel.us0.hour.1|1 hour ago
+rel.us0.hour.2|2 hours ago
+rel.us0.minute.1|1 minute ago
+rel.us0.minute.2|2 minutes ago
+rel.us0.second.1|1 second ago
+rel.us0.second.2|2 seconds ago
+rel.us1.year.1|one year ago
+rel.us1.year.2|two years ago
+rel.us1.month.1|one month ago
+rel.us1.month.2|two months ago
+rel.us1.week.1|one week ago
+rel.us1.week.2|two weeks ago
+rel.us1.day.1|one day ago
+rel.us1.day.2|two days ago
+rel.us1.hour.1|one hour ago
+rel.us1.hour.2|two hours ago
+rel.us1.minute.1|one minute ago
+rel.us1.minute.2|two minutes ago
+rel.us1.second.1|one second ago
+rel.us1.second.2|two seconds ago
+rel.us2.year.1|1 yr. ago
+rel.us2.year.2|2 yr. ago
+rel.us2.month.1|1 mo. ago
+rel.us2.month.2|2 mo. ago
+rel.us2.week.1|1 wk. ago
+rel.us2.week.2|2 wk. ago
+rel.us2.day.1|1 day ago
+rel.us2.day.2|2 days ago
+rel.us2.hour.1|1 hr. ago
+rel.us2.hour.2|2 hr. ago
+rel.us2.minute.1|1 min. ago
+rel.us2.minute.2|2 min. ago
+rel.us2.second.1|1 sec. ago
+rel.us2.second.2|2 sec. ago
+rel.us3.year.1|1y ago
+rel.us3.year.2|2y ago
+rel.us3.month.1|1mo ago
+rel.us3.month.2|2mo ago
+rel.us3.week.1|1w ago
+rel.us3.week.2|2w ago
+rel.us3.day.1|1d ago
+rel.us3.day.2|2d ago
+rel.us3.hour.1|1h ago
+rel.us3.hour.2|2h ago
+rel.us3.minute.1|1m ago
+rel.us3.minute.2|2m ago
+rel.us3.second.1|1s ago
+rel.us3.second.2|2s ago
+rel.named.year.-1|last year
+rel.named.year.1|next year
+rel.named.month.-1|last month
+rel.named.month.1|next month
+rel.named.week.-1|last week
+rel.named.week.1|next week
+rel.named.day.-1|yesterday
+rel.named.day.1|tomorrow
+rel.named.hour.-1|1 hour ago
+rel.named.hour.1|in 1 hour
+rel.named.minute.-1|1 minute ago
+rel.named.minute.1|in 1 minute
+rel.named.second.-1|1 second ago
+rel.named.second.1|in 1 second
+rel.interval.-3600|1 hour ago
+rel.interval.7200|in 2 hours
+rel.interval.-691200|1 week ago
+rel.interval.0|in 0 seconds
+rel.interval.90|in 1 minute
