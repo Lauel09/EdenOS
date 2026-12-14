@@ -1,5 +1,6 @@
 # Changelog
 
+## 2026-12-14 — C97 gate PASS: libSystem residual (kernel/c/darwin/malloc; 95-check probe, 92 matched + 3 variants)
 ## 2026-12-14 — B39 gate PASS: Homebrew breadth 3 (git bottle, from-source needs, doctor triage; cold PASS 14/14)
 ## 2026-12-14 — F42 gate PASS: Foundation breadth 3 (formatters/locale; Foundation promoted)
 ## 2026-12-14 — B35 gate PASS: Security breadth (SecTrust/X509/TLS surface; cold PASS)

@@ -70,11 +70,5 @@ ${.OBJDIR}/lib${LIB}.dylib: headers lib${LIB}.a
 headers:
 	mkdir -p ${RAVYN_SDKROOT}/usr/local/include/os
 	cp -f ${.CURDIR}/h/*.h ${RAVYN_SDKROOT}/usr/local/include/os/
-.for path in ${RAVYN_SDKROOT} ${SYSROOT_DIR}
-	mkdir -p ${path}/System/Library/CoreServices
-	cp -f ${.CURDIR}/AppleFactoryVariant.plist \
-	  ${.CURDIR}/AppleInternalVariant.plist \
-	  ${path}/System/Library/CoreServices/
-.endfor
 
 .include <bsd.lib.mk>

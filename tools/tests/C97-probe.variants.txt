@@ -1,0 +1,4 @@
+# C97 variants: expected guest differences, one "name=value<TAB>reason" line.
+c.utimens=0,1100000000,0,0,1	# HFS+ root stores timestamps with 1s granularity; host APFS keeps ns
+m.memalign=0,1,1,1,0	# imported libmalloc leaves errno alone in posix_memalign (POSIX); host libmalloc leaks ENOMEM
+m.size.1000=1008	# imported libmalloc small size-class table rounds 1000 to 1008; host rounds to 1024
