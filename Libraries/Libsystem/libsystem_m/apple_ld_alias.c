@@ -61,3 +61,5 @@ __strong_reference(ilogb, ilogbl);
 __strong_reference(llrint, llrintl);
 __strong_reference(lrint, lrintl);
 __strong_reference(modf, modfl);
+__strong_reference(lround, lroundl);
+__strong_reference(llround, llroundl);
