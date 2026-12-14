@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C49 gate PASS: libresolv + resolver API (host-golden differential probe, 103 checks 103 matched 0 variants: res_init/res_query/res_mkquery/res_send packet roundtrip, ns_name/ns_parse wire-format edge cases, res_debug formatting, resolver-config parsing; resolv.h restored to the SDK surface)
+
 ## 2026-12-14 — F23 gate PASS: CoreData breadth (host-golden differential probe, 73 checks 0 diffs: model/entity/property descriptions with subentity inheritance, coordinator + in-memory and SQLite stores over vendored sqlite 3.46.0, context insert/fetch(predicate,sort,limit,offset)/save/rollback, fetch-request roundtrip, class metadata; arm64 isa and committed-values cache fixes; NSSQLitePersistentStore open/save/close/reopen verified)
 
 ## 2026-12-14 — C53 gate PASS: libsystem_m math parity (host SDK audit 444 exports, 0 missing after c53_libm.c: 94 __simd_* vector entry points, 13 _Float16 scalars (exhaustive 65536 inputs, host-identical), 9 __invert_* matrix inversions, matrix_identity_* constants, __cos_d2/__sin_d2/__cos_f4/__sin_f4, __Libm_version; guest differential gate 1/1 warm PASS)

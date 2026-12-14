@@ -98,6 +98,7 @@ struct __res_state; /* forward */
 
 __BEGIN_DECLS
 void __h_errno_set(struct __res_state *res, int err);
+struct __res_state *__res_state(void);
 __END_DECLS
 
 /*
@@ -351,8 +352,16 @@ __END_DECLS
  *
  */
 #define res_sym res_9_sym
+#define __p_key_syms __res_9_p_key_syms
+#define __p_cert_syms __res_9_p_cert_syms
+#define __p_class_syms __res_9_p_class_syms
 #define __p_type_syms __res_9_p_type_syms
+#define __p_rcode_syms __res_9_p_rcode_syms
+extern const struct res_sym __p_key_syms[];
+extern const struct res_sym __p_cert_syms[];
+extern const struct res_sym __p_class_syms[];
 extern const struct res_sym __p_type_syms[];
+extern const struct res_sym __p_rcode_syms[];
 #endif /* SHARED_LIBBIND */
 
 #define b64_ntop					res_9_b64_ntop
@@ -401,6 +410,11 @@ extern const struct res_sym __p_type_syms[];
 #define sym_ntos					res_9_sym_ntos
 #define sym_ston					res_9_sym_ston
 #define res_nopt					res_9_nopt
+#define res_nopt_rdata				res_9_nopt_rdata
+#define res_nrandomid				res_9_nrandomid
+#define ns_name_pton2				res_9_ns_name_pton2
+#define ns_name_unpack2				res_9_ns_name_unpack2
+#define ns_parserr2				res_9_ns_parserr2
 #define res_ndestroy				res_9_ndestroy
 #define res_nametoclass			res_9_nametoclass
 #define res_nametotype			res_9_nametotype
@@ -443,6 +457,7 @@ int		dn_count_labels __P((const char *));
 int		dn_comp __P((const char *, u_char *, int, u_char **, u_char **));
 int		dn_expand __P((const u_char *, const u_char *, const u_char *, char *, int));
 u_int		res_randomid __P((void));
+u_int		res_nrandomid __P((res_state));
 int		res_nameinquery __P((const char *, int, int, const u_char *, const u_char *));
 int		res_queriesmatch __P((const u_char *, const u_char *, const u_char *, const u_char *));
 const char * p_section __P((int section, int opcode));
@@ -463,6 +478,8 @@ int		res_findzonecut __P((res_state, const char *, ns_class, int, char *, size_t
 int		res_findzonecut2 __P((res_state, const char *, ns_class, int, char *, size_t, union res_sockaddr_union *, int));
 void		res_nclose __P((res_state));
 int		res_nopt __P((res_state, int, u_char *, int, int));
+int		res_nopt_rdata __P((res_state, int, u_char *, int, u_char *,
+				   u_short, u_short, u_char *));
 int		__res_vinit __P((res_state, int));
 void		res_destroyservicelist __P((void));
 const char *	res_servicename __P((u_int16_t port, const char *proto));

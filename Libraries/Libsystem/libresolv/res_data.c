@@ -73,6 +73,12 @@ __h_errno_set(struct __res_state *res, int err)
 	h_errno = res->res_h_errno = err;
 }
 
+struct __res_state *
+__res_state(void)
+{
+	return (&_res);
+}
+
 void
 res_client_close(res_state res)
 {

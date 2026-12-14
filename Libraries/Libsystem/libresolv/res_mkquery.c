@@ -268,4 +268,51 @@ res_nopt(statp, n0, buf, buflen, anslen)
 
 	return cp - buf;
 }
+
+/*
+ * Construct variable data (RDATA) block for OPT pseudo-RR, append it
+ * to the buffer, then update the RDLEN field (previously set to zero by
+ * res_nopt()) with the new RDATA length.
+ */
+int
+res_nopt_rdata(statp, n0, buf, buflen, rdata, code, len, data)
+	res_state statp;
+	int n0;			/* current offset in buffer */
+	u_char *buf;		/* buffer to put query */
+	int buflen;		/* size of buffer */
+	u_char *rdata;		/* ptr to start of opt rdata */
+	u_short code;		/* OPTION-CODE */
+	u_short len;		/* OPTION-LENGTH */
+	u_char *data;		/* OPTION-DATA */
+{
+	register u_char *cp, *ep;
+
+#ifdef DEBUG
+	if ((statp->options & RES_DEBUG) != 0)
+		printf(";; res_nopt_rdata()\n");
+#endif
+
+	cp = buf + n0;
+	ep = buf + buflen;
+
+	if ((ep - cp) < (4 + len))
+		return (-1);
+
+	if (rdata < (buf + 2) || rdata >= ep)
+		return (-1);
+
+	ns_put16(code, cp);
+	cp += NS_INT16SZ;
+
+	ns_put16(len, cp);
+	cp += NS_INT16SZ;
+
+	memcpy(cp, data, len);
+	cp += len;
+
+	len = cp - rdata;
+	ns_put16(len, rdata - 2);	/* Update RDLEN field */
+
+	return (int)(cp - buf);
+}
 #endif

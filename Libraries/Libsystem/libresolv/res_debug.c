@@ -364,15 +364,33 @@ p_fqname(const u_char *cp, const u_char *msg, FILE *file) {
  * that ns_c_any is a qclass but not a class.  (You can ask for records of class
  * ns_c_any, but you can't have any records of that class in the database.)
  */
-static
-const struct res_sym __res_p_class_syms[] = {
-	{ns_c_in,		"IN",		(char *)0},
-	{ns_c_chaos,	"CHAOS",	(char *)0},
-	{ns_c_hs,		"HS",		(char *)0},
-	{ns_c_hs,		"HESIOD",	(char *)0},
-	{ns_c_any,		"ANY",		(char *)0},
-	{ns_c_none,	"NONE",		(char *)0},
-	{ns_c_in, 		(char *)0,	(char *)0}
+const struct res_sym __p_class_syms[] = {
+	{1,	"IN",	(char *)0},
+	{3,	"CH",	(char *)0},
+	{3,	"CHAOS",	(char *)0},
+	{4,	"HS",	(char *)0},
+	{4,	"HESIOD",	(char *)0},
+	{255,	"ANY",	(char *)0},
+	{254,	"NONE",	(char *)0},
+	{0,		(char *)0,	(char *)0}
+};
+
+const struct res_sym __p_cert_syms[] = {
+	{1,	"PKIX",	"PKIX (X.509v3) Certificate"},
+	{2,	"SPKI",	"SPKI certificate"},
+	{3,	"PGP",	"PGP certificate"},
+	{253,	"URL",	"URL Private"},
+	{254,	"OID",	"OID Private"},
+	{0,		(char *)0,	(char *)0}
+};
+
+const struct res_sym __p_key_syms[] = {
+	{1,	"RSA",	"RSA KEY with MD5 hash"},
+	{2,	"DH",	"Diffie Hellman"},
+	{3,	"DSA",	"Digital Signature Algorithm"},
+	{253,	"EXPIREONLY",	"No algorithm"},
+	{254,	"PRIVATE",	"Algorithm obtained from OID"},
+	{0,		(char *)0,	(char *)0}
 };
 
 /*
@@ -406,79 +424,97 @@ const struct res_sym __res_p_update_section_syms[] = {
  * T_ANY, but you can't have any records of that type in the database.)
  */
 const struct res_sym __p_type_syms[] = {
-	{ns_t_a,	"A",		"address"},
-	{ns_t_ns,	"NS",		"name server"},
-	{ns_t_md,	"MD",		"mail destination (deprecated)"},
-	{ns_t_mf,	"MF",		"mail forwarder (deprecated)"},
-	{ns_t_cname,	"CNAME",	"canonical name"},
-	{ns_t_soa,	"SOA",		"start of authority"},
-	{ns_t_mb,	"MB",		"mailbox"},
-	{ns_t_mg,	"MG",		"mail group member"},
-	{ns_t_mr,	"MR",		"mail rename"},
-	{ns_t_null,	"NULL",		"null"},
-	{ns_t_wks,	"WKS",		"well-known service (deprecated)"},
-	{ns_t_ptr,	"PTR",		"domain name pointer"},
-	{ns_t_hinfo,	"HINFO",	"host information"},
-	{ns_t_minfo,	"MINFO",	"mailbox information"},
-	{ns_t_mx,	"MX",		"mail exchanger"},
-	{ns_t_txt,	"TXT",		"text"},
-	{ns_t_rp,	"RP",		"responsible person"},
-	{ns_t_afsdb,	"AFSDB",	"DCE or AFS server"},
-	{ns_t_x25,	"X25",		"X25 address"},
-	{ns_t_isdn,	"ISDN",		"ISDN address"},
-	{ns_t_rt,	"RT",		"router"},
-	{ns_t_nsap,	"NSAP",		"nsap address"},
-	{ns_t_nsap_ptr,	"NSAP_PTR",	"domain name pointer"},
-	{ns_t_sig,	"SIG",		"signature"},
-	{ns_t_key,	"KEY",		"key"},
-	{ns_t_px,	"PX",		"mapping information"},
-	{ns_t_gpos,	"GPOS",		"geographical position (withdrawn)"},
-	{ns_t_aaaa,	"AAAA",		"IPv6 address"},
-	{ns_t_loc,	"LOC",		"location"},
-	{ns_t_nxt,	"NXT",		"next valid name (unimplemented)"},
-	{ns_t_eid,	"EID",		"endpoint identifier (unimplemented)"},
-	{ns_t_nimloc,	"NIMLOC",	"NIMROD locator (unimplemented)"},
-	{ns_t_srv,	"SRV",		"server selection"},
-	{ns_t_atma,	"ATMA",		"ATM address (unimplemented)"},
-	{ns_t_tkey,	"TKEY",		"tkey"},
-	{ns_t_tsig,	"TSIG",		"transaction signature"},
-	{ns_t_ixfr,	"IXFR",		"incremental zone transfer"},
-	{ns_t_axfr,	"AXFR",		"zone transfer"},
-	{ns_t_zxfr,	"ZXFR",		"compressed zone transfer"},
-	{ns_t_mailb,	"MAILB",	"mailbox-related data (deprecated)"},
-	{ns_t_maila,	"MAILA",	"mail agent (deprecated)"},
-	{ns_t_naptr,	"NAPTR",	"URN Naming Authority"},
-	{ns_t_kx,	"KX",		"Key Exchange"},
-	{ns_t_cert,	"CERT",		"Certificate"},
-	{ns_t_a6,	"A6",		"IPv6 Address"},
-	{ns_t_dname,	"DNAME",	"dname"},
-	{ns_t_sink,	"SINK",		"Kitchen Sink (experimental)"},
-	{ns_t_opt,	"OPT",		"EDNS Options"},
-	{ns_t_any,	"ANY",		"\"any\""},
-	{0, 		NULL,		NULL}
+	{1,	"A",	"address"},
+	{2,	"NS",	"name server"},
+	{3,	"MD",	"mail destination (deprecated)"},
+	{4,	"MF",	"mail forwarder (deprecated)"},
+	{5,	"CNAME",	"canonical name"},
+	{6,	"SOA",	"start of authority"},
+	{7,	"MB",	"mailbox"},
+	{8,	"MG",	"mail group member"},
+	{9,	"MR",	"mail rename"},
+	{10,	"NULL",	"null"},
+	{11,	"WKS",	"well-known service (deprecated)"},
+	{12,	"PTR",	"domain name pointer"},
+	{13,	"HINFO",	"host information"},
+	{14,	"MINFO",	"mailbox information"},
+	{15,	"MX",	"mail exchanger"},
+	{16,	"TXT",	"text"},
+	{17,	"RP",	"responsible person"},
+	{18,	"AFSDB",	"DCE or AFS server"},
+	{19,	"X25",	"X25 address"},
+	{20,	"ISDN",	"ISDN address"},
+	{21,	"RT",	"router"},
+	{22,	"NSAP",	"nsap address"},
+	{23,	"NSAP_PTR",	"domain name pointer"},
+	{24,	"SIG",	"signature"},
+	{25,	"KEY",	"key"},
+	{26,	"PX",	"mapping information"},
+	{27,	"GPOS",	"geographical position (withdrawn)"},
+	{28,	"AAAA",	"IPv6 address"},
+	{29,	"LOC",	"location"},
+	{30,	"NXT",	"next valid name (unimplemented)"},
+	{31,	"EID",	"endpoint identifier (unimplemented)"},
+	{32,	"NIMLOC",	"NIMROD locator (unimplemented)"},
+	{33,	"SRV",	"server selection"},
+	{34,	"ATMA",	"ATM address (unimplemented)"},
+	{35,	"NAPTR",	"naptr"},
+	{36,	"KX",	"key exchange"},
+	{37,	"CERT",	"certificate"},
+	{38,	"A",	"IPv6 address (experminental)"},
+	{39,	"DNAME",	"non-terminal redirection"},
+	{41,	"OPT",	"opt"},
+	{42,	"apl",	"apl"},
+	{43,	"DS",	"delegation signer"},
+	{44,	"SSFP",	"SSH fingerprint"},
+	{45,	"IPSECKEY",	"IPSEC key"},
+	{46,	"RRSIG",	"rrsig"},
+	{47,	"NSEC",	"nsec"},
+	{48,	"DNSKEY",	"DNS key"},
+	{49,	"DHCID",	"dynamic host configuration identifier"},
+	{50,	"NSEC3",	"nsec3"},
+	{51,	"NSEC3PARAM",	"NSEC3 parameters"},
+	{55,	"HIP",	"host identity protocol"},
+	{99,	"SPF",	"sender policy framework"},
+	{249,	"TKEY",	"tkey"},
+	{250,	"TSIG",	"transaction signature"},
+	{251,	"IXFR",	"incremental zone transfer"},
+	{252,	"AXFR",	"zone transfer"},
+	{256,	"ZXFR",	"compressed zone transfer"},
+	{253,	"MAILB",	"mailbox-related data (deprecated)"},
+	{254,	"MAILA",	"mail agent (deprecated)"},
+	{35,	"NAPTR",	"URN Naming Authority"},
+	{36,	"KX",	"Key Exchange"},
+	{37,	"CERT",	"Certificate"},
+	{38,	"A6",	"IPv6 Address"},
+	{39,	"DNAME",	"dname"},
+	{40,	"SINK",	"Kitchen Sink (experimental)"},
+	{41,	"OPT",	"EDNS Options"},
+	{255,	"ANY",	"\"any\""},
+	{32769,	"DLV",	"DNSSEC look-aside validation"},
+	{0,		(char *)0,	(char *)0}
 };
 
 /*
  * Names of DNS rcodes.
  */
-static
-const struct res_sym __res_p_rcode_syms[] = {
-	{ns_r_noerror,	"NOERROR",		"no error"},
-	{ns_r_formerr,	"FORMERR",		"format error"},
-	{ns_r_servfail,	"SERVFAIL",		"server failed"},
-	{ns_r_nxdomain,	"NXDOMAIN",		"no such domain name"},
-	{ns_r_notimpl,	"NOTIMP",		"not implemented"},
-	{ns_r_refused,	"REFUSED",		"refused"},
-	{ns_r_yxdomain,	"YXDOMAIN",		"domain name exists"},
-	{ns_r_yxrrset,	"YXRRSET",		"rrset exists"},
-	{ns_r_nxrrset,	"NXRRSET",		"rrset doesn't exist"},
-	{ns_r_notauth,	"NOTAUTH",		"not authoritative"},
-	{ns_r_notzone,	"NOTZONE",		"Not in zone"},
-	{ns_r_max,	"",			""},
-	{ns_r_badsig,	"BADSIG",		"bad signature"},
-	{ns_r_badkey,	"BADKEY",		"bad key"},
-	{ns_r_badtime,	"BADTIME",		"bad time"},
-	{0, 		NULL,			NULL}
+const struct res_sym __p_rcode_syms[] = {
+	{0,	"NOERROR",	"no error"},
+	{1,	"FORMERR",	"format error"},
+	{2,	"SERVFAIL",	"server failed"},
+	{3,	"NXDOMAIN",	"no such domain name"},
+	{4,	"NOTIMP",	"not implemented"},
+	{5,	"REFUSED",	"refused"},
+	{6,	"YXDOMAIN",	"domain name exists"},
+	{7,	"YXRRSET",	"rrset exists"},
+	{8,	"NXRRSET",	"rrset doesn't exist"},
+	{9,	"NOTAUTH",	"not authoritative"},
+	{10,	"NOTZONE",	"Not in zone"},
+	{11,	"",	""},
+	{16,	"BADSIG",	"bad signature"},
+	{17,	"BADKEY",	"bad key"},
+	{18,	"BADTIME",	"bad time"},
+	{0,		(char *)0,	(char *)0}
 };
 
 int
@@ -575,7 +611,7 @@ p_class(int class) {
 	const char *result;
 	static char classbuf[20];
 
-	result = sym_ntos(__res_p_class_syms, class, &success);
+	result = sym_ntos(__p_class_syms, class, &success);
 	if (success)
 		return (result);
 	if (class < 0 || class > 0xfff)
@@ -645,7 +681,7 @@ p_time(u_int32_t value) {
  */
 const char *
 p_rcode(int rcode) {
-	return (sym_ntos(__res_p_rcode_syms, rcode, (int *)0));
+	return (sym_ntos(__p_rcode_syms, rcode, (int *)0));
 }
 
 /*
@@ -1088,7 +1124,7 @@ res_nametoclass(const char *buf, int *successp) {
 	char *endptr;
 	int success;
 
-	result = sym_ston(__res_p_class_syms, buf, &success);
+	result = sym_ston(__p_class_syms, buf, &success);
 	if (success)
 		goto done;
 

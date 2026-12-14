@@ -94,6 +94,7 @@ static const char rcsid[] = "$Id: res_init.c,v 1.1 2006/03/01 19:01:38 majka Exp
 #include <netdb.h>
 #ifdef __APPLE__
 #include <fcntl.h>
+#include <dlfcn.h>
 #include <dnsinfo.h>
 #endif
 
@@ -1146,6 +1147,23 @@ res_setoptions(res_state statp, const char *options, const char *source)
 }
 
 /* This function has to be reachable by res_data.c but not publically. */
+#ifdef __APPLE__
+/*
+ * dnsinfo lives in libsystem_dnssd on macOS; ravynOS may not provide it, so
+ * look it up at run time. NULL takes Apple's own flat-file path.
+ */
+static dns_config_t *
+dns_configuration_copy_host(void)
+{
+	static dns_config_t *(*copy)(void);
+
+	if (copy == NULL)
+		copy = (dns_config_t *(*)(void))dlsym(RTLD_DEFAULT,
+		    "dns_configuration_copy");
+	return (copy != NULL ? copy() : NULL);
+}
+#endif
+
 int
 __res_vinit(res_state statp, int preinit)
 {
@@ -1159,7 +1177,7 @@ __res_vinit(res_state statp, int preinit)
 	nsearch = 0;
 	send_timeout = 0;
 
-	sc_dns = dns_configuration_copy();
+	sc_dns = dns_configuration_copy_host();
 	if (sc_dns == NULL) return res_vinit_from_file(statp, preinit, _PATH_RESCONF);
 
 	sc_res = sc_dns->resolver[0];
@@ -1377,6 +1395,13 @@ res_randomid(void)
 	gettimeofday(&now, NULL);
 	return (0xffff & (now.tv_sec ^ now.tv_usec ^ getpid()));
 #endif
+}
+
+u_int
+res_nrandomid(res_state statp)
+{
+	(void)statp;
+	return (res_randomid());
 }
 
 /*

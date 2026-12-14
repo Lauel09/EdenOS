@@ -1,0 +1,103 @@
+c49.init.res_init=0
+c49.init.options_init=1
+c49.init.state_identity=1
+c49.init.vcsock=-1
+c49.init.res_ninit=0
+c49.init.ninit_options_init=1
+c49.init.ninit_ext=1
+c49.init.ninit_h_errno=0
+c49.h_errno.set=ret=42/42
+c49.sym.res_9_init=1
+c49.sym.res_9_ninit=1
+c49.sym.res_9_query=1
+c49.sym.res_9_search=1
+c49.sym.res_9_nquery=1
+c49.sym.res_9_nsearch=1
+c49.sym.res_9_nsend=1
+c49.sym.res_9_send=1
+c49.sym.res_9_ns_initparse=1
+c49.sym.res_9_ns_parserr=1
+c49.sym.res_9_ns_name_pton=1
+c49.sym.res_9_ns_name_ntop=1
+c49.sym.res_9_ns_name_unpack=1
+c49.sym.res_9_ns_name_pack=1
+c49.sym.res_9_setservers=1
+c49.sym.res_9_getservers=1
+c49.sym.res_9_nrandomid=1
+c49.sym.res_9_nopt=1
+c49.sym.res_9_nopt_rdata=1
+c49.sym.res_9_ns_name_pton2=1
+c49.sym.res_9_ns_name_unpack2=1
+c49.sym.res_9_ns_parserr2=1
+c49.sym.__res_9_state=1
+c49.sym.__res_9_p_type_syms=1
+c49.sym.__res_9_p_class_syms=1
+c49.class=n=7 hash=cf284e4a0903241a
+c49.rcode=n=15 hash=639bb78eb54b21b0
+c49.type=n=68 hash=90ec9cec8a0edfad
+c49.key=n=5 hash=569de5d570f36555
+c49.cert=n=5 hash=240c77f9bd4f5e87
+c49.p_class.1=IN
+c49.p_class.3=CH
+c49.p_type.1=A
+c49.p_type.28=AAAA
+c49.p_rcode.3=NXDOMAIN
+c49.p_rcode.5=REFUSED
+c49.name.pton.rel=ret=0 hex=03777777076578616d706c6503636f6d00
+c49.name.pton.fqdn=1
+c49.name.ntop=ret=16 txt=www.example.com
+c49.name.pton.badlabel=ret=-1 errno=40
+c49.name.pton.small=ret=-1 errno=40
+c49.name.pton2.small=ret=-1 len=999
+c49.name.pton2.ok=ret=0 len=17 hex=03777777076578616d706c6503636f6d00
+c49.name.pton2.len=len=17
+c49.name.pton2.bad=ret=-1 len=999
+c49.name.unpack2=ret=17 len=17 hex=03777777076578616d706c6503636f6d00
+c49.name.unpack2.len=len=17
+c49.name.unpack=17
+c49.parse.init=ret=0 errno=0
+c49.parse.counts=qd=1 an=1 ns=0 ar=0
+c49.parse.qd=ret=0 name=www.example.com type=1 class=1 rdlen=0
+c49.parse.an=ret=0 name=www.example.com type=1 ttl=60 len=4 addr=192.0.2.9
+c49.parse.badrr=ret=-1 errno=19
+c49.parse.trunc=ret=-1 errno=40
+c49.parse.rr2.qd=ret=0 nnamel=17 type=1 class=1 ttl=0 rdlen=0 rdata=0
+c49.parse.rr2.nname=03777777076578616d706c6503636f6d00
+c49.parse.rr2.an=ret=0 nnamel=17 type=1 rdlen=4
+c49.mkquery.a=00000100000100000000000003777777076578616d706c6503636f6d0000010001
+c49.mkquery.a.len=33
+c49.mkquery.mx=00000100000100000000000003777777076578616d706c6503636f6d00000f0001
+c49.mkquery.mx.len=33
+c49.mkquery.badop=-1
+c49.opt.nopt=ret=23 arcount=1
+c49.opt.rdata=ret=31 rdlen=8
+c49.opt.buf=000000000000000000000001000029020000000000000800080004deadbeef
+c49.opt.rdata.bad=-1
+c49.servers.set=nscount=3 ext_nscount=0
+c49.servers.get=n=3 a0=192.0.2.1 p0=53 a1=192.0.2.2 p1=5353 a2=192.0.2.3
+c49.servers.get.cnt1=n=3 a0=192.0.2.1 a1=0.0.0.0
+c49.servers.get.v6=n=1 fam=30 a0=2001:db8::1
+c49.servers.set0=nscount=0
+c49.nrandomid=dups=0 highbits=1
+c49.nrandomid.null=highbits=1
+c49.edge.null_name=status=139
+c49.net.responder=1
+c49.net.query.ok.ret=41
+c49.net.query.ok=rcode=0 ancount=1 a0=192.0.2.7
+c49.net.query.ok.seen=ok.test
+c49.net.query.nx=ret=-1 h_errno=1
+c49.net.query.nx.seen=nx.test
+c49.net.query.empty=ret=-1 h_errno=1
+c49.net.search.asis.ret=41
+c49.net.search.asis=rcode=0 ancount=1 a0=192.0.2.7
+c49.net.search.asis.seen=ok.test
+c49.net.search.list.ret=50
+c49.net.search.list=rcode=0 ancount=1 a0=192.0.2.8
+c49.net.search.list.seen=foo.search1.test,foo.search2.test
+c49.net.search.miss=ret=-1 h_errno=1
+c49.net.search.miss.seen=zzz.search1.test,zzz.search2.test,zzz
+c49.legacy.responder=1
+c49.legacy.query.ret=41
+c49.legacy.query=rcode=0 ancount=1 a0=192.0.2.7
+c49.legacy.search.ret=41
+c49.legacy.search.seen=ok.test
