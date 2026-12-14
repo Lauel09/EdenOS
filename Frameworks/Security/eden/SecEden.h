@@ -73,7 +73,6 @@ typedef CFIndex SecKeyOperationType;
 enum { kSecKeyOperationTypeSign = 0, kSecKeyOperationTypeVerify = 1, kSecKeyOperationTypeEncrypt = 2, kSecKeyOperationTypeDecrypt = 3, kSecKeyOperationTypeKeyExchange = 4 };
 #endif
 typedef uint32_t SecExternalFormat;
-typedef struct SecItemImportExportKeyParameters *SecItemImportExportKeyParameters;
 
 struct __SecCertificate {
     SecRuntimeBase base;

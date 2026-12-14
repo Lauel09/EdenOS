@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - B50 gate PASS: Security breadth 10 (SecAsn1 multi-byte tags + SAVE fork, PKCS7/PEM import-export, real SecItemImportExportKeyParameters; warm 1/1)
 ## 2026-12-15 - F70 gate PASS: CoreGraphics offscreen breadth 3 (16-bit/float bitmap contexts, colour-space conversion, gradient structure, Onyx2D export merge; 5/5 gates warm)
 ## 2026-12-15 - B44 gate PASS: Homebrew breadth 4 (official installer pinned end-to-end, ripgrep bottle + 10 host-golden behaviors, CLT substitute; 3 cold runs 1/1)
 ## 2026-12-15 - F63 gate PASS: Foundation breadth 7 (NSPredicate MATCHES/LIKE, NSFileCoordinator, URLSession metrics/resume/stream/WebSocket; 5 probes, warm 1/1)

@@ -247,10 +247,30 @@ typedef struct {
     const uint8_t *end;
 } Cursor;
 
-static int cur_tlv(Cursor *c, uint8_t *tag, const uint8_t **content, size_t *clen) {
+typedef struct {
+    uint8_t first;
+    uint32_t number;
+    int high;
+} Asn1Tag;
+
+static int cur_tlv(Cursor *c, Asn1Tag *tag, const uint8_t **content, size_t *clen) {
     if (c->p >= c->end) return 0;
     uint8_t t = *c->p++;
-    if ((t & SEC_ASN1_TAGNUM_MASK) == SEC_ASN1_HIGH_TAG_NUMBER) return 0;
+    tag->first = t;
+    tag->number = t & SEC_ASN1_TAGNUM_MASK;
+    tag->high = 0;
+    if (tag->number == SEC_ASN1_HIGH_TAG_NUMBER) {
+        tag->high = 1;
+        tag->number = 0;
+        uint8_t b;
+        int n = 0;
+        do {
+            if (c->p >= c->end || n >= 4) return 0;
+            b = *c->p++;
+            tag->number = (tag->number << 7) | (b & 0x7f);
+            n++;
+        } while (b & 0x80);
+    }
     if (c->p >= c->end) return 0;
     size_t len = *c->p++;
     if (len & 0x80) {
@@ -260,29 +280,29 @@ static int cur_tlv(Cursor *c, uint8_t *tag, const uint8_t **content, size_t *cle
         for (int i = 0; i < n; i++) len = (len << 8) | *c->p++;
     }
     if ((size_t)(c->end - c->p) < len) return 0;
-    *tag = t;
     *content = c->p;
     *clen = len;
     c->p += len;
     return 1;
 }
 
-static int tag_matches(uint32_t kind, uint8_t tag) {
+// Apple's decoder never matches a multi-byte identifier against a template:
+// only ANY and SKIP accept one (host probe, tools/tests/B50-probe.host.txt).
+static int tag_matches(uint32_t kind, const Asn1Tag *tag) {
     uint32_t cls = kind & SEC_ASN1_CLASS_MASK;
-    uint8_t want = (uint8_t)(kind & (SEC_ASN1_CLASS_MASK | SEC_ASN1_TAGNUM_MASK));
-    if ((tag & SEC_ASN1_CLASS_MASK) != cls) return 0;
-    if ((tag & SEC_ASN1_TAGNUM_MASK) != (want & SEC_ASN1_TAGNUM_MASK)) return 0;
-    return 1;
+    if ((tag->first & SEC_ASN1_CLASS_MASK) != cls) return 0;
+    if (tag->high) return 0;
+    return (tag->first & SEC_ASN1_TAGNUM_MASK) == (kind & SEC_ASN1_TAGNUM_MASK);
 }
 
 static OSStatus dec_item(SecAsn1CoderRef c, Cursor *cur, const SecAsn1Template *t, uint8_t *base, int *matched);
 
 static OSStatus dec_sequence(SecAsn1CoderRef c, Cursor *cur, const SecAsn1Template *t, uint8_t *base, uint32_t kind) {
-    uint8_t tag;
+    Asn1Tag tag;
     const uint8_t *content;
     size_t clen;
     if (!cur_tlv(cur, &tag, &content, &clen)) return ASN1_ERR_DECODE;
-    if (!tag_matches(kind, tag)) return ASN1_ERR_DECODE;
+    if (!tag_matches(kind, &tag)) return ASN1_ERR_DECODE;
     Cursor inner = { content, content + clen };
     if (kind & SEC_ASN1_GROUP) {
         SecAsn1Item **tmp = NULL;
@@ -324,10 +344,21 @@ static OSStatus dec_sequence(SecAsn1CoderRef c, Cursor *cur, const SecAsn1Templa
     for (const SecAsn1Template *f = t + 1; f->kind; f++) {
         if (f->kind & SEC_ASN1_SKIP_REST) { inner.p = inner.end; break; }
         if (f->kind & SEC_ASN1_SKIP) {
-            uint8_t stag; const uint8_t *sc; size_t sl;
+            Asn1Tag stag; const uint8_t *sc; size_t sl;
             Cursor tmp = inner;
             if (!cur_tlv(&tmp, &stag, &sc, &sl)) return ASN1_ERR_DECODE;
             inner = tmp;
+            continue;
+        }
+        if (f->kind & SEC_ASN1_SAVE) {
+            // Fork: stash the encoded TLV in this field, then decode the
+            // following field from the same position (host: B50-probe).
+            Cursor save = inner;
+            SecAsn1Template any = { SEC_ASN1_ANY, f->offset, NULL, sizeof(SecAsn1Item) };
+            int sm = 0;
+            OSStatus sst = dec_item(c, &inner, &any, base, &sm);
+            if (sst) return sst;
+            inner = save;
             continue;
         }
         int m = 0;
@@ -394,10 +425,10 @@ static OSStatus dec_item(SecAsn1CoderRef c, Cursor *cur, const SecAsn1Template *
         return ASN1_ERR_DECODE;
     }
     if (kind & SEC_ASN1_EXPLICIT) {
-        uint8_t tag; const uint8_t *content; size_t clen;
+        Asn1Tag tag; const uint8_t *content; size_t clen;
         Cursor save = *cur;
         if (!cur_tlv(cur, &tag, &content, &clen)) return ASN1_ERR_DECODE;
-        if (!tag_matches(kind, tag)) {
+        if (!tag_matches(kind, &tag)) {
             *cur = save;
             if (kind & SEC_ASN1_OPTIONAL) return 0;
             return ASN1_ERR_DECODE;
@@ -424,12 +455,12 @@ static OSStatus dec_item(SecAsn1CoderRef c, Cursor *cur, const SecAsn1Template *
         *matched = 1;
         return 0;
     }
-    uint8_t tag;
+    Asn1Tag tag;
     const uint8_t *content;
     size_t clen;
     Cursor save = *cur;
     if (!cur_tlv(cur, &tag, &content, &clen)) return ASN1_ERR_DECODE;
-    if (!(kind & SEC_ASN1_ANY) && !tag_matches(kind, tag)) {
+    if (!(kind & SEC_ASN1_ANY) && !tag_matches(kind, &tag)) {
         *cur = save;
         if (kind & SEC_ASN1_OPTIONAL) return 0;
         return ASN1_ERR_DECODE;
