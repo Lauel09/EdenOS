@@ -1,5 +1,6 @@
 # Changelog
 
+## 2026-12-14 — C75 gate PASS: libSystem.B umbrella reexport parity (39 host reexports, current-version 1356, init_after_boot_tasks export; cold PASS x2 10:43/10:46, artifact 4dcced00 promoted)
 ## 2026-12-14 — C76 gate PASS: libdispatch breadth (10 missing ObjC class/metaclass exports closed, 15-check differential probe PASS r1 10:45, artifact bbf58911 promoted)
 
 ## 2026-12-14 — B31 gate PASS: Security breadth (SecCertificate/SecPolicy/SecTrust residual APIs; warm PASS x3 10:30/10:31/10:34)

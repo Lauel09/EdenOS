@@ -424,6 +424,17 @@ static void mach_init_old(void) {}
 void (*mach_init_routine)(void) = &mach_init_old;
 
 /*
+ * Called by launchd once the boot tasks are done; the kernel-side late
+ * initialization lives in libsystem_kernel.
+ */
+extern int __libkernel_init_after_boot_tasks(void);
+void
+libSystem_init_after_boot_tasks_4launchd(void)
+{
+	__libkernel_init_after_boot_tasks();
+}
+
+/*
  *	This __crashreporter_info__ symbol is for all non-dylib parts of libSystem.
  */
 const char *__crashreporter_info__;

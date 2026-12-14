@@ -29,7 +29,7 @@ LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-L${RAVYN_SDKROOT}/usr/local/lib/system \
 	-L${RAVYN_SDKROOT}/usr/lib -Wl,-no_warn_inits \
 	-Wl,-install_name,/usr/lib/libSystem.B.dylib \
-	-Wl,-current_version,1254 \
+	-Wl,-current_version,1356 \
 	-Wl,-compatibility_version,1.0.0 \
 	-nodefaultlibs -dylib -Wl,-search_paths_first \
 	-Wl,-reexport-lsystem_c -Wl,-reexport-lsystem_blocks \
@@ -48,6 +48,9 @@ LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-reexport-lsystem_featureflags \
 	-Wl,-reexport-lsystem_containermanager -Wl,-reexport-lsystem_secinit \
 	-Wl,-reexport-lcache \
+	-Wl,-reexport-lsystem_collections -Wl,-reexport-lsystem_configuration \
+	-Wl,-reexport-lsystem_eligibility -Wl,-reexport-lsystem_networkextension \
+	-Wl,-reexport-lsystem_symptoms \
 	-Wl,-reexport-lcorecrypto -Wl,-reexport-lkeymgr \
 	-Wl,-reexport-lsystem_darwindirectory -Wl,-reexport-lsystem_sanitizers \
 	-Wl,-reexport-lsystem_trial \
@@ -192,7 +195,7 @@ lib${LIB}.dylib: ${.OBJDIR}/lib${LIB}.dylib
 # libsystem_trace.dylib 1147.0.3
 # libunwind.dylib 1900.125 (host macOS 26 SDK libunwind.tbd)
 # libxpc.dylib 1738.0.17
-# libSystem.B.dylib 1281
+# libSystem.B.dylib 1356 (host SDK libSystem.B.tbd, macOS 26)
 
 .include <bsd.lib.mk>
 # Objects must not compile before the config header exists: with -j the
