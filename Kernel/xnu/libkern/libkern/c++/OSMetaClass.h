@@ -448,7 +448,7 @@ public:
 
 #if defined(__arm__) || defined(__arm64__)
 
-	static _ptf_t _ptmf2ptf(const OSMetaClassBase * self, void (OSMetaClassBase::*func)(void), uintptr_t typeDisc);
+	static _ptf_t _ptmf2ptf(const OSMetaClassBase * self, void (OSMetaClassBase::*func)(void));
 
 #elif defined(__i386__) || defined(__x86_64__)
 
@@ -516,10 +516,16 @@ public:
  * This function will panic if an attempt is made to call it
  * with a multiply-inheriting class.
  */
+#if defined(__arm__) || defined(__arm64__)
+#define OSMemberFunctionCast(cptrtype, self, func)         \
+    (cptrtype) OSMetaClassBase::                           \
+	_ptmf2ptf(self, (void (OSMetaClassBase::*)(void)) func)
+#else
 #define OSMemberFunctionCast(cptrtype, self, func)         \
     (cptrtype) OSMetaClassBase::                           \
 	_ptmf2ptf(self, (void (OSMetaClassBase::*)(void)) func,  \
 	          ptrauth_type_discriminator(__typeof__(func)))
+#endif
 
 protected:
 	OSMetaClassBase();
