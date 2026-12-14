@@ -1,0 +1,18 @@
+B44-HOST machine arm64
+B44-HOST os 26.0
+B44-HOST brew-prefix /opt/homebrew
+B44-HOST brew-version Homebrew 7.0.21-67-gad2b960
+B44-HOST rg-version ripgrep 16.0.0
+B44-HOST clt-clang yes
+B44-HOST sdk yes
+B44-FIX n 1:alpha foo|3:gamma foo bar|
+B44-FIX count 2|
+B44-FIX files a.txt|b.c|
+B44-FIX word alpha foo|gamma foo bar|
+B44-FIX icase alpha foo|
+B44-FIX glob ./b.c:int foo;|
+B44-FIX invert beta bar|
+B44-FIX noheading ./a.txt:1:alpha foo|./a.txt:3:gamma foo bar|./b.c:1:int foo;|./c.md:1:foo|
+B44-FIX rc-nomatch 1
+B44-FIX rc-badregex 2
+B44-DONE

@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - B44 gate PASS: Homebrew breadth 4 (official installer pinned end-to-end, ripgrep bottle + 10 host-golden behaviors, CLT substitute; 3 cold runs 1/1)
 ## 2026-12-15 - F63 gate PASS: Foundation breadth 7 (NSPredicate MATCHES/LIKE, NSFileCoordinator, URLSession metrics/resume/stream/WebSocket; 5 probes, warm 1/1)
 ## 2026-12-15 - K11 gate PASS: real iig kernel generator (7/7 symbolsets, no export filter, cold boot 5/5; kernel 6a0e89ae)
 ## 2026-12-15 - B48 gate PASS: Security breadth 9 (SecAsn1 coder/templates, ACL simple contents, import/export X.509/PEM; warm 1/1)
