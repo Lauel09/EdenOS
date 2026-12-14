@@ -440,7 +440,7 @@ stage_minimal_root() {
         "$STAGE/root/private/var/db/launchd.db/com.apple.launchd" \
         "$STAGE/root/Users" "$STAGE/root/Library/Preferences" \
         "$STAGE/root/System/Library/LaunchAgents"
-    for f in passwd group master.passwd shells profile zprofile zshrc hosts services protocols; do
+    for f in passwd group master.passwd shells profile zprofile zshrc hosts services protocols resolv.conf; do
         [ -f "$SCRIPT_DIR/../BSD/etc/$f" ] &&
             cp -f "$SCRIPT_DIR/../BSD/etc/$f" "$STAGE/root/private/etc/$f"
     done

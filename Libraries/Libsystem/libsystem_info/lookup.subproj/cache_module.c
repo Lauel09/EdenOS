@@ -273,7 +273,7 @@ cache_service_byname(si_mod_t *si, const char *name, const char *proto)
 	uint32_t pn;
 
 	if (name == NULL) return NULL;
-	if (proto == NULL) return cache_fetch_item(si, CATEGORY_SERVICE, name, 0, SEL_NAME);
+	if (proto == NULL) return NULL; /* NULL proto: first file entry wins, not a proto-specific cache hit */
 
 	pn = 1;
 	if (string_equal(proto, "tcp")) pn = 2;
@@ -284,6 +284,7 @@ cache_service_byname(si_mod_t *si, const char *name, const char *proto)
 static si_item_t *
 cache_service_byport(si_mod_t *si, int port, const char *proto)
 {
+	if (proto == NULL) return NULL;
 	return cache_fetch_item(si, CATEGORY_SERVICE, proto, port, SEL_NUMBER);
 }
 
