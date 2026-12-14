@@ -11,11 +11,27 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @class NSURL, NSInputStream, NSMutableDictionary;
 
 typedef enum {
-    NSURLRequestUseProtocolCachePolicy,
-    NSURLRequestReloadIgnoringCacheData,
-    NSURLRequestReturnCacheDataElseLoad,
-    NSURLRequestReturnCacheDataDontLoad
+    NSURLRequestUseProtocolCachePolicy = 0,
+    NSURLRequestReloadIgnoringLocalCacheData = 1,
+    NSURLRequestReloadIgnoringCacheData = 1,
+    NSURLRequestReturnCacheDataElseLoad = 2,
+    NSURLRequestReturnCacheDataDontLoad = 3,
+    NSURLRequestReloadIgnoringLocalAndRemoteCacheData = 4,
+    NSURLRequestReloadRevalidatingCacheData = 5
 } NSURLRequestCachePolicy;
+
+typedef NSUInteger NSURLRequestNetworkServiceType;
+enum {
+    NSURLNetworkServiceTypeDefault = 0,
+    NSURLNetworkServiceTypeVoIP = 1,
+    NSURLNetworkServiceTypeVideo = 2,
+    NSURLNetworkServiceTypeBackground = 3,
+    NSURLNetworkServiceTypeVoice = 4,
+    NSURLNetworkServiceTypeResponsiveData = 6,
+    NSURLNetworkServiceTypeAVStreaming = 8,
+    NSURLNetworkServiceTypeResponsiveAV = 9,
+    NSURLNetworkServiceTypeCallSignaling = 11
+};
 
 @interface NSURLRequest : NSObject <NSCopying, NSMutableCopying> {
     NSURL *_url;

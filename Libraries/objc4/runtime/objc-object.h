@@ -456,7 +456,7 @@ objc_object::rootDealloc()
 // Eden: Apple binaries may call objc_retain/release/autorelease on
 // C objects whose first word is not an isa (guest libxpc returns bare
 // C structs where Apple libxpc returns OS_xpc_object instances).
-// Validate isa against loaded images' __objc_data ranges before
+// Validate isa against the runtime's known class locations before
 // dereferencing it in hasCustomRR/rootRetain paths. Invalid isa is
 // treated as a non-ObjC object: retain/autorelease are no-ops.
 static inline bool
@@ -464,6 +464,12 @@ eden_isa_is_valid_class(Class cls)
 {
     uintptr_t p = (uintptr_t)cls;
     if (p == 0 || (p & 7) || p < 0x100000000ULL) return false;
+    // Classes may live outside __objc_data: block classes are created in
+    // libsystem_blocks' __DATA storage, KVO classes are heap-allocated.
+    // Every image data segment is tracked by the runtime already.
+    uint32_t dindex;
+    if (objc::dataSegmentsRanges.find(p, dindex)) return true;
+    if (objc::isRegisteredClass(p)) return true;
     static uintptr_t ranges[1024][2];
     static unsigned int nranges = 0;
     static unsigned int nimages_at_build = 0;

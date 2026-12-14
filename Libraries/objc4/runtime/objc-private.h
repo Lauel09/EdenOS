@@ -296,6 +296,9 @@ public:
 
 extern struct SafeRanges dataSegmentsRanges;
 
+// Eden: true when p is a class (or metaclass) the runtime registered outside image data segments.
+bool isRegisteredClass(uintptr_t p);
+
 } // objc
 
 struct header_info;

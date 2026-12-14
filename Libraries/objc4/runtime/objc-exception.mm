@@ -241,6 +241,7 @@ void _destroyAltHandlerList(struct alt_handler_list *list)
 #include <objc/objc-abi.h>
 #include <objc/objc-exception.h>
 #include <objc/NSObject.h>
+#include <signal.h>
 #include <execinfo.h>
 
 // unwind library types and functions

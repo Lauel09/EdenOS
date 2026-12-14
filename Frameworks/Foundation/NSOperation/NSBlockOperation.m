@@ -5,6 +5,9 @@
 #import <Foundation/NSMutableArray.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSString.h>
+#include <Block.h>
+#include <stdio.h>
+#include <objc/runtime.h>
 
 @implementation NSBlockOperation
 
@@ -28,9 +31,9 @@
     if ([self isExecuting] || [self isFinished])
         [NSException raise:NSInvalidArgumentException
             format:@"blocks cannot be added after the operation has started executing or finished"];
-    void (^copied)(void) = [block copy];
+    void (^copied)(void) = Block_copy(block);
     [_blocks addObject:copied];
-    [copied release];
+    Block_release(copied);
 }
 
 - (NSArray *)executionBlocks {

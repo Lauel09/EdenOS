@@ -10,6 +10,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSDictionary;
 
+typedef NSString *NSNotificationName;
+
 @interface NSNotification : NSObject <NSCopying, NSCoding>
 
 + (NSNotification *)notificationWithName:(NSString *)name object:object

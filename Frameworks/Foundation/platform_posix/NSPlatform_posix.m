@@ -83,27 +83,28 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 static struct passwd *pwent = NULL;
 
--(void)_checkAndGetPWEnt {
-   if (pwent == NULL) {
+static struct passwd *_pwEnt(void) {
+   if (pwent == NULL)
       pwent = getpwuid(getuid());
-      if (pwent == NULL)
-         NSRaiseException(NSInternalInconsistencyException, self, _cmd, @"Can't obtain user's information from system");
-   }
+   return pwent;
 }
 
 -(NSString *)userName {
-    [self _checkAndGetPWEnt];
-    return [NSString stringWithCString:pwent->pw_name];
+    struct passwd *pw = _pwEnt();
+    const char *value = pw ? pw->pw_name : getenv("USER");
+    return value ? [NSString stringWithCString:value] : nil;
 }
 
 -(NSString *)fullUserName {
-    [self _checkAndGetPWEnt];
-    return [NSString stringWithCString:pwent->pw_gecos];
+    struct passwd *pw = _pwEnt();
+    const char *value = pw ? pw->pw_gecos : "";
+    return [NSString stringWithCString:value];
 }
 
 -(NSString *)homeDirectory {
-    [self _checkAndGetPWEnt];
-    return [NSString stringWithCString:pwent->pw_dir];
+    struct passwd *pw = _pwEnt();
+    const char *value = pw ? pw->pw_dir : getenv("HOME");
+    return value ? [NSString stringWithCString:value] : nil;
 }
 
 -(NSString *)libraryDirectory {

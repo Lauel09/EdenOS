@@ -1,0 +1,405 @@
+null type='null' nitems=0 datalen=0 data= desc=<NSAppleEventDescriptor: null()>
+null str=(null) int=0 bool=0 dbl=0 date=(null) url=(null)
+null evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:0 typec=code:0 ae=1853189228
+str type='utxt' nitems=0 datalen=10 data=680065006c006c006f00 desc=<NSAppleEventDescriptor: 'utxt'("hello")>
+str str=hello int=0 bool=0 dbl=0 date=(null) url=(null)
+str evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:6619240 typec=code:6619240 ae=1970567284
+str-empty type='utxt' nitems=0 datalen=0 data= desc=<NSAppleEventDescriptor: 'utxt'("")>
+str-empty str= int=0 bool=0 dbl=0 date=(null) url=(null)
+str-empty evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:0 typec=code:0 ae=1970567284
+str-unicode type='utxt' nitems=0 datalen=6 data=6800e900164e desc=<NSAppleEventDescriptor: 'utxt'("h√©‰∏ñ")>
+str-unicode str=hé世 int=0 bool=0 dbl=0 date=(null) url=(null)
+str-unicode evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:15269992 typec=code:15269992 ae=1970567284
+str-42 type='utxt' nitems=0 datalen=4 data=34003200 desc=<NSAppleEventDescriptor: 'utxt'("42")>
+str-42 str=42 int=0 bool=0 dbl=0 date=(null) url=(null)
+str-42 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:3276852 typec=code:3276852 ae=1970567284
+int32 type='long' nitems=0 datalen=4 data=2a000000 desc=<NSAppleEventDescriptor: 42>
+int32 str=42 int=42 bool=0 dbl=42 date=(null) url=(null)
+int32 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:42 typec=code:42 ae=1819242087
+int32-neg type='long' nitems=0 datalen=4 data=f9ffffff desc=<NSAppleEventDescriptor: -7>
+int32-neg str=-7 int=-7 bool=0 dbl=-7 date=(null) url=(null)
+int32-neg evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:4294967289 typec=code:4294967289 ae=1819242087
+bool-yes type='bool' nitems=0 datalen=1 data=01 desc=<NSAppleEventDescriptor: 1>
+bool-yes str=true int=1 bool=1 dbl=0 date=(null) url=(null)
+bool-yes evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum='true' typec=code:1 ae=1651470188
+bool-no type='bool' nitems=0 datalen=1 data=00 desc=<NSAppleEventDescriptor: 0>
+bool-no str=false int=0 bool=0 dbl=0 date=(null) url=(null)
+bool-no evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum='fals' typec=code:0 ae=1651470188
+enum type='enum' nitems=0 datalen=4 data=64636261 desc=<NSAppleEventDescriptor: 'abcd'>
+enum str=abcd int=0 bool=0 dbl=0 date=(null) url=(null)
+enum evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum='abcd' typec='abcd' ae=1701737837
+type type='type' nitems=0 datalen=4 data=7a797877 desc=<NSAppleEventDescriptor: 'wxyz'>
+type str=(null) int=0 bool=0 dbl=0 date=(null) url=(null)
+type evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum='wxyz' typec='wxyz' ae=1954115685
+double type='doub' nitems=0 datalen=8 data=000000000000f83f desc=<NSAppleEventDescriptor: 1.5>
+double str=1.5 int=2 bool=0 dbl=1.5 date=(null) url=(null)
+double evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:0 typec=code:0 ae=1685026146
+double-42 type='doub' nitems=0 datalen=8 data=0000000000004540 desc=<NSAppleEventDescriptor: 42>
+double-42 str=42 int=42 bool=0 dbl=42 date=(null) url=(null)
+double-42 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:0 typec=code:0 ae=1685026146
+double-tenth type='doub' nitems=0 datalen=8 data=9a9999999999b93f desc=<NSAppleEventDescriptor: 0.1>
+double-tenth str=0.1 int=0 bool=0 dbl=0.10000000000000001 date=(null) url=(null)
+double-tenth evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:2576980378 typec=code:2576980378 ae=1685026146
+double-15 type='doub' nitems=0 datalen=8 data=0000000000000440 desc=<NSAppleEventDescriptor: 2.5>
+double-15 str=2.5 int=2 bool=0 dbl=2.5 date=(null) url=(null)
+double-15 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:0 typec=code:0 ae=1685026146
+double-neg15 type='doub' nitems=0 datalen=8 data=000000000000f8bf desc=<NSAppleEventDescriptor: -1.5>
+double-neg15 str=-1.5 int=-2 bool=0 dbl=-1.5 date=(null) url=(null)
+double-neg15 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:0 typec=code:0 ae=1685026146
+date type='ldt ' nitems=0 datalen=8 data=58ed2ee000000000 desc=<NSAppleEventDescriptor: 'ldt '($58ED2EE000000000$)>
+date str=(null) int=0 bool=0 dbl=0 date=700000000.000 url=(null)
+date evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:3761171800 typec=code:3761171800 ae=1818522656
+date-epoch type='ldt ' nitems=0 datalen=8 data=58c675b600000000 desc=<NSAppleEventDescriptor: 'ldt '($58C675B600000000$)>
+date-epoch str=(null) int=0 bool=0 dbl=0 date=0.000 url=(null)
+date-epoch evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:3061171800 typec=code:3061171800 ae=1818522656
+date-neg type='ldt ' nitems=0 datalen=8 data=70c275b600000000 desc=<NSAppleEventDescriptor: 'ldt '($70C275B600000000$)>
+date-neg str=(null) int=0 bool=0 dbl=0 date=-1000.000 url=(null)
+date-neg evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:3061170800 typec=code:3061170800 ae=1818522656
+url type='furl' nitems=0 datalen=19 data=66696c653a2f2f2f746d702f6634372e747874 desc=<NSAppleEventDescriptor: "file:///tmp/f47.txt">
+url str=(null) int=0 bool=0 dbl=0 date=(null) url=file:///tmp/f47.txt
+url evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum='elif' typec='elif' ae=1718973036
+url-space type='furl' nitems=0 datalen=25 data=66696c653a2f2f2f746d702f6125323062253235632e747874 desc=<NSAppleEventDescriptor: "file:///tmp/a%20b%25c.txt">
+url-space str=(null) int=0 bool=0 dbl=0 date=(null) url=file:///tmp/a%20b%25c.txt
+url-space evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum='elif' typec='elif' ae=1718973036
+data type='TEXT' nitems=0 datalen=3 data=616263 desc=<NSAppleEventDescriptor: "abc">
+data str=abc int=0 bool=0 dbl=0 date=(null) url=(null)
+data evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:6513249 typec=code:6513249 ae=1413830740
+data-empty type='TEXT' nitems=0 datalen=0 data= desc=<NSAppleEventDescriptor: "">
+data-empty str= int=0 bool=0 dbl=0 date=(null) url=(null)
+data-empty evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:0 typec=code:0 ae=1413830740
+data-empty2 type='TEXT' nitems=0 datalen=0 data= desc=<NSAppleEventDescriptor: "">
+data-empty2 str= int=0 bool=0 dbl=0 date=(null) url=(null)
+data-empty2 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:0 typec=code:0 ae=1413830740
+bytes type='TEXT' nitems=0 datalen=2 data=7879 desc=<NSAppleEventDescriptor: "xy">
+bytes str=xy int=0 bool=0 dbl=0 date=(null) url=(null)
+bytes evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:31096 typec=code:31096 ae=1413830740
+bytes-null type='TEXT' nitems=0 datalen=0 data= desc=<NSAppleEventDescriptor: "">
+bytes-null str= int=0 bool=0 dbl=0 date=(null) url=(null)
+bytes-null evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:0 typec=code:0 ae=1413830740
+utf8 type='utf8' nitems=0 datalen=5 data=636166c3a9 desc=<NSAppleEventDescriptor: 'utf8'"caf√©">
+utf8 str=café int=0 bool=0 dbl=0 date=(null) url=(null)
+utf8 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:3278266723 typec=code:3278266723 ae=1970562616
+cstr type='cstr' nitems=0 datalen=4 data=61626300 desc=<NSAppleEventDescriptor: 'cstr'("abc")>
+cstr str=abc int=0 bool=0 dbl=0 date=(null) url=(null)
+cstr evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:6513249 typec=code:6513249 ae=1668510834
+utf16bom type='utxt' nitems=0 datalen=6 data=feff00680069 desc=<NSAppleEventDescriptor: 'utxt'("ÔøæÊ†ÄÊ§Ä")>
+utf16bom str=￾栀椀 int=0 bool=0 dbl=0 date=(null) url=(null)
+utf16bom evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:1744895998 typec=code:1744895998 ae=1970567284
+int16 type='shor' nitems=0 datalen=2 data=0500 desc=<NSAppleEventDescriptor: 5>
+int16 str=5 int=5 bool=0 dbl=5 date=(null) url=(null)
+int16 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:5 typec=code:5 ae=1936224114
+int64 type='comp' nitems=0 datalen=8 data=0700000000000000 desc=<NSAppleEventDescriptor: 7>
+int64 str=7 int=7 bool=0 dbl=7 date=(null) url=(null)
+int64 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:7 typec=code:7 ae=1668246896
+long-0 type='long' nitems=0 datalen=4 data=00000000 desc=<NSAppleEventDescriptor: 0>
+long-0 str=0 int=0 bool=0 dbl=0 date=(null) url=(null)
+long-0 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum='fals' typec=code:0 ae=1819242087
+long-1 type='long' nitems=0 datalen=4 data=01000000 desc=<NSAppleEventDescriptor: 1>
+long-1 str=1 int=1 bool=1 dbl=1 date=(null) url=(null)
+long-1 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum='true' typec=code:1 ae=1819242087
+long-2 type='long' nitems=0 datalen=4 data=02000000 desc=<NSAppleEventDescriptor: 2>
+long-2 str=2 int=2 bool=0 dbl=2 date=(null) url=(null)
+long-2 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:2 typec=code:2 ae=1819242087
+long-neg1 type='long' nitems=0 datalen=4 data=ffffffff desc=<NSAppleEventDescriptor: -1>
+long-neg1 str=-1 int=-1 bool=0 dbl=-1 date=(null) url=(null)
+long-neg1 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:4294967295 typec=code:4294967295 ae=1819242087
+long-256 type='long' nitems=0 datalen=4 data=00010000 desc=<NSAppleEventDescriptor: 256>
+long-256 str=256 int=256 bool=0 dbl=256 date=(null) url=(null)
+long-256 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:256 typec=code:256 ae=1819242087
+utxt-true type='utxt' nitems=0 datalen=8 data=7400720075006500 desc=<NSAppleEventDescriptor: 'utxt'("true")>
+utxt-true str=true int=0 bool=1 dbl=0 date=(null) url=(null)
+utxt-true evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:7471220 typec=code:7471220 ae=1970567284
+enum-true type='enum' nitems=0 datalen=4 data=65757274 desc=<NSAppleEventDescriptor: 'true'>
+enum-true str=true int=0 bool=1 dbl=0 date=(null) url=(null)
+enum-true evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum='true' typec='true' ae=1701737837
+TEXT-YES type='TEXT' nitems=0 datalen=3 data=594553 desc=<NSAppleEventDescriptor: "YES">
+TEXT-YES str=YES int=0 bool=1 dbl=0 date=(null) url=(null)
+TEXT-YES evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:5457241 typec=code:5457241 ae=1413830740
+cstr-yes type='cstr' nitems=0 datalen=4 data=79657300 desc=<NSAppleEventDescriptor: 'cstr'("yes")>
+cstr-yes str=yes int=0 bool=1 dbl=0 date=(null) url=(null)
+cstr-yes evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:7562617 typec=code:7562617 ae=1668510834
+utf8-true type='utf8' nitems=0 datalen=4 data=74727565 desc=<NSAppleEventDescriptor: 'utf8'"true">
+utf8-true str=true int=0 bool=1 dbl=0 date=(null) url=(null)
+utf8-true evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum='eurt' typec='eurt' ae=1970562616
+TEXT-yes type='TEXT' nitems=0 datalen=3 data=796573 desc=<NSAppleEventDescriptor: "yes">
+TEXT-yes str=yes int=0 bool=1 dbl=0 date=(null) url=(null)
+TEXT-yes evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:7562617 typec=code:7562617 ae=1413830740
+TEXT-1.5 type='TEXT' nitems=0 datalen=3 data=312e35 desc=<NSAppleEventDescriptor: "1.5">
+TEXT-1.5 str=1.5 int=2 bool=0 dbl=1.5 date=(null) url=(null)
+TEXT-1.5 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:3485233 typec=code:3485233 ae=1413830740
+unknown-type type='zzzz' nitems=0 datalen=2 data=7171 desc=<NSAppleEventDescriptor: 'zzzz'($7171$)>
+unknown-type str=(null) int=0 bool=0 dbl=0 date=(null) url=(null)
+unknown-type evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:29041 typec=code:29041 ae=2054847098
+psn-known type='psn ' nitems=0 data=<structural> desc=<NSAppleEventDescriptor: no valid AEDesc>
+psn-known str=(null) int=0 bool=0 dbl=0 date=(null) url=(null)
+psn-known evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=- typec=- ae=1886613024
+obj-known type='obj ' nitems=0 data=<structural> desc=<NSAppleEventDescriptor: 'obj '($0102$)>
+obj-known str=(null) int=0 bool=0 dbl=0 date=(null) url=(null)
+obj-known evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=- typec=- ae=1868720672
+TEXT-42 type='TEXT' nitems=0 datalen=2 data=3432 desc=<NSAppleEventDescriptor: "42">
+TEXT-42 str=42 int=42 bool=0 dbl=42 date=(null) url=(null)
+TEXT-42 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:12852 typec=code:12852 ae=1413830740
+TEXT-true type='TEXT' nitems=0 datalen=4 data=74727565 desc=<NSAppleEventDescriptor: "true">
+TEXT-true str=true int=0 bool=1 dbl=0 date=(null) url=(null)
+TEXT-true evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum='true' typec='true' ae=1413830740
+TEXT-false type='TEXT' nitems=0 datalen=5 data=66616c7365 desc=<NSAppleEventDescriptor: "false">
+TEXT-false str=false int=0 bool=0 dbl=0 date=(null) url=(null)
+TEXT-false evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum='slaf' typec='slaf' ae=1413830740
+TEXT-one type='TEXT' nitems=0 datalen=1 data=31 desc=<NSAppleEventDescriptor: "1">
+TEXT-one str=1 int=1 bool=0 dbl=1 date=(null) url=(null)
+TEXT-one evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:49 typec=code:49 ae=1413830740
+TEXT-TRUE type='TEXT' nitems=0 datalen=4 data=54525545 desc=<NSAppleEventDescriptor: "TRUE">
+TEXT-TRUE str=TRUE int=0 bool=1 dbl=0 date=(null) url=(null)
+TEXT-TRUE evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum='TRUE' typec='TRUE' ae=1413830740
+procpid type='kpid' nitems=0 datalen=4 data=2a000000 desc=<NSAppleEventDescriptor: 'kpid'[pid=42]>
+procpid str=(null) int=0 bool=0 dbl=0 date=(null) url=(null)
+procpid evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:42 typec=code:42 ae=1802529124
+bundleid type='bund' nitems=0 datalen=15 data=636f6d2e6578616d706c652e617070 desc=<NSAppleEventDescriptor: 'bund'($636F6D2E6578616D706C652E617070$)>
+bundleid str=(null) int=0 bool=0 dbl=0 date=(null) url=(null)
+bundleid evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum='.moc' typec='.moc' ae=1651863140
+appurl type='aprl' nitems=0 datalen=26 data=66696c653a2f2f2f4170706c69636174696f6e732f582e617070 desc=<NSAppleEventDescriptor: 'aprl'("file:///Applications/X.app")>
+appurl str=file:///Applications/X.app int=0 bool=0 dbl=0 date=(null) url=(null)
+appurl evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum='elif' typec='elif' ae=1634759276
+curproc type='psn ' nitems=0 data=<structural> desc=<NSAppleEventDescriptor: [0xADDR,2]>
+curproc str=(null) int=0 bool=0 dbl=0 date=(null) url=(null)
+curproc evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=- typec=- ae=1886613024
+init-bytes type='TEXT' nitems=0 datalen=3 data=610062 desc=<NSAppleEventDescriptor: "a">
+init-bytes str=a
+init-bytes evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:6422625 typec=code:6422625 ae=1413830740
+init-data-nil type='TEXT' nitems=0 datalen=0 data= desc=<NSAppleEventDescriptor: "">
+init-data-nil str= int=0 bool=0 dbl=0 date=(null) url=(null)
+init-data-nil evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:0 typec=code:0 ae=1413830740
+init-data type='utf8' nitems=0 datalen=2 data=6869 desc=<NSAppleEventDescriptor: 'utf8'"hi">
+init-data str=hi int=0 bool=0 dbl=0 date=(null) url=(null)
+init-data evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=code:26984 typec=code:26984 ae=1970562616
+list0 type='list' nitems=0 data=<structural> desc=<NSAppleEventDescriptor: [  ]>
+list0 str=(null) int=0 bool=0 dbl=0 date=(null) url=(null)
+list0 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=- typec=- ae=1818850164
+list2 type='list' nitems=2 data=<structural> desc=<NSAppleEventDescriptor: [ 1, 2 ]>
+list2 str=(null) int=0 bool=0 dbl=0 date=(null) url=(null)
+list2 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=- typec=- ae=1818850164
+list kw1='****' kw2='****' idx0=(null) idx3=(null)
+list kw0=code:0
+list idx-1=(null)
+list idx3=(null)
+list getkw=(null)
+list-copy type='list' nitems=2 data=<structural> desc=<NSAppleEventDescriptor: [ 1, 2 ]>
+list-copy str=(null) int=0 bool=0 dbl=0 date=(null) url=(null)
+list-copy evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=- typec=- ae=1818850164
+list-copy-after type='list' nitems=3 data=<structural> desc=<NSAppleEventDescriptor: [ 1, 2, 3 ]>
+list-copy-after str=(null) int=0 bool=0 dbl=0 date=(null) url=(null)
+list-copy-after evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=- typec=- ae=1818850164
+list-orig-after type='list' nitems=2 data=<structural> desc=<NSAppleEventDescriptor: [ 1, 2 ]>
+list-orig-after str=(null) int=0 bool=0 dbl=0 date=(null) url=(null)
+list-orig-after evclass=code:0 evid=code:0 retid=0 transid=0 isrec=0 enum=- typec=- ae=1818850164
+list-insert 0 ok nitems=3 1:'long' 2:'long' 3:'long' 
+list-remove 0 ok nitems=3 1:'long' 2:'long' 3:'long' 
+list-insert 1 ok nitems=2 1:'long' 2:'long' 
+list-remove 1 ok nitems=1 1:'long' 
+list-insert 2 ok nitems=2 1:'long' 2:'long' 
+list-remove 2 ok nitems=1 1:'long' 
+list-insert 3 ok nitems=3 1:'long' 2:'long' 3:'long' 
+list-remove 3 ok nitems=2 1:'long' 2:'long' 
+rec0 type='reco' nitems=0 data=<structural> desc=<NSAppleEventDescriptor: {  }>
+rec0 str=(null) int=0 bool=0 dbl=0 date=(null) url=(null)
+rec0 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=1 enum=- typec=- ae=1919247215
+rec1 type='reco' nitems=1 data=<structural> desc=<NSAppleEventDescriptor: { 'abcd':'utxt'("v2") }>
+rec1 str=(null) int=0 bool=0 dbl=0 date=(null) url=(null)
+rec1 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=1 enum=- typec=- ae=1919247215
+rec get=v2 kw='abcd' missing=(null)
+rec2 type='reco' nitems=0 data=<structural> desc=<NSAppleEventDescriptor: {  }>
+rec2 str=(null) int=0 bool=0 dbl=0 date=(null) url=(null)
+rec2 evclass=code:0 evid=code:0 retid=0 transid=0 isrec=1 enum=- typec=- ae=1919247215
+rec order1='wxyz' order2='aaaa'
+rec idx1=<NSAppleEventDescriptor: 'utxt'("k")> idx3=(null)
+rec kw0=code:0 kw3=code:0 kw4=code:0
+event type='aevt' nitems=0 data=<structural> desc=<NSAppleEventDescriptor: 'aevt'\'odoc'{  }>
+event str=(null) int=0 bool=0 dbl=0 date=(null) url=(null)
+event evclass='aevt' evid='odoc' retid=1 transid=2 isrec=1 enum=- typec=- ae=1634039412
+event addr type='psn '
+event miss attr=(null) miss param=(null)
+event param=param
+event nitems-after-param=1 idx1=<NSAppleEventDescriptor: 'utxt'("param")>
+event param-after=(null)
+event attr set=7 paramget=(null)
+event retid/transid 1/2
+event on record evclass=code:0 evid=code:0 retid=0 transid=0
+list on event nitems=0
+rec param=<NSAppleEventDescriptor: 1>
+list attr=(null)
+event-nil-target type='aevt' nitems=0 data=<structural> desc=<NSAppleEventDescriptor: 'abcd'\'efgh'{  }>
+event-nil-target str=(null) int=0 bool=0 dbl=0 date=(null) url=(null)
+event-nil-target evclass='abcd' evid='efgh' retid=5 transid=0 isrec=1 enum=- typec=- ae=1634039412
+event attr addr nil-target nil
+event evclass attr=<NSAppleEventDescriptor: 'abcd'> evid attr=<NSAppleEventDescriptor: 'efgh'>
+rec3 attr=(null) key=(null) param=(null)
+rec3 param=<NSAppleEventDescriptor: 'utxt'("pp")> key=<NSAppleEventDescriptor: 'utxt'("pp")>
+rec3 after removeparam key=(null)
+rec3 after removekey nitems=0
+ev3 setdesc key=<NSAppleEventDescriptor: 'utxt'("dd")> param=<NSAppleEventDescriptor: 'utxt'("dd")> attr=(null)
+ev3 attr key=(null) param=(null) attr=<NSAppleEventDescriptor: 'utxt'("ee")>
+ev3 param kw1='dddd' idx1=<NSAppleEventDescriptor: 'utxt'("dd")> desc-key=<NSAppleEventDescriptor: 'utxt'("ff")>
+ev3 after removekey param=(null) nitems=1
+coerce utxt42->utxt -> type='utxt' data=34003200 str=42 int=0 bool=0 dbl=0 date=(null) url=(null)
+coerce utxt42->TEXT -> type='TEXT' data=3432 str=42 int=42 bool=0 dbl=42 date=(null) url=(null)
+coerce utxt42->long -> nil
+coerce utxt42->bool -> nil
+coerce utxt42->doub -> nil
+coerce utxt42->enum -> nil
+coerce utxt42->type -> nil
+coerce utxt42->ldt -> nil
+coerce utxt42->furl -> nil
+coerce utxt42->null -> nil
+coerce utxthello->utxt -> type='utxt' data=680065006c006c006f00 str=hello int=0 bool=0 dbl=0 date=(null) url=(null)
+coerce utxthello->TEXT -> type='TEXT' data=68656c6c6f str=hello int=0 bool=0 dbl=0 date=(null) url=(null)
+coerce utxthello->long -> nil
+coerce utxthello->bool -> nil
+coerce utxthello->doub -> nil
+coerce utxthello->enum -> nil
+coerce utxthello->type -> nil
+coerce utxthello->ldt -> nil
+coerce utxthello->furl -> nil
+coerce utxthello->null -> nil
+coerce long42->utxt -> type='utxt' data=34003200 str=42 int=0 bool=0 dbl=0 date=(null) url=(null)
+coerce long42->TEXT -> type='TEXT' data=3432 str=42 int=42 bool=0 dbl=42 date=(null) url=(null)
+coerce long42->long -> type='long' data=2a000000 str=42 int=42 bool=0 dbl=42 date=(null) url=(null)
+coerce long42->bool -> nil
+coerce long42->doub -> type='doub' data=0000000000004540 str=42 int=42 bool=0 dbl=42 date=(null) url=(null)
+coerce long42->enum -> nil
+coerce long42->type -> nil
+coerce long42->ldt -> nil
+coerce long42->furl -> nil
+coerce long42->null -> nil
+coerce doub1.5->utxt -> type='utxt' data=31002e003500 str=1.5 int=0 bool=0 dbl=0 date=(null) url=(null)
+coerce doub1.5->TEXT -> type='TEXT' data=312e35 str=1.5 int=2 bool=0 dbl=1.5 date=(null) url=(null)
+coerce doub1.5->long -> type='long' data=02000000 str=2 int=2 bool=0 dbl=2 date=(null) url=(null)
+coerce doub1.5->bool -> nil
+coerce doub1.5->doub -> type='doub' data=000000000000f83f str=1.5 int=2 bool=0 dbl=1.5 date=(null) url=(null)
+coerce doub1.5->enum -> nil
+coerce doub1.5->type -> nil
+coerce doub1.5->ldt -> nil
+coerce doub1.5->furl -> nil
+coerce doub1.5->null -> nil
+coerce boolY->utxt -> type='utxt' data=7400720075006500 str=true int=0 bool=1 dbl=0 date=(null) url=(null)
+coerce boolY->TEXT -> type='TEXT' data=74727565 str=true int=0 bool=1 dbl=0 date=(null) url=(null)
+coerce boolY->long -> type='long' data=01000000 str=1 int=1 bool=1 dbl=1 date=(null) url=(null)
+coerce boolY->bool -> type='bool' data=01 str=true int=1 bool=1 dbl=0 date=(null) url=(null)
+coerce boolY->doub -> nil
+coerce boolY->enum -> type='enum' data=65757274 str=true int=0 bool=1 dbl=0 date=(null) url=(null)
+coerce boolY->type -> nil
+coerce boolY->ldt -> nil
+coerce boolY->furl -> nil
+coerce boolY->null -> nil
+coerce enum->utxt -> type='utxt' data=6100620063006400 str=abcd int=0 bool=0 dbl=0 date=(null) url=(null)
+coerce enum->TEXT -> type='TEXT' data=61626364 str=abcd int=0 bool=0 dbl=0 date=(null) url=(null)
+coerce enum->long -> nil
+coerce enum->bool -> nil
+coerce enum->doub -> nil
+coerce enum->enum -> type='enum' data=64636261 str=abcd int=0 bool=0 dbl=0 date=(null) url=(null)
+coerce enum->type -> nil
+coerce enum->ldt -> nil
+coerce enum->furl -> nil
+coerce enum->null -> nil
+coerce type->utxt -> type='utxt' data=7700780079007a00 str=wxyz int=0 bool=0 dbl=0 date=(null) url=(null)
+coerce type->TEXT -> type='TEXT' data=7778797a str=wxyz int=0 bool=0 dbl=0 date=(null) url=(null)
+coerce type->long -> nil
+coerce type->bool -> nil
+coerce type->doub -> nil
+coerce type->enum -> nil
+coerce type->type -> type='type' data=7a797877 str=(null) int=0 bool=0 dbl=0 date=(null) url=(null)
+coerce type->ldt -> nil
+coerce type->furl -> nil
+coerce type->null -> nil
+coerce ldt->utxt -> nil
+coerce ldt->TEXT -> nil
+coerce ldt->long -> nil
+coerce ldt->bool -> nil
+coerce ldt->doub -> nil
+coerce ldt->enum -> nil
+coerce ldt->type -> nil
+coerce ldt->ldt -> type='ldt ' data=58ed2ee000000000 str=(null) int=0 bool=0 dbl=0 date=700000000.000 url=(null)
+coerce ldt->furl -> nil
+coerce ldt->null -> nil
+coerce furl->utxt -> nil
+coerce furl->TEXT -> nil
+coerce furl->long -> nil
+coerce furl->bool -> nil
+coerce furl->doub -> nil
+coerce furl->enum -> nil
+coerce furl->type -> nil
+coerce furl->ldt -> nil
+coerce furl->furl -> type='furl' data=66696c653a2f2f2f746d702f78 str=(null) int=0 bool=0 dbl=0 date=(null) url=file:///tmp/x
+coerce furl->null -> nil
+coerce TEXTabc->utxt -> type='utxt' data=610062006300 str=abc int=0 bool=0 dbl=0 date=(null) url=(null)
+coerce TEXTabc->TEXT -> type='TEXT' data=616263 str=abc int=0 bool=0 dbl=0 date=(null) url=(null)
+coerce TEXTabc->long -> nil
+coerce TEXTabc->bool -> nil
+coerce TEXTabc->doub -> nil
+coerce TEXTabc->enum -> nil
+coerce TEXTabc->type -> nil
+coerce TEXTabc->ldt -> nil
+coerce TEXTabc->furl -> nil
+coerce TEXTabc->null -> nil
+coerce TEXT42->utxt -> type='utxt' data=34003200 str=42 int=0 bool=0 dbl=0 date=(null) url=(null)
+coerce TEXT42->TEXT -> type='TEXT' data=3432 str=42 int=42 bool=0 dbl=42 date=(null) url=(null)
+coerce TEXT42->long -> type='long' data=2a000000 str=42 int=42 bool=0 dbl=42 date=(null) url=(null)
+coerce TEXT42->bool -> nil
+coerce TEXT42->doub -> type='doub' data=0000000000004540 str=42 int=42 bool=0 dbl=42 date=(null) url=(null)
+coerce TEXT42->enum -> nil
+coerce TEXT42->type -> nil
+coerce TEXT42->ldt -> nil
+coerce TEXT42->furl -> nil
+coerce TEXT42->null -> nil
+coerce utf842->utxt -> type='utxt' data=34003200 str=42 int=0 bool=0 dbl=0 date=(null) url=(null)
+coerce utf842->TEXT -> type='TEXT' data=3432 str=42 int=42 bool=0 dbl=42 date=(null) url=(null)
+coerce utf842->long -> nil
+coerce utf842->bool -> nil
+coerce utf842->doub -> nil
+coerce utf842->enum -> nil
+coerce utf842->type -> nil
+coerce utf842->ldt -> nil
+coerce utf842->furl -> nil
+coerce utf842->null -> nil
+coerce null->utxt -> nil
+coerce null->TEXT -> nil
+coerce null->long -> nil
+coerce null->bool -> nil
+coerce null->doub -> nil
+coerce null->enum -> nil
+coerce null->type -> nil
+coerce null->ldt -> nil
+coerce null->furl -> nil
+coerce null->null -> nil
+coerce list->utxt -> nil
+coerce list->TEXT -> nil
+coerce list->long -> nil
+coerce list->bool -> nil
+coerce list->doub -> nil
+coerce list->enum -> nil
+coerce list->type -> nil
+coerce list->ldt -> nil
+coerce list->furl -> nil
+coerce list->null -> nil
+coerce aevt->utxt -> nil
+coerce aevt->TEXT -> nil
+coerce aevt->long -> nil
+coerce aevt->bool -> nil
+coerce aevt->doub -> nil
+coerce aevt->enum -> nil
+coerce aevt->type -> nil
+coerce aevt->ldt -> nil
+coerce aevt->furl -> nil
+coerce aevt->null -> nil
+copy same=0 eq=1 dataeq=1 hash=0
+eq cross=1
+eq diff=0
+eq list=1
+eq type-cross=0
+archive ok=1 type='utxt' str=copy eq=1
+archive list ok=1 type='list' nitems=2
+archive event ok=1 type='aevt' evclass='aevt' evid='odoc' retid=1 transid=2
+mixed desc=<NSAppleEventDescriptor: [ 'utxt'("s"), { 'kkkk':3 } ]>
+mixed data-roundtrip nitems=2
+rec data-roundtrip nitems=3 kw1='wxyz'
+ev data-roundtrip evclass='aevt' retid=1 addr='psn '
+DONE

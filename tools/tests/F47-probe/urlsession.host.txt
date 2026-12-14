@@ -1,0 +1,47 @@
+U cfg.cachePolicy=0
+U cfg.timeoutRequest=60.0
+U cfg.timeoutResource=604800.0
+U cfg.allowsCellular=1
+U cfg.allowsExpensive=1
+U cfg.allowsConstrained=1
+U cfg.waitsForConnectivity=0
+U cfg.discretionary=0
+U cfg.pipelining=0
+U cfg.setCookies=1
+U cfg.cookieAccept=2
+U cfg.maxConnPerHost=6
+U cfg.identifier=nil
+U cfg.headers=nil
+U cfg.newEachTime=1
+U cfg.copyIndependent=1 copyTimeout=12.5
+U shared.same=1 delegateNil=1 queueSerial=1
+U priority=0.50/0.25/0.75 sizeUnknown=-1
+U task.initial id=1 state=1 toReceive=0 incremental=0
+U handler.data=hello world
+U handler.response=200 text/plain 11 /hello
+U handler.err=nil/0
+U handler.incremental=0
+U handler.delegateEvents=
+U task.after state=3 received=11 expected=11 err=nil
+U task2.id=2 incremental=1 priority=0.50 desc=nil
+U delegate.events=response(200),data,complete(nil/0)
+U delegate.response=200 text/plain 11 /hello
+U missing.events=response(404),data,complete(nil/0)
+U missing.status=404 len=9
+U redirect.events=redirect(302 /hello),response(200),data,complete(nil/0) final=/hello
+U cancel.events=complete(NSURLErrorDomain/-999) state=3
+U refused.events=complete(NSURLErrorDomain/-1004)
+U upload.server=POST body=hello-upload
+U upload.events=send,response(200),data,complete(nil/0) sent=12 expected=12
+U download.events=write,finish(exists=1 content=hello world),complete(nil/0) afterExists=1
+U downloadHandler.inside exists=1
+U downloadHandler.delegateEvents=
+U downloadHandler.after exists=1
+U suspend.state0=1
+U suspend.state1=1
+U suspend.state2=0
+U suspend.state3=0
+U suspend.state4=3 events=response(200),data,complete(nil/0)
+U getTasks.dataCount=1
+U slow.events=response(200),data,complete(nil/0)
+U invalidate.events=invalid(nil/0)

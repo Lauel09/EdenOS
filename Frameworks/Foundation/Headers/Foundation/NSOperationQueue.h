@@ -30,6 +30,7 @@ enum {
     BOOL isSuspended;
 
     NSMutableArray *_operations;
+    NSInteger _maxConcurrentOperationCount;
 
     void *queues[NSOperationQueuePriority_Count];
     NSString *_name;

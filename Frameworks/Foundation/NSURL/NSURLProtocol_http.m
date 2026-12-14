@@ -27,6 +27,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CFNetwork/CFNetwork.h>
 
 #include <string.h>
+#include <errno.h>
 
 enum {
  STATE_waitingForStatusVersion,
@@ -89,11 +90,9 @@ enum {
     [_client URLProtocol:self didLoadData:[_cachedResponse data]];
 }
    else {
-    NSDictionary *userInfo=[NSDictionary dictionaryWithObject:[NSString stringWithFormat:@"HTTP status code = %d", _statusCode] forKey:NSLocalizedDescriptionKey];
-     
-    NSError *error=[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorBadServerResponse userInfo:userInfo];
-    [self stopLoading];
-    [_client URLProtocol:self didFailWithError:error];
+    NSURL             *url=[_request URL];
+    NSHTTPURLResponse *response=[[[NSHTTPURLResponse alloc] initWithURL:url statusCode:_statusCode headers:headers] autorelease];
+    [_client URLProtocol:self didReceiveResponse:response cacheStoragePolicy:NSURLCacheStorageNotAllowed];
 	}
 }
 
@@ -523,15 +522,23 @@ NSLog(@"parse error %d",__LINE__);
 		{
 		uint8_t   buffer[8192];
 		NSInteger size=[stream read:buffer maxLength:8192];
-		switch (size) {
-			case 0: // We're actually at the end - the stream was lying
-			case -1: // Or the stream is not even open - so no data for us.
-				[self advanceStateWithData:[NSData data]];
-				break;
-			default:
-				[self advanceStateWithData:[NSData dataWithBytes:buffer length:size]];
-				break;
+		if (size < 0) {
+			int err = errno;
+			NSError *error = [stream streamError];
+			if (error == nil) {
+				if (err == ECONNREFUSED || err == EHOSTUNREACH || err == ENETUNREACH)
+					error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCannotConnectToHost userInfo:nil];
+				else
+					error = [NSError errorWithDomain:NSPOSIXErrorDomain code:err userInfo:nil];
+			}
+			[self stopLoading];
+			[_client URLProtocol:self didFailWithError:error];
+			break;
 		}
+		if (size == 0)
+			[self advanceStateWithData:[NSData data]];
+		else
+			[self advanceStateWithData:[NSData dataWithBytes:buffer length:size]];
 		}  
       break;
      

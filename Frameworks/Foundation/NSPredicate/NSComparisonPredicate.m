@@ -10,6 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSSet.h>
+#import <Foundation/NSDictionary.h>
 #import <Foundation/NSEnumerator.h>
 #import <Foundation/NSNull.h>
 #import <Foundation/NSString.h>
@@ -245,7 +246,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      }
      
     case NSInPredicateOperatorType:
-     return ([leftResult rangeOfString:rightResult options:compareOptions].location!=NSNotFound)?YES:NO;
+     if ([rightResult isKindOfClass:[NSString class]]){
+      if(![leftResult isKindOfClass:[NSString class]])
+       [NSException raise:NSInvalidArgumentException format:@"IN with a string on the right requires a string on the left, got %@", [leftResult class]];
+      return ([rightResult rangeOfString:leftResult options:compareOptions].location!=NSNotFound)?YES:NO;
+     }
+     if ([rightResult isKindOfClass:[NSArray class]] || [rightResult isKindOfClass:[NSSet class]])
+      return [rightResult containsObject:leftResult];
+     if ([rightResult isKindOfClass:[NSDictionary class]])
+      return [[rightResult allValues] containsObject:leftResult];
+     [NSException raise:NSInvalidArgumentException format:@"IN operator requires a collection or string on the right, got %@", [rightResult class]];
+     return NO;
      
     case NSCustomSelectorPredicateOperatorType:{
       BOOL (*function)(id,SEL,id)=(BOOL (*)(id,SEL,id))[leftResult methodForSelector:_customSelector];

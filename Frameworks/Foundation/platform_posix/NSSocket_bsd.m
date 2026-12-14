@@ -50,7 +50,10 @@ static inline void byteZero(void *vsrc,size_t size){
 }
 
 -initWithDescriptor:(int)descriptor {
+   int one=1;
    _descriptor=descriptor;
+   if(_descriptor>=0)
+    setsockopt(_descriptor,SOL_SOCKET,SO_NOSIGPIPE,&one,sizeof(one));
    return self;
 }
 
@@ -70,20 +73,24 @@ static inline void byteZero(void *vsrc,size_t size){
 }
 
 -initTCPStream {
+   int one=1;
    NSError *error=[self errorForReturnValue:_descriptor=socket(PF_INET,SOCK_STREAM,IPPROTO_TCP)];
    if(error!=nil){
     [self dealloc];
     return nil;
    }
+   setsockopt(_descriptor,SOL_SOCKET,SO_NOSIGPIPE,&one,sizeof(one));
    return self;
 }
 
 -initUDPStream {
+   int one=1;
    NSError *error=[self errorForReturnValue:_descriptor=socket(PF_INET,SOCK_DGRAM,IPPROTO_UDP)];
    if(error!=nil){
     [self dealloc];
     return nil;
    }
+   setsockopt(_descriptor,SOL_SOCKET,SO_NOSIGPIPE,&one,sizeof(one));
    return self;
 }
 

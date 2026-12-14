@@ -192,6 +192,28 @@ const uintptr_t objc_debug_swift_stable_abi_bit = FAST_IS_SWIFT_STABLE;
 **********************************************************************/
 namespace objc {
 static ExplicitInitDenseSet<Class> allocatedClasses;
+
+// Eden: lock-free copy of the dynamically registered classes. eden_isa_is_valid_class()
+// consults it from objc_retain without the runtime lock, and a DenseSet lookup could
+// race with a rehash under that lock.
+#define EDEN_REGISTERED_CLASS_MAX 256
+static std::atomic<uintptr_t> edenRegisteredClasses[EDEN_REGISTERED_CLASS_MAX];
+static std::atomic<uint32_t> edenRegisteredClassCount;
+
+bool isRegisteredClass(uintptr_t p) {
+    uint32_t n = edenRegisteredClassCount.load(std::memory_order_acquire);
+    if (n > EDEN_REGISTERED_CLASS_MAX) n = EDEN_REGISTERED_CLASS_MAX;
+    for (uint32_t i = 0; i < n; i++) {
+        if (edenRegisteredClasses[i].load(std::memory_order_relaxed) == p) return true;
+    }
+    return false;
+}
+
+void noteRegisteredClass(Class cls) {
+    uint32_t i = edenRegisteredClassCount.fetch_add(1, std::memory_order_acq_rel);
+    if (i < EDEN_REGISTERED_CLASS_MAX)
+        edenRegisteredClasses[i].store((uintptr_t)cls, std::memory_order_release);
+}
 }
 
 /***********************************************************************
@@ -530,8 +552,9 @@ addClassTableEntry(Class cls, bool addMeta = true)
 
     ASSERT(set.find(cls) == set.end());
 
-    if (!isKnownClass(cls))
+    if (!isKnownClass(cls)) {
         set.insert(cls);
+    }
     if (addMeta)
         addClassTableEntry(cls->ISA(), false);
 }
@@ -7207,6 +7230,7 @@ objc_duplicateClass(Class original, const char *name,
 
     addNamedClass(duplicate, ro->name);
     addClassTableEntry(duplicate, /*addMeta=*/false);
+    objc::noteRegisteredClass(duplicate);
     
     if (PrintConnecting) {
         _objc_inform("CLASS: realizing class '%s' (duplicate of %s) %p %p", 
@@ -7420,6 +7444,9 @@ void objc_registerClassPair(Class cls)
     // Clear "under construction" bit, set "done constructing" bit
     cls->ISA()->changeInfo(RW_CONSTRUCTED, RW_CONSTRUCTING | RW_REALIZING);
     cls->changeInfo(RW_CONSTRUCTED, RW_CONSTRUCTING | RW_REALIZING);
+
+    objc::noteRegisteredClass(cls);
+    objc::noteRegisteredClass(cls->ISA());
 
     // Add to named class table.
     addNamedClass(cls, cls->data()->ro()->name);

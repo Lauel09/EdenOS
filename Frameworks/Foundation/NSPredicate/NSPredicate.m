@@ -350,6 +350,16 @@ static int scanToken(predicateScanner *scanner,id *token){
         state=STATE_IDENTIFIER;
         break;
 
+       case ':':{
+        unichar next=scanner->unicode[scanner->position+1];
+        if(next=='(' || (next>='A' && next<='Z') || (next>='a' && next<='z')){
+         state=STATE_IDENTIFIER;
+         break;
+        }
+        *token=[NSString stringWithCharacters:scanner->unicode+tokenLocation length:(scanner->position-tokenLocation)];
+        return identifyReservedWords?classifyToken(*token):predTokenIdentifier;
+       }
+
        default:
         *token=[NSString stringWithCharacters:scanner->unicode+tokenLocation length:(scanner->position-tokenLocation)];
         return identifyReservedWords?classifyToken(*token):predTokenIdentifier;
@@ -955,6 +965,7 @@ static NSExpression *nextPrimaryExpression(predicateScanner *scanner){
      if(peekTokenType(scanner)!=predTokenLeftParen)
       return [NSExpression expressionForKeyPath:token];
 
+     skipToken(scanner);
      return nextFunctionExpression(scanner,token);
 
     case predTokenAtSign:

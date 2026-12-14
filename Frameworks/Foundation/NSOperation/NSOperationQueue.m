@@ -30,6 +30,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 		allWorkDone = [[NSCondition alloc] init];
 		isSuspended = NO;
 		_operations = [[NSMutableArray alloc] init];
+		_maxConcurrentOperationCount = NSOperationQueueDefaultMaxConcurrentOperationCount;
 		_thread = [[NSThread alloc] initWithTarget: self selector: @selector( _workThread ) object: nil];
 		[_thread start];
 	}
@@ -97,13 +98,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 - (NSInteger)maxConcurrentOperationCount {
-	NSUnimplementedMethod();
-	return NSOperationQueueDefaultMaxConcurrentOperationCount;
+	return _maxConcurrentOperationCount;
 }
 
 - (void)setMaxConcurrentOperationCount:(NSInteger)count {
-// FIXME: implement but dont warn
-//	NSUnimplementedMethod();
+	if (count == 0)
+		[NSException raise:NSInvalidArgumentException format:@"maxConcurrentOperationCount cannot be 0"];
+	_maxConcurrentOperationCount = count;
 }
 
 - (NSString *)name {

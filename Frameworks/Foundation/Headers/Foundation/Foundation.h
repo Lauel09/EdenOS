@@ -69,6 +69,8 @@
 
 #import <Foundation/FoundationErrors.h>
 #import <Foundation/NSAffineTransform.h>
+#import <Foundation/NSAppleEventDescriptor.h>
+#import <Foundation/NSAppleEventManager.h>
 #import <Foundation/NSArchiver.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSAssertionHandler.h>
@@ -106,6 +108,7 @@
 #import <Foundation/NSIndexPath.h>
 #import <Foundation/NSIndexSet.h>
 #import <Foundation/NSInvocation.h>
+#import <Foundation/NSItemProvider.h>
 #import <Foundation/NSJSONSerialization.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSKeyedUnarchiver.h>
@@ -166,6 +169,7 @@
 #import <Foundation/NSURL.h>
 #import <Foundation/NSMutableURLRequest.h>
 #import <Foundation/NSURLConnection.h>
+#import <Foundation/NSURLSession.h>
 #import <Foundation/NSURLDownload.h>
 #import <Foundation/NSURLResponse.h>
 #import <Foundation/NSUserDefaults.h>

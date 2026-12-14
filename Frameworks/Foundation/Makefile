@@ -200,6 +200,10 @@ SRCS = 	NSFormatter.m \
 	NSNotificationQueue/NSNotificationQueue.m \
 	NSNotificationQueue/NSNotificationAndModes.m \
 	NSMapTable.m \
+	NSAppleEventDescriptor.m \
+	NSAppleEventManager.m \
+	NSItemProvider.m \
+	NSURLSession.m \
 	NSAutoreleasePool/NSAutoreleasePool.m \
 	NSValueTransformer/NSValueTransformer_IsNotNil.m \
 	NSValueTransformer/NSValueTransformer.m \
