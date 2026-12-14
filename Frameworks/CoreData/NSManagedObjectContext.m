@@ -1003,6 +1003,8 @@ static id F33EvaluateBatchExpression(NSExpression *expression, NSManagedObject *
     }
 
     if([historyRequest _isDelete]){
+     NSInteger deleted=0;
+
      for(NSPersistentStore *store in stores){
       if(![store isKindOfClass:[NSAtomicStore class]])
        continue;
@@ -1018,10 +1020,10 @@ static id F33EvaluateBatchExpression(NSExpression *expression, NSManagedObject *
       else if([historyRequest _date]!=nil)
        date=[historyRequest _date];
 
-      [atomicStore _deleteHistoryBeforeNumber:number beforeDate:date];
+      deleted += [atomicStore _deleteHistoryBeforeNumber:number beforeDate:date];
      }
 
-     NSPersistentHistoryResult *deleteResult=[[NSPersistentHistoryResult alloc] _initWithResult:[NSNumber numberWithBool:YES] resultType:[historyRequest resultType]];
+     NSPersistentHistoryResult *deleteResult=[[NSPersistentHistoryResult alloc] _initWithResult:[NSNumber numberWithInteger:deleted] resultType:[historyRequest resultType]];
 
      return [deleteResult autorelease];
     }
@@ -1693,9 +1695,14 @@ static id F33EvaluateBatchExpression(NSExpression *expression, NSManagedObject *
     }
    }
 
-   [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextDidSaveNotification object:self];
-   
    if([errors count]==0){
+    NSMutableDictionary *savedInfo=[NSMutableDictionary dictionary];
+
+    [savedInfo setObject:savedInserted forKey:NSInsertedObjectsKey];
+    [savedInfo setObject:[_updatedObjects allObjects] forKey:NSUpdatedObjectsKey];
+    [savedInfo setObject:[_deletedObjects allObjects] forKey:NSDeletedObjectsKey];
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextDidSaveNotification object:self userInfo:savedInfo];
+
     [self _recordPersistentHistoryWithInserted:savedInserted updated:[_updatedObjects allObjects] deleted:historyDeleted tombstones:historyTombstones];
 
     for(NSManagedObject *saved in savedInserted)
@@ -1723,7 +1730,40 @@ static id F33EvaluateBatchExpression(NSExpression *expression, NSManagedObject *
 }
 
 -(void)mergeChangesFromContextDidSaveNotification:(NSNotification *)notification {
-    NSUnimplementedMethod();
+    NSDictionary       *info=[notification userInfo];
+    NSMutableSet       *refreshed=[NSMutableSet set];
+    NSMutableSet       *deleted=[NSMutableSet set];
+
+    for(NSString *key in [NSArray arrayWithObjects:NSInsertedObjectsKey,NSUpdatedObjectsKey,nil]){
+     for(NSManagedObject *object in [info objectForKey:key]){
+      NSManagedObject *mine=[_objectIdToObject objectForKey:[object objectID]];
+
+      if(mine!=nil){
+       [self refreshObject:mine mergeChanges:NO];
+       [refreshed addObject:mine];
+      }
+     }
+    }
+
+    for(NSManagedObject *object in [info objectForKey:NSDeletedObjectsKey]){
+     NSManagedObject *mine=[_objectIdToObject objectForKey:[object objectID]];
+
+     if(mine!=nil){
+      [mine _setDeleted:YES];
+      [deleted addObject:mine];
+     }
+    }
+
+    if([refreshed count]>0 || [deleted count]>0){
+     NSMutableDictionary *changed=[NSMutableDictionary dictionary];
+
+     if([refreshed count]>0)
+      [changed setObject:refreshed forKey:NSUpdatedObjectsKey];
+     if([deleted count]>0)
+      [changed setObject:deleted forKey:NSDeletedObjectsKey];
+
+     [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextObjectsDidChangeNotification object:self userInfo:changed];
+    }
 }
 
 

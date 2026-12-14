@@ -5,8 +5,8 @@
 
 typedef enum {
     NSErrorMergePolicyType = 0x00,
-    NSMergeByPropertyObjectTrumpMergePolicyType = 0x01,
-    NSMergeByPropertyStoreTrumpMergePolicyType = 0x02,
+    NSMergeByPropertyStoreTrumpMergePolicyType = 0x01,
+    NSMergeByPropertyObjectTrumpMergePolicyType = 0x02,
     NSOverwriteMergePolicyType = 0x03,
     NSRollbackMergePolicyType = 0x04
 } NSMergePolicyType;

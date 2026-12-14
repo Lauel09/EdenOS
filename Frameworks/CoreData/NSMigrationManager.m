@@ -48,7 +48,7 @@
 - (NSManagedObjectContext *)sourceContext { return _sourceContext; }
 - (NSManagedObjectContext *)destinationContext { return _destinationContext; }
 - (NSEntityMapping *)currentEntityMapping { return _currentEntityMapping; }
-- (float)migrationProgress { return 0.0f; }
+- (float)migrationProgress { return _migrationProgress; }
 - (NSDictionary *)userInfo { return _userInfo; }
 - (void)setUserInfo:(NSDictionary *)value { value=[value copy]; [_userInfo release]; _userInfo=value; }
 
@@ -132,7 +132,7 @@
     return result;
 }
 
-- (BOOL)migrateStoreFromURL:(NSURL *)sourceURL
+- (BOOL)_performMigrationFromURL:(NSURL *)sourceURL
                       type:(NSString *)sStoreType
                    options:(NSDictionary *)sOptions
           withMappingModel:(NSMappingModel *)mappings
@@ -166,7 +166,12 @@
     _destinationContext=[[NSManagedObjectContext alloc] init];
     [_destinationContext setPersistentStoreCoordinator:destinationCoordinator];
 
+    NSUInteger mappingCount=[[_mappingModel entityMappings] count];
+    NSUInteger mappingIndex=0;
+
     for(NSEntityMapping *mapping in [_mappingModel entityMappings]) {
+        _migrationProgress = mappingCount > 0 ? (float)mappingIndex/(float)mappingCount : 0.0f;
+        mappingIndex++;
         _currentEntityMapping=mapping;
 
         NSString *policyName=[mapping entityMigrationPolicyClassName];
@@ -234,6 +239,32 @@
         return NO;
 
     return YES;
+}
+
+- (BOOL)migrateStoreFromURL:(NSURL *)sourceURL
+                      type:(NSString *)sStoreType
+                   options:(NSDictionary *)sOptions
+          withMappingModel:(NSMappingModel *)mappings
+        toDestinationURL:(NSURL *)dURL
+         destinationType:(NSString *)dStoreType
+      destinationOptions:(NSDictionary *)dOptions
+                     error:(NSError **)error {
+    BOOL result=[self _performMigrationFromURL:sourceURL type:sStoreType options:sOptions withMappingModel:mappings toDestinationURL:dURL destinationType:dStoreType destinationOptions:dOptions error:error];
+
+    [self _teardownMigration];
+    return result;
+}
+
+- (void)_teardownMigration {
+    [_sourceContext release];
+    _sourceContext=nil;
+    [_destinationContext release];
+    _destinationContext=nil;
+    [_mappingModel release];
+    _mappingModel=nil;
+    _currentEntityMapping=nil;
+    _migrationProgress=0.0f;
+    [_migrationAssociations removeAllObjects];
 }
 
 @end

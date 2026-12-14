@@ -14,6 +14,7 @@
     NSDictionary *_userInfo;
     NSError *_cancellationError;
     BOOL _usesStoreSpecificMigrationManager;
+    float _migrationProgress;
 }
 
 - (instancetype)initWithSourceModel:(NSManagedObjectModel *)sourceModel destinationModel:(NSManagedObjectModel *)destinationModel;

@@ -5,11 +5,11 @@
 
 typedef enum {
     NSUndefinedEntityMappingType = 0x00,
-    NSAddEntityMappingType = 0x01,
-    NSRemoveEntityMappingType = 0x02,
-    NSCopyEntityMappingType = 0x03,
-    NSTransformEntityMappingType = 0x04,
-    NSCustomEntityMappingType = 0x05
+    NSCustomEntityMappingType = 0x01,
+    NSAddEntityMappingType = 0x02,
+    NSRemoveEntityMappingType = 0x03,
+    NSCopyEntityMappingType = 0x04,
+    NSTransformEntityMappingType = 0x05
 } NSEntityMappingType;
 
 @interface NSEntityMapping : NSObject {

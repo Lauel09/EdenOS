@@ -35,6 +35,18 @@ extern NSString *const NSObjectInaccessibleException;
 
 @implementation NSBatchInsertRequest
 
++ (instancetype)batchInsertRequestWithEntityName:(NSString *)entityName objects:(NSArray *)dictionaries {
+    return [[[self alloc] initWithEntityName:entityName objects:dictionaries] autorelease];
+}
+
++ (instancetype)batchInsertRequestWithEntityName:(NSString *)entityName dictionaryHandler:(BOOL (^)(NSMutableDictionary *obj))handler {
+    return [[[self alloc] initWithEntityName:entityName dictionaryHandler:handler] autorelease];
+}
+
++ (instancetype)batchInsertRequestWithEntityName:(NSString *)entityName managedObjectHandler:(BOOL (^)(NSManagedObject *obj))handler {
+    return [[[self alloc] initWithEntityName:entityName managedObjectHandler:handler] autorelease];
+}
+
 - (instancetype)init {
     return [self initWithEntityName:nil objects:nil];
 }
@@ -68,6 +80,20 @@ extern NSString *const NSObjectInaccessibleException;
     return self;
 }
 
+- (instancetype)initWithEntityName:(NSString *)entityName dictionaryHandler:(BOOL (^)(NSMutableDictionary *obj))handler {
+    if((self = [self initWithEntityName:entityName objects:nil]) != nil)
+        _handler = [handler copy];
+    return self;
+}
+
+- (instancetype)initWithEntityName:(NSString *)entityName managedObjectHandler:(BOOL (^)(NSManagedObject *obj))handler {
+    if((self = [self initWithEntityName:entityName objects:nil]) != nil) {
+        _handler = [handler copy];
+        _handlerIsManagedObject = YES;
+    }
+    return self;
+}
+
 - (void)dealloc {
     [_entity release];
     [_entityName release];
@@ -87,11 +113,27 @@ extern NSString *const NSObjectInaccessibleException;
 - (NSEntityDescription *)_resolvedEntity { return _entity; }
 - (void)_setResolvedEntity:(NSEntityDescription *)entity { entity=[entity retain]; [_entity release]; _entity=entity; }
 - (NSArray *)objects { return _objects; }
+- (NSArray *)objectsToInsert { return _objects; }
+- (BOOL (^)(NSMutableDictionary *obj))dictionaryHandler { return _handlerIsManagedObject ? nil : _handler; }
+- (BOOL (^)(NSManagedObject *obj))managedObjectHandler { return _handlerIsManagedObject ? _handler : nil; }
 
 - (void)setResultType:(NSBatchInsertRequestResultType)value { _resultType = value; }
 - (void)setEntityName:(NSString *)value { value=[value copy]; [_entityName release]; _entityName=value; }
 - (void)setEntity:(NSEntityDescription *)value { value=[value retain]; [_entity release]; _entity=value; }
 - (void)setObjects:(NSArray *)value { value=[value copy]; [_objects release]; _objects=value; }
+- (void)setObjectsToInsert:(NSArray *)value { [self setObjects:value]; }
+- (void)setDictionaryHandler:(BOOL (^)(NSMutableDictionary *obj))handler {
+    handler=[handler copy];
+    [_handler release];
+    _handler=handler;
+    _handlerIsManagedObject=NO;
+}
+- (void)setManagedObjectHandler:(BOOL (^)(NSManagedObject *obj))handler {
+    handler=[handler copy];
+    [_handler release];
+    _handler=handler;
+    _handlerIsManagedObject=YES;
+}
 
 @end
 

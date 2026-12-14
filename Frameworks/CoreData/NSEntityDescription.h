@@ -55,6 +55,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setVersionHashModifier:(NSString *)value;
 
 - (NSEntityDescription *)superentity;
+- (BOOL)isKindOfEntity:(NSEntityDescription *)entity;
 - (NSDictionary *)subentitiesByName;
 - (NSDictionary *)attributesByName;
 - (NSDictionary *)propertiesByName;

@@ -487,6 +487,16 @@ static NSString *propertyNameForSelector(SEL selector) {
    return _superentity;
 }
 
+-(BOOL)isKindOfEntity:(NSEntityDescription *)entity {
+   NSEntityDescription *check;
+
+   for(check=self; check!=nil; check=[check superentity])
+    if(check==entity)
+     return YES;
+
+   return NO;
+}
+
 
 -(NSDictionary *)_propertiesIncludingInherited {
    NSMutableDictionary *result=[NSMutableDictionary dictionary];

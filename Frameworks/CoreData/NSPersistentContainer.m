@@ -181,7 +181,7 @@
     if(_viewContext == nil) {
         NSPersistentStoreCoordinator *coordinator = [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:_managedObjectModel];
 
-        _viewContext = [[NSManagedObjectContext alloc] init];
+        _viewContext = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType];
         [_viewContext setPersistentStoreCoordinator:coordinator];
         [coordinator release];
     }
@@ -210,7 +210,7 @@
 }
 
 - (NSManagedObjectContext *)newBackgroundContext {
-    NSManagedObjectContext *result = [[NSManagedObjectContext alloc] init];
+    NSManagedObjectContext *result = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSPrivateQueueConcurrencyType];
 
     [result setPersistentStoreCoordinator:[[self viewContext] persistentStoreCoordinator]];
     return result;
