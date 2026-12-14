@@ -36,6 +36,11 @@
 #include <string.h>
 #include <stdio.h>
 #include <sys/stat.h>
+#if DEPLOYMENT_TARGET_MACOSX || DEPLOYMENT_TARGET_EMBEDDED || DEPLOYMENT_TARGET_LINUX
+#include <sys/socket.h>
+#include <poll.h>
+#include <CoreFoundation/CFFileDescriptor.h>
+#endif
 #if DEPLOYMENT_TARGET_MACOSX || DEPLOYMENT_TARGET_EMBEDDED || DEPLOYMENT_TARGET_EMBEDDED_MINI || DEPLOYMENT_TARGET_LINUX
 #include <sys/time.h>
 #include <unistd.h>
@@ -834,6 +839,195 @@ CFWriteStreamRef _CFWriteStreamCreateFromFileDescriptor(CFAllocatorRef alloc, in
 }
 
 
+
+#if DEPLOYMENT_TARGET_MACOSX || DEPLOYMENT_TARGET_EMBEDDED || DEPLOYMENT_TARGET_LINUX
+typedef struct {
+    int fd;
+    CFFileDescriptorRef cffd;
+    int scheduled;
+} _CFBoundPairContext;
+
+static void *boundPairCreate(struct _CFStream *stream, void *info) {
+    _CFBoundPairContext *ctxt = (_CFBoundPairContext *)CFAllocatorAllocate(CFGetAllocator(stream), sizeof(_CFBoundPairContext), 0);
+    if (!ctxt) return NULL;
+    ctxt->fd = *(int *)info;
+    ctxt->cffd = NULL;
+    ctxt->scheduled = 0;
+    return ctxt;
+}
+
+static void boundPairFinalize(struct _CFStream *stream, void *info) {
+    _CFBoundPairContext *ctxt = (_CFBoundPairContext *)info;
+    if (ctxt->cffd) {
+        CFFileDescriptorInvalidate(ctxt->cffd);
+        CFRelease(ctxt->cffd);
+    }
+    if (ctxt->fd >= 0) close(ctxt->fd);
+    CFAllocatorDeallocate(CFGetAllocator(stream), ctxt);
+}
+
+static CFStringRef boundPairCopyDescription(struct _CFStream *stream, void *info) {
+    return CFStringCreateWithFormat(kCFAllocatorSystemDefault, NULL, CFSTR("<CFBoundPairStream %p>"), info);
+}
+
+static Boolean boundPairCanPoll(int fd, short events) {
+    struct pollfd pfd;
+    if (fd < 0) return FALSE;
+    pfd.fd = fd; pfd.events = events; pfd.revents = 0;
+    return poll(&pfd, 1, 0) > 0 && (pfd.revents & (events | POLLHUP | POLLERR)) != 0;
+}
+
+static void boundPairCBOpen(struct _CFStream *stream, void *info) {
+    _CFBoundPairContext *ctxt = (_CFBoundPairContext *)info;
+    Boolean isRead = (CFGetTypeID(stream) == CFReadStreamGetTypeID());
+    if (ctxt->scheduled > 0) {
+        if (isRead) {
+            if (boundPairCanPoll(ctxt->fd, POLLIN)) CFReadStreamSignalEvent((CFReadStreamRef)stream, kCFStreamEventHasBytesAvailable, NULL);
+        } else {
+            CFWriteStreamSignalEvent((CFWriteStreamRef)stream, kCFStreamEventCanAcceptBytes, NULL);
+        }
+    }
+}
+
+static Boolean boundPairOpen(struct _CFStream *stream, CFStreamError *errorCode, Boolean *openComplete, void *info) {
+    _CFBoundPairContext *ctxt = (_CFBoundPairContext *)info;
+    *openComplete = TRUE;
+    if (ctxt->fd < 0) {
+        errorCode->error = EBADF;
+        errorCode->domain = kCFStreamErrorDomainPOSIX;
+        return FALSE;
+    }
+    boundPairCBOpen(stream, info);
+    return TRUE;
+}
+
+static CFIndex boundPairRead(CFReadStreamRef stream, UInt8 *buffer, CFIndex bufferLength, CFStreamError *errorCode, Boolean *atEOF, void *info) {
+    _CFBoundPairContext *ctxt = (_CFBoundPairContext *)info;
+    CFIndex result = fdRead(ctxt->fd, buffer, bufferLength, errorCode, atEOF);
+    if (ctxt->cffd) CFFileDescriptorEnableCallBacks(ctxt->cffd, kCFFileDescriptorReadCallBack);
+    return result;
+}
+
+static Boolean boundPairCanRead(CFReadStreamRef stream, void *info) {
+    return boundPairCanPoll(((_CFBoundPairContext *)info)->fd, POLLIN);
+}
+
+static CFIndex boundPairWrite(CFWriteStreamRef stream, const UInt8 *buffer, CFIndex bufferLength, CFStreamError *errorCode, void *info) {
+    _CFBoundPairContext *ctxt = (_CFBoundPairContext *)info;
+    CFIndex result;
+#if defined(MSG_NOSIGNAL)
+    result = send(ctxt->fd, buffer, bufferLength, MSG_NOSIGNAL);
+    if (result < 0) {
+        errorCode->error = errno;
+        errorCode->domain = kCFStreamErrorDomainPOSIX;
+    } else errorCode->error = 0;
+#else
+    result = fdWrite(ctxt->fd, buffer, bufferLength, errorCode);
+#endif
+    // Host probe: write after the read end closes returns -1 with no
+    // stream error latched and the stream stays open.
+    if (result < 0 && errorCode->error == EPIPE) {
+        errorCode->error = 0;
+        errorCode->domain = 0;
+    }
+    if (ctxt->cffd) CFFileDescriptorEnableCallBacks(ctxt->cffd, kCFFileDescriptorWriteCallBack);
+    return result;
+}
+
+static Boolean boundPairCanWrite(CFWriteStreamRef stream, void *info) {
+    return boundPairCanPoll(((_CFBoundPairContext *)info)->fd, POLLOUT);
+}
+
+static void boundPairClose(struct _CFStream *stream, void *info) {
+    _CFBoundPairContext *ctxt = (_CFBoundPairContext *)info;
+    if (ctxt->fd >= 0) {
+        shutdown(ctxt->fd, SHUT_RDWR);
+        close(ctxt->fd);
+        ctxt->fd = -1;
+    }
+    if (ctxt->cffd) {
+        CFFileDescriptorInvalidate(ctxt->cffd);
+        CFRelease(ctxt->cffd);
+        ctxt->cffd = NULL;
+    }
+}
+
+static void boundPairCallBack(CFFileDescriptorRef f, CFOptionFlags type, void *info) {
+    struct _CFStream *stream = (struct _CFStream *)info;
+    if (CFGetTypeID(stream) == CFReadStreamGetTypeID())
+        CFReadStreamSignalEvent((CFReadStreamRef)stream, kCFStreamEventHasBytesAvailable, NULL);
+    else
+        CFWriteStreamSignalEvent((CFWriteStreamRef)stream, kCFStreamEventCanAcceptBytes, NULL);
+}
+
+static void boundPairSchedule(struct _CFStream *stream, CFRunLoopRef runLoop, CFStringRef runLoopMode, void *info) {
+    _CFBoundPairContext *ctxt = (_CFBoundPairContext *)info;
+    Boolean isRead = (CFGetTypeID(stream) == CFReadStreamGetTypeID());
+    if (ctxt->fd < 0) return;
+    ctxt->scheduled++;
+    if (!ctxt->cffd) {
+        CFFileDescriptorContext context = {0, stream, NULL, NULL, (void *)CFCopyDescription};
+        ctxt->cffd = CFFileDescriptorCreate(CFGetAllocator(stream), ctxt->fd, false, boundPairCallBack, &context);
+        if (ctxt->cffd) CFFileDescriptorEnableCallBacks(ctxt->cffd, isRead ? kCFFileDescriptorReadCallBack : kCFFileDescriptorWriteCallBack);
+    }
+    if (ctxt->cffd) {
+        CFRunLoopSourceRef src = CFFileDescriptorCreateRunLoopSource(CFGetAllocator(stream), ctxt->cffd, 0);
+        if (src) {
+            CFRunLoopAddSource(runLoop, src, runLoopMode);
+            CFRelease(src);
+        }
+    }
+    if (isRead) {
+        if (boundPairCanPoll(ctxt->fd, POLLIN)) CFReadStreamSignalEvent((CFReadStreamRef)stream, kCFStreamEventHasBytesAvailable, NULL);
+    } else {
+        CFWriteStreamSignalEvent((CFWriteStreamRef)stream, kCFStreamEventCanAcceptBytes, NULL);
+    }
+}
+
+static void boundPairUnschedule(struct _CFStream *stream, CFRunLoopRef runLoop, CFStringRef runLoopMode, void *info) {
+    _CFBoundPairContext *ctxt = (_CFBoundPairContext *)info;
+    if (ctxt->cffd) {
+        CFRunLoopSourceRef src = CFFileDescriptorCreateRunLoopSource(CFGetAllocator(stream), ctxt->cffd, 0);
+        if (src) {
+            CFRunLoopRemoveSource(runLoop, src, runLoopMode);
+            CFRelease(src);
+        }
+    }
+    if (ctxt->scheduled > 0) ctxt->scheduled--;
+    if (ctxt->scheduled == 0 && ctxt->cffd) {
+        CFFileDescriptorInvalidate(ctxt->cffd);
+        CFRelease(ctxt->cffd);
+        ctxt->cffd = NULL;
+    }
+}
+
+static const struct _CFStreamCallBacksV1 boundPairCallBacks = {1, boundPairCreate, boundPairFinalize, boundPairCopyDescription, boundPairOpen, NULL, boundPairRead, NULL, boundPairCanRead, boundPairWrite, boundPairCanWrite, boundPairClose, NULL, NULL, NULL, boundPairSchedule, boundPairUnschedule};
+
+CF_EXPORT void CFStreamCreateBoundPair(CFAllocatorRef alloc, CFReadStreamRef *readStream, CFWriteStreamRef *writeStream, CFIndex transferBufferSize) {
+    int sv[2];
+    if (readStream) *readStream = NULL;
+    if (writeStream) *writeStream = NULL;
+    if (!readStream && !writeStream) return;
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) return;
+#if defined(SO_NOSIGPIPE)
+    { int on = 1; setsockopt(sv[0], SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on)); setsockopt(sv[1], SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on)); }
+#endif
+    if (transferBufferSize > 0) {
+        int sz = (int)transferBufferSize;
+        setsockopt(sv[1], SOL_SOCKET, SO_SNDBUF, &sz, sizeof(sz));
+    }
+    if (readStream) {
+        *readStream = (CFReadStreamRef)_CFStreamCreateWithConstantCallbacks(alloc, &sv[0], (struct _CFStreamCallBacks *)(&boundPairCallBacks), TRUE);
+        if (*readStream) sv[0] = -1;
+    }
+    if (writeStream) {
+        *writeStream = (CFWriteStreamRef)_CFStreamCreateWithConstantCallbacks(alloc, &sv[1], (struct _CFStreamCallBacks *)(&boundPairCallBacks), FALSE);
+        if (*writeStream) sv[1] = -1;
+    }
+    if (sv[0] >= 0) close(sv[0]);
+    if (sv[1] >= 0) close(sv[1]);
+}
+#endif
 
 static const struct _CFStreamCallBacksV1 readDataCallBacks = {1, readDataCreate, readDataFinalize, readDataCopyDescription, readDataOpen, NULL, dataRead, dataGetBuffer, dataCanRead, NULL, NULL, NULL, NULL, NULL, NULL, readDataSchedule, NULL};
 static const struct _CFStreamCallBacksV1 writeDataCallBacks = {1, writeDataCreate, writeDataFinalize, writeDataCopyDescription, writeDataOpen, NULL, NULL, NULL, NULL, dataWrite, dataCanWrite, NULL, dataCopyProperty, NULL, NULL, writeDataSchedule, NULL};

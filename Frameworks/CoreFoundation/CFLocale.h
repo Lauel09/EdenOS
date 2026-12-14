@@ -195,6 +195,7 @@ CF_EXPORT const CFStringRef kCFLocaleAlternateQuotationBeginDelimiterKey CF_AVAI
 CF_EXPORT const CFStringRef kCFLocaleAlternateQuotationEndDelimiterKey CF_AVAILABLE(10_6, 4_0);
 
 // Values for kCFLocaleCalendarIdentifier
+typedef CFStringRef CFCalendarIdentifier;
 CF_EXPORT const CFStringRef kCFGregorianCalendar;
 CF_EXPORT const CFStringRef kCFBuddhistCalendar;
 CF_EXPORT const CFStringRef kCFChineseCalendar;

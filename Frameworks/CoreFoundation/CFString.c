@@ -38,6 +38,7 @@
 #include <CoreFoundation/CFPriv.h>
 #include <CoreFoundation/CFNumber.h>
 #include <CoreFoundation/CFNumberFormatter.h>
+#include <CoreFoundation/CFError.h>
 #include "CFInternal.h"
 #if DEPLOYMENT_TARGET_MACOSX || DEPLOYMENT_TARGET_EMBEDDED || DEPLOYMENT_TARGET_EMBEDDED_MINI || DEPLOYMENT_TARGET_WINDOWS || DEPLOYMENT_TARGET_LINUX
 #include "CFLocaleInternal.h"
@@ -1156,15 +1157,17 @@ CFHashCode CFStringHashNSString(CFStringRef str) {
     UniChar buffer[HashEverythingLimit];
     CFIndex bufLen;		// Number of characters in the buffer for hashing
     CFIndex len = 0;	// Actual length of the string
-    
-    len = CF_OBJC_CALLV((NSString *)str, length);
+
+    // CF_OBJC_CALLV is not wired to the ObjC runtime in this build, so use the CF API,
+    // which dispatches to Foundation objects and reads CF strings directly.
+    len = CFStringGetLength(str);
     if (len <= HashEverythingLimit) {
-        (void)CF_OBJC_CALLV((NSString *)str, getCharacters:buffer range:NSMakeRange(0, len));
+        CFStringGetCharacters(str, CFRangeMake(0, len), buffer);
         bufLen = len;
     } else {
-        (void)CF_OBJC_CALLV((NSString *)str, getCharacters:buffer range:NSMakeRange(0, 32));
-        (void)CF_OBJC_CALLV((NSString *)str, getCharacters:buffer+32 range:NSMakeRange((len >> 1) - 16, 32));
-        (void)CF_OBJC_CALLV((NSString *)str, getCharacters:buffer+64 range:NSMakeRange(len - 32, 32));
+        CFStringGetCharacters(str, CFRangeMake(0, 32), buffer);
+        CFStringGetCharacters(str, CFRangeMake((len >> 1) - 16, 32), buffer+32);
+        CFStringGetCharacters(str, CFRangeMake(len - 32, 32), buffer+64);
         bufLen = HashEverythingLimit;
     }
     return __CFStrHashCharacters(buffer, bufLen, len);
@@ -1611,6 +1614,107 @@ CFStringRef  CFStringCreateWithBytesNoCopy(CFAllocatorRef alloc, const uint8_t *
 
 CFStringRef  CFStringCreateWithFormatAndArguments(CFAllocatorRef alloc, CFDictionaryRef formatOptions, CFStringRef format, va_list arguments) {
     return _CFStringCreateWithFormatAndArgumentsAux2(alloc, NULL, NULL, formatOptions, format, arguments);
+}
+
+// Host probe (tools/tests, macOS 26): every conversion in format must be
+// present in validFormatSpecifiers (nil = any), %% always allowed, flags/
+// width/precision/length ignored, positional specs match "%N$C" tokens.
+// Invalid -> NULL + NSCocoaErrorDomain 2048 "The value is invalid.".
+CF_INLINE Boolean __CFIsVFDigit(UniChar c) { return c >= '0' && c <= '9'; }
+CF_INLINE Boolean __CFVFIsAlpha(UniChar c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '@'; }
+
+// Scan one specifier starting after '%'; returns index just past it, or -1 if malformed.
+// On success *posOut = positional number (0 = none), *convOut = conversion char.
+static CFIndex __CFVFScanSpec(const UniChar *s, CFIndex len, CFIndex i, CFIndex *posOut, UniChar *convOut) {
+    CFIndex j = i, pos = 0;
+    // positional N$
+    if (j < len && __CFIsVFDigit(s[j])) {
+        CFIndex k = j, p = 0;
+        while (k < len && __CFIsVFDigit(s[k])) { p = p * 10 + (s[k] - '0'); k++; }
+        if (k < len && s[k] == '$') { pos = p; j = k + 1; }
+    }
+    while (j < len && (s[j] == '-' || s[j] == '+' || s[j] == ' ' || s[j] == '#' || s[j] == '0' || s[j] == '\'')) j++;
+    if (j < len && s[j] == '*') { j++; if (j < len && s[j] == '$') j++; }
+    else while (j < len && __CFIsVFDigit(s[j])) j++;
+    if (j < len && s[j] == '.') {
+        j++;
+        if (j < len && s[j] == '*') { j++; if (j < len && s[j] == '$') j++; }
+        else while (j < len && __CFIsVFDigit(s[j])) j++;
+    }
+    while (j < len && (s[j] == 'h' || s[j] == 'l' || s[j] == 'L' || s[j] == 'z' || s[j] == 'j' || s[j] == 't' || s[j] == 'q')) j++;
+    if (j >= len || !__CFVFIsAlpha(s[j])) return -1;
+    *posOut = pos;
+    *convOut = s[j];
+    return j + 1;
+}
+
+static Boolean __CFValidatedFormatOK(CFStringRef validFormatSpecifiers, CFStringRef format) {
+    CFIndex flen = CFStringGetLength(format);
+    UniChar *fbuf = CFAllocatorAllocate(kCFAllocatorSystemDefault, (flen + 1) * sizeof(UniChar), 0);
+    if (!fbuf) return false;
+    CFStringGetCharacters(format, CFRangeMake(0, flen), fbuf);
+    UniChar *vbuf = NULL;
+    CFIndex vlen = 0;
+    if (validFormatSpecifiers) {
+        vlen = CFStringGetLength(validFormatSpecifiers);
+        vbuf = CFAllocatorAllocate(kCFAllocatorSystemDefault, (vlen + 1) * sizeof(UniChar), 0);
+        if (vbuf) CFStringGetCharacters(validFormatSpecifiers, CFRangeMake(0, vlen), vbuf);
+    }
+    Boolean ok = true;
+    for (CFIndex i = 0; i < flen && ok;) {
+        if (fbuf[i] != '%') { i++; continue; }
+        if (i + 1 < flen && fbuf[i + 1] == '%') { i += 2; continue; }
+        CFIndex pos; UniChar conv;
+        CFIndex next = __CFVFScanSpec(fbuf, flen, i + 1, &pos, &conv);
+        if (next < 0) { ok = false; break; }
+        if (vbuf) {
+            Boolean found = false;
+            for (CFIndex vi = 0; vi < vlen && !found;) {
+                if (vbuf[vi] != '%') { vi++; continue; }
+                if (vi + 1 < vlen && vbuf[vi + 1] == '%') { vi += 2; continue; }
+                CFIndex vpos; UniChar vconv;
+                CFIndex vnext = __CFVFScanSpec(vbuf, vlen, vi + 1, &vpos, &vconv);
+                if (vnext < 0) break;
+                if (vconv == conv && (pos == 0 || vpos == pos)) found = true;
+                vi = vnext;
+            }
+            if (!found) ok = false;
+        }
+        i = next;
+    }
+    if (fbuf) CFAllocatorDeallocate(kCFAllocatorSystemDefault, fbuf);
+    if (vbuf) CFAllocatorDeallocate(kCFAllocatorSystemDefault, vbuf);
+    return ok;
+}
+
+static CFStringRef __CFCreateValidatedFormat(CFAllocatorRef alloc, CFDictionaryRef formatOptions, CFStringRef validFormatSpecifiers, CFStringRef format, va_list arguments, CFErrorRef *errorPtr) {
+    if (!format) {
+        if (errorPtr) *errorPtr = NULL;
+        return NULL;
+    }
+    if (!__CFValidatedFormatOK(validFormatSpecifiers, format)) {
+        if (errorPtr) {
+            CFStringRef desc = CFSTR("The value is invalid.");
+            CFDictionaryRef info = CFDictionaryCreate(kCFAllocatorSystemDefault, (const void **)&kCFErrorLocalizedDescriptionKey, (const void **)&desc, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            *errorPtr = CFErrorCreate(alloc, CFSTR("NSCocoaErrorDomain"), 2048, info);
+            if (info) CFRelease(info);
+        }
+        return NULL;
+    }
+    if (errorPtr) *errorPtr = NULL;
+    return CFStringCreateWithFormatAndArguments(alloc, formatOptions, format, arguments);
+}
+
+CFStringRef CFStringCreateStringWithValidatedFormat(CFAllocatorRef alloc, CFDictionaryRef formatOptions, CFStringRef validFormatSpecifiers, CFStringRef format, CFErrorRef *errorPtr, ...) {
+    va_list ap;
+    va_start(ap, errorPtr);
+    CFStringRef result = __CFCreateValidatedFormat(alloc, formatOptions, validFormatSpecifiers, format, ap, errorPtr);
+    va_end(ap);
+    return result;
+}
+
+CFStringRef CFStringCreateStringWithValidatedFormatAndArguments(CFAllocatorRef alloc, CFDictionaryRef formatOptions, CFStringRef validFormatSpecifiers, CFStringRef format, va_list arguments, CFErrorRef *errorPtr) {
+    return __CFCreateValidatedFormat(alloc, formatOptions, validFormatSpecifiers, format, arguments, errorPtr);
 }
 
 CFStringRef  _CFStringCreateWithFormatAndArgumentsAux2(CFAllocatorRef alloc, CFStringRef (*copyDescFunc)(void *, const void *), CFStringRef (*contextDescFunc)(void *, const void *, const void *, bool , bool *), CFDictionaryRef formatOptions, CFStringRef format, va_list arguments) {
@@ -2175,7 +2279,14 @@ Boolean CFStringGetCString(CFStringRef str, char *buffer, CFIndex bufferSize, CF
     __CFAssertIsNotNegative(bufferSize);
     if (bufferSize < 1) return false;
 
-    CF_OBJC_FUNCDISPATCHV(__kCFStringTypeID, Boolean, (NSString *)str, _getCString:buffer maxLength:(NSUInteger)bufferSize - 1 encoding:encoding);
+#if INCLUDE_OBJC
+    if (CF_IS_OBJC(__kCFStringTypeID, str)) {
+        NSString *objcStr = (NSString *)str;
+        if ([objcStr respondsToSelector:@selector(_getCString:maxLength:encoding:)])
+            return [objcStr _getCString:buffer maxLength:(NSUInteger)bufferSize - 1 encoding:encoding];
+        return [objcStr getCString:buffer maxLength:(NSUInteger)bufferSize encoding:CFStringConvertEncodingToNSStringEncoding(encoding)];
+    }
+#endif
 
     __CFAssertIsString(str);
 

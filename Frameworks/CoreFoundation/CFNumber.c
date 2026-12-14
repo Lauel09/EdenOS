@@ -659,12 +659,11 @@ static Boolean __CFNumberGetValueCompat(CFNumberRef number, CFNumberType type, v
 	    }
 	} else {
 	    if (0 == __CFNumberTypeTable[ntype].storageBit) {
-		// Leopard's implemenation of this always returned true. We should only return true when the conversion is lossless. However, there are some clients who use CFNumber with small unsigned values disguised as signed values. Since there is no CFNumber API yet for unsigned values, we need to accomodate those clients for now. <rdar://problem/6471866>
-		// This accomodation should be removed if CFNumber ever provides API for unsigned values. <rdar://problem/6473890>
+		// The host truncates integer sources like a C cast and returns true (probed on macOS 26).
 		int64_t sv; memmove(&sv, data, sizeof(int64_t));
 		int8_t dv = (int8_t)(sv);
 		memmove(valuePtr, &dv, sizeof(int8_t));
-		int64_t vv = (int64_t)dv; return !_CFExecutableLinkedOnOrAfter(CFSystemVersionSnowLeopard) || ((sv >> 8LL) == 0LL) || (vv == sv);
+		return true;
 	    } else {
 		CVT128ToInt_COMPAT(CFSInt128Struct, int8_t);
 	    }
@@ -679,12 +678,11 @@ static Boolean __CFNumberGetValueCompat(CFNumberRef number, CFNumberType type, v
 	    }
 	} else {
 	    if (0 == __CFNumberTypeTable[ntype].storageBit) {
-		// Leopard's implemenation of this always returned true. We should only return true when the conversion is lossless. However, there are some clients who use CFNumber with small unsigned values disguised as signed values. Since there is no CFNumber API yet for unsigned values, we need to accomodate those clients for now. <rdar://problem/6471866>
-		// This accomodation should be removed if CFNumber ever provides API for unsigned values. <rdar://problem/6473890>
+		// The host truncates integer sources like a C cast and returns true (probed on macOS 26).
 		int64_t sv; memmove(&sv, data, sizeof(int64_t));
 		int16_t dv = (int16_t)(sv);
 		memmove(valuePtr, &dv, sizeof(int16_t));
-		int64_t vv = (int64_t)dv; return !_CFExecutableLinkedOnOrAfter(CFSystemVersionSnowLeopard) || ((sv >> 16LL) == 0LL) || (vv == sv);
+		return true;
 	    } else {
 		CVT128ToInt_COMPAT(CFSInt128Struct, int16_t);
 	    }
@@ -699,7 +697,11 @@ static Boolean __CFNumberGetValueCompat(CFNumberRef number, CFNumberType type, v
 	    }
 	} else {
 	    if (0 == __CFNumberTypeTable[ntype].storageBit) {
-                CVT_COMPAT(int64_t, int32_t, 0);
+		// The host truncates integer sources like a C cast and returns true (probed on macOS 26).
+		int64_t sv; memmove(&sv, data, sizeof(int64_t));
+		int32_t dv = (int32_t)(sv);
+		memmove(valuePtr, &dv, sizeof(int32_t));
+		return true;
 	    } else {
 		CVT128ToInt_COMPAT(CFSInt128Struct, int32_t);
 	    }

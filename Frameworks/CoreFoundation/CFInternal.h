@@ -626,6 +626,8 @@ CF_INLINE Boolean __CFIsObjCObject(const void *cf) {
 - (CFRange)_rangeOfUnit:(CFOptionFlags)smaller inUnit:(CFOptionFlags)bigger forAT:(CFAbsoluteTime)at;
 - (CFTimeInterval)_daylightSavingTimeOffsetForAbsoluteTime:(CFAbsoluteTime)at;
 - (CFAbsoluteTime)_nextDaylightSavingTimeTransitionAfterAbsoluteTime:(CFAbsoluteTime)at;
+- (BOOL)getCString:(char *)buffer maxLength:(NSUInteger)maxLength encoding:(NSUInteger)encoding;
+- (BOOL)_getCString:(char *)buffer maxLength:(NSUInteger)maxLength encoding:(CFStringEncoding)encoding;
 @end
 
 /* Return the result of the ObjC message so CF accessors on Foundation

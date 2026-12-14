@@ -2082,6 +2082,36 @@ static CFURLRef _CFURLCreateWithFileSystemPath(CFAllocatorRef allocator, CFStrin
                 urlString = POSIXPathToURLPath(fileSystemPath, allocator, isDirectory, isAbsolute, &posixAndUrlPathsMatch);
                 break;
                 
+            case kCFURLHFSPathStyle:
+            {
+                /* HFS paths use ':' between components and allow '/' in names;
+                   swap the two, then treat the result as a POSIX path. A leading
+                   ':' means the path is relative. */
+                Boolean hfsRelative = (len > 0 && CFStringGetCharacterAtIndex(fileSystemPath, 0) == ':');
+                CFMutableStringRef posixPath = CFStringCreateMutableCopy(allocator, len, fileSystemPath);
+                if (hfsRelative) {
+                    CFStringDelete(posixPath, CFRangeMake(0, 1));
+                }
+                CFIndex posixLen = CFStringGetLength(posixPath);
+                UniChar *chars = (UniChar *)CFAllocatorAllocate(allocator, sizeof(UniChar) * (posixLen ? posixLen : 1), 0);
+                if (chars) {
+                    CFStringGetCharacters(posixPath, CFRangeMake(0, posixLen), chars);
+                    for (CFIndex i = 0; i < posixLen; i++) {
+                        if (chars[i] == ':') chars[i] = '/';
+                        else if (chars[i] == '/') chars[i] = ':';
+                    }
+                    CFStringDelete(posixPath, CFRangeMake(0, posixLen));
+                    CFStringAppendCharacters(posixPath, chars, posixLen);
+                    CFAllocatorDeallocate(allocator, chars);
+                }
+                isAbsolute = !hfsRelative;
+                if (isAbsolute) {
+                    CFStringInsert(posixPath, 0, CFSTR("/"));
+                }
+                urlString = POSIXPathToURLPath(posixPath, allocator, isDirectory, isAbsolute, &posixAndUrlPathsMatch);
+                CFRelease(posixPath);
+            }
+                break;
                 
             case kCFURLWindowsPathStyle:
             {
@@ -4470,13 +4500,11 @@ CFStringRef CFURLCopyPathExtension(CFURLRef url) {
 
     if (lastPathComp) {
         CFRange rg = CFStringFind(lastPathComp, CFSTR("."), kCFCompareBackwards);
-        if (rg.location != kCFNotFound) {
+        if (rg.location != kCFNotFound && rg.location > 0) {
             rg.location ++;
             rg.length = CFStringGetLength(lastPathComp) - rg.location;
             if (rg.length > 0) {
                 ext = CFStringCreateWithSubstring(CFGetAllocator(url), lastPathComp, rg);
-            } else {
-                ext = (CFStringRef)CFRetain(CFSTR(""));
             }
         }
         CFRelease(lastPathComp);

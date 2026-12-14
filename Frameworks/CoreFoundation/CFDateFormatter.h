@@ -54,6 +54,26 @@ typedef CF_ENUM(CFIndex, CFDateFormatterStyle) {	// date and time format styles
 	kCFDateFormatterFullStyle = 4
 };
 
+typedef CF_OPTIONS(CFOptionFlags, CFISO8601DateFormatOptions) {
+    kCFISO8601DateFormatWithYear = (1UL << 0),
+    kCFISO8601DateFormatWithMonth = (1UL << 1),
+    kCFISO8601DateFormatWithWeekOfYear = (1UL << 2),
+    kCFISO8601DateFormatWithDay = (1UL << 4),
+    kCFISO8601DateFormatWithTime = (1UL << 5),
+    kCFISO8601DateFormatWithTimeZone = (1UL << 6),
+    kCFISO8601DateFormatWithSpaceBetweenDateAndTime = (1UL << 7),
+    kCFISO8601DateFormatWithDashSeparatorInDate = (1UL << 8),
+    kCFISO8601DateFormatWithColonSeparatorInTime = (1UL << 9),
+    kCFISO8601DateFormatWithColonSeparatorInTimeZone = (1UL << 10),
+    kCFISO8601DateFormatWithFractionalSeconds = (1UL << 11),
+    kCFISO8601DateFormatWithFullDate = kCFISO8601DateFormatWithYear | kCFISO8601DateFormatWithMonth | kCFISO8601DateFormatWithDay | kCFISO8601DateFormatWithDashSeparatorInDate,
+    kCFISO8601DateFormatWithFullTime = kCFISO8601DateFormatWithTime | kCFISO8601DateFormatWithColonSeparatorInTime | kCFISO8601DateFormatWithTimeZone | kCFISO8601DateFormatWithColonSeparatorInTimeZone,
+    kCFISO8601DateFormatWithInternetDateTime = kCFISO8601DateFormatWithFullDate | kCFISO8601DateFormatWithFullTime,
+};
+
+CF_EXPORT
+CFDateFormatterRef CFDateFormatterCreateISO8601Formatter(CFAllocatorRef allocator, CFISO8601DateFormatOptions formatOptions);
+
 // The exact formatted result for these date and time styles depends on the
 // locale, but generally:
 //     Short is completely numeric, such as "12/13/52" or "3:30pm"

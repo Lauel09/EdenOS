@@ -783,6 +783,60 @@ CFTypeID CFDateFormatterGetTypeID(void) {
     return __kCFDateFormatterTypeID;
 }
 
+CFDateFormatterRef CFDateFormatterCreateISO8601Formatter(CFAllocatorRef allocator, CFISO8601DateFormatOptions formatOptions) {
+    CFStringRef pattern = CFSTR("");
+    Boolean hasYear = (formatOptions & kCFISO8601DateFormatWithYear) != 0;
+    Boolean hasMonth = (formatOptions & kCFISO8601DateFormatWithMonth) != 0;
+    Boolean hasWeek = (formatOptions & kCFISO8601DateFormatWithWeekOfYear) != 0;
+    Boolean hasDay = (formatOptions & kCFISO8601DateFormatWithDay) != 0;
+    Boolean hasTime = (formatOptions & kCFISO8601DateFormatWithTime) != 0;
+    Boolean hasTZ = (formatOptions & kCFISO8601DateFormatWithTimeZone) != 0;
+    Boolean dash = (formatOptions & kCFISO8601DateFormatWithDashSeparatorInDate) != 0;
+    Boolean colonT = (formatOptions & kCFISO8601DateFormatWithColonSeparatorInTime) != 0;
+    Boolean colonZ = (formatOptions & kCFISO8601DateFormatWithColonSeparatorInTimeZone) != 0;
+    Boolean hasDate = hasYear || hasMonth || hasWeek || (hasDay && (hasMonth || hasYear));
+    CFMutableStringRef pat = CFStringCreateMutable(allocator ? allocator : kCFAllocatorSystemDefault, 0);
+    if (hasWeek) {
+        CFStringAppend(pat, CFSTR("YYYY'W'ww"));
+        if (hasDay) CFStringAppend(pat, CFSTR("ee"));
+    } else {
+        if (hasYear) CFStringAppend(pat, CFSTR("yyyy"));
+        if (hasMonth) {
+            if (hasYear && dash) CFStringAppend(pat, CFSTR("-"));
+            CFStringAppend(pat, CFSTR("MM"));
+        }
+        if (hasDay && hasMonth) {
+            if (dash) CFStringAppend(pat, CFSTR("-"));
+            CFStringAppend(pat, CFSTR("dd"));
+        } else if (hasDay && hasYear) {
+            if (dash) CFStringAppend(pat, CFSTR("-"));
+            CFStringAppend(pat, CFSTR("DDD"));
+        }
+    }
+    if (hasDate && hasTime) {
+        CFStringAppend(pat, (formatOptions & kCFISO8601DateFormatWithSpaceBetweenDateAndTime) ? CFSTR(" ") : CFSTR("'T'"));
+    }
+    if (hasTime) {
+        CFStringAppend(pat, colonT ? CFSTR("HH:mm:ss") : CFSTR("HHmmss"));
+        if (formatOptions & kCFISO8601DateFormatWithFractionalSeconds) CFStringAppend(pat, CFSTR(".SSS"));
+    }
+    if (hasTZ) CFStringAppend(pat, colonZ ? CFSTR("XXXXX") : CFSTR("XXXX"));
+    pattern = pat;
+    CFLocaleRef locale = CFLocaleCreate(allocator, CFSTR("en_US_POSIX"));
+    CFDateFormatterRef df = CFDateFormatterCreate(allocator, locale, kCFDateFormatterNoStyle, kCFDateFormatterNoStyle);
+    if (locale) CFRelease(locale);
+    if (df) CFDateFormatterSetFormat(df, pattern);
+    if (df && hasWeek) {
+        CFCalendarRef cal = CFCalendarCreateWithIdentifier(allocator, kCFCalendarIdentifierISO8601);
+        if (cal) {
+            CFDateFormatterSetProperty(df, kCFDateFormatterCalendar, cal);
+            CFRelease(cal);
+        }
+    }
+    CFRelease(pat);
+    return df;
+}
+
 CFDateFormatterRef CFDateFormatterCreate(CFAllocatorRef allocator, CFLocaleRef locale, CFDateFormatterStyle dateStyle, CFDateFormatterStyle timeStyle) {
     struct __CFDateFormatter *memory;
     uint32_t size = sizeof(struct __CFDateFormatter) - sizeof(CFRuntimeBase);
