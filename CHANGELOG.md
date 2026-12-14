@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — F29 gate PASS: offscreen ImageIO (warm PASS 09:29, 392/392 golden)
+
 ## 2026-12-14 — C69 gate PASS: libsystem_trial functional breadth (warm PASS 08:56, 57/57 golden)
 
 ## 2026-12-14 — C68 gate PASS: libsystem_sandbox+libquarantine residual parity (warm PASS 09:15, 119-line golden, 115 matched + 4 FREEDOM variants)
