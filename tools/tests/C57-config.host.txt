@@ -1,0 +1,5 @@
+C57-CONFIG mode=lib
+dns.notify_key=com.apple.system.SystemConfiguration.dns_configuration
+nwi.notify_key=com.apple.system.SystemConfiguration.nwi
+dns.copy.contract_ok=1
+C57-CONFIG done
