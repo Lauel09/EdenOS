@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — B24 gate PASS: Security core slice + TLS trust (106-line host-golden probe: SecRandomCopyBytes, SecCertificate, SecPolicy SSL/BasicX509, SecTrust create/anchor/evaluate/result, SecItem generic-password CRUD, SecCode/SecStaticCode/SecRequirement, error strings, bad-arg codes; 0 diffs cold boot; cert.pem trust proven; Eden return-code fixes in SecEdenTrust.c/SecEdenCode.c; FREEDOM: no signing enforcement, allowed answers)
+
 ## 2026-12-14 — B23 gate PASS: mDNSResponder + DNS-SD parity (54-check host-golden probe: all 61 libsystem_dnssd exports, TXT round-trip, error edges, Mach service + daemon socket, live Register→Browse→Resolve→TXT→GetAddrInfo; 0 diffs cold boot)
 
 ## 2026-12-14 — C51 gate PASS: dyld/Mach-O parity (27-case host-golden differential probe: chained fixups formats 1/2/6/12, LC_BUILD_VERSION minos 11-26, classic LC_DYLD_INFO_ONLY, weak present/missing, reexport, @loader_path/@rpath/@executable_path, ad-hoc/unsigned/modified signatures, 18 malformed variants; 0 diffs, 14 enumerated variants; no dyld change needed)

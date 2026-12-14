@@ -26,6 +26,9 @@ extern unsigned char *CC_SHA256(const void *, uint32_t, unsigned char *);
 extern unsigned char *CC_SHA384(const void *, uint32_t, unsigned char *);
 
 #define ERR_PARAM -50
+#define ERR_CS_OBJECT_REQUIRED -67069
+#define ERR_CS_INVALID_OBJECT -67071
+#define ERR_CF_UNKNOWN -4960
 #define ERR_STATIC_NOT_FOUND -67068
 #define ERR_UNSIGNED -67062
 #define ERR_UNSUPPORTED_GUEST -67067
@@ -124,7 +127,7 @@ static CFURLRef self_url(void) {
 
 OSStatus SecCodeCopySelf(uint32_t flags, SecCodeRef *out) {
     (void)flags;
-    if (!out) return ERR_PARAM;
+    if (!out) return ERR_CS_OBJECT_REQUIRED;
     CFURLRef u = self_url();
     if (!u) return ERR_PARAM;
     *out = code_new(u);
@@ -134,15 +137,17 @@ OSStatus SecCodeCopySelf(uint32_t flags, SecCodeRef *out) {
 
 OSStatus SecCodeCopyStaticCode(SecCodeRef code, uint32_t flags, SecStaticCodeRef *out) {
     (void)flags;
-    if (!code || !out || code->magic != CODE_MAGIC) return ERR_PARAM;
+    if (!code || code->magic != CODE_MAGIC) return ERR_CS_INVALID_OBJECT;
+    if (!out) return ERR_CS_OBJECT_REQUIRED;
     *out = static_new(code->url);
     return *out ? 0 : ERR_PARAM;
 }
 
 OSStatus SecStaticCodeCreateWithPath(CFURLRef path, uint32_t flags, SecStaticCodeRef *out) {
     (void)flags;
-    if (!path || !out) return ERR_PARAM;
+    if (!path) return ERR_CF_UNKNOWN;
     if (!path_exists(path)) return ERR_STATIC_NOT_FOUND;
+    if (!out) return ERR_CS_OBJECT_REQUIRED;
     *out = static_new(path);
     return *out ? 0 : ERR_PARAM;
 }
@@ -154,14 +159,15 @@ OSStatus SecStaticCodeCreateWithPathAndAttributes(CFURLRef path, uint32_t flags,
 
 OSStatus SecCodeCopyPath(SecStaticCodeRef code, uint32_t flags, CFURLRef *out) {
     (void)flags;
-    if (!code || !out || code->magic != STATIC_MAGIC) return ERR_PARAM;
+    if (!code || code->magic != STATIC_MAGIC) return ERR_CS_INVALID_OBJECT;
+    if (!out) return ERR_CS_OBJECT_REQUIRED;
     *out = (CFURLRef)CFRetain(code->url);
     return 0;
 }
 
 OSStatus SecCodeCheckValidity(SecCodeRef code, uint32_t flags, SecRequirementRef req) {
     (void)flags; (void)req;
-    if (!code || code->magic != CODE_MAGIC) return ERR_PARAM;
+    if (!code || code->magic != CODE_MAGIC) return ERR_CS_INVALID_OBJECT;
     return 0;
 }
 
@@ -172,7 +178,7 @@ OSStatus SecCodeCheckValidityWithErrors(SecCodeRef code, uint32_t flags, SecRequ
 
 OSStatus SecStaticCodeCheckValidity(SecStaticCodeRef code, uint32_t flags, SecRequirementRef req) {
     (void)flags; (void)req;
-    if (!code || code->magic != STATIC_MAGIC) return ERR_PARAM;
+    if (!code || code->magic != STATIC_MAGIC) return ERR_CS_INVALID_OBJECT;
     if (!path_exists(code->url)) return ERR_STATIC_NOT_FOUND;
     return 0;
 }
