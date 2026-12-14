@@ -693,12 +693,73 @@ static uint32_t png_be32(const unsigned char *p) {
    return ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|p[3];
 }
 
+static uint32_t png_exif_u16(const unsigned char *p, BOOL big) {
+   return big ? ((uint32_t)p[0]<<8)|p[1] : ((uint32_t)p[1]<<8)|p[0];
+}
+
+static uint32_t png_exif_u32(const unsigned char *p, BOOL big) {
+   return big ? ((uint32_t)p[0]<<24)|((uint32_t)p[1]<<16)|((uint32_t)p[2]<<8)|p[3]
+              : ((uint32_t)p[3]<<24)|((uint32_t)p[2]<<16)|((uint32_t)p[1]<<8)|p[0];
+}
+
+static BOOL png_exif_dimensions(const unsigned char *p, uint32_t len, uint32_t *width, uint32_t *height) {
+   BOOL big;
+   uint32_t ifd, exifIfd = 0;
+   int pass;
+
+   if (len < 8)
+    return NO;
+   if (p[0]=='M' && p[1]=='M')
+    big = YES;
+   else if (p[0]=='I' && p[1]=='I')
+    big = NO;
+   else
+    return NO;
+   if (png_exif_u16(p+2, big) != 42)
+    return NO;
+   ifd = png_exif_u32(p+4, big);
+   *width = *height = 0;
+   for (pass = 0; pass < 2; pass++) {
+    uint32_t count, i;
+
+    if (ifd + 2 > len)
+     break;
+    count = png_exif_u16(p+ifd, big);
+    for (i = 0; i < count; i++) {
+     const unsigned char *e = p + ifd + 2 + i*12;
+     uint32_t tag, type, value;
+
+     if (e + 12 > p + len)
+      break;
+     tag = png_exif_u16(e, big);
+     type = png_exif_u16(e+2, big);
+     value = (type == 3) ? png_exif_u16(e+8, big) : png_exif_u32(e+8, big);
+     if (tag == 0xa002)
+      *width = value;
+     else if (tag == 0xa003)
+      *height = value;
+     else if (tag == 0x8769 && pass == 0)
+      exifIfd = value;
+    }
+    if (pass == 0) {
+     if (exifIfd == 0)
+      break;
+     ifd = exifIfd;
+    }
+   }
+   return (*width != 0 && *height != 0);
+}
+
 -(CFDictionaryRef)copyPropertiesAtIndex:(unsigned)index options:(CFDictionaryRef)options {
    const unsigned char *bytes=[_png bytes];
    NSUInteger length=[_png length];
    NSUInteger pos=8;
-   unsigned width=0,height=0,depth=0,colorType=0;
+   unsigned width=0,height=0,depth=0,colorType=0,interlace=0;
    BOOL hasAlpha=NO;
+   BOOL hasSRGB=NO;
+   unsigned sRGBIntent=0;
+   BOOL hasExif=NO;
+   uint32_t exifWidth=0,exifHeight=0;
    NSString *profileName=nil;
    NSMutableDictionary *props;
 
@@ -716,9 +777,15 @@ static uint32_t png_be32(const unsigned char *p) {
      height=png_be32(data+4);
      depth=data[8];
      colorType=data[9];
+     interlace=data[12];
     }
-    else if(memcmp(type,"sRGB",4)==0)
+    else if(memcmp(type,"sRGB",4)==0){
      profileName=@"sRGB IEC61966-2.1";
+     hasSRGB=YES;
+     sRGBIntent=(chunkLength>0)?data[0]:0;
+    }
+    else if(memcmp(type,"eXIf",4)==0)
+     hasExif=png_exif_dimensions(data,(uint32_t)chunkLength,&exifWidth,&exifHeight);
     else if(memcmp(type,"iCCP",4)==0 && chunkLength>1){
      char name[80];
      NSUInteger n=0;
@@ -744,9 +811,31 @@ static uint32_t png_be32(const unsigned char *p) {
    [props setObject:[NSNumber numberWithUnsignedInt:depth] forKey:@"Depth"];
    [props setObject:((colorType==0 || colorType==4)?@"Gray":@"RGB") forKey:@"ColorModel"];
    [props setObject:[NSNumber numberWithBool:hasAlpha] forKey:@"HasAlpha"];
-   [props setObject:[NSDictionary dictionary] forKey:@"{PNG}"];
+   {
+    NSMutableDictionary *pngProps=[NSMutableDictionary dictionary];
+
+    [pngProps setObject:[NSNumber numberWithUnsignedInt:interlace] forKey:@"InterlaceType"];
+    if(hasSRGB){
+     [pngProps setObject:[NSNumber numberWithInt:0] forKey:@"Gamma"];
+     [pngProps setObject:[NSArray arrayWithObjects:
+       [NSNumber numberWithDouble:0.3127],[NSNumber numberWithDouble:0.329],
+       [NSNumber numberWithDouble:0.64],[NSNumber numberWithDouble:0.33],
+       [NSNumber numberWithDouble:0.3],[NSNumber numberWithDouble:0.6],
+       [NSNumber numberWithDouble:0.15],[NSNumber numberWithDouble:0.06],nil]
+       forKey:@"Chromaticities"];
+     [pngProps setObject:[NSNumber numberWithUnsignedInt:sRGBIntent] forKey:@"sRGBIntent"];
+    }
+    [props setObject:pngProps forKey:@"{PNG}"];
+   }
    if(profileName!=nil)
     [props setObject:profileName forKey:@"ProfileName"];
+   if(hasExif){
+    NSMutableDictionary *exif=[NSMutableDictionary dictionary];
+
+    [exif setObject:[NSNumber numberWithUnsignedInt:exifWidth] forKey:@"PixelXDimension"];
+    [exif setObject:[NSNumber numberWithUnsignedInt:exifHeight] forKey:@"PixelYDimension"];
+    [props setObject:exif forKey:@"{Exif}"];
+   }
    return (CFDictionaryRef)[props copy];
 }
 

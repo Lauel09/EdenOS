@@ -34,14 +34,27 @@
 
 @implementation O2Paint_image
 
-#if 0
+ONYX2D_STATIC int O2PaintReadResampledHighSpan_largb8u_PRE(O2Paint *selfX,int x,int y,O2argb8u *span,int length){   
+   O2Paint_image *self=(O2Paint_image *)selfX;
+
+   O2ImageHighQuality_largb8u_PRE(self->_image,x,y,span,length,self->m_surfaceToPaintMatrix);
+   
+   if(self->_mask!=NULL){
+    O2argb8u maskSpan[length];
+    
+    O2ImageHighQuality_largb8u_PRE(self->_mask,x,y,maskSpan,length,self->_surfaceToMask);
+    O2PaintApplyMaskSpan(span,maskSpan,length);
+   }
+   
+   return length;
+}
+
 ONYX2D_STATIC int O2PaintReadResampledHighSpan_largb32f_PRE(O2Paint *selfX,int x,int y,O2argb32f *span,int length){   
    O2Paint_image *self=(O2Paint_image *)selfX;
    
-   O2ImageBicubic_largb32f_PRE(self->_image,x,y,span,length,self->m_surfaceToPaintMatrix);
+   O2ImageHighQuality_largb32f_PRE(self->_image,x,y,span,length,self->m_surfaceToPaintMatrix);
    return length;
 }
-#endif
 
 ONYX2D_STATIC int O2PaintReadResampledLowSpan_largb32f_PRE(O2Paint *selfX,int x,int y,O2argb32f *span,int length){   
    O2Paint_image *self=(O2Paint_image *)selfX;
@@ -73,8 +86,8 @@ void O2PaintApplyMaskSpan(O2argb8u *span,O2argb8u *maskSpan,int length){
 }
 
 #if 0
-// disable below too
-ONYX2D_STATIC int O2PaintReadResampledHighSpan_largb8u_PRE(O2Paint *selfX,int x,int y,O2argb8u *span,int length){   
+// Bicubic is kept only as a reference; High uses the measured 2-tap kernel.
+ONYX2D_STATIC int O2PaintReadResampledBicubicSpan_largb8u_PRE(O2Paint *selfX,int x,int y,O2argb8u *span,int length){   
    O2Paint_image *self=(O2Paint_image *)selfX;
 
    O2ImageBicubic_largb8u_PRE(self->_image,x,y,span,length,self->m_surfaceToPaintMatrix);
@@ -262,18 +275,14 @@ ONYX2D_STATIC int stencil(O2Paint *selfX,int x,int y,O2argb32f *span,int length)
      
     default:
      switch(interpolationQuality){
-#if 0 
-// This is slow and buggy right now
       case kO2InterpolationHigh:
        if(integerTranslate)
         _paint_largb8u_PRE=O2PaintReadIntegerTranslateSpan_largb8u_PRE;
        else
-       _paint_largb8u_PRE=O2PaintReadResampledHighSpan_largb8u_PRE;
+        _paint_largb8u_PRE=O2PaintReadResampledHighSpan_largb8u_PRE;
        _paint_largb32f_PRE=O2PaintReadResampledHighSpan_largb32f_PRE;
        break;
-#else
-      case kO2InterpolationHigh:
-#endif       
+
       case kO2InterpolationLow:
       
        if(integerTranslate)

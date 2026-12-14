@@ -1,0 +1,58 @@
+IOP-BEGIN
+IOP destids count=22
+IOP destid public.jpeg
+IOP destid public.png
+IOP destid com.compuserve.gif
+IOP destid public.tiff
+IOP destid public.jpeg-2000
+IOP destid com.apple.atx
+IOP destid org.khronos.ktx
+IOP destid org.khronos.ktx2
+IOP destid org.khronos.astc
+IOP destid com.microsoft.dds
+IOP destid public.heic
+IOP destid public.heics
+IOP destid public.avif
+IOP destid com.microsoft.ico
+IOP destid com.microsoft.bmp
+IOP destid com.apple.icns
+IOP destid com.adobe.photoshop-image
+IOP destid com.adobe.pdf
+IOP destid com.truevision.tga-image
+IOP destid com.ilm.openexr-image
+IOP destid public.pbm
+IOP destid public.pvr
+IOP fixed props count=6
+IOP PixelHeight=num:2
+IOP ColorModel=str:RGB
+IOP HasAlpha=bool:1
+IOP {PNG}=dict{
+IOP   InterlaceType=num:0
+IOP }
+IOP PixelWidth=num:2
+IOP Depth=num:8
+IOP enc ok=1
+IOP png bytes=189
+IOP chunk IHDR 13 00 00 00 20 00 00 00 18 08 06 00 00 00
+IOP chunk sRGB 1 00
+IOP chunk eXIf 56 4d 4d 00 2a 00 00 00 08 00 01 87 69 00 04 00 00 00 01 00 00 00 1a 00 00 00 00 00 02 a0 02 00 04 00 00 00 01 00 00 00 20 a0 03 00 04 00 00 00 01 00 00 00 18 00 00 00 00
+IOP chunk IDAT 51 48 0d ed d0 b1 0d 00 20 10 03 b1 44 a2 40 ec bf 2f b0 c5 37 2e ae 3f b9 49 ee 4e 33 d5 ca e9 7f 98 cb 00 01 02 04 08 10 20 40 80 00 01 02 0f 4a fa 06 3a
+IOP chunk IEND 0
+IOP rt props count=8
+IOP {Exif}=dict{
+IOP   PixelXDimension=num:32
+IOP   PixelYDimension=num:24
+IOP }
+IOP ProfileName=str:sRGB IEC61966-2.1
+IOP ColorModel=str:RGB
+IOP PixelHeight=num:24
+IOP Depth=num:8
+IOP HasAlpha=bool:1
+IOP {PNG}=dict{
+IOP   InterlaceType=num:0
+IOP   Gamma=num:0
+IOP   Chromaticities=array[8] 0.3127 0.329 0.64 0.33 0.3 0.6 0.15 0.06
+IOP   sRGBIntent=num:0
+IOP }
+IOP PixelWidth=num:32
+IOP-END

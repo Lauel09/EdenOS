@@ -1315,6 +1315,98 @@ void O2ImageBicubic_largb32f_PRE(O2Image *self,int x, int y,O2argb32f *span,int 
    }
 }
 
+/* High-quality interpolation weights, measured from CoreGraphics on the
+   reference Mac (F20 host probes): the phase within a source pixel is
+   quantized to eight bins whose weights are this table, from the near edge
+   of the tent to its peak. */
+ONYX2D_STATIC const uint8_t O2HighWeights[9]={16,15,14,12,8,4,2,1,0};
+
+ONYX2D_STATIC_INLINE int O2HighWeightForFraction(int fraction){ // 8-bit fraction
+   int m=(fraction*8+128)>>8;
+
+   return O2HighWeights[m];
+}
+
+ONYX2D_STATIC_INLINE int O2HighFloor8(int fixed){
+   return fixed>=0 ? fixed>>8 : -(((-fixed)+255)>>8);
+}
+
+ONYX2D_STATIC_INLINE uint8_t O2HighRound8u(uint32_t sum){ // sum/256, ties to even
+   uint32_t q=sum>>8,r=sum&0xFF;
+
+   if(r>128 || (r==128 && (q&1)))
+    q++;
+   return (uint8_t)q;
+}
+
+// Source position in 8-bit fixed point: the integer part of the start
+// position is taken first and the fractional scale is accumulated, which is
+// what reproduces CoreGraphics at exact fractional boundaries.
+ONYX2D_STATIC_INLINE int O2HighFixedPosition(double position){
+   return (int)floor(position*COVERAGE_MULTIPLIER_FLOAT);
+}
+
+void O2ImageHighQuality_largb8u_PRE(O2Image *self,int x, int y,O2argb8u *span,int length, O2AffineTransform surfaceToImage){
+   double du=(x+0.5)*surfaceToImage.a+(y+0.5)*surfaceToImage.c+surfaceToImage.tx-0.5;
+   double dv=(x+0.5)*surfaceToImage.b+(y+0.5)*surfaceToImage.d+surfaceToImage.ty-0.5;
+   double posu=O2HighFixedPosition(du),posv=O2HighFixedPosition(dv);
+   double incu=surfaceToImage.a*COVERAGE_MULTIPLIER_FLOAT;
+   double incv=surfaceToImage.b*COVERAGE_MULTIPLIER_FLOAT;
+   int i;
+
+   for(i=0;i<length;i++,x++){
+    int iu=(int)floor(posu),iv=(int)floor(posv);
+    int u=O2HighFloor8(iu),v=O2HighFloor8(iv);
+    int wu=O2HighWeightForFraction(iu-u*256);
+    int wv=O2HighWeightForFraction(iv-v*256);
+    O2argb8u line0[2],line1[2];
+
+    O2ImageReadTileSpanExtendEdge_largb8u_PRE(self,u,v,line0,2);
+    O2ImageReadTileSpanExtendEdge_largb8u_PRE(self,u,v+1,line1,2);
+
+    uint32_t w00=(uint32_t)(wu*wv),w01=(uint32_t)(wu*(16-wv));
+    uint32_t w10=(uint32_t)((16-wu)*wv),w11=(uint32_t)((16-wu)*(16-wv));
+    O2argb8u result;
+
+    result.r=O2HighRound8u(line0[0].r*w00+line1[0].r*w01+line0[1].r*w10+line1[1].r*w11);
+    result.g=O2HighRound8u(line0[0].g*w00+line1[0].g*w01+line0[1].g*w10+line1[1].g*w11);
+    result.b=O2HighRound8u(line0[0].b*w00+line1[0].b*w01+line0[1].b*w10+line1[1].b*w11);
+    result.a=O2HighRound8u(line0[0].a*w00+line1[0].a*w01+line0[1].a*w10+line1[1].a*w11);
+    span[i]=result;
+
+    posu+=incu;
+    posv+=incv;
+   }
+}
+
+void O2ImageHighQuality_largb32f_PRE(O2Image *self,int x, int y,O2argb32f *span,int length, O2AffineTransform surfaceToImage){
+   double du=(x+0.5)*surfaceToImage.a+(y+0.5)*surfaceToImage.c+surfaceToImage.tx-0.5;
+   double dv=(x+0.5)*surfaceToImage.b+(y+0.5)*surfaceToImage.d+surfaceToImage.ty-0.5;
+   double posu=O2HighFixedPosition(du),posv=O2HighFixedPosition(dv);
+   double incu=surfaceToImage.a*COVERAGE_MULTIPLIER_FLOAT;
+   double incv=surfaceToImage.b*COVERAGE_MULTIPLIER_FLOAT;
+   int i;
+
+   for(i=0;i<length;i++,x++){
+    int iu=(int)floor(posu),iv=(int)floor(posv);
+    int u=O2HighFloor8(iu),v=O2HighFloor8(iv);
+    O2Float wu=O2HighWeightForFraction(iu-u*256)/16.0f;
+    O2Float wv=O2HighWeightForFraction(iv-v*256)/16.0f;
+    O2argb32f line0[2],line1[2];
+
+    O2ImageReadTileSpanExtendEdge__largb32f_PRE(self,u,v,line0,2);
+    O2ImageReadTileSpanExtendEdge__largb32f_PRE(self,u,v+1,line1,2);
+
+    O2argb32f c0=O2argb32fAdd(O2argb32fMultiplyByFloat(line0[0],1.0f-wu),O2argb32fMultiplyByFloat(line0[1],wu));
+    O2argb32f c1=O2argb32fAdd(O2argb32fMultiplyByFloat(line1[0],1.0f-wu),O2argb32fMultiplyByFloat(line1[1],wu));
+
+    span[i]=O2argb32fAdd(O2argb32fMultiplyByFloat(c0,1.0f-wv),O2argb32fMultiplyByFloat(c1,wv));
+
+    posu+=incu;
+    posv+=incv;
+   }
+}
+
 void O2ImageBilinear_largb8u_PRE(O2Image *self,int x, int y,O2argb8u *span,int length, O2AffineTransform surfaceToImage){
    double du=(x+0.5)*surfaceToImage.a+(y+0.5)* surfaceToImage.c+surfaceToImage.tx;
    double dv=(x+0.5)*surfaceToImage.b+(y+0.5)* surfaceToImage.d+surfaceToImage.ty;

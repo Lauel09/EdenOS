@@ -41,6 +41,12 @@ CGFloat CTFontGetSize(CTFontRef self) {
    return [self pointSize];
 }
 
+unsigned CTFontGetUnitsPerEm(CTFontRef font) {
+   KTFont *ktfont=(KTFont *)font;
+
+   return (unsigned)CGFontGetUnitsPerEm([ktfont cgFont]);
+}
+
 size_t CTFontGetGlyphCount(CTFontRef self) {
    return [self numberOfGlyphs];
 }

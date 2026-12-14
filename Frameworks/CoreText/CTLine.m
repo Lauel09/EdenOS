@@ -15,6 +15,7 @@
 #import "KTFont.h"
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
 /* Apple's values, read from the host framework: NSFont / CTForegroundColor. */
 const CFStringRef kCTFontAttributeName = (CFStringRef)@"NSFont";
@@ -366,10 +367,10 @@ static const CFArrayCallBacks _EdenNoRetainArrayCallBacks = {0, NULL, NULL, NULL
 
 static CFIndex _EdenLayOutLines(CFAttributedStringRef str, CFRange range, CGFloat maxWidth,
     CGFloat maxHeight, CFMutableArrayRef lines, CGPoint *origins, CGFloat left, CGFloat top,
-    CGFloat *maxWidthOut, CGFloat *lineHeightOut) {
+    CGFloat *maxWidthOut, CGFloat *lineHeightOut, CGFloat *firstAscOut, CGFloat *firstDescOut) {
     CFIndex pos = range.location, end = range.location + range.length;
     CFIndex count = 0;
-    CGFloat maxW = 0, lineHeight = 0;
+    CGFloat maxW = 0, lineHeight = 0, firstAsc = 0, firstDesc = 0;
     while (pos < end) {
         CFIndex fit = pos;
         CFStringRef s = CFAttributedStringGetString(str);
@@ -407,11 +408,18 @@ static CFIndex _EdenLayOutLines(CFAttributedStringRef str, CFRange range, CGFloa
         if (!l) break;
         CGFloat asc = 0, desc = 0, lead = 0;
         CGFloat w = CTLineGetTypographicBounds(l, &asc, &desc, &lead);
-        if (count == 0) { lineHeight = asc + desc + lead; if (lineHeight <= 0) lineHeight = 1; }
+        /* Host framesetter (measured, tools/tests/F20-offscreen): line origins
+           are integers, the step is round(asc)+round(desc)+round(lead) of the
+           first line, and the first origin is top-round(asc). */
+        if (count == 0) {
+            firstAsc = round(asc); firstDesc = desc;
+            lineHeight = firstAsc + round(desc) + round(lead);
+            if (lineHeight <= 0) lineHeight = 1;
+        }
         if (maxHeight > 0 && (count + 1) * lineHeight > maxHeight) { CFRelease(l); break; }
         ((_EdenCTLine *)l)->_offset = pos;
         CFArrayAppendValue(lines, l);
-        if (origins) origins[count] = CGPointMake(left, top - asc - count * lineHeight);
+        if (origins) origins[count] = CGPointMake(left, top - firstAsc - count * lineHeight);
         /* The host's suggested width drops each line's trailing whitespace. */
         CFIndex trimmed = brk;
         while (trimmed > pos) {
@@ -432,6 +440,8 @@ static CFIndex _EdenLayOutLines(CFAttributedStringRef str, CFRange range, CGFloa
     }
     if (maxWidthOut) *maxWidthOut = maxW;
     if (lineHeightOut) *lineHeightOut = lineHeight;
+    if (firstAscOut) *firstAscOut = firstAsc;
+    if (firstDescOut) *firstDescOut = firstDesc;
     return count;
 }
 
@@ -467,9 +477,11 @@ CGSize CTFramesetterSuggestFrameSizeWithConstraints(CTFramesetterRef framesetter
     CGFloat maxW = constraints.width > 0 ? constraints.width : 1e9;
     CGFloat maxH = constraints.height > 0 ? constraints.height : 0;
     CFMutableArrayRef lines = CFArrayCreateMutable(NULL, 0, &_EdenNoRetainArrayCallBacks);
-    CGFloat contentW = 0, lineHeight = 0;
-    CFIndex n = _EdenLayOutLines(fs->_string, stringRange, maxW, maxH, lines, NULL, 0, 0, &contentW, &lineHeight);
-    CGFloat height = n * lineHeight;
+    CGFloat contentW = 0, lineHeight = 0, firstAsc = 0, firstDesc = 0;
+    CFIndex n = _EdenLayOutLines(fs->_string, stringRange, maxW, maxH, lines, NULL, 0, 0, &contentW, &lineHeight, &firstAsc, &firstDesc);
+    /* Host suggested height: first-line ascent (rounded) + (n-1) steps +
+       last-line descent, rounded up (measured, F20 host probes). */
+    CGFloat height = n > 0 ? (n - 1) * lineHeight + firstAsc + ceil(firstDesc) : 0;
     CFIndex fit = 0;
     if (constraints.height > 0) {
         CFIndex maxLines = lineHeight > 0 ? (CFIndex)(constraints.height / lineHeight) : n;
@@ -504,7 +516,7 @@ CTFrameRef CTFramesetterCreateFrame(CTFramesetterRef framesetterRef, CFRange str
     CGPoint *origins = stringRange.length > 0 ? calloc((size_t)stringRange.length, sizeof(CGPoint)) : NULL;
     CGFloat contentW = 0, lineHeight = 0;
     CFIndex n = _EdenLayOutLines(fs->_string, stringRange, maxW, maxH, lines, origins,
-        rect.origin.x, rect.origin.y + rect.size.height, &contentW, &lineHeight);
+        rect.origin.x, rect.origin.y + rect.size.height, &contentW, &lineHeight, NULL, NULL);
     _EdenCTFrame *frame = [[_EdenCTFrame alloc] init];
     frame->_lines = lines;
     frame->_origins = origins;

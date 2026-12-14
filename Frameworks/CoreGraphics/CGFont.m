@@ -13,6 +13,11 @@ CGFontRef CGFontCreateWithFontName(CFStringRef name) {
    return O2FontCreateWithFontName((NSString *)name);
 }
 
+CGFontRef CGFontCreateWithDataProvider(CGDataProviderRef provider) {
+   if(provider==NULL) return NULL;
+   return O2FontCreateWithDataProvider(provider);
+}
+
 CGFontRef CGFontRetain(CGFontRef self) {
    return O2FontRetain(self);
 }

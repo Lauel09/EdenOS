@@ -222,6 +222,31 @@ static void O2SurfaceWrite_argb8u_to_argb8u(O2Surface *self,int x,int y,O2argb8u
    }
 }
 
+static void O2SurfaceWrite_argb8u_to_GA88(O2Surface *self,int x,int y,O2argb8u *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+   
+   scanline+=x*2;
+   for(i=0;i<length;i++){
+    O2argb8u rgba=*span++;
+
+    *scanline++=(uint8_t)(rgba.r);
+    *scanline++=(uint8_t)(rgba.a);
+   }
+}
+
+static void O2SurfaceWrite_argb8u_to_G8(O2Surface *self,int x,int y,O2argb8u *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+   
+   scanline+=x;
+   for(i=0;i<length;i++){
+    O2argb8u rgba=*span++;
+
+    *scanline++=O2ByteFromFloat(lRGBtoL((O2Float)rgba.r/255.0f,(O2Float)rgba.g/255.0f,(O2Float)rgba.b/255.0f));
+   }
+}
+
 static void O2SurfaceWrite_argb32f_to_ABGR8888(O2Surface *self,int x,int y,O2argb32f *span,int length){
    uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
    int i;
@@ -365,10 +390,12 @@ static BOOL initFunctionsForParameters(O2Surface *self,size_t bitsPerComponent,s
      
       case 8:
        self->_writeargb32f=O2SurfaceWrite_argb32f_to_G8;
+       self->_writeargb8u=O2SurfaceWrite_argb8u_to_G8;
        return YES;
 
       case 16:
        self->_writeargb32f=O2SurfaceWrite_argb32f_to_GA88;
+       self->_writeargb8u=O2SurfaceWrite_argb8u_to_GA88;
        return YES;
 
       case 24:
@@ -487,7 +514,15 @@ static BOOL initFunctionsForParameters(O2Surface *self,size_t bitsPerComponent,s
 
 -initWithBytes:(void *)bytes width:(size_t)width height:(size_t)height bitsPerComponent:(size_t)bitsPerComponent bytesPerRow:(size_t)bytesPerRow colorSpace:(O2ColorSpaceRef)colorSpace bitmapInfo:(O2BitmapInfo)bitmapInfo {
    O2DataProvider *provider;
-   int bitsPerPixel=32;
+   size_t components=1;
+   switch([colorSpace type]){
+    case kO2ColorSpaceModelRGB: components=3; break;
+    case kO2ColorSpaceModelCMYK: components=4; break;
+    default: break;
+   }
+   int bitsPerPixel=(int)bitsPerComponent*components;
+   if((bitmapInfo&kO2BitmapAlphaInfoMask)!=kO2ImageAlphaNone)
+    bitsPerPixel+=bitsPerComponent;
    
    if(bytes!=NULL){
     provider=[[[O2DataProvider alloc] initWithBytes:bytes length:bytesPerRow*height] autorelease];

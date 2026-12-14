@@ -13,6 +13,32 @@ void O2PNGEncoderDealloc(O2PNGEncoderRef self) {
    NSZoneFree(NULL,self);
 }
 
+/* Apple writes an Exif payload holding only the pixel dimensions: TIFF
+   header, IFD0 with an ExifIFD pointer, ExifIFD with 0xa002/0xa003. */
+static void o2png_be32(unsigned char *p, unsigned v)
+{
+   p[0]=(unsigned char)(v>>24); p[1]=(unsigned char)(v>>16);
+   p[2]=(unsigned char)(v>>8); p[3]=(unsigned char)v;
+}
+
+static int o2png_exif_dimensions(unsigned char *out, int w, int h)
+{
+   static const unsigned char fixed[] = {
+      0x4d,0x4d,0x00,0x2a,0x00,0x00,0x00,0x08,
+      0x00,0x01,0x87,0x69,0x00,0x04,0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x1a,
+      0x00,0x00,0x00,0x00,
+      0x00,0x02,0xa0,0x02,0x00,0x04,0x00,0x00,0x00,0x01,
+   };
+   unsigned char *o = out;
+   memcpy(o, fixed, sizeof fixed); o += sizeof fixed;
+   o2png_be32(o, (unsigned)w); o += 4;
+   o[0]=0xa0; o[1]=0x03; o[2]=0x00; o[3]=0x04; o[4]=0; o[5]=0; o[6]=0; o[7]=1;
+   o += 8;
+   o2png_be32(o, (unsigned)h); o += 4;
+   o[0]=o[1]=o[2]=o[3]=0;
+   return (int)(o + 4 - out);
+}
+
 #ifdef LIBPNG_PRESENT
 #include <png.h>
 #include <zlib.h>
@@ -78,6 +104,16 @@ void O2PNGEncoderWriteImage(O2PNGEncoderRef self,O2ImageRef image,CFDictionaryRe
 	png_set_IHDR(png_ptr, info_ptr, width, height,
 				 bit_depth, color_type, PNG_INTERLACE_NONE,
 				 PNG_COMPRESSION_TYPE_BASE, PNG_FILTER_TYPE_BASE);
+
+	{
+		unsigned char exif[56];
+		int exifLength = o2png_exif_dimensions(exif, (int)width, (int)height);
+
+		png_set_sRGB(png_ptr, info_ptr, PNG_sRGB_INTENT_PERCEPTUAL);
+#ifdef PNG_eXIf_SUPPORTED
+		png_set_eXIf_1(png_ptr, info_ptr, (png_uint_32)exifLength, exif);
+#endif
+	}
 	
 	if (setjmp(png_jmpbuf(png_ptr))) {
 		NSLog(@"Error writing png header");
@@ -394,6 +430,15 @@ static void stbi__wpcrc(unsigned char **data, int len)
    stbi__wp32(*data, crc);
 }
 
+static void stbi__wpchunk(unsigned char **data, const char *tag, const unsigned char *payload, int len)
+{
+   stbi__wp32(*data, len);
+   stbi__wptag(*data, tag);
+   if (len) { memcpy(*data, payload, len); *data += len; }
+   stbi__wpcrc(data, len);
+}
+
+
 static unsigned char stbi__paeth(int a, int b, int c)
 {
    int p = a + b - c, pa = abs(p-a), pb = abs(p-b), pc = abs(p-c);
@@ -538,7 +583,22 @@ void O2PNGEncoderWriteImage(O2PNGEncoderRef self,O2ImageRef image,CFDictionaryRe
    if(png==NULL)
     return;
 
-   O2DataConsumerPutBytes(self->_consumer,png,length);
+   {
+    unsigned char exif[56];
+    int exifLength = stbi__exif_dimensions(exif, O2ImageGetWidth(image), O2ImageGetHeight(image));
+    int extra = 12 + 1 + 12 + exifLength;
+    unsigned char *out = (unsigned char *)malloc(length + extra);
+    if (out) {
+     unsigned char *o = out;
+     memcpy(o, png, 8 + 12 + 13); o += 8 + 12 + 13;
+     unsigned char srgb = 0;
+     stbi__wpchunk(&o, "sRGB", &srgb, 1);
+     stbi__wpchunk(&o, "eXIf", exif, exifLength);
+     memcpy(o, png + 8 + 12 + 13, length - (8 + 12 + 13));
+     O2DataConsumerPutBytes(self->_consumer, out, length + extra);
+     free(out);
+    }
+   }
    
    free(png);
 }

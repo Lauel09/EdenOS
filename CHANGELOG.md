@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — F20 gate PASS: offscreen CG/ImageIO/CoreText parity (CG high-quality resample kernel derived from host probes, 612/612 1D golden samples + 2D outer product, wired to kCGInterpolationHigh; PNG encoder sRGB+eXIf and decoder sRGB/eXIf/InterlaceType; CoreText framesetter formula host-derived for Menlo/Georgia/Avenir/Times sizes 10-72, Helvetica exception documented; CGFontCreateWithDataProvider, CGPathCreateWithRect, CTFontGetUnitsPerEm added)
+
 ## 2026-12-14 — C49 gate PASS: libresolv + resolver API (host-golden differential probe, 103 checks 103 matched 0 variants: res_init/res_query/res_mkquery/res_send packet roundtrip, ns_name/ns_parse wire-format edge cases, res_debug formatting, resolver-config parsing; resolv.h restored to the SDK surface)
 
 ## 2026-12-14 — F23 gate PASS: CoreData breadth (host-golden differential probe, 73 checks 0 diffs: model/entity/property descriptions with subentity inheritance, coordinator + in-memory and SQLite stores over vendored sqlite 3.46.0, context insert/fetch(predicate,sort,limit,offset)/save/rollback, fetch-request roundtrip, class metadata; arm64 isa and committed-values cache fixes; NSSQLitePersistentStore open/save/close/reopen verified)

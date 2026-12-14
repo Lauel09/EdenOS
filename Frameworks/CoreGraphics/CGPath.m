@@ -87,6 +87,16 @@ void CGPathAddRect(CGMutablePathRef self,const CGAffineTransform *xform,CGRect r
    O2PathAddRect(self,O2AffineTransformPtrFromCG(xform),rect);
 }
 
+CGPathRef CGPathCreateWithRect(CGRect rect,const CGAffineTransform *transform) {
+   CGMutablePathRef mutablePath=CGPathCreateMutable();
+   CGPathRef path;
+
+   CGPathAddRect(mutablePath,transform,rect);
+   path=CGPathCreateCopy(mutablePath);
+   CGPathRelease(mutablePath);
+   return path;
+}
+
 void CGPathAddRects(CGMutablePathRef self,const CGAffineTransform *xform,const CGRect *rects,size_t count) {
    O2PathAddRects(self,O2AffineTransformPtrFromCG(xform),rects,count);
 }

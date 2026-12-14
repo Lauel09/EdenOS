@@ -236,6 +236,8 @@ void O2ImageBicubic_largb8u_PRE(O2Image *self, int x, int y, O2argb8u *span, int
 void O2ImageBicubic_largb32f_PRE(O2Image *self, int x, int y, O2argb32f *span, int length, O2AffineTransform surfaceToImage);
 void O2ImageBilinear_largb8u_PRE(O2Image *self, int x, int y, O2argb8u *span, int length, O2AffineTransform surfaceToImage);
 void O2ImageBilinear_largb32f_PRE(O2Image *self, int x, int y, O2argb32f *span, int length, O2AffineTransform surfaceToImage);
+void O2ImageHighQuality_largb8u_PRE(O2Image *self, int x, int y, O2argb8u *span, int length, O2AffineTransform surfaceToImage);
+void O2ImageHighQuality_largb32f_PRE(O2Image *self, int x, int y, O2argb32f *span, int length, O2AffineTransform surfaceToImage);
 void O2ImagePointSampling_largb8u_PRE(O2Image *self, int x, int y, O2argb8u *span, int length, O2AffineTransform surfaceToImage);
 void O2ImagePointSampling_largb32f_PRE(O2Image *self, int x, int y, O2argb32f *span, int length, O2AffineTransform surfaceToImage);
 void O2ImageBilinearFloatTranslate_largb8u_PRE(O2Image *self, int x, int y, O2argb8u *span, int length, O2AffineTransform surfaceToImage);

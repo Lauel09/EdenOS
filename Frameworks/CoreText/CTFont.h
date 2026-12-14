@@ -50,6 +50,7 @@ CORETEXT_EXPORT CFStringRef CTFontCopyPostScriptName(CTFontRef self);
 CORETEXT_EXPORT CTFontRef CTFontCreateUIFontForLanguage(CTFontUIFontType uiFontType, CGFloat size, NSString *language);
 CORETEXT_EXPORT CFStringRef CTFontCopyFullName(CTFontRef self);
 CORETEXT_EXPORT CGFloat CTFontGetSize(CTFontRef self);
+CORETEXT_EXPORT unsigned CTFontGetUnitsPerEm(CTFontRef font);
 CORETEXT_EXPORT size_t CTFontGetGlyphCount(CTFontRef self);
 CORETEXT_EXPORT BOOL CTFontGetGlyphsForCharacters(CTFontRef self, const unichar *characters, CGGlyph *glyphs, size_t count);
 CORETEXT_EXPORT CGRect CTFontGetBoundingBox(CTFontRef self);
