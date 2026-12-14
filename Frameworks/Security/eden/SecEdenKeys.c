@@ -150,6 +150,10 @@ SecKeyRef SecCertificateCopyPublicKey(SecCertificateRef cert) {
     return sec_key_create_from_cert(cert);
 }
 
+SecKeyRef SecCertificateCopyPublicKey_ios(SecCertificateRef cert) {
+    return sec_key_create_from_cert(cert);
+}
+
 OSStatus SecCertificateCopyPublicKeyLegacy(SecCertificateRef cert, SecKeyRef *key) __asm__("_SecCertificateCopyPublicKey$LEGACYMAC");
 OSStatus SecCertificateCopyPublicKeyLegacy(SecCertificateRef cert, SecKeyRef *key) {
     if (!key) return ERR_PARAM;

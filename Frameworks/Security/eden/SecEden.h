@@ -4,6 +4,28 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+/* Minimal CSSM compatibility types (macOS declares these in cssmtype.h). */
+#ifndef EDEN_CSSM_TYPES
+#define EDEN_CSSM_TYPES
+typedef struct cssm_data { size_t Length; uint8_t *Data; } CSSM_DATA, *CSSM_DATA_PTR;
+typedef CSSM_DATA CSSM_OID;
+typedef uint32_t CSSM_CERT_TYPE;
+typedef uint32_t CSSM_CERT_ENCODING;
+typedef uint32_t CSSM_CL_HANDLE;
+typedef uint32_t CSSM_TP_HANDLE;
+typedef uint32_t CSSM_TP_ACTION;
+typedef struct cssm_x509_name CSSM_X509_NAME;
+typedef struct cssm_x509_algorithm_identifier CSSM_X509_ALGORITHM_IDENTIFIER;
+typedef struct cssm_tp_apple_evidence_info CSSM_TP_APPLE_EVIDENCE_INFO;
+typedef struct cssm_tp_verify_context_result *CSSM_TP_VERIFY_CONTEXT_RESULT_PTR;
+typedef struct OpaquePolicySearchRef *SecPolicySearchRef;
+enum {
+    CSSM_CERT_X_509v3 = 0x03,
+    CSSM_CERT_ENCODING_DER = 0x03,
+    CSSM_TP_ACTION_FETCH_CERT_FROM_NET = 0x00000004
+};
+#endif
+
 typedef struct {
     uintptr_t _cfisa;
     uint8_t _cfinfo[4];
@@ -71,6 +93,8 @@ struct __SecCertificate {
     uint32_t ekuMask; /* 1 serverAuth 2 clientAuth 4 codeSigning 8 emailProtection 16 timeStamping 32 OCSPSigning 64 anyEKU */
     char **sanDns;
     int sanCount;
+    char **sanIps;
+    int sanIpCount;
     char **sanEmails;
     int sanEmailCount;
     uint8_t *serial;
@@ -84,6 +108,9 @@ struct __SecCertificate {
     CFIndex spkiDerLen;
     uint8_t *psi; /* raw subjectPublicKey BIT STRING bytes (incl unused-bits byte) */
     CFIndex psiLen;
+    CFDataRef sha1Digest;
+    CFDataRef normIssuer;
+    CFDataRef normSubject;
 };
 
 struct __SecPolicy {
@@ -117,6 +144,12 @@ struct __SecTrust {
     bool fetchSet;
     bool fetchAllowed;
     CFDataRef exceptions;
+    bool actionSet;
+    uint32_t action;
+    CFDataRef actionData;
+    CFTypeRef keychains;
+    bool keychainsAllowed;
+    bool keychainsAllowedSet;
 };
 
 typedef uint32_t SecTrustOptionFlags;
@@ -159,6 +192,12 @@ struct __SecTrustedApplication {
 
 SecCertificateRef sec_cert_create_from_bytes(const uint8_t *bytes, CFIndex len);
 bool sec_parse_cert_into(SecCertificateRef cert, const uint8_t *bytes, CFIndex len);
+CFDataRef sec_name_normalized_content(const uint8_t *name, CFIndex len);
+CFDataRef sec_name_normalized_sequence(const uint8_t *name, CFIndex len);
+CFArrayRef sec_dn_copy_values(const uint8_t *name, CFIndex len, const uint8_t *oid, CFIndex oidlen);
+CFDataRef sec_cert_copy_extension(SecCertificateRef cert, CFTypeRef oid, bool *isCritical);
+CFDataRef sec_cert_copy_skid(SecCertificateRef cert);
+CFDataRef sec_cert_copy_precert_tbs(SecCertificateRef cert);
 int sec_verify_signature(SecCertificateRef child, SecCertificateRef issuer);
 SecCertificateRef *sec_default_roots(CFIndex *count_out);
 void sec_unimpl_once(const char *sym);

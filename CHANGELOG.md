@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — B31 gate PASS: Security breadth (SecCertificate/SecPolicy/SecTrust residual APIs; warm PASS x3 10:30/10:31/10:34)
+
 ## 2026-12-14 — C74 gate PASS: libsystem_oslog+sysctl functional breadth (warm PASS r3 10:25, 53-line golden, 46 matched + 7 variants)
 
 ## 2026-12-14 — B11 gate PASS: BREW-GATE (install.sh -> /opt/homebrew, Portable Ruby 4.0.10, brew version/config, ripgrep bottle)

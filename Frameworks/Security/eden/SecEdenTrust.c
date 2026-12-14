@@ -1,4 +1,5 @@
 #include "SecEden.h"
+#include "Security.h"
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -27,6 +28,10 @@ static void cert_finalize(CFTypeRef cf) {
     free(c->issuer); free(c->subject); free(c->rsaN); free(c->rsaE); free(c->cn); free(c->ecX); free(c->ecY); free(c->spkiDer); free(c->psi);
     if (c->sanDns) { for (int i = 0; i < c->sanCount; i++) free(c->sanDns[i]); free(c->sanDns); }
     if (c->sanEmails) { for (int i = 0; i < c->sanEmailCount; i++) free(c->sanEmails[i]); free(c->sanEmails); }
+    if (c->sanIps) { for (int i = 0; i < c->sanIpCount; i++) free(c->sanIps[i]); free(c->sanIps); }
+    if (c->sha1Digest) CFRelease(c->sha1Digest);
+    if (c->normIssuer) CFRelease(c->normIssuer);
+    if (c->normSubject) CFRelease(c->normSubject);
     free(c->serial);
 }
 
@@ -65,8 +70,20 @@ static void trustedapp_finalize(CFTypeRef cf) {
     if (a->pathStr) CFRelease(a->pathStr);
 }
 
+static Boolean cert_equal(CFTypeRef a, CFTypeRef b) {
+    if (a == b) return true;
+    if (!a || !b || CFGetTypeID(a) != CFGetTypeID(b)) return false;
+    SecCertificateRef ca = (SecCertificateRef)a, cb = (SecCertificateRef)b;
+    return ca->der && cb->der && CFEqual(ca->der, cb->der);
+}
+
+static CFHashCode cert_hash(CFTypeRef cf) {
+    SecCertificateRef c = (SecCertificateRef)cf;
+    return c && c->der ? CFHash(c->der) : 0;
+}
+
 static void register_types(void) {
-    static const SecRuntimeClass certClass = {0, "SecCertificate", NULL, NULL, cert_finalize, NULL, NULL, NULL, NULL, NULL, NULL, 0};
+    static const SecRuntimeClass certClass = {0, "SecCertificate", NULL, NULL, cert_finalize, cert_equal, cert_hash, NULL, NULL, NULL, NULL, 0};
     static const SecRuntimeClass policyClass = {0, "SecPolicy", NULL, NULL, policy_finalize, NULL, NULL, NULL, NULL, NULL, NULL, 0};
     static const SecRuntimeClass trustClass = {0, "SecTrust", NULL, NULL, trust_finalize, NULL, NULL, NULL, NULL, NULL, NULL, 0};
     certTypeID = _CFRuntimeRegisterClass(&certClass);
@@ -587,6 +604,7 @@ static void evaluate_trust(SecTrustRef t) {
                 SecCertificateRef leaf = t->chain[0];
                 bool ok = false;
                 for (int s = 0; s < leaf->sanCount; s++) if (hostname_matches(leaf->sanDns[s], p->hostname)) ok = true;
+                for (int s = 0; s < leaf->sanIpCount; s++) if (hostname_matches(leaf->sanIps[s], p->hostname)) ok = true;
                 if (!ok && leaf->sanCount == 0 && leaf->cn) ok = hostname_matches(leaf->cn, p->hostname);
                 if (!ok) { t->evalStatus = ERR_NAME_NOT_ALLOWED; t->evalResult = 5; return; }
             }
@@ -594,7 +612,7 @@ static void evaluate_trust(SecTrustRef t) {
     }
 }
 
-Boolean SecTrustEvaluateWithError(SecTrustRef trust, CFErrorRef *error) {
+bool SecTrustEvaluateWithError(SecTrustRef trust, CFErrorRef *error) {
     if (error) *error = NULL;
     if (!trust) return false;
     evaluate_trust(trust);
@@ -722,11 +740,13 @@ OSStatus SecTrustGetNetworkFetchAllowed(SecTrustRef trust, Boolean *allowFetch) 
 }
 
 CFDataRef SecCertificateCopyNormalizedIssuerSequence(SecCertificateRef cert) {
-    return SecCertificateCopyIssuerSequence(cert);
+    if (!sec_is_cert(cert) || !cert->issuer) return NULL;
+    return sec_name_normalized_sequence(cert->issuer, cert->issuerLen);
 }
 
 CFDataRef SecCertificateCopyNormalizedSubjectSequence(SecCertificateRef cert) {
-    return SecCertificateCopySubjectSequence(cert);
+    if (!sec_is_cert(cert) || !cert->subject) return NULL;
+    return sec_name_normalized_sequence(cert->subject, cert->subjectLen);
 }
 
 CFDictionaryRef SecPolicyCopyProperties(SecPolicyRef policy) {
@@ -949,10 +969,10 @@ static SecTrustedApplicationRef trustedapp_new(CFStringRef pathStr) {
     return a;
 }
 
-OSStatus SecTrustedApplicationCreateFromPath(CFURLRef path, SecTrustedApplicationRef *app) {
+OSStatus SecTrustedApplicationCreateFromPath(const char *path, SecTrustedApplicationRef *app) {
     if (!app) return ERR_PARAM;
     *app = NULL;
-    CFStringRef s = path ? CFURLGetString(path) : NULL;
+    CFStringRef s = path ? CFStringCreateWithCString(kCFAllocatorDefault, path, kCFStringEncodingUTF8) : NULL;
     *app = trustedapp_new(s);
     if (s) CFRelease(s);
     return *app ? 0 : ERR_PARAM;
@@ -1108,4 +1128,428 @@ OSStatus SecTrustEvaluateAsyncWithError(SecTrustRef trust, dispatch_queue_t queu
     if (err) CFRelease(err);
 #endif
     return 0;
+}
+
+/* ---- B31: SecCertificate residual APIs ---- */
+
+static CFDataRef normalized_content_cached(SecCertificateRef cert, bool issuer) {
+    if (!sec_is_cert(cert)) return NULL;
+    CFDataRef *slot = issuer ? &cert->normIssuer : &cert->normSubject;
+    const uint8_t *name = issuer ? cert->issuer : cert->subject;
+    CFIndex len = issuer ? cert->issuerLen : cert->subjectLen;
+    if (!name) return NULL;
+    if (!*slot) *slot = sec_name_normalized_content(name, len);
+    return *slot;
+}
+
+CFDataRef SecCertificateCopyNormalizedIssuerContent(SecCertificateRef cert, CFErrorRef *error) {
+    if (error) *error = NULL;
+    if (!sec_is_cert(cert)) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -67690, NULL);
+        return NULL;
+    }
+    return sec_name_normalized_sequence(cert->issuer, cert->issuerLen);
+}
+
+CFDataRef SecCertificateCopyNormalizedSubjectContent(SecCertificateRef cert, CFErrorRef *error) {
+    if (error) *error = NULL;
+    if (!sec_is_cert(cert)) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -67690, NULL);
+        return NULL;
+    }
+    return sec_name_normalized_sequence(cert->subject, cert->subjectLen);
+}
+
+CFDataRef SecCertificateGetNormalizedIssuerContent(SecCertificateRef cert) {
+    return normalized_content_cached(cert, true);
+}
+
+CFDataRef SecCertificateGetNormalizedSubjectContent(SecCertificateRef cert) {
+    return normalized_content_cached(cert, false);
+}
+
+CFDataRef SecCertificateCopySerialNumber(SecCertificateRef cert) {
+    if (!sec_is_cert(cert) || !cert->serial) return NULL;
+    return CFDataCreate(kCFAllocatorDefault, cert->serial, cert->serialLen);
+}
+
+CFDataRef SecCertificateCopySerialNumber_ios(SecCertificateRef cert) {
+    return SecCertificateCopySerialNumber(cert);
+}
+
+CFDataRef SecCertificateCopySerialNumber_legacy(SecCertificateRef cert, CFErrorRef *error);
+CFDataRef SecCertificateCopySerialNumber_legacy(SecCertificateRef cert, CFErrorRef *error) __asm("_SecCertificateCopySerialNumber$LEGACYMAC");
+CFDataRef SecCertificateCopySerialNumber_legacy(SecCertificateRef cert, CFErrorRef *error) {
+    if (error) *error = NULL;
+    CFDataRef d = SecCertificateCopySerialNumber(cert);
+    if (!d && error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -67690, NULL);
+    return d;
+}
+
+CFAbsoluteTime SecCertificateNotValidBefore(SecCertificateRef cert) {
+    if (!sec_is_cert(cert)) return 0;
+    return (CFAbsoluteTime)cert->notBefore - 978307200.0;
+}
+
+CFAbsoluteTime SecCertificateNotValidAfter(SecCertificateRef cert) {
+    if (!sec_is_cert(cert)) return 0;
+    return (CFAbsoluteTime)cert->notAfter - 978307200.0;
+}
+
+OSStatus SecCertificateIsSelfSigned(SecCertificateRef cert, Boolean *isSelfSigned) {
+    if (!isSelfSigned) return ERR_PARAM;
+    *isSelfSigned = false;
+    if (!sec_is_cert(cert)) return ERR_PARAM;
+    if (!cert->subject || !cert->issuer) return ERR_PARAM;
+    if (!name_equal(cert->subject, cert->subjectLen, cert->issuer, cert->issuerLen)) return 0;
+    *isSelfSigned = sec_verify_signature(cert, cert) != 0;
+    return 0;
+}
+
+bool SecCertificateIsCA(SecCertificateRef cert) {
+    return sec_is_cert(cert) && cert->hasBC && cert->isCA;
+}
+
+bool SecCertificateIsSelfSignedCA(SecCertificateRef cert) {
+    Boolean self = false;
+    if (SecCertificateIsSelfSigned(cert, &self) != 0 || !self) return false;
+    return SecCertificateIsCA(cert);
+}
+
+OSStatus SecCertificateGetData(SecCertificateRef cert, CSSM_DATA_PTR data) {
+    if (!sec_is_cert(cert) || !data) return ERR_PARAM;
+    data->Length = (size_t)CFDataGetLength(cert->der);
+    data->Data = (uint8_t *)CFDataGetBytePtr(cert->der);
+    return 0;
+}
+
+OSStatus SecCertificateGetType(SecCertificateRef cert, CSSM_CERT_TYPE *certificateType) {
+    if (!sec_is_cert(cert) || !certificateType) return ERR_PARAM;
+    *certificateType = CSSM_CERT_X_509v3;
+    return 0;
+}
+
+OSStatus SecCertificateCreateFromData(const CSSM_DATA *data, CSSM_CERT_TYPE type, CSSM_CERT_ENCODING encoding, SecCertificateRef *certificate) {
+    (void)encoding;
+    if (!certificate) return ERR_PARAM;
+    *certificate = NULL;
+    if (!data || !data->Data || data->Length == 0) return ERR_PARAM;
+    if (type != CSSM_CERT_X_509v3) return ERR_PARAM;
+    *certificate = sec_cert_create_from_bytes(data->Data, (CFIndex)data->Length);
+    return *certificate ? 0 : -26275;
+}
+
+OSStatus SecCertificateGetSubject(SecCertificateRef cert, const CSSM_X509_NAME **subject) {
+    if (!sec_is_cert(cert) || !subject) return ERR_PARAM;
+    *subject = NULL;
+    sec_unimpl_once("SecCertificateGetSubject CSSM name");
+    return ERR_PARAM;
+}
+
+OSStatus SecCertificateGetIssuer(SecCertificateRef cert, const CSSM_X509_NAME **issuer) {
+    if (!sec_is_cert(cert) || !issuer) return ERR_PARAM;
+    *issuer = NULL;
+    sec_unimpl_once("SecCertificateGetIssuer CSSM name");
+    return ERR_PARAM;
+}
+
+OSStatus SecCertificateGetAlgorithmID(SecCertificateRef cert, const CSSM_X509_ALGORITHM_IDENTIFIER **algid) {
+    if (!sec_is_cert(cert)) return ERR_PARAM;
+    if (algid) *algid = NULL;
+    sec_unimpl_once("SecCertificateGetAlgorithmID CSSM algid");
+    return ERR_PARAM;
+}
+
+OSStatus SecCertificateGetCLHandle(SecCertificateRef cert, CSSM_CL_HANDLE *clHandle) {
+    if (!sec_is_cert(cert) || !clHandle) return ERR_PARAM;
+    *clHandle = 0;
+    sec_unimpl_once("SecCertificateGetCLHandle CSSM handle");
+    return ERR_PARAM;
+}
+
+
+
+/* ---- B31: SecPolicy residual APIs ---- */
+
+OSStatus SecPolicyGetValue(SecPolicyRef policy, CSSM_DATA *value) {
+    if (!policy || !value) return ERR_PARAM;
+    struct __SecPolicy *p = (struct __SecPolicy *)policy;
+    if (p->magic != SEC_MAGIC_POLICY && CFGetTypeID(policy) != SecPolicyGetTypeID()) return ERR_PARAM;
+    value->Length = 0;
+    value->Data = NULL;
+    return 0;
+}
+
+OSStatus SecPolicySetValue(SecPolicyRef policy, const CSSM_DATA *value) {
+    if (!policy || !value) return ERR_PARAM;
+    sec_unimpl_once("SecPolicySetValue");
+    return ERR_PARAM;
+}
+
+OSStatus SecPolicySetProperties(SecPolicyRef policy, CFDictionaryRef properties) {
+    if (!policy || !properties || CFGetTypeID(properties) != CFDictionaryGetTypeID()) return ERR_PARAM;
+    struct __SecPolicy *p = (struct __SecPolicy *)policy;
+    if (p->magic != SEC_MAGIC_POLICY && CFGetTypeID(policy) != SecPolicyGetTypeID()) return ERR_PARAM;
+    CFTypeRef nv = CFDictionaryGetValue(properties, kSecPolicyName);
+    if (nv && CFGetTypeID(nv) == CFStringGetTypeID() && p->kind == 1) {
+        char *s = xstrdup_cf((CFStringRef)nv);
+        if (s) { free(p->hostname); p->hostname = s; }
+    }
+    CFTypeRef cv = CFDictionaryGetValue(properties, CFSTR("SecPolicyClient"));
+    if (cv && CFGetTypeID(cv) == CFBooleanGetTypeID()) p->client = CFBooleanGetValue((CFBooleanRef)cv);
+    CFTypeRef fv = CFDictionaryGetValue(properties, CFSTR("SecPolicyRevocationFlags"));
+    if (fv && CFGetTypeID(fv) == CFNumberGetTypeID()) {
+        long n = 0;
+        CFNumberGetValue((CFNumberRef)fv, kCFNumberLongType, &n);
+        p->revFlags = (uint32_t)n;
+    }
+    return 0;
+}
+
+OSStatus SecPolicyGetTPHandle(SecPolicyRef policy, CSSM_TP_HANDLE *tpHandle) {
+    if (!policy || !tpHandle) return ERR_PARAM;
+    *tpHandle = 0;
+    sec_unimpl_once("SecPolicyGetTPHandle");
+    return -67585;
+}
+
+struct __SecPolicySearch {
+    SecRuntimeBase base;
+    uint32_t magic;
+    CFDataRef oid;
+};
+
+static CFTypeID policySearchTypeID = 0;
+static pthread_once_t policySearchOnce = PTHREAD_ONCE_INIT;
+
+static void policysearch_finalize(CFTypeRef cf) {
+    struct __SecPolicySearch *s = (struct __SecPolicySearch *)cf;
+    if (s->oid) CFRelease(s->oid);
+}
+
+static void register_policysearch_type(void) {
+    static const SecRuntimeClass cls = {0, "SecPolicySearch", NULL, NULL, policysearch_finalize, NULL, NULL, NULL, NULL, NULL, NULL, 0};
+    policySearchTypeID = _CFRuntimeRegisterClass(&cls);
+}
+
+CFTypeID SecPolicySearchGetTypeID(void) {
+    pthread_once(&policySearchOnce, register_policysearch_type);
+    return policySearchTypeID;
+}
+
+OSStatus SecPolicySearchCreate(CSSM_CERT_TYPE certType, const CSSM_OID *policyOID, const CSSM_DATA *value, SecPolicySearchRef *searchRef) {
+    (void)certType; (void)value;
+    if (!searchRef) return ERR_PARAM;
+    *searchRef = NULL;
+    if (!policyOID || !policyOID->Data) return ERR_PARAM;
+    struct __SecPolicySearch *s = (struct __SecPolicySearch *)_CFRuntimeCreateInstance(kCFAllocatorDefault, SecPolicySearchGetTypeID(), sizeof(struct __SecPolicySearch) - sizeof(SecRuntimeBase), NULL);
+    if (!s) return ERR_PARAM;
+    s->magic = 0x5ec00031u;
+    s->oid = CFDataCreate(kCFAllocatorDefault, policyOID->Data, (CFIndex)policyOID->Length);
+    *searchRef = (SecPolicySearchRef)s;
+    return 0;
+}
+
+OSStatus SecPolicySearchCopyNext(SecPolicySearchRef searchRef, SecPolicyRef *policyRef) {
+    if (!searchRef || !policyRef) return ERR_PARAM;
+    *policyRef = NULL;
+    return -25241;
+}
+
+/* ---- B31: SecTrust residual APIs ---- */
+
+OSStatus SecTrustCopyInputCertificates(SecTrustRef trust, CFArrayRef *certificates) {
+    if (!certificates) return ERR_PARAM;
+    *certificates = NULL;
+    if (!trust) return ERR_PARAM;
+    struct __SecTrust *t = (struct __SecTrust *)trust;
+    if (t->magic != SEC_MAGIC_TRUST && CFGetTypeID(trust) != SecTrustGetTypeID()) return ERR_PARAM;
+    if (!t->certs) return 0;
+    *certificates = CFArrayCreateCopy(kCFAllocatorDefault, t->certs);
+    return *certificates ? 0 : ERR_PARAM;
+}
+
+OSStatus SecTrustGetResult(SecTrustRef trust, SecTrustResultType *result, CFArrayRef *certChain, CSSM_TP_APPLE_EVIDENCE_INFO **statusChain) {
+    if (!trust) return ERR_PARAM;
+    struct __SecTrust *t = (struct __SecTrust *)trust;
+    if (t->magic != SEC_MAGIC_TRUST && CFGetTypeID(trust) != SecTrustGetTypeID()) return ERR_PARAM;
+    if (result) *result = (SecTrustResultType)(t->evaluated ? t->evalResult : 0);
+    if (certChain) {
+        build_chain(t);
+        CFMutableArrayRef a = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+        for (CFIndex i = 0; a && i < t->chainCount; i++) CFArrayAppendValue(a, t->chain[i]);
+        *certChain = a;
+    }
+    if (statusChain) *statusChain = NULL;
+    return 0;
+}
+
+OSStatus SecTrustGetCssmResult(SecTrustRef trust, CSSM_TP_VERIFY_CONTEXT_RESULT_PTR *result) {
+    if (!trust || !result) return ERR_PARAM;
+    *result = NULL;
+    sec_unimpl_once("SecTrustGetCssmResult");
+    return -67585;
+}
+
+OSStatus SecTrustGetCssmResultCode(SecTrustRef trust, OSStatus *resultCode) {
+    if (!trust || !resultCode) return ERR_PARAM;
+    struct __SecTrust *t = (struct __SecTrust *)trust;
+    *resultCode = t->evaluated ? t->evalStatus : 0;
+    return 0;
+}
+
+OSStatus SecTrustSetParameters(SecTrustRef trust, CSSM_TP_ACTION action, CFDataRef actionData) {
+    if (!trust) return ERR_PARAM;
+    struct __SecTrust *t = (struct __SecTrust *)trust;
+    t->action = action;
+    t->actionSet = true;
+    if (t->actionData) { CFRelease(t->actionData); t->actionData = NULL; }
+    if (actionData) t->actionData = CFDataCreateCopy(kCFAllocatorDefault, actionData);
+    t->evaluated = false;
+    return 0;
+}
+
+OSStatus SecTrustSetKeychains(SecTrustRef trust, CFTypeRef keychainOrArray) {
+    if (!trust) return ERR_PARAM;
+    struct __SecTrust *t = (struct __SecTrust *)trust;
+    if (keychainOrArray && CFGetTypeID(keychainOrArray) != CFArrayGetTypeID() && CFGetTypeID(keychainOrArray) != CFDictionaryGetTypeID()) {
+        return ERR_PARAM;
+    }
+    if (t->keychains) CFRelease(t->keychains);
+    t->keychains = keychainOrArray ? CFRetain(keychainOrArray) : NULL;
+    return 0;
+}
+
+OSStatus SecTrustGetKeychainsAllowed(SecTrustRef trust, Boolean *allowed) {
+    if (!trust || !allowed) return ERR_PARAM;
+    struct __SecTrust *t = (struct __SecTrust *)trust;
+    *allowed = t->keychainsAllowedSet ? t->keychainsAllowed : true;
+    return 0;
+}
+
+OSStatus SecTrustSetKeychainsAllowed(SecTrustRef trust, Boolean allowed) {
+    if (!trust) return ERR_PARAM;
+    struct __SecTrust *t = (struct __SecTrust *)trust;
+    t->keychainsAllowed = allowed != 0;
+    t->keychainsAllowedSet = true;
+    return 0;
+}
+
+CFDictionaryRef SecTrustCopyInfo(SecTrustRef trust) {
+    if (!trust) return NULL;
+    return NULL;
+}
+
+Boolean SecTrustIsExpiredOnly(SecTrustRef trust) {
+    if (!trust) return false;
+    struct __SecTrust *t = (struct __SecTrust *)trust;
+    evaluate_trust(t);
+    if (t->evalStatus != ERR_CERT_EXPIRED && t->evalStatus != ERR_CERT_NOT_YET) return false;
+    uint32_t savedOptions = t->options;
+    OSStatus savedStatus = t->evalStatus;
+    CFIndex savedResult = t->evalResult;
+    t->options |= 0x1u;
+    t->evaluated = false;
+    evaluate_trust(t);
+    Boolean expiredOnly = (t->evalStatus == 0 && (t->evalResult == 4 || t->evalResult == 1));
+    t->options = savedOptions;
+    t->evalStatus = savedStatus;
+    t->evalResult = savedResult;
+    t->evaluated = true;
+    return expiredOnly;
+}
+
+void SecTrustSetNeedsEvaluation(SecTrustRef trust) {
+    if (!trust) return;
+    struct __SecTrust *t = (struct __SecTrust *)trust;
+    t->evaluated = false;
+}
+
+OSStatus SecTrustCopyExtendedResult(SecTrustRef trust, CFDictionaryRef *result) {
+    if (!trust || !result) return ERR_PARAM;
+    *result = SecTrustCopyResult(trust);
+    return *result ? 0 : ERR_PARAM;
+}
+
+CFStringRef SecTrustCopyFailureDescription(SecTrustRef trust) {
+    if (!trust) return NULL;
+    struct __SecTrust *t = (struct __SecTrust *)trust;
+    evaluate_trust(t);
+    CFMutableStringRef reason = CFStringCreateMutable(kCFAllocatorDefault, 0);
+    if (!reason) return NULL;
+    if (t->evalStatus != 0 || (t->evalResult != 4 && t->evalResult != 1)) {
+        CFStringRef em = SecCopyErrorMessageString(t->evalStatus, NULL);
+        if (em) {
+            CFStringAppendFormat(reason, NULL, CFSTR(" [leaf %@]"), em);
+            CFRelease(em);
+        } else {
+            CFStringAppendFormat(reason, NULL, CFSTR(" [leaf %d]"), (int)t->evalStatus);
+        }
+    }
+    return reason;
+}
+
+/* ---- B31: SecTrustedApplication residual APIs ---- */
+
+OSStatus SecTrustedApplicationCopyData(SecTrustedApplicationRef appRef, CFDataRef *data) {
+    if (!appRef || !data) return ERR_PARAM;
+    *data = NULL;
+    char buf[1024];
+    if (!appRef->pathStr || !CFStringGetCString(appRef->pathStr, buf, sizeof buf, kCFStringEncodingUTF8)) return ERR_PARAM;
+    CFMutableDataRef d = CFDataCreateMutable(kCFAllocatorDefault, 0);
+    if (!d) return ERR_PARAM;
+    CFDataAppendBytes(d, (const UInt8 *)buf, (CFIndex)strlen(buf) + 1);
+    *data = d;
+    return 0;
+}
+
+OSStatus SecTrustedApplicationSetData(SecTrustedApplicationRef appRef, CFDataRef data) {
+    (void)data;
+    if (!appRef) return ERR_PARAM;
+    sec_unimpl_once("SecTrustedApplicationSetData");
+    return 100002;
+}
+
+OSStatus SecTrustedApplicationCopyRequirement(SecTrustedApplicationRef appRef, SecRequirementRef *requirement) {
+    if (!appRef || !requirement) return ERR_PARAM;
+    *requirement = NULL;
+    char buf[1024];
+    if (!appRef->pathStr || !CFStringGetCString(appRef->pathStr, buf, sizeof buf, kCFStringEncodingUTF8)) return ERR_PARAM;
+    CFStringRef text = CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("identifier \"%s\""), buf);
+    OSStatus st = text ? SecRequirementCreateWithString(text, 0, requirement) : ERR_PARAM;
+    if (text) CFRelease(text);
+    return st;
+}
+
+OSStatus SecTrustedApplicationValidateWithPath(SecTrustedApplicationRef appRef, const char *path) {
+    if (!appRef || !path) return ERR_PARAM;
+    char buf[1024];
+    if (!appRef->pathStr || !CFStringGetCString(appRef->pathStr, buf, sizeof buf, kCFStringEncodingUTF8)) return ERR_PARAM;
+    return strcmp(buf, path) == 0 ? 0 : ERR_PARAM;
+}
+
+OSStatus SecTrustedApplicationCreateApplicationGroup(const char *groupName, SecRequirementRef requirement, SecTrustedApplicationRef *app) {
+    (void)requirement;
+    if (!groupName || !app) return ERR_PARAM;
+    *app = NULL;
+    CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, groupName, kCFStringEncodingUTF8);
+    *app = trustedapp_new(s);
+    if (s) CFRelease(s);
+    return *app ? 0 : ERR_PARAM;
+}
+
+/* ---- B31: SecTrustSettings external representations ---- */
+
+OSStatus SecTrustSettingsCreateExternalRepresentation(SecTrustSettingsDomain domain, CFDataRef *trustSettings) {
+    if (!trustSettings) return ERR_PARAM;
+    *trustSettings = NULL;
+    (void)domain;
+    return -25263;
+}
+
+OSStatus SecTrustSettingsImportExternalRepresentation(SecTrustSettingsDomain domain, CFDataRef trustSettings) {
+    (void)domain;
+    if (!trustSettings || CFGetTypeID(trustSettings) != CFDataGetTypeID()) return ERR_PARAM;
+    sec_unimpl_once("SecTrustSettingsImportExternalRepresentation");
+    return -25263;
 }

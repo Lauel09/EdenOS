@@ -8,6 +8,7 @@
 #include <mach/message.h>
 #else
 typedef struct { uint32_t val[8]; } audit_token_t;
+
 #endif
 
 typedef uint32_t SecTrustResultType;
@@ -20,6 +21,29 @@ enum {
     kSecTrustResultFatalTrustFailure = 6,
     kSecTrustResultOtherError = 7
 };
+
+/* Minimal CSSM compatibility types (macOS declares these in cssmtype.h). */
+#ifndef EDEN_CSSM_TYPES
+#define EDEN_CSSM_TYPES
+typedef struct cssm_data { size_t Length; uint8_t *Data; } CSSM_DATA, *CSSM_DATA_PTR;
+typedef CSSM_DATA CSSM_OID;
+typedef uint32_t CSSM_CERT_TYPE;
+typedef uint32_t CSSM_CERT_ENCODING;
+typedef uint32_t CSSM_CL_HANDLE;
+typedef uint32_t CSSM_TP_HANDLE;
+typedef uint32_t CSSM_TP_ACTION;
+typedef struct cssm_x509_name CSSM_X509_NAME;
+typedef struct cssm_x509_algorithm_identifier CSSM_X509_ALGORITHM_IDENTIFIER;
+typedef struct cssm_tp_apple_evidence_info CSSM_TP_APPLE_EVIDENCE_INFO;
+typedef struct cssm_tp_verify_context_result *CSSM_TP_VERIFY_CONTEXT_RESULT_PTR;
+typedef struct OpaquePolicySearchRef *SecPolicySearchRef;
+enum {
+    CSSM_CERT_X_509v3 = 0x03,
+    CSSM_CERT_ENCODING_DER = 0x03,
+    CSSM_TP_ACTION_FETCH_CERT_FROM_NET = 0x00000004
+};
+#endif
+
 typedef struct __SecCertificate *SecCertificateRef;
 typedef struct __SecPolicy *SecPolicyRef;
 typedef struct __SecTrust *SecTrustRef;
@@ -128,7 +152,7 @@ OSStatus SecACLCreateWithSimpleContents(SecAccessRef access, CFArrayRef applicat
 OSStatus SecACLCopyContents(SecACLRef acl, CFArrayRef *applicationList, CFStringRef *description, SecKeychainPromptSelector *promptSelector);
 OSStatus SecACLRemove(SecACLRef aclRef);
 CFTypeID SecTrustedApplicationGetTypeID(void);
-OSStatus SecTrustedApplicationCreateFromPath(CFURLRef path, SecTrustedApplicationRef *app);
+OSStatus SecTrustedApplicationCreateFromPath(const char *path, SecTrustedApplicationRef *app);
 
 OSStatus SecRandomCopyBytes(void *rnd, size_t count, uint8_t *bytes);
 CFStringRef SecCopyErrorMessageString(OSStatus err, void *reserved);
@@ -406,5 +430,65 @@ extern CFStringRef kSecCodeAttributeArchitecture, kSecCodeAttributeSubarchitectu
 extern CFStringRef kSecCodeInfoIdentifier, kSecCodeInfoFormat, kSecCodeInfoFlags, kSecCodeInfoDigestAlgorithm, kSecCodeInfoDigestAlgorithms, kSecCodeInfoSource, kSecCodeInfoTeamIdentifier, kSecCodeInfoCdHashes, kSecCodeInfoCdHashesFull, kSecCodeInfoUnique, kSecCodeInfoEntitlements, kSecCodeInfoEntitlementsDict, kSecCodeInfoMainExecutable;
 extern CFStringRef kSecCodeInfoCertificates, kSecCodeInfoChangedFiles, kSecCodeInfoCMS, kSecCodeInfoDesignatedRequirement, kSecCodeInfoImplicitDesignatedRequirement, kSecCodeInfoRequirements, kSecCodeInfoRequirementData, kSecCodeInfoPlatformIdentifier, kSecCodeInfoRuntimeVersion, kSecCodeInfoStatus, kSecCodeInfoTime, kSecCodeInfoTrust;
 extern CFStringRef kSecCodeInfoCodeDirectory, kSecCodeInfoCodeOffset, kSecCodeInfoDiskRepInfo, kSecCodeInfoSignatureVersion, kSecCodeInfoValidationCategory, kSecCodeInfoEntitlementsDER, kSecCodeInfoDefaultDesignatedLightweightCodeRequirement;
+
+/* B31: SecCertificate/SecPolicy/SecTrust residual APIs */
+CFDataRef SecCertificateCopyNormalizedIssuerContent(SecCertificateRef certificate, CFErrorRef *error);
+CFDataRef SecCertificateCopyNormalizedSubjectContent(SecCertificateRef certificate, CFErrorRef *error);
+CFDataRef SecCertificateGetNormalizedIssuerContent(SecCertificateRef certificate);
+CFDataRef SecCertificateGetNormalizedSubjectContent(SecCertificateRef certificate);
+CFDataRef SecCertificateCopySerialNumber(SecCertificateRef certificate);
+CFDataRef SecCertificateCopySerialNumber_ios(SecCertificateRef certificate);
+CFArrayRef SecCertificateCopyDNSNames(SecCertificateRef certificate);
+CFArrayRef SecCertificateCopyIPAddresses(SecCertificateRef certificate);
+CFArrayRef SecCertificateCopyCommonNames(SecCertificateRef certificate);
+CFArrayRef SecCertificateCopyOrganization(SecCertificateRef certificate);
+CFArrayRef SecCertificateCopyOrganizationalUnit(SecCertificateRef certificate);
+CFArrayRef SecCertificateCopyRFC822Names(SecCertificateRef certificate);
+CFAbsoluteTime SecCertificateNotValidBefore(SecCertificateRef certificate);
+CFAbsoluteTime SecCertificateNotValidAfter(SecCertificateRef certificate);
+OSStatus SecCertificateIsSelfSigned(SecCertificateRef certificate, Boolean *isSelfSigned);
+bool SecCertificateIsSelfSignedCA(SecCertificateRef certificate);
+bool SecCertificateIsCA(SecCertificateRef certificate);
+CFDataRef SecCertificateCopyExtensionValue(SecCertificateRef certificate, CFTypeRef extensionOID, bool *isCritical);
+CFDataRef SecCertificateCopyPrecertTBS(SecCertificateRef certificate);
+CFDataRef SecCertificateGetSubjectKeyID(SecCertificateRef certificate);
+CFDataRef SecCertificateGetSHA1Digest(SecCertificateRef certificate);
+CFDataRef SecCertificateCopySHA256Digest(SecCertificateRef certificate);
+CFStringRef SecCertificateCopyLongDescription(CFAllocatorRef allocator, SecCertificateRef certificate, CFErrorRef *error);
+CFStringRef SecCertificateCopyShortDescription(CFAllocatorRef allocator, SecCertificateRef certificate, CFErrorRef *error);
+OSStatus SecCertificateGetData(SecCertificateRef certificate, CSSM_DATA_PTR data);
+OSStatus SecCertificateGetType(SecCertificateRef certificate, CSSM_CERT_TYPE *certificateType);
+OSStatus SecCertificateCreateFromData(const CSSM_DATA *data, CSSM_CERT_TYPE type, CSSM_CERT_ENCODING encoding, SecCertificateRef *certificate);
+OSStatus SecCertificateGetSubject(SecCertificateRef certificate, const CSSM_X509_NAME **subject);
+OSStatus SecCertificateGetIssuer(SecCertificateRef certificate, const CSSM_X509_NAME **issuer);
+OSStatus SecCertificateGetAlgorithmID(SecCertificateRef certificate, const CSSM_X509_ALGORITHM_IDENTIFIER **algid);
+OSStatus SecCertificateGetCLHandle(SecCertificateRef certificate, CSSM_CL_HANDLE *clHandle);
+OSStatus SecPolicyGetValue(SecPolicyRef policy, CSSM_DATA *value);
+OSStatus SecPolicySetValue(SecPolicyRef policy, const CSSM_DATA *value);
+OSStatus SecPolicySetProperties(SecPolicyRef policy, CFDictionaryRef properties);
+OSStatus SecPolicyGetTPHandle(SecPolicyRef policy, CSSM_TP_HANDLE *tpHandle);
+CFTypeID SecPolicySearchGetTypeID(void);
+OSStatus SecPolicySearchCreate(CSSM_CERT_TYPE certType, const CSSM_OID *policyOID, const CSSM_DATA *value, SecPolicySearchRef *searchRef);
+OSStatus SecPolicySearchCopyNext(SecPolicySearchRef searchRef, SecPolicyRef *policyRef);
+OSStatus SecTrustCopyInputCertificates(SecTrustRef trust, CFArrayRef *certificates);
+OSStatus SecTrustGetResult(SecTrustRef trust, SecTrustResultType *result, CFArrayRef *certChain, CSSM_TP_APPLE_EVIDENCE_INFO **statusChain);
+OSStatus SecTrustGetCssmResult(SecTrustRef trust, CSSM_TP_VERIFY_CONTEXT_RESULT_PTR *result);
+OSStatus SecTrustGetCssmResultCode(SecTrustRef trust, OSStatus *resultCode);
+OSStatus SecTrustSetParameters(SecTrustRef trust, CSSM_TP_ACTION action, CFDataRef actionData);
+OSStatus SecTrustSetKeychains(SecTrustRef trust, CFTypeRef keychainOrArray);
+OSStatus SecTrustGetKeychainsAllowed(SecTrustRef trust, Boolean *allowed);
+OSStatus SecTrustSetKeychainsAllowed(SecTrustRef trust, Boolean allowed);
+CFDictionaryRef SecTrustCopyInfo(SecTrustRef trust);
+Boolean SecTrustIsExpiredOnly(SecTrustRef trust);
+void SecTrustSetNeedsEvaluation(SecTrustRef trust);
+OSStatus SecTrustCopyExtendedResult(SecTrustRef trust, CFDictionaryRef *result);
+CFStringRef SecTrustCopyFailureDescription(SecTrustRef trust);
+OSStatus SecTrustedApplicationCopyData(SecTrustedApplicationRef appRef, CFDataRef *data);
+OSStatus SecTrustedApplicationSetData(SecTrustedApplicationRef appRef, CFDataRef data);
+OSStatus SecTrustedApplicationCopyRequirement(SecTrustedApplicationRef appRef, SecRequirementRef *requirement);
+OSStatus SecTrustedApplicationValidateWithPath(SecTrustedApplicationRef appRef, const char *path);
+OSStatus SecTrustedApplicationCreateApplicationGroup(const char *groupName, SecRequirementRef requirement, SecTrustedApplicationRef *app);
+OSStatus SecTrustSettingsCreateExternalRepresentation(SecTrustSettingsDomain domain, CFDataRef *trustSettings);
+OSStatus SecTrustSettingsImportExternalRepresentation(SecTrustSettingsDomain domain, CFDataRef trustSettings);
 
 #endif

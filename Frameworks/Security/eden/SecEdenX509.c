@@ -252,10 +252,17 @@ static void parse_extensions(SecCertificateRef cert, Cur *seq) {
                         }
                     }
                     if (!s) continue;
-                    char **nl = realloc(cert->sanDns, sizeof(char*) * (cert->sanCount + 1));
-                    if (!nl) { free(s); continue; }
-                    cert->sanDns = nl;
-                    cert->sanDns[cert->sanCount++] = s;
+                    if (t3 == 0x87) {
+                        char **nl = realloc(cert->sanIps, sizeof(char*) * (cert->sanIpCount + 1));
+                        if (!nl) { free(s); continue; }
+                        cert->sanIps = nl;
+                        cert->sanIps[cert->sanIpCount++] = s;
+                    } else {
+                        char **nl = realloc(cert->sanDns, sizeof(char*) * (cert->sanCount + 1));
+                        if (!nl) { free(s); continue; }
+                        cert->sanDns = nl;
+                        cert->sanDns[cert->sanCount++] = s;
+                    }
                 }
             }
         }
@@ -504,4 +511,281 @@ CFDictionaryRef SecCertificateCopyValues(SecCertificateRef cert, CFArrayRef keys
         }
     }
     return result;
+}
+
+static const uint8_t OID_SKID[] = {0x55,0x1d,0x0e};
+static const uint8_t OID_SCT[] = {0x2b,0x06,0x01,0x04,0x01,0xd6,0x79,0x02,0x04,0x02};
+
+static CFIndex der_len_encode(uint8_t *out, CFIndex len) {
+    if (len < 0x80) { out[0] = (uint8_t)len; return 1; }
+    uint8_t tmp[8];
+    int n = 0;
+    CFIndex v = len;
+    while (v) { tmp[n++] = (uint8_t)(v & 0xff); v >>= 8; }
+    out[0] = (uint8_t)(0x80 | n);
+    for (int i = 0; i < n; i++) out[1 + i] = tmp[n - 1 - i];
+    return 1 + n;
+}
+
+static void append_tlv(CFMutableDataRef out, int tag, const uint8_t *content, CFIndex clen) {
+    uint8_t hdr[10];
+    CFIndex hl = 0;
+    hdr[hl++] = (uint8_t)tag;
+    hl += der_len_encode(hdr + hl, clen);
+    CFDataAppendBytes(out, hdr, hl);
+    if (clen) CFDataAppendBytes(out, content, clen);
+}
+
+static CFIndex normalize_printable(uint8_t *buf, const uint8_t *src, CFIndex len) {
+    CFIndex o = 0;
+    bool lastBlank = false;
+    for (CFIndex i = 0; i < len; i++) {
+        uint8_t ch = src[i];
+        if (ch == ' ' || ch == '\t') {
+            if (lastBlank || o == 0) continue;
+            buf[o++] = ' ';
+            lastBlank = true;
+        } else {
+            lastBlank = false;
+            buf[o++] = (ch >= 'a' && ch <= 'z') ? (uint8_t)(ch - 'a' + 'A') : ch;
+        }
+    }
+    if (o > 0 && buf[o - 1] == ' ') o--;
+    return o;
+}
+
+CFDataRef sec_name_normalized_content(const uint8_t *name, CFIndex len) {
+    Cur top = { name, name + len };
+    int tag; const uint8_t *ct; CFIndex cl; const uint8_t *wh; CFIndex wl;
+    if (!rd_expect(&top, 0x30, &ct, &cl, &wh, &wl)) return NULL;
+    CFMutableDataRef out = CFDataCreateMutable(kCFAllocatorDefault, 0);
+    if (!out) return NULL;
+    Cur rdns = { ct, ct + cl };
+    while (rd_tlv(&rdns, &tag, &ct, &cl, &wh, &wl)) {
+        if (tag != 0x31) { CFRelease(out); return NULL; }
+        CFMutableDataRef setc = CFDataCreateMutable(kCFAllocatorDefault, 0);
+        Cur avas = { ct, ct + cl };
+        int at; const uint8_t *ac; CFIndex al; const uint8_t *aw; CFIndex awl;
+        while (rd_tlv(&avas, &at, &ac, &al, &aw, &awl)) {
+            if (at != 0x30) { CFRelease(setc); CFRelease(out); return NULL; }
+            Cur ava = { ac, ac + al };
+            const uint8_t *oid; CFIndex oidl; const uint8_t *ow; CFIndex owl;
+            if (!rd_expect(&ava, 0x06, &oid, &oidl, &ow, &owl)) { CFRelease(setc); CFRelease(out); return NULL; }
+            int vt; const uint8_t *vc; CFIndex vl; const uint8_t *vw; CFIndex vwl;
+            if (!rd_tlv(&ava, &vt, &vc, &vl, &vw, &vwl)) { CFRelease(setc); CFRelease(out); return NULL; }
+            CFMutableDataRef avac = CFDataCreateMutable(kCFAllocatorDefault, 0);
+            append_tlv(avac, 0x06, oid, oidl);
+            if (vt == 0x13) {
+                uint8_t *nb = malloc((size_t)vl + 1);
+                if (!nb) { CFRelease(avac); CFRelease(setc); CFRelease(out); return NULL; }
+                CFIndex nl = normalize_printable(nb, vc, vl);
+                append_tlv(avac, vt, nb, nl);
+                free(nb);
+            } else {
+                append_tlv(avac, vt, vc, vl);
+            }
+            append_tlv(setc, 0x30, CFDataGetBytePtr(avac), CFDataGetLength(avac));
+            CFRelease(avac);
+        }
+        append_tlv(out, 0x31, CFDataGetBytePtr(setc), CFDataGetLength(setc));
+        CFRelease(setc);
+    }
+    return out;
+}
+
+CFDataRef sec_name_normalized_sequence(const uint8_t *name, CFIndex len) {
+    CFDataRef content = sec_name_normalized_content(name, len);
+    if (!content) return NULL;
+    CFMutableDataRef out = CFDataCreateMutable(kCFAllocatorDefault, 0);
+    if (out) {
+        append_tlv(out, 0x30, CFDataGetBytePtr(content), CFDataGetLength(content));
+    }
+    CFRelease(content);
+    return out;
+}
+
+CFArrayRef sec_dn_copy_values(const uint8_t *name, CFIndex len, const uint8_t *oid, CFIndex oidlen) {
+    CFMutableArrayRef arr = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!arr) return NULL;
+    Cur top = { name, name + len };
+    int tag; const uint8_t *ct; CFIndex cl; const uint8_t *wh; CFIndex wl;
+    if (!rd_expect(&top, 0x30, &ct, &cl, &wh, &wl)) return arr;
+    Cur rdns = { ct, ct + cl };
+    while (rd_tlv(&rdns, &tag, &ct, &cl, &wh, &wl)) {
+        if (tag != 0x31) continue;
+        Cur avas = { ct, ct + cl };
+        int at; const uint8_t *ac; CFIndex al; const uint8_t *aw; CFIndex awl;
+        while (rd_tlv(&avas, &at, &ac, &al, &aw, &awl)) {
+            if (at != 0x30) continue;
+            Cur ava = { ac, ac + al };
+            const uint8_t *ao; CFIndex aol;
+            if (!rd_expect(&ava, 0x06, &ao, &aol, &wh, &wl)) continue;
+            if (!oid_eq(ao, aol, oid, oidlen)) continue;
+            int vt; const uint8_t *vc; CFIndex vl; const uint8_t *vw; CFIndex vwl;
+            if (!rd_tlv(&ava, &vt, &vc, &vl, &vw, &vwl)) continue;
+            CFStringRef s = dn_value_to_string(vt, vc, vl);
+            if (s) { CFArrayAppendValue(arr, s); CFRelease(s); }
+        }
+    }
+    return arr;
+}
+
+static bool ext_oid_matches(const uint8_t *oid, CFIndex oidlen, CFTypeRef want) {
+    if (!want) return false;
+    if (CFGetTypeID(want) == CFDataGetTypeID()) {
+        CFDataRef d = (CFDataRef)want;
+        return CFDataGetLength(d) == oidlen && memcmp(CFDataGetBytePtr(d), oid, oidlen) == 0;
+    }
+    if (CFGetTypeID(want) == CFStringGetTypeID()) {
+        char buf[128];
+        if (!CFStringGetCString((CFStringRef)want, buf, sizeof buf, kCFStringEncodingUTF8)) return false;
+        char ostr[128];
+        oid_to_string(oid, oidlen, ostr, sizeof ostr);
+        return strcmp(buf, ostr) == 0;
+    }
+    return false;
+}
+
+CFDataRef sec_cert_copy_extension(SecCertificateRef cert, CFTypeRef oid, bool *isCritical) {
+    if (isCritical) *isCritical = false;
+    if (!cert || !cert->tbs) return NULL;
+    Cur top = { cert->tbs, cert->tbs + cert->tbsLen };
+    const uint8_t *ct; CFIndex cl; const uint8_t *wh; CFIndex wl;
+    if (!rd_expect(&top, 0x30, &ct, &cl, &wh, &wl)) return NULL;
+    Cur tbs = { ct, ct + cl };
+    int tag; const uint8_t *c; CFIndex l; const uint8_t *w; CFIndex twl;
+    const uint8_t *exts = NULL; CFIndex extsLen = 0;
+    while (rd_tlv(&tbs, &tag, &c, &l, &w, &twl)) {
+        if (tag == 0xa3) { exts = c; extsLen = l; break; }
+    }
+    if (!exts) return NULL;
+    Cur ew = { exts, exts + extsLen };
+    const uint8_t *ect; CFIndex ecl;
+    if (!rd_expect(&ew, 0x30, &ect, &ecl, &wh, &wl)) return NULL;
+    Cur extsSeq = { ect, ect + ecl };
+    while (rd_tlv(&extsSeq, &tag, &c, &l, &w, &twl)) {
+        if (tag != 0x30) continue;
+        Cur ext = { c, c + l };
+        const uint8_t *eo; CFIndex eol;
+        if (!rd_expect(&ext, 0x06, &eo, &eol, &wh, &wl)) continue;
+        bool crit = false;
+        const uint8_t *val = NULL; CFIndex vlen = 0;
+        while (ext.p < ext.end) {
+            int t2; const uint8_t *c2; CFIndex l2; const uint8_t *w2; CFIndex wl2;
+            if (!rd_tlv(&ext, &t2, &c2, &l2, &w2, &wl2)) break;
+            if (t2 == 0x01 && l2 >= 1) crit = c2[0] != 0;
+            if (t2 == 0x04) { val = c2; vlen = l2; }
+        }
+        if (val && ext_oid_matches(eo, eol, oid)) {
+            if (isCritical) *isCritical = crit;
+            return CFDataCreate(kCFAllocatorDefault, val, vlen);
+        }
+    }
+    return NULL;
+}
+
+CFDataRef sec_cert_copy_skid(SecCertificateRef cert) {
+    CFDataRef oid = CFDataCreate(kCFAllocatorDefault, OID_SKID, sizeof OID_SKID);
+    CFDataRef ext = sec_cert_copy_extension(cert, oid, NULL);
+    if (oid) CFRelease(oid);
+    if (!ext) return NULL;
+    Cur v = { CFDataGetBytePtr(ext), CFDataGetBytePtr(ext) + CFDataGetLength(ext) };
+    int tag; const uint8_t *c; CFIndex l; const uint8_t *w; CFIndex wl;
+    CFDataRef out = NULL;
+    if (rd_tlv(&v, &tag, &c, &l, &w, &wl) && tag == 0x04) out = CFDataCreate(kCFAllocatorDefault, c, l);
+    else out = CFDataCreateCopy(kCFAllocatorDefault, ext);
+    CFRelease(ext);
+    return out;
+}
+
+CFDataRef sec_cert_copy_precert_tbs(SecCertificateRef cert) {
+    if (!cert || !cert->tbs) return NULL;
+    CFDataRef oid = CFDataCreate(kCFAllocatorDefault, OID_SCT, sizeof OID_SCT);
+    CFDataRef sct = sec_cert_copy_extension(cert, oid, NULL);
+    if (oid) CFRelease(oid);
+    if (sct) {
+        CFRelease(sct);
+        sec_unimpl_once("SecCertificateCopyPrecertTBS SCT removal");
+        return NULL;
+    }
+    return CFDataCreate(kCFAllocatorDefault, cert->tbs, cert->tbsLen);
+}
+
+static CFArrayRef string_array(char **list, int n) {
+    if (n <= 0) return NULL;
+    CFMutableArrayRef a = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!a) return NULL;
+    for (int i = 0; i < n; i++) {
+        CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, list[i], kCFStringEncodingUTF8);
+        if (s) { CFArrayAppendValue(a, s); CFRelease(s); }
+    }
+    return a;
+}
+
+CFArrayRef SecCertificateCopyDNSNames(SecCertificateRef cert) {
+    if (!cert) return NULL;
+    return string_array(cert->sanDns, cert->sanCount);
+}
+
+CFArrayRef SecCertificateCopyIPAddresses(SecCertificateRef cert) {
+    if (!cert) return NULL;
+    return string_array(cert->sanIps, cert->sanIpCount);
+}
+
+CFArrayRef SecCertificateCopyRFC822Names(SecCertificateRef cert) {
+    if (!cert) return NULL;
+    return string_array(cert->sanEmails, cert->sanEmailCount);
+}
+
+CFArrayRef SecCertificateCopyCommonNames(SecCertificateRef cert) {
+    static const uint8_t oid[] = {0x55,0x04,0x03};
+    if (!cert || !cert->subject) return NULL;
+    CFArrayRef a = sec_dn_copy_values(cert->subject, cert->subjectLen, oid, sizeof oid);
+    if (a && CFArrayGetCount(a) == 0) { CFRelease(a); return NULL; }
+    return a;
+}
+
+CFArrayRef SecCertificateCopyOrganization(SecCertificateRef cert) {
+    static const uint8_t oid[] = {0x55,0x04,0x0a};
+    if (!cert || !cert->subject) return NULL;
+    CFArrayRef a = sec_dn_copy_values(cert->subject, cert->subjectLen, oid, sizeof oid);
+    if (a && CFArrayGetCount(a) == 0) { CFRelease(a); return NULL; }
+    return a;
+}
+
+CFArrayRef SecCertificateCopyOrganizationalUnit(SecCertificateRef cert) {
+    static const uint8_t oid[] = {0x55,0x04,0x0b};
+    if (!cert || !cert->subject) return NULL;
+    CFArrayRef a = sec_dn_copy_values(cert->subject, cert->subjectLen, oid, sizeof oid);
+    if (a && CFArrayGetCount(a) == 0) { CFRelease(a); return NULL; }
+    return a;
+}
+
+CFDataRef SecCertificateGetSHA1Digest(SecCertificateRef cert) {
+    if (!cert || !cert->der) return NULL;
+    if (!cert->sha1Digest) {
+        uint8_t md[20];
+        CC_SHA1(CFDataGetBytePtr(cert->der), (uint32_t)CFDataGetLength(cert->der), md);
+        cert->sha1Digest = CFDataCreate(kCFAllocatorDefault, md, 20);
+    }
+    return cert->sha1Digest;
+}
+
+CFDataRef SecCertificateCopySHA256Digest(SecCertificateRef cert) {
+    if (!cert || !cert->der) return NULL;
+    uint8_t md[32];
+    CC_SHA256(CFDataGetBytePtr(cert->der), (uint32_t)CFDataGetLength(cert->der), md);
+    return CFDataCreate(kCFAllocatorDefault, md, 32);
+}
+
+CFDataRef SecCertificateCopyExtensionValue(SecCertificateRef cert, CFTypeRef extensionOID, bool *isCritical) {
+    return sec_cert_copy_extension(cert, extensionOID, isCritical);
+}
+
+CFDataRef SecCertificateCopyPrecertTBS(SecCertificateRef cert) {
+    return sec_cert_copy_precert_tbs(cert);
+}
+
+CFDataRef SecCertificateGetSubjectKeyID(SecCertificateRef cert) {
+    return sec_cert_copy_skid(cert);
 }
