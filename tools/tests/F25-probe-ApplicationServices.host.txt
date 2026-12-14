@@ -1,0 +1,10 @@
+umbrella=ApplicationServices
+dlopen=ok
+ApplicationServicesVersionNumber=66.0
+ApplicationServicesVersionString=@(#)PROGRAM:ApplicationServices  PROJECT:ApplicationServices-66
+
+closure:
+symbols=3011 missing=0
+own:
+symbols=2 missing=0
+RESULT: PASS

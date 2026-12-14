@@ -1,0 +1,10 @@
+umbrella=Cocoa
+dlopen=ok
+CocoaVersionNumber=24.0
+CocoaVersionString=@(#)PROGRAM:Cocoa  PROJECT:Cocoa-24
+
+closure:
+symbols=4816 missing=0
+own:
+symbols=2 missing=0
+RESULT: PASS

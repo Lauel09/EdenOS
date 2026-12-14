@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — F25 gate PASS: umbrella re-export topology (Cocoa/ApplicationServices/CoreServices install names, versions, re-export edges and own tries equal the host; 20 libSystem math symbols re-exported as the host trie does; 2/2/22 own symbols, 0 missing; warm guest probe PASS)
+
 ## 2026-12-14 — C54 gate PASS: libdispatch parity (401 exports, 26-check host-differential probe: queues, sources, blocks, semaphores, data, barriers, groups, os_workgroup; 5 private ObjC SPI classes remain INFO_NEEDED; dylib 3a297cbe promoted)
 
 ## 2026-12-14 — F22 gate PASS: Foundation value classes (26-check host-differential probe over NSString/NSArray/NSDictionary/NSData/NSNumber, NSURL/NSURLComponents, NSDate/NSNumberFormatter descriptions, NSUserDefaults, plist XML dates, JSON object validity; Foundation/CF fixes listed in Docs/compat/F22.md)

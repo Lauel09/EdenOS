@@ -26,7 +26,8 @@ LDFLAGS = -Wl,-current_version,1226.0.0 -Wl,-compatibility_version,1.0.0 \
 	-Wl,-reexport_framework,DictionaryServices -Wl,-reexport_framework,FSEvents \
 	-Wl,-reexport_framework,LaunchServices -Wl,-reexport_framework,Metadata \
 	-Wl,-reexport_framework,OSServices -Wl,-reexport_framework,SearchKit \
-	-Wl,-reexport_framework,SharedFileList -lSystem
+	-Wl,-reexport_framework,SharedFileList \
+	-Wl,-reexported_symbols_list,${.CURDIR}/CoreServices.reexports -lSystem
 
 CFN_SUBFW = ${RAVYN_SDKROOT}/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/CFNetwork.framework
 CFNETWORK_HEADERS = CFFTPStream.h CFHost.h CFHTTPAuthentication.h CFHTTPMessage.h \
