@@ -6,6 +6,12 @@
 
 typedef struct __CTFrame *CTFrameRef;
 
+typedef enum {
+    kCTFrameProgressionTopToBottom = 0,
+    kCTFrameProgressionRightToLeft = 1,
+    kCTFrameProgressionLeftToRight = 2
+} CTFrameProgression;
+
 CORETEXT_EXPORT const CFStringRef kCTFrameProgressionAttributeName;
 CORETEXT_EXPORT const CFStringRef kCTFramePathFillRuleAttributeName;
 CORETEXT_EXPORT const CFStringRef kCTFramePathWidthAttributeName;

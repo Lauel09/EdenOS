@@ -28,6 +28,15 @@
 
 CFTypeID CTRunDelegateGetTypeID(void) { return (CFTypeID)_EdenCTRunDelegateTypeID; }
 
+const CTRunDelegateCallbacks *_EdenCTRunDelegateCallbacks(CTRunDelegateRef delegate) {
+    _EdenCTRunDelegate *d = (_EdenCTRunDelegate *)delegate;
+    return d ? [d callbacks] : NULL;
+}
+
+BOOL _EdenCTRunDelegateIsDelegate(CFTypeRef obj) {
+    return obj != NULL && [(id)obj isKindOfClass:[_EdenCTRunDelegate class]];
+}
+
 CTRunDelegateRef CTRunDelegateCreate(const CTRunDelegateCallbacks *callbacks, void *refCon) {
     if (callbacks == NULL) return NULL;
     return (CTRunDelegateRef)[[_EdenCTRunDelegate alloc] initWithCallbacks:callbacks refCon:refCon];
