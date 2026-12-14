@@ -26,6 +26,9 @@ typedef CF_ENUM(uint32_t, CTFontManagerAutoActivationSetting) {
 };
 
 CORETEXT_EXPORT const CFStringRef kCTFontManagerBundleIdentifier;
+CORETEXT_EXPORT const CFStringRef kCTFontManagerErrorDomain;
+CORETEXT_EXPORT const CFStringRef kCTFontManagerErrorFontURLsKey;
+CORETEXT_EXPORT const CFStringRef kCTFontManagerRegisteredFontsChangedNotification;
 
 CORETEXT_EXPORT
 CFArrayRef CTFontManagerCopyAvailablePostScriptNames(void);

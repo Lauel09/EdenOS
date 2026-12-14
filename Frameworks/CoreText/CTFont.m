@@ -767,6 +767,21 @@ CFDataRef CTFontCopyTable(CTFontRef font, CTFontTableTag tag, CTFontTableOptions
     return CGFontCopyTableForTag([kt cgFont], tag);
 }
 
+CFArrayRef CTFontCopyAvailableTables(CTFontRef font, CTFontTableOptions options) {
+    KTFont *kt = (KTFont *)font;
+    if (kt == NULL || [kt cgFont] == NULL) return NULL;
+    NSArray *tags = O2FontCopyTableTags((O2FontRef)[kt cgFont]);
+    NSUInteger count = [tags count];
+    const void **values = count > 0 ? malloc(count * sizeof(void *)) : NULL;
+    if (count > 0 && values == NULL) { [(id)tags release]; return NULL; }
+    for (NSUInteger i = 0; i < count; i++)
+        values[i] = (const void *)(uintptr_t)[[tags objectAtIndex:i] unsignedIntValue];
+    CFArrayRef result = CFArrayCreate(NULL, values, count, NULL);
+    free(values);
+    [(id)tags release];
+    return result;
+}
+
 bool CTFontHasTable(CTFontRef font, CTFontTableTag tag) {
     CFDataRef data = CTFontCopyTable(font, tag, kCTFontTableOptionNoOptions);
     if (data == NULL) return false;
@@ -788,4 +803,8 @@ CFArrayRef CTFontCopyFeatureSettings(CTFontRef font) {
     CFArrayRef settings = (CFArrayRef)CTFontDescriptorCopyAttribute(desc, kCTFontFeatureSettingsAttribute);
     CFRelease(desc);
     return settings;
+}
+
+uint32_t CTGetCoreTextVersion(void) {
+    return 0x000d0000;
 }

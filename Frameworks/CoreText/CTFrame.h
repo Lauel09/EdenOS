@@ -6,6 +6,12 @@
 
 typedef struct __CTFrame *CTFrameRef;
 
+CORETEXT_EXPORT const CFStringRef kCTFrameProgressionAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTFramePathFillRuleAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTFramePathWidthAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTFrameClippingPathsAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTFramePathClippingPathAttributeName;
+
 CORETEXT_EXPORT CFTypeID CTFrameGetTypeID(void);
 CORETEXT_EXPORT CFArrayRef CTFrameGetLines(CTFrameRef frame);
 CORETEXT_EXPORT void CTFrameGetLineOrigins(CTFrameRef frame, CFRange range, CGPoint origins[]);

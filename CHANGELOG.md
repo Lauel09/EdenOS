@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - F64 gate PASS: CoreText breadth 3 (font tables, line bounds, run ptr accessors, font manager keys; 91 checks)
 ## 2026-12-15 - C102 gate PASS: libsystem_c breadth 2 (stdio, locale, regex, time, memstream; warm 5/5)
 ## 2026-12-15 - C103 gate PASS: libxpc/libdispatch parity (xpc2 67/67, xpc3 29/29, C14 29/29 vs host)
 ## 2026-12-15 - F66 gate PASS: CoreData breadth 2 (FRC, container queues, migration, batch requests, history)

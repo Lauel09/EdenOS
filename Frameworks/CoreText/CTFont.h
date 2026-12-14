@@ -167,6 +167,7 @@ enum {
 };
 
 CORETEXT_EXPORT CFDataRef CTFontCopyTable(CTFontRef font, CTFontTableTag tag, CTFontTableOptions options);
+CORETEXT_EXPORT CFArrayRef CTFontCopyAvailableTables(CTFontRef font, CTFontTableOptions options);
 CORETEXT_EXPORT bool CTFontHasTable(CTFontRef font, CTFontTableTag tag);
 
 CORETEXT_EXPORT CFArrayRef CTFontCopyVariationAxes(CTFontRef font);

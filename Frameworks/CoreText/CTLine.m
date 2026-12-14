@@ -308,6 +308,17 @@ CGRect CTLineGetImageBounds(CTLineRef lineRef, CGContextRef ctx) {
     return CTRunGetImageBounds((CTRunRef)line->_run, ctx, CFRangeMake(0, 0));
 }
 
+CGRect CTLineGetBoundsWithOptions(CTLineRef lineRef, CTLineBoundsOptions options) {
+    _EdenCTLine *line = (_EdenCTLine *)lineRef;
+    if (!line) return CGRectNull;
+    if (options & (kCTLineBoundsUseGlyphPathBounds | kCTLineBoundsUseOpticalBounds)) {
+        if (!line->_run) return CGRectNull;
+        return CTRunGetImageBounds((CTRunRef)line->_run, NULL, CFRangeMake(0, 0));
+    }
+    CGFloat leading = (options & kCTLineBoundsExcludeTypographicLeading) ? 0 : line->_leading;
+    return CGRectMake(0, -line->_descent, line->_width, line->_ascent + line->_descent + leading);
+}
+
 CTRunRef CTLineGetRunWithGlyphIndex(CTLineRef lineRef, size_t glyphIndex) {
     _EdenCTLine *line = (_EdenCTLine *)lineRef;
     if (!line) return NULL;
@@ -391,6 +402,26 @@ void CTRunGetStringIndices(CTRunRef runRef, CFRange range, CFIndex *buffer) {
     _EdenRunRange(runRef, range, &r);
     for (CFIndex i = 0; i < r.length && (NSUInteger)(r.location + i) < run->_glyphCount; i++)
         buffer[i] = run->_indices[r.location + i];
+}
+
+const CGGlyph *CTRunGetGlyphsPtr(CTRunRef runRef) {
+    _EdenCTRun *run = (_EdenCTRun *)runRef;
+    return run ? run->_glyphs : NULL;
+}
+
+const CGPoint *CTRunGetPositionsPtr(CTRunRef runRef) {
+    _EdenCTRun *run = (_EdenCTRun *)runRef;
+    return run ? run->_positions : NULL;
+}
+
+const CGSize *CTRunGetAdvancesPtr(CTRunRef runRef) {
+    (void)runRef;
+    return NULL;
+}
+
+const CFIndex *CTRunGetStringIndicesPtr(CTRunRef runRef) {
+    _EdenCTRun *run = (_EdenCTRun *)runRef;
+    return run ? run->_indices : NULL;
 }
 
 double CTRunGetTypographicBounds(CTRunRef runRef, CFRange range, CGFloat *ascent, CGFloat *descent, CGFloat *leading) {

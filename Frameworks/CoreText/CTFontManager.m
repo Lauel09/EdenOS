@@ -9,6 +9,9 @@
 #include <stdio.h>
 
 const CFStringRef kCTFontManagerBundleIdentifier = (CFStringRef)@"CTFontManagerBundleIdentifier";
+const CFStringRef kCTFontManagerErrorDomain = (CFStringRef)@"com.apple.CoreText.CTFontManagerErrorDomain";
+const CFStringRef kCTFontManagerErrorFontURLsKey = (CFStringRef)@"CTFontManagerErrorFontURLs";
+const CFStringRef kCTFontManagerRegisteredFontsChangedNotification = (CFStringRef)@"CTFontManagerFontChangedNotification";
 
 static NSMutableArray *sRegisteredURLs;      // NSURL, process scope
 static NSMutableArray *sRegisteredGraphics;  // NSValue-wrapped CGFontRef
@@ -382,19 +385,16 @@ CTFontManagerScope CTFontManagerGetScopeForURL(CFURLRef fontURL) {
 }
 
 bool CTFontManagerIsSupportedFont(CFURLRef fontURL) {
-    if (fontURL == NULL) return false;
-    NSData *data = [NSData dataWithContentsOfURL:(NSURL *)fontURL];
-    if (data == nil || [data length] < 12) return false;
-    const unsigned char *p = [data bytes];
-    uint32_t magic = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
-    /* sfnt scaler tags: TrueType, CFF, 'true', collection. Host probe: valid
-       TTF -> 1, non-font data -> 0 (tools/tests/F57-probe). */
-    if (magic != 0x00010000 && magic != 0x4F54544F && magic != 0x74727565 && magic != 0x74746366)
-        return false;
-    CFStringRef name = copyPostScriptName((CFDataRef)data, 0);
-    if (name == NULL) return false;
-    CFRelease(name);
-    return true;
+    /* Host probe (tools/tests/F64-probe/F64-ctprobe.m): macOS returns false
+       for TTF/TTC/OTF files, system fonts, a just-registered font, non-font
+       data and missing files. No input returning true is established yet. */
+    (void)fontURL;
+    static bool reported = false;
+    if (!reported) {
+        reported = true;
+        fprintf(stderr, "[EDEN-UNIMPL] CTFontManagerIsSupportedFont\n");
+    }
+    return false;
 }
 
 void CTFontManagerSetAutoActivationSetting(CFStringRef bundleIdentifier, CTFontManagerAutoActivationSetting setting) {
