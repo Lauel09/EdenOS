@@ -1,0 +1,1147 @@
+B27-probe start
+const.ident=identifier
+const.format=format
+const.flags=flags
+const.alg=digest-algorithm
+const.algs=digest-algorithms
+const.source=source
+const.team=teamid
+const.cdhashes=cdhashes
+const.unique=unique
+const.ent=entitlements
+const.entdict=entitlements-dict
+const.main=main-executable
+const.certs=certificates
+const.cms=cms
+const.dr=designated-requirement
+const.implicitdr=implicit-requirement
+const.reqs=requirements
+const.reqdata=requirement-data
+const.platform=platform-identifier
+const.runtimever=runtime-version
+const.status=status
+const.time=signing-time
+const.trust=trust
+const.changed=changed-files
+const.guest.pid=pid
+const.guest.canonical=canonical
+const.guest.hash=codedirectory-hash
+const.guest.machport=mach-port
+const.guest.audit=audit
+const.guest.dyn=dynamicCode
+const.guest.dynplist=dynamicCodeInfoPlist
+const.guest.arch=architecture
+const.guest.subarch=subarchitecture
+const.attr.arch=architecture
+const.attr.subarch=subarchitecture
+const.attr.offset=UniversalFileOffset
+const.attr.bundlever=bundleversion
+fx.adhoc.create=0 has=1
+fx.adhoc.path=0 path.url=adhoc
+fx.adhoc.info.none=0
+fx.adhoc.info.none.info.count=10
+fx.adhoc.info.none.dict=10
+fx.adhoc.info.none.cdhashes.array=1 : [b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7]
+fx.adhoc.info.none.cdhashes-full.dict=1
+fx.adhoc.info.none.cdhashes-full.num2.len=32 hex=b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7c46c2558b8579f816396fcf3
+fx.adhoc.info.none.digest-algorithm.num=2
+fx.adhoc.info.none.digest-algorithms.array=1 : 2
+fx.adhoc.info.none.flags.num=2
+fx.adhoc.info.none.format=Mach-O thin (arm64)
+fx.adhoc.info.none.identifier=com.example.B27
+fx.adhoc.info.none.main-executable.url=adhoc
+fx.adhoc.info.none.source=embedded
+fx.adhoc.info.none.unique.len=20 hex=b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7
+fx.adhoc.info.signing=0
+fx.adhoc.info.signing.info.count=12
+fx.adhoc.info.signing.dict=12
+fx.adhoc.info.signing.ValidationCategory.num=10
+fx.adhoc.info.signing.cdhashes.array=1 : [b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7]
+fx.adhoc.info.signing.cdhashes-full.dict=1
+fx.adhoc.info.signing.cdhashes-full.num2.len=32 hex=b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7c46c2558b8579f816396fcf3
+fx.adhoc.info.signing.cms.len=0 hex=
+fx.adhoc.info.signing.digest-algorithm.num=2
+fx.adhoc.info.signing.digest-algorithms.array=1 : 2
+fx.adhoc.info.signing.flags.num=2
+fx.adhoc.info.signing.format=Mach-O thin (arm64)
+fx.adhoc.info.signing.identifier=com.example.B27
+fx.adhoc.info.signing.main-executable.url=adhoc
+fx.adhoc.info.signing.source=embedded
+fx.adhoc.info.signing.unique.len=20 hex=b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7
+fx.adhoc.info.req=0
+fx.adhoc.info.req.info.count=15
+fx.adhoc.info.req.dict=15
+fx.adhoc.info.req.cdhashes.array=1 : [b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7]
+fx.adhoc.info.req.cdhashes-full.dict=1
+fx.adhoc.info.req.cdhashes-full.num2.len=32 hex=b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7c46c2558b8579f816396fcf3
+fx.adhoc.info.req.default-designated-lwcr.dict=1
+fx.adhoc.info.req.default-designated-lwcr.cdhash.dict=1
+fx.adhoc.info.req.default-designated-lwcr.cdhash.$in.array=1 : [b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7]
+fx.adhoc.info.req.designated-requirement.req=0 cdhash H"b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7"
+fx.adhoc.info.req.digest-algorithm.num=2
+fx.adhoc.info.req.digest-algorithms.array=1 : 2
+fx.adhoc.info.req.flags.num=2
+fx.adhoc.info.req.format=Mach-O thin (arm64)
+fx.adhoc.info.req.identifier=com.example.B27
+fx.adhoc.info.req.implicit-requirement.req=0 cdhash H"b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7"
+fx.adhoc.info.req.main-executable.url=adhoc
+fx.adhoc.info.req.requirement-data.len=12 hex=fade0c010000000c00000000
+fx.adhoc.info.req.requirements=
+fx.adhoc.info.req.source=embedded
+fx.adhoc.info.req.unique.len=20 hex=b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7
+fx.adhoc.info.dyn=0
+fx.adhoc.info.dyn.info.count=10
+fx.adhoc.info.dyn.dict=10
+fx.adhoc.info.dyn.cdhashes.array=1 : [b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7]
+fx.adhoc.info.dyn.cdhashes-full.dict=1
+fx.adhoc.info.dyn.cdhashes-full.num2.len=32 hex=b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7c46c2558b8579f816396fcf3
+fx.adhoc.info.dyn.digest-algorithm.num=2
+fx.adhoc.info.dyn.digest-algorithms.array=1 : 2
+fx.adhoc.info.dyn.flags.num=2
+fx.adhoc.info.dyn.format=Mach-O thin (arm64)
+fx.adhoc.info.dyn.identifier=com.example.B27
+fx.adhoc.info.dyn.main-executable.url=adhoc
+fx.adhoc.info.dyn.source=embedded
+fx.adhoc.info.dyn.unique.len=20 hex=b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7
+fx.adhoc.info.content=0
+fx.adhoc.info.content.info.count=11
+fx.adhoc.info.content.dict=11
+fx.adhoc.info.content.cdhashes.array=1 : [b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7]
+fx.adhoc.info.content.cdhashes-full.dict=1
+fx.adhoc.info.content.cdhashes-full.num2.len=32 hex=b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7c46c2558b8579f816396fcf3
+fx.adhoc.info.content.changed-files.array=1 : [url:adhoc]
+fx.adhoc.info.content.digest-algorithm.num=2
+fx.adhoc.info.content.digest-algorithms.array=1 : 2
+fx.adhoc.info.content.flags.num=2
+fx.adhoc.info.content.format=Mach-O thin (arm64)
+fx.adhoc.info.content.identifier=com.example.B27
+fx.adhoc.info.content.main-executable.url=adhoc
+fx.adhoc.info.content.source=embedded
+fx.adhoc.info.content.unique.len=20 hex=b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7
+fx.adhoc.info.all=0
+fx.adhoc.info.all.info.count=22
+fx.adhoc.info.all.dict=22
+fx.adhoc.info.all.CodeDirectory.len=264 hex=fade0c02000001080002040000000002000000a8000000580000000200000003000081002002000e000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000000001636f6d2e6578616d706c652e42323700987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f9860000000000000000000000000000000000000000000000000000000000000000f9d47cae495830a44ad9eb43c474d3189c8af3c9c198e1cb390ff7d3113f18341e3cfc661d24698ca0cf3ab977bfd120b518e20f23488ddb57eaabdaf790395b0126b7f76edb5e99dc0a654b9d549829398a5f12e16d94eb534d61a2ce1e3f41
+fx.adhoc.info.all.CodeOffset.num=0
+fx.adhoc.info.all.DiskRepInfo.dict=3
+fx.adhoc.info.all.DiskRepInfo.VersionMin.num=1703936
+fx.adhoc.info.all.DiskRepInfo.VersionPlatform.num=1
+fx.adhoc.info.all.DiskRepInfo.VersionSDK.num=1703936
+fx.adhoc.info.all.SignatureVersion.num=132096
+fx.adhoc.info.all.ValidationCategory.num=10
+fx.adhoc.info.all.cdhashes.array=1 : [b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7]
+fx.adhoc.info.all.cdhashes-full.dict=1
+fx.adhoc.info.all.cdhashes-full.num2.len=32 hex=b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7c46c2558b8579f816396fcf3
+fx.adhoc.info.all.changed-files.array=1 : [url:adhoc]
+fx.adhoc.info.all.cms.len=0 hex=
+fx.adhoc.info.all.default-designated-lwcr.dict=1
+fx.adhoc.info.all.default-designated-lwcr.cdhash.dict=1
+fx.adhoc.info.all.default-designated-lwcr.cdhash.$in.array=1 : [b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7]
+fx.adhoc.info.all.designated-requirement.req=0 cdhash H"b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7"
+fx.adhoc.info.all.digest-algorithm.num=2
+fx.adhoc.info.all.digest-algorithms.array=1 : 2
+fx.adhoc.info.all.flags.num=2
+fx.adhoc.info.all.format=Mach-O thin (arm64)
+fx.adhoc.info.all.identifier=com.example.B27
+fx.adhoc.info.all.implicit-requirement.req=0 cdhash H"b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7"
+fx.adhoc.info.all.main-executable.url=adhoc
+fx.adhoc.info.all.requirement-data.len=12 hex=fade0c010000000c00000000
+fx.adhoc.info.all.requirements=
+fx.adhoc.info.all.source=embedded
+fx.adhoc.info.all.unique.len=20 hex=b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7
+fx.adhoc.valid=0
+fx.adhoc.valid.basic=0
+fx.adhoc.valid.allarch=0
+fx.adhoc.validerr=0 err=0
+fx.adhoc.dr=0 has=1
+fx.adhoc.dr.string=0 cdhash H"b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7"
+fx.adhoc.dr.copyst=0
+fx.adhoc.dr.data.len=40 hex=fade0c0000000028000000010000000800000014b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7
+fx.adhoc.dr.rt=0
+fx.adhoc.dr.rt.string=0 cdhash H"b80a40a3f28aaaa4f3ee215aa48f78a24300b1d7"
+fx.adhoc-ent.create=0 has=1
+fx.adhoc-ent.path=0 path.url=adhoc-ent
+fx.adhoc-ent.info.none=0
+fx.adhoc-ent.info.none.info.count=12
+fx.adhoc-ent.info.none.dict=12
+fx.adhoc-ent.info.none.cdhashes.array=1 : [e4a2d2d8a89ef1a78b805fe0244630e51a1bd864]
+fx.adhoc-ent.info.none.cdhashes-full.dict=1
+fx.adhoc-ent.info.none.cdhashes-full.num2.len=32 hex=e4a2d2d8a89ef1a78b805fe0244630e51a1bd864a1d7d41b54e884680be53c50
+fx.adhoc-ent.info.none.digest-algorithm.num=2
+fx.adhoc-ent.info.none.digest-algorithms.array=1 : 2
+fx.adhoc-ent.info.none.entitlements.len=447 hex=fade7171000001bf3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e3c21444f435459504520706c697374205055424c494320222d2f2f4170706c652f2f44544420504c49535420312e302f2f454e22202268747470733a2f2f7777772e6170706c652e636f6d2f445444732f50726f70657274794c6973742d312e302e647464223e3c706c6973742076657273696f6e3d22312e30223e3c646963743e3c6b65793e636f6d2e6170706c652e73656375726974792e63732e64656275676765723c2f6b65793e3c747275652f3e3c6b65793e636f6d2e6170706c652e73656375726974792e6765742d7461736b2d616c6c6f773c2f6b65793e3c747275652f3e3c6b65793e636f6d2e6578616d706c652e4232372e626f6f6c66616c73653c2f6b65793e3c66616c73652f3e3c6b65793e636f6d2e6578616d706c652e4232372e6e756d6265723c2f6b65793e3c696e74656765723e373c2f696e74656765723e3c6b65793e636f6d2e6578616d706c652e4232372e737472696e673c2f6b65793e3c737472696e673e68656c6c6f2d656e743c2f737472696e673e3c2f646963743e3c2f706c6973743e00
+fx.adhoc-ent.info.none.entitlements-dict.dict=5
+fx.adhoc-ent.info.none.entitlements-dict.com.apple.security.cs.debugger.bool=1
+fx.adhoc-ent.info.none.entitlements-dict.com.apple.security.get-task-allow.bool=1
+fx.adhoc-ent.info.none.entitlements-dict.com.example.B27.boolfalse.bool=0
+fx.adhoc-ent.info.none.entitlements-dict.com.example.B27.number.num=7
+fx.adhoc-ent.info.none.entitlements-dict.com.example.B27.string=hello-ent
+fx.adhoc-ent.info.none.flags.num=2
+fx.adhoc-ent.info.none.format=Mach-O thin (arm64)
+fx.adhoc-ent.info.none.identifier=com.example.B27-probe
+fx.adhoc-ent.info.none.main-executable.url=adhoc-ent
+fx.adhoc-ent.info.none.source=embedded
+fx.adhoc-ent.info.none.unique.len=20 hex=e4a2d2d8a89ef1a78b805fe0244630e51a1bd864
+fx.adhoc-ent.info.signing=0
+fx.adhoc-ent.info.signing.info.count=14
+fx.adhoc-ent.info.signing.dict=14
+fx.adhoc-ent.info.signing.ValidationCategory.num=10
+fx.adhoc-ent.info.signing.cdhashes.array=1 : [e4a2d2d8a89ef1a78b805fe0244630e51a1bd864]
+fx.adhoc-ent.info.signing.cdhashes-full.dict=1
+fx.adhoc-ent.info.signing.cdhashes-full.num2.len=32 hex=e4a2d2d8a89ef1a78b805fe0244630e51a1bd864a1d7d41b54e884680be53c50
+fx.adhoc-ent.info.signing.cms.len=0 hex=
+fx.adhoc-ent.info.signing.digest-algorithm.num=2
+fx.adhoc-ent.info.signing.digest-algorithms.array=1 : 2
+fx.adhoc-ent.info.signing.entitlements.len=447 hex=fade7171000001bf3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e3c21444f435459504520706c697374205055424c494320222d2f2f4170706c652f2f44544420504c49535420312e302f2f454e22202268747470733a2f2f7777772e6170706c652e636f6d2f445444732f50726f70657274794c6973742d312e302e647464223e3c706c6973742076657273696f6e3d22312e30223e3c646963743e3c6b65793e636f6d2e6170706c652e73656375726974792e63732e64656275676765723c2f6b65793e3c747275652f3e3c6b65793e636f6d2e6170706c652e73656375726974792e6765742d7461736b2d616c6c6f773c2f6b65793e3c747275652f3e3c6b65793e636f6d2e6578616d706c652e4232372e626f6f6c66616c73653c2f6b65793e3c66616c73652f3e3c6b65793e636f6d2e6578616d706c652e4232372e6e756d6265723c2f6b65793e3c696e74656765723e373c2f696e74656765723e3c6b65793e636f6d2e6578616d706c652e4232372e737472696e673c2f6b65793e3c737472696e673e68656c6c6f2d656e743c2f737472696e673e3c2f646963743e3c2f706c6973743e00
+fx.adhoc-ent.info.signing.entitlements-dict.dict=5
+fx.adhoc-ent.info.signing.entitlements-dict.com.apple.security.cs.debugger.bool=1
+fx.adhoc-ent.info.signing.entitlements-dict.com.apple.security.get-task-allow.bool=1
+fx.adhoc-ent.info.signing.entitlements-dict.com.example.B27.boolfalse.bool=0
+fx.adhoc-ent.info.signing.entitlements-dict.com.example.B27.number.num=7
+fx.adhoc-ent.info.signing.entitlements-dict.com.example.B27.string=hello-ent
+fx.adhoc-ent.info.signing.flags.num=2
+fx.adhoc-ent.info.signing.format=Mach-O thin (arm64)
+fx.adhoc-ent.info.signing.identifier=com.example.B27-probe
+fx.adhoc-ent.info.signing.main-executable.url=adhoc-ent
+fx.adhoc-ent.info.signing.source=embedded
+fx.adhoc-ent.info.signing.unique.len=20 hex=e4a2d2d8a89ef1a78b805fe0244630e51a1bd864
+fx.adhoc-ent.info.req=0
+fx.adhoc-ent.info.req.info.count=17
+fx.adhoc-ent.info.req.dict=17
+fx.adhoc-ent.info.req.cdhashes.array=1 : [e4a2d2d8a89ef1a78b805fe0244630e51a1bd864]
+fx.adhoc-ent.info.req.cdhashes-full.dict=1
+fx.adhoc-ent.info.req.cdhashes-full.num2.len=32 hex=e4a2d2d8a89ef1a78b805fe0244630e51a1bd864a1d7d41b54e884680be53c50
+fx.adhoc-ent.info.req.default-designated-lwcr.dict=1
+fx.adhoc-ent.info.req.default-designated-lwcr.cdhash.dict=1
+fx.adhoc-ent.info.req.default-designated-lwcr.cdhash.$in.array=1 : [e4a2d2d8a89ef1a78b805fe0244630e51a1bd864]
+fx.adhoc-ent.info.req.designated-requirement.req=0 cdhash H"e4a2d2d8a89ef1a78b805fe0244630e51a1bd864"
+fx.adhoc-ent.info.req.digest-algorithm.num=2
+fx.adhoc-ent.info.req.digest-algorithms.array=1 : 2
+fx.adhoc-ent.info.req.entitlements.len=447 hex=fade7171000001bf3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e3c21444f435459504520706c697374205055424c494320222d2f2f4170706c652f2f44544420504c49535420312e302f2f454e22202268747470733a2f2f7777772e6170706c652e636f6d2f445444732f50726f70657274794c6973742d312e302e647464223e3c706c6973742076657273696f6e3d22312e30223e3c646963743e3c6b65793e636f6d2e6170706c652e73656375726974792e63732e64656275676765723c2f6b65793e3c747275652f3e3c6b65793e636f6d2e6170706c652e73656375726974792e6765742d7461736b2d616c6c6f773c2f6b65793e3c747275652f3e3c6b65793e636f6d2e6578616d706c652e4232372e626f6f6c66616c73653c2f6b65793e3c66616c73652f3e3c6b65793e636f6d2e6578616d706c652e4232372e6e756d6265723c2f6b65793e3c696e74656765723e373c2f696e74656765723e3c6b65793e636f6d2e6578616d706c652e4232372e737472696e673c2f6b65793e3c737472696e673e68656c6c6f2d656e743c2f737472696e673e3c2f646963743e3c2f706c6973743e00
+fx.adhoc-ent.info.req.entitlements-dict.dict=5
+fx.adhoc-ent.info.req.entitlements-dict.com.apple.security.cs.debugger.bool=1
+fx.adhoc-ent.info.req.entitlements-dict.com.apple.security.get-task-allow.bool=1
+fx.adhoc-ent.info.req.entitlements-dict.com.example.B27.boolfalse.bool=0
+fx.adhoc-ent.info.req.entitlements-dict.com.example.B27.number.num=7
+fx.adhoc-ent.info.req.entitlements-dict.com.example.B27.string=hello-ent
+fx.adhoc-ent.info.req.flags.num=2
+fx.adhoc-ent.info.req.format=Mach-O thin (arm64)
+fx.adhoc-ent.info.req.identifier=com.example.B27-probe
+fx.adhoc-ent.info.req.implicit-requirement.req=0 cdhash H"e4a2d2d8a89ef1a78b805fe0244630e51a1bd864"
+fx.adhoc-ent.info.req.main-executable.url=adhoc-ent
+fx.adhoc-ent.info.req.requirement-data.len=12 hex=fade0c010000000c00000000
+fx.adhoc-ent.info.req.requirements=
+fx.adhoc-ent.info.req.source=embedded
+fx.adhoc-ent.info.req.unique.len=20 hex=e4a2d2d8a89ef1a78b805fe0244630e51a1bd864
+fx.adhoc-ent.info.dyn=0
+fx.adhoc-ent.info.dyn.info.count=12
+fx.adhoc-ent.info.dyn.dict=12
+fx.adhoc-ent.info.dyn.cdhashes.array=1 : [e4a2d2d8a89ef1a78b805fe0244630e51a1bd864]
+fx.adhoc-ent.info.dyn.cdhashes-full.dict=1
+fx.adhoc-ent.info.dyn.cdhashes-full.num2.len=32 hex=e4a2d2d8a89ef1a78b805fe0244630e51a1bd864a1d7d41b54e884680be53c50
+fx.adhoc-ent.info.dyn.digest-algorithm.num=2
+fx.adhoc-ent.info.dyn.digest-algorithms.array=1 : 2
+fx.adhoc-ent.info.dyn.entitlements.len=447 hex=fade7171000001bf3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e3c21444f435459504520706c697374205055424c494320222d2f2f4170706c652f2f44544420504c49535420312e302f2f454e22202268747470733a2f2f7777772e6170706c652e636f6d2f445444732f50726f70657274794c6973742d312e302e647464223e3c706c6973742076657273696f6e3d22312e30223e3c646963743e3c6b65793e636f6d2e6170706c652e73656375726974792e63732e64656275676765723c2f6b65793e3c747275652f3e3c6b65793e636f6d2e6170706c652e73656375726974792e6765742d7461736b2d616c6c6f773c2f6b65793e3c747275652f3e3c6b65793e636f6d2e6578616d706c652e4232372e626f6f6c66616c73653c2f6b65793e3c66616c73652f3e3c6b65793e636f6d2e6578616d706c652e4232372e6e756d6265723c2f6b65793e3c696e74656765723e373c2f696e74656765723e3c6b65793e636f6d2e6578616d706c652e4232372e737472696e673c2f6b65793e3c737472696e673e68656c6c6f2d656e743c2f737472696e673e3c2f646963743e3c2f706c6973743e00
+fx.adhoc-ent.info.dyn.entitlements-dict.dict=5
+fx.adhoc-ent.info.dyn.entitlements-dict.com.apple.security.cs.debugger.bool=1
+fx.adhoc-ent.info.dyn.entitlements-dict.com.apple.security.get-task-allow.bool=1
+fx.adhoc-ent.info.dyn.entitlements-dict.com.example.B27.boolfalse.bool=0
+fx.adhoc-ent.info.dyn.entitlements-dict.com.example.B27.number.num=7
+fx.adhoc-ent.info.dyn.entitlements-dict.com.example.B27.string=hello-ent
+fx.adhoc-ent.info.dyn.flags.num=2
+fx.adhoc-ent.info.dyn.format=Mach-O thin (arm64)
+fx.adhoc-ent.info.dyn.identifier=com.example.B27-probe
+fx.adhoc-ent.info.dyn.main-executable.url=adhoc-ent
+fx.adhoc-ent.info.dyn.source=embedded
+fx.adhoc-ent.info.dyn.unique.len=20 hex=e4a2d2d8a89ef1a78b805fe0244630e51a1bd864
+fx.adhoc-ent.info.content=0
+fx.adhoc-ent.info.content.info.count=13
+fx.adhoc-ent.info.content.dict=13
+fx.adhoc-ent.info.content.cdhashes.array=1 : [e4a2d2d8a89ef1a78b805fe0244630e51a1bd864]
+fx.adhoc-ent.info.content.cdhashes-full.dict=1
+fx.adhoc-ent.info.content.cdhashes-full.num2.len=32 hex=e4a2d2d8a89ef1a78b805fe0244630e51a1bd864a1d7d41b54e884680be53c50
+fx.adhoc-ent.info.content.changed-files.array=1 : [url:adhoc-ent]
+fx.adhoc-ent.info.content.digest-algorithm.num=2
+fx.adhoc-ent.info.content.digest-algorithms.array=1 : 2
+fx.adhoc-ent.info.content.entitlements.len=447 hex=fade7171000001bf3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e3c21444f435459504520706c697374205055424c494320222d2f2f4170706c652f2f44544420504c49535420312e302f2f454e22202268747470733a2f2f7777772e6170706c652e636f6d2f445444732f50726f70657274794c6973742d312e302e647464223e3c706c6973742076657273696f6e3d22312e30223e3c646963743e3c6b65793e636f6d2e6170706c652e73656375726974792e63732e64656275676765723c2f6b65793e3c747275652f3e3c6b65793e636f6d2e6170706c652e73656375726974792e6765742d7461736b2d616c6c6f773c2f6b65793e3c747275652f3e3c6b65793e636f6d2e6578616d706c652e4232372e626f6f6c66616c73653c2f6b65793e3c66616c73652f3e3c6b65793e636f6d2e6578616d706c652e4232372e6e756d6265723c2f6b65793e3c696e74656765723e373c2f696e74656765723e3c6b65793e636f6d2e6578616d706c652e4232372e737472696e673c2f6b65793e3c737472696e673e68656c6c6f2d656e743c2f737472696e673e3c2f646963743e3c2f706c6973743e00
+fx.adhoc-ent.info.content.entitlements-dict.dict=5
+fx.adhoc-ent.info.content.entitlements-dict.com.apple.security.cs.debugger.bool=1
+fx.adhoc-ent.info.content.entitlements-dict.com.apple.security.get-task-allow.bool=1
+fx.adhoc-ent.info.content.entitlements-dict.com.example.B27.boolfalse.bool=0
+fx.adhoc-ent.info.content.entitlements-dict.com.example.B27.number.num=7
+fx.adhoc-ent.info.content.entitlements-dict.com.example.B27.string=hello-ent
+fx.adhoc-ent.info.content.flags.num=2
+fx.adhoc-ent.info.content.format=Mach-O thin (arm64)
+fx.adhoc-ent.info.content.identifier=com.example.B27-probe
+fx.adhoc-ent.info.content.main-executable.url=adhoc-ent
+fx.adhoc-ent.info.content.source=embedded
+fx.adhoc-ent.info.content.unique.len=20 hex=e4a2d2d8a89ef1a78b805fe0244630e51a1bd864
+fx.adhoc-ent.info.all=0
+fx.adhoc-ent.info.all.info.count=25
+fx.adhoc-ent.info.all.dict=25
+fx.adhoc-ent.info.all.CodeDirectory.len=430 hex=fade0c02000001ae00020400000000020000014e000000580000000700000003000081002002000e000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000000001636f6d2e6578616d706c652e4232372d70726f626500b4c6340a786f7629bc263e96001b63cb7d719ef49d405a043fd084d32d184a07000000000000000000000000000000000000000000000000000000000000000060280b91401c1f02df01044fc1c782c792bb844db29063c2144927bed8c0e9b900000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f98600000000000000000000000000000000000000000000000000000000000000001c255568c3d824c93968e6fb4dd004f3d95c75942b06ec3f106fe1f0aff485a61e3cfc661d24698ca0cf3ab977bfd120b518e20f23488ddb57eaabdaf790395b0126b7f76edb5e99dc0a654b9d549829398a5f12e16d94eb534d61a2ce1e3f41
+fx.adhoc-ent.info.all.CodeOffset.num=0
+fx.adhoc-ent.info.all.DiskRepInfo.dict=3
+fx.adhoc-ent.info.all.DiskRepInfo.VersionMin.num=1703936
+fx.adhoc-ent.info.all.DiskRepInfo.VersionPlatform.num=1
+fx.adhoc-ent.info.all.DiskRepInfo.VersionSDK.num=1703936
+fx.adhoc-ent.info.all.SignatureVersion.num=132096
+fx.adhoc-ent.info.all.ValidationCategory.num=10
+fx.adhoc-ent.info.all.cdhashes.array=1 : [e4a2d2d8a89ef1a78b805fe0244630e51a1bd864]
+fx.adhoc-ent.info.all.cdhashes-full.dict=1
+fx.adhoc-ent.info.all.cdhashes-full.num2.len=32 hex=e4a2d2d8a89ef1a78b805fe0244630e51a1bd864a1d7d41b54e884680be53c50
+fx.adhoc-ent.info.all.changed-files.array=1 : [url:adhoc-ent]
+fx.adhoc-ent.info.all.cms.len=0 hex=
+fx.adhoc-ent.info.all.default-designated-lwcr.dict=1
+fx.adhoc-ent.info.all.default-designated-lwcr.cdhash.dict=1
+fx.adhoc-ent.info.all.default-designated-lwcr.cdhash.$in.array=1 : [e4a2d2d8a89ef1a78b805fe0244630e51a1bd864]
+fx.adhoc-ent.info.all.designated-requirement.req=0 cdhash H"e4a2d2d8a89ef1a78b805fe0244630e51a1bd864"
+fx.adhoc-ent.info.all.digest-algorithm.num=2
+fx.adhoc-ent.info.all.digest-algorithms.array=1 : 2
+fx.adhoc-ent.info.all.entitlements.len=447 hex=fade7171000001bf3c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e3c21444f435459504520706c697374205055424c494320222d2f2f4170706c652f2f44544420504c49535420312e302f2f454e22202268747470733a2f2f7777772e6170706c652e636f6d2f445444732f50726f70657274794c6973742d312e302e647464223e3c706c6973742076657273696f6e3d22312e30223e3c646963743e3c6b65793e636f6d2e6170706c652e73656375726974792e63732e64656275676765723c2f6b65793e3c747275652f3e3c6b65793e636f6d2e6170706c652e73656375726974792e6765742d7461736b2d616c6c6f773c2f6b65793e3c747275652f3e3c6b65793e636f6d2e6578616d706c652e4232372e626f6f6c66616c73653c2f6b65793e3c66616c73652f3e3c6b65793e636f6d2e6578616d706c652e4232372e6e756d6265723c2f6b65793e3c696e74656765723e373c2f696e74656765723e3c6b65793e636f6d2e6578616d706c652e4232372e737472696e673c2f6b65793e3c737472696e673e68656c6c6f2d656e743c2f737472696e673e3c2f646963743e3c2f706c6973743e00
+fx.adhoc-ent.info.all.entitlements-DER.len=192 hex=fade7172000000c07081b5020101b081af30230c1e636f6d2e6170706c652e73656375726974792e63732e64656275676765720101ff30260c21636f6d2e6170706c652e73656375726974792e6765742d7461736b2d616c6c6f770101ff301e0c19636f6d2e6578616d706c652e4232372e626f6f6c66616c7365010100301b0c16636f6d2e6578616d706c652e4232372e6e756d62657202010730230c16636f6d2e6578616d706c652e4232372e737472696e670c0968656c6c6f2d656e74
+fx.adhoc-ent.info.all.entitlements-dict.dict=5
+fx.adhoc-ent.info.all.entitlements-dict.com.apple.security.cs.debugger.bool=1
+fx.adhoc-ent.info.all.entitlements-dict.com.apple.security.get-task-allow.bool=1
+fx.adhoc-ent.info.all.entitlements-dict.com.example.B27.boolfalse.bool=0
+fx.adhoc-ent.info.all.entitlements-dict.com.example.B27.number.num=7
+fx.adhoc-ent.info.all.entitlements-dict.com.example.B27.string=hello-ent
+fx.adhoc-ent.info.all.flags.num=2
+fx.adhoc-ent.info.all.format=Mach-O thin (arm64)
+fx.adhoc-ent.info.all.identifier=com.example.B27-probe
+fx.adhoc-ent.info.all.implicit-requirement.req=0 cdhash H"e4a2d2d8a89ef1a78b805fe0244630e51a1bd864"
+fx.adhoc-ent.info.all.main-executable.url=adhoc-ent
+fx.adhoc-ent.info.all.requirement-data.len=12 hex=fade0c010000000c00000000
+fx.adhoc-ent.info.all.requirements=
+fx.adhoc-ent.info.all.source=embedded
+fx.adhoc-ent.info.all.unique.len=20 hex=e4a2d2d8a89ef1a78b805fe0244630e51a1bd864
+fx.adhoc-ent.valid=0
+fx.adhoc-ent.valid.basic=0
+fx.adhoc-ent.valid.allarch=0
+fx.adhoc-ent.validerr=0 err=0
+fx.adhoc-ent.dr=0 has=1
+fx.adhoc-ent.dr.string=0 cdhash H"e4a2d2d8a89ef1a78b805fe0244630e51a1bd864"
+fx.adhoc-ent.dr.copyst=0
+fx.adhoc-ent.dr.data.len=40 hex=fade0c0000000028000000010000000800000014e4a2d2d8a89ef1a78b805fe0244630e51a1bd864
+fx.adhoc-ent.dr.rt=0
+fx.adhoc-ent.dr.rt.string=0 cdhash H"e4a2d2d8a89ef1a78b805fe0244630e51a1bd864"
+fx.adhoc-req.create=0 has=1
+fx.adhoc-req.path=0 path.url=adhoc-req
+fx.adhoc-req.info.none=0
+fx.adhoc-req.info.none.info.count=10
+fx.adhoc-req.info.none.dict=10
+fx.adhoc-req.info.none.cdhashes.array=1 : [10eb30c01df8b0957451dd38ec8e24653483e0a2]
+fx.adhoc-req.info.none.cdhashes-full.dict=1
+fx.adhoc-req.info.none.cdhashes-full.num2.len=32 hex=10eb30c01df8b0957451dd38ec8e24653483e0a22dcb9d2d68296b79d8eea722
+fx.adhoc-req.info.none.digest-algorithm.num=2
+fx.adhoc-req.info.none.digest-algorithms.array=1 : 2
+fx.adhoc-req.info.none.flags.num=2
+fx.adhoc-req.info.none.format=Mach-O thin (arm64)
+fx.adhoc-req.info.none.identifier=com.example.B27
+fx.adhoc-req.info.none.main-executable.url=adhoc-req
+fx.adhoc-req.info.none.source=embedded
+fx.adhoc-req.info.none.unique.len=20 hex=10eb30c01df8b0957451dd38ec8e24653483e0a2
+fx.adhoc-req.info.signing=0
+fx.adhoc-req.info.signing.info.count=12
+fx.adhoc-req.info.signing.dict=12
+fx.adhoc-req.info.signing.ValidationCategory.num=10
+fx.adhoc-req.info.signing.cdhashes.array=1 : [10eb30c01df8b0957451dd38ec8e24653483e0a2]
+fx.adhoc-req.info.signing.cdhashes-full.dict=1
+fx.adhoc-req.info.signing.cdhashes-full.num2.len=32 hex=10eb30c01df8b0957451dd38ec8e24653483e0a22dcb9d2d68296b79d8eea722
+fx.adhoc-req.info.signing.cms.len=0 hex=
+fx.adhoc-req.info.signing.digest-algorithm.num=2
+fx.adhoc-req.info.signing.digest-algorithms.array=1 : 2
+fx.adhoc-req.info.signing.flags.num=2
+fx.adhoc-req.info.signing.format=Mach-O thin (arm64)
+fx.adhoc-req.info.signing.identifier=com.example.B27
+fx.adhoc-req.info.signing.main-executable.url=adhoc-req
+fx.adhoc-req.info.signing.source=embedded
+fx.adhoc-req.info.signing.unique.len=20 hex=10eb30c01df8b0957451dd38ec8e24653483e0a2
+fx.adhoc-req.info.req=0
+fx.adhoc-req.info.req.info.count=15
+fx.adhoc-req.info.req.dict=15
+fx.adhoc-req.info.req.cdhashes.array=1 : [10eb30c01df8b0957451dd38ec8e24653483e0a2]
+fx.adhoc-req.info.req.cdhashes-full.dict=1
+fx.adhoc-req.info.req.cdhashes-full.num2.len=32 hex=10eb30c01df8b0957451dd38ec8e24653483e0a22dcb9d2d68296b79d8eea722
+fx.adhoc-req.info.req.default-designated-lwcr.dict=1
+fx.adhoc-req.info.req.default-designated-lwcr.cdhash.dict=1
+fx.adhoc-req.info.req.default-designated-lwcr.cdhash.$in.array=1 : [10eb30c01df8b0957451dd38ec8e24653483e0a2]
+fx.adhoc-req.info.req.designated-requirement.req=0 identifier "com.example.B27" and cdhash H"0123456789abcdef0123456789abcdef01234567"
+fx.adhoc-req.info.req.digest-algorithm.num=2
+fx.adhoc-req.info.req.digest-algorithms.array=1 : 2
+fx.adhoc-req.info.req.flags.num=2
+fx.adhoc-req.info.req.format=Mach-O thin (arm64)
+fx.adhoc-req.info.req.identifier=com.example.B27
+fx.adhoc-req.info.req.implicit-requirement.req=0 cdhash H"10eb30c01df8b0957451dd38ec8e24653483e0a2"
+fx.adhoc-req.info.req.main-executable.url=adhoc-req
+fx.adhoc-req.info.req.requirement-data.len=88 hex=fade0c0100000058000000010000000300000014fade0c00000000440000000100000006000000020000000f636f6d2e6578616d706c652e4232370000000008000000140123456789abcdef0123456789abcdef01234567
+fx.adhoc-req.info.req.requirements=designated => identifier "com.example.B27" and cdhash H"0123456789abcdef0123456789abcdef01234567"
+
+fx.adhoc-req.info.req.source=embedded
+fx.adhoc-req.info.req.unique.len=20 hex=10eb30c01df8b0957451dd38ec8e24653483e0a2
+fx.adhoc-req.info.dyn=0
+fx.adhoc-req.info.dyn.info.count=10
+fx.adhoc-req.info.dyn.dict=10
+fx.adhoc-req.info.dyn.cdhashes.array=1 : [10eb30c01df8b0957451dd38ec8e24653483e0a2]
+fx.adhoc-req.info.dyn.cdhashes-full.dict=1
+fx.adhoc-req.info.dyn.cdhashes-full.num2.len=32 hex=10eb30c01df8b0957451dd38ec8e24653483e0a22dcb9d2d68296b79d8eea722
+fx.adhoc-req.info.dyn.digest-algorithm.num=2
+fx.adhoc-req.info.dyn.digest-algorithms.array=1 : 2
+fx.adhoc-req.info.dyn.flags.num=2
+fx.adhoc-req.info.dyn.format=Mach-O thin (arm64)
+fx.adhoc-req.info.dyn.identifier=com.example.B27
+fx.adhoc-req.info.dyn.main-executable.url=adhoc-req
+fx.adhoc-req.info.dyn.source=embedded
+fx.adhoc-req.info.dyn.unique.len=20 hex=10eb30c01df8b0957451dd38ec8e24653483e0a2
+fx.adhoc-req.info.content=0
+fx.adhoc-req.info.content.info.count=11
+fx.adhoc-req.info.content.dict=11
+fx.adhoc-req.info.content.cdhashes.array=1 : [10eb30c01df8b0957451dd38ec8e24653483e0a2]
+fx.adhoc-req.info.content.cdhashes-full.dict=1
+fx.adhoc-req.info.content.cdhashes-full.num2.len=32 hex=10eb30c01df8b0957451dd38ec8e24653483e0a22dcb9d2d68296b79d8eea722
+fx.adhoc-req.info.content.changed-files.array=1 : [url:adhoc-req]
+fx.adhoc-req.info.content.digest-algorithm.num=2
+fx.adhoc-req.info.content.digest-algorithms.array=1 : 2
+fx.adhoc-req.info.content.flags.num=2
+fx.adhoc-req.info.content.format=Mach-O thin (arm64)
+fx.adhoc-req.info.content.identifier=com.example.B27
+fx.adhoc-req.info.content.main-executable.url=adhoc-req
+fx.adhoc-req.info.content.source=embedded
+fx.adhoc-req.info.content.unique.len=20 hex=10eb30c01df8b0957451dd38ec8e24653483e0a2
+fx.adhoc-req.info.all=0
+fx.adhoc-req.info.all.info.count=22
+fx.adhoc-req.info.all.dict=22
+fx.adhoc-req.info.all.CodeDirectory.len=264 hex=fade0c02000001080002040000000002000000a8000000580000000200000003000081002002000e000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000000001636f6d2e6578616d706c652e42323700ff2252041ab770d5b2c076d797f124383f32eac1a0320bccc1c9602e3dcc14330000000000000000000000000000000000000000000000000000000000000000fb8acdbdeae45f39d385c0e11d2f8795b0eafbbc19f9ba5f5c5228b89414e7621e3cfc661d24698ca0cf3ab977bfd120b518e20f23488ddb57eaabdaf790395b0126b7f76edb5e99dc0a654b9d549829398a5f12e16d94eb534d61a2ce1e3f41
+fx.adhoc-req.info.all.CodeOffset.num=0
+fx.adhoc-req.info.all.DiskRepInfo.dict=3
+fx.adhoc-req.info.all.DiskRepInfo.VersionMin.num=1703936
+fx.adhoc-req.info.all.DiskRepInfo.VersionPlatform.num=1
+fx.adhoc-req.info.all.DiskRepInfo.VersionSDK.num=1703936
+fx.adhoc-req.info.all.SignatureVersion.num=132096
+fx.adhoc-req.info.all.ValidationCategory.num=10
+fx.adhoc-req.info.all.cdhashes.array=1 : [10eb30c01df8b0957451dd38ec8e24653483e0a2]
+fx.adhoc-req.info.all.cdhashes-full.dict=1
+fx.adhoc-req.info.all.cdhashes-full.num2.len=32 hex=10eb30c01df8b0957451dd38ec8e24653483e0a22dcb9d2d68296b79d8eea722
+fx.adhoc-req.info.all.changed-files.array=1 : [url:adhoc-req]
+fx.adhoc-req.info.all.cms.len=0 hex=
+fx.adhoc-req.info.all.default-designated-lwcr.dict=1
+fx.adhoc-req.info.all.default-designated-lwcr.cdhash.dict=1
+fx.adhoc-req.info.all.default-designated-lwcr.cdhash.$in.array=1 : [10eb30c01df8b0957451dd38ec8e24653483e0a2]
+fx.adhoc-req.info.all.designated-requirement.req=0 identifier "com.example.B27" and cdhash H"0123456789abcdef0123456789abcdef01234567"
+fx.adhoc-req.info.all.digest-algorithm.num=2
+fx.adhoc-req.info.all.digest-algorithms.array=1 : 2
+fx.adhoc-req.info.all.flags.num=2
+fx.adhoc-req.info.all.format=Mach-O thin (arm64)
+fx.adhoc-req.info.all.identifier=com.example.B27
+fx.adhoc-req.info.all.implicit-requirement.req=0 cdhash H"10eb30c01df8b0957451dd38ec8e24653483e0a2"
+fx.adhoc-req.info.all.main-executable.url=adhoc-req
+fx.adhoc-req.info.all.requirement-data.len=88 hex=fade0c0100000058000000010000000300000014fade0c00000000440000000100000006000000020000000f636f6d2e6578616d706c652e4232370000000008000000140123456789abcdef0123456789abcdef01234567
+fx.adhoc-req.info.all.requirements=designated => identifier "com.example.B27" and cdhash H"0123456789abcdef0123456789abcdef01234567"
+
+fx.adhoc-req.info.all.source=embedded
+fx.adhoc-req.info.all.unique.len=20 hex=10eb30c01df8b0957451dd38ec8e24653483e0a2
+fx.adhoc-req.valid=0
+fx.adhoc-req.valid.basic=0
+fx.adhoc-req.valid.allarch=0
+fx.adhoc-req.validerr=0 err=0
+fx.adhoc-req.dr=0 has=1
+fx.adhoc-req.dr.string=0 identifier "com.example.B27" and cdhash H"0123456789abcdef0123456789abcdef01234567"
+fx.adhoc-req.dr.copyst=0
+fx.adhoc-req.dr.data.len=68 hex=fade0c00000000440000000100000006000000020000000f636f6d2e6578616d706c652e4232370000000008000000140123456789abcdef0123456789abcdef01234567
+fx.adhoc-req.dr.rt=0
+fx.adhoc-req.dr.rt.string=0 identifier "com.example.B27" and cdhash H"0123456789abcdef0123456789abcdef01234567"
+fx.adhoc-runtime.create=0 has=1
+fx.adhoc-runtime.path=0 path.url=adhoc-runtime
+fx.adhoc-runtime.info.none=0
+fx.adhoc-runtime.info.none.info.count=11
+fx.adhoc-runtime.info.none.dict=11
+fx.adhoc-runtime.info.none.cdhashes.array=1 : [e73eb8c03e8d137d31328916d6212c2b9a5fa944]
+fx.adhoc-runtime.info.none.cdhashes-full.dict=1
+fx.adhoc-runtime.info.none.cdhashes-full.num2.len=32 hex=e73eb8c03e8d137d31328916d6212c2b9a5fa944cdfd5d390cae3f6a4fcc5c9e
+fx.adhoc-runtime.info.none.digest-algorithm.num=2
+fx.adhoc-runtime.info.none.digest-algorithms.array=1 : 2
+fx.adhoc-runtime.info.none.flags.num=65538
+fx.adhoc-runtime.info.none.format=Mach-O thin (arm64)
+fx.adhoc-runtime.info.none.identifier=com.example.B27
+fx.adhoc-runtime.info.none.main-executable.url=adhoc-runtime
+fx.adhoc-runtime.info.none.runtime-version.num=1703936
+fx.adhoc-runtime.info.none.source=embedded
+fx.adhoc-runtime.info.none.unique.len=20 hex=e73eb8c03e8d137d31328916d6212c2b9a5fa944
+fx.adhoc-runtime.info.signing=0
+fx.adhoc-runtime.info.signing.info.count=13
+fx.adhoc-runtime.info.signing.dict=13
+fx.adhoc-runtime.info.signing.ValidationCategory.num=10
+fx.adhoc-runtime.info.signing.cdhashes.array=1 : [e73eb8c03e8d137d31328916d6212c2b9a5fa944]
+fx.adhoc-runtime.info.signing.cdhashes-full.dict=1
+fx.adhoc-runtime.info.signing.cdhashes-full.num2.len=32 hex=e73eb8c03e8d137d31328916d6212c2b9a5fa944cdfd5d390cae3f6a4fcc5c9e
+fx.adhoc-runtime.info.signing.cms.len=0 hex=
+fx.adhoc-runtime.info.signing.digest-algorithm.num=2
+fx.adhoc-runtime.info.signing.digest-algorithms.array=1 : 2
+fx.adhoc-runtime.info.signing.flags.num=65538
+fx.adhoc-runtime.info.signing.format=Mach-O thin (arm64)
+fx.adhoc-runtime.info.signing.identifier=com.example.B27
+fx.adhoc-runtime.info.signing.main-executable.url=adhoc-runtime
+fx.adhoc-runtime.info.signing.runtime-version.num=1703936
+fx.adhoc-runtime.info.signing.source=embedded
+fx.adhoc-runtime.info.signing.unique.len=20 hex=e73eb8c03e8d137d31328916d6212c2b9a5fa944
+fx.adhoc-runtime.info.req=0
+fx.adhoc-runtime.info.req.info.count=16
+fx.adhoc-runtime.info.req.dict=16
+fx.adhoc-runtime.info.req.cdhashes.array=1 : [e73eb8c03e8d137d31328916d6212c2b9a5fa944]
+fx.adhoc-runtime.info.req.cdhashes-full.dict=1
+fx.adhoc-runtime.info.req.cdhashes-full.num2.len=32 hex=e73eb8c03e8d137d31328916d6212c2b9a5fa944cdfd5d390cae3f6a4fcc5c9e
+fx.adhoc-runtime.info.req.default-designated-lwcr.dict=1
+fx.adhoc-runtime.info.req.default-designated-lwcr.cdhash.dict=1
+fx.adhoc-runtime.info.req.default-designated-lwcr.cdhash.$in.array=1 : [e73eb8c03e8d137d31328916d6212c2b9a5fa944]
+fx.adhoc-runtime.info.req.designated-requirement.req=0 cdhash H"e73eb8c03e8d137d31328916d6212c2b9a5fa944"
+fx.adhoc-runtime.info.req.digest-algorithm.num=2
+fx.adhoc-runtime.info.req.digest-algorithms.array=1 : 2
+fx.adhoc-runtime.info.req.flags.num=65538
+fx.adhoc-runtime.info.req.format=Mach-O thin (arm64)
+fx.adhoc-runtime.info.req.identifier=com.example.B27
+fx.adhoc-runtime.info.req.implicit-requirement.req=0 cdhash H"e73eb8c03e8d137d31328916d6212c2b9a5fa944"
+fx.adhoc-runtime.info.req.main-executable.url=adhoc-runtime
+fx.adhoc-runtime.info.req.requirement-data.len=12 hex=fade0c010000000c00000000
+fx.adhoc-runtime.info.req.requirements=
+fx.adhoc-runtime.info.req.runtime-version.num=1703936
+fx.adhoc-runtime.info.req.source=embedded
+fx.adhoc-runtime.info.req.unique.len=20 hex=e73eb8c03e8d137d31328916d6212c2b9a5fa944
+fx.adhoc-runtime.info.dyn=0
+fx.adhoc-runtime.info.dyn.info.count=11
+fx.adhoc-runtime.info.dyn.dict=11
+fx.adhoc-runtime.info.dyn.cdhashes.array=1 : [e73eb8c03e8d137d31328916d6212c2b9a5fa944]
+fx.adhoc-runtime.info.dyn.cdhashes-full.dict=1
+fx.adhoc-runtime.info.dyn.cdhashes-full.num2.len=32 hex=e73eb8c03e8d137d31328916d6212c2b9a5fa944cdfd5d390cae3f6a4fcc5c9e
+fx.adhoc-runtime.info.dyn.digest-algorithm.num=2
+fx.adhoc-runtime.info.dyn.digest-algorithms.array=1 : 2
+fx.adhoc-runtime.info.dyn.flags.num=65538
+fx.adhoc-runtime.info.dyn.format=Mach-O thin (arm64)
+fx.adhoc-runtime.info.dyn.identifier=com.example.B27
+fx.adhoc-runtime.info.dyn.main-executable.url=adhoc-runtime
+fx.adhoc-runtime.info.dyn.runtime-version.num=1703936
+fx.adhoc-runtime.info.dyn.source=embedded
+fx.adhoc-runtime.info.dyn.unique.len=20 hex=e73eb8c03e8d137d31328916d6212c2b9a5fa944
+fx.adhoc-runtime.info.content=0
+fx.adhoc-runtime.info.content.info.count=12
+fx.adhoc-runtime.info.content.dict=12
+fx.adhoc-runtime.info.content.cdhashes.array=1 : [e73eb8c03e8d137d31328916d6212c2b9a5fa944]
+fx.adhoc-runtime.info.content.cdhashes-full.dict=1
+fx.adhoc-runtime.info.content.cdhashes-full.num2.len=32 hex=e73eb8c03e8d137d31328916d6212c2b9a5fa944cdfd5d390cae3f6a4fcc5c9e
+fx.adhoc-runtime.info.content.changed-files.array=1 : [url:adhoc-runtime]
+fx.adhoc-runtime.info.content.digest-algorithm.num=2
+fx.adhoc-runtime.info.content.digest-algorithms.array=1 : 2
+fx.adhoc-runtime.info.content.flags.num=65538
+fx.adhoc-runtime.info.content.format=Mach-O thin (arm64)
+fx.adhoc-runtime.info.content.identifier=com.example.B27
+fx.adhoc-runtime.info.content.main-executable.url=adhoc-runtime
+fx.adhoc-runtime.info.content.runtime-version.num=1703936
+fx.adhoc-runtime.info.content.source=embedded
+fx.adhoc-runtime.info.content.unique.len=20 hex=e73eb8c03e8d137d31328916d6212c2b9a5fa944
+fx.adhoc-runtime.info.all=0
+fx.adhoc-runtime.info.all.info.count=23
+fx.adhoc-runtime.info.all.dict=23
+fx.adhoc-runtime.info.all.CodeDirectory.len=272 hex=fade0c02000001100002050000010002000000b0000000600000000200000003000081002002000e000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000000001001a000000000000636f6d2e6578616d706c652e42323700987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f98600000000000000000000000000000000000000000000000000000000000000002e063c2cff8993ed77761cc719107fe55e46f907e0ba618917e3f82379ab0a341e3cfc661d24698ca0cf3ab977bfd120b518e20f23488ddb57eaabdaf790395b0126b7f76edb5e99dc0a654b9d549829398a5f12e16d94eb534d61a2ce1e3f41
+fx.adhoc-runtime.info.all.CodeOffset.num=0
+fx.adhoc-runtime.info.all.DiskRepInfo.dict=3
+fx.adhoc-runtime.info.all.DiskRepInfo.VersionMin.num=1703936
+fx.adhoc-runtime.info.all.DiskRepInfo.VersionPlatform.num=1
+fx.adhoc-runtime.info.all.DiskRepInfo.VersionSDK.num=1703936
+fx.adhoc-runtime.info.all.SignatureVersion.num=132352
+fx.adhoc-runtime.info.all.ValidationCategory.num=10
+fx.adhoc-runtime.info.all.cdhashes.array=1 : [e73eb8c03e8d137d31328916d6212c2b9a5fa944]
+fx.adhoc-runtime.info.all.cdhashes-full.dict=1
+fx.adhoc-runtime.info.all.cdhashes-full.num2.len=32 hex=e73eb8c03e8d137d31328916d6212c2b9a5fa944cdfd5d390cae3f6a4fcc5c9e
+fx.adhoc-runtime.info.all.changed-files.array=1 : [url:adhoc-runtime]
+fx.adhoc-runtime.info.all.cms.len=0 hex=
+fx.adhoc-runtime.info.all.default-designated-lwcr.dict=1
+fx.adhoc-runtime.info.all.default-designated-lwcr.cdhash.dict=1
+fx.adhoc-runtime.info.all.default-designated-lwcr.cdhash.$in.array=1 : [e73eb8c03e8d137d31328916d6212c2b9a5fa944]
+fx.adhoc-runtime.info.all.designated-requirement.req=0 cdhash H"e73eb8c03e8d137d31328916d6212c2b9a5fa944"
+fx.adhoc-runtime.info.all.digest-algorithm.num=2
+fx.adhoc-runtime.info.all.digest-algorithms.array=1 : 2
+fx.adhoc-runtime.info.all.flags.num=65538
+fx.adhoc-runtime.info.all.format=Mach-O thin (arm64)
+fx.adhoc-runtime.info.all.identifier=com.example.B27
+fx.adhoc-runtime.info.all.implicit-requirement.req=0 cdhash H"e73eb8c03e8d137d31328916d6212c2b9a5fa944"
+fx.adhoc-runtime.info.all.main-executable.url=adhoc-runtime
+fx.adhoc-runtime.info.all.requirement-data.len=12 hex=fade0c010000000c00000000
+fx.adhoc-runtime.info.all.requirements=
+fx.adhoc-runtime.info.all.runtime-version.num=1703936
+fx.adhoc-runtime.info.all.source=embedded
+fx.adhoc-runtime.info.all.unique.len=20 hex=e73eb8c03e8d137d31328916d6212c2b9a5fa944
+fx.adhoc-runtime.valid=0
+fx.adhoc-runtime.valid.basic=0
+fx.adhoc-runtime.valid.allarch=0
+fx.adhoc-runtime.validerr=0 err=0
+fx.adhoc-runtime.dr=0 has=1
+fx.adhoc-runtime.dr.string=0 cdhash H"e73eb8c03e8d137d31328916d6212c2b9a5fa944"
+fx.adhoc-runtime.dr.copyst=0
+fx.adhoc-runtime.dr.data.len=40 hex=fade0c0000000028000000010000000800000014e73eb8c03e8d137d31328916d6212c2b9a5fa944
+fx.adhoc-runtime.dr.rt=0
+fx.adhoc-runtime.dr.rt.string=0 cdhash H"e73eb8c03e8d137d31328916d6212c2b9a5fa944"
+fx.unsigned.create=0 has=1
+fx.unsigned.path=0 path.url=unsigned
+fx.unsigned.info.none=0
+fx.unsigned.info.none.info.count=1
+fx.unsigned.info.none.dict=1
+fx.unsigned.info.none.main-executable.url=unsigned
+fx.unsigned.info.signing=0
+fx.unsigned.info.signing.info.count=1
+fx.unsigned.info.signing.dict=1
+fx.unsigned.info.signing.main-executable.url=unsigned
+fx.unsigned.info.req=0
+fx.unsigned.info.req.info.count=1
+fx.unsigned.info.req.dict=1
+fx.unsigned.info.req.main-executable.url=unsigned
+fx.unsigned.info.dyn=0
+fx.unsigned.info.dyn.info.count=1
+fx.unsigned.info.dyn.dict=1
+fx.unsigned.info.dyn.main-executable.url=unsigned
+fx.unsigned.info.content=0
+fx.unsigned.info.content.info.count=1
+fx.unsigned.info.content.dict=1
+fx.unsigned.info.content.main-executable.url=unsigned
+fx.unsigned.info.all=0
+fx.unsigned.info.all.info.count=1
+fx.unsigned.info.all.dict=1
+fx.unsigned.info.all.main-executable.url=unsigned
+fx.unsigned.valid=-67062
+fx.unsigned.valid.basic=-67062
+fx.unsigned.valid.allarch=-67062
+fx.unsigned.validerr=-67062 err=-67062
+fx.unsigned.dr=-67062 has=0
+fx.fat.create=0 has=1
+fx.fat.path=0 path.url=fat
+fx.fat.info.none=0
+fx.fat.info.none.info.count=10
+fx.fat.info.none.dict=10
+fx.fat.info.none.cdhashes.array=1 : [410e7228bd08925889a2dd86c5e90717265569e7]
+fx.fat.info.none.cdhashes-full.dict=1
+fx.fat.info.none.cdhashes-full.num2.len=32 hex=410e7228bd08925889a2dd86c5e90717265569e7157d39142733316ece53a569
+fx.fat.info.none.digest-algorithm.num=2
+fx.fat.info.none.digest-algorithms.array=1 : 2
+fx.fat.info.none.flags.num=2
+fx.fat.info.none.format=Mach-O universal (x86_64 arm64)
+fx.fat.info.none.identifier=com.example.B27
+fx.fat.info.none.main-executable.url=fat
+fx.fat.info.none.source=embedded
+fx.fat.info.none.unique.len=20 hex=410e7228bd08925889a2dd86c5e90717265569e7
+fx.fat.info.signing=0
+fx.fat.info.signing.info.count=12
+fx.fat.info.signing.dict=12
+fx.fat.info.signing.ValidationCategory.num=10
+fx.fat.info.signing.cdhashes.array=1 : [410e7228bd08925889a2dd86c5e90717265569e7]
+fx.fat.info.signing.cdhashes-full.dict=1
+fx.fat.info.signing.cdhashes-full.num2.len=32 hex=410e7228bd08925889a2dd86c5e90717265569e7157d39142733316ece53a569
+fx.fat.info.signing.cms.len=0 hex=
+fx.fat.info.signing.digest-algorithm.num=2
+fx.fat.info.signing.digest-algorithms.array=1 : 2
+fx.fat.info.signing.flags.num=2
+fx.fat.info.signing.format=Mach-O universal (x86_64 arm64)
+fx.fat.info.signing.identifier=com.example.B27
+fx.fat.info.signing.main-executable.url=fat
+fx.fat.info.signing.source=embedded
+fx.fat.info.signing.unique.len=20 hex=410e7228bd08925889a2dd86c5e90717265569e7
+fx.fat.info.req=0
+fx.fat.info.req.info.count=15
+fx.fat.info.req.dict=15
+fx.fat.info.req.cdhashes.array=1 : [410e7228bd08925889a2dd86c5e90717265569e7]
+fx.fat.info.req.cdhashes-full.dict=1
+fx.fat.info.req.cdhashes-full.num2.len=32 hex=410e7228bd08925889a2dd86c5e90717265569e7157d39142733316ece53a569
+fx.fat.info.req.default-designated-lwcr.dict=1
+fx.fat.info.req.default-designated-lwcr.cdhash.dict=1
+fx.fat.info.req.default-designated-lwcr.cdhash.$in.array=2 : [410e7228bd08925889a2dd86c5e90717265569e7] [efb421f2477c8f2a143574dcd910735db69966b0]
+fx.fat.info.req.designated-requirement.req=0 cdhash H"410e7228bd08925889a2dd86c5e90717265569e7" or cdhash H"efb421f2477c8f2a143574dcd910735db69966b0"
+fx.fat.info.req.digest-algorithm.num=2
+fx.fat.info.req.digest-algorithms.array=1 : 2
+fx.fat.info.req.flags.num=2
+fx.fat.info.req.format=Mach-O universal (x86_64 arm64)
+fx.fat.info.req.identifier=com.example.B27
+fx.fat.info.req.implicit-requirement.req=0 cdhash H"410e7228bd08925889a2dd86c5e90717265569e7" or cdhash H"efb421f2477c8f2a143574dcd910735db69966b0"
+fx.fat.info.req.main-executable.url=fat
+fx.fat.info.req.requirement-data.len=12 hex=fade0c010000000c00000000
+fx.fat.info.req.requirements=
+fx.fat.info.req.source=embedded
+fx.fat.info.req.unique.len=20 hex=410e7228bd08925889a2dd86c5e90717265569e7
+fx.fat.info.dyn=0
+fx.fat.info.dyn.info.count=10
+fx.fat.info.dyn.dict=10
+fx.fat.info.dyn.cdhashes.array=1 : [410e7228bd08925889a2dd86c5e90717265569e7]
+fx.fat.info.dyn.cdhashes-full.dict=1
+fx.fat.info.dyn.cdhashes-full.num2.len=32 hex=410e7228bd08925889a2dd86c5e90717265569e7157d39142733316ece53a569
+fx.fat.info.dyn.digest-algorithm.num=2
+fx.fat.info.dyn.digest-algorithms.array=1 : 2
+fx.fat.info.dyn.flags.num=2
+fx.fat.info.dyn.format=Mach-O universal (x86_64 arm64)
+fx.fat.info.dyn.identifier=com.example.B27
+fx.fat.info.dyn.main-executable.url=fat
+fx.fat.info.dyn.source=embedded
+fx.fat.info.dyn.unique.len=20 hex=410e7228bd08925889a2dd86c5e90717265569e7
+fx.fat.info.content=0
+fx.fat.info.content.info.count=11
+fx.fat.info.content.dict=11
+fx.fat.info.content.cdhashes.array=1 : [410e7228bd08925889a2dd86c5e90717265569e7]
+fx.fat.info.content.cdhashes-full.dict=1
+fx.fat.info.content.cdhashes-full.num2.len=32 hex=410e7228bd08925889a2dd86c5e90717265569e7157d39142733316ece53a569
+fx.fat.info.content.changed-files.array=1 : [url:fat]
+fx.fat.info.content.digest-algorithm.num=2
+fx.fat.info.content.digest-algorithms.array=1 : 2
+fx.fat.info.content.flags.num=2
+fx.fat.info.content.format=Mach-O universal (x86_64 arm64)
+fx.fat.info.content.identifier=com.example.B27
+fx.fat.info.content.main-executable.url=fat
+fx.fat.info.content.source=embedded
+fx.fat.info.content.unique.len=20 hex=410e7228bd08925889a2dd86c5e90717265569e7
+fx.fat.info.all=0
+fx.fat.info.all.info.count=22
+fx.fat.info.all.dict=22
+fx.fat.info.all.CodeDirectory.len=264 hex=fade0c02000001080002040000000002000000a8000000580000000200000003000081002002000e000000000000000000000000000000000000000000000000000000000000000000000000000040000000000000000001636f6d2e6578616d706c652e42323700987920904eab650e75788c054aa0b0524e6a80bfc71aa32df8d237a61743f9860000000000000000000000000000000000000000000000000000000000000000c650ad776a19743d474b95a1fec9fa699216966e787a00169b1ee5ccfa1c3a191e3cfc661d24698ca0cf3ab977bfd120b518e20f23488ddb57eaabdaf790395b0126b7f76edb5e99dc0a654b9d549829398a5f12e16d94eb534d61a2ce1e3f41
+fx.fat.info.all.CodeOffset.num=49152
+fx.fat.info.all.DiskRepInfo.dict=3
+fx.fat.info.all.DiskRepInfo.VersionMin.num=1703936
+fx.fat.info.all.DiskRepInfo.VersionPlatform.num=1
+fx.fat.info.all.DiskRepInfo.VersionSDK.num=1703936
+fx.fat.info.all.SignatureVersion.num=132096
+fx.fat.info.all.ValidationCategory.num=10
+fx.fat.info.all.cdhashes.array=1 : [410e7228bd08925889a2dd86c5e90717265569e7]
+fx.fat.info.all.cdhashes-full.dict=1
+fx.fat.info.all.cdhashes-full.num2.len=32 hex=410e7228bd08925889a2dd86c5e90717265569e7157d39142733316ece53a569
+fx.fat.info.all.changed-files.array=1 : [url:fat]
+fx.fat.info.all.cms.len=0 hex=
+fx.fat.info.all.default-designated-lwcr.dict=1
+fx.fat.info.all.default-designated-lwcr.cdhash.dict=1
+fx.fat.info.all.default-designated-lwcr.cdhash.$in.array=2 : [410e7228bd08925889a2dd86c5e90717265569e7] [efb421f2477c8f2a143574dcd910735db69966b0]
+fx.fat.info.all.designated-requirement.req=0 cdhash H"410e7228bd08925889a2dd86c5e90717265569e7" or cdhash H"efb421f2477c8f2a143574dcd910735db69966b0"
+fx.fat.info.all.digest-algorithm.num=2
+fx.fat.info.all.digest-algorithms.array=1 : 2
+fx.fat.info.all.flags.num=2
+fx.fat.info.all.format=Mach-O universal (x86_64 arm64)
+fx.fat.info.all.identifier=com.example.B27
+fx.fat.info.all.implicit-requirement.req=0 cdhash H"410e7228bd08925889a2dd86c5e90717265569e7" or cdhash H"efb421f2477c8f2a143574dcd910735db69966b0"
+fx.fat.info.all.main-executable.url=fat
+fx.fat.info.all.requirement-data.len=12 hex=fade0c010000000c00000000
+fx.fat.info.all.requirements=
+fx.fat.info.all.source=embedded
+fx.fat.info.all.unique.len=20 hex=410e7228bd08925889a2dd86c5e90717265569e7
+fx.fat.valid=0
+fx.fat.valid.basic=0
+fx.fat.valid.allarch=0
+fx.fat.validerr=0 err=0
+fx.fat.dr=0 has=1
+fx.fat.dr.string=0 cdhash H"410e7228bd08925889a2dd86c5e90717265569e7" or cdhash H"efb421f2477c8f2a143574dcd910735db69966b0"
+fx.fat.dr.copyst=0
+fx.fat.dr.data.len=72 hex=fade0c000000004800000001000000070000000800000014410e7228bd08925889a2dd86c5e90717265569e70000000800000014efb421f2477c8f2a143574dcd910735db69966b0
+fx.fat.dr.rt=0
+fx.fat.dr.rt.string=0 cdhash H"410e7228bd08925889a2dd86c5e90717265569e7" or cdhash H"efb421f2477c8f2a143574dcd910735db69966b0"
+fx.apple.create=0 has=1
+fx.apple.path=0 path.url=apple
+fx.apple.info.none=0
+fx.apple.info.none.info.count=11
+fx.apple.info.none.dict=11
+fx.apple.info.none.cdhashes.array=1 : [9ecb77233066ac0d69642590b1dadbac63d742e7]
+fx.apple.info.none.cdhashes-full.dict=1
+fx.apple.info.none.cdhashes-full.num2.len=32 hex=9ecb77233066ac0d69642590b1dadbac63d742e750d6139c1222e6efd0c93caf
+fx.apple.info.none.digest-algorithm.num=2
+fx.apple.info.none.digest-algorithms.array=1 : 2
+fx.apple.info.none.flags.num=0
+fx.apple.info.none.format=Mach-O universal (x86_64 arm64e)
+fx.apple.info.none.identifier=com.apple.ls
+fx.apple.info.none.main-executable.url=apple
+fx.apple.info.none.platform-identifier.num=26
+fx.apple.info.none.source=embedded
+fx.apple.info.none.unique.len=20 hex=9ecb77233066ac0d69642590b1dadbac63d742e7
+fx.apple.info.signing=0
+fx.apple.info.signing.info.count=13
+fx.apple.info.signing.dict=13
+fx.apple.info.signing.cdhashes.array=1 : [9ecb77233066ac0d69642590b1dadbac63d742e7]
+fx.apple.info.signing.cdhashes-full.dict=1
+fx.apple.info.signing.cdhashes-full.num2.len=32 hex=9ecb77233066ac0d69642590b1dadbac63d742e750d6139c1222e6efd0c93caf
+fx.apple.info.signing.cms.len=4442 hex=308006092a864886f70d010702a0803080020101310f300d06096086480165030402010500308006092a864886f70d0107010000a0820d893082040e308202f6a003020102020121300d06092a864886f70d01010505003062310b300906035504061302555331133011060355040a130a4170706c6520496e632e31263024060355040b131d4170706c652043657274696669636174696f6e20417574686f72697479311630140603550403130d4170706c6520526f6f74204341301e170d3131313032343137333934315a170d3236313032343137333934315a307f310b300906035504061302555331133011060355040a0c0a4170706c6520496e632e31263024060355040b0c1d4170706c652043657274696669636174696f6e20417574686f726974793133303106035504030c2a4170706c6520436f6465205369676e696e672043657274696669636174696f6e20417574686f7269747930820122300d06092a864886f70d01010105000382010f003082010a0282010100a2a81171ff0ef90b6bf8250d98815d6b59bd5a1b89b3e7e5eece3998233539489f21ab27d9ee9c20f06438086b0ca7cfdc50b61d06c45bf15d1a9b546586732f62e538bd011064726d7c6947619c100526e3eb85c22c24dc6ac23f88fcccac294ca14979119a7576e51eb8d0d209b44c5378fbdf1876a18fa4a932ca91a7b6fa97bd39aacd1b501188ab6aedeb66ca204bac3b2defaae7d6c9882d69c2a42a612fdb8702f3a121b94c9f0ef8f9d92dca72047f1dae6efa3f88b3cca340ee1787185196bccfe42dadc2e9594e5d1c65332703aa67a3932487c7877902b95d98b30eeecd69083e8c489224b26dd730becfd8e4c8a79781d01e23dc38995f61fe850203010001a381b13081ae300e0603551d0f0101ff04040302018630130603551d25040c300a06082b06010505070303300f0603551d130101ff040530030101ff301d0603551d0e041604148e69a6c477424e04a556429c511f86dad2208f09301f0603551d230418301680142bd06947947609fef46b8d2e40a6f7474d7f085e30360603551d1f042f302d302ba029a0278625687474703a2f2f7777772e6170706c652e636f6d2f6170706c6563612f726f6f742e63726c300d06092a864886f70d010105050003820101007073adf652156ab71518dea92ad19d769b1eb26996c7c2c3e12bd0ef075d70f8da3c5a4847db396c80ca73de621bb73acaa35a1ee387da254a939bef731093735de3f49d7ede0f81f6a999c1586e9cf48900becf4fff02d30efcf5f3f4721a32b1ca270edea8d3998f6ae699fb61c94ff217b11867f030c0c60aeec84481a489bbf17941c3eeaec86b677ccc6c49864c02d3d36a6e189cf85c38c830879a30da6728b8e29a79da9fa53b1f51623b22f17e537c1a0bc3f04ddc4944f28888ce3a5bb99de9b2b75b52a7c6d5588972b7d8ccb3a8181d50973f1dda6aae38bf7b7931be63b9f7858517e96d8ac4e218942fd76f52a599b1dd449b077092882677db308204b43082039ca003020102020864efeafec239e8a5300d06092a864886f70d0101050500307f310b300906035504061302555331133011060355040a0c0a4170706c6520496e632e31263024060355040b0c1d4170706c652043657274696669636174696f6e20417574686f726974793133303106035504030c2a4170706c6520436f6465205369676e696e672043657274696669636174696f6e20417574686f72697479301e170d3230313032393138333233385a170d3236313032343137333934315a3056310b300906035504061302555331133011060355040a0c0a4170706c6520496e632e31173015060355040b0c0e4170706c6520536f6674776172653119301706035504030c10536f667477617265205369676e696e6730820122300d06092a864886f70d01010105000382010f003082010a0282010100bf30b874984fae060ba4946e31546d09d13ca3b03910a9d0e6aa60225dd3e484a240419064c6603d9161da52a845279e2c64cbe41ea8240a523ab3d3ec164178c19ed106e678256308f3dfca41e61dfe35e9515c13158be9d19d717bd1c9aa4b9e99da8fc029b82f906fa4bb658f806ad73d686de478c2a5122ff832e97ec95d5c8c3e16201bd75e9d1b862d08f7bc19a44d0e41a44adb6b1a80455004a94c8d1507ea6a27bdbb889e3c3fb2523997e3b7c8eb5452988a2f235665e5e92ad951b423fa04ddf7eba0dfd59af25e08f15f87f0b1476c75b1b18cd113e37ac1ec624174a68334f1f95a7464393f596ecf2cc06083293ce7de4f5f0df393395f308d0203010001a382015b30820157300c0603551d130101ff04023000301f0603551d230418301680148e69a6c477424e04a556429c511f86dad2208f093081960603551d2004818e30818b30818806092a864886f763640501307b307906082b06010505070202306d0c6b5468697320636572746966696361746520697320746f2062652075736564206578636c75736976656c7920666f722066756e6374696f6e7320696e7465726e616c20746f204170706c652050726f647563747320616e642f6f72204170706c652070726f6365737365732e30160603551d250101ff040c300a06082b0601050507030330350603551d1f042e302c302aa028a0268624687474703a2f2f63726c2e6170706c652e636f6d2f636f64657369676e696e672e63726c301d0603551d0e04160414c6ed3e4afb2ee83f13d5a015b35dd9e7b3f76835300e0603551d0f0101ff040403020780300f06092a864886f76364061604020500300d06092a864886f70d01010505000382010100899da80e80363fe70166ba738223739b9dabcb5a5ec2304f9025609a493104095236b8c66e4a66573f55ace6f5e4d275f75bcf6583fb28f99569104ac9a9c29cfe8b20208a997e9b62419a9fa687ba48f671b0958c2402083f3eb916f03ef8fe67fef6d89d3abe90c102d049bf9bcd1a111900053a80154d7d2ce38d7dc48ca05b64b0ce106f5c35b95e164fcbf21d4ed7a3dad37da2fb1880e05f37da2411451eb386f2a2d8d811e14c34949695c851a1085833606fbcbdcf8c5633754812e4e66b4d98eb543135f039486bc0cf55eaa8784ec2ebdf586fc75117d5d85541bc6955dca3b401f4df34a34cda82998042da07328b37bbcae1e7dcef35a17256d1308204bb308203a3a003020102020102300d06092a864886f70d01010505003062310b300906035504061302555331133011060355040a130a4170706c6520496e632e31263024060355040b131d4170706c652043657274696669636174696f6e20417574686f72697479311630140603550403130d4170706c6520526f6f74204341301e170d3036303432353231343033365a170d3335303230393231343033365a3062310b300906035504061302555331133011060355040a130a4170706c6520496e632e31263024060355040b131d4170706c652043657274696669636174696f6e20417574686f72697479311630140603550403130d4170706c6520526f6f7420434130820122300d06092a864886f70d01010105000382010f003082010a0282010100e491a9091f91db1e4750eb05ed5e79842deb36a2574c55ec8b1989def94b6cf507ab223002e8183ef85009d37f41a898f9d1ca669c246b11d0a3bbe41b2ac31f959e7a0ca4478b5bd4163733cbc40f4dce1469d1c91972f55d0ed57f5f9bf22503ba558f4d5d0df1643523154b15591db394f7f69c9ecf50bac15850678f08b420f7cbac2c206f70b63f01308cb743cf0f9d3df32b49281ac8feceb5b90ed95e1cd6cb3db53aadf40f0e00920bb121162e74d53c0ddb6216aba37192475355c1af2f41b3f8fbe370cde6a34c457e1f4c6b50964189c474620b10834187338a81b13058ec5a04328c68b38f1dde6573ff675e65bc49d8769f331465a17794c92d0203010001a382017a30820176300e0603551d0f0101ff040403020106300f0603551d130101ff040530030101ff301d0603551d0e041604142bd06947947609fef46b8d2e40a6f7474d7f085e301f0603551d230418301680142bd06947947609fef46b8d2e40a6f7474d7f085e308201110603551d2004820108308201043082010006092a864886f7636405013081f2302a06082b06010505070201161e68747470733a2f2f7777772e6170706c652e636f6d2f6170706c6563612f3081c306082b060105050702023081b61a81b352656c69616e6365206f6e207468697320636572746966696361746520627920616e7920706172747920617373756d657320616363657074616e6365206f6620746865207468656e206170706c696361626c65207374616e64617264207465726d7320616e6420636f6e646974696f6e73206f66207573652c20636572746966696361746520706f6c69637920616e642063657274696669636174696f6e2070726163746963652073746174656d656e74732e300d06092a864886f70d010105050003820101005c36994c2d78b7ed8c9bdcf3779bf276d277304fc11f8583851b993d4737f2a99b408e2cd4b19012d8bef4739beed2640fcb794f34d8a23ef978ff6bc807ec7d39838b5320d338c4b1bf9a4f0a6bff2bfc59a705097c174056111e74d3b78b233b47a3d56f24e2ebd1b770df0f45e127caf16d78ede7b51717a8dc7e2235ca25d5d90fd66bd4a2242311f7a1ac8f738160c61b5b092f92b2f84448f060389e15f53d2667208a336af70d82cfdeeba32ff9536a5b64c0633377f73a072c56ebda0f210edaba73194fb5d9367fc18755d9a799b93242fbd8d5719e7ea152b71bbd934224122ac70f1db64d9c5e63c84b801750aa8ad5dae4fcd0090737b07575213182038f3082038b02010130818b307f310b300906035504061302555331133011060355040a0c0a4170706c6520496e632e31263024060355040b0c1d4170706c652043657274696669636174696f6e20417574686f726974793133303106035504030c2a4170706c6520436f6465205369676e696e672043657274696669636174696f6e20417574686f72697479020864efeafec239e8a5300d06096086480165030402010500a08201d4301806092a864886f70d010903310b06092a864886f70d010701301c06092a864886f70d010905310f170d3235303830333032333535375a302f06092a864886f70d010904312204209ecb77233066ac0d69642590b1dadbac63d742e750d6139c1222e6efd0c93caf303c06092a864886f763640902312f302d060960864801650304020104209ecb77233066ac0d69642590b1dadbac63d742e750d6139c1222e6efd0c93caf3082012906092a864886f7636409013182011a048201163c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e0a3c21444f435459504520706c697374205055424c494320222d2f2f4170706c652f2f44544420504c49535420312e302f2f454e222022687474703a2f2f7777772e6170706c652e636f6d2f445444732f50726f70657274794c6973742d312e302e647464223e0a3c706c6973742076657273696f6e3d22312e30223e0a3c646963743e0a093c6b65793e63646861736865733c2f6b65793e0a093c61727261793e0a09093c646174613e0a09096e737433497a426d724131705a43575173647262724750585175633d0a09093c2f646174613e0a093c2f61727261793e0a3c2f646963743e0a3c2f706c6973743e0a300d06092a864886f70d01010b0500048201002b35e88d85add9601b167561bc8127df430d0d413f2b669d4cd394d849c99c15d5f98a257bec6b86c30b744888cdf2e8a77b623dcbbfee1ff24970d4d15210a6cbf71da4bfda375d9e0a1260cbf9e5fd7a1609bdf25f5a7e099eefebe89a784ba54db6347ca21e829ed7166fef94c6123561bd423366003b6c3a34dbe224337a1a6349c7bb050e00a792c6aea520b9a4905c3035efd3bd40abdd997b220efffc3974d0d88af0c5c0aa33b929ddd161ea0d62f6c64ec33f5b5bae9f65eb0b5eb1c0388762ada488954bb992947c33bd8e2b9f146f8b3acf5d3d2b83a7f250cd48b7d9de889483053eaf5e8106ef828b1bfccec3840d08c6771da4ecfa7232e0ff000000000000
+fx.apple.info.signing.digest-algorithm.num=2
+fx.apple.info.signing.digest-algorithms.array=1 : 2
+fx.apple.info.signing.flags.num=0
+fx.apple.info.signing.format=Mach-O universal (x86_64 arm64e)
+fx.apple.info.signing.identifier=com.apple.ls
+fx.apple.info.signing.main-executable.url=apple
+fx.apple.info.signing.platform-identifier.num=26
+fx.apple.info.signing.source=embedded
+fx.apple.info.signing.trust.trust=1
+fx.apple.info.signing.unique.len=20 hex=9ecb77233066ac0d69642590b1dadbac63d742e7
+fx.apple.info.req=0
+fx.apple.info.req.info.count=15
+fx.apple.info.req.dict=15
+fx.apple.info.req.cdhashes.array=1 : [9ecb77233066ac0d69642590b1dadbac63d742e7]
+fx.apple.info.req.cdhashes-full.dict=1
+fx.apple.info.req.cdhashes-full.num2.len=32 hex=9ecb77233066ac0d69642590b1dadbac63d742e750d6139c1222e6efd0c93caf
+fx.apple.info.req.default-designated-lwcr.dict=2
+fx.apple.info.req.default-designated-lwcr.signing-identifier=com.apple.ls
+fx.apple.info.req.default-designated-lwcr.validation-category.num=1
+fx.apple.info.req.designated-requirement.req=0 identifier "com.apple.ls" and anchor apple
+fx.apple.info.req.digest-algorithm.num=2
+fx.apple.info.req.digest-algorithms.array=1 : 2
+fx.apple.info.req.flags.num=0
+fx.apple.info.req.format=Mach-O universal (x86_64 arm64e)
+fx.apple.info.req.identifier=com.apple.ls
+fx.apple.info.req.main-executable.url=apple
+fx.apple.info.req.platform-identifier.num=26
+fx.apple.info.req.requirement-data.len=60 hex=fade0c010000003c000000010000000300000014fade0c00000000280000000100000006000000020000000c636f6d2e6170706c652e6c7300000003
+fx.apple.info.req.requirements=designated => identifier "com.apple.ls" and anchor apple
+
+fx.apple.info.req.source=embedded
+fx.apple.info.req.unique.len=20 hex=9ecb77233066ac0d69642590b1dadbac63d742e7
+fx.apple.info.dyn=0
+fx.apple.info.dyn.info.count=11
+fx.apple.info.dyn.dict=11
+fx.apple.info.dyn.cdhashes.array=1 : [9ecb77233066ac0d69642590b1dadbac63d742e7]
+fx.apple.info.dyn.cdhashes-full.dict=1
+fx.apple.info.dyn.cdhashes-full.num2.len=32 hex=9ecb77233066ac0d69642590b1dadbac63d742e750d6139c1222e6efd0c93caf
+fx.apple.info.dyn.digest-algorithm.num=2
+fx.apple.info.dyn.digest-algorithms.array=1 : 2
+fx.apple.info.dyn.flags.num=0
+fx.apple.info.dyn.format=Mach-O universal (x86_64 arm64e)
+fx.apple.info.dyn.identifier=com.apple.ls
+fx.apple.info.dyn.main-executable.url=apple
+fx.apple.info.dyn.platform-identifier.num=26
+fx.apple.info.dyn.source=embedded
+fx.apple.info.dyn.unique.len=20 hex=9ecb77233066ac0d69642590b1dadbac63d742e7
+fx.apple.info.content=0
+fx.apple.info.content.info.count=12
+fx.apple.info.content.dict=12
+fx.apple.info.content.cdhashes.array=1 : [9ecb77233066ac0d69642590b1dadbac63d742e7]
+fx.apple.info.content.cdhashes-full.dict=1
+fx.apple.info.content.cdhashes-full.num2.len=32 hex=9ecb77233066ac0d69642590b1dadbac63d742e750d6139c1222e6efd0c93caf
+fx.apple.info.content.changed-files.array=1 : [url:apple]
+fx.apple.info.content.digest-algorithm.num=2
+fx.apple.info.content.digest-algorithms.array=1 : 2
+fx.apple.info.content.flags.num=0
+fx.apple.info.content.format=Mach-O universal (x86_64 arm64e)
+fx.apple.info.content.identifier=com.apple.ls
+fx.apple.info.content.main-executable.url=apple
+fx.apple.info.content.platform-identifier.num=26
+fx.apple.info.content.source=embedded
+fx.apple.info.content.unique.len=20 hex=9ecb77233066ac0d69642590b1dadbac63d742e7
+fx.apple.info.all=0
+fx.apple.info.all.info.count=22
+fx.apple.info.all.dict=22
+fx.apple.info.all.CodeDirectory.len=741 hex=fade0c02000002e50002040000000000000000a50000005800000002000000120001126020021a0c000000000000000000000000000000000000000000000000000000000000000000000000000080000000000000000001636f6d2e6170706c652e6c7300a8ccc60c2a5bff15805beb8687c6a899db386d964a5eb3cf3c895753f6879cea000000000000000000000000000000000000000000000000000000000000000066c303c19e69b09fc37c95d07d5beb39f284794cff4708576bfe9a945cdda284bf5ffb3067608ccf1579e938a596b6362183f54a3a8625d7b6e7727ba4ef6daf9cc4484a9bc3863684851d6f547c01c9d7a9c48c493d1d20349cf0e50d0b5e13125e0775f8eab766ab440a3fad5ad9ae22b13ee9e0e9a7e8598e6a0a13e8de9dba44a2b295c7209c55a380e89d978a34db6fe76a896cb2e856281d854a8f4626ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca70ad3595ff1b671ba78d11cd586b6810114b0547f4efdc36460382ce6d7fc4955ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca770d60925a8ef8e371bf79890fb18612d53e282bb5e8cd07aea31e99659d7d9f6ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7d20048b2eca05d340a7009f7661881a76f3868c671c89d3e72970919bf2475b551ffe47841792546ca9920f5f154f0194ec0facc9f3cd85589fa867a8ff2d99b
+fx.apple.info.all.CodeOffset.num=65536
+fx.apple.info.all.DiskRepInfo.dict=3
+fx.apple.info.all.DiskRepInfo.VersionMin.num=720896
+fx.apple.info.all.DiskRepInfo.VersionPlatform.num=1
+fx.apple.info.all.DiskRepInfo.VersionSDK.num=1703936
+fx.apple.info.all.SignatureVersion.num=132096
+fx.apple.info.all.cdhashes.array=1 : [9ecb77233066ac0d69642590b1dadbac63d742e7]
+fx.apple.info.all.cdhashes-full.dict=1
+fx.apple.info.all.cdhashes-full.num2.len=32 hex=9ecb77233066ac0d69642590b1dadbac63d742e750d6139c1222e6efd0c93caf
+fx.apple.info.all.changed-files.array=1 : [url:apple]
+fx.apple.info.all.cms.len=4442 hex=308006092a864886f70d010702a0803080020101310f300d06096086480165030402010500308006092a864886f70d0107010000a0820d893082040e308202f6a003020102020121300d06092a864886f70d01010505003062310b300906035504061302555331133011060355040a130a4170706c6520496e632e31263024060355040b131d4170706c652043657274696669636174696f6e20417574686f72697479311630140603550403130d4170706c6520526f6f74204341301e170d3131313032343137333934315a170d3236313032343137333934315a307f310b300906035504061302555331133011060355040a0c0a4170706c6520496e632e31263024060355040b0c1d4170706c652043657274696669636174696f6e20417574686f726974793133303106035504030c2a4170706c6520436f6465205369676e696e672043657274696669636174696f6e20417574686f7269747930820122300d06092a864886f70d01010105000382010f003082010a0282010100a2a81171ff0ef90b6bf8250d98815d6b59bd5a1b89b3e7e5eece3998233539489f21ab27d9ee9c20f06438086b0ca7cfdc50b61d06c45bf15d1a9b546586732f62e538bd011064726d7c6947619c100526e3eb85c22c24dc6ac23f88fcccac294ca14979119a7576e51eb8d0d209b44c5378fbdf1876a18fa4a932ca91a7b6fa97bd39aacd1b501188ab6aedeb66ca204bac3b2defaae7d6c9882d69c2a42a612fdb8702f3a121b94c9f0ef8f9d92dca72047f1dae6efa3f88b3cca340ee1787185196bccfe42dadc2e9594e5d1c65332703aa67a3932487c7877902b95d98b30eeecd69083e8c489224b26dd730becfd8e4c8a79781d01e23dc38995f61fe850203010001a381b13081ae300e0603551d0f0101ff04040302018630130603551d25040c300a06082b06010505070303300f0603551d130101ff040530030101ff301d0603551d0e041604148e69a6c477424e04a556429c511f86dad2208f09301f0603551d230418301680142bd06947947609fef46b8d2e40a6f7474d7f085e30360603551d1f042f302d302ba029a0278625687474703a2f2f7777772e6170706c652e636f6d2f6170706c6563612f726f6f742e63726c300d06092a864886f70d010105050003820101007073adf652156ab71518dea92ad19d769b1eb26996c7c2c3e12bd0ef075d70f8da3c5a4847db396c80ca73de621bb73acaa35a1ee387da254a939bef731093735de3f49d7ede0f81f6a999c1586e9cf48900becf4fff02d30efcf5f3f4721a32b1ca270edea8d3998f6ae699fb61c94ff217b11867f030c0c60aeec84481a489bbf17941c3eeaec86b677ccc6c49864c02d3d36a6e189cf85c38c830879a30da6728b8e29a79da9fa53b1f51623b22f17e537c1a0bc3f04ddc4944f28888ce3a5bb99de9b2b75b52a7c6d5588972b7d8ccb3a8181d50973f1dda6aae38bf7b7931be63b9f7858517e96d8ac4e218942fd76f52a599b1dd449b077092882677db308204b43082039ca003020102020864efeafec239e8a5300d06092a864886f70d0101050500307f310b300906035504061302555331133011060355040a0c0a4170706c6520496e632e31263024060355040b0c1d4170706c652043657274696669636174696f6e20417574686f726974793133303106035504030c2a4170706c6520436f6465205369676e696e672043657274696669636174696f6e20417574686f72697479301e170d3230313032393138333233385a170d3236313032343137333934315a3056310b300906035504061302555331133011060355040a0c0a4170706c6520496e632e31173015060355040b0c0e4170706c6520536f6674776172653119301706035504030c10536f667477617265205369676e696e6730820122300d06092a864886f70d01010105000382010f003082010a0282010100bf30b874984fae060ba4946e31546d09d13ca3b03910a9d0e6aa60225dd3e484a240419064c6603d9161da52a845279e2c64cbe41ea8240a523ab3d3ec164178c19ed106e678256308f3dfca41e61dfe35e9515c13158be9d19d717bd1c9aa4b9e99da8fc029b82f906fa4bb658f806ad73d686de478c2a5122ff832e97ec95d5c8c3e16201bd75e9d1b862d08f7bc19a44d0e41a44adb6b1a80455004a94c8d1507ea6a27bdbb889e3c3fb2523997e3b7c8eb5452988a2f235665e5e92ad951b423fa04ddf7eba0dfd59af25e08f15f87f0b1476c75b1b18cd113e37ac1ec624174a68334f1f95a7464393f596ecf2cc06083293ce7de4f5f0df393395f308d0203010001a382015b30820157300c0603551d130101ff04023000301f0603551d230418301680148e69a6c477424e04a556429c511f86dad2208f093081960603551d2004818e30818b30818806092a864886f763640501307b307906082b06010505070202306d0c6b5468697320636572746966696361746520697320746f2062652075736564206578636c75736976656c7920666f722066756e6374696f6e7320696e7465726e616c20746f204170706c652050726f647563747320616e642f6f72204170706c652070726f6365737365732e30160603551d250101ff040c300a06082b0601050507030330350603551d1f042e302c302aa028a0268624687474703a2f2f63726c2e6170706c652e636f6d2f636f64657369676e696e672e63726c301d0603551d0e04160414c6ed3e4afb2ee83f13d5a015b35dd9e7b3f76835300e0603551d0f0101ff040403020780300f06092a864886f76364061604020500300d06092a864886f70d01010505000382010100899da80e80363fe70166ba738223739b9dabcb5a5ec2304f9025609a493104095236b8c66e4a66573f55ace6f5e4d275f75bcf6583fb28f99569104ac9a9c29cfe8b20208a997e9b62419a9fa687ba48f671b0958c2402083f3eb916f03ef8fe67fef6d89d3abe90c102d049bf9bcd1a111900053a80154d7d2ce38d7dc48ca05b64b0ce106f5c35b95e164fcbf21d4ed7a3dad37da2fb1880e05f37da2411451eb386f2a2d8d811e14c34949695c851a1085833606fbcbdcf8c5633754812e4e66b4d98eb543135f039486bc0cf55eaa8784ec2ebdf586fc75117d5d85541bc6955dca3b401f4df34a34cda82998042da07328b37bbcae1e7dcef35a17256d1308204bb308203a3a003020102020102300d06092a864886f70d01010505003062310b300906035504061302555331133011060355040a130a4170706c6520496e632e31263024060355040b131d4170706c652043657274696669636174696f6e20417574686f72697479311630140603550403130d4170706c6520526f6f74204341301e170d3036303432353231343033365a170d3335303230393231343033365a3062310b300906035504061302555331133011060355040a130a4170706c6520496e632e31263024060355040b131d4170706c652043657274696669636174696f6e20417574686f72697479311630140603550403130d4170706c6520526f6f7420434130820122300d06092a864886f70d01010105000382010f003082010a0282010100e491a9091f91db1e4750eb05ed5e79842deb36a2574c55ec8b1989def94b6cf507ab223002e8183ef85009d37f41a898f9d1ca669c246b11d0a3bbe41b2ac31f959e7a0ca4478b5bd4163733cbc40f4dce1469d1c91972f55d0ed57f5f9bf22503ba558f4d5d0df1643523154b15591db394f7f69c9ecf50bac15850678f08b420f7cbac2c206f70b63f01308cb743cf0f9d3df32b49281ac8feceb5b90ed95e1cd6cb3db53aadf40f0e00920bb121162e74d53c0ddb6216aba37192475355c1af2f41b3f8fbe370cde6a34c457e1f4c6b50964189c474620b10834187338a81b13058ec5a04328c68b38f1dde6573ff675e65bc49d8769f331465a17794c92d0203010001a382017a30820176300e0603551d0f0101ff040403020106300f0603551d130101ff040530030101ff301d0603551d0e041604142bd06947947609fef46b8d2e40a6f7474d7f085e301f0603551d230418301680142bd06947947609fef46b8d2e40a6f7474d7f085e308201110603551d2004820108308201043082010006092a864886f7636405013081f2302a06082b06010505070201161e68747470733a2f2f7777772e6170706c652e636f6d2f6170706c6563612f3081c306082b060105050702023081b61a81b352656c69616e6365206f6e207468697320636572746966696361746520627920616e7920706172747920617373756d657320616363657074616e6365206f6620746865207468656e206170706c696361626c65207374616e64617264207465726d7320616e6420636f6e646974696f6e73206f66207573652c20636572746966696361746520706f6c69637920616e642063657274696669636174696f6e2070726163746963652073746174656d656e74732e300d06092a864886f70d010105050003820101005c36994c2d78b7ed8c9bdcf3779bf276d277304fc11f8583851b993d4737f2a99b408e2cd4b19012d8bef4739beed2640fcb794f34d8a23ef978ff6bc807ec7d39838b5320d338c4b1bf9a4f0a6bff2bfc59a705097c174056111e74d3b78b233b47a3d56f24e2ebd1b770df0f45e127caf16d78ede7b51717a8dc7e2235ca25d5d90fd66bd4a2242311f7a1ac8f738160c61b5b092f92b2f84448f060389e15f53d2667208a336af70d82cfdeeba32ff9536a5b64c0633377f73a072c56ebda0f210edaba73194fb5d9367fc18755d9a799b93242fbd8d5719e7ea152b71bbd934224122ac70f1db64d9c5e63c84b801750aa8ad5dae4fcd0090737b07575213182038f3082038b02010130818b307f310b300906035504061302555331133011060355040a0c0a4170706c6520496e632e31263024060355040b0c1d4170706c652043657274696669636174696f6e20417574686f726974793133303106035504030c2a4170706c6520436f6465205369676e696e672043657274696669636174696f6e20417574686f72697479020864efeafec239e8a5300d06096086480165030402010500a08201d4301806092a864886f70d010903310b06092a864886f70d010701301c06092a864886f70d010905310f170d3235303830333032333535375a302f06092a864886f70d010904312204209ecb77233066ac0d69642590b1dadbac63d742e750d6139c1222e6efd0c93caf303c06092a864886f763640902312f302d060960864801650304020104209ecb77233066ac0d69642590b1dadbac63d742e750d6139c1222e6efd0c93caf3082012906092a864886f7636409013182011a048201163c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e0a3c21444f435459504520706c697374205055424c494320222d2f2f4170706c652f2f44544420504c49535420312e302f2f454e222022687474703a2f2f7777772e6170706c652e636f6d2f445444732f50726f70657274794c6973742d312e302e647464223e0a3c706c6973742076657273696f6e3d22312e30223e0a3c646963743e0a093c6b65793e63646861736865733c2f6b65793e0a093c61727261793e0a09093c646174613e0a09096e737433497a426d724131705a43575173647262724750585175633d0a09093c2f646174613e0a093c2f61727261793e0a3c2f646963743e0a3c2f706c6973743e0a300d06092a864886f70d01010b0500048201002b35e88d85add9601b167561bc8127df430d0d413f2b669d4cd394d849c99c15d5f98a257bec6b86c30b744888cdf2e8a77b623dcbbfee1ff24970d4d15210a6cbf71da4bfda375d9e0a1260cbf9e5fd7a1609bdf25f5a7e099eefebe89a784ba54db6347ca21e829ed7166fef94c6123561bd423366003b6c3a34dbe224337a1a6349c7bb050e00a792c6aea520b9a4905c3035efd3bd40abdd997b220efffc3974d0d88af0c5c0aa33b929ddd161ea0d62f6c64ec33f5b5bae9f65eb0b5eb1c0388762ada488954bb992947c33bd8e2b9f146f8b3acf5d3d2b83a7f250cd48b7d9de889483053eaf5e8106ef828b1bfccec3840d08c6771da4ecfa7232e0ff000000000000
+fx.apple.info.all.default-designated-lwcr.dict=2
+fx.apple.info.all.default-designated-lwcr.signing-identifier=com.apple.ls
+fx.apple.info.all.default-designated-lwcr.validation-category.num=1
+fx.apple.info.all.designated-requirement.req=0 identifier "com.apple.ls" and anchor apple
+fx.apple.info.all.digest-algorithm.num=2
+fx.apple.info.all.digest-algorithms.array=1 : 2
+fx.apple.info.all.flags.num=0
+fx.apple.info.all.format=Mach-O universal (x86_64 arm64e)
+fx.apple.info.all.identifier=com.apple.ls
+fx.apple.info.all.main-executable.url=apple
+fx.apple.info.all.platform-identifier.num=26
+fx.apple.info.all.requirement-data.len=60 hex=fade0c010000003c000000010000000300000014fade0c00000000280000000100000006000000020000000c636f6d2e6170706c652e6c7300000003
+fx.apple.info.all.requirements=designated => identifier "com.apple.ls" and anchor apple
+
+fx.apple.info.all.source=embedded
+fx.apple.info.all.trust.trust=1
+fx.apple.info.all.unique.len=20 hex=9ecb77233066ac0d69642590b1dadbac63d742e7
+fx.apple.valid=-2147409622
+fx.apple.valid.basic=-2147409622
+fx.apple.valid.allarch=-2147409622
+fx.apple.validerr=-2147409622 err=-2147409622
+fx.apple.dr=0 has=1
+fx.apple.dr.string=0 identifier "com.apple.ls" and anchor apple
+fx.apple.dr.copyst=0
+fx.apple.dr.data.len=40 hex=fade0c00000000280000000100000006000000020000000c636f6d2e6170706c652e6c7300000003
+fx.apple.dr.rt=0
+fx.apple.dr.rt.string=0 identifier "com.apple.ls" and anchor apple
+fx.text.create=0 has=1
+fx.text.path=0 path.url=text
+fx.text.info.none=0
+fx.text.info.none.info.count=1
+fx.text.info.none.dict=1
+fx.text.info.none.main-executable.url=text
+fx.text.info.signing=0
+fx.text.info.signing.info.count=1
+fx.text.info.signing.dict=1
+fx.text.info.signing.main-executable.url=text
+fx.text.info.req=0
+fx.text.info.req.info.count=1
+fx.text.info.req.dict=1
+fx.text.info.req.main-executable.url=text
+fx.text.info.dyn=0
+fx.text.info.dyn.info.count=1
+fx.text.info.dyn.dict=1
+fx.text.info.dyn.main-executable.url=text
+fx.text.info.content=0
+fx.text.info.content.info.count=1
+fx.text.info.content.dict=1
+fx.text.info.content.main-executable.url=text
+fx.text.info.all=0
+fx.text.info.all.info.count=1
+fx.text.info.all.dict=1
+fx.text.info.all.main-executable.url=text
+fx.text.valid=-67062
+fx.text.valid.basic=-67062
+fx.text.valid.allarch=-67062
+fx.text.validerr=-67062 err=-67062
+fx.text.dr=-67062 has=0
+req.ident=0 has=1 err=0
+req.ident.string=0 identifier "com.example.B27"
+req.ident.copyst=0
+req.ident.data.len=36 hex=fade0c000000002400000001000000020000000f636f6d2e6578616d706c652e42323700
+req.ident.rt=0
+req.ident.rt.string=0 identifier "com.example.B27"
+req.ident.rt.copyst=0
+req.ident.rt.same=1
+req.ident-adhoc=-67052 has=0 err=-67052
+req.ident-adhoc.errinfo=(none)
+req.cdhash=0 has=1 err=0
+req.cdhash.string=0 cdhash H"0123456789abcdef0123456789abcdef01234567"
+req.cdhash.copyst=0
+req.cdhash.data.len=40 hex=fade0c00000000280000000100000008000000140123456789abcdef0123456789abcdef01234567
+req.cdhash.rt=0
+req.cdhash.rt.string=0 cdhash H"0123456789abcdef0123456789abcdef01234567"
+req.cdhash.rt.copyst=0
+req.cdhash.rt.same=1
+req.ident-cdhash=0 has=1 err=0
+req.ident-cdhash.string=0 identifier "com.example.B27" and cdhash H"0123456789abcdef0123456789abcdef01234567"
+req.ident-cdhash.copyst=0
+req.ident-cdhash.data.len=68 hex=fade0c00000000440000000100000006000000020000000f636f6d2e6578616d706c652e4232370000000008000000140123456789abcdef0123456789abcdef01234567
+req.ident-cdhash.rt=0
+req.ident-cdhash.rt.string=0 identifier "com.example.B27" and cdhash H"0123456789abcdef0123456789abcdef01234567"
+req.ident-cdhash.rt.copyst=0
+req.ident-cdhash.rt.same=1
+req.team=-67052 has=0 err=-67052
+req.team.errinfo=(none)
+req.anchor-apple=0 has=1 err=0
+req.anchor-apple.string=0 anchor apple and identifier "com.example.B27"
+req.anchor-apple.copyst=0
+req.anchor-apple.data.len=44 hex=fade0c000000002c000000010000000600000003000000020000000f636f6d2e6578616d706c652e42323700
+req.anchor-apple.rt=0
+req.anchor-apple.rt.string=0 anchor apple and identifier "com.example.B27"
+req.anchor-apple.rt.copyst=0
+req.anchor-apple.rt.same=1
+req.anchor-generic=0 has=1 err=0
+req.anchor-generic.string=0 anchor apple generic and identifier "com.example.B27"
+req.anchor-generic.copyst=0
+req.anchor-generic.data.len=44 hex=fade0c000000002c00000001000000060000000f000000020000000f636f6d2e6578616d706c652e42323700
+req.anchor-generic.rt=0
+req.anchor-generic.rt.string=0 anchor apple generic and identifier "com.example.B27"
+req.anchor-generic.rt.copyst=0
+req.anchor-generic.rt.same=1
+req.anchor-trusted=-67052 has=0 err=-67052
+req.anchor-trusted.errinfo=(none)
+req.designated=-67052 has=0 err=-67052
+req.designated.errinfo=(none)
+req.cert=0 has=1 err=0
+req.cert.string=0 certificate leaf[field.] = ABCDE12345
+req.cert.copyst=0
+req.cert.data.len=44 hex=fade0c000000002c000000010000000e0000000000000000000000010000000a414243444531323334350000
+req.cert.rt=0
+req.cert.rt.string=0 certificate leaf[field.] = ABCDE12345
+req.cert.rt.copyst=0
+req.cert.rt.same=1
+req.cert1=0 has=1 err=0
+req.cert1.string=0 certificate 1[field.] = ABCDE12345 and certificate leaf[field.] = x
+req.cert1.copyst=0
+req.cert1.data.len=72 hex=fade0c000000004800000001000000060000000e0000000100000000000000010000000a4142434445313233343500000000000e0000000000000000000000010000000178000000
+req.cert1.rt=0
+req.cert1.rt.string=0 certificate 1[field.] = ABCDE12345 and certificate leaf[field.] = x
+req.cert1.rt.copyst=0
+req.cert1.rt.same=1
+req.ent=-67052 has=0 err=-67052
+req.ent.errinfo=(none)
+req.ent-val=-67052 has=0 err=-67052
+req.ent-val.errinfo=(none)
+req.ent-str=-67052 has=0 err=-67052
+req.ent-str.errinfo=(none)
+req.info=-67052 has=0 err=-67052
+req.info.errinfo=(none)
+req.platform=-67052 has=0 err=-67052
+req.platform.errinfo=(none)
+req.binary=-67052 has=0 err=-67052
+req.binary.errinfo=(none)
+req.not=-67052 has=0 err=-67052
+req.not.errinfo=(none)
+req.or=0 has=1 err=0
+req.or.string=0 (identifier "com.example.B27" or identifier other) and cdhash H"0123456789abcdef0123456789abcdef01234567"
+req.or.copyst=0
+req.or.data.len=88 hex=fade0c0000000058000000010000000600000007000000020000000f636f6d2e6578616d706c652e4232370000000002000000056f7468657200000000000008000000140123456789abcdef0123456789abcdef01234567
+req.or.rt=0
+req.or.rt.string=0 (identifier "com.example.B27" or identifier other) and cdhash H"0123456789abcdef0123456789abcdef01234567"
+req.or.rt.copyst=0
+req.or.rt.same=1
+req.true=0 has=1 err=0
+req.true.string=0 always
+req.true.copyst=0
+req.true.data.len=16 hex=fade0c00000000100000000100000001
+req.true.rt=0
+req.true.rt.string=0 always
+req.true.rt.copyst=0
+req.true.rt.same=1
+req.false=0 has=1 err=0
+req.false.string=0 never
+req.false.copyst=0
+req.false.data.len=16 hex=fade0c00000000100000000100000000
+req.false.rt=0
+req.false.rt.string=0 never
+req.false.rt.copyst=0
+req.false.rt.same=1
+req.bang=0 has=1 err=0
+req.bang.string=0 ! identifier "com.example.B27"
+req.bang.copyst=0
+req.bang.data.len=40 hex=fade0c00000000280000000100000009000000020000000f636f6d2e6578616d706c652e42323700
+req.bang.rt=0
+req.bang.rt.string=0 ! identifier "com.example.B27"
+req.bang.rt.copyst=0
+req.bang.rt.same=1
+req.cert-exists=0 has=1 err=0
+req.cert-exists.string=0 certificate leaf[field.] /* exists */
+req.cert-exists.copyst=0
+req.cert-exists.data.len=28 hex=fade0c000000001c000000010000000e000000000000000000000000
+req.cert-exists.rt=0
+req.cert-exists.rt.string=0 certificate leaf[field.] /* exists */
+req.cert-exists.rt.copyst=0
+req.cert-exists.rt.same=1
+req.cert-subject=0 has=1 err=0
+req.cert-subject.string=0 certificate leaf[subject.CN] = x
+req.cert-subject.copyst=0
+req.cert-subject.data.len=48 hex=fade0c0000000030000000010000000b000000000000000a7375626a6563742e434e0000000000010000000178000000
+req.cert-subject.rt=0
+req.cert-subject.rt.string=0 certificate leaf[subject.CN] = x
+req.cert-subject.rt.copyst=0
+req.cert-subject.rt.same=1
+req.anchor-alone=0 has=1 err=0
+req.anchor-alone.string=0 anchor apple
+req.anchor-alone.copyst=0
+req.anchor-alone.data.len=16 hex=fade0c00000000100000000100000003
+req.anchor-alone.rt=0
+req.anchor-alone.rt.string=0 anchor apple
+req.anchor-alone.rt.copyst=0
+req.anchor-alone.rt.same=1
+req.empty=-67052 has=0 err=-67052
+req.empty.errinfo=(none)
+req.junk=-67052 has=0 err=-67052
+req.junk.errinfo=(none)
+req.short=-67052 has=0 err=-67052
+req.short.errinfo=(none)
+req.badnum=-67052 has=0 err=-67052
+req.badnum.errinfo=(none)
+req.trailing=-67052 has=0 err=-67052
+req.trailing.errinfo=(none)
+req.badhex=-67052 has=0 err=-67052
+req.badhex.errinfo=(none)
+req.oddhex=-67052 has=0 err=-67052
+req.oddhex.errinfo=(none)
+req.badanchor=-67052 has=0 err=-67052
+req.badanchor.errinfo=(none)
+req.paren=-67052 has=0 err=-67052
+req.paren.errinfo=(none)
+req.data.junk=-67052
+req.data.empty=-67052
+task.typeid=1 code.typeid=1 static.typeid=1 req.typeid=1
+task.typeid.distinct=111
+task.self=1
+task.self.ent.com.apple.security.get-task-allow.err=0 task.self.ent.com.apple.security.get-task-allow.bool=1
+task.self.ent.com.apple.security.app-sandbox.err=0 task.self.ent.com.apple.security.app-sandbox=(null)
+task.self.ent.com.example.B27.string.err=0 task.self.ent.com.example.B27.string=(null)
+task.self.ent.com.example.B27.number.err=0 task.self.ent.com.example.B27.number=(null)
+task.self.ent.com.example.B27.boolfalse.err=0 task.self.ent.com.example.B27.boolfalse=(null)
+task.self.ent.com.apple.security.cs.debugger.err=0 task.self.ent.com.apple.security.cs.debugger=(null)
+task.self.ent.com.example.absent.err=0 task.self.ent.com.example.absent=(null)
+task.self.signingid=com.example.B27-probe err=0
+task.self.team=(null) err=0
+task.self.values.err=0 task.self.dict=1
+task.self.com.apple.security.get-task-allow.bool=1
+task.token.pidmatch=1
+task.audit=1
+task.audit.ent.com.apple.security.get-task-allow.err=0 task.audit.ent.com.apple.security.get-task-allow.bool=1
+task.audit.ent.com.apple.security.app-sandbox.err=0 task.audit.ent.com.apple.security.app-sandbox=(null)
+task.audit.ent.com.example.B27.string.err=0 task.audit.ent.com.example.B27.string=(null)
+task.audit.ent.com.example.B27.number.err=0 task.audit.ent.com.example.B27.number=(null)
+task.audit.ent.com.example.B27.boolfalse.err=0 task.audit.ent.com.example.B27.boolfalse=(null)
+task.audit.ent.com.apple.security.cs.debugger.err=0 task.audit.ent.com.apple.security.cs.debugger=(null)
+task.audit.ent.com.example.absent.err=0 task.audit.ent.com.example.absent=(null)
+task.audit.signingid=com.example.B27-probe err=0
+task.audit.team=(null) err=0
+task.audit.values.err=0 task.audit.dict=1
+task.audit.com.apple.security.get-task-allow.bool=1
+task.zero=1
+task.zero.ent=(null) err=3
+code.bypid=0 has=1
+code.bypid.getstatus=0 status.present=1 valid=0
+code.bypid.host=0 has=1
+code.bytoken=0 has=1
+code.badpid=0 has=1
+code.self=0 getstatus=0 status.present=1
+code.self.pathfromcode=0 path.url=B27-probe
+code.self.infofromcode=0
+code.self.info.info.count=20
+code.self.info.dict=20
+code.self.info.ValidationCategory.num=10
+code.self.info.cdhashes.array=1 : [f1632ba9e52ad1271b9514bedee1169539b065e0]
+code.self.info.cdhashes-full.dict=1
+code.self.info.cdhashes-full.num2.len=32 hex=f1632ba9e52ad1271b9514bedee1169539b065e0ad4897da7c3e10f34e94718e
+code.self.info.cms.len=0 hex=
+code.self.info.default-designated-lwcr.dict=1
+code.self.info.default-designated-lwcr.cdhash.dict=1
+code.self.info.default-designated-lwcr.cdhash.$in.array=1 : [f1632ba9e52ad1271b9514bedee1169539b065e0]
+code.self.info.designated-requirement.req=0 cdhash H"f1632ba9e52ad1271b9514bedee1169539b065e0"
+code.self.info.digest-algorithm.num=2
+code.self.info.digest-algorithms.array=1 : 2
+code.self.info.entitlements.len=243 hex=fade7171000000f33c3f786d6c2076657273696f6e3d22312e302220656e636f64696e673d225554462d38223f3e3c21444f435459504520706c697374205055424c494320222d2f2f4170706c652f2f44544420504c49535420312e302f2f454e22202268747470733a2f2f7777772e6170706c652e636f6d2f445444732f50726f70657274794c6973742d312e302e647464223e3c706c6973742076657273696f6e3d22312e30223e3c646963743e3c6b65793e636f6d2e6170706c652e73656375726974792e6765742d7461736b2d616c6c6f773c2f6b65793e3c747275652f3e3c2f646963743e3c2f706c6973743e00
+code.self.info.entitlements-dict.dict=1
+code.self.info.entitlements-dict.com.apple.security.get-task-allow.bool=1
+code.self.info.flags.num=2
+code.self.info.format=Mach-O thin (arm64)
+code.self.info.identifier=com.example.B27-probe
+code.self.info.implicit-requirement.req=0 cdhash H"f1632ba9e52ad1271b9514bedee1169539b065e0"
+code.self.info.main-executable.url=B27-probe
+code.self.info.requirement-data.len=12 hex=fade0c010000000c00000000
+code.self.info.requirements=
+code.self.info.source=embedded
+code.self.info.status.present=1
+code.self.info.unique.len=20 hex=f1632ba9e52ad1271b9514bedee1169539b065e0
+code.self.drfromcode=0
+code.self.dr.string=0 cdhash H"f1632ba9e52ad1271b9514bedee1169539b065e0"
+code.self.host=0 has=1
+code.nullpath=-67071
+code.self.nullout=-67069
+code.valid.null=-67071
+code.staticvalid.null=-67071
+code.info.null=-67071
+static.create.null=-4960
+valid.req0.create=0 st=0 err=0
+valid.req1.create=0 st=-67050 err=-67050
+valid.req2.create=0 st=-67050 err=-67050
+valid.req3.create=-67052 st=0 err=0
+valid.depth.flags3.st=0
+valid.depth.flags1f.st=0
+guest.pid-self=0 has=1
+guest.pid-self.static=0
+guest.pid-self.path=0 path.url=B27-probe
+guest.pid-self.ident=0 com.example.B27-probe
+guest.pid-missing=100003 has=0
+guest.pid-string=-67067 has=0
+guest.canonical-self=-67067 has=0
+guest.canonical-missing=-67067 has=0
+guest.canonical-string=-67067 has=0
+guest.empty=0 has=1
+guest.empty.static=0
+guest.empty.path=0 path.url=mach_kernel
+guest.empty.ident=0 (null)
+guest.bogus=-67067 has=0
+guest.host-self-pid=-67065 has=0
+guest.audit-self=0 has=1
+guest.audit-self.static=0
+guest.audit-self.path=0 path.url=B27-probe
+guest.audit-self.ident=0 com.example.B27-probe
+B27-probe done

@@ -4,7 +4,7 @@ set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH= cd -- "$HERE/../.." && pwd)
 EDEN_TOP=$ROOT/..
-[ -d "$EDEN_TOP/build" ] || EDEN_TOP=$ROOT/../..
+[ -d "$EDEN_TOP/coord" ] || EDEN_TOP=$ROOT/../..
 BUILD=$(CDPATH= cd -- "$EDEN_TOP/build" && pwd -P)
 COORD=$(CDPATH= cd -- "$EDEN_TOP/coord" && pwd -P)
 SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk

@@ -19,7 +19,6 @@
 #define ERR_UNSUPPORTED_FORMAT -25256
 #define ITEM_MAGIC 0x5ec00021u
 #define KC_MAGIC 0x5ec00022u
-#define TASK_MAGIC 0x5ec00023u
 
 typedef struct __SecKeychainItem *SecKeychainItemRef;
 typedef struct __SecKeychain *SecKeychainRef;
@@ -41,12 +40,7 @@ struct __SecKeychain {
     bool locked;
 };
 
-struct __SecTask {
-    SecRuntimeBase base;
-    uint32_t magic;
-};
-
-static CFTypeID itemTypeID = 0, kcTypeID = 0, taskTypeID = 0;
+static CFTypeID itemTypeID = 0, kcTypeID = 0;
 static pthread_once_t typesOnce = PTHREAD_ONCE_INIT;
 static bool uiAllowed = true;
 
@@ -61,16 +55,13 @@ static void kc_finalize(CFTypeRef cf) {
 static void register_types(void) {
     static const SecRuntimeClass itemClass = {0, "SecKeychainItem", NULL, NULL, item_finalize, NULL, NULL, NULL, NULL, NULL, NULL, 0};
     static const SecRuntimeClass kcClass = {0, "SecKeychain", NULL, NULL, kc_finalize, NULL, NULL, NULL, NULL, NULL, NULL, 0};
-    static const SecRuntimeClass taskClass = {0, "SecTask", NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, 0};
     itemTypeID = _CFRuntimeRegisterClass(&itemClass);
     kcTypeID = _CFRuntimeRegisterClass(&kcClass);
-    taskTypeID = _CFRuntimeRegisterClass(&taskClass);
 }
 static void ensure_types(void) { pthread_once(&typesOnce, register_types); }
 
 CFTypeID SecKeychainItemGetTypeID(void) { ensure_types(); return itemTypeID; }
 CFTypeID SecKeychainGetTypeID(void) { ensure_types(); return kcTypeID; }
-CFTypeID SecTaskGetTypeID(void) { ensure_types(); return taskTypeID; }
 
 static SecKeychainItemRef item_new_from_dict(CFDictionaryRef dict) {
     ensure_types();
@@ -687,23 +678,6 @@ OSStatus SecItemExport(CFTypeRef query, CFDataRef *data, uint32_t a3, void *a4) 
 
 SecIdentityRef SecIdentityCopyPreferred(CFStringRef name, CFArrayRef keyUsage, CFArrayRef validIssuers) {
     (void)name; (void)keyUsage; (void)validIssuers;
-    return NULL;
-}
-
-SecTaskRef SecTaskCreateFromSelf(CFAllocatorRef allocator) {
-    (void)allocator;
-    ensure_types();
-    SecTaskRef t = (SecTaskRef)_CFRuntimeCreateInstance(kCFAllocatorDefault, taskTypeID, sizeof(struct __SecTask) - sizeof(SecRuntimeBase), NULL);
-    if (t) t->magic = TASK_MAGIC;
-    return t;
-}
-
-CFTypeRef SecTaskCopyValueForEntitlement(SecTaskRef task, CFStringRef entitlement, CFErrorRef *error) {
-    if (error) *error = NULL;
-    if (!task || !entitlement || ((struct __SecTask *)task)->magic != TASK_MAGIC) {
-        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
-        return NULL;
-    }
     return NULL;
 }
 
