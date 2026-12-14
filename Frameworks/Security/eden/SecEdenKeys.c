@@ -37,6 +37,7 @@ struct __SecKey {
     uint8_t *ecY;
     CFIndex ecCoordLen;
     uint8_t *ecPriv;
+    bool permanent;
 };
 
 struct __SecIdentity {
@@ -95,6 +96,7 @@ static SecKeyRef key_new(void) {
 static SecKeyRef key_copy_public_inner(struct __SecKey *src) {
     SecKeyRef k = key_new();
     if (!k) return NULL;
+    k->permanent = src->permanent;
     if (src->kind == 1 && src->n && src->e) {
         k->kind = 1;
         k->n = dupb(src->n, src->nLen); k->nLen = src->nLen;
@@ -119,6 +121,7 @@ SecKeyRef sec_key_create_from_cert(SecCertificateRef cert) {
     if (!cert) return NULL;
     SecKeyRef k = key_new();
     if (!k) return NULL;
+    k->permanent = true;
     if (cert->spkiType == 1 && cert->rsaN && cert->rsaE) {
         k->kind = 1;
         k->n = dupb(cert->rsaN, cert->rsaNLen); k->nLen = cert->rsaNLen;
@@ -514,29 +517,37 @@ SecKeyRef SecKeyCreateWithData(CFDataRef keyData, CFDictionaryRef attributes, CF
         if (!k) k = parse_pkcs8(data, len);
     }
     if (!k && len > 0 && data[0] == 0x04) {
-        CFIndex coord = (len - 1) / 2;
-        int curve = ec_curve_for_coord(coord);
-        if (curve && len == 1 + 2 * coord) {
-            k = key_new();
-            if (k) {
-                struct __SecKey *kk = (struct __SecKey *)k;
-                kk->kind = 2; kk->ecCurve = curve; kk->ecCoordLen = coord;
-                kk->ecX = dupb(data + 1, coord);
-                kk->ecY = dupb(data + 1 + coord, coord);
-                if (len == 1 + 3 * coord && wantPriv) { }
-                if (!kk->ecX || !kk->ecY) { CFRelease(k); k = NULL; }
-            }
-        } else {
-            int curve3 = ec_curve_for_coord((len - 1) / 3);
-            if (curve3 && len == 1 + 3 * curve3) {
+        static const CFIndex coords[3] = {32, 48, 66};
+        if (wantPriv) {
+            for (int ci = 0; ci < 3 && !k; ci++) {
+                CFIndex c = coords[ci];
+                if (len != 1 + 3 * c) continue;
+                int curve = ec_curve_for_coord(c);
+                if (!curve) continue;
                 k = key_new();
                 if (k) {
                     struct __SecKey *kk = (struct __SecKey *)k;
-                    kk->kind = 2; kk->keyClass = 1; kk->ecCurve = curve3; kk->ecCoordLen = curve3 == SEC_EC_P256 ? 32 : curve3 == SEC_EC_P384 ? 48 : 66;
-                    kk->ecX = dupb(data + 1, kk->ecCoordLen);
-                    kk->ecY = dupb(data + 1 + kk->ecCoordLen, kk->ecCoordLen);
-                    kk->ecPriv = dupb(data + 1 + 2 * kk->ecCoordLen, kk->ecCoordLen);
+                    kk->kind = 2; kk->keyClass = 1; kk->ecCurve = curve; kk->ecCoordLen = c;
+                    kk->ecX = dupb(data + 1, c);
+                    kk->ecY = dupb(data + 1 + c, c);
+                    kk->ecPriv = dupb(data + 1 + 2 * c, c);
                     if (!kk->ecX || !kk->ecY || !kk->ecPriv) { CFRelease(k); k = NULL; }
+                }
+            }
+        }
+        if (!k) {
+            for (int ci = 0; ci < 3 && !k; ci++) {
+                CFIndex c = coords[ci];
+                if (len != 1 + 2 * c) continue;
+                int curve = ec_curve_for_coord(c);
+                if (!curve) continue;
+                k = key_new();
+                if (k) {
+                    struct __SecKey *kk = (struct __SecKey *)k;
+                    kk->kind = 2; kk->ecCurve = curve; kk->ecCoordLen = c;
+                    kk->ecX = dupb(data + 1, c);
+                    kk->ecY = dupb(data + 1 + c, c);
+                    if (!kk->ecX || !kk->ecY) { CFRelease(k); k = NULL; }
                 }
             }
         }
@@ -553,6 +564,7 @@ SecKeyRef SecKeyCreateWithData(CFDataRef keyData, CFDictionaryRef attributes, CF
         }
     }
     (void)ktype;
+    if (k) ((struct __SecKey *)k)->permanent = true;
     if (!k && error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
     return k;
 }
@@ -566,6 +578,11 @@ SecKeyRef SecKeyCreateRandomKey(CFDictionaryRef parameters, CFErrorRef *error) {
         return NULL;
     }
     long bits = dict_get_long(parameters, kSecAttrKeySizeInBits, 0);
+    bool perm = false;
+    {
+        CFTypeRef pv = parameters ? CFDictionaryGetValue(parameters, kSecAttrIsPermanent) : NULL;
+        if (pv && CFGetTypeID(pv) == CFBooleanGetTypeID() && CFBooleanGetValue(pv)) perm = true;
+    }
     if (ktype && str_has_prefix(ktype, "42")) {
         if (bits == 0) bits = 2048;
         if (bits < 512 || bits > 4096) {
@@ -575,7 +592,7 @@ SecKeyRef SecKeyCreateRandomKey(CFDictionaryRef parameters, CFErrorRef *error) {
         SecKeyRef k = key_new();
         if (!k) return NULL;
         struct __SecKey *kk = (struct __SecKey *)k;
-        kk->kind = 1; kk->keyClass = 1;
+        kk->kind = 1; kk->keyClass = 1; kk->permanent = perm;
         kk->n = malloc(bits / 8); kk->e = malloc(16); kk->d = malloc(bits / 8);
         kk->p = malloc(bits / 16 + 16); kk->q = malloc(bits / 16 + 16);
         if (!kk->n || !kk->e || !kk->d || !kk->p || !kk->q) { CFRelease(k); return NULL; }
@@ -596,7 +613,7 @@ SecKeyRef SecKeyCreateRandomKey(CFDictionaryRef parameters, CFErrorRef *error) {
         SecKeyRef k = key_new();
         if (!k) return NULL;
         struct __SecKey *kk = (struct __SecKey *)k;
-        kk->kind = 2; kk->keyClass = 1; kk->ecCurve = curve;
+        kk->kind = 2; kk->keyClass = 1; kk->permanent = perm; kk->ecCurve = curve;
         kk->ecCoordLen = sec_ec_coord_len(curve);
         kk->ecPriv = malloc(kk->ecCoordLen);
         kk->ecX = malloc(kk->ecCoordLen); kk->ecY = malloc(kk->ecCoordLen);
@@ -628,12 +645,43 @@ CFDictionaryRef SecKeyCopyAttributes(SecKeyRef key) {
         CFRelease(d);
         return NULL;
     }
-    CFDictionarySetValue(d, kSecAttrKeyClass, k->keyClass == 1 ? kSecAttrKeyClassPrivate : kSecAttrKeyClassPublic);
+    bool priv = k->keyClass == 1;
+    CFDictionarySetValue(d, kSecAttrKeyClass, priv ? kSecAttrKeyClassPrivate : kSecAttrKeyClassPublic);
     CFNumberRef bn = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongType, &bits);
     if (bn) { CFDictionarySetValue(d, kSecAttrKeySizeInBits, bn); CFDictionarySetValue(d, kSecAttrEffectiveKeySize, bn); CFRelease(bn); }
-    CFDictionarySetValue(d, kSecAttrIsPermanent, kCFBooleanFalse);
-    CFDictionarySetValue(d, kSecAttrCanSign, k->keyClass == 1 ? kCFBooleanTrue : kCFBooleanFalse);
-    CFDictionarySetValue(d, kSecAttrCanVerify, kCFBooleanTrue);
+    CFDictionarySetValue(d, kSecAttrIsPermanent, k->permanent ? kCFBooleanTrue : kCFBooleanFalse);
+    CFDictionarySetValue(d, kSecAttrIsExtractable, kCFBooleanTrue);
+    CFDictionarySetValue(d, kSecAttrIsSensitive, kCFBooleanFalse);
+    CFDictionarySetValue(d, kSecAttrCanEncrypt, priv ? kCFBooleanFalse : kCFBooleanTrue);
+    CFDictionarySetValue(d, kSecAttrCanDecrypt, (k->kind == 1 || priv) ? kCFBooleanTrue : kCFBooleanFalse);
+    CFDictionarySetValue(d, kSecAttrCanDerive, (k->kind == 2 && priv) ? kCFBooleanTrue : kCFBooleanFalse);
+    CFDictionarySetValue(d, kSecAttrCanSign, priv ? kCFBooleanTrue : kCFBooleanFalse);
+    CFDictionarySetValue(d, kSecAttrCanVerify, priv ? kCFBooleanFalse : kCFBooleanTrue);
+    CFDictionarySetValue(d, kSecAttrCanWrap, priv ? kCFBooleanFalse : kCFBooleanTrue);
+    CFDictionarySetValue(d, kSecAttrCanUnwrap, priv ? kCFBooleanTrue : kCFBooleanFalse);
+    CFDictionarySetValue(d, CFSTR("asen"), kCFBooleanFalse);
+    CFDictionarySetValue(d, CFSTR("modi"), kCFBooleanTrue);
+    CFDictionarySetValue(d, CFSTR("next"), kCFBooleanFalse);
+    CFDictionarySetValue(d, CFSTR("snrc"), kCFBooleanFalse);
+    CFDictionarySetValue(d, CFSTR("priv"), kCFBooleanTrue);
+    CFDictionarySetValue(d, CFSTR("vyrc"), kCFBooleanFalse);
+    CFDataRef ext = SecKeyCopyExternalRepresentation(key, NULL);
+    if (ext) {
+        CFDictionarySetValue(d, kSecValueData, ext);
+        int saved = k->keyClass;
+        k->keyClass = 0;
+        CFDataRef pext = SecKeyCopyExternalRepresentation(key, NULL);
+        k->keyClass = saved;
+        if (pext) {
+            uint8_t hash[20];
+            if (CC_SHA1(CFDataGetBytePtr(pext), (uint32_t)CFDataGetLength(pext), hash)) {
+                CFDataRef lbl = CFDataCreate(kCFAllocatorDefault, hash, 20);
+                if (lbl) { CFDictionarySetValue(d, kSecAttrApplicationLabel, lbl); CFRelease(lbl); }
+            }
+            CFRelease(pext);
+        }
+        CFRelease(ext);
+    }
     return d;
 }
 
