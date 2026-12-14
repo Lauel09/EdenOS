@@ -47,6 +47,10 @@ fesetexceptflag(const fexcept_t *flagp, int excepts)
 int
 feraiseexcept(int excepts)
 {
+	/* Host probe (tools/tests/C61-probe.c): raising FE_OVERFLOW or
+	 * FE_UNDERFLOW also raises FE_INEXACT on macOS arm64. */
+	if (excepts & (FE_OVERFLOW | FE_UNDERFLOW))
+		excepts |= FE_INEXACT;
 	set_fpsr(get_fpsr() | (unsigned long long)excepts);
 	return 0;
 }
@@ -172,6 +176,9 @@ feraiseexcept(int excepts)
 {
 	fexcept_t f = (fexcept_t)(excepts & FE_ALL_EXCEPT);
 
+	/* Same macOS semantics as the arm64 path above (host probe there). */
+	if (excepts & (FE_OVERFLOW | FE_UNDERFLOW))
+		f |= FE_INEXACT;
 	fesetexceptflag(&f, excepts);
 	__asm__ volatile("fwait");
 	return 0;

@@ -475,4 +475,4 @@ mh4 __invert_h4(mh4 m)
 	return r;
 }
 
-const char __Libm_version[] = "@(#) Libm-3178.0.0";
+const char __Libm_version[] = "@(#) Libm-3307.0.1 Aug  2 2025 19:08:37";
