@@ -31,11 +31,13 @@
 #include <libkern/OSAtomic.h>
 #include <uuid/uuid.h>
 #include <mach-o/dyld_images.h>
+#include <crt_externs.h>
 
 #include <vector>
 #include <algorithm>
 
 #include "AllImages.h"
+#include "APIs.h"
 #include "libdyldEntryVector.h"
 #include "Logging.h"
 #include "Loading.h"
@@ -977,11 +979,16 @@ const char* AllImages::imagePath(const closure::Image* image) const
 }
 
 dyld_platform_t AllImages::platform() const {
-    if (oldAllImageInfo()->version >= 16) { return (dyld_platform_t)oldAllImageInfo()->platform; }
+    // The old all-image-info pointer is only set when a loader initialized this instance.
+    if (oldAllImageInfo() != nullptr && oldAllImageInfo()->version >= 16) { return (dyld_platform_t)oldAllImageInfo()->platform; }
 
-    __block dyld_platform_t result;
     // FIXME: Remove this once we only care about version 16 or greater all image infos
-    dyld_get_image_versions(mainExecutable(), ^(dyld_platform_t platform, uint32_t sdk_version, uint32_t min_version) {
+    // Under dyld2 there are no program vars, so derive the platform from the executable header only
+    // (dyld_get_image_versions() consults dyld_get_active_platform(), which would recurse into here).
+    if (!hasProgramVars())
+        return dyld_get_platform_of_image((const struct mach_header*)_NSGetMachExecuteHeader());
+    __block dyld_platform_t result = 0;
+    ::dyld_get_image_versions(mainExecutable(), ^(dyld_platform_t platform, uint32_t sdk_version, uint32_t min_version) {
         result = platform;
     });
     return result;

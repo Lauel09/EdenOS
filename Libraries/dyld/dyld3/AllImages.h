@@ -91,6 +91,7 @@ public:
 
     bool                        hasInsertedOrInterposingLibraries() const;
     bool                        isRestricted() const;
+    bool                        hasProgramVars() const { return _programVars != nullptr; }
     const MachOLoaded*          mainExecutable() const;
     const closure::Image*       mainExecutableImage() const;
     const void*                 cacheLoadAddress() const { return _dyldCacheAddress; }
