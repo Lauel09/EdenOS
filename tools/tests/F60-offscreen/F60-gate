@@ -1,0 +1,36 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+probe=/usr/local/bin/f60-probe
+gold=/usr/local/share/f60-golden.txt
+act=/tmp/f60-act.$$
+raw=/tmp/f60-raw.$$
+trap 'rm -f "$act" "$raw" /tmp/f60-d*.$$' EXIT INT TERM
+if [ ! -x "$probe" ] || [ ! -f "$gold" ]; then
+    echo "F60-GATE FAIL missing probe or golden"
+    exit 1
+fi
+for v in 1 2 3 4 5 6 7 8; do
+    b=/usr/local/bin/f60-diag-v$v
+    [ -x "$b" ] || continue
+    "$b" > /tmp/f60-d$v.$$ 2>&1
+    rc=$?
+    echo "F60-DIAG v$v rc=$rc out=$(awk '{printf "%s;", $0}' /tmp/f60-d$v.$$)"
+done
+"$probe" > "$raw" 2>&1
+grep '^F60' "$raw" > "$act" || true
+awk '!/^F60/ && NR <= 8' "$raw"
+echo "F60-DIAG lines=$(wc -l < "$act" | tr -d ' ') last=$(awk 'END{print}' "$act")"
+awk -v act="$act" '
+BEGIN { while ((getline l < act) > 0) A[++n] = l }
+{ G[++m] = $0 }
+END {
+    bad = 0; var = 0
+    if (m != n) { printf "F60-GATE FAIL linecount host=%d guest=%d\n", m, n; bad = 1 }
+    for (i = 1; i <= m && i <= n; i++) {
+        if (G[i] == A[i]) continue
+        printf "F60-GATE DIFF host=[%s] guest=[%s]\n", G[i], A[i]
+        bad = 1
+    }
+    if (bad) { print "F60-GATE FAIL"; exit 1 }
+    printf "F60-GATE PASS variants=%d checks=%d\n", var, m
+}' "$gold"

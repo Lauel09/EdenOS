@@ -10,6 +10,7 @@ HEADERS= \
 	IOSurface.h \
 	IOSurfaceAPI.h \
 	IOSurfaceBase.h \
+	IOSurfaceObjC.h \
 	IOSurfaceRef.h \
 	IOSurfaceTypes.h
 

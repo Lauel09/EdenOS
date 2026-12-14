@@ -347,4 +347,13 @@ size_t IOSurfaceGetSizeOfPlane(IOSurfaceRef buffer, size_t planeIndex);
 size_t IOSurfaceGetHTPCPredictionSelectorOfPlane(IOSurfaceRef buffer, size_t planeIndex);
 size_t IOSurfaceGetHTPCVerticalHeaderGroupingModeOfPlane(IOSurfaceRef buffer, size_t planeIndex);
 CFTypeRef IOSurfaceCopyGPUPolicies(IOSurfaceRef buffer);
+/* F44: host-probed SPI (machOS 26, fork-isolated probes 2026-12-14) */
+kern_return_t IOSurfaceLockPlane(IOSurfaceRef buffer, size_t planeIndex, IOSurfaceLockOptions options, uint32_t *seed);
+kern_return_t IOSurfaceUnlockPlane(IOSurfaceRef buffer, size_t planeIndex, IOSurfaceLockOptions options, uint32_t *seed);
+uint32_t IOSurfaceGetSeedOfPlane(IOSurfaceRef buffer, size_t planeIndex);
+uint64_t IOSurfaceGetIndexedTimestamp(IOSurfaceRef buffer, uint64_t index);
+kern_return_t IOSurfaceSetIndexedTimestamp(IOSurfaceRef buffer, uint64_t index, uint64_t timestamp);
+void IOSurfaceGetExtendedPixelsOfPlane(IOSurfaceRef buffer, size_t planeIndex, uint32_t *left, uint32_t *right, uint32_t *top, uint32_t *bottom);
+kern_return_t IOSurfaceGetYCbCrMatrix(IOSurfaceRef buffer, uint64_t *outMatrix);
+kern_return_t IOSurfaceSetYCbCrMatrix(IOSurfaceRef buffer, uint64_t matrix);
 #endif

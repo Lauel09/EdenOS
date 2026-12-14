@@ -1,0 +1,99 @@
+F60 s begin=1
+F60 c b0-created=1
+F60 c b0-w=16 h=8 bpr=128 bpe=4 planes=0 fmt=BGRA
+F60 c b0-room=1 base-align=1 pl0off=0
+F60 r b0-lock=1 ctx=1 seed-l=1
+F60 r b0-unlock=1 seed-u=0 pad=49325272205eb3c3
+F60 r b0-png=cf3f1b40e490a7c34b801cffbecf7cee33684cf9994ef1e257a362eae50c826b
+F60 i b0-id-nz=1 wrap=1 same-wh=1 same-fmt=1 base-eq=1 data-eq=1
+F60 i b0-lookup0=1 lookup-huge=1
+F60 c b1-created=1
+F60 c b1-w=37 h=23 bpr=256 bpe=4 planes=0 fmt=BGRA
+F60 c b1-room=1 base-align=1 pl0off=0
+F60 r b1-lock=1 ctx=1 seed-l=1
+F60 r b1-unlock=1 seed-u=0 pad=9df3f0210ce57a37
+F60 r b1-png=21ba4100c63084e4858977494ee629959a1f639753d0787563d7efbe6cefc615
+F60 i b1-id-nz=1 wrap=1 same-wh=1 same-fmt=1 base-eq=1 data-eq=1
+F60 i b1-lookup0=1 lookup-huge=1
+F60 c b2-created=1
+F60 c b2-w=64 h=64 bpr=320 bpe=4 planes=0 fmt=BGRA
+F60 c b2-room=1 base-align=1 pl0off=0
+F60 r b2-lock=1 ctx=1 seed-l=1
+F60 r b2-unlock=1 seed-u=0 pad=49325272205eb3c3
+F60 r b2-png=e02c153fd86bf8e2727b50ac683d0d3db53198fbdcdc4465fc969674dac17fdd
+F60 i b2-id-nz=1 wrap=1 same-wh=1 same-fmt=1 base-eq=1 data-eq=1
+F60 i b2-lookup0=1 lookup-huge=1
+F60 c b3-created=1
+F60 c b3-w=1 h=1 bpr=256 bpe=4 planes=0 fmt=BGRA
+F60 c b3-room=1 base-align=1 pl0off=0
+F60 r b3-lock=1 ctx=1 seed-l=1
+F60 r b3-unlock=1 seed-u=0 pad=f29d0087c4c50f47
+F60 r b3-png=acb178672605ee2cc2d2e392f8f0fd4fdc5188b57e457bb06e5064ffe5daad7e
+F60 i b3-id-nz=1 wrap=1 same-wh=1 same-fmt=1 base-eq=1 data-eq=1
+F60 i b3-lookup0=1 lookup-huge=1
+F60 c b4-created=1
+F60 c b4-w=33 h=17 bpr=256 bpe=4 planes=0 fmt=BGRA
+F60 c b4-room=1 base-align=1 pl0off=128
+F60 r b4-lock=1 ctx=1 seed-l=1
+F60 r b4-unlock=1 seed-u=0 pad=5e4451f997575dc7
+F60 r b4-png=78d585a86900a6235f8976eb190ec3eec489bff50babc6cb740f947939c8f76a
+F60 i b4-id-nz=1 wrap=1 same-wh=1 same-fmt=1 base-eq=1 data-eq=1
+F60 i b4-lookup0=1 lookup-huge=1
+F60 c b5-created=1
+F60 c b5-w=8 h=8 bpr=128 bpe=4 planes=0 fmt=BGRA
+F60 c b5-room=1 base-align=1 pl0off=64
+F60 r b5-lock=1 ctx=1 seed-l=1
+F60 r b5-unlock=1 seed-u=0 pad=7d1a5374db3a11a3
+F60 r b5-png=5da3d4b63eec7995bba336071d5ecb0c15970cba720020126dbe5749be6416d5
+F60 i b5-id-nz=1 wrap=1 same-wh=1 same-fmt=1 base-eq=1 data-eq=1
+F60 i b5-lookup0=1 lookup-huge=1
+F60 p v0-created=1
+F60 p v0-planes=2 topw=32 toph=16 topbpr=128
+F60 p v0-pl0-w=32 h=16 bpe=1 bpr=128 off=0 sz=2048 base-rel=0 nz=1
+F60 p v0-pl1-w=16 h=8 bpe=2 bpr=128 off=16384 sz=1024 base-rel=16384 nz=1
+F60 p v0-lock=1 ctx0=1 ctx1=1
+F60 p v0-unlock=1 seed=0 png0=b6efb3e61416dab530180425b569a6cd0eefe5534237d0511dda98ce4f351a4b png1=464a2f5d77085c3cc498e4d237f2b028c543bc8a92e19ee0381c9150324941b7
+F60 p v0-wrap=1 base0-eq=1 base1-eq=1
+F60 p v1-created=1
+F60 p v1-planes=2 topw=32 toph=16 topbpr=128
+F60 p v1-pl0-w=32 h=16 bpe=1 bpr=64 off=0 sz=1024 base-rel=0 nz=1
+F60 p v1-pl1-w=16 h=8 bpe=2 bpr=64 off=4096 sz=512 base-rel=4096 nz=1
+F60 p v1-lock=1 ctx0=1 ctx1=1
+F60 p v1-unlock=1 seed=0 png0=b6efb3e61416dab530180425b569a6cd0eefe5534237d0511dda98ce4f351a4b png1=464a2f5d77085c3cc498e4d237f2b028c543bc8a92e19ee0381c9150324941b7
+F60 p v1-wrap=1 base0-eq=1 base1-eq=1
+F60 k created=1
+F60 k lock-ro=1 d=0
+F60 k unlock-ro=1 d=0
+F60 k lock-rw1=1 d=1
+F60 k lock-rw2=1 d=1
+F60 k unlock-rw2=1 d=0
+F60 k unlock-rw1=1 d=0
+F60 k unlock-none=0xe00002c2 d=4294967294
+F60 k lock-nullseed=1
+F60 k unlock-nullseed=1
+F60 k lock-avoid=1 d=4
+F60 k unlock-avoid=1
+F60 u created=1
+F60 u before=99e87946be4dfb7c86e39dbf978e358ba122b0e04ad2c3aae0fc515e46c8f4e7
+F60 u vol=1 old=0
+F60 u empty=1 old=1
+F60 u after-empty=2f30bb4be9c23ee2b1a931818f1a5a8f17482af744aae56dc6f4e635f6eb291c
+F60 u nonvol=1 old=2
+F60 u after-nonvol=2f30bb4be9c23ee2b1a931818f1a5a8f17482af744aae56dc6f4e635f6eb291c
+F60 u empty-inuse=1 old=0
+F60 u after-inuse=2f30bb4be9c23ee2b1a931818f1a5a8f17482af744aae56dc6f4e635f6eb291c
+F60 u keep=1 old=2
+F60 u bad=0xe00002c2 old=0
+F60 a created=1
+F60 a get-eq=1 missing=1
+F60 a all-count=4
+F60 a removed=1
+F60 a wrap=1
+F60 a wrap-value=1
+F60 a wrap-value-removed=1
+F60 g g0-created=1
+F60 g g0-lookup=1 data-eq=1
+F60 g g0-shared-write=1
+F60 g g1-created=1
+F60 g g1-lookup=1 data-eq=1
+F60 g g1-shared-write=1

@@ -16,11 +16,10 @@
    it and registered to the surface ID, so CreateMachPort ->
    LookupFromMachPort round-trips in-process (and carries a genuine send
    right).  If port allocation is unavailable a synthetic name is used.
-   Cross-process (W8/Phase 4): when IOSurfaceRoot kext is present, surfaces
-   live in the kernel (shared IOBufferMemoryDescriptor, global registry by ID,
-   kernel seed/use counts); mach ports are kernel IKOT_IOKIT_IDENT send rights
-   backed by IOSurfacePortToken with MACH_NOTIFY_NO_SENDERS teardown; XPC
-   objects are dictionaries carrying the surface ID.  Without the kext the
+   Cross-process (W8): when IOSurfaceRoot kext is present, surfaces live
+   in the kernel (shared IOBufferMemoryDescriptor, global registry by ID,
+   kernel seed/use counts); mach ports are resolved cross-process by a framework watcher-thread query that replies with the surface ID; XPC objects
+   are dictionaries carrying the surface ID.  Without the kext the
    per-process fallback above is used. */
 #import <IOSurface/IOSurface.h>
 #import <CoreFoundation/CFRuntime.h>
@@ -35,6 +34,22 @@
 #if __has_include(<xpc/xpc.h>)
 #import <xpc/xpc.h>
 #endif
+#if defined(__RAVYNOS__) && __has_include(<Foundation/Foundation.h>)
+/* Targeted Foundation headers: the umbrella currently pulls headers whose
+   AE dependencies are absent from the SDK (Foundation is another lane's). */
+#import <Foundation/NSObject.h>
+#import <Foundation/NSZone.h>
+#import <Foundation/NSString.h>
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSArray.h>
+#import <Foundation/NSNumber.h>
+#import <Foundation/NSData.h>
+#import <Foundation/NSException.h>
+#import <Foundation/NSCoder.h>
+#import <IOSurface/IOSurfaceObjC.h>
+#import <objc/runtime.h>
+#endif
+#include <dlfcn.h>
 
 const CFStringRef kIOSurfaceAllocSize = (CFStringRef)@"IOSurfaceAllocSize";
 const CFStringRef kIOSurfaceWidth = (CFStringRef)@"IOSurfaceWidth";
@@ -251,6 +266,7 @@ const CFStringRef IOSurfacePropertyKeyCacheMode = (CFStringRef)@"IOSurfaceCacheM
 const CFStringRef IOSurfacePropertyKeyName = (CFStringRef)@"IOSurfaceName";
 const CFStringRef IOSurfacePropertyKeyPixelSizeCastingAllowed = (CFStringRef)@"IOSurfacePixelSizeCastingAllowed";
 const CFStringRef IOSurfacePropertyKeyProtectionOptions = (CFStringRef)@"IOSurfaceProtectionOptions";
+const CFStringRef IOSurfacePropertyAllocSizeKey = (CFStringRef)@"IOSurfaceAllocSize";
 
 #define Z2_ALIGN(v, a) (((size_t)(v) + (a) - 1) & ~((size_t)(a) - 1))
 #define Z2_ERR_INVALID ((kern_return_t)0xE00002C2)
@@ -286,6 +302,8 @@ typedef struct __IOSurface {
     IOSurfaceID _parentID;
     uint32_t _cacheMode;
     int32_t _catUse[2];
+    uint64_t _ts[5];
+    uint64_t _ycbcr;
 } __IOSurface;
 
 static CFTypeID Z2TypeID(void);
@@ -313,7 +331,16 @@ static const CFRuntimeClass Z2SurfaceClass = {
 static CFTypeID z2TypeID = _kCFRuntimeNotATypeID;
 static pthread_once_t z2Once = PTHREAD_ONCE_INIT;
 static void Z2InitType(void) { z2TypeID = _CFRuntimeRegisterClass(&Z2SurfaceClass); }
-static CFTypeID Z2TypeID(void) { pthread_once(&z2Once, Z2InitType); return z2TypeID; }
+extern int _CFRuntimeRegisterObjCClass(CFTypeID typeID, uintptr_t cls) __attribute__((weak));
+static void Z2RegisterFace(void) {
+#if defined(__RAVYNOS__)
+    if (&_CFRuntimeRegisterObjCClass && z2TypeID != _kCFRuntimeNotATypeID) {
+        Class cls = objc_getClass("IOSurface");
+        if (cls) _CFRuntimeRegisterObjCClass(z2TypeID, (uintptr_t)cls);
+    }
+#endif
+}
+static CFTypeID Z2TypeID(void) { pthread_once(&z2Once, Z2InitType); Z2RegisterFace(); return z2TypeID; }
 
 static CFMutableArrayRef Z2Registry(void) {
     static CFMutableArrayRef a = NULL;
@@ -487,7 +514,118 @@ static kern_return_t Z2CallOut1(uint32_t sel, uint64_t in0, uint64_t *out0) {
     return kr;
 }
 
-
+/* Cross-process mach-port identity (Eden-private): the creator framework
+   runs a watcher thread on each port it created.
+   A receiver holding a send right sends a simple query with a MAKE_SEND_ONCE
+   reply right in msgh_local_port; the watcher answers on msgh_remote_port
+   with the surface ID.  Only send-right operations are used, so this works
+   for ports received via mach_msg or bootstrap. */
+struct Z2QueryMsg { mach_msg_header_t h; };
+struct Z2ReplyMsg { mach_msg_header_t h; uint64_t surfaceID; uint32_t pad; };
+#define Z2_QUERY_ID 0x57384151u
+#define Z2_REPLY_ID 0x57384251u
+static CFMutableDictionaryRef Z2PortTable(void) {
+    static CFMutableDictionaryRef d = NULL;
+    if (!d) d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    return d;
+}
+static pthread_mutex_t z2PortTblLock = PTHREAD_MUTEX_INITIALIZER;
+struct Z2WatchArg { mach_port_t port; uint64_t kid; };
+static void Z2PortTableSet(mach_port_t port, uint64_t kid) {
+    uint32_t pn = port;
+    long long kv = (long long)kid;
+    CFNumberRef kn = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &pn);
+    CFNumberRef vn = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &kv);
+    pthread_mutex_lock(&z2PortTblLock);
+    if (kn && vn) CFDictionarySetValue(Z2PortTable(), kn, vn);
+    pthread_mutex_unlock(&z2PortTblLock);
+    if (kn) CFRelease(kn);
+    if (vn) CFRelease(vn);
+}
+static uint64_t Z2PortTableGet(mach_port_t port) {
+    uint32_t pn = port;
+    CFNumberRef kn = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &pn);
+    uint64_t out = 0;
+    pthread_mutex_lock(&z2PortTblLock);
+    CFTypeRef v = kn ? CFDictionaryGetValue(Z2PortTable(), kn) : NULL;
+    if (v && CFGetTypeID(v) == CFNumberGetTypeID()) { long long t = 0; CFNumberGetValue(v, kCFNumberLongLongType, &t); out = (uint64_t)t; }
+    pthread_mutex_unlock(&z2PortTblLock);
+    if (kn) CFRelease(kn);
+    return out;
+}
+static void *Z2PortWatcherThread(void *arg) {
+    struct Z2WatchArg *wa = (struct Z2WatchArg *)arg;
+    mach_port_t myport = wa->port;
+    uint64_t kid = wa->kid;
+    free(wa);
+    for (;;) {
+        union { struct Z2QueryMsg q; char raw[256]; } msg;
+        memset(&msg, 0, sizeof(msg));
+        msg.q.h.msgh_local_port = myport;
+        msg.q.h.msgh_size = sizeof(msg);
+        kern_return_t kr = mach_msg(&msg.q.h, MACH_RCV_MSG, 0, sizeof(msg), myport, 0, MACH_PORT_NULL);
+        if (kr != KERN_SUCCESS) {
+            if (kr == MACH_RCV_PORT_DIED || kr == MACH_RCV_INVALID_NAME || kr == MACH_RCV_PORT_CHANGED)
+                break;
+            continue;
+        }
+        if (msg.q.h.msgh_id != Z2_QUERY_ID || !MACH_PORT_VALID(msg.q.h.msgh_remote_port)) {
+            mach_msg_destroy(&msg.q.h);
+            continue;
+        }
+        struct Z2ReplyMsg rep;
+        memset(&rep, 0, sizeof(rep));
+        rep.h.msgh_bits = MACH_MSGH_BITS_REMOTE(MACH_MSG_TYPE_MOVE_SEND_ONCE);
+        rep.h.msgh_remote_port = msg.q.h.msgh_remote_port;
+        rep.h.msgh_local_port = MACH_PORT_NULL;
+        rep.h.msgh_id = Z2_REPLY_ID;
+        rep.h.msgh_size = sizeof(rep);
+        rep.surfaceID = kid;
+        kern_return_t srk = mach_msg(&rep.h, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(rep), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL);
+        if (srk != KERN_SUCCESS) {
+            mach_port_deallocate(mach_task_self(), rep.h.msgh_remote_port);
+        }
+    }
+    return NULL;
+}
+static void Z2StartWatcher(mach_port_t port, uint64_t kid) {
+    struct Z2WatchArg *wa = (struct Z2WatchArg *)malloc(sizeof(*wa));
+    if (!wa) return;
+    wa->port = port;
+    wa->kid = kid;
+    pthread_t th;
+    if (pthread_create(&th, NULL, Z2PortWatcherThread, wa) == 0) pthread_detach(th);
+    else {
+        static int wwarned = 0;
+        if (!wwarned) { wwarned = 1; fprintf(stderr, "[W8] watcher pthread_create failed\n"); }
+        free(wa);
+    }
+}
+static uint64_t Z2QueryPortID(mach_port_t port) {
+    mach_port_t reply = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply) != KERN_SUCCESS) return 0;
+    struct Z2QueryMsg q;
+    memset(&q, 0, sizeof(q));
+    q.h.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+    q.h.msgh_remote_port = port;
+    q.h.msgh_local_port = reply;
+    q.h.msgh_id = Z2_QUERY_ID;
+    q.h.msgh_size = sizeof(q);
+    uint64_t out = 0;
+    kern_return_t skr = mach_msg(&q.h, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(q), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL);
+    if (skr == KERN_SUCCESS) {
+        union { struct Z2ReplyMsg r; char raw[256]; } rep;
+        memset(&rep, 0, sizeof(rep));
+        rep.r.h.msgh_local_port = reply;
+        rep.r.h.msgh_size = sizeof(rep);
+        kern_return_t rkr2 = mach_msg(&rep.r.h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rep), reply, 2000, MACH_PORT_NULL);
+        if (rkr2 == KERN_SUCCESS && rep.r.h.msgh_id == Z2_REPLY_ID) {
+            out = rep.r.surfaceID;
+        }
+    }
+    mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE, -1);
+    return out;
+}
 
 static size_t Z2DefaultBPR(size_t pixels, size_t elemW, size_t bpe) {
     if (elemW == 0) elemW = 1;
@@ -531,7 +669,7 @@ static CFMutableDictionaryRef Z2NewValues(CFDictionaryRef properties, size_t w, 
     return v;
 }
 
-IOSurfaceRef IOSurfaceCreate(CFDictionaryRef properties) {
+static BOOL Z2FillSurface(__IOSurface *s, CFDictionaryRef properties) {
     long long wv = Z2Num(properties, kIOSurfaceWidth, 0);
     long long hv = Z2Num(properties, kIOSurfaceHeight, 0);
     long long bpev = Z2Num(properties, kIOSurfaceBytesPerElement, 1);
@@ -545,15 +683,12 @@ IOSurfaceRef IOSurfaceCreate(CFDictionaryRef properties) {
        zero bytesPerElement, one zero dimension, a plane list without top
        dimensions, a plane without width/height or a nonzero plane base all
        yield NULL; explicit allocSize must cover the last row's pixels. */
-    if (wv < 0 || hv < 0 || bpev <= 0 || ewv <= 0 || ehv <= 0 || offv < 0) return NULL;
+    if (wv < 0 || hv < 0 || bpev <= 0 || ewv <= 0 || ehv <= 0 || offv < 0) return NO;
     size_t w = (size_t)wv, h = (size_t)hv, bpe = (size_t)bpev, ew = (size_t)ewv, eh = (size_t)ehv, off = (size_t)offv;
-    if ((w == 0 || h == 0) && (w != h || allocv < 0)) return NULL;
+    if ((w == 0 || h == 0) && (w != h || allocv < 0)) return NO;
     if (planeInfo && CFGetTypeID(planeInfo) != CFArrayGetTypeID()) planeInfo = NULL;
-    if (planeInfo && (CFArrayGetCount((CFArrayRef)planeInfo) == 0 || w == 0 || h == 0)) return NULL;
-    __IOSurface *s = (__IOSurface *)_CFRuntimeCreateInstance(kCFAllocatorDefault, Z2TypeID(),
-        sizeof(__IOSurface) - sizeof(CFRuntimeBase), 0);
-    if (s == NULL) return NULL;
-    s->_planeDicts = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (planeInfo && (CFArrayGetCount((CFArrayRef)planeInfo) == 0 || w == 0 || h == 0)) return NO;
+    if (!s->_planeDicts) s->_planeDicts = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
     s->_id = Z2NextID();
     s->_width = w; s->_height = h; s->_bpe = bpe;
     s->_elemW = ew; s->_elemH = eh; s->_offset = off;
@@ -566,18 +701,18 @@ IOSurfaceRef IOSurfaceCreate(CFDictionaryRef properties) {
     {
         long long cachev = Z2Num(properties, kIOSurfaceCacheMode, 0);
         uint32_t cm = (uint32_t)cachev & 0xF00u;
-        if (cm > 0x900u) { CFRelease(s); return NULL; }
+        if (cm > 0x900u) return NO;
         s->_cacheMode = cm;
     }
     s->_bpr = bprv >= 0 ? (size_t)bprv : (w ? Z2DefaultBPR(w, ew, bpe) : 0);
-    if (bprv >= 0 && s->_bpr < w * bpe) { CFRelease(s); return NULL; }
+    if (bprv >= 0 && s->_bpr < w * bpe) return NO;
     size_t total = s->_offset + s->_bpr * h;
     if (planeInfo) {
         size_t off2 = s->_offset;
         size_t end = 0;
         for (CFIndex i = 0; i < CFArrayGetCount((CFArrayRef)planeInfo); i++) {
             CFDictionaryRef pd = CFArrayGetValueAtIndex((CFArrayRef)planeInfo, i);
-            if (!pd || CFGetTypeID(pd) != CFDictionaryGetTypeID()) { CFRelease(s); return NULL; }
+            if (!pd || CFGetTypeID(pd) != CFDictionaryGetTypeID()) return NO;
             size_t pw = (size_t)Z2Num(pd, kIOSurfacePlaneWidth, 0);
             size_t ph = (size_t)Z2Num(pd, kIOSurfacePlaneHeight, 0);
             size_t pbpe = (size_t)Z2Num(pd, kIOSurfacePlaneBytesPerElement, 1);
@@ -589,10 +724,10 @@ IOSurfaceRef IOSurfaceCreate(CFDictionaryRef properties) {
             long long psizev = Z2Num(pd, kIOSurfacePlaneSize, -1);
             size_t psize = psizev >= 0 ? (size_t)psizev : pbpr * ph;
             long long pbasev = Z2Num(pd, kIOSurfacePlaneBase, -1);
-            if (pw == 0 || ph == 0 || pbpe == 0) { CFRelease(s); return NULL; }
-            if (pbprv >= 0 && pbpr < pw * pbpe) { CFRelease(s); return NULL; }
-            if (poff < end) { CFRelease(s); return NULL; }
-            if (pbasev >= 0 && (size_t)pbasev != poff) { CFRelease(s); return NULL; }
+            if (pw == 0 || ph == 0 || pbpe == 0) return NO;
+            if (pbprv >= 0 && pbpr < pw * pbpe) return NO;
+            if (poff < end) return NO;
+            if (pbasev >= 0 && (size_t)pbasev != poff) return NO;
             off2 = poff + psize;
             if (off2 > end) end = off2;
             CFMutableDictionaryRef pdc = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, pd);
@@ -609,10 +744,10 @@ IOSurfaceRef IOSurfaceCreate(CFDictionaryRef properties) {
             CFRelease(pdc);
         }
         total = end;
-        if (allocv >= 0 && (size_t)allocv < total) { CFRelease(s); return NULL; }
+        if (allocv >= 0 && (size_t)allocv < total) return NO;
     }
     size_t required = (h > 0) ? (s->_offset + s->_bpr * (h - 1) + w * bpe) : 0;
-    if (!planeInfo && allocv >= 0 && (size_t)allocv < required) { CFRelease(s); return NULL; }
+    if (!planeInfo && allocv >= 0 && (size_t)allocv < required) return NO;
     s->_alloc = allocv >= 0 ? (size_t)allocv : Z2_ALIGN(total ? total : 1, Z2_PAGE);
     size_t bufSize = s->_alloc > total ? s->_alloc : total;
     if (bufSize == 0) bufSize = 1;
@@ -644,14 +779,23 @@ IOSurfaceRef IOSurfaceCreate(CFDictionaryRef properties) {
         static int warned = 0;
         if (!warned) { warned = 1; fprintf(stderr, "[W8] IOSurfaceRoot unavailable, per-process fallback\n"); }
         s->_store = (Z2Store *)calloc(1, sizeof(Z2Store));
-        if (!s->_store) { CFRelease(s); return NULL; }
+        if (!s->_store) return NO;
         s->_store->buf = (unsigned char *)calloc(1, bufSize);
         s->_store->size = bufSize;
         s->_store->refs = 1;
-        if (!s->_store->buf) { free(s->_store); s->_store = NULL; CFRelease(s); return NULL; }
+        if (!s->_store->buf) { free(s->_store); s->_store = NULL; return NO; }
         s->_buf = s->_store->buf;
     }
     s->_values = Z2NewValues(properties, w, h, s->_cast);
+    return YES;
+}
+
+IOSurfaceRef IOSurfaceCreate(CFDictionaryRef properties) {
+    __IOSurface *s = (__IOSurface *)_CFRuntimeCreateInstance(kCFAllocatorDefault, Z2TypeID(),
+        sizeof(__IOSurface) - sizeof(CFRuntimeBase), 0);
+    if (s == NULL) return NULL;
+    s->_planeDicts = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!Z2FillSurface(s, properties)) { CFRelease(s); return NULL; }
     CFArrayAppendValue(Z2Registry(), s);
     return (IOSurfaceRef)s;
 }
@@ -672,8 +816,12 @@ static IOSurfaceRef Z2Wrapper(__IOSurface *s) {
     n->_kid = s->_kid; n->_kernel = s->_kernel; n->_kplanes = s->_kplanes;
     n->_parentID = s->_parentID; n->_cacheMode = s->_cacheMode;
     n->_catUse[0] = s->_catUse[0]; n->_catUse[1] = s->_catUse[1];
-    n->_values = s->_values ? CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, s->_values) : NULL;
-    n->_planeDicts = s->_planeDicts ? CFArrayCreateMutableCopy(kCFAllocatorDefault, 0, s->_planeDicts) : NULL;
+    for (int i = 0; i < 5; i++) n->_ts[i] = s->_ts[i];
+    n->_ycbcr = s->_ycbcr;
+    /* Host: attachments/values live in the surface, so every lookup wrapper
+       sees them (measured: value set on one ref is readable from another). */
+    n->_values = s->_values ? (CFMutableDictionaryRef)CFRetain(s->_values) : NULL;
+    n->_planeDicts = s->_planeDicts ? (CFMutableArrayRef)CFRetain(s->_planeDicts) : NULL;
     if (s->_kernel) {
         if (!Z2KernelMap(n)) { CFRelease(n); return NULL; }
     } else if (s->_store) {
@@ -687,6 +835,14 @@ static IOSurfaceRef Z2Wrapper(__IOSurface *s) {
 
 IOSurfaceRef IOSurfaceLookup(IOSurfaceID csid) {
     if (csid == 0) return NULL;
+    /* Host: an in-process lookup returns a ref that sees the local
+       surface's planes, attachments and bytes.  Only a surface this
+       process does not hold needs the kernel registry (cross-process). */
+    CFIndex n = CFArrayGetCount(Z2Registry());
+    for (CFIndex i = 0; i < n; i++) {
+        IOSurfaceRef s = (IOSurfaceRef)CFArrayGetValueAtIndex(Z2Registry(), i);
+        if (((__IOSurface *)s)->_id == csid) return Z2Wrapper((__IOSurface *)s);
+    }
     {
         io_connect_t conn = Z2Conn();
         if (conn) {
@@ -697,11 +853,6 @@ IOSurfaceRef IOSurfaceLookup(IOSurfaceID csid) {
             kern_return_t kr = IOConnectCallMethod(conn, kW8SelLookup, &in, 1, NULL, 0, NULL, NULL, &info, &osz);
             if (kr == KERN_SUCCESS) return Z2NewKernel(&info, csid);
         }
-    }
-    CFIndex n = CFArrayGetCount(Z2Registry());
-    for (CFIndex i = 0; i < n; i++) {
-        IOSurfaceRef s = (IOSurfaceRef)CFArrayGetValueAtIndex(Z2Registry(), i);
-        if (((__IOSurface *)s)->_id == csid) return Z2Wrapper((__IOSurface *)s);
     }
     return NULL;
 }
@@ -766,10 +917,15 @@ kern_return_t IOSurfaceSetPurgeable(IOSurfaceRef buffer, uint32_t newState, uint
     if (!Z2Valid(buffer)) return Z2_ERR_INVALID;
     __IOSurface *s = (__IOSurface *)buffer;
     uint32_t cur = s->_purge;
+    /* Host-measured: an invalid new state reports oldState 0, not the
+       current state; every valid state (including KeepCurrent) reports it. */
+    if (newState > kIOSurfacePurgeableKeepCurrent) {
+        if (oldState) *oldState = 0;
+        return Z2_ERR_INVALID;
+    }
     if (oldState) *oldState = cur;
-    if (newState > kIOSurfacePurgeableKeepCurrent) return Z2_ERR_INVALID;
     if (newState == kIOSurfacePurgeableKeepCurrent) return KERN_SUCCESS;
-    if (newState == kIOSurfacePurgeableEmpty && s->_buf && !IOSurfaceIsInUse(buffer))
+    if (newState == kIOSurfacePurgeableEmpty && s->_buf && *Z2UseP(s) == 0 && !Z2PortHeld(s))
         memset(s->_buf, 0, s->_alloc);
     s->_purge = newState;
     return KERN_SUCCESS;
@@ -939,14 +1095,21 @@ mach_port_t IOSurfaceCreateMachPort(IOSurfaceRef b) {
     __IOSurface *s = (__IOSurface *)b;
     if (s->_kernel) {
         io_connect_t c = Z2Conn();
-        if (!c) return MACH_PORT_NULL;
-        uint64_t inID = s->_kid;
-        uint64_t outPort = 0;
-        uint32_t outCnt = 1;
-        kern_return_t kr = IOConnectCallScalarMethod(c, kW8SelCreateMachPort,
-            &inID, 1, &outPort, &outCnt);
-        if (kr != KERN_SUCCESS || outCnt < 1) return MACH_PORT_NULL;
-        return (mach_port_t)outPort;
+        if (c) {
+            uint64_t in = s->_kid;
+            if (IOConnectCallScalarMethod(c, kW8SelMachPortRef, &in, 1, NULL, NULL) == KERN_SUCCESS) {
+                mach_port_t port = MACH_PORT_NULL;
+                kern_return_t kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port);
+                if (kr == KERN_SUCCESS) kr = mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND);
+                if (kr == KERN_SUCCESS) {
+                    Z2PortTableSet(port, s->_kid);
+                    Z2StartWatcher(port, s->_kid);
+                    Z2PortAdd(s, port);
+                    return port;
+                }
+                if (port != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), port);
+            }
+        }
     }
     mach_port_t port = MACH_PORT_NULL;
     kern_return_t kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port);
@@ -971,17 +1134,16 @@ IOSurfaceRef IOSurfaceLookupFromMachPort(mach_port_t port) {
     {
         io_connect_t c = Z2Conn();
         if (c) {
-            uint64_t inPort = (uint64_t)port;
-            uint64_t outID = 0;
-            uint32_t outCnt = 1;
-            W8SurfaceInfo info;
-            memset(&info, 0, sizeof(info));
-            size_t osz = sizeof(info);
-            kern_return_t kr = IOConnectCallMethod(c, kW8SelLookupMachPort,
-                &inPort, 1, NULL, 0, &outID, &outCnt, &info, &osz);
-            if (kr == KERN_SUCCESS && outCnt >= 1 && outID != 0)
-                return Z2NewKernel(&info, outID);
-            return NULL;
+            uint64_t id = Z2PortTableGet(port);
+            if (!id) id = Z2QueryPortID(port);
+            if (id) {
+                W8SurfaceInfo info;
+                memset(&info, 0, sizeof(info));
+                size_t osz = sizeof(info);
+                kern_return_t k2 = IOConnectCallMethod(c, kW8SelLookupCapable, &id, 1, NULL, 0, NULL, NULL, &info, &osz);
+                if (k2 == KERN_SUCCESS) return Z2NewKernel(&info, id);
+                return NULL;
+            }
         }
     }
     CFNumberRef pn = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &port);
@@ -1040,14 +1202,17 @@ int32_t IOSurfaceGetUseCount(IOSurfaceRef b) {
 Boolean IOSurfaceIsInUse(IOSurfaceRef b) {
     if (!Z2Valid(b)) return FALSE;
     __IOSurface *s = (__IOSurface *)b;
+    /* Prune dead mach ports first: on the kernel path this also balances the
+       use held by IOSurfaceCreateMachPort. */
+    int portHeld = Z2PortHeld(s);
     if (s->_kernel) {
         uint64_t out = 0;
-        if (Z2CallOut1(kW8SelGetGlobalUse, s->_kid, &out) == KERN_SUCCESS)
-            return out > 0 ? TRUE : FALSE;
-        return Z2LocalUseGet(s->_kid) > 0 ? TRUE : FALSE;
+        if (Z2CallOut1(kW8SelGetGlobalUse, s->_kid, &out) == KERN_SUCCESS && out > 0) return TRUE;
+        if (Z2LocalUseGet(s->_kid) > 0) return TRUE;
+    } else if (*Z2UseP(s) > 0) {
+        return TRUE;
     }
-    if (*Z2UseP(s) > 0) return TRUE;
-    return Z2PortHeld(s) ? TRUE : FALSE;
+    return portHeld ? TRUE : FALSE;
 }
 Boolean IOSurfaceAllowsPixelSizeCasting(IOSurfaceRef b) {
     if (!Z2Valid(b)) return FALSE;
@@ -1233,3 +1398,251 @@ Boolean IOSurfaceIsInUseForAnyOtherCategory(IOSurfaceRef b, uint32_t category) {
     __IOSurface *s = (__IOSurface *)b;
     return s->_catUse[category == 0 ? 1 : 0] > 0 ? TRUE : FALSE;
 }
+
+/* ---- F44 SPI, host-probed on macOS 26 (2026-12-14, fork-isolated) ----
+   Plane lock ignores the plane index (global lock counts, any index
+   accepted); seed-of-plane is the global seed; indexed timestamps have
+   5 slots (0..4) and Get returns the value directly; extended pixels are
+   written through four out-pointers in (left, right, top, bottom) order;
+   the YCbCr matrix is a uint64 codepoint set/get pair. */
+kern_return_t IOSurfaceLockPlane(IOSurfaceRef b, size_t planeIndex, IOSurfaceLockOptions options, uint32_t *seed) {
+    (void)planeIndex;
+    return IOSurfaceLock(b, options, seed);
+}
+kern_return_t IOSurfaceUnlockPlane(IOSurfaceRef b, size_t planeIndex, IOSurfaceLockOptions options, uint32_t *seed) {
+    (void)planeIndex;
+    return IOSurfaceUnlock(b, options, seed);
+}
+uint32_t IOSurfaceGetSeedOfPlane(IOSurfaceRef b, size_t planeIndex) {
+    (void)planeIndex;
+    return IOSurfaceGetSeed(b);
+}
+uint64_t IOSurfaceGetIndexedTimestamp(IOSurfaceRef b, uint64_t index) {
+    if (!Z2Valid(b) || index > 4) return 0;
+    return ((__IOSurface *)b)->_ts[index];
+}
+kern_return_t IOSurfaceSetIndexedTimestamp(IOSurfaceRef b, uint64_t index, uint64_t timestamp) {
+    if (!Z2Valid(b) || index > 4) return Z2_ERR_INVALID;
+    ((__IOSurface *)b)->_ts[index] = timestamp;
+    return KERN_SUCCESS;
+}
+void IOSurfaceGetExtendedPixelsOfPlane(IOSurfaceRef b, size_t planeIndex, uint32_t *left, uint32_t *right, uint32_t *top, uint32_t *bottom) {
+    uint32_t vals[4] = {0, 0, 0, 0};
+    CFDictionaryRef p = Z2Plane(b, planeIndex);
+    if (p) {
+        vals[0] = (uint32_t)Z2Num(p, kIOSurfacePlaneExtendedPixelsOnLeft, 0);
+        vals[1] = (uint32_t)Z2Num(p, kIOSurfacePlaneExtendedPixelsOnRight, 0);
+        vals[2] = (uint32_t)Z2Num(p, kIOSurfacePlaneExtendedPixelsOnTop, 0);
+        vals[3] = (uint32_t)Z2Num(p, kIOSurfacePlaneExtendedPixelsOnBottom, 0);
+    }
+    if (left) *left = vals[0];
+    if (right) *right = vals[1];
+    if (top) *top = vals[2];
+    if (bottom) *bottom = vals[3];
+}
+kern_return_t IOSurfaceGetYCbCrMatrix(IOSurfaceRef b, uint64_t *outMatrix) {
+    if (!Z2Valid(b) || !outMatrix) return Z2_ERR_INVALID;
+    *outMatrix = ((__IOSurface *)b)->_ycbcr;
+    return KERN_SUCCESS;
+}
+kern_return_t IOSurfaceSetYCbCrMatrix(IOSurfaceRef b, uint64_t matrix) {
+    if (!Z2Valid(b)) return Z2_ERR_INVALID;
+    ((__IOSurface *)b)->_ycbcr = matrix;
+    return KERN_SUCCESS;
+}
+
+/* ---- IOSurfaceObjC: toll-free bridge (host-runtime facts, F39/F44) ----
+   The CF object is the ObjC object: CFRuntimeBase._cfisa is the IOSurface
+   class (registered as the CF face), so CF storage and ObjC messages share
+   one object, as on Apple.  +allocWithZone: returns a CF instance and the
+   init methods fill it in place.  Not compiled into host (Apple SDK) builds,
+   where the system IOSurface class provides the face. */
+#if defined(__RAVYNOS__) && __has_include(<Foundation/Foundation.h>) && __has_include(<objc/runtime.h>)
+static BOOL Z2Adopt(__IOSurface *dst, IOSurfaceRef ref) {
+    __IOSurface *src = (__IOSurface *)ref;
+    dst->_id = src->_id;
+    dst->_width = src->_width; dst->_height = src->_height; dst->_bpe = src->_bpe; dst->_bpr = src->_bpr;
+    dst->_elemW = src->_elemW; dst->_elemH = src->_elemH; dst->_offset = src->_offset; dst->_alloc = src->_alloc;
+    dst->_pixfmt = src->_pixfmt; dst->_seed = src->_seed; dst->_purge = src->_purge;
+    dst->_subsampling = src->_subsampling; dst->_cast = src->_cast; dst->_useCount = src->_useCount;
+    dst->_kid = src->_kid; dst->_kernel = src->_kernel; dst->_kplanes = src->_kplanes;
+    dst->_parentID = src->_parentID; dst->_cacheMode = src->_cacheMode;
+    dst->_catUse[0] = src->_catUse[0]; dst->_catUse[1] = src->_catUse[1];
+    for (int i = 0; i < 5; i++) dst->_ts[i] = src->_ts[i];
+    dst->_ycbcr = src->_ycbcr;
+    if (src->_values) {
+        CFMutableDictionaryRef v = (CFMutableDictionaryRef)CFRetain(src->_values);
+        if (dst->_values) CFRelease(dst->_values);
+        dst->_values = v;
+    }
+    if (src->_planeDicts) {
+        CFMutableArrayRef a = (CFMutableArrayRef)CFRetain(src->_planeDicts);
+        if (dst->_planeDicts) CFRelease(dst->_planeDicts);
+        dst->_planeDicts = a;
+    }
+    if (src->_kernel) {
+        if (!Z2KernelMap(dst)) return NO;
+    } else if (src->_store) {
+        src->_store->refs++;
+        dst->_store = src->_store;
+        dst->_buf = src->_store->buf;
+    } else if (src->_buf) {
+        dst->_buf = src->_buf;
+    }
+    return dst->_buf != NULL;
+}
+static void Z2CheckPlane(IOSurfaceRef ref, NSUInteger idx) {
+    size_t n = IOSurfaceGetPlaneCount(ref);
+    if (n == 0) [NSException raise:NSGenericException format:@"IOSurface plane access on non-planar surface"];
+    if (idx >= n) [NSException raise:NSRangeException format:@"IOSurface plane index %lu out of range", (unsigned long)idx];
+}
+static id Z2Autoreleased(CFTypeRef v) {
+    return v ? [(id)v autorelease] : nil;
+}
+
+@implementation IOSurface
++ (id)allocWithZone:(NSZone *)zone {
+    (void)zone;
+    __IOSurface *s = (__IOSurface *)_CFRuntimeCreateInstance(kCFAllocatorDefault, Z2TypeID(),
+        sizeof(__IOSurface) - sizeof(CFRuntimeBase), 0);
+    if (s == NULL) return nil;
+    s->_planeDicts = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    s->_values = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    return (id)s;
+}
++ (BOOL)supportsSecureCoding { return YES; }
++ (uint32_t)numberOfUseCountCategories { return (uint32_t)IOSurfaceGetNumberOfUseCountCategories(); }
+- (instancetype)initWithProperties:(NSDictionary *)properties {
+    __IOSurface *s = (__IOSurface *)self;
+    if (Z2Valid((IOSurfaceRef)self) && s->_buf) return self;
+    if (!Z2FillSurface(s, (CFDictionaryRef)properties)) { CFRelease(self); return nil; }
+    CFArrayAppendValue(Z2Registry(), (IOSurfaceRef)self);
+    return self;
+}
+- (instancetype)initWithSurfaceID:(IOSurfaceID)surfaceID {
+    __IOSurface *s = (__IOSurface *)self;
+    if (Z2Valid((IOSurfaceRef)self) && s->_buf) return self;
+    IOSurfaceRef r = IOSurfaceLookup(surfaceID);
+    if (!r || !Z2Adopt(s, r)) { if (r) CFRelease(r); CFRelease(self); return nil; }
+    CFRelease(r);
+    CFArrayAppendValue(Z2Registry(), (IOSurfaceRef)self);
+    return self;
+}
+- (instancetype)initWithMachPort:(mach_port_t)port {
+    __IOSurface *s = (__IOSurface *)self;
+    if (Z2Valid((IOSurfaceRef)self) && s->_buf) return self;
+    IOSurfaceRef r = IOSurfaceLookupFromMachPort(port);
+    if (!r || !Z2Adopt(s, r)) { if (r) CFRelease(r); CFRelease(self); return nil; }
+    CFRelease(r);
+    CFArrayAppendValue(Z2Registry(), (IOSurfaceRef)self);
+    return self;
+}
+- (id)retain { return (id)CFRetain((CFTypeRef)self); }
+- (oneway void)release { CFRelease((CFTypeRef)self); }
+- (id)autorelease { return (id)CFAutorelease((CFTypeRef)self); }
+- (NSUInteger)retainCount { return (NSUInteger)CFGetRetainCount((CFTypeRef)self); }
+- (NSUInteger)hash { return (NSUInteger)CFHash((CFTypeRef)self); }
+- (BOOL)isEqual:(id)other { return (BOOL)CFEqual((CFTypeRef)self, (CFTypeRef)other); }
+- (unsigned)_cfTypeID { return (unsigned)IOSurfaceGetTypeID(); }
+- (NSString *)description {
+    IOSurfaceRef ref = (IOSurfaceRef)self;
+    uint32_t pf = IOSurfaceGetPixelFormat(ref);
+    char pfbuf[16];
+    if (((pf >> 24) & 0xff) >= 0x20 && ((pf >> 24) & 0xff) < 0x7f &&
+        ((pf >> 16) & 0xff) >= 0x20 && ((pf >> 16) & 0xff) < 0x7f &&
+        ((pf >> 8) & 0xff) >= 0x20 && ((pf >> 8) & 0xff) < 0x7f &&
+        (pf & 0xff) >= 0x20 && (pf & 0xff) < 0x7f)
+        snprintf(pfbuf, sizeof(pfbuf), "%c%c%c%c", (pf >> 24) & 0xff, (pf >> 16) & 0xff, (pf >> 8) & 0xff, pf & 0xff);
+    else
+        snprintf(pfbuf, sizeof(pfbuf), "%u", (unsigned)pf);
+    const char *name = "";
+    CFTypeRef nv = Z2Valid(ref) ? CFDictionaryGetValue(((__IOSurface *)ref)->_values, kIOSurfaceName) : NULL;
+    char namebuf[128] = "";
+    if (nv && CFGetTypeID(nv) == CFStringGetTypeID() && CFStringGetCString((CFStringRef)nv, namebuf, sizeof(namebuf), kCFStringEncodingUTF8)) name = namebuf;
+    return [NSString stringWithFormat:@"<IOSurface: %p>\n    id =  0x%08x \n    width =  %zu \n    height =  %zu \n    pixelFormat =  %4.4s \n    name =  %s",
+        self, (unsigned)IOSurfaceGetID(ref), IOSurfaceGetWidth(ref), IOSurfaceGetHeight(ref), pfbuf, name];
+}
+- (NSString *)formattedDescription:(uint64_t)flags { (void)flags; return [self description]; }
+- (void)encodeWithCoder:(NSCoder *)coder {
+    (void)coder;
+    [NSException raise:NSInvalidArgumentException format:@"This object may only be encoded by an NSXPCCoder."];
+}
+- (id)initWithCoder:(NSCoder *)coder {
+    (void)coder;
+    [NSException raise:NSInvalidArgumentException format:@"This object may only be decoded by an NSXPCCoder."];
+    return nil;
+}
+- (kern_return_t)lockWithOptions:(IOSurfaceLockOptions)options seed:(uint32_t *)seed {
+    return IOSurfaceLock((IOSurfaceRef)self, options, seed);
+}
+- (kern_return_t)unlockWithOptions:(IOSurfaceLockOptions)options seed:(uint32_t *)seed {
+    return IOSurfaceUnlock((IOSurfaceRef)self, options, seed);
+}
+- (NSInteger)allocationSize { return (NSInteger)IOSurfaceGetAllocSize((IOSurfaceRef)self); }
+- (NSInteger)width { return (NSInteger)IOSurfaceGetWidth((IOSurfaceRef)self); }
+- (NSInteger)height { return (NSInteger)IOSurfaceGetHeight((IOSurfaceRef)self); }
+- (void *)baseAddress { return IOSurfaceGetBaseAddress((IOSurfaceRef)self); }
+- (OSType)pixelFormat { return IOSurfaceGetPixelFormat((IOSurfaceRef)self); }
+- (NSInteger)bytesPerRow { return (NSInteger)IOSurfaceGetBytesPerRow((IOSurfaceRef)self); }
+- (NSInteger)bytesPerElement { return (NSInteger)IOSurfaceGetBytesPerElement((IOSurfaceRef)self); }
+- (NSInteger)elementWidth { return (NSInteger)IOSurfaceGetElementWidth((IOSurfaceRef)self); }
+- (NSInteger)elementHeight { return (NSInteger)IOSurfaceGetElementHeight((IOSurfaceRef)self); }
+- (uint32_t)surfaceID { return IOSurfaceGetID((IOSurfaceRef)self); }
+- (uint32_t)seed { return IOSurfaceGetSeed((IOSurfaceRef)self); }
+- (NSUInteger)planeCount { return (NSUInteger)IOSurfaceGetPlaneCount((IOSurfaceRef)self); }
+- (NSInteger)widthOfPlaneAtIndex:(NSUInteger)i { Z2CheckPlane((IOSurfaceRef)self, i); return (NSInteger)IOSurfaceGetWidthOfPlane((IOSurfaceRef)self, i); }
+- (NSInteger)heightOfPlaneAtIndex:(NSUInteger)i { Z2CheckPlane((IOSurfaceRef)self, i); return (NSInteger)IOSurfaceGetHeightOfPlane((IOSurfaceRef)self, i); }
+- (NSInteger)bytesPerRowOfPlaneAtIndex:(NSUInteger)i { Z2CheckPlane((IOSurfaceRef)self, i); return (NSInteger)IOSurfaceGetBytesPerRowOfPlane((IOSurfaceRef)self, i); }
+- (NSInteger)bytesPerElementOfPlaneAtIndex:(NSUInteger)i { Z2CheckPlane((IOSurfaceRef)self, i); return (NSInteger)IOSurfaceGetBytesPerElementOfPlane((IOSurfaceRef)self, i); }
+- (NSInteger)elementWidthOfPlaneAtIndex:(NSUInteger)i { Z2CheckPlane((IOSurfaceRef)self, i); return (NSInteger)IOSurfaceGetElementWidthOfPlane((IOSurfaceRef)self, i); }
+- (NSInteger)elementHeightOfPlaneAtIndex:(NSUInteger)i { Z2CheckPlane((IOSurfaceRef)self, i); return (NSInteger)IOSurfaceGetElementHeightOfPlane((IOSurfaceRef)self, i); }
+- (void *)baseAddressOfPlaneAtIndex:(NSUInteger)i { Z2CheckPlane((IOSurfaceRef)self, i); return IOSurfaceGetBaseAddressOfPlane((IOSurfaceRef)self, i); }
+- (void)setAttachment:(id)anObject forKey:(NSString *)key {
+    if (anObject) IOSurfaceSetValue((IOSurfaceRef)self, (CFStringRef)key, (CFTypeRef)anObject);
+    else IOSurfaceRemoveValue((IOSurfaceRef)self, (CFStringRef)key);
+}
+- (id)attachmentForKey:(NSString *)key { return Z2Autoreleased(IOSurfaceCopyValue((IOSurfaceRef)self, (CFStringRef)key)); }
+- (void)removeAttachmentForKey:(NSString *)key { IOSurfaceRemoveValue((IOSurfaceRef)self, (CFStringRef)key); }
+- (void)setAllAttachments:(NSDictionary *)dict { IOSurfaceSetValues((IOSurfaceRef)self, (CFDictionaryRef)dict); }
+- (NSDictionary *)allAttachments { return Z2Autoreleased(IOSurfaceCopyAllValues((IOSurfaceRef)self)); }
+- (void)removeAllAttachments { IOSurfaceRemoveAllValues((IOSurfaceRef)self); }
+- (BOOL)isInUse { return (BOOL)IOSurfaceIsInUse((IOSurfaceRef)self); }
+- (void)incrementUseCount { IOSurfaceIncrementUseCount((IOSurfaceRef)self); }
+- (void)decrementUseCount { IOSurfaceDecrementUseCount((IOSurfaceRef)self); }
+- (int32_t)localUseCount { return IOSurfaceGetUseCount((IOSurfaceRef)self); }
+- (BOOL)allowsPixelSizeCasting { return (BOOL)IOSurfaceAllowsPixelSizeCasting((IOSurfaceRef)self); }
+- (kern_return_t)setPurgeable:(IOSurfacePurgeabilityState)newState oldState:(IOSurfacePurgeabilityState *)oldState {
+    return IOSurfaceSetPurgeable((IOSurfaceRef)self, (uint32_t)newState, (uint32_t *)oldState);
+}
+- (uint64_t)registryID { return IOSurfaceGetRegistryID((IOSurfaceRef)self); }
+- (uint64_t)traceID { return IOSurfaceGetTraceID((IOSurfaceRef)self); }
+- (uint64_t)protectionOptions { return IOSurfaceGetProtectionOptions((IOSurfaceRef)self); }
+- (BOOL)supportsProtectionOptions:(uint64_t)options { return (BOOL)IOSurfaceSupportsProtectionOptions((IOSurfaceRef)self, options); }
+- (BOOL)isDisplayable { return (BOOL)IOSurfaceIsDisplayable((IOSurfaceRef)self); }
+- (BOOL)isSysMemOnly { return (BOOL)IOSurfaceIsSysMemOnly((IOSurfaceRef)self); }
+- (uint64_t)timestampAtIndex:(uint64_t)index { return IOSurfaceGetIndexedTimestamp((IOSurfaceRef)self, index); }
+- (void)setTimestamp:(uint64_t)timestamp atIndex:(uint64_t)index { IOSurfaceSetIndexedTimestamp((IOSurfaceRef)self, index, timestamp); }
+- (void)incrementUseCountForCategory:(uint32_t)category { IOSurfaceIncrementUseCountForCategory((IOSurfaceRef)self, category); }
+- (void)decrementUseCountForCategory:(uint32_t)category { IOSurfaceDecrementUseCountForCategory((IOSurfaceRef)self, category); }
+- (BOOL)isInUseForCategory:(uint32_t)category { return (BOOL)IOSurfaceIsInUseForCategory((IOSurfaceRef)self, category); }
+- (BOOL)isInUseForAnyOtherCategory:(uint32_t)category { return (BOOL)IOSurfaceIsInUseForAnyOtherCategory((IOSurfaceRef)self, category); }
+- (IOSurface *)newChildSurfaceWithProperties:(NSDictionary *)properties {
+    return (IOSurface *)(IOSurfaceCreateChildSurface((IOSurfaceRef)self, (CFDictionaryRef)properties));
+}
+- (id)newWiringAssertion {
+    return [[IOSurfaceWiringAssertion alloc] initWithIOSurface:(IOSurfaceRef)self];
+}
+@end
+
+@implementation IOSurfaceWiringAssertion
+- (instancetype)initWithIOSurface:(IOSurfaceRef)surface {
+    self = [super init];
+    if (self) _surface = surface ? (IOSurfaceRef)CFRetain(surface) : NULL;
+    return self;
+}
+- (void)dealloc {
+    if (_surface) CFRelease(_surface);
+    [super dealloc];
+}
+@end
+#endif
