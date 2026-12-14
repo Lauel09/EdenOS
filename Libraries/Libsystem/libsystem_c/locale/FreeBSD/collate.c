@@ -605,6 +605,12 @@ __collate_lookup_l(const wchar_t *t, int *len, int *prim, int *sec, locale_t loc
 
 	*len = 1;
 	*prim = *sec = 0;
+	DEFAULT_CURRENT_LOCALE(loc);
+	/* C locale has no collate tables (host uses identity weights). */
+	if (loc->__lc_collate == NULL) {
+		*prim = (int)*t;
+		return;
+	}
 	p2 = chainsearch(t, &l, loc);
 	/* use the chain if prim >= 0 */
 	if (p2 && p2->pri[0] >= 0) {
@@ -656,6 +662,11 @@ __collate_lookup_which(const wchar_t *t, int *len, int *pri, int which, locale_t
 
 	*len = 1;
 	*pri = 0;
+	DEFAULT_CURRENT_LOCALE(loc);
+	if (loc->__lc_collate == NULL) {
+		*pri = (which == 0) ? (int)*t : 0;
+		return;
+	}
 	p2 = chainsearch(t, &l, loc);
 	if (p2) {
 		p = p2->pri[which];

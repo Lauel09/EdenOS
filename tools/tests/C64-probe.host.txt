@@ -1,0 +1,60 @@
+sym_xlocale_C_collate=1
+sym_collate_lookup=1
+sym_os_debug_log_error_offset=1
+sym_subsystem_init=1
+sym_libc_set_introspection_hooks=1
+sym_open_with_subsystem=1
+sym_stat_with_subsystem=1
+sym_strtoencf16=1
+sym_strtoencf32=1
+sym_strtoencf64=1
+sym_strtoencf64x=1
+x_refcount=1
+x_freeextra_null=1
+x_encoding=C
+intro_preinit_died=1
+sub_null=0
+sub_zero=0
+sub_name=0
+sub_name_kept=1
+stat_tfile_r=0
+stat_tfile_size=5
+stat_tfile_mode=644
+stat_tfile_isreg=1
+open_read=5 content=hello
+open_wronly_ok=1
+open_creat=-1 errno=22
+open_creat_absent=1
+open_missing=-1 errno=2
+stat_missing_r=-1 errno=2
+collate3_a len=1 prim=97 sec=0
+e16 [1.5] 3e00 spoff=3
+e16 [2.5] 4100 spoff=3
+e16 [1e10] 7c00 spoff=4
+e16 [1e-6] 0011 spoff=4
+e16 [-0] 8000 spoff=2
+e16 [nan] 7e00 spoff=3
+e16 [65504] 7bff spoff=5
+e16 [65520] 7c00 spoff=5
+e16 [abc] 0000 spoff=0
+e16 [] 0000 spoff=0
+e32 [1.5] 3fc00000 spoff=3
+e32 [1e40] 7f800000 spoff=4
+e32 [abc] 00000000 spoff=0
+e32 [-0] 80000000 spoff=2
+e64 [1.5] 3ff8000000000000 spoff=3
+e64 [  -2.5e2xyz] c06f400000000000 spoff=8
+e64 [inf] 7ff0000000000000 spoff=3
+e64 [nan(123)] 7ff800000000007b spoff=8
+e64 [0x1p4] 4030000000000000 spoff=5
+e64 [abc] 0000000000000000 spoff=0
+e64 [nan(0x10)] 7ff8000000000010 spoff=9
+e64 [nan(0X1f)] 7ff8000000000000 spoff=9
+e64 [nan(1a)] 7ff8000000000000 spoff=7
+e32 [nan(123)] 7fc0007b spoff=8
+e32 [nan(0x10)] 7fc00010 spoff=9
+e64nullsp 3ff8000000000000
+e64x [0.1] 3fb999999999999a hi=9 spoff=3
+e64x [1e5000] 7ff0000000000000 hi=9 spoff=6
+e64x [1.5] 3ff8000000000000 hi=9 spoff=3
+C64-DONE

@@ -52,6 +52,38 @@ L_shift(ULong *x, ULong *x1, int i)
 	}
 #endif /* !__APPLE__ */
 
+#ifdef __APPLE__
+/* Host strtod payload rules (macOS 26 arm64 probe): "0x"+hexdigits
+ * (lowercase x only) parses hex, all-decimal-digits parses decimal,
+ * anything else yields payload 0; accumulation wraps in 64 bits. */
+static unsigned long long
+nan_payload(const char *cp)
+{
+	unsigned long long v = 0;
+	int ok = 1;
+
+	if (cp[0] == '0' && cp[1] == 'x') {
+		for (cp += 2; *cp; cp++) {
+			int d;
+			if (*cp >= '0' && *cp <= '9')
+				d = *cp - '0';
+			else if (*cp >= 'a' && *cp <= 'f')
+				d = *cp - 'a' + 10;
+			else if (*cp >= 'A' && *cp <= 'F')
+				d = *cp - 'A' + 10;
+			else { ok = 0; break; }
+			v = (v << 4) | (unsigned int)d;
+		}
+	} else {
+		for (; *cp; cp++) {
+			if (*cp < '0' || *cp > '9') { ok = 0; break; }
+			v = v * 10ull + (unsigned long long)(*cp - '0');
+		}
+	}
+	return ok ? v : 0;
+}
+#endif /* __APPLE__ */
+
  int
 #ifdef KR_headers
 hexnan(sp, fpi, x0)
@@ -157,7 +189,11 @@ hexnan( CONST char **sp, CONST FPI *fpi, ULong *x0)
 	/* a hack */
 	if (nbits == 52) {	/* double */
 		union IEEEd2bits u;
-		u.d = nan(cp);
+		unsigned long long v = nan_payload(cp);
+		u.bits.sign = 0;
+		u.bits.exp = 0x7ff;
+		u.bits.manh = (unsigned int)((v >> 32) & 0xfffffull) | 0x80000u;
+		u.bits.manl = (unsigned int)v;
 		x0[1] = u.bits.manh;
 		x0[0] = u.bits.manl;
 #else /* !__APPLE__ */
@@ -176,7 +212,9 @@ hexnan( CONST char **sp, CONST FPI *fpi, ULong *x0)
 #ifdef __APPLE__
 	else if (nbits < 52) {	/* float */
 		union IEEEf2bits u;
-		u.f = nanf(cp);
+		u.bits.sign = 0;
+		u.bits.exp = 0xff;
+		u.bits.man = (unsigned int)(nan_payload(cp) & 0x7fffffull) | 0x400000u;
 		x0[0] = u.bits.man;
 #else /* !__APPLE__ */
 	else {

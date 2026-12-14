@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 — C66 gate PASS: SDK system-library presence audit 2 (warm PASS 08:46, n=123 matched=113 variants=10; nine libraries homed, every SDK system install name loads in guest)
+
+## 2026-12-14 — C64 gate PASS: libsystem_c parity (warm PASS x2 08:45/08:46, 60 probe lines host-identical; audit 1325 SDK exports vs 1341 staged)
+
 ## 2026-12-14 — C63 gate PASS: libsystem_platform/darwin/malloc/coreservices parity (warm PASS 08:19, 461 checks; 0 missing exports vs host in all four libs)
 
 ## 2026-12-14 — F30 gate PASS: Foundation streams/defaults parity (warm PASS 08:36, 10 sections vs host golden; NSStream events, NSFileHandle handlers, NSBundle architectures, enumerator errorHandler, NSUserDefaults synchronize=NO; probe streams.m restore pending lane rewrite)
