@@ -79,6 +79,8 @@ def main():
             m |= S
         if assigned and c not in ('Cc', 'Cf', 'Cs'):
             m |= R
+        if c == 'Cc' or (c == 'Cf' and cp != 0xfeff):
+            m |= C
         if m & R and not (m & S):
             m |= G
         if c[0] == 'P':
@@ -95,7 +97,7 @@ def main():
             w = 2
         else:
             w = 1
-        if cp == 0xad:
+        if cp in (0xad, 0xfeff):
             w = -1
         if w == 2:
             m |= SW2

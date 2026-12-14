@@ -1,0 +1,175 @@
+c105.tz.utc.timezone=0
+c105.tz.utc.daylight=0
+c105.tz.utc.name0="UTC"
+c105.tz.utc.name1="   "
+c105.tz.est.timezone=18000
+c105.tz.est.daylight=1
+c105.tz.est.name0="EST"
+c105.tz.est.name1="EDT"
+c105.strftime.0.n=19
+c105.strftime.0.v="2024-02-29 13:14:15"
+c105.strftime.1.n=28
+c105.strftime.1.v="Thu Thursday Feb February PM"
+c105.strftime.2.n=20
+c105.strftime.2.v="060 08 09 09 2024 24"
+c105.strftime.3.n=20
+c105.strftime.3.v="+0000 UTC 1709212455"
+c105.strftime.4.n=24
+c105.strftime.4.v="Thu Feb 29 13:14:15 2024"
+c105.strftime.5.n=8
+c105.strftime.5.v="02/29/24"
+c105.strftime.6.n=8
+c105.strftime.6.v="13:14:15"
+c105.strftime.7.n=8
+c105.strftime.7.v="02/29/24"
+c105.strftime.8.n=10
+c105.strftime.8.v="2024-02-29"
+c105.strftime.9.n=8
+c105.strftime.9.v="13:14:15"
+c105.strftime.10.n=5
+c105.strftime.10.v="13:14"
+c105.strftime.11.n=11
+c105.strftime.11.v="01:14:15 PM"
+c105.strftime.12.n=14
+c105.strftime.12.v="29 13  1 20 24"
+c105.strftime.13.n=11
+c105.strftime.13.v="5d|5d|5d|5d"
+c105.strftime.14.n=5
+c105.strftime.14.v="^B|#p"
+c105.strftime.15.n=2
+c105.strftime.15.v="\x0a%"
+c105.strftime.winter="-0500 EST"
+c105.strftime.summer="-0400 EDT"
+c105.strptime.basic.end=19
+c105.strptime.basic.tm=y=124 m=2 d=10 H=2 M=30 S=0 wd=0 yd=69 isdst=1515870810 gmtoff=6510615555426900570
+c105.strptime.ctime.end=24
+c105.strptime.ctime.tm=y=124 m=1 d=29 H=13 M=14 S=15 wd=4 yd=59 isdst=0 gmtoff=0
+c105.strptime.epoch.end=10
+c105.strptime.epoch.tm=y=123 m=10 d=14 H=22 M=13 S=20 wd=2 yd=317 isdst=0 gmtoff=0
+c105.strptime.zone.end=5
+c105.strptime.zone.gmtoff=0
+c105.strptime.zone.isdst=0
+c105.strptime.partial=end=2 d=12
+c105.strptime.fail=end=-1
+c105.strptime.space=end=2 d=7
+c105.mktime.winter=1705338000
+c105.mktime.winter.tm=y=124 m=0 d=15 H=12 M=0 S=0 wd=1 yd=14 isdst=0 gmtoff=-18000
+c105.mktime.summer=1721059200
+c105.mktime.summer.tm=y=124 m=6 d=15 H=12 M=0 S=0 wd=1 yd=196 isdst=1 gmtoff=-14400
+c105.mktime.gap=1710055800
+c105.mktime.gap.tm=y=124 m=2 d=10 H=3 M=30 S=0 wd=0 yd=69 isdst=1 gmtoff=-14400
+c105.mktime.over0=1730615400
+c105.mktime.over1=1730611800
+c105.mktime.badisdst=1705334400
+c105.mktime.badisdst.tm=y=124 m=0 d=15 H=11 M=0 S=0 wd=1 yd=14 isdst=0 gmtoff=-18000
+c105.timegm=1709212455
+c105.timegm.tm=y=124 m=1 d=29 H=13 M=14 S=15 wd=4 yd=59 isdst=0 gmtoff=0
+c105.gmtime_r=y=124 m=1 d=29 H=13 M=14 S=15 wd=4 yd=59 isdst=0 gmtoff=0
+c105.localtime_r=y=124 m=1 d=29 H=13 M=14 S=15 wd=4 yd=59 isdst=0 gmtoff=0
+c105.difftime=0x1.ep+5
+c105.localtime_r.est=y=124 m=1 d=29 H=8 M=14 S=15 wd=4 yd=59 isdst=0 gmtoff=-18000
+c105.getopt.basic.0.c=a
+c105.getopt.basic.0.arg="(null)"
+c105.getopt.basic.0.ind=2
+c105.getopt.basic.1.c=b
+c105.getopt.basic.1.arg="bee"
+c105.getopt.basic.1.ind=4
+c105.getopt.basic.2.c=c
+c105.getopt.basic.2.arg="foo"
+c105.getopt.basic.2.ind=5
+c105.getopt.basic.end=n=3 ind=5 optopt=99
+c105.getopt.basic.rest.5=x
+c105.getopt.basic.rest.6=-d
+c105.getopt.missing.0.c=?
+c105.getopt.missing.0.arg="(null)"
+c105.getopt.missing.0.ind=3
+c105.getopt.missing.end=n=1 ind=3 optopt=98
+c105.getopt.missingcolon.0.c=:
+c105.getopt.missingcolon.0.arg="(null)"
+c105.getopt.missingcolon.0.ind=3
+c105.getopt.missingcolon.end=n=1 ind=3 optopt=98
+c105.getopt.illegal.0.c=?
+c105.getopt.illegal.0.arg="(null)"
+c105.getopt.illegal.0.ind=2
+c105.getopt.illegal.1.c=a
+c105.getopt.illegal.1.arg="(null)"
+c105.getopt.illegal.1.ind=3
+c105.getopt.illegal.end=n=2 ind=3 optopt=97
+c105.getopt.permute.end=n=0 ind=1 optopt=97
+c105.getopt.permute.rest.1=x
+c105.getopt.permute.rest.2=-a
+c105.getopt.permute.rest.3=y
+c105.getopt.dashdash.0.c=a
+c105.getopt.dashdash.0.arg="(null)"
+c105.getopt.dashdash.0.ind=2
+c105.getopt.dashdash.end=n=1 ind=3 optopt=45
+c105.getopt.dashdash.rest.3=-b
+c105.getopt.dash.end=n=0 ind=1 optopt=0
+c105.getopt.dash.rest.1=-
+c105.getopt.dash.rest.2=-a
+c105.getopt.optarg.0.c=c
+c105.getopt.optarg.0.arg="(null)"
+c105.getopt.optarg.0.ind=2
+c105.getopt.optarg.end=n=1 ind=2 optopt=99
+c105.getopt.optarg.rest.2=foo
+c105.getopt.optarg.rest.3=-cbar
+c105.getopt.posix.end=n=0 ind=1 optopt=99
+c105.getopt.posix.rest.1=x
+c105.getopt.posix.rest.2=-a
+c105.getsubopt.0.k=0
+c105.getsubopt.0.v="(null)"
+c105.getsubopt.0.tok=""
+c105.getsubopt.1.k=1
+c105.getsubopt.1.v="1"
+c105.getsubopt.1.tok=""
+c105.getsubopt.2.k=-1
+c105.getsubopt.2.v=""
+c105.getsubopt.2.tok=""
+c105.getsubopt.3.k=2
+c105.getsubopt.3.v="(null)"
+c105.getsubopt.3.tok=""
+c105.getsubopt.4.k=-1
+c105.getsubopt.4.v="xy"
+c105.getsubopt.4.tok=""
+c105.drand48.l0=235335040
+c105.drand48.l1=303794538
+c105.drand48.l2=542654316
+c105.drand48.l3=423929931
+c105.drand48.m0=-2046197755
+c105.drand48.m1=837796985
+c105.drand48.d0=0x1.e06fcebcb2b8p-3
+c105.drand48.d1=0x1.5cf07044b458p-2
+c105.seed48.old=13070 7 0
+c105.seed48.new=175951553
+c105.lcong48=0
+c105.nrand48.0=0
+c105.nrand48.1=0
+c105.nrand48.2=0
+c105.jrand48.0=0
+c105.jrand48.1=0
+c105.mrand48.0=0
+c105.mrand48.1=0
+c105.erand48.0=0x0p+0
+c105.erand48.1=0x0p+0
+c105.rand.0=16807
+c105.rand.1=282475249
+c105.rand.2=1622650073
+c105.rand.3=984943658
+c105.rand.4=1144108930
+c105.random.0=1804289383
+c105.random.1=846930886
+c105.random.2=1681692777
+c105.random.3=1714636915
+c105.random.4=1957747793
+c105.rand_r.0=16807
+c105.rand_r.1=282475249
+c105.rand_r.2=1622650073
+c105.rand_r.3=984943658
+c105.initstate.0=71876166
+c105.initstate.1=708592740
+c105.initstate.2=1483128881
+c105.arc4.random.ne=1
+c105.arc4.uniform.inrange=1
+c105.arc4.uniform.distinct=1
+c105.arc4.uniform.one=0
+c105.arc4.buf.nonzero=1

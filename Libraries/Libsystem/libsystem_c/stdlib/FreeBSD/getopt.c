@@ -118,6 +118,11 @@ getopt(nargc, nargv, ostr)
 		optarg = NULL;
 		if (*place == 0)
 			++optind;
+	} else if (oli[2] == ':') {
+		/* Optional argument: only the rest of this argument counts. */
+		optarg = *place ? place : NULL;
+		place = EMSG;
+		++optind;
 	} else {
 		/* Option-argument is either the rest of this argument or the
 		   entire next argument. */
