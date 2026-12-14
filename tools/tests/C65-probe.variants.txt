@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MPL-2.0
+# Guest-only lines: Eden ships empty compat stubs for the five libs macOS 26
+# does not ship at all (C60/C65 host audit); host dlopen fails, guest loads.
+c65.libsystem_sysctl.load=1
+c65.libsystem_util.load=1
+c65.libsystem_voucher.load=1
+c65.libsystem_telemetry.load=1
+c65.libsystem_trust.load=1
