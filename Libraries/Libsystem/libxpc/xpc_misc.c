@@ -140,10 +140,10 @@ xpc_unpack(void *buf, size_t size, struct xpc_resource *res, size_t nres)
 void
 xpc_object_destroy(struct xpc_object *xo)
 {
-	/* Connections are not freed yet: dispatch sources and queued handler
-	 * blocks may still reference them (needs cancel/drain, as on macOS). */
-	if (xo->xo_xpc_type == _XPC_TYPE_CONNECTION)
+	if (xo->xo_xpc_type == _XPC_TYPE_CONNECTION) {
+		xpc_connection_destroy((struct xpc_connection *)xo);
 		return;
+	}
 
 	if (xo->xo_remote_conn != NULL)
 		xpc_release((xpc_object_t)xo->xo_remote_conn);
@@ -192,12 +192,20 @@ void
 xpc_release(xpc_object_t obj)
 {
 	struct xpc_object *xo;
+	uint32_t old;
 
 	xo = obj;
 	if (xo == NULL || (xo->xo_flags & _XPC_IMMORTAL))
 		return;
-	if (atomic_fetch_add(&xo->xo_refcnt, -1) > 1)
+	old = atomic_fetch_add(&xo->xo_refcnt, -1);
+	if (old > 1) {
+		/* Only the receive source's reference is left: cancel it
+		 * so its cancel handler drops the last one. */
+		if (old == 2 && xo->xo_xpc_type == _XPC_TYPE_CONNECTION)
+			xpc_connection_release_to_source(
+			    (struct xpc_connection *)xo);
 		return;
+	}
 
 	xpc_object_destroy(xo);
 }

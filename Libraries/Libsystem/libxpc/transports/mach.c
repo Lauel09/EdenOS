@@ -176,6 +176,9 @@ mach_create_server_source(xpc_port_t port, void *context, dispatch_queue_t tq)
 	dispatch_set_context(ret, context);
 	dispatch_source_set_event_handler_f(ret,
 	    xpc_connection_recv_mach_message);
+	dispatch_source_set_cancel_handler(ret, ^{
+	    xpc_connection_destroy_peer(dispatch_get_context(ret));
+	});
 	
 	return (ret);
 }

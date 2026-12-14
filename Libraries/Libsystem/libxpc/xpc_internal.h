@@ -213,6 +213,12 @@ struct xpc_connection {
 	uint64_t		xc_flags;
 	volatile _Atomic(uint64_t)	xc_last_id;
 	void *			xc_context;
+	void			(*xc_finalizer)(void *);
+	int			xc_started;	/* recv queue resumed */
+	bool			xc_source_active; /* recv source holds a ref */
+	bool			xc_source_suspended;
+	bool			xc_is_peer;
+	bool			xc_local_port_released;
 	struct xpc_connection * xc_parent;
     	struct xpc_credentials	xc_creds;
 	TAILQ_HEAD(, xpc_pending_call) xc_pending;
@@ -301,6 +307,9 @@ __private_extern__ void xpc2mpack_r(mpack_writer_t *writer, xpc_object_t xo,
 __private_extern__ int xpc_resource_list_add(struct xpc_resource_list *list,
     int type, int disp, mach_port_t port, int fd);
 __private_extern__ void xpc_object_destroy(struct xpc_object *xo);
+__private_extern__ void xpc_connection_destroy(struct xpc_connection *conn);
+__private_extern__ void xpc_connection_release_to_source(
+    struct xpc_connection *conn);
 __private_extern__ void xpc_connection_recv_message(void *);
 __private_extern__ void xpc_connection_recv_mach_message(void *);
 __private_extern__ void *xpc_connection_new_peer(void *context,

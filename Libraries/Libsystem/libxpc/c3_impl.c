@@ -723,8 +723,11 @@ void
 xpc_activity_set_criteria(xpc_activity_t activity, xpc_object_t criteria)
 {
 	struct c3_activity *a = c3_activity_of((xpc_object_t)activity);
-	if (a != NULL)
-		a->criteria = (criteria == (xpc_object_t)&c3_checkin_obj) ? NULL : criteria;
+	/* Host probe: in CHECK_IN state the criteria is owned by the
+	 * scheduler, so a set does not change what copy_criteria returns. */
+	if (a == NULL || a->state == XPC_ACTIVITY_STATE_CHECK_IN)
+		return;
+	a->criteria = (criteria == (xpc_object_t)&c3_checkin_obj) ? NULL : criteria;
 }
 
 xpc_object_t

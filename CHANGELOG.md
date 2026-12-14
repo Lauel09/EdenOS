@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - C106 gate PASS: libxpc breadth 3 (connection finalizer callback + refcount teardown, global-queue error handlers, suspend/resume, send_barrier; host-golden xpc probe)
 ## 2026-12-15 - F71 gate PASS: IOSurface offscreen breadth 3 (156 host-golden checks: mach-port transfer, value dictionaries, plane layout, lock lifetime, use/purgeable; watcher fallback for kext port selectors)
 ## 2026-12-15 - F72 gate PASS: ImageIO offscreen breadth 2 (JPEG quality/sampling/orientation, incremental sources, thumbnails, GIF frames, destination metadata, provider edges; 242 host-golden checks, warm 1/1)
 ## 2026-12-15 - F69 gate PASS: CoreText breadth 4 (paragraph/descriptor/collection/type-setter/frame-setter semantics, font manager paths, Onyx2D table tags; warm 1/1, 186 host-golden checks)

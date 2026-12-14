@@ -186,6 +186,9 @@ unix_create_server_source(xpc_port_t port, void *context, dispatch_queue_t tq)
 	    	client_source = unix_create_client_source(client_port, NULL, tq);
 	    	xpc_connection_new_peer(context, client_port, -1, client_source);
 	});
+	dispatch_source_set_cancel_handler(ret, ^{
+	    xpc_connection_destroy_peer(dispatch_get_context(ret));
+	});
 
 	return (ret);
 }
