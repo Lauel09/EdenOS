@@ -32,7 +32,7 @@
 - (BOOL)boolValue { return (BOOL)_value; }
 - (NSInteger)integerValue { return (NSInteger)_value; }
 - (NSUInteger)unsignedIntegerValue { return (NSUInteger)_value; }
-- (NSString *)stringValue { return [NSString stringWithFormat:@"%g", (double)_value]; }
+- (NSString *)stringValue { return [NSString stringWithFormat:@"%.7g", (double)_value]; }
 - (NSString *)descriptionWithLocale:(NSDictionary *)locale { (void)locale; return [self stringValue]; }
 - (NSDecimal)decimalValue { return [[NSDecimalNumber decimalNumberWithString:[self stringValue]] decimalValue]; }
 - (id)copyWithZone:(NSZone *)zone { (void)zone; return self; }

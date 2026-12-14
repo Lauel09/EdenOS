@@ -55,6 +55,18 @@ static void appendJSONString(NSMutableData *data, NSString *str, NSJSONWritingOp
                     char u[8];
                     snprintf(u, sizeof(u), "\\u%04x", (unsigned)c);
                     appendLiteral(data, u);
+                } else if (c >= 0xD800 && c <= 0xDBFF && i + 1 < n &&
+                           [str characterAtIndex:i + 1] >= 0xDC00 &&
+                           [str characterAtIndex:i + 1] <= 0xDFFF) {
+                    unsigned long cp = 0x10000 + (((unsigned long)c - 0xD800) << 10)
+                        + ([str characterAtIndex:i + 1] - 0xDC00);
+                    char utf8[4];
+                    utf8[0] = (char)(0xF0 | (cp >> 18));
+                    utf8[1] = (char)(0x80 | ((cp >> 12) & 0x3F));
+                    utf8[2] = (char)(0x80 | ((cp >> 6) & 0x3F));
+                    utf8[3] = (char)(0x80 | (cp & 0x3F));
+                    appendBytes(data, utf8, 4);
+                    i++;
                 } else {
                     char utf8[4];
                     unsigned len = 0;
@@ -439,11 +451,30 @@ static void appendJSONValue(NSMutableData *data, id obj, NSJSONWritingOptions op
 }
 @end
 
+static BOOL isValidJSONValue(id obj, NSUInteger depth) {
+    if (obj == nil || depth > 512) return NO;
+    if ([obj isKindOfClass:[NSString class]] || [obj isKindOfClass:[NSNull class]]) return YES;
+    if ([obj isKindOfClass:[NSNumber class]]) return isfinite([(NSNumber *)obj doubleValue]);
+    if ([obj isKindOfClass:[NSArray class]]) {
+        for (id v in (NSArray *)obj)
+            if (!isValidJSONValue(v, depth + 1)) return NO;
+        return YES;
+    }
+    if ([obj isKindOfClass:[NSDictionary class]]) {
+        for (id k in (NSDictionary *)obj) {
+            if (![k isKindOfClass:[NSString class]]) return NO;
+            if (!isValidJSONValue([(NSDictionary *)obj objectForKey:k], depth + 1)) return NO;
+        }
+        return YES;
+    }
+    return NO;
+}
+
 @implementation NSJSONSerialization
 
 + (BOOL)isValidJSONObject:(id)obj {
-    return [obj isKindOfClass:[NSDictionary class]] ||
-           [obj isKindOfClass:[NSArray class]];
+    if (![obj isKindOfClass:[NSDictionary class]] && ![obj isKindOfClass:[NSArray class]]) return NO;
+    return isValidJSONValue(obj, 0);
 }
 
 + (NSData *)dataWithJSONObject:(id)obj options:(NSJSONWritingOptions)opt

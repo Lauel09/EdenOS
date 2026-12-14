@@ -500,7 +500,11 @@ static BOOL scanURL(urlScanner *scanner,NSURL *url){
 -initFileURLWithPath:(NSString *)path {
 	if (![path hasPrefix: @"/"])
      path = [@"/" stringByAppendingString: path];
-     
+
+	// Apple stores the path percent-encoded: -absoluteString shows %20,
+	// -path decodes it (host probe: urlhost).
+	path = [path stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+
 	// Apple: a file URL has no host; -description is "file:///path", not
 	// "file://localhost/path" (host probe: Y3-fprobe url_file/url_append).
 	return [self initWithScheme: NSURLFileScheme host: nil path:path];
@@ -516,7 +520,11 @@ static BOOL scanURL(urlScanner *scanner,NSURL *url){
    if(string==nil){
     [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] string == nil",object_getClass(self),sel_getName(_cmd)];
    }
-   
+
+   // Apple's NSURL tolerates spaces in a URL string and percent-encodes them
+   // in -absoluteString (host probe: urlhost).
+   string = [string stringByReplacingOccurrencesOfString:@" " withString:@"%20"];
+
    initScanner(scanner,string);
 
    if(!scanURL(scanner,self)){
@@ -805,7 +813,7 @@ static NSMutableString *AssembleResourceSpecifier( NSMutableString *result, NSSt
 }
 
 -(NSString *)path {
-   NSString *result=[self _basePath];
+   NSString *result=[[self _basePath] stringByReplacingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
    
    if([result length]>1 && [result hasSuffix:@"/"])
     result=[result substringToIndex:[result length]-1];
@@ -963,7 +971,8 @@ static NSString * const Y3NSURLIsDirectoryKey = @"NSURLIsDirectoryKey";
 
 - (NSURL *)URLByAppendingPathComponent:(NSString *)pathComponent
 {
-    NSString *url = [[self absoluteString] stringByAppendingPathComponent:pathComponent];
+    NSString *escaped = [pathComponent stringByAddingPercentEscapesUsingEncoding:NSUTF8StringEncoding];
+    NSString *url = [[self absoluteString] stringByAppendingPathComponent:escaped];
     return [NSURL URLWithString:url];
 }
 

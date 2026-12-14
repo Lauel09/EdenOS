@@ -1,0 +1,152 @@
+STR eq_same=1 eq_concrete=1 eq_diff=0
+STR hash_same=1 hash_concrete=1
+STR cmp_lt=1 cmp_eq=1 cmp_gt=1 ci=1
+STR cmp_opts=1
+STR copy_identity=1 mutable_eq=1
+STR len_ascii=5 len_unicode=5
+STR utf8=1
+STR range=2,2
+STR sub=ell up=HELLO low=hello
+STR data_len=3
+STR prefix=1 suffix=1 hasPrefix=1
+STR int=42 double=42
+STR components=3
+STR empty_len=0 null_desc=<null>
+ARR count=3 eq=1 hash_eq=1 copy_eq=1
+ARR contains=1 index=2 missing=1
+ARR join=one-two-three first=one last=three
+ARR mut count=3 joined=two,three,four
+ARR sorted=one,three,two
+ARR sub=two literal_count=2
+ARR json=[1,2,3]
+ARR plist_roundtrip=1
+DIC count=3 eq=1 hash_eq=1 copy_eq=1
+DIC get=v1 missing_nil=1 n_int=3
+DIC keys=k1,k2,n
+DIC mut count=3 k3=v3 k1_nil=1
+DIC json={"k":"v"}
+DIC json_roundtrip=1
+DIC plist_roundtrip=1
+DIC literal=1
+DAT len=5 eq=1 hash_eq=1 copy_eq=1
+DAT sub_len=2 sub=bc
+DAT base64=YWJjAGQ=
+DAT base64_roundtrip=1
+DAT mut_len=6
+DAT plist_roundtrip=1
+DAT empty_len=0
+NUM int_eq_double=1 hash_eq=1 cmp=1
+NUM desc_i=42 desc_d=42 desc_yes=1 desc_f=1.5
+NUM values i=42 d=42.0 f=1.5 b=1
+NUM char=97 short=-3 ll=-1234567890123 ull=18446744073709551615
+NUM types i=i d=d b=c
+NUM str=42 eq_str=1
+NUM neg_zero=1
+NUM nan_self=1
+FM singleton=1 made=1 exists=1 isdir=1
+FM isdir_out=1
+FM wrote=1 file_exists=1 readable=1
+FM size=5 type=NSFileTypeRegular
+FM contents=5
+FM dirlist=1
+FM copy=1 copy_eq=1
+FM move=1 old_gone=1 new_there=1
+FM remove=1 gone=1 remove_again=0
+FM missing_exists=0 cwd_nonempty=1
+URL scheme=https host=example.com port=8443 path=/a/b
+URL query=x=1&y=2 fragment=frag abs=https://example.com:8443/a/b?x=1&y=2#frag
+URL file=1 scheme=file
+URL esc_path=/a b
+URL rel=https://example.com/a/b/c
+URL append=https://example.com/a/b%20c
+URL components=/,a,b,c
+URL std=https://example.com/b
+URL bad_space=0
+UC scheme=https host=example.com port=8443 path=/p/q
+UC query=x=1&y=2 frag=f items=2
+UC item0=x=1
+UC set_path=/a b pct=/a%20b url=https://example.com:8443/a%20b?x=1&y=2#f
+UC from_url=https://example.com/x
+DATE epoch=1234567890
+DATE cmp_lt=1 cmp_eq=1 earlier=1 later=1
+DATE interval=100 since=978307200
+DATE fmt=2009-02-13 23:31:30
+DATE parse=1234567890
+DATE fmt2=Fri Feb 13
+DATE parse_bad=1
+DATE distant_past=1
+DATE now_sane=1
+NOTIF count=1 name=F22Note object=obj1 value=7
+NOTIF filtered=1
+NOTIF nil_object=2 object=<nil>
+NOTIF removed=2
+NOTIF desc name=N object=O info=v
+DEF singleton=1
+DEF get=str int=42 bool=1 arr=2
+DEF removed_nil=1 missing_int=0 missing_bool=0
+DEF reg=reg reg_not_persisted=1
+DEF sync_readback=1
+DEF desc_count_positive=1
+JSON arr=[1,2,3]
+JSON one={"k":"v"}
+JSON str=["héllo"]
+JSON esc=["a\"b\\c\nd\te\/f"]
+JSON bool=[true] null=[null]
+JSON num=[1.5,-2,10000000000]
+JSON parse a0=1 b=d
+JSON mutable=1
+JSON bad_nil=1 domain=NSCocoaErrorDomain code=3840
+JSON valid_frag=1
+JSON fragment=x
+JSON nan_invalid=1
+PLIST xml_header=1 roundtrip=1
+PLIST bin_magic=1 roundtrip=1
+PLIST openstep count=2 b=x,y
+PLIST bad_nil=1 code=3840
+PLIST date=1000
+UC2 empty_path_nil=0 empty_path_len=0 query_nil=1
+UC2 port_nil=1 host=example.com string=https://example.com
+UC2 empty_query_nil=0 len=0 items=0
+UC2 items dup=3 a0=1 a1=2 b_val_nil=1
+UC2 esc path=/a/b pct=/a%2Fb query=x=&
+UC2 userinfo user=user pass=pass pct_user=user
+UC2 ipv6 host=[::1] port=8080
+UC2 setitems query=k&sp ace=a&b pct=k&sp%20ace=a%26b
+UC2 bad_pct=0
+URL2 file abs=file:///tmp/a%20b/c.txt path=/tmp/a b/c.txt last=c.txt dir=/tmp/a b
+URL2 rel_std=https://example.com/a/x/y
+URL2 base=<nil>
+URL2 rel_base=https://example.com/a/
+URL2 slash_add=https://example.com/a/b
+URL2 query_nil=1
+UC2 pct_invalid path=/%zz pct=/%25zz
+UC2 pct_invalid_set raised=NSInvalidArgumentException
+UC2 path_invalid_set no_raise path=/a%zzb pct=/a%25zzb
+UC2 empty_query_items=0
+UC2 noauth scheme=mailto path=x@y.z host_nil=1
+M2 arr mut=z,A,b
+M2 arr immutable_copy=1
+M2 dict count=1 keys=b
+M2 data write=1 read_eq=1
+M2 decimal eq=1 cmp=1 desc=1.5
+M2 num bool_eq_int=1 hash=1
+M2 json bigint=9223372036854775807 unicode=é
+M2 json pretty=1
+M2 json mutable_leaves=1
+M2 plist bin b=1 x=2 d=500
+M2 defaults persisted=persist
+M2 date fmt_midnight=00:00
+M2 notif filter b=0 a=1
+M2 json emoji=5b22f09f9880225d
+M2 json sep=5b2261e280a862e280a963225d
+M2 json ctrl=5b225c75303031667f225d
+M2 json valid_nested_nan=1
+M2 json valid_nested_date=1
+M2 json valid_nested_inf=1
+M2 json valid_nested_key=1
+M2 json valid_ok=1
+M2 defaults big_int=5000000000
+M2 defaults bool_str=1,0,0
+M2 defaults rep_after_remove=1 get_nil=1
+M2 defaults persistent_domain=1
+F22-VALUES-DONE

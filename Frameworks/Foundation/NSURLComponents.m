@@ -35,6 +35,23 @@ static BOOL allowedChar(unsigned char c, const char *extra) {
     return extra != NULL && strchr(extra, c) != NULL;
 }
 
+static BOOL hasInvalidPercent(NSString *s) {
+    if (s == nil) return NO;
+    const char *utf8 = [s UTF8String];
+    NSUInteger n = strlen(utf8);
+    for (NSUInteger i = 0; i < n; i++) {
+        if (utf8[i] != '%') continue;
+        if (i + 2 >= n || !isHexPair(utf8 + i + 1)) return YES;
+        i += 2;
+    }
+    return NO;
+}
+
+static void validatePercentEncoded(NSString *s) {
+    if (hasInvalidPercent(s))
+        [NSException raise:NSInvalidArgumentException format:@"invalid percent-encoded string %@", s];
+}
+
 static NSString *normalizeComponent(NSString *s, const char *extra) {
     if (s == nil) return nil;
     const char *utf8 = [s UTF8String];
@@ -219,6 +236,8 @@ static BOOL isValidScheme(NSString *scheme) {
     if (h.location != NSNotFound && h.location < pathEnd) pathEnd = h.location;
     if (pathEnd > 0 || _host == nil) {
         _path = [normalizeComponent([rest substringToIndex:pathEnd], kPathExtra) retain];
+    } else {
+        _path = [@"" retain];
     }
     NSUInteger pos = pathEnd;
     if (pos < [rest length] && [rest characterAtIndex:pos] == '?') {
@@ -306,37 +325,44 @@ static BOOL isValidScheme(NSString *scheme) {
 
 - (NSString *)percentEncodedPath { return _path; }
 - (void)setPercentEncodedPath:(NSString *)path {
+    validatePercentEncoded(path);
     [_path release];
     _path = [normalizeComponent(path, kPathExtra) retain];
 }
 - (NSString *)percentEncodedQuery { return _query; }
 - (void)setPercentEncodedQuery:(NSString *)query {
+    validatePercentEncoded(query);
     [_query release];
     _query = [normalizeComponent(query, kQueryExtra) retain];
 }
 - (NSString *)percentEncodedFragment { return _fragment; }
 - (void)setPercentEncodedFragment:(NSString *)fragment {
+    validatePercentEncoded(fragment);
     [_fragment release];
     _fragment = [normalizeComponent(fragment, kQueryExtra) retain];
 }
 - (NSString *)percentEncodedUser { return _user; }
 - (void)setPercentEncodedUser:(NSString *)user {
+    validatePercentEncoded(user);
     [_user release];
     _user = [normalizeComponent(user, kUserExtra) retain];
 }
 - (NSString *)percentEncodedPassword { return _password; }
 - (void)setPercentEncodedPassword:(NSString *)password {
+    validatePercentEncoded(password);
     [_password release];
     _password = [normalizeComponent(password, kUserExtra) retain];
 }
 - (NSString *)percentEncodedHost { return _host; }
 - (void)setPercentEncodedHost:(NSString *)host {
+    validatePercentEncoded(host);
     [_host release];
     _host = [normalizeComponent(host, kHostExtra) retain];
 }
 
 - (NSArray *)queryItems {
     if (_query == nil) return nil;
+    if ([_query length] == 0) return [NSArray array];
     NSMutableArray *items = [NSMutableArray array];
     for (NSString *pair in [_query componentsSeparatedByString:@"&"]) {
         NSRange eq = [pair rangeOfString:@"="];
