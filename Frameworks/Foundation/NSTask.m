@@ -151,6 +151,14 @@ NSString * const NSTaskDidTerminateNotification=@"NSTaskDidTerminateNotification
    return -1;
 }
 
+-(NSTaskTerminationReason)terminationReason {
+   return terminationReason;
+}
+
+-(void)setTerminationReason:(NSTaskTerminationReason)reason {
+   terminationReason = reason;
+}
+
 -(void)waitUntilExit {
     while([self isRunning]) {
         [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode

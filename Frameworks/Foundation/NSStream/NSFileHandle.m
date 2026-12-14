@@ -129,6 +129,41 @@ NSString * const NSFileHandleOperationException = @"NSFileHandleOperationExcepti
    NSInvalidAbstractInvocation();
 }
 
+-(NSData *)readDataUpToLength:(NSUInteger)length error:(NSError **)error {
+   NSInvalidAbstractInvocation();
+   return nil;
+}
+
+-(BOOL)writeData:(NSData *)data error:(NSError **)error {
+   NSInvalidAbstractInvocation();
+   return NO;
+}
+
+-(BOOL)getOffset:(unsigned long long *)offsetInFile error:(NSError **)error {
+   NSInvalidAbstractInvocation();
+   return NO;
+}
+
+-(BOOL)seekToOffset:(unsigned long long)offset error:(NSError **)error {
+   NSInvalidAbstractInvocation();
+   return NO;
+}
+
+-(BOOL)truncateAtOffset:(unsigned long long)offset error:(NSError **)error {
+   NSInvalidAbstractInvocation();
+   return NO;
+}
+
+-(BOOL)synchronizeAndReturnError:(NSError **)error {
+   NSInvalidAbstractInvocation();
+   return NO;
+}
+
+-(BOOL)closeAndReturnError:(NSError **)error {
+   NSInvalidAbstractInvocation();
+   return NO;
+}
+
 -(void)readInBackgroundAndNotifyForModes:(NSArray *)modes {
    NSInvalidAbstractInvocation();
 }

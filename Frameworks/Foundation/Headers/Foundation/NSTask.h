@@ -10,6 +10,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @class NSArray, NSDictionary;
 
+typedef NSInteger NSTaskTerminationReason;
+enum {
+    NSTaskTerminationReasonExit = 1,
+    NSTaskTerminationReasonUncaughtSignal = 2
+};
+
 FOUNDATION_EXPORT NSString *const NSTaskDidTerminateNotification;
 
 @interface NSTask : NSObject {
@@ -21,6 +27,7 @@ FOUNDATION_EXPORT NSString *const NSTaskDidTerminateNotification;
     id standardInput;
     id standardOutput;
     id standardError;
+    int terminationReason;
 }
 
 + (NSTask *)launchedTaskWithLaunchPath:(NSString *)path arguments:(NSArray *)arguments;
@@ -55,6 +62,7 @@ FOUNDATION_EXPORT NSString *const NSTaskDidTerminateNotification;
 
 - (void)terminate;
 - (int)terminationStatus;
+- (NSTaskTerminationReason)terminationReason;
 
 - (void)waitUntilExit;
 - (void)blockAndWaitUntilExit;

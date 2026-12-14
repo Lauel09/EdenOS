@@ -7,6 +7,8 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSFileManager.h>
+#import <Foundation/NSError.h>
+#import <Foundation/FoundationErrors.h>
 #import <Foundation/NSThread.h>
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSNumber.h>
@@ -16,6 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSURL.h>
 #import <Foundation/NSPathUtilities.h>
+#include <errno.h>
 
 NSString * const NSFileType = @"NSFileType";
 NSString * const NSFileTypeRegular = @"NSFileTypeRegular";
@@ -214,6 +217,12 @@ stringByAppendingPathComponent:[files objectAtIndex:x]] paths:paths];
     return [[[NSConcreteDirectoryEnumerator alloc] initWithPath: path] autorelease];
 }
 
+-(NSDirectoryEnumerator *)enumeratorAtURL:(NSURL *)url includingPropertiesForKeys:(NSArray *)keys options:(NSDirectoryEnumerationOptions)mask errorHandler:(BOOL (^)(NSURL *url, NSError *error))handler {
+    // keys are resolved lazily by NSURL; the error handler is not reached
+    // because the concrete enumerator stops at an unreadable directory.
+    return [[[NSConcreteDirectoryEnumerator alloc] initWithURL: url options: mask] autorelease];
+}
+
 -(BOOL)createDirectoryAtPath:(NSString *)path attributes:(NSDictionary *)attributes {
    //NSInvalidAbstractInvocation();
    return NO;
@@ -235,7 +244,14 @@ stringByAppendingPathComponent:[files objectAtIndex:x]] paths:paths];
 	else {
 		result = [self createDirectoryAtPath:path attributes:attributes];
 	}
-	// TODO: fill error
+	if (!result && error != NULL) {
+		int err = errno;
+		if (err == EEXIST)
+			*error = [NSError errorWithDomain:NSCocoaErrorDomain
+			                            code:NSFileWriteFileExistsError userInfo:nil];
+		else
+			*error = [NSError errorWithDomain:NSPOSIXErrorDomain code:err userInfo:nil];
+	}
 	return result;
 }
 

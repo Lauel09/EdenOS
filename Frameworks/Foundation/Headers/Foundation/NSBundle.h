@@ -22,6 +22,8 @@ FOUNDATION_EXPORT NSString *const NSLoadedClasses;
     NSArray *_lookInDirectories;
     NSMutableDictionary *_localizedTables;
     BOOL _isLoaded;
+    BOOL _loadAttempted;
+    void *_moduleHandle;
 }
 
 + (NSArray *)allBundles;

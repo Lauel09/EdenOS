@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — F28 gate PASS: Foundation file/process classes (NSFileManager copy/move/symlink/attributes/enumerator, NSFileHandle error APIs, NSProcessInfo, NSBundle localizations/load, NSTask terminationReason/signal, NSFileWrapper symlinks, NSKeyedArchiver; host-differential probe vs committed golden, warm guest PASS)
+
 ## 2026-12-14 — B26 gate PASS: SecItem keychain store scoping (kSecUseKeychain/kSecMatchSearchList, dup/not-found errnos, key/cert items as ref), SecKey ES key-class parsing + 23-key attribute parity, SecPolicy OIDs/properties/revocation; cert/key/policy host diff empty, cold guest 2/2 PASS
 
 ## 2026-12-14 — F26 gate PASS: QuartzCore breadth 2 (CATextLayer, CAGradientLayer, CAReplicatorLayer, CAScrollLayer, CAKeyframeAnimation, animation groups/copy, CAMediaTiming, CAValueFunction, CATransaction completion blocks; 15/15 checks, 63-fact offscreen probe vs host golden, warm guest 3/3 PASS)

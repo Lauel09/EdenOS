@@ -244,6 +244,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return nil;
 }
 
+-objectAtIndexedSubscript:(NSUInteger)index {
+   return [self objectAtIndex:index];
+}
+
 -(void)getObjects:(id *)objects {
    NSUInteger i,count=[self count];
 

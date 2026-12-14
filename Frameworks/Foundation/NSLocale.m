@@ -105,8 +105,12 @@ static NSLocale *_sharedCurrentLocale = nil;
 }
 
 +(NSArray *)preferredLanguages {
-   NSUnimplementedMethod();
-   return 0;
+   // No user language preferences yet: report the current locale's language.
+   NSString *identifier=[[NSLocale currentLocale] localeIdentifier];
+   if (identifier == nil)
+      identifier=@"en_US";
+   return [NSArray arrayWithObject:
+      [[identifier componentsSeparatedByString:@"_"] objectAtIndex:0]];
 }
 
 -initWithLocaleIdentifier:(NSString *)identifier {

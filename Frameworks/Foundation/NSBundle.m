@@ -18,6 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSFileManager.h>
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSError.h>
+#import <Foundation/FoundationErrors.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSPlatform.h>
 #import <Foundation/NSURL.h>
@@ -618,8 +619,7 @@ static NSMapTable *pathToObject=NULL;
 }
 
 -(NSString *)developmentLocalization {
-   NSUnimplementedMethod();
-   return 0;
+   return nil;
 }
 -(NSArray *)executableArchitectures {
    NSUnimplementedMethod();
@@ -627,12 +627,39 @@ static NSMapTable *pathToObject=NULL;
 }
 
 -(NSArray *)localizations {
-   NSUnimplementedMethod();
-   return 0;
+   NSMutableArray *result=[NSMutableArray array];
+   NSArray *contents=[[NSFileManager defaultManager]
+       contentsOfDirectoryAtPath:[self resourcePath] error:NULL];
+   NSString *name;
+
+   for (name in contents)
+      if ([[name pathExtension] isEqualToString:@"lproj"])
+         [result addObject:[name stringByDeletingPathExtension]];
+
+   return result;
 }
 -(NSArray *)preferredLocalizations {
-   NSUnimplementedMethod();
-   return 0;
+   NSArray *available=[self localizations];
+   NSArray *languages=[NSLocale preferredLanguages];
+   NSMutableArray *result=[NSMutableArray array];
+   NSString *lang;
+
+   for (lang in languages) {
+      NSString *code=lang;
+      NSRange dash=[lang rangeOfString:@"-"];
+      if (dash.location != NSNotFound)
+         code=[lang substringToIndex:dash.location];
+
+      NSString *match;
+      for (match in available)
+         if ([[match lowercaseString] hasPrefix:[code lowercaseString]])
+            if (![result containsObject:match])
+               [result addObject:match];
+   }
+   if ([result count] == 0)
+      [result addObject:[available count] ? [available objectAtIndex:0] : @"en"];
+
+   return result;
 }
 -(NSString *)privateFrameworksPath {
    NSUnimplementedMethod();
@@ -683,8 +710,17 @@ static NSMapTable *pathToObject=NULL;
    return _isLoaded;
 }
 -(BOOL)preflightAndReturnError:(NSError **)error {
-   NSUnimplementedMethod();
-   return 0;
+   if(_isLoaded)
+      return YES;
+   if([self executablePath]==nil){
+      if(error!=NULL)
+         *error=[NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError
+            userInfo:[NSDictionary dictionaryWithObject:
+               @"The bundle\u2019s executable couldn\u2019t be located."
+               forKey:NSLocalizedDescriptionKey]];
+      return NO;
+   }
+   return YES;
 }
 
 /*
@@ -754,6 +790,13 @@ static NSMapTable *pathToObject=NULL;
 	if(!_executablePath)
 	{
 		_executablePath=[[self _findExecutable] retain];
+        // A flat command-line bundle has no Contents/MacOS: its executable
+        // is the running image (host: mainBundle.executablePath == argv[0]).
+        if(_executablePath==nil && self==mainBundle) {
+            NSArray *arguments=[[NSProcessInfo processInfo] arguments];
+            if([arguments count]>0)
+                _executablePath=[[arguments objectAtIndex:0] retain];
+        }
 	}
 	return _executablePath;
 }
@@ -770,10 +813,21 @@ static NSMapTable *pathToObject=NULL;
 }
 
 -(BOOL)loadAndReturnError:(NSError **)error {
+	_loadAttempted=YES;
 	if(!_isLoaded){
 		NSString *load=[self executablePath];
-        
-        if(NSLoadModule([load fileSystemRepresentation], error) == NULL){
+
+        if(load==nil){
+            if(error!=NULL)
+                *error=[NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError
+                    userInfo:[NSDictionary dictionaryWithObjectsAndKeys:
+                        _path, @"NSBundlePath",
+                        @"The bundle couldn\u2019t be loaded because its executable couldn\u2019t be located.",
+                        @"NSLocalizedDescription", nil]];
+            return NO;
+        }
+        _moduleHandle=NSLoadModule([load fileSystemRepresentation], error);
+        if(_moduleHandle == NULL){
             return NO;
         }
     }
@@ -782,8 +836,14 @@ static NSMapTable *pathToObject=NULL;
 }
 
 -(BOOL)unload {
-   NSUnimplementedMethod();
-   return 0;
+   // Apple: NO only when nothing was ever loaded or attempted (host probe).
+   if(!_isLoaded)
+      return _loadAttempted;
+   if(_moduleHandle!=NULL && NSUnloadModule((NSModuleHandle)_moduleHandle)==NO)
+      return NO;
+   _moduleHandle=NULL;
+   _isLoaded=NO;
+   return YES;
 }
 
 -(NSArray *)lookInDirectories {

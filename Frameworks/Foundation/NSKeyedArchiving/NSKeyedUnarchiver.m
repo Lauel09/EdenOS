@@ -152,7 +152,6 @@ static inline int integerFromCFUID(id object){
    NSArray      *values=[top allValues];
 
    if([values count]!=1){
-    NSLog(@"multiple values=%@",values);
     return nil;
    }
    else {
