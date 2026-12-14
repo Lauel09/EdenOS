@@ -79,6 +79,14 @@ BOOL NSObjectIsKindOfClass(id object,Class kindOf) {
    return NSAllocateObject(self, 0, zone);
 }
 
++(NSString *)description {
+   return NSStringFromClass(self);
+}
+
+-(NSString *)description {
+   return [NSString stringWithFormat:@"<%s: %p>", class_getName([self class]), self];
+}
+
 /* No +alloc here: the runtime's +alloc is [self allocWithZone:nil], which
  * class clusters (NSData, NSString, NSArray ...) override to return their
  * concrete subclass.  An +alloc that called NSAllocateObject(self) directly

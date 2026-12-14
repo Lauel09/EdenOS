@@ -87,6 +87,7 @@ SRCS = 	NSFormatter.m \
 	NSByteOrder.m \
 	NSNumberFormatter.m \
 	NSHashTable.m \
+	NSUnit.m \
 	NSDirectoryEnumerator.m \
 	NSProcessInfo.m \
 	NSUUID.m \

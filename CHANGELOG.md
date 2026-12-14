@@ -1,5 +1,6 @@
 # Changelog
 
+## 2026-12-14 — F37 gate PASS: Foundation breadth NSUnit/NSMeasurement + NSPointer* (25 unit classes, modern pointer API; PASS 11:48 2/2, Foundation fe2a465e promoted)
 ## 2026-12-14 — F36 gate PASS: offscreen CG/CoreText gaps (CG high-interpolation 24-bit fixed model, CT run/line/tab/RTL breadth; 63/63 + 60/60 host-identical, PASS x2 11:22/11:35)
 ## 2026-12-14 — K6 gate PASS: legacy kext bridges retired (XNU 12377 arm64; 3 patch files dropped, cckprng random group rebuilt; cold PASS r4 11:32, kernel 075761ec promoted)
 ## 2026-12-14 — B33 gate PASS: SecTrust evaluation semantics (chain/anchors/verify-date, Apple result+error codes, exceptions, policy OIDs; cold PASS 11:34, 5 artifacts promoted)

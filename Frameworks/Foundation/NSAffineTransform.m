@@ -173,7 +173,7 @@ static inline NSAffineTransformStruct invertStruct(NSAffineTransformStruct matri
 
 - (NSString *)description
 {
-    return [NSString stringWithFormat:@"<%@ 0x%p> {%g, %g, %g, %g, %g, %g}", NSStringFromClass([self class]), self, _matrix.m11, _matrix.m12, _matrix.m21, _matrix.m22, _matrix.tX, _matrix.tY];
+    return [NSString stringWithFormat:@"<%@ %p> {%g, %g, %g, %g, %g, %g}", NSStringFromClass([self class]), self, _matrix.m11, _matrix.m12, _matrix.m21, _matrix.m22, _matrix.tX, _matrix.tY];
 }
 
 @end

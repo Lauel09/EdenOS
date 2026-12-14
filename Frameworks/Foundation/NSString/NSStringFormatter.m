@@ -766,9 +766,12 @@ unichar *NSCharactersNewWithFormatAndGrouping(NSString *format,NSDictionary *loc
         }
         break;
 
-       case 'p':
-        appendHex(&result,(long)VPTR(void *),fillChar,leftAdj,fieldWidth,"0123456789ABCDEF");
+       case 'p':{
+        char pointer[32];
+        snprintf(pointer,sizeof(pointer),"0x%llx",(unsigned long long)VPTR(void *));
+        appendCString(&result,pointer,fillChar,leftAdj,fieldWidth);
         break;
+       }
 
        case 'n':
         *VPTR(int *)=result.length;

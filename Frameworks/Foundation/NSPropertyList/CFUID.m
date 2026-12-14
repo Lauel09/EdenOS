@@ -15,4 +15,8 @@
    return _value;
 }
 
+-(NSString *)description {
+   return [NSString stringWithFormat:@"<CFUID %p>{value = %llu}", self, _value];
+}
+
 @end

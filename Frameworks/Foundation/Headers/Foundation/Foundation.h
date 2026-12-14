@@ -141,6 +141,8 @@
 #import <Foundation/NSOperationQueue.h>
 #import <Foundation/NSPathUtilities.h>
 #import <Foundation/NSPipe.h>
+#import <Foundation/NSPointerArray.h>
+#import <Foundation/NSPointerFunctions.h>
 #import <Foundation/NSPort.h>
 #import <Foundation/NSPortCoder.h>
 #import <Foundation/NSPredicate.h>
@@ -181,6 +183,8 @@
 #import <Foundation/NSUserActivity.h>
 #import <Foundation/NSValue.h>
 #import <Foundation/NSValueTransformer.h>
+#import <Foundation/NSUnit.h>
+#import <Foundation/NSMeasurement.h>
 #import <Foundation/NSXMLDocument.h>
 #import <Foundation/NSXMLDTD.h>
 #import <Foundation/NSXMLDTDNode.h>
