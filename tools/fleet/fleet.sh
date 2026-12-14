@@ -2,8 +2,12 @@
 set -u
 FLEET=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd); export FLEET
 export PATH="$FLEET/bin:$PATH" TARGET_ARCH=arm64 MACBUILD_TARGET_ARCH=arm64
+export BOOT_SLOTS=${BOOT_SLOTS:-"1 2 3"}
 export XDG_CONFIG_HOME="$FLEET/oc-xdg" OPENCODE_DISABLE_FILEWATCHER=1
-export LANE_DIR=${LANE_DIR:-$FLEET/../eden-os}
+if [ -z "${LANE_DIR:-}" ]; then
+    if [ -d "$FLEET/../EdenOS" ]; then LANE_DIR="$FLEET/../EdenOS"; else LANE_DIR="$FLEET/../eden-os"; fi
+fi
+export LANE_DIR
 MAX=${FLEET_MAX:-6}; ENDED=0; LAST_COORD=0
 mkdir -p "$FLEET/queue" "$FLEET/logs" "$FLEET/done" "$FLEET/running"
 say() { echo "[fleet $(date '+%H:%M:%S')] $*" | tee -a "$FLEET/fleet.log"; }
@@ -37,7 +41,7 @@ while true; do
        && { [ "$ENDED" = 1 ] || { [ "$n" -lt "$MAX" ] && ! ls "$FLEET"/queue/*.txt >/dev/null 2>&1; } || [ $((nowc - LAST_COORD)) -ge "${COORD_EVERY_S:-3600}" ]; }; then
         ENDED=0; LAST_COORD=$nowc; rm -f "$FLEET/logs/COORD.log.sid"
         cp "$FLEET/coord.txt" "$FLEET/running/COORD.txt"
-        printf 'LANE_TOOL_STALL_S=3600\nLANE_MODELS_FILE=%s\n' "$FLEET/models-deepseek.txt" > "$FLEET/running/COORD.env"
+        printf 'LANE_WORKTREE=0\nLANE_TOOL_STALL_S=3600\nLANE_MODELS_FILE=%s\n' "$FLEET/models-coord.txt" > "$FLEET/running/COORD.env"
         (
             set -a; . "$FLEET/running/COORD.env"; set +a
             exec "$FLEET/lane.sh" COORD "$FLEET/running/COORD.txt" "$FLEET/logs/COORD.log"

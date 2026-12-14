@@ -99,7 +99,11 @@ reset_ctx() {
 T0=$(( $(date +%s) * 1000 ))
 SID=$(cat "$LOG.sid" 2>/dev/null || true)
 [ -n "$SID" ] && T0=0
-NICE=""; [ "${LANE_ROLE:-}" != bulktest ] && [ "${LANE_NICE:-0}" = 1 ] && command -v taskpolicy >/dev/null && NICE="taskpolicy -b"
+NICE=""
+if [ "${LANE_ROLE:-}" != bulktest ]; then
+    export CMAKE_BUILD_PARALLEL_LEVEL=${CMAKE_BUILD_PARALLEL_LEVEL:-2}
+    [ "${LANE_NICE:-1}" = 1 ] && command -v taskpolicy >/dev/null && NICE="taskpolicy -b"
+fi
 fails=0; runs=0; nudges=0; NUDGE=0; LANE_T_START=$(date +%s)
 while [ "$fails" -lt "$TRIES" ] && [ "$runs" -lt 400 ]; do
     runs=$((runs + 1))

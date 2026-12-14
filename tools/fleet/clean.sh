@@ -1,59 +1,142 @@
 #!/bin/bash
 set -u
 FLEET=$(cd "$(dirname "$0")" && pwd)
-OUT="$FLEET/../eden-os/out"
-KEEP_LADDERS=${KEEP_LADDERS:-8}
+if [ -n "${LANE_DIR:-}" ] && [ -d "$LANE_DIR" ]; then
+    REPO="$LANE_DIR"
+elif [ -d "$FLEET/../EdenOS" ]; then
+    REPO="$FLEET/../EdenOS"
+else
+    REPO="$FLEET/../eden-os"
+fi
+OUT="$REPO/out"
+BUILD="$FLEET/../build"
+WT="$FLEET/../wt"
+KEEP_LADDERS=${KEEP_LADDERS:-6}
 KEEP_SMALL=${KEEP_SMALL:-20}
 DRY=${DRY:-0}
 log() { echo "[clean $(date +%H:%M:%S)] $*" >> "$FLEET/clean.log"; }
 rmv() { if [ "$DRY" = 1 ]; then echo "would rm $1"; else rm -rf -- "$1"; log "rm $1"; fi; }
 
-running=$(for f in "$FLEET"/running/*.pid; do [ -f "$f" ] && basename "$f" .pid; done)
-keep_globs=$(grep -v -E '^\s*(#|$)' "$FLEET/keep.txt" 2>/dev/null)
+active=$(
+    for f in "$FLEET"/running/*.pid; do [ -f "$f" ] && basename "$f" .pid; done
+    for f in "$FLEET"/queue/*.txt; do [ -f "$f" ] && basename "$f" .txt; done
+)
+keep_globs=$(grep -v -E '^\s*(#|$)' "$FLEET/keep.txt" 2>/dev/null || true)
+
+is_active() {
+    local l
+    for l in $active; do [ "$l" = "$1" ] && return 0; done
+    return 1
+}
 
 protected() {
     local n=$1 l g
-    for l in $running; do [ "$l" = BULKTEST ] && continue; case "$n" in *"$l"*) return 0;; esac; done
-    for g in $keep_globs; do case "$n" in $g) return 0;; esac; done
+    for l in $active; do
+        case "$l" in BULKTEST*) continue ;; esac
+        case "$n" in *"$l"*) return 0 ;; esac
+    done
+    for g in $keep_globs; do case "$n" in $g) return 0 ;; esac; done
     return 1
 }
-
 
 protected_keep() {
     local n=$1 g
-    for g in $keep_globs; do case "$n" in $g) return 0;; esac; done
+    for g in $keep_globs; do case "$n" in $g) return 0 ;; esac; done
     return 1
 }
 
-IMG_AGE=${IMG_AGE_MIN:-60}
-if [ -d "$OUT" ]; then
-    openimg=$(lsof -Fn 2>/dev/null | sed -n 's/^n//p' | grep -E '\.img$' | sort -u)
-    find "$OUT" -type f \( -name 'gate*.img' -o -name 'ladder*.img' \) -mmin +"$IMG_AGE" 2>/dev/null |
+# 1. Remove old unopened disk images (*.img) across all arches (in repo/out and ../out)
+IMG_AGE=${IMG_AGE_MIN:-30}
+avail_kb=$(df -k "$FLEET" 2>/dev/null | awk 'NR==2 {print $4}')
+[ -n "${avail_kb:-}" ] && [ "$avail_kb" -lt 31457280 ] && IMG_AGE=10
+openimg=$(lsof -Fn 2>/dev/null | sed -n 's/^n//p' | grep -E '\.img$' | sort -u || true)
+for _out in "$OUT" "$FLEET/../out"; do
+    [ -d "$_out" ] || continue
+    find "$_out" -type f \( -name 'gate*.img' -o -name 'ladder*.img' \) -mmin +"$IMG_AGE" 2>/dev/null |
     while read -r f; do
         printf '%s\n' "$openimg" | grep -qxF "$f" && continue
-        hit=0; for c in $(printf %s "${f#"$OUT"/}" | tr / " "); do protected_keep "$c" && hit=1; done
+        hit=0; for c in $(printf %s "${f#"$_out"/}" | tr / " "); do protected_keep "$c" && hit=1; done
         [ "$hit" = 1 ] || rmv "$f"
     done
-fi
+done
 
-B="$OUT/arm64-bulktest"
-if [ -d "$B" ]; then
-    cd "$B" || exit 0
-    ls -td -- */ 2>/dev/null | sed 's:/$::' | tail -n +$((KEEP_LADDERS + 1)) | while read -r d; do
-        protected "$d" || rmv "$B/$d"; done
-    for pat in 'idle-poll*.log' 'cycle*.log' 'cycle*-runner.py'; do
-        ls -t -- $pat 2>/dev/null | tail -n +$((KEEP_SMALL + 1)) | while read -r f; do
-            protected "$f" || rmv "$B/$f"; done
+# 2. Trim bulktest dirs for arm64, amd64, x86_64
+for B in "$OUT"/arm64-bulktest* "$OUT"/amd64-bulktest* "$OUT"/x86_64-bulktest*; do
+    [ -d "$B" ] || continue
+    (
+        cd "$B" || exit 0
+        ls -td -- */ 2>/dev/null | sed 's:/$::' | tail -n +$((KEEP_LADDERS + 1)) | while read -r d; do
+            protected "$d" || rmv "$B/$d"
+        done
+        for pat in 'idle-poll*.log' 'cycle*.log' 'cycle*-runner.py'; do
+            ls -t -- $pat 2>/dev/null | tail -n +$((KEEP_SMALL + 1)) | while read -r f; do
+                protected "$f" || rmv "$B/$f"
+            done
+        done
+    )
+done
+
+# 3. Trim stale out/<arch>-* dirs older than 12h
+if [ -d "$OUT" ]; then
+    find "$OUT" -maxdepth 1 -mindepth 1 \( -name 'arm64-*' -o -name 'amd64-*' -o -name 'x86_64-*' \) -mmin +720 2>/dev/null |
+    while read -r p; do
+        n=$(basename "$p")
+        case "$n" in *-bulktest*) continue ;; esac
+        case "$n" in *-A*|*-X*|*-*.log|*-*.asm) ;; *) continue ;; esac
+        protected "$n" || rmv "$p"
     done
 fi
 
-[ -d "$OUT" ] && find "$OUT" -maxdepth 1 -mindepth 1 -name 'arm64-*' ! -name arm64-bulktest -mmin +720 2>/dev/null |
-while read -r p; do
-    n=$(basename "$p")
-    case "$n" in arm64-A*|arm64-X*|arm64-*.log|arm64-*.asm) ;; *) continue;; esac
-    protected "$n" || rmv "$p"
-done
+# 4. Remove clean, merged worktrees for inactive lanes (frees ~5 GiB each)
+if [ -d "$WT" ] && [ -d "$REPO/.git" ]; then
+    for d in "$WT"/*; do
+        [ -d "$d" ] || continue
+        L=$(basename "$d")
+        [ -e "$d/.git" ] || continue
+        is_active "$L" && continue
+        protected_keep "$L" && continue
+        [ -n "$(git -C "$d" status --porcelain 2>/dev/null)" ] && continue
+        wt_head=$(git -C "$d" rev-parse HEAD 2>/dev/null || true)
+        [ -n "$wt_head" ] || continue
+        if git -C "$REPO" merge-base --is-ancestor "$wt_head" HEAD 2>/dev/null; then
+            if [ "$DRY" = 1 ]; then
+                echo "would worktree remove $d"
+            else
+                git -C "$REPO" worktree remove --force "$d" 2>/dev/null || rm -rf -- "$d"
+                log "worktree remove $d"
+            fi
+        fi
+    done
+    [ "$DRY" = 1 ] || git -C "$REPO" worktree prune 2>/dev/null || true
+fi
 
+# 5. Remove per-lane objdirs (arm64, amd64, x86_64) for inactive lanes
+if [ -d "$BUILD/out" ]; then
+    for d in "$BUILD"/out/arm64-obj-* "$BUILD"/out/amd64-obj-* "$BUILD"/out/x86_64-obj-*; do
+        [ -d "$d" ] || continue
+        L=${d##*-obj-}
+        is_active "$L" && continue
+        protected_keep "$L" && continue
+        [ -d "$WT/$L" ] && [ -n "$(git -C "$WT/$L" status --porcelain 2>/dev/null)" ] && continue
+        rmv "$d"
+    done
+fi
+
+# 6. Remove per-lane sysroots for inactive lanes (never touch base/good sysroots)
+if [ -d "$BUILD" ]; then
+    for d in "$BUILD"/sysroot-*; do
+        [ -d "$d" ] || continue
+        L=${d##*sysroot-}
+        case "$L" in arm64|arm64-good|amd64|amd64-good|x86_64|x86_64-good|*.new) continue ;; esac
+        is_active "$L" && continue
+        protected_keep "$L" && continue
+        [ -d "$WT/$L" ] && [ -n "$(git -C "$WT/$L" status --porcelain 2>/dev/null)" ] && continue
+        rmv "$d"
+    done
+fi
+
+# 7. Trim old fleet logs (>2 days)
 find "$FLEET/logs" -maxdepth 1 -type f -mtime +2 2>/dev/null | while read -r f; do
-    protected "$(basename "$f")" || rmv "$f"; done
+    protected "$(basename "$f")" || rmv "$f"
+done
 exit 0

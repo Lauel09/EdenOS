@@ -1,2 +1,4 @@
-# User 2026-12-13: COORD runs on DeepSeek V4.1 Flash only (sonnet removed).
-opencode-go/deepseek-v4.1-flash
+# User 2026-12-13: free models only (free DeepSeek V4.1 Flash, then free Ember & Savant).
+opencode/deepseek-v4.1-flash-free
+opencode-go/muse-ember-1.1-free
+opencode-go/subq-savant-1.4-free#max

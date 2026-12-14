@@ -1,5 +1,7 @@
 # EdenOS
 
+![EdenOS Desktop Mockup](Docs/assets/desktop-mockup.jpeg)
+
 EdenOS is a standalone operating system — XNU kernel, Darwin layout,
 aiming at macOS binary compatibility — continued from the ravynOS
 `fork/darwin-dev` tree (imported at `b78040a57`, plus EdenOS's own
