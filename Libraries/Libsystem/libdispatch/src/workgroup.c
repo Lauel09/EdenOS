@@ -9,8 +9,8 @@
 #include <mach/mach.h>
 #include <dispatch/dispatch.h>
 #include "eden_unimpl.h"
+#include "workgroup_internal.h"
 
-typedef struct os_workgroup_s *os_workgroup_t;
 typedef struct os_workgroup_attr_opaque_s *os_workgroup_attr_t;
 typedef struct os_workgroup_join_token_opaque_s *os_workgroup_join_token_t;
 typedef struct os_workgroup_interval_data_opaque_s *os_workgroup_interval_data_t;
@@ -18,32 +18,17 @@ typedef struct os_workgroup_interval_data_opaque_s *os_workgroup_interval_data_t
 #define WG_TOKEN_SIG 0x57474A31u
 #define WG_MAX_DEPTH 8
 
-struct os_workgroup_s {
-	void *isa;
-	volatile int32_t refcnt;
-	char *name;
-	int cancelled;
-	int members;
-	uint64_t seq;
-	void *arena;
-	uint32_t arena_max;
-	void (*arena_dtor)(void *);
-	mach_port_t port;
-	int interval_active;
-	uint64_t interval_deadline;
-	int parallel;
-	int kernel_backed;
-};
-
 struct wg_token_view {
 	uint32_t sig;
 	os_workgroup_t wg;
 	uint64_t seq;
 };
 
-static os_workgroup_t wg_create_common(const char *name)
+static os_workgroup_t
+wg_create_kind(const char *name, int kind)
 {
-	os_workgroup_t wg = calloc(1, sizeof(*wg));
+	os_workgroup_t wg = (os_workgroup_t)_os_workgroup_objc_alloc(kind,
+			sizeof(*wg));
 
 	if (!wg) {
 		errno = ENOMEM;
@@ -53,6 +38,12 @@ static os_workgroup_t wg_create_common(const char *name)
 	wg->name = name ? strdup(name) : NULL;
 	wg->port = MACH_PORT_NULL;
 	return wg;
+}
+
+static os_workgroup_t
+wg_create_common(const char *name)
+{
+	return wg_create_kind(name, _os_workgroup_kind_base);
 }
 
 static struct { mach_port_t port; os_workgroup_t wg; } wg_ports[64];
@@ -144,7 +135,7 @@ os_workgroup_create_with_workgroup(const char *name, os_workgroup_t wg)
 __attribute__((visibility("default"))) os_workgroup_t
 os_workgroup_parallel_create(const char *name, os_workgroup_attr_t attr)
 {
-	os_workgroup_t wg = wg_create_common(name);
+	os_workgroup_t wg = wg_create_kind(name, _os_workgroup_kind_parallel);
 
 	(void)attr;
 	if (wg) wg->parallel = 1;
@@ -155,7 +146,7 @@ __attribute__((visibility("default"))) os_workgroup_t
 os_workgroup_interval_create(const char *name, os_workgroup_attr_t attr)
 {
 	(void)attr;
-	return wg_create_common(name);
+	return wg_create_kind(name, _os_workgroup_kind_interval);
 }
 
 __attribute__((visibility("default"))) os_workgroup_t

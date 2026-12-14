@@ -728,6 +728,14 @@ dispatch_assert_valid_lane_type(dispatch_queue_pthread_root_s);
 DISPATCH_CLASS_DECL(queue, QUEUE);
 DISPATCH_CLASS_DECL_BARE(lane, QUEUE);
 DISPATCH_CLASS_DECL(workloop, QUEUE);
+_OS_OBJECT_DECL_PROTOCOL(dispatch_queue_serial_executor, dispatch_queue);
+#ifdef __OBJC__
+__attribute__((visibility("default")))
+@interface OS_dispatch_queue_serial_executor : OS_dispatch_queue
+		<OS_dispatch_queue_serial_executor>
+@end
+#endif
+OS_OBJECT_SUBCLASS_DECL(dispatch_queue_serial_executor, dispatch_lane);
 DISPATCH_SUBCLASS_DECL(queue_serial, queue, lane);
 DISPATCH_SUBCLASS_DECL(queue_main, queue_serial, lane);
 DISPATCH_SUBCLASS_DECL(queue_concurrent, queue, lane);

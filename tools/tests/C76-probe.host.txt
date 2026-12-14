@@ -1,0 +1,16 @@
+C76 queue_labels PASS serial=c76.serial conc=c76.concurrent global=com.apple.root.utility-qos main=com.apple.main-thread qos=25 rel=-3
+C76 sync_async_order PASS order=abc
+C76 target_specific PASS via_target=118 via_self=118 q2_own=0
+C76 barrier_concurrent PASS barrier_alone=1 after=2
+C76 after PASS ran=1 late=1 timeout=0
+C76 group PASS wait=0 notify_timeout=0 empty=0 ran=2
+C76 semaphore PASS wait=0,0 third_nonzero=1 sig=0 drain=0
+C76 source_timer PASS events=2 cancelled=1 timeout=0
+C76 source_signal PASS hits=1 timeout=0
+C76 source_read PASS read=3 text=abc cancelled=1 timeout=0
+C76 source_write PASS read=3 text=bye timeout=0
+C76 data PASS iterate=4 size=6 flat=1 map=1
+C76 apply_once PASS applied=16 once=1
+C76 classes PASS present=5/5 workgroup=OS_os_workgroup_parallel
+C76 io PASS wr_err=0 rd_err=0 bytes=5 text=hello cleanup=2
+C76-END

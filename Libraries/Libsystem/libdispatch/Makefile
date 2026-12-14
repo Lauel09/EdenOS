@@ -24,6 +24,8 @@ SRCS =	allocator.c \
 	source.c \
 	time.c \
 	workgroup.c \
+	workgroup_objc.m \
+	eventlink_objc.m \
 	spi_shims.c \
 	transform.c \
 	voucher.c \
