@@ -1340,3 +1340,18 @@ OSStatus SSLGetBufferedReadSize(SSLContextRef context, size_t *bufferedSize) {
     *bufferedSize = context->inLen - context->inPos;
     return 0;
 }
+
+/* B35: legacy SSL context creation and distinguished-name accessor. */
+OSStatus SSLNewContext(Boolean isServer, SSLContextRef *context) {
+    if (!context) return ERR_PARAM2;
+    SSLContextRef c = SSLCreateContext(kCFAllocatorDefault, isServer ? kSSLServerSide : kSSLClientSide, kSSLStreamType);
+    if (!c) return ERR_PARAM2;
+    *context = c;
+    return 0;
+}
+
+OSStatus SSLCopyDistinguishedNames(SSLContextRef context, CFArrayRef *names) {
+    if (!is_ssl_ctx(context) || !names) return ERR_PARAM2;
+    *names = NULL;
+    return 0;
+}
