@@ -47,6 +47,9 @@ LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-reexport-lsystem_dnssd -Wl,-reexport-lsystem_sandbox -Wl,-reexport-lquarantine \
 	-Wl,-reexport-lsystem_featureflags \
 	-Wl,-reexport-lsystem_containermanager -Wl,-reexport-lsystem_secinit \
+	-Wl,-reexport-lcorecrypto -Wl,-reexport-lkeymgr \
+	-Wl,-reexport-lsystem_darwindirectory -Wl,-reexport-lsystem_sanitizers \
+	-Wl,-reexport-lsystem_trial \
 	-lcompiler_rt -ldyld -lsystem_c -lc++ -lCrashReporterClient\
 	-lsystem_platform -lsystem_kernel -lsystem_blocks -lsystem_malloc \
 	-lsystem_info -lsystem_notify -lsystem_trace -lsystem_asl \
@@ -65,6 +68,9 @@ SUBDIR = copyfile removefile liblaunch libdispatch libsystem_blocks libsystem_ke
 	libsystem_extension libsystem_kmod libsystem_mach libsystem_network \
 	libsystem_telemetry libsystem_oslog libsystem_sysctl libsystem_trust \
 	libsystem_util libsystem_voucher \
+	libunc libkeymgr libkxld libcorecrypto libcorecrypto_noasm \
+	libcorecrypto_trace libsystem_darwindirectory libsystem_sanitizers \
+	libsystem_trial \
 	libcompiler_rt
 
 # libSystem bootstrap order (build-Libraries-2..5.log; 2026-11-05 probe).
