@@ -44,6 +44,8 @@ extern OSStatus SecTrustCreateWithCertificates(CFTypeRef, CFTypeRef, SecTrustRef
 #define ERR_CS_STATIC_NOT_FOUND -67068
 #define ERR_CS_UNSIGNED -67062
 #define ERR_CS_REQ_INVALID -67052
+#define ERR_CS_RESOURCES_NOT_FOUND -67056
+#define ERR_CS_UNIMPLEMENTED -67072
 #define ERR_CF_UNKNOWN -4960
 #define ERR_GUEST_PID_MISSING 100003
 #define CODE_MAGIC 0x5ec00031u
@@ -57,6 +59,7 @@ typedef struct __SecStaticCode *SecStaticCodeRef;
 typedef struct __SecRequirement *SecRequirementRef;
 typedef struct __SecTask *SecTaskRef;
 typedef uint32_t SecCSFlags;
+typedef void *xpc_object_t;
 enum {
     kSecCSInternalInformationE = 1 << 0,
     kSecCSSigningInformationE = 1 << 1,
@@ -229,6 +232,7 @@ typedef struct {
     uint32_t cmsLen;
     bool haveBuildVer;
     uint32_t bvPlatform, bvMinos, bvSdk;
+    bool hasResourceDir;
 } SliceInfo;
 
 typedef struct {
@@ -337,6 +341,8 @@ static void parse_slice(const uint8_t *slice, size_t sliceLen, uint32_t sliceOff
             else if (hashType == 4) { CC_SHA384(cd, blen, full); mdlen = 48; }
             si->fullHashLen = (int)mdlen;
             if (mdlen) memcpy(si->fullHash, full, mdlen < sizeof si->fullHash ? mdlen : sizeof si->fullHash);
+        } else if (type == 3) {
+            si->hasResourceDir = true;
         } else if (type == 2) {
             si->reqBlob = blob; si->reqLen = blen;
         } else if (type == 5) {
@@ -1496,6 +1502,42 @@ OSStatus SecCodeGetStatus(SecCodeRef code, SecCSFlags flags, uint32_t *status) {
     *status = 1;
     return 0;
 }
+OSStatus SecCodeCreateWithXPCMessage(xpc_object_t message, SecCSFlags flags, SecCodeRef *out) {
+    (void)flags;
+    if (!out) return ERR_CS_OBJECT_REQUIRED;
+    *out = NULL;
+    if (!message) return ERR_CS_INVALID_OBJECT;
+    sec_unimpl_once("SecCodeCreateWithXPCMessage audit token");
+    return ERR_CS_UNIMPLEMENTED;
+}
+OSStatus SecCodeMapMemory(SecStaticCodeRef code, SecCSFlags flags) {
+    (void)flags;
+    CFURLRef url = NULL;
+    bool isCode = false;
+    if (!code_url_of(code, &url, &isCode) || !url) return ERR_CS_INVALID_OBJECT;
+    return 0;
+}
+OSStatus SecCodeValidateFileResource(SecStaticCodeRef code, CFStringRef relativePath, CFDataRef fileData, SecCSFlags flags) {
+    (void)flags;
+    CFURLRef url = NULL;
+    bool isCode = false;
+    if (!code_url_of(code, &url, &isCode) || !url) return ERR_CS_INVALID_OBJECT;
+    if (!relativePath || !fileData) return ERR_CS_OBJECT_REQUIRED;
+    uint8_t *data = NULL;
+    size_t len = 0;
+    if (!load_file(url, &data, &len)) return ERR_CS_STATIC_NOT_FOUND;
+    OSStatus st = ERR_CS_RESOURCES_NOT_FOUND;
+    SigInfo si;
+    if (parse_signature(data, len, &si)) {
+        if (si.chosen >= 0 && si.slices[si.chosen].hasResourceDir) {
+            sec_unimpl_once("SecCodeValidateFileResource resource seal");
+            st = ERR_CS_UNIMPLEMENTED;
+        }
+        sig_free(&si);
+    }
+    free(data);
+    return st;
+}
 OSStatus SecCodeCopyStaticCode(SecCodeRef code, SecCSFlags flags, SecStaticCodeRef *out) {
     (void)flags;
     if (!code || code->magic != CODE_MAGIC) return ERR_CS_INVALID_OBJECT;
@@ -1808,8 +1850,7 @@ CFStringRef SecTaskCopyTeamIdentifier(SecTaskRef task, CFErrorRef *error) {
 
 /* ---------------- constants ---------------- */
 
-static const int randomDefaultSentinel;
-const SecRandomRef kSecRandomDefault = (const SecRandomRef)&randomDefaultSentinel;
+const SecRandomRef kSecRandomDefault = NULL;
 
 CFStringRef kSecGuestAttributePid, kSecGuestAttributeCanonical, kSecGuestAttributeHash,
     kSecGuestAttributeMachPort, kSecGuestAttributeAudit, kSecGuestAttributeDynamicCode,

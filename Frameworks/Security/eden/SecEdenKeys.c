@@ -1,4 +1,5 @@
 #include "SecEden.h"
+#include "Security.h"
 #include <string.h>
 #include <stdlib.h>
 #include <pthread.h>
@@ -1602,4 +1603,381 @@ CFDataRef SecKeyCreateDecryptedData(SecKeyRef key, SecKeyAlgorithm algorithm, CF
     free(em);
     if (!r) set_err(error, ERR_PARAM);
     return r;
+}
+
+/* B35: SecKey accessors, attribute dictionary and legacy raw operations. */
+
+static CFDataRef key_copy_public_rep(SecKeyRef key) {
+    SecKeyRef pub = SecKeyCopyPublicKey(key);
+    if (!pub) return NULL;
+    CFDataRef d = SecKeyCopyExternalRepresentation(pub, NULL);
+    CFRelease(pub);
+    return d;
+}
+
+CFDataRef SecKeyCopyModulus(SecKeyRef key) {
+    if (!is_key_obj(key)) return NULL;
+    struct __SecKey *k = (struct __SecKey *)key;
+    if (k->keyClass != 0 || k->kind != 1 || !k->n) return NULL;
+    return CFDataCreate(kCFAllocatorDefault, k->n, k->nLen);
+}
+
+CFDataRef SecKeyCopyExponent(SecKeyRef key) {
+    if (!is_key_obj(key)) return NULL;
+    struct __SecKey *k = (struct __SecKey *)key;
+    if (k->keyClass != 0 || k->kind != 1 || !k->e) return NULL;
+    return CFDataCreate(kCFAllocatorDefault, k->e, k->eLen);
+}
+
+OSStatus SecKeyCopyPublicBytes(SecKeyRef key, CFDataRef *serializedPublic) {
+    if (!serializedPublic) return ERR_PARAM;
+    *serializedPublic = NULL;
+    if (!is_key_obj(key)) return ERR_PARAM;
+    CFDataRef d = key_copy_public_rep(key);
+    if (!d) return ERR_PARAM;
+    *serializedPublic = d;
+    return 0;
+}
+
+static const uint8_t OID_EC_CURVE_P256[] = {0x2a,0x86,0x48,0xce,0x3d,0x03,0x01,0x07};
+static const uint8_t OID_EC_CURVE_P384[] = {0x2b,0x81,0x04,0x00,0x22};
+static const uint8_t OID_EC_CURVE_P521[] = {0x2b,0x81,0x04,0x00,0x23};
+
+CFDataRef SecKeyCopySubjectPublicKeyInfo(SecKeyRef key) {
+    if (!is_key_obj(key)) return NULL;
+    struct __SecKey *k = (struct __SecKey *)key;
+    CFDataRef pk = key_copy_public_rep(key);
+    if (!pk) return NULL;
+    const uint8_t *oid = NULL, *curve = NULL;
+    CFIndex oidlen = 0, curvelen = 0;
+    if (k->kind == 1) {
+        static const uint8_t o[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x01,0x01};
+        oid = o; oidlen = sizeof o;
+    } else if (k->kind == 2) {
+        static const uint8_t o[] = {0x2a,0x86,0x48,0xce,0x3d,0x02,0x01};
+        oid = o; oidlen = sizeof o;
+        if (k->ecCurve == SEC_EC_P256) { curve = OID_EC_CURVE_P256; curvelen = sizeof OID_EC_CURVE_P256; }
+        else if (k->ecCurve == SEC_EC_P384) { curve = OID_EC_CURVE_P384; curvelen = sizeof OID_EC_CURVE_P384; }
+        else if (k->ecCurve == SEC_EC_P521) { curve = OID_EC_CURVE_P521; curvelen = sizeof OID_EC_CURVE_P521; }
+    }
+    if (!oid) { CFRelease(pk); return NULL; }
+    CFIndex pklen = CFDataGetLength(pk);
+    CFIndex algbody = (1 + der_len_size(oidlen)) + oidlen + (k->kind == 1 ? 2 : 0) +
+                      (curve ? (1 + der_len_size(curvelen)) + curvelen : 0);
+    /* algorithm identifier for RSA carries a NULL parameter */
+    CFIndex algcontent = algbody;
+    CFIndex bitcontent = 1 + pklen;
+    CFIndex seqcontent = (1 + der_len_size(algcontent)) + algcontent + (1 + der_len_size(bitcontent)) + bitcontent;
+    CFIndex total = 1 + der_len_size(seqcontent) + seqcontent;
+    uint8_t *buf = malloc((size_t)total);
+    if (!buf) { CFRelease(pk); return NULL; }
+    CFIndex pos = 0;
+    buf[pos++] = 0x30;
+    der_write_len(buf, &pos, seqcontent);
+    buf[pos++] = 0x30;
+    der_write_len(buf, &pos, algcontent);
+    buf[pos++] = 0x06;
+    der_write_len(buf, &pos, oidlen);
+    memcpy(buf + pos, oid, (size_t)oidlen); pos += oidlen;
+    if (k->kind == 1) { buf[pos++] = 0x05; buf[pos++] = 0x00; }
+    if (curve) {
+        buf[pos++] = 0x06;
+        der_write_len(buf, &pos, curvelen);
+        memcpy(buf + pos, curve, (size_t)curvelen); pos += curvelen;
+    }
+    buf[pos++] = 0x03;
+    der_write_len(buf, &pos, bitcontent);
+    buf[pos++] = 0x00;
+    memcpy(buf + pos, CFDataGetBytePtr(pk), (size_t)pklen); pos += pklen;
+    CFDataRef r = CFDataCreate(kCFAllocatorDefault, buf, pos);
+    free(buf);
+    CFRelease(pk);
+    return r;
+}
+
+CFDataRef SecKeyCopyPublicKeyHash(SecKeyRef key) {
+    if (!is_key_obj(key)) return NULL;
+    CFDataRef pk = key_copy_public_rep(key);
+    if (!pk) return NULL;
+    uint8_t h[20];
+    CC_SHA1(CFDataGetBytePtr(pk), (uint32_t)CFDataGetLength(pk), h);
+    CFRelease(pk);
+    return CFDataCreate(kCFAllocatorDefault, h, sizeof h);
+}
+
+OSStatus SecKeyCopyPersistentRef(SecKeyRef key, CFDataRef *persistentRef) {
+    if (!persistentRef) return ERR_PARAM;
+    *persistentRef = NULL;
+    if (!is_key_obj(key)) return ERR_PARAM;
+    sec_unimpl_once("SecKeyCopyPersistentRef");
+    return ERR_NOT_FOUND;
+}
+
+static void ad_set(CFMutableDictionaryRef d, const char *name, CFTypeRef v) {
+    if (!v) return;
+    CFStringRef ks = CFStringCreateWithCString(kCFAllocatorDefault, name, kCFStringEncodingUTF8);
+    if (ks) { CFDictionarySetValue(d, ks, v); CFRelease(ks); }
+}
+static void ad_set_bool(CFMutableDictionaryRef d, const char *name, bool v) {
+    ad_set(d, name, v ? kCFBooleanTrue : kCFBooleanFalse);
+}
+static void ad_set_int(CFMutableDictionaryRef d, const char *name, CFIndex v) {
+    CFNumberRef n = CFNumberCreate(kCFAllocatorDefault, kCFNumberCFIndexType, &v);
+    if (n) { ad_set(d, name, n); CFRelease(n); }
+}
+static void ad_set_str(CFMutableDictionaryRef d, const char *name, const char *v) {
+    CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, v, kCFStringEncodingUTF8);
+    if (s) { ad_set(d, name, s); CFRelease(s); }
+}
+
+CFDictionaryRef SecKeyCopyAttributeDictionary(SecKeyRef key) {
+    if (!is_key_obj(key)) return NULL;
+    struct __SecKey *k = (struct __SecKey *)key;
+    bool priv = k->keyClass == 1;
+    bool rsa = k->kind == 1;
+    CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!d) return NULL;
+    CFIndex bits = rsa ? k->nLen * 8 : k->ecCoordLen * 8;
+    CFDataRef pub = key_copy_public_rep(key);
+    CFDataRef self = SecKeyCopyExternalRepresentation(key, NULL);
+    CFDataRef klbl = NULL;
+    if (pub) {
+        uint8_t h[20];
+        CC_SHA1(CFDataGetBytePtr(pub), (uint32_t)CFDataGetLength(pub), h);
+        klbl = CFDataCreate(kCFAllocatorDefault, h, sizeof h);
+    }
+    ad_set_str(d, "class", "keys");
+    ad_set_str(d, "kcls", priv ? "1" : "0");
+    ad_set_str(d, "type", rsa ? "42" : "73");
+    ad_set_int(d, "bsiz", bits);
+    ad_set_int(d, "esiz", bits);
+    ad_set(d, "klbl", klbl);
+    ad_set(d, "v_Data", self);
+    ad_set_bool(d, "perm", true);
+    ad_set_bool(d, "snrc", false);
+    ad_set_bool(d, "asen", false);
+    ad_set_bool(d, "next", false);
+    ad_set_bool(d, "sens", false);
+    ad_set_bool(d, "vyrc", false);
+    ad_set_bool(d, "modi", true);
+    ad_set_bool(d, "extr", true);
+    ad_set_bool(d, "priv", true);
+    if (rsa) {
+        if (priv) {
+            ad_set_bool(d, "decr", true); ad_set_bool(d, "encr", false); ad_set_bool(d, "wrap", false);
+            ad_set_bool(d, "sign", true); ad_set_bool(d, "vrfy", false); ad_set_bool(d, "unwp", true);
+            ad_set_bool(d, "drve", false);
+        } else {
+            ad_set_bool(d, "decr", true); ad_set_bool(d, "encr", true); ad_set_bool(d, "wrap", true);
+            ad_set_bool(d, "sign", false); ad_set_bool(d, "vrfy", true); ad_set_bool(d, "unwp", false);
+            ad_set_bool(d, "drve", false);
+        }
+    } else {
+        if (priv) {
+            ad_set_bool(d, "decr", true); ad_set_bool(d, "encr", false); ad_set_bool(d, "wrap", false);
+            ad_set_bool(d, "sign", true); ad_set_bool(d, "vrfy", false); ad_set_bool(d, "unwp", true);
+            ad_set_bool(d, "drve", true);
+        } else {
+            ad_set_bool(d, "decr", false); ad_set_bool(d, "encr", true); ad_set_bool(d, "wrap", true);
+            ad_set_bool(d, "sign", false); ad_set_bool(d, "vrfy", true); ad_set_bool(d, "unwp", false);
+            ad_set_bool(d, "drve", false);
+        }
+    }
+    if (klbl) CFRelease(klbl);
+    if (self) CFRelease(self);
+    if (pub) CFRelease(pub);
+    return d;
+}
+
+static int raw_padding_hash(SecPadding padding) {
+    switch (padding) {
+        case kSecPaddingPKCS1SHA1: return SEC_HASH_SHA1;
+        case kSecPaddingPKCS1SHA224: return HASH_SHA224_CODE;
+        case kSecPaddingPKCS1SHA256: return SEC_HASH_SHA256;
+        case kSecPaddingPKCS1SHA384: return SEC_HASH_SHA384;
+        case kSecPaddingPKCS1SHA512: return SEC_HASH_SHA512;
+        default: return 0;
+    }
+}
+
+OSStatus SecKeyRawSign(SecKeyRef key, SecPadding padding, const uint8_t *dataToSign, size_t dataToSignLen, uint8_t *sig, size_t *sigLen) {
+    if (!is_key_obj(key) || !dataToSign || !sig || !sigLen) return ERR_PARAM;
+    struct __SecKey *k = (struct __SecKey *)key;
+    if (k->kind != 1 || !k->n || !k->d || k->nLen > 1024) return ERR_PARAM;
+    CFIndex kk = k->nLen;
+    if (*sigLen < (size_t)kk) return ERR_PARAM;
+    int ok = 0;
+    if (padding == kSecPaddingNone) {
+        if (dataToSignLen <= (size_t)kk) {
+            uint8_t em[1024];
+            memset(em, 0, (size_t)kk);
+            memcpy(em + (kk - dataToSignLen), dataToSign, dataToSignLen);
+            ok = sec_rsa_private_op(k->n, k->nLen, k->d, k->dLen, em, kk, sig, kk);
+        }
+    } else if (padding == kSecPaddingPKCS1) {
+        ok = rsa_sign_t(k, dataToSign, (CFIndex)dataToSignLen, sig);
+    } else {
+        int h = raw_padding_hash(padding);
+        CFIndex dl = 0;
+        const uint8_t *di = h ? di_prefix(h, &dl) : NULL;
+        if (di && dl + (CFIndex)dataToSignLen <= 1024) {
+            uint8_t t[1024];
+            memcpy(t, di, (size_t)dl);
+            memcpy(t + dl, dataToSign, dataToSignLen);
+            ok = rsa_sign_t(k, t, dl + (CFIndex)dataToSignLen, sig);
+        }
+    }
+    if (!ok) return -9809;
+    *sigLen = (size_t)kk;
+    return 0;
+}
+
+OSStatus SecKeyRawVerify(SecKeyRef key, SecPadding padding, const uint8_t *signedData, size_t signedDataLen, const uint8_t *sig, size_t sigLen) {
+    if (!is_key_obj(key) || !signedData || !sig) return ERR_PARAM;
+    struct __SecKey *k = (struct __SecKey *)key;
+    if (k->kind != 1 || !k->n || !k->e || k->nLen > 1024) return ERR_PARAM;
+    if (sigLen != (size_t)k->nLen) return -9809;
+    int ok = 0;
+    if (padding == kSecPaddingNone) {
+        uint8_t em[1024];
+        if (sec_rsa_public_op(k->n, k->nLen, k->e, k->eLen, sig, (CFIndex)sigLen, em, k->nLen)) {
+            CFIndex i = 0;
+            while (i < k->nLen && em[i] == 0) i++;
+            if ((size_t)(k->nLen - i) == signedDataLen && (signedDataLen == 0 || !memcmp(em + i, signedData, signedDataLen))) ok = 1;
+        }
+    } else if (padding == kSecPaddingPKCS1) {
+        ok = rsa_verify_t(k, signedData, (CFIndex)signedDataLen, sig, (CFIndex)sigLen);
+    } else {
+        int h = raw_padding_hash(padding);
+        CFIndex dl = 0;
+        const uint8_t *di = h ? di_prefix(h, &dl) : NULL;
+        if (di && dl + (CFIndex)signedDataLen <= 1024) {
+            uint8_t t[1024];
+            memcpy(t, di, (size_t)dl);
+            memcpy(t + dl, signedData, signedDataLen);
+            ok = rsa_verify_t(k, t, dl + (CFIndex)signedDataLen, sig, (CFIndex)sigLen);
+        }
+    }
+    return ok ? 0 : -9809;
+}
+
+static SecKeyAlgorithm legacy_enc_alg(SecPadding padding) {
+    if (padding == kSecPaddingPKCS1) return kSecKeyAlgorithmRSAEncryptionPKCS1;
+    if (padding == kSecPaddingOAEP) return kSecKeyAlgorithmRSAEncryptionOAEPSHA1;
+    if (padding == kSecPaddingNone) return kSecKeyAlgorithmRSAEncryptionRaw;
+    return NULL;
+}
+
+OSStatus SecKeyEncrypt(SecKeyRef key, SecPadding padding, const uint8_t *plainText, size_t plainTextLen, uint8_t *cipherText, size_t *cipherTextLen) {
+    if (!is_key_obj(key) || !plainText || !cipherText || !cipherTextLen) return ERR_PARAM;
+    SecKeyAlgorithm alg = legacy_enc_alg(padding);
+    if (!alg) return ERR_PARAM;
+    CFDataRef in = CFDataCreate(kCFAllocatorDefault, plainText, (CFIndex)plainTextLen);
+    if (!in) return ERR_PARAM;
+    CFErrorRef err = NULL;
+    CFDataRef out = SecKeyCreateEncryptedData(key, alg, in, &err);
+    CFRelease(in);
+    OSStatus st = out ? 0 : (err ? (OSStatus)CFErrorGetCode(err) : ERR_PARAM);
+    if (err) CFRelease(err);
+    if (!out) return st;
+    CFIndex n = CFDataGetLength(out);
+    if (*cipherTextLen < (size_t)n) { CFRelease(out); return ERR_PARAM; }
+    memcpy(cipherText, CFDataGetBytePtr(out), (size_t)n);
+    *cipherTextLen = (size_t)n;
+    CFRelease(out);
+    return 0;
+}
+
+OSStatus SecKeyDecrypt(SecKeyRef key, SecPadding padding, const uint8_t *cipherText, size_t cipherTextLen, uint8_t *plainText, size_t *plainTextLen) {
+    if (!is_key_obj(key) || !cipherText || !plainText || !plainTextLen) return ERR_PARAM;
+    SecKeyAlgorithm alg = legacy_enc_alg(padding);
+    if (!alg) return ERR_PARAM;
+    CFDataRef in = CFDataCreate(kCFAllocatorDefault, cipherText, (CFIndex)cipherTextLen);
+    if (!in) return ERR_PARAM;
+    CFErrorRef err = NULL;
+    CFDataRef out = SecKeyCreateDecryptedData(key, alg, in, &err);
+    CFRelease(in);
+    OSStatus st = out ? 0 : (err ? (OSStatus)CFErrorGetCode(err) : ERR_PARAM);
+    if (err) CFRelease(err);
+    if (!out) return st;
+    CFIndex n = CFDataGetLength(out);
+    if (*plainTextLen < (size_t)n) { CFRelease(out); return ERR_PARAM; }
+    memcpy(plainText, CFDataGetBytePtr(out), (size_t)n);
+    *plainTextLen = (size_t)n;
+    CFRelease(out);
+    return 0;
+}
+
+OSStatus SecKeyGeneratePair(CFDictionaryRef parameters, SecKeyRef *publicKey, SecKeyRef *privateKey) {
+    if (publicKey) *publicKey = NULL;
+    if (privateKey) *privateKey = NULL;
+    CFErrorRef err = NULL;
+    SecKeyRef priv = SecKeyCreateRandomKey(parameters, &err);
+    if (!priv) {
+        if (err) CFRelease(err);
+        return ERR_PARAM;
+    }
+    SecKeyRef pub = SecKeyCopyPublicKey(priv);
+    if (privateKey) *privateKey = priv; else CFRelease(priv);
+    if (publicKey) *publicKey = pub; else if (pub) CFRelease(pub);
+    return 0;
+}
+
+void SecKeyGeneratePairAsync(CFDictionaryRef parameters, dispatch_queue_t deliveryQueue, SecKeyGeneratePairBlock result) {
+    (void)deliveryQueue;
+    SecKeyRef pub = NULL, priv = NULL;
+    CFErrorRef err = NULL;
+    OSStatus st = SecKeyGeneratePair(parameters, &pub, &priv);
+    if (st) err = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, st, NULL);
+    if (result) result(pub, priv, err);
+    if (err) CFRelease(err);
+    if (pub) CFRelease(pub);
+    if (priv) CFRelease(priv);
+}
+
+SecKeyRef SecKeyGenerateSymmetric(CFDictionaryRef parameters, CFErrorRef *error) {
+    (void)parameters;
+    if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_UNIMPL, NULL);
+    sec_unimpl_once("SecKeyGenerateSymmetric");
+    return NULL;
+}
+
+SecKeyRef SecKeyCreateFromData(CFDictionaryRef parameters, CFDataRef keyData, CFErrorRef *error) {
+    (void)parameters; (void)keyData;
+    if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_UNIMPL, NULL);
+    sec_unimpl_once("SecKeyCreateFromData");
+    return NULL;
+}
+
+/* B35: SecIdentity preference accessors (no preference store in Eden). */
+OSStatus SecIdentityCopyPreference(CFStringRef name, uint32_t keyUsage, CFArrayRef validIssuers, SecIdentityRef *identity) {
+    (void)name; (void)keyUsage; (void)validIssuers;
+    if (identity) *identity = NULL;
+    sec_unimpl_once("SecIdentityCopyPreference");
+    return ERR_NOT_FOUND;
+}
+
+OSStatus SecIdentitySetPreference(SecIdentityRef identity, CFStringRef name, uint32_t keyUsage) {
+    (void)identity; (void)name; (void)keyUsage;
+    sec_unimpl_once("SecIdentitySetPreference");
+    return ERR_UNIMPL;
+}
+
+OSStatus SecIdentitySetPreferred(SecIdentityRef identity, CFStringRef name, CFArrayRef keyUsage) {
+    (void)identity; (void)name; (void)keyUsage;
+    sec_unimpl_once("SecIdentitySetPreferred");
+    return ERR_UNIMPL;
+}
+
+OSStatus SecIdentityCopySystemIdentity(CFStringRef domain, SecIdentityRef *idRef, CFStringRef *actualDomain) {
+    (void)domain;
+    if (idRef) *idRef = NULL;
+    if (actualDomain) *actualDomain = NULL;
+    return ERR_NOT_FOUND;
+}
+
+OSStatus SecIdentitySetSystemIdentity(CFStringRef domain, SecIdentityRef identity) {
+    (void)domain; (void)identity;
+    sec_unimpl_once("SecIdentitySetSystemIdentity");
+    return ERR_UNIMPL;
 }

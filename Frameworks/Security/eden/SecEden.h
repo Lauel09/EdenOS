@@ -55,6 +55,8 @@ typedef struct __SecPolicy *SecPolicyRef;
 typedef struct __SecTrust *SecTrustRef;
 typedef struct __SecKey *SecKeyRef;
 typedef struct __SecIdentity *SecIdentityRef;
+typedef struct __SecKeychain *SecKeychainRef;
+typedef struct __SecKeychainItem *SecKeychainItemRef;
 typedef CFStringRef SecKeyAlgorithm;
 #ifndef SEC_KEY_OPERATION_TYPE_DEFINED
 #define SEC_KEY_OPERATION_TYPE_DEFINED
@@ -168,6 +170,8 @@ struct __SecAccessControl {
     uint32_t magic;
     CFStringRef protection;
     uint64_t flags;
+    CFMutableDictionaryRef constraints;
+    bool bound;
 };
 
 struct __SecACL {

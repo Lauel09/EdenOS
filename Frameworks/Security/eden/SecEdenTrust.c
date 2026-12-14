@@ -57,6 +57,7 @@ static void trust_finalize(CFTypeRef cf) {
 static void accesscontrol_finalize(CFTypeRef cf) {
     struct __SecAccessControl *a = (struct __SecAccessControl *)cf;
     if (a->protection) CFRelease(a->protection);
+    if (a->constraints) CFRelease(a->constraints);
 }
 static void acl_finalize(CFTypeRef cf) {
     struct __SecACL *a = (struct __SecACL *)cf;
@@ -968,6 +969,222 @@ OSStatus SecTrustSettingsCopyModificationDate(SecCertificateRef cert, uint32_t d
     return ERR_NOT_FOUND;
 }
 
+static void ac_der_put_len(CFMutableDataRef d, CFIndex len) {
+    uint8_t b[4];
+    if (len < 0x80) { b[0] = (uint8_t)len; CFDataAppendBytes(d, b, 1); return; }
+    int n = 0;
+    CFIndex x = len;
+    while (x) { b[3 - n++] = (uint8_t)x; x >>= 8; }
+    uint8_t h = (uint8_t)(0x80 | n);
+    CFDataAppendBytes(d, &h, 1);
+    CFDataAppendBytes(d, b + 4 - n, n);
+}
+static void ac_der_wrap(CFMutableDataRef d, uint8_t tag, const uint8_t *body, CFIndex n) {
+    CFDataAppendBytes(d, &tag, 1);
+    ac_der_put_len(d, n);
+    if (n) CFDataAppendBytes(d, body, n);
+}
+static void ac_der_utf8(CFMutableDataRef d, CFStringRef s) {
+    if (!s) return;
+    CFIndex n = CFStringGetMaximumSizeForEncoding(CFStringGetLength(s), kCFStringEncodingUTF8) + 1;
+    char *buf = malloc((size_t)n);
+    if (!buf) return;
+    if (CFStringGetCString(s, buf, n, kCFStringEncodingUTF8)) {
+        CFMutableDataRef t = CFDataCreateMutable(kCFAllocatorDefault, 0);
+        if (t) { ac_der_wrap(t, 0x0c, (const uint8_t *)buf, (CFIndex)strlen(buf)); CFDataAppendBytes(d, CFDataGetBytePtr(t), CFDataGetLength(t)); CFRelease(t); }
+    }
+    free(buf);
+}
+static int ac_cmp_keys(const void *a, const void *b) { return CFStringCompare(*(CFStringRef const *)a, *(CFStringRef const *)b, 0) == kCFCompareGreaterThan ? 1 : -1; }
+static void ac_der_value(CFMutableDataRef d, CFTypeRef v);
+static void ac_der_entry(CFMutableDataRef d, CFStringRef k, CFTypeRef v) {
+    if (!k || !v) return;
+    CFMutableDataRef body = CFDataCreateMutable(kCFAllocatorDefault, 0);
+    if (!body) return;
+    ac_der_utf8(body, k);
+    ac_der_value(body, v);
+    ac_der_wrap(d, 0x30, CFDataGetBytePtr(body), CFDataGetLength(body));
+    CFRelease(body);
+}
+static void ac_der_value(CFMutableDataRef d, CFTypeRef v) {
+    if (!v) return;
+    CFTypeID t = CFGetTypeID(v);
+    if (t == CFStringGetTypeID()) {
+        ac_der_utf8(d, (CFStringRef)v);
+    } else if (t == CFBooleanGetTypeID()) {
+        uint8_t body[1] = { CFBooleanGetValue((CFBooleanRef)v) ? 1 : 0 };
+        ac_der_wrap(d, 0x01, body, 1);
+    } else if (t == CFDataGetTypeID()) {
+        ac_der_wrap(d, 0x04, CFDataGetBytePtr((CFDataRef)v), CFDataGetLength((CFDataRef)v));
+    } else if (t == CFNumberGetTypeID()) {
+        long long x = 0;
+        CFNumberGetValue((CFNumberRef)v, kCFNumberLongLongType, &x);
+        uint8_t b[8]; int n = 0;
+        unsigned long long u = (unsigned long long)x;
+        do { b[7 - n++] = (uint8_t)u; u >>= 8; } while (u);
+        if (b[8 - n] & 0x80) b[7 - (++n)] = 0;
+        ac_der_wrap(d, 0x02, b + 8 - n, n);
+    } else if (t == CFDictionaryGetTypeID()) {
+        CFIndex n = CFDictionaryGetCount((CFDictionaryRef)v);
+        if (n <= 0) { ac_der_wrap(d, 0x31, NULL, 0); return; }
+        CFStringRef *keys = malloc(sizeof(CFStringRef) * (size_t)n);
+        CFMutableDataRef body = CFDataCreateMutable(kCFAllocatorDefault, 0);
+        CFDictionaryGetKeysAndValues((CFDictionaryRef)v, (const void **)keys, NULL);
+        qsort(keys, (size_t)n, sizeof(CFStringRef), ac_cmp_keys);
+        for (CFIndex i = 0; i < n; i++) ac_der_entry(body, keys[i], CFDictionaryGetValue((CFDictionaryRef)v, keys[i]));
+        ac_der_wrap(d, 0x31, CFDataGetBytePtr(body), CFDataGetLength(body));
+        CFRelease(body);
+        free(keys);
+    } else if (t == CFArrayGetTypeID()) {
+        CFIndex n = CFArrayGetCount((CFArrayRef)v);
+        CFMutableDataRef body = CFDataCreateMutable(kCFAllocatorDefault, 0);
+        for (CFIndex i = 0; i < n; i++) ac_der_value(body, CFArrayGetValueAtIndex((CFArrayRef)v, i));
+        ac_der_wrap(d, 0x31, CFDataGetBytePtr(body), CFDataGetLength(body));
+        CFRelease(body);
+    }
+}
+static bool ac_der_read(const uint8_t **pp, const uint8_t *end, uint8_t *tag, const uint8_t **body, CFIndex *blen) {
+    const uint8_t *p = *pp;
+    if (p >= end) return false;
+    uint8_t t = *p++;
+    if (p >= end) return false;
+    CFIndex n = *p++;
+    if (n & 0x80) {
+        int nb = (int)(n & 0x7f);
+        if (nb == 0 || nb > 3 || p + nb > end) return false;
+        n = 0;
+        for (int i = 0; i < nb; i++) n = (n << 8) | *p++;
+    }
+    if (n < 0 || p + n > end) return false;
+    *tag = t; *body = p; *blen = n; *pp = p + n;
+    return true;
+}
+static CFTypeRef ac_der_decode_value(uint8_t tag, const uint8_t *b, CFIndex n) {
+    if (tag == 0x0c) return CFStringCreateWithBytes(kCFAllocatorDefault, b, n, kCFStringEncodingUTF8, false);
+    if (tag == 0x04) return CFDataCreate(kCFAllocatorDefault, b, n);
+    if (tag == 0x01) return CFRetain(n > 0 && b[0] ? kCFBooleanTrue : kCFBooleanFalse);
+    if (tag == 0x02) {
+        long long x = 0;
+        if (n > 8) return NULL;
+        for (CFIndex i = 0; i < n; i++) x = (x << 8) | b[i];
+        if (n > 0 && (b[0] & 0x80)) x -= (long long)1 << (8 * n);
+        return CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &x);
+    }
+    if (tag == 0x31) {
+        CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        const uint8_t *p = b, *end = b + n;
+        while (p < end) {
+            uint8_t t2; const uint8_t *b2; CFIndex n2;
+            if (!ac_der_read(&p, end, &t2, &b2, &n2) || t2 != 0x30) { CFRelease(d); return NULL; }
+            const uint8_t *q = b2, *qend = b2 + n2;
+            uint8_t kt, vt; const uint8_t *kb, *vb; CFIndex kl, vl;
+            if (!ac_der_read(&q, qend, &kt, &kb, &kl) || kt != 0x0c) { CFRelease(d); return NULL; }
+            if (!ac_der_read(&q, qend, &vt, &vb, &vl)) { CFRelease(d); return NULL; }
+            CFStringRef key = CFStringCreateWithBytes(kCFAllocatorDefault, kb, kl, kCFStringEncodingUTF8, false);
+            CFTypeRef val = ac_der_decode_value(vt, vb, vl);
+            if (!key || !val) { if (key) CFRelease(key); if (val) CFRelease(val); CFRelease(d); return NULL; }
+            CFDictionarySetValue(d, key, val);
+            CFRelease(key); CFRelease(val);
+        }
+        return d;
+    }
+    return NULL;
+}
+static bool ac_der_parse_top(const uint8_t *p, CFIndex n, CFStringRef *prot, CFMutableDictionaryRef *constraints, CFBooleanRef *bound) {
+    const uint8_t *end = p + n, *body; CFIndex blen; uint8_t tag;
+    if (!ac_der_read(&p, end, &tag, &body, &blen) || tag != 0x31 || p != end) return false;
+    const uint8_t *q = body, *qend = body + blen;
+    while (q < qend) {
+        uint8_t t; const uint8_t *b; CFIndex l;
+        if (!ac_der_read(&q, qend, &t, &b, &l) || t != 0x30) return false;
+        const uint8_t *r = b, *rend = b + l;
+        uint8_t kt, vt; const uint8_t *kb, *vb; CFIndex kl, vl;
+        if (!ac_der_read(&r, rend, &kt, &kb, &kl) || kt != 0x0c) return false;
+        if (!ac_der_read(&r, rend, &vt, &vb, &vl)) return false;
+        CFStringRef key = CFStringCreateWithBytes(kCFAllocatorDefault, kb, kl, kCFStringEncodingUTF8, false);
+        if (!key) return false;
+        if (CFStringCompare(key, CFSTR("prot"), 0) == kCFCompareEqualTo && vt == 0x0c) {
+            *prot = CFStringCreateWithBytes(kCFAllocatorDefault, vb, vl, kCFStringEncodingUTF8, false);
+        } else if (CFStringCompare(key, CFSTR("acl"), 0) == kCFCompareEqualTo && vt == 0x31) {
+            CFTypeRef v = ac_der_decode_value(vt, vb, vl);
+            if (v && CFGetTypeID(v) == CFDictionaryGetTypeID()) *constraints = (CFMutableDictionaryRef)CFRetain(v);
+            if (v) CFRelease(v);
+        } else if (CFStringCompare(key, CFSTR("bound"), 0) == kCFCompareEqualTo && vt == 0x01) {
+            *bound = (CFBooleanRef)(vl > 0 && vb[0] ? kCFBooleanTrue : kCFBooleanFalse);
+        }
+        CFRelease(key);
+    }
+    return true;
+}
+
+static bool ac_flags(uint64_t f, uint64_t bit) { return (f & bit) != 0; }
+
+static CFMutableDictionaryRef ac_constraints_for_flags(uint64_t flags) {
+    CFMutableDictionaryRef c = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!c) return NULL;
+    bool pk = ac_flags(flags, 1ull << 30);
+    bool bio = ac_flags(flags, (1ull << 1) | (1ull << 3));
+    bool cup = ac_flags(flags, 1ull << 4);
+    bool up = ac_flags(flags, 1ull << 0);
+    bool pw = ac_flags(flags, 1ull << 31);
+    bool orr = ac_flags(flags, 1ull << 14);
+    bool andd = ac_flags(flags, 1ull << 15);
+    CFStringRef cpo = CFStringCreateWithCString(kCFAllocatorDefault, "DeviceOwnerAuthentication", kCFStringEncodingUTF8);
+    if (pk) {
+        CFDictionarySetValue(c, CFSTR("oa"), kCFBooleanTrue);
+        CFDictionarySetValue(c, CFSTR("odel"), kCFBooleanTrue);
+        const char *ops[3] = {"ock", "okd", "osgn"};
+        for (int i = 0; i < 3; i++) {
+            CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            if (cpo) CFDictionarySetValue(d, CFSTR("cpo"), cpo);
+            CFStringRef k = CFStringCreateWithCString(kCFAllocatorDefault, ops[i], kCFStringEncodingUTF8);
+            CFDictionarySetValue(c, k, d);
+            CFRelease(k); CFRelease(d);
+        }
+    } else if (bio || cup) {
+        CFDictionarySetValue(c, CFSTR("oe"), kCFBooleanTrue);
+        CFDictionarySetValue(c, CFSTR("odel"), kCFBooleanTrue);
+        CFMutableDictionaryRef od = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        if (bio) {
+            CFMutableDictionaryRef cb = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            CFDataRef empty = CFDataCreate(kCFAllocatorDefault, NULL, 0);
+            CFDictionarySetValue(cb, CFSTR("pbioc"), empty);
+            CFRelease(empty);
+            CFDictionarySetValue(od, CFSTR("cbio"), cb);
+            CFRelease(cb);
+        }
+        if (cup) CFDictionarySetValue(od, CFSTR("cup"), kCFBooleanTrue);
+        if (bio && cup) {
+            int v = orr ? 1 : (andd ? 2 : 1);
+            CFNumberRef n = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &v);
+            CFDictionarySetValue(od, CFSTR("pkofn"), n);
+            CFRelease(n);
+        }
+        CFDictionarySetValue(c, CFSTR("od"), od);
+        CFRelease(od);
+    } else if (up) {
+        CFDictionarySetValue(c, CFSTR("oe"), kCFBooleanTrue);
+        CFDictionarySetValue(c, CFSTR("odel"), kCFBooleanTrue);
+        CFMutableDictionaryRef od = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        if (cpo) CFDictionarySetValue(od, CFSTR("cpo"), cpo);
+        CFDictionarySetValue(c, CFSTR("od"), od);
+        CFRelease(od);
+    } else {
+        CFDictionarySetValue(c, CFSTR("dacl"), kCFBooleanTrue);
+        if (pw) CFDictionarySetValue(c, CFSTR("prp"), kCFBooleanTrue);
+    }
+    if (pw && !CFDictionaryContainsKey(c, CFSTR("dacl"))) CFDictionarySetValue(c, CFSTR("dacl"), kCFBooleanTrue);
+    if (cpo) CFRelease(cpo);
+    return c;
+}
+
+static bool ac_default_bound(CFDictionaryRef constraints) {
+    if (!constraints) return true;
+    if (CFDictionaryGetCount(constraints) != 1) return false;
+    CFTypeRef v = CFDictionaryGetValue(constraints, CFSTR("dacl"));
+    return v == kCFBooleanTrue;
+}
+
 static SecAccessControlRef accesscontrol_new(CFStringRef protection, uint64_t flags) {
     ensure_types();
     SecAccessControlRef a = (SecAccessControlRef)_CFRuntimeCreateInstance(kCFAllocatorDefault, accessControlTypeID, sizeof(struct __SecAccessControl) - sizeof(SecRuntimeBase), NULL);
@@ -975,6 +1192,8 @@ static SecAccessControlRef accesscontrol_new(CFStringRef protection, uint64_t fl
     a->magic = SEC_MAGIC_AC;
     a->protection = protection ? (CFStringRef)CFRetain(protection) : NULL;
     a->flags = flags;
+    a->constraints = ac_constraints_for_flags(flags);
+    a->bound = ac_default_bound(a->constraints);
     return a;
 }
 
@@ -998,11 +1217,118 @@ SecAccessControlRef SecAccessControlCreateWithFlags(CFAllocatorRef allocator, CF
         if (!found) bad = true;
     }
     if ((flags & 1ull) && (flags & ((1ull << 1) | (1ull << 3)))) bad = true;
+    if ((flags & 1ull) && (flags & ((1ull << 14) | (1ull << 15)))) bad = true;
+    if ((flags & (1ull << 14)) && (flags & (1ull << 15))) bad = true;
     if (bad) {
         if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
         return NULL;
     }
     return accesscontrol_new((CFStringRef)protection, (uint64_t)flags);
+}
+
+static bool ac_is(CFTypeRef o) {
+    if (!o) return false;
+    if (((struct __SecAccessControl *)o)->magic == SEC_MAGIC_AC) return true;
+    return CFGetTypeID(o) == SecAccessControlGetTypeID();
+}
+
+CFTypeRef SecAccessControlGetProtection(SecAccessControlRef ac) {
+    if (!ac_is(ac)) return NULL;
+    return ((struct __SecAccessControl *)ac)->protection;
+}
+
+CFDictionaryRef SecAccessControlGetConstraints(SecAccessControlRef ac) {
+    if (!ac_is(ac)) return NULL;
+    return ((struct __SecAccessControl *)ac)->constraints;
+}
+
+CFTypeRef SecAccessControlGetConstraint(SecAccessControlRef ac, CFTypeRef operation) {
+    if (!ac_is(ac) || !operation) return NULL;
+    struct __SecAccessControl *a = (struct __SecAccessControl *)ac;
+    return a->constraints ? CFDictionaryGetValue(a->constraints, operation) : NULL;
+}
+
+bool SecAccessControlAddConstraintForOperation(SecAccessControlRef ac, CFTypeRef operation, CFTypeRef constraint, CFErrorRef *error) {
+    if (error) *error = NULL;
+    if (!ac_is(ac) || !operation || !constraint) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        return false;
+    }
+    struct __SecAccessControl *a = (struct __SecAccessControl *)ac;
+    if (!a->constraints) a->constraints = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!a->constraints) return false;
+    CFDictionarySetValue(a->constraints, operation, constraint);
+    return true;
+}
+
+CFDataRef SecAccessControlCopyConstraintData(SecAccessControlRef ac, CFTypeRef operation) {
+    CFTypeRef v = SecAccessControlGetConstraint(ac, operation);
+    if (!v) return NULL;
+    CFMutableDataRef d = CFDataCreateMutable(kCFAllocatorDefault, 0);
+    if (!d) return NULL;
+    ac_der_value(d, v);
+    return d;
+}
+
+void SecAccessControlSetConstraints(SecAccessControlRef ac, CFDictionaryRef constraints) {
+    if (!ac_is(ac)) return;
+    struct __SecAccessControl *a = (struct __SecAccessControl *)ac;
+    CFMutableDictionaryRef n = constraints ? CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, constraints) : NULL;
+    if (a->constraints) CFRelease(a->constraints);
+    a->constraints = n;
+}
+
+bool SecAccessControlGetRequirePassword(SecAccessControlRef ac) {
+    if (!ac_is(ac)) return false;
+    struct __SecAccessControl *a = (struct __SecAccessControl *)ac;
+    return a->constraints && CFDictionaryContainsKey(a->constraints, CFSTR("prp"));
+}
+
+void SecAccessControlSetBound(SecAccessControlRef ac, bool bound) {
+    if (ac_is(ac)) ((struct __SecAccessControl *)ac)->bound = bound;
+}
+
+bool SecAccessControlIsBound(SecAccessControlRef ac) {
+    if (!ac_is(ac)) return false;
+    return ((struct __SecAccessControl *)ac)->bound;
+}
+
+CFDataRef SecAccessControlCopyData(SecAccessControlRef ac) {
+    if (!ac_is(ac)) return NULL;
+    struct __SecAccessControl *a = (struct __SecAccessControl *)ac;
+    CFMutableDataRef out = CFDataCreateMutable(kCFAllocatorDefault, 0);
+    if (!out) return NULL;
+    CFMutableDataRef body = CFDataCreateMutable(kCFAllocatorDefault, 0);
+    if (!body) { CFRelease(out); return NULL; }
+    if (a->bound != ac_default_bound(a->constraints)) ac_der_entry(body, CFSTR("bound"), a->bound ? kCFBooleanTrue : kCFBooleanFalse);
+    ac_der_entry(body, CFSTR("prot"), a->protection);
+    ac_der_entry(body, CFSTR("acl"), a->constraints);
+    ac_der_wrap(out, 0x31, CFDataGetBytePtr(body), CFDataGetLength(body));
+    CFRelease(body);
+    return out;
+}
+
+SecAccessControlRef SecAccessControlCreateFromData(CFAllocatorRef allocator, CFDataRef data, CFErrorRef *error) {
+    (void)allocator;
+    if (error) *error = NULL;
+    CFStringRef prot = NULL;
+    CFMutableDictionaryRef constraints = NULL;
+    CFBooleanRef bound = NULL;
+    bool ok = data && ac_der_parse_top((const uint8_t *)CFDataGetBytePtr(data), CFDataGetLength(data), &prot, &constraints, &bound);
+    if (!ok) {
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        return NULL;
+    }
+    SecAccessControlRef a = accesscontrol_new(prot, 0);
+    if (a) {
+        struct __SecAccessControl *s = (struct __SecAccessControl *)a;
+        if (s->constraints) CFRelease(s->constraints);
+        s->constraints = constraints ? CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, constraints) : NULL;
+        s->bound = bound ? CFBooleanGetValue(bound) : ac_default_bound(s->constraints);
+    }
+    if (prot) CFRelease(prot);
+    if (constraints) CFRelease(constraints);
+    return a;
 }
 
 static SecTrustedApplicationRef trustedapp_new(CFStringRef pathStr) {

@@ -789,3 +789,43 @@ CFDataRef SecCertificateCopyPrecertTBS(SecCertificateRef cert) {
 CFDataRef SecCertificateGetSubjectKeyID(SecCertificateRef cert) {
     return sec_cert_copy_skid(cert);
 }
+
+/* B35: SecCertificate keychain/preference accessors. */
+extern OSStatus SecItemAdd(CFDictionaryRef attributes, CFTypeRef *result);
+
+OSStatus SecCertificateAddToKeychain(SecCertificateRef certificate, SecKeychainRef keychain) {
+    if (!certificate) return -50;
+    CFMutableDictionaryRef q = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!q) return -50;
+    CFDictionarySetValue(q, kSecClass, kSecClassCertificate);
+    CFDictionarySetValue(q, kSecValueRef, certificate);
+    if (keychain) CFDictionarySetValue(q, kSecUseKeychain, keychain);
+    OSStatus st = SecItemAdd(q, NULL);
+    CFRelease(q);
+    return st;
+}
+
+OSStatus SecCertificateCopyPreference(CFStringRef name, uint32_t keyUsage, SecCertificateRef *certificate) {
+    (void)name; (void)keyUsage;
+    if (certificate) *certificate = NULL;
+    sec_unimpl_once("SecCertificateCopyPreference");
+    return -25300;
+}
+
+SecCertificateRef SecCertificateCopyPreferred(CFStringRef name, CFArrayRef keyUsage) {
+    SecCertificateRef c = NULL;
+    if (SecCertificateCopyPreference(name, 0, &c) != 0) return NULL;
+    (void)keyUsage;
+    return c;
+}
+
+OSStatus SecCertificateSetPreference(SecCertificateRef certificate, CFStringRef name, uint32_t keyUsage, CFDateRef date) {
+    (void)certificate; (void)name; (void)keyUsage; (void)date;
+    sec_unimpl_once("SecCertificateSetPreference");
+    return -4;
+}
+
+OSStatus SecCertificateSetPreferred(SecCertificateRef certificate, CFStringRef name, CFArrayRef keyUsage) {
+    (void)keyUsage;
+    return SecCertificateSetPreference(certificate, name, 0, NULL);
+}

@@ -1,4 +1,5 @@
 #include "SecEden.h"
+#include "Security.h"
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -620,4 +621,16 @@ __attribute__((constructor)) static void sec_init_constants(void) {
     kSecKeyAlgorithmECDHKeyExchangeCofactorX963SHA512 = CS("algid:keyexchange:ECDHC:KDFX963:SHA512");
     kSecKeyKeyExchangeParameterRequestedSize = CS("requestedSize");
     kSecKeyKeyExchangeParameterSharedInfo = CS("sharedInfo");
+}
+
+
+CFDataRef SecRandomCopyData(SecRandomRef rnd, size_t count) {
+    CFMutableDataRef d = CFDataCreateMutable(kCFAllocatorDefault, (CFIndex)count);
+    if (!d) return NULL;
+    if (count) {
+        CFDataSetLength(d, (CFIndex)count);
+        uint8_t *p = CFDataGetMutableBytePtr(d);
+        if (!p || SecRandomCopyBytes(rnd, count, p) != 0) { CFRelease(d); return NULL; }
+    }
+    return d;
 }

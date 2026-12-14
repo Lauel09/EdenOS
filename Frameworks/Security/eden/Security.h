@@ -425,6 +425,10 @@ OSStatus SecCodeCopyHost(SecCodeRef guest, SecCSFlags flags, SecCodeRef *host);
 OSStatus SecCodeCreateWithPID(pid_t pid, SecCSFlags flags, SecCodeRef *code);
 OSStatus SecCodeCreateWithAuditToken(audit_token_t token, SecCSFlags flags, SecCodeRef *code);
 OSStatus SecCodeGetStatus(SecCodeRef code, SecCSFlags flags, uint32_t *status);
+typedef void *xpc_object_t;
+OSStatus SecCodeCreateWithXPCMessage(xpc_object_t message, SecCSFlags flags, SecCodeRef *target);
+OSStatus SecCodeMapMemory(SecStaticCodeRef code, SecCSFlags flags);
+OSStatus SecCodeValidateFileResource(SecStaticCodeRef code, CFStringRef relativePath, CFDataRef fileData, SecCSFlags flags);
 extern CFStringRef kSecGuestAttributePid, kSecGuestAttributeCanonical, kSecGuestAttributeHash, kSecGuestAttributeMachPort, kSecGuestAttributeAudit, kSecGuestAttributeDynamicCode, kSecGuestAttributeDynamicCodeInfoPlist, kSecGuestAttributeArchitecture, kSecGuestAttributeSubarchitecture;
 extern CFStringRef kSecCodeAttributeArchitecture, kSecCodeAttributeSubarchitecture, kSecCodeAttributeUniversalFileOffset, kSecCodeAttributeBundleVersion;
 extern CFStringRef kSecCodeInfoIdentifier, kSecCodeInfoFormat, kSecCodeInfoFlags, kSecCodeInfoDigestAlgorithm, kSecCodeInfoDigestAlgorithms, kSecCodeInfoSource, kSecCodeInfoTeamIdentifier, kSecCodeInfoCdHashes, kSecCodeInfoCdHashesFull, kSecCodeInfoUnique, kSecCodeInfoEntitlements, kSecCodeInfoEntitlementsDict, kSecCodeInfoMainExecutable;
@@ -490,5 +494,63 @@ OSStatus SecTrustedApplicationValidateWithPath(SecTrustedApplicationRef appRef, 
 OSStatus SecTrustedApplicationCreateApplicationGroup(const char *groupName, SecRequirementRef requirement, SecTrustedApplicationRef *app);
 OSStatus SecTrustSettingsCreateExternalRepresentation(SecTrustSettingsDomain domain, CFDataRef *trustSettings);
 OSStatus SecTrustSettingsImportExternalRepresentation(SecTrustSettingsDomain domain, CFDataRef trustSettings);
+
+
+/* B35: SecKey legacy accessors/operations, SecAccessControl private surface, SecRandom data. */
+typedef uint32_t SecPadding;
+enum {
+    kSecPaddingNone = 0,
+    kSecPaddingPKCS1 = 1,
+    kSecPaddingOAEP = 2,
+    kSecPaddingSigRaw = 0x4000,
+    kSecPaddingPKCS1MD2 = 0x8000,
+    kSecPaddingPKCS1MD5 = 0x8001,
+    kSecPaddingPKCS1SHA1 = 0x8002,
+    kSecPaddingPKCS1SHA224 = 0x8003,
+    kSecPaddingPKCS1SHA256 = 0x8004,
+    kSecPaddingPKCS1SHA384 = 0x8005,
+    kSecPaddingPKCS1SHA512 = 0x8006
+};
+CFDataRef SecKeyCopyModulus(SecKeyRef key);
+CFDataRef SecKeyCopyExponent(SecKeyRef key);
+OSStatus SecKeyCopyPublicBytes(SecKeyRef key, CFDataRef *serializedPublic);
+CFDataRef SecKeyCopySubjectPublicKeyInfo(SecKeyRef key);
+CFDataRef SecKeyCopyPublicKeyHash(SecKeyRef key);
+OSStatus SecKeyCopyPersistentRef(SecKeyRef key, CFDataRef *persistentRef);
+CFDictionaryRef SecKeyCopyAttributeDictionary(SecKeyRef key);
+OSStatus SecKeyEncrypt(SecKeyRef key, SecPadding padding, const uint8_t *plainText, size_t plainTextLen, uint8_t *cipherText, size_t *cipherTextLen);
+OSStatus SecKeyDecrypt(SecKeyRef key, SecPadding padding, const uint8_t *cipherText, size_t cipherTextLen, uint8_t *plainText, size_t *plainTextLen);
+OSStatus SecKeyRawSign(SecKeyRef key, SecPadding padding, const uint8_t *dataToSign, size_t dataToSignLen, uint8_t *sig, size_t *sigLen);
+OSStatus SecKeyRawVerify(SecKeyRef key, SecPadding padding, const uint8_t *signedData, size_t signedDataLen, const uint8_t *sig, size_t sigLen);
+OSStatus SecKeyGeneratePair(CFDictionaryRef parameters, SecKeyRef *publicKey, SecKeyRef *privateKey);
+typedef void (^SecKeyGeneratePairBlock)(SecKeyRef publicKey, SecKeyRef privateKey, CFErrorRef error);
+void SecKeyGeneratePairAsync(CFDictionaryRef parameters, dispatch_queue_t deliveryQueue, SecKeyGeneratePairBlock result);
+SecKeyRef SecKeyGenerateSymmetric(CFDictionaryRef parameters, CFErrorRef *error);
+SecKeyRef SecKeyCreateFromData(CFDictionaryRef parameters, CFDataRef keyData, CFErrorRef *error);
+CFTypeRef SecAccessControlGetProtection(SecAccessControlRef access_control);
+CFDictionaryRef SecAccessControlGetConstraints(SecAccessControlRef access_control);
+CFTypeRef SecAccessControlGetConstraint(SecAccessControlRef access_control, CFTypeRef operation);
+bool SecAccessControlAddConstraintForOperation(SecAccessControlRef access_control, CFTypeRef operation, CFTypeRef constraint, CFErrorRef *error);
+CFDataRef SecAccessControlCopyConstraintData(SecAccessControlRef access_control, CFTypeRef operation);
+void SecAccessControlSetConstraints(SecAccessControlRef access_control, CFDictionaryRef constraints);
+bool SecAccessControlGetRequirePassword(SecAccessControlRef access_control);
+void SecAccessControlSetBound(SecAccessControlRef access_control, bool bound);
+bool SecAccessControlIsBound(SecAccessControlRef access_control);
+SecAccessControlRef SecAccessControlCreateFromData(CFAllocatorRef allocator, CFDataRef data, CFErrorRef *error);
+CFDataRef SecAccessControlCopyData(SecAccessControlRef access_control);
+CFDataRef SecRandomCopyData(SecRandomRef rnd, size_t count);
+
+OSStatus SecCertificateAddToKeychain(SecCertificateRef certificate, SecKeychainRef keychain);
+OSStatus SecCertificateCopyPreference(CFStringRef name, uint32_t keyUsage, SecCertificateRef *certificate);
+SecCertificateRef SecCertificateCopyPreferred(CFStringRef name, CFArrayRef keyUsage);
+OSStatus SecCertificateSetPreference(SecCertificateRef certificate, CFStringRef name, uint32_t keyUsage, CFDateRef date);
+OSStatus SecCertificateSetPreferred(SecCertificateRef certificate, CFStringRef name, CFArrayRef keyUsage);
+OSStatus SecIdentityCopyPreference(CFStringRef name, uint32_t keyUsage, CFArrayRef validIssuers, SecIdentityRef *identity);
+OSStatus SecIdentitySetPreference(SecIdentityRef identity, CFStringRef name, uint32_t keyUsage);
+OSStatus SecIdentitySetPreferred(SecIdentityRef identity, CFStringRef name, CFArrayRef keyUsage);
+OSStatus SecIdentityCopySystemIdentity(CFStringRef domain, SecIdentityRef *idRef, CFStringRef *actualDomain);
+OSStatus SecIdentitySetSystemIdentity(CFStringRef domain, SecIdentityRef identity);
+OSStatus SSLCopyDistinguishedNames(SSLContextRef context, CFArrayRef *names);
+OSStatus SSLNewContext(Boolean isServer, SSLContextRef *context);
 
 #endif
