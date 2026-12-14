@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — F43 gate PASS: IOSurface breadth 3 (154 kIOSurface keys, plane-size/HPC/GPU-policy getters; 306/365 syms; cold PASS checks=553)
+## 2026-12-14 — C82 gate PASS: socket/netdb parity probe (getaddrinfo/ifaddrs/sockopt/poll/loopback+unix sockets vs host golden; cold PASS x2)
 ## 2026-12-14 — F39 gate PASS: IOSurface breadth 2 (23 property-key constants, query/compressed-tile/use-count getters, CreateChildSurface; cold PASS x2 checks=381)
 ## 2026-12-14 — F35 gate PASS: CFDateComponents/CFDateInterval/CFCalendar trio (28 syms, host-probed; warm PASS x2; committed late from lane wt)
 ## 2026-12-14 — C77 gate PASS: Libsystem residual district versions (platform/pthread/c/darwin/malloc LC_ID_DYLIB match Apple .tbd, 183/209/1293/75/118 exports present; cold PASS 11:50, 4 artifacts promoted)
