@@ -1,14 +1,11 @@
 # Changelog
 ## 2026-12-15 - F76 gate PASS: ImageIO breadth 3 (16-bit gray/RGBA parity, Exif sub-IFD inline values, TIFF/BMP props, GIF canvas; 308 host-golden checks)
-<<<<<<< HEAD
 ## 2026-12-15 - F77 gate PASS: IOSurface breadth 3 (shared/atomic use-category counts, kernel unlock via kext lock state, send-right lookup; 133 host-golden lines)
 ## 2026-12-15 - F75 gate PASS: CoreText breadth 5 (ruby annotation API, run delegate metrics, multi-run splitting, language extents, frame progression; 86 host-golden checks)
 ## 2026-12-15 - B52 gate PASS: Security breadth 11 (SecCms API slice, certs-only SignedData encoder + BER decoder + digest contexts, SecCertificateFindByEmail/SubjectKeyID; 35-line host golden, 2x warm gate)
 ## 2026-12-15 - C107 gate PASS: libsystem_c breadth 4 (ftell cookie streams, TZ default rules, UTF-8 wcwidth ranges; 508+247+135 host-golden checks)
 ## 2026-12-15 - C106 gate PASS: libxpc breadth 3 (connection finalizer callback + refcount teardown, global-queue error handlers, suspend/resume, send_barrier; host-golden xpc probe)
 ## 2026-12-15 - F71 gate PASS: IOSurface offscreen breadth 3 (156 host-golden checks: mach-port transfer, value dictionaries, plane layout, lock lifetime, use/purgeable; watcher fallback for kext port selectors)
-=======
->>>>>>> lane/F76
 ## 2026-12-15 - F72 gate PASS: ImageIO offscreen breadth 2 (JPEG quality/sampling/orientation, incremental sources, thumbnails, GIF frames, destination metadata, provider edges; 242 host-golden checks, warm 1/1)
 ## 2026-12-15 - F69 gate PASS: CoreText breadth 4 (paragraph/descriptor/collection/type-setter/frame-setter semantics, font manager paths, Onyx2D table tags; warm 1/1, 186 host-golden checks)
 ## 2026-12-15 - B50 gate PASS: Security breadth 10 (SecAsn1 multi-byte tags + SAVE fork, PKCS7/PEM import-export, real SecItemImportExportKeyParameters; warm 1/1)
