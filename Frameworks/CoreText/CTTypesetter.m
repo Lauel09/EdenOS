@@ -69,7 +69,7 @@ static CFIndex _EdenFitPrefix(CFAttributedStringRef string, CFIndex start, CFInd
 static CFIndex _EdenSuggestLineBreak(CFAttributedStringRef string, CFIndex startIndex, double width, BOOL cluster) {
     CFIndex length = CFAttributedStringGetLength(string);
     if (startIndex < 0) startIndex = 0;
-    if (startIndex >= length) return length;
+    if (startIndex >= length) return 0;
     CFIndex fit = _EdenFitPrefix(string, startIndex, length, width);
     if (cluster) return fit;
     CFStringRef s = CFAttributedStringGetString(string);
@@ -93,7 +93,8 @@ static CFIndex _EdenSuggestLineBreak(CFAttributedStringRef string, CFIndex start
         if (c != ' ' && c != '\t') break;
         brk++;
     }
-    return brk;
+    /* The API returns a count of characters from startIndex, not an end index. */
+    return brk - startIndex;
 }
 
 CFIndex CTTypesetterSuggestLineBreak(CTTypesetterRef typesetter, CFIndex startIndex, double width) {

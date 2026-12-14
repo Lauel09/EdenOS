@@ -761,7 +761,8 @@ void CTFrameRelease(CTFrameRef ref) { if (ref) [(id)ref release]; }
 CTTypesetterRef CTFramesetterGetTypesetter(CTFramesetterRef framesetterRef) {
     _EdenCTFramesetter *fs = (_EdenCTFramesetter *)framesetterRef;
     if (fs == NULL) return NULL;
-    return CTTypesetterCreateWithAttributedString(fs->_string);
+    /* SDK: the caller must not release the returned typesetter. */
+    return (CTTypesetterRef)[(id)CTTypesetterCreateWithAttributedString(fs->_string) autorelease];
 }
 
 CGSize CTFramesetterSuggestFrameSizeWithConstraints(CTFramesetterRef framesetterRef, CFRange stringRange,

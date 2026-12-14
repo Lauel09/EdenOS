@@ -31,6 +31,16 @@ CORETEXT_EXPORT const CFStringRef kCTFontFeatureSettingsAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontFixedAdvanceAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontOrientationAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontFormatAttribute;
+
+typedef uint32_t CTFontFormat;
+enum {
+    kCTFontFormatUnrecognized = 0,
+    kCTFontFormatOpenTypePostScript = 1,
+    kCTFontFormatOpenTypeTrueType = 2,
+    kCTFontFormatTrueType = 3,
+    kCTFontFormatPostScript = 4,
+    kCTFontFormatBitmap = 5
+};
 CORETEXT_EXPORT const CFStringRef kCTFontRegistrationScopeAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontPriorityAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontEnabledAttribute;

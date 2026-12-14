@@ -13,9 +13,34 @@ const CFStringRef kCTFontManagerErrorDomain = (CFStringRef)@"com.apple.CoreText.
 const CFStringRef kCTFontManagerErrorFontURLsKey = (CFStringRef)@"CTFontManagerErrorFontURLs";
 const CFStringRef kCTFontManagerRegisteredFontsChangedNotification = (CFStringRef)@"CTFontManagerFontChangedNotification";
 
-static NSMutableArray *sRegisteredURLs;      // NSURL, process scope
+static NSMutableArray *sRegisteredURLs;      // font file paths, process scope
 static NSMutableArray *sRegisteredGraphics;  // NSValue-wrapped CGFontRef
 static NSMutableDictionary *sAutoActivation; // bundle id or @"" -> NSNumber
+
+/* CTFontManager takes CFURLRef, but Foundation's NSURL is not toll-free
+   bridged with CoreFoundation's CFURL here, and a CFString is not an
+   NSString either.  CFURLGetString works for both URL flavors
+   (NSURL answers -relativeString); the path is converted to a real
+   NSString so Foundation never sees a bridged cast. */
+static NSString *_EdenCopyFontURLPath(CFURLRef url) {
+    CFStringRef string = url ? CFURLGetString(url) : NULL;
+    if (string == NULL || !CFStringHasPrefix(string, CFSTR("file://"))) return nil;
+    CFIndex length = CFStringGetLength(string) - 7;
+    if (length <= 0) return nil;
+    CFStringRef escaped = CFStringCreateWithSubstring(NULL, string, CFRangeMake(7, length));
+    if (escaped == NULL) return nil;
+    CFStringRef path = CFURLCreateStringByReplacingPercentEscapes(NULL, escaped, CFSTR(""));
+    CFRelease(escaped);
+    if (path == NULL) return nil;
+    CFIndex maxLength = CFStringGetMaximumSizeForEncoding(CFStringGetLength(path), kCFStringEncodingUTF8) + 1;
+    char *buffer = malloc(maxLength);
+    NSString *result = nil;
+    if (buffer && CFStringGetCString(path, buffer, maxLength, kCFStringEncodingUTF8))
+        result = [NSString stringWithUTF8String:buffer];
+    free(buffer);
+    CFRelease(path);
+    return result;
+}
 
 static void initState(void) {
     if (sRegisteredURLs == nil) sRegisteredURLs = [[NSMutableArray alloc] init];
@@ -197,8 +222,9 @@ CFArrayRef CTFontManagerCreateFontDescriptorsFromData(CFDataRef data) {
 }
 
 CFArrayRef CTFontManagerCreateFontDescriptorsFromURL(CFURLRef url) {
-    if (url == NULL) return NULL;
-    NSData *data = [NSData dataWithContentsOfURL:(NSURL *)url];
+    NSString *path = _EdenCopyFontURLPath(url);
+    if (path == nil) return NULL;
+    NSData *data = [NSData dataWithContentsOfFile:path];
     if (data == nil) return NULL;
     unsigned *offsets = NULL;
     int count = faceOffsets((CFDataRef)data, &offsets);
@@ -256,8 +282,8 @@ CFArrayRef CTFontManagerCopyAvailablePostScriptNames(void) {
     initState();
     NSMutableArray *names = [NSMutableArray array];
     collectInstalled(false, false, names, NULL);
-    for (NSURL *url in sRegisteredURLs) {
-        NSData *data = [NSData dataWithContentsOfURL:url];
+    for (NSString *path in sRegisteredURLs) {
+        NSData *data = [NSData dataWithContentsOfFile:path];
         if (data == nil) continue;
         CFStringRef n = copyPostScriptName((CFDataRef)data, 0);
         if (n) { if (![names containsObject:(id)n]) [names addObject:(id)n]; CFRelease(n); }
@@ -274,8 +300,8 @@ CFArrayRef CTFontManagerCopyAvailableFontFamilyNames(void) {
     initState();
     NSMutableArray *names = [NSMutableArray array];
     collectInstalled(true, false, names, NULL);
-    for (NSURL *url in sRegisteredURLs) {
-        NSData *data = [NSData dataWithContentsOfURL:url];
+    for (NSString *path in sRegisteredURLs) {
+        NSData *data = [NSData dataWithContentsOfFile:path];
         if (data == nil) continue;
         CFStringRef n = copyFamilyName((CFDataRef)data, 0);
         if (n) { if (![names containsObject:(id)n]) [names addObject:(id)n]; CFRelease(n); }
@@ -292,7 +318,10 @@ CFArrayRef CTFontManagerCopyAvailableFontURLs(void) {
     initState();
     NSMutableArray *urls = [NSMutableArray array];
     collectInstalled(false, true, NULL, urls);
-    for (NSURL *url in sRegisteredURLs) if (![urls containsObject:url]) [urls addObject:url];
+    for (NSString *path in sRegisteredURLs) {
+        NSURL *url = [NSURL fileURLWithPath:path];
+        if (![urls containsObject:url]) [urls addObject:url];
+    }
     return (CFArrayRef)[urls copy];
 }
 
@@ -311,9 +340,10 @@ bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope
         return false;
     }
     initState();
-    NSURL *url = (NSURL *)fontURL;
-    if ([sRegisteredURLs containsObject:url]) return false;
-    [sRegisteredURLs addObject:url];
+    NSString *path = _EdenCopyFontURLPath(fontURL);
+    if (path == nil) return false;
+    if ([sRegisteredURLs containsObject:path]) return false;
+    [sRegisteredURLs addObject:path];
     return true;
 }
 
@@ -321,10 +351,11 @@ bool CTFontManagerUnregisterFontsForURL(CFURLRef fontURL, CTFontManagerScope sco
     (void)error;
     if (fontURL == NULL || scope != kCTFontManagerScopeProcess) return false;
     initState();
-    NSURL *url = (NSURL *)fontURL;
-    if (![sRegisteredURLs containsObject:url]) return false;
-    [sRegisteredURLs removeObject:url];
-    return true;
+    NSString *path = _EdenCopyFontURLPath(fontURL);
+    if (path == nil) return false;
+    bool found = [sRegisteredURLs containsObject:path];
+    if (found) [sRegisteredURLs removeObject:path];
+    return found;
 }
 
 bool CTFontManagerRegisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope scope, CFArrayRef *errors) {
@@ -413,8 +444,8 @@ CTFontManagerAutoActivationSetting CTFontManagerGetAutoActivationSetting(CFStrin
 CGFontRef _EdenCTFontManagerCopyFontForName(CFStringRef name) {
     if (name == NULL) return NULL;
     initState();
-    for (NSURL *url in sRegisteredURLs) {
-        NSData *data = [NSData dataWithContentsOfURL:url];
+    for (NSString *path in sRegisteredURLs) {
+        NSData *data = [NSData dataWithContentsOfFile:path];
         if (data == nil) continue;
         CFStringRef ps = copyPostScriptName((CFDataRef)data, 0);
         if (ps == NULL) continue;

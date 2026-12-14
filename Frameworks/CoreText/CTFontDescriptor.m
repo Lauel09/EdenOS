@@ -111,8 +111,11 @@ CTFontDescriptorRef CTFontDescriptorCreateCopyWithAttributes(CTFontDescriptorRef
 CTFontDescriptorRef CTFontDescriptorCreateCopyWithFamily(CTFontDescriptorRef original, CFStringRef family) {
     _EdenCTFontDescriptor *desc = (_EdenCTFontDescriptor *)original;
     if (desc == NULL || family == NULL) return NULL;
-    NSDictionary *attrs = [NSDictionary dictionaryWithObject:(id)family forKey:(id)kCTFontNameAttribute];
-    return (CTFontDescriptorRef)[[_EdenCTFontDescriptor alloc] initWithAttributes:(CFDictionaryRef)attrs];
+    _EdenCTFontDescriptor *copy = [[_EdenCTFontDescriptor alloc] initWithAttributes:(CFDictionaryRef)[desc attributes]];
+    [copy setAttribute:(id)family forKey:kCTFontFamilyNameAttribute];
+    [copy setURL:[desc url]];
+    [copy setFormat:[desc format]];
+    return (CTFontDescriptorRef)copy;
 }
 
 CTFontDescriptorRef CTFontDescriptorCreateCopyWithSymbolicTraits(CTFontDescriptorRef original, CTFontSymbolicTraits symTraitValue, CTFontSymbolicTraits symTraitMask) {
@@ -151,28 +154,41 @@ CTFontDescriptorRef CTFontDescriptorCreateCopyWithFeature(CTFontDescriptorRef or
     return CTFontDescriptorCreateCopyWithAttributes(original, (CFDictionaryRef)attrs);
 }
 
+static CTFontFormat _EdenFontFormatForCGFont(CGFontRef font) {
+    CFDataRef table = CGFontCopyTableForTag(font, 'glyf');
+    if (table) { CFRelease(table); return kCTFontFormatOpenTypeTrueType; }
+    table = CGFontCopyTableForTag(font, 'CFF ');
+    if (table) { CFRelease(table); return kCTFontFormatOpenTypePostScript; }
+    return kCTFontFormatUnrecognized;
+}
+
 /* The font backend resolves a name to a font (PostScript name first, then
-   family/display name as the SDK documents). */
+   family/display name as the SDK documents); the matched descriptor carries
+   the attributes Apple derives from the resolved font. */
 CTFontDescriptorRef _EdenCTFontDescriptorCreateMatching(CTFontDescriptorRef descriptor) {
     _EdenCTFontDescriptor *desc = (_EdenCTFontDescriptor *)descriptor;
     if (desc == NULL) return NULL;
-    NSArray *keys = [NSArray arrayWithObjects:(id)kCTFontNameAttribute, (id)kCTFontFamilyNameAttribute,
-        (id)kCTFontDisplayNameAttribute, nil];
-    for (id key in keys) {
-        id name = [desc attributeForKey:(CFStringRef)key];
-        if (![name isKindOfClass:[NSString class]]) continue;
-        CGFontRef font = CGFontCreateWithFontName((CFStringRef)name);
-        if (font == NULL) continue;
-        CFStringRef full = CGFontCopyFullName(font);
-        CGFontRelease(font);
-        NSMutableDictionary *attrs = [NSMutableDictionary dictionaryWithDictionary:[desc attributes]];
-        if (full) {
-            [attrs setObject:(id)full forKey:(id)kCTFontNameAttribute];
-            CFRelease(full);
-        }
-        return (CTFontDescriptorRef)[[_EdenCTFontDescriptor alloc] initWithAttributes:(CFDictionaryRef)attrs];
+    CTFontRef font = CTFontCreateWithFontDescriptor(descriptor, 12, NULL);
+    if (font == NULL) return NULL;
+    NSMutableDictionary *attrs = [NSMutableDictionary dictionaryWithDictionary:[desc attributes]];
+    CFStringRef value = CTFontCopyPostScriptName(font);
+    if (value) { [attrs setObject:(id)value forKey:(id)kCTFontNameAttribute]; CFRelease(value); }
+    value = CTFontCopyFamilyName(font);
+    if (value) { [attrs setObject:(id)value forKey:(id)kCTFontFamilyNameAttribute]; CFRelease(value); }
+    value = CTFontCopyFullName(font);
+    if (value) { [attrs setObject:(id)value forKey:(id)kCTFontDisplayNameAttribute]; CFRelease(value); }
+    CGFontRef cg = CTFontCopyGraphicsFont(font, NULL);
+    int format = -1;
+    if (cg) {
+        format = (int)_EdenFontFormatForCGFont(cg);
+        [attrs setObject:[NSNumber numberWithInt:format] forKey:(id)kCTFontFormatAttribute];
     }
-    return NULL;
+    CFRelease(font);
+    _EdenCTFontDescriptor *result = [[_EdenCTFontDescriptor alloc] initWithAttributes:(CFDictionaryRef)attrs];
+    [result setFormat:format];
+    if (cg) { [result setSourceCGFont:cg]; CGFontRelease(cg); }
+    [result setURL:[desc url]];
+    return (CTFontDescriptorRef)result;
 }
 
 CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef descriptor, CFSetRef mandatoryAttributes) {
@@ -259,13 +275,14 @@ CFTypeRef CTFontDescriptorCopyAttribute(CTFontDescriptorRef descriptor, CFString
 }
 
 CFTypeRef CTFontDescriptorCopyLocalizedAttribute(CTFontDescriptorRef descriptor, CFStringRef attribute, CFStringRef *language) {
-    CFTypeRef value = CTFontDescriptorCopyAttribute(descriptor, attribute);
-    if (language) {
-        if (value && (CFEqual(attribute, kCTFontNameAttribute) || CFEqual(attribute, kCTFontFamilyNameAttribute) ||
-                      CFEqual(attribute, kCTFontDisplayNameAttribute) || CFEqual(attribute, kCTFontStyleNameAttribute)))
-            *language = (CFStringRef)[@"en" retain];
-        else
-            *language = NULL;
+    bool localizable = attribute && (CFEqual(attribute, kCTFontNameAttribute) ||
+        CFEqual(attribute, kCTFontFamilyNameAttribute) || CFEqual(attribute, kCTFontDisplayNameAttribute) ||
+        CFEqual(attribute, kCTFontStyleNameAttribute));
+    if (!localizable) {
+        if (language) *language = NULL;
+        return NULL;
     }
+    CFTypeRef value = CTFontDescriptorCopyAttribute(descriptor, attribute);
+    if (language) *language = value ? (CFStringRef)[@"en" retain] : NULL;
     return value;
 }

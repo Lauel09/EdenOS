@@ -54,7 +54,7 @@ static NSData *_EdenDefaultValueForSpecifier(CTParagraphStyleSpecifier spec) {
         case kCTParagraphStyleSpecifierLineBoundsOptions: { CGFloat v = 0; return [NSData dataWithBytes:&v length:sizeof(v)]; }
         case kCTParagraphStyleSpecifierLineBreakMode: { CTLineBreakMode v = kCTLineBreakByWordWrapping; return [NSData dataWithBytes:&v length:sizeof(v)]; }
         case kCTParagraphStyleSpecifierBaseWritingDirection: { CTWritingDirection v = kCTWritingDirectionNatural; return [NSData dataWithBytes:&v length:sizeof(v)]; }
-        case kCTParagraphStyleSpecifierMaximumLineSpacing: { CGFloat v = FLT_MAX; return [NSData dataWithBytes:&v length:sizeof(v)]; }
+        case kCTParagraphStyleSpecifierMaximumLineSpacing: { CGFloat v = 1e7; return [NSData dataWithBytes:&v length:sizeof(v)]; }
         default: return nil;
     }
 }

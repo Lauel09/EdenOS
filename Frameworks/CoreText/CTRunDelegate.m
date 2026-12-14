@@ -29,7 +29,7 @@
 CFTypeID CTRunDelegateGetTypeID(void) { return (CFTypeID)_EdenCTRunDelegateTypeID; }
 
 CTRunDelegateRef CTRunDelegateCreate(const CTRunDelegateCallbacks *callbacks, void *refCon) {
-    if (callbacks == NULL || callbacks->version != kCTRunDelegateVersion1) return NULL;
+    if (callbacks == NULL) return NULL;
     return (CTRunDelegateRef)[[_EdenCTRunDelegate alloc] initWithCallbacks:callbacks refCon:refCon];
 }
 

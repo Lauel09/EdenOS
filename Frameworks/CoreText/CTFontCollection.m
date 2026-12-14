@@ -128,6 +128,18 @@ static CTFontDescriptorRef _EdenFontDescriptorForURL(CFURLRef url) {
     } else if (_queryDescriptors) {
         for (CFIndex i = 0; i < CFArrayGetCount(_queryDescriptors); i++) {
             CTFontDescriptorRef q = (CTFontDescriptorRef)CFArrayGetValueAtIndex(_queryDescriptors, i);
+            CFDictionaryRef qattrs = CTFontDescriptorCopyAttributes(q);
+            bool empty = qattrs == NULL || CFDictionaryGetCount(qattrs) == 0;
+            if (qattrs) CFRelease(qattrs);
+            if (empty) {
+                CFArrayRef urls = _EdenAvailableFontURLs();
+                for (CFIndex j = 0; j < CFArrayGetCount(urls); j++) {
+                    CTFontDescriptorRef desc = _EdenFontDescriptorForURL((CFURLRef)CFArrayGetValueAtIndex(urls, j));
+                    if (desc) { CFArrayAppendValue(results, desc); CFRelease(desc); }
+                }
+                CFRelease(urls);
+                continue;
+            }
             CFArrayRef matches = CTFontDescriptorCreateMatchingFontDescriptors(q, NULL);
             if (matches) {
                 for (CFIndex j = 0; j < CFArrayGetCount(matches); j++)
@@ -176,7 +188,15 @@ static CTFontDescriptorRef _EdenFontDescriptorForURL(CFURLRef url) {
 CFTypeID CTFontCollectionGetTypeID(void) { return (CFTypeID)_EdenCTFontCollectionTypeID; }
 
 CTFontCollectionRef CTFontCollectionCreateFromAvailableFonts(CFDictionaryRef options) {
-    return (CTFontCollectionRef)[[_EdenCTFontCollection alloc] initWithQuery:NULL exclusion:NULL options:options allAvailable:true];
+    CFMutableDictionaryRef emptyAttrs = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CTFontDescriptorRef empty = CTFontDescriptorCreateWithAttributes(emptyAttrs);
+    CFRelease(emptyAttrs);
+    const void *one = empty;
+    CFArrayRef query = CFArrayCreate(NULL, &one, 1, &kCFTypeArrayCallBacks);
+    CTFontCollectionRef result = (CTFontCollectionRef)[[_EdenCTFontCollection alloc] initWithQuery:query exclusion:NULL options:options allAvailable:true];
+    CFRelease(query);
+    CFRelease(empty);
+    return result;
 }
 
 CTFontCollectionRef CTFontCollectionCreateWithFontDescriptors(CFArrayRef queryDescriptors, CFDictionaryRef options) {
@@ -186,8 +206,14 @@ CTFontCollectionRef CTFontCollectionCreateWithFontDescriptors(CFArrayRef queryDe
 CTFontCollectionRef CTFontCollectionCreateCopyWithFontDescriptors(CTFontCollectionRef original, CFArrayRef queryDescriptors, CFDictionaryRef options) {
     _EdenCTFontCollection *c = (_EdenCTFontCollection *)original;
     if (c == NULL) return NULL;
-    return (CTFontCollectionRef)[[_EdenCTFontCollection alloc] initWithQuery:queryDescriptors
+    CFArrayRef existing = [c queryDescriptors];
+    CFMutableArrayRef query = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    if (existing) CFArrayAppendArray(query, existing, CFRangeMake(0, CFArrayGetCount(existing)));
+    if (queryDescriptors) CFArrayAppendArray(query, queryDescriptors, CFRangeMake(0, CFArrayGetCount(queryDescriptors)));
+    CTFontCollectionRef result = (CTFontCollectionRef)[[_EdenCTFontCollection alloc] initWithQuery:query
         exclusion:[c exclusionDescriptors] options:options ? options : c->_options allAvailable:c->_allAvailable];
+    CFRelease(query);
+    return result;
 }
 
 CTMutableFontCollectionRef CTFontCollectionCreateMutableCopy(CTFontCollectionRef original) {
