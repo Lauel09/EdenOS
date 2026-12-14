@@ -1,0 +1,269 @@
+F27-CHECK G0-01-memory-store PASS
+F27-CHECK G0-02-context PASS
+F27-CHECK G1-01-default-resulttype PASS
+F27-CHECK G1-02-default-pending PASS
+F27-CHECK G1-03-default-subentities PASS
+F27-CHECK G1-04-default-faults PASS
+F27-CHECK G1-05-default-propertyvalues PASS
+F27-CHECK G1-06-object-fetch PASS
+F27-CHECK G1-07-id-fetch-count PASS
+F27-CHECK G1-08-id-fetch-set PASS
+F27-CHECK G1-09-id-uri-roundtrip PASS
+F27-CHECK G1-10-dict-nilprops-count PASS
+F27-CHECK G1-11-dict-nilprops-keys PASS
+F27-CHECK G1-12-dict-name-only PASS
+F27-CHECK G1-13-dict-name-count PASS
+F27-CHECK G1-14-dict-expr-count PASS
+F27-CHECK G1-15-dict-expr-value PASS
+F27-CHECK G1-16-count-result-count PASS
+F27-CHECK G1-17-count-result-value PASS
+F27-CHECK G1-18-distinct PASS
+F27-CHECK G1-19-limit PASS
+F27-CHECK G1-20-limit-offset PASS
+F27-CHECK G2-01-format-expr PASS
+F27-CHECK G2-02-format-constant PASS
+F27-CHECK G2-03-comparison-expr PASS
+F27-CHECK G2-04-compound PASS
+F27-CHECK G2-05-expression-type-keypath PASS
+F27-CHECK G2-06-expression-type-constant PASS
+F27-CHECK G2-07-function-eval PASS
+F27-CHECK G2-08-fetch-description-count PASS
+F27-CHECK G2-09-fetch-description-first PASS
+F27-CHECK G2-10-description-name PASS
+F27-CHECK G2-11-description-resulttype PASS
+F27-CHECK G2-12-fetch-name-and-expr PASS
+F27-CHECK G3-01-range-invalid PASS
+F27-CHECK G3-02-range-code PASS
+F27-CHECK G3-03-range-key PASS
+F27-CHECK G3-04-validate-value PASS
+F27-CHECK G3-05-range-valid PASS
+F27-CHECK G3-06-value-class-raise PASS
+F27-CHECK G3-07-required-invalid PASS
+F27-CHECK G3-08-required-code PASS
+F27-CHECK G3-09-required-key PASS
+F27-CHECK G3-10-required-valid PASS
+F27-CHECK G3-11-save-invalid PASS
+F27-CHECK G3-12-save-invalid-code PASS
+F27-CHECK G3-13-save-valid PASS
+F27-CHECK G4-01-inverse-count PASS
+F27-CHECK G4-02-inverse-contains PASS
+F27-CHECK G4-03-toone-not-tomany PASS
+F27-CHECK G4-04-tomany PASS
+F27-CHECK G4-05-ordered-flag PASS
+F27-CHECK G4-06-delete-rule-cascade PASS
+F27-CHECK G4-07-delete-rule-deny PASS
+F27-CHECK G4-08-deny-save PASS
+F27-CHECK G4-09-deny-code PASS
+F27-INFO deny userInfo={
+    NSLocalizedDescription = "Items cannot be deleted from %{PROPERTY}@.";
+    NSValidationErrorKey = employees;
+    NSValidationErrorObject = "<NSManagedObject: 0xaeb0182d0> (entity: Department; id: 0xaeac30920 <x-coredata://C60C0676-BF25-4F6D-89EF-EF89986BB98F/Department/p2>; data: {\n    employees =     (\n        \"0xaeac307e0 <x-coredata://C60C0676-BF25-4F6D-89EF-EF89986BB98F/Person/p1>\"\n    );\n    name = D1;\n})";
+    NSValidationErrorShouldAttemptRecoveryKey = 1;
+    NSValidationErrorValue = "Relationship 'employees' on managed object (0xaeb0182d0) <NSManagedObject: 0xaeb0182d0> (entity: Department; id: 0xaeac30920 <x-coredata://C60C0676-BF25-4F6D-89EF-EF89986BB98F/Department/p2>; data: {\n    employees =     (\n        \"0xaeac307e0 <x-coredata://C60C0676-BF25-4F6D-89EF-EF89986BB98F/Person/p1>\"\n    );\n    name = D1;\n}) with objects {(\n    <NSManagedObject: 0xaeb018320> (entity: Person; id: 0xaeac307e0 <x-coredata://C60C0676-BF25-4F6D-89EF-EF89986BB98F/Person/p1>; data: {\n    age = 5;\n    department = \"0xaeac30920 <x-coredata://C60C0676-BF25-4F6D-89EF-EF89986BB98F/Department/p2>\";\n    name = E1;\n    tags =     (\n    );\n})\n)}";
+}
+F27-CHECK G4-10-ordered-set PASS
+F27-CHECK G4-11-ordered-count PASS
+F27-CHECK G4-12-ordered-first PASS
+F27-CHECK G4-13-inverse-owner PASS
+F27-CHECK G4-14-cascade-tags PASS
+F27-CHECK G4-15-deleted-id PASS
+F27-CHECK G5-01-error-policy-default PASS
+F27-CHECK G5-02-error-policy-save PASS
+F27-CHECK G5-03-error-policy-code PASS
+F27-CHECK G5-04-error-policy-conflicts PASS
+F27-CHECK G5-05-error-policy-store PASS
+F27-CHECK G5-06-overwrite-save PASS
+F27-CHECK G5-07-overwrite-store PASS
+F27-CHECK G5-08-objecttrump-save PASS
+F27-CHECK G5-09-objecttrump-unchanged PASS
+F27-CHECK G5-10-objecttrump-changed PASS
+F27-CHECK G5-11-objecttrump-store PASS
+F27-CHECK G5-12-storetrump-save PASS
+F27-CHECK G5-13-storetrump-store PASS
+F27-CHECK G5-14-merge-policy-type PASS
+F27-CHECK G6-01-perform PASS
+F27-CHECK G6-02-objects PASS
+F27-CHECK G6-03-order-first PASS
+F27-CHECK G6-04-sections PASS
+F27-CHECK G6-05-section-objects PASS
+F27-CHECK G6-06-indexpath-roundtrip PASS
+F27-CHECK G6-07-perform-sectioned PASS
+F27-CHECK G6-08-sectioned-count PASS
+F27-CHECK G6-09-section0-name PASS
+F27-CHECK G6-10-section1-name PASS
+F27-CHECK G6-11-section0-objects PASS
+F27-CHECK G6-12-section-index-title PASS
+F27-CHECK G6-13-section-index-titles PASS
+F27-CHECK G6-14-section-name-keypath PASS
+F27-CHECK G7-01-model-hashes-count PASS
+F27-CHECK G7-02-entity-versionhash PASS
+F27-CHECK G7-03-versionhash-stable PASS
+F27-CHECK G7-04-versionhash-changes PASS
+F27-CHECK G7-05-versionidentifiers PASS
+F27-CHECK G7-06-storeA-open PASS
+F27-CHECK G7-07-metadata-hashes PASS
+F27-CHECK G7-08-metadata-type PASS
+F27-CHECK G7-09-metadata-identifiers PASS
+F27-CHECK G7-10-compatible-same PASS
+F27-CHECK G7-11-compatible-changed PASS
+CoreData: error: addPersistentStoreWithType:configuration:URL:options:error: returned error NSCocoaErrorDomain (134100)
+CoreData: error: userInfo:
+CoreData: error: 	metadata : {
+    NSPersistenceFrameworkVersion = 1518;
+    NSPersistenceMaximumFrameworkVersion = 1518;
+    NSStoreModelVersionChecksumKey = "c2aJbnBO4ohzDyJ1J0hUtcfZ3fIfG//3HyAzbDGTrgQ=";
+    NSStoreModelVersionHashes =     {
+        Person = {length = 32, bytes = 0x1cd6a1bb d6ee7234 a2555074 ab94573a ... 78210ffc 24f2e0e7 };
+    };
+    NSStoreModelVersionHashesDigest = "CGlbNIaabBs+5IpyH2J+IwwS0VJ/kGP6lQivyM6kxpT+M2M4EUUkNHbfnOYdGGn04fvyMLOz2vvKKcM1z7G03g==";
+    NSStoreModelVersionHashesVersion = 3;
+    NSStoreModelVersionIdentifiers =     (
+        base,
+        v7
+    );
+    NSStoreType = SQLite;
+    NSStoreUUID = "F66D4B7A-973D-412E-92E0-5E9183D9D277";
+    "_NSAutoVacuumLevel" = 2;
+}
+CoreData: error: 	reason : The model used to open the store is incompatible with the one used to create the store
+CoreData: error: storeType: SQLite
+CoreData: error: configuration: (null)
+CoreData: error: URL: file:///tmp/F27-g7.sqlite
+F27-CHECK G7-12-incompatible-open PASS
+F27-CHECK G7-13-incompatible-code PASS
+F27-CHECK G7-14-lightweight-open PASS
+F27-CHECK G7-15-lightweight-count PASS
+F27-CHECK G7-16-lightweight-name PASS
+F27-CHECK G7-17-lightweight-age PASS
+F27-CHECK G7-18-lightweight-extra-nil PASS
+F27-CHECK G7-19-inferred-mapping PASS
+F27-CHECK G7-20-inferred-count PASS
+F27-CHECK G7-21-mapping-source PASS
+F27-CHECK G7-22-mapping-dest PASS
+F27-CHECK G7-23-migrate PASS
+F27-CHECK G7-24-policy-calls PASS
+F27-CHECK G7-25-migrated-open PASS
+F27-CHECK G7-26-migrated-count PASS
+F27-CHECK G7-27-migrated-name PASS
+F27-CHECK G7-28-migrated-age PASS
+F27-CHECK G8-01-store PASS
+F27-CHECK G8-02-insert-requesttype PASS
+F27-CHECK G8-03-insert-entityname PASS
+F27-CHECK G8-04-insert-result-class PASS
+F27-CHECK G8-05-insert-resulttype PASS
+F27-CHECK G8-06-insert-result-count PASS
+F27-CHECK G8-07-insert-result-ids PASS
+F27-CHECK G8-08-fetch-after-insert PASS
+F27-CHECK G8-09-update-requesttype PASS
+F27-CHECK G8-10-update-result-class PASS
+F27-CHECK G8-11-update-resulttype PASS
+F27-CHECK G8-12-update-count PASS
+F27-CHECK G8-13-fetch-after-update PASS
+F27-CHECK G8-14-delete-requesttype PASS
+F27-NOTE preNode=0x0 id=0x9923b92dabc2e84a nodeid=0x0
+F27-CHECK G8-15-delete-result-class PASS
+F27-CHECK G8-16-delete-resulttype PASS
+F27-CHECK G8-17-delete-count PASS
+F27-NOTE post-delete nodes=0 cached=0x0 deleted=0
+F27-CHECK G8-17a-deleted-opaque PASS
+F27-CHECK G8-17b-store-nodes PASS
+F27-CHECK G8-17c-node-gone PASS
+F27-CHECK G8-18-fetch-after-delete PASS
+F27-CHECK G8-18a-fetch-after-reinsert PASS
+F27-NOTE update2=0xaeb1e36c0 err=nil result=(
+    "0x9923b92dab62e84a <x-coredata://6889D0F6-7393-47D8-A155-1756C4CB926D/Person/p4>",
+    "0x9923b92dab42e84a <x-coredata://6889D0F6-7393-47D8-A155-1756C4CB926D/Person/p5>"
+)
+F27-CHECK G8-19a-update-error PASS
+F27-CHECK G8-19-update-ids-count PASS
+F27-NOTE delete2=0xaeb1e3720 err=nil result=(
+    "0x9923b92dab62e84a <x-coredata://6889D0F6-7393-47D8-A155-1756C4CB926D/Person/p4>",
+    "0x9923b92dab42e84a <x-coredata://6889D0F6-7393-47D8-A155-1756C4CB926D/Person/p5>"
+)
+F27-CHECK G8-20a-delete-error PASS
+F27-CHECK G8-20-delete-ids-count PASS
+F27-CHECK G8-21-fetch-final PASS
+F27-CHECK G9-01-name PASS
+F27-CHECK G9-02-viewcontext PASS
+F27-CHECK G9-03-default-descriptions PASS
+F27-CHECK G9-04-default-type PASS
+F27-CHECK G9-05-description-type PASS
+F27-CHECK G9-06-description-option PASS
+F27-CHECK G9-07-load-callbacks PASS
+F27-CHECK G9-08-load-error PASS
+F27-CHECK G9-09-load-stores PASS
+F27-CHECK G9-10-background-context PASS
+F27-CHECK G9-11-background-not-view PASS
+F27-CHECK G10-01-notrack-token-nil PASS
+F27-CHECK G10-02-store PASS
+F27-CHECK G10-03-ctx-name PASS
+F27-CHECK G10-04-ctx-author PASS
+F27-CHECK G10-05-token-before PASS
+F27-CHECK G10-06-token-changed PASS
+F27-CHECK G10-07-token-copy-equal PASS
+F27-CHECK G10-08-supports-secure-coding PASS
+F27-NOTE tokenData=477 back=0xaead191d0 backClass=_NSPersistentHistoryToken archiveErr=nil
+F27-CHECK G10-09-archive-roundtrip PASS
+F27-CHECK G10-10-request-type PASS
+F27-CHECK G10-11-request-default-resulttype PASS
+F27-CHECK G10-12-request-token PASS
+F27-CHECK G10-13-result-class PASS
+F27-CHECK G10-14-result-resulttype PASS
+F27-CHECK G10-15-count PASS
+F27-CHECK G10-16-tx-class PASS
+F27-CHECK G10-17-tx-number PASS
+F27-CHECK G10-18-tx-changes-count PASS
+F27-CHECK G10-19-change-class PASS
+F27-CHECK G10-20-change-type-update PASS
+F27-CHECK G10-21-change-id PASS
+F27-CHECK G10-22-change-tx-backref PASS
+F27-CHECK G10-23-updated-count PASS
+F27-CHECK G10-24-updated-name PASS
+F27-CHECK G10-25-tx-token-kind PASS
+F27-CHECK G10-26-tx-token-differs PASS
+F27-CHECK G10-27-tx-context-name PASS
+F27-CHECK G10-28-tx-author PASS
+F27-CHECK G10-29-tx-store-id PASS
+F27-CHECK G10-30-tx-bundle-process PASS
+F27-CHECK G10-31-tx-timestamp PASS
+F27-CHECK G10-32-insert-type PASS
+F27-CHECK G10-33-insert-updated-nil PASS
+F27-CHECK G10-34-insert-tombstone-nil PASS
+F27-CHECK G10-35-delete-type PASS
+F27-CHECK G10-36-notif-name PASS
+F27-CHECK G10-37-notif-updated PASS
+F27-CHECK G10-38-rt-status-int PASS
+F27-CHECK G10-39-rt-ids-keys PASS
+F27-CHECK G10-40-rt-ids-inserted PASS
+F27-CHECK G10-41-rt-ids-updated PASS
+F27-CHECK G10-42-rt-ids-deleted PASS
+F27-CHECK G10-43-rt-count PASS
+F27-CHECK G10-44-rt-txonly-count PASS
+F27-CHECK G10-45-rt-txonly-changes-nil PASS
+F27-CHECK G10-46-rt-changesonly-count PASS
+F27-CHECK G10-47-rt-changesonly-class PASS
+F27-CHECK G10-48-rt-changesonly-type PASS
+F27-CHECK G10-49-aftertx-token PASS
+F27-CHECK G10-50-aftertx-count PASS
+F27-CHECK G10-51-after-past-count PASS
+F27-CHECK G10-52-after-now-count PASS
+F27-CHECK G10-53-tx-entity-desc-name PASS
+F27-CHECK G10-54-change-entity-desc-name PASS
+F27-CHECK G10-55-withfetch-request PASS
+F27-CHECK G10-56-withfetch-token-nil PASS
+F27-CHECK G10-57-withfetch-type PASS
+F27-CHECK G10-58-withfetch-count PASS
+F27-CHECK G10-59-delete-default-resulttype PASS
+F27-CHECK G10-60-delete-result-bool PASS
+F27-CHECK G10-61-delete-result-resulttype PASS
+F27-CHECK G10-62-expired-nil PASS
+F27-CHECK G10-63-expired-code PASS
+F27-CHECK G10-64-expired-domain PASS
+F27-CHECK G10-65-after-delete-count PASS
+F27-CHECK G10-66-after-tok4-count PASS
+F27-CHECK G10-67-reopen-store PASS
+F27-CHECK G10-68-reopen-token-equal PASS
+F27-CHECK G10-69-reopen-count PASS
+F27-CHECK G10-70-reopen-tx-number PASS
+F27-SUMMARY checks=226 fails=0
+F27-RESULT PASS

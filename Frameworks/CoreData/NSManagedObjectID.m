@@ -52,7 +52,7 @@
 }
 
 -(NSURL *)URIRepresentation {
-   NSString *path=[[_entity name] stringByAppendingPathComponent:_referenceObject];
+   NSString *path=[NSString stringWithFormat:@"/%@/%@@",[_entity name],[_referenceObject description]];
    NSString *host=_isTemporaryID?@"":_storeIdentifier;
    
    return [[[NSURL alloc] initWithScheme:@"x-coredata" host:host path:path] autorelease];

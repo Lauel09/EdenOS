@@ -12,10 +12,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreData/CoreDataExports.h>
 
 @class NSSet, NSMutableSet, NSNotification, NSUndoManager, NSMapTable;
-@class NSManagedObject, NSManagedObjectID, NSFetchRequest, NSPersistentStore, NSPersistentStoreCoordinator;
+@class NSManagedObject, NSManagedObjectID, NSFetchRequest, NSPersistentStore, NSPersistentStoreCoordinator, NSPersistentStoreRequest;
 
 COREDATA_EXPORT NSString *const NSManagedObjectContextWillSaveNotification;
 COREDATA_EXPORT NSString *const NSManagedObjectContextDidSaveNotification;
+COREDATA_EXPORT NSString *const NSManagedObjectContextDidSaveObjectIDsNotification;
 
 COREDATA_EXPORT NSString *const NSInsertedObjectsKey;
 COREDATA_EXPORT NSString *const NSUpdatedObjectsKey;
@@ -23,6 +24,12 @@ COREDATA_EXPORT NSString *const NSDeletedObjectsKey;
 COREDATA_EXPORT NSString *const NSRefreshedObjectsKey;
 COREDATA_EXPORT NSString *const NSInvalidatedObjectsKey;
 COREDATA_EXPORT NSString *const NSInvalidatedAllObjectsKey;
+
+COREDATA_EXPORT id NSErrorMergePolicy;
+COREDATA_EXPORT id NSMergeByPropertyStoreTrumpMergePolicy;
+COREDATA_EXPORT id NSMergeByPropertyObjectTrumpMergePolicy;
+COREDATA_EXPORT id NSOverwriteMergePolicy;
+COREDATA_EXPORT id NSRollbackMergePolicy;
 
 @interface NSManagedObjectContext : NSObject <NSLocking> {
     NSLock *_lock;
@@ -32,6 +39,8 @@ COREDATA_EXPORT NSString *const NSInvalidatedAllObjectsKey;
     BOOL _propagatesDeletesAtEndOfEvent;
     NSTimeInterval _stalenessInterval;
     id _mergePolicy;
+    NSString *_name;
+    NSString *_transactionAuthor;
 
     NSMutableSet *_registeredObjects;
 
@@ -60,6 +69,10 @@ COREDATA_EXPORT NSString *const NSInvalidatedAllObjectsKey;
 - (void)setPropagatesDeletesAtEndOfEvent:(BOOL)value;
 - (void)setStalenessInterval:(NSTimeInterval)value;
 - (void)setMergePolicy:(id)value;
+- (NSString *)name;
+- (void)setName:(NSString *)value;
+- (NSString *)transactionAuthor;
+- (void)setTransactionAuthor:(NSString *)value;
 
 - (NSSet *)registeredObjects;
 - (NSSet *)insertedObjects;
@@ -82,6 +95,7 @@ COREDATA_EXPORT NSString *const NSInvalidatedAllObjectsKey;
 - (NSManagedObject *)objectWithID:(NSManagedObjectID *)objectID;
 
 - (NSArray *)executeFetchRequest:(NSFetchRequest *)request error:(NSError **)error;
+- (id)executeRequest:(NSPersistentStoreRequest *)request error:(NSError **)error;
 - (NSUInteger)countForFetchRequest:(NSFetchRequest *)request error:(NSError **)error;
 
 - (void)insertObject:(NSManagedObject *)object;

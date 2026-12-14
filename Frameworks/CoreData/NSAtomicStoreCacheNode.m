@@ -21,7 +21,11 @@
 }
 
 -(BOOL)isEqual:other {
-   return [_objectID isEqual:other];
+   if(self==other)
+    return YES;
+   if(![other isKindOfClass:[NSAtomicStoreCacheNode class]])
+    return NO;
+   return [_objectID isEqual:[(NSAtomicStoreCacheNode *)other objectID]];
 }
 
 -(NSManagedObjectID *)objectID {

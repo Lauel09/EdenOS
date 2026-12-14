@@ -24,6 +24,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)_setEntity:(NSEntityDescription *)entity;
 @end
 
+static NSInteger F27CompareProperties(id a, id b, void *context) {
+   return [[a name] compare:[b name]];
+}
+
+static uint64_t F27FNV1a(const char *bytes) {
+   uint64_t hash=0xcbf29ce484222325ULL;
+
+   while(*bytes){
+    hash^=(unsigned char)*bytes++;
+    hash*=0x100000001b3ULL;
+   }
+   return hash;
+}
+
 @implementation NSEntityDescription
 
 -init {
@@ -494,6 +508,58 @@ static NSString *propertyNameForSelector(SEL selector) {
    return result;
 }
 
+
+-(NSData *)versionHash {
+   NSMutableString *canonical=[NSMutableString string];
+   char buffer[128];
+   const char *entityName=[[self name] UTF8String];
+
+   snprintf(buffer,sizeof(buffer),"%s|%d|",entityName?entityName:"",[self isAbstract]);
+   [canonical appendString:[NSString stringWithUTF8String:buffer]];
+
+   NSArray *properties=[[[self propertiesByName] allValues] sortedArrayUsingFunction:F27CompareProperties context:NULL];
+
+   for(NSPropertyDescription *property in properties){
+    [canonical appendFormat:@"%@:%@:%d:%d;",[property name],NSStringFromClass([property class]),[property isOptional],[property isTransient]];
+
+    if([property isKindOfClass:[NSAttributeDescription class]])
+     [canonical appendFormat:@"t%lu;",(unsigned long)[(NSAttributeDescription *)property attributeType]];
+    else if([property isKindOfClass:[NSRelationshipDescription class]]){
+     NSRelationshipDescription *relationship=(NSRelationshipDescription *)property;
+
+     [canonical appendFormat:@"d%@;i%@;%lu;%lu;%lu;%d;",[[relationship destinationEntity] name],[[relationship inverseRelationship] name],
+      (unsigned long)[relationship minCount],(unsigned long)[relationship maxCount],(unsigned long)[relationship deleteRule],[relationship isOrdered]];
+    }
+   }
+
+   if(_versionHashModifier!=nil)
+    [canonical appendFormat:@"m%@;",_versionHashModifier];
+
+   unsigned char digest[32];
+   const char *bytes=[canonical UTF8String];
+   uint64_t base=F27FNV1a(bytes);
+
+   for(int i=0;i<4;i++){
+    uint64_t block=F27FNV1a(bytes)^(base+(uint64_t)i*0x9e3779b97f4a7c15ULL);
+
+    block^=block>>33;
+    block*=0xff51afd7ed558ccdULL;
+    block^=block>>33;
+    memcpy(digest+i*8,&block,8);
+   }
+
+   return [NSData dataWithBytes:digest length:sizeof(digest)];
+}
+
+-(NSString *)versionHashModifier {
+   return _versionHashModifier;
+}
+
+-(void)setVersionHashModifier:(NSString *)value {
+   value=[value copy];
+   [_versionHashModifier release];
+   _versionHashModifier=value;
+}
 
 -(NSArray *)relationshipsWithDestinationEntity:(NSEntityDescription *)entity {
    NSMutableArray *result=[NSMutableArray array];

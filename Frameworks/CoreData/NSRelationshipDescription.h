@@ -22,15 +22,18 @@ typedef enum {
     NSUInteger _minCount;
     NSString *_destinationEntityName;
     NSString *_inverseRelationshipName;
+    BOOL _ordered;
 }
 
 - (BOOL)isToMany;
+- (BOOL)isOrdered;
 - (int)maxCount;
 - (int)minCount;
 - (NSDeleteRule)deleteRule;
 - (NSEntityDescription *)destinationEntity;
 - (NSRelationshipDescription *)inverseRelationship;
 
+- (void)setOrdered:(BOOL)value;
 - (void)setMaxCount:(int)value;
 - (void)setMinCount:(int)value;
 - (void)setDeleteRule:(NSDeleteRule)value;

@@ -8,21 +8,28 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreData/NSPersistentStoreCoordinator.h>
 #import "NSXMLPersistentStore.h"
 #import "NSSQLitePersistentStore.h"
+#import <CoreData/NSMigrationManager.h>
+#import <CoreData/NSMappingModel.h>
 #import "NSManagedObjectModel.h"
 #import "NSManagedObject.h"
 #import "NSInMemoryPersistentStore.h"
 #import "NSManagedObjectID-Private.h"
 #import <CoreData/CoreDataErrors.h>
+#import "NSPersistentHistory-Private.h"
 #import <Foundation/NSRaise.h>
 
-NSString * const NSStoreTypeKey=@"NSStoreTypeKey";
-NSString * const NSStoreUUIDKey=@"NSStoreUUIDKey";
+NSString * const NSStoreTypeKey=@"NSStoreType";
+NSString * const NSStoreUUIDKey=@"NSStoreUUID";
+NSString * const NSStoreModelVersionHashesKey=@"NSStoreModelVersionHashes";
+NSString * const NSStoreModelVersionIdentifiersKey=@"NSStoreModelVersionIdentifiers";
 
 NSString * const NSXMLStoreType=@"NSXMLStoreType";
 NSString * const NSInMemoryStoreType=@"NSInMemoryStoreType";
 NSString * const NSSQLiteStoreType=@"NSSQLiteStoreType";
 NSString * const NSBinaryStoreType=@"NSBinaryStoreType";
 NSString * const NSMigratePersistentStoresAutomaticallyOption=@"NSMigratePersistentStoresAutomaticallyOption";
+NSString * const NSInferMappingModelAutomaticallyOption=@"NSInferMappingModelAutomaticallyOption";
+NSString * const NSPersistentHistoryTrackingKey=@"NSPersistentHistoryTrackingKey";
 
 NSString * const NSPersistentStoreCoordinatorStoresDidChangeNotification=@"NSPersistentStoreCoordinatorStoresDidChangeNotification";
 NSString * const NSAddedPersistentStoresKey=@"NSAddedPersistentStoresKey";
@@ -237,6 +244,21 @@ static NSMutableDictionary *_storeTypes=nil;
    NSEntityDescription  *entity=[[model entitiesByName] objectForKey:entityName];
    
    return [(NSAtomicStore *)[self _persistentStoreWithIdentifier:host] objectIDForEntity:entity referenceObject:referenceObject];
+}
+
+- (NSPersistentHistoryToken *)currentPersistentHistoryTokenFromStores:(NSArray *)stores {
+   NSArray *targets = (stores != nil && [stores count] > 0) ? stores : _stores;
+   NSMutableDictionary *numbers = [NSMutableDictionary dictionary];
+
+   for(NSPersistentStore *store in targets){
+    if([store isKindOfClass:[NSAtomicStore class]] && [(NSAtomicStore *)store _historyTrackingEnabled])
+     [numbers setObject:[NSNumber numberWithLongLong:[(NSAtomicStore *)store _currentHistoryNumber]] forKey:[store identifier]];
+   }
+
+   if([numbers count] == 0)
+    return nil;
+
+   return [[[NSPersistentHistoryToken alloc] _initWithNumbers:numbers] autorelease];
 }
 
 @end
