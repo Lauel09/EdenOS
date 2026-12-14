@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C74 gate PASS: libsystem_oslog+sysctl functional breadth (warm PASS r3 10:25, 53-line golden, 46 matched + 7 variants)
+
 ## 2026-12-14 — B11 gate PASS: BREW-GATE (install.sh -> /opt/homebrew, Portable Ruby 4.0.10, brew version/config, ripgrep bottle)
 
 ## 2026-12-14 — C72 gate PASS: libsystem_featureflags functional breadth (warm PASS r2 10:14, 96-line golden, 88 matched + 8 declared fixture variants)

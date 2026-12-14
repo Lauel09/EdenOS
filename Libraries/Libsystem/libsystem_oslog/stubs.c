@@ -1,3 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
-/* libsystem_oslog: macOS 26 host and every available SDK ship no such dylib (.tbd absent, dyld_info: file not found; C60 host enum); empty compatibility stub with no exports. */
+/*
+ * libsystem_oslog: no os_log implementation of its own. Host macOS 26 and
+ * every SDK ship no such dylib; the API lives in libsystem_trace, which this
+ * dylib reexports (see Makefile). The hidden marker keeps the archive valid.
+ */
 __attribute__((visibility("hidden"))) void libsystem_oslog_stub_marker(void) { }

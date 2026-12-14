@@ -2,14 +2,20 @@
 SUBDIR =
 MK_WERROR = no
 LIB = system_sysctl
-SRCS = stubs.c
+SRCS = sysctl.c sysctlbyname.c sysctlnametomib.c
+
+# Same implementation as libsystem_c (single source, two install names):
+# host macOS 26 has no libsystem_sysctl, sysctl lives in libsystem_c.
+.PATH: ${.CURDIR}/../libsystem_c/gen/FreeBSD
 
 CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wno-nullability-completeness
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-current_version,1.0 -Wl,-compatibility_version,1.0.0 \
 	-umbrella System \
-	-Wl,-install_name,/usr/lib/system/libsystem_sysctl.dylib
+	-Wl,-install_name,/usr/lib/system/libsystem_sysctl.dylib \
+	-L${RAVYN_SDKROOT}/usr/lib/system -L${RAVYN_SDKROOT}/usr/lib \
+	-lsystem_c -lsystem_kernel
 
 all: ${.OBJDIR}/lib${LIB}.dylib
 

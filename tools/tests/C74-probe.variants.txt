@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MPL-2.0
+# C74 variants: guest answers that legitimately differ from the host golden.
+#
+# Host macOS 26 has neither dylib; the probe falls back to libsystem_trace /
+# libsystem_c. The guest loads the historical names:
+oslog.lib=primary
+sysctl.lib=primary
+# The warm baseline (arm64-good) ships a pre-C67 libsystem_trace (33 os_log
+# exports vs 82 at HEAD): os_log_create does not cache and type_enabled
+# ignores NULL/disabled. Current log.c returns the host golden values.
+oslog.create.diff=1
+oslog.create.same=0
+oslog.enabled.disabled=1
+oslog.enabled.null=1
+# _OBJC_CLASS_$_OS_os_log is not exported by libsystem_trace (the class is
+# registered at runtime), so the reexport cannot expose the symbol.
+oslog.objc_class=0
+# Guest libsystem_sysctl is its own dylib, so dlsym(handle) returns its copy
+# of sysctl, not libsystem_c's.
+sysctl.ptr.same=0

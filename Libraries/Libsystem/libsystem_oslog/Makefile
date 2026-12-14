@@ -6,10 +6,15 @@ SRCS = stubs.c
 
 CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wno-nullability-completeness
+# Host macOS 26 and every SDK ship no libsystem_oslog; os_log lives in
+# libsystem_trace. Reexport it so binaries that import the os_log API from
+# the historical install name still resolve, with one shared _os_log_default.
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-current_version,1.0 -Wl,-compatibility_version,1.0.0 \
 	-umbrella System \
-	-Wl,-install_name,/usr/lib/system/libsystem_oslog.dylib
+	-Wl,-install_name,/usr/lib/system/libsystem_oslog.dylib \
+	-L${RAVYN_SDKROOT}/usr/lib/system -L${RAVYN_SDKROOT}/usr/lib \
+	-Wl,-reexport-lsystem_trace
 
 all: ${.OBJDIR}/lib${LIB}.dylib
 
