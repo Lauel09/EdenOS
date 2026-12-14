@@ -291,6 +291,8 @@ xpc_double_get_value(xpc_object_t xdouble)
 {
 	struct xpc_object *xo = xdouble;
 
+	if (xo == NULL)
+		return (0);
 	if (xo->xo_xpc_type == _XPC_TYPE_DOUBLE)
 		return (xo->xo_d);
 
@@ -312,9 +314,10 @@ xpc_date_create_from_current(void)
 	xpc_u val;
 	struct timespec tp;
 
+	/* xpc dates are int64 nanoseconds since the epoch (xpc/xpc.h:
+	 * negative values are before the epoch). */
 	clock_gettime(CLOCK_REALTIME, &tp);
-
-	val.ui = *(uint64_t *)&tp;
+	val.i = (int64_t)tp.tv_sec * 1000000000LL + tp.tv_nsec;
 	return _xpc_prim_create(_XPC_TYPE_DATE, val, 1);
 }
 
@@ -355,7 +358,19 @@ xpc_data_create(const void *bytes, size_t length)
 xpc_object_t
 xpc_data_create_with_dispatch_data(dispatch_data_t ddata)
 {
+	const void *bytes = NULL;
+	size_t length = 0;
+	dispatch_data_t mapped;
+	xpc_object_t result;
 
+	if (ddata == NULL)
+		return (NULL);
+	mapped = dispatch_data_create_map(ddata, &bytes, &length);
+	if (mapped == NULL)
+		return (NULL);
+	result = xpc_data_create(bytes, length);
+	dispatch_release(mapped);
+	return (result);
 }
 #endif
 
@@ -528,6 +543,8 @@ xpc_get_type(xpc_object_t obj)
 	struct xpc_object *xo;
 
 	xo = obj;
+	if (xo == NULL)
+		return (NULL);
 	return (xpc_typemap[xo->xo_xpc_type]);
 }
 
@@ -560,6 +577,8 @@ xpc_equal(xpc_object_t x1, xpc_object_t x2)
 		return (false);
 
 	switch (xo1->xo_xpc_type) {
+	case _XPC_TYPE_NULL:
+		return (true);
 	case _XPC_TYPE_BOOL:
 		return (xo1->xo_bool == xo2->xo_bool);
 	case _XPC_TYPE_INT64:

@@ -313,13 +313,6 @@ xpc_array_dup_fd(xpc_object_t array, size_t index)
 	return (xpc_fd_dup(value));
 }
 
-xpc_connection_t
-xpc_array_get_connection(xpc_object_t array, size_t index)
-{
-	/* XXX */
-	return (NULL);
-}
-
 bool
 xpc_array_apply(xpc_object_t xarray, xpc_array_applier_t applier)
 {

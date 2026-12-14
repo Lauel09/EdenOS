@@ -174,7 +174,6 @@ cdef extern from "xpc/xpc.h" nogil:
     cdef const uint8_t * xpc_array_get_uuid(xpc_object_t array, size_t index)
     cdef const char * xpc_array_get_string(xpc_object_t array, size_t index)
     cdef int xpc_array_get_fd(xpc_object_t array, size_t index)
-    cdef xpc_connection_t xpc_array_get_connection(xpc_object_t array, size_t index)
 
     cdef xpc_connection_t xpc_connection_create(const char *name, dispatch_queue_t targetq)
     cdef xpc_connection_t xpc_connection_create_mach_service(const char *name, dispatch_queue_t targetq, uint64_t flags)

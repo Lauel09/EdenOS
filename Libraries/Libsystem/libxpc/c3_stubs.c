@@ -185,7 +185,6 @@ long xpc_connection_create_bs_service_listener(void) { EDEN_UNIMPL_LOG("libxpc",
 long xpc_connection_create_listener(void) { EDEN_UNIMPL_LOG("libxpc", xpc_connection_create_listener); return 0; }
 long xpc_connection_enable_sim2host_4sim(void) { EDEN_UNIMPL_LOG("libxpc", xpc_connection_enable_sim2host_4sim); return 0; }
 long xpc_connection_enable_termination_imminent_event(void) { EDEN_UNIMPL_LOG("libxpc", xpc_connection_enable_termination_imminent_event); return 0; }
-long xpc_connection_get_audit_token(void) { EDEN_UNIMPL_LOG("libxpc", xpc_connection_get_audit_token); return 0; }
 long xpc_connection_get_bs_type(void) { EDEN_UNIMPL_LOG("libxpc", xpc_connection_get_bs_type); return 0; }
 long xpc_connection_get_filter_policy_id_4test(void) { EDEN_UNIMPL_LOG("libxpc", xpc_connection_get_filter_policy_id_4test); return 0; }
 long xpc_connection_get_instance(void) { EDEN_UNIMPL_LOG("libxpc", xpc_connection_get_instance); return 0; }

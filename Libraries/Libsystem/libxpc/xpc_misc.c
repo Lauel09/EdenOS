@@ -372,7 +372,7 @@ xpc_copy_description_level(xpc_object_t obj, struct sbuf *sbuf, int level)
 		break;
 
 	case _XPC_TYPE_NULL:
-		sbuf_printf(sbuf, "<null: %p>", obj);
+		sbuf_printf(sbuf, "<null: %p>: null-object", obj);
 		break;
 
 	default:

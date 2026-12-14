@@ -34,6 +34,7 @@
 #include <stdatomic.h>
 #include <Block.h>
 #include "xpc_internal.h"
+#include "../eden_unimpl.h"
 
 #define XPC_CONNECTION_NEXT_ID(conn) (atomic_fetch_add(&conn->xc_last_id, 1))
 
@@ -153,9 +154,16 @@ xpc_connection_create_mach_service(const char *name, dispatch_queue_t targetq,
 	conn->xc_flags = flags;
 
 	if (flags & XPC_CONNECTION_MACH_SERVICE_LISTENER) {
+		/* A listener belongs to this process: the host reports this
+		 * process's pid/uid/gid for it (named and anonymous alike). */
+		conn->xc_creds.xc_remote_pid = getpid();
+		conn->xc_creds.xc_remote_euid = geteuid();
+		conn->xc_creds.xc_remote_guid = getegid();
 		if (transport->xt_listen(name, &conn->xc_local_port) != 0) {
-			debugf("Cannot create local port: %s", strerror(errno));
-			return (NULL);
+			/* As on macOS: a listener for a service launchd
+			 * does not know still exists; resume delivers
+			 * XPC_ERROR_CONNECTION_INVALID (host probe). */
+			conn->xc_flags |= XPC_CONNECTION_INVALID_STATE;
 		}
 
 		return ((xpc_connection_t)conn);
@@ -490,6 +498,19 @@ xpc_connection_get_asid(xpc_connection_t xconn)
 }
 
 void
+xpc_connection_get_audit_token(xpc_connection_t xconn, audit_token_t *token)
+{
+	struct xpc_connection *conn;
+
+	if (token == NULL)
+		return;
+	conn = (struct xpc_connection *)xconn;
+	/* The peer's audit token arrives with each Mach message and is kept
+	 * in xc_creds; zero before the first message (host probe). */
+	*token = conn->xc_creds.xc_audit_token;
+}
+
+void
 xpc_connection_set_context(xpc_connection_t xconn, void *ctx)
 {
 	struct xpc_connection *conn;
@@ -511,7 +532,9 @@ void
 xpc_connection_set_finalizer_f(xpc_connection_t connection,
     xpc_finalizer_t finalizer)
 {
-
+	/* INFO_NEEDED: connections are never freed yet (xpc_object_destroy
+	 * keeps them for queued handler blocks), so a finalizer cannot run. */
+	EDEN_UNIMPL_LOG("libxpc", xpc_connection_set_finalizer_f);
 }
 
 xpc_endpoint_t

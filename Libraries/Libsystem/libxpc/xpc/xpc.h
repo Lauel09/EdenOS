@@ -750,7 +750,6 @@ XPC_EXPORT XPC_MALLOC XPC_RETURNS_RETAINED XPC_WARN_RESULT
 xpc_object_t
 xpc_data_create(const void *bytes, size_t length);
 
-#if 0
 /*!
  * @function xpc_data_create_with_dispatch_data
  *
@@ -774,7 +773,6 @@ __OSX_AVAILABLE_STARTING(__MAC_10_7, __IPHONE_5_0)
 XPC_EXPORT XPC_MALLOC XPC_RETURNS_RETAINED XPC_WARN_RESULT XPC_NONNULL1
 xpc_object_t
 xpc_data_create_with_dispatch_data(dispatch_data_t ddata);
-#endif
 
 /*!
  * @function xpc_data_get_length
