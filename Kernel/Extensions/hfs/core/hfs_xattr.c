@@ -704,7 +704,7 @@ hfs_vnop_setxattr(struct vnop_setxattr_args *ap)
 	}
 #endif /* HFS_COMPRESSION */
 
-	nspace_snapshot_event(vp, orig_ctime, NAMESPACE_HANDLER_METADATA_WRITE_OP, NSPACE_REARM_NO_ARG);
+	hfs_nspace_snapshot_event(vp, orig_ctime, NAMESPACE_HANDLER_METADATA_WRITE_OP, NSPACE_REARM_NO_ARG);
 
 	/* Set the Finder Info. */
 	if (strcmp(ap->a_name, XATTR_FINDERINFO_NAME) == 0) {
@@ -1306,7 +1306,7 @@ hfs_vnop_removexattr(struct vnop_removexattr_args *ap)
 	}
 #endif /* HFS_COMPRESSION */
 
-	nspace_snapshot_event(vp, orig_ctime, NAMESPACE_HANDLER_METADATA_DELETE_OP, NSPACE_REARM_NO_ARG);
+	hfs_nspace_snapshot_event(vp, orig_ctime, NAMESPACE_HANDLER_METADATA_DELETE_OP, NSPACE_REARM_NO_ARG);
 	
 	/* If Resource Fork is non-empty then truncate it. */
 	if (strcmp(ap->a_name, XATTR_RESOURCEFORK_NAME) == 0) {

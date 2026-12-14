@@ -3842,7 +3842,17 @@ check_for_dataless_file(struct vnode *vp, uint64_t op_type)
 	}
 
 	// printf("hfs: dataless: encountered a file with the dataless bit set! (vp %p)\n", vp);
+	/*
+	 * XNU 12377 removed resolve_nspace_item(); HFS+ has no dataless
+	 * files there (OSS hfs: "Dataless files are not supported on HFS+").
+	 * Older kernels keep the namespace resolver upcall.
+	 */
+#if defined(__arm64__)
+	printf("hfs: dataless file encountered (namespace upcall removed in XNU 12377)\n");
+	error = EIO;
+#else
 	error = resolve_nspace_item(vp, op_type | NAMESPACE_HANDLER_NSPACE_EVENT);
+#endif
 	if (error == EDEADLK && op_type == NAMESPACE_HANDLER_WRITE_OP) {
 		error = 0;
 	} else if (error) {

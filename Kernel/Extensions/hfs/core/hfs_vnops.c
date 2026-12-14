@@ -1385,7 +1385,7 @@ hfs_vnop_setattr(struct vnop_setattr_args *ap)
 	// an atime update, then check for a snapshot.
 	//
 	if (!VATTR_IS_ACTIVE(vap, va_data_size) && !(vap->va_active == VNODE_ATTR_va_access_time)) {
-		nspace_snapshot_event(vp, orig_ctime, NAMESPACE_HANDLER_METADATA_MOD, NSPACE_REARM_NO_ARG);
+		hfs_nspace_snapshot_event(vp, orig_ctime, NAMESPACE_HANDLER_METADATA_MOD, NSPACE_REARM_NO_ARG);
 	}
 
 #if CONFIG_PROTECT
@@ -1461,7 +1461,7 @@ hfs_vnop_setattr(struct vnop_setattr_args *ap)
 			}
 		}
 		
-		nspace_snapshot_event(vp, orig_ctime, vap->va_data_size == 0 ? NAMESPACE_HANDLER_TRUNCATE_OP|NAMESPACE_HANDLER_DELETE_OP : NAMESPACE_HANDLER_TRUNCATE_OP, NULL);
+		hfs_nspace_snapshot_event(vp, orig_ctime, vap->va_data_size == 0 ? NAMESPACE_HANDLER_TRUNCATE_OP|NAMESPACE_HANDLER_DELETE_OP : NAMESPACE_HANDLER_TRUNCATE_OP, NULL);
 
 		decmpfs_lock_compressed_data(dp, 1);
 		if (hfs_file_is_compressed(VTOC(vp), 1)) {
@@ -2168,8 +2168,8 @@ hfs_vnop_exchange(struct vnop_exchange_args *ap)
 	 * except if it's a handler driving the event.
 	 */
 	if ((ap->a_options & FSOPT_EXCHANGE_DATA_ONLY) == 0) {
-		nspace_snapshot_event(from_vp, orig_from_ctime, NAMESPACE_HANDLER_WRITE_OP, NULL);
-		nspace_snapshot_event(to_vp, orig_to_ctime, NAMESPACE_HANDLER_WRITE_OP, NULL);
+		hfs_nspace_snapshot_event(from_vp, orig_from_ctime, NAMESPACE_HANDLER_WRITE_OP, NULL);
+		hfs_nspace_snapshot_event(to_vp, orig_to_ctime, NAMESPACE_HANDLER_WRITE_OP, NULL);
 	} else {
 		/*
 		 * This is currently used by mtmd so we should tidy up the
@@ -2739,7 +2739,7 @@ hfs_vnop_mmap(struct vnop_mmap_args *ap)
 		}
 
 		if (ap->a_fflags & PROT_WRITE) {
-			nspace_snapshot_event(vp, orig_ctime, NAMESPACE_HANDLER_WRITE_OP, NULL);
+			hfs_nspace_snapshot_event(vp, orig_ctime, NAMESPACE_HANDLER_WRITE_OP, NULL);
 		}
 	}
 
@@ -3391,7 +3391,7 @@ hfs_vnop_rmdir(struct vnop_rmdir_args *ap)
 		return (EINVAL);
 	}
 
-	nspace_snapshot_event(vp, orig_ctime, NAMESPACE_HANDLER_DELETE_OP, NULL);
+	hfs_nspace_snapshot_event(vp, orig_ctime, NAMESPACE_HANDLER_DELETE_OP, NULL);
 	cp = VTOC(vp);
 
 	if ((error = hfs_lockpair(dcp, cp, HFS_EXCLUSIVE_LOCK))) {
@@ -3691,7 +3691,7 @@ hfs_vnop_remove(struct vnop_remove_args *ap)
 
 	orig_ctime = VTOC(vp)->c_ctime;
 	if (!vnode_isnamedstream(vp) && ((ap->a_flags & VNODE_REMOVE_SKIP_NAMESPACE_EVENT) == 0)) {
-		error = nspace_snapshot_event(vp, orig_ctime, NAMESPACE_HANDLER_DELETE_OP, NULL);
+		error = hfs_nspace_snapshot_event(vp, orig_ctime, NAMESPACE_HANDLER_DELETE_OP, NULL);
 		if (error) {
 			// XXXdbg - decide on a policy for handling namespace handler failures!
 			// for now we just let them proceed.
@@ -4619,12 +4619,12 @@ hfs_vnop_renamex(struct vnop_renamex_args *ap)
 		if (VTOC(fvp)->c_bsdflags & UF_TRACKED) {
 			is_tracked = 1;
 		}
-		nspace_snapshot_event(fvp, orig_from_ctime, NAMESPACE_HANDLER_RENAME_OP, NULL);
+		hfs_nspace_snapshot_event(fvp, orig_from_ctime, NAMESPACE_HANDLER_RENAME_OP, NULL);
 	}
 
 	if (tvp && VTOC(tvp)) {
 		if (emit_delete) {
-			nspace_snapshot_event(tvp, orig_to_ctime, NAMESPACE_HANDLER_DELETE_OP, NULL);
+			hfs_nspace_snapshot_event(tvp, orig_to_ctime, NAMESPACE_HANDLER_DELETE_OP, NULL);
 		}
 	}
 
