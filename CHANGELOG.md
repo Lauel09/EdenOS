@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — B26 gate PASS: SecItem keychain store scoping (kSecUseKeychain/kSecMatchSearchList, dup/not-found errnos, key/cert items as ref), SecKey ES key-class parsing + 23-key attribute parity, SecPolicy OIDs/properties/revocation; cert/key/policy host diff empty, cold guest 2/2 PASS
+
 ## 2026-12-14 — F26 gate PASS: QuartzCore breadth 2 (CATextLayer, CAGradientLayer, CAReplicatorLayer, CAScrollLayer, CAKeyframeAnimation, animation groups/copy, CAMediaTiming, CAValueFunction, CATransaction completion blocks; 15/15 checks, 63-fact offscreen probe vs host golden, warm guest 3/3 PASS)
 
 ## 2026-12-14 — C56 gate PASS: libsystem_info identity/netdb parity (0 missing vs the arm64 .tbd, 102-line host-identical probe over pwd/grp, getaddrinfo/gai_strerror, services, getifaddrs and the nsswitch module registry; warm guest 3/3 PASS)
