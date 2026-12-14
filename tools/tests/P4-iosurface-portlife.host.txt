@@ -1,0 +1,6 @@
+P4-PORTLIFE-BEGIN
+CHECK1 create=1 use0=0 inuse0=0 p1=1 p2=1 distinct=1 p1_send_only=1 p2_send_only=1 use_after=0 inuse_after=1 lookup=1 null_rej=1 dummy_rej=1
+CHECK2 inuse_after_p1=1 inuse_after_p2=0
+CHECK3 rc=7 recv=1 send_only=1 lookup=1 sameid=1 pix=4544454e use_dead=0 inuse_dead=1 inuse_dealloc=0 freed=1
+CHECK4 rc=0 recv=1 id_rej=1 port_ok=1 sameid=1 pix=cafe1234 inuse_before=1 inuse_after=0
+P4-PORTLIFE-END

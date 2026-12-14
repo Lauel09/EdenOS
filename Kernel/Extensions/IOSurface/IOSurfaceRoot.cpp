@@ -37,9 +37,11 @@ public:
 private:
     void fillInfo(W8SurfaceInfo *out);
     friend class IOSurfaceRoot;
+    friend class IOSurfacePortToken;
     friend class IOSurfaceUserClient;
 };
 
+#undef super
 #define super OSObject
 OSDefineMetaClassAndStructors(IOSurfaceKernelSurface, OSObject);
 
@@ -85,6 +87,7 @@ public:
     void maybeDestroyLocked(IOSurfaceKernelSurface *s);
 };
 
+#undef super
 #define super IOService
 OSDefineMetaClassAndStructors(IOSurfaceRoot, IOService);
 
@@ -140,6 +143,57 @@ void IOSurfaceRoot::maybeDestroyLocked(IOSurfaceKernelSurface *s)
     }
 }
 
+/* Kernel kobject token backing an IOSurface Mach send right (IKOT_IOKIT_IDENT).
+ * Holds +1 on fSurf->refs and fSurf->globalUse until MACH_NOTIFY_NO_SENDERS
+ * triggers IOMachPort::noMoreSendersForObject -> IOSurfacePortToken::free(). */
+class IOSurfacePortToken : public OSObject
+{
+    OSDeclareDefaultStructors(IOSurfacePortToken);
+public:
+    IOSurfaceRoot          *fRoot;
+    IOSurfaceKernelSurface *fSurf;
+    bool                    fAccounted;
+    static IOSurfacePortToken *withSurfaceLocked(IOSurfaceRoot *root, IOSurfaceKernelSurface *surf);
+    void free(void) APPLE_KEXT_OVERRIDE;
+};
+
+#undef super
+#define super OSObject
+OSDefineMetaClassAndStructors(IOSurfacePortToken, OSObject);
+
+IOSurfacePortToken *IOSurfacePortToken::withSurfaceLocked(IOSurfaceRoot *root, IOSurfaceKernelSurface *surf)
+{
+    IOSurfacePortToken *tok = new IOSurfacePortToken;
+    if (!tok) return 0;
+    if (!tok->init()) {
+        tok->release();
+        return 0;
+    }
+    root->retain();
+    surf->retain();
+    tok->fRoot = root;
+    tok->fSurf = surf;
+    surf->refs++;
+    surf->globalUse++;
+    tok->fAccounted = true;
+    return tok;
+}
+
+void IOSurfacePortToken::free(void)
+{
+    if (fAccounted && fRoot && fSurf) {
+        IOLockLock(fRoot->lock);
+        if (fSurf->globalUse > 0) fSurf->globalUse--;
+        if (fSurf->refs > 0) fSurf->refs--;
+        fRoot->maybeDestroyLocked(fSurf);
+        IOLockUnlock(fRoot->lock);
+        fAccounted = false;
+    }
+    if (fSurf) { fSurf->release(); fSurf = 0; }
+    if (fRoot) { fRoot->release(); fRoot = 0; }
+    super::free();
+}
+
 class IOSurfaceUserClient : public IOUserClient
 {
     OSDeclareDefaultStructors(IOSurfaceUserClient);
@@ -176,23 +230,28 @@ public:
     static IOReturn mDecUse(OSObject *target, void *ref, IOExternalMethodArguments *args);
     static IOReturn mMachPortRef(OSObject *target, void *ref, IOExternalMethodArguments *args);
     static IOReturn mGetGlobalUse(OSObject *target, void *ref, IOExternalMethodArguments *args);
+    static IOReturn mCreateMachPort(OSObject *target, void *ref, IOExternalMethodArguments *args);
+    static IOReturn mLookupMachPort(OSObject *target, void *ref, IOExternalMethodArguments *args);
 };
 
+#undef super
 #define super IOUserClient
 OSDefineMetaClassAndStructors(IOSurfaceUserClient, IOUserClient);
 
 static const IOExternalMethodDispatch kW8Methods[kW8SelNum] = {
-    { (IOExternalMethodAction)&IOSurfaceUserClient::mCreate,       0, kIOUCVariableStructureSize, 1, 0 },
-    { (IOExternalMethodAction)&IOSurfaceUserClient::mLookup,       1, 0, 0, kIOUCVariableStructureSize },
-    { (IOExternalMethodAction)&IOSurfaceUserClient::mRelease,      1, 0, 0, 0 },
-    { (IOExternalMethodAction)&IOSurfaceUserClient::mLock,         2, 0, 1, 0 },
-    { (IOExternalMethodAction)&IOSurfaceUserClient::mUnlock,       1, 0, 1, 0 },
-    { (IOExternalMethodAction)&IOSurfaceUserClient::mGetSeed,      1, 0, 1, 0 },
-    { (IOExternalMethodAction)&IOSurfaceUserClient::mIncUse,       1, 0, 0, 0 },
-    { (IOExternalMethodAction)&IOSurfaceUserClient::mDecUse,       1, 0, 0, 0 },
-    { (IOExternalMethodAction)&IOSurfaceUserClient::mMachPortRef,  1, 0, 0, 0 },
-    { (IOExternalMethodAction)&IOSurfaceUserClient::mLookupCapable,1, 0, 0, kIOUCVariableStructureSize },
-    { (IOExternalMethodAction)&IOSurfaceUserClient::mGetGlobalUse, 1, 0, 1, 0 },
+    { (IOExternalMethodAction)&IOSurfaceUserClient::mCreate,         0, kIOUCVariableStructureSize, 1, 0 },
+    { (IOExternalMethodAction)&IOSurfaceUserClient::mLookup,         1, 0, 0, kIOUCVariableStructureSize },
+    { (IOExternalMethodAction)&IOSurfaceUserClient::mRelease,        1, 0, 0, 0 },
+    { (IOExternalMethodAction)&IOSurfaceUserClient::mLock,           2, 0, 1, 0 },
+    { (IOExternalMethodAction)&IOSurfaceUserClient::mUnlock,         1, 0, 1, 0 },
+    { (IOExternalMethodAction)&IOSurfaceUserClient::mGetSeed,        1, 0, 1, 0 },
+    { (IOExternalMethodAction)&IOSurfaceUserClient::mIncUse,         1, 0, 0, 0 },
+    { (IOExternalMethodAction)&IOSurfaceUserClient::mDecUse,         1, 0, 0, 0 },
+    { (IOExternalMethodAction)&IOSurfaceUserClient::mMachPortRef,    1, 0, 0, 0 },
+    { (IOExternalMethodAction)&IOSurfaceUserClient::mLookupCapable,  1, 0, 0, kIOUCVariableStructureSize },
+    { (IOExternalMethodAction)&IOSurfaceUserClient::mGetGlobalUse,   1, 0, 1, 0 },
+    { (IOExternalMethodAction)&IOSurfaceUserClient::mCreateMachPort, 1, 0, 1, 0 },
+    { (IOExternalMethodAction)&IOSurfaceUserClient::mLookupMachPort, 1, 0, 1, kIOUCVariableStructureSize },
 };
 
 IOReturn IOSurfaceRoot::newUserClient(task_t owningTask, void *securityToken,
@@ -568,4 +627,78 @@ IOReturn IOSurfaceUserClient::mGetGlobalUse(OSObject *target, void *ref, IOExter
     args->scalarOutput[0] = s->globalUse;
     IOLockUnlock(root->lock);
     return kIOReturnSuccess;
+}
+
+IOReturn IOSurfaceUserClient::mCreateMachPort(OSObject *target, void *ref, IOExternalMethodArguments *args)
+{
+    (void)ref;
+    IOSurfaceUserClient *uc = OSDynamicCast(IOSurfaceUserClient, target);
+    if (!uc || !uc->root) return kIOReturnBadArgument;
+    uint64_t theID = args->scalarInput[0];
+    IOLockLock(uc->lock);
+    Rec *r = uc->findRec(theID);
+    IOSurfaceKernelSurface *s = (r && r->refs > 0 && r->surf) ? r->surf : 0;
+    if (s) s->retain();
+    IOLockUnlock(uc->lock);
+    if (!s) return kIOReturnNotFound;
+    IOSurfaceRoot *root = uc->root;
+    IOLockLock(root->lock);
+    bool live = (root->findSurface(theID) == s);
+    IOSurfacePortToken *tok = live ? IOSurfacePortToken::withSurfaceLocked(root, s) : 0;
+    IOLockUnlock(root->lock);
+    s->release();
+    if (!live) return kIOReturnNotFound;
+    if (!tok) return kIOReturnNoMemory;
+    mach_port_name_t portName = MACH_PORT_NULL;
+    IOReturn kr = IOUserClient::copyPortNameForObjectInTask(current_task(), tok, &portName);
+    if (kr != kIOReturnSuccess || portName == MACH_PORT_NULL) {
+        tok->release();
+        return (kr != kIOReturnSuccess) ? kr : kIOReturnNoResources;
+    }
+    args->scalarOutput[0] = (uint64_t)portName;
+    tok->release();
+    return kIOReturnSuccess;
+}
+
+IOReturn IOSurfaceUserClient::mLookupMachPort(OSObject *target, void *ref, IOExternalMethodArguments *args)
+{
+    (void)ref;
+    IOSurfaceUserClient *uc = OSDynamicCast(IOSurfaceUserClient, target);
+    if (!uc || !uc->root) return kIOReturnBadArgument;
+    mach_port_name_t portName = (mach_port_name_t)args->scalarInput[0];
+    if (portName == MACH_PORT_NULL) return kIOReturnBadArgument;
+    OSObject *obj = 0;
+    IOReturn kr = IOUserClient::copyObjectForPortNameInTask(current_task(), portName, &obj);
+    if (kr != kIOReturnSuccess || !obj) return kIOReturnBadArgument;
+    IOSurfacePortToken *tok = OSDynamicCast(IOSurfacePortToken, obj);
+    if (!tok || tok->fRoot != uc->root || !tok->fSurf) {
+        obj->release();
+        return kIOReturnBadArgument;
+    }
+    IOSurfaceKernelSurface *s = tok->fSurf;
+    s->retain();
+    obj->release();
+    IOLockLock(uc->lock);
+    Rec *r = uc->addRec(s);
+    if (r) r->refs++;
+    IOLockUnlock(uc->lock);
+    if (!r) { s->release(); return kIOReturnNoMemory; }
+    IOSurfaceRoot *root = uc->root;
+    IOLockLock(root->lock);
+    s->refs++;
+    args->scalarOutput[0] = s->id;
+    kr = w8OutInfo(args, s);
+    if (kr != kIOReturnSuccess) {
+        if (s->refs > 0) s->refs--;
+        root->maybeDestroyLocked(s);
+    }
+    IOLockUnlock(root->lock);
+    if (kr != kIOReturnSuccess) {
+        IOLockLock(uc->lock);
+        Rec *r2 = uc->findRec(s->id);
+        if (r2 && r2->refs > 0) r2->refs--;
+        IOLockUnlock(uc->lock);
+    }
+    s->release();
+    return kr;
 }

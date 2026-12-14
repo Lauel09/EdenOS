@@ -1,0 +1,616 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * AudioToolbox.h -- Clean-room AudioToolbox public interface.
+ *
+ * Covers AudioFile (WAV/CAF), AudioConverter (LPCM/Resampler/ALAC),
+ * ExtAudioFile, AudioComponent, and AudioUnit (HALOutput/DefaultOutput/
+ * SystemOutput/MultiChannelMixer). Constants, error codes, and struct
+ * layouts match the macOS SDK (AudioToolbox.framework/Headers).
+ */
+
+#ifndef EDEN_AUDIOTOOLBOX_H
+#define EDEN_AUDIOTOOLBOX_H
+
+#include <CoreAudio/CoreAudio.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#if defined(__cplusplus)
+extern "C" {
+#endif
+
+#ifndef AT_EXTERN
+#define AT_EXTERN extern __attribute__((visibility("default")))
+#endif
+
+#ifndef __MACTYPES__
+typedef int64_t  SInt64;
+typedef uint32_t OSType;
+#endif
+
+#ifndef noErr
+#define noErr ((OSStatus)0)
+#endif
+
+/* ---- Additional CoreAudio Base Types ---- */
+
+enum {
+    kAudioFormatAppleLossless = 'alac'
+};
+
+enum {
+    kAppleLosslessFormatFlag_16BitSourceData = 1,
+    kAppleLosslessFormatFlag_20BitSourceData = 2,
+    kAppleLosslessFormatFlag_24BitSourceData = 3,
+    kAppleLosslessFormatFlag_32BitSourceData = 4
+};
+
+typedef struct AudioStreamPacketDescription {
+    SInt64 mStartOffset;
+    UInt32 mVariableFramesInPacket;
+    UInt32 mDataByteSize;
+} AudioStreamPacketDescription;
+
+/* ========================================================================
+ * 1. AudioFile API (SDK: AudioToolbox/AudioFile.h)
+ * ======================================================================== */
+
+typedef struct OpaqueAudioFileID *AudioFileID;
+typedef UInt32 AudioFileTypeID;
+typedef UInt32 AudioFilePropertyID;
+typedef SInt8  AudioFilePermissions;
+typedef UInt32 AudioFileFlags;
+
+enum {
+    kAudioFileAIFFType = 'AIFF',
+    kAudioFileAIFCType = 'AIFC',
+    kAudioFileWAVEType = 'WAVE',
+    kAudioFileCAFType  = 'caff'
+};
+
+enum {
+    kAudioFileReadPermission      = 0x01,
+    kAudioFileWritePermission     = 0x02,
+    kAudioFileReadWritePermission = 0x03
+};
+
+enum {
+    kAudioFileFlags_EraseFile              = 1,
+    kAudioFileFlags_DontPageAlignAudioData = 2
+};
+
+enum {
+    kAudioFileUnspecifiedError                = 'wht?',
+    kAudioFileUnsupportedFileTypeError        = 'typ?',
+    kAudioFileUnsupportedDataFormatError      = 'fmt?',
+    kAudioFileUnsupportedPropertyError        = 'pty?',
+    kAudioFileBadPropertySizeError            = '!siz',
+    kAudioFilePermissionsError                = 'prm?',
+    kAudioFileNotOptimizedError               = 'optm',
+    kAudioFileInvalidChunkError               = 'chk?',
+    kAudioFileDoesNotAllow64BitDataSizeError  = 'off?',
+    kAudioFileInvalidPacketOffsetError        = 'pck?',
+    kAudioFileInvalidFileError                = 'dta?',
+    kAudioFileOperationNotSupportedError      = 0x6F703F3F,
+    kAudioFileEndOfFileError                  = -39,
+    kAudioFilePositionError                   = -40,
+    kAudioFileFileNotFoundError               = -43
+};
+
+enum {
+    kAudioFilePropertyFileFormat           = 'ffmt',
+    kAudioFilePropertyDataFormat           = 'dfmt',
+    kAudioFilePropertyIsOptimized          = 'optm',
+    kAudioFilePropertyMagicCookieData      = 'mgic',
+    kAudioFilePropertyAudioDataByteCount   = 'bcnt',
+    kAudioFilePropertyAudioDataPacketCount = 'pcnt',
+    kAudioFilePropertyMaximumPacketSize    = 'psze',
+    kAudioFilePropertyDataOffset           = 'doff',
+    kAudioFilePropertyChannelLayout        = 'cmap',
+    kAudioFilePropertyDeferSizeUpdates     = 'dszu',
+    kAudioFilePropertyDataFormatName       = 'fnme',
+    kAudioFilePropertyPacketTableInfo      = 'pnfo',
+    kAudioFilePropertyFormatList           = 'flst',
+    kAudioFilePropertyPacketSizeUpperBound = 'pkub',
+    kAudioFilePropertyBitRate              = 'brat'
+};
+
+typedef struct AudioFilePacketTableInfo {
+    SInt64 mNumberValidFrames;
+    SInt32 mPrimingFrames;
+    SInt32 mRemainderFrames;
+} AudioFilePacketTableInfo;
+
+typedef OSStatus (*AudioFile_ReadProc)(
+    void   *inClientData,
+    SInt64  inPosition,
+    UInt32  requestCount,
+    void   *buffer,
+    UInt32 *actualCount);
+
+typedef OSStatus (*AudioFile_WriteProc)(
+    void       *inClientData,
+    SInt64      inPosition,
+    UInt32      requestCount,
+    const void *buffer,
+    UInt32     *actualCount);
+
+typedef SInt64 (*AudioFile_GetSizeProc)(void *inClientData);
+
+typedef OSStatus (*AudioFile_SetSizeProc)(void *inClientData, SInt64 inSize);
+
+AT_EXTERN OSStatus AudioFileCreateWithURL(
+    CFURLRef                           inFileRef,
+    AudioFileTypeID                    inFileType,
+    const AudioStreamBasicDescription *inFormat,
+    AudioFileFlags                     inFlags,
+    AudioFileID                       *outAudioFile);
+
+AT_EXTERN OSStatus AudioFileInitializeWithCallbacks(
+    void                              *inClientData,
+    AudioFile_ReadProc                 inReadFunc,
+    AudioFile_WriteProc                inWriteFunc,
+    AudioFile_GetSizeProc              inGetSizeFunc,
+    AudioFile_SetSizeProc              inSetSizeFunc,
+    AudioFileTypeID                    inFileType,
+    const AudioStreamBasicDescription *inFormat,
+    AudioFileFlags                     inFlags,
+    AudioFileID                       *outAudioFile);
+
+AT_EXTERN OSStatus AudioFileOpenURL(
+    CFURLRef             inFileRef,
+    AudioFilePermissions inPermissions,
+    AudioFileTypeID      inFileTypeHint,
+    AudioFileID         *outAudioFile);
+
+AT_EXTERN OSStatus AudioFileOpenWithCallbacks(
+    void                 *inClientData,
+    AudioFile_ReadProc    inReadFunc,
+    AudioFile_WriteProc   inWriteFunc,
+    AudioFile_GetSizeProc inGetSizeFunc,
+    AudioFile_SetSizeProc inSetSizeFunc,
+    AudioFileTypeID       inFileTypeHint,
+    AudioFileID          *outAudioFile);
+
+AT_EXTERN OSStatus AudioFileClose(AudioFileID inAudioFile);
+
+AT_EXTERN OSStatus AudioFileGetPropertyInfo(
+    AudioFileID         inAudioFile,
+    AudioFilePropertyID inPropertyID,
+    UInt32             *outDataSize,
+    UInt32             *isWritable);
+
+AT_EXTERN OSStatus AudioFileGetProperty(
+    AudioFileID         inAudioFile,
+    AudioFilePropertyID inPropertyID,
+    UInt32             *ioDataSize,
+    void               *outPropertyData);
+
+AT_EXTERN OSStatus AudioFileSetProperty(
+    AudioFileID         inAudioFile,
+    AudioFilePropertyID inPropertyID,
+    UInt32              inDataSize,
+    const void         *inPropertyData);
+
+AT_EXTERN OSStatus AudioFileReadBytes(
+    AudioFileID inAudioFile,
+    Boolean     inUseCache,
+    SInt64      inStartingByte,
+    UInt32     *ioNumBytes,
+    void       *outBuffer);
+
+AT_EXTERN OSStatus AudioFileWriteBytes(
+    AudioFileID inAudioFile,
+    Boolean     inUseCache,
+    SInt64      inStartingByte,
+    UInt32     *ioNumBytes,
+    const void *inBuffer);
+
+AT_EXTERN OSStatus AudioFileReadPacketData(
+    AudioFileID                   inAudioFile,
+    Boolean                       inUseCache,
+    UInt32                       *ioNumBytes,
+    AudioStreamPacketDescription *outPacketDescriptions,
+    SInt64                        inStartingPacket,
+    UInt32                       *ioNumPackets,
+    void                         *outBuffer);
+
+AT_EXTERN OSStatus AudioFileReadPackets(
+    AudioFileID                   inAudioFile,
+    Boolean                       inUseCache,
+    UInt32                       *outNumBytes,
+    AudioStreamPacketDescription *outPacketDescriptions,
+    SInt64                        inStartingPacket,
+    UInt32                       *ioNumPackets,
+    void                         *outBuffer);
+
+AT_EXTERN OSStatus AudioFileWritePackets(
+    AudioFileID                         inAudioFile,
+    Boolean                             inUseCache,
+    UInt32                              inNumBytes,
+    const AudioStreamPacketDescription *inPacketDescriptions,
+    SInt64                              inStartingPacket,
+    UInt32                             *ioNumPackets,
+    const void                         *inBuffer);
+
+/* ========================================================================
+ * 2. AudioConverter API (SDK: AudioToolbox/AudioConverter.h)
+ * ======================================================================== */
+
+typedef struct OpaqueAudioConverter *AudioConverterRef;
+typedef UInt32 AudioConverterPropertyID;
+
+enum {
+    kAudioConverterPropertyMaximumOutputPacketSize    = 'xops',
+    kAudioConverterPropertyCalculateInputBufferSize   = 'cibs',
+    kAudioConverterPropertyCalculateOutputBufferSize  = 'cobs',
+    kAudioConverterDecompressionMagicCookie           = 'dmgc',
+    kAudioConverterChannelMap                         = 'chmp',
+    kAudioConverterSampleRateConverterQuality         = 'srcq',
+    kAudioConverterPrimeInfo                          = 'prim',
+    kAudioConverterCurrentInputStreamDescription      = 'acid',
+    kAudioConverterCurrentOutputStreamDescription     = 'acod'
+};
+
+enum {
+    kAudioConverterQuality_Max    = 0x7F,
+    kAudioConverterQuality_High   = 0x60,
+    kAudioConverterQuality_Medium = 0x40,
+    kAudioConverterQuality_Low    = 0x20,
+    kAudioConverterQuality_Min    = 0
+};
+
+enum {
+    kAudioConverterErr_FormatNotSupported             = 'fmt?',
+    kAudioConverterErr_OperationNotSupported          = 0x6F703F3F,
+    kAudioConverterErr_PropertyNotSupported           = 'prop',
+    kAudioConverterErr_InvalidInputSize               = 'insz',
+    kAudioConverterErr_InvalidOutputSize              = 'otsz',
+    kAudioConverterErr_UnspecifiedError               = 'what',
+    kAudioConverterErr_BadPropertySizeError           = '!siz',
+    kAudioConverterErr_RequiresPacketDescriptionsError = '!pkd',
+    kAudioConverterErr_InputSampleRateOutOfRange      = '!isr',
+    kAudioConverterErr_OutputSampleRateOutOfRange     = '!osr'
+};
+
+typedef struct AudioConverterPrimeInfo {
+    UInt32 leadingFrames;
+    UInt32 trailingFrames;
+} AudioConverterPrimeInfo;
+
+typedef OSStatus (*AudioConverterComplexInputDataProc)(
+    AudioConverterRef              inAudioConverter,
+    UInt32                        *ioNumberDataPackets,
+    AudioBufferList               *ioData,
+    AudioStreamPacketDescription **outDataPacketDescription,
+    void                          *inUserData);
+
+AT_EXTERN OSStatus AudioConverterNew(
+    const AudioStreamBasicDescription *inSourceFormat,
+    const AudioStreamBasicDescription *inDestinationFormat,
+    AudioConverterRef                 *outAudioConverter);
+
+AT_EXTERN OSStatus AudioConverterDispose(AudioConverterRef inAudioConverter);
+
+AT_EXTERN OSStatus AudioConverterReset(AudioConverterRef inAudioConverter);
+
+AT_EXTERN OSStatus AudioConverterGetPropertyInfo(
+    AudioConverterRef        inAudioConverter,
+    AudioConverterPropertyID inPropertyID,
+    UInt32                  *outSize,
+    Boolean                 *outWritable);
+
+AT_EXTERN OSStatus AudioConverterGetProperty(
+    AudioConverterRef        inAudioConverter,
+    AudioConverterPropertyID inPropertyID,
+    UInt32                  *ioPropertyDataSize,
+    void                    *outPropertyData);
+
+AT_EXTERN OSStatus AudioConverterSetProperty(
+    AudioConverterRef        inAudioConverter,
+    AudioConverterPropertyID inPropertyID,
+    UInt32                   inPropertyDataSize,
+    const void              *inPropertyData);
+
+AT_EXTERN OSStatus AudioConverterConvertBuffer(
+    AudioConverterRef inAudioConverter,
+    UInt32            inInputDataSize,
+    const void       *inInputData,
+    UInt32           *ioOutputDataSize,
+    void             *outOutputData);
+
+AT_EXTERN OSStatus AudioConverterFillComplexBuffer(
+    AudioConverterRef                  inAudioConverter,
+    AudioConverterComplexInputDataProc inInputDataProc,
+    void                              *inInputDataProcUserData,
+    UInt32                            *ioOutputDataPacketSize,
+    AudioBufferList                   *outOutputData,
+    AudioStreamPacketDescription      *outPacketDescription);
+
+/* ========================================================================
+ * 3. ExtAudioFile API (SDK: AudioToolbox/ExtendedAudioFile.h)
+ * ======================================================================== */
+
+typedef struct OpaqueExtAudioFile *ExtAudioFileRef;
+typedef UInt32 ExtAudioFilePropertyID;
+
+enum {
+    kExtAudioFileProperty_FileDataFormat      = 'ffmt',
+    kExtAudioFileProperty_FileChannelLayout   = 'fclo',
+    kExtAudioFileProperty_ClientDataFormat    = 'cfmt',
+    kExtAudioFileProperty_ClientChannelLayout = 'cclo',
+    kExtAudioFileProperty_AudioConverter      = 'acnv',
+    kExtAudioFileProperty_AudioFile           = 'afil',
+    kExtAudioFileProperty_FileMaxPacketSize   = 'fmps',
+    kExtAudioFileProperty_ClientMaxPacketSize = 'cmps',
+    kExtAudioFileProperty_FileLengthFrames    = '#frm',
+    kExtAudioFileProperty_ConverterConfig     = 'accf'
+};
+
+enum {
+    kExtAudioFileError_InvalidProperty          = -66561,
+    kExtAudioFileError_InvalidPropertySize      = -66562,
+    kExtAudioFileError_NonPCMClientFormat       = -66563,
+    kExtAudioFileError_InvalidChannelMap        = -66564,
+    kExtAudioFileError_InvalidOperationOrder    = -66565,
+    kExtAudioFileError_InvalidDataFormat        = -66566,
+    kExtAudioFileError_MaxPacketSizeUnknown     = -66567,
+    kExtAudioFileError_InvalidSeek              = -66568,
+    kExtAudioFileError_AsyncWriteTooLarge       = -66569,
+    kExtAudioFileError_AsyncWriteBufferOverflow = -66570
+};
+
+AT_EXTERN OSStatus ExtAudioFileOpenURL(
+    CFURLRef         inURL,
+    ExtAudioFileRef *outExtAudioFile);
+
+AT_EXTERN OSStatus ExtAudioFileWrapAudioFileID(
+    AudioFileID      inFileID,
+    Boolean          inForWriting,
+    ExtAudioFileRef *outExtAudioFile);
+
+AT_EXTERN OSStatus ExtAudioFileCreateWithURL(
+    CFURLRef                           inURL,
+    AudioFileTypeID                    inFileType,
+    const AudioStreamBasicDescription *inStreamDesc,
+    const AudioChannelLayout          *inChannelLayout,
+    UInt32                             inFlags,
+    ExtAudioFileRef                   *outExtAudioFile);
+
+AT_EXTERN OSStatus ExtAudioFileDispose(ExtAudioFileRef inExtAudioFile);
+
+AT_EXTERN OSStatus ExtAudioFileRead(
+    ExtAudioFileRef  inExtAudioFile,
+    UInt32          *ioNumberFrames,
+    AudioBufferList *ioData);
+
+AT_EXTERN OSStatus ExtAudioFileWrite(
+    ExtAudioFileRef        inExtAudioFile,
+    UInt32                 inNumberFrames,
+    const AudioBufferList *ioData);
+
+AT_EXTERN OSStatus ExtAudioFileSeek(
+    ExtAudioFileRef inExtAudioFile,
+    SInt64          inFrameOffset);
+
+AT_EXTERN OSStatus ExtAudioFileTell(
+    ExtAudioFileRef inExtAudioFile,
+    SInt64         *outFrameOffset);
+
+AT_EXTERN OSStatus ExtAudioFileGetPropertyInfo(
+    ExtAudioFileRef        inExtAudioFile,
+    ExtAudioFilePropertyID inPropertyID,
+    UInt32                *outSize,
+    Boolean               *outWritable);
+
+AT_EXTERN OSStatus ExtAudioFileGetProperty(
+    ExtAudioFileRef        inExtAudioFile,
+    ExtAudioFilePropertyID inPropertyID,
+    UInt32                *ioPropertyDataSize,
+    void                  *outPropertyData);
+
+AT_EXTERN OSStatus ExtAudioFileSetProperty(
+    ExtAudioFileRef        inExtAudioFile,
+    ExtAudioFilePropertyID inPropertyID,
+    UInt32                 inPropertyDataSize,
+    const void            *inPropertyData);
+
+/* ========================================================================
+ * 4. AudioComponent & AudioUnit API (SDK: AudioComponent.h, AUComponent.h)
+ * ======================================================================== */
+
+typedef struct OpaqueAudioComponent *AudioComponent;
+typedef struct ComponentInstanceRecord *AudioComponentInstance;
+typedef AudioComponentInstance AudioUnit;
+
+typedef UInt32  AudioUnitPropertyID;
+typedef UInt32  AudioUnitScope;
+typedef UInt32  AudioUnitElement;
+typedef UInt32  AudioUnitParameterID;
+typedef Float32 AudioUnitParameterValue;
+typedef UInt32  AudioUnitRenderActionFlags;
+
+typedef struct AudioComponentDescription {
+    OSType componentType;
+    OSType componentSubType;
+    OSType componentManufacturer;
+    UInt32 componentFlags;
+    UInt32 componentFlagsMask;
+} AudioComponentDescription;
+
+enum {
+    kAudioUnitType_Output          = 'auou',
+    kAudioUnitType_FormatConverter = 'aufc',
+    kAudioUnitType_Mixer           = 'aumx'
+};
+
+enum {
+    kAudioUnitManufacturer_Apple = 'appl'
+};
+
+enum {
+    kAudioUnitSubType_GenericOutput     = 'genr',
+    kAudioUnitSubType_HALOutput         = 'ahal',
+    kAudioUnitSubType_DefaultOutput     = 'def ',
+    kAudioUnitSubType_SystemOutput      = 'sys ',
+    kAudioUnitSubType_AUConverter       = 'conv',
+    kAudioUnitSubType_MultiChannelMixer = 'mcmx'
+};
+
+enum {
+    kAudioUnitScope_Global = 0,
+    kAudioUnitScope_Input  = 1,
+    kAudioUnitScope_Output = 2,
+    kAudioUnitScope_Group  = 3,
+    kAudioUnitScope_Part   = 4
+};
+
+enum {
+    kAudioUnitRenderAction_PreRender       = (1U << 2),
+    kAudioUnitRenderAction_PostRender      = (1U << 3),
+    kAudioUnitRenderAction_OutputIsSilence = (1U << 4)
+};
+
+enum {
+    kAudioUnitErr_InvalidProperty       = -10879,
+    kAudioUnitErr_InvalidParameter      = -10878,
+    kAudioUnitErr_InvalidElement        = -10877,
+    kAudioUnitErr_NoConnection          = -10876,
+    kAudioUnitErr_FailedInitialization  = -10875,
+    kAudioUnitErr_TooManyFramesToProcess = -10874,
+    kAudioUnitErr_InvalidFile           = -10871,
+    kAudioUnitErr_FormatNotSupported    = -10868,
+    kAudioUnitErr_Uninitialized         = -10867,
+    kAudioUnitErr_InvalidScope          = -10866,
+    kAudioUnitErr_PropertyNotWritable   = -10865,
+    kAudioUnitErr_InvalidPropertyValue  = -10851
+};
+
+enum {
+    kAudioUnitProperty_MakeConnection        = 1,
+    kAudioUnitProperty_SampleRate            = 2,
+    kAudioUnitProperty_StreamFormat          = 8,
+    kAudioUnitProperty_ElementCount          = 11,
+    kAudioUnitProperty_MaximumFramesPerSlice = 14,
+    kAudioUnitProperty_SetRenderCallback     = 23,
+    kAudioOutputUnitProperty_CurrentDevice   = 2000,
+    kAudioOutputUnitProperty_EnableIO        = 2003,
+    kAudioOutputUnitProperty_SetInputCallback = 2005,
+    kAudioOutputUnitProperty_HasIO           = 2006
+};
+
+enum {
+    kMultiChannelMixerParam_Volume = 0,
+    kMultiChannelMixerParam_Enable = 1,
+    kMultiChannelMixerParam_Pan    = 2
+};
+
+typedef OSStatus (*AURenderCallback)(
+    void                       *inRefCon,
+    AudioUnitRenderActionFlags *ioActionFlags,
+    const AudioTimeStamp       *inTimeStamp,
+    UInt32                      inBusNumber,
+    UInt32                      inNumberFrames,
+    AudioBufferList            *ioData);
+
+typedef struct AURenderCallbackStruct {
+    AURenderCallback inputProc;
+    void            *inputProcRefCon;
+} AURenderCallbackStruct;
+
+typedef struct AudioUnitConnection {
+    AudioUnit sourceAudioUnit;
+    UInt32    sourceOutputNumber;
+    UInt32    destInputNumber;
+} AudioUnitConnection;
+
+AT_EXTERN AudioComponent AudioComponentFindNext(
+    AudioComponent                   inComponent,
+    const AudioComponentDescription *inDesc);
+
+AT_EXTERN UInt32 AudioComponentCount(const AudioComponentDescription *inDesc);
+
+AT_EXTERN OSStatus AudioComponentCopyName(
+    AudioComponent inComponent,
+    CFStringRef   *outName);
+
+AT_EXTERN OSStatus AudioComponentGetDescription(
+    AudioComponent             inComponent,
+    AudioComponentDescription *outDesc);
+
+AT_EXTERN OSStatus AudioComponentGetVersion(
+    AudioComponent inComponent,
+    UInt32        *outVersion);
+
+AT_EXTERN OSStatus AudioComponentInstanceNew(
+    AudioComponent          inComponent,
+    AudioComponentInstance *outInstance);
+
+AT_EXTERN OSStatus AudioComponentInstanceDispose(AudioComponentInstance inInstance);
+
+AT_EXTERN AudioComponent AudioComponentInstanceGetComponent(AudioComponentInstance inInstance);
+
+AT_EXTERN OSStatus AudioUnitInitialize(AudioUnit inUnit);
+AT_EXTERN OSStatus AudioUnitUninitialize(AudioUnit inUnit);
+AT_EXTERN OSStatus AudioUnitReset(
+    AudioUnit        inUnit,
+    AudioUnitScope   inScope,
+    AudioUnitElement inElement);
+
+AT_EXTERN OSStatus AudioUnitGetPropertyInfo(
+    AudioUnit           inUnit,
+    AudioUnitPropertyID inID,
+    AudioUnitScope      inScope,
+    AudioUnitElement    inElement,
+    UInt32             *outDataSize,
+    Boolean            *outWritable);
+
+AT_EXTERN OSStatus AudioUnitGetProperty(
+    AudioUnit           inUnit,
+    AudioUnitPropertyID inID,
+    AudioUnitScope      inScope,
+    AudioUnitElement    inElement,
+    void               *outData,
+    UInt32             *ioDataSize);
+
+AT_EXTERN OSStatus AudioUnitSetProperty(
+    AudioUnit           inUnit,
+    AudioUnitPropertyID inID,
+    AudioUnitScope      inScope,
+    AudioUnitElement    inElement,
+    const void         *inData,
+    UInt32              inDataSize);
+
+AT_EXTERN OSStatus AudioUnitGetParameter(
+    AudioUnit                inUnit,
+    AudioUnitParameterID     inID,
+    AudioUnitScope           inScope,
+    AudioUnitElement         inElement,
+    AudioUnitParameterValue *outValue);
+
+AT_EXTERN OSStatus AudioUnitSetParameter(
+    AudioUnit               inUnit,
+    AudioUnitParameterID    inID,
+    AudioUnitScope          inScope,
+    AudioUnitElement        inElement,
+    AudioUnitParameterValue inValue,
+    UInt32                  inBufferOffsetInFrames);
+
+AT_EXTERN OSStatus AudioUnitRender(
+    AudioUnit                   inUnit,
+    AudioUnitRenderActionFlags *ioActionFlags,
+    const AudioTimeStamp       *inTimeStamp,
+    UInt32                      inOutputBusNumber,
+    UInt32                      inNumberFrames,
+    AudioBufferList            *ioData);
+
+AT_EXTERN OSStatus AudioOutputUnitStart(AudioUnit ci);
+AT_EXTERN OSStatus AudioOutputUnitStop(AudioUnit ci);
+
+#if defined(__cplusplus)
+}
+#endif
+
+#endif /* EDEN_AUDIOTOOLBOX_H */

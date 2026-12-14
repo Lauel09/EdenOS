@@ -27,6 +27,8 @@ enum {
     kW8SelMachPortRef,
     kW8SelLookupCapable,
     kW8SelGetGlobalUse,
+    kW8SelCreateMachPort,   /* scalarIn[0]=surfaceID -> scalarOut[0]=mach_port_name_t (SEND) */
+    kW8SelLookupMachPort,   /* scalarIn[0]=mach_port_name_t -> scalarOut[0]=surfaceID, structOut=W8SurfaceInfo (80B) */
     kW8SelNum
 };
 #ifdef __cplusplus
