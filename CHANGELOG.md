@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-14 — C98 gate PASS: libSystem parity trace/sandbox/info/coreservices (86-check probe, 76 matched + 10 variants, 0 diffs)
 ## 2026-12-14 — C95 gate PASS: CORPUS-CLI-100 widened to 110 binaries/150 cases (xattr, getconf, which, mktemp, ksh, md5, du, pax, test, link; guest 150 diff=0)
 
 ## 2026-12-14 - PD6 gate PASS: kext/kernel ABI reconciliation (OSMetaClass _ptmf2ptf 2-arg arm64, IOPlatformExpert export restored; cold PASS 10/10 x2, kernel 2f07e81b promoted)
