@@ -45,6 +45,7 @@ enum {
 - (void)getGlyphs:(CGGlyph *)glyphs forCharacters:(const unichar *)characters length:(unsigned)length;
 
 - (void)getAdvancements:(CGSize *)advancements forGlyphs:(const CGGlyph *)glyphs count:(unsigned)count;
+- (CGRect)inkBoundsForGlyph:(CGGlyph)glyph;
 
 - (CGPathRef)createPathForGlyph:(CGGlyph)glyph transform:(CGAffineTransform *)xform;
 - (CGFloat)defaultLineHeightForFont;

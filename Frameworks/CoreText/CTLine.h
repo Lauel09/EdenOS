@@ -27,6 +27,28 @@ CORETEXT_EXPORT CTRunRef CTRunRetain(CTRunRef run);
 CORETEXT_EXPORT void CTRunRelease(CTRunRef run);
 
 typedef enum {
+    kCTRunStatusNoStatus = 0,
+    kCTRunStatusRightToLeft = (1 << 0),
+    kCTRunStatusNonMonotonic = (1 << 1),
+    kCTRunStatusHasNonIdentityMatrix = (1 << 2)
+} CTRunStatus;
+
+CORETEXT_EXPORT CFTypeID CTRunGetTypeID(void);
+CORETEXT_EXPORT CTRunStatus CTRunGetStatus(CTRunRef run);
+CORETEXT_EXPORT void CTRunGetGlyphs(CTRunRef run, CFRange range, CGGlyph *buffer);
+CORETEXT_EXPORT void CTRunGetPositions(CTRunRef run, CFRange range, CGPoint *buffer);
+CORETEXT_EXPORT void CTRunGetAdvances(CTRunRef run, CFRange range, CGSize *buffer);
+CORETEXT_EXPORT void CTRunGetStringIndices(CTRunRef run, CFRange range, CFIndex *buffer);
+CORETEXT_EXPORT double CTRunGetTypographicBounds(CTRunRef run, CFRange range, CGFloat *ascent, CGFloat *descent, CGFloat *leading);
+CORETEXT_EXPORT CGRect CTRunGetImageBounds(CTRunRef run, CGContextRef context, CFRange range);
+CORETEXT_EXPORT CGAffineTransform CTRunGetTextMatrix(CTRunRef run);
+
+CORETEXT_EXPORT CFIndex CTLineGetGlyphCount(CTLineRef line);
+CORETEXT_EXPORT CFArrayRef CTLineGetGlyphRuns(CTLineRef line);
+CORETEXT_EXPORT double CTLineGetTrailingWhitespaceWidth(CTLineRef line);
+CORETEXT_EXPORT CGRect CTLineGetImageBounds(CTLineRef line, CGContextRef context);
+
+typedef enum {
     kCTLineTruncationStart = 0,
     kCTLineTruncationEnd = 1,
     kCTLineTruncationMiddle = 2

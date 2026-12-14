@@ -58,6 +58,14 @@ static NSArray *_preferredFontNames = nil;
    return 0;
 }
 
+-(O2Glyph)glyphForUnicode:(uint16_t)code {
+   return 0;
+}
+
+-(CGRect)inkBoundsForGlyph:(O2Glyph)glyph {
+   return CGRectMake(0,0,0,0);
+}
+
 -(NSString *)copyGlyphNameForGlyph:(O2Glyph)glyph {
    O2InvalidAbstractInvocation();
    return nil;

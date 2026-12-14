@@ -137,6 +137,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
      NSString *name=[NSString stringWithCharacters:&code length:1];
      g=[(O2Font *)_font glyphWithGlyphName:name];
     }
+    if(g==0)
+     g=[(O2Font *)_font glyphForUnicode:code];
+    if(g==0 && code=='\t')
+     g=[(O2Font *)_font glyphForUnicode:' '];
     glyphs[i]=(CGGlyph)g;
    }
 }
@@ -149,6 +153,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     advancements[i].width=((CGFloat)advances[i]/(CGFloat)_unitsPerEm)*_size;
     advancements[i].height=0;
    }
+}
+
+-(CGRect)inkBoundsForGlyph:(CGGlyph)glyph {
+   return [(O2Font *)_font inkBoundsForGlyph:glyph];
 }
 
 -(CGPathRef)createPathForGlyph:(CGGlyph)glyph transform:(CGAffineTransform *)xform {

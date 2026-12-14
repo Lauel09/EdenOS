@@ -149,6 +149,20 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
    return FT_Get_Name_Index(_face,(char *)[name cString]);
 }
 
+-(O2Glyph)glyphForUnicode:(uint16_t)code {
+   return FT_Get_Char_Index(_face,code);
+}
+
+-(CGRect)inkBoundsForGlyph:(O2Glyph)glyph {
+   FT_Glyph_Metrics *metrics;
+
+   if(FT_Load_Glyph(_face,glyph,FT_LOAD_NO_SCALE)!=0)
+    return CGRectMake(0,0,0,0);
+   metrics=&_face->glyph->metrics;
+   return CGRectMake(metrics->horiBearingX,metrics->horiBearingY-metrics->height,
+     metrics->width,metrics->height);
+}
+
 -(void)getGlyphsForCodePoints:(uint16_t *)codes:(O2Glyph *)glyphs:(int)length {
    int i;
    

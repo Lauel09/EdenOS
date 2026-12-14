@@ -1319,10 +1319,9 @@ void O2ImageBicubic_largb32f_PRE(O2Image *self,int x, int y,O2argb32f *span,int 
 }
 
 /* High-quality interpolation weights, measured from CoreGraphics on the
-   reference Mac (F20 host probes): the phase within a source pixel is
-   quantized to eight bins whose weights are this table, from the near edge
-   of the tent to its peak. */
-ONYX2D_STATIC const uint8_t O2HighWeights[9]={16,15,14,12,8,4,2,1,0};
+   reference Mac (F36 host probes, out/F36): the phase within a source pixel
+   is quantized to eight bins whose right-tap weights are this table. */
+ONYX2D_STATIC const uint8_t O2HighWeights[9]={0,1,2,4,8,12,14,15,16};
 
 ONYX2D_STATIC_INLINE int O2HighWeightForFraction(int fraction){ // 8-bit fraction
    int m=(fraction*8+128)>>8;
@@ -1330,51 +1329,76 @@ ONYX2D_STATIC_INLINE int O2HighWeightForFraction(int fraction){ // 8-bit fractio
    return O2HighWeights[m];
 }
 
-ONYX2D_STATIC_INLINE int O2HighFloor8(int fixed){
-   return fixed>=0 ? fixed>>8 : -(((-fixed)+255)>>8);
+/* One High interpolation step, measured from the host: the tap with the
+   larger weight rounds up, the smaller one truncates; at an exact half
+   (equal weights) the left tap rounds up below 128 and the right tap at or
+   above it. */
+ONYX2D_STATIC_INLINE int O2HighMix(int a,int b,int fraction){
+   int w=O2HighWeightForFraction(fraction),wl=16-w;
+
+   if(wl>w || (wl==w && fraction<128))
+    return ((a*wl+15)>>4)+(b*w>>4);
+   return ((a*wl)>>4)+((b*w+15)>>4);
 }
 
-ONYX2D_STATIC_INLINE uint8_t O2HighRound8u(uint32_t sum){ // sum/256, ties to even
-   uint32_t q=sum>>8,r=sum&0xFF;
+/* Source positions are kept in fixed point with 24 fractional bits: the
+   host's long random row (512 px at s=11) excludes 16.16 and anything below
+   20 fractional bits, and every gated sample is reproduced from 24 bits up,
+   so the exact host width is not observable and 24 is used. The increment is
+   truncated toward zero and the position accumulates from the surface
+   origin, which reproduces CoreGraphics at every probed scale, in both
+   directions, and across rows (out/F36). */
+#define O2_HIGH_FRACTION_BITS 24
+#define O2_HIGH_ONE (1<<O2_HIGH_FRACTION_BITS)
 
-   if(r>128 || (r==128 && (q&1)))
-    q++;
-   return (uint8_t)q;
+ONYX2D_STATIC_INLINE int O2HighFloor(int64_t fixed){
+   return fixed>=0 ? (int)(fixed>>O2_HIGH_FRACTION_BITS) : -(int)((((-fixed))+O2_HIGH_ONE-1)>>O2_HIGH_FRACTION_BITS);
 }
 
-// Source position in 8-bit fixed point: the integer part of the start
-// position is taken first and the fractional scale is accumulated, which is
-// what reproduces CoreGraphics at exact fractional boundaries.
-ONYX2D_STATIC_INLINE int O2HighFixedPosition(double position){
-   return (int)floor(position*COVERAGE_MULTIPLIER_FLOAT);
+ONYX2D_STATIC_INLINE int O2HighFraction(int64_t fixed,int floor){
+   return (int)((fixed-(int64_t)floor*O2_HIGH_ONE)>>(O2_HIGH_FRACTION_BITS-8));
+}
+
+ONYX2D_STATIC_INLINE int64_t O2HighFixedPosition(double position){
+   return (int64_t)floor(position*(double)O2_HIGH_ONE);
+}
+
+ONYX2D_STATIC_INLINE int64_t O2HighFixedIncrement(double delta){
+   return (int64_t)(delta*(double)O2_HIGH_ONE);
 }
 
 void O2ImageHighQuality_largb8u_PRE(O2Image *self,int x, int y,O2argb8u *span,int length, O2AffineTransform surfaceToImage){
-   double du=(x+0.5)*surfaceToImage.a+(y+0.5)*surfaceToImage.c+surfaceToImage.tx-0.5;
-   double dv=(x+0.5)*surfaceToImage.b+(y+0.5)*surfaceToImage.d+surfaceToImage.ty-0.5;
-   double posu=O2HighFixedPosition(du),posv=O2HighFixedPosition(dv);
-   double incu=surfaceToImage.a*COVERAGE_MULTIPLIER_FLOAT;
-   double incv=surfaceToImage.b*COVERAGE_MULTIPLIER_FLOAT;
+   double du0=0.5*surfaceToImage.a+0.5*surfaceToImage.c+surfaceToImage.tx-0.5;
+   double dv0=0.5*surfaceToImage.b+0.5*surfaceToImage.d+surfaceToImage.ty-0.5;
+   int64_t incu=O2HighFixedIncrement(surfaceToImage.a);
+   int64_t incv=O2HighFixedIncrement(surfaceToImage.b);
+   int64_t posu=O2HighFixedPosition(du0)+x*incu+y*O2HighFixedIncrement(surfaceToImage.c);
+   int64_t posv=O2HighFixedPosition(dv0)+x*incv+y*O2HighFixedIncrement(surfaceToImage.d);
    int i;
 
    for(i=0;i<length;i++,x++){
-    int iu=(int)floor(posu),iv=(int)floor(posv);
-    int u=O2HighFloor8(iu),v=O2HighFloor8(iv);
-    int wu=O2HighWeightForFraction(iu-u*256);
-    int wv=O2HighWeightForFraction(iv-v*256);
+    int iu=O2HighFloor(posu),iv=O2HighFloor(posv);
+    int fu=O2HighFraction(posu,iu),fv=O2HighFraction(posv,iv);
     O2argb8u line0[2],line1[2];
 
-    O2ImageReadTileSpanExtendEdge_largb8u_PRE(self,u,v,line0,2);
-    O2ImageReadTileSpanExtendEdge_largb8u_PRE(self,u,v+1,line1,2);
+    O2ImageReadTileSpanExtendEdge_largb8u_PRE(self,iu,iv,line0,2);
+    O2ImageReadTileSpanExtendEdge_largb8u_PRE(self,iu,iv+1,line1,2);
 
-    uint32_t w00=(uint32_t)(wu*wv),w01=(uint32_t)(wu*(16-wv));
-    uint32_t w10=(uint32_t)((16-wu)*wv),w11=(uint32_t)((16-wu)*(16-wv));
-    O2argb8u result;
+    /* Rows are interpolated first, then columns (host-verified order). */
+    O2argb8u vertical0,vertical1,result;
 
-    result.r=O2HighRound8u(line0[0].r*w00+line1[0].r*w01+line0[1].r*w10+line1[1].r*w11);
-    result.g=O2HighRound8u(line0[0].g*w00+line1[0].g*w01+line0[1].g*w10+line1[1].g*w11);
-    result.b=O2HighRound8u(line0[0].b*w00+line1[0].b*w01+line0[1].b*w10+line1[1].b*w11);
-    result.a=O2HighRound8u(line0[0].a*w00+line1[0].a*w01+line0[1].a*w10+line1[1].a*w11);
+    vertical0.r=O2HighMix(line0[0].r,line1[0].r,fv);
+    vertical0.g=O2HighMix(line0[0].g,line1[0].g,fv);
+    vertical0.b=O2HighMix(line0[0].b,line1[0].b,fv);
+    vertical0.a=O2HighMix(line0[0].a,line1[0].a,fv);
+    vertical1.r=O2HighMix(line0[1].r,line1[1].r,fv);
+    vertical1.g=O2HighMix(line0[1].g,line1[1].g,fv);
+    vertical1.b=O2HighMix(line0[1].b,line1[1].b,fv);
+    vertical1.a=O2HighMix(line0[1].a,line1[1].a,fv);
+    result.r=O2HighMix(vertical0.r,vertical1.r,fu);
+    result.g=O2HighMix(vertical0.g,vertical1.g,fu);
+    result.b=O2HighMix(vertical0.b,vertical1.b,fu);
+    result.a=O2HighMix(vertical0.a,vertical1.a,fu);
     span[i]=result;
 
     posu+=incu;
@@ -1383,27 +1407,28 @@ void O2ImageHighQuality_largb8u_PRE(O2Image *self,int x, int y,O2argb8u *span,in
 }
 
 void O2ImageHighQuality_largb32f_PRE(O2Image *self,int x, int y,O2argb32f *span,int length, O2AffineTransform surfaceToImage){
-   double du=(x+0.5)*surfaceToImage.a+(y+0.5)*surfaceToImage.c+surfaceToImage.tx-0.5;
-   double dv=(x+0.5)*surfaceToImage.b+(y+0.5)*surfaceToImage.d+surfaceToImage.ty-0.5;
-   double posu=O2HighFixedPosition(du),posv=O2HighFixedPosition(dv);
-   double incu=surfaceToImage.a*COVERAGE_MULTIPLIER_FLOAT;
-   double incv=surfaceToImage.b*COVERAGE_MULTIPLIER_FLOAT;
+   double du0=0.5*surfaceToImage.a+0.5*surfaceToImage.c+surfaceToImage.tx-0.5;
+   double dv0=0.5*surfaceToImage.b+0.5*surfaceToImage.d+surfaceToImage.ty-0.5;
+   int64_t incu=O2HighFixedIncrement(surfaceToImage.a);
+   int64_t incv=O2HighFixedIncrement(surfaceToImage.b);
+   int64_t posu=O2HighFixedPosition(du0)+x*incu+y*O2HighFixedIncrement(surfaceToImage.c);
+   int64_t posv=O2HighFixedPosition(dv0)+x*incv+y*O2HighFixedIncrement(surfaceToImage.d);
    int i;
 
    for(i=0;i<length;i++,x++){
-    int iu=(int)floor(posu),iv=(int)floor(posv);
-    int u=O2HighFloor8(iu),v=O2HighFloor8(iv);
-    O2Float wu=O2HighWeightForFraction(iu-u*256)/16.0f;
-    O2Float wv=O2HighWeightForFraction(iv-v*256)/16.0f;
+    int iu=O2HighFloor(posu),iv=O2HighFloor(posv);
+    int fu=O2HighFraction(posu,iu),fv=O2HighFraction(posv,iv);
+    O2Float wu=O2HighWeightForFraction(fu)/16.0f;
+    O2Float wv=O2HighWeightForFraction(fv)/16.0f;
     O2argb32f line0[2],line1[2];
 
-    O2ImageReadTileSpanExtendEdge__largb32f_PRE(self,u,v,line0,2);
-    O2ImageReadTileSpanExtendEdge__largb32f_PRE(self,u,v+1,line1,2);
+    O2ImageReadTileSpanExtendEdge__largb32f_PRE(self,iu,iv,line0,2);
+    O2ImageReadTileSpanExtendEdge__largb32f_PRE(self,iu,iv+1,line1,2);
 
-    O2argb32f c0=O2argb32fAdd(O2argb32fMultiplyByFloat(line0[0],1.0f-wu),O2argb32fMultiplyByFloat(line0[1],wu));
-    O2argb32f c1=O2argb32fAdd(O2argb32fMultiplyByFloat(line1[0],1.0f-wu),O2argb32fMultiplyByFloat(line1[1],wu));
+    O2argb32f vertical0=O2argb32fAdd(O2argb32fMultiplyByFloat(line0[0],1.0f-wv),O2argb32fMultiplyByFloat(line1[0],wv));
+    O2argb32f vertical1=O2argb32fAdd(O2argb32fMultiplyByFloat(line0[1],1.0f-wv),O2argb32fMultiplyByFloat(line1[1],wv));
 
-    span[i]=O2argb32fAdd(O2argb32fMultiplyByFloat(c0,1.0f-wv),O2argb32fMultiplyByFloat(c1,wv));
+    span[i]=O2argb32fAdd(O2argb32fMultiplyByFloat(vertical0,1.0f-wu),O2argb32fMultiplyByFloat(vertical1,wu));
 
     posu+=incu;
     posv+=incv;

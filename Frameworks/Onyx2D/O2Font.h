@@ -71,6 +71,8 @@ typedef enum {
 - (NSData *)copyTableForTag:(uint32_t)tag;
 
 - (O2Glyph)glyphWithGlyphName:(NSString *)name;
+- (O2Glyph)glyphForUnicode:(uint16_t)code;
+- (CGRect)inkBoundsForGlyph:(O2Glyph)glyph;
 - (NSString *)copyGlyphNameForGlyph:(O2Glyph)glyph;
 
 - (NSCharacterSet *)coveredCharacterSet;
