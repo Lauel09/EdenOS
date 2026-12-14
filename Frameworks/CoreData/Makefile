@@ -17,6 +17,7 @@ NSFetchedResultsController.m \
 NSExpressionDescription.m \
 NSMappingModel.m \
 NSBatchRequests.m \
+NSAsynchronousFetch.m \
 NSEntityMapping.m \
 NSEntityMigrationPolicy.m \
 NSMigrationManager.m \

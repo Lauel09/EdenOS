@@ -6,6 +6,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSObject.h>
+#import <CoreData/NSPersistentStoreRequest.h>
 
 @class NSEntityDescription, NSPredicate, NSArray;
 
@@ -20,6 +21,7 @@ typedef NSUInteger NSFetchRequestResultType;
 @interface NSFetchRequest : NSObject <NSCoding, NSCopying> {
     NSFetchRequestResultType _resultType;
     NSEntityDescription *_entity;
+    NSString *_entityName;
     NSPredicate *_predicate;
     NSArray *_sortDescriptors;
     NSArray *_affectedStores;
@@ -35,6 +37,11 @@ typedef NSUInteger NSFetchRequestResultType;
     NSArray *_relationshipKeyPathsForPrefetching;
 }
 
+- (instancetype)initWithEntityName:(NSString *)entityName;
+- (NSString *)entityName;
+- (void)setEntityName:(NSString *)value;
+- (NSEntityDescription *)_entityOrNil;
+- (void)_setResolvedEntity:(NSEntityDescription *)entity;
 - (NSFetchRequestResultType)resultType;
 
 - (NSEntityDescription *)entity;
@@ -77,5 +84,23 @@ typedef NSUInteger NSFetchRequestResultType;
 - (void)setPropertiesToFetch:(NSArray *)value;
 
 - (void)setRelationshipKeyPathsForPrefetching:(NSArray *)value;
+
+@end
+
+@class NSAsynchronousFetchRequest, NSAsynchronousFetchResult;
+
+typedef void (^NSPersistentStoreAsynchronousFetchResultCompletionBlock)(NSAsynchronousFetchResult *result);
+
+@interface NSAsynchronousFetchRequest : NSPersistentStoreRequest {
+    NSFetchRequest *_fetchRequest;
+    NSPersistentStoreAsynchronousFetchResultCompletionBlock _completionBlock;
+    NSInteger _estimatedResultCount;
+}
+
+- (instancetype)initWithFetchRequest:(NSFetchRequest *)request completionBlock:(NSPersistentStoreAsynchronousFetchResultCompletionBlock)block;
+- (NSFetchRequest *)fetchRequest;
+- (NSPersistentStoreAsynchronousFetchResultCompletionBlock)completionBlock;
+- (NSInteger)estimatedResultCount;
+- (void)setEstimatedResultCount:(NSInteger)value;
 
 @end

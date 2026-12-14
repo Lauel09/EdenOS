@@ -1,0 +1,145 @@
+F33-CHECK A01-migrate-const PASS
+F33-CHECK A02-infer-const PASS
+F33-CHECK A03-hasheskey-const PASS
+F33-CHECK A04-identifierskey-const PASS
+F33-CHECK A05-fileprotection-unavailable PASS
+F33-CHECK A06-async-class PASS
+F33-CHECK A07-asyncresult-class PASS
+F33-CHECK A08-asyncstore-class PASS
+F33-CHECK A09-attr-renaming-default PASS
+F33-CHECK A10-attr-renaming-set PASS
+F33-CHECK A11-attr-hash-renaming-same PASS
+F33-CHECK A12-entity-renaming-default PASS
+F33-CHECK A13-entity-hash-renaming-same PASS
+F33-CHECK B01-bu-defaults PASS
+F33-CHECK B02-bu-entity-pre-throws PASS
+F33-CHECK B03-bu-status-result PASS
+F33-CHECK B04-bu-stale-materialized PASS
+F33-CHECK B05-bu-stale-fetch PASS
+F33-CHECK B06-bu-entity-post PASS
+F33-CHECK B07-bu-after-reset PASS
+F33-CHECK B08-bu-count-expr PASS
+F33-CHECK B09-bu-expr-values PASS
+F33-CHECK B10-bu-ids-result PASS
+F33-CHECK B11-bu-unknown-entity-throws PASS
+F33-CHECK B12-bu-nilprops-error PASS
+F33-CHECK B13-bu-emptyprops-error PASS
+F33-CHECK B14-bu-unknown-prop-throws PASS
+F33-CHECK B15-bu-wrongtype-ok PASS
+F33-CHECK B16-bu-wrongtype-coerced PASS
+F33-CHECK B17-bu-propdesc-key PASS
+F33-CHECK B18-bu-subentities-yes PASS
+F33-CHECK B19-bu-subentities-no PASS
+F33-CHECK C01-bd-defaults PASS
+F33-CHECK C02-bd-fetch-copied PASS
+F33-CHECK C03-bd-count PASS
+F33-CHECK C04-bd-stale-registered PASS
+F33-CHECK C05-bd-ids PASS
+F33-CHECK C06-bd-remaining PASS
+F33-CHECK C07-bd-empty-ids-throws PASS
+F33-CHECK C08-bd-unknown-ids-ok PASS
+F33-CHECK C09-bu-inmemory-throws PASS
+F33-CHECK C10-bd-inmemory-throws PASS
+F33-CHECK C11-bi-defaults PASS
+F33-CHECK C12-bi-entity-pre-throws PASS
+F33-CHECK C13-bi-status-result PASS
+F33-CHECK C14-bi-entity-post PASS
+F33-CHECK D01-ctx-mainqueue PASS
+F33-CHECK D02-afr-defaults PASS
+F33-CHECK D03-afr-immediate PASS
+F33-CHECK D04-afr-completion-once PASS
+F33-CHECK D05-afr-final PASS
+F33-CHECK D06-afr-est-after PASS
+F33-CHECK D07-afr-cancel PASS
+F33-CHECK D08-afr-unknown-entity-throws PASS
+F33-CHECK D09-afr-confinement-throws PASS
+F33-CHECK D10-afr-no-completion PASS
+F33-CHECK D11-afr-dict-result PASS
+CoreData: error: addPersistentStoreWithType:configuration:URL:options:error: returned error NSCocoaErrorDomain (134100)
+CoreData: error: userInfo:
+CoreData: error: 	metadata : {
+    NSPersistenceFrameworkVersion = 1518;
+    NSPersistenceMaximumFrameworkVersion = 1518;
+    NSStoreModelVersionChecksumKey = "dT0lBnrkz9qdU7j2PRhKcSvDpCAD3JQWM6cYRGRvyWU=";
+    NSStoreModelVersionHashes =     {
+        Person = {length = 32, bytes = 0x5166030b ca1c798f 101db9c6 f9f50d6c ... 5c606257 5e5c50a3 };
+    };
+    NSStoreModelVersionHashesDigest = "JAESLA0hddpLdffoyT09W7IQI31Juu8xxYljZ1iFQGEcEP7ccbrON7vWMunLV37n+YtjCkJ5xKkvKtjC1Iqb7g==";
+    NSStoreModelVersionHashesVersion = 3;
+    NSStoreModelVersionIdentifiers =     (
+    );
+    NSStoreType = SQLite;
+    NSStoreUUID = "B941F687-4B41-413B-A435-460889A0EB01";
+    "_NSAutoVacuumLevel" = 2;
+}
+CoreData: error: 	reason : The model used to open the store is incompatible with the one used to create the store
+CoreData: error: storeType: SQLite
+CoreData: error: configuration: (null)
+CoreData: error: URL: file:///var/folders/70/3sf2jl0x4rz019_1qqpgmfz00000gn/T/f33-mig-33521/none.sqlite
+F33-CHECK E01-mig-none-134100 PASS
+CoreData: error: addPersistentStoreWithType:configuration:URL:options:error: returned error NSCocoaErrorDomain (134140)
+CoreData: error: userInfo:
+CoreData: error: 	destinationModel : (<NSManagedObjectModel: 0xa40d14e60>) isEditable 0, entities {
+    Person = "(<NSEntityDescription: 0xa40d9c540>) name Person, managedObjectClassName NSManagedObject, renamingIdentifier Person, isAbstract 0, superentity name (null), properties {\n    age = \"(<NSAttributeDescription: 0xa40c42980>), name age, isOptional 0, isTransient 0, entity Person, renamingIdentifier age, validation predicates (\\n), warnings (\\n), versionHashModifier (null)\\n userInfo {\\n}, attributeType 300 , attributeValueClassName NSNumber, defaultValue (null), preservesValueInHistoryOnDeletion NO, allowsCloudEncryption NO\";\n    name = \"(<NSAttributeDescription: 0xa40c42a00>), name name, isOptional 0, isTransient 0, entity Person, renamingIdentifier name, validation predicates (\\n), warnings (\\n), versionHashModifier (null)\\n userInfo {\\n}, attributeType 700 , attributeValueClassName NSString, defaultValue (null), preservesValueInHistoryOnDeletion NO, allowsCloudEncryption NO\";\n    nickname = \"(<NSAttributeDescription: 0xa40c42900>), name nickname, isOptional 1, isTransient 0, entity Person, renamingIdentifier nickname, validation predicates (\\n), warnings (\\n), versionHashModifier (null)\\n userInfo {\\n}, attributeType 700 , attributeValueClassName NSString, defaultValue (null), preservesValueInHistoryOnDeletion NO, allowsCloudEncryption NO\";\n}, subentities {\n}, userInfo {\n}, versionHashModifier (null), uniquenessConstraints (\n)";
+}, fetch request templates {
+}
+CoreData: error: 	sourceModel : (<NSManagedObjectModel: 0xa40d15130>) isEditable 0, entities {
+    Person = "(<NSEntityDescription: 0xa40d9c900>) name Person, managedObjectClassName NSManagedObject, renamingIdentifier Person, isAbstract 0, superentity name (null), properties {\n    age = \"(<NSAttributeDescription: 0xa40c43400>), name age, isOptional 0, isTransient 0, entity Person, renamingIdentifier age, validation predicates (\\n), warnings (\\n), versionHashModifier (null)\\n userInfo {\\n}, attributeType 300 , attributeValueClassName NSNumber, defaultValue (null), preservesValueInHistoryOnDeletion NO, allowsCloudEncryption NO\";\n    name = \"(<NSAttributeDescription: 0xa40c43480>), name name, isOptional 0, isTransient 0, entity Person, renamingIdentifier name, validation predicates (\\n), warnings (\\n), versionHashModifier (null)\\n userInfo {\\n}, attributeType 700 , attributeValueClassName NSString, defaultValue (null), preservesValueInHistoryOnDeletion NO, allowsCloudEncryption NO\";\n}, subentities {\n}, userInfo {\n}, versionHashModifier (null), uniquenessConstraints (\n)";
+}, fetch request templates {
+}
+CoreData: error: 	reason : Can't find mapping model for migration
+CoreData: error: storeType: SQLite
+CoreData: error: configuration: (null)
+CoreData: error: URL: file:///var/folders/70/3sf2jl0x4rz019_1qqpgmfz00000gn/T/f33-mig-33521/migonly.sqlite
+F33-CHECK E02-mig-migonly-134140 PASS
+CoreData: error: addPersistentStoreWithType:configuration:URL:options:error: returned error NSCocoaErrorDomain (134100)
+CoreData: error: userInfo:
+CoreData: error: 	metadata : {
+    NSPersistenceFrameworkVersion = 1518;
+    NSPersistenceMaximumFrameworkVersion = 1518;
+    NSStoreModelVersionChecksumKey = "dT0lBnrkz9qdU7j2PRhKcSvDpCAD3JQWM6cYRGRvyWU=";
+    NSStoreModelVersionHashes =     {
+        Person = {length = 32, bytes = 0x5166030b ca1c798f 101db9c6 f9f50d6c ... 5c606257 5e5c50a3 };
+    };
+    NSStoreModelVersionHashesDigest = "JAESLA0hddpLdffoyT09W7IQI31Juu8xxYljZ1iFQGEcEP7ccbrON7vWMunLV37n+YtjCkJ5xKkvKtjC1Iqb7g==";
+    NSStoreModelVersionHashesVersion = 3;
+    NSStoreModelVersionIdentifiers =     (
+    );
+    NSStoreType = SQLite;
+    NSStoreUUID = "B941F687-4B41-413B-A435-460889A0EB01";
+    "_NSAutoVacuumLevel" = 2;
+}
+CoreData: error: 	reason : The model used to open the store is incompatible with the one used to create the store
+CoreData: error: storeType: SQLite
+CoreData: error: configuration: (null)
+CoreData: error: URL: file:///var/folders/70/3sf2jl0x4rz019_1qqpgmfz00000gn/T/f33-mig-33521/infonly.sqlite
+F33-CHECK E03-mig-inferonly-134100 PASS
+F33-CHECK E04-mig-both-add PASS
+F33-CHECK E12-mig-metadata-hash PASS
+F33-CHECK E05-mig-rename-id PASS
+CoreData: error: addPersistentStoreWithType:configuration:URL:options:error: returned error NSCocoaErrorDomain (134110)
+CoreData: error: userInfo:
+CoreData: error: 	sourceURL : file:///var/folders/70/3sf2jl0x4rz019_1qqpgmfz00000gn/T/f33-mig-33521/rename2.sqlite
+CoreData: error: 	reason : Cannot migrate store in-place: Validation error missing attribute values on mandatory destination attribute
+CoreData: error: 	destinationURL : file:///var/folders/70/3sf2jl0x4rz019_1qqpgmfz00000gn/T/f33-mig-33521/rename2.sqlite
+CoreData: error: 	NSUnderlyingError : Error Domain=NSCocoaErrorDomain Code=134110 "An error occurred during persistent store migration." UserInfo={entity=Person, attribute=years, reason=Validation error missing attribute values on mandatory destination attribute}
+CoreData: error: storeType: SQLite
+CoreData: error: configuration: (null)
+CoreData: error: URL: file:///var/folders/70/3sf2jl0x4rz019_1qqpgmfz00000gn/T/f33-mig-33521/rename2.sqlite
+F33-CHECK E06-mig-rename-noid-134110 PASS
+CoreData: error: addPersistentStoreWithType:configuration:URL:options:error: returned error NSCocoaErrorDomain (134110)
+CoreData: error: userInfo:
+CoreData: error: 	sourceURL : file:///var/folders/70/3sf2jl0x4rz019_1qqpgmfz00000gn/T/f33-mig-33521/req.sqlite
+CoreData: error: 	reason : Cannot migrate store in-place: Validation error missing attribute values on mandatory destination attribute
+CoreData: error: 	destinationURL : file:///var/folders/70/3sf2jl0x4rz019_1qqpgmfz00000gn/T/f33-mig-33521/req.sqlite
+CoreData: error: 	NSUnderlyingError : Error Domain=NSCocoaErrorDomain Code=134110 "An error occurred during persistent store migration." UserInfo={entity=Person, attribute=req, reason=Validation error missing attribute values on mandatory destination attribute}
+CoreData: error: storeType: SQLite
+CoreData: error: configuration: (null)
+CoreData: error: URL: file:///var/folders/70/3sf2jl0x4rz019_1qqpgmfz00000gn/T/f33-mig-33521/req.sqlite
+F33-CHECK E07-mig-addreq-134110 PASS
+F33-CHECK E08-mig-addreq-default PASS
+F33-CHECK E09-mig-drop PASS
+F33-CHECK E10-mig-same-model PASS
+F33-CHECK E11-mig-ignore-versioning-opens PASS
+F33-SUMMARY checks=69 fails=0
+F33-RESULT PASS

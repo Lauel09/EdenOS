@@ -54,6 +54,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (void) dealloc {
     [_propertyName release];
+    [_renamingIdentifier release];
     [_userInfo release];
     [_validationPredicates release];
     [_validationWarnings release];
@@ -95,6 +96,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return _validationWarnings;
 }
 
+
+- (NSString *) renamingIdentifier {
+    return _renamingIdentifier != nil ? _renamingIdentifier : _propertyName;
+}
+
+- (void) setRenamingIdentifier: (NSString *) value {
+    value=[value copy];
+    [_renamingIdentifier release];
+    _renamingIdentifier=value;
+}
 
 - (void) setName: (NSString *) value {
     value=[value copy];

@@ -17,6 +17,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreData/NSPersistentStoreResult.h>
 #import "NSPersistentHistory-Private.h"
 #import "NSBatchRequests-Private.h"
+#import "NSAsynchronousFetch-Private.h"
 #import <CoreData/NSManagedObject.h>
 #import <CoreData/NSAttributeDescription.h>
 #import <CoreData/NSRelationshipDescription.h>
@@ -71,7 +72,28 @@ id NSRollbackMergePolicy=nil;
    _objectIdToObject=NSCreateMapTable(NSObjectMapKeyCallBacks,NSObjectMapValueCallBacks,0);
    _requestedProcessPendingChanges = NO;
    _mergePolicy=[[NSMergePolicy errorMergePolicy] retain];
+   _concurrencyType=NSConfinementConcurrencyType;
    return self;
+}
+
+- (instancetype)initWithConcurrencyType:(NSManagedObjectContextConcurrencyType)concurrencyType {
+   if((self=[self init]) != nil)
+    _concurrencyType=concurrencyType;
+   return self;
+}
+
+- (NSManagedObjectContextConcurrencyType)concurrencyType {
+   return _concurrencyType;
+}
+
+- (void)performBlock:(void (^)(void))block {
+   if(block != nil)
+    block();
+}
+
+- (void)performBlockAndWait:(void (^)(void))block {
+   if(block != nil)
+    block();
 }
 
 -(void)dealloc {
@@ -317,7 +339,14 @@ id NSRollbackMergePolicy=nil;
 -(NSArray *)executeFetchRequest:(NSFetchRequest *)fetchRequest error:(NSError **)error {
    NSArray             *affectedStores=[fetchRequest affectedStores];
    NSPredicate         *predicate=[fetchRequest predicate];
-   NSEntityDescription *entity=[fetchRequest entity];
+   NSEntityDescription *entity=[fetchRequest _entityOrNil];
+
+   if(entity==nil && [fetchRequest entityName]!=nil){
+    entity=[[[_storeCoordinator managedObjectModel] entitiesByName] objectForKey:[fetchRequest entityName]];
+
+    if(entity!=nil)
+     [fetchRequest _setResolvedEntity:entity];
+   }
    NSArray             *sortDescriptors=[fetchRequest sortDescriptors];
    BOOL                 includesPending=[fetchRequest includesPendingChanges];
    BOOL                 includesSubentities=[fetchRequest includesSubentities];
@@ -471,13 +500,54 @@ static NSError *F31HistoryErrorForExpiredStore(NSPersistentStore *expiredStore, 
    return [result autorelease];
 }
 
+static id F33EvaluateBatchExpression(NSExpression *expression, NSManagedObject *object) {
+   if([expression expressionType]==NSFunctionExpressionType){
+    NSString *function=[expression function];
+    NSArray *arguments=[expression arguments];
+
+    if([function isEqualToString:@"add:to:"] || [function isEqualToString:@"multiply:by:"] || [function isEqualToString:@"from:subtract:"] || [function isEqualToString:@"divide:by:"] || [function isEqualToString:@"modulus:by:"] || [function isEqualToString:@"min:"] || [function isEqualToString:@"max:"]){
+     id left=F33EvaluateBatchExpression([arguments objectAtIndex:0], object);
+     id right=F33EvaluateBatchExpression([arguments objectAtIndex:1], object);
+
+     if([left isKindOfClass:[NSNumber class]] && [right isKindOfClass:[NSNumber class]]){
+      if([function isEqualToString:@"min:"])
+       return [left doubleValue]<=[right doubleValue] ? left : right;
+      if([function isEqualToString:@"max:"])
+       return [left doubleValue]>=[right doubleValue] ? left : right;
+      double a=[left doubleValue];
+      double b=[right doubleValue];
+      double result=a;
+
+      if([function isEqualToString:@"add:to:"])
+       result=a+b;
+      else if([function isEqualToString:@"multiply:by:"])
+       result=a*b;
+      else if([function isEqualToString:@"from:subtract:"])
+       result=a-b;
+      else if([function isEqualToString:@"divide:by:"])
+       result=b!=0?a/b:0;
+      else if([function isEqualToString:@"modulus:by:"])
+       result=b!=0?(double)((long long)a%(long long)b):0;
+
+      if(result==(double)(long long)result && a==(double)(long long)a && b==(double)(long long)b)
+       return [NSNumber numberWithLongLong:(long long)result];
+      return [NSNumber numberWithDouble:result];
+     }
+    }
+   }
+   return [expression expressionValueWithObject:object context:nil];
+}
+
 -(id)executeRequest:(NSPersistentStoreRequest *)request error:(NSError **)error {
    if([request isKindOfClass:[NSBatchInsertRequest class]]){
     NSBatchInsertRequest *batch=(NSBatchInsertRequest *)request;
-    NSEntityDescription *entity=[batch entity];
+    NSEntityDescription *entity=[batch _resolvedEntity];
 
     if(entity==nil)
      entity=[NSEntityDescription entityForName:[batch entityName] inManagedObjectContext:self];
+
+    if(entity!=nil)
+     [batch _setResolvedEntity:entity];
 
     NSMutableArray *inserted=[NSMutableArray array];
 
@@ -515,10 +585,42 @@ static NSError *F31HistoryErrorForExpiredStore(NSPersistentStore *expiredStore, 
 
    if([request isKindOfClass:[NSBatchUpdateRequest class]]){
     NSBatchUpdateRequest *batch=(NSBatchUpdateRequest *)request;
-    NSEntityDescription *entity=[batch entity];
+    NSEntityDescription *entity=[batch _resolvedEntity];
 
     if(entity==nil)
      entity=[NSEntityDescription entityForName:[batch entityName] inManagedObjectContext:self];
+
+    if(entity==nil)
+     [NSException raise:NSInternalInconsistencyException format:@"Can't find entity for batch update (%@)", [batch entityName]];
+
+    [batch _setResolvedEntity:entity];
+
+    NSDictionary *properties=[batch propertiesToUpdate];
+
+    if(properties==nil || [properties count]==0){
+     if(error!=NULL)
+      *error=[NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreSaveError userInfo:[NSDictionary dictionaryWithObject:@"Empty or Null Dictionary passed to propertiesToUpdate:" forKey:@"Reason"]];
+     return nil;
+    }
+
+    {
+     NSArray *stores=[batch affectedStores];
+
+     if(stores==nil || [stores count]==0)
+      stores=[_storeCoordinator persistentStores];
+
+     BOOL allInMemory=[stores count]>0;
+
+     for(NSPersistentStore *store in stores){
+      if(![store isKindOfClass:[NSInMemoryPersistentStore class]]){
+       allInMemory=NO;
+       break;
+      }
+     }
+
+     if(allInMemory)
+      [NSException raise:NSInternalInconsistencyException format:@"Unknown command type %@", request];
+    }
 
     NSFetchRequest *fetch=[[NSFetchRequest alloc] init];
 
@@ -533,21 +635,75 @@ static NSError *F31HistoryErrorForExpiredStore(NSPersistentStore *expiredStore, 
     if(objects==nil)
      return nil;
 
-    NSDictionary *properties=[batch propertiesToUpdate];
+    NSMutableDictionary *staleSnapshots=[NSMutableDictionary dictionary];
 
     for(NSManagedObject *object in objects){
-     for(NSString *key in properties){
+     NSDictionary *snapshot=[object _staleSnapshotIfMaterialized];
+
+     if(snapshot!=nil)
+      [staleSnapshots setObject:snapshot forKey:[object objectID]];
+    }
+
+    for(NSManagedObject *object in objects){
+     for(id key in properties){
+      NSString *propertyName;
+      NSPropertyDescription *property=nil;
+
+      if([key isKindOfClass:[NSPropertyDescription class]]){
+       property=(NSPropertyDescription *)key;
+       propertyName=[property name];
+      }
+      else if([key isKindOfClass:[NSString class]]){
+       propertyName=key;
+       property=[[[object entity] propertiesByName] objectForKey:propertyName];
+
+       if(property==nil){
+        for(NSManagedObject *check in objects)
+         [check _restoreStaleSnapshot:[staleSnapshots objectForKey:[check objectID]]];
+        [NSException raise:NSInvalidArgumentException format:@"Invalid string key (null) passed to propertiesToUpdate:"];
+       }
+      }
+      else {
+       [NSException raise:NSInvalidArgumentException format:@"Invalid string key (null) passed to propertiesToUpdate:"];
+      }
+
       id value=[properties objectForKey:key];
 
       if([value isKindOfClass:[NSExpression class]])
-       value=[value expressionValueWithObject:object context:nil];
+       value=F33EvaluateBatchExpression(value, object);
 
-      [object setValue:value forKey:key];
+      if([property isKindOfClass:[NSAttributeDescription class]]){
+       NSAttributeType attributeType=[(NSAttributeDescription *)property attributeType];
+
+       if(value!=nil && [value isKindOfClass:[NSString class]]){
+        if(attributeType==NSInteger16AttributeType || attributeType==NSInteger32AttributeType || attributeType==NSInteger64AttributeType || attributeType==NSBooleanAttributeType)
+         value=[NSNumber numberWithLongLong:[value longLongValue]];
+        else if(attributeType==NSDoubleAttributeType || attributeType==NSFloatAttributeType)
+         value=[NSNumber numberWithDouble:[value doubleValue]];
+       }
+
+       [object willChangeValueForKey:propertyName];
+       [object setPrimitiveValue:value forKey:propertyName];
+       [object didChangeValueForKey:propertyName];
+      }
+      else {
+       [object setValue:value forKey:propertyName];
+      }
      }
     }
 
+    for(NSManagedObject *object in objects)
+     [object _reloadCommittedValues];
+
     if(![self save:error])
      return nil;
+
+    for(NSManagedObject *object in objects){
+     NSDictionary *snapshot=[staleSnapshots objectForKey:[object objectID]];
+
+     if(snapshot!=nil)
+      [object _restoreStaleSnapshot:snapshot];
+    }
 
     id result;
     NSBatchUpdateRequestResultType resultType=[batch resultType];
@@ -571,30 +727,71 @@ static NSError *F31HistoryErrorForExpiredStore(NSPersistentStore *expiredStore, 
 
    if([request isKindOfClass:[NSBatchDeleteRequest class]]){
     NSBatchDeleteRequest *batch=(NSBatchDeleteRequest *)request;
+    NSArray *stores=[batch affectedStores];
+
+    if(stores==nil || [stores count]==0)
+     stores=[_storeCoordinator persistentStores];
+
+    {
+     BOOL allInMemory=[stores count]>0;
+
+     for(NSPersistentStore *store in stores){
+      if(![store isKindOfClass:[NSInMemoryPersistentStore class]]){
+       allInMemory=NO;
+       break;
+      }
+     }
+
+     if(allInMemory)
+      [NSException raise:NSInternalInconsistencyException format:@"Unknown command type %@", request];
+    }
+
     NSArray *objects;
 
-    if([batch fetchRequest]!=nil)
-     objects=[self executeFetchRequest:[batch fetchRequest] error:error];
-    else {
+    if([batch _objectIDs]!=nil){
      NSMutableArray *fetched=[NSMutableArray array];
 
-     for(NSManagedObjectID *objectID in [batch _objectIDs])
-      [fetched addObject:[self objectWithID:objectID]];
+     for(NSManagedObjectID *objectID in [batch _objectIDs]){
+      NSManagedObject *existing=[self objectRegisteredForID:objectID];
+
+      if(existing!=nil && [existing isInserted])
+       [fetched addObject:existing];
+      else if([self _cacheNodeForObjectID:objectID]!=nil)
+       [fetched addObject:[self objectWithID:objectID]];
+     }
      objects=fetched;
     }
+    else if([batch fetchRequest]!=nil)
+     objects=[self executeFetchRequest:[batch fetchRequest] error:error];
+    else
+     objects=[NSArray array];
 
     if(objects==nil)
      return nil;
 
     NSMutableArray *ids=[NSMutableArray array];
+    NSMutableDictionary *staleSnapshots=[NSMutableDictionary dictionary];
 
     for(NSManagedObject *object in objects){
+     NSDictionary *snapshot=[object _staleSnapshotIfMaterialized];
+
+     if(snapshot!=nil)
+      [staleSnapshots setObject:snapshot forKey:[object objectID]];
      [ids addObject:[object objectID]];
      [self deleteObject:object];
     }
 
     if(![self save:error])
      return nil;
+
+    for(NSManagedObject *object in objects){
+     NSDictionary *snapshot=[staleSnapshots objectForKey:[object objectID]];
+
+     if(snapshot!=nil){
+      [object _setDeleted:NO];
+      [object _restoreStaleSnapshot:snapshot];
+     }
+    }
 
     id result;
     NSBatchDeleteRequestResultType resultType=[batch resultType];
@@ -609,6 +806,35 @@ static NSError *F31HistoryErrorForExpiredStore(NSPersistentStore *expiredStore, 
     NSBatchDeleteResult *deleteResult=[[NSBatchDeleteResult alloc] _initWithResult:result resultType:resultType];
 
     return [deleteResult autorelease];
+   }
+
+   if([request isKindOfClass:[NSAsynchronousFetchRequest class]]){
+    NSAsynchronousFetchRequest *asyncRequest=(NSAsynchronousFetchRequest *)request;
+
+    if(_concurrencyType==NSConfinementConcurrencyType)
+     [NSException raise:NSInvalidArgumentException format:@"NSConfinementConcurrencyType context <%s: %p> cannot support asynchronous fetch request <%s: %p> with fetch request <%s: %p>", [NSStringFromClass([self class]) UTF8String], self, [NSStringFromClass([asyncRequest class]) UTF8String], asyncRequest, [NSStringFromClass([[asyncRequest fetchRequest] class]) UTF8String], [asyncRequest fetchRequest]];
+
+    {
+     NSFetchRequest *fetchRequest=[asyncRequest fetchRequest];
+     NSEntityDescription *entity=[fetchRequest _entityOrNil];
+
+     if(entity==nil){
+      entity=[[[_storeCoordinator managedObjectModel] entitiesByName] objectForKey:[fetchRequest entityName]];
+
+      if(entity==nil)
+       [NSException raise:NSInternalInconsistencyException format:@"NSFetchRequest could not locate an NSEntityDescription for entity name '%@'", [fetchRequest entityName]];
+
+      [fetchRequest _setResolvedEntity:entity];
+     }
+    }
+
+    NSAsynchronousFetchResult *asyncResult=[[NSAsynchronousFetchResult alloc] init];
+    [asyncResult _setManagedObjectContext:self];
+    [asyncResult _setFetchRequest:[asyncRequest copy]];
+
+    [NSAsynchronousFetchResult _f33StartFetchWithResult:asyncResult request:asyncRequest context:self];
+
+    return [asyncResult autorelease];
    }
 
    if([request isKindOfClass:[NSPersistentHistoryChangeRequest class]]){

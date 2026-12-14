@@ -4,6 +4,16 @@
 #import <CoreData/NSBatchUpdateRequest.h>
 #import <CoreData/NSBatchDeleteRequest.h>
 
+@interface NSBatchInsertRequest (F33Private)
+- (NSEntityDescription *)_resolvedEntity;
+- (void)_setResolvedEntity:(NSEntityDescription *)entity;
+@end
+
+@interface NSBatchUpdateRequest (F33Private)
+- (NSEntityDescription *)_resolvedEntity;
+- (void)_setResolvedEntity:(NSEntityDescription *)entity;
+@end
+
 @interface NSBatchInsertResult (private)
 - (id)_initWithResult:(id)result resultType:(NSBatchInsertRequestResultType)type;
 @end

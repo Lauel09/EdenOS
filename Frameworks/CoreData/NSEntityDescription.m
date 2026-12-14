@@ -331,6 +331,16 @@ static NSString *propertyNameForSelector(SEL selector) {
    return _name;
 }
 
+-(NSString *)renamingIdentifier {
+   return _renamingIdentifier != nil ? _renamingIdentifier : _name;
+}
+
+-(void)setRenamingIdentifier:(NSString *)value {
+   value=[value copy];
+   [_renamingIdentifier release];
+   _renamingIdentifier=value;
+}
+
 
 -(BOOL)isAbstract {
    return _isAbstract;

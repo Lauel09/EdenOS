@@ -35,6 +35,35 @@ typedef enum {
 
 @end
 
+@interface NSPersistentStoreAsynchronousResult : NSPersistentStoreResult {
+    NSManagedObjectContext *_managedObjectContext;
+    NSError *_operationError;
+    NSProgress *_progress;
+    BOOL _cancelled;
+}
+
+- (NSManagedObjectContext *)managedObjectContext;
+- (NSError *)operationError;
+- (NSProgress *)progress;
+- (void)cancel;
+- (BOOL)_isCancelled;
+- (void)_setOperationError:(NSError *)value;
+- (void)_setManagedObjectContext:(NSManagedObjectContext *)value;
+
+@end
+
+@interface NSAsynchronousFetchResult : NSPersistentStoreAsynchronousResult {
+    id _fetchRequest;
+    NSArray *_finalResult;
+}
+
+- (id)fetchRequest;
+- (NSArray *)finalResult;
+- (void)_setFetchRequest:(id)value;
+- (void)_setFinalResult:(NSArray *)value;
+
+@end
+
 @interface NSBatchInsertResult : NSPersistentStoreResult {
     id _result;
     NSBatchInsertRequestResultType _resultType;

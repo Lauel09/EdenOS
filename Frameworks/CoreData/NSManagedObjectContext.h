@@ -39,7 +39,14 @@ COREDATA_EXPORT id NSMergeByPropertyObjectTrumpMergePolicy;
 COREDATA_EXPORT id NSOverwriteMergePolicy;
 COREDATA_EXPORT id NSRollbackMergePolicy;
 
+typedef enum {
+    NSConfinementConcurrencyType = 0,
+    NSPrivateQueueConcurrencyType = 1,
+    NSMainQueueConcurrencyType = 2
+} NSManagedObjectContextConcurrencyType;
+
 @interface NSManagedObjectContext : NSObject <NSLocking> {
+    NSManagedObjectContextConcurrencyType _concurrencyType;
     NSLock *_lock;
     NSPersistentStoreCoordinator *_storeCoordinator;
     NSUndoManager *_undoManager;
@@ -97,6 +104,11 @@ COREDATA_EXPORT id NSRollbackMergePolicy;
 - (void)redo;
 - (void)reset;
 - (void)rollback;
+
+- (instancetype)initWithConcurrencyType:(NSManagedObjectContextConcurrencyType)concurrencyType;
+- (NSManagedObjectContextConcurrencyType)concurrencyType;
+- (void)performBlock:(void (^)(void))block;
+- (void)performBlockAndWait:(void (^)(void))block;
 
 - (NSManagedObject *)objectRegisteredForID:(NSManagedObjectID *)objectID;
 

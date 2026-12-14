@@ -7,6 +7,11 @@
 #import <CoreData/NSFetchRequest.h>
 #import <CoreData/NSEntityDescription.h>
 #import "NSBatchRequests-Private.h"
+#import <Foundation/NSException.h>
+#import <Foundation/NSPredicate.h>
+#import <CoreData/NSManagedObjectID.h>
+
+extern NSString *const NSObjectInaccessibleException;
 
 @implementation NSPersistentStoreRequest
 
@@ -74,7 +79,13 @@
 - (NSPersistentStoreRequestType)requestType { return NSBatchInsertRequestType; }
 - (NSBatchInsertRequestResultType)resultType { return _resultType; }
 - (NSString *)entityName { return _entityName; }
-- (NSEntityDescription *)entity { return _entity; }
+- (NSEntityDescription *)entity {
+    if(_entity==nil && _entityName!=nil)
+     [NSException raise:NSObjectInaccessibleException format:@"This batch insert request (%p) was created with a string name (%@), and cannot respond to -entity until used by an NSManagedObjectContext", self, _entityName];
+    return _entity;
+}
+- (NSEntityDescription *)_resolvedEntity { return _entity; }
+- (void)_setResolvedEntity:(NSEntityDescription *)entity { entity=[entity retain]; [_entity release]; _entity=entity; }
 - (NSArray *)objects { return _objects; }
 
 - (void)setResultType:(NSBatchInsertRequestResultType)value { _resultType = value; }
@@ -116,7 +127,13 @@
 
 - (NSPersistentStoreRequestType)requestType { return NSBatchUpdateRequestType; }
 - (NSString *)entityName { return _entityName; }
-- (NSEntityDescription *)entity { return _entity; }
+- (NSEntityDescription *)entity {
+    if(_entity==nil && _entityName!=nil)
+     [NSException raise:NSObjectInaccessibleException format:@"This batch update request (%p) was created with a string name (%@), and cannot respond to -entity until used by an NSManagedObjectContext", self, _entityName];
+    return _entity;
+}
+- (NSEntityDescription *)_resolvedEntity { return _entity; }
+- (void)_setResolvedEntity:(NSEntityDescription *)entity { entity=[entity retain]; [_entity release]; _entity=entity; }
 - (NSPredicate *)predicate { return _predicate; }
 - (BOOL)includesSubentities { return _includesSubentities; }
 - (NSBatchUpdateRequestResultType)resultType { return _resultType; }
@@ -136,13 +153,21 @@
 }
 
 - (instancetype)initWithFetchRequest:(NSFetchRequest *)fetch {
-    _fetchRequest = [fetch retain];
+    _fetchRequest = [fetch copy];
     return self;
 }
 
 - (instancetype)initWithObjectIDs:(NSArray *)objects {
-    if((self = [self init]) != nil)
+    if([objects count]==0)
+     [NSException raise:NSInvalidArgumentException format:@"Must supply a non-zero number of objectIDs to request during initialization"];
+    if((self = [self init]) != nil) {
         _objectIDs = [objects copy];
+        NSManagedObjectID *firstID = [objects objectAtIndex:0];
+        NSFetchRequest *fetch = [[NSFetchRequest alloc] init];
+        [fetch setEntity:[firstID entity]];
+        [fetch setPredicate:[NSPredicate predicateWithFormat:@"SELF IN %@", objects]];
+        _fetchRequest = fetch;
+    }
     return self;
 }
 

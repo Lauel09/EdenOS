@@ -12,6 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @interface NSPropertyDescription : NSObject <NSCoding, NSCopying> {
     NSEntityDescription *_entity;
     NSString *_propertyName;
+    NSString *_renamingIdentifier;
     NSDictionary *_userInfo;
     NSArray *_validationPredicates;
     NSArray *_validationWarnings;
@@ -28,6 +29,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSArray *)validationPredicates;
 - (NSArray *)validationWarnings;
 
+- (NSString *)renamingIdentifier;
+- (void)setRenamingIdentifier:(NSString *)value;
 - (void)setName:(NSString *)value;
 - (void)setOptional:(BOOL)value;
 - (void)setTransient:(BOOL)value;

@@ -338,7 +338,9 @@ static NSDictionary *F23HashesForConfiguration(NSManagedObjectModel *model, NSSt
     }
 }
 
--(BOOL)_migrateToModel:(NSManagedObjectModel *)model {
+-(BOOL)_migrateToModel:(NSManagedObjectModel *)model error:(NSError **)error {
+    if(error != NULL)
+        *error=nil;
     sqlite3_stmt *read=F23Prepare(_database, "SELECT Z_ENTITY, Z_REFERENCE, Z_DATA FROM Z_OBJECT");
     NSMutableArray *rows=[NSMutableArray array];
 
@@ -367,6 +369,17 @@ static NSDictionary *F23HashesForConfiguration(NSManagedObjectModel *model, NSSt
         NSEntityDescription *entity=[[model entitiesByName] objectForKey:entityName];
 
         if(entity == nil) {
+            for(NSEntityDescription *candidate in [[model entitiesByName] allValues]) {
+                NSString *renaming=[candidate renamingIdentifier];
+
+                if(renaming!=nil && ![renaming isEqualToString:[candidate name]] && [renaming isEqualToString:entityName]) {
+                    entity=candidate;
+                    break;
+                }
+            }
+        }
+
+        if(entity == nil) {
             sqlite3_stmt *del=F23Prepare(_database, "DELETE FROM Z_OBJECT WHERE Z_ENTITY=? AND Z_REFERENCE=?");
 
             if(del != NULL) {
@@ -386,11 +399,42 @@ static NSDictionary *F23HashesForConfiguration(NSManagedObjectModel *model, NSSt
             NSString *name=[property name];
             id value=[values objectForKey:name];
 
+            if(value == nil) {
+                NSString *renaming=[property renamingIdentifier];
+
+                if(renaming!=nil && ![renaming isEqualToString:name])
+                    value=[values objectForKey:renaming];
+            }
+
             if(value == nil && [property isKindOfClass:[NSAttributeDescription class]])
                 value=[(NSAttributeDescription *)property defaultValue];
+
+            if(value == nil && [property isKindOfClass:[NSAttributeDescription class]] && ![property isOptional]) {
+                if(error != NULL && *error==nil) {
+                    NSDictionary *underlyingInfo=[NSDictionary dictionaryWithObjectsAndKeys:
+                        [entity name],@"entity",
+                        name,@"attribute",
+                        @"Validation error missing attribute values on mandatory destination attribute",@"reason",nil];
+                    NSError *underlying=[NSError errorWithDomain:NSCocoaErrorDomain code:NSMigrationError userInfo:underlyingInfo];
+                    NSURL *storeURL=[self URL]!=nil?[self URL]:[NSURL URLWithString:@""];
+                    NSDictionary *userInfo=[NSDictionary dictionaryWithObjectsAndKeys:
+                        underlying,NSUnderlyingErrorKey,
+                        storeURL,@"destinationURL",
+                        storeURL,@"sourceURL",
+                        @"Cannot migrate store in-place: Validation error missing attribute values on mandatory destination attribute",@"reason",nil];
+
+                    *error=[NSError errorWithDomain:NSCocoaErrorDomain code:NSMigrationError userInfo:userInfo];
+                }
+                ok=NO;
+                break;
+            }
+
             if(value != nil)
                 [migrated setObject:value forKey:name];
         }
+
+        if(!ok)
+            break;
 
         NSData *newData=[NSPropertyListSerialization dataWithPropertyList:migrated format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
         sqlite3_stmt *write=F23Prepare(_database, "UPDATE Z_OBJECT SET Z_DATA=? WHERE Z_ENTITY=? AND Z_REFERENCE=?");
@@ -443,20 +487,56 @@ static NSDictionary *F23HashesForConfiguration(NSManagedObjectModel *model, NSSt
     NSDictionary *metadata=[self metadata];
 
     if(![model isConfiguration:[self configurationName] compatibleWithStoreMetadata:metadata]) {
-        BOOL migrate=[[[self options] objectForKey:NSMigratePersistentStoresAutomaticallyOption] boolValue]
-            && [[[self options] objectForKey:NSInferMappingModelAutomaticallyOption] boolValue];
+        BOOL ignoreVersioning=[[[self options] objectForKey:NSIgnorePersistentStoreVersioningOption] boolValue];
+        BOOL migrateOpt=[[[self options] objectForKey:NSMigratePersistentStoresAutomaticallyOption] boolValue];
+        BOOL inferOpt=[[[self options] objectForKey:NSInferMappingModelAutomaticallyOption] boolValue];
 
-        if(!migrate || ![self _migrateToModel:model]) {
+        if(ignoreVersioning) {
+            /* host opens the store and continues updating metadata hashes */
+        }
+        else if(!migrateOpt) {
             sqlite3_finalize(statement);
 
             if(error != NULL) {
-                NSDictionary *userInfo=[NSDictionary dictionaryWithObject:@"The model used to open the store is incompatible with the one used to create the store" forKey:NSLocalizedDescriptionKey];
+                NSDictionary *userInfo=[NSDictionary dictionaryWithObjectsAndKeys:
+                    metadata,@"metadata",
+                    @"The model used to open the store is incompatible with the one used to create the store",@"reason",nil];
 
                 *error=[NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreIncompatibleVersionHashError userInfo:userInfo];
             }
             return NO;
         }
-        metadata=[self metadata];
+        else if(!inferOpt) {
+            sqlite3_finalize(statement);
+
+            if(error != NULL) {
+                NSDictionary *userInfo=[NSDictionary dictionaryWithObjectsAndKeys:
+                    model,@"destinationModel",
+                    @"Can't find mapping model for migration",@"reason",nil];
+
+                *error=[NSError errorWithDomain:NSCocoaErrorDomain code:NSMigrationMissingMappingModelError userInfo:userInfo];
+            }
+            return NO;
+        }
+        else {
+            NSError *migrationError=nil;
+
+            if(![self _migrateToModel:model error:&migrationError]) {
+                sqlite3_finalize(statement);
+
+                if(error != NULL) {
+                    if(migrationError!=nil)
+                        *error=migrationError;
+                    else {
+                        NSDictionary *userInfo=[NSDictionary dictionaryWithObject:@"Cannot migrate store in-place" forKey:@"reason"];
+
+                        *error=[NSError errorWithDomain:NSCocoaErrorDomain code:NSMigrationError userInfo:userInfo];
+                    }
+                }
+                return NO;
+            }
+            metadata=[self metadata];
+        }
     }
 
     if([metadata objectForKey:NSStoreModelVersionHashesKey] == nil) {

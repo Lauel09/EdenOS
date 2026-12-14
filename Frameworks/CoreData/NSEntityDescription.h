@@ -12,6 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @interface NSEntityDescription : NSObject {
     NSString *_className;
     NSString *_name;
+    NSString *_renamingIdentifier;
     NSManagedObjectModel *_model;
     NSMutableDictionary *_properties;
     NSMutableDictionary *_subentities;
@@ -40,6 +41,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSData *)versionHash;
 - (NSString *)versionHashModifier;
 
+- (NSString *)renamingIdentifier;
+- (void)setRenamingIdentifier:(NSString *)value;
 - (void)setName:(NSString *)value;
 - (void)setAbstract:(BOOL)value;
 - (void)setManagedObjectClassName:(NSString *)value;

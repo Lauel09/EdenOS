@@ -446,6 +446,26 @@ static Class F27AttributeValueClass(NSAttributeType type) {
    }
 }
 
+-(NSDictionary *)_staleSnapshotIfMaterialized {
+   if(_committedValues==nil)
+    return nil;
+   NSMutableDictionary *snapshot=[NSMutableDictionary dictionaryWithDictionary:_committedValues];
+   [snapshot addEntriesFromDictionary:_changedValues];
+   return snapshot;
+}
+
+-(void)_restoreStaleSnapshot:(NSDictionary *)snapshot {
+   [_committedValues release];
+   _committedValues=[snapshot mutableCopy];
+   [_changedValues removeAllObjects];
+}
+
+-(void)_reloadCommittedValues {
+   [_committedValues release];
+   _committedValues=nil;
+   (void)[self committedValuesForKeys:nil];
+}
+
 -(void)_rollbackChanges {
    [_changedValues removeAllObjects];
 }

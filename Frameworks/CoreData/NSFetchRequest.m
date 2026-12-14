@@ -11,6 +11,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreData/NSEntityDescription.h>
 #import <Foundation/NSRaise.h>
 
+extern NSString *const NSObjectInaccessibleException;
+
 @implementation NSFetchRequest
 
 -init {
@@ -35,21 +37,54 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSUnimplementedMethod();
 }
 
+-initWithEntityName:(NSString *)entityName {
+   if((self=[self init]) != nil) {
+    _entityName=[entityName copy];
+   }
+   return self;
+}
+
+-(NSString *)entityName {
+   return _entity != nil ? [_entity name] : _entityName;
+}
+
+-(void)setEntityName:(NSString *)value {
+   value=[value copy];
+   [_entityName release];
+   _entityName=value;
+   [_entity release];
+   _entity=nil;
+}
+
+-(NSEntityDescription *)_entityOrNil {
+   return _entity;
+}
+
+-(void)_setResolvedEntity:(NSEntityDescription *)entity {
+   [entity retain];
+   [_entity release];
+   _entity=entity;
+   if(_entityName==nil)
+    _entityName=[[entity name] copy];
+}
+
 -copyWithZone:(NSZone *)zone {
    NSFetchRequest *result=NSCopyObject(self,0,zone);
    
    result->_entity=[_entity retain];
+   result->_entityName=[_entityName copy];
    result->_predicate=[_predicate copy];
    result->_sortDescriptors=[_sortDescriptors copy];
    result->_affectedStores=[_affectedStores copy];
    result->_propertiesToFetch=[_propertiesToFetch copy];
    result->_relationshipKeyPathsForPrefetching=[_relationshipKeyPathsForPrefetching copy];
-
+   
    return result;
 }
 
 -(void)dealloc {
    [_entity release];
+   [_entityName release];
    [_predicate release];
    [_sortDescriptors release];
    [_affectedStores release];
@@ -63,6 +98,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSEntityDescription *)entity {
+   if(_entity==nil && _entityName!=nil)
+    [NSException raise:NSObjectInaccessibleException format:@"This fetch request (%p) was created with a string name (%@), and cannot respond to -entity until used by an NSManagedObjectContext", self, _entityName];
    return _entity;
 }
 
