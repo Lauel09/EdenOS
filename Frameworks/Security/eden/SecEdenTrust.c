@@ -109,7 +109,8 @@ CFDataRef SecCertificateCopySubjectSequence(SecCertificateRef cert) {
 }
 
 OSStatus SecCertificateCopyCommonName(SecCertificateRef cert, CFStringRef *cn) {
-    if (!cert || !cn) return ERR_PARAM;
+    if (!cert) return ERR_PARAM;
+    if (!cn) return 0;
     if (!cert->cn) { *cn = NULL; return ERR_NOT_FOUND; }
     *cn = CFStringCreateWithCString(kCFAllocatorDefault, cert->cn, kCFStringEncodingUTF8);
     return *cn ? 0 : ERR_PARAM;
@@ -202,17 +203,25 @@ static CFArrayRef policies_array_from(CFTypeRef policies) {
 }
 
 OSStatus SecTrustCreateWithCertificates(CFTypeRef certificates, CFTypeRef policies, SecTrustRef *trust) {
-    if (!certificates || !trust) return ERR_PARAM;
+    if (!certificates) return ERR_PARAM;
+    CFArrayRef certInputs = certs_array_from(certificates);
+    if (!certInputs || CFArrayGetCount(certInputs) == 0) {
+        if (certInputs) CFRelease(certInputs);
+        return ERR_PARAM;
+    }
+    if (!trust) {
+        CFRelease(certInputs);
+        return 0;
+    }
     ensure_types();
     SecTrustRef t = (SecTrustRef)_CFRuntimeCreateInstance(kCFAllocatorDefault, trustTypeID, sizeof(struct __SecTrust) - sizeof(SecRuntimeBase), NULL);
-    if (!t) return ERR_PARAM;
-    t->magic = SEC_MAGIC_TRUST;
-    t->certs = certs_array_from(certificates);
-    t->policies = policies_array_from(policies);
-    if (!t->certs || CFArrayGetCount(t->certs) == 0) {
-        CFRelease(t);
-        return ERR_CREATE_CHAIN;
+    if (!t) {
+        CFRelease(certInputs);
+        return ERR_PARAM;
     }
+    t->magic = SEC_MAGIC_TRUST;
+    t->certs = certInputs;
+    t->policies = policies_array_from(policies);
     *trust = t;
     return 0;
 }
@@ -463,10 +472,7 @@ static void evaluate_trust(SecTrustRef t) {
 
 Boolean SecTrustEvaluateWithError(SecTrustRef trust, CFErrorRef *error) {
     if (error) *error = NULL;
-    if (!trust) {
-        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
-        return false;
-    }
+    if (!trust) return false;
     evaluate_trust(trust);
     if (trust->evalStatus == 0 && trust->evalResult == 4) return true;
     if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, trust->evalStatus, NULL);
@@ -474,7 +480,10 @@ Boolean SecTrustEvaluateWithError(SecTrustRef trust, CFErrorRef *error) {
 }
 
 OSStatus SecTrustEvaluate(SecTrustRef trust, SecTrustResultType *result) {
-    if (!trust) return ERR_PARAM;
+    if (!trust) {
+        if (result) *result = (SecTrustResultType)0;
+        return ERR_PARAM;
+    }
     evaluate_trust(trust);
     if (result) *result = (SecTrustResultType)trust->evalResult;
     return 0;

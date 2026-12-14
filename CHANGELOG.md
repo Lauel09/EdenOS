@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — B24 gate PASS: Security core slice + TLS trust (106-line host-golden probe: SecRandomCopyBytes, SecCertificate, SecPolicy SSL/BasicX509, SecTrust create/anchor/evaluate/result, SecItem generic-password CRUD, SecCode/SecStaticCode/SecRequirement, error strings, bad-arg codes; 0 diffs cold boot; cert.pem trust proven; Eden return-code fixes in SecEdenTrust.c/SecEdenCode.c; FREEDOM: no signing enforcement, allowed answers)
+
 ## 2026-12-14 — C48 gate PASS: CORPUS-CLI-100 (100 unmodified macOS arm64 CLI binaries, 139 deterministic cases LC_ALL=C, guest output matches the committed host golden case by case: SUMMARY pass=139 diff=0 missing=0 total=139; guest harness guest-run/extract/reqgen/guest-compare added; warmvm agent now resets SIGPIPE/SIGHUP in the exec child so pipelines such as yes|head behave)
 
 ## 2026-12-14 — C50 gate PASS: libsystem_info + libsystem_pthread parity (host arm64 .tbd: 0 missing in both; host-golden probe 98 lines, guest PASS on BULKTEST+BULKTEST2 05:48/05:49 warm; 1 variant: guest-only EDEN-UNIMPL diagnostic for pthread_jit_write_protect_np, behaviour matches, FREEDOM no-op)

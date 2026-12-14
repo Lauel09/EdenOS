@@ -1,0 +1,106 @@
+B24-probe start
+random.ok=0 nonzero=1
+random.zero=0
+random.zero.nullptr=0
+random.nullbytes=-4300
+random.nullref=0
+random.badref=0
+cert.leaf=1
+cert.cn.st=0 cn=b16.example.test
+cert.cn.nullcert=-50 cnnonnull=1
+cert.cn.nullnull=-50
+cert.cn.valid.nullout=0
+cert.create.nulldata=0
+cert.create.junk=0
+cert.create.empty=0
+cert.copydata.null=0
+cert.summary.null=0
+cert.summary=b16.example.test
+cert.serial.len=20
+cert.emails.nullout=-50
+cert.emails.nullcert=-50
+policy.ssl.host.nonnull=1 typeid=1
+policy.ssl.props.count=2 oid=1.2.840.113635.100.1.3 name=example.com
+policy.ssl.nullhost.nonnull=1
+policy.sslnull.props.count=1
+policy.ssl.false.nonnull=1
+policy.ssl.empty.nonnull=1
+policy.basic.nonnull=1
+policy.basic.props.count=1 oid=1.2.840.113635.100.1.2 namenonnull=0
+trust.eval.null=-50 res=0
+trust.evalwitherr.null.ok=0 errnonnull=0
+trust.count.null=0
+trust.atindex.null=0
+trust.create.valid=0 tnonnull=1
+trust.create.valid.nullout=0
+trust.create.emptyarray=-50 tnonnull=0
+trust.create.string.nullout=-50
+trust.getresult.nullres=-50
+trust.eval.nullresult.status=0
+pem.blocks=128 parsedgt0=1
+pem.first.nonnull=1
+pem.first.cn.st=0 cn=Autoridad de Certificacion Firmaprofesional CIF A62634068
+pem.first.serial.len=8
+pemtrust.create=0
+pemtrust.setanchors=0
+pemtrust.only=0
+pemtrust.count=1
+pemtrust.ok=0
+pemtrust.result=0
+pemtrust.errcode=-26276
+pemanchor.create=0
+pemanchor.setanchors=0
+pemanchor.only=0
+pemanchor.count=1
+pemanchor.ok=0
+pemanchor.result=0
+pemanchor.errcode=-26276
+trust.good.create=0
+trust.good.setanchors=0
+trust.good.only=0
+trust.good.count=1
+trust.good.ok=0
+trust.good.result=0
+trust.good.errcode=-26276
+trust.good.legacy.status=0 result=0
+trust.wrong.create=0
+trust.wrong.setanchors=0
+trust.wrong.only=0
+trust.wrong.count=1
+trust.wrong.ok=0
+trust.wrong.result=0
+trust.wrong.errcode=-26276
+item.add=-50
+item.copy=-50 data=(none)
+item.dup=-50
+item.update=-50
+item.copy2=-50 data=(none)
+item.delete=-50
+item.delete2=-50
+item.copy.deleted=-50 out=0
+item.nullcopy=-50
+item.nulladd=-50
+item.nulldelete=-50
+item.nullupdate=-50
+item.empty.copy=-50 out=0
+item.empty.delete=-50
+code.typeids=111
+code.self=0
+code.self.nullout=-67069
+code.null.copyStatic=-67071
+code.null.check=-67071
+static.null.check=-67071
+code.null.copyPath=-67071
+static.nullpath=-4960
+static.self.nullout=-67069
+static.missing=-67068
+code.self.valid=0
+code.static=0
+code.path.nullout=-67069
+code.static.valid=0
+code.req.self.create=0 match=0
+errmsg.0=No error.
+errmsg.-50=One or more parameters passed to a function were not valid.
+errmsg.-25300=The specified item could not be found in the keychain.
+errmsg.-999999=OSStatus -999999
+B24-probe done
