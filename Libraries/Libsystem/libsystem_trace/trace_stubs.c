@@ -3,6 +3,10 @@
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stdint.h>
+#include <unistd.h>
+#include <mach/mach_time.h>
+#include <sys/uio.h>
 
 void
 RTBinIndexForType(void)
@@ -178,10 +182,11 @@ _os_activity_stream_entry_encode(void)
     EDEN_UNIMPL_LOG("libsystem_trace", _os_activity_stream_entry_encode);
 }
 
-void
+/* Host probe: prefsdir paths are returned as static strings. */
+char *
 _os_trace_app_cryptex_sysprefsdir_path(void)
 {
-    EDEN_UNIMPL_LOG("libsystem_trace", _os_trace_app_cryptex_sysprefsdir_path);
+    return "/System/Cryptexes/App/System/Library/Preferences/Logging";
 }
 
 long
@@ -210,10 +215,24 @@ _os_trace_fdscandir_b(void)
     EDEN_UNIMPL_LOG("libsystem_trace", _os_trace_fdscandir_b);
 }
 
-void
+const void *
 _os_trace_get_boot_uuid(void)
 {
-    EDEN_UNIMPL_LOG("libsystem_trace", _os_trace_get_boot_uuid);
+    /* Host probe: returns a pointer to 16 stable boot-uuid bytes.  The
+     * guest has no host uuid source; seed once from time/pid. */
+    static unsigned char uuid[16];
+    static int ready;
+    if (!ready) {
+        uint64_t x = mach_absolute_time()
+            ^ ((uint64_t)(uintptr_t)&uuid)
+            ^ ((uint64_t)getpid() << 32);
+        for (int i = 0; i < 16; i++) {
+            x = x * 6364136223846793005ULL + 1442695040888963407ULL;
+            uuid[i] = (unsigned char)(x >> 56);
+        }
+        ready = 1;
+    }
+    return uuid;
 }
 
 void
@@ -234,22 +253,23 @@ _os_trace_getxattr_at(void)
     EDEN_UNIMPL_LOG("libsystem_trace", _os_trace_getxattr_at);
 }
 
-void
+char *
 _os_trace_intprefsdir_path(void)
 {
-    EDEN_UNIMPL_LOG("libsystem_trace", _os_trace_intprefsdir_path);
+    return "/AppleInternal/Library/Preferences/Logging";
 }
 
-void
+/* Host probe: both report lazy init completed. */
+long
 _os_trace_lazy_init_completed_4libxpc(void)
 {
-    EDEN_UNIMPL_LOG("libsystem_trace", _os_trace_lazy_init_completed_4libxpc);
+    return 1;
 }
 
-void
+long
 _os_trace_lazy_init_completed_4swift(void)
 {
-    EDEN_UNIMPL_LOG("libsystem_trace", _os_trace_lazy_init_completed_4swift);
+    return 1;
 }
 
 void
@@ -291,30 +311,31 @@ _os_trace_mmap_offset(void)
     EDEN_UNIMPL_LOG("libsystem_trace", _os_trace_mmap_offset);
 }
 
+/* Host probe: true iff arg has bit 0 or bit 8 (single-bit truth table
+ * bits 0..20, plus the values 0, 257, 511, 513, 1024, -1, -2). */
 long
-_os_trace_mode_match_4tests(void)
+_os_trace_mode_match_4tests(long mode)
 {
-    EDEN_UNIMPL_LOG("libsystem_trace", _os_trace_mode_match_4tests);
-    return 0;
+    return (mode & 0x101L) != 0;
 }
 
-void
+char *
 _os_trace_os_cryptex_sysprefsdir_path(void)
 {
-    EDEN_UNIMPL_LOG("libsystem_trace", _os_trace_os_cryptex_sysprefsdir_path);
+    return "/System/Cryptexes/OS/System/Library/Preferences/Logging";
 }
 
+/* Host probe: 0. */
 long
 _os_trace_prefs_latest_version_4tests(void)
 {
-    EDEN_UNIMPL_LOG("libsystem_trace", _os_trace_prefs_latest_version_4tests);
     return 0;
 }
 
-void
+char *
 _os_trace_prefsdir_path(void)
 {
-    EDEN_UNIMPL_LOG("libsystem_trace", _os_trace_prefsdir_path);
+    return "/Library/Preferences/Logging";
 }
 
 void
@@ -347,10 +368,10 @@ _os_trace_strdup(const char *s)
     return s ? strdup(s) : NULL;
 }
 
-void
+char *
 _os_trace_sysprefsdir_path(void)
 {
-    EDEN_UNIMPL_LOG("libsystem_trace", _os_trace_sysprefsdir_path);
+    return "/System/Library/Preferences/Logging";
 }
 
 void
@@ -365,10 +386,11 @@ _os_trace_with_buffer(void)
     EDEN_UNIMPL_LOG("libsystem_trace", _os_trace_with_buffer);
 }
 
-void
-_os_trace_writev(void)
+/* Host probe: plain writev(2). */
+long
+_os_trace_writev(int fd, const struct iovec *iov, int n)
 {
-    EDEN_UNIMPL_LOG("libsystem_trace", _os_trace_writev);
+    return (long)writev(fd, iov, n);
 }
 
 long

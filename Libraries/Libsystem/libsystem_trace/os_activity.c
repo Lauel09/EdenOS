@@ -22,7 +22,6 @@ static pthread_once_t activity_class_once = PTHREAD_ONCE_INIT;
 static Class activity_class = Nil;
 static uint64_t next_aid;
 static _Thread_local struct os_activity_s *tls_current;
-static _Thread_local struct os_activity_s *tls_start_stack;
 
 static void
 activity_class_init(void)
@@ -98,8 +97,11 @@ os_activity_scope_enter(os_activity_t activity, os_activity_scope_state_t state)
     struct os_activity_s *a = resolve(activity);
     if (!state)
         return;
+    /* Host probe: state keeps the entered aid and the previous current;
+     * leave restores the previous current only when the entered activity
+     * is still current (out-of-order leave is a no-op). */
     state->opaque[0] = a ? a->aid : 0;
-    state->opaque[1] = (uint64_t)tls_current;
+    state->opaque[1] = (uint64_t)(uintptr_t)tls_current;
     tls_current = a;
 }
 
@@ -108,9 +110,12 @@ os_activity_scope_leave(os_activity_scope_state_t state)
 {
     if (!state)
         return;
-    tls_current = (struct os_activity_s *)state->opaque[1];
-    state->opaque[0] = 0;
-    state->opaque[1] = 0;
+    uint64_t cur_aid = tls_current ? tls_current->aid : 0;
+    if (cur_aid == state->opaque[0]) {
+        tls_current = (struct os_activity_s *)(uintptr_t)state->opaque[1];
+        state->opaque[0] = 0;
+        state->opaque[1] = 0;
+    }
 }
 
 void
@@ -154,25 +159,19 @@ _os_activity_initiate_f(void *dso, const char *description,
 os_activity_t
 _os_activity_start(void *dso, const char *description, os_activity_flag_t flags)
 {
-    os_activity_t activity = _os_activity_create(dso, description,
-        OS_ACTIVITY_CURRENT, flags);
-    struct os_activity_s *a = resolve(activity);
-    a->parent = tls_start_stack;
-    tls_start_stack = a;
-    tls_current = a;
-    return activity;
+    (void)dso;
+    (void)description;
+    (void)flags;
+    /* Host probe: returns NULL and leaves the current activity unchanged,
+     * both outside and inside a scope. */
+    return NULL;
 }
 
 void
 os_activity_end(os_activity_t activity)
 {
-    struct os_activity_s *a = resolve(activity);
-    if (!a)
-        return;
-    if (tls_start_stack == a)
-        tls_start_stack = a->parent;
-    if (tls_current == a)
-        tls_current = a->parent;
+    (void)activity;
+    /* Host probe: does not change a scope-entered current activity. */
 }
 
 unsigned int

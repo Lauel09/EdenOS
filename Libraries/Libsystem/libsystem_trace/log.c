@@ -52,6 +52,7 @@
  * syslog_os_log). */
 extern void ravyn_syslog_legacy(int, const char*, ...) __asm__("_syslog");
 #include <mach/mach_time.h>
+#include <mach-o/loader.h>
 #include <objc/runtime.h>
 #include <objc/message.h>
 #include <strings.h>
@@ -163,8 +164,11 @@ os_log_shim_enabled(os_log_t log, os_log_type_t type)
 
 bool os_log_type_enabled(os_log_t log, os_log_type_t type)
 {
-    (void)log;
-    /* Host probe: DEBUG is off by default, every other level is on. */
+    /* Host probe: NULL, OS_LOG_DISABLED and OS_LOG_NULL enable nothing;
+     * otherwise DEBUG is off by default, every other level is on. */
+    if (!log || log == (os_log_t)&_os_log_disabled ||
+        log == (os_log_t)&_os_log_null)
+        return false;
     return type != OS_LOG_TYPE_DEBUG;
 }
 
@@ -1157,17 +1161,23 @@ void* _os_log_preferences_copy_cache(void) { _os_log_stub_null("_os_log_preferen
 void* _os_log_preferences_load(void) { _os_log_stub_null("_os_log_preferences_load"); return NULL; }
 void* _os_log_preferences_load_sysprefs(void) { _os_log_stub_null("_os_log_preferences_load_sysprefs"); return NULL; }
 void* _os_log_preferences_merge(void) { _os_log_stub_null("_os_log_preferences_merge"); return NULL; }
+/* INFO_NEEDED: host returns 239 for every log (default/custom/disabled/
+ * other) while its log store is unreachable; semantics unknown. */
 os_log_type_t os_log_get_type(os_log_t log) { (void)log; _os_log_stub_null("os_log_get_type"); return OS_LOG_TYPE_DEFAULT; }
+/* INFO_NEEDED: host traps under (), (log) and variadic-copy-message guesses. */
 bool os_log_compare_enablement(void) { _os_log_stub_null("os_log_compare_enablement"); return false; }
 char* os_log_copy_decorated_message(void) { _os_log_stub_null("os_log_copy_decorated_message"); return NULL; }
 char* os_log_copy_message_string(void) { _os_log_stub_null("os_log_copy_message_string"); return NULL; }
+/* INFO_NEEDED: host crashes inside both counters under the () ABI today. */
 unsigned long long os_log_errors_count(void) { _os_log_stub_null("os_log_errors_count"); return 0; }
 unsigned long long os_log_faults_count(void) { _os_log_stub_null("os_log_faults_count"); return 0; }
 void os_log_fault_default_callback(void) { _os_log_stub_null("os_log_fault_default_callback"); }
 void os_log_fmt_compose(void) { _os_log_stub_null("os_log_fmt_compose"); }
 void os_log_fmt_convert_trace(void) { _os_log_stub_null("os_log_fmt_convert_trace"); }
 void os_log_fmt_extract_pubdata(void) { _os_log_stub_null("os_log_fmt_extract_pubdata"); }
-void* os_log_fmt_get_plugin(void) { _os_log_stub_null("os_log_fmt_get_plugin"); return NULL; }
+/* Host probe: returns NULL for every probed plugin name ("", x, log,
+ * os_log, trace, fmt, default, os, system). */
+void* os_log_fmt_get_plugin(const char* name) { (void)name; return NULL; }
 void os_log_pack_compose(void) { _os_log_stub_null("os_log_pack_compose"); }
 void os_log_pack_send_and_compose(void) { _os_log_stub_null("os_log_pack_send_and_compose"); }
 void os_log_set_client_type(void) { _os_log_stub_null("os_log_set_client_type"); }
@@ -1253,18 +1263,61 @@ os_log_backtrace_get_length(void *bt)
     return bt ? ((struct eden_bt *)bt)->len : 0;
 }
 
+/* Host probe: one "<image-uuid> +0x<offset>\n" line per frame; a pc in no
+ * image prints the zero uuid and +0x0. */
+static void
+bt_format_frame(char *out, size_t outsz, void *pc)
+{
+    Dl_info info;
+    const char *uuid = "00000000-0000-0000-0000-000000000000";
+    char uuidbuf[37];
+    unsigned long long off = 0;
+
+    if (dladdr(pc, &info) && info.dli_fbase) {
+        const struct mach_header_64 *mh = info.dli_fbase;
+        const uint8_t *p = (const uint8_t *)(mh + 1);
+        off = (unsigned long long)((uintptr_t)pc -
+            (uintptr_t)info.dli_fbase);
+        for (uint32_t i = 0; i < mh->ncmds; i++) {
+            const struct load_command *lc =
+                (const struct load_command *)p;
+            if (!lc->cmdsize)
+                break;
+            if (lc->cmd == LC_UUID) {
+                const struct uuid_command *u =
+                    (const struct uuid_command *)lc;
+                snprintf(uuidbuf, sizeof(uuidbuf),
+                    "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-"
+                    "%02x%02x%02x%02x%02x%02x",
+                    u->uuid[0], u->uuid[1], u->uuid[2], u->uuid[3],
+                    u->uuid[4], u->uuid[5], u->uuid[6], u->uuid[7],
+                    u->uuid[8], u->uuid[9], u->uuid[10], u->uuid[11],
+                    u->uuid[12], u->uuid[13], u->uuid[14], u->uuid[15]);
+                uuid = uuidbuf;
+                break;
+            }
+            p += lc->cmdsize;
+        }
+    }
+    snprintf(out, outsz, "%s +0x%llx\n", uuid, off);
+}
+
 char *
 os_log_backtrace_copy_description(void *bt)
 {
     struct eden_bt *b = bt;
     if (!b)
         return NULL;
-    char *out = malloc(b->len * 24 + 1);
+    char *out = malloc(b->len * 48 + 64);
     if (!out)
         return NULL;
+    size_t used = 0;
     out[0] = '\0';
-    for (unsigned long i = 0; i < b->len; i++)
-        snprintf(out + i * 24, 24, "%p\n", b->frames[i]);
+    for (unsigned long i = 0; i < b->len; i++) {
+        bt_format_frame(out + used, b->len * 48 + 64 - used,
+            b->frames[i]);
+        used += strlen(out + used);
+    }
     return out;
 }
 

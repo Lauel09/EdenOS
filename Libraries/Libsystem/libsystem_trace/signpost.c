@@ -37,15 +37,42 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
+#include <pthread.h>
 
-static uint64_t signpost_next_id;
+extern struct os_log_s _os_log_disabled;
+
+/* Host (SDK os/signpost.h): ids are unique within the scope of the log
+ * handle; a disabled log yields OS_SIGNPOST_ID_NULL.  Per-log counter
+ * starting at 1 (host probe); the handle table is a guest-side registry. */
+struct signpost_id_counter {
+    os_log_t log;
+    uint64_t next;
+};
+static struct signpost_id_counter signpost_counters[64];
+static pthread_mutex_t signpost_id_lock = PTHREAD_MUTEX_INITIALIZER;
 
 os_signpost_id_t
 os_signpost_id_generate(os_log_t log)
 {
-    (void)log;
-    /* Host: a per-process counter starting at 1. */
-    return __atomic_add_fetch(&signpost_next_id, 1, __ATOMIC_RELAXED);
+    if (!log || log == (os_log_t)&_os_log_disabled)
+        return 0;
+    pthread_mutex_lock(&signpost_id_lock);
+    struct signpost_id_counter *slot = &signpost_counters[0];
+    for (unsigned i = 0; i < 64; i++) {
+        if (!signpost_counters[i].log) {
+            slot = &signpost_counters[i];
+            break;
+        }
+        if (signpost_counters[i].log == log) {
+            slot = &signpost_counters[i];
+            break;
+        }
+    }
+    if (slot->log != log)
+        slot->log = log;
+    uint64_t id = ++slot->next;
+    pthread_mutex_unlock(&signpost_id_lock);
+    return id;
 }
 
 static uint64_t
@@ -60,18 +87,20 @@ signpost_mix(uint64_t x)
 os_signpost_id_t
 os_signpost_id_make_with_pointer(os_log_t log, const void *ptr)
 {
-    /* Host: stable for a given (log, pointer) pair, distinct for distinct
-     * pointers, never zero.  The exact hash is private; the probe compares
-     * these properties, not the value (VARIANT). */
-    uint64_t h = signpost_mix((uint64_t)(uintptr_t)ptr
-        ^ signpost_mix((uint64_t)(uintptr_t)log));
+    /* Host probe: stable per pointer, distinct for distinct pointers, and
+     * identical across log handles for the same pointer.  The exact hash
+     * is private; the probe compares these properties, not the value. */
+    (void)log;
+    uint64_t h = signpost_mix((uint64_t)(uintptr_t)ptr);
     return h ? h : 1;
 }
 
 bool
 os_signpost_enabled(os_log_t log)
 {
-    (void)log;
+    /* Host probe: NULL and OS_LOG_DISABLED are disabled. */
+    if (!log || log == (os_log_t)&_os_log_disabled)
+        return false;
     return true;
 }
 

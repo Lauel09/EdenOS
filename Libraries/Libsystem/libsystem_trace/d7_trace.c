@@ -45,11 +45,11 @@ _os_trace_set_diagnostic_flags(unsigned int flags)
 	(void)flags;
 }
 
-int
-_os_trace_write(void)
+long
+_os_trace_write(int fd, const void *buf, unsigned long n)
 {
-	/* Host probe: no trace buffer is connected in-process; -1. */
-	return -1;
+	/* Host probe: plain write(2) (writes to fd, returns count, -1 on EBADF). */
+	return (long)write(fd, buf, n);
 }
 
 void *

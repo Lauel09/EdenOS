@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C67 gate PASS: libsystem_trace/os_log breadth 2 (warm PASS r1 09:10, 32/32 golden lines, 195/195 tbd exports)
+
 ## 2026-12-14 — F20 gate PASS: offscreen CG/ImageIO/CoreText breadth 3 (warm PASS r12 08:59, 20/20 probes; BMP/TGA/PBM/GIF byte-exact vs host)
 
 ## 2026-12-14 — B29 gate PASS: SecKey crypto-operations breadth (warm+cold PASS 08:59, host-differential probe; FREEDOM: no enforcement)
