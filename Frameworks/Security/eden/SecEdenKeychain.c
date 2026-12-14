@@ -1387,25 +1387,6 @@ OSStatus SecItemDelete(CFDictionaryRef query) {
     return rc == 0 ? 0 : -36;
 }
 
-OSStatus SecItemImport(CFDataRef data, CFStringRef fileNameOrExtension, uint32_t *inputFormat, uint32_t *itemType, uint32_t flags, const void *keyParams, void *importKeychain, CFArrayRef *outItems) {
-    (void)fileNameOrExtension; (void)itemType; (void)flags; (void)importKeychain;
-    if (outItems) *outItems = NULL;
-    if (!data) return ERR_PARAM;
-    uint32_t fmt = inputFormat ? *inputFormat : 0;
-    if (fmt == 0) return ERR_UNKNOWN_FORMAT;
-    if (fmt != 12) return ERR_UNSUPPORTED_FORMAT;
-    if (!keyParams) return ERR_PASSPHRASE_REQUIRED;
-    sec_unimpl_once("SecItemImport PKCS12 decrypt");
-    return ERR_UNIMPL;
-}
-
-OSStatus SecItemExport(CFTypeRef query, CFDataRef *data, uint32_t a3, void *a4) {
-    (void)query; (void)a3; (void)a4;
-    if (data) *data = NULL;
-    sec_unimpl_once("SecItemExport");
-    return ERR_UNIMPL;
-}
-
 SecIdentityRef SecIdentityCopyPreferred(CFStringRef name, CFArrayRef keyUsage, CFArrayRef validIssuers) {
     (void)name; (void)keyUsage; (void)validIssuers;
     return NULL;

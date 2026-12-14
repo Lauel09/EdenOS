@@ -37,6 +37,8 @@ typedef struct cssm_x509_algorithm_identifier CSSM_X509_ALGORITHM_IDENTIFIER;
 typedef struct cssm_tp_apple_evidence_info CSSM_TP_APPLE_EVIDENCE_INFO;
 typedef struct cssm_tp_verify_context_result *CSSM_TP_VERIFY_CONTEXT_RESULT_PTR;
 typedef int32_t CSSM_ACL_AUTHORIZATION_TAG;
+typedef uint32_t uint32;
+typedef struct cssm_acl_keychain_prompt_selector { uint16_t version; uint16_t flags; } CSSM_ACL_KEYCHAIN_PROMPT_SELECTOR;
 typedef struct OpaquePolicySearchRef *SecPolicySearchRef;
 enum {
     CSSM_CERT_X_509v3 = 0x03,
@@ -44,6 +46,88 @@ enum {
     CSSM_TP_ACTION_FETCH_CERT_FROM_NET = 0x00000004
 };
 #endif
+
+/* SecAsn1 (macOS declares these in SecAsn1Types.h / SecAsn1Coder.h). */
+typedef CSSM_DATA SecAsn1Item, SecAsn1Oid;
+typedef struct { SecAsn1Oid algorithm; SecAsn1Item parameters; } SecAsn1AlgId;
+typedef struct { SecAsn1AlgId algorithm; SecAsn1Item subjectPublicKey; } SecAsn1PubKeyInfo;
+typedef struct SecAsn1Template_struct {
+    uint32_t kind;
+    uint32_t offset;
+    const void *sub;
+    uint32_t size;
+} SecAsn1Template;
+#define SEC_ASN1_TAG_MASK 0xff
+#define SEC_ASN1_TAGNUM_MASK 0x1f
+#define SEC_ASN1_BOOLEAN 0x01
+#define SEC_ASN1_INTEGER 0x02
+#define SEC_ASN1_BIT_STRING 0x03
+#define SEC_ASN1_OCTET_STRING 0x04
+#define SEC_ASN1_NULL 0x05
+#define SEC_ASN1_OBJECT_ID 0x06
+#define SEC_ASN1_OBJECT_DESCRIPTOR 0x07
+#define SEC_ASN1_REAL 0x09
+#define SEC_ASN1_ENUMERATED 0x0a
+#define SEC_ASN1_EMBEDDED_PDV 0x0b
+#define SEC_ASN1_UTF8_STRING 0x0c
+#define SEC_ASN1_SEQUENCE 0x10
+#define SEC_ASN1_SET 0x11
+#define SEC_ASN1_NUMERIC_STRING 0x12
+#define SEC_ASN1_PRINTABLE_STRING 0x13
+#define SEC_ASN1_T61_STRING 0x14
+#define SEC_ASN1_VIDEOTEX_STRING 0x15
+#define SEC_ASN1_IA5_STRING 0x16
+#define SEC_ASN1_UTC_TIME 0x17
+#define SEC_ASN1_GENERALIZED_TIME 0x18
+#define SEC_ASN1_GRAPHIC_STRING 0x19
+#define SEC_ASN1_VISIBLE_STRING 0x1a
+#define SEC_ASN1_GENERAL_STRING 0x1b
+#define SEC_ASN1_UNIVERSAL_STRING 0x1c
+#define SEC_ASN1_BMP_STRING 0x1e
+#define SEC_ASN1_HIGH_TAG_NUMBER 0x1f
+#define SEC_ASN1_TELETEX_STRING SEC_ASN1_T61_STRING
+#define SEC_ASN1_METHOD_MASK 0x20
+#define SEC_ASN1_PRIMITIVE 0x00
+#define SEC_ASN1_CONSTRUCTED 0x20
+#define SEC_ASN1_CLASS_MASK 0xc0
+#define SEC_ASN1_UNIVERSAL 0x00
+#define SEC_ASN1_APPLICATION 0x40
+#define SEC_ASN1_CONTEXT_SPECIFIC 0x80
+#define SEC_ASN1_PRIVATE 0xc0
+#define SEC_ASN1_OPTIONAL 0x00100
+#define SEC_ASN1_EXPLICIT 0x00200
+#define SEC_ASN1_ANY 0x00400
+#define SEC_ASN1_INLINE 0x00800
+#define SEC_ASN1_POINTER 0x01000
+#define SEC_ASN1_GROUP 0x02000
+#define SEC_ASN1_DYNAMIC 0x04000
+#define SEC_ASN1_SKIP 0x08000
+#define SEC_ASN1_INNER 0x10000
+#define SEC_ASN1_SAVE 0x20000
+#define SEC_ASN1_SKIP_REST 0x80000
+#define SEC_ASN1_CHOICE 0x100000
+#define SEC_ASN1_SIGNED_INT 0x800000
+#define SEC_ASN1_SEQUENCE_OF (SEC_ASN1_GROUP | SEC_ASN1_SEQUENCE)
+#define SEC_ASN1_SET_OF (SEC_ASN1_GROUP | SEC_ASN1_SET)
+#define SEC_ASN1_ANY_CONTENTS (SEC_ASN1_ANY | SEC_ASN1_INNER)
+typedef const SecAsn1Template *SecAsn1TemplateChooser(void *arg, Boolean enc, const char *buf, size_t len, void *dest);
+typedef SecAsn1TemplateChooser *SecAsn1TemplateChooserPtr;
+typedef struct SecAsn1Coder *SecAsn1CoderRef;
+OSStatus SecAsn1CoderCreate(SecAsn1CoderRef *coder);
+OSStatus SecAsn1CoderRelease(SecAsn1CoderRef coder);
+OSStatus SecAsn1Decode(SecAsn1CoderRef coder, const void *src, size_t len, const SecAsn1Template *templates, void *dest);
+OSStatus SecAsn1DecodeData(SecAsn1CoderRef coder, const SecAsn1Item *src, const SecAsn1Template *templ, void *dest);
+OSStatus SecAsn1EncodeItem(SecAsn1CoderRef coder, const void *src, const SecAsn1Template *templates, SecAsn1Item *dest);
+void *SecAsn1Malloc(SecAsn1CoderRef coder, size_t len);
+OSStatus SecAsn1AllocItem(SecAsn1CoderRef coder, SecAsn1Item *item, size_t len);
+OSStatus SecAsn1AllocCopy(SecAsn1CoderRef coder, const void *src, size_t len, SecAsn1Item *dest);
+OSStatus SecAsn1AllocCopyItem(SecAsn1CoderRef coder, const SecAsn1Item *src, SecAsn1Item *dest);
+bool SecAsn1OidCompare(const SecAsn1Oid *oid1, const SecAsn1Oid *oid2);
+extern const SecAsn1Template kSecAsn1AnyTemplate[], kSecAsn1BitStringTemplate[], kSecAsn1BMPStringTemplate[], kSecAsn1BooleanTemplate[], kSecAsn1EnumeratedTemplate[], kSecAsn1GeneralizedTimeTemplate[], kSecAsn1IA5StringTemplate[], kSecAsn1IntegerTemplate[], kSecAsn1UnsignedIntegerTemplate[], kSecAsn1NullTemplate[], kSecAsn1ObjectIDTemplate[], kSecAsn1OctetStringTemplate[], kSecAsn1PrintableStringTemplate[], kSecAsn1T61StringTemplate[], kSecAsn1UniversalStringTemplate[], kSecAsn1UTCTimeTemplate[], kSecAsn1UTF8StringTemplate[], kSecAsn1VisibleStringTemplate[], kSecAsn1TeletexStringTemplate[];
+extern const SecAsn1Template kSecAsn1PointerToAnyTemplate[], kSecAsn1PointerToBitStringTemplate[], kSecAsn1PointerToBMPStringTemplate[], kSecAsn1PointerToBooleanTemplate[], kSecAsn1PointerToEnumeratedTemplate[], kSecAsn1PointerToGeneralizedTimeTemplate[], kSecAsn1PointerToIA5StringTemplate[], kSecAsn1PointerToIntegerTemplate[], kSecAsn1PointerToNullTemplate[], kSecAsn1PointerToObjectIDTemplate[], kSecAsn1PointerToOctetStringTemplate[], kSecAsn1PointerToPrintableStringTemplate[], kSecAsn1PointerToT61StringTemplate[], kSecAsn1PointerToUniversalStringTemplate[], kSecAsn1PointerToUTCTimeTemplate[], kSecAsn1PointerToUTF8StringTemplate[], kSecAsn1PointerToVisibleStringTemplate[], kSecAsn1PointerToTeletexStringTemplate[];
+extern const SecAsn1Template kSecAsn1SequenceOfAnyTemplate[], kSecAsn1SequenceOfBitStringTemplate[], kSecAsn1SequenceOfBMPStringTemplate[], kSecAsn1SequenceOfBooleanTemplate[], kSecAsn1SequenceOfEnumeratedTemplate[], kSecAsn1SequenceOfGeneralizedTimeTemplate[], kSecAsn1SequenceOfIA5StringTemplate[], kSecAsn1SequenceOfIntegerTemplate[], kSecAsn1SequenceOfNullTemplate[], kSecAsn1SequenceOfObjectIDTemplate[], kSecAsn1SequenceOfOctetStringTemplate[], kSecAsn1SequenceOfPrintableStringTemplate[], kSecAsn1SequenceOfT61StringTemplate[], kSecAsn1SequenceOfUniversalStringTemplate[], kSecAsn1SequenceOfUTCTimeTemplate[], kSecAsn1SequenceOfUTF8StringTemplate[], kSecAsn1SequenceOfVisibleStringTemplate[], kSecAsn1SequenceOfTeletexStringTemplate[];
+extern const SecAsn1Template kSecAsn1SetOfAnyTemplate[], kSecAsn1SetOfBitStringTemplate[], kSecAsn1SetOfBMPStringTemplate[], kSecAsn1SetOfBooleanTemplate[], kSecAsn1SetOfEnumeratedTemplate[], kSecAsn1SetOfGeneralizedTimeTemplate[], kSecAsn1SetOfIA5StringTemplate[], kSecAsn1SetOfIntegerTemplate[], kSecAsn1SetOfNullTemplate[], kSecAsn1SetOfObjectIDTemplate[], kSecAsn1SetOfOctetStringTemplate[], kSecAsn1SetOfPrintableStringTemplate[], kSecAsn1SetOfT61StringTemplate[], kSecAsn1SetOfUniversalStringTemplate[], kSecAsn1SetOfUTCTimeTemplate[], kSecAsn1SetOfUTF8StringTemplate[], kSecAsn1SetOfVisibleStringTemplate[], kSecAsn1SetOfTeletexStringTemplate[];
+extern const SecAsn1Template kSecAsn1SkipTemplate[];
 
 typedef struct __SecCertificate *SecCertificateRef;
 typedef struct __SecPolicy *SecPolicyRef;
@@ -259,9 +343,14 @@ SecAccessRef SecAccessCreateWithOwnerAndACL(uid_t userId, gid_t groupId, SecAcce
 OSStatus SecAccessCreateWithTrustedApplications(CFStringRef trustedApplicationsPListPath, CFStringRef accessLabel, Boolean allowAny, SecAccessRef *returnedAccess);
 CFTypeID SecACLGetTypeID(void);
 OSStatus SecACLCreateWithSimpleContents(SecAccessRef access, CFArrayRef applicationList, CFStringRef description, SecKeychainPromptSelector promptSelector, SecACLRef *newAcl);
+OSStatus SecACLCreateFromSimpleContents(SecAccessRef access, CFArrayRef applicationList, CFStringRef description, const CSSM_ACL_KEYCHAIN_PROMPT_SELECTOR *promptSelector, SecACLRef *newAcl);
 OSStatus SecACLCopyContents(SecACLRef acl, CFArrayRef *applicationList, CFStringRef *description, SecKeychainPromptSelector *promptSelector);
+OSStatus SecACLCopySimpleContents(SecACLRef acl, CFArrayRef *applicationList, CFStringRef *description, CSSM_ACL_KEYCHAIN_PROMPT_SELECTOR *promptSelector);
 OSStatus SecACLRemove(SecACLRef aclRef);
 OSStatus SecACLSetContents(SecACLRef acl, CFArrayRef applicationList, CFStringRef description, SecKeychainPromptSelector promptSelector);
+OSStatus SecACLSetSimpleContents(SecACLRef acl, CFArrayRef applicationList, CFStringRef description, const CSSM_ACL_KEYCHAIN_PROMPT_SELECTOR *promptSelector);
+OSStatus SecACLGetAuthorizations(SecACLRef acl, CSSM_ACL_AUTHORIZATION_TAG *tags, uint32_t *tagCount);
+OSStatus SecACLSetAuthorizations(SecACLRef acl, CSSM_ACL_AUTHORIZATION_TAG *tags, uint32_t tagCount);
 CFArrayRef SecACLCopyAuthorizations(SecACLRef acl);
 OSStatus SecACLUpdateAuthorizations(SecACLRef acl, CFArrayRef authorizations);
 extern CFStringRef kSecACLAuthorizationAny, kSecACLAuthorizationLogin, kSecACLAuthorizationGenKey, kSecACLAuthorizationDelete, kSecACLAuthorizationExportWrapped, kSecACLAuthorizationExportClear, kSecACLAuthorizationImportWrapped, kSecACLAuthorizationImportClear, kSecACLAuthorizationSign, kSecACLAuthorizationEncrypt, kSecACLAuthorizationDecrypt, kSecACLAuthorizationMAC, kSecACLAuthorizationDerive, kSecACLAuthorizationKeychainCreate, kSecACLAuthorizationKeychainDelete, kSecACLAuthorizationKeychainItemRead, kSecACLAuthorizationKeychainItemInsert, kSecACLAuthorizationKeychainItemModify, kSecACLAuthorizationKeychainItemDelete, kSecACLAuthorizationChangeACL, kSecACLAuthorizationChangeOwner, kSecACLAuthorizationPartitionID, kSecACLAuthorizationIntegrity;
@@ -297,6 +386,27 @@ CFStringRef SecCertificateCopyShortDescription(CFAllocatorRef alloc, SecCertific
 CFDataRef SecCertificateCopyNormalizedIssuerSequence(SecCertificateRef certificate);
 CFDataRef SecCertificateCopyNormalizedSubjectSequence(SecCertificateRef certificate);
 typedef uint32_t SecExternalFormat;
+enum {
+    kSecFormatUnknown = 0,
+    kSecFormatOpenSSL,
+    kSecFormatSSH,
+    kSecFormatBSAFE,
+    kSecFormatRawKey,
+    kSecFormatWrappedPKCS8,
+    kSecFormatWrappedOpenSSL,
+    kSecFormatWrappedSSH,
+    kSecFormatWrappedLSH,
+    kSecFormatX509Cert,
+    kSecFormatPEMSequence,
+    kSecFormatPKCS7,
+    kSecFormatPKCS12,
+    kSecFormatNetscapeCertSequence,
+    kSecFormatSSHv2
+};
+typedef uint32_t SecItemImportExportFlags;
+enum { kSecItemPemArmour = 0x00000001 };
+typedef uint32_t SecExternalItemType;
+enum { kSecItemTypeUnknown, kSecItemTypePrivateKey, kSecItemTypePublicKey, kSecItemTypeSessionKey, kSecItemTypeCertificate, kSecItemTypeAggregate };
 typedef struct SecItemImportExportKeyParameters *SecItemImportExportKeyParameters;
 OSStatus SecItemCopyMatching(CFDictionaryRef query, CFTypeRef *result);
 OSStatus SecItemAdd(CFDictionaryRef attributes, CFTypeRef *result);
@@ -307,8 +417,9 @@ OSStatus SecItemCopyMatching_ios(CFDictionaryRef query, CFTypeRef *result);
 OSStatus SecItemUpdate_ios(CFDictionaryRef query, CFDictionaryRef attributesToUpdate);
 OSStatus SecItemDelete_ios(CFDictionaryRef query);
 typedef uint32_t SecExternalItemType;
-OSStatus SecItemImport(CFDataRef data, CFStringRef fileNameOrExtension, SecExternalFormat *inputFormat, SecExternalItemType *itemType, uint32_t flags, const void *keyParams, void *importKeychain, CFArrayRef *outItems);
-OSStatus SecItemExport(CFTypeRef query, CFDataRef *data, void *a3, void *a4);
+typedef struct __SecKeychain *SecKeychainRef;
+OSStatus SecItemImport(CFDataRef importedData, CFStringRef fileNameOrExtension, SecExternalFormat *inputFormat, SecExternalItemType *itemType, SecItemImportExportFlags flags, const SecItemImportExportKeyParameters *keyParams, SecKeychainRef importKeychain, CFArrayRef *outItems);
+OSStatus SecItemExport(CFTypeRef secItemOrArray, SecExternalFormat outputFormat, SecItemImportExportFlags flags, const SecItemImportExportKeyParameters *keyParams, CFDataRef *exportedData);
 
 typedef struct SSLContext *SSLContextRef;
 typedef void *SSLConnectionRef;
@@ -529,7 +640,6 @@ CFTypeRef SecTaskCopyValueForEntitlement(SecTaskRef task, CFStringRef entitlemen
 CFDictionaryRef SecTaskCopyValuesForEntitlements(SecTaskRef task, CFArrayRef entitlements, CFErrorRef *error);
 CFStringRef SecTaskCopySigningIdentifier(SecTaskRef task, CFErrorRef *error);
 CFStringRef SecTaskCopyTeamIdentifier(SecTaskRef task, CFErrorRef *error);
-typedef struct __SecKeychain *SecKeychainRef;
 typedef struct __SecKeychainItem *SecKeychainItemRef;
 typedef uint32_t SecKeychainStatus;
 CFTypeID SecKeychainGetTypeID(void);

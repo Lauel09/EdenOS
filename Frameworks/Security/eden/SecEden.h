@@ -26,6 +26,8 @@ typedef struct cssm_tp_apple_evidence_info CSSM_TP_APPLE_EVIDENCE_INFO;
 typedef struct cssm_tp_verify_context_result *CSSM_TP_VERIFY_CONTEXT_RESULT_PTR;
 typedef struct OpaquePolicySearchRef *SecPolicySearchRef;
 typedef int32_t CSSM_ACL_AUTHORIZATION_TAG;
+typedef uint32_t uint32;
+typedef struct cssm_acl_keychain_prompt_selector { uint16_t version; uint16_t flags; } CSSM_ACL_KEYCHAIN_PROMPT_SELECTOR;
 enum {
     CSSM_CERT_X_509v3 = 0x03,
     CSSM_CERT_ENCODING_DER = 0x03,
@@ -194,8 +196,10 @@ struct __SecACL {
     CFStringRef desc;
     CFArrayRef apps;
     SecKeychainPromptSelector sel;
+    uint16_t selVersion;
     SecAccessRef access;
     CFArrayRef auths;
+    CFArrayRef authTags;
 };
 
 struct __SecAccess {
