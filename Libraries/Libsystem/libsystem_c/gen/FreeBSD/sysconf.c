@@ -602,7 +602,7 @@ yesno:
 	case _SC_SYMLOOP_MAX:
 		return (MAXSYMLINKS);
 	case _SC_RAW_SOCKETS:
-		return (_POSIX_RAW_SOCKETS);
+		return (-1);
 	case _SC_IPV6:
 #if _POSIX_IPV6 == 0
 		sverrno = errno;

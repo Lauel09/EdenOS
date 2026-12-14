@@ -86,6 +86,8 @@ getloadavg(loadavg, nelem)
 	if (sysctl(mib, 2, &loadinfo, &size, NULL, 0) < 0)
 		return (-1);
 
+	if (nelem < 0)
+		nelem = sizeof(loadinfo.ldavg) / sizeof(fixpt_t);
 	nelem = MIN(nelem, sizeof(loadinfo.ldavg) / sizeof(fixpt_t));
 	for (i = 0; i < nelem; i++)
 		loadavg[i] = (double) loadinfo.ldavg[i] / loadinfo.fscale;

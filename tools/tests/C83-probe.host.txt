@@ -1,0 +1,503 @@
+c83.post_null=1
+c83.post_self_pre=0
+c83.regchk_nullname=1/-99
+c83.regchk_nullout_self=10
+c83.regplain_nullname=1
+c83.regsig_nullname=1
+c83.regfd_nullname=1
+c83.regfd_nullfdptr=4
+c83.regport_nullname=1
+c83.regport_nullportptr=3
+c83.regdisp_nullqueue=10
+c83.regdisp_nullhandler=10
+c83.simplepost_null=1
+c83.simplepost_self=0
+c83.regchk0=st=0 tokoff=0 rawpos=1
+c83.regchk1=st=0 tokoff=1
+c83.regplain0=st=0 tokoff=2
+c83.regchk_selfdot=st=0 tokoff=3
+c83.check_first=st=0 chk=1
+c83.post_self0=0
+c83.check_after1=st=0 chk=1
+c83.check_after2=st=0 chk=0
+c83.check_tok2=st=0 chk=1
+c83.check_plain=st=0 chk=1
+c83.peek0=st=0 val=2
+c83.peek_badtok=2
+c83.peek_nullout=10
+c83.getstate_init=st=0 state=0
+c83.setstate_big=0
+c83.getstate_big=st=0 state=deadbeef12345678
+c83.getstate_tok2=st=0 state=deadbeef12345678
+c83.setstate_tok2_42=0
+c83.getstate_after42=st=0 state=42
+c83.getstate_nullout=10
+c83.setstate_zero=0
+c83.getstate_zeroed=st=0 state=0
+c83.resume_unsusp=0
+c83.suspend1=0
+c83.suspend2=0
+c83.check_suspended=st=0 chk=1
+c83.resume1=0
+c83.check_resume1=st=0 chk=0
+c83.resume2=0
+c83.check_resume2=st=0 chk=0
+c83.resume_extra=0
+c83.regsig_self=st=0 tokoff=4
+c83.regsig_bad0=st=0 tokoff=5
+c83.regsig_bad1=st=0 tokoff=6
+c83.regsig_bad2=st=0 tokoff=7
+c83.regsig_bad3=st=0 tokoff=8
+c83.sig_delivered=1
+c83.sig_check=st=0 chk=1
+c83.sig_peek=st=0 val=2
+c83.sig_suspend=0
+c83.sig_while_susp=got=0
+c83.sig_resume=0
+c83.sig_after_resume=1
+c83.sig_cancel=0
+c83.regfd_self=st=0 tokoff=9 fdpos=1
+c83.regfd_reuse_presetbad=st=4
+c83.regfd_reuse_ours=st=0 tokoff=10 fdsame=1
+c83.fd_read1=r=4 ntohlmatch=1
+c83.fd_read_reuse_extra=r=-1 errno=35
+c83.fd_suspend=0
+c83.fd_read_suspended=r=-1 errno=35
+c83.fd_resume=0
+c83.fd_read_resumed=r=4 ntohlmatch=1
+c83.fd_cancel2=0
+c83.fd_cancel=0
+c83.regfd_reuse_badfd=st=4 tok=-99 fd=9999
+c83.regfd_flags2=st=0 tokoff=11 fdpos=1
+c83.regport_self=st=0 tokoff=12 portval=1
+c83.port_recv=kr=0 idoffmatch=1 size=24 bits=1100
+c83.port_recv_timeout=kr=10004003
+c83.port_suspend=0
+c83.port_recv_susp=kr=10004003
+c83.port_resume=0
+c83.port_recv_resumed=kr=0 idoffmatch=1
+c83.regport_reuse=st=0 tokoff=13
+c83.port_recv2=kr=0 idmatch=1
+c83.port_cancel2=0
+c83.port_cancel=0
+c83.regport_reuse_badport=st=3 tok=-99
+c83.regport_flags2=st=0 tokoff=14 portval=1
+c83.regdisp_self=st=3 tokoff=-99 eq=-1
+c83.disp_hits1=0
+c83.disp_suspend=2
+c83.disp_hits_susp=0
+c83.disp_resume=2
+c83.disp_hits_resumed=0
+c83.disp_cancel=2
+c83.check_inv0=st=2 chk=77 valid=0
+c83.check_inv1=st=2 chk=77 valid=0
+c83.check_inv2=st=2 chk=77 valid=0
+c83.check_inv3=st=2 chk=77 valid=0
+c83.check_inv4=st=2 chk=77 valid=0
+c83.check_inv5=st=2 chk=77 valid=0
+c83.check_nullout_valid=10
+c83.getstate_badtok=2
+c83.getstate_badtok_val=st=2 state=999
+c83.setstate_badtok=2
+c83.suspend_badtok=2
+c83.resume_badtok=2
+c83.cancel_badtok=2
+c83.valid_tok=1
+c83.valid_tok2=1
+c83.monitor_badtok=2
+c83.monitor_nullpath=6
+c83.monitor_selftok=6
+c83.getevent_badtok=st=0 ev=0 len=0
+c83.getevent_nulls=0
+c83.cancel_tok2=0
+c83.valid_after_cancel_tok2=0
+c83.cancel_tok2_again=2
+c83.check_cancelled=st=2 chk=55
+c83.cancel_tok=0
+c83.valid_after_cancel_tok=0
+c83.cancel_plain=0
+c83.post_nonself=8
+c83.post_nonself_x=8
+c83.post_empty=8
+c83.regchk_nonself=st=8 tok=-1
+c83.regchk_empty=st=8 tok=-1
+c83.regsig_nonself=st=8 tok=-99
+c83.regfd_nonself=st=8 tok=-99 fdpos=1
+c83.regport_nonself=st=8 tok=-99 portnul=1
+c83.fc_regplain_nullout=sig=11 errnz=0 res=-
+c83.fc_regsig_nullout=sig=11 errnz=0 res=-
+c83.fc_regfd_nulltok=sig=11 errnz=0 res=-
+c83.fc_regport_nulltok=sig=11 errnz=0 res=-
+c83.fc_regdisp_nullname=sig=6 errnz=1 res=-
+c83.fc_regdisp_nulltok=sig=0 errnz=0 res=st=3
+c83.conf_load=1
+c83.sym_dns_configuration_copy=1
+c83.sym_dns_configuration_free=1
+c83.sym_dns_configuration_notify_key=1
+c83.sym__dns_configuration_ack=1
+c83.sym_nwi_state_copy=1
+c83.sym_nwi_state_release=1
+c83.sym_nwi_state_get_notify_key=1
+c83.sym_nwi_state_get_generation=1
+c83.sym_nwi_state_get_first_ifstate=1
+c83.sym_nwi_state_get_ifstate=1
+c83.sym_nwi_ifstate_get_next=1
+c83.sym_nwi_ifstate_get_ifname=1
+c83.sym_nwi_ifstate_get_flags=1
+c83.sym_nwi_ifstate_get_generation=1
+c83.sym_nwi_ifstate_compare_rank=1
+c83.sym_nwi_state_get_reachability_flags=1
+c83.sym_nwi_ifstate_get_reachability_flags=1
+c83.sym_nwi_state_get_interface_names=1
+c83.sym_nwi_ifstate_get_vpn_server=1
+c83.sym_nwi_ifstate_get_signature=1
+c83.sym_nwi_ifstate_get_dns_signature=1
+c83.sym__nwi_state_ack=1
+c83.sym__nwi_state_force_refresh=1
+c83.sym__nwi_config_agent_copy_data=1
+c83.sym__libSC_info_fork_prepare=1
+c83.sym__libSC_info_fork_parent=1
+c83.sym__libSC_info_fork_child=1
+c83.sym_is_config_agent_type_dns=1
+c83.sym_is_config_agent_type_proxy=1
+c83.sym_config_agent_copy_dns_information=1
+c83.sym_config_agent_copy_proxy_information=1
+c83.sym_config_agent_get_dns_nameservers=1
+c83.sym_config_agent_get_dns_searchdomains=1
+c83.sym_config_agent_update_proxy_information=1
+c83.sym_config_agent_free_dns_information=1
+c83.sym_config_agent_free_proxy_information=1
+c83.dns_notify_key=com.apple.system.SystemConfiguration.dns_configuration
+c83.nwi_notify_key=com.apple.system.SystemConfiguration.nwi
+c83.dnscopy=NULL
+c83.dnsfree_null=returned
+c83.nwstate_copy=NULL
+c83.fc_nwigen_null=sig=11 errnz=0 res=-
+c83.fc_nwiifgen_null=sig=11 errnz=0 res=-
+c83.fc_nwiflags_null=sig=11 errnz=0 res=-
+c83.fc_nwiifname_null=sig=0 errnz=0 res=nul=1
+c83.fc_nwireach0_null=sig=0 errnz=0 res=v=0
+c83.fc_nwireach2_null=sig=0 errnz=0 res=v=0
+c83.fc_nwiifreac_null=sig=11 errnz=0 res=-
+c83.fc_nwicmp_nn=sig=11 errnz=0 res=-
+c83.fc_nwifirst0_null=sig=0 errnz=0 res=nul=1
+c83.fc_nwifirst2_null=sig=0 errnz=0 res=nul=1
+c83.fc_nwigetif_en0_null=sig=0 errnz=0 res=nul=1
+c83.fc_nwigetif_nullname=sig=0 errnz=0 res=nul=1
+c83.fc_nwinext_null=sig=11 errnz=0 res=-
+c83.fc_nwivpn_null=sig=11 errnz=0 res=-
+c83.fc_nwisig0_null=sig=0 errnz=0 res=nul=1 len=0
+c83.fc_nwisig10_null=sig=0 errnz=0 res=nul=1 len=0
+c83.fc_nwisig999_null=sig=0 errnz=0 res=nul=1 len=0
+c83.fc_nwisig_nulllen=sig=11 errnz=0 res=-
+c83.fc_nwidsig_null=sig=11 errnz=0 res=-
+c83.fc_nwidsig_nulllen=sig=11 errnz=0 res=-
+c83.fc_nwinames_null0=sig=11 errnz=0 res=-
+c83.fc_nwinames_nullarr=sig=11 errnz=0 res=-
+c83.fc_nwirelease_null=sig=11 errnz=0 res=-
+c83.fc_nwiack_nullnull=sig=0 errnz=0 res=returned
+c83.fc_nwiack_nullstr=sig=0 errnz=0 res=returned
+c83.fc_dnsack_nullnull=sig=0 errnz=0 res=returned
+c83.fc_dnsack_nullstr=sig=0 errnz=0 res=returned
+c83.fc_freerelease_dns_null=sig=0 errnz=0 res=returned
+c83.fc_freerelease_proxy_null=sig=0 errnz=0 res=returned
+c83.ca_isdns_null=0
+c83.ca_isproxy_null=0
+c83.ca_cadns_null=NULL
+c83.ca_caproxy_null=NULL
+c83.ca_getns_null=NULL
+c83.ca_getsearch_null=NULL
+c83.ca_updproxy_null=NULL
+c83.ca_isdns_good=1/0
+c83.ca_cadns_good=DICT
+c83.ca_getns_good=type=ARRAY cnt=2 e0=1.1.1.1
+c83.ca_getsearch_good=type=ARRAY cnt=1 e0=example.com
+c83.ca_freedns_good=returned
+c83.ca_wrongdom=isdns=0 copy=NULL
+c83.ca_multicasttype=isdns=0 copy=NULL
+c83.ca_nodata=isdns=1 copy=NULL
+c83.ca_garbage=NULL
+c83.ca_isproxy_good=1/0
+c83.ca_caproxy_good=DICT
+c83.ca_updproxy_plain=NULL
+c83.ca_updproxy_uuid=NULL
+c83.ca_getns_string=NULL/NULL
+c83.ca_getns_emptydict=NULL
+c83.ca_getns_weirdval=STRING
+c83.ca_ncad_nullagent=nul=1 len=777
+c83.ca_ncad_nulllen=nul=1
+c83.ca_ncad_fakeagent=nul=1 len=777
+c83.ca_forkhooks=returned
+c83.sysconf_-2=-1,22
+c83.sysconf_-1=-1,22
+c83.sysconf_0=-1,22
+c83.sysconf_1=1048576,42
+c83.sysconf_2=2666,42
+c83.sysconf_3=100,42
+c83.sysconf_4=16,42
+c83.sysconf_5=1048576,42
+c83.sysconf_6=200112,42
+c83.sysconf_7=1,42
+c83.sysconf_8=200112,42
+c83.sysconf_9=99,42
+c83.sysconf_10=2048,42
+c83.sysconf_11=99,42
+c83.sysconf_12=1000,42
+c83.sysconf_13=2,42
+c83.sysconf_14=32,42
+c83.sysconf_15=2048,42
+c83.sysconf_16=255,42
+c83.sysconf_17=200112,42
+c83.sysconf_18=200112,42
+c83.sysconf_19=200112,42
+c83.sysconf_20=200112,42
+c83.sysconf_21=-1,42
+c83.sysconf_22=200112,42
+c83.sysconf_23=200112,42
+c83.sysconf_24=200112,42
+c83.sysconf_25=200112,42
+c83.sysconf_26=1048576,42
+c83.sysconf_27=255,42
+c83.sysconf_28=-1,42
+c83.sysconf_29=16384,42
+c83.sysconf_30=-1,42
+c83.sysconf_31=-1,42
+c83.sysconf_32=200112,42
+c83.sysconf_33=-1,42
+c83.sysconf_34=-1,42
+c83.sysconf_35=-1,42
+c83.sysconf_36=-1,42
+c83.sysconf_37=-1,42
+c83.sysconf_38=200112,42
+c83.sysconf_39=-1,42
+c83.sysconf_40=-1,42
+c83.sysconf_41=-1,42
+c83.sysconf_42=90,42
+c83.sysconf_43=90,42
+c83.sysconf_44=-1,42
+c83.sysconf_45=-1,42
+c83.sysconf_46=-1,42
+c83.sysconf_47=200112,42
+c83.sysconf_48=-1,42
+c83.sysconf_49=87381,42
+c83.sysconf_50=32767,42
+c83.sysconf_51=-1,42
+c83.sysconf_52=-1,42
+c83.sysconf_53=-1,22
+c83.sysconf_54=-1,22
+c83.sysconf_55=-1,22
+c83.sysconf_56=1024,42
+c83.sysconf_57=10,42
+c83.sysconf_58=10,42
+c83.sysconf_59=-1,42
+c83.sysconf_60=-1,42
+c83.sysconf_61=-1,42
+c83.sysconf_62=-1,42
+c83.sysconf_63=-1,42
+c83.sysconf_64=-1,42
+c83.sysconf_65=-1,42
+c83.sysconf_66=-1,42
+c83.sysconf_67=-1,42
+c83.sysconf_68=-1,42
+c83.sysconf_69=4096,42
+c83.sysconf_70=4096,42
+c83.sysconf_71=4096,42
+c83.sysconf_72=255,42
+c83.sysconf_73=255,42
+c83.sysconf_74=-1,42
+c83.sysconf_75=-1,42
+c83.sysconf_76=200112,42
+c83.sysconf_77=200112,42
+c83.sysconf_78=200112,42
+c83.sysconf_79=200112,42
+c83.sysconf_80=-1,42
+c83.sysconf_81=-1,42
+c83.sysconf_82=200112,42
+c83.sysconf_83=200112,42
+c83.sysconf_84=-1,42
+c83.sysconf_85=4,42
+c83.sysconf_86=512,42
+c83.sysconf_87=-1,42
+c83.sysconf_88=-1,42
+c83.sysconf_89=-1,42
+c83.sysconf_90=200112,42
+c83.sysconf_91=200112,42
+c83.sysconf_92=-1,42
+c83.sysconf_93=16384,42
+c83.sysconf_94=-1,42
+c83.sysconf_95=-1,42
+c83.sysconf_96=200112,42
+c83.sysconf_97=-1,42
+c83.sysconf_98=-1,42
+c83.sysconf_99=-1,42
+c83.sysconf_100=-1,42
+c83.sysconf_101=255,42
+c83.sysconf_102=-1,42
+c83.sysconf_103=-1,42
+c83.sysconf_104=-1,42
+c83.sysconf_105=1,42
+c83.sysconf_106=1,42
+c83.sysconf_107=2147483647,42
+c83.sysconf_108=1,42
+c83.sysconf_109=1,42
+c83.sysconf_110=-1,42
+c83.sysconf_111=-1,42
+c83.sysconf_112=-1,42
+c83.sysconf_113=1,42
+c83.sysconf_114=-1,42
+c83.sysconf_115=1,42
+c83.sysconf_116=600,42
+c83.sysconf_117=-1,22
+c83.sysconf_118=200112,42
+c83.sysconf_119=-1,42
+c83.sysconf_120=32,42
+c83.sysconf_121=4,42
+c83.sysconf_122=-1,42
+c83.sysconf_123=-1,42
+c83.sysconf_124=1,42
+c83.sysconf_125=1,42
+c83.sysconf_126=4,42
+c83.sysconf_127=30,42
+c83.sysconf_128=8,42
+c83.sysconf_129=8,42
+c83.sysconf_130=32,42
+c83.sysconf_131=128,42
+c83.sysconf_132=-1,22
+c83.sysconf_133=-1,22
+c83.sysconf_134=-1,22
+c83.sysconf_135=-1,22
+c83.sysconf_136=-1,22
+c83.sysconf_137=-1,22
+c83.sysconf_138=-1,22
+c83.sysconf_139=-1,22
+c83.sysconf_140=-1,22
+c83.sysconf_141=-1,22
+c83.sysconf_142=-1,22
+c83.sysconf_143=-1,22
+c83.sysconf_144=-1,22
+c83.sysconf_145=-1,22
+c83.sysconf_146=-1,22
+c83.sysconf_147=-1,22
+c83.sysconf_148=-1,22
+c83.sysconf_149=-1,22
+c83.sysconf_150=-1,22
+c83.sysconf_151=-1,22
+c83.sysconf_152=-1,22
+c83.sysconf_153=-1,22
+c83.sysconf_154=-1,22
+c83.sysconf_155=-1,22
+c83.sysconf_156=-1,22
+c83.sysconf_157=-1,22
+c83.sysconf_158=-1,22
+c83.sysconf_159=-1,22
+c83.sysconf_160=-1,22
+c83.sysconf_161=-1,22
+c83.sysconf_162=-1,22
+c83.sysconf_163=-1,22
+c83.sysconf_164=-1,22
+c83.sysconf_165=-1,22
+c83.sysconf_166=-1,22
+c83.sysconf_167=-1,22
+c83.sysconf_168=-1,22
+c83.sysconf_169=-1,22
+c83.sysconf_170=-1,22
+c83.sysconf_171=-1,22
+c83.sysconf_172=-1,22
+c83.sysconf_173=-1,22
+c83.sysconf_174=-1,22
+c83.sysconf_175=-1,22
+c83.sysconf_176=-1,22
+c83.sysconf_177=-1,22
+c83.sysconf_178=-1,22
+c83.sysconf_179=-1,22
+c83.sysconf_180=-1,22
+c83.sysconf_181=-1,22
+c83.sysconf_182=-1,22
+c83.sysconf_183=-1,22
+c83.sysconf_184=-1,22
+c83.sysconf_185=-1,22
+c83.sysconf_186=-1,22
+c83.sysconf_187=-1,22
+c83.sysconf_188=-1,22
+c83.sysconf_189=-1,22
+c83.sysconf_190=-1,22
+c83.sysconf_191=-1,22
+c83.sysconf_192=-1,22
+c83.sysconf_193=-1,22
+c83.sysconf_194=-1,22
+c83.sysconf_195=-1,22
+c83.sysconf_196=-1,22
+c83.sysconf_197=-1,22
+c83.sysconf_198=-1,22
+c83.sysconf_199=-1,22
+c83.sysconf_200=1048576,42
+c83.sysconf_201=-1,22
+c83.sysconf_202=-1,22
+c83.sysconf_203=-1,22
+c83.sysconf_204=-1,22
+c83.sysconf_205=-1,22
+c83.confstr_-1=ret=0 errno=22 buf=(empty)
+c83.confstr_0=ret=0 errno=22 buf=(empty)
+c83.confstr_1=ret=30 errno=42 buf=/usr/bin:/bin:/usr/sbin:/sbin
+c83.confstr_2=ret=1 errno=42 buf=
+c83.confstr_3=ret=1 errno=42 buf=
+c83.confstr_4=ret=1 errno=42 buf=
+c83.confstr_5=ret=6 errno=42 buf=-W 32
+c83.confstr_6=ret=6 errno=42 buf=-W 32
+c83.confstr_7=ret=1 errno=42 buf=
+c83.confstr_8=ret=6 errno=42 buf=-W 64
+c83.confstr_9=ret=6 errno=42 buf=-W 64
+c83.confstr_10=ret=1 errno=42 buf=
+c83.confstr_11=ret=6 errno=42 buf=-W 64
+c83.confstr_12=ret=6 errno=42 buf=-W 64
+c83.confstr_13=ret=1 errno=42 buf=
+c83.confstr_14=ret=21 errno=42 buf=_POSIX_V6_LP64_OFF64
+c83.confstr_15=ret=0 errno=22 buf=(empty)
+c83.confstr_16=ret=0 errno=22 buf=(empty)
+c83.confstr_17=ret=0 errno=22 buf=(empty)
+c83.confstr_18=ret=0 errno=22 buf=(empty)
+c83.confstr_19=ret=0 errno=22 buf=(empty)
+c83.confstr_20=ret=1 errno=42 buf=
+c83.confstr_21=ret=1 errno=42 buf=
+c83.confstr_22=ret=1 errno=42 buf=
+c83.confstr_23=ret=1 errno=42 buf=
+c83.confstr_24=ret=6 errno=42 buf=-W 32
+c83.confstr_25=ret=6 errno=42 buf=-W 32
+c83.confstr_26=ret=1 errno=42 buf=
+c83.confstr_27=ret=1 errno=42 buf=
+c83.confstr_28=ret=6 errno=42 buf=-W 64
+c83.confstr_29=ret=6 errno=42 buf=-W 64
+c83.confstr_30=ret=1 errno=42 buf=
+c83.confstr_31=ret=1 errno=42 buf=
+c83.confstr_32=ret=6 errno=42 buf=-W 64
+c83.confstr_33=ret=6 errno=42 buf=-W 64
+c83.confstr_34=ret=1 errno=42 buf=
+c83.confstr_35=ret=1 errno=42 buf=
+c83.confstr_36=ret=0 errno=22 buf=(empty)
+c83.confstr_100=ret=0 errno=22 buf=(empty)
+c83.confstr_65536=ret=0 errno=5 buf=(empty)
+c83.confstr_65537=ret=50 errno=1 buf=/var/folders/70/3sf2jl0x4rz019_1qqpgmfz00000gn/T/
+c83.confstr_65538=ret=0 errno=5 buf=(empty)
+c83.confstr_65539=ret=0 errno=22 buf=(empty)
+c83.confstr_path_len5=ret=30 errno=42 buf=/usr
+c83.confstr_path_len1=ret=30 errno=42 buf0=0
+c83.confstr_path_len30=ret=30 errno=42 buf=/usr/bin:/bin:/usr/sbin:/sbin
+c83.confstr_path_null0=ret=30 errno=42
+c83.confstr_path_null100=ret=30 errno=42
+c83.confstr_bad_null0=ret=0 errno=22
+c83.getdtablesize=61440
+c83.getpagesize=16384
+c83.getloadavg_-100=r=3 errno=42 cats=111000
+c83.getloadavg_-3=r=3 errno=42 cats=111000
+c83.getloadavg_-2=r=3 errno=42 cats=111000
+c83.getloadavg_-1=r=3 errno=42 cats=111000
+c83.getloadavg_0=r=0 errno=42 cats=000000
+c83.getloadavg_1=r=1 errno=42 cats=100000
+c83.getloadavg_2=r=2 errno=42 cats=110000
+c83.getloadavg_3=r=3 errno=42 cats=111000
+c83.getloadavg_4=r=3 errno=42 cats=111000
+c83.getloadavg_100=r=3 errno=42 cats=111000
+c83.getloadavg_null0=r=0
+c83.fc_getloadavg_null3=sig=11 errnz=0 res=-
+c83.fc_nwiforcerefresh=sig=0 errnz=0 res=returned
+c83.end=1
