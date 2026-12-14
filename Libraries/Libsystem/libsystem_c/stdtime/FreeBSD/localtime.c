@@ -131,7 +131,7 @@ __used static const char	gmt[] = "UTC";
 ** common default.
 */
 #ifndef TZDEFRULESTRING
-#define TZDEFRULESTRING ",M4.1.0,M10.5.0"
+#define TZDEFRULESTRING ",M3.2.0,M11.1.0"
 #endif /* !defined TZDEFDST */
 
 struct ttinfo {				/* time type information */

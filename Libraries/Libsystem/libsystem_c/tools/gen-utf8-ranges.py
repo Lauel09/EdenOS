@@ -91,12 +91,16 @@ def main():
             m |= B
         if not assigned or c in ('Cc', 'Cs'):
             w = -1
-        elif c in ('Mn', 'Me', 'Mc', 'Cf', 'Zl', 'Zp'):
+        elif c in ('Mn', 'Me', 'Cf', 'Zl', 'Zp'):
             w = 0
+        elif c == 'Mc':
+            w = 2 if eaw.get(cp) in ('W', 'F') else 0
         elif eaw.get(cp) in ('W', 'F'):
             w = 2
         else:
             w = 1
+        if 0x1160 <= cp <= 0x11ff:
+            w = 0
         if cp in (0xad, 0xfeff):
             w = -1
         if w == 2:

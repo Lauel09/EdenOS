@@ -101,8 +101,15 @@ _ftello(fp, offset)
 	 * Find offset of underlying I/O object, then
 	 * adjust for buffered bytes.
 	 */
-	if (__sflush(fp))		/* may adjust seek offset on append stream */
-		return (1);
+	/*
+	 * Cookie-backed write streams (funopen: memstreams) have no kernel
+	 * offset to synchronize, and Apple's ftell does not flush them: skip
+	 * the flush so their size buffers are published only on fflush/close.
+	 */
+	if (!((fp->_flags & __SWR) && fp->_file < 0)) {
+		if (__sflush(fp))	/* may adjust seek offset on append stream */
+			return (1);
+	}
 	if (fp->_flags & __SOFF)
 		pos = fp->_offset;
 	else {
