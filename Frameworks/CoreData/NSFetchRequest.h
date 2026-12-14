@@ -12,7 +12,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 enum {
     NSManagedObjectResultType = 0x00,
     NSManagedObjectIDResultType = 0x01,
-    NSDictionaryResultType = 0x02
+    NSDictionaryResultType = 0x02,
+    NSCountResultType = 0x04
 };
 typedef NSUInteger NSFetchRequestResultType;
 

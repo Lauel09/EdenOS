@@ -10,7 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSLock.h>
 #import <CoreData/CoreDataExports.h>
 
-@class NSManagedObjectModel, NSPersistentStore, NSManagedObjectID;
+@class NSManagedObjectModel, NSPersistentStore, NSManagedObjectID, NSPersistentHistoryToken;
 
 COREDATA_EXPORT NSString *const NSStoreTypeKey;
 COREDATA_EXPORT NSString *const NSStoreUUIDKey;
@@ -25,6 +25,14 @@ COREDATA_EXPORT NSString *const NSPersistentStoreCoordinatorStoresDidChangeNotif
 COREDATA_EXPORT NSString *const NSAddedPersistentStoresKey;
 COREDATA_EXPORT NSString *const NSRemovedPersistentStoresKey;
 COREDATA_EXPORT NSString *const NSUUIDChangedPersistentStoresKey;
+
+COREDATA_EXPORT NSString * const NSStoreTypeKey;
+COREDATA_EXPORT NSString * const NSStoreUUIDKey;
+COREDATA_EXPORT NSString * const NSStoreModelVersionHashesKey;
+COREDATA_EXPORT NSString * const NSStoreModelVersionIdentifiersKey;
+COREDATA_EXPORT NSString * const NSMigratePersistentStoresAutomaticallyOption;
+COREDATA_EXPORT NSString * const NSInferMappingModelAutomaticallyOption;
+COREDATA_EXPORT NSString * const NSPersistentHistoryTrackingKey;
 
 @interface NSPersistentStoreCoordinator : NSObject <NSLocking> {
     NSLock *_lock;
@@ -59,5 +67,7 @@ COREDATA_EXPORT NSString *const NSUUIDChangedPersistentStoresKey;
 - (void)setMetadata:(NSDictionary *)metadata forPersistentStore:(NSPersistentStore *)store;
 + (BOOL)setMetadata:(NSDictionary *)metadata forPersistentStoreOfType:(NSString *)storeType URL:(NSURL *)url error:(NSError **)error;
 + (NSDictionary *)metadataForPersistentStoreOfType:(NSString *)storeType URL:(NSURL *)url error:(NSError **)error;
+
+- (NSPersistentHistoryToken *)currentPersistentHistoryTokenFromStores:(NSArray *)stores;
 
 @end

@@ -1,4 +1,5 @@
-#import <Foundation/NSSet.h>
+#import <Foundation/NSOrderedSet.h>
+#import <Foundation/NSMutableSet.h>
 
 @class NSManagedObjectContext;
 

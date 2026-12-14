@@ -11,11 +11,32 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSEntityDescription-Private.h"
 #import <CoreData/NSAttributeDescription.h>
 #import <CoreData/NSRelationshipDescription.h>
+#import <CoreData/CoreDataErrors.h>
 #import <CoreData/NSAtomicStoreCacheNode.h>
 #import <Foundation/NSRaise.h>
+#import <Foundation/NSOrderedSet.h>
+#import <Foundation/NSDate.h>
+#import <Foundation/NSData.h>
+#import <Foundation/NSNumber.h>
 #import "NSManagedObjectSet.h"
 #import "NSManagedObjectSetEnumerator.h"
 #import "NSManagedObjectMutableSet.h"
+
+static Class F27AttributeValueClass(NSAttributeType type) {
+   switch(type){
+    case NSStringAttributeType: return [NSString class];
+    case NSDateAttributeType: return [NSDate class];
+    case NSBinaryDataAttributeType: return [NSData class];
+    case NSInteger16AttributeType:
+    case NSInteger32AttributeType:
+    case NSInteger64AttributeType:
+    case NSDecimalAttributeType:
+    case NSDoubleAttributeType:
+    case NSFloatAttributeType:
+    case NSBooleanAttributeType: return [NSNumber class];
+    default: return Nil;
+   }
+}
 
 @implementation NSManagedObject
 
@@ -171,6 +192,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
              
        if(![relationship isToMany])
         value=[indirectValue isKindOfClass:[NSManagedObjectID class]] ? indirectValue : [indirectValue objectID];
+       else if([relationship isOrdered]){
+        value=[NSMutableOrderedSet orderedSet];
+        
+        for(id relNode in indirectValue){
+         [value addObject:[relNode isKindOfClass:[NSManagedObjectID class]] ? relNode : [relNode objectID]];
+        }
+       }
        else {
         value=[NSMutableSet set];
         
@@ -250,8 +278,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     id result=[self primitiveValueForKey:propertyName];
     
     if(result!=nil){
-     if([relationship isToMany])
-      result=[[[NSManagedObjectSet alloc] initWithManagedObjectContext:_context set:result] autorelease];
+     if([relationship isToMany]){
+      if([relationship isOrdered]){
+       NSMutableOrderedSet *ordered=[NSMutableOrderedSet orderedSet];
+
+       for(NSManagedObjectID *relatedID in result)
+        [ordered addObject:[_context objectWithID:relatedID]];
+
+       result=ordered;
+      }
+      else
+       result=[[[NSManagedObjectSet alloc] initWithManagedObjectContext:_context set:result] autorelease];
+     }
      else
       result=[_context objectWithID:result];
     }
@@ -270,6 +308,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSString              *propertyName=[property name];
    
    if([property isKindOfClass:[NSAttributeDescription class]]){
+    Class valueClass=F27AttributeValueClass([property attributeType]);
+
+    if(value!=nil && valueClass!=Nil && ![value isKindOfClass:valueClass])
+     [NSException raise:NSInvalidArgumentException
+                 format:@"Unacceptable type of value for attribute: property = \"%@\"; desired type = %@; given type = %@; value = %@.",
+                        propertyName,valueClass,[value class],value];
+
     [self willChangeValueForKey:propertyName];
     [self setPrimitiveValue:value forKey:propertyName];
     [self didChangeValueForKey:propertyName];
@@ -282,12 +327,22 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     id                         valueByID;
         
     if([relationship isToMany]){
-     NSMutableSet *set=[NSMutableSet set];
-     
-     for(NSManagedObject *object in value)
-      [set addObject:[object objectID]];
+     if([relationship isOrdered]){
+      NSMutableOrderedSet *set=[NSMutableOrderedSet orderedSet];
       
-     valueByID=set;
+      for(NSManagedObject *object in value)
+       [set addObject:[object objectID]];
+       
+      valueByID=set;
+     }
+     else {
+      NSMutableSet *set=[NSMutableSet set];
+      
+      for(NSManagedObject *object in value)
+       [set addObject:[object objectID]];
+       
+      valueByID=set;
+     }
     }
     else {
      valueByID=[value objectID];
@@ -360,6 +415,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return [[[NSManagedObjectMutableSet alloc] initWithManagedObject:self key:key] autorelease];
 }
 
+-(NSMutableOrderedSet *) mutableOrderedSetValueForKey:(NSString *) key {
+   NSMutableOrderedSet *result=[self primitiveValueForKey:key];
+
+   if(result==nil){
+    result=[NSMutableOrderedSet orderedSet];
+    [self setPrimitiveValue:result forKey:key];
+   }
+   return result;
+}
+
 -primitiveValueForKey:(NSString *) key {
    id result=[_changedValues objectForKey:key];
    
@@ -381,23 +446,134 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [_changedValues removeAllObjects];
 }
 
-- (BOOL) validateValue:(id *) value forKey:(NSString *) key error:(NSError **) error {
+-(void)_setDeleted:(BOOL)value {
+   _isDeleted=value;
+}
+
+- (NSError *)_validationErrorForValue:(id)value property:(NSPropertyDescription *)property {
+   if(value==nil){
+    if(![property isOptional]){
+     NSDictionary *userInfo=[NSDictionary dictionaryWithObjectsAndKeys:
+       self,NSValidationObjectErrorKey,
+       [property name],NSValidationKeyErrorKey,
+       @"The operation couldn\u2019t be completed. (Cocoa error 1570.)",NSLocalizedDescriptionKey,nil];
+
+     return [NSError errorWithDomain:NSCocoaErrorDomain code:NSValidationMissingMandatoryPropertyError userInfo:userInfo];
+    }
+    return nil;
+   }
+
+   NSArray *predicates=[property validationPredicates];
+
+   if([predicates count]>0){
+    NSArray *warnings=[property validationWarnings];
+    NSUInteger i=0;
+
+    for(NSPredicate *predicate in predicates){
+     if(![predicate evaluateWithObject:value]){
+      NSString *warning=i<[warnings count]?[warnings objectAtIndex:i]:@"Validation failed";
+      NSDictionary *userInfo=[NSDictionary dictionaryWithObjectsAndKeys:
+        self,NSValidationObjectErrorKey,
+        [property name],NSValidationKeyErrorKey,
+        value,NSValidationValueErrorKey,
+        predicate,NSValidationPredicateErrorKey,
+        warning,NSLocalizedDescriptionKey,nil];
+
+      return [NSError errorWithDomain:NSCocoaErrorDomain code:NSManagedObjectValidationError userInfo:userInfo];
+     }
+     i++;
+    }
+   }
+
+   if([property isKindOfClass:[NSRelationshipDescription class]]){
+    NSRelationshipDescription *relationship=(NSRelationshipDescription *)property;
+    NSUInteger count=[relationship isToMany]?[value count]:1;
+
+    if(count<[relationship minCount]){
+     NSDictionary *userInfo=[NSDictionary dictionaryWithObjectsAndKeys:
+       self,NSValidationObjectErrorKey,[property name],NSValidationKeyErrorKey,nil];
+
+     return [NSError errorWithDomain:NSCocoaErrorDomain code:NSValidationRelationshipLacksMinimumCountError userInfo:userInfo];
+    }
+   }
+
+   return nil;
+}
+
+- (BOOL) _validateForType:(int)type error:(NSError **) error {
+   NSMutableArray *errors=[NSMutableArray array];
+
+   for(NSPropertyDescription *property in [[self entity] properties]){
+    NSString *name=[property name];
+    id value=[self valueForKey:name];
+    NSError *check=[self _validationErrorForValue:value property:property];
+
+    if(check!=nil)
+     [errors addObject:check];
+   }
+
+   if(type==2){
+    for(NSRelationshipDescription *relationship in [[[self entity] relationshipsByName] allValues]){
+     if([relationship deleteRule]!=NSDenyDeleteRule)
+      continue;
+     id value=[self valueForKey:[relationship name]];
+     if(value!=nil && (![relationship isToMany] || [value count]>0)){
+      NSDictionary *userInfo=[NSDictionary dictionaryWithObjectsAndKeys:
+        self,NSValidationObjectErrorKey,[relationship name],NSValidationKeyErrorKey,
+        value,NSValidationValueErrorKey,@"Items cannot be deleted from %{PROPERTY}@.",NSLocalizedDescriptionKey,nil];
+
+      [errors addObject:[NSError errorWithDomain:NSCocoaErrorDomain code:NSValidationRelationshipDeniedDeleteError userInfo:userInfo]];
+     }
+    }
+   }
+
+   if([errors count]==0)
     return YES;
+
+   NSError *result;
+
+   if([errors count]==1)
+    result=[errors objectAtIndex:0];
+   else {
+    NSDictionary *userInfo=[NSDictionary dictionaryWithObjectsAndKeys:
+      [NSArray arrayWithArray:errors],NSDetailedErrorsKey,
+      @"Multiple validation errors occurred.",NSLocalizedDescriptionKey,nil];
+
+    result=[NSError errorWithDomain:NSCocoaErrorDomain code:NSValidationMultipleErrorsError userInfo:userInfo];
+   }
+
+   if(error!=NULL)
+    *error=result;
+
+   return NO;
+}
+
+- (BOOL) validateValue:(id *) value forKey:(NSString *) key error:(NSError **) error {
+   NSPropertyDescription *property=[[[self entity] propertiesByName] objectForKey:key];
+   NSError *check=[self _validationErrorForValue:(value!=NULL?*value:nil) property:property];
+
+   if(check!=nil){
+    if(error!=NULL)
+     *error=check;
+    return NO;
+   }
+
+   return YES;
 }
 
 
 - (BOOL) validateForDelete:(NSError **) error {
-    return YES;
+   return [self _validateForType:2 error:error];
 }
 
 
 - (BOOL) validateForInsert:(NSError **) error {
-    return YES;
+   return [self _validateForType:0 error:error];
 }
 
 
 - (BOOL) validateForUpdate:(NSError **) error {
-    return YES;
+   return [self _validateForType:1 error:error];
 }
 
 

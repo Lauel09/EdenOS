@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSManagedObjectModel.h>
 #import <CoreData/NSEntityDescription.h>
+#import <CoreData/NSPersistentStoreCoordinator.h>
 
 #import <Foundation/NSKeyedUnarchiver.h>
 #import <Foundation/NSRaise.h>
@@ -114,6 +115,39 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    dictionary=[dictionary copy];
    [_localizationDictionary release];
    _localizationDictionary=dictionary;
+}
+
+-(NSSet *)versionIdentifiers {
+   return _versionIdentifiers;
+}
+
+-(void)setVersionIdentifiers:(NSSet *)value {
+   value=[value copy];
+   [_versionIdentifiers release];
+   _versionIdentifiers=value;
+}
+
+-(NSDictionary *)entityVersionHashesByName {
+   NSMutableDictionary *result=[NSMutableDictionary dictionary];
+
+   for(NSEntityDescription *entity in [self entities])
+    [result setObject:[entity versionHash] forKey:[entity name]];
+
+   return result;
+}
+
+-(BOOL)isConfiguration:(NSString *)configuration compatibleWithStoreMetadata:(NSDictionary *)metadata {
+   NSDictionary *storeHashes=[metadata objectForKey:NSStoreModelVersionHashesKey];
+
+   if(storeHashes==nil)
+    return NO;
+
+   NSMutableDictionary *modelHashes=[NSMutableDictionary dictionary];
+
+   for(NSEntityDescription *entity in [self entitiesForConfiguration:configuration])
+    [modelHashes setObject:[entity versionHash] forKey:[entity name]];
+
+   return [modelHashes isEqual:storeHashes];
 }
 
 -(NSArray *)configurations {

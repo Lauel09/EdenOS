@@ -37,6 +37,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSArray *)properties;
 - (NSArray *)subentities;
 - (NSDictionary *)userInfo;
+- (NSData *)versionHash;
+- (NSString *)versionHashModifier;
 
 - (void)setName:(NSString *)value;
 - (void)setAbstract:(BOOL)value;
@@ -44,6 +46,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setProperties:(NSArray *)value;
 - (void)setSubentities:(NSArray *)value;
 - (void)setUserInfo:(NSDictionary *)value;
+- (void)setVersionHashModifier:(NSString *)value;
 
 - (NSEntityDescription *)superentity;
 - (NSDictionary *)subentitiesByName;

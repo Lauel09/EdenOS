@@ -49,6 +49,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 
+- (BOOL) isOrdered {
+   return _ordered;
+}
+
+
 - (int) maxCount {
     return _maxCount;
 }
@@ -71,6 +76,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (NSRelationshipDescription *) inverseRelationship {
     return _inverseRelationship;
+}
+
+
+- (void) setOrdered: (BOOL) value {
+   if([_entity _hasBeenInstantiated]) {
+	NSLog(@"Attempt to modify entity after instantiating it.");
+	return;
+   }
+   
+   _ordered = value;
 }
 
 
