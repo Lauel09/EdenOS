@@ -7,7 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/Foundation.h>
 
-@class NSManagedObject, NSManagedObjectContext, NSManagedObjectModel, NSPropertyDescription, NSAttributeDescription;
+@class NSManagedObject, NSManagedObjectContext, NSManagedObjectModel, NSPropertyDescription, NSAttributeDescription, NSFetchIndexDescription;
 
 @interface NSEntityDescription : NSObject {
     NSString *_className;
@@ -20,6 +20,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSDictionary *_userInfo;
     id _versionHashModifier;
     NSMutableDictionary *_selectorPropertyMap;
+    NSArray *_indexes;
     BOOL _isAbstract;
     BOOL _hasBeenInstantiated;
 }
@@ -36,6 +37,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (BOOL)isAbstract;
 - (NSString *)managedObjectClassName;
 - (NSArray *)properties;
+- (NSArray *)indexes;
 - (NSArray *)subentities;
 - (NSDictionary *)userInfo;
 - (NSData *)versionHash;
@@ -47,6 +49,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setAbstract:(BOOL)value;
 - (void)setManagedObjectClassName:(NSString *)value;
 - (void)setProperties:(NSArray *)value;
+- (void)setIndexes:(NSArray *)value;
 - (void)setSubentities:(NSArray *)value;
 - (void)setUserInfo:(NSDictionary *)value;
 - (void)setVersionHashModifier:(NSString *)value;

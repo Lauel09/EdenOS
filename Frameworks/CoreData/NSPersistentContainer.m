@@ -14,13 +14,14 @@
 }
 
 - (instancetype)initWithURL:(NSURL *)url {
-    _URL = [url copy];
-    _type = [NSSQLiteStoreType copy];
-    _options = [[NSMutableDictionary alloc] init];
-    _sqlitePragmas = [[NSMutableDictionary alloc] init];
-    _timeout = 0;
-    _shouldMigrateStoreAutomatically = YES;
-    _shouldInferMappingModelAutomatically = YES;
+    self = [super init];
+    if (self) {
+        _URL = [url copy];
+        _type = [NSSQLiteStoreType copy];
+        _options = [[NSMutableDictionary alloc] init];
+        [self setShouldMigrateStoreAutomatically:YES];
+        [self setShouldInferMappingModelAutomatically:YES];
+    }
     return self;
 }
 
@@ -29,29 +30,79 @@
     [_configuration release];
     [_URL release];
     [_options release];
-    [_sqlitePragmas release];
     [super dealloc];
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+    NSPersistentStoreDescription *copy = [[[self class] allocWithZone:zone] initWithURL:_URL];
+
+    [copy setType:_type];
+    [copy setConfiguration:_configuration];
+    [copy->_options release];
+    copy->_options = [_options mutableCopy];
+
+    NSDictionary *pragmas = [_options objectForKey:NSSQLitePragmasOption];
+    if (pragmas != nil)
+        [copy->_options setObject:[[pragmas mutableCopy] autorelease] forKey:NSSQLitePragmasOption];
+    return copy;
 }
 
 - (NSString *)type { return _type; }
 - (NSString *)configuration { return _configuration; }
 - (NSURL *)URL { return _URL; }
 - (NSDictionary *)options { return _options; }
-- (BOOL)isReadOnly { return _readOnly; }
-- (NSTimeInterval)timeout { return _timeout; }
-- (NSDictionary *)sqlitePragmas { return _sqlitePragmas; }
-- (BOOL)shouldAddStoreAsynchronously { return _shouldAddStoreAsynchronously; }
-- (BOOL)shouldMigrateStoreAutomatically { return _shouldMigrateStoreAutomatically; }
-- (BOOL)shouldInferMappingModelAutomatically { return _shouldInferMappingModelAutomatically; }
+
+- (BOOL)isReadOnly {
+    return [[_options objectForKey:NSReadOnlyPersistentStoreOption] boolValue];
+}
+
+- (NSTimeInterval)timeout {
+    NSNumber *value = [_options objectForKey:NSPersistentStoreTimeoutOption];
+
+    return value != nil ? [value doubleValue] : 240;
+}
+
+- (NSDictionary *)sqlitePragmas {
+    NSDictionary *pragmas = [_options objectForKey:NSSQLitePragmasOption];
+
+    return pragmas != nil ? pragmas : [NSDictionary dictionary];
+}
+
+- (BOOL)shouldAddStoreAsynchronously {
+    return [[_options objectForKey:@"NSAddStoreAsynchronouslyOption"] boolValue];
+}
+
+- (BOOL)shouldMigrateStoreAutomatically {
+    return [[_options objectForKey:NSMigratePersistentStoresAutomaticallyOption] boolValue];
+}
+
+- (BOOL)shouldInferMappingModelAutomatically {
+    return [[_options objectForKey:NSInferMappingModelAutomaticallyOption] boolValue];
+}
 
 - (void)setType:(NSString *)value { value=[value copy]; [_type release]; _type=value; }
 - (void)setConfiguration:(NSString *)value { value=[value copy]; [_configuration release]; _configuration=value; }
 - (void)setURL:(NSURL *)value { value=[value copy]; [_URL release]; _URL=value; }
-- (void)setReadOnly:(BOOL)value { _readOnly=value; }
-- (void)setTimeout:(NSTimeInterval)value { _timeout=value; }
-- (void)setShouldAddStoreAsynchronously:(BOOL)value { _shouldAddStoreAsynchronously=value; }
-- (void)setShouldMigrateStoreAutomatically:(BOOL)value { _shouldMigrateStoreAutomatically=value; }
-- (void)setShouldInferMappingModelAutomatically:(BOOL)value { _shouldInferMappingModelAutomatically=value; }
+
+- (void)setReadOnly:(BOOL)value {
+    [_options setObject:[NSNumber numberWithBool:value] forKey:NSReadOnlyPersistentStoreOption];
+}
+
+- (void)setTimeout:(NSTimeInterval)value {
+    [_options setObject:[NSNumber numberWithDouble:value] forKey:NSPersistentStoreTimeoutOption];
+}
+
+- (void)setShouldAddStoreAsynchronously:(BOOL)value {
+    [_options setObject:[NSNumber numberWithBool:value] forKey:@"NSAddStoreAsynchronouslyOption"];
+}
+
+- (void)setShouldMigrateStoreAutomatically:(BOOL)value {
+    [_options setObject:[NSNumber numberWithBool:value] forKey:NSMigratePersistentStoresAutomaticallyOption];
+}
+
+- (void)setShouldInferMappingModelAutomatically:(BOOL)value {
+    [_options setObject:[NSNumber numberWithBool:value] forKey:NSInferMappingModelAutomaticallyOption];
+}
 
 - (void)setOption:(id)option forKey:(NSString *)key {
     if(option == nil)
@@ -61,10 +112,16 @@
 }
 
 - (void)setValue:(id)value forPragmaNamed:(NSString *)name {
+    NSMutableDictionary *pragmas = [_options objectForKey:NSSQLitePragmasOption];
+
+    if(pragmas == nil) {
+        pragmas = [NSMutableDictionary dictionary];
+        [_options setObject:pragmas forKey:NSSQLitePragmasOption];
+    }
     if(value == nil)
-        [_sqlitePragmas removeObjectForKey:name];
+        [pragmas removeObjectForKey:name];
     else
-        [_sqlitePragmas setObject:value forKey:name];
+        [pragmas setObject:value forKey:name];
 }
 
 @end
@@ -79,6 +136,13 @@
     return [[[self alloc] initWithName:name managedObjectModel:model] autorelease];
 }
 
++ (NSURL *)defaultDirectoryURL {
+    NSArray *paths = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
+    NSString *base = [paths count] ? [paths objectAtIndex:0] : NSTemporaryDirectory();
+
+    return [NSURL fileURLWithPath:[base stringByAppendingPathComponent:[[NSProcessInfo processInfo] processName]]];
+}
+
 - (instancetype)initWithName:(NSString *)name {
     return [self initWithName:name managedObjectModel:[[[NSManagedObjectModel alloc] init] autorelease]];
 }
@@ -87,9 +151,7 @@
     _name = [name copy];
     _managedObjectModel = [model retain];
 
-    NSString *applicationSupport = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES) objectAtIndex:0];
-    NSString *directory = [applicationSupport stringByAppendingPathComponent:[[NSProcessInfo processInfo] processName]];
-    NSURL *url = [NSURL fileURLWithPath:[[directory stringByAppendingPathComponent:name] stringByAppendingPathExtension:@"sqlite"]];
+    NSURL *url = [[[self class] defaultDirectoryURL] URLByAppendingPathComponent:[name stringByAppendingPathExtension:@"sqlite"]];
     NSPersistentStoreDescription *description = [NSPersistentStoreDescription persistentStoreDescriptionWithURL:url];
 
     _persistentStoreDescriptions = [[NSArray alloc] initWithObjects:description, nil];
@@ -107,6 +169,7 @@
 - (NSString *)name { return _name; }
 - (NSManagedObjectModel *)managedObjectModel { return _managedObjectModel; }
 - (NSArray *)persistentStoreDescriptions { return _persistentStoreDescriptions; }
+- (NSPersistentStoreCoordinator *)persistentStoreCoordinator { return [[self viewContext] persistentStoreCoordinator]; }
 
 - (void)setPersistentStoreDescriptions:(NSArray *)value {
     value = [value copy];

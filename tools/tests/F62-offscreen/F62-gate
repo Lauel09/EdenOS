@@ -1,0 +1,29 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+probe=/usr/local/bin/f62-probe
+gold=/usr/local/share/f62-golden.txt
+act=/tmp/f62-act.$$
+raw=/tmp/f62-raw.$$
+trap 'rm -f "$act" "$raw"' EXIT INT TERM
+if [ ! -x "$probe" ] || [ ! -f "$gold" ]; then
+    echo "F62-GATE FAIL missing probe or golden"
+    exit 1
+fi
+"$probe" > "$raw" 2>&1
+grep '^F62' "$raw" > "$act" || true
+awk '!/^F62/ && NR <= 8' "$raw"
+echo "F62-DIAG lines=$(wc -l < "$act" | tr -d ' ') last=$(awk 'END{print}' "$act")"
+awk -v act="$act" '
+BEGIN { while ((getline l < act) > 0) A[++n] = l }
+{ G[++m] = $0 }
+END {
+    bad = 0; var = 0
+    if (m != n) { printf "F62-GATE FAIL linecount host=%d guest=%d\n", m, n; bad = 1 }
+    for (i = 1; i <= m && i <= n; i++) {
+        if (G[i] == A[i]) continue
+        printf "F62-GATE DIFF host=[%s] guest=[%s]\n", G[i], A[i]
+        bad = 1
+    }
+    if (bad) { print "F62-GATE FAIL"; exit 1 }
+    printf "F62-GATE PASS variants=%d checks=%d\n", var, m
+}' "$gold"

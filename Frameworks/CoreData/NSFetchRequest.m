@@ -44,6 +44,10 @@ extern NSString *const NSObjectInaccessibleException;
    return self;
 }
 
++ (instancetype)fetchRequestWithEntityName:(NSString *)entityName {
+   return [[[self alloc] initWithEntityName:entityName] autorelease];
+}
+
 -(NSString *)entityName {
    return _entity != nil ? [_entity name] : _entityName;
 }

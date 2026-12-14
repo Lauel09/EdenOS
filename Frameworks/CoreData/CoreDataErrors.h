@@ -28,6 +28,7 @@ enum {
     NSValidationStringTooShortError = 1670,
     NSValidationStringPatternMatchingError = 1680,
     NSValidationInvalidURIError = 1690,
+    NSManagedObjectReferentialIntegrityError = 133000,
     NSPersistentStoreInvalidTypeError = 134000,
     NSPersistentStoreTypeMismatchError = 134010,
     NSPersistentStoreIncompatibleSchemaError = 134020,

@@ -23,10 +23,10 @@ NSString * const NSStoreUUIDKey=@"NSStoreUUID";
 NSString * const NSStoreModelVersionHashesKey=@"NSStoreModelVersionHashes";
 NSString * const NSStoreModelVersionIdentifiersKey=@"NSStoreModelVersionIdentifiers";
 
-NSString * const NSXMLStoreType=@"NSXMLStoreType";
-NSString * const NSInMemoryStoreType=@"NSInMemoryStoreType";
-NSString * const NSSQLiteStoreType=@"NSSQLiteStoreType";
-NSString * const NSBinaryStoreType=@"NSBinaryStoreType";
+NSString * const NSXMLStoreType=@"XML";
+NSString * const NSInMemoryStoreType=@"InMemory";
+NSString * const NSSQLiteStoreType=@"SQLite";
+NSString * const NSBinaryStoreType=@"Binary";
 NSString * const NSMigratePersistentStoresAutomaticallyOption=@"NSMigratePersistentStoresAutomaticallyOption";
 NSString * const NSInferMappingModelAutomaticallyOption=@"NSInferMappingModelAutomaticallyOption";
 NSString * const NSPersistentHistoryTrackingKey=@"NSPersistentHistoryTrackingKey";
@@ -171,6 +171,10 @@ static NSMutableDictionary *_storeTypes=nil;
 
 -(void)unlock {
    [_lock unlock];
+}
+
+-(void)performBlockAndWait:(void (^)(void))block {
+   block();
 }
 
 -(NSDictionary *)metadataForPersistentStore:(NSPersistentStore *)store {

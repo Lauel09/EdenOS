@@ -275,7 +275,7 @@ const CFStringRef IOSurfacePropertyAllocSizeKey = (CFStringRef)@"IOSurfaceAllocS
 /* Fallback surfaces can be looked up by ID into a second wrapper sharing the
    same backing bytes, as on Apple where Lookup returns a new IOSurfaceRef
    for the same kernel object. */
-typedef struct { unsigned char *buf; size_t size; int refs; uint32_t seed; int32_t useCount; uint32_t readLocks, writeLocks; } Z2Store;
+typedef struct { unsigned char *buf; size_t size; int refs; uint32_t seed; int32_t useCount; uint32_t readLocks, writeLocks; uint32_t purge; } Z2Store;
 
 typedef struct __IOSurface {
     CFRuntimeBase _base;
@@ -296,6 +296,9 @@ typedef struct __IOSurface {
     int _kernel;
     void *_map;
     size_t _mapSize;
+    unsigned char *_meta;
+    size_t _metaCap;
+    uint32_t _metaSeq;
     uint32_t _kplanes;
     int _portCount;
     mach_port_t _ports[4];
@@ -324,8 +327,14 @@ static void Z2Finalize(CFTypeRef cf) {
     if (s->_values) CFRelease(s->_values);
 }
 
+/* Host: two refs of the same surface are CFEqual and hash alike. */
+static Boolean Z2Equal(CFTypeRef a, CFTypeRef b) {
+    if (a == b) return true;
+    return a && b && ((__IOSurface *)a)->_id == ((__IOSurface *)b)->_id;
+}
+static CFHashCode Z2Hash(CFTypeRef cf) { return (CFHashCode)((__IOSurface *)cf)->_id; }
 static const CFRuntimeClass Z2SurfaceClass = {
-    0, "IOSurface", NULL, NULL, Z2Finalize, NULL, NULL, NULL, NULL
+    0, "IOSurface", NULL, NULL, Z2Finalize, Z2Equal, Z2Hash, NULL, NULL
 };
 
 static CFTypeID z2TypeID = _kCFRuntimeNotATypeID;
@@ -387,6 +396,7 @@ static uint32_t *Z2SeedP(__IOSurface *s) { return s->_store ? &s->_store->seed :
 static int32_t *Z2UseP(__IOSurface *s) { return s->_store ? &s->_store->useCount : &s->_useCount; }
 static uint32_t *Z2ReadP(__IOSurface *s) { return s->_store ? &s->_store->readLocks : &s->_readLocks; }
 static uint32_t *Z2WriteP(__IOSurface *s) { return s->_store ? &s->_store->writeLocks : &s->_writeLocks; }
+static uint32_t *Z2PurgeP(__IOSurface *s) { return s->_store ? &s->_store->purge : &s->_purge; }
 
 static io_connect_t z2Conn = 0;
 static pid_t z2ConnPid = 0;
@@ -465,6 +475,116 @@ static void Z2KernelReleaseRef(__IOSurface *s) {
     s->_map = NULL;
     s->_buf = NULL;
 }
+/* Cross-process metadata.  The W8 kernel surface (W8IOSurfaceABI.h) carries
+   only scalar top-level info, so the plane dictionaries, attachments and
+   purge state are mirrored in one page appended to the shared allocation.
+   Any mapped process reads and writes it; an atomic word serializes
+   writers.  This is Eden-private, like the W8 ABI itself. */
+#define Z2_META_MAGIC 0x4636324Du
+#define Z2_META_VERSION 1u
+typedef struct {
+    uint32_t magic, version;
+    volatile uint32_t lock, seq;
+    uint32_t planesLen, valuesLen;
+    uint32_t purge, reserved;
+} Z2MetaHdr;
+static size_t Z2MetaRoom(__IOSurface *s) { return s->_metaCap - sizeof(Z2MetaHdr); }
+static unsigned char *Z2MetaPayload(Z2MetaHdr *h) { return (unsigned char *)(h + 1); }
+static Z2MetaHdr *Z2MetaAt(__IOSurface *s) {
+    if (!s->_meta || s->_metaCap < sizeof(Z2MetaHdr)) return NULL;
+    Z2MetaHdr *h = (Z2MetaHdr *)s->_meta;
+    if (h->magic != Z2_META_MAGIC || h->version != Z2_META_VERSION) return NULL;
+    return h;
+}
+static int Z2MetaLock(Z2MetaHdr *h) {
+    for (int i = 0; i < 1000000; i++) {
+        uint32_t z = 0;
+        if (__atomic_compare_exchange_n(&h->lock, &z, 1, 0, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) return 1;
+    }
+    return 0;
+}
+static void Z2MetaUnlock(Z2MetaHdr *h) { __atomic_store_n(&h->lock, 0, __ATOMIC_RELEASE); }
+static void Z2MetaWrite(__IOSurface *s) {
+    Z2MetaHdr *h = Z2MetaAt(s);
+    if (!h) return;
+    CFDataRef pd = s->_planeDicts ? CFPropertyListCreateData(kCFAllocatorDefault, s->_planeDicts, kCFPropertyListBinaryFormat_v1_0, 0, NULL) : NULL;
+    CFDataRef vd = s->_values ? CFPropertyListCreateData(kCFAllocatorDefault, s->_values, kCFPropertyListBinaryFormat_v1_0, 0, NULL) : NULL;
+    if (!vd) { if (pd) CFRelease(pd); return; }
+    size_t pl = pd ? (size_t)CFDataGetLength(pd) : 0;
+    size_t vl = (size_t)CFDataGetLength(vd);
+    if (pl + vl > Z2MetaRoom(s) || !Z2MetaLock(h)) { CFRelease(vd); if (pd) CFRelease(pd); return; }
+    h->planesLen = (uint32_t)pl;
+    h->valuesLen = (uint32_t)vl;
+    if (pl) memcpy(Z2MetaPayload(h), CFDataGetBytePtr(pd), pl);
+    memcpy(Z2MetaPayload(h) + pl, CFDataGetBytePtr(vd), vl);
+    __atomic_add_fetch(&h->seq, 1, __ATOMIC_RELEASE);
+    s->_metaSeq = h->seq;
+    Z2MetaUnlock(h);
+    CFRelease(vd);
+    if (pd) CFRelease(pd);
+}
+static void Z2MetaSetPurge(__IOSurface *s, uint32_t p) {
+    Z2MetaHdr *h = Z2MetaAt(s);
+    if (!h || !Z2MetaLock(h)) return;
+    h->purge = p;
+    __atomic_add_fetch(&h->seq, 1, __ATOMIC_RELEASE);
+    s->_metaSeq = h->seq;
+    Z2MetaUnlock(h);
+}
+static void Z2MetaCopyDict(const void *key, const void *value, void *ctx) {
+    CFDictionarySetValue((CFMutableDictionaryRef)ctx, key, value);
+}
+static void Z2MetaRead(__IOSurface *s) {
+    Z2MetaHdr *h = Z2MetaAt(s);
+    if (!h || __atomic_load_n(&h->seq, __ATOMIC_ACQUIRE) == s->_metaSeq) return;
+    if (!Z2MetaLock(h)) return;
+    uint32_t seq = h->seq, pl = h->planesLen, vl = h->valuesLen, purge = h->purge;
+    if ((size_t)pl + vl > Z2MetaRoom(s)) { Z2MetaUnlock(h); return; }
+    unsigned char *tmp = malloc((size_t)pl + vl + 1);
+    if (!tmp) { Z2MetaUnlock(h); return; }
+    memcpy(tmp, Z2MetaPayload(h), (size_t)pl + vl);
+    Z2MetaUnlock(h);
+    if (seq != s->_metaSeq) {
+        if (pl) {
+            CFDataRef d = CFDataCreate(kCFAllocatorDefault, tmp, pl);
+            CFPropertyListRef list = d ? CFPropertyListCreateWithData(kCFAllocatorDefault, d, kCFPropertyListMutableContainers, NULL, NULL) : NULL;
+            if (list && CFGetTypeID(list) == CFArrayGetTypeID() && s->_planeDicts) {
+                CFArrayRef a = (CFArrayRef)list;
+                CFArrayRemoveAllValues(s->_planeDicts);
+                for (CFIndex i = 0; i < CFArrayGetCount(a); i++) CFArrayAppendValue(s->_planeDicts, CFArrayGetValueAtIndex(a, i));
+            }
+            if (list) CFRelease(list);
+            if (d) CFRelease(d);
+        }
+        if (vl) {
+            CFDataRef d = CFDataCreate(kCFAllocatorDefault, tmp + pl, vl);
+            CFPropertyListRef list = d ? CFPropertyListCreateWithData(kCFAllocatorDefault, d, kCFPropertyListMutableContainers, NULL, NULL) : NULL;
+            if (list && CFGetTypeID(list) == CFDictionaryGetTypeID() && s->_values) {
+                CFDictionaryRemoveAllValues(s->_values);
+                CFDictionaryApplyFunction((CFDictionaryRef)list, Z2MetaCopyDict, s->_values);
+            }
+            if (list) CFRelease(list);
+            if (d) CFRelease(d);
+        }
+        s->_purge = purge;
+        s->_metaSeq = seq;
+    }
+    free(tmp);
+}
+static void Z2MetaInit(__IOSurface *s) {
+    if (!s->_kernel || !s->_map || s->_mapSize <= s->_alloc) return;
+    s->_meta = (unsigned char *)s->_map + s->_alloc;
+    s->_metaCap = s->_mapSize - s->_alloc;
+    if (s->_metaCap < sizeof(Z2MetaHdr) + 64) { s->_meta = NULL; s->_metaCap = 0; return; }
+    memset(s->_meta, 0, s->_metaCap);
+    Z2MetaHdr *h = (Z2MetaHdr *)s->_meta;
+    h->magic = Z2_META_MAGIC;
+    h->version = Z2_META_VERSION;
+    h->purge = *Z2PurgeP(s);
+    s->_metaSeq = 0;
+    Z2MetaWrite(s);
+}
+
 static IOSurfaceRef Z2NewKernel(const W8SurfaceInfo *info, uint64_t kid) {
     __IOSurface *s = (__IOSurface *)_CFRuntimeCreateInstance(kCFAllocatorDefault, Z2TypeID(),
         sizeof(__IOSurface) - sizeof(CFRuntimeBase), 0);
@@ -480,6 +600,18 @@ static IOSurfaceRef Z2NewKernel(const W8SurfaceInfo *info, uint64_t kid) {
     s->_offset = (size_t)info->offset; s->_alloc = (size_t)info->allocSize;
     s->_pixfmt = info->pixelFormat; s->_seed = info->seed; s->_kplanes = info->planeCount;
     if (!Z2KernelMap(s)) { CFRelease(s); return NULL; }
+    size_t full = (size_t)info->allocSize;
+    if (full > Z2_PAGE && s->_mapSize >= full) {
+        unsigned char *m = (unsigned char *)s->_map + (full - Z2_PAGE);
+        Z2MetaHdr *h = (Z2MetaHdr *)m;
+        if (h->magic == Z2_META_MAGIC && h->version == Z2_META_VERSION) {
+            s->_alloc = full - Z2_PAGE;
+            s->_meta = m;
+            s->_metaCap = s->_mapSize - s->_alloc;
+            s->_metaSeq = 0;
+            Z2MetaRead(s);
+        }
+    }
     CFArrayAppendValue(Z2Registry(), s);
     return (IOSurfaceRef)s;
 }
@@ -760,7 +892,7 @@ static BOOL Z2FillSurface(__IOSurface *s, CFDictionaryRef properties) {
             ca.width = s->_width; ca.height = s->_height;
             ca.bytesPerElement = s->_bpe; ca.bytesPerRow = s->_bpr;
             ca.elementWidth = s->_elemW; ca.elementHeight = s->_elemH;
-            ca.offset = s->_offset; ca.allocSize = bufSize;
+            ca.offset = s->_offset; ca.allocSize = bufSize + Z2_PAGE;
             ca.pixelFormat = s->_pixfmt;
             CFTypeRef gv = properties ? CFDictionaryGetValue(properties, kIOSurfaceIsGlobal) : NULL;
             ca.isGlobal = (gv && CFGetTypeID(gv) == CFBooleanGetTypeID() && CFBooleanGetValue(gv)) ? 1 : 0;
@@ -787,6 +919,7 @@ static BOOL Z2FillSurface(__IOSurface *s, CFDictionaryRef properties) {
         s->_buf = s->_store->buf;
     }
     s->_values = Z2NewValues(properties, w, h, s->_cast);
+    if (s->_kernel) Z2MetaInit(s);
     return YES;
 }
 
@@ -814,6 +947,7 @@ static IOSurfaceRef Z2Wrapper(__IOSurface *s) {
     n->_pixfmt = s->_pixfmt; n->_seed = s->_seed; n->_purge = s->_purge;
     n->_subsampling = s->_subsampling; n->_cast = s->_cast; n->_useCount = s->_useCount;
     n->_kid = s->_kid; n->_kernel = s->_kernel; n->_kplanes = s->_kplanes;
+    n->_meta = s->_meta; n->_metaCap = s->_metaCap; n->_metaSeq = s->_metaSeq;
     n->_parentID = s->_parentID; n->_cacheMode = s->_cacheMode;
     n->_catUse[0] = s->_catUse[0]; n->_catUse[1] = s->_catUse[1];
     for (int i = 0; i < 5; i++) n->_ts[i] = s->_ts[i];
@@ -916,7 +1050,8 @@ static void Z2PortAdd(__IOSurface *s, mach_port_t port) {
 kern_return_t IOSurfaceSetPurgeable(IOSurfaceRef buffer, uint32_t newState, uint32_t *oldState) {
     if (!Z2Valid(buffer)) return Z2_ERR_INVALID;
     __IOSurface *s = (__IOSurface *)buffer;
-    uint32_t cur = s->_purge;
+    if (s->_kernel) Z2MetaRead(s);
+    uint32_t cur = *Z2PurgeP(s);
     /* Host-measured: an invalid new state reports oldState 0, not the
        current state; every valid state (including KeepCurrent) reports it. */
     if (newState > kIOSurfacePurgeableKeepCurrent) {
@@ -925,9 +1060,13 @@ kern_return_t IOSurfaceSetPurgeable(IOSurfaceRef buffer, uint32_t newState, uint
     }
     if (oldState) *oldState = cur;
     if (newState == kIOSurfacePurgeableKeepCurrent) return KERN_SUCCESS;
+    /* Host-measured (macOS 26, 2026-12-15): Empty stays current when
+       Volatile is requested; only NonVolatile leaves it. */
+    if (newState == kIOSurfacePurgeableVolatile && cur == kIOSurfacePurgeableEmpty) return KERN_SUCCESS;
     if (newState == kIOSurfacePurgeableEmpty && s->_buf && *Z2UseP(s) == 0 && !Z2PortHeld(s))
         memset(s->_buf, 0, s->_alloc);
-    s->_purge = newState;
+    *Z2PurgeP(s) = newState;
+    if (s->_kernel) Z2MetaSetPurge(s, newState);
     return KERN_SUCCESS;
 }
 
@@ -1052,42 +1191,57 @@ IOSurfaceSubsampling IOSurfaceGetSubsampling(IOSurfaceRef b) {
 void IOSurfaceSetValue(IOSurfaceRef b, CFStringRef key, CFTypeRef value) {
     if (!Z2Valid(b) || !key) return;
     __IOSurface *s = (__IOSurface *)b;
+    if (s->_kernel) Z2MetaRead(s);
     if (value) CFDictionarySetValue(s->_values, key, value);
+    if (s->_kernel) Z2MetaWrite(s);
 }
 CFTypeRef IOSurfaceCopyValue(IOSurfaceRef b, CFStringRef key) {
     if (!Z2Valid(b) || !key) return NULL;
-    CFTypeRef v = CFDictionaryGetValue(((__IOSurface *)b)->_values, key);
+    __IOSurface *s = (__IOSurface *)b;
+    if (s->_kernel) Z2MetaRead(s);
+    CFTypeRef v = CFDictionaryGetValue(s->_values, key);
     return v ? CFRetain(v) : NULL;
 }
 void IOSurfaceRemoveValue(IOSurfaceRef b, CFStringRef key) {
-    if (Z2Valid(b) && key) CFDictionaryRemoveValue(((__IOSurface *)b)->_values, key);
+    if (!Z2Valid(b) || !key) return;
+    __IOSurface *s = (__IOSurface *)b;
+    if (s->_kernel) Z2MetaRead(s);
+    CFDictionaryRemoveValue(s->_values, key);
+    if (s->_kernel) Z2MetaWrite(s);
 }
 static void Z2SetOne(const void *key, const void *value, void *ctx) {
     CFDictionarySetValue((CFMutableDictionaryRef)ctx, key, value);
 }
 void IOSurfaceSetValues(IOSurfaceRef b, CFDictionaryRef kv) {
     if (!Z2Valid(b) || !kv) return;
-    CFDictionaryApplyFunction(kv, Z2SetOne, ((__IOSurface *)b)->_values);
+    __IOSurface *s = (__IOSurface *)b;
+    if (s->_kernel) Z2MetaRead(s);
+    CFDictionaryApplyFunction(kv, Z2SetOne, s->_values);
+    if (s->_kernel) Z2MetaWrite(s);
 }
 CFDictionaryRef IOSurfaceCopyAllValues(IOSurfaceRef b) {
     if (!Z2Valid(b)) return NULL;
-    return CFDictionaryCreateCopy(kCFAllocatorDefault, ((__IOSurface *)b)->_values);
+    __IOSurface *s = (__IOSurface *)b;
+    if (s->_kernel) Z2MetaRead(s);
+    return CFDictionaryCreateCopy(kCFAllocatorDefault, s->_values);
 }
 void IOSurfaceRemoveAllValues(IOSurfaceRef b) {
     if (!Z2Valid(b)) return;
     __IOSurface *s = (__IOSurface *)b;
-    /* Host keeps the three base keys after a remove-all. */
+    if (s->_kernel) Z2MetaRead(s);
+    /* Host keeps the three base keys after a remove-all.  Mutate in place:
+       every ref of the surface shares the dictionary. */
     CFTypeRef name = CFDictionaryGetValue(s->_values, kIOSurfaceName);
     CFTypeRef hda = CFDictionaryGetValue(s->_values, CFSTR("HorizontalDisparityAdjustment"));
     CFTypeRef cp = CFDictionaryGetValue(s->_values, CFSTR("CreationProperties"));
     if (name) CFRetain(name);
     if (hda) CFRetain(hda);
     if (cp) CFRetain(cp);
-    CFRelease(s->_values);
-    s->_values = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFDictionaryRemoveAllValues(s->_values);
     if (name) { CFDictionarySetValue(s->_values, kIOSurfaceName, name); CFRelease(name); }
     if (hda) { CFDictionarySetValue(s->_values, CFSTR("HorizontalDisparityAdjustment"), hda); CFRelease(hda); }
     if (cp) { CFDictionarySetValue(s->_values, CFSTR("CreationProperties"), cp); CFRelease(cp); }
+    if (s->_kernel) Z2MetaWrite(s);
 }
 
 mach_port_t IOSurfaceCreateMachPort(IOSurfaceRef b) {
@@ -1466,6 +1620,7 @@ static BOOL Z2Adopt(__IOSurface *dst, IOSurfaceRef ref) {
     dst->_pixfmt = src->_pixfmt; dst->_seed = src->_seed; dst->_purge = src->_purge;
     dst->_subsampling = src->_subsampling; dst->_cast = src->_cast; dst->_useCount = src->_useCount;
     dst->_kid = src->_kid; dst->_kernel = src->_kernel; dst->_kplanes = src->_kplanes;
+    dst->_meta = src->_meta; dst->_metaCap = src->_metaCap; dst->_metaSeq = src->_metaSeq;
     dst->_parentID = src->_parentID; dst->_cacheMode = src->_cacheMode;
     dst->_catUse[0] = src->_catUse[0]; dst->_catUse[1] = src->_catUse[1];
     for (int i = 0; i < 5; i++) dst->_ts[i] = src->_ts[i];

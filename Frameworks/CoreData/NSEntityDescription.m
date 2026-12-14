@@ -13,6 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreData/NSAttributeDescription.h>
 #import <CoreData/NSRelationshipDescription.h>
 #import <CoreData/NSManagedObject.h>
+#import <CoreData/NSFetchIndexDescription.h>
 #import <Foundation/NSKeyedUnarchiver.h>
 #import <Foundation/NSRaise.h>
 #import <objc/objc-class.h>
@@ -21,6 +22,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <stdint.h>
 
 @interface NSPropertyDescription (private)
+- (void)_setEntity:(NSEntityDescription *)entity;
+@end
+
+@interface NSFetchIndexDescription (private)
 - (void)_setEntity:(NSEntityDescription *)entity;
 @end
 
@@ -147,6 +152,9 @@ static NSString *propertyNameForSelector(SEL selector) {
     
     for(NSPropertyDescription *property in [_properties allValues])
         [property _setEntity:self];
+    _indexes=[[coder decodeObjectForKey: @"NSFetchIndexDescriptions"] retain];
+    for(NSFetchIndexDescription *index in _indexes)
+        [index _setEntity:self];
     for(NSEntityDescription *subentity in [_subentities allValues])
         subentity->_superentity = self;
     
@@ -358,6 +366,20 @@ static NSString *propertyNameForSelector(SEL selector) {
 
 -(NSArray *)properties {
    return [_properties allValues];
+}
+
+
+-(NSArray *)indexes {
+   return _indexes;
+}
+
+
+-(void)setIndexes:(NSArray *)value {
+   value=[value copy];
+   [_indexes release];
+   _indexes=value;
+   for(NSFetchIndexDescription *index in _indexes)
+    [index _setEntity:self];
 }
 
 

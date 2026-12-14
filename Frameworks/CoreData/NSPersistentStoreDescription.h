@@ -1,17 +1,11 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #import <Foundation/Foundation.h>
 
-@interface NSPersistentStoreDescription : NSObject {
+@interface NSPersistentStoreDescription : NSObject <NSCopying> {
     NSString *_type;
     NSString *_configuration;
     NSURL *_URL;
     NSMutableDictionary *_options;
-    BOOL _readOnly;
-    NSTimeInterval _timeout;
-    NSMutableDictionary *_sqlitePragmas;
-    BOOL _shouldAddStoreAsynchronously;
-    BOOL _shouldMigrateStoreAutomatically;
-    BOOL _shouldInferMappingModelAutomatically;
 }
 
 + (instancetype)persistentStoreDescriptionWithURL:(NSURL *)URL;

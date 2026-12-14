@@ -336,6 +336,73 @@ id NSRollbackMergePolicy=nil;
    return result;
 }
 
+static BOOL F59IsAggregateExpression(NSExpression *expression) {
+   if([expression expressionType]!=NSFunctionExpressionType)
+    return NO;
+
+   NSString *function=[expression function];
+
+   return [function isEqualToString:@"sum:"] || [function isEqualToString:@"count:"] ||
+          [function isEqualToString:@"min:"] || [function isEqualToString:@"max:"] ||
+          [function isEqualToString:@"average:"];
+}
+
+static id F59AggregateExpression(NSExpression *expression, NSArray *objects) {
+   NSString     *function=[expression function];
+   NSArray      *arguments=[expression arguments];
+   NSExpression *argument=[arguments count]>0?[arguments objectAtIndex:0]:nil;
+
+   if([function isEqualToString:@"count:"])
+    return [NSNumber numberWithUnsignedInteger:[objects count]];
+
+   NSMutableArray *values=[NSMutableArray array];
+
+   for(NSManagedObject *object in objects){
+    id value=argument?[argument expressionValueWithObject:object context:nil]:object;
+
+    if(value!=nil)
+     [values addObject:value];
+   }
+
+   if([values count]==0)
+    return [function isEqualToString:@"sum:"]?[NSNumber numberWithInt:0]:nil;
+
+   if([function isEqualToString:@"sum:"] || [function isEqualToString:@"average:"]){
+    double sum=0;
+    BOOL   integral=YES;
+
+    for(id value in values){
+     double d=[value doubleValue];
+
+     sum+=d;
+     if(d!=(double)(long long)d)
+      integral=NO;
+    }
+
+    if([function isEqualToString:@"average:"])
+     return [NSNumber numberWithDouble:sum/[values count]];
+    if(integral)
+     return [NSNumber numberWithLongLong:(long long)sum];
+    return [NSNumber numberWithDouble:sum];
+   }
+
+   if([function isEqualToString:@"min:"] || [function isEqualToString:@"max:"]){
+    BOOL minimum=[function isEqualToString:@"min:"];
+    id   best=[values objectAtIndex:0];
+
+    for(id value in values){
+     NSComparisonResult order=[value compare:best];
+
+     if((minimum && order==NSOrderedAscending) || (!minimum && order==NSOrderedDescending))
+      best=value;
+    }
+
+    return best;
+   }
+
+   return nil;
+}
+
 -(NSArray *)executeFetchRequest:(NSFetchRequest *)fetchRequest error:(NSError **)error {
    NSArray             *affectedStores=[fetchRequest affectedStores];
    NSPredicate         *predicate=[fetchRequest predicate];
@@ -436,6 +503,39 @@ id NSRollbackMergePolicy=nil;
 
     if(keys==nil)
      keys=[[entity attributesByName] allKeys];
+
+    BOOL aggregates=NO;
+
+    for(id key in keys)
+     if([key isKindOfClass:[NSExpressionDescription class]] && F59IsAggregateExpression([key expression]))
+      aggregates=YES;
+
+    if(aggregates){
+     NSMutableDictionary *dictionary=[NSMutableDictionary dictionary];
+     NSManagedObject       *first=[result count]?[result objectAtIndex:0]:nil;
+
+     for(id key in keys){
+      NSString *name;
+      id        value=nil;
+
+      if([key isKindOfClass:[NSExpressionDescription class]]){
+       name=[key name];
+       if(F59IsAggregateExpression([key expression]))
+        value=F59AggregateExpression([key expression],result);
+       else if(first!=nil)
+        value=[[key expression] expressionValueWithObject:first context:nil];
+      }
+      else {
+       name=[key isKindOfClass:[NSPropertyDescription class]]?[key name]:key;
+       value=[first valueForKey:name];
+      }
+
+      if(value!=nil)
+       [dictionary setObject:value forKey:name];
+     }
+
+     return [NSArray arrayWithObject:dictionary];
+    }
 
     NSMutableArray *dictionaries=[NSMutableArray array];
 
@@ -1174,8 +1274,48 @@ static id F33EvaluateBatchExpression(NSExpression *expression, NSManagedObject *
 }
 
 -(void)refreshObject:(NSManagedObject *)object mergeChanges:(BOOL)flag {
-// NEEDED
-    NSUnimplementedMethod();
+    if(object==nil)
+        return;
+
+    if(!flag)
+        [object _rollbackChanges];
+    [object _reloadCommittedValues];
+}
+
+-(void)refreshAllObjects {
+    for(NSManagedObject *object in [[_registeredObjects copy] autorelease])
+        [self refreshObject:object mergeChanges:YES];
+}
+
+-(NSManagedObject *)existingObjectWithID:(NSManagedObjectID *)objectID error:(NSError **)error {
+    NSManagedObject *result = [self objectRegisteredForID:objectID];
+
+    if(result == nil) {
+        if([objectID isTemporaryID]) {
+            for(NSManagedObject *check in _insertedObjects) {
+                if([[check objectID] isEqual:objectID]) {
+                    result = check;
+                    break;
+                }
+            }
+        } else if([self _cacheNodeForObjectID:objectID] != nil) {
+            result = [self objectWithID:objectID];
+        }
+    }
+    if(result == nil && error != NULL)
+        *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSManagedObjectReferentialIntegrityError userInfo:nil];
+    return result;
+}
+
+-(NSQueryGenerationToken *)queryGenerationToken {
+    return _queryGenerationToken;
+}
+
+-(BOOL)setQueryGenerationFromToken:(NSQueryGenerationToken *)token error:(NSError **)error {
+    token = [token retain];
+    [_queryGenerationToken release];
+    _queryGenerationToken = token;
+    return YES;
 }
 
 -(void)_requestProcessPendingChanges {

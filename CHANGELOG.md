@@ -1,4 +1,6 @@
 # Changelog
+## 2026-12-15 - F62 gate PASS: IOSurface offscreen breadth 2 (cross-process metadata page, 133 checks; F60 regression green)
+## 2026-12-15 - F59 gate PASS: CoreData breadth 1 (predicates, stores, migration families, FRC; 480 exports)
 ## 2026-12-15 - B43 gate PASS: DNS/mDNS breadth 2 (skip unreachable nameservers, timely negative answers; resolver breadth probe)
 ## 2026-12-15 - F61 gate PASS: landed F54/F58/F56/F48 framework sources (host gates + BULKTEST r3 6/6)
 ## 2026-12-15 - F57 gate PASS: CoreText breadth 2 (variation axes, symbolic traits, CTFontManager; 291 exports)

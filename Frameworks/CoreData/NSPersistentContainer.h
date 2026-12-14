@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #import <Foundation/Foundation.h>
 
-@class NSManagedObjectModel, NSManagedObjectContext, NSPersistentStoreDescription, NSError;
+@class NSManagedObjectModel, NSManagedObjectContext, NSPersistentStoreDescription, NSPersistentStoreCoordinator, NSError;
 
 @interface NSPersistentContainer : NSObject {
     NSString *_name;
@@ -13,12 +13,15 @@
 + (instancetype)persistentContainerWithName:(NSString *)name;
 + (instancetype)persistentContainerWithName:(NSString *)name managedObjectModel:(NSManagedObjectModel *)model;
 
++ (NSURL *)defaultDirectoryURL;
+
 - (instancetype)initWithName:(NSString *)name;
 - (instancetype)initWithName:(NSString *)name managedObjectModel:(NSManagedObjectModel *)model;
 
 - (NSString *)name;
 - (NSManagedObjectContext *)viewContext;
 - (NSManagedObjectModel *)managedObjectModel;
+- (NSPersistentStoreCoordinator *)persistentStoreCoordinator;
 - (NSArray *)persistentStoreDescriptions;
 
 - (void)setPersistentStoreDescriptions:(NSArray *)value;

@@ -14,6 +14,10 @@
 #import <CoreData/NSMappingModel.h>
 #import <CoreData/NSPersistentStoreRequest.h>
 #import <CoreData/NSPersistentStoreResult.h>
+#import <CoreData/NSSaveChangesRequest.h>
+#import <CoreData/NSFetchRequestExpression.h>
+#import <CoreData/NSCompositeAttributeDescription.h>
+#import <CoreData/NSDerivedAttributeDescription.h>
 #import <CoreData/NSEntityMapping.h>
 #import <CoreData/NSPropertyMapping.h>
 #import <CoreData/NSMigrationManager.h>
@@ -29,3 +33,12 @@
 #import <CoreData/NSPersistentHistoryTransaction.h>
 #import <CoreData/NSPropertyDescription.h>
 #import <CoreData/NSRelationshipDescription.h>
+#import <CoreData/NSFetchIndexDescription.h>
+#import <CoreData/NSFetchIndexElementDescription.h>
+#import <CoreData/NSMigrationStage.h>
+#import <CoreData/NSLightweightMigrationStage.h>
+#import <CoreData/NSStagedMigrationManager.h>
+#import <CoreData/NSQueryGenerationToken.h>
+#import <CoreData/NSIncrementalStoreNode.h>
+#import <CoreData/NSManagedObjectModelReference.h>
+#import <CoreData/NSCustomMigrationStage.h>

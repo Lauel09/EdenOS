@@ -12,7 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreData/CoreDataExports.h>
 
 @class NSSet, NSMutableSet, NSNotification, NSUndoManager, NSMapTable;
-@class NSManagedObject, NSManagedObjectID, NSFetchRequest, NSPersistentStore, NSPersistentStoreCoordinator, NSPersistentStoreRequest;
+@class NSManagedObject, NSManagedObjectID, NSFetchRequest, NSPersistentStore, NSPersistentStoreCoordinator, NSPersistentStoreRequest, NSQueryGenerationToken;
 
 COREDATA_EXPORT NSString *const NSManagedObjectContextWillSaveNotification;
 COREDATA_EXPORT NSString *const NSManagedObjectContextDidSaveNotification;
@@ -56,6 +56,7 @@ typedef enum {
     id _mergePolicy;
     NSString *_name;
     NSString *_transactionAuthor;
+    NSQueryGenerationToken *_queryGenerationToken;
 
     NSMutableSet *_registeredObjects;
 
@@ -113,6 +114,9 @@ typedef enum {
 - (NSManagedObject *)objectRegisteredForID:(NSManagedObjectID *)objectID;
 
 - (NSManagedObject *)objectWithID:(NSManagedObjectID *)objectID;
+- (NSManagedObject *)existingObjectWithID:(NSManagedObjectID *)objectID error:(NSError **)error;
+- (NSQueryGenerationToken *)queryGenerationToken;
+- (BOOL)setQueryGenerationFromToken:(NSQueryGenerationToken *)token error:(NSError **)error;
 
 - (NSArray *)executeFetchRequest:(NSFetchRequest *)request error:(NSError **)error;
 - (id)executeRequest:(NSPersistentStoreRequest *)request error:(NSError **)error;
@@ -126,6 +130,7 @@ typedef enum {
 - (void)detectConflictsForObject:(NSManagedObject *)object;
 
 - (void)refreshObject:(NSManagedObject *)object mergeChanges:(BOOL)flag;
+- (void)refreshAllObjects;
 
 - (void)processPendingChanges;
 

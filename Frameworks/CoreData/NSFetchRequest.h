@@ -38,6 +38,7 @@ typedef NSUInteger NSFetchRequestResultType;
 }
 
 - (instancetype)initWithEntityName:(NSString *)entityName;
++ (instancetype)fetchRequestWithEntityName:(NSString *)entityName;
 - (NSString *)entityName;
 - (void)setEntityName:(NSString *)value;
 - (NSEntityDescription *)_entityOrNil;

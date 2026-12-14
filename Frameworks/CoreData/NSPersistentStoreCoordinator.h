@@ -103,6 +103,7 @@ COREDATA_EXPORT NSString * const NSPersistentCloudKitContainerEventUserInfoKey;
 - (void)lock;
 - (BOOL)tryLock;
 - (void)unlock;
+- (void)performBlockAndWait:(void (^)(void))block;
 
 - (NSDictionary *)metadataForPersistentStore:(NSPersistentStore *)store;
 - (void)setMetadata:(NSDictionary *)metadata forPersistentStore:(NSPersistentStore *)store;

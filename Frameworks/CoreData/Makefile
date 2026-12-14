@@ -41,6 +41,19 @@ NSPersistentStoreCoordinator.m \
 NSPropertyDescription.m \
 NSRelationshipDescription.m \
 NSSQLitePersistentStore.m \
+NSSaveChangesRequest.m \
+NSFetchRequestExpression.m \
+NSCompositeAttributeDescription.m \
+NSDerivedAttributeDescription.m \
+NSFetchIndexDescription.m \
+NSFetchIndexElementDescription.m \
+NSMigrationStage.m \
+NSLightweightMigrationStage.m \
+NSStagedMigrationManager.m \
+NSQueryGenerationToken.m \
+NSIncrementalStoreNode.m \
+NSManagedObjectModelReference.m \
+NSCustomMigrationStage.m \
 NSXMLPersistentStore.m \
 sqlite_embed.c
 
@@ -95,6 +108,19 @@ NSPersistentStoreCoordinator.h \
 NSPropertyDescription.h \
 NSRelationshipDescription.h \
 NSSQLitePersistentStore.h \
+NSSaveChangesRequest.h \
+NSFetchRequestExpression.h \
+NSCompositeAttributeDescription.h \
+NSDerivedAttributeDescription.h \
+NSFetchIndexDescription.h \
+NSFetchIndexElementDescription.h \
+NSMigrationStage.h \
+NSLightweightMigrationStage.h \
+NSStagedMigrationManager.h \
+NSQueryGenerationToken.h \
+NSIncrementalStoreNode.h \
+NSManagedObjectModelReference.h \
+NSCustomMigrationStage.h \
 NSXMLPersistentStore.h
 
 RESOURCES=Info.plist English.lproj
