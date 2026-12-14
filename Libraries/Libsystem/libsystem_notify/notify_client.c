@@ -63,6 +63,7 @@
 #include "notify_ipc.h"
 #include "notify_private.h"
 #include "notify_probes.h"
+#include "../eden_unimpl.h"
 
 #ifdef DEBUG
 #define DEBUG_REGISTRATION		0x00000001
@@ -832,6 +833,7 @@ _notify_lib_init_locked(notify_globals_t globals, uint32_t event)
 
 	if ((kstatus != KERN_SUCCESS) || !(MACH_PORT_VALID(globals->notify_server_port)))
 	{
+		EDEN_UNIMPL_LOG("libsystem_notify", notifyd_unreachable);
 		return NOTIFY_STATUS_SERVER_NOT_FOUND;
 	}
 

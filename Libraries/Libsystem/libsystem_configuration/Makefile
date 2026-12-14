@@ -1,16 +1,19 @@
 SUBDIR =
 MK_WERROR = no
 LIB = system_configuration
-SRCS = stubs.c dnsinfo.c
+SRCS = configagent.c dnsinfo.c
 
 CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-I${ROOT_SOURCE_DIR}/BSD/usr.sbin/configd/dnsinfo \
 	-I${ROOT_SOURCE_DIR}/BSD/usr.sbin/configd/nwi \
 	-Wno-nullability-completeness
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	-Wl,-syslibroot,${RAVYN_SDKROOT}/usr/lib \
+	-L${RAVYN_SDKROOT}/usr/lib -L${RAVYN_SDKROOT}/usr/lib/system \
 	-Wl,-current_version,1385.60.3 -Wl,-compatibility_version,1.0.0 \
 	-umbrella System \
-	-Wl,-install_name,/usr/lib/system/libsystem_configuration.dylib
+	-Wl,-install_name,/usr/lib/system/libsystem_configuration.dylib \
+	-lxpc -ldispatch
 
 all: ${.OBJDIR}/lib${LIB}.dylib
 

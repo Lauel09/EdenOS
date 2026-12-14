@@ -1,0 +1,46 @@
+# C83 guest variant lines (exact guest output differing from host golden).
+# Groups: notifyd reachable in guest but bootstrap denied in host sandbox
+# (regdisp/post_nonself/regchk_nonself/regsig/regfd/regport nonself,
+# fc_regdisp_nullname returns INVALID_NAME instead of host assert);
+# dns_configuration_copy via staged resolv.conf vs host NULL in sandbox;
+# machine values (kern limits, rlimits, ncpu, phys pages, aiomax,
+# missing sysv sysctls kern.sysv.semmns/shmmin, zoneinfo dir absent);
+# _CS_DARWIN_* dirhelper succeeds in guest (host sandbox EIO);
+# getdtablesize = guest kernel maxfilesperproc.
+c83.regdisp_self=st=0 tokoff=15 eq=0
+c83.disp_hits1=1
+c83.disp_suspend=0
+c83.disp_hits_susp=1
+c83.disp_resume=0
+c83.disp_hits_resumed=2
+c83.disp_cancel=0
+c83.post_nonself=0
+c83.post_nonself_x=0
+c83.post_empty=0
+c83.regchk_nonself=st=0 tok=18
+c83.regchk_empty=st=0 tok=19
+c83.regsig_nonself=st=0 tok=21
+c83.regfd_nonself=st=0 tok=23 fdpos=1
+c83.regport_nonself=st=0 tok=25 portnul=0
+c83.fc_regdisp_nullname=sig=0 errnz=0 res=st=1 tok=-77
+c83.dnscopy=ver=20170629 gen=0 nres=1 nscoped=0 nsvc=0
+c83.resolver0=dom=(null) nns=2 port=53 nsearch=0 nsort=0 opts= timeout=5 so=200000 ifidx=0 flags=0 reach=0 svc=0 cid=(null) ifname=(null)
+c83.resolver0_ns0=1.1.1.1:53
+c83.resolver0_ns1=8.8.8.8:53
+c83.dnscopy_freed=1
+c83.sysconf_1=262144,42
+c83.sysconf_2=950,42
+c83.sysconf_5=256,42
+c83.sysconf_26=256,42
+c83.sysconf_27=-1,2
+c83.sysconf_42=20,42
+c83.sysconf_43=20,42
+c83.sysconf_49=-1,2
+c83.sysconf_57=1,42
+c83.sysconf_58=1,42
+c83.sysconf_113=-1,42
+c83.sysconf_200=109015,42
+c83.confstr_65536=ret=40 errno=17 buf=/var/folders/41/419c815e5d47cd6a75b6/0/
+c83.confstr_65537=ret=40 errno=17 buf=/var/folders/41/419c815e5d47cd6a75b6/T/
+c83.confstr_65538=ret=40 errno=17 buf=/var/folders/41/419c815e5d47cd6a75b6/C/
+c83.getdtablesize=256

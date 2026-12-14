@@ -3,8 +3,9 @@
    The dns_config_t layout is the one libresolv and configd share
    (BSD/usr.sbin/configd/dnsinfo/dnsinfo.h); the nwi API is the client side of
    configd's network_information.h. This implementation reads the local
-   resolver configuration and has no configd connection yet, so every nwi
-   accessor is NULL-safe and reports no state. */
+   resolver configuration and has no configd connection yet, so nwi
+   accessors report no state; NULL handling matches Apple's dereferences
+   (faulting accessors fault, checked ones return NULL/0). */
 #include <arpa/inet.h>
 #include <errno.h>
 #include <netinet/in.h>
@@ -200,7 +201,11 @@ nwi_state_t nwi_state_copy(void) {
     return NULL;
 }
 
-void nwi_state_release(nwi_state_t state) { (void)state; }
+/* Apple dereferences its state structs (network_information.c): a NULL
+ * state faults there, so the accessors below fault the same way. */
+#define C83_DEREF(p) (*(volatile char *)(p) + 0)
+
+void nwi_state_release(nwi_state_t state) { (void)C83_DEREF(state); }
 
 void _nwi_state_ack(nwi_state_t state, const char *bundle_id) {
     (void)state;
@@ -209,9 +214,9 @@ void _nwi_state_ack(nwi_state_t state, const char *bundle_id) {
 
 void _nwi_state_force_refresh(void) { }
 
-uint64_t nwi_state_get_generation(nwi_state_t state) { (void)state; return 0; }
+uint64_t nwi_state_get_generation(nwi_state_t state) { (void)C83_DEREF(state); return 0; }
 
-uint64_t nwi_ifstate_get_generation(nwi_ifstate_t ifstate) { (void)ifstate; return 0; }
+uint64_t nwi_ifstate_get_generation(nwi_ifstate_t ifstate) { (void)C83_DEREF(ifstate); return 0; }
 
 nwi_ifstate_t nwi_state_get_first_ifstate(nwi_state_t state, int af) {
     (void)state;
@@ -226,17 +231,17 @@ nwi_ifstate_t nwi_state_get_ifstate(nwi_state_t state, const char *ifname) {
 }
 
 nwi_ifstate_t nwi_ifstate_get_next(nwi_ifstate_t ifstate, int af) {
-    (void)ifstate;
     (void)af;
+    (void)C83_DEREF(ifstate);
     return NULL;
 }
 
 const char *nwi_ifstate_get_ifname(nwi_ifstate_t ifstate) { (void)ifstate; return NULL; }
 
-nwi_ifstate_flags nwi_ifstate_get_flags(nwi_ifstate_t ifstate) { (void)ifstate; return 0; }
+nwi_ifstate_flags nwi_ifstate_get_flags(nwi_ifstate_t ifstate) { (void)C83_DEREF(ifstate); return 0; }
 
 int nwi_ifstate_compare_rank(nwi_ifstate_t ifstate1, nwi_ifstate_t ifstate2) {
-    (void)ifstate1;
+    (void)C83_DEREF(ifstate1);
     (void)ifstate2;
     return 0;
 }
@@ -249,31 +254,37 @@ uint32_t nwi_state_get_reachability_flags(nwi_state_t state, int af) {
 
 unsigned int nwi_state_get_interface_names(nwi_state_t state, const char *names[],
                                            unsigned int names_count) {
-    (void)state;
     (void)names;
     (void)names_count;
+    (void)C83_DEREF(state);
     return 0;
 }
 
 const struct sockaddr *nwi_ifstate_get_vpn_server(nwi_ifstate_t ifstate) {
-    (void)ifstate;
+    (void)C83_DEREF(ifstate);
     return NULL;
 }
 
 uint32_t nwi_ifstate_get_reachability_flags(nwi_ifstate_t ifstate) {
-    (void)ifstate;
+    (void)C83_DEREF(ifstate);
     return 0;
 }
 
 const uint8_t *nwi_ifstate_get_signature(nwi_ifstate_t ifstate, int af, int *length) {
     (void)ifstate;
     (void)af;
-    if (length) *length = 0;
+    *length = 0;
     return NULL;
 }
 
 const uint8_t *nwi_ifstate_get_dns_signature(nwi_ifstate_t ifstate, int *length) {
-    (void)ifstate;
-    if (length) *length = 0;
+    *length = 0;
+    (void)nwi_ifstate_get_flags(ifstate);
+    return NULL;
+}
+
+const void *_nwi_config_agent_copy_data(const void *agent, uint64_t *length) {
+    if (agent == NULL || length == NULL) return NULL;
+    EDEN_UNIMPL_LOG("libsystem_configuration", _nwi_config_agent_copy_data);
     return NULL;
 }
