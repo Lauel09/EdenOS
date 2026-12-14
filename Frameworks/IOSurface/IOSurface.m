@@ -12,15 +12,15 @@
      seed starts 0; a write lock increments and returns it, unlock returns
      the current seed, read-only lock/unlock do not change it; NULL surface
      lock/unlock returns 0xE00002C2; unknown lookups return NULL.
-   Mach ports: a real receive+send port is allocated when the kernel allows
-   it and registered to the surface ID, so CreateMachPort ->
-   LookupFromMachPort round-trips in-process (and carries a genuine send
-   right).  If port allocation is unavailable a synthetic name is used.
-   Cross-process (W8): when IOSurfaceRoot kext is present, surfaces live
-   in the kernel (shared IOBufferMemoryDescriptor, global registry by ID,
-   kernel seed/use counts); mach ports are resolved cross-process by a framework watcher-thread query that replies with the surface ID; XPC objects
-   are dictionaries carrying the surface ID.  Without the kext the
-   per-process fallback above is used. */
+   Mach ports: with the kernel port selectors the kext hands out a send
+   right to a kernel-owned port (IOSurfacePortToken), so CreateMachPort ->
+   LookupFromMachPort resolves through the kernel and the port can be
+   transferred between processes; when the kext predates those selectors a
+   framework watcher thread on a receive+send port answers ID queries, and
+   without the kext a per-process registry is used.  Cross-process (W8):
+   surfaces live in the kernel (shared IOBufferMemoryDescriptor, global
+   registry by ID, kernel seed/use counts); XPC objects are dictionaries
+   carrying the surface ID. */
 #import <IOSurface/IOSurface.h>
 #import <CoreFoundation/CFRuntime.h>
 #include <mach/mach.h>
@@ -652,6 +652,12 @@ static kern_return_t Z2CallOut1(uint32_t sel, uint64_t in0, uint64_t *out0) {
    reply right in msgh_local_port; the watcher answers on msgh_remote_port
    with the surface ID.  Only send-right operations are used, so this works
    for ports received via mach_msg or bootstrap. */
+static int Z2DebugOn(void) {
+    static int d = -1;
+    if (d < 0) d = getenv("F71_DEBUG") ? 1 : 0;
+    return d;
+}
+#define Z2DBG(...) do { if (Z2DebugOn()) fprintf(stderr, "[F71DBG] " __VA_ARGS__); } while (0)
 struct Z2QueryMsg { mach_msg_header_t h; };
 struct Z2ReplyMsg { mach_msg_header_t h; uint64_t surfaceID; uint32_t pad; };
 #define Z2_QUERY_ID 0x57384151u
@@ -714,6 +720,7 @@ static void *Z2PortWatcherThread(void *arg) {
         rep.h.msgh_size = sizeof(rep);
         rep.surfaceID = kid;
         kern_return_t srk = mach_msg(&rep.h, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(rep), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL);
+        Z2DBG("watcher reply id=%llu srk=%d\n", (unsigned long long)kid, srk);
         if (srk != KERN_SUCCESS) {
             mach_port_deallocate(mach_task_self(), rep.h.msgh_remote_port);
         }
@@ -726,7 +733,9 @@ static void Z2StartWatcher(mach_port_t port, uint64_t kid) {
     wa->port = port;
     wa->kid = kid;
     pthread_t th;
-    if (pthread_create(&th, NULL, Z2PortWatcherThread, wa) == 0) pthread_detach(th);
+    int prc = pthread_create(&th, NULL, Z2PortWatcherThread, wa);
+    Z2DBG("watcher start port=%u pid=%d rc=%d\n", (unsigned)port, (int)getpid(), prc);
+    if (prc == 0) pthread_detach(th);
     else {
         static int wwarned = 0;
         if (!wwarned) { wwarned = 1; fprintf(stderr, "[W8] watcher pthread_create failed\n"); }
@@ -745,12 +754,14 @@ static uint64_t Z2QueryPortID(mach_port_t port) {
     q.h.msgh_size = sizeof(q);
     uint64_t out = 0;
     kern_return_t skr = mach_msg(&q.h, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(q), 0, MACH_PORT_NULL, 2000, MACH_PORT_NULL);
+    Z2DBG("query port=%u skr=%d\n", (unsigned)port, skr);
     if (skr == KERN_SUCCESS) {
         union { struct Z2ReplyMsg r; char raw[256]; } rep;
         memset(&rep, 0, sizeof(rep));
         rep.r.h.msgh_local_port = reply;
         rep.r.h.msgh_size = sizeof(rep);
         kern_return_t rkr2 = mach_msg(&rep.r.h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(rep), reply, 2000, MACH_PORT_NULL);
+        Z2DBG("query reply rkr=%d id=%x\n", rkr2, rep.r.h.msgh_id);
         if (rkr2 == KERN_SUCCESS && rep.r.h.msgh_id == Z2_REPLY_ID) {
             out = rep.r.surfaceID;
         }
@@ -1060,11 +1071,11 @@ kern_return_t IOSurfaceSetPurgeable(IOSurfaceRef buffer, uint32_t newState, uint
     }
     if (oldState) *oldState = cur;
     if (newState == kIOSurfacePurgeableKeepCurrent) return KERN_SUCCESS;
-    /* Host-measured (macOS 26, 2026-12-15): Empty stays current when
-       Volatile is requested; only NonVolatile leaves it. */
+    /* Host-measured (macOS 26, 2026-12-15): requesting Empty discards the
+       contents (zeroed) even while the surface is in use or locked; Volatile
+       keeps them.  Empty stays current when Volatile is requested. */
     if (newState == kIOSurfacePurgeableVolatile && cur == kIOSurfacePurgeableEmpty) return KERN_SUCCESS;
-    if (newState == kIOSurfacePurgeableEmpty && s->_buf && *Z2UseP(s) == 0 && !Z2PortHeld(s))
-        memset(s->_buf, 0, s->_alloc);
+    if (newState == kIOSurfacePurgeableEmpty && s->_buf) memset(s->_buf, 0, s->_alloc);
     *Z2PurgeP(s) = newState;
     if (s->_kernel) Z2MetaSetPurge(s, newState);
     return KERN_SUCCESS;
@@ -1250,12 +1261,22 @@ mach_port_t IOSurfaceCreateMachPort(IOSurfaceRef b) {
     if (s->_kernel) {
         io_connect_t c = Z2Conn();
         if (c) {
-            uint64_t in = s->_kid;
-            if (IOConnectCallScalarMethod(c, kW8SelMachPortRef, &in, 1, NULL, NULL) == KERN_SUCCESS) {
+            uint64_t in = s->_kid, outPort = 0;
+            uint32_t oc = 1;
+            kern_return_t kr = IOConnectCallScalarMethod(c, kW8SelCreateMachPort, &in, 1, &outPort, &oc);
+            if (kr == KERN_SUCCESS && outPort) {
+                Z2PortAdd(s, (mach_port_t)outPort);
+                return (mach_port_t)outPort;
+            }
+            /* Older kext without kW8SelCreateMachPort: watcher-thread identity.
+               It rejects unknown selectors with kIOReturnBadArgument (its
+               externalMethod bound), newer IOUserClient returns Unsupported. */
+            if ((kr == (kern_return_t)0xE00002C7 || kr == (kern_return_t)0xE00002C2) &&
+                IOConnectCallScalarMethod(c, kW8SelMachPortRef, &in, 1, NULL, NULL) == KERN_SUCCESS) {
                 mach_port_t port = MACH_PORT_NULL;
-                kern_return_t kr = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port);
-                if (kr == KERN_SUCCESS) kr = mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND);
-                if (kr == KERN_SUCCESS) {
+                kern_return_t k2 = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &port);
+                if (k2 == KERN_SUCCESS) k2 = mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND);
+                if (k2 == KERN_SUCCESS) {
                     Z2PortTableSet(port, s->_kid);
                     Z2StartWatcher(port, s->_kid);
                     Z2PortAdd(s, port);
@@ -1288,15 +1309,28 @@ IOSurfaceRef IOSurfaceLookupFromMachPort(mach_port_t port) {
     {
         io_connect_t c = Z2Conn();
         if (c) {
-            uint64_t id = Z2PortTableGet(port);
-            if (!id) id = Z2QueryPortID(port);
-            if (id) {
-                W8SurfaceInfo info;
-                memset(&info, 0, sizeof(info));
-                size_t osz = sizeof(info);
-                kern_return_t k2 = IOConnectCallMethod(c, kW8SelLookupCapable, &id, 1, NULL, 0, NULL, NULL, &info, &osz);
-                if (k2 == KERN_SUCCESS) return Z2NewKernel(&info, id);
-                return NULL;
+            W8SurfaceInfo info;
+            memset(&info, 0, sizeof(info));
+            uint64_t outID = 0;
+            uint32_t oc = 1;
+            size_t osz = sizeof(info);
+            kern_return_t kr = IOConnectCallMethod(c, kW8SelLookupMachPort, &port, 1, NULL, 0,
+                &outID, &oc, &info, &osz);
+            Z2DBG("lookupport port=%u kr=%x id=%llu\n", (unsigned)port, kr, (unsigned long long)outID);
+            if (kr == KERN_SUCCESS && outID) return Z2NewKernel(&info, outID);
+            /* Older kext without kW8SelLookupMachPort: watcher-thread port.
+               Unknown selectors come back as BadArgument from its
+               externalMethod bound, Unsupported from newer IOUserClient. */
+            if (kr == (kern_return_t)0xE00002C7 || kr == (kern_return_t)0xE00002C2) {
+                uint64_t id = Z2PortTableGet(port);
+                if (!id) id = Z2QueryPortID(port);
+                if (id) {
+                    size_t osz2 = sizeof(info);
+                    kern_return_t k2 = IOConnectCallMethod(c, kW8SelLookupCapable, &id, 1, NULL, 0, NULL, NULL, &info, &osz2);
+                    Z2DBG("lookupcapable id=%llu kr=%x\n", (unsigned long long)id, k2);
+                    if (k2 == KERN_SUCCESS) return Z2NewKernel(&info, id);
+                    return NULL;
+                }
             }
         }
     }

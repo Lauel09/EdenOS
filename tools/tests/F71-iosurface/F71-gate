@@ -1,0 +1,39 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+probe=/usr/local/bin/f71-probe
+gold=/usr/local/share/f71-golden.txt
+act=/tmp/f71-act.$$
+raw=/tmp/f71-raw.$$
+xr=/tmp/f71-xproc.$$
+trap 'rm -f "$act" "$raw" "$xr"' EXIT INT TERM
+if [ ! -x "$probe" ] || [ ! -f "$gold" ]; then
+    echo "F71-GATE FAIL missing probe or golden"
+    exit 1
+fi
+"$probe" > "$raw" 2>&1
+grep '^F71' "$raw" > "$act" || true
+awk '!/^F71/ && NR <= 8' "$raw"
+echo "F71-DIAG lines=$(wc -l < "$act" | tr -d ' ') last=$(awk 'END{print}' "$act")"
+if ! awk -v act="$act" '
+BEGIN { while ((getline l < act) > 0) A[++n] = l }
+{ G[++m] = $0 }
+END {
+    bad = 0
+    if (m != n) { printf "F71-GATE FAIL linecount host=%d guest=%d\n", m, n; bad = 1 }
+    for (i = 1; i <= m && i <= n; i++) {
+        if (G[i] == A[i]) continue
+        printf "F71-GATE DIFF host=[%s] guest=[%s]\n", G[i], A[i]
+        bad = 1
+    }
+    exit bad
+}' "$gold"; then
+    echo "F71-GATE FAIL golden"
+    exit 1
+fi
+if ! F71_DEBUG=1 "$probe" xproc > "$xr" 2>&1; then
+    grep -E '^F71X|F71DBG' "$xr"
+    echo "F71-GATE FAIL xproc"
+    exit 1
+fi
+grep '^F71X' "$xr" | tail -n 2
+echo "F71-GATE PASS checks=$(wc -l < "$act" | tr -d ' ') xproc=1"
