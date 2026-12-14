@@ -152,6 +152,12 @@ CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_BCM2837 -DCONFIG_
 	-include${RAVYN_SDKROOT}/usr/include/arm/endian.h \
 	-include IOKit/IOInterrupts.h
 LDFLAGS += --target=aarch64-apple-darwin19
+# 12377 kernel headers: OSMetaClassBase::_ptmf2ptf lost its arm64 PAC
+# discriminator argument. XNU12377_HDRS is prepended so OSMemberFunctionCast
+# binds the two-argument form the 12377 kernel exports.
+.if defined(XNU12377_HDRS)
+CFLAGS := -I${XNU12377_HDRS} ${CFLAGS}
+.endif
 .endif
 
 .include <rvn.kext.mk>

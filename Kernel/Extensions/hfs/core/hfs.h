@@ -897,6 +897,27 @@ extern int hfs_owner_rights(struct hfsmount *hfsmp, uid_t cnode_uid, kauth_cred_
 		struct proc *p, int invokesuperuserstatus);
 
 extern int check_for_dataless_file(struct vnode *vp, uint64_t op_type);
+
+/*
+ * XNU 12377 removed the namespace resolver upcalls.  HFS+ has no dataless
+ * files there, so a snapshot event is refused instead of being sent
+ * (vfs_materialize_item() itself returns ENOTSUP for it); the call sites
+ * already ignore the result.  Older kernels keep the real upcall.
+ */
+static inline int
+hfs_nspace_snapshot_event(vnode_t vp, time_t ctime, uint64_t op_type, void *arg)
+{
+#if defined(__arm64__)
+	(void)vp;
+	(void)ctime;
+	(void)op_type;
+	(void)arg;
+	return ENOTSUP;
+#else
+	return nspace_snapshot_event(vp, ctime, op_type, arg);
+#endif
+}
+
 extern int hfs_generate_document_id(struct hfsmount *hfsmp, uint32_t *docid);
 extern void hfs_pin_fs_metadata(struct hfsmount *hfsmp);
 
