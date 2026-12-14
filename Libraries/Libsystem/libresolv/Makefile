@@ -16,7 +16,7 @@ HDRS = -I${.CURDIR} \
 	-I${ROOT_SOURCE_DIR}/BSD/usr.sbin/configd/dnsinfo
 
 CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-D__APPLE__ -fno-common -Wno-int-conversion -Wno-implicit-int \
+	-D__APPLE__ -D__RAVYNOS__ -fno-common -Wno-int-conversion -Wno-implicit-int \
 	-Wno-implicit-function-declaration -Wno-deprecated-declarations \
 	${HDRS} -I${RAVYN_SDKROOT}/usr/include \
 	-I${RAVYN_SDKROOT}/usr/include/arpa

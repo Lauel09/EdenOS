@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - B46 gate PASS: DNS/mDNS breadth 3 (resolver edge cases, dnsinfo, mDNS register/browse; gate PASS)
 ## 2026-12-15 - C104 gate PASS: libxpc breadth 2 (xpc_equal null, date ns, audit token, listener creds, description; warm 4/4)
 ## 2026-12-15 - B47 gate PASS: Security breadth 8 (base64/digest/encode/decode transforms, Transform engine fixes; warm 2/2)
 ## 2026-12-15 - F68 gate PASS: CoreData breadth 3 (constraints, parent/child contexts, merge policy, fetched properties; warm 3/3)

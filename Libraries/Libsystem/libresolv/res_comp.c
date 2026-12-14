@@ -152,7 +152,12 @@ dn_skipname(const u_char *ptr, const u_char *eom) {
 		   || ((c) >= 0x61 && (c) <= 0x7a))
 #define digitchar(c) ((c) >= 0x30 && (c) <= 0x39)
 
+#ifdef __RAVYNOS__
+/* host probe: res_hnok accepts '_' in border and middle position */
+#define borderchar(c) (alphachar(c) || digitchar(c) || ((c) == 0x5f))
+#else
 #define borderchar(c) (alphachar(c) || digitchar(c))
+#endif
 #define middlechar(c) (borderchar(c) || hyphenchar(c))
 #define	domainchar(c) ((c) > 0x20 && (c) < 0x7f)
 

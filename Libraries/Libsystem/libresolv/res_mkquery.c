@@ -151,7 +151,15 @@ res_nmkquery(res_state statp,
 	 */
 	switch (op) {
 	case ns_o_query:	/*FALLTHROUGH*/
+#ifdef __RAVYNOS__
+	/* host probe: notify builds like query, update is rejected here */
+	case ns_o_notify:	/*FALLTHROUGH*/
+#endif
 	case ns_o_update:
+#ifdef __RAVYNOS__
+		if (op == ns_o_update)
+			return (-1);
+#endif
 		if ((buflen -= NS_QFIXEDSZ) < 0)
 			return (-1);
 		if ((n = dn_comp(dname, cp, buflen, dnptrs, lastdnptr)) < 0)
