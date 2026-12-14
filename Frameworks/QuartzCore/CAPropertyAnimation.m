@@ -1,4 +1,4 @@
-#import <QuartzCore/CAAnimation.h>
+#import <QuartzCore/CAPropertyAnimation.h>
 
 @implementation CAPropertyAnimation
 
@@ -38,6 +38,32 @@
 
 -(void)setCumulative:(BOOL)value {
    _cumulative=value;
+}
+
+-(CAValueFunction *)valueFunction {
+   return _valueFunction;
+}
+
+-(void)setValueFunction:(CAValueFunction *)value {
+   value=[value retain];
+   [_valueFunction release];
+   _valueFunction=value;
+}
+
+-(void)dealloc {
+   [_keyPath release];
+   [_valueFunction release];
+   [super dealloc];
+}
+
+-copyWithZone:(NSZone *)zone {
+   CAPropertyAnimation *copy=[super copyWithZone:zone];
+
+   copy->_keyPath=[_keyPath copy];
+   copy->_additive=_additive;
+   copy->_cumulative=_cumulative;
+   copy->_valueFunction=[_valueFunction retain];
+   return copy;
 }
 
 @end

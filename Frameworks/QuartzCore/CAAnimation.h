@@ -1,4 +1,6 @@
+#pragma once
 #import <Foundation/NSObject.h>
+#import <Foundation/NSZone.h>
 #import <QuartzCore/CABase.h>
 #import <QuartzCore/CAMediaTiming.h>
 #import <QuartzCore/CAAction.h>
@@ -43,8 +45,3 @@ CA_EXPORT NSString *const kCATransitionFromBottom;
 - (void)animationDidStart:(CAAnimation *)animation;
 - (void)animationDidStop:(CAAnimation *)animation finished:(BOOL)finished;
 @end
-
-#import <QuartzCore/CAPropertyAnimation.h>
-#import <QuartzCore/CABasicAnimation.h>
-#import <QuartzCore/CATransition.h>
-#import <QuartzCore/CAAnimationGroup.h>

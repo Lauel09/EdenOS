@@ -1,5 +1,17 @@
 #import <QuartzCore/CAAnimation.h>
+#import <QuartzCore/CAAnimationGroup.h>
+#import <QuartzCore/CABasicAnimation.h>
+#import <QuartzCore/CAPropertyAnimation.h>
+#import <QuartzCore/CATransition.h>
+#import <QuartzCore/CAKeyframeAnimation.h>
+#import <QuartzCore/CAGradientLayer.h>
 #import <QuartzCore/CALayer.h>
+#import <QuartzCore/CAReplicatorLayer.h>
+#import <QuartzCore/CAScrollLayer.h>
+#import <QuartzCore/CATextLayer.h>
+#import <QuartzCore/CAMediaTimingFunction.h>
+#import <QuartzCore/CATransform3D.h>
+#import <QuartzCore/CAValueFunction.h>
 #import <QuartzCore/CAShapeLayer.h>
 #import <QuartzCore/CARenderer.h>
 #import <QuartzCore/CAMediaTimingFunction.h>

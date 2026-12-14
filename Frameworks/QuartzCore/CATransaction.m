@@ -7,10 +7,10 @@
 #import <Foundation/NSThread-Private.h>
 #import "CATransactionGroup.h"
 
-NSString * const kCATransactionAnimationDuration=@"kCATransactionAnimationDuration";
-NSString * const kCATransactionDisableActions=@"kCATransactionDisableActions";
-NSString * const kCATransactionAnimationTimingFunction=@"kCATransactionAnimationTimingFunction";
-NSString * const kCATransactionCompletionBlock=@"kCATransactionCompletionBlock";
+NSString * const kCATransactionAnimationDuration=@"animationDuration";
+NSString * const kCATransactionDisableActions=@"disableActions";
+NSString * const kCATransactionAnimationTimingFunction=@"animationTimingFunction";
+NSString * const kCATransactionCompletionBlock=@"completionBlock";
 
 @implementation CATransaction
 
@@ -82,6 +82,20 @@ static CATransactionGroup *createImplicitTransactionGroupIfNeeded(){
    [self setValue:value forKey:kCATransactionAnimationTimingFunction];
 }
 
++ (void (^)(void))completionBlock {
+   return [self valueForKey:kCATransactionCompletionBlock];
+}
+
++ (void)setCompletionBlock:(void (^)(void))value {
+   [self setValue:value forKey:kCATransactionCompletionBlock];
+}
+
++ (void)_runCompletionBlock:(id)block {
+   void (^completion)(void)=block;
+
+   completion();
+}
+
 + (void)setDisableActions:(BOOL)value {
    [self setValue:[NSNumber numberWithBool:value] forKey:kCATransactionDisableActions];
 }
@@ -100,8 +114,16 @@ static CATransactionGroup *createImplicitTransactionGroupIfNeeded(){
 + (void)commit {
    NSMutableArray *stack=transactionStack();
 
-   if([stack count]>0)
+   if([stack count]>0){
+    CATransactionGroup *group=[stack lastObject];
+    id completion=[group valueForKey:kCATransactionCompletionBlock];
+
     [stack removeLastObject];
+    if(completion!=nil)
+     [[NSRunLoop currentRunLoop] performSelector:@selector(_runCompletionBlock:)
+        target:[CATransaction class] argument:completion order:0
+        modes:[NSArray arrayWithObject:NSDefaultRunLoopMode]];
+   }
    if([stack count]==0)
     _CACommitAllClients();
 }

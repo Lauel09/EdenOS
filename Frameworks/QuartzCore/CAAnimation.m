@@ -23,12 +23,25 @@ NSString * const kCAFillModeRemoved=@"removed";
 
 -(void)dealloc {
    [_timingFunction release];
+   [_fillMode release];
    [super dealloc];
 }
 
 -copyWithZone:(NSZone *)zone {
-   NSUnimplementedMethod();
-   return nil;
+   CAAnimation *copy=[[[self class] allocWithZone:zone] init];
+
+   copy->_delegate=_delegate;
+   copy->_removedOnCompletion=_removedOnCompletion;
+   copy->_timingFunction=[_timingFunction retain];
+   copy->_autoreverses=_autoreverses;
+   copy->_beginTime=_beginTime;
+   copy->_duration=_duration;
+   copy->_fillMode=[_fillMode copy];
+   copy->_repeatCount=_repeatCount;
+   copy->_repeatDuration=_repeatDuration;
+   copy->_speed=_speed;
+   copy->_timeOffset=_timeOffset;
+   return copy;
 }
 
 -delegate {

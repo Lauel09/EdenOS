@@ -3,6 +3,7 @@
 #import <ApplicationServices/ApplicationServices.h>
 #import <QuartzCore/CATransform3D.h>
 #import <QuartzCore/CAAction.h>
+#import <QuartzCore/CAMediaTiming.h>
 #import <OpenGL/OpenGL.h>
 
 @class CAAnimation, CALayerContext;
@@ -21,7 +22,7 @@ CA_EXPORT NSString *const kCAFilterLinear;
 CA_EXPORT NSString *const kCAFilterNearest;
 CA_EXPORT NSString *const kCAFilterTrilinear;
 
-@interface CALayer : NSObject {
+@interface CALayer : NSObject <CAMediaTiming> {
     CALayerContext *_context;
     CALayer *_superlayer;
     NSArray *_sublayers;
@@ -48,6 +49,14 @@ CA_EXPORT NSString *const kCAFilterTrilinear;
     NSString *_name;
     uint32_t _remoteClientId;
     CGFloat _anchorPointZ;
+    CFTimeInterval _beginTime;
+    CFTimeInterval _duration;
+    float _speed;
+    CFTimeInterval _timeOffset;
+    float _repeatCount;
+    CFTimeInterval _repeatDuration;
+    BOOL _autoreverses;
+    NSString *_fillMode;
 }
 
 + layer;
@@ -102,6 +111,9 @@ CA_EXPORT NSString *const kCAFilterTrilinear;
 - (NSArray *)animationKeys;
 
 - (id<CAAction>)actionForKey:(NSString *)key;
+
+- (CFTimeInterval)convertTime:(CFTimeInterval)t fromLayer:(CALayer *)layer;
+- (CFTimeInterval)convertTime:(CFTimeInterval)t toLayer:(CALayer *)layer;
 
 @end
 

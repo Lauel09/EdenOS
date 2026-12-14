@@ -1,3 +1,4 @@
+#pragma once
 #import <QuartzCore/CAAnimation.h>
 
 @class NSArray;

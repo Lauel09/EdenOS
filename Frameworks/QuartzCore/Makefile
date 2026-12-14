@@ -9,8 +9,13 @@ SRCS= \
 	CAAnimationGroup.m \
 	CABase.m \
 	CABasicAnimation.m \
+	CAGradientLayer.m \
+	CAKeyframeAnimation.m \
 	CALayer.m \
+	CAReplicatorLayer.m \
+	CAScrollLayer.m \
 	CAShapeLayer.m \
+	CATextLayer.m \
 	CALayerContext.m \
 	CAMediaTimingFunction.m \
 	CAPropertyAnimation.m \
@@ -39,8 +44,13 @@ INCS= \
 	CABase.h \
 	CABasicAnimation.h \
 	CAContext.h \
+	CAGradientLayer.h \
+	CAKeyframeAnimation.h \
 	CALayer.h \
+	CAReplicatorLayer.h \
+	CAScrollLayer.h \
 	CAShapeLayer.h \
+	CATextLayer.h \
 	CALayerContext.h \
 	CAMediaTiming.h \
 	CAMediaTimingFunction.h \
@@ -84,7 +94,7 @@ LDFLAGS+= -Wl,-U,_${sym}
 LDFLAGS+= -F${SYSROOT_DIR}/System/Library/Frameworks \
 	-F${SYSROOT_DIR}/System/Library/PrivateFrameworks \
 	-framework OpenGL -framework CoreGraphics -framework Onyx2D \
-	-framework IOSurface -framework SkyLight \
+	-framework CoreText -framework IOSurface -framework SkyLight \
 	-framework Foundation -framework CoreFoundation -Wl,-reexport-lobjc -lSystem
 LDFLAGS+= -Wl,-current_version,1193.18.35 -Wl,-compatibility_version,1.2
 
