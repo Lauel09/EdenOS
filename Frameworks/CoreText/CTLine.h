@@ -1,14 +1,12 @@
 #import <CoreText/CoreTextExport.h>
 #import <CoreText/CTFont.h>
+#import <CoreText/CTStringAttributes.h>
 #import <CoreGraphics/CGContext.h>
 #import <CoreFoundation/CFAttributedString.h>
 #import <Foundation/Foundation.h>
 
 typedef struct __CTLine *CTLineRef;
 typedef struct __CTRun *CTRunRef;
-
-extern const CFStringRef kCTFontAttributeName;
-extern const CFStringRef kCTForegroundColorAttributeName;
 
 CORETEXT_EXPORT CTLineRef CTLineCreateWithAttributedString(CFAttributedStringRef string);
 CORETEXT_EXPORT CGFloat CTLineGetTypographicBounds(CTLineRef line, CGFloat *ascent, CGFloat *descent, CGFloat *leading);
@@ -46,6 +44,7 @@ CORETEXT_EXPORT CGAffineTransform CTRunGetTextMatrix(CTRunRef run);
 CORETEXT_EXPORT CFIndex CTLineGetGlyphCount(CTLineRef line);
 CORETEXT_EXPORT CFArrayRef CTLineGetGlyphRuns(CTLineRef line);
 CORETEXT_EXPORT double CTLineGetTrailingWhitespaceWidth(CTLineRef line);
+CORETEXT_EXPORT double CTLineGetPenOffsetForFlush(CTLineRef line, CGFloat flushFactor, double flushWidth);
 CORETEXT_EXPORT CGRect CTLineGetImageBounds(CTLineRef line, CGContextRef context);
 
 typedef enum {

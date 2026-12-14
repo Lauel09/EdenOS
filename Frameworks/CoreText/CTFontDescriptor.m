@@ -1,0 +1,271 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#import <CoreText/CTFontDescriptor.h>
+#import <CoreText/CTFont.h>
+#import <CoreText/CTInternal.h>
+#import <CoreGraphics/CGFont.h>
+#import "KTFont.h"
+
+const CFStringRef kCTFontURLAttribute = (CFStringRef)@"NSCTFontFileURLAttribute";
+const CFStringRef kCTFontNameAttribute = (CFStringRef)@"NSFontNameAttribute";
+const CFStringRef kCTFontDisplayNameAttribute = (CFStringRef)@"NSFontVisibleNameAttribute";
+const CFStringRef kCTFontFamilyNameAttribute = (CFStringRef)@"NSFontFamilyAttribute";
+const CFStringRef kCTFontStyleNameAttribute = (CFStringRef)@"NSFontFaceAttribute";
+const CFStringRef kCTFontTraitsAttribute = (CFStringRef)@"NSCTFontTraitsAttribute";
+const CFStringRef kCTFontVariationAttribute = (CFStringRef)@"NSCTFontVariationAttribute";
+const CFStringRef kCTFontVariationAxesAttribute = (CFStringRef)@"NSCTFontVariationAxesAttribute";
+const CFStringRef kCTFontSizeAttribute = (CFStringRef)@"NSFontSizeAttribute";
+const CFStringRef kCTFontMatrixAttribute = (CFStringRef)@"NSFontMatrixAttribute";
+const CFStringRef kCTFontCascadeListAttribute = (CFStringRef)@"NSCTFontCascadeListAttribute";
+const CFStringRef kCTFontCharacterSetAttribute = (CFStringRef)@"NSCTFontCharacterSetAttribute";
+const CFStringRef kCTFontLanguagesAttribute = (CFStringRef)@"NSCTFontLanguagesAttribute";
+const CFStringRef kCTFontBaselineAdjustAttribute = (CFStringRef)@"NSCTFontBaselineAdjustAttribute";
+const CFStringRef kCTFontMacintoshEncodingsAttribute = (CFStringRef)@"NSCTFontMacintoshEncodingsAttribute";
+const CFStringRef kCTFontFeaturesAttribute = (CFStringRef)@"NSCTFontFeaturesAttribute";
+const CFStringRef kCTFontFeatureSettingsAttribute = (CFStringRef)@"NSCTFontFeatureSettingsAttribute";
+const CFStringRef kCTFontFixedAdvanceAttribute = (CFStringRef)@"NSCTFontFixedAdvanceAttribute";
+const CFStringRef kCTFontOrientationAttribute = (CFStringRef)@"NSCTFontOrientationAttribute";
+const CFStringRef kCTFontFormatAttribute = (CFStringRef)@"NSCTFontFormatAttribute";
+const CFStringRef kCTFontRegistrationScopeAttribute = (CFStringRef)@"NSCTFontRegistrationScopeAttribute";
+const CFStringRef kCTFontPriorityAttribute = (CFStringRef)@"NSCTFontPriorityAttribute";
+const CFStringRef kCTFontEnabledAttribute = (CFStringRef)@"NSCTFontEnabledAttribute";
+const CFStringRef kCTFontDownloadableAttribute = (CFStringRef)@"NSCTFontDownloadableAttribute";
+const CFStringRef kCTFontDownloadedAttribute = (CFStringRef)@"NSCTFontDownloadedAttribute";
+const CFStringRef kCTFontOpticalSizeAttribute = (CFStringRef)@"NSCTFontOpticalSizeAttribute";
+
+const CFStringRef kCTFontDescriptorMatchingSourceDescriptor = (CFStringRef)@"CTFontDescriptorMatchingSourceDescriptor";
+const CFStringRef kCTFontDescriptorMatchingDescriptors = (CFStringRef)@"CTFontDescriptorMatchingDescriptors";
+const CFStringRef kCTFontDescriptorMatchingResult = (CFStringRef)@"CTFontDescriptorMatchingResult";
+const CFStringRef kCTFontDescriptorMatchingPercentage = (CFStringRef)@"CTFontDescriptorMatchingPercentage";
+const CFStringRef kCTFontDescriptorMatchingCurrentAssetSize = (CFStringRef)@"CTFontDescriptorMatchingCurrentAssetSize";
+const CFStringRef kCTFontDescriptorMatchingTotalDownloadedSize = (CFStringRef)@"CTFontDescriptorMatchingTotalDownloadedSize";
+const CFStringRef kCTFontDescriptorMatchingTotalAssetSize = (CFStringRef)@"CTFontDescriptorMatchingTotalAssetSize";
+const CFStringRef kCTFontDescriptorMatchingError = (CFStringRef)@"CTFontDescriptorMatchingError";
+
+@implementation _EdenCTFontDescriptor
+- initWithAttributes:(CFDictionaryRef)attributes {
+    self = [super init];
+    _attributes = attributes ? [(NSDictionary *)attributes mutableCopy] : [[NSMutableDictionary alloc] init];
+    _format = -1;
+    return self;
+}
+- (void)dealloc {
+    [_attributes release];
+    if (_sourceCGFont) CFRelease(_sourceCGFont);
+    if (_url) CFRelease(_url);
+    [super dealloc];
+}
+- (void)setSourceCGFont:(CFTypeRef)font {
+    if (font) CFRetain(font);
+    if (_sourceCGFont) CFRelease(_sourceCGFont);
+    _sourceCGFont = font;
+}
+- (CFTypeRef)sourceCGFont { return _sourceCGFont; }
+- (void)setURL:(CFURLRef)url {
+    if (url) CFRetain(url);
+    if (_url) CFRelease(_url);
+    _url = url;
+}
+- (CFURLRef)url { return _url; }
+- (void)setFormat:(int)format { _format = format; }
+- (int)format { return _format; }
+- (NSDictionary *)attributes { return _attributes; }
+- (id)attributeForKey:(CFStringRef)key { return key ? [_attributes objectForKey:(id)key] : nil; }
+- (void)setAttribute:(id)value forKey:(CFStringRef)key { if (key && value) [_attributes setObject:value forKey:(id)key]; }
+- (void)removeAttributeForKey:(CFStringRef)key { if (key) [_attributes removeObjectForKey:(id)key]; }
+@end
+
+CFTypeID CTFontDescriptorGetTypeID(void) { return (CFTypeID)_EdenCTFontDescriptorTypeID; }
+
+CTFontDescriptorRef CTFontDescriptorCreateWithNameAndSize(CFStringRef name, CGFloat size) {
+    if (name == NULL) return NULL;
+    NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
+    [attrs setObject:(id)name forKey:(id)kCTFontNameAttribute];
+    [attrs setObject:[NSNumber numberWithDouble:size] forKey:(id)kCTFontSizeAttribute];
+    return (CTFontDescriptorRef)[[_EdenCTFontDescriptor alloc] initWithAttributes:(CFDictionaryRef)attrs];
+}
+
+CTFontDescriptorRef CTFontDescriptorCreateWithAttributes(CFDictionaryRef attributes) {
+    if (attributes == NULL) return NULL;
+    return (CTFontDescriptorRef)[[_EdenCTFontDescriptor alloc] initWithAttributes:attributes];
+}
+
+CTFontDescriptorRef CTFontDescriptorCreateCopyWithAttributes(CTFontDescriptorRef original, CFDictionaryRef attributes) {
+    _EdenCTFontDescriptor *desc = (_EdenCTFontDescriptor *)original;
+    if (desc == NULL) return NULL;
+    _EdenCTFontDescriptor *copy = [[_EdenCTFontDescriptor alloc] initWithAttributes:(CFDictionaryRef)[desc attributes]];
+    [copy setURL:[desc url]];
+    [copy setFormat:[desc format]];
+    if (attributes) {
+        NSDictionary *add = (NSDictionary *)attributes;
+        for (id key in add) [[copy attributes] setValue:[add objectForKey:key] forKey:key];
+        /* A name/family override denotes a different font; drop the source. */
+        if ([add objectForKey:(id)kCTFontNameAttribute] == nil &&
+            [add objectForKey:(id)kCTFontFamilyNameAttribute] == nil)
+            [copy setSourceCGFont:[desc sourceCGFont]];
+    } else {
+        [copy setSourceCGFont:[desc sourceCGFont]];
+    }
+    return (CTFontDescriptorRef)copy;
+}
+
+CTFontDescriptorRef CTFontDescriptorCreateCopyWithFamily(CTFontDescriptorRef original, CFStringRef family) {
+    _EdenCTFontDescriptor *desc = (_EdenCTFontDescriptor *)original;
+    if (desc == NULL || family == NULL) return NULL;
+    NSDictionary *attrs = [NSDictionary dictionaryWithObject:(id)family forKey:(id)kCTFontNameAttribute];
+    return (CTFontDescriptorRef)[[_EdenCTFontDescriptor alloc] initWithAttributes:(CFDictionaryRef)attrs];
+}
+
+CTFontDescriptorRef CTFontDescriptorCreateCopyWithSymbolicTraits(CTFontDescriptorRef original, CTFontSymbolicTraits symTraitValue, CTFontSymbolicTraits symTraitMask) {
+    _EdenCTFontDescriptor *desc = (_EdenCTFontDescriptor *)original;
+    if (desc == NULL) return NULL;
+    CTFontRef font = CTFontCreateWithFontDescriptor(original, 0, NULL);
+    if (font == NULL) return NULL;
+    CTFontSymbolicTraits have = CTFontGetSymbolicTraits(font);
+    CFRelease(font);
+    if ((have & symTraitMask) != (symTraitValue & symTraitMask)) return NULL;
+    return CTFontDescriptorCreateCopyWithAttributes(original, NULL);
+}
+
+CTFontDescriptorRef CTFontDescriptorCreateCopyWithVariation(CTFontDescriptorRef original, CFNumberRef variationIdentifier, CGFloat variationValue) {
+    _EdenCTFontDescriptor *desc = (_EdenCTFontDescriptor *)original;
+    if (desc == NULL || variationIdentifier == NULL) return NULL;
+    NSMutableDictionary *variation = [NSMutableDictionary dictionary];
+    id existing = [desc attributeForKey:kCTFontVariationAttribute];
+    if ([existing isKindOfClass:[NSDictionary class]]) [variation addEntriesFromDictionary:existing];
+    [variation setObject:[NSNumber numberWithDouble:variationValue] forKey:(id)variationIdentifier];
+    NSDictionary *attrs = [NSDictionary dictionaryWithObject:variation forKey:(id)kCTFontVariationAttribute];
+    return CTFontDescriptorCreateCopyWithAttributes(original, (CFDictionaryRef)attrs);
+}
+
+CTFontDescriptorRef CTFontDescriptorCreateCopyWithFeature(CTFontDescriptorRef original, CFNumberRef featureTypeIdentifier, CFNumberRef featureSelectorIdentifier) {
+    _EdenCTFontDescriptor *desc = (_EdenCTFontDescriptor *)original;
+    if (desc == NULL || featureTypeIdentifier == NULL || featureSelectorIdentifier == NULL) return NULL;
+    NSMutableArray *settings = [NSMutableArray array];
+    id existing = [desc attributeForKey:kCTFontFeatureSettingsAttribute];
+    if ([existing isKindOfClass:[NSArray class]]) [settings addObjectsFromArray:existing];
+    NSDictionary *feature = [NSDictionary dictionaryWithObjectsAndKeys:
+        (id)featureTypeIdentifier, (id)kCTFontFeatureTypeIdentifierKey,
+        (id)featureSelectorIdentifier, (id)kCTFontFeatureSelectorIdentifierKey, nil];
+    [settings addObject:feature];
+    NSDictionary *attrs = [NSDictionary dictionaryWithObject:settings forKey:(id)kCTFontFeatureSettingsAttribute];
+    return CTFontDescriptorCreateCopyWithAttributes(original, (CFDictionaryRef)attrs);
+}
+
+/* The font backend resolves a name to a font (PostScript name first, then
+   family/display name as the SDK documents). */
+CTFontDescriptorRef _EdenCTFontDescriptorCreateMatching(CTFontDescriptorRef descriptor) {
+    _EdenCTFontDescriptor *desc = (_EdenCTFontDescriptor *)descriptor;
+    if (desc == NULL) return NULL;
+    NSArray *keys = [NSArray arrayWithObjects:(id)kCTFontNameAttribute, (id)kCTFontFamilyNameAttribute,
+        (id)kCTFontDisplayNameAttribute, nil];
+    for (id key in keys) {
+        id name = [desc attributeForKey:(CFStringRef)key];
+        if (![name isKindOfClass:[NSString class]]) continue;
+        CGFontRef font = CGFontCreateWithFontName((CFStringRef)name);
+        if (font == NULL) continue;
+        CFStringRef full = CGFontCopyFullName(font);
+        CGFontRelease(font);
+        NSMutableDictionary *attrs = [NSMutableDictionary dictionaryWithDictionary:[desc attributes]];
+        if (full) {
+            [attrs setObject:(id)full forKey:(id)kCTFontNameAttribute];
+            CFRelease(full);
+        }
+        return (CTFontDescriptorRef)[[_EdenCTFontDescriptor alloc] initWithAttributes:(CFDictionaryRef)attrs];
+    }
+    return NULL;
+}
+
+CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef descriptor, CFSetRef mandatoryAttributes) {
+    (void)mandatoryAttributes;
+    CTFontDescriptorRef match = _EdenCTFontDescriptorCreateMatching(descriptor);
+    if (match == NULL) return NULL;
+    const void *one = match;
+    CFArrayRef array = CFArrayCreate(NULL, &one, 1, &kCFTypeArrayCallBacks);
+    CFRelease(match);
+    return array;
+}
+
+CTFontDescriptorRef CTFontDescriptorCreateMatchingFontDescriptor(CTFontDescriptorRef descriptor, CFSetRef mandatoryAttributes) {
+    (void)mandatoryAttributes;
+    return _EdenCTFontDescriptorCreateMatching(descriptor);
+}
+
+bool CTFontDescriptorMatchFontDescriptorsWithProgressHandler(CFArrayRef descriptors, CFSetRef mandatoryAttributes, CTFontDescriptorProgressHandler progressBlock) {
+    if (descriptors == NULL) return false;
+    NSMutableArray *results = [NSMutableArray array];
+    for (CFIndex i = 0; i < CFArrayGetCount(descriptors); i++) {
+        CTFontDescriptorRef d = (CTFontDescriptorRef)CFArrayGetValueAtIndex(descriptors, i);
+        CTFontDescriptorRef m = CTFontDescriptorCreateMatchingFontDescriptor(d, mandatoryAttributes);
+        if (m) { [results addObject:(id)m]; CFRelease(m); }
+    }
+    if (progressBlock) {
+        NSDictionary *begin = [NSDictionary dictionaryWithObject:(id)descriptors forKey:(id)kCTFontDescriptorMatchingSourceDescriptor];
+        progressBlock(kCTFontDescriptorMatchingWillBeginQuerying, (CFDictionaryRef)begin);
+        progressBlock(kCTFontDescriptorMatchingDidBegin, (CFDictionaryRef)begin);
+        NSDictionary *matched = [NSDictionary dictionaryWithObjectsAndKeys:
+            (id)descriptors, (id)kCTFontDescriptorMatchingSourceDescriptor,
+            results, (id)kCTFontDescriptorMatchingDescriptors, nil];
+        progressBlock(kCTFontDescriptorMatchingDidMatch, (CFDictionaryRef)matched);
+        NSDictionary *done = [NSDictionary dictionaryWithObjectsAndKeys:
+            (id)descriptors, (id)kCTFontDescriptorMatchingSourceDescriptor,
+            results, (id)kCTFontDescriptorMatchingResult,
+            [NSNumber numberWithInt:100], (id)kCTFontDescriptorMatchingPercentage, nil];
+        progressBlock(kCTFontDescriptorMatchingDidFinish, (CFDictionaryRef)done);
+    }
+    return YES;
+}
+
+CFDictionaryRef CTFontDescriptorCopyAttributes(CTFontDescriptorRef descriptor) {
+    _EdenCTFontDescriptor *desc = (_EdenCTFontDescriptor *)descriptor;
+    if (desc == NULL) return NULL;
+    return (CFDictionaryRef)[[NSDictionary alloc] initWithDictionary:[desc attributes]];
+}
+
+CFTypeRef CTFontDescriptorCopyAttribute(CTFontDescriptorRef descriptor, CFStringRef attribute) {
+    _EdenCTFontDescriptor *desc = (_EdenCTFontDescriptor *)descriptor;
+    if (desc == NULL || attribute == NULL) return NULL;
+    id value = [desc attributeForKey:attribute];
+    if (value != nil) return (CFTypeRef)[value retain];
+    if (CFEqual(attribute, kCTFontURLAttribute)) {
+        CFURLRef url = [desc url];
+        return url ? (CFTypeRef)CFRetain(url) : NULL;
+    }
+    if (CFEqual(attribute, kCTFontFormatAttribute))
+        return [desc format] >= 0 ? (CFTypeRef)[[NSNumber numberWithInt:[desc format]] retain] : NULL;
+    if (CFEqual(attribute, kCTFontRegistrationScopeAttribute))
+        return (CFTypeRef)[[NSNumber numberWithInt:0] retain];
+    if (CFEqual(attribute, kCTFontEnabledAttribute))
+        return (CFTypeRef)[[NSNumber numberWithBool:YES] retain];
+    if (CFEqual(attribute, kCTFontPriorityAttribute))
+        return (CFTypeRef)[[NSNumber numberWithInt:60000] retain];
+    /* Values Apple derives from the font itself. */
+    bool fontDerived = CFEqual(attribute, kCTFontFamilyNameAttribute) ||
+        CFEqual(attribute, kCTFontDisplayNameAttribute) || CFEqual(attribute, kCTFontStyleNameAttribute) ||
+        CFEqual(attribute, kCTFontTraitsAttribute) || CFEqual(attribute, kCTFontVariationAxesAttribute) ||
+        CFEqual(attribute, kCTFontCharacterSetAttribute) || CFEqual(attribute, kCTFontLanguagesAttribute);
+    if (!fontDerived) return NULL;
+    CTFontRef font = CTFontCreateWithFontDescriptor(descriptor, 12, NULL);
+    if (font == NULL) return NULL;
+    CFTypeRef result = NULL;
+    if (CFEqual(attribute, kCTFontFamilyNameAttribute)) result = CTFontCopyFamilyName(font);
+    else if (CFEqual(attribute, kCTFontDisplayNameAttribute)) result = CTFontCopyDisplayName(font);
+    else if (CFEqual(attribute, kCTFontStyleNameAttribute)) result = CTFontCopyName(font, kCTFontStyleNameKey);
+    else if (CFEqual(attribute, kCTFontTraitsAttribute)) result = CTFontCopyTraits(font);
+    else if (CFEqual(attribute, kCTFontVariationAxesAttribute)) result = CTFontCopyVariationAxes(font);
+    else if (CFEqual(attribute, kCTFontCharacterSetAttribute)) result = CTFontCopyCharacterSet(font);
+    else if (CFEqual(attribute, kCTFontLanguagesAttribute)) result = CTFontCopySupportedLanguages(font);
+    CFRelease(font);
+    return result;
+}
+
+CFTypeRef CTFontDescriptorCopyLocalizedAttribute(CTFontDescriptorRef descriptor, CFStringRef attribute, CFStringRef *language) {
+    CFTypeRef value = CTFontDescriptorCopyAttribute(descriptor, attribute);
+    if (language) {
+        if (value && (CFEqual(attribute, kCTFontNameAttribute) || CFEqual(attribute, kCTFontFamilyNameAttribute) ||
+                      CFEqual(attribute, kCTFontDisplayNameAttribute) || CFEqual(attribute, kCTFontStyleNameAttribute)))
+            *language = (CFStringRef)[@"en" retain];
+        else
+            *language = NULL;
+    }
+    return value;
+}

@@ -1,0 +1,29 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#import <CoreText/CoreTextExport.h>
+#import <CoreFoundation/CFString.h>
+
+CORETEXT_EXPORT const CFStringRef kCTFontAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTForegroundColorFromContextAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTKernAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTTrackingAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTLigatureAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTForegroundColorAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTBackgroundColorAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTParagraphStyleAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTStrokeWidthAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTStrokeColorAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTUnderlineStyleAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTSuperscriptAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTUnderlineColorAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTVerticalFormsAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTHorizontalInVerticalFormsAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTGlyphInfoAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTCharacterShapeAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTLanguageAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTRunDelegateAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTBaselineClassAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTBaselineInfoAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTBaselineReferenceInfoAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTBaselineOffsetAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTWritingDirectionAttributeName;
+CORETEXT_EXPORT const CFStringRef kCTRubyAnnotationAttributeName;

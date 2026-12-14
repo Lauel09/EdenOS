@@ -18,6 +18,7 @@ enum {
     CGFloat _size;
     CGFloat _unitsPerEm;
     CGGlyph **_twoLevel;
+    NSDictionary *_variation;
 }
 
 - initWithFont:(CGFontRef)font size:(CGFloat)size;
@@ -50,5 +51,8 @@ enum {
 - (CGPathRef)createPathForGlyph:(CGGlyph)glyph transform:(CGAffineTransform *)xform;
 - (CGFloat)defaultLineHeightForFont;
 - (CGFontRef)cgFont;
+
+- (NSDictionary *)variation;
+- (void)setVariation:(NSDictionary *)variation;
 
 @end

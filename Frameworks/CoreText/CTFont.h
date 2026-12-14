@@ -8,9 +8,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>
 #import <CoreText/CoreTextExport.h>
+#import <CoreText/CTFontDescriptor.h>
 #import <CoreGraphics/CGAffineTransform.h>
 #import <CoreGraphics/CGFont.h>
 #import <CoreGraphics/CGPath.h>
+#import <CoreGraphics/CGContext.h>
 
 @class KTFont;
 
@@ -44,17 +46,110 @@ typedef enum {
     kCTFontControlContentFontType = 26
 } CTFontUIFontType;
 
+typedef enum {
+    kCTFontOrientationDefault = 0,
+    kCTFontOrientationHorizontal = 1,
+    kCTFontOrientationVertical = 2
+} CTFontOrientation;
+
+typedef uint32_t CTFontOptions;
+enum {
+    kCTFontOptionsDefault = 0,
+    kCTFontOptionsPreventAutoActivation = (1 << 0),
+    kCTFontOptionsPreferSystemFont = (1 << 1)
+};
+
+CORETEXT_EXPORT const CFStringRef kCTFontCopyrightNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontFamilyNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontSubFamilyNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontStyleNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontUniqueNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontFullNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontVersionNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontPostScriptNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontTrademarkNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontManufacturerNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontDesignerNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontDescriptionNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontVendorURLNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontDesignerURLNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontLicenseNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontLicenseURLNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontSampleTextNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontPostScriptCIDNameKey;
+
+CORETEXT_EXPORT const CFStringRef kCTFontVariationAxisIdentifierKey;
+CORETEXT_EXPORT const CFStringRef kCTFontVariationAxisMinimumValueKey;
+CORETEXT_EXPORT const CFStringRef kCTFontVariationAxisMaximumValueKey;
+CORETEXT_EXPORT const CFStringRef kCTFontVariationAxisDefaultValueKey;
+CORETEXT_EXPORT const CFStringRef kCTFontVariationAxisNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontVariationAxisHiddenKey;
+
+CORETEXT_EXPORT const CFStringRef kCTFontFeatureTypeIdentifierKey;
+CORETEXT_EXPORT const CFStringRef kCTFontFeatureTypeNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontFeatureTypeExclusiveKey;
+CORETEXT_EXPORT const CFStringRef kCTFontFeatureTypeSelectorsKey;
+CORETEXT_EXPORT const CFStringRef kCTFontFeatureSelectorIdentifierKey;
+CORETEXT_EXPORT const CFStringRef kCTFontFeatureSelectorNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontFeatureSelectorDefaultKey;
+CORETEXT_EXPORT const CFStringRef kCTFontFeatureSelectorSettingKey;
+CORETEXT_EXPORT const CFStringRef kCTFontOpenTypeFeatureTag;
+CORETEXT_EXPORT const CFStringRef kCTFontOpenTypeFeatureValue;
+
+CORETEXT_EXPORT const CFStringRef kCTBaselineClassRoman;
+CORETEXT_EXPORT const CFStringRef kCTBaselineClassIdeographicCentered;
+CORETEXT_EXPORT const CFStringRef kCTBaselineClassIdeographicLow;
+CORETEXT_EXPORT const CFStringRef kCTBaselineClassIdeographicHigh;
+CORETEXT_EXPORT const CFStringRef kCTBaselineClassHanging;
+CORETEXT_EXPORT const CFStringRef kCTBaselineClassMath;
+CORETEXT_EXPORT const CFStringRef kCTBaselineReferenceFont;
+CORETEXT_EXPORT const CFStringRef kCTBaselineOriginalFont;
+
+CORETEXT_EXPORT CFTypeID CTFontGetTypeID(void);
 CORETEXT_EXPORT CTFontRef CTFontCreateWithGraphicsFont(CGFontRef cgFont, CGFloat size, CGAffineTransform *xform, id attributes);
 CORETEXT_EXPORT CTFontRef CTFontCreateWithName(CFStringRef name, CGFloat size, CGAffineTransform *matrix);
-CORETEXT_EXPORT CFStringRef CTFontCopyPostScriptName(CTFontRef self);
+CORETEXT_EXPORT CTFontRef CTFontCreateWithNameAndOptions(CFStringRef name, CGFloat size, CGAffineTransform *matrix, CTFontOptions options);
+CORETEXT_EXPORT CTFontRef CTFontCreateWithFontDescriptor(CTFontDescriptorRef descriptor, CGFloat size, CGAffineTransform *matrix);
+CORETEXT_EXPORT CTFontRef CTFontCreateWithFontDescriptorAndOptions(CTFontDescriptorRef descriptor, CGFloat size, CGAffineTransform *matrix, CTFontOptions options);
 CORETEXT_EXPORT CTFontRef CTFontCreateUIFontForLanguage(CTFontUIFontType uiFontType, CGFloat size, NSString *language);
+CORETEXT_EXPORT CTFontRef CTFontCreateCopyWithAttributes(CTFontRef font, CGFloat size, CGAffineTransform *matrix, CTFontDescriptorRef attributes);
+CORETEXT_EXPORT CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size, CGAffineTransform *matrix, CTFontSymbolicTraits symTraitValue, CTFontSymbolicTraits symTraitMask);
+CORETEXT_EXPORT CTFontRef CTFontCreateCopyWithFamily(CTFontRef font, CGFloat size, CGAffineTransform *matrix, CFStringRef family);
+CORETEXT_EXPORT CTFontRef CTFontCreateForString(CTFontRef currentFont, CFStringRef string, CFRange range);
+CORETEXT_EXPORT CTFontRef CTFontCreateForStringWithLanguage(CTFontRef currentFont, CFStringRef string, CFRange range, CFStringRef language);
+
+CORETEXT_EXPORT CTFontDescriptorRef CTFontCopyFontDescriptor(CTFontRef font);
+CORETEXT_EXPORT CFTypeRef CTFontCopyAttribute(CTFontRef font, CFStringRef attribute);
+CORETEXT_EXPORT CFStringRef CTFontCopyPostScriptName(CTFontRef self);
+CORETEXT_EXPORT CFStringRef CTFontCopyFamilyName(CTFontRef font);
 CORETEXT_EXPORT CFStringRef CTFontCopyFullName(CTFontRef self);
+CORETEXT_EXPORT CFStringRef CTFontCopyDisplayName(CTFontRef font);
+CORETEXT_EXPORT CFStringRef CTFontCopyName(CTFontRef font, CFStringRef nameKey);
+CORETEXT_EXPORT CFStringRef CTFontCopyLocalizedName(CTFontRef font, CFStringRef nameKey, CFStringRef *actualLanguage);
+
 CORETEXT_EXPORT CGFloat CTFontGetSize(CTFontRef self);
+CORETEXT_EXPORT CGAffineTransform CTFontGetMatrix(CTFontRef font);
+CORETEXT_EXPORT CTFontSymbolicTraits CTFontGetSymbolicTraits(CTFontRef font);
+CORETEXT_EXPORT CFDictionaryRef CTFontCopyTraits(CTFontRef font);
+CORETEXT_EXPORT CFArrayRef CTFontCopyDefaultCascadeListForLanguages(CTFontRef font, CFArrayRef languagePrefList);
+CORETEXT_EXPORT CFCharacterSetRef CTFontCopyCharacterSet(CTFontRef font);
+CORETEXT_EXPORT CFStringEncoding CTFontGetStringEncoding(CTFontRef font);
+CORETEXT_EXPORT CFArrayRef CTFontCopySupportedLanguages(CTFontRef font);
+
 CORETEXT_EXPORT unsigned CTFontGetUnitsPerEm(CTFontRef font);
 CORETEXT_EXPORT size_t CTFontGetGlyphCount(CTFontRef self);
-CORETEXT_EXPORT BOOL CTFontGetGlyphsForCharacters(CTFontRef self, const unichar *characters, CGGlyph *glyphs, size_t count);
+CORETEXT_EXPORT bool CTFontGetGlyphsForCharacters(CTFontRef self, const unichar *characters, CGGlyph *glyphs, size_t count);
+CORETEXT_EXPORT CGGlyph CTFontGetGlyphWithName(CTFontRef font, CFStringRef glyphName);
+CORETEXT_EXPORT CFStringRef CTFontCopyNameForGlyph(CTFontRef font, CGGlyph glyph);
 CORETEXT_EXPORT CGRect CTFontGetBoundingBox(CTFontRef self);
-CORETEXT_EXPORT void CTFontGetAdvancesForGlyphs(CTFontRef self, int orientation, const CGGlyph *glyphs, CGSize *advances, size_t count);
+CORETEXT_EXPORT CGRect CTFontGetBoundingRectsForGlyphs(CTFontRef font, CTFontOrientation orientation, const CGGlyph *glyphs, CGRect *boundingRects, CFIndex count);
+CORETEXT_EXPORT CGRect CTFontGetOpticalBoundsForGlyphs(CTFontRef font, const CGGlyph *glyphs, CGRect *boundingRects, CFIndex count, CFOptionFlags options);
+CORETEXT_EXPORT double CTFontGetAdvancesForGlyphs(CTFontRef self, CTFontOrientation orientation, const CGGlyph *glyphs, CGSize *advances, size_t count);
+CORETEXT_EXPORT void CTFontGetVerticalTranslationsForGlyphs(CTFontRef font, const CGGlyph *glyphs, CGSize *translations, CFIndex count);
+CORETEXT_EXPORT CGPathRef CTFontCreatePathForGlyph(CTFontRef self, CGGlyph glyph, CGAffineTransform *xform);
+CORETEXT_EXPORT CGFontRef CTFontCopyGraphicsFont(CTFontRef font, CTFontDescriptorRef *attributes);
+CORETEXT_EXPORT void CTFontDrawGlyphs(CTFontRef font, const CGGlyph *glyphs, const CGPoint *positions, size_t count, CGContextRef context);
+
 CORETEXT_EXPORT CGFloat CTFontGetUnderlinePosition(CTFontRef self);
 CORETEXT_EXPORT CGFloat CTFontGetUnderlineThickness(CTFontRef self);
 CORETEXT_EXPORT CGFloat CTFontGetAscent(CTFontRef self);
@@ -63,4 +158,18 @@ CORETEXT_EXPORT CGFloat CTFontGetLeading(CTFontRef self);
 CORETEXT_EXPORT CGFloat CTFontGetSlantAngle(CTFontRef self);
 CORETEXT_EXPORT CGFloat CTFontGetXHeight(CTFontRef self);
 CORETEXT_EXPORT CGFloat CTFontGetCapHeight(CTFontRef self);
-CORETEXT_EXPORT CGPathRef CTFontCreatePathForGlyph(CTFontRef self, CGGlyph glyph, CGAffineTransform *xform);
+
+typedef uint32_t CTFontTableTag;
+typedef uint32_t CTFontTableOptions;
+enum {
+    kCTFontTableOptionNoOptions = 0,
+    kCTFontTableOptionExcludeSynthetic = (1 << 0)
+};
+
+CORETEXT_EXPORT CFDataRef CTFontCopyTable(CTFontRef font, CTFontTableTag tag, CTFontTableOptions options);
+CORETEXT_EXPORT bool CTFontHasTable(CTFontRef font, CTFontTableTag tag);
+
+CORETEXT_EXPORT CFArrayRef CTFontCopyVariationAxes(CTFontRef font);
+CORETEXT_EXPORT CFDictionaryRef CTFontCopyVariation(CTFontRef font);
+CORETEXT_EXPORT CFArrayRef CTFontCopyFeatures(CTFontRef font);
+CORETEXT_EXPORT CFArrayRef CTFontCopyFeatureSettings(CTFontRef font);

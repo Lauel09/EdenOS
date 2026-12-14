@@ -4,8 +4,10 @@
 #import <Foundation/NSString.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSData.h>
+#import <Foundation/NSCharacterSet.h>
 #include <dirent.h>
 #include <string.h>
+#include FT_TRUETYPE_TABLES_H
 
 @implementation O2Font_freetype
 
@@ -116,6 +118,27 @@ FT_Library freeTypeLibrary;
    _bbox.size.height=_face->bbox.yMax-_face->bbox.yMin;
    _numberOfGlyphs=_face->num_glyphs;
    _advances=NULL;
+   /* Covered character set (CTFontCopyCharacterSet reads this): walk
+      the face charmap once at load. */
+   {
+    NSMutableCharacterSet *covered=[[NSMutableCharacterSet alloc] init];
+    FT_UInt glyphIndex=0;
+    FT_ULong codePoint=FT_Get_First_Char(_face,&glyphIndex);
+    FT_ULong runStart=codePoint;
+    FT_ULong previous=codePoint;
+    while(codePoint!=0){
+     FT_ULong next=FT_Get_Next_Char(_face,codePoint,&glyphIndex);
+     if(next!=previous+1){
+      [covered addCharactersInRange:NSMakeRange((NSUInteger)runStart,(NSUInteger)(previous-runStart+1))];
+      runStart=next;
+     }
+     previous=codePoint;
+     codePoint=next;
+    }
+    if(runStart!=0)
+     [covered addCharactersInRange:NSMakeRange((NSUInteger)runStart,(NSUInteger)(previous-runStart+1))];
+    _coveredCharSet=covered;
+   }
    return self;
 }
 
@@ -131,6 +154,20 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
    return self->_face;
 }
 
+/* SFNT table access for CGFontCopyTableForTag (name/OS/2/post/...);
+   the O2Font base class raises O2InvalidAbstractInvocation here. */
+-(NSData *)copyTableForTag:(uint32_t)tag {
+   FT_ULong length=0;
+   if(_face==nil)
+    return nil;
+   if(FT_Load_Sfnt_Table(_face,(FT_Tag)tag,0,NULL,&length)!=0 || length==0)
+    return nil;
+   NSMutableData *data=[NSMutableData dataWithLength:length];
+   if(FT_Load_Sfnt_Table(_face,(FT_Tag)tag,0,[data mutableBytes],&length)!=0)
+    return nil;
+   return [data retain];
+}
+
 -(void)fetchAdvances {
    O2Glyph glyph;
 
@@ -143,6 +180,15 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
     
     _advances[glyph]=_face->glyph->advance.x/(float)(2<<5);
    }
+}
+
+-(NSString *)copyGlyphNameForGlyph:(O2Glyph)glyph {
+   char buffer[256];
+   if(_face==nil)
+    return nil;
+   if(FT_Get_Glyph_Name(_face,glyph,buffer,sizeof(buffer))!=0)
+    return nil;
+   return [[NSString alloc] initWithCString:buffer encoding:NSUTF8StringEncoding];
 }
 
 -(O2Glyph)glyphWithGlyphName:(NSString *)name {

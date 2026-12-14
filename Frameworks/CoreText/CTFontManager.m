@@ -1,0 +1,433 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#import <CoreText/CTFontManager.h>
+#import <CoreText/CTFont.h>
+#import <CoreText/CTFontDescriptor.h>
+#import <CoreText/CTInternal.h>
+#import <CoreGraphics/CGFont.h>
+#import <CoreGraphics/CGDataProvider.h>
+#import <Foundation/Foundation.h>
+#include <stdio.h>
+
+const CFStringRef kCTFontManagerBundleIdentifier = (CFStringRef)@"CTFontManagerBundleIdentifier";
+
+static NSMutableArray *sRegisteredURLs;      // NSURL, process scope
+static NSMutableArray *sRegisteredGraphics;  // NSValue-wrapped CGFontRef
+static NSMutableDictionary *sAutoActivation; // bundle id or @"" -> NSNumber
+
+static void initState(void) {
+    if (sRegisteredURLs == nil) sRegisteredURLs = [[NSMutableArray alloc] init];
+    if (sRegisteredGraphics == nil) sRegisteredGraphics = [[NSMutableArray alloc] init];
+    if (sAutoActivation == nil) sAutoActivation = [[NSMutableDictionary alloc] init];
+}
+
+static unsigned r16(const unsigned char *p) { return (p[0] << 8) | p[1]; }
+static unsigned r32(const unsigned char *p) {
+    return ((unsigned)p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3];
+}
+
+/* Face offsets of an sfnt or 'ttcf' data block; caller frees. */
+static int faceOffsets(CFDataRef data, unsigned **offsetsOut) {
+    *offsetsOut = NULL;
+    CFIndex len = CFDataGetLength(data);
+    const unsigned char *p = CFDataGetBytePtr(data);
+    if (len < 12) return 0;
+    if (memcmp(p, "ttcf", 4) == 0) {
+        if (len < 12) return 0;
+        unsigned n = r32(p + 8);
+        if (n == 0 || 12 + (CFIndex)n * 4 > len) return 0;
+        unsigned *offsets = malloc(sizeof(unsigned) * n);
+        if (offsets == NULL) return 0;
+        for (unsigned i = 0; i < n; i++) offsets[i] = r32(p + 12 + i * 4);
+        *offsetsOut = offsets;
+        return (int)n;
+    }
+    unsigned *offsets = malloc(sizeof(unsigned));
+    if (offsets == NULL) return 0;
+    offsets[0] = 0;
+    *offsetsOut = offsets;
+    return 1;
+}
+
+/* Table directory entry for a face; returns offset and length or false. */
+static bool faceTable(CFDataRef data, unsigned face, const char *tag, unsigned *offset, unsigned *length) {
+    CFIndex len = CFDataGetLength(data);
+    const unsigned char *p = CFDataGetBytePtr(data);
+    if ((CFIndex)(face + 12) > len) return false;
+    unsigned num = r16(p + face + 4);
+    if ((CFIndex)(face + 12 + num * 16) > len) return false;
+    for (unsigned i = 0; i < num; i++) {
+        const unsigned char *rec = p + face + 12 + i * 16;
+        if (memcmp(rec, tag, 4) != 0) continue;
+        unsigned off = r32(rec + 8), ln = r32(rec + 12);
+        if ((CFIndex)off + ln > len) return false;
+        if (offset) *offset = off;
+        if (length) *length = ln;
+        return true;
+    }
+    return false;
+}
+
+static CFStringRef copyNameEntry(CFDataRef data, unsigned face, unsigned nameID) {
+    unsigned off, len;
+    if (!faceTable(data, face, "name", &off, &len)) return NULL;
+    const unsigned char *p = CFDataGetBytePtr(data);
+    const unsigned char *t = p + off;
+    if (len < 6) return NULL;
+    unsigned count = r16(t + 2), stringOffset = r16(t + 4);
+    CFStringRef result = NULL;
+    int bestScore = -1;
+    for (unsigned i = 0; i < count; i++) {
+        const unsigned char *r = t + 6 + i * 12;
+        if ((unsigned char *)(r + 12) > t + len) break;
+        unsigned platform = r16(r), language = r16(r + 4), id = r16(r + 6);
+        unsigned slen = r16(r + 8), soff = r16(r + 10);
+        if (id != nameID) continue;
+        if (stringOffset + soff + slen > len) continue;
+        int score = 0;
+        if (platform == 3 && language == 0x409) score = 3;
+        else if (platform == 0) score = 2;
+        else if (platform == 1 && language == 0) score = 2;
+        else if (platform == 3) score = 1;
+        else if (platform == 1) score = 1;
+        else continue;
+        if (score <= bestScore) continue;
+        const unsigned char *bytes = t + stringOffset + soff;
+        CFStringRef s = NULL;
+        if (platform == 1) {
+            char *c = malloc(slen + 1);
+            if (c) {
+                memcpy(c, bytes, slen);
+                c[slen] = 0;
+                s = CFStringCreateWithCString(NULL, c, kCFStringEncodingMacRoman);
+                free(c);
+            }
+        } else {
+            unichar *u = malloc((slen / 2 + 1) * sizeof(unichar));
+            if (u) {
+                for (unsigned k = 0; k + 1 < slen; k += 2) u[k / 2] = (unichar)((bytes[k] << 8) | bytes[k + 1]);
+                s = CFStringCreateWithCharacters(NULL, u, slen / 2);
+                free(u);
+            }
+        }
+        if (s) {
+            if (result) CFRelease(result);
+            result = s;
+            bestScore = score;
+        }
+    }
+    return result;
+}
+
+static CFStringRef copyPostScriptName(CFDataRef data, unsigned face) {
+    CFStringRef name = copyNameEntry(data, face, _EdenNameIDPostScript);
+    if (name) return name;
+    name = copyNameEntry(data, face, _EdenNameIDFull);
+    if (name) return name;
+    return copyNameEntry(data, face, _EdenNameIDFamily);
+}
+
+static CFStringRef copyFamilyName(CFDataRef data, unsigned face) {
+    CFStringRef name = copyNameEntry(data, face, _EdenNameIDTypographyFamily);
+    if (name) return name;
+    return copyNameEntry(data, face, _EdenNameIDFamily);
+}
+
+static int fontFormat(CFDataRef data, unsigned face) {
+    const unsigned char *p = CFDataGetBytePtr(data);
+    CFIndex len = CFDataGetLength(data);
+    if ((CFIndex)face + 4 > len) return 0;
+    unsigned version = r32(p + face);
+    if (version == 0x4f54544f) return 1;   /* OTTO: OpenType PostScript */
+    if (version == 0x74797031) return 4;   /* typ1: PostScript */
+    if (version == 0x74746366) return 2;   /* ttcf (host: 2 for Inter.ttc) */
+    if (version == 0x74727565) return 3;   /* true */
+    if (version == 0x00010000) {
+        unsigned off, l;
+        if (faceTable(data, face, "GSUB", &off, &l) || faceTable(data, face, "GPOS", &off, &l)) return 2;
+        return 3;
+    }
+    return 0;
+}
+
+static CGFontRef createCGFont(CFDataRef data, unsigned face) {
+    if (face != 0) return NULL;
+    /* CGFont has no face index: a collection only resolves as a descriptor. */
+    if (CFDataGetLength(data) >= 4 && memcmp(CFDataGetBytePtr(data), "ttcf", 4) == 0) return NULL;
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
+    if (provider == NULL) return NULL;
+    CGFontRef font = CGFontCreateWithDataProvider(provider);
+    CGDataProviderRelease(provider);
+    return font;
+}
+
+static CTFontDescriptorRef createDescriptor(CFDataRef data, unsigned face, CFURLRef url) {
+    CFStringRef name = copyPostScriptName(data, face);
+    if (name == NULL) return NULL;
+    NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
+    [attrs setObject:(id)name forKey:(id)kCTFontNameAttribute];
+    CFRelease(name);
+    _EdenCTFontDescriptor *desc = [[_EdenCTFontDescriptor alloc] initWithAttributes:(CFDictionaryRef)attrs];
+    [desc setURL:url];
+    [desc setFormat:fontFormat(data, face)];
+    CGFontRef cg = createCGFont(data, face);
+    if (cg) { [desc setSourceCGFont:cg]; CGFontRelease(cg); }
+    return (CTFontDescriptorRef)desc;
+}
+
+CTFontDescriptorRef CTFontManagerCreateFontDescriptorFromData(CFDataRef data) {
+    if (data == NULL) return NULL;
+    return createDescriptor(data, 0, NULL);
+}
+
+CFArrayRef CTFontManagerCreateFontDescriptorsFromData(CFDataRef data) {
+    if (data == NULL) return NULL;
+    unsigned *offsets = NULL;
+    int count = faceOffsets(data, &offsets);
+    if (count <= 0) return NULL;
+    CFMutableArrayRef result = CFArrayCreateMutable(NULL, count, &kCFTypeArrayCallBacks);
+    for (int i = 0; i < count; i++) {
+        CTFontDescriptorRef desc = createDescriptor(data, offsets[i], NULL);
+        if (desc) { CFArrayAppendValue(result, desc); CFRelease(desc); }
+    }
+    free(offsets);
+    return result;
+}
+
+CFArrayRef CTFontManagerCreateFontDescriptorsFromURL(CFURLRef url) {
+    if (url == NULL) return NULL;
+    NSData *data = [NSData dataWithContentsOfURL:(NSURL *)url];
+    if (data == nil) return NULL;
+    unsigned *offsets = NULL;
+    int count = faceOffsets((CFDataRef)data, &offsets);
+    if (count <= 0) return NULL;
+    CFMutableArrayRef result = CFArrayCreateMutable(NULL, count, &kCFTypeArrayCallBacks);
+    for (int i = 0; i < count; i++) {
+        CTFontDescriptorRef desc = createDescriptor((CFDataRef)data, offsets[i], url);
+        if (desc) { CFArrayAppendValue(result, desc); CFRelease(desc); }
+    }
+    free(offsets);
+    return result;
+}
+
+static NSArray *fontDirectories(void) {
+    return [NSArray arrayWithObjects:
+        @"/System/Library/Fonts",
+        @"/System/Library/Frameworks/CoreText.framework/Resources/Fonts",
+        @"/Library/Fonts",
+        [@"~/Library/Fonts" stringByExpandingTildeInPath],
+        nil];
+}
+
+static bool fontFileExtension(NSString *path) {
+    NSString *ext = [[path pathExtension] lowercaseString];
+    return [ext isEqualToString:@"ttf"] || [ext isEqualToString:@"otf"] || [ext isEqualToString:@"ttc"] || [ext isEqualToString:@"dfont"];
+}
+
+/* Names of every face in every font file under the standard directories. */
+static void collectInstalled(bool wantFamilies, bool wantURLs, NSMutableArray *names, NSMutableArray *urls) {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *dir in fontDirectories()) {
+        NSArray *files = [fm contentsOfDirectoryAtPath:dir error:NULL];
+        for (NSString *file in files) {
+            NSString *path = [dir stringByAppendingPathComponent:file];
+            if (!fontFileExtension(path)) continue;
+            NSData *data = [NSData dataWithContentsOfFile:path];
+            if (data == nil) continue;
+            if (wantURLs && urls) [urls addObject:[NSURL fileURLWithPath:path]];
+            if (!wantFamilies && names == NULL) continue;
+            unsigned *offsets = NULL;
+            int count = faceOffsets((CFDataRef)data, &offsets);
+            for (int i = 0; i < count; i++) {
+                CFStringRef n = wantFamilies ? copyFamilyName((CFDataRef)data, offsets[i]) : copyPostScriptName((CFDataRef)data, offsets[i]);
+                if (n) {
+                    if (names && ![names containsObject:(id)n]) [names addObject:(id)n];
+                    CFRelease(n);
+                }
+            }
+            free(offsets);
+        }
+    }
+}
+
+CFArrayRef CTFontManagerCopyAvailablePostScriptNames(void) {
+    initState();
+    NSMutableArray *names = [NSMutableArray array];
+    collectInstalled(false, false, names, NULL);
+    for (NSURL *url in sRegisteredURLs) {
+        NSData *data = [NSData dataWithContentsOfURL:url];
+        if (data == nil) continue;
+        CFStringRef n = copyPostScriptName((CFDataRef)data, 0);
+        if (n) { if (![names containsObject:(id)n]) [names addObject:(id)n]; CFRelease(n); }
+    }
+    for (NSValue *value in sRegisteredGraphics) {
+        CGFontRef font = (CGFontRef)[value pointerValue];
+        CFStringRef n = CGFontCopyFullName(font);
+        if (n) { if (![names containsObject:(id)n]) [names addObject:(id)n]; CFRelease(n); }
+    }
+    return (CFArrayRef)[names copy];
+}
+
+CFArrayRef CTFontManagerCopyAvailableFontFamilyNames(void) {
+    initState();
+    NSMutableArray *names = [NSMutableArray array];
+    collectInstalled(true, false, names, NULL);
+    for (NSURL *url in sRegisteredURLs) {
+        NSData *data = [NSData dataWithContentsOfURL:url];
+        if (data == nil) continue;
+        CFStringRef n = copyFamilyName((CFDataRef)data, 0);
+        if (n) { if (![names containsObject:(id)n]) [names addObject:(id)n]; CFRelease(n); }
+    }
+    for (NSValue *value in sRegisteredGraphics) {
+        CGFontRef font = (CGFontRef)[value pointerValue];
+        CFStringRef n = CGFontCopyFullName(font);
+        if (n) { if (![names containsObject:(id)n]) [names addObject:(id)n]; CFRelease(n); }
+    }
+    return (CFArrayRef)[names copy];
+}
+
+CFArrayRef CTFontManagerCopyAvailableFontURLs(void) {
+    initState();
+    NSMutableArray *urls = [NSMutableArray array];
+    collectInstalled(false, true, NULL, urls);
+    for (NSURL *url in sRegisteredURLs) if (![urls containsObject:url]) [urls addObject:url];
+    return (CFArrayRef)[urls copy];
+}
+
+CFComparisonResult CTFontManagerCompareFontFamilyNames(CFStringRef family1, CFStringRef family2, void *context) {
+    (void)context;
+    if (family1 == NULL || family2 == NULL) return kCFCompareEqualTo;
+    return CFStringCompare(family1, family2, 0);
+}
+
+bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef *error) {
+    (void)error;
+    if (fontURL == NULL) return false;
+    if (scope != kCTFontManagerScopeProcess) {
+        static int warned = 0;
+        if (!warned) { warned = 1; fprintf(stderr, "[EDEN-UNIMPL] CTFontManagerRegisterFontsForURL scope=%u\n", (unsigned)scope); }
+        return false;
+    }
+    initState();
+    NSURL *url = (NSURL *)fontURL;
+    if ([sRegisteredURLs containsObject:url]) return false;
+    [sRegisteredURLs addObject:url];
+    return true;
+}
+
+bool CTFontManagerUnregisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef *error) {
+    (void)error;
+    if (fontURL == NULL || scope != kCTFontManagerScopeProcess) return false;
+    initState();
+    NSURL *url = (NSURL *)fontURL;
+    if (![sRegisteredURLs containsObject:url]) return false;
+    [sRegisteredURLs removeObject:url];
+    return true;
+}
+
+bool CTFontManagerRegisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope scope, CFArrayRef *errors) {
+    (void)errors;
+    if (fontURLs == NULL) return false;
+    bool all = true;
+    for (CFIndex i = 0; i < CFArrayGetCount(fontURLs); i++)
+        if (!CTFontManagerRegisterFontsForURL((CFURLRef)CFArrayGetValueAtIndex(fontURLs, i), scope, NULL)) all = false;
+    return all;
+}
+
+bool CTFontManagerUnregisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope scope, CFArrayRef *errors) {
+    (void)errors;
+    if (fontURLs == NULL) return false;
+    bool all = true;
+    for (CFIndex i = 0; i < CFArrayGetCount(fontURLs); i++)
+        if (!CTFontManagerUnregisterFontsForURL((CFURLRef)CFArrayGetValueAtIndex(fontURLs, i), scope, NULL)) all = false;
+    return all;
+}
+
+bool CTFontManagerRegisterGraphicsFont(CGFontRef font, CFErrorRef *error) {
+    (void)error;
+    if (font == NULL) return false;
+    initState();
+    NSValue *value = [NSValue valueWithPointer:font];
+    for (NSValue *existing in sRegisteredGraphics) if ([existing pointerValue] == (void *)font) return false;
+    CGFontRetain(font);
+    [sRegisteredGraphics addObject:value];
+    return true;
+}
+
+bool CTFontManagerUnregisterGraphicsFont(CGFontRef font, CFErrorRef *error) {
+    (void)error;
+    if (font == NULL) return false;
+    initState();
+    for (NSUInteger i = 0; i < [sRegisteredGraphics count]; i++) {
+        NSValue *existing = [sRegisteredGraphics objectAtIndex:i];
+        if ([existing pointerValue] == (void *)font) {
+            CGFontRelease(font);
+            [sRegisteredGraphics removeObjectAtIndex:i];
+            return true;
+        }
+    }
+    return false;
+}
+
+void CTFontManagerEnableFontDescriptors(CFArrayRef descriptors, bool enable) {
+    (void)descriptors; (void)enable;
+    static int warned = 0;
+    if (!warned) { warned = 1; fprintf(stderr, "[EDEN-UNIMPL] CTFontManagerEnableFontDescriptors\n"); }
+}
+
+CTFontManagerScope CTFontManagerGetScopeForURL(CFURLRef fontURL) {
+    (void)fontURL;
+    /* The host logs "NOT IMPLEMENTED - GetFontScope" and returns 0. */
+    fprintf(stderr, "[EDEN-UNIMPL] CTFontManagerGetScopeForURL\n");
+    return kCTFontManagerScopeNone;
+}
+
+bool CTFontManagerIsSupportedFont(CFURLRef fontURL) {
+    if (fontURL == NULL) return false;
+    NSData *data = [NSData dataWithContentsOfURL:(NSURL *)fontURL];
+    if (data == nil || [data length] < 12) return false;
+    const unsigned char *p = [data bytes];
+    uint32_t magic = ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
+    /* sfnt scaler tags: TrueType, CFF, 'true', collection. Host probe: valid
+       TTF -> 1, non-font data -> 0 (tools/tests/F57-probe). */
+    if (magic != 0x00010000 && magic != 0x4F54544F && magic != 0x74727565 && magic != 0x74746366)
+        return false;
+    CFStringRef name = copyPostScriptName((CFDataRef)data, 0);
+    if (name == NULL) return false;
+    CFRelease(name);
+    return true;
+}
+
+void CTFontManagerSetAutoActivationSetting(CFStringRef bundleIdentifier, CTFontManagerAutoActivationSetting setting) {
+    initState();
+    NSString *key = bundleIdentifier ? (NSString *)bundleIdentifier : @"";
+    [sAutoActivation setObject:[NSNumber numberWithUnsignedInt:(unsigned)setting] forKey:key];
+}
+
+CTFontManagerAutoActivationSetting CTFontManagerGetAutoActivationSetting(CFStringRef bundleIdentifier) {
+    initState();
+    if (bundleIdentifier == NULL) return kCTFontManagerAutoActivationDisabled;
+    NSNumber *value = [sAutoActivation objectForKey:(NSString *)bundleIdentifier];
+    return value ? (CTFontManagerAutoActivationSetting)[value unsignedIntValue] : kCTFontManagerAutoActivationDefault;
+}
+
+CGFontRef _EdenCTFontManagerCopyFontForName(CFStringRef name) {
+    if (name == NULL) return NULL;
+    initState();
+    for (NSURL *url in sRegisteredURLs) {
+        NSData *data = [NSData dataWithContentsOfURL:url];
+        if (data == nil) continue;
+        CFStringRef ps = copyPostScriptName((CFDataRef)data, 0);
+        if (ps == NULL) continue;
+        bool match = CFEqual(ps, name);
+        CFRelease(ps);
+        if (match) return createCGFont((CFDataRef)data, 0);
+    }
+    for (NSValue *value in sRegisteredGraphics) {
+        CGFontRef font = (CGFontRef)[value pointerValue];
+        CFStringRef full = CGFontCopyFullName(font);
+        bool match = full && CFEqual(full, name);
+        if (full) CFRelease(full);
+        if (match) return CGFontRetain(font);
+    }
+    return NULL;
+}

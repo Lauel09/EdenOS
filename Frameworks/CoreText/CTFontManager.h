@@ -1,0 +1,84 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#ifndef CORETEXT_CTFONTMANAGER_H
+#define CORETEXT_CTFONTMANAGER_H
+
+#import <CoreText/CoreTextExport.h>
+#import <CoreText/CTFontDescriptor.h>
+#import <CoreFoundation/CFArray.h>
+#import <CoreFoundation/CFError.h>
+#import <CoreFoundation/CFRunLoop.h>
+#import <CoreFoundation/CFURL.h>
+#include <stdbool.h>
+
+typedef CF_ENUM(uint32_t, CTFontManagerScope) {
+    kCTFontManagerScopeNone = 0,
+    kCTFontManagerScopeProcess = 1,
+    kCTFontManagerScopePersistent = 2,
+    kCTFontManagerScopeSession = 3,
+    kCTFontManagerScopeUser = 4,
+};
+
+typedef CF_ENUM(uint32_t, CTFontManagerAutoActivationSetting) {
+    kCTFontManagerAutoActivationDefault = 0,
+    kCTFontManagerAutoActivationDisabled = 1,
+    kCTFontManagerAutoActivationEnabled = 2,
+    kCTFontManagerAutoActivationPromptUser = 3,
+};
+
+CORETEXT_EXPORT const CFStringRef kCTFontManagerBundleIdentifier;
+
+CORETEXT_EXPORT
+CFArrayRef CTFontManagerCopyAvailablePostScriptNames(void);
+
+CORETEXT_EXPORT
+CFArrayRef CTFontManagerCopyAvailableFontFamilyNames(void);
+
+CORETEXT_EXPORT
+CFArrayRef CTFontManagerCopyAvailableFontURLs(void);
+
+CORETEXT_EXPORT
+CFComparisonResult CTFontManagerCompareFontFamilyNames(CFStringRef family1, CFStringRef family2, void *context);
+
+CORETEXT_EXPORT
+CFArrayRef CTFontManagerCreateFontDescriptorsFromURL(CFURLRef url);
+
+CORETEXT_EXPORT
+CTFontDescriptorRef CTFontManagerCreateFontDescriptorFromData(CFDataRef data);
+
+CORETEXT_EXPORT
+CFArrayRef CTFontManagerCreateFontDescriptorsFromData(CFDataRef data);
+
+CORETEXT_EXPORT
+bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef *error);
+
+CORETEXT_EXPORT
+bool CTFontManagerUnregisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef *error);
+
+CORETEXT_EXPORT
+bool CTFontManagerRegisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope scope, CFArrayRef *errors);
+
+CORETEXT_EXPORT
+bool CTFontManagerUnregisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope scope, CFArrayRef *errors);
+
+CORETEXT_EXPORT
+bool CTFontManagerRegisterGraphicsFont(CGFontRef font, CFErrorRef *error);
+
+CORETEXT_EXPORT
+bool CTFontManagerUnregisterGraphicsFont(CGFontRef font, CFErrorRef *error);
+
+CORETEXT_EXPORT
+void CTFontManagerEnableFontDescriptors(CFArrayRef descriptors, bool enable);
+
+CORETEXT_EXPORT
+CTFontManagerScope CTFontManagerGetScopeForURL(CFURLRef fontURL);
+
+CORETEXT_EXPORT
+bool CTFontManagerIsSupportedFont(CFURLRef fontURL);
+
+CORETEXT_EXPORT
+void CTFontManagerSetAutoActivationSetting(CFStringRef bundleIdentifier, CTFontManagerAutoActivationSetting setting);
+
+CORETEXT_EXPORT
+CTFontManagerAutoActivationSetting CTFontManagerGetAutoActivationSetting(CFStringRef bundleIdentifier);
+
+#endif

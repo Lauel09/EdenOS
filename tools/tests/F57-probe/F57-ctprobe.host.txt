@@ -1,0 +1,65 @@
+F57-PROBE
+symtraits-text: 0x00000000
+symtraits-serif: 0x40000000
+symtraits-mono: 0x50000400
+symtraits-symbol: 0xc0000000
+desc-family: Inter
+desc-display: Inter Medium
+desc-style: Medium
+desc-traits: {NSCTFontProportionTrait=0, NSCTFontSlantTrait=0, NSCTFontSymbolicTrait=0, NSCTFontWeightTrait=0.2}
+desc-format: 2
+desc-scope: 0
+desc-enabled: 1
+desc-priority: 60000
+desc-url-data: (null)
+desc-axes-static: -1
+desc-charset-has-A: 1
+font-attr-traits: {NSCTFontProportionTrait=0, NSCTFontSlantTrait=0, NSCTFontSymbolicTrait=0, NSCTFontWeightTrait=0.2}
+url-desc-url-last: Inter-Medium.ttf
+url-desc-format: 2
+axes-static: -1
+variation-static: (null)
+axes-injected: 3
+axes-injected-0: {NSCTVariationAxisDefaultValue=400, NSCTVariationAxisIdentifier=2003265652, NSCTVariationAxisMaximumValue=900, NSCTVariationAxisMinimumValue=100, NSCTVariationAxisName=Inter}
+axes-injected-1: {NSCTVariationAxisDefaultValue=50, NSCTVariationAxisHidden=1, NSCTVariationAxisIdentifier=1196572996, NSCTVariationAxisMaximumValue=100, NSCTVariationAxisMinimumValue=0, NSCTVariationAxisName=Medium}
+axes-injected-2: {NSCTVariationAxisDefaultValue=12, NSCTVariationAxisIdentifier=1869640570, NSCTVariationAxisMaximumValue=144, NSCTVariationAxisMinimumValue=8, NSCTVariationAxisName=4.000;git-a52131595;RSMS;Inter-Medium}
+variation-injected-default: {}
+variation-injected-size50: {}
+descriptor-variation-attr: {2003265652=700}
+descriptor-variation-font: {2003265652=700}
+fm-is-supported-font: 1
+fm-is-supported-bad: 0
+fm-descs-url: 1
+fm-desc-url-attrs: {NSFontNameAttribute=Inter-Medium}
+fm-descs-url-collection: 36
+fm-desc-data-name: Inter-Medium
+fm-desc-data-bad: 0
+fm-autoactivation-default: 1
+fm-autoactivation-disabled: 1
+fm-autoactivation-restored: 1
+fm-scope-url: 0
+fm-mono-psname: NimbusMonoPS-Regular
+fm-mono-family: Nimbus Mono PS
+fm-avail-before-register-has-font: 0
+fm-register: 1
+fm-register-dup: 0
+fm-avail-after-register-has-font: 1
+fm-avail-after-register-has-family: 1
+fm-unregister: 1
+fm-unregister-dup: 0
+fm-avail-after-unregister-has-font: 0
+fm-avail-family-count-nonneg: 1
+fm-avail-urls-count-nonneg: 1
+fm-compare-family: -1
+fm-compare-family-eq: 0
+table-name: 1 2002
+table-has-name: 1
+table-has-GSUB: 1
+table-has-zzzz: 0
+table-hmtx: 1
+line-width: 29.2793
+pen-flush-0: 0
+pen-flush-half: 35.3604
+pen-flush-1: 70.7207
+pen-flush-neg: 0
+pen-flush-2: 70.7207

@@ -26,6 +26,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)dealloc {
    CGFontRelease(_font);
+   [_variation release];
    [super dealloc];
 }
 
@@ -108,6 +109,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(CGFontRef)cgFont {
    return _font;
+}
+
+-(NSDictionary *)variation {
+   return _variation;
+}
+
+-(void)setVariation:(NSDictionary *)variation {
+   variation=[variation retain];
+   [_variation release];
+   _variation=variation;
 }
 
 /* Unicode -> glyph via the font's MacRoman encoding table (covers ASCII and

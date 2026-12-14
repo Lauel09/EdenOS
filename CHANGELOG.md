@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - F57 gate PASS: CoreText breadth 2 (variation axes, symbolic traits, CTFontManager; 291 exports)
 ## 2026-12-15 - C101 gate PASS: libsystem_c breadth (stdio/string/regex/wchar/time probes, __sflush fix; warm 5/5)
 ## 2026-12-15 - F47 gate PASS: Foundation breadth 5/6 (block retain isa guard, predicate IN/NSExpression, 12/12 gates)
 ## 2026-12-14 - F60 gate PASS: IOSurface offscreen breadth 1 (99 checks vs host golden, warm 1/1)
@@ -14,6 +15,7 @@
 ## 2026-12-14 - PD6 gate PASS: kext/kernel ABI reconciliation (OSMetaClass _ptmf2ptf 2-arg arm64, IOPlatformExpert export restored; cold PASS 10/10 x2, kernel 2f07e81b promoted)
 ## 2026-12-14 — C97 gate PASS: libSystem residual (kernel/c/darwin/malloc; 95-check probe, 92 matched + 3 variants)
 ## 2026-12-14 — B39 gate PASS: Homebrew breadth 3 (git bottle, from-source needs, doctor triage; cold PASS 14/14)
+## 2026-12-14 — F52 gate PASS (host+guest): CoreText breadth (descriptor/collection/typesetter/paragraph/tab/glyph info/run delegate/attributes; 269 exports; Onyx2D SFNT/glyph-name/charset fixes)
 ## 2026-12-14 — F42 gate PASS: Foundation breadth 3 (formatters/locale; Foundation promoted)
 ## 2026-12-14 — B35 gate PASS: Security breadth (SecTrust/X509/TLS surface; cold PASS)
 ## 2026-12-14 — C85 gate PASS: libsystem_m functional breadth (444/444 host exports; cold PASS 5711 lines 0 diffs)

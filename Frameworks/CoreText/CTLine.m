@@ -12,14 +12,13 @@
 #import <CoreText/CTFont.h>
 #import <CoreText/CTFrame.h>
 #import <CoreText/CTFramesetter.h>
+#import <CoreText/CTTypesetter.h>
+#import <CoreText/CTStringAttributes.h>
+#import <CoreText/CTTextTab.h>
 #import "KTFont.h"
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
-
-/* Apple's values, read from the host framework: NSFont / CTForegroundColor. */
-const CFStringRef kCTFontAttributeName = (CFStringRef)@"NSFont";
-const CFStringRef kCTForegroundColorAttributeName = (CFStringRef)@"CTForegroundColor";
 
 @interface _EdenCTRun : NSObject {
 @public
@@ -160,6 +159,72 @@ static BOOL _EdenStringIsRightToLeft(NSString *string) {
 }
 @end
 
+CFAttributedStringRef _EdenCFAttributedStringSubstring(CFAttributedStringRef string, CFRange range) {
+    if (string == NULL) return NULL;
+    CFIndex length = CFAttributedStringGetLength(string);
+    if (range.location < 0) range.location = 0;
+    if (range.location > length) range.location = length;
+    if (range.length < 0 || range.location + range.length > length)
+        range.length = length - range.location;
+    CFStringRef full = CFAttributedStringGetString(string);
+    NSMutableAttributedString *result = [[NSMutableAttributedString alloc] initWithString:@""];
+    /* Eden CF headers lack CFAttributedStringGetAttributesAtIndex; probe
+       the standard CT attribute keys instead (all documented names). */
+    CFStringRef attrKeys[] = {
+        kCTFontAttributeName, kCTForegroundColorAttributeName, kCTBackgroundColorAttributeName,
+        kCTKernAttributeName, kCTLigatureAttributeName, kCTParagraphStyleAttributeName,
+        kCTUnderlineStyleAttributeName, kCTUnderlineColorAttributeName, kCTStrokeWidthAttributeName,
+        kCTStrokeColorAttributeName, kCTSuperscriptAttributeName, kCTGlyphInfoAttributeName,
+        kCTRunDelegateAttributeName, kCTLanguageAttributeName, kCTBaselineOffsetAttributeName,
+        kCTWritingDirectionAttributeName, kCTCharacterShapeAttributeName, kCTBaselineClassAttributeName,
+        kCTTabColumnTerminatorsAttributeName,
+    };
+    NSUInteger keyCount = sizeof(attrKeys) / sizeof(attrKeys[0]);
+    CFIndex loc = range.location;
+    CFIndex end = range.location + range.length;
+    while (loc < end) {
+        NSMutableDictionary *attrs = [NSMutableDictionary dictionary];
+        CFIndex runEnd = end;
+        for (NSUInteger i = 0; i < keyCount; i++) {
+            CFRange effective = CFRangeMake(loc, 0);
+            CFTypeRef value = CFAttributedStringGetAttribute(string, loc, attrKeys[i], &effective);
+            if (value != NULL) {
+                [attrs setObject:(id)value forKey:(id)attrKeys[i]];
+                if (effective.length > 0 && effective.location + effective.length < runEnd)
+                    runEnd = effective.location + effective.length;
+            }
+        }
+        if (runEnd <= loc) runEnd = loc + 1;
+        CFStringRef piece = CFStringCreateWithSubstring(NULL, full, CFRangeMake(loc, runEnd - loc));
+        if (piece == NULL) break;
+        NSAttributedString *part = [[NSAttributedString alloc] initWithString:(NSString *)piece attributes:attrs];
+        CFRelease(piece);
+        [result appendAttributedString:part];
+        [part release];
+        loc = runEnd;
+    }
+    CFRetain(result);
+    [result release];
+    return (CFAttributedStringRef)result;
+}
+
+CFTypeRef _EdenCTLineCreateWithAttributedStringRange(CFAttributedStringRef string, CFRange range) {
+    if (string == NULL) return NULL;
+    CFIndex length = CFAttributedStringGetLength(string);
+    if (range.location < 0) range.location = 0;
+    if (range.length <= 0 || range.location + range.length > length)
+        range.length = length - range.location;
+    CFAttributedStringRef sub = _EdenCFAttributedStringSubstring(string, range);
+    if (sub == NULL) return NULL;
+    _EdenCTLine *line = (_EdenCTLine *)CTLineCreateWithAttributedString(sub);
+    CFRelease(sub);
+    if (line) {
+        line->_offset = range.location;
+        line->_rangeLength = range.length;
+    }
+    return line;
+}
+
 CTLineRef CTLineCreateWithAttributedString(CFAttributedStringRef attributed) {
     if (attributed == NULL) return NULL;
     _EdenCTLine *line = [[_EdenCTLine alloc] init];
@@ -247,6 +312,14 @@ CTRunRef CTLineGetRunWithGlyphIndex(CTLineRef lineRef, size_t glyphIndex) {
     _EdenCTLine *line = (_EdenCTLine *)lineRef;
     if (!line) return NULL;
     return (CTRunRef)CFRetain(line->_run);
+}
+
+double CTLineGetPenOffsetForFlush(CTLineRef lineRef, CGFloat flushFactor, double flushWidth) {
+    _EdenCTLine *line = (_EdenCTLine *)lineRef;
+    if (!line) return 0;
+    if (flushFactor < 0) flushFactor = 0;
+    if (flushFactor > 1) flushFactor = 1;
+    return flushFactor * (flushWidth - line->_width);
 }
 
 CFTypeID CTLineGetTypeID(void) { return (CFTypeID)11; }
@@ -569,7 +642,7 @@ static CFIndex _EdenLayOutLines(CFAttributedStringRef str, CFRange range, CGFloa
                 measured--;
             }
             if (measured == pos) { fit = k; continue; }
-            CFAttributedStringRef sub = CFAttributedStringCreateWithSubstring(NULL, str, CFRangeMake(pos, measured - pos));
+            CFAttributedStringRef sub = _EdenCFAttributedStringSubstring(str, CFRangeMake(pos, measured - pos));
             if (!sub) break;
             CTLineRef l = CTLineCreateWithAttributedString(sub);
             CFRelease(sub);
@@ -587,7 +660,7 @@ static CFIndex _EdenLayOutLines(CFAttributedStringRef str, CFRange range, CGFloa
             }
         }
         if (brk == pos) brk = fit;
-        CFAttributedStringRef sub = CFAttributedStringCreateWithSubstring(NULL, str, CFRangeMake(pos, brk - pos));
+        CFAttributedStringRef sub = _EdenCFAttributedStringSubstring(str, CFRangeMake(pos, brk - pos));
         CTLineRef l = sub ? CTLineCreateWithAttributedString(sub) : NULL;
         if (sub) CFRelease(sub);
         if (!l) break;
@@ -623,7 +696,7 @@ static CFIndex _EdenLayOutLines(CFAttributedStringRef str, CFRange range, CGFloa
         }
         CGFloat lineW = w;
         if (trimmed < brk) {
-            CFAttributedStringRef tsub = CFAttributedStringCreateWithSubstring(NULL, str, CFRangeMake(pos, trimmed - pos));
+            CFAttributedStringRef tsub = _EdenCFAttributedStringSubstring(str, CFRangeMake(pos, trimmed - pos));
             CTLineRef tl = tsub ? CTLineCreateWithAttributedString(tsub) : NULL;
             if (tsub) CFRelease(tsub);
             if (tl) { lineW = CTLineGetTypographicBounds(tl, NULL, NULL, NULL); CFRelease(tl); }
@@ -654,10 +727,10 @@ void CTFramesetterRelease(CTFramesetterRef ref) { if (ref) [(id)ref release]; }
 CTFrameRef CTFrameRetain(CTFrameRef ref) { return ref ? (CTFrameRef)[(id)ref retain] : NULL; }
 void CTFrameRelease(CTFrameRef ref) { if (ref) [(id)ref release]; }
 
-CTTypesetterRef CTFramesetterGetTypesetter(CTFramesetterRef framesetter) {
-    static int warned = 0;
-    if (!warned) { warned = 1; fprintf(stderr, "[EDEN-UNIMPL] CTFramesetterGetTypesetter: no CTTypesetter implementation\n"); }
-    return NULL;
+CTTypesetterRef CTFramesetterGetTypesetter(CTFramesetterRef framesetterRef) {
+    _EdenCTFramesetter *fs = (_EdenCTFramesetter *)framesetterRef;
+    if (fs == NULL) return NULL;
+    return CTTypesetterCreateWithAttributedString(fs->_string);
 }
 
 CGSize CTFramesetterSuggestFrameSizeWithConstraints(CTFramesetterRef framesetterRef, CFRange stringRange,
