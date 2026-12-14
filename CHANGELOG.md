@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 — C54 gate PASS: libdispatch parity (401 exports, 26-check host-differential probe: queues, sources, blocks, semaphores, data, barriers, groups, os_workgroup; 5 private ObjC SPI classes remain INFO_NEEDED; dylib 3a297cbe promoted)
+
+## 2026-12-14 — F22 gate PASS: Foundation value classes (26-check host-differential probe over NSString/NSArray/NSDictionary/NSData/NSNumber, NSURL/NSURLComponents, NSDate/NSNumberFormatter descriptions, NSUserDefaults, plist XML dates, JSON object validity; Foundation/CF fixes listed in Docs/compat/F22.md)
+
 ## 2026-12-14 — F20 gate PASS: offscreen CG/ImageIO/CoreText parity (CG high-quality resample kernel derived from host probes, 612/612 1D golden samples + 2D outer product, wired to kCGInterpolationHigh; PNG encoder sRGB+eXIf and decoder sRGB/eXIf/InterlaceType; CoreText framesetter formula host-derived for Menlo/Georgia/Avenir/Times sizes 10-72, Helvetica exception documented; CGFontCreateWithDataProvider, CGPathCreateWithRect, CTFontGetUnitsPerEm added)
 
 ## 2026-12-14 — C49 gate PASS: libresolv + resolver API (host-golden differential probe, 103 checks 103 matched 0 variants: res_init/res_query/res_mkquery/res_send packet roundtrip, ns_name/ns_parse wire-format edge cases, res_debug formatting, resolver-config parsing; resolv.h restored to the SDK surface)
@@ -40,9 +44,6 @@
 ## 2026-12-14 — C44 gate PASS: libSystem members - pthread + small libs parity (303-check host-golden probe: pthread attrs/stack/guard page rounding, mutex/cond/rwlock edges, TSD, cancel, QoS; libmacho get_etext/edata/end; libremovefile removefileat; libsystem_sandbox sandbox_init; 254 matched, 49 enumerated variants with reasons)
 
 ## 2026-12-14 — C46 gate PASS: libc++/libc++abi/libunwind runtime parity (one host-differential arm64 probe: exceptions across frames, rethrow, nested, exception_ptr, foreign _Unwind exception, noexcept terminate, throw-in-dtor, personality; RTTI dynamic_cast cross-casts and typeid names; terminate_handler; __cxa_* incl. atexit LIFO; sized/aligned/nothrow new and OOM handler; containers, iostream, ranges, threads, _Unwind_Backtrace; 89/89 lines host-identical, 0 variants; libunwind now exports the 2 host .tbd symbols via libunwind-glue.c, export audit missing=0)
-=======
-## 2026-12-14 — F22 gate PASS: Foundation value classes (26-check host-differential probe over NSString/NSArray/NSDictionary/NSData/NSNumber, NSURL/NSURLComponents, NSDate/NSNumberFormatter descriptions, NSUserDefaults, plist XML dates, JSON object validity; Foundation/CF fixes listed in Docs/compat/F22.md)
-
 ## 2026-12-14 — F19 gate PASS: CF/Foundation breadth 3 (f19-cf differential probes 4/4 against committed host goldens: CF re-exports the 88 ObjC classes Foundation defines, so binaries binding NSDictionary/NSArray to the CF ordinal launch; CF weighted missing 2083 -> 70; +[NSLocale localeWithLocaleIdentifier:] implemented from NSLocale.h; hyphenation symbols exist and report unavailable via EDEN_UNIMPL_LOG, en_US pattern data remains a documented divergence)
 
 ## 2026-12-14 — C45 gate PASS: deep libsystem_kernel/libc surface (83-check host-golden probe: posix_spawn flag/port/action matrix, clonefile family, getattrlistbulk, copyfile callbacks/state, F_GETPATH variants, proc_pidpath sizes; host-identical except the HFS-root clonefile gap reproduced on host HFS+ and already owned by K5; no library change was needed)
