@@ -30,7 +30,7 @@
 	__asm__(".globl _" #alias "\n\t.set _" #alias ", _" #sym)
 #define __weak_reference(sym, alias)	__msun_alias(sym, alias)
 #define __strong_reference(sym, alias)	__msun_alias(sym, alias)
-#ifdef C61_NO_ALIASES
+#if defined(C61_NO_ALIASES) || defined(C85_NO_ALIASES)
 #undef __msun_alias
 #define __msun_alias(sym, alias)
 #endif

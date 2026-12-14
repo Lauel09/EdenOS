@@ -259,13 +259,13 @@ SRCS = b_tgamma.c \
 	s_csinhf.c \
 	s_ctanh.c \
 	s_ctanhf.c \
-	s_modf.c apple_libm.c apple_fenv.c c53_libm.c c61_libm.c
+	s_modf.c apple_libm.c apple_fenv.c c53_libm.c c61_libm.c c85_libm.c
 
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 # Darwin arm64 long double is double: drop ld80/ld128 *l sources and the
 # classification sources with quad bit unions; apple_ld_alias.c provides
 # the *l symbols as aliases of the double functions (macOS arm64 ABI).
-SRCS := ${SRCS:Ncatrigl.c:Ne_acoshl.c:Ne_acosl.c:Ne_asinl.c:Ne_atan2l.c:Ne_atanhl.c:Ne_coshl.c:Ne_fmodl.c:Ne_hypotl.c:Ne_lgammal.c:Ne_lgammal_r.c:Ne_powl.c:Ne_remainderl.c:Ne_sinhl.c:Ne_sqrtl.c:Ninvtrig.c:Nk_cosl.c:Nk_sinl.c:Nk_tanl.c:Ns_asinhl.c:Ns_atanl.c:Ns_cargl.c:Ns_cbrtl.c:Ns_ceill.c:Ns_cexpl.c:Ns_cimagl.c:Ns_clogl.c:Ns_conjl.c:Ns_copysignl.c:Ns_cosl.c:Ns_cospil.c:Ns_cprojl.c:Ns_cpowl.c:Ns_creall.c:Ns_csqrtl.c:Ns_erfl.c:Ns_exp2l.c:Ns_expl.c:Ns_fabsl.c:Ns_floorl.c:Ns_fmal.c:Ns_fmaxl.c:Ns_fminl.c:Ns_frexpl.c:Ns_ilogbl.c:Ns_llrintl.c:Ns_logbl.c:Ns_logl.c:Ns_lrintl.c:Ns_modfl.c:Ns_nanl.c:Ns_nextafterl.c:Ns_nexttoward.c:Ns_remquol.c:Ns_rintl.c:Ns_roundl.c:Ns_scalbnl.c:Ns_sinl.c:Ns_sincosl.c:Ns_sinpil.c:Ns_tanhl.c:Ns_tanl.c:Ns_tanpil.c:Ns_truncl.c:Nw_cabsl.c:Nb_tgammal.c:Ns_isfinite.c:Ns_isnan.c:Ns_isnormal.c:Ns_signbit.c}
+SRCS := ${SRCS:Ncatrigl.c:Ne_acoshl.c:Ne_acosl.c:Ne_asinl.c:Ne_atan2l.c:Ne_atanhl.c:Ne_coshl.c:Ne_fmodl.c:Ne_hypotl.c:Ne_lgammal.c:Ne_lgammal_r.c:Ne_powl.c:Ne_remainderl.c:Ne_sinhl.c:Ne_sqrtl.c:Ninvtrig.c:Nk_cosl.c:Nk_sinl.c:Nk_tanl.c:Ns_asinhl.c:Ns_atanl.c:Ns_cargl.c:Ns_cbrtl.c:Ns_ceill.c:Ns_cexpl.c:Ns_cimagl.c:Ns_clogl.c:Ns_conjl.c:Ns_copysignl.c:Ns_cosl.c:Ns_cospil.c:Ns_cprojl.c:Ns_cpowl.c:Ns_creall.c:Ns_csqrtl.c:Ns_erfl.c:Ns_exp2l.c:Ns_expl.c:Ns_fabsl.c:Ns_floorl.c:Ns_fmal.c:Ns_fmaxl.c:Ns_fminl.c:Ns_frexpl.c:Ns_ilogbl.c:Ns_llrintl.c:Ns_logbl.c:Ns_logl.c:Ns_lrintl.c:Ns_modfl.c:Ns_nanl.c:Ns_nextafterl.c:Ns_nexttoward.c:Ns_nexttowardf.c:Ns_remquol.c:Ns_rintl.c:Ns_roundl.c:Ns_scalbnl.c:Ns_lroundl.c:Ns_llroundl.c:Ns_sinl.c:Ns_sincosl.c:Ns_sinpil.c:Ns_tanhl.c:Ns_tanl.c:Ns_tanpil.c:Ns_truncl.c:Nw_cabsl.c:Nb_tgammal.c:Ns_isfinite.c:Ns_isnan.c:Ns_isnormal.c:Ns_signbit.c}
 SRCS := ${SRCS:Ne_sqrt.c:Ns_ceil.c:Ns_floor.c:Ns_trunc.c:Ns_round.c:Ns_ceilf.c:Ns_floorf.c:Ns_truncf.c:Ns_roundf.c:Ns_fmax.c:Ns_fmin.c:Ns_fmaxf.c:Ns_fminf.c:Ns_nearbyint.c:Ns_nearbyintf.c}
 SRCS += apple_ld_alias.c
 CFLAGS.e_fmod.c = -Dfmod=___c61_fmod_impl -DC61_NO_ALIASES
@@ -300,9 +300,37 @@ CFLAGS.s_atanf.c = -Datanf=___c61_atanf_impl -DC61_NO_ALIASES
 CFLAGS.e_atan2f.c = -Datan2f=___c61_atan2f_impl -DC61_NO_ALIASES
 CFLAGS.s_expm1.c = -Dexpm1=___c61_expm1_impl -DC61_NO_ALIASES
 CFLAGS.s_expm1f.c = -Dexpm1f=___c61_expm1f_impl -DC61_NO_ALIASES
-CFLAGS.s_fdim.c = -Dfdim=___c61_fdim_impl -Dfdimf=___c61_fdimf_impl -DC61_NO_ALIASES
+CFLAGS.s_fdim.c = -Dfdim=___c61_fdim_impl -Dfdimf=___c61_fdimf_impl -Dfdiml=___c85_fdiml_impl -DC61_NO_ALIASES
 CFLAGS.e_remainderf.c = -Dremainderf=___c61_remainderf_impl -DC61_NO_ALIASES
 CFLAGS.s_tgammaf.c = -Dtgammaf=___c61_tgammaf_impl -DC61_NO_ALIASES
+CFLAGS.e_scalb.c = -Dscalb=___c85_scalb_impl -DC85_NO_ALIASES
+CFLAGS.e_j0.c = -Dy0=___c85_y0_impl -DC85_NO_ALIASES
+CFLAGS.e_j1.c = -Dy1=___c85_y1_impl -DC85_NO_ALIASES
+CFLAGS.e_jn.c = -Dyn=___c85_yn_impl -DC85_NO_ALIASES
+CFLAGS.b_tgamma.c = -Dtgamma=___c85_tgamma_impl -DC85_NO_ALIASES
+CFLAGS.s_llrint.c = -Dllrint=___c85_llrint_impl -DC85_NO_ALIASES
+CFLAGS.s_lrint.c = -Dlrint=___c85_lrint_impl -DC85_NO_ALIASES
+CFLAGS.s_llround.c = -Dllround=___c85_llround_impl -DC85_NO_ALIASES
+CFLAGS.s_lround.c = -Dlround=___c85_lround_impl -DC85_NO_ALIASES
+CFLAGS.s_llrintf.c = -Dllrintf=___c85_llrintf_impl -DC85_NO_ALIASES
+CFLAGS.s_lrintf.c = -Dlrintf=___c85_lrintf_impl -DC85_NO_ALIASES
+CFLAGS.s_llroundf.c = -Dllroundf=___c85_llroundf_impl -DC85_NO_ALIASES
+CFLAGS.s_lroundf.c = -Dlroundf=___c85_lroundf_impl -DC85_NO_ALIASES
+CFLAGS.s_csqrt.c = -Dcsqrt=___c85_csqrt_impl -DC85_NO_ALIASES
+CFLAGS.s_nextafter.c = -Dnextafter=___c85_nextafter_impl -DC85_NO_ALIASES
+CFLAGS.s_nextafterf.c = -Dnextafterf=___c85_nextafterf_impl -DC85_NO_ALIASES
+CFLAGS.catrig.c = -Dcatan=___c85_catan_impl -Dcatanh=___c85_catanh_impl -DC85_NO_ALIASES
+CFLAGS.catrigf.c = -Dcatanf=___c85_catanf_impl -Dcatanhf=___c85_catanhf_impl -DC85_NO_ALIASES
+CFLAGS.s_ccosh.c = -Dccosh=___c85_ccosh_impl -Dccos=___c85_ccos_impl -DC85_NO_ALIASES
+CFLAGS.s_csinh.c = -Dcsinh=___c85_csinh_impl -Dcsin=___c85_csin_impl -DC85_NO_ALIASES
+CFLAGS.s_csinhf.c = -Dcsinhf=___c85_csinhf_impl -DC85_NO_ALIASES
+CFLAGS.s_ctanh.c = -Dctanh=___c85_ctanh_impl -Dctan=___c85_ctan_impl -DC85_NO_ALIASES
+CFLAGS.s_ctanhf.c = -Dctanf=___c85_ctanf_impl -DC85_NO_ALIASES
+CFLAGS.s_cexp.c = -Dcexp=___c85_cexp_impl -DC85_NO_ALIASES
+CFLAGS.s_cpow.c = -Dcpow=___c85_cpow_impl -DC85_NO_ALIASES
+CFLAGS.s_cpowf.c = -Dcpowf=___c85_cpowf_impl -DC85_NO_ALIASES
+CFLAGS.s_fma.c = -Dfma=___c85_fma_impl -DC85_NO_ALIASES
+CFLAGS.s_fmaf.c = -Dfmaf=___c85_fmaf_impl -DC85_NO_ALIASES
 .endif
 
 CFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
@@ -314,7 +342,7 @@ CXXFLAGS = ${CFLAGS}
 LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
 	-Wl,-install_name,/usr/lib/system/libsystem_m.dylib \
 	-Wl,-current_version,3307.0.1 -Wl,-compatibility_version,1 \
-	-Wl,-all_load -umbrella System -Wl,-unexported_symbol,___msun_* -Wl,-unexported_symbol,____c61_*
+	-Wl,-all_load -umbrella System -Wl,-unexported_symbol,___msun_* -Wl,-unexported_symbol,____c61_* -Wl,-unexported_symbol,____c85_*
 
 all: ${.OBJDIR}/lib${LIB}.dylib
 

@@ -209,7 +209,7 @@ float hypotf(float x, float y)
 double fmax(double x, double y)
 {
 	int xn = d_isnanb(x), yn = d_isnanb(y);
-	if (xn && yn) return y;
+	if (xn && yn) { if (dis_snan(x) || dis_snan(y)) feraiseexcept(FE_INVALID); return y; }
 	if (xn) { if (dis_snan(x)) { feraiseexcept(FE_INVALID); return dquiet(x); } return y; }
 	if (yn) { if (dis_snan(y)) { feraiseexcept(FE_INVALID); return dquiet(y); } return x; }
 	if (x == y) return x == 0.0 ? (signbit(x) && signbit(y)) ? -0.0 : 0.0 : x;
@@ -218,7 +218,7 @@ double fmax(double x, double y)
 double fmin(double x, double y)
 {
 	int xn = d_isnanb(x), yn = d_isnanb(y);
-	if (xn && yn) return y;
+	if (xn && yn) { if (dis_snan(x) || dis_snan(y)) feraiseexcept(FE_INVALID); return y; }
 	if (xn) { if (dis_snan(x)) { feraiseexcept(FE_INVALID); return dquiet(x); } return y; }
 	if (yn) { if (dis_snan(y)) { feraiseexcept(FE_INVALID); return dquiet(y); } return x; }
 	if (x == y) return x == 0.0 ? (signbit(x) || signbit(y)) ? -0.0 : 0.0 : x;
@@ -227,7 +227,7 @@ double fmin(double x, double y)
 float fmaxf(float x, float y)
 {
 	int xn = f_isnanb(x), yn = f_isnanb(y);
-	if (xn && yn) return y;
+	if (xn && yn) { if (fis_snan(x) || fis_snan(y)) feraiseexcept(FE_INVALID); return y; }
 	if (xn) { if (fis_snan(x)) { feraiseexcept(FE_INVALID); return fquiet(x); } return y; }
 	if (yn) { if (fis_snan(y)) { feraiseexcept(FE_INVALID); return fquiet(y); } return x; }
 	if (x == y) return x == 0.0f ? (signbit(x) && signbit(y)) ? -0.0f : 0.0f : x;
@@ -236,7 +236,7 @@ float fmaxf(float x, float y)
 float fminf(float x, float y)
 {
 	int xn = f_isnanb(x), yn = f_isnanb(y);
-	if (xn && yn) return y;
+	if (xn && yn) { if (fis_snan(x) || fis_snan(y)) feraiseexcept(FE_INVALID); return y; }
 	if (xn) { if (fis_snan(x)) { feraiseexcept(FE_INVALID); return fquiet(x); } return y; }
 	if (yn) { if (fis_snan(y)) { feraiseexcept(FE_INVALID); return fquiet(y); } return x; }
 	if (x == y) return x == 0.0f ? (signbit(x) || signbit(y)) ? -0.0f : 0.0f : x;
