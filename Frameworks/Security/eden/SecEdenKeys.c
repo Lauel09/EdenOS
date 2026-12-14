@@ -451,6 +451,20 @@ static SecKeyRef parse_rsa_public_der(const uint8_t *data, CFIndex len) {
     return k;
 }
 
+static SecKeyRef parse_spki_rsa_public(const uint8_t *data, CFIndex len) {
+    const uint8_t *p = data, *end = data + len, *ct;
+    CFIndex cl;
+    if (!der_read_tlv(&p, end, 0x30, &ct, &cl, NULL)) return NULL;
+    const uint8_t *q = ct, *qend = ct + cl, *algc;
+    CFIndex algl;
+    if (!der_read_tlv(&q, qend, 0x30, &algc, &algl, NULL)) return NULL;
+    const uint8_t *bs;
+    CFIndex bsl;
+    if (!der_read_tlv(&q, qend, 0x03, &bs, &bsl, NULL)) return NULL;
+    if (q != qend || bsl < 2 || bs[0] != 0x00) return NULL;
+    return parse_rsa_public_der(bs + 1, bsl - 1);
+}
+
 static SecKeyRef parse_rsa_private_der(const uint8_t *data, CFIndex len) {
     const uint8_t *p = data, *end = data + len, *ct;
     CFIndex cl;
@@ -572,6 +586,7 @@ SecKeyRef SecKeyCreateWithData(CFDataRef keyData, CFDictionaryRef attributes, CF
             kk->keyClass = 0;
         }
         if (!k) k = parse_rsa_public_der(data, len);
+        if (!k) k = parse_spki_rsa_public(data, len);
         if (!k) k = parse_pkcs8(data, len);
     }
     if (!k && len > 0 && data[0] == 0x04) {
@@ -743,18 +758,59 @@ CFDictionaryRef SecKeyCopyAttributes(SecKeyRef key) {
     return d;
 }
 
-static int alg_hash_code(CFStringRef alg, int *isECDSA, int *isDigest, int *isPSS) {
-    char buf[160];
-    if (!alg || CFGetTypeID(alg) != CFStringGetTypeID()) return 0;
-    if (!CFStringGetCString(alg, buf, sizeof buf, kCFStringEncodingUTF8)) return 0;
-    *isECDSA = strstr(buf, ":ECDSA:") != NULL;
-    *isDigest = strstr(buf, ":digest-") != NULL;
+typedef struct {
+    int valid;
+    int isEC;       /* ECDSA family */
+    int isECIES;
+    int isECDH;
+    int isEnc;      /* encryption family */
+    int raw;        /* RSA raw (sign or encrypt) */
+    int digestRaw;  /* DigestPKCS1v15Raw: input is full DigestInfo */
+    int isDigest;
+    int isPSS;
+    int rfc4754;    /* raw r||s signature format */
+    int noHash;     /* digest given directly, no hash named (ECDSA DigestX962/RFC4754) */
+    int variableIV; /* ECIES AESGCM-KDFIV vs legacy AESGCM */
+    int hash;       /* SEC_HASH_* or HASH_SHA224_CODE, 0 = none/raw */
+} AlgInfo;
+static int hash_from_name(const char *buf) {
     if (strstr(buf, "SHA512")) return SEC_HASH_SHA512;
     if (strstr(buf, "SHA384")) return SEC_HASH_SHA384;
     if (strstr(buf, "SHA256")) return SEC_HASH_SHA256;
     if (strstr(buf, "SHA224")) return HASH_SHA224_CODE;
     if (strstr(buf, "SHA1")) return SEC_HASH_SHA1;
     return 0;
+}
+static AlgInfo parse_alg(CFStringRef alg) {
+    AlgInfo a; memset(&a, 0, sizeof a);
+    char buf[256];
+    if (!alg || CFGetTypeID(alg) != CFStringGetTypeID()) return a;
+    if (!CFStringGetCString(alg, buf, sizeof buf, kCFStringEncodingUTF8)) return a;
+    a.hash = hash_from_name(buf);
+    a.isEC = strstr(buf, ":ECDSA:") != NULL;
+    a.isECIES = strstr(buf, ":ECIES:") != NULL;
+    a.isECDH = strstr(buf, ":keyexchange:") != NULL;
+    a.isEnc = strstr(buf, ":encrypt:") != NULL;
+    a.isDigest = strstr(buf, ":digest-") != NULL;
+    a.isPSS = strstr(buf, ":PSS:") != NULL || strstr(buf, "digest-PSS:") != NULL;
+    a.rfc4754 = strstr(buf, "RFC4754") != NULL;
+    a.variableIV = strstr(buf, "AESGCM-KDFIV") != NULL;
+    if (!a.isEC && !a.isECIES && !a.isECDH && !a.isEnc && strstr(buf, ":sign:RSA:") == NULL) return a;
+    if (strstr(buf, ":raw") != NULL && !a.isDigest) a.raw = 1;
+    if (strcmp(buf, "algid:sign:RSA:digest-PKCS1v15") == 0) a.digestRaw = 1;
+    if (a.isEC && a.isDigest && !a.hash) a.noHash = 1;
+    if (a.isEC && strcmp(buf, "algid:sign:ECDSA:RFC4754") == 0) { a.isDigest = 1; a.noHash = 1; }
+    a.valid = 1;
+    if (a.raw && !a.hash && !a.isDigest && !a.isEC) { /* raw RSA: ok */ }
+    else if (!a.hash && !a.noHash && !a.raw && !a.digestRaw && !a.isEnc && !a.isECDH) a.valid = 0;
+    return a;
+}
+static int alg_hash_code(CFStringRef alg, int *isECDSA, int *isDigest, int *isPSS) {
+    AlgInfo a = parse_alg(alg);
+    *isECDSA = a.isEC;
+    *isDigest = a.isDigest;
+    *isPSS = a.isPSS;
+    return a.valid ? a.hash : 0;
 }
 static CFIndex hash_len_for(int code) {
     switch (code) {
@@ -778,60 +834,175 @@ static int hash_data(int code, const uint8_t *data, CFIndex len, uint8_t *out) {
 }
 static int rsa_hash_code_for(int code) { return code; }
 
+static const uint8_t *di_prefix(int code, CFIndex *len) {
+    static const uint8_t pSHA1[] = {0x30,0x21,0x30,0x09,0x06,0x05,0x2b,0x0e,0x03,0x02,0x1a,0x05,0x00,0x04,0x10};
+    static const uint8_t pSHA224[] = {0x30,0x2d,0x30,0x0d,0x06,0x09,0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x04,0x05,0x00,0x04,0x1c};
+    static const uint8_t pSHA256[] = {0x30,0x31,0x30,0x0d,0x06,0x09,0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x01,0x05,0x00,0x04,0x20};
+    static const uint8_t pSHA384[] = {0x30,0x41,0x30,0x0d,0x06,0x09,0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x02,0x05,0x00,0x04,0x30};
+    static const uint8_t pSHA512[] = {0x30,0x51,0x30,0x0d,0x06,0x09,0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x03,0x05,0x00,0x04,0x40};
+    switch (code) {
+        case SEC_HASH_SHA1: *len = sizeof pSHA1; return pSHA1;
+        case HASH_SHA224_CODE: *len = sizeof pSHA224; return pSHA224;
+        case SEC_HASH_SHA256: *len = sizeof pSHA256; return pSHA256;
+        case SEC_HASH_SHA384: *len = sizeof pSHA384; return pSHA384;
+        case SEC_HASH_SHA512: *len = sizeof pSHA512; return pSHA512;
+        default: *len = 0; return NULL;
+    }
+}
+static int rsa_sign_t(struct __SecKey *k, const uint8_t *t, CFIndex tlen, uint8_t *sig) {
+    CFIndex kk = k->nLen;
+    if (kk <= 0 || kk > 1024 || tlen > kk - 11) return 0;
+    uint8_t em[1024];
+    em[0] = 0x00; em[1] = 0x01;
+    CFIndex pslen = kk - tlen - 3;
+    memset(em + 2, 0xff, (size_t)pslen);
+    em[2 + pslen] = 0x00;
+    memcpy(em + 3 + pslen, t, (size_t)tlen);
+    return sec_rsa_private_op(k->n, k->nLen, k->d, k->dLen, em, kk, sig, kk);
+}
+static int rsa_verify_t(struct __SecKey *k, const uint8_t *t, CFIndex tlen, const uint8_t *sig, CFIndex siglen) {
+    CFIndex kk = k->nLen;
+    if (kk <= 0 || kk > 1024 || siglen != kk || tlen > kk - 11) return 0;
+    uint8_t em[1024];
+    if (!sec_rsa_public_op(k->n, k->nLen, k->e, k->eLen, sig, siglen, em, kk)) return 0;
+    uint8_t exp[1024];
+    exp[0] = 0x00; exp[1] = 0x01;
+    CFIndex pslen = kk - tlen - 3;
+    memset(exp + 2, 0xff, (size_t)pslen);
+    exp[2 + pslen] = 0x00;
+    memcpy(exp + 3 + pslen, t, (size_t)tlen);
+    return memcmp(em, exp, (size_t)kk) == 0;
+}
+static int ecdsa_der_to_raw(const uint8_t *sig, CFIndex siglen, CFIndex coord, uint8_t *out) {
+    const uint8_t *p = sig, *end = sig + siglen;
+    if (p >= end || *p++ != 0x30) return 0;
+    if (p >= end) return 0;
+    uint8_t lb = *p++;
+    const uint8_t *seqend = NULL;
+    if (lb & 0x80) {
+        int nb = lb & 0x7f;
+        if (nb == 0 || nb > 2 || p + nb > end) return 0;
+        CFIndex sl = 0;
+        for (int i = 0; i < nb; i++) sl = (sl << 8) | *p++;
+        seqend = sig + 2 + nb + sl;
+        if (seqend > end) return 0;
+    } else {
+        seqend = p + lb;
+        if (seqend > end) return 0;
+    }
+    for (int i = 0; i < 2; i++) {
+        if (p >= seqend || *p++ != 0x02) return 0;
+        if (p >= seqend) return 0;
+        uint8_t ilb = *p++;
+        CFIndex ilen = 0;
+        if (ilb & 0x80) {
+            int nb = ilb & 0x7f;
+            if (nb == 0 || nb > 2 || p + nb > seqend) return 0;
+            for (int j = 0; j < nb; j++) ilen = (ilen << 8) | *p++;
+        } else ilen = ilb;
+        const uint8_t *iend = p + ilen;
+        if (iend > seqend) return 0;
+        while (ilen > 1 && p[0] == 0) { p++; ilen--; }
+        if (ilen > coord) return 0;
+        memset(out + i * coord, 0, (size_t)coord);
+        memcpy(out + i * coord + (coord - ilen), p, (size_t)ilen);
+        p = iend;
+    }
+    return 1;
+}
+static void set_err(CFErrorRef *error, long code) {
+    if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, code, NULL);
+}
+
 CFDataRef SecKeyCreateSignature(SecKeyRef key, SecKeyAlgorithm algorithm, CFDataRef dataToSign, CFErrorRef *error) {
     if (error) *error = NULL;
     if (!is_key_obj(key) || !dataToSign || CFGetTypeID(dataToSign) != CFDataGetTypeID()) {
-        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        set_err(error, ERR_PARAM);
+        return NULL;
+    }
+    AlgInfo a = parse_alg(algorithm);
+    if (!a.valid || a.isECIES || a.isECDH || a.isEnc) {
+        set_err(error, ERR_PARAM);
         return NULL;
     }
     struct __SecKey *k = (struct __SecKey *)key;
-    int isEC = 0, isDigest = 0, isPSS = 0;
-    int code = alg_hash_code(algorithm, &isEC, &isDigest, &isPSS);
-    CFIndex hlen = hash_len_for(code);
-    if (!code || !hlen) {
-        sec_unimpl_once("SecKeyCreateSignature algorithm");
-        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
-        return NULL;
-    }
-    uint8_t hash[64];
     const uint8_t *dptr = CFDataGetBytePtr(dataToSign);
     CFIndex dlen = CFDataGetLength(dataToSign);
-    if (isDigest) {
-        if (dlen != hlen) {
-            if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
-            return NULL;
-        }
-        memcpy(hash, dptr, hlen);
-    } else {
-        if (!hash_data(code, dptr, dlen, hash)) return NULL;
-    }
-    if (!isEC) {
-        if (k->kind != 1 || !k->d) {
-            if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -25291, NULL);
-            return NULL;
-        }
-        uint8_t *sig = malloc(k->nLen);
+    if (!a.isEC) {
+        if (k->kind != 1 || !k->d || !k->n) { set_err(error, ERR_PARAM); return NULL; }
+        uint8_t *sig = malloc((size_t)(k->nLen ? k->nLen : 1));
         if (!sig) return NULL;
-        CFIndex slen = 0;
-        int ok = isPSS ? sec_rsa_pss_sign(k->n, k->nLen, k->d, k->dLen, rsa_hash_code_for(code), hash, hlen, sig, &slen)
-                       : sec_rsa_pkcs1_sign(k->n, k->nLen, k->d, k->dLen, rsa_hash_code_for(code), hash, hlen, sig, &slen);
-        if (!ok) {
-            free(sig);
-            if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
-            return NULL;
+        int ok = 0;
+        if (a.raw) {
+            if (dlen <= k->nLen) {
+                uint8_t em[1024];
+                if (k->nLen <= 1024) {
+                    memset(em, 0, (size_t)k->nLen);
+                    memcpy(em + (k->nLen - dlen), dptr, (size_t)dlen);
+                    ok = sec_rsa_private_op(k->n, k->nLen, k->d, k->dLen, em, k->nLen, sig, k->nLen);
+                }
+            }
+        } else if (a.digestRaw) {
+            ok = rsa_sign_t(k, dptr, dlen, sig);
+        } else if (a.isPSS) {
+            CFIndex hlen = hash_len_for(a.hash);
+            uint8_t hash[64];
+            if (hlen && hlen <= 64) {
+                memset(hash, 0, sizeof hash);
+                if (a.isDigest) memcpy(hash, dptr, (size_t)(dlen < hlen ? dlen : hlen));
+                else if (!hash_data(a.hash, dptr, dlen, hash)) { free(sig); return NULL; }
+                CFIndex slen = 0;
+                ok = sec_rsa_pss_sign(k->n, k->nLen, k->d, k->dLen, a.hash, hash, hlen, sig, &slen);
+            }
+        } else {
+            uint8_t tbuf[1024];
+            CFIndex dilen = 0;
+            const uint8_t *di = di_prefix(a.hash, &dilen);
+            if (di && dilen + dlen <= sizeof tbuf) {
+                memcpy(tbuf, di, (size_t)dilen);
+                if (a.isDigest) {
+                    memcpy(tbuf + dilen, dptr, (size_t)dlen);
+                    ok = rsa_sign_t(k, tbuf, dilen + dlen, sig);
+                } else {
+                    uint8_t hash[64];
+                    if (hash_data(a.hash, dptr, dlen, hash) && dilen + hash_len_for(a.hash) <= sizeof tbuf) {
+                        memcpy(tbuf + dilen, hash, (size_t)hash_len_for(a.hash));
+                        ok = rsa_sign_t(k, tbuf, dilen + hash_len_for(a.hash), sig);
+                    }
+                }
+            }
         }
-        CFDataRef r = CFDataCreate(kCFAllocatorDefault, sig, slen);
+        if (!ok) { free(sig); set_err(error, ERR_PARAM); return NULL; }
+        CFDataRef r = CFDataCreate(kCFAllocatorDefault, sig, k->nLen);
         free(sig);
         return r;
     }
-    if (k->kind != 2 || !k->ecPriv) {
-        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -25291, NULL);
-        return NULL;
+    if (k->kind != 2 || !k->ecPriv) { set_err(error, ERR_PARAM); return NULL; }
+    uint8_t hash[64];
+    CFIndex hlen = 0;
+    if (a.noHash) {
+        hlen = dlen < 64 ? dlen : 64;
+        if (hlen > 0) memcpy(hash, dptr, (size_t)hlen);
+    } else if (a.isDigest) {
+        hlen = hash_len_for(a.hash);
+        if (!hlen || dlen != hlen) { set_err(error, ERR_PARAM); return NULL; }
+        memcpy(hash, dptr, (size_t)hlen);
+    } else {
+        hlen = hash_len_for(a.hash);
+        if (!hlen || !hash_data(a.hash, dptr, dlen, hash)) { set_err(error, ERR_PARAM); return NULL; }
     }
     uint8_t sigbuf[256];
     CFIndex slen = 0;
-    if (!sec_ecdsa_sign(k->ecCurve, k->ecPriv, hash, hlen, sigbuf, &slen, sizeof sigbuf)) {
-        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_UNIMPL, NULL);
+    if (!sec_ecdsa_sign(k->ecCurve, k->ecPriv, hash, hlen, sigbuf, &slen, (CFIndex)sizeof sigbuf)) {
+        set_err(error, ERR_UNIMPL);
+        return NULL;
+    }
+    if (a.rfc4754) {
+        uint8_t raw[132];
+        CFIndex coord = k->ecCoordLen;
+        if (coord <= 66 && ecdsa_der_to_raw(sigbuf, slen, coord, raw))
+            return CFDataCreate(kCFAllocatorDefault, raw, 2 * coord);
+        set_err(error, ERR_UNIMPL);
         return NULL;
     }
     return CFDataCreate(kCFAllocatorDefault, sigbuf, slen);
@@ -840,79 +1011,84 @@ CFDataRef SecKeyCreateSignature(SecKeyRef key, SecKeyAlgorithm algorithm, CFData
 Boolean SecKeyVerifySignature(SecKeyRef key, SecKeyAlgorithm algorithm, CFDataRef signedData, CFDataRef signature, CFErrorRef *error) {
     if (error) *error = NULL;
     if (!is_key_obj(key) || !signedData || !signature || CFGetTypeID(signedData) != CFDataGetTypeID() || CFGetTypeID(signature) != CFDataGetTypeID()) {
-        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        set_err(error, ERR_PARAM);
         return false;
     }
+    AlgInfo a = parse_alg(algorithm);
+    if (!a.valid || a.isECIES || a.isECDH || a.isEnc) { set_err(error, ERR_PARAM); return false; }
     struct __SecKey *k = (struct __SecKey *)key;
-    int isEC = 0, isDigest = 0, isPSS = 0;
-    int code = alg_hash_code(algorithm, &isEC, &isDigest, &isPSS);
-    CFIndex hlen = hash_len_for(code);
-    if (!code || !hlen) {
-        sec_unimpl_once("SecKeyVerifySignature algorithm");
-        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
-        return false;
-    }
-    uint8_t hash[64];
     const uint8_t *dptr = CFDataGetBytePtr(signedData);
     CFIndex dlen = CFDataGetLength(signedData);
-    if (isDigest) {
-        if (dlen != hlen) return false;
-        memcpy(hash, dptr, hlen);
-    } else {
-        if (!hash_data(code, dptr, dlen, hash)) return false;
-    }
     const uint8_t *sig = CFDataGetBytePtr(signature);
     CFIndex siglen = CFDataGetLength(signature);
-    if (!isEC) {
+    if (!a.isEC) {
         if (k->kind != 1 || !k->n || !k->e) return false;
-        int ok = isPSS ? sec_rsa_pss_verify(k->n, k->nLen, k->e, k->eLen, rsa_hash_code_for(code), hash, hlen, sig, siglen)
-                       : sec_rsa_pkcs1_verify(k->n, k->nLen, k->e, k->eLen, rsa_hash_code_for(code), hash, hlen, sig, siglen);
-        if (!ok && error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -67808, NULL);
+        int ok = 0;
+        if (a.raw) {
+            if (siglen == k->nLen && k->nLen <= 1024) {
+                uint8_t em[1024];
+                if (sec_rsa_public_op(k->n, k->nLen, k->e, k->eLen, sig, siglen, em, k->nLen)) {
+                    CFIndex i = 0;
+                    while (i < k->nLen && em[i] == 0) i++;
+                    if (k->nLen - i == dlen && (dlen == 0 || memcmp(em + i, dptr, (size_t)dlen) == 0)) ok = 1;
+                }
+            }
+        } else if (a.digestRaw) {
+            ok = rsa_verify_t(k, dptr, dlen, sig, siglen);
+        } else if (a.isPSS) {
+            CFIndex hlen = hash_len_for(a.hash);
+            if (a.isDigest) {
+                if (dlen == hlen && hlen)
+                    ok = sec_rsa_pss_verify(k->n, k->nLen, k->e, k->eLen, a.hash, dptr, hlen, sig, siglen);
+            } else if (hlen) {
+                uint8_t hash[64];
+                if (hash_data(a.hash, dptr, dlen, hash))
+                    ok = sec_rsa_pss_verify(k->n, k->nLen, k->e, k->eLen, a.hash, hash, hlen, sig, siglen);
+            }
+        } else {
+            uint8_t tbuf[1024];
+            CFIndex dilen = 0;
+            const uint8_t *di = di_prefix(a.hash, &dilen);
+            if (di && dilen + dlen <= sizeof tbuf) {
+                memcpy(tbuf, di, (size_t)dilen);
+                if (a.isDigest) {
+                    memcpy(tbuf + dilen, dptr, (size_t)dlen);
+                    ok = rsa_verify_t(k, tbuf, dilen + dlen, sig, siglen);
+                } else if (hash_data(a.hash, dptr, dlen, tbuf + dilen)) {
+                    ok = rsa_verify_t(k, tbuf, dilen + hash_len_for(a.hash), sig, siglen);
+                }
+            }
+        }
+        if (!ok) set_err(error, -67808);
         return ok ? true : false;
     }
     if (k->kind != 2 || !k->ecX || !k->ecY) return false;
-    CFIndex coord = k->ecCoordLen;
-    const uint8_t *p = sig, *end = sig + siglen;
-    uint8_t r[66], s[66];
-    uint8_t *outs[2] = {r, s};
-    if (p >= end || *p++ != 0x30) return false;
-    if (p >= end) return false;
-    uint8_t lb = *p++;
-    const uint8_t *seqend = end;
-    if (lb & 0x80) {
-        int nb = lb & 0x7f;
-        if (nb == 0 || nb > 2 || p + nb > end) return false;
-        CFIndex sl = 0;
-        for (int i = 0; i < nb; i++) sl = (sl << 8) | *p++;
-        seqend = sig + 2 + nb + sl;
-        if (seqend > end) return false;
+    uint8_t hash[64];
+    CFIndex hlen = 0;
+    if (a.noHash) {
+        hlen = dlen < 64 ? dlen : 64;
+        if (hlen > 0) memcpy(hash, dptr, (size_t)hlen);
+    } else if (a.isDigest) {
+        hlen = hash_len_for(a.hash);
+        if (!hlen || dlen != hlen) { set_err(error, -67808); return false; }
+        memcpy(hash, dptr, (size_t)hlen);
     } else {
-        seqend = p + lb;
-        if (seqend > end) return false;
+        hlen = hash_len_for(a.hash);
+        if (!hlen || !hash_data(a.hash, dptr, dlen, hash)) return false;
     }
-    for (int i = 0; i < 2; i++) {
-        if (p >= seqend || *p++ != 0x02) return false;
-        if (p >= seqend) return false;
-        uint8_t ilb = *p++;
-        CFIndex ilen = 0;
-        const uint8_t *iend = NULL;
-        if (ilb & 0x80) {
-            int nb = ilb & 0x7f;
-            if (nb == 0 || nb > 2 || p + nb > seqend) return false;
-            for (int j = 0; j < nb; j++) ilen = (ilen << 8) | *p++;
-        } else {
-            ilen = ilb;
-        }
-        iend = p + ilen;
-        if (iend > seqend) return false;
-        while (ilen > 1 && p[0] == 0) { p++; ilen--; }
-        if (ilen > coord) return false;
-        memset(outs[i], 0, coord);
-        memcpy(outs[i] + (coord - ilen), p, ilen);
-        p = iend;
+    uint8_t r[66], s[66];
+    if (a.rfc4754) {
+        if (siglen != 2 * k->ecCoordLen) { set_err(error, -67808); return false; }
+        memcpy(r, sig, (size_t)k->ecCoordLen);
+        memcpy(s, sig + k->ecCoordLen, (size_t)k->ecCoordLen);
+    } else {
+        uint8_t both[132];
+        if (k->ecCoordLen > 66 || !ecdsa_der_to_raw(sig, siglen, k->ecCoordLen, both)) { set_err(error, -67808); return false; }
+        memcpy(r, both, (size_t)k->ecCoordLen);
+        memcpy(s, both + k->ecCoordLen, (size_t)k->ecCoordLen);
     }
     Boolean ok = sec_ecdsa_verify(k->ecCurve, k->ecX, k->ecY, hash, hlen, r, s) ? true : false;
-    if (!ok && error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -67808, NULL);
+    if (!ok) set_err(error, -67808);
     return ok;
 }
 
@@ -920,47 +1096,212 @@ size_t SecKeyGetBlockSize(SecKeyRef key) {
     if (!is_key_obj(key)) return 0;
     struct __SecKey *k = (struct __SecKey *)key;
     if (k->kind == 1) return (size_t)k->nLen;
-    if (k->kind == 2) return (size_t)(2 * k->ecCoordLen + 8);
+    if (k->kind == 2) return (size_t)k->ecCoordLen;
     return 0;
 }
 
 static int rsa_enc_kind(CFStringRef alg, int *hashCode) {
-    char buf[160];
+    char buf[256];
     *hashCode = 0;
     if (!alg || CFGetTypeID(alg) != CFStringGetTypeID()) return 0;
     if (!CFStringGetCString(alg, buf, sizeof buf, kCFStringEncodingUTF8)) return 0;
     if (strncmp(buf, "algid:encrypt:RSA:", 18) != 0) return 0;
     if (strstr(buf, ":PKCS1")) return 1;
+    if (strcmp(buf, "algid:encrypt:RSA:raw") == 0) return 3;
     if (!strstr(buf, ":OAEP")) return 0;
     if (strstr(buf, "SHA512")) *hashCode = SEC_HASH_SHA512;
     else if (strstr(buf, "SHA384")) *hashCode = SEC_HASH_SHA384;
     else if (strstr(buf, "SHA256")) *hashCode = SEC_HASH_SHA256;
     else if (strstr(buf, "SHA224")) *hashCode = HASH_SHA224_CODE;
     else *hashCode = SEC_HASH_SHA1;
+    if (strstr(buf, ":AESGCM")) return 4;
     return 2;
 }
 
 Boolean SecKeyIsAlgorithmSupported(SecKeyRef key, SecKeyOperationType operation, SecKeyAlgorithm algorithm) {
     if (!is_key_obj(key) || !algorithm || CFGetTypeID(algorithm) != CFStringGetTypeID()) return false;
     struct __SecKey *k = (struct __SecKey *)key;
-    int isEC = 0, isDigest = 0, isPSS = 0, eh = 0;
-    int code = alg_hash_code(algorithm, &isEC, &isDigest, &isPSS);
-    int enc = rsa_enc_kind(algorithm, &eh);
+    AlgInfo a = parse_alg(algorithm);
+    if (!a.valid) return false;
+    int rsaSig = !a.isEC && !a.isEnc && !a.isECIES && !a.isECDH;
+    int ecSig = a.isEC && !a.isEnc && !a.isECIES && !a.isECDH;
+    int rsaEnc = a.isEnc && !a.isECIES;
     if (k->kind == 1) {
         switch (operation) {
-            case kSecKeyOperationTypeSign: return !isEC && code != 0 && k->d != NULL;
-            case kSecKeyOperationTypeVerify: return !isEC && code != 0;
-            case kSecKeyOperationTypeEncrypt: return !isEC && enc != 0 && k->keyClass == 0;
-            case kSecKeyOperationTypeDecrypt: return !isEC && enc != 0;
+            case kSecKeyOperationTypeSign: return rsaSig && k->d != NULL;
+            case kSecKeyOperationTypeVerify: return rsaSig;
+            case kSecKeyOperationTypeEncrypt: return rsaEnc && k->keyClass == 0;
+            case kSecKeyOperationTypeDecrypt: return rsaEnc;
             default: return false;
         }
     }
     if (k->kind == 2) {
-        if (operation == kSecKeyOperationTypeSign) return k->ecPriv && isEC && code != 0;
-        if (operation == kSecKeyOperationTypeVerify) return isEC && code != 0;
-        return false;
+        switch (operation) {
+            case kSecKeyOperationTypeSign: return ecSig && k->ecPriv != NULL;
+            case kSecKeyOperationTypeVerify: return ecSig && k->ecPriv == NULL;
+            case kSecKeyOperationTypeEncrypt: return a.isECIES && k->keyClass == 0;
+            case kSecKeyOperationTypeDecrypt: return a.isECIES && k->ecPriv != NULL;
+            case kSecKeyOperationTypeKeyExchange: return a.isECDH && k->ecPriv != NULL;
+            default: return false;
+        }
     }
     return false;
+}
+
+static int x963_kdf(int code, const uint8_t *z, CFIndex zlen, const uint8_t *si, CFIndex silen, uint8_t *out, CFIndex outlen) {
+    CFIndex hlen = hash_len_for(code);
+    if (!hlen || outlen <= 0) return 0;
+    uint8_t *buf = malloc((size_t)zlen + 4 + (size_t)silen);
+    if (!buf) return 0;
+    memcpy(buf, z, (size_t)zlen);
+    if (silen > 0) memcpy(buf + zlen + 4, si, (size_t)silen);
+    CFIndex done = 0;
+    for (uint32_t c = 1; done < outlen; c++) {
+        buf[zlen] = (uint8_t)(c >> 24); buf[zlen + 1] = (uint8_t)(c >> 16);
+        buf[zlen + 2] = (uint8_t)(c >> 8); buf[zlen + 3] = (uint8_t)c;
+        uint8_t h[64];
+        if (!hash_data(code, buf, zlen + 4 + silen, h)) { free(buf); return 0; }
+        CFIndex n = outlen - done < hlen ? outlen - done : hlen;
+        memcpy(out + done, h, (size_t)n);
+        done += n;
+    }
+    free(buf);
+    return 1;
+}
+
+CFDataRef SecKeyCopyKeyExchangeResult(SecKeyRef privateKey, SecKeyAlgorithm algorithm, SecKeyRef publicKey, CFDictionaryRef parameters, CFErrorRef *error) {
+    if (error) *error = NULL;
+    AlgInfo a = parse_alg(algorithm);
+    if (!a.valid || !a.isECDH || !is_key_obj(privateKey) || !is_key_obj(publicKey)) {
+        set_err(error, ERR_PARAM);
+        return NULL;
+    }
+    struct __SecKey *priv = (struct __SecKey *)privateKey;
+    struct __SecKey *peer = (struct __SecKey *)publicKey;
+    if (priv->kind != 2 || !priv->ecPriv || peer->kind != 2 || !peer->ecX || !peer->ecY || peer->ecCurve != priv->ecCurve) {
+        set_err(error, ERR_PARAM);
+        return NULL;
+    }
+    uint8_t z[66];
+    if (!sec_ecdh(priv->ecCurve, priv->ecPriv, peer->ecX, peer->ecY, z)) {
+        set_err(error, ERR_PARAM);
+        return NULL;
+    }
+    if (!a.hash) return CFDataCreate(kCFAllocatorDefault, z, priv->ecCoordLen);
+    if (!parameters || CFGetTypeID(parameters) != CFDictionaryGetTypeID()) {
+        set_err(error, ERR_PARAM);
+        return NULL;
+    }
+    CFTypeRef rv = CFDictionaryGetValue(parameters, kSecKeyKeyExchangeParameterRequestedSize);
+    if (!rv || CFGetTypeID(rv) != CFNumberGetTypeID()) { set_err(error, ERR_PARAM); return NULL; }
+    long long reqll = 0;
+    CFNumberGetValue(rv, kCFNumberLongLongType, &reqll);
+    if (reqll <= 0 || reqll > 1048576) { set_err(error, ERR_PARAM); return NULL; }
+    const uint8_t *si = NULL;
+    CFIndex silen = 0;
+    CFTypeRef sv = CFDictionaryGetValue(parameters, kSecKeyKeyExchangeParameterSharedInfo);
+    if (sv && CFGetTypeID(sv) == CFDataGetTypeID()) { si = CFDataGetBytePtr(sv); silen = CFDataGetLength(sv); }
+    uint8_t *out = malloc((size_t)reqll);
+    if (!out) return NULL;
+    if (!x963_kdf(a.hash, z, priv->ecCoordLen, si, silen, out, (CFIndex)reqll)) {
+        free(out); set_err(error, ERR_PARAM); return NULL;
+    }
+    CFDataRef r = CFDataCreate(kCFAllocatorDefault, out, (CFIndex)reqll);
+    free(out);
+    return r;
+}
+
+typedef void *CCCryptorRef;
+typedef int CCCryptorStatus;
+CCCryptorStatus CCCryptorCreateWithMode(int op, uint32_t mode, uint32_t alg, uint32_t padding, const void *iv, const void *key, size_t keyLength, const void *tweak, size_t tweakLength, int numRounds, uint32_t options, CCCryptorRef *cryptorRef);
+CCCryptorStatus CCCryptorUpdate(CCCryptorRef ref, const void *dataIn, size_t dataInLength, void *dataOut, size_t dataOutCapacity, size_t *dataOutMoved);
+CCCryptorStatus CCCryptorFinal(CCCryptorRef ref, void *dataOut, size_t dataOutCapacity, size_t *dataOutMoved);
+CCCryptorStatus CCCryptorRelease(CCCryptorRef ref);
+static int aes_ecb_crypt(const uint8_t *key, size_t klen, const uint8_t *in, uint8_t *out) {
+    CCCryptorRef ref = NULL;
+    CCCryptorStatus st = CCCryptorCreateWithMode(0, 1, 0, 0, NULL, key, klen, NULL, 0, 0, 0, &ref);
+    if (st != 0 || !ref) return 0;
+    size_t moved = 0, fimoved = 0;
+    st = CCCryptorUpdate(ref, in, 16, out, 16, &moved);
+    if (st == 0 && moved < 16) st = CCCryptorFinal(ref, out + moved, 16 - moved, &fimoved);
+    CCCryptorRelease(ref);
+    return st == 0;
+}
+static void ghash_mul(const uint8_t *x, const uint8_t *y, uint8_t *out) {
+    uint8_t z[16] = {0};
+    uint8_t v[16];
+    memcpy(v, y, 16);
+    for (int i = 0; i < 128; i++) {
+        int bit = (x[i / 8] >> (7 - (i % 8))) & 1;
+        if (bit) for (int j = 0; j < 16; j++) z[j] ^= v[j];
+        int lsb = v[15] & 1;
+        for (int j = 15; j > 0; j--) v[j] = (uint8_t)((v[j] >> 1) | (v[j - 1] << 7));
+        v[0] >>= 1;
+        if (lsb) v[0] ^= 0xe1;
+    }
+    memcpy(out, z, 16);
+}
+static void ghash_update(const uint8_t *h, const uint8_t *data, size_t len, uint8_t *y) {
+    size_t off = 0;
+    while (off < len) {
+        uint8_t block[16] = {0};
+        size_t take = len - off < 16 ? len - off : 16;
+        memcpy(block, data + off, take);
+        for (int i = 0; i < 16; i++) y[i] ^= block[i];
+        uint8_t out[16];
+        ghash_mul(y, h, out);
+        memcpy(y, out, 16);
+        off += take;
+    }
+}
+static void gcm_j0(const uint8_t *nonce, size_t nlen, uint8_t *j0) {
+    memset(j0, 0, 16);
+    if (nlen == 12) {
+        memcpy(j0, nonce, 12);
+        j0[15] = 1;
+    }
+}
+static int gcm_crypt(int encrypt, const uint8_t *key, size_t klen, const uint8_t *nonce, size_t nlen,
+                     const uint8_t *in, size_t len, uint8_t *out, uint8_t *tag) {
+    uint8_t h[16] = {0};
+    if (!aes_ecb_crypt(key, klen, h, h)) return 0;
+    uint8_t j0[16];
+    if (nlen == 12) {
+        gcm_j0(nonce, nlen, j0);
+    } else {
+        /* GHASH-derived J0 for non-96-bit nonce (NIST SP 800-38D 7.2) */
+        uint8_t y[16] = {0};
+        ghash_update(h, nonce, nlen, y);
+        uint8_t lens[16] = {0};
+        uint64_t nbits = (uint64_t)nlen * 8;
+        for (int i = 0; i < 8; i++) lens[8 + i] = (uint8_t)(nbits >> (56 - 8 * i));
+        ghash_update(h, lens, 16, y);
+        memcpy(j0, y, 16);
+    }
+    uint8_t y[16] = {0};
+    if (!encrypt) ghash_update(h, in, len, y);
+    uint8_t ctr0[16];
+    memcpy(ctr0, j0, 16);
+    size_t off = 0;
+    while (off < len) {
+        uint32_t ctr = ((uint32_t)ctr0[12] << 24) | ((uint32_t)ctr0[13] << 16) | ((uint32_t)ctr0[14] << 8) | ctr0[15];
+        ctr++;
+        ctr0[12] = (uint8_t)(ctr >> 24); ctr0[13] = (uint8_t)(ctr >> 16); ctr0[14] = (uint8_t)(ctr >> 8); ctr0[15] = (uint8_t)ctr;
+        uint8_t ks[16];
+        if (!aes_ecb_crypt(key, klen, ctr0, ks)) return 0;
+        size_t take = len - off < 16 ? len - off : 16;
+        for (size_t i = 0; i < take; i++) out[off + i] = (uint8_t)(in[off + i] ^ ks[i]);
+        off += take;
+    }
+    if (encrypt) ghash_update(h, out, len, y);
+    uint8_t lens[16] = {0};
+    uint64_t clen = (uint64_t)len * 8;
+    for (int i = 0; i < 8; i++) lens[8 + i] = (uint8_t)(clen >> (56 - 8 * i));
+    ghash_update(h, lens, 16, y);
+    uint8_t ej0[16];
+    if (!aes_ecb_crypt(key, klen, j0, ej0)) return 0;
+    for (int i = 0; i < 16; i++) tag[i] = (uint8_t)(ej0[i] ^ y[i]);
+    return 1;
 }
 
 static int mgf1(int code, const uint8_t *seed, CFIndex seedLen, uint8_t *out, CFIndex outLen) {
@@ -1065,66 +1406,196 @@ static int rsa_oaep_dec_unpad(int code, uint8_t *em, CFIndex k, uint8_t **msg, C
     return 1;
 }
 
+static CFDataRef ecies_encrypt(struct __SecKey *k, AlgInfo *a, CFDataRef plaintext) {
+    if (k->kind != 2 || k->keyClass != 0 || !k->ecX || !k->ecY || !a->hash) return NULL;
+    CFIndex coord = k->ecCoordLen;
+    if (coord <= 0 || coord > 66) return NULL;
+    uint8_t ephPriv[66], ephX[66], ephY[66], z[66];
+    if (!sec_ec_random_scalar(k->ecCurve, ephPriv)) return NULL;
+    if (!sec_ec_pubkey(k->ecCurve, ephPriv, ephX, ephY)) return NULL;
+    if (!sec_ecdh(k->ecCurve, ephPriv, k->ecX, k->ecY, z)) return NULL;
+    uint8_t ephExt[133];
+    CFIndex ephLen = 1 + 2 * coord;
+    ephExt[0] = 0x04;
+    memcpy(ephExt + 1, ephX, (size_t)coord);
+    memcpy(ephExt + 1 + coord, ephY, (size_t)coord);
+    uint8_t stream[32];
+    if (!x963_kdf(a->hash, z, coord, ephExt, ephLen, stream, 32)) return NULL;
+    const uint8_t *key = stream;
+    uint8_t ivzero[16] = {0};
+    const uint8_t *iv = a->variableIV ? stream + 16 : ivzero;
+    CFIndex mlen = CFDataGetLength(plaintext);
+    uint8_t *out = malloc((size_t)ephLen + (size_t)mlen + 16);
+    if (!out) return NULL;
+    memcpy(out, ephExt, (size_t)ephLen);
+    uint8_t tag[16];
+    int ok = gcm_crypt(1, key, 16, iv, 16, CFDataGetBytePtr(plaintext), (size_t)mlen, out + ephLen, tag);
+    if (ok) memcpy(out + ephLen + mlen, tag, 16);
+    CFDataRef r = ok ? CFDataCreate(kCFAllocatorDefault, out, ephLen + mlen + 16) : NULL;
+    free(out);
+    return r;
+}
+
+static CFDataRef ecies_decrypt(struct __SecKey *k, AlgInfo *a, CFDataRef ciphertext) {
+    if (k->kind != 2 || !k->ecPriv || !a->hash) return NULL;
+    CFIndex coord = k->ecCoordLen;
+    if (coord <= 0 || coord > 66) return NULL;
+    CFIndex ephLen = 1 + 2 * coord;
+    CFIndex clen = CFDataGetLength(ciphertext);
+    if (clen < ephLen + 16) return NULL;
+    const uint8_t *cb = CFDataGetBytePtr(ciphertext);
+    if (cb[0] != 0x04) return NULL;
+    uint8_t z[66];
+    if (!sec_ecdh(k->ecCurve, k->ecPriv, cb + 1, cb + 1 + coord, z)) return NULL;
+    uint8_t stream[32];
+    if (!x963_kdf(a->hash, z, coord, cb, ephLen, stream, 32)) return NULL;
+    uint8_t ivzero[16] = {0};
+    const uint8_t *iv = a->variableIV ? stream + 16 : ivzero;
+    CFIndex mlen = clen - ephLen - 16;
+    uint8_t *out = malloc((size_t)(mlen ? mlen : 1));
+    if (!out) return NULL;
+    uint8_t tag[16];
+    int ok = gcm_crypt(0, stream, 16, iv, 16, cb + ephLen, (size_t)mlen, out, tag);
+    if (ok) ok = memcmp(tag, cb + ephLen + mlen, 16) == 0;
+    CFDataRef r = ok ? CFDataCreate(kCFAllocatorDefault, out, mlen) : NULL;
+    free(out);
+    return r;
+}
+
 CFDataRef SecKeyCreateEncryptedData(SecKeyRef key, SecKeyAlgorithm algorithm, CFDataRef plaintext, CFErrorRef *error) {
     if (error) *error = NULL;
     if (!is_key_obj(key) || !plaintext || CFGetTypeID(plaintext) != CFDataGetTypeID()) {
-        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        set_err(error, ERR_PARAM);
         return NULL;
     }
     struct __SecKey *k = (struct __SecKey *)key;
+    AlgInfo a = parse_alg(algorithm);
+    if (a.valid && a.isECIES) {
+        CFDataRef r = ecies_encrypt(k, &a, plaintext);
+        if (!r) set_err(error, ERR_PARAM);
+        return r;
+    }
     int hcode = 0;
     int kind = rsa_enc_kind(algorithm, &hcode);
     if (!kind || k->kind != 1 || k->keyClass != 0 || !k->n || !k->e) {
-        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        set_err(error, ERR_PARAM);
         return NULL;
     }
     CFIndex klen = k->nLen;
+    const uint8_t *m = CFDataGetBytePtr(plaintext);
+    CFIndex mlen = CFDataGetLength(plaintext);
+    if (kind == 3) {
+        if (mlen > klen || klen > 1024) { set_err(error, ERR_PARAM); return NULL; }
+        uint8_t em[1024], ct[1024];
+        memset(em, 0, (size_t)klen);
+        memcpy(em + (klen - mlen), m, (size_t)mlen);
+        if (!sec_rsa_public_op(k->n, k->nLen, k->e, k->eLen, em, klen, ct, klen)) { set_err(error, ERR_PARAM); return NULL; }
+        return CFDataCreate(kCFAllocatorDefault, ct, klen);
+    }
+    if (kind == 4) {
+        uint8_t aeskey[16];
+        if (SecRandomCopyBytes(NULL, 16, aeskey) != 0) { set_err(error, ERR_PARAM); return NULL; }
+        uint8_t *em = malloc((size_t)klen);
+        uint8_t *wrapped = malloc((size_t)klen);
+        uint8_t *out = malloc((size_t)klen + (size_t)mlen + 16);
+        CFDataRef r = NULL;
+        if (em && wrapped && out) {
+            int ok = rsa_oaep_enc_pad(hcode, aeskey, 16, em, klen) &&
+                     sec_rsa_public_op(k->n, k->nLen, k->e, k->eLen, em, klen, wrapped, klen);
+            uint8_t ivzero[12] = {0};
+            uint8_t tag[16];
+            if (ok) ok = gcm_crypt(1, aeskey, 16, ivzero, 12, m, (size_t)mlen, out + klen, tag);
+            if (ok) {
+                memcpy(out, wrapped, (size_t)klen);
+                memcpy(out + klen + mlen, tag, 16);
+                r = CFDataCreate(kCFAllocatorDefault, out, klen + mlen + 16);
+            }
+        }
+        free(em); free(wrapped); free(out);
+        if (!r) set_err(error, ERR_PARAM);
+        return r;
+    }
     uint8_t *em = malloc((size_t)klen);
     uint8_t *ct = malloc((size_t)klen);
     CFDataRef r = NULL;
     if (em && ct) {
-        const uint8_t *m = CFDataGetBytePtr(plaintext);
-        CFIndex mlen = CFDataGetLength(plaintext);
         int ok = kind == 1 ? rsa_pkcs1_enc_pad(m, mlen, em, klen) : rsa_oaep_enc_pad(hcode, m, mlen, em, klen);
         if (ok) ok = sec_rsa_public_op(k->n, k->nLen, k->e, k->eLen, em, klen, ct, klen);
         if (ok) r = CFDataCreate(kCFAllocatorDefault, ct, klen);
     }
     free(em); free(ct);
-    if (!r && error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+    if (!r) set_err(error, ERR_PARAM);
     return r;
 }
 
 CFDataRef SecKeyCreateDecryptedData(SecKeyRef key, SecKeyAlgorithm algorithm, CFDataRef ciphertext, CFErrorRef *error) {
     if (error) *error = NULL;
     if (!is_key_obj(key) || !ciphertext || CFGetTypeID(ciphertext) != CFDataGetTypeID()) {
-        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        set_err(error, ERR_PARAM);
         return NULL;
     }
     struct __SecKey *k = (struct __SecKey *)key;
+    AlgInfo a = parse_alg(algorithm);
+    if (a.valid && a.isECIES) {
+        CFDataRef r = ecies_decrypt(k, &a, ciphertext);
+        if (!r) set_err(error, ERR_PARAM);
+        return r;
+    }
     int hcode = 0;
     int kind = rsa_enc_kind(algorithm, &hcode);
     if (!kind || k->kind != 1 || !k->n || (!k->d && !k->e)) {
-        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        set_err(error, ERR_PARAM);
         return NULL;
     }
     CFIndex klen = k->nLen;
     CFIndex clen = CFDataGetLength(ciphertext);
+    const uint8_t *ct = CFDataGetBytePtr(ciphertext);
+    if (kind == 3) {
+        if (clen != klen || klen > 1024) { set_err(error, ERR_PARAM); return NULL; }
+        uint8_t em[1024];
+        int ok = k->d ? sec_rsa_private_op(k->n, k->nLen, k->d, k->dLen, ct, clen, em, klen)
+                      : sec_rsa_public_op(k->n, k->nLen, k->e, k->eLen, ct, clen, em, klen);
+        if (!ok) { set_err(error, ERR_PARAM); return NULL; }
+        return CFDataCreate(kCFAllocatorDefault, em, klen);
+    }
+    if (kind == 4) {
+        if (clen < klen + 16 || klen > 1024) { set_err(error, ERR_PARAM); return NULL; }
+        uint8_t em[1024];
+        int ok = k->d ? sec_rsa_private_op(k->n, k->nLen, k->d, k->dLen, ct, klen, em, klen)
+                      : sec_rsa_public_op(k->n, k->nLen, k->e, k->eLen, ct, klen, em, klen);
+        if (!ok) { set_err(error, ERR_PARAM); return NULL; }
+        uint8_t *mm = NULL;
+        CFIndex mlen = 0;
+        if (!rsa_oaep_dec_unpad(hcode, em, klen, &mm, &mlen) || mlen != 16) { set_err(error, ERR_PARAM); return NULL; }
+        uint8_t aeskey[16];
+        memcpy(aeskey, mm, 16);
+        CFIndex bodylen = clen - klen - 16;
+        uint8_t *out = malloc((size_t)(bodylen ? bodylen : 1));
+        if (!out) return NULL;
+        uint8_t ivzero[12] = {0};
+        uint8_t tag[16];
+        ok = gcm_crypt(0, aeskey, 16, ivzero, 12, ct + klen, (size_t)bodylen, out, tag);
+        if (ok) ok = memcmp(tag, ct + clen - 16, 16) == 0;
+        CFDataRef r = ok ? CFDataCreate(kCFAllocatorDefault, out, bodylen) : NULL;
+        free(out);
+        if (!r) set_err(error, ERR_PARAM);
+        return r;
+    }
     if (clen != klen) {
-        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        set_err(error, ERR_PARAM);
         return NULL;
     }
     uint8_t *em = malloc((size_t)klen);
     CFDataRef r = NULL;
     if (em) {
-        const uint8_t *ct = CFDataGetBytePtr(ciphertext);
         int ok = k->d ? sec_rsa_private_op(k->n, k->nLen, k->d, k->dLen, ct, clen, em, klen)
                       : sec_rsa_public_op(k->n, k->nLen, k->e, k->eLen, ct, clen, em, klen);
-        uint8_t *m = NULL;
+        uint8_t *mm = NULL;
         CFIndex mlen = 0;
-        if (ok) ok = kind == 1 ? rsa_pkcs1_dec_unpad(em, klen, &m, &mlen) : rsa_oaep_dec_unpad(hcode, em, klen, &m, &mlen);
-        if (ok) r = CFDataCreate(kCFAllocatorDefault, m, mlen);
+        if (ok) ok = kind == 1 ? rsa_pkcs1_dec_unpad(em, klen, &mm, &mlen) : rsa_oaep_dec_unpad(hcode, em, klen, &mm, &mlen);
+        if (ok) r = CFDataCreate(kCFAllocatorDefault, mm, mlen);
     }
     free(em);
-    if (!r && error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+    if (!r) set_err(error, ERR_PARAM);
     return r;
 }

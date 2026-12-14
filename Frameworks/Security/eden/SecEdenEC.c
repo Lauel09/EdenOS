@@ -485,10 +485,17 @@ int sec_ecdsa_sign(int curve, const uint8_t *priv, const uint8_t *hash, CFIndex 
         bn_to_be(&s, sb, c->coord);
         CFIndex rlen = der_int_len(rb, c->coord) + 2;
         CFIndex slen = der_int_len(sb, c->coord) + 2;
-        if (rlen + slen + 2 > sigMax) return 0;
+        if (rlen + slen + 3 > sigMax) return 0;
         sigOut[0] = 0x30;
-        sigOut[1] = (uint8_t)(rlen + slen);
-        CFIndex pos = 2;
+        CFIndex pos;
+        if (rlen + slen < 128) {
+            sigOut[1] = (uint8_t)(rlen + slen);
+            pos = 2;
+        } else {
+            sigOut[1] = 0x81;
+            sigOut[2] = (uint8_t)(rlen + slen);
+            pos = 3;
+        }
         pos += der_write_int(sigOut + pos, rb, c->coord);
         pos += der_write_int(sigOut + pos, sb, c->coord);
         *sigLenOut = pos;

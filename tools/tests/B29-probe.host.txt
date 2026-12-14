@@ -1,0 +1,133 @@
+algstr.RSASignatureRaw=algid:sign:RSA:raw
+algstr.RSASignatureDigestPKCS1v15Raw=algid:sign:RSA:digest-PKCS1v15
+algstr.RSASignatureDigestPSSSHA256=algid:sign:RSA:digest-PSS:SHA256:SHA256:32
+algstr.RSASignatureMessagePSSSHA224=algid:sign:RSA:message-PSS:SHA224:SHA224:24
+algstr.RSASignatureMessagePKCS1v15SHA256=algid:sign:RSA:message-PKCS1v15:SHA256
+algstr.ECDSASignatureDigestX962=algid:sign:ECDSA:digest-X962
+algstr.ECDSASignatureDigestRFC4754=algid:sign:ECDSA:digest-RFC4754
+algstr.ECDSASignatureRFC4754=algid:sign:ECDSA:RFC4754
+algstr.ECDSASignatureMessageRFC4754SHA256=algid:sign:ECDSA:message-RFC4754:SHA256
+algstr.RSAEncryptionRaw=algid:encrypt:RSA:raw
+algstr.RSAEncryptionOAEPSHA256AESGCM=algid:encrypt:RSA:OAEP:SHA256:AESGCM
+algstr.ECIESVar256=algid:encrypt:ECIES:ECDH:KDFX963:SHA256:AESGCM-KDFIV
+algstr.ECIESLeg256=algid:encrypt:ECIES:ECDH:KDFX963:SHA256:AESGCM
+algstr.ECIESVar512=algid:encrypt:ECIES:ECDH:KDFX963:SHA512:AESGCM-KDFIV
+algstr.ECDHStd=algid:keyexchange:ECDH
+algstr.ECDHStd256=algid:keyexchange:ECDH:KDFX963:SHA256
+algstr.ECDHCof=algid:keyexchange:ECDHC
+algstr.ECDHCof512=algid:keyexchange:ECDHC:KDFX963:SHA512
+algstr.kxParamSize=requestedSize
+algstr.kxParamSharedInfo=sharedInfo
+imp.rsa=111 rsa256=1111
+block.rsa=256 ec256=32 ec384=48 ec521=66
+extlen.rsaPriv=1192 rsaPubSpkiImport=270 ecPriv=97 ecPub=65 err=0
+imp.junk=0 err=-50
+copypub.rsa=1 block=256
+sig.pkcs1msg.sha1 sign=1 len=256 serr=0 verify=1 verr=0
+sig.pkcs1msg.sha224 sign=1 len=256 serr=0 verify=1 verr=0
+sig.pkcs1msg.sha256 sign=1 len=256 serr=0 verify=1 verr=0
+sig.pkcs1msg.sha384 sign=1 len=256 serr=0 verify=1 verr=0
+sig.pkcs1msg.sha512 sign=1 len=256 serr=0 verify=1 verr=0
+sig.pkcs1dig.sha256 sign=1 len=256 serr=0 verify=1 verr=0
+sig.pkcs1dig.wronglen sign=1 len=256 serr=0 verify=1 verr=0
+sig.pssmsg.sha256 sign=1 len=256 serr=0 verify=1 verr=0
+sig.pssmsg.sha384 sign=1 len=256 serr=0 verify=1 verr=0
+sig.pssdig.sha256 sign=1 len=256 serr=0 verify=1 verr=0
+sig.pssdig384.short sign=1 len=256 serr=0 verify=0 verr=-67808
+sig.pssdig256.long64 sign=1 len=256 serr=0 verify=0 verr=-67808
+sig.pkcs1.sha256.sigsha256=a8f591418b56f00197435d04213f4d6ca22009877f25967a1e27dbde0e0c85c2
+sig.raw.short sign=1 len=256 serr=0 verify=1 verr=0
+sig.raw.block sign=1 len=256 serr=0 verify=0 verr=-67808
+sig.raw.shortEqBlock=1
+sig.raw.sigsha256=aca533d64c8890c7b08f1bf929a21e839da8c56d00879df785ae5aa18b328243
+sig.digraw.digestinfo sign=1 len=256 serr=0 verify=1 verr=0
+sig.digraw.plaindigest sign=1 len=256 serr=0 verify=1 verr=0
+sig.digraw.crossDigest256=1
+sig.withpub sign=0 len=-1 serr=-50 verify=-1 verr=0
+sig.badalg sign=0 len=-1 serr=-50 verify=-1 verr=0
+sig.verifytampered ok=0 err=-67808
+ec.msgx962.sha256 sign=1 len=-2 serr=0 verify=1 verr=0
+ec.msgx962.sha384 sign=1 len=-2 serr=0 verify=1 verr=0
+ec.msgx962.sha512 sign=1 len=-2 serr=0 verify=1 verr=0
+ec.digx962.sha256 sign=1 len=-2 serr=0 verify=1 verr=0
+ec.digx962.nohash32 sign=1 len=-2 serr=0 verify=1 verr=0
+ec.digx962.nohash64 sign=1 len=-2 serr=0 verify=1 verr=0
+ec.digx962.wronglen sign=0 len=-1 serr=-50 verify=-1 verr=0
+ec.rfc4754msg.sha256 sign=1 len=-2 serr=0 verify=1 verr=0
+ec.rfc4754dig.sha256 sign=1 len=-2 serr=0 verify=1 verr=0
+ec.rfc4754dig.nohash sign=1 len=-2 serr=0 verify=1 verr=0
+ec.hostx962sig.verify=1 err=0
+ec.hostrfc4754sig.verify=1 err=0 len=64
+ec.withpub sign=0 len=-1 serr=-50 verify=-1 verr=0
+ec384.msgx962.sha384 sign=1 len=-2 serr=0 verify=1 verr=0
+ec521.msgx962.sha512 sign=1 len=-2 serr=0 verify=1 verr=0
+ec521.rfc4754msg.sha512 sign=1 len=-2 serr=0 verify=1 verr=0
+enc.pkcs1 enc=1 len=256 eerr=0 dec=1 eq=1 derr=0
+enc.oaep.sha1 enc=1 len=256 eerr=0 dec=1 eq=1 derr=0
+enc.oaep.sha256 enc=1 len=256 eerr=0 dec=1 eq=1 derr=0
+enc.oaep.sha512 enc=1 len=256 eerr=0 dec=1 eq=1 derr=0
+enc.raw9 enc=1 len=256 eerr=0 dec=1 eq=0 derr=0
+enc.pkcs1-toolong enc=0 len=-1 eerr=-50 dec=-1 eq=-1 derr=0
+enc.oaepgcm.sha256-big300 enc=1 len=572 eerr=0 dec=1 eq=1 derr=0
+enc.oaepgcm.sha256 enc=1 len=281 eerr=0 dec=1 eq=1 derr=0
+enc.oaepgcm.sha384 enc=1 len=281 eerr=0 dec=1 eq=1 derr=0
+enc.hostoaepgcm.dec ok=1 len=16 eq=1 err=0
+enc.withpriv ct=0 err=-50
+enc.oaepgarbage256 ok=0 err=-50
+kx.std len=32 err=0 sym=1
+kx.cof len=32 err=0 sym=1
+kx.std.hex=f0ad48422f86cc01f37993584558f93c09764c83e4bf2ed8e1d56792677c1e0c
+kx.std256.noreq len=-1 err=-50 sym=0
+kx.std256.req32 len=32 err=0 sym=1
+kx.std256.req32.hex=5c1c89c98e65ef7b4bfeeb797bf7af883adeaca5bd24392315aa78942a981bf7
+kx.std256.req16si len=16 err=0 sym=1
+kx.std256.req16si.hex=bdd22a4aeda1750b8aa97ed9ad356e74
+kx.std512.req48 len=48 err=0 sym=1
+kx.std1.req20 len=20 err=0 sym=1
+kx.rawwithparams len=32 err=0 sym=1
+kx.pubaspriv ok=0 err=-50
+kx.rsaaspeer ok=0 err=-50
+ecies.var256 enc=1 len=90 eerr=0 dec=1 eq=1 derr=0
+ecies.leg256 enc=1 len=90 eerr=0 dec=1 eq=1 derr=0
+ecies.cofvar256 enc=1 len=90 eerr=0 dec=1 eq=1 derr=0
+ecies.var512 enc=1 len=90 eerr=0 dec=1 eq=1 derr=0
+ecies.var384p384 enc=1 len=122 eerr=0 dec=1 eq=1 derr=0
+ecies.hostvar256.dec ok=1 len=16 eq=1 err=0
+ecies.hostleg256.dec ok=1 len=16 eq=1 err=0
+ecies.hostvar512.dec ok=1 len=16 eq=1 err=0
+ecies.encwithpriv ct=0 err=-50
+ecies.decTampered ok=0 err=-50
+sup.rsaPriv.signPkcs1Msg=1
+sup.rsaPriv.signPssMsg=1
+sup.rsaPriv.signPssDig=1
+sup.rsaPriv.signRaw=1
+sup.rsaPriv.signDigRaw=1
+sup.rsaPriv.verifyPss=1
+sup.rsaPriv.encPkcs1=0
+sup.rsaPriv.decPkcs1=1
+sup.rsaPriv.kx=0
+sup.rsaPub.signPkcs1Msg=0
+sup.rsaPub.verifyRaw=1
+sup.rsaPub.encPkcs1=1
+sup.rsaPub.encOaepGcm=1
+sup.rsaPub.encRaw=1
+sup.rsaPub.decRaw=1
+sup.ecPriv.signX962=1
+sup.ecPriv.signNoHash=1
+sup.ecPriv.signRfcMsg=1
+sup.ecPriv.verifyX962=0
+sup.ecPriv.encEciesVar=0
+sup.ecPriv.decEciesVar=1
+sup.ecPriv.kxStd=1
+sup.ecPriv.kx256=1
+sup.ecPub.signX962=0
+sup.ecPub.verifyX962=1
+sup.ecPub.encEciesVar=1
+sup.ecPub.encEciesLeg=1
+sup.ecPub.decEciesVar=0
+sup.ecPub.kxStd=0
+sup.ecPriv.signRsa=0
+sup.rsaPriv.signEc=0
+sup.badalg=0
+gen.rsa2048 ok=0 err=-50 block=0
+gen.ec256 ok=0 err=-50 block=0

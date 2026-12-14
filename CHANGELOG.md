@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — B29 gate PASS: SecKey crypto-operations breadth (warm+cold PASS 08:59, host-differential probe; FREEDOM: no enforcement)
+
 ## 2026-12-14 — C62 gate PASS: libsystem_kernel parity batch 2 (warm PASS 08:50/08:51, 1598 exports 0 missing vs host .tbd)
 
 ## 2026-12-14 — F32 gate PASS: CFURL bookmarks/resource-properties + CFBundle resources (warm PASS r2 08:51/08:57, probes match host goldens)
