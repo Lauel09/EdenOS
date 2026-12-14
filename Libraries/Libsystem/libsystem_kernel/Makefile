@@ -181,6 +181,7 @@ SRCS += \
 SRCS += z7_task_read_for_pid.s
 SRCS += c29_kernel.c
 SRCS += c52_kernel.c
+SRCS += c62_kernel.c
 
 # mach traps
 SRCS += \
