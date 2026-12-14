@@ -60,6 +60,18 @@ extern const CFStringRef kIOSurfacePlaneComponentRanges;
 extern const CFStringRef kIOSurfaceSubsampling;
 extern const CFStringRef kIOSurfaceColorSpace;
 extern const CFStringRef kIOSurfaceICCProfile;
+extern const CFStringRef kIOSurfaceContentHeadroom;
+
+typedef CF_ENUM(int, IOSurfaceMemoryLedgerTags) {
+    kIOSurfaceMemoryLedgerTagDefault = 0x00000001,
+    kIOSurfaceMemoryLedgerTagNetwork = 0x00000002,
+    kIOSurfaceMemoryLedgerTagMedia = 0x00000003,
+    kIOSurfaceMemoryLedgerTagGraphics = 0x00000004,
+    kIOSurfaceMemoryLedgerTagNeural = 0x00000005,
+};
+typedef CF_OPTIONS(uint32_t, IOSurfaceMemoryLedgerFlags) {
+    kIOSurfaceMemoryLedgerFlagNoFootprint = (1 << 0),
+};
 
 CFTypeID IOSurfaceGetTypeID(void);
 IOSurfaceRef IOSurfaceCreate(CFDictionaryRef properties);
@@ -67,6 +79,8 @@ IOSurfaceRef IOSurfaceLookup(IOSurfaceID csid);
 IOSurfaceID IOSurfaceGetID(IOSurfaceRef buffer);
 kern_return_t IOSurfaceLock(IOSurfaceRef buffer, IOSurfaceLockOptions options, uint32_t *seed);
 kern_return_t IOSurfaceUnlock(IOSurfaceRef buffer, IOSurfaceLockOptions options, uint32_t *seed);
+kern_return_t IOSurfaceSetPurgeable(IOSurfaceRef buffer, uint32_t newState, uint32_t *oldState);
+kern_return_t IOSurfaceSetOwnershipIdentity(IOSurfaceRef buffer, task_id_token_t task_id_token, int newLedgerTag, uint32_t newLedgerOptions);
 size_t IOSurfaceGetAllocSize(IOSurfaceRef buffer);
 size_t IOSurfaceGetWidth(IOSurfaceRef buffer);
 size_t IOSurfaceGetHeight(IOSurfaceRef buffer);

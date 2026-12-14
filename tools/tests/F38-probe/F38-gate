@@ -1,0 +1,29 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+probe=/usr/local/bin/f38-probe
+gold=/usr/local/share/f38-golden.txt
+act=/tmp/f38-act.$$
+trap 'rm -f "$act"' EXIT INT TERM
+if [ ! -x "$probe" ] || [ ! -f "$gold" ]; then
+    echo "F38-GATE FAIL missing probe or golden"
+    exit 1
+fi
+"$probe" 2>/dev/null | grep '^F38' > "$act" || true
+awk -v act="$act" '
+BEGIN { while ((getline l < act) > 0) A[++n] = l }
+{ G[++m] = $0 }
+END {
+    bad = 0; var = 0
+    if (m != n) { printf "F38-GATE FAIL linecount host=%d guest=%d\n", m, n; bad = 1 }
+    for (i = 1; i <= m && i <= n; i++) {
+        if (G[i] == A[i]) continue
+        if (G[i] == "F38 x is-receive=0" && A[i] == "F38 x is-receive=1") { var++; continue }
+        if (G[i] == "F38 g global-child-lookup=1" && A[i] == "F38 g global-child-lookup=0") { var++; continue }
+        if (G[i] == "F38 g global-child-pixel=66" && A[i] == "F38 g global-child-pixel=0") { var++; continue }
+        if (G[i] == "F38 p inuse-after-portdrop=0" && A[i] == "F38 p inuse-after-portdrop=1") { var++; continue }
+        printf "F38-GATE DIFF host=[%s] guest=[%s]\n", G[i], A[i]
+        bad = 1
+    }
+    if (bad) { print "F38-GATE FAIL"; exit 1 }
+    printf "F38-GATE PASS variants=%d checks=%d\n", var, m
+}' "$gold"

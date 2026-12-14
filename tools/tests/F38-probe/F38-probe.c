@@ -1,0 +1,1022 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* F38 IOSurface differential probe (CANON Phase 3, arm64).
+   Same source runs on the macOS host (system IOSurface) and in the guest
+   (Eden IOSurface framework).  Public SDK API only; every line is
+   "F38 <group> <key>=<value>" and must be deterministic: no addresses,
+   port names or surface IDs are printed, only relations (non-null,
+   equal IDs, pointer equality yes/no, offsets).
+   Usage: F38-probe [group]
+     no arg   all groups
+     t,c,l,m,u,p,v,b,g,x,r,s   one group (see main)
+*/
+#include <IOSurface/IOSurface.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <mach/mach.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/wait.h>
+
+static void pr(const char *g, const char *k, long long v)
+{
+    printf("F38 %s %s=%lld\n", g, k, v);
+}
+static void prx(const char *g, const char *k, unsigned long long v)
+{
+    printf("F38 %s %s=0x%llx\n", g, k, v);
+}
+static void prn(const char *g, const char *k)
+{
+    printf("F38 %s %s=null\n", g, k);
+}
+static void prs(const char *g, const char *k, const char *v)
+{
+    printf("F38 %s %s=%s\n", g, k, v);
+}
+
+static void num(CFMutableDictionaryRef d, CFStringRef k, long long v)
+{
+    CFNumberRef n = CFNumberCreate(NULL, kCFNumberLongLongType, &v);
+    CFDictionarySetValue(d, k, n);
+    CFRelease(n);
+}
+static CFMutableDictionaryRef dict(void)
+{
+    return CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+                                     &kCFTypeDictionaryValueCallBacks);
+}
+static IOSurfaceRef mk(long long w, long long h)
+{
+    CFMutableDictionaryRef d = dict();
+    num(d, kIOSurfaceWidth, w);
+    num(d, kIOSurfaceHeight, h);
+    num(d, kIOSurfaceBytesPerElement, 4);
+    IOSurfaceRef s = IOSurfaceCreate(d);
+    CFRelease(d);
+    return s;
+}
+
+static const char *typename(CFTypeRef v)
+{
+    if (!v) return "null";
+    CFTypeID t = CFGetTypeID(v);
+    if (t == CFStringGetTypeID()) return "string";
+    if (t == CFNumberGetTypeID()) return "number";
+    if (t == CFBooleanGetTypeID()) return "bool";
+    if (t == CFDictionaryGetTypeID()) return "dict";
+    if (t == CFArrayGetTypeID()) return "array";
+    if (t == CFDataGetTypeID()) return "data";
+    return "other";
+}
+static void valinfo(const char *g, const char *label, CFStringRef key, IOSurfaceRef s)
+{
+    CFTypeRef v = IOSurfaceCopyValue(s, key);
+    char buf[160] = "";
+    if (v && CFGetTypeID(v) == CFStringGetTypeID())
+        CFStringGetCString(v, buf, sizeof(buf), kCFStringEncodingUTF8);
+    else if (v && CFGetTypeID(v) == CFNumberGetTypeID()) {
+        long long n = 0; CFNumberGetValue(v, kCFNumberLongLongType, &n);
+        snprintf(buf, sizeof(buf), "%lld", n);
+    } else if (v && CFGetTypeID(v) == CFDictionaryGetTypeID()) {
+        snprintf(buf, sizeof(buf), "count=%ld", (long)CFDictionaryGetCount(v));
+    }
+    printf("F38 %s %s type=%s val=%s\n", g, label, typename(v), buf);
+    if (v) CFRelease(v);
+}
+
+static void props(const char *g, const char *label, IOSurfaceRef s)
+{
+    if (!s) { pr(g, "ok", 0); return; }
+    pr(g, "ok", 1);
+    printf("F38 %s %s w=%zu h=%zu bpe=%zu bpr=%zu ew=%zu eh=%zu alloc=%zu planes=%zu base=%d id=%d\n",
+           g, label, IOSurfaceGetWidth(s), IOSurfaceGetHeight(s),
+           IOSurfaceGetBytesPerElement(s), IOSurfaceGetBytesPerRow(s),
+           IOSurfaceGetElementWidth(s), IOSurfaceGetElementHeight(s),
+           IOSurfaceGetAllocSize(s), IOSurfaceGetPlaneCount(s),
+           IOSurfaceGetBaseAddress(s) != NULL, IOSurfaceGetID(s) != 0);
+    printf("F38 %s %s pix=0x%08x\n", g, label, (unsigned)IOSurfaceGetPixelFormat(s));
+}
+
+static void keystable(const char *g, const char *label, CFDictionaryRef all)
+{
+    if (!all) { prn(g, label); return; }
+    CFIndex n = CFDictionaryGetCount(all);
+    CFStringRef *keys = (CFStringRef *)malloc(sizeof(CFStringRef) * (size_t)n);
+    CFDictionaryGetKeysAndValues(all, (const void **)keys, NULL);
+    for (CFIndex i = 0; i < n; i++)
+        for (CFIndex j = i + 1; j < n; j++)
+            if (CFStringCompare(keys[i], keys[j], 0) == kCFCompareGreaterThan) {
+                CFStringRef t = keys[i]; keys[i] = keys[j]; keys[j] = t;
+            }
+    printf("F38 %s %s n=%ld", g, label, (long)n);
+    for (CFIndex i = 0; i < n; i++) {
+        char buf[128];
+        if (!CFStringGetCString(keys[i], buf, sizeof(buf), kCFStringEncodingUTF8)) buf[0] = '?', buf[1] = 0;
+        printf(" %s", buf);
+    }
+    printf("\n");
+    free(keys);
+}
+static void keys_of_surface(const char *g, const char *label, IOSurfaceRef s)
+{
+    CFDictionaryRef all = IOSurfaceCopyAllValues(s);
+    keystable(g, label, all);
+    if (all) CFRelease(all);
+}
+
+
+static IOSurfaceRef create_case(const char *g, const char *label, CFDictionaryRef d)
+{
+    IOSurfaceRef s = IOSurfaceCreate(d);
+    props(g, label, s);
+    return s;
+}
+
+static void group_type(void)
+{
+    const char *g = "t";
+    CFTypeID t1 = IOSurfaceGetTypeID();
+    CFTypeID t2 = IOSurfaceGetTypeID();
+    pr(g, "nonzero", t1 != 0);
+    pr(g, "stable", t1 == t2);
+    pr(g, "differs-dict", t1 != CFDictionaryGetTypeID());
+    IOSurfaceRef s = mk(4, 4);
+    pr(g, "cf-typeid", s ? CFGetTypeID(s) == t1 : 0);
+    pr(g, "null-typeid", IOSurfaceGetTypeID() != 0);
+    if (s) CFRelease(s);
+}
+
+static void group_create(void)
+{
+    const char *g = "c";
+    CFMutableDictionaryRef d;
+    IOSurfaceRef s;
+
+    s = create_case(g, "null", NULL);
+    if (s) CFRelease(s);
+    d = dict();
+    s = create_case(g, "empty", d);
+    CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 4); num(d, kIOSurfaceHeight, 4);
+    s = create_case(g, "w4h4", d); keys_of_surface(g, "w4h4-keys", s);
+    if (s) {
+        valinfo(g, "w4h4-width", kIOSurfaceWidth, s);
+        valinfo(g, "w4h4-cprops", CFSTR("CreationProperties"), s);
+        valinfo(g, "w4h4-hda", CFSTR("HorizontalDisparityAdjustment"), s);
+        CFTypeRef cp = IOSurfaceCopyValue(s, CFSTR("CreationProperties"));
+        if (cp && CFGetTypeID(cp) == CFDictionaryGetTypeID()) keystable(g, "cprops-keys", cp);
+        if (cp) CFRelease(cp);
+    }
+    CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 4); num(d, kIOSurfaceHeight, 4);
+    CFDictionarySetValue(d, kIOSurfaceName, CFSTR("F38Name"));
+    s = create_case(g, "named", d); keys_of_surface(g, "named-keys", s);
+    if (s) valinfo(g, "named-name", kIOSurfaceName, s);
+    CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 0); num(d, kIOSurfaceHeight, 0);
+    s = create_case(g, "w0h0", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 0);
+    s = create_case(g, "w0only", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceHeight, 4);
+    s = create_case(g, "h4only", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceBytesPerElement, 4);
+    s = create_case(g, "bpe4only", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 100); num(d, kIOSurfaceHeight, 50); num(d, kIOSurfaceBytesPerElement, 4);
+    s = create_case(g, "w100h50bpe4", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 100); num(d, kIOSurfaceHeight, 50); num(d, kIOSurfaceBytesPerElement, 4);
+    num(d, kIOSurfaceBytesPerRow, 400);
+    s = create_case(g, "bpr400", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 100); num(d, kIOSurfaceHeight, 50); num(d, kIOSurfaceBytesPerElement, 4);
+    num(d, kIOSurfaceElementWidth, 2);
+    s = create_case(g, "elemw2", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 100); num(d, kIOSurfaceHeight, 50); num(d, kIOSurfaceBytesPerElement, 4);
+    num(d, kIOSurfaceElementHeight, 2);
+    s = create_case(g, "elemh2", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 100); num(d, kIOSurfaceHeight, 50); num(d, kIOSurfaceBytesPerElement, 4);
+    num(d, kIOSurfaceAllocSize, 1000);
+    s = create_case(g, "alloc1000", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 100); num(d, kIOSurfaceHeight, 50); num(d, kIOSurfaceBytesPerElement, 4);
+    num(d, kIOSurfaceAllocSize, 100000);
+    s = create_case(g, "alloc100000", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceAllocSize, 100);
+    s = create_case(g, "alloconly100", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceAllocSize, 20000);
+    s = create_case(g, "alloconly20000", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 0); num(d, kIOSurfaceHeight, 4);
+    s = create_case(g, "w0h4", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 4); num(d, kIOSurfaceHeight, 0);
+    s = create_case(g, "w4h0", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 8); num(d, kIOSurfaceHeight, 8);
+    num(d, kIOSurfaceBytesPerElement, 4); num(d, kIOSurfacePixelFormat, 0x42475241);
+    s = create_case(g, "pixfmt", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 8); num(d, kIOSurfaceHeight, 8);
+    num(d, kIOSurfaceBytesPerElement, 4); num(d, kIOSurfaceOffset, 128);
+    s = create_case(g, "offset128", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 16384); num(d, kIOSurfaceHeight, 1);
+    s = create_case(g, "w16384", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 16385); num(d, kIOSurfaceHeight, 1);
+    s = create_case(g, "w16385", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 4); num(d, kIOSurfaceHeight, 4); num(d, kIOSurfaceBytesPerElement, 0);
+    s = create_case(g, "bpe0", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, -1); num(d, kIOSurfaceHeight, 4);
+    s = create_case(g, "wneg", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    {
+        CFMutableArrayRef planes = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFMutableDictionaryRef p0 = dict();
+        num(p0, kIOSurfacePlaneWidth, 64); num(p0, kIOSurfacePlaneHeight, 32);
+        num(p0, kIOSurfacePlaneBytesPerElement, 4);
+        CFArrayAppendValue(planes, p0); CFRelease(p0);
+        CFMutableDictionaryRef p1 = dict();
+        num(p1, kIOSurfacePlaneWidth, 32); num(p1, kIOSurfacePlaneHeight, 16);
+        num(p1, kIOSurfacePlaneBytesPerElement, 2);
+        CFArrayAppendValue(planes, p1); CFRelease(p1);
+        d = dict();
+        num(d, kIOSurfaceWidth, 64); num(d, kIOSurfaceHeight, 32);
+        CFDictionarySetValue(d, kIOSurfacePlaneInfo, planes);
+        s = create_case(g, "plane2", d);
+        keys_of_surface(g, "plane2-keys", s);
+        if (s) {
+            for (size_t i = 0; i < 3; i++)
+                printf("F38 c plane2 p%zu w=%zu h=%zu bpe=%zu bpr=%zu\n", i,
+                       IOSurfaceGetWidthOfPlane(s, i), IOSurfaceGetHeightOfPlane(s, i),
+                       IOSurfaceGetBytesPerElementOfPlane(s, i), IOSurfaceGetBytesPerRowOfPlane(s, i));
+            CFRelease(s);
+        }
+        CFRelease(d); CFRelease(planes);
+    }
+    {
+        CFMutableArrayRef planes = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFMutableDictionaryRef p0 = dict();
+        num(p0, kIOSurfacePlaneWidth, 16); num(p0, kIOSurfacePlaneHeight, 16);
+        CFArrayAppendValue(planes, p0); CFRelease(p0);
+        d = dict();
+        num(d, kIOSurfaceWidth, 16); num(d, kIOSurfaceHeight, 16);
+        CFDictionarySetValue(d, kIOSurfacePlaneInfo, planes);
+        s = create_case(g, "plane1-wh", d); CFRelease(d); CFRelease(planes);
+        if (s) CFRelease(s);
+    }
+    {
+        CFMutableArrayRef planes = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFMutableDictionaryRef p0 = dict();
+        num(p0, kIOSurfacePlaneWidth, 16); num(p0, kIOSurfacePlaneHeight, 16);
+        num(p0, kIOSurfacePlaneBytesPerElement, 4);
+        CFArrayAppendValue(planes, p0); CFRelease(p0);
+        d = dict();
+        num(d, kIOSurfaceWidth, 16); num(d, kIOSurfaceHeight, 16);
+        CFDictionarySetValue(d, kIOSurfacePlaneInfo, planes);
+        s = create_case(g, "plane1-bpe", d); CFRelease(d); CFRelease(planes);
+        if (s) CFRelease(s);
+    }
+    {
+        CFMutableArrayRef planes = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFMutableDictionaryRef p0 = dict();
+        num(p0, kIOSurfacePlaneWidth, 64); num(p0, kIOSurfacePlaneHeight, 32);
+        num(p0, kIOSurfacePlaneBytesPerElement, 4); num(p0, kIOSurfacePlaneOffset, 0);
+        CFArrayAppendValue(planes, p0); CFRelease(p0);
+        CFMutableDictionaryRef p1 = dict();
+        num(p1, kIOSurfacePlaneWidth, 32); num(p1, kIOSurfacePlaneHeight, 16);
+        num(p1, kIOSurfacePlaneBytesPerElement, 2); num(p1, kIOSurfacePlaneOffset, 32768);
+        CFArrayAppendValue(planes, p1); CFRelease(p1);
+        d = dict();
+        num(d, kIOSurfaceWidth, 64); num(d, kIOSurfaceHeight, 32);
+        CFDictionarySetValue(d, kIOSurfacePlaneInfo, planes);
+        s = create_case(g, "plane2-off", d);
+        if (s) {
+            unsigned char *bp0 = (unsigned char *)IOSurfaceGetBaseAddressOfPlane(s, 0);
+            unsigned char *bp1 = (unsigned char *)IOSurfaceGetBaseAddressOfPlane(s, 1);
+            if (bp0 && bp1) printf("F38 c plane2-off p1-p0-16384=%lld\n",
+                                  (long long)(((size_t)(bp1 - bp0)) / 16384));
+            CFRelease(s);
+        }
+        CFRelease(d); CFRelease(planes);
+    }
+    {
+        CFMutableArrayRef planes = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFMutableDictionaryRef p0 = dict();
+        num(p0, kIOSurfacePlaneWidth, 64); num(p0, kIOSurfacePlaneHeight, 32);
+        num(p0, kIOSurfacePlaneBytesPerElement, 4);
+        CFArrayAppendValue(planes, p0); CFRelease(p0);
+        d = dict();
+        num(d, kIOSurfaceWidth, 64); num(d, kIOSurfaceHeight, 32);
+        CFDictionarySetValue(d, kIOSurfacePlaneInfo, planes);
+        CFDictionarySetValue(d, kIOSurfaceIsGlobal, kCFBooleanTrue);
+        s = create_case(g, "plane-global", d); CFRelease(d); CFRelease(planes);
+        if (s) CFRelease(s);
+    }
+}
+
+static void group_edge(void)
+{
+    const char *g = "e";
+    CFMutableDictionaryRef d;
+    IOSurfaceRef s;
+
+    d = dict(); num(d, kIOSurfaceWidth, 100); num(d, kIOSurfaceHeight, 50); num(d, kIOSurfaceBytesPerElement, 4);
+    num(d, kIOSurfaceOffset, 16384);
+    s = create_case(g, "off16384", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 100); num(d, kIOSurfaceHeight, 50); num(d, kIOSurfaceBytesPerElement, 4);
+    num(d, kIOSurfaceOffset, 16384); num(d, kIOSurfaceAllocSize, 25488);
+    s = create_case(g, "off-alloc-lastrow", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 100); num(d, kIOSurfaceHeight, 50); num(d, kIOSurfaceBytesPerElement, 4);
+    num(d, kIOSurfaceOffset, 16384); num(d, kIOSurfaceAllocSize, 41776);
+    s = create_case(g, "off-alloc-full", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 8); num(d, kIOSurfaceHeight, 8); num(d, kIOSurfaceElementWidth, 0);
+    s = create_case(g, "elemw0", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 8); num(d, kIOSurfaceHeight, 8); num(d, kIOSurfaceElementHeight, 0);
+    s = create_case(g, "elemh0", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 8); num(d, kIOSurfaceHeight, 8); num(d, kIOSurfaceAllocSize, 0);
+    s = create_case(g, "alloc0", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 8); num(d, kIOSurfaceHeight, 8); num(d, kIOSurfaceAllocSize, 1);
+    s = create_case(g, "alloc1", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 1); num(d, kIOSurfaceHeight, 1); num(d, kIOSurfaceBytesPerElement, 4);
+    s = create_case(g, "w1h1bpe4", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 4294967296LL); num(d, kIOSurfaceHeight, 1); num(d, kIOSurfaceAllocSize, 100);
+    s = create_case(g, "hugew-smallalloc", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    d = dict(); num(d, kIOSurfaceWidth, 8); num(d, kIOSurfaceHeight, 8); num(d, kIOSurfaceOffset, 1);
+    s = create_case(g, "offset1", d); CFRelease(d);
+    if (s) CFRelease(s);
+
+    {
+        CFMutableArrayRef a = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFMutableDictionaryRef p = dict();
+        num(p, kIOSurfacePlaneWidth, 16); num(p, kIOSurfacePlaneHeight, 16);
+        num(p, kIOSurfacePlaneBytesPerElement, 4); num(p, kIOSurfacePlaneBytesPerRow, 32);
+        CFArrayAppendValue(a, p); CFRelease(p);
+        d = dict(); num(d, kIOSurfaceWidth, 16); num(d, kIOSurfaceHeight, 16);
+        CFDictionarySetValue(d, kIOSurfacePlaneInfo, a);
+        s = create_case(g, "plane-bpr-small", d); CFRelease(d); CFRelease(a);
+        if (s) CFRelease(s);
+    }
+    {
+        CFMutableArrayRef a = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFMutableDictionaryRef p = dict();
+        num(p, kIOSurfacePlaneWidth, 64); num(p, kIOSurfacePlaneHeight, 32);
+        num(p, kIOSurfacePlaneBytesPerElement, 4);
+        CFArrayAppendValue(a, p); CFRelease(p);
+        d = dict(); num(d, kIOSurfaceWidth, 64); num(d, kIOSurfaceHeight, 32);
+        num(d, kIOSurfaceAllocSize, 1000);
+        CFDictionarySetValue(d, kIOSurfacePlaneInfo, a);
+        s = create_case(g, "plane-small-alloc", d); CFRelease(d); CFRelease(a);
+        if (s) CFRelease(s);
+    }
+    {
+        CFMutableArrayRef a = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFMutableDictionaryRef p0 = dict();
+        num(p0, kIOSurfacePlaneWidth, 64); num(p0, kIOSurfacePlaneHeight, 32);
+        num(p0, kIOSurfacePlaneBytesPerElement, 4); num(p0, kIOSurfacePlaneOffset, 0);
+        CFArrayAppendValue(a, p0); CFRelease(p0);
+        CFMutableDictionaryRef p1 = dict();
+        num(p1, kIOSurfacePlaneWidth, 16); num(p1, kIOSurfacePlaneHeight, 16);
+        num(p1, kIOSurfacePlaneBytesPerElement, 4); num(p1, kIOSurfacePlaneOffset, 512);
+        CFArrayAppendValue(a, p1); CFRelease(p1);
+        d = dict(); num(d, kIOSurfaceWidth, 64); num(d, kIOSurfaceHeight, 32);
+        CFDictionarySetValue(d, kIOSurfacePlaneInfo, a);
+        s = create_case(g, "plane-overlap", d); CFRelease(d); CFRelease(a);
+        if (s) CFRelease(s);
+    }
+    {
+        CFMutableArrayRef a = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFMutableDictionaryRef p = dict();
+        num(p, kIOSurfacePlaneWidth, 16); num(p, kIOSurfacePlaneHeight, 16);
+        num(p, kIOSurfacePlaneOffset, 16384); num(p, kIOSurfacePlaneBase, 0);
+        CFArrayAppendValue(a, p); CFRelease(p);
+        d = dict(); num(d, kIOSurfaceWidth, 16); num(d, kIOSurfaceHeight, 16);
+        CFDictionarySetValue(d, kIOSurfacePlaneInfo, a);
+        s = IOSurfaceCreate(d); CFRelease(d); CFRelease(a);
+        pr(g, "plane-base0-made", s != NULL);
+        if (s) {
+            unsigned char *b = (unsigned char *)IOSurfaceGetBaseAddress(s);
+            unsigned char *p0 = (unsigned char *)IOSurfaceGetBaseAddressOfPlane(s, 0);
+            printf("F38 e plane-base0 p0-off=%lld\n", (b && p0) ? (long long)(p0 - b) : -1);
+            CFRelease(s);
+        }
+    }
+    {
+        CFMutableArrayRef a = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        for (int i = 0; i < 3; i++) {
+            CFMutableDictionaryRef p = dict();
+            num(p, kIOSurfacePlaneWidth, 16); num(p, kIOSurfacePlaneHeight, 16);
+            CFArrayAppendValue(a, p); CFRelease(p);
+        }
+        d = dict(); num(d, kIOSurfaceWidth, 16); num(d, kIOSurfaceHeight, 16);
+        CFDictionarySetValue(d, kIOSurfacePlaneInfo, a);
+        s = create_case(g, "plane3", d); CFRelease(d); CFRelease(a);
+        if (s) CFRelease(s);
+    }
+    {
+        d = dict(); num(d, kIOSurfaceWidth, 16); num(d, kIOSurfaceHeight, 16);
+        CFDictionarySetValue(d, kIOSurfacePlaneInfo, CFSTR("notarray"));
+        s = create_case(g, "plane-notarray", d); CFRelease(d);
+        if (s) CFRelease(s);
+    }
+    {
+        CFMutableArrayRef a = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFArrayAppendValue(a, CFSTR("notdict"));
+        d = dict(); num(d, kIOSurfaceWidth, 16); num(d, kIOSurfaceHeight, 16);
+        CFDictionarySetValue(d, kIOSurfacePlaneInfo, a);
+        s = create_case(g, "plane-entry-notdict", d); CFRelease(d); CFRelease(a);
+        if (s) CFRelease(s);
+    }
+    {
+        CFMutableArrayRef a = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        d = dict(); num(d, kIOSurfaceWidth, 16); num(d, kIOSurfaceHeight, 16);
+        CFDictionarySetValue(d, kIOSurfacePlaneInfo, a);
+        s = create_case(g, "plane-empty", d); CFRelease(d); CFRelease(a);
+        if (s) CFRelease(s);
+    }
+    {
+        CFMutableArrayRef a = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFMutableDictionaryRef p = dict();
+        num(p, kIOSurfacePlaneWidth, 33); num(p, kIOSurfacePlaneHeight, 16);
+        num(p, kIOSurfacePlaneElementWidth, 2);
+        CFArrayAppendValue(a, p); CFRelease(p);
+        d = dict(); num(d, kIOSurfaceWidth, 33); num(d, kIOSurfaceHeight, 16);
+        CFDictionarySetValue(d, kIOSurfacePlaneInfo, a);
+        s = create_case(g, "plane-odd-elemw", d); CFRelease(d); CFRelease(a);
+        if (s) {
+            printf("F38 e plane-odd pbpr=%zu\n", IOSurfaceGetBytesPerRowOfPlane(s, 0));
+            CFRelease(s);
+        }
+    }
+}
+
+
+static void group_lookup(void)
+{
+    const char *g = "l";
+    IOSurfaceRef a = mk(8, 8);
+    IOSurfaceRef b = mk(8, 8);
+    if (!a || !b) { pr(g, "made", 0); if (a) CFRelease(a); if (b) CFRelease(b); return; }
+    pr(g, "made", 1);
+    IOSurfaceID ida = IOSurfaceGetID(a);
+    IOSurfaceID idb = IOSurfaceGetID(b);
+    pr(g, "id-nonzero", ida != 0);
+    pr(g, "ids-differ", ida != idb);
+    pr(g, "id-stable", IOSurfaceGetID(a) == ida);
+    IOSurfaceRef l = IOSurfaceLookup(ida);
+    pr(g, "lookup-nonnull", l != NULL);
+    pr(g, "lookup-id", l ? IOSurfaceGetID(l) == ida : 0);
+    pr(g, "lookup-same-ptr", l == a);
+    if (l) CFRelease(l);
+    pr(g, "lookup0-null", IOSurfaceLookup(0) == NULL);
+    pr(g, "lookup-missing-null", IOSurfaceLookup(0xdeadbeefu) == NULL);
+    pr(g, "getid-null", IOSurfaceGetID(NULL) == 0);
+    CFRelease(a);
+    CFRelease(b);
+}
+
+static void group_base(void)
+{
+    const char *g = "m";
+    IOSurfaceRef s = mk(64, 32);
+    if (!s) { pr(g, "made", 0); return; }
+    pr(g, "made", 1);
+    unsigned char *base = (unsigned char *)IOSurfaceGetBaseAddress(s);
+    size_t bpr = IOSurfaceGetBytesPerRow(s), h = IOSurfaceGetHeight(s), alloc = IOSurfaceGetAllocSize(s);
+    pr(g, "base-nonnull", base != NULL);
+    pr(g, "alloc-ge-rows", alloc >= bpr * h);
+    pr(g, "offset0", base != NULL && IOSurfaceGetBaseAddressOfPlane(s, 0) == base);
+    if (base) {
+        memset(base, 0, bpr * h);
+        base[0] = 0x5a; base[bpr * h - 1] = 0xa5;
+        base[bpr + 4] = 0x33;
+        pr(g, "rt0", base[0] == 0x5a);
+        pr(g, "rtlast", base[bpr * h - 1] == 0xa5);
+        pr(g, "rtrow", base[bpr + 4] == 0x33);
+    }
+    CFRelease(s);
+
+    CFMutableArrayRef planes = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    CFMutableDictionaryRef p0 = dict();
+    num(p0, kIOSurfacePlaneWidth, 64); num(p0, kIOSurfacePlaneHeight, 32); num(p0, kIOSurfacePlaneBytesPerElement, 4);
+    CFArrayAppendValue(planes, p0); CFRelease(p0);
+    CFMutableDictionaryRef p1 = dict();
+    num(p1, kIOSurfacePlaneWidth, 64); num(p1, kIOSurfacePlaneHeight, 32); num(p1, kIOSurfacePlaneBytesPerElement, 4);
+    CFArrayAppendValue(planes, p1); CFRelease(p1);
+    CFMutableDictionaryRef d = dict();
+    num(d, kIOSurfaceWidth, 64); num(d, kIOSurfaceHeight, 32);
+    CFDictionarySetValue(d, kIOSurfacePlaneInfo, planes);
+    s = IOSurfaceCreate(d);
+    CFRelease(d); CFRelease(planes);
+    if (!s) { pr(g, "plane-made", 0); return; }
+    pr(g, "plane-made", 1);
+    unsigned char *b0 = (unsigned char *)IOSurfaceGetBaseAddressOfPlane(s, 0);
+    unsigned char *b1 = (unsigned char *)IOSurfaceGetBaseAddressOfPlane(s, 1);
+    pr(g, "p0-nonnull", b0 != NULL);
+    pr(g, "p1-nonnull", b1 != NULL);
+    if (b0 && b1) {
+        pr(g, "p1-after-p0", b1 >= b0);
+        printf("F38 m p1-off-16384=%lld\n", (long long)(((size_t)(b1 - b0)) / 16384));
+        pr(g, "p2-null", IOSurfaceGetBaseAddressOfPlane(s, 2) == NULL);
+    }
+    if (b0 && b1) {
+        memset(b0, 0x11, 16); memset(b1, 0x22, 16);
+        pr(g, "plane-rt", b0[0] == 0x11 && b1[0] == 0x22);
+        pr(g, "plane-distinct", b0 != b1);
+    }
+    CFRelease(s);
+}
+
+static void group_lock(void)
+{
+    const char *g = "u";
+    IOSurfaceRef s = mk(16, 16);
+    if (!s) { pr(g, "made", 0); return; }
+    pr(g, "made", 1);
+    pr(g, "seed0", IOSurfaceGetSeed(s));
+    uint32_t seed = 0xffffffffu;
+    kern_return_t kr = IOSurfaceLock(s, 0, &seed);
+    pr(g, "lock-w-kr", kr);
+    prx(g, "lock-w-seed", seed);
+    pr(g, "lock-w-getseed", IOSurfaceGetSeed(s));
+    seed = 0xffffffffu;
+    kr = IOSurfaceUnlock(s, 0, &seed);
+    pr(g, "unlock-w-kr", kr);
+    prx(g, "unlock-w-seed", seed);
+    pr(g, "unlock-w-getseed", IOSurfaceGetSeed(s));
+
+    seed = 0xffffffffu;
+    kr = IOSurfaceLock(s, kIOSurfaceLockReadOnly, &seed);
+    pr(g, "lock-r-kr", kr);
+    prx(g, "lock-r-seed", seed);
+    seed = 0xffffffffu;
+    kr = IOSurfaceUnlock(s, kIOSurfaceLockReadOnly, &seed);
+    pr(g, "unlock-r-kr", kr);
+    prx(g, "unlock-r-seed", seed);
+    pr(g, "seed-after-r", IOSurfaceGetSeed(s));
+
+    kr = IOSurfaceLock(s, 0, NULL);
+    pr(g, "lock-noseed-kr", kr);
+    kern_return_t kr2 = IOSurfaceLock(s, 0, NULL);
+    pr(g, "lock-nested-kr", kr2);
+    kr = IOSurfaceUnlock(s, 0, NULL);
+    pr(g, "unlock-nested1-kr", kr);
+    kr = IOSurfaceUnlock(s, 0, NULL);
+    pr(g, "unlock-nested2-kr", kr);
+
+    kr = IOSurfaceUnlock(s, 0, NULL);
+    pr(g, "unlock-unlocked-kr", kr);
+
+    kr = IOSurfaceLock(s, kIOSurfaceLockAvoidSync, NULL);
+    pr(g, "lock-avoid-kr", kr);
+    kr = IOSurfaceUnlock(s, kIOSurfaceLockAvoidSync, NULL);
+    pr(g, "unlock-avoid-kr", kr);
+
+    seed = 0xffffffffu;
+    kr = IOSurfaceLock(NULL, 0, &seed);
+    prx(g, "lock-null-kr", (unsigned long long)(uint32_t)kr);
+    kr = IOSurfaceUnlock(NULL, 0, &seed);
+    prx(g, "unlock-null-kr", (unsigned long long)(uint32_t)kr);
+
+    pr(g, "seed-null", IOSurfaceGetSeed(NULL));
+    kr = IOSurfaceLock(s, kIOSurfaceLockReadOnly | kIOSurfaceLockAvoidSync, NULL);
+    pr(g, "lock-ra-kr", kr);
+    kr = IOSurfaceUnlock(s, 0, NULL);
+    pr(g, "unlock-mismatch-kr", kr);
+    kr = IOSurfaceLock(s, 0, NULL);
+    pr(g, "lock-w2-kr", kr);
+    seed = 0xffffffffu;
+    kr = IOSurfaceUnlock(s, kIOSurfaceLockReadOnly, &seed);
+    pr(g, "unlock-ro-after-w-kr", kr);
+    prx(g, "unlock-ro-after-w-seed", seed);
+    CFRelease(s);
+}
+
+static void group_use(void)
+{
+    const char *g = "p";
+    IOSurfaceRef s = mk(16, 16);
+    if (!s) { pr(g, "made", 0); return; }
+    pr(g, "made", 1);
+    pr(g, "count0", IOSurfaceGetUseCount(s));
+    pr(g, "inuse0", IOSurfaceIsInUse(s));
+    IOSurfaceIncrementUseCount(s);
+    pr(g, "count1", IOSurfaceGetUseCount(s));
+    pr(g, "inuse1", IOSurfaceIsInUse(s));
+    IOSurfaceIncrementUseCount(s);
+    pr(g, "count2", IOSurfaceGetUseCount(s));
+    IOSurfaceDecrementUseCount(s);
+    pr(g, "count-after-dec", IOSurfaceGetUseCount(s));
+    IOSurfaceDecrementUseCount(s);
+    pr(g, "count-back0", IOSurfaceGetUseCount(s));
+    pr(g, "inuse-back0", IOSurfaceIsInUse(s));
+    IOSurfaceDecrementUseCount(s);
+    pr(g, "count-clamp", IOSurfaceGetUseCount(s));
+
+    IOSurfaceIncrementUseCount(s);
+    mach_port_t port = IOSurfaceCreateMachPort(s);
+    pr(g, "port-nonzero", port != MACH_PORT_NULL);
+    IOSurfaceDecrementUseCount(s);
+    pr(g, "count-port0", IOSurfaceGetUseCount(s));
+    pr(g, "inuse-port0", IOSurfaceIsInUse(s));
+    if (port != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), port);
+    pr(g, "inuse-after-portdrop", IOSurfaceIsInUse(s));
+
+    IOSurfaceIncrementUseCount(NULL);
+    IOSurfaceDecrementUseCount(NULL);
+    pr(g, "null-count", IOSurfaceGetUseCount(NULL));
+    pr(g, "null-inuse", IOSurfaceIsInUse(NULL));
+
+    IOSurfaceRef w = IOSurfaceLookup(IOSurfaceGetID(s));
+    pr(g, "wrapper-nonnull", w != NULL);
+    IOSurfaceIncrementUseCount(s);
+    pr(g, "wrapper-count", w ? IOSurfaceGetUseCount(w) : -1);
+    pr(g, "wrapper-inuse", w ? IOSurfaceIsInUse(w) : -1);
+    IOSurfaceDecrementUseCount(s);
+    pr(g, "wrapper-count-back", w ? IOSurfaceGetUseCount(w) : -1);
+    IOSurfaceLock(s, 0, NULL);
+    pr(g, "wrapper-seed", w ? (long long)IOSurfaceGetSeed(w) : -1);
+    IOSurfaceUnlock(s, 0, NULL);
+    if (w) CFRelease(w);
+
+    mach_port_t p1 = IOSurfaceCreateMachPort(s);
+    mach_port_t p2 = IOSurfaceCreateMachPort(s);
+    pr(g, "ports-nonzero", p1 != MACH_PORT_NULL && p2 != MACH_PORT_NULL);
+    pr(g, "inuse-2ports", IOSurfaceIsInUse(s));
+    if (p1 != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), p1);
+    pr(g, "inuse-1port", IOSurfaceIsInUse(s));
+    if (p2 != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), p2);
+    CFRelease(s);
+}
+
+static void group_purge(void)
+{
+    const char *g = "v";
+    IOSurfaceRef s = mk(64, 16);
+    if (!s) { pr(g, "made", 0); return; }
+    pr(g, "made", 1);
+    uint32_t old = 0xffffffffu;
+    kern_return_t kr = IOSurfaceSetPurgeable(s, kIOSurfacePurgeableKeepCurrent, &old);
+    pr(g, "keep-kr", kr);
+    pr(g, "keep-old", old);
+
+    old = 0xffffffffu;
+    kr = IOSurfaceSetPurgeable(s, kIOSurfacePurgeableVolatile, &old);
+    pr(g, "vol-kr", kr);
+    pr(g, "vol-old", old);
+    pr(g, "vol-base", IOSurfaceGetBaseAddress(s) != NULL);
+
+    unsigned char *base = (unsigned char *)IOSurfaceGetBaseAddress(s);
+    if (base) memset(base, 0x77, 64);
+    old = 0xffffffffu;
+    kr = IOSurfaceSetPurgeable(s, kIOSurfacePurgeableEmpty, &old);
+    pr(g, "empty-kr", kr);
+    pr(g, "empty-old", old);
+    pr(g, "empty-base", IOSurfaceGetBaseAddress(s) != NULL);
+    unsigned char *b2 = (unsigned char *)IOSurfaceGetBaseAddress(s);
+    pr(g, "empty-byte0", b2 ? b2[0] : -1);
+
+    old = 0xffffffffu;
+    kr = IOSurfaceSetPurgeable(s, kIOSurfacePurgeableNonVolatile, &old);
+    pr(g, "nonvol-kr", kr);
+    pr(g, "nonvol-old", old);
+
+    IOSurfaceIncrementUseCount(s);
+    old = 0xffffffffu;
+    kr = IOSurfaceSetPurgeable(s, kIOSurfacePurgeableVolatile, &old);
+    pr(g, "vol-inuse-kr", kr);
+    pr(g, "vol-inuse-old", old);
+    IOSurfaceDecrementUseCount(s);
+    old = 0xffffffffu;
+    kr = IOSurfaceSetPurgeable(s, kIOSurfacePurgeableNonVolatile, &old);
+    pr(g, "nonvol2-kr", kr);
+    pr(g, "nonvol2-old", old);
+
+    old = 0xffffffffu;
+    kr = IOSurfaceSetPurgeable(s, 4, &old);
+    pr(g, "state4-kr", kr);
+    pr(g, "state4-old", old);
+
+    kr = IOSurfaceSetPurgeable(s, kIOSurfacePurgeableVolatile, NULL);
+    pr(g, "vol-nullold-kr", kr);
+    kr = IOSurfaceSetPurgeable(s, kIOSurfacePurgeableNonVolatile, NULL);
+    pr(g, "nonvol-nullold-kr", kr);
+
+    old = 0xffffffffu;
+    kr = IOSurfaceSetPurgeable(NULL, kIOSurfacePurgeableVolatile, &old);
+    prx(g, "null-kr", (unsigned long long)(uint32_t)kr);
+    CFRelease(s);
+}
+
+static void group_values(void)
+{
+    const char *g = "b";
+    IOSurfaceRef s = mk(16, 16);
+    if (!s) { pr(g, "made", 0); return; }
+    pr(g, "made", 1);
+    CFStringRef k1 = CFSTR("F38KeyOne");
+    CFStringRef k2 = CFSTR("F38KeyTwo");
+    pr(g, "missing-null", IOSurfaceCopyValue(s, k1) == NULL);
+    IOSurfaceSetValue(s, k1, CFSTR("hello"));
+    CFTypeRef v = IOSurfaceCopyValue(s, k1);
+    pr(g, "get-nonnull", v != NULL);
+    pr(g, "get-type-string", v && CFGetTypeID(v) == CFStringGetTypeID());
+    pr(g, "get-equal", v && CFEqual(v, CFSTR("hello")));
+    if (v) CFRelease(v);
+    CFMutableDictionaryRef kv = dict();
+    CFDictionarySetValue(kv, k2, CFSTR("world"));
+    IOSurfaceSetValues(s, kv);
+    CFRelease(kv);
+    CFDictionaryRef all = IOSurfaceCopyAllValues(s);
+    pr(g, "all-nonnull", all != NULL);
+    pr(g, "all-count", all ? CFDictionaryGetCount(all) : -1);
+    if (all) CFRelease(all);
+    IOSurfaceRemoveValue(s, k1);
+    pr(g, "removed-null", IOSurfaceCopyValue(s, k1) == NULL);
+    IOSurfaceRemoveAllValues(s);
+    all = IOSurfaceCopyAllValues(s);
+    pr(g, "all-after-remove-count", all ? CFDictionaryGetCount(all) : -1);
+    if (all) CFRelease(all);
+
+    CFBooleanRef bt = kCFBooleanTrue;
+    IOSurfaceSetValue(s, kIOSurfacePixelSizeCastingAllowed, bt);
+    pr(g, "cast-true", IOSurfaceAllowsPixelSizeCasting(s));
+    IOSurfaceSetValue(s, kIOSurfacePixelSizeCastingAllowed, kCFBooleanFalse);
+    pr(g, "cast-false", IOSurfaceAllowsPixelSizeCasting(s));
+    IOSurfaceSetValue(s, kIOSurfacePixelSizeCastingAllowed, bt);
+    pr(g, "cast-back", IOSurfaceAllowsPixelSizeCasting(s));
+
+    IOSurfaceSetValue(NULL, k1, CFSTR("x"));
+    pr(g, "null-surface-get", IOSurfaceCopyValue(NULL, k1) == NULL);
+    pr(g, "null-all", IOSurfaceCopyAllValues(NULL) == NULL);
+    IOSurfaceRemoveValue(NULL, k1);
+    IOSurfaceRemoveAllValues(NULL);
+    pr(g, "null-survived", 1);
+    CFRelease(s);
+}
+
+static void group_port(void)
+{
+    const char *g = "x";
+    IOSurfaceRef s = mk(16, 16);
+    if (!s) { pr(g, "made", 0); return; }
+    pr(g, "made", 1);
+    mach_port_t p = IOSurfaceCreateMachPort(s);
+    pr(g, "port-nonzero", p != MACH_PORT_NULL);
+    if (p != MACH_PORT_NULL) {
+        mach_port_type_t type = 0;
+        kern_return_t kr = mach_port_type(mach_task_self(), p, &type);
+        pr(g, "type-kr", kr);
+        pr(g, "is-send", (type & MACH_PORT_TYPE_SEND) != 0);
+        pr(g, "is-receive", (type & MACH_PORT_TYPE_RECEIVE) != 0);
+        pr(g, "is-dead", (type & MACH_PORT_TYPE_DEAD_NAME) != 0);
+        mach_port_urefs_t refs = 0;
+        kr = mach_port_get_refs(mach_task_self(), p, MACH_PORT_RIGHT_SEND, &refs);
+        pr(g, "send-refs", kr == KERN_SUCCESS ? (long long)refs : -1);
+        IOSurfaceRef l = IOSurfaceLookupFromMachPort(p);
+        pr(g, "lookup-nonnull", l != NULL);
+        pr(g, "lookup-id", l ? IOSurfaceGetID(l) == IOSurfaceGetID(s) : 0);
+        pr(g, "lookup-same-ptr", l == s);
+        pr(g, "lookup-inuse", IOSurfaceIsInUse(s));
+        if (l) CFRelease(l);
+        mach_port_deallocate(mach_task_self(), p);
+    }
+    pr(g, "null-port-lookup", IOSurfaceLookupFromMachPort(MACH_PORT_NULL) == NULL);
+    pr(g, "port-null-create", IOSurfaceCreateMachPort(NULL) == MACH_PORT_NULL);
+    mach_port_t plain = MACH_PORT_NULL;
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &plain) == KERN_SUCCESS) {
+        pr(g, "plain-lookup-null", IOSurfaceLookupFromMachPort(plain) == NULL);
+        mach_port_mod_refs(mach_task_self(), plain, MACH_PORT_RIGHT_RECEIVE, -1);
+    }
+    CFRelease(s);
+}
+
+static const char *gSelf;
+static int global_child(const char *idarg, const char *fdarg)
+{
+    IOSurfaceID id = (IOSurfaceID)strtoul(idarg, NULL, 10);
+    int wfd = atoi(fdarg);
+    IOSurfaceRef c = IOSurfaceLookup(id);
+    long long msg[2] = { c ? 1 : 0, 0 };
+    if (c) {
+        unsigned char *cb = (unsigned char *)IOSurfaceGetBaseAddress(c);
+        msg[1] = cb ? cb[0] : -1;
+        CFRelease(c);
+    }
+    if (write(wfd, msg, sizeof(msg)) != (ssize_t)sizeof(msg)) return 1;
+    return 0;
+}
+
+static void group_global(void)
+{
+    const char *g = "g";
+    CFMutableDictionaryRef d = dict();
+    num(d, kIOSurfaceWidth, 16); num(d, kIOSurfaceHeight, 16); num(d, kIOSurfaceBytesPerElement, 4);
+    CFDictionarySetValue(d, kIOSurfaceIsGlobal, kCFBooleanTrue);
+    IOSurfaceRef s = IOSurfaceCreate(d);
+    CFRelease(d);
+    if (!s) { pr(g, "made", 0); return; }
+    pr(g, "made", 1);
+    IOSurfaceID id = IOSurfaceGetID(s);
+    unsigned char *base = (unsigned char *)IOSurfaceGetBaseAddress(s);
+    if (base) memset(base, 0x42, 64);
+    int fds[2];
+    if (pipe(fds) != 0) { pr(g, "pipe", 0); CFRelease(s); return; }
+    char idbuf[24], fdbuf[24];
+    snprintf(idbuf, sizeof(idbuf), "%u", (unsigned)id);
+    snprintf(fdbuf, sizeof(fdbuf), "%d", fds[1]);
+    pid_t pid = fork();
+    if (pid == 0) {
+        close(fds[0]);
+        execl(gSelf, gSelf, "gchild", idbuf, fdbuf, (char *)NULL);
+        _exit(127);
+    }
+    close(fds[1]);
+    long long msg[2] = { -2, -2 };
+    ssize_t got = read(fds[0], msg, sizeof(msg));
+    close(fds[0]);
+    int st = 0;
+    waitpid(pid, &st, 0);
+    pr(g, "global-child-read", got == (ssize_t)sizeof(msg));
+    pr(g, "global-child-exit", WIFEXITED(st) ? WEXITSTATUS(st) : -(WTERMSIG(st)));
+    pr(g, "global-child-lookup", msg[0]);
+    pr(g, "global-child-pixel", msg[1]);
+    CFRelease(s);
+
+    d = dict();
+    num(d, kIOSurfaceWidth, 16); num(d, kIOSurfaceHeight, 16); num(d, kIOSurfaceBytesPerElement, 4);
+    IOSurfaceRef t = IOSurfaceCreate(d);
+    CFRelease(d);
+    if (!t) { pr(g, "nonglobal-made", 0); return; }
+    pr(g, "nonglobal-made", 1);
+    IOSurfaceID tid = IOSurfaceGetID(t);
+    int fds2[2];
+    if (pipe(fds2) != 0) { pr(g, "pipe2", 0); CFRelease(t); return; }
+    snprintf(idbuf, sizeof(idbuf), "%u", (unsigned)tid);
+    snprintf(fdbuf, sizeof(fdbuf), "%d", fds2[1]);
+    pid_t pid2 = fork();
+    if (pid2 == 0) {
+        close(fds2[0]);
+        execl(gSelf, gSelf, "gchild", idbuf, fdbuf, (char *)NULL);
+        _exit(127);
+    }
+    close(fds2[1]);
+    msg[0] = msg[1] = -2;
+    got = read(fds2[0], msg, sizeof(msg));
+    close(fds2[0]);
+    int st2 = 0;
+    waitpid(pid2, &st2, 0);
+    pr(g, "nonglobal-child-read", got == (ssize_t)sizeof(msg));
+    pr(g, "nonglobal-child-exit", WIFEXITED(st2) ? WEXITSTATUS(st2) : -(WTERMSIG(st2)));
+    pr(g, "nonglobal-child-lookup", msg[0]);
+    CFRelease(t);
+}
+
+static void group_xpc(void)
+{
+    const char *g = "s";
+    IOSurfaceRef s = mk(16, 16);
+    if (!s) { pr(g, "made", 0); return; }
+    pr(g, "made", 1);
+    xpc_object_t x = IOSurfaceCreateXPCObject(s);
+    pr(g, "xpc-nonnull", x != NULL);
+    if (x) {
+        IOSurfaceRef l = IOSurfaceLookupFromXPCObject(x);
+        pr(g, "xpc-lookup-nonnull", l != NULL);
+        pr(g, "xpc-lookup-id", l ? IOSurfaceGetID(l) == IOSurfaceGetID(s) : 0);
+        if (l) CFRelease(l);
+        xpc_release(x);
+    }
+    pr(g, "xpc-null", IOSurfaceLookupFromXPCObject(NULL) == NULL);
+    xpc_object_t str = xpc_string_create("F38");
+    pr(g, "xpc-string-null", IOSurfaceLookupFromXPCObject(str) == NULL);
+    xpc_release(str);
+    pr(g, "xpc-null-create", IOSurfaceCreateXPCObject(NULL) == NULL);
+    CFRelease(s);
+}
+
+static void group_retain(void)
+{
+    const char *g = "r";
+    IOSurfaceRef s = mk(8, 8);
+    IOSurfaceRef t = mk(8, 8);
+    if (!s || !t) { pr(g, "made", 0); if (s) CFRelease(s); if (t) CFRelease(t); return; }
+    pr(g, "made", 1);
+    CFRetain(s);
+    pr(g, "retained-id", IOSurfaceGetID(s) != 0);
+    CFRelease(s);
+    pr(g, "equal-self", CFEqual(s, s));
+    pr(g, "equal-other", CFEqual(s, t));
+    pr(g, "hash-stable", CFHash(s) == CFHash(s));
+    CFRelease(s);
+    CFRelease(t);
+}
+
+static void group_prop(void)
+{
+    const char *g = "q";
+    struct { const char *name; CFStringRef key; } tab[] = {
+        {"AllocSize", kIOSurfaceAllocSize}, {"Width", kIOSurfaceWidth},
+        {"Height", kIOSurfaceHeight}, {"BytesPerRow", kIOSurfaceBytesPerRow},
+        {"BytesPerElement", kIOSurfaceBytesPerElement}, {"ElementWidth", kIOSurfaceElementWidth},
+        {"ElementHeight", kIOSurfaceElementHeight}, {"Offset", kIOSurfaceOffset},
+        {"PlaneWidth", kIOSurfacePlaneWidth}, {"PlaneHeight", kIOSurfacePlaneHeight},
+        {"PlaneBytesPerRow", kIOSurfacePlaneBytesPerRow}, {"PlaneOffset", kIOSurfacePlaneOffset},
+        {"PlaneSize", kIOSurfacePlaneSize}, {"PlaneBase", kIOSurfacePlaneBase},
+        {"IsGlobal", kIOSurfaceIsGlobal}, {"PixelFormat", kIOSurfacePixelFormat},
+        {"CacheMode", kIOSurfaceCacheMode},
+    };
+    for (size_t i = 0; i < sizeof(tab) / sizeof(tab[0]); i++)
+        printf("F38 q prop %s align=%zu max=%zu\n", tab[i].name,
+               IOSurfaceGetPropertyAlignment(tab[i].key),
+               IOSurfaceGetPropertyMaximum(tab[i].key));
+    CFStringRef unk = CFSTR("F38NoSuchProperty");
+    printf("F38 q prop Unknown align=%zu max=%zu\n",
+           IOSurfaceGetPropertyAlignment(unk), IOSurfaceGetPropertyMaximum(unk));
+    size_t vals[] = {1, 127, 128, 129, 1000, 16384, 16385};
+    for (size_t i = 0; i < sizeof(vals) / sizeof(vals[0]); i++)
+        printf("F38 q align bpr %zu -> %zu\n", vals[i], IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, vals[i]));
+    for (size_t i = 0; i < sizeof(vals) / sizeof(vals[0]); i++)
+        printf("F38 q align width %zu -> %zu\n", vals[i], IOSurfaceAlignProperty(kIOSurfaceWidth, vals[i]));
+    /* Host traps (SIGTRAP) on NULL property for all three helpers; not probed. */
+    pr(g, "align-null-string", IOSurfaceAlignProperty(CFSTR("F38NoSuchProperty"), 100) == 100);
+}
+
+int main(int argc, char **argv)
+{
+    gSelf = argv[0];
+    if (argc > 2 && strcmp(argv[1], "gchild") == 0)
+        return global_child(argv[2], argc > 3 ? argv[3] : "1");
+    const char *which = argc > 1 ? argv[1] : "all";
+    int all = strcmp(which, "all") == 0;
+    if (all || strcmp(which, "t") == 0) group_type();
+    if (all || strcmp(which, "c") == 0) group_create();
+    if (all || strcmp(which, "e") == 0) group_edge();
+    if (all || strcmp(which, "l") == 0) group_lookup();
+    if (all || strcmp(which, "m") == 0) group_base();
+    if (all || strcmp(which, "u") == 0) group_lock();
+    if (all || strcmp(which, "p") == 0) group_use();
+    if (all || strcmp(which, "v") == 0) group_purge();
+    if (all || strcmp(which, "b") == 0) group_values();
+    if (all || strcmp(which, "x") == 0) group_port();
+    if (all || strcmp(which, "g") == 0) group_global();
+    if (all || strcmp(which, "s") == 0) group_xpc();
+    if (all || strcmp(which, "r") == 0) group_retain();
+    if (all || strcmp(which, "q") == 0) group_prop();
+    return 0;
+}

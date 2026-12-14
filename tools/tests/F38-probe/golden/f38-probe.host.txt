@@ -1,0 +1,295 @@
+F38 t nonzero=1
+F38 t stable=1
+F38 t differs-dict=1
+F38 t cf-typeid=1
+F38 t null-typeid=1
+F38 c ok=0
+F38 c ok=0
+F38 c ok=1
+F38 c w4h4 w=4 h=4 bpe=1 bpr=128 ew=1 eh=1 alloc=16384 planes=0 base=1 id=1
+F38 c w4h4 pix=0x00000000
+F38 c w4h4-keys n=3 CreationProperties HorizontalDisparityAdjustment IOSurfaceName
+F38 c w4h4-width type=null val=
+F38 c w4h4-cprops type=dict val=count=4
+F38 c w4h4-hda type=number val=0
+F38 c cprops-keys n=4 IOSurfaceHeight IOSurfaceName IOSurfacePixelSizeCastingAllowed IOSurfaceWidth
+F38 c ok=1
+F38 c named w=4 h=4 bpe=1 bpr=128 ew=1 eh=1 alloc=16384 planes=0 base=1 id=1
+F38 c named pix=0x00000000
+F38 c named-keys n=3 CreationProperties HorizontalDisparityAdjustment IOSurfaceName
+F38 c named-name type=string val=F38Name
+F38 c ok=0
+F38 c ok=0
+F38 c ok=0
+F38 c ok=0
+F38 c ok=1
+F38 c w100h50bpe4 w=100 h=50 bpe=4 bpr=512 ew=1 eh=1 alloc=32768 planes=0 base=1 id=1
+F38 c w100h50bpe4 pix=0x00000000
+F38 c ok=1
+F38 c bpr400 w=100 h=50 bpe=4 bpr=400 ew=1 eh=1 alloc=32768 planes=0 base=1 id=1
+F38 c bpr400 pix=0x00000000
+F38 c ok=1
+F38 c elemw2 w=100 h=50 bpe=4 bpr=256 ew=2 eh=1 alloc=16384 planes=0 base=1 id=1
+F38 c elemw2 pix=0x00000000
+F38 c ok=1
+F38 c elemh2 w=100 h=50 bpe=4 bpr=512 ew=1 eh=2 alloc=32768 planes=0 base=1 id=1
+F38 c elemh2 pix=0x00000000
+F38 c ok=0
+F38 c ok=1
+F38 c alloc100000 w=100 h=50 bpe=4 bpr=512 ew=1 eh=1 alloc=100000 planes=0 base=1 id=1
+F38 c alloc100000 pix=0x00000000
+F38 c ok=1
+F38 c alloconly100 w=0 h=0 bpe=1 bpr=0 ew=1 eh=1 alloc=100 planes=0 base=1 id=1
+F38 c alloconly100 pix=0x00000000
+F38 c ok=1
+F38 c alloconly20000 w=0 h=0 bpe=1 bpr=0 ew=1 eh=1 alloc=20000 planes=0 base=1 id=1
+F38 c alloconly20000 pix=0x00000000
+F38 c ok=0
+F38 c ok=0
+F38 c ok=1
+F38 c pixfmt w=8 h=8 bpe=4 bpr=128 ew=1 eh=1 alloc=16384 planes=0 base=1 id=1
+F38 c pixfmt pix=0x42475241
+F38 c ok=1
+F38 c offset128 w=8 h=8 bpe=4 bpr=128 ew=1 eh=1 alloc=16384 planes=0 base=1 id=1
+F38 c offset128 pix=0x00000000
+F38 c ok=1
+F38 c w16384 w=16384 h=1 bpe=1 bpr=16384 ew=1 eh=1 alloc=16384 planes=0 base=1 id=1
+F38 c w16384 pix=0x00000000
+F38 c ok=1
+F38 c w16385 w=16385 h=1 bpe=1 bpr=16512 ew=1 eh=1 alloc=32768 planes=0 base=1 id=1
+F38 c w16385 pix=0x00000000
+F38 c ok=0
+F38 c ok=0
+F38 c ok=1
+F38 c plane2 w=64 h=32 bpe=1 bpr=128 ew=1 eh=1 alloc=32768 planes=2 base=1 id=1
+F38 c plane2 pix=0x00000000
+F38 c plane2-keys n=3 CreationProperties HorizontalDisparityAdjustment IOSurfaceName
+F38 c plane2 p0 w=64 h=32 bpe=4 bpr=256
+F38 c plane2 p1 w=32 h=16 bpe=2 bpr=128
+F38 c plane2 p2 w=0 h=0 bpe=0 bpr=0
+F38 c ok=1
+F38 c plane1-wh w=16 h=16 bpe=1 bpr=128 ew=1 eh=1 alloc=16384 planes=1 base=1 id=1
+F38 c plane1-wh pix=0x00000000
+F38 c ok=1
+F38 c plane1-bpe w=16 h=16 bpe=1 bpr=128 ew=1 eh=1 alloc=16384 planes=1 base=1 id=1
+F38 c plane1-bpe pix=0x00000000
+F38 c ok=1
+F38 c plane2-off w=64 h=32 bpe=1 bpr=128 ew=1 eh=1 alloc=49152 planes=2 base=1 id=1
+F38 c plane2-off pix=0x00000000
+F38 c plane2-off p1-p0-16384=2
+F38 c ok=1
+F38 c plane-global w=64 h=32 bpe=1 bpr=128 ew=1 eh=1 alloc=16384 planes=1 base=1 id=1
+F38 c plane-global pix=0x00000000
+F38 e ok=1
+F38 e off16384 w=100 h=50 bpe=4 bpr=512 ew=1 eh=1 alloc=49152 planes=0 base=1 id=1
+F38 e off16384 pix=0x00000000
+F38 e ok=0
+F38 e ok=0
+F38 e ok=0
+F38 e ok=0
+F38 e ok=0
+F38 e ok=0
+F38 e ok=1
+F38 e w1h1bpe4 w=1 h=1 bpe=4 bpr=128 ew=1 eh=1 alloc=16384 planes=0 base=1 id=1
+F38 e w1h1bpe4 pix=0x00000000
+F38 e ok=0
+F38 e ok=1
+F38 e offset1 w=8 h=8 bpe=1 bpr=128 ew=1 eh=1 alloc=16384 planes=0 base=1 id=1
+F38 e offset1 pix=0x00000000
+F38 e ok=0
+F38 e ok=0
+F38 e ok=0
+F38 e plane-base0-made=0
+F38 e ok=1
+F38 e plane3 w=16 h=16 bpe=1 bpr=128 ew=1 eh=1 alloc=49152 planes=3 base=1 id=1
+F38 e plane3 pix=0x00000000
+F38 e ok=1
+F38 e plane-notarray w=16 h=16 bpe=1 bpr=128 ew=1 eh=1 alloc=16384 planes=0 base=1 id=1
+F38 e plane-notarray pix=0x00000000
+F38 e ok=0
+F38 e ok=0
+F38 e ok=1
+F38 e plane-odd-elemw w=33 h=16 bpe=1 bpr=128 ew=1 eh=1 alloc=16384 planes=1 base=1 id=1
+F38 e plane-odd-elemw pix=0x00000000
+F38 e plane-odd pbpr=128
+F38 l made=1
+F38 l id-nonzero=1
+F38 l ids-differ=1
+F38 l id-stable=1
+F38 l lookup-nonnull=1
+F38 l lookup-id=1
+F38 l lookup-same-ptr=0
+F38 l lookup0-null=1
+F38 l lookup-missing-null=1
+F38 l getid-null=1
+F38 m made=1
+F38 m base-nonnull=1
+F38 m alloc-ge-rows=1
+F38 m offset0=1
+F38 m rt0=1
+F38 m rtlast=1
+F38 m rtrow=1
+F38 m plane-made=1
+F38 m p0-nonnull=1
+F38 m p1-nonnull=1
+F38 m p1-after-p0=1
+F38 m p1-off-16384=1
+F38 m p2-null=1
+F38 m plane-rt=1
+F38 m plane-distinct=1
+F38 u made=1
+F38 u seed0=0
+F38 u lock-w-kr=0
+F38 u lock-w-seed=0x1
+F38 u lock-w-getseed=1
+F38 u unlock-w-kr=0
+F38 u unlock-w-seed=0x1
+F38 u unlock-w-getseed=1
+F38 u lock-r-kr=0
+F38 u lock-r-seed=0x1
+F38 u unlock-r-kr=0
+F38 u unlock-r-seed=0x1
+F38 u seed-after-r=1
+F38 u lock-noseed-kr=0
+F38 u lock-nested-kr=0
+F38 u unlock-nested1-kr=0
+F38 u unlock-nested2-kr=0
+F38 u unlock-unlocked-kr=-536870206
+F38 u lock-avoid-kr=0
+F38 u unlock-avoid-kr=0
+F38 u lock-null-kr=0xe00002c2
+F38 u unlock-null-kr=0xe00002c2
+F38 u seed-null=0
+F38 u lock-ra-kr=0
+F38 u unlock-mismatch-kr=-536870206
+F38 u lock-w2-kr=0
+F38 u unlock-ro-after-w-kr=0
+F38 u unlock-ro-after-w-seed=0x5
+F38 p made=1
+F38 p count0=0
+F38 p inuse0=0
+F38 p count1=1
+F38 p inuse1=1
+F38 p count2=2
+F38 p count-after-dec=1
+F38 p count-back0=0
+F38 p inuse-back0=0
+F38 p count-clamp=0
+F38 p port-nonzero=1
+F38 p count-port0=0
+F38 p inuse-port0=1
+F38 p inuse-after-portdrop=0
+F38 p null-count=0
+F38 p null-inuse=0
+F38 p wrapper-nonnull=1
+F38 p wrapper-count=1
+F38 p wrapper-inuse=1
+F38 p wrapper-count-back=0
+F38 p wrapper-seed=1
+F38 p ports-nonzero=1
+F38 p inuse-2ports=1
+F38 p inuse-1port=1
+F38 v made=1
+F38 v keep-kr=0
+F38 v keep-old=0
+F38 v vol-kr=0
+F38 v vol-old=0
+F38 v vol-base=1
+F38 v empty-kr=0
+F38 v empty-old=1
+F38 v empty-base=1
+F38 v empty-byte0=0
+F38 v nonvol-kr=0
+F38 v nonvol-old=2
+F38 v vol-inuse-kr=0
+F38 v vol-inuse-old=0
+F38 v nonvol2-kr=0
+F38 v nonvol2-old=1
+F38 v state4-kr=-536870206
+F38 v state4-old=0
+F38 v vol-nullold-kr=0
+F38 v nonvol-nullold-kr=0
+F38 v null-kr=0xe00002c2
+F38 b made=1
+F38 b missing-null=1
+F38 b get-nonnull=1
+F38 b get-type-string=1
+F38 b get-equal=1
+F38 b all-nonnull=1
+F38 b all-count=5
+F38 b removed-null=1
+F38 b all-after-remove-count=3
+F38 b cast-true=1
+F38 b cast-false=1
+F38 b cast-back=1
+F38 b null-surface-get=1
+F38 b null-all=1
+F38 b null-survived=1
+F38 x made=1
+F38 x port-nonzero=1
+F38 x type-kr=0
+F38 x is-send=1
+F38 x is-receive=0
+F38 x is-dead=0
+F38 x send-refs=1
+F38 x lookup-nonnull=1
+F38 x lookup-id=1
+F38 x lookup-same-ptr=0
+F38 x lookup-inuse=1
+F38 x null-port-lookup=1
+F38 x port-null-create=1
+F38 x plain-lookup-null=1
+F38 g made=1
+F38 g global-child-read=1
+F38 g global-child-exit=0
+F38 g global-child-lookup=1
+F38 g global-child-pixel=66
+F38 g nonglobal-made=1
+F38 g nonglobal-child-read=1
+F38 g nonglobal-child-exit=0
+F38 g nonglobal-child-lookup=0
+F38 s made=1
+F38 s xpc-nonnull=1
+F38 s xpc-lookup-nonnull=1
+F38 s xpc-lookup-id=1
+F38 s xpc-null=1
+F38 s xpc-string-null=1
+F38 s xpc-null-create=1
+F38 r made=1
+F38 r retained-id=1
+F38 r equal-self=1
+F38 r equal-other=0
+F38 r hash-stable=1
+F38 q prop AllocSize align=1 max=0
+F38 q prop Width align=1 max=16384
+F38 q prop Height align=1 max=16384
+F38 q prop BytesPerRow align=128 max=32768
+F38 q prop BytesPerElement align=1 max=0
+F38 q prop ElementWidth align=1 max=0
+F38 q prop ElementHeight align=1 max=0
+F38 q prop Offset align=16384 max=0
+F38 q prop PlaneWidth align=1 max=16384
+F38 q prop PlaneHeight align=1 max=16384
+F38 q prop PlaneBytesPerRow align=128 max=32768
+F38 q prop PlaneOffset align=16384 max=0
+F38 q prop PlaneSize align=1 max=0
+F38 q prop PlaneBase align=16384 max=0
+F38 q prop IsGlobal align=1 max=0
+F38 q prop PixelFormat align=1 max=0
+F38 q prop CacheMode align=1 max=0
+F38 q prop Unknown align=1 max=0
+F38 q align bpr 1 -> 128
+F38 q align bpr 127 -> 128
+F38 q align bpr 128 -> 128
+F38 q align bpr 129 -> 256
+F38 q align bpr 1000 -> 1024
+F38 q align bpr 16384 -> 16384
+F38 q align bpr 16385 -> 16512
+F38 q align width 1 -> 1
+F38 q align width 127 -> 127
+F38 q align width 128 -> 128
+F38 q align width 129 -> 129
+F38 q align width 1000 -> 1000
+F38 q align width 16384 -> 16384
+F38 q align width 16385 -> 16385
+F38 q align-null-string=1

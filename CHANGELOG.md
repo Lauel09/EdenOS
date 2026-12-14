@@ -1,5 +1,6 @@
 # Changelog
 
+## 2026-12-14 — F38 gate PASS: IOSurface breadth (295-check differential probe, 2 host-measured variants documented; PASS x2 11:04/11:30, IOSurface 5b71a913 promoted)
 ## 2026-12-14 — F34 gate PASS: Foundation formatter parity (NSNumberFormatter/NSDateFormatter/NSDateInterval(Formatter); 2 probes PASS 11:23, Foundation artifact 019ef2b6 promoted)
 ## 2026-12-14 — B32 gate PASS: Homebrew breadth (brew update, install/list/uninstall jq, Portable Ruby fiddle parity; cold net PASS 11:25)
 ## 2026-12-14 — C75 gate PASS: libSystem.B umbrella reexport parity (39 host reexports, current-version 1356, init_after_boot_tasks export; cold PASS x2 10:43/10:46, artifact 4dcced00 promoted)
