@@ -119,6 +119,9 @@ typedef void (*O2ContextShowGlyphsFunction)(O2ContextRef, SEL, const O2Glyph *, 
     O2GState *_currentState;
     O2MutablePath *_path;
     BOOL _allowsAntialiasing;
+    BOOL _allowsFontSmoothing;
+    BOOL _allowsFontSubpixelPositioning;
+    BOOL _allowsFontSubpixelQuantization;
     O2AffineTransform _textMatrix;
     O2AffineTransform _textLineMatrix;
 
@@ -195,6 +198,13 @@ void O2ContextRelease(O2ContextRef self);
 
 // context state
 void O2ContextSetAllowsAntialiasing(O2ContextRef self, BOOL yesOrNo);
+BOOL O2ContextAllowsAntialiasing(O2ContextRef self);
+BOOL O2ContextAllowsFontSmoothing(O2ContextRef self);
+void O2ContextSetAllowsFontSmoothing(O2ContextRef self, BOOL yesOrNo);
+BOOL O2ContextAllowsFontSubpixelPositioning(O2ContextRef self);
+void O2ContextSetAllowsFontSubpixelPositioning(O2ContextRef self, BOOL yesOrNo);
+BOOL O2ContextAllowsFontSubpixelQuantization(O2ContextRef self);
+void O2ContextSetAllowsFontSubpixelQuantization(O2ContextRef self, BOOL yesOrNo);
 
 // layers
 void O2ContextBeginTransparencyLayer(O2ContextRef self, NSDictionary *unused);

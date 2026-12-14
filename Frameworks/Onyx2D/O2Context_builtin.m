@@ -337,6 +337,16 @@ ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self,O2ColorRef color,O
 
     O2ContextClearRect(context,O2RectMake(0,0,size.width,size.height));
 // do save/restore? probably pointless
+    if(![pattern isColored]){
+     O2ColorSpaceRef base=[O2ColorGetColorSpace(color) baseColorSpace];
+
+     if(base!=NULL){
+      O2ColorRef baseColor=O2ColorCreate(base,O2ColorGetComponents(color));
+
+      O2ContextSetFillColorWithColor(context,baseColor);
+      O2ColorRelease(baseColor);
+     }
+    }
     [pattern drawInContext:context];
     
     result=[[O2Paint_pattern alloc] initWithImage:surface surfaceToPaintTransform:surfaceToPaintMatrix phase:O2GStatePatternPhase(gState)];

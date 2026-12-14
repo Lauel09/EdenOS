@@ -15,16 +15,19 @@ typedef O2PDFString *O2PDFStringRef;
 @interface O2PDFString : O2PDFObject {
     unsigned _length : 31;
     unsigned _noCopyNoFree : 1;
+    unsigned _encrypted : 1;
     unsigned char *_bytes;
 }
 
 + pdfObjectWithBytes:(const unsigned char *)bytes length:(unsigned)length;
++ pdfObjectWithBytes:(const unsigned char *)bytes length:(unsigned)length encrypted:(BOOL)encrypted;
 + pdfObjectWithBytesNoCopyNoFree:(const unsigned char *)bytes length:(unsigned)length;
 + pdfObjectWithCString:(const char *)cString;
 + pdfObjectWithString:(NSString *)string;
 
 - (unsigned)length;
 - (const unsigned char *)bytes;
+- (BOOL)isEncrypted;
 
 size_t O2PDFStringGetLength(O2PDFStringRef string);
 const unsigned char *O2PDFStringGetBytePtr(O2PDFStringRef string);

@@ -32,6 +32,7 @@ BOOL O2PDFParseIndirectObject(NSData *data, O2PDFInteger position, O2PDFObject *
     void *_info;
     O2PDFInteger _currentStream;
     O2PDFInteger _position;
+    BOOL _stopped;
 }
 
 - initWithContentStream:(O2PDFContentStream *)stream operatorTable:(O2PDFOperatorTable *)operatorTable info:(void *)info;
@@ -51,5 +52,6 @@ BOOL O2PDFScannerPopStream(O2PDFScanner *scanner, O2PDFStream **value);
 NSData *O2PDFScannerCreateDataWithLength(O2PDFScanner *scanner, size_t length);
 
 - (BOOL)scan;
+- (void)stop;
 
 @end

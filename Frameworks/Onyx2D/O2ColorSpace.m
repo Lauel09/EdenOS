@@ -12,6 +12,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation O2ColorSpace
 
+-(O2ColorSpaceRef)baseColorSpace {
+   return nil;
+}
+
 -initWithDeviceGray {
    _type=kO2ColorSpaceModelMonochrome;
    _isPlatformRGB=NO;
@@ -104,6 +108,14 @@ size_t O2ColorSpaceGetNumberOfComponents(O2ColorSpaceRef self) {
      
     case kO2ColorSpaceModelIndexed:
      return 1;
+
+    case kO2ColorSpaceModelLab:
+     return 3;
+
+    case kO2ColorSpaceModelPattern: {
+     O2ColorSpaceRef base=[self baseColorSpace];
+     return base!=NULL?O2ColorSpaceGetNumberOfComponents(base):0;
+    }
      
     case kO2ColorSpaceModelDeviceN:
      return ((O2ColorSpace_DeviceN *)self)->_numberOfComponents;

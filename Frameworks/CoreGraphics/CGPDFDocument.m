@@ -40,8 +40,14 @@ CGPDFPageRef CGPDFDocumentGetPage(CGPDFDocumentRef self,size_t pageNumber) {
 CGPDFDocumentRef CGPDFDocumentCreateWithURL(CFURLRef url) {
    if(url==NULL)
     return NULL;
-   NSURL *nsurl=(NSURL *)url;
-   NSData *data=[NSData dataWithContentsOfURL:nsurl];
+   /* CFURL is not toll-free bridged to NSURL here, so resolve the file
+      path through CF instead of messaging the CF object as NSURL. */
+   char path[1024];
+   NSData *data=nil;
+   if(CFURLGetFileSystemRepresentation(url,true,(UInt8 *)path,sizeof path))
+    data=[NSData dataWithContentsOfFile:[NSString stringWithUTF8String:path]];
+   if(data==nil)
+    data=[NSData dataWithContentsOfURL:(NSURL *)url];
    if(data==nil)
     return NULL;
    return [[O2PDFDocument alloc] initWithData:data];
@@ -111,15 +117,27 @@ CGPDFDictionaryRef CGPDFDocumentGetInfo(CGPDFDocumentRef self) {
 }
 
 static CGRect documentBox(CGPDFDocumentRef self, int pageNumber, int box) {
+   static const char *names[5] = { "MediaBox", "CropBox", "BleedBox", "TrimBox", "ArtBox" };
    CGRect result = CGRectZero;
    O2PDFPage *page = [self pageAtNumber:pageNumber];
-   O2Rect rect;
-   if (page != nil && [page getRect:&rect forBox:(O2PDFBox)box]) {
-       result.origin.x = rect.origin.x;
-       result.origin.y = rect.origin.y;
-       result.size.width = rect.size.width;
-       result.size.height = rect.size.height;
-   }
+   CGPDFDictionaryRef dictionary;
+   CGPDFArrayRef array;
+   CGPDFReal numbers[4];
+   if (page == nil)
+    return result;
+   dictionary = CGPDFPageGetDictionary(page);
+   if (dictionary == NULL || box < 0 || box > 4 ||
+       !CGPDFDictionaryGetArray(dictionary, names[box], &array))
+    return result;
+   for (size_t i = 0; i < 4; i++)
+    if (!CGPDFArrayGetNumber(array, i, &numbers[i]))
+     return result;
+   /* The host fills the CGRect fields with the four array numbers as-is
+      (origin=(n0,n1), size=(n2,n3)), it does not convert corners to size. */
+   result.origin.x = numbers[0];
+   result.origin.y = numbers[1];
+   result.size.width = numbers[2];
+   result.size.height = numbers[3];
    return result;
 }
 

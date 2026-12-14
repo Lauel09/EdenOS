@@ -220,6 +220,37 @@ COREGRAPHICS_EXPORT void CGContextSetShadowWithColor(CGContextRef context, CGSiz
 COREGRAPHICS_EXPORT void CGContextSetShadow(CGContextRef context, CGSize offset, CGFloat blur);
 
 COREGRAPHICS_EXPORT void CGContextSetShouldAntialias(CGContextRef context, bool yesOrNo);
+COREGRAPHICS_EXPORT CGFloat CGContextGetLineWidth(CGContextRef context);
+COREGRAPHICS_EXPORT CGLineCap CGContextGetLineCap(CGContextRef context);
+COREGRAPHICS_EXPORT CGLineJoin CGContextGetLineJoin(CGContextRef context);
+COREGRAPHICS_EXPORT CGFloat CGContextGetMiterLimit(CGContextRef context);
+COREGRAPHICS_EXPORT CGFloat CGContextGetAlpha(CGContextRef context);
+COREGRAPHICS_EXPORT CGBlendMode CGContextGetBlendMode(CGContextRef context);
+COREGRAPHICS_EXPORT CGFloat CGContextGetFlatness(CGContextRef context);
+COREGRAPHICS_EXPORT bool CGContextGetShouldAntialias(CGContextRef context);
+COREGRAPHICS_EXPORT bool CGContextGetAllowsAntialiasing(CGContextRef context);
+COREGRAPHICS_EXPORT CGColorRenderingIntent CGContextGetRenderingIntent(CGContextRef context);
+COREGRAPHICS_EXPORT CGFloat CGContextGetCharacterSpacing(CGContextRef context);
+COREGRAPHICS_EXPORT CGTextDrawingMode CGContextGetTextDrawingMode(CGContextRef context);
+COREGRAPHICS_EXPORT CGFontRef CGContextGetFont(CGContextRef context);
+COREGRAPHICS_EXPORT CGFloat CGContextGetFontSize(CGContextRef context);
+COREGRAPHICS_EXPORT bool CGContextGetShouldSmoothFonts(CGContextRef context);
+COREGRAPHICS_EXPORT void CGContextSetAllowsFontSmoothing(CGContextRef context, bool yesOrNo);
+COREGRAPHICS_EXPORT bool CGContextGetAllowsFontSmoothing(CGContextRef context);
+COREGRAPHICS_EXPORT void CGContextSetAllowsFontSubpixelPositioning(CGContextRef context, bool yesOrNo);
+COREGRAPHICS_EXPORT bool CGContextGetAllowsFontSubpixelPositioning(CGContextRef context);
+COREGRAPHICS_EXPORT void CGContextSetAllowsFontSubpixelQuantization(CGContextRef context, bool yesOrNo);
+COREGRAPHICS_EXPORT bool CGContextGetAllowsFontSubpixelQuantization(CGContextRef context);
+COREGRAPHICS_EXPORT void CGContextSetShouldSubpixelPositionFonts(CGContextRef context, bool yesOrNo);
+COREGRAPHICS_EXPORT bool CGContextGetShouldSubpixelPositionFonts(CGContextRef context);
+COREGRAPHICS_EXPORT void CGContextSetShouldSubpixelQuantizeFonts(CGContextRef context, bool yesOrNo);
+COREGRAPHICS_EXPORT bool CGContextGetShouldSubpixelQuantizeFonts(CGContextRef context);
+COREGRAPHICS_EXPORT float CGContextGetEDRTargetHeadroom(CGContextRef context);
+COREGRAPHICS_EXPORT bool CGContextSetEDRTargetHeadroom(CGContextRef context, float headroom);
+COREGRAPHICS_EXPORT void CGContextDrawTiledImage(CGContextRef context, CGRect rect, CGImageRef image);
+COREGRAPHICS_EXPORT void CGContextSynchronizeAttributes(CGContextRef context);
+
+
 
 // drawing
 COREGRAPHICS_EXPORT void CGContextStrokeLineSegments(CGContextRef context, const CGPoint *points, size_t count);

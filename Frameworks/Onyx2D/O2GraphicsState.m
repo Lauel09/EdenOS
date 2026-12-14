@@ -30,7 +30,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _fillColor=[[O2Color alloc] init];
    _fillColorIsDirty=YES;
    _font=nil;
-   _pointSize=12.0;
+   _pointSize=0;
    _fontIsDirty=YES;
    _encoding=nil;
    _pdfCharWidths=nil;
@@ -41,6 +41,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _blendMode=kO2BlendModeNormal;
    _interpolationQuality=kO2InterpolationDefault;
    _shouldAntialias=YES;
+   _shouldSubpixelPositionFonts=YES;
+   _shouldSubpixelQuantizeFonts=YES;
+   _shouldSmoothFonts=YES;
+   _renderingIntent=kO2RenderingIntentRelativeColorimetric;
    _antialiasingQuality=64;
 	_alpha = 1.;
    return self;
@@ -102,6 +106,8 @@ O2GState *O2GStateCopyWithZone(O2GState *self,NSZone *zone) {
    copy->_shadowKernel=O2GaussianKernelRetain(self->_shadowKernel);
    
 	copy->_alpha = self->_alpha;
+	copy->_shouldSubpixelPositionFonts = self->_shouldSubpixelPositionFonts;
+	copy->_shouldSubpixelQuantizeFonts = self->_shouldSubpixelQuantizeFonts;
 	
    return copy;
 }
@@ -252,9 +258,29 @@ void O2GStateSetPatternPhase(O2GState *self,O2Size value) {
 }
 
 -(void)setStrokePattern:(O2Pattern *)pattern components:(const float *)components {
+   O2ColorSpaceRef space=O2ColorGetColorSpace(_strokeColor);
+   size_t count=O2ColorSpaceGetNumberOfComponents(space)+1;
+   CGFloat values[count];
+
+   for(size_t i=0;i<count;i++)
+    values[i]=(components!=NULL)?components[i]:((i+1==count)?1.0f:0.0f);
+   O2ColorRef color=O2ColorCreateWithCGFloatComponentsAndPattern(space,pattern,values);
+
+   O2GStateSetStrokeColor(self,color);
+   O2ColorRelease(color);
 }
 
 -(void)setFillPattern:(O2Pattern *)pattern components:(const float *)components {
+   O2ColorSpaceRef space=O2ColorGetColorSpace(_fillColor);
+   size_t count=O2ColorSpaceGetNumberOfComponents(space)+1;
+   CGFloat values[count];
+
+   for(size_t i=0;i<count;i++)
+    values[i]=(components!=NULL)?components[i]:((i+1==count)?1.0f:0.0f);
+   O2ColorRef color=O2ColorCreateWithCGFloatComponentsAndPattern(space,pattern,values);
+
+   O2GStateSetFillColor(self,color);
+   O2ColorRelease(color);
 }
 
 -(void)setTextDrawingMode:(int)textMode {

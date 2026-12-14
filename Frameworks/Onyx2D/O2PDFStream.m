@@ -147,7 +147,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    
    [encoder encodePDFObject:_dictionary];
    [encoder appendCString:"stream\n"];
-   [encoder appendData:_data];
+   [encoder appendStreamData:_data];
    [encoder appendCString:"\nendstream\n"];
 }
 

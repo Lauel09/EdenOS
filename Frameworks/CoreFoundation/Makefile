@@ -114,6 +114,8 @@ SRCS = A8CFInit.c \
 	F19Shim.c \
 	F24Constants.c \
 	F40Constants.c \
+	F58URLConstants.c \
+	F49Constants.c \
 	F40PrefsShim.c \
 	CFVersion.c \
 	CFWindowsUtilities.c \
@@ -127,7 +129,8 @@ SRCS = A8CFInit.c \
 #add_dependencies(plconvert CoreFoundation)
 
 # Apple used "x86" as shorthand for "little endian" here, so extend as needed
-.if "${CpuArch}" == "x86_64" || "${CpuArch}" == "aarch64" || "${CpuArch}" == "arm64"
+.if "${CpuArch}" == "x86_64" || "${CpuArch}" == "aarch64" || "${CpuArch}" == "arm64" || \
+    "${TARGET_ARCH}" == "aarch64" || "${TARGET_ARCH}" == "arm64"
 unicode_data_file_name = CFUnicodeData-L.mapping
 .else
 unicode_data_file_name = CFUnicodeData-B.mapping
@@ -217,20 +220,26 @@ fmwk-install-hook:
 # NSDictionary, ...); ravyn's Foundation defines them, so CF must re-export
 # them for host binaries that bind those class symbols to CF's ordinal.
 # Foundation is built after CF, so this runs as a post-link step invoked
-# from Frameworks/Makefile once both frameworks exist.
+# from Frameworks/Makefile once both frameworks exist. Foundation is linked
+# by path: the SDK ships a stub Foundation that -F search order would pick.
 .if defined(CF_CLASS_REEXPORTS) && !empty(CF_CLASS_REEXPORTS)
-cf-class-reexports: ${FRAMEWORK}
+F53_CLASSES_OBJ = ${.OBJDIR}/F53BridgedClasses.o
+cf-class-reexports: ${FRAMEWORK} ${F53_CLASSES_OBJ}
 	${NM} -gU ${.OBJDIR}/lib${LIB}.a | awk '$$2 != "U" && NF >= 3 {print $$3}' | sort -u > ${.OBJDIR}/cf-defined.syms
 	grep -v -x -f ${.OBJDIR}/cf-defined.syms ${.CURDIR}/A8ObjCClassReexports > ${.OBJDIR}/cf-reexports.syms
 	${CC} -shared -dylib -o ${FRAMEWORK_LIB}.reexports \
+	  ${F53_CLASSES_OBJ} \
 	  -Wl,-force_load,${.OBJDIR}/lib${LIB}.a ${LDFLAGS} \
 	  -Wl,-reexported_symbols_list,${.OBJDIR}/cf-reexports.syms \
 	  -F${SYSROOT_DIR}/System/Library/Frameworks \
 	  -F${RAVYN_SDKROOT}/System/Library/Frameworks \
-	  -framework Foundation
+	  ${SYSROOT_DIR}/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
 	${NM} -m ${FRAMEWORK_LIB}.reexports | grep -q 'indirect.*_OBJC_CLASS_\$$_NSDictionary'
 	mv -f ${FRAMEWORK_LIB}.reexports ${FRAMEWORK_LIB}
-	${MAKE} -C ${.CURDIR} fmwk-install-hook
+	${MAKE} -C ${.CURDIR} fmwk-install-hook RAVYN_SDKROOT=${SYSROOT_DIR}
+
+${F53_CLASSES_OBJ}: ${.CURDIR}/F53BridgedClasses.m
+	${CC} -c -o ${.TARGET} ${CFLAGS} -F${RAVYN_SDKROOT}/System/Library/Frameworks ${.CURDIR}/F53BridgedClasses.m
 .endif
 
 .include <rvn.framework.mk>

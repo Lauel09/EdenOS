@@ -10,6 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Onyx2D/O2ColorSpace.h>
 #import <CoreFoundation/CFString.h>
 #include <pthread.h>
+#include <string.h>
 
 /* Named system color spaces. Onyx2D has device spaces only, so each name
    maps to the device space of the same model; the name, model, component
@@ -55,37 +56,121 @@ const CFStringRef kCGColorSpaceDCIP3 = CFSTR("kCGColorSpaceDCIP3");
 }
 @end
 
+/* Pattern spaces keep their base space: the host reports the base's
+   component count and returns it from CGColorSpaceGetBaseColorSpace. */
+@interface CGColorSpace_pattern : O2ColorSpace {
+    O2ColorSpaceRef _base;
+}
+- (id)initWithBaseSpace:(O2ColorSpaceRef)base;
+- (O2ColorSpaceRef)baseColorSpace;
+@end
+
+@implementation CGColorSpace_pattern
+- (id)initWithBaseSpace:(O2ColorSpaceRef)base {
+    self = [super init];
+    if (self) {
+        _type = kO2ColorSpaceModelPattern;
+        _base = base;
+    }
+    return self;
+}
+- (void)dealloc {
+    O2ColorSpaceRelease(_base);
+    [super dealloc];
+}
+- (O2ColorSpaceRef)baseColorSpace {
+    return _base;
+}
+@end
+
+/* A matrix/transfer-function variant of a named space: extended range,
+   linearized, or both. Family members and their names are host-measured
+   (tools/tests/F48 golden); operations on spaces outside a family return
+   NULL, which is what the host does for device and special spaces. */
+@interface CGColorSpace_variant : O2ColorSpace {
+    O2ColorSpaceRef _base;
+    CFStringRef _name;
+    const char *_nameCString;
+    const char *_standardName;
+    BOOL _extended;
+    BOOL _linearized;
+}
+- (id)initWithBase:(O2ColorSpaceRef)base extended:(BOOL)extended linearized:(BOOL)linearized
+              name:(const char *)name standardName:(const char *)standard;
+- (O2ColorSpaceRef)baseSpace;
+- (CFStringRef)variantName;
+- (const char *)nameCString;
+- (const char *)standardNameCString;
+- (BOOL)isExtended;
+- (BOOL)isLinearized;
+@end
+
+@implementation CGColorSpace_variant
+- (id)initWithBase:(O2ColorSpaceRef)base extended:(BOOL)extended linearized:(BOOL)linearized
+              name:(const char *)name standardName:(const char *)standard {
+    self = [super init];
+    if (self) {
+        _type = O2ColorSpaceGetModel(base);
+        _base = O2ColorSpaceRetain(base);
+        _extended = extended;
+        _linearized = linearized;
+        _nameCString = name;
+        _standardName = standard;
+        _name = name != NULL ? CFStringCreateWithCString(NULL, name, kCFStringEncodingUTF8) : NULL;
+    }
+    return self;
+}
+- (void)dealloc {
+    O2ColorSpaceRelease(_base);
+    if (_name != NULL)
+        CFRelease(_name);
+    [super dealloc];
+}
+- (O2ColorSpaceRef)baseSpace { return _base; }
+- (CFStringRef)variantName { return _name; }
+- (const char *)nameCString { return _nameCString; }
+- (const char *)standardNameCString { return _standardName; }
+- (BOOL)isExtended { return _extended; }
+- (BOOL)isLinearized { return _linearized; }
+@end
+
 typedef struct {
     const CFStringRef *key;
     const char *name;
     int model;
     int comps;
     bool extended;
+    bool hdr;
+    bool hlg;
+    bool pq;
+    bool wide;
+    bool itur;
     CGColorSpaceRef space;
 } CGNamedSpace;
 
+/* Flags are host-measured per name (tools/tests/F48 golden). */
 static CGNamedSpace sNamed[] = {
-    {&kCGColorSpaceGenericGray, "kCGColorSpaceGenericGray", 0, 1, false, NULL},
-    {&kCGColorSpaceGenericRGB, "kCGColorSpaceGenericRGB", 1, 3, false, NULL},
-    {&kCGColorSpaceGenericCMYK, "kCGColorSpaceGenericCMYK", 2, 4, false, NULL},
-    {&kCGColorSpaceGenericLab, "kCGColorSpaceGenericLab", 3, 3, false, NULL},
-    {&kCGColorSpaceGenericXYZ, "kCGColorSpaceGenericXYZ", 7, 3, true, NULL},
-    {&kCGColorSpaceGenericGrayGamma2_2, "kCGColorSpaceGenericGrayGamma2_2", 0, 1, false, NULL},
-    {&kCGColorSpaceGenericRGBLinear, "kCGColorSpaceGenericRGBLinear", 1, 3, false, NULL},
-    {&kCGColorSpaceSRGB, "kCGColorSpaceSRGB", 1, 3, false, NULL},
-    {&kCGColorSpaceDisplayP3, "kCGColorSpaceDisplayP3", 1, 3, false, NULL},
-    {&kCGColorSpaceLinearSRGB, "kCGColorSpaceLinearSRGB", 1, 3, false, NULL},
-    {&kCGColorSpaceExtendedSRGB, "kCGColorSpaceExtendedSRGB", 1, 3, true, NULL},
-    {&kCGColorSpaceExtendedGray, "kCGColorSpaceExtendedGray", 0, 1, true, NULL},
-    {&kCGColorSpaceLinearGray, "kCGColorSpaceLinearGray", 0, 1, false, NULL},
-    {&kCGColorSpaceDisplayP3_PQ, "kCGColorSpaceDisplayP3_PQ", 1, 3, false, NULL},
-    {&kCGColorSpaceDisplayP3_HLG, "kCGColorSpaceDisplayP3_HLG", 1, 3, false, NULL},
-    {&kCGColorSpaceITUR_709, "kCGColorSpaceITUR_709", 1, 3, false, NULL},
-    {&kCGColorSpaceITUR_2020, "kCGColorSpaceITUR_2020", 1, 3, false, NULL},
-    {&kCGColorSpaceITUR_2020_HLG, "kCGColorSpaceITUR_2100_HLG", 1, 3, false, NULL},
-    {&kCGColorSpaceITUR_2020_PQ, "kCGColorSpaceITUR_2100_PQ", 1, 3, false, NULL},
-    {&kCGColorSpaceAdobeRGB1998, "kCGColorSpaceAdobeRGB1998", 1, 3, false, NULL},
-    {&kCGColorSpaceDCIP3, "kCGColorSpaceDCIP3", 1, 3, false, NULL},
+    {&kCGColorSpaceGenericGray, "kCGColorSpaceGenericGray", 0, 1, false, false, false, false, false, false, NULL},
+    {&kCGColorSpaceGenericRGB, "kCGColorSpaceGenericRGB", 1, 3, false, false, false, false, false, false, NULL},
+    {&kCGColorSpaceGenericCMYK, "kCGColorSpaceGenericCMYK", 2, 4, false, false, false, false, false, false, NULL},
+    {&kCGColorSpaceGenericLab, "kCGColorSpaceGenericLab", 3, 3, false, false, false, false, false, false, NULL},
+    {&kCGColorSpaceGenericXYZ, "kCGColorSpaceGenericXYZ", 7, 3, true, false, false, false, false, false, NULL},
+    {&kCGColorSpaceGenericGrayGamma2_2, "kCGColorSpaceGenericGrayGamma2_2", 0, 1, false, false, false, false, false, false, NULL},
+    {&kCGColorSpaceGenericRGBLinear, "kCGColorSpaceGenericRGBLinear", 1, 3, false, false, false, false, false, false, NULL},
+    {&kCGColorSpaceSRGB, "kCGColorSpaceSRGB", 1, 3, false, false, false, false, false, false, NULL},
+    {&kCGColorSpaceDisplayP3, "kCGColorSpaceDisplayP3", 1, 3, false, false, false, false, true, false, NULL},
+    {&kCGColorSpaceLinearSRGB, "kCGColorSpaceLinearSRGB", 1, 3, false, false, false, false, false, false, NULL},
+    {&kCGColorSpaceExtendedSRGB, "kCGColorSpaceExtendedSRGB", 1, 3, true, false, false, false, true, false, NULL},
+    {&kCGColorSpaceExtendedGray, "kCGColorSpaceExtendedGray", 0, 1, true, false, false, false, false, false, NULL},
+    {&kCGColorSpaceLinearGray, "kCGColorSpaceLinearGray", 0, 1, false, false, false, false, false, false, NULL},
+    {&kCGColorSpaceDisplayP3_PQ, "kCGColorSpaceDisplayP3_PQ", 1, 3, false, true, false, true, true, true, NULL},
+    {&kCGColorSpaceDisplayP3_HLG, "kCGColorSpaceDisplayP3_HLG", 1, 3, false, true, true, false, true, true, NULL},
+    {&kCGColorSpaceITUR_709, "kCGColorSpaceITUR_709", 1, 3, false, false, false, false, false, false, NULL},
+    {&kCGColorSpaceITUR_2020, "kCGColorSpaceITUR_2020", 1, 3, false, false, false, false, true, false, NULL},
+    {&kCGColorSpaceITUR_2020_HLG, "kCGColorSpaceITUR_2100_HLG", 1, 3, false, true, true, false, true, true, NULL},
+    {&kCGColorSpaceITUR_2020_PQ, "kCGColorSpaceITUR_2100_PQ", 1, 3, false, true, false, true, true, true, NULL},
+    {&kCGColorSpaceAdobeRGB1998, "kCGColorSpaceAdobeRGB1998", 1, 3, false, false, false, false, true, false, NULL},
+    {&kCGColorSpaceDCIP3, "kCGColorSpaceDCIP3", 1, 3, false, false, false, false, true, false, NULL},
 };
 
 #define CG_NAMED_COUNT (sizeof sNamed / sizeof sNamed[0])
@@ -119,7 +204,84 @@ static CGNamedSpace *namedEntry(CGColorSpaceRef space) {
     return NULL;
 }
 
+typedef struct {
+    const char *base;
+    const char *linear;
+    const char *extended;
+    const char *extendedLinear;
+} CGFamily;
+
+static const CGFamily sFamilies[] = {
+    {"kCGColorSpaceSRGB", "kCGColorSpaceLinearSRGB", "kCGColorSpaceExtendedSRGB", "kCGColorSpaceExtendedLinearSRGB"},
+    {"kCGColorSpaceDisplayP3", "kCGColorSpaceLinearDisplayP3", "kCGColorSpaceExtendedDisplayP3", "kCGColorSpaceExtendedLinearDisplayP3"},
+    {"kCGColorSpaceITUR_2020", "kCGColorSpaceLinearITUR_2020", "kCGColorSpaceExtendedITUR_2020", "kCGColorSpaceExtendedLinearITUR_2020"},
+    {"kCGColorSpaceDisplayP3_PQ", "kCGColorSpaceLinearDisplayP3", NULL, "kCGColorSpaceExtendedLinearDisplayP3"},
+    {"kCGColorSpaceDisplayP3_HLG", "kCGColorSpaceLinearDisplayP3", NULL, "kCGColorSpaceExtendedLinearDisplayP3"},
+    {"kCGColorSpaceGenericGrayGamma2_2", "kCGColorSpaceLinearGray", "kCGColorSpaceExtendedGray", "kCGColorSpaceExtendedLinearGray"},
+    {"kCGColorSpaceGenericGray", NULL, NULL, NULL},
+    {"kCGColorSpaceAdobeRGB1998", NULL, NULL, NULL},
+    {"kCGColorSpaceDCIP3", NULL, NULL, NULL},
+    {"kCGColorSpaceGenericRGBLinear", NULL, NULL, NULL},
+};
+
+static const char *spaceNameCString(CGColorSpaceRef space) {
+    if (space == NULL)
+        return NULL;
+    if ([space isKindOfClass:[CGColorSpace_variant class]])
+        return [(CGColorSpace_variant *)space nameCString];
+    CGNamedSpace *entry = namedEntry(space);
+    return entry != NULL ? entry->name : NULL;
+}
+
+static const CGFamily *familyFor(CGColorSpaceRef space) {
+    const char *name = spaceNameCString(space);
+    if (name == NULL)
+        return NULL;
+    for (size_t i = 0; i < sizeof sFamilies / sizeof sFamilies[0]; i++) {
+        const CGFamily *f = &sFamilies[i];
+        if ((f->base != NULL && strcmp(name, f->base) == 0) ||
+            (f->linear != NULL && strcmp(name, f->linear) == 0) ||
+            (f->extended != NULL && strcmp(name, f->extended) == 0) ||
+            (f->extendedLinear != NULL && strcmp(name, f->extendedLinear) == 0))
+            return f;
+    }
+    return NULL;
+}
+
+static int familyRole(const CGFamily *f, const char *name) {
+    if (f->extendedLinear != NULL && strcmp(name, f->extendedLinear) == 0)
+        return 3;
+    if (f->extended != NULL && strcmp(name, f->extended) == 0)
+        return 2;
+    if (f->linear != NULL && strcmp(name, f->linear) == 0)
+        return 1;
+    return 0;
+}
+
+static CGColorSpaceRef variantCreate(CGColorSpaceRef space, BOOL extended, BOOL linearized) {
+    if (space == NULL)
+        return NULL;
+    const CGFamily *f = familyFor(space);
+    if (f == NULL)
+        return NULL;
+    if (extended && !linearized && CGColorSpaceIsHDR(space))
+        return NULL;
+    int role = familyRole(f, spaceNameCString(space));
+    const char *name = NULL;
+    if (extended && linearized)
+        name = f->extendedLinear;
+    else if (extended)
+        name = (role == 0 || role == 2) ? f->extended : f->extendedLinear;
+    else if (linearized)
+        name = (role == 2 || role == 3) ? f->extendedLinear : f->linear;
+    BOOL ext = extended || (linearized && (role == 2 || role == 3));
+    return [[CGColorSpace_variant alloc] initWithBase:space extended:ext linearized:linearized
+                                                 name:name standardName:f->base];
+}
+
 static CFStringRef deviceName(CGColorSpaceRef space) {
+    if ([space isKindOfClass:[CGColorSpace_extra class]])
+        return NULL;
     switch (O2ColorSpaceGetModel(space)) {
     case 0:
         return CFSTR("kCGColorSpaceDeviceGray");
@@ -153,7 +315,7 @@ CGColorSpaceRef CGColorSpaceCreateDeviceCMYK() {
 }
 
 CGColorSpaceRef CGColorSpaceCreatePattern(CGColorSpaceRef baseSpace) {
-   return O2ColorSpaceCreatePattern(baseSpace);
+   return [[CGColorSpace_pattern alloc] initWithBaseSpace:baseSpace];
 }
 
 CGColorSpaceRef CGColorSpaceCreateWithName(CFStringRef name) {
@@ -167,11 +329,61 @@ CGColorSpaceRef CGColorSpaceCreateWithName(CFStringRef name) {
 }
 
 CFStringRef CGColorSpaceCopyName(CGColorSpaceRef self) {
+    if (self != NULL && [self isKindOfClass:[CGColorSpace_variant class]]) {
+        CFStringRef name = [(CGColorSpace_variant *)self variantName];
+        return name != NULL ? (CFStringRef)CFRetain(name) : NULL;
+    }
     CGNamedSpace *entry = namedEntry(self);
     if (entry != NULL)
         return CFStringCreateWithCString(NULL, entry->name, kCFStringEncodingUTF8);
     CFStringRef name = deviceName(self);
     return name != NULL ? (CFStringRef)CFRetain(name) : NULL;
+}
+
+CFStringRef CGColorSpaceGetName(CGColorSpaceRef self) {
+    if (self == NULL)
+        return NULL;
+    if ([self isKindOfClass:[CGColorSpace_variant class]])
+        return [(CGColorSpace_variant *)self variantName];
+    CGNamedSpace *entry = namedEntry(self);
+    if (entry != NULL)
+        return *entry->key;
+    return deviceName(self);
+}
+
+CGColorSpaceRef CGColorSpaceCreateIndexed(CGColorSpaceRef baseSpace, size_t lastIndex, const unsigned char *colorTable) {
+    if (baseSpace == NULL || colorTable == NULL)
+        return NULL;
+    return [[O2ColorSpace_indexed alloc] initWithColorSpace:baseSpace hival:(unsigned)lastIndex bytes:colorTable];
+}
+
+size_t CGColorSpaceGetColorTableCount(CGColorSpaceRef space) {
+    if (space == NULL || O2ColorSpaceGetModel(space) != kO2ColorSpaceModelIndexed)
+        return 0;
+    return (size_t)[(O2ColorSpace_indexed *)space hival] + 1;
+}
+
+void CGColorSpaceGetColorTable(CGColorSpaceRef space, uint8_t *table) {
+    if (space == NULL || table == NULL || O2ColorSpaceGetModel(space) != kO2ColorSpaceModelIndexed)
+        return;
+    O2ColorSpace_indexed *indexed = (O2ColorSpace_indexed *)space;
+    unsigned components = (unsigned)O2ColorSpaceGetNumberOfComponents([indexed baseColorSpace]);
+    memcpy(table, [indexed paletteBytes], components * ([indexed hival] + 1));
+}
+
+CGColorSpaceRef CGColorSpaceGetBaseColorSpace(CGColorSpaceRef space) {
+    if (space == NULL)
+        return NULL;
+    if (O2ColorSpaceGetModel(space) == kO2ColorSpaceModelPattern)
+        return [(CGColorSpace_pattern *)space baseColorSpace];
+    if (O2ColorSpaceGetModel(space) != kO2ColorSpaceModelIndexed)
+        return NULL;
+    return [(O2ColorSpace_indexed *)space baseColorSpace];
+}
+
+CGColorSpaceRef CGColorSpaceCopyBaseColorSpace(CGColorSpaceRef space) {
+    CGColorSpaceRef base = CGColorSpaceGetBaseColorSpace(space);
+    return base != NULL ? O2ColorSpaceRetain(base) : NULL;
 }
 
 CGColorSpaceModel CGColorSpaceGetModel(CGColorSpaceRef self) {
@@ -185,10 +397,16 @@ size_t CGColorSpaceGetNumberOfComponents(CGColorSpaceRef self) {
     CGNamedSpace *entry = namedEntry(self);
     if (entry != NULL)
         return (size_t)entry->comps;
+    if (self != NULL && O2ColorSpaceGetModel(self) == kO2ColorSpaceModelPattern) {
+        O2ColorSpaceRef base = [(CGColorSpace_pattern *)self baseColorSpace];
+        return base != NULL ? O2ColorSpaceGetNumberOfComponents(base) : 0;
+    }
     return O2ColorSpaceGetNumberOfComponents(self);
 }
 
 bool CGColorSpaceUsesExtendedRange(CGColorSpaceRef self) {
+    if (self != NULL && [self isKindOfClass:[CGColorSpace_variant class]])
+        return [(CGColorSpace_variant *)self isExtended];
     CGNamedSpace *entry = namedEntry(self);
     return entry != NULL ? entry->extended : false;
 }
@@ -196,5 +414,111 @@ bool CGColorSpaceUsesExtendedRange(CGColorSpaceRef self) {
 bool CGColorSpaceSupportsOutput(CGColorSpaceRef self) {
     if (self == NULL)
         return false;
-    return O2ColorSpaceGetModel(self) != 6;
+    O2ColorSpaceModel model = O2ColorSpaceGetModel(self);
+    return model != kO2ColorSpaceModelPattern && model != kO2ColorSpaceModelIndexed;
+}
+
+/* Matrix/transfer flags. Named values are host-measured; variants inherit
+   their base's flags unless linearizing drops the transfer function. */
+bool CGColorSpaceIsHDR(CGColorSpaceRef self) {
+    if (self != NULL && [self isKindOfClass:[CGColorSpace_variant class]]) {
+        CGColorSpace_variant *v = (CGColorSpace_variant *)self;
+        return [v isLinearized] ? false : CGColorSpaceIsHDR([v baseSpace]);
+    }
+    CGNamedSpace *entry = namedEntry(self);
+    return entry != NULL && entry->hdr;
+}
+
+bool CGColorSpaceIsHLGBased(CGColorSpaceRef self) {
+    if (self != NULL && [self isKindOfClass:[CGColorSpace_variant class]]) {
+        CGColorSpace_variant *v = (CGColorSpace_variant *)self;
+        return [v isLinearized] ? false : CGColorSpaceIsHLGBased([v baseSpace]);
+    }
+    CGNamedSpace *entry = namedEntry(self);
+    return entry != NULL && entry->hlg;
+}
+
+bool CGColorSpaceIsPQBased(CGColorSpaceRef self) {
+    if (self != NULL && [self isKindOfClass:[CGColorSpace_variant class]]) {
+        CGColorSpace_variant *v = (CGColorSpace_variant *)self;
+        return [v isLinearized] ? false : CGColorSpaceIsPQBased([v baseSpace]);
+    }
+    CGNamedSpace *entry = namedEntry(self);
+    return entry != NULL && entry->pq;
+}
+
+bool CGColorSpaceUsesITUR_2100TF(CGColorSpaceRef self) {
+    if (self != NULL && [self isKindOfClass:[CGColorSpace_variant class]]) {
+        CGColorSpace_variant *v = (CGColorSpace_variant *)self;
+        return [v isLinearized] ? false : CGColorSpaceUsesITUR_2100TF([v baseSpace]);
+    }
+    CGNamedSpace *entry = namedEntry(self);
+    return entry != NULL && entry->itur;
+}
+
+bool CGColorSpaceIsWideGamutRGB(CGColorSpaceRef self) {
+    if (self != NULL && [self isKindOfClass:[CGColorSpace_variant class]]) {
+        CGColorSpace_variant *v = (CGColorSpace_variant *)self;
+        if (O2ColorSpaceGetModel(self) != kO2ColorSpaceModelRGB)
+            return false;
+        return [v isExtended] || CGColorSpaceIsWideGamutRGB([v baseSpace]);
+    }
+    CGNamedSpace *entry = namedEntry(self);
+    return entry != NULL && entry->wide;
+}
+
+CGColorSpaceRef CGColorSpaceCreateCalibratedGray(const CGFloat whitePoint[3], const CGFloat blackPoint[3], CGFloat gamma) {
+    (void)whitePoint; (void)blackPoint; (void)gamma;
+    return [[CGColorSpace_extra alloc] initWithModel:kO2ColorSpaceModelMonochrome];
+}
+
+CGColorSpaceRef CGColorSpaceCreateCalibratedRGB(const CGFloat whitePoint[3], const CGFloat blackPoint[3], const CGFloat gamma[3], const CGFloat matrix[9]) {
+    (void)whitePoint; (void)blackPoint; (void)gamma; (void)matrix;
+    return [[CGColorSpace_extra alloc] initWithModel:kO2ColorSpaceModelRGB];
+}
+
+CGColorSpaceRef CGColorSpaceCreateLab(const CGFloat whitePoint[3], const CGFloat blackPoint[3], const CGFloat range[4]) {
+    (void)whitePoint; (void)blackPoint; (void)range;
+    return [[CGColorSpace_extra alloc] initWithModel:kO2ColorSpaceModelLab];
+}
+
+static CGColorSpaceRef namedFromCString(const char *name) {
+    if (name == NULL)
+        return NULL;
+    CFStringRef string = CFStringCreateWithCString(NULL, name, kCFStringEncodingUTF8);
+    CGColorSpaceRef space = string != NULL ? CGColorSpaceCreateWithName(string) : NULL;
+    if (string != NULL)
+        CFRelease(string);
+    return space;
+}
+
+CGColorSpaceRef CGColorSpaceCreateExtended(CGColorSpaceRef space) {
+    return variantCreate(space, true, false);
+}
+
+CGColorSpaceRef CGColorSpaceCreateExtendedLinearized(CGColorSpaceRef space) {
+    return variantCreate(space, true, true);
+}
+
+CGColorSpaceRef CGColorSpaceCreateLinearized(CGColorSpaceRef space) {
+    return variantCreate(space, false, true);
+}
+
+CGColorSpaceRef CGColorSpaceCreateCopyWithStandardRange(CGColorSpaceRef space) {
+    if (space == NULL)
+        return NULL;
+    if ([space isKindOfClass:[CGColorSpace_variant class]]) {
+        CGColorSpaceRef named = namedFromCString([(CGColorSpace_variant *)space standardNameCString]);
+        return named != NULL ? named : (CGColorSpaceRef)O2ColorSpaceRetain(space);
+    }
+    const CGFamily *f = familyFor(space);
+    if (f != NULL) {
+        int role = familyRole(f, spaceNameCString(space));
+        if (role == 2 || role == 3) {
+            CGColorSpaceRef named = namedFromCString(f->base);
+            if (named != NULL)
+                return named;
+        }
+    }
+    return (CGColorSpaceRef)O2ColorSpaceRetain(space);
 }

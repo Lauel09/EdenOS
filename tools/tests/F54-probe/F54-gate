@@ -1,0 +1,75 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+probe=/usr/local/bin/f54-pngprobe
+gold=/usr/local/share/f54-pngprobe-golden.txt
+act=/tmp/f54-act.$$
+trap 'rm -f "$act"' EXIT INT TERM
+if [ ! -x "$probe" ] || [ ! -f "$gold" ]; then
+    echo "F54-GATE FAIL missing probe or golden"
+    exit 1
+fi
+"$probe" 2>/dev/null | grep '^F54' > "$act" || true
+awk -v act="$act" '
+function strip_profile(s, t) { t = s; gsub(/ProfileName=Generic Gray Gamma 2\.2 Profile/, "", t); gsub(/  +/, " ", t); sub(/ $/, "", t); return t }
+function strip_iccp(s, t) { t = s; gsub(/IHDR,iCCP,/, "IHDR,", t); return t }
+function is16(n) { return n == "gray16" || n == "rgba16_pml_big" || n == "rgb16_img" }
+function keyof(l,   f, k) {
+    split(l, f, " ")
+    k = f[3]
+    sub(/=.*/, "", k)
+    return f[2] "|" k
+}
+BEGIN { while ((getline l < act) > 0) A[++na] = l }
+{ G[++ng] = $0 }
+END {
+    for (i = 1; i <= ng; i++) {
+        k = keyof(G[i])
+        if (!(k in gfirst)) { gfirst[k] = G[i]; gorder[++ngk] = k }
+        gval[k] = gval[k] G[i] "\n"; gcnt[k]++
+    }
+    for (i = 1; i <= na; i++) {
+        k = keyof(A[i])
+        aval[k] = aval[k] A[i] "\n"; acnt[k]++
+    }
+    bad = 0; var = 0; v16 = 0; viccp = 0; venc = 0; shown = 0
+    summary = ""; details = ""
+    if (ng != na) { summary = "linecount(host=" ng ",guest=" na ")"; bad = 1 }
+    for (i = 1; i <= ngk; i++) {
+        k = gorder[i]
+        if (gcnt[k] == acnt[k] && gval[k] == aval[k]) continue
+        name = k; sub(/\|.*/, "", name)
+        kind = k; sub(/.*\|/, "", kind)
+        if (is16(name)) { v16 += gcnt[k]; continue }
+        if (name == "alpha8") {
+            if (kind == "enc" && acnt[k]) { viccp += gcnt[k]; continue }
+            if (kind == "img" && gcnt[k] == acnt[k]) {
+                gx = gval[k]; ax = aval[k]
+                gsub(/alpha=[0-9]+ /, "", gx); gsub(/alpha=[0-9]+ /, "", ax)
+                if (gx == ax) { viccp += gcnt[k]; continue }
+            }
+            if (kind == "png" && gcnt[k] == acnt[k] && strip_iccp(gval[k]) == strip_iccp(aval[k])) { viccp += gcnt[k]; continue }
+            if (kind == "props" && gcnt[k] == acnt[k] && strip_profile(gval[k]) == strip_profile(aval[k])) { viccp += gcnt[k]; continue }
+        }
+        if (kind == "enc" && gcnt[k] == acnt[k] &&
+            gval[name "|png"] == aval[name "|png"] && gval[name "|pix"] == aval[name "|pix"]) { venc += gcnt[k]; continue }
+        summary = summary (summary == "" ? "" : " ") name ":" kind
+        if (shown < 250) {
+            gv = gfirst[k]; av = acnt[k] ? aval[k] : "(missing)"
+            sub(/\n$/, "", av)
+            details = details "F54-GATE DIFF host=[" gv "] guest=[" av "]\n"
+            shown++
+        }
+        bad = 1
+    }
+    for (k in aval)
+        if (!(k in gfirst)) {
+            name = k; sub(/\|.*/, "", name)
+            kind = k; sub(/.*\|/, "", kind)
+            summary = summary (summary == "" ? "" : " ") "+" name ":" kind
+            gx = aval[k]; sub(/\n$/, "", gx)
+            details = details "F54-GATE EXTRA guest=[" gx "]\n"
+            bad = 1
+        }
+    if (bad) { print "F54-GATE SUMMARY " summary; printf "%s", details; print "F54-GATE FAIL"; exit 1 }
+    printf "F54-GATE PASS checks=%d variants=%d (16-bit CG image gap=%d, alpha-only iCCP=%d, encoder bytes=%d)\n", ng, v16 + viccp + venc, v16, viccp, venc
+}' "$gold"

@@ -1,0 +1,206 @@
+F54 BEGIN
+F54 rgba8_pml_big img ctx=ok w=13 h=7 bpc=8 bpp=32 alpha=1 order=16384 model=1 rawlen=364 rawsha=bd5b11f25e596d44278801f1b3618d09a87962b05fa9808f21b7aa9dcee1777b
+F54 rgba8_pml_big enc fin=1 len=295 sha=95e3079a9407906d5faa697a0e64eadfdc473cae46d15a5ccaa4e926ff08a836
+F54 rgba8_pml_big png depth=8 ctype=6 chunks=IHDR,sRGB,eXIf,IDAT,IEND
+F54 rgba8_pml_big props ColorModel=RGB Depth=8 HasAlpha=1 PixelHeight=7 PixelWidth=13 ProfileName=sRGB IEC61966-2.1 {Exif}=PixelXDimension=13 PixelYDimension=7 {PNG}=Chromaticities=[0.3127,0.329,0.64,0.33,0.3,0.6,0.15,0.06] Gamma=0.45455 InterlaceType=0 sRGBIntent=0
+F54 rgba8_pml_big geom w=13 h=7 bpc=8 bpp=32 alpha=3 order=0 model=1
+F54 rgba8_pml_big pix sha=bd5b11f25e596d44278801f1b3618d09a87962b05fa9808f21b7aa9dcee1777b ssim=1.000000 same=1 srcpx=e61a0dff0de64dffe61a0dffe61a0dff80808080808080808080808080808080 decpx=e61a0dff0de64dffe61a0dffe61a0dff80808080808080808080808080808080
+F54 rgba8_pml_big rc=0
+F54 rgba8_pml_big err0=-
+F54 rgba8_pml_big err1=-
+F54 rgba8_pmf_big img ctx=ok w=13 h=7 bpc=8 bpp=32 alpha=2 order=16384 model=1 rawlen=364 rawsha=ce212fbc7b2f9bdb00f0b492c25adb1cf004f891bf0ed8388528155fba104469
+F54 rgba8_pmf_big enc fin=1 len=295 sha=95e3079a9407906d5faa697a0e64eadfdc473cae46d15a5ccaa4e926ff08a836
+F54 rgba8_pmf_big png depth=8 ctype=6 chunks=IHDR,sRGB,eXIf,IDAT,IEND
+F54 rgba8_pmf_big props ColorModel=RGB Depth=8 HasAlpha=1 PixelHeight=7 PixelWidth=13 ProfileName=sRGB IEC61966-2.1 {Exif}=PixelXDimension=13 PixelYDimension=7 {PNG}=Chromaticities=[0.3127,0.329,0.64,0.33,0.3,0.6,0.15,0.06] Gamma=0.45455 InterlaceType=0 sRGBIntent=0
+F54 rgba8_pmf_big geom w=13 h=7 bpc=8 bpp=32 alpha=3 order=0 model=1
+F54 rgba8_pmf_big pix sha=bd5b11f25e596d44278801f1b3618d09a87962b05fa9808f21b7aa9dcee1777b ssim=1.000000 same=1 srcpx=e61a0dff0de64dffe61a0dffe61a0dff80808080808080808080808080808080 decpx=e61a0dff0de64dffe61a0dffe61a0dff80808080808080808080808080808080
+F54 rgba8_pmf_big rc=0
+F54 rgba8_pmf_big err0=-
+F54 rgba8_pmf_big err1=-
+F54 rgba8_nsl_big img ctx=ok w=13 h=7 bpc=8 bpp=32 alpha=5 order=16384 model=1 rawlen=364 rawsha=1c17fcb748c45a49f50049cea846abad4668b96bd5ac9a8d22f4bb2bbfc0261d
+F54 rgba8_nsl_big enc fin=1 len=253 sha=71deef7f3f7d583fe281ba566165be457b97a960bc805dda0f2331666fe6b16c
+F54 rgba8_nsl_big png depth=8 ctype=2 chunks=IHDR,sRGB,eXIf,IDAT,IEND
+F54 rgba8_nsl_big props ColorModel=RGB Depth=8 PixelHeight=7 PixelWidth=13 ProfileName=sRGB IEC61966-2.1 {Exif}=PixelXDimension=13 PixelYDimension=7 {PNG}=Chromaticities=[0.3127,0.329,0.64,0.33,0.3,0.6,0.15,0.06] Gamma=0.45455 InterlaceType=0 sRGBIntent=0
+F54 rgba8_nsl_big geom w=13 h=7 bpc=8 bpp=32 alpha=5 order=0 model=1
+F54 rgba8_nsl_big pix sha=1c17fcb748c45a49f50049cea846abad4668b96bd5ac9a8d22f4bb2bbfc0261d ssim=1.000000 same=1 srcpx=e61a0dff0de64dffe61a0dffe61a0dffe61a0dffe61a0dffe61a0dff3366ccff decpx=e61a0dff0de64dffe61a0dffe61a0dffe61a0dffe61a0dffe61a0dff3366ccff
+F54 rgba8_nsl_big rc=0
+F54 rgba8_nsl_big err0=-
+F54 rgba8_nsl_big err1=-
+F54 rgba8_nsf_big img ctx=ok w=13 h=7 bpc=8 bpp=32 alpha=6 order=16384 model=1 rawlen=364 rawsha=bd2454044b74233e8a746ccdcea1131b88895bb5e335cc17e506355fe21cf928
+F54 rgba8_nsf_big enc fin=1 len=253 sha=71deef7f3f7d583fe281ba566165be457b97a960bc805dda0f2331666fe6b16c
+F54 rgba8_nsf_big png depth=8 ctype=2 chunks=IHDR,sRGB,eXIf,IDAT,IEND
+F54 rgba8_nsf_big props ColorModel=RGB Depth=8 PixelHeight=7 PixelWidth=13 ProfileName=sRGB IEC61966-2.1 {Exif}=PixelXDimension=13 PixelYDimension=7 {PNG}=Chromaticities=[0.3127,0.329,0.64,0.33,0.3,0.6,0.15,0.06] Gamma=0.45455 InterlaceType=0 sRGBIntent=0
+F54 rgba8_nsf_big geom w=13 h=7 bpc=8 bpp=32 alpha=5 order=0 model=1
+F54 rgba8_nsf_big pix sha=1c17fcb748c45a49f50049cea846abad4668b96bd5ac9a8d22f4bb2bbfc0261d ssim=1.000000 same=1 srcpx=e61a0dff0de64dffe61a0dffe61a0dffe61a0dffe61a0dffe61a0dff3366ccff decpx=e61a0dff0de64dffe61a0dffe61a0dffe61a0dffe61a0dffe61a0dff3366ccff
+F54 rgba8_nsf_big rc=0
+F54 rgba8_nsf_big err0=-
+F54 rgba8_nsf_big err1=-
+F54 bgra8_pmf_little img ctx=ok w=13 h=7 bpc=8 bpp=32 alpha=2 order=8192 model=1 rawlen=364 rawsha=246a6c626419fdc32dc488710a19387c17e9de38a6e5b746286e5247f3236320
+F54 bgra8_pmf_little enc fin=1 len=295 sha=95e3079a9407906d5faa697a0e64eadfdc473cae46d15a5ccaa4e926ff08a836
+F54 bgra8_pmf_little png depth=8 ctype=6 chunks=IHDR,sRGB,eXIf,IDAT,IEND
+F54 bgra8_pmf_little props ColorModel=RGB Depth=8 HasAlpha=1 PixelHeight=7 PixelWidth=13 ProfileName=sRGB IEC61966-2.1 {Exif}=PixelXDimension=13 PixelYDimension=7 {PNG}=Chromaticities=[0.3127,0.329,0.64,0.33,0.3,0.6,0.15,0.06] Gamma=0.45455 InterlaceType=0 sRGBIntent=0
+F54 bgra8_pmf_little geom w=13 h=7 bpc=8 bpp=32 alpha=3 order=0 model=1
+F54 bgra8_pmf_little pix sha=bd5b11f25e596d44278801f1b3618d09a87962b05fa9808f21b7aa9dcee1777b ssim=1.000000 same=1 srcpx=e61a0dff0de64dffe61a0dffe61a0dff80808080808080808080808080808080 decpx=e61a0dff0de64dffe61a0dffe61a0dff80808080808080808080808080808080
+F54 bgra8_pmf_little rc=0
+F54 bgra8_pmf_little err0=-
+F54 bgra8_pmf_little err1=-
+F54 rgba8_pml_def img ctx=ok w=13 h=7 bpc=8 bpp=32 alpha=1 order=0 model=1 rawlen=364 rawsha=bd5b11f25e596d44278801f1b3618d09a87962b05fa9808f21b7aa9dcee1777b
+F54 rgba8_pml_def enc fin=1 len=295 sha=95e3079a9407906d5faa697a0e64eadfdc473cae46d15a5ccaa4e926ff08a836
+F54 rgba8_pml_def png depth=8 ctype=6 chunks=IHDR,sRGB,eXIf,IDAT,IEND
+F54 rgba8_pml_def props ColorModel=RGB Depth=8 HasAlpha=1 PixelHeight=7 PixelWidth=13 ProfileName=sRGB IEC61966-2.1 {Exif}=PixelXDimension=13 PixelYDimension=7 {PNG}=Chromaticities=[0.3127,0.329,0.64,0.33,0.3,0.6,0.15,0.06] Gamma=0.45455 InterlaceType=0 sRGBIntent=0
+F54 rgba8_pml_def geom w=13 h=7 bpc=8 bpp=32 alpha=3 order=0 model=1
+F54 rgba8_pml_def pix sha=bd5b11f25e596d44278801f1b3618d09a87962b05fa9808f21b7aa9dcee1777b ssim=1.000000 same=1 srcpx=e61a0dff0de64dffe61a0dffe61a0dff80808080808080808080808080808080 decpx=e61a0dff0de64dffe61a0dffe61a0dff80808080808080808080808080808080
+F54 rgba8_pml_def rc=0
+F54 rgba8_pml_def err0=-
+F54 rgba8_pml_def err1=-
+F54 srgb8_pml_big img ctx=ok w=13 h=7 bpc=8 bpp=32 alpha=1 order=16384 model=1 rawlen=364 rawsha=bd5b11f25e596d44278801f1b3618d09a87962b05fa9808f21b7aa9dcee1777b
+F54 srgb8_pml_big enc fin=1 len=307 sha=ee0df82cd713b29bd32906de70fa09fe77c14a240cf4dc72c0807d56e9164b7f
+F54 srgb8_pml_big png depth=8 ctype=6 chunks=IHDR,sRGB,eXIf,IDAT,IEND
+F54 srgb8_pml_big props ColorModel=RGB Depth=8 HasAlpha=1 PixelHeight=7 PixelWidth=13 ProfileName=sRGB IEC61966-2.1 {Exif}=ColorSpace=1 PixelXDimension=13 PixelYDimension=7 {PNG}=Chromaticities=[0.3127,0.329,0.64,0.33,0.3,0.6,0.15,0.06] Gamma=0.45455 InterlaceType=0 sRGBIntent=0
+F54 srgb8_pml_big geom w=13 h=7 bpc=8 bpp=32 alpha=3 order=0 model=1
+F54 srgb8_pml_big pix sha=bd5b11f25e596d44278801f1b3618d09a87962b05fa9808f21b7aa9dcee1777b ssim=1.000000 same=1 srcpx=e61a0dff0de64dffe61a0dffe61a0dff80808080808080808080808080808080 decpx=e61a0dff0de64dffe61a0dffe61a0dff80808080808080808080808080808080
+F54 srgb8_pml_big rc=0
+F54 srgb8_pml_big err0=-
+F54 srgb8_pml_big err1=-
+F54 gray8 img ctx=ok w=13 h=7 bpc=8 bpp=8 alpha=0 order=0 model=0 rawlen=91 rawsha=e0e10ffd3b5768db18829286376e370225fddd5bcc01f52a20bd43da6c624e4c
+F54 gray8 enc fin=1 len=191 sha=5ce00785f2ccefa321b9ef431d370d11b9f9152fab5fe5e160939705b8c71387
+F54 gray8 png depth=8 ctype=0 chunks=IHDR,eXIf,IDAT,IEND
+F54 gray8 props ColorModel=Gray Depth=8 PixelHeight=7 PixelWidth=13 {Exif}=PixelXDimension=13 PixelYDimension=7 {PNG}=InterlaceType=0
+F54 gray8 geom w=13 h=7 bpc=8 bpp=8 alpha=0 order=0 model=0
+F54 gray8 pix sha=cf2dc4c060c9a45364d372550c77dbd2d728760aa71a052dc6f61ea6d82ef2dd ssim=1.000000 same=1 srcpx=404040ff0d0d0dff404040ff404040ff404040ff404040ff404040ffccccccff decpx=404040ff0d0d0dff404040ff404040ff404040ff404040ff404040ffccccccff
+F54 gray8 rc=0
+F54 gray8 err0=-
+F54 gray8 err1=-
+F54 alpha8 img ctx=ok w=13 h=7 bpc=8 bpp=8 alpha=0 order=0 model=-1 rawlen=91 rawsha=c0d28a7f085c96efc9c1940f2719efb7b1245b903e6db69be81044549045604a
+F54 alpha8 enc fin=1 len=3508 sha=34b3aa4a3f235f16dd255fb2e7bd3dc70f4ecbada949d7ebfafa9a3f975f23da
+F54 alpha8 png depth=8 ctype=4 chunks=IHDR,iCCP,eXIf,IDAT,IEND
+F54 alpha8 props ColorModel=Gray Depth=8 HasAlpha=1 PixelHeight=7 PixelWidth=13 ProfileName=Generic Gray Gamma 2.2 Profile {Exif}=PixelXDimension=13 PixelYDimension=7 {PNG}=InterlaceType=0
+F54 alpha8 geom w=13 h=7 bpc=8 bpp=16 alpha=3 order=0 model=0
+F54 alpha8 pix sha=54a27fceb7cbc36a6685a5edbcddade5745061e3caeeebea6a55e7b878841666 ssim=1.000000 same=1 srcpx=0000006000000060000000600000006000000060000000600000006b0000007c decpx=0000006000000060000000600000006000000060000000600000006b0000007c
+F54 alpha8 rc=0
+F54 alpha8 err0=-
+F54 alpha8 err1=-
+F54 gray16 img ctx=ok w=13 h=7 bpc=16 bpp=16 alpha=0 order=0 model=0 rawlen=182 rawsha=9b12e72434d9044a15a5816ba92b14e9c161e5980463d5e13f9ccf8049ab69df
+F54 gray16 enc fin=1 len=208 sha=c9bb1dee9eb6d3db856dc01cb7c531de86f61e88bcf51ec3f2b65e3960dc07b2
+F54 gray16 png depth=16 ctype=0 chunks=IHDR,eXIf,IDAT,IEND
+F54 gray16 props ColorModel=Gray Depth=16 PixelHeight=7 PixelWidth=13 {Exif}=PixelXDimension=13 PixelYDimension=7 {PNG}=InterlaceType=0
+F54 gray16 geom w=13 h=7 bpc=16 bpp=16 alpha=0 order=4096 model=0
+F54 gray16 pix sha=cf2dc4c060c9a45364d372550c77dbd2d728760aa71a052dc6f61ea6d82ef2dd ssim=1.000000 same=1 srcpx=404040ff0d0d0dff404040ff404040ff404040ff404040ff404040ffccccccff decpx=404040ff0d0d0dff404040ff404040ff404040ff404040ff404040ffccccccff
+F54 gray16 rc=0
+F54 gray16 err0=-
+F54 gray16 err1=-
+F54 rgba16_pml_big img ctx=ok w=13 h=7 bpc=16 bpp=64 alpha=1 order=12288 model=1 rawlen=728 rawsha=53bf7ffc13cb02c12804c0cbafffe11dd86d18747cf70c6a8dd4f5ac5d059b31
+F54 rgba16_pml_big enc fin=1 len=331 sha=375edadab5e2faf4651bff6ca32712f7ab8ed3e4eb8e742ccfe2972d8d4435a1
+F54 rgba16_pml_big png depth=16 ctype=6 chunks=IHDR,sRGB,eXIf,IDAT,IEND
+F54 rgba16_pml_big props ColorModel=RGB Depth=16 HasAlpha=1 PixelHeight=7 PixelWidth=13 ProfileName=sRGB IEC61966-2.1 {Exif}=PixelXDimension=13 PixelYDimension=7 {PNG}=Chromaticities=[0.3127,0.329,0.64,0.33,0.3,0.6,0.15,0.06] Gamma=0.45455 InterlaceType=0 sRGBIntent=0
+F54 rgba16_pml_big geom w=13 h=7 bpc=16 bpp=64 alpha=3 order=4096 model=1
+F54 rgba16_pml_big pix sha=1c17fcb748c45a49f50049cea846abad4668b96bd5ac9a8d22f4bb2bbfc0261d ssim=1.000000 same=1 srcpx=e61a0dff0de64dffe61a0dffe61a0dffe61a0dffe61a0dffe61a0dff3366ccff decpx=e61a0dff0de64dffe61a0dffe61a0dffe61a0dffe61a0dffe61a0dff3366ccff
+F54 rgba16_pml_big rc=0
+F54 rgba16_pml_big err0=-
+F54 rgba16_pml_big err1=-
+F54 size_1x1 img ctx=ok w=1 h=1 bpc=8 bpp=32 alpha=1 order=16384 model=1 rawlen=4 rawsha=f225ccc31a8da65427e4fe6ce3d0516a2a38d4e6c4a9bb76fd680daecb8fa49f
+F54 size_1x1 enc fin=1 len=151 sha=8b5ed9c45b3d9186250fe52198b5cadab0d373c97a7c2502e6d9850393f22a13
+F54 size_1x1 png depth=8 ctype=6 chunks=IHDR,sRGB,eXIf,IDAT,IEND
+F54 size_1x1 props ColorModel=RGB Depth=8 HasAlpha=1 PixelHeight=1 PixelWidth=1 ProfileName=sRGB IEC61966-2.1 {Exif}=PixelXDimension=1 PixelYDimension=1 {PNG}=Chromaticities=[0.3127,0.329,0.64,0.33,0.3,0.6,0.15,0.06] Gamma=0.45455 InterlaceType=0 sRGBIntent=0
+F54 size_1x1 geom w=1 h=1 bpc=8 bpp=32 alpha=3 order=0 model=1
+F54 size_1x1 pix sha=f225ccc31a8da65427e4fe6ce3d0516a2a38d4e6c4a9bb76fd680daecb8fa49f ssim=1.000000 same=1 srcpx=0de64dff0de64dff0de64dff0de64dff0de64dff0de64dff0de64dff0de64dff decpx=0de64dff0de64dff0de64dff0de64dff0de64dff0de64dff0de64dff0de64dff
+F54 size_1x1 rc=0
+F54 size_1x1 err0=-
+F54 size_1x1 err1=-
+F54 size_3x2 img ctx=ok w=3 h=2 bpc=8 bpp=32 alpha=1 order=16384 model=1 rawlen=24 rawsha=50264438b3dd82da280b8e92e7055a422fceaa220fa9d8957664b887030e0559
+F54 size_3x2 enc fin=1 len=164 sha=8ecf2758202fbb82e940a885959115fc9b81ec377f3c003f75299d49121f003c
+F54 size_3x2 png depth=8 ctype=6 chunks=IHDR,sRGB,eXIf,IDAT,IEND
+F54 size_3x2 props ColorModel=RGB Depth=8 HasAlpha=1 PixelHeight=2 PixelWidth=3 ProfileName=sRGB IEC61966-2.1 {Exif}=PixelXDimension=3 PixelYDimension=2 {PNG}=Chromaticities=[0.3127,0.329,0.64,0.33,0.3,0.6,0.15,0.06] Gamma=0.45455 InterlaceType=0 sRGBIntent=0
+F54 size_3x2 geom w=3 h=2 bpc=8 bpp=32 alpha=3 order=0 model=1
+F54 size_3x2 pix sha=50264438b3dd82da280b8e92e7055a422fceaa220fa9d8957664b887030e0559 ssim=1.000000 same=1 srcpx=0de64dff808080800de64dff0de64dff0de64dff0de64dff0de64dff0de64dff decpx=0de64dff808080800de64dff0de64dff0de64dff0de64dff0de64dff0de64dff
+F54 size_3x2 rc=0
+F54 size_3x2 err0=-
+F54 size_3x2 err1=-
+F54 size_7x5 img ctx=ok w=7 h=5 bpc=8 bpp=32 alpha=1 order=16384 model=1 rawlen=140 rawsha=947121e92a58cb2a98b6f92b89de003dd59d2d6d5b779b65e6c56be8c0ac94bb
+F54 size_7x5 enc fin=1 len=239 sha=babfecb910aa3a42f9eedb03ca5e02043e8a06eaddd7e800317ff18daabcabf9
+F54 size_7x5 png depth=8 ctype=6 chunks=IHDR,sRGB,eXIf,IDAT,IEND
+F54 size_7x5 props ColorModel=RGB Depth=8 HasAlpha=1 PixelHeight=5 PixelWidth=7 ProfileName=sRGB IEC61966-2.1 {Exif}=PixelXDimension=7 PixelYDimension=5 {PNG}=Chromaticities=[0.3127,0.329,0.64,0.33,0.3,0.6,0.15,0.06] Gamma=0.45455 InterlaceType=0 sRGBIntent=0
+F54 size_7x5 geom w=7 h=5 bpc=8 bpp=32 alpha=3 order=0 model=1
+F54 size_7x5 pix sha=947121e92a58cb2a98b6f92b89de003dd59d2d6d5b779b65e6c56be8c0ac94bb ssim=1.000000 same=1 srcpx=1a8033ff1a8033ff80808080808080800de64dff1a8033ff1a8033ff1a8033ff decpx=1a8033ff1a8033ff80808080808080800de64dff1a8033ff1a8033ff1a8033ff
+F54 size_7x5 rc=0
+F54 size_7x5 err0=-
+F54 size_7x5 err1=-
+F54 size_64x33 img ctx=ok w=64 h=33 bpc=8 bpp=32 alpha=1 order=16384 model=1 rawlen=8448 rawsha=2a0f934dacf7d5e93d7619aa2748014b1087eee6821277d55cce3ae72b400fd3
+F54 size_64x33 enc fin=1 len=601 sha=1f35dda1085fa1c7990b3cc785141f550d2aee33d6abdce147339798999e9b57
+F54 size_64x33 png depth=8 ctype=6 chunks=IHDR,sRGB,eXIf,IDAT,IEND
+F54 size_64x33 props ColorModel=RGB Depth=8 HasAlpha=1 PixelHeight=33 PixelWidth=64 ProfileName=sRGB IEC61966-2.1 {Exif}=PixelXDimension=64 PixelYDimension=33 {PNG}=Chromaticities=[0.3127,0.329,0.64,0.33,0.3,0.6,0.15,0.06] Gamma=0.45455 InterlaceType=0 sRGBIntent=0
+F54 size_64x33 geom w=64 h=33 bpc=8 bpp=32 alpha=3 order=0 model=1
+F54 size_64x33 pix sha=2a0f934dacf7d5e93d7619aa2748014b1087eee6821277d55cce3ae72b400fd3 ssim=1.000000 same=1 srcpx=b38033ffb38033ffb38033ffb38033ffb38033ffb38033ffb38033ffb38033ff decpx=b38033ffb38033ffb38033ffb38033ffb38033ffb38033ffb38033ffb38033ff
+F54 size_64x33 rc=0
+F54 size_64x33 err0=-
+F54 size_64x33 err1=-
+F54 ga8_img img ctx=ok w=13 h=7 bpc=8 bpp=16 alpha=3 order=0 model=0 rawlen=182 rawsha=7587b20aa5cb2526ac79e3df9bee12c7da1bce942bd03be05edf9887dc7bdbd0
+F54 ga8_img enc fin=1 len=172 sha=d048eeeb0606cc707c74dbd290936bdb274ca9a49d8666d1ff6953be4057d81a
+F54 ga8_img png depth=8 ctype=4 chunks=IHDR,eXIf,IDAT,IEND
+F54 ga8_img props ColorModel=Gray Depth=8 HasAlpha=1 PixelHeight=7 PixelWidth=13 {Exif}=PixelXDimension=13 PixelYDimension=7 {PNG}=InterlaceType=0
+F54 ga8_img geom w=13 h=7 bpc=8 bpp=16 alpha=3 order=0 model=0
+F54 ga8_img pix sha=e10a06b2bc023d4c97893e8690671d069bff3788f972011a550cad1be2a9047d ssim=1.000000 same=1 srcpx=0b0b0b211a1a1a402d2d2d5f4444447e5f5f5f9d7f7f7fbca2a2a2dbcacacafa decpx=0b0b0b211a1a1a402d2d2d5f4444447e5f5f5f9d7f7f7fbca2a2a2dbcacacafa
+F54 ga8_img rc=0
+F54 ga8_img err0=-
+F54 ga8_img err1=-
+F54 rgba8_last_img img ctx=ok w=13 h=7 bpc=8 bpp=32 alpha=3 order=0 model=1 rawlen=364 rawsha=a73401d9692f60cd1f588e218f2beb54afbeaf6edaa8a063f429b61cbe9070c8
+F54 rgba8_last_img enc fin=1 len=205 sha=863743610b07d72f710634c3c4a82ccf58843a7d44c1a58ccd33d6fc360d2231
+F54 rgba8_last_img png depth=8 ctype=6 chunks=IHDR,sRGB,eXIf,IDAT,IEND
+F54 rgba8_last_img props ColorModel=RGB Depth=8 HasAlpha=1 PixelHeight=7 PixelWidth=13 ProfileName=sRGB IEC61966-2.1 {Exif}=PixelXDimension=13 PixelYDimension=7 {PNG}=Chromaticities=[0.3127,0.329,0.64,0.33,0.3,0.6,0.15,0.06] Gamma=0.45455 InterlaceType=0 sRGBIntent=0
+F54 rgba8_last_img geom w=13 h=7 bpc=8 bpp=32 alpha=3 order=0 model=1
+F54 rgba8_last_img pix sha=1cd43effd1ba9db0272f0e47f493a227f6ea631ea14edc18bd33a69bc406eede ssim=1.000000 same=1 srcpx=1809214521152a522d23335f3a353d6c4a4a48795a6353866d7e5f93819d6ca0 decpx=1809214521152a522d23335f3a353d6c4a4a48795a6353866d7e5f93819d6ca0
+F54 rgba8_last_img rc=0
+F54 rgba8_last_img err0=-
+F54 rgba8_last_img err1=-
+F54 rgb8_img img ctx=ok w=13 h=7 bpc=8 bpp=24 alpha=0 order=0 model=1 rawlen=273 rawsha=0a6399b0fb8f474325912dccd807857a64028a4d69e21762e7ca36f75ec37cba
+F54 rgb8_img enc fin=1 len=196 sha=fb0f84511092c085269927618cc824ff616a7d2dc38a814764bb93f153b141ac
+F54 rgb8_img png depth=8 ctype=2 chunks=IHDR,sRGB,eXIf,IDAT,IEND
+F54 rgb8_img props ColorModel=RGB Depth=8 PixelHeight=7 PixelWidth=13 ProfileName=sRGB IEC61966-2.1 {Exif}=PixelXDimension=13 PixelYDimension=7 {PNG}=Chromaticities=[0.3127,0.329,0.64,0.33,0.3,0.6,0.15,0.06] Gamma=0.45455 InterlaceType=0 sRGBIntent=0
+F54 rgb8_img geom w=13 h=7 bpc=8 bpp=32 alpha=5 order=0 model=1
+F54 rgb8_img pix sha=e068b3b8aa520b383c0179182569fe135e4f2e97c2f68e12514a70e8e31b9e15 ssim=1.000000 same=1 srcpx=57217bff684082ff795f89ff8a7e90ff9b9d97ffacbc9effbddba5ffcefaacff decpx=57217bff684082ff795f89ff8a7e90ff9b9d97ffacbc9effbddba5ffcefaacff
+F54 rgb8_img rc=0
+F54 rgb8_img err0=-
+F54 rgb8_img err1=-
+F54 rgb16_img img ctx=ok w=13 h=7 bpc=16 bpp=48 alpha=0 order=12288 model=1 rawlen=546 rawsha=a7b995ed25c2cab1baef26bfe9ecf66bc7478bb18c25a55e4256e0618b412bd7
+F54 rgb16_img enc fin=1 len=255 sha=c246631855b7a8e18a7265a66f986a5774fc61f5dae12e188ec5e7f49ab29b65
+F54 rgb16_img png depth=16 ctype=2 chunks=IHDR,sRGB,eXIf,IDAT,IEND
+F54 rgb16_img props ColorModel=RGB Depth=16 PixelHeight=7 PixelWidth=13 ProfileName=sRGB IEC61966-2.1 {Exif}=PixelXDimension=13 PixelYDimension=7 {PNG}=Chromaticities=[0.3127,0.329,0.64,0.33,0.3,0.6,0.15,0.06] Gamma=0.45455 InterlaceType=0 sRGBIntent=0
+F54 rgb16_img geom w=13 h=7 bpc=16 bpp=48 alpha=0 order=4096 model=1
+F54 rgb16_img pix sha=3a4fc780573fc77bfeccc51b84f84197cd2fdd51a0aa732adfab52be47b36ee4 ssim=1.000000 same=1 srcpx=000000ff000001ff000101ff010101ff010101ff010101ff010101ff010101ff decpx=000000ff000001ff000101ff010101ff010101ff010101ff010101ff010101ff
+F54 rgb16_img rc=0
+F54 rgb16_img err0=-
+F54 rgb16_img err1=-
+F54 indexed img ctx=ok w=4 h=3 bpc=8 bpp=8 alpha=0 order=0 model=5 rawlen=12 rawsha=fbaa6b9737f91f3e52ba04466ceb36456511a9244bb61ed25a8fdc27535afbc5
+F54 indexed enc fin=1 len=172 sha=c72b9baf0a2a5d107da8ae5a2176b11be4231c86c96c6351daa1cc91fea47d27
+F54 indexed png depth=8 ctype=3 chunks=IHDR,PLTE,eXIf,IDAT,IEND
+F54 indexed props ColorModel=RGB Depth=8 IsIndexed=1 PixelHeight=3 PixelWidth=4 ProfileName=sRGB IEC61966-2.1 {Exif}=PixelXDimension=4 PixelYDimension=3 {PNG}=InterlaceType=0
+F54 indexed geom w=4 h=3 bpc=8 bpp=8 alpha=0 order=0 model=5
+F54 indexed pix sha=b14dbbb1ca7c1d223f3348759d046a83fad29c91afc87ca99dc8fd62b0fa3538 ssim=1.000000 same=1 srcpx=ffff00ff0000ffff00ff00ffff0000ffff0000ffff0000ffff0000ffff0000ff decpx=ffff00ff0000ffff00ff00ffff0000ffff0000ffff0000ffff0000ffff0000ff
+F54 indexed rc=0
+F54 indexed err0=-
+F54 indexed err1=-
+F54 fixed_rgba w=13 h=7 bpc=8 bpp=32 alpha=3 order=0 model=1 rawlen=364 rawsha=742a6c3e9cd5725a91b8644d7297ad2deb8ebbdda7e728f66127241ed1e6bfc6 cansha=bd5b11f25e596d44278801f1b3618d09a87962b05fa9808f21b7aa9dcee1777b
+F54 fixed_rgba rc=0
+F54 fixed_rgba err0=-
+F54 fixed_rgba err1=-
+F54 fixed_gray w=13 h=7 bpc=8 bpp=8 alpha=0 order=0 model=0 rawlen=91 rawsha=e0e10ffd3b5768db18829286376e370225fddd5bcc01f52a20bd43da6c624e4c cansha=cf2dc4c060c9a45364d372550c77dbd2d728760aa71a052dc6f61ea6d82ef2dd
+F54 fixed_gray rc=0
+F54 fixed_gray err0=-
+F54 fixed_gray err1=-
+F54 fixed_indexed w=4 h=3 bpc=8 bpp=8 alpha=0 order=0 model=5 rawlen=12 rawsha=fbaa6b9737f91f3e52ba04466ceb36456511a9244bb61ed25a8fdc27535afbc5 cansha=b14dbbb1ca7c1d223f3348759d046a83fad29c91afc87ca99dc8fd62b0fa3538
+F54 fixed_indexed rc=0
+F54 fixed_indexed err0=-
+F54 fixed_indexed err1=-
+F54 dpi300 img ctx=ok w=5 h=4 bpc=8 bpp=32 alpha=1 order=16384 model=1 rawlen=80 rawsha=c4ce0d0d4b7dc2f4f3d935c7daaf02362e6b0cbc15f20ec0961a414c339f8cf0
+F54 dpi300 finalize=1
+F54 dpi300 props ColorModel=RGB DPIHeight=300 DPIWidth=300 Depth=8 HasAlpha=1 PixelHeight=4 PixelWidth=5 ProfileName=sRGB IEC61966-2.1 {Exif}=PixelXDimension=5 PixelYDimension=4 {PNG}=Chromaticities=[0.3127,0.329,0.64,0.33,0.3,0.6,0.15,0.06] Gamma=0.45455 InterlaceType=0 XPixelsPerMeter=11811 YPixelsPerMeter=11811 sRGBIntent=0 {TIFF}=ResolutionUnit=2 XResolution=300 YResolution=300
+F54 dpi300 rc=0
+F54 dpi300 err0=-
+F54 dpi300 err1=-
+F54 dpi72 img ctx=ok w=5 h=4 bpc=8 bpp=32 alpha=1 order=16384 model=1 rawlen=80 rawsha=c4ce0d0d4b7dc2f4f3d935c7daaf02362e6b0cbc15f20ec0961a414c339f8cf0
+F54 dpi72 finalize=1
+F54 dpi72 props ColorModel=RGB DPIHeight=72 DPIWidth=72 Depth=8 HasAlpha=1 PixelHeight=4 PixelWidth=5 ProfileName=sRGB IEC61966-2.1 {Exif}=PixelXDimension=5 PixelYDimension=4 {PNG}=Chromaticities=[0.3127,0.329,0.64,0.33,0.3,0.6,0.15,0.06] Gamma=0.45455 InterlaceType=0 XPixelsPerMeter=2835 YPixelsPerMeter=2835 sRGBIntent=0 {TIFF}=ResolutionUnit=2 XResolution=72 YResolution=72
+F54 dpi72 rc=0
+F54 dpi72 err0=-
+F54 dpi72 err1=-
+F54 END cases=25

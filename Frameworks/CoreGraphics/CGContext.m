@@ -8,6 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS",WITHOUT WARRANTY OF ANY KIND,EXPRESS OR IMPLIED
 
 #import <CoreGraphics/CGContext.h>
 #import <Onyx2D/O2Context.h>
+#import <Onyx2D/O2GraphicsState.h>
 #import <Onyx2D/O2Color.h>
 #import <Onyx2D/O2ColorSpace.h>
 #import <Onyx2D/O2MutablePath.h>
@@ -287,6 +288,10 @@ void CGContextSetCMYKFillColor(CGContextRef context,CGFloat c,CGFloat m,CGFloat 
 }
 
 void CGContextSetAlpha(CGContextRef context,CGFloat alpha) {
+   if(alpha<0)
+    alpha=0;
+   else if(alpha>1)
+    alpha=1;
    O2ContextSetAlpha(context,alpha);
 }
 
@@ -337,18 +342,26 @@ void CGContextSetShouldSmoothFonts(CGContextRef context,bool yesOrNo) {
 }
 
 void CGContextSetLineWidth(CGContextRef context,CGFloat width) {
+   if(width<0)
+    return;
    O2ContextSetLineWidth(context,width);
 }
 
 void CGContextSetLineCap(CGContextRef context,CGLineCap lineCap) {
+   if(lineCap<kCGLineCapButt || lineCap>kCGLineCapSquare)
+    lineCap=kCGLineCapButt;
    O2ContextSetLineCap(context,lineCap);
 }
 
 void CGContextSetLineJoin(CGContextRef context,CGLineJoin lineJoin) {
+   if(lineJoin<kCGLineJoinMiter || lineJoin>kCGLineJoinBevel)
+    lineJoin=kCGLineJoinMiter;
    O2ContextSetLineJoin(context,lineJoin);
 }
 
 void CGContextSetMiterLimit(CGContextRef context,CGFloat miterLimit) {
+   if(miterLimit<1)
+    miterLimit=1;
    O2ContextSetMiterLimit(context,miterLimit);
 }
 
@@ -360,15 +373,39 @@ void CGContextSetLineDash(CGContextRef context,CGFloat phase,const CGFloat *leng
    free(f);
 }
 
+/* CG and O2 order the last two intents differently (CG: perceptual,
+   saturation; O2: saturation, perceptual), so both directions map. */
+static O2ColorRenderingIntent O2FromCGRenderingIntent(CGColorRenderingIntent intent) {
+   switch (intent) {
+    case kCGRenderingIntentPerceptual: return kO2RenderingIntentPerceptual;
+    case kCGRenderingIntentSaturation: return kO2RenderingIntentSaturation;
+    default: return (O2ColorRenderingIntent)intent;
+   }
+}
+
+static CGColorRenderingIntent CGFromO2RenderingIntent(O2ColorRenderingIntent intent) {
+   switch (intent) {
+    case kO2RenderingIntentPerceptual: return kCGRenderingIntentPerceptual;
+    case kO2RenderingIntentSaturation: return kCGRenderingIntentSaturation;
+    default: return (CGColorRenderingIntent)intent;
+   }
+}
+
 void CGContextSetRenderingIntent(CGContextRef context,CGColorRenderingIntent renderingIntent) {
-   O2ContextSetRenderingIntent(context,renderingIntent);
+   if(renderingIntent<kCGRenderingIntentDefault || renderingIntent>kCGRenderingIntentSaturation)
+    return;
+   O2ContextSetRenderingIntent(context,O2FromCGRenderingIntent(renderingIntent));
 }
 
 void CGContextSetBlendMode(CGContextRef context,CGBlendMode blendMode) {
+   if(blendMode<kCGBlendModeNormal || blendMode>kCGBlendModePlusLighter)
+    return;
    O2ContextSetBlendMode(context,blendMode);
 }
 
 void CGContextSetFlatness(CGContextRef context,CGFloat flatness) {
+   if(flatness<0)
+    return;
    O2ContextSetFlatness(context,flatness);
 }
 
@@ -504,4 +541,160 @@ void CGContextCopyBits(CGContextRef context,CGRect rect,CGPoint point,int gState
 
 CFDataRef CGContextCaptureBitmap(CGContextRef context,CGRect rect) {
    return (CFDataRef)O2ContextCaptureBitmap(context,rect);
+}
+
+/* Host-measured state getters: the values live in the current O2 graphics
+   state (except allows-antialiasing, which is context level and is not
+   saved/restored, matching the host). */
+static O2GState *Z2CurrentState(CGContextRef context) {
+    return context != NULL ? O2ContextCurrentGState(context) : NULL;
+}
+
+CGFloat CGContextGetLineWidth(CGContextRef context) {
+    O2GState *state = Z2CurrentState(context);
+    return state != NULL ? state->_lineWidth : 0;
+}
+
+CGLineCap CGContextGetLineCap(CGContextRef context) {
+    O2GState *state = Z2CurrentState(context);
+    return state != NULL ? (CGLineCap)state->_lineCap : kCGLineCapButt;
+}
+
+CGLineJoin CGContextGetLineJoin(CGContextRef context) {
+    O2GState *state = Z2CurrentState(context);
+    return state != NULL ? (CGLineJoin)state->_lineJoin : kCGLineJoinMiter;
+}
+
+CGFloat CGContextGetMiterLimit(CGContextRef context) {
+    O2GState *state = Z2CurrentState(context);
+    return state != NULL ? state->_miterLimit : 0;
+}
+
+CGFloat CGContextGetAlpha(CGContextRef context) {
+    O2GState *state = Z2CurrentState(context);
+    return state != NULL ? state->_alpha : 0;
+}
+
+CGBlendMode CGContextGetBlendMode(CGContextRef context) {
+    O2GState *state = Z2CurrentState(context);
+    return state != NULL ? (CGBlendMode)state->_blendMode : kCGBlendModeNormal;
+}
+
+CGFloat CGContextGetFlatness(CGContextRef context) {
+    O2GState *state = Z2CurrentState(context);
+    return state != NULL ? state->_flatness : 0;
+}
+
+bool CGContextGetShouldAntialias(CGContextRef context) {
+    O2GState *state = Z2CurrentState(context);
+    return state != NULL ? state->_shouldAntialias : false;
+}
+
+bool CGContextGetAllowsAntialiasing(CGContextRef context) {
+    return O2ContextAllowsAntialiasing(context) ? true : false;
+}
+
+CGColorRenderingIntent CGContextGetRenderingIntent(CGContextRef context) {
+    O2GState *state = Z2CurrentState(context);
+    return state != NULL ? CGFromO2RenderingIntent(state->_renderingIntent) : kCGRenderingIntentDefault;
+}
+
+CGFloat CGContextGetCharacterSpacing(CGContextRef context) {
+    O2GState *state = Z2CurrentState(context);
+    return state != NULL ? state->_characterSpacing : 0;
+}
+
+CGTextDrawingMode CGContextGetTextDrawingMode(CGContextRef context) {
+    O2GState *state = Z2CurrentState(context);
+    return state != NULL ? (CGTextDrawingMode)state->_textDrawingMode : kCGTextFill;
+}
+
+CGFontRef CGContextGetFont(CGContextRef context) {
+    O2GState *state = Z2CurrentState(context);
+    return state != NULL ? (CGFontRef)state->_font : NULL;
+}
+
+CGFloat CGContextGetFontSize(CGContextRef context) {
+    O2GState *state = Z2CurrentState(context);
+    return state != NULL ? state->_pointSize : 0;
+}
+
+bool CGContextGetShouldSmoothFonts(CGContextRef context) {
+    O2GState *state = Z2CurrentState(context);
+    return state != NULL ? state->_shouldSmoothFonts : false;
+}
+
+void CGContextSetAllowsFontSmoothing(CGContextRef context, bool yesOrNo) {
+    O2ContextSetAllowsFontSmoothing(context, yesOrNo);
+}
+
+bool CGContextGetAllowsFontSmoothing(CGContextRef context) {
+    return O2ContextAllowsFontSmoothing(context) ? true : false;
+}
+
+void CGContextSetAllowsFontSubpixelPositioning(CGContextRef context, bool yesOrNo) {
+    O2ContextSetAllowsFontSubpixelPositioning(context, yesOrNo);
+}
+
+bool CGContextGetAllowsFontSubpixelPositioning(CGContextRef context) {
+    return O2ContextAllowsFontSubpixelPositioning(context) ? true : false;
+}
+
+void CGContextSetAllowsFontSubpixelQuantization(CGContextRef context, bool yesOrNo) {
+    O2ContextSetAllowsFontSubpixelQuantization(context, yesOrNo);
+}
+
+bool CGContextGetAllowsFontSubpixelQuantization(CGContextRef context) {
+    return O2ContextAllowsFontSubpixelQuantization(context) ? true : false;
+}
+
+void CGContextSetShouldSubpixelPositionFonts(CGContextRef context, bool yesOrNo) {
+    O2GState *state = Z2CurrentState(context);
+    if (state != NULL) state->_shouldSubpixelPositionFonts = yesOrNo;
+}
+
+bool CGContextGetShouldSubpixelPositionFonts(CGContextRef context) {
+    O2GState *state = Z2CurrentState(context);
+    return state != NULL ? state->_shouldSubpixelPositionFonts : false;
+}
+
+void CGContextSetShouldSubpixelQuantizeFonts(CGContextRef context, bool yesOrNo) {
+    O2GState *state = Z2CurrentState(context);
+    if (state != NULL) state->_shouldSubpixelQuantizeFonts = yesOrNo;
+}
+
+bool CGContextGetShouldSubpixelQuantizeFonts(CGContextRef context) {
+    O2GState *state = Z2CurrentState(context);
+    return state != NULL ? state->_shouldSubpixelQuantizeFonts : false;
+}
+
+/* Host-measured: a bitmap context reports headroom 1 and rejects a set
+   (returns false, value unchanged).  No ravyn context is EDR capable. */
+float CGContextGetEDRTargetHeadroom(CGContextRef context) {
+    return 1.0f;
+}
+
+bool CGContextSetEDRTargetHeadroom(CGContextRef context, float headroom) {
+    return false;
+}
+
+void CGContextSynchronizeAttributes(CGContextRef context) {
+    if (context != NULL)
+        O2ContextSynchronize(context);
+}
+
+/* Host-measured: the image is scaled to rect's size, then tiles the whole
+   clip with the grid anchored at rect's origin; rect does not clip. */
+void CGContextDrawTiledImage(CGContextRef context, CGRect rect, CGImageRef image) {
+    if (context == NULL || image == NULL)
+        return;
+    CGFloat width = rect.size.width, height = rect.size.height;
+    if (width <= 0 || height <= 0)
+        return;
+    CGRect clip = CGContextGetClipBoundingBox(context);
+    CGFloat startX = rect.origin.x + floor((clip.origin.x - rect.origin.x) / width) * width;
+    CGFloat startY = rect.origin.y + floor((clip.origin.y - rect.origin.y) / height) * height;
+    for (CGFloat y = startY; y < CGRectGetMaxY(clip); y += height)
+        for (CGFloat x = startX; x < CGRectGetMaxX(clip); x += width)
+            CGContextDrawImage(context, CGRectMake(x, y, width, height), image);
 }

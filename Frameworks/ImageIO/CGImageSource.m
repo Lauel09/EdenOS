@@ -10,7 +10,15 @@
 #import <CoreGraphics/CGImage.h>
 #import <CoreGraphics/CGColorSpace.h>
 #import <CoreGraphics/CGDataProvider.h>
-#import <Foundation/Foundation.h>
+#import <Foundation/NSObject.h>
+#import <Foundation/NSString.h>
+#import <Foundation/NSData.h>
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSMutableDictionary.h>
+#import <Foundation/NSArray.h>
+#import <Foundation/NSMutableArray.h>
+#import <Foundation/NSNumber.h>
+#import <Foundation/NSObjCRuntime.h>
 #import <Onyx2D/O2ImageSource.h>
 #import <Onyx2D/O2ColorSpace.h>
 #include <string.h>
@@ -506,9 +514,35 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
         CFDataRef raw = prov ? CGDataProviderCopyData(prov) : NULL;
         if (!raw) return img;
         const unsigned char *rgba = CFDataGetBytePtr(raw);
-        BOOL haveRGBA = (CFDataGetLength(raw) >= (CFIndex)(w * h * 4));
+        CFIndex rawlen = CFDataGetLength(raw);
+        BOOL haveRGBA = (info.depth == 8 && rawlen >= (CFIndex)(w * h * 4));
+        BOOL haveRGBA16 = (info.depth == 16 && rawlen >= (CFIndex)(w * h * 8) && CGImageGetBitsPerComponent(img) == 16);
         CGImageRef result = img;
-        if (info.ctype == 2 && haveRGBA) {
+        if (haveRGBA16 && (info.ctype == 0 || info.ctype == 2 || info.ctype == 4)) {
+            CGBitmapInfo order = (CGBitmapInfo)kCGBitmapByteOrder16Host;
+            if (info.ctype == 0) {
+                CFMutableDataRef gray = CFDataCreateMutable(NULL, w * h * 2);
+                for (size_t i = 0; i < w * h; i++) CFDataAppendBytes(gray, rgba + i * 8, 2);
+                CGColorSpaceRef cs = CGColorSpaceCreateDeviceGray();
+                result = recreate_image(img, 16, 16, w * 2, cs, (CGBitmapInfo)(kCGImageAlphaNone | order), gray);
+                CGColorSpaceRelease(cs); CFRelease(gray);
+            } else if (info.ctype == 2) {
+                CFMutableDataRef rgb = CFDataCreateMutable(NULL, w * h * 6);
+                for (size_t i = 0; i < w * h; i++) CFDataAppendBytes(rgb, rgba + i * 8, 6);
+                CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+                result = recreate_image(img, 16, 48, w * 6, cs, (CGBitmapInfo)(kCGImageAlphaNone | order), rgb);
+                CGColorSpaceRelease(cs); CFRelease(rgb);
+            } else {
+                CFMutableDataRef ga = CFDataCreateMutable(NULL, w * h * 4);
+                for (size_t i = 0; i < w * h; i++) {
+                    unsigned char ga2[4] = { rgba[i * 8], rgba[i * 8 + 1], rgba[i * 8 + 6], rgba[i * 8 + 7] };
+                    CFDataAppendBytes(ga, ga2, 4);
+                }
+                CGColorSpaceRef cs = CGColorSpaceCreateDeviceGray();
+                result = recreate_image(img, 16, 32, w * 4, cs, (CGBitmapInfo)(kCGImageAlphaLast | order), ga);
+                CGColorSpaceRelease(cs); CFRelease(ga);
+            }
+        } else if (info.ctype == 2 && haveRGBA) {
             CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
             result = recreate_image(img, 8, 32, w * 4, cs, (CGBitmapInfo)kCGImageAlphaNoneSkipLast, raw);
             CGColorSpaceRelease(cs);

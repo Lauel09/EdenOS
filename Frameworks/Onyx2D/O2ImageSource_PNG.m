@@ -65,12 +65,13 @@ static void png_read_data(png_structp pngPtr, png_bytep data, png_size_t length)
 	a->data += length;
 }
 
-// Load an unpacked image into outData - RGBA 8 bits/pixels
-// Adapted from libpng sample code
-bool load_png_image(const unsigned char *buffer, int length, int *outWidth, int *outHeight, void **outData) {
+// Load a PNG into outData using the component layout Apple's decoder exposes:
+// gray keeps 1 component, gray+alpha 2, RGB becomes 4 bytes with a skipped
+// alpha, RGBA 4, and palette PNGs stay 8-bit indices with the palette kept.
+// 16-bit samples stay 16-bit in host byte order.
+bool load_png_image(const unsigned char *buffer, int length, int *outWidth, int *outHeight, int *outDepth, int *outComponents, int *outModel, int *outAlpha, unsigned char *outPalette, int *outPaletteCount, void **outData) {
     png_structp png_ptr;
     png_infop info_ptr;
-    unsigned int sig_read = 0;
 	
     /* Create and initialize the png_struct
      * with the desired error handler
@@ -124,49 +125,114 @@ bool load_png_image(const unsigned char *buffer, int length, int *outWidth, int 
 	};
 	png_set_read_fn(png_ptr,(png_voidp)&data, png_read_data);
 
-    /* If we have already
-     * read some of the signature */
-    png_set_sig_bytes(png_ptr, sig_read);
-	
-    png_read_png(png_ptr, info_ptr, PNG_TRANSFORM_STRIP_16 | PNG_TRANSFORM_SHIFT | PNG_TRANSFORM_PACKING | PNG_TRANSFORM_EXPAND | PNG_TRANSFORM_GRAY_TO_RGB, NULL);
-	
-	int nb_comp = png_get_channels(png_ptr, info_ptr);
-    int width = png_get_image_width(png_ptr, info_ptr);
-    int height = png_get_image_height(png_ptr, info_ptr);
-	
-	// Adjust the size to adding the alpha if needed
-    unsigned int row_bytes = png_get_rowbytes(png_ptr, info_ptr);
-	if (nb_comp == 3) {
-		row_bytes += width; // Add some room for the alpha
-	}
-    *outData = (unsigned char*) malloc(row_bytes * height);
-    if (*outData == NULL) {
-        NSLog(@"Can't allocate %d bytes for %dx%d bitmap", row_bytes*height, width, height);
+    png_read_info(png_ptr, info_ptr);
+
+    int width = (int)png_get_image_width(png_ptr, info_ptr);
+    int height = (int)png_get_image_height(png_ptr, info_ptr);
+    int colorType = png_get_color_type(png_ptr, info_ptr);
+    int bitDepth = png_get_bit_depth(png_ptr, info_ptr);
+    int hasTRNS = png_get_valid(png_ptr, info_ptr, PNG_INFO_tRNS) != 0;
+    png_colorp plte = NULL;
+    int nplte = 0;
+    if (colorType == PNG_COLOR_TYPE_PALETTE)
+        png_get_PLTE(png_ptr, info_ptr, &plte, &nplte);
+
+    png_set_packing(png_ptr);
+    if (bitDepth == 16)
+        png_set_swap(png_ptr);
+    if (hasTRNS) {
+        png_set_expand(png_ptr);
+        png_set_tRNS_to_alpha(png_ptr);
+    }
+
+    png_read_update_info(png_ptr, info_ptr);
+
+    int depth = png_get_bit_depth(png_ptr, info_ptr);
+    int channels = png_get_channels(png_ptr, info_ptr);
+    int sample = depth / 8;
+
+    int model, alpha, components;
+    if (colorType == PNG_COLOR_TYPE_PALETTE && !hasTRNS) {
+        model = 5; alpha = kO2ImageAlphaNone; components = 1;
+    } else if (channels == 1) {
+        model = 0; alpha = kO2ImageAlphaNone; components = 1;
+    } else if (channels == 2) {
+        model = 0; alpha = kO2ImageAlphaLast; components = 2;
+    } else if (channels == 3) {
+        model = 1; alpha = kO2ImageAlphaNoneSkipLast; components = 4;
+    } else {
+        model = 1; alpha = kO2ImageAlphaLast; components = 4;
+    }
+
+    size_t stride = (size_t)width * components * sample;
+    unsigned char *out = (unsigned char *)malloc(stride * height);
+    if (out == NULL) {
+        NSLog(@"Can't allocate %zu bytes for %dx%d bitmap", stride*height, width, height);
         png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
         return false;
     }
 
-    png_bytepp row_pointers = png_get_rows(png_ptr, info_ptr);
-	
-    for (int i = 0; i < height; i++) {
-		if (nb_comp == 3) {
-			// Add the alpha bytes
-			uint8_t *src = row_pointers[i];
-			uint8_t *dest = *outData+(row_bytes * i);
-			for (int j = 0; j < width; ++j, src += 3, dest += 4) {
-				dest[0]=src[0];
-				dest[1]=src[1];
-				dest[2]=src[2];
-				dest[3]=0xff;
-			}
-		} else {
-			// Just copy the bytes
-			memcpy(*outData+(row_bytes * i), row_pointers[i], row_bytes);
-		}
+    png_bytepp row_pointers = (png_bytepp)malloc(height * sizeof(png_bytep));
+    if (row_pointers == NULL) {
+        free(out);
+        png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+        return false;
     }
-	
-	*outWidth = width;
-	*outHeight = height;
+    size_t rowbytes = png_get_rowbytes(png_ptr, info_ptr);
+    int rowsAllocated = 0;
+    for (; rowsAllocated < height; rowsAllocated++) {
+        row_pointers[rowsAllocated] = (png_bytep)malloc(rowbytes);
+        if (row_pointers[rowsAllocated] == NULL)
+            break;
+    }
+    if (rowsAllocated < height) {
+        for (int i = 0; i < rowsAllocated; i++)
+            free(row_pointers[i]);
+        free(row_pointers);
+        free(out);
+        png_destroy_read_struct(&png_ptr, &info_ptr, NULL);
+        return false;
+    }
+    png_read_image(png_ptr, row_pointers);
+    png_read_end(png_ptr, NULL);
+
+    for (int i = 0; i < height; i++) {
+        const unsigned char *src = row_pointers[i];
+        unsigned char *dest = out + stride * i;
+        for (int j = 0; j < width; ++j, dest += components * sample) {
+            if (channels <= 2) {
+                memcpy(dest, src, channels * sample);
+            } else if (channels == 3) {
+                memcpy(dest, src, 3 * sample);
+                if (sample == 2) { dest[6] = 0xff; dest[7] = 0xff; } else dest[3] = 0xff;
+            } else {
+                memcpy(dest, src, 4 * sample);
+            }
+            src += channels * sample;
+        }
+        free(row_pointers[i]);
+    }
+    free(row_pointers);
+
+    if (colorType == PNG_COLOR_TYPE_PALETTE && plte != NULL) {
+        int n = nplte > 256 ? 256 : nplte;
+        for (int i = 0; i < n; i++) {
+            outPalette[i * 3] = plte[i].red;
+            outPalette[i * 3 + 1] = plte[i].green;
+            outPalette[i * 3 + 2] = plte[i].blue;
+        }
+        *outPaletteCount = n;
+    } else {
+        *outPaletteCount = 0;
+    }
+
+    *outWidth = width;
+    *outHeight = height;
+    *outDepth = depth;
+    *outComponents = components;
+    *outModel = model;
+    *outAlpha = alpha;
+    *outData = out;
 
     /* Clean up after the read,
      * and free any memory allocated */
@@ -176,15 +242,23 @@ bool load_png_image(const unsigned char *buffer, int length, int *outWidth, int 
     return true;
 }
 
-// Note: we ignore req_comp - we always returns RGBA 8 bits/component
-unsigned char *stbi_png_load_from_memory(const unsigned char *buffer, int len, int *x, int *y, int *comp, int req_comp)
+// Note: we ignore req_comp - the decoder returns the component layout Apple's
+// CGImageSource exposes for the PNG (see load_png_image).
+unsigned char *stbi_png_load_from_memory(const unsigned char *buffer, int len, int *x, int *y, int *comp, int req_comp, int *depth, int *model, int *alpha, unsigned char *palette, int *paletteCount)
 {
 	void* result = NULL;
+	int d = 8;
 	if (comp) {
 		*comp = 4;
 	}
-	if (load_png_image(buffer, len, x, y, &result) == NO) {
+	if (depth) {
+		*depth = 8;
+	}
+	if (load_png_image(buffer, len, x, y, &d, comp, model, alpha, palette, paletteCount, &result) == NO) {
 		result = NULL;
+	}
+	if (depth) {
+		*depth = d;
 	}
 	return result;
 }
@@ -642,8 +716,12 @@ static unsigned char *do_png(int *x, int *y, int *n, int req_comp)
    return result;
 }
 
-unsigned char *stbi_png_load_from_memory(const unsigned char *buffer, int len, int *x, int *y, int *comp, int req_comp)
+unsigned char *stbi_png_load_from_memory(const unsigned char *buffer, int len, int *x, int *y, int *comp, int req_comp, int *depth, int *model, int *alpha, unsigned char *palette, int *paletteCount)
 {
+   if (depth) *depth = 8;
+   if (model) *model = 1;
+   if (alpha) *alpha = kO2ImageAlphaLast;
+   if (paletteCount) *paletteCount = 0;
    start_mem(buffer,len);
    return do_png(x,y,comp,req_comp);
 }
@@ -841,27 +919,56 @@ static BOOL png_exif_dimensions(const unsigned char *p, uint32_t len, uint32_t *
 
 -(O2Image *)createImageAtIndex:(unsigned)index options:(CFDictionaryRef)options {
    int            width,height;
-   int            comp;
-   unsigned char *pixels=stbi_png_load_from_memory([_png bytes],[_png length],&width,&height,&comp,STBI_rgb_alpha);
-   int            bitsPerPixel=32;
+   int            comp,depth=8,model=1,alpha=kO2ImageAlphaLast,paletteCount=0;
+   unsigned char  palette[256*3];
+   unsigned char *pixels=stbi_png_load_from_memory([_png bytes],[_png length],&width,&height,&comp,STBI_rgb_alpha,&depth,&model,&alpha,palette,&paletteCount);
+   int            bitsPerPixel=comp*depth;
    int            bytesPerRow=(bitsPerPixel/(sizeof(char)*8))*width;
    NSData        *bitmap;
    
    if(pixels==NULL)
     return nil;
     
-/* Apple: CGImageSourceCreateImageAtIndex on a PNG returns a non-premultiplied
-   RGBA bitmap (kCGImageAlphaLast, byte order default).  stb_image yields
-   unassociated RGBA, so pass the samples through unchanged -- the old code
-   premultiplied them and then reported kCGImageAlphaPremultipliedLast with a
-   32Big byte order (alpha 1 / bitmapInfo 16385), which does not match the
-   host's alpha 3 / bitmapInfo 3. */
+/* Apple: CGImageSourceCreateImageAtIndex on a PNG keeps the source layout -
+   gray stays 1 component, gray+alpha 2, RGB becomes 32bpp with a skipped
+   alpha (kCGImageAlphaNoneSkipLast), RGBA is kCGImageAlphaLast, palette PNGs
+   stay 8-bit indices with their colour space, and 16-bit samples are in host
+   order.  The samples are unassociated, so pass them through unchanged. */
    bitmap=[[NSData alloc] initWithBytesNoCopy:pixels length:bytesPerRow*height];
 
     O2DataProvider *provider=O2DataProviderCreateWithCFData((CFDataRef)bitmap);
-   O2ColorSpaceRef colorSpace=O2ColorSpaceCreateDeviceRGB();
-   O2Image *image=[[O2Image alloc] initWithWidth:width height:height bitsPerComponent:8 bitsPerPixel:bitsPerPixel bytesPerRow:bytesPerRow
-      colorSpace:colorSpace bitmapInfo:kO2ImageAlphaLast|kO2BitmapByteOrderDefault decoder:NULL provider:provider decode:NULL interpolate:NO renderingIntent:kO2RenderingIntentDefault];
+   O2ColorSpaceRef colorSpace;
+   if (model == 5) {
+      O2ColorSpaceRef base = O2ColorSpaceCreateDeviceRGB();
+      colorSpace = [[O2ColorSpace_indexed alloc] initWithColorSpace:base hival:(unsigned)(paletteCount > 0 ? paletteCount - 1 : 0) bytes:palette];
+      O2ColorSpaceRelease(base);
+   } else if (model == 0) {
+      colorSpace = O2ColorSpaceCreateDeviceGray();
+   } else {
+      colorSpace = O2ColorSpaceCreateDeviceRGB();
+   }
+   O2BitmapInfo bitmapInfo = (O2BitmapInfo)alpha | (depth==16 ? kO2BitmapByteOrder16Host : kO2BitmapByteOrderDefault);
+   O2Image *image=[[O2Image alloc] initWithWidth:width height:height bitsPerComponent:depth bitsPerPixel:bitsPerPixel bytesPerRow:bytesPerRow
+      colorSpace:colorSpace bitmapInfo:bitmapInfo decoder:NULL provider:provider decode:NULL interpolate:NO renderingIntent:kO2RenderingIntentDefault];
+   if (image == nil && depth == 16) {
+      /* O2Image has no 16-bit read functions yet: keep the historical
+         8-bit decode (high byte, as PNG_TRANSFORM_STRIP_16 did). */
+      unsigned char *p8 = malloc((size_t)width * height * comp);
+      if (p8) {
+         const unsigned char *src = pixels;
+         for (size_t i = 0; i < (size_t)width * height * comp; i++) {
+            uint16_t v;
+            memcpy(&v, src + i * 2, sizeof v);
+            p8[i] = (unsigned char)(v >> 8);
+         }
+         [bitmap release];
+         [provider release];
+         bitmap = [[NSData alloc] initWithBytesNoCopy:p8 length:(size_t)width * height * comp];
+         provider = O2DataProviderCreateWithCFData((CFDataRef)bitmap);
+         image = [[O2Image alloc] initWithWidth:width height:height bitsPerComponent:8 bitsPerPixel:comp*8 bytesPerRow:(int)(width * comp)
+            colorSpace:colorSpace bitmapInfo:(O2BitmapInfo)alpha decoder:NULL provider:provider decode:NULL interpolate:NO renderingIntent:kO2RenderingIntentDefault];
+      }
+   }
       
    [colorSpace release];
    [provider release];

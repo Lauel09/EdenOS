@@ -16,6 +16,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -initWithBytes:(const unsigned char *)bytes length:(unsigned)length {
    _length=length;
    _noCopyNoFree=NO;
+   _encrypted=YES;
    _bytes=NSZoneMalloc(NULL,length);
    strncpy((char *)_bytes,(const char *)bytes,length);
    return self;
@@ -24,6 +25,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -initWithBytesNoCopyNoFree:(const unsigned char *)bytes length:(unsigned)length {
    _length=length;
    _noCopyNoFree=YES;
+   _encrypted=YES;
    _bytes=(unsigned char *)bytes;
    return self;
 }
@@ -36,6 +38,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 +pdfObjectWithBytes:(const unsigned char *)bytes length:(unsigned)length {
    return [[(O2PDFString *)[self alloc] initWithBytes:bytes length:length] autorelease];
+}
+
++pdfObjectWithBytes:(const unsigned char *)bytes length:(unsigned)length encrypted:(BOOL)encrypted {
+   O2PDFString *result=[[(O2PDFString *)[self alloc] initWithBytes:bytes length:length] autorelease];
+
+   result->_encrypted=encrypted;
+   return result;
 }
 
 +pdfObjectWithBytesNoCopyNoFree:(const unsigned char *)bytes length:(unsigned)length {
@@ -81,8 +90,15 @@ const unsigned char *O2PDFStringGetBytePtr(O2PDFStringRef string) {
 }
 
 
+-(BOOL)isEncrypted {
+   return _encrypted;
+}
+
 -(void)encodeWithPDFContext:(O2PDFContext *)encoder {
-   [encoder appendPDFStringWithBytes:_bytes length:_length];
+   if(_encrypted)
+    [encoder appendPDFStringWithBytes:_bytes length:_length];
+   else
+    [encoder appendPlainPDFStringWithBytes:_bytes length:_length];
 }
 
 -(NSString *)description {

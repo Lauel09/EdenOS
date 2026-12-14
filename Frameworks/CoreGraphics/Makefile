@@ -27,12 +27,14 @@ SRCS= \
 	CGLPixelSurface.m \
 	CGLayer.m \
 	CGPDFContext.m \
+	CGPDFScanner.m \
 	CGPDFObject.m \
 	CGPDFDocument.m \
 	CGPDFPage.m \
 	CGPath.m \
 	CGPattern.m \
 	CGShading.m \
+	CGRenderingBufferProvider.m \
 	CGTypeIDs.m
 
 HEADERS= \
@@ -58,6 +60,9 @@ HEADERS= \
 	CGLPixelSurface.h \
 	CGLayer.h \
 	CGPDFContext.h \
+	CGPDFContentStream.h \
+	CGPDFOperatorTable.h \
+	CGPDFScanner.h \
 	CGPDFArray.h \
 	CGPDFDictionary.h \
 	CGPDFObject.h \
@@ -68,6 +73,7 @@ HEADERS= \
 	CGPath.h \
 	CGPattern.h \
 	CGShading.h \
+	CGRenderingBufferProvider.h \
 	CGWindow.h \
 	CGWindowLevel.h \
 	CoreGraphics.h \

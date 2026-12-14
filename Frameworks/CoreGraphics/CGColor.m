@@ -101,3 +101,30 @@ CGColorRef CGColorGetConstantColor(CFStringRef name) {
         return sClear;
     return NULL;
 }
+
+CGColorRef CGColorCreateSRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGColorRef result = CGColorCreate(space, (CGFloat[]){ r, g, b, a });
+    CGColorSpaceRelease(space);
+    return result;
+}
+
+CGColorRef CGColorCreateGenericGrayGamma2_2(CGFloat gray, CGFloat a) {
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceGenericGrayGamma2_2);
+    CGColorRef result = CGColorCreate(space, (CGFloat[]){ gray, a });
+    CGColorSpaceRelease(space);
+    return result;
+}
+
+/* Host-measured: every SDR color reports headroom 1; only HDR spaces carry
+   more, and ravyn has none. */
+float CGColorGetContentHeadroom(CGColorRef self) {
+    return self != NULL ? 1.0f : 0.0f;
+}
+
+CGColorRef CGColorCreateWithContentHeadroom(float headroom, CGColorSpaceRef space,
+        CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
+    if (space == NULL || headroom > 1.0f)
+        return NULL; /* the host rejects HDR headroom on an SDR space */
+    return CGColorCreate(space, (CGFloat[]){ r, g, b, a });
+}

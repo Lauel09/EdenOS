@@ -22,6 +22,10 @@ COREGRAPHICS_EXPORT CGColorRef CGColorCreate(CGColorSpaceRef colorSpace, const C
 COREGRAPHICS_EXPORT CGColorRef CGColorCreateGenericGray(CGFloat gray, CGFloat a);
 COREGRAPHICS_EXPORT CGColorRef CGColorCreateGenericRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a);
 COREGRAPHICS_EXPORT CGColorRef CGColorCreateGenericCMYK(CGFloat c, CGFloat m, CGFloat y, CGFloat k, CGFloat a);
+COREGRAPHICS_EXPORT CGColorRef CGColorCreateSRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a);
+COREGRAPHICS_EXPORT CGColorRef CGColorCreateGenericGrayGamma2_2(CGFloat gray, CGFloat a);
+COREGRAPHICS_EXPORT CGColorRef CGColorCreateWithContentHeadroom(float headroom, CGColorSpaceRef space, CGFloat r, CGFloat g, CGFloat b, CGFloat a);
+COREGRAPHICS_EXPORT float CGColorGetContentHeadroom(CGColorRef color);
 COREGRAPHICS_EXPORT CGColorRef CGColorCreateWithPattern(CGColorSpaceRef colorSpace, CGPatternRef pattern, const CGFloat *components);
 
 COREGRAPHICS_EXPORT CGColorRef CGColorCreateCopy(CGColorRef self);

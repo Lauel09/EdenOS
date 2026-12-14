@@ -44,6 +44,7 @@ typedef struct {
 - (O2AffineTransform)matrix;
 - (O2Float)xstep;
 - (O2Float)ystep;
+- (BOOL)isColored;
 
 - (void)drawInContext:(O2ContextRef)context;
 

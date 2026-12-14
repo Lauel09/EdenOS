@@ -1032,6 +1032,8 @@ BOOL O2PDFParseIndirectObject(NSData *data,O2PDFInteger position,O2PDFObject **o
 }
 
 BOOL O2PDFScannerPopObject(O2PDFScanner *self,O2PDFObject **value) {
+   if([self->_stack count]==0)
+    return NO;
    id lastObject=[[[self->_stack lastObject] retain] autorelease];
    
    if(lastObject==nil)
@@ -1044,6 +1046,8 @@ BOOL O2PDFScannerPopObject(O2PDFScanner *self,O2PDFObject **value) {
 }
 
 BOOL O2PDFScannerPopBoolean(O2PDFScanner *self,O2PDFBoolean *value) {
+   if([self->_stack count]==0)
+    return NO;
    BOOL result=[[self->_stack lastObject] checkForType:kO2PDFObjectTypeBoolean value:value];
    
    [self->_stack removeLastObject];
@@ -1052,6 +1056,8 @@ BOOL O2PDFScannerPopBoolean(O2PDFScanner *self,O2PDFBoolean *value) {
 }
 
 BOOL O2PDFScannerPopInteger(O2PDFScanner *self,O2PDFInteger *value) {
+   if([self->_stack count]==0)
+    return NO;
    BOOL result=[[self->_stack lastObject] checkForType:kO2PDFObjectTypeInteger value:value];
    
    [self->_stack removeLastObject];
@@ -1060,14 +1066,25 @@ BOOL O2PDFScannerPopInteger(O2PDFScanner *self,O2PDFInteger *value) {
 }
 
 BOOL O2PDFScannerPopNumber(O2PDFScanner *self,O2PDFReal *value) {
+   if([self->_stack count]==0)
+    return NO;
    BOOL result=[[self->_stack lastObject] checkForType:kO2PDFObjectTypeReal value:value];
 
+   if(!result){
+    O2PDFInteger integer;
+    if([[self->_stack lastObject] checkForType:kO2PDFObjectTypeInteger value:&integer]){
+     *value=(O2PDFReal)integer;
+     result=YES;
+    }
+   }
    [self->_stack removeLastObject];
    
    return result;
 }
 
 BOOL O2PDFScannerPopName(O2PDFScanner *self,const char **value) {
+   if([self->_stack count]==0)
+    return NO;
    id lastObject=[[[self->_stack lastObject] retain] autorelease];
    
    if(lastObject==nil)
@@ -1079,6 +1096,8 @@ BOOL O2PDFScannerPopName(O2PDFScanner *self,const char **value) {
 }
 
 BOOL O2PDFScannerPopString(O2PDFScanner *self,O2PDFString **value) {
+   if([self->_stack count]==0)
+    return NO;
    id lastObject=[[[self->_stack lastObject] retain] autorelease];
    
    if(lastObject==nil)
@@ -1090,6 +1109,8 @@ BOOL O2PDFScannerPopString(O2PDFScanner *self,O2PDFString **value) {
 }
 
 BOOL O2PDFScannerPopArray(O2PDFScanner *self,O2PDFArray **value) {
+   if([self->_stack count]==0)
+    return NO;
    id lastObject=[[[self->_stack lastObject] retain] autorelease];
    
    if(lastObject==nil)
@@ -1101,6 +1122,8 @@ BOOL O2PDFScannerPopArray(O2PDFScanner *self,O2PDFArray **value) {
 }
 
 BOOL O2PDFScannerPopDictionary(O2PDFScanner *self,O2PDFDictionary **value) {
+   if([self->_stack count]==0)
+    return NO;
    id lastObject=[[[self->_stack lastObject] retain] autorelease];
    
    if(lastObject==nil)
@@ -1112,6 +1135,8 @@ BOOL O2PDFScannerPopDictionary(O2PDFScanner *self,O2PDFDictionary **value) {
 }
 
 BOOL O2PDFScannerPopStream(O2PDFScanner *self,O2PDFStream **value) {
+   if([self->_stack count]==0)
+    return NO;
    id lastObject=[[[self->_stack lastObject] retain] autorelease];
    
    if(lastObject==nil)
@@ -1139,6 +1164,128 @@ NSData *O2PDFScannerCreateDataWithLength(O2PDFScanner *self,size_t length) {
    return result;
 }
 
+static BOOL O2PDFIsContentOperator(const char *name) {
+   static const char *operators[] = {
+    "b","B","b*","B*","BDC","BI","BMC","BT","BX","c","cm","CS","cs","d","d0","d1",
+    "Do","DP","EI","EMC","ET","EX","f","F","f*","G","g","gs","h","i","ID","j","J",
+    "K","k","l","m","M","MP","n","q","Q","re","RG","rg","ri","s","S","SC","sc",
+    "SCN","scn","sh","T*","Tc","Td","TD","Tf","Tj","TJ","TL","Tm","Tr","Ts","Tw",
+    "Tz","v","w","W","W*","y","'","\"",NULL
+   };
+
+   for(int i=0;operators[i]!=NULL;i++)
+    if(strcmp(name,operators[i])==0)
+     return YES;
+   return NO;
+}
+
+-(BOOL)scanInlineImageInBytes:(const char *)bytes length:(unsigned)length xref:(O2PDFxref *)xref {
+   NSMutableDictionary *entries=[NSMutableDictionary dictionary];
+   O2PDFObject *object;
+   O2PDFInteger width=0,height=0,bits=8;
+   const char *colorSpace="G";
+   BOOL hasWidth=NO,hasHeight=NO,hasFilter=NO;
+   BOOL sawID=NO;
+
+   while(_position<length){
+    if(!O2PDFParseObject(bytes,length,_position,&_position,&object,xref))
+     return NO;
+    if(object==NULL)
+     return NO;
+    if([object objectTypeNoParsing]==O2PDFObjectType_identifier){
+     const char *name=[(O2PDFObject_identifier *)object name];
+
+     if(strcmp(name,"ID")==0){ sawID=YES; break; }
+     if(strcmp(name,"EI")==0){ sawID=YES; object=nil; break; }
+     continue;
+    }
+    const char *key=NULL;
+
+    if(![object checkForType:kO2PDFObjectTypeName value:&key])
+     continue;
+    if(!O2PDFParseObject(bytes,length,_position,&_position,&object,xref))
+     return NO;
+    if(object==NULL)
+     continue;
+    NSString *keyString=[NSString stringWithCString:key encoding:NSISOLatin1StringEncoding];
+
+    [entries setObject:object forKey:keyString];
+   }
+   if(!sawID)
+    return NO;
+
+   if([entries objectForKey:@"W"]!=nil){
+    hasWidth=[[entries objectForKey:@"W"] checkForType:kO2PDFObjectTypeInteger value:&width];
+   }
+   if([entries objectForKey:@"H"]!=nil)
+    hasHeight=[[entries objectForKey:@"H"] checkForType:kO2PDFObjectTypeInteger value:&height];
+   if([entries objectForKey:@"BPC"]!=nil)
+    [[entries objectForKey:@"BPC"] checkForType:kO2PDFObjectTypeInteger value:&bits];
+   O2PDFObject *cs=[entries objectForKey:@"CS"];
+
+   if(cs!=nil && [cs checkForType:kO2PDFObjectTypeName value:&colorSpace])
+    ;
+   else
+    colorSpace="G";
+   if([entries objectForKey:@"F"]!=nil)
+    hasFilter=YES;
+
+   unsigned components=1;
+
+   if(strcmp(colorSpace,"RGB")==0)
+    components=3;
+   else if(strcmp(colorSpace,"CMYK")==0)
+    components=4;
+
+   unsigned long dataLength=0;
+
+   if(hasWidth && hasHeight && !hasFilter){
+    unsigned long bitsTotal=(unsigned long)width*(unsigned long)height*bits*components;
+
+    dataLength=(bitsTotal+7)/8;
+   }
+   else {
+    // unknown filters or dimensions: the image data ends at whitespace EI
+    unsigned long position=_position;
+
+    while(position+2<length){
+     if((bytes[position]=='E' && bytes[position+1]=='I') &&
+        (position==0 || (bytes[position-1]&0xFF)<=0x20) &&
+        (position+2>=length || (bytes[position+2]&0xFF)<=0x20)){
+      dataLength=position-_position;
+      break;
+     }
+     position++;
+    }
+    if(position+2>=length)
+     return NO;
+   }
+   // ID is followed by exactly one white-space byte, then the data
+   if(_position<length)
+    _position++;
+   _position+=(unsigned)dataLength;
+   while(_position<length && ((bytes[_position]&0xFF)<=0x20))
+    _position++;
+
+   O2PDFOperatorCallback callback=[_operatorTable callbackForName:"EI"];
+
+   if(callback!=NULL){
+    callback(self,_info);
+    if(_stopped)
+     return YES;
+   }
+   // consume the EI identifier
+   if(_position<length){
+    O2PDFInteger end=_position;
+    O2PDFObject *ei;
+
+    if(!O2PDFParseObject(bytes,length,_position,&end,&ei,xref))
+     return NO;
+    _position=end;
+   }
+   return YES;
+}
+
 -(BOOL)scanStream:(O2PDFStream *)stream {
    O2PDFxref   *xref=[stream xref];
    NSData      *data=[stream data];
@@ -1162,21 +1309,38 @@ NSData *O2PDFScannerCreateDataWithLength(O2PDFScanner *self,size_t length) {
     if([object objectTypeNoParsing]!=O2PDFObjectType_identifier)
      [_stack addObject:object];
      else {
-      O2PDFOperatorCallback callback=[_operatorTable callbackForName:[(O2PDFObject_identifier *)object name]];
-      
-      if(callback!=NULL){
-       callback(self,_info);
+      const char *name=[(O2PDFObject_identifier *)object name];
+      O2PDFOperatorCallback callback=[_operatorTable callbackForName:name];
+
+      if(strcmp(name,"BI")==0){
+       if(![self scanInlineImageInBytes:bytes length:length xref:xref])
+        return NO;
+       if(_stopped)
+        return YES;
       }
-      else {
-       NSLog(@"unhandled identifier %@",object);
-       [NSException raise:@"" format:@""];
+      else if(callback!=NULL && O2PDFIsContentOperator(name)){
+       callback(self,_info);
+       if(_stopped)
+        return YES;
+       // the host discards any operands the callback did not pop
+       [_stack removeAllObjects];
+      }
+      else if(O2PDFIsContentOperator(name)){
+       // the host discards the operands of an operator it has no callback for
+       [_stack removeAllObjects];
       }
      }
    }
    
+   // trailing operands with no operator are discarded (host-measured)
+   [_stack removeAllObjects];
+
    return YES;
 }
 
+-(void)stop {
+   _stopped=YES;
+}
 -(BOOL)scan {
    BOOL     result=YES;
    NSArray *streams=[_stream streams];
@@ -1191,6 +1355,8 @@ NSData *O2PDFScannerCreateDataWithLength(O2PDFScanner *self,size_t length) {
 
     if(![self scanStream:scan])
      return NO;
+    if(_stopped)
+     return YES;
    }
 
    return result;

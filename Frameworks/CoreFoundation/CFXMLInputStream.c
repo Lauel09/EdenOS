@@ -27,6 +27,7 @@
 */
 
 #include "CFXMLInputStream.h"
+#include "CFURLAccess.h"
 #include <CoreFoundation/CFCharacterSet.h>
 #include <string.h>
 #include "CFStringEncodingConverter.h"
@@ -146,6 +147,13 @@ CF_INLINE void _fillStringWithCharacters(CFMutableStringRef string, UniChar *cha
 }
 
 CF_PRIVATE Boolean _openInputStream(_CFXMLInputStream *stream) {
+    if (NULL == stream->data && stream->url != NULL) {
+        SInt32 errorCode = 0;
+        CFDataRef data = NULL;
+        if (CFURLCreateDataAndPropertiesFromResource(stream->allocator, stream->url, &data, NULL, NULL, &errorCode)) {
+            stream->data = data;
+        }
+    }
     if (NULL == stream->data) {
         return false;
     } else {

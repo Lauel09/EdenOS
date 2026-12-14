@@ -58,6 +58,8 @@ extern "C" {
     O2ColorRef _shadowColor;
     void *_shadowKernel;
     BOOL _shouldAntialias;
+    BOOL _shouldSubpixelPositionFonts;
+    BOOL _shouldSubpixelQuantizeFonts;
 
     int _antialiasingQuality;
 }

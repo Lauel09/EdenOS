@@ -151,6 +151,9 @@ static NSMutableArray *possibleContextClasses=nil;
    _currentState=state;
    _path=[[O2MutablePath alloc] init];
    _allowsAntialiasing=YES;
+   _allowsFontSmoothing=YES;
+   _allowsFontSubpixelPositioning=YES;
+   _allowsFontSubpixelQuantization=YES;
    _textMatrix=O2AffineTransformIdentity;
    _showTextFunction=O2ContextDefaultShowText;
    _showGlyphsFunction=(O2ContextShowGlyphsFunction)[self methodForSelector:@selector(showGlyphs:advances:count:)];
@@ -351,6 +354,37 @@ void O2ContextSetAllowsAntialiasing(O2ContextRef self,BOOL yesOrNo) {
     return;
 
    self->_allowsAntialiasing=yesOrNo;
+}
+
+BOOL O2ContextAllowsAntialiasing(O2ContextRef self) {
+   return self!=nil?self->_allowsAntialiasing:NO;
+}
+
+BOOL O2ContextAllowsFontSmoothing(O2ContextRef self) {
+   return self!=nil?self->_allowsFontSmoothing:NO;
+}
+
+void O2ContextSetAllowsFontSmoothing(O2ContextRef self,BOOL yesOrNo) {
+   if(self!=nil)
+    self->_allowsFontSmoothing=yesOrNo;
+}
+
+BOOL O2ContextAllowsFontSubpixelPositioning(O2ContextRef self) {
+   return self!=nil?self->_allowsFontSubpixelPositioning:NO;
+}
+
+void O2ContextSetAllowsFontSubpixelPositioning(O2ContextRef self,BOOL yesOrNo) {
+   if(self!=nil)
+    self->_allowsFontSubpixelPositioning=yesOrNo;
+}
+
+BOOL O2ContextAllowsFontSubpixelQuantization(O2ContextRef self) {
+   return self!=nil?self->_allowsFontSubpixelQuantization:NO;
+}
+
+void O2ContextSetAllowsFontSubpixelQuantization(O2ContextRef self,BOOL yesOrNo) {
+   if(self!=nil)
+    self->_allowsFontSubpixelQuantization=yesOrNo;
 }
 
 // layers

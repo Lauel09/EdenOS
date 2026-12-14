@@ -41,6 +41,10 @@ ONYX2D_STATIC BOOL initFunctionsForMonochrome(O2Image *self,size_t bitsPerCompon
     case 8:
      switch(bitsPerPixel){
       case 8:
+       if((bitmapInfo&kO2BitmapAlphaInfoMask)==kO2ImageAlphaOnly){
+        self->_read_argb8u=O2ImageRead_A8_to_argb8u;
+        return YES;
+       }
        self->_read_a8u=O2ImageRead_G8_to_A8;
        self->_read_argb8u=O2ImageRead_G8_to_argb8u;
        return YES;
@@ -96,13 +100,13 @@ ONYX2D_STATIC BOOL initFunctionsForRGBColorSpace(O2Image *self,size_t bitsPerCom
 			   switch(bitmapInfo&kO2BitmapByteOrderMask){
 				   case kO2BitmapByteOrder16Little:
 				   case kO2BitmapByteOrder32Little:
-					   self->_read_argb8u=O2ImageRead_ABGR8888_to_argb8u;
+					   self->_read_argb8u=O2ImageRead_BGR888_to_argb8u;
 					   return YES;
 					   
 				   case kO2BitmapByteOrder16Big:
 				   case kO2BitmapByteOrder32Big:
 				   case kO2BitmapByteOrderDefault:
-					   self->_read_argb8u=O2ImageRead_RGBA8888_to_argb8u;
+					   self->_read_argb8u=O2ImageRead_RGB888_to_argb8u;
 					   return YES;
 			   }
 			   return YES;
@@ -135,6 +139,12 @@ ONYX2D_STATIC BOOL initFunctionsForRGBColorSpace(O2Image *self,size_t bitsPerCom
            case kO2BitmapByteOrder16Little:
            case kO2BitmapByteOrder32Little:
             self->_read_argb8u=O2ImageRead_BGRA8888_to_argb8u;
+            return YES;
+
+           case kO2BitmapByteOrder16Big:
+           case kO2BitmapByteOrder32Big:
+           case kO2BitmapByteOrderDefault:
+            self->_read_argb8u=O2ImageRead_ARGB8888_to_argb8u;
             return YES;
           }
           break;
@@ -610,6 +620,36 @@ O2ImageAlphaInfo O2ImageGetAlphaInfo(O2ImageRef self) {
    return self->_bitmapInfo&kO2BitmapAlphaInfoMask;
 }
 
+/* _read_argb8u consumers (paint pipeline, encoders) expect premultiplied
+   samples: unassociated alpha must be premultiplied and a skipped alpha byte
+   must not make an opaque image transparent. */
+ONYX2D_STATIC void O2ImageNormalizeArgb8u(O2Image *self,O2argb8u *span,int length){
+   O2ImageAlphaInfo alphaInfo=O2ImageGetAlphaInfo(self);
+   int i;
+
+   switch(alphaInfo){
+    case kO2ImageAlphaNone:
+    case kO2ImageAlphaNoneSkipLast:
+    case kO2ImageAlphaNoneSkipFirst:
+     for(i=0;i<length;i++)
+      span[i].a=255;
+     break;
+
+    case kO2ImageAlphaLast:
+    case kO2ImageAlphaFirst:
+     for(i=0;i<length;i++){
+      uint8_t a=span[i].a;
+      span[i].r=O2Image_8u_mul_8u_div_255(span[i].r,a);
+      span[i].g=O2Image_8u_mul_8u_div_255(span[i].g,a);
+      span[i].b=O2Image_8u_mul_8u_div_255(span[i].b,a);
+     }
+     break;
+
+    default:
+     break;
+   }
+}
+
 O2DataProviderRef O2ImageGetDataProvider(O2ImageRef self) {
    if(self==NULL)
     return 0;
@@ -672,7 +712,14 @@ O2argb32f *O2ImageRead_ANY_to_argb8u_to_argb32f(O2Image *self,int x,int y,O2argb
    
    if(direct!=NULL)
     span8888=direct;
-    
+
+   /* The paint pipeline works with premultiplied samples.  Images with
+      unassociated alpha (PNG decode gives AlphaLast) must be premultiplied
+      here, and skipped alpha bytes must not make an opaque image transparent. */
+   O2ImageAlphaInfo alphaInfo=O2ImageGetAlphaInfo(self);
+   BOOL premultiply=(alphaInfo==kO2ImageAlphaLast || alphaInfo==kO2ImageAlphaFirst);
+   BOOL opaque=(alphaInfo==kO2ImageAlphaNone || alphaInfo==kO2ImageAlphaNoneSkipLast || alphaInfo==kO2ImageAlphaNoneSkipFirst);
+
    int i;
    for(i=0;i<length;i++){
     O2argb32f  result;
@@ -680,7 +727,12 @@ O2argb32f *O2ImageRead_ANY_to_argb8u_to_argb32f(O2Image *self,int x,int y,O2argb
     result.r = O2Float32FromByte(span8888[i].r);
     result.g = O2Float32FromByte(span8888[i].g);
     result.b = O2Float32FromByte(span8888[i].b);
-	result.a = O2Float32FromByte(span8888[i].a);
+	result.a = opaque ? 1.0f : O2Float32FromByte(span8888[i].a);
+    if(premultiply){
+     result.r *= result.a;
+     result.g *= result.a;
+     result.b *= result.a;
+    }
     *span++=result;
    }
    return NULL;
@@ -855,6 +907,8 @@ O2argb8u *O2ImageRead_GA88_to_argb8u(O2Image *self,int x,int y,O2argb8u *span,in
 	result.a = *scanline++;
     *span++=result;
    }
+   span-=length;
+   O2ImageNormalizeArgb8u(self,span,length);
    return NULL;
 }
 
@@ -876,6 +930,72 @@ O2argb8u *O2ImageRead_RGBA8888_to_argb8u(O2Image *self,int x,int y,O2argb8u *spa
     *span++=result;
     scanline+=4;
    }
+   span-=length;
+   O2ImageNormalizeArgb8u(self,span,length);
+   return NULL;
+}
+
+O2argb8u *O2ImageRead_ARGB8888_to_argb8u(O2Image *self,int x,int y,O2argb8u *span,int length){
+   const uint8_t *scanline = scanlineAtY(self,y);
+   int i;
+
+   if(scanline==NULL)
+    return NULL;
+
+   scanline+=x*4;
+   for(i=0;i<length;i++){
+    O2argb8u  result;
+
+    result.a = scanline[0];
+    result.r = scanline[1];
+    result.g = scanline[2];
+    result.b = scanline[3];
+    *span++=result;
+    scanline+=4;
+   }
+   span-=length;
+   O2ImageNormalizeArgb8u(self,span,length);
+   return NULL;
+}
+
+O2argb8u *O2ImageRead_A8_to_argb8u(O2Image *self,int x,int y,O2argb8u *span,int length){
+   const uint8_t *scanline = scanlineAtY(self,y);
+   int i;
+
+   if(scanline==NULL)
+    return NULL;
+
+   scanline+=x;
+   for(i=0;i<length;i++){
+    O2argb8u  result;
+
+    result.r = 0;
+    result.g = 0;
+    result.b = 0;
+    result.a = *scanline++;
+    *span++=result;
+   }
+   return NULL;
+}
+
+O2argb8u *O2ImageRead_BGR888_to_argb8u(O2Image *self,int x,int y,O2argb8u *span,int length) {
+   const uint8_t *scanline = scanlineAtY(self,y);
+   int i;
+
+   if(scanline==NULL)
+    return NULL;
+
+   scanline+=x*3;
+
+   for(i=0;i<length;i++){
+    O2argb8u  result;
+
+    result.b = *scanline++;
+    result.g = *scanline++;
+    result.r = *scanline++;
+    result.a = 255;
+    *span++=result;
+   }
    return NULL;
 }
 
@@ -896,6 +1016,8 @@ O2argb8u *O2ImageRead_ABGR8888_to_argb8u(O2Image *self,int x,int y,O2argb8u *spa
 	result.r = *scanline++;
     *span++=result;
    }
+   span-=length;
+   O2ImageNormalizeArgb8u(self,span,length);
    return NULL;
 }
 
@@ -920,6 +1042,8 @@ O2argb8u *O2ImageRead_BGRA8888_to_argb8u(O2Image *self,int x,int y,O2argb8u *spa
     result.a = *scanline++;
     *span++=result;
    }
+   span-=length;
+   O2ImageNormalizeArgb8u(self,span,length);
    return NULL;
 }
 
@@ -962,6 +1086,8 @@ O2argb8u *O2ImageRead_BGRX8888_to_argb8u(O2Image *self,int x,int y,O2argb8u *spa
     result.a = 255; scanline++;
     *span++=result;
    }
+   span-=length;
+   O2ImageNormalizeArgb8u(self,span,length);
    return NULL;
 }
 
@@ -983,6 +1109,8 @@ O2argb8u *O2ImageRead_XRGB8888_to_argb8u(O2Image *self,int x,int y,O2argb8u *spa
     result.b = *scanline++;
     *span++=result;
    }
+   span-=length;
+   O2ImageNormalizeArgb8u(self,span,length);
    return NULL;
 }
 

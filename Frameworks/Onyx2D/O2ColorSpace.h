@@ -39,6 +39,8 @@ typedef enum {
 
 - (O2ColorSpaceModel)type;
 
+- (O2ColorSpaceRef)baseColorSpace;
+
 O2ColorSpaceRef O2ColorSpaceRetain(O2ColorSpaceRef self);
 void O2ColorSpaceRelease(O2ColorSpaceRef self);
 

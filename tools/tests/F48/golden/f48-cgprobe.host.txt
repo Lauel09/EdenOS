@@ -1,0 +1,152 @@
+tag-ctx=1
+tag-doc=1 pages=1
+tag-catalog=1 markinfo=1 structroot=1
+tag-root=1
+  S= P=0 Pg=0 K=dict(Document) n=4
+    S=Document P=1 Pg=0 K=array(1)[ D(Document)] n=4
+      S=Document P=1 Pg=0 K=array(1)[ D(P)] n=4
+        S=P P=1 Pg=0 Lang=en-US Alt=ALT ActualText=AT T=TT K=array(1)[ D(Span)] n=8
+          S=Span P=1 Pg=1 K=int(3) n=5
+tag-page=1
+tag-streams=1
+F48-CGPROBE content len=167 fmt=0 text=[q Q q /Cs1 cs 1 0 0 sc 10 10 20 20 re f /P << /MCID 1 >> BDC 20 20 20 20 re.f /P << /MCID 2 >> BDC 3]
+bdc tag=P dict=1 mcid=1
+bdc tag=P dict=1 mcid=2
+bdc tag=P dict=1 mcid=3
+emc
+emc
+emc
+tag-scan=1 ops=4
+pattern ctx=1
+pattern uncolored-rgb-red p00=ff0000ff p11=ff0000ff p33=ff0000ff nz=16 calls=1
+pattern uncolored-rgb-green p00=00ff00ff p11=00ff00ff p33=00ff00ff nz=16 calls=1
+pattern colored-rgb-red p00=000000ff p11=000000ff p33=000000ff nz=0 calls=1
+pattern uncolored-nobase-red p00=000000ff p11=000000ff p33=000000ff nz=0 calls=1
+pattern uncolored-gray-white p00=ffffffff p11=ffffffff p33=ffffffff nz=16 calls=1
+scan unreg-known doc=1
+scan unreg-known ok=1 leftover: count=0 zz=0 ei=0 bi=0 id=0
+scan unknown-name doc=1
+scan unknown-name ok=1 leftover: count=0 zz=0 ei=0 bi=0 id=0
+scan known-nocb doc=1
+scan known-nocb ok=1 leftover: count=0 zz=1 ei=0 bi=0 id=0
+scan inline doc=1
+scan inline ok=1 leftover: count=0 zz=0 ei=0 bi=0 id=0
+scan inline-cb doc=1
+scan inline-cb ok=1 leftover: count=0 zz=0 ei=1 bi=0 id=0
+scan inline-rgb doc=1
+scan inline-rgb ok=1 leftover: count=0 zz=0 ei=1 bi=0 id=0
+enc default ctx=1 Filter=1 V=4 R=4 Length=128 P=-4 CF=1 AES=1 StmF=1 StrF=1 Meta=1 Olen=64 Ulen=64 O=0ba3835f88f90388e74e54584125ce142be0de24c6b0d37746e075b891756671 doc=1 enc=1
+enc keylen40 ctx=1 Filter=1 V=2 R=3 Length=40 P=-4 CF=0 AES=0 StmF=0 StrF=0 Meta=0 Olen=64 Ulen=64 O=cf2662e6fb01997cc7651e17056d4dfad2c78dd5f3f4109bdffb50433bb04670 doc=1 enc=1
+enc keylen56 ctx=1 Filter=1 V=2 R=3 Length=56 P=-4 CF=0 AES=0 StmF=0 StrF=0 Meta=0 Olen=64 Ulen=64 O=a27a7b650675b4527e798e830f0faa48e71c09d761f15aa15d51758071248e23 doc=1 enc=1
+enc keylen128 ctx=1 Filter=1 V=4 R=4 Length=128 P=-4 CF=1 AES=1 StmF=1 StrF=1 Meta=1 Olen=64 Ulen=64 O=0ba3835f88f90388e74e54584125ce142be0de24c6b0d37746e075b891756671 doc=1 enc=1
+enc noprint-nocopy ctx=1 Filter=1 V=4 R=4 Length=128 P=-2584 CF=1 AES=1 StmF=1 StrF=1 Meta=1 Olen=64 Ulen=64 O=0ba3835f88f90388e74e54584125ce142be0de24c6b0d37746e075b891756671 doc=1 enc=1
+enc accessperms-hq ctx=1 Filter=1 V=4 R=4 Length=128 P=-1852 CF=1 AES=1 StmF=1 StrF=1 Meta=1 Olen=64 Ulen=64 O=0ba3835f88f90388e74e54584125ce142be0de24c6b0d37746e075b891756671 doc=1 enc=1
+enc keylen256 ctx=0
+rb size=5
+rb lock=1 content=hello
+rb data=Hello
+rb2 size=8 lock=1 locks=1
+rb2 unlocks=1
+rb2 locks2=2 unlocks2=2
+rb2 typeid-stable=1 nonzero=1
+rb2 releases=1
+tile-image=1
+tiled R=9 G=9 B=9 W=9 other=0
+tiled at 0,0=W 1,1=R 2,2=W 3,3=R 0,1=B 1,0=G
+color-srgb n=4 comp=0.1 0.2 0.3 0.4 a=0.4 hr=1
+color-srgb-space name=kCGColorSpaceSRGB model=1 ncomp=3
+color-gray22 n=2 comp=0.5 0.75 hr=1
+color-gray22-space name=kCGColorSpaceGenericGrayGamma2_2 model=0 ncomp=1
+color-headroom2=1 headroom0=1 headroom1=1
+cs-devrgb name=kCGColorSpaceDeviceRGB model=1 ncomp=3
+cs-srgb name=kCGColorSpaceSRGB model=1 ncomp=3
+cs-indexed name=(null) model=5 ncomp=1
+cs-indexed count=4
+cs-indexed table=ff000000ff000000ffffffff
+cs-indexed-base name=kCGColorSpaceDeviceRGB model=1 ncomp=3
+cs-indexed-base-same=1 copy=1
+cs-devrgb count=0 base=0 copy=0
+cs-devrgb untouched=aaaaaaaa
+cs-pattern name=(null) model=6 ncomp=3
+cs-pattern base=1
+csflags srgb ptr=1 name=kCGColorSpaceSRGB ext=0 supp=1 hdr=0 hlg=0 pq=0 wide=0 itur=0
+csflags p3 ptr=1 name=kCGColorSpaceDisplayP3 ext=0 supp=1 hdr=0 hlg=0 pq=0 wide=1 itur=0
+csflags p3pq ptr=1 name=kCGColorSpaceDisplayP3_PQ ext=0 supp=1 hdr=1 hlg=0 pq=1 wide=1 itur=1
+csflags p3hlg ptr=1 name=kCGColorSpaceDisplayP3_HLG ext=0 supp=1 hdr=1 hlg=1 pq=0 wide=1 itur=1
+csflags 2020 ptr=1 name=kCGColorSpaceITUR_2020 ext=0 supp=1 hdr=0 hlg=0 pq=0 wide=1 itur=0
+csflags 709 ptr=1 name=kCGColorSpaceITUR_709 ext=0 supp=1 hdr=0 hlg=0 pq=0 wide=0 itur=0
+csflags extgray ptr=1 name=kCGColorSpaceExtendedGray ext=1 supp=1 hdr=0 hlg=0 pq=0 wide=0 itur=0
+csflags adobe ptr=1 name=kCGColorSpaceAdobeRGB1998 ext=0 supp=1 hdr=0 hlg=0 pq=0 wide=1 itur=0
+csflags genericxyz ptr=1 name=kCGColorSpaceGenericXYZ ext=1 supp=1 hdr=0 hlg=0 pq=0 wide=0 itur=0
+cssup indexed=0 pattern=0 devrgb=1 gray=1
+csflags calgray ptr=1 name=(null) ext=0 supp=1 hdr=0 hlg=0 pq=0 wide=0 itur=0
+csflags calrgb ptr=1 name=(null) ext=0 supp=1 hdr=0 hlg=0 pq=0 wide=0 itur=0
+csflags lab ptr=1 name=(null) ext=0 supp=1 hdr=0 hlg=0 pq=0 wide=0 itur=0
+csflags srgb.ext ptr=1 name=kCGColorSpaceExtendedSRGB ext=1 supp=1 hdr=0 hlg=0 pq=0 wide=1 itur=0
+csflags srgb.extlin ptr=1 name=kCGColorSpaceExtendedLinearSRGB ext=1 supp=1 hdr=0 hlg=0 pq=0 wide=1 itur=0
+csflags srgb.lin ptr=1 name=kCGColorSpaceLinearSRGB ext=0 supp=1 hdr=0 hlg=0 pq=0 wide=0 itur=0
+csflags srgb.std ptr=1 name=kCGColorSpaceSRGB ext=0 supp=1 hdr=0 hlg=0 pq=0 wide=0 itur=0
+csflags p3.ext ptr=1 name=kCGColorSpaceExtendedDisplayP3 ext=1 supp=1 hdr=0 hlg=0 pq=0 wide=1 itur=0
+csflags p3.lin ptr=1 name=kCGColorSpaceLinearDisplayP3 ext=0 supp=1 hdr=0 hlg=0 pq=0 wide=1 itur=0
+csflags p3pq.ext ptr=0 name=(null) ext=0 supp=0 hdr=0 hlg=0 pq=0 wide=0 itur=0
+csflags p3pq.lin ptr=1 name=kCGColorSpaceLinearDisplayP3 ext=0 supp=1 hdr=0 hlg=0 pq=0 wide=1 itur=0
+csflags p3pq.std ptr=1 name=kCGColorSpaceDisplayP3_PQ ext=0 supp=1 hdr=1 hlg=0 pq=1 wide=1 itur=1
+csflags gray22.ext ptr=1 name=kCGColorSpaceExtendedGray ext=1 supp=1 hdr=0 hlg=0 pq=0 wide=0 itur=0
+csflags extgray.std ptr=1 name=kCGColorSpaceGenericGrayGamma2_2 ext=0 supp=1 hdr=0 hlg=0 pq=0 wide=0 itur=0
+csflags devrgb.ext ptr=0 name=(null) ext=0 supp=0 hdr=0 hlg=0 pq=0 wide=0 itur=0
+csflags pattern.lin ptr=0 name=(null) ext=0 supp=0 hdr=0 hlg=0 pq=0 wide=0 itur=0
+pdfctx=1
+pdfdoc=1
+pdfver=1.3 pages=1
+mediabox=0 0 200 300
+cropbox=10 10 150 250
+title=F46 Title
+author=F46 Author
+raw header=1 eof=1 metadata=1 catalog=1
+ctx=1
+fresh width=1 cap=0 join=0 miter=10 alpha=1 blend=0 flat=0 aa=1 allowsaa=1 iq=0 ri=2 charsp=0 tdm=0 font=0 fs=0 smooth=1
+set width=2.5 cap=1 join=2 miter=3.25 alpha=0.5 blend=1 flat=0.75 aa=0 allowsaa=0 iq=3 ri=4 charsp=1.5 tdm=1 fs=13.5 smooth=0
+saved width=9 alpha=0.25 cap=2 allowsaa=0
+restored width=2.5 alpha=0.5 cap=1 allowsaa=0
+alpha2=1
+width0=0
+capneg=0
+joinneg=0
+miterneg=1
+flat5=5
+ri-default=0
+ri-perceptual=3
+ri-invalid=3
+clamp width=0 alpha=0 miter=1 cap=0 join=0 blend=1 iq=9 flat=5
+fontflags fresh=11111
+fontflags set=00000
+fontflags restored=1
+edr default=1 set=0 get=1
+url=1
+doc=1
+pages=1
+page=1
+streams=2
+page-font-entry=3
+resource F1 type=dict got=1 count=3 gotSubtype=1 subtype=Type1
+resource missing=1
+op q pops count=0
+op cm pops int=20 int=10 int=1 int=0 int=0 int=1 count=6
+op Tf pops int=12 name=F1 count=2
+op Tj pops string count=1
+op rg pops real=0.1 real=0.25 real=0.5 count=3
+op re popInteger=1(25) popString=0 popObject=1(200) popNumber=1(100) popObject2=0
+op f pops count=0
+op TJ array=1 count=3 name=A name=B int=3
+op BDC dict=1 count=1 K=7
+op Q pops count=0
+scan=1 ops=10
+leftover=0
+contentstream-same=1
+op q stop
+stop-scan=1 ops=1
+op q pops count=0
+op cm pops int=20 int=10 int=1 int=0 int=0 int=1 count=6
+op Tf pops int=12 name=F1 count=2
+op Tj pops string count=1
+sub-scan=1 ops=4

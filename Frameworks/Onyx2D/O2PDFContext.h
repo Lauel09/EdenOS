@@ -30,11 +30,40 @@ extern const NSString *kO2PDFContextTitle;
     NSMutableArray *_textStateStack;
     NSMutableArray *_contentStreamStack;
     size_t _length;
+    O2Rect _mediaBox;
+    NSData *_metadata;
+    O2PDFDictionary *_structureTreeRoot;
+    O2PDFObject *_pageRef;
+    NSMutableArray *_tagStack;
+    NSMutableArray *_tagMCIDs;
+    NSMutableArray *_tagPageRefs;
+    O2PDFDictionary *_parentTree;
+    O2PDFDictionary *_idTree;
+    O2PDFDictionary *_dests;
+    O2PDFDictionary *_encryptDictionary;
+    NSData *_encryptKey;
+    BOOL _encryptAES;
+    unsigned _currentObjectNumber;
+    unsigned _currentGeneration;
+    unsigned _nextMCID;
 }
 
 - initWithConsumer:(O2DataConsumer *)consumer mediaBox:(const O2Rect *)mediaBox auxiliaryInfo:(NSDictionary *)auxiliaryInfo;
 
 - (unsigned)length;
+
+- (O2Rect)mediaBox;
+- (void)setInfoString:(NSString *)value forKey:(const char *)key;
+- (void)setCatalogObject:(O2PDFObject *)object forKey:(const char *)key;
+- (void)setPageObject:(O2PDFObject *)object forKey:(const char *)key;
+- (void)setDocumentMetadata:(NSData *)data;
+- (void)setStructureTreeObject:(O2PDFObject *)object forKey:(const char *)key;
+- (void)beginTagWithName:(const char *)name properties:(NSDictionary *)properties;
+- (void)endTag;
+- (void)setPageTagStructureTree:(NSDictionary *)tree;
+- (void)setURLForRect:(O2Rect)rect URLString:(NSString *)string;
+- (void)addDestinationAtPoint:(O2Point)point forName:(NSString *)name;
+- (void)setDestinationForRect:(O2Rect)rect forName:(NSString *)name;
 
 - (void)appendData:(NSData *)data;
 - (void)appendBytes:(const void *)ptr length:(unsigned)length;
@@ -42,6 +71,15 @@ extern const NSString *kO2PDFContextTitle;
 - (void)appendString:(NSString *)string;
 - (void)appendFormat:(NSString *)format, ...;
 - (void)appendPDFStringWithBytes:(const void *)bytes length:(unsigned)length;
+- (void)appendPlainPDFStringWithBytes:(const void *)bytes length:(unsigned)length;
+- (void)appendStreamData:(NSData *)data;
+- (void)setCurrentObjectNumber:(unsigned)number generation:(unsigned)generation;
+- (BOOL)setEncryptionWithOwnerPassword:(NSString *)ownerPassword
+                          userPassword:(NSString *)userPassword
+                             keyLength:(int)keyLength
+                       allowsPrinting:(BOOL)allowsPrinting
+                        allowsCopying:(BOOL)allowsCopying
+                         permissions:(int64_t)permissions;
 
 - (O2PDFObject *)referenceForFontWithName:(NSString *)name size:(float)size;
 - (void)setReference:(O2PDFObject *)reference forFontWithName:(NSString *)name size:(float)size;

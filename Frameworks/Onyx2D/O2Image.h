@@ -208,6 +208,9 @@ uint8_t *O2Image_read_a8u_src_argb8u(O2Image *self, int x, int y, uint8_t *alpha
 O2argb8u *O2ImageRead_G8_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length);
 O2argb8u *O2ImageRead_GA88_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length);
 O2argb8u *O2ImageRead_RGBA8888_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length);
+O2argb8u *O2ImageRead_ARGB8888_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length);
+O2argb8u *O2ImageRead_A8_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length);
+O2argb8u *O2ImageRead_BGR888_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length);
 O2argb8u *O2ImageRead_ABGR8888_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length);
 O2argb8u *O2ImageRead_BGRA8888_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length);
 O2argb8u *O2ImageRead_RGB888_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length);

@@ -292,6 +292,251 @@ static void O2SurfaceWrite_argb8u_to_BGRA8888(O2Surface *self,int x,int y,O2argb
    }
 }
 
+static void O2SurfaceWrite_argb32f_to_BGRA8888(O2Surface *self,int x,int y,O2argb32f *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*4;
+   for(i=0;i<length;i++){
+    O2argb32f rgba=*span++;
+
+    *scanline++=O2ByteFromFloat(rgba.b);
+    *scanline++=O2ByteFromFloat(rgba.g);
+    *scanline++=O2ByteFromFloat(rgba.r);
+    *scanline++=O2ByteFromFloat(rgba.a);
+   }
+}
+
+static void O2SurfaceWrite_argb32f_to_ARGB8888(O2Surface *self,int x,int y,O2argb32f *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*4;
+   for(i=0;i<length;i++){
+    O2argb32f rgba=*span++;
+
+    *scanline++=O2ByteFromFloat(rgba.a);
+    *scanline++=O2ByteFromFloat(rgba.r);
+    *scanline++=O2ByteFromFloat(rgba.g);
+    *scanline++=O2ByteFromFloat(rgba.b);
+   }
+}
+
+static void O2SurfaceWrite_argb8u_to_ARGB8888(O2Surface *self,int x,int y,O2argb8u *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*4;
+   for(i=0;i<length;i++){
+    O2argb8u rgba=*span++;
+
+    *scanline++=rgba.a;
+    *scanline++=rgba.r;
+    *scanline++=rgba.g;
+    *scanline++=rgba.b;
+   }
+}
+
+static void O2SurfaceWrite_argb32f_to_XRGB8888(O2Surface *self,int x,int y,O2argb32f *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*4;
+   for(i=0;i<length;i++){
+    O2argb32f rgba=*span++;
+
+    *scanline++=0xFF;
+    *scanline++=O2ByteFromFloat(rgba.r);
+    *scanline++=O2ByteFromFloat(rgba.g);
+    *scanline++=O2ByteFromFloat(rgba.b);
+   }
+}
+
+static void O2SurfaceWrite_argb8u_to_XRGB8888(O2Surface *self,int x,int y,O2argb8u *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*4;
+   for(i=0;i<length;i++){
+    O2argb8u rgba=*span++;
+
+    *scanline++=0xFF;
+    *scanline++=rgba.r;
+    *scanline++=rgba.g;
+    *scanline++=rgba.b;
+   }
+}
+
+static void O2SurfaceWrite_argb32f_to_RGBA8888_opaque(O2Surface *self,int x,int y,O2argb32f *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*4;
+   for(i=0;i<length;i++){
+    O2argb32f rgba=*span++;
+
+    *scanline++=O2ByteFromFloat(rgba.r);
+    *scanline++=O2ByteFromFloat(rgba.g);
+    *scanline++=O2ByteFromFloat(rgba.b);
+    *scanline++=0xFF;
+   }
+}
+
+static void O2SurfaceWrite_argb8u_to_RGBA8888_opaque(O2Surface *self,int x,int y,O2argb8u *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*4;
+   for(i=0;i<length;i++){
+    O2argb8u rgba=*span++;
+
+    *scanline++=rgba.r;
+    *scanline++=rgba.g;
+    *scanline++=rgba.b;
+    *scanline++=0xFF;
+   }
+}
+
+static void O2SurfaceWrite_argb32f_to_BGRX8888(O2Surface *self,int x,int y,O2argb32f *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*4;
+   for(i=0;i<length;i++){
+    O2argb32f rgba=*span++;
+
+    *scanline++=O2ByteFromFloat(rgba.b);
+    *scanline++=O2ByteFromFloat(rgba.g);
+    *scanline++=O2ByteFromFloat(rgba.r);
+    *scanline++=0xFF;
+   }
+}
+
+static void O2SurfaceWrite_argb8u_to_BGRX8888(O2Surface *self,int x,int y,O2argb8u *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*4;
+   for(i=0;i<length;i++){
+    O2argb8u rgba=*span++;
+
+    *scanline++=rgba.b;
+    *scanline++=rgba.g;
+    *scanline++=rgba.r;
+    *scanline++=0xFF;
+   }
+}
+
+static void O2SurfaceWrite_argb32f_to_ABGR8888_opaque(O2Surface *self,int x,int y,O2argb32f *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*4;
+   for(i=0;i<length;i++){
+    O2argb32f rgba=*span++;
+
+    *scanline++=0xFF;
+    *scanline++=O2ByteFromFloat(rgba.b);
+    *scanline++=O2ByteFromFloat(rgba.g);
+    *scanline++=O2ByteFromFloat(rgba.r);
+   }
+}
+
+static void O2SurfaceWrite_argb8u_to_ABGR8888_opaque(O2Surface *self,int x,int y,O2argb8u *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*4;
+   for(i=0;i<length;i++){
+    O2argb8u rgba=*span++;
+
+    *scanline++=0xFF;
+    *scanline++=rgba.b;
+    *scanline++=rgba.g;
+    *scanline++=rgba.r;
+   }
+}
+
+static void O2SurfaceWrite_argb32f_to_RGB888(O2Surface *self,int x,int y,O2argb32f *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*3;
+   for(i=0;i<length;i++){
+    O2argb32f rgba=*span++;
+
+    *scanline++=O2ByteFromFloat(rgba.r);
+    *scanline++=O2ByteFromFloat(rgba.g);
+    *scanline++=O2ByteFromFloat(rgba.b);
+   }
+}
+
+static void O2SurfaceWrite_argb8u_to_RGB888(O2Surface *self,int x,int y,O2argb8u *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*3;
+   for(i=0;i<length;i++){
+    O2argb8u rgba=*span++;
+
+    *scanline++=rgba.r;
+    *scanline++=rgba.g;
+    *scanline++=rgba.b;
+   }
+}
+
+static void O2SurfaceWrite_argb32f_to_BGR888(O2Surface *self,int x,int y,O2argb32f *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*3;
+   for(i=0;i<length;i++){
+    O2argb32f rgba=*span++;
+
+    *scanline++=O2ByteFromFloat(rgba.b);
+    *scanline++=O2ByteFromFloat(rgba.g);
+    *scanline++=O2ByteFromFloat(rgba.r);
+   }
+}
+
+static void O2SurfaceWrite_argb8u_to_BGR888(O2Surface *self,int x,int y,O2argb8u *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*3;
+   for(i=0;i<length;i++){
+    O2argb8u rgba=*span++;
+
+    *scanline++=rgba.b;
+    *scanline++=rgba.g;
+    *scanline++=rgba.r;
+   }
+}
+
+static void O2SurfaceWrite_argb32f_to_A8(O2Surface *self,int x,int y,O2argb32f *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x;
+   for(i=0;i<length;i++){
+    O2argb32f rgba=*span++;
+
+    *scanline++=O2ByteFromFloat(rgba.a);
+   }
+}
+
+static void O2SurfaceWrite_argb8u_to_A8(O2Surface *self,int x,int y,O2argb8u *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x;
+   for(i=0;i<length;i++){
+    O2argb8u rgba=*span++;
+
+    *scanline++=rgba.a;
+   }
+}
+
 static void O2SurfaceWrite_argb32f_to_RGBA4444(O2Surface *self,int x,int y,O2argb32f *span,int length){
    uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
    int i;
@@ -389,6 +634,11 @@ static BOOL initFunctionsForParameters(O2Surface *self,size_t bitsPerComponent,s
      switch(bitsPerPixel){
      
       case 8:
+       if((bitmapInfo&kO2BitmapAlphaInfoMask)==kO2ImageAlphaOnly){
+        self->_writeargb32f=O2SurfaceWrite_argb32f_to_A8;
+        self->_writeargb8u=O2SurfaceWrite_argb8u_to_A8;
+        return YES;
+       }
        self->_writeargb32f=O2SurfaceWrite_argb32f_to_G8;
        self->_writeargb8u=O2SurfaceWrite_argb8u_to_G8;
        return YES;
@@ -399,6 +649,20 @@ static BOOL initFunctionsForParameters(O2Surface *self,size_t bitsPerComponent,s
        return YES;
 
       case 24:
+       if([colorSpace type]==kO2ColorSpaceModelRGB){
+        switch(bitmapInfo&kO2BitmapByteOrderMask){
+         case kO2BitmapByteOrder16Little:
+         case kO2BitmapByteOrder32Little:
+          self->_writeargb32f=O2SurfaceWrite_argb32f_to_BGR888;
+          self->_writeargb8u=O2SurfaceWrite_argb8u_to_BGR888;
+          return YES;
+
+         default:
+          self->_writeargb32f=O2SurfaceWrite_argb32f_to_RGB888;
+          self->_writeargb8u=O2SurfaceWrite_argb8u_to_RGB888;
+          return YES;
+        }
+       }
        break;
        
       case 32:
@@ -432,7 +696,14 @@ static BOOL initFunctionsForParameters(O2Surface *self,size_t bitsPerComponent,s
            case kO2BitmapByteOrderDefault:
            case kO2BitmapByteOrder16Little:
            case kO2BitmapByteOrder32Little:
+            self->_writeargb32f=O2SurfaceWrite_argb32f_to_BGRA8888;
             self->_writeargb8u=O2SurfaceWrite_argb8u_to_BGRA8888;
+            return YES;
+
+           case kO2BitmapByteOrder16Big:
+           case kO2BitmapByteOrder32Big:
+            self->_writeargb32f=O2SurfaceWrite_argb32f_to_ARGB8888;
+            self->_writeargb8u=O2SurfaceWrite_argb8u_to_ARGB8888;
             return YES;
           }
           break;
@@ -441,9 +712,37 @@ static BOOL initFunctionsForParameters(O2Surface *self,size_t bitsPerComponent,s
           break;
           
          case kO2ImageAlphaNoneSkipLast:
+          switch(bitmapInfo&kO2BitmapByteOrderMask){
+           case kO2BitmapByteOrderDefault:
+           case kO2BitmapByteOrder16Little:
+           case kO2BitmapByteOrder32Little:
+            self->_writeargb32f=O2SurfaceWrite_argb32f_to_ABGR8888_opaque;
+            self->_writeargb8u=O2SurfaceWrite_argb8u_to_ABGR8888_opaque;
+            return YES;
+
+           case kO2BitmapByteOrder16Big:
+           case kO2BitmapByteOrder32Big:
+            self->_writeargb32f=O2SurfaceWrite_argb32f_to_RGBA8888_opaque;
+            self->_writeargb8u=O2SurfaceWrite_argb8u_to_RGBA8888_opaque;
+            return YES;
+          }
           break;
           
          case kO2ImageAlphaNoneSkipFirst:
+          switch(bitmapInfo&kO2BitmapByteOrderMask){
+           case kO2BitmapByteOrderDefault:
+           case kO2BitmapByteOrder16Little:
+           case kO2BitmapByteOrder32Little:
+            self->_writeargb32f=O2SurfaceWrite_argb32f_to_BGRX8888;
+            self->_writeargb8u=O2SurfaceWrite_argb8u_to_BGRX8888;
+            return YES;
+
+           case kO2BitmapByteOrder16Big:
+           case kO2BitmapByteOrder32Big:
+            self->_writeargb32f=O2SurfaceWrite_argb32f_to_XRGB8888;
+            self->_writeargb8u=O2SurfaceWrite_argb8u_to_XRGB8888;
+            return YES;
+          }
           break;
         }
        }
@@ -521,7 +820,8 @@ static BOOL initFunctionsForParameters(O2Surface *self,size_t bitsPerComponent,s
     default: break;
    }
    int bitsPerPixel=(int)bitsPerComponent*components;
-   if((bitmapInfo&kO2BitmapAlphaInfoMask)!=kO2ImageAlphaNone)
+   O2ImageAlphaInfo alphaInfo=(O2ImageAlphaInfo)(bitmapInfo&kO2BitmapAlphaInfoMask);
+   if(alphaInfo!=kO2ImageAlphaNone && alphaInfo!=kO2ImageAlphaOnly)
     bitsPerPixel+=bitsPerComponent;
    
    if(bytes!=NULL){
@@ -548,11 +848,37 @@ static BOOL initFunctionsForParameters(O2Surface *self,size_t bitsPerComponent,s
    if([provider isDirectAccess])
     _pixelBytes=(void *)[provider bytes];
 
-   if(!initFunctionsForParameters(self,bitsPerComponent,_bitsPerPixel,colorSpace,bitmapInfo))
-    NSLog(@"O2Surface -init error, return");
-
    _clampExternalPixels=NO; // only set to yes if premultiplied
    pthread_mutex_init(&_lock,NULL);
+
+   /* The image side normalizes a Default byte order the same way; the surface
+      must agree with it or a Default-order context stores bytes the matching
+      image reader cannot interpret. */
+   O2BitmapInfo surfaceInfo=bitmapInfo;
+   if((surfaceInfo&kO2BitmapByteOrderMask)==kO2BitmapByteOrderDefault) {
+      switch(surfaceInfo&kO2BitmapAlphaInfoMask){
+       case kO2ImageAlphaLast:
+       case kO2ImageAlphaPremultipliedLast:
+       case kO2ImageAlphaNoneSkipLast:
+       case kO2ImageAlphaNoneSkipFirst:
+       case kO2ImageAlphaNone:
+          surfaceInfo|=kO2BitmapByteOrder32Big;
+          break;
+       default:
+#ifdef __LITTLE_ENDIAN__
+          surfaceInfo|=kO2BitmapByteOrder32Little;
+#else
+          surfaceInfo|=kO2BitmapByteOrder32Big;
+#endif
+      }
+   }
+
+   if(!initFunctionsForParameters(self,bitsPerComponent,_bitsPerPixel,colorSpace,surfaceInfo)){
+    NSLog(@"O2Surface -init error, return");
+    [self release];
+    return nil;
+   }
+
    return self;
 }
 

@@ -232,8 +232,11 @@ bool CGPDFDictionaryGetObject(CGPDFDictionaryRef dict, const char *key, CGPDFObj
     if (dict == NULL || key == NULL)
         return false;
     O2PDFObject *v = nil;
-    if (![O2_DICT(dict) getObjectForKey:key value:&v])
+    if (![O2_DICT(dict) getObjectForKey:key value:&v]) {
+        if (value)
+            *value = NULL;
         return false;
+    }
     if (value)
         *value = (CGPDFObjectRef)v;
     return true;
@@ -282,8 +285,11 @@ bool CGPDFDictionaryGetName(CGPDFDictionaryRef dict, const char *key, const char
     if (dict == NULL || key == NULL)
         return false;
     const char *v = NULL;
-    if (![O2_DICT(dict) getNameForKey:key value:&v])
+    if (![O2_DICT(dict) getNameForKey:key value:&v]) {
+        if (value)
+            *value = "";
         return false;
+    }
     if (value)
         *value = v;
     return true;
@@ -293,8 +299,11 @@ bool CGPDFDictionaryGetString(CGPDFDictionaryRef dict, const char *key, CGPDFStr
     if (dict == NULL || key == NULL)
         return false;
     O2PDFString *v = nil;
-    if (![O2_DICT(dict) getStringForKey:key value:&v])
+    if (![O2_DICT(dict) getStringForKey:key value:&v]) {
+        if (value)
+            *value = NULL;
         return false;
+    }
     if (value)
         *value = (CGPDFStringRef)v;
     return true;
@@ -304,8 +313,11 @@ bool CGPDFDictionaryGetArray(CGPDFDictionaryRef dict, const char *key, CGPDFArra
     if (dict == NULL || key == NULL)
         return false;
     O2PDFArray *v = nil;
-    if (![O2_DICT(dict) getArrayForKey:key value:&v])
+    if (![O2_DICT(dict) getArrayForKey:key value:&v]) {
+        if (value)
+            *value = NULL;
         return false;
+    }
     if (value)
         *value = (CGPDFArrayRef)v;
     return true;
@@ -315,8 +327,11 @@ bool CGPDFDictionaryGetDictionary(CGPDFDictionaryRef dict, const char *key, CGPD
     if (dict == NULL || key == NULL)
         return false;
     O2PDFDictionary *v = nil;
-    if (![O2_DICT(dict) getDictionaryForKey:key value:&v])
+    if (![O2_DICT(dict) getDictionaryForKey:key value:&v]) {
+        if (value)
+            *value = NULL;
         return false;
+    }
     if (value)
         *value = (CGPDFDictionaryRef)v;
     return true;

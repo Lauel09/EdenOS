@@ -44,6 +44,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	return _ystep;
 }
 
+-(BOOL)isColored {
+   return _isColored;
+}
+
 -(void)drawInContext:(O2ContextRef)context {
    if(_callbacks.drawPattern!=NULL)
     _callbacks.drawPattern(_info,context);

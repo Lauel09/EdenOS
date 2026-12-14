@@ -15,7 +15,13 @@
 #import <CoreGraphics/CGDataConsumer.h>
 #import <CoreGraphics/CGBitmapContext.h>
 #import <CoreGraphics/CGImageProperties.h>
-#import <Foundation/Foundation.h>
+#import <Foundation/NSObject.h>
+#import <Foundation/NSString.h>
+#import <Foundation/NSData.h>
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSMutableDictionary.h>
+#import <Foundation/NSMutableArray.h>
+#import <Foundation/NSNumber.h>
 #import <Onyx2D/O2ImageDestination.h>
 #import <Onyx2D/O2DataConsumer.h>
 #import <zlib.h>
@@ -69,12 +75,32 @@ CFArrayRef CGImageDestinationCopyTypeIdentifiers(void)
 /* ---------- pixel extraction ---------- */
 typedef struct {
     uint32_t w, h;
-    int ctype; /* PNG colour type: 0 gray, 2 rgb, 4 gray+alpha, 6 rgba */
+    int ctype; /* PNG colour type: 0 gray, 2 rgb, 3 indexed, 4 gray+alpha, 6 rgba */
+    int depth; /* 8 or 16 bits per sample */
+    unsigned char palette[256 * 3];
+    int paletteCount;
     unsigned char *rows;
     uint32_t stride;
 } pixdata;
 
 static void pixdata_free(pixdata *p) { free(p->rows); p->rows = NULL; }
+
+static unsigned rd16(const unsigned char *p, BOOL little)
+{
+    return little ? ((unsigned)p[0] | ((unsigned)p[1] << 8)) : (((unsigned)p[0] << 8) | p[1]);
+}
+static void wr16be(unsigned char *p, unsigned v)
+{
+    p[0] = (unsigned char)(v >> 8);
+    p[1] = (unsigned char)v;
+}
+static unsigned unpremult16(unsigned p, unsigned a)
+{
+    if (a == 65535) return p;
+    if (a == 0) return 0;
+    unsigned long long c = ((unsigned long long)p * 65535 + a / 2) / a;
+    return c > 65535 ? 65535 : (unsigned)c;
+}
 
 static unsigned char unpremult(unsigned char p, unsigned char a)
 {
@@ -103,6 +129,7 @@ static BOOL draw_rgba(CGImageRef img, pixdata *out)
 static BOOL extract_pixels(CGImageRef img, pixdata *out)
 {
     memset(out, 0, sizeof *out);
+    out->depth = 8;
     size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
     size_t bpc = CGImageGetBitsPerComponent(img), bpp = CGImageGetBitsPerPixel(img);
     size_t bpr = CGImageGetBytesPerRow(img);
@@ -120,7 +147,77 @@ static BOOL extract_pixels(CGImageRef img, pixdata *out)
     if (rawlen < (CFIndex)(srcStride * h)) { CFRelease(raw); return draw_rgba(img, out); }
     CGImageAlphaInfo alpha = (CGImageAlphaInfo)(bitmapInfo & kCGBitmapAlphaInfoMask);
     BOOL ok = NO;
-    if (model == kCGColorSpaceModelMonochrome && bpp == 8 && alpha == kCGImageAlphaNone) {
+    if (bpc == 16) {
+        unsigned byteOrder = bitmapInfo & kCGBitmapByteOrderMask;
+        BOOL little = (byteOrder == kCGBitmapByteOrder16Little);
+        BOOL first = (alpha == kCGImageAlphaPremultipliedFirst || alpha == kCGImageAlphaFirst || alpha == kCGImageAlphaNoneSkipFirst);
+        BOOL premult = (alpha == kCGImageAlphaPremultipliedLast || alpha == kCGImageAlphaPremultipliedFirst);
+        BOOL hasAlpha = !(alpha == kCGImageAlphaNoneSkipLast || alpha == kCGImageAlphaNoneSkipFirst || alpha == kCGImageAlphaNone);
+        size_t ncomp = bpp / 16;
+        out->depth = 16;
+        if (model == kCGColorSpaceModelMonochrome && (ncomp == 1 || (ncomp == 2 && hasAlpha))) {
+            size_t opix = (hasAlpha ? 2 : 1) * 2;
+            out->rows = malloc(w * h * opix);
+            out->stride = (uint32_t)(w * opix);
+            out->ctype = hasAlpha ? 4 : 0;
+            for (size_t y = 0; y < h; y++)
+                for (size_t x = 0; x < w; x++) {
+                    const unsigned char *sp = src + y * srcStride + x * ncomp * 2;
+                    unsigned g = rd16(sp + (first ? 2 : 0), little);
+                    unsigned a = hasAlpha ? rd16(sp + (first ? 0 : 2), little) : 65535;
+                    if (premult) g = unpremult16(g, a);
+                    unsigned char *dp = out->rows + (y * w + x) * opix;
+                    wr16be(dp, g);
+                    if (hasAlpha) wr16be(dp + 2, a);
+                }
+            ok = YES;
+        } else if (model == kCGColorSpaceModelRGB && ncomp >= 3) {
+            size_t opix = (hasAlpha ? 4 : 3) * 2;
+            out->rows = malloc(w * h * opix);
+            out->stride = (uint32_t)(w * opix);
+            out->ctype = hasAlpha ? 6 : 2;
+            for (size_t y = 0; y < h; y++)
+                for (size_t x = 0; x < w; x++) {
+                    const unsigned char *sp = src + y * srcStride + x * ncomp * 2;
+                    unsigned r = rd16(sp + (first ? 2 : 0), little);
+                    unsigned g = rd16(sp + (first ? 4 : 2), little);
+                    unsigned b = rd16(sp + (first ? 6 : 4), little);
+                    unsigned a = hasAlpha ? rd16(sp + (first ? 0 : 6), little) : 65535;
+                    if (premult) { r = unpremult16(r, a); g = unpremult16(g, a); b = unpremult16(b, a); }
+                    unsigned char *dp = out->rows + (y * w + x) * opix;
+                    wr16be(dp, r); wr16be(dp + 2, g); wr16be(dp + 4, b);
+                    if (hasAlpha) wr16be(dp + 6, a);
+                }
+            ok = YES;
+        }
+    } else if (model == kCGColorSpaceModelUnknown && bpp == 8 && alpha == kCGImageAlphaOnly) {
+        /* alpha-only: the host writes gray+alpha with a zero gray channel */
+        out->rows = malloc(w * h * 2);
+        out->stride = (uint32_t)(w * 2);
+        out->ctype = 4; out->depth = 8;
+        for (size_t y = 0; y < h; y++)
+            for (size_t x = 0; x < w; x++) {
+                out->rows[(y * w + x) * 2] = 0;
+                out->rows[(y * w + x) * 2 + 1] = src[y * srcStride + x];
+            }
+        ok = YES;
+    } else if (model == kCGColorSpaceModelIndexed && bpp == 8 && alpha == kCGImageAlphaNone &&
+               [(id)cs respondsToSelector:@selector(paletteBytes)]) {
+        id ix = (id)cs;
+        CGColorSpaceRef base = (CGColorSpaceRef)[ix baseColorSpace];
+        unsigned hival = [ix hival];
+        const unsigned char *pal = [ix paletteBytes];
+        size_t ncomp = base ? CGColorSpaceGetNumberOfComponents(base) : 0;
+        if (ncomp == 3 && hival < 256) {
+            out->rows = malloc(w * h);
+            out->stride = (uint32_t)w;
+            out->ctype = 3; out->depth = 8;
+            out->paletteCount = (int)hival + 1;
+            memcpy(out->palette, pal, (hival + 1) * 3);
+            for (size_t y = 0; y < h; y++) memcpy(out->rows + y * w, src + y * srcStride, w);
+            ok = YES;
+        }
+    } else if (model == kCGColorSpaceModelMonochrome && bpp == 8 && alpha == kCGImageAlphaNone) {
         out->rows = malloc(w * h); out->stride = w; out->ctype = 0;
         for (size_t y = 0; y < h; y++) memcpy(out->rows + y * w, src + y * srcStride, w);
         ok = YES;
@@ -144,9 +241,9 @@ static BOOL extract_pixels(CGImageRef img, pixdata *out)
         BOOL premult = (alpha == kCGImageAlphaPremultipliedLast || alpha == kCGImageAlphaPremultipliedFirst);
         BOOL hasAlphaOut = !(alpha == kCGImageAlphaNoneSkipLast || alpha == kCGImageAlphaNoneSkipFirst || alpha == kCGImageAlphaNone);
         int chR, chG, chB, chA;
-        if (little) { /* B,G,R,A or A,B,G,R */
-            chB = 0; chG = 1; chR = 2; chA = 3;
-            if (first) { chA = 0; chB = 1; chG = 2; chR = 3; }
+        if (little) { /* 32Little memory: last=R,G,B,A, first=B,G,R,A */
+            if (first) { chB = 0; chG = 1; chR = 2; chA = 3; }
+            else       { chR = 0; chG = 1; chB = 2; chA = 3; }
         } else { /* 32Big, and ravyn's ByteOrderDefault convention: R,G,B,A */
             chR = 0; chG = 1; chB = 2; chA = 3;
             if (first) { chA = 0; chR = 1; chG = 2; chB = 3; }
@@ -228,14 +325,22 @@ static void build_exif(CFMutableDataRef out, uint32_t w, uint32_t h,
     #undef ENT
 }
 
-static int png_filter_score(const unsigned char *fwd, unsigned n)
-{
+static int png_filter_score(const unsigned char *fwd, unsigned n){
     int s = 0;
     for (unsigned i = 0; i < n; i++) s += abs((signed char)fwd[i]);
     return s;
 }
 
-static BOOL write_png(CFMutableDataRef out, const pixdata *im, uint32_t dpiXpts, uint32_t dpiYpts, BOOL fromSource)
+static BOOL color_space_is_srgb(CGColorSpaceRef cs)
+{
+    if (cs == NULL) return NO;
+    CFStringRef name = CGColorSpaceCopyName(cs);
+    BOOL result = (name != NULL && CFEqual(name, kCGColorSpaceSRGB));
+    if (name) CFRelease(name);
+    return result;
+}
+
+static BOOL write_png(CFMutableDataRef out, const pixdata *im, uint32_t dpiXpts, uint32_t dpiYpts, BOOL sRGB)
 {
     uint32_t dpiX = dpiXpts ? (uint32_t)lround(dpiXpts * 100.0 / 2.54) : 0;
     uint32_t dpiY = dpiYpts ? (uint32_t)lround(dpiYpts * 100.0 / 2.54) : 0;
@@ -243,15 +348,17 @@ static BOOL write_png(CFMutableDataRef out, const pixdata *im, uint32_t dpiXpts,
     buf_append(out, sig, 8);
     unsigned char ihdr[13];
     put32be(ihdr, im->w); put32be(ihdr + 4, im->h);
-    ihdr[8] = 8; ihdr[9] = (unsigned char)im->ctype; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+    ihdr[8] = (unsigned char)im->depth; ihdr[9] = (unsigned char)im->ctype; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
     append_chunk(out, "IHDR", ihdr, 13);
+    if (im->ctype == 3 && im->paletteCount > 0)
+        append_chunk(out, "PLTE", im->palette, (uint32_t)im->paletteCount * 3);
     if (im->ctype == 2 || im->ctype == 6) {
         unsigned char srgb = 0;
         append_chunk(out, "sRGB", &srgb, 1);
     }
     {
         CFMutableDataRef exif = CFDataCreateMutable(NULL, 0);
-        build_exif(exif, im->w, im->h, dpiXpts, dpiYpts, fromSource);
+        build_exif(exif, im->w, im->h, dpiXpts, dpiYpts, sRGB);
         append_chunk(out, "eXIf", CFDataGetBytePtr(exif), (uint32_t)CFDataGetLength(exif));
         CFRelease(exif);
     }
@@ -261,7 +368,7 @@ static BOOL write_png(CFMutableDataRef out, const pixdata *im, uint32_t dpiXpts,
         append_chunk(out, "pHYs", phys, 9);
     }
     /* filter rows (MSAD heuristic, ties keep the lower filter number) */
-    int bpp = im->ctype == 0 ? 1 : im->ctype == 4 ? 2 : im->ctype == 2 ? 3 : 4;
+    int bpp = (im->ctype == 0 ? 1 : im->ctype == 4 ? 2 : im->ctype == 2 ? 3 : im->ctype == 3 ? 1 : 4) * (im->depth == 16 ? 2 : 1);
     size_t streamLen = (size_t)im->h * (im->stride + 1);
     unsigned char *stream = malloc(streamLen);
     unsigned char *cand = malloc(im->stride);
@@ -604,6 +711,7 @@ static void dpi_points_from_props(CFDictionaryRef props, _F29ImageDestination *w
 
 static void dest_add_image(_F29ImageDestination *w, CGImageRef image, CFDictionaryRef props, BOOL fromSource)
 {
+    (void)fromSource;
     if (!w || !image) return;
     if (w->_mode == F29MODE_PNG) {
         pixdata pd;
@@ -611,7 +719,7 @@ static void dest_add_image(_F29ImageDestination *w, CGImageRef image, CFDictiona
         double dpiXpts, dpiYpts;
         dpi_points_from_props(props, w, &dpiXpts, &dpiYpts);
         if (!w->_firstW) { w->_firstW = pd.w; w->_firstH = pd.h; }
-        write_png(w->_accum, &pd, (uint32_t)lround(dpiXpts), (uint32_t)lround(dpiYpts), fromSource);
+        write_png(w->_accum, &pd, (uint32_t)lround(dpiXpts), (uint32_t)lround(dpiYpts), color_space_is_srgb(CGImageGetColorSpace(image)));
         pixdata_free(&pd);
     } else if (w->_mode == F29MODE_JPEG) {
         if (!w->_firstW) { w->_firstW = (uint32_t)CGImageGetWidth(image); w->_firstH = (uint32_t)CGImageGetHeight(image); }
