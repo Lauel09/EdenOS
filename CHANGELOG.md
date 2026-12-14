@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C61 gate PASS: libsystem_m scalar math parity (4696-check host-differential probe, warm guest PASS 08:10, diffs=0; 497/444 exports vs SDK .tbd, 0 missing)
+
 ## 2026-12-14 — F27 gate PASS: CoreData breadth 2 parity (226-check host-differential probe, persistent history/batch/migration/merge/FRC; warm guest PASS 08:00)
 
 ## 2026-12-14 — C59 gate PASS: libsystem_pthread parity (209/209 exports vs host .tbd, warm PASS x3; main-stack size diff kernel-owned)
