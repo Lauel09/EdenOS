@@ -379,3 +379,175 @@ F38 z comp c1 name=3 type=1 range=1 depth=8 off=8
 F38 z comp c2 name=4 type=1 range=1 depth=8 off=0
 F38 z comp c3 name=1 type=1 range=1 depth=8 off=24
 F38 z comp c4 name=0 type=0 range=0 depth=0 off=0
+F38 y key AddressFormat=IOSurfaceAddressFormat
+F38 y key AllocateFromSuperbuffer=IOSurfaceAllocateFromSuperbuffer
+F38 y key AlphaChannelIsOpaque=AlphaChannelIsOpaque
+F38 y key AlphaChannelMode=AlphaChannelMode
+F38 y key AlphaChannelMode_PremultipliedAlpha=PremultipliedAlpha
+F38 y key AlphaChannelMode_StraightAlpha=StraightAlpha
+F38 y key BufferTileFormat=IOSurfaceBufferTileFormat
+F38 y key BufferTileMode=IOSurfaceBufferTileMode
+F38 y key ChromaLocationBottomField=IOSurfaceChromaLocationBottomField
+F38 y key ChromaLocationTopField=IOSurfaceChromaLocationTopField
+F38 y key ChromaLocation_Bottom=Bottom
+F38 y key ChromaLocation_BottomLeft=BottomLeft
+F38 y key ChromaLocation_Center=Center
+F38 y key ChromaLocation_DV420=DV 4:2:0
+F38 y key ChromaLocation_Left=Left
+F38 y key ChromaLocation_Top=Top
+F38 y key ChromaLocation_TopLeft=TopLeft
+F38 y key ChromaSubsampling=IOSurfaceChromaSubsampling
+F38 y key ChromaSubsampling_411=4:1:1
+F38 y key ChromaSubsampling_420=4:2:0
+F38 y key ChromaSubsampling_422=4:2:2
+F38 y key ClassName=IOSurfaceClass
+F38 y key CleanAperture=IOSurfaceCleanAperture
+F38 y key CleanApertureHeight=Height
+F38 y key CleanApertureHorizontalOffset=HorizontalOffset
+F38 y key CleanApertureVerticalOffset=VerticalOffset
+F38 y key CleanApertureWidth=Width
+F38 y key ClientAddress=IOSurfaceAddress
+F38 y key ClientAddressOffset=IOSurfaceAddressOffset
+F38 y key ClientAddressRanges=IOSurfaceAddressRanges
+F38 y key ClientDirection=IOSurfaceDirection
+F38 y key ColorPrimaries=IOSurfaceColorPrimaries
+F38 y key ColorPrimaries_DCI_P3=DCI_P3
+F38 y key ColorPrimaries_EBU_3213=EBU_3213
+F38 y key ColorPrimaries_ITU_R_2020=ITU_R_2020
+F38 y key ColorPrimaries_ITU_R_709_2=ITU_R_709_2
+F38 y key ColorPrimaries_JEDEC_P22=JEDEC_P22
+F38 y key ColorPrimaries_P3_D65=P3_D65
+F38 y key ColorPrimaries_SMPTE_C=SMPTE_C
+F38 y key ColorSpaceID=IOSurfaceColorSpaceID
+F38 y key ContentLightLevelInfo=ContentLightLevelInfo
+F38 y key CreationProperties=CreationProperties
+F38 y key DecoderTimes=IOSurfaceDecoderTimes
+F38 y key DefaultAttachments=IOSurfaceDefaultAttachments
+F38 y key DefaultBulkAttachments=IOSurfaceDefaultBulkAttachments
+F38 y key DisplayDitherCbThresholds=IOSurfaceDisplayDitherCbThresholds
+F38 y key DisplayDitherCrThresholds=IOSurfaceDisplayDitherCrThresholds
+F38 y key DisplayDitherThresholds=IOSurfaceDisplayDitherThresholds
+F38 y key DisplayDitherYThresholds=IOSurfaceDisplayDitherYThresholds
+F38 y key DisplayMaskRectangle=DisplayMaskRectangle
+F38 y key DisplayMaskRectangle_RectangleHeight=RectangleHeight
+F38 y key DisplayMaskRectangle_RectangleLeft=RectangleLeft
+F38 y key DisplayMaskRectangle_RectangleTop=RectangleTop
+F38 y key DisplayMaskRectangle_RectangleWidth=RectangleWidth
+F38 y key DisplayMaskRectangle_ReferenceRasterHeight=ReferenceRasterHeight
+F38 y key DisplayMaskRectangle_ReferenceRasterWidth=ReferenceRasterWidth
+F38 y key DisplayTimes=IOSurfaceDisplayTimes
+F38 y key DolbyVisionRPUData=DolbyVisionRPUData
+F38 y key EDRFactor=IOSurfaceEDRFactor
+F38 y key EnableStatistics=IOSurfaceEnableStatistics
+F38 y key EncoderTimes=IOSurfaceEncoderTimes
+F38 y key FieldCount=IOSurfaceFieldCount
+F38 y key FieldDetail=IOSurfaceFieldDetail
+F38 y key FieldDetail_SpatialFirstLineEarly=SpatialFirstLineEarly
+F38 y key FieldDetail_SpatialFirstLineLate=SpatialFirstLineLate
+F38 y key FieldDetail_TemporalBottomFirst=TemporalBottomFirst
+F38 y key FieldDetail_TemporalTopFirst=TemporalTopFirst
+F38 y key GPUGlobalRO=IOSurfaceGPUGlobalRO
+F38 y key GPUTimes=IOSurfaceGPUTimes
+F38 y key GammaLevel=IOSurfaceGammaLevel
+F38 y key HDRImageStatisticsInfoFiltered=HDRImageStatisticsInfoFiltered
+F38 y key HDRImageStatisticsInfoRaw=HDRImageStatisticsInfoRaw
+F38 y key HDRImageStatisticsInfoTransferFunction=TransferFunction
+F38 y key HDRImageStatisticsInfo_Average=Average
+F38 y key HDRImageStatisticsInfo_Maximum=Maximum
+F38 y key HDRImageStatisticsInfo_Minimum=Minimum
+F38 y key HorizontalDisparityAdjustment=HorizontalDisparityAdjustment
+F38 y key HostOnly=IOSurfaceHostOnly
+F38 y key IsDisplayable=IsDisplayable
+F38 y key IsPrivate=IOSurfaceIsPrivate
+F38 y key MapCacheAttribute=IOSurfaceMapCacheAttribute
+F38 y key MasteringDisplayColorVolume=MasteringDisplayColorVolume
+F38 y key MemoryPoolCacheModeSwitchEnabled=IOSurfaceMemoryPoolCacheModeSwitchEnabled
+F38 y key MemoryPoolEntitlement=IOSurfaceMemoryPoolEntitlement
+F38 y key MemoryPoolSize=IOSurfaceMemoryPoolSize
+F38 y key MemoryPoolZeroFillEnabled=IOSurfaceMemoryPoolZerofillEnabled
+F38 y key MemoryRegion=IOSurfaceMemoryRegion
+F38 y key MetalSharedTexture=MetalSharedTexture
+F38 y key NonPurgeable=IOSurfaceNonPurgeable
+F38 y key PixelAspectRatio=IOSurfacePixelAspectRatio
+F38 y key PixelAspectRatioHorizontalSpacing=HorizontalSpacing
+F38 y key PixelAspectRatioVerticalSpacing=VerticalSpacing
+F38 y key PixelCastingAllowed=IOSurfacePixelSizeCastingAllowed
+F38 y key PlaneBytesPerCompressedTileHeader=IOSurfacePlaneBytesPerCompressedTileHeader
+F38 y key PlaneBytesPerRowOfCompressedTileHeaderGroups=IOSurfacePlaneBytesPerRowOfCompressedTileHeaderGroups
+F38 y key PlaneBytesPerRowOfTileData=IOSurfacePlaneBytesPerRowOfTileData
+F38 y key PlaneBytesPerTileData=IOSurfacePlaneBytesPerTileData
+F38 y key PlaneCompressedTileDataRegionOffset=IOSurfacePlaneCompressedTileDataRegionOffset
+F38 y key PlaneCompressedTileHeaderRegionOffset=IOSurfacePlaneCompressedTileHeaderRegionOffset
+F38 y key PlaneCompressedTileHeight=IOSurfacePlaneCompressedTileHeight
+F38 y key PlaneCompressedTileWidth=IOSurfacePlaneCompressedTileWidth
+F38 y key PlaneCompressionFootprint=IOSurfacePlaneCompressionFootprint
+F38 y key PlaneCompressionType=IOSurfacePlaneCompressionType
+F38 y key PlaneDataRegionBytesPerSlice=IOSurfacePlaneDataRegionBytesPerSlice
+F38 y key PlaneExtendedPixelsOnBottom=IOSurfacePlaneExtendedPixelsOnBottom
+F38 y key PlaneExtendedPixelsOnLeft=IOSurfacePlaneExtendedPixelsOnLeft
+F38 y key PlaneExtendedPixelsOnRight=IOSurfacePlaneExtendedPixelsOnRight
+F38 y key PlaneExtendedPixelsOnTop=IOSurfacePlaneExtendedPixelsOnTop
+F38 y key PlaneHTPCPredictionSelector=IOSurfacePlaneHTPCPredictionSelector
+F38 y key PlaneHTPCVerticalHeaderGroupingMode=IOSurfacePlaneHTPCVerticalHeaderGroupingMode
+F38 y key PlaneHeaderRegionBytesPerSlice=IOSurfacePlaneHeaderRegionBytesPerSlice
+F38 y key PlaneHeightInCompressedTiles=IOSurfacePlaneHeightInCompressedTiles
+F38 y key PlaneHorizontalPixelOffsetWithinCompressedTileArray=IOSurfacePlaneHorizontalPixelOffsetWithinCompressedTileArray
+F38 y key PlaneVerticalPixelOffsetWithinCompressedTileArray=IOSurfacePlaneVerticalPixelOffsetWithinCompressedTileArray
+F38 y key PlaneWidthInCompressedTiles=IOSurfacePlaneWidthInCompressedTiles
+F38 y key PreallocPages=IOSurfacePreallocPages
+F38 y key PrefetchPages=IOSurfacePrefetchPages
+F38 y key PrefixForUnrecognizedColorPrimariesCodePoint=ColorPrimaries#
+F38 y key PrefixForUnrecognizedTransferFunctionCodePoint=TransferFunction#
+F38 y key PrefixForUnrecognizedYCbCrMatrixCodePoint=YCbCrMatrix#
+F38 y key ProhibitUseCount=IOSurfaceProhibitUseCount
+F38 y key ProtectionOptions=IOSurfaceProtectionOptions
+F38 y key PurgeWhenNotInUse=IOSurfacePurgeWhenNotInUse
+F38 y key ResetDefaultAttachmentsWhenNotInUse=IOSurfaceResetDefaultAttachmentsWhenNotInUse
+F38 y key ScalerTimes=IOSurfaceScalerTimes
+F38 y key SceneIllumination=SceneIllumination
+F38 y key SliceCount=IOSurfaceSliceCount
+F38 y key Superbuffer=IOSurfaceSuperbuffer
+F38 y key SysMemOnly=IOSurfaceSysMemOnly
+F38 y key TimingInfo=IOSurfaceTimingInfo
+F38 y key TouchEventTimes=kIOSurfaceTouchEventTimes
+F38 y key TransferFunction=IOSurfaceTransferFunction
+F38 y key TransferFunction_ARIB_STD_B67_HLG=ITU_R_2100_HLG
+F38 y key TransferFunction_ITU_R_2020=ITU_R_2020
+F38 y key TransferFunction_ITU_R_2100_HLG=ITU_R_2100_HLG
+F38 y key TransferFunction_ITU_R_709_2=ITU_R_709_2
+F38 y key TransferFunction_Linear=Linear
+F38 y key TransferFunction_SMPTE_240M_1995=SMPTE_240M_1995
+F38 y key TransferFunction_SMPTE_ST_2084_PQ=SMPTE_ST_2084_PQ
+F38 y key TransferFunction_SMPTE_ST_428_1=SMPTE_ST_428_1
+F38 y key TransferFunction_UseGamma=UseGamma
+F38 y key TransferFunction_aYCC=aYCC
+F38 y key TransferFunction_sRGB=IEC_sRGB
+F38 y key Type=IOSurfaceType
+F38 y key UseReserve=IOSurfaceUseReserve
+F38 y key VersatileSenselArrayPattern=VersatileSenselArrayPattern
+F38 y key YCbCrMatrix=IOSurfaceYCbCrMatrix
+F38 y key YCbCrMatrix_IPT_String=IPT
+F38 y key YCbCrMatrix_ITU_R_2020_String=ITU_R_2020
+F38 y key YCbCrMatrix_ITU_R_2100_ICtCp_String=ITU_R_2100_ICtCp
+F38 y key YCbCrMatrix_ITU_R_601_4_String=ITU_R_601_4
+F38 y key YCbCrMatrix_ITU_R_709_2_String=ITU_R_709_2
+F38 y key YCbCrMatrix_Identity_String=Identity
+F38 y key YCbCrMatrix_SMPTE_240M_1995_String=SMPTE_240M_1995
+F38 y remote=com.apple.IOSurface.Remote
+F38 y made=1
+F38 y plain p0 off=0 size=16384 htpc=0 grp=0
+F38 y plain p1 off=0 size=0 htpc=0 grp=0
+F38 y plain p2 off=0 size=0 htpc=0 grp=0
+F38 y 2p p0 off=0 size=8192 htpc=0 grp=0
+F38 y 2p p1 off=16384 size=8192 htpc=0 grp=0
+F38 y 2p p2 off=0 size=0 htpc=0 grp=0
+F38 y bpr128 p0 off=0 size=16384 htpc=0 grp=0
+F38 y bpr128 p1 off=0 size=0 htpc=0 grp=0
+F38 y bpr128 p2 off=0 size=0 htpc=0 grp=0
+F38 y off4096 p0 off=4096 size=16384 htpc=0 grp=0
+F38 y off4096 p1 off=0 size=0 htpc=0 grp=0
+F38 y off4096 p2 off=0 size=0 htpc=0 grp=0
+F38 y htpc p0 off=0 size=2048 htpc=0 grp=0
+F38 y htpc p1 off=0 size=0 htpc=0 grp=0
+F38 y htpc p2 off=0 size=0 htpc=0 grp=0
+F38 y gpupol-null=1
