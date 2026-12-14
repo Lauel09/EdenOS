@@ -996,6 +996,7 @@ _fsi_get_grouplist(si_mod_t *si, const char *user)
 	gid_t gid, basegid;
 	gid_t *gidlist;
 	struct passwd *pw;
+	int user_found;
 
 	if (user == NULL) return NULL;
 
@@ -1003,12 +1004,14 @@ _fsi_get_grouplist(si_mod_t *si, const char *user)
 	gidcount = 0;
 	f = NULL;
 	basegid = -1;
+	user_found = 0;
 
 	item = si->vtable->sim_user_byname(si, user);
 	if (item != NULL)
 	{
 		pw = (struct passwd *)((uintptr_t)item + sizeof(si_item_t));
 		basegid = pw->pw_gid;
+		user_found = 1;
 		si_item_release(item);
 		item = NULL;
 	}
@@ -1073,6 +1076,21 @@ _fsi_get_grouplist(si_mod_t *si, const char *user)
 	}
 
 	fclose(f);
+
+#if !DS_AVAILABLE
+	/* No DirectoryService in this build: the flat files are the only
+	 * grouplist source, so a known user with no /etc/group entry must
+	 * still yield the base gid instead of "not found". */
+	if (gidcount == 0 && user_found)
+	{
+		gidlist = (gid_t *)reallocf(gidlist, sizeof(gid_t));
+		if (gidlist != NULL)
+		{
+			gidlist[0] = basegid;
+			gidcount = 1;
+		}
+	}
+#endif
 
 	if (gidcount != 0) {
 		item = (si_item_t *)LI_ils_create("L4488s4@", (unsigned long)si, CATEGORY_GROUPLIST, 1, va, vb, user, gidcount, 
