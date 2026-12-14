@@ -1,7 +1,6 @@
 # Changelog
 ## 2026-12-15 - F68 gate PASS: CoreData breadth 3 (constraints, parent/child contexts, merge policy, fetched properties; warm 3/3)
-## 2026-12-15 - F68 gate PASS: CoreData breadth 3 (constraints, parent/child contexts, merge policy, fetched properties; warm 3/3)
-
+## 2026-12-15 - F67 gate PASS: CoreGraphics offscreen breadth 2 (bitmap formats, path fill/stroke, PNG round-trip; 84 checks warm 4/4)
 ## 2026-12-15 - F65 gate PASS: framework regression sweep (CF URL resource properties NULL keys dict; prefs diag; warm 4/4)
 ## 2026-12-15 - F64 gate PASS: CoreText breadth 3 (font tables, line bounds, run ptr accessors, font manager keys; 91 checks)
 ## 2026-12-15 - C102 gate PASS: libsystem_c breadth 2 (stdio, locale, regex, time, memstream; warm 5/5)
