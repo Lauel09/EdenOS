@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - C109 gate PASS: libsystem_c breadth 5 (strtod/strtol/printf/sscanf, fnmatch/glob/wordexp, mbrtowc/locale, mktime DST/strftime/strptime; 208+171+179+164 host-golden checks)
 ## 2026-12-15 - F76 gate PASS: ImageIO breadth 3 (16-bit gray/RGBA parity, Exif sub-IFD inline values, TIFF/BMP props, GIF canvas; 308 host-golden checks)
 ## 2026-12-15 - F77 gate PASS: IOSurface breadth 3 (shared/atomic use-category counts, kernel unlock via kext lock state, send-right lookup; 133 host-golden lines)
 ## 2026-12-15 - F75 gate PASS: CoreText breadth 5 (ruby annotation API, run delegate metrics, multi-run splitting, language extents, frame progression; 86 host-golden checks)

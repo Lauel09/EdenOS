@@ -1,0 +1,164 @@
+c109.z.0.fmt0=n=9 s=UTC +0000
+c109.z.0.fmt1=n=9 s=    +0000
+c109.z.0.mk=t=1717243200 errno=0
+c109.z.0.mk.tm=124-06-01T12:00:00 wd=6 yd=152 dst=0
+c109.z.0.mk.back=2024-06-01T12:00:00+0000|UTC
+c109.z.1.fmt0=n=9 s=EST -0500
+c109.z.1.fmt1=n=9 s=EDT -0400
+c109.z.1.mk=t=1717257600 errno=0
+c109.z.1.mk.tm=124-06-01T12:00:00 wd=6 yd=152 dst=1
+c109.z.1.mk.back=2024-06-01T12:00:00-0400|EDT
+c109.z.2.fmt0=n=10 s=AEST +1000
+c109.z.2.fmt1=n=10 s=AEDT +1100
+c109.z.2.mk=t=1717203600 errno=0
+c109.z.2.mk.tm=124-06-01T12:00:00 wd=6 yd=152 dst=1
+c109.z.2.mk.back=2024-06-01T12:00:00+1100|AEDT
+c109.z.3.fmt0=n=9 s=IST +0530
+c109.z.3.fmt1=n=9 s=    +0530
+c109.z.3.mk=t=1717223400 errno=0
+c109.z.3.mk.tm=124-06-01T12:00:00 wd=6 yd=152 dst=0
+c109.z.3.mk.back=2024-06-01T12:00:00+0530|IST
+c109.z.4.fmt0=n=11 s=+0330 +0330
+c109.z.4.fmt1=n=9 s=    +0330
+c109.z.4.mk=t=1717230600 errno=0
+c109.z.4.mk.tm=124-06-01T12:00:00 wd=6 yd=152 dst=0
+c109.z.4.mk.back=2024-06-01T12:00:00+0330|+0330
+c109.z.5.fmt0=n=9 s=PST -0800
+c109.z.5.fmt1=n=9 s=PDT -0700
+c109.z.5.mk=t=1717268400 errno=0
+c109.z.5.mk.tm=124-06-01T12:00:00 wd=6 yd=152 dst=1
+c109.z.5.mk.back=2024-06-01T12:00:00-0700|PDT
+c109.gap.neg=t=1710055800 errno=0
+c109.gap.neg.tm=124-03-10T03:30:00 wd=0 yd=69 dst=1
+c109.gap.neg.back=2024-03-10T03:30:00-0400|EDT
+c109.gap.0=t=1710055800 errno=0
+c109.gap.0.tm=124-03-10T03:30:00 wd=0 yd=69 dst=1
+c109.gap.0.back=2024-03-10T03:30:00-0400|EDT
+c109.gap.1=t=1710052200 errno=0
+c109.gap.1.tm=124-03-10T01:30:00 wd=0 yd=69 dst=0
+c109.gap.1.back=2024-03-10T01:30:00-0500|EST
+c109.dup.neg=t=1730611800 errno=0
+c109.dup.neg.tm=124-11-03T01:30:00 wd=0 yd=307 dst=1
+c109.dup.neg.back=2024-11-03T01:30:00-0400|EDT
+c109.dup.0=t=1730615400 errno=0
+c109.dup.0.tm=124-11-03T01:30:00 wd=0 yd=307 dst=0
+c109.dup.0.back=2024-11-03T01:30:00-0500|EST
+c109.dup.1=t=1730611800 errno=0
+c109.dup.1.tm=124-11-03T01:30:00 wd=0 yd=307 dst=1
+c109.dup.1.back=2024-11-03T01:30:00-0400|EDT
+c109.before=t=1710053999 errno=0
+c109.before.tm=124-03-10T01:59:59 wd=0 yd=69 dst=0
+c109.before.back=2024-03-10T01:59:59-0500|EST
+c109.after=t=1710054000 errno=0
+c109.after.tm=124-03-10T03:00:00 wd=0 yd=69 dst=1
+c109.after.back=2024-03-10T03:00:00-0400|EDT
+c109.leap=t=1709226000 errno=0
+c109.leap.tm=124-02-29T12:00:00 wd=4 yd=59 dst=0
+c109.leap.back=2024-02-29T12:00:00-0500|EST
+c109.sec60=t=1717257660 errno=0
+c109.sec60.tm=124-06-01T12:01:00 wd=6 yd=152 dst=1
+c109.sec60.back=2024-06-01T12:01:00-0400|EDT
+c109.neg.time=t=17999 errno=0
+c109.neg.time.tm=69-12-31T23:59:59 wd=3 yd=364 dst=0
+c109.neg.time.back=1969-12-31T23:59:59-0500|EST
+c109.y1900=t=-2208970800 errno=0
+c109.y1900.tm=0-01-01T00:00:00 wd=1 yd=0 dst=0
+c109.y1900.back=1900-01-01T00:00:00-0500|EST
+c109.y1970=t=18000 errno=0
+c109.y1970.tm=70-01-01T00:00:00 wd=4 yd=0 dst=0
+c109.y1970.back=1970-01-01T00:00:00-0500|EST
+c109.y2038=t=2147501648 errno=0
+c109.y2038.tm=138-01-19T03:14:08 wd=2 yd=18 dst=0
+c109.y2038.back=2038-01-19T03:14:08-0500|EST
+c109.y2100=t=4107560400 errno=0
+c109.y2100.tm=200-03-01T00:00:00 wd=1 yd=59 dst=0
+c109.y2100.back=2100-03-01T00:00:00-0500|EST
+c109.ignore.wd=t=1710055800 errno=0
+c109.ignore.wd.tm=124-03-10T03:30:00 wd=0 yd=69 dst=1
+c109.ignore.wd.back=2024-03-10T03:30:00-0400|EDT
+c109.s.dup=t=1712417400 errno=0
+c109.s.dup.tm=124-04-07T02:30:00 wd=0 yd=97 dst=1
+c109.s.dup.back=2024-04-07T02:30:00+1100|AEDT
+c109.s.gap=t=1728142200 errno=0
+c109.s.gap.tm=124-10-06T02:30:00 wd=0 yd=279 dst=1
+c109.s.gap.back=2024-10-06T02:30:00+1100|AEDT
+c109.tg=t=1710037800
+c109.gt.0.g=1970-01-01T00:00:00 wd=4 yd=0
+c109.gt.0.l=1969-12-31T19:00:00-0500 dst=0
+c109.gt.-1.g=1969-12-31T23:59:59 wd=3 yd=364
+c109.gt.-1.l=1969-12-31T18:59:59-0500 dst=0
+c109.gt.max.g=2038-01-19T03:14:07 wd=2 yd=18
+c109.gt.max.l=2038-01-18T22:14:07-0500 dst=0
+c109.gt.max1.g=2038-01-19T03:14:08 wd=2 yd=18
+c109.gt.max1.l=2038-01-18T22:14:08-0500 dst=0
+c109.gt.min.g=1901-12-13T20:45:52 wd=5 yd=346
+c109.gt.min.l=1901-12-13T15:45:52-0500 dst=0
+c109.gt.y9999.g=9999-12-31T23:59:59 wd=5 yd=364
+c109.gt.y9999.l=9999-12-31T18:59:59-0500 dst=0
+c109.gt.y10000.g=10000-01-01T00:00:00 wd=6 yd=0
+c109.gt.y10000.l=9999-12-31T19:00:00-0500 dst=0
+c109.gt.y1.g=0001-01-01T00:00:00 wd=1 yd=0
+c109.gt.y1.l=0000-12-31T19:00:00-0500 dst=0
+c109.sp.basic=end=19 tm=124-03-10T02:30:00 wd=0 yd=69 dst=-1
+c109.sp.basic.mk=1710037800
+c109.sp.gap=end=19 tm=124-03-10T02:30:00 wd=0 yd=69 dst=-1
+c109.sp.gap.mk=1710055800
+c109.sp.z=end=25 tm=124-06-01T12:00:00 wd=6 yd=152 dst=1
+c109.sp.z.mk=1717257600
+c109.sp.Z=end=23 tm=124-06-01T12:00:00 wd=6 yd=152 dst=1
+c109.sp.Z.mk=1717257600
+c109.sp.Z.est=end=23 tm=124-01-01T12:00:00 wd=1 yd=0 dst=0
+c109.sp.Z.est.mk=1704128400
+c109.sp.j=end=8 tm=124-03-01T00:00:00 wd=5 yd=60 dst=-1
+c109.sp.j.mk=1709269200
+c109.sp.U=end=9 tm=124-03-07T00:00:00 wd=4 yd=66 dst=-1
+c109.sp.U.mk=1709787600
+c109.sp.W=end=9 tm=124-02-22T00:00:00 wd=4 yd=52 dst=-1
+c109.sp.W.mk=1708578000
+c109.sp.s=end=10 tm=123-12-31T19:00:00 wd=0 yd=364 dst=0
+c109.sp.s.mk=1704067200
+c109.sp.p=end=22 tm=124-06-01T13:05:09 wd=6 yd=152 dst=-1
+c109.sp.p.mk=1717261509
+c109.sp.part=end=7 tm=124-06-99T00:00:00 wd=0 yd=0 dst=-1
+c109.sp.part.mk=1725681600
+c109.sp.fail=end=-1 tm=999-01-99T00:00:00 wd=0 yd=0 dst=-1
+c109.sp.trail=end=4 tm=124-01-99T00:00:00 wd=0 yd=0 dst=-1
+c109.sp.trail.mk=1712548800
+c109.sf.s=n=10 s=1704085200
+c109.sf.s.dst=n=10 s=1704081600
+c109.sf.misc=n=39 s=01 00 52 2023 23 7 001 20 24  1  0 12 P
+c109.w2.force0=t=1717261200 errno=0
+c109.w2.force0.tm=124-06-01T13:00:00 wd=6 yd=152 dst=1
+c109.w2.force0.back=2024-06-01T13:00:00-0400|EDT
+c109.w2.force1=t=1704124800 errno=0
+c109.w2.force1.tm=124-01-01T11:00:00 wd=1 yd=0 dst=0
+c109.w2.force1.back=2024-01-01T11:00:00-0500|EST
+c109.w2.norm=t=1739170921 errno=0
+c109.w2.norm.tm=125-02-10T02:02:01 wd=1 yd=40 dst=0
+c109.w2.norm.back=2025-02-10T02:02:01-0500|EST
+c109.w2.ymax=t=67767976202014800 errno=0
+c109.w2.ymax.tm=2147481747-01-01T00:00:00 wd=2 yd=0 dst=0
+c109.w2.ymax.back=2147483647-01-01T00:00:00-0500|EST
+c109.w2.tg.neg=t=-1
+c109.w2.sf.flags=n=17 s= 1 1 01 10d| 10d|
+c109.w2.sf.ext=n=5 s=  q %
+c109.w2.sf.plus=n=28 s=Sun Jan  1 00:00:00 EST 2024
+c109.w2.sp.zc=end=-1 tm=124-06-01T12:00:00 wd=0 yd=0 dst=-1
+c109.w2.sp.zc2=end=-1 tm=124-06-01T12:00:00 wd=0 yd=0 dst=-1
+c109.w2.sp.Zgmt=end=23 tm=124-06-01T12:00:00 wd=6 yd=152 dst=0
+c109.w2.sp.Zgmt.mk=1717243200
+c109.w2.sp.Cy=end=5 tm=124-01-99T00:00:00 wd=0 yd=0 dst=-1
+c109.w2.sp.Cy.mk=1712534400
+c109.w2.sp.nt=end=-1 tm=999-01-99T00:00:00 wd=0 yd=0 dst=-1
+c109.w2.sp.j366=end=8 tm=124-01-01T00:00:00 wd=1 yd=0 dst=-1
+c109.w2.sp.j366.mk=1704067200
+c109.w2.sp.Uw=end=4 tm=999-01-99T00:00:00 wd=4 yd=0 dst=-1
+c109.w2.sp.Uw.mk=29324937600
+c109.w2.sp.c=end=24 tm=124-06-01T12:34:56 wd=0 yd=152 dst=-1
+c109.w2.sp.c.mk=1717245296
+c109.w2.sp.x=end=8 tm=124-06-01T00:00:00 wd=6 yd=152 dst=-1
+c109.w2.sp.x.mk=1717200000
+c109.w2.sp.X=end=8 tm=999-01-99T12:34:56 wd=0 yd=0 dst=-1
+c109.w2.sp.X.mk=29324982896
+c109.w2.gt.2p40.g=36812-02-20T00:36:16 wd=1 yd=50
+c109.w2.gt.2p40.l=36812-02-20T00:36:16+0000 dst=0
