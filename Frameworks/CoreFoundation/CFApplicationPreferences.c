@@ -80,6 +80,12 @@ CF_EXPORT Boolean CFPreferencesAppBooleanValue(CFStringRef key, CFStringRef appN
         } else if (CFStringCompare((CFStringRef)value, CFSTR("false"), kCFCompareCaseInsensitive) == kCFCompareEqualTo || CFStringCompare((CFStringRef)value, CFSTR("NO"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
             *keyExistsAndHasValidFormat = true;
             result = false;
+        } else if (CFStringCompare((CFStringRef)value, CFSTR("1"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
+            *keyExistsAndHasValidFormat = true;
+            result = true;
+        } else if (CFStringCompare((CFStringRef)value, CFSTR("0"), kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
+            *keyExistsAndHasValidFormat = true;
+            result = false;
         } else {
             *keyExistsAndHasValidFormat = false;
             result = false;
