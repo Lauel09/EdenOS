@@ -1,0 +1,31 @@
+ci.fresh tag=0 oid=0/00000000 child=0 inner=0 encalg=1 enctag=0 bksz=0 bk=0
+ci.data st=0 tag=25 oid=9/50070cba child=0 inner=3/1a47e90b content=1
+ci.encalg st=0 tag=7 bksz=192 alg=8/46f92181 par=8/2804678d
+ci.encalgid st=0 tag=7 bksz=128 alg=8/46f92181 par=0
+ci.other st=0 tag=201 oid=3/c68ce2ba content=1
+sd.attach st=0 si=0 info0=0 algs=0 digest=0
+sd.setdigests=-1
+sd.oid=9/4f070b27 inner=3/1a47e90b
+sd.addcert=0 certlist=0
+sd.verify.nullkeychain=-1
+msg.copy same=1 levels=2 arena=1
+env.create=1 ci=1 attach=0 tag=27 levels=2 enc=1 signed=0 child=1
+enc.create=1 ci=1 attach=0 tag=30 levels=2 enc=1
+dig.create=1 ci=1 attach=0 tag=29 levels=2
+vs.0=Unverified
+vs.1=GoodSignature
+vs.2=BadSignature
+vs.3=DigestMismatch
+vs.4=SigningCertNotFound
+vs.5=SigningCertNotTrusted
+vs.6=SignatureAlgorithmUnknown
+vs.7=SignatureAlgorithmUnsupported
+vs.8=MalformedSignature
+vs.9=ProcessingError
+vs.10=Unknown
+vs.99=Unknown
+dec.enc st=0 len=799
+msg.encode.certsonly st=0 len=799 hash=1419e438
+dec.msg st=0 msg=1 levels=2 tag=26 certs=1 signed=0
+dec.child=1
+dec.junk st=-8183 msg=0

@@ -1559,6 +1559,10 @@ typedef struct SecCmsMessageStr *SecCmsMessageRef;
 typedef struct SecCmsContentInfoStr *SecCmsContentInfoRef;
 typedef struct SecCmsSignedDataStr *SecCmsSignedDataRef;
 typedef struct SecCmsSignerInfoStr *SecCmsSignerInfoRef;
+typedef struct SecCmsEnvelopedDataStr *SecCmsEnvelopedDataRef;
+typedef struct SecCmsEncryptedDataStr *SecCmsEncryptedDataRef;
+typedef struct SecCmsDigestedDataStr *SecCmsDigestedDataRef;
+typedef struct SecCmsRecipientInfoStr *SecCmsRecipientInfoRef;
 typedef struct SecCmsDecoderStr *SecCmsDecoderRef;
 typedef struct SecCmsEncoderStr *SecCmsEncoderRef;
 typedef struct SecCmsDigestContextStr *SecCmsDigestContextRef;
@@ -1567,6 +1571,7 @@ typedef SecAsn1AlgId SECAlgorithmID;
 typedef void (*SecCmsContentCallback)(void *arg, const char *buf, size_t len);
 typedef SecKeyRef (*SecCmsGetDecryptKeyCallback)(void *arg, SECAlgorithmID *algid);
 typedef void (*PK11PasswordFunc)(void);
+typedef int SecCmsVerificationStatus;
 
 OSStatus SecArenaPoolCreate(size_t chunksize, SecArenaPoolRef *outArena);
 void SecArenaPoolFree(SecArenaPoolRef arena, Boolean zero);
@@ -1615,6 +1620,45 @@ void SecCmsDigestContextUpdate(SecCmsDigestContextRef cmsdigcx, const unsigned c
 void SecCmsDigestContextCancel(SecCmsDigestContextRef cmsdigcx);
 void SecCmsDigestContextDestroy(SecCmsDigestContextRef cmsdigcx);
 OSStatus SecCmsDigestContextFinishMultiple(SecCmsDigestContextRef cmsdigcx, SecArenaPoolRef arena, CSSM_DATA_PTR **digestsp);
+SecCmsMessageRef SecCmsMessageCopy(SecCmsMessageRef cmsg);
+OSStatus SecCmsMessageDecode(const CSSM_DATA *encodedMessage, SecCmsContentCallback cb, void *cb_arg,
+                             PK11PasswordFunc pwfn, void *pwfn_arg,
+                             SecCmsGetDecryptKeyCallback decrypt_key_cb, void *decrypt_key_cb_arg,
+                             SecCmsMessageRef *outMessage);
+SecCmsContentInfoRef SecCmsContentInfoGetChildContentInfo(SecCmsContentInfoRef cinfo);
+CSSM_DATA_PTR SecCmsContentInfoGetInnerContent(SecCmsContentInfoRef cinfo);
+CSSM_OID *SecCmsContentInfoGetContentTypeOID(SecCmsContentInfoRef cinfo);
+SECOidTag SecCmsContentInfoGetContentEncAlgTag(SecCmsContentInfoRef cinfo);
+SECAlgorithmID *SecCmsContentInfoGetContentEncAlg(SecCmsContentInfoRef cinfo);
+OSStatus SecCmsContentInfoSetContentEncAlg(SecArenaPoolRef pool, SecCmsContentInfoRef cinfo,
+                                          SECOidTag bulkalgtag, CSSM_DATA_PTR parameters, int keysize);
+OSStatus SecCmsContentInfoSetContentEncAlgID(SecArenaPoolRef pool, SecCmsContentInfoRef cinfo,
+                                            SECAlgorithmID *algid, int keysize);
+SecKeyRef SecCmsContentInfoGetBulkKey(SecCmsContentInfoRef cinfo);
+int SecCmsContentInfoGetBulkKeySize(SecCmsContentInfoRef cinfo);
+OSStatus SecCmsContentInfoSetContentOther(SecCmsMessageRef cmsg, SecCmsContentInfoRef cinfo,
+                                         CSSM_DATA_PTR data, Boolean detached, const CSSM_OID *eContentType);
+OSStatus SecCmsContentInfoSetContentEnvelopedData(SecCmsMessageRef cmsg, SecCmsContentInfoRef cinfo, SecCmsEnvelopedDataRef envd);
+OSStatus SecCmsContentInfoSetContentEncryptedData(SecCmsMessageRef cmsg, SecCmsContentInfoRef cinfo, SecCmsEncryptedDataRef encd);
+OSStatus SecCmsContentInfoSetContentDigestedData(SecCmsMessageRef cmsg, SecCmsContentInfoRef cinfo, SecCmsDigestedDataRef digd);
+SecCmsSignerInfoRef *SecCmsSignedDataGetSignerInfos(SecCmsSignedDataRef sigd);
+SecCmsSignerInfoRef SecCmsSignedDataGetSignerInfo(SecCmsSignedDataRef sigd, int i);
+SECAlgorithmID **SecCmsSignedDataGetDigestAlgs(SecCmsSignedDataRef sigd);
+OSStatus SecCmsSignedDataSetDigests(SecCmsSignedDataRef sigd, SECAlgorithmID **digestalgs, CSSM_DATA_PTR *digests);
+CSSM_DATA_PTR *SecCmsSignedDataGetCertificateList(SecCmsSignedDataRef sigd);
+OSStatus SecCmsSignedDataVerifyCertsOnly(SecCmsSignedDataRef sigd, SecKeychainRef keychainOrArray, CFTypeRef policies);
+SecCmsEnvelopedDataRef SecCmsEnvelopedDataCreate(SecCmsMessageRef cmsg, SECOidTag algorithm, int keysize);
+void SecCmsEnvelopedDataDestroy(SecCmsEnvelopedDataRef envd);
+SecCmsContentInfoRef SecCmsEnvelopedDataGetContentInfo(SecCmsEnvelopedDataRef envd);
+OSStatus SecCmsEnvelopedDataAddRecipient(SecCmsEnvelopedDataRef edp, SecCmsRecipientInfoRef rip);
+SecCmsEncryptedDataRef SecCmsEncryptedDataCreate(SecCmsMessageRef cmsg, SECOidTag algorithm, int keysize);
+void SecCmsEncryptedDataDestroy(SecCmsEncryptedDataRef encd);
+SecCmsContentInfoRef SecCmsEncryptedDataGetContentInfo(SecCmsEncryptedDataRef encd);
+SecCmsDigestedDataRef SecCmsDigestedDataCreate(SecCmsMessageRef cmsg, SECAlgorithmID *digestalg);
+void SecCmsDigestedDataDestroy(SecCmsDigestedDataRef digd);
+SecCmsContentInfoRef SecCmsDigestedDataGetContentInfo(SecCmsDigestedDataRef digd);
+void SecCmsRecipientInfoDestroy(SecCmsRecipientInfoRef ri);
+const char *SecCmsUtilVerificationStatusToString(SecCmsVerificationStatus vs);
 OSStatus SecCertificateFindByEmail(CFTypeRef keychainOrArray, const char *emailAddress, SecCertificateRef *certificate);
 OSStatus SecCertificateFindBySubjectKeyID(CFTypeRef keychainOrArray, const CSSM_DATA *subjectKeyID, SecCertificateRef *certificate);
 size_t SecBase64Encode2(void const *src, size_t srcSize, char *dest, size_t destLen, unsigned flags, int lineLen, uint32_t *rc);

@@ -16,6 +16,10 @@ unsigned char *CC_SHA256(const void *data, uint32_t len, unsigned char *md);
 #define CMS_TAG_UNKNOWN 0
 #define CMS_TAG_DATA 25
 #define CMS_TAG_SIGNED_DATA 26
+#define CMS_TAG_ENVELOPED_DATA 27
+#define CMS_TAG_DIGESTED_DATA 29
+#define CMS_TAG_ENCRYPTED_DATA 30
+#define CMS_TAG_OTHER 201
 
 #define CMS_ERR_PARAM -50
 #define CMS_ERR_FORMAT -8183
@@ -83,19 +87,51 @@ typedef struct SecCmsSignedDataStr {
     struct SecCmsMessageStr *msg;
     struct SecCmsContentInfoStr *cinfo;
     CFMutableArrayRef certs;
+    CSSM_DATA_PTR *rawCerts;
 } SecCmsSignedDataStr;
+
+typedef struct SecCmsEnvelopedDataStr {
+    struct SecCmsMessageStr *msg;
+    struct SecCmsContentInfoStr *cinfo;
+    CFMutableArrayRef recipients;
+} SecCmsEnvelopedDataStr;
+
+typedef struct SecCmsEncryptedDataStr {
+    struct SecCmsMessageStr *msg;
+    struct SecCmsContentInfoStr *cinfo;
+} SecCmsEncryptedDataStr;
+
+typedef struct SecCmsDigestedDataStr {
+    struct SecCmsMessageStr *msg;
+    struct SecCmsContentInfoStr *cinfo;
+} SecCmsDigestedDataStr;
+
+struct SecCmsRecipientInfoStr {
+    struct SecCmsMessageStr *msg;
+    SecCertificateRef cert;
+};
 
 struct SecCmsContentInfoStr {
     SECOidTag tag;
     CSSM_DATA data;
+    void *content;
+    struct SecCmsContentInfoStr *child;
+    SECAlgorithmID encAlg;
+    SECOidTag encAlgTag;
+    int keysize;
+    CSSM_OID otherOID;
     SecCmsSignedDataStr *signedData;
 };
 
 struct SecCmsMessageStr {
     SecArenaPoolRef arena;
     bool ownsArena;
+    int refCount;
     struct SecCmsContentInfoStr cinfo;
     SecCmsSignedDataStr *signedData;
+    SecCmsEnvelopedDataStr *envelopedData;
+    SecCmsEncryptedDataStr *encryptedData;
+    SecCmsDigestedDataStr *digestedData;
     bool decodedCerts;
 };
 
@@ -122,16 +158,31 @@ SecCmsMessageRef SecCmsMessageCreate(SecArenaPoolRef poolp) {
     if (!m) return NULL;
     m->arena = arena;
     m->ownsArena = owns;
+    m->refCount = 1;
     m->cinfo.tag = CMS_TAG_UNKNOWN;
     return m;
 }
 
 void SecCmsMessageDestroy(SecCmsMessageRef cmsg) {
     if (!cmsg) return;
-    if (cmsg->signedData && cmsg->signedData->certs) CFRelease(cmsg->signedData->certs);
+    if (cmsg->refCount > 0 && --cmsg->refCount > 0) return;
+    if (cmsg->signedData && cmsg->signedData->certs) {
+        CFRelease(cmsg->signedData->certs);
+        cmsg->signedData->certs = NULL;
+    }
+    if (cmsg->envelopedData && cmsg->envelopedData->recipients) {
+        CFRelease(cmsg->envelopedData->recipients);
+        cmsg->envelopedData->recipients = NULL;
+    }
     SecArenaPoolRef a = cmsg->arena;
     bool owns = cmsg->ownsArena;
     if (owns) SecArenaPoolFree(a, false);
+}
+
+SecCmsMessageRef SecCmsMessageCopy(SecCmsMessageRef cmsg) {
+    if (!cmsg) return NULL;
+    cmsg->refCount++;
+    return cmsg;
 }
 
 SecArenaPoolRef SecCmsMessageGetArena(SecCmsMessageRef cmsg) {
@@ -143,34 +194,43 @@ SecCmsContentInfoRef SecCmsMessageGetContentInfo(SecCmsMessageRef cmsg) {
 }
 
 int SecCmsMessageContentLevelCount(SecCmsMessageRef cmsg) {
-    return (cmsg && cmsg->signedData) ? 2 : 1;
+    int count = 0;
+    for (SecCmsContentInfoRef c = cmsg ? &cmsg->cinfo : NULL; c; c = SecCmsContentInfoGetChildContentInfo(c)) count++;
+    return count;
 }
 
 SecCmsContentInfoRef SecCmsMessageContentLevel(SecCmsMessageRef cmsg, int n) {
     if (!cmsg || n < 0) return NULL;
-    if (n == 0) return &cmsg->cinfo;
-    if (n == 1 && cmsg->signedData) return cmsg->signedData->cinfo;
-    return NULL;
+    SecCmsContentInfoRef c = &cmsg->cinfo;
+    for (int i = 0; c && i < n; i++) c = SecCmsContentInfoGetChildContentInfo(c);
+    return c;
 }
 
 CSSM_DATA_PTR SecCmsMessageGetContent(SecCmsMessageRef cmsg) {
-    if (!cmsg) return NULL;
-    CSSM_DATA *d = cmsg->signedData ? &cmsg->signedData->cinfo->data : &cmsg->cinfo.data;
-    return d->Data ? d : NULL;
+    return cmsg ? SecCmsContentInfoGetInnerContent(&cmsg->cinfo) : NULL;
 }
 
 Boolean SecCmsMessageIsSigned(SecCmsMessageRef cmsg) {
-    (void)cmsg;
+    for (SecCmsContentInfoRef c = cmsg ? &cmsg->cinfo : NULL; c; c = SecCmsContentInfoGetChildContentInfo(c)) {
+        if (c->tag == CMS_TAG_SIGNED_DATA && c->signedData && SecCmsSignedDataSignerInfoCount(c->signedData) > 0)
+            return true;
+    }
     return false;
 }
 
 Boolean SecCmsMessageIsEncrypted(SecCmsMessageRef cmsg) {
-    (void)cmsg;
+    for (SecCmsContentInfoRef c = cmsg ? &cmsg->cinfo : NULL; c; c = SecCmsContentInfoGetChildContentInfo(c)) {
+        if (c->tag == CMS_TAG_ENVELOPED_DATA || c->tag == CMS_TAG_ENCRYPTED_DATA) return true;
+    }
     return false;
 }
 
 Boolean SecCmsMessageContainsCertsOrCrls(SecCmsMessageRef cmsg) {
-    return cmsg ? cmsg->decodedCerts : false;
+    for (SecCmsContentInfoRef c = cmsg ? &cmsg->cinfo : NULL; c; c = SecCmsContentInfoGetChildContentInfo(c)) {
+        if (c->tag == CMS_TAG_SIGNED_DATA && c->signedData && SecCmsSignedDataContainsCertsOrCrls(c->signedData))
+            return true;
+    }
+    return false;
 }
 
 Boolean SecCmsMessageIsContentEmpty(SecCmsMessageRef cmsg, unsigned int minLen) {
@@ -184,23 +244,135 @@ Boolean SecCmsMessageContainsTSTInfo(SecCmsMessageRef cmsg) {
     return false;
 }
 
+static const uint8_t OID_PKCS7_DATA[] = { 0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x07,0x01 };
+static const uint8_t OID_PKCS7_SIGNED_DATA[] = { 0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x07,0x02 };
+static const uint8_t OID_PKCS7_ENVELOPED_DATA[] = { 0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x07,0x03 };
+static const uint8_t OID_PKCS7_DIGESTED_DATA[] = { 0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x07,0x05 };
+static const uint8_t OID_PKCS7_ENCRYPTED_DATA[] = { 0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x07,0x06 };
+static const uint8_t OID_SHA1[] = { 0x2b,0x0e,0x03,0x02,0x1a };
+static const uint8_t OID_SHA256[] = { 0x60,0x86,0x48,0x01,0x65,0x03,0x04,0x02,0x01 };
+static const uint8_t OID_DES_EDE3_CBC[] = { 0x2a,0x86,0x48,0x86,0xf7,0x0d,0x03,0x07 };
+
+typedef struct { SECOidTag tag; size_t len; const uint8_t *oid; } CmsOidEntry;
+
+static const CmsOidEntry cms_oid_table[] = {
+    { CMS_TAG_DATA, sizeof OID_PKCS7_DATA, OID_PKCS7_DATA },
+    { CMS_TAG_SIGNED_DATA, sizeof OID_PKCS7_SIGNED_DATA, OID_PKCS7_SIGNED_DATA },
+    { CMS_TAG_ENVELOPED_DATA, sizeof OID_PKCS7_ENVELOPED_DATA, OID_PKCS7_ENVELOPED_DATA },
+    { CMS_TAG_DIGESTED_DATA, sizeof OID_PKCS7_DIGESTED_DATA, OID_PKCS7_DIGESTED_DATA },
+    { CMS_TAG_ENCRYPTED_DATA, sizeof OID_PKCS7_ENCRYPTED_DATA, OID_PKCS7_ENCRYPTED_DATA },
+    { 4, sizeof OID_SHA1, OID_SHA1 },
+    { 192, sizeof OID_SHA256, OID_SHA256 },
+    { 7, sizeof OID_DES_EDE3_CBC, OID_DES_EDE3_CBC },
+};
+
+#define CMS_OID_COUNT (sizeof cms_oid_table / sizeof cms_oid_table[0])
+
+static CSSM_OID *oid_for_tag(SECOidTag tag) {
+    static CSSM_OID empty = { 0, NULL };
+    static CSSM_OID oids[CMS_OID_COUNT];
+    for (size_t i = 0; i < CMS_OID_COUNT; i++) {
+        if (cms_oid_table[i].tag != tag) continue;
+        oids[i].Length = (uint32_t)cms_oid_table[i].len;
+        oids[i].Data = (uint8_t *)cms_oid_table[i].oid;
+        return &oids[i];
+    }
+    return &empty;
+}
+
+static SECOidTag tag_for_oid(const CSSM_OID *oid) {
+    if (!oid || !oid->Data) return CMS_TAG_UNKNOWN;
+    for (size_t i = 0; i < CMS_OID_COUNT; i++) {
+        if (oid->Length == cms_oid_table[i].len &&
+            memcmp(oid->Data, cms_oid_table[i].oid, oid->Length) == 0)
+            return cms_oid_table[i].tag;
+    }
+    return CMS_TAG_UNKNOWN;
+}
+
+static void oid_copy(SecArenaPoolRef pool, CSSM_OID *dst, const CSSM_OID *src) {
+    dst->Length = (src && src->Length) ? src->Length : 0;
+    dst->Data = NULL;
+    if (!dst->Length || !src->Data || !pool) return;
+    dst->Data = arena_alloc(pool, dst->Length);
+    if (dst->Data) memcpy(dst->Data, src->Data, dst->Length);
+}
+
 SECOidTag SecCmsContentInfoGetContentTypeTag(SecCmsContentInfoRef cinfo) {
     return cinfo ? cinfo->tag : CMS_TAG_UNKNOWN;
 }
 
+CSSM_OID *SecCmsContentInfoGetContentTypeOID(SecCmsContentInfoRef cinfo) {
+    if (!cinfo) return NULL;
+    if (cinfo->tag == CMS_TAG_OTHER) return &cinfo->otherOID;
+    return oid_for_tag(cinfo->tag);
+}
+
 void *SecCmsContentInfoGetContent(SecCmsContentInfoRef cinfo) {
-    if (!cinfo || cinfo->tag != CMS_TAG_DATA || !cinfo->data.Data) return NULL;
-    return &cinfo->data;
+    return cinfo ? cinfo->content : NULL;
+}
+
+SecCmsContentInfoRef SecCmsContentInfoGetChildContentInfo(SecCmsContentInfoRef cinfo) {
+    if (!cinfo) return NULL;
+    switch (cinfo->tag) {
+    case CMS_TAG_SIGNED_DATA:
+    case CMS_TAG_ENVELOPED_DATA:
+    case CMS_TAG_DIGESTED_DATA:
+    case CMS_TAG_ENCRYPTED_DATA:
+        return cinfo->child;
+    default:
+        return NULL;
+    }
+}
+
+CSSM_DATA_PTR SecCmsContentInfoGetInnerContent(SecCmsContentInfoRef cinfo) {
+    if (!cinfo) return NULL;
+    switch (cinfo->tag) {
+    case CMS_TAG_DATA:
+        return (CSSM_DATA_PTR)cinfo->content;
+    case CMS_TAG_SIGNED_DATA:
+    case CMS_TAG_ENVELOPED_DATA:
+    case CMS_TAG_DIGESTED_DATA:
+    case CMS_TAG_ENCRYPTED_DATA: {
+        SecCmsContentInfoRef c = SecCmsContentInfoGetChildContentInfo(cinfo);
+        return c ? (CSSM_DATA_PTR)SecCmsContentInfoGetContent(c) : NULL;
+    }
+    default:
+        return NULL;
+    }
+}
+
+SECOidTag SecCmsContentInfoGetContentEncAlgTag(SecCmsContentInfoRef cinfo) {
+    return cinfo ? cinfo->encAlgTag : CMS_TAG_UNKNOWN;
+}
+
+SECAlgorithmID *SecCmsContentInfoGetContentEncAlg(SecCmsContentInfoRef cinfo) {
+    return cinfo ? &cinfo->encAlg : NULL;
+}
+
+SecKeyRef SecCmsContentInfoGetBulkKey(SecCmsContentInfoRef cinfo) {
+    (void)cinfo;
+    return NULL;
+}
+
+int SecCmsContentInfoGetBulkKeySize(SecCmsContentInfoRef cinfo) {
+    return cinfo ? cinfo->keysize : 0;
 }
 
 OSStatus SecCmsContentInfoSetContentData(SecCmsMessageRef cmsg, SecCmsContentInfoRef cinfo, CSSM_DATA_PTR data, Boolean detached) {
-    if (!cmsg || !cinfo || !data) return CMS_ERR_PARAM;
-    void *copy = arena_alloc(cmsg->arena, data->Length ? data->Length : 1);
-    if (!copy) return CMS_ERR_PARAM;
-    if (data->Length) memcpy(copy, data->Data, data->Length);
+    if (!cmsg || !cinfo) return CMS_ERR_PARAM;
+    if (data) {
+        void *copy = arena_alloc(cmsg->arena, data->Length ? data->Length : 1);
+        if (!copy) return CMS_ERR_PARAM;
+        if (data->Length) memcpy(copy, data->Data, data->Length);
+        cinfo->data.Length = data->Length;
+        cinfo->data.Data = copy;
+    } else {
+        cinfo->data.Length = 0;
+        cinfo->data.Data = NULL;
+    }
     cinfo->tag = CMS_TAG_DATA;
-    cinfo->data.Length = data->Length;
-    cinfo->data.Data = copy;
+    cinfo->content = &cinfo->data;
     (void)detached;
     return 0;
 }
@@ -209,8 +381,69 @@ OSStatus SecCmsContentInfoSetContentSignedData(SecCmsMessageRef cmsg, SecCmsCont
     if (!cmsg || !cinfo || !sigd) return CMS_ERR_PARAM;
     cinfo->tag = CMS_TAG_SIGNED_DATA;
     cinfo->signedData = sigd;
+    cinfo->content = sigd;
+    cinfo->child = sigd->cinfo;
     sigd->msg = cmsg;
     if (cmsg->signedData != sigd) cmsg->signedData = sigd;
+    return 0;
+}
+
+OSStatus SecCmsContentInfoSetContentEnvelopedData(SecCmsMessageRef cmsg, SecCmsContentInfoRef cinfo, SecCmsEnvelopedDataRef envd) {
+    if (!cmsg || !cinfo || !envd) return CMS_ERR_PARAM;
+    cinfo->tag = CMS_TAG_ENVELOPED_DATA;
+    cinfo->content = envd;
+    cinfo->child = envd->cinfo;
+    envd->msg = cmsg;
+    cmsg->envelopedData = envd;
+    return 0;
+}
+
+OSStatus SecCmsContentInfoSetContentEncryptedData(SecCmsMessageRef cmsg, SecCmsContentInfoRef cinfo, SecCmsEncryptedDataRef encd) {
+    if (!cmsg || !cinfo || !encd) return CMS_ERR_PARAM;
+    cinfo->tag = CMS_TAG_ENCRYPTED_DATA;
+    cinfo->content = encd;
+    cinfo->child = encd->cinfo;
+    encd->msg = cmsg;
+    cmsg->encryptedData = encd;
+    return 0;
+}
+
+OSStatus SecCmsContentInfoSetContentDigestedData(SecCmsMessageRef cmsg, SecCmsContentInfoRef cinfo, SecCmsDigestedDataRef digd) {
+    if (!cmsg || !cinfo || !digd) return CMS_ERR_PARAM;
+    cinfo->tag = CMS_TAG_DIGESTED_DATA;
+    cinfo->content = digd;
+    cinfo->child = digd->cinfo;
+    digd->msg = cmsg;
+    cmsg->digestedData = digd;
+    return 0;
+}
+
+OSStatus SecCmsContentInfoSetContentEncAlg(SecArenaPoolRef pool, SecCmsContentInfoRef cinfo, SECOidTag bulkalgtag, CSSM_DATA_PTR parameters, int keysize) {
+    if (!cinfo) return CMS_ERR_PARAM;
+    CSSM_OID *oid = oid_for_tag(bulkalgtag);
+    if (!oid->Length) return -1;
+    oid_copy(pool, &cinfo->encAlg.algorithm, oid);
+    oid_copy(pool, &cinfo->encAlg.parameters, parameters);
+    cinfo->encAlgTag = bulkalgtag;
+    cinfo->keysize = keysize;
+    return 0;
+}
+
+OSStatus SecCmsContentInfoSetContentEncAlgID(SecArenaPoolRef pool, SecCmsContentInfoRef cinfo, SECAlgorithmID *algid, int keysize) {
+    if (!cinfo || !algid) return CMS_ERR_PARAM;
+    oid_copy(pool, &cinfo->encAlg.algorithm, &algid->algorithm);
+    oid_copy(pool, &cinfo->encAlg.parameters, &algid->parameters);
+    cinfo->encAlgTag = tag_for_oid(&cinfo->encAlg.algorithm);
+    if (keysize >= 0) cinfo->keysize = keysize;
+    return 0;
+}
+
+OSStatus SecCmsContentInfoSetContentOther(SecCmsMessageRef cmsg, SecCmsContentInfoRef cinfo, CSSM_DATA_PTR data, Boolean detached, const CSSM_OID *eContentType) {
+    if (!cmsg || !cinfo || !eContentType) return CMS_ERR_PARAM;
+    oid_copy(cmsg->arena, &cinfo->otherOID, eContentType);
+    cinfo->tag = CMS_TAG_OTHER;
+    cinfo->content = data;
+    (void)detached;
     return 0;
 }
 
@@ -249,7 +482,129 @@ OSStatus SecCmsSignedDataAddCertificate(SecCmsSignedDataRef sigd, SecCertificate
 }
 
 Boolean SecCmsSignedDataContainsCertsOrCrls(SecCmsSignedDataRef sigd) {
-    return sigd && sigd->certs && CFArrayGetCount(sigd->certs) > 0;
+    return sigd && sigd->rawCerts && sigd->rawCerts[0] != NULL;
+}
+
+SecCmsSignerInfoRef *SecCmsSignedDataGetSignerInfos(SecCmsSignedDataRef sigd) {
+    (void)sigd;
+    return NULL;
+}
+
+SecCmsSignerInfoRef SecCmsSignedDataGetSignerInfo(SecCmsSignedDataRef sigd, int i) {
+    (void)sigd; (void)i;
+    return NULL;
+}
+
+SECAlgorithmID **SecCmsSignedDataGetDigestAlgs(SecCmsSignedDataRef sigd) {
+    (void)sigd;
+    return NULL;
+}
+
+OSStatus SecCmsSignedDataSetDigests(SecCmsSignedDataRef sigd, SECAlgorithmID **digestalgs, CSSM_DATA_PTR *digests) {
+    if (!sigd || !digestalgs || !digests) return -1;
+    sec_unimpl_once("SecCmsSignedDataSetDigests");
+    return -1;
+}
+
+CSSM_DATA_PTR *SecCmsSignedDataGetCertificateList(SecCmsSignedDataRef sigd) {
+    return sigd ? sigd->rawCerts : NULL;
+}
+
+OSStatus SecCmsSignedDataVerifyCertsOnly(SecCmsSignedDataRef sigd, SecKeychainRef keychainOrArray, CFTypeRef policies) {
+    (void)policies;
+    if (!sigd || !keychainOrArray || !sigd->rawCerts) return -1;
+    sec_unimpl_once("SecCmsSignedDataVerifyCertsOnly");
+    return -1;
+}
+
+SecCmsEnvelopedDataRef SecCmsEnvelopedDataCreate(SecCmsMessageRef cmsg, SECOidTag algorithm, int keysize) {
+    if (!cmsg) return NULL;
+    SecCmsEnvelopedDataRef e = arena_alloc(cmsg->arena, sizeof *e);
+    if (!e) return NULL;
+    e->msg = cmsg;
+    e->cinfo = arena_alloc(cmsg->arena, sizeof *e->cinfo);
+    if (!e->cinfo) return NULL;
+    if (SecCmsContentInfoSetContentEncAlg(cmsg->arena, e->cinfo, algorithm, NULL, keysize) != 0) return NULL;
+    return e;
+}
+
+void SecCmsEnvelopedDataDestroy(SecCmsEnvelopedDataRef envd) {
+    if (!envd) return;
+    if (envd->recipients) {
+        CFRelease(envd->recipients);
+        envd->recipients = NULL;
+    }
+}
+
+SecCmsContentInfoRef SecCmsEnvelopedDataGetContentInfo(SecCmsEnvelopedDataRef envd) {
+    return envd ? envd->cinfo : NULL;
+}
+
+OSStatus SecCmsEnvelopedDataAddRecipient(SecCmsEnvelopedDataRef edp, SecCmsRecipientInfoRef rip) {
+    if (!edp || !rip) return CMS_ERR_PARAM;
+    if (!edp->recipients)
+        edp->recipients = CFArrayCreateMutable(kCFAllocatorDefault, 0, NULL);
+    if (!edp->recipients) return CMS_ERR_PARAM;
+    CFArrayAppendValue(edp->recipients, rip);
+    return 0;
+}
+
+SecCmsEncryptedDataRef SecCmsEncryptedDataCreate(SecCmsMessageRef cmsg, SECOidTag algorithm, int keysize) {
+    if (!cmsg) return NULL;
+    SecCmsEncryptedDataRef e = arena_alloc(cmsg->arena, sizeof *e);
+    if (!e) return NULL;
+    e->msg = cmsg;
+    e->cinfo = arena_alloc(cmsg->arena, sizeof *e->cinfo);
+    if (!e->cinfo) return NULL;
+    if (SecCmsContentInfoSetContentEncAlg(cmsg->arena, e->cinfo, algorithm, NULL, keysize) != 0) return NULL;
+    return e;
+}
+
+void SecCmsEncryptedDataDestroy(SecCmsEncryptedDataRef encd) {
+    (void)encd;
+}
+
+SecCmsContentInfoRef SecCmsEncryptedDataGetContentInfo(SecCmsEncryptedDataRef encd) {
+    return encd ? encd->cinfo : NULL;
+}
+
+SecCmsDigestedDataRef SecCmsDigestedDataCreate(SecCmsMessageRef cmsg, SECAlgorithmID *digestalg) {
+    if (!cmsg || !digestalg) return NULL;
+    SecCmsDigestedDataRef d = arena_alloc(cmsg->arena, sizeof *d);
+    if (!d) return NULL;
+    d->msg = cmsg;
+    d->cinfo = arena_alloc(cmsg->arena, sizeof *d->cinfo);
+    if (!d->cinfo) return NULL;
+    if (SecCmsContentInfoSetContentEncAlgID(cmsg->arena, d->cinfo, digestalg, -1) != 0) return NULL;
+    return d;
+}
+
+void SecCmsDigestedDataDestroy(SecCmsDigestedDataRef digd) {
+    (void)digd;
+}
+
+SecCmsContentInfoRef SecCmsDigestedDataGetContentInfo(SecCmsDigestedDataRef digd) {
+    return digd ? digd->cinfo : NULL;
+}
+
+void SecCmsRecipientInfoDestroy(SecCmsRecipientInfoRef ri) {
+    (void)ri;
+}
+
+const char *SecCmsUtilVerificationStatusToString(SecCmsVerificationStatus vs) {
+    switch (vs) {
+    case 0: return "Unverified";
+    case 1: return "GoodSignature";
+    case 2: return "BadSignature";
+    case 3: return "DigestMismatch";
+    case 4: return "SigningCertNotFound";
+    case 5: return "SigningCertNotTrusted";
+    case 6: return "SignatureAlgorithmUnknown";
+    case 7: return "SignatureAlgorithmUnsupported";
+    case 8: return "MalformedSignature";
+    case 9: return "ProcessingError";
+    default: return "Unknown";
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -414,11 +769,14 @@ OSStatus SecCmsMessageEncode(SecCmsMessageRef cmsg, const CSSM_DATA *input, SecA
     SecCmsEncoderRef e = NULL;
     OSStatus st = SecCmsEncoderCreate(cmsg, NULL, NULL, outBer, arena, NULL, NULL, NULL, NULL, NULL, NULL, &e);
     if (st) return st;
-    if (input && input->Data)
-        SecCmsContentInfoSetContentData(cmsg, SecCmsMessageContentLevel(cmsg, 1), (CSSM_DATA_PTR)input, false);
-    SecCmsEncoderDestroy(e);
-    sec_unimpl_once("SecCmsMessageEncode");
-    return CMS_ERR_FORMAT;
+    if (input) {
+        st = SecCmsEncoderUpdate(e, input->Data, (CFIndex)input->Length);
+        if (st) {
+            SecCmsEncoderDestroy(e);
+            return st;
+        }
+    }
+    return SecCmsEncoderFinish(e);
 }
 
 /* ------------------------------------------------------------------ */
@@ -574,12 +932,28 @@ static bool parse_signed_data(SecCmsMessageRef m, const BerTlv *sdTlv) {
         if (ber_is(&t, 0xa0)) {
             BerCur cs = { t.content, t.clen, 0 };
             BerTlv ct;
-            while (ber_read(&cs, &ct)) {
+            size_t n = 0;
+            while (ber_read(&cs, &ct)) n++;
+            CSSM_DATA **raw = n ? arena_alloc(m->arena, (n + 1) * sizeof *raw) : NULL;
+            cs.pos = 0;
+            size_t i = 0;
+            while (raw && ber_read(&cs, &ct) && i < n) {
+                CSSM_DATA *d = arena_alloc(m->arena, sizeof *d);
+                if (!d) break;
+                d->Length = (uint32_t)ct.wlen;
+                d->Data = arena_alloc(m->arena, ct.wlen ? ct.wlen : 1);
+                if (!d->Data) break;
+                memcpy(d->Data, ct.whole, ct.wlen);
+                raw[i++] = d;
                 SecCertificateRef cert = cert_from_tlv(&ct);
                 if (cert) {
                     CFArrayAppendValue(sd->certs, cert);
                     m->decodedCerts = true;
                 }
+            }
+            if (raw) {
+                raw[i] = NULL;
+                sd->rawCerts = raw;
             }
         }
     }
@@ -603,10 +977,13 @@ static SecCmsMessageRef decode_message(SecArenaPoolRef arena, bool ownsArena, co
     if (!m) return NULL;
     m->arena = arena;
     m->ownsArena = ownsArena;
+    m->refCount = 1;
     m->cinfo.tag = CMS_TAG_SIGNED_DATA;
     m->signedData = signed_data_new(m);
     if (!m->signedData) return NULL;
     m->cinfo.signedData = m->signedData;
+    m->cinfo.content = m->signedData;
+    m->cinfo.child = m->signedData->cinfo;
     if (!parse_signed_data(m, &sdTlv)) return NULL;
     return m;
 }
@@ -640,6 +1017,22 @@ void SecCmsDecoderDestroy(SecCmsDecoderRef decoder) {
     free(decoder->buf);
     if (decoder->ownsArena) SecArenaPoolFree(decoder->arena, false);
     free(decoder);
+}
+
+OSStatus SecCmsMessageDecode(const CSSM_DATA *encodedMessage, SecCmsContentCallback cb, void *cb_arg,
+                             PK11PasswordFunc pwfn, void *pwfn_arg,
+                             SecCmsGetDecryptKeyCallback decrypt_key_cb, void *decrypt_key_cb_arg,
+                             SecCmsMessageRef *outMessage) {
+    if (!encodedMessage || !outMessage) return CMS_ERR_PARAM;
+    SecCmsDecoderRef decoder = NULL;
+    OSStatus st = SecCmsDecoderCreate(NULL, cb, cb_arg, pwfn, pwfn_arg, decrypt_key_cb, decrypt_key_cb_arg, &decoder);
+    if (st) return st;
+    st = SecCmsDecoderUpdate(decoder, encodedMessage->Data, (CFIndex)encodedMessage->Length);
+    if (st) {
+        SecCmsDecoderDestroy(decoder);
+        return st;
+    }
+    return SecCmsDecoderFinish(decoder, outMessage);
 }
 
 /* ------------------------------------------------------------------ */
