@@ -18,6 +18,71 @@
 #include <unistd.h>
 #include <sys/wait.h>
 
+/* SPI beyond the public SDK header: declared here for the host build; the
+   guest build gets the same declarations from Eden's IOSurfaceRef.h. */
+extern const CFStringRef IOSurfacePropertyKeyAllocSize;
+extern const CFStringRef IOSurfacePropertyKeyWidth;
+extern const CFStringRef IOSurfacePropertyKeyHeight;
+extern const CFStringRef IOSurfacePropertyKeyBytesPerRow;
+extern const CFStringRef IOSurfacePropertyKeyBytesPerElement;
+extern const CFStringRef IOSurfacePropertyKeyElementWidth;
+extern const CFStringRef IOSurfacePropertyKeyElementHeight;
+extern const CFStringRef IOSurfacePropertyKeyOffset;
+extern const CFStringRef IOSurfacePropertyKeyPlaneInfo;
+extern const CFStringRef IOSurfacePropertyKeyPlaneWidth;
+extern const CFStringRef IOSurfacePropertyKeyPlaneHeight;
+extern const CFStringRef IOSurfacePropertyKeyPlaneBytesPerRow;
+extern const CFStringRef IOSurfacePropertyKeyPlaneBytesPerElement;
+extern const CFStringRef IOSurfacePropertyKeyPlaneElementWidth;
+extern const CFStringRef IOSurfacePropertyKeyPlaneElementHeight;
+extern const CFStringRef IOSurfacePropertyKeyPlaneOffset;
+extern const CFStringRef IOSurfacePropertyKeyPlaneSize;
+extern const CFStringRef IOSurfacePropertyKeyPlaneBase;
+extern const CFStringRef IOSurfacePropertyKeyPixelFormat;
+extern const CFStringRef IOSurfacePropertyKeyCacheMode;
+extern const CFStringRef IOSurfacePropertyKeyName;
+extern const CFStringRef IOSurfacePropertyKeyPixelSizeCastingAllowed;
+extern const CFStringRef IOSurfacePropertyKeyProtectionOptions;
+extern IOSurfaceID IOSurfaceGetParentID(IOSurfaceRef);
+extern IOSurfaceRef IOSurfaceCreateChildSurface(IOSurfaceRef, CFDictionaryRef);
+extern uint64_t IOSurfaceGetRegistryID(IOSurfaceRef);
+extern uint64_t IOSurfaceGetTraceID(IOSurfaceRef);
+extern uint64_t IOSurfaceGetProtectionOptions(IOSurfaceRef);
+extern Boolean IOSurfaceSupportsProtectionOptions(IOSurfaceRef, uint64_t);
+extern int IOSurfaceGetCacheMode(IOSurfaceRef);
+extern Boolean IOSurfaceIsTiled(IOSurfaceRef);
+extern Boolean IOSurfaceIsSysMemOnly(IOSurfaceRef);
+extern Boolean IOSurfaceIsDisplayable(IOSurfaceRef);
+extern Boolean IOSurfaceIsMetalSharedTexture(IOSurfaceRef);
+extern size_t IOSurfaceGetSliceCount(IOSurfaceRef);
+extern uint32_t IOSurfaceGetProhibitUseCount(IOSurfaceRef);
+extern uint32_t IOSurfaceGetWiringAssertionCount(IOSurfaceRef);
+extern uint32_t IOSurfaceGetTileFormat(IOSurfaceRef);
+extern uint32_t IOSurfaceGetAddressFormatOfPlane(IOSurfaceRef, size_t);
+extern uintptr_t IOSurfaceGetGraphicsCommPageAddress(IOSurfaceRef);
+extern size_t IOSurfaceGetCompressedTileWidthOfPlane(IOSurfaceRef, size_t);
+extern size_t IOSurfaceGetCompressedTileHeightOfPlane(IOSurfaceRef, size_t);
+extern size_t IOSurfaceGetBytesPerCompressedTileHeaderOfPlane(IOSurfaceRef, size_t);
+extern size_t IOSurfaceGetBytesPerRowOfTileDataOfPlane(IOSurfaceRef, size_t);
+extern size_t IOSurfaceGetBytesPerTileDataOfPlane(IOSurfaceRef, size_t);
+extern size_t IOSurfaceGetBytesPerRowOfCompressedTileHeaderGroupsOfPlane(IOSurfaceRef, size_t);
+extern size_t IOSurfaceGetCompressedTileDataRegionMemoryUsedOfPlane(IOSurfaceRef, size_t);
+extern size_t IOSurfaceGetCompressionFootprintOfPlane(IOSurfaceRef, size_t);
+extern uint32_t IOSurfaceGetCompressionTypeOfPlane(IOSurfaceRef, size_t);
+extern size_t IOSurfaceGetWidthInCompressedTilesOfPlane(IOSurfaceRef, size_t);
+extern size_t IOSurfaceGetHeightInCompressedTilesOfPlane(IOSurfaceRef, size_t);
+extern size_t IOSurfaceGetHorizontalPixelOffsetWithinCompressedTileArrayOfPlane(IOSurfaceRef, size_t);
+extern size_t IOSurfaceGetVerticalPixelOffsetWithinCompressedTileArrayOfPlane(IOSurfaceRef, size_t);
+extern void *IOSurfaceGetBaseAddressOfCompressedTileDataRegionOfPlane(IOSurfaceRef, size_t);
+extern void *IOSurfaceGetBaseAddressOfCompressedTileHeaderRegionOfPlane(IOSurfaceRef, size_t);
+extern void *IOSurfaceGetBaseAddressOfCompressedTileDataRegionOfSliceAndPlane(IOSurfaceRef, size_t, size_t);
+extern void *IOSurfaceGetBaseAddressOfCompressedTileHeaderRegionOfSliceAndPlane(IOSurfaceRef, size_t, size_t);
+extern size_t IOSurfaceGetNumberOfUseCountCategories(void);
+extern void IOSurfaceIncrementUseCountForCategory(IOSurfaceRef, uint32_t);
+extern void IOSurfaceDecrementUseCountForCategory(IOSurfaceRef, uint32_t);
+extern Boolean IOSurfaceIsInUseForCategory(IOSurfaceRef, uint32_t);
+extern Boolean IOSurfaceIsInUseForAnyOtherCategory(IOSurfaceRef, uint32_t);
+
 static void pr(const char *g, const char *k, long long v)
 {
     printf("F38 %s %s=%lld\n", g, k, v);
@@ -997,6 +1062,192 @@ static void group_prop(void)
     pr(g, "align-null-string", IOSurfaceAlignProperty(CFSTR("F38NoSuchProperty"), 100) == 100);
 }
 
+static void group_spi(void)
+{
+    const char *g = "z";
+    /* Property key accessors are data symbols on the host (__DATA_CONST),
+       not functions; read the CFString values. */
+    struct { const char *n; CFStringRef v; } keys[] = {
+        {"AllocSize", IOSurfacePropertyKeyAllocSize}, {"Width", IOSurfacePropertyKeyWidth},
+        {"Height", IOSurfacePropertyKeyHeight}, {"BytesPerRow", IOSurfacePropertyKeyBytesPerRow},
+        {"BytesPerElement", IOSurfacePropertyKeyBytesPerElement},
+        {"ElementWidth", IOSurfacePropertyKeyElementWidth},
+        {"ElementHeight", IOSurfacePropertyKeyElementHeight}, {"Offset", IOSurfacePropertyKeyOffset},
+        {"PlaneInfo", IOSurfacePropertyKeyPlaneInfo}, {"PlaneWidth", IOSurfacePropertyKeyPlaneWidth},
+        {"PlaneHeight", IOSurfacePropertyKeyPlaneHeight},
+        {"PlaneBytesPerRow", IOSurfacePropertyKeyPlaneBytesPerRow},
+        {"PlaneBytesPerElement", IOSurfacePropertyKeyPlaneBytesPerElement},
+        {"PlaneElementWidth", IOSurfacePropertyKeyPlaneElementWidth},
+        {"PlaneElementHeight", IOSurfacePropertyKeyPlaneElementHeight},
+        {"PlaneOffset", IOSurfacePropertyKeyPlaneOffset}, {"PlaneSize", IOSurfacePropertyKeyPlaneSize},
+        {"PlaneBase", IOSurfacePropertyKeyPlaneBase}, {"PixelFormat", IOSurfacePropertyKeyPixelFormat},
+        {"CacheMode", IOSurfacePropertyKeyCacheMode}, {"Name", IOSurfacePropertyKeyName},
+        {"PixelSizeCastingAllowed", IOSurfacePropertyKeyPixelSizeCastingAllowed},
+        {"ProtectionOptions", IOSurfacePropertyKeyProtectionOptions},
+    };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        char buf[96] = "-";
+        if (keys[i].v && CFGetTypeID(keys[i].v) == CFStringGetTypeID())
+            CFStringGetCString(keys[i].v, buf, sizeof(buf), kCFStringEncodingUTF8);
+        printf("F38 z pk %s=%s\n", keys[i].n, buf);
+    }
+
+    IOSurfaceRef s = mk(64, 64);
+    IOSurfaceRef y;
+    {
+        CFMutableDictionaryRef d = dict();
+        num(d, kIOSurfaceWidth, 64); num(d, kIOSurfaceHeight, 64);
+        num(d, kIOSurfaceBytesPerElement, 2); num(d, kIOSurfacePixelFormat, '420v');
+        y = IOSurfaceCreate(d);
+        CFRelease(d);
+    }
+    if (!s || !y) { pr(g, "made", 0); if (s) CFRelease(s); if (y) CFRelease(y); return; }
+    pr(g, "made", 1);
+    pr(g, "q parent", IOSurfaceGetParentID(s));
+    pr(g, "q registry-nonzero", IOSurfaceGetRegistryID(s) != 0);
+    {
+        uint64_t t1 = IOSurfaceGetTraceID(s), t2 = IOSurfaceGetTraceID(s), ty = IOSurfaceGetTraceID(y);
+        pr(g, "q trace-nonzero", t1 != 0);
+        pr(g, "q trace-stable", t1 == t2);
+        pr(g, "q trace-differs", t1 != ty);
+    }
+    pr(g, "q protection", IOSurfaceGetProtectionOptions(s));
+    pr(g, "q supports0", IOSurfaceSupportsProtectionOptions(s, 0));
+    pr(g, "q supports1", IOSurfaceSupportsProtectionOptions(s, 1));
+    pr(g, "q supports-null", IOSurfaceSupportsProtectionOptions(NULL, 0));
+    pr(g, "q cache", IOSurfaceGetCacheMode(s));
+    pr(g, "q tiled", IOSurfaceIsTiled(s));
+    pr(g, "q sysmem", IOSurfaceIsSysMemOnly(s));
+    pr(g, "q displayable", IOSurfaceIsDisplayable(s));
+    pr(g, "q metal-shared", IOSurfaceIsMetalSharedTexture(s));
+    pr(g, "q slices", IOSurfaceGetSliceCount(s));
+    pr(g, "q subsampling-bgra", IOSurfaceGetSubsampling(s));
+    pr(g, "q subsampling-420v", IOSurfaceGetSubsampling(y));
+    pr(g, "q prohibit", IOSurfaceGetProhibitUseCount(s));
+    pr(g, "q wiring", IOSurfaceGetWiringAssertionCount(s));
+    pr(g, "q commpage-nonnull", IOSurfaceGetGraphicsCommPageAddress(s) != 0);
+    pr(g, "q tileformat", IOSurfaceGetTileFormat(s));
+    pr(g, "q addrformat-p0", IOSurfaceGetAddressFormatOfPlane(s, 0));
+    pr(g, "q addrformat-p1", IOSurfaceGetAddressFormatOfPlane(s, 1));
+    {
+        long long cv[] = {0, 1, 256, 257, 1024, 2048, 4096, 2560};
+        for (size_t i = 0; i < sizeof(cv) / sizeof(cv[0]); i++) {
+            CFMutableDictionaryRef d = dict();
+            num(d, kIOSurfaceWidth, 16); num(d, kIOSurfaceHeight, 16); num(d, kIOSurfaceBytesPerElement, 4);
+            num(d, kIOSurfaceCacheMode, cv[i]);
+            IOSurfaceRef t = IOSurfaceCreate(d);
+            CFRelease(d);
+            printf("F38 z cache %lld made=%d get=%d\n", cv[i], t != NULL, t ? IOSurfaceGetCacheMode(t) : -1);
+            if (t) CFRelease(t);
+        }
+    }
+    /* Compressed-tile accessors on a non-tiled surface. */
+    for (size_t i = 0; i < 2; i++) {
+        printf("F38 z tile p%zu ctw=%zu cth=%zu bpcth=%zu bprtd=%zu bptd=%zu bprcthg=%zu memused=%zu footprint=%zu ctype=%u wit=%zu hit=%zu hoff=%zu voff=%zu data-eq-base=%d hdr-eq-base=%d\n",
+               i, IOSurfaceGetCompressedTileWidthOfPlane(s, i),
+               IOSurfaceGetCompressedTileHeightOfPlane(s, i),
+               IOSurfaceGetBytesPerCompressedTileHeaderOfPlane(s, i),
+               IOSurfaceGetBytesPerRowOfTileDataOfPlane(s, i),
+               IOSurfaceGetBytesPerTileDataOfPlane(s, i),
+               IOSurfaceGetBytesPerRowOfCompressedTileHeaderGroupsOfPlane(s, i),
+               IOSurfaceGetCompressedTileDataRegionMemoryUsedOfPlane(s, i),
+               IOSurfaceGetCompressionFootprintOfPlane(s, i),
+               IOSurfaceGetCompressionTypeOfPlane(s, i),
+               IOSurfaceGetWidthInCompressedTilesOfPlane(s, i),
+               IOSurfaceGetHeightInCompressedTilesOfPlane(s, i),
+               IOSurfaceGetHorizontalPixelOffsetWithinCompressedTileArrayOfPlane(s, i),
+               IOSurfaceGetVerticalPixelOffsetWithinCompressedTileArrayOfPlane(s, i),
+               IOSurfaceGetBaseAddressOfCompressedTileDataRegionOfPlane(s, i) == IOSurfaceGetBaseAddress(s),
+               IOSurfaceGetBaseAddressOfCompressedTileHeaderRegionOfPlane(s, i) == IOSurfaceGetBaseAddress(s));
+    }
+    pr(g, "tile slice0-p0", IOSurfaceGetBaseAddressOfCompressedTileDataRegionOfSliceAndPlane(s, 0, 0) != NULL);
+    pr(g, "tile slice1-p0", IOSurfaceGetBaseAddressOfCompressedTileDataRegionOfSliceAndPlane(s, 1, 0) != NULL);
+    pr(g, "tile hslice0-p0", IOSurfaceGetBaseAddressOfCompressedTileHeaderRegionOfSliceAndPlane(s, 0, 0) != NULL);
+    pr(g, "tile hslice1-p0", IOSurfaceGetBaseAddressOfCompressedTileHeaderRegionOfSliceAndPlane(s, 1, 0) != NULL);
+
+    /* Use-count categories. */
+    pr(g, "use categories", IOSurfaceGetNumberOfUseCountCategories());
+    pr(g, "use cat0-inuse0", IOSurfaceIsInUseForCategory(s, 0));
+    IOSurfaceIncrementUseCountForCategory(s, 1);
+    pr(g, "use inc1-use", IOSurfaceGetUseCount(s));
+    pr(g, "use inc1-inuse", IOSurfaceIsInUse(s));
+    pr(g, "use inc1-c0", IOSurfaceIsInUseForCategory(s, 0));
+    pr(g, "use inc1-c1", IOSurfaceIsInUseForCategory(s, 1));
+    pr(g, "use inc1-any0", IOSurfaceIsInUseForAnyOtherCategory(s, 0));
+    pr(g, "use inc1-any1", IOSurfaceIsInUseForAnyOtherCategory(s, 1));
+    IOSurfaceDecrementUseCountForCategory(s, 1);
+    pr(g, "use dec1-use", IOSurfaceGetUseCount(s));
+    pr(g, "use dec1-inuse", IOSurfaceIsInUse(s));
+    IOSurfaceDecrementUseCountForCategory(s, 0);
+    pr(g, "use dec0-again", IOSurfaceGetUseCount(s));
+
+    /* Child surface and parent id. */
+    {
+        CFMutableDictionaryRef d = dict();
+        num(d, kIOSurfaceWidth, 8); num(d, kIOSurfaceHeight, 8); num(d, kIOSurfaceBytesPerElement, 4);
+        IOSurfaceRef ch = IOSurfaceCreateChildSurface(s, d);
+        CFRelease(d);
+        pr(g, "child made", ch != NULL);
+        if (ch) {
+            pr(g, "child id-nonzero", IOSurfaceGetID(ch) != 0);
+            pr(g, "child parent-eq", IOSurfaceGetParentID(ch) == IOSurfaceGetID(s));
+            pr(g, "child w", IOSurfaceGetWidth(ch));
+            pr(g, "child h", IOSurfaceGetHeight(ch));
+            pr(g, "child bpr", IOSurfaceGetBytesPerRow(ch));
+            CFRelease(ch);
+        }
+        pr(g, "child parent-id0", IOSurfaceGetParentID(s));
+    }
+
+    /* Component accessors with an explicit plane component array. */
+    {
+        CFMutableDictionaryRef d = dict();
+        num(d, kIOSurfaceWidth, 16); num(d, kIOSurfaceHeight, 16); num(d, kIOSurfaceBytesPerElement, 4);
+        CFMutableArrayRef names = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFMutableArrayRef types = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFMutableArrayRef ranges = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFMutableArrayRef depths = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFMutableArrayRef offs = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        int namev[] = {2, 3, 4, 1}, typev[] = {1, 1, 1, 1}, rangev[] = {1, 1, 1, 1}, depthv[] = {8, 8, 8, 8}, offv[] = {16, 8, 0, 24};
+        for (int i = 0; i < 4; i++) {
+            CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &namev[i]); CFArrayAppendValue(names, n); CFRelease(n);
+            n = CFNumberCreate(NULL, kCFNumberIntType, &typev[i]); CFArrayAppendValue(types, n); CFRelease(n);
+            n = CFNumberCreate(NULL, kCFNumberIntType, &rangev[i]); CFArrayAppendValue(ranges, n); CFRelease(n);
+            n = CFNumberCreate(NULL, kCFNumberIntType, &depthv[i]); CFArrayAppendValue(depths, n); CFRelease(n);
+            n = CFNumberCreate(NULL, kCFNumberIntType, &offv[i]); CFArrayAppendValue(offs, n); CFRelease(n);
+        }
+        CFMutableDictionaryRef pl = dict();
+        num(pl, kIOSurfacePlaneWidth, 16); num(pl, kIOSurfacePlaneHeight, 16); num(pl, kIOSurfacePlaneBytesPerElement, 4);
+        CFDictionarySetValue(pl, kIOSurfacePlaneComponentNames, names);
+        CFDictionarySetValue(pl, kIOSurfacePlaneComponentTypes, types);
+        CFDictionarySetValue(pl, kIOSurfacePlaneComponentRanges, ranges);
+        CFDictionarySetValue(pl, kIOSurfacePlaneComponentBitDepths, depths);
+        CFDictionarySetValue(pl, kIOSurfacePlaneComponentBitOffsets, offs);
+        CFMutableArrayRef pinfo = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFArrayAppendValue(pinfo, pl);
+        CFDictionarySetValue(d, kIOSurfacePlaneInfo, pinfo);
+        IOSurfaceRef cs = IOSurfaceCreate(d);
+        pr(g, "comp made", cs != NULL);
+        if (cs) {
+            size_t n = IOSurfaceGetNumberOfComponentsOfPlane(cs, 0);
+            printf("F38 z comp n=%zu\n", n);
+            for (size_t i = 0; i <= n; i++)
+                printf("F38 z comp c%zu name=%d type=%d range=%d depth=%zu off=%zu\n", i,
+                       IOSurfaceGetNameOfComponentOfPlane(cs, 0, i),
+                       IOSurfaceGetTypeOfComponentOfPlane(cs, 0, i),
+                       IOSurfaceGetRangeOfComponentOfPlane(cs, 0, i),
+                       IOSurfaceGetBitDepthOfComponentOfPlane(cs, 0, i),
+                       IOSurfaceGetBitOffsetOfComponentOfPlane(cs, 0, i));
+            CFRelease(cs);
+        }
+        CFRelease(pinfo); CFRelease(pl);
+        CFRelease(names); CFRelease(types); CFRelease(ranges); CFRelease(depths); CFRelease(offs);
+        CFRelease(d);
+    }
+    CFRelease(s);
+    CFRelease(y);
+}
+
 int main(int argc, char **argv)
 {
     gSelf = argv[0];
@@ -1018,5 +1269,6 @@ int main(int argc, char **argv)
     if (all || strcmp(which, "s") == 0) group_xpc();
     if (all || strcmp(which, "r") == 0) group_retain();
     if (all || strcmp(which, "q") == 0) group_prop();
+    if (all || strcmp(which, "z") == 0) group_spi();
     return 0;
 }

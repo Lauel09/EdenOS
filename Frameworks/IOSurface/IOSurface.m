@@ -69,6 +69,32 @@ const CFStringRef kIOSurfaceColorSpace = (CFStringRef)@"IOSurfaceColorSpace";
 const CFStringRef kIOSurfaceICCProfile = (CFStringRef)@"IOSurfaceICCProfile";
 const CFStringRef kIOSurfaceContentHeadroom = (CFStringRef)@"IOSurfaceContentHeadroom";
 
+/* On the macOS host these are data symbols in __DATA_CONST, not functions
+   (dlsym + dladdr: all in one data cluster; calling them traps). */
+const CFStringRef IOSurfacePropertyKeyAllocSize = (CFStringRef)@"IOSurfaceAllocSize";
+const CFStringRef IOSurfacePropertyKeyWidth = (CFStringRef)@"IOSurfaceWidth";
+const CFStringRef IOSurfacePropertyKeyHeight = (CFStringRef)@"IOSurfaceHeight";
+const CFStringRef IOSurfacePropertyKeyBytesPerRow = (CFStringRef)@"IOSurfaceBytesPerRow";
+const CFStringRef IOSurfacePropertyKeyBytesPerElement = (CFStringRef)@"IOSurfaceBytesPerElement";
+const CFStringRef IOSurfacePropertyKeyElementWidth = (CFStringRef)@"IOSurfaceElementWidth";
+const CFStringRef IOSurfacePropertyKeyElementHeight = (CFStringRef)@"IOSurfaceElementHeight";
+const CFStringRef IOSurfacePropertyKeyOffset = (CFStringRef)@"IOSurfaceOffset";
+const CFStringRef IOSurfacePropertyKeyPlaneInfo = (CFStringRef)@"IOSurfacePlaneInfo";
+const CFStringRef IOSurfacePropertyKeyPlaneWidth = (CFStringRef)@"IOSurfacePlaneWidth";
+const CFStringRef IOSurfacePropertyKeyPlaneHeight = (CFStringRef)@"IOSurfacePlaneHeight";
+const CFStringRef IOSurfacePropertyKeyPlaneBytesPerRow = (CFStringRef)@"IOSurfacePlaneBytesPerRow";
+const CFStringRef IOSurfacePropertyKeyPlaneBytesPerElement = (CFStringRef)@"IOSurfacePlaneBytesPerElement";
+const CFStringRef IOSurfacePropertyKeyPlaneElementWidth = (CFStringRef)@"IOSurfacePlaneElementWidth";
+const CFStringRef IOSurfacePropertyKeyPlaneElementHeight = (CFStringRef)@"IOSurfacePlaneElementHeight";
+const CFStringRef IOSurfacePropertyKeyPlaneOffset = (CFStringRef)@"IOSurfacePlaneOffset";
+const CFStringRef IOSurfacePropertyKeyPlaneSize = (CFStringRef)@"IOSurfacePlaneSize";
+const CFStringRef IOSurfacePropertyKeyPlaneBase = (CFStringRef)@"IOSurfacePlaneBase";
+const CFStringRef IOSurfacePropertyKeyPixelFormat = (CFStringRef)@"IOSurfacePixelFormat";
+const CFStringRef IOSurfacePropertyKeyCacheMode = (CFStringRef)@"IOSurfaceCacheMode";
+const CFStringRef IOSurfacePropertyKeyName = (CFStringRef)@"IOSurfaceName";
+const CFStringRef IOSurfacePropertyKeyPixelSizeCastingAllowed = (CFStringRef)@"IOSurfacePixelSizeCastingAllowed";
+const CFStringRef IOSurfacePropertyKeyProtectionOptions = (CFStringRef)@"IOSurfaceProtectionOptions";
+
 #define Z2_ALIGN(v, a) (((size_t)(v) + (a) - 1) & ~((size_t)(a) - 1))
 #define Z2_ERR_INVALID ((kern_return_t)0xE00002C2)
 #define Z2_PAGE 16384
@@ -100,6 +126,9 @@ typedef struct __IOSurface {
     uint32_t _kplanes;
     int _portCount;
     mach_port_t _ports[4];
+    IOSurfaceID _parentID;
+    uint32_t _cacheMode;
+    int32_t _catUse[2];
 } __IOSurface;
 
 static CFTypeID Z2TypeID(void);
@@ -485,6 +514,15 @@ IOSurfaceRef IOSurfaceCreate(CFDictionaryRef properties) {
     s->_pixfmt = (uint32_t)Z2Num(properties, kIOSurfacePixelFormat, 0);
     s->_cast = Z2Bool(properties, kIOSurfacePixelSizeCastingAllowed, 1);
     s->_subsampling = (uint32_t)Z2Num(properties, kIOSurfaceSubsampling, 0);
+    /* Host-measured (macOS 26, 2026-12-14): cache mode is value & 0xF00;
+       0x000-0x900 are accepted (GetCacheMode returns the masked value) and
+       0xA00-0xF00 make IOSurfaceCreate return NULL. */
+    {
+        long long cachev = Z2Num(properties, kIOSurfaceCacheMode, 0);
+        uint32_t cm = (uint32_t)cachev & 0xF00u;
+        if (cm > 0x900u) { CFRelease(s); return NULL; }
+        s->_cacheMode = cm;
+    }
     s->_bpr = bprv >= 0 ? (size_t)bprv : (w ? Z2DefaultBPR(w, ew, bpe) : 0);
     if (bprv >= 0 && s->_bpr < w * bpe) { CFRelease(s); return NULL; }
     size_t total = s->_offset + s->_bpr * h;
@@ -586,6 +624,8 @@ static IOSurfaceRef Z2Wrapper(__IOSurface *s) {
     n->_pixfmt = s->_pixfmt; n->_seed = s->_seed; n->_purge = s->_purge;
     n->_subsampling = s->_subsampling; n->_cast = s->_cast; n->_useCount = s->_useCount;
     n->_kid = s->_kid; n->_kernel = s->_kernel; n->_kplanes = s->_kplanes;
+    n->_parentID = s->_parentID; n->_cacheMode = s->_cacheMode;
+    n->_catUse[0] = s->_catUse[0]; n->_catUse[1] = s->_catUse[1];
     n->_values = s->_values ? CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, s->_values) : NULL;
     n->_planeDicts = s->_planeDicts ? CFArrayCreateMutableCopy(kCFAllocatorDefault, 0, s->_planeDicts) : NULL;
     if (s->_kernel) {
@@ -1000,4 +1040,142 @@ IOSurfaceRef IOSurfaceLookupFromXPCObject(xpc_object_t xobj) {
     (void)xobj;
     return NULL;
 #endif
+}
+
+/* ---- SPI breadth, host-measured on macOS 26 (2026-12-14) ----
+   Every value here was printed by a host probe; see Docs/compat/F39.md
+   for what was measured and what is still a gap. */
+
+IOSurfaceID IOSurfaceGetParentID(IOSurfaceRef b) {
+    return Z2Valid(b) ? ((__IOSurface *)b)->_parentID : 0;
+}
+IOSurfaceRef IOSurfaceCreateChildSurface(IOSurfaceRef parent, CFDictionaryRef properties) {
+    if (!Z2Valid(parent)) return NULL;
+    IOSurfaceRef c = IOSurfaceCreate(properties);
+    if (c) ((__IOSurface *)c)->_parentID = ((__IOSurface *)parent)->_id;
+    return c;
+}
+/* Host: 0 for a plain surface; nonzero, stable per surface and different
+   between surfaces for the trace id. */
+uint64_t IOSurfaceGetRegistryID(IOSurfaceRef b) {
+    (void)b;
+    return 0;
+}
+uint64_t IOSurfaceGetTraceID(IOSurfaceRef b) {
+    return Z2Valid(b) ? (uint64_t)((__IOSurface *)b)->_id : 0;
+}
+uint64_t IOSurfaceGetProtectionOptions(IOSurfaceRef b) {
+    (void)b;
+    return 0;
+}
+/* Host: TRUE only for options == 0 (and only for a non-NULL surface). */
+Boolean IOSurfaceSupportsProtectionOptions(IOSurfaceRef b, uint64_t options) {
+    return (b != NULL && options == 0) ? TRUE : FALSE;
+}
+int IOSurfaceGetCacheMode(IOSurfaceRef b) {
+    return Z2Valid(b) ? (int)((__IOSurface *)b)->_cacheMode : 0;
+}
+Boolean IOSurfaceIsTiled(IOSurfaceRef b) {
+    (void)b;
+    return FALSE;
+}
+Boolean IOSurfaceIsSysMemOnly(IOSurfaceRef b) {
+    (void)b;
+    return FALSE;
+}
+Boolean IOSurfaceIsDisplayable(IOSurfaceRef b) {
+    (void)b;
+    return FALSE;
+}
+Boolean IOSurfaceIsMetalSharedTexture(IOSurfaceRef b) {
+    (void)b;
+    return FALSE;
+}
+size_t IOSurfaceGetSliceCount(IOSurfaceRef b) {
+    return Z2Valid(b) ? 1 : 0;
+}
+uint32_t IOSurfaceGetProhibitUseCount(IOSurfaceRef b) {
+    (void)b;
+    return 0;
+}
+uint32_t IOSurfaceGetWiringAssertionCount(IOSurfaceRef b) {
+    (void)b;
+    return 0;
+}
+uint32_t IOSurfaceGetTileFormat(IOSurfaceRef b) {
+    (void)b;
+    return 0;
+}
+uint32_t IOSurfaceGetAddressFormatOfPlane(IOSurfaceRef b, size_t planeIndex) {
+    (void)b; (void)planeIndex;
+    return 0;
+}
+/* Host returns a pointer into a readable graphics comm page; we hand out
+   the address of a static page-shaped object (readable, arch-neutral). */
+static struct { uint32_t version; uint32_t flags; uint64_t reserved[6]; } z2CommPage;
+uintptr_t IOSurfaceGetGraphicsCommPageAddress(IOSurfaceRef b) {
+    return Z2Valid(b) ? (uintptr_t)&z2CommPage : 0;
+}
+
+/* Compressed-tile accessors: for a non-tiled surface the host returns 0
+   for every size and the surface base address for the data and header
+   regions of any valid plane (measured on 1- and 2-plane surfaces);
+   invalid planes and slices >= slice count return NULL. */
+static int Z2PlaneValid(IOSurfaceRef b, size_t i) {
+    if (!Z2Valid(b)) return 0;
+    return i == 0 || i < IOSurfaceGetPlaneCount(b);
+}
+#define Z2_TILE_SIZE(fn) size_t fn(IOSurfaceRef b, size_t i) { (void)b; (void)i; return 0; }
+Z2_TILE_SIZE(IOSurfaceGetCompressedTileWidthOfPlane)
+Z2_TILE_SIZE(IOSurfaceGetCompressedTileHeightOfPlane)
+Z2_TILE_SIZE(IOSurfaceGetBytesPerCompressedTileHeaderOfPlane)
+Z2_TILE_SIZE(IOSurfaceGetBytesPerRowOfTileDataOfPlane)
+Z2_TILE_SIZE(IOSurfaceGetBytesPerTileDataOfPlane)
+Z2_TILE_SIZE(IOSurfaceGetBytesPerRowOfCompressedTileHeaderGroupsOfPlane)
+Z2_TILE_SIZE(IOSurfaceGetCompressedTileDataRegionMemoryUsedOfPlane)
+Z2_TILE_SIZE(IOSurfaceGetCompressionFootprintOfPlane)
+Z2_TILE_SIZE(IOSurfaceGetWidthInCompressedTilesOfPlane)
+Z2_TILE_SIZE(IOSurfaceGetHeightInCompressedTilesOfPlane)
+Z2_TILE_SIZE(IOSurfaceGetHorizontalPixelOffsetWithinCompressedTileArrayOfPlane)
+Z2_TILE_SIZE(IOSurfaceGetVerticalPixelOffsetWithinCompressedTileArrayOfPlane)
+#undef Z2_TILE_SIZE
+uint32_t IOSurfaceGetCompressionTypeOfPlane(IOSurfaceRef b, size_t i) { (void)b; (void)i; return 0; }
+void *IOSurfaceGetBaseAddressOfCompressedTileDataRegionOfPlane(IOSurfaceRef b, size_t i) {
+    return Z2PlaneValid(b, i) ? IOSurfaceGetBaseAddress(b) : NULL;
+}
+void *IOSurfaceGetBaseAddressOfCompressedTileHeaderRegionOfPlane(IOSurfaceRef b, size_t i) {
+    return Z2PlaneValid(b, i) ? IOSurfaceGetBaseAddress(b) : NULL;
+}
+void *IOSurfaceGetBaseAddressOfCompressedTileDataRegionOfSliceAndPlane(IOSurfaceRef b, size_t slice, size_t i) {
+    return (slice == 0 && Z2PlaneValid(b, i)) ? IOSurfaceGetBaseAddress(b) : NULL;
+}
+void *IOSurfaceGetBaseAddressOfCompressedTileHeaderRegionOfSliceAndPlane(IOSurfaceRef b, size_t slice, size_t i) {
+    return (slice == 0 && Z2PlaneValid(b, i)) ? IOSurfaceGetBaseAddress(b) : NULL;
+}
+
+/* Use-count categories: the host has 2 (categories >= 2 raise an ObjC
+   exception there; here they are ignored).  Category increments also move
+   the global use count, as measured. */
+size_t IOSurfaceGetNumberOfUseCountCategories(void) { return 2; }
+void IOSurfaceIncrementUseCountForCategory(IOSurfaceRef b, uint32_t category) {
+    if (!Z2Valid(b) || category > 1) return;
+    ((__IOSurface *)b)->_catUse[category]++;
+    IOSurfaceIncrementUseCount(b);
+}
+void IOSurfaceDecrementUseCountForCategory(IOSurfaceRef b, uint32_t category) {
+    if (!Z2Valid(b) || category > 1) return;
+    __IOSurface *s = (__IOSurface *)b;
+    if (s->_catUse[category] > 0) {
+        s->_catUse[category]--;
+        IOSurfaceDecrementUseCount(b);
+    }
+}
+Boolean IOSurfaceIsInUseForCategory(IOSurfaceRef b, uint32_t category) {
+    if (!Z2Valid(b) || category > 1) return FALSE;
+    return ((__IOSurface *)b)->_catUse[category] > 0 ? TRUE : FALSE;
+}
+Boolean IOSurfaceIsInUseForAnyOtherCategory(IOSurfaceRef b, uint32_t category) {
+    if (!Z2Valid(b) || category > 1) return FALSE;
+    __IOSurface *s = (__IOSurface *)b;
+    return s->_catUse[category == 0 ? 1 : 0] > 0 ? TRUE : FALSE;
 }

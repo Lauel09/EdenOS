@@ -293,3 +293,89 @@ F38 q align width 1000 -> 1000
 F38 q align width 16384 -> 16384
 F38 q align width 16385 -> 16385
 F38 q align-null-string=1
+F38 z pk AllocSize=IOSurfaceAllocSize
+F38 z pk Width=IOSurfaceWidth
+F38 z pk Height=IOSurfaceHeight
+F38 z pk BytesPerRow=IOSurfaceBytesPerRow
+F38 z pk BytesPerElement=IOSurfaceBytesPerElement
+F38 z pk ElementWidth=IOSurfaceElementWidth
+F38 z pk ElementHeight=IOSurfaceElementHeight
+F38 z pk Offset=IOSurfaceOffset
+F38 z pk PlaneInfo=IOSurfacePlaneInfo
+F38 z pk PlaneWidth=IOSurfacePlaneWidth
+F38 z pk PlaneHeight=IOSurfacePlaneHeight
+F38 z pk PlaneBytesPerRow=IOSurfacePlaneBytesPerRow
+F38 z pk PlaneBytesPerElement=IOSurfacePlaneBytesPerElement
+F38 z pk PlaneElementWidth=IOSurfacePlaneElementWidth
+F38 z pk PlaneElementHeight=IOSurfacePlaneElementHeight
+F38 z pk PlaneOffset=IOSurfacePlaneOffset
+F38 z pk PlaneSize=IOSurfacePlaneSize
+F38 z pk PlaneBase=IOSurfacePlaneBase
+F38 z pk PixelFormat=IOSurfacePixelFormat
+F38 z pk CacheMode=IOSurfaceCacheMode
+F38 z pk Name=IOSurfaceName
+F38 z pk PixelSizeCastingAllowed=IOSurfacePixelSizeCastingAllowed
+F38 z pk ProtectionOptions=IOSurfaceProtectionOptions
+F38 z made=1
+F38 z q parent=0
+F38 z q registry-nonzero=0
+F38 z q trace-nonzero=1
+F38 z q trace-stable=1
+F38 z q trace-differs=1
+F38 z q protection=0
+F38 z q supports0=1
+F38 z q supports1=0
+F38 z q supports-null=0
+F38 z q cache=0
+F38 z q tiled=0
+F38 z q sysmem=0
+F38 z q displayable=0
+F38 z q metal-shared=0
+F38 z q slices=1
+F38 z q subsampling-bgra=0
+F38 z q subsampling-420v=0
+F38 z q prohibit=0
+F38 z q wiring=0
+F38 z q commpage-nonnull=1
+F38 z q tileformat=0
+F38 z q addrformat-p0=0
+F38 z q addrformat-p1=0
+F38 z cache 0 made=1 get=0
+F38 z cache 1 made=1 get=0
+F38 z cache 256 made=1 get=256
+F38 z cache 257 made=1 get=256
+F38 z cache 1024 made=1 get=1024
+F38 z cache 2048 made=1 get=2048
+F38 z cache 4096 made=1 get=0
+F38 z cache 2560 made=0 get=-1
+F38 z tile p0 ctw=0 cth=0 bpcth=0 bprtd=0 bptd=0 bprcthg=0 memused=0 footprint=0 ctype=0 wit=0 hit=0 hoff=0 voff=0 data-eq-base=1 hdr-eq-base=1
+F38 z tile p1 ctw=0 cth=0 bpcth=0 bprtd=0 bptd=0 bprcthg=0 memused=0 footprint=0 ctype=0 wit=0 hit=0 hoff=0 voff=0 data-eq-base=0 hdr-eq-base=0
+F38 z tile slice0-p0=1
+F38 z tile slice1-p0=0
+F38 z tile hslice0-p0=1
+F38 z tile hslice1-p0=0
+F38 z use categories=2
+F38 z use cat0-inuse0=0
+F38 z use inc1-use=1
+F38 z use inc1-inuse=1
+F38 z use inc1-c0=0
+F38 z use inc1-c1=1
+F38 z use inc1-any0=1
+F38 z use inc1-any1=0
+F38 z use dec1-use=0
+F38 z use dec1-inuse=0
+F38 z use dec0-again=0
+F38 z child made=1
+F38 z child id-nonzero=1
+F38 z child parent-eq=1
+F38 z child w=8
+F38 z child h=8
+F38 z child bpr=128
+F38 z child parent-id0=0
+F38 z comp made=1
+F38 z comp n=4
+F38 z comp c0 name=2 type=1 range=1 depth=8 off=16
+F38 z comp c1 name=3 type=1 range=1 depth=8 off=8
+F38 z comp c2 name=4 type=1 range=1 depth=8 off=0
+F38 z comp c3 name=1 type=1 range=1 depth=8 off=24
+F38 z comp c4 name=0 type=0 range=0 depth=0 off=0
