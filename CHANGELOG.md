@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-14 — C77 gate PASS: Libsystem residual district versions (platform/pthread/c/darwin/malloc LC_ID_DYLIB match Apple .tbd, 183/209/1293/75/118 exports present; cold PASS 11:50, 4 artifacts promoted)
+## 2026-12-14 — C78 gate PASS: libdispatch serial-executor hierarchy (SDK dispatch headers + runtime class chain match the host, workgroup join EBUSY/TSD membership; PASS 11:46/11:56, libdispatch promoted)
+## 2026-12-14 — C79 gate PASS: libSystem umbrella shadow cleanup (25->15 direct exports, 10 shadows resolved to their reexported sublibrary; cold PASS x2 11:52/11:57, umbrella promoted)
 ## 2026-12-14 — F37 gate PASS: Foundation breadth NSUnit/NSMeasurement + NSPointer* (25 unit classes, modern pointer API; PASS 11:48 2/2, Foundation fe2a465e promoted)
 ## 2026-12-14 — F36 gate PASS: offscreen CG/CoreText gaps (CG high-interpolation 24-bit fixed model, CT run/line/tab/RTL breadth; 63/63 + 60/60 host-identical, PASS x2 11:22/11:35)
 ## 2026-12-14 — K6 gate PASS: legacy kext bridges retired (XNU 12377 arm64; 3 patch files dropped, cckprng random group rebuilt; cold PASS r4 11:32, kernel 075761ec promoted)
