@@ -107,15 +107,33 @@ NSString * const NSDecimalNumberExactnessException=@"NSDecimalNumberExactnessExc
 }
 
 -(NSComparisonResult)compare:(NSNumber *)other {
-    double a = [self doubleValue], b = [other doubleValue];
-    return (a < b) ? NSOrderedAscending : (a > b) ? NSOrderedDescending : NSOrderedSame;
+    if(![other isKindOfClass:[NSDecimalNumber class]])
+        return [self doubleValue] < [other doubleValue] ? NSOrderedAscending :
+               [self doubleValue] > [other doubleValue] ? NSOrderedDescending : NSOrderedSame;
+    NSDecimalNumber *o = (NSDecimalNumber *)other;
+    int16_t e = _exponent < o->_exponent ? _exponent : o->_exponent;
+    __int128 a = (__int128)_mantissa, b = (__int128)o->_mantissa;
+    int i;
+    for(i = 0; i < _exponent - e; i++) a *= 10;
+    for(i = 0; i < o->_exponent - e; i++) b *= 10;
+    if(_negative) a = -a;
+    if(o->_negative) b = -b;
+    return a < b ? NSOrderedAscending : a > b ? NSOrderedDescending : NSOrderedSame;
+}
+
+-(BOOL)isEqual:(id)other {
+    return [other isKindOfClass:[NSNumber class]] && [self compare:other] == NSOrderedSame;
+}
+
+-(NSUInteger)hash {
+    uint64_t m = _mantissa;
+    int16_t e = _exponent;
+    while(m != 0 && m % 10 == 0) { m /= 10; e++; }
+    return (NSUInteger)(m * 31 + (uint64_t)(e + 1000)) ^ (_negative ? 0x5bd1e995 : 0);
 }
 
 -(double)doubleValue {
-    double v = (double)_mantissa;
-    if (_exponent > 0) { int i; for (i = 0; i < _exponent; i++) v *= 10.0; }
-    else if (_exponent < 0) { int i; for (i = 0; i > _exponent; i--) v /= 10.0; }
-    return _negative ? -v : v;
+    return strtod([[self description] UTF8String], NULL);
 }
 
 -(const char *)objCType {
@@ -165,12 +183,23 @@ NSString * const NSDecimalNumberExactnessException=@"NSDecimalNumberExactnessExc
     return nil;
 }
 -(NSDecimalNumber *)decimalNumberByDividingBy:(NSDecimalNumber *)other {
-    NSUnimplementedMethod();
-    return nil;
+    return [self decimalNumberByDividingBy:other withBehavior:nil];
 }
 -(NSDecimalNumber *)decimalNumberByDividingBy:(NSDecimalNumber *)other withBehavior:(id <NSDecimalNumberBehaviors>)behavior {
-    NSUnimplementedMethod();
-    return nil;
+    if(other->_mantissa == 0)
+        [NSException raise:NSDecimalNumberDivideByZeroException format:@"division by zero"];
+    uint64_t m1 = _mantissa, m2 = other->_mantissa;
+    int16_t e = _exponent - other->_exponent;
+    BOOL neg = (_negative != other->_negative);
+    int k;
+    for(k = 0; k <= 18; k++) {
+        if(m1 % m2 == 0)
+            return [NSDecimalNumber decimalNumberWithMantissa:m1 / m2 exponent:e - k isNegative:neg];
+        if(m1 > UINT64_MAX / 10) break;
+        m1 *= 10;
+    }
+    return [NSDecimalNumber decimalNumberWithString:
+        [NSString stringWithFormat:@"%.17g", [self doubleValue] / [other doubleValue]]];
 }
 -(NSDecimalNumber *)decimalNumberByMultiplyingByPowerOf10:(int16_t)power {
     NSUnimplementedMethod();

@@ -328,14 +328,14 @@ void *NSPlatformContentsOfFile(NSString *path,NSUInteger *lengthp) {
             atomic = [path stringByAppendingString:@"1"];
         } while ([[NSFileManager defaultManager] fileExistsAtPath:atomic] == YES);
                 
-        fd = open([atomic fileSystemRepresentation], O_WRONLY|O_CREAT, FOUNDATION_FILE_MODE);
+        fd = open([atomic fileSystemRepresentation], O_WRONLY|O_CREAT|O_TRUNC, FOUNDATION_FILE_MODE);
         if (fd == -1) {
             if (errorp) *errorp = [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
             return NO;
         }
     }
     else {
-        fd = open([path fileSystemRepresentation], O_WRONLY|O_CREAT, FOUNDATION_FILE_MODE);
+        fd = open([path fileSystemRepresentation], O_WRONLY|O_CREAT|O_TRUNC, FOUNDATION_FILE_MODE);
         if (fd == -1) {
             if (errorp) *errorp = [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
             return NO;

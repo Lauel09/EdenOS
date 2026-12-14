@@ -3,7 +3,7 @@
 #import <Foundation/NSURLRequest.h>
 #import <Foundation/NSHTTPCookieStorage.h>
 
-@class NSArray, NSCachedURLResponse, NSCondition, NSData, NSDate, NSDictionary, NSError, NSHTTPURLResponse, NSInputStream, NSMutableArray, NSMutableData, NSOperationQueue, NSRunLoop, NSThread, NSProgress, NSURLAuthenticationChallenge, NSURLCache, NSURLCredential, NSURLCredentialStorage, NSHTTPCookieStorage, NSURL, NSURLConnection, NSURLResponse, NSURLSession, NSURLSessionConfiguration, NSURLSessionTask, NSURLSessionTaskMetrics, NSURLSessionDataTask, NSURLSessionUploadTask, NSURLSessionDownloadTask;
+@class NSArray, NSCachedURLResponse, NSCondition, NSData, NSDate, NSDateInterval, NSDictionary, NSError, NSHTTPURLResponse, NSInputStream, NSOutputStream, NSMutableArray, NSMutableData, NSNumber, NSOperationQueue, NSRunLoop, NSThread, NSProgress, NSURLAuthenticationChallenge, NSURLCache, NSURLCredential, NSURLCredentialStorage, NSHTTPCookieStorage, NSURL, NSURLConnection, NSURLResponse, NSURLSession, NSURLSessionStreamTask, NSURLSessionWebSocketTask, NSURLSessionConfiguration, NSURLSessionTask, NSURLSessionTaskMetrics, NSURLSessionTaskTransactionMetrics, NSURLSessionDataTask, NSURLSessionUploadTask, NSURLSessionDownloadTask;
 
 FOUNDATION_EXPORT const int64_t NSURLSessionTransferSizeUnknown;
 
@@ -83,6 +83,10 @@ enum {
 - (NSURLSessionDownloadTask *)downloadTaskWithRequest:(NSURLRequest *)request;
 - (NSURLSessionDownloadTask *)downloadTaskWithURL:(NSURL *)url;
 - (NSURLSessionDownloadTask *)downloadTaskWithResumeData:(NSData *)resumeData;
+- (NSURLSessionStreamTask *)streamTaskWithHostName:(NSString *)hostname port:(NSInteger)port;
+- (NSURLSessionWebSocketTask *)webSocketTaskWithURL:(NSURL *)url;
+- (NSURLSessionWebSocketTask *)webSocketTaskWithURL:(NSURL *)url protocols:(NSArray *)protocols;
+- (NSURLSessionWebSocketTask *)webSocketTaskWithRequest:(NSURLRequest *)request;
 
 @end
 
@@ -122,6 +126,10 @@ enum {
     NSURL *_downloadLocation;
     NSInteger _kind;
     BOOL _finished;
+    BOOL _metricsDelivered;
+    int64_t _resumeOffset;
+    NSURLSessionTaskMetrics *_taskMetrics;
+    NSURLSessionTaskTransactionMetrics *_transactionMetrics;
 }
 
 @property (readonly) NSUInteger taskIdentifier;
@@ -157,6 +165,90 @@ enum {
 
 @interface NSURLSessionDownloadTask : NSURLSessionTask
 - (void)cancelByProducingResumeData:(void (^)(NSData *resumeData))completionHandler;
+@end
+
+@interface NSURLSessionStreamTask : NSURLSessionTask {
+    NSString *_streamHost;
+    NSInteger _streamPort;
+    int _streamFD;
+    id _streamLock;
+    NSMutableArray *_streamOps;
+    BOOL _streamStopping;
+    BOOL _streamConnected;
+    BOOL _streamReadClosed;
+    BOOL _streamWriteClosed;
+    void *_streamThread;
+}
+- (void)readDataOfMinLength:(NSUInteger)minBytes maxLength:(NSUInteger)maxBytes timeout:(NSTimeInterval)timeout completionHandler:(void (^)(NSData *data, BOOL atEOF, NSError *error))completionHandler;
+- (void)writeData:(NSData *)data timeout:(NSTimeInterval)timeout completionHandler:(void (^)(NSError *error))completionHandler;
+- (void)captureStreams;
+- (void)closeWrite;
+- (void)closeRead;
+- (void)startSecureConnection;
+- (void)stopSecureConnection;
+@end
+
+typedef NSInteger NSURLSessionWebSocketMessageType;
+enum {
+    NSURLSessionWebSocketMessageTypeData = 0,
+    NSURLSessionWebSocketMessageTypeString = 1,
+};
+
+@interface NSURLSessionWebSocketMessage : NSObject {
+    NSURLSessionWebSocketMessageType _type;
+    NSData *_data;
+    NSString *_string;
+}
+- (instancetype)initWithData:(NSData *)data;
+- (instancetype)initWithString:(NSString *)string;
+@property (readonly) NSURLSessionWebSocketMessageType type;
+@property (nullable, readonly, copy) NSData *data;
+@property (nullable, readonly, copy) NSString *string;
+@end
+
+typedef NSInteger NSURLSessionWebSocketCloseCode;
+enum {
+    NSURLSessionWebSocketCloseCodeInvalid = 0,
+    NSURLSessionWebSocketCloseCodeNormalClosure = 1000,
+    NSURLSessionWebSocketCloseCodeGoingAway = 1001,
+    NSURLSessionWebSocketCloseCodeProtocolError = 1002,
+    NSURLSessionWebSocketCloseCodeUnsupportedData = 1003,
+    NSURLSessionWebSocketCloseCodeNoStatusReceived = 1005,
+    NSURLSessionWebSocketCloseCodeAbnormalClosure = 1006,
+    NSURLSessionWebSocketCloseCodeInvalidFramePayloadData = 1007,
+    NSURLSessionWebSocketCloseCodePolicyViolation = 1008,
+    NSURLSessionWebSocketCloseCodeMessageTooBig = 1009,
+    NSURLSessionWebSocketCloseCodeMandatoryExtensionMissing = 1010,
+    NSURLSessionWebSocketCloseCodeInternalServerError = 1011,
+    NSURLSessionWebSocketCloseCodeTLSHandshakeFailure = 1015,
+};
+
+@protocol NSURLSessionWebSocketDelegate;
+
+@interface NSURLSessionWebSocketTask : NSURLSessionTask {
+    NSURLSessionStreamTask *_streamTask;
+    NSArray *_requestedProtocols;
+    NSString *_webSocketKey;
+    NSString *_negotiatedProtocol;
+    NSURLSessionWebSocketCloseCode _closeCode;
+    NSData *_closeReason;
+    NSInteger _maximumMessageSize;
+    NSMutableData *_readBuffer;
+    NSMutableData *_messageBuffer;
+    NSInteger _messageOpcode;
+    NSMutableArray *_receiveHandlers;
+    NSMutableArray *_completedMessages;
+    NSMutableArray *_pongHandlers;
+    BOOL _opened;
+    BOOL _closed;
+}
+- (void)sendMessage:(NSURLSessionWebSocketMessage *)message completionHandler:(void (^)(NSError *error))completionHandler;
+- (void)receiveMessageWithCompletionHandler:(void (^)(NSURLSessionWebSocketMessage *message, NSError *error))completionHandler;
+- (void)sendPingWithPongReceiveHandler:(void (^)(NSError *error))pongReceiveHandler;
+- (void)cancelWithCloseCode:(NSURLSessionWebSocketCloseCode)closeCode reason:(NSData *)reason;
+@property NSInteger maximumMessageSize;
+@property (readonly) NSURLSessionWebSocketCloseCode closeCode;
+@property (nullable, readonly, copy) NSData *closeReason;
 @end
 
 @interface NSURLSessionConfiguration : NSObject <NSCopying> {
@@ -250,4 +342,117 @@ FOUNDATION_EXPORT const float NSURLSessionTaskPriorityHigh;
 @optional
 - (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)downloadTask didWriteData:(int64_t)bytesWritten totalBytesWritten:(int64_t)totalBytesWritten totalBytesExpectedToWrite:(int64_t)totalBytesExpectedToWrite;
 - (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)downloadTask didResumeAtOffset:(int64_t)fileOffset expectedTotalBytes:(int64_t)expectedTotalBytes;
+@end
+
+@protocol NSURLSessionWebSocketDelegate <NSURLSessionTaskDelegate>
+@optional
+- (void)URLSession:(NSURLSession *)session webSocketTask:(NSURLSessionWebSocketTask *)webSocketTask didOpenWithProtocol:(NSString *)protocol;
+- (void)URLSession:(NSURLSession *)session webSocketTask:(NSURLSessionWebSocketTask *)webSocketTask didCloseWithCode:(NSURLSessionWebSocketCloseCode)closeCode reason:(NSData *)reason;
+@end
+
+@protocol NSURLSessionStreamDelegate <NSURLSessionTaskDelegate>
+@optional
+- (void)URLSession:(NSURLSession *)session readClosedForStreamTask:(NSURLSessionStreamTask *)streamTask;
+- (void)URLSession:(NSURLSession *)session writeClosedForStreamTask:(NSURLSessionStreamTask *)streamTask;
+- (void)URLSession:(NSURLSession *)session betterRouteDiscoveredForStreamTask:(NSURLSessionStreamTask *)streamTask;
+- (void)URLSession:(NSURLSession *)session streamTask:(NSURLSessionStreamTask *)streamTask didBecomeInputStream:(NSInputStream *)inputStream outputStream:(NSOutputStream *)outputStream;
+@end
+
+typedef NSInteger NSURLSessionTaskMetricsResourceFetchType;
+enum {
+    NSURLSessionTaskMetricsResourceFetchTypeUnknown = 0,
+    NSURLSessionTaskMetricsResourceFetchTypeNetworkLoad = 1,
+    NSURLSessionTaskMetricsResourceFetchTypeServerPush = 2,
+    NSURLSessionTaskMetricsResourceFetchTypeLocalCache = 3,
+};
+
+typedef NSInteger NSURLSessionTaskMetricsDomainResolutionProtocol;
+enum {
+    NSURLSessionTaskMetricsDomainResolutionProtocolUnknown = 0,
+    NSURLSessionTaskMetricsDomainResolutionProtocolUDP = 1,
+    NSURLSessionTaskMetricsDomainResolutionProtocolTCP = 2,
+    NSURLSessionTaskMetricsDomainResolutionProtocolTLS = 3,
+    NSURLSessionTaskMetricsDomainResolutionProtocolHTTPS = 4,
+};
+
+@interface NSURLSessionTaskTransactionMetrics : NSObject {
+    NSURLRequest * _request;
+    NSURLResponse * _response;
+    NSDate * _fetchStartDate;
+    NSDate * _domainLookupStartDate;
+    NSDate * _domainLookupEndDate;
+    NSDate * _connectStartDate;
+    NSDate * _secureConnectionStartDate;
+    NSDate * _secureConnectionEndDate;
+    NSDate * _connectEndDate;
+    NSDate * _requestStartDate;
+    NSDate * _requestEndDate;
+    NSDate * _responseStartDate;
+    NSDate * _responseEndDate;
+    NSString * _networkProtocolName;
+    BOOL _proxyConnection;
+    BOOL _reusedConnection;
+    NSURLSessionTaskMetricsResourceFetchType _resourceFetchType;
+    int64_t _countOfRequestHeaderBytesSent;
+    int64_t _countOfRequestBodyBytesSent;
+    int64_t _countOfRequestBodyBytesBeforeEncoding;
+    int64_t _countOfResponseHeaderBytesReceived;
+    int64_t _countOfResponseBodyBytesReceived;
+    int64_t _countOfResponseBodyBytesAfterDecoding;
+    NSString * _localAddress;
+    NSNumber * _localPort;
+    NSString * _remoteAddress;
+    NSNumber * _remotePort;
+    NSNumber * _negotiatedTLSProtocolVersion;
+    NSNumber * _negotiatedTLSCipherSuite;
+    BOOL _cellular;
+    BOOL _expensive;
+    BOOL _constrained;
+    BOOL _multipath;
+    NSURLSessionTaskMetricsDomainResolutionProtocol _domainResolutionProtocol;
+}
+@property (nullable, readonly) NSURLRequest *request;
+@property (nullable, readonly) NSURLResponse *response;
+@property (nullable, readonly) NSDate *fetchStartDate;
+@property (nullable, readonly) NSDate *domainLookupStartDate;
+@property (nullable, readonly) NSDate *domainLookupEndDate;
+@property (nullable, readonly) NSDate *connectStartDate;
+@property (nullable, readonly) NSDate *secureConnectionStartDate;
+@property (nullable, readonly) NSDate *secureConnectionEndDate;
+@property (nullable, readonly) NSDate *connectEndDate;
+@property (nullable, readonly) NSDate *requestStartDate;
+@property (nullable, readonly) NSDate *requestEndDate;
+@property (nullable, readonly) NSDate *responseStartDate;
+@property (nullable, readonly) NSDate *responseEndDate;
+@property (nullable, readonly) NSString *networkProtocolName;
+@property (getter=isProxyConnection, readonly) BOOL proxyConnection;
+@property (getter=isReusedConnection, readonly) BOOL reusedConnection;
+@property (readonly) NSURLSessionTaskMetricsResourceFetchType resourceFetchType;
+@property (readonly) int64_t countOfRequestHeaderBytesSent;
+@property (readonly) int64_t countOfRequestBodyBytesSent;
+@property (readonly) int64_t countOfRequestBodyBytesBeforeEncoding;
+@property (readonly) int64_t countOfResponseHeaderBytesReceived;
+@property (readonly) int64_t countOfResponseBodyBytesReceived;
+@property (readonly) int64_t countOfResponseBodyBytesAfterDecoding;
+@property (nullable, readonly) NSString *localAddress;
+@property (nullable, readonly) NSNumber *localPort;
+@property (nullable, readonly) NSString *remoteAddress;
+@property (nullable, readonly) NSNumber *remotePort;
+@property (nullable, readonly) NSNumber *negotiatedTLSProtocolVersion;
+@property (nullable, readonly) NSNumber *negotiatedTLSCipherSuite;
+@property (getter=isCellular, readonly) BOOL cellular;
+@property (getter=isExpensive, readonly) BOOL expensive;
+@property (getter=isConstrained, readonly) BOOL constrained;
+@property (getter=isMultipath, readonly) BOOL multipath;
+@property (readonly) NSURLSessionTaskMetricsDomainResolutionProtocol domainResolutionProtocol;
+@end
+
+@interface NSURLSessionTaskMetrics : NSObject {
+    NSArray *_transactionMetrics;
+    NSDateInterval *_taskInterval;
+    NSUInteger _redirectCount;
+}
+@property (copy, readonly) NSArray *transactionMetrics;
+@property (copy, readonly) NSDateInterval *taskInterval;
+@property (assign, readonly) NSUInteger redirectCount;
 @end

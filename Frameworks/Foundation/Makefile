@@ -204,6 +204,7 @@ SRCS = 	NSFormatter.m \
 	NSAppleEventManager.m \
 	NSItemProvider.m \
 	NSURLSession.m \
+	NSURLSessionMetrics.m \
 	NSAutoreleasePool/NSAutoreleasePool.m \
 	NSValueTransformer/NSValueTransformer_IsNotNil.m \
 	NSValueTransformer/NSValueTransformer.m \
@@ -340,6 +341,7 @@ SRCS = 	NSFormatter.m \
 	NSRunLoop/NSInputSourceSet.m \
 	NSRunLoop/NSDelayedPerform.m \
 	NSFileManager.m \
+	NSFileCoordinator.m \
 	NSAffineTransform.m \
 	NSNotification/NSNotification_concrete.m \
 	NSNotification/NSNotification.m \

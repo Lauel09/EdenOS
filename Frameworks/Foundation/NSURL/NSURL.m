@@ -10,6 +10,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSKeyedUnarchiver.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSRaise.h>
+#include <stdlib.h>
+#include <limits.h>
 
 NSString * const NSURLFileScheme=@"file";
 
@@ -1026,7 +1028,11 @@ static NSString * const Y3NSURLIsDirectoryKey = @"NSURLIsDirectoryKey";
 }
 
 - (NSURL *)URLByResolvingSymlinksInPath {
-    return [NSURL fileURLWithPath:[[self path] stringByResolvingSymlinksInPath]];
+    char resolved[PATH_MAX];
+    const char *path = [[self path] fileSystemRepresentation];
+    if (path != NULL && realpath(path, resolved) != NULL)
+        return [NSURL fileURLWithPath:[NSString stringWithUTF8String:resolved]];
+    return self;
 }
 
 @end

@@ -8,6 +8,7 @@
 #ifdef PLATFORM_IS_POSIX
 
 #import "NSCondition_posix.h"
+#include <errno.h>
 
 
 @implementation NSCondition_posix
@@ -52,6 +53,16 @@
 - (void) wait;
 {
 	pthread_cond_wait( &condition, &mutex );
+}
+
+- (BOOL) waitUntilDate: (NSDate *) limit;
+{
+	NSTimeInterval interval = [limit timeIntervalSince1970];
+	struct timespec deadline;
+	deadline.tv_sec = (time_t) interval;
+	deadline.tv_nsec = (long) ((interval - (double) deadline.tv_sec) * 1e9);
+	int result = pthread_cond_timedwait( &condition, &mutex, &deadline );
+	return result != ETIMEDOUT;
 }
 
 @end

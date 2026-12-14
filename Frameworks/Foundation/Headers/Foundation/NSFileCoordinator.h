@@ -40,6 +40,7 @@ enum {
     NSString *_purposeIdentifier;
     NSMutableDictionary *_accessClaims;
     BOOL _isCancelled;
+    BOOL _purposeWasSet;
 }
 
 + (void)addFilePresenter:(id<NSFilePresenter>)filePresenter;

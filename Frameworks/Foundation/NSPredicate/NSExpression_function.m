@@ -11,8 +11,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSMutableArray.h>
 #import <Foundation/NSEnumerator.h>
 #import <Foundation/NSNumber.h>
+#import <Foundation/NSDecimalNumber.h>
 #import <Foundation/NSRaise.h>
 #include <math.h>
+#include <string.h>
 
 static double _edenNumberValue(id value) {
    if (value == nil || ![value respondsToSelector:@selector(doubleValue)])
@@ -54,12 +56,20 @@ static double _edenNumberValue(id value) {
     NSEnumerator *e=[first objectEnumerator];
     id item;
     double sum=0;
+    long long intSum=0;
+    BOOL allIntegers=YES;
     NSUInteger n=0;
-    while((item=[e nextObject])!=nil){ sum+=_edenNumberValue(item); n++; }
+    while((item=[e nextObject])!=nil){
+     sum+=_edenNumberValue(item); n++;
+     if([item isKindOfClass:[NSNumber class]] && strcmp([(NSNumber *)item objCType], @encode(double)) != 0 && strcmp([(NSNumber *)item objCType], @encode(float)) != 0)
+      intSum+=[item longLongValue];
+     else
+      allIntegers=NO;
+    }
     if([_name isEqualToString:@"sum:"])
-     return [NSNumber numberWithDouble:sum];
+     return allIntegers ? [NSNumber numberWithLongLong:intSum] : [NSNumber numberWithDouble:sum];
     if(n==0)
-     return [NSNumber numberWithDouble:0];
+     [NSException raise:NSInvalidArgumentException format:@"%@ requires a non-empty collection", _name];
     double mean=sum/(double)n;
     if([_name isEqualToString:@"average:"])
      return [NSNumber numberWithDouble:mean];
@@ -85,6 +95,8 @@ static double _edenNumberValue(id value) {
     }
     if(best==nil)
      [NSException raise:NSInvalidArgumentException format:@"%@ requires a non-empty collection", _name];
+    if([best isKindOfClass:[NSNumber class]] && strcmp([(NSNumber *)best objCType], @encode(double)) == 0)
+     return [NSNumber numberWithDouble:[best doubleValue]];
     return best;
    }
    if([_name isEqualToString:@"median:"]){
@@ -92,7 +104,22 @@ static double _edenNumberValue(id value) {
     NSUInteger n=[sorted count];
     if(n==0)
      return nil;
-    return [sorted objectAtIndex:(n-1)/2];
+    if(n % 2 == 1)
+     return [sorted objectAtIndex:(n-1)/2];
+    id a=[sorted objectAtIndex:n/2-1], b=[sorted objectAtIndex:n/2];
+    if(![a isKindOfClass:[NSNumber class]] || ![b isKindOfClass:[NSNumber class]])
+     return a;
+    double average;
+    if([a isKindOfClass:[NSDecimalNumber class]] && [b isKindOfClass:[NSDecimalNumber class]]){
+     NSDecimalNumber *two=[NSDecimalNumber decimalNumberWithString:@"2"];
+     NSDecimalNumber *half=[[(NSDecimalNumber *)a decimalNumberByAdding:b] decimalNumberByDividingBy:two];
+     average=[half doubleValue];
+    }
+    else if(strcmp([(NSNumber *)a objCType], @encode(double))==0 && strcmp([(NSNumber *)b objCType], @encode(double))==0)
+     average=([a doubleValue]+[b doubleValue])/2.0;
+    else
+     average=(double)(((long long)[a doubleValue]+(long long)[b doubleValue])/2);
+    return [NSNumber numberWithDouble:average];
    }
    if([_name isEqualToString:@"mode:"]){
     NSMutableArray *modes=[NSMutableArray array];

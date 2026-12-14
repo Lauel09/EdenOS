@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - F63 gate PASS: Foundation breadth 7 (NSPredicate MATCHES/LIKE, NSFileCoordinator, URLSession metrics/resume/stream/WebSocket; 5 probes, warm 1/1)
 ## 2026-12-15 - K11 gate PASS: real iig kernel generator (7/7 symbolsets, no export filter, cold boot 5/5; kernel 6a0e89ae)
 ## 2026-12-15 - B48 gate PASS: Security breadth 9 (SecAsn1 coder/templates, ACL simple contents, import/export X.509/PEM; warm 1/1)
 ## 2026-12-15 - C105 gate PASS: libsystem_c breadth 3 (getopt optional arg, utf8 control ranges; warm 8/8)

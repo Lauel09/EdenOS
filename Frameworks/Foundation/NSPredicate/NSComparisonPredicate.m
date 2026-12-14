@@ -14,7 +14,28 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSEnumerator.h>
 #import <Foundation/NSNull.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSRegularExpression.h>
+#import <Foundation/NSTextCheckingResult.h>
 #import "NSExpression_operator.h"
+
+static BOOL edenLikeMatch(NSString *string, NSString *pattern) {
+    NSUInteger s = 0, p = 0, starP = NSNotFound, starS = 0;
+    NSUInteger slen = [string length], plen = [pattern length];
+    while (s < slen) {
+        if (p < plen) {
+            unichar pc = [pattern characterAtIndex:p];
+            if (pc == '*') { starP = p++; starS = s; continue; }
+            if (pc == '?') { p++; s++; continue; }
+            if (pc == '\\' && p + 1 < plen) {
+                if ([string characterAtIndex:s] == [pattern characterAtIndex:p + 1]) { p += 2; s++; continue; }
+            } else if ([string characterAtIndex:s] == pc) { p++; s++; continue; }
+        }
+        if (starP != NSNotFound) { p = starP + 1; s = ++starS; continue; }
+        return NO;
+    }
+    while (p < plen && [pattern characterAtIndex:p] == '*') p++;
+    return p == plen;
+}
 
 @implementation NSComparisonPredicate
 
@@ -226,13 +247,30 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     case NSNotEqualToPredicateOperatorType:
      return ![leftResult isEqual:rightResult];
      
-    case NSMatchesPredicateOperatorType:
-     NSUnimplementedMethod();
-     return YES;
+    case NSMatchesPredicateOperatorType: {
+     if(![leftResult isKindOfClass:[NSString class]] || ![rightResult isKindOfClass:[NSString class]])
+      [NSException raise:NSInvalidArgumentException format:@"MATCHES requires strings, got %@ and %@", [leftResult class], [rightResult class]];
+     NSRegularExpressionOptions regexOptions=0;
+     if(_options & NSCaseInsensitivePredicateOption)
+      regexOptions|=NSRegularExpressionCaseInsensitive;
+     NSError *error=nil;
+     NSRegularExpression *regex=[NSRegularExpression regularExpressionWithPattern:rightResult options:regexOptions error:&error];
+     if(regex==nil)
+      [NSException raise:NSInternalInconsistencyException format:@"MATCHES invalid pattern %@: %@", rightResult, error];
+     NSTextCheckingResult *match=[regex firstMatchInString:leftResult options:0 range:NSMakeRange(0,[leftResult length])];
+     if(match==nil)
+      return NO;
+     NSRange range=[match range];
+     return (range.location==0 && range.length==[leftResult length])?YES:NO;
+    }
      
-    case NSLikePredicateOperatorType:
-     NSUnimplementedMethod();
-     return YES;
+    case NSLikePredicateOperatorType: {
+     if(![leftResult isKindOfClass:[NSString class]] || ![rightResult isKindOfClass:[NSString class]])
+      [NSException raise:NSInvalidArgumentException format:@"LIKE requires strings, got %@ and %@", [leftResult class], [rightResult class]];
+     if(_options & NSCaseInsensitivePredicateOption)
+      return edenLikeMatch([leftResult lowercaseString], [rightResult lowercaseString])?YES:NO;
+     return edenLikeMatch(leftResult, rightResult)?YES:NO;
+    }
      
     case NSBeginsWithPredicateOperatorType:{
       NSRange range = NSMakeRange(0,[rightResult length]);

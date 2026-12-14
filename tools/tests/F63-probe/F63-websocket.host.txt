@@ -1,0 +1,18 @@
+TASK created=1 maxMessage=1048576
+WAIT delegate open protocol=nil
+WAIT receive type=1 text=hello err=0
+WAIT send err=0
+WAIT receive type=1 text=echo-me err=0
+WAIT receive type=-1 text=nil err=NSPOSIXErrorDomain/57
+WAIT delegate close code=1000 reason=bye
+WAIT delegate complete(nil/0)
+CLOSE code=1000 reason=set
+PING pong=1
+EVENT delegate open protocol=nil
+EVENT receive type=1 text=hello err=0
+EVENT send err=0
+EVENT receive type=1 text=echo-me err=0
+EVENT receive type=-1 text=nil err=NSPOSIXErrorDomain/57
+EVENT delegate close code=1000 reason=bye
+EVENT delegate complete(nil/0)
+F63-WEBSOCKET DONE

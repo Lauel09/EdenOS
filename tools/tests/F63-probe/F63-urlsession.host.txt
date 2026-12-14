@@ -1,0 +1,12 @@
+RESUME data=1
+RESUME task=1
+RESUME range-requests=1
+EVENT metrics count=1 req=1 fetch=1 rstart=1 rend=1 ordered=1 proto=http/1.1 type=1 body=200000 interval=1 redirects=0
+EVENT complete(nil/0)
+EVENT metrics-canceled rend=0
+EVENT resume-data(1)
+EVENT complete(NSURLErrorDomain/-999)
+EVENT metrics-resumed count=1 ordered=1 interval=1
+EVENT finish(len=200000 same=1)
+EVENT complete(nil/0)
+F63-URLSESSION DONE

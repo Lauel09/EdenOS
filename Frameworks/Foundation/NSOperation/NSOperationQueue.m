@@ -21,6 +21,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSOperationQueue.h>
 #import <Foundation/NSRaise.h>
 
+static NSMutableArray *gEdenQueues = nil;
+
 @implementation NSOperationQueue
 
 -init {
@@ -33,6 +35,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 		_maxConcurrentOperationCount = NSOperationQueueDefaultMaxConcurrentOperationCount;
 		_thread = [[NSThread alloc] initWithTarget: self selector: @selector( _workThread ) object: nil];
 		[_thread start];
+		@synchronized([NSOperationQueue class]) {
+			if (gEdenQueues == nil)
+				gEdenQueues = [[NSMutableArray alloc] init];
+			[gEdenQueues addObject: self];
+		}
 	}
 	return self;
 }
@@ -69,6 +76,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	[_thread release];
 	[workAvailable release];
 	[suspendedCondition release];
+	@synchronized([NSOperationQueue class]) {
+		NSUInteger index = 0;
+		while (index < [gEdenQueues count]) {
+			if ([gEdenQueues objectAtIndex:index] == self)
+				[gEdenQueues removeObjectAtIndex:index];
+			else
+				index++;
+		}
+	}
 	
 	[super dealloc];
 }
@@ -151,18 +167,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	return NO;
 }
 
+-(BOOL)_hasWorkIncludingRunning {
+	@synchronized(self) {
+		return [_operations count] > 0 || _runningOperations > 0;
+	}
+}
+
 -(void)waitUntilAllOperationsAreFinished {
-   BOOL isWorking;
-
-   [workAvailable lock];
-   isWorking=[self hasMoreWork];
-   [workAvailable unlock];
-
-   if(isWorking){
-    [allWorkDone lock];
-    [allWorkDone wait];
-    [allWorkDone unlock];
-   }
+	[allWorkDone lock];
+	while ([self _hasWorkIncludingRunning])
+		[allWorkDone wait];
+	[allWorkDone unlock];
 }
 
 - (void)_workThread
@@ -214,8 +229,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 			}	
 		}
 		if (op) {
+			@synchronized(self) { _runningOperations++; }
 			[op start];
+			@synchronized(self) { _runningOperations--; }
 			[op release];
+			[allWorkDone lock];
+			[allWorkDone signal];
+			[allWorkDone unlock];
 		}
 		[innerPool release];
 	}
@@ -225,14 +245,28 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 + (id)currentQueue
 {
-	NSUnimplementedMethod();
+	NSThread *thread = [NSThread currentThread];
+	@synchronized([NSOperationQueue class]) {
+		NSUInteger i, count = [gEdenQueues count];
+		for (i = 0; i < count; i++) {
+			NSOperationQueue *queue = [gEdenQueues objectAtIndex:i];
+			if (queue->_thread == thread)
+				return queue;
+		}
+	}
 	return nil;
 }
 
 + (id)mainQueue
 {
-	NSUnimplementedMethod();
-	return nil;
+	static NSOperationQueue *mainQueue = nil;
+	@synchronized([NSOperationQueue class]) {
+		if (mainQueue == nil) {
+			mainQueue = [[NSOperationQueue alloc] init];
+			[mainQueue setMaxConcurrentOperationCount:1];
+		}
+	}
+	return mainQueue;
 }
 
 @end
