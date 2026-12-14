@@ -30,9 +30,10 @@ enum sandbox_filter_type {
 	SANDBOX_FILTER_NOTIFICATION,
 };
 
-/* Flags OR-ed into the filter type argument (exported data, as on macOS). */
-extern const enum sandbox_filter_type SANDBOX_CHECK_NO_REPORT;
-extern const enum sandbox_filter_type SANDBOX_CHECK_CANONICAL;
+/* Flags OR-ed into the filter type argument (exported data, as on macOS;
+ * host exports are 64-bit values, see sandbox.c). */
+extern const unsigned long long SANDBOX_CHECK_NO_REPORT;
+extern const unsigned long long SANDBOX_CHECK_CANONICAL;
 
 int sandbox_check(pid_t pid, const char *operation, enum sandbox_filter_type type, ...);
 int sandbox_check_by_audit_token(audit_token_t token, const char *operation,

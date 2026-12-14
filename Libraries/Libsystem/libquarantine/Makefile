@@ -4,7 +4,7 @@
 SUBDIR =
 MK_WERROR = no
 LIB = quarantine
-SRCS = quarantine.c
+SRCS = quarantine.c c60_responsibility.c
 
 CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wno-nullability-completeness
