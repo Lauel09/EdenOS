@@ -1,5 +1,6 @@
 # Changelog
 
+## 2026-12-14 — F51 gate PASS: Cocoa/ApplicationServices umbrella re-exports match Apple (nested symlinks); probe host+guest PASS
 ## 2026-12-14 — C86 gate PASS: libinfo breadth (host-parity info surface)
 ## 2026-12-14 — C90 gate PASS: absent libsystem dylibs (oslog/sysctl/telemetry/trust/util/voucher; 4 built)
 ## 2026-12-14 — B34 gate PASS: brew breadth 2 (CarbonCore MacLocales; R5 PASS)
