@@ -55,6 +55,8 @@ NSString * const NSInvalidatedAllObjectsKey=@"NSInvalidatedAllObjectsKey";
    [_undoManager release];
    [_registeredObjects release];
    [_insertedObjects release];
+   [_updatedObjects release];
+   [_deletedObjects release];
    [_objectIdToObject release];
    [super dealloc];
 }
@@ -170,7 +172,10 @@ NSString * const NSInvalidatedAllObjectsKey=@"NSInvalidatedAllObjectsKey";
 }
 
 -(BOOL)hasChanges {
-    return _hasChanges;
+    if(_hasChanges)
+     return YES;
+
+    return [_insertedObjects count]>0 || [_updatedObjects count]>0 || [_deletedObjects count]>0;
 }
 
 -(void)lock {
@@ -196,12 +201,35 @@ NSString * const NSInvalidatedAllObjectsKey=@"NSInvalidatedAllObjectsKey";
 
 
 -(void)reset {
-    NSUnimplementedMethod();
+    [_registeredObjects removeAllObjects];
+    [_insertedObjects removeAllObjects];
+    [_updatedObjects removeAllObjects];
+    [_deletedObjects removeAllObjects];
+    NSResetMapTable(_objectIdToObject);
+    _hasChanges=NO;
 }
 
 
 -(void)rollback {
-    NSUnimplementedMethod();
+    for(NSManagedObject *object in [_insertedObjects allObjects]){
+     NSManagedObjectID *objectID=[object objectID];
+     NSArray           *properties=[[object entity] propertiesByName];
+
+     for(NSString *key in properties)
+      [object removeObserver:self forKeyPath:key];
+
+     [_registeredObjects removeObject:object];
+     [_updatedObjects removeObject:object];
+     NSMapRemove(_objectIdToObject,objectID);
+     [_insertedObjects removeObject:object];
+    }
+
+    for(NSManagedObject *object in _updatedObjects)
+     [object _rollbackChanges];
+
+    [_updatedObjects removeAllObjects];
+    [_deletedObjects removeAllObjects];
+    _hasChanges=NO;
 }
 
 -(NSAtomicStoreCacheNode *)_cacheNodeForObjectID:(NSManagedObjectID *)objectID {
@@ -241,51 +269,115 @@ NSString * const NSInvalidatedAllObjectsKey=@"NSInvalidatedAllObjectsKey";
 }
 
 -(NSArray *)executeFetchRequest:(NSFetchRequest *)fetchRequest error:(NSError **)error {
-   NSArray *affectedStores=[fetchRequest affectedStores];
+   NSArray             *affectedStores=[fetchRequest affectedStores];
+   NSPredicate         *predicate=[fetchRequest predicate];
+   NSEntityDescription *entity=[fetchRequest entity];
+   NSArray             *sortDescriptors=[fetchRequest sortDescriptors];
+   BOOL                 includesPending=[fetchRequest includesPendingChanges];
+   BOOL                 includesSubentities=[fetchRequest includesSubentities];
 
    if(affectedStores==nil)
     affectedStores=[_storeCoordinator persistentStores];
-  
-   NSMutableSet *resultSet=[NSMutableSet set];
 
-   for(NSManagedObject *check in _insertedObjects){
-    NSEntityDescription *entity=[check entity];
-    
-    if([entity _isKindOfEntity:[fetchRequest entity]]){       
-     if(![_deletedObjects containsObject:check]){
-      if([affectedStores containsObject:[[check objectID] persistentStore]]){
-       [resultSet addObject:check];
-       }
-     }
-    }
-   }
-   
+   NSMutableArray *storeObjects=[NSMutableArray array];
+
    for(NSAtomicStore *store in affectedStores){
     NSSet *nodes=[store cacheNodes];
-    
+
     for(NSAtomicStoreCacheNode *node in nodes){
      NSManagedObjectID   *checkID=[node objectID];
-     NSEntityDescription *entity=[checkID entity];
-    
-     if([entity _isKindOfEntity:[fetchRequest entity]]){
-      NSManagedObject *check=[self objectWithID:checkID];
-      
-      if(![_deletedObjects containsObject:check]){
-       [resultSet addObject:check];
-       }
-	 }
+     NSEntityDescription *checkEntity=[checkID entity];
+     BOOL                 match=includesSubentities ? [checkEntity _isKindOfEntity:entity] : (checkEntity==entity);
+
+     if(!match)
+      continue;
+
+     NSManagedObject *check=[self objectWithID:checkID];
+
+     if(![_deletedObjects containsObject:check])
+      [storeObjects addObject:check];
     }
    }
-   
-   NSMutableArray *result=[NSMutableArray arrayWithArray:[resultSet allObjects]];
 
-   NSPredicate *p=[fetchRequest predicate];
-   
-   if(p!=nil)
-    [result filterUsingPredicate:p];
+   if(predicate!=nil)
+    [storeObjects filterUsingPredicate:predicate];
+   if(sortDescriptors!=nil)
+    [storeObjects sortUsingDescriptors:sortDescriptors];
 
-   [result sortUsingDescriptors:[fetchRequest sortDescriptors]];
- 
+   NSUInteger offset=[fetchRequest fetchOffset];
+
+   if(offset>0){
+    if(offset>=[storeObjects count])
+     [storeObjects removeAllObjects];
+    else
+     [storeObjects removeObjectsInRange:NSMakeRange(0,offset)];
+   }
+
+   NSMutableArray *result=storeObjects;
+
+   if(includesPending){
+    NSMutableArray *pending=[NSMutableArray array];
+
+    for(NSManagedObject *check in _insertedObjects){
+     NSEntityDescription *checkEntity=[check entity];
+     BOOL                 match=includesSubentities ? [checkEntity _isKindOfEntity:entity] : (checkEntity==entity);
+
+     if(!match || [_deletedObjects containsObject:check])
+      continue;
+     if(![affectedStores containsObject:[[check objectID] persistentStore]])
+      continue;
+
+     [pending addObject:check];
+    }
+
+    if(predicate!=nil)
+     [pending filterUsingPredicate:predicate];
+
+    [result addObjectsFromArray:pending];
+
+    if(sortDescriptors!=nil)
+     [result sortUsingDescriptors:sortDescriptors];
+   }
+
+   NSUInteger limit=[fetchRequest fetchLimit];
+
+   if(limit>0 && [result count]>limit)
+    [result removeObjectsInRange:NSMakeRange(limit,[result count]-limit)];
+
+   if([fetchRequest resultType]==NSManagedObjectIDResultType){
+    NSMutableArray *identifiers=[NSMutableArray array];
+
+    for(NSManagedObject *object in result)
+     [identifiers addObject:[object objectID]];
+
+    return identifiers;
+   }
+
+   if([fetchRequest resultType]==NSDictionaryResultType){
+    NSArray *keys=[fetchRequest propertiesToFetch];
+
+    if(keys==nil)
+     keys=[[entity attributesByName] allKeys];
+
+    NSMutableArray *dictionaries=[NSMutableArray array];
+
+    for(NSManagedObject *object in result){
+     NSMutableDictionary *dictionary=[NSMutableDictionary dictionary];
+
+     for(id key in keys){
+      NSString *name=[key isKindOfClass:[NSPropertyDescription class]]?[key name]:key;
+      id        value=[object valueForKey:name];
+
+      if(value!=nil)
+       [dictionary setObject:value forKey:name];
+     }
+
+     [dictionaries addObject:dictionary];
+    }
+
+    return dictionaries;
+   }
+
    return result;
 }
 
@@ -417,8 +509,15 @@ NSString * const NSInvalidatedAllObjectsKey=@"NSInvalidatedAllObjectsKey";
    NSMutableArray *errorStores=[NSMutableArray array];
    NSError        *idError=nil;
    NSMutableSet   *affectedStores=[NSMutableSet set];
+   NSArray        *savedInserted=nil;
    
    [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextWillSaveNotification object:self];
+
+   for(NSManagedObject *pending in [_insertedObjects allObjects])
+    [pending willSave];
+
+   for(NSManagedObject *pending in [_updatedObjects allObjects])
+    [pending willSave];
    
 // delete cache nodes    
    for(NSManagedObject *deleted in _deletedObjects){
@@ -456,8 +555,10 @@ NSString * const NSInvalidatedAllObjectsKey=@"NSInvalidatedAllObjectsKey";
     [affectedStores addObject:store];
    }
 
+   savedInserted=[_insertedObjects allObjects];
+
    [_insertedObjects removeAllObjects];
-   
+
    for(NSManagedObject *updated in _updatedObjects){
     NSAtomicStore          *store=(NSAtomicStore *)[_storeCoordinator _persistentStoreForObject:updated];
     NSAtomicStoreCacheNode *node=[store cacheNodeForObjectID:[updated objectID]];
@@ -482,8 +583,18 @@ NSString * const NSInvalidatedAllObjectsKey=@"NSInvalidatedAllObjectsKey";
 
    [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextDidSaveNotification object:self];
    
-   if([errors count]==0)
+   if([errors count]==0){
+    for(NSManagedObject *saved in savedInserted)
+     [saved didSave];
+
+    for(NSManagedObject *saved in [_updatedObjects allObjects])
+     [saved didSave];
+
+    [_updatedObjects removeAllObjects];
+    [_deletedObjects removeAllObjects];
+    _hasChanges=NO;
     return YES;
+   }
   
    NSMutableDictionary *userInfo=[NSMutableDictionary dictionary];
    

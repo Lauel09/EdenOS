@@ -1,5 +1,9 @@
 #import "NSInMemoryPersistentStore.h"
 #import <CoreData/NSPersistentStoreCoordinator.h>
+#import <CoreData/NSAtomicStoreCacheNode.h>
+#import <CoreData/NSPropertyDescription.h>
+#import <CoreData/NSManagedObject.h>
+#import <CoreData/NSEntityDescription.h>
 
 @implementation NSInMemoryPersistentStore
 
@@ -17,6 +21,21 @@
 
 -(BOOL)save:(NSError **)error {
    return YES;
+}
+
+-(id)newReferenceObjectForManagedObject:(NSManagedObject *)managedObject {
+   return [NSNumber numberWithInteger:++_nextReferenceObject];
+}
+
+-(void)updateCacheNode:(NSAtomicStoreCacheNode *)node fromManagedObject:(NSManagedObject *)managedObject {
+   if(node==nil)
+    return;
+
+   for(NSPropertyDescription *property in [[managedObject entity] properties]){
+    NSString *name=[property name];
+
+    [node setValue:[managedObject primitiveValueForKey:name] forKey:name];
+   }
 }
 
 @end

@@ -11,21 +11,28 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSRelationshipDescription
 
+-init {
+   _maxCount=1;
+   _minCount=0;
+   _deleteRule=NSNullifyDeleteRule;
+   return self;
+}
+
 -initWithCoder: (NSCoder *) coder {
    if(![coder allowsKeyedCoding])
-    [NSException raise: NSInvalidArgumentException format: @"%@ can not initWithCoder:%@", isa, [coder class]];
+    [NSException raise: NSInvalidArgumentException format: @"%@ can not initWithCoder:%@", [self class], [coder class]];
 
    [super initWithCoder:coder];
    
    _deleteRule = [coder decodeIntForKey: @"NSDeleteRule"];
    _destinationEntity = [coder decodeObjectForKey: @"NSDestinationEntity"];
    _inverseRelationship = [coder decodeObjectForKey: @"NSInverseRelationship"];
-   _optional = [coder decodeBoolForKey: @"NSIsOptional"];
    _maxCount = [coder decodeIntForKey: @"NSMaxCount"];
    _minCount = [coder decodeIntForKey: @"NSMinCount"];
        
    _destinationEntityName= [coder decodeObjectForKey: @"_NSDestinationEntityName"];
    _inverseRelationshipName= [coder decodeObjectForKey: @"_NSInverseRelationshipName"];
+   [self setOptional:[coder decodeBoolForKey: @"NSIsOptional"]];
        
    return self;
 }
@@ -38,7 +45,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 - (BOOL) isToMany {
-   return (_minCount==1 && _maxCount==1)?NO:YES;
+   return _maxCount!=1;
 }
 
 

@@ -7,10 +7,12 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSPersistentStoreCoordinator.h>
 #import "NSXMLPersistentStore.h"
+#import "NSSQLitePersistentStore.h"
 #import "NSManagedObjectModel.h"
 #import "NSManagedObject.h"
 #import "NSInMemoryPersistentStore.h"
 #import "NSManagedObjectID-Private.h"
+#import <CoreData/CoreDataErrors.h>
 #import <Foundation/NSRaise.h>
 
 NSString * const NSStoreTypeKey=@"NSStoreTypeKey";
@@ -18,6 +20,8 @@ NSString * const NSStoreUUIDKey=@"NSStoreUUIDKey";
 
 NSString * const NSXMLStoreType=@"NSXMLStoreType";
 NSString * const NSInMemoryStoreType=@"NSInMemoryStoreType";
+NSString * const NSSQLiteStoreType=@"NSSQLiteStoreType";
+NSString * const NSBinaryStoreType=@"NSBinaryStoreType";
 NSString * const NSMigratePersistentStoresAutomaticallyOption=@"NSMigratePersistentStoresAutomaticallyOption";
 
 NSString * const NSPersistentStoreCoordinatorStoresDidChangeNotification=@"NSPersistentStoreCoordinatorStoresDidChangeNotification";
@@ -34,6 +38,7 @@ static NSMutableDictionary *_storeTypes=nil;
     _storeTypes=[NSMutableDictionary new];
     [_storeTypes setObject:[NSInMemoryPersistentStore class] forKey:NSInMemoryStoreType];
     [_storeTypes setObject:[NSXMLPersistentStore class] forKey:NSXMLStoreType];
+    [_storeTypes setObject:[NSSQLitePersistentStore class] forKey:NSSQLiteStoreType];
    }
 }
 
@@ -74,13 +79,34 @@ static NSMutableDictionary *_storeTypes=nil;
     }
    }
    
-   Class          class=[[isa registeredStoreTypes] objectForKey:storeType];
+   Class          class=[[[self class] registeredStoreTypes] objectForKey:storeType];
+
+   if(class==nil){
+    if(error!=NULL){
+     NSDictionary *userInfo=[NSDictionary dictionaryWithObject:[NSString stringWithFormat:@"Unknown persistent store type %@",storeType] forKey:NSLocalizedDescriptionKey];
+
+     *error=[NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreInvalidTypeError userInfo:userInfo];
+    }
+    return nil;
+   }
+
    NSAtomicStore *store=[[[class alloc] initWithPersistentStoreCoordinator:self configurationName:configuration URL:storeURL options:options] autorelease];
+
+   if(store==nil){
+    if(error!=NULL){
+     NSDictionary *userInfo=[NSDictionary dictionaryWithObject:[NSString stringWithFormat:@"Unable to open persistent store at %@",storeURL] forKey:NSLocalizedDescriptionKey];
+
+     *error=[NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreOpenError userInfo:userInfo];
+    }
+    return nil;
+   }
 
    if(![store load:error])
     return nil;
 
    [_stores addObject:store];
+
+   [store didAddToPersistentStoreCoordinator:self];
 
    return store;
 }
@@ -179,7 +205,7 @@ static NSMutableDictionary *_storeTypes=nil;
    NSManagedObjectModel *model=[self managedObjectModel];
    
    if([_stores count]==0){
-    [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] no persistent stores",isa,_cmd];
+    [NSException raise:NSInvalidArgumentException format:@"-[%@ %s] no persistent stores",[self class],_cmd];
     return nil;
    }
    

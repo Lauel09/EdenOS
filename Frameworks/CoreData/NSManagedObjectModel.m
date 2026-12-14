@@ -60,7 +60,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -initWithCoder: (NSCoder *) coder {
    if(![coder allowsKeyedCoding])
-    [NSException raise:NSInvalidArgumentException format: @"%@ can not initWithCoder:%@", isa, [coder class]];
+    [NSException raise:NSInvalidArgumentException format: @"%@ can not initWithCoder:%@", [self class], [coder class]];
 
    _entities=[[coder decodeObjectForKey: @"NSEntities"] retain];
    for(NSEntityDescription *entity in [_entities allValues])
@@ -105,8 +105,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [_entities removeAllObjects];
    
    for(NSEntityDescription *entity in entities){
+    [entity _setModel:self];
     [_entities setObject:entity forKey:[entity name]];
-    [_entities setObject:entity forKey:[[entity name] uppercaseString]];
    }
 }
 
@@ -121,6 +121,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSArray *)entitiesForConfiguration: (NSString *) configuration {
+   if(configuration==nil)
+    return [self entities];
+
    return [_configurations objectForKey:configuration];
 }
 
@@ -133,7 +136,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSFetchRequest *)fetchRequestFromTemplateWithName:(NSString *)name substitutionVariables:(NSDictionary *)variables {
-    NSUnimplementedMethod();
+    NSFetchRequest *template=[self fetchRequestTemplateForName:name];
+
+    if(template==nil)
+     return nil;
+
+    NSFetchRequest *result=[template copy];
+    NSPredicate    *predicate=[template predicate];
+
+    if(predicate!=nil)
+     [result setPredicate:[predicate predicateWithSubstitutionVariables:variables]];
+
+    [result setEntity:[template entity]];
+
+    return [result autorelease];
 }
 
 -(void)setFetchRequestTemplate: (NSFetchRequest *) fetchRequest forName: (NSString *) name {

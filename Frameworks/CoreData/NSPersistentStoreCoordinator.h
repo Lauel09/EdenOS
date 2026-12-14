@@ -17,6 +17,8 @@ COREDATA_EXPORT NSString *const NSStoreUUIDKey;
 
 COREDATA_EXPORT NSString *const NSXMLStoreType;
 COREDATA_EXPORT NSString *const NSInMemoryStoreType;
+COREDATA_EXPORT NSString *const NSSQLiteStoreType;
+COREDATA_EXPORT NSString *const NSBinaryStoreType;
 COREDATA_EXPORT NSString *const NSMigratePersistentStoresAutomaticallyOption;
 
 COREDATA_EXPORT NSString *const NSPersistentStoreCoordinatorStoresDidChangeNotification;

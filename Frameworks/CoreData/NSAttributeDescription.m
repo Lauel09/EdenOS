@@ -11,9 +11,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 @implementation NSAttributeDescription
 
+-init {
+   _attributeType=NSUndefinedAttributeType;
+   return self;
+}
+
 -initWithCoder:(NSCoder *)coder {
    if(![coder allowsKeyedCoding])
-    [NSException raise: NSInvalidArgumentException format: @"%@ can not initWithCoder:%@", isa, [coder class]];
+    [NSException raise: NSInvalidArgumentException format: @"%@ can not initWithCoder:%@", [self class], [coder class]];
 
    [super initWithCoder:coder];
 
@@ -36,7 +41,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)dealloc {
    [_valueClassName release];
    [_defaultValue release];
-   [_propertyName release];
    [_valueTransformerName release];
    [super dealloc];
 }

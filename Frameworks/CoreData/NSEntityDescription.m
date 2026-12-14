@@ -20,8 +20,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <string.h>
 #import <stdint.h>
 
+@interface NSPropertyDescription (private)
+- (void)_setEntity:(NSEntityDescription *)entity;
+@end
 
 @implementation NSEntityDescription
+
+-init {
+   _properties=[[NSMutableDictionary alloc] init];
+   _subentities=[[NSMutableDictionary alloc] init];
+   _selectorPropertyMap=[[NSMutableDictionary alloc] init];
+   return self;
+}
 
 static id getValue(id self, SEL selector) {
     NSPropertyDescription *property = [[self entity] _propertyForSelector: selector];
@@ -74,9 +84,37 @@ static void appendMethodToList(Class class,NSString *selectorName,IMP imp,const 
     *selectorp=selector;
 }
 
+static NSString *propertyNameForSelector(SEL selector) {
+    NSString *name=NSStringFromSelector(selector);
+
+    if([name hasSuffix:@":"]){
+        NSString *base=[name substringToIndex:[name length]-1];
+        NSString *prefix=nil;
+
+        if([base hasPrefix:@"set"])
+            prefix=@"set";
+        else if([base hasPrefix:@"add"])
+            prefix=@"add";
+        else if([base hasPrefix:@"remove"])
+            prefix=@"remove";
+
+        if(prefix!=nil){
+            NSString *rest=[base substringFromIndex:[prefix length]];
+
+            if([rest hasSuffix:@"Object"])
+                rest=[rest substringToIndex:[rest length]-6];
+            if([rest length]>0){
+                NSString *first=[[rest substringToIndex:1] lowercaseString];
+                return [first stringByAppendingString:[rest substringFromIndex:1]];
+            }
+        }
+    }
+    return name;
+}
+
 -initWithCoder:(NSCoder *)coder {
     if(![coder allowsKeyedCoding]) {
-        [NSException raise: NSInvalidArgumentException format: @"%@ can not initWithCoder:%@", isa, [coder class]];
+        [NSException raise: NSInvalidArgumentException format: @"%@ can not initWithCoder:%@", [self class], [coder class]];
         return nil;
     }
     
@@ -92,6 +130,11 @@ static void appendMethodToList(Class class,NSString *selectorName,IMP imp,const 
     _selectorPropertyMap = [[NSMutableDictionary alloc] init];
     
     _hasBeenInstantiated = NO;
+    
+    for(NSPropertyDescription *property in [_properties allValues])
+        [property _setEntity:self];
+    for(NSEntityDescription *subentity in [_subentities allValues])
+        subentity->_superentity = self;
     
     if(_className) {
         Class class=NSClassFromString(_className);
@@ -143,6 +186,15 @@ static void appendMethodToList(Class class,NSString *selectorName,IMP imp,const 
     NSPropertyDescription *result= [entity->_selectorPropertyMap objectForKey:keyObject];
     
 	if(result)
+     return result;
+   }
+
+   NSString *propertyName=propertyNameForSelector(selector);
+
+   for(entity = self; entity; entity = [entity superentity]) {
+    NSPropertyDescription *result=[entity->_properties objectForKey:propertyName];
+
+    if(result)
      return result;
    }
    return nil;
@@ -238,6 +290,8 @@ static void appendMethodToList(Class class,NSString *selectorName,IMP imp,const 
    NSEntityDescription *entity=[self entityForName:entityName inManagedObjectContext:context];
    NSString            *className=[entity managedObjectClassName];
    Class                class;
+
+   entity->_hasBeenInstantiated=YES;
  
    if(className)
     class = NSClassFromString(className);
@@ -253,6 +307,10 @@ static void appendMethodToList(Class class,NSString *selectorName,IMP imp,const 
 
 -(NSManagedObjectModel *)managedObjectModel {
    return _model;
+}
+
+-(void)_setModel:(NSManagedObjectModel *)model {
+   _model=model;
 }
 
 -(NSString *)name {
@@ -328,8 +386,20 @@ static void appendMethodToList(Class class,NSString *selectorName,IMP imp,const 
     NSLog(@"Attempt to modify entity after instantiating it.");
     return;
    }
-    
-   NSUnimplementedMethod();
+
+   NSMutableDictionary *properties=[[NSMutableDictionary alloc] init];
+
+   for(NSPropertyDescription *property in value){
+    [property _setEntity:self];
+
+    NSString *name=[property name];
+
+    if(name!=nil)
+     [properties setObject:property forKey:name];
+   }
+
+   [_properties release];
+   _properties=properties;
 }
 
 
@@ -338,8 +408,20 @@ static void appendMethodToList(Class class,NSString *selectorName,IMP imp,const 
 	NSLog(@"Attempt to modify entity after instantiating it.");
 	return;
     }
-    
-    NSUnimplementedMethod();
+
+    NSMutableDictionary *subentities=[[NSMutableDictionary alloc] init];
+
+    for(NSEntityDescription *subentity in value){
+     subentity->_superentity=self;
+
+     NSString *name=[subentity name];
+
+     if(name!=nil)
+      [subentities setObject:subentity forKey:name];
+    }
+
+    [_subentities release];
+    _subentities=subentities;
 }
 
 
@@ -360,16 +442,33 @@ static void appendMethodToList(Class class,NSString *selectorName,IMP imp,const 
 }
 
 
+-(NSDictionary *)_propertiesIncludingInherited {
+   NSMutableDictionary *result=[NSMutableDictionary dictionary];
+   NSMutableArray      *chain=[NSMutableArray array];
+   NSEntityDescription *check;
+
+   for(check=self; check!=nil; check=[check superentity])
+    [chain insertObject:check atIndex:0];
+
+   for(check in chain)
+    [result addEntriesFromDictionary:check->_properties];
+
+   return result;
+}
+
+
 -(NSDictionary *)subentitiesByName {
-   NSUnimplementedMethod();
-   return nil;
+   if(_subentities==nil)
+    return [NSDictionary dictionary];
+
+   return _subentities;
 }
 
 
 -(NSDictionary *)attributesByName {
    NSMutableDictionary *result=[NSMutableDictionary dictionary];
    
-   for(NSPropertyDescription *check in [_properties allValues]){
+   for(NSPropertyDescription *check in [[self _propertiesIncludingInherited] allValues]){
     if([check isKindOfClass:[NSAttributeDescription class]]){
      [result setObject:check forKey:[check name]];
     }
@@ -380,14 +479,14 @@ static void appendMethodToList(Class class,NSString *selectorName,IMP imp,const 
 
 
 -(NSDictionary *)propertiesByName {
-   return _properties;
+   return [self _propertiesIncludingInherited];
 }
 
 
 -(NSDictionary *)relationshipsByName {
    NSMutableDictionary *result=[NSMutableDictionary dictionary];
    
-   for(NSPropertyDescription *check in [_properties allValues]){
+   for(NSPropertyDescription *check in [[self _propertiesIncludingInherited] allValues]){
     if([check isKindOfClass:[NSRelationshipDescription class]])
      [result setObject:check forKey:[check name]];
    }
@@ -399,9 +498,9 @@ static void appendMethodToList(Class class,NSString *selectorName,IMP imp,const 
 -(NSArray *)relationshipsWithDestinationEntity:(NSEntityDescription *)entity {
    NSMutableArray *result=[NSMutableArray array];
 
-   for(NSPropertyDescription *check in [_properties allValues]){
+   for(NSPropertyDescription *check in [[self _propertiesIncludingInherited] allValues]){
     if([check isKindOfClass:[NSRelationshipDescription class]]){
-     if([[check entity] isEqual:entity])
+     if([[check destinationEntity] isEqual:entity])
       [result addObject:check];
     }
    }

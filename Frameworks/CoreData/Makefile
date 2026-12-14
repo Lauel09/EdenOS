@@ -24,7 +24,11 @@ NSPersistentStore.m \
 NSPersistentStoreCoordinator.m \
 NSPropertyDescription.m \
 NSRelationshipDescription.m \
-NSXMLPersistentStore.m 
+NSSQLitePersistentStore.m \
+NSXMLPersistentStore.m \
+sqlite_embed.c
+
+SQLITE=	${.CURDIR:H:H}/contrib/sqlite3
 
 INCS= \
 CoreData.h \
@@ -53,10 +57,11 @@ NSPersistentStoreCoordinator-Private.h \
 NSPersistentStoreCoordinator.h \
 NSPropertyDescription.h \
 NSRelationshipDescription.h \
+NSSQLitePersistentStore.h \
 NSXMLPersistentStore.h
 
 RESOURCES=Info.plist English.lproj
-CFLAGS+= -I${.CURDIR:H} -I${.CURDIR:H}/Foundation/Headers -fblocks \
+CFLAGS+= -I${.CURDIR:H} -I${.CURDIR:H}/Foundation/Headers -I${SQLITE} -fblocks \
 	-Wno-implicit-function-declaration -Wno-error -Wno-deprecated-objc-isa-usage
 LDFLAGS+= -F${SYSROOT_DIR}/System/Library/Frameworks \
 	-framework Foundation -framework CoreFoundation -lobjc -lSystem

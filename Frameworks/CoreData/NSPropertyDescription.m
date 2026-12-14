@@ -12,13 +12,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @implementation NSPropertyDescription
 
 -init {
-   NSInvalidAbstractInvocation();
-   return nil;
+   return self;
+}
+
+-(void)_setEntity:(NSEntityDescription *)entity {
+   _entity=entity;
 }
 
 -initWithCoder:(NSCoder *)coder {
    if(![coder allowsKeyedCoding])
-    [NSException raise: NSInvalidArgumentException format: @"%@ can not initWithCoder:%@", isa, [coder class]];
+    [NSException raise: NSInvalidArgumentException format: @"%@ can not initWithCoder:%@", [self class], [coder class]];
 
    _entity=[coder decodeObjectForKey: @"NSEntity"];
    _propertyName=[[coder decodeObjectForKey: @"NSPropertyName"] copy];
@@ -49,6 +52,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 
+- (void) dealloc {
+    [_propertyName release];
+    [_userInfo release];
+    [_validationPredicates release];
+    [_validationWarnings release];
+    [super dealloc];
+}
+
+
 - (NSEntityDescription *) entity {
     return _entity;
 }
@@ -60,59 +72,63 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 - (BOOL) isOptional {
-    NSUnimplementedMethod();
-    return NO;
+    return _isOptional;
 }
 
 
 - (BOOL) isTransient {
-    NSUnimplementedMethod();
-    return NO;
+    return _isTransient;
 }
 
 
 - (NSDictionary *) userInfo {
-    NSUnimplementedMethod();
-    return nil;
+    return _userInfo;
 }
 
 
 - (NSArray *) validationPredicates {
-    NSUnimplementedMethod();
-    return nil;
+    return _validationPredicates;
 }
 
 
 - (NSArray *) validationWarnings {
-    NSUnimplementedMethod();
-    return nil;
+    return _validationWarnings;
 }
 
 
 - (void) setName: (NSString *) value {
-    NSUnimplementedMethod();
+    value=[value copy];
+    [_propertyName release];
+    _propertyName=value;
 }
 
 
 - (void) setOptional: (BOOL) value {
-    NSUnimplementedMethod();
+    _isOptional=value;
 }
 
 
 - (void) setTransient: (BOOL) value {
-    NSUnimplementedMethod();
+    _isTransient=value;
 }
 
 
 - (void) setUserInfo: (NSDictionary *) value {
-    NSUnimplementedMethod();
+    value=[value copy];
+    [_userInfo release];
+    _userInfo=value;
 }
 
 
 - (void) setValidationPredicates: (NSArray *) predicates
 	  withValidationWarnings: (NSArray *) warnings
 {
-    NSUnimplementedMethod();
+    predicates=[predicates copy];
+    warnings=[warnings copy];
+    [_validationPredicates release];
+    [_validationWarnings release];
+    _validationPredicates=predicates;
+    _validationWarnings=warnings;
 }
 
 

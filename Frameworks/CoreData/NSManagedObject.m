@@ -123,16 +123,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 - (BOOL) hasFaultForRelationshipNamed:(NSString *) key {
-    NSUnimplementedMethod();
     return NO;
 }
 
 - (void) awakeFromFetch {
-    NSUnimplementedMethod();
 }
 
 - (void) awakeFromInsert {
-    NSUnimplementedMethod();
 }
 
 -(NSDictionary *)changedValues {
@@ -146,6 +143,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     
    if(_committedValues==nil){
     NSAtomicStoreCacheNode *node=[_context _cacheNodeForObjectID:[self objectID]];
+
+    if(node==nil)
+     return nil;
+
     NSDictionary           *propertyCache=[node propertyCache];
     NSMutableDictionary    *storedValues=[[NSMutableDictionary alloc] init];
     
@@ -169,12 +170,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
        id value;
              
        if(![relationship isToMany])
-        value=[indirectValue objectID];
+        value=[indirectValue isKindOfClass:[NSManagedObjectID class]] ? indirectValue : [indirectValue objectID];
        else {
         value=[NSMutableSet set];
         
-        for(NSAtomicStoreCacheNode *relNode in indirectValue){
-         [value addObject:[relNode objectID]];
+        for(id relNode in indirectValue){
+         [value addObject:[relNode isKindOfClass:[NSManagedObjectID class]] ? relNode : [relNode objectID]];
         }
        }
        
@@ -208,6 +209,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 - (void) didSave {
+   [_committedValues release];
+   _committedValues=nil;
+   [_changedValues removeAllObjects];
 }
 
 - (void) willTurnIntoFault {
@@ -316,7 +320,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [self didChangeValueForKey:propertyName];
 
     if(inverse!=nil){     
-     NSSet *allValues=[relationship isToMany]?valueByID:[NSSet setWithObject:valueByID];
+     NSSet *allValues;
+
+     if([relationship isToMany])
+      allValues=valueByID;
+     else
+      allValues=valueByID?[NSSet setWithObject:valueByID]:[NSSet set];
 
      for(NSManagedObjectID *valueID in allValues){
       NSManagedObject *value=[_context objectWithID:valueID];
@@ -368,26 +377,26 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
 }
 
+-(void)_rollbackChanges {
+   [_changedValues removeAllObjects];
+}
+
 - (BOOL) validateValue:(id *) value forKey:(NSString *) key error:(NSError **) error {
-    NSUnimplementedMethod();
     return YES;
 }
 
 
 - (BOOL) validateForDelete:(NSError **) error {
-    NSUnimplementedMethod();
     return YES;
 }
 
 
 - (BOOL) validateForInsert:(NSError **) error {
-    NSUnimplementedMethod();
     return YES;
 }
 
 
 - (BOOL) validateForUpdate:(NSError **) error {
-    NSUnimplementedMethod();
     return YES;
 }
 
@@ -418,7 +427,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    
    [values addEntriesFromDictionary:_changedValues];
    
-   return [NSString stringWithFormat:@"<%@ %x:objectID=%@ entity name=%@, values=%@>",isa,self,_objectID,[self entity],values];
+   return [NSString stringWithFormat:@"<%@ %x:objectID=%@ entity name=%@, values=%@>",[self class],self,_objectID,[self entity],values];
 }
 
 @end

@@ -19,6 +19,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _sortDescriptors=nil;
    _affectedStores=nil;
    _fetchLimit=0;
+   _includesPendingChanges=YES;
+   _includesSubentities=YES;
+   _includesPropertyValues=YES;
+   _returnsObjectsAsFaults=YES;
    return self;
 }
 
@@ -49,6 +53,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [_predicate release];
    [_sortDescriptors release];
    [_affectedStores release];
+   [_propertiesToFetch release];
+   [_relationshipKeyPathsForPrefetching release];
    [super dealloc];
 }
 
