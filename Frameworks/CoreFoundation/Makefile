@@ -113,6 +113,8 @@ SRCS = A8CFInit.c \
 	F35Shim.c \
 	F19Shim.c \
 	F24Constants.c \
+	F40Constants.c \
+	F40PrefsShim.c \
 	CFVersion.c \
 	CFWindowsUtilities.c \
 	CFXMLInputStream.c \
