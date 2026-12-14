@@ -33,5 +33,6 @@ if [ -f /usr/share/file/magic.mgc ]; then
 	echo "staged magic.mgc from host /usr/share/file"
 fi
 cp -f "$SRC/tools/tests/corpus-cli/run.sh" "$OUT/run.sh"
-chmod +x "$OUT/run.sh"
+cp -f "$SRC/tools/tests/corpus-cli/guest-run.sh" "$OUT/guest-run.sh"
+chmod +x "$OUT/run.sh" "$OUT/guest-run.sh"
 echo "stage done: $OUT"

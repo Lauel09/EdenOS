@@ -236,6 +236,8 @@ static int exec_capture(struct req *r, const char *inboxdir, struct buf *out, st
     pid_t pid = fork();
     if (pid == 0) {
         setsid();
+        signal(SIGPIPE, SIG_DFL);
+        signal(SIGHUP, SIG_DFL);
         int devnull = open("/dev/null", O_RDWR);
         if (devnull >= 0) { dup2(devnull, 0); }
         dup2(op[1], 1); dup2(ep[1], 2);

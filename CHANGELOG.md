@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C48 gate PASS: CORPUS-CLI-100 (100 unmodified macOS arm64 CLI binaries, 139 deterministic cases LC_ALL=C, guest output matches the committed host golden case by case: SUMMARY pass=139 diff=0 missing=0 total=139; guest harness guest-run/extract/reqgen/guest-compare added; warmvm agent now resets SIGPIPE/SIGHUP in the exec child so pipelines such as yes|head behave)
+
 ## 2026-12-14 — C50 gate PASS: libsystem_info + libsystem_pthread parity (host arm64 .tbd: 0 missing in both; host-golden probe 98 lines, guest PASS on BULKTEST+BULKTEST2 05:48/05:49 warm; 1 variant: guest-only EDEN-UNIMPL diagnostic for pthread_jit_write_protect_np, behaviour matches, FREEDOM no-op)
 
 ## 2026-12-14 — B23 gate PASS: mDNSResponder + DNS-SD parity (54-check host-golden probe: all 61 libsystem_dnssd exports, TXT round-trip, error edges, Mach service + daemon socket, live Register→Browse→Resolve→TXT→GetAddrInfo; 0 diffs cold boot)
