@@ -752,6 +752,12 @@ CF_INLINE CFAllocatorRef __CFGetAllocator(CFTypeRef cf) {	// !!! Use with CF typ
     if (__builtin_expect(__CFBitfieldGetValue(((const CFRuntimeBase *)cf)->_cfinfo[CF_INFO_BITS], 7, 7), 1)) {
 	return kCFAllocatorSystemDefault;
     }
+    // An ObjC object has no CF allocator word in front of it; the bytes there
+    // belong to another allocation (host probe: CFGetAllocator(NSString) is
+    // kCFAllocatorSystemDefault).
+    if (__CFIsObjCObject(cf)) {
+	return kCFAllocatorSystemDefault;
+    }
     return *(CFAllocatorRef *)((char *)cf - sizeof(CFAllocatorRef));
 }
 

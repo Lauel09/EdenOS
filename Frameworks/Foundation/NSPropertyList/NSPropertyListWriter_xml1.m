@@ -12,6 +12,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSNumber.h>
+#import <Foundation/NSDate.h>
+#import <Foundation/NSCalendarDate.h>
+#import <Foundation/NSTimeZone.h>
 #include <string.h>
 
 @implementation NSPropertyListWriter_xml1
@@ -231,6 +234,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     [_data appendBytes:"</data>\n" length:8];
 }
 
+- (void)encodeDate:(NSDate *)date indent:(NSInteger)indent
+{
+    /* Apple: <date>1970-01-01T00:16:40Z</date> (ISO 8601, UTC). */
+    NSCalendarDate *calendarDate = [NSCalendarDate dateWithTimeIntervalSinceReferenceDate:
+        [date timeIntervalSinceReferenceDate]];
+    [calendarDate setTimeZone:[NSTimeZone timeZoneWithName:@"GMT"]];
+    NSString *string = [calendarDate descriptionWithCalendarFormat:@"%Y-%m-%dT%H:%M:%SZ" locale:nil];
+
+    [self _encodeIndent:indent];
+    [_data appendBytes:"<date>" length:6];
+    [_data appendData:[string dataUsingEncoding:NSUTF8StringEncoding]];
+    [_data appendBytes:"</date>\n" length:8];
+}
+
 - (void)encodePropertyList:(id)plist indent:(NSInteger)indent
 {
     if ([plist isKindOfClass:objc_lookUpClass("NSString")])
@@ -243,10 +260,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         [self encodeNumber:plist indent:indent];
     else if ([plist isKindOfClass:objc_lookUpClass("NSData")])
         [self encodeData:plist indent:indent];
+    else if ([plist isKindOfClass:objc_lookUpClass("NSDate")])
+        [self encodeDate:plist indent:indent];
     else
         [self encodeString:[plist description] indent:indent];
-        
-    // TODO: NSDate needs special encoding as well
 }
 
 

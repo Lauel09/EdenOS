@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — F22 gate PASS: Foundation value classes (26-check host-differential probe over NSString/NSArray/NSDictionary/NSData/NSNumber, NSURL/NSURLComponents, NSDate/NSNumberFormatter descriptions, NSUserDefaults, plist XML dates, JSON object validity; Foundation/CF fixes listed in Docs/compat/F22.md)
+
 ## 2026-12-14 — F19 gate PASS: CF/Foundation breadth 3 (f19-cf differential probes 4/4 against committed host goldens: CF re-exports the 88 ObjC classes Foundation defines, so binaries binding NSDictionary/NSArray to the CF ordinal launch; CF weighted missing 2083 -> 70; +[NSLocale localeWithLocaleIdentifier:] implemented from NSLocale.h; hyphenation symbols exist and report unavailable via EDEN_UNIMPL_LOG, en_US pattern data remains a documented divergence)
 
 ## 2026-12-14 — C45 gate PASS: deep libsystem_kernel/libc surface (83-check host-golden probe: posix_spawn flag/port/action matrix, clonefile family, getattrlistbulk, copyfile callbacks/state, F_GETPATH variants, proc_pidpath sizes; host-identical except the HFS-root clonefile gap reproduced on host HFS+ and already owned by K5; no library change was needed)

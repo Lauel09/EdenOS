@@ -314,8 +314,7 @@ static NSUserDefaults* stdUserDefaults = nil;
 
 
 -(NSArray *)volatileDomainNames {
-   NSUnimplementedMethod();
-   return nil;
+   return [NSArray arrayWithObjects:NSArgumentDomain, NSRegistrationDomain, nil];
 }
 
 -(NSArray *)persistentDomainNames {
@@ -323,8 +322,10 @@ static NSUserDefaults* stdUserDefaults = nil;
 }
 
 -(NSDictionary *)volatileDomainForName:(NSString *)name {
-   NSUnimplementedMethod();
-   return nil;
+   @synchronized(self) {
+      NSDictionary *domain=[_domains objectForKey:name];
+      return domain?[[domain copy] autorelease]:nil;
+   }
 }
 
 -(NSDictionary *)persistentDomainForName:(NSString *)name {
@@ -346,17 +347,41 @@ static NSUserDefaults* stdUserDefaults = nil;
 
 -(void)setVolatileDomain:(NSDictionary *)domain
   forName:(NSString *)name {
-   NSUnimplementedMethod();
+   @synchronized(self) {
+      [_domains setObject:[[domain mutableCopy] autorelease] forKey:name];
+      [_dictionaryRep release];
+      _dictionaryRep=nil;
+   }
 }
 
 -(void)setPersistentDomain:(NSDictionary *)domain
    forName:(NSString *)name {
-   NSUnimplementedMethod();
+   @synchronized(self) {
+      NSPersistantDomain *persistent=[[[NSPlatform currentPlatform] persistantDomainClass]
+          persistantDomainWithName:name];
+      NSEnumerator *keys=[[persistent allKeys] objectEnumerator];
+      NSString *key;
+      while((key=[keys nextObject])!=nil)
+          [persistent removeObjectForKey:key];
+      keys=[domain keyEnumerator];
+      while((key=[keys nextObject])!=nil)
+          [persistent setObject:[domain objectForKey:key] forKey:key];
+      [persistent synchronize];
+      [_domains setObject:persistent forKey:name];
+      [_dictionaryRep release];
+      _dictionaryRep=nil;
+   }
 }
 
 
 -(void)removeVolatileDomainForName:(NSString *)name {
-   NSUnimplementedMethod();
+   @synchronized(self) {
+      if([name isEqual:NSArgumentDomain] || [name isEqual:NSRegistrationDomain])
+          return;
+      [_domains removeObjectForKey:name];
+      [_dictionaryRep release];
+      _dictionaryRep=nil;
+   }
 }
 
 -(void)removePersistentDomainForName:(NSString *)name {
@@ -456,17 +481,22 @@ static NSUserDefaults* stdUserDefaults = nil;
 -(BOOL)boolForKey:(NSString *)defaultName {
    id object=[self objectForKey:defaultName];
 
-   if([object isKindOfClass:[NSNumber class]] || [object isKindOfClass:[NSString class]])
+   if([object isKindOfClass:[NSNumber class]])
     return [object boolValue];
-   
+   if([object isKindOfClass:[NSString class]]) {
+    NSString *string=(NSString *)object;
+    return [string caseInsensitiveCompare:@"yes"]==NSOrderedSame ||
+           [string caseInsensitiveCompare:@"true"]==NSOrderedSame ||
+           [string caseInsensitiveCompare:@"1"]==NSOrderedSame;
+   }
    return NO;
 }
 
 -(NSInteger)integerForKey:(NSString *)defaultName {
    id number=[self objectForKey:defaultName];
 
-   return [number isKindOfClass:objc_lookUpClass("NSString")]?[(NSString *)number intValue]:
-     ([number isKindOfClass:objc_lookUpClass("NSNumber")]?[(NSNumber *)number intValue]:0);
+   return [number isKindOfClass:objc_lookUpClass("NSString")]?[(NSString *)number integerValue]:
+     ([number isKindOfClass:objc_lookUpClass("NSNumber")]?[(NSNumber *)number integerValue]:0);
 }
 
 
@@ -524,6 +554,8 @@ static NSUserDefaults* stdUserDefaults = nil;
 -(void)removeObjectForKey:(NSString *)key {
 	@synchronized(self) {
 	   [[self persistantDomain] removeObjectForKey:key];
+	   [_dictionaryRep release];
+	   _dictionaryRep=nil;
 	   
 	   [[NSNotificationCenter defaultCenter] postNotificationName:NSUserDefaultsDidChangeNotification object:self];
 	}

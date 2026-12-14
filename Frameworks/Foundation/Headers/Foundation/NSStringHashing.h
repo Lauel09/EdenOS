@@ -25,7 +25,7 @@ static inline NSUInteger NSStringHashASCII(const char *buffer, NSUInteger length
     NSUInteger i, result = 5381;
 
     for(i = 0; i < length; i++)
-        result = ((result << 5) + result) + (NSUInteger)(buffer[i]); // hash*33+c
+        result = ((result << 5) + result) + (NSUInteger)(unsigned char)(buffer[i]); // hash*33+c
 
     return result;
 }
@@ -34,7 +34,7 @@ static inline NSUInteger NSStringHashZeroTerminatedASCII(const char *buffer) {
     NSUInteger i, result = 5381;
 
     for(i = 0; buffer[i] != '\0'; i++)
-        result = ((result << 5) + result) + (NSUInteger)(buffer[i]); // hash*33+c
+        result = ((result << 5) + result) + (NSUInteger)(unsigned char)(buffer[i]); // hash*33+c
 
     return result;
 }

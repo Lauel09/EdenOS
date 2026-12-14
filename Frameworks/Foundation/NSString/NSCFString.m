@@ -224,7 +224,11 @@ extern int _CFStringCheckAndGetCharacters(CFStringRef str, CFRange range, UniCha
 }
 
 -(NSUInteger)hash {
-    return CFStringHashNSString(self);
+    NSUInteger length = [self length];
+    NSUInteger max = MIN(length, NSHashStringLength);
+    unichar buffer[NSHashStringLength];
+    [self getCharacters:buffer range:NSMakeRange(0, max)];
+    return NSStringHashUnicode(buffer, max);
 }
 
 @end
