@@ -148,16 +148,19 @@ __sflush(FILE *fp)
 		for (; n > 0; n -= t, p += t) {
 			t = _swrite(fp, (char *)p, n);
 			if (t <= 0) {
-				/* 5340694: reset _p and _w on EAGAIN */
-				if (t < 0 && errno == EAGAIN) {
-					if (p > fp->_p) {
-						/* some was written */
-						memmove(fp->_p, p, n);
-						fp->_p += n;
-						if (!(fp->_flags & (__SLBF|__SNBF)))
-							fp->_w -= n;
-					}
+				/*
+				 * Keep the unwritten bytes buffered so the next
+				 * flush retries them and reports the error again:
+				 * the host returns EOF/ENOSPC from fclose after a
+				 * failed fflush.
+				 */
+				if (p != fp->_bf._base) {
+					memmove(fp->_bf._base, p, (size_t)n);
+					p = fp->_bf._base;
 				}
+				fp->_p = p + n;
+				if (!(fp->_flags & (__SLBF|__SNBF)))
+					fp->_w = (int)(fp->_bf._size - (size_t)n);
 				fp->_flags |= __SERR;
 				return (EOF);
 			}

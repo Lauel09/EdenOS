@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - C101 gate PASS: libsystem_c breadth (stdio/string/regex/wchar/time probes, __sflush fix; warm 5/5)
 ## 2026-12-15 - F47 gate PASS: Foundation breadth 5/6 (block retain isa guard, predicate IN/NSExpression, 12/12 gates)
 ## 2026-12-14 - F60 gate PASS: IOSurface offscreen breadth 1 (99 checks vs host golden, warm 1/1)
 ## 2026-12-14 - B42 gate PASS: DNS resolver breadth 1 (resolver probe vs host, dnsinfo host-shaped defaults; warm 1/1)

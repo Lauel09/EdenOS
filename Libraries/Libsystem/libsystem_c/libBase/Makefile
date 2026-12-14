@@ -148,5 +148,6 @@ CFLAGS.setinvalidrune.o = -D__FBSDID=__RCSID
 CFLAGS._libc_init.o = -I${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
 CFLAGS.gettimeofday.o = -I${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
 CFLAGS.assumes.o = -I${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
+CFLAGS.disklabel.o = -I${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
 
 .include <bsd.lib.mk>

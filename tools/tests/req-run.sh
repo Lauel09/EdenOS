@@ -459,7 +459,7 @@ if [ -f "$WORK/parsed/probes" ]; then
         _cmd=${_p%%" => "*}
         _re=${_p#*" => "}
         _slice="$WORK/probe-$_n.txt"
-        awk -v b="REQ-BEGIN-$_n" -v e="REQ-END-$_n" '$0==b{f=1;next} $0==e{f=0} f' \
+        awk -v b="REQ-BEGIN-$_n" -v e="REQ-END-$_n" '$0==b{f=1;next} index($0,e)==1{f=0} f' \
             "$WORK/serial-clean.txt" > "$_slice"
         if [ -s "$_slice" ] && grep -Eq -- "$_re" "$_slice"; then
             NOK=$((NOK + 1))
