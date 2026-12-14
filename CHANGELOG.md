@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 — B28 gate PASS: SecTrust/SecIdentity/SecAccessControl parity (cold guest PASS 08:13, host-differential probe; evaluation per SDK-documented semantics while host trustd is down, FREEDOM: no enforcement added)
+
+## 2026-12-14 — F24 gate PASS: CoreFoundation breadth parity (warm guest PASS r7 08:17, all five host-differential probes match goldens; CFStream bound pair, ISO8601 formatter, ValidatedFormat)
+
 ## 2026-12-14 — C61 gate PASS: libsystem_m scalar math parity (4696-check host-differential probe, warm guest PASS 08:10, diffs=0; 497/444 exports vs SDK .tbd, 0 missing)
 
 ## 2026-12-14 — F27 gate PASS: CoreData breadth 2 parity (226-check host-differential probe, persistent history/batch/migration/merge/FRC; warm guest PASS 08:00)
