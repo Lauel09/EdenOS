@@ -1,5 +1,6 @@
 # Changelog
 
+## 2026-12-14 — C83 gate PASS: libsystem_notify+configuration parity (real configagent, sysconf/getloadavg fixes; cold PASS 503 lines)
 ## 2026-12-14 — F43 gate PASS: IOSurface breadth 3 (154 kIOSurface keys, plane-size/HPC/GPU-policy getters; 306/365 syms; cold PASS checks=553)
 ## 2026-12-14 — C82 gate PASS: socket/netdb parity probe (getaddrinfo/ifaddrs/sockopt/poll/loopback+unix sockets vs host golden; cold PASS x2)
 ## 2026-12-14 — F39 gate PASS: IOSurface breadth 2 (23 property-key constants, query/compressed-tile/use-count getters, CreateChildSurface; cold PASS x2 checks=381)
