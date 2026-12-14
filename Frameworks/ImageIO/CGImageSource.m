@@ -49,6 +49,17 @@ typedef struct {
     BOOL hasColorSpace; int colorSpace;
     BOOL hasPixelX; uint32_t pixelX;
     BOOL hasPixelY; uint32_t pixelY;
+    BOOL hasExposure; double exposure;
+    BOOL hasFNumber; double fnumber;
+    BOOL hasISO; int iso;
+    BOOL hasDTO; char dto[64];
+    BOOL hasExifVersion; unsigned char exifVersion[4];
+    BOOL hasFocal; double focal;
+    BOOL hasCompression; int compression;
+    BOOL hasPhotometric; int photometric;
+    BOOL hasWidth; uint32_t width;
+    BOOL hasHeight; uint32_t height;
+    BOOL hasBits; int bits;
 } tiffinfo;
 
 static void parse_tiff(const unsigned char *p, uint32_t len, tiffinfo *out)
@@ -82,6 +93,37 @@ static void parse_tiff(const unsigned char *p, uint32_t len, tiffinfo *out)
             else if (pass == 1 && tag == 0xA001 && type == 3) { out->hasColorSpace = YES; out->colorSpace = U16(e + 8); }
             else if (pass == 1 && tag == 0xA002) { out->hasPixelX = YES; out->pixelX = valoff; }
             else if (pass == 1 && tag == 0xA003) { out->hasPixelY = YES; out->pixelY = valoff; }
+            else if (tag == 0x829A && type == 5 && valoff + 8 <= len) { uint32_t d = U32(valoff + 4); out->hasExposure = YES; out->exposure = d ? (double)U32(valoff) / d : 0; }
+            else if (tag == 0x829D && type == 5 && valoff + 8 <= len) { uint32_t d = U32(valoff + 4); out->hasFNumber = YES; out->fnumber = d ? (double)U32(valoff) / d : 0; }
+            else if (tag == 0x8827 && type == 3) { out->hasISO = YES; out->iso = U16(e + 8); }
+            else if (tag == 0x9000 && type == 7 && U32(e + 4) >= 4) {
+                uint32_t cnt = U32(e + 4);
+                const unsigned char *v = cnt <= 4 ? p + e + 8 : p + valoff;
+                if (cnt <= 4 || valoff + 4 <= len) {
+                    out->hasExifVersion = YES;
+                    for (int k = 0; k < 4; k++) out->exifVersion[k] = v[k];
+                }
+            }
+            else if (tag == 0x9003 && type == 2) {
+                uint32_t cnt = U32(e + 4);
+                if (valoff < len) {
+                    uint32_t n = cnt < sizeof out->dto ? cnt : sizeof out->dto - 1;
+                    if (n > len - valoff) n = len - valoff;
+                    memcpy(out->dto, p + valoff, n);
+                    out->dto[n] = 0;
+                    while (n > 0 && out->dto[n - 1] == 0) out->dto[--n] = 0;
+                    out->hasDTO = YES;
+                }
+            }
+            else if (tag == 0x920A && type == 5 && valoff + 8 <= len) { uint32_t d = U32(valoff + 4); out->hasFocal = YES; out->focal = d ? (double)U32(valoff) / d : 0; }
+            else if (tag == 0x0103 && type == 3) { out->hasCompression = YES; out->compression = U16(e + 8); }
+            else if (tag == 0x0106 && type == 3) { out->hasPhotometric = YES; out->photometric = U16(e + 8); }
+            else if (tag == 0x0100 && type == 3) { out->hasWidth = YES; out->width = U16(e + 8); }
+            else if (tag == 0x0101 && type == 3) { out->hasHeight = YES; out->height = U16(e + 8); }
+            else if (tag == 0x0102 && type == 3 && U32(e + 4) >= 1) {
+                out->hasBits = YES;
+                out->bits = U32(e + 4) <= 2 ? U16(e + 8) : (valoff < len ? U16(valoff) : U16(e + 8));
+            }
         }
     }
     #undef U16
@@ -401,21 +443,35 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
 /* ----- property augmentation ----- */
 static void apply_tiff_info(tiffinfo *ti, NSMutableDictionary *m)
 {
-    if (ti->hasOrientation || ti->hasXRes || ti->hasYRes || ti->hasResUnit) {
+    if (ti->hasOrientation || ti->hasXRes || ti->hasYRes || ti->hasResUnit || ti->hasCompression || ti->hasPhotometric) {
         NSMutableDictionary *td = [[(NSDictionary *)[m objectForKey:@"{TIFF}"] mutableCopy] autorelease];
         if (!td) td = [NSMutableDictionary dictionary];
         if (ti->hasOrientation) [td setObject:[NSNumber numberWithInt:ti->orientation] forKey:@"Orientation"];
         if (ti->hasResUnit) [td setObject:[NSNumber numberWithInt:ti->resUnit] forKey:@"ResolutionUnit"];
         if (ti->hasXRes) [td setObject:[NSNumber numberWithDouble:ti->xres] forKey:@"XResolution"];
         if (ti->hasYRes) [td setObject:[NSNumber numberWithDouble:ti->yres] forKey:@"YResolution"];
+        if (ti->hasCompression) [td setObject:[NSNumber numberWithInt:ti->compression] forKey:@"Compression"];
+        if (ti->hasPhotometric) [td setObject:[NSNumber numberWithInt:ti->photometric] forKey:@"PhotometricInterpretation"];
         [m setObject:td forKey:@"{TIFF}"];
     }
-    if (ti->hasColorSpace || ti->hasPixelX || ti->hasPixelY) {
+    if (ti->hasColorSpace || ti->hasPixelX || ti->hasPixelY || ti->hasExposure || ti->hasFNumber ||
+        ti->hasISO || ti->hasDTO || ti->hasExifVersion || ti->hasFocal) {
         NSMutableDictionary *ed = [[(NSDictionary *)[m objectForKey:@"{Exif}"] mutableCopy] autorelease];
         if (!ed) ed = [NSMutableDictionary dictionary];
         if (ti->hasColorSpace) [ed setObject:[NSNumber numberWithInt:ti->colorSpace] forKey:@"ColorSpace"];
         if (ti->hasPixelX) [ed setObject:[NSNumber numberWithUnsignedInt:ti->pixelX] forKey:@"PixelXDimension"];
         if (ti->hasPixelY) [ed setObject:[NSNumber numberWithUnsignedInt:ti->pixelY] forKey:@"PixelYDimension"];
+        if (ti->hasExposure) [ed setObject:[NSNumber numberWithDouble:ti->exposure] forKey:@"ExposureTime"];
+        if (ti->hasFNumber) [ed setObject:[NSNumber numberWithDouble:ti->fnumber] forKey:@"FNumber"];
+        if (ti->hasISO) [ed setObject:[NSArray arrayWithObject:[NSNumber numberWithInt:ti->iso]] forKey:@"ISOSpeedRatings"];
+        if (ti->hasDTO) [ed setObject:[NSString stringWithUTF8String:ti->dto] forKey:@"DateTimeOriginal"];
+        if (ti->hasExifVersion) {
+            int v0 = (ti->exifVersion[0] - '0') * 10 + (ti->exifVersion[1] - '0');
+            [ed setObject:[NSArray arrayWithObjects:[NSNumber numberWithInt:v0],
+                [NSNumber numberWithInt:ti->exifVersion[2] - '0'],
+                [NSNumber numberWithInt:ti->exifVersion[3] - '0'], nil] forKey:@"ExifVersion"];
+        }
+        if (ti->hasFocal) [ed setObject:[NSNumber numberWithDouble:ti->focal] forKey:@"FocalLength"];
         [m setObject:ed forKey:@"{Exif}"];
     }
     if ((ti->hasXRes || ti->hasYRes) && ti->hasResUnit && (ti->resUnit == 2 || ti->resUnit == 3)) {
@@ -528,12 +584,14 @@ static void apply_tiff_info(tiffinfo *ti, NSMutableDictionary *m)
     } else if (type && [(NSString *)type isEqualToString:@"com.compuserve.gif"]) {
         gifinfo info; parse_gif(bytes, len, &info);
         if (info.ok && fileLevel) {
+            NSMutableDictionary *gd = [NSMutableDictionary dictionary];
+            [gd setObject:[NSNumber numberWithUnsignedInt:info.width] forKey:@"CanvasPixelWidth"];
+            [gd setObject:[NSNumber numberWithUnsignedInt:info.height] forKey:@"CanvasPixelHeight"];
             if (info.hasLoop) {
                 /* host reports plays, not repeats (loop=2 -> LoopCount=3); 0 stays infinite */
-                NSMutableDictionary *gd = [NSMutableDictionary dictionary];
                 [gd setObject:[NSNumber numberWithInt:info.loopCount ? info.loopCount + 1 : 0] forKey:@"LoopCount"];
-                [m setObject:gd forKey:@"{GIF}"];
             }
+            [m setObject:gd forKey:@"{GIF}"];
         } else if (info.ok) {
             if (![m objectForKey:@"PixelWidth"]) [m setObject:[NSNumber numberWithUnsignedInt:info.width] forKey:@"PixelWidth"];
             if (![m objectForKey:@"PixelHeight"]) [m setObject:[NSNumber numberWithUnsignedInt:info.height] forKey:@"PixelHeight"];
@@ -553,6 +611,34 @@ static void apply_tiff_info(tiffinfo *ti, NSMutableDictionary *m)
                     [m setObject:gd forKey:@"{GIF}"];
                 }
             }
+        }
+    } else if (type && [(NSString *)type isEqualToString:@"public.tiff"]) {
+        if (fileLevel || index != 0) goto done;
+        tiffinfo ti; parse_tiff(bytes, len, &ti);
+        if (ti.hasWidth) [m setObject:[NSNumber numberWithUnsignedInt:ti.width] forKey:@"PixelWidth"];
+        if (ti.hasHeight) [m setObject:[NSNumber numberWithUnsignedInt:ti.height] forKey:@"PixelHeight"];
+        if (ti.hasBits) [m setObject:[NSNumber numberWithInt:ti.bits] forKey:@"Depth"];
+        if (ti.hasPhotometric) [m setObject:(ti.photometric == 1 ? @"Gray" : @"RGB") forKey:@"ColorModel"];
+        apply_tiff_info(&ti, m);
+        if (ti.hasXRes && ti.hasResUnit) {
+            double mul = ti.resUnit == 3 ? 2.54 : 1.0;
+            [m setObject:[NSNumber numberWithLongLong:lround(ti.xres * mul)] forKey:@"DPIWidth"];
+            [m setObject:[NSNumber numberWithLongLong:lround(ti.yres * mul)] forKey:@"DPIHeight"];
+        }
+    } else if (type && [(NSString *)type isEqualToString:@"com.microsoft.bmp"]) {
+        if (fileLevel || index != 0) goto done;
+        if (len >= 54) {
+            int32_t bw = (int32_t)(bytes[18] | (bytes[19] << 8) | (bytes[20] << 16) | ((uint32_t)bytes[21] << 24));
+            int32_t bh = (int32_t)(bytes[22] | (bytes[23] << 8) | (bytes[24] << 16) | ((uint32_t)bytes[25] << 24));
+            uint16_t bitcount = (uint16_t)(bytes[28] | (bytes[29] << 8));
+            int32_t xppm = (int32_t)(bytes[38] | (bytes[39] << 8) | (bytes[40] << 16) | ((uint32_t)bytes[41] << 24));
+            int32_t yppm = (int32_t)(bytes[42] | (bytes[43] << 8) | (bytes[44] << 16) | ((uint32_t)bytes[45] << 24));
+            [m setObject:[NSNumber numberWithInt:bw < 0 ? -bw : bw] forKey:@"PixelWidth"];
+            [m setObject:[NSNumber numberWithInt:bh < 0 ? -bh : bh] forKey:@"PixelHeight"];
+            [m setObject:[NSNumber numberWithInt:bitcount > 8 ? 8 : bitcount] forKey:@"Depth"];
+            [m setObject:@"RGB" forKey:@"ColorModel"];
+            if (xppm) [m setObject:[NSNumber numberWithLongLong:lround(xppm * 0.0254)] forKey:@"DPIWidth"];
+            if (yppm) [m setObject:[NSNumber numberWithLongLong:lround(yppm * 0.0254)] forKey:@"DPIHeight"];
         }
     }
 done:
@@ -696,6 +782,42 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
         CGBitmapInfo bi = (CGBitmapInfo)(transparent ? kCGImageAlphaLast : kCGImageAlphaNoneSkipLast);
         CGImageRef result = recreate_image(img, 8, 32, w * 4, cs, bi, raw);
         CGColorSpaceRelease(cs);
+        CFRelease(raw);
+        return result;
+    }
+    if (type && [(NSString *)type isEqualToString:@"public.tiff"]) {
+        tiffinfo ti; parse_tiff(bytes, len, &ti);
+        CGDataProviderRef prov = CGImageGetDataProvider(img);
+        CFDataRef raw = prov ? CGDataProviderCopyData(prov) : NULL;
+        if (!raw) return img;
+        CGImageRef result = img;
+        if (ti.hasPhotometric && ti.photometric == 1 && CGImageGetBitsPerPixel(img) == 32) {
+            const unsigned char *src = CFDataGetBytePtr(raw);
+            CFIndex srclen = CFDataGetLength(raw);
+            if (srclen >= (CFIndex)(w * h * 4)) {
+                CFMutableDataRef gray = CFDataCreateMutable(NULL, w * h);
+                for (size_t i = 0; i < w * h; i++) CFDataAppendBytes(gray, src + i * 4, 1);
+                CGColorSpaceRef cs = CGColorSpaceCreateDeviceGray();
+                result = recreate_image(img, 8, 8, w, cs, (CGBitmapInfo)kCGImageAlphaNone, gray);
+                CGColorSpaceRelease(cs);
+                CFRelease(gray);
+            }
+        } else if (CGImageGetAlphaInfo(img) != kCGImageAlphaNoneSkipLast) {
+            result = recreate_image(img, CGImageGetBitsPerComponent(img), CGImageGetBitsPerPixel(img),
+                                    CGImageGetBytesPerRow(img), CGImageGetColorSpace(img),
+                                    (CGBitmapInfo)kCGImageAlphaNoneSkipLast, raw);
+        }
+        CFRelease(raw);
+        return result;
+    }
+    if (type && [(NSString *)type isEqualToString:@"com.microsoft.bmp"]) {
+        CGDataProviderRef prov = CGImageGetDataProvider(img);
+        CFDataRef raw = prov ? CGDataProviderCopyData(prov) : NULL;
+        if (!raw) return img;
+        CGBitmapInfo order = (CGBitmapInfo)(CGImageGetBitmapInfo(img) & kCGBitmapByteOrderMask);
+        CGImageRef result = recreate_image(img, CGImageGetBitsPerComponent(img), CGImageGetBitsPerPixel(img),
+                                           CGImageGetBytesPerRow(img), CGImageGetColorSpace(img),
+                                           (CGBitmapInfo)(kCGImageAlphaNoneSkipLast | order), raw);
         CFRelease(raw);
         return result;
     }

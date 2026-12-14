@@ -186,16 +186,6 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
    return [result retain];
 }
 
-NSArray *O2FontCopyTableTags(O2FontRef self) {
-   NSMutableArray *result=[NSMutableArray array];
-   FT_Face face=O2FontFreeTypeFace((O2Font_freetype *)self);
-   FT_ULong tag=0;
-   FT_UInt index;
-   for(index=0;FT_Sfnt_Table_Info(face,index,&tag,NULL)==0;index++)
-    [result addObject:[NSNumber numberWithUnsignedInt:(uint32_t)tag]];
-   return [result copy];
-}
-
 -(void)fetchAdvances {
    O2Glyph glyph;
 
