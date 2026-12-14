@@ -180,6 +180,7 @@ SRCS += \
 # bsd/sys/proc.h + bsd/sys/syscall.h).  Raw stubs; see z7_task_read_for_pid.s.
 SRCS += z7_task_read_for_pid.s
 SRCS += c29_kernel.c
+SRCS += c52_kernel.c
 
 # mach traps
 SRCS += \

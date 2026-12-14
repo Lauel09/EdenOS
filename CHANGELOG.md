@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C52 gate PASS: libsystem_kernel syscall surface parity (host-golden differential probe: preadv/pwritev, stat family + $INODE64 aliases, kernelVersion string/number, openat_dprotected_np, debug_syscall_reject, reclaim accounting trap, posix_spawnattr archpref/nosmt/csm, clonefile/copyfile/getattrlistbulk/F_GETPATH/proc_pidpath edges; dylib 1256 exports vs 1229 (+27/-0); 0 diffs, variants enumerated (clonefile ENOTSUP on HFS+ root, INFO_NEEDED for skywalk/exclaves/private spawn setters); FREEDOM: dprotected no-op)
+
 ## 2026-12-14 — C40 gate PASS: libxpc breadth 2 (28-check host-golden probe: wire serialization of every type incl. 256 KiB and nested 1000-array/100-dict, launchd lookup lifecycle errors, peer credentials via audit token, xpc_pipe routine from a service name, transaction balance, sync/async reply ordering; 28/28 host-identical; string ownership unified on _XPC_OWNS_BYTES)
 
 ## 2026-12-14 — B21 gate PASS: small libSystem members (11 members staged with the host export surface; 744-check host-golden probe, 8 enumerated variants, 0 unexplained diffs; 4 host-absent members are empty compatibility dylibs with canonical install names)
