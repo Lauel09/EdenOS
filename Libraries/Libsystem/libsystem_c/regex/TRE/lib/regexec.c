@@ -351,12 +351,14 @@ int
 tre_regnexec(const regex_t *preg, const char *str, size_t len,
 	 size_t nmatch, regmatch_t pmatch[], int eflags)
 {
-  tre_tnfa_t *tnfa = (void *)preg->TRE_REGEX_T_FIELD;
-  tre_str_type_t type = (TRE_MB_CUR_MAX_L(tnfa->loc) == 1) ? STR_BYTE : STR_MBS;
+  tre_tnfa_t *tnfa;
+  tre_str_type_t type;
 
 #ifdef TRE_USE_SYSTEM_REGEX_H
   if (preg->re_magic != RE_MAGIC) return REG_BADPAT;
 #endif /* TRE_USE_SYSTEM_REGEX_H */
+  tnfa = (void *)preg->TRE_REGEX_T_FIELD;
+  type = (TRE_MB_CUR_MAX_L(tnfa->loc) == 1) ? STR_BYTE : STR_MBS;
 
   return tre_match(tnfa, str, len, type, nmatch, pmatch, eflags);
 }
@@ -502,12 +504,14 @@ int
 tre_reganexec(const regex_t *preg, const char *str, size_t len,
 	  regamatch_t *match, regaparams_t params, int eflags)
 {
-  tre_tnfa_t *tnfa = (void *)preg->TRE_REGEX_T_FIELD;
-  tre_str_type_t type = (TRE_MB_CUR_MAX_L(tnfa->loc) == 1) ? STR_BYTE : STR_MBS;
+  tre_tnfa_t *tnfa;
+  tre_str_type_t type;
 
 #ifdef TRE_USE_SYSTEM_REGEX_H
   if (preg->re_magic != RE_MAGIC) return REG_BADPAT;
 #endif /* TRE_USE_SYSTEM_REGEX_H */
+  tnfa = (void *)preg->TRE_REGEX_T_FIELD;
+  type = (TRE_MB_CUR_MAX_L(tnfa->loc) == 1) ? STR_BYTE : STR_MBS;
 
   return tre_match_approx(tnfa, str, len, type, match, params, eflags);
 }

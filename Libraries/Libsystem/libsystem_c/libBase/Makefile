@@ -149,5 +149,6 @@ CFLAGS._libc_init.o = -I${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/Priva
 CFLAGS.gettimeofday.o = -I${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
 CFLAGS.assumes.o = -I${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
 CFLAGS.disklabel.o = -I${RAVYN_SDKROOT}${SLF}/System.framework/Versions/B/PrivateHeaders
+CFLAGS.posix_spawn.o = -I${ROOT_SOURCE_DIR}/BSD/include/apple
 
 .include <bsd.lib.mk>
