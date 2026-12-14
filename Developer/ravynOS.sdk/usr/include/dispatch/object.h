@@ -113,6 +113,17 @@ typedef union {
 #define DISPATCH_RETURNS_RETAINED
 #endif
 
+// A serial executor base class is only part of the class hierarchy when
+// building libdispatch itself (OS_OBJECT_SWIFT3); clients keep the historical
+// dispatch_queue_t protocol parent.
+#if OS_OBJECT_SWIFT3
+#define DISPATCH_DECL_SERIAL_EXECUTOR_SWIFT(name, swift_name) \
+		DISPATCH_DECL_SUBCLASS(name, dispatch_queue_serial_executor)
+#else
+#define DISPATCH_DECL_SERIAL_EXECUTOR_SWIFT(name, swift_name) \
+		DISPATCH_DECL_SUBCLASS(name, dispatch_queue)
+#endif
+
 #if OS_OBJECT_SWIFT3 && OS_OBJECT_USE_OBJC
 #define DISPATCH_SOURCE_TYPE_DECL(name) \
 		DISPATCH_EXPORT struct dispatch_source_type_s \

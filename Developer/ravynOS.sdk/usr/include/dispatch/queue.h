@@ -105,6 +105,29 @@ DISPATCH_DECL_SUBCLASS(dispatch_queue_global, dispatch_queue);
 #endif
 
 /*!
+ * @typedef dispatch_queue_serial_executor_t
+ *
+ * @abstract
+ * An abstract class of dispatch queues which conform to the serial executor
+ * protocol.
+ *
+ * @discussion
+ * A serial executor in Swift Concurrency represents a mutual exclusion
+ * context. Queues with a singular owner, which invoke only one workItem at a
+ * time provide such a mutual exclusion context and are serial executors.
+ *
+ * Subclasses of this abstract class can therefore be set up as custom
+ * executors for Swift actors.
+ *
+ * See dispatch_queue_serial_t and dispatch_workloop_t.
+ */
+#if defined(__DISPATCH_BUILDING_DISPATCH__) && !defined(__OBJC__)
+typedef struct dispatch_lane_s *dispatch_queue_serial_executor_t;
+#else
+DISPATCH_DECL_SUBCLASS(dispatch_queue_serial_executor, dispatch_queue);
+#endif
+
+/*!
  * @typedef dispatch_queue_serial_t
  *
  * @abstract
@@ -131,7 +154,7 @@ DISPATCH_DECL_SUBCLASS(dispatch_queue_global, dispatch_queue);
 #if defined(__DISPATCH_BUILDING_DISPATCH__) && !defined(__OBJC__)
 typedef struct dispatch_lane_s *dispatch_queue_serial_t;
 #else
-DISPATCH_DECL_SUBCLASS(dispatch_queue_serial, dispatch_queue);
+DISPATCH_DECL_SERIAL_EXECUTOR_SWIFT(dispatch_queue_serial, DispatchSerialQueue);
 #endif
 
 /*!

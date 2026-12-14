@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# C78 gate (guest side): run the C78 probe and diff its output against the
+# macOS host golden shipped beside it. C78x lines are tracked expected
+# differences and are filtered from both sides.
+GOLD=/usr/local/share/C78/C78-probe.host.txt
+PROBE=/usr/local/bin/C78-probe
+OUT=${TMPDIR:-/tmp}/C78-gate.out
+if [ ! -x "$PROBE" ] || [ ! -f "$GOLD" ]; then
+    echo "C78-GATE FAIL missing probe or golden"
+    exit 1
+fi
+"$PROBE" > "$OUT" 2>&1
+grep -v '^C78x ' "$OUT" > "$OUT.guest" 2>/dev/null || : > "$OUT.guest"
+grep -v '^C78x ' "$GOLD" > "$OUT.gold" 2>/dev/null || : > "$OUT.gold"
+if diff -u "$OUT.gold" "$OUT.guest" > "$OUT.diff" 2>&1; then
+    echo "C78-GATE PASS"
+else
+    echo "C78-GATE FAIL"
+    head -40 "$OUT.diff"
+fi

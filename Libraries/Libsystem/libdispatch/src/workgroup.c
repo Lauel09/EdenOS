@@ -181,31 +181,73 @@ os_workgroup_copy_port(os_workgroup_t wg, mach_port_t *mach_port_out)
 	return 0;
 }
 
-static __thread struct { os_workgroup_t wg; uint64_t seq; } wg_tls_stack[WG_MAX_DEPTH];
-static __thread int wg_tls_depth;
+struct wg_tls_entry {
+	os_workgroup_t wg;
+	uint64_t seq;
+};
+
+struct wg_tls {
+	struct wg_tls_entry stack[WG_MAX_DEPTH];
+	int depth;
+};
+
+static pthread_key_t wg_tls_key;
+static pthread_once_t wg_tls_once = PTHREAD_ONCE_INIT;
+
+static void
+wg_tls_destroy(void *ptr)
+{
+	free(ptr);
+}
+
+static void
+wg_tls_alloc(void)
+{
+	(void)pthread_key_create(&wg_tls_key, wg_tls_destroy);
+}
+
+static struct wg_tls *
+wg_tls_get(void)
+{
+	struct wg_tls *tls;
+
+	pthread_once(&wg_tls_once, wg_tls_alloc);
+	tls = pthread_getspecific(wg_tls_key);
+	if (!tls) {
+		tls = calloc(1, sizeof(*tls));
+		if (tls && pthread_setspecific(wg_tls_key, tls) != 0) {
+			free(tls);
+			tls = NULL;
+		}
+	}
+	return tls;
+}
 
 __attribute__((visibility("default"))) int
 os_workgroup_join(os_workgroup_t wg, os_workgroup_join_token_t token_out)
 {
 	struct wg_token_view *tv;
+	struct wg_tls *tls;
 	int i;
 
 	if (!wg || !token_out) return EINVAL;
 	if (wg->cancelled) return EINVAL;
-	if (wg_tls_depth >= WG_MAX_DEPTH) return EALREADY;
-	for (i = 0; i < wg_tls_depth; i++) {
-		if (wg_tls_stack[i].wg == wg && wg_tls_stack[i].seq == 0)
+	tls = wg_tls_get();
+	if (!tls) return ENOMEM;
+	if (tls->depth >= WG_MAX_DEPTH) return EALREADY;
+	for (i = 0; i < tls->depth; i++) {
+		if (tls->stack[i].wg == wg)
 			return EALREADY;
 	}
-	wg_tls_stack[wg_tls_depth].wg = wg;
-	wg_tls_stack[wg_tls_depth].seq = ++wg->seq;
-	wg_tls_depth++;
+	tls->stack[tls->depth].wg = wg;
+	tls->stack[tls->depth].seq = ++wg->seq;
+	tls->depth++;
 	__sync_fetch_and_add(&wg->members, 1);
 	tv = (struct wg_token_view *)token_out;
 	memset(tv, 0, sizeof(*tv));
 	tv->sig = WG_TOKEN_SIG;
 	tv->wg = wg;
-	tv->seq = wg_tls_stack[wg_tls_depth - 1].seq;
+	tv->seq = tls->stack[tls->depth - 1].seq;
 	return 0;
 }
 
@@ -219,17 +261,19 @@ __attribute__((visibility("default"))) void
 os_workgroup_leave(os_workgroup_t wg, os_workgroup_join_token_t token)
 {
 	struct wg_token_view *tv = (struct wg_token_view *)token;
+	struct wg_tls *tls;
 	int i;
 
 	if (!wg || !token || tv->sig != WG_TOKEN_SIG || tv->wg != wg) {
 		EDEN_UNIMPL_LOG("libdispatch", os_workgroup_leave_bad_token);
 		return;
 	}
-	for (i = wg_tls_depth - 1; i >= 0; i--) {
-		if (wg_tls_stack[i].wg == wg && wg_tls_stack[i].seq == tv->seq) {
-			memmove(&wg_tls_stack[i], &wg_tls_stack[i + 1],
-			    (wg_tls_depth - i - 1) * sizeof(wg_tls_stack[0]));
-			wg_tls_depth--;
+	tls = wg_tls_get();
+	for (i = tls ? tls->depth - 1 : -1; i >= 0; i--) {
+		if (tls->stack[i].wg == wg && tls->stack[i].seq == tv->seq) {
+			memmove(&tls->stack[i], &tls->stack[i + 1],
+			    (tls->depth - i - 1) * sizeof(tls->stack[0]));
+			tls->depth--;
 			break;
 		}
 	}
@@ -259,6 +303,7 @@ os_workgroup_set_working_arena(os_workgroup_t wg, void *arena, uint32_t max_work
     void (*destructor)(void *))
 {
 	if (!wg) return EINVAL;
+	if (wg->members > 0) return EBUSY;
 	if (wg->arena && wg->arena_dtor) wg->arena_dtor(wg->arena);
 	wg->arena = arena;
 	wg->arena_max = max_workers;
@@ -269,12 +314,14 @@ os_workgroup_set_working_arena(os_workgroup_t wg, void *arena, uint32_t max_work
 __attribute__((visibility("default"))) void *
 os_workgroup_get_working_arena(os_workgroup_t wg, uint32_t *index_out)
 {
+	struct wg_tls *tls;
 	int i;
 
 	if (!wg || !wg->arena) return NULL;
-	for (i = wg_tls_depth - 1; i >= 0; i--) {
-		if (wg_tls_stack[i].wg == wg) {
-			if (index_out) *index_out = (uint32_t)(wg_tls_stack[i].seq - 1);
+	tls = wg_tls_get();
+	for (i = tls ? tls->depth - 1 : -1; i >= 0; i--) {
+		if (tls->stack[i].wg == wg) {
+			if (index_out) *index_out = (uint32_t)(tls->stack[i].seq - 1);
 			return wg->arena;
 		}
 	}
