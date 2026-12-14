@@ -1071,6 +1071,7 @@ _gai_srv(si_mod_t *si, const char *node, const char *serv, uint32_t family, uint
 
 static bool (*nat64_v4_requires_synthesis)(const struct in_addr *ipv4_addr) = NULL;
 static int (*nat64_v4_synthesize)(uint32_t *index, const struct in_addr *ipv4, struct in6_addr **out_ipv6_addrs) = NULL;
+static void (*path_check)(const char *hostname, const char *port) = NULL;
 
 #if !TARGET_OS_SIMULATOR
 static void _gai_load_libnetwork_once(void)
@@ -1152,6 +1153,16 @@ void si_set_nat64_v4_synthesize(int (*new_synthesize)(uint32_t *index, const str
 		return;
 	}
 	nat64_v4_synthesize = new_synthesize;
+}
+
+LIBINFO_EXPORT
+void si_set_path_check(void (*new_path_check)(const char *hostname, const char *port))
+{
+	if (new_path_check == NULL) {
+		os_log_fault(gai_log(), "new_path_check is NULL");
+		return;
+	}
+	path_check = new_path_check;
 }
 
 LIBINFO_EXPORT

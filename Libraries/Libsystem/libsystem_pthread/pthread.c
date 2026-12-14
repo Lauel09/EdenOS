@@ -209,6 +209,13 @@ __pthread_invalid_workloopfunction(uint64_t *workloop_id, void **events, int *ne
 	PTHREAD_CLIENT_CRASH(0, "Invalid kqwl setup");
 }
 static pthread_workqueue_function2_t __libdispatch_workerfunction;
+
+/* C50: c50_pthread.c needs the same check as _pthread_workqueue_addthreads. */
+bool
+_pthread_workqueue_has_workerfunction(void)
+{
+	return __libdispatch_workerfunction != NULL;
+}
 static pthread_workqueue_function_kevent_t __libdispatch_keventfunction = &__pthread_invalid_keventfunction;
 static pthread_workqueue_function_workloop_t __libdispatch_workloopfunction = &__pthread_invalid_workloopfunction;
 static int __pthread_supported_features; // supported feature set
