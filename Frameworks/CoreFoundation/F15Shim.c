@@ -401,12 +401,48 @@ Boolean CFURLCopyResourcePropertyForKey(CFURLRef url, CFStringRef key, void *pro
 
 CFDictionaryRef CFURLCopyResourcePropertiesForKeys(CFURLRef url, CFArrayRef keys, CFErrorRef *error) {
     if (error) *error = NULL;
-    if (!url || !keys) {
+    if (!url) {
         if (error) *error = f32CocoaError(256);
         return NULL;
     }
     CFMutableDictionaryRef dict = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     if (!dict) return NULL;
+    if (!keys) {
+        /* macOS 26 requests this standard set when keys is NULL (host probe:
+           out/F65/urlprops-*.txt); Path/CanonicalPath/Security/VolumeIdentifier
+           and the rest of f32KeyIsKnown's list are not part of it. */
+        CFStringRef standard[] = {
+            kCFURLNameKey, kCFURLLocalizedNameKey, kCFURLIsRegularFileKey,
+            kCFURLIsDirectoryKey, kCFURLIsSymbolicLinkKey, kCFURLIsVolumeKey,
+            kCFURLIsPackageKey, kCFURLIsHiddenKey, kCFURLHasHiddenExtensionKey,
+            kCFURLIsExecutableKey, kCFURLIsReadableKey, kCFURLIsWritableKey,
+            kCFURLFileSizeKey, kCFURLTotalFileSizeKey, kCFURLFileAllocatedSizeKey,
+            kCFURLPreferredIOBlockSizeKey, kCFURLLinkCountKey,
+            kCFURLTypeIdentifierKey, kCFURLCreationDateKey,
+            kCFURLContentModificationDateKey, kCFURLContentAccessDateKey,
+            kCFURLAttributeModificationDateKey, kCFURLParentDirectoryURLKey,
+            kCFURLVolumeURLKey, kCFURLIsSystemImmutableKey,
+            kCFURLIsUserImmutableKey, kCFURLIsExcludedFromBackupKey,
+            kCFURLFileResourceIdentifierKey, kCFURLGenerationIdentifierKey,
+            kCFURLAddedToDirectoryDateKey, kCFURLLabelNumberKey,
+        };
+        for (size_t i = 0; i < sizeof standard / sizeof standard[0]; i++) {
+            CFTypeRef val = NULL;
+            CFErrorRef oneErr = NULL;
+            if (!CFURLCopyResourcePropertyForKey(url, standard[i], &val, &oneErr)) {
+                if (val) CFRelease(val);
+                CFRelease(dict);
+                if (error) *error = oneErr;
+                else if (oneErr) CFRelease(oneErr);
+                return NULL;
+            }
+            if (val) {
+                CFDictionarySetValue(dict, standard[i], val);
+                CFRelease(val);
+            }
+        }
+        return (CFDictionaryRef)dict;
+    }
     CFIndex n = CFArrayGetCount(keys);
     for (CFIndex i = 0; i < n; i++) {
         CFStringRef key = (CFStringRef)CFArrayGetValueAtIndex(keys, i);

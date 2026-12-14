@@ -1,0 +1,40 @@
+props.nonnull = 1
+props.err = 0
+k name string file.dat
+k localizedName string file.dat
+k isRegularFile bool 1
+k isDirectory bool 0
+k isSymbolicLink bool 0
+k isVolume bool 0
+k isPackage bool 0
+k isHidden bool 0
+k hasHiddenExtension bool 0
+k isExecutable bool 0
+k isReadable bool 1
+k isWritable bool 1
+k fileSize number 5
+k totalFileSize number 5
+k fileAllocatedSize number 4096
+k preferredIOBlockSize number 1048576
+k linkCount number 1
+k typeIdentifier string
+k creationDate date
+k contentModificationDate date
+k contentAccessDate date
+k attributeModificationDate date
+k parentDirectoryURL url
+k volumeURL url
+k isSystemImmutable bool 0
+k isUserImmutable bool 0
+k isExcludedFromBackup bool 0
+k fileResourceIdentifier data
+k generationIdentifier data
+k addedToDirectoryDate date
+k labelNumber number 0
+one.nonnull = 1
+k name string file.dat
+missing.nonnull = 0
+missing.err = 260
+http.nonnull = 1
+http.count = 0
+http.err = 0
