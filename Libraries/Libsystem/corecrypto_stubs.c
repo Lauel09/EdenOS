@@ -1,10 +1,11 @@
 /*
  * corecrypto_stubs.c - user-space corecrypto digest shims for libSystem.
  *
- * dyld (libdyld.dylib) binds cc_clear, ccdigest_init, ccdigest_update and the
+ * dyld (libdyld.dylib) binds ccdigest_init, ccdigest_update and the
  * ccsha{1,256,384}_di accessors from libSystem.  On macOS these live in
- * libcorecrypto.dylib and are re-exported by libSystem.B; ravynOS has no
- * libcorecrypto.dylib, so provide them here with Apple's exact ABI:
+ * libcorecrypto.dylib and are re-exported by libSystem.B; our libcorecrypto
+ * does not export the generic entry points, so provide them here with
+ * Apple's exact ABI (cc_clear itself comes from libcorecrypto):
  *   - struct ccdigest_info / ccdigest_ctx layout from xnu's ccdigest.h
  *   - state stored big-endian, like Apple's ccsha*_ltc_compress + *_final
  *
@@ -43,11 +44,6 @@ static uint64_t ror64(uint64_t x, int n) { return (x >> n) | (x << (64 - n)); }
 #define STATE(ctx)  ((unsigned char *)(ctx) + sizeof(uint64_t))
 #define BUF(di,ctx) (STATE(ctx) + (di)->state_size)
 #define NUM(di,ctx) (*(unsigned int *)(void *)(BUF(di, ctx) + (di)->block_size))
-
-void cc_clear(size_t len, void *dst) {
-    volatile unsigned char *p = (volatile unsigned char *)dst;
-    while (len--) *p++ = 0;
-}
 
 void ccdigest_init(const struct ccdigest_info *di, ccdigest_ctx_t ctx) {
     cc_clear(di->state_size + sizeof(uint64_t) + di->block_size + sizeof(unsigned int), ctx);

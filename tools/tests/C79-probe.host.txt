@@ -1,0 +1,14 @@
+C79 ___keymgr_initializer libkeymgr.dylib
+C79 __libSC_info_fork_prepare libsystem_configuration.dylib
+C79 __libSC_info_fork_parent libsystem_configuration.dylib
+C79 __libSC_info_fork_child libsystem_configuration.dylib
+C79 __libtrace_init libsystem_trace.dylib
+C79 __libxpc_initializer libxpc.dylib
+C79 _cc_clear libcorecrypto.dylib
+C79 _xpc_atfork_prepare libxpc.dylib
+C79 _xpc_atfork_parent libxpc.dylib
+C79 _xpc_atfork_child libxpc.dylib
+C79 _mach_init_routine libSystem.B.dylib
+C79 ___crashreporter_info__ libSystem.B.dylib
+C79 _libSystem_init_after_boot_tasks_4launchd libSystem.B.dylib
+C79:DONE failures=0

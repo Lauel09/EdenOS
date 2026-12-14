@@ -18,22 +18,25 @@ typedef __UINT64_TYPE__ stub_uint64_t;
  */
 extern mach_port_t bootstrap_port;
 
-void
-__keymgr_initializer(void)
-{
-}
+/*
+ * Keep this glue internal to the umbrella.  Each name below is exported by
+ * the reexported sublibrary that owns it on macOS (libsystem_configuration,
+ * libsystem_trace, libxpc), so a hidden definition lets the umbrella's own
+ * init path keep working without shadowing the sublibrary's export.
+ */
+#define LIBSYSTEM_LOCAL __attribute__((visibility("hidden")))
 
-void
+LIBSYSTEM_LOCAL void
 _libSC_info_fork_child(void)
 {
 }
 
-void
+LIBSYSTEM_LOCAL void
 _libSC_info_fork_parent(void)
 {
 }
 
-void
+LIBSYSTEM_LOCAL void
 _libSC_info_fork_prepare(void)
 {
 }
@@ -43,12 +46,12 @@ _libtrace_fork_child(void)
 {
 }
 
-void
+LIBSYSTEM_LOCAL void
 _libtrace_init(void)
 {
 }
 
-void
+LIBSYSTEM_LOCAL void
 _libxpc_initializer(void)
 {
 	mach_port_t bp = MACH_PORT_NULL;
@@ -74,7 +77,7 @@ cc_atfork_prepare(void)
 {
 }
 
-void
+LIBSYSTEM_LOCAL void
 xpc_atfork_child(void)
 {
 	mach_port_t bp = MACH_PORT_NULL;
@@ -85,12 +88,12 @@ xpc_atfork_child(void)
 	bootstrap_port = bp;
 }
 
-void
+LIBSYSTEM_LOCAL void
 xpc_atfork_parent(void)
 {
 }
 
-void
+LIBSYSTEM_LOCAL void
 xpc_atfork_prepare(void)
 {
 }
