@@ -27,6 +27,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSRunLoop.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSRaise.h>
+#import <Foundation/NSError.h>
 #import <Foundation/NSFileManager.h>
 #import <Foundation/NSPlatform_posix.h>
 #import <Foundation/NSRaiseException.h>
@@ -346,9 +347,96 @@ CONFORMING TO
 
 - (void)truncateFileAtOffset:(uint64_t)offset
 {
-    if (ftruncate(_fileDescriptor, offset) != 0) {
-        NSLog(@"NSFileHandle: could not truncate file: (%d) %s", errno, strerror(errno));
+    if (ftruncate(_fileDescriptor, offset) != 0)
+        NSRaiseException(NSFileHandleOperationException, self, _cmd,
+                         @"ftruncate(%d): %s", _fileDescriptor, strerror(errno));
+}
+
+static NSError *fileHandlePosixError(int err) {
+    return [NSError errorWithDomain:NSPOSIXErrorDomain code:err userInfo:nil];
+}
+
+- (NSData *)readDataUpToLength:(NSUInteger)length error:(NSError **)error {
+    NSMutableData *mutableData = [NSMutableData dataWithLength:length];
+    ssize_t count;
+
+    [self setNonBlocking:NO];
+    count = read(_fileDescriptor, [mutableData mutableBytes], length);
+    if (count == -1) {
+        if (error != NULL)
+            *error = fileHandlePosixError(errno);
+        return nil;
     }
+    [mutableData setLength:count];
+    return mutableData;
+}
+
+- (BOOL)writeData:(NSData *)data error:(NSError **)error {
+    const void *bytes = [data bytes];
+    NSUInteger length = [data length], total = 0;
+
+    while (total < length) {
+        ssize_t count = write(_fileDescriptor, bytes + total, length - total);
+        if (count == -1) {
+            if (error != NULL)
+                *error = fileHandlePosixError(errno);
+            return NO;
+        }
+        total += count;
+    }
+    return YES;
+}
+
+- (BOOL)getOffset:(unsigned long long *)offsetInFile error:(NSError **)error {
+    off_t result = lseek(_fileDescriptor, 0, SEEK_CUR);
+
+    if (result == -1) {
+        if (error != NULL)
+            *error = fileHandlePosixError(errno);
+        return NO;
+    }
+    if (offsetInFile != NULL)
+        *offsetInFile = result;
+    return YES;
+}
+
+- (BOOL)seekToOffset:(unsigned long long)offset error:(NSError **)error {
+    if (lseek(_fileDescriptor, offset, SEEK_SET) == -1) {
+        if (error != NULL)
+            *error = fileHandlePosixError(errno);
+        return NO;
+    }
+    return YES;
+}
+
+- (BOOL)truncateAtOffset:(unsigned long long)offset error:(NSError **)error {
+    if (ftruncate(_fileDescriptor, offset) != 0) {
+        if (error != NULL)
+            *error = fileHandlePosixError(errno);
+        return NO;
+    }
+    return YES;
+}
+
+- (BOOL)synchronizeAndReturnError:(NSError **)error {
+    if (fsync(_fileDescriptor) == -1) {
+        if (error != NULL)
+            *error = fileHandlePosixError(errno);
+        return NO;
+    }
+    return YES;
+}
+
+- (BOOL)closeAndReturnError:(NSError **)error {
+    if (_fileDescriptor == -1)
+        return YES;
+    if (close(_fileDescriptor) == -1) {
+        if (error != NULL)
+            *error = fileHandlePosixError(errno);
+        return NO;
+    }
+    _fileDescriptor = -1;
+    return YES;
 }
 
 

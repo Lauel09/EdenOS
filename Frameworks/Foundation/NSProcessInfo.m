@@ -78,8 +78,8 @@ const char * const *NSProcessInfoArgv=NULL;
 }
 
 -(NSString *)operatingSystemName {
-   NSUnimplementedMethod();
-   return 0;
+   // Apple's header: on Darwin this always returns NSMACHOperatingSystem.
+   return @"NSMACHOperatingSystem";
 }
 
 -(NSString *)operatingSystemVersionString {
@@ -190,6 +190,22 @@ const char * const *NSProcessInfoArgv=NULL;
    }
 
    return _hostName;
+}
+
+-(NSString *)userName {
+   return NSUserName();
+}
+
+-(NSString *)fullUserName {
+   return NSFullUserName();
+}
+
+-(NSString *)homeDirectory {
+   return NSHomeDirectory();
+}
+
+-(NSString *)temporaryDirectory {
+   return NSTemporaryDirectory();
 }
 
 -(NSString *)processName {

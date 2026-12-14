@@ -297,6 +297,14 @@ static void F12FWSetError(NSError **outError, NSError *err) {
     return [[_contents copy] autorelease];
 }
 
+- (NSString *)symbolicLinkDestination {
+    if (_type != F12FWSymlink) {
+        [NSException raise:NSInternalInconsistencyException
+            format:@"-[NSFileWrapper symbolicLinkDestination] *** this method is only for symbolic link type NSFileWrappers"];
+    }
+    return [_linkDestination path];
+}
+
 - (NSURL *)symbolicLinkDestinationURL {
     if (_type != F12FWSymlink) {
         [NSException raise:NSInternalInconsistencyException
@@ -340,6 +348,14 @@ static void F12FWSetError(NSError **outError, NSError *err) {
     [_children setObject:child forKey:unique];
     child->_parent = self;
     return unique;
+}
+
+- (NSString *)addSymbolicLinkWithDestination:(NSString *)path preferredFilename:(NSString *)fileName {
+    NSFileWrapper *child = [[NSFileWrapper alloc] initSymbolicLinkWithDestinationURL:[NSURL fileURLWithPath:path]];
+    [child setPreferredFilename:fileName];
+    NSString *key = [self addFileWrapper:child];
+    [child release];
+    return key;
 }
 
 - (NSString *)addRegularFileWithContents:(NSData *)data preferredFilename:(NSString *)fileName {

@@ -8,7 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/NSObject.h>
 
-@class NSData, NSArray;
+@class NSData, NSArray, NSError;
 
 FOUNDATION_EXPORT NSString *const NSFileHandleConnectionAcceptedNotification;
 FOUNDATION_EXPORT NSString *const NSFileHandleDataAvailableNotification;
@@ -52,6 +52,14 @@ FOUNDATION_EXPORT NSString *const NSFileHandleOperationException;
 - (void)writeData:(NSData *)data;
 
 - (void)truncateFileAtOffset:(uint64_t)offset;
+
+- (NSData *)readDataUpToLength:(NSUInteger)length error:(NSError **)error;
+- (BOOL)writeData:(NSData *)data error:(NSError **)error;
+- (BOOL)getOffset:(unsigned long long *)offsetInFile error:(NSError **)error;
+- (BOOL)seekToOffset:(unsigned long long)offset error:(NSError **)error;
+- (BOOL)truncateAtOffset:(unsigned long long)offset error:(NSError **)error;
+- (BOOL)synchronizeAndReturnError:(NSError **)error;
+- (BOOL)closeAndReturnError:(NSError **)error;
 
 - (void)readInBackgroundAndNotifyForModes:(NSArray *)modes;
 - (void)readInBackgroundAndNotify;

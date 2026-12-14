@@ -36,10 +36,16 @@ void synchronizedUpdateTaskStatus(int status, pid_t pid) {
         NSEnumerator *taskEnumerator = [_liveTasks objectEnumerator];
         while (task = [taskEnumerator nextObject]) {
             if ([task processIdentifier] == pid) {
-                if (WIFEXITED(status))
+                if (WIFEXITED(status)) {
                     [task setTerminationStatus:WEXITSTATUS(status)];
-                else
+                    [task setTerminationReason:NSTaskTerminationReasonExit];
+                } else if (WIFSIGNALED(status)) {
+                    [task setTerminationStatus:WTERMSIG(status)];
+                    [task setTerminationReason:NSTaskTerminationReasonUncaughtSignal];
+                } else {
                     [task setTerminationStatus:-1];
+                    [task setTerminationReason:NSTaskTerminationReasonExit];
+                }
 
                 [task retain];
                 [task taskFinished];
@@ -110,6 +116,10 @@ void childSignalHandler(int sig) {
     if (launchPath==nil)
         [NSException raise:NSInvalidArgumentException
                     format:@"NSTask launchPath is nil"];
+
+    if (access([launchPath fileSystemRepresentation], X_OK) != 0)
+        [NSException raise:NSInvalidArgumentException
+                    format:@"NSTask launch path not accessible: %@", launchPath];
     
     NSArray *array       = arguments;
     NSInteger            i,count=[array count];
@@ -247,9 +257,6 @@ void childSignalHandler(int sig) {
 
 -(void)terminate {
    kill(_processID, SIGTERM);
-    @synchronized(_liveTasks) {
-        [_liveTasks removeObject:self];
-    }
 }
 
 -(int)terminationStatus { return _terminationStatus; }			// OSX specs this

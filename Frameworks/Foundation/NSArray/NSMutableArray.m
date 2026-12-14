@@ -371,6 +371,10 @@ static int _nsmutablearraycompareindices(const void* v1, const void* v2)
    NSInvalidAbstractInvocation();
 }
 
+-(void)setObject:(id)object atIndexedSubscript:(NSUInteger)index {
+   [self replaceObjectAtIndex:index withObject:object];
+}
+
 
 -(void)replaceObjectsInRange:(NSRange)range
         withObjectsFromArray:(NSArray *)array {

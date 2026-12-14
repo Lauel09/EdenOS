@@ -10,6 +10,35 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSFileManager.h>
 #import <Foundation/NSPathUtilities.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSURL.h>
+
+static NSArray *visibleContents(NSFileManager *fm, NSString *path, NSUInteger options)
+{
+    NSArray *contents = [fm directoryContentsAtPath:path];
+
+    if (options & NSDirectoryEnumerationSkipsHiddenFiles) {
+        NSMutableArray *visible = [NSMutableArray array];
+        NSString *name;
+        for (name in contents)
+            if (![name hasPrefix:@"."])
+                [visible addObject:name];
+        return visible;
+    }
+    return contents;
+}
+
+/* Package detection without LaunchServices: a directory carrying a known
+   bundle extension is treated as a package. */
+static BOOL isPackagePath(NSString *path)
+{
+    static NSArray *extensions = nil;
+    if (extensions == nil)
+        extensions = [[NSArray alloc] initWithObjects:@"app", @"bundle", @"framework",
+            @"plugin", @"kext", @"xpc", @"pkg", @"prefPane", @"saver", @"qlgenerator",
+            @"mdimporter", @"appex", @"systemextension", nil];
+    return [[path pathExtension] length] > 0 &&
+           [extensions containsObject:[path pathExtension]];
+}
 
 @implementation NSConcreteDirectoryEnumerator
 
@@ -21,7 +50,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void) dealloc
 {
 	[startPath release];
+	[startURL release];
 	[list release];
+	[lastFilePath release];
 	[lastFileAttributes release];
 	[fm release];
 	[super dealloc];
@@ -32,18 +63,30 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	return [NSString stringWithFormat: @"%@, to enumerate: %@", [super description], list];
 }
 
-
-- (id)initWithPath: (NSString*)aPath
+- (id)initWithPath: (NSString*)aPath options: (NSUInteger)mask
 {
     if ((self = [super init])) {
         startPath = [aPath copy];
+        options = mask;
         fm = [[NSFileManager defaultManager] retain];
-        list = [[fm directoryContentsAtPath: aPath] mutableCopy];
+        list = [visibleContents(fm, aPath, mask) mutableCopy];
         lastFilePath = @"";
     }
     return self;
 }
 
+- (id)initWithPath: (NSString*)aPath
+{
+    return [self initWithPath:aPath options:0];
+}
+
+- (id)initWithURL: (NSURL*)url options: (NSUInteger)mask
+{
+    if ((self = [self initWithPath:[url path] options:mask])) {
+        startURL = [url retain];
+    }
+    return self;
+}
 
 - (void) setLastFilePath: (NSString*) aPath
 	/*" Sets the lastFilePath (relative) to aPath and its file attributes. "*/
@@ -52,7 +95,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	NSDictionary* attrs = [fm fileAttributesAtPath: fullPath
 									  traverseLink: NO];
 
-	//NSLog(@"Found '%@' to have attributes %@", fullPath, attrs);
 	[lastFilePath release];
 	lastFilePath = [aPath retain];
 
@@ -64,18 +106,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 {
 	NSString* result = nil;
 	if ([[lastFileAttributes fileType] isEqualToString: NSFileTypeDirectory]) {
-		// last enumerated file was a directory
-		if (! skipDescendents) {
+		BOOL descend = !skipDescendents &&
+		    !(options & NSDirectoryEnumerationSkipsSubdirectoryDescendants);
+		if (descend && (options & NSDirectoryEnumerationSkipsPackageDescendants) &&
+		    isPackagePath(lastFilePath))
+			descend = NO;
+		if (descend) {
 			// Add all files in the directory to the list,
 			// after making them relative to the lastFilePath:
 			NSString* lastFilePathAbs = [startPath stringByAppendingPathComponent: lastFilePath];
-			NSArray* dirContent = [fm directoryContentsAtPath: lastFilePathAbs];
+			NSArray* dirContent = visibleContents(fm, lastFilePathAbs, options);
 
 			if ([dirContent count]) {
 				NSEnumerator* dirContentEnumerator = [dirContent reverseObjectEnumerator];
 				NSString* filename;
-
-				//NSLog(@"Found dir content of '%@' to be %@", lastFilePathAbs, dirContent);
 
 				while ((filename = [dirContentEnumerator nextObject])) {
 					NSString* filePath = [lastFilePath stringByAppendingPathComponent: filename];
@@ -93,24 +137,27 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	if (result) [self setLastFilePath: result];
 	skipDescendents = NO;
 
-	//NSLog(@"Enumerating %@", result);
-
+	if (result && startURL != nil) {
+		if (options & NSDirectoryEnumerationProducesRelativePathURLs)
+			return [NSURL URLWithString:result relativeToURL:startURL];
+		return [startURL URLByAppendingPathComponent:result];
+	}
 	return result;
 }
 
-
-
-
 - (NSDictionary*) directoryAttributes
 {
+	if (startURL != nil)
+		return nil;
 	return [fm fileAttributesAtPath: startPath traverseLink: NO];
 }
 
 - (NSDictionary*) fileAttributes
 {
+	if (startURL != nil)
+		return nil;
 	return lastFileAttributes;
 }
-
 
 - (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state objects:(id *)stackbuf count:(NSUInteger)len
 {

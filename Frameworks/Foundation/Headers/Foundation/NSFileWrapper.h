@@ -49,10 +49,12 @@ enum {
 @property (readonly, copy) NSData *serializedRepresentation;
 - (NSString *)addFileWrapper:(NSFileWrapper *)child;
 - (NSString *)addRegularFileWithContents:(NSData *)data preferredFilename:(NSString *)fileName;
+- (NSString *)addSymbolicLinkWithDestination:(NSString *)path preferredFilename:(NSString *)fileName;
 - (void)removeFileWrapper:(NSFileWrapper *)child;
 @property (readonly, copy) NSDictionary *fileWrappers;
 - (NSString *)keyForFileWrapper:(NSFileWrapper *)child;
 @property (readonly, copy) NSData *regularFileContents;
 @property (readonly, copy) NSURL *symbolicLinkDestinationURL;
+@property (readonly, copy) NSString *symbolicLinkDestination;
 
 @end

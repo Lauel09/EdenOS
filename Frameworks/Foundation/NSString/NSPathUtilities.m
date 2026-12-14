@@ -14,6 +14,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSRaise.h>
 
 #include <string.h>
+#include <stdlib.h>
 #include <stdio.h>
 
 
@@ -351,6 +352,12 @@ NSArray *NSSearchPathForDirectoriesInDomains(NSSearchPathDirectory directory,NSS
 }
 
 NSString *NSHomeDirectory(void) {
+   // Apple honours $HOME when it is set (host probe: NSHomeDirectory ==
+   // getenv("HOME")), and falls back to the passwd entry otherwise.
+   const char *home = getenv("HOME");
+
+   if (home != NULL && home[0] != '\0')
+      return [NSString stringWithUTF8String:home];
    return [[NSPlatform currentPlatform] homeDirectory];
 }
 

@@ -48,6 +48,11 @@ enum {
 
 - (NSString *)hostName;
 
+- (NSString *)userName;
+- (NSString *)fullUserName;
+- (NSString *)homeDirectory;
+- (NSString *)temporaryDirectory;
+
 - (NSString *)processName;
 - (void)setProcessName:(NSString *)name;
 

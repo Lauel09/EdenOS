@@ -10,7 +10,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSDirectoryEnumerator.h>
 
-@class NSData, NSDate, NSError;
+@class NSData, NSDate, NSError, NSURL;
+
+typedef NSUInteger NSDirectoryEnumerationOptions;
+enum {
+    NSDirectoryEnumerationSkipsSubdirectoryDescendants = 1UL << 0,
+    NSDirectoryEnumerationSkipsPackageDescendants      = 1UL << 1,
+    NSDirectoryEnumerationSkipsHiddenFiles             = 1UL << 2,
+    NSDirectoryEnumerationIncludesDirectoriesPostOrder = 1UL << 3,
+    NSDirectoryEnumerationProducesRelativePathURLs     = 1UL << 4
+};
 
 FOUNDATION_EXPORT NSString *const NSFileType;
 FOUNDATION_EXPORT NSString *const NSFileTypeRegular;
@@ -86,6 +95,7 @@ FOUNDATION_EXPORT NSString *NSFileTypeForHFSTypeCode(unsigned int hfsFileTypeCod
 
 - (NSArray *)directoryContentsAtPath:(NSString *)path;
 - (NSDirectoryEnumerator *)enumeratorAtPath:(NSString *)path;
+- (NSDirectoryEnumerator *)enumeratorAtURL:(NSURL *)url includingPropertiesForKeys:(NSArray *)keys options:(NSDirectoryEnumerationOptions)mask errorHandler:(BOOL (^)(NSURL *url, NSError *error))handler;
 
 - (BOOL)createDirectoryAtPath:(NSString *)path attributes:(NSDictionary *)attributes;
 - (BOOL)createDirectoryAtPath:(NSString *)path withIntermediateDirectories:(BOOL)intermediates attributes:(NSDictionary *)attributes error:(NSError **)error;

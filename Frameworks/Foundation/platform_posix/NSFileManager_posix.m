@@ -32,6 +32,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <dirent.h>
 #include <errno.h>
 
+static NSError *NSFileManagerErrorForErrno(int err, BOOL writing);
+
 @implementation NSFileManager(posix)
 
 +allocWithZone:(NSZone *)zone {
@@ -53,19 +55,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(NSArray *)contentsOfDirectoryAtPath:(NSString *)path error:(NSError **)error
 {
-//TODO fill error
     NSMutableArray *result=nil;
     DIR *dirp = NULL;
     struct dirent *dire;
 
     if(path == nil) {
+        if (error != NULL)
+            *error = NSFileManagerErrorForErrno(ENOENT, NO);
         return nil;
     }
 
     dirp = opendir([path fileSystemRepresentation]);
     
-    if (dirp == NULL)
+    if (dirp == NULL) {
+        if (error != NULL)
+            *error = NSFileManagerErrorForErrno(errno, NO);
         return nil;
+    }
 
     result=[NSMutableArray array];
 
@@ -228,30 +234,34 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
 
 - (BOOL)moveItemAtPath:(NSString *)srcPath toPath:(NSString *)dstPath error:(NSError **)error
 {
-    
-    /*
-     It's not this easy...
-     return rename([src fileSystemRepresentation],[dest fileSystemRepresentation])?NO:YES;
-     */
-
     BOOL isDirectory;
-    
-//TODO fill error
-    
-    if ([self fileExistsAtPath:srcPath isDirectory:&isDirectory] == NO)
-        return NO;
-    if ([self fileExistsAtPath:dstPath isDirectory:&isDirectory] == YES)
-        return NO;
-    
-    if ([self copyPath:srcPath toPath:dstPath handler:nil] == NO) {
-        [self removeFileAtPath:dstPath handler:nil];
+
+    if ([self fileExistsAtPath:srcPath isDirectory:&isDirectory] == NO) {
+        if (error != NULL)
+            *error = NSFileManagerErrorForErrno(ENOENT, YES);
         return NO;
     }
-    
-    // not much we can do if this fails
-    [self removeFileAtPath:srcPath handler:nil];
-    
-    return YES;
+    if ([self fileExistsAtPath:dstPath isDirectory:&isDirectory] == YES) {
+        if (error != NULL)
+            *error = NSFileManagerErrorForErrno(EEXIST, YES);
+        return NO;
+    }
+
+    if (rename([srcPath fileSystemRepresentation], [dstPath fileSystemRepresentation]) == 0)
+        return YES;
+
+    if (errno != EXDEV) {
+        if (error != NULL)
+            *error = NSFileManagerErrorForErrno(errno, YES);
+        return NO;
+    }
+
+    if ([self copyItemAtPath:srcPath toPath:dstPath error:error] == NO) {
+        [self removeItemAtPath:dstPath error:NULL];
+        return NO;
+    }
+
+    return [self removeItemAtPath:srcPath error:error];
 }
 
 -(BOOL)copyPath:(NSString *)src toPath:(NSString *)dest handler:handler {
@@ -269,36 +279,37 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
     BOOL isDirectory;
     
     if(![self fileExistsAtPath:fromPath isDirectory:&isDirectory]) {
-        if (error != NULL) {
-            //TODO set error
-        }
+        if (error != NULL)
+            *error = NSFileManagerErrorForErrno(ENOENT, NO);
         return NO;
     }    
+
+    if ([self fileExistsAtPath:toPath]) {
+        if (error != NULL)
+            *error = NSFileManagerErrorForErrno(EEXIST, YES);
+        return NO;
+    }
     
     if (!isDirectory){
         int r, w;
         char buf[4096];
-        size_t count;
+        ssize_t count;
+        struct stat srcStat;
         
-        if ((w = open([toPath fileSystemRepresentation], O_WRONLY|O_CREAT, FOUNDATION_FILE_MODE)) == -1) {
-            if (error != NULL) {
-                //TODO set error
-            }
+        if ((w = open([toPath fileSystemRepresentation], O_WRONLY|O_CREAT|O_EXCL, FOUNDATION_FILE_MODE)) == -1) {
+            if (error != NULL)
+                *error = NSFileManagerErrorForErrno(errno, YES);
             return NO;
         }
         if ((r = open([fromPath fileSystemRepresentation], O_RDONLY)) == -1) {
-            if (error != NULL) {
-                //TODO set error
-            }
+            if (error != NULL)
+                *error = NSFileManagerErrorForErrno(errno, NO);
             close(w);
             return NO;
 
         }
         
         while ((count = read(r, &buf, sizeof(buf))) > 0) {
-            if (count == -1) 
-                break;
-            
             if (write(w, &buf, count) != count) {
                 count = -1;
                 break;
@@ -309,22 +320,21 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
         close(r);
         
         if (count == -1) {
-            if (error != NULL) {
-                //TODO set error
-            }
+            if (error != NULL)
+                *error = NSFileManagerErrorForErrno(errno, YES);
             return NO;
         }
-        else
-            return YES;
+        if (stat([fromPath fileSystemRepresentation], &srcStat) == 0)
+            chmod([toPath fileSystemRepresentation], srcStat.st_mode & 07777);
+        return YES;
     }
     else {
         NSArray *files;
         NSInteger      i,count;
         
         if (mkdir([toPath fileSystemRepresentation], FOUNDATION_DIR_MODE) != 0) {
-            if (error != NULL) {
-                //TODO set error
-            }
+            if (error != NULL)
+                *error = NSFileManagerErrorForErrno(errno, YES);
             return NO;
         }
         
@@ -385,7 +395,9 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
 // the file attributes (including NSFileSize).  The base NSFileManager stub
 // returned nil, so callers could never read a file's size.
 -(NSDictionary *)attributesOfItemAtPath:(NSString *)path error:(NSError **)error {
-   NSDictionary *result=[self fileAttributesAtPath:path traverseLink:YES];
+   // Apple returns the item's own attributes: a symlink reports
+   // NSFileTypeSymbolicLink, even when dangling (host probe).
+   NSDictionary *result=[self fileAttributesAtPath:path traverseLink:NO];
 
    if(result==nil && error!=NULL)
     *error=NSFileManagerErrorForErrno(errno, NO);
@@ -466,6 +478,15 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
     return access([path fileSystemRepresentation], X_OK) ? NO : YES;
 }
 
+-(BOOL)createSymbolicLinkAtPath:(NSString *)path withDestinationPath:(NSString *)destPath error:(NSError **)error {
+    if (symlink([destPath fileSystemRepresentation], [path fileSystemRepresentation]) != 0) {
+        if (error != NULL)
+            *error = NSFileManagerErrorForErrno(errno, YES);
+        return NO;
+    }
+    return YES;
+}
+
 -(BOOL)createSymbolicLinkAtPath:(NSString *)path pathContent:(NSString *)otherPath {
     return (symlink([otherPath fileSystemRepresentation], [path fileSystemRepresentation]) == 0);
 }
@@ -490,7 +511,8 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
     bytes = readlink([path fileSystemRepresentation], destination, MAXPATHLEN);
 
     if (bytes == -1) {
-        //TODO fill error
+        if (error != NULL)
+            *error = NSFileManagerErrorForErrno(errno, NO);
         return nil;
     }
 
