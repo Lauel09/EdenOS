@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 — F27 gate PASS: CoreData breadth 2 parity (226-check host-differential probe, persistent history/batch/migration/merge/FRC; warm guest PASS 08:00)
+
+## 2026-12-14 — C59 gate PASS: libsystem_pthread parity (209/209 exports vs host .tbd, warm PASS x3; main-stack size diff kernel-owned)
+
 ## 2026-12-14 — B27 gate PASS: SecCode/SecStaticCode/SecRequirement/SecTask parity (signing-info incl. entitlements/requirements/CodeDirectory, requirement text+binary fade0c00 byte-identical to host; FREEDOM validity-allowed variants, host-differential probe vs committed golden with host-signed fixtures, warm+cold guest PASS)
 
 ## 2026-12-14 — C60 gate PASS: libSystem permission-surface parity (sandbox 162/162, quarantine 78/78 incl. responsibility_*, eligibility/symptoms/secinit probed semantics, small system libs present; permissive/FREEDOM, host-differential 535-check probe vs committed golden, warm guest PASS)
