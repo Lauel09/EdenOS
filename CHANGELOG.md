@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - B47 gate PASS: Security breadth 8 (base64/digest/encode/decode transforms, Transform engine fixes; warm 2/2)
 ## 2026-12-15 - F68 gate PASS: CoreData breadth 3 (constraints, parent/child contexts, merge policy, fetched properties; warm 3/3)
 ## 2026-12-15 - F67 gate PASS: CoreGraphics offscreen breadth 2 (bitmap formats, path fill/stroke, PNG round-trip; 84 checks warm 4/4)
 ## 2026-12-15 - F65 gate PASS: framework regression sweep (CF URL resource properties NULL keys dict; prefs diag; warm 4/4)

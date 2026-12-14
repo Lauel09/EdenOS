@@ -95,7 +95,7 @@ static void xf_ensure(void) { pthread_once(&xfOnce, xf_register_types); }
 CFTypeID SecTransformGetTypeID(void) { xf_ensure(); return xfTypeID; }
 CFTypeID SecGroupTransformGetTypeID(void) { xf_ensure(); return grpTypeID; }
 
-const CFStringRef kSecTransformErrorDomain = CFSTR("com.apple.security.transformErrorDomain");
+const CFStringRef kSecTransformErrorDomain = CFSTR("com.apple.security.transforms.error");
 const CFStringRef kSecTransformPreviousErrorKey = CFSTR("previousError");
 const CFStringRef kSecTransformAbortOriginatorKey = CFSTR("abortOriginator");
 const CFStringRef kSecTransformInputAttributeName = CFSTR("INPUT");
@@ -278,12 +278,21 @@ Boolean SecTransformSetAttribute(SecTransformRef transformRef, CFStringRef attri
     }
     if (v) CFDictionarySetValue(x->values, name, v);
     else CFDictionaryRemoveValue(x->values, name);
+    CFTypeRef abort = CFDictionaryGetValue(x->values, kSecTransformAbortAttributeName);
+    if (abort && CFGetTypeID(abort) == CFErrorGetTypeID()) {
+        if (error) *error = (CFErrorRef)CFRetain(abort);
+        return false;
+    }
     return true;
 }
 
 CFTypeRef SecTransformGetAttribute(SecTransformRef transformRef, CFStringRef attributeName) {
     if (!is_xf((CFTypeRef)transformRef) || !attributeName) return NULL;
     Xf *x = (Xf *)transformRef;
+    if (x->executed && (CFEqual(attributeName, kSecTransformInputAttributeName) ||
+                        CFEqual(attributeName, kSecTransformOutputAttributeName))) {
+        return xf_error(kSecTransformTransformIsExecuting, NULL);
+    }
     if (CFEqual(attributeName, kSecTransformOutputAttributeName)) {
         if (!x->output) return NULL;
         if (CFGetTypeID(x->output) == CFDataGetTypeID()) {
@@ -297,7 +306,10 @@ CFTypeRef SecTransformGetAttribute(SecTransformRef transformRef, CFStringRef att
 }
 
 static CFTypeRef xf_run_one(Xf *x, CFErrorRef *error) {
-    if (x->executed) return x->output ? CFRetain(x->output) : NULL;
+    if (x->executed) {
+        if (error) *error = xf_error(kSecTransformTransformIsExecuting, NULL);
+        return NULL;
+    }
     CFTypeRef input = NULL;
     CFStringRef inName = kSecTransformInputAttributeName;
     if (x->source) {
@@ -505,6 +517,19 @@ CFTypeRef SecTransformCustomSetAttribute(SecTransformImplementationRef ref, SecT
         return CFArrayGetCount(x->destinations) ? (CFTypeRef)kCFBooleanTrue : (CFTypeRef)kCFBooleanFalse;
     }
     return NULL;
+}
+
+CFTypeRef SecTransformCustomGetAttribute(SecTransformImplementationRef ref, SecTransformMetaAttributeType type, CFStringRef attribute) {
+    if (!is_xf((CFTypeRef)ref) || !attribute) return NULL;
+    Xf *x = (Xf *)ref;
+    if (type == kSecTransformMetaAttributeValue) return CFDictionaryGetValue(x->values, attribute);
+    if (type == kSecTransformMetaAttributeHasInboundConnection) return x->source ? (CFTypeRef)kCFBooleanTrue : (CFTypeRef)kCFBooleanFalse;
+    if (type == kSecTransformMetaAttributeHasOutboundConnections) return CFArrayGetCount(x->destinations) ? (CFTypeRef)kCFBooleanTrue : (CFTypeRef)kCFBooleanFalse;
+    return NULL;
+}
+
+CFTypeRef SecTranformCustomGetAttribute(SecTransformImplementationRef ref, SecTransformMetaAttributeType type, CFStringRef attribute) {
+    return SecTransformCustomGetAttribute(ref, type, attribute);
 }
 
 CFTypeRef SecTransformPushbackAttribute(SecTransformImplementationRef ref, CFStringRef attribute, CFTypeRef value) {

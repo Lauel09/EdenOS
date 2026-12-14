@@ -863,7 +863,18 @@ SecTransformRef SecGroupTransformFindLastTransform(SecGroupTransformRef groupTra
 SecTransformRef SecGroupTransformFindMonitor(SecGroupTransformRef groupTransform);
 bool SecGroupTransformHasMember(SecGroupTransformRef groupTransform, SecTransformRef transform);
 CFStringRef SecTransformDotForDebugging(SecTransformRef transformRef);
+extern const CFStringRef kSecDigestMD2, kSecDigestMD4, kSecDigestMD5, kSecDigestSHA1, kSecDigestSHA2, kSecDigestHMACMD5, kSecDigestHMACSHA1, kSecDigestHMACSHA2;
+extern const CFStringRef kSecDigestTypeAttribute, kSecDigestLengthAttribute, kSecDigestHMACKeyAttribute;
+extern const CFStringRef kSecBase64Encoding, kSecBase32Encoding, kSecZLibEncoding;
+extern const CFStringRef kSecEncodeTypeAttribute, kSecEncodeLineLengthAttribute, kSecLineLength64, kSecLineLength76, kSecCompressionRatio;
+extern const CFStringRef kSecDecodeTypeAttribute;
+SecTransformRef SecDigestTransformCreate(CFTypeRef digestType, CFIndex digestLength, CFErrorRef *error);
+CFTypeID SecDigestTransformGetTypeID(void);
+SecTransformRef SecEncodeTransformCreate(CFTypeRef encodeType, CFErrorRef *error);
+SecTransformRef SecDecodeTransformCreate(CFTypeRef decodeType, CFErrorRef *error);
 CFTypeRef SecTransformCustomSetAttribute(SecTransformImplementationRef ref, SecTransformMetaAttributeType type, CFStringRef attribute, CFTypeRef value);
+CFTypeRef SecTransformCustomGetAttribute(SecTransformImplementationRef ref, SecTransformMetaAttributeType type, CFStringRef attribute);
+CFTypeRef SecTranformCustomGetAttribute(SecTransformImplementationRef ref, SecTransformMetaAttributeType type, CFStringRef attribute);
 CFTypeRef SecTransformPushbackAttribute(SecTransformImplementationRef ref, CFStringRef attribute, CFTypeRef value);
 #ifdef __BLOCKS__
 typedef CFTypeRef (^SecTransformAttributeActionBlock)(SecTransformAttributeRef attribute, CFTypeRef data);

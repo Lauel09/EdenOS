@@ -5,14 +5,14 @@ FMWK_VERSION = A
 VERSION = 61901.80.25
 
 HEADERS = eden/Security.h
-SRCS = eden/SecEdenTrust.c eden/SecEdenX509.c eden/SecEdenCertExt.c eden/SecEdenPolicyConsts.c eden/SecEdenRSA.c eden/SecEdenEC.c eden/SecEdenKeys.c eden/SecEdenKeychain.c eden/SecEdenTLS.c eden/SecEdenCode.c eden/SecEdenAuthorization.c eden/SecEdenCMS.c eden/SecEdenTransform.c eden/SecEdenStubs.c eden/SecEdenOIDs.c
+SRCS = eden/SecEdenTrust.c eden/SecEdenX509.c eden/SecEdenCertExt.c eden/SecEdenPolicyConsts.c eden/SecEdenRSA.c eden/SecEdenEC.c eden/SecEdenKeys.c eden/SecEdenKeychain.c eden/SecEdenTLS.c eden/SecEdenCode.c eden/SecEdenAuthorization.c eden/SecEdenCMS.c eden/SecEdenTransform.c eden/SecEdenTransformKinds.c eden/SecEdenStubs.c eden/SecEdenOIDs.c
 
 SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
 CFLAGS = -fblocks -I${.CURDIR:H}/CoreFoundation
 LDFLAGS = -Wl,-current_version,61901.80.25 -Wl,-compatibility_version,1.0.0 \
-	-framework CoreFoundation -lSystem
+	-framework CoreFoundation -lSystem -lz
 
 _copy_headers: ${.CURDIR}/eden/Security.h
 
