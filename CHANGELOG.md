@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — F26 gate PASS: QuartzCore breadth 2 (CATextLayer, CAGradientLayer, CAReplicatorLayer, CAScrollLayer, CAKeyframeAnimation, animation groups/copy, CAMediaTiming, CAValueFunction, CATransaction completion blocks; 15/15 checks, 63-fact offscreen probe vs host golden, warm guest 3/3 PASS)
+
 ## 2026-12-14 — C56 gate PASS: libsystem_info identity/netdb parity (0 missing vs the arm64 .tbd, 102-line host-identical probe over pwd/grp, getaddrinfo/gai_strerror, services, getifaddrs and the nsswitch module registry; warm guest 3/3 PASS)
 
 ## 2026-12-14 — C55 gate PASS: libsystem_c parity (populated export surface +11 symbols, classic %n when vm_region_64 gives no answer, 215-line host golden covering stdio/printf/scanf/str/mem/regex/glob/ftw/wordexp/random; warm guest 2/2 PASS)
