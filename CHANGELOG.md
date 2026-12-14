@@ -1,14 +1,6 @@
 # Changelog
 
-## 2026-12-14 — F51 gate PASS: Cocoa/ApplicationServices umbrella re-exports match Apple (nested symlinks); probe host+guest PASS
-## 2026-12-14 — C86 gate PASS: libinfo breadth (host-parity info surface)
-## 2026-12-14 — C90 gate PASS: absent libsystem dylibs (oslog/sysctl/telemetry/trust/util/voucher; 4 built)
-## 2026-12-14 — B34 gate PASS: brew breadth 2 (CarbonCore MacLocales; R5 PASS)
-## 2026-12-14 — F44 gate PASS: IOSurface breadth 4 (639 checks vs host)
-## 2026-12-14 — B37 gate PASS: Security breadth (Keychain/ACL/Authorization surface)
-## 2026-12-14 — PD2 gate PASS: NVMe/VirtIO storage kexts (attach proven)
-## 2026-12-14 — K8 gate PASS: retire patch 17 (pan-copyio), XNU 12377 arm64
-## 2026-12-14 — F40 gate PASS: CoreFoundation breadth (prefs container/query surface)
+## 2026-12-14 — B39 gate PASS: Homebrew breadth 3 (git bottle, from-source needs, doctor triage; cold PASS 14/14)
 ## 2026-12-14 — F42 gate PASS: Foundation breadth 3 (formatters/locale; Foundation promoted)
 ## 2026-12-14 — B35 gate PASS: Security breadth (SecTrust/X509/TLS surface; cold PASS)
 ## 2026-12-14 — C85 gate PASS: libsystem_m functional breadth (444/444 host exports; cold PASS 5711 lines 0 diffs)
