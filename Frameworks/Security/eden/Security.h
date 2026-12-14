@@ -1551,4 +1551,72 @@ extern const CSSM_OID CSSMOID_sect409k1;
 extern const CSSM_OID CSSMOID_sect409r1;
 extern const CSSM_OID CSSMOID_sect571k1;
 extern const CSSM_OID CSSMOID_sect571r1;
+
+/* Internal SecCms API (Apple libsecurity_smime; macOS declares these in
+   <Security/SecCms*.h>). */
+typedef struct SecArenaPoolStr *SecArenaPoolRef;
+typedef struct SecCmsMessageStr *SecCmsMessageRef;
+typedef struct SecCmsContentInfoStr *SecCmsContentInfoRef;
+typedef struct SecCmsSignedDataStr *SecCmsSignedDataRef;
+typedef struct SecCmsSignerInfoStr *SecCmsSignerInfoRef;
+typedef struct SecCmsDecoderStr *SecCmsDecoderRef;
+typedef struct SecCmsEncoderStr *SecCmsEncoderRef;
+typedef struct SecCmsDigestContextStr *SecCmsDigestContextRef;
+typedef int32_t SECOidTag;
+typedef SecAsn1AlgId SECAlgorithmID;
+typedef void (*SecCmsContentCallback)(void *arg, const char *buf, size_t len);
+typedef SecKeyRef (*SecCmsGetDecryptKeyCallback)(void *arg, SECAlgorithmID *algid);
+typedef void (*PK11PasswordFunc)(void);
+
+OSStatus SecArenaPoolCreate(size_t chunksize, SecArenaPoolRef *outArena);
+void SecArenaPoolFree(SecArenaPoolRef arena, Boolean zero);
+SecCmsMessageRef SecCmsMessageCreate(SecArenaPoolRef poolp);
+void SecCmsMessageDestroy(SecCmsMessageRef cmsg);
+SecArenaPoolRef SecCmsMessageGetArena(SecCmsMessageRef cmsg);
+SecCmsContentInfoRef SecCmsMessageGetContentInfo(SecCmsMessageRef cmsg);
+CSSM_DATA_PTR SecCmsMessageGetContent(SecCmsMessageRef cmsg);
+int SecCmsMessageContentLevelCount(SecCmsMessageRef cmsg);
+SecCmsContentInfoRef SecCmsMessageContentLevel(SecCmsMessageRef cmsg, int n);
+Boolean SecCmsMessageContainsCertsOrCrls(SecCmsMessageRef cmsg);
+Boolean SecCmsMessageIsEncrypted(SecCmsMessageRef cmsg);
+Boolean SecCmsMessageIsSigned(SecCmsMessageRef cmsg);
+Boolean SecCmsMessageIsContentEmpty(SecCmsMessageRef cmsg, unsigned int minLen);
+Boolean SecCmsMessageContainsTSTInfo(SecCmsMessageRef cmsg);
+SECOidTag SecCmsContentInfoGetContentTypeTag(SecCmsContentInfoRef cinfo);
+void *SecCmsContentInfoGetContent(SecCmsContentInfoRef cinfo);
+OSStatus SecCmsContentInfoSetContentData(SecCmsMessageRef cmsg, SecCmsContentInfoRef cinfo, CSSM_DATA_PTR data, Boolean detached);
+OSStatus SecCmsContentInfoSetContentSignedData(SecCmsMessageRef cmsg, SecCmsContentInfoRef cinfo, SecCmsSignedDataRef sigd);
+SecCmsSignedDataRef SecCmsSignedDataCreate(SecCmsMessageRef cmsg);
+SecCmsSignedDataRef SecCmsSignedDataCreateCertsOnly(SecCmsMessageRef cmsg, SecCertificateRef cert, Boolean include_chain);
+SecCmsContentInfoRef SecCmsSignedDataGetContentInfo(SecCmsSignedDataRef sigd);
+int SecCmsSignedDataSignerInfoCount(SecCmsSignedDataRef sigd);
+Boolean SecCmsSignedDataHasDigests(SecCmsSignedDataRef sigd);
+Boolean SecCmsSignedDataContainsCertsOrCrls(SecCmsSignedDataRef sigd);
+OSStatus SecCmsSignedDataAddCertificate(SecCmsSignedDataRef sigd, SecCertificateRef cert);
+OSStatus SecCmsEncoderCreate(SecCmsMessageRef cmsg, SecCmsContentCallback outputfn, void *outputarg,
+                             CSSM_DATA_PTR dest, SecArenaPoolRef destpoolp,
+                             PK11PasswordFunc pwfn, void *pwfn_arg,
+                             SecCmsGetDecryptKeyCallback encrypt_key_cb, void *encrypt_key_cb_arg,
+                             SECAlgorithmID **detached_digestalgs, CSSM_DATA_PTR *detached_digests,
+                             SecCmsEncoderRef *outEncoder);
+OSStatus SecCmsEncoderUpdate(SecCmsEncoderRef encoder, const void *data, CFIndex len);
+OSStatus SecCmsEncoderFinish(SecCmsEncoderRef encoder);
+void SecCmsEncoderDestroy(SecCmsEncoderRef encoder);
+OSStatus SecCmsMessageEncode(SecCmsMessageRef cmsg, const CSSM_DATA *input, SecArenaPoolRef arena, CSSM_DATA_PTR outBer);
+OSStatus SecCmsDecoderCreate(SecArenaPoolRef arena, SecCmsContentCallback cb, void *cb_arg,
+                             PK11PasswordFunc pwfn, void *pwfn_arg,
+                             SecCmsGetDecryptKeyCallback decrypt_key_cb, void *decrypt_key_cb_arg,
+                             SecCmsDecoderRef *outDecoder);
+OSStatus SecCmsDecoderUpdate(SecCmsDecoderRef decoder, const void *buf, CFIndex len);
+OSStatus SecCmsDecoderFinish(SecCmsDecoderRef decoder, SecCmsMessageRef *outMessage);
+void SecCmsDecoderDestroy(SecCmsDecoderRef decoder);
+SecCmsDigestContextRef SecCmsDigestContextStartMultiple(SECAlgorithmID **digestalgs);
+void SecCmsDigestContextUpdate(SecCmsDigestContextRef cmsdigcx, const unsigned char *data, size_t len);
+void SecCmsDigestContextCancel(SecCmsDigestContextRef cmsdigcx);
+void SecCmsDigestContextDestroy(SecCmsDigestContextRef cmsdigcx);
+OSStatus SecCmsDigestContextFinishMultiple(SecCmsDigestContextRef cmsdigcx, SecArenaPoolRef arena, CSSM_DATA_PTR **digestsp);
+OSStatus SecCertificateFindByEmail(CFTypeRef keychainOrArray, const char *emailAddress, SecCertificateRef *certificate);
+OSStatus SecCertificateFindBySubjectKeyID(CFTypeRef keychainOrArray, const CSSM_DATA *subjectKeyID, SecCertificateRef *certificate);
+size_t SecBase64Encode2(void const *src, size_t srcSize, char *dest, size_t destLen, unsigned flags, int lineLen, uint32_t *rc);
+size_t SecBase64Decode2(char const *src, size_t srcLen, void *dest, size_t destSize, unsigned flags, char const **badChar, uint32_t *rc);
 #endif
