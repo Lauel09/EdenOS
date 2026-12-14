@@ -1,0 +1,69 @@
+C51-START
+FACT good-arm64-11.dylib ncmds=17 size=50208 cputype=0x100000c subtype=0x0 filetype=6 chained=2 classic=0 sig=544 platform=1 minos=11.0.0
+FACT good-arm64-12.dylib ncmds=17 size=50208 cputype=0x100000c subtype=0x0 filetype=6 chained=6 classic=0 sig=544 platform=1 minos=12.0.0
+FACT good-arm64-13.dylib ncmds=17 size=50208 cputype=0x100000c subtype=0x0 filetype=6 chained=6 classic=0 sig=544 platform=1 minos=13.0.0
+FACT good-arm64-14.dylib ncmds=17 size=50208 cputype=0x100000c subtype=0x0 filetype=6 chained=6 classic=0 sig=544 platform=1 minos=14.0.0
+FACT good-arm64-15.dylib ncmds=17 size=50208 cputype=0x100000c subtype=0x0 filetype=6 chained=6 classic=0 sig=544 platform=1 minos=15.0.0
+FACT good-arm64-26.dylib ncmds=17 size=50208 cputype=0x100000c subtype=0x0 filetype=6 chained=6 classic=0 sig=544 platform=1 minos=26.0.0
+FACT good-arm64e-11.dylib ncmds=17 size=50216 cputype=0x100000c subtype=0x80000002 filetype=6 chained=1 classic=0 sig=552 platform=1 minos=11.0.0
+FACT good-arm64e-26.dylib ncmds=17 size=50216 cputype=0x100000c subtype=0x80000002 filetype=6 chained=12 classic=0 sig=552 platform=1 minos=26.0.0
+FACT good-classic.dylib ncmds=16 size=50256 cputype=0x100000c subtype=0x0 filetype=6 chained=-1 classic=1 sig=544 platform=1 minos=11.0.0
+FACT good-weak.dylib ncmds=17 size=50208 cputype=0x100000c subtype=0x0 filetype=6 chained=2 classic=0 sig=544 platform=1 minos=11.0.0
+FACT good-reexport.dylib ncmds=15 size=16816 cputype=0x100000c subtype=0x0 filetype=6 chained=0 classic=0 sig=288 platform=1 minos=11.0.0
+FACT sub/librp.dylib ncmds=16 size=33368 cputype=0x100000c subtype=0x0 filetype=6 chained=2 classic=0 sig=408 platform=1 minos=11.0.0
+FACT sub2/librp2.dylib ncmds=16 size=33376 cputype=0x100000c subtype=0x0 filetype=6 chained=2 classic=0 sig=416 platform=1 minos=11.0.0
+FACT good-unsigned.dylib ncmds=16 size=49656 cputype=0x100000c subtype=0x0 filetype=6 chained=2 classic=0 sig=0 platform=1 minos=11.0.0
+FACT good-modified.dylib ncmds=17 size=50208 cputype=0x100000c subtype=0x0 filetype=6 chained=2 classic=0 sig=544 platform=1 minos=11.0.0
+FACT bad-magic.dylib magic=0xdeadbeef size=33496
+FACT bad-ncmds.dylib ncmds=65535 size=51456 cputype=0x100000c subtype=0x0 filetype=6 chained=2 classic=0 sig=18368 platform=1 minos=11.0.0
+FACT bad-sizeofcmds.dylib ncmds=16 size=33496 cputype=0x100000c subtype=0x0 filetype=6 chained=2 classic=0 sig=408 platform=1 minos=11.0.0
+FACT bad-cmdsize-zero.dylib ncmds=16 size=33496 cputype=0x100000c subtype=0x0 filetype=6 chained=-1 classic=0 sig=0
+FACT bad-cmdsize-huge.dylib ncmds=16 size=33496 cputype=0x100000c subtype=0x0 filetype=6 chained=-1 classic=0 sig=0
+FACT truncated.dylib ncmds=16 size=16748 cputype=0x100000c subtype=0x0 filetype=6 chained=-1 classic=0 sig=408 platform=1 minos=11.0.0
+FACT chained-dataoff-bad.dylib ncmds=16 size=51456 cputype=0x100000c subtype=0x0 filetype=6 chained=0 classic=0 sig=18368 platform=1 minos=11.0.0
+FACT chained-datasize-bad.dylib ncmds=16 size=51456 cputype=0x100000c subtype=0x0 filetype=6 chained=2 classic=0 sig=18368 platform=1 minos=11.0.0
+FACT chained-starts-bad.dylib ncmds=16 size=51456 cputype=0x100000c subtype=0x0 filetype=6 chained=-1 classic=0 sig=18368 platform=1 minos=11.0.0
+FACT chained-segoff-bad.dylib ncmds=16 size=51456 cputype=0x100000c subtype=0x0 filetype=6 chained=0 classic=0 sig=18368 platform=1 minos=11.0.0
+FACT chained-cmd-gone.dylib ncmds=16 size=51456 cputype=0x100000c subtype=0x0 filetype=6 chained=-1 classic=0 sig=18368 platform=1 minos=11.0.0
+FACT codesig-cmd-gone.dylib ncmds=17 size=51872 cputype=0x100000c subtype=0x0 filetype=6 chained=2 classic=0 sig=18368 platform=1 minos=11.0.0
+FACT codesig-dataoff-bad.dylib ncmds=16 size=33496 cputype=0x100000c subtype=0x0 filetype=6 chained=2 classic=0 sig=408 platform=1 minos=11.0.0
+FACT dylib-name-bad.dylib ncmds=16 size=51456 cputype=0x100000c subtype=0x0 filetype=6 chained=2 classic=0 sig=18368 platform=1 minos=11.0.0
+FACT minos-99.dylib ncmds=16 size=51456 cputype=0x100000c subtype=0x0 filetype=6 chained=2 classic=0 sig=18368 platform=1 minos=99.0.0
+FACT platform-ios.dylib ncmds=16 size=51456 cputype=0x100000c subtype=0x0 filetype=6 chained=2 classic=0 sig=18368 platform=2 minos=11.0.0
+FACT platform-zero.dylib ncmds=16 size=51456 cputype=0x100000c subtype=0x0 filetype=6 chained=2 classic=0 sig=18368 platform=0 minos=11.0.0
+FACT segment-fileoff-bad.dylib ncmds=16 size=51456 cputype=0x100000c subtype=0x0 filetype=6 chained=2 classic=0 sig=18368 platform=1 minos=11.0.0
+SELF images_ge2=1 main=C51probe cache-spi=absent
+CASE good-arm64-11.dylib LOADED c51_call=8
+CASE good-arm64-12.dylib LOADED c51_call=8
+CASE good-arm64-13.dylib LOADED c51_call=8
+CASE good-arm64-14.dylib LOADED c51_call=8
+CASE good-arm64-15.dylib LOADED c51_call=8
+CASE good-arm64-26.dylib LOADED c51_call=8
+CASE good-arm64e-11.dylib LOADED c51_call=8
+CASE good-arm64e-26.dylib LOADED c51_call=8
+CASE good-classic.dylib LOADED c51_call=8
+CASE good-weak.dylib LOADED c51_weak_result=73
+CASE good-reexport.dylib LOADED c51_dep=3
+CASE sub/librp.dylib LOADED
+CASE sub2/librp2.dylib LOADED
+CASE good-unsigned.dylib FAILED err=dlopen(@DIR@/good-unsigned.dylib, 0x0002): tried: '@DIR@/good-unsigned.dylib' (code signature in <C3219DAC-D5B5-4840-8E93-4A1F5E5AF27D> '@DIR@/good-unsigned.dylib' not valid for use in process: Trying to load an unsigned library), '/System/Volumes/Preboot/Cryptexes/OS@DIR@/good-unsigned.dylib' (no such file), '@DIR@/good-unsigned.dylib' (code signature in <C3219DAC-D5B5-4840-8E93-4A1F5E5AF27D> '@DIR@/good-unsigned.dylib' not valid for use in process: Trying to load an unsigned library)
+CASE good-modified.dylib SIGNAL 9
+CASE bad-magic.dylib FAILED err=dlopen(@DIR@/bad-magic.dylib, 0x0002): tried: '@DIR@/bad-magic.dylib' (slice is not valid mach-o file), '/System/Volumes/Preboot/Cryptexes/OS@DIR@/bad-magic.dylib' (no such file), '@DIR@/bad-magic.dylib' (slice is not valid mach-o file)
+CASE bad-ncmds.dylib FAILED err=dlopen(@DIR@/bad-ncmds.dylib, 0x0002): tried: '@DIR@/bad-ncmds.dylib' (malformed load command (17 of 65535) at 0xADDR with mh=0xADDR, off end of load commands), '/System/Volumes/Preboot/Cryptexes/OS@DIR@/bad-ncmds.dylib' (no such file), '@DIR@/bad-ncmds.dylib' (malformed load command (17 of 65535) at 0xADDR with mh=0xADDR, off end of load commands)
+CASE bad-sizeofcmds.dylib FAILED err=dlopen(@DIR@/bad-sizeofcmds.dylib, 0x0002): tried: '@DIR@/bad-sizeofcmds.dylib' (load commands length (65567) exceeds length of file (33496)), '/System/Volumes/Preboot/Cryptexes/OS@DIR@/bad-sizeofcmds.dylib' (no such file), '@DIR@/bad-sizeofcmds.dylib' (load commands length (65567) exceeds length of file (33496))
+CASE bad-cmdsize-zero.dylib FAILED err=dlopen(@DIR@/bad-cmdsize-zero.dylib, 0x0002): tried: '@DIR@/bad-cmdsize-zero.dylib' (malformed load command (1 of 16) at 0xADDR with mh=0xADDR, size (0x0) too small), '/System/Volumes/Preboot/Cryptexes/OS@DIR@/bad-cmdsize-zero.dylib' (no such file), '@DIR@/bad-cmdsize-zero.dylib' (malformed load command (1 of 16) at 0xADDR with mh=0xADDR, size (0x0) too small)
+CASE bad-cmdsize-huge.dylib FAILED err=dlopen(@DIR@/bad-cmdsize-huge.dylib, 0x0002): tried: '@DIR@/bad-cmdsize-huge.dylib' (malformed load command (1 of 16) at 0xADDR with mh=0xADDR, size (0xFFFF) is too large, load commands end at 0xADDR), '/System/Volumes/Preboot/Cryptexes/OS@DIR@/bad-cmdsize-huge.dylib' (no such file), '@DIR@/bad-cmdsize-huge.dylib' (malformed load command (1 of 16) at 0xADDR with mh=0xADDR, size (0xFFFF) is too large, load commands end at 0xADDR)
+CASE truncated.dylib FAILED err=dlopen(@DIR@/truncated.dylib, 0x0002): tried: '@DIR@/truncated.dylib' (segment '__DATA' load command content extends beyond end of file), '/System/Volumes/Preboot/Cryptexes/OS@DIR@/truncated.dylib' (no such file), '@DIR@/truncated.dylib' (segment '__DATA' load command content extends beyond end of file)
+CASE chained-dataoff-bad.dylib FAILED err=dlopen(@DIR@/chained-dataoff-bad.dylib, 0x0002): unknown imports format
+CASE chained-datasize-bad.dylib LOADED
+CASE chained-starts-bad.dylib SIGNAL 11
+CASE chained-segoff-bad.dylib SIGNAL 11
+CASE chained-cmd-gone.dylib LOADED
+CASE codesig-cmd-gone.dylib LOADED
+CASE codesig-dataoff-bad.dylib FAILED err=dlopen(@DIR@/codesig-dataoff-bad.dylib, 0x0002): tried: '@DIR@/codesig-dataoff-bad.dylib' (code signature invalid in <F2DDAD62-7BAC-477A-B5E3-3BCDE9FA04F9> '@DIR@/codesig-dataoff-bad.dylib' (errno=85) sliceOffset=0xADDR, codeBlobOffset=0x000092D8, codeBlobSize=0xADDR), '/System/Volumes/Preboot/Cryptexes/OS@DIR@/codesig-dataoff-bad.dylib' (no such file), '@DIR@/codesig-dataoff-bad.dylib' (code signature invalid in <F2DDAD62-7BAC-477A-B5E3-3BCDE9FA04F9> '@DIR@/codesig-dataoff-bad.dylib' (errno=85) sliceOffset=0xADDR, codeBlobOffset=0x000092D8, codeBlobSize=0xADDR)
+CASE dylib-name-bad.dylib FAILED err=dlopen(@DIR@/dylib-name-bad.dylib, 0x0002): tried: '@DIR@/dylib-name-bad.dylib' (load command #12 string offset (65535) outside its size (56)), '/System/Volumes/Preboot/Cryptexes/OS@DIR@/dylib-name-bad.dylib' (no such file), '@DIR@/dylib-name-bad.dylib' (load command #12 string offset (65535) outside its size (56))
+CASE minos-99.dylib LOADED
+CASE platform-ios.dylib FAILED err=dlopen(@DIR@/platform-ios.dylib, 0x0002): tried: '@DIR@/platform-ios.dylib' (mach-o file (@DIR@/platform-ios.dylib), but incompatible platform (have 'iOS', need 'macOS')), '/System/Volumes/Preboot/Cryptexes/OS@DIR@/platform-ios.dylib' (no such file), '@DIR@/platform-ios.dylib' (mach-o file (@DIR@/platform-ios.dylib), but incompatible platform (have 'iOS', need 'macOS'))
+CASE platform-zero.dylib FAILED err=dlopen(@DIR@/platform-zero.dylib, 0x0002): tried: '@DIR@/platform-zero.dylib' (mach-o file (@DIR@/platform-zero.dylib), but incompatible platform (have 'unknown', need 'macOS')), '/System/Volumes/Preboot/Cryptexes/OS@DIR@/platform-zero.dylib' (no such file), '@DIR@/platform-zero.dylib' (mach-o file (@DIR@/platform-zero.dylib), but incompatible platform (have 'unknown', need 'macOS'))
+CASE segment-fileoff-bad.dylib FAILED err=dlopen(@DIR@/segment-fileoff-bad.dylib, 0x0002): tried: '@DIR@/segment-fileoff-bad.dylib' (segment '__TEXT' load command content extends beyond end of file), '/System/Volumes/Preboot/Cryptexes/OS@DIR@/segment-fileoff-bad.dylib' (no such file), '@DIR@/segment-fileoff-bad.dylib' (segment '__TEXT' load command content extends beyond end of file)
+C51-END
