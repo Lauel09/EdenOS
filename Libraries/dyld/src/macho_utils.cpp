@@ -40,14 +40,22 @@
 #include <mach-o/dyld_images.h>
 
 #include "MachOFile.h"
+#include "MachOAnalyzer.h"
 #include "Diagnostics.h"
 #include "AllImages.h"
 #include "DyldSharedCache.h"
 
+#include <string>
+#include <vector>
+
 using dyld3::MachOFile;
+using dyld3::MachOLoaded;
+using dyld3::MachOAnalyzer;
 using dyld3::FatFile;
 using dyld3::GradedArchs;
 using dyld3::Platform;
+
+#include <mach-o/nlist.h>
 
 ///
 /// arch-name <--> cpu-type
@@ -245,6 +253,10 @@ struct D7MachOFile : MachOFile {
     using MachOFile::forEachLoadCommand;
 };
 
+struct D7MachOLoaded : MachOLoaded {
+    using MachOLoaded::forEachGlobalSymbol;
+};
+
 /* SDK: MacOSX26.0 <mach-o/loader.h> (absent from the in-tree 10.15 SDK) */
 struct D7DylibUseCommand {
     uint32_t cmd;
@@ -340,6 +352,161 @@ bool macho_source_version(const struct mach_header* mh, uint64_t* version)
     if ( found && (version != nullptr) )
         *version = value;
     return found;
+}
+
+static bool machoHasExportsTrie(const struct mach_header* mh)
+{
+    __block bool found = false;
+    Diagnostics diag;
+    ((D7MachOFile*)mh)->forEachLoadCommand(diag, ^(const load_command* cmd, bool& stop) {
+        if ( cmd->cmd == LC_DYLD_EXPORTS_TRIE )
+            found = true;
+        else if ( (cmd->cmd == LC_DYLD_INFO) || (cmd->cmd == LC_DYLD_INFO_ONLY) ) {
+            if ( ((const dyld_info_command*)cmd)->export_size != 0 )
+                found = true;
+        }
+        if ( found )
+            stop = true;
+    });
+    return found;
+}
+
+static bool machoHasChainedFixups(const struct mach_header* mh)
+{
+    __block bool found = false;
+    Diagnostics diag;
+    ((D7MachOFile*)mh)->forEachLoadCommand(diag, ^(const load_command* cmd, bool& stop) {
+        if ( cmd->cmd == LC_DYLD_CHAINED_FIXUPS ) {
+            found = true;
+            stop = true;
+        }
+    });
+    return found;
+}
+
+int macho_for_each_exported_symbol(const struct mach_header* mh, size_t mappedSize,
+                                   void (^callback)(const char* symbolName, const char* attributes, bool* stop))
+{
+    (void)mappedSize;
+    if ( (mh == nullptr) || !((MachOFile*)mh)->hasMachOMagic() )
+        return EFTYPE;
+    if ( callback == nullptr )
+        return 0;
+
+    Diagnostics diag;
+    if ( machoHasExportsTrie(mh) ) {
+        ((MachOAnalyzer*)mh)->forEachExportedSymbol(diag, ^(const char* symbolName, uint64_t imageOffset, uint64_t flags, uint64_t other, const char* importName, bool& stop) {
+            (void)imageOffset; (void)other; (void)importName;
+            const char* attrs = "";
+            if ( (flags & EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION) != 0 )
+                attrs = "weak-def";
+            else if ( (flags & EXPORT_SYMBOL_FLAGS_KIND_MASK) == EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL )
+                attrs = "thread-local";
+            else if ( (flags & EXPORT_SYMBOL_FLAGS_STUB_AND_RESOLVER) != 0 )
+                attrs = "dynamic-resolver";
+            else if ( (flags & EXPORT_SYMBOL_FLAGS_KIND_MASK) == EXPORT_SYMBOL_FLAGS_KIND_ABSOLUTE )
+                attrs = "absolute";
+            callback(symbolName, attrs, &stop);
+        });
+    }
+    else {
+        ((D7MachOLoaded*)mh)->forEachGlobalSymbol(diag, ^(const char* symbolName, uint64_t n_value, uint8_t n_type, uint8_t n_sect, uint16_t n_desc, bool& stop) {
+            (void)n_value; (void)n_type; (void)n_sect;
+            const char* attrs = ( (n_desc & N_WEAK_DEF) != 0 ) ? "weak-def" : "";
+            callback(symbolName, attrs, &stop);
+        });
+    }
+    return diag.hasError() ? EBADMACHO : 0;
+}
+
+int macho_for_each_imported_symbol(const struct mach_header* mh, size_t mappedSize,
+                                   void (^callback)(const char* symbolName, const char* libraryPath, bool weakImport, bool* stop))
+{
+    (void)mappedSize;
+    if ( (mh == nullptr) || !((MachOFile*)mh)->hasMachOMagic() )
+        return EFTYPE;
+    if ( callback == nullptr )
+        return 0;
+
+    std::vector<const char*> libPaths;
+    std::vector<const char*>* libPathsPtr = &libPaths;
+    ((const MachOFile*)mh)->forEachDependentDylib(^(const char* loadPath, bool isWeak, bool isReExport, bool isUpward, uint32_t compatVersion, uint32_t curVersion, bool& stop) {
+        (void)isWeak; (void)isReExport; (void)isUpward; (void)compatVersion; (void)curVersion; (void)stop;
+        libPathsPtr->push_back(loadPath);
+    });
+    auto libPathForOrdinal = ^const char*(int libOrdinal) {
+        if ( (libOrdinal >= 1) && ((size_t)libOrdinal <= libPaths.size()) )
+            return libPaths[(size_t)libOrdinal - 1];
+        return "";
+    };
+
+    Diagnostics diag;
+    MachOAnalyzer* analyzer = (MachOAnalyzer*)mh;
+    if ( machoHasChainedFixups(mh) ) {
+        analyzer->forEachChainedFixupTarget(diag, ^(int libOrdinal, const char* symbolName, uint64_t addend, bool weakImport, bool& stop) {
+            (void)addend;
+            callback(symbolName, libPathForOrdinal(libOrdinal), weakImport, &stop);
+        });
+    }
+    else {
+        analyzer->forEachBind(diag, ^(uint64_t runtimeOffset, int libOrdinal, const char* symbolName, bool weakImport, bool lazyBind, uint64_t addend, bool& stop) {
+            (void)runtimeOffset; (void)lazyBind; (void)addend;
+            callback(symbolName, libPathForOrdinal(libOrdinal), weakImport, &stop);
+        }, ^(const char* symbolName) { (void)symbolName; }, ^() { });
+    }
+    return diag.hasError() ? EBADMACHO : 0;
+}
+
+static bool machoHasFile(const char* path)
+{
+    struct stat statBuf;
+    if ( stat(path, &statBuf) == 0 )
+        return true;
+    char devPath[PATH_MAX];
+    strlcpy(devPath, path, sizeof(devPath));
+    strlcat(devPath, ".development", sizeof(devPath));
+    return ( stat(devPath, &statBuf) == 0 );
+}
+
+void macho_for_each_runnable_arch_name(void (^callback)(const char* archName, bool* stop))
+{
+    if ( callback == nullptr )
+        return;
+    bool stop = false;
+#if TARGET_OS_OSX
+    if ( machoHasFile("/System/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_arm64e") ) {
+        callback("arm64e", &stop);
+        if ( stop ) return;
+        callback("arm64", &stop);
+        if ( stop ) return;
+        if ( machoHasFile("/System/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64") )
+            callback("x86_64", &stop);
+        return;
+    }
+    else if ( machoHasFile("/System/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64h") ) {
+        callback("x86_64h", &stop);
+        if ( stop ) return;
+        callback("x86_64", &stop);
+        return;
+    }
+    else if ( machoHasFile("/System/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_x86_64") ) {
+        callback("x86_64", &stop);
+        return;
+    }
+#endif
+    if ( stop )
+        return;
+#if __arm64e__
+    callback("arm64e", &stop);
+    if ( stop ) return;
+    callback("arm64", &stop);
+#elif __arm64__
+    callback("arm64", &stop);
+#elif __x86_64__
+    callback("x86_64", &stop);
+#else
+    callback("arm64", &stop);
+#endif
 }
 
 } // extern "C"

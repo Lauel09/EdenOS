@@ -834,5 +834,17 @@ void _dyld_process_info_for_each_segment(dyld_process_info info, uint64_t machHe
     info->forEachSegment(machHeaderAddress, callback);
 }
 
+// AOT (Rosetta) cache info: this loader never runs translated x86 images.
+extern "C" void _dyld_process_info_get_aot_cache(dyld_process_info info, dyld_process_aot_cache_info* aotCacheInfo)
+{
+    (void)info;
+    memset(aotCacheInfo, 0, sizeof(*aotCacheInfo));
+}
+
+extern "C" void _dyld_process_info_for_each_aot_image(dyld_process_info info, bool (^callback)(uint64_t x86Address, uint64_t aotAddress, uint64_t aotSize, uint8_t* aotImageKey, size_t aotImageKeySize))
+{
+    (void)info; (void)callback;
+}
+
 
 

@@ -39,6 +39,9 @@
 
 #include <array>
 #include <algorithm>
+#include <vector>
+
+#include "../../Libsystem/eden_unimpl.h"
 
 #include "dlfcn.h"
 
@@ -80,6 +83,63 @@ pthread_mutex_t RecursiveAutoLock::_sMutex = PTHREAD_RECURSIVE_MUTEX_INITIALIZER
 
 // forward declaration
 static void dyld_get_image_versions_internal(const struct mach_header* mh, void (^callback)(dyld_platform_t platform, uint32_t sdk_version, uint32_t min_version));
+
+// Under dyld2 there are no program vars; the caller's main executable is still available from the executable header (see FIXME in dyld_get_image_versions).
+static const MachOLoaded* mainExecutableForAPIs()
+{
+    if ( gAllImages.hasProgramVars() )
+        return gAllImages.mainExecutable();
+    return (const MachOLoaded*)_NSGetMachExecuteHeader();
+}
+
+// When dyld2 is the live loader the process image list lives in the loader,
+// reachable through the legacy function lookup; gAllImages is only populated
+// when dyld3 initialized it.
+extern "C" int _dyld_func_lookup(const char* dyld_func_name, void **address);
+
+static uint32_t classicImageCount()
+{
+    static uint32_t (*p)(void) = nullptr;
+    if ( p == nullptr )
+        _dyld_func_lookup("__dyld_image_count", (void**)&p);
+    return p ? p() : 0;
+}
+
+static const mach_header* classicImageHeader(uint32_t index)
+{
+    static const mach_header* (*p)(uint32_t) = nullptr;
+    if ( p == nullptr )
+        _dyld_func_lookup("__dyld_get_image_header", (void**)&p);
+    return p ? p(index) : nullptr;
+}
+
+static const char* classicImageName(uint32_t index)
+{
+    static const char* (*p)(uint32_t) = nullptr;
+    if ( p == nullptr )
+        _dyld_func_lookup("__dyld_get_image_name", (void**)&p);
+    return p ? p(index) : nullptr;
+}
+
+static uint32_t loadedImageCount()
+{
+    uint32_t count = gAllImages.count();
+    return count ? count : classicImageCount();
+}
+
+static const MachOLoaded* loadedImageAddress(uint32_t index)
+{
+    if ( index < gAllImages.count() )
+        return (const MachOLoaded*)gAllImages.imageLoadAddressByIndex(index);
+    return (const MachOLoaded*)classicImageHeader(index);
+}
+
+static const char* loadedImagePath(uint32_t index)
+{
+    if ( index < gAllImages.count() )
+        return gAllImages.imagePathByIndex(index);
+    return classicImageName(index);
+}
 
 
 uint32_t _dyld_image_count(void)
@@ -165,7 +225,7 @@ int32_t NSVersionOfLinkTimeLibrary(const char* libraryName)
     log_apis("NSVersionOfLinkTimeLibrary(\"%s\")\n", libraryName);
 
     __block int32_t result = -1;
-    gAllImages.mainExecutable()->forEachDependentDylib(^(const char* loadPath, bool, bool, bool, uint32_t compatVersion, uint32_t currentVersion, bool& stop) {
+    mainExecutableForAPIs()->forEachDependentDylib(^(const char* loadPath, bool, bool, bool, uint32_t compatVersion, uint32_t currentVersion, bool& stop) {
         if ( nameMatch(loadPath, libraryName) )
             result = currentVersion;
     });
@@ -206,7 +266,7 @@ uint32_t dyld_get_program_sdk_watch_os_version()
 
     __block uint32_t retval = 0;
     __block bool versionFound = false;
-    dyld3::dyld_get_image_versions(gAllImages.mainExecutable(), ^(dyld_platform_t platform, uint32_t sdk_version, uint32_t min_version) {
+    dyld3::dyld_get_image_versions(mainExecutableForAPIs(), ^(dyld_platform_t platform, uint32_t sdk_version, uint32_t min_version) {
         if (versionFound) return;
 
         if (dyld_get_base_platform(platform) == PLATFORM_WATCHOS) {
@@ -224,7 +284,7 @@ uint32_t dyld_get_program_min_watch_os_version()
 
     __block uint32_t retval = 0;
     __block bool versionFound = false;
-    dyld3::dyld_get_image_versions(gAllImages.mainExecutable(), ^(dyld_platform_t platform, uint32_t sdk_version, uint32_t min_version) {
+    dyld3::dyld_get_image_versions(mainExecutableForAPIs(), ^(dyld_platform_t platform, uint32_t sdk_version, uint32_t min_version) {
         if (versionFound) return;
 
         if (dyld_get_base_platform(platform) == PLATFORM_WATCHOS) {
@@ -242,7 +302,7 @@ uint32_t dyld_get_program_sdk_bridge_os_version()
 
     __block uint32_t retval = 0;
     __block bool versionFound = false;
-    dyld3::dyld_get_image_versions(gAllImages.mainExecutable(), ^(dyld_platform_t platform, uint32_t sdk_version, uint32_t min_version) {
+    dyld3::dyld_get_image_versions(mainExecutableForAPIs(), ^(dyld_platform_t platform, uint32_t sdk_version, uint32_t min_version) {
         if (versionFound) return;
 
         if (dyld_get_base_platform(platform) == PLATFORM_BRIDGEOS) {
@@ -260,7 +320,7 @@ uint32_t dyld_get_program_min_bridge_os_version()
 
     __block uint32_t retval = 0;
     __block bool versionFound = false;
-    dyld3::dyld_get_image_versions(gAllImages.mainExecutable(), ^(dyld_platform_t platform, uint32_t sdk_version, uint32_t min_version) {
+    dyld3::dyld_get_image_versions(mainExecutableForAPIs(), ^(dyld_platform_t platform, uint32_t sdk_version, uint32_t min_version) {
         if (versionFound) return;
 
         if (dyld_get_base_platform(platform) == PLATFORM_BRIDGEOS) {
@@ -305,7 +365,7 @@ uint32_t dyld_get_sdk_version(const mach_header* mh)
 uint32_t dyld_get_program_sdk_version()
 {
 	log_apis("dyld_get_program_sdk_version()\n");
-    return dyld3::dyld_get_sdk_version(gAllImages.mainExecutable());
+    return dyld3::dyld_get_sdk_version(mainExecutableForAPIs());
 }
 
 uint32_t dyld_get_min_os_version(const mach_header* mh)
@@ -331,6 +391,17 @@ uint32_t dyld_get_min_os_version(const mach_header* mh)
 
 dyld_platform_t dyld_get_active_platform(void) {
     return gAllImages.platform();
+}
+
+// Platform from an image's load commands only, without the dyld_get_active_platform() consult that AllImages::platform() would recurse into.
+dyld_platform_t dyld_get_platform_of_image(const mach_header* mh)
+{
+    __block dyld_platform_t result = 0;
+    dyld_get_image_versions_internal(mh, ^(dyld_platform_t platform, uint32_t sdk_version, uint32_t min_version) {
+        if ( result == 0 )
+            result = platform;
+    });
+    return result;
 }
 
 dyld_platform_t dyld_get_base_platform(dyld_platform_t platform) {
@@ -375,11 +446,11 @@ bool dyld_minos_at_least(const struct mach_header* mh, dyld_build_version_t vers
 }
 
 bool dyld_program_sdk_at_least(dyld_build_version_t version) {
-    return dyld3::dyld_sdk_at_least(gAllImages.mainExecutable(), version);
+    return dyld3::dyld_sdk_at_least(mainExecutableForAPIs(), version);
 }
 
 bool dyld_program_minos_at_least(dyld_build_version_t version) {
-    return dyld3::dyld_minos_at_least(gAllImages.mainExecutable(), version);
+    return dyld3::dyld_minos_at_least(mainExecutableForAPIs(), version);
 }
 
 #if TARGET_OS_OSX || TARGET_OS_IOS
@@ -556,7 +627,7 @@ void dyld_get_image_versions(const struct mach_header* mh, void (^callback)(dyld
 uint32_t dyld_get_program_min_os_version()
 {
     log_apis("dyld_get_program_min_os_version()\n");
-    return dyld3::dyld_get_min_os_version(gAllImages.mainExecutable());
+    return dyld3::dyld_get_min_os_version(mainExecutableForAPIs());
 }
 
 bool _dyld_get_image_uuid(const mach_header* mh, uuid_t uuid)
@@ -956,9 +1027,19 @@ static void* dlsym_search(const char* symName, const LoadedImage& start, bool se
 }
 
 
+static void (*sDlsymNotifier)(const char* symbolName) = nullptr;
+
+void _dyld_call_dlsym_notifier(const char* symbolName)
+{
+    if ( (sDlsymNotifier != nullptr) && (symbolName != nullptr) )
+        sDlsymNotifier(symbolName);
+}
+
 void* dlsym_internal(void* handle, const char* symbolName, void* callerAddress)
 {
     log_apis("dlsym(%p, \"%s\")\n", handle, symbolName);
+
+    _dyld_call_dlsym_notifier(symbolName);
 
     clearErrorString();
 
@@ -998,7 +1079,7 @@ void* dlsym_internal(void* handle, const char* symbolName, void* callerAddress)
     }
     else if ( handle == RTLD_MAIN_ONLY ) {
         // magic "search only main executable" handle
-        if ( gAllImages.mainExecutable()->hasExportedSymbol(underscoredName, finder, &result, &resultPointsToInstructions) ) {
+        if ( mainExecutableForAPIs()->hasExportedSymbol(underscoredName, finder, &result, &resultPointsToInstructions) ) {
             result = gAllImages.interposeValue(result);
             log_apis("   dlsym() => %p\n", result);
 #if __has_feature(ptrauth_calls)
@@ -1447,7 +1528,586 @@ int compatFuncLookup(const char* name, void** address)
     return false;
 }
 
+//
+// MARK: --- SPIs added after this snapshot (C81) ---
+// Behaviors pinned by host probes (macOS 26, dyld4): version tokens encode
+// (version << 32) | platform; stack symbols read NULL; launch mode 0 for
+// closure-built-at-launch (JIT) processes; dlsym_blocked false unless a
+// notifier consumer blocks, which Eden never does (freedom policy).
+//
 
+extern "C" {
+extern const void* _dyld_stack_top;
+extern const void* _dyld_stack_bottom;
+}
+
+const mach_header* _dyld_get_prog_image_header()
+{
+    log_apis("_dyld_get_prog_image_header()\n");
+    const MachOLoaded* mh = mainExecutableForAPIs();
+    if ( mh != nullptr )
+        return mh;
+    return gAllImages.imageLoadAddressByIndex(0);
+}
+
+const mach_header* _dyld_get_dlopen_image_header(void* handle)
+{
+    log_apis("_dyld_get_dlopen_image_header(%p)\n", handle);
+    if ( handle == RTLD_MAIN_ONLY || handle == RTLD_SELF )
+        return _dyld_get_prog_image_header();
+    if ( handle == nullptr || handle == RTLD_DEFAULT || handle == RTLD_NEXT )
+        return nullptr;
+    const MachOLoaded* mh;
+    bool dontContinue;
+    parseDlHandle(handle, &mh, &dontContinue);
+    __block const mach_header* result = nullptr;
+    gAllImages.infoForImageWithLoadAddress(mh, ^(const LoadedImage& foundImage) {
+        result = (const mach_header*)mh;
+    });
+    return result;
+}
+
+uint64_t dyld_get_program_sdk_version_token()
+{
+    return ((uint64_t)dyld3::dyld_get_program_sdk_version() << 32) | dyld3::dyld_get_active_platform();
+}
+
+uint64_t dyld_get_program_minos_version_token()
+{
+    return ((uint64_t)dyld3::dyld_get_program_min_os_version() << 32) | dyld3::dyld_get_active_platform();
+}
+
+dyld_platform_t dyld_version_token_get_platform(uint64_t token)
+{
+    return (dyld_platform_t)(token & 0xffffffffull);
+}
+
+bool dyld_version_token_at_least(uint64_t token, dyld_build_version_t version)
+{
+    dyld_platform_t tokenPlatform = dyld3::dyld_version_token_get_platform(token);
+    if ( dyld3::dyld_get_base_platform(tokenPlatform) != dyld3::dyld_get_base_platform(version.platform) )
+        return false;
+    return ((uint32_t)(token >> 32)) >= version.version;
+}
+
+uint32_t _dyld_launch_mode()
+{
+    // dyld3 builds the closure at launch (JIT path), which dyld4 reports as 0.
+    return 0;
+}
+
+bool _dyld_has_fix_for_radar(const char* rdar)
+{
+    // No radar fixes are tracked in this dyld snapshot; upstream answers
+    // false for every rdar not in its per-build fix table.
+    (void)rdar;
+    return false;
+}
+
+uint32_t _dyld_swift_optimizations_version()
+{
+    return 1;
+}
+
+void _dyld_stack_range(const void** stack_bottom, const void** stack_top)
+{
+    // libdyld runs on the caller's stack; there is no separate dyld stack.
+    if ( stack_bottom ) *stack_bottom = _dyld_stack_bottom;
+    if ( stack_top ) *stack_top = _dyld_stack_top;
+}
+
+void _dyld_for_each_prewarming_range(void (*callback)(const void* base, size_t size))
+{
+    // No prewarming metadata is recorded for this launch path.
+    (void)callback;
+}
+
+void _dyld_call_with_writable_tpro_memory(void (*func)(void*), void* ctx)
+{
+    // arm64/x86_64 dyld3 has no TPRO-protected writable region to relax.
+    if ( func )
+        func(ctx);
+}
+
+const char* _dyld_shared_cache_real_path(const char* path)
+{
+    log_apis("_dyld_shared_cache_real_path(%s)\n", path ? path : "(null)");
+    if ( path == nullptr )
+        return nullptr;
+    const DyldSharedCache* sharedCache = (DyldSharedCache*)gAllImages.cacheLoadAddress();
+    if ( sharedCache != nullptr ) {
+        __block const char* result = nullptr;
+        sharedCache->forEachImageEntry(^(const char* entryPath, uint64_t mTime, uint64_t inode) {
+            if ( strcmp(entryPath, path) == 0 )
+                result = entryPath;
+        });
+        if ( result != nullptr )
+            return result;
+    }
+    // No shared cache on this system: a loaded image's own path is its real path.
+    for (uint32_t i = 0; i < loadedImageCount(); ++i) {
+        const char* name = loadedImagePath(i);
+        if ( (name != nullptr) && (strcmp(name, path) == 0) )
+            return name;
+    }
+    return nullptr;
+}
+
+void _dyld_dlopen_atfork_prepare()
+{
+    // The dyld3 global lock is taken by _dyld_atfork_prepare(); nothing extra.
+}
+
+void _dyld_dlopen_atfork_parent()
+{
+}
+
+void _dyld_dlopen_atfork_child()
+{
+}
+
+bool _dyld_dlsym_blocked()
+{
+    return false;
+}
+
+void _dyld_register_dlsym_notifier(void (*callback)(const char* symbolName))
+{
+    sDlsymNotifier = callback;
+}
+
+static bool findSectionByName(const MachOLoaded* ml, const char* sectName, const void** outPtr, uint64_t* outSize)
+{
+    __block bool found = false;
+    __block const void* ptr = nullptr;
+    __block uint64_t size = 0;
+    intptr_t slide = ml->getSlide();
+    ml->forEachSection(^(const MachOLoaded::SectionInfo& sectInfo, bool malformedSectionRange, bool& stop) {
+        if ( strcmp(sectInfo.sectName, sectName) == 0 ) {
+            found = true;
+            ptr = (const void*)(sectInfo.sectAddr + slide);
+            size = sectInfo.sectSize;
+            stop = true;
+        }
+    });
+    if ( outPtr ) *outPtr = ptr;
+    if ( outSize ) *outSize = size;
+    return found;
+}
+
+bool _dyld_is_objc_constant(DyldObjCConstantKind kind, const void* addr)
+{
+    if ( (kind != dyld_objc_string_kind) || (addr == nullptr) )
+        return false;
+    bool result = false;
+    for (uint32_t i = 0; (i < loadedImageCount()) && !result; ++i) {
+        const MachOLoaded* ml = loadedImageAddress(i);
+        if ( ml == nullptr )
+            continue;
+        const void* sectPtr = nullptr;
+        uint64_t sectSize = 0;
+        if ( findSectionByName(ml, "__objc_constant_string", &sectPtr, &sectSize) ) {
+            uintptr_t a = (uintptr_t)addr;
+            uintptr_t b = (uintptr_t)sectPtr;
+            if ( (a >= b) && (a < b + sectSize) )
+                result = true;
+        }
+    }
+    return result;
+}
+
+static uint32_t countObjCClasses(void (^callback)(const void* classPtr))
+{
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < loadedImageCount(); ++i) {
+        const MachOLoaded* ml = loadedImageAddress(i);
+        if ( ml == nullptr )
+            continue;
+        const char* sectNames[] = { "__objc_classlist", "__objc_nlclasslist" };
+        for (const char* sectName : sectNames) {
+            const void* sectPtr = nullptr;
+            uint64_t sectSize = 0;
+            if ( findSectionByName(ml, sectName, &sectPtr, &sectSize) ) {
+                const void* const* entries = (const void* const*)sectPtr;
+                for (uint64_t e = 0; e < sectSize / sizeof(void*); ++e) {
+                    if ( entries[e] != nullptr ) {
+                        ++count;
+                        if ( callback )
+                            callback(entries[e]);
+                    }
+                }
+            }
+        }
+    }
+    return count;
+}
+
+uint32_t _dyld_objc_class_count()
+{
+    return countObjCClasses(nullptr);
+}
+
+bool _dyld_objc_uses_large_shared_cache()
+{
+    // No dyld shared cache is in use, so there is no large-format cache.
+    return false;
+}
+
+void _dyld_visit_objc_classes(void (^callback)(const void* classPtr))
+{
+    if ( callback )
+        countObjCClasses(callback);
+}
+
+bool _dyld_is_preoptimized_objc_image_loaded(uint16_t imageID)
+{
+    (void)imageID;
+    return false;
+}
+
+void* _dyld_for_objc_header_opt_rw()
+{
+    return nullptr;
+}
+
+const void* _dyld_for_objc_header_opt_ro()
+{
+    return nullptr;
+}
+
+const void* _dyld_get_swift_prespecialized_data()
+{
+    return nullptr;
+}
+
+bool _dyld_has_preoptimized_swift_protocol_conformances(const struct mach_header* mh)
+{
+    (void)mh;
+    return false;
+}
+
+struct _dyld_protocol_conformance_result _dyld_find_protocol_conformance(const void* protocolDescriptor,
+                                                                         const void* metadataType,
+                                                                         const void* typeDescriptor)
+{
+    (void)protocolDescriptor; (void)metadataType; (void)typeDescriptor;
+    return { _dyld_protocol_conformance_result_kind_not_found, nullptr };
+}
+
+struct _dyld_protocol_conformance_result _dyld_find_foreign_type_protocol_conformance(const void* protocol,
+                                                                                      const char* foreignTypeIdentityStart,
+                                                                                      size_t foreignTypeIdentityLength)
+{
+    (void)protocol; (void)foreignTypeIdentityStart; (void)foreignTypeIdentityLength;
+    return { _dyld_protocol_conformance_result_kind_not_found, nullptr };
+}
+
+struct _dyld_protocol_conformance_result _dyld_find_protocol_conformance_on_disk(const void* protocolDescriptor,
+                                                                                 const void* metadataType,
+                                                                                 const void* typeDescriptor,
+                                                                                 uint32_t flags)
+{
+    (void)protocolDescriptor; (void)metadataType; (void)typeDescriptor; (void)flags;
+    return { _dyld_protocol_conformance_result_kind_not_found, nullptr };
+}
+
+struct _dyld_protocol_conformance_result _dyld_find_foreign_type_protocol_conformance_on_disk(const void* protocol,
+                                                                                              const char* foreignTypeIdentityStart,
+                                                                                              size_t foreignTypeIdentityLength,
+                                                                                              uint32_t flags)
+{
+    (void)protocol; (void)foreignTypeIdentityStart; (void)foreignTypeIdentityLength; (void)flags;
+    return { _dyld_protocol_conformance_result_kind_not_found, nullptr };
+}
+
+const void* _dyld_find_pointer_hash_table_entry(const void* table,
+                                                const void* key1,
+                                                size_t restKeysCount,
+                                                const void** restKeys)
+{
+    (void)table; (void)key1; (void)restKeysCount; (void)restKeys;
+    EDEN_UNIMPL_LOG("libdyld", _dyld_find_pointer_hash_table_entry);
+    return nullptr;
+}
+
+struct _dyld_section_info_result _dyld_lookup_section_info(const struct mach_header* mh,
+                                                           _dyld_section_location_info_t locationHandle,
+                                                           _dyld_section_location_kind kind)
+{
+    (void)locationHandle;
+    if ( (unsigned)kind >= _dyld_section_location_count )
+        return { nullptr, (size_t)-1 };
+    if ( (mh == nullptr) || !((const MachOFile*)mh)->hasMachOMagic() )
+        return { nullptr, 0 };
+    static const char* const sSectNames[_dyld_section_location_count] = {
+        "__swift5_protos", "__swift5_proto", "__swift5_types", "__swift5_replace",
+        "__swift5_replace2", "__swift5_ac_funcs", "__objc_imageinfo", "__objc_selrefs",
+        "__objc_msgrefs", "__objc_classrefs", "__objc_superrefs", "__objc_protorefs",
+        "__objc_classlist", "__objc_nlclasslist", "__objc_stublists", "__objc_catlist",
+        "__objc_catlist", "__objc_nlcatlist", "__objc_protolist", "__objc_forkok",
+        "__objc_data"
+    };
+    const void* ptr = nullptr;
+    uint64_t size = 0;
+    if ( findSectionByName((const MachOLoaded*)mh, sSectNames[kind], &ptr, &size) )
+        return { (void*)ptr, (size_t)size };
+    return { nullptr, 0 };
+}
+
+// Objective-C v2+ callbacks bridged onto the v1 notifiers AllImages drives.
+static _dyld_objc_notify_mapped2 sObjcMapped2 = nullptr;
+static _dyld_objc_notify_mapped3 sObjcMapped3 = nullptr;
+static _dyld_objc_notify_init2 sObjcInit2 = nullptr;
+static _dyld_objc_notify_unmapped sObjcUnmappedCB = nullptr;
+
+static void objcMappedBridge(unsigned count, const char* const paths[], const struct mach_header* const mh[])
+{
+    struct _dyld_objc_notify_mapped_info* infos = (struct _dyld_objc_notify_mapped_info*)
+        __builtin_alloca(sizeof(struct _dyld_objc_notify_mapped_info) * (count ? count : 1));
+    for (unsigned i = 0; i < count; ++i) {
+        infos[i].mh = mh[i];
+        infos[i].path = paths[i];
+        infos[i].sectionLocationMetadata = nullptr;
+        infos[i].dyldObjCRefsOptimized = 0;
+        infos[i].flags = 0;
+    }
+    if ( sObjcMapped3 != nullptr )
+        sObjcMapped3(count, infos, ^(uint32_t objcImageIndex) { (void)objcImageIndex; });
+    else if ( sObjcMapped2 != nullptr )
+        sObjcMapped2(count, infos);
+}
+
+static void objcInitBridge(const char* path, const struct mach_header* mh)
+{
+    if ( sObjcInit2 != nullptr ) {
+        struct _dyld_objc_notify_mapped_info info;
+        info.mh = mh;
+        info.path = path;
+        info.sectionLocationMetadata = nullptr;
+        info.dyldObjCRefsOptimized = 0;
+        info.flags = 0;
+        sObjcInit2(&info);
+    }
+}
+
+static void objcUnmappedBridge(const char* path, const struct mach_header* mh)
+{
+    if ( sObjcUnmappedCB != nullptr )
+        sObjcUnmappedCB(path, mh);
+}
+
+void _dyld_objc_register_callbacks(const struct _dyld_objc_callbacks* callbacks)
+{
+    if ( callbacks == nullptr )
+        return;
+    sObjcMapped2 = nullptr;
+    sObjcMapped3 = nullptr;
+    sObjcInit2 = nullptr;
+    sObjcUnmappedCB = nullptr;
+    if ( callbacks->version == 2 ) {
+        const struct _dyld_objc_callbacks_v2* v2 = (const struct _dyld_objc_callbacks_v2*)callbacks;
+        sObjcMapped2 = v2->mapped;
+        sObjcInit2 = v2->init;
+        sObjcUnmappedCB = v2->unmapped;
+    }
+    else if ( callbacks->version == 3 ) {
+        const struct _dyld_objc_callbacks_v3* v3 = (const struct _dyld_objc_callbacks_v3*)callbacks;
+        sObjcMapped3 = v3->mapped;
+        sObjcInit2 = v3->init;
+        sObjcUnmappedCB = v3->unmapped;
+    }
+    else if ( callbacks->version == 4 ) {
+        const struct _dyld_objc_callbacks_v4* v4 = (const struct _dyld_objc_callbacks_v4*)callbacks;
+        sObjcMapped3 = v4->mapped;
+        sObjcInit2 = v4->init;
+        sObjcUnmappedCB = v4->unmapped;
+    }
+    else {
+        return;
+    }
+    gAllImages.setObjCNotifiers(objcMappedBridge, objcInitBridge, objcUnmappedBridge);
+}
+
+struct PseudoCallbacksRecord {
+    uint32_t version;
+    _dyld_pseudodylib_dispose_string dispose_string;
+    _dyld_pseudodylib_initialize initialize;
+    _dyld_pseudodylib_deinitialize deinitialize;
+    _dyld_pseudodylib_lookup_symbols lookup_symbols;
+    _dyld_pseudodylib_lookup_address lookup_address;
+    _dyld_pseudodylib_find_unwind_sections find_unwind_sections;
+    _dyld_pseudodylib_loadable_at_path loadable_at_path;
+    _dyld_pseudodylib_finalize_requested_symbols finalize_requested_symbols;
+};
+
+struct PseudoRecord {
+    void* addr;
+    size_t size;
+    PseudoCallbacksRecord* callbacks;
+    void* context;
+};
+
+// Lazily allocated: libdyld may not contain C++ static initializers.
+static std::vector<PseudoCallbacksRecord*>* sPseudoCallbacksPtr = nullptr;
+static std::vector<PseudoRecord*>* sPseudosPtr = nullptr;
+static std::vector<PseudoCallbacksRecord*>& pseudoCallbacks()
+{
+    if ( sPseudoCallbacksPtr == nullptr )
+        sPseudoCallbacksPtr = new std::vector<PseudoCallbacksRecord*>();
+    return *sPseudoCallbacksPtr;
+}
+static std::vector<PseudoRecord*>& pseudos()
+{
+    if ( sPseudosPtr == nullptr )
+        sPseudosPtr = new std::vector<PseudoRecord*>();
+    return *sPseudosPtr;
+}
+
+_dyld_pseudodylib_callbacks_handle _dyld_pseudodylib_register_callbacks(const struct _dyld_pseudodylib_callbacks* callbacks)
+{
+    if ( callbacks == nullptr )
+        return nullptr;
+    PseudoCallbacksRecord* record = new PseudoCallbacksRecord();
+    memset(record, 0, sizeof(*record));
+    record->version = (uint32_t)callbacks->version;
+    if ( callbacks->version == 1 ) {
+        const struct _dyld_pseudodylib_callbacks_v1* v1 = (const struct _dyld_pseudodylib_callbacks_v1*)callbacks;
+        record->dispose_string = v1->dispose_error_message;
+        record->initialize = v1->initialize;
+        record->deinitialize = v1->deinitialize;
+        record->lookup_symbols = v1->lookup_symbols;
+        record->lookup_address = v1->lookup_address;
+        record->find_unwind_sections = v1->find_unwind_sections;
+    }
+    else if ( callbacks->version == 2 ) {
+        const struct _dyld_pseudodylib_callbacks_v2* v2 = (const struct _dyld_pseudodylib_callbacks_v2*)callbacks;
+        record->dispose_string = v2->dispose_string;
+        record->initialize = v2->initialize;
+        record->deinitialize = v2->deinitialize;
+        record->lookup_symbols = v2->lookup_symbols;
+        record->lookup_address = v2->lookup_address;
+        record->find_unwind_sections = v2->find_unwind_sections;
+        record->loadable_at_path = v2->loadable_at_path;
+    }
+    else if ( callbacks->version == 3 ) {
+        const struct _dyld_pseudodylib_callbacks_v3* v3 = (const struct _dyld_pseudodylib_callbacks_v3*)callbacks;
+        record->dispose_string = v3->dispose_string;
+        record->initialize = v3->initialize;
+        record->deinitialize = v3->deinitialize;
+        record->lookup_symbols = v3->lookup_symbols;
+        record->lookup_address = v3->lookup_address;
+        record->find_unwind_sections = v3->find_unwind_sections;
+        record->loadable_at_path = v3->loadable_at_path;
+        record->finalize_requested_symbols = v3->finalize_requested_symbols;
+    }
+    else {
+        delete record;
+        return nullptr;
+    }
+    pseudoCallbacks().push_back(record);
+    return (_dyld_pseudodylib_callbacks_handle)record;
+}
+
+void _dyld_pseudodylib_deregister_callbacks(_dyld_pseudodylib_callbacks_handle callbacks_handle)
+{
+    for (size_t i = 0; i < pseudoCallbacks().size(); ++i) {
+        if ( (void*)pseudoCallbacks()[i] == (void*)callbacks_handle ) {
+            delete pseudoCallbacks()[i];
+            pseudoCallbacks().erase(pseudoCallbacks().begin() + (long)i);
+            break;
+        }
+    }
+}
+
+static size_t machHeaderSize(const void* addr)
+{
+    return ((const struct mach_header*)addr)->magic == MH_MAGIC_64 ? sizeof(struct mach_header_64) : sizeof(struct mach_header);
+}
+
+static bool hasInstallName(const void* addr, size_t size)
+{
+    const struct mach_header* mh = (const struct mach_header*)addr;
+    if ( !((const MachOFile*)mh)->hasMachOMagic() )
+        return false;
+    const uint8_t* p = (const uint8_t*)addr + machHeaderSize(addr);
+    const uint8_t* end = (const uint8_t*)addr + size;
+    for (uint32_t i = 0; i < mh->ncmds; ++i) {
+        if ( (p + sizeof(struct load_command)) > end )
+            break;
+        const struct load_command* cmd = (const struct load_command*)p;
+        if ( cmd->cmdsize < sizeof(struct load_command) )
+            break;
+        if ( cmd->cmd == LC_ID_DYLIB )
+            return true;
+        p += cmd->cmdsize;
+    }
+    return false;
+}
+
+_dyld_pseudodylib_handle _dyld_pseudodylib_register(void* addr, size_t size, _dyld_pseudodylib_callbacks_handle callbacks_handle, void* context)
+{
+    PseudoCallbacksRecord* callbacks = nullptr;
+    for (PseudoCallbacksRecord* record : pseudoCallbacks()) {
+        if ( (void*)record == (void*)callbacks_handle )
+            callbacks = record;
+    }
+    if ( (callbacks == nullptr) || (addr == nullptr) || (size < sizeof(struct mach_header)) )
+        return nullptr;
+    if ( size < machHeaderSize(addr) )
+        return nullptr;
+    if ( !hasInstallName(addr, size) )
+        return nullptr;
+    // Registration bookkeeping only: dlopen() has no pseudo-dylib lookup path yet.
+    PseudoRecord* record = new PseudoRecord();
+    record->addr = addr;
+    record->size = size;
+    record->callbacks = callbacks;
+    record->context = context;
+    pseudos().push_back(record);
+    return (_dyld_pseudodylib_handle)record;
+}
+
+void _dyld_pseudodylib_deregister(_dyld_pseudodylib_handle pd_handle)
+{
+    for (size_t i = 0; i < pseudos().size(); ++i) {
+        if ( (void*)pseudos()[i] == (void*)pd_handle ) {
+            delete pseudos()[i];
+            pseudos().erase(pseudos().begin() + (long)i);
+            break;
+        }
+    }
+}
+
+bool _dyld_is_pseudodylib(void* handle)
+{
+    if ( (handle == nullptr) || (handle == RTLD_DEFAULT) || (handle == RTLD_NEXT) ||
+         (handle == RTLD_SELF) || (handle == RTLD_MAIN_ONLY) )
+        return false;
+    const MachOLoaded* mh;
+    bool dontContinue;
+    parseDlHandle(handle, &mh, &dontContinue);
+    for (PseudoRecord* record : pseudos()) {
+        if ( record->addr == (const void*)mh )
+            return true;
+    }
+    return false;
+}
+
+bool dyld_shared_cache_for_each_subcache4Rosetta(void* cache, void (^callback)(void* subcache))
+{
+    (void)callback;
+    if ( cache == nullptr )
+        return false;
+    EDEN_UNIMPL_LOG("libdyld", dyld_shared_cache_for_each_subcache4Rosetta);
+    return false;
+}
+
+void* dyld_shared_subcache_get_info4Rosetta(void* subcache, void* info)
+{
+    (void)subcache; (void)info;
+    EDEN_UNIMPL_LOG("libdyld", dyld_shared_subcache_get_info4Rosetta);
+    return nullptr;
+}
 
 } // namespace dyld3
 

@@ -37,6 +37,13 @@ const char** NXArgv = NULL;
 const char** environ = NULL;
 const char*  __progname = NULL;
 
+// libdyld runs on the caller's stack; no separate dyld stack range (host reads NULL).
+const void*  _dyld_stack_top = NULL;
+const void*  _dyld_stack_bottom = NULL;
+
+// Dyld never asks objc to patch classes in this loader.
+unsigned char dyld_process_has_objc_patches = 0;
+
 
 
 //

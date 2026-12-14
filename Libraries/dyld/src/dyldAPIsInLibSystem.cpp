@@ -1622,6 +1622,7 @@ void* dlsym(void* handle, const char* symbol)
 
     if(p == NULL)
         _dyld_func_lookup("__dyld_dlsym_internal", (void**)&p);
+    dyld3::_dyld_call_dlsym_notifier(symbol);
     result = p(handle, symbol, __builtin_return_address(0));
     timer.setData4(result);
     return result;
@@ -2096,3 +2097,258 @@ void _dyld_register_driverkit_main(void (*mainFunc)(void))
         _dyld_func_lookup("__dyld_register_driverkit_main", (void**)&p);
    p(mainFunc);
 }
+
+// SPIs added after this snapshot (C81).  Each one follows the gUseDyld3
+// dispatch of the older APIs: dyld3 state when it is the live loader, else
+// the classic dyld2 loader.
+extern "C" {
+
+const struct mach_header* _dyld_get_prog_image_header()
+{
+    if ( gUseDyld3 )
+        return dyld3::_dyld_get_prog_image_header();
+    return (const struct mach_header*)_NSGetMachExecuteHeader();
+}
+
+const struct mach_header* _dyld_get_dlopen_image_header(void* handle)
+{
+    if ( gUseDyld3 )
+        return dyld3::_dyld_get_dlopen_image_header(handle);
+    if ( handle == RTLD_MAIN_ONLY || handle == RTLD_SELF )
+        return (const struct mach_header*)_NSGetMachExecuteHeader();
+    // Classic dlopen handles are loader-private; no mapping to a header exists.
+    return nullptr;
+}
+
+void* dlopen_from(const char* path, int mode, void* addressInCaller)
+{
+    if ( gUseDyld3 )
+        return dyld3::dlopen_internal(path, mode, addressInCaller);
+    static void* (*p)(const char*, int, void*) = NULL;
+    if ( p == NULL )
+        _dyld_func_lookup("__dyld_dlopen_internal", (void**)&p);
+    return p(path, mode, addressInCaller);
+}
+
+void* dlopen_audited(const char* path, int mode)
+{
+    void* result = dlopen_from(path, mode, __builtin_return_address(0));
+    __asm__ volatile("");
+    return result;
+}
+
+uint64_t dyld_get_program_sdk_version_token()
+{
+    if ( gUseDyld3 )
+        return dyld3::dyld_get_program_sdk_version_token();
+    return ((uint64_t)dyld_get_program_sdk_version() << 32) | dyld_get_active_platform();
+}
+
+uint64_t dyld_get_program_minos_version_token()
+{
+    if ( gUseDyld3 )
+        return dyld3::dyld_get_program_minos_version_token();
+    return ((uint64_t)dyld_get_program_min_os_version() << 32) | dyld_get_active_platform();
+}
+
+dyld_platform_t dyld_version_token_get_platform(uint64_t token)
+{
+    return dyld3::dyld_version_token_get_platform(token);
+}
+
+bool dyld_version_token_at_least(uint64_t token, dyld_build_version_t version)
+{
+    return dyld3::dyld_version_token_at_least(token, version);
+}
+
+uint32_t _dyld_launch_mode()
+{
+    return dyld3::_dyld_launch_mode();
+}
+
+bool _dyld_has_fix_for_radar(const char* rdar)
+{
+    return dyld3::_dyld_has_fix_for_radar(rdar);
+}
+
+uint32_t _dyld_swift_optimizations_version()
+{
+    return dyld3::_dyld_swift_optimizations_version();
+}
+
+void _dyld_stack_range(const void** stack_bottom, const void** stack_top)
+{
+    dyld3::_dyld_stack_range(stack_bottom, stack_top);
+}
+
+void _dyld_for_each_prewarming_range(void (*callback)(const void* base, size_t size))
+{
+    dyld3::_dyld_for_each_prewarming_range(callback);
+}
+
+void _dyld_call_with_writable_tpro_memory(void (*func)(void*), void* ctx)
+{
+    dyld3::_dyld_call_with_writable_tpro_memory(func, ctx);
+}
+
+const char* _dyld_shared_cache_real_path(const char* path)
+{
+    return dyld3::_dyld_shared_cache_real_path(path);
+}
+
+void _dyld_dlopen_atfork_prepare()
+{
+    dyld3::_dyld_dlopen_atfork_prepare();
+}
+
+void _dyld_dlopen_atfork_parent()
+{
+    dyld3::_dyld_dlopen_atfork_parent();
+}
+
+void _dyld_dlopen_atfork_child()
+{
+    dyld3::_dyld_dlopen_atfork_child();
+}
+
+bool _dyld_dlsym_blocked()
+{
+    return dyld3::_dyld_dlsym_blocked();
+}
+
+void _dyld_register_dlsym_notifier(void (*callback)(const char* symbolName))
+{
+    dyld3::_dyld_register_dlsym_notifier(callback);
+}
+
+bool _dyld_is_objc_constant(DyldObjCConstantKind kind, const void* addr)
+{
+    return dyld3::_dyld_is_objc_constant(kind, addr);
+}
+
+uint32_t _dyld_objc_class_count()
+{
+    return dyld3::_dyld_objc_class_count();
+}
+
+bool _dyld_objc_uses_large_shared_cache()
+{
+    return dyld3::_dyld_objc_uses_large_shared_cache();
+}
+
+void _dyld_visit_objc_classes(void (^callback)(const void* classPtr))
+{
+    dyld3::_dyld_visit_objc_classes(callback);
+}
+
+bool _dyld_is_preoptimized_objc_image_loaded(uint16_t imageID)
+{
+    return dyld3::_dyld_is_preoptimized_objc_image_loaded(imageID);
+}
+
+void* _dyld_for_objc_header_opt_rw()
+{
+    return dyld3::_dyld_for_objc_header_opt_rw();
+}
+
+const void* _dyld_for_objc_header_opt_ro()
+{
+    return dyld3::_dyld_for_objc_header_opt_ro();
+}
+
+const void* _dyld_get_swift_prespecialized_data()
+{
+    return dyld3::_dyld_get_swift_prespecialized_data();
+}
+
+bool _dyld_has_preoptimized_swift_protocol_conformances(const struct mach_header* mh)
+{
+    return dyld3::_dyld_has_preoptimized_swift_protocol_conformances(mh);
+}
+
+struct _dyld_protocol_conformance_result _dyld_find_protocol_conformance(const void* protocolDescriptor,
+                                                                         const void* metadataType,
+                                                                         const void* typeDescriptor)
+{
+    return dyld3::_dyld_find_protocol_conformance(protocolDescriptor, metadataType, typeDescriptor);
+}
+
+struct _dyld_protocol_conformance_result _dyld_find_foreign_type_protocol_conformance(const void* protocol,
+                                                                                      const char* foreignTypeIdentityStart,
+                                                                                      size_t foreignTypeIdentityLength)
+{
+    return dyld3::_dyld_find_foreign_type_protocol_conformance(protocol, foreignTypeIdentityStart, foreignTypeIdentityLength);
+}
+
+struct _dyld_protocol_conformance_result _dyld_find_protocol_conformance_on_disk(const void* protocolDescriptor,
+                                                                                 const void* metadataType,
+                                                                                 const void* typeDescriptor,
+                                                                                 uint32_t flags)
+{
+    return dyld3::_dyld_find_protocol_conformance_on_disk(protocolDescriptor, metadataType, typeDescriptor, flags);
+}
+
+struct _dyld_protocol_conformance_result _dyld_find_foreign_type_protocol_conformance_on_disk(const void* protocol,
+                                                                                              const char* foreignTypeIdentityStart,
+                                                                                              size_t foreignTypeIdentityLength,
+                                                                                              uint32_t flags)
+{
+    return dyld3::_dyld_find_foreign_type_protocol_conformance_on_disk(protocol, foreignTypeIdentityStart, foreignTypeIdentityLength, flags);
+}
+
+const void* _dyld_find_pointer_hash_table_entry(const void* table,
+                                                const void* key1,
+                                                size_t restKeysCount,
+                                                const void** restKeys)
+{
+    return dyld3::_dyld_find_pointer_hash_table_entry(table, key1, restKeysCount, restKeys);
+}
+
+struct _dyld_section_info_result _dyld_lookup_section_info(const struct mach_header* mh,
+                                                           _dyld_section_location_info_t locationHandle,
+                                                           _dyld_section_location_kind kind)
+{
+    return dyld3::_dyld_lookup_section_info(mh, locationHandle, kind);
+}
+
+void _dyld_objc_register_callbacks(const struct _dyld_objc_callbacks* callbacks)
+{
+    dyld3::_dyld_objc_register_callbacks(callbacks);
+}
+
+bool _dyld_is_pseudodylib(void* handle)
+{
+    return dyld3::_dyld_is_pseudodylib(handle);
+}
+
+_dyld_pseudodylib_callbacks_handle _dyld_pseudodylib_register_callbacks(const struct _dyld_pseudodylib_callbacks* callbacks)
+{
+    return dyld3::_dyld_pseudodylib_register_callbacks(callbacks);
+}
+
+void _dyld_pseudodylib_deregister_callbacks(_dyld_pseudodylib_callbacks_handle callbacks_handle)
+{
+    dyld3::_dyld_pseudodylib_deregister_callbacks(callbacks_handle);
+}
+
+_dyld_pseudodylib_handle _dyld_pseudodylib_register(void* addr, size_t size, _dyld_pseudodylib_callbacks_handle callbacks_handle, void* context)
+{
+    return dyld3::_dyld_pseudodylib_register(addr, size, callbacks_handle, context);
+}
+
+void _dyld_pseudodylib_deregister(_dyld_pseudodylib_handle pd_handle)
+{
+    dyld3::_dyld_pseudodylib_deregister(pd_handle);
+}
+
+bool dyld_shared_cache_for_each_subcache4Rosetta(void* cache, void (^callback)(void* subcache))
+{
+    return dyld3::dyld_shared_cache_for_each_subcache4Rosetta(cache, callback);
+}
+
+void* dyld_shared_subcache_get_info4Rosetta(void* subcache, void* info)
+{
+    return dyld3::dyld_shared_subcache_get_info4Rosetta(subcache, info);
+}
+
+} // extern "C"
