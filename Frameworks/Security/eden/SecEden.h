@@ -4,6 +4,12 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+#ifndef EDEN_DER_TYPES
+#define EDEN_DER_TYPES
+typedef struct { uint8_t *data; size_t length; } DERItem;
+typedef struct { DERItem oid; DERItem params; } DERAlgorithmId;
+#endif
+
 /* Minimal CSSM compatibility types (macOS declares these in cssmtype.h). */
 #ifndef EDEN_CSSM_TYPES
 #define EDEN_CSSM_TYPES
@@ -19,6 +25,7 @@ typedef struct cssm_x509_algorithm_identifier CSSM_X509_ALGORITHM_IDENTIFIER;
 typedef struct cssm_tp_apple_evidence_info CSSM_TP_APPLE_EVIDENCE_INFO;
 typedef struct cssm_tp_verify_context_result *CSSM_TP_VERIFY_CONTEXT_RESULT_PTR;
 typedef struct OpaquePolicySearchRef *SecPolicySearchRef;
+typedef int32_t CSSM_ACL_AUTHORIZATION_TAG;
 enum {
     CSSM_CERT_X_509v3 = 0x03,
     CSSM_CERT_ENCODING_DER = 0x03,
@@ -113,6 +120,8 @@ struct __SecCertificate {
     CFDataRef sha1Digest;
     CFDataRef normIssuer;
     CFDataRef normSubject;
+    DERItem extValue;
+    DERItem sanValue;
 };
 
 struct __SecPolicy {
@@ -126,6 +135,9 @@ struct __SecPolicy {
     uint8_t oidDer[16];
     uint32_t oidDerLen;
     bool client;
+    CFStringRef oid;
+    CFStringRef name;
+    CFMutableDictionaryRef options;
 };
 
 struct __SecTrust {
@@ -154,6 +166,8 @@ struct __SecTrust {
     CFTypeRef keychains;
     bool keychainsAllowed;
     bool keychainsAllowedSet;
+    CFStringRef pinningPolicyName;
+    CFArrayRef trustedLogs;
 };
 
 typedef uint32_t SecTrustOptionFlags;
@@ -181,6 +195,7 @@ struct __SecACL {
     CFArrayRef apps;
     SecKeychainPromptSelector sel;
     SecAccessRef access;
+    CFArrayRef auths;
 };
 
 struct __SecAccess {
@@ -188,6 +203,9 @@ struct __SecAccess {
     uint32_t magic;
     CFStringRef descriptor;
     CFMutableArrayRef acls;
+    uint32_t ownerUid;
+    uint32_t ownerGid;
+    uint32_t ownerType;
 };
 
 struct __SecTrustedApplication {

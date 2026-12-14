@@ -119,6 +119,17 @@ struct SSLContext {
     bool certSeen;
     bool emsNegotiated;
     bool authBreakDone;
+    Boolean allowAnyRoot;
+    Boolean rsaBlinding;
+    int clientAuth;
+    bool sessionTickets;
+    CFDataRef ocspResponse;
+    CFArrayRef certAuthorities;
+    CFMutableArrayRef distinguishedNames;
+    uint8_t *dhParams;
+    size_t dhParamsLen;
+    size_t dtlsMtu;
+    OSStatus lastError;
 };
 
 static CFTypeID sslTypeID = 0;
@@ -138,6 +149,10 @@ static void ssl_finalize(CFTypeRef cf) {
     if (c->peerCertsArr) CFRelease(c->peerCertsArr);
     free(c->skeParams);
     free(c->skeSig);
+    if (c->ocspResponse) CFRelease(c->ocspResponse);
+    if (c->certAuthorities) CFRelease(c->certAuthorities);
+    if (c->distinguishedNames) CFRelease(c->distinguishedNames);
+    free(c->dhParams);
 }
 
 static void register_ssl(void) {
@@ -153,6 +168,22 @@ static bool is_ssl_ctx(SSLContextRef c) {
     if (!c) return false;
     if (c->magic == SSL_MAGIC) return true;
     return CFGetTypeID(c) == SSLContextGetTypeID();
+}
+
+static bool is_dtls_ctx(struct SSLContext *c) { return c->connType == kSSLDatagramType; }
+
+/* Map the legacy SSLProtocol enum onto the version numbers the host stores
+   (SecureTransport's internal tls_protocol_version values). */
+static int ssl_protocol_to_version(int protocol) {
+    switch (protocol) {
+    case kSSLProtocol2: return 1;
+    case kSSLProtocol3: return 2;
+    case kTLSProtocol1: return 4;
+    case kTLSProtocol11: return 7;
+    case kTLSProtocol12: return 8;
+    case 9: return 9;
+    default: return 0;
+    }
 }
 
 static int ct_memcmp(const uint8_t *a, const uint8_t *b, size_t n) {
@@ -992,9 +1023,11 @@ SSLContextRef SSLCreateContext(CFAllocatorRef allocator, SSLProtocolSide protoco
     c->magic = SSL_MAGIC;
     c->side = (int)protocolSide;
     c->connType = (int)connectionType;
-    c->protoMin = kSSLProtocolUnknown;
-    c->protoMax = kSSLProtocolUnknown;
+    c->protoMin = kTLSProtocol1;
+    c->protoMax = kTLSProtocol12;
     c->certVerify = true;
+    c->rsaBlinding = true;
+    c->dtlsMtu = 1400;
     return c;
 }
 
@@ -1072,29 +1105,62 @@ OSStatus SSLGetSessionOption(SSLContextRef context, SSLSessionOption option, Boo
 }
 
 OSStatus SSLSetPeerID(SSLContextRef context, const void *peerID, size_t peerIDLen) {
-    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    if (!is_ssl_ctx(context) || !peerID || peerIDLen == 0) return ERR_PARAM2;
+    if (context->hsState != 0) return -909;
     free(context->peerID);
     context->peerID = NULL;
     context->peerIDLen = 0;
-    if (peerID && peerIDLen) {
-        context->peerID = malloc(peerIDLen);
-        if (!context->peerID) return ERR_PARAM2;
-        memcpy(context->peerID, peerID, peerIDLen);
-        context->peerIDLen = peerIDLen;
-    }
+    context->peerID = malloc(peerIDLen);
+    if (!context->peerID) return -108;
+    memcpy(context->peerID, peerID, peerIDLen);
+    context->peerIDLen = peerIDLen;
     sec_unimpl_once("SSLSetPeerID session resumption");
+    return 0;
+}
+
+OSStatus SSLGetPeerID(SSLContextRef context, const void **peerID, size_t *peerIDLen) {
+    if (!is_ssl_ctx(context) || !peerID || !peerIDLen) return ERR_PARAM2;
+    *peerID = context->peerID;
+    *peerIDLen = context->peerIDLen;
+    return 0;
+}
+
+OSStatus SSLGetSessionState(SSLContextRef context, SSLSessionState *state) {
+    if (!is_ssl_ctx(context) || !state) return ERR_PARAM2;
+    switch (context->hsState) {
+    case 0: *state = kSSLIdle; break;
+    case 1: *state = kSSLHandshake; break;
+    case 2: *state = kSSLConnected; break;
+    default: *state = context->closed ? kSSLClosed : kSSLAborted; break;
+    }
     return 0;
 }
 
 OSStatus SSLSetProtocolVersionMin(SSLContextRef context, SSLProtocol minVersion) {
     if (!is_ssl_ctx(context)) return ERR_PARAM2;
-    context->protoMin = (int)minVersion;
+    int v = ssl_protocol_to_version((int)minVersion);
+    if (is_dtls_ctx(context)) {
+        if (v < 9 || v > 9) return errSSLIllegalParam;
+        if (v < context->protoMax) context->protoMax = v;
+    } else {
+        if (v < kSSLProtocol3 || v > kTLSProtocol12) return errSSLIllegalParam;
+        if (v > context->protoMax) context->protoMax = v;
+    }
+    context->protoMin = v;
     return 0;
 }
 
 OSStatus SSLSetProtocolVersionMax(SSLContextRef context, SSLProtocol maxVersion) {
     if (!is_ssl_ctx(context)) return ERR_PARAM2;
-    context->protoMax = (int)maxVersion;
+    int v = ssl_protocol_to_version((int)maxVersion);
+    if (is_dtls_ctx(context)) {
+        if (v < 9 || v > 9) return errSSLIllegalParam;
+        if (v > context->protoMin) context->protoMin = v;
+    } else {
+        if (v < kSSLProtocol3 || v > kTLSProtocol12) return errSSLIllegalParam;
+        if (v < context->protoMin) context->protoMin = v;
+    }
+    context->protoMax = v;
     return 0;
 }
 
@@ -1110,11 +1176,99 @@ OSStatus SSLGetProtocolVersionMax(SSLContextRef context, SSLProtocol *maxVersion
     return 0;
 }
 
+/* OSS sslContext.c: SSLSetProtocolVersion is a legacy shorthand: min is always
+   the lowest stream version, max selects the ceiling. */
 OSStatus SSLSetProtocolVersion(SSLContextRef context, SSLProtocol version) {
     if (!is_ssl_ctx(context)) return ERR_PARAM2;
-    context->protoMin = (int)version;
-    context->protoMax = (int)version;
+    if (context->hsState != 0 || is_dtls_ctx(context)) return -909;
+    int max;
+    switch ((int)version) {
+    case kSSLProtocol3: max = kSSLProtocol3; break;
+    case kSSLProtocol3Only: context->protoMin = kSSLProtocol3; context->protoMax = kSSLProtocol3; return 0;
+    case kTLSProtocol1: max = kTLSProtocol1; break;
+    case kTLSProtocol1Only: context->protoMin = kTLSProtocol1; context->protoMax = kTLSProtocol1; return 0;
+    case kTLSProtocol11: max = kTLSProtocol11; break;
+    case kTLSProtocol12:
+    case kSSLProtocolAll:
+    case kSSLProtocolUnknown: max = kTLSProtocol12; break;
+    default: return ERR_PARAM2;
+    }
+    context->protoMin = kSSLProtocol3;
+    context->protoMax = max;
     return 0;
+}
+
+/* OSS sslContext.c: the legacy getter only reports the combinations the
+   original SSLProtocol enum can express; anything else is errSecParam. */
+OSStatus SSLGetProtocolVersion(SSLContextRef context, SSLProtocol *protocol) {
+    if (!is_ssl_ctx(context) || !protocol) return ERR_PARAM2;
+    if (context->protoMax == kTLSProtocol12) {
+        if (context->protoMin == kSSLProtocol3) { *protocol = kSSLProtocolAll; return 0; }
+    } else if (context->protoMax == kTLSProtocol11) {
+        if (context->protoMin == kSSLProtocol3) { *protocol = kTLSProtocol11; return 0; }
+    } else if (context->protoMax == kTLSProtocol1) {
+        if (context->protoMin == kSSLProtocol3) { *protocol = kTLSProtocol1; return 0; }
+        else if (context->protoMin == kTLSProtocol1) *protocol = kTLSProtocol1Only;
+    } else if (context->protoMax == kSSLProtocol3) {
+        if (context->protoMin == kSSLProtocol3) { *protocol = kSSLProtocol3; return 0; }
+    }
+    return ERR_PARAM2;
+}
+
+OSStatus SSLSetProtocolVersionEnabled(SSLContextRef context, SSLProtocol protocol, Boolean enable) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    if (context->hsState != 0 || is_dtls_ctx(context)) return -909;
+    if ((int)protocol == kSSLProtocolAll) {
+        context->protoMin = enable ? kSSLProtocol3 : kSSLProtocolUnknown;
+        context->protoMax = enable ? kTLSProtocol12 : kSSLProtocolUnknown;
+        return 0;
+    }
+    int v = ssl_protocol_to_version((int)protocol);
+    if (enable) {
+        if (v < kSSLProtocol3 || v > kTLSProtocol12) return ERR_PARAM2;
+        if (v > context->protoMax) {
+            context->protoMax = v;
+            if (context->protoMin == kSSLProtocolUnknown) context->protoMin = v;
+        }
+        if (v < context->protoMin) context->protoMin = v;
+    } else {
+        if (v < kSSLProtocol2 || v > kTLSProtocol12) return ERR_PARAM2;
+        int next;
+        switch (v) {
+        case kSSLProtocol2: next = kSSLProtocol3; break;
+        case kSSLProtocol3: next = kTLSProtocol1; break;
+        case kTLSProtocol1: next = kTLSProtocol11; break;
+        case kTLSProtocol11: next = kTLSProtocol12; break;
+        default: next = kSSLProtocolUnknown; break;
+        }
+        if (context->protoMin < next) context->protoMin = next;
+        if (context->protoMin > context->protoMax) {
+            context->protoMin = kSSLProtocolUnknown;
+            context->protoMax = kSSLProtocolUnknown;
+        }
+    }
+    return 0;
+}
+
+OSStatus SSLGetProtocolVersionEnabled(SSLContextRef context, SSLProtocol protocol, Boolean *enable) {
+    if (!is_ssl_ctx(context) || !enable) return ERR_PARAM2;
+    if (is_dtls_ctx(context)) return -909;
+    switch ((int)protocol) {
+    case kSSLProtocol2:
+    case kSSLProtocol3:
+    case kTLSProtocol1:
+    case kTLSProtocol11:
+    case kTLSProtocol12: {
+        int v = ssl_protocol_to_version((int)protocol);
+        *enable = (context->protoMin <= v && context->protoMax >= v);
+        return 0;
+    }
+    case kSSLProtocolAll:
+        *enable = (context->protoMin <= kSSLProtocol3 && context->protoMax >= kTLSProtocol12);
+        return 0;
+    default:
+        return ERR_PARAM2;
+    }
 }
 
 OSStatus SSLSetEnableCertVerify(SSLContextRef context, Boolean verify) {
@@ -1273,6 +1427,7 @@ OSStatus SSLGetEnabledCiphers(SSLContextRef context, SSLCipherSuite *ciphers, si
 
 OSStatus SSLGetNegotiatedCipher(SSLContextRef context, SSLCipherSuite *cipherSuite) {
     if (!is_ssl_ctx(context) || !cipherSuite) return ERR_PARAM2;
+    if (context->hsState != 2) return -909;
     *cipherSuite = (SSLCipherSuite)context->suite;
     return 0;
 }
@@ -1353,5 +1508,235 @@ OSStatus SSLNewContext(Boolean isServer, SSLContextRef *context) {
 OSStatus SSLCopyDistinguishedNames(SSLContextRef context, CFArrayRef *names) {
     if (!is_ssl_ctx(context) || !names) return ERR_PARAM2;
     *names = NULL;
+    return 0;
+}
+
+/* Session configuration names are CFStrings whose contents equal their
+   constant names (measured on the host). */
+const CFStringRef kSSLSessionConfig_standard = CFSTR("standard");
+const CFStringRef kSSLSessionConfig_default = CFSTR("default");
+
+OSStatus SSLGetAllowsExpiredCerts(SSLContextRef context, Boolean *allowsExpired) {
+    (void)context; (void)allowsExpired;
+    return -4;
+}
+
+OSStatus SSLSetAllowsExpiredCerts(SSLContextRef context, Boolean allowsExpired) {
+    (void)context; (void)allowsExpired;
+    return 0;
+}
+
+OSStatus SSLGetAllowsExpiredRoots(SSLContextRef context, Boolean *allowsExpired) {
+    (void)context; (void)allowsExpired;
+    return -4;
+}
+
+OSStatus SSLSetAllowsExpiredRoots(SSLContextRef context, Boolean allowsExpired) {
+    (void)context; (void)allowsExpired;
+    return 0;
+}
+
+OSStatus SSLGetAllowsAnyRoot(SSLContextRef context, Boolean *anyRoot) {
+    if (!is_ssl_ctx(context) || !anyRoot) return ERR_PARAM2;
+    *anyRoot = context->allowAnyRoot;
+    return 0;
+}
+
+OSStatus SSLSetAllowsAnyRoot(SSLContextRef context, Boolean anyRoot) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    context->allowAnyRoot = anyRoot;
+    return 0;
+}
+
+OSStatus SSLGetClientCertificateState(SSLContextRef context, SSLClientCertificateState *clientState) {
+    if (!is_ssl_ctx(context) || !clientState) return ERR_PARAM2;
+    if (context->side == kSSLClientSide) {
+        if (!context->certRequested) *clientState = kSSLClientCertNone;
+        else *clientState = context->clientCerts ? kSSLClientCertSent : kSSLClientCertRequested;
+    } else {
+        *clientState = kSSLClientCertNone;
+    }
+    return 0;
+}
+
+OSStatus SSLSetClientSideAuthenticate(SSLContextRef context, SSLAuthenticate auth) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    if (context->hsState != 0) return -909;
+    context->clientAuth = (int)auth;
+    return 0;
+}
+
+OSStatus SSLAddDistinguishedName(SSLContextRef context, const void *derDN, size_t derDNLen) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    if (context->hsState != 0) return -909;
+    if (!derDN && derDNLen) return ERR_PARAM2;
+    if (!context->distinguishedNames)
+        context->distinguishedNames = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!context->distinguishedNames) return -108;
+    CFDataRef dn = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)derDN, (CFIndex)derDNLen);
+    if (!dn) return -108;
+    CFArrayAppendValue(context->distinguishedNames, dn);
+    CFRelease(dn);
+    return 0;
+}
+
+OSStatus SSLSetCertificateAuthorities(SSLContextRef context, CFTypeRef certificateOrArray, Boolean replaceExisting) {
+    if (!is_ssl_ctx(context) || context->hsState != 0 || context->side != kSSLServerSide) return ERR_PARAM2;
+    if (!certificateOrArray) return ERR_PARAM2;
+    if (replaceExisting && context->certAuthorities) {
+        CFRelease(context->certAuthorities);
+        context->certAuthorities = NULL;
+    }
+    CFTypeID t = CFGetTypeID(certificateOrArray);
+    CFArrayRef src = NULL;
+    CFArrayRef one = NULL;
+    if (t == SecCertificateGetTypeID()) {
+        const void *v = certificateOrArray;
+        one = CFArrayCreate(kCFAllocatorDefault, &v, 1, &kCFTypeArrayCallBacks);
+        src = one;
+    } else if (t == CFArrayGetTypeID()) {
+        src = (CFArrayRef)certificateOrArray;
+    } else {
+        return ERR_PARAM2;
+    }
+    if (!src) return -108;
+    CFIndex n = CFArrayGetCount(src);
+    for (CFIndex i = 0; i < n; i++) {
+        SecCertificateRef cert = (SecCertificateRef)CFArrayGetValueAtIndex(src, i);
+        if (!cert || CFGetTypeID(cert) != SecCertificateGetTypeID()) {
+            if (one) CFRelease(one);
+            return ERR_PARAM2;
+        }
+    }
+    if (!context->certAuthorities)
+        context->certAuthorities = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!context->certAuthorities) { if (one) CFRelease(one); return -108; }
+    for (CFIndex i = 0; i < n; i++) {
+        SecCertificateRef cert = (SecCertificateRef)CFArrayGetValueAtIndex(src, i);
+        CFArrayAppendValue((CFMutableArrayRef)context->certAuthorities, cert);
+        CFDataRef subject = SecCertificateCopySubjectSequence(cert);
+        if (subject) {
+            SSLAddDistinguishedName(context, CFDataGetBytePtr(subject), (size_t)CFDataGetLength(subject));
+            CFRelease(subject);
+        }
+    }
+    if (one) CFRelease(one);
+    return 0;
+}
+
+OSStatus SSLCopyCertificateAuthorities(SSLContextRef context, CFArrayRef *certificates) {
+    if (!is_ssl_ctx(context) || !certificates) return ERR_PARAM2;
+    if (!context->certAuthorities) { *certificates = NULL; return 0; }
+    *certificates = (CFArrayRef)CFRetain(context->certAuthorities);
+    return 0;
+}
+
+OSStatus SSLGetDiffieHellmanParams(SSLContextRef context, const void **dhParams, size_t *dhParamsLen) {
+    if (!is_ssl_ctx(context) || !dhParams || !dhParamsLen) return ERR_PARAM2;
+    *dhParams = context->dhParams;
+    *dhParamsLen = context->dhParamsLen;
+    return 0;
+}
+
+OSStatus SSLSetDiffieHellmanParams(SSLContextRef context, const void *dhParams, size_t dhParamsLen) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    if (context->hsState != 0) return -909;
+    if (!dhParams || dhParamsLen == 0) return ERR_PARAM2;
+    uint8_t *copy = malloc(dhParamsLen);
+    if (!copy) return -108;
+    memcpy(copy, dhParams, dhParamsLen);
+    free(context->dhParams);
+    context->dhParams = copy;
+    context->dhParamsLen = dhParamsLen;
+    /* The host stores the blob and then rejects anything that is not a DER
+       SEQUENCE (measured: 2-byte non-DER blob returns paramErr). */
+    return copy[0] == 0x30 ? 0 : ERR_PARAM2;
+}
+
+OSStatus SSLGetRsaBlinding(SSLContextRef context, Boolean *blinding) {
+    if (!is_ssl_ctx(context) || !blinding) return ERR_PARAM2;
+    *blinding = context->rsaBlinding;
+    return 0;
+}
+
+OSStatus SSLSetRsaBlinding(SSLContextRef context, Boolean blinding) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    context->rsaBlinding = blinding;
+    return 0;
+}
+
+OSStatus SSLReHandshake(SSLContextRef context) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    if (context->closed) return context->peerClosed ? errSSLClosedGraceful : errSSLClosedAbort;
+    if (context->hsState == 1) return -909;
+    if (context->side == kSSLServerSide) {
+        sec_unimpl_once("SSLReHandshake server renegotiation");
+        return errSSLIllegalParam;
+    }
+    sec_unimpl_once("SSLReHandshake renegotiation");
+    return 0;
+}
+
+OSStatus SSLSetError(SSLContextRef context, OSStatus status) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    context->lastError = status;
+    sec_unimpl_once("SSLSetError alert mapping");
+    return 0;
+}
+
+OSStatus SSLSetOCSPResponse(SSLContextRef context, CFDataRef response) {
+    if (!is_ssl_ctx(context) || !response) return ERR_PARAM2;
+    if (context->ocspResponse) CFRelease(context->ocspResponse);
+    context->ocspResponse = (CFDataRef)CFRetain(response);
+    return 0;
+}
+
+OSStatus SSLSetSessionTicketsEnabled(SSLContextRef context, Boolean enabled) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    context->sessionTickets = enabled != false;
+    sec_unimpl_once("SSLSetSessionTicketsEnabled ticket resumption");
+    return 0;
+}
+
+OSStatus SSLSetSessionConfig(SSLContextRef context, CFStringRef config) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    if (!config) return ERR_PARAM2;
+    char name[64] = {0};
+    if (!CFStringGetCString(config, name, sizeof(name), kCFStringEncodingUTF8)) return ERR_PARAM2;
+    if (!strcmp(name, "standard") || !strcmp(name, "default") ||
+        !strcmp(name, "legacy") || !strcmp(name, "legacy_DHE") ||
+        !strcmp(name, "anonymous") || !strncmp(name, "ATS", 3) ||
+        strstr(name, "fallback")) {
+        if (strcmp(name, "standard") && strcmp(name, "default"))
+            sec_unimpl_once("SSLSetSessionConfig cipher differentiation");
+        return 0;
+    }
+    return ERR_PARAM2;
+}
+
+OSStatus SSLSetMaxDatagramRecordSize(SSLContextRef context, size_t maxSize) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    if (!is_dtls_ctx(context)) return ERR_PARAM2;
+    (void)maxSize;
+    sec_unimpl_once("SSLSetMaxDatagramRecordSize DTLS record sizing");
+    return 0;
+}
+
+OSStatus SSLGetMaxDatagramRecordSize(SSLContextRef context, size_t *maxSize) {
+    if (!is_ssl_ctx(context) || !maxSize) return ERR_PARAM2;
+    if (!is_dtls_ctx(context)) return ERR_PARAM2;
+    *maxSize = context->dtlsMtu;
+    return 0;
+}
+
+OSStatus SSLGetDatagramWriteSize(SSLContextRef context, size_t *bufSize) {
+    if (!is_ssl_ctx(context) || !bufSize) return ERR_PARAM2;
+    if (!is_dtls_ctx(context)) return ERR_PARAM2;
+    size_t m = context->dtlsMtu - 13;
+    m &= ~(size_t)15;
+    m -= 16;
+    m -= 1;
+    m -= 32;
+    *bufSize = m;
     return 0;
 }

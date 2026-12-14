@@ -36,6 +36,7 @@ typedef struct cssm_x509_name CSSM_X509_NAME;
 typedef struct cssm_x509_algorithm_identifier CSSM_X509_ALGORITHM_IDENTIFIER;
 typedef struct cssm_tp_apple_evidence_info CSSM_TP_APPLE_EVIDENCE_INFO;
 typedef struct cssm_tp_verify_context_result *CSSM_TP_VERIFY_CONTEXT_RESULT_PTR;
+typedef int32_t CSSM_ACL_AUTHORIZATION_TAG;
 typedef struct OpaquePolicySearchRef *SecPolicySearchRef;
 enum {
     CSSM_CERT_X_509v3 = 0x03,
@@ -49,6 +50,31 @@ typedef struct __SecPolicy *SecPolicyRef;
 typedef struct __SecTrust *SecTrustRef;
 typedef struct __SecKey *SecKeyRef;
 typedef const struct AuthorizationOpaqueRef *AuthorizationRef;
+typedef const char *AuthorizationString;
+typedef struct AuthorizationItem { AuthorizationString name; size_t valueLength; void *value; uint32_t flags; } AuthorizationItem;
+typedef struct AuthorizationItemSet { uint32_t count; AuthorizationItem *items; } AuthorizationItemSet;
+typedef AuthorizationItemSet AuthorizationRights;
+typedef AuthorizationItemSet AuthorizationEnvironment;
+typedef uint32_t AuthorizationFlags;
+enum { kAuthorizationFlagDefaults = 0, kAuthorizationFlagInteractionAllowed = 1, kAuthorizationFlagExtendRights = 2, kAuthorizationFlagPartialRights = 4, kAuthorizationFlagDestroyRights = 8, kAuthorizationFlagPreAuthorize = 16, kAuthorizationFlagCanNotPreAuthorize = 1 };
+enum { kAuthorizationExternalFormLength = 32 };
+typedef struct AuthorizationExternalForm { char bytes[32]; } AuthorizationExternalForm;
+OSStatus AuthorizationCreate(const AuthorizationRights *rights, const AuthorizationEnvironment *environment, AuthorizationFlags flags, AuthorizationRef *authorization);
+OSStatus AuthorizationFree(AuthorizationRef authorization, AuthorizationFlags flags);
+OSStatus AuthorizationCopyRights(AuthorizationRef authorization, const AuthorizationRights *rights, const AuthorizationEnvironment *environment, AuthorizationFlags flags, AuthorizationRights **authorizedRights);
+OSStatus AuthorizationCopyInfo(AuthorizationRef authorization, AuthorizationString tag, AuthorizationItemSet **info);
+OSStatus AuthorizationRightGet(const char *rightName, CFDictionaryRef *rightDefinition);
+OSStatus AuthorizationRightSet(AuthorizationRef authorization, const char *rightName, CFTypeRef rightDefinition, CFStringRef description, CFBundleRef bundle, CFStringRef tableName);
+OSStatus AuthorizationRightRemove(AuthorizationRef authorization, const char *rightName);
+OSStatus AuthorizationMakeExternalForm(AuthorizationRef authorization, AuthorizationExternalForm *extForm);
+OSStatus AuthorizationCreateFromExternalForm(const AuthorizationExternalForm *extForm, AuthorizationRef *authorization);
+OSStatus AuthorizationFreeItemSet(AuthorizationItemSet *set);
+OSStatus AuthorizationCopyPrivilegedReference(AuthorizationRef *authorization, AuthorizationFlags flags);
+OSStatus AuthorizationExecuteWithPrivileges(AuthorizationRef authorization, const char *pathToTool, AuthorizationFlags options, char *const *arguments, FILE **communicationsPipe);
+#ifdef __BLOCKS__
+typedef void (^AuthorizationAsyncCallback)(OSStatus err, AuthorizationRights *blockAuthorizedRights);
+void AuthorizationCopyRightsAsync(AuthorizationRef authorization, const AuthorizationRights *rights, const AuthorizationEnvironment *environment, AuthorizationFlags flags, AuthorizationAsyncCallback callbackBlock);
+#endif
 
 CFTypeID SecCertificateGetTypeID(void);
 SecCertificateRef SecCertificateCreateWithData(CFAllocatorRef allocator, CFDataRef data);
@@ -64,6 +90,72 @@ CFDateRef SecCertificateCopyNotValidBeforeDate(SecCertificateRef certificate);
 CFDateRef SecCertificateCopyNotValidAfterDate(SecCertificateRef certificate);
 OSStatus SecCertificateCopyEmailAddresses(SecCertificateRef certificate, CFArrayRef *emailAddresses);
 
+#ifndef EDEN_DER_TYPES
+#define EDEN_DER_TYPES
+typedef struct { uint8_t *data; size_t length; } DERItem;
+typedef struct { DERItem oid; DERItem params; } DERAlgorithmId;
+#endif
+
+typedef CF_OPTIONS(uint32_t, SecKeyUsage) {
+    kSecKeyUsageUnspecified      = 0u,
+    kSecKeyUsageDigitalSignature = 1u << 0,
+    kSecKeyUsageNonRepudiation   = 1u << 1,
+    kSecKeyUsageContentCommitment= 1u << 1,
+    kSecKeyUsageKeyEncipherment  = 1u << 2,
+    kSecKeyUsageDataEncipherment = 1u << 3,
+    kSecKeyUsageKeyAgreement     = 1u << 4,
+    kSecKeyUsageKeyCertSign      = 1u << 5,
+    kSecKeyUsageCRLSign          = 1u << 6,
+    kSecKeyUsageEncipherOnly     = 1u << 7,
+    kSecKeyUsageDecipherOnly    = 1u << 8,
+    kSecKeyUsageCritical        = 1u << 31,
+    kSecKeyUsageAll             = 0x7FFFFFFFu
+};
+
+typedef uint32_t SecSignatureHashAlgorithm;
+enum {
+    kSecSignatureHashAlgorithmUnknown = 0,
+    kSecSignatureHashAlgorithmMD2 = 1,
+    kSecSignatureHashAlgorithmMD4 = 2,
+    kSecSignatureHashAlgorithmMD5 = 3,
+    kSecSignatureHashAlgorithmSHA1 = 4,
+    kSecSignatureHashAlgorithmSHA224 = 5,
+    kSecSignatureHashAlgorithmSHA256 = 6,
+    kSecSignatureHashAlgorithmSHA384 = 7,
+    kSecSignatureHashAlgorithmSHA512 = 8
+};
+
+CFIndex SecCertificateGetLength(SecCertificateRef certificate);
+const uint8_t *SecCertificateGetBytePtr(SecCertificateRef certificate);
+CFIndex SecCertificateVersion(SecCertificateRef certificate);
+SecCertificateRef SecCertificateCreateWithBytes(CFAllocatorRef allocator, const uint8_t *der_bytes, CFIndex der_length);
+CFStringRef SecCertificateCopySubjectString(SecCertificateRef certificate);
+CFArrayRef SecCertificateCopyCountry(SecCertificateRef certificate);
+CFStringRef SecCertificateCopyCompanyName(SecCertificateRef certificate);
+CFArrayRef SecCertificateCopyDNSNamesFromSAN(SecCertificateRef certificate);
+CFArrayRef SecCertificateCopyRFC822NamesFromSAN(SecCertificateRef certificate);
+CFArrayRef SecCertificateCopyRFC822NamesFromSubject(SecCertificateRef certificate);
+CFArrayRef SecCertificateCopyExtendedKeyUsage(SecCertificateRef certificate);
+SecKeyUsage SecCertificateGetKeyUsage(SecCertificateRef certificate);
+CFDataRef SecCertificateGetAuthorityKeyID(SecCertificateRef certificate);
+CFDataRef SecCertificateCopyPublicKeySHA1Digest(SecCertificateRef certificate);
+CFDataRef SecCertificateCopySubjectPublicKeyInfoSHA1Digest(SecCertificateRef certificate);
+CFDataRef SecCertificateCopySubjectPublicKeyInfoSHA256Digest(SecCertificateRef certificate);
+CFDataRef SecCertificateCopyIssuerSHA1Digest(SecCertificateRef certificate);
+bool SecCertificateIsOidString(CFStringRef oid);
+CFDataRef SecCertificateCreateOidDataFromString(CFAllocatorRef allocator, CFStringRef string);
+bool SecCertificateHasSubject(SecCertificateRef certificate);
+bool SecCertificateIsValid(SecCertificateRef certificate, CFAbsoluteTime verifyTime);
+SecSignatureHashAlgorithm SecCertificateGetSignatureHashAlgorithm(SecCertificateRef certificate);
+bool SecCertificateIsWeakHash(SecCertificateRef certificate);
+bool SecCertificateIsWeakKey(SecCertificateRef certificate);
+bool SecCertificateIsStrongKey(SecCertificateRef certificate);
+bool SecCertificateHasCriticalSubjectAltName(SecCertificateRef certificate);
+const DERItem *SecCertificateGetSubjectAltName(SecCertificateRef certificate);
+DERItem *SecCertificateGetExtensionValue(SecCertificateRef certificate, CFTypeRef oid);
+CFArrayRef SecCertificateCopyOrganizationFromX501NameContent(const DERItem *nameContent);
+SecCertificateRef SecCertificateCreateWithPEM(CFAllocatorRef allocator, CFDataRef pem_certificate);
+
 CFTypeID SecPolicyGetTypeID(void);
 SecPolicyRef SecPolicyCreateBasicX509(void);
 SecPolicyRef SecPolicyCreateSSL(Boolean server, CFStringRef hostname);
@@ -71,6 +163,11 @@ SecPolicyRef SecPolicyCreateRevocation(uint64_t revocationFlags);
 SecPolicyRef SecPolicyCreateWithOID(CFTypeRef policyOID);
 SecPolicyRef SecPolicyCreateWithProperties(CFTypeRef policyIdentifier, CFDictionaryRef properties);
 OSStatus SecPolicyGetOID(SecPolicyRef policy, CSSM_OID *oid);
+CFStringRef SecPolicyGetOidString(SecPolicyRef policy);
+CFStringRef SecPolicyGetName(SecPolicyRef policy);
+void SecPolicySetName(SecPolicyRef policy, CFStringRef policyName);
+CFDictionaryRef SecPolicyGetOptions(SecPolicyRef policy);
+void SecPolicySetOptionsValue(SecPolicyRef policy, CFStringRef key, CFTypeRef value);
 enum {
     kSecRevocationOCSPMethod = (1 << 0),
     kSecRevocationCRLMethod = (1 << 1),
@@ -121,6 +218,15 @@ OSStatus SecTrustCopyAnchorCertificates(CFArrayRef *anchors);
 CFDataRef SecTrustCopyExceptions(SecTrustRef trust);
 bool SecTrustSetExceptions(SecTrustRef trust, CFDataRef exceptions);
 OSStatus SecTrustSetSignedCertificateTimestamps(SecTrustRef trust, CFArrayRef sctArray);
+SecKeyRef SecTrustCopyPublicKey_ios(SecTrustRef trust);
+OSStatus SecTrustAddToInputCertificates(SecTrustRef trust, CFTypeRef certificates);
+OSStatus SecTrustSetPinningPolicyName(SecTrustRef trust, CFStringRef policyName);
+OSStatus SecTrustSetPinningException(SecTrustRef trust);
+OSStatus SecTrustSetTrustedLogs(SecTrustRef trust, CFArrayRef trustedLogs);
+CFArrayRef SecTrustGetTrustExceptionsArray(SecTrustRef trust);
+Boolean SecTrustFlushResponseCache(CFErrorRef *error);
+OSStatus SecTrustEvaluateFastAsync(SecTrustRef trust, dispatch_queue_t queue, SecTrustCallback result);
+CFArrayRef SecTrustCopyProperties_ios(SecTrustRef trust);
 typedef uint64_t SecAccessControlCreateFlags;
 typedef struct __SecAccessControl *SecAccessControlRef;
 typedef struct __SecAccess *SecAccessRef;
@@ -147,10 +253,18 @@ CFTypeID SecAccessGetTypeID(void);
 OSStatus SecAccessCreate(CFStringRef descriptor, CFArrayRef trustedlist, SecAccessRef *accessRef);
 OSStatus SecAccessCopyACLList(SecAccessRef accessRef, CFArrayRef *aclList);
 OSStatus SecAccessCopyOwnerAndACL(SecAccessRef accessRef, uid_t *userId, gid_t *groupId, SecAccessOwnerType *ownerType, CFArrayRef *aclList);
+CFArrayRef SecAccessCopyMatchingACLList(SecAccessRef accessRef, CFTypeRef authorizationTag);
+OSStatus SecAccessCopySelectedACLList(SecAccessRef accessRef, CSSM_ACL_AUTHORIZATION_TAG action, CFArrayRef *aclList);
+SecAccessRef SecAccessCreateWithOwnerAndACL(uid_t userId, gid_t groupId, SecAccessOwnerType ownerType, CFArrayRef acls, CFErrorRef *error);
+OSStatus SecAccessCreateWithTrustedApplications(CFStringRef trustedApplicationsPListPath, CFStringRef accessLabel, Boolean allowAny, SecAccessRef *returnedAccess);
 CFTypeID SecACLGetTypeID(void);
 OSStatus SecACLCreateWithSimpleContents(SecAccessRef access, CFArrayRef applicationList, CFStringRef description, SecKeychainPromptSelector promptSelector, SecACLRef *newAcl);
 OSStatus SecACLCopyContents(SecACLRef acl, CFArrayRef *applicationList, CFStringRef *description, SecKeychainPromptSelector *promptSelector);
 OSStatus SecACLRemove(SecACLRef aclRef);
+OSStatus SecACLSetContents(SecACLRef acl, CFArrayRef applicationList, CFStringRef description, SecKeychainPromptSelector promptSelector);
+CFArrayRef SecACLCopyAuthorizations(SecACLRef acl);
+OSStatus SecACLUpdateAuthorizations(SecACLRef acl, CFArrayRef authorizations);
+extern CFStringRef kSecACLAuthorizationAny, kSecACLAuthorizationLogin, kSecACLAuthorizationGenKey, kSecACLAuthorizationDelete, kSecACLAuthorizationExportWrapped, kSecACLAuthorizationExportClear, kSecACLAuthorizationImportWrapped, kSecACLAuthorizationImportClear, kSecACLAuthorizationSign, kSecACLAuthorizationEncrypt, kSecACLAuthorizationDecrypt, kSecACLAuthorizationMAC, kSecACLAuthorizationDerive, kSecACLAuthorizationKeychainCreate, kSecACLAuthorizationKeychainDelete, kSecACLAuthorizationKeychainItemRead, kSecACLAuthorizationKeychainItemInsert, kSecACLAuthorizationKeychainItemModify, kSecACLAuthorizationKeychainItemDelete, kSecACLAuthorizationChangeACL, kSecACLAuthorizationChangeOwner, kSecACLAuthorizationPartitionID, kSecACLAuthorizationIntegrity;
 CFTypeID SecTrustedApplicationGetTypeID(void);
 OSStatus SecTrustedApplicationCreateFromPath(const char *path, SecTrustedApplicationRef *app);
 
@@ -174,6 +288,10 @@ OSStatus SecIdentityCopyCertificate(SecIdentityRef identityRef, SecCertificateRe
 OSStatus SecIdentityCopyPrivateKey(SecIdentityRef identityRef, SecKeyRef *privateKeyRef);
 CFTypeID SecKeyGetTypeID(void);
 CFTypeID SecIdentityGetTypeID(void);
+typedef struct __SecIdentitySearch *SecIdentitySearchRef;
+OSStatus SecIdentitySearchCreate(CFTypeRef keychainOrArray, uint32_t keyUsage, SecIdentitySearchRef *searchRef);
+OSStatus SecIdentitySearchCreateWithPolicy(SecPolicyRef policy, CFStringRef idString, uint32_t keyUsage, CFTypeRef keychainOrArray, Boolean returnOnlyValidIdentities, SecIdentitySearchRef *searchRef);
+OSStatus SecIdentitySearchCopyNext(SecIdentitySearchRef searchRef, SecIdentityRef *identity);
 CFStringRef SecCertificateCopyLongDescription(CFAllocatorRef alloc, SecCertificateRef certificate, CFErrorRef *error);
 CFStringRef SecCertificateCopyShortDescription(CFAllocatorRef alloc, SecCertificateRef certificate, CFErrorRef *error);
 CFDataRef SecCertificateCopyNormalizedIssuerSequence(SecCertificateRef certificate);
@@ -184,6 +302,10 @@ OSStatus SecItemCopyMatching(CFDictionaryRef query, CFTypeRef *result);
 OSStatus SecItemAdd(CFDictionaryRef attributes, CFTypeRef *result);
 OSStatus SecItemDelete(CFDictionaryRef query);
 OSStatus SecItemUpdate(CFDictionaryRef query, CFDictionaryRef attributesToUpdate);
+OSStatus SecItemAdd_ios(CFDictionaryRef attributes, CFTypeRef *result);
+OSStatus SecItemCopyMatching_ios(CFDictionaryRef query, CFTypeRef *result);
+OSStatus SecItemUpdate_ios(CFDictionaryRef query, CFDictionaryRef attributesToUpdate);
+OSStatus SecItemDelete_ios(CFDictionaryRef query);
 typedef uint32_t SecExternalItemType;
 OSStatus SecItemImport(CFDataRef data, CFStringRef fileNameOrExtension, SecExternalFormat *inputFormat, SecExternalItemType *itemType, uint32_t flags, const void *keyParams, void *importKeychain, CFArrayRef *outItems);
 OSStatus SecItemExport(CFTypeRef query, CFDataRef *data, void *a3, void *a4);
@@ -217,11 +339,21 @@ enum {
     kSSLProtocolUnknown = 0,
     kSSLProtocol2 = 1,
     kSSLProtocol3 = 2,
+    kSSLProtocol3Only = 3,
     kTLSProtocol1 = 4,
+    kTLSProtocol1Only = 5,
+    kSSLProtocolAll = 6,
     kTLSProtocol11 = 7,
     kTLSProtocol12 = 8,
+    kDTLSProtocol1 = 9,
     kTLSProtocol13 = 10
 };
+typedef int SSLSessionState;
+enum { kSSLIdle = 0, kSSLHandshake = 1, kSSLConnected = 2, kSSLClosed = 3, kSSLAborted = 4 };
+typedef int SSLClientCertificateState;
+enum { kSSLClientCertNone = 0, kSSLClientCertRequested = 1, kSSLClientCertSent = 2, kSSLClientCertRejected = 3 };
+typedef int SSLAuthenticate;
+enum { kNeverAuthenticate = 0, kAlwaysAuthenticate = 1, kTryAuthenticate = 2 };
 #ifndef EDEN_ERRSSL_DEFINED
 #define EDEN_ERRSSL_DEFINED
 #define errSSLProtocol (-9800)
@@ -248,6 +380,7 @@ enum {
 #define errSSLPeerRecordOverflow (-9822)
 #define errSSLPeerHandshakeFail (-9824)
 #define errSSLPeerBadCert (-9825)
+#define errSSLIllegalParam (-9830)
 #define errSSLHostNameMismatch (-9843)
 #define errSSLConnectionRefused (-9844)
 #define errSSLPeerAuthCompleted (-9841)
@@ -290,6 +423,36 @@ OSStatus SSLCopyPeerCertificates(SSLContextRef context, CFArrayRef *certs);
 OSStatus SSLSetALPNProtocols(SSLContextRef context, CFArrayRef alpnProtocols);
 OSStatus SSLCopyALPNProtocols(SSLContextRef context, CFArrayRef *alpnProtocols);
 OSStatus SSLGetBufferedReadSize(SSLContextRef context, size_t *bufferedSize);
+extern const CFStringRef kSSLSessionConfig_standard;
+extern const CFStringRef kSSLSessionConfig_default;
+OSStatus SSLGetSessionState(SSLContextRef context, SSLSessionState *state);
+OSStatus SSLGetProtocolVersion(SSLContextRef context, SSLProtocol *protocol);
+OSStatus SSLSetProtocolVersionEnabled(SSLContextRef context, SSLProtocol protocol, Boolean enable);
+OSStatus SSLGetProtocolVersionEnabled(SSLContextRef context, SSLProtocol protocol, Boolean *enable);
+OSStatus SSLGetAllowsExpiredCerts(SSLContextRef context, Boolean *allowsExpired);
+OSStatus SSLSetAllowsExpiredCerts(SSLContextRef context, Boolean allowsExpired);
+OSStatus SSLGetAllowsExpiredRoots(SSLContextRef context, Boolean *allowsExpired);
+OSStatus SSLSetAllowsExpiredRoots(SSLContextRef context, Boolean allowsExpired);
+OSStatus SSLGetAllowsAnyRoot(SSLContextRef context, Boolean *anyRoot);
+OSStatus SSLSetAllowsAnyRoot(SSLContextRef context, Boolean anyRoot);
+OSStatus SSLGetPeerID(SSLContextRef context, const void **peerID, size_t *peerIDLen);
+OSStatus SSLGetClientCertificateState(SSLContextRef context, SSLClientCertificateState *clientState);
+OSStatus SSLSetClientSideAuthenticate(SSLContextRef context, SSLAuthenticate auth);
+OSStatus SSLAddDistinguishedName(SSLContextRef context, const void *derDN, size_t derDNLen);
+OSStatus SSLSetCertificateAuthorities(SSLContextRef context, CFTypeRef certificateOrArray, Boolean replaceExisting);
+OSStatus SSLCopyCertificateAuthorities(SSLContextRef context, CFArrayRef *certificates);
+OSStatus SSLGetDiffieHellmanParams(SSLContextRef context, const void **dhParams, size_t *dhParamsLen);
+OSStatus SSLSetDiffieHellmanParams(SSLContextRef context, const void *dhParams, size_t dhParamsLen);
+OSStatus SSLGetRsaBlinding(SSLContextRef context, Boolean *blinding);
+OSStatus SSLSetRsaBlinding(SSLContextRef context, Boolean blinding);
+OSStatus SSLReHandshake(SSLContextRef context);
+OSStatus SSLSetError(SSLContextRef context, OSStatus status);
+OSStatus SSLSetOCSPResponse(SSLContextRef context, CFDataRef response);
+OSStatus SSLSetSessionTicketsEnabled(SSLContextRef context, Boolean enabled);
+OSStatus SSLSetSessionConfig(SSLContextRef context, CFStringRef config);
+OSStatus SSLSetMaxDatagramRecordSize(SSLContextRef context, size_t maxSize);
+OSStatus SSLGetMaxDatagramRecordSize(SSLContextRef context, size_t *maxSize);
+OSStatus SSLGetDatagramWriteSize(SSLContextRef context, size_t *bufSize);
 
 CFArrayRef SecTrustCopyCertificateChain(SecTrustRef trust);
 CFArrayRef SecTrustCopyProperties(SecTrustRef trust);
@@ -302,7 +465,15 @@ OSStatus SecTrustSettingsCopyTrustSettings(SecCertificateRef cert, SecTrustSetti
 OSStatus SecTrustSettingsSetTrustSettings(SecCertificateRef cert, SecTrustSettingsDomain domain, CFTypeRef settings);
 OSStatus SecTrustSettingsRemoveTrustSettings(SecCertificateRef cert, SecTrustSettingsDomain domain);
 OSStatus SecTrustSettingsCopyCertificates(SecTrustSettingsDomain domain, CFArrayRef *certArray);
+CFStringRef SecTrustSettingsCertHashStrFromData(const void *cert, size_t certLen);
+CFStringRef SecTrustSettingsCertHashStrFromCert(SecCertificateRef certRef);
 OSStatus SecTrustSettingsCopyModificationDate(SecCertificateRef cert, SecTrustSettingsDomain domain, CFDateRef *date);
+typedef struct __SecTrustStore *SecTrustStoreRef;
+typedef uint32_t SecTrustStoreDomain;
+enum { kSecTrustStoreDomainSystem = 1, kSecTrustStoreDomainUser = 2 };
+SecTrustStoreRef SecTrustStoreForDomain(SecTrustStoreDomain domain);
+Boolean SecTrustStoreContains(SecTrustStoreRef source, SecCertificateRef certificate);
+OSStatus SecTrustStoreCopyAll(SecTrustStoreRef ts, CFArrayRef *trustStoreContents);
 typedef CFStringRef SecKeyAlgorithm;
 extern CFStringRef kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA1, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA224, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA256, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA384, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA512;
 extern CFStringRef kSecKeyAlgorithmRSASignatureMessagePSSSHA1, kSecKeyAlgorithmRSASignatureMessagePSSSHA224, kSecKeyAlgorithmRSASignatureMessagePSSSHA256, kSecKeyAlgorithmRSASignatureMessagePSSSHA384, kSecKeyAlgorithmRSASignatureMessagePSSSHA512;
@@ -312,6 +483,13 @@ extern CFStringRef kSecKeyAlgorithmECDSASignatureDigestX962SHA1, kSecKeyAlgorith
 SecKeyRef SecKeyCreateWithData(CFDataRef keyData, CFDictionaryRef attributes, CFErrorRef *error);
 SecKeyRef SecKeyCreateRandomKey(CFDictionaryRef parameters, CFErrorRef *error);
 SecKeyRef SecKeyCopyPublicKey(SecKeyRef key);
+CFIndex SecKeyGetAlgorithmId(SecKeyRef key);
+size_t SecKeyGetSize(SecKeyRef key, uint32_t whichSize);
+SecKeyRef SecKeyCreatePublicFromPrivate(SecKeyRef privateKey);
+SecKeyRef SecKeyCreateDuplicate(SecKeyRef key);
+SecKeyRef SecKeyCreateFromPublicBytes(CFAllocatorRef allocator, CFIndex algorithmID, const uint8_t *keyData, CFIndex keyDataLength);
+SecKeyRef SecKeyCreateFromPublicData(CFAllocatorRef allocator, CFIndex algorithmID, CFDataRef serialized);
+SecKeyRef SecKeyCreateFromSubjectPublicKeyInfoData(CFAllocatorRef allocator, CFDataRef subjectPublicKeyInfoData);
 CFDictionaryRef SecKeyCopyAttributes(SecKeyRef key);
 CFDataRef SecKeyCreateSignature(SecKeyRef key, SecKeyAlgorithm algorithm, CFDataRef dataToSign, CFErrorRef *error);
 Boolean SecKeyVerifySignature(SecKeyRef key, SecKeyAlgorithm algorithm, CFDataRef signedData, CFDataRef signature, CFErrorRef *error);
@@ -366,6 +544,70 @@ OSStatus SecKeychainFindGenericPassword(SecKeychainRef keychain, uint32_t servic
 OSStatus SecKeychainAddGenericPassword(SecKeychainRef keychain, uint32_t serviceNameLength, const char *serviceName, uint32_t accountNameLength, const char *accountName, uint32_t passwordLength, const void *passwordData, SecKeychainItemRef *itemRef);
 OSStatus SecKeychainFindInternetPassword(SecKeychainRef keychain, uint32_t serverNameLength, const char *serverName, uint32_t securityDomainLength, const char *securityDomain, uint32_t accountNameLength, const char *accountName, uint32_t pathLength, const char *path, uint16_t port, uint32_t protocol, uint32_t authenticationType, uint32_t *passwordLength, void **passwordData, SecKeychainItemRef *itemRef);
 OSStatus SecKeychainAddInternetPassword(SecKeychainRef keychain, uint32_t serverNameLength, const char *serverName, uint32_t securityDomainLength, const char *securityDomain, uint32_t accountNameLength, const char *accountName, uint32_t pathLength, const char *path, uint16_t port, uint32_t protocol, uint32_t authenticationType, uint32_t passwordLength, const void *passwordData, SecKeychainItemRef *itemRef);
+typedef struct __SecKeychainSearch *SecKeychainSearchRef;
+typedef struct SecKeychainAttribute { uint32_t tag; uint32_t length; void *data; } SecKeychainAttribute;
+typedef struct SecKeychainAttributeList { uint32_t count; SecKeychainAttribute *attr; } SecKeychainAttributeList;
+typedef struct SecKeychainAttributeInfo { uint32_t count; uint32_t *tag; uint32_t *format; } SecKeychainAttributeInfo;
+typedef struct SecKeychainSettings { uint32_t version; Boolean lockOnSleep; Boolean useLockInterval; uint32_t lockInterval; } SecKeychainSettings;
+typedef int SecPreferencesDomain;
+enum { kSecPreferencesDomainUser = 0, kSecPreferencesDomainSystem = 1, kSecPreferencesDomainCommon = 2, kSecPreferencesDomainDynamic = 3 };
+typedef uint32_t SecKeychainEvent;
+typedef uint32_t SecKeychainEventMask;
+typedef struct SecKeychainCallbackInfo { uint32_t version; SecKeychainItemRef item; SecKeychainRef keychain; pid_t pid; } SecKeychainCallbackInfo;
+typedef OSStatus (*SecKeychainCallback)(SecKeychainEvent keychainEvent, SecKeychainCallbackInfo *info, void *context);
+enum { kSecLockEvent = 1, kSecUnlockEvent = 2, kSecAddEvent = 3, kSecDeleteEvent = 4, kSecUpdateEvent = 5, kSecPasswordChangedEvent = 6, kSecDefaultChangedEvent = 9, kSecKeychainListChangedEvent = 11, kSecTrustSettingsChangedEvent = 12 };
+enum { kSecLockEventMask = 1u << 1, kSecUnlockEventMask = 1u << 2, kSecAddEventMask = 1u << 3, kSecDeleteEventMask = 1u << 4, kSecUpdateEventMask = 1u << 5, kSecPasswordChangedEventMask = 1u << 6, kSecDefaultChangedEventMask = 1u << 9, kSecKeychainListChangedMask = 1u << 11, kSecTrustSettingsChangedEventMask = 1u << 12, kSecEveryEventMask = 0xffffffffu };
+typedef uint32_t SecItemClass;
+enum { kSecInternetPasswordItemClass = 'inet', kSecGenericPasswordItemClass = 'genp', kSecCertificateItemClass = 0x80001000 };
+typedef uint32_t CSSM_CSP_HANDLE;
+typedef struct cssm_dl_db_handle { uint32_t DLHandle; uint32_t DBHandle; } CSSM_DL_DB_HANDLE;
+struct cssm_db_unique_record;
+typedef struct cssm_db_unique_record CSSM_DB_UNIQUE_RECORD;
+OSStatus SecKeychainCopyDefault(SecKeychainRef *keychain);
+OSStatus SecKeychainSetDefault(SecKeychainRef keychain);
+OSStatus SecKeychainCopySearchList(CFArrayRef *searchList);
+OSStatus SecKeychainSetSearchList(CFArrayRef searchList);
+OSStatus SecKeychainCopyDomainDefault(SecPreferencesDomain domain, SecKeychainRef *keychain);
+OSStatus SecKeychainSetDomainDefault(SecPreferencesDomain domain, SecKeychainRef keychain);
+OSStatus SecKeychainCopyDomainSearchList(SecPreferencesDomain domain, CFArrayRef *searchList);
+OSStatus SecKeychainSetDomainSearchList(SecPreferencesDomain domain, CFArrayRef searchList);
+OSStatus SecKeychainSetPreferenceDomain(SecPreferencesDomain domain);
+OSStatus SecKeychainGetPreferenceDomain(SecPreferencesDomain *domain);
+OSStatus SecKeychainGetPath(SecKeychainRef keychain, uint32_t *ioPathLength, char *pathName);
+OSStatus SecKeychainDelete(SecKeychainRef keychainOrArray);
+OSStatus SecKeychainCopySettings(SecKeychainRef keychain, SecKeychainSettings *outSettings);
+OSStatus SecKeychainSetSettings(SecKeychainRef keychain, const SecKeychainSettings *newSettings);
+OSStatus SecKeychainLockAll(void);
+OSStatus SecKeychainGetUserInteractionAllowed(Boolean *state);
+OSStatus SecKeychainGetVersion(uint32_t *returnVers);
+OSStatus SecKeychainGetCSPHandle(SecKeychainRef keychain, CSSM_CSP_HANDLE *cspHandle);
+OSStatus SecKeychainGetDLDBHandle(SecKeychainRef keychain, CSSM_DL_DB_HANDLE *dldbHandle);
+OSStatus SecKeychainCopyAccess(SecKeychainRef keychain, SecAccessRef *access);
+OSStatus SecKeychainSetAccess(SecKeychainRef keychain, SecAccessRef access);
+OSStatus SecKeychainAddCallback(SecKeychainCallback callbackFunction, SecKeychainEventMask eventMask, void *userContext);
+OSStatus SecKeychainRemoveCallback(SecKeychainCallback callbackFunction);
+OSStatus SecKeychainAttributeInfoForItemID(SecKeychainRef keychain, uint32_t itemID, SecKeychainAttributeInfo **info);
+OSStatus SecKeychainFreeAttributeInfo(SecKeychainAttributeInfo *info);
+OSStatus SecKeychainItemCopyAttributesAndData(SecKeychainItemRef itemRef, SecKeychainAttributeInfo *info, SecItemClass *itemClass, SecKeychainAttributeList **attrList, uint32_t *length, void **outData);
+OSStatus SecKeychainItemCopyContent(SecKeychainItemRef itemRef, SecItemClass *itemClass, SecKeychainAttributeList *attrList, uint32_t *length, void **outData);
+OSStatus SecKeychainItemFreeContent(SecKeychainAttributeList *attrList, void *data);
+OSStatus SecKeychainItemFreeAttributesAndData(SecKeychainAttributeList *attrList, void *data);
+OSStatus SecKeychainItemCreateFromContent(SecItemClass itemClass, SecKeychainAttributeList *attrList, uint32_t length, const void *data, SecKeychainRef keychainRef, SecAccessRef initialAccess, SecKeychainItemRef *itemRef);
+OSStatus SecKeychainItemModifyContent(SecKeychainItemRef itemRef, const SecKeychainAttributeList *attrList, uint32_t length, const void *data);
+OSStatus SecKeychainItemModifyAttributesAndData(SecKeychainItemRef itemRef, const SecKeychainAttributeList *attrList, uint32_t length, const void *data);
+OSStatus SecKeychainItemDelete(SecKeychainItemRef itemRef);
+OSStatus SecKeychainItemCopyKeychain(SecKeychainItemRef itemRef, SecKeychainRef *keychainRef);
+OSStatus SecKeychainItemCreateCopy(SecKeychainItemRef itemRef, SecKeychainRef destKeychainRef, SecAccessRef initialAccess, SecKeychainItemRef *itemCopy);
+OSStatus SecKeychainItemCreatePersistentReference(SecKeychainItemRef itemRef, CFDataRef *persistentItemRef);
+OSStatus SecKeychainItemCopyFromPersistentReference(CFDataRef persistentItemRef, SecKeychainItemRef *itemRef);
+OSStatus SecKeychainItemCopyAccess(SecKeychainItemRef itemRef, SecAccessRef *access);
+OSStatus SecKeychainItemSetAccess(SecKeychainItemRef itemRef, SecAccessRef access);
+OSStatus SecKeychainItemGetUniqueRecordID(SecKeychainItemRef itemRef, const CSSM_DB_UNIQUE_RECORD **uniqueRecordID);
+OSStatus SecKeychainItemGetDLDBHandle(SecKeychainItemRef itemRef, CSSM_DL_DB_HANDLE *dldbHandle);
+CFTypeID SecKeychainSearchGetTypeID(void);
+OSStatus SecKeychainSearchCreateFromAttributes(CFTypeRef keychainOrArray, SecItemClass itemClass, const SecKeychainAttributeList *attrList, SecKeychainSearchRef *searchRef);
+OSStatus SecKeychainSearchCopyNext(SecKeychainSearchRef searchRef, SecKeychainItemRef *itemRef);
+OSStatus SecKeyGetCSSMKey(SecKeyRef key, const void **cssmKey);
 extern CFStringRef kSecMatchItemList, kSecMatchSearchList;
 extern CFStringRef kSecAttrServer, kSecAttrProtocol, kSecAttrPort, kSecAttrPath, kSecAttrSecurityDomain, kSecAttrAuthenticationType, kSecAttrAuthenticationTypeDefault, kSecAttrAuthenticationTypeHTTPBasic, kSecAttrAuthenticationTypeHTTPDigest, kSecAttrAuthenticationTypeNTLM, kSecAttrAuthenticationTypeRPA, kSecAttrAuthenticationTypeHTMLForm, kSecAttrAuthenticationTypeMSN, kSecAttrAuthenticationTypeDPA;
 extern CFStringRef kSecAttrAccessible, kSecAttrAccessibleWhenUnlocked, kSecAttrAccessibleAfterFirstUnlock, kSecAttrAccessibleAlways, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, kSecAttrAccessibleAlwaysThisDeviceOnly;
@@ -528,6 +770,9 @@ void SecKeyGeneratePairAsync(CFDictionaryRef parameters, dispatch_queue_t delive
 SecKeyRef SecKeyGenerateSymmetric(CFDictionaryRef parameters, CFErrorRef *error);
 SecKeyRef SecKeyCreateFromData(CFDictionaryRef parameters, CFDataRef keyData, CFErrorRef *error);
 CFTypeRef SecAccessControlGetProtection(SecAccessControlRef access_control);
+SecAccessControlRef SecAccessControlCreate(CFAllocatorRef allocator, CFErrorRef *error);
+bool SecAccessControlSetProtection(SecAccessControlRef access_control, CFTypeRef protection, CFErrorRef *error);
+void SecAccessControlSetRequirePassword(SecAccessControlRef access_control, bool require);
 CFDictionaryRef SecAccessControlGetConstraints(SecAccessControlRef access_control);
 CFTypeRef SecAccessControlGetConstraint(SecAccessControlRef access_control, CFTypeRef operation);
 bool SecAccessControlAddConstraintForOperation(SecAccessControlRef access_control, CFTypeRef operation, CFTypeRef constraint, CFErrorRef *error);
@@ -553,4 +798,625 @@ OSStatus SecIdentitySetSystemIdentity(CFStringRef domain, SecIdentityRef identit
 OSStatus SSLCopyDistinguishedNames(SSLContextRef context, CFArrayRef *names);
 OSStatus SSLNewContext(Boolean isServer, SSLContextRef *context);
 
+/* SecTransform */
+typedef struct __SecTransform *SecTransformRef;
+typedef struct __SecGroup *SecGroupTransformRef;
+typedef CFTypeRef SecTransformAttributeRef;
+typedef CFTypeRef SecTransformStringOrAttributeRef;
+typedef const struct OpaqueSecTransformImplementation *SecTransformImplementationRef;
+typedef CFIndex SecTransformMetaAttributeType;
+enum {
+    kSecTransformMetaAttributeValue = 0,
+    kSecTransformMetaAttributeName = 1,
+    kSecTransformMetaAttributeRef = 2,
+    kSecTransformMetaAttributeRequired = 3,
+    kSecTransformMetaAttributeRequiresOutboundConnection = 4,
+    kSecTransformMetaAttributeDeferred = 5,
+    kSecTransformMetaAttributeStream = 6,
+    kSecTransformMetaAttributeCanCycle = 7,
+    kSecTransformMetaAttributeExternalize = 8,
+    kSecTransformMetaAttributeHasOutboundConnections = 9,
+    kSecTransformMetaAttributeHasInboundConnection = 10
+};
+enum {
+    kSecTransformErrorAttributeNotFound = 1,
+    kSecTransformErrorInvalidOperation = 2,
+    kSecTransformErrorNotInitializedCorrectly = 3,
+    kSecTransformErrorMoreThanOneOutput = 4,
+    kSecTransformErrorInvalidInputDictionary = 5,
+    kSecTransformErrorInvalidAlgorithm = 6,
+    kSecTransformErrorInvalidLength = 7,
+    kSecTransformErrorInvalidType = 8,
+    kSecTransformErrorInvalidInput = 10,
+    kSecTransformErrorNameAlreadyRegistered = 11,
+    kSecTransformErrorUnsupportedAttribute = 12,
+    kSecTransformOperationNotSupportedOnGroup = 13,
+    kSecTransformErrorMissingParameter = 14,
+    kSecTransformErrorInvalidConnection = 15,
+    kSecTransformTransformIsExecuting = 16,
+    kSecTransformInvalidOverride = 17,
+    kSecTransformTransformIsNotRegistered = 18,
+    kSecTransformErrorAbortInProgress = 19,
+    kSecTransformErrorAborted = 20,
+    kSecTransformInvalidArgument = 21
+};
+extern const CFStringRef kSecTransformErrorDomain, kSecTransformPreviousErrorKey, kSecTransformAbortOriginatorKey;
+extern const CFStringRef kSecTransformInputAttributeName, kSecTransformOutputAttributeName, kSecTransformDebugAttributeName, kSecTransformTransformName, kSecTransformAbortAttributeName;
+extern const CFStringRef kSecTransformActionCanExecute, kSecTransformActionStartingExecution, kSecTransformActionFinalize, kSecTransformActionExternalizeExtraData, kSecTransformActionProcessData, kSecTransformActionInternalizeExtraData, kSecTransformActionAttributeNotification, kSecTransformActionAttributeValidation;
+CFTypeID SecTransformGetTypeID(void);
+CFTypeID SecGroupTransformGetTypeID(void);
+SecTransformRef SecTransformCreate(CFStringRef name, CFErrorRef *error);
+SecGroupTransformRef SecTransformCreateGroupTransform(void);
+SecGroupTransformRef SecTransformConnectTransforms(SecTransformRef sourceTransformRef, CFStringRef sourceAttribute, SecTransformRef destinationTransformRef, CFStringRef destinationAttribute, SecGroupTransformRef group, CFErrorRef *error);
+Boolean SecTransformSetAttribute(SecTransformRef transformRef, CFStringRef attributeName, CFTypeRef value, CFErrorRef *error);
+CFTypeRef SecTransformGetAttribute(SecTransformRef transformRef, CFStringRef attributeName);
+SecTransformRef SecTransformFindByName(SecGroupTransformRef transform, CFStringRef name);
+CFTypeRef SecTransformExecute(SecTransformRef transformRef, CFErrorRef *error);
+CFDictionaryRef SecTransformCopyExternalRepresentation(SecTransformRef transformRef);
+SecTransformRef SecTransformCreateFromExternalRepresentation(CFDictionaryRef externalRepresentation, CFErrorRef *error);
+CFTypeRef SecTransformNoData(void);
+SecTransformRef SecTransformCreateReadTransformWithReadStream(CFReadStreamRef inputStream);
+SecTransformRef SecTransformCreateValidatorForCFtype(CFTypeRef typeToValidate, CFErrorRef *error);
+CFErrorRef SecTransformDisconnectTransforms(SecTransformRef sourceTransformRef, CFStringRef sourceAttributeName, SecTransformRef destinationTransformRef, CFStringRef destinationAttributeName);
+CFErrorRef SecTransformConnectTransformsInternal(SecGroupTransformRef groupRef, SecTransformRef sourceTransformRef, CFStringRef sourceAttributeName, SecTransformRef destinationTransformRef, CFStringRef destinationAttributeName);
+SecTransformRef SecGroupTransformFindLastTransform(SecGroupTransformRef groupTransform);
+SecTransformRef SecGroupTransformFindMonitor(SecGroupTransformRef groupTransform);
+bool SecGroupTransformHasMember(SecGroupTransformRef groupTransform, SecTransformRef transform);
+CFStringRef SecTransformDotForDebugging(SecTransformRef transformRef);
+CFTypeRef SecTransformCustomSetAttribute(SecTransformImplementationRef ref, SecTransformMetaAttributeType type, CFStringRef attribute, CFTypeRef value);
+CFTypeRef SecTransformPushbackAttribute(SecTransformImplementationRef ref, CFStringRef attribute, CFTypeRef value);
+#ifdef __BLOCKS__
+typedef CFTypeRef (^SecTransformAttributeActionBlock)(SecTransformAttributeRef attribute, CFTypeRef data);
+typedef CFTypeRef (^SecTransformDataBlock)(CFTypeRef data);
+typedef CFTypeRef (^SecTransformActionBlock)(void);
+typedef CFErrorRef (^SecTransformInstanceBlock)(void);
+typedef SecTransformInstanceBlock (*SecTransformCreateFP)(CFStringRef name, SecTransformRef newTransform, SecTransformImplementationRef ref);
+typedef void (^SecMessageBlock)(CFTypeRef message, CFErrorRef error, Boolean isFinal);
+Boolean SecTransformRegister(CFStringRef uniqueName, SecTransformCreateFP createFP, CFErrorRef *error);
+CFErrorRef SecTransformSetAttributeAction(SecTransformImplementationRef ref, CFStringRef action, CFStringRef attribute, SecTransformAttributeActionBlock newAction);
+CFErrorRef SecTransformSetDataAction(SecTransformImplementationRef ref, CFStringRef action, SecTransformDataBlock newAction);
+CFErrorRef SecTransformSetTransformAction(SecTransformImplementationRef ref, CFStringRef action, SecTransformActionBlock newAction);
+void SecTransformExecuteAsync(SecTransformRef transformRef, dispatch_queue_t deliveryQueue, SecMessageBlock messageBlock);
+#endif
+
+/* CMS encoder/decoder (RFC 5652) */
+typedef struct __CMSEncoder *CMSEncoderRef;
+typedef struct __CMSDecoder *CMSDecoderRef;
+typedef CF_OPTIONS(uint32_t, CMSSignedAttributes) {
+    kCMSAttrNone = 0x0000,
+    kCMSAttrSmimeCapabilities = 0x0001,
+    kCMSAttrSmimeEncryptionKeyPrefs = 0x0002,
+    kCMSAttrSmimeMSEncryptionKeyPrefs = 0x0004,
+    kCMSAttrSigningTime = 0x0008,
+    kCMSAttrAppleCodesigningHashAgility = 0x0010,
+    kCMSAttrAppleCodesigningHashAgilityV2 = 0x0020,
+    kCMSAttrAppleExpirationTime = 0x0040
+};
+typedef CF_ENUM(uint32_t, CMSCertificateChainMode) {
+    kCMSCertificateNone = 0,
+    kCMSCertificateSignerOnly,
+    kCMSCertificateChain,
+    kCMSCertificateChainWithRoot,
+    kCMSCertificateChainWithRootOrFail
+};
+typedef CF_ENUM(uint32_t, CMSSignerStatus) {
+    kCMSSignerUnsigned = 0,
+    kCMSSignerValid,
+    kCMSSignerNeedsDetachedContent,
+    kCMSSignerInvalidSignature,
+    kCMSSignerInvalidCert,
+    kCMSSignerInvalidIndex
+};
+extern const CFStringRef kCMSEncoderDigestAlgorithmSHA1, kCMSEncoderDigestAlgorithmSHA256;
+CFTypeID CMSEncoderGetTypeID(void);
+CFTypeID CMSDecoderGetTypeID(void);
+OSStatus CMSEncoderCreate(CMSEncoderRef *cmsEncoderOut);
+OSStatus CMSEncoderSetSignerAlgorithm(CMSEncoderRef cmsEncoder, CFStringRef digestAlgorithm);
+OSStatus CMSEncoderAddSigners(CMSEncoderRef cmsEncoder, CFTypeRef signerOrArray);
+OSStatus CMSEncoderCopySigners(CMSEncoderRef cmsEncoder, CFArrayRef *signersOut);
+OSStatus CMSEncoderAddRecipients(CMSEncoderRef cmsEncoder, CFTypeRef recipientOrArray);
+OSStatus CMSEncoderCopyRecipients(CMSEncoderRef cmsEncoder, CFArrayRef *recipientsOut);
+OSStatus CMSEncoderSetHasDetachedContent(CMSEncoderRef cmsEncoder, Boolean detachedContent);
+OSStatus CMSEncoderGetHasDetachedContent(CMSEncoderRef cmsEncoder, Boolean *detachedContentOut);
+OSStatus CMSEncoderSetEncapsulatedContentType(CMSEncoderRef cmsEncoder, const CSSM_OID *eContentType);
+OSStatus CMSEncoderSetEncapsulatedContentTypeOID(CMSEncoderRef cmsEncoder, CFTypeRef eContentTypeOID);
+OSStatus CMSEncoderCopyEncapsulatedContentType(CMSEncoderRef cmsEncoder, CFDataRef *eContentTypeOut);
+OSStatus CMSEncoderAddSupportingCerts(CMSEncoderRef cmsEncoder, CFTypeRef certOrArray);
+OSStatus CMSEncoderCopySupportingCerts(CMSEncoderRef cmsEncoder, CFArrayRef *certsOut);
+OSStatus CMSEncoderAddSignedAttributes(CMSEncoderRef cmsEncoder, CMSSignedAttributes signedAttributes);
+OSStatus CMSEncoderSetCertificateChainMode(CMSEncoderRef cmsEncoder, CMSCertificateChainMode chainMode);
+OSStatus CMSEncoderGetCertificateChainMode(CMSEncoderRef cmsEncoder, CMSCertificateChainMode *chainModeOut);
+OSStatus CMSEncoderUpdateContent(CMSEncoderRef cmsEncoder, const void *content, size_t contentLen);
+OSStatus CMSEncoderCopyEncodedContent(CMSEncoderRef cmsEncoder, CFDataRef *encodedContentOut);
+OSStatus CMSEncode(CFTypeRef signers, CFTypeRef recipients, const CSSM_OID *eContentType, Boolean detachedContent, CMSSignedAttributes signedAttributes, const void *content, size_t contentLen, CFDataRef *encodedContentOut);
+OSStatus CMSEncodeContent(CFTypeRef signers, CFTypeRef recipients, CFTypeRef eContentTypeOID, Boolean detachedContent, CMSSignedAttributes signedAttributes, const void *content, size_t contentLen, CFDataRef *encodedContentOut);
+OSStatus CMSEncoderCopySignerTimestamp(CMSEncoderRef cmsEncoder, size_t signerIndex, CFAbsoluteTime *timestamp);
+OSStatus CMSEncoderCopySignerTimestampWithPolicy(CMSEncoderRef cmsEncoder, CFTypeRef timeStampPolicy, size_t signerIndex, CFAbsoluteTime *timestamp);
+OSStatus CMSEncoderSetSigningTime(CMSEncoderRef cmsEncoder, CFAbsoluteTime time);
+OSStatus CMSEncoderSetAppleCodesigningHashAgility(CMSEncoderRef cmsEncoder, CFDataRef agility);
+OSStatus CMSEncoderSetAppleCodesigningHashAgilityV2(CMSEncoderRef cmsEncoder, CFDictionaryRef agility);
+OSStatus CMSEncoderSetAppleExpirationTime(CMSEncoderRef cmsEncoder, CFAbsoluteTime time);
+OSStatus CMSEncoderGetCmsMessage(CMSEncoderRef cmsEncoder, void **cmsMessage);
+OSStatus CMSEncoderGetEncoder(CMSEncoderRef cmsEncoder, void **encoder);
+OSStatus CMSEncoderSetEncoder(CMSEncoderRef cmsEncoder, void *encoder);
+
+OSStatus CMSDecoderCreate(CMSDecoderRef *cmsDecoderOut);
+OSStatus CMSDecoderUpdateMessage(CMSDecoderRef cmsDecoder, const void *msgBytes, size_t msgBytesLen);
+OSStatus CMSDecoderFinalizeMessage(CMSDecoderRef cmsDecoder);
+OSStatus CMSDecoderSetDetachedContent(CMSDecoderRef cmsDecoder, CFDataRef detachedContent);
+OSStatus CMSDecoderCopyDetachedContent(CMSDecoderRef cmsDecoder, CFDataRef *detachedContentOut);
+OSStatus CMSDecoderSetSearchKeychain(CMSDecoderRef cmsDecoder, CFTypeRef keychainOrArray);
+OSStatus CMSDecoderGetNumSigners(CMSDecoderRef cmsDecoder, size_t *numSignersOut);
+OSStatus CMSDecoderCopySignerStatus(CMSDecoderRef cmsDecoder, size_t signerIndex, CFTypeRef policyOrArray, Boolean evaluateSecTrust, CMSSignerStatus *signerStatusOut, SecTrustRef *secTrustOut, OSStatus *certVerifyResultCodeOut);
+OSStatus CMSDecoderCopySignerEmailAddress(CMSDecoderRef cmsDecoder, size_t signerIndex, CFStringRef *signerEmailAddressOut);
+OSStatus CMSDecoderCopySignerCert(CMSDecoderRef cmsDecoder, size_t signerIndex, SecCertificateRef *signerCertOut);
+OSStatus CMSDecoderIsContentEncrypted(CMSDecoderRef cmsDecoder, Boolean *isEncryptedOut);
+OSStatus CMSDecoderCopyEncapsulatedContentType(CMSDecoderRef cmsDecoder, CFDataRef *eContentTypeOut);
+OSStatus CMSDecoderCopyAllCerts(CMSDecoderRef cmsDecoder, CFArrayRef *certsOut);
+OSStatus CMSDecoderCopyContent(CMSDecoderRef cmsDecoder, CFDataRef *contentOut);
+OSStatus CMSDecoderCopySignerSigningTime(CMSDecoderRef cmsDecoder, size_t signerIndex, CFAbsoluteTime *signingTime);
+OSStatus CMSDecoderCopySignerTimestamp(CMSDecoderRef cmsDecoder, size_t signerIndex, CFAbsoluteTime *timestamp);
+OSStatus CMSDecoderCopySignerTimestampWithPolicy(CMSDecoderRef cmsDecoder, CFTypeRef timeStampPolicy, size_t signerIndex, CFAbsoluteTime *timestamp);
+OSStatus CMSDecoderCopySignerTimestampCertificates(CMSDecoderRef cmsDecoder, size_t signerIndex, CFArrayRef *certificateRefs);
+OSStatus CMSDecoderCopySignerAppleCodesigningHashAgility(CMSDecoderRef cmsDecoder, size_t signerIndex, CFDataRef *agility);
+OSStatus CMSDecoderCopySignerAppleCodesigningHashAgilityV2(CMSDecoderRef cmsDecoder, size_t signerIndex, CFDictionaryRef *agility);
+OSStatus CMSDecoderCopySignerAppleExpirationTime(CMSDecoderRef cmsDecoder, size_t signerIndex, CFAbsoluteTime *expiration);
+OSStatus CMSDecoderGetCmsMessage(CMSDecoderRef cmsDecoder, void **cmsMessage);
+OSStatus CMSDecoderGetDecoder(CMSDecoderRef cmsDecoder, void **decoder);
+OSStatus CMSDecoderSetDecoder(CMSDecoderRef cmsDecoder, void *decoder);
+
+/* CSSMOID_* OID constants (values in SecEdenOIDs.c) */
+extern const CSSM_OID CSSMOID_ADC_CERT_POLICY;
+extern const CSSM_OID CSSMOID_AD_CA_ISSUERS;
+extern const CSSM_OID CSSMOID_AD_CA_REPOSITORY;
+extern const CSSM_OID CSSMOID_AD_OCSP;
+extern const CSSM_OID CSSMOID_AD_TIME_STAMPING;
+extern const CSSM_OID CSSMOID_ANSI_DH_EPHEM;
+extern const CSSM_OID CSSMOID_ANSI_DH_EPHEM_SHA1;
+extern const CSSM_OID CSSMOID_ANSI_DH_HYBRID1;
+extern const CSSM_OID CSSMOID_ANSI_DH_HYBRID1_SHA1;
+extern const CSSM_OID CSSMOID_ANSI_DH_HYBRID2;
+extern const CSSM_OID CSSMOID_ANSI_DH_HYBRID2_SHA1;
+extern const CSSM_OID CSSMOID_ANSI_DH_HYBRID_ONEFLOW;
+extern const CSSM_OID CSSMOID_ANSI_DH_ONE_FLOW;
+extern const CSSM_OID CSSMOID_ANSI_DH_ONE_FLOW_SHA1;
+extern const CSSM_OID CSSMOID_ANSI_DH_PUB_NUMBER;
+extern const CSSM_OID CSSMOID_ANSI_DH_STATIC;
+extern const CSSM_OID CSSMOID_ANSI_DH_STATIC_SHA1;
+extern const CSSM_OID CSSMOID_ANSI_MQV1;
+extern const CSSM_OID CSSMOID_ANSI_MQV1_SHA1;
+extern const CSSM_OID CSSMOID_ANSI_MQV2;
+extern const CSSM_OID CSSMOID_ANSI_MQV2_SHA1;
+extern const CSSM_OID CSSMOID_APPLEID_CERT_POLICY;
+extern const CSSM_OID CSSMOID_APPLEID_SHARING_CERT_POLICY;
+extern const CSSM_OID CSSMOID_APPLE_ASC;
+extern const CSSM_OID CSSMOID_APPLE_CERT_POLICY;
+extern const CSSM_OID CSSMOID_APPLE_ECDSA;
+extern const CSSM_OID CSSMOID_APPLE_EKU_CODE_SIGNING;
+extern const CSSM_OID CSSMOID_APPLE_EKU_CODE_SIGNING_DEV;
+extern const CSSM_OID CSSMOID_APPLE_EKU_ICHAT_ENCRYPTION;
+extern const CSSM_OID CSSMOID_APPLE_EKU_ICHAT_SIGNING;
+extern const CSSM_OID CSSMOID_APPLE_EKU_PASSBOOK_SIGNING;
+extern const CSSM_OID CSSMOID_APPLE_EKU_PROFILE_SIGNING;
+extern const CSSM_OID CSSMOID_APPLE_EKU_QA_PROFILE_SIGNING;
+extern const CSSM_OID CSSMOID_APPLE_EKU_RESOURCE_SIGNING;
+extern const CSSM_OID CSSMOID_APPLE_EKU_SYSTEM_IDENTITY;
+extern const CSSM_OID CSSMOID_APPLE_EXTENSION;
+extern const CSSM_OID CSSMOID_APPLE_EXTENSION_AAI_INTERMEDIATE;
+extern const CSSM_OID CSSMOID_APPLE_EXTENSION_ADC_APPLE_SIGNING;
+extern const CSSM_OID CSSMOID_APPLE_EXTENSION_ADC_DEV_SIGNING;
+extern const CSSM_OID CSSMOID_APPLE_EXTENSION_APPLEID_INTERMEDIATE;
+extern const CSSM_OID CSSMOID_APPLE_EXTENSION_APPLEID_SHARING;
+extern const CSSM_OID CSSMOID_APPLE_EXTENSION_APPLE_SIGNING;
+extern const CSSM_OID CSSMOID_APPLE_EXTENSION_CODE_SIGNING;
+extern const CSSM_OID CSSMOID_APPLE_EXTENSION_DEVELOPER_AUTHENTICATION;
+extern const CSSM_OID CSSMOID_APPLE_EXTENSION_ESCROW_SERVICE;
+extern const CSSM_OID CSSMOID_APPLE_EXTENSION_INTERMEDIATE_MARKER;
+extern const CSSM_OID CSSMOID_APPLE_EXTENSION_ITMS_INTERMEDIATE;
+extern const CSSM_OID CSSMOID_APPLE_EXTENSION_MACAPPSTORE_RECEIPT;
+extern const CSSM_OID CSSMOID_APPLE_EXTENSION_PASSBOOK_SIGNING;
+extern const CSSM_OID CSSMOID_APPLE_EXTENSION_PROVISIONING_PROFILE_SIGNING;
+extern const CSSM_OID CSSMOID_APPLE_EXTENSION_SERVER_AUTHENTICATION;
+extern const CSSM_OID CSSMOID_APPLE_EXTENSION_SYSINT2_INTERMEDIATE;
+extern const CSSM_OID CSSMOID_APPLE_EXTENSION_WWDR_INTERMEDIATE;
+extern const CSSM_OID CSSMOID_APPLE_FEE;
+extern const CSSM_OID CSSMOID_APPLE_FEED;
+extern const CSSM_OID CSSMOID_APPLE_FEEDEXP;
+extern const CSSM_OID CSSMOID_APPLE_FEE_MD5;
+extern const CSSM_OID CSSMOID_APPLE_FEE_SHA1;
+extern const CSSM_OID CSSMOID_APPLE_ISIGN;
+extern const CSSM_OID CSSMOID_APPLE_TP_APPLEID_SHARING;
+extern const CSSM_OID CSSMOID_APPLE_TP_CODE_SIGN;
+extern const CSSM_OID CSSMOID_APPLE_TP_CODE_SIGNING;
+extern const CSSM_OID CSSMOID_APPLE_TP_CSR_GEN;
+extern const CSSM_OID CSSMOID_APPLE_TP_EAP;
+extern const CSSM_OID CSSMOID_APPLE_TP_ESCROW_SERVICE;
+extern const CSSM_OID CSSMOID_APPLE_TP_ICHAT;
+extern const CSSM_OID CSSMOID_APPLE_TP_IP_SEC;
+extern const CSSM_OID CSSMOID_APPLE_TP_LOCAL_CERT_GEN;
+extern const CSSM_OID CSSMOID_APPLE_TP_MACAPPSTORE_RECEIPT;
+extern const CSSM_OID CSSMOID_APPLE_TP_MOBILE_STORE;
+extern const CSSM_OID CSSMOID_APPLE_TP_PACKAGE_SIGNING;
+extern const CSSM_OID CSSMOID_APPLE_TP_PASSBOOK_SIGNING;
+extern const CSSM_OID CSSMOID_APPLE_TP_PCS_ESCROW_SERVICE;
+extern const CSSM_OID CSSMOID_APPLE_TP_PKINIT_CLIENT;
+extern const CSSM_OID CSSMOID_APPLE_TP_PKINIT_SERVER;
+extern const CSSM_OID CSSMOID_APPLE_TP_PROFILE_SIGNING;
+extern const CSSM_OID CSSMOID_APPLE_TP_PROVISIONING_PROFILE_SIGNING;
+extern const CSSM_OID CSSMOID_APPLE_TP_QA_PROFILE_SIGNING;
+extern const CSSM_OID CSSMOID_APPLE_TP_RESOURCE_SIGN;
+extern const CSSM_OID CSSMOID_APPLE_TP_REVOCATION;
+extern const CSSM_OID CSSMOID_APPLE_TP_REVOCATION_CRL;
+extern const CSSM_OID CSSMOID_APPLE_TP_REVOCATION_OCSP;
+extern const CSSM_OID CSSMOID_APPLE_TP_SMIME;
+extern const CSSM_OID CSSMOID_APPLE_TP_SSL;
+extern const CSSM_OID CSSMOID_APPLE_TP_SW_UPDATE_SIGNING;
+extern const CSSM_OID CSSMOID_APPLE_TP_TEST_MOBILE_STORE;
+extern const CSSM_OID CSSMOID_APPLE_TP_TIMESTAMPING;
+extern const CSSM_OID CSSMOID_APPLE_X509_BASIC;
+extern const CSSM_OID CSSMOID_AliasedEntryName;
+extern const CSSM_OID CSSMOID_AuthorityInfoAccess;
+extern const CSSM_OID CSSMOID_AuthorityKeyIdentifier;
+extern const CSSM_OID CSSMOID_AuthorityRevocationList;
+extern const CSSM_OID CSSMOID_BasicConstraints;
+extern const CSSM_OID CSSMOID_BiometricInfo;
+extern const CSSM_OID CSSMOID_BusinessCategory;
+extern const CSSM_OID CSSMOID_CACertificate;
+extern const CSSM_OID CSSMOID_CSSMKeyStruct;
+extern const CSSM_OID CSSMOID_CertIssuer;
+extern const CSSM_OID CSSMOID_Certicom;
+extern const CSSM_OID CSSMOID_CerticomEllCurve;
+extern const CSSM_OID CSSMOID_CertificatePolicies;
+extern const CSSM_OID CSSMOID_CertificateRevocationList;
+extern const CSSM_OID CSSMOID_ChallengePassword;
+extern const CSSM_OID CSSMOID_ClientAuth;
+extern const CSSM_OID CSSMOID_CollectiveFacsimileTelephoneNumber;
+extern const CSSM_OID CSSMOID_CollectiveInternationalISDNNumber;
+extern const CSSM_OID CSSMOID_CollectiveOrganizationName;
+extern const CSSM_OID CSSMOID_CollectiveOrganizationalUnitName;
+extern const CSSM_OID CSSMOID_CollectivePhysicalDeliveryOfficeName;
+extern const CSSM_OID CSSMOID_CollectivePostOfficeBox;
+extern const CSSM_OID CSSMOID_CollectivePostalAddress;
+extern const CSSM_OID CSSMOID_CollectivePostalCode;
+extern const CSSM_OID CSSMOID_CollectiveStateProvinceName;
+extern const CSSM_OID CSSMOID_CollectiveStreetAddress;
+extern const CSSM_OID CSSMOID_CollectiveTelephoneNumber;
+extern const CSSM_OID CSSMOID_CollectiveTelexNumber;
+extern const CSSM_OID CSSMOID_CollectiveTelexTerminalIdentifier;
+extern const CSSM_OID CSSMOID_CommonName;
+extern const CSSM_OID CSSMOID_ContentType;
+extern const CSSM_OID CSSMOID_CounterSignature;
+extern const CSSM_OID CSSMOID_CountryName;
+extern const CSSM_OID CSSMOID_CrlDistributionPoints;
+extern const CSSM_OID CSSMOID_CrlNumber;
+extern const CSSM_OID CSSMOID_CrlReason;
+extern const CSSM_OID CSSMOID_CrossCertificatePair;
+extern const CSSM_OID CSSMOID_DES_CBC;
+extern const CSSM_OID CSSMOID_DH;
+extern const CSSM_OID CSSMOID_DNQualifier;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_EMAIL_ENCRYPT;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_EMAIL_SIGN;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_EXTENSION;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_IDENTITY;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_POLICY;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_REQ;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_REQ_ARCHIVE_FETCH;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_REQ_ARCHIVE_LIST;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_REQ_ARCHIVE_REMOVE;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_REQ_ARCHIVE_STORE;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_REQ_EMAIL_ENCRYPT;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_REQ_EMAIL_SIGN;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_REQ_IDENTITY;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_REQ_SHARED_SERVICES;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_REQ_VALUE_ASYNC;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_REQ_VALUE_HOSTNAME;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_REQ_VALUE_IS_PENDING;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_REQ_VALUE_PASSWORD;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_REQ_VALUE_RENEW;
+extern const CSSM_OID CSSMOID_DOTMAC_CERT_REQ_VALUE_USERNAME;
+extern const CSSM_OID CSSMOID_DSA;
+extern const CSSM_OID CSSMOID_DSA_CMS;
+extern const CSSM_OID CSSMOID_DSA_JDK;
+extern const CSSM_OID CSSMOID_DeltaCrlIndicator;
+extern const CSSM_OID CSSMOID_Description;
+extern const CSSM_OID CSSMOID_DestinationIndicator;
+extern const CSSM_OID CSSMOID_DistinguishedName;
+extern const CSSM_OID CSSMOID_DomainComponent;
+extern const CSSM_OID CSSMOID_ECDSA_WithSHA1;
+extern const CSSM_OID CSSMOID_ECDSA_WithSHA224;
+extern const CSSM_OID CSSMOID_ECDSA_WithSHA256;
+extern const CSSM_OID CSSMOID_ECDSA_WithSHA384;
+extern const CSSM_OID CSSMOID_ECDSA_WithSHA512;
+extern const CSSM_OID CSSMOID_ECDSA_WithSpecified;
+extern const CSSM_OID CSSMOID_EKU_IPSec;
+extern const CSSM_OID CSSMOID_ETSI_QCS_QC_COMPLIANCE;
+extern const CSSM_OID CSSMOID_ETSI_QCS_QC_LIMIT_VALUE;
+extern const CSSM_OID CSSMOID_ETSI_QCS_QC_RETENTION;
+extern const CSSM_OID CSSMOID_ETSI_QCS_QC_SSCD;
+extern const CSSM_OID CSSMOID_EmailAddress;
+extern const CSSM_OID CSSMOID_EmailProtection;
+extern const CSSM_OID CSSMOID_EnhancedSearchGuide;
+extern const CSSM_OID CSSMOID_ExtendedCertificateAttributes;
+extern const CSSM_OID CSSMOID_ExtendedKeyUsage;
+extern const CSSM_OID CSSMOID_ExtendedKeyUsageAny;
+extern const CSSM_OID CSSMOID_ExtendedUseCodeSigning;
+extern const CSSM_OID CSSMOID_FacsimileTelephoneNumber;
+extern const CSSM_OID CSSMOID_GenerationQualifier;
+extern const CSSM_OID CSSMOID_GivenName;
+extern const CSSM_OID CSSMOID_HoldInstructionCode;
+extern const CSSM_OID CSSMOID_HouseIdentifier;
+extern const CSSM_OID CSSMOID_InhibitAnyPolicy;
+extern const CSSM_OID CSSMOID_Initials;
+extern const CSSM_OID CSSMOID_InternationalISDNNumber;
+extern const CSSM_OID CSSMOID_InvalidityDate;
+extern const CSSM_OID CSSMOID_IssuerAltName;
+extern const CSSM_OID CSSMOID_IssuingDistributionPoint;
+extern const CSSM_OID CSSMOID_IssuingDistributionPoints;
+extern const CSSM_OID CSSMOID_KERBv5_PKINIT_AUTH_DATA;
+extern const CSSM_OID CSSMOID_KERBv5_PKINIT_DH_KEY_DATA;
+extern const CSSM_OID CSSMOID_KERBv5_PKINIT_KP_CLIENT_AUTH;
+extern const CSSM_OID CSSMOID_KERBv5_PKINIT_KP_KDC;
+extern const CSSM_OID CSSMOID_KERBv5_PKINIT_RKEY_DATA;
+extern const CSSM_OID CSSMOID_KeyUsage;
+extern const CSSM_OID CSSMOID_KnowledgeInformation;
+extern const CSSM_OID CSSMOID_LocalityName;
+extern const CSSM_OID CSSMOID_MACAPPSTORE_CERT_POLICY;
+extern const CSSM_OID CSSMOID_MACAPPSTORE_RECEIPT_CERT_POLICY;
+extern const CSSM_OID CSSMOID_MD2;
+extern const CSSM_OID CSSMOID_MD2WithRSA;
+extern const CSSM_OID CSSMOID_MD4;
+extern const CSSM_OID CSSMOID_MD4WithRSA;
+extern const CSSM_OID CSSMOID_MD5;
+extern const CSSM_OID CSSMOID_MD5WithRSA;
+extern const CSSM_OID CSSMOID_MOBILE_STORE_SIGNING_POLICY;
+extern const CSSM_OID CSSMOID_Member;
+extern const CSSM_OID CSSMOID_MessageDigest;
+extern const CSSM_OID CSSMOID_MicrosoftSGC;
+extern const CSSM_OID CSSMOID_Name;
+extern const CSSM_OID CSSMOID_NameConstraints;
+extern const CSSM_OID CSSMOID_NetscapeCertSequence;
+extern const CSSM_OID CSSMOID_NetscapeCertType;
+extern const CSSM_OID CSSMOID_NetscapeSGC;
+extern const CSSM_OID CSSMOID_OAEP_ID_PSPECIFIED;
+extern const CSSM_OID CSSMOID_OAEP_MGF1;
+extern const CSSM_OID CSSMOID_OCSPSigning;
+extern const CSSM_OID CSSMOID_OID_QCS_SYNTAX_V1;
+extern const CSSM_OID CSSMOID_OID_QCS_SYNTAX_V2;
+extern const CSSM_OID CSSMOID_ObjectClass;
+extern const CSSM_OID CSSMOID_OrganizationName;
+extern const CSSM_OID CSSMOID_OrganizationalUnitName;
+extern const CSSM_OID CSSMOID_Owner;
+extern const CSSM_OID CSSMOID_PDA_COUNTRY_CITIZEN;
+extern const CSSM_OID CSSMOID_PDA_COUNTRY_RESIDENCE;
+extern const CSSM_OID CSSMOID_PDA_DATE_OF_BIRTH;
+extern const CSSM_OID CSSMOID_PDA_GENDER;
+extern const CSSM_OID CSSMOID_PDA_PLACE_OF_BIRTH;
+extern const CSSM_OID CSSMOID_PKCS12_certBag;
+extern const CSSM_OID CSSMOID_PKCS12_crlBag;
+extern const CSSM_OID CSSMOID_PKCS12_keyBag;
+extern const CSSM_OID CSSMOID_PKCS12_pbeWithSHAAnd128BitRC2CBC;
+extern const CSSM_OID CSSMOID_PKCS12_pbeWithSHAAnd128BitRC4;
+extern const CSSM_OID CSSMOID_PKCS12_pbeWithSHAAnd2Key3DESCBC;
+extern const CSSM_OID CSSMOID_PKCS12_pbeWithSHAAnd3Key3DESCBC;
+extern const CSSM_OID CSSMOID_PKCS12_pbeWithSHAAnd40BitRC4;
+extern const CSSM_OID CSSMOID_PKCS12_pbewithSHAAnd40BitRC2CBC;
+extern const CSSM_OID CSSMOID_PKCS12_safeContentsBag;
+extern const CSSM_OID CSSMOID_PKCS12_secretBag;
+extern const CSSM_OID CSSMOID_PKCS12_shroudedKeyBag;
+extern const CSSM_OID CSSMOID_PKCS3;
+extern const CSSM_OID CSSMOID_PKCS5_DES_EDE3_CBC;
+extern const CSSM_OID CSSMOID_PKCS5_DIGEST_ALG;
+extern const CSSM_OID CSSMOID_PKCS5_ENCRYPT_ALG;
+extern const CSSM_OID CSSMOID_PKCS5_HMAC_SHA1;
+extern const CSSM_OID CSSMOID_PKCS5_PBES2;
+extern const CSSM_OID CSSMOID_PKCS5_PBKDF2;
+extern const CSSM_OID CSSMOID_PKCS5_PBMAC1;
+extern const CSSM_OID CSSMOID_PKCS5_RC2_CBC;
+extern const CSSM_OID CSSMOID_PKCS5_RC5_CBC;
+extern const CSSM_OID CSSMOID_PKCS5_pbeWithMD2AndDES;
+extern const CSSM_OID CSSMOID_PKCS5_pbeWithMD2AndRC2;
+extern const CSSM_OID CSSMOID_PKCS5_pbeWithMD5AndDES;
+extern const CSSM_OID CSSMOID_PKCS5_pbeWithMD5AndRC2;
+extern const CSSM_OID CSSMOID_PKCS5_pbeWithSHA1AndDES;
+extern const CSSM_OID CSSMOID_PKCS5_pbeWithSHA1AndRC2;
+extern const CSSM_OID CSSMOID_PKCS7_Data;
+extern const CSSM_OID CSSMOID_PKCS7_DataWithAttributes;
+extern const CSSM_OID CSSMOID_PKCS7_DigestedData;
+extern const CSSM_OID CSSMOID_PKCS7_EncryptedData;
+extern const CSSM_OID CSSMOID_PKCS7_EncryptedPrivateKeyInfo;
+extern const CSSM_OID CSSMOID_PKCS7_EnvelopedData;
+extern const CSSM_OID CSSMOID_PKCS7_SignedAndEnvelopedData;
+extern const CSSM_OID CSSMOID_PKCS7_SignedData;
+extern const CSSM_OID CSSMOID_PKCS9_CertTypes;
+extern const CSSM_OID CSSMOID_PKCS9_CrlTypes;
+extern const CSSM_OID CSSMOID_PKCS9_FriendlyName;
+extern const CSSM_OID CSSMOID_PKCS9_Id_Ct_TSTInfo;
+extern const CSSM_OID CSSMOID_PKCS9_LocalKeyId;
+extern const CSSM_OID CSSMOID_PKCS9_SdsiCertificate;
+extern const CSSM_OID CSSMOID_PKCS9_TimeStampToken;
+extern const CSSM_OID CSSMOID_PKCS9_X509Certificate;
+extern const CSSM_OID CSSMOID_PKCS9_X509Crl;
+extern const CSSM_OID CSSMOID_PKIX_OCSP;
+extern const CSSM_OID CSSMOID_PKIX_OCSP_ARCHIVE_CUTOFF;
+extern const CSSM_OID CSSMOID_PKIX_OCSP_BASIC;
+extern const CSSM_OID CSSMOID_PKIX_OCSP_CRL;
+extern const CSSM_OID CSSMOID_PKIX_OCSP_NOCHECK;
+extern const CSSM_OID CSSMOID_PKIX_OCSP_NONCE;
+extern const CSSM_OID CSSMOID_PKIX_OCSP_RESPONSE;
+extern const CSSM_OID CSSMOID_PKIX_OCSP_SERVICE_LOCATOR;
+extern const CSSM_OID CSSMOID_PhysicalDeliveryOfficeName;
+extern const CSSM_OID CSSMOID_PolicyConstraints;
+extern const CSSM_OID CSSMOID_PolicyMappings;
+extern const CSSM_OID CSSMOID_PostOfficeBox;
+extern const CSSM_OID CSSMOID_PostalAddress;
+extern const CSSM_OID CSSMOID_PostalCode;
+extern const CSSM_OID CSSMOID_PreferredDeliveryMethod;
+extern const CSSM_OID CSSMOID_PresentationAddress;
+extern const CSSM_OID CSSMOID_PrivateKeyUsagePeriod;
+extern const CSSM_OID CSSMOID_ProtocolInformation;
+extern const CSSM_OID CSSMOID_QC_Statements;
+extern const CSSM_OID CSSMOID_QT_CPS;
+extern const CSSM_OID CSSMOID_QT_UNOTICE;
+extern const CSSM_OID CSSMOID_RSA;
+extern const CSSM_OID CSSMOID_RSAWithOAEP;
+extern const CSSM_OID CSSMOID_RegisteredAddress;
+extern const CSSM_OID CSSMOID_RoleOccupant;
+extern const CSSM_OID CSSMOID_SHA1;
+extern const CSSM_OID CSSMOID_SHA1WithDSA;
+extern const CSSM_OID CSSMOID_SHA1WithDSA_CMS;
+extern const CSSM_OID CSSMOID_SHA1WithDSA_JDK;
+extern const CSSM_OID CSSMOID_SHA1WithRSA;
+extern const CSSM_OID CSSMOID_SHA1WithRSA_OIW;
+extern const CSSM_OID CSSMOID_SHA224;
+extern const CSSM_OID CSSMOID_SHA224WithRSA;
+extern const CSSM_OID CSSMOID_SHA256;
+extern const CSSM_OID CSSMOID_SHA256WithRSA;
+extern const CSSM_OID CSSMOID_SHA384;
+extern const CSSM_OID CSSMOID_SHA384WithRSA;
+extern const CSSM_OID CSSMOID_SHA512;
+extern const CSSM_OID CSSMOID_SHA512WithRSA;
+extern const CSSM_OID CSSMOID_SearchGuide;
+extern const CSSM_OID CSSMOID_SeeAlso;
+extern const CSSM_OID CSSMOID_SerialNumber;
+extern const CSSM_OID CSSMOID_ServerAuth;
+extern const CSSM_OID CSSMOID_SigningTime;
+extern const CSSM_OID CSSMOID_StateProvinceName;
+extern const CSSM_OID CSSMOID_StreetAddress;
+extern const CSSM_OID CSSMOID_SubjectAltName;
+extern const CSSM_OID CSSMOID_SubjectDirectoryAttributes;
+extern const CSSM_OID CSSMOID_SubjectEmailAddress;
+extern const CSSM_OID CSSMOID_SubjectInfoAccess;
+extern const CSSM_OID CSSMOID_SubjectKeyIdentifier;
+extern const CSSM_OID CSSMOID_SubjectPicture;
+extern const CSSM_OID CSSMOID_SubjectSignatureBitmap;
+extern const CSSM_OID CSSMOID_SupportedApplicationContext;
+extern const CSSM_OID CSSMOID_Surname;
+extern const CSSM_OID CSSMOID_TEST_MOBILE_STORE_SIGNING_POLICY;
+extern const CSSM_OID CSSMOID_TelephoneNumber;
+extern const CSSM_OID CSSMOID_TelexNumber;
+extern const CSSM_OID CSSMOID_TelexTerminalIdentifier;
+extern const CSSM_OID CSSMOID_TimeStamping;
+extern const CSSM_OID CSSMOID_Title;
+extern const CSSM_OID CSSMOID_UniqueIdentifier;
+extern const CSSM_OID CSSMOID_UniqueMember;
+extern const CSSM_OID CSSMOID_UnstructuredAddress;
+extern const CSSM_OID CSSMOID_UnstructuredName;
+extern const CSSM_OID CSSMOID_UseExemptions;
+extern const CSSM_OID CSSMOID_UserCertificate;
+extern const CSSM_OID CSSMOID_UserID;
+extern const CSSM_OID CSSMOID_UserPassword;
+extern const CSSM_OID CSSMOID_X509V1CRLIssuerNameCStruct;
+extern const CSSM_OID CSSMOID_X509V1CRLIssuerNameLDAP;
+extern const CSSM_OID CSSMOID_X509V1CRLIssuerStruct;
+extern const CSSM_OID CSSMOID_X509V1CRLNextUpdate;
+extern const CSSM_OID CSSMOID_X509V1CRLNumberOfRevokedCertEntries;
+extern const CSSM_OID CSSMOID_X509V1CRLRevokedCertificatesCStruct;
+extern const CSSM_OID CSSMOID_X509V1CRLRevokedCertificatesStruct;
+extern const CSSM_OID CSSMOID_X509V1CRLRevokedEntryCStruct;
+extern const CSSM_OID CSSMOID_X509V1CRLRevokedEntryRevocationDate;
+extern const CSSM_OID CSSMOID_X509V1CRLRevokedEntrySerialNumber;
+extern const CSSM_OID CSSMOID_X509V1CRLRevokedEntryStruct;
+extern const CSSM_OID CSSMOID_X509V1CRLThisUpdate;
+extern const CSSM_OID CSSMOID_X509V1CertificateIssuerUniqueId;
+extern const CSSM_OID CSSMOID_X509V1CertificateSubjectUniqueId;
+extern const CSSM_OID CSSMOID_X509V1IssuerName;
+extern const CSSM_OID CSSMOID_X509V1IssuerNameCStruct;
+extern const CSSM_OID CSSMOID_X509V1IssuerNameLDAP;
+extern const CSSM_OID CSSMOID_X509V1IssuerNameStd;
+extern const CSSM_OID CSSMOID_X509V1SerialNumber;
+extern const CSSM_OID CSSMOID_X509V1Signature;
+extern const CSSM_OID CSSMOID_X509V1SignatureAlgorithm;
+extern const CSSM_OID CSSMOID_X509V1SignatureAlgorithmParameters;
+extern const CSSM_OID CSSMOID_X509V1SignatureAlgorithmTBS;
+extern const CSSM_OID CSSMOID_X509V1SignatureCStruct;
+extern const CSSM_OID CSSMOID_X509V1SignatureStruct;
+extern const CSSM_OID CSSMOID_X509V1SubjectName;
+extern const CSSM_OID CSSMOID_X509V1SubjectNameCStruct;
+extern const CSSM_OID CSSMOID_X509V1SubjectNameLDAP;
+extern const CSSM_OID CSSMOID_X509V1SubjectNameStd;
+extern const CSSM_OID CSSMOID_X509V1SubjectPublicKey;
+extern const CSSM_OID CSSMOID_X509V1SubjectPublicKeyAlgorithm;
+extern const CSSM_OID CSSMOID_X509V1SubjectPublicKeyAlgorithmParameters;
+extern const CSSM_OID CSSMOID_X509V1SubjectPublicKeyCStruct;
+extern const CSSM_OID CSSMOID_X509V1ValidityNotAfter;
+extern const CSSM_OID CSSMOID_X509V1ValidityNotBefore;
+extern const CSSM_OID CSSMOID_X509V1Version;
+extern const CSSM_OID CSSMOID_X509V2CRLAllExtensionsCStruct;
+extern const CSSM_OID CSSMOID_X509V2CRLAllExtensionsStruct;
+extern const CSSM_OID CSSMOID_X509V2CRLExtensionCritical;
+extern const CSSM_OID CSSMOID_X509V2CRLExtensionId;
+extern const CSSM_OID CSSMOID_X509V2CRLExtensionType;
+extern const CSSM_OID CSSMOID_X509V2CRLNumberOfExtensions;
+extern const CSSM_OID CSSMOID_X509V2CRLRevokedEntryAllExtensionsCStruct;
+extern const CSSM_OID CSSMOID_X509V2CRLRevokedEntryAllExtensionsStruct;
+extern const CSSM_OID CSSMOID_X509V2CRLRevokedEntryExtensionCritical;
+extern const CSSM_OID CSSMOID_X509V2CRLRevokedEntryExtensionId;
+extern const CSSM_OID CSSMOID_X509V2CRLRevokedEntryExtensionType;
+extern const CSSM_OID CSSMOID_X509V2CRLRevokedEntryExtensionValue;
+extern const CSSM_OID CSSMOID_X509V2CRLRevokedEntryNumberOfExtensions;
+extern const CSSM_OID CSSMOID_X509V2CRLRevokedEntrySingleExtensionCStruct;
+extern const CSSM_OID CSSMOID_X509V2CRLRevokedEntrySingleExtensionStruct;
+extern const CSSM_OID CSSMOID_X509V2CRLSignedCrlCStruct;
+extern const CSSM_OID CSSMOID_X509V2CRLSignedCrlStruct;
+extern const CSSM_OID CSSMOID_X509V2CRLSingleExtensionCStruct;
+extern const CSSM_OID CSSMOID_X509V2CRLSingleExtensionStruct;
+extern const CSSM_OID CSSMOID_X509V2CRLTbsCertListCStruct;
+extern const CSSM_OID CSSMOID_X509V2CRLTbsCertListStruct;
+extern const CSSM_OID CSSMOID_X509V2CRLVersion;
+extern const CSSM_OID CSSMOID_X509V3Certificate;
+extern const CSSM_OID CSSMOID_X509V3CertificateCStruct;
+extern const CSSM_OID CSSMOID_X509V3CertificateExtensionCStruct;
+extern const CSSM_OID CSSMOID_X509V3CertificateExtensionCritical;
+extern const CSSM_OID CSSMOID_X509V3CertificateExtensionId;
+extern const CSSM_OID CSSMOID_X509V3CertificateExtensionStruct;
+extern const CSSM_OID CSSMOID_X509V3CertificateExtensionType;
+extern const CSSM_OID CSSMOID_X509V3CertificateExtensionValue;
+extern const CSSM_OID CSSMOID_X509V3CertificateExtensionsCStruct;
+extern const CSSM_OID CSSMOID_X509V3CertificateExtensionsStruct;
+extern const CSSM_OID CSSMOID_X509V3CertificateNumberOfExtensions;
+extern const CSSM_OID CSSMOID_X509V3SignedCertificate;
+extern const CSSM_OID CSSMOID_X509V3SignedCertificateCStruct;
+extern const CSSM_OID CSSMOID_X9_62;
+extern const CSSM_OID CSSMOID_X9_62_C_TwoCurve;
+extern const CSSM_OID CSSMOID_X9_62_EllCurve;
+extern const CSSM_OID CSSMOID_X9_62_FieldType;
+extern const CSSM_OID CSSMOID_X9_62_PrimeCurve;
+extern const CSSM_OID CSSMOID_X9_62_PubKeyType;
+extern const CSSM_OID CSSMOID_X9_62_SigType;
+extern const CSSM_OID CSSMOID_X_121Address;
+extern const CSSM_OID CSSMOID_ecPublicKey;
+extern const CSSM_OID CSSMOID_secp112r1;
+extern const CSSM_OID CSSMOID_secp112r2;
+extern const CSSM_OID CSSMOID_secp128r1;
+extern const CSSM_OID CSSMOID_secp128r2;
+extern const CSSM_OID CSSMOID_secp160k1;
+extern const CSSM_OID CSSMOID_secp160r1;
+extern const CSSM_OID CSSMOID_secp160r2;
+extern const CSSM_OID CSSMOID_secp192k1;
+extern const CSSM_OID CSSMOID_secp192r1;
+extern const CSSM_OID CSSMOID_secp224k1;
+extern const CSSM_OID CSSMOID_secp224r1;
+extern const CSSM_OID CSSMOID_secp256k1;
+extern const CSSM_OID CSSMOID_secp256r1;
+extern const CSSM_OID CSSMOID_secp384r1;
+extern const CSSM_OID CSSMOID_secp521r1;
+extern const CSSM_OID CSSMOID_sect113r1;
+extern const CSSM_OID CSSMOID_sect113r2;
+extern const CSSM_OID CSSMOID_sect131r1;
+extern const CSSM_OID CSSMOID_sect131r2;
+extern const CSSM_OID CSSMOID_sect163k1;
+extern const CSSM_OID CSSMOID_sect163r1;
+extern const CSSM_OID CSSMOID_sect163r2;
+extern const CSSM_OID CSSMOID_sect193r1;
+extern const CSSM_OID CSSMOID_sect193r2;
+extern const CSSM_OID CSSMOID_sect233k1;
+extern const CSSM_OID CSSMOID_sect233r1;
+extern const CSSM_OID CSSMOID_sect239k1;
+extern const CSSM_OID CSSMOID_sect283k1;
+extern const CSSM_OID CSSMOID_sect283r1;
+extern const CSSM_OID CSSMOID_sect409k1;
+extern const CSSM_OID CSSMOID_sect409r1;
+extern const CSSM_OID CSSMOID_sect571k1;
+extern const CSSM_OID CSSMOID_sect571r1;
 #endif

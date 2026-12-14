@@ -329,7 +329,32 @@ CFStringRef kSecKeyKeyExchangeParameterRequestedSize, kSecKeyKeyExchangeParamete
 
 static CFStringRef CS(const char *s) { return CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8); }
 
+CFStringRef kSecACLAuthorizationAny, kSecACLAuthorizationLogin, kSecACLAuthorizationGenKey, kSecACLAuthorizationDelete, kSecACLAuthorizationExportWrapped, kSecACLAuthorizationExportClear, kSecACLAuthorizationImportWrapped, kSecACLAuthorizationImportClear, kSecACLAuthorizationSign, kSecACLAuthorizationEncrypt, kSecACLAuthorizationDecrypt, kSecACLAuthorizationMAC, kSecACLAuthorizationDerive, kSecACLAuthorizationKeychainCreate, kSecACLAuthorizationKeychainDelete, kSecACLAuthorizationKeychainItemRead, kSecACLAuthorizationKeychainItemInsert, kSecACLAuthorizationKeychainItemModify, kSecACLAuthorizationKeychainItemDelete, kSecACLAuthorizationChangeACL, kSecACLAuthorizationChangeOwner, kSecACLAuthorizationPartitionID, kSecACLAuthorizationIntegrity;
+
 __attribute__((constructor)) static void sec_init_constants(void) {
+    kSecACLAuthorizationAny = CS("ACLAuthorizationAny");
+    kSecACLAuthorizationLogin = CS("ACLAuthorizationLogin");
+    kSecACLAuthorizationGenKey = CS("ACLAuthorizationGenKey");
+    kSecACLAuthorizationDelete = CS("ACLAuthorizationDelete");
+    kSecACLAuthorizationExportWrapped = CS("ACLAuthorizationExportWrapped");
+    kSecACLAuthorizationExportClear = CS("ACLAuthorizationExportClear");
+    kSecACLAuthorizationImportWrapped = CS("ACLAuthorizationImportWrapped");
+    kSecACLAuthorizationImportClear = CS("ACLAuthorizationImportClear");
+    kSecACLAuthorizationSign = CS("ACLAuthorizationSign");
+    kSecACLAuthorizationEncrypt = CS("ACLAuthorizationEncrypt");
+    kSecACLAuthorizationDecrypt = CS("ACLAuthorizationDecrypt");
+    kSecACLAuthorizationMAC = CS("ACLAuthorizationMAC");
+    kSecACLAuthorizationDerive = CS("ACLAuthorizationDerive");
+    kSecACLAuthorizationKeychainCreate = CS("ACLAuthorizationKeychainCreate");
+    kSecACLAuthorizationKeychainDelete = CS("ACLAuthorizationKeychainDelete");
+    kSecACLAuthorizationKeychainItemRead = CS("ACLAuthorizationKeychainItemRead");
+    kSecACLAuthorizationKeychainItemInsert = CS("ACLAuthorizationKeychainItemInsert");
+    kSecACLAuthorizationKeychainItemModify = CS("ACLAuthorizationKeychainItemModify");
+    kSecACLAuthorizationKeychainItemDelete = CS("ACLAuthorizationKeychainItemDelete");
+    kSecACLAuthorizationChangeACL = CS("ACLAuthorizationChangeACL");
+    kSecACLAuthorizationChangeOwner = CS("ACLAuthorizationChangeOwner");
+    kSecACLAuthorizationPartitionID = CS("ACLAuthorizationPartitionID");
+    kSecACLAuthorizationIntegrity = CS("ACLAuthorizationIntegrity");
     kSecClass = CS("class");
     kSecReturnRef = CS("r_Ref");
     kSecReturnData = CS("r_Data");

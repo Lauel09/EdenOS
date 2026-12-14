@@ -177,6 +177,54 @@ SecKeyRef SecKeyCopyPublicKey(SecKeyRef key) {
     return key_copy_public_inner((struct __SecKey *)key);
 }
 
+CFIndex SecKeyGetAlgorithmId(SecKeyRef key) {
+    if (!is_key_obj(key)) return 0;
+    struct __SecKey *k = (struct __SecKey *)key;
+    if (k->kind == 1) return 1;
+    if (k->kind == 2) return 3;
+    return 0;
+}
+
+size_t SecKeyGetSize(SecKeyRef key, uint32_t whichSize) {
+    size_t result = SecKeyGetBlockSize(key);
+    if (whichSize == 0 || whichSize == 10) whichSize = 10;
+    if (SecKeyGetAlgorithmId(key) == 3) {
+        switch (whichSize) {
+            case 2: result = 0; break;
+            case 1: result = (result >= 66 ? 9 : 8) + 2 * result; break;
+            case 10: if (result >= 66) return 521; break;
+        }
+    }
+    if (whichSize == 10) result *= 8;
+    return result;
+}
+
+SecKeyRef SecKeyCreatePublicFromPrivate(SecKeyRef privateKey) {
+    return SecKeyCopyPublicKey(privateKey);
+}
+
+SecKeyRef SecKeyCreateDuplicate(SecKeyRef key) {
+    if (!is_key_obj(key)) return NULL;
+    struct __SecKey *src = (struct __SecKey *)key;
+    SecKeyRef k = key_new();
+    if (!k) return NULL;
+    struct __SecKey *dst = (struct __SecKey *)k;
+    dst->kind = src->kind;
+    dst->keyClass = src->keyClass;
+    dst->permanent = src->permanent;
+    dst->ecCurve = src->ecCurve;
+    dst->ecCoordLen = src->ecCoordLen;
+    if (src->n) { dst->n = dupb(src->n, src->nLen); dst->nLen = src->nLen; }
+    if (src->e) { dst->e = dupb(src->e, src->eLen); dst->eLen = src->eLen; }
+    if (src->d) { dst->d = dupb(src->d, src->dLen); dst->dLen = src->dLen; }
+    if (src->p) { dst->p = dupb(src->p, src->pLen); dst->pLen = src->pLen; }
+    if (src->q) { dst->q = dupb(src->q, src->qLen); dst->qLen = src->qLen; }
+    if (src->ecX) { dst->ecX = dupb(src->ecX, src->ecCoordLen); }
+    if (src->ecY) { dst->ecY = dupb(src->ecY, src->ecCoordLen); }
+    if (src->ecPriv) { dst->ecPriv = dupb(src->ecPriv, src->ecCoordLen); }
+    return k;
+}
+
 void *SecKeyCopyPrivateKey(void *a1) { (void)a1; sec_unimpl_once("SecKeyCopyPrivateKey"); return NULL; }
 
 static CFIndex der_len_size(CFIndex len) {
@@ -1980,4 +2028,58 @@ OSStatus SecIdentitySetSystemIdentity(CFStringRef domain, SecIdentityRef identit
     (void)domain; (void)identity;
     sec_unimpl_once("SecIdentitySetSystemIdentity");
     return ERR_UNIMPL;
+}
+
+static SecKeyRef parse_ec_public_point(const uint8_t *p, CFIndex len) {
+    if (!p || len < 3 || p[0] != 0x04) return NULL;
+    CFIndex coord = (len - 1) / 2;
+    int curve = coord == 32 ? SEC_EC_P256 : coord == 48 ? SEC_EC_P384 : coord == 66 ? SEC_EC_P521 : 0;
+    if (!curve || 1 + 2 * coord != len) return NULL;
+    SecKeyRef k = key_new();
+    if (!k) return NULL;
+    k->kind = 2;
+    k->ecCurve = curve;
+    k->ecCoordLen = coord;
+    k->ecX = dupb(p + 1, coord);
+    k->ecY = dupb(p + 1 + coord, coord);
+    if (!k->ecX || !k->ecY) { CFRelease(k); return NULL; }
+    return k;
+}
+
+SecKeyRef SecKeyCreateFromPublicBytes(CFAllocatorRef allocator, CFIndex algorithmID, const uint8_t *keyData, CFIndex keyDataLength) {
+    (void)allocator;
+    if (!keyData || keyDataLength <= 0) return NULL;
+    if (algorithmID == 1) return parse_rsa_public_der(keyData, keyDataLength);
+    if (algorithmID == 3) return parse_ec_public_point(keyData, keyDataLength);
+    return NULL;
+}
+
+SecKeyRef SecKeyCreateFromPublicData(CFAllocatorRef allocator, CFIndex algorithmID, CFDataRef serialized) {
+    if (!serialized) return NULL;
+    return SecKeyCreateFromPublicBytes(allocator, algorithmID, CFDataGetBytePtr(serialized), CFDataGetLength(serialized));
+}
+
+SecKeyRef SecKeyCreateFromSubjectPublicKeyInfoData(CFAllocatorRef allocator, CFDataRef subjectPublicKeyInfoData) {
+    if (!subjectPublicKeyInfoData) return NULL;
+    const uint8_t *data = CFDataGetBytePtr(subjectPublicKeyInfoData);
+    CFIndex len = CFDataGetLength(subjectPublicKeyInfoData);
+    const uint8_t *p = data, *end = data + len;
+    const uint8_t *seq, *wh; CFIndex seqLen, wl;
+    if (!der_read_tlv(&p, end, 0x30, &seq, &seqLen, &wh)) return NULL;
+    const uint8_t *q = seq, *qend = seq + seqLen;
+    const uint8_t *alg, *algWh; CFIndex algLen, algWl;
+    if (!der_read_tlv(&q, qend, 0x30, &alg, &algLen, &algWh)) return NULL;
+    const uint8_t *bs, *bsWh; CFIndex bsLen, bsWl;
+    if (!der_read_tlv(&q, qend, 0x03, &bs, &bsLen, &bsWh) || bsLen < 1) return NULL;
+    const uint8_t *a = alg, *aend = alg + algLen;
+    const uint8_t *oid, *oidWh; CFIndex oidLen, oidWl;
+    if (!der_read_tlv(&a, aend, 0x06, &oid, &oidLen, &oidWh)) return NULL;
+    static const uint8_t rsaOid[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x01,0x01};
+    static const uint8_t ecOid[] = {0x2a,0x86,0x48,0xce,0x3d,0x02,0x01};
+    if (oidLen == (CFIndex)sizeof rsaOid && memcmp(oid, rsaOid, sizeof rsaOid) == 0)
+        return parse_spki_rsa_public(data, len);
+    if (oidLen == (CFIndex)sizeof ecOid && memcmp(oid, ecOid, sizeof ecOid) == 0)
+        return parse_ec_public_point(bs + 1, bsLen - 1);
+    (void)allocator;
+    return NULL;
 }

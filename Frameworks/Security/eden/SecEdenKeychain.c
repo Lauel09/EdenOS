@@ -21,6 +21,9 @@ extern CFDataRef SecCertificateCopyData(SecCertificateRef certificate);
 #define ERR_PASSPHRASE_REQUIRED -25260
 #define ERR_UNKNOWN_FORMAT -25257
 #define ERR_UNSUPPORTED_FORMAT -25256
+static void kc_write_password(const char *path, uint32_t len, const void *pw);
+static OSStatus kc_check_password(const char *path, uint32_t len, const void *pw);
+static SecKeychainItemRef item_new_with_path(CFDictionaryRef dict, const char *path);
 #define ITEM_MAGIC 0x5ec00021u
 #define KC_MAGIC 0x5ec00022u
 
@@ -35,6 +38,8 @@ struct __SecKeychainItem {
     SecRuntimeBase base;
     uint32_t magic;
     CFMutableDictionaryRef attrs;
+    CFStringRef kcpath;
+    double uid;
 };
 
 struct __SecKeychain {
@@ -42,6 +47,10 @@ struct __SecKeychain {
     uint32_t magic;
     char *path;
     bool locked;
+    uint32_t setVersion;
+    Boolean setLockOnSleep;
+    Boolean setUseLockInterval;
+    uint32_t setLockInterval;
 };
 
 static CFTypeID itemTypeID = 0, kcTypeID = 0;
@@ -51,6 +60,7 @@ static bool uiAllowed = true;
 static void item_finalize(CFTypeRef cf) {
     struct __SecKeychainItem *it = (struct __SecKeychainItem *)cf;
     if (it->attrs) CFRelease(it->attrs);
+    if (it->kcpath) CFRelease(it->kcpath);
 }
 static void kc_finalize(CFTypeRef cf) {
     struct __SecKeychain *kc = (struct __SecKeychain *)cf;
@@ -73,6 +83,8 @@ static SecKeychainItemRef item_new_from_dict(CFDictionaryRef dict) {
     if (!it) return NULL;
     it->magic = ITEM_MAGIC;
     it->attrs = dict ? CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, dict) : NULL;
+    it->kcpath = NULL;
+    it->uid = 0;
     if (!it->attrs) { CFRelease(it); return NULL; }
     return it;
 }
@@ -1407,6 +1419,10 @@ static SecKeychainRef kc_new(const char *path) {
     kc->path = malloc(strlen(path) + 1);
     if (kc->path) strcpy(kc->path, path);
     kc->locked = false;
+    kc->setVersion = 1;
+    kc->setLockOnSleep = true;
+    kc->setUseLockInterval = false;
+    kc->setLockInterval = 0;
     return kc;
 }
 static bool is_kc(CFTypeRef o) {
@@ -1459,6 +1475,7 @@ OSStatus SecKeychainCreate(const char *pathName, uint32_t passwordLength, const 
     int rc = save_store(path, empty);
     CFRelease(empty);
     if (rc) { free(path); return -36; }
+    kc_write_password(path, passwordLength, password);
     *keychain = kc_new(path);
     free(path);
     return *keychain ? 0 : -36;
@@ -1475,8 +1492,11 @@ OSStatus SecKeychainLock(SecKeychainRef keychain) {
     return 0;
 }
 OSStatus SecKeychainUnlock(SecKeychainRef keychain, uint32_t passwordLength, const void *password, bool usePassword) {
-    (void)passwordLength; (void)password; (void)usePassword;
     if (!is_kc(keychain)) return ERR_PARAM;
+    if (usePassword) {
+        OSStatus st = kc_check_password(((struct __SecKeychain *)keychain)->path, passwordLength, password);
+        if (st) return st;
+    }
     ((struct __SecKeychain *)keychain)->locked = false;
     return 0;
 }
@@ -1529,7 +1549,7 @@ static OSStatus legacy_find(SecKeychainRef kc, CFStringRef cls, CFStringRef *key
         } else if (passwordLength) {
             *passwordLength = 0;
         }
-        if (itemRef) *itemRef = item_new_from_dict(item);
+        if (itemRef) *itemRef = item_new_with_path(item, path);
         st = 0;
         break;
     }
@@ -1694,5 +1714,915 @@ OSStatus SecKeychainItemFreeContent(SecKeychainAttributeList *attrList, void *da
         for (uint32_t i = 0; i < attrList->count; i++) free(attrList->attr[i].data);
     }
     free(data);
+    return 0;
+}
+
+/* ---- extended legacy keychain surface (B37) ---- */
+#include <time.h>
+
+#define ERR_INVALID_KEYCHAIN -25295
+#define ERR_BUFFER_TOO_SMALL -25301
+#define ERR_NO_CLASS -25291
+#define ERR_INVALID_ITEM -25304
+#define ERR_INVALID_SEARCH -25305
+#define ERR_AUTH_FAILED -25293
+
+typedef struct __SecKeychainSearch *SecKeychainSearchRef;
+struct __SecKeychainSearch {
+    SecRuntimeBase base;
+    uint32_t magic;
+    CFMutableArrayRef items;
+    CFIndex idx;
+};
+#define SEARCH_MAGIC 0x5ec00023u
+
+typedef struct SecKeychainAttributeInfo { uint32_t count; uint32_t *tag; uint32_t *format; } SecKeychainAttributeInfo;
+typedef struct SecKeychainSettings { uint32_t version; Boolean lockOnSleep; Boolean useLockInterval; uint32_t lockInterval; } SecKeychainSettings;
+typedef int SecPreferencesDomain;
+typedef uint32_t SecKeychainEvent, SecKeychainEventMask;
+typedef struct SecKeychainCallbackInfo { uint32_t version; SecKeychainItemRef item; SecKeychainRef keychain; pid_t pid; } SecKeychainCallbackInfo;
+typedef OSStatus (*SecKeychainCallback)(SecKeychainEvent, SecKeychainCallbackInfo *, void *);
+typedef uint32_t SecItemClass;
+typedef uint32_t CSSM_CSP_HANDLE;
+typedef struct cssm_dl_db_handle { uint32_t DLHandle; uint32_t DBHandle; } CSSM_DL_DB_HANDLE;
+struct cssm_db_unique_record;
+typedef struct cssm_db_unique_record CSSM_DB_UNIQUE_RECORD;
+
+enum { kSecPreferencesDomainUser = 0, kSecPreferencesDomainSystem = 1, kSecPreferencesDomainCommon = 2, kSecPreferencesDomainDynamic = 3 };
+
+extern OSStatus SecAccessCreate(CFStringRef descriptor, CFArrayRef trustedlist, SecAccessRef *accessRef);
+extern unsigned char *CC_SHA256(const void *data, uint32_t len, unsigned char *md);
+
+static SecKeychainRef g_default_kc = NULL;
+static CFMutableArrayRef g_search_list = NULL;
+static SecKeychainRef g_dom_default[4] = {NULL, NULL, NULL, NULL};
+static CFMutableArrayRef g_dom_search[4] = {NULL, NULL, NULL, NULL};
+static SecPreferencesDomain g_pref_domain = 0;
+static SecKeychainSettings g_default_settings = {1, true, false, 0};
+typedef struct { SecKeychainCallback cb; SecKeychainEventMask mask; void *ctx; } KcCallbackRec;
+static KcCallbackRec g_callbacks[16];
+static int g_callback_count = 0;
+static CFTypeID searchTypeID = 0;
+static pthread_once_t searchOnce = PTHREAD_ONCE_INIT;
+
+static char *str_dup(const char *s) {
+    size_t n = strlen(s) + 1;
+    char *r = malloc(n);
+    if (r) memcpy(r, s, n);
+    return r;
+}
+static bool cfstr_to_buf(CFStringRef s, char *buf, size_t n) {
+    return s && CFStringGetCString(s, buf, (CFIndex)n, kCFStringEncodingUTF8);
+}
+static SecKeychainRef kc_default(void) {
+    if (!g_default_kc) {
+        char *p = default_keychain_path();
+        if (p) { g_default_kc = kc_new(p); free(p); }
+    }
+    return g_default_kc;
+}
+static char *kc_path_or_default(SecKeychainRef kc) {
+    if (kc && is_kc(kc) && ((struct __SecKeychain *)kc)->path) return str_dup(((struct __SecKeychain *)kc)->path);
+    return default_keychain_path();
+}
+static double uid_from_item(CFDictionaryRef item) {
+    CFTypeRef d = CFDictionaryGetValue(item, kSecAttrCreationDate);
+    return (d && CFGetTypeID(d) == CFDateGetTypeID()) ? CFDateGetAbsoluteTime(d) : 0;
+}
+static void item_attach(struct __SecKeychainItem *it, const char *path, CFDictionaryRef dict) {
+    if (!it) return;
+    if (path) it->kcpath = CFStringCreateWithCString(kCFAllocatorDefault, path, kCFStringEncodingUTF8);
+    it->uid = dict ? uid_from_item(dict) : 0;
+}
+static SecKeychainItemRef item_new_with_path(CFDictionaryRef dict, const char *path) {
+    SecKeychainItemRef it = item_new_from_dict(dict);
+    item_attach((struct __SecKeychainItem *)it, path, dict);
+    return it;
+}
+static CFIndex store_find_index(CFMutableArrayRef items, struct __SecKeychainItem *it) {
+    for (CFIndex i = 0; i < CFArrayGetCount(items); i++) {
+        CFDictionaryRef d = (CFDictionaryRef)CFArrayGetValueAtIndex(items, i);
+        double u = uid_from_item(d);
+        if (it->uid != 0 && u == it->uid) return i;
+        if (it->uid == 0 && CFEqual(d, it->attrs)) return i;
+    }
+    return -1;
+}
+static CFStringRef key_from_tag(uint32_t tag) {
+    char tb[5];
+    tb[0] = (char)(tag >> 24); tb[1] = (char)(tag >> 16); tb[2] = (char)(tag >> 8); tb[3] = (char)tag; tb[4] = 0;
+    return CFStringCreateWithCString(kCFAllocatorDefault, tb, kCFStringEncodingUTF8);
+}
+static bool tag_is_string(uint32_t tag) {
+    static const uint32_t tags[] = {'svce','acct','srvr','path','sdmn','ptcl','atyp','desc','icmt','labl','gena','kcls'};
+    for (size_t i = 0; i < sizeof tags / sizeof tags[0]; i++) if (tags[i] == tag) return true;
+    return false;
+}
+static bool tag_is_number(uint32_t tag) {
+    static const uint32_t tags[] = {'port','type','crtr','ctyp','cenc','psiz','esiz','prim'};
+    for (size_t i = 0; i < sizeof tags / sizeof tags[0]; i++) if (tags[i] == tag) return true;
+    return false;
+}
+static bool tag_is_bool(uint32_t tag) { return tag == 'invi' || tag == 'nega'; }
+static CFTypeRef value_from_legacy(uint32_t tag, uint32_t len, const void *data) {
+    if (!data) return NULL;
+    if (tag_is_string(tag)) {
+        CFStringRef s = CFStringCreateWithBytes(kCFAllocatorDefault, (const uint8_t *)data, len, kCFStringEncodingUTF8, false);
+        if (s) return s;
+    } else if (tag_is_number(tag) && (len == 4 || len == 8)) {
+        unsigned long long v = 0;
+        for (uint32_t i = 0; i < len; i++) v = (v << 8) | ((const uint8_t *)data)[i];
+        long long sv = (long long)v;
+        return CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &sv);
+    } else if (tag_is_bool(tag) && len == 4) {
+        const uint8_t *b = (const uint8_t *)data;
+        uint32_t v = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) | ((uint32_t)b[2] << 8) | b[3];
+        return v ? (CFTypeRef)CFRetain(kCFBooleanTrue) : (CFTypeRef)CFRetain(kCFBooleanFalse);
+    }
+    return CFDataCreate(kCFAllocatorDefault, (const uint8_t *)data, len);
+}
+static void *value_to_legacy(CFTypeRef v, uint32_t *len) {
+    *len = 0;
+    if (!v) return NULL;
+    CFTypeID t = CFGetTypeID(v);
+    if (t == CFStringGetTypeID()) {
+        CFIndex n = CFStringGetLength(v);
+        CFIndex cap = n * 4 + 1;
+        char *buf = malloc((size_t)cap);
+        if (!buf) return NULL;
+        if (!CFStringGetCString(v, buf, cap, kCFStringEncodingUTF8)) { free(buf); return NULL; }
+        *len = (uint32_t)strlen(buf);
+        return buf;
+    }
+    if (t == CFDataGetTypeID()) {
+        CFIndex n = CFDataGetLength(v);
+        void *buf = malloc(n ? (size_t)n : 1);
+        if (!buf) return NULL;
+        if (n) memcpy(buf, CFDataGetBytePtr(v), (size_t)n);
+        *len = (uint32_t)n;
+        return buf;
+    }
+    if (t == CFNumberGetTypeID()) {
+        long long x = 0;
+        CFNumberGetValue(v, kCFNumberLongLongType, &x);
+        uint32_t n = (x >= 0 && x <= 0xffffffffLL) ? 4 : 8;
+        uint8_t *buf = malloc(n);
+        if (!buf) return NULL;
+        for (uint32_t i = 0; i < n; i++) buf[n - 1 - i] = (uint8_t)((unsigned long long)x >> (8 * i));
+        *len = n;
+        return buf;
+    }
+    if (t == CFBooleanGetTypeID()) {
+        uint32_t x = CFBooleanGetValue(v) ? 1 : 0;
+        uint8_t *buf = malloc(4);
+        if (!buf) return NULL;
+        buf[0] = 0; buf[1] = 0; buf[2] = 0; buf[3] = (uint8_t)x;
+        *len = 4;
+        return buf;
+    }
+    if (t == CFDateGetTypeID()) {
+        CFAbsoluteTime at = CFDateGetAbsoluteTime(v) + kCFAbsoluteTimeIntervalSince1970;
+        time_t secs = (time_t)at;
+        struct tm tmv;
+        gmtime_r(&secs, &tmv);
+        char tmp[32];
+        snprintf(tmp, sizeof tmp, "%04d%02d%02d%02d%02d%02dZ", tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+        size_t n = strlen(tmp);
+        char *buf = malloc(n);
+        if (!buf) return NULL;
+        memcpy(buf, tmp, n);
+        *len = (uint32_t)n;
+        return buf;
+    }
+    return NULL;
+}
+static CFStringRef class_string_from_itemclass(SecItemClass ic) {
+    if (ic == 'genp') return kSecClassGenericPassword;
+    if (ic == 'inet') return kSecClassInternetPassword;
+    if (ic == 'keys') return kSecClassKey;
+    if (ic == 'cert' || ic == 0x80001000) return kSecClassCertificate;
+    return NULL;
+}
+static SecItemClass itemclass_from_class(CFStringRef cls) {
+    if (cf_equal(cls, kSecClassGenericPassword)) return 'genp';
+    if (cf_equal(cls, kSecClassInternetPassword)) return 'inet';
+    if (cf_equal(cls, kSecClassKey)) return 'keys';
+    if (cf_equal(cls, kSecClassCertificate)) return 0x80001000;
+    if (cf_equal(cls, kSecClassIdentity)) return 'idnt';
+    return 0;
+}
+
+static OSStatus kc_check_password(const char *path, uint32_t len, const void *pw) {
+    char side[1100];
+    snprintf(side, sizeof side, "%s.pw", path);
+    FILE *f = fopen(side, "rb");
+    if (!f) return 0;
+    char hex[65] = {0};
+    size_t n = fread(hex, 1, 64, f);
+    fclose(f);
+    if (n != 64) return 0;
+    unsigned char d[32];
+    CC_SHA256(pw ? pw : "", len, d);
+    char want[65];
+    for (int i = 0; i < 32; i++) snprintf(want + i * 2, 3, "%02x", d[i]);
+    return memcmp(want, hex, 64) == 0 ? 0 : ERR_AUTH_FAILED;
+}
+static void kc_write_password(const char *path, uint32_t len, const void *pw) {
+    char side[1100];
+    snprintf(side, sizeof side, "%s.pw", path);
+    unsigned char d[32];
+    CC_SHA256(pw ? pw : "", len, d);
+    FILE *f = fopen(side, "wb");
+    if (!f) return;
+    for (int i = 0; i < 32; i++) fprintf(f, "%02x", d[i]);
+    fclose(f);
+}
+
+OSStatus SecKeychainCopyDefault(SecKeychainRef *keychain) {
+    if (!keychain) return ERR_PARAM;
+    SecKeychainRef d = kc_default();
+    if (!d) return ERR_NO_KEYCHAIN;
+    *keychain = (SecKeychainRef)CFRetain(d);
+    return 0;
+}
+OSStatus SecKeychainSetDefault(SecKeychainRef keychain) {
+    if (keychain && !is_kc(keychain)) return ERR_INVALID_KEYCHAIN;
+    SecKeychainRef n = NULL;
+    if (keychain) n = (SecKeychainRef)CFRetain(keychain);
+    else { char *p = default_keychain_path(); if (p) { n = kc_new(p); free(p); } }
+    if (!n) return ERR_PARAM;
+    if (g_default_kc) CFRelease(g_default_kc);
+    g_default_kc = n;
+    return 0;
+}
+OSStatus SecKeychainCopySearchList(CFArrayRef *searchList) {
+    if (!searchList) return ERR_PARAM;
+    if (g_search_list) { *searchList = CFArrayCreateCopy(kCFAllocatorDefault, g_search_list); return *searchList ? 0 : -108; }
+    SecKeychainRef d = kc_default();
+    if (!d) { *searchList = CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks); return *searchList ? 0 : -108; }
+    const void *v = d;
+    *searchList = CFArrayCreate(kCFAllocatorDefault, &v, 1, &kCFTypeArrayCallBacks);
+    return *searchList ? 0 : -108;
+}
+OSStatus SecKeychainSetSearchList(CFArrayRef searchList) {
+    if (!searchList || CFGetTypeID(searchList) != CFArrayGetTypeID()) return ERR_PARAM;
+    for (CFIndex i = 0; i < CFArrayGetCount(searchList); i++)
+        if (!is_kc(CFArrayGetValueAtIndex(searchList, i))) return ERR_PARAM;
+    if (g_search_list) CFRelease(g_search_list);
+    g_search_list = CFArrayCreateMutableCopy(kCFAllocatorDefault, 0, searchList);
+    return g_search_list ? 0 : -108;
+}
+static int domain_index(SecPreferencesDomain d) {
+    return (d >= kSecPreferencesDomainUser && d <= kSecPreferencesDomainDynamic) ? (int)d : -1;
+}
+OSStatus SecKeychainCopyDomainDefault(SecPreferencesDomain domain, SecKeychainRef *keychain) {
+    if (!keychain) return ERR_PARAM;
+    int di = domain_index(domain);
+    if (di < 0) return ERR_PARAM;
+    SecKeychainRef k = g_dom_default[di];
+    if (!k) {
+        if (di != kSecPreferencesDomainUser) return ERR_NO_KEYCHAIN;
+        k = kc_default();
+    }
+    if (!k) return ERR_NO_KEYCHAIN;
+    *keychain = (SecKeychainRef)CFRetain(k);
+    return 0;
+}
+OSStatus SecKeychainSetDomainDefault(SecPreferencesDomain domain, SecKeychainRef keychain) {
+    int di = domain_index(domain);
+    if (di < 0) return ERR_PARAM;
+    if (keychain && !is_kc(keychain)) return ERR_INVALID_KEYCHAIN;
+    if (g_dom_default[di]) CFRelease(g_dom_default[di]);
+    g_dom_default[di] = keychain ? (SecKeychainRef)CFRetain(keychain) : NULL;
+    return 0;
+}
+OSStatus SecKeychainCopyDomainSearchList(SecPreferencesDomain domain, CFArrayRef *searchList) {
+    if (!searchList) return ERR_PARAM;
+    int di = domain_index(domain);
+    if (di < 0) return ERR_PARAM;
+    if (g_dom_search[di]) { *searchList = CFArrayCreateCopy(kCFAllocatorDefault, g_dom_search[di]); return *searchList ? 0 : -108; }
+    SecKeychainRef k = NULL;
+    if (di == kSecPreferencesDomainUser) k = kc_default();
+    if (!k) { *searchList = CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks); return *searchList ? 0 : -108; }
+    const void *v = k;
+    *searchList = CFArrayCreate(kCFAllocatorDefault, &v, 1, &kCFTypeArrayCallBacks);
+    return *searchList ? 0 : -108;
+}
+OSStatus SecKeychainSetDomainSearchList(SecPreferencesDomain domain, CFArrayRef searchList) {
+    int di = domain_index(domain);
+    if (di < 0) return ERR_PARAM;
+    if (!searchList || CFGetTypeID(searchList) != CFArrayGetTypeID()) return ERR_PARAM;
+    for (CFIndex i = 0; i < CFArrayGetCount(searchList); i++)
+        if (!is_kc(CFArrayGetValueAtIndex(searchList, i))) return ERR_PARAM;
+    if (g_dom_search[di]) CFRelease(g_dom_search[di]);
+    g_dom_search[di] = CFArrayCreateMutableCopy(kCFAllocatorDefault, 0, searchList);
+    return g_dom_search[di] ? 0 : -108;
+}
+OSStatus SecKeychainSetPreferenceDomain(SecPreferencesDomain domain) {
+    if (domain_index(domain) < 0) return ERR_PARAM;
+    g_pref_domain = domain;
+    return 0;
+}
+OSStatus SecKeychainGetPreferenceDomain(SecPreferencesDomain *domain) {
+    if (!domain) return ERR_PARAM;
+    *domain = g_pref_domain;
+    return 0;
+}
+OSStatus SecKeychainGetPath(SecKeychainRef keychain, uint32_t *ioPathLength, char *pathName) {
+    if (!ioPathLength || !pathName) return ERR_PARAM;
+    char buf[1024];
+    const char *path = kc_path(keychain, buf, sizeof buf);
+    uint32_t n = (uint32_t)strlen(path);
+    uint32_t caller = *ioPathLength;
+    *ioPathLength = n;
+    if (n + 1 > caller) return ERR_BUFFER_TOO_SMALL;
+    memcpy(pathName, path, n);
+    pathName[n] = 0;
+    return 0;
+}
+OSStatus SecKeychainDelete(SecKeychainRef keychainOrArray) {
+    if (!keychainOrArray) return ERR_INVALID_KEYCHAIN;
+    if (CFGetTypeID(keychainOrArray) == CFArrayGetTypeID()) {
+        CFArrayRef a = (CFArrayRef)keychainOrArray;
+        OSStatus first = 0;
+        for (CFIndex i = 0; i < CFArrayGetCount(a); i++) {
+            OSStatus s = SecKeychainDelete((SecKeychainRef)CFArrayGetValueAtIndex(a, i));
+            if (s && !first) first = s;
+        }
+        return first;
+    }
+    if (!is_kc(keychainOrArray)) return ERR_INVALID_KEYCHAIN;
+    const char *p = ((struct __SecKeychain *)keychainOrArray)->path;
+    if (!p) return ERR_INVALID_KEYCHAIN;
+    char side[1100];
+    snprintf(side, sizeof side, "%s.pw", p);
+    unlink(side);
+    if (unlink(p) != 0 && errno != ENOENT) return -36;
+    return 0;
+}
+OSStatus SecKeychainCopySettings(SecKeychainRef keychain, SecKeychainSettings *outSettings) {
+    if (!outSettings) return ERR_PARAM;
+    if (keychain && !is_kc(keychain)) return ERR_INVALID_KEYCHAIN;
+    if (keychain) {
+        struct __SecKeychain *kc = (struct __SecKeychain *)keychain;
+        outSettings->version = kc->setVersion;
+        outSettings->lockOnSleep = kc->setLockOnSleep;
+        outSettings->useLockInterval = kc->setUseLockInterval;
+        outSettings->lockInterval = kc->setLockInterval;
+    } else {
+        *outSettings = g_default_settings;
+    }
+    return 0;
+}
+OSStatus SecKeychainSetSettings(SecKeychainRef keychain, const SecKeychainSettings *newSettings) {
+    if (!newSettings) return ERR_PARAM;
+    if (keychain && !is_kc(keychain)) return ERR_INVALID_KEYCHAIN;
+    if (keychain) {
+        struct __SecKeychain *kc = (struct __SecKeychain *)keychain;
+        kc->setVersion = newSettings->version;
+        kc->setLockOnSleep = newSettings->lockOnSleep;
+        kc->setUseLockInterval = newSettings->useLockInterval;
+        kc->setLockInterval = newSettings->lockInterval;
+    } else {
+        g_default_settings = *newSettings;
+    }
+    return 0;
+}
+OSStatus SecKeychainLockAll(void) {
+    if (g_search_list) {
+        for (CFIndex i = 0; i < CFArrayGetCount(g_search_list); i++) {
+            SecKeychainRef k = (SecKeychainRef)CFArrayGetValueAtIndex(g_search_list, i);
+            if (is_kc(k)) ((struct __SecKeychain *)k)->locked = true;
+        }
+    }
+    if (g_default_kc) ((struct __SecKeychain *)g_default_kc)->locked = true;
+    return 0;
+}
+OSStatus SecKeychainGetUserInteractionAllowed(Boolean *state) {
+    if (!state) return 4;
+    *state = uiAllowed;
+    return 0;
+}
+OSStatus SecKeychainGetVersion(uint32_t *returnVers) {
+    if (!returnVers) return 0;
+    *returnVers = 0x02028000;
+    return 0;
+}
+OSStatus SecKeychainGetCSPHandle(SecKeychainRef keychain, CSSM_CSP_HANDLE *cspHandle) {
+    if (!cspHandle) return ERR_PARAM;
+    if (keychain && !is_kc(keychain)) return ERR_INVALID_KEYCHAIN;
+    sec_unimpl_once("SecKeychainGetCSPHandle");
+    return ERR_UNIMPL;
+}
+OSStatus SecKeychainGetDLDBHandle(SecKeychainRef keychain, CSSM_DL_DB_HANDLE *dldbHandle) {
+    if (!dldbHandle) return ERR_PARAM;
+    if (keychain && !is_kc(keychain)) return ERR_INVALID_KEYCHAIN;
+    sec_unimpl_once("SecKeychainGetDLDBHandle");
+    return ERR_UNIMPL;
+}
+OSStatus SecKeychainCopyAccess(SecKeychainRef keychain, SecAccessRef *access) {
+    if (!access) return ERR_PARAM;
+    if (keychain && !is_kc(keychain)) return ERR_INVALID_KEYCHAIN;
+    return SecAccessCreate(CFSTR("keychain"), NULL, access);
+}
+OSStatus SecKeychainSetAccess(SecKeychainRef keychain, SecAccessRef access) {
+    (void)access;
+    if (keychain && !is_kc(keychain)) return ERR_INVALID_KEYCHAIN;
+    return 0;
+}
+OSStatus SecKeychainAddCallback(SecKeychainCallback callbackFunction, SecKeychainEventMask eventMask, void *userContext) {
+    if (!callbackFunction) return ERR_PARAM;
+    if (g_callback_count >= 16) return ERR_PARAM;
+    g_callbacks[g_callback_count].cb = callbackFunction;
+    g_callbacks[g_callback_count].mask = eventMask;
+    g_callbacks[g_callback_count].ctx = userContext;
+    g_callback_count++;
+    return 0;
+}
+OSStatus SecKeychainRemoveCallback(SecKeychainCallback callbackFunction) {
+    if (!callbackFunction) return ERR_PARAM;
+    for (int i = 0; i < g_callback_count; i++) {
+        if (g_callbacks[i].cb == callbackFunction) {
+            for (int j = i; j + 1 < g_callback_count; j++) g_callbacks[j] = g_callbacks[j + 1];
+            g_callback_count--;
+            return 0;
+        }
+    }
+    return 0;
+}
+static const uint32_t kGenpAttrs[] = {'cdat','mdat','desc','icmt','crtr','type','invi','nega','acct','svce','gena'};
+static const uint32_t kInetAttrs[] = {'cdat','mdat','desc','icmt','crtr','type','invi','nega','acct','srvr','ptcl','atyp','port','path','sdmn'};
+static const uint32_t kKeyAttrs[] = {'cdat','mdat','desc','icmt','crtr','type','invi','nega','kcls','klbl','prim','psiz','esiz'};
+static const uint32_t kCertAttrs[] = {'cdat','mdat','desc','icmt','crtr','type','invi','nega','subj','issu','snbr','skid','pkht','ctyp','cenc'};
+OSStatus SecKeychainAttributeInfoForItemID(SecKeychainRef keychain, uint32_t itemID, SecKeychainAttributeInfo **info) {
+    if (!info) return ERR_PARAM;
+    if (keychain && !is_kc(keychain)) return ERR_INVALID_KEYCHAIN;
+    const uint32_t *tags = NULL;
+    uint32_t n = 0;
+    if (itemID == 'genp') { tags = kGenpAttrs; n = sizeof kGenpAttrs / sizeof kGenpAttrs[0]; }
+    else if (itemID == 'inet') { tags = kInetAttrs; n = sizeof kInetAttrs / sizeof kInetAttrs[0]; }
+    else if (itemID == 'keys') { tags = kKeyAttrs; n = sizeof kKeyAttrs / sizeof kKeyAttrs[0]; }
+    else if (itemID == 'cert' || itemID == 0x80001000) { tags = kCertAttrs; n = sizeof kCertAttrs / sizeof kCertAttrs[0]; }
+    else return ERR_NO_CLASS;
+    SecKeychainAttributeInfo *ai = malloc(sizeof *ai);
+    if (!ai) return -108;
+    ai->count = n;
+    ai->tag = malloc(n * sizeof(uint32_t));
+    ai->format = NULL;
+    if (!ai->tag) { free(ai); return -108; }
+    memcpy(ai->tag, tags, n * sizeof(uint32_t));
+    *info = ai;
+    return 0;
+}
+OSStatus SecKeychainFreeAttributeInfo(SecKeychainAttributeInfo *info) {
+    if (!info) return ERR_PARAM;
+    free(info->tag);
+    free(info->format);
+    free(info);
+    return 0;
+}
+OSStatus SecKeychainItemCopyAttributesAndData(SecKeychainItemRef itemRef, SecKeychainAttributeInfo *info, SecItemClass *itemClass, SecKeychainAttributeList **attrList, uint32_t *length, void **outData) {
+    if (!itemRef || ((struct __SecKeychainItem *)itemRef)->magic != ITEM_MAGIC) return ERR_INVALID_ITEM;
+    struct __SecKeychainItem *it = (struct __SecKeychainItem *)itemRef;
+    if (itemClass) {
+        CFTypeRef c = CFDictionaryGetValue(it->attrs, kSecClass);
+        *itemClass = c ? itemclass_from_class((CFStringRef)c) : 0;
+    }
+    if (info && attrList) {
+        SecKeychainAttributeList *l = malloc(sizeof *l);
+        if (!l) return -108;
+        l->count = info->count;
+        l->attr = info->count ? calloc(info->count, sizeof(SecKeychainAttribute)) : NULL;
+        for (uint32_t i = 0; i < info->count; i++) {
+            l->attr[i].tag = info->tag[i];
+            CFStringRef key = key_from_tag(info->tag[i]);
+            CFTypeRef v = key ? CFDictionaryGetValue(it->attrs, key) : NULL;
+            l->attr[i].data = value_to_legacy(v, &l->attr[i].length);
+            if (key) CFRelease(key);
+        }
+        *attrList = l;
+    }
+    if (outData) {
+        CFTypeRef dv = CFDictionaryGetValue(it->attrs, kSecValueData);
+        CFIndex dl = (dv && CFGetTypeID(dv) == CFDataGetTypeID()) ? CFDataGetLength(dv) : 0;
+        void *buf = malloc(dl ? (size_t)dl : 1);
+        if (!buf) return -108;
+        if (dl) memcpy(buf, CFDataGetBytePtr(dv), (size_t)dl);
+        *outData = buf;
+        if (length) *length = (uint32_t)dl;
+    }
+    return 0;
+}
+OSStatus SecKeychainItemFreeAttributesAndData(SecKeychainAttributeList *attrList, void *data) {
+    if (attrList) {
+        if (attrList->attr) {
+            for (uint32_t i = 0; i < attrList->count; i++) free(attrList->attr[i].data);
+            free(attrList->attr);
+        }
+        free(attrList);
+    }
+    free(data);
+    return 0;
+}
+OSStatus SecKeychainItemCreateFromContent(SecItemClass itemClass, SecKeychainAttributeList *attrList, uint32_t length, const void *data, SecKeychainRef keychainRef, SecAccessRef initialAccess, SecKeychainItemRef *itemRef) {
+    (void)initialAccess;
+    if (length != 0 && !data) return ERR_PARAM;
+    if (itemRef) *itemRef = NULL;
+    if (keychainRef && !is_kc(keychainRef)) return ERR_INVALID_KEYCHAIN;
+    CFStringRef cls = class_string_from_itemclass(itemClass);
+    if (!cls) return ERR_NO_CLASS;
+    CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!d) return -108;
+    CFDictionarySetValue(d, kSecClass, cls);
+    if (attrList) {
+        for (uint32_t i = 0; i < attrList->count; i++) {
+            uint32_t tag = attrList->attr[i].tag;
+            CFStringRef key = key_from_tag(tag);
+            CFTypeRef v = value_from_legacy(tag, attrList->attr[i].length, attrList->attr[i].data);
+            if (key && v) CFDictionarySetValue(d, key, v);
+            if (v) CFRelease(v);
+            if (key) CFRelease(key);
+        }
+    }
+    if (data) {
+        CFDataRef dd = CFDataCreate(kCFAllocatorDefault, (const uint8_t *)data, length);
+        if (dd) { CFDictionarySetValue(d, kSecValueData, dd); CFRelease(dd); }
+    }
+    CFDateRef now = CFDateCreate(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent());
+    if (now) {
+        CFDictionarySetValue(d, kSecAttrCreationDate, now);
+        CFDictionarySetValue(d, kSecAttrModificationDate, now);
+        CFRelease(now);
+    }
+    if (!CFDictionaryGetValue(d, kSecAttrLabel)) {
+        CFTypeRef lbl = CFDictionaryGetValue(d, kSecAttrService);
+        if (!lbl) lbl = CFDictionaryGetValue(d, kSecAttrServer);
+        if (!lbl) lbl = CFDictionaryGetValue(d, kSecAttrAccount);
+        if (lbl) CFDictionarySetValue(d, kSecAttrLabel, lbl);
+    }
+    char *path = kc_path_or_default(keychainRef);
+    SecKeychainItemRef ref = NULL;
+    OSStatus st = path ? store_add(path, d, itemRef ? &ref : NULL) : ERR_NO_KEYCHAIN;
+    if (st == 0 && itemRef) {
+        item_attach((struct __SecKeychainItem *)ref, path, d);
+        *itemRef = ref;
+    }
+    free(path);
+    CFRelease(d);
+    return st;
+}
+OSStatus SecKeychainItemModifyContent(SecKeychainItemRef itemRef, const SecKeychainAttributeList *attrList, uint32_t length, const void *data) {
+    if (!itemRef || ((struct __SecKeychainItem *)itemRef)->magic != ITEM_MAGIC) return ERR_INVALID_ITEM;
+    struct __SecKeychainItem *it = (struct __SecKeychainItem *)itemRef;
+    char path[1024];
+    if (!cfstr_to_buf(it->kcpath, path, sizeof path)) return ERR_INVALID_ITEM;
+    CFMutableArrayRef items = load_store(path);
+    CFIndex idx = store_find_index(items, it);
+    if (idx < 0) { CFRelease(items); return ERR_INVALID_ITEM; }
+    CFMutableDictionaryRef d = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, (CFDictionaryRef)CFArrayGetValueAtIndex(items, idx));
+    if (attrList) {
+        for (uint32_t i = 0; i < attrList->count; i++) {
+            uint32_t tag = attrList->attr[i].tag;
+            CFStringRef key = key_from_tag(tag);
+            CFTypeRef v = value_from_legacy(tag, attrList->attr[i].length, attrList->attr[i].data);
+            if (key && v) { CFDictionarySetValue(d, key, v); CFDictionarySetValue(it->attrs, key, v); }
+            if (v) CFRelease(v);
+            if (key) CFRelease(key);
+        }
+    }
+    if (data) {
+        CFDataRef dd = CFDataCreate(kCFAllocatorDefault, (const uint8_t *)data, length);
+        if (dd) { CFDictionarySetValue(d, kSecValueData, dd); CFDictionarySetValue(it->attrs, kSecValueData, dd); CFRelease(dd); }
+    }
+    CFDateRef now = CFDateCreate(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent());
+    if (now) { CFDictionarySetValue(d, kSecAttrModificationDate, now); CFDictionarySetValue(it->attrs, kSecAttrModificationDate, now); CFRelease(now); }
+    CFArraySetValueAtIndex(items, idx, d);
+    int rc = save_store(path, items);
+    CFRelease(d);
+    CFRelease(items);
+    return rc ? -36 : 0;
+}
+OSStatus SecKeychainItemModifyAttributesAndData(SecKeychainItemRef itemRef, const SecKeychainAttributeList *attrList, uint32_t length, const void *data) {
+    return SecKeychainItemModifyContent(itemRef, attrList, length, data);
+}
+OSStatus SecKeychainItemDelete(SecKeychainItemRef itemRef) {
+    if (!itemRef || ((struct __SecKeychainItem *)itemRef)->magic != ITEM_MAGIC) return ERR_INVALID_ITEM;
+    struct __SecKeychainItem *it = (struct __SecKeychainItem *)itemRef;
+    char path[1024];
+    if (!cfstr_to_buf(it->kcpath, path, sizeof path)) return ERR_INVALID_ITEM;
+    CFMutableArrayRef items = load_store(path);
+    CFIndex idx = store_find_index(items, it);
+    if (idx < 0) { CFRelease(items); return ERR_INVALID_ITEM; }
+    CFArrayRemoveValueAtIndex(items, idx);
+    int rc = save_store(path, items);
+    CFRelease(items);
+    return rc ? -36 : 0;
+}
+OSStatus SecKeychainItemCopyKeychain(SecKeychainItemRef itemRef, SecKeychainRef *keychainRef) {
+    if (!itemRef || ((struct __SecKeychainItem *)itemRef)->magic != ITEM_MAGIC) return ERR_INVALID_ITEM;
+    if (!keychainRef) return ERR_PARAM;
+    struct __SecKeychainItem *it = (struct __SecKeychainItem *)itemRef;
+    char path[1024];
+    if (!cfstr_to_buf(it->kcpath, path, sizeof path)) return ERR_NO_KEYCHAIN;
+    *keychainRef = kc_new(path);
+    return *keychainRef ? 0 : ERR_NO_KEYCHAIN;
+}
+OSStatus SecKeychainItemCreateCopy(SecKeychainItemRef itemRef, SecKeychainRef destKeychainRef, SecAccessRef initialAccess, SecKeychainItemRef *itemCopy) {
+    (void)initialAccess;
+    if (itemCopy) *itemCopy = NULL;
+    if (!itemRef || ((struct __SecKeychainItem *)itemRef)->magic != ITEM_MAGIC) return ERR_INVALID_ITEM;
+    if (destKeychainRef && !is_kc(destKeychainRef)) return ERR_INVALID_KEYCHAIN;
+    struct __SecKeychainItem *it = (struct __SecKeychainItem *)itemRef;
+    char *dest = kc_path_or_default(destKeychainRef);
+    if (!dest) return ERR_NO_KEYCHAIN;
+    CFMutableDictionaryRef d = (CFMutableDictionaryRef)clean_attrs(it->attrs);
+    CFDictionaryRemoveValue(d, kSecAttrCreationDate);
+    CFDictionaryRemoveValue(d, kSecAttrModificationDate);
+    CFTypeRef dv = CFDictionaryGetValue(it->attrs, kSecValueData);
+    if (dv) CFDictionarySetValue(d, kSecValueData, dv);
+    CFTypeRef ek = CFDictionaryGetValue(it->attrs, EKKEY);
+    if (ek) CFDictionarySetValue(d, EKKEY, ek);
+    CFDateRef now = CFDateCreate(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent());
+    if (now) {
+        CFDictionarySetValue(d, kSecAttrCreationDate, now);
+        CFDictionarySetValue(d, kSecAttrModificationDate, now);
+        CFRelease(now);
+    }
+    SecKeychainItemRef ref = NULL;
+    OSStatus st = store_add(dest, d, itemCopy ? &ref : NULL);
+    if (st == 0 && itemCopy) {
+        item_attach((struct __SecKeychainItem *)ref, dest, d);
+        *itemCopy = ref;
+    }
+    CFRelease(d);
+    free(dest);
+    return st;
+}
+OSStatus SecKeychainItemCreatePersistentReference(SecKeychainItemRef itemRef, CFDataRef *persistentItemRef) {
+    if (!persistentItemRef || !itemRef) return ERR_PARAM;
+    *persistentItemRef = NULL;
+    if (((struct __SecKeychainItem *)itemRef)->magic != ITEM_MAGIC) return ERR_INVALID_ITEM;
+    struct __SecKeychainItem *it = (struct __SecKeychainItem *)itemRef;
+    char path[1024];
+    if (!cfstr_to_buf(it->kcpath, path, sizeof path)) return ERR_INVALID_ITEM;
+    uint32_t n = (uint32_t)strlen(path);
+    CFMutableDataRef d = CFDataCreateMutable(kCFAllocatorDefault, 0);
+    if (!d) return -108;
+    CFDataAppendBytes(d, (const uint8_t *)"EDPR1", 5);
+    uint8_t lb[4] = {(uint8_t)(n >> 24), (uint8_t)(n >> 16), (uint8_t)(n >> 8), (uint8_t)n};
+    CFDataAppendBytes(d, lb, 4);
+    CFDataAppendBytes(d, (const uint8_t *)path, n);
+    uint64_t bits = 0;
+    memcpy(&bits, &it->uid, 8);
+    uint8_t ub[8];
+    for (int i = 0; i < 8; i++) ub[i] = (uint8_t)(bits >> (8 * (7 - i)));
+    CFDataAppendBytes(d, ub, 8);
+    *persistentItemRef = d;
+    return 0;
+}
+OSStatus SecKeychainItemCopyFromPersistentReference(CFDataRef persistentItemRef, SecKeychainItemRef *itemRef) {
+    if (!persistentItemRef || !itemRef) return ERR_PARAM;
+    *itemRef = NULL;
+    const uint8_t *p = CFDataGetBytePtr(persistentItemRef);
+    CFIndex n = CFDataGetLength(persistentItemRef);
+    if (n < 17 || memcmp(p, "EDPR1", 5) != 0) return ERR_INVALID_ITEM;
+    uint32_t plen = ((uint32_t)p[5] << 24) | ((uint32_t)p[6] << 16) | ((uint32_t)p[7] << 8) | p[8];
+    if ((CFIndex)(9 + plen + 8) > n) return ERR_INVALID_ITEM;
+    char path[1024];
+    if (plen >= sizeof path) return ERR_INVALID_ITEM;
+    memcpy(path, p + 9, plen);
+    path[plen] = 0;
+    uint64_t bits = 0;
+    for (int i = 0; i < 8; i++) bits = (bits << 8) | p[9 + plen + i];
+    double uid = 0;
+    memcpy(&uid, &bits, 8);
+    CFMutableArrayRef items = load_store(path);
+    for (CFIndex i = 0; i < CFArrayGetCount(items); i++) {
+        CFDictionaryRef d = (CFDictionaryRef)CFArrayGetValueAtIndex(items, i);
+        if (uid != 0 && uid_from_item(d) == uid) { *itemRef = item_new_with_path(d, path); break; }
+    }
+    CFRelease(items);
+    return *itemRef ? 0 : ERR_NOT_FOUND;
+}
+OSStatus SecKeychainItemCopyAccess(SecKeychainItemRef itemRef, SecAccessRef *access) {
+    if (!itemRef || ((struct __SecKeychainItem *)itemRef)->magic != ITEM_MAGIC) return ERR_INVALID_ITEM;
+    if (!access) return ERR_PARAM;
+    return SecAccessCreate(CFSTR("item"), NULL, access);
+}
+OSStatus SecKeychainItemSetAccess(SecKeychainItemRef itemRef, SecAccessRef access) {
+    (void)access;
+    if (!itemRef || ((struct __SecKeychainItem *)itemRef)->magic != ITEM_MAGIC) return ERR_INVALID_ITEM;
+    return 0;
+}
+OSStatus SecKeychainItemGetUniqueRecordID(SecKeychainItemRef itemRef, const CSSM_DB_UNIQUE_RECORD **uniqueRecordID) {
+    if (!itemRef || ((struct __SecKeychainItem *)itemRef)->magic != ITEM_MAGIC) return ERR_INVALID_ITEM;
+    if (!uniqueRecordID) return ERR_PARAM;
+    sec_unimpl_once("SecKeychainItemGetUniqueRecordID");
+    *uniqueRecordID = NULL;
+    return ERR_UNIMPL;
+}
+OSStatus SecKeychainItemGetDLDBHandle(SecKeychainItemRef itemRef, CSSM_DL_DB_HANDLE *dldbHandle) {
+    if (!itemRef || ((struct __SecKeychainItem *)itemRef)->magic != ITEM_MAGIC) return ERR_INVALID_ITEM;
+    if (!dldbHandle) return ERR_PARAM;
+    sec_unimpl_once("SecKeychainItemGetDLDBHandle");
+    return ERR_UNIMPL;
+}
+OSStatus SecKeyGetCSSMKey(SecKeyRef key, const void **cssmKey) {
+    (void)key;
+    if (cssmKey) *cssmKey = NULL;
+    sec_unimpl_once("SecKeyGetCSSMKey");
+    return ERR_UNIMPL;
+}
+
+static void search_finalize(CFTypeRef cf) {
+    struct __SecKeychainSearch *s = (struct __SecKeychainSearch *)cf;
+    if (s->items) CFRelease(s->items);
+}
+static void register_search(void) {
+    static const SecRuntimeClass searchClass = {0, "SecKeychainSearch", NULL, NULL, search_finalize, NULL, NULL, NULL, NULL, NULL, NULL, 0};
+    searchTypeID = _CFRuntimeRegisterClass(&searchClass);
+}
+CFTypeID SecKeychainSearchGetTypeID(void) { pthread_once(&searchOnce, register_search); return searchTypeID; }
+static CFMutableArrayRef search_paths(void) {
+    CFMutableArrayRef a = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!a) return NULL;
+    if (g_search_list) {
+        for (CFIndex i = 0; i < CFArrayGetCount(g_search_list); i++) {
+            SecKeychainRef k = (SecKeychainRef)CFArrayGetValueAtIndex(g_search_list, i);
+            char *p = kc_path_or_default(k);
+            if (p) { CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, p, kCFStringEncodingUTF8); if (s) { CFArrayAppendValue(a, s); CFRelease(s); } free(p); }
+        }
+    } else {
+        char *p = default_keychain_path();
+        if (p) { CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, p, kCFStringEncodingUTF8); if (s) { CFArrayAppendValue(a, s); CFRelease(s); } free(p); }
+    }
+    return a;
+}
+OSStatus SecKeychainSearchCreateFromAttributes(CFTypeRef keychainOrArray, SecItemClass itemClass, const SecKeychainAttributeList *attrList, SecKeychainSearchRef *searchRef) {
+    if (!searchRef) return ERR_PARAM;
+    *searchRef = NULL;
+    CFMutableArrayRef paths = NULL;
+    if (!keychainOrArray) {
+        paths = search_paths();
+    } else if (CFGetTypeID(keychainOrArray) == CFArrayGetTypeID()) {
+        paths = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+        CFArrayRef a = (CFArrayRef)keychainOrArray;
+        for (CFIndex i = 0; i < CFArrayGetCount(a); i++) {
+            SecKeychainRef k = (SecKeychainRef)CFArrayGetValueAtIndex(a, i);
+            if (!is_kc(k)) { CFRelease(paths); return ERR_INVALID_KEYCHAIN; }
+            char *p = kc_path_or_default(k);
+            if (p) { CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, p, kCFStringEncodingUTF8); if (s) { CFArrayAppendValue(paths, s); CFRelease(s); } free(p); }
+        }
+    } else if (is_kc(keychainOrArray)) {
+        paths = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+        char *p = kc_path_or_default((SecKeychainRef)keychainOrArray);
+        if (p) { CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, p, kCFStringEncodingUTF8); if (s) { CFArrayAppendValue(paths, s); CFRelease(s); } free(p); }
+    } else {
+        return ERR_INVALID_KEYCHAIN;
+    }
+    if (!paths) return -108;
+    pthread_once(&searchOnce, register_search);
+    struct __SecKeychainSearch *s = (struct __SecKeychainSearch *)_CFRuntimeCreateInstance(kCFAllocatorDefault, searchTypeID, sizeof(struct __SecKeychainSearch) - sizeof(SecRuntimeBase), NULL);
+    if (!s) { CFRelease(paths); return -108; }
+    s->magic = SEARCH_MAGIC;
+    s->items = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    s->idx = 0;
+    CFStringRef cls = class_string_from_itemclass(itemClass);
+    for (CFIndex pi = 0; pi < CFArrayGetCount(paths); pi++) {
+        char path[1024];
+        if (!cfstr_to_buf((CFStringRef)CFArrayGetValueAtIndex(paths, pi), path, sizeof path)) continue;
+        CFMutableArrayRef items = load_store(path);
+        for (CFIndex i = 0; i < CFArrayGetCount(items); i++) {
+            CFDictionaryRef d = (CFDictionaryRef)CFArrayGetValueAtIndex(items, i);
+            if (cls) {
+                CFTypeRef c = CFDictionaryGetValue(d, kSecClass);
+                if (!c || !cf_equal(c, cls)) continue;
+            }
+            bool match = true;
+            for (uint32_t j = 0; attrList && j < attrList->count && match; j++) {
+                uint32_t tag = attrList->attr[j].tag;
+                CFStringRef key = key_from_tag(tag);
+                CFTypeRef want = value_from_legacy(tag, attrList->attr[j].length, attrList->attr[j].data);
+                CFTypeRef got = key ? CFDictionaryGetValue(d, key) : NULL;
+                if (!want || !got || !cf_equal(want, got)) match = false;
+                if (want) CFRelease(want);
+                if (key) CFRelease(key);
+            }
+            if (!match) continue;
+            SecKeychainItemRef it = item_new_with_path(d, path);
+            if (it) { CFArrayAppendValue(s->items, it); CFRelease(it); }
+        }
+        CFRelease(items);
+    }
+    CFRelease(paths);
+    *searchRef = s;
+    return 0;
+}
+OSStatus SecKeychainSearchCopyNext(SecKeychainSearchRef searchRef, SecKeychainItemRef *itemRef) {
+    if (!searchRef || ((struct __SecKeychainSearch *)searchRef)->magic != SEARCH_MAGIC) return ERR_INVALID_SEARCH;
+    if (!itemRef) return ERR_PARAM;
+    struct __SecKeychainSearch *s = (struct __SecKeychainSearch *)searchRef;
+    if (s->idx >= CFArrayGetCount(s->items)) { *itemRef = NULL; return ERR_NOT_FOUND; }
+    *itemRef = (SecKeychainItemRef)CFRetain(CFArrayGetValueAtIndex(s->items, s->idx));
+    s->idx++;
+    return 0;
+}
+
+/* ---- B45: data-protection keychain entry points (secd-only imports) ---- */
+
+static OSStatus ios_keychain_args(CFDictionaryRef d) {
+    if (!d) return ERR_PARAM;
+    if (CFDictionaryGetValue(d, kSecUseKeychain)) return ERR_PARAM;
+    if (CFDictionaryGetValue(d, kSecMatchSearchList)) return ERR_PARAM;
+    return 0;
+}
+
+OSStatus SecItemAdd_ios(CFDictionaryRef attributes, CFTypeRef *result) {
+    OSStatus st = ios_keychain_args(attributes);
+    if (st) return st;
+    CFTypeRef saved = result ? *result : NULL;
+    st = SecItemAdd(attributes, result);
+    if (st && result) *result = saved;
+    return st;
+}
+
+OSStatus SecItemCopyMatching_ios(CFDictionaryRef query, CFTypeRef *result) {
+    OSStatus st = ios_keychain_args(query);
+    if (st) return st;
+    CFTypeRef saved = result ? *result : NULL;
+    st = SecItemCopyMatching(query, result);
+    if (st && result) *result = saved;
+    return st;
+}
+
+OSStatus SecItemUpdate_ios(CFDictionaryRef query, CFDictionaryRef attributesToUpdate) {
+    OSStatus st = ios_keychain_args(query);
+    if (st) return st;
+    return SecItemUpdate(query, attributesToUpdate);
+}
+
+OSStatus SecItemDelete_ios(CFDictionaryRef query) {
+    OSStatus st = ios_keychain_args(query);
+    if (st) return st;
+    return SecItemDelete(query);
+}
+
+/* ---- B45: SecIdentitySearch ---- */
+
+typedef struct __SecIdentitySearch *SecIdentitySearchRef;
+
+static void identity_search_add(CFMutableArrayRef out, const char *path) {
+    CFMutableArrayRef items = load_store(path);
+    if (!items) return;
+    for (CFIndex i = 0; i < CFArrayGetCount(items); i++) {
+        CFDictionaryRef it = (CFDictionaryRef)CFArrayGetValueAtIndex(items, i);
+        CFTypeRef cls = CFDictionaryGetValue(it, kSecClass);
+        if (!cls || !cf_equal(cls, kSecClassIdentity)) continue;
+        CFTypeRef ref = ref_for_item(it);
+        if (ref && CFGetTypeID(ref) == SecIdentityGetTypeID()) CFArrayAppendValue(out, ref);
+        if (ref) CFRelease(ref);
+    }
+    CFRelease(items);
+}
+
+static CFMutableArrayRef identity_search_new(CFTypeRef keychainOrArray) {
+    CFMutableArrayRef out = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!out) return NULL;
+    if (keychainOrArray && CFGetTypeID(keychainOrArray) == CFArrayGetTypeID() && CFArrayGetCount((CFArrayRef)keychainOrArray) > 0) {
+        for (CFIndex i = 0; i < CFArrayGetCount((CFArrayRef)keychainOrArray); i++) {
+            char *p = path_from_ref(CFArrayGetValueAtIndex((CFArrayRef)keychainOrArray, i));
+            if (p) { identity_search_add(out, p); free(p); }
+        }
+    } else {
+        char *p = path_from_ref(keychainOrArray);
+        if (!p) p = default_keychain_path();
+        if (p) { identity_search_add(out, p); free(p); }
+    }
+    return out;
+}
+
+OSStatus SecIdentitySearchCreate(CFTypeRef keychainOrArray, uint32_t keyUsage, SecIdentitySearchRef *searchRef) {
+    (void)keyUsage;
+    if (!searchRef) return ERR_PARAM;
+    *searchRef = NULL;
+    CFMutableArrayRef a = identity_search_new(keychainOrArray);
+    if (!a) return ERR_PARAM;
+    *searchRef = (SecIdentitySearchRef)a;
+    return 0;
+}
+
+OSStatus SecIdentitySearchCreateWithPolicy(SecPolicyRef policy, CFStringRef idString, uint32_t keyUsage, CFTypeRef keychainOrArray, Boolean returnOnlyValidIdentities, SecIdentitySearchRef *searchRef) {
+    (void)policy; (void)idString; (void)returnOnlyValidIdentities;
+    return SecIdentitySearchCreate(keychainOrArray, keyUsage, searchRef);
+}
+
+OSStatus SecIdentitySearchCopyNext(SecIdentitySearchRef searchRef, SecIdentityRef *identity) {
+    if (!searchRef || !identity) return ERR_PARAM;
+    *identity = NULL;
+    CFMutableArrayRef a = (CFMutableArrayRef)searchRef;
+    if (CFArrayGetCount(a) == 0) return ERR_NOT_FOUND;
+    *identity = (SecIdentityRef)CFRetain(CFArrayGetValueAtIndex(a, 0));
+    if (!*identity) return ERR_NOT_FOUND;
+    CFArrayRemoveValueAtIndex(a, 0);
     return 0;
 }
