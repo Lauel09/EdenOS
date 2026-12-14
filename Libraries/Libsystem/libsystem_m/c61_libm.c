@@ -249,7 +249,7 @@ double fmod(double x, double y)
 		if (dis_snan(x) || dis_snan(y)) feraiseexcept(FE_INVALID);
 		return d_isnanb(y) ? dquiet(y) : dquiet(x);
 	}
-	if (d_isinfb(x) || y == 0.0) return dfrom(0x7ff8000000000000ULL);
+	if (d_isinfb(x) || (dbits(y) & 0x7fffffffffffffffULL) == 0) return dfrom(0x7ff8000000000000ULL);
 	return ___c61_fmod_impl(x, y);
 }
 float fmodf(float x, float y)
@@ -258,7 +258,7 @@ float fmodf(float x, float y)
 		if (fis_snan(x) || fis_snan(y)) feraiseexcept(FE_INVALID);
 		return f_isnanb(y) ? fquiet(y) : fquiet(x);
 	}
-	if (f_isinfb(x) || y == 0.0f) return ffrom(0x7fc00000U);
+	if (f_isinfb(x) || (fbits(y) & 0x7fffffffU) == 0) return ffrom(0x7fc00000U);
 	return ___c61_fmodf_impl(x, y);
 }
 double fdim(double x, double y)

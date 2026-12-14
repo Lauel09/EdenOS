@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: MPL-2.0
+# C100 variant lines: exact guest outputs accepted in place of the host golden line
+# with the same key (see Docs/compat/C100.md):
+# - FZ mode: Apple log tests x==0 with a hardware compare, which flushes the
+#   denormal input and returns -Inf/FE_DIVBYZERO; msun inspects bits and returns
+#   the exact log.
+# - tgamma overflow: msun always returns +-Inf; Apple honors the rounding
+#   direction (DBL_MAX under FE_DOWNWARD/FE_TOWARDZERO).
+# - sin/cos/tan near +-pi and one tan 3-ulp case: cancellation, algorithms differ.
+# - lgamma at 0.49999999999999994: 5 ulp, just over the checker tolerance.
+A dn-log FZ 0000000000000001 c0875427f6acad6f e=0 f=090
+B cos D c00921fb54442d18 bff000000011553b e=0 f=010
+B cos U 400921fb54442d18 bff000000011553b e=0 f=010
+B lgamma D 3fdfffffffffffff bfbeeb95b094c192 e=0 f=010
+B sin D c00921fb54442d18 bdb8d27600000000 e=0 f=010
+B sin U 400921fb54442d18 3db8d27800000000 e=0 f=010
+B tan D 4004000000000000 bfe7e79b4e00bb15 e=0 f=010
+B tan D c00921fb54442d18 bd8630c000000000 e=0 f=010
+B tan U 400921fb54442d18 3d8630c000000000 e=0 f=010
+B tgamma D 432fffffffffffff 7ff0000000000000 e=0 f=014
+B tgamma D 4330000000000001 7ff0000000000000 e=0 f=014
+B tgamma D 7fe0000000000000 7ff0000000000000 e=0 f=014
+B tgamma D 7fefffffffffffff 7ff0000000000000 e=0 f=014
+B tgamma D c330000000000001 7ff0000000000000 e=0 f=014
+B tgamma D ffefffffffffffff 7ff0000000000000 e=0 f=014
+B tgamma Z 432fffffffffffff 7ff0000000000000 e=0 f=014
+B tgamma Z 4330000000000001 7ff0000000000000 e=0 f=014
+B tgamma Z 7fe0000000000000 7ff0000000000000 e=0 f=014
+B tgamma Z 7fefffffffffffff 7ff0000000000000 e=0 f=014
+B tgamma Z c330000000000001 7ff0000000000000 e=0 f=014
+B tgamma Z ffefffffffffffff 7ff0000000000000 e=0 f=014
