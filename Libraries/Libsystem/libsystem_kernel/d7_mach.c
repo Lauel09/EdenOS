@@ -26,18 +26,9 @@ mach_task_is_self(d7_task_t task)
 	return (task == mach_task_self_);
 }
 
-int
-posix_spawnattr_setarchpref_np(void *attr, size_t count,
-    int *cputypes, int *cpusubtypes, size_t *used)
-{
-	(void)cputypes;
-	(void)cpusubtypes;
-	if (attr == NULL || count == 0)
-		return EINVAL;
-	if (used != NULL)
-		*used = count;
-	return 0;
-}
+/* posix_spawnattr_setarchpref_np moved to c52_kernel.c (C52): the
+ * host stores the preferences (getarchpref_np reads them back) and
+ * count==0 clears with rc 0; see tools/tests/C52-probe.c. */
 
 /* Batch 7 (host probe D7-probe7.c): KERN_INVALID_ARGUMENT (0x10000003) for
  * the kernel objects a guest cannot supply (no processor sets / remap tags). */

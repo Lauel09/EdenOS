@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C52 gate PASS: libsystem_kernel syscall surface parity (host-golden differential probe: preadv/pwritev, stat family + $INODE64 aliases, kernelVersion string/number, openat_dprotected_np, debug_syscall_reject, reclaim accounting trap, posix_spawnattr archpref/nosmt/csm, clonefile/copyfile/getattrlistbulk/F_GETPATH/proc_pidpath edges; dylib 1256 exports vs 1229 (+27/-0); 0 diffs, variants enumerated (clonefile ENOTSUP on HFS+ root, INFO_NEEDED for skywalk/exclaves/private spawn setters); FREEDOM: dprotected no-op)
+
 ## 2026-12-14 — B24 gate PASS: Security core slice + TLS trust (106-line host-golden probe: SecRandomCopyBytes, SecCertificate, SecPolicy SSL/BasicX509, SecTrust create/anchor/evaluate/result, SecItem generic-password CRUD, SecCode/SecStaticCode/SecRequirement, error strings, bad-arg codes; 0 diffs cold boot; cert.pem trust proven; Eden return-code fixes in SecEdenTrust.c/SecEdenCode.c; FREEDOM: no signing enforcement, allowed answers)
 
 ## 2026-12-14 — C48 gate PASS: CORPUS-CLI-100 (100 unmodified macOS arm64 CLI binaries, 139 deterministic cases LC_ALL=C, guest output matches the committed host golden case by case: SUMMARY pass=139 diff=0 missing=0 total=139; guest harness guest-run/extract/reqgen/guest-compare added; warmvm agent now resets SIGPIPE/SIGHUP in the exec child so pipelines such as yes|head behave)
