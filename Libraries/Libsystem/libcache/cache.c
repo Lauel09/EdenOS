@@ -314,6 +314,7 @@ cache_get_and_retain(cache_t *cache, void *key, void **value_out)
 	struct cache_entry *e = find_incache(cache, key);
 	cache->accesses++;
 	if (e == NULL) {
+		*value_out = NULL;
 		pthread_mutex_unlock(&cache->lock);
 		return ENOENT;
 	}
@@ -324,6 +325,7 @@ cache_get_and_retain(cache_t *cache, void *key, void **value_out)
 			valid = cache->attrs.value_make_nonpurgeable_cb(e->value, cache->attrs.user_data);
 		if (!valid) {
 			entry_remove_from_cache(cache, e);
+			*value_out = NULL;
 			pthread_mutex_unlock(&cache->lock);
 			return ENOENT;
 		}
