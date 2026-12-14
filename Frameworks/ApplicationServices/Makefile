@@ -41,6 +41,15 @@ fmwk-install-hook:
 	    cp -Rf $$src/. "$$fw/Versions/A/Frameworks/" || true; \
 	    ln -sfh Versions/A/Frameworks "$$fw/Frameworks"; \
 	  fi; \
+	  fwv="$$fw/Versions/A/Frameworks"; \
+	  mkdir -p "$$fwv"; \
+	  ln -sfh Versions/A/Frameworks "$$fw/Frameworks"; \
+	  for n in CoreGraphics CoreText ImageIO ColorSync; do \
+	    if [ -d "$$d/System/Library/Frameworks/$$n.framework" ] && \
+	       { [ ! -e "$$fwv/$$n.framework" ] || [ -L "$$fwv/$$n.framework" ]; }; then \
+	      ln -sfn ../../../../$$n.framework "$$fwv/$$n.framework"; \
+	    fi; \
+	  done; \
 	done
 
 AS_SUBFRAMEWORKS = ATSUI ATS HIServices PrintCore QD ColorSyncLegacy SpeechSynthesis
