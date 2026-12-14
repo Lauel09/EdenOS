@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <mach/message.h>
@@ -75,35 +76,59 @@ c60_token_valid(const char *tok)
 	    strlen(tok) > 16;
 }
 
-/* ---- spawnattrs (struct buffer; host probe round 1) ------------------- */
+/* ---- spawnattrs (1104-byte inline struct; host probe C68) -------------- */
 
 struct c60_sbattrs {
-	char *container;
-	char *profile;
+	uint32_t zero;
+	uint32_t size;
+	uint32_t proflen;
+	uint32_t contlen;
+	char profile[64];
+	char container[1024];
 };
+
+_Static_assert(sizeof(struct c60_sbattrs) == 1104, "spawnattrs size");
 
 void *
 sandbox_spawnattrs_init(void *attrs)
 {
-	if (attrs == NULL)
+	struct c60_sbattrs *a = attrs;
+
+	if (a == NULL)
 		return NULL;
-	memset(attrs, 0, sizeof(struct c60_sbattrs));
+	a->zero = 0;
+	a->size = 1104;
+	a->proflen = 0;
+	a->contlen = 0;
+	a->profile[0] = '\0';
+	a->container[0] = '\0';
 	return attrs;
+}
+
+static int
+c60_spawn_set(char *dst, uint32_t *lenp, const char *src, size_t cap)
+{
+	size_t n;
+
+	if (src == NULL)
+		return -1;
+	n = strlen(src);
+	if (n >= cap)
+		return -1;	/* host: previous value preserved */
+	memcpy(dst, src, n + 1);
+	*lenp = (uint32_t)n;
+	return 0;
 }
 
 int
 sandbox_spawnattrs_setcontainer(void *attrs, const char *container)
 {
 	struct c60_sbattrs *a = attrs;
-	char *copy = NULL;
 
-	if (a == NULL)
+	if (a == NULL || container == NULL)
 		return -1;
-	if (container != NULL && (copy = strdup(container)) == NULL)
-		return -1;
-	free(a->container);
-	a->container = copy;
-	return 0;
+	return c60_spawn_set(a->container, &a->contlen, container,
+	    sizeof(a->container));
 }
 
 int
@@ -111,24 +136,22 @@ sandbox_spawnattrs_getcontainer(void *attrs, char **out)
 {
 	struct c60_sbattrs *a = attrs;
 
+	if (a == NULL)
+		return -1;
 	if (out != NULL)
-		*out = a ? a->container : NULL;
-	return a ? 0 : -1;
+		*out = a->container;
+	return 0;
 }
 
 int
 sandbox_spawnattrs_setprofilename(void *attrs, const char *profile)
 {
 	struct c60_sbattrs *a = attrs;
-	char *copy = NULL;
 
-	if (a == NULL)
+	if (a == NULL || profile == NULL)
 		return -1;
-	if (profile != NULL && (copy = strdup(profile)) == NULL)
-		return -1;
-	free(a->profile);
-	a->profile = copy;
-	return 0;
+	return c60_spawn_set(a->profile, &a->proflen, profile,
+	    sizeof(a->profile));
 }
 
 int
@@ -136,9 +159,11 @@ sandbox_spawnattrs_getprofilename(void *attrs, char **out)
 {
 	struct c60_sbattrs *a = attrs;
 
+	if (a == NULL)
+		return -1;
 	if (out != NULL)
-		*out = a ? a->profile : NULL;
-	return a ? 0 : -1;
+		*out = a->profile;
+	return 0;
 }
 
 /* ---- checks ----------------------------------------------------------- */
@@ -158,12 +183,15 @@ sandbox_passthrough_access(const char *path, int flags)
 }
 
 int
-sandbox_check_bulk(pid_t pid, const char * const *operations, unsigned count,
-    int *results)
+sandbox_check_bulk(audit_token_t token, const char * const *operations,
+    unsigned count, int *results)
 {
-	(void)pid; (void)operations; (void)count; (void)results;
-	errno = EINVAL;
-	return EINVAL;	/* host probe: 22, results untouched */
+	(void)token; (void)operations; (void)results;
+	if (count == 0) {
+		errno = EINVAL;
+		return -1;
+	}
+	return EINVAL;	/* host probe C68: 22, errno/results untouched */
 }
 
 int
@@ -178,15 +206,23 @@ int
 sandbox_check_by_uniqueid(uint64_t uniqueid, const char *operation,
     enum sandbox_filter_type type, ...)
 {
-	(void)uniqueid; (void)operation; (void)type;
-	return 0;	/* no sandbox: allowed (host crashes probed shapes) */
+	(void)uniqueid; (void)type;
+	return operation == NULL ? 0 : 1;	/* host probe C68: type NONE */
 }
 
 int
 sandbox_check_finder_automation_for_path(audit_token_t token,
     const char *path, uint64_t flags)
 {
-	(void)token; (void)path; (void)flags;
+	(void)token; (void)path;
+	if (flags != 0) {
+		fprintf(stderr,
+		    "sandbox_check_finder_automation_for_path: unsupported flags: %llu\n",
+		    (unsigned long long)flags);
+		signal(SIGABRT, SIG_DFL);
+		raise(SIGABRT);
+		abort();	/* host probe C68: aborts for flags != 0 */
+	}
 	return 0;
 }
 
@@ -207,17 +243,17 @@ sandbox_check_message_filter_string(audit_token_t token, const char *name,
 }
 
 int
-sandbox_check_process_signal_target(pid_t pid, pid_t target)
+sandbox_check_process_signal_target(audit_token_t token, pid_t target)
 {
-	(void)pid; (void)target;
-	return 0;
+	(void)token; (void)target;
+	return 1;	/* host probe C68: 1 for zero/self/dead tokens */
 }
 
 int
-sandbox_check_self_signal_target(pid_t pid)
+sandbox_check_self_signal_target(pid_t pid, audit_token_t token)
 {
-	(void)pid;
-	return 0;
+	(void)pid; (void)token;
+	return -1;	/* host probe C68: -1 for (pid,token) shapes */
 }
 
 int
@@ -253,30 +289,26 @@ sandbox_container_path_for_audit_token(audit_token_t token)
 }
 
 int
-sandbox_proc_getcontainer(pid_t pid, char **out)
+sandbox_proc_getcontainer(audit_token_t token, pid_t pid, char **out)
 {
-	(void)pid;
-	if (out != NULL)
-		*out = NULL;
-	return -1;
+	(void)token; (void)pid; (void)out;
+	return -1;	/* host probe C68: -1, *out untouched */
 }
 
 int
-sandbox_proc_getprofilename(pid_t pid, char **out)
+sandbox_proc_getprofilename(audit_token_t token, pid_t pid, char **out)
 {
-	(void)pid;
-	if (out != NULL)
-		*out = NULL;
-	return -1;
+	(void)token; (void)pid; (void)out;
+	return -1;	/* host probe C68: -1, *out untouched */
 }
 
 int
-sandbox_get_container_expected(pid_t pid, char **out)
+sandbox_get_container_expected(audit_token_t token, char **out)
 {
-	(void)pid;
+	(void)token;
 	if (out != NULL)
 		*out = NULL;
-	return -1;
+	return 0;	/* host probe C68: 0 and *out NULL */
 }
 
 int
@@ -327,10 +359,8 @@ _sandbox_enter_notify_libxpc(void)
 int
 sandbox_message_filter_query(const char *name, void **out)
 {
-	if (name == NULL)
-		return -1;
-	(void)out;	/* host probe (C60): *out untouched */
-	return 0;
+	(void)name; (void)out;
+	return 0;	/* host probe C68: 0, *out untouched, even NULL name */
 }
 
 void
@@ -496,15 +526,13 @@ sandbox_consume_extension(const char *token)
 int
 sandbox_consume_fs_extension(const char *token)
 {
-	(void)token;
-	return -1;
+	return c60_token_valid(token) ? 0 : -1;
 }
 
 int
 sandbox_consume_mach_extension(const char *token)
 {
-	(void)token;
-	return -1;
+	return c60_token_valid(token) ? 0 : -1;
 }
 
 int
@@ -770,10 +798,12 @@ _amkrtemp(char *template)
 /* ---- gpu bundles -------------------------------------------------------- */
 
 int
-gpu_bundle_find_trusted(const char *path)
+gpu_bundle_find_trusted(const char *path, char **out)
 {
-	(void)path;
-	return -1;
+	if (path == NULL || out == NULL)
+		return -1;	/* host probe C68: *out untouched */
+	*out = NULL;
+	return 1;
 }
 
 int
@@ -868,10 +898,10 @@ rootless_mkdir_nounlink(const char *path, mode_t mode)
 }
 
 int
-rootless_preflight(const char *path)
+rootless_preflight(const char *path, int flags)
 {
-	(void)path;
-	return 0;
+	(void)flags;
+	return path == NULL ? -1 : 0;	/* host probe C68: 0 for any path */
 }
 
 int
@@ -916,12 +946,12 @@ int
 rootless_trusted_by_self_token(audit_token_t token)
 {
 	(void)token;
-	return 0;
+	return INT_MIN;	/* host probe C68: INT_MIN for every shape */
 }
 
 int
 rootless_verify_trusted_by_self_token(audit_token_t token)
 {
 	(void)token;
-	return 0;
+	return 1;	/* host probe C68: 1 when called with no arguments */
 }

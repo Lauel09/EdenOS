@@ -230,8 +230,10 @@ qtn_file_set_identifier(qtn_file_t qf, const char *identifier)
 
 	if (qf == NULL || identifier == NULL)
 		return EINVAL;
-	if ((n = strlen(identifier)) > QTN_ID_MAX)
+	if ((n = strlen(identifier)) > QTN_ID_MAX) {
+		qf->identifier[0] = '\0';	/* host probe C68: cleared */
 		return ERANGE;
+	}
 	memcpy(qf->identifier, identifier, n + 1);
 	return 0;
 }
@@ -309,9 +311,8 @@ qtn_file_to_data(qtn_file_t qf, void *buf, size_t *len)
 
 	if (qf == NULL)
 		return EINVAL;
-	/* Host quirk (C60 probe): file serialization writes an empty identifier. */
 	qtn_file_text(text + 2, sizeof(text) - 2, qf->flags, qf->timestamp,
-	    "", qf->metadata, qf->metadata_size);
+	    qf->identifier, qf->metadata, qf->metadata_size);
 	return qtn_copy_out(text, buf, len);
 }
 
@@ -438,16 +439,15 @@ qtn_file_init_with_fd(qtn_file_t qf, int fd)
 }
 
 /*
- * Stores a record the way the host kernel does for an unprivileged process
- * (host probes): the timestamp is the current time, the identifier is the
- * calling process's quarantine identifier, a zero flag word becomes
- * QTN_FLAG_DOWNLOAD, 0x0080 is added when DOWNLOAD or SANDBOX is set without
- * USER_APPROVED, and 0x0200 is always added.  Metadata is kept.
+ * Stores a record the way the host kernel does (host probes C68): a zero
+ * flag word becomes QTN_FLAG_DOWNLOAD, 0x0080 is added when DOWNLOAD or
+ * SANDBOX is set without USER_APPROVED, and id/timestamp/metadata are kept.
+ * No kernel flag bit is written into the stored text.
  */
 static int
 qtn_kernel_store(qtn_file_t qf, const char *path, int fd)
 {
-	char text[QTN_XATTR_MAX], id[QTN_ID_MAX + 1];
+	char text[QTN_XATTR_MAX];
 	uint32_t flags;
 	int rc;
 
@@ -457,13 +457,8 @@ qtn_kernel_store(qtn_file_t qf, const char *path, int fd)
 	if ((flags & (QTN_FLAG_DOWNLOAD | QTN_FLAG_SANDBOX)) != 0 &&
 	    (flags & QTN_FLAG_USER_APPROVED) == 0)
 		flags |= 0x0080;
-	flags |= QTN_KERNEL_FLAG;
-	pthread_mutex_lock(&self_lock);
-	strlcpy(id, self_state.identifier, sizeof(id));
-	pthread_mutex_unlock(&self_lock);
-	/* Host probe (C60): stored records read back with timestamp 0. */
-	qtn_file_text(text, sizeof(text), flags, 0, id, qf->metadata,
-	    qf->metadata_size);
+	qtn_file_text(text, sizeof(text), flags, qf->timestamp,
+	    qf->identifier, qf->metadata, qf->metadata_size);
 	if (path != NULL)
 		rc = setxattr(path, qtn_xattr_name, text, strlen(text), 0, 0);
 	else
@@ -519,30 +514,49 @@ QTN_EXPORT int
 qtn_file_apply_to_mount_point(qtn_file_t qf, const char *path)
 {
 	char root[MAXPATHLEN];
-	int rc;
-
-	if (qf == NULL)
-		return EINVAL;
-	if ((rc = qtn_mount_root(path, root)) != 0)
-		return rc;
-	if (geteuid() != 0)
-		return EPERM;
-	return qtn_kernel_store(qf, root, -1);
-}
-
-/*
- * ravynOS has no disk-image driver that records a backing store, so no
- * mounted volume has one: an existing path is reported not quarantined.
- */
-QTN_EXPORT int
-qtn_file_init_with_disk_image_backing_store(qtn_file_t qf, const char *path)
-{
 	struct stat sb;
+	int rc;
 
 	if (qf == NULL || path == NULL)
 		return EINVAL;
 	if (stat(path, &sb) != 0)
 		return errno;
+	/* Host probe C68: privilege is checked before the mount root. */
+	if (geteuid() != 0)
+		return EPERM;
+	if ((rc = qtn_mount_root(path, root)) != 0)
+		return rc;
+	return qtn_kernel_store(qf, root, -1);
+}
+
+/*
+ * Host probe C68: "/" and "/System" yield a synthesized 0x0081 record,
+ * other mount roots EACCES, regular files 62, nonexistent paths the
+ * stat errno, and remaining directories QTN_NOT_QUARANTINED.
+ */
+QTN_EXPORT int
+qtn_file_init_with_disk_image_backing_store(qtn_file_t qf, const char *path)
+{
+	struct stat sb;
+	char real[PATH_MAX], root[MAXPATHLEN];
+
+	if (qf == NULL || path == NULL)
+		return EINVAL;
+	if (stat(path, &sb) != 0)
+		return errno;
+	if (!S_ISDIR(sb.st_mode))
+		return ELOOP;	/* host probe C68: regular files yield 62 */
+	if (realpath(path, real) != NULL &&
+	    (strcmp(real, "/") == 0 || strcmp(real, "/System") == 0)) {
+		qf->flags = 0x0081;
+		qf->timestamp = 0;
+		qf->identifier[0] = '\0';
+		memset(qf->metadata, 0, sizeof(qf->metadata));
+		qf->metadata_size = 0;
+		return 0;
+	}
+	if (qtn_mount_root(path, root) == 0)
+		return EACCES;
 	return QTN_NOT_QUARANTINED;
 }
 
@@ -628,8 +642,10 @@ qtn_proc_set_identifier(qtn_proc_t qp, const char *identifier)
 
 	if (qp == NULL || identifier == NULL)
 		return EINVAL;
-	if ((n = strlen(identifier)) > QTN_ID_MAX)
+	if ((n = strlen(identifier)) > QTN_ID_MAX) {
+		qp->identifier[0] = '\0';	/* host probe C68: cleared */
 		return ERANGE;
+	}
 	memcpy(qp->identifier, identifier, n + 1);
 	return 0;
 }
@@ -854,9 +870,15 @@ qtn_proc_apply_to_self(qtn_proc_t qp)
 	pthread_mutex_lock(&self_lock);
 	rc = qtn_proc_copy(&next, qp);
 	if (rc == 0) {
+		/* Host probe C68: the kernel keeps identifier and metadata,
+		 * resets flags to DOWNLOAD, and drops pattern/tracking. */
+		free(next.pattern);
+		next.pattern = NULL;
+		next.flags = QTN_FLAG_DOWNLOAD;
+		next.tracking_size = 0;
+		memset(next.tracking, 0, sizeof(next.tracking));
 		free(self_state.pattern);
 		self_state = next;
-		self_state.flags |= QTN_KERNEL_FLAG;
 	}
 	pthread_mutex_unlock(&self_lock);
 	return rc;

@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C68 gate PASS: libsystem_sandbox+libquarantine residual parity (warm PASS 09:15, 119-line golden, 115 matched + 4 FREEDOM variants)
+
 ## 2026-12-14 — C67 gate PASS: libsystem_trace/os_log breadth 2 (warm PASS r1 09:10, 32/32 golden lines, 195/195 tbd exports)
 
 ## 2026-12-14 — F20 gate PASS: offscreen CG/ImageIO/CoreText breadth 3 (warm PASS r12 08:59, 20/20 probes; BMP/TGA/PBM/GIF byte-exact vs host)

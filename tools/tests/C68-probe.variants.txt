@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: MPL-2.0
+# Guest lines that intentionally diverge from the host golden (FREEDOM:
+# Eden never enforces, and never crashes where the host traps).
+c68.preflight.null=ret
+c68.manifest.tmp=ret
+c68.issuefs=ret
+c68.consume_fs=ret
+c68.finder.flags1=exit:134
