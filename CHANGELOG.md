@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-14 - K10 gate PASS: kernel symbolset kext filter (kernelcache 9badaeb5, REQ-RUN 5/5, 27 kexts/7 libs, unresolved none)
 ## 2026-12-14 — C96 gate PASS: libmacho/pthread/platform residual parity (116-check probe, 0 diffs; libmacho promoted)
 ## 2026-12-14 — C98 gate PASS: libSystem parity trace/sandbox/info/coreservices (86-check probe, 76 matched + 10 variants, 0 diffs)
 ## 2026-12-14 — C95 gate PASS: CORPUS-CLI-100 widened to 110 binaries/150 cases (xattr, getconf, which, mktemp, ksh, md5, du, pax, test, link; guest 150 diff=0)

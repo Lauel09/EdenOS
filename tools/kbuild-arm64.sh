@@ -25,7 +25,7 @@ else
 fi
 SDK=${REPO}/out/arm64-sdk
 OBJ=${REPO}/out/arm64-xnu
-SYSROOT_ARM64=${BUILD}/sysroot-arm64
+SYSROOT_ARM64=${SYSROOT_ARM64:-${BUILD}/sysroot-arm64}
 export RAVYN_SDKROOT=${SDK}
 
 # Optional ccache wrapper for XNU C/C++ compiles (never wraps the linker).
@@ -61,7 +61,11 @@ cp -f /Library/Developer/CommandLineTools/usr/lib/clang/17/lib/darwin/libclang_r
   ${SDK}/usr/local/lib/kernel/libcc_kext.a
 
 export PATH="${TC}/usr/bin:${PATH}"
-GMAKE="SHELL=/bin/bash gmake -C ${REPO}/Kernel/xnu LOGCOLORS=y${JOBS:+ MAKEJOBS=--jobs=${JOBS}} PLATFORM=MacOSX BUILD_LTO=0 BUILD_WERROR=0 DO_CTFMERGE=0 SDKVERSION=10.15 SRCROOT=${REPO}/Kernel/xnu MIGCOM=${TC}/usr/libexec/migcom MIG=${TC}/usr/bin/mig IIG=${TC}/usr/bin/iig CC=${_XNU_CC} CXX=${_XNU_CXX} UNIFDEF=${TC}/usr/bin/unifdef CTFCONVERT=${TC}/usr/bin/ctfconvert CTFMERGE=${TC}/usr/bin/ctfmerge CTFINSERT=${TC}/usr/bin/ctfinsert AR=${TC}/usr/bin/ar NM=${TC}/usr/bin/nm NMEDIT=${TC}/usr/bin/nmedit DSYMUTIL=${TC}/usr/bin/dsymutil LIPO=${TC}/usr/bin/lipo STRIP=${TC}/usr/bin/strip AS=${TC}/usr/bin/as AVAILABILITY_PL=${SDK}/usr/local/libexec/availability.pl AVAILABILITY_PL_PATH=${SDK}/usr/local/libexec/availability.pl XCRUN=env\\ DEVELOPER_DIR=${BUILD}/Developer\\ ${TC}/usr/bin/xcrun SDKROOT=macosx HOST_OS_VERSION=10.15 VERBOSE=YES DEVELOPER_DIR=/Library/Developer/CommandLineTools HOST_SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk HOST_SDKROOT_RESOLVED=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk HOST_FLEX=flex HOST_BISON=bison HOST_GM4=m4 HOST_CODESIGN_ALLOCATE=/bin/true LIBTOOL=${TC}/usr/bin/libtool KERNEL_CONFIGS=${KERNEL_CONFIG} ARCH_CONFIGS=ARM64 MACHINE_CONFIGS=${MACHINE_CONFIG} HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ HOST_LD="
+# kextsymboltool-filter.sh drops export names the kernel does not define: the
+# static exports files assume a full iig generator and vtable padding 1, this
+# build has neither. See the script header.
+KEXT_SYMBOLSET_ENV="KEXT_CREATE_SYMBOL_SET=${REPO}/tools/xnu/kextsymboltool-filter.sh KEXT_SYMBOLTOOL_REAL=${OBJ}/SETUP/kextsymboltool/kextsymboltool KEXT_SYMBOLSET_DROP_LOG=${OBJ}/exports-not-in-kernel.txt"
+GMAKE="SHELL=/bin/bash gmake -C ${REPO}/Kernel/xnu LOGCOLORS=y${JOBS:+ MAKEJOBS=--jobs=${JOBS}} ${KEXT_SYMBOLSET_ENV} PLATFORM=MacOSX BUILD_LTO=0 BUILD_WERROR=0 DO_CTFMERGE=0 SDKVERSION=10.15 SRCROOT=${REPO}/Kernel/xnu MIGCOM=${TC}/usr/libexec/migcom MIG=${TC}/usr/bin/mig IIG=${TC}/usr/bin/iig CC=${_XNU_CC} CXX=${_XNU_CXX} UNIFDEF=${TC}/usr/bin/unifdef CTFCONVERT=${TC}/usr/bin/ctfconvert CTFMERGE=${TC}/usr/bin/ctfmerge CTFINSERT=${TC}/usr/bin/ctfinsert AR=${TC}/usr/bin/ar NM=${TC}/usr/bin/nm NMEDIT=${TC}/usr/bin/nmedit DSYMUTIL=${TC}/usr/bin/dsymutil LIPO=${TC}/usr/bin/lipo STRIP=${TC}/usr/bin/strip AS=${TC}/usr/bin/as AVAILABILITY_PL=${SDK}/usr/local/libexec/availability.pl AVAILABILITY_PL_PATH=${SDK}/usr/local/libexec/availability.pl XCRUN=env\\ DEVELOPER_DIR=${BUILD}/Developer\\ ${TC}/usr/bin/xcrun SDKROOT=macosx HOST_OS_VERSION=10.15 VERBOSE=YES DEVELOPER_DIR=/Library/Developer/CommandLineTools HOST_SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk HOST_SDKROOT_RESOLVED=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk HOST_FLEX=flex HOST_BISON=bison HOST_GM4=m4 HOST_CODESIGN_ALLOCATE=/bin/true LIBTOOL=${TC}/usr/bin/libtool KERNEL_CONFIGS=${KERNEL_CONFIG} ARCH_CONFIGS=ARM64 MACHINE_CONFIGS=${MACHINE_CONFIG} HOST_CC=/usr/bin/clang HOST_CXX=/usr/bin/clang++ HOST_LD="
 
 # Headers first: the staged SDK copy still has x86_64 machine headers, and the
 # kernel libs below include <pexpert/arm64/board_config.h> from it.
