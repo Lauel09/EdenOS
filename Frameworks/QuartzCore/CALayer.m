@@ -288,6 +288,76 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    _contentsScale = value;
 }
 
+-(CFTimeInterval)beginTime { return _beginTime; }
+-(void)setBeginTime:(CFTimeInterval)value { _beginTime=value; }
+-(CFTimeInterval)duration { return _duration; }
+-(void)setDuration:(CFTimeInterval)value { _duration=value; }
+-(float)speed { return _speed; }
+-(void)setSpeed:(float)value { _speed=value; }
+-(CFTimeInterval)timeOffset { return _timeOffset; }
+-(void)setTimeOffset:(CFTimeInterval)value { _timeOffset=value; }
+-(float)repeatCount { return _repeatCount; }
+-(void)setRepeatCount:(float)value { _repeatCount=value; }
+-(CFTimeInterval)repeatDuration { return _repeatDuration; }
+-(void)setRepeatDuration:(CFTimeInterval)value { _repeatDuration=value; }
+-(BOOL)autoreverses { return _autoreverses; }
+-(void)setAutoreverses:(BOOL)value { _autoreverses=value; }
+-(NSString *)fillMode { return _fillMode; }
+-(void)setFillMode:(NSString *)value {
+   value=[value copy];
+   [_fillMode release];
+   _fillMode=value;
+}
+
+-(CFTimeInterval)_applyTiming:(CFTimeInterval)t {
+   return (t-_beginTime)*_speed+_timeOffset;
+}
+
+-(CFTimeInterval)_applyInverseTiming:(CFTimeInterval)t {
+   return (t-_timeOffset)/_speed+_beginTime;
+}
+
+-(CFTimeInterval)_convertDown:(CFTimeInterval)t includeRoot:(BOOL)includeRoot {
+   NSMutableArray *path=[NSMutableArray array];
+   for(CALayer *c=self;c!=nil;c=c->_superlayer)
+    [path insertObject:c atIndex:0];
+   for(NSUInteger i=includeRoot?0:1;i<[path count];i++)
+    t=[[path objectAtIndex:i] _applyTiming:t];
+   return t;
+}
+
+-(CFTimeInterval)convertTime:(CFTimeInterval)t fromLayer:(CALayer *)layer {
+   if(layer==nil)
+    return [self _convertDown:t includeRoot:YES];
+   if(layer==self)
+    return t;
+   CALayer *common=nil;
+   for(CALayer *a=layer;a!=nil && common==nil;a=a->_superlayer)
+    for(CALayer *b=self;b!=nil;b=b->_superlayer)
+     if(a==b){ common=a; break; }
+   if(common!=nil){
+    CALayer *x=layer;
+    while(x!=common){ t=[x _applyInverseTiming:t]; x=x->_superlayer; }
+    NSMutableArray *path=[NSMutableArray array];
+    for(CALayer *c=self;c!=common;c=c->_superlayer)
+     [path insertObject:c atIndex:0];
+    for(CALayer *c in path)
+     t=[c _applyTiming:t];
+    return t;
+   }
+   for(CALayer *x=layer;x!=nil;x=x->_superlayer)
+    t=[x _applyInverseTiming:t];
+   return [self _convertDown:t includeRoot:YES];
+}
+
+-(CFTimeInterval)convertTime:(CFTimeInterval)t toLayer:(CALayer *)layer {
+   if(layer==nil){
+    for(CALayer *x=self;x!=nil;x=x->_superlayer) t=[x _applyInverseTiming:t];
+    return t;
+   }
+   return [layer convertTime:t fromLayer:self];
+}
+
 -(NSString *)name {
    return _name;
 }
@@ -322,6 +392,14 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    _minificationFilter=kCAFilterLinear;
    _magnificationFilter=kCAFilterLinear;
    _animations=[[NSMutableDictionary alloc] init];
+   _beginTime=0.0;
+   _duration=INFINITY;
+   _speed=1.0;
+   _timeOffset=0.0;
+   _repeatCount=0.0;
+   _repeatDuration=0.0;
+   _autoreverses=NO;
+   _fillMode=[kCAFillModeRemoved copy];
    return self;
 }
 
@@ -334,6 +412,7 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
    [_animations release];
    [_minificationFilter release];
    [_magnificationFilter release];
+   [_fillMode release];
    [super dealloc];
 }
 
@@ -560,6 +639,12 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
 
    [self _renderContentInContext:context];
 
+   [self _renderSublayersInContext:context];
+
+   CGContextRestoreGState(context);
+}
+
+-(void)_renderSublayersInContext:(CGContextRef)context {
    NSUInteger childCount=[_sublayers count];
    for (NSUInteger i=0;i<childCount;i++) {
       CALayer *child=[_sublayers objectAtIndex:i];
@@ -574,8 +659,6 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
       [child renderInContext:context];
       CGContextRestoreGState(context);
    }
-
-   CGContextRestoreGState(context);
 }
 
 -(BOOL)needsDisplay {
@@ -597,7 +680,7 @@ static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
 }
 
 -(void)addAnimation:(CAAnimation *)animation forKey:(NSString *)key {
-   [_animations setObject:animation forKey:key];
+   [_animations setObject:[[animation copy] autorelease] forKey:key];
    if(_context!=nil)
     [_context startTimerIfNeeded];
 }

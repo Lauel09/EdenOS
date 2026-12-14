@@ -1,3 +1,4 @@
+#pragma once
 #import <QuartzCore/CAPropertyAnimation.h>
 
 @interface CABasicAnimation : CAPropertyAnimation {

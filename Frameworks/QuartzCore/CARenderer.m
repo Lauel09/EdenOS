@@ -1,6 +1,7 @@
 #import <QuartzCore/CARenderer.h>
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CAAnimation.h>
+#import <QuartzCore/CABasicAnimation.h>
 #import <QuartzCore/CAMediaTimingFunction.h>
 #import <CoreVideo/CoreVideo.h>
 #import <OpenGL/OpenGL.h>
