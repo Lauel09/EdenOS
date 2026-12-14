@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C57 gate PASS: libcompiler_rt (all 73 host exports differential: atomics, __int128 div/mod, float/half conversions, complex) + libsystem_configuration dns_configuration_copy/notify (host goldens committed, warm guest PASS)
+
 ## 2026-12-14 — F28 gate PASS: Foundation file/process classes (NSFileManager copy/move/symlink/attributes/enumerator, NSFileHandle error APIs, NSProcessInfo, NSBundle localizations/load, NSTask terminationReason/signal, NSFileWrapper symlinks, NSKeyedArchiver; host-differential probe vs committed golden, warm guest PASS)
 
 ## 2026-12-14 — B26 gate PASS: SecItem keychain store scoping (kSecUseKeychain/kSecMatchSearchList, dup/not-found errnos, key/cert items as ref), SecKey ES key-class parsing + 23-key attribute parity, SecPolicy OIDs/properties/revocation; cert/key/policy host diff empty, cold guest 2/2 PASS

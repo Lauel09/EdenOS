@@ -1,9 +1,11 @@
 SUBDIR =
 MK_WERROR = no
 LIB = system_configuration
-SRCS = stubs.c
+SRCS = stubs.c dnsinfo.c
 
 CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
+	-I${ROOT_SOURCE_DIR}/BSD/usr.sbin/configd/dnsinfo \
+	-I${ROOT_SOURCE_DIR}/BSD/usr.sbin/configd/nwi \
 	-Wno-nullability-completeness
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-current_version,1385.60.3 -Wl,-compatibility_version,1.0.0 \
