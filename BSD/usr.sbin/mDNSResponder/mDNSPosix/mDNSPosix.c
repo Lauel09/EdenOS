@@ -985,6 +985,29 @@ mDNSlocal void GetUserSpecifiedFriendlyComputerName(domainlabel *const namelabel
     GetUserSpecifiedRFC1034ComputerName(namelabel);
 }
 
+#if defined(__RAVYNOS__)
+// A nameserver that no route can reach can never answer. macOS's configd
+// publishes no resolvers while the network is down, so a question there
+// produces a timely negative answer; without this check the send keeps
+// failing (ENETUNREACH) and the client waits for its full timeout.
+mDNSlocal mDNSBool RavynDNSServerRoutable(const struct in_addr *addr)
+{
+    int s = socket(AF_INET, SOCK_DGRAM, 0);
+    struct sockaddr_in sin;
+    mDNSBool routable = mDNStrue;
+
+    if (s < 0) return mDNStrue;
+    mDNSPlatformMemZero(&sin, sizeof sin);
+    sin.sin_family = AF_INET;
+    sin.sin_port   = UnicastDNSPort.NotAnInteger;
+    sin.sin_addr   = *addr;
+    if (connect(s, (struct sockaddr *)&sin, sizeof sin) != 0)
+        routable = !(errno == ENETUNREACH || errno == EHOSTUNREACH || errno == ENETDOWN);
+    close(s);
+    return routable;
+}
+#endif
+
 mDNSexport int ParseDNSServers(mDNS *m, const char *filePath)
 {
     char line[256];
@@ -1002,6 +1025,9 @@ mDNSexport int ParseDNSServers(mDNS *m, const char *filePath)
         if (inet_aton(nameserver, (struct in_addr *)&ina) != 0)
         {
             mDNSAddr DNSAddr;
+#if defined(__RAVYNOS__)
+            if (!RavynDNSServerRoutable(&ina)) continue;
+#endif
             DNSAddr.type = mDNSAddrType_IPv4;
             DNSAddr.ip.v4.NotAnInteger = ina.s_addr;
             mDNS_AddDNSServer(m, NULL, mDNSInterface_Any, 0, &DNSAddr, UnicastDNSPort, kScopeNone, 0, mDNSfalse, mDNSfalse, mDNSfalse, mDNSfalse, 0, mDNStrue, mDNStrue, mDNSfalse);

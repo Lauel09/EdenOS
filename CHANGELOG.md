@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - B43 gate PASS: DNS/mDNS breadth 2 (skip unreachable nameservers, timely negative answers; resolver breadth probe)
 ## 2026-12-15 - F61 gate PASS: landed F54/F58/F56/F48 framework sources (host gates + BULKTEST r3 6/6)
 ## 2026-12-15 - F57 gate PASS: CoreText breadth 2 (variation axes, symbolic traits, CTFontManager; 291 exports)
 ## 2026-12-15 - C101 gate PASS: libsystem_c breadth (stdio/string/regex/wchar/time probes, __sflush fix; warm 5/5)
