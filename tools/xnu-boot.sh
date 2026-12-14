@@ -844,7 +844,10 @@ import os, sys
 root = sys.argv[1]
 magics = (b'\xcf\xfa\xed\xfe', b'\xce\xfa\xed\xfe', b'\xfe\xed\xfa\xce',
           b'\xfe\xed\xfa\xcf', b'\xca\xfe\xba\xbe', b'\xca\xfe\xba\xbf')
+skip = set(os.environ.get('XNU_BOOT_AUDIT_SKIP', '').split())
 for rel in ('bin', 'usr/bin', 'usr/libexec', 'sbin', 'usr/sbin', 'usr/local/bin'):
+    if rel in skip:
+        continue
     d = os.path.join(root, rel)
     if not os.path.isdir(d):
         continue

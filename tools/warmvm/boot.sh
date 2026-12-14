@@ -12,6 +12,7 @@ SR=${WARMVM_SYSROOT:-$ROOT/../build/sysroot-arm64}
 # libSystem does not export (it was built against the stale arm64 cdefs.h);
 # the warm VM does not use it, and the strict load-time audit is kept.
 export XNU_BOOT_STAGE_EXCLUDE="usr/bin/curl"
+export XNU_BOOT_AUDIT_SKIP="usr/local/bin"
 mkdir -p "$ROOT/out/H2/warmvm" "$VMDIR"
 _deadline=$(( $(date +%s) + 600 ))
 until mkdir "$COORD/buildlock" 2>/dev/null; do

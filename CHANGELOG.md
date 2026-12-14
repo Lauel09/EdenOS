@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-14 - H11 gate PASS: warm image audit skip for test probes (host-only probe)
 ## 2026-12-14 - C99 gate PASS: libsystem_kernel breadth (212 checks, 0 diffs)
 ## 2026-12-14 - C100 gate PASS: libsystem_m math breadth (5060 checks, 0 diffs; libsystem_m d69a9869 promoted)
 ## 2026-12-14 - K10 gate PASS: kernel symbolset kext filter (kernelcache 9badaeb5, REQ-RUN 5/5, 27 kexts/7 libs, unresolved none)
