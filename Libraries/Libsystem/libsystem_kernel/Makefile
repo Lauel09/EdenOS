@@ -246,6 +246,16 @@ MIG_FLAGS = -novouchers -arch ${MIGARCH} -cc ${MIGCC} \
 	-mmacos-version-min=${MACOS_VERSION_MIN} -fno-stack-check \
 	-fno-stack-protector
 
+# The xcrun-based xnu scripts fail on an invalid DEVELOPER_DIR, so pass it
+# only when the build tree actually has a Developer dir xcrun can use.  The
+# toolchain's own xcrun is not runnable on this host (arm64e slice killed),
+# so the host PATH comes first and ${TOOLS} stays as fallback.
+.if exists(${ROOT_BINARY_DIR}/Developer/usr/bin/xcrun)
+DEVELOPER_DIR_ENV = DEVELOPER_DIR=${ROOT_BINARY_DIR}/Developer
+.else
+DEVELOPER_DIR_ENV =
+.endif
+
 all: lib${LIB}.dylib
 lib${LIB}.dylib: ${.OBJDIR}/lib${LIB}.dylib
 
@@ -269,8 +279,8 @@ ${.OBJDIR}/libsyscalls.a: ${XNU}/bsd/kern/syscalls.master copy_defs ${XNU}/libsy
 	test -s ${XNU}/libsyscall/Platforms/syscall.map
 	if [ "${MIGARCH}" = arm64 ]; then test -s ${.CURDIR}/syscall-arm64.map && cp -f ${.CURDIR}/syscall-arm64.map ${.OBJDIR}/platforms/MacOSX/arm64/syscall.map && test -s ${.OBJDIR}/platforms/MacOSX/arm64/syscall.map; fi
 	env SDKROOT=${RAVYN_SDKROOT} BUILT_PRODUCTS_DIR=${.OBJDIR} \
-	DEVELOPER_DIR=${ROOT_BINARY_DIR}/Developer \
-	PATH="${TOOLS}:${PATH}" ARCHS=${MIGARCH} SRCROOT=${XNU}/libsyscall \
+	${DEVELOPER_DIR_ENV} \
+	PATH="${PATH}:${TOOLS}" ARCHS=${MIGARCH} SRCROOT=${XNU}/libsyscall \
 	OBJROOT=${.OBJDIR} \
 	${XNU}/libsyscall/xcodescripts/create-syscalls.pl \
 	  ${XNU}/bsd/kern/syscalls.master ${XNU}/libsyscall/custom \
@@ -278,7 +288,7 @@ ${.OBJDIR}/libsyscalls.a: ${XNU}/bsd/kern/syscalls.master copy_defs ${XNU}/libsy
 	test -s ${.OBJDIR}/sys/stubs.list || { echo "error: create-syscalls.pl produced no stubs for arch ${MIGARCH} (missing Platforms map?)"; exit 1; }
 	env SDKROOT=${RAVYN_SDKROOT} SDK_INSTALL_HEADERS_ROOT=. \
 	BUILT_PRODUCTS_DIR=${.OBJDIR} \
-	DEVELOPER_DIR=${ROOT_BINARY_DIR}/Developer PATH="${TOOLS}:${PATH}" \
+	${DEVELOPER_DIR_ENV} PATH="${PATH}:${TOOLS}" \
 	ARCHS=${MIGARCH} SRCROOT=${XNU}/libsyscall OBJROOT=${.OBJDIR} \
 	${XNU}/libsyscall/xcodescripts/compile-syscalls.pl \
 	  ${.OBJDIR}/sys/stubs.list ${.TARGET}
@@ -292,7 +302,7 @@ ${.OBJDIR}/libmach.a: ${MACH_DEFS}
 	SDKROOT=${RAVYN_SDKROOT} PLATFORM_NAME=MacOSX ARCHS=${MIGARCH} \
 	SRCROOT=${XNU}/libsyscall OBJROOT=${.OBJDIR}/obj \
 	BUILT_PRODUCTS_DIR=${.OBJDIR} \
-	DEVELOPER_DIR=${ROOT_BINARY_DIR}/Developer PATH="${TOOLS}:${PATH}" \
+	${DEVELOPER_DIR_ENV} PATH="${PATH}:${TOOLS}" \
 	CFLAGS="${CFLAGS}" ${XNU}/libsyscall/xcodescripts/mach_install_mig.sh
 	set -e; for f in ${.OBJDIR}/obj/*User.c; \
 	do \

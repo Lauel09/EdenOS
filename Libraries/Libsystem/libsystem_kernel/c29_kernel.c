@@ -20,6 +20,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -76,7 +77,7 @@ c29_preadv_impl(int fd, const struct iovec *iov, int iovcnt, off_t offset)
 	int i;
 	ssize_t total = 0;
 
-	if (iovcnt <= 0) {
+	if (iovcnt <= 0 || iovcnt > IOV_MAX) {
 		errno = EINVAL;
 		return -1;
 	}
@@ -108,7 +109,7 @@ c29_pwritev_impl(int fd, const struct iovec *iov, int iovcnt, off_t offset)
 	int i;
 	ssize_t total = 0;
 
-	if (iovcnt <= 0) {
+	if (iovcnt <= 0 || iovcnt > IOV_MAX) {
 		errno = EINVAL;
 		return -1;
 	}
