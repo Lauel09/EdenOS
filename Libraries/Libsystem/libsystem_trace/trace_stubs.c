@@ -451,36 +451,9 @@ os_activity_messages_for_thread(void)
     EDEN_UNIMPL_LOG("libsystem_trace", os_activity_messages_for_thread);
 }
 
-bool
-os_trace_debug_enabled(void)
-{
-    EDEN_UNIMPL_LOG("libsystem_trace", os_trace_debug_enabled);
-    return false;
-}
-
-long
-os_trace_get_mode(void)
-{
-    EDEN_UNIMPL_LOG("libsystem_trace", os_trace_get_mode);
-    return 0;
-}
-
 long
 os_trace_get_type(void)
 {
     EDEN_UNIMPL_LOG("libsystem_trace", os_trace_get_type);
     return 0;
-}
-
-bool
-os_trace_info_enabled(void)
-{
-    EDEN_UNIMPL_LOG("libsystem_trace", os_trace_info_enabled);
-    return false;
-}
-
-void
-os_trace_set_mode(void)
-{
-    EDEN_UNIMPL_LOG("libsystem_trace", os_trace_set_mode);
 }
