@@ -10,6 +10,8 @@
 #import <CoreGraphics/CGImage.h>
 #import <CoreGraphics/CGColorSpace.h>
 #import <CoreGraphics/CGDataProvider.h>
+#import <CoreGraphics/CGContext.h>
+#import <CoreGraphics/CGBitmapContext.h>
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSData.h>
@@ -25,6 +27,14 @@
 #include <stdlib.h>
 #include <math.h>
 #include <stdio.h>
+
+const CFStringRef kCGImageSourceTypeIdentifierHint = (CFStringRef)@"kCGImageSourceTypeIdentifierHint";
+const CFStringRef kCGImageSourceShouldCache = (CFStringRef)@"kCGImageSourceShouldCache";
+const CFStringRef kCGImageSourceShouldAllowFloat = (CFStringRef)@"kCGImageSourceShouldAllowFloat";
+const CFStringRef kCGImageSourceCreateThumbnailFromImageIfAbsent = (CFStringRef)@"kCGImageSourceCreateThumbnailFromImageIfAbsent";
+const CFStringRef kCGImageSourceCreateThumbnailFromImageAlways = (CFStringRef)@"kCGImageSourceCreateThumbnailFromImageAlways";
+const CFStringRef kCGImageSourceThumbnailMaxPixelSize = (CFStringRef)@"kCGImageSourceThumbnailMaxPixelSize";
+const CFStringRef kCGImageSourceCreateThumbnailWithTransform = (CFStringRef)@"kCGImageSourceCreateThumbnailWithTransform";
 
 /* ---------- small helpers ---------- */
 static uint32_t be32(const unsigned char *p) { return ((uint32_t)p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]; }
@@ -159,11 +169,16 @@ static void parse_jpeg(const unsigned char *p, CFIndex len, jpeginfo *out)
 }
 
 /* ---------- GIF parsing ---------- */
+#define GIF_MAX_FRAMES 64
 typedef struct {
     BOOL ok;
     uint32_t width, height;
-    BOOL hasTransparency;
-    BOOL hasDelay; int delayCs;
+    int frameCount;
+    BOOL frameTrans[GIF_MAX_FRAMES];
+    BOOL frameHasDelay[GIF_MAX_FRAMES];
+    int frameDelayCs[GIF_MAX_FRAMES];
+    BOOL frameHasRect[GIF_MAX_FRAMES];
+    uint32_t frameX[GIF_MAX_FRAMES], frameY[GIF_MAX_FRAMES], frameW[GIF_MAX_FRAMES], frameH[GIF_MAX_FRAMES];
     BOOL hasLoop; int loopCount;
 } gifinfo;
 
@@ -177,6 +192,7 @@ static void parse_gif(const unsigned char *p, CFIndex len, gifinfo *out)
     CFIndex i = 13;
     unsigned char packed = p[10];
     if (packed & 0x80) i += 3 * (1 << ((packed & 7) + 1));
+    BOOL pendTrans = NO, pendDelay = NO; int pendDelayCs = 0;
     while (i < len) {
         unsigned char b = p[i];
         if (b == 0x3B) break;
@@ -185,9 +201,9 @@ static void parse_gif(const unsigned char *p, CFIndex len, gifinfo *out)
             i += 2;
             if (label == 0xF9) {
                 if (i < len && p[i] == 4 && i + 5 <= len) {
-                    if (p[i + 1] & 1) out->hasTransparency = YES;
-                    out->hasDelay = YES;
-                    out->delayCs = p[i + 2] | (p[i + 3] << 8);
+                    pendTrans = (p[i + 1] & 1) ? YES : NO;
+                    pendDelay = YES;
+                    pendDelayCs = p[i + 2] | (p[i + 3] << 8);
                 }
             } else if (label == 0xFF) {
                 if (i < len && p[i] == 11 && i + 12 <= len && !memcmp(p + i + 1, "NETSCAPE2.0", 11)) {
@@ -212,6 +228,19 @@ static void parse_gif(const unsigned char *p, CFIndex len, gifinfo *out)
             i++;
         } else if (b == 0x2C) {
             if (i + 10 > len) break;
+            if (out->frameCount < GIF_MAX_FRAMES) {
+                int f = out->frameCount;
+                out->frameHasRect[f] = YES;
+                out->frameX[f] = p[i + 1] | (p[i + 2] << 8);
+                out->frameY[f] = p[i + 3] | (p[i + 4] << 8);
+                out->frameW[f] = p[i + 5] | (p[i + 6] << 8);
+                out->frameH[f] = p[i + 7] | (p[i + 8] << 8);
+                out->frameTrans[f] = pendTrans;
+                out->frameHasDelay[f] = pendDelay;
+                out->frameDelayCs[f] = pendDelayCs;
+            }
+            out->frameCount++;
+            pendTrans = NO; pendDelay = NO;
             unsigned char ip = p[i + 9];
             i += 10;
             if (ip & 0x80) i += 3 * (1 << ((ip & 7) + 1));
@@ -234,10 +263,11 @@ static void parse_gif(const unsigned char *p, CFIndex len, gifinfo *out)
     BOOL _final;
     unsigned _updates;
     BOOL _dirty;
+    CFStringRef _sigType;
 }
 - (void)setData:(CFDataRef)data increment:(int)mode;
 - (void)rebuild;
-- (CFDictionaryRef)augmentProperties:(CFDictionaryRef)props index:(unsigned)index;
+- (CFDictionaryRef)augmentProperties:(CFDictionaryRef)props index:(unsigned)index fileLevel:(BOOL)fileLevel;
 - (CGImageRef)normalizeImage:(CGImageRef)img index:(unsigned)index;
 @end
 
@@ -267,7 +297,19 @@ static void append_synthetic_iend_if_png(CFMutableDataRef data)
     [_src release];
     if (_data) CFRelease(_data);
     if (_options) CFRelease(_options);
+    if (_sigType) CFRelease(_sigType);
     [super dealloc];
+}
+
+static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
+{
+    if (len >= 16 && !memcmp(p, "\x89PNG\r\n\x1a\n", 8)) return CFSTR("public.png");
+    if (len >= 2 && p[0] == 0xFF && p[1] == 0xD8) return CFSTR("public.jpeg");
+    if (len >= 6 && !memcmp(p, "GIF8", 4)) return CFSTR("com.compuserve.gif");
+    if (len >= 4 && ((p[0] == 'I' && p[1] == 'I' && p[2] == 42 && p[3] == 0) ||
+                     (p[0] == 'M' && p[1] == 'M' && p[2] == 0 && p[3] == 42))) return CFSTR("public.tiff");
+    if (len >= 2 && p[0] == 'B' && p[1] == 'M') return CFSTR("com.microsoft.bmp");
+    return NULL;
 }
 
 - (void)setData:(CFDataRef)data increment:(int)mode
@@ -278,11 +320,18 @@ static void append_synthetic_iend_if_png(CFMutableDataRef data)
         _data = CFDataCreateMutable(NULL, 0);
         if (data) CFDataAppendBytes(_data, CFDataGetBytePtr(data), CFDataGetLength(data));
     } else {
+        /* Incremental updates carry the entire data so far, not a delta. */
         if (!_data) _data = CFDataCreateMutable(NULL, 0);
+        CFDataSetLength(_data, 0);
         if (data) CFDataAppendBytes(_data, CFDataGetBytePtr(data), CFDataGetLength(data));
         _updates++;
     }
     _dirty = YES;
+    if (_sigType) { CFRelease(_sigType); _sigType = NULL; }
+    if (_data && CFDataGetLength(_data) > 0) {
+        CFStringRef t = sniff_type(CFDataGetBytePtr(_data), CFDataGetLength(_data));
+        if (t) _sigType = CFRetain(t);
+    }
 }
 
 - (void)rebuild
@@ -306,13 +355,16 @@ static void append_synthetic_iend_if_png(CFMutableDataRef data)
 - (unsigned)count
 {
     [self rebuild];
-    return _src ? [_src count] : 0;
+    if (_incremental && !_sigType) return 0;
+    if (_src) return [_src count];
+    return _sigType ? 1 : 0;
 }
 
 - (CFStringRef)type
 {
     [self rebuild];
-    return _src ? [_src type] : nil;
+    if (_incremental && !_sigType) return nil;
+    return _src ? [_src type] : _sigType;
 }
 
 - (int)status
@@ -320,11 +372,11 @@ static void append_synthetic_iend_if_png(CFMutableDataRef data)
     [self rebuild];
     if (_incremental) {
         if (!_data || CFDataGetLength(_data) == 0) return kCGImageStatusInvalidData;
-        if (!_src) return kCGImageStatusInvalidData;
-        if (_final && _updates == 1) return kCGImageStatusComplete;
+        if (!_sigType) return kCGImageStatusInvalidData;
+        if (_final && _src) return kCGImageStatusComplete;
         return kCGImageStatusIncomplete;
     }
-    return _src ? kCGImageStatusComplete : kCGImageStatusInvalidData;
+    return (_src || _sigType) ? kCGImageStatusComplete : kCGImageStatusInvalidData;
 }
 
 - (CFDictionaryRef)copyPropertiesAtIndex:(unsigned)index options:(CFDictionaryRef)options
@@ -333,7 +385,7 @@ static void append_synthetic_iend_if_png(CFMutableDataRef data)
     if (!_src) return nil;
     if (index >= [_src count]) return nil;
     CFDictionaryRef base = [_src copyPropertiesAtIndex:index options:options];
-    return [self augmentProperties:base index:index];
+    return [self augmentProperties:base index:index fileLevel:NO];
 }
 
 - (CGImageRef)createImageAtIndex:(unsigned)index options:(CFDictionaryRef)options
@@ -342,14 +394,42 @@ static void append_synthetic_iend_if_png(CFMutableDataRef data)
     if (!_src) return nil;
     if (index >= [_src count]) return nil;
     CGImageRef img = [_src createImageAtIndex:index options:options];
-    if (!img || index != 0) return img;
+    if (!img) return img;
     return [self normalizeImage:img index:index];
 }
 
 /* ----- property augmentation ----- */
-- (CFDictionaryRef)augmentProperties:(CFDictionaryRef)props index:(unsigned)index
+static void apply_tiff_info(tiffinfo *ti, NSMutableDictionary *m)
 {
-    if (index != 0 || !_data || CFDataGetLength(_data) == 0) {
+    if (ti->hasOrientation || ti->hasXRes || ti->hasYRes || ti->hasResUnit) {
+        NSMutableDictionary *td = [[(NSDictionary *)[m objectForKey:@"{TIFF}"] mutableCopy] autorelease];
+        if (!td) td = [NSMutableDictionary dictionary];
+        if (ti->hasOrientation) [td setObject:[NSNumber numberWithInt:ti->orientation] forKey:@"Orientation"];
+        if (ti->hasResUnit) [td setObject:[NSNumber numberWithInt:ti->resUnit] forKey:@"ResolutionUnit"];
+        if (ti->hasXRes) [td setObject:[NSNumber numberWithDouble:ti->xres] forKey:@"XResolution"];
+        if (ti->hasYRes) [td setObject:[NSNumber numberWithDouble:ti->yres] forKey:@"YResolution"];
+        [m setObject:td forKey:@"{TIFF}"];
+    }
+    if (ti->hasColorSpace || ti->hasPixelX || ti->hasPixelY) {
+        NSMutableDictionary *ed = [[(NSDictionary *)[m objectForKey:@"{Exif}"] mutableCopy] autorelease];
+        if (!ed) ed = [NSMutableDictionary dictionary];
+        if (ti->hasColorSpace) [ed setObject:[NSNumber numberWithInt:ti->colorSpace] forKey:@"ColorSpace"];
+        if (ti->hasPixelX) [ed setObject:[NSNumber numberWithUnsignedInt:ti->pixelX] forKey:@"PixelXDimension"];
+        if (ti->hasPixelY) [ed setObject:[NSNumber numberWithUnsignedInt:ti->pixelY] forKey:@"PixelYDimension"];
+        [m setObject:ed forKey:@"{Exif}"];
+    }
+    if ((ti->hasXRes || ti->hasYRes) && ti->hasResUnit && (ti->resUnit == 2 || ti->resUnit == 3)) {
+        double mul = ti->resUnit == 3 ? 2.54 : 1.0;
+        if (ti->hasXRes && ![m objectForKey:@"DPIWidth"])
+            [m setObject:[NSNumber numberWithLongLong:lround(ti->xres * mul)] forKey:@"DPIWidth"];
+        if (ti->hasYRes && ![m objectForKey:@"DPIHeight"])
+            [m setObject:[NSNumber numberWithLongLong:lround(ti->yres * mul)] forKey:@"DPIHeight"];
+    }
+}
+
+- (CFDictionaryRef)augmentProperties:(CFDictionaryRef)props index:(unsigned)index fileLevel:(BOOL)fileLevel
+{
+    if (!_data || CFDataGetLength(_data) == 0) {
         return props;
     }
     const unsigned char *bytes = CFDataGetBytePtr(_data);
@@ -360,6 +440,7 @@ static void append_synthetic_iend_if_png(CFMutableDataRef data)
     NSNumber *ha = [m objectForKey:@"HasAlpha"];
     if (ha && ![ha boolValue]) [m removeObjectForKey:@"HasAlpha"];
     if (type && [(NSString *)type isEqualToString:@"public.png"]) {
+        if (fileLevel || index != 0) goto done;
         pnginfo info; parse_png(bytes, len, &info);
         if (info.ok) {
             NSMutableDictionary *pngd = [[(NSDictionary *)[m objectForKey:@"{PNG}"] mutableCopy] autorelease];
@@ -409,25 +490,11 @@ static void append_synthetic_iend_if_png(CFMutableDataRef data)
                 [m setObject:@"sRGB IEC61966-2.1" forKey:@"ProfileName"];
             if (info.exif) {
                 tiffinfo ti; parse_tiff(info.exif, info.exifLen, &ti);
-                if (ti.hasXRes || ti.hasYRes || ti.hasResUnit) {
-                    NSMutableDictionary *td = [[(NSDictionary *)[m objectForKey:@"{TIFF}"] mutableCopy] autorelease];
-                    if (!td) td = [NSMutableDictionary dictionary];
-                    if (ti.hasResUnit) [td setObject:[NSNumber numberWithInt:ti.resUnit] forKey:@"ResolutionUnit"];
-                    if (ti.hasXRes) [td setObject:[NSNumber numberWithDouble:ti.xres] forKey:@"XResolution"];
-                    if (ti.hasYRes) [td setObject:[NSNumber numberWithDouble:ti.yres] forKey:@"YResolution"];
-                    if ([td count]) [m setObject:td forKey:@"{TIFF}"];
-                }
-                if (ti.hasColorSpace || ti.hasPixelX || ti.hasPixelY) {
-                    NSMutableDictionary *ed = [[(NSDictionary *)[m objectForKey:@"{Exif}"] mutableCopy] autorelease];
-                    if (!ed) ed = [NSMutableDictionary dictionary];
-                    if (ti.hasColorSpace) [ed setObject:[NSNumber numberWithInt:ti.colorSpace] forKey:@"ColorSpace"];
-                    if (ti.hasPixelX) [ed setObject:[NSNumber numberWithUnsignedInt:ti.pixelX] forKey:@"PixelXDimension"];
-                    if (ti.hasPixelY) [ed setObject:[NSNumber numberWithUnsignedInt:ti.pixelY] forKey:@"PixelYDimension"];
-                    [m setObject:ed forKey:@"{Exif}"];
-                }
+                apply_tiff_info(&ti, m);
             }
         }
     } else if (type && [(NSString *)type isEqualToString:@"public.jpeg"]) {
+        if (fileLevel || index != 0) goto done;
         jpeginfo info; parse_jpeg(bytes, len, &info);
         if (info.hasSOF) {
             if (![m objectForKey:@"PixelWidth"]) [m setObject:[NSNumber numberWithUnsignedInt:info.width] forKey:@"PixelWidth"];
@@ -440,6 +507,7 @@ static void append_synthetic_iend_if_png(CFMutableDataRef data)
             if (info.components == 3 && ![m objectForKey:@"ProfileName"])
                 [m setObject:@"sRGB IEC61966-2.1" forKey:@"ProfileName"];
         }
+        if (info.hasExif) apply_tiff_info(&info.exif, m);
         if (info.hasJFIF) {
             NSMutableDictionary *jd = [[(NSDictionary *)[m objectForKey:@"{JFIF}"] mutableCopy] autorelease];
             if (!jd) jd = [NSMutableDictionary dictionary];
@@ -459,28 +527,40 @@ static void append_synthetic_iend_if_png(CFMutableDataRef data)
         }
     } else if (type && [(NSString *)type isEqualToString:@"com.compuserve.gif"]) {
         gifinfo info; parse_gif(bytes, len, &info);
-        if (info.ok) {
+        if (info.ok && fileLevel) {
+            if (info.hasLoop) {
+                /* host reports plays, not repeats (loop=2 -> LoopCount=3); 0 stays infinite */
+                NSMutableDictionary *gd = [NSMutableDictionary dictionary];
+                [gd setObject:[NSNumber numberWithInt:info.loopCount ? info.loopCount + 1 : 0] forKey:@"LoopCount"];
+                [m setObject:gd forKey:@"{GIF}"];
+            }
+        } else if (info.ok) {
             if (![m objectForKey:@"PixelWidth"]) [m setObject:[NSNumber numberWithUnsignedInt:info.width] forKey:@"PixelWidth"];
             if (![m objectForKey:@"PixelHeight"]) [m setObject:[NSNumber numberWithUnsignedInt:info.height] forKey:@"PixelHeight"];
             if (![m objectForKey:@"Depth"]) [m setObject:[NSNumber numberWithInt:8] forKey:@"Depth"];
             if (![m objectForKey:@"ColorModel"]) [m setObject:@"RGB" forKey:@"ColorModel"];
             if (![m objectForKey:@"ProfileName"]) [m setObject:@"sRGB IEC61966-2.1" forKey:@"ProfileName"];
-            if (info.hasTransparency && ![m objectForKey:@"HasAlpha"])
-                [m setObject:[NSNumber numberWithBool:YES] forKey:@"HasAlpha"];
-            if ((info.hasDelay && info.delayCs > 0) || info.hasLoop) {
-                NSMutableDictionary *gd = [NSMutableDictionary dictionary];
-                if (info.hasDelay && info.delayCs > 0) {
-                    [gd setObject:[NSNumber numberWithDouble:info.delayCs / 100.0] forKey:@"DelayTime"];
-                    [gd setObject:[NSNumber numberWithInt:0] forKey:@"UnclampedDelayTime"];
+            if ((int)index < info.frameCount) {
+                int f = (int)index;
+                if (info.frameTrans[f] && ![m objectForKey:@"HasAlpha"])
+                    [m setObject:[NSNumber numberWithBool:YES] forKey:@"HasAlpha"];
+                if (info.frameHasDelay[f]) {
+                    NSMutableDictionary *gd = [NSMutableDictionary dictionary];
+                    double raw = info.frameDelayCs[f] / 100.0;
+                    double dt = raw > 0 ? raw : 0.1;
+                    [gd setObject:[NSNumber numberWithDouble:dt] forKey:@"DelayTime"];
+                    [gd setObject:[NSNumber numberWithDouble:raw] forKey:@"UnclampedDelayTime"];
+                    [m setObject:gd forKey:@"{GIF}"];
                 }
-                if (info.hasLoop) [gd setObject:[NSNumber numberWithInt:info.loopCount] forKey:@"LoopCount"];
-                [m setObject:gd forKey:@"{GIF}"];
             }
         }
     }
-    CFDictionaryRef result = (CFDictionaryRef)[m copy];
-    if (props) CFRelease(props);
-    return result;
+done:
+    {
+        CFDictionaryRef result = (CFDictionaryRef)[m copy];
+        if (props) CFRelease(props);
+        return result;
+    }
 }
 
 /* ----- decoded image format normalization ----- */
@@ -501,13 +581,13 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
 
 - (CGImageRef)normalizeImage:(CGImageRef)img index:(unsigned)index
 {
-    (void)index;
     if (!_data || CFDataGetLength(_data) == 0) return img;
     const unsigned char *bytes = CFDataGetBytePtr(_data);
     CFIndex len = CFDataGetLength(_data);
     CFStringRef type = _src ? [_src type] : nil;
     size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
     if (type && [(NSString *)type isEqualToString:@"public.png"]) {
+        if (index != 0) return img;
         pnginfo info; parse_png(bytes, len, &info);
         if (!info.ok) return img;
         CGDataProviderRef prov = CGImageGetDataProvider(img);
@@ -592,7 +672,8 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
         CFMutableDataRef raw = CFDataCreateMutable(NULL, 0);
         CFDataAppendBytes(raw, CFDataGetBytePtr(rawOrig), CFDataGetLength(rawOrig));
         CFRelease(rawOrig);
-        if (!info.hasTransparency && len >= 13) {
+        BOOL frameTransparent = ((int)index < info.frameCount) ? info.frameTrans[index] : NO;
+        if (!frameTransparent && len >= 13) {
             /* Onyx2D zeroes pixels equal to the background colour index
                even without a transparency flag; the host keeps them
                opaque with the background colour. Restore them. */
@@ -611,7 +692,8 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
             }
         }
         CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-        CGBitmapInfo bi = (CGBitmapInfo)(info.hasTransparency ? kCGImageAlphaLast : kCGImageAlphaNoneSkipLast);
+        BOOL transparent = ((int)index < info.frameCount) ? info.frameTrans[index] : NO;
+        CGBitmapInfo bi = (CGBitmapInfo)(transparent ? kCGImageAlphaLast : kCGImageAlphaNoneSkipLast);
         CGImageRef result = recreate_image(img, 8, 32, w * 4, cs, bi, raw);
         CGColorSpaceRelease(cs);
         CFRelease(raw);
@@ -688,8 +770,12 @@ CGImageSourceRef CGImageSourceCreateWithData(CFDataRef data, CFDictionaryRef opt
 
 CGImageSourceRef CGImageSourceCreateWithDataProvider(CGDataProviderRef provider, CFDictionaryRef options)
 {
-    _F29ImageSource *self = new_wrapper(options, NO);
     CFDataRef data = provider ? CGDataProviderCopyData(provider) : NULL;
+    if (!data || CFDataGetLength(data) == 0) {
+        if (data) CFRelease(data);
+        return NULL;
+    }
+    _F29ImageSource *self = new_wrapper(options, NO);
     [self setData:data increment:0];
     if (data) CFRelease(data);
     self->_dirty = YES;
@@ -702,11 +788,14 @@ CGImageSourceRef CGImageSourceCreateWithURL(CFURLRef url, CFDictionaryRef option
        guest Foundation (NSData initWithContentsOfURL) on this path. */
     _F29ImageSource *self = new_wrapper(options, NO);
     CFDataRef fileBytes = url ? read_url_bytes(url) : NULL;
-    if (fileBytes) {
-        [self setData:fileBytes increment:0];
-        CFRelease(fileBytes);
-        self->_dirty = YES;
+    if (!fileBytes) {
+        /* Host probe: an unreadable URL returns NULL, not an empty source. */
+        [self release];
+        return NULL;
     }
+    [self setData:fileBytes increment:0];
+    CFRelease(fileBytes);
+    self->_dirty = YES;
     return (CGImageSourceRef)self;
 }
 
@@ -807,7 +896,8 @@ CFDictionaryRef CGImageSourceCopyProperties(CGImageSourceRef source, CFDictionar
         CFNumberRef nv = CFNumberCreate(NULL, kCFNumberLongLongType, &fsz);
         CFDictionarySetValue(m, CFSTR("FileSize"), nv);
         CFRelease(nv);
-        return (CFDictionaryRef)m;
+        [w rebuild];
+        return [w augmentProperties:(CFDictionaryRef)m index:0 fileLevel:YES];
     }
     return CGImageSourceCopyPropertiesAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), options);
 }
@@ -817,6 +907,76 @@ CGImageRef CGImageSourceCreateImageAtIndex(CGImageSourceRef source, size_t index
     _F29ImageSource *w = as_wrapper(source);
     if (w) return [w createImageAtIndex:(unsigned)index options:options];
     return source ? [(id)source createImageAtIndex:(unsigned)index options:options] : nil;
+}
+
+static void apply_exif_orientation(CGContextRef ctx, int orient, size_t w, size_t h)
+{
+    switch (orient) {
+        case 1: break;
+        case 2: CGContextTranslateCTM(ctx, w, 0); CGContextScaleCTM(ctx, -1, 1); break;
+        case 3: CGContextTranslateCTM(ctx, w, h); CGContextRotateCTM(ctx, M_PI); break;
+        case 4: CGContextTranslateCTM(ctx, 0, h); CGContextScaleCTM(ctx, 1, -1); break;
+        case 5: CGContextRotateCTM(ctx, -M_PI / 2); CGContextTranslateCTM(ctx, -h, 0); break;
+        case 6: CGContextTranslateCTM(ctx, 0, w); CGContextRotateCTM(ctx, -M_PI / 2); break;
+        case 7: CGContextTranslateCTM(ctx, h, w); CGContextRotateCTM(ctx, -M_PI / 2); CGContextScaleCTM(ctx, -1, 1); break;
+        case 8: CGContextTranslateCTM(ctx, h, 0); CGContextRotateCTM(ctx, M_PI / 2); break;
+    }
+}
+
+CGImageRef CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef source, size_t index, CFDictionaryRef options)
+{
+    _F29ImageSource *w = as_wrapper(source);
+    CGImageRef img = CGImageSourceCreateImageAtIndex(source, index, NULL);
+    if (!img) return NULL;
+    int maxpx = 0;
+    BOOL always = NO, transform = NO;
+    if (options) {
+        CFNumberRef n = (CFNumberRef)CFDictionaryGetValue(options, kCGImageSourceThumbnailMaxPixelSize);
+        if (n) CFNumberGetValue(n, kCFNumberIntType, &maxpx);
+        always = CFDictionaryGetValue(options, kCGImageSourceCreateThumbnailFromImageAlways) == kCFBooleanTrue;
+        transform = CFDictionaryGetValue(options, kCGImageSourceCreateThumbnailWithTransform) == kCFBooleanTrue;
+    }
+    size_t w0 = CGImageGetWidth(img), h0 = CGImageGetHeight(img);
+    int orient = 1;
+    if (transform && w) {
+        CFDictionaryRef p = [w copyPropertiesAtIndex:(unsigned)index options:NULL];
+        if (p) {
+            CFDictionaryRef td = (CFDictionaryRef)CFDictionaryGetValue(p, kCGImagePropertyTIFFDictionary);
+            if (td) {
+                CFNumberRef on = (CFNumberRef)CFDictionaryGetValue(td, kCGImagePropertyTIFFOrientation);
+                if (on) CFNumberGetValue(on, kCFNumberIntType, &orient);
+            }
+            CFRelease(p);
+        }
+    }
+    BOOL swap = (orient >= 5 && orient <= 8);
+    size_t dw = swap ? h0 : w0, dh = swap ? w0 : h0;
+    if (!maxpx || (!always && dw <= (size_t)maxpx && dh <= (size_t)maxpx)) {
+        return img;
+    }
+    double scale = (double)maxpx / (double)(dw > dh ? dw : dh);
+    if (scale > 1) scale = 1;
+    size_t tw = (size_t)lround(dw * scale), th = (size_t)lround(dh * scale);
+    if (!tw) tw = 1;
+    if (!th) th = 1;
+    unsigned char *buf = calloc(tw * th * 4, 1);
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = buf ? CGBitmapContextCreate(buf, tw, th, 8, tw * 4, cs,
+        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big) : NULL;
+    CGColorSpaceRelease(cs);
+    if (!ctx) { free(buf); CGImageRelease(img); return NULL; }
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    CGContextSetBlendMode(ctx, kCGBlendModeCopy);
+    CGContextSaveGState(ctx);
+    CGContextScaleCTM(ctx, (CGFloat)tw / (CGFloat)dw, (CGFloat)th / (CGFloat)dh);
+    apply_exif_orientation(ctx, orient, w0, h0);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, w0, h0), img);
+    CGContextRestoreGState(ctx);
+    CGImageRef out = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    free(buf);
+    CGImageRelease(img);
+    return out;
 }
 
 CGImageSourceStatus CGImageSourceGetStatus(CGImageSourceRef source)
