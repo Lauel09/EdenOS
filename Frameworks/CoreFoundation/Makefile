@@ -110,6 +110,7 @@ SRCS = A8CFInit.c \
 	CFXPCBridge.c \
 	F15Shim.c \
 	F32Shim.c \
+	F35Shim.c \
 	F19Shim.c \
 	F24Constants.c \
 	CFVersion.c \

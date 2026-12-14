@@ -93,6 +93,7 @@ typedef CF_OPTIONS(CFOptionFlags, CFCalendarUnit) {
 	kCFCalendarUnitWeekOfMonth CF_ENUM_AVAILABLE(10_7, 5_0) = (1UL << 12),
 	kCFCalendarUnitWeekOfYear CF_ENUM_AVAILABLE(10_7, 5_0) = (1UL << 13),
 	kCFCalendarUnitYearForWeekOfYear CF_ENUM_AVAILABLE(10_7, 5_0) = (1UL << 14),
+	kCFCalendarUnitDayOfYear CF_ENUM_AVAILABLE(15_0, 18_0) = (1UL << 16),
 };
 
 CF_EXPORT
@@ -126,6 +127,65 @@ Boolean CFCalendarAddComponents(CFCalendarRef calendar, /* inout */ CFAbsoluteTi
 
 CF_EXPORT
 Boolean CFCalendarGetComponentDifference(CFCalendarRef calendar, CFAbsoluteTime startingAT, CFAbsoluteTime resultAT, CFOptionFlags options, const char *componentDesc, ...);
+
+typedef struct __CFDateComponents *CFDateComponentsRef;
+
+CF_EXPORT
+CFTypeID CFDateComponentsGetTypeID(void);
+
+CF_EXPORT
+CFDateComponentsRef CFDateComponentsCreate(CFAllocatorRef allocator);
+
+CF_EXPORT
+CFDateComponentsRef CFDateComponentsCreateCopy(CFAllocatorRef allocator, CFDateComponentsRef comps);
+
+CF_EXPORT
+CFIndex CFDateComponentsGetValue(CFDateComponentsRef comps, CFOptionFlags unit);
+
+CF_EXPORT
+void CFDateComponentsSetValue(CFDateComponentsRef comps, CFOptionFlags unit, CFIndex value);
+
+CF_EXPORT
+CFCalendarRef CFDateComponentsCopyCalendar(CFDateComponentsRef comps);
+
+CF_EXPORT
+void CFDateComponentsSetCalendar(CFDateComponentsRef comps, CFCalendarRef calendar);
+
+CF_EXPORT
+CFTimeZoneRef CFDateComponentsCopyTimeZone(CFDateComponentsRef comps);
+
+CF_EXPORT
+void CFDateComponentsSetTimeZone(CFDateComponentsRef comps, CFTimeZoneRef tz);
+
+CF_EXPORT
+Boolean CFDateComponentsIsLeapMonth(CFDateComponentsRef comps);
+
+CF_EXPORT
+Boolean CFDateComponentsIsLeapMonthSet(CFDateComponentsRef comps);
+
+CF_EXPORT
+Boolean CFDateComponentsIsRepeatedDay(CFDateComponentsRef comps);
+
+CF_EXPORT
+Boolean CFDateComponentsIsRepeatedDaySet(CFDateComponentsRef comps);
+
+CF_EXPORT
+Boolean CFDateComponentsIsValidDate(CFDateComponentsRef comps);
+
+CF_EXPORT
+Boolean CFDateComponentsIsValidDateInCalendar(CFDateComponentsRef comps, CFCalendarRef calendar);
+
+CF_EXPORT
+Boolean CFDateComponentsDateMatchesComponents(CFDateComponentsRef comps, CFDateRef date);
+
+CF_EXPORT
+CFDateComponentsRef CFCalendarCreateDateComponentsFromDate(CFAllocatorRef allocator, CFCalendarRef calendar, CFOptionFlags units, CFDateRef date);
+
+CF_EXPORT
+CFDateRef CFCalendarCreateDateFromComponents(CFAllocatorRef allocator, CFCalendarRef calendar, CFDateComponentsRef comps);
+
+CF_EXPORT
+CFIndex CFCalendarGetComponentFromDate(CFCalendarRef calendar, CFOptionFlags unit, CFDateRef date);
 
 
 CF_EXTERN_C_END

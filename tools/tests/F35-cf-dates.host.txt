@@ -1,0 +1,47 @@
+SETUP compose_ok=1 at0=730902896.0
+DI dur=3600.0 bd=3600.0 start=0.0 end=3600.0 typeok=1
+DI cmp_ab=0 cmp_ba=0 cmp_aa=0 cmp_ae=-1 cmp_ea=1 cmp_ac=-1
+DI contains_start=1 contains_end=1 contains_mid=1 contains_after=0
+DI intersects_ab=1 intersects_ac=1 intersects_touch=1 intersects_far=0
+DI inter_ac_off=1800.0..3600.0 dur=1800.0
+DI inter_disjoint_nil=1 inter_touch_dur=0.0
+DI neg_dur=-3600.0 neg_contains_start=0 neg_intersects_self=0 rev_dur=-3600.0
+DC create typeok=1 calnil=1 tznil=1
+DC create: era=U y=U yfw=U q=U mo=U d=U doy=U h=U mi=U s=U nsus=U wd=U wdo=U wom=U woy=U wk=U leap=U rep=U leap=0/0 rep=0/0 valid=0
+DC full: era=1 y=2024 yfw=2024 q=1 mo=2 d=29 doy=60 h=12 mi=34 s=56 nsus=123456 wd=5 wdo=5 wom=5 woy=9 wk=U leap=U rep=U leap=0/0 rep=0/0 valid=1
+DC full validInCal=1 matches_exact=0
+DC matches_far=0 matches_empty=0
+DC copy y=1999 orig_y=2024
+DC copy_cal_isgreg=1
+DC setget y=777 cal= cal=U tz=U leap=777 rep=U zero=U leap=1/1 rep=0/0
+V yonly valid=1 validInCal=1
+V ym valid=1 validInCal=1
+V ymd valid=1 validInCal=1
+V feb29x2023 valid=0 validInCal=0
+V mo13 valid=0 validInCal=0
+V mo0 valid=0 validInCal=0
+V d0 valid=0 validInCal=0
+V d32jan valid=0 validInCal=0
+V h24 valid=0 validInCal=0
+V m60 valid=0 validInCal=0
+V negy valid=0 validInCal=0
+V empty_withcal valid=1 validInCal=1
+V full_wd4 valid=0 validInCal=0
+V full_s60 valid=0 validInCal=0
+V full_ns1e9 valid=0 validInCal=0
+V y_q2 valid=0 validInCal=0
+V nocal2024 valid=0 validInCal=1
+GCD some: era=1 y=2024 yfw=U q=U mo=2 d=29 doy=U h=12 mi=34 s=56 nsus=123456 wd=5 wdo=U wom=U woy=U wk=U leap=0 rep=U leap=0/1 rep=0/0 valid=0
+GCD some calnil=1 tznil=1
+GCD some+setcal valid=1
+GCD all: era=1 y=2024 yfw=2024 q=1 mo=2 d=29 doy=60 h=12 mi=34 s=56 nsus=123456 wd=5 wdo=5 wom=5 woy=9 wk=9 leap=0 rep=U leap=0/1 rep=0/0 valid=0
+GCD all+setcal valid=1
+GDF era=1 y=2024 yfw=2024 q=1 mo=2 d=29 doy=60 h=12 mi=34 s=56 wd=5 wdo=5 wom=5 woy=9 isleap=0 isrep=0 cal=0 tz=0 nsus=123456
+CFD full_off=0.000
+CFD weekbased valid=1 off=0.000
+CFD doy60 valid=1 off=0.000
+CFD h24 valid=0 hours_from_feb29mid=48.0
+TZ gcd_ny_hour=7
+TZ cfd_nycal_utccomps_off=0
+TZ cfd_nycal_notz_off=18000
+F35-DATES DONE

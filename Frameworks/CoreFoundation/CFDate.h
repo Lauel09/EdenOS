@@ -125,6 +125,35 @@ SInt32 CFAbsoluteTimeGetDayOfYear(CFAbsoluteTime at, CFTimeZoneRef tz) CF_CALEND
 CF_EXPORT
 SInt32 CFAbsoluteTimeGetWeekOfYear(CFAbsoluteTime at, CFTimeZoneRef tz) CF_CALENDAR_DEPRECATED(10_4, 10_10, 2_0, 8_0, "Use CFCalendar or NSCalendar API instead");
 
+typedef struct __CFDateInterval *CFDateIntervalRef;
+
+CF_EXPORT
+CFDateIntervalRef CFDateIntervalCreate(CFAllocatorRef allocator, CFDateRef startDate, CFTimeInterval duration);
+
+CF_EXPORT
+CFDateIntervalRef CFDateIntervalCreateWithEndDate(CFAllocatorRef allocator, CFDateRef startDate, CFDateRef endDate);
+
+CF_EXPORT
+CFDateRef CFDateIntervalCopyStartDate(CFDateIntervalRef interval);
+
+CF_EXPORT
+CFDateRef CFDateIntervalCopyEndDate(CFDateIntervalRef interval);
+
+CF_EXPORT
+CFTimeInterval CFDateIntervalGetDuration(CFDateIntervalRef interval);
+
+CF_EXPORT
+CFComparisonResult CFDateIntervalCompare(CFDateIntervalRef a, CFDateIntervalRef b);
+
+CF_EXPORT
+Boolean CFDateIntervalContainsDate(CFDateIntervalRef interval, CFDateRef date);
+
+CF_EXPORT
+Boolean CFDateIntervalIntersectsDateInterval(CFDateIntervalRef a, CFDateIntervalRef b);
+
+CF_EXPORT
+CFDateIntervalRef CFDateIntervalCreateIntersectionWithDateInterval(CFAllocatorRef allocator, CFDateIntervalRef a, CFDateIntervalRef b);
+
 CF_EXTERN_C_END
 
 #endif /* ! __COREFOUNDATION_CFDATE__ */
