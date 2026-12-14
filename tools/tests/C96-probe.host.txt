@@ -1,0 +1,116 @@
+C96-BEGIN
+C96 pthread attr-init rc=0
+C96 pthread attr-detachstate-default rc=0 val=1
+C96 pthread attr-guardsize-default rc=0 val=16384
+C96 pthread attr-stacksize-default rc=0 val=524288
+C96 pthread attr-schedpolicy-default rc=0 val=1
+C96 pthread attr-inheritsched-default rc=0 val=1
+C96 pthread attr-scope-default rc=0 val=1
+C96 pthread attr-schedparam-default rc=0 prio=31
+C96 pthread attr-set-detached rc=0
+C96 pthread attr-detachstate-readback val=2
+C96 pthread attr-set-detachstate-bad rc=22 einval=1
+C96 pthread attr-guardsize-16k rc=0 val=16384
+C96 pthread attr-stacksize-512k rc=0 val=524288
+C96 pthread attr-schedpolicy-fifo rc=0 val=4
+C96 pthread attr-schedpolicy-bad rc=22 einval=1
+C96 pthread attr-inheritsched-explicit rc=0 val=2
+C96 pthread attr-scope-system rc=0 val=1
+C96 pthread attr-scope-bad rc=22 einval=1
+C96 pthread attr-schedparam-set5 rc=0 prio=5
+C96 pthread attr-setstack rc=0 addr-match=1 size=65536
+C96 pthread attr-destroy rc=0
+C96 pthread mutexattr-init rc=0
+C96 pthread mutexattr-type-default val=0
+C96 pthread mutexattr-pshared-default val=2
+C96 pthread mutexattr-protocol-default val=0
+C96 pthread mutexattr-prioceiling-default rc=0 val=0
+C96 pthread mutexattr-set-errorcheck rc=0 val=1
+C96 pthread mutexattr-settype-bad rc=22 einval=1
+C96 pthread mutexattr-set-pshared rc=0 val=1
+C96 pthread mutexattr-setpshared-bad rc=22 einval=1
+C96 pthread mutexattr-set-protocol-inherit rc=0 val=1
+C96 pthread mutexattr-setprotocol-bad rc=22 einval=1
+C96 pthread mutexattr-set-prioceiling rc=0 val=12
+C96 pthread mutexattr-destroy rc=0
+C96 pthread condattr-init rc=0
+C96 pthread condattr-pshared-default val=2
+C96 pthread condattr-set-pshared rc=0 val=1
+C96 pthread condattr-setpshared-bad rc=22 einval=1
+C96 pthread condattr-destroy rc=0
+C96 pthread rwlockattr-init rc=0
+C96 pthread rwlockattr-pshared-default val=2
+C96 pthread rwlockattr-set-pshared rc=0 val=1
+C96 pthread rwlockattr-setpshared-bad rc=22 einval=1
+C96 pthread rwlockattr-destroy rc=0
+C96 pthread key-create rc=0
+C96 pthread key-get-initial null=1
+C96 pthread key-set-main rc=0 match=1
+C96 pthread key-destructor-on-exit count=1
+C96 pthread key-delete rc=0
+C96 pthread key-set-after-delete rc=22 einval=1
+C96 pthread key-set-bogus rc=22 einval=1
+C96 pthread once count=1
+C96 pthread mutex-trylock-held rc=16 busy=1
+C96 pthread mutex-unlock rc=0
+C96 pthread mutex-trylock-free rc=0
+C96 pthread mutex-destroy rc=0
+C96 pthread mutex-recursive lock2=0 unlock=0
+C96 pthread mutex-errorcheck-relock rc=11 edeadlk=1
+C96 pthread mutex-errorcheck-unlock rc=1 eperm=1
+C96 pthread cond-signal woke=1
+C96 pthread cond-broadcast woke=2
+C96 pthread cond-timedwait-past rc=60 etimedout=1
+C96 pthread rwlock rdlock=0 rdlock2=0
+C96 pthread rwlock trywrlock-free rc=0
+C96 pthread rwlock tryrdlock-vs-writer rc=16 busy=1
+C96 pthread rwlock-destroy rc=0
+C96 pthread is-threaded-np=1
+C96 pthread join-value rc=0 match=1
+C96 pthread self main-np=1 equal-main=1 in-thread-equal=0
+C96 pthread thread-name=c96-thread-name
+C96 pthread main-getname rc=0 nonempty=0
+C96 pthread main-setname rc=0 name=c96-main-renamed
+C96 pthread main-getschedparam rc=0 policy=1 prio=31
+C96 pthread main-setschedparam-same rc=0
+C96 pthread main-stack size-ge-16k=1 contains-local=1
+C96 pthread join-detached rc=22 einval=1
+C96 pthread getconcurrency rc=0
+C96 pthread setconcurrency rc=0 get=2
+C96 pthread kill-self-0 rc=0
+C96 pthread setcancelstate rc=0 old=1
+C96 pthread setcanceltype rc=0 old=2
+C96 platform inc32=2 dec32=1 add32=6
+C96 platform inc32-barrier=7 add64=10
+C96 platform or32=255 and32=255 xor32=252
+C96 platform or32-orig=252 and32-orig=253 xor32-orig=252
+C96 platform cas32-ok=1 cas32-fail=0
+C96 platform cas64-ok=1 cas64-fail=0
+C96 platform test-set=0 test-clear=1
+C96 platform spinlock-lock=0 try-held=0
+C96 platform spinlock try-free=1
+C96 platform unfair try-held=0
+C96 platform unfair try-free=1
+C96 platform cache-and-barrier ok=1
+C96 platform ffs=4 ffsl=4 ffsll=4 fls=5 flsl=5 flsll=5
+C96 macho arm64=arm64 cputype=16777228 sub=0
+C96 macho x86_64=x86_64 sub=3
+C96 macho i386=i386
+C96 macho bogus-cpu null=1
+C96 macho name-arm64=arm64
+C96 macho name-x86_64=x86_64
+C96 macho name-bogus null=1
+C96 macho combine arm64=-1 x86_64=-1
+C96 macho swap-fat-header magic=0xbebafeca nfat=0x4030201
+C96 macho swap-fat-header-roundtrip magic=0xcafebabe nfat=0x1020304
+C96 macho swap-mh64 magic=0xcffaedfe cputype=0xc000001 ncmds=0x1000000 sizeofcmds=0x4030201 flags=0x8070605 reserved=0x44332211
+C96 macho swap-mh64-roundtrip magic=0xfeedfacf ncmds=1 reserved=0x11223344
+C96 macho getsectiondata-self found=1 size-positive=1
+C96 macho getsectbyname-self nonnull=1 size-positive=1
+C96 macho getsectiondata-missing null=1
+C96 macho findbest-x86_64=0 offset=0x1000
+C96 macho findbest-arm64=1 offset=0x2000
+C96 macho findbest-none null=1
+C96 macho swap-fileset cmd=0x35000080 cmdsize=0x88776655 vmaddr=0x807060504030201 fileoff=0x1817161514131211 id=0x24232221 res=0x34333231
+C96 macho swap-fileset-roundtrip cmd-ok=1 vmaddr-ok=1 id-ok=1 res-ok=1
+C96-END
