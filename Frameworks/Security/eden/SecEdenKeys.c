@@ -298,15 +298,73 @@ CFDataRef SecKeyCopyExternalRepresentation(SecKeyRef key, CFErrorRef *error) {
     return NULL;
 }
 
-OSStatus SecIdentityCreateWithCertificate(CFTypeRef keychainOrArray, SecCertificateRef cert, SecIdentityRef *identity) {
-    (void)keychainOrArray;
-    if (!cert || !identity) return ERR_PARAM;
+OSStatus SecItemCopyMatching(CFDictionaryRef query, CFTypeRef *result);
+
+static SecIdentityRef identity_new(SecCertificateRef cert, SecKeyRef key) {
     ensure_types();
     SecIdentityRef id = (SecIdentityRef)_CFRuntimeCreateInstance(kCFAllocatorDefault, identityTypeID, sizeof(struct __SecIdentity) - sizeof(SecRuntimeBase), NULL);
-    if (!id) return ERR_PARAM;
+    if (!id) return NULL;
     id->magic = ID_MAGIC;
-    id->cert = (SecCertificateRef)CFRetain(cert);
-    id->key = NULL;
+    id->cert = cert ? (SecCertificateRef)CFRetain(cert) : NULL;
+    id->key = key ? (SecKeyRef)CFRetain(key) : NULL;
+    return id;
+}
+
+static bool key_matches_cert(SecKeyRef key, SecCertificateRef cert) {
+    if (!key || !cert || !is_key_obj(key)) return false;
+    SecKeyRef pub = SecKeyCopyPublicKey(key);
+    SecKeyRef cpub = SecCertificateCopyPublicKey(cert);
+    CFErrorRef e1 = NULL, e2 = NULL;
+    CFDataRef d1 = pub ? SecKeyCopyExternalRepresentation(pub, &e1) : NULL;
+    CFDataRef d2 = cpub ? SecKeyCopyExternalRepresentation(cpub, &e2) : NULL;
+    bool eq = d1 && d2 && CFDataGetLength(d1) == CFDataGetLength(d2) && CFDataGetLength(d1) > 0 &&
+              memcmp(CFDataGetBytePtr(d1), CFDataGetBytePtr(d2), CFDataGetLength(d1)) == 0;
+    if (d1) CFRelease(d1);
+    if (d2) CFRelease(d2);
+    if (pub) CFRelease(pub);
+    if (cpub) CFRelease(cpub);
+    if (e1) CFRelease(e1);
+    if (e2) CFRelease(e2);
+    return eq;
+}
+
+SecIdentityRef SecIdentityCreate(CFAllocatorRef allocator, SecCertificateRef certificate, SecKeyRef privateKey) {
+    (void)allocator;
+    if (!certificate || !privateKey) return NULL;
+    if (!key_matches_cert(privateKey, certificate)) return NULL;
+    return identity_new(certificate, privateKey);
+}
+
+OSStatus SecIdentityCreateWithCertificate(CFTypeRef keychainOrArray, SecCertificateRef cert, SecIdentityRef *identity) {
+    if (!identity) return ERR_PARAM;
+    *identity = NULL;
+    if (!cert) return -25304;
+    (void)keychainOrArray;
+    CFMutableDictionaryRef q = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!q) return ERR_PARAM;
+    CFDictionarySetValue(q, kSecClass, kSecClassKey);
+    CFDictionarySetValue(q, kSecAttrKeyClass, kSecAttrKeyClassPrivate);
+    CFDictionarySetValue(q, kSecReturnRef, kCFBooleanTrue);
+    CFDictionarySetValue(q, kSecMatchLimit, kSecMatchLimitAll);
+    CFTypeRef result = NULL;
+    OSStatus st = SecItemCopyMatching(q, &result);
+    CFRelease(q);
+    if (st != 0 || !result) return ERR_NOT_FOUND;
+    SecKeyRef found = NULL;
+    if (CFGetTypeID(result) == CFArrayGetTypeID()) {
+        CFIndex n = CFArrayGetCount((CFArrayRef)result);
+        for (CFIndex i = 0; i < n && !found; i++) {
+            CFTypeRef item = CFArrayGetValueAtIndex((CFArrayRef)result, i);
+            if (item && is_key_obj(item) && key_matches_cert((SecKeyRef)item, cert)) found = (SecKeyRef)CFRetain(item);
+        }
+    } else if (is_key_obj(result) && key_matches_cert((SecKeyRef)result, cert)) {
+        found = (SecKeyRef)CFRetain(result);
+    }
+    CFRelease(result);
+    if (!found) return ERR_NOT_FOUND;
+    SecIdentityRef id = identity_new(cert, found);
+    CFRelease(found);
+    if (!id) return ERR_PARAM;
     *identity = id;
     return 0;
 }

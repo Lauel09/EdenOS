@@ -67,6 +67,8 @@ struct __SecCertificate {
     long bcPathLen;
     bool hasKU;
     uint8_t kuByte0;
+    bool hasEKU;
+    uint32_t ekuMask; /* 1 serverAuth 2 clientAuth 4 codeSigning 8 emailProtection 16 timeStamping 32 OCSPSigning 64 anyEKU */
     char **sanDns;
     int sanCount;
     char **sanEmails;
@@ -111,6 +113,48 @@ struct __SecTrust {
     bool evaluated;
     OSStatus evalStatus;
     CFIndex evalResult;
+    uint32_t options;
+    bool fetchSet;
+    bool fetchAllowed;
+    CFDataRef exceptions;
+};
+
+typedef uint32_t SecTrustOptionFlags;
+typedef uint64_t SecAccessControlCreateFlags;
+typedef struct __SecAccessControl *SecAccessControlRef;
+typedef struct __SecAccess *SecAccessRef;
+typedef struct __SecACL *SecACLRef;
+typedef struct __SecTrustedApplication *SecTrustedApplicationRef;
+typedef uint16_t SecKeychainPromptSelector;
+typedef uint32_t SecAccessOwnerType;
+
+struct __SecAccessControl {
+    SecRuntimeBase base;
+    uint32_t magic;
+    CFStringRef protection;
+    uint64_t flags;
+};
+
+struct __SecACL {
+    SecRuntimeBase base;
+    uint32_t magic;
+    CFStringRef desc;
+    CFArrayRef apps;
+    SecKeychainPromptSelector sel;
+    SecAccessRef access;
+};
+
+struct __SecAccess {
+    SecRuntimeBase base;
+    uint32_t magic;
+    CFStringRef descriptor;
+    CFMutableArrayRef acls;
+};
+
+struct __SecTrustedApplication {
+    SecRuntimeBase base;
+    uint32_t magic;
+    CFStringRef pathStr;
 };
 
 SecCertificateRef sec_cert_create_from_bytes(const uint8_t *bytes, CFIndex len);
@@ -180,5 +224,6 @@ extern CFStringRef kSecPolicyOid, kSecPolicyName, kSecPolicyAppleSSL, kSecPolicy
 extern CFStringRef kSecPropertyKeyType, kSecPropertyKeyLabel, kSecPropertyKeyLocalizedLabel, kSecPropertyKeyValue;
 extern CFStringRef kSecPropertyTypeString, kSecPropertyTypeData, kSecPropertyTypeNumber, kSecPropertyTypeArray, kSecPropertyTypeDate, kSecPropertyTypeURL, kSecPropertyTypeSection, kSecPropertyTypeTitle, kSecPropertyTypeSuccess, kSecPropertyTypeWarning, kSecPropertyTypeError;
 extern CFStringRef kSecOIDCommonName, kSecOIDCountryName, kSecOIDLocalityName, kSecOIDStateProvinceName, kSecOIDOrganizationName, kSecOIDOrganizationalUnitName, kSecOIDSerialNumber, kSecOIDEmailAddress;
+extern CFStringRef kSecTrustEvaluationDate, kSecTrustExtendedValidation, kSecTrustOrganizationName, kSecTrustResultValue, kSecTrustResultDetails, kSecTrustRevocationChecked, kSecTrustRevocationValidUntilDate, kSecTrustCertificateTransparency, kSecTrustCertificateTransparencyWhiteList, kSecTrustQCStatements, kSecTrustQWACValidation;
 
 #endif

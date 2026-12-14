@@ -55,6 +55,14 @@ static const uint8_t OID_SHA384RSA[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x01,
 static const uint8_t OID_SHA512RSA[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x01,0x0d};
 static const uint8_t OID_BC[] = {0x55,0x1d,0x13};
 static const uint8_t OID_KU[] = {0x55,0x1d,0x0f};
+static const uint8_t OID_EKU[] = {0x55,0x1d,0x25};
+static const uint8_t OID_EKU_SERVER[] = {0x2b,0x06,0x01,0x05,0x05,0x07,0x03,0x01};
+static const uint8_t OID_EKU_CLIENT[] = {0x2b,0x06,0x01,0x05,0x05,0x07,0x03,0x02};
+static const uint8_t OID_EKU_CODE[] = {0x2b,0x06,0x01,0x05,0x05,0x07,0x03,0x03};
+static const uint8_t OID_EKU_EMAIL[] = {0x2b,0x06,0x01,0x05,0x05,0x07,0x03,0x04};
+static const uint8_t OID_EKU_TIME[] = {0x2b,0x06,0x01,0x05,0x05,0x07,0x03,0x08};
+static const uint8_t OID_EKU_OCSP[] = {0x2b,0x06,0x01,0x05,0x05,0x07,0x03,0x09};
+static const uint8_t OID_EKU_ANY[] = {0x55,0x1d,0x25,0x00};
 static const uint8_t OID_SAN[] = {0x55,0x1d,0x11};
 static const uint8_t OID_CN[] = {0x55,0x04,0x03};
 static const uint8_t OID_ECDSA_SHA1[] = {0x2a,0x86,0x48,0xce,0x3d,0x04,0x01};
@@ -178,6 +186,24 @@ static void parse_extensions(SecCertificateRef cert, Cur *seq) {
             if (rd_expect(&ku, 0x03, &sct, &scl, &sw, &swl) && scl >= 2) {
                 cert->hasKU = true;
                 cert->kuByte0 = sct[1];
+            }
+        } else if (oid_eq(oid, oidlen, OID_EKU, sizeof OID_EKU)) {
+            Cur ek = { val, val + vallen };
+            const uint8_t *sct; CFIndex scl; const uint8_t *sw; CFIndex swl;
+            cert->hasEKU = true;
+            if (rd_expect(&ek, 0x30, &sct, &scl, &sw, &swl)) {
+                Cur ic = { sct, sct + scl };
+                int t3; const uint8_t *c3; CFIndex l3; const uint8_t *w4; CFIndex wl4;
+                while (rd_tlv(&ic, &t3, &c3, &l3, &w4, &wl4)) {
+                    if (t3 != 0x06) continue;
+                    if (oid_eq(c3, l3, OID_EKU_SERVER, sizeof OID_EKU_SERVER)) cert->ekuMask |= 1;
+                    else if (oid_eq(c3, l3, OID_EKU_CLIENT, sizeof OID_EKU_CLIENT)) cert->ekuMask |= 2;
+                    else if (oid_eq(c3, l3, OID_EKU_CODE, sizeof OID_EKU_CODE)) cert->ekuMask |= 4;
+                    else if (oid_eq(c3, l3, OID_EKU_EMAIL, sizeof OID_EKU_EMAIL)) cert->ekuMask |= 8;
+                    else if (oid_eq(c3, l3, OID_EKU_TIME, sizeof OID_EKU_TIME)) cert->ekuMask |= 16;
+                    else if (oid_eq(c3, l3, OID_EKU_OCSP, sizeof OID_EKU_OCSP)) cert->ekuMask |= 32;
+                    else if (oid_eq(c3, l3, OID_EKU_ANY, sizeof OID_EKU_ANY)) cert->ekuMask |= 64;
+                }
             }
         } else if (oid_eq(oid, oidlen, OID_SAN, sizeof OID_SAN)) {
             Cur san = { val, val + vallen };

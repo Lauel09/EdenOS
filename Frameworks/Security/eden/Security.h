@@ -64,12 +64,71 @@ OSStatus SecTrustSetAnchorCertificates(SecTrustRef trust, CFArrayRef anchors);
 OSStatus SecTrustSetAnchorCertificatesOnly(SecTrustRef trust, Boolean only);
 OSStatus SecTrustCopyCustomAnchorCertificates(SecTrustRef trust, CFArrayRef *anchors);
 OSStatus SecTrustSetVerifyDate(SecTrustRef trust, CFDateRef verifyDate);
+CFAbsoluteTime SecTrustGetVerifyTime(SecTrustRef trust);
 bool SecTrustEvaluateWithError(SecTrustRef trust, CFErrorRef *error);
+#if __has_include(<dispatch/dispatch.h>)
+#include <dispatch/dispatch.h>
+#else
+typedef void *dispatch_queue_t;
+#endif
+typedef void (^SecTrustCallback)(SecTrustRef trustRef, SecTrustResultType trustResult);
+typedef void (^SecTrustWithErrorCallback)(SecTrustRef trustRef, bool result, CFErrorRef error);
+OSStatus SecTrustEvaluateAsync(SecTrustRef trust, dispatch_queue_t queue, SecTrustCallback result);
+OSStatus SecTrustEvaluateAsyncWithError(SecTrustRef trust, dispatch_queue_t queue, SecTrustWithErrorCallback result);
 OSStatus SecTrustEvaluate(SecTrustRef trust, SecTrustResultType *result);
 OSStatus SecTrustGetTrustResult(SecTrustRef trust, SecTrustResultType *result);
 CFIndex SecTrustGetCertificateCount(SecTrustRef trust);
 SecCertificateRef SecTrustGetCertificateAtIndex(SecTrustRef trust, CFIndex ix);
 Boolean SecTrustGetAnchorCertificatesOnly(SecTrustRef trust);
+OSStatus SecTrustSetNetworkFetchAllowed(SecTrustRef trust, Boolean allowFetch);
+OSStatus SecTrustGetNetworkFetchAllowed(SecTrustRef trust, Boolean *allowFetch);
+typedef uint32_t SecTrustOptionFlags;
+enum {
+    kSecTrustOptionAllowExpired = 0x00000001,
+    kSecTrustOptionLeafIsCA = 0x00000002,
+    kSecTrustOptionFetchIssuerFromNet = 0x00000004,
+    kSecTrustOptionAllowExpiredRoot = 0x00000008,
+    kSecTrustOptionRequireRevPerCert = 0x00000010,
+    kSecTrustOptionUseTrustSettings = 0x00000020,
+    kSecTrustOptionImplicitAnchors = 0x00000040
+};
+OSStatus SecTrustSetOptions(SecTrustRef trust, SecTrustOptionFlags options);
+OSStatus SecTrustCopyAnchorCertificates(CFArrayRef *anchors);
+CFDataRef SecTrustCopyExceptions(SecTrustRef trust);
+bool SecTrustSetExceptions(SecTrustRef trust, CFDataRef exceptions);
+OSStatus SecTrustSetSignedCertificateTimestamps(SecTrustRef trust, CFArrayRef sctArray);
+typedef uint64_t SecAccessControlCreateFlags;
+typedef struct __SecAccessControl *SecAccessControlRef;
+typedef struct __SecAccess *SecAccessRef;
+typedef struct __SecACL *SecACLRef;
+typedef struct __SecTrustedApplication *SecTrustedApplicationRef;
+typedef uint16_t SecKeychainPromptSelector;
+typedef uint32_t SecAccessOwnerType;
+enum {
+    kSecAccessControlUserPresence = 1u << 0,
+    kSecAccessControlBiometryAny = 1u << 1,
+    kSecAccessControlTouchIDAny = 1u << 1,
+    kSecAccessControlBiometryCurrentSet = 1u << 3,
+    kSecAccessControlTouchIDCurrentSet = 1u << 3,
+    kSecAccessControlDevicePasscode = 1u << 4,
+    kSecAccessControlCompanion = 1u << 5,
+    kSecAccessControlOr = 1u << 14,
+    kSecAccessControlAnd = 1u << 15,
+    kSecAccessControlPrivateKeyUsage = 1u << 30,
+    kSecAccessControlApplicationPassword = 1u << 31
+};
+CFTypeID SecAccessControlGetTypeID(void);
+SecAccessControlRef SecAccessControlCreateWithFlags(CFAllocatorRef allocator, CFTypeRef protection, SecAccessControlCreateFlags flags, CFErrorRef *error);
+CFTypeID SecAccessGetTypeID(void);
+OSStatus SecAccessCreate(CFStringRef descriptor, CFArrayRef trustedlist, SecAccessRef *accessRef);
+OSStatus SecAccessCopyACLList(SecAccessRef accessRef, CFArrayRef *aclList);
+OSStatus SecAccessCopyOwnerAndACL(SecAccessRef accessRef, uid_t *userId, gid_t *groupId, SecAccessOwnerType *ownerType, CFArrayRef *aclList);
+CFTypeID SecACLGetTypeID(void);
+OSStatus SecACLCreateWithSimpleContents(SecAccessRef access, CFArrayRef applicationList, CFStringRef description, SecKeychainPromptSelector promptSelector, SecACLRef *newAcl);
+OSStatus SecACLCopyContents(SecACLRef acl, CFArrayRef *applicationList, CFStringRef *description, SecKeychainPromptSelector *promptSelector);
+OSStatus SecACLRemove(SecACLRef aclRef);
+CFTypeID SecTrustedApplicationGetTypeID(void);
+OSStatus SecTrustedApplicationCreateFromPath(CFURLRef path, SecTrustedApplicationRef *app);
 
 OSStatus SecRandomCopyBytes(void *rnd, size_t count, uint8_t *bytes);
 CFStringRef SecCopyErrorMessageString(OSStatus err, void *reserved);
@@ -242,6 +301,7 @@ size_t SecKeyGetBlockSize(SecKeyRef key);
 Boolean SecKeyIsAlgorithmSupported(SecKeyRef key, SecKeyOperationType operation, SecKeyAlgorithm algorithm);
 CFDataRef SecKeyCreateEncryptedData(SecKeyRef key, SecKeyAlgorithm algorithm, CFDataRef plaintext, CFErrorRef *error);
 CFDataRef SecKeyCreateDecryptedData(SecKeyRef key, SecKeyAlgorithm algorithm, CFDataRef ciphertext, CFErrorRef *error);
+SecIdentityRef SecIdentityCreate(CFAllocatorRef allocator, SecCertificateRef certificate, SecKeyRef privateKey);
 SecIdentityRef SecIdentityCopyPreferred(CFStringRef name, CFArrayRef keyUsage, CFArrayRef validIssuers);
 typedef struct __SecTask *SecTaskRef;
 CFTypeID SecTaskGetTypeID(void);
@@ -280,6 +340,7 @@ extern CFStringRef kSecAttrProtocolAFP, kSecAttrProtocolAppleTalk, kSecAttrProto
 extern CFStringRef kSecValuePersistentRef, kSecUseKeychain, kSecUseDataProtectionKeychain, kSecUseItemList, kSecUseAuthenticationUI, kSecUseAuthenticationUIAllow, kSecUseAuthenticationUIFail, kSecUseAuthenticationUISkip, kSecUseNoAuthenticationUI, kSecUseAuthenticationContext, kSecUseOperationPrompt;
 extern CFStringRef kSecMatchCaseInsensitive, kSecMatchDiacriticInsensitive, kSecMatchWidthInsensitive, kSecMatchSubjectContains, kSecMatchSubjectStartsWith, kSecMatchSubjectEndsWith, kSecMatchSubjectWholeString, kSecMatchIssuers, kSecMatchValidOnDate, kSecMatchTrustedOnly, kSecMatchEmailAddressIfPresent, kSecMatchHostOrSubdomainOfHost;
 extern CFStringRef kSecPolicyOid, kSecPolicyName, kSecPolicyAppleSSL, kSecPolicyAppleX509Basic, kSecPolicyAppleRevocation, kSecPolicyClient, kSecPolicyRevocationFlags, kSecPolicyTeamIdentifier;
+extern CFStringRef kSecTrustEvaluationDate, kSecTrustExtendedValidation, kSecTrustOrganizationName, kSecTrustResultValue, kSecTrustResultDetails, kSecTrustRevocationChecked, kSecTrustRevocationValidUntilDate, kSecTrustCertificateTransparency, kSecTrustCertificateTransparencyWhiteList, kSecTrustQCStatements, kSecTrustQWACValidation;
 extern CFStringRef kSecPropertyKeyType, kSecPropertyKeyLabel, kSecPropertyKeyLocalizedLabel, kSecPropertyKeyValue;
 extern CFStringRef kSecPropertyTypeString, kSecPropertyTypeData, kSecPropertyTypeNumber, kSecPropertyTypeArray, kSecPropertyTypeDate, kSecPropertyTypeURL, kSecPropertyTypeSection, kSecPropertyTypeTitle, kSecPropertyTypeSuccess, kSecPropertyTypeWarning, kSecPropertyTypeError;
 extern CFStringRef kSecOIDCommonName, kSecOIDCountryName, kSecOIDLocalityName, kSecOIDStateProvinceName, kSecOIDOrganizationName, kSecOIDOrganizationalUnitName, kSecOIDSerialNumber, kSecOIDEmailAddress;

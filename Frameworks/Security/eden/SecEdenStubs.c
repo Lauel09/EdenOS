@@ -304,6 +304,7 @@ CFStringRef kSecPolicyOid, kSecPolicyName, kSecPolicyAppleSSL, kSecPolicyAppleX5
 CFStringRef kSecPropertyKeyType, kSecPropertyKeyLabel, kSecPropertyKeyLocalizedLabel, kSecPropertyKeyValue;
 CFStringRef kSecPropertyTypeString, kSecPropertyTypeData, kSecPropertyTypeNumber, kSecPropertyTypeArray, kSecPropertyTypeDate, kSecPropertyTypeURL, kSecPropertyTypeSection, kSecPropertyTypeTitle, kSecPropertyTypeSuccess, kSecPropertyTypeWarning, kSecPropertyTypeError;
 CFStringRef kSecOIDCommonName, kSecOIDCountryName, kSecOIDLocalityName, kSecOIDStateProvinceName, kSecOIDOrganizationName, kSecOIDOrganizationalUnitName, kSecOIDSerialNumber, kSecOIDEmailAddress;
+CFStringRef kSecTrustEvaluationDate, kSecTrustExtendedValidation, kSecTrustOrganizationName, kSecTrustResultValue, kSecTrustResultDetails, kSecTrustRevocationChecked, kSecTrustRevocationValidUntilDate, kSecTrustCertificateTransparency, kSecTrustCertificateTransparencyWhiteList, kSecTrustQCStatements, kSecTrustQWACValidation;
 CFStringRef kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA1, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA224, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA256, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA384, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA512;
 CFStringRef kSecKeyAlgorithmRSASignatureMessagePSSSHA1, kSecKeyAlgorithmRSASignatureMessagePSSSHA224, kSecKeyAlgorithmRSASignatureMessagePSSSHA256, kSecKeyAlgorithmRSASignatureMessagePSSSHA384, kSecKeyAlgorithmRSASignatureMessagePSSSHA512;
 CFStringRef kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA1, kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA224, kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA256, kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA384, kSecKeyAlgorithmRSASignatureDigestPKCS1v15SHA512;
@@ -497,6 +498,17 @@ __attribute__((constructor)) static void sec_init_constants(void) {
     kSecPropertyTypeSuccess = CS("success");
     kSecPropertyTypeWarning = CS("warning");
     kSecPropertyTypeError = CS("error");
+    kSecTrustEvaluationDate = CS("TrustEvaluationDate");
+    kSecTrustExtendedValidation = CS("TrustExtendedValidation");
+    kSecTrustOrganizationName = CS("Organization");
+    kSecTrustResultValue = CS("TrustResultValue");
+    kSecTrustResultDetails = CS("TrustResultDetails");
+    kSecTrustRevocationChecked = CS("TrustRevocationChecked");
+    kSecTrustRevocationValidUntilDate = CS("TrustExpirationDate");
+    kSecTrustCertificateTransparency = CS("TrustCertificateTransparency");
+    kSecTrustCertificateTransparencyWhiteList = CS("TrustCertificateTransparencyWhiteList");
+    kSecTrustQCStatements = CS("TrustQCStatements");
+    kSecTrustQWACValidation = CS("TrustQWACValidation");
     kSecOIDCommonName = CS("2.5.4.3");
     kSecOIDCountryName = CS("2.5.4.6");
     kSecOIDLocalityName = CS("2.5.4.7");
