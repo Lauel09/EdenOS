@@ -69,6 +69,7 @@ typedef enum {
 - initWithDataProvider:(O2DataProviderRef)provider;
 
 - (NSData *)copyTableForTag:(uint32_t)tag;
+- (NSArray *)copyTableTags;
 
 - (O2Glyph)glyphWithGlyphName:(NSString *)name;
 - (O2Glyph)glyphForUnicode:(uint16_t)code;
@@ -109,6 +110,7 @@ O2Glyph O2FontGetGlyphWithGlyphName(O2FontRef self, CFStringRef name);
 NSString *O2FontCopyGlyphNameForGlyph(O2FontRef self, O2Glyph glyph);
 
 NSData *O2FontCopyTableForTag(O2FontRef self, uint32_t tag);
+NSArray *O2FontCopyTableTags(O2FontRef self);
 
 uint16_t O2FontUnicodeForGlyphName(CFStringRef name);
 

@@ -1,0 +1,38 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# F70 gate: the guest probe output must equal the macOS host golden line by line.
+probe=/usr/local/bin/f70-cgprobe
+gold=/usr/local/share/f70-cgprobe.host.txt
+act=/tmp/f70-act.$$
+raw=/tmp/f70-raw.$$
+err=/tmp/f70-err.$$
+trap 'rm -f "$act" "$raw" "$err"' EXIT INT TERM
+if [ ! -x "$probe" ] || [ ! -f "$gold" ]; then
+    echo "F70-GATE FAIL missing probe or golden"
+    exit 1
+fi
+rc=0
+"$probe" > "$raw" 2>"$err" || rc=$?
+echo "F70-CGPROBE probe-rc=$rc"
+sed 's/^/F70-CGPROBE stderr: /' "$err" 2>/dev/null || true
+grep '^F70-CGPROBE' "$raw" || true
+grep -v '^F70-CGPROBE' "$raw" | grep -v '^var ' | awk 'NF' > "$act" || true
+echo "F70-GATE raw=$(wc -l < "$act") captured" >&2
+awk -v act="$act" '
+BEGIN { while ((getline l < act) > 0) A[++n] = l }
+{ if ($0 ~ /^(F70-CGPROBE|var |$)/) next; G[++m] = $0 }
+END {
+    bad = 0
+    if (m != n) {
+        printf "F70-GATE FAIL linecount host=%d guest=%d\n", m, n
+        if (n < m) printf "F70-GATE STOPPED before host line %d [%s]\n", n + 1, G[n + 1]
+        bad = 1
+    }
+    for (i = 1; i <= m && i <= n; i++) {
+        if (G[i] == A[i]) continue
+        printf "F70-GATE DIFF host=[%s] guest=[%s]\n", G[i], A[i]
+        bad = 1
+    }
+    if (bad) { print "F70-GATE FAIL"; exit 1 }
+    printf "F70-GATE PASS checks=%d\n", m
+}' "$gold"

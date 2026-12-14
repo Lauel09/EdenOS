@@ -146,6 +146,16 @@ const CFStringRef kCGColorSpaceAttachment_CICP_data = CFSTR("kCGColorSpaceAttach
         _nameCString = name;
         _standardName = standard;
         _name = name != NULL ? CFStringCreateWithCString(NULL, name, kCFStringEncodingUTF8) : NULL;
+        O2ColorSpaceProfile profile = O2ColorSpaceGetProfile(base);
+        if (linearized) {
+            switch (profile) {
+            case kO2ColorSpaceProfileSRGB: profile = kO2ColorSpaceProfileLinearSRGB; break;
+            case kO2ColorSpaceProfileDisplayP3: profile = kO2ColorSpaceProfileLinearDisplayP3; break;
+            case kO2ColorSpaceProfileGray: profile = kO2ColorSpaceProfileLinearGray; break;
+            default: break;
+            }
+        }
+        O2ColorSpaceSetProfile(self, profile);
     }
     return self;
 }
@@ -216,6 +226,25 @@ static CGNamedSpace sNamed[] = {
 
 #define CG_NAMED_COUNT (sizeof sNamed / sizeof sNamed[0])
 
+/* Colorimetry of the named spaces Onyx2D can convert between. Names whose
+   transfer function is not sRGB's (PQ/HLG/709/...) stay unknown. */
+static O2ColorSpaceProfile colorProfileForName(const char *name) {
+    if (strcmp(name, "kCGColorSpaceSRGB") == 0 || strcmp(name, "kCGColorSpaceExtendedSRGB") == 0)
+        return kO2ColorSpaceProfileSRGB;
+    if (strcmp(name, "kCGColorSpaceDisplayP3") == 0 || strcmp(name, "kCGColorSpaceExtendedDisplayP3") == 0)
+        return kO2ColorSpaceProfileDisplayP3;
+    if (strcmp(name, "kCGColorSpaceLinearSRGB") == 0 || strcmp(name, "kCGColorSpaceExtendedLinearSRGB") == 0)
+        return kO2ColorSpaceProfileLinearSRGB;
+    if (strcmp(name, "kCGColorSpaceLinearDisplayP3") == 0 || strcmp(name, "kCGColorSpaceExtendedLinearDisplayP3") == 0)
+        return kO2ColorSpaceProfileLinearDisplayP3;
+    if (strcmp(name, "kCGColorSpaceGenericGray") == 0 || strcmp(name, "kCGColorSpaceGenericGrayGamma2_2") == 0 ||
+        strcmp(name, "kCGColorSpaceExtendedGray") == 0)
+        return kO2ColorSpaceProfileGray;
+    if (strcmp(name, "kCGColorSpaceLinearGray") == 0 || strcmp(name, "kCGColorSpaceExtendedLinearGray") == 0)
+        return kO2ColorSpaceProfileLinearGray;
+    return kO2ColorSpaceProfileUnknown;
+}
+
 static pthread_once_t sOnce = PTHREAD_ONCE_INIT;
 
 static void createNamedSpaces(void) {
@@ -234,6 +263,7 @@ static void createNamedSpaces(void) {
             sNamed[i].space = [[CGColorSpace_extra alloc] initWithModel:(O2ColorSpaceModel)sNamed[i].model];
             break;
         }
+        O2ColorSpaceSetProfile(sNamed[i].space, colorProfileForName(sNamed[i].name));
     }
 }
 

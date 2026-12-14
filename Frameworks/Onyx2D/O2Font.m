@@ -53,6 +53,11 @@ static NSArray *_preferredFontNames = nil;
    return nil;
 }
 
+-(NSArray *)copyTableTags {
+   O2InvalidAbstractInvocation();
+   return nil;
+}
+
 -(O2Glyph)glyphWithGlyphName:(NSString *)name {
    O2InvalidAbstractInvocation();
    return 0;
@@ -510,6 +515,10 @@ NSString *O2FontCopyGlyphNameForGlyph(O2FontRef self,O2Glyph glyph) {
 
 NSData   *O2FontCopyTableForTag(O2FontRef self,uint32_t tag) {
    return [self copyTableForTag:(uint32_t)tag];
+}
+
+NSArray  *O2FontCopyTableTags(O2FontRef self) {
+   return [self copyTableTags];
 }
 
 uint16_t O2FontUnicodeForGlyphName(CFStringRef name){

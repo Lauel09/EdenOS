@@ -5,6 +5,7 @@
 #import <Foundation/NSArray.h>
 #import <Foundation/NSData.h>
 #import <Foundation/NSCharacterSet.h>
+#import <Foundation/NSNumber.h>
 #include <dirent.h>
 #include <string.h>
 #include FT_TRUETYPE_TABLES_H
@@ -166,6 +167,23 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
    if(FT_Load_Sfnt_Table(_face,(FT_Tag)tag,0,[data mutableBytes],&length)!=0)
     return nil;
    return [data retain];
+}
+
+-(NSArray *)copyTableTags {
+   NSMutableArray *result=[NSMutableArray array];
+
+   if(_face!=nil){
+    FT_ULong tag=0,length=0;
+    FT_Int   i=0;
+
+    while(FT_Sfnt_Table_Info(_face,i,&tag,&length)==0){
+     [result addObject:[NSNumber numberWithUnsignedInt:(unsigned int)tag]];
+     tag=0;
+     length=0;
+     i++;
+    }
+   }
+   return [result retain];
 }
 
 -(void)fetchAdvances {

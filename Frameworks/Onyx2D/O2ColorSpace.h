@@ -32,6 +32,18 @@ typedef enum {
     kO2ColorSpaceModelPattern,
 } O2ColorSpaceModel;
 
+/* Colorimetry of a color space, when it is a known standard space. Device
+   spaces have no profile: no conversion is applied to or from them. */
+typedef enum {
+    kO2ColorSpaceProfileUnknown,
+    kO2ColorSpaceProfileSRGB,
+    kO2ColorSpaceProfileLinearSRGB,
+    kO2ColorSpaceProfileDisplayP3,
+    kO2ColorSpaceProfileLinearDisplayP3,
+    kO2ColorSpaceProfileGray,
+    kO2ColorSpaceProfileLinearGray,
+} O2ColorSpaceProfile;
+
 @interface O2ColorSpace : NSObject <NSCopying> {
     O2ColorSpaceModel _type;
     BOOL _isPlatformRGB;
@@ -56,6 +68,14 @@ BOOL O2ColorSpaceIsPlatformRGB(O2ColorSpaceRef self);
 size_t O2ColorSpaceGetNumberOfComponents(O2ColorSpaceRef self);
 
 O2ColorSpaceModel O2ColorSpaceGetModel(O2ColorSpaceRef self);
+
+O2ColorSpaceProfile O2ColorSpaceGetProfile(O2ColorSpaceRef self);
+void O2ColorSpaceSetProfile(O2ColorSpaceRef self, O2ColorSpaceProfile profile);
+
+/* Convert source colour components (including alpha when present) into the
+   destination space's components. Returns NO when either space has no known
+   colorimetry or the models cannot be related. */
+BOOL O2ColorSpaceConvertComponents(O2ColorSpaceRef source, const O2Float *sourceComponents, size_t sourceCount, O2ColorSpaceRef destination, O2Float *destinationComponents, size_t destinationCount);
 
 - initWithPlatformRGB;
 

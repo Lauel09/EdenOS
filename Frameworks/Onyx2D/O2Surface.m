@@ -590,6 +590,139 @@ static void O2SurfaceWrite_argb32f_to_CMYK8888(O2Surface *self,int x,int y,O2arg
    }
 }
 
+static void colorToShortBig(O2Float color,uint8_t *scanline){
+   int value=RI_INT_MIN(RI_INT_MAX(RI_FLOOR_TO_INT(color*(O2Float)0xFFFF+0.5f),0),0xFFFF);
+
+   scanline[0]=(uint8_t)(value>>8);
+   scanline[1]=(uint8_t)value;
+}
+
+static void colorToShortLittle(O2Float color,uint8_t *scanline){
+   int value=RI_INT_MIN(RI_INT_MAX(RI_FLOOR_TO_INT(color*(O2Float)0xFFFF+0.5f),0),0xFFFF);
+
+   scanline[0]=(uint8_t)value;
+   scanline[1]=(uint8_t)(value>>8);
+}
+
+static void O2SurfaceWrite_argb32f_to_RGBA64BE(O2Surface *self,int x,int y,O2argb32f *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*8;
+   for(i=0;i<length;i++){
+    O2argb32f rgba=*span++;
+
+    colorToShortBig(rgba.r,scanline); scanline+=2;
+    colorToShortBig(rgba.g,scanline); scanline+=2;
+    colorToShortBig(rgba.b,scanline); scanline+=2;
+    colorToShortBig(rgba.a,scanline); scanline+=2;
+   }
+}
+
+static void O2SurfaceWrite_argb32f_to_RGBA64LE(O2Surface *self,int x,int y,O2argb32f *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*8;
+   for(i=0;i<length;i++){
+    O2argb32f rgba=*span++;
+
+    colorToShortLittle(rgba.r,scanline); scanline+=2;
+    colorToShortLittle(rgba.g,scanline); scanline+=2;
+    colorToShortLittle(rgba.b,scanline); scanline+=2;
+    colorToShortLittle(rgba.a,scanline); scanline+=2;
+   }
+}
+
+static void O2SurfaceWrite_argb32f_to_G16BE(O2Surface *self,int x,int y,O2argb32f *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*2;
+   for(i=0;i<length;i++){
+    O2argb32f rgba=*span++;
+
+    colorToShortBig(lRGBtoL(rgba.r,rgba.g,rgba.b),scanline);
+    scanline+=2;
+   }
+}
+
+static void O2SurfaceWrite_argb32f_to_G16LE(O2Surface *self,int x,int y,O2argb32f *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*2;
+   for(i=0;i<length;i++){
+    O2argb32f rgba=*span++;
+
+    colorToShortLittle(lRGBtoL(rgba.r,rgba.g,rgba.b),scanline);
+    scanline+=2;
+   }
+}
+
+static void O2SurfaceWrite_argb32f_to_CMYK64BE(O2Surface *self,int x,int y,O2argb32f *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*8;
+   for(i=0;i<length;i++){
+    O2argb32f rgba=*span++;
+
+    colorToShortBig(1.0f-rgba.r,scanline); scanline+=2;
+    colorToShortBig(1.0f-rgba.g,scanline); scanline+=2;
+    colorToShortBig(1.0f-rgba.b,scanline); scanline+=2;
+    colorToShortBig(0,scanline); scanline+=2;
+   }
+}
+
+static void O2SurfaceWrite_argb32f_to_G32fBE(O2Surface *self,int x,int y,O2argb32f *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*4;
+   for(i=0;i<length;i++){
+    O2argb32f rgba=*span++;
+
+    colorToBytesBig(lRGBtoL(rgba.r,rgba.g,rgba.b),scanline);
+    scanline+=4;
+   }
+}
+
+static void O2SurfaceWrite_argb32f_to_CMYK32fBE(O2Surface *self,int x,int y,O2argb32f *span,int length){
+   uint8_t* scanline = self->_pixelBytes + y * self->_bytesPerRow;
+   int i;
+
+   scanline+=x*16;
+   for(i=0;i<length;i++){
+    O2argb32f rgba=*span++;
+
+    colorToBytesBig(1.0f-rgba.r,scanline); scanline+=4;
+    colorToBytesBig(1.0f-rgba.g,scanline); scanline+=4;
+    colorToBytesBig(1.0f-rgba.b,scanline); scanline+=4;
+    colorToBytesBig(0,scanline); scanline+=4;
+   }
+}
+
+static void O2SurfaceWrite_argb8u_via_argb32f(O2Surface *self,int x,int y,O2argb8u *span,int length){
+   O2argb32f buffer[128];
+
+   while(length>0){
+    int chunk=length>128?128:length;
+    int i;
+
+    for(i=0;i<chunk;i++){
+     buffer[i].r=(O2Float)span[i].r/255.0f;
+     buffer[i].g=(O2Float)span[i].g/255.0f;
+     buffer[i].b=(O2Float)span[i].b/255.0f;
+     buffer[i].a=(O2Float)span[i].a/255.0f;
+    }
+    self->_writeargb32f(self,x,y,buffer,chunk);
+    x+=chunk;
+    span+=chunk;
+    length-=chunk;
+   }
+}
+
 static void O2SurfaceWrite_argb32f_to_argb8u_to_ANY(O2Surface *self,int x,int y,O2argb32f *span,int length){
    O2argb8u span8888[length];
    int i;
@@ -613,8 +746,18 @@ static BOOL initFunctionsForParameters(O2Surface *self,size_t bitsPerComponent,s
     case 32:
      switch(bitsPerPixel){
       case 32:
+       if([colorSpace type]==kO2ColorSpaceModelMonochrome){
+        self->_writeargb32f=O2SurfaceWrite_argb32f_to_G32fBE;
+        self->_writeargb8u=O2SurfaceWrite_argb8u_via_argb32f;
+        return YES;
+       }
        break;
       case 128:
+       if([colorSpace type]==kO2ColorSpaceModelCMYK){
+        self->_writeargb32f=O2SurfaceWrite_argb32f_to_CMYK32fBE;
+        self->_writeargb8u=O2SurfaceWrite_argb8u_via_argb32f;
+        return YES;
+       }
        switch(bitmapInfo&kO2BitmapByteOrderMask){
         case kO2BitmapByteOrderDefault:
         case kO2BitmapByteOrder16Little:
@@ -627,6 +770,55 @@ static BOOL initFunctionsForParameters(O2Surface *self,size_t bitsPerComponent,s
          self->_writeargb32f=O2SurfaceWrite_argb32f_to_argb32fBig;
          return YES;
        }
+     }
+     break;
+
+    case 16:
+     switch(bitsPerPixel){
+      case 16:
+       if([colorSpace type]==kO2ColorSpaceModelMonochrome){
+        switch(bitmapInfo&kO2BitmapByteOrderMask){
+         case kO2BitmapByteOrder16Little:
+          self->_writeargb32f=O2SurfaceWrite_argb32f_to_G16LE;
+          break;
+         case kO2BitmapByteOrderDefault:
+         case kO2BitmapByteOrder16Big:
+         case kO2BitmapByteOrder32Big:
+          self->_writeargb32f=O2SurfaceWrite_argb32f_to_G16BE;
+          break;
+         default:
+          return NO;
+        }
+        self->_writeargb8u=O2SurfaceWrite_argb8u_via_argb32f;
+        return YES;
+       }
+       break;
+      case 64:
+       if([colorSpace type]==kO2ColorSpaceModelRGB &&
+          (((bitmapInfo&kO2BitmapAlphaInfoMask)==kO2ImageAlphaPremultipliedLast) ||
+           ((bitmapInfo&kO2BitmapAlphaInfoMask)==kO2ImageAlphaNoneSkipLast))){
+        switch(bitmapInfo&kO2BitmapByteOrderMask){
+         case kO2BitmapByteOrder16Little:
+          self->_writeargb32f=O2SurfaceWrite_argb32f_to_RGBA64LE;
+          break;
+         case kO2BitmapByteOrderDefault:
+         case kO2BitmapByteOrder16Big:
+         case kO2BitmapByteOrder32Big:
+          self->_writeargb32f=O2SurfaceWrite_argb32f_to_RGBA64BE;
+          break;
+         default:
+          return NO;
+        }
+        self->_writeargb8u=O2SurfaceWrite_argb8u_via_argb32f;
+        return YES;
+       }
+       if([colorSpace type]==kO2ColorSpaceModelCMYK &&
+          ((bitmapInfo&kO2BitmapAlphaInfoMask)==kO2ImageAlphaNone)){
+        self->_writeargb32f=O2SurfaceWrite_argb32f_to_CMYK64BE;
+        self->_writeargb8u=O2SurfaceWrite_argb8u_via_argb32f;
+        return YES;
+       }
+       break;
      }
      break;
      

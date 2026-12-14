@@ -9,6 +9,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Onyx2D/O2ColorSpace.h>
 #import <Foundation/NSString.h>
 #import <CoreFoundation/CFBase.h>
+#include <math.h>
+#include <pthread.h>
+
+/* Profile side table: O2ColorSpace's layout is shared with prebuilt clients
+   (CoreGraphics, CoreText), so no ivar may be added to it. */
+typedef struct {
+   O2ColorSpaceRef space;
+   O2ColorSpaceProfile profile;
+} O2ColorSpaceProfileEntry;
+
+static O2ColorSpaceProfileEntry sProfileEntries[256];
+static size_t sProfileCount = 0;
+static pthread_mutex_t sProfileLock = PTHREAD_MUTEX_INITIALIZER;
 
 @implementation O2ColorSpace
 
@@ -127,6 +140,166 @@ size_t O2ColorSpaceGetNumberOfComponents(O2ColorSpaceRef self) {
 
 O2ColorSpaceModel O2ColorSpaceGetModel(O2ColorSpaceRef self) {
    return self->_type;
+}
+
+O2ColorSpaceProfile O2ColorSpaceGetProfile(O2ColorSpaceRef self) {
+   O2ColorSpaceProfile result = kO2ColorSpaceProfileUnknown;
+   size_t i;
+
+   if (self == nil)
+    return result;
+   pthread_mutex_lock(&sProfileLock);
+   for (i = 0; i < sProfileCount; i++)
+    if (sProfileEntries[i].space == self) {
+     result = sProfileEntries[i].profile;
+     break;
+    }
+   pthread_mutex_unlock(&sProfileLock);
+   return result;
+}
+
+void O2ColorSpaceSetProfile(O2ColorSpaceRef self, O2ColorSpaceProfile profile) {
+   size_t i;
+
+   if (self == nil)
+    return;
+   pthread_mutex_lock(&sProfileLock);
+   for (i = 0; i < sProfileCount; i++)
+    if (sProfileEntries[i].space == self)
+     break;
+   if (i == sProfileCount && sProfileCount < sizeof sProfileEntries / sizeof sProfileEntries[0])
+    sProfileCount++;
+   if (i < sizeof sProfileEntries / sizeof sProfileEntries[0]) {
+    sProfileEntries[i].space = self;
+    sProfileEntries[i].profile = profile;
+   }
+   pthread_mutex_unlock(&sProfileLock);
+}
+
+- (void)dealloc {
+   size_t i;
+
+   pthread_mutex_lock(&sProfileLock);
+   for (i = 0; i < sProfileCount; i++)
+    if (sProfileEntries[i].space == self) {
+     sProfileEntries[i] = sProfileEntries[--sProfileCount];
+     break;
+    }
+   pthread_mutex_unlock(&sProfileLock);
+   [super dealloc];
+}
+
+/* Linear-light RGB to CIE XYZ (D65) matrices derived from the published
+   primaries: sRGB (0.64,0.33)(0.30,0.60)(0.15,0.06) and Display P3
+   (0.680,0.320)(0.265,0.690)(0.150,0.060), white D65 (0.3127,0.3290). */
+static const double sRGBToP3Linear[9] = {
+    0.822461969, 0.177538031, 0.0,
+    0.033194199, 0.966805801, 0.0,
+    0.017082631, 0.072397441, 0.910519929,
+};
+static const double P3TosRGBLinear[9] = {
+    1.224940177, -0.224940177, 0.0,
+   -0.042056955,  1.042056955, 0.0,
+   -0.019637555, -0.078636047, 1.098273601,
+};
+
+static BOOL profileIsRGB(O2ColorSpaceProfile profile) {
+   return profile == kO2ColorSpaceProfileSRGB ||
+          profile == kO2ColorSpaceProfileLinearSRGB ||
+          profile == kO2ColorSpaceProfileDisplayP3 ||
+          profile == kO2ColorSpaceProfileLinearDisplayP3;
+}
+
+static BOOL profileIsGray(O2ColorSpaceProfile profile) {
+   return profile == kO2ColorSpaceProfileGray || profile == kO2ColorSpaceProfileLinearGray;
+}
+
+static BOOL profileIsLinear(O2ColorSpaceProfile profile) {
+   return profile == kO2ColorSpaceProfileLinearSRGB ||
+          profile == kO2ColorSpaceProfileLinearDisplayP3 ||
+          profile == kO2ColorSpaceProfileLinearGray;
+}
+
+static BOOL profileIsP3(O2ColorSpaceProfile profile) {
+   return profile == kO2ColorSpaceProfileDisplayP3 ||
+          profile == kO2ColorSpaceProfileLinearDisplayP3;
+}
+
+static double decodeSRGB(double value) {
+   double sign = value < 0 ? -1 : 1;
+   double magnitude = fabs(value);
+   if (magnitude <= 0.04045)
+    return sign * magnitude / 12.92;
+   return sign * pow((magnitude + 0.055) / 1.055, 2.4);
+}
+
+static double encodeSRGB(double value) {
+   double sign = value < 0 ? -1 : 1;
+   double magnitude = fabs(value);
+   if (magnitude <= 0.0031308)
+    return sign * magnitude * 12.92;
+   return sign * (1.055 * pow(magnitude, 1.0 / 2.4) - 0.055);
+}
+
+BOOL O2ColorSpaceConvertComponents(O2ColorSpaceRef source, const O2Float *sourceComponents, size_t sourceCount, O2ColorSpaceRef destination, O2Float *destinationComponents, size_t destinationCount) {
+   O2ColorSpaceProfile sourceProfile = O2ColorSpaceGetProfile(source);
+   O2ColorSpaceProfile destinationProfile = O2ColorSpaceGetProfile(destination);
+   size_t sourceComponentsCount = O2ColorSpaceGetNumberOfComponents(source);
+   size_t destinationComponentsCount = O2ColorSpaceGetNumberOfComponents(destination);
+   BOOL hasAlpha = sourceCount > sourceComponentsCount;
+   size_t i;
+
+   if (sourceProfile == kO2ColorSpaceProfileUnknown ||
+       destinationProfile == kO2ColorSpaceProfileUnknown)
+    return NO;
+   if (destinationCount < destinationComponentsCount + (hasAlpha ? 1 : 0))
+    return NO;
+
+   if (sourceProfile == destinationProfile || (profileIsGray(sourceProfile) && profileIsGray(destinationProfile))) {
+      for (i = 0; i < destinationComponentsCount && i < sourceComponentsCount; i++)
+       destinationComponents[i] = sourceComponents[i];
+      if (hasAlpha)
+       destinationComponents[destinationComponentsCount] = sourceComponents[sourceComponentsCount];
+      return YES;
+   }
+
+   if (profileIsGray(sourceProfile) && profileIsRGB(destinationProfile)) {
+      O2Float gray = sourceComponents[0];
+      for (i = 0; i < 3; i++)
+       destinationComponents[i] = gray;
+      if (hasAlpha)
+       destinationComponents[3] = sourceComponents[sourceComponentsCount];
+      return YES;
+   }
+
+   if (profileIsRGB(sourceProfile) && profileIsRGB(destinationProfile)) {
+      double linear[3];
+      const double *matrix = NULL;
+
+      for (i = 0; i < 3; i++)
+       linear[i] = profileIsLinear(sourceProfile) ? sourceComponents[i] : decodeSRGB(sourceComponents[i]);
+
+      if (profileIsP3(sourceProfile) != profileIsP3(destinationProfile))
+       matrix = profileIsP3(destinationProfile) ? sRGBToP3Linear : P3TosRGBLinear;
+
+      if (matrix != NULL) {
+       double out[3];
+       out[0] = matrix[0] * linear[0] + matrix[1] * linear[1] + matrix[2] * linear[2];
+       out[1] = matrix[3] * linear[0] + matrix[4] * linear[1] + matrix[5] * linear[2];
+       out[2] = matrix[6] * linear[0] + matrix[7] * linear[1] + matrix[8] * linear[2];
+       linear[0] = out[0];
+       linear[1] = out[1];
+       linear[2] = out[2];
+      }
+
+      for (i = 0; i < 3; i++)
+       destinationComponents[i] = profileIsLinear(destinationProfile) ? linear[i] : encodeSRGB(linear[i]);
+      if (hasAlpha)
+       destinationComponents[3] = sourceComponents[sourceComponentsCount];
+      return YES;
+   }
+
+   return NO;
 }
 
 -(BOOL)isEqualToColorSpace:(O2ColorSpaceRef)other {

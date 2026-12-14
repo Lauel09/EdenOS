@@ -398,6 +398,15 @@ ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self,O2ColorRef color,O
    else {
     size_t    count=O2ColorGetNumberOfComponents(color);
     const float *components=O2ColorGetComponents(color);
+    O2ColorSpaceRef surfaceSpace=O2ImageGetColorSpace([(O2BitmapContext *)self surface]);
+    O2Float   converted[4];
+
+    if(O2ColorSpaceConvertComponents(O2ColorGetColorSpace(color),components,count,surfaceSpace,converted,4)){
+     BOOL hasAlpha=count>O2ColorSpaceGetNumberOfComponents(O2ColorGetColorSpace(color));
+
+     components=converted;
+     count=O2ColorSpaceGetNumberOfComponents(surfaceSpace)+(hasAlpha?1:0);
+    }
 
     if(count==2)
      result=[[O2Paint_color alloc] initWithGray:components[0]  alpha:components[1] surfaceToPaintTransform:surfaceToPaintMatrix];
@@ -1623,18 +1632,20 @@ void O2ContextSetupPaintAndBlendMode(O2Context_builtin *self,O2PaintRef paint,O2
      break;
    }
 
-   if(self->_writeCoverage_argb8u_PRE!=NULL){
+   BOOL highPrecision = O2ImageGetBitsPerComponent(self->_surface) > 8;
+
+   if(!highPrecision && self->_writeCoverage_argb8u_PRE!=NULL){
     self->_blendFunction=NULL;
     self->_writeCoverageFunction=self->_writeCoverage_argb8u_PRE;
+   }
+   else if(self->_blend_argb32f_PRE!=NULL){
+    self->_blendFunction=self->_blend_argb32f_PRE;
+    self->_writeCoverageFunction=O2RasterizeWriteCoverageSpanffff;
    }
    else {
     if(self->_blend_argb8u_PRE!=NULL){
      self->_blendFunction=self->_blend_argb8u_PRE;
      self->_writeCoverageFunction=O2RasterizeWriteCoverageSpan8888;
-    }
-    else {
-     self->_blendFunction=self->_blend_argb32f_PRE;
-     self->_writeCoverageFunction=O2RasterizeWriteCoverageSpanffff;
     }
    }
 }

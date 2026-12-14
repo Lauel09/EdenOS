@@ -16,21 +16,35 @@ static BOOL CGBitmapInfoIsSupported(CGColorSpaceRef colorSpace,size_t bitsPerCom
    CGImageAlphaInfo alpha=(CGImageAlphaInfo)(bitmapInfo&kCGBitmapAlphaInfoMask);
    unsigned order=bitmapInfo&kCGBitmapByteOrderMask;
    O2ColorSpaceModel model=O2ColorSpaceGetModel(colorSpace);
+   BOOL isFloat=(bitmapInfo&kCGBitmapFloatComponents)!=0;
 
-   if((bitmapInfo&kCGBitmapFloatComponents) && bitsPerComponent!=32)
-    return NO;
-
-   if(order==kCGBitmapByteOrder16Little || order==kCGBitmapByteOrder16Big) {
-    if(bitsPerPixel!=16)
+   if(isFloat) {
+    if(bitsPerComponent!=32)
+     return NO;
+    if(order!=kCGBitmapByteOrderDefault && order!=kCGBitmapByteOrder32Little && order!=kCGBitmapByteOrder32Big)
      return NO;
    }
-   else if(order==kCGBitmapByteOrder32Little || order==kCGBitmapByteOrder32Big) {
-    if(bitsPerPixel!=32)
+   else if(bitsPerComponent==16) {
+    if(order!=kCGBitmapByteOrderDefault && order!=kCGBitmapByteOrder16Little && order!=kCGBitmapByteOrder16Big)
      return NO;
+   }
+   else if(bitsPerComponent==8) {
+    if(order==kCGBitmapByteOrder16Little || order==kCGBitmapByteOrder16Big) {
+     if(bitsPerPixel!=16)
+      return NO;
+    }
+    else if(order==kCGBitmapByteOrder32Little || order==kCGBitmapByteOrder32Big) {
+     if(bitsPerPixel!=32)
+      return NO;
+    }
    }
 
    switch(model) {
     case kO2ColorSpaceModelRGB:
+     if(bitsPerComponent==16)
+      return alpha==kCGImageAlphaPremultipliedLast || alpha==kCGImageAlphaNoneSkipLast;
+     if(isFloat)
+      return alpha==kCGImageAlphaPremultipliedLast || alpha==kCGImageAlphaNoneSkipLast;
      switch(alpha) {
       case kCGImageAlphaPremultipliedLast:
       case kCGImageAlphaPremultipliedFirst:
@@ -43,6 +57,8 @@ static BOOL CGBitmapInfoIsSupported(CGColorSpaceRef colorSpace,size_t bitsPerCom
      break;
 
     case kO2ColorSpaceModelMonochrome:
+     if(bitsPerComponent==16 || isFloat)
+      return alpha==kCGImageAlphaNone;
      switch(alpha) {
       case kCGImageAlphaNone:
       case kCGImageAlphaOnly:
