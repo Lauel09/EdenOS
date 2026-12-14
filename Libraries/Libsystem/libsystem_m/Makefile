@@ -259,7 +259,7 @@ SRCS = b_tgamma.c \
 	s_csinhf.c \
 	s_ctanh.c \
 	s_ctanhf.c \
-	s_modf.c apple_libm.c apple_fenv.c
+	s_modf.c apple_libm.c apple_fenv.c c53_libm.c
 
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 # Darwin arm64 long double is double: drop ld80/ld128 *l sources and the

@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C53 gate PASS: libsystem_m math parity (host SDK audit 444 exports, 0 missing after c53_libm.c: 94 __simd_* vector entry points, 13 _Float16 scalars (exhaustive 65536 inputs, host-identical), 9 __invert_* matrix inversions, matrix_identity_* constants, __cos_d2/__sin_d2/__cos_f4/__sin_f4, __Libm_version; guest differential gate 1/1 warm PASS)
+
 ## 2026-12-14 — F21 gate PASS: QuartzCore offscreen CoreAnimation parity (host-golden differential probe: CALayer geometry/anchorPoint/affine transforms, sublayer tree, renderInContext with contents/masks/cornerRadius/z-order/opacity groups, CAShapeLayer path fill/stroke/dash/join/cap, CATransform3D, CAMediaTimingFunction, CAAnimation/CAMediaTiming defaults, CATransaction stack; 13/13 warm-guest probes; opacity groups composited through offscreen RGBA bitmap since Onyx2D ignores CGContextSetAlpha; facts-only renders for Onyx2D resampling and corner AA)
 
 ## 2026-12-14 — C52 gate PASS: libsystem_kernel syscall surface parity (host-golden differential probe: preadv/pwritev, stat family + $INODE64 aliases, kernelVersion string/number, openat_dprotected_np, debug_syscall_reject, reclaim accounting trap, posix_spawnattr archpref/nosmt/csm, clonefile/copyfile/getattrlistbulk/F_GETPATH/proc_pidpath edges; dylib 1256 exports vs 1229 (+27/-0); 0 diffs, variants enumerated (clonefile ENOTSUP on HFS+ root, INFO_NEEDED for skywalk/exclaves/private spawn setters); FREEDOM: dprotected no-op)
