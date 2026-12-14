@@ -44,6 +44,7 @@ LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-reexport-lsystem_notify -Wl,-reexport-lsystem_info \
 	-Wl,-reexport-lcopyfile -Wl,-reexport-lmacho \
 	-Wl,-reexport-lremovefile -Wl,-reexport-lsystem_trace \
+	-Wl,-reexport-lsystem_oslog \
 	-Wl,-reexport-lsystem_dnssd -Wl,-reexport-lsystem_sandbox -Wl,-reexport-lquarantine \
 	-Wl,-reexport-lsystem_featureflags \
 	-Wl,-reexport-lsystem_containermanager -Wl,-reexport-lsystem_secinit \

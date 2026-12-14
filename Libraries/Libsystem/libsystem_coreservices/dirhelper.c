@@ -189,8 +189,7 @@ _idle_exit(void)
 void
 _libcoreservices_fork_child(void)
 {
-	free(user_dir_suffix);
-	user_dir_suffix = NULL;
+	/* Host-probed: the suffix survives fork_child (C88 probe). */
 }
 
 /* Private sysdir start: state is opaque and lib-internal, paired with

@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: MPL-2.0
 SUBDIR =
 MK_WERROR = no
+# Plain ObjC on libobjc: bsd.sys.mk must not add Foundation.
+MK_OBJC_RUNTIME = no
 LIB = system_oslog
-SRCS = stubs.c
+SRCS = stubs.c os_log_class.m
 
 CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wno-nullability-completeness
@@ -14,7 +16,7 @@ LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-umbrella System \
 	-Wl,-install_name,/usr/lib/system/libsystem_oslog.dylib \
 	-L${RAVYN_SDKROOT}/usr/lib/system -L${RAVYN_SDKROOT}/usr/lib \
-	-Wl,-reexport-lsystem_trace
+	-Wl,-upward-lobjc -Wl,-reexport-lsystem_trace
 
 all: ${.OBJDIR}/lib${LIB}.dylib
 
