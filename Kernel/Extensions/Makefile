@@ -5,12 +5,14 @@
 # platform expert (ACPICPU/ACPIRTC include <i386/...>); arm64 IOPCIFamily
 # gets PCIe ECAM ranges from the device tree instead (Docs/arm64/A5.md).
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
-SUBDIR = IOPCIFamily IOStorageFamily msdosfs hfs AppleFileSystemDriver \
+SUBDIR = IOPCIFamily IOStorageFamily IONVMEFamily IOVirtIOFamily \
+	 IOVirtIOBlock msdosfs hfs AppleFileSystemDriver \
 	 RavynAHCIPort IOGraphics corecrypto pthread IOHIDFamily \
 	 RavynVirtIOHID RavynXHCIPort IOUSBFamily \
 	 IONetworkingFamily RavynVirtIONet RavynVirtIOConsole IOSurface
 .else
-SUBDIR = AppleAPIC IOACPIFamily IOPCIFamily IOStorageFamily IOATAFamily \
+SUBDIR = AppleAPIC IOACPIFamily IOPCIFamily IOStorageFamily IONVMEFamily \
+	 IOVirtIOFamily IOVirtIOBlock IOATAFamily \
 	 AppleIntelPIIXATA msdosfs hfs AppleFileSystemDriver RavynAHCIPort \
 	 IOGraphics corecrypto pthread IOHIDFamily ApplePS2Controller \
          RavynVirtIOHID RavynXHCIPort IOUSBFamily \

@@ -23,19 +23,3 @@ index b3704c4..835141b 100644
  #define APPLE_KEXT_VTABLE_PADDING   0
  #else /* !XNU_TARGET_OS_OSX */
  #define APPLE_KEXT_VTABLE_PADDING   1
-@@ -468,6 +480,15 @@ public:
- #if defined(__arm__) || defined(__arm64__)
- 
- 	static _ptf_t _ptmf2ptf(const OSMetaClassBase * self, void (OSMetaClassBase::*func)(void));
-+#if defined(__arm64__)
-+	/*
-+	 * Pre-12377 arm64 kext ABI: kexts built against the earlier headers bind
-+	 * this three-argument form. Upstream dropped the (PAC only) third
-+	 * argument; keep exporting it so existing kexts load unmodified.
-+	 */
-+	static _ptf_t _ptmf2ptf(const OSMetaClassBase *self,
-+	    void (OSMetaClassBase::*func)(void), uintptr_t typeDisc);
-+#endif
- 
- #elif defined(__i386__) || defined(__x86_64__)
- 

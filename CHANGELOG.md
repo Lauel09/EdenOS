@@ -1,5 +1,6 @@
 # Changelog
 
+## 2026-12-14 — B39 gate PASS: Homebrew breadth 3 (git bottle, from-source needs, doctor triage; cold PASS 14/14)
 ## 2026-12-14 — F42 gate PASS: Foundation breadth 3 (formatters/locale; Foundation promoted)
 ## 2026-12-14 — B35 gate PASS: Security breadth (SecTrust/X509/TLS surface; cold PASS)
 ## 2026-12-14 — C85 gate PASS: libsystem_m functional breadth (444/444 host exports; cold PASS 5711 lines 0 diffs)
