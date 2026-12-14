@@ -1,0 +1,215 @@
+[stdio-buffering]
+full.ondisk.before.flush=0
+full.ondisk.after.flush=3:abc
+line.ondisk.no.newline=3
+line.ondisk.after.newline=6:abcde
+
+unbuffered.ondisk=7
+[stdio-eof]
+fgetc=120
+eof.at.end=-1 feof=1 ferror=0
+ungetc.eof=-1
+ungetc.x=120
+ungetc.y=121
+readback=yx
+ungetc.again=122
+fread.at.eof=0 feof=1 ferror=0
+fgets=hellofgets.eof=(null)
+fgetc.writeonly=-1 ferror=1
+fputs.readonly=1 ferror=1
+[getline]
+embedded.ret=6 strlen=2
+embedded.bytes=61620063640a
+second.ret=5
+eof.ret=-1 feof=1
+delim.ret=4
+delim2.ret=4
+delim3.ret=1
+fgetln.len=6 has.nul=0
+fgetln2.len=6 last=100
+fgetln.eof.null=1
+[memstream]
+memstream.size.before.fflush=0
+memstream.after.fflush=5:hello
+memstream.final=4:memstream.bytes=68655859
+memstream.nul.size=3
+memstream.nul=610062
+fmemopen.read=0 ftell=1
+fmemopen.seek.end=0
+fmemopen.eof.after.seek=-1
+fmemopen.w.after.fflush=4142005a5a5a5a5a5a5a5a5a
+fmemopen.w.after.close=4142005a5a5a5a5a5a5a5a5a
+fmemopen.a=616263444500000000000000
+[printf]
+snprintf.null=8
+snprintf.trunc=6 buf=abcd
+positional.child=5 n=5
+positional.child.status=0
+positional.mixed=3 errno=0
+star=6 buf=[   042]
+alt=13 buf=[010 0xff 0XFF]
+hexfloat=16 buf=[0x1.8p+0 -0X1P-2]
+longdouble=8 buf=[0x1.4p+0]
+round.half=5 buf=[0 2 2]
+float=31 buf=[1.234568e+04 0.0001 1.23457e+08]
+str.width=25 buf=[abc|        xy|z         ]
+nul.char=2 len=0
+nul.char.bytes=0041
+wide.invalid=1 errno=0
+percent.m=1 buf=[m]
+lengths=22 buf=[44 4464 -5 -6 -7 -8 -9]
+percent=4 buf=[100%]
+lone.percent=0
+asprintf=10 buf=[asprintf=7]
+dprintf=9 read=[dprintf-9]
+n.only.child=0 n=0
+n.only.status=0
+[scanf]
+two=2 a=42 s=abc
+hex=1 a=31
+double=1 d=1500
+float=1 f=-2.5
+nomatch=0
+empty=-1
+leading.space=1 a=12
+trailing.literal=1 a=12
+scanset=2 s=hello
+negset=2 s=a
+width=1 s=abc
+positional=2 a=12 b=34
+percent.n=1 a=123456 n=6
+nan=2 isnan=0
+i.base=1 a=16
+[string]
+strlcpy=5 b=hel
+strlcat=8 b=abcde
+strlcat.ret=10
+strnlen=3
+strsep1=[a]strsep2=[]strsep3=[b]
+strtok=[a]strtok2=[b]strtok3=0x0
+strstr.empty=abc
+memchr.n0=0x0
+memmove.fwd=0101234789
+memmove.back=2345656789
+memcmp.n0=0
+strdup=dup same=1
+strndup=abc
+stpcpy=ok
+strcasecmp=0
+stpncpy.len=2
+strerror.0=[Undefined error: 0]
+strerror.2=[No such file or directory]
+strerror.9999=[Unknown error: 9999]
+strerror_r.small=34 buf=[No such]
+strerror_r.tiny=34
+strerror_r.unknown=22
+[perror]
+perror.bytes=7461673a204e6f20737563682066696c65206f72206469726563746f72790a556e646566696e6564206572726f723a20300a
+[stdlib]
+strtol.base0=-31 end=[ zzz] errno=0
+strtol.erange=9223372036854775807 max=1 errno=34
+strtoul.neg=18446744073709551615 errno=0
+strtod.huge=1 errno=34
+strtod.hex=12 errno=0
+strtof.huge=1 errno=34
+strtold=1.5 errno=0
+strtoll.erange=1 errno=34
+atoi.hex=0
+atof=25
+strtonum=42 errno=0
+strtonum.small=0 errno=34 err=[too small]
+strtonum.big=0 errno=34
+qsort=1123345
+mergesort.stable=1:1,1:3,2:0,2:2,2:4,
+qsort_r=1,1,2,2,2,
+radixsort=apple,apple,banana,fig,pear,
+div=3,1
+ldiv=-3,-1
+abs=3 labs=4 llabs=5
+[random]
+random=71876166,708592740,1483128881
+rand=705894,1126542223,1579310009
+drand48=0.744525000061
+lrand48=735945821
+mrand48=477107655
+nrand48=949179875
+jrand48=1130126687
+erand48=0.654138252865
+seed=7666,39619,42869
+uniform.1=0
+arc4.nonzero=1
+uniform.range=1
+[regex]
+regcomp=0
+regexec=0 0:0-5 1:0-3 2:3-5 3:-1--1
+nomatch=1 is.nomatch=1
+bre.comp=0
+bre.exec=0 g1=2-3
+icase.comp=0 exec=0
+bad.comp=8 nonzero=1
+regerror.len=25
+interval=0
+[glob]
+glob.txt=0 count=3 f0.txt f1.txt f2.txt
+glob.nomatch=-3 is.nomatch=1
+glob.nocheck=0 count=1 first=*.nomatch
+glob.mark=0 first=f0.txt
+glob.star.count=4
+fnmatch.star=0
+fnmatch.q=0
+fnmatch.class=0
+fnmatch.path=1
+fnmatch.period=1
+fnmatch.case=0
+fnmatch.nomatch=1
+[walk]
+ftw.count=6
+ftw..=1
+ftw../d1=1
+ftw../d1/f1=0
+ftw../d2=1
+ftw../d2/f2=0
+ftw../f0=0
+nftw.count=6
+nftw..=1
+nftw../d1=1
+nftw../d1/f1=0
+nftw../d2=1
+nftw../d2/f2=0
+nftw../f0=0
+fts.count=9
+fts..=1
+fts..=6
+fts../d1=6
+fts../d1=1
+fts../d1/f1=8
+fts../d2=1
+fts../d2=6
+fts../d2/f2=8
+fts../f0=8
+[wordexp]
+simple=0 count=3 [a] [b] [c]
+quoted=0 count=2 [xyz] [q]
+var=0 count=2 first=[xyz]
+tilde=0 first=[/c55home/x]
+cmdsub.blocked=3 is.cmdsub=1
+syntax=6 nonzero=1
+empty=0 count=0
+escaped=0 count=1 first=[a b]
+[exports]
+_collate_lookup=1
+_libc_fork_parent=1
+_libc_fork_prepare=1
+libc_set_introspection_hooks=1
+open_with_subsystem=1
+stat_with_subsystem=1
+strtoencf16=1
+strtoencf32=1
+strtoencf64=1
+strtoencf64x=1
+_subsystem_init=1
+thread_stack_async_pcs=1
+_os_debug_log_error_offset=1
+_os_debug_log_redirect_func=1
+__xlocale_C_collate=1
+C55-DONE

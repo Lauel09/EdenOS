@@ -337,7 +337,12 @@ __printf_is_memory_read_only(void *addr, size_t __unused size)
 			(vm_region_info_t) &info,
 			&info_cnt,
 			&object);
-	return (kr == KERN_SUCCESS) && !(info.protection & VM_PROT_WRITE);
+	/* C55: Eden's vm_region_64 answers MIG_BAD_ARGUMENTS (-304), so no
+	 * protection fact exists to gate %n on; keep classic C semantics
+	 * instead of trapping (macOS host probe: literal r-x, heap rw-). */
+	if (kr != KERN_SUCCESS)
+		return true;
+	return !(info.protection & VM_PROT_WRITE);
 }
 
 /*
