@@ -7,6 +7,7 @@ SRCS = \
 	d7_libc2.c \
 	d7_libc3.c \
 	c29_libc.c \
+	c55_libc.c \
 	emulated/lchflags.c \
 	emulated/lchmod.c \
 	emulated/lutimes.c \
