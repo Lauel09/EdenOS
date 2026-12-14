@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C50 gate PASS: libsystem_info + libsystem_pthread parity (host arm64 .tbd: 0 missing in both; host-golden probe 98 lines, guest PASS on BULKTEST+BULKTEST2 05:48/05:49 warm; 1 variant: guest-only EDEN-UNIMPL diagnostic for pthread_jit_write_protect_np, behaviour matches, FREEDOM no-op)
+
 ## 2026-12-14 — B23 gate PASS: mDNSResponder + DNS-SD parity (54-check host-golden probe: all 61 libsystem_dnssd exports, TXT round-trip, error edges, Mach service + daemon socket, live Register→Browse→Resolve→TXT→GetAddrInfo; 0 diffs cold boot)
 
 ## 2026-12-14 — C51 gate PASS: dyld/Mach-O parity (27-case host-golden differential probe: chained fixups formats 1/2/6/12, LC_BUILD_VERSION minos 11-26, classic LC_DYLD_INFO_ONLY, weak present/missing, reexport, @loader_path/@rpath/@executable_path, ad-hoc/unsigned/modified signatures, 18 malformed variants; 0 diffs, 14 enumerated variants; no dyld change needed)

@@ -135,6 +135,10 @@ __API_AVAILABLE(macos(10.10), ios(8.0))
 int
 _pthread_workqueue_addthreads(int numthreads, pthread_priority_t priority);
 
+// C50: true when libdispatch installed its worker function.
+bool
+_pthread_workqueue_has_workerfunction(void);
+
 // Should this thread return to the kernel?
 __API_AVAILABLE(macos(10.13), ios(11.0), tvos(11.0), watchos(4.0))
 bool

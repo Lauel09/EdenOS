@@ -111,6 +111,17 @@ extern int __pthread_mutex_default_opt_policy PTHREAD_NOEXPORT;
 int __pthread_mutex_default_opt_policy PTHREAD_NOEXPORT =
 		_PTHREAD_MTX_OPT_POLICY_DEFAULT;
 
+/* C50: host libsystem_pthread exports this; after the call new default
+ * mutexes keep the legacy 'MUTX' signature instead of the fast 'MUTZ' one
+ * (host probe tools/tests/C50-probe.host.txt, mutex_enable_legacy_mode). */
+static bool __pthread_mutex_legacy_mode = false;
+
+void
+_pthread_mutex_enable_legacy_mode(void)
+{
+	__pthread_mutex_legacy_mode = true;
+}
+
 static inline bool
 _pthread_mutex_policy_validate(int policy)
 {
@@ -1563,7 +1574,8 @@ _pthread_mutex_init(_pthread_mutex *mutex, const pthread_mutexattr_t *attr,
 	*seqaddr = (mutex_seq){ };
 
 	long sig = _PTHREAD_MUTEX_SIG;
-	if (mutex->mtxopts.options.type == PTHREAD_MUTEX_NORMAL &&
+	if (!__pthread_mutex_legacy_mode &&
+			mutex->mtxopts.options.type == PTHREAD_MUTEX_NORMAL &&
 			(_pthread_mutex_is_fairshare(mutex) ||
 			 _pthread_mutex_is_firstfit(mutex))) {
 		// rdar://18148854 _pthread_mutex_lock & pthread_mutex_unlock fastpath
