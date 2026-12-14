@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — F39 gate PASS: IOSurface breadth 2 (23 property-key constants, query/compressed-tile/use-count getters, CreateChildSurface; cold PASS x2 checks=381)
+## 2026-12-14 — F35 gate PASS: CFDateComponents/CFDateInterval/CFCalendar trio (28 syms, host-probed; warm PASS x2; committed late from lane wt)
 ## 2026-12-14 — C77 gate PASS: Libsystem residual district versions (platform/pthread/c/darwin/malloc LC_ID_DYLIB match Apple .tbd, 183/209/1293/75/118 exports present; cold PASS 11:50, 4 artifacts promoted)
 ## 2026-12-14 — C78 gate PASS: libdispatch serial-executor hierarchy (SDK dispatch headers + runtime class chain match the host, workgroup join EBUSY/TSD membership; PASS 11:46/11:56, libdispatch promoted)
 ## 2026-12-14 — C79 gate PASS: libSystem umbrella shadow cleanup (25->15 direct exports, 10 shadows resolved to their reexported sublibrary; cold PASS x2 11:52/11:57, umbrella promoted)
