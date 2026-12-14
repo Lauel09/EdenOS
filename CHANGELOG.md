@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — F20 gate PASS: offscreen CG/ImageIO/CoreText breadth 3 (warm PASS r12 08:59, 20/20 probes; BMP/TGA/PBM/GIF byte-exact vs host)
+
 ## 2026-12-14 — B29 gate PASS: SecKey crypto-operations breadth (warm+cold PASS 08:59, host-differential probe; FREEDOM: no enforcement)
 
 ## 2026-12-14 — C62 gate PASS: libsystem_kernel parity batch 2 (warm PASS 08:50/08:51, 1598 exports 0 missing vs host .tbd)

@@ -23,8 +23,12 @@ SRCS = \
 	O2DataProvider.m \
 	O2Decoder_TIFF.m \
 	O2EXIFDecoder.m \
+	O2Encoder_BMP.m \
+	O2Encoder_GIF.m \
 	O2Encoder_JPG.m \
+	O2Encoder_PBM.m \
 	O2Encoder_PNG.m \
+	O2Encoder_TGA.m \
 	O2Encoder_TIFF.m \
 	O2Encoding.m \
 	O2Font+PDF.m \
@@ -119,8 +123,12 @@ HEADERS = \
 	O2Decoder_TIFF.h \
 	O2Defines_libjpeg.h \
 	O2EXIFDecoder.h \
+	O2Encoder_BMP.h \
+	O2Encoder_GIF.h \
 	O2Encoder_JPG.h \
+	O2Encoder_PBM.h \
 	O2Encoder_PNG.h \
+	O2Encoder_TGA.h \
 	O2Encoder_TIFF.h \
 	O2Encoding.h \
 	O2Exceptions.h \

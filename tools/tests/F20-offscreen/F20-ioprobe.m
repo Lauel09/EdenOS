@@ -70,6 +70,49 @@ static void dump_value(const void *val, int depth)
     }
 }
 
+static unsigned long fnv64(const unsigned char *p, CFIndex n)
+{
+    unsigned long h = 1469598103934665603UL;
+    for (CFIndex i = 0; i < n; i++) { h ^= p[i]; h *= 1099511628211UL; }
+    return h;
+}
+
+static void bmp_case(const char *tag, CGImageRef im, unsigned long expect)
+{
+    CFMutableDataRef md = CFDataCreateMutable(NULL, 0);
+    CGImageDestinationRef d = CGImageDestinationCreateWithData(md, CFSTR("com.microsoft.bmp"), 1, NULL);
+    unsigned long h = 0;
+    CFIndex n = 0;
+    if (d && im) {
+        CGImageDestinationAddImage(d, im, NULL);
+        CGImageDestinationFinalize(d);
+        n = CFDataGetLength(md);
+        h = fnv64(CFDataGetBytePtr(md), n);
+    }
+    printf("IOP bmp %s len=%ld fnv=%016lx match=%d\n", tag, (long)n, h, (int)(h == expect && expect != 0));
+    if (d) CFRelease(d);
+    CFRelease(md);
+}
+
+static void fmt_case(const char *prefix, const char *uti, const char *tag, CGImageRef im, unsigned long expect)
+{
+    CFMutableDataRef md = CFDataCreateMutable(NULL, 0);
+    CFStringRef utiRef = CFStringCreateWithCString(NULL, uti, kCFStringEncodingUTF8);
+    CGImageDestinationRef d = CGImageDestinationCreateWithData(md, utiRef, 1, NULL);
+    unsigned long h = 0;
+    CFIndex n = 0;
+    if (d && im) {
+        CGImageDestinationAddImage(d, im, NULL);
+        CGImageDestinationFinalize(d);
+        n = CFDataGetLength(md);
+        h = fnv64(CFDataGetBytePtr(md), n);
+    }
+    printf("IOP %s %s len=%ld fnv=%016lx match=%d\n", prefix, tag, (long)n, h, (int)(h == expect && expect != 0));
+    if (d) CFRelease(d);
+    CFRelease(md);
+    CFRelease(utiRef);
+}
+
 static void chunks(CFDataRef png)
 {
     const unsigned char *p = CFDataGetBytePtr(png);
@@ -146,6 +189,70 @@ int main(void)
         }
     }
     if (dest) CFRelease(dest);
+
+    {
+        unsigned char p1[16] = {255,0,0,255, 0,255,0,255, 0,0,255,255, 64,64,64,128};
+        CGDataProviderRef dp1 = CGDataProviderCreateWithData(NULL, p1, sizeof p1, NULL);
+        CGImageRef i1 = CGImageCreate(2,2,8,32,8,rgb,kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big,dp1,NULL,0,kCGRenderingIntentDefault);
+        bmp_case("rgba2x2", i1, 0xc64097a9aa073a1bUL);
+        fmt_case("tga", "com.truevision.tga-image", "rgba2x2", i1, 0x7aa54121d7ab48c3UL);
+        fmt_case("pbm", "public.pbm", "rgba2x2", i1, 0x72cc519e62f60135UL);
+        fmt_case("gif", "com.compuserve.gif", "rgba2x2", i1, 0x247a80b3fe3d5950UL);
+        if (i1) CGImageRelease(i1);
+        if (dp1) CGDataProviderRelease(dp1);
+    }
+    {
+        unsigned char p2[16] = {255,0,0,255, 0,255,0,255, 0,0,255,255, 255,255,0,255};
+        CGDataProviderRef dp2 = CGDataProviderCreateWithData(NULL, p2, sizeof p2, NULL);
+        CGImageRef i2 = CGImageCreate(2,2,8,32,8,rgb,kCGImageAlphaNoneSkipLast|kCGBitmapByteOrder32Big,dp2,NULL,0,kCGRenderingIntentDefault);
+        bmp_case("noalpha2x2", i2, 0x44f309bddaa52e65UL);
+        fmt_case("tga", "com.truevision.tga-image", "noalpha2x2", i2, 0x8776cefb96426e62UL);
+        fmt_case("pbm", "public.pbm", "noalpha2x2", i2, 0x6d03a58d7ac80156UL);
+        fmt_case("gif", "com.compuserve.gif", "noalpha2x2", i2, 0x26ae053943650931UL);
+        if (i2) CGImageRelease(i2);
+        if (dp2) CGDataProviderRelease(dp2);
+    }
+    {
+        unsigned char p3[12] = {10,20,30,255, 200,210,220,255, 1,2,3,255};
+        CGDataProviderRef dp3 = CGDataProviderCreateWithData(NULL, p3, sizeof p3, NULL);
+        CGImageRef i3 = CGImageCreate(3,1,8,32,12,rgb,kCGImageAlphaNoneSkipLast|kCGBitmapByteOrder32Big,dp3,NULL,0,kCGRenderingIntentDefault);
+        bmp_case("noalpha3x1", i3, 0xa4bb3835e1a49533UL);
+        fmt_case("tga", "com.truevision.tga-image", "noalpha3x1", i3, 0xac3f975c4ee6db7bUL);
+        fmt_case("pbm", "public.pbm", "noalpha3x1", i3, 0x1b175fb9cb86b865UL);
+        fmt_case("gif", "com.compuserve.gif", "noalpha3x1", i3, 0xe9d970a70860a6a6UL);
+        if (i3) CGImageRelease(i3);
+        if (dp3) CGDataProviderRelease(dp3);
+    }
+    {
+        unsigned char g[4] = {0, 128, 200, 255};
+        CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+        CGDataProviderRef dg = CGDataProviderCreateWithData(NULL, g, sizeof g, NULL);
+        CGImageRef ig = CGImageCreate(2,2,8,8,2,gray,kCGImageAlphaNone,dg,NULL,0,kCGRenderingIntentDefault);
+        bmp_case("gray2x2", ig, 0x04e0402173375183UL);
+        fmt_case("tga", "com.truevision.tga-image", "gray2x2", ig, 0x6139f36c7115500fUL);
+        fmt_case("pbm", "public.pbm", "gray2x2", ig, 0x09f16bb539dc8df7UL);
+        fmt_case("gif", "com.compuserve.gif", "gray2x2", ig, 0x45ddbfaab655eb20UL);
+        if (ig) CGImageRelease(ig);
+        if (dg) CGDataProviderRelease(dg);
+        CGColorSpaceRelease(gray);
+    }
+    {
+        CFMutableDataRef md2 = CFDataCreateMutable(NULL, 0);
+        CGImageDestinationRef d2 = CGImageDestinationCreateWithData(md2, CFSTR("com.microsoft.bmp"), 2, NULL);
+        printf("IOP bmp multi dest=%s\n", d2 ? "nonnull" : "null");
+        if (d2) CFRelease(d2);
+        CFRelease(md2);
+        CFMutableDataRef md3 = CFDataCreateMutable(NULL, 0);
+        CGImageDestinationRef d3 = CGImageDestinationCreateWithData(md3, CFSTR("com.truevision.tga-image"), 2, NULL);
+        printf("IOP tga multi dest=%s\n", d3 ? "nonnull" : "null");
+        if (d3) CFRelease(d3);
+        CFRelease(md3);
+        CFMutableDataRef md4 = CFDataCreateMutable(NULL, 0);
+        CGImageDestinationRef d4 = CGImageDestinationCreateWithData(md4, CFSTR("public.pbm"), 2, NULL);
+        printf("IOP pbm multi dest=%s\n", d4 ? "nonnull" : "null");
+        if (d4) CFRelease(d4);
+        CFRelease(md4);
+    }
 
     if (img) CGImageRelease(img);
     if (dp) CGDataProviderRelease(dp);

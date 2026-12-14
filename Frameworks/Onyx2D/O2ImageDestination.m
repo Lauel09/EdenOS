@@ -4,6 +4,10 @@
 #import <Onyx2D/O2Encoder_TIFF.h>
 #import <Onyx2D/O2Encoder_PNG.h>
 #import <Onyx2D/O2Encoder_JPG.h>
+#import <Onyx2D/O2Encoder_BMP.h>
+#import <Onyx2D/O2Encoder_TGA.h>
+#import <Onyx2D/O2Encoder_PBM.h>
+#import <Onyx2D/O2Encoder_GIF.h>
 
 // Using the same value as CoreGraphics - that's removing the needs for conversion
 const CFStringRef kO2ImageDestinationLossyCompressionQuality = (const CFStringRef)@"kCGImageDestinationLossyCompressionQuality";
@@ -23,6 +27,8 @@ typedef enum {
  O2ImageFileJPEG,
  O2ImageFilePNG,
  O2ImageFileJPEG2000,
+ O2ImageFileTGA,
+ O2ImageFilePBM,
 } O2ImageFileType;
 
 static O2ImageFileType fileTypeForUTI(CFStringRef uti){
@@ -45,6 +51,12 @@ static O2ImageFileType fileTypeForUTI(CFStringRef uti){
    if([(NSString *)uti isEqualToString:@"public.jpeg-2000"])
     return O2ImageFileJPEG2000;
 
+   if([(NSString *)uti isEqualToString:@"com.truevision.tga-image"])
+    return O2ImageFileTGA;
+
+   if([(NSString *)uti isEqualToString:@"public.pbm"])
+    return O2ImageFilePBM;
+
    return O2ImageFileUnknown;
 }
 
@@ -62,6 +74,10 @@ CFArrayRef O2ImageDestinationCopyTypeIdentifiers(void) {
 #endif
    CFArrayAppendValue(result,CFSTR("public.png"));
    CFArrayAppendValue(result,CFSTR("public.tiff"));
+   CFArrayAppendValue(result,CFSTR("com.microsoft.bmp"));
+   CFArrayAppendValue(result,CFSTR("com.truevision.tga-image"));
+   CFArrayAppendValue(result,CFSTR("public.pbm"));
+   CFArrayAppendValue(result,CFSTR("com.compuserve.gif"));
    return result;
 }
 
@@ -74,6 +90,9 @@ O2ImageDestinationRef O2ImageDestinationCreateWithData(CFMutableDataRef data,CFS
 }
 
 O2ImageDestinationRef O2ImageDestinationCreateWithDataConsumer(O2DataConsumerRef dataConsumer,CFStringRef type,size_t imageCount,CFDictionaryRef options) {
+   // Host refuses multi-image BMP/TGA/PBM destinations at creation (measured).
+   if((fileTypeForUTI(type)==O2ImageFileBMP || fileTypeForUTI(type)==O2ImageFileTGA || fileTypeForUTI(type)==O2ImageFilePBM) && imageCount>1)
+    return NULL;
    O2ImageDestinationRef self=NSAllocateObject([O2ImageDestination class],0,NULL);
 
     if (self) {
@@ -94,9 +113,11 @@ O2ImageDestinationRef O2ImageDestinationCreateWithDataConsumer(O2DataConsumerRef
          break;
 
         case O2ImageFileBMP:
+         self->_encoder=O2BMPEncoderCreate(self->_consumer);
          break;
 
         case O2ImageFileGIF:
+         self->_encoder=O2GIFEncoderCreate(self->_consumer);
          break;
 
         case O2ImageFileJPEG:
@@ -110,6 +131,14 @@ O2ImageDestinationRef O2ImageDestinationCreateWithDataConsumer(O2DataConsumerRef
          break;
 
         case O2ImageFileJPEG2000:
+         break;
+
+        case O2ImageFileTGA:
+         self->_encoder=O2TGAEncoderCreate(self->_consumer);
+         break;
+
+        case O2ImageFilePBM:
+         self->_encoder=O2PBMEncoderCreate(self->_consumer);
          break;
        }
     }
@@ -140,9 +169,11 @@ void O2ImageDestinationAddImage(O2ImageDestinationRef self,O2ImageRef image,CFDi
      break;
 
     case O2ImageFileBMP:
+     O2BMPEncoderWriteImage(self->_encoder,image,properties);
      break;
 
     case O2ImageFileGIF:
+     O2GIFEncoderWriteImage(self->_encoder,image,properties);
      break;
 
     case O2ImageFileJPEG:
@@ -157,8 +188,16 @@ void O2ImageDestinationAddImage(O2ImageDestinationRef self,O2ImageRef image,CFDi
 
     case O2ImageFileJPEG2000:
      break;
+
+    case O2ImageFileTGA:
+     O2TGAEncoderWriteImage(self->_encoder,image,properties);
+     break;
+
+    case O2ImageFilePBM:
+     O2PBMEncoderWriteImage(self->_encoder,image,properties);
+     break;
    }
-   
+
 }
 
 void O2ImageDestinationAddImageFromSource(O2ImageDestinationRef self,O2ImageSourceRef imageSource,size_t index,CFDictionaryRef properties) {
@@ -180,9 +219,13 @@ bool O2ImageDestinationFinalize(O2ImageDestinationRef self) {
      break;
 
     case O2ImageFileBMP:
+     O2BMPEncoderDealloc(self->_encoder);
+     self->_encoder=NULL;
      break;
 
     case O2ImageFileGIF:
+     O2GIFEncoderDealloc(self->_encoder);
+     self->_encoder=NULL;
      break;
 
     case O2ImageFileJPEG:
@@ -198,6 +241,16 @@ bool O2ImageDestinationFinalize(O2ImageDestinationRef self) {
      break;
 
     case O2ImageFileJPEG2000:
+     break;
+
+    case O2ImageFileTGA:
+     O2TGAEncoderDealloc(self->_encoder);
+     self->_encoder=NULL;
+     break;
+
+    case O2ImageFilePBM:
+     O2PBMEncoderDealloc(self->_encoder);
+     self->_encoder=NULL;
      break;
    }
 	[self->_consumer release]; // This is needed so the consumer can finalize its work before we exit this function

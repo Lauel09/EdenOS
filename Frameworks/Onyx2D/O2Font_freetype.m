@@ -81,6 +81,33 @@ FT_Library freeTypeLibrary;
    _leading=0;
    _capHeight=_face->height;
    _xHeight=_face->height;
+   {
+    /* macOS reports the OS/2 sxHeight/sCapHeight (host probe: Georgia
+       986/1419 units at upem 2048). */
+    if(length>=12){
+     unsigned numTables=((const unsigned char *)bytes)[4]<<8|((const unsigned char *)bytes)[5];
+     unsigned ti;
+     for(ti=0;ti<numTables;ti++){
+      const unsigned char *entry=(const unsigned char *)bytes+12+ti*16;
+      unsigned tableOff,tableLen;
+      if((size_t)(entry-(const unsigned char *)bytes)+16>length)
+       break;
+      if(memcmp(entry,"OS/2",4)!=0)
+       continue;
+      tableOff=((unsigned)entry[8]<<24)|((unsigned)entry[9]<<16)|((unsigned)entry[10]<<8)|entry[11];
+      tableLen=((unsigned)entry[12]<<24)|((unsigned)entry[13]<<16)|((unsigned)entry[14]<<8)|entry[15];
+      if(tableOff+90<=length && tableLen>=90){
+       const unsigned char *os2=(const unsigned char *)bytes+tableOff;
+       unsigned version=(os2[0]<<8)|os2[1];
+       if(version>=2){
+        _xHeight=(int16_t)((os2[86]<<8)|os2[87]);
+        _capHeight=(int16_t)((os2[88]<<8)|os2[89]);
+       }
+      }
+      break;
+     }
+    }
+   }
    _italicAngle=0;
    _stemV=0;
    _bbox.origin.x=_face->bbox.xMin;

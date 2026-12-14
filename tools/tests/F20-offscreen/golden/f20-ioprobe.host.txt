@@ -55,4 +55,23 @@ IOP   Chromaticities=array[8] 0.3127 0.329 0.64 0.33 0.3 0.6 0.15 0.06
 IOP   sRGBIntent=num:0
 IOP }
 IOP PixelWidth=num:32
+IOP bmp rgba2x2 len=154 fnv=c64097a9aa073a1b match=1
+IOP tga rgba2x2 len=36 fnv=7aa54121d7ab48c3 match=1
+IOP pbm rgba2x2 len=77 fnv=72cc519e62f60135 match=1
+IOP gif rgba2x2 len=62 fnv=247a80b3fe3d5950 match=1
+IOP bmp noalpha2x2 len=70 fnv=44f309bddaa52e65 match=1
+IOP tga noalpha2x2 len=32 fnv=8776cefb96426e62 match=1
+IOP pbm noalpha2x2 len=77 fnv=6d03a58d7ac80156 match=1
+IOP gif noalpha2x2 len=62 fnv=26ae053943650931 match=1
+IOP bmp noalpha3x1 len=66 fnv=a4bb3835e1a49533 match=1
+IOP tga noalpha3x1 len=28 fnv=ac3f975c4ee6db7b match=1
+IOP pbm noalpha3x1 len=65 fnv=1b175fb9cb86b865 match=1
+IOP gif noalpha3x1 len=49 fnv=e9d970a70860a6a6 match=1
+IOP bmp gray2x2 len=70 fnv=04e0402173375183 match=1
+IOP tga gray2x2 len=24 fnv=6139f36c7115500f match=1
+IOP pbm gray2x2 len=51 fnv=09f16bb539dc8df7 match=1
+IOP gif gray2x2 len=50 fnv=45ddbfaab655eb20 match=1
+IOP bmp multi dest=null
+IOP tga multi dest=null
+IOP pbm multi dest=null
 IOP-END

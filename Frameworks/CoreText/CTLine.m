@@ -412,7 +412,16 @@ static CFIndex _EdenLayOutLines(CFAttributedStringRef str, CFRange range, CGFloa
            are integers, the step is round(asc)+round(desc)+round(lead) of the
            first line, and the first origin is top-round(asc). */
         if (count == 0) {
-            firstAsc = round(asc); firstDesc = desc;
+            /* Host rule (F20 probes, out/F20/ctfit.txt): fonts whose
+               ascent+descent+leading equals the point size exactly
+               (Helvetica/Courier/Times/SF at every size) get an effective
+               ascent of ascent + 0.2*size in framesetter layout; all other
+               fonts use the plain metrics. */
+            CGFloat fontSize = CTFontGetSize(((_EdenCTLine *)l)->_font);
+            CGFloat effAsc = asc;
+            if (fontSize > 0 && fabs((asc + desc + lead) - fontSize) <= 1e-4 * fontSize)
+                effAsc = asc + 0.2 * fontSize;
+            firstAsc = round(effAsc); firstDesc = desc;
             lineHeight = firstAsc + round(desc) + round(lead);
             if (lineHeight <= 0) lineHeight = 1;
         }
