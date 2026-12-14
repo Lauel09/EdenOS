@@ -19,5 +19,15 @@ extern const CFStringRef kCGImagePropertyJFIFDensityUnit;
 extern const CFStringRef kCGImagePropertyGIFLoopCount;
 extern const CFStringRef kCGImagePropertyGIFDelayTime;
 extern const CFStringRef kCGImagePropertyGIFUnclampedDelayTime;
+extern const CFStringRef kCGImagePropertyTIFFResolutionUnit;
+extern const CFStringRef kCGImagePropertyExifColorSpace;
+extern const CFStringRef kCGImagePropertyExifPixelXDimension;
+extern const CFStringRef kCGImagePropertyExifPixelYDimension;
+extern const CFStringRef kCGImagePropertyPNGXPixelsPerMeter;
+extern const CFStringRef kCGImagePropertyPNGYPixelsPerMeter;
+extern const CFStringRef kCGImagePropertyPNGGamma;
+extern const CFStringRef kCGImagePropertyPNGInterlaceType;
+extern const CFStringRef kCGImagePropertyPNGsRGBIntent;
+extern const CFStringRef kCGImagePropertyPNGChromaticities;
 
 #endif

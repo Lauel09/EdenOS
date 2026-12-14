@@ -72,7 +72,8 @@ void O2JPGEncoderWriteImage(O2JPGEncoderRef self,O2ImageRef image,CFDictionaryRe
 
     NSNumber *dpi = [properties objectForKey:(NSString *)kO2ImageDestinationDPI];
 	if (dpi) {
-        int dpiValue = [dpi intValue];
+        int dpiValue = 0;
+        CFNumberGetValue((CFNumberRef)dpi, kCFNumberIntType, &dpiValue);
         cinfo.density_unit = 1;		/* DPI */
         cinfo.X_density = dpiValue;		/* Horizontal pixel density */
         cinfo.Y_density = dpiValue;		/* Vertical pixel density */
@@ -80,7 +81,16 @@ void O2JPGEncoderWriteImage(O2JPGEncoderRef self,O2ImageRef image,CFDictionaryRe
 
 	NSNumber *compression = [properties objectForKey:(NSString *)kO2ImageDestinationLossyCompressionQuality];
 	if (compression) {
-		jpeg_set_quality(&cinfo, 100*[compression floatValue], TRUE);
+		double q = 0.0;
+		CFNumberGetValue((CFNumberRef)compression, kCFNumberDoubleType, &q);
+		jpeg_set_quality(&cinfo, (int)(100*q), TRUE);
+		if (q >= 1.0) {
+			int ci;
+			for (ci = 0; ci < cinfo.num_components; ci++) {
+				cinfo.comp_info[ci].h_samp_factor = 1;
+				cinfo.comp_info[ci].v_samp_factor = 1;
+			}
+		}
 	}
 	else {
 		jpeg_add_quant_table(&cinfo, 0, kAppleJPEGQuant0, 100, TRUE);

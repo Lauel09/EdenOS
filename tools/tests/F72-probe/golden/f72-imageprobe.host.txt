@@ -1,0 +1,242 @@
+F72 MARK png_dpi
+F72 fx_png_dpi src count=1 type=declared status=0 primary=0
+F72 fx_png_dpi type public.png
+F72 fx_png_dpi file props PixelWidth=- PixelHeight=- Depth=- ColorModel=- HasAlpha=- DPIWidth=- DPIHeight=- ProfileName=- IsIndexed=- FileSize=104 {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=- {Exif}.PixelYDimension=- {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=-
+F72 fx_png_dpi p0 props PixelWidth=8 PixelHeight=6 Depth=8 ColorModel=RGB HasAlpha=- DPIWidth=300 DPIHeight=150 ProfileName=- IsIndexed=- FileSize=- {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=- {Exif}.PixelYDimension=- {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=11811 {PNG}.YPixelsPerMeter=5906 {PNG}.Gamma=- {PNG}.InterlaceType=0 {PNG}.sRGBIntent=- {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=-
+F72 fx_png_dpi i0 w=8 h=6 bpc=8 bpp=32 alpha=5 order=0 model=1 rawlen=192 rawsha=ae3a35eb110b917ce49fb45e3155df799907e1798747f281a8a242c33753ff02
+F72 MARK jpeg_exif6
+F72 fx_jpeg_exif6 src count=1 type=declared status=0 primary=0
+F72 fx_jpeg_exif6 type public.jpeg
+F72 fx_jpeg_exif6 file props PixelWidth=- PixelHeight=- Depth=- ColorModel=- HasAlpha=- DPIWidth=- DPIHeight=- ProfileName=- IsIndexed=- FileSize=759 {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=- {Exif}.PixelYDimension=- {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=-
+F72 fx_jpeg_exif6 p0 props PixelWidth=16 PixelHeight=10 Depth=8 ColorModel=RGB HasAlpha=- DPIWidth=72 DPIHeight=72 ProfileName=sRGB IEC61966-2.1 IsIndexed=- FileSize=- {TIFF}.Orientation=6 {TIFF}.XResolution=72 {TIFF}.YResolution=72 {TIFF}.ResolutionUnit=2 {Exif}.ColorSpace=- {Exif}.PixelXDimension=- {Exif}.PixelYDimension=- {JFIF}.JFIFVersion=[1,0,1] {JFIF}.XDensity=1 {JFIF}.YDensity=1 {JFIF}.DensityUnit=0 {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=-
+F72 fx_jpeg_exif6 i0 w=16 h=10 bpc=8 bpp=32 alpha=5 order=0 model=1 rawlen=640 rawsha=ba1a074503ef06b1cc993128c91b7bcf8b0d050aab3ef9b3785dc1a22cd22406
+F72 MARK jpeg_plain
+F72 fx_jpeg_plain src count=1 type=declared status=0 primary=0
+F72 fx_jpeg_plain type public.jpeg
+F72 fx_jpeg_plain file props PixelWidth=- PixelHeight=- Depth=- ColorModel=- HasAlpha=- DPIWidth=- DPIHeight=- ProfileName=- IsIndexed=- FileSize=671 {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=- {Exif}.PixelYDimension=- {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=-
+F72 fx_jpeg_plain p0 props PixelWidth=16 PixelHeight=10 Depth=8 ColorModel=RGB HasAlpha=- DPIWidth=- DPIHeight=- ProfileName=sRGB IEC61966-2.1 IsIndexed=- FileSize=- {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=- {Exif}.PixelYDimension=- {JFIF}.JFIFVersion=[1,0,1] {JFIF}.XDensity=1 {JFIF}.YDensity=1 {JFIF}.DensityUnit=0 {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=-
+F72 fx_jpeg_plain i0 w=16 h=10 bpc=8 bpp=32 alpha=5 order=0 model=1 rawlen=640 rawsha=ba1a074503ef06b1cc993128c91b7bcf8b0d050aab3ef9b3785dc1a22cd22406
+F72 MARK gif3
+F72 fx_gif3 src count=3 type=declared status=0 primary=0
+F72 fx_gif3 type com.compuserve.gif
+F72 fx_gif3 file props PixelWidth=- PixelHeight=- Depth=- ColorModel=- HasAlpha=- DPIWidth=- DPIHeight=- ProfileName=- IsIndexed=- FileSize=201 {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=- {Exif}.PixelYDimension=- {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=3
+F72 fx_gif3 p0 props PixelWidth=8 PixelHeight=6 Depth=8 ColorModel=RGB HasAlpha=- DPIWidth=- DPIHeight=- ProfileName=sRGB IEC61966-2.1 IsIndexed=- FileSize=- {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=- {Exif}.PixelYDimension=- {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=0.1 {GIF}.UnclampedDelayTime=0.1 {GIF}.LoopCount=-
+F72 fx_gif3 i0 w=8 h=6 bpc=8 bpp=32 alpha=5 order=0 model=1 rawlen=192 rawsha=262b77a8adcb3697b7c680f1e98d84924c8e825408d9922daf0abb48c6a36395
+F72 fx_gif3 p1 props PixelWidth=8 PixelHeight=6 Depth=8 ColorModel=RGB HasAlpha=1 DPIWidth=- DPIHeight=- ProfileName=sRGB IEC61966-2.1 IsIndexed=- FileSize=- {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=- {Exif}.PixelYDimension=- {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=0.2 {GIF}.UnclampedDelayTime=0.2 {GIF}.LoopCount=-
+F72 fx_gif3 i1 w=8 h=6 bpc=8 bpp=32 alpha=3 order=0 model=1 rawlen=192 rawsha=09826fbda581f948dcdb9ca0061110bc3a445f8472424946923d14da8f6f4df9
+F72 fx_gif3 p2 props PixelWidth=8 PixelHeight=6 Depth=8 ColorModel=RGB HasAlpha=1 DPIWidth=- DPIHeight=- ProfileName=sRGB IEC61966-2.1 IsIndexed=- FileSize=- {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=- {Exif}.PixelYDimension=- {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=0.3 {GIF}.UnclampedDelayTime=0.3 {GIF}.LoopCount=-
+F72 fx_gif3 i2 w=8 h=6 bpc=8 bpp=32 alpha=3 order=0 model=1 rawlen=192 rawsha=1c95f2459e6cb62d9ee7bcfd5518fd4bc4ad38dd045ce658ca323922cd893a57
+F72 MARK png16
+F72 fx_png16 src count=1 type=declared status=0 primary=0
+F72 fx_png16 type public.png
+F72 fx_png16 file props PixelWidth=- PixelHeight=- Depth=- ColorModel=- HasAlpha=- DPIWidth=- DPIHeight=- ProfileName=- IsIndexed=- FileSize=96 {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=- {Exif}.PixelYDimension=- {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=-
+F72 fx_png16 p0 props PixelWidth=8 PixelHeight=6 Depth=16 ColorModel=Gray HasAlpha=- DPIWidth=- DPIHeight=- ProfileName=- IsIndexed=- FileSize=- {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=- {Exif}.PixelYDimension=- {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=0 {PNG}.sRGBIntent=- {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=-
+F72 fx_png16 i0 w=8 h=6 bpc=16 bpp=16 alpha=0 order=4096 model=0 rawlen=96 rawsha=a8139334f786864ccbabccbf06ed63ab483a3325186ac2bccc1eab2ea6ed8ba8
+F72 MARK png_alpha
+F72 fx_png_alpha src count=1 type=declared status=0 primary=0
+F72 fx_png_alpha type public.png
+F72 fx_png_alpha file props PixelWidth=- PixelHeight=- Depth=- ColorModel=- HasAlpha=- DPIWidth=- DPIHeight=- ProfileName=- IsIndexed=- FileSize=92 {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=- {Exif}.PixelYDimension=- {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=-
+F72 fx_png_alpha p0 props PixelWidth=8 PixelHeight=6 Depth=8 ColorModel=RGB HasAlpha=1 DPIWidth=- DPIHeight=- ProfileName=- IsIndexed=- FileSize=- {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=- {Exif}.PixelYDimension=- {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=0 {PNG}.sRGBIntent=- {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=-
+F72 fx_png_alpha i0 w=8 h=6 bpc=8 bpp=32 alpha=3 order=0 model=1 rawlen=192 rawsha=18791033c2f4e7a19b3dcb8ee4b3daea762509fc5e70b7c832745a0386941f5f
+F72 MARK gif_loop0
+F72 fx_gif_loop0 src count=2 type=declared status=0 primary=0
+F72 fx_gif_loop0 type com.compuserve.gif
+F72 fx_gif_loop0 file props PixelWidth=- PixelHeight=- Depth=- ColorModel=- HasAlpha=- DPIWidth=- DPIHeight=- ProfileName=- IsIndexed=- FileSize=145 {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=- {Exif}.PixelYDimension=- {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=0
+F72 fx_gif_loop0 p0 props PixelWidth=8 PixelHeight=6 Depth=8 ColorModel=RGB HasAlpha=- DPIWidth=- DPIHeight=- ProfileName=sRGB IEC61966-2.1 IsIndexed=- FileSize=- {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=- {Exif}.PixelYDimension=- {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=0.05 {GIF}.UnclampedDelayTime=0.05 {GIF}.LoopCount=-
+F72 fx_gif_loop0 i0 w=8 h=6 bpc=8 bpp=32 alpha=5 order=0 model=1 rawlen=192 rawsha=262b77a8adcb3697b7c680f1e98d84924c8e825408d9922daf0abb48c6a36395
+F72 fx_gif_loop0 p1 props PixelWidth=8 PixelHeight=6 Depth=8 ColorModel=RGB HasAlpha=1 DPIWidth=- DPIHeight=- ProfileName=sRGB IEC61966-2.1 IsIndexed=- FileSize=- {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=- {Exif}.PixelYDimension=- {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=0.06 {GIF}.UnclampedDelayTime=0.06 {GIF}.LoopCount=-
+F72 fx_gif_loop0 i1 w=8 h=6 bpc=8 bpp=32 alpha=3 order=0 model=1 rawlen=192 rawsha=09826fbda581f948dcdb9ca0061110bc3a445f8472424946923d14da8f6f4df9
+F72 MARK inc_png
+F72 inc_png st0 status=-4 count=0 type=-
+F72 inc_png st1 status=-4 count=0 type=-
+F72 inc_png st2 status=-1 count=1 type=public.png
+F72 inc_png st3 status=0 count=1 type=public.png
+F72 inc_png img0 w=8 h=6 bpc=8 bpp=32 alpha=5 order=0 model=1 rawlen=192 rawsha=ae3a35eb110b917ce49fb45e3155df799907e1798747f281a8a242c33753ff02
+F72 MARK inc_jpeg
+F72 inc_jpeg st0 status=-4 count=0 type=-
+F72 inc_jpeg st1 status=-1 count=0 type=public.mpo-image
+F72 inc_jpeg st2 status=-1 count=0 type=public.mpo-image
+F72 inc_jpeg st3 status=0 count=0 type=public.mpo-image
+F72 inc_jpeg img0 nil
+F72 MARK inc_png_1shot
+F72 inc_png_1shot st status=0 count=1 type=public.png
+F72 inc_png_1shot img0 w=8 h=6 bpc=8 bpp=32 alpha=5 order=0 model=1 rawlen=192 rawsha=ae3a35eb110b917ce49fb45e3155df799907e1798747f281a8a242c33753ff02
+F72 MARK inc_jpeg_1shot
+F72 inc_jpeg_1shot st status=0 count=1 type=public.jpeg
+F72 inc_jpeg_1shot img0 w=16 h=10 bpc=8 bpp=32 alpha=5 order=0 model=1 rawlen=640 rawsha=ba1a074503ef06b1cc993128c91b7bcf8b0d050aab3ef9b3785dc1a22cd22406
+F72 MARK thumb_png_dpi_4
+F72 thumb_png_dpi_m4_t0 t w=4 h=3 bpc=8 bpp=32 alpha=6 order=0 model=1 rawlen=48 rawsha=c945b976fa90dbb3c6374669d071771161dd98277128342a93fb55053d78c9e5
+F72 thumb_png_dpi_m4_t0 t mean r=112 g=100 b=120 a=255
+F72 MARK thumb_png_alpha_4
+F72 thumb_png_alpha_m4_t0 t w=4 h=3 bpc=8 bpp=32 alpha=2 order=0 model=1 rawlen=48 rawsha=d7b9c66739011f73ca79662663302144b8ec1fa7831477d80a476dd8fe07bb3c
+F72 thumb_png_alpha_m4_t0 t mean r=54 g=47 b=46 a=118
+F72 MARK thumb_png_dpi_100
+F72 thumb_png_dpi_m100_t0 t w=8 h=6 bpc=8 bpp=32 alpha=6 order=0 model=1 rawlen=192 rawsha=6cbcf1cb0addbaea2c7fe10aeb6a4c74608a4ebf652b19208f2ec741e67c3bfd
+F72 thumb_png_dpi_m100_t0 t mean r=112 g=100 b=120 a=255
+F72 MARK thumb_jpeg6_8
+F72 thumb_jpeg6_m8_t0 t w=8 h=5 bpc=8 bpp=32 alpha=6 order=0 model=1 rawlen=160 rawsha=fe510cf7b5cacba977f7abf1273daa0651e215b68c80f8d9947fa9f07c790b62
+F72 thumb_jpeg6_m8_t0 t mean r=119 g=113 b=65 a=255
+F72 MARK thumb_jpeg6_8_t
+F72 thumb_jpeg6_m8_t1 t w=5 h=8 bpc=8 bpp=32 alpha=6 order=0 model=1 rawlen=256 rawsha=baecccd99eaa471adc60a0baebd9bcef3648a3643544f1464b366def53e79990
+F72 thumb_jpeg6_m8_t1 t mean r=119 g=113 b=65 a=255
+F72 MARK thumb_jpeg2_8_t
+F72 thumb_jpeg2_m8_t1 t w=8 h=5 bpc=8 bpp=32 alpha=6 order=0 model=1 rawlen=160 rawsha=902a3a68ef6dd9a6c48955a358a06dcc820daf126d4987940760be5b37f5bbdd
+F72 thumb_jpeg2_m8_t1 t mean r=119 g=113 b=65 a=255
+F72 MARK thumb_jpeg3_8_t
+F72 thumb_jpeg3_m8_t1 t w=8 h=5 bpc=8 bpp=32 alpha=6 order=0 model=1 rawlen=160 rawsha=8274758edac4523bbbc881923ac4975f73c7a0ee60d251b5b2cdd9bfc3490f60
+F72 thumb_jpeg3_m8_t1 t mean r=119 g=113 b=65 a=255
+F72 MARK thumb_jpeg4_8_t
+F72 thumb_jpeg4_m8_t1 t w=8 h=5 bpc=8 bpp=32 alpha=6 order=0 model=1 rawlen=160 rawsha=b2cf5117e895db136eac12e97a5db75d7bc96d9d29b40b7a3bf52ec06ef82151
+F72 thumb_jpeg4_m8_t1 t mean r=119 g=113 b=65 a=255
+F72 MARK thumb_jpeg5_8_t
+F72 thumb_jpeg5_m8_t1 t w=5 h=8 bpc=8 bpp=32 alpha=6 order=0 model=1 rawlen=256 rawsha=1bc77263c0cbfc27658c63822a2046afba481b4da63c80298dae40acca7c59c0
+F72 thumb_jpeg5_m8_t1 t mean r=119 g=113 b=65 a=255
+F72 MARK thumb_jpeg7_8_t
+F72 thumb_jpeg7_m8_t1 t w=5 h=8 bpc=8 bpp=32 alpha=6 order=0 model=1 rawlen=256 rawsha=5cffe832f2965801b8a8424ebbd3d379dba25fc656c1be0660069ea6f6c2b643
+F72 thumb_jpeg7_m8_t1 t mean r=119 g=113 b=65 a=255
+F72 MARK thumb_jpeg8_8_t
+F72 thumb_jpeg8_m8_t1 t w=5 h=8 bpc=8 bpp=32 alpha=6 order=0 model=1 rawlen=256 rawsha=e0e6499a87a9e095c67e110cf1d55297f1a114a560ea64b0604c0ccae1c86848
+F72 thumb_jpeg8_m8_t1 t mean r=119 g=113 b=65 a=255
+F72 MARK providers
+F72 prov_empty src nil
+F72 prov_trunc src count=1 type=public.png status=0
+F72 trunc img0 nil
+F72 prov_junk src count=0 type=- status=-4
+F72 junk img0 nil
+F72 prov_huge src count=1 type=public.png status=0
+F72 huge img0 nil
+F72 MARK dest_err
+F72 dest_err unk create=null
+F72 dest_err empty fin1=0 fin2=0 len=0
+F72 dest_err fin2 first=1 len1=166 second=0 len2=0
+F72 dest_err badurl create=null
+F72 MARK dest_png
+F72 dest_png_setdpi step add
+F72 dest_png_setdpi step fin
+F72 dest_png_setdpi dst fin=1 len=bytes
+F72 dest_png_setdpi png depth=8 ctype=6 phys=0 chunks=IHDR,sRGB,eXIf,IDAT,IEND
+F72 dest_png_setdpi step src
+F72 dest_png_setdpi step props
+F72 dest_png_setdpi rt props PixelWidth=24 PixelHeight=18 Depth=8 ColorModel=RGB HasAlpha=1 DPIWidth=- DPIHeight=- ProfileName=sRGB IEC61966-2.1 IsIndexed=- FileSize=- {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=24 {Exif}.PixelYDimension=18 {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=0.45455 {PNG}.InterlaceType=0 {PNG}.sRGBIntent=0 {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=-
+F72 dest_png_setdpi step img
+F72 dest_png_setdpi step canon
+F72 dest_png_setdpi sim 1.000 ok=1
+F72 dest_png_adddpi step add
+F72 dest_png_adddpi step fin
+F72 dest_png_adddpi dst fin=1 len=bytes
+F72 dest_png_adddpi png depth=8 ctype=6 phys=1 chunks=IHDR,sRGB,eXIf,pHYs,IDAT,IEND
+F72 dest_png_adddpi step src
+F72 dest_png_adddpi step props
+F72 dest_png_adddpi rt props PixelWidth=24 PixelHeight=18 Depth=8 ColorModel=RGB HasAlpha=1 DPIWidth=144 DPIHeight=144 ProfileName=sRGB IEC61966-2.1 IsIndexed=- FileSize=- {TIFF}.Orientation=- {TIFF}.XResolution=144 {TIFF}.YResolution=144 {TIFF}.ResolutionUnit=2 {Exif}.ColorSpace=- {Exif}.PixelXDimension=24 {Exif}.PixelYDimension=18 {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=5669 {PNG}.YPixelsPerMeter=5669 {PNG}.Gamma=0.45455 {PNG}.InterlaceType=0 {PNG}.sRGBIntent=0 {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=-
+F72 dest_png_adddpi step img
+F72 dest_png_adddpi step canon
+F72 dest_png_adddpi sim 1.000 ok=1
+F72 dest_png_orient step add
+F72 dest_png_orient step fin
+F72 dest_png_orient dst fin=1 len=bytes
+F72 dest_png_orient png depth=8 ctype=6 phys=0 chunks=IHDR,sRGB,eXIf,IDAT,IEND
+F72 dest_png_orient step src
+F72 dest_png_orient step props
+F72 dest_png_orient rt props PixelWidth=24 PixelHeight=18 Depth=8 ColorModel=RGB HasAlpha=1 DPIWidth=- DPIHeight=- ProfileName=sRGB IEC61966-2.1 IsIndexed=- FileSize=- {TIFF}.Orientation=6 {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=24 {Exif}.PixelYDimension=18 {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=0.45455 {PNG}.InterlaceType=0 {PNG}.sRGBIntent=0 {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=-
+F72 dest_png_orient step img
+F72 dest_png_orient step canon
+F72 dest_png_orient sim 1.000 ok=1
+F72 dest_png_setorient step add
+F72 dest_png_setorient step fin
+F72 dest_png_setorient dst fin=1 len=bytes
+F72 dest_png_setorient png depth=8 ctype=6 phys=0 chunks=IHDR,sRGB,eXIf,IDAT,IEND
+F72 dest_png_setorient step src
+F72 dest_png_setorient step props
+F72 dest_png_setorient rt props PixelWidth=24 PixelHeight=18 Depth=8 ColorModel=RGB HasAlpha=1 DPIWidth=- DPIHeight=- ProfileName=sRGB IEC61966-2.1 IsIndexed=- FileSize=- {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=24 {Exif}.PixelYDimension=18 {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=0.45455 {PNG}.InterlaceType=0 {PNG}.sRGBIntent=0 {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=-
+F72 dest_png_setorient step img
+F72 dest_png_setorient step canon
+F72 dest_png_setorient sim 1.000 ok=1
+F72 MARK dest_gif2
+F72 dest_gif2 fin=1
+F72 dest_gif2 src count=2 type-ok=1 status=0
+F72 gif2 p0 props PixelWidth=8 PixelHeight=6 Depth=8 ColorModel=RGB HasAlpha=1 DPIWidth=- DPIHeight=- ProfileName=sRGB IEC61966-2.1 IsIndexed=- FileSize=- {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=- {Exif}.PixelYDimension=- {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=0.1 {GIF}.UnclampedDelayTime=0 {GIF}.LoopCount=-
+F72 dest_gif2 i0 w=8 h=6 bpc=8 bpp=32 alpha=3 order=0 model=1 rawlen=192 rawsha=8b2e04d953566d4feb850654a5bbb58b4102aa57c6724c8051080f0d4979410a
+F72 gif2 p1 props PixelWidth=8 PixelHeight=6 Depth=8 ColorModel=RGB HasAlpha=1 DPIWidth=- DPIHeight=- ProfileName=sRGB IEC61966-2.1 IsIndexed=- FileSize=- {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=- {Exif}.PixelYDimension=- {JFIF}.JFIFVersion=- {JFIF}.XDensity=- {JFIF}.YDensity=- {JFIF}.DensityUnit=- {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=0.1 {GIF}.UnclampedDelayTime=0 {GIF}.LoopCount=-
+F72 dest_gif2 i1 w=8 h=6 bpc=8 bpp=32 alpha=3 order=0 model=1 rawlen=192 rawsha=2956f0a3836ec36f6c776be862dcf08e2870640912786faa42a2c064ae2f298a
+F72 MARK dest_jpeg_empty
+F72 dest_jpeg_empty create=obj
+F72 dest_jpeg_empty fin=0
+F72 MARK dest_jpeg_plain
+F72 dest_jpeg_plain fin=1 len=bytes
+F72 MARK dest_jpeg_q50
+F72 dest_jpeg_q50 step add
+F72 dest_jpeg_q50 step fin
+F72 dest_jpeg_q50 dst fin=1 len=bytes
+F72 dest_jpeg_q50 jpg len=967 sof[prec=8 w=24 h=18 comps=3 s0=22 s1=11 s2=11] jfif[ver=1.01 unit=0 x=72 y=72] dqt[id0,id1]
+F72 dest_jpeg_q50 step src
+F72 dest_jpeg_q50 step props
+F72 dest_jpeg_q50 rt props PixelWidth=24 PixelHeight=18 Depth=8 ColorModel=RGB HasAlpha=- DPIWidth=- DPIHeight=- ProfileName=sRGB IEC61966-2.1 IsIndexed=- FileSize=- {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=24 {Exif}.PixelYDimension=18 {JFIF}.JFIFVersion=[1,0,1] {JFIF}.XDensity=72 {JFIF}.YDensity=72 {JFIF}.DensityUnit=0 {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=-
+F72 dest_jpeg_q50 step img
+F72 dest_jpeg_q50 step canon
+F72 dest_jpeg_q50 sim 0.949 ok=1
+F72 MARK dest_jpeg_def
+F72 dest_jpeg_def step add
+F72 dest_jpeg_def step fin
+F72 dest_jpeg_def dst fin=1 len=bytes
+F72 dest_jpeg_def jpg len=1052 sof[prec=8 w=24 h=18 comps=3 s0=22 s1=11 s2=11] jfif[ver=1.01 unit=0 x=72 y=72] dqt[id0,id1]
+F72 dest_jpeg_def step src
+F72 dest_jpeg_def step props
+F72 dest_jpeg_def rt props PixelWidth=24 PixelHeight=18 Depth=8 ColorModel=RGB HasAlpha=- DPIWidth=- DPIHeight=- ProfileName=sRGB IEC61966-2.1 IsIndexed=- FileSize=- {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=24 {Exif}.PixelYDimension=18 {JFIF}.JFIFVersion=[1,0,1] {JFIF}.XDensity=72 {JFIF}.YDensity=72 {JFIF}.DensityUnit=0 {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=-
+F72 dest_jpeg_def step img
+F72 dest_jpeg_def step canon
+F72 dest_jpeg_def sim 0.956 ok=1
+F72 MARK dest_jpeg_q25
+F72 dest_jpeg_q25 step add
+F72 dest_jpeg_q25 step fin
+F72 dest_jpeg_q25 dst fin=1 len=bytes
+F72 dest_jpeg_q25 jpg len=869 sof[prec=8 w=24 h=18 comps=3 s0=22 s1=11 s2=11] jfif[ver=1.01 unit=0 x=72 y=72] dqt[id0,id1]
+F72 dest_jpeg_q25 step src
+F72 dest_jpeg_q25 step props
+F72 dest_jpeg_q25 rt props PixelWidth=24 PixelHeight=18 Depth=8 ColorModel=RGB HasAlpha=- DPIWidth=- DPIHeight=- ProfileName=sRGB IEC61966-2.1 IsIndexed=- FileSize=- {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=24 {Exif}.PixelYDimension=18 {JFIF}.JFIFVersion=[1,0,1] {JFIF}.XDensity=72 {JFIF}.YDensity=72 {JFIF}.DensityUnit=0 {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=-
+F72 dest_jpeg_q25 step img
+F72 dest_jpeg_q25 step canon
+F72 dest_jpeg_q25 sim 0.914 ok=1
+F72 MARK dest_jpeg_q100
+F72 dest_jpeg_q100 step add
+F72 dest_jpeg_q100 step fin
+F72 dest_jpeg_q100 dst fin=1 len=bytes
+F72 dest_jpeg_q100 jpg len=1909 sof[prec=8 w=24 h=18 comps=3 s0=11 s1=11 s2=11] jfif[ver=1.01 unit=0 x=72 y=72] dqt[id0,id1]
+F72 dest_jpeg_q100 step src
+F72 dest_jpeg_q100 step props
+F72 dest_jpeg_q100 rt props PixelWidth=24 PixelHeight=18 Depth=8 ColorModel=RGB HasAlpha=- DPIWidth=- DPIHeight=- ProfileName=sRGB IEC61966-2.1 IsIndexed=- FileSize=- {TIFF}.Orientation=- {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=24 {Exif}.PixelYDimension=18 {JFIF}.JFIFVersion=[1,0,1] {JFIF}.XDensity=72 {JFIF}.YDensity=72 {JFIF}.DensityUnit=0 {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=-
+F72 dest_jpeg_q100 step img
+F72 dest_jpeg_q100 step canon
+F72 dest_jpeg_q100 sim 1.000 ok=1
+F72 MARK dest_jpeg_orient
+F72 dest_jpeg_orient step add
+F72 dest_jpeg_orient step fin
+F72 dest_jpeg_orient dst fin=1 len=bytes
+F72 dest_jpeg_orient jpg len=1122 sof[prec=8 w=24 h=18 comps=3 s0=22 s1=11 s2=11] jfif[ver=1.01 unit=0 x=72 y=72] dqt[id0,id1]
+F72 dest_jpeg_orient step src
+F72 dest_jpeg_orient step props
+F72 dest_jpeg_orient rt props PixelWidth=24 PixelHeight=18 Depth=8 ColorModel=RGB HasAlpha=- DPIWidth=- DPIHeight=- ProfileName=sRGB IEC61966-2.1 IsIndexed=- FileSize=- {TIFF}.Orientation=8 {TIFF}.XResolution=- {TIFF}.YResolution=- {TIFF}.ResolutionUnit=- {Exif}.ColorSpace=- {Exif}.PixelXDimension=24 {Exif}.PixelYDimension=18 {JFIF}.JFIFVersion=[1,0,1] {JFIF}.XDensity=72 {JFIF}.YDensity=72 {JFIF}.DensityUnit=0 {PNG}.XPixelsPerMeter=- {PNG}.YPixelsPerMeter=- {PNG}.Gamma=- {PNG}.InterlaceType=- {PNG}.sRGBIntent=- {GIF}.DelayTime=- {GIF}.UnclampedDelayTime=- {GIF}.LoopCount=-
+F72 dest_jpeg_orient step img
+F72 dest_jpeg_orient step canon
+F72 dest_jpeg_orient sim 0.956 ok=1
+F72 MARK jpeg_sampling
+F72 jpeg_sampling q=25 ok=1 s=221111
+F72 jpeg_sampling q=50 ok=1 s=221111
+F72 jpeg_sampling q=75 ok=1 s=221111
+F72 jpeg_sampling q=80 ok=1 s=221111
+F72 jpeg_sampling q=85 ok=1 s=221111
+F72 jpeg_sampling q=90 ok=1 s=221111
+F72 jpeg_sampling q=95 ok=1 s=221111
+F72 jpeg_sampling q=100 ok=1 s=111111
+F72 MARK typeids
+F72 typeids src png=1 jpeg=1 gif=1
+F72 typeids dst png=1 jpeg=1 gif=1
+F72 MARK url_consumer
+F72 src_url_missing src=null
+F72 dest_url create=obj
+F72 dest_url fin=1
+F72 dest_url src=obj
+F72 dest_url count=1 type-ok=1
+F72 dest_url i0 w=9 h=5 bpc=8 bpp=32 alpha=3 order=0 model=1 rawlen=180 rawsha=5a344dce63510b5e7f5fc40e262d649247d58eae89115fda19e684905fd96941
+F72 dest_consumer create=obj
+F72 dest_consumer fin=1 len=bytes
+F72 dest_consumer i0 w=7 h=3 bpc=8 bpp=32 alpha=3 order=0 model=1 rawlen=84 rawsha=13ac6c8fc9cbecb35879d99fdf0a55474517c0a5ad47bd2e605b1ed03655c538
