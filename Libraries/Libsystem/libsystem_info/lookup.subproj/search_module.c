@@ -948,6 +948,9 @@ si_module_static_search(void)
 		 * 2) DirectoryService/OpenDirectory (where available)
 		 * 3) flat file
 		 * 4) mDNSResponder
+		 * Eden: edenresolv (UDP DNS bridge) sits between file and mdns;
+		 * guest mDNSResponder answers too slowly to sit ahead of file
+		 * (35s/query timeout observed, C84).
 		 */
 
 		const char * const modules[] =
@@ -960,9 +963,9 @@ si_module_static_search(void)
 #ifdef DS_AVAILABLE
 			"ds",
 #endif
-			"mdns",
-			"edenresolv",
 			"file",
+			"edenresolv",
+			"mdns",
 		};
 
 		int count = sizeof(modules) / sizeof(char *);

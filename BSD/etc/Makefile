@@ -72,7 +72,7 @@ distribution:
 		${DESTDIR}/etc/os-release
 	${INSTALL_SYMLINK} -T "package=runtime" ../var/db/machine-id \
 		${DESTDIR}/etc/machine-id
-.for f in adduser.conf launchd_user.env motd.template pci.ids shells zprofile zshrc profile services
+.for f in adduser.conf launchd_user.env motd.template pci.ids shells zprofile zshrc profile services hosts protocols resolv.conf
 	${INSTALL} -m 0444 -o root -g wheel ${.CURDIR}/$f ${DESTDIR}/etc/
 .endfor
 	sed -i_ -e "s/__VERSION__/${RAVYNOS_VERSION}/" \

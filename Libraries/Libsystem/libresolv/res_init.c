@@ -934,6 +934,7 @@ res_vinit_from_file(res_state statp, int preinit, char *resconf_file)
 		}
 
 		if (nserv > 1) statp->nscount = nserv;
+		if (nserv > 0) statp->options &= ~RES_USEVC; /* real servers parsed: drop loopback-TCP default */
 #ifdef RESOLVSORT
 		statp->nsort = nsort;
 #endif
@@ -1178,7 +1179,12 @@ __res_vinit(res_state statp, int preinit)
 	send_timeout = 0;
 
 	sc_dns = dns_configuration_copy_host();
-	if (sc_dns == NULL) return res_vinit_from_file(statp, preinit, _PATH_RESCONF);
+	if ((sc_dns == NULL) || (sc_dns->n_resolver == 0) ||
+	    (sc_dns->resolver == NULL) || (sc_dns->resolver[0] == NULL))
+	{
+		if (sc_dns != NULL) dns_configuration_free(sc_dns);
+		return res_vinit_from_file(statp, preinit, _PATH_RESCONF);
+	}
 
 	sc_res = sc_dns->resolver[0];
 	port = sc_res->port;
