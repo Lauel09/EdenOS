@@ -82,6 +82,167 @@ extern void IOSurfaceIncrementUseCountForCategory(IOSurfaceRef, uint32_t);
 extern void IOSurfaceDecrementUseCountForCategory(IOSurfaceRef, uint32_t);
 extern Boolean IOSurfaceIsInUseForCategory(IOSurfaceRef, uint32_t);
 extern Boolean IOSurfaceIsInUseForAnyOtherCategory(IOSurfaceRef, uint32_t);
+/* F43 group y: keys and plane getters (host: SDK lacks decls) */
+extern const CFStringRef kIOSurfaceAddressFormat;
+extern const CFStringRef kIOSurfaceAllocateFromSuperbuffer;
+extern const CFStringRef kIOSurfaceAlphaChannelIsOpaque;
+extern const CFStringRef kIOSurfaceAlphaChannelMode;
+extern const CFStringRef kIOSurfaceAlphaChannelMode_PremultipliedAlpha;
+extern const CFStringRef kIOSurfaceAlphaChannelMode_StraightAlpha;
+extern const CFStringRef kIOSurfaceBufferTileFormat;
+extern const CFStringRef kIOSurfaceBufferTileMode;
+extern const CFStringRef kIOSurfaceChromaLocationBottomField;
+extern const CFStringRef kIOSurfaceChromaLocationTopField;
+extern const CFStringRef kIOSurfaceChromaLocation_Bottom;
+extern const CFStringRef kIOSurfaceChromaLocation_BottomLeft;
+extern const CFStringRef kIOSurfaceChromaLocation_Center;
+extern const CFStringRef kIOSurfaceChromaLocation_DV420;
+extern const CFStringRef kIOSurfaceChromaLocation_Left;
+extern const CFStringRef kIOSurfaceChromaLocation_Top;
+extern const CFStringRef kIOSurfaceChromaLocation_TopLeft;
+extern const CFStringRef kIOSurfaceChromaSubsampling;
+extern const CFStringRef kIOSurfaceChromaSubsampling_411;
+extern const CFStringRef kIOSurfaceChromaSubsampling_420;
+extern const CFStringRef kIOSurfaceChromaSubsampling_422;
+extern const CFStringRef kIOSurfaceClassName;
+extern const CFStringRef kIOSurfaceCleanAperture;
+extern const CFStringRef kIOSurfaceCleanApertureHeight;
+extern const CFStringRef kIOSurfaceCleanApertureHorizontalOffset;
+extern const CFStringRef kIOSurfaceCleanApertureVerticalOffset;
+extern const CFStringRef kIOSurfaceCleanApertureWidth;
+extern const CFStringRef kIOSurfaceClientAddress;
+extern const CFStringRef kIOSurfaceClientAddressOffset;
+extern const CFStringRef kIOSurfaceClientAddressRanges;
+extern const CFStringRef kIOSurfaceClientDirection;
+extern const CFStringRef kIOSurfaceColorPrimaries;
+extern const CFStringRef kIOSurfaceColorPrimaries_DCI_P3;
+extern const CFStringRef kIOSurfaceColorPrimaries_EBU_3213;
+extern const CFStringRef kIOSurfaceColorPrimaries_ITU_R_2020;
+extern const CFStringRef kIOSurfaceColorPrimaries_ITU_R_709_2;
+extern const CFStringRef kIOSurfaceColorPrimaries_JEDEC_P22;
+extern const CFStringRef kIOSurfaceColorPrimaries_P3_D65;
+extern const CFStringRef kIOSurfaceColorPrimaries_SMPTE_C;
+extern const CFStringRef kIOSurfaceColorSpaceID;
+extern const CFStringRef kIOSurfaceContentLightLevelInfo;
+extern const CFStringRef kIOSurfaceCreationProperties;
+extern const CFStringRef kIOSurfaceDecoderTimes;
+extern const CFStringRef kIOSurfaceDefaultAttachments;
+extern const CFStringRef kIOSurfaceDefaultBulkAttachments;
+extern const CFStringRef kIOSurfaceDisplayDitherCbThresholds;
+extern const CFStringRef kIOSurfaceDisplayDitherCrThresholds;
+extern const CFStringRef kIOSurfaceDisplayDitherThresholds;
+extern const CFStringRef kIOSurfaceDisplayDitherYThresholds;
+extern const CFStringRef kIOSurfaceDisplayMaskRectangle;
+extern const CFStringRef kIOSurfaceDisplayMaskRectangle_RectangleHeight;
+extern const CFStringRef kIOSurfaceDisplayMaskRectangle_RectangleLeft;
+extern const CFStringRef kIOSurfaceDisplayMaskRectangle_RectangleTop;
+extern const CFStringRef kIOSurfaceDisplayMaskRectangle_RectangleWidth;
+extern const CFStringRef kIOSurfaceDisplayMaskRectangle_ReferenceRasterHeight;
+extern const CFStringRef kIOSurfaceDisplayMaskRectangle_ReferenceRasterWidth;
+extern const CFStringRef kIOSurfaceDisplayTimes;
+extern const CFStringRef kIOSurfaceDolbyVisionRPUData;
+extern const CFStringRef kIOSurfaceEDRFactor;
+extern const CFStringRef kIOSurfaceEnableStatistics;
+extern const CFStringRef kIOSurfaceEncoderTimes;
+extern const CFStringRef kIOSurfaceFieldCount;
+extern const CFStringRef kIOSurfaceFieldDetail;
+extern const CFStringRef kIOSurfaceFieldDetail_SpatialFirstLineEarly;
+extern const CFStringRef kIOSurfaceFieldDetail_SpatialFirstLineLate;
+extern const CFStringRef kIOSurfaceFieldDetail_TemporalBottomFirst;
+extern const CFStringRef kIOSurfaceFieldDetail_TemporalTopFirst;
+extern const CFStringRef kIOSurfaceGPUGlobalRO;
+extern const CFStringRef kIOSurfaceGPUTimes;
+extern const CFStringRef kIOSurfaceGammaLevel;
+extern const CFStringRef kIOSurfaceHDRImageStatisticsInfoFiltered;
+extern const CFStringRef kIOSurfaceHDRImageStatisticsInfoRaw;
+extern const CFStringRef kIOSurfaceHDRImageStatisticsInfoTransferFunction;
+extern const CFStringRef kIOSurfaceHDRImageStatisticsInfo_Average;
+extern const CFStringRef kIOSurfaceHDRImageStatisticsInfo_Maximum;
+extern const CFStringRef kIOSurfaceHDRImageStatisticsInfo_Minimum;
+extern const CFStringRef kIOSurfaceHorizontalDisparityAdjustment;
+extern const CFStringRef kIOSurfaceHostOnly;
+extern const CFStringRef kIOSurfaceIsDisplayable;
+extern const CFStringRef kIOSurfaceIsPrivate;
+extern const CFStringRef kIOSurfaceMapCacheAttribute;
+extern const CFStringRef kIOSurfaceMasteringDisplayColorVolume;
+extern const CFStringRef kIOSurfaceMemoryPoolCacheModeSwitchEnabled;
+extern const CFStringRef kIOSurfaceMemoryPoolEntitlement;
+extern const CFStringRef kIOSurfaceMemoryPoolSize;
+extern const CFStringRef kIOSurfaceMemoryPoolZeroFillEnabled;
+extern const CFStringRef kIOSurfaceMemoryRegion;
+extern const CFStringRef kIOSurfaceMetalSharedTexture;
+extern const CFStringRef kIOSurfaceNonPurgeable;
+extern const CFStringRef kIOSurfacePixelAspectRatio;
+extern const CFStringRef kIOSurfacePixelAspectRatioHorizontalSpacing;
+extern const CFStringRef kIOSurfacePixelAspectRatioVerticalSpacing;
+extern const CFStringRef kIOSurfacePixelCastingAllowed;
+extern const CFStringRef kIOSurfacePlaneBytesPerCompressedTileHeader;
+extern const CFStringRef kIOSurfacePlaneBytesPerRowOfCompressedTileHeaderGroups;
+extern const CFStringRef kIOSurfacePlaneBytesPerRowOfTileData;
+extern const CFStringRef kIOSurfacePlaneBytesPerTileData;
+extern const CFStringRef kIOSurfacePlaneCompressedTileDataRegionOffset;
+extern const CFStringRef kIOSurfacePlaneCompressedTileHeaderRegionOffset;
+extern const CFStringRef kIOSurfacePlaneCompressedTileHeight;
+extern const CFStringRef kIOSurfacePlaneCompressedTileWidth;
+extern const CFStringRef kIOSurfacePlaneCompressionFootprint;
+extern const CFStringRef kIOSurfacePlaneCompressionType;
+extern const CFStringRef kIOSurfacePlaneDataRegionBytesPerSlice;
+extern const CFStringRef kIOSurfacePlaneExtendedPixelsOnBottom;
+extern const CFStringRef kIOSurfacePlaneExtendedPixelsOnLeft;
+extern const CFStringRef kIOSurfacePlaneExtendedPixelsOnRight;
+extern const CFStringRef kIOSurfacePlaneExtendedPixelsOnTop;
+extern const CFStringRef kIOSurfacePlaneHTPCPredictionSelector;
+extern const CFStringRef kIOSurfacePlaneHTPCVerticalHeaderGroupingMode;
+extern const CFStringRef kIOSurfacePlaneHeaderRegionBytesPerSlice;
+extern const CFStringRef kIOSurfacePlaneHeightInCompressedTiles;
+extern const CFStringRef kIOSurfacePlaneHorizontalPixelOffsetWithinCompressedTileArray;
+extern const CFStringRef kIOSurfacePlaneVerticalPixelOffsetWithinCompressedTileArray;
+extern const CFStringRef kIOSurfacePlaneWidthInCompressedTiles;
+extern const CFStringRef kIOSurfacePreallocPages;
+extern const CFStringRef kIOSurfacePrefetchPages;
+extern const CFStringRef kIOSurfacePrefixForUnrecognizedColorPrimariesCodePoint;
+extern const CFStringRef kIOSurfacePrefixForUnrecognizedTransferFunctionCodePoint;
+extern const CFStringRef kIOSurfacePrefixForUnrecognizedYCbCrMatrixCodePoint;
+extern const CFStringRef kIOSurfaceProhibitUseCount;
+extern const CFStringRef kIOSurfaceProtectionOptions;
+extern const CFStringRef kIOSurfacePurgeWhenNotInUse;
+extern const CFStringRef kIOSurfaceResetDefaultAttachmentsWhenNotInUse;
+extern const CFStringRef kIOSurfaceScalerTimes;
+extern const CFStringRef kIOSurfaceSceneIllumination;
+extern const CFStringRef kIOSurfaceSliceCount;
+extern const CFStringRef kIOSurfaceSuperbuffer;
+extern const CFStringRef kIOSurfaceSysMemOnly;
+extern const CFStringRef kIOSurfaceTimingInfo;
+extern const CFStringRef kIOSurfaceTouchEventTimes;
+extern const CFStringRef kIOSurfaceTransferFunction;
+extern const CFStringRef kIOSurfaceTransferFunction_ARIB_STD_B67_HLG;
+extern const CFStringRef kIOSurfaceTransferFunction_ITU_R_2020;
+extern const CFStringRef kIOSurfaceTransferFunction_ITU_R_2100_HLG;
+extern const CFStringRef kIOSurfaceTransferFunction_ITU_R_709_2;
+extern const CFStringRef kIOSurfaceTransferFunction_Linear;
+extern const CFStringRef kIOSurfaceTransferFunction_SMPTE_240M_1995;
+extern const CFStringRef kIOSurfaceTransferFunction_SMPTE_ST_2084_PQ;
+extern const CFStringRef kIOSurfaceTransferFunction_SMPTE_ST_428_1;
+extern const CFStringRef kIOSurfaceTransferFunction_UseGamma;
+extern const CFStringRef kIOSurfaceTransferFunction_aYCC;
+extern const CFStringRef kIOSurfaceTransferFunction_sRGB;
+extern const CFStringRef kIOSurfaceType;
+extern const CFStringRef kIOSurfaceUseReserve;
+extern const CFStringRef kIOSurfaceVersatileSenselArrayPattern;
+extern const CFStringRef kIOSurfaceYCbCrMatrix;
+extern const CFStringRef kIOSurfaceYCbCrMatrix_IPT_String;
+extern const CFStringRef kIOSurfaceYCbCrMatrix_ITU_R_2020_String;
+extern const CFStringRef kIOSurfaceYCbCrMatrix_ITU_R_2100_ICtCp_String;
+extern const CFStringRef kIOSurfaceYCbCrMatrix_ITU_R_601_4_String;
+extern const CFStringRef kIOSurfaceYCbCrMatrix_ITU_R_709_2_String;
+extern const CFStringRef kIOSurfaceYCbCrMatrix_Identity_String;
+extern const CFStringRef kIOSurfaceYCbCrMatrix_SMPTE_240M_1995_String;
+extern const char *kIOSurfaceRemoteServiceName;
+extern size_t IOSurfaceGetOffsetOfPlane(IOSurfaceRef, size_t);
+extern size_t IOSurfaceGetSizeOfPlane(IOSurfaceRef, size_t);
+extern size_t IOSurfaceGetHTPCPredictionSelectorOfPlane(IOSurfaceRef, size_t);
+extern size_t IOSurfaceGetHTPCVerticalHeaderGroupingModeOfPlane(IOSurfaceRef, size_t);
+extern CFTypeRef IOSurfaceCopyGPUPolicies(IOSurfaceRef);
 
 static void pr(const char *g, const char *k, long long v)
 {
@@ -1062,6 +1223,227 @@ static void group_prop(void)
     pr(g, "align-null-string", IOSurfaceAlignProperty(CFSTR("F38NoSuchProperty"), 100) == 100);
 }
 
+static void group_y(void)
+{
+    const char *g = "y";
+    struct { const char *n; CFStringRef v; } keys[] = {
+        {"AddressFormat", kIOSurfaceAddressFormat},
+        {"AllocateFromSuperbuffer", kIOSurfaceAllocateFromSuperbuffer},
+        {"AlphaChannelIsOpaque", kIOSurfaceAlphaChannelIsOpaque},
+        {"AlphaChannelMode", kIOSurfaceAlphaChannelMode},
+        {"AlphaChannelMode_PremultipliedAlpha", kIOSurfaceAlphaChannelMode_PremultipliedAlpha},
+        {"AlphaChannelMode_StraightAlpha", kIOSurfaceAlphaChannelMode_StraightAlpha},
+        {"BufferTileFormat", kIOSurfaceBufferTileFormat},
+        {"BufferTileMode", kIOSurfaceBufferTileMode},
+        {"ChromaLocationBottomField", kIOSurfaceChromaLocationBottomField},
+        {"ChromaLocationTopField", kIOSurfaceChromaLocationTopField},
+        {"ChromaLocation_Bottom", kIOSurfaceChromaLocation_Bottom},
+        {"ChromaLocation_BottomLeft", kIOSurfaceChromaLocation_BottomLeft},
+        {"ChromaLocation_Center", kIOSurfaceChromaLocation_Center},
+        {"ChromaLocation_DV420", kIOSurfaceChromaLocation_DV420},
+        {"ChromaLocation_Left", kIOSurfaceChromaLocation_Left},
+        {"ChromaLocation_Top", kIOSurfaceChromaLocation_Top},
+        {"ChromaLocation_TopLeft", kIOSurfaceChromaLocation_TopLeft},
+        {"ChromaSubsampling", kIOSurfaceChromaSubsampling},
+        {"ChromaSubsampling_411", kIOSurfaceChromaSubsampling_411},
+        {"ChromaSubsampling_420", kIOSurfaceChromaSubsampling_420},
+        {"ChromaSubsampling_422", kIOSurfaceChromaSubsampling_422},
+        {"ClassName", kIOSurfaceClassName},
+        {"CleanAperture", kIOSurfaceCleanAperture},
+        {"CleanApertureHeight", kIOSurfaceCleanApertureHeight},
+        {"CleanApertureHorizontalOffset", kIOSurfaceCleanApertureHorizontalOffset},
+        {"CleanApertureVerticalOffset", kIOSurfaceCleanApertureVerticalOffset},
+        {"CleanApertureWidth", kIOSurfaceCleanApertureWidth},
+        {"ClientAddress", kIOSurfaceClientAddress},
+        {"ClientAddressOffset", kIOSurfaceClientAddressOffset},
+        {"ClientAddressRanges", kIOSurfaceClientAddressRanges},
+        {"ClientDirection", kIOSurfaceClientDirection},
+        {"ColorPrimaries", kIOSurfaceColorPrimaries},
+        {"ColorPrimaries_DCI_P3", kIOSurfaceColorPrimaries_DCI_P3},
+        {"ColorPrimaries_EBU_3213", kIOSurfaceColorPrimaries_EBU_3213},
+        {"ColorPrimaries_ITU_R_2020", kIOSurfaceColorPrimaries_ITU_R_2020},
+        {"ColorPrimaries_ITU_R_709_2", kIOSurfaceColorPrimaries_ITU_R_709_2},
+        {"ColorPrimaries_JEDEC_P22", kIOSurfaceColorPrimaries_JEDEC_P22},
+        {"ColorPrimaries_P3_D65", kIOSurfaceColorPrimaries_P3_D65},
+        {"ColorPrimaries_SMPTE_C", kIOSurfaceColorPrimaries_SMPTE_C},
+        {"ColorSpaceID", kIOSurfaceColorSpaceID},
+        {"ContentLightLevelInfo", kIOSurfaceContentLightLevelInfo},
+        {"CreationProperties", kIOSurfaceCreationProperties},
+        {"DecoderTimes", kIOSurfaceDecoderTimes},
+        {"DefaultAttachments", kIOSurfaceDefaultAttachments},
+        {"DefaultBulkAttachments", kIOSurfaceDefaultBulkAttachments},
+        {"DisplayDitherCbThresholds", kIOSurfaceDisplayDitherCbThresholds},
+        {"DisplayDitherCrThresholds", kIOSurfaceDisplayDitherCrThresholds},
+        {"DisplayDitherThresholds", kIOSurfaceDisplayDitherThresholds},
+        {"DisplayDitherYThresholds", kIOSurfaceDisplayDitherYThresholds},
+        {"DisplayMaskRectangle", kIOSurfaceDisplayMaskRectangle},
+        {"DisplayMaskRectangle_RectangleHeight", kIOSurfaceDisplayMaskRectangle_RectangleHeight},
+        {"DisplayMaskRectangle_RectangleLeft", kIOSurfaceDisplayMaskRectangle_RectangleLeft},
+        {"DisplayMaskRectangle_RectangleTop", kIOSurfaceDisplayMaskRectangle_RectangleTop},
+        {"DisplayMaskRectangle_RectangleWidth", kIOSurfaceDisplayMaskRectangle_RectangleWidth},
+        {"DisplayMaskRectangle_ReferenceRasterHeight", kIOSurfaceDisplayMaskRectangle_ReferenceRasterHeight},
+        {"DisplayMaskRectangle_ReferenceRasterWidth", kIOSurfaceDisplayMaskRectangle_ReferenceRasterWidth},
+        {"DisplayTimes", kIOSurfaceDisplayTimes},
+        {"DolbyVisionRPUData", kIOSurfaceDolbyVisionRPUData},
+        {"EDRFactor", kIOSurfaceEDRFactor},
+        {"EnableStatistics", kIOSurfaceEnableStatistics},
+        {"EncoderTimes", kIOSurfaceEncoderTimes},
+        {"FieldCount", kIOSurfaceFieldCount},
+        {"FieldDetail", kIOSurfaceFieldDetail},
+        {"FieldDetail_SpatialFirstLineEarly", kIOSurfaceFieldDetail_SpatialFirstLineEarly},
+        {"FieldDetail_SpatialFirstLineLate", kIOSurfaceFieldDetail_SpatialFirstLineLate},
+        {"FieldDetail_TemporalBottomFirst", kIOSurfaceFieldDetail_TemporalBottomFirst},
+        {"FieldDetail_TemporalTopFirst", kIOSurfaceFieldDetail_TemporalTopFirst},
+        {"GPUGlobalRO", kIOSurfaceGPUGlobalRO},
+        {"GPUTimes", kIOSurfaceGPUTimes},
+        {"GammaLevel", kIOSurfaceGammaLevel},
+        {"HDRImageStatisticsInfoFiltered", kIOSurfaceHDRImageStatisticsInfoFiltered},
+        {"HDRImageStatisticsInfoRaw", kIOSurfaceHDRImageStatisticsInfoRaw},
+        {"HDRImageStatisticsInfoTransferFunction", kIOSurfaceHDRImageStatisticsInfoTransferFunction},
+        {"HDRImageStatisticsInfo_Average", kIOSurfaceHDRImageStatisticsInfo_Average},
+        {"HDRImageStatisticsInfo_Maximum", kIOSurfaceHDRImageStatisticsInfo_Maximum},
+        {"HDRImageStatisticsInfo_Minimum", kIOSurfaceHDRImageStatisticsInfo_Minimum},
+        {"HorizontalDisparityAdjustment", kIOSurfaceHorizontalDisparityAdjustment},
+        {"HostOnly", kIOSurfaceHostOnly},
+        {"IsDisplayable", kIOSurfaceIsDisplayable},
+        {"IsPrivate", kIOSurfaceIsPrivate},
+        {"MapCacheAttribute", kIOSurfaceMapCacheAttribute},
+        {"MasteringDisplayColorVolume", kIOSurfaceMasteringDisplayColorVolume},
+        {"MemoryPoolCacheModeSwitchEnabled", kIOSurfaceMemoryPoolCacheModeSwitchEnabled},
+        {"MemoryPoolEntitlement", kIOSurfaceMemoryPoolEntitlement},
+        {"MemoryPoolSize", kIOSurfaceMemoryPoolSize},
+        {"MemoryPoolZeroFillEnabled", kIOSurfaceMemoryPoolZeroFillEnabled},
+        {"MemoryRegion", kIOSurfaceMemoryRegion},
+        {"MetalSharedTexture", kIOSurfaceMetalSharedTexture},
+        {"NonPurgeable", kIOSurfaceNonPurgeable},
+        {"PixelAspectRatio", kIOSurfacePixelAspectRatio},
+        {"PixelAspectRatioHorizontalSpacing", kIOSurfacePixelAspectRatioHorizontalSpacing},
+        {"PixelAspectRatioVerticalSpacing", kIOSurfacePixelAspectRatioVerticalSpacing},
+        {"PixelCastingAllowed", kIOSurfacePixelCastingAllowed},
+        {"PlaneBytesPerCompressedTileHeader", kIOSurfacePlaneBytesPerCompressedTileHeader},
+        {"PlaneBytesPerRowOfCompressedTileHeaderGroups", kIOSurfacePlaneBytesPerRowOfCompressedTileHeaderGroups},
+        {"PlaneBytesPerRowOfTileData", kIOSurfacePlaneBytesPerRowOfTileData},
+        {"PlaneBytesPerTileData", kIOSurfacePlaneBytesPerTileData},
+        {"PlaneCompressedTileDataRegionOffset", kIOSurfacePlaneCompressedTileDataRegionOffset},
+        {"PlaneCompressedTileHeaderRegionOffset", kIOSurfacePlaneCompressedTileHeaderRegionOffset},
+        {"PlaneCompressedTileHeight", kIOSurfacePlaneCompressedTileHeight},
+        {"PlaneCompressedTileWidth", kIOSurfacePlaneCompressedTileWidth},
+        {"PlaneCompressionFootprint", kIOSurfacePlaneCompressionFootprint},
+        {"PlaneCompressionType", kIOSurfacePlaneCompressionType},
+        {"PlaneDataRegionBytesPerSlice", kIOSurfacePlaneDataRegionBytesPerSlice},
+        {"PlaneExtendedPixelsOnBottom", kIOSurfacePlaneExtendedPixelsOnBottom},
+        {"PlaneExtendedPixelsOnLeft", kIOSurfacePlaneExtendedPixelsOnLeft},
+        {"PlaneExtendedPixelsOnRight", kIOSurfacePlaneExtendedPixelsOnRight},
+        {"PlaneExtendedPixelsOnTop", kIOSurfacePlaneExtendedPixelsOnTop},
+        {"PlaneHTPCPredictionSelector", kIOSurfacePlaneHTPCPredictionSelector},
+        {"PlaneHTPCVerticalHeaderGroupingMode", kIOSurfacePlaneHTPCVerticalHeaderGroupingMode},
+        {"PlaneHeaderRegionBytesPerSlice", kIOSurfacePlaneHeaderRegionBytesPerSlice},
+        {"PlaneHeightInCompressedTiles", kIOSurfacePlaneHeightInCompressedTiles},
+        {"PlaneHorizontalPixelOffsetWithinCompressedTileArray", kIOSurfacePlaneHorizontalPixelOffsetWithinCompressedTileArray},
+        {"PlaneVerticalPixelOffsetWithinCompressedTileArray", kIOSurfacePlaneVerticalPixelOffsetWithinCompressedTileArray},
+        {"PlaneWidthInCompressedTiles", kIOSurfacePlaneWidthInCompressedTiles},
+        {"PreallocPages", kIOSurfacePreallocPages},
+        {"PrefetchPages", kIOSurfacePrefetchPages},
+        {"PrefixForUnrecognizedColorPrimariesCodePoint", kIOSurfacePrefixForUnrecognizedColorPrimariesCodePoint},
+        {"PrefixForUnrecognizedTransferFunctionCodePoint", kIOSurfacePrefixForUnrecognizedTransferFunctionCodePoint},
+        {"PrefixForUnrecognizedYCbCrMatrixCodePoint", kIOSurfacePrefixForUnrecognizedYCbCrMatrixCodePoint},
+        {"ProhibitUseCount", kIOSurfaceProhibitUseCount},
+        {"ProtectionOptions", kIOSurfaceProtectionOptions},
+        {"PurgeWhenNotInUse", kIOSurfacePurgeWhenNotInUse},
+        {"ResetDefaultAttachmentsWhenNotInUse", kIOSurfaceResetDefaultAttachmentsWhenNotInUse},
+        {"ScalerTimes", kIOSurfaceScalerTimes},
+        {"SceneIllumination", kIOSurfaceSceneIllumination},
+        {"SliceCount", kIOSurfaceSliceCount},
+        {"Superbuffer", kIOSurfaceSuperbuffer},
+        {"SysMemOnly", kIOSurfaceSysMemOnly},
+        {"TimingInfo", kIOSurfaceTimingInfo},
+        {"TouchEventTimes", kIOSurfaceTouchEventTimes},
+        {"TransferFunction", kIOSurfaceTransferFunction},
+        {"TransferFunction_ARIB_STD_B67_HLG", kIOSurfaceTransferFunction_ARIB_STD_B67_HLG},
+        {"TransferFunction_ITU_R_2020", kIOSurfaceTransferFunction_ITU_R_2020},
+        {"TransferFunction_ITU_R_2100_HLG", kIOSurfaceTransferFunction_ITU_R_2100_HLG},
+        {"TransferFunction_ITU_R_709_2", kIOSurfaceTransferFunction_ITU_R_709_2},
+        {"TransferFunction_Linear", kIOSurfaceTransferFunction_Linear},
+        {"TransferFunction_SMPTE_240M_1995", kIOSurfaceTransferFunction_SMPTE_240M_1995},
+        {"TransferFunction_SMPTE_ST_2084_PQ", kIOSurfaceTransferFunction_SMPTE_ST_2084_PQ},
+        {"TransferFunction_SMPTE_ST_428_1", kIOSurfaceTransferFunction_SMPTE_ST_428_1},
+        {"TransferFunction_UseGamma", kIOSurfaceTransferFunction_UseGamma},
+        {"TransferFunction_aYCC", kIOSurfaceTransferFunction_aYCC},
+        {"TransferFunction_sRGB", kIOSurfaceTransferFunction_sRGB},
+        {"Type", kIOSurfaceType},
+        {"UseReserve", kIOSurfaceUseReserve},
+        {"VersatileSenselArrayPattern", kIOSurfaceVersatileSenselArrayPattern},
+        {"YCbCrMatrix", kIOSurfaceYCbCrMatrix},
+        {"YCbCrMatrix_IPT_String", kIOSurfaceYCbCrMatrix_IPT_String},
+        {"YCbCrMatrix_ITU_R_2020_String", kIOSurfaceYCbCrMatrix_ITU_R_2020_String},
+        {"YCbCrMatrix_ITU_R_2100_ICtCp_String", kIOSurfaceYCbCrMatrix_ITU_R_2100_ICtCp_String},
+        {"YCbCrMatrix_ITU_R_601_4_String", kIOSurfaceYCbCrMatrix_ITU_R_601_4_String},
+        {"YCbCrMatrix_ITU_R_709_2_String", kIOSurfaceYCbCrMatrix_ITU_R_709_2_String},
+        {"YCbCrMatrix_Identity_String", kIOSurfaceYCbCrMatrix_Identity_String},
+        {"YCbCrMatrix_SMPTE_240M_1995_String", kIOSurfaceYCbCrMatrix_SMPTE_240M_1995_String},
+    };
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        char buf[96] = "-";
+        if (keys[i].v && CFGetTypeID(keys[i].v) == CFStringGetTypeID())
+            CFStringGetCString(keys[i].v, buf, sizeof(buf), kCFStringEncodingUTF8);
+        printf("F38 y key %s=%s\n", keys[i].n, buf);
+    }
+    printf("F38 y remote=%s\n", kIOSurfaceRemoteServiceName ? kIOSurfaceRemoteServiceName : "(null)");
+    IOSurfaceRef s = mk(64, 64);
+    IOSurfaceRef s2 = NULL, sc = NULL, so = NULL, sh = NULL;
+    {
+        CFMutableDictionaryRef d = dict();
+        num(d, kIOSurfaceWidth, 64); num(d, kIOSurfaceHeight, 64); num(d, kIOSurfaceBytesPerElement, 4);
+        CFMutableArrayRef pi = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        for (int i = 0; i < 2; i++) {
+            CFMutableDictionaryRef pl = dict();
+            num(pl, kIOSurfacePlaneWidth, 64); num(pl, kIOSurfacePlaneHeight, 64);
+            num(pl, kIOSurfacePlaneBytesPerElement, 2); num(pl, kIOSurfacePlaneOffset, i * 16384);
+            num(pl, kIOSurfacePlaneBase, i * 16384);
+            CFArrayAppendValue(pi, pl); CFRelease(pl);
+        }
+        CFDictionarySetValue(d, kIOSurfacePlaneInfo, pi);
+        s2 = IOSurfaceCreate(d); CFRelease(pi); CFRelease(d);
+    }
+    {
+        CFMutableDictionaryRef d = dict();
+        num(d, kIOSurfaceWidth, 16); num(d, kIOSurfaceHeight, 16); num(d, kIOSurfaceBytesPerElement, 4);
+        num(d, kIOSurfaceBytesPerRow, 128);
+        sc = IOSurfaceCreate(d); CFRelease(d);
+    }
+    {
+        CFMutableDictionaryRef d = dict();
+        num(d, kIOSurfaceWidth, 16); num(d, kIOSurfaceHeight, 16); num(d, kIOSurfaceBytesPerElement, 4);
+        num(d, kIOSurfaceOffset, 4096);
+        so = IOSurfaceCreate(d); CFRelease(d);
+    }
+    {
+        CFMutableDictionaryRef d = dict();
+        num(d, kIOSurfaceWidth, 16); num(d, kIOSurfaceHeight, 16); num(d, kIOSurfaceBytesPerElement, 4);
+        CFMutableDictionaryRef pl = dict();
+        num(pl, kIOSurfacePlaneWidth, 16); num(pl, kIOSurfacePlaneHeight, 16);
+        num(pl, kIOSurfacePlaneBytesPerElement, 4);
+        num(pl, kIOSurfacePlaneHTPCPredictionSelector, 7);
+        num(pl, kIOSurfacePlaneHTPCVerticalHeaderGroupingMode, 9);
+        CFMutableArrayRef pi = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        CFArrayAppendValue(pi, pl); CFRelease(pl);
+        CFDictionarySetValue(d, kIOSurfacePlaneInfo, pi);
+        sh = IOSurfaceCreate(d); CFRelease(pi); CFRelease(d);
+    }
+    pr(g, "made", s && s2 && sc && so && sh);
+    struct { const char *n; IOSurfaceRef s; } cases[] = {{"plain", s}, {"2p", s2}, {"bpr128", sc}, {"off4096", so}, {"htpc", sh}};
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        if (!cases[c].s) continue;
+        for (size_t p = 0; p < 3; p++)
+            printf("F38 y %s p%zu off=%zu size=%zu htpc=%zu grp=%zu\n", cases[c].n, p,
+                   IOSurfaceGetOffsetOfPlane(cases[c].s, p), IOSurfaceGetSizeOfPlane(cases[c].s, p),
+                   IOSurfaceGetHTPCPredictionSelectorOfPlane(cases[c].s, p),
+                   IOSurfaceGetHTPCVerticalHeaderGroupingModeOfPlane(cases[c].s, p));
+    }
+    pr(g, "gpupol-null", IOSurfaceCopyGPUPolicies(s) == NULL);
+    if (s) CFRelease(s); if (s2) CFRelease(s2); if (sc) CFRelease(sc); if (so) CFRelease(so); if (sh) CFRelease(sh);
+}
+
 static void group_spi(void)
 {
     const char *g = "z";
@@ -1270,5 +1652,6 @@ int main(int argc, char **argv)
     if (all || strcmp(which, "r") == 0) group_retain();
     if (all || strcmp(which, "q") == 0) group_prop();
     if (all || strcmp(which, "z") == 0) group_spi();
+    if (all || strcmp(which, "y") == 0) group_y();
     return 0;
 }
