@@ -19,12 +19,33 @@ void CGPDFPageRelease(CGPDFPageRef self) {
 }
 
 CGRect CGPDFPageGetBoxRect(CGPDFPageRef self,CGPDFBox box) {
-   CGRect result;
-   
-   if(![self getRect:&result forBox:box])
-    result=CGRectZero;
-    
+   CGRect result=CGRectZero;
+   O2Rect rect;
+
+   /* O2Rect holds O2Float; writing it into a CGRect would garble it. */
+   if([self getRect:&rect forBox:box]){
+    result.origin.x=rect.origin.x;
+    result.origin.y=rect.origin.y;
+    result.size.width=rect.size.width;
+    result.size.height=rect.size.height;
+   }
    return result;
+}
+
+CGPDFDictionaryRef CGPDFPageGetDictionary(CGPDFPageRef self) {
+   return (CGPDFDictionaryRef)[self dictionary];
+}
+
+CGPDFDocumentRef CGPDFPageGetDocument(CGPDFPageRef self) {
+   return (CGPDFDocumentRef)[self document];
+}
+
+size_t CGPDFPageGetPageNumber(CGPDFPageRef self) {
+   return (size_t)[self pageNumber];
+}
+
+int CGPDFPageGetRotationAngle(CGPDFPageRef self) {
+   return [self rotationAngle];
 }
 
 CGAffineTransform CGPDFPageGetDrawingTransform(CGPDFPageRef self,CGPDFBox box,CGRect rect,int clockwiseDegrees,bool preserveAspectRatio) {

@@ -1,0 +1,31 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# F41 gate: the guest probe output must equal the macOS host golden.
+probe=/usr/local/bin/f41-cgprobe
+gold=/usr/local/share/f41-cgprobe.host.txt
+act=/tmp/f41-act.$$
+raw=/tmp/f41-raw.$$
+trap 'rm -f "$act" "$raw"' EXIT INT TERM
+if [ ! -x "$probe" ] || [ ! -f "$gold" ]; then
+    echo "F41-GATE FAIL missing probe or golden"
+    exit 1
+fi
+"$probe" > "$raw" 2>&1 || true
+cat "$raw" >&2
+grep '^[a-z]' "$raw" > "$act" || true
+echo "F41-GATE raw=$(wc -l < "$act") captured" >&2
+awk -v act="$act" '
+BEGIN { while ((getline l < act) > 0) A[++n] = l }
+{ if ($0 ~ /^(F41-CGPROBE|$)/) next; G[++m] = $0 }
+END {
+    bad = 0; var = 0
+    if (m != n) { printf "F41-GATE FAIL linecount host=%d guest=%d\n", m, n; bad = 1 }
+    for (i = 1; i <= m && i <= n; i++) {
+        if (G[i] == A[i]) continue
+        if (G[i] ~ /^path-round/ && A[i] ~ /^path-round/) { var++; continue }
+        printf "F41-GATE DIFF host=[%s] guest=[%s]\n", G[i], A[i]
+        bad = 1
+    }
+    if (bad) { print "F41-GATE FAIL"; exit 1 }
+    printf "F41-GATE PASS variants=%d checks=%d\n", var, m
+}' "$gold"

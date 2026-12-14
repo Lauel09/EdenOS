@@ -8,6 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <CoreGraphics/CGDataProvider.h>
 #import <Onyx2D/O2DataProvider.h>
+#import <Foundation/NSURL.h>
 
 CGDataProviderRef CGDataProviderRetain(CGDataProviderRef provider) {
    return O2DataProviderRetain(provider);
@@ -19,6 +20,14 @@ void CGDataProviderRelease(CGDataProviderRef provider) {
 
 CGDataProviderRef CGDataProviderCreateWithCFData(CFDataRef data) {
    return O2DataProviderCreateWithCFData(data);
+}
+
+CGDataProviderRef CGDataProviderCreateWithURL(CFURLRef url) {
+   return O2DataProviderCreateWithURL((NSURL *)url);
+}
+
+CGDataProviderRef CGDataProviderCreateWithFilename(const char *filename) {
+   return O2DataProviderCreateWithFilename(filename);
 }
 
 COREGRAPHICS_EXPORT CGDataProviderRef CGDataProviderCreateWithData(void *info,const void *data,size_t size,CGDataProviderReleaseDataCallback releaseCallback) {

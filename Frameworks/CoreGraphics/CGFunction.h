@@ -20,3 +20,4 @@ COREGRAPHICS_EXPORT CGFunctionRef CGFunctionRetain(CGFunctionRef self);
 COREGRAPHICS_EXPORT void CGFunctionRelease(CGFunctionRef self);
 
 COREGRAPHICS_EXPORT CGFunctionRef CGFunctionCreate(void *info, size_t domainDimension, const CGFloat *domain, size_t rangeDimension, const CGFloat *range, const CGFunctionCallbacks *callbacks);
+COREGRAPHICS_EXPORT CFTypeID CGFunctionGetTypeID(void);
