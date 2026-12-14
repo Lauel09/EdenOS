@@ -24,6 +24,11 @@ if [ "${LANE_WORKTREE:-1}" = 1 ]; then
     export SYSROOT_DIR=$SYSROOT
     export EDEN_BUILD_DIR=${EDEN_BUILD_DIR:-$_wt_parent/build}
     export MAKEOBJDIRPREFIX=${MAKEOBJDIRPREFIX:-$EDEN_BUILD_DIR/out/arm64-obj-$LANE}
+    export CCACHE_DIR=${CCACHE_DIR:-$EDEN_BUILD_DIR/ccache}
+    export CCACHE_BASEDIR=${CCACHE_BASEDIR:-$_wt_parent}
+    export CCACHE_NOHASHDIR=${CCACHE_NOHASHDIR:-1}
+    export CCACHE_SLOPPINESS=${CCACHE_SLOPPINESS:-time_macros,include_file_mtime,pch_defines,file_stat_matches}
+    export CCACHE_MAXSIZE=${CCACHE_MAXSIZE:-20G}
     mkdir -p "$MAKEOBJDIRPREFIX"
     if [ -d "$LANE_WORKTREE_DIR" ]; then cd "$LANE_WORKTREE_DIR" || exit 2; else log "LANE_WORKTREE=1 but $LANE_WORKTREE_DIR missing; run: sh tools/fleet/wt.sh create $LANE (staying in $(pwd))"; fi
     log "worktree mode: cwd=$(pwd) SYSROOT=$SYSROOT MAKEOBJDIRPREFIX=$MAKEOBJDIRPREFIX"

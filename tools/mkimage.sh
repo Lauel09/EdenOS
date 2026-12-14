@@ -1115,13 +1115,67 @@ ensure_proto_hfs() {
     rm -rf "$SCRIPT_DIR/image/hfs/out"
 }
 
-run_hfs() {
-    if [ "${EDEN_HFS:-python}" = proto ]; then
-        ensure_proto_hfs
-        "${OUT:-$BASE}.hfs-proto" "$@"
-    else
-        "$PYTHON" "$SCRIPT_DIR/image/hfs.py" "$@"
+MKHFS_BIN=
+MKHFS_ACTIVE=0
+ensure_native_hfs() {
+    if [ -n "${EDEN_MKHFS_BIN:-}" ] && [ -x "$EDEN_MKHFS_BIN" ]; then
+        MKHFS_BIN=$EDEN_MKHFS_BIN
+        MKHFS_ACTIVE=1
+        return 0
     fi
+    _src="${EDEN_MKHFS_SRC:-$SCRIPT_DIR/image/mkhfs.c}"
+    [ -f "$_src" ] || return 1
+    _cc=$(command -v clang 2>/dev/null || command -v cc 2>/dev/null || true)
+    [ -n "$_cc" ] || return 1
+    if [ -n "${EDEN_BUILD_DIR:-}" ]; then
+        _bindir="$EDEN_BUILD_DIR/tools"
+    else
+        _p1=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
+        if [ "$(basename "$_p1")" = "wt" ]; then
+            _bindir="$(dirname "$_p1")/build/tools"
+        else
+            _bindir="$_p1/build/tools"
+        fi
+    fi
+    if mkdir -p "$_bindir" 2>/dev/null && [ -w "$_bindir" ]; then
+        MKHFS_BIN="$_bindir/mkhfs"
+    else
+        MKHFS_BIN="/tmp/eden-mkhfs-$(id -u)"
+    fi
+    if [ ! -x "$MKHFS_BIN" ] || [ "$_src" -nt "$MKHFS_BIN" ]; then
+        _tmp="${MKHFS_BIN}.tmp.$$"
+        log "  building native C hfs writer ($_cc -> $MKHFS_BIN)"
+        if "$_cc" -O3 -std=c11 -Wall -Wextra -framework CoreFoundation -o "$_tmp" "$_src"; then
+            mv -f "$_tmp" "$MKHFS_BIN"
+        else
+            rm -f "$_tmp"
+            warn "native mkhfs compile failed; falling back to hfs.py"
+            MKHFS_BIN=
+            MKHFS_ACTIVE=0
+            return 1
+        fi
+    fi
+    MKHFS_ACTIVE=1
+    return 0
+}
+
+run_hfs() {
+    case "${EDEN_HFS:-native}" in
+        native|c)
+            if ensure_native_hfs; then
+                "$MKHFS_BIN" "$@"
+                return $?
+            fi
+            "$PYTHON" "$SCRIPT_DIR/image/hfs.py" "$@"
+            ;;
+        proto)
+            ensure_proto_hfs
+            "${OUT:-$BASE}.hfs-proto" "$@"
+            ;;
+        *)
+            "$PYTHON" "$SCRIPT_DIR/image/hfs.py" "$@"
+            ;;
+    esac
 }
 
 
@@ -1133,7 +1187,7 @@ run_hfs() {
 # host.  Used by tools/tests/w3-fsck.sh and the CI structure job.
 write_hfs_root() {
     out=$1
-    [ "${EDEN_HFS:-python}" = proto ] || [ -n "${PYTHON:-}" ] || die "--format hfs needs python3"
+    [ "${EDEN_HFS:-native}" = native ] || [ "${EDEN_HFS:-native}" = proto ] || [ -n "${PYTHON:-}" ] || die "--format hfs needs python3"
     normalize_mtimes
     run_hfs build -o "$out" \
         --root "$STAGE/root" --partition mbr --label "$VOLUME_ID" \
@@ -1171,10 +1225,15 @@ write_real() {
     # ESP.  bootcheck --profile real prefers these sidecars and passes them
     # as two drives, exactly like tools/xnu-boot.sh.
     base=${out%.img}
-    run_hfs build -o "$base.hfs.img" \
-        --root "$STAGE/root" --partition mbr --label "$VOLUME_ID" \
-        --free-mb "$HFS_FREE_MB" ||
-        die "two-drive HFS root writer failed"
+    if [ "$MKHFS_ACTIVE" = 1 ] && [ -x "$MKHFS_BIN" ]; then
+        "$MKHFS_BIN" wrap-mbr "$STAGE/root.hfs" -o "$base.hfs.img" ||
+            die "two-drive HFS MBR wrap failed"
+    else
+        run_hfs build -o "$base.hfs.img" \
+            --root "$STAGE/root" --partition mbr --label "$VOLUME_ID" \
+            --free-mb "$HFS_FREE_MB" ||
+            die "two-drive HFS root writer failed"
+    fi
     cp "$STAGE/esp.img" "$base.esp.img" ||
         die "could not write the ESP sidecar image"
     log "  two-drive bundle: $(basename "$base.hfs.img") + $(basename "$base.esp.img")"

@@ -140,75 +140,79 @@ set(_ws_obj "${CMAKE_BINARY_DIR}/bmake-obj${CMAKE_SOURCE_DIR}/CoreServices/Windo
 set(_ws_misc "${CMAKE_BINARY_DIR}/bmake-obj${CMAKE_SOURCE_DIR}/Libraries/MiscLibs")
 set(_appkit_hdr "${CMAKE_BINARY_DIR}/bmake-obj${CMAKE_SOURCE_DIR}/Frameworks/AppKit/hdr")
 
-add_executable(WindowServer
-    "${_ws_src}/main.m"
-    "${_ws_src}/WindowServer.m"
-    "${_ws_src}/WSInput.m"
-    "${_ws_src}/WSDisplay.m"
-    "${_ws_src}/BSDFramebuffer.m"
-    "${_ws_src}/WSAppRecord.m"
-    "${_ws_src}/WSWindowRecord.m"
-)
-set_target_properties(WindowServer PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${EDEN_SYSROOT}/usr/local/bin"
-)
-target_include_directories(WindowServer PRIVATE
-    "${_ws_src}"
-    "${_ws_src}/libinput/src"
-    "${_ws_src}/libinput/include"
-    "${CMAKE_SOURCE_DIR}/Frameworks"
-    "${_ws_src}/libxkbcommon/include"
-    "${CMAKE_SOURCE_DIR}/CoreServices"
-    "${CMAKE_SOURCE_DIR}/Frameworks/Foundation/Headers"
-    "${_appkit_hdr}"
-)
-target_compile_options(WindowServer PRIVATE
-    -fobjc-arc -fobjc-exceptions -g -D__WSRPC -D__ravynos__ -pthread
-    "-mmacos-version-min=${EDEN_MACOS_VERSION_MIN}"
-    "--sysroot=${EDEN_SDKROOT}"
-)
-target_link_options(WindowServer PRIVATE
-    "-mmacos-version-min=${EDEN_MACOS_VERSION_MIN}"
-    "--sysroot=${EDEN_SDKROOT}"
-    "--ld-path=${CMAKE_LINKER}"
-    -pthread
-    "-F${EDEN_SYSROOT}/System/Library/Frameworks"
-    "${_ws_obj}/libinput/libinput.a"
-    "${_ws_obj}/libinput/libquirks.a"
-    "${_ws_obj}/libinput/libinput-util.a"
-    "${_ws_obj}/libinput/libfilter.a"
-    "${_ws_obj}/libevdev/libevdev.a"
-    "${_ws_obj}/mtdev/libmtdev.a"
-    "${_ws_misc}/libepoll.a"
-    "${_ws_misc}/libudev.a"
-    "${_ws_misc}/libxkbcommon-stub.a"
-    "SHELL:-framework AppKit" "SHELL:-framework Foundation"
-    "SHELL:-framework CoreGraphics" "SHELL:-framework Onyx2D"
-    "SHELL:-framework CoreFoundation" -lobjc -lSystem -lm
-)
-add_dependencies(WindowServer eden-libraries AppKit Foundation CoreGraphics Onyx2D CoreFoundation)
+set(_eden_has_ws FALSE)
+if(EXISTS "${_ws_src}/main.m")
+    set(_eden_has_ws TRUE)
+    add_executable(WindowServer
+        "${_ws_src}/main.m"
+        "${_ws_src}/WindowServer.m"
+        "${_ws_src}/WSInput.m"
+        "${_ws_src}/WSDisplay.m"
+        "${_ws_src}/BSDFramebuffer.m"
+        "${_ws_src}/WSAppRecord.m"
+        "${_ws_src}/WSWindowRecord.m"
+    )
+    set_target_properties(WindowServer PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${EDEN_SYSROOT}/usr/local/bin"
+    )
+    target_include_directories(WindowServer PRIVATE
+        "${_ws_src}"
+        "${_ws_src}/libinput/src"
+        "${_ws_src}/libinput/include"
+        "${CMAKE_SOURCE_DIR}/Frameworks"
+        "${_ws_src}/libxkbcommon/include"
+        "${CMAKE_SOURCE_DIR}/CoreServices"
+        "${CMAKE_SOURCE_DIR}/Frameworks/Foundation/Headers"
+        "${_appkit_hdr}"
+    )
+    target_compile_options(WindowServer PRIVATE
+        -fobjc-arc -fobjc-exceptions -g -D__WSRPC -D__ravynos__ -pthread
+        "-mmacos-version-min=${EDEN_MACOS_VERSION_MIN}"
+        "--sysroot=${EDEN_SDKROOT}"
+    )
+    target_link_options(WindowServer PRIVATE
+        "-mmacos-version-min=${EDEN_MACOS_VERSION_MIN}"
+        "--sysroot=${EDEN_SDKROOT}"
+        "--ld-path=${CMAKE_LINKER}"
+        -pthread
+        "-F${EDEN_SYSROOT}/System/Library/Frameworks"
+        "${_ws_obj}/libinput/libinput.a"
+        "${_ws_obj}/libinput/libquirks.a"
+        "${_ws_obj}/libinput/libinput-util.a"
+        "${_ws_obj}/libinput/libfilter.a"
+        "${_ws_obj}/libevdev/libevdev.a"
+        "${_ws_obj}/mtdev/libmtdev.a"
+        "${_ws_misc}/libepoll.a"
+        "${_ws_misc}/libudev.a"
+        "${_ws_misc}/libxkbcommon-stub.a"
+        "SHELL:-framework AppKit" "SHELL:-framework Foundation"
+        "SHELL:-framework CoreGraphics" "SHELL:-framework Onyx2D"
+        "SHELL:-framework CoreFoundation" -lobjc -lSystem -lm
+    )
+    add_dependencies(WindowServer eden-libraries AppKit Foundation CoreGraphics Onyx2D CoreFoundation)
 
-set(_ws_app "${EDEN_SYSROOT}/System/Library/CoreServices/WindowServer.app")
-add_custom_command(
-    OUTPUT "${_ws_app}/Contents/MacOS/WindowServer"
-    COMMAND ${CMAKE_COMMAND} -E make_directory
-        "${_ws_app}/Contents/MacOS"
-        "${_ws_app}/Contents/Resources"
-        "${EDEN_SYSROOT}/System/Library/LaunchDaemons"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${EDEN_SYSROOT}/usr/local/bin/WindowServer"
-        "${_ws_app}/Contents/MacOS/WindowServer"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${_ws_src}/Info.plist"
-        "${_ws_app}/Contents/Info.plist"
-    COMMAND /bin/sh -c "cp -f '${_ws_src}/Icon.png' '${_ws_src}'/Cursors/*.png '${_ws_src}'/Decorations/*.png '${_ws_src}'/libinput/quirks/* '${_ws_app}/Contents/Resources/'"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_SOURCE_DIR}/tools/tests/org.ravyn.d16ws-app.plist"
-        "${EDEN_SYSROOT}/System/Library/LaunchDaemons/org.ravyn.d16ws-app.plist"
-    DEPENDS WindowServer
-    COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Assembling WindowServer.app"
-)
-add_custom_target(WindowServer-app DEPENDS "${_ws_app}/Contents/MacOS/WindowServer")
+    set(_ws_app "${EDEN_SYSROOT}/System/Library/CoreServices/WindowServer.app")
+    add_custom_command(
+        OUTPUT "${_ws_app}/Contents/MacOS/WindowServer"
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+            "${_ws_app}/Contents/MacOS"
+            "${_ws_app}/Contents/Resources"
+            "${EDEN_SYSROOT}/System/Library/LaunchDaemons"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${EDEN_SYSROOT}/usr/local/bin/WindowServer"
+            "${_ws_app}/Contents/MacOS/WindowServer"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${_ws_src}/Info.plist"
+            "${_ws_app}/Contents/Info.plist"
+        COMMAND /bin/sh -c "cp -f '${_ws_src}/Icon.png' '${_ws_src}'/Cursors/*.png '${_ws_src}'/Decorations/*.png '${_ws_src}'/libinput/quirks/* '${_ws_app}/Contents/Resources/'"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/tools/tests/org.ravyn.d16ws-app.plist"
+            "${EDEN_SYSROOT}/System/Library/LaunchDaemons/org.ravyn.d16ws-app.plist"
+        DEPENDS WindowServer
+        COMMENT "[EdenOS/${EDEN_TARGET_ARCH}] Assembling WindowServer.app"
+    )
+    add_custom_target(WindowServer-app DEPENDS "${_ws_app}/Contents/MacOS/WindowServer")
+endif()
 
 # ----------------------------------------------------------------------------
 # zsh + C27 corpus staging
@@ -241,12 +245,17 @@ add_custom_target(eden-c27-stage DEPENDS "${_c27_stamp}")
 add_custom_target(B2-targets DEPENDS Security CoreServices B2-sectrust-probe B2-csload-probe)
 add_custom_target(A12-targets DEPENDS CoreServices Foundation Onyx2D SkyLight CoreGraphics mathtest fdntest d14fbtest d14drawtest)
 add_custom_target(A13-targets DEPENDS AppKit d16appkit)
-add_custom_target(A14-targets DEPENDS WindowServer WindowServer-app)
+if(_eden_has_ws)
+    add_custom_target(A14-targets DEPENDS WindowServer WindowServer-app)
+    set(_eden_ws_extras WindowServer WindowServer-app)
+else()
+    set(_eden_ws_extras "")
+endif()
 
 add_custom_target(eden-world-extras DEPENDS
     eden-zsh eden-c27-stage
     cftest rngtest xpctest mathtest fdntest
     d14fbtest d14drawtest d16fbprobe evdevtest d16appkit
     B2-sectrust-probe B2-csload-probe
-    WindowServer WindowServer-app
+    ${_eden_ws_extras}
 )

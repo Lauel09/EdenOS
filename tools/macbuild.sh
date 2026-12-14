@@ -100,11 +100,12 @@ if [ "${EDEN_NO_CCACHE:-0}" != "1" ]; then
 fi
 if [ -n "$CCACHE_BIN" ]; then
     CCACHE_DIR=${EDEN_CCACHE_DIR:-$BUILD_DIR/ccache}
-    CCACHE_BASEDIR=${CCACHE_BASEDIR:-$(dirname "$ROOT")}
+    CCACHE_BASEDIR=${CCACHE_BASEDIR:-$(dirname "$BUILD_DIR")}
+    CCACHE_NOHASHDIR=${CCACHE_NOHASHDIR:-1}
     CCACHE_SLOPPINESS=${CCACHE_SLOPPINESS:-time_macros,include_file_mtime,pch_defines,file_stat_matches}
     CCACHE_MAXSIZE=${EDEN_CCACHE_MAXSIZE:-20G}
     mkdir -p "$CCACHE_DIR"
-    export CCACHE_DIR CCACHE_BASEDIR CCACHE_SLOPPINESS CCACHE_MAXSIZE
+    export CCACHE_DIR CCACHE_BASEDIR CCACHE_NOHASHDIR CCACHE_SLOPPINESS CCACHE_MAXSIZE
 fi
 
 # arm64 (lane A3): per-arch objdir/sysroot/SDK so an arm64 run never

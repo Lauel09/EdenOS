@@ -276,8 +276,12 @@ warm_ineligible() {
     [ ! -f "$WORK/parsed/remove" ] || { echo "remove: set"; return; }
     while IFS="$(printf '\t')" read -r _path _src; do
         [ -n "$_path" ] || continue
+        # Note: /usr/sbin/* and /usr/libexec/* CLI probes run on the warm overlay;
+        # daemons already running at boot are not replaced in-memory unless restarted
+        # by the probe or run cold (warm: no / REQ_WARM=0).
         case "/${_path#/}" in
-            /System/Library/Kernels/*|/System/Library/Extensions/*|*.kext|*.kext/*|/sbin/*|/usr/sbin/*|/usr/libexec/*|\
+            /System/Library/Kernels/*|/System/Library/Extensions/*|*.kext|*.kext/*|\
+            /sbin/launchd|/sbin/init|/sbin/mount*|/usr/libexec/warmvm-agent|\
             /System/Library/LaunchDaemons/*|/System/Library/LaunchAgents/*|/System/Library/CoreServices/*|\
             /usr/lib/dyld|/usr/standalone/*|/boot/*|/EFI/*|/etc/*|/private/etc/*)
                 echo "boot-time artifact $_path"; return ;;
@@ -377,8 +381,9 @@ esac
 case "$SMP" in ''|*[!0-9]*) SMP=1 ;; esac
 case "$TS" in ''|*[!0-9]*) TS=900 ;; esac
 
-export EDEN_PE=python EDEN_FAT=python EDEN_HFS=python EDEN_ELF=python EDEN_DISK=python
-export EDEN_VERIFY=python EDEN_KCGEN=python EDEN_STAMP=python
+export EDEN_HFS="${EDEN_HFS:-native}"
+export EDEN_PE="${EDEN_PE:-python}" EDEN_FAT="${EDEN_FAT:-python}" EDEN_ELF="${EDEN_ELF:-python}" EDEN_DISK="${EDEN_DISK:-python}"
+export EDEN_VERIFY="${EDEN_VERIFY:-python}" EDEN_KCGEN="${EDEN_KCGEN:-python}" EDEN_STAMP="${EDEN_STAMP:-python}"
 
 if [ "$DRY" = 1 ]; then
     note "dry: mkimage only (no boot)"
