@@ -8,7 +8,8 @@ SRCS = \
 	mDNSShared/dnssd_ipc.c \
 	mDNSShared/dnssd_clientlib.c \
 	mDNSMacOSX/DNSServiceDiscovery.c \
-	mDNSShared/dnssd_clientstub.c
+	mDNSShared/dnssd_clientstub.c \
+	dnssd_compat.c
 
 CFLAGS = -DAPPLE_OSX_mDNSResponder -D_DARWIN_C_SOURCE \
 	-D__DARWIN_NON_CANCELABLE -fno-common --sysroot=${RAVYN_SDKROOT} \
@@ -28,7 +29,8 @@ LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} -umbrella System \
 	-Wl,-syslibroot,${RAVYN_SDKROOT}/usr/lib \
 	-L${RAVYN_SDKROOT}/usr/lib/system -L${RAVYN_SDKROOT}/usr/lib \
 	-Wl,-install_name,/usr/lib/system/libsystem_dnssd.dylib \
-	-Wl,-current_version,1096.100.3 -Wl,-compatibility_version,1 \
+	-Wl,-exported_symbols_list,${.CURDIR}/libsystem_dnssd.exp \
+	-Wl,-current_version,2881.0.25 -Wl,-compatibility_version,1 \
 	-ldispatch -lsystem_malloc -lsystem_platform -lsystem_asl \
 	-lsystem_c -lsystem_kernel -ldyld
 

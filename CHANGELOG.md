@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — B23 gate PASS: mDNSResponder + DNS-SD parity (54-check host-golden probe: all 61 libsystem_dnssd exports, TXT round-trip, error edges, Mach service + daemon socket, live Register→Browse→Resolve→TXT→GetAddrInfo; 0 diffs cold boot)
+
 ## 2026-12-14 — C40 gate PASS: libxpc breadth 2 (28-check host-golden probe: wire serialization of every type incl. 256 KiB and nested 1000-array/100-dict, launchd lookup lifecycle errors, peer credentials via audit token, xpc_pipe routine from a service name, transaction balance, sync/async reply ordering; 28/28 host-identical; string ownership unified on _XPC_OWNS_BYTES)
 
 ## 2026-12-14 — B21 gate PASS: small libSystem members (11 members staged with the host export surface; 744-check host-golden probe, 8 enumerated variants, 0 unexplained diffs; 4 host-absent members are empty compatibility dylibs with canonical install names)
