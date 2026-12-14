@@ -41,9 +41,6 @@ static dns_config_t *c57_config_alloc(int n_resolver) {
 static dns_resolver_t *c57_resolver_alloc(void) {
     dns_resolver_t *r = calloc(1, sizeof(*r));
     if (!r) return NULL;
-    r->port = 53;
-    r->timeout = 5;
-    r->search_order = DEFAULT_SEARCH_ORDER;
     r->options = strdup("");
     return r;
 }
@@ -82,9 +79,11 @@ static int c57_add_nameserver(dns_resolver_t *r, const char *addr) {
     sin6 = (struct sockaddr_in6 *)ss;
     if (inet_pton(AF_INET, tmp, &sin->sin_addr) == 1) {
         sin->sin_family = AF_INET;
+        sin->sin_len = sizeof(*sin);
         sin->sin_port = htons(r->port);
     } else if (inet_pton(AF_INET6, tmp, &sin6->sin6_addr) == 1) {
         sin6->sin6_family = AF_INET6;
+        sin6->sin6_len = sizeof(*sin6);
         sin6->sin6_port = htons(r->port);
     } else {
         free(ss);
@@ -147,6 +146,12 @@ dns_config_t *dns_configuration_copy(void) {
             snprintf(opts, n, "%s%s%s", r->options, r->options[0] ? " " : "", val);
             free(r->options);
             r->options = opts;
+        } else if (!strcmp(key, "timeout")) {
+            r->timeout = (uint32_t)strtoul(val, NULL, 0);
+        } else if (!strcmp(key, "search_order")) {
+            r->search_order = (uint32_t)strtoul(val, NULL, 0);
+        } else if (!strcmp(key, "port")) {
+            r->port = (uint16_t)strtoul(val, NULL, 0);
         }
     }
     free(line);

@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-14 - B42 gate PASS: DNS resolver breadth 1 (resolver probe vs host, dnsinfo host-shaped defaults; warm 1/1)
 ## 2026-12-14 - H11 gate PASS: warm image audit skip for test probes (host-only probe)
 ## 2026-12-14 - C99 gate PASS: libsystem_kernel breadth (212 checks, 0 diffs)
 ## 2026-12-14 - C100 gate PASS: libsystem_m math breadth (5060 checks, 0 diffs; libsystem_m d69a9869 promoted)

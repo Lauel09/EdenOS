@@ -1,0 +1,70 @@
+B42.gai.literal4=rc=0 n=1 4:127.0.0.1
+B42.gai.literal4.num=rc=0 n=1 4:127.0.0.1
+B42.gai.literal6=rc=0 n=1 6:::1
+B42.gai.literal6.num6=rc=0 n=1 6:::1
+B42.gai.literal4.as6=rc=0 n=1 6:::ffff:127.0.0.1
+B42.gai.literal4.v4mapped=rc=0 n=1 6:::ffff:127.0.0.1
+B42.gai.localhost.unspec=rc=0 n=2 4:127.0.0.1,6:::1
+B42.gai.localhost4=rc=0 n=1 4:127.0.0.1
+B42.gai.localhost6=rc=0 n=1 6:::1
+B42.gai.hosts.broadcasthost=rc=0 n=1 4:255.255.255.255
+B42.gai.bad.numeric=rc=8
+B42.gai.name.numeric=rc=8
+B42.gai.empty=rc=8
+B42.gai.null.passive=rc=8
+B42.gai.serv.num=rc=0 n=1 4:127.0.0.1
+B42.gai.serv.bad=rc=8
+B42.gai.hints.bad=rc=12
+B42.ghbn.localhost=name=localhost af=2 len=4 n=1 4:127.0.0.1
+B42.ghbn2.localhost6=name=localhost af=30 len=16 n=1 6:::1
+B42.ghbn.broadcasthost=name=broadcasthost af=2 len=4 n=1 4:255.255.255.255
+B42.ghbn.literal=name=127.0.0.1 af=2 len=4 n=1 4:127.0.0.1
+B42.ghbn2.literal6=name=::1 af=30 len=16 n=1 6:::1
+B42.ghba.loopback=name=localhost n=1 4:127.0.0.1
+B42.ghba.loopback6=name=localhost n=1 6:::1
+B42.hstrerror.1=Unknown host
+B42.hstrerror.2=Host name lookup failure
+B42.hstrerror.3=Unknown server error
+B42.hstrerror.4=No address associated with name
+B42-INFO gai.bogus.dns=rc=8
+B42-INFO ghbn.bogus.dns=he=0 herr=1
+B42.gai.bogus.longlabel=rc=8
+B42.hosts.file=open=1 entries=3 mismatch=0
+B42.res.init=0
+B42.res.state_identity=1
+B42.res.options=0x800002c1
+B42.res.retrans=30
+B42.res.retry=2
+B42.res.ndots=1
+B42-INFO res.nscount=2
+B42-INFO res.ns0.family=2
+B42-INFO res.ns1.family=2
+B42.res.responder=ok=1
+B42.res.a.ok=rc=41 rcode=0 an=1 herr=0 a0=192.0.2.7
+B42.res.aaaa.ok6=rc=54 rcode=0 an=1 herr=0 a0=type28/len16
+B42.res.nx=rc=-1 herr=1
+B42.res.servfail=rc=-1 herr=2
+B42.res.refused=rc=-1 herr=2
+B42.res.search.state=ndots=1 options=0x800002c1
+B42.res.search.ok=rc=50 ok=1
+B42.res.search.miss=rc=-1 herr=1
+B42.res.mx.none=rc=-1 herr=1
+B42.res.queries.seen=ok.test/1,ok6.test/28,nx.test/1,fail.test/1,fail.test/1,refused.test/1,refused.test/1,foo.search2.test/1,miss.test/1,miss.test.search2.test/1,ok.test/15
+B42.dnsinfo.copy=n_resolver_gt0=1 res0=1
+B42.dnsinfo.res0.port=0
+B42.dnsinfo.res0.ns_gt0=1
+B42.dnsinfo.res0.ns0=family=2 len=16
+B42-INFO dnsinfo.res0.timeout=0
+B42-INFO dnsinfo.res0.search_order=0
+B42-INFO dnsinfo.res0.n_search=0
+B42-INFO dnsinfo.res0.n_nameserver=2
+B42-INFO dnsinfo.res0.domain_set=0
+B42.dnsinfo.free=ok
+B42.dnsinfo.notify_key=com.apple.system.SystemConfiguration.dns_configuration
+B42.dns.open_null=1
+B42.dns.search_list_count=0
+B42.dns.free=1
+B42.dns.open_mdns=1
+B42.sym.resolv=dlopen=1 count=155 missing=0 
+B42.sym.dnssd=dlopen=1 count=61 missing=0 
+B42.sym.configuration.dns=dlopen=1 count=3 missing=0 
