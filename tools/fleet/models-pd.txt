@@ -1,3 +1,7 @@
-# User 2026-12-14: DeepSeek V4.1 Flash for PureDarwin integration lanes (PD1-PD3).
-opencode-go/deepseek-v4.1-flash
-opencode/deepseek-v4.1-flash-free
+# User 2026-12-14: free models only; NO DeepSeek V4.1 Flash until explicitly allowed.
+opencode-go/muse-ember-1.1-free
+opencode-go/subq-savant-1.4-free#max
+opencode/muse-ember-1.1-free
+opencode/subq-savant-1.4-free
+opencode/nemotron-3.5-super-vl-free
+opencode-go/iceman-contributor-free

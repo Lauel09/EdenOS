@@ -1,4 +1,15 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "snapshot": false
+  "snapshot": false,
+  "mcp": {
+    "servers": {
+      "eden_fleet": {
+        "type": "local",
+        "command": [
+          "/usr/bin/python3",
+          "/Users/ariya/eden-os/EdenOS/tools/fleet/fleet-mcp.py"
+        ]
+      }
+    }
+  }
 }

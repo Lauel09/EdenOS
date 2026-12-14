@@ -11,7 +11,7 @@ SR=${WARMVM_SYSROOT:-$ROOT/../build/sysroot-arm64}
 # /usr/bin/curl in the current image needs _stat$INODE64, which ravyn
 # libSystem does not export (it was built against the stale arm64 cdefs.h);
 # the warm VM does not use it, and the strict load-time audit is kept.
-export XNU_BOOT_STAGE_EXCLUDE="usr/bin/curl"
+export XNU_BOOT_STAGE_EXCLUDE="${XNU_BOOT_STAGE_EXCLUDE:-usr/bin/curl usr/bin/vim}"
 export XNU_BOOT_AUDIT_SKIP="usr/local/bin"
 mkdir -p "$ROOT/out/H2/warmvm" "$VMDIR"
 _deadline=$(( $(date +%s) + 600 ))

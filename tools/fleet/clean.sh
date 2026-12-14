@@ -29,6 +29,15 @@ is_active() {
     return 1
 }
 
+is_old_dir() {
+    # Never delete directories newer than 30 minutes (protects newly created worktrees before queue/*.txt is written)
+    [ -n "$(find "$1" -maxdepth 0 -mmin +30 2>/dev/null)" ]
+}
+
+is_committed_lane() {
+    [ -n "$(git -C "$REPO" log --grep="^$1:" -n 1 --format='%h' 2>/dev/null || true)" ]
+}
+
 protected() {
     local n=$1 l g
     for l in $active; do
@@ -87,7 +96,7 @@ if [ -d "$OUT" ]; then
     done
 fi
 
-# 4. Remove clean, merged worktrees for inactive lanes (frees ~5 GiB each)
+# 4. Remove inactive worktrees (>30m old) that are either (a) clean & merged, or (b) already committed on main
 if [ -d "$WT" ] && [ -d "$REPO/.git" ]; then
     for d in "$WT"/*; do
         [ -d "$d" ] || continue
@@ -95,10 +104,15 @@ if [ -d "$WT" ] && [ -d "$REPO/.git" ]; then
         [ -e "$d/.git" ] || continue
         is_active "$L" && continue
         protected_keep "$L" && continue
-        [ -n "$(git -C "$d" status --porcelain 2>/dev/null)" ] && continue
-        wt_head=$(git -C "$d" rev-parse HEAD 2>/dev/null || true)
-        [ -n "$wt_head" ] || continue
-        if git -C "$REPO" merge-base --is-ancestor "$wt_head" HEAD 2>/dev/null; then
+        is_old_dir "$d" || continue
+        can_rm=0
+        if is_committed_lane "$L"; then
+            can_rm=1
+        elif [ -z "$(git -C "$d" status --porcelain 2>/dev/null)" ]; then
+            wt_head=$(git -C "$d" rev-parse HEAD 2>/dev/null || true)
+            [ -n "$wt_head" ] && git -C "$REPO" merge-base --is-ancestor "$wt_head" HEAD 2>/dev/null && can_rm=1
+        fi
+        if [ "$can_rm" = 1 ]; then
             if [ "$DRY" = 1 ]; then
                 echo "would worktree remove $d"
             else
@@ -110,19 +124,20 @@ if [ -d "$WT" ] && [ -d "$REPO/.git" ]; then
     [ "$DRY" = 1 ] || git -C "$REPO" worktree prune 2>/dev/null || true
 fi
 
-# 5. Remove per-lane objdirs (arm64, amd64, x86_64) for inactive lanes
+# 5. Remove per-lane objdirs (arm64, amd64, x86_64) for inactive lanes (>30m old)
 if [ -d "$BUILD/out" ]; then
     for d in "$BUILD"/out/arm64-obj-* "$BUILD"/out/amd64-obj-* "$BUILD"/out/x86_64-obj-*; do
         [ -d "$d" ] || continue
         L=${d##*-obj-}
         is_active "$L" && continue
         protected_keep "$L" && continue
-        [ -d "$WT/$L" ] && [ -n "$(git -C "$WT/$L" status --porcelain 2>/dev/null)" ] && continue
+        is_old_dir "$d" || continue
+        [ -d "$WT/$L" ] && ! is_committed_lane "$L" && [ -n "$(git -C "$WT/$L" status --porcelain 2>/dev/null)" ] && continue
         rmv "$d"
     done
 fi
 
-# 6. Remove per-lane sysroots for inactive lanes (never touch base/good sysroots)
+# 6. Remove per-lane sysroots for inactive lanes (>30m old; never touch base/good sysroots)
 if [ -d "$BUILD" ]; then
     for d in "$BUILD"/sysroot-*; do
         [ -d "$d" ] || continue
@@ -130,7 +145,8 @@ if [ -d "$BUILD" ]; then
         case "$L" in arm64|arm64-good|amd64|amd64-good|x86_64|x86_64-good|*.new) continue ;; esac
         is_active "$L" && continue
         protected_keep "$L" && continue
-        [ -d "$WT/$L" ] && [ -n "$(git -C "$WT/$L" status --porcelain 2>/dev/null)" ] && continue
+        is_old_dir "$d" || continue
+        [ -d "$WT/$L" ] && ! is_committed_lane "$L" && [ -n "$(git -C "$WT/$L" status --porcelain 2>/dev/null)" ] && continue
         rmv "$d"
     done
 fi

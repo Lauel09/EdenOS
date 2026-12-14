@@ -4,7 +4,7 @@ ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd -P)
 BUILD="$ROOT/../build"
 TC="$BUILD/Developer/Platforms/ravynOS.platform/Developer/Toolchains/Default.xctoolchain/usr/bin/clang"
 SDK="$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk"
-SYSROOT="$BUILD/sysroot-arm64"
+SYSROOT="${WARMVM_SYSROOT:-$BUILD/sysroot-arm64}"
 OUT="$ROOT/out/H2/warmvm-agent"
 mkdir -p "$ROOT/out/H2"
 "$TC" -arch arm64 --sysroot="$SDK" -mmacos-version-min=10.15 -O2 -Wall -Wextra -Wno-unused-parameter -o "$OUT" "$ROOT/tools/warmvm/agent/warmvm-agent.c"

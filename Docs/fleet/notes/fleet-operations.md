@@ -12,5 +12,6 @@ metadata:
 - Heat/cost: opencode snapshot false (oc-xdg/opencode.json), lanes under taskpolicy -b, no scans of /System, git grep only.
 - Edit running scripts only by atomic replace (tmp + sh -n + mv).
 - End of a run: wip-push.sh / runtime-push.sh snapshot lanes without touching them; fold lane files into the main branch per lane.
-**Why:** user rulings 2026-12-10..13.
+- MCP & future harness: `tools/fleet/fleet-mcp.py` exposes safe fleet status/read/queue tools over stdio MCP (registered in `oc-xdg/opencode/opencode.json`). Future direction (user 2026-12-14): build a smarter Raven/Hermes-inspired DAG + memory harness layer on top of `tools/fleet`.
+**Why:** user rulings 2026-12-10..14.
 **How to apply:** tools/fleet/README.md has setup; Docs/fleet/STATE.md has live state.
