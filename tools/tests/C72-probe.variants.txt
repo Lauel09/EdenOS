@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: MPL-2.0
+# C72 variants: guest-only answers where the guest stages fixture plists
+# that do not exist on the macOS host (host golden is 0 for these domains).
+# Custom system-fixture domain C72Test (Enabled true / no Enabled /
+# bare <true/> / empty dict / Enabled as non-bool):
+c72.custom_on=1
+c72.custom_noenabled=1
+c72.custom_baretrue=1
+c72.custom_emptydict=1
+c72.custom_enabledstring=1
+# Local-override fixture C72Local (/Library file staged in guest only;
+# LocalOn is false in the system fixture, LocalOnlySys falls through):
+c72.local_on=1
+c72.local_only_local=1
+c72.local_fallback_system=1

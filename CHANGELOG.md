@@ -9,6 +9,7 @@
 ## 2026-12-14 — F33 gate PASS: CoreData breadth 4 (warm PASS 09:08, 69 checks + F31 regression)
 
 ## 2026-12-14 — F29 gate PASS: offscreen ImageIO (warm PASS 09:29, 392/392 golden)
+## 2026-12-14 — C72 gate PASS: libsystem_featureflags functional breadth (warm PASS r2 10:14, 96-line golden, 88 matched + 8 declared fixture variants)
 
 ## 2026-12-14 — C69 gate PASS: libsystem_trial functional breadth (warm PASS 08:56, 57/57 golden)
 
