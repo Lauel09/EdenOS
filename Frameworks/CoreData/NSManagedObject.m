@@ -11,6 +11,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import "NSEntityDescription-Private.h"
 #import <CoreData/NSAttributeDescription.h>
 #import <CoreData/NSRelationshipDescription.h>
+#import <CoreData/NSFetchedPropertyDescription.h>
+#import <CoreData/NSFetchRequest.h>
 #import <CoreData/CoreDataErrors.h>
 #import <CoreData/NSAtomicStoreCacheNode.h>
 #import <Foundation/NSRaise.h>
@@ -300,6 +302,28 @@ static Class F27AttributeValueClass(NSAttributeType type) {
     
     [self didAccessValueForKey:propertyName];
     
+    return result;
+   }
+  
+   else if([property isKindOfClass:[NSFetchedPropertyDescription class]]){
+    NSFetchedPropertyDescription *fetched=(NSFetchedPropertyDescription *)property;
+    NSFetchRequest *fetchRequest=[[fetched fetchRequest] copy];
+    NSPredicate    *predicate=[fetchRequest predicate];
+    NSDictionary   *variables=[NSDictionary dictionaryWithObjectsAndKeys:
+      self, @"FETCH_SOURCE",
+      fetched, @"FETCHED_PROPERTY", nil];
+
+    if(predicate!=nil)
+     [fetchRequest setPredicate:[predicate predicateWithSubstitutionVariables:variables]];
+
+    NSError *fetchError=nil;
+    NSArray *result=[_context executeFetchRequest:fetchRequest error:&fetchError];
+
+    [fetchRequest release];
+
+    if(result==nil)
+     result=[NSArray array];
+
     return result;
    }
   

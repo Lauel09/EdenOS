@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #import <Foundation/Foundation.h>
 
-@class NSManagedObject, NSManagedObjectID, NSMergeConflict;
+@class NSManagedObject, NSManagedObjectID, NSMergeConflict, NSConstraintConflict;
 
 typedef enum {
     NSErrorMergePolicyType = 0x00,
@@ -31,10 +31,29 @@ typedef enum {
 
 @end
 
+@interface NSConstraintConflict : NSObject {
+    NSArray *_constraint;
+    NSDictionary *_constraintValues;
+    NSManagedObject *_databaseObject;
+    NSDictionary *_databaseSnapshot;
+    NSArray *_conflictingObjects;
+    NSArray *_conflictingSnapshots;
+}
+
+- initWithConstraint:(NSArray *)constraint databaseObject:(NSManagedObject *)databaseObject databaseSnapshot:(NSDictionary *)databaseSnapshot conflictingObjects:(NSArray *)conflictingObjects conflictingSnapshots:(NSArray *)conflictingSnapshots;
+
+- (NSArray *)constraint;
+- (NSDictionary *)constraintValues;
+- (NSManagedObject *)databaseObject;
+- (NSDictionary *)databaseSnapshot;
+- (NSArray *)conflictingObjects;
+- (NSArray *)conflictingSnapshots;
+
+@end
+
 @interface NSMergePolicy : NSObject {
     NSMergePolicyType _mergeType;
 }
-
 + (NSMergePolicy *)errorMergePolicy;
 + (NSMergePolicy *)rollbackMergePolicy;
 + (NSMergePolicy *)overwriteMergePolicy;

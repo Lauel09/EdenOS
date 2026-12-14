@@ -58,6 +58,14 @@ id NSRollbackMergePolicy=nil;
 -(void)_uniqueObjectID:(NSManagedObjectID *)objectID;
 @end
 
+@interface NSManagedObjectContext(F68Private)
+-(void)_parentContextDidSave:(NSNotification *)notification;
+-(void)_discardConflictingObject:(NSManagedObject *)object;
+-(NSArray *)_constraintConflicts;
+-(BOOL)_saveToParentContext:(NSError **)errorp;
+-(void)_mergeChildObject:(NSManagedObject *)object inserted:(BOOL)inserted;
+@end
+
 @implementation NSManagedObjectContext
 
 -init {
@@ -98,6 +106,7 @@ id NSRollbackMergePolicy=nil;
 
 -(void)dealloc {
    [_storeCoordinator release];
+   [_parentContext release];
    [_undoManager release];
    [_registeredObjects release];
    [_insertedObjects release];
@@ -110,7 +119,49 @@ id NSRollbackMergePolicy=nil;
 }
 
 -(NSPersistentStoreCoordinator *)persistentStoreCoordinator {
+   if(_storeCoordinator == nil && _parentContext != nil)
+    return [_parentContext persistentStoreCoordinator];
    return _storeCoordinator;
+}
+
+-(NSManagedObjectContext *)parentContext {
+   return _parentContext;
+}
+
+-(void)setParentContext:(NSManagedObjectContext *)value {
+   if(value != nil && [value concurrencyType] == NSConfinementConcurrencyType)
+    [NSException raise:NSInvalidArgumentException format:@"Parent NSManagedObjectContext must use either NSPrivateQueueConcurrencyType or NSMainQueueConcurrencyType."];
+
+   if(_automaticallyMergesChangesFromParent && _parentContext != nil)
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:NSManagedObjectContextDidSaveNotification object:_parentContext];
+
+   value = [value retain];
+   [_parentContext release];
+   _parentContext = value;
+
+   if(_automaticallyMergesChangesFromParent && _parentContext != nil)
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_parentContextDidSave:) name:NSManagedObjectContextDidSaveNotification object:_parentContext];
+}
+
+-(BOOL)automaticallyMergesChangesFromParent {
+   return _automaticallyMergesChangesFromParent;
+}
+
+-(void)setAutomaticallyMergesChangesFromParent:(BOOL)value {
+   if(_automaticallyMergesChangesFromParent == value)
+    return;
+
+   if(_parentContext != nil)
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:NSManagedObjectContextDidSaveNotification object:_parentContext];
+
+   _automaticallyMergesChangesFromParent = value;
+
+   if(_automaticallyMergesChangesFromParent && _parentContext != nil)
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(_parentContextDidSave:) name:NSManagedObjectContextDidSaveNotification object:_parentContext];
+}
+
+-(void)_parentContextDidSave:(NSNotification *)notification {
+   [self mergeChangesFromContextDidSaveNotification:notification];
 }
 
 -(NSUndoManager *)undoManager {
@@ -301,7 +352,7 @@ id NSRollbackMergePolicy=nil;
 }
 
 -(NSAtomicStoreCacheNode *)_cacheNodeForObjectID:(NSManagedObjectID *)objectID {
-   NSAtomicStore *store=(NSAtomicStore *)[_storeCoordinator _persistentStoreForObjectID:objectID];
+   NSAtomicStore *store=(NSAtomicStore *)[[self persistentStoreCoordinator] _persistentStoreForObjectID:objectID];
 
    return [store cacheNodeForObjectID:objectID];
 }
@@ -409,7 +460,7 @@ static id F59AggregateExpression(NSExpression *expression, NSArray *objects) {
    NSEntityDescription *entity=[fetchRequest _entityOrNil];
 
    if(entity==nil && [fetchRequest entityName]!=nil){
-    entity=[[[_storeCoordinator managedObjectModel] entitiesByName] objectForKey:[fetchRequest entityName]];
+    entity=[[[[self persistentStoreCoordinator] managedObjectModel] entitiesByName] objectForKey:[fetchRequest entityName]];
 
     if(entity!=nil)
      [fetchRequest _setResolvedEntity:entity];
@@ -419,7 +470,7 @@ static id F59AggregateExpression(NSExpression *expression, NSArray *objects) {
    BOOL                 includesSubentities=[fetchRequest includesSubentities];
 
    if(affectedStores==nil)
-    affectedStores=[_storeCoordinator persistentStores];
+    affectedStores=[[self persistentStoreCoordinator] persistentStores];
 
    NSMutableArray *storeObjects=[NSMutableArray array];
 
@@ -452,7 +503,7 @@ static id F59AggregateExpression(NSExpression *expression, NSArray *objects) {
     if(offset>=[storeObjects count])
      [storeObjects removeAllObjects];
     else
-     [storeObjects removeObjectsInRange:NSMakeRange(0,offset)];
+     [storeObjects removeObjectsInRange:(NSRange){0,offset}];
    }
 
    NSMutableArray *result=storeObjects;
@@ -484,7 +535,7 @@ static id F59AggregateExpression(NSExpression *expression, NSArray *objects) {
    NSUInteger limit=[fetchRequest fetchLimit];
 
    if(limit>0 && [result count]>limit)
-    [result removeObjectsInRange:NSMakeRange(limit,[result count]-limit)];
+    [result removeObjectsInRange:(NSRange){limit,[result count]-limit}];
 
    if([fetchRequest resultType]==NSCountResultType)
     return [NSArray arrayWithObject:[NSNumber numberWithUnsignedInteger:[result count]]];
@@ -919,7 +970,7 @@ static id F33EvaluateBatchExpression(NSExpression *expression, NSManagedObject *
      NSEntityDescription *entity=[fetchRequest _entityOrNil];
 
      if(entity==nil){
-      entity=[[[_storeCoordinator managedObjectModel] entitiesByName] objectForKey:[fetchRequest entityName]];
+      entity=[[[[self persistentStoreCoordinator] managedObjectModel] entitiesByName] objectForKey:[fetchRequest entityName]];
 
       if(entity==nil)
        [NSException raise:NSInternalInconsistencyException format:@"NSFetchRequest could not locate an NSEntityDescription for entity name '%@'", [fetchRequest entityName]];
@@ -1597,6 +1648,20 @@ static id F33EvaluateBatchExpression(NSExpression *expression, NSManagedObject *
     }
    }
 
+   {
+    NSArray *constraintConflicts=[self _constraintConflicts];
+
+    if([constraintConflicts count]>0){
+     id policy=_mergePolicy!=nil?_mergePolicy:(id)NSErrorMergePolicy;
+     NSError *mergeError=nil;
+
+     if(![policy resolveConstraintConflicts:constraintConflicts error:&mergeError]){
+      if(errorp!=NULL) *errorp=mergeError;
+      return NO;
+     }
+    }
+   }
+
    [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextWillSaveNotification object:self];
 
    for(NSManagedObject *pending in [_insertedObjects allObjects])
@@ -1604,6 +1669,9 @@ static id F33EvaluateBatchExpression(NSExpression *expression, NSManagedObject *
 
    for(NSManagedObject *pending in [_updatedObjects allObjects])
     [pending willSave];
+
+   if(_parentContext != nil)
+    return [self _saveToParentContext:errorp];
    
 // delete cache nodes
    historyDeleted=[_deletedObjects allObjects];
@@ -1789,6 +1857,156 @@ static id F33EvaluateBatchExpression(NSExpression *expression, NSManagedObject *
 
 -(void)objectDidEndEditing:(id)editor {
    NSUnimplementedMethod();
+}
+
+
+-(void)_discardConflictingObject:(NSManagedObject *)object {
+   if([_insertedObjects containsObject:object]){
+    for(NSPropertyDescription *property in [[object entity] properties])
+     [object removeObserver:self forKeyPath:[property name]];
+
+    [_registeredObjects removeObject:object];
+    [_updatedObjects removeObject:object];
+    [_deletedObjects removeObject:object];
+    NSMapRemove(_objectIdToObject,[object objectID]);
+    [_insertedObjects removeObject:object];
+   }
+   else {
+    [self deleteObject:object];
+   }
+}
+
+-(NSArray *)_constraintConflicts {
+   NSMutableArray *conflicts=[NSMutableArray array];
+   NSMutableArray *candidates=[NSMutableArray arrayWithArray:[_insertedObjects allObjects]];
+   NSMutableSet   *handled=[NSMutableSet set];
+
+   for(NSManagedObject *object in _updatedObjects)
+    if(![_insertedObjects containsObject:object])
+     [candidates addObject:object];
+
+   for(NSManagedObject *object in candidates){
+    NSEntityDescription *entity=[object entity];
+
+    for(NSArray *constraint in [entity uniquenessConstraints]){
+     NSMutableArray *group=[NSMutableArray array];
+
+     for(NSManagedObject *other in candidates){
+      if(![[other entity] isKindOfEntity:entity])
+       continue;
+
+      BOOL equal=YES;
+
+      for(NSString *key in constraint){
+       id mine=[object valueForKey:key];
+       id theirs=[other valueForKey:key];
+
+       if(mine==nil ? theirs!=nil : ![mine isEqual:theirs]){
+        equal=NO;
+        break;
+       }
+      }
+
+      if(equal)
+       [group addObject:other];
+     }
+
+     if([group count]<2)
+      continue;
+
+     NSMutableString *groupKey=[NSMutableString string];
+
+     for(NSString *key in constraint)
+      [groupKey appendFormat:@"%@,",key];
+     for(NSManagedObject *member in group)
+      [groupKey appendFormat:@"%@;",[member objectID]];
+
+     if([handled containsObject:groupKey])
+      continue;
+     [handled addObject:groupKey];
+
+     NSMutableArray *snapshots=[NSMutableArray array];
+
+     for(NSManagedObject *member in group){
+      NSDictionary *committed=[member _committedValues];
+
+      [snapshots addObject:committed!=nil?committed:(id)[NSNull null]];
+     }
+
+     NSConstraintConflict *conflict=[[NSConstraintConflict alloc] initWithConstraint:constraint databaseObject:nil databaseSnapshot:nil conflictingObjects:group conflictingSnapshots:snapshots];
+
+     [conflicts addObject:conflict];
+     [conflict release];
+    }
+   }
+
+   return conflicts;
+}
+
+-(void)_mergeChildObject:(NSManagedObject *)object inserted:(BOOL)inserted {
+   NSManagedObject *mine=[self objectRegisteredForID:[object objectID]];
+
+   if(mine==nil)
+    mine=[self objectWithID:[object objectID]];
+
+   for(NSPropertyDescription *property in [[object entity] properties]){
+    NSString *key=[property name];
+    id        value=[object primitiveValueForKey:key];
+
+    if(value!=nil)
+     [mine setPrimitiveValue:value forKey:key];
+   }
+
+   if(inserted)
+    [self insertObject:mine];
+   else {
+    [_updatedObjects addObject:mine];
+    _hasChanges=YES;
+   }
+}
+
+-(BOOL)_saveToParentContext:(NSError **)errorp {
+   NSArray *inserted=[_insertedObjects allObjects];
+   NSArray *updated=[_updatedObjects allObjects];
+   NSArray *deleted=[_deletedObjects allObjects];
+
+   for(NSManagedObject *object in inserted)
+    [_parentContext _mergeChildObject:object inserted:YES];
+
+   for(NSManagedObject *object in updated)
+    if(![_insertedObjects containsObject:object])
+     [_parentContext _mergeChildObject:object inserted:NO];
+
+   for(NSManagedObject *object in deleted){
+    NSManagedObject *mine=[_parentContext objectRegisteredForID:[object objectID]];
+
+    if(mine==nil)
+     mine=[_parentContext objectWithID:[object objectID]];
+
+    [_parentContext deleteObject:mine];
+   }
+
+   NSMutableDictionary *info=[NSMutableDictionary dictionary];
+
+   if([inserted count]>0)
+    [info setObject:inserted forKey:NSInsertedObjectsKey];
+   if([updated count]>0)
+    [info setObject:updated forKey:NSUpdatedObjectsKey];
+   if([deleted count]>0)
+    [info setObject:deleted forKey:NSDeletedObjectsKey];
+
+   [[NSNotificationCenter defaultCenter] postNotificationName:NSManagedObjectContextDidSaveNotification object:self userInfo:info];
+
+   for(NSManagedObject *object in inserted)
+    [object didSave];
+   for(NSManagedObject *object in updated)
+    [object didSave];
+
+   [_insertedObjects removeAllObjects];
+   [_updatedObjects removeAllObjects];
+   [_deletedObjects removeAllObjects];
+   _hasChanges=NO;
+   return YES;
 }
 
 @end

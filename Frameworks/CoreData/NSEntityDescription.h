@@ -21,6 +21,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     id _versionHashModifier;
     NSMutableDictionary *_selectorPropertyMap;
     NSArray *_indexes;
+    NSArray *_uniquenessConstraints;
     BOOL _isAbstract;
     BOOL _hasBeenInstantiated;
 }
@@ -38,6 +39,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSString *)managedObjectClassName;
 - (NSArray *)properties;
 - (NSArray *)indexes;
+- (NSArray *)uniquenessConstraints;
 - (NSArray *)subentities;
 - (NSDictionary *)userInfo;
 - (NSData *)versionHash;
@@ -50,6 +52,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)setManagedObjectClassName:(NSString *)value;
 - (void)setProperties:(NSArray *)value;
 - (void)setIndexes:(NSArray *)value;
+- (void)setUniquenessConstraints:(NSArray *)value;
 - (void)setSubentities:(NSArray *)value;
 - (void)setUserInfo:(NSDictionary *)value;
 - (void)setVersionHashModifier:(NSString *)value;

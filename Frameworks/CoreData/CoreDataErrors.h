@@ -36,6 +36,7 @@ enum {
     NSPersistentStoreIncompleteSaveError = 134040,
     NSPersistentStoreSaveConflictsError = 134050,
     NSManagedObjectMergeError = 133020,
+    NSManagedObjectConstraintMergeError = 133021,
     NSPersistentStoreOperationError = 134070,
     NSPersistentStoreOpenError = 134080,
     NSPersistentStoreTimeoutError = 134090,

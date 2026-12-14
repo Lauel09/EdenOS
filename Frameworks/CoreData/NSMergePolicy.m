@@ -5,8 +5,61 @@
 #import <CoreData/NSManagedObjectID.h>
 #import <CoreData/CoreDataErrors.h>
 
-@implementation NSMergeConflict
+@interface NSManagedObjectContext (F68ConstraintPrivate)
+- (void)_discardConflictingObject:(NSManagedObject *)object;
+@end
 
+@implementation NSConstraintConflict
+
+-initWithConstraint:(NSArray *)constraint databaseObject:(NSManagedObject *)databaseObject databaseSnapshot:(NSDictionary *)databaseSnapshot conflictingObjects:(NSArray *)conflictingObjects conflictingSnapshots:(NSArray *)conflictingSnapshots {
+    _constraint = [constraint copy];
+    _databaseObject = [databaseObject retain];
+    _databaseSnapshot = [databaseSnapshot copy];
+    _conflictingObjects = [conflictingObjects copy];
+    _conflictingSnapshots = [conflictingSnapshots copy];
+
+    NSMutableDictionary *values = [NSMutableDictionary dictionary];
+
+    for (NSString *key in _constraint) {
+        for (NSManagedObject *object in _conflictingObjects) {
+            id value = [object valueForKey:key];
+
+            if (value != nil) {
+                [values setObject:value forKey:key];
+                break;
+            }
+        }
+        if ([values objectForKey:key] == nil && _databaseSnapshot != nil) {
+            id value = [_databaseSnapshot objectForKey:key];
+
+            if (value != nil)
+                [values setObject:value forKey:key];
+        }
+    }
+    _constraintValues = [values copy];
+    return self;
+}
+
+-(void)dealloc {
+    [_constraint release];
+    [_constraintValues release];
+    [_databaseObject release];
+    [_databaseSnapshot release];
+    [_conflictingObjects release];
+    [_conflictingSnapshots release];
+    [super dealloc];
+}
+
+-(NSArray *)constraint { return _constraint; }
+-(NSDictionary *)constraintValues { return _constraintValues; }
+-(NSManagedObject *)databaseObject { return _databaseObject; }
+-(NSDictionary *)databaseSnapshot { return _databaseSnapshot; }
+-(NSArray *)conflictingObjects { return _conflictingObjects; }
+-(NSArray *)conflictingSnapshots { return _conflictingSnapshots; }
+
+@end
+
+@implementation NSMergeConflict
 -initWithSource:(NSManagedObject *)sourceObject newVersion:(NSUInteger)newVersion oldVersion:(NSUInteger)oldVersion cachedSnapshot:(NSDictionary *)cachedSnapshot persistedSnapshot:(NSDictionary *)persistedSnapshot {
     _sourceObject = sourceObject;
     _newVersion = newVersion;
@@ -128,6 +181,57 @@ static NSMergePolicy *gStoreTrumpPolicy = nil;
 }
 
 - (BOOL)resolveConstraintConflicts:(NSArray *)list error:(NSError **)error {
+    if(_mergeType == NSErrorMergePolicyType) {
+        if(error != NULL) {
+            NSDictionary *userInfo = [NSDictionary dictionaryWithObjectsAndKeys:
+                list, @"conflictList",
+                @"Unable to merge the changes", NSLocalizedDescriptionKey, nil];
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSManagedObjectConstraintMergeError userInfo:userInfo];
+        }
+        return NO;
+    }
+
+    for(NSConstraintConflict *conflict in list) {
+        NSArray *objects = [conflict conflictingObjects];
+        NSManagedObject *databaseObject = [conflict databaseObject];
+        NSDictionary *databaseSnapshot = [conflict databaseSnapshot];
+
+        if(databaseObject == nil) {
+            if(_mergeType == NSRollbackMergePolicyType) {
+                for(NSManagedObject *object in objects)
+                    [[object managedObjectContext] _discardConflictingObject:object];
+                continue;
+            }
+
+            NSManagedObject *winner = [objects lastObject];
+
+            for(NSManagedObject *object in objects) {
+                if(object == winner)
+                    continue;
+                [[object managedObjectContext] _discardConflictingObject:object];
+            }
+            continue;
+        }
+
+        for(NSManagedObject *object in objects) {
+            NSDictionary *changed = [object changedValues];
+
+            for(NSString *key in databaseSnapshot) {
+                if(_mergeType == NSMergeByPropertyObjectTrumpMergePolicyType && [changed objectForKey:key] != nil)
+                    continue;
+                if(_mergeType == NSOverwriteMergePolicyType)
+                    continue;
+
+                id value = [databaseSnapshot objectForKey:key];
+
+                if(value == [NSNull null])
+                    value = nil;
+
+                [object setPrimitiveValue:value forKey:key];
+            }
+        }
+    }
+
     return YES;
 }
 

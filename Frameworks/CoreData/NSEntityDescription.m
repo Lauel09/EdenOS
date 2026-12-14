@@ -383,6 +383,18 @@ static NSString *propertyNameForSelector(SEL selector) {
 }
 
 
+-(NSArray *)uniquenessConstraints {
+   return _uniquenessConstraints;
+}
+
+
+-(void)setUniquenessConstraints:(NSArray *)value {
+   value=[value copy];
+   [_uniquenessConstraints release];
+   _uniquenessConstraints=value;
+}
+
+
 -(NSArray *)subentities {
    return [_subentities allValues];
 }

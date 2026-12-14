@@ -49,6 +49,8 @@ typedef enum {
     NSManagedObjectContextConcurrencyType _concurrencyType;
     NSLock *_lock;
     NSPersistentStoreCoordinator *_storeCoordinator;
+    NSManagedObjectContext *_parentContext;
+    BOOL _automaticallyMergesChangesFromParent;
     NSUndoManager *_undoManager;
     BOOL _retainsRegisteredObjects;
     BOOL _propagatesDeletesAtEndOfEvent;
@@ -73,6 +75,10 @@ typedef enum {
 }
 
 - (NSPersistentStoreCoordinator *)persistentStoreCoordinator;
+- (NSManagedObjectContext *)parentContext;
+- (void)setParentContext:(NSManagedObjectContext *)value;
+- (BOOL)automaticallyMergesChangesFromParent;
+- (void)setAutomaticallyMergesChangesFromParent:(BOOL)value;
 - (NSUndoManager *)undoManager;
 - (BOOL)retainsRegisteredObjects;
 - (BOOL)propagatesDeletesAtEndOfEvent;
