@@ -81,7 +81,7 @@ static struct asl_context* _simple_asl_get_context(void);
 static void _simple_asl_init_context(void *ctx);
 static int _simple_asl_connect(const char *log_path);
 static void _simple_asl_connect_once(void * __unused arg);
-static int _simple_asl_get_fd(void);
+int _simple_asl_get_fd(void);
 
 /*
  * Simplified ASL log interface; does not use malloc.  Unfortunately, this
@@ -138,7 +138,7 @@ _simple_asl_connect_once(void * __unused once_arg)
 	ctx->asl_fd = _simple_asl_connect(ASL_LOG_PATH);
 }
 
-static int
+int
 _simple_asl_get_fd(void)
 {
 	struct asl_context *ctx = _simple_asl_get_context();

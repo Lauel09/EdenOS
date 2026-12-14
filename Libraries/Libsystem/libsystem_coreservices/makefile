@@ -1,7 +1,7 @@
 SUBDIR =
 MK_WERROR = no
 LIB = system_coreservices
-SRCS = sysdir.c
+SRCS = sysdir.c dirhelper.c
 
 SLF = /System/Library/Frameworks
 CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \

@@ -2,6 +2,7 @@ SUBDIR =
 MK_WERROR = no
 LIB = system_darwin
 SRCS = bsd.c \
+	c63_darwin.c \
 	d7_variant.c \
 	ctl.c \
 	dirstat.c \

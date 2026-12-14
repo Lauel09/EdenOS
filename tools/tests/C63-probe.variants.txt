@@ -1,0 +1,14 @@
+# C63 guest-only lines (host crashes/fails in-probe; see Docs/compat/C63.md)
+c63.dh0.null=0
+c63.dh0.shape=1
+c63.dh1.null=0
+c63.dh1.shape=1
+c63.dh2.null=0
+c63.dh2.shape=1
+c63.aslfd.valid=0
+c63.memcmp.eq0=1
+c63.memcmp.zvs_neg=1
+c63.memcmp.diff_lt=1
+c63.memcmp.diff_gt=1
+c63.memcmp=child_crashed=0
+c63.priv.all=~/Library;/Library;/Network/Library;/System/Library;
