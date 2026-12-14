@@ -86,6 +86,8 @@ struct SSLContext {
     bool enabledSet;
     CFArrayRef alpnList;
     CFDataRef alpnSelected;
+    CFArrayRef trustedRoots;
+    Boolean trustedRootsReplace;
     uint8_t *peerID;
     size_t peerIDLen;
     int hsState;
@@ -129,6 +131,7 @@ static void ssl_finalize(CFTypeRef cf) {
     free(c->enabled);
     if (c->alpnList) CFRelease(c->alpnList);
     if (c->alpnSelected) CFRelease(c->alpnSelected);
+    if (c->trustedRoots) CFRelease(c->trustedRoots);
     free(c->peerID);
     free(c->hsBuf);
     free(c->inBuf);
@@ -569,6 +572,10 @@ static OSStatus verify_trust(struct SSLContext *c) {
     CFRelease(pol);
     CFRelease(pols);
     if (st != 0 || !trust) return errSSLXCertChainInvalid;
+    if (c->trustedRoots) {
+        SecTrustSetAnchorCertificates(trust, c->trustedRoots);
+        SecTrustSetAnchorCertificatesOnly(trust, c->trustedRootsReplace);
+    }
     CFErrorRef err = NULL;
     bool ok = SecTrustEvaluateWithError(trust, &err);
     OSStatus result = 0;
@@ -1311,6 +1318,20 @@ OSStatus SSLCopyALPNProtocols(SSLContextRef context, CFArrayRef *alpnProtocols) 
     } else {
         *alpnProtocols = CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
     }
+    return 0;
+}
+
+OSStatus SSLSetTrustedRoots(SSLContextRef context, CFArrayRef trustedRoots, Boolean replaceExisting) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    if (context->trustedRoots) CFRelease(context->trustedRoots);
+    context->trustedRoots = trustedRoots ? (CFArrayRef)CFRetain(trustedRoots) : NULL;
+    context->trustedRootsReplace = replaceExisting;
+    return 0;
+}
+
+OSStatus SSLCopyTrustedRoots(SSLContextRef context, CFArrayRef *trustedRoots) {
+    if (!is_ssl_ctx(context) || !trustedRoots) return ERR_PARAM2;
+    *trustedRoots = context->trustedRoots ? (CFArrayRef)CFRetain(context->trustedRoots) : NULL;
     return 0;
 }
 

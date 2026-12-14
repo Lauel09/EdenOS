@@ -691,7 +691,6 @@ struct _CCCryptor {
     size_t klen;
     size_t buflen, kspos;
     size_t total;
-    int finalized;
 };
 
 static size_t c10_blocksize(uint32_t alg) {
@@ -756,7 +755,7 @@ int CCCryptorCreate(uint32_t op, uint32_t alg, uint32_t options,
                     const void *key, size_t keyLength, const void *iv,
                     struct _CCCryptor **ref) {
     if (ref == NULL) return c10_kCCParamError;
-    if (options & ~(uint32_t)3) return c10_kCCParamError;
+    /* The host ignores option bits other than ECB (2) and PKCS#7 (1). */
     struct _CCCryptor *c = c10_create(op, (options & 2) ? c10_modeECB : c10_modeCBC,
             alg, (options & 1) ? c10_padPKCS7 : c10_padNone, iv, key, keyLength, ref);
     return c ? c10_kCCSuccess : (!c10_valid_key(alg, keyLength) ? c10_kCCKeySizeError : c10_kCCParamError);
@@ -787,7 +786,7 @@ int CCCryptorReset(struct _CCCryptor *ref, const void *iv) {
     size_t bs = c10_blocksize(ref->alg);
     if (iv && ref->alg != 4) memcpy(ref->iv, iv, bs);
     memcpy(ref->chain, ref->iv, bs);
-    ref->buflen = 0; ref->kspos = 0; ref->total = 0; ref->finalized = 0;
+    ref->buflen = 0; ref->kspos = 0; ref->total = 0;
     if (ref->alg == 4) c10_rc4_init(&ref->rc4, ref->key, ref->klen);
     return c10_kCCSuccess;
 }
@@ -811,7 +810,6 @@ int CCCryptorUpdate(struct _CCCryptor *ref, const void *vin, size_t inlen,
     size_t written = 0;
     if (moved) *moved = 0;
     if (ref == NULL || (inlen && in == NULL)) return c10_kCCParamError;
-    if (ref->finalized) return c10_kCCCallSequenceError;
     size_t bs = c10_blocksize(ref->alg);
     if (bs == 1) { /* RC4 stream */
         if (outavail < inlen) { if (moved) *moved = inlen; return c10_kCCBufferTooSmall; }
@@ -820,13 +818,24 @@ int CCCryptorUpdate(struct _CCCryptor *ref, const void *vin, size_t inlen,
         if (moved) *moved = inlen;
         return c10_kCCSuccess;
     }
-    if (ref->mode == c10_modeCTR) {
+    if (ref->mode == c10_modeCTR || ref->mode == c10_modeCFB || ref->mode == c10_modeOFB) {
         if (outavail < inlen) { if (moved) *moved = inlen; return c10_kCCBufferTooSmall; }
-        for (size_t i = 0; i < inlen; i += bs) {
-            unsigned char ks[16]; size_t n = inlen - i < bs ? inlen - i : bs;
-            c10_block_enc(ref, ref->chain, ks);
-            for (size_t j = 0; j < n; j++) out[i+j] = (unsigned char)(in[i+j] ^ ks[j]);
-            c10_ctr_inc(ref->chain); /* big-endian counter (Apple's only CTR) */
+        size_t i = 0;
+        while (i < inlen) {
+            if (ref->kspos == 0) {
+                c10_block_enc(ref, ref->chain, ref->ks);
+                if (ref->mode == c10_modeCTR) c10_ctr_inc(ref->chain); /* big-endian counter */
+                else if (ref->mode == c10_modeOFB) memcpy(ref->chain, ref->ks, bs);
+            }
+            size_t n = inlen - i;
+            if (n > bs - ref->kspos) n = bs - ref->kspos;
+            for (size_t j = 0; j < n; j++) {
+                unsigned char c = (unsigned char)(in[i+j] ^ ref->ks[ref->kspos+j]);
+                out[i+j] = c;
+                if (ref->mode == c10_modeCFB) ref->chain[ref->kspos+j] = ref->op == 0 ? c : in[i+j];
+            }
+            ref->kspos = (ref->kspos + n) % bs;
+            i += n;
         }
         ref->total += inlen;
         if (moved) *moved = inlen;
@@ -848,33 +857,6 @@ int CCCryptorUpdate(struct _CCCryptor *ref, const void *vin, size_t inlen,
         if (moved) *moved = inlen;
         return c10_kCCSuccess;
     }
-    if (ref->mode == c10_modeCFB || ref->mode == c10_modeOFB) {
-        size_t avail = ref->buflen + inlen;
-        size_t blocks = avail / bs;
-        size_t need = blocks * bs;
-        if (outavail < need) { if (moved) *moved = need; return c10_kCCBufferTooSmall; }
-        size_t pos = 0;
-        while (blocks--) {
-            size_t take = bs - ref->buflen;
-            if (take > inlen - pos) take = inlen - pos;
-            memcpy(ref->buf + ref->buflen, in + pos, take);
-            ref->buflen += take; pos += take;
-            if (ref->buflen < bs) break;
-            c10_block_enc(ref, ref->chain, ref->ks);
-            for (size_t j = 0; j < bs; j++) out[written+j] = (unsigned char)(ref->buf[j] ^ ref->ks[j]);
-            if (ref->mode == c10_modeOFB) memcpy(ref->chain, ref->ks, bs);
-            else memcpy(ref->chain, ref->op == 0 ? out + written : ref->buf, bs);
-            written += bs; ref->buflen = 0; ref->total += bs;
-        }
-        if (pos < inlen) {
-            size_t rem = inlen - pos;
-            memcpy(ref->buf + ref->buflen, in + pos, rem);
-            ref->buflen += rem;
-        }
-        if (moved) *moved = written;
-        return c10_kCCSuccess;
-    }
-
     /* ECB / CBC block modes, with PKCS#7 holdback on decrypt. */
     size_t hold = (ref->padding == c10_padPKCS7 && ref->op == 1) ? bs : 0;
     size_t avail = ref->buflen + inlen;
@@ -922,12 +904,12 @@ int CCCryptorFinal(struct _CCCryptor *ref, void *vout, size_t outavail, size_t *
     size_t bs = c10_blocksize(ref->alg);
     if (bs == 1 || ref->mode == c10_modeCTR || ref->mode == c10_modeCFB ||
         ref->mode == c10_modeCFB8 || ref->mode == c10_modeOFB) {
-        ref->finalized = 1; return c10_kCCSuccess;
+        return c10_kCCSuccess;
     }
     if (outavail < bs) return c10_kCCBufferTooSmall;
     if (ref->padding == c10_padNone) {
         if (ref->buflen) return c10_kCCAlignmentError;
-        ref->finalized = 1; return c10_kCCSuccess;
+        return c10_kCCSuccess;
     }
     unsigned char blk[16], r[16];
     memcpy(blk, ref->buf, bs);
@@ -955,7 +937,6 @@ int CCCryptorFinal(struct _CCCryptor *ref, void *vout, size_t outavail, size_t *
     }
     memcpy(out, r, n);
     if (moved) *moved = n;
-    ref->finalized = 1;
     return c10_kCCSuccess;
 }
 int CCCrypt(uint32_t op, uint32_t alg, uint32_t options, const void *key, size_t klen,
