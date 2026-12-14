@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - F75 gate PASS: CoreText breadth 5 (ruby annotation API, run delegate metrics, multi-run splitting, language extents, frame progression; 86 host-golden checks)
 ## 2026-12-15 - B52 gate PASS: Security breadth 11 (SecCms API slice, certs-only SignedData encoder + BER decoder + digest contexts, SecCertificateFindByEmail/SubjectKeyID; 35-line host golden, 2x warm gate)
 ## 2026-12-15 - C107 gate PASS: libsystem_c breadth 4 (ftell cookie streams, TZ default rules, UTF-8 wcwidth ranges; 508+247+135 host-golden checks)
 ## 2026-12-15 - C106 gate PASS: libxpc breadth 3 (connection finalizer callback + refcount teardown, global-queue error handlers, suspend/resume, send_barrier; host-golden xpc probe)

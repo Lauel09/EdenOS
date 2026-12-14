@@ -62,6 +62,10 @@ const CFStringRef kCTBaselineOriginalFont = (CFStringRef)@"CTBaselineOriginalFon
 
 CFTypeID CTFontGetTypeID(void) { return (CFTypeID)_EdenCTFontTypeID; }
 
+BOOL _EdenCTFontIsFont(CFTypeRef obj) {
+    return obj != NULL && [(id)obj isKindOfClass:[KTFont class]];
+}
+
 /* ---- OpenType name table ---- */
 
 /* Name IDs behind the kCTFont*NameKey constants (Apple name table IDs). */

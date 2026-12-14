@@ -6,10 +6,12 @@ SLF = /System/Library/Frameworks
 INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
 SRCS = CTFont.m KTFont.m CTLine.m CTFontDescriptor.m CTFontTraits.m CTStringAttributes.m \
-	CTParagraphStyle.m CTTextTab.m CTGlyphInfo.m CTRunDelegate.m CTTypesetter.m CTFontCollection.m CTFontManager.m
+	CTParagraphStyle.m CTTextTab.m CTGlyphInfo.m CTRunDelegate.m CTTypesetter.m CTFontCollection.m CTFontManager.m \
+	CTRubyAnnotation.m
 HEADERS = CoreText.h CoreTextExport.h CTFont.h KTFont.h CTLine.h CTFrame.h CTFramesetter.h \
 	CTFontDescriptor.h CTFontTraits.h CTStringAttributes.h CTParagraphStyle.h CTTextTab.h \
-	CTGlyphInfo.h CTRunDelegate.h CTTypesetter.h CTFontCollection.h CTFontManager.h
+	CTGlyphInfo.h CTRunDelegate.h CTTypesetter.h CTFontCollection.h CTFontManager.h \
+	CTRubyAnnotation.h
 RESOURCES = Info.plist
 # LC versions per SDK CoreText.tbd (MacOSX26.2.sdk): cur 877.2, compat absent (=1).
 LDFLAGS = -F${SYSROOT_DIR}/System/Library/Frameworks \

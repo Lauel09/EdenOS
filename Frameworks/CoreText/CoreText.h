@@ -15,6 +15,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreText/CTTextTab.h>
 #import <CoreText/CTGlyphInfo.h>
 #import <CoreText/CTRunDelegate.h>
+#import <CoreText/CTRubyAnnotation.h>
 #import <CoreText/CTLine.h>
 #import <CoreText/CTTypesetter.h>
 #import <CoreText/CTFrame.h>

@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CGFont.h>
+#import <CoreText/CTRunDelegate.h>
+#import <CoreText/CTRubyAnnotation.h>
 
 /* Type IDs for the CoreText objects; each is distinct and stable for the
    lifetime of the process (Apple's are CF-assigned, ours are fixed). */
@@ -16,7 +18,8 @@ enum {
     _EdenCTTextTabTypeID = 19,
     _EdenCTGlyphInfoTypeID = 20,
     _EdenCTRunDelegateTypeID = 21,
-    _EdenCTTypesetterTypeID = 22
+    _EdenCTTypesetterTypeID = 22,
+    _EdenCTRubyAnnotationTypeID = 23
 };
 
 @interface _EdenCTFontDescriptor : NSObject {
@@ -60,3 +63,14 @@ enum {
 /* Process-scoped font registry hook: returns a +1 CGFont for a name
    registered through CTFontManager, or NULL. */
 CGFontRef _EdenCTFontManagerCopyFontForName(CFStringRef name);
+
+/* Callbacks stored in a CTRunDelegate (CTRunDelegate.m). */
+const CTRunDelegateCallbacks *_EdenCTRunDelegateCallbacks(CTRunDelegateRef delegate);
+BOOL _EdenCTRunDelegateIsDelegate(CFTypeRef obj);
+
+/* A CTFont object (KTFont) regardless of the CF type-ID bridge. */
+BOOL _EdenCTFontIsFont(CFTypeRef obj);
+
+/* Attributes a ruby annotation was created with, or NULL. */
+CFDictionaryRef _EdenCTRubyAnnotationGetAttributes(CTRubyAnnotationRef rubyAnnotation);
+BOOL _EdenCTRubyAnnotationIsRuby(CFTypeRef obj);
