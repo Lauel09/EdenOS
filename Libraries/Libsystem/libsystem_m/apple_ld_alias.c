@@ -9,25 +9,39 @@
  * whose msun sources use quad-layout bit unions.
  */
 #include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+/* Bit-test classification (no FP compares, so sNaN inputs raise no
+ * FE_INVALID, matching macOS; __isnormal is true for finite nonzero
+ * values including denormals). Host probe: tools/tests/C61-probe.c. */
+static int a_d_isnan(double x) { uint64_t u; memcpy(&u, &x, 8); return (u & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL && (u & 0x000fffffffffffffULL); }
+static int a_d_isfinite(double x) { uint64_t u; memcpy(&u, &x, 8); return (u & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL; }
+static int a_d_isnormal(double x) { uint64_t u; memcpy(&u, &x, 8); return (u & 0x7fffffffffffffffULL) != 0 && (u & 0x7ff0000000000000ULL) != 0x7ff0000000000000ULL; }
+static int a_d_signbit(double x) { uint64_t u; memcpy(&u, &x, 8); return (int)(u >> 63); }
+static int a_f_isnan(float x) { uint32_t u; memcpy(&u, &x, 4); return (u & 0x7f800000U) == 0x7f800000U && (u & 0x007fffffU); }
+static int a_f_isfinite(float x) { uint32_t u; memcpy(&u, &x, 4); return (u & 0x7f800000U) != 0x7f800000U; }
+static int a_f_isnormal(float x) { uint32_t u; memcpy(&u, &x, 4); return (u & 0x7fffffffU) != 0 && (u & 0x7f800000U) != 0x7f800000U; }
+static int a_f_signbit(float x) { uint32_t u; memcpy(&u, &x, 4); return (int)(u >> 31); }
 
 /* Classification helpers (msun s_isfinite/s_isnan/s_isnormal/s_signbit
  * dropped on arm64: their IEEEl2bits unions assume ld80/ld128). */
-int __isfinite(double x) { return __builtin_isfinite(x); }
-int __isfinitef(float x) { return __builtin_isfinite(x); }
-int __isfinitel(long double x) { return __builtin_isfinite(x); }
+int __isfinite(double x) { return a_d_isfinite(x); }
+int __isfinitef(float x) { return a_f_isfinite(x); }
+int __isfinitel(long double x) { return a_d_isfinite((double)x); }
 
-int isnan(double x) { return __builtin_isnan(x); }
-int isnanf(float x) { return __builtin_isnan(x); }
-int __isnanf(float x) { return __builtin_isnan(x); }
-int __isnanl(long double x) { return __builtin_isnan(x); }
+int isnan(double x) { return a_d_isnan(x); }
+int isnanf(float x) { return a_f_isnan(x); }
+int __isnanf(float x) { return a_f_isnan(x); }
+int __isnanl(long double x) { return a_d_isnan((double)x); }
 
-int __isnormal(double x) { return __builtin_isnormal(x); }
-int __isnormalf(float x) { return __builtin_isnormal(x); }
-int __isnormall(long double x) { return __builtin_isnormal(x); }
+int __isnormal(double x) { return a_d_isnormal(x); }
+int __isnormalf(float x) { return a_f_isnormal(x); }
+int __isnormall(long double x) { return a_d_isnormal((double)x); }
 
-int __signbit(double x) { return __builtin_signbit(x); }
-int __signbitf(float x) { return __builtin_signbit(x); }
-int __signbitl(long double x) { return __builtin_signbit(x); }
+int __signbit(double x) { return a_d_signbit(x); }
+int __signbitf(float x) { return a_f_signbit(x); }
+int __signbitl(long double x) { return a_d_signbit((double)x); }
 
 /* *l aliases of the double functions (same address on macOS arm64). */
 __strong_reference(carg, cargl);

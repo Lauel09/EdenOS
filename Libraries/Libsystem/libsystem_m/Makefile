@@ -259,14 +259,50 @@ SRCS = b_tgamma.c \
 	s_csinhf.c \
 	s_ctanh.c \
 	s_ctanhf.c \
-	s_modf.c apple_libm.c apple_fenv.c c53_libm.c
+	s_modf.c apple_libm.c apple_fenv.c c53_libm.c c61_libm.c
 
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 # Darwin arm64 long double is double: drop ld80/ld128 *l sources and the
 # classification sources with quad bit unions; apple_ld_alias.c provides
 # the *l symbols as aliases of the double functions (macOS arm64 ABI).
 SRCS := ${SRCS:Ncatrigl.c:Ne_acoshl.c:Ne_acosl.c:Ne_asinl.c:Ne_atan2l.c:Ne_atanhl.c:Ne_coshl.c:Ne_fmodl.c:Ne_hypotl.c:Ne_lgammal.c:Ne_lgammal_r.c:Ne_powl.c:Ne_remainderl.c:Ne_sinhl.c:Ne_sqrtl.c:Ninvtrig.c:Nk_cosl.c:Nk_sinl.c:Nk_tanl.c:Ns_asinhl.c:Ns_atanl.c:Ns_cargl.c:Ns_cbrtl.c:Ns_ceill.c:Ns_cexpl.c:Ns_cimagl.c:Ns_clogl.c:Ns_conjl.c:Ns_copysignl.c:Ns_cosl.c:Ns_cospil.c:Ns_cprojl.c:Ns_cpowl.c:Ns_creall.c:Ns_csqrtl.c:Ns_erfl.c:Ns_exp2l.c:Ns_expl.c:Ns_fabsl.c:Ns_floorl.c:Ns_fmal.c:Ns_fmaxl.c:Ns_fminl.c:Ns_frexpl.c:Ns_ilogbl.c:Ns_llrintl.c:Ns_logbl.c:Ns_logl.c:Ns_lrintl.c:Ns_modfl.c:Ns_nanl.c:Ns_nextafterl.c:Ns_nexttoward.c:Ns_remquol.c:Ns_rintl.c:Ns_roundl.c:Ns_scalbnl.c:Ns_sinl.c:Ns_sincosl.c:Ns_sinpil.c:Ns_tanhl.c:Ns_tanl.c:Ns_tanpil.c:Ns_truncl.c:Nw_cabsl.c:Nb_tgammal.c:Ns_isfinite.c:Ns_isnan.c:Ns_isnormal.c:Ns_signbit.c}
+SRCS := ${SRCS:Ne_sqrt.c:Ns_ceil.c:Ns_floor.c:Ns_trunc.c:Ns_round.c:Ns_ceilf.c:Ns_floorf.c:Ns_truncf.c:Ns_roundf.c:Ns_fmax.c:Ns_fmin.c:Ns_fmaxf.c:Ns_fminf.c:Ns_nearbyint.c:Ns_nearbyintf.c}
 SRCS += apple_ld_alias.c
+CFLAGS.e_fmod.c = -Dfmod=___c61_fmod_impl -DC61_NO_ALIASES
+CFLAGS.e_fmodf.c = -Dfmodf=___c61_fmodf_impl -DC61_NO_ALIASES
+CFLAGS.e_lgamma.c = -Dlgamma=___c61_lgamma_impl -DC61_NO_ALIASES
+CFLAGS.e_lgamma_r.c = -Dlgamma_r=___c61_lgamma_r_impl -DC61_NO_ALIASES
+CFLAGS.e_lgammaf.c = -Dlgammaf=___c61_lgammaf_impl -DC61_NO_ALIASES
+CFLAGS.e_lgammaf_r.c = -Dlgammaf_r=___c61_lgammaf_r_impl -DC61_NO_ALIASES
+CFLAGS.s_exp2.c = -Dexp2=___c61_exp2_impl -DC61_NO_ALIASES
+CFLAGS.e_hypot.c = -Dhypot=___c61_hypot_impl -DC61_NO_ALIASES
+CFLAGS.e_hypotf.c = -Dhypotf=___c61_hypotf_impl -DC61_NO_ALIASES
+CFLAGS.s_tan.c = -Dtan=___c61_tan_impl -DC61_NO_ALIASES
+CFLAGS.e_cosh.c = -Dcosh=___c61_cosh_impl -DC61_NO_ALIASES
+CFLAGS.e_coshf.c = -Dcoshf=___c61_coshf_impl -DC61_NO_ALIASES
+CFLAGS.s_ilogb.c = -Dilogb=___c61_ilogb_impl -DC61_NO_ALIASES
+CFLAGS.s_ilogbf.c = -Dilogbf=___c61_ilogbf_impl -DC61_NO_ALIASES
+CFLAGS.s_remquo.c = -Dremquo=___c61_remquo_impl -DC61_NO_ALIASES
+CFLAGS.s_remquof.c = -Dremquof=___c61_remquof_impl -DC61_NO_ALIASES
+CFLAGS.e_pow.c = -Dpow=___c61_pow_impl -DC61_NO_ALIASES
+CFLAGS.e_powf.c = -Dpowf=___c61_powf_impl -DC61_NO_ALIASES
+CFLAGS.s_cbrt.c = -Dcbrt=___c61_cbrt_impl -DC61_NO_ALIASES
+CFLAGS.s_cbrtf.c = -Dcbrtf=___c61_cbrtf_impl -DC61_NO_ALIASES
+CFLAGS.s_sinpi.c = -Dsinpi=___c61_sinpi_impl -DC61_NO_ALIASES
+CFLAGS.s_cospi.c = -Dcospi=___c61_cospi_impl -DC61_NO_ALIASES
+CFLAGS.s_tanpi.c = -Dtanpi=___c61_tanpi_impl -DC61_NO_ALIASES
+CFLAGS.s_sinpif.c = -Dsinpif=___c61_sinpif_impl -DC61_NO_ALIASES
+CFLAGS.s_cospif.c = -Dcospif=___c61_cospif_impl -DC61_NO_ALIASES
+CFLAGS.s_tanpif.c = -Dtanpif=___c61_tanpif_impl -DC61_NO_ALIASES
+CFLAGS.s_modf.c = -Dmodf=___c61_modf_impl -DC61_NO_ALIASES
+CFLAGS.s_modff.c = -Dmodff=___c61_modff_impl -DC61_NO_ALIASES
+CFLAGS.s_atanf.c = -Datanf=___c61_atanf_impl -DC61_NO_ALIASES
+CFLAGS.e_atan2f.c = -Datan2f=___c61_atan2f_impl -DC61_NO_ALIASES
+CFLAGS.s_expm1.c = -Dexpm1=___c61_expm1_impl -DC61_NO_ALIASES
+CFLAGS.s_expm1f.c = -Dexpm1f=___c61_expm1f_impl -DC61_NO_ALIASES
+CFLAGS.s_fdim.c = -Dfdim=___c61_fdim_impl -Dfdimf=___c61_fdimf_impl -DC61_NO_ALIASES
+CFLAGS.e_remainderf.c = -Dremainderf=___c61_remainderf_impl -DC61_NO_ALIASES
+CFLAGS.s_tgammaf.c = -Dtgammaf=___c61_tgammaf_impl -DC61_NO_ALIASES
 .endif
 
 CFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
@@ -277,8 +313,8 @@ CFLAGS.apple_fenv.c = -DAPPLE_FENV_IMPL
 CXXFLAGS = ${CFLAGS}
 LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
 	-Wl,-install_name,/usr/lib/system/libsystem_m.dylib \
-	-Wl,-current_version,3178 -Wl,-compatibility_version,1 \
-	-Wl,-all_load -umbrella System -Wl,-unexported_symbol,___msun_* 
+	-Wl,-current_version,3307.0.1 -Wl,-compatibility_version,1 \
+	-Wl,-all_load -umbrella System -Wl,-unexported_symbol,___msun_* -Wl,-unexported_symbol,____c61_*
 
 all: ${.OBJDIR}/lib${LIB}.dylib
 

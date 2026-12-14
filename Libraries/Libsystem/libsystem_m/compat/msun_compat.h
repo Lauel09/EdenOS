@@ -30,6 +30,10 @@
 	__asm__(".globl _" #alias "\n\t.set _" #alias ", _" #sym)
 #define __weak_reference(sym, alias)	__msun_alias(sym, alias)
 #define __strong_reference(sym, alias)	__msun_alias(sym, alias)
+#ifdef C61_NO_ALIASES
+#undef __msun_alias
+#define __msun_alias(sym, alias)
+#endif
 
 #define __GNUCLIKE_ASM		3
 #ifndef __predict_false
