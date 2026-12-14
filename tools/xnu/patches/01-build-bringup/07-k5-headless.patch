@@ -1,0 +1,70 @@
+--- a/pexpert/arm/pe_init.c
++++ b/pexpert/arm/pe_init.c
+@@ -344,12 +344,15 @@
+ 	printf("iBoot Stage 2 version: %s\n", iBoot_Stage_2_version);
+ #endif /* defined(TARGET_OS_OSX) && defined(__arm64__) */
+ 
++	RAVYN_LATE_PUTC(0x61);	/* 'a': before /chosen/memory-map lookup */
+ 	if (kSuccess == SecureDTLookupEntry(0, "/chosen/memory-map", &entry)) {
+ 		boot_progress_element const *bootPict;
+ 
++		RAVYN_LATE_PUTC(0x62);	/* 'b': memory-map entry found */
+ 		if (kSuccess == SecureDTGetProperty(entry, "BootCLUT", (void const **) &map, &size)) {
+ 			bcopy(map[0], appleClut8, sizeof(appleClut8));
+ 		}
++		RAVYN_LATE_PUTC(0x63);	/* 'c': BootCLUT read */
+ 
+ 		if (kSuccess == SecureDTGetProperty(entry, "Pict-FailedBoot", (void const **) &map, &size)) {
+ 			bootPict = (boot_progress_element const *) map[0];
+@@ -359,9 +362,13 @@
+ 			default_noroot.dy = bootPict->yOffset;
+ 			default_noroot_data = &bootPict->data[0];
+ 		}
++		RAVYN_LATE_PUTC(0x64);	/* 'd': Pict-FailedBoot read */
++	} else {
++		RAVYN_LATE_PUTC(0x65);	/* 'e': no memory-map entry */
+ 	}
+ 
+ 	pe_prepare_images();
++	RAVYN_LATE_PUTC(0x66);	/* 'f': pe_prepare_images done */
+ 
+ 	scale = PE_state.video.v_scale;
+ 	flip = 1;
+@@ -382,7 +389,17 @@
+ 	show_progress = FALSE;
+ 	PE_parse_boot_argn("-progress", &show_progress, sizeof(show_progress));
+ #endif /* XNU_TARGET_OS_OSX */
++	/*
++	 * Headless machines (QEMU virt, no framebuffer) report a zero video
++	 * size; the progress-bar clamp loop below is an unsigned compare
++	 * against display_size / 2 and would spin forever.
++	 */
++	if (PE_state.video.v_width == 0 || PE_state.video.v_height == 0) {
++		show_progress = FALSE;
++	}
++
+ 	if (show_progress) {
++		RAVYN_LATE_PUTC(0x67);	/* 'g': show_progress path */
+ 		/* Rotation: 0:normal, 1:right 90, 2:left 180, 3:left 90 */
+ 		switch (PE_state.video.v_rotate) {
+ 		case 2:
+@@ -420,6 +437,7 @@
+ 		vc_progress_initialized = TRUE;
+ 	}
+ 
++	RAVYN_LATE_PUTC(0x68);	/* 'h': before kdebug timing block */
+ 	if (kdebug_enable && kdebug_debugid_enabled(IOKDBG_CODE(DBG_BOOTER, 0))) {
+ 		/* Trace iBoot-provided timing information. */
+ 		if (kSuccess == SecureDTLookupEntry(0, "/chosen/iBoot", &entry)) {
+@@ -456,8 +474,11 @@
+ #endif
+ 	}
+ 
++	RAVYN_LATE_PUTC(0x69);	/* 'i': before InitIOKit */
+ 	InitIOKit(PE_state.deviceTreeHead);
++	RAVYN_LATE_PUTC(0x6a);	/* 'j': InitIOKit done */
+ 	ConfigureIOKit();
++	RAVYN_LATE_PUTC(0x6b);	/* 'k': ConfigureIOKit done */
+ }
+ 
+ void

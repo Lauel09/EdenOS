@@ -1,0 +1,47 @@
+--- a/osfmk/arm/pmap/pmap.c
++++ b/osfmk/arm/pmap/pmap.c
+@@ -681,12 +689,7 @@ write_pte_fast(pt_entry_t *ptep, pt_entry_t pte)
+ 	 * compile time constant on some systems.
+ 	 */
+ 	__unreachable_ok_push
+-	if (TEST_PAGE_RATIO_4) {
+-		if (((uintptr_t)ptep) & 0x1f) {
+-			panic("%s: PTE write is unaligned, ptep=%p, pte=%p",
+-			    __func__, ptep, (void*)pte);
+-		}
+-
++	if (TEST_PAGE_RATIO_4 && (((uintptr_t)ptep) & 0x1f) == 0) {
+ 		if ((pte & ~ARM_PTE_COMPRESSED_MASK) == ARM_PTE_EMPTY) {
+ 			/**
+ 			 * If we're writing an empty/compressed PTE value, then don't
+@@ -703,6 +706,12 @@ write_pte_fast(pt_entry_t *ptep, pt_entry_t pte)
+ 			*(ptep + 3) = pte | 0x3000;
+ 		}
+ 	} else {
++		/*
++		 * Single PTE: the non-4K-ratio case, or a sub-page PTE (one 4K
++		 * hardware page inside a 16K VM page) as addressed by the non-PPL
++		 * physical aperture protection and cache-attribute paths.
++		 * Expanding a sub-page write would corrupt the rest of the group.
++		 */
+ 		*ptep = pte;
+ 	}
+ 	__unreachable_ok_pop
+@@ -5901,11 +5929,16 @@ pmap_enter_pte(pmap_t pmap, pt_entry_t *pte_p, pt_entry_t *old_pte, pt_entry_t n
+ 	bool success = false, changed_wiring = false;
+ 
+ 	__unreachable_ok_push
+-	if (TEST_PAGE_RATIO_4) {
++	if (TEST_PAGE_RATIO_4 && (((uintptr_t)pte_p) & 0x1f) == 0) {
+ 		/*
+ 		 * 16K virtual pages w/ 4K hw pages.
+ 		 * We actually need to update 4 ptes here which can't easily be done atomically.
+ 		 * As a result we require the exclusive pmap lock.
++		 *
++		 * Only a 16K-aligned PTE starts the 4-entry group. A sub-page PTE
++		 * (e.g. one 4K physical page in the physical aperture, protected by
++		 * pmap_phys_write_disable on the non-PPL path) must update its own
++		 * entry; expanding it would corrupt its 16K neighbours.
+ 		 */
+ 		pmap_assert_locked(pmap, PMAP_LOCK_EXCLUSIVE);
+ 		*old_pte = *pte_p;

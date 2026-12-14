@@ -1,0 +1,195 @@
+diff --git a/iokit/bsddev/IOKitBSDInit.cpp b/iokit/bsddev/IOKitBSDInit.cpp
+index 2bbd161..20754d8 100644
+--- a/iokit/bsddev/IOKitBSDInit.cpp
++++ b/iokit/bsddev/IOKitBSDInit.cpp
+@@ -1578,6 +1585,11 @@ IOTaskHasStringEntitlement(task_t task, const char *entitlement, const char *val
+ 		return false;
+ 	}
+ 
++	if (amfi == NULL) {
++		/* No AMFI: no entitlements, nothing to enforce (FREEDOM). */
++		return false;
++	}
++
+ 	kern_return_t ret = amfi->OSEntitlements.queryEntitlementStringWithProc(
+ 		proc,
+ 		entitlement,
+@@ -1621,6 +1633,11 @@ IOTaskHasEntitlement(task_t task, const char *entitlement)
+ 		return false;
+ 	}
+ 
++	if (amfi == NULL) {
++		/* No AMFI: no entitlements, nothing to enforce (FREEDOM). */
++		return false;
++	}
++
+ 	kern_return_t ret = amfi->OSEntitlements.queryEntitlementBooleanWithProc(
+ 		proc,
+ 		entitlement);
+@@ -1651,6 +1668,11 @@ IOTaskGetIntegerEntitlement(task_t task, const char *entitlement, uint64_t *valu
+ 		return false;
+ 	}
+ 
++	if (amfi == NULL) {
++		/* No AMFI: no entitlements, nothing to enforce (FREEDOM). */
++		return false;
++	}
++
+ 	kern_return_t ret = amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc(
+ 		proc,
+ 		entitlement,
+@@ -1701,6 +1723,11 @@ IOTaskGetEntitlement(task_t task, const char *entitlement)
+ 		return NULL;
+ 	}
+ 
++	if (amfi == NULL) {
++		/* No AMFI: no entitlements, nothing to enforce (FREEDOM). */
++		return NULL;
++	}
++
+ 	kern_return_t ret = amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc(
+ 		proc,
+ 		entitlement,
+@@ -1740,6 +1767,11 @@ IOTaskHasEntitlementAsBooleanOrObject(task_t task, const char *entitlement)
+ 		return false;
+ 	}
+ 
++	if (amfi == NULL) {
++		/* No AMFI: no entitlements, nothing to enforce (FREEDOM). */
++		return false;
++	}
++
+ 	kern_return_t ret = amfi->OSEntitlements.queryEntitlementBooleanWithProc(
+ 		proc,
+ 		entitlement);
+@@ -1749,6 +1781,11 @@ IOTaskHasEntitlementAsBooleanOrObject(task_t task, const char *entitlement)
+ 
+ 	/* Check for the presence of an object */
+ 	void *entitlement_object = NULL;
++	if (amfi == NULL) {
++		/* No AMFI: no entitlements, nothing to enforce (FREEDOM). */
++		return false;
++	}
++
+ 	ret = amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc(
+ 		proc,
+ 		entitlement,
+
+diff --git a/iokit/Kernel/IOUserClient.cpp b/iokit/Kernel/IOUserClient.cpp
+index e3c0911..4944a47 100644
+--- a/iokit/Kernel/IOUserClient.cpp
++++ b/iokit/Kernel/IOUserClient.cpp
+@@ -1591,6 +1591,11 @@ IOUserClient::copyClientEntitlement( task_t task,
+ 		return NULL;
+ 	}
+ 
++	if (amfi == NULL) {
++		/* No AMFI: no entitlements, nothing to enforce (FREEDOM). */
++		return NULL;
++	}
++
+ 	kern_return_t ret = amfi->OSEntitlements.copyEntitlementAsOSObjectWithProc(
+ 		proc,
+ 		entitlement,
+
+diff --git a/bsd/kern/kern_exec.c b/bsd/kern/kern_exec.c
+index 2467b24..2658bab 100644
+--- a/bsd/kern/kern_exec.c
++++ b/bsd/kern/kern_exec.c
+@@ -1352,7 +1352,7 @@ imgact_setup_has_checked_allocations_entitlement(struct image_params *imgp, load
+ 	 */
+ 	if (load_result->platform_binary) {
+ #if KERN_AMFI_SUPPORTS_MTE >= 2
+-		if (__improbable(amfi->has_mte_opt_out && amfi->has_mte_opt_out(cs_blob))) {
++		if (__improbable(amfi != NULL && amfi->has_mte_opt_out && amfi->has_mte_opt_out(cs_blob))) {
+ 			EXEC_LOG("Binary checked-allocations enablement was denied by AMFI static list\n");
+ 			return EXEC_SECURITY_NOT_ENTITLED;
+ 		}
+@@ -4187,7 +4187,7 @@ proc_apply_jit_and_vm_policies(struct image_params *imgp, proc_t p, task_t task)
+ 
+ #if KERN_AMFI_SUPPORTS_MTE
+ 		if (get_lockdown_mode_state() == 0 &&
+-		    amfi->has_mte_soft_mode &&
++		    amfi != NULL && amfi->has_mte_soft_mode &&
+ 		    amfi->has_mte_soft_mode(p)) {
+ 			EXEC_LOG("AMFI says: enable soft-mode\n");
+ 			task_set_sec_soft_mode(task);
+
+diff --git a/bsd/kern/kern_cs.c b/bsd/kern/kern_cs.c
+index c1c3929..c66a1d7 100644
+--- a/bsd/kern/kern_cs.c
++++ b/bsd/kern/kern_cs.c
+@@ -510,7 +510,7 @@ csblob_invalidate_flags(struct cs_blob *csblob)
+ 		csblob->csb_flags = updated_flags;
+ 	}
+ 
+-	if (csblob->csb_entitlements != NULL) {
++	if (amfi != NULL && csblob->csb_entitlements != NULL) {
+ 		amfi->OSEntitlements_invalidate(csblob->csb_entitlements);
+ 	}
+ 
+@@ -790,7 +790,8 @@ csblob_entitlements_dictionary_copy(struct cs_blob *csblob)
+ 		return NULL;
+ 	}
+ 	if (!amfi) {
+-		panic("CoreEntitlements: missing AMFI bridge\n");
++		/* No AMFI bridge: no entitlement dictionary (FREEDOM). */
++		return NULL;
+ 	}
+ 	return amfi->OSEntitlements_asdict(csblob->csb_entitlements);
+ }
+diff --git a/bsd/kern/ubc_subr.c b/bsd/kern/ubc_subr.c
+index 79bf0cb..2104c3f 100644
+--- a/bsd/kern/ubc_subr.c
++++ b/bsd/kern/ubc_subr.c
+@@ -3955,7 +3955,9 @@ static void
+ cs_blob_cleanup(struct cs_blob *blob)
+ {
+ 	if (blob->csb_entitlements != NULL) {
+-		amfi->OSEntitlements_invalidate(blob->csb_entitlements);
++		if (amfi != NULL) {
++			amfi->OSEntitlements_invalidate(blob->csb_entitlements);
++		}
+ 		osobject_release(blob->csb_entitlements);
+ 		blob->csb_entitlements = NULL;
+ 	}
+@@ -4433,6 +4435,11 @@ accelerate_entitlement_queries(
+ {
+ 	kern_return_t ret = KERN_NOT_SUPPORTED;
+ 
++	if (amfi == NULL) {
++		/* No AMFI: nothing accelerates the entitlement context (FREEDOM). */
++		return 0;
++	}
++
+ #if CODE_SIGNING_MONITOR
+ 	const CEContext_t *ce_ctx = NULL;
+ 	const void *ce_legacy_ctx = NULL;
+
+diff --git a/bsd/kern/kern_proc.c b/bsd/kern/kern_proc.c
+index dfb3a45..c020709 100644
+--- a/bsd/kern/kern_proc.c
++++ b/bsd/kern/kern_proc.c
+@@ -3925,7 +3925,7 @@ csops_internal(pid_t pid, int ops, user_addr_t uaddr, user_size_t usersize, user
+ 			goto out;
+ 		}
+ 		CS_GenericBlob* xmlblob = NULL;
+-		if (amfi->OSEntitlements_get_xml(osent, &xmlblob)) {
++		if (amfi != NULL && amfi->OSEntitlements_get_xml(osent, &xmlblob)) {
+ 			start = (void*)xmlblob;
+ 			length = (size_t)ntohl(xmlblob->length);
+ 		} else {
+
+diff --git a/bsd/vm/vm_unix.c b/bsd/vm/vm_unix.c
+index 64d187a..17172fa 100644
+--- a/bsd/vm/vm_unix.c
++++ b/bsd/vm/vm_unix.c
+@@ -1620,7 +1620,7 @@ shared_region_map_and_slide_setup(
+ 
+ 		bool in_trust_cache = false;
+ 		TrustCacheQueryToken_t qt;
+-		if (query_trust_cache(kTCQueryTypeAll, cdhash, &qt) == KERN_SUCCESS) {
++		if (amfi != NULL && query_trust_cache(kTCQueryTypeAll, cdhash, &qt) == KERN_SUCCESS) {
+ 			TCType_t tc_type = kTCTypeInvalid;
+ 			TCReturn_t tc_ret = amfi->TrustCache.queryGetTCType(&qt, &tc_type);
+ 			in_trust_cache = (tc_ret.error == kTCReturnSuccess &&

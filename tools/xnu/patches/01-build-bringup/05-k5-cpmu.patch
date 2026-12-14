@@ -1,0 +1,105 @@
+--- a/osfmk/arm64/cpc_arm64.c
++++ b/osfmk/arm64/cpc_arm64.c
+@@ -40,6 +40,12 @@
+ #if defined(__BUILDING_XNU_LIB_UNITTEST__)
+ // CPC cannot program the CPMU's privileged MSRs from user space.
+ bool cpc_cpmu_supported = false;
++#elif defined(QEMU_VIRT)
++/*
++ * QEMU virt has no Apple CPMU: S3_1/S3_2_C15_C*_0 trap as undefined
++ * instructions under HVF, so every CPMU accessor below is skipped.
++ */
++bool cpc_cpmu_supported = false;
+ #else
+ bool cpc_cpmu_supported = true;
+ #endif
+@@ -132,7 +138,8 @@
+ 	unsigned int const enable_offset = slot > 7 ? 32 - 8 : 0;
+ 	uint64_t pmc_enable = 1ULL << (enable_offset + slot);
+ 	uint64_t pmi_enable = 1ULL << (enable_offset + 12 + slot);
+-	uint64_t pmcr0 = __builtin_arm_rsr64("S3_1_C15_C0_0");
++	uint64_t pmcr0 = cpc_cpmu_supported ?
++	    __builtin_arm_rsr64("S3_1_C15_C0_0") : 0;
+ 	if (ml_get_interrupts_enabled() && (pmcr0 & pmc_enable) &&
+ 	    (pmcr0 & pmi_enable) && (pmcr0 & PMCR0_INTGEN)) {
+ 		panic("CPC: found PMC%d enabled when it shouldn't be from 0x%llx", slot,
+@@ -151,6 +158,9 @@
+ {
+ 	_cpc_slot_assert_disabled(slot);
+ 	counter->cctr_prev_value = value;
++	if (__improbable(!cpc_cpmu_supported)) {
++		return;
++	}
+ 	switch (slot) {
+ 	case 0: __builtin_arm_wsr64("S3_2_C15_C0_0", value); break;
+ 	case 1: __builtin_arm_wsr64("S3_2_C15_C1_0", value); break;
+@@ -194,6 +204,9 @@
+ {
+ 	_cpc_slot_assert_disabled(slot);
+ 	uint64_t value = 0;
++	if (__improbable(!cpc_cpmu_supported)) {
++		return counter->cctr_sum;
++	}
+ 	switch (slot) {
+ 	case 0: value = __builtin_arm_rsr64("S3_2_C15_C0_0"); break;
+ 	case 1: value = __builtin_arm_rsr64("S3_2_C15_C1_0"); break;
+@@ -227,6 +240,9 @@
+ cpc_hw_update(cpc_hw_t __assert_only hw)
+ {
+ 	assert3u(hw, ==, CPC_HW_CPMU);
++	if (__improbable(!cpc_cpmu_supported)) {
++		return;
++	}
+ 	// XXX This barrier is not strictly necessary.
+ 	// Might be worth adding a speculative version of this function.
+ 	__builtin_arm_isb(ISB_SY);
+@@ -258,6 +274,9 @@
+ uint64_t
+ cpc_cycles(void)
+ {
++	if (__improbable(!cpc_cpmu_supported)) {
++		return 0;
++	}
+ #ifndef __BUILDING_XNU_LIB_UNITTEST__
+ 	uint64_t cur_cycles = __builtin_arm_rsr64("S3_2_C15_C0_0");
+ #else // !defined(__BUILDING_XNU_LIB_UNITTEST__)
+@@ -271,6 +290,9 @@
+ uint64_t
+ cpc_instrs(void)
+ {
++	if (__improbable(!cpc_cpmu_supported)) {
++		return 0;
++	}
+ #ifndef __BUILDING_XNU_LIB_UNITTEST__
+ 	uint64_t cur_instrs = __builtin_arm_rsr64("S3_2_C15_C1_0");
+ #else // !defined(__BUILDING_XNU_LIB_UNITTEST__)
+@@ -291,6 +313,9 @@
+ struct cpc_cycles_instrs
+ cpc_cycles_instrs_spec(void)
+ {
++	if (__improbable(!cpc_cpmu_supported)) {
++		return cpc_cycles_instrs_raw_approx();
++	}
+ 	uint64_t cur_cycles = __builtin_arm_rsr64("S3_2_C15_C0_0");
+ 	uint64_t cur_instrs = __builtin_arm_rsr64("S3_2_C15_C1_0");
+ 	cpc_counter_t counters = cpc_cpmu_counters();
+@@ -632,6 +657,9 @@
+     cpc_hw_t __assert_only hw)
+ {
+ 	assert3u(hw, ==, CPC_HW_CPMU);
++	if (__improbable(!cpc_cpmu_supported)) {
++		return;
++	}
+ 	PMCR0_LOG();
+ 	cpc_machine_regs_apply(&cpc_machine_regs_base, hw);
+ 	_cpc_cpmu_regs_zero_pmcs();
+@@ -648,6 +676,9 @@
+ {
+ 	assert3u(hw, ==, CPC_HW_CPMU);
+ 	assert(ml_get_interrupts_enabled() == FALSE);
++	if (__improbable(!cpc_cpmu_supported)) {
++		return;
++	}
+ 
+ 	_cpc_cpmu_pmcr01_write(regs->cmr_cpmu.cacr_pmcr[0],
+ 	    regs->cmr_cpmu.cacr_pmcr[1]);

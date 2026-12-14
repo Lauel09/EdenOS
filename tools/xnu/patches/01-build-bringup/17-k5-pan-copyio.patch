@@ -1,0 +1,27 @@
+diff --git a/osfmk/arm64/copyio.c b/osfmk/arm64/copyio.c
+index 506754c..86bcaed 100644
+--- a/osfmk/arm64/copyio.c
++++ b/osfmk/arm64/copyio.c
+@@ -123,6 +123,13 @@ user_access_enable(__unused user_access_direction_t user_access_direction, pmap_
+ #if __ARM_PAN_AVAILABLE__
+ 	assert(__builtin_arm_rsr("pan") != 0);
+ 	__builtin_arm_wsr("pan", 0);
++#else
++	/* QEMU_VIRT builds without a PAN-enabled -march leave
++	 * __ARM_PAN_AVAILABLE__ undefined, making the accessors no-ops
++	 * while kernel threads carry PAN=1, so every EL1 copyio to a
++	 * user page permission-faults forever. The pan builtin does
++	 * not need the macro; use it directly. */
++	__builtin_arm_wsr("pan", 0);
+ #endif  /* __ARM_PAN_AVAILABLE__ */
+ 
+ }
+@@ -132,6 +139,8 @@ user_access_disable(__unused user_access_direction_t user_access_direction, pmap
+ {
+ #if __ARM_PAN_AVAILABLE__
+ 	__builtin_arm_wsr("pan", 1);
++#else
++	__builtin_arm_wsr("pan", 1);
+ #endif  /* __ARM_PAN_AVAILABLE__ */
+ 
+ }

@@ -1,0 +1,38 @@
+diff --git a/osfmk/arm64/start.s b/osfmk/arm64/start.s
+--- a/osfmk/arm64/start.s
++++ b/osfmk/arm64/start.s
+@@ -439,6 +439,34 @@
+ 	ldr		x24, [x20, BA_MEM_SIZE]				// Get the physical memory size
+ 	adrp	x25, EXT(bootstrap_pagetables)@page	// Get the start of the page tables
+ 	ldr		x26, [x20, BA_BOOT_FLAGS]			// Get the kernel boot flags
++
++#if defined(QEMU_VIRT) || defined(ARM64_BOARD_CONFIG_QEMU_VIRT)
++	/*
++	 * The EFI loader copies the image into RAM with cached writes and
++	 * performs no cache maintenance before jumping.  Clean the whole
++	 * image to the point of unification and invalidate the I-cache so
++	 * that later instruction fetches execute the copied code, not
++	 * stale lines left by earlier firmware use of that physical range.
++	 */
++	sub		x9, x25, x22			// image end offset from virt base
++	add		x9, x23, x9			// image end PA
++	mrs		x10, CTR_EL0
++	ubfx	x11, x10, #16, #4		// DminLine
++	add		x11, x11, #4
++	mov		x12, #1
++	lsl		x12, x12, x11			// D-cache line size
++	sub		x13, x12, #1
++	bic		x14, x23, x13			// first line
++1:
++	dc		civac, x14
++	add		x14, x14, x12
++	cmp		x14, x9
++	b.lo	1b
++	dsb		ish
++	ic		iallu
++	dsb		ish
++	isb
++#endif
+ 
+ 
+ 	// Set TPIDR_EL0 with cached CPU info

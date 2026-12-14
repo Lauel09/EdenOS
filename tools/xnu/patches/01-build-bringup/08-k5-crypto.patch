@@ -1,0 +1,115 @@
+diff --git a/libkern/crypto/corecrypto_rand.c b/libkern/crypto/corecrypto_rand.c
+index d46815b..2492af1 100644
+--- a/libkern/crypto/corecrypto_rand.c
++++ b/libkern/crypto/corecrypto_rand.c
+@@ -70,6 +70,13 @@ crypto_random_uniform(
+ 	g_crypto_funcs->random_uniform_fn(ctx, bound, random);
+ }
+ 
++bool
++crypto_random_kmem_supported(void)
++{
++	return g_crypto_funcs != NULL &&
++	       g_crypto_funcs->random_kmem_ctx_size_fn != NULL;
++}
++
+ size_t
+ crypto_random_kmem_ctx_size(void)
+ {
+diff --git a/libkern/crypto/register_crypto.c b/libkern/crypto/register_crypto.c
+index 7d3a56d..48f2181 100644
+--- a/libkern/crypto/register_crypto.c
++++ b/libkern/crypto/register_crypto.c
+@@ -27,6 +27,7 @@
+  */
+ 
+ #include <libkern/libkern.h>
++#include <string.h>
+ #include <libkern/crypto/register_crypto.h>
+ #include <libkern/crypto/crypto_internal.h>
+ #include <libkern/section_keywords.h>
+@@ -34,6 +35,8 @@
+ SECURITY_READ_ONLY_LATE(bool) crypto_init = false;
+ SECURITY_READ_ONLY_LATE(crypto_functions_t) g_crypto_funcs = NULL;
+ 
++static struct crypto_functions crypto_funcs_pre12377;
++
+ int
+ register_crypto_functions(const crypto_functions_t funcs)
+ {
+@@ -41,7 +44,32 @@ register_crypto_functions(const crypto_functions_t funcs)
+ 		return -1;
+ 	}
+ 
+-	g_crypto_funcs = funcs;
++	if (__improbable(funcs->random_kmem_ctx_size_fn == NULL)) {
++		/*
++		 * Pre-12377 corecrypto.kext: entries 0..32 have the same layout,
++		 * then 12377 dropped rc4/blowfish/cast/XTS-padding and appended
++		 * the random/digest/hmac groups. Rebuild the tail from the 6153
++		 * layout so the older kext's pointers land on the right entries;
++		 * the appended groups stay NULL (crypto_random_kmem_supported()
++		 * reports the random group as unavailable).
++		 */
++		const uintptr_t *old = (const uintptr_t *)funcs;
++		crypto_functions_t f = &crypto_funcs_pre12377;
++		unsigned long copy = 33 * sizeof(uintptr_t);
++
++		memset(f, 0, sizeof(*f));
++		memcpy(f, funcs, copy);
++		f->ccdes_key_is_weak_fn = (ccdes_key_is_weak_fn_t)old[38];
++		f->ccdes_key_set_odd_parity_fn = (ccdes_key_set_odd_parity_fn_t)old[39];
++		f->ccpad_cts3_encrypt_fn = (ccpad_cts3_crypt_fn_t)old[42];
++		f->ccpad_cts3_decrypt_fn = (ccpad_cts3_crypt_fn_t)old[43];
++		f->ccrng_fn = (ccrng_fn_t)old[44];
++		f->ccrsa_make_pub_fn = (ccrsa_make_pub_fn_t)old[45];
++		f->ccrsa_verify_pkcs1v15_fn = (ccrsa_verify_pkcs1v15_fn_t)old[46];
++		g_crypto_funcs = f;
++	} else {
++		g_crypto_funcs = funcs;
++	}
+ 	crypto_init = true;
+ 
+ 	return 0;
+diff --git a/libkern/libkern/crypto/rand.h b/libkern/libkern/crypto/rand.h
+index af0666e..b8b089e 100644
+--- a/libkern/libkern/crypto/rand.h
++++ b/libkern/libkern/crypto/rand.h
+@@ -90,6 +90,9 @@ void crypto_random_uniform(
+ // no larger than CRYPTO_RANDOM_MAX_CTX_SIZE.
+ size_t crypto_random_kmem_ctx_size(void);
+ 
++/* False when the registered corecrypto has no random group (pre-12377). */
++bool crypto_random_kmem_supported(void);
++
+ // Initialize the handle with a random generator for use by kmem. This
+ // function should only be called by kmem.
+ //
+diff --git a/osfmk/vm/vm_map_store.c b/osfmk/vm/vm_map_store.c
+index a55d833..03e2651 100644
+--- a/osfmk/vm/vm_map_store.c
++++ b/osfmk/vm/vm_map_store.c
+@@ -715,7 +715,12 @@ __startup_func
+ static void
+ vm_map_store_crypto_init(void)
+ {
+-	vm_size_t ctx_size = crypto_random_kmem_ctx_size();
++	vm_size_t ctx_size;
++
++	if (!crypto_random_kmem_supported()) {
++		return;
++	}
++	ctx_size = crypto_random_kmem_ctx_size();
+ 
+ 	ks_rng_ctx = zalloc_percpu_permanent(ctx_size, ZALIGN_PTR);
+ 	zpercpu_foreach(ctx, ks_rng_ctx) {
+@@ -1111,7 +1116,8 @@ vmgo_chunk_select_random_slot(vm_guard_object_chunk_t chunk)
+ 
+ 	assert(free > 0 && __builtin_popcountll(bitmap) == free);
+ 
+-	if (__improbable(startup_phase < STARTUP_SUB_EARLY_BOOT)) {
++	if (__improbable(startup_phase < STARTUP_SUB_EARLY_BOOT) ||
++	    !crypto_random_kmem_supported()) {
+ 		n = kmem_get_random16((uint16_t)free - 1);
+ 	} else {
+ 		disable_preemption();

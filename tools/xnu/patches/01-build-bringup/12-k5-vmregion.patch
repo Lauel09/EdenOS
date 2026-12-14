@@ -1,0 +1,61 @@
+diff --git a/osfmk/vm/vm_user.c b/osfmk/vm/vm_user.c
+index fbf48b0..a1f66c1 100644
+--- a/osfmk/vm/vm_user.c
++++ b/osfmk/vm/vm_user.c
+@@ -1459,13 +1459,19 @@ mach_vm_region(
+ 
+ static inline kern_return_t
+ vm_region_get_kern_return(
++	vm_map_t                map,
+ 	kern_return_t           kr,
+ 	vm_offset_ut            addr_u,
+ 	vm_size_ut              size_u)
+ {
+ 	vm_offset_ut end_u = vm_sanitize_compute_ut_end(addr_u, size_u);
+ 
+-	if (KERN_SUCCESS == kr && VM_SANITIZE_UNSAFE_UNWRAP(end_u) > VM_MAX_ADDRESS) {
++	/* The legacy vm_region reply types cannot express an address outside the
++	 * target map's own address space; a 64-bit task's map ends at
++	 * MACH_VM_MAX_ADDRESS, a 32-bit task's at VM_MAX_ADDRESS.  Comparing
++	 * against the global VM_MAX_ADDRESS rejected every 64-bit region above
++	 * 4 GiB (e.g. libc's %n read-only check via vm_region_64). */
++	if (KERN_SUCCESS == kr && VM_SANITIZE_UNSAFE_UNWRAP(end_u) > vm_map_max(map)) {
+ 		return KERN_INVALID_ADDRESS;
+ 	}
+ 	return kr;
+@@ -1500,7 +1506,7 @@ vm_region_64(
+ 	kr = mach_vm_region(map, address_u, size_u, flavor, info, count,
+ 	    object_name);
+ 
+-	return vm_region_get_kern_return(kr, *address_u, *size_u);
++	return vm_region_get_kern_return(map, kr, *address_u, *size_u);
+ }
+ 
+ kern_return_t
+@@ -1522,7 +1528,7 @@ vm_region(
+ 	kr = vm_map_region(map, address_u, size_u, flavor, info, count,
+ 	    object_name);
+ 
+-	return vm_region_get_kern_return(kr, *address_u, *size_u);
++	return vm_region_get_kern_return(map, kr, *address_u, *size_u);
+ }
+ 
+ /*
+@@ -1566,7 +1572,7 @@ vm_region_recurse_64(
+ 	kr = mach_vm_region_recurse(map, address_u, size_u, depth,
+ 	    (vm_region_recurse_info_t)info, infoCnt);
+ 
+-	return vm_region_get_kern_return(kr, *address_u, *size_u);
++	return vm_region_get_kern_return(map, kr, *address_u, *size_u);
+ }
+ 
+ kern_return_t
+@@ -1612,7 +1618,7 @@ vm_region_recurse(
+ 
+ 	*infoCnt = VM_REGION_SUBMAP_INFO_COUNT;
+ 
+-	return vm_region_get_kern_return(kr, *address_u, *size_u);
++	return vm_region_get_kern_return(map, kr, *address_u, *size_u);
+ }
+ 
+ kern_return_t

@@ -1,0 +1,16 @@
+--- a/bsd/kern/bsd_init.c
++++ b/bsd/kern/bsd_init.c
+@@ -936,8 +936,13 @@
+ 
+ #if XNU_TARGET_OS_OSX && defined(__arm64__)
+ #if CONFIG_IMAGEBOOT
++#if defined(ARM64_BOARD_CONFIG_QEMU_VIRT)
++		/* ravynOS enforces no sealed-system root (FREEDOM policy). */
++		require_rootauth = FALSE;
++#else
+ 		/* Apple Silicon MacOS */
+ 		require_rootauth = !imageboot_desired();
++#endif
+ #endif // CONFIG_IMAGEBOOT
+ #elif !XNU_TARGET_OS_OSX
+ 		/* Non MacOS */

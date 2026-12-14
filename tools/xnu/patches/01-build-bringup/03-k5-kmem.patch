@@ -1,5 +1,126 @@
+diff --git a/osfmk/kern/kalloc.c b/osfmk/kern/kalloc.c
+index 74b028f..1f9d32b 100644
+--- a/osfmk/kern/kalloc.c
++++ b/osfmk/kern/kalloc.c
+@@ -1494,26 +1494,41 @@ kalloc_type_redistribute_budget(
+ 		top_zone_total += sorted_zones[i].nzones;
+ 	}
+ 
++	/*
++	 * Nothing to borrow from: every size class that has types to divide got
++	 * no type zones. Leave the zero slots alone instead of underflowing them.
++	 */
++	if (top_zone_total == 0) {
++		return;
++	}
++
+ 	/*
+ 	 * Borrow zones from the top 3 sizeclasses and redistribute to those
+-	 * that didn't get a zone but that types to divide
++	 * that didn't get a zone but that have types to divide
+ 	 */
+ 	cur_count = count;
+ 	for (uint16_t i = 0; i < 3; i++) {
+-		uint16_t zone_borrow = (sorted_zones[i].nzones * count) / top_zone_total;
++		uint32_t borrow = ((uint32_t)sorted_zones[i].nzones * count) /
++		    top_zone_total;
+ 		uint16_t zone_available = kt_zones[sorted_zones[i].idx];
+ 
+-		if (zone_borrow > (zone_available / 2)) {
+-			zone_borrow = zone_available / 2;
++		if (borrow > cur_count) {
++			borrow = cur_count;
++		}
++		if (borrow > (zone_available / 2)) {
++			borrow = zone_available / 2;
+ 		}
+-		kt_zones[sorted_zones[i].idx] -= zone_borrow;
+-		cur_count -= zone_borrow;
++		kt_zones[sorted_zones[i].idx] -= (uint16_t)borrow;
++		cur_count -= (uint16_t)borrow;
+ 	}
+ 
+ 	for (uint16_t i = 0; i < 3; i++) {
+ 		if (cur_count == 0) {
+ 			break;
+ 		}
++		if (kt_zones[sorted_zones[i].idx] == 0) {
++			continue;
++		}
+ 		kt_zones[sorted_zones[i].idx]--;
+ 		cur_count--;
+ 	}
+@@ -1527,6 +1542,13 @@ kalloc_type_redistribute_budget(
+ 	}
+ }
+ 
++#ifndef __BUILDING_XNU_LIB_UNITTEST__
++#define KT_ZONES_FOR_SIZE_SIZE 32
++#else /* __BUILDING_XNU_LIB_UNITTEST__ */
++/* different init sequence in unit-test requires a bigger buffer in the kalloc zones initialization */
++#define KT_ZONES_FOR_SIZE_SIZE 35
++#endif /* __BUILDING_XNU_LIB_UNITTEST__ */
++
+ static uint16_t
+ kalloc_type_apply_policy(
+ 	uint16_t            freq_list[MAX_K_ZONE(kt_zone_cfg)],
+@@ -1552,6 +1574,30 @@ kalloc_type_apply_policy(
+ 	    kt_zones_type, zbudget_type, 0);
+ 	kalloc_type_redistribute_budget(freq_total_list, kt_zones_type);
+ 
++	/*
++	 * kt_zones_for_size[] holds at most KT_ZONES_FOR_SIZE_SIZE - 1 zones
++	 * (the last slot is the shared zone). The policy caps zones by signature
++	 * frequency only, so a kernel with few kalloc types can otherwise ask
++	 * for more zones than the array holds.
++	 */
++	for (uint16_t i = 0; i < MAX_K_ZONE(kt_zone_cfg); i++) {
++		uint16_t cap = KT_ZONES_FOR_SIZE_SIZE - 1;
++		uint16_t max_type;
++
++		if (kt_zones_sig[i] > cap) {
++			printf("[K5] budget clamp sz=%u sig=%u->%u\n",
++			    kt_zone_cfg[i], kt_zones_sig[i], cap);
++			kt_zones_sig[i] = cap;
++		}
++		max_type = cap - kt_zones_sig[i];
++		if (kt_zones_type[i] > max_type) {
++			printf("[K5] budget clamp sz=%u sig=%u type=%u->%u\n",
++			    kt_zone_cfg[i], kt_zones_sig[i],
++			    kt_zones_type[i], max_type);
++			kt_zones_type[i] = max_type;
++		}
++	}
++
+ 	/*
+ 	 * Print stats when KT_OPTIONS_DEBUG boot-arg present
+ 	 */
+@@ -1689,18 +1735,15 @@ kalloc_type_init_sig_eq(
+ 	for (uint16_t i = 0; i < n_zones; i++) {
+ 		zone_t z = zones[i];
+ 
+-		assert(!zone_get_sig_eq(z));
++		if (__improbable(z == ZONE_NULL)) {
++			panic("[K5] init_sig_eq NULL zone i=%u n=%u zones=%p sig=%p sig_eq=%u",
++			    i, n_zones, (void *)zones, (void *)sig_zone,
++			    zone_index(sig_zone));
++		}
+ 		zone_set_sig_eq(z, zone_index(sig_zone));
+ 	}
+ }
+ 
+-#ifndef __BUILDING_XNU_LIB_UNITTEST__
+-#define KT_ZONES_FOR_SIZE_SIZE 32
+-#else /* __BUILDING_XNU_LIB_UNITTEST__ */
+-/* different init sequence in unit-test requires a bigger buffer in the kalloc zones initialization */
+-#define KT_ZONES_FOR_SIZE_SIZE 35
+-#endif /* __BUILDING_XNU_LIB_UNITTEST__ */
+-
+ __startup_func
+ static uint16_t
+ kalloc_type_distribute_zone_for_type(
 diff --git a/osfmk/kern/zalloc.c b/osfmk/kern/zalloc.c
-index 9edf8c5..365c1e4 100644
+index 9edf8c5..3ed59bb 100644
 --- a/osfmk/kern/zalloc.c
 +++ b/osfmk/kern/zalloc.c
 @@ -404,6 +404,7 @@ __security_const_late struct {
@@ -10,7 +131,39 @@ index 9edf8c5..365c1e4 100644
  __startup_data static vm_map_size_t         zone_bits_size;
  __startup_data static vm_map_size_t         zone_xtra_size;
  #if HAS_MTE
-@@ -10083,6 +10084,27 @@ zone_set_map_sizes(void)
+@@ -711,7 +712,9 @@ __abortlike
+ void
+ zone_invalid_panic(zone_t zone)
+ {
+-	panic("zone %p isn't in the zone_array", zone);
++	panic("zone %p isn't in the zone_array [K5 lr %p num_zones %u zone_array %p]",
++	    zone, __builtin_return_address(0),
++	    os_atomic_load(&num_zones, relaxed), (void *)zone_array);
+ }
+ 
+ __abortlike
+@@ -9321,12 +9324,20 @@ zone_create_ext(
+ void
+ zone_set_sig_eq(zone_t zone, zone_id_t sig_eq)
+ {
++	if (__improbable(zone == ZONE_NULL)) {
++		panic("[K5] zone_set_sig_eq(NULL) lr %p sig_eq %u",
++		    __builtin_return_address(0), sig_eq);
++	}
+ 	zone_security_array[zone_index(zone)].z_sig_eq = sig_eq;
+ }
+ 
+ zone_id_t
+ zone_get_sig_eq(zone_t zone)
+ {
++	if (__improbable(zone == ZONE_NULL)) {
++		panic("[K5] zone_get_sig_eq(NULL) lr %p",
++		    __builtin_return_address(0));
++	}
+ 	return zone_security_array[zone_index(zone)].z_sig_eq;
+ }
+ 
+@@ -10083,6 +10094,27 @@ zone_set_map_sizes(void)
  		zsize = ZONE_MAP_MAX;
  	}
  
@@ -38,7 +191,7 @@ index 9edf8c5..365c1e4 100644
  	zone_pages_wired_max = (uint32_t)atop(trunc_page(zsize));
  
  
-@@ -10090,7 +10112,7 @@ zone_set_map_sizes(void)
+@@ -10090,7 +10122,7 @@ zone_set_map_sizes(void)
  	 * Declare restrictions on zone max
  	 */
  	vm_offset_t vm_submap_size = round_page(
@@ -47,7 +200,7 @@ index 9edf8c5..365c1e4 100644
  		zone_submap_ratios_denom()) +
  	    zone_submap_left_guard_size(Z_SUBMAP_IDX_VM) +
  	    zone_submap_right_guard_size(Z_SUBMAP_IDX_VM);
-@@ -10104,7 +10126,7 @@ zone_set_map_sizes(void)
+@@ -10104,7 +10136,7 @@ zone_set_map_sizes(void)
  	vm_submap_restriction_size_debug = vm_submap_size;
  #endif /* MACH_ASSERT */
  
@@ -56,7 +209,18 @@ index 9edf8c5..365c1e4 100644
  	    sizeof(struct zone_page_metadata)) + ZONE_GUARD_SIZE * 2;
  
  	static_assert(ZONE_MAP_MAX / (CHAR_BIT * KALLOC_MINSIZE) <=
-@@ -10136,7 +10158,9 @@ STARTUP(KMEM, STARTUP_RANK_FIRST, zone_set_map_sizes);
+@@ -10128,6 +10160,10 @@ zone_set_map_sizes(void)
+ 		zone_xtra_size = round_page(zone_bits_size * CHAR_BIT << zba_xtra_shift);
+ 	}
+ #endif /* VM_TAG_SIZECLASSES */
++	printf("[K5] zone sizes hole=%#llx va=%#llx zsize=%#llx wired_max=%u meta=%#llx bits=%#llx xtra=%#llx\n",
++	    (uint64_t)kmem_largest_free_hole(), (uint64_t)zone_map_va_size,
++	    (uint64_t)zsize, zone_pages_wired_max, (uint64_t)zone_meta_size,
++	    (uint64_t)zone_bits_size, (uint64_t)zone_xtra_size);
+ }
+ STARTUP(KMEM, STARTUP_RANK_FIRST, zone_set_map_sizes);
+ 
+@@ -10136,7 +10172,9 @@ STARTUP(KMEM, STARTUP_RANK_FIRST, zone_set_map_sizes);
   * store the range of early pmap memory that was stolen to bootstrap the
   * necessary VM zones.
   */
@@ -67,7 +231,7 @@ index 9edf8c5..365c1e4 100644
  KMEM_RANGE_REGISTER_DYNAMIC(zone_meta, &zone_info.zi_meta_range, ^{
  	return zone_meta_size + zone_bits_size + zone_xtra_size;
  });
-@@ -10149,7 +10173,7 @@ __startup_func
+@@ -10149,7 +10187,7 @@ __startup_func
  static void
  zone_init(void)
  {

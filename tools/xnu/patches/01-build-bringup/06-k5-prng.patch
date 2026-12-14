@@ -1,0 +1,31 @@
+--- a/osfmk/prng/prng_random.c
++++ b/osfmk/prng/prng_random.c
+@@ -340,7 +340,27 @@
+ 	prng_funcs = *funcs;
+ 
+ 	uint64_t nonce = ml_get_timebase();
+-	prng_funcs.init_with_getentropy(prng_ctx, MAX_CPUS, sizeof(kprngseed), kprngseed, sizeof(nonce), &nonce, entropy_provide, NULL);
++	if (__improbable(prng_funcs.init_with_getentropy == NULL)) {
++		/*
++		 * Pre-12377 corecrypto kexts register the 5-entry funcs table,
++		 * which has no init_with_getentropy slot. Field 0 then holds
++		 * cckprng_init with its old signature (entropy buffer instead
++		 * of a getentropy callback); call it the way 6153 did so an
++		 * unmodified older corecrypto.kext still seeds the PRNG.
++		 */
++		typedef void (*cckprng_init_legacy_t)(struct cckprng_ctx *,
++		    unsigned, size_t, const void *, const uint32_t *,
++		    size_t, const void *, size_t, const void *);
++		uint32_t sample_count = 0;
++
++		((cckprng_init_legacy_t)prng_funcs.init)(prng_ctx, MAX_CPUS,
++		    sizeof(entropyseed), entropyseed, &sample_count,
++		    sizeof(kprngseed), kprngseed, sizeof(nonce), &nonce);
++	} else {
++		prng_funcs.init_with_getentropy(prng_ctx, MAX_CPUS,
++		    sizeof(kprngseed), kprngseed, sizeof(nonce), &nonce,
++		    entropy_provide, NULL);
++	}
+ 	prng_funcs.initgen(prng_ctx, boot_cpu_id);
+ 	prng_ready = 1;
+ 

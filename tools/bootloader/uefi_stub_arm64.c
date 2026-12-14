@@ -798,6 +798,31 @@ static int macho_layout(const UINT8 *data, UINTN size, UINT64 *virt_base_out,
 }
 
 /* Copy segments from payload to dest phys; entry phys resolved from entryoff. */
+#if defined(__aarch64__)
+static void cache_sync_for_exec(UINT64 start, UINT64 end)
+{
+    UINT64 ctr, dline, iline, a;
+    __asm__ volatile("mrs %0, ctr_el0" : "=r"(ctr));
+    dline = 4ULL << ((ctr >> 16) & 0xf);
+    iline = 4ULL << (ctr & 0xf);
+    for (a = start & ~(dline - 1); a < end; a += dline) {
+        __asm__ volatile("dc civac, %0" :: "r"(a) : "memory");
+    }
+    __asm__ volatile("dsb ish" ::: "memory");
+    for (a = start & ~(iline - 1); a < end; a += iline) {
+        __asm__ volatile("ic ivau, %0" :: "r"(a) : "memory");
+    }
+    __asm__ volatile("dsb ish" ::: "memory");
+    __asm__ volatile("isb" ::: "memory");
+}
+#else
+static void cache_sync_for_exec(UINT64 start, UINT64 end)
+{
+    (void)start;
+    (void)end;
+}
+#endif
+
 static UINT64 macho_copy_and_entry(EFI_BOOT_SERVICES *bs, const UINT8 *data, UINTN size,
                                    UINT64 phys_base, UINT64 virt_base, UINT64 entryoff)
 {
@@ -805,6 +830,7 @@ static UINT64 macho_copy_and_entry(EFI_BOOT_SERVICES *bs, const UINT8 *data, UIN
     UINTN off = sizeof(mach_header_64_t);
     UINTN i;
     UINT64 entry = 0;
+    UINT64 img_lo = ~0ULL, img_hi = 0;
     for (i = 0; i < mh->ncmds; i++) {
         const UINT32 *cmd = (const UINT32 *)(data + off);
         UINT32 c = cmd[0], cs = cmd[1];
@@ -818,11 +844,18 @@ static UINT64 macho_copy_and_entry(EFI_BOOT_SERVICES *bs, const UINT8 *data, UIN
             if (seg->vmsize > seg->filesize) {
                 bs->SetMem((void *)(UINTN)(dst + seg->filesize), (UINTN)(seg->vmsize - seg->filesize), 0);
             }
+            if (seg->filesize) {
+                if (dst < img_lo) { img_lo = dst; }
+                if (dst + seg->vmsize > img_hi) { img_hi = dst + seg->vmsize; }
+            }
             if (entryoff >= seg->fileoff && entryoff < seg->fileoff + seg->filesize) {
                 entry = dst + (entryoff - seg->fileoff);
             }
         }
         off += cs;
+    }
+    if (img_lo < img_hi) {
+        cache_sync_for_exec(img_lo, img_hi);
     }
     (void)size;
     return entry;
@@ -2807,7 +2840,7 @@ static UINT64 build_device_tree(EFI_BOOT_SERVICES *bs, UINT8 *buf, UINT64 cntfrq
             }
       }
       map_bytes = n * 8;
-      WU32(5 + (have_mmio32_pub ? 1 : 0) + (have_pio_pub ? 1 : 0) +
+      WU32(4 + (have_mmio32_pub ? 1 : 0) + (have_pio_pub ? 1 : 0) +
            (gFacts.have_mmio64 ? 1 : 0) + (windows_refused ? 1 : 0)); WU32(0);
       wprop_str("name", "pci");
       wprop_str("compatible", "pci-host-ecam-generic");
@@ -2826,7 +2859,11 @@ static UINT64 build_device_tree(EFI_BOOT_SERVICES *bs, UINT8 *buf, UINT64 cntfrq
           wprop_str("ravyn-pci-no-window-fallback", "1");
       }
       wprop_bytes("interrupt-map", map, map_bytes);
-      wprop_str("interrupt-controller-name", "interrupt-controller");
+      /* No interrupt-controller-name until an IOInterruptController for
+       * the GIC is registered by the kernel (arm64 INTx is not wired yet,
+       * Docs/arm64/A7.md): a name nobody registers makes
+       * IOPlatformExpert::lookUpInterruptController sleep forever and
+       * wedges every driver that asks for an interrupt. Drivers poll. */
     }
     }
     return (UINT64)(gDtP - gDtBuf);

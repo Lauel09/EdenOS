@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — K5 gate PASS: XNU 12377.121.6 arm64 boots to login: (cold req-run PASS 09:27)
+
 ## 2026-12-14 — F33 gate PASS: CoreData breadth 4 (warm PASS 09:08, 69 checks + F31 regression)
 
 ## 2026-12-14 — F29 gate PASS: offscreen ImageIO (warm PASS 09:29, 392/392 golden)

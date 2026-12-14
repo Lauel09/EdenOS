@@ -1,0 +1,41 @@
+diff --git a/libkern/libkern/c++/OSMetaClass.h b/libkern/libkern/c++/OSMetaClass.h
+index b3704c4..835141b 100644
+--- a/libkern/libkern/c++/OSMetaClass.h
++++ b/libkern/libkern/c++/OSMetaClass.h
+@@ -162,7 +162,19 @@ class OSInterface
+ 
+ #ifdef XNU_KERNEL_PRIVATE
+ 
+-#if !XNU_TARGET_OS_OSX
++/*
++ * ravynOS arm64: the in-tree kexts (Kernel/Extensions, all built with
++ * -DCONFIG_EMBEDDED) use the embedded Libkern ABI, padding 0, and so does the
++ * baseline kernel. Padding 1 shifts every kext-visible vtable by the unused
++ * reserved slots (OSObject 16, IOService 46, ...), so a kext virtual call
++ * lands on a reserved slot (observed: IODisplay::initialize's
++ * IORegistryEntry::getProperty("has-safe-sleep") hit _RESERVEDOSObject12).
++ * Keep the kernel on the kext ABI; unmodified macOS kexts (padding 1) need
++ * the kexts rebuilt with padding 1 together with this value.
++ */
++#if defined(__arm64__)
++#define APPLE_KEXT_VTABLE_PADDING   0
++#elif !XNU_TARGET_OS_OSX
+ #define APPLE_KEXT_VTABLE_PADDING   0
+ #else /* !XNU_TARGET_OS_OSX */
+ #define APPLE_KEXT_VTABLE_PADDING   1
+@@ -468,6 +480,15 @@ public:
+ #if defined(__arm__) || defined(__arm64__)
+ 
+ 	static _ptf_t _ptmf2ptf(const OSMetaClassBase * self, void (OSMetaClassBase::*func)(void));
++#if defined(__arm64__)
++	/*
++	 * Pre-12377 arm64 kext ABI: kexts built against the earlier headers bind
++	 * this three-argument form. Upstream dropped the (PAC only) third
++	 * argument; keep exporting it so existing kexts load unmodified.
++	 */
++	static _ptf_t _ptmf2ptf(const OSMetaClassBase *self,
++	    void (OSMetaClassBase::*func)(void), uintptr_t typeDisc);
++#endif
+ 
+ #elif defined(__i386__) || defined(__x86_64__)
+ 
