@@ -5,13 +5,13 @@ LIB = cache
 SRCS = cache.c
 
 CFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
-	-Wno-nullability-completeness
+	-Wno-nullability-completeness -fblocks
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-current_version,187 -Wl,-compatibility_version,1 \
 	-umbrella System \
 	-Wl,-install_name,/usr/lib/system/libcache.dylib
 
-INCS = cache.h
+INCS = cache.h cache_callbacks.h
 INCSDIR = ${RAVYN_SDKROOT}/usr/include
 
 all: ${.OBJDIR}/lib${LIB}.dylib

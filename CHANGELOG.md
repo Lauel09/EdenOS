@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C70 gate PASS: libcache functional parity (warm PASS 09:32, 1/1)
+
 ## 2026-12-14 — B30 gate PASS: SecItem/SecKeychain functional breadth (warm PASS 09:26/09:28)
 
 ## 2026-12-14 — K5 gate PASS: XNU 12377.121.6 arm64 boots to login: (cold req-run PASS 09:27)
