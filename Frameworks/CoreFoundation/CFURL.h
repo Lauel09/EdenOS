@@ -481,6 +481,14 @@ CFURLRef CFURLCreateFileReferenceURL(CFAllocatorRef allocator, CFURLRef url, CFE
 CF_EXPORT
 CFURLRef CFURLCreateFilePathURL(CFAllocatorRef allocator, CFURLRef url, CFErrorRef *error) CF_AVAILABLE(10_6, 4_0);
 
+struct FSRef;
+
+CF_EXPORT
+CFURLRef CFURLCreateFromFSRef(CFAllocatorRef allocator, const struct FSRef *fsRef);
+
+CF_EXPORT
+Boolean CFURLGetFSRef(CFURLRef url, struct FSRef *fsRef);
+
 CF_IMPLICIT_BRIDGING_ENABLED
 #endif
 
@@ -826,6 +834,10 @@ const CFStringRef kCFURLTagNamesKey CF_AVAILABLE(10_9, NA);
 CF_EXPORT
 const CFStringRef kCFURLPathKey CF_AVAILABLE(10_8, 6_0);
     /* the URL's path as a file system path (Read-only, value type CFString) */
+
+CF_EXPORT
+const CFStringRef kCFURLCanonicalPathKey;
+    /* the canonicalized file system path (Read-only, value type CFString) */
 
 CF_EXPORT
 const CFStringRef kCFURLIsMountTriggerKey CF_AVAILABLE(10_7, 4_0);

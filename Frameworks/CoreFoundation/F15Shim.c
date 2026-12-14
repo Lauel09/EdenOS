@@ -10,6 +10,8 @@
 #include <unistd.h>
 #include <pwd.h>
 #include <sys/stat.h>
+#include <sys/mount.h>
+#include <sys/attr.h>
 #include <limits.h>
 
 extern void CFLog(int32_t lev, CFStringRef format, ...);
@@ -110,6 +112,31 @@ static CFTypeRef dateVal(time_t t) {
     return (CFTypeRef)CFDateCreate(kCFAllocatorDefault, (CFAbsoluteTime)t - 978307200.0);
 }
 
+extern void *__CFURLResourceInfoPtr(CFURLRef url);
+extern void __CFURLSetResourceInfoPtr(CFURLRef url, void *ptr);
+extern const CFStringRef kCFURLKeysOfUnsetValuesKey;
+
+static CFErrorRef f32CocoaError(CFIndex code) {
+    return CFErrorCreate(kCFAllocatorDefault, CFSTR("NSCocoaErrorDomain"), code, NULL);
+}
+
+static CFMutableDictionaryRef f32TempCacheForURL(CFURLRef url, Boolean create) {
+    if (!url) return NULL;
+    void *p = __CFURLResourceInfoPtr(url);
+    if (p) return (CFMutableDictionaryRef)p;
+    if (!create) return NULL;
+    CFMutableDictionaryRef dict = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!dict) return NULL;
+    __CFURLSetResourceInfoPtr(url, dict);
+    void *now = __CFURLResourceInfoPtr(url);
+    if (now != dict) {
+        CFRelease(dict);
+        return now ? (CFMutableDictionaryRef)now : NULL;
+    }
+    CFRelease(dict);
+    return dict;
+}
+
 static const char *f15UTIForPath(const char *path, Boolean isDir) {
     if (isDir) return "public.folder";
     const char *dot = strrchr(path, '.');
@@ -124,83 +151,275 @@ static const char *f15UTIForPath(const char *path, Boolean isDir) {
     return "public.data";
 }
 
+static Boolean f32PathOfURL(CFURLRef url, char *path, size_t cap) {
+    if (!url) return false;
+    CFStringRef scheme = CFURLCopyScheme(url);
+    if (scheme) {
+        Boolean isFile = CFStringCompare(scheme, CFSTR("file"), 0) == kCFCompareEqualTo;
+        CFRelease(scheme);
+        if (!isFile) return false;
+    }
+    CFStringRef pathStr = CFURLCopyFileSystemPath(url, kCFURLPOSIXPathStyle);
+    if (!pathStr) return false;
+    Boolean ok = CFStringGetCString(pathStr, path, cap, kCFStringEncodingUTF8);
+    CFRelease(pathStr);
+    return ok;
+}
+
+static void f32PackU64(UInt8 *dst, UInt64 v) {
+    for (int i = 0; i < 8; i++) dst[i] = (UInt8)(v >> (56 - 8 * i));
+}
+
+static const char *f32VolumeName(void) {
+    static char name[256] = "";
+    static Boolean tried = false;
+    if (tried) return name;
+    tried = true;
+#ifdef ATTR_VOL_NAME
+    {
+        struct attrlist al;
+        memset(&al, 0, sizeof al);
+        al.bitmapcount = ATTR_BIT_MAP_COUNT;
+        al.volattr = ATTR_VOL_NAME;
+        char buf[512];
+        memset(buf, 0, sizeof buf);
+        (void)getattrlist("/", &al, buf, sizeof buf, 0);
+        uint32_t total = 0;
+        memcpy(&total, buf, sizeof total);
+        if (total >= 16 && total <= sizeof buf) {
+            const size_t offs[] = { 8, 4 };
+            for (size_t oi = 0; oi < sizeof offs / sizeof offs[0] && !name[0]; oi++) {
+                size_t off = offs[oi];
+                uint32_t alen = 0;
+                memcpy(&alen, buf + off, sizeof alen);
+                if (alen <= 1 || alen > 256 || off + sizeof(uint32_t) + alen > total) continue;
+                const char *data = buf + off + sizeof(uint32_t);
+                if (data[alen - 1] != '\0' || !data[0]) continue;
+                Boolean printable = true;
+                for (uint32_t i = 0; i + 1 < alen; i++)
+                    if (data[i] < 32 || data[i] > 126) { printable = false; break; }
+                if (printable) snprintf(name, sizeof name, "%s", data);
+            }
+        }
+    }
+#endif
+    return name;
+}
+
+static Boolean f32KeyIsKnown(CFStringRef key) {
+    CFStringRef known[] = { kCFURLNameKey, kCFURLLocalizedNameKey, kCFURLPathKey, kCFURLCanonicalPathKey, kCFURLIsRegularFileKey, kCFURLIsDirectoryKey, kCFURLIsSymbolicLinkKey, kCFURLIsVolumeKey, kCFURLIsPackageKey, kCFURLIsHiddenKey, kCFURLHasHiddenExtensionKey, kCFURLIsExecutableKey, kCFURLIsReadableKey, kCFURLIsWritableKey, kCFURLFileSizeKey, kCFURLTotalFileSizeKey, kCFURLFileAllocatedSizeKey, kCFURLPreferredIOBlockSizeKey, kCFURLLinkCountKey, kCFURLTypeIdentifierKey, kCFURLLocalizedTypeDescriptionKey, kCFURLCreationDateKey, kCFURLContentModificationDateKey, kCFURLContentAccessDateKey, kCFURLAttributeModificationDateKey, kCFURLParentDirectoryURLKey, kCFURLVolumeURLKey, kCFURLFileSecurityKey, kCFURLIsSystemImmutableKey, kCFURLIsUserImmutableKey, kCFURLIsExcludedFromBackupKey, kCFURLFileResourceIdentifierKey, kCFURLVolumeIdentifierKey, kCFURLGenerationIdentifierKey, kCFURLDocumentIdentifierKey, kCFURLAddedToDirectoryDateKey, kCFURLLabelNumberKey, kCFURLLocalizedLabelKey, kCFURLCustomIconKey, kCFURLEffectiveIconKey, kCFURLTagNamesKey, kCFURLQuarantinePropertiesKey };
+    for (size_t i = 0; i < sizeof known / sizeof known[0]; i++)
+        if (keyIs(key, known[i])) return true;
+    return false;
+}
+
 Boolean CFURLCopyResourcePropertyForKey(CFURLRef url, CFStringRef key, void *propertyValueTypeRefPtr, CFErrorRef *error) {
     if (error) *error = NULL;
     if (!url || !key || !propertyValueTypeRefPtr) return false;
-    CFStringRef pathStr = CFURLCopyFileSystemPath(url, kCFURLPOSIXPathStyle);
-    if (!pathStr) return false;
-    char path[PATH_MAX] = "";
-    Boolean havePath = CFStringGetCString(pathStr, path, sizeof path, kCFStringEncodingUTF8);
-    CFRelease(pathStr);
-    if (!havePath) return false;
-    struct stat lst;
-    if (lstat(path, &lst) != 0) return false;
-    Boolean isLnk = S_ISLNK(lst.st_mode);
-    struct stat st = lst;
-    if (isLnk) {
-        struct stat tst;
-        if (stat(path, &tst) == 0) st = tst;
+    CFTypeRef *out = (CFTypeRef *)propertyValueTypeRefPtr;
+    *out = NULL;
+
+    CFMutableDictionaryRef tempCache = f32TempCacheForURL(url, false);
+    if (tempCache) {
+        CFTypeRef tv = CFDictionaryGetValue(tempCache, key);
+        if (tv) {
+            *out = (CFTypeRef)CFRetain(tv);
+            return true;
+        }
     }
-    Boolean isDir = S_ISDIR(st.st_mode);
-    CFTypeRef val = NULL;
-    if (keyIs(key, kCFURLIsDirectoryKey)) {
-        val = boolVal(isDir);
-    } else if (keyIs(key, kCFURLIsRegularFileKey)) {
-        val = boolVal(S_ISREG(st.st_mode));
-    } else if (keyIs(key, kCFURLIsSymbolicLinkKey)) {
-        val = boolVal(isLnk);
-    } else if (keyIs(key, kCFURLIsExecutableKey)) {
-        val = boolVal((st.st_mode & 0111) != 0);
-    } else if (keyIs(key, kCFURLIsReadableKey)) {
-        val = boolVal(access(path, R_OK) == 0);
-    } else if (keyIs(key, kCFURLIsWritableKey)) {
-        val = boolVal(access(path, W_OK) == 0);
-    } else if (keyIs(key, kCFURLFileSizeKey) || keyIs(key, kCFURLTotalFileSizeKey)) {
-        if (S_ISREG(st.st_mode)) val = numVal((long long)st.st_size);
-    } else if (keyIs(key, kCFURLFileAllocatedSizeKey)) {
-        if (S_ISREG(st.st_mode)) val = numVal((long long)st.st_blocks * 512);
-    } else if (keyIs(key, kCFURLNameKey) || keyIs(key, kCFURLLocalizedNameKey)) {
-        const char *slash = strrchr(path, '/');
-        const char *base = slash ? slash + 1 : path;
-        if (*base) val = (CFTypeRef)CFStringCreateWithCString(kCFAllocatorDefault, base, kCFStringEncodingUTF8);
-    } else if (keyIs(key, kCFURLPathKey)) {
-        val = (CFTypeRef)CFStringCreateWithCString(kCFAllocatorDefault, path, kCFStringEncodingUTF8);
+
+    char path[PATH_MAX] = "";
+    if (!f32PathOfURL(url, path, sizeof path)) return true;
+
+    if (keyIs(key, kCFURLPathKey)) {
+        *out = (CFTypeRef)CFStringCreateWithCString(kCFAllocatorDefault, path, kCFStringEncodingUTF8);
+        return true;
+    }
+    if (keyIs(key, kCFURLIsExcludedFromBackupKey)) {
+        *out = boolVal(false);
+        return true;
+    }
+    if (keyIs(key, kCFURLCustomIconKey)) {
+        return true;
+    }
+
+    struct stat lst;
+    if (lstat(path, &lst) != 0) {
+        if (!f32KeyIsKnown(key)) return true;
+        if (error) *error = f32CocoaError(260);
+        return false;
+    }
+    const struct stat *st = &lst;
+    Boolean isDir = S_ISDIR(st->st_mode);
+    Boolean isReg = S_ISREG(st->st_mode);
+    Boolean isLnk = S_ISLNK(st->st_mode);
+    const char *slash = strrchr(path, '/');
+    const char *base = slash ? slash + 1 : path;
+    char parentPath[PATH_MAX] = "";
+    if (slash && slash != path) {
+        size_t n = (size_t)(slash - path);
+        if (n >= sizeof parentPath) n = sizeof parentPath - 1;
+        memcpy(parentPath, path, n);
+        parentPath[n] = '\0';
+    } else {
+        snprintf(parentPath, sizeof parentPath, "/");
+    }
+
+    if (keyIs(key, kCFURLNameKey) || keyIs(key, kCFURLLocalizedNameKey)) {
+        if (strcmp(path, "/") == 0) {
+            *out = (CFTypeRef)CFStringCreateWithCString(kCFAllocatorDefault, f32VolumeName(), kCFStringEncodingUTF8);
+        } else {
+            *out = (CFTypeRef)CFStringCreateWithCString(kCFAllocatorDefault, base, kCFStringEncodingUTF8);
+        }
     } else if (keyIs(key, kCFURLCanonicalPathKey)) {
         char rp[PATH_MAX];
-        if (realpath(path, rp)) val = (CFTypeRef)CFStringCreateWithCString(kCFAllocatorDefault, rp, kCFStringEncodingUTF8);
+        if (realpath(parentPath, rp)) {
+            char joined[PATH_MAX];
+            if (strcmp(path, "/") == 0) snprintf(joined, sizeof joined, "%s", rp);
+            else snprintf(joined, sizeof joined, "%s/%s", rp, base);
+            *out = (CFTypeRef)CFStringCreateWithCString(kCFAllocatorDefault, joined, kCFStringEncodingUTF8);
+        }
+    } else if (keyIs(key, kCFURLIsDirectoryKey)) {
+        *out = boolVal(isDir);
+    } else if (keyIs(key, kCFURLIsRegularFileKey)) {
+        *out = boolVal(isReg);
+    } else if (keyIs(key, kCFURLIsSymbolicLinkKey)) {
+        *out = boolVal(isLnk);
+    } else if (keyIs(key, kCFURLIsVolumeKey)) {
+        Boolean vol = (strcmp(path, "/") == 0);
+        if (!vol) {
+            struct stat pst;
+            vol = (stat(parentPath, &pst) == 0 && pst.st_dev != st->st_dev);
+        }
+        *out = boolVal(vol);
+    } else if (keyIs(key, kCFURLIsPackageKey)) {
+        Boolean pkg = false;
+        if (isDir) {
+            const char *exts[] = { ".app", ".bundle", ".framework", ".kext", ".prefPane", ".xpc", ".plugin", ".appex" };
+            size_t bl = strlen(base);
+            for (size_t i = 0; i < sizeof exts / sizeof exts[0]; i++) {
+                size_t el = strlen(exts[i]);
+                if (bl > el && strcmp(base + bl - el, exts[i]) == 0) { pkg = true; break; }
+            }
+        }
+        *out = boolVal(pkg);
+    } else if (keyIs(key, kCFURLIsHiddenKey)) {
+        unsigned int flags = 0;
+#ifdef UF_HIDDEN
+        flags = (unsigned int)st->st_flags;
+#endif
+        *out = boolVal((base[0] == '.' && base[1] != '\0') || (flags & 0x8000 /* UF_HIDDEN */));
+    } else if (keyIs(key, kCFURLHasHiddenExtensionKey)) {
+        *out = boolVal(false);
+    } else if (keyIs(key, kCFURLIsExecutableKey)) {
+        *out = boolVal((st->st_mode & 0111) != 0);
+    } else if (keyIs(key, kCFURLIsReadableKey)) {
+        *out = boolVal(access(path, R_OK) == 0);
+    } else if (keyIs(key, kCFURLIsWritableKey)) {
+        *out = boolVal(access(path, W_OK) == 0);
+    } else if (keyIs(key, kCFURLFileSizeKey) || keyIs(key, kCFURLTotalFileSizeKey)) {
+        if (!isDir) *out = numVal((long long)st->st_size);
+    } else if (keyIs(key, kCFURLFileAllocatedSizeKey)) {
+        if (!isDir) *out = numVal(isLnk ? 0 : (long long)st->st_blocks * 512);
+    } else if (keyIs(key, kCFURLPreferredIOBlockSizeKey)) {
+        *out = numVal(1048576);
+    } else if (keyIs(key, kCFURLLinkCountKey)) {
+        *out = numVal(isDir ? 1 : (long long)st->st_nlink);
     } else if (keyIs(key, kCFURLTypeIdentifierKey)) {
-        val = (CFTypeRef)CFStringCreateWithCString(kCFAllocatorDefault, f15UTIForPath(path, isDir), kCFStringEncodingUTF8);
+        *out = (CFTypeRef)CFStringCreateWithCString(kCFAllocatorDefault, f15UTIForPath(path, isDir), kCFStringEncodingUTF8);
     } else if (keyIs(key, kCFURLContentModificationDateKey)) {
-        val = dateVal(st.st_mtime);
+        *out = dateVal(st->st_mtime);
     } else if (keyIs(key, kCFURLCreationDateKey)) {
-        time_t bt = st.st_birthtimespec.tv_sec;
-        val = dateVal(bt > 0 ? bt : st.st_ctime);
+        time_t bt = st->st_birthtimespec.tv_sec;
+        *out = dateVal(bt > 0 ? bt : st->st_ctime);
     } else if (keyIs(key, kCFURLContentAccessDateKey)) {
-        val = dateVal(st.st_atime);
+        *out = dateVal(st->st_atime);
     } else if (keyIs(key, kCFURLAttributeModificationDateKey)) {
-        val = dateVal(st.st_ctime);
+        *out = dateVal(st->st_ctime);
+    } else if (keyIs(key, kCFURLAddedToDirectoryDateKey)) {
+        struct stat pst;
+        *out = dateVal(stat(parentPath, &pst) == 0 ? pst.st_mtime : lst.st_mtime);
+    } else if (keyIs(key, kCFURLParentDirectoryURLKey)) {
+        if (strcmp(path, "/") != 0) {
+            char rp[PATH_MAX];
+            if (realpath(parentPath, rp)) {
+                char withSlash[PATH_MAX];
+                snprintf(withSlash, sizeof withSlash, "%s/", rp);
+                *out = (CFTypeRef)CFURLCreateFromFileSystemRepresentation(kCFAllocatorDefault, (const UInt8 *)withSlash, strlen(withSlash), true);
+            }
+        }
+    } else if (keyIs(key, kCFURLVolumeURLKey)) {
+        struct statfs fsb;
+        const char *mp = "/";
+        char mpbuf[PATH_MAX] = "";
+        if (statfs(path, &fsb) == 0 && fsb.f_mntonname[0]) {
+            if (strcmp(fsb.f_mntonname, "/System/Volumes/Data") == 0) mp = "/";
+            else {
+                snprintf(mpbuf, sizeof mpbuf, "%s", fsb.f_mntonname);
+                mp = mpbuf;
+            }
+        }
+        *out = (CFTypeRef)CFURLCreateFromFileSystemRepresentation(kCFAllocatorDefault, (const UInt8 *)mp, strlen(mp), true);
     } else if (keyIs(key, kCFURLFileSecurityKey)) {
         CFFileSecurityRef fs = CFFileSecurityCreate(kCFAllocatorDefault);
         if (fs) {
-            CFFileSecuritySetOwner(fs, st.st_uid);
-            CFFileSecuritySetGroup(fs, st.st_gid);
-            CFFileSecuritySetMode(fs, st.st_mode);
-            val = (CFTypeRef)fs;
+            CFFileSecuritySetOwner(fs, st->st_uid);
+            CFFileSecuritySetGroup(fs, st->st_gid);
+            CFFileSecuritySetMode(fs, st->st_mode);
+            *out = (CFTypeRef)fs;
         }
+    } else if (keyIs(key, kCFURLIsSystemImmutableKey)) {
+        *out = boolVal((st->st_flags & 0x00020000 /* SF_IMMUTABLE */) != 0);
+    } else if (keyIs(key, kCFURLIsUserImmutableKey)) {
+        *out = boolVal((st->st_flags & 0x00000002 /* UF_IMMUTABLE */) != 0);
+    } else if (keyIs(key, kCFURLFileResourceIdentifierKey)) {
+        UInt8 buf[16];
+        f32PackU64(buf, (UInt64)st->st_dev);
+        f32PackU64(buf + 8, (UInt64)st->st_ino);
+        *out = (CFTypeRef)CFDataCreate(kCFAllocatorDefault, buf, 16);
+    } else if (keyIs(key, kCFURLVolumeIdentifierKey)) {
+        struct statfs fsb;
+        UInt8 buf[8];
+        dev_t vdev = st->st_dev;
+        if (statfs(path, &fsb) == 0) {
+            struct stat mst;
+            if (stat(fsb.f_mntonname, &mst) == 0) vdev = mst.st_dev;
+        }
+        f32PackU64(buf, (UInt64)vdev);
+        *out = (CFTypeRef)CFDataCreate(kCFAllocatorDefault, buf, 8);
+    } else if (keyIs(key, kCFURLGenerationIdentifierKey)) {
+        UInt8 buf[12];
+        f32PackU64(buf, (UInt64)st->st_ino);
+        UInt32 gen = (UInt32)st->st_gen;
+        for (int i = 0; i < 4; i++) buf[8 + i] = (UInt8)(gen >> (24 - 8 * i));
+        *out = (CFTypeRef)CFDataCreate(kCFAllocatorDefault, buf, 12);
+    } else if (keyIs(key, kCFURLLabelNumberKey)) {
+        *out = numVal(0);
     }
-    *(CFTypeRef *)propertyValueTypeRefPtr = val;
     return true;
 }
 
 CFDictionaryRef CFURLCopyResourcePropertiesForKeys(CFURLRef url, CFArrayRef keys, CFErrorRef *error) {
     if (error) *error = NULL;
+    if (!url || !keys) {
+        if (error) *error = f32CocoaError(256);
+        return NULL;
+    }
     CFMutableDictionaryRef dict = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     if (!dict) return NULL;
-    CFIndex n = keys ? CFArrayGetCount(keys) : 0;
+    CFIndex n = CFArrayGetCount(keys);
     for (CFIndex i = 0; i < n; i++) {
         CFStringRef key = (CFStringRef)CFArrayGetValueAtIndex(keys, i);
         CFTypeRef val = NULL;
-        if (CFURLCopyResourcePropertyForKey(url, key, &val, NULL) && val) {
+        CFErrorRef oneErr = NULL;
+        if (!CFURLCopyResourcePropertyForKey(url, key, &val, &oneErr)) {
+            if (val) CFRelease(val);
+            CFRelease(dict);
+            if (error) *error = oneErr;
+            else if (oneErr) CFRelease(oneErr);
+            return NULL;
+        }
+        if (val) {
             CFDictionarySetValue(dict, key, val);
             CFRelease(val);
         }
@@ -208,13 +427,80 @@ CFDictionaryRef CFURLCopyResourcePropertiesForKeys(CFURLRef url, CFArrayRef keys
     return (CFDictionaryRef)dict;
 }
 
+Boolean CFURLSetResourcePropertyForKey(CFURLRef url, CFStringRef key, CFTypeRef propertyValue, CFErrorRef *error) {
+    if (error) *error = NULL;
+    if (!url || !key) return false;
+    char path[PATH_MAX] = "";
+    if (!f32PathOfURL(url, path, sizeof path)) return true;
+    struct stat lst;
+    if (lstat(path, &lst) != 0) {
+        if (error) *error = f32CocoaError(4);
+        return false;
+    }
+    if (keyIs(key, kCFURLIsHiddenKey) && propertyValue == kCFBooleanTrue) {
+        (void)chflags(path, (unsigned int)lst.st_flags | 0x8000u);
+        return true;
+    }
+    if (keyIs(key, kCFURLIsHiddenKey) && propertyValue == kCFBooleanFalse) {
+        (void)chflags(path, (unsigned int)lst.st_flags & ~0x8000u);
+        return true;
+    }
+    return true;
+}
+
+Boolean CFURLSetResourcePropertiesForKeys(CFURLRef url, CFDictionaryRef keyedPropertyValues, CFErrorRef *error) {
+    if (error) *error = NULL;
+    if (!url || !keyedPropertyValues) {
+        if (error) *error = f32CocoaError(256);
+        return false;
+    }
+    CFIndex n = CFDictionaryGetCount(keyedPropertyValues);
+    CFMutableArrayRef unset = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    const void **keys = NULL;
+    const void **vals = NULL;
+    if (n > 0) {
+        keys = (const void **)malloc(sizeof(void *) * (size_t)n);
+        vals = (const void **)malloc(sizeof(void *) * (size_t)n);
+        CFDictionaryGetKeysAndValues(keyedPropertyValues, keys, vals);
+    }
+    for (CFIndex i = 0; i < n; i++) {
+        if (!CFURLSetResourcePropertyForKey(url, (CFStringRef)keys[i], (CFTypeRef)vals[i], NULL))
+            CFArrayAppendValue(unset, keys[i]);
+    }
+    free(keys);
+    free(vals);
+    if (CFArrayGetCount(unset) > 0) {
+        if (error) {
+            CFTypeRef kv[1] = { kCFURLKeysOfUnsetValuesKey };
+            CFTypeRef vv[1] = { unset };
+            CFDictionaryRef ui = CFDictionaryCreate(kCFAllocatorDefault, kv, vv, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            *error = CFErrorCreate(kCFAllocatorDefault, CFSTR("NSCocoaErrorDomain"), 4, ui);
+            if (ui) CFRelease(ui);
+        }
+        CFRelease(unset);
+        return false;
+    }
+    CFRelease(unset);
+    return true;
+}
+
+void CFURLSetTemporaryResourcePropertyForKey(CFURLRef url, CFStringRef key, CFTypeRef propertyValue) {
+    if (!url || !key) return;
+    CFMutableDictionaryRef cache = f32TempCacheForURL(url, propertyValue != NULL);
+    if (!cache) return;
+    if (propertyValue) CFDictionarySetValue(cache, key, propertyValue);
+    else CFDictionaryRemoveValue(cache, key);
+}
+
 void CFURLClearResourcePropertyCache(CFURLRef url) {
-    (void)url;
+    CFMutableDictionaryRef cache = f32TempCacheForURL(url, false);
+    if (cache) CFDictionaryRemoveAllValues(cache);
 }
 
 void CFURLClearResourcePropertyCacheForKey(CFURLRef url, CFStringRef key) {
-    (void)url;
-    (void)key;
+    if (!key) return;
+    CFMutableDictionaryRef cache = f32TempCacheForURL(url, false);
+    if (cache) CFDictionaryRemoveValue(cache, key);
 }
 
 Boolean CFPreferencesAppValueIsForced(CFStringRef key, CFStringRef applicationID) {

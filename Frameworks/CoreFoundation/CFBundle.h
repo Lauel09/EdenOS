@@ -170,6 +170,9 @@ CFArrayRef CFBundleCopyResourceURLsOfType(CFBundleRef bundle, CFStringRef resour
 CF_EXPORT
 CFStringRef CFBundleCopyLocalizedString(CFBundleRef bundle, CFStringRef key, CFStringRef value, CFStringRef tableName) CF_FORMAT_ARGUMENT(2);
 
+CF_EXPORT
+CFStringRef CFBundleCopyLocalizedStringForLocalizations(CFBundleRef bundle, CFStringRef key, CFStringRef value, CFStringRef tableName, CFArrayRef localizations);
+
 #define CFCopyLocalizedString(key, comment) \
             CFBundleCopyLocalizedString(CFBundleGetMainBundle(), (key), (key), NULL)
 #define CFCopyLocalizedStringFromTable(key, tbl, comment) \
@@ -314,6 +317,15 @@ void CFBundleGetDataPointersForNames(CFBundleRef bundle, CFArrayRef symbolNames,
 
 CF_EXPORT
 CFURLRef CFBundleCopyAuxiliaryExecutableURL(CFBundleRef bundle, CFStringRef executableName);
+
+CF_EXPORT
+Boolean CFBundleIsExecutableLoadable(CFBundleRef bundle);
+
+CF_EXPORT
+Boolean CFBundleIsExecutableLoadableForURL(CFURLRef url);
+
+CF_EXPORT
+Boolean CFBundleIsArchitectureLoadable(int arch);
     /* This function can be used to find executables other than your main */
     /* executable.  This is useful, for instance, for applications that have */
     /* some command line tool that is packaged with and used by the application. */

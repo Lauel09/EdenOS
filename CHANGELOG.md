@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — F32 gate PASS: CFURL bookmarks/resource-properties + CFBundle resources (warm PASS r2 08:51/08:57, probes match host goldens)
+
 ## 2026-12-14 — C66 gate PASS: SDK system-library presence audit 2 (warm PASS 08:46, n=123 matched=113 variants=10; nine libraries homed, every SDK system install name loads in guest)
 
 ## 2026-12-14 — C64 gate PASS: libsystem_c parity (warm PASS x2 08:45/08:46, 60 probe lines host-identical; audit 1325 SDK exports vs 1341 staged)

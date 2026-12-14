@@ -1,0 +1,654 @@
+// SPDX-License-Identifier: MPL-2.0
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreFoundation/CFError.h>
+#include <CoreFoundation/CFPropertyList.h>
+#include <CoreFoundation/CFDictionary.h>
+#include <CoreFoundation/CFData.h>
+#include <CoreFoundation/CFDate.h>
+#include <CoreFoundation/CFNumber.h>
+#include <CoreFoundation/CFURL.h>
+#include <CoreFoundation/CFBundle.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <errno.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <limits.h>
+
+struct FSRef {
+    unsigned char hidden[80];
+};
+
+extern CFStringRef CFBundleCopyLocalizedStringForLocalization(CFBundleRef bundle, CFStringRef key, CFStringRef value, CFStringRef tableName, CFStringRef localizationName);
+
+static CFErrorRef f32Err(CFIndex code) {
+    return CFErrorCreate(kCFAllocatorDefault, CFSTR("NSCocoaErrorDomain"), code, NULL);
+}
+
+static Boolean f32PathOfURL(CFURLRef url, char *path, size_t cap) {
+    if (!url) return false;
+    CFStringRef scheme = CFURLCopyScheme(url);
+    if (scheme) {
+        Boolean isFile = CFStringCompare(scheme, CFSTR("file"), 0) == kCFCompareEqualTo;
+        CFRelease(scheme);
+        if (!isFile) return false;
+    }
+    CFStringRef s = CFURLCopyFileSystemPath(url, kCFURLPOSIXPathStyle);
+    if (!s) return false;
+    Boolean ok = CFStringGetCString(s, path, cap, kCFStringEncodingUTF8);
+    CFRelease(s);
+    return ok;
+}
+
+static CFURLRef f32URLFromPath(CFAllocatorRef alloc, const char *path) {
+    return CFURLCreateFromFileSystemRepresentation(alloc, (const UInt8 *)path, strlen(path), false);
+}
+
+static void f32ParentDir(const char *path, char *out, size_t cap) {
+    const char *slash = strrchr(path, '/');
+    if (!slash || slash == path) {
+        snprintf(out, cap, "/");
+        return;
+    }
+    size_t n = (size_t)(slash - path);
+    if (n >= cap) n = cap - 1;
+    memcpy(out, path, n);
+    out[n] = '\0';
+}
+
+static CFStringRef f32Str(const char *s) {
+    return CFStringCreateWithCString(kCFAllocatorDefault, s, kCFStringEncodingUTF8);
+}
+
+static Boolean f32DictGetStr(CFDictionaryRef d, const char *key, char *buf, size_t cap) {
+    CFStringRef k = f32Str(key);
+    CFTypeRef v = k ? CFDictionaryGetValue(d, k) : NULL;
+    Boolean ok = false;
+    if (v && CFGetTypeID(v) == CFStringGetTypeID()) ok = CFStringGetCString((CFStringRef)v, buf, cap, kCFStringEncodingUTF8);
+    if (k) CFRelease(k);
+    return ok;
+}
+
+static long long f32DictGetNum(CFDictionaryRef d, const char *key, long long def) {
+    CFStringRef k = f32Str(key);
+    CFTypeRef v = k ? CFDictionaryGetValue(d, k) : NULL;
+    long long out = def;
+    if (v && CFGetTypeID(v) == CFNumberGetTypeID()) CFNumberGetValue((CFNumberRef)v, kCFNumberLongLongType, &out);
+    if (k) CFRelease(k);
+    return out;
+}
+
+static void f32DictSetStr(CFMutableDictionaryRef d, const char *key, const char *val) {
+    CFStringRef k = f32Str(key);
+    CFStringRef v = f32Str(val);
+    if (k && v) CFDictionarySetValue(d, k, v);
+    if (k) CFRelease(k);
+    if (v) CFRelease(v);
+}
+
+static void f32DictSetNum(CFMutableDictionaryRef d, const char *key, long long val) {
+    CFStringRef k = f32Str(key);
+    CFNumberRef v = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &val);
+    if (k && v) CFDictionarySetValue(d, k, v);
+    if (k) CFRelease(k);
+    if (v) CFRelease(v);
+}
+
+static CFDictionaryRef f32ParseBookmark(CFDataRef data) {
+    if (!data || CFGetTypeID(data) != CFDataGetTypeID() || CFDataGetLength(data) == 0) return NULL;
+    CFErrorRef e = NULL;
+    CFPropertyListRef pl = CFPropertyListCreateWithData(kCFAllocatorDefault, data, kCFPropertyListImmutable, NULL, &e);
+    if (e) CFRelease(e);
+    if (!pl || CFGetTypeID(pl) != CFDictionaryGetTypeID()) {
+        if (pl) CFRelease(pl);
+        return NULL;
+    }
+    char magic[32] = "";
+    if (!f32DictGetStr((CFDictionaryRef)pl, "EDENBM", magic, sizeof magic) || strcmp(magic, "F32-v1") != 0) {
+        CFRelease(pl);
+        return NULL;
+    }
+    return (CFDictionaryRef)pl;
+}
+
+static CFDataRef f32SerializeBookmark(CFDictionaryRef dict) {
+    CFErrorRef e = NULL;
+    CFDataRef data = CFPropertyListCreateData(kCFAllocatorDefault, dict, kCFPropertyListBinaryFormat_v1_0, 0, &e);
+    if (e) CFRelease(e);
+    return data;
+}
+
+static CFDataRef f32BookmarkCreateCommon(CFURLRef url, CFURLBookmarkCreationOptions options, CFURLRef relativeToURL, CFErrorRef *error) {
+    if (error) *error = NULL;
+    if (!url) {
+        if (error) *error = f32Err(259);
+        return NULL;
+    }
+    if (options & kCFURLBookmarkCreationWithSecurityScope) {
+        if (error) *error = f32Err(256);
+        return NULL;
+    }
+    CFMutableDictionaryRef dict = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!dict) return NULL;
+    f32DictSetStr(dict, "EDENBM", "F32-v1");
+    f32DictSetNum(dict, "suit", (options & kCFURLBookmarkCreationSuitableForBookmarkFile) ? 1 : 0);
+
+    char path[PATH_MAX] = "";
+    if (f32PathOfURL(url, path, sizeof path)) {
+        struct stat st;
+        if (lstat(path, &st) != 0) {
+            CFRelease(dict);
+            if (error) *error = f32Err(260);
+            return NULL;
+        }
+        char absPath[PATH_MAX] = "";
+        {
+            char parent[PATH_MAX] = "";
+            f32ParentDir(path, parent, sizeof parent);
+            const char *slash = strrchr(path, '/');
+            const char *base = slash ? slash + 1 : path;
+            char rp[PATH_MAX] = "";
+            if (realpath(parent, rp)) {
+                if (strcmp(path, "/") == 0) snprintf(absPath, sizeof absPath, "%s", rp);
+                else snprintf(absPath, sizeof absPath, "%s/%s", rp, base);
+            } else snprintf(absPath, sizeof absPath, "%s", path);
+        }
+        f32DictSetStr(dict, "kind", "file");
+        f32DictSetStr(dict, "abs", absPath);
+        f32DictSetNum(dict, "dev", (long long)st.st_dev);
+        f32DictSetNum(dict, "ino", (long long)st.st_ino);
+        f32DictSetNum(dict, "isdir", S_ISDIR(st.st_mode) ? 1 : 0);
+        char relBase[PATH_MAX] = "";
+        if (relativeToURL && f32PathOfURL(relativeToURL, relBase, sizeof relBase)) {
+            char relAbs[PATH_MAX] = "";
+            const char *base = realpath(relBase, relAbs) ? relAbs : relBase;
+            char baseSlash[PATH_MAX];
+            snprintf(baseSlash, sizeof baseSlash, "%s/", base);
+            size_t bl = strlen(baseSlash);
+            if (strncmp(absPath, base, strlen(base)) == 0 && absPath[strlen(base)] == '/')
+                f32DictSetStr(dict, "rel", absPath + bl);
+            else if (strcmp(absPath, base) == 0)
+                f32DictSetStr(dict, "rel", "");
+        }
+    } else {
+        CFStringRef absStr = CFURLGetString(url);
+        char buf[PATH_MAX] = "";
+        if (absStr) CFStringGetCString(absStr, buf, sizeof buf, kCFStringEncodingUTF8);
+        f32DictSetStr(dict, "kind", "url");
+        f32DictSetStr(dict, "abs", buf);
+    }
+    CFDataRef data = f32SerializeBookmark(dict);
+    CFRelease(dict);
+    if (!data && error) *error = f32Err(259);
+    return data;
+}
+
+CFDataRef CFURLCreateBookmarkData(CFAllocatorRef allocator, CFURLRef url, CFURLBookmarkCreationOptions options, CFArrayRef resourcePropertiesToInclude, CFURLRef relativeToURL, CFErrorRef *error) {
+    (void)allocator;
+    (void)resourcePropertiesToInclude;
+    return f32BookmarkCreateCommon(url, options, relativeToURL, error);
+}
+
+static Boolean f32ResolveBookmarkPath(CFDictionaryRef dict, CFURLRef relativeToURL, char *outPath, size_t cap, Boolean *staleOut) {
+    char absPath[PATH_MAX] = "";
+    if (!f32DictGetStr(dict, "abs", absPath, sizeof absPath)) return false;
+    char rel[PATH_MAX] = "";
+    Boolean hasRel = f32DictGetStr(dict, "rel", rel, sizeof rel);
+    long long dev = f32DictGetNum(dict, "dev", -1);
+    long long ino = f32DictGetNum(dict, "ino", -1);
+
+    char candRel[PATH_MAX] = "";
+    Boolean hasCandRel = false;
+    if (hasRel && relativeToURL) {
+        char rp[PATH_MAX] = "";
+        if (f32PathOfURL(relativeToURL, rp, sizeof rp)) {
+            if (rp[0] && rel[0]) {
+                size_t rl = strlen(rp);
+                if (rp[rl - 1] == '/') snprintf(candRel, sizeof candRel, "%s%s", rp, rel);
+                else snprintf(candRel, sizeof candRel, "%s/%s", rp, rel);
+                hasCandRel = true;
+            }
+        }
+    }
+
+    const char *cands[2];
+    int nc = 0;
+    if (hasCandRel) cands[nc++] = candRel;
+    cands[nc++] = absPath;
+    for (int i = 0; i < nc; i++) {
+        struct stat st;
+        if (lstat(cands[i], &st) == 0 && (long long)st.st_ino == ino && (long long)st.st_dev == dev) {
+            snprintf(outPath, cap, "%s", cands[i]);
+            if (staleOut) *staleOut = false;
+            return true;
+        }
+    }
+
+    const char *searchDirs[2];
+    char parentAbs[PATH_MAX] = "";
+    char parentCand[PATH_MAX] = "";
+    int nd = 0;
+    f32ParentDir(absPath, parentAbs, sizeof parentAbs);
+    searchDirs[nd++] = parentAbs;
+    if (hasCandRel) {
+        f32ParentDir(candRel, parentCand, sizeof parentCand);
+        if (strcmp(parentCand, parentAbs) != 0) searchDirs[nd++] = parentCand;
+    }
+    for (int i = 0; i < nd; i++) {
+        DIR *dir = opendir(searchDirs[i]);
+        if (!dir) continue;
+        struct dirent *ent;
+        Boolean found = false;
+        while ((ent = readdir(dir)) != NULL) {
+            if (ent->d_name[0] == '.') continue;
+            char full[PATH_MAX];
+            snprintf(full, sizeof full, "%s/%s", searchDirs[i], ent->d_name);
+            struct stat st;
+            if (lstat(full, &st) == 0 && (long long)st.st_ino == ino && (long long)st.st_dev == dev) {
+                snprintf(outPath, cap, "%s", full);
+                found = true;
+                break;
+            }
+        }
+        closedir(dir);
+        if (found) {
+            if (staleOut) *staleOut = true;
+            return true;
+        }
+    }
+    {
+        struct stat st;
+        if (lstat(absPath, &st) == 0) {
+            snprintf(outPath, cap, "%s", absPath);
+            if (staleOut) *staleOut = true;
+            return true;
+        }
+    }
+    (void)rel;
+    return false;
+}
+
+CFURLRef CFURLCreateByResolvingBookmarkData(CFAllocatorRef allocator, CFDataRef bookmark, CFURLBookmarkResolutionOptions options, CFURLRef relativeToURL, CFArrayRef resourcePropertiesToInclude, Boolean *isStalePtr, CFErrorRef *error) {
+    (void)options;
+    (void)resourcePropertiesToInclude;
+    if (error) *error = NULL;
+    if (isStalePtr) *isStalePtr = false;
+    if (!allocator) allocator = kCFAllocatorDefault;
+    CFDictionaryRef dict = f32ParseBookmark(bookmark);
+    if (!dict) {
+        if (error) *error = f32Err(259);
+        return NULL;
+    }
+    char kind[32] = "";
+    f32DictGetStr(dict, "kind", kind, sizeof kind);
+    CFURLRef result = NULL;
+    if (strcmp(kind, "alias") == 0) {
+        if (isStalePtr) *isStalePtr = true;
+        if (error) *error = f32Err(4);
+    } else if (strcmp(kind, "url") == 0) {
+        char absPath[PATH_MAX] = "";
+        f32DictGetStr(dict, "abs", absPath, sizeof absPath);
+        CFStringRef s = f32Str(absPath);
+        result = s ? CFURLCreateWithString(allocator, s, NULL) : NULL;
+        if (s) CFRelease(s);
+    } else {
+        char resolved[PATH_MAX] = "";
+        Boolean stale = false;
+        if (f32ResolveBookmarkPath(dict, relativeToURL, resolved, sizeof resolved, &stale)) {
+            struct stat rst;
+            if (lstat(resolved, &rst) == 0 && S_ISDIR(rst.st_mode)) {
+                char withSlash[PATH_MAX];
+                snprintf(withSlash, sizeof withSlash, "%s/", resolved);
+                result = CFURLCreateFromFileSystemRepresentation(allocator, (const UInt8 *)withSlash, strlen(withSlash), true);
+            } else {
+                result = f32URLFromPath(allocator, resolved);
+            }
+            if (isStalePtr) *isStalePtr = stale;
+        } else {
+            if (error) *error = f32Err(4);
+        }
+    }
+    CFRelease(dict);
+    return result;
+}
+
+CFTypeRef CFURLCreateResourcePropertyForKeyFromBookmarkData(CFAllocatorRef allocator, CFStringRef resourcePropertyKey, CFDataRef bookmark) {
+    (void)allocator;
+    if (!resourcePropertyKey) return NULL;
+    CFDictionaryRef dict = f32ParseBookmark(bookmark);
+    if (!dict) return NULL;
+    char kind[32] = "";
+    f32DictGetStr(dict, "kind", kind, sizeof kind);
+    CFTypeRef result = NULL;
+    if (strcmp(kind, "file") == 0) {
+        char absPath[PATH_MAX] = "";
+        if (f32DictGetStr(dict, "abs", absPath, sizeof absPath)) {
+            CFURLRef u = f32URLFromPath(kCFAllocatorDefault, absPath);
+            if (u) {
+                CFURLCopyResourcePropertyForKey(u, resourcePropertyKey, &result, NULL);
+                CFRelease(u);
+            }
+        }
+    }
+    CFRelease(dict);
+    return result;
+}
+
+CFDictionaryRef CFURLCreateResourcePropertiesForKeysFromBookmarkData(CFAllocatorRef allocator, CFArrayRef resourcePropertiesToReturn, CFDataRef bookmark) {
+    (void)allocator;
+    if (!resourcePropertiesToReturn) return NULL;
+    CFDictionaryRef dict = f32ParseBookmark(bookmark);
+    if (!dict) return NULL;
+    CFRelease(dict);
+    CFMutableDictionaryRef out = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!out) return NULL;
+    CFIndex n = CFArrayGetCount(resourcePropertiesToReturn);
+    for (CFIndex i = 0; i < n; i++) {
+        CFStringRef key = (CFStringRef)CFArrayGetValueAtIndex(resourcePropertiesToReturn, i);
+        CFTypeRef v = CFURLCreateResourcePropertyForKeyFromBookmarkData(kCFAllocatorDefault, key, bookmark);
+        if (v) {
+            CFDictionarySetValue(out, key, v);
+            CFRelease(v);
+        }
+    }
+    return (CFDictionaryRef)out;
+}
+
+CFDataRef CFURLCreateBookmarkDataFromFile(CFAllocatorRef allocator, CFURLRef fileURL, CFErrorRef *errorRef) {
+    (void)allocator;
+    if (errorRef) *errorRef = NULL;
+    if (!fileURL) {
+        if (errorRef) *errorRef = f32Err(260);
+        return NULL;
+    }
+    char path[PATH_MAX] = "";
+    if (!f32PathOfURL(fileURL, path, sizeof path)) {
+        if (errorRef) *errorRef = f32Err(260);
+        return NULL;
+    }
+    FILE *f = fopen(path, "rb");
+    if (!f) {
+        if (errorRef) *errorRef = f32Err(errno == ENOENT ? 260 : 256);
+        return NULL;
+    }
+    fseek(f, 0, SEEK_END);
+    long sz = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (sz <= 0) {
+        fclose(f);
+        if (errorRef) *errorRef = f32Err(256);
+        return NULL;
+    }
+    UInt8 *buf = (UInt8 *)malloc((size_t)sz);
+    size_t rd = buf ? fread(buf, 1, (size_t)sz, f) : 0;
+    fclose(f);
+    if (!buf || rd != (size_t)sz) {
+        free(buf);
+        if (errorRef) *errorRef = f32Err(256);
+        return NULL;
+    }
+    CFDataRef data = CFDataCreate(kCFAllocatorDefault, buf, (CFIndex)sz);
+    free(buf);
+    if (!data) {
+        if (errorRef) *errorRef = f32Err(256);
+        return NULL;
+    }
+    CFDictionaryRef dict = f32ParseBookmark(data);
+    if (!dict) {
+        CFRelease(data);
+        if (errorRef) *errorRef = f32Err(256);
+        return NULL;
+    }
+    CFRelease(dict);
+    return data;
+}
+
+Boolean CFURLWriteBookmarkDataToFile(CFDataRef bookmarkRef, CFURLRef fileURL, CFURLBookmarkFileCreationOptions options, CFErrorRef *errorRef) {
+    (void)options;
+    if (errorRef) *errorRef = NULL;
+    CFDictionaryRef dict = f32ParseBookmark(bookmarkRef);
+    if (!dict || !fileURL) {
+        if (dict) CFRelease(dict);
+        if (errorRef) *errorRef = f32Err(512);
+        return false;
+    }
+    long long suit = f32DictGetNum(dict, "suit", 0);
+    CFRelease(dict);
+    if (!suit) {
+        if (errorRef) *errorRef = f32Err(512);
+        return false;
+    }
+    char path[PATH_MAX] = "";
+    if (!f32PathOfURL(fileURL, path, sizeof path)) {
+        if (errorRef) *errorRef = f32Err(260);
+        return false;
+    }
+    FILE *f = fopen(path, "wb");
+    if (!f) {
+        if (errorRef) *errorRef = f32Err(260);
+        return false;
+    }
+    const UInt8 *p = CFDataGetBytePtr(bookmarkRef);
+    size_t n = (size_t)CFDataGetLength(bookmarkRef);
+    Boolean ok = fwrite(p, 1, n, f) == n;
+    if (fclose(f) != 0) ok = false;
+    if (!ok && errorRef) *errorRef = f32Err(260);
+    return ok;
+}
+
+CFDataRef CFURLCreateBookmarkDataFromAliasRecord(CFAllocatorRef allocatorRef, CFDataRef aliasRecordDataRef) {
+    (void)allocatorRef;
+    if (!aliasRecordDataRef) return NULL;
+    CFMutableDictionaryRef dict = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (!dict) return NULL;
+    f32DictSetStr(dict, "EDENBM", "F32-v1");
+    f32DictSetStr(dict, "kind", "alias");
+    f32DictSetStr(dict, "abs", "");
+    f32DictSetNum(dict, "suit", 0);
+    CFDataRef data = f32SerializeBookmark(dict);
+    CFRelease(dict);
+    return data;
+}
+
+Boolean CFURLStartAccessingSecurityScopedResource(CFURLRef url) {
+    if (!url) return false;
+    char path[PATH_MAX] = "";
+    return f32PathOfURL(url, path, sizeof path);
+}
+
+void CFURLStopAccessingSecurityScopedResource(CFURLRef url) {
+    (void)url;
+}
+
+/* FSRef: opaque 80-byte struct (SDK: CarbonCore Files.h). Eden encodes a
+   process-local digest of (dev, ino, canonical path); resolution is via the
+   registry below, so cross-process FSRef bytes are not portable. */
+static CFMutableDictionaryRef f32FSRefRegistry = NULL;
+
+static void f32FSRefDigest(const char *path, dev_t dev, ino_t ino, UInt8 out[16]) {
+    UInt64 h1 = 1469598103934665603ULL;
+    UInt64 h2 = 1099511628211ULL ^ 0x9e3779b97f4a7c15ULL;
+    const UInt8 *p = (const UInt8 *)path;
+    const UInt8 *end = p + strlen(path);
+    UInt64 dv = (UInt64)dev;
+    UInt64 iv = (UInt64)ino;
+    for (int i = 0; i < 8; i++) {
+        UInt8 b = (UInt8)(dv >> (8 * i));
+        h1 = (h1 ^ b) * 1099511628211ULL;
+        h2 = (h2 ^ b) * 14029467366897019727ULL;
+    }
+    for (int i = 0; i < 8; i++) {
+        UInt8 b = (UInt8)(iv >> (8 * i));
+        h1 = (h1 ^ b) * 1099511628211ULL;
+        h2 = (h2 ^ b) * 14029467366897019727ULL;
+    }
+    while (p < end) {
+        h1 = (h1 ^ *p) * 1099511628211ULL;
+        h2 = (h2 ^ *p) * 14029467366897019727ULL;
+        p++;
+    }
+    for (int i = 0; i < 8; i++) out[i] = (UInt8)(h1 >> (8 * i));
+    for (int i = 0; i < 8; i++) out[8 + i] = (UInt8)(h2 >> (8 * i));
+}
+
+Boolean CFURLGetFSRef(CFURLRef url, struct FSRef *fsRef) {
+    if (!url || !fsRef) return false;
+    char path[PATH_MAX] = "";
+    if (!f32PathOfURL(url, path, sizeof path)) return false;
+    struct stat st;
+    if (lstat(path, &st) != 0) return false;
+    char canon[PATH_MAX] = "";
+    const char *usePath = realpath(path, canon) ? canon : path;
+    UInt8 digest[16];
+    f32FSRefDigest(usePath, st.st_dev, st.st_ino, digest);
+    memset(fsRef, 0, sizeof *fsRef);
+    memcpy(fsRef->hidden, "EDF32FS1", 8);
+    memcpy(fsRef->hidden + 8, digest, 16);
+    if (!f32FSRefRegistry)
+        f32FSRefRegistry = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (f32FSRefRegistry) {
+        CFDataRef key = CFDataCreate(kCFAllocatorDefault, digest, 16);
+        CFStringRef val = f32Str(usePath);
+        if (key && val) CFDictionarySetValue(f32FSRefRegistry, key, val);
+        if (key) CFRelease(key);
+        if (val) CFRelease(val);
+    }
+    return true;
+}
+
+CFURLRef CFURLCreateFromFSRef(CFAllocatorRef allocator, const struct FSRef *fsRef) {
+    if (!fsRef) return NULL;
+    if (!allocator) allocator = kCFAllocatorDefault;
+    if (memcmp(fsRef->hidden, "EDF32FS1", 8) != 0) return NULL;
+    if (!f32FSRefRegistry) return NULL;
+    CFDataRef key = CFDataCreate(kCFAllocatorDefault, fsRef->hidden + 8, 16);
+    if (!key) return NULL;
+    CFTypeRef v = CFDictionaryGetValue(f32FSRefRegistry, key);
+    CFRelease(key);
+    if (!v || CFGetTypeID(v) != CFStringGetTypeID()) return NULL;
+    char path[PATH_MAX] = "";
+    if (!CFStringGetCString((CFStringRef)v, path, sizeof path, kCFStringEncodingUTF8)) return NULL;
+    return f32URLFromPath(allocator, path);
+}
+
+#define F32_CPU_TYPE_X86 7
+#define F32_CPU_TYPE_X86_64 0x01000007
+#define F32_CPU_TYPE_ARM 12
+#define F32_CPU_TYPE_ARM64 0x0100000C
+
+Boolean CFBundleIsArchitectureLoadable(int arch) {
+    return arch == F32_CPU_TYPE_ARM64 || arch == F32_CPU_TYPE_X86_64;
+}
+
+static Boolean f32MachOIsLoadable(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    UInt8 magic[4] = { 0, 0, 0, 0 };
+    size_t rd = fread(magic, 1, 4, f);
+    Boolean ok = false;
+    if (rd == 4) {
+        if (magic[0] == 0xfe && magic[1] == 0xed && magic[2] == 0xfa && (magic[3] == 0xce || magic[3] == 0xcf)) {
+            fclose(f);
+            return true;
+        }
+        if (magic[0] == 0xca && magic[1] == 0xfe && magic[2] == 0xba && (magic[3] == 0xbe || magic[3] == 0xbf)) {
+            UInt8 hdr[8];
+            if (fread(hdr, 1, 8, f) == 8) {
+                UInt32 nfat = ((UInt32)hdr[4] << 24) | ((UInt32)hdr[5] << 16) | ((UInt32)hdr[6] << 8) | hdr[7];
+                for (UInt32 i = 0; i < nfat && i < 64; i++) {
+                    UInt8 archB[8];
+                    if (fread(archB, 1, 8, f) != 8) break;
+                    UInt32 cputype = ((UInt32)archB[0] << 24) | ((UInt32)archB[1] << 16) | ((UInt32)archB[2] << 8) | archB[3];
+                    if (CFBundleIsArchitectureLoadable((int)cputype)) { ok = true; break; }
+                }
+            }
+        }
+    }
+    fclose(f);
+    return ok;
+}
+
+Boolean CFBundleIsExecutableLoadable(CFBundleRef bundle) {
+    if (!bundle) return false;
+    CFURLRef execURL = CFBundleCopyExecutableURL(bundle);
+    if (execURL) {
+        char path[PATH_MAX] = "";
+        Boolean ok = f32PathOfURL(execURL, path, sizeof path) && f32MachOIsLoadable(path);
+        CFRelease(execURL);
+        if (ok) return true;
+    }
+    CFURLRef bundleURL = CFBundleCopyBundleURL(bundle);
+    CFDictionaryRef info = CFBundleGetInfoDictionary(bundle);
+    CFTypeRef exeName = info ? CFDictionaryGetValue(info, CFSTR("CFBundleExecutable")) : NULL;
+    if (!bundleURL || !exeName || CFGetTypeID(exeName) != CFStringGetTypeID()) {
+        if (bundleURL) CFRelease(bundleURL);
+        return false;
+    }
+    char bpath[PATH_MAX] = "";
+    char ename[512] = "";
+    Boolean have = f32PathOfURL(bundleURL, bpath, sizeof bpath) && CFStringGetCString((CFStringRef)exeName, ename, sizeof ename, kCFStringEncodingUTF8);
+    CFRelease(bundleURL);
+    if (!have) return false;
+    const char *layouts[] = { "/Contents/MacOS/", "/MacOS/", "/" };
+    for (size_t i = 0; i < sizeof layouts / sizeof layouts[0]; i++) {
+        char cand[PATH_MAX];
+        snprintf(cand, sizeof cand, "%s%s%s", bpath, layouts[i], ename);
+        if (f32MachOIsLoadable(cand)) return true;
+    }
+    return false;
+}
+
+Boolean CFBundleIsExecutableLoadableForURL(CFURLRef url) {
+    if (!url) return false;
+    CFBundleRef bundle = CFBundleCreate(kCFAllocatorDefault, url);
+    if (!bundle) return false;
+    Boolean ok = CFBundleIsExecutableLoadable(bundle);
+    CFRelease(bundle);
+    return ok;
+}
+
+CFStringRef CFBundleCopyLocalizedStringForLocalizations(CFBundleRef bundle, CFStringRef key, CFStringRef value, CFStringRef tableName, CFArrayRef localizations) {
+    if (!bundle) return value ? (CFStringRef)CFRetain(value) : f32Str("");
+    CFStringRef chosen = NULL;
+    CFURLRef bundleURL = CFBundleCopyBundleURL(bundle);
+    CFArrayRef avail = bundleURL ? CFBundleCopyLocalizationsForURL(bundleURL) : NULL;
+    if (bundleURL) CFRelease(bundleURL);
+    if (localizations && avail) {
+        CFIndex n = CFArrayGetCount(localizations);
+        for (CFIndex i = 0; i < n && !chosen; i++) {
+            CFTypeRef cand = CFArrayGetValueAtIndex(localizations, i);
+            if (!cand || CFGetTypeID(cand) != CFStringGetTypeID()) continue;
+            CFIndex m = CFArrayGetCount(avail);
+            for (CFIndex j = 0; j < m; j++) {
+                CFTypeRef a = CFArrayGetValueAtIndex(avail, j);
+                if (a && CFGetTypeID(a) == CFStringGetTypeID() && CFStringCompare((CFStringRef)a, (CFStringRef)cand, 0) == kCFCompareEqualTo) {
+                    chosen = (CFStringRef)cand;
+                    break;
+                }
+            }
+        }
+    }
+    if (avail) CFRelease(avail);
+    if (!chosen) chosen = CFBundleGetDevelopmentRegion(bundle);
+    return CFBundleCopyLocalizedStringForLocalization(bundle, key, value, tableName, chosen);
+}
+
+CFBundleRefNum CFBundleOpenBundleResourceMap(CFBundleRef bundle) {
+    (void)bundle;
+    return -1;
+}
+
+SInt32 CFBundleOpenBundleResourceFiles(CFBundleRef bundle, CFBundleRefNum *refNum, CFBundleRefNum *localizedRefNum) {
+    (void)bundle;
+    if (refNum) *refNum = -1;
+    if (localizedRefNum) *localizedRefNum = -1;
+    return -193;
+}
+
+void CFBundleCloseBundleResourceMap(CFBundleRef bundle, CFBundleRefNum refNum) {
+    (void)bundle;
+    (void)refNum;
+}
