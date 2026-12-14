@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-14 — F31 gate PASS: CoreData breadth 3 parity (warm PASS 08:22+08:25, 183 checks diffs=0; tombstones, multi-store history routing/expiry, 57 constants)
+
+## 2026-12-14 — C65 gate PASS: absent libsystem_sysctl/util/voucher/telemetry/trust presence audit (warm PASS 08:24, n=26; macOS 26 ships none, real homes verified)
+
 ## 2026-12-14 — B28 gate PASS: SecTrust/SecIdentity/SecAccessControl parity (cold guest PASS 08:13, host-differential probe; evaluation per SDK-documented semantics while host trustd is down, FREEDOM: no enforcement added)
 
 ## 2026-12-14 — F24 gate PASS: CoreFoundation breadth parity (warm guest PASS r7 08:17, all five host-differential probes match goldens; CFStream bound pair, ISO8601 formatter, ValidatedFormat)
