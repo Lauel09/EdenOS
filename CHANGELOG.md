@@ -1,5 +1,6 @@
 # Changelog
 
+## 2026-12-14 — B32 gate PASS: Homebrew breadth (brew update, install/list/uninstall jq, Portable Ruby fiddle parity; cold net PASS 11:25)
 ## 2026-12-14 — C75 gate PASS: libSystem.B umbrella reexport parity (39 host reexports, current-version 1356, init_after_boot_tasks export; cold PASS x2 10:43/10:46, artifact 4dcced00 promoted)
 ## 2026-12-14 — C76 gate PASS: libdispatch breadth (10 missing ObjC class/metaclass exports closed, 15-check differential probe PASS r1 10:45, artifact bbf58911 promoted)
 
