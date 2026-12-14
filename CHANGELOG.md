@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-14 — F42 gate PASS: Foundation breadth 3 (formatters/locale; Foundation promoted)
+## 2026-12-14 — B35 gate PASS: Security breadth (SecTrust/X509/TLS surface; cold PASS)
+## 2026-12-14 — C85 gate PASS: libsystem_m functional breadth (444/444 host exports; cold PASS 5711 lines 0 diffs)
+## 2026-12-14 — C84 gate PASS: libresolv/libsystem_info lookup parity (146 checks vs host golden)
+## 2026-12-14 — F41 gate PASS: CoreGraphics offscreen breadth (221/221 host-matched)
+## 2026-12-14 — C88 gate PASS: libSystem residual districts (oslog/cache/sandbox/coreservices; cold PASS)
+## 2026-12-14 — C81 gate PASS: libdyld parity (51 missing dyld3 APIs; host export set complete)
 ## 2026-12-14 — K7 gate PASS: retire patch16 pre-12377 kext bits (12377 2-arg _ptmf2ptf overlay, hfs off removed nspace upcalls; cold PASS r4 13:06 login:+A8-ALIVE-42, kernel 13760537 promoted)
 ## 2026-12-14 — C80 gate PASS: libSystem getgroups/id parity (passwd-known user base-gid grouplist; req PASS x2 12:33/12:45 C80-GATE PASS, promoted)
 ## 2026-12-14 — C83 gate PASS: libsystem_notify+configuration parity (real configagent, sysconf/getloadavg fixes; cold PASS 503 lines)
