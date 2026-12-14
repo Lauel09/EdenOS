@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C56 gate PASS: libsystem_info identity/netdb parity (0 missing vs the arm64 .tbd, 102-line host-identical probe over pwd/grp, getaddrinfo/gai_strerror, services, getifaddrs and the nsswitch module registry; warm guest 3/3 PASS)
+
 ## 2026-12-14 — C55 gate PASS: libsystem_c parity (populated export surface +11 symbols, classic %n when vm_region_64 gives no answer, 215-line host golden covering stdio/printf/scanf/str/mem/regex/glob/ftw/wordexp/random; warm guest 2/2 PASS)
 
 ## 2026-12-14 — B25 gate PASS: CommonCrypto + SecureTransport/TLS trust (chunked CFB/OFB/CTR keystream continuity, CTR counter advance, Update-after-Final, host-matching CCCryptorCreate option handling; SSLSetTrustedRoots/SSLCopyTrustedRoots wired into SecTrust verification; host-vs-Eden CommonCrypto diff empty, warm guest 2/2 PASS)
