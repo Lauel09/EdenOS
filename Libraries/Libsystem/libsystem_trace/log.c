@@ -294,6 +294,8 @@ size_t os_log_pack_size(const char* format, void* args, uint32_t flags)
 
     if (!format)
         return 0;
+    if (!args)
+        return psize + strlen(format) + 1;
 
     psize += strlen(format) + 1;
 
@@ -342,11 +344,19 @@ uint8_t* os_log_pack_fill(void* pack,
     return payload;
 }
 
+static bool log_dt_mode(void);
+
 void os_log_pack_send(os_log_pack_t pack,
     os_log_t log,
     os_log_type_t type)
 {
-    /* FIXME: Send completed pack to ring buffer for logging */
+    if (!pack || !pack->olp_format)
+        return;
+    const char *fmt = pack->olp_format;
+    char msg[4096];
+    _libtrace_expand(fmt, (const uint8_t *)(fmt + strlen(fmt) + 1),
+        2048, errno, log_dt_mode(), msg, sizeof(msg));
+    _libtrace_emit((struct os_log_s *)log, type, msg);
 }
 
 static int
@@ -921,6 +931,9 @@ void _os_log_simple(void* dso,
     os_log_type_t type,
     const char* message)
 {
+    (void)dso;
+    if (message)
+        _libtrace_emit((struct os_log_s*)log, type, message);
 }
 
 void _os_log_simple_impl(void* dso,
@@ -928,6 +941,7 @@ void _os_log_simple_impl(void* dso,
     os_log_type_t type,
     const char* message)
 {
+    _os_log_simple(dso, log, type, message);
 }
 
 void _os_log_error(void* dso, os_log_t log, const char* format, ...)
@@ -1109,10 +1123,12 @@ os_log_type_get_name(os_log_type_t type)
     return "Unknown";
 }
 
+/* SDK: os_log_is_enabled(log) is 1-arg, deprecated, always returns true. */
 bool
-os_log_is_enabled(os_log_t log, os_log_type_t type)
+os_log_is_enabled(os_log_t log)
 {
-    return os_log_type_enabled(log, type);
+    (void)log;
+    return true;
 }
 
 bool
@@ -1182,14 +1198,89 @@ void _os_metric_set_scale_impl(void) { _os_log_stub_null("_os_metric_set_scale_i
 void _os_metric_set_unit_impl(void) { _os_log_stub_null("_os_metric_set_unit_impl"); }
 void* _os_metric_uint64_create_impl(void) { _os_log_stub_null("_os_metric_uint64_create_impl"); return NULL; }
 void _os_metric_uint64_op_impl(void) { _os_log_stub_null("_os_metric_uint64_op_impl"); }
-void* os_log_backtrace_create_from_current(void) { _os_log_stub_null("os_log_backtrace_create_from_current"); return NULL; }
+/* Backtrace objects: host-verified signatures are create_from_current(),
+ * create_from_pcs(pcs,len), get_length(bt), copy_description(bt) and
+ * destroy(bt) (host probe: current is nonnull with len>0, pcs(3) len==3).
+ * get_frames/create_from_return_address/create_from_buffer signatures
+ * trap on the host under every guessed ABI: INFO_NEEDED, kept logged. */
+extern int backtrace(void **buffer, int size);
+
+struct eden_bt {
+    unsigned long len;
+    void *frames[32];
+};
+
+static void *
+eden_bt_new(void **frames, unsigned long len)
+{
+    struct eden_bt *bt = calloc(1, sizeof(*bt));
+    if (!bt)
+        return NULL;
+    if (len > 32)
+        len = 32;
+    bt->len = len;
+    for (unsigned long i = 0; i < len; i++)
+        bt->frames[i] = frames[i];
+    return bt;
+}
+
+void *
+os_log_backtrace_create_from_current(void)
+{
+    void *buf[32];
+    int n = backtrace(buf, 32);
+    if (n < 0)
+        n = 0;
+    return eden_bt_new(buf, (unsigned long)n);
+}
+
+void *
+os_log_backtrace_create_from_pcs(void **pcs, unsigned long len)
+{
+    if (!pcs && len)
+        return NULL;
+    return eden_bt_new(pcs, len);
+}
+
+void os_log_backtrace_destroy(void *bt)
+{
+    free(bt);
+}
+
+unsigned long
+os_log_backtrace_get_length(void *bt)
+{
+    return bt ? ((struct eden_bt *)bt)->len : 0;
+}
+
+char *
+os_log_backtrace_copy_description(void *bt)
+{
+    struct eden_bt *b = bt;
+    if (!b)
+        return NULL;
+    char *out = malloc(b->len * 24 + 1);
+    if (!out)
+        return NULL;
+    out[0] = '\0';
+    for (unsigned long i = 0; i < b->len; i++)
+        snprintf(out + i * 24, 24, "%p\n", b->frames[i]);
+    return out;
+}
+
 void* os_log_backtrace_create_from_buffer(void) { _os_log_stub_null("os_log_backtrace_create_from_buffer"); return NULL; }
-void* os_log_backtrace_create_from_pcs(void) { _os_log_stub_null("os_log_backtrace_create_from_pcs"); return NULL; }
 void* os_log_backtrace_create_from_return_address(void) { _os_log_stub_null("os_log_backtrace_create_from_return_address"); return NULL; }
-void os_log_backtrace_destroy(void) { _os_log_stub_null("os_log_backtrace_destroy"); }
 void* os_log_backtrace_get_frames(void) { _os_log_stub_null("os_log_backtrace_get_frames"); return NULL; }
-unsigned long os_log_backtrace_get_length(void) { _os_log_stub_null("os_log_backtrace_get_length"); return 0; }
-char* os_log_backtrace_copy_description(void) { _os_log_stub_null("os_log_backtrace_copy_description"); return NULL; }
 void* os_log_backtrace_copy_serialized_buffer(void) { _os_log_stub_null("os_log_backtrace_copy_serialized_buffer"); return NULL; }
 void os_log_backtrace_print_to_blob(void) { _os_log_stub_null("os_log_backtrace_print_to_blob"); }
 void os_log_backtrace_serialize_to_blob(void) { _os_log_stub_null("os_log_backtrace_serialize_to_blob"); }
+
+/* os_trace_* (SDK: os/trace.h): host probe with tracing off is a faithful
+ * no-op surface: debug disabled, info enabled, mode 256, set_mode has no
+ * observable effect.  os_trace_get_type traps on the host under the
+ * no-arg ABI: INFO_NEEDED (kept in trace_stubs.c, logged). */
+bool os_trace_debug_enabled(void) { return false; }
+bool os_trace_info_enabled(void) { return true; }
+long os_trace_get_mode(void) { return 256; }
+void os_trace_set_mode(long mode) { (void)mode; }
+

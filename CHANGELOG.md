@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C58 gate PASS: libsystem_trace/os_log/os_activity parity (195/195 SDK symbols, expanded os_log_pack_send, backtrace, os_trace_* host semantics; host-differential probe vs committed golden, warm guest PASS x2)
+
 ## 2026-12-14 — C57 gate PASS: libcompiler_rt (all 73 host exports differential: atomics, __int128 div/mod, float/half conversions, complex) + libsystem_configuration dns_configuration_copy/notify (host goldens committed, warm guest PASS)
 
 ## 2026-12-14 — F28 gate PASS: Foundation file/process classes (NSFileManager copy/move/symlink/attributes/enumerator, NSFileHandle error APIs, NSProcessInfo, NSBundle localizations/load, NSTask terminationReason/signal, NSFileWrapper symlinks, NSKeyedArchiver; host-differential probe vs committed golden, warm guest PASS)

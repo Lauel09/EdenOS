@@ -16,7 +16,7 @@ CFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
 
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-install_name,/usr/lib/system/libsystem_trace.dylib \
-	-Wl,-current_version,1147.0.3 -Wl,-compatibility_version,1 \
+	-Wl,-current_version,1815.80.2 -Wl,-compatibility_version,1 \
 	-L${RAVYN_SDKROOT}/usr/lib/system -L${RAVYN_SDKROOT}/usr/lib \
 	-umbrella System -Wl,-upward-lobjc -lsystem_c -lsystem_platform \
         -ldispatch -ldyld
