@@ -7,14 +7,19 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSConcreteDirectoryEnumerator.h>
+#import <Block.h>
 #import <Foundation/NSFileManager.h>
 #import <Foundation/NSPathUtilities.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSError.h>
 #import <Foundation/NSURL.h>
 
-static NSArray *visibleContents(NSFileManager *fm, NSString *path, NSUInteger options)
+static NSArray *visibleContents(NSFileManager *fm, NSString *path, NSUInteger options, NSError **error)
 {
-    NSArray *contents = [fm directoryContentsAtPath:path];
+    NSArray *contents = [fm contentsOfDirectoryAtPath:path error:error];
+
+    if (contents == nil)
+        return nil;
 
     if (options & NSDirectoryEnumerationSkipsHiddenFiles) {
         NSMutableArray *visible = [NSMutableArray array];
@@ -55,7 +60,26 @@ static BOOL isPackagePath(NSString *path)
 	[lastFilePath release];
 	[lastFileAttributes release];
 	[fm release];
+	if (errorHandler != NULL)
+		Block_release(errorHandler);
 	[super dealloc];
+}
+
+- (BOOL)_reportError:(NSError *)error relativePath:(NSString *)relativePath
+{
+	NSURL *url;
+
+	if (errorHandler == NULL)
+		return YES;
+
+	if (relativePath == nil || [relativePath length] == 0)
+		url = (startURL != nil) ? startURL : [NSURL fileURLWithPath:startPath];
+	else if (startURL != nil)
+		url = [startURL URLByAppendingPathComponent:relativePath];
+	else
+		url = [NSURL fileURLWithPath:[startPath stringByAppendingPathComponent:relativePath]];
+
+	return errorHandler(url, error);
 }
 
 - (NSString*) description
@@ -63,16 +87,28 @@ static BOOL isPackagePath(NSString *path)
 	return [NSString stringWithFormat: @"%@, to enumerate: %@", [super description], list];
 }
 
-- (id)initWithPath: (NSString*)aPath options: (NSUInteger)mask
+- (id)initWithPath: (NSString*)aPath options: (NSUInteger)mask errorHandler: (BOOL (^)(NSURL *url, NSError *error))handler
 {
     if ((self = [super init])) {
+	NSError *error = nil;
+        NSArray *contents;
+
         startPath = [aPath copy];
         options = mask;
         fm = [[NSFileManager defaultManager] retain];
-        list = [visibleContents(fm, aPath, mask) mutableCopy];
+	errorHandler = handler ? Block_copy(handler) : NULL;
+        contents = visibleContents(fm, aPath, mask, &error);
+	if (contents == nil && error != nil && ![self _reportError:error relativePath:@""])
+		contents = nil;
+        list = [contents mutableCopy];
         lastFilePath = @"";
     }
     return self;
+}
+
+- (id)initWithPath: (NSString*)aPath options: (NSUInteger)mask
+{
+    return [self initWithPath:aPath options:mask errorHandler:NULL];
 }
 
 - (id)initWithPath: (NSString*)aPath
@@ -80,12 +116,17 @@ static BOOL isPackagePath(NSString *path)
     return [self initWithPath:aPath options:0];
 }
 
-- (id)initWithURL: (NSURL*)url options: (NSUInteger)mask
+- (id)initWithURL: (NSURL*)url options: (NSUInteger)mask errorHandler: (BOOL (^)(NSURL *url, NSError *error))handler
 {
-    if ((self = [self initWithPath:[url path] options:mask])) {
+    if ((self = [self initWithPath:[url path] options:mask errorHandler:handler])) {
         startURL = [url retain];
     }
     return self;
+}
+
+- (id)initWithURL: (NSURL*)url options: (NSUInteger)mask
+{
+    return [self initWithURL:url options:mask errorHandler:NULL];
 }
 
 - (void) setLastFilePath: (NSString*) aPath
@@ -115,7 +156,15 @@ static BOOL isPackagePath(NSString *path)
 			// Add all files in the directory to the list,
 			// after making them relative to the lastFilePath:
 			NSString* lastFilePathAbs = [startPath stringByAppendingPathComponent: lastFilePath];
-			NSArray* dirContent = visibleContents(fm, lastFilePathAbs, options);
+			NSError *dirError = nil;
+			NSArray* dirContent = visibleContents(fm, lastFilePathAbs, options, &dirError);
+
+			if (dirContent == nil && dirError != nil &&
+			    ![self _reportError:dirError relativePath:lastFilePath]) {
+				[list removeAllObjects];
+				skipDescendents = NO;
+				return nil;
+			}
 
 			if ([dirContent count]) {
 				NSEnumerator* dirContentEnumerator = [dirContent reverseObjectEnumerator];

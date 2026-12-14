@@ -73,27 +73,38 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)close {
-   _status=NSStreamStatusClosed;
+   [self _edenInvalidateStreamTimer];
+   if(_status!=NSStreamStatusError)
+    _status=NSStreamStatusClosed;
 }
 
 -(BOOL)getBuffer:(uint8_t **)buffer length:(NSUInteger *)length {
+   if(buffer!=NULL)
+    *buffer=NULL;
+   if(length!=NULL)
+    *length=0;
    return NO;
 }
 
 -(BOOL)hasBytesAvailable {
-   return _position<[_data length];
+   return (_status==NSStreamStatusOpen && _position<[_data length])?YES:NO;
 }
 
 -(NSInteger)read:(uint8_t *)buffer maxLength:(NSUInteger)maxLength {
+   if(_status==NSStreamStatusAtEnd)
+    return 0;
    if(_status!=NSStreamStatusOpen)
     return -1;
    else {
     const uint8_t *bytes=[_data bytes];
     NSUInteger i,length=[_data length];
-   
+
     for(i=0;i<maxLength && _position<length;i++,_position++)
      buffer[i]=bytes[_position];
-    
+
+    if(_position>=length)
+     _status=NSStreamStatusAtEnd;
+
     return i;
    }
 }

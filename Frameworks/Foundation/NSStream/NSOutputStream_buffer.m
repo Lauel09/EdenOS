@@ -49,7 +49,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)close {
-   _status=NSStreamStatusClosed;
+   [self _edenInvalidateStreamTimer];
+   if(_status!=NSStreamStatusError)
+    _status=NSStreamStatusClosed;
 }
 
 -(BOOL)hasSpaceAvailable {
@@ -60,19 +62,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSInteger)write:(const uint8_t *)buffer maxLength:(NSUInteger)maxLength {
+   NSUInteger i;
+
    if(_status!=NSStreamStatusOpen)
     return -1;
-   else {
-    int i;
-    
-    for(i=0;i<maxLength && _position<_capacity;i++)
-     _buffer[_position++]=buffer[i];
-    
-    if(_position>=_capacity)
-     _status=NSStreamStatusAtEnd;
-     
-    return i;
+
+   if(maxLength>_capacity-_position){
+    _status=NSStreamStatusError;
+    return -1;
    }
+
+   for(i=0;i<maxLength;i++)
+    _buffer[_position++]=buffer[i];
+
+   return i;
 }
 
 @end

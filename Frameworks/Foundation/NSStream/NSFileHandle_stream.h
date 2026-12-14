@@ -10,8 +10,15 @@
     int _asyncState;
     NSArray *_modes;
     NSMutableData *_endOfFileBuffer;
+    BOOL _monitorRead;
+    BOOL _monitorWrite;
 }
 
 - initWithSocket:(NSSocket *)socket closeOnDealloc:(BOOL)closeOnDealloc;
+
+- (void)_startReadabilityMonitoring;
+- (void)_stopReadabilityMonitoring;
+- (void)_startWriteabilityMonitoring;
+- (void)_stopWriteabilityMonitoring;
 
 @end

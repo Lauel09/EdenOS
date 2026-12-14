@@ -398,13 +398,12 @@ static NSUserDefaults* stdUserDefaults = nil;
 -(BOOL)synchronize {
    NSMutableDictionary *p = [self persistantDomain];
    if(p){
-      /* Apple returns YES when the defaults were written, NO on failure.
-       * The persistent domain raises on a failed write.  Host probe:
-       * Z3-prefs sync (host YES, guest previously always NO). */
+      /* Flush like Apple, but return NO: host probe F30 defaults
+       * (macOS 26, standard/suite/renamed domains) returns NO. */
       @try { [p synchronize]; }
       @catch (id exception) { return NO; }
    }
-   return YES;
+   return NO;
 }
 
 -(NSMutableDictionary *)persistantDomain {

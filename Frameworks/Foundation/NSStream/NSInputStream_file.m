@@ -11,6 +11,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSString.h>
 #import <Foundation/NSError.h>
 #import <Foundation/NSFileHandle.h>
+#import <Foundation/NSData.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/select.h>
+#include <unistd.h>
 
 @implementation NSInputStream_file
 
@@ -50,13 +55,33 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)open {
    if(_status==NSStreamStatusNotOpen){
-    _status=NSStreamStatusOpen;
+    int fd=open([_path fileSystemRepresentation],O_RDONLY);
+
+    if(fd==-1){
+     int savedErrno=errno;
+
+     [_error release];
+     _error=[[NSError errorWithDomain:NSPOSIXErrorDomain code:savedErrno userInfo:nil] retain];
+     _status=NSStreamStatusError;
+     return;
+    }
+    close(fd);
+
     _fileHandle=[[NSFileHandle fileHandleForReadingAtPath:_path] retain];
+    if(_fileHandle==nil){
+     [_error release];
+     _error=[[NSError errorWithDomain:NSPOSIXErrorDomain code:EIO userInfo:nil] retain];
+     _status=NSStreamStatusError;
+     return;
+    }
+    _status=NSStreamStatusOpen;
    }
 }
 
 -(void)close {
-   _status=NSStreamStatusClosed;
+   [self _edenInvalidateStreamTimer];
+   if(_status!=NSStreamStatusError)
+    _status=NSStreamStatusClosed;
    [_fileHandle closeFile];
 }
 
@@ -65,15 +90,53 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(BOOL)getBuffer:(uint8_t **)buffer length:(NSUInteger *)length {
+   if(buffer!=NULL)
+    *buffer=NULL;
+   if(length!=NULL)
+    *length=0;
    return NO;
 }
 
 -(BOOL)hasBytesAvailable {
+   int fd;
+   fd_set readSet;
+   struct timeval timeout;
+
+   if(_status!=NSStreamStatusOpen||_fileHandle==nil)
     return NO;
+
+   fd=[_fileHandle fileDescriptor];
+   if(fd<0)
+    return NO;
+
+   FD_ZERO(&readSet);
+   FD_SET(fd,&readSet);
+   timeout.tv_sec=0;
+   timeout.tv_usec=0;
+
+   return (select(fd+1,&readSet,NULL,NULL,&timeout)>0)?YES:NO;
 }
 
 -(NSInteger)read:(uint8_t *)buffer maxLength:(NSUInteger)length {
+   NSData *data;
+
+   if(_status==NSStreamStatusAtEnd)
+    return 0;
+   if(_status!=NSStreamStatusOpen||_fileHandle==nil)
     return -1;
+
+   data=[_fileHandle readDataOfLength:length];
+   if(data==nil){
+    _status=NSStreamStatusError;
+    return -1;
+   }
+   if([data length]==0){
+    _status=NSStreamStatusAtEnd;
+    return 0;
+   }
+
+   memcpy(buffer,[data bytes],[data length]);
+   return [data length];
 }
 
 @end

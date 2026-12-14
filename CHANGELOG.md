@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — F30 gate PASS: Foundation streams/defaults parity (warm PASS 08:36, 10 sections vs host golden; NSStream events, NSFileHandle handlers, NSBundle architectures, enumerator errorHandler, NSUserDefaults synchronize=NO; probe streams.m restore pending lane rewrite)
+
 ## 2026-12-14 — F31 gate PASS: CoreData breadth 3 parity (warm PASS 08:22+08:25, 183 checks diffs=0; tombstones, multi-store history routing/expiry, 57 constants)
 
 ## 2026-12-14 — C65 gate PASS: absent libsystem_sysctl/util/voucher/telemetry/trust presence audit (warm PASS 08:24, n=26; macOS 26 ships none, real homes verified)

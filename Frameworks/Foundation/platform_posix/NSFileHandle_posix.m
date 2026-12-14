@@ -55,6 +55,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 - (void)dealloc {
+    [self _stopReadabilityMonitoring];
+    [self _stopWriteabilityMonitoring];
+
     if (_inputSource != nil)
         [self cancelBackgroundMonitoring];
 
@@ -487,7 +490,51 @@ static NSError *fileHandlePosixError(int err) {
     [NSThread detachNewThreadSelector:@selector(_acceptConnectionInBackgroundAndNotifyForModes:) toTarget:self withObject:modes];
 }
 
+-(void)_startReadabilityMonitoring {
+    if (_readMonitor != nil)
+        return;
+    _readMonitor=[[NSSelectInputSource alloc] initWithSocket:[NSSocket_bsd socketWithDescriptor:_fileDescriptor]];
+    [_readMonitor setDelegate:self];
+    [_readMonitor setSelectEventMask:NSSelectReadEvent];
+    [[NSRunLoop currentRunLoop] addInputSource:_readMonitor forMode:NSDefaultRunLoopMode];
+}
+
+-(void)_stopReadabilityMonitoring {
+    if (_readMonitor == nil)
+        return;
+    [[NSRunLoop currentRunLoop] removeInputSource:_readMonitor forMode:NSDefaultRunLoopMode];
+    [_readMonitor release];
+    _readMonitor = nil;
+}
+
+-(void)_startWriteabilityMonitoring {
+    if (_writeMonitor != nil)
+        return;
+    _writeMonitor=[[NSSelectInputSource alloc] initWithSocket:[NSSocket_bsd socketWithDescriptor:_fileDescriptor]];
+    [_writeMonitor setDelegate:self];
+    [_writeMonitor setSelectEventMask:NSSelectWriteEvent];
+    [[NSRunLoop currentRunLoop] addInputSource:_writeMonitor forMode:NSDefaultRunLoopMode];
+}
+
+-(void)_stopWriteabilityMonitoring {
+    if (_writeMonitor == nil)
+        return;
+    [[NSRunLoop currentRunLoop] removeInputSource:_writeMonitor forMode:NSDefaultRunLoopMode];
+    [_writeMonitor release];
+    _writeMonitor = nil;
+}
+
 -(void)selectInputSource:(NSSelectInputSource *)inputSource selectEvent:(NSUInteger)selectEvent {
+    if (inputSource == _readMonitor) {
+        if (_readabilityHandler != NULL)
+            _readabilityHandler(self);
+        return;
+    }
+    if (inputSource == _writeMonitor) {
+        if (_writeabilityHandler != NULL)
+            _writeabilityHandler(self);
+        return;
+    }
     NSData *availableData = [self availableData];
     NSDictionary   *userInfo;
     NSNotification *note;

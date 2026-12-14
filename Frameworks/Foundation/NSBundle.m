@@ -23,6 +23,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSPlatform.h>
 #import <Foundation/NSURL.h>
 #import <Foundation/NSUserDefaults.h>
+#import <Foundation/NSData.h>
+#import <Foundation/NSNumber.h>
 #import <objc/runtime.h>
 #import <Foundation/NSRaiseException.h>
 
@@ -622,8 +624,45 @@ static NSMapTable *pathToObject=NULL;
    return nil;
 }
 -(NSArray *)executableArchitectures {
-   NSUnimplementedMethod();
-   return 0;
+   NSString *path=[self executablePath];
+   NSData *data;
+   const uint8_t *bytes;
+   NSUInteger length;
+   NSMutableArray *architectures;
+
+   if(path==nil)
+    return nil;
+
+   data=[NSData dataWithContentsOfFile:path];
+   if(data==nil||[data length]<8)
+    return nil;
+
+   bytes=[data bytes];
+   length=[data length];
+   architectures=[NSMutableArray array];
+
+   if(bytes[0]==0xCA&&bytes[1]==0xFE&&bytes[2]==0xBA&&bytes[3]==0xBE){
+    uint32_t count=(bytes[4]<<24)|(bytes[5]<<16)|(bytes[6]<<8)|bytes[7];
+    uint32_t i;
+
+    for(i=0;i<count;i++){
+     NSUInteger offset=8+(NSUInteger)i*20;
+
+     if(offset+4>length)
+      break;
+     [architectures addObject:[NSNumber numberWithUnsignedInt:((uint32_t)bytes[offset]<<24)|((uint32_t)bytes[offset+1]<<16)|((uint32_t)bytes[offset+2]<<8)|bytes[offset+3]]];
+    }
+   }
+   else if((bytes[0]==0xCF&&bytes[1]==0xFA&&bytes[2]==0xED&&bytes[3]==0xFE)||
+           (bytes[0]==0xCE&&bytes[1]==0xFA&&bytes[2]==0xED&&bytes[3]==0xFE))
+    [architectures addObject:[NSNumber numberWithUnsignedInt:bytes[4]|(bytes[5]<<8)|(bytes[6]<<16)|((uint32_t)bytes[7]<<24)]];
+   else if((bytes[0]==0xFE&&bytes[1]==0xED&&bytes[2]==0xFA&&bytes[3]==0xCF)||
+           (bytes[0]==0xFE&&bytes[1]==0xED&&bytes[2]==0xFA&&bytes[3]==0xCE))
+    [architectures addObject:[NSNumber numberWithUnsignedInt:(bytes[4]<<24)|(bytes[5]<<16)|(bytes[6]<<8)|bytes[7]]];
+   else
+    return nil;
+
+   return architectures;
 }
 
 -(NSArray *)localizations {

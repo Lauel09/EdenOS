@@ -54,7 +54,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(void)close {
-   _status=NSStreamStatusClosed;
+   [self _edenInvalidateStreamTimer];
+   if(_status!=NSStreamStatusError)
+    _status=NSStreamStatusClosed;
 }
 
 -propertyForKey:(NSString *)key {

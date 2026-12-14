@@ -9,6 +9,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSSocket.h>
 #import <Foundation/NSHost.h>
+#import <Foundation/NSRunLoop.h>
+#import <Foundation/NSTimer.h>
+#import <Foundation/NSDate.h>
 #import "NSInputStream_socket.h"
 #import "NSOutputStream_socket.h"
 
@@ -75,12 +78,92 @@ NSString * const NSStreamSocketSecurityLevelNegotiatedSSL=@"kCFStreamSocketSecur
    return NO;
 }
 
+-(void)_edenInvalidateStreamTimer {
+   [_edenTimer invalidate];
+   [_edenTimer release];
+   _edenTimer=nil;
+}
+
+-(void)_edenNotifyEvent:(NSStreamEvent)event {
+   id _delegate=[self delegate];
+
+   if(_delegate!=nil && [_delegate respondsToSelector:@selector(stream:handleEvent:)])
+    [_delegate stream:self handleEvent:event];
+}
+
+-(void)_edenStreamTimerFire:(NSTimer *)timer {
+   NSStreamStatus status=[self streamStatus];
+
+   if(status==NSStreamStatusNotOpen||status==NSStreamStatusOpening)
+    return;
+
+   if(status==NSStreamStatusClosed){
+    [self _edenInvalidateStreamTimer];
+    return;
+   }
+
+   if(status==NSStreamStatusError){
+    if(!_edenErrorFired){
+     _edenErrorFired=YES;
+     [self _edenNotifyEvent:NSStreamEventErrorOccurred];
+    }
+    [self _edenInvalidateStreamTimer];
+    return;
+   }
+
+   if(!_edenOpenFired){
+    _edenOpenFired=YES;
+    [self _edenNotifyEvent:NSStreamEventOpenCompleted];
+    status=[self streamStatus];
+    if(status==NSStreamStatusClosed||status==NSStreamStatusError)
+     return;
+   }
+
+   if([self isKindOfClass:[NSInputStream class]]){
+    if(status==NSStreamStatusAtEnd){
+     if(!_edenEndFired){
+      _edenEndFired=YES;
+      [self _edenNotifyEvent:NSStreamEventEndEncountered];
+     }
+     [self _edenInvalidateStreamTimer];
+    }
+    else if([(id)self hasBytesAvailable])
+     [self _edenNotifyEvent:NSStreamEventHasBytesAvailable];
+   }
+   else if([self isKindOfClass:[NSOutputStream class]]){
+    if([(id)self hasSpaceAvailable])
+     [self _edenNotifyEvent:NSStreamEventHasSpaceAvailable];
+   }
+}
+
 -(void)scheduleInRunLoop:(NSRunLoop *)runLoop forMode:(NSString *)mode {
-   NSInvalidAbstractInvocation();
+   [self _edenInvalidateStreamTimer];
+   [_edenRunLoop release];
+   _edenRunLoop=[runLoop retain];
+   [_edenMode release];
+   _edenMode=[mode copy];
+   _edenOpenFired=NO;
+   _edenEndFired=NO;
+   _edenErrorFired=NO;
+   _edenTimer=[[NSTimer timerWithTimeInterval:0.01 target:self selector:@selector(_edenStreamTimerFire:) userInfo:nil repeats:YES] retain];
+   [_edenRunLoop addTimer:_edenTimer forMode:_edenMode];
 }
 
 -(void)removeFromRunLoop:(NSRunLoop *)runLoop forMode:(NSString *)mode {
-   NSInvalidAbstractInvocation();
+   if(runLoop==_edenRunLoop && (mode==_edenMode||[mode isEqualToString:_edenMode])){
+    [self _edenInvalidateStreamTimer];
+    [_edenRunLoop release];
+    _edenRunLoop=nil;
+    [_edenMode release];
+    _edenMode=nil;
+   }
+}
+
+-(void)dealloc {
+   [self _edenInvalidateStreamTimer];
+   [_edenRunLoop release];
+   [_edenMode release];
+   [super dealloc];
 }
 
 -(void)open {

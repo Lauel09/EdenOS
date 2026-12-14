@@ -218,9 +218,7 @@ stringByAppendingPathComponent:[files objectAtIndex:x]] paths:paths];
 }
 
 -(NSDirectoryEnumerator *)enumeratorAtURL:(NSURL *)url includingPropertiesForKeys:(NSArray *)keys options:(NSDirectoryEnumerationOptions)mask errorHandler:(BOOL (^)(NSURL *url, NSError *error))handler {
-    // keys are resolved lazily by NSURL; the error handler is not reached
-    // because the concrete enumerator stops at an unreadable directory.
-    return [[[NSConcreteDirectoryEnumerator alloc] initWithURL: url options: mask] autorelease];
+    return [[[NSConcreteDirectoryEnumerator alloc] initWithURL: url options: mask errorHandler: handler] autorelease];
 }
 
 -(BOOL)createDirectoryAtPath:(NSString *)path attributes:(NSDictionary *)attributes {

@@ -22,7 +22,13 @@ FOUNDATION_EXPORT NSString *const NSFileHandleNotificationMonitorModes;
 
 FOUNDATION_EXPORT NSString *const NSFileHandleOperationException;
 
-@interface NSFileHandle : NSObject
+@interface NSFileHandle : NSObject {
+    void (^_readabilityHandler)(NSFileHandle *);
+    void (^_writeabilityHandler)(NSFileHandle *);
+}
+
+@property (copy) void (^readabilityHandler)(NSFileHandle *handler);
+@property (copy) void (^writeabilityHandler)(NSFileHandle *handler);
 
 + fileHandleForReadingAtPath:(NSString *)path;
 + fileHandleForWritingAtPath:(NSString *)path;

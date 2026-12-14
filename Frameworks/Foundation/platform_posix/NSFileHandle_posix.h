@@ -15,10 +15,17 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     BOOL _closeOnDealloc;
     NSSelectInputSource *_inputSource;
     NSArray *_backgroundModes;
+    NSSelectInputSource *_readMonitor;
+    NSSelectInputSource *_writeMonitor;
 }
 
 - (id)initWithFileDescriptor:(int)fileDescriptor closeOnDealloc:(BOOL)closeOnDealloc;
 - (int)fileDescriptor;
+
+- (void)_startReadabilityMonitoring;
+- (void)_stopReadabilityMonitoring;
+- (void)_startWriteabilityMonitoring;
+- (void)_stopWriteabilityMonitoring;
 
 - (void)cancelBackgroundMonitoring;
 

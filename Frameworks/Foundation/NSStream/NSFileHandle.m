@@ -6,6 +6,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSFileHandle.h>
+#import <Block.h>
 #import <Foundation/NSRunLoop.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSRaise.h>
@@ -28,7 +29,62 @@ NSString * const NSFileHandleOperationException = @"NSFileHandleOperationExcepti
 +(Class)concreteSubclass;
 @end
 
+@interface NSFileHandle(HandlerMonitoring)
+-(void)_startReadabilityMonitoring;
+-(void)_stopReadabilityMonitoring;
+-(void)_startWriteabilityMonitoring;
+-(void)_stopWriteabilityMonitoring;
+@end
+
 @implementation NSFileHandle
+
+-(void)dealloc {
+   if(_readabilityHandler!=NULL)
+    Block_release(_readabilityHandler);
+   if(_writeabilityHandler!=NULL)
+    Block_release(_writeabilityHandler);
+   [super dealloc];
+}
+
+-(void (^)(NSFileHandle *))readabilityHandler {
+   return _readabilityHandler;
+}
+
+-(void)setReadabilityHandler:(void (^)(NSFileHandle *))handler {
+   if(_readabilityHandler!=NULL)
+    Block_release(_readabilityHandler);
+   _readabilityHandler=handler?Block_copy(handler):NULL;
+   if(handler!=NULL)
+    [self _startReadabilityMonitoring];
+   else
+    [self _stopReadabilityMonitoring];
+}
+
+-(void (^)(NSFileHandle *))writeabilityHandler {
+   return _writeabilityHandler;
+}
+
+-(void)setWriteabilityHandler:(void (^)(NSFileHandle *))handler {
+   if(_writeabilityHandler!=NULL)
+    Block_release(_writeabilityHandler);
+   _writeabilityHandler=handler?Block_copy(handler):NULL;
+   if(handler!=NULL)
+    [self _startWriteabilityMonitoring];
+   else
+    [self _stopWriteabilityMonitoring];
+}
+
+-(void)_startReadabilityMonitoring {
+}
+
+-(void)_stopReadabilityMonitoring {
+}
+
+-(void)_startWriteabilityMonitoring {
+}
+
+-(void)_stopWriteabilityMonitoring {
+}
 
 +allocWithZone:(NSZone *)zone {
    if(self==[NSFileHandle class])

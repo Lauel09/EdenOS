@@ -31,6 +31,9 @@ enum {
 }
 
 -(void)dealloc {
+   [self _stopReadabilityMonitoring];
+   [self _stopWriteabilityMonitoring];
+
    if(_closeOnDealloc)
     [self closeFile];
 
@@ -140,7 +143,35 @@ enum {
 }
 
 
+-(void)_startReadabilityMonitoring {
+   _monitorRead=YES;
+   [_inputStream scheduleInRunLoop:[NSRunLoop currentRunLoop] forMode:NSDefaultRunLoopMode];
+}
+
+-(void)_stopReadabilityMonitoring {
+   _monitorRead=NO;
+   if(_asyncState==NSFileHandleStateNone)
+    [_inputStream removeFromRunLoop:[NSRunLoop currentRunLoop] forMode:NSDefaultRunLoopMode];
+}
+
+-(void)_startWriteabilityMonitoring {
+   _monitorWrite=YES;
+   [_outputStream scheduleInRunLoop:[NSRunLoop currentRunLoop] forMode:NSDefaultRunLoopMode];
+}
+
+-(void)_stopWriteabilityMonitoring {
+   _monitorWrite=NO;
+   [_outputStream removeFromRunLoop:[NSRunLoop currentRunLoop] forMode:NSDefaultRunLoopMode];
+}
+
 -(void)stream:(NSStream *)stream handleEvent:(NSStreamEvent)streamEvent {
+   if(stream==_outputStream){
+    if(_monitorWrite && streamEvent==NSStreamEventHasSpaceAvailable && _writeabilityHandler!=NULL)
+     _writeabilityHandler(self);
+    return;
+   }
+   if(stream==_inputStream && _monitorRead && streamEvent==NSStreamEventHasBytesAvailable && _readabilityHandler!=NULL)
+    _readabilityHandler(self);
    if(stream==_inputStream){
     NSString     *notificationName=nil;
     NSDictionary *userInfo=nil;

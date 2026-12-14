@@ -12,6 +12,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSString.h>
 #import <Foundation/NSError.h>
 #import <Foundation/NSData.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 @implementation NSOutputStream_file
 
@@ -52,15 +56,37 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(void)open {
    if(_status==NSStreamStatusNotOpen){
-    _status=NSStreamStatusOpen;
+    int fd;
+    int flags=O_WRONLY|O_CREAT|(_append?0:O_TRUNC);
+
+    fd=open([_path fileSystemRepresentation],flags,0666);
+    if(fd==-1){
+     int savedErrno=errno;
+
+     [_error release];
+     _error=[[NSError errorWithDomain:NSPOSIXErrorDomain code:savedErrno userInfo:nil] retain];
+     _status=NSStreamStatusError;
+     return;
+    }
+    close(fd);
+
     _fileHandle=[[NSFileHandle fileHandleForWritingAtPath:_path] retain];
+    if(_fileHandle==nil){
+     [_error release];
+     _error=[[NSError errorWithDomain:NSPOSIXErrorDomain code:EIO userInfo:nil] retain];
+     _status=NSStreamStatusError;
+     return;
+    }
     if(_append)
      [_fileHandle seekToEndOfFile];
+    _status=NSStreamStatusOpen;
    }
 }
 
 -(void)close {
-   _status=NSStreamStatusClosed;
+   [self _edenInvalidateStreamTimer];
+   if(_status!=NSStreamStatusError)
+    _status=NSStreamStatusClosed;
    [_fileHandle closeFile];
 }
 

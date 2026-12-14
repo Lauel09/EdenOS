@@ -9,7 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSObject.h>
 #import <CoreFoundation/CFStream.h>
 
-@class NSError, NSHost, NSRunLoop, NSInputStream, NSOutputStream;
+@class NSError, NSHost, NSRunLoop, NSTimer, NSInputStream, NSOutputStream;
 
 typedef enum {
     NSStreamStatusNotOpen,
@@ -43,7 +43,14 @@ FOUNDATION_EXPORT NSString *const NSStreamSocketSecurityLevelSSLv3;
 FOUNDATION_EXPORT NSString *const NSStreamSocketSecurityLevelTLSv1;
 FOUNDATION_EXPORT NSString *const NSStreamSocketSecurityLevelNegotiatedSSL;
 
-@interface NSStream : NSObject
+@interface NSStream : NSObject {
+    NSRunLoop *_edenRunLoop;
+    NSString *_edenMode;
+    NSTimer *_edenTimer;
+    BOOL _edenOpenFired;
+    BOOL _edenEndFired;
+    BOOL _edenErrorFired;
+}
 
 + (void)getStreamsToHost:(NSHost *)host port:(NSInteger)port inputStream:(NSInputStream **)inputStream outputStream:(NSOutputStream **)outputStream;
 
@@ -66,6 +73,10 @@ FOUNDATION_EXPORT NSString *const NSStreamSocketSecurityLevelNegotiatedSSL;
 
 @interface NSObject (NSStream_delegate)
 - (void)stream:(NSStream *)stream handleEvent:(NSStreamEvent)streamEvent;
+@end
+
+@interface NSStream (EdenStreamInternal)
+- (void)_edenInvalidateStreamTimer;
 @end
 
 #import <Foundation/NSInputStream.h>
