@@ -20,3 +20,8 @@
 @property CFTimeInterval timeOffset;
 
 @end
+
+CA_EXPORT NSString *const kCAFillModeForwards;
+CA_EXPORT NSString *const kCAFillModeBackwards;
+CA_EXPORT NSString *const kCAFillModeBoth;
+CA_EXPORT NSString *const kCAFillModeRemoved;

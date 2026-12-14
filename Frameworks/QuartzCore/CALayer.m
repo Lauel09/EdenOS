@@ -3,19 +3,26 @@
 #import <QuartzCore/CALayerContext.h>
 #import <QuartzCore/CATransaction.h>
 #import <QuartzCore/CARemoteLayerServer.h>
-#import <Foundation/NSDictionary.h>
+#import <Foundation/Foundation.h>
 #import <IOSurface/IOSurface.h>
+#include <dlfcn.h>
+#include <math.h>
 
 NSString * const kCAFilterLinear=@"linear";
 NSString * const kCAFilterNearest=@"nearest";
 NSString * const kCAFilterTrilinear=@"trilinear";
+
+static BOOL CATransform3DIsAffineTransform(CATransform3D t) {
+   return t.m13==0 && t.m14==0 && t.m23==0 && t.m24==0 &&
+          t.m31==0 && t.m32==0 && t.m33==1 && t.m34==0 &&
+          t.m43==0 && t.m44==1;
+}
 
 @implementation CALayer
 
 +layer {
    return [[[self alloc] init] autorelease];
 }
-
 
 -(CALayerContext *)_context {
    return _context;
@@ -27,7 +34,7 @@ NSString * const kCAFilterTrilinear=@"trilinear";
     [_textureId release];
     _textureId=nil;
    }
-   
+
    _context=context;
    [_sublayers makeObjectsPerformSelector:@selector(_setContext:) withObject:context];
 }
@@ -41,6 +48,9 @@ NSString * const kCAFilterTrilinear=@"trilinear";
 }
 
 -(void)setSublayers:(NSArray *)sublayers {
+   for (CALayer *old in _sublayers)
+    if ([sublayers indexOfObjectIdenticalTo:old] == NSNotFound)
+     [old _setSuperLayer:nil];
    sublayers=[sublayers copy];
    [_sublayers release];
    _sublayers=sublayers;
@@ -64,20 +74,28 @@ NSString * const kCAFilterTrilinear=@"trilinear";
    _anchorPoint=value;
 }
 
+-(CGFloat)anchorPointZ {
+   return _anchorPointZ;
+}
+
+-(void)setAnchorPointZ:(CGFloat)value {
+   _anchorPointZ=value;
+}
+
 -(CGPoint)position {
    return _position;
 }
 
 -(void)setPosition:(CGPoint)value {
    CAAnimation *animation=[self animationForKey:@"position"];
-      
+
    if(animation==nil && ![CATransaction disableActions]){
     id action=[self actionForKey:@"position"];
-    
+
     if(action!=nil)
      [self addAnimation:action forKey:@"position"];
    }
-   
+
    _position=value;
 }
 
@@ -87,40 +105,55 @@ NSString * const kCAFilterTrilinear=@"trilinear";
 
 -(void)setBounds:(CGRect)value {
    CAAnimation *animation=[self animationForKey:@"bounds"];
-   
+
    if(animation==nil && ![CATransaction disableActions]){
     id action=[self actionForKey:@"bounds"];
 
     if(action!=nil)
      [self addAnimation:action forKey:@"bounds"];
    }
-   
+
    _bounds=value;
 }
 
 -(CGRect)frame {
-   CGRect result;
-   
-   result.size=_bounds.size;
-   result.origin.x=_position.x-result.size.width*_anchorPoint.x;
-   result.origin.y=_position.y-result.size.height*_anchorPoint.y;
-   
-   return result;
+   CGFloat w=_bounds.size.width,h=_bounds.size.height;
+   CGFloat minX=-_anchorPoint.x*w,minY=-_anchorPoint.y*h;
+   CGFloat maxX=minX+w,maxY=minY+h;
+
+   if(!CATransform3DIsIdentity(_transform) && CATransform3DIsAffineTransform(_transform)){
+    CGAffineTransform a=CATransform3DGetAffineTransform(_transform);
+    CGPoint p[4]={ {minX,minY},{maxX,minY},{minX,maxY},{maxX,maxY} };
+    CGRect result;
+
+    for(int i=0;i<4;i++){
+     p[i]=CGPointApplyAffineTransform(p[i],a);
+     if(i==0)
+      result=CGRectMake(p[i].x,p[i].y,0,0);
+     else
+      result=CGRectUnion(result,CGRectMake(p[i].x,p[i].y,0,0));
+    }
+    result.origin.x+=_position.x;
+    result.origin.y+=_position.y;
+    return result;
+   }
+
+   return CGRectMake(_position.x+minX,_position.y+minY,w,h);
 }
 
 -(void)setFrame:(CGRect)value {
 
    CGPoint position;
-   
+
    position.x=value.origin.x+value.size.width*_anchorPoint.x;
    position.y=value.origin.y+value.size.height*_anchorPoint.y;
-   
+
    [self setPosition:position];
-   
+
    CGRect bounds=_bounds;
 
    bounds.size=value.size;
-      
+
    [self setBounds:bounds];
 }
 
@@ -130,7 +163,7 @@ NSString * const kCAFilterTrilinear=@"trilinear";
 
 -(void)setOpacity:(float)value {
    CAAnimation *animation=[self animationForKey:@"opacity"];
-   
+
    if(animation==nil && ![CATransaction disableActions]){
     id action=[self actionForKey:@"opacity"];
 
@@ -165,6 +198,14 @@ NSString * const kCAFilterTrilinear=@"trilinear";
 
 -(void)setTransform:(CATransform3D)value {
    _transform=value;
+}
+
+-(CGAffineTransform)affineTransform {
+   return CATransform3DGetAffineTransform(_transform);
+}
+
+-(void)setAffineTransform:(CGAffineTransform)m {
+   _transform=CATransform3DMakeAffineTransform(m);
 }
 
 -(CATransform3D)sublayerTransform {
@@ -275,6 +316,7 @@ NSString * const kCAFilterTrilinear=@"trilinear";
    _contentsScale=1.0;
    _name=nil;
    _remoteClientId=0;
+   _anchorPointZ=0.0;
    _transform=CATransform3DIdentity;
    _sublayerTransform=CATransform3DIdentity;
    _minificationFilter=kCAFilterLinear;
@@ -310,15 +352,43 @@ NSString * const kCAFilterTrilinear=@"trilinear";
    [self setSublayers:[_sublayers arrayByAddingObject:layer]];
 }
 
+-(void)insertSublayer:(CALayer *)layer atIndex:(unsigned)index {
+   NSMutableArray *layers=[_sublayers mutableCopy];
+
+   if(index>[layers count])
+    index=[layers count];
+   [layers insertObject:layer atIndex:index];
+   [self setSublayers:layers];
+   [layers release];
+}
+
+-(void)insertSublayer:(CALayer *)layer above:(CALayer *)sibling {
+   NSUInteger index=[_sublayers indexOfObjectIdenticalTo:sibling];
+
+   if(index==NSNotFound)
+    [self addSublayer:layer];
+   else
+    [self insertSublayer:layer atIndex:(unsigned)(index+1)];
+}
+
+-(void)insertSublayer:(CALayer *)layer below:(CALayer *)sibling {
+   NSUInteger index=[_sublayers indexOfObjectIdenticalTo:sibling];
+
+   if(index==NSNotFound)
+    [self addSublayer:layer];
+   else
+    [self insertSublayer:layer atIndex:(unsigned)index];
+}
+
 -(void)replaceSublayer:(CALayer *)layer with:(CALayer *)other {
    NSMutableArray *layers=[_sublayers mutableCopy];
    NSUInteger      index=[_sublayers indexOfObjectIdenticalTo:layer];
-   
+
    [layers replaceObjectAtIndex:index withObject:other];
-   
+
    [self setSublayers:layers];
    [layers release];
-   
+
    layer->_superlayer=nil;
 }
 
@@ -346,27 +416,116 @@ NSString * const kCAFilterTrilinear=@"trilinear";
     [_delegate drawLayer:self inContext:context];
 }
 
+-(void)_renderContentInContext:(CGContextRef)context {
+}
+
 -(void)renderInContext:(CGContextRef)context {
    if (context == NULL || _hidden || _opacity <= 0.0f)
       return;
 
-   CGContextSaveGState(context);
    if (_opacity < 1.0f)
-      CGContextSetAlpha(context, _opacity);
+      [self _renderGroupInContext:context];
+   else
+      [self _renderInContext:context];
+}
 
-   CGRect drawRect = CGRectMake(0, 0, _bounds.size.width, _bounds.size.height);
-   if (_masksToBounds)
-      CGContextClipToRect(context, drawRect);
+/* Layer opacity is a group composite: the subtree is rendered at full alpha,
+ * then blended into the target at _opacity.  Onyx2D stores CGContextSetAlpha
+ * but never applies it to paints, so a transparency layer would composite at
+ * full alpha; composite through an offscreen bitmap instead and scale the
+ * premultiplied pixels ourselves. */
+-(void)_renderGroupInContext:(CGContextRef)context {
+   Class bitmapClass=NSClassFromString(@"O2BitmapContext");
+
+   if (bitmapClass==Nil || ![context isKindOfClass:bitmapClass]) {
+      CGContextSaveGState(context);
+      CGContextSetAlpha(context, _opacity);
+      CGContextBeginTransparencyLayer(context, NULL);
+      [self _renderInContext:context];
+      CGContextEndTransparencyLayer(context);
+      CGContextRestoreGState(context);
+      return;
+   }
+
+   size_t width=CGBitmapContextGetWidth(context);
+   size_t height=CGBitmapContextGetHeight(context);
+   if (width==0 || height==0)
+      return;
+
+   CGColorSpaceRef colorSpace=CGBitmapContextGetColorSpace(context);
+   CGContextRef offscreen=CGBitmapContextCreate(NULL, width, height, 8,
+      width * 4, colorSpace,
+      kCGBitmapByteOrder32Big | kCGImageAlphaPremultipliedLast);
+   if (offscreen==NULL)
+      return;
+
+   CGContextClearRect(offscreen, CGRectMake(0, 0, width, height));
+   CGContextConcatCTM(offscreen, CGContextGetCTM(context));
+   [self _renderInContext:offscreen];
+   CGContextFlush(offscreen);
+
+   unsigned char *pixels=CGBitmapContextGetData(offscreen);
+   if (pixels!=NULL) {
+      size_t count=width * height * 4;
+      float opacity=_opacity;
+      for (size_t i=0; i<count; i++)
+         pixels[i]=(unsigned char)(pixels[i] * opacity + 0.5f);
+   }
+
+   CGImageRef image=CGBitmapContextCreateImage(offscreen);
+   if (image!=NULL) {
+      CGContextSaveGState(context);
+      CGContextConcatCTM(context, CGAffineTransformInvert(CGContextGetCTM(context)));
+      CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
+      CGContextRestoreGState(context);
+      CGImageRelease(image);
+   }
+   CGContextRelease(offscreen);
+}
+
+-(void)_renderInContext:(CGContextRef)context {
+   CGContextSaveGState(context);
+
+   CGPathRef cornerPath=NULL;
+   if (_masksToBounds) {
+      if (_cornerRadius > 0.0) {
+         CGMutablePathRef path=CGPathCreateMutable();
+         CGRect r=_bounds;
+         CGFloat radius=_cornerRadius;
+
+         CGPathMoveToPoint(path,NULL,CGRectGetMinX(r)+radius,CGRectGetMinY(r));
+         CGPathAddArc(path,NULL,CGRectGetMaxX(r)-radius,CGRectGetMinY(r)+radius,radius,-M_PI_2,0,false);
+         CGPathAddArc(path,NULL,CGRectGetMaxX(r)-radius,CGRectGetMaxY(r)-radius,radius,0,M_PI_2,false);
+         CGPathAddArc(path,NULL,CGRectGetMinX(r)+radius,CGRectGetMaxY(r)-radius,radius,M_PI_2,M_PI,false);
+         CGPathAddArc(path,NULL,CGRectGetMinX(r)+radius,CGRectGetMinY(r)+radius,radius,M_PI,M_PI*1.5,false);
+         CGPathCloseSubpath(path);
+         CGContextAddPath(context,path);
+         CGContextClip(context);
+         cornerPath=path;
+      } else
+         CGContextClipToRect(context, _bounds);
+   }
 
    if (_backgroundColor != NULL) {
       CGContextSetFillColorWithColor(context, _backgroundColor);
-      CGContextFillRect(context, drawRect);
+      if (cornerPath != NULL) {
+         CGContextAddPath(context, cornerPath);
+         CGContextFillPath(context);
+      } else
+         CGContextFillRect(context, _bounds);
    }
+   if (cornerPath != NULL)
+      CGPathRelease(cornerPath);
 
    if (_contents != nil) {
       Class o2ImgCls = NSClassFromString(@"O2Image");
+      CFTypeID (*cgImageTypeID)(void) =
+         (CFTypeID (*)(void))dlsym(RTLD_DEFAULT, "CGImageGetTypeID");
       if (o2ImgCls != Nil && [_contents isKindOfClass:o2ImgCls]) {
-         CGContextDrawImage(context, drawRect, (CGImageRef)_contents);
+         CGContextDrawImage(context, _bounds, (CGImageRef)_contents);
+      } else if (cgImageTypeID != NULL &&
+                 CFGetTypeID((CFTypeRef)_contents) == cgImageTypeID()) {
+         CGContextDrawImage(context, _bounds, (CGImageRef)_contents);
       } else if (CFGetTypeID((CFTypeRef)_contents) == IOSurfaceGetTypeID()) {
          IOSurfaceRef surf = (IOSurfaceRef)_contents;
          if (IOSurfaceLock(surf, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS) {
@@ -388,7 +547,7 @@ NSString * const kCAFilterTrilinear=@"trilinear";
                      CGColorSpaceRelease(cs);
                      CGDataProviderRelease(prov);
                      if (img != NULL) {
-                        CGContextDrawImage(context, drawRect, img);
+                        CGContextDrawImage(context, _bounds, img);
                         CGImageRelease(img);
                      }
                   }
@@ -399,33 +558,21 @@ NSString * const kCAFilterTrilinear=@"trilinear";
       }
    }
 
-   NSUInteger count = [_sublayers count];
-   if (count > 0) {
-      /* Stable sort sublayers by zPosition */
-      CALayer **ordered = malloc(count * sizeof(CALayer *));
-      if (ordered != NULL) {
-         for (NSUInteger i = 0; i < count; i++)
-            ordered[i] = [_sublayers objectAtIndex:i];
-         for (NSUInteger i = 1; i < count; i++) {
-            CALayer *key = ordered[i];
-            CGFloat kz = [key zPosition];
-            NSInteger j = (NSInteger)i - 1;
-            while (j >= 0 && [ordered[j] zPosition] > kz) {
-               ordered[j + 1] = ordered[j];
-               j--;
-            }
-            ordered[j + 1] = key;
-         }
-         for (NSUInteger i = 0; i < count; i++) {
-            CALayer *child = ordered[i];
-            CGRect cf = [child frame];
-            CGContextSaveGState(context);
-            CGContextTranslateCTM(context, cf.origin.x, cf.origin.y);
-            [child renderInContext:context];
-            CGContextRestoreGState(context);
-         }
-         free(ordered);
-      }
+   [self _renderContentInContext:context];
+
+   NSUInteger childCount=[_sublayers count];
+   for (NSUInteger i=0;i<childCount;i++) {
+      CALayer *child=[_sublayers objectAtIndex:i];
+      CGContextSaveGState(context);
+      if (!CATransform3DIsIdentity(_sublayerTransform))
+         CGContextConcatCTM(context, CATransform3DGetAffineTransform(_sublayerTransform));
+      CGContextTranslateCTM(context, child->_position.x, child->_position.y);
+      if (!CATransform3DIsIdentity(child->_transform))
+         CGContextConcatCTM(context, CATransform3DGetAffineTransform(child->_transform));
+      CGContextTranslateCTM(context, -child->_anchorPoint.x * child->_bounds.size.width,
+                                   -child->_anchorPoint.y * child->_bounds.size.height);
+      [child renderInContext:context];
+      CGContextRestoreGState(context);
    }
 
    CGContextRestoreGState(context);
@@ -450,11 +597,9 @@ NSString * const kCAFilterTrilinear=@"trilinear";
 }
 
 -(void)addAnimation:(CAAnimation *)animation forKey:(NSString *)key {
-   if(_context==nil)
-    return;
-    
    [_animations setObject:animation forKey:key];
-   [_context startTimerIfNeeded];
+   if(_context!=nil)
+    [_context startTimerIfNeeded];
 }
 
 -(CAAnimation *)animationForKey:(NSString *)key {
@@ -480,16 +625,20 @@ NSString * const kCAFilterTrilinear=@"trilinear";
     return [NSValue valueWithRect:_bounds];
    if([key isEqualToString:@"frame"])
     return [NSValue valueWithRect:[self frame]];
-    
+
    return [super valueForKey:key];
 }
 
 -(id <CAAction>)actionForKey:(NSString *)key {
-   CABasicAnimation *basic=[CABasicAnimation animationWithKeyPath:key];
-   
-   [basic setFromValue:[self valueForKey:key]];
-   
-   return basic;
+   if([_delegate respondsToSelector:@selector(actionForLayer:forKey:)]){
+    id action=[_delegate actionForLayer:self forKey:key];
+
+    if(action==[NSNull null])
+     return nil;
+    return action;
+   }
+
+   return nil;
 }
 
 -(NSNumber *)_textureId {

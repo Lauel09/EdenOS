@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — F21 gate PASS: QuartzCore offscreen CoreAnimation parity (host-golden differential probe: CALayer geometry/anchorPoint/affine transforms, sublayer tree, renderInContext with contents/masks/cornerRadius/z-order/opacity groups, CAShapeLayer path fill/stroke/dash/join/cap, CATransform3D, CAMediaTimingFunction, CAAnimation/CAMediaTiming defaults, CATransaction stack; 13/13 warm-guest probes; opacity groups composited through offscreen RGBA bitmap since Onyx2D ignores CGContextSetAlpha; facts-only renders for Onyx2D resampling and corner AA)
+
 ## 2026-12-14 — C52 gate PASS: libsystem_kernel syscall surface parity (host-golden differential probe: preadv/pwritev, stat family + $INODE64 aliases, kernelVersion string/number, openat_dprotected_np, debug_syscall_reject, reclaim accounting trap, posix_spawnattr archpref/nosmt/csm, clonefile/copyfile/getattrlistbulk/F_GETPATH/proc_pidpath edges; dylib 1256 exports vs 1229 (+27/-0); 0 diffs, variants enumerated (clonefile ENOTSUP on HFS+ root, INFO_NEEDED for skywalk/exclaves/private spawn setters); FREEDOM: dprotected no-op)
 
 ## 2026-12-14 — B24 gate PASS: Security core slice + TLS trust (106-line host-golden probe: SecRandomCopyBytes, SecCertificate, SecPolicy SSL/BasicX509, SecTrust create/anchor/evaluate/result, SecItem generic-password CRUD, SecCode/SecStaticCode/SecRequirement, error strings, bad-arg codes; 0 diffs cold boot; cert.pem trust proven; Eden return-code fixes in SecEdenTrust.c/SecEdenCode.c; FREEDOM: no signing enforcement, allowed answers)

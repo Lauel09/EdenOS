@@ -2,6 +2,11 @@
 #import <QuartzCore/CATransaction.h>
 #import <Foundation/NSRaise.h>
 
+NSString * const kCAFillModeForwards=@"forwards";
+NSString * const kCAFillModeBackwards=@"backwards";
+NSString * const kCAFillModeBoth=@"both";
+NSString * const kCAFillModeRemoved=@"removed";
+
 @implementation CAAnimation
 
 +animation {
@@ -9,8 +14,10 @@
 }
 
 -init {
-   _duration=[CATransaction animationDuration];
-   _timingFunction=[[CATransaction animationTimingFunction] retain];
+   _duration=0.0;
+   _speed=1.0;
+   _removedOnCompletion=YES;
+   _fillMode=[kCAFillModeRemoved copy];
    return self;
 }
 

@@ -47,6 +47,7 @@ CA_EXPORT NSString *const kCAFilterTrilinear;
     CGFloat _contentsScale;
     NSString *_name;
     uint32_t _remoteClientId;
+    CGFloat _anchorPointZ;
 }
 
 + layer;
@@ -55,6 +56,7 @@ CA_EXPORT NSString *const kCAFilterTrilinear;
 @property(copy) NSArray *sublayers;
 @property(assign) id delegate;
 @property CGPoint anchorPoint;
+@property CGFloat anchorPointZ;
 @property CGPoint position;
 @property CGRect bounds;
 @property CGRect frame;
@@ -68,7 +70,7 @@ CA_EXPORT NSString *const kCAFilterTrilinear;
 @property CGFloat zPosition;
 @property CGFloat contentsScale;
 @property(copy) NSString *name;
-//@property CATransform3D transform;
+@property CATransform3D transform;
 @property CATransform3D sublayerTransform;
 
 @property(copy) NSString *minificationFilter;
@@ -76,7 +78,13 @@ CA_EXPORT NSString *const kCAFilterTrilinear;
 
 - init;
 
+- (CGAffineTransform)affineTransform;
+- (void)setAffineTransform:(CGAffineTransform)m;
+
 - (void)addSublayer:(CALayer *)layer;
+- (void)insertSublayer:(CALayer *)layer atIndex:(unsigned)index;
+- (void)insertSublayer:(CALayer *)layer above:(CALayer *)sibling;
+- (void)insertSublayer:(CALayer *)layer below:(CALayer *)sibling;
 - (void)replaceSublayer:(CALayer *)layer with:(CALayer *)other;
 - (void)display;
 - (void)displayIfNeeded;
@@ -101,5 +109,6 @@ CA_EXPORT NSString *const kCAFilterTrilinear;
 
 - (void)displayLayer:(CALayer *)layer;
 - (void)drawLayer:(CALayer *)layer inContext:(CGContextRef)context;
+- (id<CAAction>)actionForLayer:(CALayer *)layer forKey:(NSString *)key;
 
 @end
