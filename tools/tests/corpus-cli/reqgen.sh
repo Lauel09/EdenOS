@@ -1,13 +1,14 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
 set -eu
+LANE=${LANE:-C48}
 SRC=$(CDPATH= cd -- "$(dirname -- "$0")/../../.." && pwd)
 BUILD=${BUILD:-$SRC/../../build}
 FLEET=${FLEET:-$SRC/../../fleet}
-SYS=${SYSROOT:-$BUILD/sysroot-C48}
+SYS=${SYSROOT:-$BUILD/sysroot-$LANE}
 COORD=${COORD:-$SRC/../../coord}
-L=$SRC/out/C48
-DST=$SYS/usr/local/share/C48/corpus
+L=$SRC/out/$LANE
+DST=$SYS/usr/local/share/$LANE/corpus
 mkdir -p "$L"
 dl=$(( $(date +%s) + 1800 ))
 until mkdir "$COORD/buildlock" 2>/dev/null; do
@@ -17,7 +18,7 @@ until mkdir "$COORD/buildlock" 2>/dev/null; do
 	sleep 5
 done
 trap 'rm -rf "$COORD/buildlock"' EXIT
-printf 'C48 %s reqgen\n' "$$" > "$COORD/buildlock/owner"
+printf '%s %s reqgen\n' "$LANE" "$$" > "$COORD/buildlock/owner"
 sh "$SRC/tools/tests/corpus-cli/stage.sh" "$L/stage" > "$L/stage.log" 2>&1
 rm -rf "$DST"
 mkdir -p "$DST/bin"
@@ -26,13 +27,13 @@ cp "$L/stage/run.sh" "$L/stage/guest-run.sh" "$DST/"
 if [ -f "$L/stage/magic.mgc" ]; then
 	cp "$L/stage/magic.mgc" "$DST/magic.mgc"
 fi
-mkdir -p "$SYS/usr/local/libexec/C48"
-cp /usr/bin/base64 "$SYS/usr/local/libexec/C48/base64"
-chmod 755 "$SYS/usr/local/libexec/C48/base64"
+mkdir -p "$SYS/usr/local/libexec/$LANE"
+cp /usr/bin/base64 "$SYS/usr/local/libexec/$LANE/base64"
+chmod 755 "$SYS/usr/local/libexec/$LANE/base64"
 : > "$L/artifacts.txt"
-printf '%s %s\n' "usr/local/libexec/C48/base64" "$(shasum -a 256 "$SYS/usr/local/libexec/C48/base64" | cut -d' ' -f1)" >> "$L/artifacts.txt"
+printf '%s %s\n' "usr/local/libexec/$LANE/base64" "$(shasum -a 256 "$SYS/usr/local/libexec/$LANE/base64" | cut -d' ' -f1)" >> "$L/artifacts.txt"
 (cd "$DST" && find . -type f | sed 's|^\./||' | sort | while IFS= read -r f; do
-	printf '%s %s\n' "usr/local/share/C48/corpus/$f" "$(shasum -a 256 "$DST/$f" | cut -d' ' -f1)" >> "$L/artifacts.txt"
+	printf '%s %s\n' "usr/local/share/$LANE/corpus/$f" "$(shasum -a 256 "$DST/$f" | cut -d' ' -f1)" >> "$L/artifacts.txt"
 done)
 while IFS="$(printf '\t')" read -r rel path; do
 	[ -n "$rel" ] || continue
@@ -42,7 +43,7 @@ while IFS="$(printf '\t')" read -r rel path; do
 	printf '%s %s\n' "$rel" "$(shasum -a 256 "$SYS/$rel" | cut -d' ' -f1)" >> "$L/artifacts.txt"
 done < "$SRC/tools/tests/corpus-cli/libs.tsv"
 {
-	echo '# C48: CORPUS-CLI-100 differential corpus (100 unmodified macOS arm64 CLIs, 139 cases)'
+	printf '# %s: CORPUS-CLI-100 differential corpus (%s unmodified macOS arm64 CLIs, %s cases)\n' "$LANE" "$(grep -c . "$SRC/tools/tests/corpus-cli/manifest.tsv")" "$(grep -c 'CASE-END' "$SRC/tools/tests/corpus-cli/corpus.host.txt" 2>/dev/null || echo '?')"
 	echo
 	echo '```req'
 	echo 'ready: yes'
@@ -53,7 +54,7 @@ done < "$SRC/tools/tests/corpus-cli/libs.tsv"
 	echo 'probes:'
 	echo '  uname -a; echo EDEN-DIAG-END => EDEN-DIAG-END'
 	echo '  sh -c "kill -PIPE \$\$; echo survived"; echo kill-rc=$?; sh -c "yes hi | head -n 3"; echo yes-rc=$?; echo EDEN-SIG-END => EDEN-SIG-END'
-	echo '  CORPUS_BIN=/usr/local/share/C48/corpus/bin CORPUS_WORK=/tmp/corpus-work sh /usr/local/share/C48/corpus/guest-run.sh => CORPUS-B64-END'
+	echo "  CORPUS_BIN=/usr/local/share/$LANE/corpus/bin CORPUS_WORK=/tmp/corpus-work CORPUS_B64=/usr/local/libexec/$LANE/base64 sh /usr/local/share/$LANE/corpus/guest-run.sh => CORPUS-B64-END"
 	echo '```'
-} > "$FLEET/test-requests/C48.md"
-echo "request: $FLEET/test-requests/C48.md artifacts=$(wc -l < "$L/artifacts.txt" | tr -d ' ')"
+} > "$FLEET/test-requests/$LANE.md"
+echo "request: $FLEET/test-requests/$LANE.md artifacts=$(wc -l < "$L/artifacts.txt" | tr -d ' ')"

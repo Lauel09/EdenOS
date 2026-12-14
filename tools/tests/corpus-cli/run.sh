@@ -185,4 +185,15 @@ run bunzip2 sh -c '"$1" -c f.txt | "$2" -c' _ "$BIN/bzip2" "$BIN/bunzip2"
 run lzma sh -c '"$1" -c f.txt | "$1" -dc' _ "$BIN/lzma"
 run csplit sh -c '"$1" -f part f.txt 2 && cat part00 part01' _ "$BIN/csplit"
 run unxz sh -c '"$1" -c f.txt > u.xz && "$2" -c u.xz' _ "$BIN/xz" "$BIN/unxz"
+run getconf-pagesize "$BIN/getconf" PAGESIZE
+run getconf-pathmax "$BIN/getconf" _POSIX_PATH_MAX
+run which sh -c 'env PATH=/usr/bin:/bin "$1" sh cat nosuch; echo rc=$?' _ "$BIN/which"
+run mktemp sh -c 'd=$("$1" /tmp/corpus.XXXXXX) && [ -f "$d" ] && echo created && rm -f "$d"' _ "$BIN/mktemp"
+run ksh "$BIN/ksh" -c 'echo hello-ksh; x=5; echo $((x*2))'
+run md5 "$BIN/md5" f.txt
+run du-k "$BIN/du" -k f.txt
+run pax sh -c '"$1" -w -f a.pax f.txt sub/g.txt && mkdir pd && cd pd && "$1" -r -f ../a.pax && "$2" f.txt sub/g.txt' _ "$BIN/pax" "$BIN/cat"
+run xattr sh -c '"$1" -w user.corpus hello f.txt && "$1" f.txt && "$1" -p user.corpus f.txt && "$1" -d user.corpus f.txt && "$1" f.txt; echo rc=$?' _ "$BIN/xattr"
+run test-file sh -c '"$1" -f f.txt; echo rc=$?; "$1" -d f.txt; echo rc=$?' _ "$BIN/test"
+run link-hard sh -c '"$1" f.txt l2.txt && "$2" l2.txt && "$3" f.txt l2.txt' _ "$BIN/link" "$BIN/cat" "$BIN/cmp"
 echo CORPUS-END

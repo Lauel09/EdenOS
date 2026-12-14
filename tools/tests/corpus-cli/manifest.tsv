@@ -98,3 +98,13 @@ bunzip2	/usr/bin/bunzip2
 lzma	/opt/homebrew/bin/lzma
 csplit	/usr/bin/csplit
 unxz	/opt/homebrew/bin/unxz
+xattr	/usr/bin/xattr
+getconf	/usr/bin/getconf
+which	/usr/bin/which
+mktemp	/usr/bin/mktemp
+ksh	/bin/ksh
+md5	/sbin/md5
+du	/usr/bin/du
+pax	/bin/pax
+test	/bin/test
+link	/bin/link

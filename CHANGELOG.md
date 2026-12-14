@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-14 — C95 gate PASS: CORPUS-CLI-100 widened to 110 binaries/150 cases (xattr, getconf, which, mktemp, ksh, md5, du, pax, test, link; guest 150 diff=0)
 
 ## 2026-12-14 - PD6 gate PASS: kext/kernel ABI reconciliation (OSMetaClass _ptmf2ptf 2-arg arm64, IOPlatformExpert export restored; cold PASS 10/10 x2, kernel 2f07e81b promoted)
 ## 2026-12-14 — C97 gate PASS: libSystem residual (kernel/c/darwin/malloc; 95-check probe, 92 matched + 3 variants)

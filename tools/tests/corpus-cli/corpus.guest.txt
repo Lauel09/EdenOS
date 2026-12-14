@@ -616,4 +616,48 @@ CASE-BEGIN unxz
 | beta one
 | gamma two
 CASE-END unxz rc=0
+CASE-BEGIN getconf-pagesize
+| 16384
+CASE-END getconf-pagesize rc=0
+CASE-BEGIN getconf-pathmax
+| 256
+CASE-END getconf-pathmax rc=0
+CASE-BEGIN which
+| /bin/sh
+| /bin/cat
+| rc=1
+CASE-END which rc=0
+CASE-BEGIN mktemp
+| created
+CASE-END mktemp rc=0
+CASE-BEGIN ksh
+| hello-ksh
+| 10
+CASE-END ksh rc=0
+CASE-BEGIN md5
+| MD5 (f.txt) = 3bb88835fe9336c3fcf7dd2167052030
+CASE-END md5 rc=0
+CASE-BEGIN du-k
+| 4	f.txt
+CASE-END du-k rc=0
+CASE-BEGIN pax
+| alpha
+| beta one
+| gamma two
+| x y z
+CASE-END pax rc=0
+CASE-BEGIN xattr
+| user.corpus
+| hello
+| rc=0
+CASE-END xattr rc=0
+CASE-BEGIN test-file
+| rc=0
+| rc=1
+CASE-END test-file rc=0
+CASE-BEGIN link-hard
+| alpha
+| beta one
+| gamma two
+CASE-END link-hard rc=0
 CORPUS-END
