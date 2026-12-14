@@ -1,0 +1,78 @@
+[exports]
+  total=209 missing=0 jit_ref=1
+[nulls]
+  mutexattr_gettype_NULL=sig:11
+  attr_getschedpolicy_NULL=sig:11
+  getname_NULLbuf=sig:11
+  mutex_getprioceiling_NULL=sig:11
+  setspecific_9999=exit:22
+  getspecific_511_nonnull=exit:0
+  setname_NULL=exit:0
+  getname_badthread=exit:3
+  chdir_NULL=exit:251
+  attr_getstacksize_NULL=sig:11
+  getschedparam_badthread=exit:3
+  set_qos_badqc=exit:22
+  mutex_lock_NULL=sig:11
+  condattr_getpshared_NULL=sig:11
+  get_qos_NULLs=exit:0
+  mutex_lock_unlock=exit:0
+[name]
+  default rc=0 len=0 eq_prog=0
+  set_main rc=0 get rc=0 name=c59main
+  get_len4 rc=0 str=c59
+  get_len1 rc=0 first=0
+  get_len0 rc=0 kept=1
+  set_long rc=-1 get rc=0 len=7 all_a=0
+  worker set=0 get rc=0 name=c59worker join=0 val=42
+[concurrency]
+  init=0 set3=0 get=3 set0=0 get=0 setneg=22 get=0 setbig=0 get=100000
+[sched]
+  pri_max other=47 fifo=47 rr=47 bad=47
+  pri_min other=15 fifo=15 rr=15 bad=15
+  getself rc=0 pol=1 prio=31
+  getself_nulls rc=0
+  set_other0 rc=0 get rc=0 pol=1 prio=0
+  set_badpol=exit:22
+  set_nullparam=sig:11
+  set_bigprio=exit:22
+[attr_sched]
+  badattr_getpol=22
+  default getpol rc=0 pol=1 getpar rc=0 prio=31
+  setpar17 rc=0 get rc=0 prio=17
+  setfifo=0 get=0 pol=4 setbad=22 setother=0 get=0 pol=1 setrr=0 get=0 pol=2 getpar=0 prio=17
+  inh rc=0 v=1 scope rc=0 v=1 det rc=0 v=1 setinhbad=22 setscopebad=22 setscopeproc=45
+  fresh setfifo=0 getpol=0 pol=4 getpar=0 prio=31 setpar=0 getpol2=0 pol=4 getpar2=0 prio=17
+[attr_stack]
+  default getsz rc=0 sz=524288 getguard rc=0 guard=16384 getaddr rc=0 nonnull=0
+  setsz 0=22 4096=0 1m=0 get=0 sz=1048576 setguard0=0 4096=0 get=0 guard=16384
+  main_stacksize_np=8372224 rlim_cur=8372224 eq=1
+  thread256k create=0 join=0 local_ok=1 stacksize_np=274432
+[qos]
+  self_main self=0 main=0x21
+  get_self rc=0 qc=0 rp=0
+  override nonnull=1 during=0 end=0
+  override_badqc nonnull=0
+  set_utility rc=1 get=0 qc=0 rp=0 set_relpri1=22 set_default=1 get=0 qc=0 rp=0 self=0
+  attr default get=0 qc=0 rp=0 set_bg-3=0 get=0 qc=0x9 rp=-3 set_relpri5=0 get=0 qc=0 rp=0 set_badqc=0 get=0 qc=0 rp=0
+[mutexattr]
+  default proto rc=0 v=0 type rc=0 v=0 pshared rc=0 v=2 ceil rc=0 v=0 policy rc=0 v=3
+  setproto=0 bad=22 get=0 v=1 settype_ec=0 bad=22 settype_def=0 setpsh=0 bad=22 setceil1000=22 -1000=22 42=0 get=0 v=42 setpol_firstfit=0 get=0 v=3 setpol2=22 setpol99=22
+  mutex ceil get=0 v=33 set7=0 old=33 get=0 v=7 set5000=22 ec lock=0 relock=11(11) unlock=0 unlock2=1(1)
+[cond_rw]
+  condattr default rc=0 v=2 setsh=0 setbad=22
+  timedwait_past=60(60) relative_1ms=60(60)
+  rw rd=0 tryrd=0 trywr_vs_rd=16(16) un=0 wr=0 tryrd_vs_wr=11(16) un=0
+  rwattr default rc=0 v=2 setbad=22
+[cwd]
+  create=0 join=0 chdir_tmp=0 in_tmp=0 fchdir_clear=0 back=1 chdir_bad=-1(2) fchdir_badfd=-1(9) main_unchanged=1
+[cancel_exit]
+  create=0 cancel_rcs badstate=22 badtype=22 dis=0 old=1 cancel=0 join=0 canceled=1
+  exitthread create=0 join=0 val=77
+  main_np=1 equal_self=1 equal_bad=0 threadid_rc=22
+  threadid rc=0 nonzero=1
+[tsd_once]
+  key create=0 set=0 eq=1 clear=0 null=1 delete=0 delete2=22
+  destr create=0 join=0 n=3 order=1,2,3
+  once create_or=0 count=1 valid988=0
+[end]
