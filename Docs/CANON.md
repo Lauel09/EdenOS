@@ -13,7 +13,7 @@ Source: Carbon audit + plan, adopted by user as canon. Work strictly bottom-up b
 - Per-lane git worktree wt/<LANE> + APFS `cp -cR` clone of build/sysroot-arm64 to build/sysroot-<LANE>; `-MMD -MP` header deps in bmake.
 - Warm persistent HVF guest with virtio-9p share + guest exec agent (serial/vsock): <1s test of new dylibs / host Mach-O via DYLD_ROOT_PATH. Cold BULKTEST boots only for kernel/loader/launchd merges.
 - EDEN_UNIMPL_LOG(lib,sym): `[EDEN-UNIMPL] pid sym` once per site, trap if EDEN_STRICT_ABI=1; default objc uncaught-exception handler + fatal-signal backtrace on serial.
-- COORD commits atomically to integration/arm64 at every green host+guest parity gate with regression floor green.
+- COORD commits/merges atomically to `main` (single-branch policy; no separate `integration/arm64` branch) at every green host+guest parity gate with regression floor green.
 
 ## Phase 1 — XNU/Mach/dyld/libSystem parity (CORPUS-CLI-100)
 - Chained fixups, LC_BUILD_VERSION 11-26, arm64 page-hash/ad-hoc signatures, exact sysctls (kern.ostype, kern.osproductversion, hw.optional.arm64, hw.pagesize 16K vs 4K).

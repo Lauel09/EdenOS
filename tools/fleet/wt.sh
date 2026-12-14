@@ -31,8 +31,8 @@ esac
 valid_lane() { case "$1" in ''|*[!A-Za-z0-9._-]*|.*) return 1 ;; *) return 0 ;; esac; }
 integration_ref() {
     if [ -n "${INTEGRATION_REF:-}" ]; then echo "$INTEGRATION_REF"; return 0; fi
-    if git -C "$ROOT" show-ref --verify --quiet refs/heads/integration/arm64; then echo integration/arm64; return 0; fi
-    if git -C "$ROOT" show-ref --verify --quiet refs/remotes/origin/integration/arm64; then echo origin/integration/arm64; return 0; fi
+    if git -C "$ROOT" show-ref --verify --quiet refs/heads/main; then echo main; return 0; fi
+    if git -C "$ROOT" show-ref --verify --quiet refs/remotes/origin/main; then echo origin/main; return 0; fi
     echo HEAD
 }
 
@@ -238,7 +238,7 @@ if [ "$CMD" = merge ]; then
     cur=$(git -C "$WT" symbolic-ref --short HEAD 2>/dev/null || true)
     [ "$cur" = "$BRANCH" ] || die "$WT is on ${cur:-no branch}, expected $BRANCH"
     BASE=${ONTO_REF:-$(integration_ref)}
-    [ "$BASE" != HEAD ] || die "no integration/arm64 branch; pass --onto <ref> (COORD creates integration/arm64)"
+    [ "$BASE" != HEAD ] || die "no main branch; pass --onto <ref>"
     git -C "$ROOT" rev-parse --verify --quiet "$BASE" >/dev/null || die "onto ref not found: $BASE"
     _dirty=$(git -C "$WT" status --porcelain | grep -v '^??' || true)
     if [ "$ALLOW_DIRTY" != 1 ] && [ -n "$_dirty" ]; then
