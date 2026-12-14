@@ -3,6 +3,12 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <sys/types.h>
+#if __has_include(<mach/message.h>)
+#include <mach/message.h>
+#else
+typedef struct { uint32_t val[8]; } audit_token_t;
+#endif
 
 typedef uint32_t SecTrustResultType;
 enum {
@@ -240,7 +246,11 @@ SecIdentityRef SecIdentityCopyPreferred(CFStringRef name, CFArrayRef keyUsage, C
 typedef struct __SecTask *SecTaskRef;
 CFTypeID SecTaskGetTypeID(void);
 SecTaskRef SecTaskCreateFromSelf(CFAllocatorRef allocator);
+SecTaskRef SecTaskCreateWithAuditToken(CFAllocatorRef allocator, audit_token_t token);
 CFTypeRef SecTaskCopyValueForEntitlement(SecTaskRef task, CFStringRef entitlement, CFErrorRef *error);
+CFDictionaryRef SecTaskCopyValuesForEntitlements(SecTaskRef task, CFArrayRef entitlements, CFErrorRef *error);
+CFStringRef SecTaskCopySigningIdentifier(SecTaskRef task, CFErrorRef *error);
+CFStringRef SecTaskCopyTeamIdentifier(SecTaskRef task, CFErrorRef *error);
 typedef struct __SecKeychain *SecKeychainRef;
 typedef struct __SecKeychainItem *SecKeychainItemRef;
 typedef uint32_t SecKeychainStatus;
@@ -282,10 +292,13 @@ typedef struct __SecStaticCode *SecStaticCodeRef;
 typedef struct __SecRequirement *SecRequirementRef;
 typedef uint32_t SecCSFlags;
 enum {
+    kSecCSInternalInformation = 1 << 0,
     kSecCSSigningInformation = 1 << 1,
     kSecCSRequirementInformation = 1 << 2,
     kSecCSDynamicInformation = 1 << 3,
-    kSecCSContentInformation = 1 << 4
+    kSecCSContentInformation = 1 << 4,
+    kSecCSSkipResourceDirectory = 1 << 5,
+    kSecCSCalculateCMSDigest = 1 << 6
 };
 CFTypeID SecCodeGetTypeID(void);
 CFTypeID SecStaticCodeGetTypeID(void);
@@ -302,11 +315,19 @@ OSStatus SecStaticCodeCreateWithPath(CFURLRef path, SecCSFlags flags, SecStaticC
 OSStatus SecStaticCodeCreateWithPathAndAttributes(CFURLRef path, SecCSFlags flags, CFDictionaryRef attributes, SecStaticCodeRef *staticCode);
 OSStatus SecStaticCodeCheckValidity(SecStaticCodeRef staticCode, SecCSFlags flags, SecRequirementRef requirement);
 OSStatus SecStaticCodeCheckValidityWithErrors(SecStaticCodeRef staticCode, SecCSFlags flags, SecRequirementRef requirement, CFErrorRef *errors);
+OSStatus SecRequirementCreateWithData(CFDataRef data, SecCSFlags flags, SecRequirementRef *requirement);
 OSStatus SecRequirementCreateWithString(CFStringRef text, SecCSFlags flags, SecRequirementRef *requirement);
 OSStatus SecRequirementCreateWithStringAndErrors(CFStringRef text, SecCSFlags flags, CFErrorRef *errors, SecRequirementRef *requirement);
 OSStatus SecRequirementCopyString(SecRequirementRef requirement, SecCSFlags flags, CFStringRef *text);
 OSStatus SecRequirementCopyData(SecRequirementRef requirement, SecCSFlags flags, CFDataRef *data);
-extern CFStringRef kSecGuestAttributePid, kSecGuestAttributeCanonical;
-extern CFStringRef kSecCodeInfoIdentifier, kSecCodeInfoFormat, kSecCodeInfoFlags, kSecCodeInfoDigestAlgorithm, kSecCodeInfoDigestAlgorithms, kSecCodeInfoSource, kSecCodeInfoTeamIdentifier, kSecCodeInfoCdHashes, kSecCodeInfoUnique, kSecCodeInfoEntitlements, kSecCodeInfoEntitlementsDict, kSecCodeInfoMainExecutable;
+OSStatus SecCodeCopyHost(SecCodeRef guest, SecCSFlags flags, SecCodeRef *host);
+OSStatus SecCodeCreateWithPID(pid_t pid, SecCSFlags flags, SecCodeRef *code);
+OSStatus SecCodeCreateWithAuditToken(audit_token_t token, SecCSFlags flags, SecCodeRef *code);
+OSStatus SecCodeGetStatus(SecCodeRef code, SecCSFlags flags, uint32_t *status);
+extern CFStringRef kSecGuestAttributePid, kSecGuestAttributeCanonical, kSecGuestAttributeHash, kSecGuestAttributeMachPort, kSecGuestAttributeAudit, kSecGuestAttributeDynamicCode, kSecGuestAttributeDynamicCodeInfoPlist, kSecGuestAttributeArchitecture, kSecGuestAttributeSubarchitecture;
+extern CFStringRef kSecCodeAttributeArchitecture, kSecCodeAttributeSubarchitecture, kSecCodeAttributeUniversalFileOffset, kSecCodeAttributeBundleVersion;
+extern CFStringRef kSecCodeInfoIdentifier, kSecCodeInfoFormat, kSecCodeInfoFlags, kSecCodeInfoDigestAlgorithm, kSecCodeInfoDigestAlgorithms, kSecCodeInfoSource, kSecCodeInfoTeamIdentifier, kSecCodeInfoCdHashes, kSecCodeInfoCdHashesFull, kSecCodeInfoUnique, kSecCodeInfoEntitlements, kSecCodeInfoEntitlementsDict, kSecCodeInfoMainExecutable;
+extern CFStringRef kSecCodeInfoCertificates, kSecCodeInfoChangedFiles, kSecCodeInfoCMS, kSecCodeInfoDesignatedRequirement, kSecCodeInfoImplicitDesignatedRequirement, kSecCodeInfoRequirements, kSecCodeInfoRequirementData, kSecCodeInfoPlatformIdentifier, kSecCodeInfoRuntimeVersion, kSecCodeInfoStatus, kSecCodeInfoTime, kSecCodeInfoTrust;
+extern CFStringRef kSecCodeInfoCodeDirectory, kSecCodeInfoCodeOffset, kSecCodeInfoDiskRepInfo, kSecCodeInfoSignatureVersion, kSecCodeInfoValidationCategory, kSecCodeInfoEntitlementsDER, kSecCodeInfoDefaultDesignatedLightweightCodeRequirement;
 
 #endif
