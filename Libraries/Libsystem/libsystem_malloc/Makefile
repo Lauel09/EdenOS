@@ -31,7 +31,7 @@ ACFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN}
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-shared -dylib -umbrella System \
 	-Wl,-install_name,/usr/lib/system/libsystem_malloc.dylib \
-	-Wl,-current_version,283 -Wl,-compatibility_version,1.0.0 \
+	-Wl,-current_version,792.1.1 -Wl,-compatibility_version,1.0.0 \
 	-Wl,-search_paths_first -L${RAVYN_SDKROOT}/usr/lib/system  \
 	-Wl,-force_load,${.OBJDIR}/lib${LIB}.a \
 	-lCrashReporterClient -lsystem_platform -Wl,-upward-lsystem_c \

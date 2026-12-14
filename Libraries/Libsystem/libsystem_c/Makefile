@@ -130,7 +130,7 @@ generateLinkLists:
 # _bootstrap_parent, but only liblaunch exports it at runtime.
 LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-syslibroot,${RAVYN_SDKROOT}/usr/lib \
-	-Wl,-current_version,1353.0.10 -Wl,-compatibility_version,1.0.0 \
+	-Wl,-current_version,1725.0.11 -Wl,-compatibility_version,1.0.0 \
 	-Wl,-install_name,/usr/lib/system/libsystem_c.dylib -umbrella System \
 	-L${RAVYN_SDKROOT}/usr/lib/system -L${RAVYN_SDKROOT}/usr/lib \
 	-Wl,-search_paths_first -Wl,-all_load \

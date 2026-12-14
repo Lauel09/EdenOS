@@ -8,7 +8,7 @@ SRCS += c50_pthread.c
 
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -mmacos-version-min=${MACOS_VERSION_MIN} \
 	-Wl,-install_name,/usr/lib/system/libsystem_pthread.dylib \
-	-Wl,-current_version,416.0.6 -Wl,-compatibility_version,1.0.0 \
+	-Wl,-current_version,539 -Wl,-compatibility_version,1.0.0 \
 	-shared -dylib -rdynamic -nodefaultlibs -Wl,-search_paths_first \
 	-all_load -L${RAVYN_SDKROOT}/usr/lib/system -umbrella System \
 	-ldyld -lsystem_platform -lsystem_c -lsystem_kernel -lcompiler_rt \

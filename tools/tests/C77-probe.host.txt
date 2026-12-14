@@ -1,0 +1,42 @@
+EXPORTS platform ok=183 total=183
+SYM pthread _pthread_jit_write_with_callback_np MISSING
+EXPORTS pthread ok=208 total=209
+EXPORTS c ok=1293 total=1293
+EXPORTS darwin ok=75 total=75
+EXPORTS malloc ok=118 total=118
+VER platform current=359.1.2 compat=1.0.0
+VER pthread current=539.0.0 compat=1.0.0
+VER c current=1725.0.11 compat=1.0.0
+VER darwin current=1.0.0 compat=1.0.0
+VER malloc current=792.1.1 compat=1.0.0
+BEH memset_pattern4 checked=18 bad=0
+BEH memset_pattern8 checked=18 bad=0
+BEH memset_pattern16 checked=18 bad=0
+BEH _platform_memset_pattern4 checked=18 bad=0
+BEH _platform_memset_pattern8 checked=18 bad=0
+BEH _platform_memset_pattern16 checked=18 bad=0
+BEH bzero checked=18 bad=0
+BEH _platform_bzero checked=18 bad=0
+BEH _platform_memset checked=54 bad=0
+BEH _platform_memmove checked=36 bad=0
+BEH memmove checked=36 bad=0
+BEH os_variant_copy_description HasFullLogging
+BEH os_boot_arg_string_to_int "0" r=1 v=0
+BEH os_boot_arg_string_to_int "1" r=1 v=1
+BEH os_boot_arg_string_to_int "-1" r=1 v=-1
+BEH os_boot_arg_string_to_int "42" r=1 v=42
+BEH os_boot_arg_string_to_int "0x10" r=1 v=16
+BEH os_boot_arg_string_to_int "077" r=1 v=63
+BEH os_boot_arg_string_to_int "abc" r=0 v=-999
+BEH os_boot_arg_string_to_int "" r=1 v=0
+BEH os_boot_arg_string_to_int "123456789012" r=1 v=123456789012
+BEH pthread_main_np 1
+BEH pthread_get_stacksize_np_pos 1
+BEH pthread_get_stackaddr_np_pos 1
+BEH malloc_zone_from_ptr_nonnull 1
+BEH malloc_size 1
+BEH malloc_size_null 0
+BEH snprintf n=16 s=42/abc/3.14/0xff
+BEH strtod 1500.0
+BEH strtol 31 rest=
+C77-DONE
