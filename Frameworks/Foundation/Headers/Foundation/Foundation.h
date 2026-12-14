@@ -174,6 +174,8 @@
 #import <Foundation/NSByteCountFormatter.h>
 #import <Foundation/NSISO8601DateFormatter.h>
 #import <Foundation/NSDateComponentsFormatter.h>
+#import <Foundation/NSDateInterval.h>
+#import <Foundation/NSDateIntervalFormatter.h>
 #import <Foundation/NSFileWrapper.h>
 #import <Foundation/NSProgress.h>
 #import <Foundation/NSUserActivity.h>

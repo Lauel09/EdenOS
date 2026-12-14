@@ -26,6 +26,10 @@ enum {
     NSNumberFormatterPercentStyle = kCFNumberFormatterPercentStyle,
     NSNumberFormatterScientificStyle = kCFNumberFormatterScientificStyle,
     NSNumberFormatterSpellOutStyle = kCFNumberFormatterSpellOutStyle,
+    NSNumberFormatterOrdinalStyle = 6,
+    NSNumberFormatterCurrencyISOCodeStyle = 8,
+    NSNumberFormatterCurrencyPluralStyle = 9,
+    NSNumberFormatterCurrencyAccountingStyle = 10,
 };
 typedef NSUInteger NSNumberFormatterStyle;
 
@@ -122,6 +126,15 @@ typedef NSUInteger NSNumberFormatterRoundingMode;
 
     BOOL _hasThousandSeparators;
     BOOL _localizesFormat;
+    BOOL _customMinimumIntegerDigits;
+    BOOL _customMinimumFractionDigits;
+    BOOL _customMaximumIntegerDigits;
+    BOOL _customGroupingSize;
+    BOOL _customSecondaryGroupingSize;
+    BOOL _customUsesGroupingSeparator;
+    BOOL _customRoundingMode;
+    BOOL _customFormatWidth;
+    BOOL _customDecimalSeparator;
 }
 
 + (NSNumberFormatterBehavior)defaultFormatterBehavior;
@@ -255,6 +268,8 @@ typedef NSUInteger NSNumberFormatterRoundingMode;
 
 - (NSString *)stringFromNumber:(NSNumber *)number;
 - (NSNumber *)numberFromString:(NSString *)string;
+
++ (NSString *)localizedStringFromNumber:(NSNumber *)num numberStyle:(NSNumberFormatterStyle)nstyle;
 
 - (BOOL)getObjectValue:(id *)valuep forString:(NSString *)string range:(NSRange *)rangep error:(NSError **)errorp;
 

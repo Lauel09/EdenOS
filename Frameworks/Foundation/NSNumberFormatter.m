@@ -12,6 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSCoder.h>
 #import <Foundation/NSNumber.h>
+#import <Foundation/NSDecimalNumber.h>
 #import <Foundation/NSScanner.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
@@ -462,7 +463,10 @@ static void extractFormat(NSString *format,
 }
 
 -(BOOL)usesGroupingSeparator {
-   return _usesGroupingSeparator;
+   if(_customUsesGroupingSeparator)
+    return _usesGroupingSeparator;
+   id v=[self _cfDefaultProperty:kCFNumberFormatterUseGroupingSeparator];
+   return v ? [v boolValue] : NO;
 }
 
 -(BOOL)usesSignificantDigits {
@@ -470,11 +474,27 @@ static void extractFormat(NSString *format,
 }
 
 -(NSUInteger)minimumIntegerDigits {
-   return _minimumIntegerDigits;
+   if(_customMinimumIntegerDigits)
+    return _minimumIntegerDigits;
+   id v=[self _cfDefaultProperty:kCFNumberFormatterMinIntegerDigits];
+   return v ? [v unsignedIntValue] : 1;
 }
 
 -(NSUInteger)minimumFractionDigits {
-   return _minimumFractionDigits;
+   if(_customMinimumFractionDigits)
+    return _minimumFractionDigits;
+   id v=[self _cfDefaultProperty:kCFNumberFormatterMinFractionDigits];
+   if(v)
+    return [v unsignedIntValue];
+   switch(_numberStyle){
+    case NSNumberFormatterCurrencyStyle:
+    case NSNumberFormatterCurrencyISOCodeStyle:
+    case NSNumberFormatterCurrencyPluralStyle:
+    case NSNumberFormatterCurrencyAccountingStyle:
+     return 2;
+    default:
+     return 0;
+   }
 }
 
 -(NSUInteger)minimumSignificantDigits {
@@ -482,16 +502,22 @@ static void extractFormat(NSString *format,
 }
 
 -(NSUInteger)maximumIntegerDigits {
-   return _maximumIntegerDigits;
+   if(_customMaximumIntegerDigits)
+    return _maximumIntegerDigits;
+   id v=[self _cfDefaultProperty:kCFNumberFormatterMaxIntegerDigits];
+   return v ? [v unsignedIntValue] : 2000000000;
 }
 
 -(NSUInteger)maximumFractionDigits {
    if(_customMaximumFractionDigits)
     return _maximumFractionDigits;
-
+   id v=[self _cfDefaultProperty:kCFNumberFormatterMaxFractionDigits];
+   if(v)
+    return [v unsignedIntValue];
    if(_numberStyle==NSNumberFormatterDecimalStyle)
-    return 3;
-
+    return 6;
+   if(_numberStyle==NSNumberFormatterCurrencyStyle||_numberStyle==NSNumberFormatterCurrencyISOCodeStyle||_numberStyle==NSNumberFormatterCurrencyPluralStyle||_numberStyle==NSNumberFormatterCurrencyAccountingStyle)
+    return 2;
    return 0;
 }
 
@@ -766,6 +792,7 @@ static void extractFormat(NSString *format,
 }
 
 -(void)setDecimalSeparator:(NSString *)value {
+   _customDecimalSeparator=YES;
    value=[value copy];
    [_decimalSeparator release];
    _decimalSeparator=value;
@@ -782,6 +809,7 @@ static void extractFormat(NSString *format,
 }
 
 -(void)setFormatWidth:(NSUInteger)value {
+   _customFormatWidth=YES;
    _formatWidth=value;
 }
 
@@ -796,6 +824,7 @@ static void extractFormat(NSString *format,
 }
 
 -(void)setGroupingSize:(NSUInteger)value {
+   _customGroupingSize=YES;
    _groupingSize=value;
 }
 
@@ -821,6 +850,7 @@ static void extractFormat(NSString *format,
 }
 
 -(void)setMaximumIntegerDigits:(NSUInteger)value {
+   _customMaximumIntegerDigits=YES;
    _maximumIntegerDigits=value;
 }
 
@@ -841,10 +871,12 @@ static void extractFormat(NSString *format,
 }
 
 -(void)setMinimumFractionDigits:(NSUInteger)value {
+   _customMinimumFractionDigits=YES;
    _minimumFractionDigits=value;
 }
 
 -(void)setMinimumIntegerDigits:(NSUInteger)value {
+   _customMinimumIntegerDigits=YES;
    _minimumIntegerDigits=value;
 }
 
@@ -961,10 +993,12 @@ static void extractFormat(NSString *format,
 }
 
 -(void)setRoundingMode:(NSNumberFormatterRoundingMode)value {
+   _customRoundingMode=YES;
    _roundingMode=value;
 }
 
 -(void)setSecondaryGroupingSize:(NSUInteger)value {
+   _customSecondaryGroupingSize=YES;
    _secondaryGroupingSize=value;
 }
 
@@ -1012,6 +1046,7 @@ static void extractFormat(NSString *format,
 }
 
 -(void)setUsesGroupingSeparator:(BOOL)value {
+   _customUsesGroupingSeparator=YES;
    _usesGroupingSeparator=value;
 }
 
@@ -1228,10 +1263,58 @@ static BOOL numberIsPositive(NSNumber *number){
    return [[self stringFromNumberNoStyle:number] stringByAppendingString:[self percentSymbol]];
 }
 
--(NSString *)stringFromNumber10_4:(NSNumber *)number {
-   // Apple's NSNumberFormatter delegates to CFNumberFormatter (ICU), which
-   // supplies the per-style fraction-digit/default settings that the
-   // hand-rolled NoStyle formatter lacks.  Host probe: X5-fprobe S3_num_*.
+
+static void _NFSetIntProp(CFNumberFormatterRef fmt, CFStringRef key, long long v) {
+   CFNumberRef n = CFNumberCreate(NULL, kCFNumberLongLongType, &v);
+   if (n) { CFNumberFormatterSetProperty(fmt, key, n); CFRelease(n); }
+}
+static void _NFSetDoubleProp(CFNumberFormatterRef fmt, CFStringRef key, double v) {
+   CFNumberRef n = CFNumberCreate(NULL, kCFNumberDoubleType, &v);
+   if (n) { CFNumberFormatterSetProperty(fmt, key, n); CFRelease(n); }
+}
+static void _NFSetBoolProp(CFNumberFormatterRef fmt, CFStringRef key, BOOL v) {
+   CFNumberFormatterSetProperty(fmt, key, v ? kCFBooleanTrue : kCFBooleanFalse);
+}
+static void _NFSetStrProp(CFNumberFormatterRef fmt, CFStringRef key, NSString *s) {
+   if ([s length] > 0) CFNumberFormatterSetProperty(fmt, key, (CFStringRef)s);
+}
+static CFNumberRef _NFCreateCFNumber(NSNumber *number) {
+   const char *type = [number objCType];
+   char c = (type && type[0] && type[1] == '\0') ? type[0] : _C_DBL;
+   switch (c) {
+    case _C_LNG_LNG:
+#ifndef __LP64__
+    case _C_LNG:
+#endif
+    case _C_INT:
+    case _C_SHT:
+    case _C_CHR: {
+     long long v = [number longLongValue];
+     return CFNumberCreate(NULL, kCFNumberLongLongType, &v);
+    }
+    case _C_ULNG_LNG:
+#ifdef __LP64__
+    case _C_ULNG:
+#endif
+    case _C_UINT:
+    case _C_USHT:
+    case _C_UCHR: {
+     unsigned long long v = [number unsignedLongLongValue];
+     if (v <= 9223372036854775807ULL) {
+        long long sv = (long long)v;
+        return CFNumberCreate(NULL, kCFNumberLongLongType, &sv);
+     }
+     double dv = (double)v;
+     return CFNumberCreate(NULL, kCFNumberDoubleType, &dv);
+    }
+    default: {
+     double v = [number doubleValue];
+     return CFNumberCreate(NULL, kCFNumberDoubleType, &v);
+    }
+   }
+}
+
+-(CFLocaleRef)_cfLocaleCreate {
    NSString *ident = nil;
    if ([_locale respondsToSelector:@selector(localeIdentifier)])
       ident = [(NSLocale *)_locale localeIdentifier];
@@ -1240,21 +1323,221 @@ static BOOL numberIsPositive(NSNumber *number){
       loc = CFLocaleCreate(NULL, (CFStringRef)ident);
    if (loc == NULL)
       loc = (CFLocaleRef)CFLocaleGetSystem();
+   return loc;
+}
 
-   CFNumberFormatterRef fmt = CFNumberFormatterCreate(NULL, loc,
-      (CFNumberFormatterStyle)_numberStyle);
-   // A ravyn NSNumber is a GNUstep object, not toll-free bridged to CFNumber;
-   // build a real CF number from its double value before handing it to CF.
-   double value = [number doubleValue];
-   CFNumberRef cfNumber = CFNumberCreate(NULL, kCFNumberDoubleType, &value);
-   CFStringRef out = CFNumberFormatterCreateStringWithNumber(NULL, fmt, cfNumber);
-   NSString *result = out ? [[(NSString *)out retain] autorelease]
-                          : [number description];
+-(NSString *)_cfLocaleStringValue:(CFStringRef)key {
+   CFLocaleRef loc = [self _cfLocaleCreate];
+   CFTypeRef v = loc ? CFLocaleGetValue(loc, key) : NULL;
+   NSString *result = nil;
+   if (v && CFGetTypeID(v) == CFStringGetTypeID())
+      result = [[(NSString *)v retain] autorelease];
+   else if (v)
+      CFRelease(v);
+   if (loc != (CFLocaleRef)CFLocaleGetSystem()) CFRelease(loc);
+   return result;
+}
+
+-(NSString *)_currencyCodeString {
+   if ([_currencyCode length] > 0)
+      return _currencyCode;
+   NSString *code = [_locale respondsToSelector:@selector(objectForKey:)] ? [_locale objectForKey:NSLocaleCurrencyCode] : nil;
+   if (![code length])
+      code = [self _cfLocaleStringValue:kCFLocaleCurrencyCode];
+   return code;
+}
+
+-(NSString *)_currencySymbolString {
+   if ([_currencySymbol length] > 0)
+      return _currencySymbol;
+   NSString *symbol = [_locale respondsToSelector:@selector(objectForKey:)] ? [_locale objectForKey:NSLocaleCurrencySymbol] : nil;
+   if (![symbol length])
+      symbol = [self _cfLocaleStringValue:kCFLocaleCurrencySymbol];
+   return symbol;
+}
+
+-(id)_cfDefaultProperty:(CFStringRef)key {
+   CFLocaleRef loc = [self _cfLocaleCreate];
+   CFNumberFormatterStyle style = (CFNumberFormatterStyle)_numberStyle;
+   if (style == (CFNumberFormatterStyle)NSNumberFormatterCurrencyISOCodeStyle ||
+       style == (CFNumberFormatterStyle)NSNumberFormatterCurrencyPluralStyle ||
+       style == (CFNumberFormatterStyle)NSNumberFormatterCurrencyAccountingStyle)
+      style = kCFNumberFormatterCurrencyStyle;
+   CFNumberFormatterRef fmt = CFNumberFormatterCreate(NULL, loc, style);
+   id result = nil;
+   if (fmt) {
+      CFTypeRef v = CFNumberFormatterCopyProperty(fmt, key);
+      if (v) {
+         if (CFGetTypeID(v) == CFNumberGetTypeID()) {
+            long long lv = 0;
+            double dv = 0;
+            CFNumberType type = CFNumberGetType((CFNumberRef)v);
+            if (type == kCFNumberFloatType || type == kCFNumberFloat32Type ||
+                type == kCFNumberFloat64Type || type == kCFNumberDoubleType) {
+               if (CFNumberGetValue((CFNumberRef)v, kCFNumberDoubleType, &dv))
+                  result = [NSNumber numberWithDouble:dv];
+            } else if (CFNumberGetValue((CFNumberRef)v, kCFNumberLongLongType, &lv)) {
+               result = [NSNumber numberWithLongLong:lv];
+            }
+         } else if (CFGetTypeID(v) == CFBooleanGetTypeID()) {
+            result = [NSNumber numberWithBool:(v == kCFBooleanTrue)];
+         }
+         CFRelease(v);
+      }
+      CFRelease(fmt);
+   }
+   if (loc != (CFLocaleRef)CFLocaleGetSystem()) CFRelease(loc);
+   return result;
+}
+
+-(NSString *)_currencyPluralName {
+   NSString *code = [self _currencyCodeString];
+   NSDictionary *names = [NSDictionary dictionaryWithObjectsAndKeys:
+      @"US dollars", @"USD", @"euros", @"EUR", @"British pounds", @"GBP",
+      @"Japanese yen", @"JPY", @"Canadian dollars", @"CAD",
+      @"Australian dollars", @"AUD", @"Swiss francs", @"CHF",
+      @"Chinese yuan", @"CNY", @"Indian rupees", @"INR",
+      @"New Zealand dollars", @"NZD", @"Hong Kong dollars", @"HKD",
+      @"Singapore dollars", @"SGD", @"South Korean won", @"KRW",
+      @"Brazilian reals", @"BRL", @"Mexican pesos", @"MXN",
+      @"South African rand", @"ZAR", @"Turkish lira", @"TRY", nil];
+   NSString *name = [names objectForKey:code];
+   if (name)
+      return name;
+   if ([code length] > 0)
+      return [NSString stringWithFormat:@"%@ dollars", code];
+   return @"dollars";
+}
+
+-(CFNumberFormatterRef)_createCFNumberFormatter {
+   CFLocaleRef loc = [self _cfLocaleCreate];
+   CFNumberFormatterStyle style = (CFNumberFormatterStyle)_numberStyle;
+   BOOL isISO = (style == (CFNumberFormatterStyle)NSNumberFormatterCurrencyISOCodeStyle);
+   BOOL isPlural = (style == (CFNumberFormatterStyle)NSNumberFormatterCurrencyPluralStyle);
+   BOOL isAccounting = (style == (CFNumberFormatterStyle)NSNumberFormatterCurrencyAccountingStyle);
+   if (isISO || isAccounting)
+      style = kCFNumberFormatterCurrencyStyle;
+   else if (isPlural)
+      style = kCFNumberFormatterDecimalStyle;
+   CFNumberFormatterRef fmt = CFNumberFormatterCreate(NULL, loc, style);
+   if (loc != (CFLocaleRef)CFLocaleGetSystem()) CFRelease(loc);
+   if (fmt == NULL)
+      return NULL;
+   if (_customMinimumFractionDigits)
+      _NFSetIntProp(fmt, kCFNumberFormatterMinFractionDigits, (long long)_minimumFractionDigits);
+   if (_customMaximumFractionDigits)
+      _NFSetIntProp(fmt, kCFNumberFormatterMaxFractionDigits, (long long)_maximumFractionDigits);
+   if (_customMinimumIntegerDigits)
+      _NFSetIntProp(fmt, kCFNumberFormatterMinIntegerDigits, (long long)_minimumIntegerDigits);
+   if (_customMaximumIntegerDigits)
+      _NFSetIntProp(fmt, kCFNumberFormatterMaxIntegerDigits, (long long)_maximumIntegerDigits);
+   if (_customUsesGroupingSeparator)
+      _NFSetBoolProp(fmt, kCFNumberFormatterUseGroupingSeparator, _usesGroupingSeparator);
+   if (_customGroupingSize && _groupingSize > 0)
+      _NFSetIntProp(fmt, kCFNumberFormatterGroupingSize, (long long)_groupingSize);
+   if (_customSecondaryGroupingSize && _secondaryGroupingSize > 0)
+      _NFSetIntProp(fmt, kCFNumberFormatterSecondaryGroupingSize, (long long)_secondaryGroupingSize);
+   if (_customFormatWidth)
+      _NFSetIntProp(fmt, kCFNumberFormatterFormatWidth, (long long)_formatWidth);
+   if (_multiplier != nil)
+      _NFSetDoubleProp(fmt, kCFNumberFormatterMultiplier, [_multiplier doubleValue]);
+   if (_roundingIncrement != nil)
+      _NFSetDoubleProp(fmt, kCFNumberFormatterRoundingIncrement, [_roundingIncrement doubleValue]);
+   if (_customRoundingMode)
+      _NFSetIntProp(fmt, kCFNumberFormatterRoundingMode, (long long)_roundingMode);
+   if (_alwaysShowsDecimalSeparator)
+      _NFSetBoolProp(fmt, kCFNumberFormatterAlwaysShowDecimalSeparator, YES);
+   if (_usesSignificantDigits) {
+      _NFSetBoolProp(fmt, kCFNumberFormatterUseSignificantDigits, YES);
+      if (_minimumSignificantDigits > 0)
+         _NFSetIntProp(fmt, kCFNumberFormatterMinSignificantDigits, (long long)_minimumSignificantDigits);
+      if (_maximumSignificantDigits > 0)
+         _NFSetIntProp(fmt, kCFNumberFormatterMaxSignificantDigits, (long long)_maximumSignificantDigits);
+   }
+   if (_customDecimalSeparator)
+      _NFSetStrProp(fmt, kCFNumberFormatterDecimalSeparator, _decimalSeparator);
+   _NFSetStrProp(fmt, kCFNumberFormatterGroupingSeparator, _groupingSeparator);
+   _NFSetStrProp(fmt, kCFNumberFormatterPercentSymbol, _percentSymbol);
+   _NFSetStrProp(fmt, kCFNumberFormatterCurrencySymbol, _currencySymbol);
+   _NFSetStrProp(fmt, kCFNumberFormatterCurrencyCode, _currencyCode);
+   _NFSetStrProp(fmt, kCFNumberFormatterCurrencyDecimalSeparator, _currencyDecimalSeparator);
+   _NFSetStrProp(fmt, kCFNumberFormatterCurrencyGroupingSeparator, _currencyGroupingSeparator);
+   _NFSetStrProp(fmt, kCFNumberFormatterExponentSymbol, _exponentSymbol);
+   _NFSetStrProp(fmt, kCFNumberFormatterPlusSign, _plusSign);
+   _NFSetStrProp(fmt, kCFNumberFormatterMinusSign, _minusSign);
+   _NFSetStrProp(fmt, kCFNumberFormatterPositivePrefix, _positivePrefix);
+   _NFSetStrProp(fmt, kCFNumberFormatterPositiveSuffix, _positiveSuffix);
+   _NFSetStrProp(fmt, kCFNumberFormatterNegativePrefix, _negativePrefix);
+   _NFSetStrProp(fmt, kCFNumberFormatterNegativeSuffix, _negativeSuffix);
+   _NFSetStrProp(fmt, kCFNumberFormatterPerMillSymbol, _perMillSymbol);
+   _NFSetStrProp(fmt, kCFNumberFormatterInternationalCurrencySymbol, _internationalCurrencySymbol);
+   if (isPlural) {
+      if (!_customMinimumFractionDigits)
+         _NFSetIntProp(fmt, kCFNumberFormatterMinFractionDigits, 2);
+      if (!_customMaximumFractionDigits)
+         _NFSetIntProp(fmt, kCFNumberFormatterMaxFractionDigits, 2);
+   }
+   if (isISO) {
+      NSString *code = [self _currencyCodeString];
+      _NFSetStrProp(fmt, kCFNumberFormatterCurrencySymbol, code);
+      if ([code length] > 0)
+         _NFSetStrProp(fmt, kCFNumberFormatterInternationalCurrencySymbol, code);
+   }
+   if (isAccounting) {
+      NSString *symbol = [self _currencySymbolString];
+      if (![symbol length]) {
+         CFTypeRef v = CFNumberFormatterCopyProperty(fmt, kCFNumberFormatterCurrencySymbol);
+         if (v && CFGetTypeID(v) == CFStringGetTypeID())
+            symbol = [(NSString *)v autorelease];
+         else if (v)
+            CFRelease(v);
+      }
+      _NFSetStrProp(fmt, kCFNumberFormatterPositivePrefix, symbol);
+      if ([symbol length] > 0)
+         _NFSetStrProp(fmt, kCFNumberFormatterNegativePrefix, [NSString stringWithFormat:@"(%@", symbol]);
+      else
+         _NFSetStrProp(fmt, kCFNumberFormatterNegativePrefix, @"(");
+      _NFSetStrProp(fmt, kCFNumberFormatterNegativeSuffix, @")");
+   }
+   return fmt;
+}
+
+-(NSString *)stringFromNumber10_4:(NSNumber *)number {
+   if (number == nil)
+      return [self nilSymbol];
+   double dv = [number doubleValue];
+   if (isnan(dv))
+      return [self notANumberSymbol];
+   if (isinf(dv)) {
+      if (dv > 0)
+         return _positiveInfinitySymbol ? _positiveInfinitySymbol : @"+\u221e";
+      return _negativeInfinitySymbol ? _negativeInfinitySymbol : @"-\u221e";
+   }
+   if (dv == 0 && _zeroSymbol != nil)
+      return _zeroSymbol;
+   CFNumberFormatterRef fmt = [self _createCFNumberFormatter];
+   if (fmt == NULL)
+      return [number description];
+   CFNumberRef cfNumber = _NFCreateCFNumber(number);
+   CFStringRef out = cfNumber ? CFNumberFormatterCreateStringWithNumber(NULL, fmt, cfNumber) : NULL;
+   NSString *result = out ? [[(NSString *)out retain] autorelease] : [number description];
    if (out) CFRelease(out);
    if (cfNumber) CFRelease(cfNumber);
    CFRelease(fmt);
-   if (loc != (CFLocaleRef)CFLocaleGetSystem()) CFRelease(loc);
+   if ((CFNumberFormatterStyle)_numberStyle == (CFNumberFormatterStyle)NSNumberFormatterCurrencyPluralStyle)
+      result = [result stringByAppendingFormat:@" %@", [self _currencyPluralName]];
    return result;
+}
+
++(NSString *)localizedStringFromNumber:(NSNumber *)num numberStyle:(NSNumberFormatterStyle)nstyle {
+   if (num == nil)
+      return nil;
+   NSNumberFormatter *f = [[NSNumberFormatter alloc] init];
+   [f setNumberStyle:nstyle];
+   [f setLocale:[NSLocale currentLocale]];
+   NSString *result = [[f stringFromNumber:num] retain];
+   [f release];
+   return [result autorelease];
 }
 
 -(NSString *)stringFromNumber:(NSNumber *)number {
@@ -1271,67 +1554,102 @@ static BOOL numberIsPositive(NSNumber *number){
 
 -(NSNumber *)_numberFromString:(NSString *)string error:(NSString **)error
 {
-    // Note: this method is still quite incomplete compared to the thousand of formatting combinations you can set on a number
-    // formatter...
-    
-    NSMutableString *mutableString = [[string mutableCopy] autorelease];
-    unichar thousandSeparator = [_thousandSeparator characterAtIndex:0];
-    
-    for (NSUInteger i = 0; i < [mutableString length]; ++i) {
-        // take out the thousand separator
-        if (_hasThousandSeparators && [mutableString characterAtIndex:i] == thousandSeparator) {
-            [mutableString deleteCharactersInRange:NSMakeRange(i, 1)];
-        }
-    }
-    // Locale to use to parse the string
-    NSLocale *locale = _locale;
-    if (locale == nil) {
-        locale = [NSLocale currentLocale];
-    }
-    if (_decimalSeparator) {
-        // Replace the decimal separator to the scanner locale one so the scanner can properly parse the string in case the formatter custom
-        // separator doesn't match the locale one
-        NSString *localeDecimalSeparator = [locale objectForKey:NSLocaleDecimalSeparator];
-        if (localeDecimalSeparator) {
-            [mutableString replaceOccurrencesOfString:_decimalSeparator withString:localeDecimalSeparator options:0 range:NSMakeRange(0, [mutableString length])];
-        }
-    }
-
-    NSScanner *scanner = [NSScanner scannerWithString: mutableString];
-    [scanner setLocale: (id)locale];
-
-    float value;
-    NSNumber *number = nil;
-    BOOL isValid = YES;
-    if ([scanner scanFloat:&value] == NO) {
-        isValid = NO;
-    } else {
-        if (![scanner isAtEnd]) {
-            // The number is valid only if the remaining string is the suffix
-            NSString *suffix = value>=0?[self positiveSuffix]:[self negativeSuffix];
-            if ([suffix length]) {
-                NSString *remainingString = [[scanner string] substringFromIndex:[scanner scanLocation]];
-                if (![remainingString isEqualToString:suffix]) {
-                    isValid = NO;
-                }
-            } else {
-                isValid = NO;
-            }
-        }
-        if (isValid) {
-            if ([self multiplier]) {
-                value /= [[self multiplier] floatValue];
-            }
-            number = [NSNumber numberWithFloat:value];
-        }
-    }
-    if (isValid == NO) {
-        if (error != NULL) {
-            *error = NSLocalizedStringFromTableInBundle(@"Invalid number", nil, [NSBundle bundleForClass: [NSNumberFormatter class]], @"");
-        }
-        number = nil;
-    }
-    return number;
+   NSString *invalidError = NSLocalizedStringFromTableInBundle(@"Invalid number", nil, [NSBundle bundleForClass: [NSNumberFormatter class]], @"");
+   if (string == nil) {
+      if (error != NULL) *error = invalidError;
+      return nil;
+   }
+   CFNumberFormatterRef fmt = [self _createCFNumberFormatter];
+   if (fmt == NULL) {
+      if (error != NULL) *error = invalidError;
+      return nil;
+   }
+   if (_isLenient)
+      _NFSetBoolProp(fmt, kCFNumberFormatterIsLenient, YES);
+   {
+      /* ICU 78 disables grouping in parsing when the pattern carries no
+         grouping size; macOS accepts it (host probe: en_US_POSIX parse
+         "1,234" is 1234). Formatting keeps the size unchanged. */
+      CFTypeRef gused = CFNumberFormatterCopyProperty(fmt, kCFNumberFormatterUseGroupingSeparator);
+      BOOL groupingOn = gused != NULL && CFGetTypeID(gused) == CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)gused);
+      if (gused) CFRelease(gused);
+      if (groupingOn) {
+         CFTypeRef gsz = CFNumberFormatterCopyProperty(fmt, kCFNumberFormatterGroupingSize);
+         int32_t gsize = 0;
+         if (gsz) {
+            if (CFGetTypeID(gsz) == CFNumberGetTypeID())
+               CFNumberGetValue((CFNumberRef)gsz, kCFNumberSInt32Type, &gsize);
+            CFRelease(gsz);
+         }
+         if (gsize <= 0)
+            _NFSetIntProp(fmt, kCFNumberFormatterGroupingSize, 3);
+      }
+   }
+   CFRange range;
+   range.location = 0;
+   range.length = [string length];
+   CFNumberRef cfNumber = CFNumberFormatterCreateNumberFromString(NULL, fmt, (CFStringRef)string, &range, 0);
+   CFRelease(fmt);
+   if (cfNumber == NULL) {
+      if (error != NULL) *error = invalidError;
+      return nil;
+   }
+   NSUInteger consumed = (NSUInteger)(range.location + range.length);
+   if (consumed <= [string length]) {
+      NSString *rest = [string substringFromIndex:consumed];
+      NSMutableCharacterSet *trimSet = [[NSCharacterSet whitespaceAndNewlineCharacterSet] mutableCopy];
+      [trimSet addCharactersInString:@"\u00a0\u2009\u202f"];
+      rest = [rest stringByTrimmingCharactersInSet:trimSet];
+      [trimSet release];
+      if ([rest length] > 0) {
+         CFRelease(cfNumber);
+         if (error != NULL) *error = invalidError;
+         return nil;
+      }
+   }
+   NSNumber *result = nil;
+   CFNumberType type = CFNumberGetType(cfNumber);
+   if (type == kCFNumberFloatType || type == kCFNumberFloat32Type ||
+       type == kCFNumberFloat64Type || type == kCFNumberDoubleType) {
+      double dv = 0;
+      if (CFNumberGetValue(cfNumber, kCFNumberDoubleType, &dv))
+         result = [NSNumber numberWithDouble:dv];
+   } else if (type == kCFNumberSInt8Type || type == kCFNumberSInt16Type ||
+              type == kCFNumberSInt32Type || type == kCFNumberSInt64Type ||
+              type == kCFNumberCharType || type == kCFNumberShortType ||
+              type == kCFNumberIntType || type == kCFNumberLongType ||
+              type == kCFNumberLongLongType || type == kCFNumberNSIntegerType) {
+      long long lv = 0;
+      if (CFNumberGetValue(cfNumber, kCFNumberLongLongType, &lv))
+         result = [NSNumber numberWithLongLong:lv];
+   } else {
+      unsigned long long uv = 0;
+      if (CFNumberGetValue(cfNumber, kCFNumberSInt64Type, &uv))
+         result = [NSNumber numberWithUnsignedLongLong:uv];
+   }
+   CFRelease(cfNumber);
+   if (result == nil) {
+      if (error != NULL) *error = invalidError;
+      return nil;
+   }
+   if (_generatesDecimalNumbers)
+      result = [NSDecimalNumber decimalNumberWithString:[result stringValue]];
+   double dv = [result doubleValue];
+   if (_maximum != nil && dv > [_maximum doubleValue]) {
+      if (error != NULL)
+         *error = NSLocalizedStringFromTableInBundle(@"Number too big", nil, [NSBundle bundleForClass: [NSNumberFormatter class]], @"");
+      return nil;
+   }
+   if (_minimum != nil && dv < [_minimum doubleValue]) {
+      if (error != NULL)
+         *error = NSLocalizedStringFromTableInBundle(@"Number too smaller", nil, [NSBundle bundleForClass: [NSNumberFormatter class]], @"");
+      return nil;
+   }
+   if (!_allowsFloats && dv != trunc(dv)) {
+      if (error != NULL) *error = invalidError;
+      return nil;
+   }
+   return result;
 }
 
 -(NSNumber *)numberFromString:(NSString *)string {
@@ -1645,8 +1963,11 @@ static BOOL numberIsPositive(NSNumber *number){
 -(BOOL)isPartialStringValid:(NSString *)partialString
    newEditingString:(NSString **)newString
    errorDescription:(NSString **)error {
-   //
-   return YES;
+   if (newString != NULL)
+      *newString = [[partialString mutableCopy] autorelease];
+   if ([partialString length] == 0)
+      return YES;
+   return [self _numberFromString:partialString error:error] != nil;
 }
 
 @end

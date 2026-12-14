@@ -1,0 +1,169 @@
+=== num ===
+dec 0=0
+dec 1=1
+dec -1=-1
+dec 1234567=1234567
+dec -1234=-1234
+dec 1.2345=1.2345
+dec -0.5=-0.5
+dec nil=<nil>
+dec nan=NaN
+dec inf=+∞
+dec -inf=-∞
+nostyle 1234567=1234567
+nostyle 1.5=2
+pct 0.25=25%
+pct 1=100%
+pct -0.5=-50%
+sci 12345=1.234500E+004
+sci 0.00123=1.230000E-003
+cur 1234.5=$ 1234.50
+cur -1234.5=-$ 1234.50
+cur 0=$ 0.00
+spell 42=forty-two
+spell 1000=one thousand
+ord 1=1st
+ord 2=2nd
+ord 23=23rd
+curiso 99.5=USD 99.50
+curacc -5=($5.00)
+curacc 5=$5.00
+curplur 1=1.00 US dollars
+curplur 2=2.00 US dollars
+locdec=1,234,567
+frac2 1.5=1.50
+frac2 1.005=1.00
+frac0 1.9=2
+minint3 5=005.0
+nogroup 1234567=1234567.0
+group2 1234567=1,23,45,67.0
+mult1000 1.5=1500.0
+roundinc 1.24=1.0
+roundinc 1.26=1.5
+alwaysep 5=5.0
+sigdig 12345=12300
+sigdig 0.0012345=0.00123
+=== numparse ===
+parse [1,234]=1234
+parse [1234]=1234
+parse [-42]=-42
+parse [1.5]=1.5
+parse [  3.25  ]=3.25
+parse [abc]=<nil>
+parse []=<nil>
+parse [12x]=<nil>
+parse [1,23,4]=<nil>
+parse [$5]=<nil>
+parse [.5]=0.5
+parse [5.]=5
+parse nil=<nil>
+parsepct 50%=0.5
+parsepct 50=<nil>
+parsecur=<nil>
+clamp hi=<nil> lo=<nil>
+getobj ok=1 val=7
+=== date ===
+dateonly none= fmt=[]
+dateonly short=3/4/20 fmt=[M/d/yy]
+dateonly medium=Mar 4, 2020 fmt=[MMM d, y]
+dateonly long=March 4, 2020 fmt=[MMMM d, y]
+dateonly full=Wednesday, March 4, 2020 fmt=[EEEE, MMMM d, y]
+timeonly none=
+timeonly short=3:06 PM
+timeonly medium=3:06:07 PM
+timeonly long=3:06:07 PM GMT
+timeonly full=3:06:07 PM Greenwich Mean Time
+medshort=Mar 4, 2020 at 3:06 PM fmt=[MMM d, y 'at' h:mm a]
+custom=2020-03-04 15:06:07 fmt=[yyyy-MM-dd HH:mm:ss]
+customtz=2020-03-04T15:06:07Z
+customlong=Wednesday, March 4, 2020
+parse ok=1 ts=1583334367
+parsebad=<nil>
+parseempty=<nil>
+parsenil=<nil>
+parseshort=1583280000
+strforobj=3/4/20
+strforbad=<nil>
+=== interval ===
+medshort same=Mar 4, 2020 at 3:06 PM
+medshort hour=Mar 4, 2020, 3:06 – 4:06 PM
+medshort days=Mar 4, 2020 at 3:06 PM – Mar 6, 2020 at 8:32 PM
+medshort rev=Mar 6, 2020 at 8:32 PM – Mar 4, 2020 at 3:06 PM
+timehour=3:06 – 4:06 PM
+tpljm hour=
+tpljm days=
+tplMMMEd days=Wed, Mar 4 – Fri, Mar 6
+tplMMMEd same=Wed, Mar 4
+fromiv=Wed, Mar 4 – Fri, Mar 6
+SECTION interval EXCEPTION NSInternalInconsistencyException Invalid parameter not satisfying: dateInterval != nil
+=== byte ===
+file 0=Zero KB
+file 1=1 byte
+file 2=2 bytes
+file 999=999 bytes
+file 1000=1 KB
+file 1023=1 KB
+file 1024=1 KB
+file 1536=2 KB
+file 1234567=1.2 MB
+file -5=-5 bytes
+file 1099511627776=1.1 TB
+memory 0=Zero KB
+memory 1=1 byte
+memory 2=2 bytes
+memory 999=999 bytes
+memory 1000=1,000 bytes
+memory 1023=1,023 bytes
+memory 1024=1 KB
+memory 1536=2 KB
+memory 1234567=1.2 MB
+memory -5=-5 bytes
+memory 1099511627776=1 TB
+decimal 0=Zero KB
+decimal 1=1 byte
+decimal 2=2 bytes
+decimal 999=999 bytes
+decimal 1000=1 KB
+decimal 1023=1 KB
+decimal 1024=1 KB
+decimal 1536=2 KB
+decimal 1234567=1.2 MB
+decimal -5=-5 bytes
+decimal 1099511627776=1.1 TB
+binary 0=Zero KB
+binary 1=1 byte
+binary 2=2 bytes
+binary 999=999 bytes
+binary 1000=1,000 bytes
+binary 1023=1,023 bytes
+binary 1024=1 KB
+binary 1536=2 KB
+binary 1234567=1.2 MB
+binary -5=-5 bytes
+binary 1099511627776=1 TB
+noadapt 1536=1.5 KB
+noadapt 1234567=1.18 MB
+zeropad 1536=2 KB
+actual 1536=2 KB (1,536 bytes)
+nounit 1536=2
+nocount 1536=KB
+numeric0=0 bytes
+nonnumeric0=Zero KB
+onlykb 1234567=1,206 KB
+objval=2 KB
+=== iso ===
+def=2020-03-04T15:06:07Z
+defnil=<nil>
+fulldate=2020-03-04
+fulltime=15:06:07Z
+internet=2020-03-04T15:06:07Z
+fulldtz=2020-03-04T15:06:07Z
+frac=2020-03-04T15:06:07.000Z
+week=2020W1003
+tzplus8=2020-03-04T23:06:07+08:00
+parseZ=1583334367
+parseoff=1583327167
+parsebad=<nil>
+parsenil=<nil>
+classmethod=2020-03-04
+F34-FMT-DONE

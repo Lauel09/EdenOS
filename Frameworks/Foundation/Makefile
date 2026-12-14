@@ -98,6 +98,8 @@ SRCS = 	NSFormatter.m \
 	NSProgress.m \
 	NSUserActivity.m \
 	NSDateComponentsFormatter.m \
+	NSDateInterval.m \
+	NSDateIntervalFormatter.m \
 	NSFileWrapper.m \
 	NSURLComponents.m \
 	NSNumber/NSConstantIntegerNumber.m \

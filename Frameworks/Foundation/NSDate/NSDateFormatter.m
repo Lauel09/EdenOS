@@ -81,7 +81,41 @@ extern const CFStringRef kCFDateFormatterTimeZoneKey;
 }
 
 -(NSString *)dateFormat {
-    return _dateFormat;
+    if ([_dateFormat length] > 0)
+        return _dateFormat;
+    if (_dateStyle == NSDateFormatterNoStyle && _timeStyle == NSDateFormatterNoStyle)
+        return _dateFormat ? _dateFormat : @"";
+    CFLocaleRef loc = NULL;
+    NSString *ident = nil;
+    if ([_locale respondsToSelector:@selector(localeIdentifier)])
+        ident = [(NSLocale *)_locale localeIdentifier];
+    if ([ident length] > 0)
+        loc = CFLocaleCreate(NULL, (CFStringRef)ident);
+    if (loc == NULL)
+        loc = (CFLocaleRef)CFLocaleGetSystem();
+    CFDateFormatterRef fmt = CFDateFormatterCreate(NULL, loc, (CFDateFormatterStyle)_dateStyle, (CFDateFormatterStyle)_timeStyle);
+    CFStringRef pattern = fmt ? CFDateFormatterGetFormat(fmt) : NULL;
+    NSString *result = pattern ? [[(NSString *)pattern retain] autorelease] : @"";
+    if (fmt) CFRelease(fmt);
+    if ([result length] > 0 && _dateStyle != NSDateFormatterNoStyle && _timeStyle != NSDateFormatterNoStyle && [ident hasPrefix:@"en_US"]) {
+        /* Eden ICU combines date+time patterns with the root ", " joiner;
+           Apple en_US data uses " 'at' ". Rebuild only when the combined
+           pattern is exactly datePattern + glue + timePattern. */
+        CFDateFormatterRef dfmt = CFDateFormatterCreate(NULL, loc, (CFDateFormatterStyle)_dateStyle, kCFDateFormatterNoStyle);
+        CFStringRef dpat = dfmt ? CFDateFormatterGetFormat(dfmt) : NULL;
+        NSString *datePat = dpat ? (NSString *)dpat : nil;
+        CFDateFormatterRef tfmt = CFDateFormatterCreate(NULL, loc, kCFDateFormatterNoStyle, (CFDateFormatterStyle)_timeStyle);
+        CFStringRef tpat = tfmt ? CFDateFormatterGetFormat(tfmt) : NULL;
+        NSString *timePat = tpat ? (NSString *)tpat : nil;
+        if ([datePat length] > 0 && [timePat length] > 0 &&
+            [result hasPrefix:datePat] && [result hasSuffix:timePat] &&
+            [result length] >= [datePat length] + [timePat length])
+            result = [NSString stringWithFormat:@"%@ 'at' %@", datePat, timePat];
+        if (dfmt) CFRelease(dfmt);
+        if (tfmt) CFRelease(tfmt);
+    }
+    if (loc != (CFLocaleRef)CFLocaleGetSystem()) CFRelease(loc);
+    return result;
 }
 
 -(BOOL)allowsNaturalLanguage {
@@ -107,7 +141,8 @@ extern const CFStringRef kCFDateFormatterTimeZoneKey;
 }
 
 -(void)setTimeZone:(NSTimeZone*)tz {
-    NSParameterAssert(tz);
+    if (tz == nil)
+        tz = [NSTimeZone defaultTimeZone];
     [_tz autorelease];
     _tz = [tz retain];
 }
@@ -137,6 +172,8 @@ extern const CFStringRef kCFDateFormatterTimeZoneKey;
 }
 
 - (NSString *)stringFromDate:(NSDate *)date {
+   if (date == nil)
+      return nil;
    NSString *format = [self dateFormat];
 
    CFLocaleRef loc = NULL;
@@ -186,6 +223,8 @@ extern const CFStringRef kCFDateFormatterTimeZoneKey;
 }
 
 - (NSDate*)dateFromString:(NSString*)string {
+    if (string == nil)
+        return nil;
     NSString *format = [self dateFormat];
     CFLocaleRef loc = NULL;
     NSString *ident = nil;
@@ -247,11 +286,10 @@ NSWeekDayNameArray];
 }
 
 -(NSString *)stringForObjectValue:(id)object {
-
    if([object isKindOfClass:[NSDate class]])
-    return NSStringWithDateFormatLocale([object timeIntervalSinceReferenceDate], _dateFormat10_0, _locale, _tz);
-   if([object isKindOfClass:[NSCalendarDate class]]) 
-    return NSStringWithDateFormatLocale([object timeIntervalSinceReferenceDate], _dateFormat10_0, _locale, [object timeZone]);
+    return [self stringFromDate:object];
+   if([object isKindOfClass:[NSCalendarDate class]])
+    return [self stringFromDate:object];
 
    return nil;
 }
@@ -266,7 +304,7 @@ NSWeekDayNameArray];
 }
 
 -(BOOL)getObjectValue:(id *)object forString:(NSString *)string errorDescription:(NSString **)error {
-    *object = NSDateWithStringDateFormatLocale(string, _dateFormat10_0, _locale, _tz);
+    *object = [self dateFromString:string];
     if (*object == nil) {
 // FIX localization
        if(error!=NULL)
