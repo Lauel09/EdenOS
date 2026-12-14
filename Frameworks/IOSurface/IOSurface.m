@@ -655,6 +655,17 @@ static int32_t Z2CountAdd(CFMutableDictionaryRef d, uint64_t key, int32_t delta,
 }
 static int32_t Z2LocalUseGet(uint64_t kid) { return Z2CountGet(Z2UseCounts(), kid << 2); }
 static int32_t Z2LocalUseAdd(uint64_t kid, int32_t d, int32_t *oldp) { return Z2CountAdd(Z2UseCounts(), kid << 2, d, oldp); }
+/* Host-measured: lock state is surface state (an unlock without a matching
+   lock fails with 0xE00002C2, from any ref).  The baseline kext does not
+   track it (mUnlock always succeeds), so the framework keeps the per-ID
+   read/write counts itself and only calls the kext for the seed. */
+static CFMutableDictionaryRef Z2LockCounts(void) {
+    static CFMutableDictionaryRef d = NULL;
+    if (!d) d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    return d;
+}
+static int32_t Z2LockGet(uint64_t kid, int ro) { return Z2CountGet(Z2LockCounts(), (kid << 2) | (uint64_t)ro); }
+static int32_t Z2LockAdd(uint64_t kid, int ro, int32_t d, int32_t *oldp) { return Z2CountAdd(Z2LockCounts(), (kid << 2) | (uint64_t)ro, d, oldp); }
 static CFMutableDictionaryRef Z2CatCounts(void) {
     static CFMutableDictionaryRef d = NULL;
     if (!d) d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -920,6 +931,10 @@ static BOOL Z2FillSurface(__IOSurface *s, CFDictionaryRef properties) {
             long long psizev = Z2Num(pd, kIOSurfacePlaneSize, -1);
             size_t psize = psizev >= 0 ? (size_t)psizev : pbpr * ph;
             long long pbasev = Z2Num(pd, kIOSurfacePlaneBase, -1);
+            /* Host-measured (macOS 26, 2026-12-15): a nonzero plane
+               compression type makes IOSurfaceCreate fail; tile geometry
+               alone is accepted and ignored. */
+            if (Z2Num(pd, kIOSurfacePlaneCompressionType, 0) != 0) return NO;
             if (pw == 0 || ph == 0 || pbpe == 0) return NO;
             if (pbprv >= 0 && pbpr < pw * pbpe) return NO;
             if (poff < end) return NO;
@@ -976,8 +991,12 @@ static BOOL Z2FillSurface(__IOSurface *s, CFDictionaryRef properties) {
         if (!warned) { warned = 1; fprintf(stderr, "[W8] IOSurfaceRoot unavailable, per-process fallback\n"); }
         s->_store = (Z2Store *)calloc(1, sizeof(Z2Store));
         if (!s->_store) return NO;
-        s->_store->buf = (unsigned char *)calloc(1, bufSize);
-        s->_store->size = bufSize;
+        /* Host-measured: the base address is page aligned even for an
+           explicit allocation smaller than a page (allocSize stays as
+           given; only the backing mapping is rounded up). */
+        size_t mapSize = Z2_ALIGN(bufSize, Z2_PAGE);
+        s->_store->buf = (unsigned char *)calloc(1, mapSize);
+        s->_store->size = mapSize;
         s->_store->refs = 1;
         if (!s->_store->buf) { free(s->_store); s->_store = NULL; return NO; }
         s->_buf = s->_store->buf;
@@ -1067,7 +1086,7 @@ kern_return_t IOSurfaceLock(IOSurfaceRef buffer, IOSurfaceLockOptions options, u
             uint64_t out = 0; uint32_t oc = 1;
             if (IOConnectCallScalarMethod(c, kW8SelLock, in, 2, &out, &oc) == KERN_SUCCESS) {
                 *Z2SeedP(s) = (uint32_t)out;
-                if (ro) (*Z2ReadP(s))++; else (*Z2WriteP(s))++;
+                Z2LockAdd(s->_kid, ro, 1, NULL);
                 if (seed) *seed = *Z2SeedP(s);
                 return KERN_SUCCESS;
             }
@@ -1086,9 +1105,11 @@ kern_return_t IOSurfaceUnlock(IOSurfaceRef buffer, IOSurfaceLockOptions options,
        it may unlock.  On the kernel path the kext owns the counts and
        rejects an unlock without a matching lock. */
     if (s->_kernel) {
+        if (Z2LockGet(s->_kid, ro) == 0) return Z2_ERR_INVALID;
         uint64_t out = 0;
         kern_return_t kr = Z2CallOut1(kW8SelUnlock, s->_kid, &out);
         if (kr != KERN_SUCCESS) return kr;
+        Z2LockAdd(s->_kid, ro, -1, NULL);
         *Z2SeedP(s) = (uint32_t)out;
         if (seed) *seed = (uint32_t)out;
         return KERN_SUCCESS;
@@ -1358,10 +1379,11 @@ mach_port_t IOSurfaceCreateMachPort(IOSurfaceRef b) {
         port = synth++;
         fprintf(stderr, "[EDEN-UNIMPL] IOSurfaceCreateMachPort real port unavailable, synthetic %u\n", port);
     }
+    /* Host-measured: the port keeps the surface alive, so a lookup from the
+       port works after every IOSurfaceRef is released.  The registry entry
+       holds a ref until the last send right is gone. */
     CFNumberRef pn = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &port);
-    CFNumberRef idn = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &s->_id);
-    CFDictionarySetValue(Z2PortRegistry(), pn, idn);
-    CFRelease(pn); CFRelease(idn);
+    if (pn) { CFDictionarySetValue(Z2PortRegistry(), pn, s); CFRelease(pn); }
     Z2PortAdd(s, port);
     return port;
 }
@@ -1403,11 +1425,13 @@ IOSurfaceRef IOSurfaceLookupFromMachPort(mach_port_t port) {
         }
     }
     CFNumberRef pn = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &port);
-    CFNumberRef idn = (CFNumberRef)CFDictionaryGetValue(Z2PortRegistry(), pn);
-    IOSurfaceID id = 0;
-    if (idn) CFNumberGetValue(idn, kCFNumberIntType, &id);
-    CFRelease(pn);
-    return id ? IOSurfaceLookup(id) : NULL;
+    IOSurfaceRef held = NULL;
+    if (pn) {
+        CFTypeRef v = CFDictionaryGetValue(Z2PortRegistry(), pn);
+        if (v && CFGetTypeID(v) == Z2TypeID()) held = (IOSurfaceRef)v;
+        CFRelease(pn);
+    }
+    return held ? Z2Wrapper((__IOSurface *)held) : NULL;
 }
 
 /* Alignment/maximum values measured on the macOS host (2026-12-12):
