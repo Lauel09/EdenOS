@@ -207,10 +207,13 @@ typedef struct {
     z7_aes aes;
     unsigned char H[16], J0[16], ctr[16], Y[16];
     unsigned char buf[16];
+    unsigned char ks[16];      /* keystream block of the current data block */
     size_t buf_len;
     uint64_t aad_bits, data_bits;
+    uint64_t iv_bits;          /* legacy AddIV: accumulated IV bits */
     int decrypt;
     int phase;                 /* 0 = AAD, 1 = data, 2 = finalized */
+    int iv_legacy, iv_done;     /* legacy AddIV accumulation state */
 } z7_gcm_ctx;
 
 static void gcm_inc32(unsigned char ctr[16])
@@ -283,12 +286,57 @@ static int z7_gcm_set_iv(ccgcm_ctx *vctx, size_t iv_nbytes, const void *iv)
     gcm_inc32(c->ctr);
     c->aad_bits = c->data_bits = 0;
     c->buf_len = 0; c->phase = 0;
+    c->iv_legacy = 0; c->iv_done = 1; c->iv_bits = 0;
     return 0;
+}
+
+/* Legacy CCCryptorGCMAddIV path: each call hashes its own zero-padded chunk
+ * into the IV GHASH; J0 and the length block are produced at first use. */
+static int z7_gcm_set_iv_legacy(ccgcm_ctx *vctx, size_t iv_nbytes, const void *iv)
+{
+    z7_gcm_ctx *c = (z7_gcm_ctx *)vctx;
+    /* Host probe: only the first AddIV call takes effect; later calls are
+     * no-ops, and a first 12-byte call uses the standard fast path. */
+    if (c->iv_legacy || c->iv_done) return 0;
+    if (iv_nbytes == 12) return z7_gcm_set_iv(vctx, iv_nbytes, iv);
+    c->iv_legacy = 1;
+    c->iv_done = 0;
+    c->iv_bits = 0;
+    c->buf_len = 0;
+    c->phase = 0;
+    memset(c->Y, 0, 16);
+    const unsigned char *p = iv;
+    size_t n = iv_nbytes;
+    while (n) {
+        size_t take = n < 16 ? n : 16;
+        unsigned char blk[16] = {0};
+        memcpy(blk, p, take);
+        for (int j = 0; j < 16; j++) c->Y[j] ^= blk[j];
+        z7_gcm_mul(c->Y, c->H);
+        p += take; n -= take;
+    }
+    c->iv_bits = (uint64_t)iv_nbytes * 8;
+    return 0;
+}
+
+static void gcm_finish_iv(z7_gcm_ctx *c)
+{
+    if (!c->iv_legacy || c->iv_done) return;
+    unsigned char lenblk[16] = {0};
+    for (int i = 0; i < 8; i++) lenblk[8+i] = (unsigned char)(c->iv_bits >> (56 - 8*i));
+    for (int j = 0; j < 16; j++) c->Y[j] ^= lenblk[j];
+    z7_gcm_mul(c->Y, c->H);
+    memcpy(c->J0, c->Y, 16);
+    memset(c->Y, 0, 16);
+    memcpy(c->ctr, c->J0, 16);
+    gcm_inc32(c->ctr);
+    c->iv_done = 1;
 }
 
 static int z7_gcm_aad(ccgcm_ctx *vctx, size_t nbytes, const void *in)
 {
     z7_gcm_ctx *c = (z7_gcm_ctx *)vctx;
+    gcm_finish_iv(c);
     if (c->phase != 0) return -1;
     const unsigned char *p = in;
     c->aad_bits += nbytes * 8;
@@ -308,29 +356,33 @@ static int z7_gcm_aad(ccgcm_ctx *vctx, size_t nbytes, const void *in)
 static int z7_gcm_update(ccgcm_ctx *vctx, size_t nbytes, const void *in, void *out)
 {
     z7_gcm_ctx *c = (z7_gcm_ctx *)vctx;
+    gcm_finish_iv(c);
     gcm_start_data(c);
     const unsigned char *p = in;
     unsigned char *q = out;
     c->data_bits += (uint64_t)nbytes * 8;
-    while (nbytes >= 16) {
-        unsigned char stream[16], blk[16];
-        z7_aes_enc(&c->aes, c->ctr, stream);
-        gcm_inc32(c->ctr);
-        memcpy(blk, p, 16);
-        for (int j = 0; j < 16; j++) q[j] = (unsigned char)(blk[j] ^ stream[j]);
-        const unsigned char *cb = c->decrypt ? blk : q;
-        for (int j = 0; j < 16; j++) c->Y[j] ^= cb[j];
-        z7_gcm_mul(c->Y, c->H);
-        p += 16; q += 16; nbytes -= 16;
-    }
-    if (nbytes) {
-        unsigned char stream[16];
-        z7_aes_enc(&c->aes, c->ctr, stream);
-        gcm_inc32(c->ctr);
-        for (size_t j = 0; j < nbytes; j++)
-            q[j] = (unsigned char)(p[j] ^ stream[j]);
-        memcpy(c->buf, c->decrypt ? p : q, nbytes);
-        c->buf_len = nbytes;
+    /* buf_len doubles as the keystream offset inside the current block, so
+     * chunked updates that end mid-block continue the same keystream. */
+    while (nbytes) {
+        if (c->buf_len == 0) {
+            z7_aes_enc(&c->aes, c->ctr, c->ks);
+            gcm_inc32(c->ctr);
+        }
+        size_t off = c->buf_len;
+        size_t n = 16 - off;
+        if (n > nbytes) n = nbytes;
+        for (size_t j = 0; j < n; j++) {
+            unsigned char ch = (unsigned char)(p[j] ^ c->ks[off + j]);
+            q[j] = ch;
+            c->buf[off + j] = c->decrypt ? p[j] : ch;
+        }
+        c->buf_len += n;
+        if (c->buf_len == 16) {
+            for (int j = 0; j < 16; j++) c->Y[j] ^= c->buf[j];
+            z7_gcm_mul(c->Y, c->H);
+            c->buf_len = 0;
+        }
+        p += n; q += n; nbytes -= n;
     }
     return 0;
 }
@@ -338,6 +390,7 @@ static int z7_gcm_update(ccgcm_ctx *vctx, size_t nbytes, const void *in, void *o
 static int z7_gcm_finalize(ccgcm_ctx *vctx, size_t tag_nbytes, void *tag)
 {
     z7_gcm_ctx *c = (z7_gcm_ctx *)vctx;
+    gcm_finish_iv(c);
     gcm_start_data(c);
     if (c->buf_len) {
         unsigned char blk[16] = {0};
@@ -381,6 +434,19 @@ static int z7_gcm_reset(ccgcm_ctx *vctx)
     return -1;
 }
 
+/* Compute the GCM tag without tag verification, whatever the context's
+ * encrypt/decrypt direction is (used by the deprecated CCCryptorGCMFinal,
+ * which returns the tag for decrypt contexts too). */
+int z7_gcm_finalize_no_verify(ccgcm_ctx *vctx, size_t tag_nbytes, void *tag)
+{
+    z7_gcm_ctx *c = (z7_gcm_ctx *)vctx;
+    int dec = c->decrypt;
+    c->decrypt = 0;
+    int rc = z7_gcm_finalize(vctx, tag_nbytes, tag);
+    c->decrypt = dec;
+    return rc;
+}
+
 static const struct ccmode_gcm z7_gcm_enc = {
     Z7_GCM_CTX_SIZE, 4073947, 16,
     z7_gcm_init, z7_gcm_set_iv, z7_gcm_aad, z7_gcm_update,
@@ -401,6 +467,8 @@ int ccgcm_init(const struct ccmode_gcm *mode, ccgcm_ctx *ctx, size_t n, const vo
 { return mode->init(mode, ctx, n, key); }
 int ccgcm_set_iv(const struct ccmode_gcm *mode, ccgcm_ctx *ctx, size_t n, const void *iv)
 { return mode->set_iv(ctx, n, iv); }
+int ccgcm_set_iv_legacy(const struct ccmode_gcm *mode, ccgcm_ctx *ctx, size_t n, const void *iv)
+{ (void)mode; return z7_gcm_set_iv_legacy(ctx, n, iv); }
 int ccgcm_aad(const struct ccmode_gcm *mode, ccgcm_ctx *ctx, size_t n, const void *aad)
 { return mode->gmac(ctx, n, aad); }
 int ccgcm_update(const struct ccmode_gcm *mode, ccgcm_ctx *ctx, size_t n, const void *in, void *out)

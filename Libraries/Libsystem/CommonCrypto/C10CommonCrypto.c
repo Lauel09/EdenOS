@@ -19,8 +19,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <corecrypto/ccmode.h>
 #include "D3CAST.h"
 #include "D3BLOWFISH.h"
+
+struct ccmode_gcm;
+extern const struct ccmode_gcm *ccaes_gcm_encrypt_mode(void);
+extern const struct ccmode_gcm *ccaes_gcm_decrypt_mode(void);
 
 typedef uint32_t CC_LONG;
 typedef uint64_t CC_LONG64;
@@ -54,8 +59,10 @@ extern int CC_SHA512_Final(unsigned char *, CC_SHA512_CTX *);
 
 enum {
     c10_kCCSuccess = 0, c10_kCCParamError = -4300, c10_kCCBufferTooSmall = -4301,
+    c10_kCCMemoryFailure = -4302,
     c10_kCCAlignmentError = -4303, c10_kCCDecodeError = -4304,
     c10_kCCUnimplemented = -4305, c10_kCCRNGFailure = -4307,
+    c10_kCCUnspecifiedError = -4308,
     c10_kCCCallSequenceError = -4309,
     c10_kCCKeySizeError = -4310
 };
@@ -673,8 +680,10 @@ void CC_RC4(void *ctx, unsigned long len, const unsigned char *indata,
 
 /* ------------------------------ cryptor --------------------------------- */
 enum { c10_modeECB=1, c10_modeCBC=2, c10_modeCFB=3, c10_modeCTR=4,
-       c10_modeOFB=7, c10_modeRC4=9, c10_modeCFB8=10 };
+       c10_modeOFB=7, c10_modeRC4=9, c10_modeCFB8=10, c10_modeGCM=11 };
 enum { c10_padNone=0, c10_padPKCS7=1 };
+
+struct c10_gcm;
 
 struct _CCCryptor {
     uint32_t op, mode, padding, alg;
@@ -691,6 +700,15 @@ struct _CCCryptor {
     size_t klen;
     size_t buflen, kspos;
     size_t total;
+    struct c10_gcm *gcm;       /* GCM mode state, NULL for other modes */
+};
+
+/* NIST SP 800-38D GCM state.  The corecrypto context is opaque storage of the
+ * size declared by our own Z7 GCM mode (712 bytes). */
+struct c10_gcm {
+    union { ccgcm_ctx align; unsigned char storage[712]; } u;
+    const struct ccmode_gcm *mode;
+    unsigned iv_set, iv_ever, aad, data, final_done, tag_done, finalize_done;
 };
 
 static size_t c10_blocksize(uint32_t alg) {
@@ -769,6 +787,20 @@ int CCCryptorCreateWithMode(uint32_t op, uint32_t mode, uint32_t alg, uint32_t p
      * the host accepts arbitrary values, so do not reject them here. */
     (void)options;
     if (ref == NULL) return c10_kCCParamError;
+    if (mode == c10_modeGCM) {
+        if (alg != 0 || pad != 0) return c10_kCCParamError;
+        struct _CCCryptor *c = c10_create(op, mode, alg, pad, iv, key, keyLength, ref);
+        if (c == NULL)
+            return !c10_valid_key(alg, keyLength) ? c10_kCCKeySizeError : c10_kCCParamError;
+        c->gcm = calloc(1, sizeof *c->gcm);
+        if (c->gcm == NULL) { free(c); *ref = NULL; return c10_kCCMemoryFailure; }
+        c->gcm->mode = op ? ccaes_gcm_decrypt_mode() : ccaes_gcm_encrypt_mode();
+        if (ccgcm_init(c->gcm->mode, (ccgcm_ctx *)c->gcm->u.storage, keyLength, key) != 0) {
+            free(c->gcm); c->gcm = NULL; free(c); *ref = NULL;
+            return c10_kCCParamError;
+        }
+        return c10_kCCSuccess;
+    }
     if (mode != c10_modeECB && mode != c10_modeCBC && mode != c10_modeCFB &&
         mode != c10_modeCTR && mode != c10_modeOFB && mode != c10_modeRC4 &&
         mode != c10_modeCFB8)
@@ -779,10 +811,25 @@ int CCCryptorCreateWithMode(uint32_t op, uint32_t mode, uint32_t alg, uint32_t p
 }
 int CCCryptorRelease(struct _CCCryptor *ref) {
     if (ref == NULL) return c10_kCCParamError;
+    if (ref->gcm) {
+        memset(ref->gcm->u.storage, 0, sizeof ref->gcm->u.storage);
+        free(ref->gcm);
+    }
     memset(ref, 0, sizeof(*ref)); free(ref); return c10_kCCSuccess;
 }
 int CCCryptorReset(struct _CCCryptor *ref, const void *iv) {
     if (ref == NULL) return c10_kCCParamError;
+    if (ref->mode == c10_modeGCM) {
+        if (ref->gcm == NULL) return c10_kCCParamError;
+        unsigned ever = ref->gcm->iv_ever;
+        const struct ccmode_gcm *mode = ref->gcm->mode;
+        memset(ref->gcm, 0, sizeof *ref->gcm);
+        ref->gcm->mode = mode;
+        ref->gcm->iv_ever = ever;
+        if (ccgcm_init(mode, (ccgcm_ctx *)ref->gcm->u.storage, ref->klen, ref->key) != 0)
+            return c10_kCCParamError;
+        return c10_kCCSuccess;
+    }
     size_t bs = c10_blocksize(ref->alg);
     if (iv && ref->alg != 4) memcpy(ref->iv, iv, bs);
     memcpy(ref->chain, ref->iv, bs);
@@ -796,7 +843,8 @@ CCCryptorStatus CCCryptorReset_binary_compatibility(CCCryptorRef ref, const void
 }
 size_t CCCryptorGetOutputLength(struct _CCCryptor *ref, size_t inlen, int final) {
     if (ref == NULL) return 0;
-    if (ref->alg == 4 || ref->mode == c10_modeCTR || ref->mode == c10_modeCFB ||
+    if (ref->alg == 4 || ref->mode == c10_modeGCM || ref->mode == c10_modeCTR ||
+        ref->mode == c10_modeCFB ||
         ref->mode == c10_modeCFB8 || ref->mode == c10_modeOFB)
         return inlen;
     size_t bs = c10_blocksize(ref->alg);
@@ -810,6 +858,20 @@ int CCCryptorUpdate(struct _CCCryptor *ref, const void *vin, size_t inlen,
     size_t written = 0;
     if (moved) *moved = 0;
     if (ref == NULL || (inlen && in == NULL)) return c10_kCCParamError;
+    if (ref->mode == c10_modeGCM) {
+        if (ref->gcm == NULL) return c10_kCCParamError;
+        if (!ref->gcm->iv_set)
+            return ref->gcm->iv_ever ? c10_kCCUnspecifiedError : c10_kCCCallSequenceError;
+        if (ref->gcm->final_done || ref->gcm->tag_done || ref->gcm->finalize_done)
+            return c10_kCCUnspecifiedError;
+        if (outavail < inlen) { if (moved) *moved = inlen; return c10_kCCBufferTooSmall; }
+        if (ccgcm_update(ref->gcm->mode, (ccgcm_ctx *)ref->gcm->u.storage,
+                         inlen, vin, vout) != 0)
+            return c10_kCCUnspecifiedError;
+        ref->gcm->data = 1;
+        if (moved) *moved = inlen;
+        return c10_kCCSuccess;
+    }
     size_t bs = c10_blocksize(ref->alg);
     if (bs == 1) { /* RC4 stream */
         if (outavail < inlen) { if (moved) *moved = inlen; return c10_kCCBufferTooSmall; }
@@ -901,6 +963,10 @@ int CCCryptorFinal(struct _CCCryptor *ref, void *vout, size_t outavail, size_t *
     unsigned char *out = vout;
     if (moved) *moved = 0;
     if (ref == NULL) return c10_kCCParamError;
+    if (ref->mode == c10_modeGCM) {
+        if (ref->gcm) ref->gcm->final_done = 1;
+        return c10_kCCSuccess;
+    }
     size_t bs = c10_blocksize(ref->alg);
     if (bs == 1 || ref->mode == c10_modeCTR || ref->mode == c10_modeCFB ||
         ref->mode == c10_modeCFB8 || ref->mode == c10_modeOFB) {
@@ -957,4 +1023,308 @@ int CCCrypt(uint32_t op, uint32_t alg, uint32_t options, const void *key, size_t
     *moved = m1 + m2;
     CCCryptorRelease(c);
     return rc;
+}
+
+/* --------------------- cryptor SPI: IV, data blocks ---------------------- */
+int CCCryptorGetIV(struct _CCCryptor *ref, void *iv) {
+    if (ref == NULL) return c10_kCCParamError;
+    /* The host crashes on a NULL iv or an ECB ref; report an error instead. */
+    if (iv == NULL || ref->mode == c10_modeECB) return c10_kCCParamError;
+    if (ref->mode == c10_modeGCM || ref->alg == 4 || ref->mode == c10_modeCTR ||
+        ref->mode == c10_modeCFB || ref->mode == c10_modeOFB || ref->mode == c10_modeCFB8)
+        return c10_kCCParamError;
+    memcpy(iv, ref->chain, c10_blocksize(ref->alg));
+    return c10_kCCSuccess;
+}
+
+static int c10_block_ready(struct _CCCryptor *ref, const void *iv, size_t inlen) {
+    if (ref == NULL) return c10_kCCParamError;
+    if (ref->mode == c10_modeGCM || ref->alg == 4 || ref->mode == c10_modeCTR ||
+        ref->mode == c10_modeCFB || ref->mode == c10_modeOFB || ref->mode == c10_modeCFB8)
+        return c10_kCCParamError;
+    /* Only XTS consumes a per-call tweak; the host crashes or errors here. */
+    if (iv != NULL) return c10_kCCParamError;
+    if (inlen % c10_blocksize(ref->alg)) return c10_kCCParamError;
+    return c10_kCCSuccess;
+}
+
+int CCCryptorEncryptDataBlock(struct _CCCryptor *ref, const void *iv,
+                             const void *dataIn, size_t dataInLength, void *dataOut) {
+    int rc = c10_block_ready(ref, iv, dataInLength);
+    if (rc) return rc;
+    if (dataInLength && (dataIn == NULL || dataOut == NULL)) return c10_kCCParamError;
+    size_t bs = c10_blocksize(ref->alg);
+    for (size_t off = 0; off < dataInLength; off += bs) {
+        const unsigned char *p = (const unsigned char *)dataIn + off;
+        unsigned char *q = (unsigned char *)dataOut + off;
+        if (ref->mode == c10_modeECB) {
+            c10_block_enc(ref, p, q);
+        } else {
+            unsigned char x[16];
+            for (size_t j = 0; j < bs; j++) x[j] = (unsigned char)(p[j] ^ ref->chain[j]);
+            c10_block_enc(ref, x, q);
+            memcpy(ref->chain, q, bs);
+        }
+        ref->total += bs;
+    }
+    return c10_kCCSuccess;
+}
+
+int CCCryptorDecryptDataBlock(struct _CCCryptor *ref, const void *iv,
+                             const void *dataIn, size_t dataInLength, void *dataOut) {
+    int rc = c10_block_ready(ref, iv, dataInLength);
+    if (rc) return rc;
+    if (dataInLength && (dataIn == NULL || dataOut == NULL)) return c10_kCCParamError;
+    size_t bs = c10_blocksize(ref->alg);
+    for (size_t off = 0; off < dataInLength; off += bs) {
+        const unsigned char *p = (const unsigned char *)dataIn + off;
+        unsigned char *q = (unsigned char *)dataOut + off;
+        if (ref->mode == c10_modeECB) {
+            c10_block_dec(ref, p, q);
+        } else {
+            unsigned char x[16];
+            c10_block_dec(ref, p, x);
+            for (size_t j = 0; j < bs; j++) q[j] = (unsigned char)(x[j] ^ ref->chain[j]);
+            memcpy(ref->chain, p, bs);
+        }
+        ref->total += bs;
+    }
+    return c10_kCCSuccess;
+}
+
+/* The caller-supplied memory is not needed: our cryptor is self-contained.
+ * The host reports 16 bytes consumed, so keep that contract. */
+int CCCryptorCreateFromData(uint32_t op, uint32_t alg, uint32_t options,
+                            const void *key, size_t keyLength, const void *iv,
+                            const void *data, size_t dataLength,
+                            struct _CCCryptor **ref, size_t *dataUsed) {
+    if (dataUsed) *dataUsed = 16;
+    if (ref == NULL) return c10_kCCParamError;
+    if (data == NULL || dataLength < 16) return c10_kCCBufferTooSmall;
+    return CCCryptorCreate(op, alg, options, key, keyLength, iv, ref);
+}
+
+int CCCryptorCreateFromDataWithMode(uint32_t op, uint32_t mode, uint32_t alg,
+                                    uint32_t pad, const void *iv, const void *key,
+                                    size_t keyLength, const void *tweak,
+                                    size_t tweakLength, int rounds,
+                                    uint32_t options, const void *data,
+                                    size_t dataLength, struct _CCCryptor **ref,
+                                    size_t *dataUsed) {
+    if (dataUsed) *dataUsed = 16;
+    if (ref == NULL) return c10_kCCParamError;
+    if (data == NULL || dataLength < 16) return c10_kCCBufferTooSmall;
+    return CCCryptorCreateWithMode(op, mode, alg, pad, iv, key, keyLength,
+                                   tweak, tweakLength, rounds, options, ref);
+}
+
+/* ------------------------------ GCM SPI --------------------------------- */
+extern int z7_gcm_finalize_no_verify(ccgcm_ctx *ctx, size_t tag_nbytes, void *tag);
+
+static int c10_gcm_ready(struct _CCCryptor *ref) {
+    if (ref == NULL) return c10_kCCParamError;
+    if (ref->mode != c10_modeGCM || ref->gcm == NULL) return c10_kCCParamError;
+    return c10_kCCSuccess;
+}
+static ccgcm_ctx *c10_gcm_ctx(struct _CCCryptor *ref) {
+    return (ccgcm_ctx *)ref->gcm->u.storage;
+}
+static int c10_gcm_sealed(struct _CCCryptor *ref) {
+    return ref->gcm->final_done || ref->gcm->tag_done || ref->gcm->finalize_done;
+}
+
+static int c10_gcm_add_aad(struct _CCCryptor *ref, const void *data, size_t len,
+                           int via_parameter) {
+    int rc = c10_gcm_ready(ref);
+    if (rc) return rc;
+    if (!ref->gcm->iv_set)
+        return via_parameter ? c10_kCCCallSequenceError : c10_kCCUnspecifiedError;
+    if (c10_gcm_sealed(ref)) return c10_kCCUnspecifiedError;
+    if (len && data == NULL) return c10_kCCParamError;
+    if (ccgcm_aad(ref->gcm->mode, c10_gcm_ctx(ref), len, data) != 0)
+        return c10_kCCUnspecifiedError;
+    ref->gcm->aad = 1;
+    return c10_kCCSuccess;
+}
+
+int CCCryptorGCMAddIV(struct _CCCryptor *ref, const void *iv, size_t ivLen) {
+    int rc = c10_gcm_ready(ref);
+    if (rc) return rc;
+    if (iv == NULL || c10_gcm_sealed(ref)) return c10_kCCParamError;
+    if (ref->gcm->aad || ref->gcm->data) return c10_kCCUnspecifiedError;
+    /* Deprecated API: each call GHASHes its own padded chunk (host probe). */
+    if (ccgcm_set_iv_legacy(ref->gcm->mode, c10_gcm_ctx(ref), ivLen, iv) != 0)
+        return c10_kCCParamError;
+    ref->gcm->iv_set = ref->gcm->iv_ever = 1;
+    return c10_kCCSuccess;
+}
+
+int CCCryptorGCMSetIV(struct _CCCryptor *ref, const void *iv, size_t ivLen) {
+    int rc = c10_gcm_ready(ref);
+    if (rc) return rc;
+    if (iv == NULL || ivLen < 12 || ivLen > 16) return c10_kCCParamError;
+    if (ref->gcm->iv_set || ref->gcm->aad || ref->gcm->data || c10_gcm_sealed(ref))
+        return c10_kCCUnspecifiedError;
+    if (ccgcm_set_iv(ref->gcm->mode, c10_gcm_ctx(ref), ivLen, iv) != 0)
+        return c10_kCCParamError;
+    ref->gcm->iv_set = ref->gcm->iv_ever = 1;
+    return c10_kCCSuccess;
+}
+
+int CCCryptorGCMAddAAD(struct _CCCryptor *ref, const void *aData, size_t aDataLen) {
+    return c10_gcm_add_aad(ref, aData, aDataLen, 0);
+}
+int CCCryptorGCMaddAAD(struct _CCCryptor *ref, const void *aData, size_t aDataLen) {
+    return c10_gcm_add_aad(ref, aData, aDataLen, 0);
+}
+int CCCryptorGCMAddADD(struct _CCCryptor *ref, const void *aData, size_t aDataLen) {
+    return c10_gcm_add_aad(ref, aData, aDataLen, 0);
+}
+
+static int c10_gcm_crypt(struct _CCCryptor *ref, const void *dataIn,
+                         size_t dataInLength, void *dataOut) {
+    int rc = c10_gcm_ready(ref);
+    if (rc) return rc;
+    if (!ref->gcm->iv_set)
+        return ref->gcm->iv_ever ? c10_kCCUnspecifiedError : c10_kCCCallSequenceError;
+    if (c10_gcm_sealed(ref)) return c10_kCCUnspecifiedError;
+    if (dataInLength && (dataIn == NULL || dataOut == NULL)) return c10_kCCParamError;
+    if (ccgcm_update(ref->gcm->mode, c10_gcm_ctx(ref), dataInLength, dataIn, dataOut) != 0)
+        return c10_kCCUnspecifiedError;
+    ref->gcm->data = 1;
+    return c10_kCCSuccess;
+}
+int CCCryptorGCMEncrypt(struct _CCCryptor *ref, const void *dataIn,
+                        size_t dataInLength, void *dataOut) {
+    return c10_gcm_crypt(ref, dataIn, dataInLength, dataOut);
+}
+int CCCryptorGCMDecrypt(struct _CCCryptor *ref, const void *dataIn,
+                        size_t dataInLength, void *dataOut) {
+    return c10_gcm_crypt(ref, dataIn, dataInLength, dataOut);
+}
+
+int CCCryptorGCMFinal(struct _CCCryptor *ref, void *tagOut, size_t *tagLength) {
+    int rc = c10_gcm_ready(ref);
+    if (rc) return rc;
+    if (tagLength == NULL) return c10_kCCParamError;
+    size_t n = *tagLength > 16 ? 16 : *tagLength;
+    if (n && tagOut == NULL) return c10_kCCParamError;
+    if (ref->gcm->tag_done || ref->gcm->finalize_done) return c10_kCCSuccess;
+    if (!ref->gcm->iv_set)
+        return ref->gcm->iv_ever ? c10_kCCUnspecifiedError : c10_kCCCallSequenceError;
+    unsigned char dummy;
+    if (z7_gcm_finalize_no_verify(c10_gcm_ctx(ref), n, n ? tagOut : &dummy) != 0)
+        return c10_kCCUnspecifiedError;
+    ref->gcm->tag_done = 1;
+    return c10_kCCSuccess;
+}
+
+int CCCryptorGCMFinalize(struct _CCCryptor *ref, void *tag, size_t tagLength) {
+    int rc = c10_gcm_ready(ref);
+    if (rc) return rc;
+    if (tag == NULL || tagLength == 0) return c10_kCCParamError;
+    if (ref->gcm->finalize_done) return c10_kCCUnspecifiedError;
+    if (ref->gcm->final_done || ref->gcm->tag_done) return c10_kCCUnspecifiedError;
+    if (!ref->gcm->iv_set)
+        return ref->gcm->iv_ever ? c10_kCCUnspecifiedError : c10_kCCCallSequenceError;
+    size_t n = tagLength > 16 ? 16 : tagLength;
+    int r = ccgcm_finalize(ref->gcm->mode, c10_gcm_ctx(ref), n, tag);
+    ref->gcm->finalize_done = 1;
+    return r == 0 ? c10_kCCSuccess : c10_kCCUnspecifiedError;
+}
+
+int CCCryptorGCMReset(struct _CCCryptor *ref) {
+    if (ref == NULL) return c10_kCCParamError;
+    if (ref->mode != c10_modeGCM || ref->gcm == NULL) return c10_kCCUnspecifiedError;
+    unsigned ever = ref->gcm->iv_ever;
+    const struct ccmode_gcm *mode = ref->gcm->mode;
+    memset(ref->gcm, 0, sizeof *ref->gcm);
+    ref->gcm->mode = mode;
+    ref->gcm->iv_ever = ever;
+    if (ccgcm_init(mode, c10_gcm_ctx(ref), ref->klen, ref->key) != 0)
+        return c10_kCCParamError;
+    return c10_kCCSuccess;
+}
+
+int CCCryptorAddParameter(struct _CCCryptor *ref, uint32_t parameter,
+                          const void *data, size_t dataSize) {
+    if (ref == NULL) return c10_kCCParamError;
+    if (ref->mode != c10_modeGCM || ref->gcm == NULL) return c10_kCCUnimplemented;
+    switch (parameter) {
+    case 0: /* kCCParameterIV */
+        if (ref->gcm->iv_set || ref->gcm->aad || ref->gcm->data || c10_gcm_sealed(ref))
+            return c10_kCCParamError;
+        if (data == NULL) return c10_kCCParamError; /* host accepts NULL but misbehaves */
+        if (ccgcm_set_iv(ref->gcm->mode, c10_gcm_ctx(ref), dataSize, data) != 0)
+            return c10_kCCParamError;
+        ref->gcm->iv_set = ref->gcm->iv_ever = 1;
+        return c10_kCCSuccess;
+    case 1: /* kCCParameterAuthData */
+        return c10_gcm_add_aad(ref, data, dataSize, 1);
+    case 2: /* kCCMacSize */
+    case 3: /* kCCDataSize */
+        return c10_kCCUnimplemented;
+    default:
+        return c10_kCCParamError;
+    }
+}
+
+int CCCryptorGetParameter(struct _CCCryptor *ref, uint32_t parameter,
+                          void *data, size_t *dataSize) {
+    if (ref == NULL) return c10_kCCParamError;
+    (void)data; (void)dataSize;
+    /* The host leaves the GCM auth tag unimplemented here (probe: -4305). */
+    if (parameter == 4) return c10_kCCUnimplemented;
+    return c10_kCCParamError;
+}
+
+/* Deprecated one-shot GCM.  The host never verifies the tag on decrypt; it
+ * still returns the tag computed over the ciphertext (probe). */
+int CCCryptorGCM(uint32_t op, uint32_t alg, const void *key, size_t keyLength,
+                 const void *iv, size_t ivLen, const void *aData, size_t aDataLen,
+                 const void *dataIn, size_t dataInLength, void *dataOut,
+                 void *tagOut, size_t *tagLength) {
+    if (alg != 0) return c10_kCCParamError;
+    if (op > 1 || key == NULL || iv == NULL || dataOut == NULL || tagLength == NULL)
+        return c10_kCCParamError;
+    if (dataInLength && dataIn == NULL) return c10_kCCParamError;
+    if (!c10_valid_key(0, keyLength)) return c10_kCCKeySizeError;
+    size_t n = *tagLength > 16 ? 16 : *tagLength;
+    if (n && tagOut == NULL) return c10_kCCParamError;
+
+    union { ccgcm_ctx align; unsigned char storage[712]; } u;
+    const struct ccmode_gcm *mode = op ? ccaes_gcm_decrypt_mode() : ccaes_gcm_encrypt_mode();
+    if (ccgcm_init(mode, (ccgcm_ctx *)u.storage, keyLength, key) != 0)
+        return c10_kCCParamError;
+    if (ccgcm_set_iv(mode, (ccgcm_ctx *)u.storage, ivLen, iv) != 0)
+        return c10_kCCParamError;
+    if (aDataLen && ccgcm_aad(mode, (ccgcm_ctx *)u.storage, aDataLen, aData) != 0)
+        return c10_kCCParamError;
+    if (ccgcm_update(mode, (ccgcm_ctx *)u.storage, dataInLength, dataIn, dataOut) != 0)
+        return c10_kCCParamError;
+    if (n == 0) return c10_kCCSuccess;
+    if (op == 0)
+        return ccgcm_finalize(mode, (ccgcm_ctx *)u.storage, n, tagOut) == 0
+                   ? c10_kCCSuccess : c10_kCCUnspecifiedError;
+    /* Decrypt: recompute the tag with an encrypt pass over the plaintext just
+     * produced (the tag covers the ciphertext, which that pass regenerates). */
+    const struct ccmode_gcm *emode = ccaes_gcm_encrypt_mode();
+    union { ccgcm_ctx align; unsigned char storage[712]; } u2;
+    unsigned char scratch[256];
+    if (ccgcm_init(emode, (ccgcm_ctx *)u2.storage, keyLength, key) != 0)
+        return c10_kCCParamError;
+    if (ccgcm_set_iv(emode, (ccgcm_ctx *)u2.storage, ivLen, iv) != 0)
+        return c10_kCCParamError;
+    if (aDataLen && ccgcm_aad(emode, (ccgcm_ctx *)u2.storage, aDataLen, aData) != 0)
+        return c10_kCCParamError;
+    const unsigned char *p = dataOut;
+    size_t left = dataInLength;
+    while (left) {
+        size_t take = left > sizeof scratch ? sizeof scratch : left;
+        if (ccgcm_update(emode, (ccgcm_ctx *)u2.storage, take, p, scratch) != 0)
+            return c10_kCCParamError;
+        p += take; left -= take;
+    }
+    return ccgcm_finalize(emode, (ccgcm_ctx *)u2.storage, n, tagOut) == 0
+               ? c10_kCCSuccess : c10_kCCUnspecifiedError;
 }

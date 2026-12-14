@@ -6,7 +6,7 @@
 #        /usr/lib/system/libcommonCrypto.dylib, re-exported by libSystem.B.
 MK_WERROR = no
 LIB = commonCrypto
-SRCS = X4CommonDigest.c Z7CommonCorecrypto.c C10CommonCrypto.c D3GCM.c D3CAST.c D3BLOWFISH.c D3SPI.c D3KDF.c D4BN.c D3RSA.c D4EC.c D4BNapi.c D4DH.c B14ccder.c B14shims.c
+SRCS = X4CommonDigest.c Z7CommonCorecrypto.c C10CommonCrypto.c D3GCM.c D3CAST.c D3BLOWFISH.c D3SPI.c D3KDF.c D4BN.c D3RSA.c D4EC.c D4BNapi.c D4DH.c B14ccder.c B14shims.c C71CommonCrypto.c C71CommonNumerics.c
 # Apple's corecrypto ABI headers are vendored in Kernel/Extensions; include
 # them read-only to keep our struct layouts in sync with the SDK's ABI.
 CFLAGS += -O2 -w -fno-common --sysroot=${RAVYN_SDKROOT} \
@@ -62,7 +62,13 @@ ${.OBJDIR}/B14ccder.o: ${.CURDIR}/B14ccder.c
 ${.OBJDIR}/B14shims.o: ${.CURDIR}/B14shims.c
 	${CC} ${CFLAGS} -c -o ${.TARGET} ${.ALLSRC}
 
-${.OBJDIR}/lib${LIB}.dylib: ${.OBJDIR}/X4CommonDigest.o ${.OBJDIR}/Z7CommonCorecrypto.o ${.OBJDIR}/C10CommonCrypto.o ${.OBJDIR}/D3GCM.o ${.OBJDIR}/D3CAST.o ${.OBJDIR}/D3BLOWFISH.o ${.OBJDIR}/D3SPI.o ${.OBJDIR}/D3KDF.o ${.OBJDIR}/D4BN.o ${.OBJDIR}/D3RSA.o ${.OBJDIR}/D4EC.o ${.OBJDIR}/D4BNapi.o ${.OBJDIR}/D4DH.o ${.OBJDIR}/B14ccder.o ${.OBJDIR}/B14shims.o
+${.OBJDIR}/C71CommonCrypto.o: ${.CURDIR}/C71CommonCrypto.c
+	${CC} ${CFLAGS} -c -o ${.TARGET} ${.ALLSRC}
+
+${.OBJDIR}/C71CommonNumerics.o: ${.CURDIR}/C71CommonNumerics.c
+	${CC} ${CFLAGS} -c -o ${.TARGET} ${.ALLSRC}
+
+${.OBJDIR}/lib${LIB}.dylib: ${.OBJDIR}/X4CommonDigest.o ${.OBJDIR}/Z7CommonCorecrypto.o ${.OBJDIR}/C10CommonCrypto.o ${.OBJDIR}/D3GCM.o ${.OBJDIR}/D3CAST.o ${.OBJDIR}/D3BLOWFISH.o ${.OBJDIR}/D3SPI.o ${.OBJDIR}/D3KDF.o ${.OBJDIR}/D4BN.o ${.OBJDIR}/D3RSA.o ${.OBJDIR}/D4EC.o ${.OBJDIR}/D4BNapi.o ${.OBJDIR}/D4DH.o ${.OBJDIR}/B14ccder.o ${.OBJDIR}/B14shims.o ${.OBJDIR}/C71CommonCrypto.o ${.OBJDIR}/C71CommonNumerics.o
 	${CC} -shared -dylib -umbrella System ${LDFLAGS} -o ${.TARGET} ${.ALLSRC} \
 	  -Wl,-install_name,/usr/lib/system/libcommonCrypto.dylib \
 	  -Wl,-current_version,60165 -Wl,-compatibility_version,1.0.0 \

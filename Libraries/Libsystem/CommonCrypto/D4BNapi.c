@@ -94,6 +94,18 @@ uint32_t CCBigNumGetI(CCStatus *st, const CCBigNumRef b) {
     if (!r || !a || !b) return kCCParamError; fn(&r->v, &a->v, &b->v); return kCCSuccess; }
 BINOP(CCBigNumAdd, d4bn_add) BINOP(CCBigNumSub, d4bn_sub) BINOP(CCBigNumMul, d4bn_mul)
 BINOP(CCBigNumGCD, d4bn_gcd)
+/* SDK Private/CommonCrypto/CommonBigNum.h: CCBigNumAddI/SubI/MulI take a
+ * uint32_t operand.  Host probe (tools/tests/C71-probe.c): results are
+ * signed (3-10 -> -7), 0xffffffff+1 carries into a new limb. */
+CCStatus CCBigNumAddI(CCBigNumRef r, const CCBigNumRef a, uint32_t b) {
+    if (!r || !a) return kCCParamError; d4bn_add_u32(&r->v, &a->v, b); return kCCSuccess;
+}
+CCStatus CCBigNumSubI(CCBigNumRef r, const CCBigNumRef a, uint32_t b) {
+    if (!r || !a) return kCCParamError; d4bn_sub_u32(&r->v, &a->v, b); return kCCSuccess;
+}
+CCStatus CCBigNumMulI(CCBigNumRef r, const CCBigNumRef a, uint32_t b) {
+    if (!r || !a) return kCCParamError; d4bn_mul_u32(&r->v, &a->v, b); return kCCSuccess;
+}
 /* d4bn has no lcm helper; keep the symbol well-formed: */
 CCStatus CCBigNumLCM(CCBigNumRef r, const CCBigNumRef a, const CCBigNumRef b) {
     if (!r || !a || !b) return kCCParamError;

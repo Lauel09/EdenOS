@@ -33,8 +33,23 @@ struct _CCECCryptor {
     int type, bits;
 };
 
-/* hex constants: P-256, P-384, P-521 from openssl ecparam (FIPS 186-5). */
-static const char *curves[3][6] = {
+/* hex constants: P-192, P-224, P-256, P-384, P-521 from openssl ecparam
+ * (FIPS 186-5 / SEC 1). */
+static const char *curves[5][6] = {
+    { /* P-192 */
+      "fffffffffffffffffffffffffffffffeffffffffffffffff",
+      "fffffffffffffffffffffffffffffffefffffffffffffffc",
+      "64210519e59c80e70fa7e9ab72243049feb8deecc146b9b1",
+      "ffffffffffffffffffffffff99def836146bc9b1b4d22831",
+      "188da80eb03090f67cbf20eb43a18800f4ff0afd82ff1012",
+      "07192b95ffc8da78631011ed6b24cdd573f977a11e794811" },
+    { /* P-224 */
+      "ffffffffffffffffffffffffffffffff000000000000000000000001",
+      "fffffffffffffffffffffffffffffffefffffffffffffffffffffffe",
+      "b4050a850c04b3abf54132565044b0b7d7bfd8ba270b39432355ffb4",
+      "ffffffffffffffffffffffffffff16a2e0b8f03e13dd29455c5c2a3d",
+      "b70e0cbd6bb4bf7f321390b94a03c1d356c21122343280d6115c1d21",
+      "bd376388b5f723fb4c22dfe6cd4375a05a07476444d5819985007e34" },
     { /* P-256 */
       "ffffffff00000001000000000000000000000000ffffffffffffffffffffffff",
       "ffffffff00000001000000000000000000000000fffffffffffffffffffffffc",
@@ -58,11 +73,11 @@ static const char *curves[3][6] = {
       "011839296a789a3bc0045c8a5fb42c7d1bd998f54449579b446817afbd17273e662c97ee72995ef42640c550b9013fad0761353c7086a272c24088be94769fd16650" }
 };
 
-static curve cc[3];
+static curve cc[5];
 static int cc_init = 0;
 static void init_curves(void) {
     if (cc_init) return;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 5; i++) {
         for (int j = 0; j < 6; j++) d4bn_from_hex(&(&cc[i].p)[j], curves[i][j]);
         cc[i].bits = d4bn_bitlen(&cc[i].p);
         cc[i].fbytes = (cc[i].bits + 7) / 8;
@@ -71,18 +86,22 @@ static void init_curves(void) {
 }
 static const curve *curve_for(int bits) {
     init_curves();
-    if (bits == 256) return &cc[0];
-    if (bits == 384) return &cc[1];
-    if (bits == 521) return &cc[2];
+    if (bits == 192) return &cc[0];
+    if (bits == 224) return &cc[1];
+    if (bits == 256) return &cc[2];
+    if (bits == 384) return &cc[3];
+    if (bits == 521) return &cc[4];
     return NULL;
 }
 /* Imports know the encoded field length, not the nominal curve bit count:
  * P-521 encodes 66 field bytes (528 bits of storage, 521 significant bits). */
 static const curve *curve_for_fbytes(size_t f) {
     init_curves();
-    if (f == 32) return &cc[0];
-    if (f == 48) return &cc[1];
-    if (f == 66) return &cc[2];
+    if (f == 24) return &cc[0];
+    if (f == 28) return &cc[1];
+    if (f == 32) return &cc[2];
+    if (f == 48) return &cc[3];
+    if (f == 66) return &cc[4];
     return NULL;
 }
 

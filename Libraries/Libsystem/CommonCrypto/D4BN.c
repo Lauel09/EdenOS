@@ -433,11 +433,14 @@ char *d4bn_to_hex(const d4bn *a) {
     int first = 0;
     while (first <= n / 8 && !buf[first]) first++;
     size_t o = 0;
+    if (a->neg) s[o++] = '-';
     if (first > n / 8) { s[0] = '0'; s[1] = 0; free(buf); return s; }
+    int digits = 0;
     for (int i = first; i <= n / 8; i++) {
         unsigned char byte = buf[i];
-        if (o || (byte >> 4)) s[o++] = hx[byte >> 4];   /* minimal, upper */
+        if (digits || (byte >> 4)) { s[o++] = hx[byte >> 4]; digits = 1; }   /* minimal, upper */
         s[o++] = hx[byte & 15];
+        digits = 1;
     }
     s[o] = 0;
     free(buf);

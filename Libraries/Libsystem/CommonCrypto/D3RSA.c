@@ -209,6 +209,50 @@ CCCryptorStatus CCRSAGetKeyComponents(CCRSACryptorRef rsaKey,
     return CC_SUCCESS;
 }
 
+/* SDK Private/CommonCrypto/CommonRSACryptorSPI.h CRT SPIs (dp = d mod
+ * (p-1), dq = d mod (q-1), qinv = q^-1 mod p; RFC 8017 appendix B).
+ * Host probe (tools/tests/C71-probe.c): sizes are the p/q byte lengths,
+ * components are minimal big-endian at the buffer start, a too-small
+ * buffer or a public key returns kCCParamError (-4300), and size outputs
+ * are untouched on failure.  The host crashes on NULL arguments; the
+ * guest returns kCCParamError. */
+static int crt_components(struct _CCRSACryptor *r, d4bn *dp, d4bn *dq, d4bn *qinv) {
+    compute_priv(r);
+    if (!r->d.used || !r->p.used || !r->q.used) return 0;
+    d4bn pm1, qm1, qmod;
+    d4bn_sub_u32(&pm1, &r->p, 1);
+    d4bn_sub_u32(&qm1, &r->q, 1);
+    d4bn_mod(dp, &r->d, &pm1);
+    d4bn_mod(dq, &r->d, &qm1);
+    d4bn_mod(&qmod, &r->q, &r->p);
+    if (d4bn_inverse_mod(qinv, &qmod, &r->p)) return 0;
+    return 1;
+}
+CCCryptorStatus CCRSAGetCRTComponentsSizes(CCRSACryptorRef rsaKey,
+        size_t *dpSize, size_t *dqSize, size_t *qinvSize) {
+    if (!rsaKey || !rsaKey->has_priv || !dpSize || !dqSize || !qinvSize)
+        return CC_PARAM;
+    *dpSize = (size_t)d4bn_bytelen(&rsaKey->p);
+    *dqSize = (size_t)d4bn_bytelen(&rsaKey->q);
+    *qinvSize = (size_t)d4bn_bytelen(&rsaKey->p);
+    return CC_SUCCESS;
+}
+CCCryptorStatus CCRSAGetCRTComponents(CCRSACryptorRef rsaKey,
+        void *dp, size_t dpSize, void *dq, size_t dqSize, void *qinv, size_t qinvSize) {
+    if (!rsaKey || !rsaKey->has_priv || !dp || !dq || !qinv) return CC_PARAM;
+    d4bn c_dp, c_dq, c_qi;
+    if (!crt_components(rsaKey, &c_dp, &c_dq, &c_qi)) return CC_PARAM;
+    const d4bn *vals[3] = { &c_dp, &c_dq, &c_qi };
+    void *outs[3] = { dp, dq, qinv };
+    size_t cap[3] = { dpSize, dqSize, qinvSize };
+    for (int i = 0; i < 3; i++) {
+        size_t need = (size_t)d4bn_bytelen(vals[i]);
+        if (cap[i] < need) return CC_PARAM;
+        d4bn_to_be(vals[i], outs[i], need);
+    }
+    return CC_SUCCESS;
+}
+
 CCCryptorStatus CCRSACryptorCreateFromData(CCRSAKeyType keyType,
         const uint8_t *modulus, size_t modulusLength,
         const uint8_t *publicExponent, size_t publicExponentLength,
