@@ -196,7 +196,10 @@ OSMetaClassBase::_RESERVEDOSMetaClassBase6()
  */
 
 OSMetaClassBase::_ptf_t
-#if defined(HAS_APPLE_PAC) && __has_feature(ptrauth_type_discriminator)
+#if defined(__arm__) || defined(__arm64__)
+OSMetaClassBase::_ptmf2ptf(const OSMetaClassBase *self,
+    void (OSMetaClassBase::*func)(void))
+#elif defined(HAS_APPLE_PAC) && __has_feature(ptrauth_type_discriminator)
 OSMetaClassBase::_ptmf2ptf(const OSMetaClassBase *self __attribute__((unused)),
     void (OSMetaClassBase::*func)(void), uintptr_t typeDisc)
 #else
@@ -263,6 +266,15 @@ OSMetaClassBase::_ptmf2ptf(const OSMetaClassBase *self,
 	}
 #endif
 }
+
+#if defined(__arm64__)
+OSMetaClassBase::_ptf_t
+OSMetaClassBase::_ptmf2ptf(const OSMetaClassBase *self,
+    void (OSMetaClassBase::*func)(void), uintptr_t typeDisc __attribute__((unused)))
+{
+    return _ptmf2ptf(self, func);
+}
+#endif /* __arm64__ */
 
 #endif /* defined(__arm__) || defined(__arm64__) */
 /*********************************************************************

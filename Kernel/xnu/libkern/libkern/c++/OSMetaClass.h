@@ -449,6 +449,9 @@ public:
 #if defined(__arm__) || defined(__arm64__)
 
 	static _ptf_t _ptmf2ptf(const OSMetaClassBase * self, void (OSMetaClassBase::*func)(void));
+#if defined(__arm64__)
+	static _ptf_t _ptmf2ptf(const OSMetaClassBase * self, void (OSMetaClassBase::*func)(void), uintptr_t typeDisc);
+#endif /* __arm64__ */
 
 #elif defined(__i386__) || defined(__x86_64__)
 
