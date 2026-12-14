@@ -1,0 +1,31 @@
+C103-BEGIN
+C103 a_bytes_tail n=2 text=ef
+C103 a_bytes_eof n=0 first=X
+C103 a_bytes_wrong_type n=0
+C103 a_arr_dup_fd fd_ok=1 non_fd=-1
+C103 a_dict_empty_set count=1
+C103 a_string_format text=n=7 s=x len=7
+C103 a_copy_equal eq=1 is_copy=1
+C103 s_rt key=empty_str eq=1
+C103 s_rt key=empty_data eq=1
+C103 s_rt key=i64min eq=1
+C103 s_rt key=u64max eq=1
+C103 s_rt key=dbl_inf eq=1
+C103 s_rt key=dbl_negzero eq=1
+C103 s_rt key=bool_false eq=1
+C103 s_rt key=date_neg eq=1
+C103 s_rt key=uuid_zero eq=1
+C103 s_rt key=uuid_full eq=1
+C103 s_rt key=unicode eq=1
+C103 s_rt key=big eq=1
+C103 s_rt key=empty_arr eq=1
+C103 s_rt key=empty_dict eq=1
+C103 s_rt key=deep eq=1
+C103 s_rt key=many eq=1
+C103 s_rt_count sent=16 got=16
+C103 s_rt_all all_equal=1
+C103 c_pending_peer_cancel signalled=1 is_error=1 invalid=0 interrupted=1
+C103 c_pending_own_cancel signalled=1 invalid=1 interrupted=0
+C103 c_after_cancel is_error=1 is_invalid=1
+C103 k_audit_token kr=0 euid_match=1 pid_match=1
+C103-DONE fails=0

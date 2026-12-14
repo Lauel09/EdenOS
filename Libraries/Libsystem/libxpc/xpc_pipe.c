@@ -494,6 +494,8 @@ xpc_pipe_try_receive(mach_port_t ipc_port_set, xpc_object_t *request,
 					}
 					((struct xpc_object *)obj)->xo_flags |= _XPC_FROM_WIRE;
 					((struct xpc_object *)obj)->xo_wire_id = fh->id;
+					if (fh->spare[0] & 1)
+						((struct xpc_object *)obj)->xo_flags |= _XPC_EXPECTS_REPLY;
 					if (g_pipe_remote != MACH_PORT_NULL) {
 						mach_port_deallocate(mach_task_self(), g_pipe_remote);
 						g_pipe_remote = MACH_PORT_NULL;

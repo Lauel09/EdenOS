@@ -306,8 +306,11 @@ xpc_array_get_string(xpc_object_t xarray, size_t index)
 int
 xpc_array_dup_fd(xpc_object_t array, size_t index)
 {
-	/* XXX */
-	return (-1);
+	xpc_object_t value = xpc_array_get_value(array, index);
+
+	if (value == NULL || xpc_get_type(value) != XPC_TYPE_FD)
+		return (-1);
+	return (xpc_fd_dup(value));
 }
 
 xpc_connection_t

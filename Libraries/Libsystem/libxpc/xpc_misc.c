@@ -109,6 +109,8 @@ xpc_pack(struct xpc_object *xo, void **buf, uint64_t id, size_t *size,
 	header->length = packed_size;
 	header->id = id;
 	header->version = XPC_PROTOCOL_VERSION;
+	if (xo->xo_flags & _XPC_EXPECTS_REPLY)
+		header->spare[0] = 1;
 
 	memcpy(ret + sizeof(*header), packed, packed_size);
 	*buf = ret;
@@ -563,6 +565,8 @@ xpc_pipe_receive(xpc_port_t local, xpc_port_t *remote, xpc_object_t *result,
 	/* Remember where it came from: xpc_dictionary_create_reply() needs it. */
 	((struct xpc_object *)*result)->xo_flags |= _XPC_FROM_WIRE;
 	((struct xpc_object *)*result)->xo_wire_id = header->id;
+	if (header->spare[0] & 1)
+		((struct xpc_object *)*result)->xo_flags |= _XPC_EXPECTS_REPLY;
 
 	/* The sender's audit token travels with the message; callers such as
 	 * launchctl verify the reply really came from launchd (PID 1). */

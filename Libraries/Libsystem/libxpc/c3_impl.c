@@ -458,9 +458,15 @@ xpc_dictionary_extract_mach_recv(xpc_object_t xdict, const char *key)
 int
 xpc_endpoint_compare(xpc_endpoint_t a, xpc_endpoint_t b)
 {
-	if (a == b)
-		return 0;
-	return a < b ? -1 : 1;
+	struct xpc_object *xo_a = a;
+	struct xpc_object *xo_b = b;
+
+	/* Host probe: 0 when the endpoints denote the same connection,
+	 * nonzero otherwise (the value is address order, so only zero versus
+	 * nonzero is stable). */
+	if (xo_a == NULL || xo_b == NULL)
+		return (a == b ? 0 : 1);
+	return (xo_a->xo_u.ui == xo_b->xo_u.ui ? 0 : 1);
 }
 
 extern void xpc_connection_resume(xpc_connection_t xconn);

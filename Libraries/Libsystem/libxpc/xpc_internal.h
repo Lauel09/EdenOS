@@ -148,6 +148,7 @@ struct xpc_frame_header {
 #define _XPC_OWNS_STRING 0x4
 #define _XPC_IS_REPLY 0x4	/* from xpc_dictionary_create_reply() */
 #define _XPC_OWNS_BYTES 0x8	/* xo_ptr was allocated by the object */
+#define _XPC_EXPECTS_REPLY 0x10	/* received message: the sender waits for a reply */
 /* xc_flags bit (above the public XPC_CONNECTION_MACH_SERVICE_* flags): the
  * named service was not found. */
 #define XPC_CONNECTION_INVALID_STATE	(1ULL << 62)	/* exported global object: never freed */

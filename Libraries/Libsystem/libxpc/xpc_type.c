@@ -390,9 +390,18 @@ xpc_data_get_bytes_ptr(xpc_object_t xdata)
 size_t
 xpc_data_get_bytes(xpc_object_t xdata, void *buffer, size_t off, size_t length)
 {
+	struct xpc_object *xo = xdata;
+	size_t n;
 
-	/* XXX */
-	return (0);
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_DATA)
+		return (0);
+	if (off >= xo->xo_size)
+		return (0);
+	n = xo->xo_size - off;
+	if (n > length)
+		n = length;
+	memcpy(buffer, (const char *)xo->xo_ptr + off, n);
+	return (n);
 }
 
 xpc_object_t

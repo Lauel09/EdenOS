@@ -498,7 +498,9 @@ xpc_dictionary_create_reply(xpc_object_t original)
 	struct xpc_object *reply;
 
 	xo_orig = original;
-	if ((xo_orig->xo_flags & _XPC_FROM_WIRE) == 0)
+	/* Host: a reply can only be made for a message sent with a reply
+	 * handler; a one-way message has no reply port. */
+	if ((xo_orig->xo_flags & _XPC_EXPECTS_REPLY) == 0)
 		return (NULL);
 
 	/* The reply travels under the request's sequence id, which is how the
@@ -599,12 +601,24 @@ xpc_dictionary_set_value(xpc_object_t xdict, const char *key,
 
 	TAILQ_FOREACH(pair, head, xo_link) {
 		if (!strcmp(pair->key, key)) {
+			if (value == NULL) {
+				/* Host: setting NULL removes the key. */
+				TAILQ_REMOVE(head, pair, xo_link);
+				xo->xo_size--;
+				free(pair->key);
+				xpc_release(pair->value);
+				free(pair);
+				return;
+			}
 			xpc_retain(value);
 			xpc_release(pair->value);
 			pair->value = value;
 			return;
 		}
 	}
+
+	if (value == NULL)
+		return;
 
 	xo->xo_size++;
 	pair = malloc(sizeof(struct xpc_dict_pair));

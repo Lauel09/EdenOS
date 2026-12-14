@@ -39,6 +39,25 @@
 
 static void xpc_send(xpc_connection_t xconn, xpc_object_t message, uint64_t id);
 char *strerror(int);
+char *strdup(const char *);
+
+/* Fail every outstanding reply call with the error the host delivers when
+ * the peer or the connection goes away. */
+static void
+xpc_connection_fail_pending(struct xpc_connection *conn, xpc_object_t error)
+{
+	struct xpc_pending_call *call;
+
+	while ((call = TAILQ_FIRST(&conn->xc_pending)) != NULL) {
+		TAILQ_REMOVE(&conn->xc_pending, call, xp_link);
+		dispatch_async(call->xp_queue ? call->xp_queue :
+		    conn->xc_target_queue, ^{
+			call->xp_handler(error);
+			Block_release(call->xp_handler);
+			free(call);
+		});
+	}
+}
 
 #ifdef MACH
 #include <mach/mach.h>
@@ -74,6 +93,15 @@ xpc_connection_create(const char *name, dispatch_queue_t targetq)
 	conn->xc_obj.xo_xpc_type = _XPC_TYPE_CONNECTION;
 	conn->xc_obj.xo_refcnt = 1;
 	conn->xc_last_id = 1;
+	if (name != NULL && name[0] != '\0')
+		conn->xc_name = strdup(name);
+	if (name == NULL) {
+		/* Anonymous listener: it belongs to this process, and the host
+		 * reports this process's pid/uid/gid for it. */
+		conn->xc_creds.xc_remote_pid = getpid();
+		conn->xc_creds.xc_remote_euid = geteuid();
+		conn->xc_creds.xc_remote_guid = getegid();
+	}
 	TAILQ_INIT(&conn->xc_peers);
 	TAILQ_INIT(&conn->xc_clients);
 	TAILQ_INIT(&conn->xc_pending);
@@ -312,8 +340,10 @@ xpc_connection_send_message_with_reply(xpc_connection_t xconn,
 	TAILQ_INSERT_TAIL(&conn->xc_pending, call, xp_link);
 
 	xpc_retain(message);
+	((struct xpc_object *)message)->xo_flags |= _XPC_EXPECTS_REPLY;
 	dispatch_async(conn->xc_send_queue, ^{
 		xpc_send(xconn, message, call->xp_id);
+		((struct xpc_object *)message)->xo_flags &= ~_XPC_EXPECTS_REPLY;
 		xpc_release(message);
 	});
 
@@ -358,6 +388,10 @@ xpc_connection_cancel(xpc_connection_t connection)
 	conn->xc_flags |= XPC_CONNECTION_CANCELLED |
 	    XPC_CONNECTION_INVALID_STATE;
 
+	/* Pending replies owned by this connection are invalid; replies
+	 * pending against its clients are interrupted (host probe). */
+	xpc_connection_fail_pending(conn, XPC_ERROR_CONNECTION_INVALID);
+
 	if (conn->xc_recv_source != NULL)
 		dispatch_source_cancel(conn->xc_recv_source);
 
@@ -389,6 +423,7 @@ xpc_connection_cancel(xpc_connection_t connection)
 	TAILQ_FOREACH(client, &conn->xc_clients, xc_client_link) {
 		xpc_handler_t ch = client->xc_handler;
 		client->xc_flags |= XPC_CONNECTION_INVALID_STATE;
+		xpc_connection_fail_pending(client, XPC_ERROR_CONNECTION_INTERRUPTED);
 		if (ch == NULL || (client->xc_flags & XPC_CONNECTION_ERROR_SENT))
 			continue;
 		client->xc_flags |= XPC_CONNECTION_ERROR_SENT;
@@ -411,8 +446,11 @@ xpc_connection_cancel(xpc_connection_t connection)
 const char *
 xpc_connection_get_name(xpc_connection_t connection)
 {
+	struct xpc_connection *conn = (struct xpc_connection *)connection;
 
-	return ("unknown"); /* ??? */
+	/* Host probe: the name the connection was created with; NULL for an
+	 * anonymous listener and for a connection made from an endpoint. */
+	return (conn->xc_name);
 }
 
 uid_t
@@ -686,6 +724,7 @@ xpc_connection_recv_message(void *context)
 		/* The peer's port died: deliver INTERRUPTED, then stop. */
 		conn->xc_flags |= XPC_CONNECTION_INVALID_STATE;
 		dispatch_source_cancel(conn->xc_recv_source);
+		xpc_connection_fail_pending(conn, XPC_ERROR_CONNECTION_INTERRUPTED);
 		if (conn->xc_handler != NULL &&
 		    !(conn->xc_flags & XPC_CONNECTION_ERROR_SENT)) {
 			xpc_handler_t handler = conn->xc_handler;
