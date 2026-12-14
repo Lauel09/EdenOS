@@ -275,6 +275,7 @@ ONYX2D_STATIC int stencil(O2Paint *selfX,int x,int y,O2argb32f *span,int length)
      
     default:
      switch(interpolationQuality){
+      case kO2InterpolationMedium:
       case kO2InterpolationHigh:
        if(integerTranslate)
         _paint_largb8u_PRE=O2PaintReadIntegerTranslateSpan_largb8u_PRE;

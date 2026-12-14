@@ -82,8 +82,34 @@ const O2Point *O2PathPoints(O2PathRef self) {
 }
 
 O2Point O2PathGetCurrentPoint(O2PathRef self) {
-// this is wrong w/ closepath last
-   return (self->_numberOfPoints==0)?O2PointZero:self->_points[self->_numberOfPoints-1];
+   O2Point start=O2PointZero,current=O2PointZero;
+   unsigned pi=0;
+   unsigned i;
+
+   for(i=0;i<self->_numberOfElements;i++){
+    switch(self->_elements[i]){
+     case kO2PathElementMoveToPoint:
+      start=current=self->_points[pi];
+      pi+=1;
+      break;
+     case kO2PathElementAddLineToPoint:
+      current=self->_points[pi];
+      pi+=1;
+      break;
+     case kO2PathElementAddQuadCurveToPoint:
+      current=self->_points[pi+1];
+      pi+=2;
+      break;
+     case kO2PathElementAddCurveToPoint:
+      current=self->_points[pi+2];
+      pi+=3;
+      break;
+     case kO2PathElementCloseSubpath:
+      current=start;
+      break;
+    }
+   }
+   return current;
 }
 
 BOOL    O2PathEqualToPath(O2PathRef self,O2PathRef other){
@@ -252,7 +278,12 @@ BOOL O2PathContainsPoint(O2PathRef self,const O2AffineTransform *xform,O2Point p
 	if (O2PathIsEmpty(self)) {
 		return NO;
 	}
-	
+
+	/* Host CG applies the transform to the point, not to the path. */
+	if (xform != NULL) {
+		point = O2PointApplyAffineTransform(point, *xform);
+	}
+
 	// Some quick test first
 	if (O2RectContainsPoint(O2PathGetBoundingBox(self), point) == NO) {
 		return NO;

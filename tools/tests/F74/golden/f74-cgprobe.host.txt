@@ -1,0 +1,137 @@
+F74-CGPROBE v1
+state ctx=1
+state defaults-line lw=100 cap=0 join=0 miter=1000
+state defaults-alpha alpha=100 blend=0
+state defaults-aa aa=1 aaa=1 iq=0 intent=2 flat=0
+state defaults-text fs=0 cs=0 mode=0
+state set-line lw=325 cap=1 join=2 miter=750
+state set-alpha alpha=25 blend=1
+state set-text fs=1250 cs=150 mode=2
+state set-flags aa=0 aaa=0 iq=3 intent=3 flat=25
+state restored lw=325 cap=1 alpha=25
+state nested lw=400
+state nested lw=300
+state nested lw=200
+state nested lw=325
+ctm initial a=100 b=0 c=0 d=100 tx=0 ty=0
+ctm user2dev a=100 b=0 c=0 d=-100 tx=0 ty=1300
+ctm p00 x=0 y=1300
+ctm p11 x=100 y=1200
+ctm pback x=300 y=600
+ctm size w=200 h=-300
+ctm rect x=100 y=700 w=300 h=400
+ctm rectback x=100 y=700 w=300 h=400
+ctm concat a=150 b=25 c=-50 d=200 tx=300 ty=400
+ctm save-xlate a=150 b=25 c=-50 d=200 tx=450 ty=1050
+ctm restored a=150 b=25 c=-50 d=200 tx=300 ty=400
+ctm rotate90 a=0 b=100 c=-100 d=0 tx=0 ty=0
+ctm rotate-scale a=0 b=200 c=-300 d=0 tx=0 ty=0
+ctm rotate-scale-xlate a=0 b=200 c=-300 d=0 tx=1200 ty=1000
+ctm restore-rotate a=100 b=0 c=0 d=100 tx=1000 ty=1000
+clip initial x=0 y=0 w=1700 h=1300
+clip rect x=400 y=400 w=500 h=400
+clip rect fill digest=9f94809d nz=20 opaque=20 partial=0 asum=5100 bbox=4,5,8,8
+clip nested x=600 y=500 w=300 h=300
+clip nested fill digest=94dc90a7 nz=20 opaque=20 partial=0 asum=5100 bbox=4,5,8,8
+clip saved null
+clip restored x=600 y=500 w=300 h=300
+clip reset x=0 y=0 w=1700 h=1300
+clip reset fill digest=8af8a423 nz=221 opaque=221 partial=0 asum=56355 bbox=0,0,16,12
+clip frac x=200 y=200 w=600 h=600
+clip frac fill digest=e87d14a5 nz=36 opaque=36 partial=0 asum=9180 bbox=2,5,7,10
+clip exact x=250 y=250 w=500 h=500
+clip clamped x=1000 y=1000 w=700 h=300
+clip path x=200 y=200 w=1300 h=900
+var clip path fill digest=16c5a0d8 nz=69 opaque=69 partial=0 asum=17595 bbox=2,2,14,10 reason=host-analytic-coverage-vs-64-sample-grid
+clip eo bbox x=100 y=100 w=1300 h=1200
+clip eo fill digest=6e0d2c15 nz=92 opaque=92 partial=0 asum=23460 bbox=1,0,13,11
+clip rects x=100 y=100 w=1100 h=600
+clip rects fill digest=360bf1ab nz=29 opaque=29 partial=0 asum=7395 bbox=1,6,11,11
+clip ctm x=0 y=0 w=400 h=400
+clip ctm dev x=500 y=800
+clip ctm fill digest=e85dccc5 nz=16 opaque=16 partial=0 asum=4080 bbox=5,4,8,7
+path typeid-nonzero=1
+path empty empty=1 cur=0,0 bbox=null pbbox=null elems=0 points=0 seq= hash=00000000
+path lines empty=0 cur=1000,900 bbox=300,400,700,500 pbbox=300,400,700,500 elems=3 points=3 seq=MLL hash=007119e8
+path closed empty=0 cur=300,400 bbox=300,400,700,500 pbbox=300,400,700,500 elems=4 points=3 seq=MLLZ hash=007119e8
+path closed isrect=0 x=-100 y=-100 w=-100 h=-100
+path rect empty=0 cur=100,200 bbox=100,200,500,600 pbbox=100,200,500,600 elems=5 points=4 seq=MLLLZ hash=0646e280
+path rect isrect=1 x=100 y=200 w=500 h=600
+path rect xform empty=0 cur=500,800 bbox=500,800,1000,1200 pbbox=500,800,1000,1200 elems=5 points=4 seq=MLLLZ hash=19f2c600
+path quad empty=0 cur=1000,0 bbox=0,0,1000,1000 pbbox=0,0,1000,500 elems=2 points=3 seq=MQ hash=0007e964
+path cubic empty=0 cur=1000,300 bbox=0,-600,1000,1500 pbbox=0,0,1000,300 elems=2 points=4 seq=MC hash=00c92750
+path ellipse empty=0 cur=1200,600 bbox=200,300,1000,600 pbbox=200,300,1000,600 elems=6 points=13 seq=MCCCCZ hash=acd81148
+path arc-90 empty=0 cur=800,1100 bbox=800,600,500,500 pbbox=800,600,500,500 elems=2 points=4 seq=MC hash=1f395ef8
+path arc-360 empty=0 cur=1300,600 bbox=300,100,1000,1000 pbbox=300,100,1000,1000 elems=5 points=13 seq=MCCCC hash=236a7a04
+path arc-0 empty=0 cur=1300,600 bbox=1300,600,0,0 pbbox=1300,600,0,0 elems=1 points=1 seq=M hash=00004204
+path arc-cw empty=0 cur=457,236 bbox=457,57,914,782 pbbox=457,100,843,740 elems=3 points=7 seq=MCC hash=2e6d45d6
+path arcto empty=0 cur=1500,1000 bbox=0,0,1500,1000 pbbox=0,0,1500,1000 elems=4 points=6 seq=MLLC hash=9a509368
+path relarc empty=0 cur=500,800 bbox=500,500,300,300 pbbox=500,500,300,300 elems=2 points=4 seq=MC hash=1654c3a4
+path roundrect empty=0 cur=1300,600 bbox=100,200,1200,800 pbbox=100,200,1200,800 elems=10 points=17 seq=MLCLCLCLCZ hash=ad3c2a04
+path addlines empty=0 cur=500,900 bbox=100,100,400,800 pbbox=100,100,400,800 elems=3 points=3 seq=MLL hash=001fd470
+path addrects empty=0 cur=600,400 bbox=100,100,700,800 pbbox=100,100,700,800 elems=10 points=8 seq=MLLLZMLLLZ hash=7e1f0e00
+path append empty=0 cur=400,700 bbox=200,200,600,800 pbbox=200,200,600,800 elems=7 points=6 seq=MLMLLLZ hash=831b98e8
+path copy equal=1
+path mutcopy orig-empty=0 copy-empty=0
+path copy-xform empty=0 cur=500,300 bbox=500,300,600,800 pbbox=500,300,600,800 elems=5 points=4 seq=MLLLZ hash=0dd8a100
+path mutcopy-xform empty=0 cur=600,700 bbox=600,700,300,400 pbbox=600,700,300,400 elems=5 points=4 seq=MLLLZ hash=1889b080
+path contains in=1 out=0 edge-in=1 nz=1 eo=1
+path contains xform in=1 out=0
+path overlap contains nz=1 eo=0 outside=0
+cpath empty=1 cur=0,0
+cpath built empty=0 cur=1400,300
+cpath bbox x=100 y=200 w=1300 h=600
+cpath contains fill-in=1 fill-out=0 eo-in=1
+var cpath contains-stroke on=1 off=0 reason=path-mode-ignored-no-stroking-api
+cpath copy empty=0 cur=1400,300 bbox=100,200,1300,600 pbbox=100,200,1300,600 elems=7 points=6 seq=MLLLZML hash=901d9ff0
+cpath mix elems=12 points=26 seq=MCMCCCCZQCLC
+var cpath stroked bbox=0,100,1400,800 reason=replace-path-with-stroked-path-unimplemented
+cons source digest=3290fee9
+cons cfdata ref=1 typeid=1
+cons dest=1
+cons final=1 len>0=1 magic=8950
+cons source=1 image=1 w=3 h=2
+cons roundtrip ctx=1 img=1
+cons roundtrip digest=3290fee9 nz=6 opaque=6 partial=0 asum=1530 bbox=0,0,2,1
+cons custom final=1 size>0=1 magic=89504e47
+cons custom released=1
+prov cfdata dp=1 typeid=1 len=16 same=1
+prov direct dp=1 info=1
+prov direct copy=8 first=10 last=80
+prov direct released=1
+prov seq dp=1 info=1
+prov seq copy=4 all=1 left=4
+prov seq released=1
+img gray ctx=1 img=1
+img gray digest=fccb4b35 nz=16 opaque=16 partial=0 asum=4080 bbox=0,0,3,3
+img gray->rgb copy=0 cs=0 model=-1
+img gray->rgb ctx=1 img=0
+img gray->rgb digest=a7b537c5 nz=0 opaque=0 partial=0 asum=0 bbox=-1,-1,-1,-1
+img decode stored=1 in=1 out=0
+img gray decode-invert ctx=1 img=1
+img gray decode-invert digest=ae1528b5 nz=16 opaque=16 partial=0 asum=4080 bbox=0,0,3,3
+img rgb ctx=1 img=1
+img rgb digest=2a395ad5 nz=16 opaque=16 partial=0 asum=4080 bbox=0,0,3,3
+img rgb decode-swap ctx=1 img=1
+img rgb decode-swap digest=7bbe1fc5 nz=16 opaque=16 partial=0 asum=4080 bbox=0,0,3,3
+img p3-in-srgb ctx=1 img=1
+var img p3-in-srgb digest=d00ec37d nz=4 opaque=4 partial=0 asum=1020 bbox=0,0,1,1 reason=image-colour-space-not-applied
+img rgb->p3 copy=1 cs=1
+img p3 red ctx=1 img=1
+img p3 red digest=d00ec37d nz=4 opaque=4 partial=0 asum=1020 bbox=0,0,1,1
+var img mask clip digest=2eccc6cd nz=15 opaque=1 partial=14 asum=2040 bbox=0,0,3,3 reason=clip-to-mask-ignored-no-mask-phase-surface
+v-tri-fill bbox=3,1,13,9
+var v-tri-fill digest=126fb7fd nz=58 opaque=24 partial=34 asum=10974 bbox=3,1,13,9 reason=host-analytic-coverage-vs-64-sample-grid
+v-slant-stroke bbox=1,3,14,10
+var v-slant-stroke digest=0486d3f1 nz=52 opaque=16 partial=36 asum=8378 bbox=1,3,14,10 reason=host-analytic-coverage-vs-64-sample-grid
+v-slant-clip bbox=2,1,14,10
+var v-slant-clip digest=da9c625b nz=76 opaque=38 partial=38 asum=14104 bbox=2,1,14,10 reason=host-analytic-coverage-vs-64-sample-grid
+v-arc-roundcap bbox=4,2,12,7
+var v-arc-roundcap digest=c8afc854 nz=33 opaque=9 partial=24 asum=5563 bbox=4,2,12,7 reason=arc-bezier-vs-exact-arc+round-cap-tessellation
+v-curve-stroke bbox=0,4,16,8
+var v-curve-stroke digest=28c0ef3e nz=41 opaque=4 partial=37 asum=6025 bbox=0,4,16,8 reason=flattening-tolerance-differs
+v-grad-bw structural mono=1 alpha-ff=1
+var v-grad-bw ends=05-fb mid=7b reason=host-gradient-dither
+v-grad-rgb structural alpha-ff=1
+var v-grad-rgb ends=f70900-0009f7 mid=08f600 reason=host-gradient-dither
+F74-CGPROBE done

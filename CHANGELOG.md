@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - F74 gate PASS: CoreGraphics/Onyx2D offscreen breadth 4 (context state/clip/CTM, CGPath build/apply/bounds/contains, consumers/providers, image decode arrays; 137-line host golden, warm 2/2)
 ## 2026-12-15 - B53 gate PASS: Security breadth 12 (SecCms content-info accessors, message copy/decode/encode, Enveloped/Encrypted/Digested wrappers, signer-info getters, certs-only verify path, status strings; 31-line host golden, warm 1/1)
 ## 2026-12-15 - C109 gate PASS: libsystem_c breadth 5 (strtod/strtol/printf/sscanf, fnmatch/glob/wordexp, mbrtowc/locale, mktime DST/strftime/strptime; 208+171+179+164 host-golden checks)
 ## 2026-12-15 - F76 gate PASS: ImageIO breadth 3 (16-bit gray/RGBA parity, Exif sub-IFD inline values, TIFF/BMP props, GIF canvas; 308 host-golden checks)

@@ -148,34 +148,39 @@ static void addArc(CGMutablePathRef self, const CGAffineTransform *xform,
         CGPathAddLineToPoint(self, xform, sx, sy);
     if (sweep == 0 || radius == 0)
         return;
-    int n = (int)ceil(fabs((double)sweep) / (M_PI / 2));
-    if (n < 1)
-        n = 1;
-    double step = (double)sweep / n;
-    double k = 4.0 / 3.0 * tan(step / 4.0) * radius;
-    for (int i = 0; i < n; i++) {
-        double a = a0 + step * i, b = a + step;
-        double x1 = cx + radius * cos(a), y1 = cy + radius * sin(a);
-        double x2 = cx + radius * cos(b), y2 = cy + radius * sin(b);
+    /* Host CG uses 90 degree segments plus a remainder (not equal segments),
+       each an exact circle cubic with tangent k = 4/3 tan(step/4). */
+    double dir = sweep < 0 ? -1 : 1;
+    double remainder = fabs((double)sweep);
+    double angle = a0;
+    while (remainder > 1e-9) {
+        double step = remainder > M_PI / 2 ? M_PI / 2 : remainder;
+        double k = 4.0 / 3.0 * tan(step / 4.0) * radius;
+        double a = angle, b = angle + dir * step;
+        double x0 = cx + radius * cos(a), y0 = cy + radius * sin(a);
+        double x1 = cx + radius * cos(b), y1 = cy + radius * sin(b);
         CGPathAddCurveToPoint(self, xform,
-                              x1 - k * sin(a), y1 + k * cos(a),
-                              x2 + k * sin(b), y2 - k * cos(b),
-                              x2, y2);
+                              x0 - dir * k * sin(a), y0 + dir * k * cos(a),
+                              x1 + dir * k * sin(b), y1 - dir * k * cos(b),
+                              x1, y1);
+        angle = b;
+        remainder -= step;
     }
 }
 
 void CGPathAddArc(CGMutablePathRef self,const CGAffineTransform *xform,CGFloat x,CGFloat y,CGFloat radius,CGFloat startRadian,CGFloat endRadian,bool clockwise) {
+    /* Host CG keeps the raw angles: a 0..2pi arc is a full circle, a 0..0 arc
+       is only the start point (fmod would collapse both to sweep 0). */
     double twoPi = 2 * M_PI;
-    double s = fmod(startRadian, twoPi), e = fmod(endRadian, twoPi);
-    double sweep;
+    double sweep = endRadian - startRadian;
     if (!clockwise) {
-        while (e < s) e += twoPi;
-        while (e - s >= twoPi) e -= twoPi;
-        sweep = e - s;
+        while (sweep < 0) sweep += twoPi;
+        while (sweep > twoPi + 1e-9) sweep -= twoPi;
+        if (sweep > twoPi) sweep = twoPi;
     } else {
-        while (e > s) e -= twoPi;
-        while (s - e >= twoPi) e += twoPi;
-        sweep = e - s;
+        while (sweep > 0) sweep -= twoPi;
+        while (sweep < -twoPi - 1e-9) sweep += twoPi;
+        if (sweep < -twoPi) sweep = -twoPi;
     }
     addArc(self, xform, x, y, radius, startRadian, sweep);
 }

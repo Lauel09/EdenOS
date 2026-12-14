@@ -428,10 +428,9 @@ BOOL    O2ContextPathContainsPoint(O2ContextRef self,O2Point point,O2PathDrawing
    if(self==nil)
     return NO;
 
-   O2AffineTransform ctm=O2ContextCurrentGState(self)->_deviceSpaceTransform;
-
-// FIX  evenOdd
-   return O2PathContainsPoint(self->_path,&ctm,point,NO);
+   /* Host CG: the point is in user space like the path, so the CTM is not
+      applied; pathMode only chooses the fill rule here (no stroke test). */
+   return O2PathContainsPoint(self->_path,NULL,point,pathMode==kO2PathEOFill);
 }
 
 void O2ContextBeginPath(O2ContextRef self) {
@@ -615,18 +614,32 @@ O2AffineTransform      O2ContextGetCTM(O2ContextRef self){
 O2Rect                 O2ContextGetClipBoundingBox(O2ContextRef self) {
    O2GState *gState;
    O2Rect result;
+   O2Rect surface;
 
    if(self==nil)
     return O2RectZero;
 
    gState=O2ContextCurrentGState(self);
    result=[gState clipBoundingBox];
-   if(result.size.width<0){
-    O2Surface *surface=[self surface];
+   surface=[gState convertRectToUserSpace:O2RectMake(0,0,O2ImageGetWidth([self surface]),O2ImageGetHeight([self surface]))];
+   if(result.size.width<0)
+    return surface;
+   if(isinf(result.origin.x) || isinf(result.origin.y))
+    return result;
 
-    return [gState convertRectToUserSpace:O2RectMake(0,0,O2ImageGetWidth(surface),O2ImageGetHeight(surface))];
+   {
+    O2Float minx=MAX(O2RectGetMinX(result),O2RectGetMinX(surface));
+    O2Float miny=MAX(O2RectGetMinY(result),O2RectGetMinY(surface));
+    O2Float maxx=MIN(O2RectGetMaxX(result),O2RectGetMaxX(surface));
+    O2Float maxy=MIN(O2RectGetMaxY(result),O2RectGetMaxY(surface));
+
+    if(maxx<minx || maxy<miny)
+     return O2RectMake(INFINITY,INFINITY,0,0);
+    result=O2RectMake(minx,miny,maxx-minx,maxy-miny);
    }
-   /* Host CG returns the pixel-aligned bounding box (F67 probe). */
+   /* Host CG: the exact box with antialiasing, the pixel-aligned one without. */
+   if(gState->_shouldAntialias && self->_allowsAntialiasing)
+    return result;
    return O2RectIntegral(result);
 }
 

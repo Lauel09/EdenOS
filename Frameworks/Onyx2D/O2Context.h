@@ -51,6 +51,7 @@ typedef enum {
     kO2InterpolationNone,
     kO2InterpolationLow,
     kO2InterpolationHigh,
+    kO2InterpolationMedium=4,
 } O2InterpolationQuality;
 
 typedef enum {
@@ -63,8 +64,8 @@ typedef enum {
     kO2BlendModeLighten,
     kO2BlendModeColorDodge,
     kO2BlendModeColorBurn,
-    kO2BlendModeHardLight,
     kO2BlendModeSoftLight,
+    kO2BlendModeHardLight,
     kO2BlendModeDifference,
     kO2BlendModeExclusion,
     // nonseperable

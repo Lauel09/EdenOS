@@ -17,29 +17,31 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 // ellipse to 4 spline bezier, http://www.tinaja.com/glib/ellipse4.pdf
 void O2MutablePathEllipseToBezier(O2Point *cp,float x,float y,float xrad,float yrad){
-   float magic=0.551784;
+   /* Host CG (CGPathAddEllipseInRect host probe): starts at the right-middle
+      point, counterclockwise, kappa = 0.5522847498307936. */
+   double magic=0.5522847498307936;
    float xmag=xrad*magic;
    float ymag=yrad*magic;
    int   i=0;
 
-	cp[i++]=O2PointMake(-xrad,0);
-	
-	cp[i++]=O2PointMake(-xrad,-ymag);
-	cp[i++]=O2PointMake(-xmag,-yrad);
-	cp[i++]=O2PointMake(0,-yrad);
-	
-	cp[i++]=O2PointMake(xmag,-yrad);
-	cp[i++]=O2PointMake(xrad,-ymag);
 	cp[i++]=O2PointMake(xrad,0);
-	
+
 	cp[i++]=O2PointMake(xrad,ymag);
 	cp[i++]=O2PointMake(xmag,yrad);
 	cp[i++]=O2PointMake(0,yrad);
-	
+
 	cp[i++]=O2PointMake(-xmag,yrad);
 	cp[i++]=O2PointMake(-xrad,ymag);
 	cp[i++]=O2PointMake(-xrad,0);
-	
+
+	cp[i++]=O2PointMake(-xrad,-ymag);
+	cp[i++]=O2PointMake(-xmag,-yrad);
+	cp[i++]=O2PointMake(0,-yrad);
+
+	cp[i++]=O2PointMake(xmag,-yrad);
+	cp[i++]=O2PointMake(xrad,-ymag);
+	cp[i++]=O2PointMake(xrad,0);
+
 	for(i=0;i<13;i++){
 		cp[i].x+=x;
 		cp[i].y+=y;
@@ -218,75 +220,43 @@ void O2PathAddRects(O2MutablePathRef self,const O2AffineTransform *matrix,const 
 }
 
 void O2PathAddArc(O2MutablePathRef self,const O2AffineTransform *matrix,O2Float x,O2Float y,O2Float radius,O2Float startRadian,O2Float endRadian,BOOL clockwise) {
-   startRadian=fmod(startRadian,M_PI*2);
-   endRadian=fmod(endRadian,M_PI*2);
+   /* Host CG (host probe): no fmod, so a 0..2pi arc is a full circle while a
+      0..0 arc is just the start point; segments are 90 degrees plus the
+      remainder, and each cubic uses the exact circle tangent k=4/3*tan(sweep/4).
+      The sweep is measured in the direction of travel from the start angle. */
+   double dir=clockwise?-1.0:1.0;
+   double sweep=(endRadian-startRadian)*dir;
+   double angle=startRadian;
+   double remainder;
+   O2Point start=O2PointMake(x+radius*cos(startRadian),y+radius*sin(startRadian));
 
-   if(clockwise){
-    float tmp=startRadian;
-    startRadian=endRadian;
-    endRadian=tmp;
-   }
+   while(sweep<-1e-5)
+    sweep+=M_PI*2;
+   if(sweep<0)
+    sweep=0;
+   while(sweep>M_PI*2+1e-5)
+    sweep-=M_PI*2;
+   if(sweep>M_PI*2)
+    sweep=M_PI*2;
 
-   if(endRadian<startRadian){
-    endRadian+=M_PI*2;
-   }
-   
-   float   radiusx=radius,radiusy=radius;
-   double  remainder=ABS(endRadian-startRadian);
-   double  delta=M_PI_2; // 90 degrees
-   int     i;
-   O2Point points[4*((int)ceil(remainder/delta)+1)];
-   int     pointsIndex=0;
-   
-   for(;remainder>0;startRadian+=delta,remainder-=delta){
-    double  sweepangle=(remainder>delta)?delta:remainder;
-    double  XY[8];
-    double  B=sin(sweepangle/2);
-    double  C=cos(sweepangle/2);
-    double  A=1-C;
-    double  X=A*4/3;
-    double  Y=B-X*(1-A)/B;
-    double  s=sin(startRadian+sweepangle/2);
-    double  c=cos(startRadian+sweepangle/2);
+   if(O2PathIsEmpty(self))
+    O2PathMoveToPoint(self,matrix,start.x,start.y);
+   else
+    O2PathAddLineToPoint(self,matrix,start.x,start.y);
 
-    XY[0]= C;
-    XY[1]=-B;
-    XY[2]= C+X;
-    XY[3]=-Y;
-    XY[4]= C+X;
-    XY[5]= Y;
-    XY[6]= C;
-    XY[7]= B;
+   remainder=sweep;
+   while(remainder>1e-6){
+    double step=(remainder>M_PI_2)?M_PI_2:remainder;
+    double k=4.0/3.0*tan(step/4.0)*radius;
+    double a=angle, b=angle+dir*step;
+    double x0=x+radius*cos(a), y0=y+radius*sin(a);
+    double x1=x+radius*cos(b), y1=y+radius*sin(b);
+    O2Point cp1=O2PointMake(x0-dir*k*sin(a),y0+dir*k*cos(a));
+    O2Point cp2=O2PointMake(x1+dir*k*sin(b),y1-dir*k*cos(b));
 
-    for(i=0;i<4;i++){
-     points[pointsIndex].x=x+(XY[i*2]*c-XY[i*2+1]*s)*radiusx;
-     points[pointsIndex].y=y+(XY[i*2]*s+XY[i*2+1]*c)*radiusy;
-     pointsIndex++;
-    }
-   }
-   
-
-   if(clockwise){
-    // just reverse points
-    for(i=0;i<pointsIndex/2;i++){
-     O2Point tmp;
-     
-     tmp=points[i];
-     points[i]=points[(pointsIndex-1)-i];
-     points[(pointsIndex-1)-i]=tmp;
-    }     
-   }
-   
-   if(pointsIndex>0){
-     if(O2PathIsEmpty(self)) {
-      O2PathMoveToPoint(self,matrix,points[0].x,points[0].y);
-     } else {
-      O2PathAddLineToPoint(self,matrix,points[0].x,points[0].y);
-     }
-    }
-   
-   for(i=0;i<pointsIndex;i+=4){
-    O2PathAddCurveToPoint(self,matrix,points[i+1].x,points[i+1].y,points[i+2].x,points[i+2].y,points[i+3].x,points[i+3].y);
+    O2PathAddCurveToPoint(self,matrix,cp1.x,cp1.y,cp2.x,cp2.y,x1,y1);
+    angle=b;
+    remainder-=step;
    }
 }
 
@@ -298,7 +268,7 @@ void O2PathAddArcToPoint(O2MutablePathRef self,const O2AffineTransform *matrix,O
    if(self->_numberOfPoints==0)
     return;
     
-   O2Point start=self->_points[self->_numberOfPoints-1];
+   O2Point start=O2PathGetCurrentPoint(self);
    O2Point mid=O2PointMake(tx1,ty1);
    O2Point end=O2PointMake(tx2,ty2);
    

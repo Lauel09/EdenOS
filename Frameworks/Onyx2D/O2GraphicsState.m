@@ -138,8 +138,18 @@ O2AffineTransform O2GStateUserSpaceTransform(O2GState *self) {
      result=pathRect;
      haveRect=YES;
     }
-    else
-     result=O2RectIntersection(result,pathRect);
+    else {
+     O2Float minx=MAX(O2RectGetMinX(result),O2RectGetMinX(pathRect));
+     O2Float miny=MAX(O2RectGetMinY(result),O2RectGetMinY(pathRect));
+     O2Float maxx=MIN(O2RectGetMaxX(result),O2RectGetMaxX(pathRect));
+     O2Float maxy=MIN(O2RectGetMaxY(result),O2RectGetMaxY(pathRect));
+
+     /* Disjoint clips are an empty clip: host CG reports CGRectNull, while a
+        zero-area clip keeps its (non-null) rect. */
+     if(maxx<minx || maxy<miny)
+      return O2RectMake(INFINITY,INFINITY,0,0);
+     result=O2RectMake(minx,miny,maxx-minx,maxy-miny);
+    }
    }
    if(!haveRect)
     return O2RectMake(0,0,-1,-1);

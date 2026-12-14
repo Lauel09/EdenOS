@@ -411,7 +411,17 @@ renderingIntent:(O2ColorRenderingIntent)renderingIntent {
    _bitmapInfo=bitmapInfo;
     _decoder=[decoder retain];
    _provider=[provider retain];
-   _decode=NULL;
+   /* Callers own their decode buffers, so keep a copy of the 16 slots every
+      CG entry point converts into (CGDecodeToO2). */
+   if(decode!=NULL){
+    size_t i;
+    O2Float *copy=NSZoneMalloc(NULL,sizeof(O2Float)*16);
+
+    for(i=0;i<16;i++)
+     copy[i]=decode[i];
+    _decode=copy;
+   } else
+    _decode=NULL;
    _cgDecode=NULL;
    _interpolate=interpolate;
    _isMask=NO;
@@ -1520,6 +1530,74 @@ O2argb8u *O2ImageRead_I8_to_argb8u(O2Image *self,int x,int y,O2argb8u *span,int 
    as you get good values at the edges.
    
    Ideally the averaging algorithms would only use the available pixels on the edges */
+
+/* CGImage decode arrays map each source sample range onto [0,1]; applied on the
+   premultiplied span so every resampling path (point, bilinear, high, 32f) sees it. */
+static void O2ImageApplyDecode_largb8u_PRE(O2Image *self,O2argb8u *span,int length){
+   const O2Float *decode=self->_decode;
+   size_t components;
+
+   if(decode==NULL)
+    return;
+   components=O2ColorSpaceGetNumberOfComponents(self->_colorSpace);
+
+   int i;
+   for(i=0;i<length;i++){
+    O2Float a=span[i].a/255.0f;
+    O2Float c[3]={span[i].r/255.0f,span[i].g/255.0f,span[i].b/255.0f};
+
+    if(components<=1){
+     O2Float v=(a>0)?c[0]/a:0;
+     v=decode[0]+v*(decode[1]-decode[0]);
+     v=(v<0)?0:((v>1)?1:v);
+     c[0]=c[1]=c[2]=v*a;
+    } else {
+     size_t k;
+     for(k=0;k<components && k<3;k++){
+      O2Float v=(a>0)?c[k]/a:0;
+      v=decode[2*k]+v*(decode[2*k+1]-decode[2*k]);
+      v=(v<0)?0:((v>1)?1:v);
+      c[k]=v*a;
+     }
+    }
+    span[i].r=(uint8_t)(c[0]*255.0f+0.5f);
+    span[i].g=(uint8_t)(c[1]*255.0f+0.5f);
+    span[i].b=(uint8_t)(c[2]*255.0f+0.5f);
+   }
+}
+
+static void O2ImageApplyDecode_largb32f_PRE(O2Image *self,O2argb32f *span,int length){
+   const O2Float *decode=self->_decode;
+   size_t components;
+
+   if(decode==NULL)
+    return;
+   components=O2ColorSpaceGetNumberOfComponents(self->_colorSpace);
+
+   int i;
+   for(i=0;i<length;i++){
+    O2Float a=span[i].a;
+    O2Float c[3]={span[i].r,span[i].g,span[i].b};
+
+    if(components<=1){
+     O2Float v=(a>0)?c[0]/a:0;
+     v=decode[0]+v*(decode[1]-decode[0]);
+     v=(v<0)?0:((v>1)?1:v);
+     c[0]=c[1]=c[2]=v*a;
+    } else {
+     size_t k;
+     for(k=0;k<components && k<3;k++){
+      O2Float v=(a>0)?c[k]/a:0;
+      v=decode[2*k]+v*(decode[2*k+1]-decode[2*k]);
+      v=(v<0)?0:((v>1)?1:v);
+      c[k]=v*a;
+     }
+    }
+    span[i].r=c[0];
+    span[i].g=c[1];
+    span[i].b=c[2];
+   }
+}
    
 ONYX2D_STATIC_INLINE void O2ImageReadTileSpanExtendEdge_largb8u_PRE(O2Image *self,int u, int v, O2argb8u *span,int length){
    int i;
@@ -1551,6 +1629,8 @@ ONYX2D_STATIC_INLINE void O2ImageReadTileSpanExtendEdge_largb8u_PRE(O2Image *sel
     if(direct!=NULL)
      span[i]=direct[0];
    }
+
+   O2ImageApplyDecode_largb8u_PRE(self,span,length);
 }
 
 void O2ImageReadTileSpanExtendEdge__largb32f_PRE(O2Image *self,int u, int v, O2argb32f *span,int length){
@@ -1581,6 +1661,8 @@ void O2ImageReadTileSpanExtendEdge__largb32f_PRE(O2Image *self,int u, int v, O2a
     if(direct!=NULL)
      span[i]=direct[0];
    }
+
+   O2ImageApplyDecode_largb32f_PRE(self,span,length);
 }
 
 ONYX2D_STATIC_INLINE int cubic_8(int v0,int v1,int v2,int v3,int fraction){
