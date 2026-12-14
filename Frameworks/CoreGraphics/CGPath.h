@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <CoreGraphics/CoreGraphicsExport.h>
+#import <CoreFoundation/CFBase.h>
 #import <CoreGraphics/CGGeometry.h>
 #import <CoreGraphics/CGAffineTransform.h>
 
@@ -24,6 +25,7 @@ typedef struct {
 } CGPathElement;
 
 typedef void (*CGPathApplierFunction)(void *info, const CGPathElement *element);
+typedef void (^CGPathApplyBlock)(const CGPathElement *element);
 
 typedef struct O2MutablePath *CGPathRef;
 typedef struct O2MutablePath *CGMutablePathRef;
@@ -39,10 +41,17 @@ COREGRAPHICS_EXPORT bool CGPathIsRect(CGPathRef self, CGRect *rect);
 COREGRAPHICS_EXPORT void CGPathApply(CGPathRef self, void *info, CGPathApplierFunction function);
 COREGRAPHICS_EXPORT CGMutablePathRef CGPathCreateMutableCopy(CGPathRef self);
 COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopy(CGPathRef self);
+COREGRAPHICS_EXPORT CGMutablePathRef CGPathCreateMutableCopyByTransformingPath(CGPathRef path, const CGAffineTransform *transform);
+COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopyByTransformingPath(CGPathRef path, const CGAffineTransform *transform);
 COREGRAPHICS_EXPORT bool CGPathContainsPoint(CGPathRef self, const CGAffineTransform *xform, CGPoint point, bool evenOdd);
 
 COREGRAPHICS_EXPORT CGMutablePathRef CGPathCreateMutable(void);
 COREGRAPHICS_EXPORT CGPathRef CGPathCreateWithRect(CGRect rect, const CGAffineTransform *transform);
+COREGRAPHICS_EXPORT CGPathRef CGPathCreateWithEllipseInRect(CGRect rect, const CGAffineTransform *transform);
+COREGRAPHICS_EXPORT CGPathRef CGPathCreateWithRoundedRect(CGRect rect, CGFloat cornerWidth, CGFloat cornerHeight, const CGAffineTransform *transform);
+COREGRAPHICS_EXPORT void CGPathAddRoundedRect(CGMutablePathRef path, const CGAffineTransform *transform, CGRect rect, CGFloat cornerWidth, CGFloat cornerHeight);
+COREGRAPHICS_EXPORT CGRect CGPathGetPathBoundingBox(CGPathRef path);
+COREGRAPHICS_EXPORT void CGPathApplyWithBlock(CGPathRef path, CGPathApplyBlock block);
 
 COREGRAPHICS_EXPORT void CGPathMoveToPoint(CGMutablePathRef self, const CGAffineTransform *xform, CGFloat x, CGFloat y);
 COREGRAPHICS_EXPORT void CGPathAddLineToPoint(CGMutablePathRef self, const CGAffineTransform *xform, CGFloat x, CGFloat y);
@@ -55,8 +64,10 @@ COREGRAPHICS_EXPORT void CGPathAddRect(CGMutablePathRef self, const CGAffineTran
 COREGRAPHICS_EXPORT void CGPathAddRects(CGMutablePathRef self, const CGAffineTransform *xform, const CGRect *rects, size_t count);
 
 COREGRAPHICS_EXPORT void CGPathAddArc(CGMutablePathRef self, const CGAffineTransform *xform, CGFloat x, CGFloat y, CGFloat radius, CGFloat startRadian, CGFloat endRadian, bool clockwise);
+COREGRAPHICS_EXPORT void CGPathAddRelativeArc(CGMutablePathRef path, const CGAffineTransform *matrix, CGFloat x, CGFloat y, CGFloat radius, CGFloat startAngle, CGFloat delta);
 COREGRAPHICS_EXPORT void CGPathAddArcToPoint(CGMutablePathRef self, const CGAffineTransform *xform, CGFloat tx1, CGFloat ty1, CGFloat tx2, CGFloat ty2, CGFloat radius);
 
 COREGRAPHICS_EXPORT void CGPathAddEllipseInRect(CGMutablePathRef self, const CGAffineTransform *xform, CGRect rect);
 
 COREGRAPHICS_EXPORT void CGPathAddPath(CGMutablePathRef self, const CGAffineTransform *xform, CGPathRef other);
+COREGRAPHICS_EXPORT CFTypeID CGPathGetTypeID(void);

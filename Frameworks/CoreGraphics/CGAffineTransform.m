@@ -99,3 +99,37 @@ CGSize CGSizeApplyAffineTransform(CGSize size,CGAffineTransform xform){
 
     return s;
 }
+
+bool CGAffineTransformEqualToTransform(CGAffineTransform t1, CGAffineTransform t2) {
+    return t1.a == t2.a && t1.b == t2.b && t1.c == t2.c &&
+           t1.d == t2.d && t1.tx == t2.tx && t1.ty == t2.ty;
+}
+
+/* Host-measured (tools/tests/F41): the bounding box of the four
+   transformed corners, not a transform of origin and size. */
+CGRect CGRectApplyAffineTransform(CGRect rect, CGAffineTransform t) {
+    CGPoint corners[4] = {
+        {CGRectGetMinX(rect), CGRectGetMinY(rect)},
+        {CGRectGetMaxX(rect), CGRectGetMinY(rect)},
+        {CGRectGetMinX(rect), CGRectGetMaxY(rect)},
+        {CGRectGetMaxX(rect), CGRectGetMaxY(rect)},
+    };
+    CGRect box;
+    for (int i = 0; i < 4; i++) {
+        CGPoint p = CGPointApplyAffineTransform(corners[i], t);
+        if (i == 0) {
+            box.origin = p;
+            box.size.width = 0;
+            box.size.height = 0;
+        } else {
+            CGFloat maxX = CGRectGetMaxX(box), maxY = CGRectGetMaxY(box);
+            if (p.x < box.origin.x) box.origin.x = p.x;
+            if (p.y < box.origin.y) box.origin.y = p.y;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y > maxY) maxY = p.y;
+            box.size.width = maxX - box.origin.x;
+            box.size.height = maxY - box.origin.y;
+        }
+    }
+    return box;
+}

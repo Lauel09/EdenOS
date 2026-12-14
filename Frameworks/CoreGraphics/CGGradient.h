@@ -1,4 +1,5 @@
 #import <CoreGraphics/CoreGraphicsExport.h>
+#import <CoreFoundation/CFBase.h>
 #import <CoreGraphics/CGGeometry.h>
 #import <CoreGraphics/CGColorSpace.h>
 #import <CoreFoundation/CFArray.h>
@@ -16,3 +17,4 @@ CGGradientRef CGGradientCreateWithColors(CGColorSpaceRef colorSpace, CFArrayRef 
 
 void CGGradientRelease(CGGradientRef self);
 CGGradientRef CGGradientRetain(CGGradientRef self);
+COREGRAPHICS_EXPORT CFTypeID CGGradientGetTypeID(void);

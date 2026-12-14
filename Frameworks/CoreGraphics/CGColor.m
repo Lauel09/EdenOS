@@ -9,6 +9,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreGraphics/CGColor.h>
 #import <Onyx2D/O2Color.h>
 #import <Onyx2D/O2ColorSpace.h>
+#import <CoreFoundation/CFString.h>
+#include <pthread.h>
 
 CGColorRef CGColorRetain(CGColorRef self) {
    return O2ColorRetain(self);
@@ -72,4 +74,30 @@ CGFloat CGColorGetAlpha(CGColorRef self) {
 
 CGPatternRef CGColorGetPattern(CGColorRef self) {
    return O2ColorGetPattern(self);
+}
+
+const CFStringRef kCGColorWhite = CFSTR("kCGColorWhite");
+const CFStringRef kCGColorBlack = CFSTR("kCGColorBlack");
+const CFStringRef kCGColorClear = CFSTR("kCGColorClear");
+
+static CGColorRef sWhite, sBlack, sClear;
+static pthread_once_t sOnce = PTHREAD_ONCE_INIT;
+
+static void createConstantColors(void) {
+    sWhite = O2ColorCreateGenericGrayWithCGFloat(1, 1);
+    sBlack = O2ColorCreateGenericGrayWithCGFloat(0, 1);
+    sClear = O2ColorCreateGenericGrayWithCGFloat(0, 0);
+}
+
+CGColorRef CGColorGetConstantColor(CFStringRef name) {
+    pthread_once(&sOnce, createConstantColors);
+    if (name == NULL)
+        return NULL;
+    if (CFEqual(name, kCGColorWhite))
+        return sWhite;
+    if (CFEqual(name, kCGColorBlack))
+        return sBlack;
+    if (CFEqual(name, kCGColorClear))
+        return sClear;
+    return NULL;
 }
