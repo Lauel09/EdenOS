@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — K7 gate PASS: retire patch16 pre-12377 kext bits (12377 2-arg _ptmf2ptf overlay, hfs off removed nspace upcalls; cold PASS r4 13:06 login:+A8-ALIVE-42, kernel 13760537 promoted)
+## 2026-12-14 — C80 gate PASS: libSystem getgroups/id parity (passwd-known user base-gid grouplist; req PASS x2 12:33/12:45 C80-GATE PASS, promoted)
 ## 2026-12-14 — C83 gate PASS: libsystem_notify+configuration parity (real configagent, sysconf/getloadavg fixes; cold PASS 503 lines)
 ## 2026-12-14 — F43 gate PASS: IOSurface breadth 3 (154 kIOSurface keys, plane-size/HPC/GPU-policy getters; 306/365 syms; cold PASS checks=553)
 ## 2026-12-14 — C82 gate PASS: socket/netdb parity probe (getaddrinfo/ifaddrs/sockopt/poll/loopback+unix sockets vs host golden; cold PASS x2)
