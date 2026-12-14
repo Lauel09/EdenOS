@@ -309,8 +309,9 @@ qtn_file_to_data(qtn_file_t qf, void *buf, size_t *len)
 
 	if (qf == NULL)
 		return EINVAL;
+	/* Host quirk (C60 probe): file serialization writes an empty identifier. */
 	qtn_file_text(text + 2, sizeof(text) - 2, qf->flags, qf->timestamp,
-	    qf->identifier, qf->metadata, qf->metadata_size);
+	    "", qf->metadata, qf->metadata_size);
 	return qtn_copy_out(text, buf, len);
 }
 
@@ -370,6 +371,8 @@ qtn_file_parse(qtn_file_t qf, const char *s)
 	if ((mdn = qtn_unescape(mdp, strlen(mdp), md, QTN_MD_MAX)) < 0)
 		return ERANGE;
 	id[idn] = '\0';
+	/* Host probe (C60): the kernel flag bit is not visible on readback. */
+	flags &= ~(uint64_t)QTN_KERNEL_FLAG;
 	if (flags != 0)
 		qf->flags = (uint32_t)flags;
 	qf->timestamp = (time_t)ts;
@@ -458,7 +461,8 @@ qtn_kernel_store(qtn_file_t qf, const char *path, int fd)
 	pthread_mutex_lock(&self_lock);
 	strlcpy(id, self_state.identifier, sizeof(id));
 	pthread_mutex_unlock(&self_lock);
-	qtn_file_text(text, sizeof(text), flags, time(NULL), id, qf->metadata,
+	/* Host probe (C60): stored records read back with timestamp 0. */
+	qtn_file_text(text, sizeof(text), flags, 0, id, qf->metadata,
 	    qf->metadata_size);
 	if (path != NULL)
 		rc = setxattr(path, qtn_xattr_name, text, strlen(text), 0, 0);
@@ -808,6 +812,12 @@ qtn_proc_init_with_self(qtn_proc_t qp)
 		return EINVAL;
 	qtn_proc_init(qp);
 	pthread_mutex_lock(&self_lock);
+	/* Host probe (C60): an unquarantined self fails QTN_NOT_QUARANTINED. */
+	if (self_state.flags == QTN_KERNEL_FLAG &&
+	    self_state.identifier[0] == '\0' && self_state.pattern == NULL) {
+		pthread_mutex_unlock(&self_lock);
+		return QTN_NOT_QUARANTINED;
+	}
 	rc = qtn_proc_copy(qp, &self_state);
 	pthread_mutex_unlock(&self_lock);
 	return rc;

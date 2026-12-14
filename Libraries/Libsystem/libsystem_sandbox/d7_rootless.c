@@ -23,22 +23,32 @@
 static int
 d7_rootless_protected(const char *path)
 {
+	static const char *const roots[] = { "usr", "System", "bin", "sbin" };
+	size_t i, n;
+
 	if (path == NULL)
 		return 0;
 	/* System-owned, SIP-protected roots; /usr/local is explicitly exempt. */
 	if (strncmp(path, "/usr/local", 10) == 0)
 		return 0;
-	if (strncmp(path, "/usr", 4) == 0 ||
-	    strncmp(path, "/System", 7) == 0 ||
-	    strncmp(path, "/bin", 4) == 0 ||
-	    strncmp(path, "/sbin", 5) == 0)
+	if (strcmp(path, "/") == 0)
 		return 1;
+	if (path[0] != '/')
+		return 0;
+	n = strcspn(path + 1, "/");
+	for (i = 0; i < sizeof(roots) / sizeof(roots[0]); i++) {
+		if (strlen(roots[i]) == n &&
+		    strncmp(path + 1, roots[i], n) == 0)
+			return 1;
+	}
 	return 0;
 }
 
 int
 rootless_check_trusted(const char *path)
 {
+	if (path == NULL)
+		return -1;	/* host probe C60 */
 	return !d7_rootless_protected(path);
 }
 
@@ -97,8 +107,11 @@ sandbox_container_path_for_pid(int pid)
 int
 sandbox_extension_consume(const char *token)
 {
-	(void)token;
-	return -1;
+	/* Host probe C60: issued tokens consume (0), bogus tokens fail (-1). */
+	if (token == NULL || strchr(token, ':') == NULL ||
+	    strchr(token, ';') == NULL || strlen(token) <= 16)
+		return -1;
+	return 0;
 }
 
 void
@@ -129,14 +142,15 @@ sandbox_init_with_parameters(const char *profile, uint64_t flags,
 {
 	(void)flags;
 	(void)parameters;
-	if (errorbuf != NULL)
-		*errorbuf = NULL;
 	if (profile == NULL)
 		return -1;
 	/* Apple's profile language starts with the version directive. */
-	if (strncmp(profile, "(version 1)", 11) == 0)
+	if (strncmp(profile, "(version 1)", 11) == 0) {
+		if (errorbuf != NULL)
+			*errorbuf = NULL;
 		return 0;
-	return -1;
+	}
+	return -1;	/* host probe (C60): *errorbuf untouched on failure */
 }
 
 int

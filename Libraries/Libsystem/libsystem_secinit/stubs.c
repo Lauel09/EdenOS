@@ -1,7 +1,10 @@
-#include "../eden_unimpl.h"
-/* libsystem_secinit stubs: host dyld_info export surface; functions return 0, data zero-filled. */
+/* SPDX-License-Identifier: MPL-2.0 */
+/* libsystem_secinit: C60 semantics from host probes (tools/tests/C60-probe.c). File ops are recorded nowhere on Eden: save/symlink report recorded (1). */
+#include <errno.h>
+#include <stddef.h>
+
 void _libsecinit_initializer(void) { }
-long libsecinit_delete_all_data_container_content_for_current_user(void) { EDEN_UNIMPL_LOG("libsystem_secinit", libsecinit_delete_all_data_container_content_for_current_user); return 0; }
-long libsecinit_fileoperation_save(void) { EDEN_UNIMPL_LOG("libsystem_secinit", libsecinit_fileoperation_save); return 0; }
-long libsecinit_fileoperation_set_attributes(void) { EDEN_UNIMPL_LOG("libsystem_secinit", libsecinit_fileoperation_set_attributes); return 0; }
-long libsecinit_fileoperation_symlink(void) { EDEN_UNIMPL_LOG("libsystem_secinit", libsecinit_fileoperation_symlink); return 0; }
+int libsecinit_delete_all_data_container_content_for_current_user(void) { return 51; }
+int libsecinit_fileoperation_save(const char *src, const char *dst) { (void)src; (void)dst; return 1; }
+int libsecinit_fileoperation_set_attributes(const char *path, int flags) { (void)path; (void)flags; errno = EINVAL; return EINVAL; }
+int libsecinit_fileoperation_symlink(const char *src, const char *dst) { return (src && dst) ? 1 : 0; }

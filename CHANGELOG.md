@@ -1,5 +1,7 @@
 # Changelog
 
+## 2026-12-14 — C60 gate PASS: libSystem permission-surface parity (sandbox 162/162, quarantine 78/78 incl. responsibility_*, eligibility/symptoms/secinit probed semantics, small system libs present; permissive/FREEDOM, host-differential 535-check probe vs committed golden, warm guest PASS)
+
 ## 2026-12-14 — C58 gate PASS: libsystem_trace/os_log/os_activity parity (195/195 SDK symbols, expanded os_log_pack_send, backtrace, os_trace_* host semantics; host-differential probe vs committed golden, warm guest PASS x2)
 
 ## 2026-12-14 — C57 gate PASS: libcompiler_rt (all 73 host exports differential: atomics, __int128 div/mod, float/half conversions, complex) + libsystem_configuration dns_configuration_copy/notify (host goldens committed, warm guest PASS)
