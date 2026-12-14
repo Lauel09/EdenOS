@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - B45 gate PASS: Security breadth 7 (SecItem_ios, SecIdentity, SecAccess, Authorization, SecTrustSettings, SecTrustStore; warm 1/1)
 ## 2026-12-15 - F62 gate PASS: IOSurface offscreen breadth 2 (cross-process metadata page, 133 checks; F60 regression green)
 ## 2026-12-15 - F59 gate PASS: CoreData breadth 1 (predicates, stores, migration families, FRC; 480 exports)
 ## 2026-12-15 - B43 gate PASS: DNS/mDNS breadth 2 (skip unreachable nameservers, timely negative answers; resolver breadth probe)
