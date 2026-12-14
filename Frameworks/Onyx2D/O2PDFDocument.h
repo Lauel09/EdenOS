@@ -23,6 +23,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (O2PDFDictionary *)catalog;
 - (O2PDFDictionary *)infoDictionary;
 - (O2PDFDictionary *)encryptDictionary;
+- (BOOL)isEncrypted;
+- (BOOL)isUnlocked;
+- (BOOL)isOwnerUnlocked;
+- (BOOL)unlockWithPassword:(const char *)password;
+- (int)permissions;
 
 - (int)pageCount;
 - (O2PDFPage *)pageAtNumber:(int)pageNumber;

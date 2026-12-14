@@ -8,8 +8,82 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <CoreGraphics/CGBitmapContext.h>
 #import <Onyx2D/O2BitmapContext.h>
+#import <Onyx2D/O2ColorSpace.h>
+
+/* Pixel formats Apple refuses, measured on the host (tools/tests/F67): the
+   remaining combinations keep their previous O2 behavior. */
+static BOOL CGBitmapInfoIsSupported(CGColorSpaceRef colorSpace,size_t bitsPerComponent,size_t bitsPerPixel,CGBitmapInfo bitmapInfo) {
+   CGImageAlphaInfo alpha=(CGImageAlphaInfo)(bitmapInfo&kCGBitmapAlphaInfoMask);
+   unsigned order=bitmapInfo&kCGBitmapByteOrderMask;
+   O2ColorSpaceModel model=O2ColorSpaceGetModel(colorSpace);
+
+   if((bitmapInfo&kCGBitmapFloatComponents) && bitsPerComponent!=32)
+    return NO;
+
+   if(order==kCGBitmapByteOrder16Little || order==kCGBitmapByteOrder16Big) {
+    if(bitsPerPixel!=16)
+     return NO;
+   }
+   else if(order==kCGBitmapByteOrder32Little || order==kCGBitmapByteOrder32Big) {
+    if(bitsPerPixel!=32)
+     return NO;
+   }
+
+   switch(model) {
+    case kO2ColorSpaceModelRGB:
+     switch(alpha) {
+      case kCGImageAlphaPremultipliedLast:
+      case kCGImageAlphaPremultipliedFirst:
+      case kCGImageAlphaNoneSkipLast:
+      case kCGImageAlphaNoneSkipFirst:
+       break;
+      default:
+       return NO;
+     }
+     break;
+
+    case kO2ColorSpaceModelMonochrome:
+     switch(alpha) {
+      case kCGImageAlphaNone:
+      case kCGImageAlphaOnly:
+      case kCGImageAlphaPremultipliedLast:
+       break;
+      case kCGImageAlphaNoneSkipLast:
+       if(order!=kCGBitmapByteOrderDefault)
+        return NO;
+       break;
+      default:
+       return NO;
+     }
+     break;
+
+    case kO2ColorSpaceModelCMYK:
+     if(alpha!=kCGImageAlphaNone)
+      return NO;
+     break;
+
+    default:
+     break;
+   }
+   return YES;
+}
 
 CGContextRef CGBitmapContextCreate(void *bytes,size_t width,size_t height,size_t bitsPerComponent,size_t bytesPerRow,CGColorSpaceRef colorSpace,CGBitmapInfo bitmapInfo) {
+   if(colorSpace==NULL)
+    return NULL;
+   if(bytes!=NULL && bytesPerRow==0)
+    return NULL;
+
+   size_t components=O2ColorSpaceGetNumberOfComponents(colorSpace);
+   CGImageAlphaInfo alpha=(CGImageAlphaInfo)(bitmapInfo&kCGBitmapAlphaInfoMask);
+   size_t bitsPerPixel=bitsPerComponent*components;
+
+   if(alpha!=kCGImageAlphaNone && alpha!=kCGImageAlphaOnly)
+    bitsPerPixel+=bitsPerComponent;
+
+   if(!CGBitmapInfoIsSupported(colorSpace,bitsPerComponent,bitsPerPixel,bitmapInfo))
+    return NULL;
+
    return O2BitmapContextCreate(bytes,width,height,bitsPerComponent,bytesPerRow,colorSpace,bitmapInfo);
 }
 
@@ -34,6 +108,8 @@ size_t CGBitmapContextGetBytesPerRow(CGContextRef self) {
 }
 
 CGColorSpaceRef CGBitmapContextGetColorSpace(CGContextRef self) {
+   if(CGBitmapContextGetAlphaInfo(self)==kCGImageAlphaOnly)
+    return NULL;
    return O2BitmapContextGetColorSpace(self);
 }
 

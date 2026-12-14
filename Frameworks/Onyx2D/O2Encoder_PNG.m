@@ -61,8 +61,34 @@ void O2PNGEncoderWriteImage(O2PNGEncoderRef self,O2ImageRef image,CFDictionaryRe
 	int bpr = O2ImageGetBytesPerRow(image);
 	png_bytep *row_pointers = calloc(sizeof(void *), height);
 	const uint8_t *bytes = [image directBytes];
+	O2ImageAlphaInfo alphaInfo = O2ImageGetAlphaInfo(image);
+	int alphaIndex = -1;
+	if (O2ImageGetBitsPerPixel(image) == 32) {
+		BOOL little = ((O2ImageGetBitmapInfo(image) & kO2BitmapByteOrderMask) == kO2BitmapByteOrder32Little);
+
+		if (alphaInfo == kO2ImageAlphaPremultipliedLast)
+			alphaIndex = little ? 0 : 3;
+		else if (alphaInfo == kO2ImageAlphaPremultipliedFirst)
+			alphaIndex = little ? 3 : 0;
+	}
+	/* PNG samples are unassociated: premultiplied images are converted back. */
 	for (int i = 0; i < height; ++i) {
-		row_pointers[i] = (uint8_t *)(bytes + i*bpr);
+		if (alphaIndex < 0) {
+			row_pointers[i] = (uint8_t *)(bytes + i*bpr);
+			continue;
+		}
+		uint8_t *row = malloc(bpr);
+		memcpy(row, bytes + i*bpr, bpr);
+		for (size_t x = 0; x < width; x++) {
+			uint8_t *px = row + x*4;
+			uint8_t a = px[alphaIndex];
+
+			for (int j = 0; j < 4; j++) {
+				if (j != alphaIndex)
+					px[j] = (a == 0) ? 0 : (uint8_t)(((unsigned)px[j] * 255u + a / 2u) / a);
+			}
+		}
+		row_pointers[i] = row;
 	}
 	
 	png_structp png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
@@ -148,6 +174,10 @@ void O2PNGEncoderWriteImage(O2PNGEncoderRef self,O2ImageRef image,CFDictionaryRe
 		return;
 	}
 	png_write_image(png_ptr, row_pointers);
+	if (alphaIndex >= 0) {
+		for (int i = 0; i < height; ++i)
+			free(row_pointers[i]);
+	}
 	
 	
 	if (setjmp(png_jmpbuf(png_ptr))) {

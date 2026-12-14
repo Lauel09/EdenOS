@@ -80,6 +80,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _xref;
 }
 
+-(void)setObjectNumber:(O2PDFInteger)number generation:(O2PDFInteger)generation {
+   _objectNumber=number;
+   _generation=generation;
+}
+
 -(NSData *)resultData {
    O2PDFInteger     length;
    NSData          *result;
@@ -93,6 +98,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
 
    result=_data;
+   if(_xref!=nil)
+    result=[_xref decryptData:result objectNumber:_objectNumber generation:_generation];
        
    if([_dictionary getNameForKey:"Filter" value:&name]){
     

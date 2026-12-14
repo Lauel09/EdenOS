@@ -13,6 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @class O2PDFObject;
 @class O2PDFxrefEntry;
 @class O2PDFDictionary;
+@class O2PDFCrypt;
 
 @interface O2PDFxref : NSObject {
     NSData *_data;
@@ -21,6 +22,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSMapTable *_entryToObject;
     NSMutableArray *_entriesInOrder;
     O2PDFDictionary *_trailer;
+    O2PDFCrypt *_crypt;
+    BOOL _cryptChecked;
 }
 
 - initWithData:(NSData *)data;
@@ -38,6 +41,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)addEntry:(O2PDFxrefEntry *)entry;
 - (void)addEntry:(O2PDFxrefEntry *)entry object:(O2PDFObject *)object;
 - (void)setTrailer:(O2PDFDictionary *)trailer;
+
+- (BOOL)isEncrypted;
+- (BOOL)isUnlocked;
+- (BOOL)isOwnerUnlocked;
+- (BOOL)unlockWithPassword:(const char *)password;
+- (int)permissions;
+- (NSData *)decryptData:(NSData *)data objectNumber:(O2PDFInteger)number generation:(O2PDFInteger)generation;
 
 - (void)encodeWithPDFContext:(O2PDFContext *)encoder;
 

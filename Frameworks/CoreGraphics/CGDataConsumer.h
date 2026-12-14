@@ -27,4 +27,5 @@ COREGRAPHICS_EXPORT CGDataConsumerRef CGDataConsumerCreate(void *info, const CGD
 COREGRAPHICS_EXPORT CGDataConsumerRef CGDataConsumerCreateWithURL(CFURLRef url);
 
 COREGRAPHICS_EXPORT void CGDataConsumerRelease(CGDataConsumerRef self);
+COREGRAPHICS_EXPORT CGDataConsumerRef CGDataConsumerRetain(CGDataConsumerRef self);
 COREGRAPHICS_EXPORT CFTypeID CGDataConsumerGetTypeID(void);

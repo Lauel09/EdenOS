@@ -18,6 +18,31 @@ typedef O2DataProvider *O2DataProviderRef;
 
 typedef void (*O2DataProviderReleaseDataCallback)(void *info, const void *data, size_t size);
 
+// These types and structures must match the corresponding CG ones
+typedef size_t (*O2DataProviderGetBytesCallback)(void *info, void *buffer, size_t count);
+typedef off_t (*O2DataProviderSkipForwardCallback)(void *info, off_t count);
+typedef void (*O2DataProviderRewindCallback)(void *info);
+typedef void (*O2DataProviderReleaseInfoCallback)(void *info);
+typedef const void *(*O2DataProviderGetBytePointerCallback)(void *info);
+typedef void (*O2DataProviderReleaseBytePointerCallback)(void *info, const void *pointer);
+typedef size_t (*O2DataProviderGetBytesAtPositionCallback)(void *info, void *buffer, off_t position, size_t count);
+
+typedef struct {
+    unsigned int version;
+    O2DataProviderGetBytesCallback getBytes;
+    O2DataProviderSkipForwardCallback skipForward;
+    O2DataProviderRewindCallback rewind;
+    O2DataProviderReleaseInfoCallback releaseInfo;
+} O2DataProviderSequentialCallbacks;
+
+typedef struct {
+    unsigned int version;
+    O2DataProviderGetBytePointerCallback getBytePointer;
+    O2DataProviderReleaseBytePointerCallback releaseBytePointer;
+    O2DataProviderGetBytesAtPositionCallback getBytesAtPosition;
+    O2DataProviderReleaseInfoCallback releaseInfo;
+} O2DataProviderDirectCallbacks;
+
 @interface O2DataProvider : NSObject {
     NSInputStream *_inputStream;
     NSData *_data;
@@ -25,16 +50,25 @@ typedef void (*O2DataProviderReleaseDataCallback)(void *info, const void *data, 
     BOOL _isDirectAccess;
     const void *_bytes;
     size_t _length;
+    void *_info;
+    int _providerKind;
+    O2DataProviderSequentialCallbacks _sequentialCallbacks;
+    O2DataProviderDirectCallbacks _directCallbacks;
 }
 
 - initWithURL:(NSURL *)url;
 - initWithBytes:(const void *)bytes length:(size_t)length;
 - initWithData:(NSData *)data;
+- initWithDirectInfo:(void *)info size:(off_t)size callbacks:(const O2DataProviderDirectCallbacks *)callbacks;
+- initWithSequentialInfo:(void *)info callbacks:(const O2DataProviderSequentialCallbacks *)callbacks;
 
 O2DataProviderRef O2DataProviderCreateWithData(void *info, const void *data, size_t size, O2DataProviderReleaseDataCallback releaseCallback);
 O2DataProviderRef O2DataProviderCreateWithCFData(CFDataRef data);
 O2DataProviderRef O2DataProviderCreateWithURL(NSURL *url);
 O2DataProviderRef O2DataProviderCreateWithFilename(const char *pathCString);
+O2DataProviderRef O2DataProviderCreateDirect(void *info, off_t size, const O2DataProviderDirectCallbacks *callbacks);
+O2DataProviderRef O2DataProviderCreateSequential(void *info, const O2DataProviderSequentialCallbacks *callbacks);
+void *O2DataProviderGetInfo(O2DataProviderRef self);
 O2DataProviderRef O2DataProviderRetain(O2DataProviderRef self);
 void O2DataProviderRelease(O2DataProviderRef self);
 CFDataRef O2DataProviderCopyData(O2DataProviderRef self);

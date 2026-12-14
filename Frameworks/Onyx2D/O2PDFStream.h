@@ -16,6 +16,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSData *_data;
     NSData *_resultData;
     O2PDFxref *_xref;
+    O2PDFInteger _objectNumber;
+    O2PDFInteger _generation;
 }
 
 + (O2PDFStream *)pdfStream;
@@ -25,6 +27,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - initWithDictionary:(O2PDFDictionary *)dictionary xref:(O2PDFxref *)xref position:(O2PDFInteger)position;
 
 - (O2PDFxref *)xref;
+- (void)setObjectNumber:(O2PDFInteger)number generation:(O2PDFInteger)generation;
 - (O2PDFDictionary *)dictionary;
 - (NSData *)data;
 - (NSMutableData *)mutableData;

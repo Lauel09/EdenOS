@@ -40,6 +40,35 @@ const CFStringRef kCGColorSpaceITUR_2020_HLG = CFSTR("kCGColorSpaceITUR_2020_HLG
 const CFStringRef kCGColorSpaceITUR_2020_PQ = CFSTR("kCGColorSpaceITUR_2020_PQ");
 const CFStringRef kCGColorSpaceAdobeRGB1998 = CFSTR("kCGColorSpaceAdobeRGB1998");
 const CFStringRef kCGColorSpaceDCIP3 = CFSTR("kCGColorSpaceDCIP3");
+const CFStringRef kCGColorSpaceACESCGLinear = CFSTR("kCGColorSpaceACESCGLinear");
+const CFStringRef kCGColorSpaceCoreMedia709 = CFSTR("kCGColorSpaceCoreMedia709");
+const CFStringRef kCGColorSpaceDisplayP3_709OETF = CFSTR("kCGColorSpaceDisplayP3_709OETF");
+const CFStringRef kCGColorSpaceDisplayP3_PQ_EOTF = CFSTR("kCGColorSpaceDisplayP3_PQ_EOTF");
+const CFStringRef kCGColorSpaceDisplayRGB = CFSTR("kCGColorSpaceDisplayRGB");
+const CFStringRef kCGColorSpaceExtendedDisplayP3 = CFSTR("kCGColorSpaceExtendedDisplayP3");
+const CFStringRef kCGColorSpaceExtendedITUR_2020 = CFSTR("kCGColorSpaceExtendedITUR_2020");
+const CFStringRef kCGColorSpaceExtendedLinearDisplayP3 = CFSTR("kCGColorSpaceExtendedLinearDisplayP3");
+const CFStringRef kCGColorSpaceExtendedLinearGray = CFSTR("kCGColorSpaceExtendedLinearGray");
+const CFStringRef kCGColorSpaceExtendedLinearITUR_2020 = CFSTR("kCGColorSpaceExtendedLinearITUR_2020");
+const CFStringRef kCGColorSpaceExtendedLinearSRGB = CFSTR("kCGColorSpaceExtendedLinearSRGB");
+const CFStringRef kCGColorSpaceExtendedRange = CFSTR("kCGColorSpaceExtendedRange");
+const CFStringRef kCGColorSpaceGenericExtendedLinearRGB = CFSTR("kCGColorSpaceGenericExtendedLinearRGB");
+const CFStringRef kCGColorSpaceGenericHDR = CFSTR("kCGColorSpaceGenericHDR");
+const CFStringRef kCGColorSpaceITUR_2020_PQ_EOTF = CFSTR("kCGColorSpaceITUR_2020_PQ_EOTF");
+const CFStringRef kCGColorSpaceITUR_2020_sRGBGamma = CFSTR("kCGColorSpaceITUR_2020_sRGBGamma");
+const CFStringRef kCGColorSpaceITUR_2100_HLG = CFSTR("kCGColorSpaceITUR_2100_HLG");
+const CFStringRef kCGColorSpaceITUR_2100_PQ = CFSTR("kCGColorSpaceITUR_2100_PQ");
+const CFStringRef kCGColorSpaceITUR_709_HLG = CFSTR("kCGColorSpaceITUR_709_HLG");
+const CFStringRef kCGColorSpaceITUR_709_PQ = CFSTR("kCGColorSpaceITUR_709_PQ");
+const CFStringRef kCGColorSpaceLinearDisplayP3 = CFSTR("kCGColorSpaceLinearDisplayP3");
+const CFStringRef kCGColorSpaceLinearITUR_2020 = CFSTR("kCGColorSpaceLinearITUR_2020");
+const CFStringRef kCGColorSpacePerceptualStandardRGB = CFSTR("kCGColorSpacePerceptualStandardRGB");
+const CFStringRef kCGColorSpaceROMMRGB = CFSTR("kCGColorSpaceROMMRGB");
+const CFStringRef kCGColorSpaceUncalibratedCMYK = CFSTR("kCGColorSpaceUncalibratedCMYK");
+const CFStringRef kCGColorSpaceUncalibratedGray = CFSTR("kCGColorSpaceUncalibratedGray");
+const CFStringRef kCGColorSpaceUncalibratedRGB = CFSTR("kCGColorSpaceUncalibratedRGB");
+const CFStringRef kCGColorSpace_Attachment_ICC_Data = CFSTR("kCGColorSpace_Attachment_ICC_Data");
+const CFStringRef kCGColorSpaceAttachment_CICP_data = CFSTR("kCGColorSpaceAttachment_CICP_data");
 
 /* A space of a model Onyx2D has no creator for (Lab, XYZ). The model is
    what CGColorSpaceGetModel and the conversion code read. */
@@ -171,6 +200,18 @@ static CGNamedSpace sNamed[] = {
     {&kCGColorSpaceITUR_2020_PQ, "kCGColorSpaceITUR_2100_PQ", 1, 3, false, true, false, true, true, true, NULL},
     {&kCGColorSpaceAdobeRGB1998, "kCGColorSpaceAdobeRGB1998", 1, 3, false, false, false, false, true, false, NULL},
     {&kCGColorSpaceDCIP3, "kCGColorSpaceDCIP3", 1, 3, false, false, false, false, true, false, NULL},
+    {&kCGColorSpaceACESCGLinear, "kCGColorSpaceACESCGLinear", 1, 3, false, false, false, false, true, false, NULL},
+    {&kCGColorSpaceCoreMedia709, "kCGColorSpaceCoreMedia709", 1, 3, false, false, false, false, false, false, NULL},
+    {&kCGColorSpaceDisplayP3_709OETF, "kCGColorSpaceDisplayP3_709OETF", 1, 3, false, false, false, false, true, false, NULL},
+    {&kCGColorSpaceGenericHDR, "kCGColorSpaceGenericExtendedLinearRGB", 1, 3, true, false, false, false, true, false, NULL},
+    {&kCGColorSpaceITUR_2020_sRGBGamma, "kCGColorSpaceITUR_2020_sRGBGamma", 1, 3, false, false, false, false, true, false, NULL},
+    {&kCGColorSpaceITUR_709_HLG, "kCGColorSpaceITUR_709_HLG", 1, 3, false, true, true, false, false, true, NULL},
+    {&kCGColorSpaceITUR_709_PQ, "kCGColorSpaceITUR_709_PQ", 1, 3, false, true, false, true, false, true, NULL},
+    {&kCGColorSpacePerceptualStandardRGB, "kCGColorSpacePerceptualStandardRGB", 1, 3, false, false, false, false, false, false, NULL},
+    {&kCGColorSpaceROMMRGB, "kCGColorSpaceROMMRGB", 1, 3, false, false, false, false, true, false, NULL},
+    {&kCGColorSpaceUncalibratedCMYK, "kCGColorSpaceUncalibratedCMYK", 2, 4, false, false, false, false, false, false, NULL},
+    {&kCGColorSpaceUncalibratedGray, "kCGColorSpaceUncalibratedGray", 0, 1, false, false, false, false, false, false, NULL},
+    {&kCGColorSpaceUncalibratedRGB, "kCGColorSpaceUncalibratedRGB", 1, 3, false, false, false, false, false, false, NULL},
 };
 
 #define CG_NAMED_COUNT (sizeof sNamed / sizeof sNamed[0])
@@ -318,6 +359,43 @@ CGColorSpaceRef CGColorSpaceCreatePattern(CGColorSpaceRef baseSpace) {
    return [[CGColorSpace_pattern alloc] initWithBaseSpace:baseSpace];
 }
 
+static CGColorSpaceRef namedFromCString(const char *name);
+
+typedef struct {
+    const CFStringRef *key;
+    const char *canonical;
+} CGAlias;
+
+static const CGAlias sAliases[] = {
+    {&kCGColorSpaceDisplayRGB, "kCGColorSpaceSRGB"},
+    {&kCGColorSpaceDisplayP3_PQ_EOTF, "kCGColorSpaceDisplayP3_PQ"},
+    {&kCGColorSpaceITUR_2020_PQ_EOTF, "kCGColorSpaceITUR_2020_PQ"},
+    {&kCGColorSpaceITUR_2100_HLG, "kCGColorSpaceITUR_2020_HLG"},
+    {&kCGColorSpaceITUR_2100_PQ, "kCGColorSpaceITUR_2020_PQ"},
+};
+
+static CGColorSpaceRef createFamilyVariant(const char *name) {
+    for (size_t i = 0; i < sizeof sFamilies / sizeof sFamilies[0]; i++) {
+        const CGFamily *f = &sFamilies[i];
+        BOOL extended = NO, linearized = NO;
+
+        if (f->linear != NULL && strcmp(name, f->linear) == 0)
+            linearized = YES;
+        else if (f->extended != NULL && strcmp(name, f->extended) == 0)
+            extended = YES;
+        else if (f->extendedLinear != NULL && strcmp(name, f->extendedLinear) == 0)
+            extended = linearized = YES;
+        else
+            continue;
+        CGColorSpaceRef base = namedFromCString(f->base);
+        CGColorSpaceRef result = variantCreate(base, extended, linearized);
+        if (base != NULL)
+            O2ColorSpaceRelease(base);
+        return result;
+    }
+    return NULL;
+}
+
 CGColorSpaceRef CGColorSpaceCreateWithName(CFStringRef name) {
     if (name == NULL)
         return NULL;
@@ -325,6 +403,12 @@ CGColorSpaceRef CGColorSpaceCreateWithName(CFStringRef name) {
     for (size_t i = 0; i < CG_NAMED_COUNT; i++)
         if (CFEqual(name, *sNamed[i].key))
             return O2ColorSpaceRetain(sNamed[i].space);
+    for (size_t i = 0; i < sizeof sAliases / sizeof sAliases[0]; i++)
+        if (CFEqual(name, *sAliases[i].key))
+            return namedFromCString(sAliases[i].canonical);
+    char buffer[256];
+    if (CFStringGetCString(name, buffer, sizeof buffer, kCFStringEncodingUTF8))
+        return createFamilyVariant(buffer);
     return NULL;
 }
 
@@ -347,7 +431,7 @@ CFStringRef CGColorSpaceGetName(CGColorSpaceRef self) {
         return [(CGColorSpace_variant *)self variantName];
     CGNamedSpace *entry = namedEntry(self);
     if (entry != NULL)
-        return *entry->key;
+        return CFStringCreateWithCString(NULL, entry->name, kCFStringEncodingUTF8);
     return deviceName(self);
 }
 
@@ -387,14 +471,20 @@ CGColorSpaceRef CGColorSpaceCopyBaseColorSpace(CGColorSpaceRef space) {
 }
 
 CGColorSpaceModel CGColorSpaceGetModel(CGColorSpaceRef self) {
-    CGNamedSpace *entry = namedEntry(self);
+    CGNamedSpace *entry;
+    if (self == NULL)
+        return kCGColorSpaceModelUnknown;
+    entry = namedEntry(self);
     if (entry != NULL)
         return (CGColorSpaceModel)entry->model;
     return O2ColorSpaceGetModel(self);
 }
 
 size_t CGColorSpaceGetNumberOfComponents(CGColorSpaceRef self) {
-    CGNamedSpace *entry = namedEntry(self);
+    CGNamedSpace *entry;
+    if (self == NULL)
+        return 0;
+    entry = namedEntry(self);
     if (entry != NULL)
         return (size_t)entry->comps;
     if (self != NULL && O2ColorSpaceGetModel(self) == kO2ColorSpaceModelPattern) {

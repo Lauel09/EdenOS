@@ -79,6 +79,26 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return result;
 }
 
+-(BOOL)isEncrypted {
+   return [_xref isEncrypted];
+}
+
+-(BOOL)isUnlocked {
+   return [_xref isUnlocked];
+}
+
+-(BOOL)isOwnerUnlocked {
+   return [_xref isOwnerUnlocked];
+}
+
+-(BOOL)unlockWithPassword:(const char *)password {
+   return [_xref unlockWithPassword:password];
+}
+
+-(int)permissions {
+   return [_xref permissions];
+}
+
 -(O2PDFDictionary *)pagesRoot {
    O2PDFDictionary *result;
    

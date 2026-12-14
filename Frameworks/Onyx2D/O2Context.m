@@ -626,7 +626,8 @@ O2Rect                 O2ContextGetClipBoundingBox(O2ContextRef self) {
 
     return [gState convertRectToUserSpace:O2RectMake(0,0,O2ImageGetWidth(surface),O2ImageGetHeight(surface))];
    }
-   return result;
+   /* Host CG returns the pixel-aligned bounding box (F67 probe). */
+   return O2RectIntegral(result);
 }
 
 O2AffineTransform      O2ContextGetTextMatrix(O2ContextRef self) {
@@ -1191,7 +1192,9 @@ void O2ContextFillEllipseInRect(O2ContextRef self,O2Rect rect) {
 }
 
 static BOOL O2ContextHasShadow(O2ContextRef self) {
-   return O2ContextCurrentGState(self)->_shadowKernel!=NULL;
+   O2GState *gState=O2ContextCurrentGState(self);
+
+   return gState->_shadowKernel!=NULL || gState->_shadowColor!=NULL;
 }
 
 void O2ContextDrawPath(O2ContextRef self,O2PathDrawingMode pathMode) {

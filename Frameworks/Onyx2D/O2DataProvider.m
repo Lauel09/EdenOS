@@ -53,6 +53,26 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return result;
 }
 
+-initWithDirectInfo:(void *)info size:(off_t)size callbacks:(const O2DataProviderDirectCallbacks *)callbacks {
+   _info=info;
+   _providerKind=1;
+   _directCallbacks=*callbacks;
+   _isDirectAccess=YES;
+   _length=(size_t)size;
+   _bytes=NULL;
+   _data=nil;
+   return self;
+}
+
+-initWithSequentialInfo:(void *)info callbacks:(const O2DataProviderSequentialCallbacks *)callbacks {
+   _info=info;
+   _providerKind=2;
+   _sequentialCallbacks=*callbacks;
+   _isDirectAccess=NO;
+   _data=nil;
+   return self;
+}
+
 O2DataProviderRef O2DataProviderCreateWithData(void *info,const void *data,size_t size,O2DataProviderReleaseDataCallback releaseCallback) {
    return [[O2DataProvider alloc] initWithBytes:data length:size];
 }
@@ -69,6 +89,28 @@ O2DataProviderRef O2DataProviderCreateWithFilename(const char *pathCString) {
    return [[O2DataProvider alloc] initWithFilename:pathCString];
 }
 
+O2DataProviderRef O2DataProviderCreateDirect(void *info, off_t size, const O2DataProviderDirectCallbacks *callbacks) {
+   if(callbacks==NULL || callbacks->version!=0)
+    return NULL;
+   if(callbacks->getBytePointer==NULL && callbacks->getBytesAtPosition==NULL)
+    return NULL;
+   return [[O2DataProvider alloc] initWithDirectInfo:info size:size callbacks:callbacks];
+}
+
+O2DataProviderRef O2DataProviderCreateSequential(void *info, const O2DataProviderSequentialCallbacks *callbacks) {
+   if(callbacks==NULL || callbacks->version!=0 || callbacks->getBytes==NULL)
+    return NULL;
+   return [[O2DataProvider alloc] initWithSequentialInfo:info callbacks:callbacks];
+}
+
+void *O2DataProviderGetInfo(O2DataProviderRef self) {
+   if(self==NULL)
+    return NULL;
+   if(self->_providerKind!=0)
+    return self->_info;
+   return (void *)(self->_data!=nil?self->_data:self->_inputStream);
+}
+
 O2DataProviderRef O2DataProviderRetain(O2DataProviderRef self) {
    return (self!=NULL)?(O2DataProviderRef)CFRetain(self):NULL;
 }
@@ -79,6 +121,58 @@ void O2DataProviderRelease(O2DataProviderRef self) {
 }
 
 CFDataRef O2DataProviderCopyData(O2DataProviderRef self) {
+   if(self->_providerKind==1){
+    NSMutableData *result=[NSMutableData dataWithLength:self->_length];
+
+    if(self->_directCallbacks.getBytePointer!=NULL){
+     const void *bytes=self->_directCallbacks.getBytePointer(self->_info);
+
+     if(bytes==NULL)
+      return NULL;
+     memcpy([result mutableBytes],bytes,self->_length);
+     if(self->_directCallbacks.releaseBytePointer!=NULL)
+      self->_directCallbacks.releaseBytePointer(self->_info,bytes);
+     return (CFDataRef)[result copy];
+    }
+    if(self->_directCallbacks.getBytesAtPosition!=NULL){
+     size_t position=0;
+
+     while(position<self->_length){
+      size_t used=self->_directCallbacks.getBytesAtPosition(self->_info,(unsigned char *)[result mutableBytes]+position,(off_t)position,self->_length-position);
+
+      if(used==0)
+       break;
+      position+=used;
+     }
+     [result setLength:position];
+     return (CFDataRef)[result copy];
+    }
+    return NULL;
+   }
+   if(self->_providerKind==2){
+    NSMutableData *result=[NSMutableData data];
+    size_t         offset=0,capacity=65536;
+
+    if(self->_sequentialCallbacks.rewind!=NULL)
+     self->_sequentialCallbacks.rewind(self->_info);
+    [result setLength:capacity];
+    for(;;){
+     size_t used;
+
+     if(offset==capacity){
+      capacity+=65536;
+      [result setLength:capacity];
+     }
+     used=self->_sequentialCallbacks.getBytes(self->_info,(unsigned char *)[result mutableBytes]+offset,capacity-offset);
+     if(used==0)
+      break;
+     offset+=used;
+    }
+    if(self->_sequentialCallbacks.rewind!=NULL)
+     self->_sequentialCallbacks.rewind(self->_info);
+    [result setLength:offset];
+    return (CFDataRef)[result copy];
+   }
    if(self->_data!=nil)
     return (CFDataRef)[self->_data copy];
    else
@@ -86,6 +180,10 @@ CFDataRef O2DataProviderCopyData(O2DataProviderRef self) {
 }
 
 -(void)dealloc {
+   if(_providerKind==1 && _directCallbacks.releaseInfo!=NULL)
+    _directCallbacks.releaseInfo(_info);
+   else if(_providerKind==2 && _sequentialCallbacks.releaseInfo!=NULL)
+    _sequentialCallbacks.releaseInfo(_info);
    [_inputStream close];
    [_inputStream release];
    [_data release];

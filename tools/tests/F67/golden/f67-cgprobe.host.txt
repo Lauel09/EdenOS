@@ -1,0 +1,94 @@
+F67-CGPROBE v1
+fmt rgb8-plast-32big ctx=1 w=17 h=13 bpc=8 bpp=32 bpr=96 al=0 ai=1 bi=0x4001 cs=1/3 data=1 ext=0
+fmt rgb8-pfirst-32little ctx=1 w=17 h=13 bpc=8 bpp=32 bpr=96 al=0 ai=2 bi=0x2002 cs=1/3 data=1 ext=0
+fmt rgb8-nskipfirst-32little ctx=1 w=17 h=13 bpc=8 bpp=32 bpr=96 al=0 ai=6 bi=0x2006 cs=1/3 data=1 ext=0
+fmt rgb8-nskiplast-default ctx=1 w=17 h=13 bpc=8 bpp=32 bpr=96 al=0 ai=5 bi=0x5 cs=1/3 data=1 ext=0
+fmt rgb8-none-32big ctx=0
+fmt rgb8-alphalast-32big ctx=0
+fmt gray8-none ctx=1 w=17 h=13 bpc=8 bpp=8 bpr=32 al=0 ai=0 bi=0x0 cs=0/1 data=1 ext=0
+fmt gray8-only ctx=1 w=17 h=13 bpc=8 bpp=8 bpr=32 al=0 ai=7 bi=0x7 cs=-1/0 data=1 ext=0
+fmt gray8-plast ctx=1 w=17 h=13 bpc=8 bpp=16 bpr=64 al=0 ai=1 bi=0x1 cs=0/1 data=1 ext=0
+fmt cmyk8-none ctx=1 w=17 h=13 bpc=8 bpp=32 bpr=96 al=0 ai=0 bi=0x0 cs=2/4 data=1 ext=0
+fmt srgb8-plast-32big ctx=1 w=17 h=13 bpc=8 bpp=32 bpr=96 al=0 ai=1 bi=0x4001 cs=1/3 data=1 ext=0
+fmt p3-8-plast-32big ctx=1 w=17 h=13 bpc=8 bpp=32 bpr=96 al=0 ai=1 bi=0x4001 cs=1/3 data=1 ext=0
+fmt linrgb8-plast-32big ctx=1 w=17 h=13 bpc=8 bpp=32 bpr=96 al=0 ai=1 bi=0x4001 cs=1/3 data=1 ext=0
+fmt rgb8-odd13x1 ctx=1 w=13 h=1 bpc=8 bpp=32 bpr=64 al=0 ai=1 bi=0x4001 cs=1/3 data=1 ext=0
+fmt rgb8-odd-bpr64 ctx=1 w=13 h=5 bpc=8 bpp=32 bpr=64 al=0 ai=1 bi=0x4001 cs=1/3 data=1 ext=0
+fmt rgb8-pfirst-32big ctx=1 w=17 h=13 bpc=8 bpp=32 bpr=96 al=0 ai=2 bi=0x4002 cs=1/3 data=1 ext=0
+fmt rgb8-plast-32little ctx=1 w=17 h=13 bpc=8 bpp=32 bpr=96 al=0 ai=1 bi=0x2001 cs=1/3 data=1 ext=0
+fmt rgb8-nskiplast-32little ctx=1 w=17 h=13 bpc=8 bpp=32 bpr=96 al=0 ai=5 bi=0x2005 cs=1/3 data=1 ext=0
+fmt rgb8-odd-bpr128 ctx=1 w=17 h=3 bpc=8 bpp=32 bpr=128 al=0 ai=1 bi=0x4001 cs=1/3 data=1 ext=0
+fmt rgb8-external-bpr0 ctx=0
+fmt rgb8-external-bpr64 ctx=1 w=8 h=4 bpc=8 bpp=32 bpr=64 al=0 ai=1 bi=0x4001 cs=1/3 data=1 ext=1
+fmt rgb8-only ctx=0
+fmt rgb8-floatflag ctx=0
+fmt gray8-skiplast-32big ctx=0
+fmt gray8-skiplast-16little ctx=0
+fmt rgb8-plast-16little ctx=0
+fmt bad-bpc7 ctx=0
+fmt bad-gray-alphaFirst ctx=0
+layout rgba8-last-32big ctx=1
+rgba8-last-32big hex=ff0000ff00ff00ff0000ffff00000000
+rgba8-last-32big hex=000000ff000000000000000000000000
+layout-bpr rgba8-last-32big bpr=32 stable=1
+layout bgra8-first-32little ctx=1
+bgra8-first-32little hex=0000ffff00ff00ffff0000ff00000000
+bgra8-first-32little hex=000000ff000000000000000000000000
+layout-bpr bgra8-first-32little bpr=32 stable=1
+layout rgba8-none-32big ctx=0
+layout argb8-first-32big ctx=1
+argb8-first-32big hex=ffff0000ff00ff00ff0000ff00000000
+argb8-first-32big hex=ff000000000000000000000000000000
+layout-bpr argb8-first-32big bpr=32 stable=1
+layout rgb8-none ctx=0
+aaoff-rect-fill digest=0d8dd5e5 nz=48 opaque=48 partial=0 asum=12240 bbox=2,5,9,10
+var aaoff-tri-fill digest=78fdb3d3 nz=53 opaque=53 partial=0 asum=13515 bbox=3,2,13,9 reason=64-sample-coverage-of-slanted-edge
+aaoff-overlap-nonzero digest=5b9ac145 nz=64 opaque=64 partial=0 asum=16320 bbox=1,0,12,11
+aaoff-nested-nonzero digest=1d402c48 nz=63 opaque=63 partial=0 asum=16065 bbox=1,3,9,11
+aaoff-nested-evenodd digest=ef9c3e05 nz=54 opaque=54 partial=0 asum=13770 bbox=1,3,9,11
+aaoff-stroke-hline digest=92fbb195 nz=14 opaque=14 partial=0 asum=3570 bbox=1,9,14,9
+var aaoff-stroke-l3-round digest=9d185e05 nz=72 opaque=72 partial=0 asum=18360 bbox=2,1,13,10 reason=round-cap-arc-polygon-approx
+var aaoff-stroke-miter digest=f7659955 nz=54 opaque=54 partial=0 asum=13770 bbox=2,3,13,11 reason=64-sample-coverage-of-slanted-edge
+var aaoff-ellipse-fill digest=0a89aa55 nz=88 opaque=88 partial=0 asum=22440 bbox=2,3,13,10 reason=ellipse-flattening+64-sample-coverage
+aaon-rect-fill nz=63 opaque=35 partial=28 bbox=2,4,10,10
+var aaon-tri-fill nz=58 opaque=24 partial=34 bbox=3,1,13,9 reason=64-sample-coverage-of-slanted-edge
+var aaon-curve-stroke nz=41 opaque=4 partial=37 bbox=0,4,16,8 reason=curve-flattening+64-sample-coverage
+clip-rect digest=ac4aee25 nz=16 opaque=16 partial=0 asum=4080 bbox=4,5,7,8
+var clip-path digest=0e0f35d3 nz=69 opaque=69 partial=0 asum=17595 bbox=2,2,14,10 reason=64-sample-coverage-of-slanted-edge
+clip-evenodd digest=6e0d2c15 nz=92 opaque=92 partial=0 asum=23460 bbox=1,0,13,11
+clip-restore digest=5e99d12b nz=221 opaque=221 partial=0 asum=56355 bbox=0,0,16,12
+clip-rect-frac digest=e87d14a5 nz=36 opaque=36 partial=0 asum=9180 bbox=2,5,7,10
+clip-bbox 2.0,2.0,6.0,6.0
+xf-translate digest=5b29f36d nz=12 opaque=12 partial=0 asum=3060 bbox=3,8,6,10
+xf-scale digest=090278a5 nz=36 opaque=36 partial=0 asum=9180 bbox=2,4,7,9
+xf-rotate90 digest=10c41cc5 nz=18 opaque=18 partial=0 asum=4590 bbox=9,7,11,12
+xf-chain digest=248ddc45 nz=20 opaque=20 partial=0 asum=5100 bbox=4,6,8,9
+xf-restore digest=ec7a13a5 nz=4 opaque=4 partial=0 asum=1020 bbox=0,11,1,12
+dash-4-2 digest=af2acd38 nz=11 opaque=11 partial=0 asum=2805 bbox=1,9,15,9
+dash-phase1 digest=b0770878 nz=11 opaque=11 partial=0 asum=2805 bbox=1,9,15,9
+var dash-w3-round digest=84f9dc45 nz=68 opaque=68 partial=0 asum=17340 bbox=0,5,16,8 reason=round-cap-arc-polygon-approx
+dash-reset digest=cabbfcd8 nz=15 opaque=15 partial=0 asum=3825 bbox=1,9,15,9
+shadow-offset6-blur0 digest=144c8ac5 nz=24 opaque=12 partial=12 asum=4080 bbox=3,6,12,8
+shadow-blur2 spreads=1 ordered=1 center=1
+shadow-color-alpha digest=42fec6a5 nz=34 opaque=20 partial=14 asum=6892 bbox=5,4,11,9
+grad const-create=1 ctx=1
+grad-const-lin-p0 hex=ff0000ff
+grad-const-lin-p16 hex=ff0000ff
+grad-const-lin digest=a66ecaab
+grad-const-rad-c hex=ff0000ff
+grad-const-rad-r3 hex=ff0000ff
+grad-const-rad-r6 hex=00000000
+grad mix-create=1
+grad-lin ends=RR mono=11 alpha-ff=1
+grad-lin-ext RB
+grad-rad-dir c=R r3=B r5=B r6=none
+img src=1 w=17 h=13 bpc=8 bpp=32 ai=1 bi=0x4001
+img src-digest=411d6139
+img png-enc dst=1 fin=1 data=1
+img png-src=1 count=1
+img png-dec=1 w=17 h=13 bpc=8 bpp=32
+img png-roundtrip=411d6139 same=1
+img png-again=411d6139 deterministic=1
+img alpha-rt src=daa04b25 dec=daa04b25 same=1
+img snapshot=ed036d33 after-write=2a8f4b4b changed=1
+F67-CGPROBE done

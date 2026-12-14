@@ -650,7 +650,7 @@ static O2PDFArray *rectArrayForAnnotation(O2Rect rect) {
    unsigned keyBytes=(unsigned)keyLength/8;
    uint32_t p=0xFFFFFFFC;
 
-   if(permissions>=0){
+   if(permissions!=-1){
     BOOL canPrintHigh=(permissions&(1<<1))!=0;
     BOOL canPrintLow=(permissions&(1<<0))!=0 || canPrintHigh;
     BOOL canChange=(permissions&(1<<2))!=0;

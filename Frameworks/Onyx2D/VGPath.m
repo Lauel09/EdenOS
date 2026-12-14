@@ -449,7 +449,7 @@ void VGPathInterpolateStroke(O2AffineTransform pathToSurface, O2Context_builtin 
 
 // Generate edges for stroke caps. Resulting polygons are closed.
 
-void VGPathDoCap(O2AffineTransform pathToSurface, O2Context_builtin *context,StrokeVertex v, O2Float strokeWidth, O2LineCap capStyle){
+void VGPathDoCap(O2AffineTransform pathToSurface, O2Context_builtin *context,StrokeVertex v, O2Float strokeWidth, O2LineCap capStyle,BOOL mirrorArc){
 	O2Point ccwt = O2PointApplyAffineTransform(v.ccw,pathToSurface);
 	O2Point cwt = O2PointApplyAffineTransform(v.cw,pathToSurface);
 
@@ -478,6 +478,9 @@ void VGPathDoCap(O2AffineTransform pathToSurface, O2Context_builtin *context,Str
 		O2Point   next=O2PointApplyAffineTransformNoTranslate(Vector2MultiplyByFloat(circularLerpWithDirection(u0, u1, t) , strokeWidth * 0.5f),pathToSurface);
 
         next=Vector2Add(vp,next);
+
+        if(mirrorArc)
+         next=Vector2Subtract(Vector2MultiplyByFloat(vp,2.0f),next);
         
 #else
 			O2Point next = Vector2Add(v.p , Vector2MultiplyByFloat(circularLerpWithDirection(u0, u1, t) , strokeWidth * 0.5f));
@@ -661,13 +664,13 @@ void VGPathStroke(VGPath *self,O2AffineTransform pathToSurface, O2Context_builti
                   vs = v1;	//save the subpath start point
 				else {
 					if( v.flags & IMPLICIT_CLOSE_SUBPATH ) {	//do caps for the start and end of the current subpath
-							VGPathDoCap(pathToSurface, context, v0, strokeWidth, capStyle);	//end cap
+							VGPathDoCap(pathToSurface, context, v0, strokeWidth, capStyle, NO);	//end cap
 
 							StrokeVertex vi = vs;
 							vi.t = Vector2Negate(vi.t);
 							RI_SWAP(&vi.ccw.x, &vi.cw.x);
 							RI_SWAP(&vi.ccw.y, &vi.cw.y);
-							VGPathDoCap(pathToSurface, context, vi, strokeWidth, capStyle);	//start cap
+							VGPathDoCap(pathToSurface, context, vi, strokeWidth, capStyle, YES);	//start cap
 					}
 					else {	//join two segments
 							VGPathDoJoin(pathToSurface, context, v0, v1, strokeWidth, joinStyle, miterLimit);
@@ -740,14 +743,14 @@ void VGPathStroke(VGPath *self,O2AffineTransform pathToSurface, O2Context_builti
 					if( v.flags & IMPLICIT_CLOSE_SUBPATH )
 					{	//do caps for the start and end of the current subpath
 						if( v0.inDash )
-							VGPathDoCap(pathToSurface, context, v0, strokeWidth, capStyle);	//end cap
+							VGPathDoCap(pathToSurface, context, v0, strokeWidth, capStyle, NO);	//end cap
 						if( vs.inDash )
 						{
 							StrokeVertex vi = vs;
 							vi.t = Vector2Negate(vi.t);
 							RI_SWAP(&vi.ccw.x, &vi.cw.x);
 							RI_SWAP(&vi.ccw.y, &vi.cw.y);
-							VGPathDoCap(pathToSurface, context, vi, strokeWidth, capStyle);	//start cap
+							VGPathDoCap(pathToSurface, context, vi, strokeWidth, capStyle, YES);	//start cap
 						}
 					}
 					else
@@ -793,10 +796,10 @@ void VGPathStroke(VGPath *self,O2AffineTransform pathToSurface, O2Context_builti
 									vi.t = Vector2Negate(vi.t);
 									RI_SWAP(&vi.ccw.x, &vi.cw.x);
 									RI_SWAP(&vi.ccw.y, &vi.cw.y);
-									VGPathDoCap(pathToSurface, context, vi, strokeWidth, capStyle);
+									VGPathDoCap(pathToSurface, context, vi, strokeWidth, capStyle, YES);
 								}
 								VGPathInterpolateStroke(pathToSurface, context, prevDashVertex, nextDashVertex, strokeWidth);
-								VGPathDoCap(pathToSurface, context, nextDashVertex, strokeWidth, capStyle);	//end cap
+								VGPathDoCap(pathToSurface, context, nextDashVertex, strokeWidth, capStyle, NO);	//end cap
 							}
 							prevDashVertex = nextDashVertex;
 
@@ -823,7 +826,7 @@ void VGPathStroke(VGPath *self,O2AffineTransform pathToSurface, O2Context_builti
 								vi.t = Vector2Negate(vi.t);
 								RI_SWAP(&vi.ccw.x, &vi.cw.x);
 								RI_SWAP(&vi.ccw.y, &vi.cw.y);
-								VGPathDoCap(pathToSurface, context, vi, strokeWidth, capStyle);
+								VGPathDoCap(pathToSurface, context, vi, strokeWidth, capStyle, YES);
 							}
 							VGPathInterpolateStroke(pathToSurface, context, prevDashVertex, v1, strokeWidth);
 							//no cap, leave path open
@@ -843,14 +846,14 @@ void VGPathStroke(VGPath *self,O2AffineTransform pathToSurface, O2Context_builti
 				else
 				{	//both start and end are not in dash, cap them
 					if( v1.inDash )
-						VGPathDoCap(pathToSurface, context, v1, strokeWidth, capStyle);	//end cap
+						VGPathDoCap(pathToSurface, context, v1, strokeWidth, capStyle, NO);	//end cap
 					if( vs.inDash )
 					{
 						StrokeVertex vi = vs;
 						vi.t = Vector2Negate(vi.t);
 						RI_SWAP(&vi.ccw.x, &vi.cw.x);
 						RI_SWAP(&vi.ccw.y, &vi.cw.y);
-						VGPathDoCap(pathToSurface, context, vi, strokeWidth, capStyle);	//start cap
+						VGPathDoCap(pathToSurface, context, vi, strokeWidth, capStyle, YES);	//start cap
 					}
 				}
 			}

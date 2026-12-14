@@ -12,7 +12,25 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 typedef struct O2PDFDocument *CGPDFDocumentRef;
 
 #import <CoreGraphics/CGPDFPage.h>
+#import <CoreGraphics/CGPDFArray.h>
 #import <CoreGraphics/CGDataProvider.h>
+
+typedef uint32_t CGPDFAccessPermissions;
+enum {
+    kCGPDFAllowsLowQualityPrinting = (1 << 0),
+    kCGPDFAllowsHighQualityPrinting = (1 << 1),
+    kCGPDFAllowsDocumentChanges = (1 << 2),
+    kCGPDFAllowsDocumentAssembly = (1 << 3),
+    kCGPDFAllowsContentCopying = (1 << 4),
+    kCGPDFAllowsContentAccessibility = (1 << 5),
+    kCGPDFAllowsCommenting = (1 << 6),
+    kCGPDFAllowsFormFieldEntry = (1 << 7)
+};
+
+COREGRAPHICS_EXPORT const CFStringRef kCGPDFOutlineTitle;
+COREGRAPHICS_EXPORT const CFStringRef kCGPDFOutlineChildren;
+COREGRAPHICS_EXPORT const CFStringRef kCGPDFOutlineDestination;
+COREGRAPHICS_EXPORT const CFStringRef kCGPDFOutlineDestinationRect;
 
 COREGRAPHICS_EXPORT CGPDFDocumentRef CGPDFDocumentRetain(CGPDFDocumentRef self);
 COREGRAPHICS_EXPORT void CGPDFDocumentRelease(CGPDFDocumentRef self);
@@ -28,6 +46,9 @@ COREGRAPHICS_EXPORT bool CGPDFDocumentAllowsPrinting(CGPDFDocumentRef document);
 COREGRAPHICS_EXPORT bool CGPDFDocumentAllowsCopying(CGPDFDocumentRef document);
 COREGRAPHICS_EXPORT CGPDFDictionaryRef CGPDFDocumentGetCatalog(CGPDFDocumentRef document);
 COREGRAPHICS_EXPORT CGPDFDictionaryRef CGPDFDocumentGetInfo(CGPDFDocumentRef document);
+COREGRAPHICS_EXPORT CGPDFArrayRef CGPDFDocumentGetID(CGPDFDocumentRef document);
+COREGRAPHICS_EXPORT CFDictionaryRef CGPDFDocumentGetOutline(CGPDFDocumentRef document);
+COREGRAPHICS_EXPORT CGPDFAccessPermissions CGPDFDocumentGetAccessPermissions(CGPDFDocumentRef document);
 COREGRAPHICS_EXPORT CGRect CGPDFDocumentGetMediaBox(CGPDFDocumentRef document, int pageNumber);
 COREGRAPHICS_EXPORT CGRect CGPDFDocumentGetCropBox(CGPDFDocumentRef document, int pageNumber);
 COREGRAPHICS_EXPORT CGRect CGPDFDocumentGetBleedBox(CGPDFDocumentRef document, int pageNumber);

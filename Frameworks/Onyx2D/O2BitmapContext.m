@@ -83,40 +83,9 @@ size_t O2BitmapContextGetBitsPerComponent(O2ContextRef selfX) {
 }
 
 size_t O2BitmapContextGetBitsPerPixel(O2ContextRef self) {
-   size_t result=O2BitmapContextGetBitsPerComponent(self)*O2ColorSpaceGetNumberOfComponents(O2BitmapContextGetColorSpace(self));
-   
-   switch(O2BitmapContextGetAlphaInfo(self)){
-   
-    case kO2ImageAlphaNone:
-     break;
-     
-    case kO2ImageAlphaPremultipliedLast:
-     result+=O2BitmapContextGetBitsPerComponent(self);
-     break;
+   O2BitmapContextRef me=(O2BitmapContextRef)self;
 
-    case kO2ImageAlphaPremultipliedFirst:
-     result+=O2BitmapContextGetBitsPerComponent(self);
-     break;
-
-    case kO2ImageAlphaLast:
-     result+=O2BitmapContextGetBitsPerComponent(self);
-     break;
-
-    case kO2ImageAlphaFirst:
-     result+=O2BitmapContextGetBitsPerComponent(self);
-     break;
-
-    case kO2ImageAlphaNoneSkipLast:
-     break;
-
-    case kO2ImageAlphaNoneSkipFirst:
-     break;
-
-    case kO2ImageAlphaOnly:
-     break;
-   }
-   
-   return result;
+   return O2ImageGetBitsPerPixel(me->_surface);
 }
 
 size_t O2BitmapContextGetBytesPerRow(O2ContextRef selfX) {

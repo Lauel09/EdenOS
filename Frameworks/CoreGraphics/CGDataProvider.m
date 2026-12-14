@@ -34,6 +34,18 @@ COREGRAPHICS_EXPORT CGDataProviderRef CGDataProviderCreateWithData(void *info,co
    return O2DataProviderCreateWithData(info,data,size,releaseCallback);
 }
 
+COREGRAPHICS_EXPORT CGDataProviderRef CGDataProviderCreateDirect(void *info,off_t size,const CGDataProviderDirectCallbacks *callbacks) {
+   return O2DataProviderCreateDirect(info,size,(const O2DataProviderDirectCallbacks *)callbacks);
+}
+
+COREGRAPHICS_EXPORT CGDataProviderRef CGDataProviderCreateSequential(void *info,const CGDataProviderSequentialCallbacks *callbacks) {
+   return O2DataProviderCreateSequential(info,(const O2DataProviderSequentialCallbacks *)callbacks);
+}
+
+COREGRAPHICS_EXPORT void *CGDataProviderGetInfo(CGDataProviderRef self) {
+   return O2DataProviderGetInfo(self);
+}
+
 COREGRAPHICS_EXPORT CFDataRef CGDataProviderCopyData(CGDataProviderRef self) {
    return (CFDataRef)O2DataProviderCopyData(self);
 }

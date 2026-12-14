@@ -182,6 +182,34 @@ void O2DContextClipAndFillEdges(O2Context_builtin *self,int fillRuleMask);
 	O2GStateSetAlpha(O2ContextCurrentGState(self), 1.);
 }
 
+/* Hard shadow (blur 0): tint the layer by the shadow colour and let the
+   caller draw it at the offset.  The host draws a sharp shadow here (F67
+   probe), not a Gaussian one. */
+static void O2CompositeHardShadow(O2Surface *dst,O2Surface *src,O2ColorRef color) {
+   size_t width=O2ImageGetWidth(src),height=O2ImageGetHeight(src);
+   size_t count=O2ColorGetNumberOfComponents(color);
+   const float *components=O2ColorGetComponents(color);
+   O2Float r=0,g=0,b=0,a=1;
+
+   if(count==2) { r=g=b=components[0]; a=components[1]; }
+   else if(count>=4) { r=components[0]; g=components[1]; b=components[2]; a=components[3]; }
+
+   O2argb32f *row=NSZoneMalloc(NULL,sizeof(O2argb32f)*width);
+   size_t y,x;
+
+   for(y=0;y<height;y++) {
+    O2Image_read_argb32f(src,0,y,row,width);
+    for(x=0;x<width;x++) {
+     row[x].a=row[x].a*a;
+     row[x].r=r*row[x].a;
+     row[x].g=g*row[x].a;
+     row[x].b=b*row[x].a;
+    }
+    O2SurfaceWriteSpan_largb32f_PRE(dst,0,y,row,width);
+   }
+   NSZoneFree(NULL,row);
+}
+
 -(void)endTransparencyLayer {
    O2LayerRef layer=O2LayerRetain([self->_layerStack lastObject]);
 
@@ -189,10 +217,10 @@ void O2DContextClipAndFillEdges(O2Context_builtin *self,int fillRuleMask);
    [self->_layerStack removeLastObject];
 
    O2Size size=[self size];
+   O2GState *shadowState=O2ContextCurrentGState(self);
 
-   if (O2ContextCurrentGState(self)->_shadowKernel) {
+   if (shadowState->_shadowKernel) {
     O2Surface *shadow=[self createSurfaceWithWidth:O2ImageGetWidth(_surface) height:O2ImageGetHeight(_surface)];
-    O2GState *shadowState=O2ContextCurrentGState(self);
     O2Size shadowOffset=shadowState->_shadowOffset;
     O2GaussianKernelRef kernel=O2GaussianKernelRetain((O2GaussianKernelRef)shadowState->_shadowKernel);
     O2ColorRef shadowColor=O2ColorRetain(shadowState->_shadowColor);
@@ -203,6 +231,18 @@ void O2DContextClipAndFillEdges(O2Context_builtin *self,int fillRuleMask);
     O2ContextDrawImage(self,O2RectMake(shadowOffset.width,shadowOffset.height,size.width,size.height),shadow);
     O2ContextRestoreGState(self);
     O2GaussianKernelRelease(kernel);
+    O2ColorRelease(shadowColor);
+   }
+   else if (shadowState->_shadowColor) {
+    O2Surface *shadow=[self createSurfaceWithWidth:O2ImageGetWidth(_surface) height:O2ImageGetHeight(_surface)];
+    O2Size shadowOffset=shadowState->_shadowOffset;
+    O2ColorRef shadowColor=O2ColorRetain(shadowState->_shadowColor);
+
+    O2ContextSaveGState(self);
+    [O2ContextCurrentGState(self) setShadowOffset:O2SizeZero blur:0. color:nil];
+    O2CompositeHardShadow(shadow,O2LayerGetSurface(layer),shadowColor);
+    O2ContextDrawImage(self,O2RectMake(shadowOffset.width,shadowOffset.height,size.width,size.height),shadow);
+    O2ContextRestoreGState(self);
     O2ColorRelease(shadowColor);
    }
 
@@ -293,6 +333,7 @@ void O2ContextDeviceClipToEvenOddPath_builtin(O2Context_builtin *self,O2Path *pa
       [phaseSurface release];
       targetSurface=phaseSurface;
      }
+     O2ContextSetShouldAntialias(targetCtx,O2ContextCurrentGState(self)->_shouldAntialias);
      O2ContextSetRGBFillColor(targetCtx,1,1,1,1);
      O2ContextSetBlendMode(targetCtx,kO2BlendModeNormal);
      O2ContextAddPath(targetCtx,O2ClipPhaseObject(phase));

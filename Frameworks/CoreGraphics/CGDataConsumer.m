@@ -24,3 +24,7 @@ void CGDataConsumerRelease(CGDataConsumerRef self){
    O2DataConsumerRelease(self);
 }
 
+CGDataConsumerRef CGDataConsumerRetain(CGDataConsumerRef self){
+   return O2DataConsumerRetain(self);
+}
+

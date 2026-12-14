@@ -61,6 +61,7 @@ SRCS = \
 	O2PDFCharWidths.m \
 	O2PDFContentStream.m \
 	O2PDFContext.m \
+	O2PDFCrypt.m \
 	O2PDFDictionary.m \
 	O2PDFDocument.m \
 	O2PDFFilter.m \
@@ -161,6 +162,7 @@ HEADERS = \
 	O2PDFCharWidths.h \
 	O2PDFContentStream.h \
 	O2PDFContext.h \
+	O2PDFCrypt.h \
 	O2PDFDictionary.h \
 	O2PDFDocument.h \
 	O2PDFFilter.h \

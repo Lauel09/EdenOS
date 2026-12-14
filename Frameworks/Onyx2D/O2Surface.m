@@ -834,8 +834,12 @@ static BOOL initFunctionsForParameters(O2Surface *self,size_t bitsPerComponent,s
      bytesPerRow=0;
     }
     
-    if(bytesPerRow==0)
+    if(bytesPerRow==0) {
      bytesPerRow=(width*bitsPerPixel)/8;
+     /* Owned bitmap rows are 32-byte aligned on the host (F67 probe); the
+        stride is part of the observable layout, so match it. */
+     bytesPerRow=(bytesPerRow+31)/32*32;
+    }
      
     NSMutableData *data=[NSMutableData dataWithLength:bytesPerRow*height*sizeof(uint8_t)]; // this will also zero the bytes
     provider=[O2DataProviderCreateWithCFData((CFDataRef)data) autorelease];

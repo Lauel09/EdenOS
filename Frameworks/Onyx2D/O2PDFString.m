@@ -18,7 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _noCopyNoFree=NO;
    _encrypted=YES;
    _bytes=NSZoneMalloc(NULL,length);
-   strncpy((char *)_bytes,(const char *)bytes,length);
+   memcpy((char *)_bytes,(const char *)bytes,length);
    return self;
 }
 

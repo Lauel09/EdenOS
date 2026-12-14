@@ -12,6 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Onyx2D/O2PDFDictionary.h>
 #import <Onyx2D/O2PDFContext.h>
 #import <Onyx2D/O2PDFScanner.h>
+#import <Onyx2D/O2PDFCrypt.h>
 #import <Foundation/NSData.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSString.h>
@@ -36,6 +37,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    NSFreeMapTable(_entryToObject);
    [_entriesInOrder release];
    [_trailer release];
+   [_crypt release];
    [super dealloc];
 }
 
@@ -140,6 +142,66 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)setTrailer:(O2PDFDictionary *)trailer {
    [_trailer autorelease];
    _trailer=[trailer retain];
+}
+
+-(O2PDFCrypt *)crypt {
+   if(!_cryptChecked){
+    O2PDFDictionary *encrypt=nil;
+
+    _cryptChecked=YES;
+    if(_trailer!=nil && [_trailer getDictionaryForKey:"Encrypt" value:&encrypt])
+     _crypt=[[O2PDFCrypt alloc] initWithEncryptDictionary:encrypt trailer:_trailer];
+   }
+   return _crypt;
+}
+
+-(BOOL)isEncrypted {
+   return [self crypt]!=nil;
+}
+
+-(BOOL)isUnlocked {
+   O2PDFCrypt *crypt=[self crypt];
+
+   if(crypt==nil)
+    return YES;
+   return [crypt isUnlocked];
+}
+
+-(BOOL)isOwnerUnlocked {
+   O2PDFCrypt *crypt=[self crypt];
+
+   if(crypt==nil)
+    return YES;
+   return [crypt isOwnerUnlocked];
+}
+
+-(BOOL)unlockWithPassword:(const char *)password {
+   O2PDFCrypt *crypt=[self crypt];
+
+   if(crypt==nil)
+    return YES;
+   if(![crypt unlockWithPassword:password])
+    return NO;
+   for(O2PDFxref *table=_previous;table!=nil;table=[table previous]){
+    [table->_crypt release];
+    table->_crypt=[crypt retain];
+    table->_cryptChecked=YES;
+   }
+   return YES;
+}
+
+-(int)permissions {
+   O2PDFCrypt *crypt=[self crypt];
+
+   return crypt==nil?0:[crypt permissions];
+}
+
+-(NSData *)decryptData:(NSData *)data objectNumber:(O2PDFInteger)number generation:(O2PDFInteger)generation {
+   O2PDFCrypt *crypt=[self crypt];
+
+   if(crypt==nil)
+    return data;
+   return [crypt decryptData:data objectNumber:number generation:generation];
 }
 
 -(void)encodeWithPDFContext:(O2PDFContext *)encoder {

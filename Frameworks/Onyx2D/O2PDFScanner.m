@@ -987,6 +987,7 @@ BOOL O2PDFParseIndirectObject(NSData *data,O2PDFInteger position,O2PDFObject **o
      position++;
     
     object=[[[O2PDFStream alloc] initWithDictionary:dictionary xref:xref position:position] autorelease];
+    [(O2PDFStream *)object setObjectNumber:number generation:generation];
 
     position+=streamLength;
 
