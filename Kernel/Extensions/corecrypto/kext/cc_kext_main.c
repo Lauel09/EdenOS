@@ -16,10 +16,13 @@ static const struct cckprng_funcs cc_kprng_fns = {
 	.initgen = cckprng_initgen,
 	.reseed = cckprng_reseed,
 	.refresh = cckprng_refresh,
-	.generate = cckprng_generate
+	.generate = cckprng_generate,
+	.init_with_getentropy = cckprng_init_with_getentropy
 };
 
-static struct cckprng_ctx cc_kprng_ctx = {
+/* Non-static: the 12377 random group (algorithms/ccrandom.c) seeds its
+ * per-CPU contexts from this boot PRNG. */
+struct cckprng_ctx cc_kprng_ctx = {
 	.prng = NULL,
 	.bytes_since_entropy = 0,
 	.bytes_generated = 0

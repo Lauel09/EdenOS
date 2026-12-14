@@ -61,6 +61,13 @@ SUBDIR =
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_BCM2837
 LDFLAGS += --target=aarch64-apple-darwin19
+# 12377 kernel ABI headers (xnu-published, APSL): crypto_functions_t gained
+# random/digest/hmac groups. XNU12377_HDRS is prepended so it wins over the
+# SDK and the Kernel/xnu copies; ccrandom.c implements the random group.
+.if defined(XNU12377_HDRS)
+CFLAGS := -DCORE_CRYPTO_12377_ABI -I${XNU12377_HDRS} ${CFLAGS}
+SRCS += algorithms/ccrandom.c
+.endif
 .endif
 
 .include <rvn.kext.mk>

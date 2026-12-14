@@ -1,5 +1,6 @@
 # Changelog
 
+## 2026-12-14 — K6 gate PASS: legacy kext bridges retired (XNU 12377 arm64; 3 patch files dropped, cckprng random group rebuilt; cold PASS r4 11:32, kernel 075761ec promoted)
 ## 2026-12-14 — B33 gate PASS: SecTrust evaluation semantics (chain/anchors/verify-date, Apple result+error codes, exceptions, policy OIDs; cold PASS 11:34, 5 artifacts promoted)
 ## 2026-12-14 — C71 gate PASS: CommonCrypto breadth (5 rounds, 260-line host golden, missing exports 90->17; GCM chunked-update fix, CRC/baseXX; warm/cold PASS x5, promoted)
 ## 2026-12-14 — F38 gate PASS: IOSurface breadth (295-check differential probe, 2 host-measured variants documented; PASS x2 11:04/11:30, IOSurface 5b71a913 promoted)

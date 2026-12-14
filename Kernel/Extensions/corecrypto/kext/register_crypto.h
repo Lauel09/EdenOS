@@ -26,6 +26,14 @@
  * @APPLE_OSREFERENCE_LICENSE_HEADER_END@
  */
 
+#if defined(CORE_CRYPTO_12377_ABI)
+/*
+ * RavynOS: the 12377 kernel's crypto_functions_t lives in the xnu-published
+ * header (APSL); use it verbatim so this kext registers the exact ABI.
+ */
+#include <libkern/crypto/register_crypto.h>
+#else
+
 #ifndef _CRYPTO_REGISTER_CRYPTO_H_
 #define _CRYPTO_REGISTER_CRYPTO_H_
 
@@ -197,3 +205,5 @@ int register_crypto_functions(const crypto_functions_t funcs);
 #endif
 
 #endif /*_CRYPTO_REGISTER_CRYPTO_H_*/
+
+#endif /* CORE_CRYPTO_12377_ABI */

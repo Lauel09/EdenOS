@@ -1,4 +1,5 @@
 #include "register_crypto.h"
+#include "ccrandom.h"
 #include <corecrypto/cc_abort.h>
 #include <corecrypto/ccmd5.h>
 #include <corecrypto/ccsha1.h>
@@ -47,16 +48,26 @@ const struct crypto_functions pdcrypto_internal_functions = {
 	.cctdes_ecb_decrypt = &pdctdes_ecb_decrypt_dummy,
 	.cctdes_cbc_encrypt = &pdctdes_cbc_encrypt_dummy,
 	.cctdes_cbc_decrypt = &pdctdes_cbc_decrypt_dummy,
+#if !defined(CORE_CRYPTO_12377_ABI)
 	.ccrc4_info = &pdcrc4_info_dummy,
 	.ccblowfish_ecb_encrypt = &pdcblowfish_ecb_encrypt_dummy,
 	.ccblowfish_ecb_decrypt = &pdcblowfish_ecb_decrypt_dummy,
 	.cccast_ecb_encrypt = &pdccast_ecb_encrypt_dummy,
 	.cccast_ecb_decrypt = &pdccast_ecb_decrypt_dummy,
+#endif
 	.ccdes_key_is_weak_fn = pdcdes_key_is_weak_fn_dummy,
 	.ccdes_key_set_odd_parity_fn = pdcdes_key_set_odd_parity_fn_dummy,
+#if !defined(CORE_CRYPTO_12377_ABI)
 	.ccpad_xts_encrypt_fn = pdcpad_xts_encrypt_fn_dummy,
 	.ccpad_xts_decrypt_fn = pdcpad_xts_decrypt_fn_dummy,
+#endif
 
-	.ccrng_fn = ccrng
+	.ccrng_fn = ccrng,
+#if defined(CORE_CRYPTO_12377_ABI)
+	.random_generate_fn = k6_random_generate,
+	.random_uniform_fn = k6_random_uniform,
+	.random_kmem_ctx_size_fn = k6_random_kmem_ctx_size,
+	.random_kmem_init_fn = k6_random_kmem_init,
+#endif
 };
 
