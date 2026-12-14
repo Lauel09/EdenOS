@@ -70,7 +70,7 @@ SecPolicyRef SecPolicyCreateSSL(Boolean server, CFStringRef hostname);
 SecPolicyRef SecPolicyCreateRevocation(uint64_t revocationFlags);
 SecPolicyRef SecPolicyCreateWithOID(CFTypeRef policyOID);
 SecPolicyRef SecPolicyCreateWithProperties(CFTypeRef policyIdentifier, CFDictionaryRef properties);
-OSStatus SecPolicyGetOID(SecPolicyRef policy, CFStringRef *oid);
+OSStatus SecPolicyGetOID(SecPolicyRef policy, CSSM_OID *oid);
 enum {
     kSecRevocationOCSPMethod = (1 << 0),
     kSecRevocationCRLMethod = (1 << 1),

@@ -121,6 +121,8 @@ struct __SecPolicy {
     char *hostname;
     uint32_t revFlags;
     char *oidStr;
+    uint8_t oidDer[16];
+    uint32_t oidDerLen;
     bool client;
 };
 

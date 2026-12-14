@@ -13,9 +13,12 @@
 #define ERR_NOT_FOUND -25300
 #define ERR_CERT_EXPIRED -67818
 #define ERR_CERT_NOT_YET -67819
-#define ERR_NAME_NOT_ALLOWED -67900
+#define ERR_NAME_MISMATCH -67602
+#define ERR_NO_BASIC_CONSTRAINTS_CA -67605
+#define ERR_INVALID_KEY_USAGE -67608
+#define ERR_INVALID_EKU -67609
+#define ERR_PATH_LEN -67611
 #define ERR_CERT_VALIDITY_TOO_LONG -67901
-#define ERR_POLICY_NOT_ALLOWED -67899
 #define ERR_CERT_IS_CA -67902
 
 static CFTypeID certTypeID = 0, policyTypeID = 0, trustTypeID = 0;
@@ -223,6 +226,26 @@ static char *xstrdup_cf(CFStringRef s) {
     if (r) memcpy(r, buf, n + 1);
     return r;
 }
+static uint32_t oid_str_to_der(const char *s, uint8_t *out, uint32_t cap) {
+    if (!s || !cap) return 0;
+    char *end = NULL;
+    unsigned long a = strtoul(s, &end, 10);
+    if (end == s || *end != '.') return 0;
+    unsigned long b = strtoul(end + 1, &end, 10);
+    uint32_t n = 0;
+    out[n++] = (uint8_t)(a * 40 + b);
+    while (*end == '.') {
+        unsigned long v = strtoul(end + 1, &end, 10);
+        uint8_t tmp[8];
+        int k = 0;
+        do { tmp[k++] = (uint8_t)(v & 0x7f); v >>= 7; } while (v && k < 8);
+        while (k-- > 0) {
+            if (n >= cap) return n;
+            out[n++] = (uint8_t)(tmp[k] | (k ? 0x80 : 0));
+        }
+    }
+    return n;
+}
 static SecPolicyRef policy_new(int kind, bool server, CFStringRef hostname) {
     ensure_types();
     SecPolicyRef p = (SecPolicyRef)_CFRuntimeCreateInstance(kCFAllocatorDefault, policyTypeID, sizeof(struct __SecPolicy) - sizeof(SecRuntimeBase), NULL);
@@ -233,6 +256,7 @@ static SecPolicyRef policy_new(int kind, bool server, CFStringRef hostname) {
     p->client = !server && kind == 1;
     p->hostname = xstrdup_cf(hostname);
     p->oidStr = xstrdup_cf(kind == 1 ? CFSTR("1.2.840.113635.100.1.3") : kind == 2 ? CFSTR("1.2.840.113635.100.1.21") : CFSTR("1.2.840.113635.100.1.2"));
+    if (p->oidStr) p->oidDerLen = oid_str_to_der(p->oidStr, p->oidDer, (uint32_t)sizeof p->oidDer);
     return p;
 }
 
@@ -280,13 +304,13 @@ SecPolicyRef SecPolicyCreateWithProperties(CFTypeRef policyIdentifier, CFDiction
     p->revFlags = flags;
     return p;
 }
-OSStatus SecPolicyGetOID(SecPolicyRef policy, CFStringRef *oid) {
+OSStatus SecPolicyGetOID(SecPolicyRef policy, CSSM_OID *oid) {
     if (!policy || !oid) return ERR_PARAM;
     struct __SecPolicy *p = (struct __SecPolicy *)policy;
     if (p->magic != SEC_MAGIC_POLICY && CFGetTypeID(policy) != SecPolicyGetTypeID()) return ERR_PARAM;
-    const char *s = p->oidStr ? p->oidStr : (p->kind == 1 ? "1.2.840.113635.100.1.3" : p->kind == 2 ? "1.2.840.113635.100.1.21" : "1.2.840.113635.100.1.2");
-    *oid = CFStringCreateWithCString(kCFAllocatorDefault, s, kCFStringEncodingUTF8);
-    return *oid ? 0 : ERR_PARAM;
+    oid->Length = p->oidDerLen;
+    oid->Data = p->oidDerLen ? p->oidDer : NULL;
+    return 0;
 }
 
 static bool is_cert_obj(CFTypeRef o) { return sec_is_cert(o); }
@@ -485,7 +509,7 @@ static void build_chain(SecTrustRef t) {
     CFIndex cap = 0;
     CFIndex inputn = CFArrayGetCount(t->certs);
     if (inputn == 0) return;
-    bool use_default = !t->anchorsSet && !t->anchorsOnly;
+    bool use_default = !t->anchorsOnly;
     bool explicit_anchors = t->anchorsSet;
     CFIndex defn = 0;
     SecCertificateRef *defroots = use_default ? sec_default_roots(&defn) : NULL;
@@ -540,10 +564,13 @@ static bool hostname_matches(const char *pat, const char *host) {
     return strcasecmp(pat, host) == 0;
 }
 
-static void evaluate_trust(SecTrustRef t) {
-    if (t->evaluated) return;
+static void fail_trust(SecTrustRef t, OSStatus status, CFIndex result) {
+    t->evalStatus = status;
+    t->evalResult = result;
+}
+
+static void evaluate_core(SecTrustRef t) {
     build_chain(t);
-    t->evaluated = true;
     t->evalStatus = 0;
     t->evalResult = 4;
     double cfnow = t->verifyDate ? CFDateGetAbsoluteTime(t->verifyDate) : CFAbsoluteTimeGetCurrent();
@@ -554,32 +581,26 @@ static void evaluate_trust(SecTrustRef t) {
         SecCertificateRef c = t->chain[i];
         bool isAnchor = t->chainComplete && i == t->chainCount - 1;
         if (allowExpired || (isAnchor && allowExpiredRoot)) continue;
-        if (epoch < c->notBefore) { t->evalStatus = ERR_CERT_NOT_YET; t->evalResult = 5; return; }
-        if (epoch > c->notAfter) { t->evalStatus = ERR_CERT_EXPIRED; t->evalResult = 5; return; }
-    }
-    if (t->exceptions && t->chainCount > 0 && t->chain[0]->der) {
-        SecCertificateRef leaf0 = t->chain[0];
-        if (CFDataGetLength(t->exceptions) == CFDataGetLength(leaf0->der) &&
-            memcmp(CFDataGetBytePtr(t->exceptions), CFDataGetBytePtr(leaf0->der), CFDataGetLength(leaf0->der)) == 0) {
-            t->evalResult = 1;
-            return;
-        }
+        if (epoch < c->notBefore) { fail_trust(t, ERR_CERT_NOT_YET, 5); return; }
+        if (epoch > c->notAfter) { fail_trust(t, ERR_CERT_EXPIRED, 5); return; }
     }
     if (!t->chainComplete) {
         SecCertificateRef leaf = t->chainCount > 0 ? t->chain[0] : NULL;
-        bool selfIssued = leaf && name_equal(leaf->subject, leaf->subjectLen, leaf->issuer, leaf->issuerLen);
-        t->evalStatus = selfIssued ? ERR_NOT_TRUSTED : ERR_CREATE_CHAIN;
-        t->evalResult = 5;
+        bool selfIssuedLeaf = leaf && name_equal(leaf->subject, leaf->subjectLen, leaf->issuer, leaf->issuerLen);
+        SecCertificateRef last = t->chainCount > 0 ? t->chain[t->chainCount - 1] : NULL;
+        bool selfIssuedRoot = last && name_equal(last->subject, last->subjectLen, last->issuer, last->issuerLen);
+        /* AnchorTrusted vs MissingIntermediate (SecPolicyChecks.list). */
+        fail_trust(t, (selfIssuedLeaf || selfIssuedRoot) ? ERR_NOT_TRUSTED : ERR_CREATE_CHAIN, 5);
         return;
     }
     for (CFIndex i = 1; i < t->chainCount; i++) {
         SecCertificateRef issuer = t->chain[i];
-        if (issuer->hasBC && !issuer->isCA) { t->evalStatus = ERR_CREATE_CHAIN; t->evalResult = 5; return; }
-        if (issuer->hasKU && !(issuer->kuByte0 & 0x04)) { t->evalStatus = ERR_CREATE_CHAIN; t->evalResult = 5; return; }
+        if (issuer->hasBC && !issuer->isCA) { fail_trust(t, ERR_NO_BASIC_CONSTRAINTS_CA, 5); return; }
+        if (issuer->hasKU && !(issuer->kuByte0 & 0x04)) { fail_trust(t, ERR_INVALID_KEY_USAGE, 5); return; }
         if (issuer->hasBC && issuer->bcPathLen >= 0) {
             CFIndex below = 0;
             for (CFIndex j = 1; j < i; j++) below++;
-            if (below > issuer->bcPathLen) { t->evalStatus = ERR_CREATE_CHAIN; t->evalResult = 5; return; }
+            if (below > issuer->bcPathLen) { fail_trust(t, ERR_PATH_LEN, 5); return; }
         }
     }
     if (t->policies) {
@@ -589,25 +610,39 @@ static void evaluate_trust(SecTrustRef t) {
             if (!p || (p->magic != SEC_MAGIC_POLICY && CFGetTypeID(p) != SecPolicyGetTypeID())) continue;
             if (p->kind == 1 && t->chainCount > 0) {
                 SecCertificateRef leaf = t->chain[0];
-                if (leaf->hasBC && leaf->isCA && !(t->options & 0x2u)) { t->evalStatus = ERR_CERT_IS_CA; t->evalResult = 5; return; }
+                if (leaf->hasBC && leaf->isCA && !(t->options & 0x2u)) { fail_trust(t, ERR_CERT_IS_CA, 5); return; }
                 if (leaf->hasEKU && !(leaf->ekuMask & 64u)) {
                     uint32_t need = p->server ? 1u : 2u;
-                    if (!(leaf->ekuMask & need)) { t->evalStatus = ERR_POLICY_NOT_ALLOWED; t->evalResult = 5; return; }
+                    if (!(leaf->ekuMask & need)) { fail_trust(t, ERR_INVALID_EKU, 5); return; }
                 }
                 if (leaf->hasKU) {
                     bool kuok = p->server ? ((leaf->kuByte0 & 0x80) || (leaf->kuByte0 & 0x20)) : (leaf->kuByte0 & 0x80);
-                    if (!kuok) { t->evalStatus = ERR_POLICY_NOT_ALLOWED; t->evalResult = 5; return; }
+                    if (!kuok) { fail_trust(t, ERR_INVALID_KEY_USAGE, 5); return; }
                 }
             }
-            if (p->kind == 1 && t->chainCount > 0 && t->chain[0]->notAfter - t->chain[0]->notBefore > (int64_t)398 * 86400) { t->evalStatus = ERR_CERT_VALIDITY_TOO_LONG; t->evalResult = 5; return; }
+            if (p->kind == 1 && t->chainCount > 0 && t->chain[0]->notAfter - t->chain[0]->notBefore > (int64_t)398 * 86400) { fail_trust(t, ERR_CERT_VALIDITY_TOO_LONG, 5); return; }
             if (p->kind == 1 && p->hostname) {
                 SecCertificateRef leaf = t->chain[0];
                 bool ok = false;
                 for (int s = 0; s < leaf->sanCount; s++) if (hostname_matches(leaf->sanDns[s], p->hostname)) ok = true;
                 for (int s = 0; s < leaf->sanIpCount; s++) if (hostname_matches(leaf->sanIps[s], p->hostname)) ok = true;
                 if (!ok && leaf->sanCount == 0 && leaf->cn) ok = hostname_matches(leaf->cn, p->hostname);
-                if (!ok) { t->evalStatus = ERR_NAME_NOT_ALLOWED; t->evalResult = 5; return; }
+                if (!ok) { fail_trust(t, ERR_NAME_MISMATCH, 5); return; }
             }
+        }
+    }
+}
+
+static void evaluate_trust(SecTrustRef t) {
+    if (t->evaluated) return;
+    evaluate_core(t);
+    t->evaluated = true;
+    /* Only recoverable failures can be overridden by exceptions (SecPolicyChecks.list). */
+    if (t->evalResult == 5 && t->exceptions && t->chainCount > 0 && t->chain[0]->der) {
+        SecCertificateRef leaf0 = t->chain[0];
+        if (CFDataGetLength(t->exceptions) == CFDataGetLength(leaf0->der) &&
+            memcmp(CFDataGetBytePtr(t->exceptions), CFDataGetBytePtr(leaf0->der), CFDataGetLength(leaf0->der)) == 0) {
+            t->evalResult = 1;
         }
     }
 }
@@ -796,6 +831,18 @@ static CFStringRef cert_title(SecCertificateRef cert) {
     return CFStringCreateWithCString(kCFAllocatorDefault, "", kCFStringEncodingUTF8);
 }
 
+static const char *trust_error_string(SecTrustRef t) {
+    if (!t->evaluated || (t->evalStatus == 0 && (t->evalResult == 4 || t->evalResult == 1))) return "No error.";
+    switch (t->evalStatus) {
+    case ERR_NOT_TRUSTED: return "Root certificate is not trusted.";
+    case ERR_CREATE_CHAIN: return "Unable to build chain to root certificate.";
+    case ERR_NAME_MISMATCH: return "Hostname mismatch.";
+    case ERR_CERT_EXPIRED:
+    case ERR_CERT_NOT_YET: return "One or more certificates have expired or are not valid yet.";
+    default: return "Policy requirements not met.";
+    }
+}
+
 CFArrayRef SecTrustCopyProperties(SecTrustRef trust) {
     if (!trust) return NULL;
     struct __SecTrust *t = (struct __SecTrust *)trust;
@@ -810,8 +857,7 @@ CFArrayRef SecTrustCopyProperties(SecTrustRef trust) {
         CFStringRef title = cert_title(t->chain[i]);
         if (title) { CFDictionarySetValue(d, CFSTR("title"), title); CFRelease(title); }
         if (i == 0) {
-            const char *err = (!t->evaluated || (t->evalStatus == 0 && (t->evalResult == 4 || t->evalResult == 1))) ? "No error." : "CSSMERR_TP_NOT_TRUSTED";
-            CFStringRef e = CFStringCreateWithCString(kCFAllocatorDefault, err, kCFStringEncodingUTF8);
+            CFStringRef e = CFStringCreateWithCString(kCFAllocatorDefault, trust_error_string(t), kCFStringEncodingUTF8);
             if (e) { CFDictionarySetValue(d, CFSTR("error"), e); CFRelease(e); }
         }
         CFArrayAppendValue(out, d);
@@ -831,13 +877,12 @@ CFDictionaryRef SecTrustCopyResult(SecTrustRef trust) {
     if (v) { CFDictionarySetValue(d, CFSTR("TrustResultValue"), v); CFRelease(v); }
     CFMutableArrayRef details = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
     if (details) {
-        CFIndex n = t->chainCount > 0 ? t->chainCount : 1;
-        if (!t->evaluated) n = 0;
-        else if (t->evalStatus != 0 || (t->evalResult != 4 && t->evalResult != 1)) n = 1;
+        CFIndex n = t->evaluated ? (t->chainCount > 0 ? t->chainCount : 1) : 0;
+        bool failed = t->evaluated && (t->evalStatus != 0 || (t->evalResult != 4 && t->evalResult != 1));
         for (CFIndex i = 0; i < n; i++) {
             CFMutableDictionaryRef dd = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
             if (!dd) continue;
-            if (t->evalStatus != 0 || (t->evalResult != 4 && t->evalResult != 1)) {
+            if (i == 0 && failed) {
                 CFDictionarySetValue(dd, CFSTR("AnchorTrusted"), kCFBooleanFalse);
             }
             CFArrayAppendValue(details, dd);
