@@ -105,8 +105,11 @@ _ftello(fp, offset)
 	 * Cookie-backed write streams (funopen: memstreams) have no kernel
 	 * offset to synchronize, and Apple's ftell does not flush them: skip
 	 * the flush so their size buffers are published only on fflush/close.
+	 * Input streams are never flushed either: __sflush on a seekable
+	 * input discards the buffer (and any ungetc pushback) and moves the
+	 * file offset, which Apple's ftell does not do.
 	 */
-	if (!((fp->_flags & __SWR) && fp->_file < 0)) {
+	if ((fp->_flags & __SWR) && fp->_file >= 0) {
 		if (__sflush(fp))	/* may adjust seek offset on append stream */
 			return (1);
 	}
