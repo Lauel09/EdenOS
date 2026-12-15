@@ -187,7 +187,10 @@ do_mbyte(wchar_t *dst, wint_t c, int flags, wint_t nextc, int iswextra)
 			}
 			return dst;
 		default:
-			if (iswgraph(c)) {
+			/* Host: graph extras that would read as a C escape
+			 * (abfnrstv, octal digits) take the octal form below. */
+			if (iswgraph(c) &&
+			    wcschr(L"abfnrstv01234567", c) == NULL) {
 				*dst++ = L'\\';
 				*dst++ = c;
 				return dst;
@@ -381,7 +384,8 @@ istrsenvisx(char *mbdst, size_t *dlen, const char *mbsrc, size_t mblength,
 			/* Conversion error, process as a byte instead. */
 			*src = (wint_t)(u_char)*mbsrc;
 			clen = 1;
-			cerr = 1;
+			if (!cerr)
+				cerr = 1;
 		}
 		if (clen == 0)
 			/*
@@ -445,12 +449,20 @@ istrsenvisx(char *mbdst, size_t *dlen, const char *mbsrc, size_t mblength,
 	 * output byte-by-byte here.  Else use wctomb().
 	 */
 	len = wcslen(start);
-	maxolen = dlen ? *dlen : (wcslen(start) * MB_LEN_MAX + 1);
+	/* Host reserves one byte for the terminator: at most *dlen-1
+	 * bytes are written, and truncation is -1/ENOSPC with no NUL. */
+	maxolen = dlen ? (*dlen > 0 ? (ssize_t)(*dlen - 1) : 0)
+	    : (ssize_t)(wcslen(start) * MB_LEN_MAX + 1);
 	olen = 0;
 	for (dst = start; len > 0; len--) {
+		char tmp[MB_LEN_MAX];
+		int tlen, ti;
+
 		if (!cerr)
-			clen = wctomb(mbdst, *dst);
-		if (cerr || clen < 0) {
+			tlen = wctomb(tmp, *dst);
+		else
+			tlen = -1;
+		if (cerr || tlen < 0) {
 			/*
 			 * Conversion error, process as a byte(s) instead.
 			 * Examine each byte and higher-order bytes for
@@ -458,28 +470,29 @@ istrsenvisx(char *mbdst, size_t *dlen, const char *mbsrc, size_t mblength,
 			 *	0x000000000000a264 -> a2 64
 			 *	0x000000001f00a264 -> 1f 00 a2 64
 			 */
-			clen = 0;
+			tlen = 0;
 			wmsk = 0;
 			for (i = sizeof(wmsk) - 1; i >= 0; i--) {
 				shft = i * NBBY;
 				bmsk = (uint64_t)0xffLL << shft;
 				wmsk |= bmsk;
 				if ((*dst & wmsk) || i == 0)
-					mbdst[clen++] = (char)(
+					tmp[tlen++] = (char)(
 					    (uint64_t)(*dst & bmsk) >>
 					    shft);
 			}
-			cerr = 1;
+			if (!cerr)
+				cerr = 1;
 		}
-		/* If this character would exceed our output limit, stop. */
-		if (olen + clen > (size_t)maxolen)
-			break;
-		/* Advance output pointer by number of bytes written. */
-		mbdst += clen;
-		/* Advance buffer character pointer. */
+		for (ti = 0; ti < tlen; ti++) {
+			if ((ssize_t)olen >= maxolen) {
+				errno = ENOSPC;
+				goto out;
+			}
+			*mbdst++ = tmp[ti];
+			olen++;
+		}
 		dst++;
-		/* Incrment output character count. */
-		olen += clen;
 	}
 
 	/* Terminate the output string. */
