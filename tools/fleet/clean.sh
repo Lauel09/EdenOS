@@ -40,7 +40,7 @@ if [ -d "$FLEET/claims" ]; then
             [ -f "$c/done" ] || printf 'DONE historical\n' > "$c/done" 2>/dev/null || true
             req_f="$FLEET/test-requests/$cl.md"
             cur_mt=$([ -f "$req_f" ] && file_mtime "$req_f" || echo 0)
-            if [ "$cur_mt" != "$cmt" ] && [ -n "$(find "$c" -maxdepth 0 -mtime +2 2>/dev/null)" ]; then
+            if [ "$cur_mt" != "$cmt" ] && [ -n "$(find "$c" -maxdepth 0 -mmin +60 2>/dev/null)" ]; then
                 rmv "$c"
             fi
             continue
@@ -216,7 +216,58 @@ if [ -d "$BUILD" ]; then
     done
 fi
 
-find "$FLEET/logs" -maxdepth 1 -type f -mtime +2 2>/dev/null | while read -r f; do
-    protected "$(basename "$f")" || rmv "$f"
+committed_set=$(git -C "$REPO" log --format='%s' 2>/dev/null | sed -n 's/^\([A-Za-z][A-Za-z0-9._-]*\):.*/\1/p' | sort -u)
+in_committed_set() { printf '%s\n' "$committed_set" | grep -qxF "$1"; }
+
+find "$FLEET/logs" -maxdepth 1 -type f -mmin +360 2>/dev/null | while read -r f; do
+    bn=$(basename "$f")
+    case "$bn" in BULKTEST*|COORD*) continue ;; esac
+    ln=${bn%%.*}
+    is_active "$ln" && continue
+    protected "$bn" || rmv "$f"
 done
+
+find "$FLEET/done" -maxdepth 1 -type f -mmin +720 2>/dev/null | while read -r f; do
+    bn=$(basename "$f")
+    case "$bn" in BULKTEST*|COORD*) continue ;; esac
+    ln=${bn%%.*}
+    is_active "$ln" && continue
+    protected "$bn" || rmv "$f"
+done
+
+for _dir in "$FLEET/test-requests" "$FLEET/progress"; do
+    [ -d "$_dir" ] || continue
+    find "$_dir" -maxdepth 1 -type f -mmin +720 2>/dev/null | while read -r f; do
+        bn=$(basename "$f")
+        case "$bn" in BULKTEST*|COORD*|SUMMARY.md) continue ;; esac
+        ln=${bn%%.*}
+        is_active "$ln" && continue
+        protected "$bn" && continue
+        in_committed_set "$ln" && rmv "$f"
+    done
+done
+
+for _dir in "$FLEET/test-results" "$FLEET/reports"; do
+    [ -d "$_dir" ] || continue
+    find "$_dir" -maxdepth 1 -type f -mmin +1440 2>/dev/null | while read -r f; do
+        bn=$(basename "$f")
+        case "$bn" in BULKTEST*|COORD*|SUMMARY.md) continue ;; esac
+        ln=${bn%-report.md}
+        ln=${ln%%.*}
+        is_active "$ln" && continue
+        protected "$bn" && continue
+        in_committed_set "$ln" && rmv "$f"
+    done
+done
+
+if [ -d "$FLEET/claims" ]; then
+    for c in "$FLEET"/claims/*; do
+        [ -d "$c" ] && [ -f "$c/done" ] || continue
+        cb=$(basename "$c"); cmt=${cb##*-}; cl=${cb%-"$cmt"}
+        is_active "$cl" && continue
+        protected "$cl" && continue
+        in_committed_set "$cl" || continue
+        [ -n "$(find "$c" -maxdepth 0 -mmin +360 2>/dev/null)" ] && rmv "$c"
+    done
+fi
 exit 0
