@@ -15,7 +15,27 @@ typedef CF_ENUM(uint32_t, CTFontManagerScope) {
     kCTFontManagerScopeProcess = 1,
     kCTFontManagerScopePersistent = 2,
     kCTFontManagerScopeSession = 3,
-    kCTFontManagerScopeUser = 4,
+    kCTFontManagerScopeUser = 2,
+};
+
+typedef CF_ENUM(CFIndex, CTFontManagerError) {
+    kCTFontManagerErrorFileNotFound = 101,
+    kCTFontManagerErrorInsufficientPermissions = 102,
+    kCTFontManagerErrorUnrecognizedFormat = 103,
+    kCTFontManagerErrorInvalidFontData = 104,
+    kCTFontManagerErrorAlreadyRegistered = 105,
+    kCTFontManagerErrorExceededResourceLimit = 106,
+    kCTFontManagerErrorAssetNotFound = 107,
+    kCTFontManagerErrorNotRegistered = 201,
+    kCTFontManagerErrorInUse = 202,
+    kCTFontManagerErrorSystemRequired = 203,
+    kCTFontManagerErrorRegistrationFailed = 301,
+    kCTFontManagerErrorMissingEntitlement = 302,
+    kCTFontManagerErrorInsufficientInfo = 303,
+    kCTFontManagerErrorCancelledByUser = 304,
+    kCTFontManagerErrorDuplicatedName = 305,
+    kCTFontManagerErrorInvalidFilePath = 306,
+    kCTFontManagerErrorUnsupportedScope = 307,
 };
 
 typedef CF_ENUM(uint32_t, CTFontManagerAutoActivationSetting) {
@@ -62,6 +82,20 @@ bool CTFontManagerRegisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope s
 
 CORETEXT_EXPORT
 bool CTFontManagerUnregisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope scope, CFArrayRef *errors);
+
+#if defined(__BLOCKS__)
+CORETEXT_EXPORT
+void CTFontManagerRegisterFontURLs(CFArrayRef fontURLs, CTFontManagerScope scope, bool enabled, bool (^registrationHandler)(CFArrayRef errors, bool done));
+
+CORETEXT_EXPORT
+void CTFontManagerUnregisterFontURLs(CFArrayRef fontURLs, CTFontManagerScope scope, bool (^registrationHandler)(CFArrayRef errors, bool done));
+
+CORETEXT_EXPORT
+void CTFontManagerRegisterFontDescriptors(CFArrayRef fontDescriptors, CTFontManagerScope scope, bool enabled, bool (^registrationHandler)(CFArrayRef errors, bool done));
+
+CORETEXT_EXPORT
+void CTFontManagerUnregisterFontDescriptors(CFArrayRef fontDescriptors, CTFontManagerScope scope, bool (^registrationHandler)(CFArrayRef errors, bool done));
+#endif
 
 CORETEXT_EXPORT
 bool CTFontManagerRegisterGraphicsFont(CGFontRef font, CFErrorRef *error);
