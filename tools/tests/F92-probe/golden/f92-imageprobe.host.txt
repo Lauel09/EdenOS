@@ -1,0 +1,450 @@
+F92 START
+F92 MARK basic
+F92 basic setv exif:Flash=1
+F92 basic setv tiff:Orientation=1
+F92 basic setv xmp:Rating=1
+F92 basic setv xmp:FlagT=1
+F92 basic setv xmp:FlagF=1
+F92 basic setv xmp:Half=1
+F92 basic setv xmp:Ratio=1
+F92 basic path=exif:Flash S:hello
+F92 basic path=tiff:Orientation S:3
+F92 basic path=xmp:Ratio S:2.7999999999999998
+F92 basic path=exif:Missing NULL
+F92 basic path=tiff:Orientation http://ns.adobe.com/tiff/1.0/|tiff|Orientation|t=1|S:3|q=NULL
+F92 basic path=exif:Missing NULL
+F92 basic ntags=7
+F92 basic tag http://ns.adobe.com/exif/1.0/|exif|Flash|t=1|S:hello|q=NULL
+F92 basic tag http://ns.adobe.com/tiff/1.0/|tiff|Orientation|t=1|S:3|q=NULL
+F92 basic tag http://ns.adobe.com/xap/1.0/|xmp|FlagF|t=1|S:False|q=NULL
+F92 basic tag http://ns.adobe.com/xap/1.0/|xmp|FlagT|t=1|S:True|q=NULL
+F92 basic tag http://ns.adobe.com/xap/1.0/|xmp|Half|t=1|S:0.5|q=NULL
+F92 basic tag http://ns.adobe.com/xap/1.0/|xmp|Rating|t=1|S:5|q=NULL
+F92 basic tag http://ns.adobe.com/xap/1.0/|xmp|Ratio|t=1|S:2.7999999999999998|q=NULL
+F92 MARK arrays
+F92 arr setv dc:subject[0]=1
+F92 arr setv dc:subject[1]=1
+F92 arr setv dc:subject[2]=1
+F92 arr setv dc:subject[5]=0
+F92 arr setv dc:subject[0]=1
+F92 arr setv dc:subject[01]=1
+F92 arr path=dc:subject http://purl.org/dc/elements/1.1/|dc|subject|t=3|A(3)[http://purl.org/dc/elements/1.1/|dc|[0]|t=1|S:ALPHA|q=NULL;;http://purl.org/dc/elements/1.1/|dc|[1]|t=1|S:BETA|q=NULL;;http://purl.org/dc/elements/1.1/|dc|[2]|t=1|S:gamma|q=NULL]|q=NULL
+F92 arr path=dc:subject[1] http://purl.org/dc/elements/1.1/|dc|[1]|t=1|S:BETA|q=NULL
+F92 arr path=dc:subject[5] NULL
+F92 arr path=dc:subject S:ALPHA
+F92 arr ntags=1
+F92 arr tag http://purl.org/dc/elements/1.1/|dc|subject|t=3|A(3)[http://purl.org/dc/elements/1.1/|dc|[0]|t=1|S:ALPHA|q=NULL;;http://purl.org/dc/elements/1.1/|dc|[1]|t=1|S:BETA|q=NULL;;http://purl.org/dc/elements/1.1/|dc|[2]|t=1|S:gamma|q=NULL]|q=NULL
+F92 arr xmp len=479
+F92 arrre path=dc:subject[1] http://purl.org/dc/elements/1.1/|dc|[1]|t=1|S:BETA|q=NULL
+F92 arrre path=dc:subject http://purl.org/dc/elements/1.1/|dc|subject|t=2|A(3)[http://purl.org/dc/elements/1.1/|dc|[0]|t=1|S:ALPHA|q=NULL;;http://purl.org/dc/elements/1.1/|dc|[1]|t=1|S:BETA|q=NULL;;http://purl.org/dc/elements/1.1/|dc|[2]|t=1|S:gamma|q=NULL]|q=NULL
+F92 gap setv dc:subject[1]=0
+F92 gap path=dc:subject http://purl.org/dc/elements/1.1/|dc|subject|t=3|A(0)[]|q=NULL
+F92 gap path=dc:subject[0] NULL
+F92 gap setv dc:subject[0]=1
+F92 gap ntags=1
+F92 gap tag http://purl.org/dc/elements/1.1/|dc|subject|t=3|A(1)[http://purl.org/dc/elements/1.1/|dc|[0]|t=1|S:zero|q=NULL]|q=NULL
+F92 MARK alt
+F92 alt setv dc:description[x-default]=1
+F92 alt setv dc:description[en]=1
+F92 alt setv dc:description[de]=1
+F92 alt path=dc:description http://purl.org/dc/elements/1.1/|dc|description|t=5|A(3)[http://purl.org/dc/elements/1.1/|dc|[x-default]|t=1|S:english|q=A(1)[http://www.w3.org/XML/1998/namespace|xml|lang|t=1|S:x-default|q=NULL];;http://purl.org/dc/elements/1.1/|dc|[en]|t=1|S:hello en|q=A(1)[http://www.w3.org/XML/1998/namespace|xml|lang|t=1|S:en|q=NULL];;http://purl.org/dc/elements/1.1/|dc|[de]|t=1|S:hallo|q=A(1)[http://www.w3.org/XML/1998/namespace|xml|lang|t=1|S:de|q=NULL]]|q=NULL
+F92 alt path=dc:description[de] http://purl.org/dc/elements/1.1/|dc|[de]|t=1|S:hallo|q=A(1)[http://www.w3.org/XML/1998/namespace|xml|lang|t=1|S:de|q=NULL]
+F92 alt path=dc:description[fr] NULL
+F92 alt path=dc:description S:english
+F92 alt path=dc:description[de] S:hallo
+F92 alt ntags=1
+F92 alt tag http://purl.org/dc/elements/1.1/|dc|description|t=5|A(3)[http://purl.org/dc/elements/1.1/|dc|[x-default]|t=1|S:english|q=A(1)[http://www.w3.org/XML/1998/namespace|xml|lang|t=1|S:x-default|q=NULL];;http://purl.org/dc/elements/1.1/|dc|[en]|t=1|S:hello en|q=A(1)[http://www.w3.org/XML/1998/namespace|xml|lang|t=1|S:en|q=NULL];;http://purl.org/dc/elements/1.1/|dc|[de]|t=1|S:hallo|q=A(1)[http://www.w3.org/XML/1998/namespace|xml|lang|t=1|S:de|q=NULL]]|q=NULL
+F92 alt xmp len=542
+F92 altre type=5
+F92 altre count=3
+F92 altre path=dc:description S:english
+F92 altre hasde=1
+F92 MARK struct
+F92 struct setv exif:Flash.Fired=1
+F92 struct setv exif:Flash.RedEyeMode=1
+F92 struct setv exif:Flash.Mode=1
+F92 struct path=exif:Flash http://ns.adobe.com/exif/1.0/|exif|Flash|t=6|D(3){Fired=http://ns.adobe.com/exif/1.0/|exif|Fired|t=1|S:yes|q=NULL;;Mode=http://ns.adobe.com/exif/1.0/|exif|Mode|t=1|S:auto|q=NULL;;RedEyeMode=http://ns.adobe.com/exif/1.0/|exif|RedEyeMode|t=1|S:2|q=NULL}|q=NULL
+F92 struct path=exif:Flash.Fired http://ns.adobe.com/exif/1.0/|exif|Fired|t=1|S:yes|q=NULL
+F92 struct path=exif:Flash.Missing NULL
+F92 structpar path=Fired http://ns.adobe.com/exif/1.0/|exif|Fired|t=1|S:yes|q=NULL
+F92 structpar path=exif:Fired http://ns.adobe.com/exif/1.0/|exif|Fired|t=1|S:yes|q=NULL
+F92 structpar path=.Fired http://ns.adobe.com/exif/1.0/|exif|Fired|t=1|S:yes|q=NULL
+F92 structpar path=Fired S:yes
+F92 struct ntags=1
+F92 struct tag http://ns.adobe.com/exif/1.0/|exif|Flash|t=6|D(3){Fired=http://ns.adobe.com/exif/1.0/|exif|Fired|t=1|S:yes|q=NULL;;Mode=http://ns.adobe.com/exif/1.0/|exif|Mode|t=1|S:auto|q=NULL;;RedEyeMode=http://ns.adobe.com/exif/1.0/|exif|RedEyeMode|t=1|S:2|q=NULL}|q=NULL
+F92 struct xmp len=475
+F92 structre path=exif:Flash http://ns.adobe.com/exif/1.0/|exif|Flash|t=6|D(3){Fired=http://ns.adobe.com/exif/1.0/|exif|Fired|t=1|S:yes|q=NULL;;Mode=http://ns.adobe.com/exif/1.0/|exif|Mode|t=1|S:auto|q=NULL;;RedEyeMode=http://ns.adobe.com/exif/1.0/|exif|RedEyeMode|t=1|S:2|q=NULL}|q=NULL
+F92 structre path=exif:Flash.Fired S:yes
+F92 MARK register
+F92 reg foo=1 errnull=1
+F92 reg setv foo:bar=1
+F92 reg other-as-foo=1
+F92 reg setv foo:Bar=1
+F92 reg foons-foo2=0 dom=kCFErrorDomainCGImageMetadata code=4
+F92 reg fooNS-foo-again=1
+F92 reg setv unreg:thing=0
+F92 reg setv Foo:bar=0
+F92 reg setv foo:Baz=1
+F92 reg ntags=3
+F92 reg tag http://example.com/foo/|foo|bar|t=1|S:baz|q=NULL
+F92 reg tag http://example.com/other/|foo|Bar|t=1|S:case2|q=NULL
+F92 reg tag http://example.com/other/|foo|Baz|t=1|S:x|q=NULL
+F92 reg xmp len=429
+F92 regnullns=0 dom=kCFErrorDomainCGImageMetadata code=2
+F92 regnullpx=0 dom=kCFErrorDomainCGImageMetadata code=2
+F92 regsent ok=1 untouched=1
+F92 regemptyPrefix=1
+F92 MARK tagcreate
+F92 tc strnum http://ns.adobe.com/exif/1.0/|exif|Flash|t=1|S:42|q=NULL
+F92 tc defdnum http://ns.adobe.com/exif/1.0/|exif|Flash|t=1|S:2.5|q=NULL
+F92 tc defbool http://ns.adobe.com/exif/1.0/|exif|Flash|t=1|S:True|q=NULL
+F92 tc strarr http://ns.adobe.com/exif/1.0/|exif|Flash|t=1|NULL|q=NULL
+F92 tc defarr http://ns.adobe.com/exif/1.0/|exif|Flash|t=3|A(2)[http://ns.adobe.com/exif/1.0/|exif|[0]|t=1|S:one|q=NULL;;http://ns.adobe.com/exif/1.0/|exif|[1]|t=1|S:two|q=NULL]|q=NULL
+F92 tc altarr http://purl.org/dc/elements/1.1/|dc|description|t=4|A(2)[http://purl.org/dc/elements/1.1/|dc|[0]|t=1|S:one|q=NULL;;http://purl.org/dc/elements/1.1/|dc|[1]|t=1|S:two|q=NULL]|q=NULL
+F92 tc unordstr http://ns.adobe.com/exif/1.0/|exif|Flash|t=2|NULL|q=NULL
+F92 tc struct http://ns.adobe.com/exif/1.0/|exif|Flash|t=6|D(2){Fired=http://ns.adobe.com/exif/1.0/|exif|Fired|t=1|S:yes|q=NULL;;Mode=http://ns.adobe.com/exif/1.0/|exif|Mode|t=1|S:auto|q=NULL}|q=NULL
+F92 tc structnum http://ns.adobe.com/exif/1.0/|exif|Flash|t=6|D(1){Fired=N:1}|q=NULL
+F92 tc nullns=1 nullname=1 nullval=1 badtype=1 bogustype=1
+F92 MARK settag
+F92 settag flash=1
+F92 settag subject=1
+F92 settag unregfoo=0
+F92 settag ntags=2
+F92 settag tag http://ns.adobe.com/exif/1.0/|exif|Flash|t=1|S:on|q=NULL
+F92 settag tag http://purl.org/dc/elements/1.1/|dc|subject|t=3|A(2)[http://purl.org/dc/elements/1.1/|dc|[0]|t=1|S:one|q=NULL;;http://purl.org/dc/elements/1.1/|dc|[1]|t=1|S:two|q=NULL]|q=NULL
+F92 settag mismatch=1
+F92 settag idx=1
+F92 settagmm path=exif:Flash http://ns.adobe.com/tiff/1.0/|tiff|Flash|t=1|S:9|q=NULL
+F92 settagmm ntags=2
+F92 settagmm tag http://ns.adobe.com/tiff/1.0/|tiff|Flash|t=1|S:9|q=NULL
+F92 settagmm tag http://purl.org/dc/elements/1.1/|dc|subject|t=3|A(1)[http://purl.org/dc/elements/1.1/|dc|[0]|t=1|S:elem|q=NULL]|q=NULL
+F92 settagmm xmp len=494
+F92 MARK remove
+F92 rem setv exif:Flash=1
+F92 rem setv dc:subject[0]=1
+F92 rem setv dc:subject[1]=1
+F92 rem flash=1
+F92 rem flash2=0
+F92 rem subject=1
+F92 rem missing=0
+F92 rem setv exif:Mode=1
+F92 rem scalarfield=0
+F92 rem unreg=0
+F92 rem ntags=1
+F92 rem tag http://ns.adobe.com/exif/1.0/|exif|Mode|t=1|S:scalar|q=NULL
+F92 MARK matching
+F92 match {TIFF}/Orientation=1 http://ns.adobe.com/tiff/1.0/|tiff|Orientation|t=1|S:V|q=NULL
+F92 match {TIFF}/Make=1 http://ns.adobe.com/tiff/1.0/|tiff|Make|t=1|S:V|q=NULL
+F92 match {TIFF}/Model=1 http://ns.adobe.com/tiff/1.0/|tiff|Model|t=1|S:V|q=NULL
+F92 match {TIFF}/Software=1 http://ns.adobe.com/xap/1.0/|xmp|CreatorTool|t=1|S:V|q=NULL
+F92 match {TIFF}/Artist=1 http://purl.org/dc/elements/1.1/|dc|creator|t=1|S:V|q=NULL
+F92 match {TIFF}/Copyright=1 http://purl.org/dc/elements/1.1/|dc|rights|t=1|S:V|q=NULL
+F92 match {TIFF}/DateTime=1 http://ns.adobe.com/xap/1.0/|xmp|ModifyDate|t=1|S:V|q=NULL
+F92 match {TIFF}/ImageDescription=1 http://purl.org/dc/elements/1.1/|dc|description|t=1|S:V|q=NULL
+F92 match {TIFF}/XResolution=1 http://ns.adobe.com/tiff/1.0/|tiff|XResolution|t=1|S:V|q=NULL
+F92 match {TIFF}/YResolution=1 http://ns.adobe.com/tiff/1.0/|tiff|YResolution|t=1|S:V|q=NULL
+F92 match {TIFF}/ResolutionUnit=1 http://ns.adobe.com/tiff/1.0/|tiff|ResolutionUnit|t=1|S:V|q=NULL
+F92 match {TIFF}/HostComputer=1 http://ns.adobe.com/tiff/1.0/|tiff|HostComputer|t=1|S:V|q=NULL
+F92 match {TIFF}/DocumentName=1 http://ns.adobe.com/tiff/1.0/|tiff|DocumentName|t=1|S:V|q=NULL
+F92 match {TIFF}/Compression=1 http://ns.adobe.com/tiff/1.0/|tiff|Compression|t=1|S:V|q=NULL
+F92 match {TIFF}/PhotometricInterpretation=1 http://ns.adobe.com/tiff/1.0/|tiff|PhotometricInterpretation|t=1|S:V|q=NULL
+F92 match {TIFF}/BogusProp=0 NULL
+F92 match {Exif}/DateTimeOriginal=1 http://ns.adobe.com/photoshop/1.0/|photoshop|DateCreated|t=1|S:V|q=NULL
+F92 match {Exif}/DateTimeDigitized=1 http://ns.adobe.com/xap/1.0/|xmp|CreateDate|t=1|S:V|q=NULL
+F92 match {Exif}/ExposureTime=1 http://ns.adobe.com/exif/1.0/|exif|ExposureTime|t=1|S:V|q=NULL
+F92 match {Exif}/FNumber=1 http://ns.adobe.com/exif/1.0/|exif|FNumber|t=1|S:V|q=NULL
+F92 match {Exif}/FocalLength=1 http://ns.adobe.com/exif/1.0/|exif|FocalLength|t=1|S:V|q=NULL
+F92 match {Exif}/ISOSpeedRatings=1 http://ns.adobe.com/exif/1.0/|exif|ISOSpeedRatings|t=1|S:V|q=NULL
+F92 match {Exif}/ExifVersion=1 http://ns.adobe.com/exif/1.0/|exif|ExifVersion|t=1|S:V|q=NULL
+F92 match {Exif}/PixelXDimension=1 http://ns.adobe.com/exif/1.0/|exif|PixelXDimension|t=1|S:V|q=NULL
+F92 match {Exif}/PixelYDimension=1 http://ns.adobe.com/exif/1.0/|exif|PixelYDimension|t=1|S:V|q=NULL
+F92 match {Exif}/ColorSpace=1 http://ns.adobe.com/exif/1.0/|exif|ColorSpace|t=1|S:V|q=NULL
+F92 match {Exif}/Flash=1 http://ns.adobe.com/exif/1.0/|exif|Flash|t=1|S:V|q=NULL
+F92 match {Exif}/MeteringMode=1 http://ns.adobe.com/exif/1.0/|exif|MeteringMode|t=1|S:V|q=NULL
+F92 match {Exif}/ExposureProgram=1 http://ns.adobe.com/exif/1.0/|exif|ExposureProgram|t=1|S:V|q=NULL
+F92 match {Exif}/LensModel=1 http://cipa.jp/exif/1.0/|exifEX|LensModel|t=1|S:V|q=NULL
+F92 match {Exif}/LensMake=1 http://cipa.jp/exif/1.0/|exifEX|LensMake|t=1|S:V|q=NULL
+F92 match {Exif}/UserComment=1 http://ns.adobe.com/exif/1.0/|exif|UserComment|t=1|S:V|q=NULL
+F92 match {Exif}/RelatedSoundFile=1 http://ns.adobe.com/exif/1.0/|exif|RelatedSoundFile|t=1|S:V|q=NULL
+F92 match {IPTC}/Caption=0 NULL
+F92 match {IPTC}/Keywords=1 http://purl.org/dc/elements/1.1/|dc|subject|t=1|S:V|q=NULL
+F92 match {IPTC}/Credit=1 http://ns.adobe.com/photoshop/1.0/|photoshop|Credit|t=1|S:V|q=NULL
+F92 match {IPTC}/Source=1 http://ns.adobe.com/photoshop/1.0/|photoshop|Source|t=1|S:V|q=NULL
+F92 match {IPTC}/Headline=1 http://ns.adobe.com/photoshop/1.0/|photoshop|Headline|t=1|S:V|q=NULL
+F92 match {IPTC}/ObjectName=1 http://purl.org/dc/elements/1.1/|dc|title|t=1|S:V|q=NULL
+F92 match {IPTC}/Byline=1 http://purl.org/dc/elements/1.1/|dc|creator|t=1|S:V|q=NULL
+F92 match {IPTC}/CopyrightNotice=1 http://purl.org/dc/elements/1.1/|dc|rights|t=1|S:V|q=NULL
+F92 match {IPTC}/DateCreated=1 http://ns.adobe.com/photoshop/1.0/|photoshop|DateCreated|t=1|S:V|q=NULL
+F92 match {IPTC}/TimeCreated=1 http://ns.adobe.com/photoshop/1.0/|photoshop|DateCreated|t=1|S:V|q=NULL
+F92 match {IPTC}/City=1 http://ns.adobe.com/photoshop/1.0/|photoshop|City|t=1|S:V|q=NULL
+F92 match {IPTC}/StateProvince=0 NULL
+F92 match {IPTC}/CountryPrimaryLocation=0 NULL
+F92 match {IPTC}/Urgency=1 http://ns.adobe.com/photoshop/1.0/|photoshop|Urgency|t=1|S:V|q=NULL
+F92 match {IPTC}/Category=1 http://ns.adobe.com/photoshop/1.0/|photoshop|Category|t=1|S:V|q=NULL
+F92 match {IPTC}/SupplementalCategories=0 NULL
+F92 match {IPTC}/TransmissionReference=0 NULL
+F92 match {IPTC}/WriterEditor=0 NULL
+F92 match {IPTC}/Instructions=0 NULL
+F92 match {IPTC}/SpecialInstructions=1 http://ns.adobe.com/photoshop/1.0/|photoshop|Instructions|t=1|S:V|q=NULL
+F92 match {IPTC}/ProvinceState=0 NULL
+F92 match {GPS}/Latitude=1 http://ns.adobe.com/exif/1.0/|exif|GPSLatitude|t=1|S:V|q=NULL
+F92 match {GPS}/Longitude=1 http://ns.adobe.com/exif/1.0/|exif|GPSLongitude|t=1|S:V|q=NULL
+F92 match {GPS}/Altitude=1 http://ns.adobe.com/exif/1.0/|exif|GPSAltitude|t=1|S:V|q=NULL
+F92 match {GPS}/TimeStamp=1 http://ns.adobe.com/exif/1.0/|exif|GPSTimeStamp|t=1|S:V|q=NULL
+F92 match {GPS}/DateStamp=1 http://ns.adobe.com/exif/1.0/|exif|GPSTimeStamp|t=1|S:V|q=NULL
+F92 match {GPS}/Speed=1 http://ns.adobe.com/exif/1.0/|exif|GPSSpeed|t=1|S:V|q=NULL
+F92 match {GPS}/ImgDirection=1 http://ns.adobe.com/exif/1.0/|exif|GPSImgDirection|t=1|S:V|q=NULL
+F92 match {GPS}/DestDistance=1 http://ns.adobe.com/exif/1.0/|exif|GPSDestDistance|t=1|S:V|q=NULL
+F92 match {GPS}/ProcessingMethod=1 http://ns.adobe.com/exif/1.0/|exif|GPSProcessingMethod|t=1|S:V|q=NULL
+F92 match {GPS}/AreaInformation=1 http://ns.adobe.com/exif/1.0/|exif|GPSAreaInformation|t=1|S:V|q=NULL
+F92 match {GPS}/Version=0 NULL
+F92 match setv photoshop:DateCreated=1
+F92 match setv xmp:CreatorTool=1
+F92 match setv dc:subject=1
+F92 match setv exif:GPSLatitude=1
+F92 matchrev {Exif}/DateTimeOriginal http://ns.adobe.com/photoshop/1.0/|photoshop|DateCreated|t=1|S:2001-01-01T00:00:00|q=NULL
+F92 matchrev {TIFF}/Software http://ns.adobe.com/xap/1.0/|xmp|CreatorTool|t=1|S:Soft|q=NULL
+F92 matchrev {IPTC}/Keywords http://purl.org/dc/elements/1.1/|dc|subject|t=1|S:kw|q=NULL
+F92 matchrev {GPS}/Latitude http://ns.adobe.com/exif/1.0/|exif|GPSLatitude|t=1|S:1.5|q=NULL
+F92 matchrev {IPTC}/Caption NULL
+F92 matchrev {TIFF}/Orientation NULL
+F92 match setv tiff:Orientation=1
+F92 matchov setmatch=1
+F92 matchov path=tiff:Orientation S:6
+F92 matchq setv dc:subject[0]=1
+F92 matchq setmatch=1
+F92 matchq ntags=1
+F92 matchq tag http://purl.org/dc/elements/1.1/|dc|subject|t=3|NULL|q=NULL
+F92 matcharr setmatch=1
+F92 matcharr ntags=1
+F92 matcharr tag http://purl.org/dc/elements/1.1/|dc|subject|t=3|A(2)[http://purl.org/dc/elements/1.1/|dc|[0]|t=1|S:k1|q=NULL;;http://purl.org/dc/elements/1.1/|dc|[1]|t=1|S:k2|q=NULL]|q=NULL
+F92 matchbare=0
+F92 MARK xmpser
+F92 xmp setv exif:Flash=1
+F92 xmp setv dc:subject[0]=1
+F92 xmp setv dc:subject[1]=1
+F92 xmp setv exif:Mode.Fired=1
+F92 xmp setv dc:description[x-default]=1
+F92 xmp setv dc:description[en]=1
+F92 xmp setv dc:description[de]=1
+F92 xmp setv xmp:Label=1
+F92 xmp setv tiff:Make=1
+F92 xmp setv exif:Empty=1
+F92 xmp setv xmp:City=1
+F92 xmp ntags=8
+F92 xmp tag http://ns.adobe.com/exif/1.0/|exif|Empty|t=1|S:|q=NULL
+F92 xmp tag http://ns.adobe.com/exif/1.0/|exif|Flash|t=1|S:yes|q=NULL
+F92 xmp tag http://ns.adobe.com/exif/1.0/|exif|Mode|t=6|D(1){Fired=http://ns.adobe.com/exif/1.0/|exif|Fired|t=1|S:y|q=NULL}|q=NULL
+F92 xmp tag http://ns.adobe.com/tiff/1.0/|tiff|Make|t=1|S:line1\nline2\ttab|q=NULL
+F92 xmp tag http://ns.adobe.com/xap/1.0/|xmp|City|t=1|S:café €|q=NULL
+F92 xmp tag http://ns.adobe.com/xap/1.0/|xmp|Label|t=1|S:a<b>&"q"'apos|q=NULL
+F92 xmp tag http://purl.org/dc/elements/1.1/|dc|description|t=5|A(3)[http://purl.org/dc/elements/1.1/|dc|[x-default]|t=1|S:english|q=A(1)[http://www.w3.org/XML/1998/namespace|xml|lang|t=1|S:x-default|q=NULL];;http://purl.org/dc/elements/1.1/|dc|[en]|t=1|S:hello en|q=A(1)[http://www.w3.org/XML/1998/namespace|xml|lang|t=1|S:en|q=NULL];;http://purl.org/dc/elements/1.1/|dc|[de]|t=1|S:hallo|q=A(1)[http://www.w3.org/XML/1998/namespace|xml|lang|t=1|S:de|q=NULL]]|q=NULL
+F92 xmp tag http://purl.org/dc/elements/1.1/|dc|subject|t=3|A(2)[http://purl.org/dc/elements/1.1/|dc|[0]|t=1|S:alpha|q=NULL;;http://purl.org/dc/elements/1.1/|dc|[1]|t=1|S:beta|q=NULL]|q=NULL
+F92 xmp nonnull=1 len=1190 det=1
+F92 xmp bogopts-len-equal=1
+F92 xmpre nonnull=1
+F92 xmpre path=exif:Flash S:yes
+F92 xmpre path=dc:subject[1] http://purl.org/dc/elements/1.1/|dc|[1]|t=1|S:beta|q=NULL
+F92 xmpre path=exif:Mode.Fired S:y
+F92 xmpre path=tiff:Make S:line1\nline2\ttab
+F92 xmpre path=xmp:Label S:a<b>&"q"'apos
+F92 xmpre path=xmp:City S:café €
+F92 xmpre path=dc:description S:english
+F92 xmpre ntags=8
+F92 xmpempty null=1
+F92 xmpiio setv iio:hasXMP=1
+F92 xmpiio xmp len=196
+F92 MARK fromxmp
+F92 fxattr fromxmp nonnull=1
+F92 fxattr ntags=3
+F92 fxattr tag http://ns.adobe.com/exif/1.0/|exif|Flash|t=1|S:a<b>&"q"|q=NULL
+F92 fxattr tag http://ns.adobe.com/exif/1.0/|exif|Mode|t=1|S:x<y>&z|q=NULL
+F92 fxattr tag http://ns.apple.com/ImageIO/1.0/|iio|hasXMP|t=1|S:True|q=NULL
+F92 fxseq fromxmp nonnull=1
+F92 fxseq ntags=2
+F92 fxseq tag http://ns.apple.com/ImageIO/1.0/|iio|hasXMP|t=1|S:True|q=NULL
+F92 fxseq tag http://purl.org/dc/elements/1.1/|dc|subject|t=2|A(2)[http://purl.org/dc/elements/1.1/|dc|[0]|t=1|S:one|q=NULL;;http://purl.org/dc/elements/1.1/|dc|[1]|t=1|S:two|q=NULL]|q=NULL
+F92 fxbag fromxmp nonnull=1
+F92 fxbag ntags=2
+F92 fxbag tag http://ns.apple.com/ImageIO/1.0/|iio|hasXMP|t=1|S:True|q=NULL
+F92 fxbag tag http://purl.org/dc/elements/1.1/|dc|subject|t=2|A(1)[http://purl.org/dc/elements/1.1/|dc|[0]|t=1|S:one|q=NULL]|q=NULL
+F92 fxalt fromxmp nonnull=1
+F92 fxalt ntags=2
+F92 fxalt tag http://ns.apple.com/ImageIO/1.0/|iio|hasXMP|t=1|S:True|q=NULL
+F92 fxalt tag http://purl.org/dc/elements/1.1/|dc|title|t=5|A(2)[http://purl.org/dc/elements/1.1/|dc|[0]|t=1|S:ENVAL|q=A(1)[http://www.w3.org/XML/1998/namespace|xml|lang|t=1|S:en|q=NULL];;http://purl.org/dc/elements/1.1/|dc|[1]|t=1|S:DEVAL|q=A(1)[http://www.w3.org/XML/1998/namespace|xml|lang|t=1|S:de|q=NULL]]|q=NULL
+F92 fxalt path=dc:title[en] http://purl.org/dc/elements/1.1/|dc|[0]|t=1|S:ENVAL|q=A(1)[http://www.w3.org/XML/1998/namespace|xml|lang|t=1|S:en|q=NULL]
+F92 fxalt path=dc:title[0] NULL
+F92 fxalt path=dc:title S:ENVAL
+F92 fxaltdef fromxmp nonnull=1
+F92 fxaltdef path=dc:title S:DEFVAL
+F92 fxaltdef hasen=1
+F92 fxstruct fromxmp nonnull=1
+F92 fxstruct ntags=2
+F92 fxstruct tag http://ns.adobe.com/exif/1.0/|exif|Flash|t=6|D(1){Fired=http://ns.adobe.com/exif/1.0/|exif|Fired|t=1|S:yes|q=NULL}|q=NULL
+F92 fxstruct tag http://ns.apple.com/ImageIO/1.0/|iio|hasXMP|t=1|S:True|q=NULL
+F92 fxstruct2 fromxmp nonnull=1
+F92 fxstruct2 ntags=2
+F92 fxstruct2 tag http://ns.adobe.com/exif/1.0/|exif|Flash|t=6|D(1){Fired=http://ns.adobe.com/exif/1.0/|exif|Fired|t=1|S:yes|q=NULL}|q=NULL
+F92 fxstruct2 tag http://ns.apple.com/ImageIO/1.0/|iio|hasXMP|t=1|S:True|q=NULL
+F92 fxjunk0 fromxmp nonnull=0
+F92 fxjunk1 fromxmp nonnull=0
+F92 fxjunk2 fromxmp nonnull=0
+F92 fxjunk3 fromxmp nonnull=0
+F92 fxjunk4 fromxmp nonnull=0
+F92 fxjunk5 fromxmp nonnull=0
+F92 fxjunk6 fromxmp nonnull=0
+F92 MARK parentops
+F92 par setv dc:subject[0]=1
+F92 par setv1=1
+F92 paruncommitted path=dc:subject[1] NULL
+F92 parparent path=[1] S:b
+F92 par commit=1
+F92 parcommitted path=dc:subject[1] S:b
+F92 par setv exif:Flash.Fired=1
+F92 par2 setv=1
+F92 par2uncommitted path=exif:Flash.Mode NULL
+F92 par2 commit=1
+F92 par2committed path=exif:Flash.Mode S:auto
+F92 parlive setv=1
+F92 parlive path=exif:Flash.Mode2 S:x
+F92 MARK transitions
+F92 trans setv exif:Flash=1
+F92 trans setv exif:Flash[0]=0
+F92 trans setv exif:Flash.Fired=0
+F92 trans path=exif:Flash S:scalar
+F92 trans setv dc:subject[0]=1
+F92 trans setv dc:subject[abc]=0
+F92 trans setv dc:subject[x-default]=0
+F92 trans setv dc:description[en]=1
+F92 trans setv dc:description[0]=0
+F92 trans setv dc:description.Fired=0
+F92 trans path=dc:description[en] S:english
+F92 trans setv dc:subject=1
+F92 trans path=dc:subject http://purl.org/dc/elements/1.1/|dc|subject|t=3|NULL|q=NULL
+F92 trans path=dc:subject S:scalar-now
+F92 trans path=dc:subject[0] NULL
+F92 trans setv exif:Mode.Fired=1
+F92 trans setv exif:Mode=1
+F92 trans path=exif:Mode http://ns.adobe.com/exif/1.0/|exif|Mode|t=6|S:scalar|q=NULL
+F92 trans path=exif:Mode.Fired NULL
+F92 trans setv dc:description[en]=1
+F92 trans setv dc:description[en]=1
+F92 trans path=dc:description http://purl.org/dc/elements/1.1/|dc|description|t=5|A(1)[http://purl.org/dc/elements/1.1/|dc|[en]|t=1|S:two|q=A(1)[http://www.w3.org/XML/1998/namespace|xml|lang|t=1|S:en|q=NULL]]|q=NULL
+F92 trans ntags=4
+F92 trans tag http://ns.adobe.com/exif/1.0/|exif|Flash|t=1|S:scalar|q=NULL
+F92 trans tag http://ns.adobe.com/exif/1.0/|exif|Mode|t=6|S:scalar|q=NULL
+F92 trans tag http://purl.org/dc/elements/1.1/|dc|description|t=5|A(1)[http://purl.org/dc/elements/1.1/|dc|[en]|t=1|S:two|q=A(1)[http://www.w3.org/XML/1998/namespace|xml|lang|t=1|S:en|q=NULL]]|q=NULL
+F92 trans tag http://purl.org/dc/elements/1.1/|dc|subject|t=3|NULL|q=NULL
+F92 MARK values
+F92 val numarray=1
+F92 val numarray type=3 elem0=num
+F92 val path=dc:subject[0] NULL
+F92 val path=dc:subject NULL
+F92 val tagarray=1
+F92 val path=dc:subject[0] S:tagval
+F92 val null=1
+F92 val data=1
+F92 valnoop ntags=0
+F92 MARK nil
+F92 nil copytag-mdnull=1
+F92 nil strval-mdnull=1
+F92 nil setv-mdnull=0
+F92 nil remove-mdnull=0
+F92 nil setmatch-mdnull=0
+F92 nil reg-mdnull=0 dom=kCFErrorDomainCGImageMetadata code=2
+F92 nil fromxmp=1
+F92 nil createxmp=1
+F92 nil copytag-pathnull=1
+F92 nil setv-pathnull=0
+F92 nil settag-mdnull=0
+F92 nil settag-tagnull=0
+F92 nil settag-pathnull=0
+F92 nil match-dictnull=1
+F92 nil match-propnull=1
+F92 MARK enum
+F92 enum setv exif:Flash.Fired=1
+F92 enum setv dc:subject[0]=1
+F92 enum setv dc:subject[1]=1
+F92 enum top dc:subject
+F92 enum top exif:Flash
+F92 enum rec dc:subject
+F92 enum rec dc:subject[0]
+F92 enum rec dc:subject[1]
+F92 enum rec exif:Flash
+F92 enum rec exif:Flash.Fired
+F92 enum root exif:Flash.Fired
+F92 enum stop seen=1
+F92 MARK mutcopy
+F92 mc setv exif:Flash=1
+F92 mc setv dc:subject[0]=1
+F92 mc setv exif:Flash=1
+F92 mc parset=1
+F92 mc commit=1
+F92 mcorig path=exif:Flash S:orig
+F92 mcorig path=dc:subject[0] S:orig0
+F92 mccopy path=exif:Flash S:changed
+F92 mccopy path=dc:subject[0] S:changed0
+F92 mc regcopy=1
+F92 mccopy setv zfoo:Thing=1
+F92 mcorig setv zfoo:Thing=0
+F92 MARK qualifier
+F92 qual setv foo:product=1
+F92 qual set=1
+F92 qual path=foo:product http://example.com/foo/|foo|product|t=1|S:widget|q=A(1)[http://example.com/bar/|bar|manufacturer|t=1|S:ACME|q=NULL]
+F92 qual path=foo:product?bar:manufacturer http://example.com/bar/|bar|manufacturer|t=1|S:ACME|q=NULL
+F92 qual path=foo:product?bar:manufacturer S:ACME
+F92 qual xmp len=311
+F92 qualonly set=1
+F92 qualonly path=foo:product NULL
+F92 qualonly ntags=0
+F92 MARK pathgrammar
+F92 path set[]=0
+F92 path set[:]=0
+F92 path set[:Flash]=0
+F92 path set[exif:]=0
+F92 path set[exif]=0
+F92 path set[exif:Flash.]=0
+F92 path set[exif:.Flash]=0
+F92 path set[exif:Flash[]]=0
+F92 path set[exif:Flash[-1]]=0
+F92 path set[exif:Flash[abc]]=1
+F92 path set[exif:Flash[1a]]=0
+F92 path set[exif:Flash[0]=0
+F92 path set[exif:Flash]]=0
+F92 path set[EXIF:Flash]=0
+F92 path set[tiff:Orientation ]=0
+F92 path set[ exif:Flash]=0
+F92 path set[dc.description[de]]=0
+F92 path ntags=1
+F92 path tag http://ns.adobe.com/exif/1.0/|exif|Flash|t=5|A(1)[http://ns.adobe.com/exif/1.0/|exif|[abc]|t=1|S:v|q=A(1)[http://www.w3.org/XML/1998/namespace|xml|lang|t=1|S:abc|q=NULL]]|q=NULL
+F92 path copy[] null=1
+F92 path copy[:] null=1
+F92 path copy[:Flash] null=1
+F92 path copy[exif:] null=1
+F92 path copy[exif] null=1
+F92 path copy[exif:Flash.] null=1
+F92 path copy[exif:.Flash] null=1
+F92 path copy[exif:Flash[]] null=1
+F92 path copy[exif:Flash[-1]] null=1
+F92 path copy[exif:Flash[abc]] null=0
+F92 path copy[exif:Flash[1a]] null=1
+F92 path copy[exif:Flash[0] null=1
+F92 path copy[exif:Flash]] null=1
+F92 path copy[EXIF:Flash] null=1
+F92 path copy[tiff:Orientation ] null=1
+F92 path copy[ exif:Flash] null=1
+F92 path copy[dc.description[de]] null=1
+F92 MARK builtins
+F92 builtin [pdf:Producer]=0
+F92 builtin [xmpMM:DocumentID]=0
+F92 builtin [xmpRights:Marked]=1
+F92 builtin [aux:LensInfo]=1
+F92 builtin [Iptc4xmpCore:CreatorContactInfo]=1
+F92 builtin [Iptc4xmpExt:PersonInImage]=1
+F92 builtin [exifEX:PhotographicSensitivity]=1
+F92 builtin [stEvt:action]=0
+F92 builtin [xml:lang]=0
+F92 builtin [iio:hasXMP]=1
+F92 builtin [xmp:Label]=1
+F92 builtin [dc:title]=1
+F92 DONE

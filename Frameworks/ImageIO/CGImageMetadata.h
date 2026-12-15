@@ -48,12 +48,29 @@ extern const CFStringRef kCGImageMetadataPrefixXMPRights;
 extern const CFStringRef kCGImageMetadataEnumerateRecursively;
 extern const CFStringRef kCFErrorDomainCGImageMetadata;
 
+typedef CF_ENUM(int32_t, CGImageMetadataErrors) {
+    kCGImageMetadataErrorUnknown = 0,
+    kCGImageMetadataErrorUnsupportedFormat = 1,
+    kCGImageMetadataErrorBadArgument = 2,
+    kCGImageMetadataErrorConflictingArguments = 3,
+    kCGImageMetadataErrorPrefixConflict = 4,
+};
+
 CFTypeID CGImageMetadataGetTypeID(void);
 CGMutableImageMetadataRef CGImageMetadataCreateMutable(void);
 CGMutableImageMetadataRef CGImageMetadataCreateMutableCopy(CGImageMetadataRef metadata);
 CGImageMetadataRef CGImageMetadataCreateFromMetadataProperties(CFDictionaryRef properties);
 CFArrayRef CGImageMetadataCopyTags(CGImageMetadataRef metadata);
+CGImageMetadataTagRef CGImageMetadataCopyTagWithPath(CGImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path);
+CFStringRef CGImageMetadataCopyStringValueWithPath(CGImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path);
+bool CGImageMetadataRegisterNamespaceForPrefix(CGMutableImageMetadataRef metadata, CFStringRef xmlns, CFStringRef prefix, CFErrorRef *err);
+bool CGImageMetadataSetTagWithPath(CGMutableImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path, CGImageMetadataTagRef tag);
+bool CGImageMetadataSetValueWithPath(CGMutableImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path, CFTypeRef value);
+bool CGImageMetadataRemoveTagWithPath(CGMutableImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path);
 CGImageMetadataTagRef CGImageMetadataCopyTagMatchingImageProperty(CGImageMetadataRef metadata, CFStringRef dictionaryName, CFStringRef propertyName);
+bool CGImageMetadataSetValueMatchingImageProperty(CGMutableImageMetadataRef metadata, CFStringRef dictionaryName, CFStringRef propertyName, CFTypeRef value);
+CFDataRef CGImageMetadataCreateXMPData(CGImageMetadataRef metadata, CFDictionaryRef options);
+CGImageMetadataRef CGImageMetadataCreateFromXMPData(CFDataRef data);
 void CGImageMetadataEnumerateTagsUsingBlock(CGImageMetadataRef metadata, CFStringRef rootPath, CFDictionaryRef options, CGImageMetadataTagBlock block);
 
 CFTypeID CGImageMetadataTagGetTypeID(void);

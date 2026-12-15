@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+probe=${PROBE:-/usr/local/bin/f92-imageprobe}
+gold=${GOLD:-/usr/local/share/f92-imageprobe-golden.txt}
+act=/tmp/f92-act.$$
+trap 'rm -f "$act"' EXIT INT TERM
+if [ ! -x "$probe" ] || [ ! -f "$gold" ]; then
+    echo "F92-GATE FAIL missing probe or golden"
+    exit 1
+fi
+"$probe" 2>/dev/null | grep '^F92 ' > "$act" || true
+if diff -q "$gold" "$act" >/dev/null 2>&1; then
+    echo "F92-GATE PASS checks=$(wc -l < "$gold" | tr -d ' ')"
+    exit 0
+fi
+echo "F92-GATE FAIL diffs=$(diff "$gold" "$act" 2>/dev/null | grep -c '^[<>]')"
+diff "$gold" "$act" 2>/dev/null | head -40
+exit 1

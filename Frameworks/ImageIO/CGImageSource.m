@@ -2104,12 +2104,18 @@ CFArrayRef CGImageSourceCopyTypeExtensions(void)
     CFStringRef _ns, _prefix, _name;
     int _type;
     CFTypeRef _value;
+    NSMutableArray *_quals;
 }
 - (id)initWithNS:(CFStringRef)ns prefix:(CFStringRef)prefix name:(CFStringRef)name type:(int)type value:(CFTypeRef)value;
+- (id)initWithNS:(CFStringRef)ns prefix:(CFStringRef)prefix name:(CFStringRef)name type:(int)type value:(CFTypeRef)value quals:(NSArray *)quals;
 @end
 
 @implementation _F84MetaTag
 - (id)initWithNS:(CFStringRef)ns prefix:(CFStringRef)prefix name:(CFStringRef)name type:(int)type value:(CFTypeRef)value
+{
+    return [self initWithNS:ns prefix:prefix name:name type:type value:value quals:nil];
+}
+- (id)initWithNS:(CFStringRef)ns prefix:(CFStringRef)prefix name:(CFStringRef)name type:(int)type value:(CFTypeRef)value quals:(NSArray *)quals
 {
     self = [super init];
     if (self) {
@@ -2118,6 +2124,7 @@ CFArrayRef CGImageSourceCopyTypeExtensions(void)
         _name = name ? (CFStringRef)CFRetain(name) : NULL;
         _type = type;
         _value = value ? (CFTypeRef)CFRetain(value) : NULL;
+        _quals = quals ? [[NSMutableArray alloc] initWithArray:quals] : nil;
     }
     return self;
 }
@@ -2127,13 +2134,20 @@ CFArrayRef CGImageSourceCopyTypeExtensions(void)
     if (_prefix) CFRelease(_prefix);
     if (_name) CFRelease(_name);
     if (_value) CFRelease(_value);
+    [_quals release];
     [super dealloc];
 }
 @end
 
+static const CFStringRef kF92NSIIO = (CFStringRef)@"http://ns.apple.com/ImageIO/1.0/";
+static const CFStringRef kF92NSXML = (CFStringRef)@"http://www.w3.org/XML/1998/namespace";
+
 @interface _F84Metadata : NSObject {
     @public
     NSMutableArray *_tags;
+    NSMutableDictionary *_prefixToNS;
+    NSMutableDictionary *_nsToPrefixEver;
+    BOOL _conflictReported;
 }
 @end
 
@@ -2141,13 +2155,58 @@ CFArrayRef CGImageSourceCopyTypeExtensions(void)
 - (id)init
 {
     self = [super init];
-    if (self) _tags = [[NSMutableArray alloc] init];
+    if (self) {
+        _tags = [[NSMutableArray alloc] init];
+        _prefixToNS = [[NSMutableDictionary alloc] init];
+        _nsToPrefixEver = [[NSMutableDictionary alloc] init];
+        struct { CFStringRef ns; const char *px; } bi[] = {
+            {kCGImageMetadataNamespaceExif, "exif"},
+            {kCGImageMetadataNamespaceExifAux, "aux"},
+            {kCGImageMetadataNamespaceExifEX, "exifEX"},
+            {kCGImageMetadataNamespaceDublinCore, "dc"},
+            {kCGImageMetadataNamespaceIPTCCore, "Iptc4xmpCore"},
+            {kCGImageMetadataNamespaceIPTCExtension, "Iptc4xmpExt"},
+            {kCGImageMetadataNamespacePhotoshop, "photoshop"},
+            {kCGImageMetadataNamespaceTIFF, "tiff"},
+            {kCGImageMetadataNamespaceXMPBasic, "xmp"},
+            {kCGImageMetadataNamespaceXMPRights, "xmpRights"},
+            {kF92NSIIO, "iio"},
+        };
+        for (unsigned i = 0; i < sizeof bi / sizeof bi[0]; i++) {
+            NSString *px = [NSString stringWithUTF8String:bi[i].px];
+            [_prefixToNS setObject:(id)bi[i].ns forKey:px];
+            [_nsToPrefixEver setObject:px forKey:(id)bi[i].ns];
+        }
+    }
     return self;
 }
-- (void)dealloc { [_tags release]; [super dealloc]; }
+- (void)dealloc { [_tags release]; [_prefixToNS release]; [_nsToPrefixEver release]; [super dealloc]; }
 @end
 
 static CFStringRef f84_cstr(const char *s) { return CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8); }
+
+static void f92_appendFmtXXX(CFMutableStringRef out, const char *fmt, ...)
+{
+    char buf[2048];
+    va_list ap; va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    CFStringRef cs = CFStringCreateWithCString(NULL, buf, kCFStringEncodingUTF8);
+    if (cs) { CFStringAppend(out, cs); CFRelease(cs); }
+}
+
+static BOOL f92_streq(CFStringRef a, CFStringRef b)
+{
+    if (!a || !b) return a == b;
+    return CFStringCompare(a, b, 0) == kCFCompareEqualTo;
+}
+static BOOL f92_cstreq(CFStringRef a, const char *b)
+{
+    if (!a || !b) return a == NULL && b == NULL;
+    char buf[1024];
+    if (!CFStringGetCString(a, buf, sizeof buf, kCFStringEncodingUTF8)) return NO;
+    return strcmp(buf, b) == 0;
+}
 
 static void f84_meta_add(_F84Metadata *md, CFStringRef ns, const char *prefix, const char *name, int type, CFTypeRef value)
 {
@@ -2264,6 +2323,160 @@ CFTypeID CGImageMetadataTagGetTypeID(void)
     return tid;
 }
 
+/* ---------- scalar conversion (host: numbers/bools become strings) ---------- */
+static BOOL f92_isScalar(CFTypeRef v)
+{
+    if (!v) return NO;
+    CFTypeID id = CFGetTypeID(v);
+    return id == CFStringGetTypeID() || id == CFNumberGetTypeID() || id == CFBooleanGetTypeID();
+}
+static CFStringRef f92_stringifyScalar(CFTypeRef v)
+{
+    if (!v) return NULL;
+    CFTypeID id = CFGetTypeID(v);
+    if (id == CFStringGetTypeID()) return (CFStringRef)CFRetain(v);
+    if (id == CFBooleanGetTypeID()) return f84_cstr(CFBooleanGetValue((CFBooleanRef)v) ? "True" : "False");
+    if (id == CFNumberGetTypeID()) {
+        CFNumberType nt = CFNumberGetType((CFNumberRef)v);
+        char buf[128];
+        if (nt == kCFNumberFloat32Type || nt == kCFNumberFloat64Type || nt == kCFNumberFloatType || nt == kCFNumberDoubleType || nt == kCFNumberCGFloatType) {
+            double d = 0;
+            CFNumberGetValue((CFNumberRef)v, kCFNumberDoubleType, &d);
+            snprintf(buf, sizeof buf, "%.17g", d);
+        } else {
+            long long s = 0;
+            CFNumberGetValue((CFNumberRef)v, kCFNumberLongLongType, &s);
+            snprintf(buf, sizeof buf, "%lld", s);
+        }
+        return f84_cstr(buf);
+    }
+    return NULL;
+}
+
+/* Convert a CFArray value to stored form: string elements become sub-tags
+   named "[i]", tag elements are kept, other elements are kept raw. */
+static CFArrayRef f92_convertArray(CFStringRef ns, CFStringRef prefix, CFArrayRef arr)
+{
+    CFMutableArrayRef out = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    CFIndex n = CFArrayGetCount(arr);
+    for (CFIndex i = 0; i < n; i++) {
+        CFTypeRef e = CFArrayGetValueAtIndex(arr, i);
+        if (!e) continue;
+        if (CFGetTypeID(e) == CGImageMetadataTagGetTypeID() && as_tag((CGImageMetadataTagRef)e)) {
+            CFArrayAppendValue(out, e);
+        } else if (CFGetTypeID(e) == CFStringGetTypeID()) {
+            char nm[32]; snprintf(nm, sizeof nm, "[%ld]", (long)i);
+            CFStringRef nms = f84_cstr(nm);
+            _F84MetaTag *sub = [[_F84MetaTag alloc] initWithNS:ns prefix:prefix name:nms type:1 value:e];
+            if (nms) CFRelease(nms);
+            if (sub) { CFArrayAppendValue(out, sub); [sub release]; }
+        } else {
+            CFArrayAppendValue(out, e);
+        }
+    }
+    return out;
+}
+static CFDictionaryRef f92_convertDict(CFStringRef ns, CFStringRef prefix, CFDictionaryRef dict)
+{
+    CFMutableDictionaryRef out = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFIndex n = CFDictionaryGetCount(dict);
+    if (n > 0 && n <= 512) {
+        CFStringRef *keys = (CFStringRef *)malloc(sizeof(CFStringRef) * n);
+        CFTypeRef *vals = (CFTypeRef *)malloc(sizeof(CFTypeRef) * n);
+        if (keys && vals) {
+            CFDictionaryGetKeysAndValues(dict, (const void **)keys, (const void **)vals);
+            for (CFIndex i = 0; i < n; i++) {
+                CFTypeRef val = vals[i];
+                if (!val) continue;
+                if (CFGetTypeID(val) == CGImageMetadataTagGetTypeID() && as_tag((CGImageMetadataTagRef)val)) {
+                    CFDictionarySetValue(out, keys[i], val);
+                } else if (CFGetTypeID(val) == CFStringGetTypeID()) {
+                    _F84MetaTag *sub = [[_F84MetaTag alloc] initWithNS:ns prefix:prefix name:keys[i] type:1 value:val];
+                    if (sub) { CFDictionarySetValue(out, keys[i], sub); [sub release]; }
+                } else {
+                    CFDictionarySetValue(out, keys[i], val);
+                }
+            }
+        }
+        free(keys); free(vals);
+    }
+    return out;
+}
+
+/* Deep copy of a tag (value arrays/dicts of tags are copied recursively). */
+static _F84MetaTag *f92_tagDeepCopy(_F84MetaTag *t)
+{
+    if (!t) return nil;
+    CFTypeRef newVal = NULL;
+    if (t->_value) {
+        CFTypeID vid = CFGetTypeID(t->_value);
+        if (vid == CFArrayGetTypeID()) {
+            CFMutableArrayRef na = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+            CFIndex n = CFArrayGetCount((CFArrayRef)t->_value);
+            for (CFIndex i = 0; i < n; i++) {
+                CFTypeRef e = CFArrayGetValueAtIndex((CFArrayRef)t->_value, i);
+                _F84MetaTag *et = (e && CFGetTypeID(e) == CGImageMetadataTagGetTypeID()) ? as_tag((CGImageMetadataTagRef)e) : nil;
+                if (et) {
+                    _F84MetaTag *ec = f92_tagDeepCopy(et);
+                    CFArrayAppendValue(na, ec);
+                    [ec release];
+                } else if (e) {
+                    CFArrayAppendValue(na, e);
+                }
+            }
+            newVal = na;
+        } else if (vid == CFDictionaryGetTypeID()) {
+            CFMutableDictionaryRef nd = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            CFIndex n = CFDictionaryGetCount((CFDictionaryRef)t->_value);
+            if (n > 0 && n <= 512) {
+                CFStringRef *keys = (CFStringRef *)malloc(sizeof(CFStringRef) * n);
+                CFTypeRef *vals = (CFTypeRef *)malloc(sizeof(CFTypeRef) * n);
+                if (keys && vals) {
+                    CFDictionaryGetKeysAndValues((CFDictionaryRef)t->_value, (const void **)keys, (const void **)vals);
+                    for (CFIndex i = 0; i < n; i++) {
+                        CFTypeRef val = vals[i];
+                        _F84MetaTag *et = (val && CFGetTypeID(val) == CGImageMetadataTagGetTypeID()) ? as_tag((CGImageMetadataTagRef)val) : nil;
+                        if (et) {
+                            _F84MetaTag *ec = f92_tagDeepCopy(et);
+                            CFDictionarySetValue(nd, keys[i], ec);
+                            [ec release];
+                        } else if (val) {
+                            CFDictionarySetValue(nd, keys[i], val);
+                        }
+                    }
+                }
+                free(keys); free(vals);
+            }
+            newVal = nd;
+        } else {
+            newVal = (CFTypeRef)CFRetain(t->_value);
+        }
+    }
+    NSArray *newQuals = nil;
+    if (t->_quals && [t->_quals count] > 0) {
+        NSMutableArray *mq = [NSMutableArray array];
+        for (_F84MetaTag *q in t->_quals) {
+            _F84MetaTag *qc = f92_tagDeepCopy(q);
+            if (qc) { [mq addObject:qc]; [qc release]; }
+        }
+        newQuals = mq;
+    }
+    _F84MetaTag *copy = [[_F84MetaTag alloc] initWithNS:t->_ns prefix:t->_prefix name:t->_name type:t->_type value:newVal quals:newQuals];
+    if (newVal) CFRelease(newVal);
+    return copy;
+}
+
+static void f92_tagSetValue(_F84MetaTag *t, CFTypeRef v)
+{
+    if (t->_value) CFRelease(t->_value);
+    t->_value = v ? (CFTypeRef)CFRetain(v) : NULL;
+}
+static void f92_tagSetName(_F84MetaTag *t, CFStringRef name)
+{
+    if (t->_name) CFRelease(t->_name);
+    t->_name = name ? (CFStringRef)CFRetain(name) : NULL;
+}
+
 CGMutableImageMetadataRef CGImageMetadataCreateMutable(void)
 {
     return (CGMutableImageMetadataRef)[[_F84Metadata alloc] init];
@@ -2274,7 +2487,16 @@ CGMutableImageMetadataRef CGImageMetadataCreateMutableCopy(CGImageMetadataRef me
     _F84Metadata *src = as_meta(metadata);
     if (!src) return NULL;
     _F84Metadata *copy = [[_F84Metadata alloc] init];
-    [copy->_tags addObjectsFromArray:src->_tags];
+    [copy->_tags removeAllObjects];
+    for (_F84MetaTag *t in src->_tags) {
+        _F84MetaTag *tc = f92_tagDeepCopy(t);
+        if (tc) { [copy->_tags addObject:tc]; [tc release]; }
+    }
+    [copy->_prefixToNS removeAllObjects];
+    [copy->_prefixToNS addEntriesFromDictionary:src->_prefixToNS];
+    [copy->_nsToPrefixEver removeAllObjects];
+    [copy->_nsToPrefixEver addEntriesFromDictionary:src->_nsToPrefixEver];
+    copy->_conflictReported = src->_conflictReported;
     return (CGMutableImageMetadataRef)copy;
 }
 
@@ -2287,7 +2509,36 @@ CFArrayRef CGImageMetadataCopyTags(CGImageMetadataRef metadata)
 
 CGImageMetadataTagRef CGImageMetadataTagCreate(CFStringRef xmlns, CFStringRef prefix, CFStringRef name, CGImageMetadataType type, CFTypeRef value)
 {
-    return (CGImageMetadataTagRef)[[_F84MetaTag alloc] initWithNS:xmlns prefix:prefix name:name type:(int)type value:value];
+    if (!xmlns || !name || !value) return NULL;
+    if (type < kCGImageMetadataTypeString && type != kCGImageMetadataTypeDefault) return NULL;
+    if (type > kCGImageMetadataTypeStructure) return NULL;
+    CFStringRef px = prefix ? prefix : (CFStringRef)@"";
+    CFTypeRef stored = NULL;
+    int outType = (int)type;
+    CFTypeID vid = CFGetTypeID(value);
+    if (type == kCGImageMetadataTypeDefault) {
+        if (f92_isScalar(value)) {
+            stored = f92_stringifyScalar(value);
+            outType = kCGImageMetadataTypeString;
+        } else if (vid == CFArrayGetTypeID()) {
+            stored = f92_convertArray(xmlns, px, (CFArrayRef)value);
+            outType = kCGImageMetadataTypeArrayOrdered;
+        } else if (vid == CFDictionaryGetTypeID()) {
+            stored = f92_convertDict(xmlns, px, (CFDictionaryRef)value);
+            outType = kCGImageMetadataTypeStructure;
+        } else {
+            return [[_F84MetaTag alloc] initWithNS:xmlns prefix:px name:name type:kCGImageMetadataTypeString value:NULL];
+        }
+    } else if (type == kCGImageMetadataTypeString) {
+        stored = f92_isScalar(value) ? f92_stringifyScalar(value) : NULL;
+    } else if (type >= kCGImageMetadataTypeArrayUnordered && type <= kCGImageMetadataTypeAlternateText) {
+        stored = (vid == CFArrayGetTypeID()) ? f92_convertArray(xmlns, px, (CFArrayRef)value) : NULL;
+    } else if (type == kCGImageMetadataTypeStructure) {
+        stored = (vid == CFDictionaryGetTypeID()) ? f92_convertDict(xmlns, px, (CFDictionaryRef)value) : NULL;
+    }
+    _F84MetaTag *t = [[_F84MetaTag alloc] initWithNS:xmlns prefix:px name:name type:outType value:stored];
+    if (stored) CFRelease(stored);
+    return (CGImageMetadataTagRef)t;
 }
 
 CFStringRef CGImageMetadataTagCopyNamespace(CGImageMetadataTagRef tag)
@@ -2308,7 +2559,14 @@ CFStringRef CGImageMetadataTagCopyName(CGImageMetadataTagRef tag)
 CFTypeRef CGImageMetadataTagCopyValue(CGImageMetadataTagRef tag)
 {
     _F84MetaTag *t = as_tag(tag);
-    return (t && t->_value) ? (CFTypeRef)CFRetain(t->_value) : NULL;
+    if (!t || !t->_value) return NULL;
+    /* array-typed tags only expose array values; a scalar stored by a
+       later SetValueWithPath is visible via the string-value API only */
+    if ((t->_type == kCGImageMetadataTypeArrayUnordered || t->_type == kCGImageMetadataTypeArrayOrdered ||
+         t->_type == kCGImageMetadataTypeAlternateArray || t->_type == kCGImageMetadataTypeAlternateText) &&
+        CFGetTypeID(t->_value) != CFArrayGetTypeID())
+        return NULL;
+    return (CFTypeRef)CFRetain(t->_value);
 }
 CGImageMetadataType CGImageMetadataTagGetType(CGImageMetadataTagRef tag)
 {
@@ -2317,52 +2575,1873 @@ CGImageMetadataType CGImageMetadataTagGetType(CGImageMetadataTagRef tag)
 }
 CFArrayRef CGImageMetadataTagCopyQualifiers(CGImageMetadataTagRef tag)
 {
-    (void)tag;
+    _F84MetaTag *t = as_tag(tag);
+    if (!t || !t->_quals || [t->_quals count] == 0) return NULL;
+    return (CFArrayRef)[t->_quals copy];
+}
+
+/* ---------- registry ---------- */
+static CFStringRef f92_registryResolve(_F84Metadata *md, CFStringRef prefix)
+{
+    if (!md || !prefix) return NULL;
+    return (CFStringRef)[md->_prefixToNS objectForKey:(id)prefix];
+}
+static CFStringRef f92_registryPrefixForNS(_F84Metadata *md, CFStringRef ns)
+{
+    if (!md || !ns) return NULL;
+    for (id key in md->_prefixToNS) {
+        if ([md->_prefixToNS objectForKey:key] == (id)ns || f92_streq((CFStringRef)[md->_prefixToNS objectForKey:key], ns))
+            return (CFStringRef)key;
+    }
     return NULL;
+}
+static CFErrorRef f92_makeError(long code, CFStringRef msg)
+{
+    CFMutableDictionaryRef info = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(info, kCFErrorLocalizedDescriptionKey, msg);
+    CFErrorRef e = CFErrorCreate(NULL, kCFErrorDomainCGImageMetadata, code, info);
+    CFRelease(info);
+    return e;
+}
+
+bool CGImageMetadataRegisterNamespaceForPrefix(CGMutableImageMetadataRef metadata, CFStringRef xmlns, CFStringRef prefix, CFErrorRef *err)
+{
+    _F84Metadata *md = as_meta(metadata);
+    if (!md) {
+        if (err) *err = f92_makeError(kCGImageMetadataErrorBadArgument, CFSTR("metadata must be a non-NULL CGMutableImageMetadataRef."));
+        return false;
+    }
+    if (!xmlns) {
+        if (err) *err = f92_makeError(kCGImageMetadataErrorBadArgument, CFSTR("xmlns must be a non-NULL CFStringRef."));
+        return false;
+    }
+    if (!prefix) {
+        if (err) *err = f92_makeError(kCGImageMetadataErrorBadArgument, CFSTR("prefix must be a non-NULL CFStringRef."));
+        return false;
+    }
+    CFStringRef curNS = f92_registryResolve(md, prefix);
+    NSString *everPx = [md->_nsToPrefixEver objectForKey:(id)xmlns];
+    if (curNS && f92_streq(curNS, xmlns)) return true;
+    if (curNS && !everPx) {
+        /* prefix taken by another namespace; this namespace is new: overwrite */
+        [md->_prefixToNS setObject:(id)xmlns forKey:(id)prefix];
+        [md->_nsToPrefixEver setObject:(id)prefix forKey:(id)xmlns];
+        return true;
+    }
+    if (curNS && everPx) {
+        /* both prefix and namespace already known: no-op success */
+        return true;
+    }
+    if (!curNS && everPx) {
+        if (err && !md->_conflictReported) {
+            md->_conflictReported = YES;
+            CFStringRef msg = CFStringCreateWithFormat(NULL, NULL, CFSTR("Cannot register the prefix '%@', '%@' is already associated with the prefix '%@'."), prefix, xmlns, (CFStringRef)everPx);
+            *err = f92_makeError(kCGImageMetadataErrorPrefixConflict, msg);
+            if (msg) CFRelease(msg);
+        }
+        return false;
+    }
+    [md->_prefixToNS setObject:(id)xmlns forKey:(id)prefix];
+    [md->_nsToPrefixEver setObject:(id)prefix forKey:(id)xmlns];
+    return true;
+}
+
+/* ---------- path parsing ---------- */
+typedef struct {
+    int kind; /* 1 name, 2 index, 3 lang */
+    char *prefix; /* owned, name only, may be NULL */
+    char *name;   /* owned, name only */
+    long index;
+    char *lang;   /* owned, lang only */
+    char *qual;   /* owned raw qualifier text after '?', or NULL */
+} f92comp;
+enum { F92C_NAME = 1, F92C_INDEX = 2, F92C_LANG = 3 };
+#define F92_MAXCOMP 32
+static void f92_freeComps(f92comp *comps, int n)
+{
+    for (int i = 0; i < n; i++) { free(comps[i].prefix); free(comps[i].name); free(comps[i].lang); free(comps[i].qual); }
+}
+static char *f92_dupRange(const char *s, size_t len)
+{
+    char *r = (char *)malloc(len + 1);
+    if (!r) return NULL;
+    memcpy(r, s, len); r[len] = 0;
+    return r;
+}
+static BOOL f92_parsePath(CFStringRef path, f92comp *comps, int *outN, BOOL hasParent)
+{
+    *outN = 0;
+    if (!path) return NO;
+    char buf[2048];
+    if (!CFStringGetCString(path, buf, sizeof buf, kCFStringEncodingUTF8)) return NO;
+    for (const char *c = buf; *c; c++) if (*c == ' ' || *c == '\t' || *c == '\n' || *c == '\r') return NO;
+    size_t len = strlen(buf);
+    if (len == 0) return NO;
+    size_t pos = 0;
+    if (hasParent && buf[0] == '.') {
+        pos = 1;
+        if (pos >= len) return NO;
+    }
+    int n = 0;
+    BOOL needName = !hasParent;
+    while (pos < len) {
+        if (n >= F92_MAXCOMP) { f92_freeComps(comps, n); return NO; }
+        memset(&comps[n], 0, sizeof comps[n]);
+        if (buf[pos] == '[') {
+            if (needName) { f92_freeComps(comps, n); return NO; }
+            const char *close = strchr(buf + pos, ']');
+            if (!close) { f92_freeComps(comps, n); return NO; }
+            size_t clen = (size_t)(close - (buf + pos + 1));
+            if (clen == 0) { f92_freeComps(comps, n); return NO; }
+            BOOL digits = YES;
+            for (size_t i = 0; i < clen; i++) if (buf[pos + 1 + i] < '0' || buf[pos + 1 + i] > '9') digits = NO;
+            if (digits) {
+                comps[n].kind = F92C_INDEX;
+                comps[n].index = strtol(buf + pos + 1, NULL, 10);
+                if (comps[n].index < 0) comps[n].index = 0;
+            } else {
+                BOOL langOk = (buf[pos + 1] >= 'A' && buf[pos + 1] <= 'Z') || (buf[pos + 1] >= 'a' && buf[pos + 1] <= 'z');
+                for (size_t i = 0; langOk && i < clen; i++) {
+                    char ch = buf[pos + 1 + i];
+                    if (!((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_')) langOk = NO;
+                }
+                if (!langOk) { f92_freeComps(comps, n); return NO; }
+                comps[n].kind = F92C_LANG;
+                comps[n].lang = f92_dupRange(buf + pos + 1, clen);
+            }
+            n++;
+            pos = (size_t)(close - buf) + 1;
+            if (pos < len && buf[pos] == '.') {
+                pos++;
+                if (pos >= len) { f92_freeComps(comps, n); return NO; }
+                needName = YES;
+            } else if (pos < len && buf[pos] != '?') {
+                /* '?' after bracket: qualifier on indexed element unsupported */
+                f92_freeComps(comps, n); return NO;
+            } else needName = NO;
+            continue;
+        }
+        /* name segment */
+        size_t start = pos;
+        while (pos < len && buf[pos] != '.' && buf[pos] != '[' && buf[pos] != '?' && buf[pos] != ']') pos++;
+        size_t slen = pos - start;
+        if (slen == 0) { f92_freeComps(comps, n); return NO; }
+        const char *colon = memchr(buf + start, ':', slen);
+        comps[n].kind = F92C_NAME;
+        if (colon) {
+            size_t plen = (size_t)(colon - (buf + start));
+            size_t nlen = slen - plen - 1;
+            if (plen == 0 || nlen == 0) { f92_freeComps(comps, n); return NO; }
+            if (memchr(buf + start + plen + 1, ':', nlen)) { f92_freeComps(comps, n); return NO; }
+            comps[n].prefix = f92_dupRange(buf + start, plen);
+            comps[n].name = f92_dupRange(buf + start + plen + 1, nlen);
+        } else {
+            comps[n].name = f92_dupRange(buf + start, slen);
+        }
+        if (pos < len && buf[pos] == '?') {
+            pos++;
+            size_t qstart = pos;
+            while (pos < len && buf[pos] != '.' && buf[pos] != '[') pos++;
+            if (pos == qstart) { f92_freeComps(comps, n + 1); return NO; }
+            comps[n].qual = f92_dupRange(buf + qstart, pos - qstart);
+            n++;
+            if (pos < len && buf[pos] == '.') {
+                /* qualifier only allowed on the final component */
+                f92_freeComps(comps, n); return NO;
+            }
+            needName = NO;
+            continue;
+        }
+        n++;
+        if (pos < len && buf[pos] == '.') {
+            pos++;
+            if (pos >= len) { f92_freeComps(comps, n); return NO; }
+            needName = YES;
+        } else if (pos < len && buf[pos] == ']') {
+            f92_freeComps(comps, n); return NO;
+        } else needName = NO;
+    }
+    if (n == 0) return NO;
+    if (!hasParent) {
+        if (comps[0].kind != F92C_NAME || !comps[0].prefix) { f92_freeComps(comps, n); return NO; }
+    }
+    *outN = n;
+    return YES;
+}
+
+/* ---------- tag containers ---------- */
+static _F84MetaTag *f92_findTop(_F84Metadata *md, const char *prefix, const char *name)
+{
+    for (_F84MetaTag *t in md->_tags) {
+        if (!f92_cstreq(t->_name, name)) continue;
+        if (prefix && !f92_cstreq(t->_prefix, prefix)) continue;
+        return t;
+    }
+    /* host resolves by name alone when no prefix match exists */
+    for (_F84MetaTag *t in md->_tags) {
+        if (f92_cstreq(t->_name, name)) return t;
+    }
+    return nil;
+}
+static _F84MetaTag *f92_findTopByNS(_F84Metadata *md, CFStringRef ns, CFStringRef name)
+{
+    for (_F84MetaTag *t in md->_tags) {
+        if (t->_ns && ns && f92_streq(t->_ns, ns) && f92_streq(t->_name, name)) return t;
+    }
+    return nil;
+}
+static _F84MetaTag *f92_structField(_F84MetaTag *tag, const char *name)
+{
+    if (!tag || tag->_type != kCGImageMetadataTypeStructure || !tag->_value) return nil;
+    if (CFGetTypeID(tag->_value) != CFDictionaryGetTypeID()) return nil;
+    CFStringRef key = f84_cstr(name);
+    CFTypeRef v = key ? CFDictionaryGetValue((CFDictionaryRef)tag->_value, key) : NULL;
+    if (key) CFRelease(key);
+    if (v && CFGetTypeID(v) == CGImageMetadataTagGetTypeID()) return as_tag((CGImageMetadataTagRef)v);
+    return nil;
+}
+static CFTypeRef f92_arrayElem(_F84MetaTag *tag, CFIndex idx)
+{
+    if (!tag || !tag->_value || CFGetTypeID(tag->_value) != CFArrayGetTypeID()) return NULL;
+    if (idx < 0 || idx >= CFArrayGetCount((CFArrayRef)tag->_value)) return NULL;
+    return CFArrayGetValueAtIndex((CFArrayRef)tag->_value, idx);
+}
+static CFStringRef f92_elemLangQual(_F84MetaTag *elem)
+{
+    if (!elem || !elem->_quals) return NULL;
+    for (_F84MetaTag *q in elem->_quals) {
+        if (q->_ns && f92_streq(q->_ns, kF92NSXML) && f92_cstreq(q->_name, "lang") && q->_value && CFGetTypeID(q->_value) == CFStringGetTypeID())
+            return (CFStringRef)q->_value;
+    }
+    return NULL;
+}
+static _F84MetaTag *f92_altFind(_F84MetaTag *tag, const char *lang)
+{
+    if (!tag || tag->_type != kCGImageMetadataTypeAlternateText || !tag->_value) return nil;
+    if (CFGetTypeID(tag->_value) != CFArrayGetTypeID()) return nil;
+    char bracket[128]; snprintf(bracket, sizeof bracket, "[%s]", lang);
+    for (CFIndex i = 0; i < CFArrayGetCount((CFArrayRef)tag->_value); i++) {
+        CFTypeRef e = CFArrayGetValueAtIndex((CFArrayRef)tag->_value, i);
+        _F84MetaTag *et = (e && CFGetTypeID(e) == CGImageMetadataTagGetTypeID()) ? as_tag((CGImageMetadataTagRef)e) : nil;
+        if (!et) continue;
+        if (f92_cstreq(et->_name, bracket)) return et;
+        CFStringRef lq = f92_elemLangQual(et);
+        if (lq && f92_cstreq(lq, lang)) return et;
+    }
+    return nil;
+}
+static BOOL f92_isArrayType(int t) { return t == kCGImageMetadataTypeArrayUnordered || t == kCGImageMetadataTypeArrayOrdered || t == kCGImageMetadataTypeAlternateArray; }
+
+static CFStringRef f92_tagStringValue(_F84MetaTag *tag)
+{
+    if (!tag) return NULL;
+    if (tag->_type == kCGImageMetadataTypeString) {
+        if (tag->_value && CFGetTypeID(tag->_value) == CFStringGetTypeID()) return (CFStringRef)CFRetain(tag->_value);
+        return NULL;
+    }
+    if (f92_isArrayType(tag->_type) || tag->_type == kCGImageMetadataTypeAlternateText) {
+        if (tag->_value && CFGetTypeID(tag->_value) == CFStringGetTypeID()) return (CFStringRef)CFRetain(tag->_value);
+        if (!tag->_value || CFGetTypeID(tag->_value) != CFArrayGetTypeID()) return NULL;
+        CFIndex n = CFArrayGetCount((CFArrayRef)tag->_value);
+        if (n == 0) return NULL;
+        _F84MetaTag *chosen = nil;
+        if (tag->_type == kCGImageMetadataTypeAlternateText) chosen = f92_altFind(tag, "x-default");
+        if (!chosen) {
+            CFTypeRef e0 = CFArrayGetValueAtIndex((CFArrayRef)tag->_value, 0);
+            if (e0 && CFGetTypeID(e0) == CFStringGetTypeID()) return (CFStringRef)CFRetain(e0);
+            chosen = (e0 && CFGetTypeID(e0) == CGImageMetadataTagGetTypeID()) ? as_tag((CGImageMetadataTagRef)e0) : nil;
+            if (!chosen) return NULL;
+        }
+        return f92_tagStringValue(chosen);
+    }
+    return NULL;
+}
+
+static _F84MetaTag *f92_resolveQual(_F84MetaTag *base, const char *qualRaw)
+{
+    if (!base || !qualRaw) return nil;
+    _F84MetaTag *cur = base;
+    char *copy = strdup(qualRaw);
+    if (!copy) return nil;
+    char *saveptr = NULL;
+    for (char *tok = strtok_r(copy, "?", &saveptr); tok; tok = strtok_r(NULL, "?", &saveptr)) {
+        char *colon = strchr(tok, ':');
+        if (!colon || colon == tok || !colon[1] || !cur->_quals) { free(copy); return nil; }
+        *colon = 0;
+        _F84MetaTag *found = nil;
+        for (_F84MetaTag *q in cur->_quals) {
+            if (f92_cstreq(q->_prefix, tok) && f92_cstreq(q->_name, colon + 1)) { found = q; break; }
+        }
+        if (!found) { free(copy); return nil; }
+        cur = found;
+    }
+    free(copy);
+    return cur;
+}
+
+/* Walk comps (get mode). Returns borrowed tag or nil. */
+static _F84MetaTag *f92_walk(_F84Metadata *md, _F84MetaTag *parent, f92comp *comps, int n)
+{
+    _F84MetaTag *cur = parent;
+    for (int i = 0; i < n; i++) {
+        f92comp *c = &comps[i];
+        if (c->kind == F92C_NAME) {
+            if (i == 0 && !parent) {
+                cur = f92_findTop(md, c->prefix, c->name);
+                if (!cur) return nil;
+            } else if (cur && cur->_type == kCGImageMetadataTypeString && parent && i == 0) {
+                /* scalar parent: remaining path resolves to the parent itself */
+                return parent;
+            } else if (cur && cur->_type == kCGImageMetadataTypeStructure) {
+                cur = f92_structField(cur, c->name);
+                if (!cur) return nil;
+            } else return nil;
+        } else if (c->kind == F92C_INDEX) {
+            if (!cur || !f92_isArrayType(cur->_type)) return nil;
+            CFTypeRef e = f92_arrayElem(cur, c->index);
+            if (!e || CFGetTypeID(e) != CGImageMetadataTagGetTypeID()) return nil;
+            cur = as_tag((CGImageMetadataTagRef)e);
+            if (!cur) return nil;
+        } else { /* lang */
+            if (!cur) return nil;
+            cur = f92_altFind(cur, c->lang);
+            if (!cur) return nil;
+        }
+    }
+    return cur;
+}
+
+CGImageMetadataTagRef CGImageMetadataCopyTagWithPath(CGImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path)
+{
+    _F84Metadata *md = as_meta(metadata);
+    _F84MetaTag *par = as_tag(parent);
+    if (!md || !path) return NULL;
+    if (parent && !par) return NULL;
+    f92comp comps[F92_MAXCOMP]; int n = 0;
+    if (!f92_parsePath(path, comps, &n, par != nil)) return NULL;
+    if (!par) {
+        CFStringRef px = f84_cstr(comps[0].prefix);
+        BOOL ok = px && f92_registryResolve(md, px) != NULL;
+        if (px) CFRelease(px);
+        if (!ok) { f92_freeComps(comps, n); return NULL; }
+    }
+    _F84MetaTag *found = f92_walk(md, par, comps, n);
+    if (found && comps[n - 1].qual) found = f92_resolveQual(found, comps[n - 1].qual);
+    f92_freeComps(comps, n);
+    if (!found) return NULL;
+    _F84MetaTag *copy = f92_tagDeepCopy(found);
+    return (CGImageMetadataTagRef)copy;
+}
+
+CFStringRef CGImageMetadataCopyStringValueWithPath(CGImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path)
+{
+    _F84Metadata *md = as_meta(metadata);
+    _F84MetaTag *par = as_tag(parent);
+    if (!md || !path) return NULL;
+    if (parent && !par) return NULL;
+    f92comp comps[F92_MAXCOMP]; int n = 0;
+    if (!f92_parsePath(path, comps, &n, par != nil)) return NULL;
+    _F84MetaTag *found = f92_walk(md, par, comps, n);
+    if (found && comps[n - 1].qual) found = f92_resolveQual(found, comps[n - 1].qual);
+    f92_freeComps(comps, n);
+    if (!found) return NULL;
+    return f92_tagStringValue(found);
+}
+
+/* ---------- mutation helpers ---------- */
+static _F84MetaTag *f92_newTag(CFStringRef ns, CFStringRef prefix, const char *name, int type, CFTypeRef value)
+{
+    CFStringRef nm = f84_cstr(name);
+    _F84MetaTag *t = [[_F84MetaTag alloc] initWithNS:ns prefix:prefix name:nm type:type value:value];
+    if (nm) CFRelease(nm);
+    return t;
+}
+static void f92_dictCopyEntries(CFMutableDictionaryRef dst, CFDictionaryRef src)
+{
+    if (!src) return;
+    CFIndex n = CFDictionaryGetCount(src);
+    if (n <= 0 || n > 512) return;
+    CFStringRef *keys = (CFStringRef *)malloc(sizeof(CFStringRef) * n);
+    CFTypeRef *vals = (CFTypeRef *)malloc(sizeof(CFTypeRef) * n);
+    if (!keys || !vals) { free(keys); free(vals); return; }
+    CFDictionaryGetKeysAndValues(src, (const void **)keys, (const void **)vals);
+    for (CFIndex i = 0; i < n; i++) if (vals[i]) CFDictionarySetValue(dst, keys[i], vals[i]);
+    free(keys); free(vals);
+}
+static void f92_containerSetField(_F84MetaTag *container, _F84MetaTag *field)
+{
+    CFMutableDictionaryRef nd = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (container->_value && CFGetTypeID(container->_value) == CFDictionaryGetTypeID())
+        f92_dictCopyEntries(nd, (CFDictionaryRef)container->_value);
+    if (field->_name) CFDictionarySetValue(nd, field->_name, field);
+    f92_tagSetValue(container, nd);
+    CFRelease(nd);
+}
+static void f92_containerRemoveField(_F84MetaTag *container, const char *name)
+{
+    CFMutableDictionaryRef nd = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (container->_value && CFGetTypeID(container->_value) == CFDictionaryGetTypeID())
+        f92_dictCopyEntries(nd, (CFDictionaryRef)container->_value);
+    CFStringRef key = f84_cstr(name);
+    if (key) { CFDictionaryRemoveValue(nd, key); CFRelease(key); }
+    f92_tagSetValue(container, nd);
+    CFRelease(nd);
+}
+static void f92_arrayReplaceElems(_F84MetaTag *container, CFMutableArrayRef elems)
+{
+    /* renumber ordered element names to their positions */
+    for (CFIndex i = 0; i < CFArrayGetCount((CFArrayRef)elems); i++) {
+        CFTypeRef e = CFArrayGetValueAtIndex((CFArrayRef)elems, i);
+        _F84MetaTag *et = (e && CFGetTypeID(e) == CGImageMetadataTagGetTypeID()) ? as_tag((CGImageMetadataTagRef)e) : nil;
+        if (et && container->_type == kCGImageMetadataTypeArrayOrdered) {
+            char nm[32]; snprintf(nm, sizeof nm, "[%ld]", (long)i);
+            CFStringRef nms = f84_cstr(nm);
+            if (nms) { f92_tagSetName(et, nms); CFRelease(nms); }
+        }
+    }
+    f92_tagSetValue(container, elems);
+}
+static CFMutableArrayRef f92_arrayMutableCopy(_F84MetaTag *container)
+{
+    CFMutableArrayRef na = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    if (container->_value && CFGetTypeID(container->_value) == CFArrayGetTypeID()) {
+        CFIndex n = CFArrayGetCount((CFArrayRef)container->_value);
+        for (CFIndex i = 0; i < n; i++) CFArrayAppendValue(na, CFArrayGetValueAtIndex((CFArrayRef)container->_value, i));
+    }
+    return na;
+}
+static void f92_setLangQual(_F84MetaTag *elem, const char *lang)
+{
+    if (!elem->_quals) elem->_quals = [[NSMutableArray alloc] init];
+    CFStringRef lv = f84_cstr(lang);
+    for (_F84MetaTag *q in elem->_quals) {
+        if (q->_ns && f92_streq(q->_ns, kF92NSXML) && f92_cstreq(q->_name, "lang")) {
+            if (q->_value) CFRelease(q->_value);
+            q->_value = lv ? (CFTypeRef)CFRetain(lv) : NULL;
+            if (lv) CFRelease(lv);
+            return;
+        }
+    }
+    _F84MetaTag *q = [[_F84MetaTag alloc] initWithNS:kF92NSXML prefix:(CFStringRef)@"xml" name:(CFStringRef)@"lang" type:kCGImageMetadataTypeString value:lv];
+    if (lv) CFRelease(lv);
+    if (q) { [elem->_quals addObject:q]; [q release]; }
+}
+
+/* Value conversion for SetValueWithPath final assignment. Caller handles
+   scalar/array; dict becomes NULL (host behavior in this API). */
+static CFTypeRef f92_setvConvertStored(_F84MetaTag *target, CFTypeRef value)
+{
+    if (f92_isScalar(value)) return f92_stringifyScalar(value);
+    if (value && CFGetTypeID(value) == CFArrayGetTypeID())
+        return f92_convertArray(target ? target->_ns : NULL, target ? target->_prefix : NULL, (CFArrayRef)value);
+    return NULL;
+}
+static BOOL f92_setvValueIsNoop(CFTypeRef value)
+{
+    if (!value) return YES;
+    if (f92_isScalar(value)) return NO;
+    CFTypeID id = CFGetTypeID(value);
+    return id != CFArrayGetTypeID() && id != CFDictionaryGetTypeID();
+}
+
+/* container type required for a tag whose next component is `next` */
+static int f92_requiredTypeForNext(f92comp *next)
+{
+    if (!next) return kCGImageMetadataTypeString;
+    if (next->kind == F92C_INDEX) return kCGImageMetadataTypeArrayOrdered;
+    if (next->kind == F92C_LANG) return kCGImageMetadataTypeAlternateText;
+    return kCGImageMetadataTypeStructure;
+}
+static BOOL f92_typeMatchesContainer(int type, f92comp *next)
+{
+    if (!next) return YES;
+    if (next->kind == F92C_NAME) return type == kCGImageMetadataTypeStructure;
+    if (next->kind == F92C_INDEX) return f92_isArrayType(type);
+    return type == kCGImageMetadataTypeAlternateText;
+}
+static CFTypeRef f92_emptyContainerValue(int type)
+{
+    if (type == kCGImageMetadataTypeStructure)
+        return CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    return CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+}
+
+static BOOL f92_setWithPath(_F84Metadata *md, _F84MetaTag *parent, f92comp *comps, int n, BOOL isTag, CFTypeRef value, _F84MetaTag *suppliedTag)
+{
+    /* registry validation for root prefix */
+    CFStringRef rootNS = NULL;
+    CFStringRef rootPx = NULL;
+    if (!parent) {
+        rootPx = f84_cstr(comps[0].prefix);
+        rootNS = rootPx ? f92_registryResolve(md, rootPx) : NULL;
+        if (!rootNS) { if (rootPx) CFRelease(rootPx); return NO; }
+    }
+    f92comp *last = &comps[n - 1];
+    /* qualifier-only set */
+    if (last->qual) {
+        if (isTag) { if (rootPx) CFRelease(rootPx); return NO; }
+        /* resolve base tag without creating */
+        f92comp *saveQual = NULL;
+        (void)saveQual;
+        f92comp sub[F92_MAXCOMP];
+        memcpy(sub, comps, sizeof(f92comp) * n);
+        char *savedQual = sub[n - 1].qual; sub[n - 1].qual = NULL;
+        _F84MetaTag *base = f92_walk(md, parent, sub, n);
+        sub[n - 1].qual = savedQual;
+        if (rootPx) CFRelease(rootPx);
+        if (!base) return YES; /* host: qualifier set with no base tag is a no-op success */
+        if (base->_type != kCGImageMetadataTypeString) return YES;
+        if (!f92_isScalar(value)) return YES;
+        CFStringRef sval = f92_stringifyScalar(value);
+        /* split qualifiers on '?' */
+        char *copy = strdup(savedQual);
+        if (!copy) { if (sval) CFRelease(sval); return YES; }
+        char *saveptr = NULL;
+        for (char *tok = strtok_r(copy, "?", &saveptr); tok; tok = strtok_r(NULL, "?", &saveptr)) {
+            char *colon = strchr(tok, ':');
+            if (!colon || colon == tok || !colon[1]) continue;
+            *colon = 0;
+            CFStringRef qpx = f84_cstr(tok);
+            CFStringRef qns = qpx ? f92_registryResolve(md, qpx) : NULL;
+            CFStringRef qnm = f84_cstr(colon + 1);
+            if (!base->_quals) base->_quals = [[NSMutableArray alloc] init];
+            _F84MetaTag *foundQ = nil;
+            for (_F84MetaTag *q in base->_quals) {
+                if (f92_cstreq(q->_name, colon + 1) && qpx && f92_cstreq(q->_prefix, tok)) { foundQ = q; break; }
+            }
+            if (foundQ) {
+                if (foundQ->_value) CFRelease(foundQ->_value);
+                foundQ->_value = sval ? (CFTypeRef)CFRetain(sval) : NULL;
+                if (qns && foundQ->_ns && !f92_streq(foundQ->_ns, qns)) {
+                    CFRelease(foundQ->_ns); foundQ->_ns = (CFStringRef)CFRetain(qns);
+                }
+            } else {
+                _F84MetaTag *q = [[_F84MetaTag alloc] initWithNS:qns ? qns : qpx prefix:qpx name:qnm type:kCGImageMetadataTypeString value:sval];
+                if (q) { [base->_quals addObject:q]; [q release]; }
+            }
+            if (qpx) CFRelease(qpx);
+            if (qnm) CFRelease(qnm);
+        }
+        free(copy);
+        if (sval) CFRelease(sval);
+        return YES;
+    }
+    if (!isTag && f92_setvValueIsNoop(value)) {
+        if (rootPx) CFRelease(rootPx);
+        return YES;
+    }
+    if (isTag && !suppliedTag) { if (rootPx) CFRelease(rootPx); return NO; }
+
+    /* Navigate to the container of the final component, creating
+       intermediate tags. container==nil means the metadata root. */
+    _F84MetaTag *container = parent;
+    BOOL containerIsRoot = (parent == nil);
+    for (int i = 0; i < n - 1; i++) {
+        f92comp *c = &comps[i];
+        f92comp *next = &comps[i + 1];
+        if (c->kind != F92C_NAME) {
+            /* indexed intermediate: descend into existing element */
+            if (!container) { if (rootPx) CFRelease(rootPx); return NO; }
+            if (c->kind == F92C_INDEX) {
+                if (!f92_isArrayType(container->_type)) { if (rootPx) CFRelease(rootPx); return NO; }
+                CFTypeRef e = f92_arrayElem(container, c->index);
+                _F84MetaTag *et = (e && CFGetTypeID(e) == CGImageMetadataTagGetTypeID()) ? as_tag((CGImageMetadataTagRef)e) : nil;
+                if (!et) { if (rootPx) CFRelease(rootPx); return NO; }
+                container = et;
+            } else {
+                _F84MetaTag *et = f92_altFind(container, c->lang);
+                if (!et) { if (rootPx) CFRelease(rootPx); return NO; }
+                container = et;
+            }
+            containerIsRoot = NO;
+            continue;
+        }
+        /* NAME intermediate: ensure a container tag for the rest of the path */
+        _F84MetaTag *child = nil;
+        if (containerIsRoot) {
+            CFStringRef cpx = f84_cstr(c->prefix);
+            CFStringRef cns = cpx ? f92_registryResolve(md, cpx) : NULL;
+            if (!cns) { if (cpx) CFRelease(cpx); if (rootPx) CFRelease(rootPx); return NO; }
+            child = f92_findTop(md, c->prefix, c->name);
+            if (!child) {
+                int rt = f92_requiredTypeForNext(next);
+                CFTypeRef empty = f92_emptyContainerValue(rt);
+                child = f92_newTag(cns, cpx, c->name, rt, empty);
+                if (empty) CFRelease(empty);
+                if (child) { [md->_tags addObject:child]; [child release]; }
+            }
+            if (cpx) CFRelease(cpx);
+        } else {
+            if (!container || container->_type != kCGImageMetadataTypeStructure) { if (rootPx) CFRelease(rootPx); return NO; }
+            child = f92_structField(container, c->name);
+            if (!child) {
+                int rt = f92_requiredTypeForNext(next);
+                CFTypeRef empty = f92_emptyContainerValue(rt);
+                child = f92_newTag(container->_ns, container->_prefix, c->name, rt, empty);
+                if (empty) CFRelease(empty);
+                if (child) { f92_containerSetField(container, child); [child release]; }
+            }
+        }
+        if (!child) { if (rootPx) CFRelease(rootPx); return NO; }
+        if (!f92_typeMatchesContainer(child->_type, next)) { if (rootPx) CFRelease(rootPx); return NO; }
+        container = child;
+        containerIsRoot = NO;
+    }
+    if (parent && container == parent && parent->_type == kCGImageMetadataTypeString && n >= 1 && last->kind == F92C_NAME) {
+        if (rootPx) CFRelease(rootPx);
+        return YES; /* scalar parent quirk */
+    }
+
+    BOOL result = NO;
+    if (last->kind == F92C_NAME) {
+        if (containerIsRoot) {
+            _F84MetaTag *existing = f92_findTop(md, last->prefix, last->name);
+            if (isTag) {
+                if (!existing && suppliedTag) {
+                    CFStringRef pns = rootNS;
+                    existing = f92_findTopByNS(md, suppliedTag->_ns, suppliedTag->_name);
+                    (void)pns;
+                }
+                _F84MetaTag *stored = f92_tagDeepCopy(suppliedTag);
+                if (stored) {
+                    CFStringRef nm = f84_cstr(last->name);
+                    if (nm) { f92_tagSetName(stored, nm); CFRelease(nm); }
+                    if (existing) {
+                        NSUInteger idx = [md->_tags indexOfObject:existing];
+                        if (idx != NSNotFound) [md->_tags replaceObjectAtIndex:idx withObject:stored];
+                    } else {
+                        [md->_tags addObject:stored];
+                    }
+                    [stored release];
+                    result = YES;
+                }
+            } else if (existing) {
+                CFTypeRef stored = f92_setvConvertStored(existing, value);
+                f92_tagSetValue(existing, stored);
+                if (stored) CFRelease(stored);
+                result = YES;
+            } else {
+                result = NO;
+            }
+            if (!isTag && !existing) {
+                CFTypeRef conv = NULL;
+                int outType = kCGImageMetadataTypeString;
+                if (f92_isScalar(value)) { conv = f92_stringifyScalar(value); outType = kCGImageMetadataTypeString; }
+                else if (value && CFGetTypeID(value) == CFArrayGetTypeID()) { conv = f92_convertArray(rootNS, rootPx, (CFArrayRef)value); outType = kCGImageMetadataTypeArrayOrdered; }
+                else if (value && CFGetTypeID(value) == CFDictionaryGetTypeID()) { conv = NULL; outType = kCGImageMetadataTypeArrayOrdered; }
+                _F84MetaTag *nt = f92_newTag(rootNS, rootPx, last->name, outType, conv);
+                if (conv) CFRelease(conv);
+                if (nt) { [md->_tags addObject:nt]; [nt release]; result = YES; }
+            }
+        } else {
+            if (!container || container->_type != kCGImageMetadataTypeStructure) {
+                result = NO;
+            } else {
+                _F84MetaTag *existing = f92_structField(container, last->name);
+                if (isTag) {
+                    _F84MetaTag *stored = f92_tagDeepCopy(suppliedTag);
+                    if (stored) {
+                        CFStringRef nm = f84_cstr(last->name);
+                        if (nm) { f92_tagSetName(stored, nm); CFRelease(nm); }
+                        f92_containerSetField(container, stored);
+                        [stored release];
+                        result = YES;
+                    }
+                } else if (existing) {
+                    CFTypeRef stored = f92_setvConvertStored(existing, value);
+                    f92_tagSetValue(existing, stored);
+                    if (stored) CFRelease(stored);
+                    result = YES;
+                } else {
+                    CFTypeRef conv = NULL;
+                    int outType = kCGImageMetadataTypeString;
+                    if (f92_isScalar(value)) { conv = f92_stringifyScalar(value); outType = kCGImageMetadataTypeString; }
+                    else if (value && CFGetTypeID(value) == CFArrayGetTypeID()) { conv = f92_convertArray(container->_ns, container->_prefix, (CFArrayRef)value); outType = kCGImageMetadataTypeArrayOrdered; }
+                    else if (value && CFGetTypeID(value) == CFDictionaryGetTypeID()) { conv = NULL; outType = kCGImageMetadataTypeArrayOrdered; }
+                    _F84MetaTag *nt = f92_newTag(container->_ns, container->_prefix, last->name, outType, conv);
+                    if (conv) CFRelease(conv);
+                    if (nt) { f92_containerSetField(container, nt); [nt release]; result = YES; }
+                }
+            }
+        }
+    } else if (last->kind == F92C_INDEX) {
+        if (!container || containerIsRoot || !f92_isArrayType(container->_type)) {
+            result = NO;
+        } else {
+            CFMutableArrayRef elems = f92_arrayMutableCopy(container);
+            CFIndex count = CFArrayGetCount((CFArrayRef)elems);
+            char nm[32]; snprintf(nm, sizeof nm, "[%ld]", last->index);
+            if (last->index < count) {
+                CFTypeRef e = CFArrayGetValueAtIndex((CFArrayRef)elems, (CFIndex)last->index);
+                _F84MetaTag *et = (e && CFGetTypeID(e) == CGImageMetadataTagGetTypeID()) ? as_tag((CGImageMetadataTagRef)e) : nil;
+                if (isTag) {
+                    _F84MetaTag *stored = f92_tagDeepCopy(suppliedTag);
+                    if (stored) {
+                        CFStringRef nms = f84_cstr(nm);
+                        if (nms) { f92_tagSetName(stored, nms); CFRelease(nms); }
+                        CFArraySetValueAtIndex(elems, (CFIndex)last->index, stored);
+                        [stored release];
+                        result = YES;
+                    }
+                } else if (et) {
+                    CFTypeRef stored = f92_setvConvertStored(et, value);
+                    f92_tagSetValue(et, stored);
+                    if (stored) CFRelease(stored);
+                    result = YES;
+                } else {
+                    CFTypeRef conv = f92_setvConvertStored(container, value);
+                    CFArraySetValueAtIndex(elems, (CFIndex)last->index, conv);
+                    if (conv) CFRelease(conv);
+                    result = YES;
+                }
+            } else if (last->index == count) {
+                if (isTag) {
+                    _F84MetaTag *stored = f92_tagDeepCopy(suppliedTag);
+                    if (stored) {
+                        CFStringRef nms = f84_cstr(nm);
+                        if (nms) { f92_tagSetName(stored, nms); CFRelease(nms); }
+                        CFArrayAppendValue(elems, stored);
+                        [stored release];
+                        result = YES;
+                    }
+                } else {
+                    CFTypeRef conv = NULL;
+                    int outType = kCGImageMetadataTypeString;
+                    BOOL wrapAsTag = f92_isScalar(value);
+                    if (wrapAsTag) { conv = f92_stringifyScalar(value); outType = kCGImageMetadataTypeString; }
+                    else if (value && CFGetTypeID(value) == CFArrayGetTypeID()) { conv = f92_convertArray(container->_ns, container->_prefix, (CFArrayRef)value); outType = kCGImageMetadataTypeArrayOrdered; }
+                    if (wrapAsTag) {
+                        _F84MetaTag *nt = f92_newTag(container->_ns, container->_prefix, nm, outType, conv);
+                        if (nt) { CFArrayAppendValue(elems, nt); [nt release]; }
+                    } else if (conv) {
+                        CFArrayAppendValue(elems, conv);
+                    }
+                    if (conv) CFRelease(conv);
+                    result = YES;
+                }
+            } else {
+                result = NO;
+            }
+            if (result) f92_arrayReplaceElems(container, elems);
+            CFRelease(elems);
+        }
+    } else { /* LANG final */
+        if (!container || containerIsRoot || container->_type != kCGImageMetadataTypeAlternateText) {
+            result = NO;
+        } else {
+            CFMutableArrayRef elems = f92_arrayMutableCopy(container);
+            char nm[160]; snprintf(nm, sizeof nm, "[%s]", last->lang);
+            _F84MetaTag *existing = f92_altFind(container, last->lang);
+            if (existing) {
+                CFIndex pos = -1;
+                for (CFIndex i = 0; i < CFArrayGetCount((CFArrayRef)elems); i++) {
+                    if (CFArrayGetValueAtIndex((CFArrayRef)elems, i) == (CFTypeRef)existing) { pos = i; break; }
+                }
+                if (isTag) {
+                    _F84MetaTag *stored = f92_tagDeepCopy(suppliedTag);
+                    if (stored) {
+                        CFStringRef nms = f84_cstr(nm);
+                        if (nms) { f92_tagSetName(stored, nms); CFRelease(nms); }
+                        f92_setLangQual(stored, last->lang);
+                        if (pos >= 0) CFArraySetValueAtIndex(elems, (CFIndex)pos, stored);
+                        [stored release];
+                        result = YES;
+                    }
+                } else {
+                    CFTypeRef stored = f92_setvConvertStored(existing, value);
+                    f92_tagSetValue(existing, stored);
+                    if (stored) CFRelease(stored);
+                    result = YES;
+                }
+            } else {
+                if (isTag) {
+                    _F84MetaTag *stored = f92_tagDeepCopy(suppliedTag);
+                    if (stored) {
+                        CFStringRef nms = f84_cstr(nm);
+                        if (nms) { f92_tagSetName(stored, nms); CFRelease(nms); }
+                        f92_setLangQual(stored, last->lang);
+                        CFArrayAppendValue(elems, stored);
+                        [stored release];
+                        result = YES;
+                    }
+                } else {
+                    CFTypeRef conv = NULL;
+                    BOOL wrapAsTag = f92_isScalar(value);
+                    if (wrapAsTag) conv = f92_stringifyScalar(value);
+                    else if (value && CFGetTypeID(value) == CFArrayGetTypeID()) conv = f92_convertArray(container->_ns, container->_prefix, (CFArrayRef)value);
+                    if (wrapAsTag) {
+                        _F84MetaTag *nt = f92_newTag(container->_ns, container->_prefix, nm, kCGImageMetadataTypeString, conv);
+                        if (nt) { f92_setLangQual(nt, last->lang); CFArrayAppendValue(elems, nt); [nt release]; }
+                    } else if (conv) {
+                        CFArrayAppendValue(elems, conv);
+                    }
+                    if (conv) CFRelease(conv);
+                    result = YES;
+                }
+            }
+            if (result) f92_tagSetValue(container, elems);
+            CFRelease(elems);
+        }
+    }
+    if (rootPx) CFRelease(rootPx);
+    return result;
+}
+
+bool CGImageMetadataSetValueWithPath(CGMutableImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path, CFTypeRef value)
+{
+    _F84Metadata *md = as_meta(metadata);
+    _F84MetaTag *par = as_tag(parent);
+    if (!md || !path) return false;
+    if (parent && !par) return false;
+    f92comp comps[F92_MAXCOMP]; int n = 0;
+    if (!f92_parsePath(path, comps, &n, par != nil)) return false;
+    BOOL ok = f92_setWithPath(md, par, comps, n, NO, value, nil);
+    f92_freeComps(comps, n);
+    return ok;
+}
+
+bool CGImageMetadataSetTagWithPath(CGMutableImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path, CGImageMetadataTagRef tag)
+{
+    _F84Metadata *md = as_meta(metadata);
+    _F84MetaTag *par = as_tag(parent);
+    _F84MetaTag *sup = as_tag(tag);
+    if (!md || !path || !sup) return false;
+    if (parent && !par) return false;
+    f92comp comps[F92_MAXCOMP]; int n = 0;
+    if (!f92_parsePath(path, comps, &n, par != nil)) return false;
+    BOOL ok = f92_setWithPath(md, par, comps, n, YES, NULL, sup);
+    f92_freeComps(comps, n);
+    return ok;
+}
+
+bool CGImageMetadataRemoveTagWithPath(CGMutableImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path)
+{
+    _F84Metadata *md = as_meta(metadata);
+    _F84MetaTag *par = as_tag(parent);
+    if (!md || !path) return false;
+    if (parent && !par) return false;
+    f92comp comps[F92_MAXCOMP]; int n = 0;
+    if (!f92_parsePath(path, comps, &n, par != nil)) return false;
+    if (comps[n - 1].qual) { f92_freeComps(comps, n); return false; }
+    if (!par) {
+        CFStringRef px = f84_cstr(comps[0].prefix);
+        if (!px || !f92_registryResolve(md, px)) { if (px) CFRelease(px); f92_freeComps(comps, n); return false; }
+        CFRelease(px);
+    }
+    /* walk to parent container of final comp */
+    _F84MetaTag *container = par;
+    BOOL atRoot = (par == nil);
+    for (int i = 0; i < n - 1; i++) {
+        f92comp *c = &comps[i];
+        if (c->kind == F92C_NAME) {
+            if (atRoot) {
+                container = f92_findTop(md, c->prefix, c->name);
+            } else if (container && container->_type == kCGImageMetadataTypeStructure) {
+                container = f92_structField(container, c->name);
+            } else container = nil;
+        } else if (c->kind == F92C_INDEX) {
+            CFTypeRef e = (container && f92_isArrayType(container->_type)) ? f92_arrayElem(container, c->index) : NULL;
+            container = (e && CFGetTypeID(e) == CGImageMetadataTagGetTypeID()) ? as_tag((CGImageMetadataTagRef)e) : nil;
+        } else {
+            container = container ? f92_altFind(container, c->lang) : nil;
+        }
+        atRoot = NO;
+        if (!container) { f92_freeComps(comps, n); return false; }
+    }
+    f92comp *last = &comps[n - 1];
+    BOOL result = NO;
+    if (last->kind == F92C_NAME) {
+        if (atRoot) {
+            _F84MetaTag *t = f92_findTop(md, last->prefix, last->name);
+            if (t) { [md->_tags removeObject:t]; result = YES; }
+        } else if (container && container->_type == kCGImageMetadataTypeStructure) {
+            if (f92_structField(container, last->name)) { f92_containerRemoveField(container, last->name); result = YES; }
+        }
+    } else if (last->kind == F92C_INDEX) {
+        if (container && f92_isArrayType(container->_type) && container->_value && CFGetTypeID(container->_value) == CFArrayGetTypeID() && last->index < CFArrayGetCount((CFArrayRef)container->_value)) {
+            CFMutableArrayRef elems = f92_arrayMutableCopy(container);
+            CFArrayRemoveValueAtIndex(elems, (CFIndex)last->index);
+            f92_arrayReplaceElems(container, elems);
+            CFRelease(elems);
+            result = YES;
+        }
+    } else {
+        if (container && container->_type == kCGImageMetadataTypeAlternateText && container->_value && CFGetTypeID(container->_value) == CFArrayGetTypeID()) {
+            _F84MetaTag *et = f92_altFind(container, last->lang);
+            if (et) {
+                CFMutableArrayRef elems = f92_arrayMutableCopy(container);
+                for (CFIndex i = 0; i < CFArrayGetCount((CFArrayRef)elems); i++) {
+                    if (CFArrayGetValueAtIndex((CFArrayRef)elems, i) == (CFTypeRef)et) { CFArrayRemoveValueAtIndex(elems, i); break; }
+                }
+                f92_tagSetValue(container, elems);
+                CFRelease(elems);
+                result = YES;
+            }
+        }
+    }
+    f92_freeComps(comps, n);
+    return result;
+}
+
+/* ---------- CGImageProperties mapping ---------- */
+typedef struct { const char *dict; const char *prop; CFStringRef ns; const char *prefix; const char *name; } f92propmap;
+static const f92propmap f92propmaps[] = {
+    {"{TIFF}", "Orientation", NULL, "tiff", "Orientation"},
+    {"{TIFF}", "Make", NULL, "tiff", "Make"},
+    {"{TIFF}", "Model", NULL, "tiff", "Model"},
+    {"{TIFF}", "Software", NULL, "xmp", "CreatorTool"},
+    {"{TIFF}", "Artist", NULL, "dc", "creator"},
+    {"{TIFF}", "Copyright", NULL, "dc", "rights"},
+    {"{TIFF}", "DateTime", NULL, "xmp", "ModifyDate"},
+    {"{TIFF}", "ImageDescription", NULL, "dc", "description"},
+    {"{TIFF}", "XResolution", NULL, "tiff", "XResolution"},
+    {"{TIFF}", "YResolution", NULL, "tiff", "YResolution"},
+    {"{TIFF}", "ResolutionUnit", NULL, "tiff", "ResolutionUnit"},
+    {"{TIFF}", "HostComputer", NULL, "tiff", "HostComputer"},
+    {"{TIFF}", "DocumentName", NULL, "tiff", "DocumentName"},
+    {"{TIFF}", "Compression", NULL, "tiff", "Compression"},
+    {"{TIFF}", "PhotometricInterpretation", NULL, "tiff", "PhotometricInterpretation"},
+    {"{Exif}", "DateTimeOriginal", NULL, "photoshop", "DateCreated"},
+    {"{Exif}", "DateTimeDigitized", NULL, "xmp", "CreateDate"},
+    {"{Exif}", "ExposureTime", NULL, "exif", "ExposureTime"},
+    {"{Exif}", "FNumber", NULL, "exif", "FNumber"},
+    {"{Exif}", "FocalLength", NULL, "exif", "FocalLength"},
+    {"{Exif}", "ISOSpeedRatings", NULL, "exif", "ISOSpeedRatings"},
+    {"{Exif}", "ExifVersion", NULL, "exif", "ExifVersion"},
+    {"{Exif}", "PixelXDimension", NULL, "exif", "PixelXDimension"},
+    {"{Exif}", "PixelYDimension", NULL, "exif", "PixelYDimension"},
+    {"{Exif}", "ColorSpace", NULL, "exif", "ColorSpace"},
+    {"{Exif}", "Flash", NULL, "exif", "Flash"},
+    {"{Exif}", "MeteringMode", NULL, "exif", "MeteringMode"},
+    {"{Exif}", "ExposureProgram", NULL, "exif", "ExposureProgram"},
+    {"{Exif}", "UserComment", NULL, "exif", "UserComment"},
+    {"{Exif}", "RelatedSoundFile", NULL, "exif", "RelatedSoundFile"},
+    {"{Exif}", "LensModel", NULL, "exifEX", "LensModel"},
+    {"{Exif}", "LensMake", NULL, "exifEX", "LensMake"},
+    {"{IPTC}", "Keywords", NULL, "dc", "subject"},
+    {"{IPTC}", "Credit", NULL, "photoshop", "Credit"},
+    {"{IPTC}", "Source", NULL, "photoshop", "Source"},
+    {"{IPTC}", "Headline", NULL, "photoshop", "Headline"},
+    {"{IPTC}", "ObjectName", NULL, "dc", "title"},
+    {"{IPTC}", "Byline", NULL, "dc", "creator"},
+    {"{IPTC}", "CopyrightNotice", NULL, "dc", "rights"},
+    {"{IPTC}", "DateCreated", NULL, "photoshop", "DateCreated"},
+    {"{IPTC}", "TimeCreated", NULL, "photoshop", "DateCreated"},
+    {"{IPTC}", "City", NULL, "photoshop", "City"},
+    {"{IPTC}", "Urgency", NULL, "photoshop", "Urgency"},
+    {"{IPTC}", "Category", NULL, "photoshop", "Category"},
+    {"{IPTC}", "SpecialInstructions", NULL, "photoshop", "Instructions"},
+    {"{GPS}", "Latitude", NULL, "exif", "GPSLatitude"},
+    {"{GPS}", "Longitude", NULL, "exif", "GPSLongitude"},
+    {"{GPS}", "Altitude", NULL, "exif", "GPSAltitude"},
+    {"{GPS}", "TimeStamp", NULL, "exif", "GPSTimeStamp"},
+    {"{GPS}", "DateStamp", NULL, "exif", "GPSTimeStamp"},
+    {"{GPS}", "Speed", NULL, "exif", "GPSSpeed"},
+    {"{GPS}", "ImgDirection", NULL, "exif", "GPSImgDirection"},
+    {"{GPS}", "DestDistance", NULL, "exif", "GPSDestDistance"},
+    {"{GPS}", "ProcessingMethod", NULL, "exif", "GPSProcessingMethod"},
+    {"{GPS}", "AreaInformation", NULL, "exif", "GPSAreaInformation"},
+};
+static const f92propmap *f92_lookupPropMap(CFStringRef dict, CFStringRef prop)
+{
+    if (!dict || !prop) return NULL;
+    char db[128] = "", pb[256] = "";
+    CFStringGetCString(dict, db, sizeof db, kCFStringEncodingUTF8);
+    CFStringGetCString(prop, pb, sizeof pb, kCFStringEncodingUTF8);
+    for (unsigned i = 0; i < sizeof f92propmaps / sizeof f92propmaps[0]; i++) {
+        if (!strcmp(db, f92propmaps[i].dict) && !strcmp(pb, f92propmaps[i].prop)) return &f92propmaps[i];
+    }
+    return NULL;
+}
+static CFStringRef f92_mapNS(const f92propmap *m)
+{
+    if (m->ns) return m->ns;
+    if (!strcmp(m->prefix, "tiff")) return kCGImageMetadataNamespaceTIFF;
+    if (!strcmp(m->prefix, "exif")) return kCGImageMetadataNamespaceExif;
+    if (!strcmp(m->prefix, "exifEX")) return kCGImageMetadataNamespaceExifEX;
+    if (!strcmp(m->prefix, "dc")) return kCGImageMetadataNamespaceDublinCore;
+    if (!strcmp(m->prefix, "photoshop")) return kCGImageMetadataNamespacePhotoshop;
+    return kCGImageMetadataNamespaceXMPBasic;
 }
 
 CGImageMetadataTagRef CGImageMetadataCopyTagMatchingImageProperty(CGImageMetadataRef metadata, CFStringRef dictionaryName, CFStringRef propertyName)
 {
     _F84Metadata *md = as_meta(metadata);
-    if (!md || !dictionaryName || !propertyName) return NULL;
-    char dict[64] = "";
-    CFStringGetCString(dictionaryName, dict, sizeof dict, kCFStringEncodingUTF8);
-    char wantPrefix[64] = "";
-    const char *d = dict;
-    if (d[0] == '{') d++;
-    size_t dl = strlen(d);
-    if (dl && d[dl - 1] == '}') dl--;
-    if (dl >= sizeof wantPrefix) dl = sizeof wantPrefix - 1;
-    memcpy(wantPrefix, d, dl); wantPrefix[dl] = 0;
-    for (char *c = wantPrefix; *c; c++) if (*c >= 'A' && *c <= 'Z') *c += 32;
-    for (_F84MetaTag *t in md->_tags) {
-        if (!t->_prefix || !t->_name) continue;
-        char pb[64] = "", nb[128] = "";
-        CFStringGetCString(t->_prefix, pb, sizeof pb, kCFStringEncodingUTF8);
-        for (char *c = pb; *c; c++) if (*c >= 'A' && *c <= 'Z') *c += 32;
-        CFStringGetCString(t->_name, nb, sizeof nb, kCFStringEncodingUTF8);
-        char prop[128] = "";
-        CFStringGetCString(propertyName, prop, sizeof prop, kCFStringEncodingUTF8);
-        if (!strcmp(pb, wantPrefix) && !strcmp(nb, prop)) return (CGImageMetadataTagRef)CFRetain(t);
+    if (!md) return NULL;
+    const f92propmap *m = f92_lookupPropMap(dictionaryName, propertyName);
+    if (!m) return NULL;
+    CFStringRef nm = f84_cstr(m->name);
+    _F84MetaTag *t = nm ? f92_findTopByNS(md, f92_mapNS(m), nm) : nil;
+    if (nm) CFRelease(nm);
+    if (!t) return NULL;
+    _F84MetaTag *copy = f92_tagDeepCopy(t);
+    return (CGImageMetadataTagRef)copy;
+}
+
+bool CGImageMetadataSetValueMatchingImageProperty(CGMutableImageMetadataRef metadata, CFStringRef dictionaryName, CFStringRef propertyName, CFTypeRef value)
+{
+    _F84Metadata *md = as_meta(metadata);
+    if (!md) return false;
+    const f92propmap *m = f92_lookupPropMap(dictionaryName, propertyName);
+    if (!m) return false;
+    CFStringRef ns = f92_mapNS(m);
+    CFStringRef px = f84_cstr(m->prefix);
+    CFStringRef nm = f84_cstr(m->name);
+    _F84MetaTag *existing = nm ? f92_findTopByNS(md, ns, nm) : nil;
+    CFStringRef sval = f92_isScalar(value) ? f92_stringifyScalar(value) : NULL;
+    BOOL isArrVal = value && CFGetTypeID(value) == CFArrayGetTypeID();
+    if (existing) {
+        if (existing->_type == kCGImageMetadataTypeString && sval) {
+            f92_tagSetValue(existing, sval);
+        } else if (existing->_type == kCGImageMetadataTypeArrayOrdered && isArrVal) {
+            CFArrayRef conv = f92_convertArray(ns, px, (CFArrayRef)value);
+            f92_tagSetValue(existing, conv);
+            if (conv) CFRelease(conv);
+        } else {
+            f92_tagSetValue(existing, NULL);
+        }
+    } else if (isArrVal) {
+        CFArrayRef conv = f92_convertArray(ns, px, (CFArrayRef)value);
+        _F84MetaTag *nt = [[_F84MetaTag alloc] initWithNS:ns prefix:px name:nm type:kCGImageMetadataTypeArrayOrdered value:conv];
+        if (conv) CFRelease(conv);
+        if (nt) { [md->_tags addObject:nt]; [nt release]; }
+    } else {
+        _F84MetaTag *nt = [[_F84MetaTag alloc] initWithNS:ns prefix:px name:nm type:kCGImageMetadataTypeString value:sval];
+        if (nt) { [md->_tags addObject:nt]; [nt release]; }
     }
+    if (sval) CFRelease(sval);
+    if (px) CFRelease(px);
+    if (nm) CFRelease(nm);
+    return true;
+}
+
+/* ---------- XMP serialization ---------- */
+static void f92_appendEscapedText(CFMutableStringRef out, CFStringRef s)
+{
+    char buf[4096];
+    if (!s || !CFStringGetCString(s, buf, sizeof buf, kCFStringEncodingUTF8)) {
+        /* long strings: chunked */
+        CFIndex total = s ? CFStringGetLength(s) : 0;
+        for (CFIndex i = 0; i < total; i++) {
+            UniChar ch = 0;
+            CFStringGetCharacters(s, CFRangeMake(i, 1), &ch);
+            if (ch == '&') CFStringAppend(out, CFSTR("&amp;"));
+            else if (ch == '<') CFStringAppend(out, CFSTR("&lt;"));
+            else if (ch == '>') CFStringAppend(out, CFSTR("&gt;"));
+            else if (ch == '\n') CFStringAppend(out, CFSTR("&#xA;"));
+            else if (ch == '\t') CFStringAppend(out, CFSTR("&#x9;"));
+            else if (ch == '\r') CFStringAppend(out, CFSTR("&#xD;"));
+            else { CFStringRef one = CFStringCreateWithCharacters(NULL, &ch, 1); if (one) { CFStringAppend(out, one); CFRelease(one); } }
+        }
+        return;
+    }
+    const char *run = buf;
+    for (const char *p = buf; ; p++) {
+        char c = *p;
+        const char *esc = NULL;
+        if (c == '&') esc = "&amp;";
+        else if (c == '<') esc = "&lt;";
+        else if (c == '>') esc = "&gt;";
+        else if (c == '\n') esc = "&#xA;";
+        else if (c == '\t') esc = "&#x9;";
+        else if (c == '\r') esc = "&#xD;";
+        if (esc || c == 0) {
+            if (p > run) {
+                CFStringRef cs = CFStringCreateWithBytes(NULL, (const UInt8 *)run, (CFIndex)(p - run), kCFStringEncodingUTF8, false);
+                if (cs) { CFStringAppend(out, cs); CFRelease(cs); }
+            }
+            if (!esc) break;
+            CFStringAppend(out, f84_cstr(esc));
+            run = p + 1;
+        }
+    }
+}
+static void f92_appendEscapedAttr(CFMutableStringRef out, CFStringRef s)
+{
+    char buf[2048];
+    if (!s || !CFStringGetCString(s, buf, sizeof buf, kCFStringEncodingUTF8)) return;
+    const char *run = buf;
+    for (const char *p = buf; ; p++) {
+        char c = *p;
+        const char *esc = NULL;
+        if (c == '&') esc = "&amp;";
+        else if (c == '<') esc = "&lt;";
+        else if (c == '>') esc = "&gt;";
+        else if (c == '"') esc = "&quot;";
+        else if (c == '\n') esc = "&#xA;";
+        else if (c == '\t') esc = "&#x9;";
+        else if (c == '\r') esc = "&#xD;";
+        if (esc || c == 0) {
+            if (p > run) {
+                CFStringRef cs = CFStringCreateWithBytes(NULL, (const UInt8 *)run, (CFIndex)(p - run), kCFStringEncodingUTF8, false);
+                if (cs) { CFStringAppend(out, cs); CFRelease(cs); }
+            }
+            if (!esc) break;
+            CFStringAppend(out, f84_cstr(esc));
+            run = p + 1;
+        }
+    }
+}
+static CFStringRef f92_tagTextValue(_F84MetaTag *tag)
+{
+    /* string form of a scalar tag value (new ref via stringify for scalars, retain for strings) */
+    if (!tag || !tag->_value) return NULL;
+    if (CFGetTypeID(tag->_value) == CFStringGetTypeID()) return (CFStringRef)CFRetain(tag->_value);
+    if (f92_isScalar(tag->_value)) return f92_stringifyScalar(tag->_value);
     return NULL;
+}
+static CFStringRef f92_valueText(CFTypeRef v)
+{
+    if (!v) return NULL;
+    if (CFGetTypeID(v) == CFStringGetTypeID()) return (CFStringRef)CFRetain(v);
+    if (f92_isScalar(v)) return f92_stringifyScalar(v);
+    return NULL;
+}
+static void f92_serializeElement(CFMutableStringRef out, _F84MetaTag *tag, CFStringRef exportPrefix, int indent, _F84Metadata *md);
+static void f92_serializeLi(CFMutableStringRef out, CFTypeRef elem, _F84Metadata *md, BOOL isAlt)
+{
+    CFStringAppend(out, CFSTR("               <rdf:li"));
+    CFStringRef lang = NULL;
+    _F84MetaTag *et = (elem && CFGetTypeID(elem) == CGImageMetadataTagGetTypeID()) ? as_tag((CGImageMetadataTagRef)elem) : nil;
+    if (et && isAlt) {
+        lang = f92_elemLangQual(et);
+        if (lang) {
+            CFStringAppend(out, CFSTR(" xml:lang=\""));
+            f92_appendEscapedAttr(out, lang);
+            CFStringAppend(out, CFSTR("\""));
+        }
+    }
+    (void)md;
+    if (et && et->_type == kCGImageMetadataTypeStructure && et->_value && CFGetTypeID(et->_value) == CFDictionaryGetTypeID()) {
+        CFStringAppend(out, CFSTR(" rdf:parseType=\"Resource\">\n"));
+        CFIndex nd = CFDictionaryGetCount((CFDictionaryRef)et->_value);
+        if (nd > 0 && nd <= 512) {
+            CFStringRef *keys = (CFStringRef *)malloc(sizeof(CFStringRef) * nd);
+            CFTypeRef *vals = (CFTypeRef *)malloc(sizeof(CFTypeRef) * nd);
+            if (keys && vals) {
+                CFDictionaryGetKeysAndValues((CFDictionaryRef)et->_value, (const void **)keys, (const void **)vals);
+                for (CFIndex i = 0; i < nd; i++) {
+                    _F84MetaTag *ft = (vals[i] && CFGetTypeID(vals[i]) == CGImageMetadataTagGetTypeID()) ? as_tag((CGImageMetadataTagRef)vals[i]) : nil;
+                    CFStringRef ftxt = ft ? f92_tagTextValue(ft) : f92_valueText(vals[i]);
+                    char kb[512] = "";
+                    CFStringGetCString(keys[i], kb, sizeof kb, kCFStringEncodingUTF8);
+                    CFStringRef fpx = ft && ft->_prefix ? ft->_prefix : et->_prefix;
+                    char pb[128] = "";
+                    if (fpx) CFStringGetCString(fpx, pb, sizeof pb, kCFStringEncodingUTF8);
+                    { char hb[700]; snprintf(hb, sizeof hb, "                  <%s:%s", pb, kb); CFStringRef hbs = f84_cstr(hb); if (hbs) { CFStringAppend(out, hbs); CFRelease(hbs); } }
+
+                    if (ftxt && CFStringGetLength(ftxt) > 0) {
+                        CFStringAppend(out, CFSTR(">"));
+                        f92_appendEscapedText(out, ftxt);
+                        char cb[600]; snprintf(cb, sizeof cb, "</%s:%s>\n", pb, kb);
+                        CFStringRef cbs = f84_cstr(cb); if (cbs) { CFStringAppend(out, cbs); CFRelease(cbs); }
+                    } else {
+                        CFStringAppend(out, CFSTR("/>\n"));
+                    }
+                    if (ftxt) CFRelease(ftxt);
+                }
+            }
+            free(keys); free(vals);
+        }
+        CFStringAppend(out, CFSTR("               </rdf:li>\n"));
+        return;
+    }
+    CFStringRef txt = et ? f92_tagTextValue(et) : f92_valueText(elem);
+    if (txt && CFStringGetLength(txt) > 0) {
+        CFStringAppend(out, CFSTR(">"));
+        f92_appendEscapedText(out, txt);
+        CFStringAppend(out, CFSTR("</rdf:li>\n"));
+    } else {
+        CFStringAppend(out, CFSTR("/>\n"));
+    }
+    if (txt) CFRelease(txt);
+}
+static void f92_serializeElement(CFMutableStringRef out, _F84MetaTag *tag, CFStringRef exportPrefix, int indent, _F84Metadata *md)
+{
+    (void)indent; (void)md;
+    char pb[256] = "";
+    if (exportPrefix) CFStringGetCString(exportPrefix, pb, sizeof pb, kCFStringEncodingUTF8);
+    char nb[512] = "";
+    if (tag->_name) CFStringGetCString(tag->_name, nb, sizeof nb, kCFStringEncodingUTF8);
+    { char hb[900]; snprintf(hb, sizeof hb, "         <%s:%s", pb, nb); CFStringRef hbs = f84_cstr(hb); if (hbs) { CFStringAppend(out, hbs); CFRelease(hbs); } }
+
+    if (tag->_type == kCGImageMetadataTypeStructure) {
+        if (tag->_value && CFGetTypeID(tag->_value) == CFDictionaryGetTypeID()) {
+            CFIndex nd = CFDictionaryGetCount((CFDictionaryRef)tag->_value);
+            if (nd == 0) {
+                CFStringAppend(out, CFSTR(" rdf:parseType=\"Resource\"/>\n"));
+                return;
+            }
+            CFStringAppend(out, CFSTR(" rdf:parseType=\"Resource\">\n"));
+            CFStringRef *keys = (CFStringRef *)malloc(sizeof(CFStringRef) * (nd <= 512 ? nd : 1));
+            CFTypeRef *vals = (CFTypeRef *)malloc(sizeof(CFTypeRef) * (nd <= 512 ? nd : 1));
+            if (keys && vals && nd <= 512) {
+                CFDictionaryGetKeysAndValues((CFDictionaryRef)tag->_value, (const void **)keys, (const void **)vals);
+                for (CFIndex i = 0; i < nd; i++) {
+                    _F84MetaTag *ft = (vals[i] && CFGetTypeID(vals[i]) == CGImageMetadataTagGetTypeID()) ? as_tag((CGImageMetadataTagRef)vals[i]) : nil;
+                    CFStringRef ftxt = ft ? f92_tagTextValue(ft) : f92_valueText(vals[i]);
+                    char kb[512] = "", fb[128] = "";
+                    CFStringGetCString(keys[i], kb, sizeof kb, kCFStringEncodingUTF8);
+                    CFStringRef fpx = ft && ft->_prefix ? ft->_prefix : tag->_prefix;
+                    /* export prefix for the field's namespace */
+                    CFStringRef fexp = fpx;
+                    if (ft && ft->_ns) {
+                        CFStringRef rp = md ? f92_registryPrefixForNS(md, ft->_ns) : NULL;
+                        if (rp) fexp = rp;
+                    }
+                    if (fexp) CFStringGetCString(fexp, fb, sizeof fb, kCFStringEncodingUTF8);
+                    if (ftxt && CFStringGetLength(ftxt) > 0) {
+                        { char hb[700]; snprintf(hb, sizeof hb, "            <%s:%s>", fb, kb); CFStringRef hbs = f84_cstr(hb); if (hbs) { CFStringAppend(out, hbs); CFRelease(hbs); } }
+                        f92_appendEscapedText(out, ftxt);
+                        char cb[700]; snprintf(cb, sizeof cb, "</%s:%s>\n", fb, kb);
+                        CFStringRef cbs = f84_cstr(cb); if (cbs) { CFStringAppend(out, cbs); CFRelease(cbs); }
+                    } else {
+                        { char hb[700]; snprintf(hb, sizeof hb, "            <%s:%s/>\n", fb, kb); CFStringRef hbs = f84_cstr(hb); if (hbs) { CFStringAppend(out, hbs); CFRelease(hbs); } }
+                    }
+                    if (ftxt) CFRelease(ftxt);
+                }
+            }
+            free(keys); free(vals);
+            { char hb[900]; snprintf(hb, sizeof hb, "         </%s:%s>\n", pb, nb); CFStringRef hbs = f84_cstr(hb); if (hbs) { CFStringAppend(out, hbs); CFRelease(hbs); } }
+            return;
+        }
+        CFStringAppend(out, CFSTR(" rdf:parseType=\"Resource\"/>\n"));
+        return;
+    }
+    if (f92_isArrayType(tag->_type) || tag->_type == kCGImageMetadataTypeAlternateText || tag->_type == kCGImageMetadataTypeAlternateArray) {
+        const char *container = (tag->_type == kCGImageMetadataTypeArrayUnordered) ? "Bag" : (tag->_type == kCGImageMetadataTypeArrayOrdered) ? "Seq" : "Alt";
+        BOOL isAlt = (tag->_type == kCGImageMetadataTypeAlternateText || tag->_type == kCGImageMetadataTypeAlternateArray);
+        BOOL hasArray = tag->_value && CFGetTypeID(tag->_value) == CFArrayGetTypeID();
+        CFIndex count = hasArray ? CFArrayGetCount((CFArrayRef)tag->_value) : 0;
+        CFStringAppend(out, CFSTR(">\n"));
+        if (count == 0) {
+            { char hb[128]; snprintf(hb, sizeof hb, "            <rdf:%s/>\n", container); CFStringRef hbs = f84_cstr(hb); if (hbs) { CFStringAppend(out, hbs); CFRelease(hbs); } }
+        } else {
+            { char hb[128]; snprintf(hb, sizeof hb, "            <rdf:%s>\n", container); CFStringRef hbs = f84_cstr(hb); if (hbs) { CFStringAppend(out, hbs); CFRelease(hbs); } }
+            for (CFIndex i = 0; i < count; i++) f92_serializeLi(out, CFArrayGetValueAtIndex((CFArrayRef)tag->_value, i), md, isAlt);
+            { char hb[128]; snprintf(hb, sizeof hb, "            </rdf:%s>\n", container); CFStringRef hbs = f84_cstr(hb); if (hbs) { CFStringAppend(out, hbs); CFRelease(hbs); } }
+        }
+        { char hb[900]; snprintf(hb, sizeof hb, "         </%s:%s>\n", pb, nb); CFStringRef hbs = f84_cstr(hb); if (hbs) { CFStringAppend(out, hbs); CFRelease(hbs); } }
+        return;
+    }
+    /* scalar (default/string/unknown): text when type is string, else also text */
+    CFStringRef txt = f92_tagTextValue(tag);
+    if (txt && CFStringGetLength(txt) > 0) {
+        CFStringAppend(out, CFSTR(">"));
+        f92_appendEscapedText(out, txt);
+        { char hb[900]; snprintf(hb, sizeof hb, "</%s:%s>\n", pb, nb); CFStringRef hbs = f84_cstr(hb); if (hbs) { CFStringAppend(out, hbs); CFRelease(hbs); } }
+    } else {
+        CFStringAppend(out, CFSTR("/>\n"));
+    }
+    if (txt) CFRelease(txt);
+}
+static BOOL f92_altNeedsEmptyData(_F84MetaTag *tag)
+{
+    if (!tag || tag->_type != kCGImageMetadataTypeAlternateText) return NO;
+    if (!tag->_value || CFGetTypeID(tag->_value) != CFArrayGetTypeID()) return NO;
+    CFIndex n = CFArrayGetCount((CFArrayRef)tag->_value);
+    for (CFIndex i = 0; i < n; i++) {
+        CFTypeRef e = CFArrayGetValueAtIndex((CFArrayRef)tag->_value, i);
+        _F84MetaTag *et = (e && CFGetTypeID(e) == CGImageMetadataTagGetTypeID()) ? as_tag((CGImageMetadataTagRef)e) : nil;
+        if (et && !f92_elemLangQual(et)) return YES;
+        if (!et) return YES;
+    }
+    return NO;
+}
+
+CFDataRef CGImageMetadataCreateXMPData(CGImageMetadataRef metadata, CFDictionaryRef options)
+{
+    (void)options;
+    _F84Metadata *md = as_meta(metadata);
+    if (!md) return NULL;
+    if ([md->_tags count] == 0) return NULL;
+    NSMutableArray *serializable = [NSMutableArray array];
+    for (_F84MetaTag *t in md->_tags) {
+        if (t->_ns && f92_streq(t->_ns, kF92NSIIO)) continue;
+        [serializable addObject:t];
+    }
+    for (_F84MetaTag *t in serializable) {
+        if (f92_altNeedsEmptyData(t)) {
+            return CFDataCreate(NULL, (const UInt8 *)"", 0);
+        }
+    }
+    /* distinct namespaces in first-appearance order, with export prefixes */
+    NSMutableArray *nsOrder = [NSMutableArray array];
+    NSMutableDictionary *exportForNS = [NSMutableDictionary dictionary];
+    NSMutableSet *usedPrefixes = [NSMutableSet set];
+    for (_F84MetaTag *t in serializable) {
+        CFStringRef ns = t->_ns ? t->_ns : (CFStringRef)@"";
+        BOOL seen = NO;
+        for (id existing in nsOrder) if (f92_streq((CFStringRef)existing, ns)) { seen = YES; break; }
+        if (seen) continue;
+        [nsOrder addObject:(id)ns];
+        CFStringRef cand = f92_registryPrefixForNS(md, ns);
+        if (!cand) cand = t->_prefix;
+        if (!cand) cand = (CFStringRef)@"";
+        NSString *candStr = (NSString *)cand;
+        if ([usedPrefixes containsObject:candStr]) {
+            int serial = 1;
+            NSString *ncand;
+            do {
+                ncand = [NSString stringWithFormat:@"%@_%d_", candStr, serial++];
+            } while ([usedPrefixes containsObject:ncand]);
+            candStr = ncand;
+        }
+        [usedPrefixes addObject:candStr];
+        [exportForNS setObject:candStr forKey:(id)ns];
+    }
+    CFMutableStringRef out = CFStringCreateMutable(NULL, 0);
+    CFStringAppend(out, CFSTR("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\" x:xmptk=\"XMP Core 6.0.0\">\n"));
+    CFStringAppend(out, CFSTR("   <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n"));
+    if ([serializable count] == 0) {
+        CFStringAppend(out, CFSTR("      <rdf:Description rdf:about=\"\"/>\n"));
+    } else {
+        CFStringAppend(out, CFSTR("      <rdf:Description rdf:about=\"\"\n"));
+        for (id nsObj in nsOrder) {
+            CFStringRef ns = (CFStringRef)nsObj;
+            CFStringRef px = (CFStringRef)[exportForNS objectForKey:nsObj];
+            char pb[256] = "";
+            if (px) CFStringGetCString(px, pb, sizeof pb, kCFStringEncodingUTF8);
+            { char hb[400]; snprintf(hb, sizeof hb, "            xmlns:%s=\"", pb); CFStringRef hbs = f84_cstr(hb); if (hbs) { CFStringAppend(out, hbs); CFRelease(hbs); } }
+            f92_appendEscapedAttr(out, ns);
+            CFStringAppend(out, CFSTR("\""));
+            if (nsObj == [nsOrder lastObject]) CFStringAppend(out, CFSTR(">\n"));
+            else CFStringAppend(out, CFSTR("\n"));
+        }
+        /* elements grouped by namespace in ns order */
+        for (id nsObj in nsOrder) {
+            CFStringRef ns = (CFStringRef)nsObj;
+            CFStringRef px = (CFStringRef)[exportForNS objectForKey:nsObj];
+            for (_F84MetaTag *t in serializable) {
+                CFStringRef tns = t->_ns ? t->_ns : (CFStringRef)@"";
+                if (!f92_streq(tns, ns)) continue;
+                f92_serializeElement(out, t, px, 9, md);
+            }
+        }
+        CFStringAppend(out, CFSTR("      </rdf:Description>\n"));
+    }
+    CFStringAppend(out, CFSTR("   </rdf:RDF>\n"));
+    CFStringAppend(out, CFSTR("</x:xmpmeta>\n"));
+    CFDataRef data = CFStringCreateExternalRepresentation(NULL, out, kCFStringEncodingUTF8, 0);
+    CFRelease(out);
+    return data;
+}
+
+/* ---------- XMP parsing ---------- */
+typedef struct f92xnode f92xnode;
+typedef struct { char *qname; char *value; } f92xattr;
+struct f92xnode {
+    char *qname;
+    f92xattr *attrs; int nattrs, capAttrs;
+    f92xnode **kids; int nkids, capKids;
+    CFMutableStringRef text;
+};
+static void f92_xnodeAddAttr(f92xnode *n, const char *qn, const char *val);
+static f92xnode *f92_xnodeNew(const char *qn)
+{
+    f92xnode *n = (f92xnode *)calloc(1, sizeof(f92xnode));
+    if (n) { n->qname = strdup(qn); n->text = CFStringCreateMutable(NULL, 0); }
+    return n;
+}
+static void f92_xnodeFree(f92xnode *n)
+{
+    if (!n) return;
+    free(n->qname);
+    for (int i = 0; i < n->nattrs; i++) { free(n->attrs[i].qname); free(n->attrs[i].value); }
+    free(n->attrs);
+    for (int i = 0; i < n->nkids; i++) f92_xnodeFree(n->kids[i]);
+    free(n->kids);
+    if (n->text) CFRelease(n->text);
+    free(n);
+}
+static void f92_xnodeAddAttr(f92xnode *n, const char *qn, const char *val)
+{
+    if (n->nattrs >= n->capAttrs) {
+        n->capAttrs = n->capAttrs ? n->capAttrs * 2 : 8;
+        n->attrs = (f92xattr *)realloc(n->attrs, sizeof(f92xattr) * n->capAttrs);
+    }
+    n->attrs[n->nattrs].qname = strdup(qn);
+    n->attrs[n->nattrs].value = strdup(val);
+    n->nattrs++;
+}
+static void f92_xnodeAddKid(f92xnode *n, f92xnode *kid)
+{
+    if (n->nkids >= n->capKids) {
+        n->capKids = n->capKids ? n->capKids * 2 : 8;
+        n->kids = (f92xnode **)realloc(n->kids, sizeof(f92xnode *) * n->capKids);
+    }
+    n->kids[n->nkids++] = kid;
+}
+static const char *f92_xattr(f92xnode *n, const char *qn)
+{
+    for (int i = 0; i < n->nattrs; i++) if (!strcmp(n->attrs[i].qname, qn)) return n->attrs[i].value;
+    return NULL;
+}
+static void f92_xsplitQName(const char *qn, char *prefix, size_t pcap, char *local, size_t lcap)
+{
+    const char *colon = strchr(qn, ':');
+    if (colon) {
+        snprintf(prefix, pcap, "%.*s", (int)(colon - qn), qn);
+        snprintf(local, lcap, "%s", colon + 1);
+    } else {
+        prefix[0] = 0;
+        snprintf(local, lcap, "%s", qn);
+    }
+}
+static void f92_appendDecoded(CFMutableStringRef out, const char *s, size_t len)
+{
+    size_t i = 0;
+    while (i < len) {
+        if (s[i] == '&') {
+            const char *semi = memchr(s + i, ';', len - i < 16 ? len - i : 16);
+            if (semi) {
+                char ent[16];
+                size_t elen = (size_t)(semi - (s + i + 1));
+                if (elen < sizeof ent) {
+                    memcpy(ent, s + i + 1, elen); ent[elen] = 0;
+                    if (!strcmp(ent, "lt")) { CFStringAppend(out, CFSTR("<")); i = (size_t)(semi - s) + 1; continue; }
+                    if (!strcmp(ent, "gt")) { CFStringAppend(out, CFSTR(">")); i = (size_t)(semi - s) + 1; continue; }
+                    if (!strcmp(ent, "amp")) { CFStringAppend(out, CFSTR("&")); i = (size_t)(semi - s) + 1; continue; }
+                    if (!strcmp(ent, "quot")) { CFStringAppend(out, CFSTR("\"")); i = (size_t)(semi - s) + 1; continue; }
+                    if (!strcmp(ent, "apos")) { CFStringAppend(out, CFSTR("'")); i = (size_t)(semi - s) + 1; continue; }
+                    if (ent[0] == '#') {
+                        long cp;
+                        if (ent[1] == 'x' || ent[1] == 'X') cp = strtol(ent + 2, NULL, 16);
+                        else cp = strtol(ent + 1, NULL, 10);
+                        if (cp > 0 && cp < 0x110000) {
+                            CFStringRef one = NULL;
+                            UniChar uch = (UniChar)cp;
+                            if (cp <= 0xFFFF) one = CFStringCreateWithCharacters(NULL, &uch, 1);
+                            else {
+                                UniChar pair[2];
+                                long v = cp - 0x10000;
+                                pair[0] = (UniChar)(0xD800 + (v >> 10));
+                                pair[1] = (UniChar)(0xDC00 + (v & 0x3FF));
+                                one = CFStringCreateWithCharacters(NULL, pair, 2);
+                            }
+                            if (one) { CFStringAppend(out, one); CFRelease(one); }
+                            i = (size_t)(semi - s) + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+            CFStringAppend(out, CFSTR("&"));
+            i++;
+            continue;
+        }
+        /* copy one UTF-8 sequence */
+        size_t need = 1;
+        unsigned char c0 = (unsigned char)s[i];
+        if (c0 >= 0xF0) need = 4; else if (c0 >= 0xE0) need = 3; else if (c0 >= 0xC0) need = 2;
+        if (i + need > len) need = 1;
+        CFStringRef chunk = CFStringCreateWithBytes(NULL, (const UInt8 *)s + i, need, kCFStringEncodingUTF8, false);
+        if (chunk) { CFStringAppend(out, chunk); CFRelease(chunk); }
+        i += need;
+    }
+}
+static CFStringRef f92_decodedAttr(const char *s)
+{
+    CFMutableStringRef out = CFStringCreateMutable(NULL, 0);
+    f92_appendDecoded(out, s, strlen(s));
+    return out;
+}
+typedef struct { const char *p; const char *end; BOOL failed; } f92xparse;
+static void f92_xskipWs(f92xparse *x)
+{
+    while (x->p < x->end && (*x->p == ' ' || *x->p == '\t' || *x->p == '\n' || *x->p == '\r')) x->p++;
+}
+static f92xnode *f92_xparseElem(f92xparse *x);
+static f92xnode *f92_xparseElem(f92xparse *x)
+{
+    if (x->p >= x->end || *x->p != '<') { x->failed = YES; return NULL; }
+    x->p++;
+    if (x->p >= x->end || *x->p == '/' || *x->p == '?' || *x->p == '!') { x->failed = YES; return NULL; }
+    const char *ns = x->p;
+    while (x->p < x->end && *x->p != ' ' && *x->p != '\t' && *x->p != '\n' && *x->p != '\r' && *x->p != '>' && *x->p != '/') x->p++;
+    char *qn = f92_dupRange(ns, (size_t)(x->p - ns));
+    f92xnode *node = f92_xnodeNew(qn);
+    free(qn);
+    if (!node) { x->failed = YES; return NULL; }
+    BOOL selfClose = NO;
+    while (YES) {
+        f92_xskipWs(x);
+        if (x->p >= x->end) { x->failed = YES; break; }
+        if (*x->p == '/') {
+            x->p++;
+            if (x->p < x->end && *x->p == '>') { x->p++; selfClose = YES; break; }
+            x->failed = YES; break;
+        }
+        if (*x->p == '>') { x->p++; break; }
+        const char *as = x->p;
+        while (x->p < x->end && *x->p != '=' && *x->p != ' ' && *x->p != '\t' && *x->p != '\n' && *x->p != '\r' && *x->p != '>' && *x->p != '/') x->p++;
+        char *aqn = f92_dupRange(as, (size_t)(x->p - as));
+        f92_xskipWs(x);
+        if (x->p >= x->end || *x->p != '=') { free(aqn); x->failed = YES; break; }
+        x->p++;
+        f92_xskipWs(x);
+        if (x->p >= x->end || (*x->p != '"' && *x->p != '\'')) { free(aqn); x->failed = YES; break; }
+        char quote = *x->p++;
+        const char *vs = x->p;
+        while (x->p < x->end && *x->p != quote) x->p++;
+        if (x->p >= x->end) { free(aqn); x->failed = YES; break; }
+        char *raw = f92_dupRange(vs, (size_t)(x->p - vs));
+        x->p++;
+        CFStringRef dec = raw ? f92_decodedAttr(raw) : NULL;
+        char vbuf[8192];
+        if (dec) CFStringGetCString(dec, vbuf, sizeof vbuf, kCFStringEncodingUTF8); else vbuf[0] = 0;
+        f92_xnodeAddAttr(node, aqn, vbuf);
+        if (dec) CFRelease(dec);
+        free(raw); free(aqn);
+    }
+    if (x->failed || selfClose) return node;
+    while (YES) {
+        if (x->p >= x->end) { x->failed = YES; break; }
+        if (*x->p == '<') {
+            if (x->p + 1 < x->end && x->p[1] == '/') {
+                x->p += 2;
+                const char *cs = x->p;
+                while (x->p < x->end && *x->p != '>') x->p++;
+                if (x->p >= x->end) { x->failed = YES; break; }
+                char *closeName = f92_dupRange(cs, (size_t)(x->p - cs));
+                x->p++;
+                if (strcmp(closeName, node->qname) != 0) { free(closeName); x->failed = YES; break; }
+                free(closeName);
+                break;
+            } else if (x->p + 3 < x->end && !memcmp(x->p, "<!--", 4)) {
+                const char *ce = strstr(x->p + 4, "-->");
+                if (!ce) { x->failed = YES; break; }
+                x->p = ce + 3;
+            } else if (x->p + 8 < x->end && !memcmp(x->p, "<![CDATA[", 9)) {
+                const char *cs = x->p + 9;
+                const char *ce = strstr(cs, "]]>");
+                if (!ce) { x->failed = YES; break; }
+                f92_appendDecoded(node->text, cs, (size_t)(ce - cs));
+                x->p = ce + 3;
+            } else if (x->p + 1 < x->end && x->p[1] == '?') {
+                const char *ce = strstr(x->p + 2, "?>");
+                if (!ce) { x->failed = YES; break; }
+                x->p = ce + 2;
+            } else {
+                f92xnode *kid = f92_xparseElem(x);
+                if (x->failed || !kid) { if (kid) f92_xnodeFree(kid); break; }
+                f92_xnodeAddKid(node, kid);
+            }
+        } else {
+            const char *ts = x->p;
+            while (x->p < x->end && *x->p != '<') x->p++;
+            f92_appendDecoded(node->text, ts, (size_t)(x->p - ts));
+        }
+    }
+    return node;
+}
+/* namespace scope: list of (prefix, uri) collected from ancestors */
+typedef struct { char *prefix; char *uri; } f92nsent;
+typedef struct { f92nsent *ents; int n, cap; } f92nsscope;
+static void f92_nsPush(f92nsscope *sc, f92xnode *node)
+{
+    for (int i = 0; i < node->nattrs; i++) {
+        const char *qn = node->attrs[i].qname;
+        const char *uri = NULL; const char *prefix = NULL;
+        if (!strcmp(qn, "xmlns")) { prefix = ""; uri = node->attrs[i].value; }
+        else if (!strncmp(qn, "xmlns:", 6)) { prefix = qn + 6; uri = node->attrs[i].value; }
+        else continue;
+        if (sc->n >= sc->cap) { sc->cap = sc->cap ? sc->cap * 2 : 16; sc->ents = (f92nsent *)realloc(sc->ents, sizeof(f92nsent) * sc->cap); }
+        sc->ents[sc->n].prefix = strdup(prefix);
+        sc->ents[sc->n].uri = strdup(uri);
+        sc->n++;
+    }
+}
+static void f92_nsPop(f92nsscope *sc, int saved)
+{
+    while (sc->n > saved) { sc->n--; free(sc->ents[sc->n].prefix); free(sc->ents[sc->n].uri); }
+}
+static const char *f92_nsLookup(f92nsscope *sc, const char *prefix)
+{
+    for (int i = sc->n - 1; i >= 0; i--) if (!strcmp(sc->ents[i].prefix, prefix)) return sc->ents[i].uri;
+    return NULL;
+}
+static _F84MetaTag *f92_tagFromNode(f92xnode *node, f92nsscope *sc, BOOL *failed);
+static _F84MetaTag *f92_tagFromNode(f92xnode *node, f92nsscope *sc, BOOL *failed)
+{
+    char prefix[256], local[512];
+    f92_xsplitQName(node->qname, prefix, sizeof prefix, local, sizeof local);
+    const char *uri = f92_nsLookup(sc, prefix);
+    if (!uri) { *failed = YES; return nil; }
+    CFStringRef ns = f84_cstr(uri);
+    CFStringRef px = f84_cstr(prefix);
+    CFStringRef nm = f84_cstr(local);
+    const char *parseType = f92_xattr(node, "rdf:parseType");
+    /* container element? */
+    f92xnode *onlyKid = (node->nkids == 1) ? node->kids[0] : NULL;
+    char kp[256] = "", kl[512] = "";
+    if (onlyKid) f92_xsplitQName(onlyKid->qname, kp, sizeof kp, kl, sizeof kl);
+    BOOL isArrayKid = onlyKid && (!strcmp(kl, "Seq") || !strcmp(kl, "Bag") || !strcmp(kl, "Alt"));
+    BOOL isStruct = (parseType && !strcmp(parseType, "Resource")) || (onlyKid && !strcmp(kl, "Description")) || (node->nkids > 0 && !isArrayKid);
+    _F84MetaTag *tag = nil;
+    if (isArrayKid) {
+        int atype = !strcmp(kl, "Alt") ? (int)kCGImageMetadataTypeAlternateText : (int)kCGImageMetadataTypeArrayUnordered;
+        int saved = sc->n;
+        f92_nsPush(sc, onlyKid);
+        int kidBase = sc->n;
+        CFMutableArrayRef elems = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        for (int i = 0; i < onlyKid->nkids; i++) {
+            f92xnode *li = onlyKid->kids[i];
+            char lp[64], ll[128];
+            f92_xsplitQName(li->qname, lp, sizeof lp, ll, sizeof ll);
+            if (strcmp(ll, "li") != 0) continue;
+            f92_nsPush(sc, li);
+            char enm[32]; snprintf(enm, sizeof enm, "[%d]", i);
+            CFStringRef enms = f84_cstr(enm);
+            CFStringRef kval = CFStringCreateCopy(NULL, li->text);
+            NSMutableArray *quals = nil;
+            const char *lang = f92_xattr(li, "xml:lang");
+            if (lang) {
+                CFStringRef lv = f84_cstr(lang);
+                _F84MetaTag *lq = [[_F84MetaTag alloc] initWithNS:kF92NSXML prefix:(CFStringRef)@"xml" name:(CFStringRef)@"lang" type:kCGImageMetadataTypeString value:lv];
+                if (lv) CFRelease(lv);
+                quals = [NSMutableArray array];
+                if (lq) { [quals addObject:lq]; [lq release]; }
+            }
+            _F84MetaTag *elem = nil;
+            if (li->nkids > 0 || (f92_xattr(li, "rdf:parseType") && !strcmp(f92_xattr(li, "rdf:parseType"), "Resource"))) {
+                elem = f92_tagFromNode(li, sc, failed);
+                if (elem) {
+                    /* li-as-struct: rename to [i] */
+                    CFStringRef rn = f84_cstr(enm);
+                    if (rn) { f92_tagSetName(elem, rn); CFRelease(rn); }
+                    if (quals && !elem->_quals) elem->_quals = [[NSMutableArray alloc] initWithArray:quals];
+                }
+            } else {
+                elem = [[_F84MetaTag alloc] initWithNS:ns prefix:px name:enms type:kCGImageMetadataTypeString value:kval quals:quals];
+            }
+            if (kval) CFRelease(kval);
+            if (enms) CFRelease(enms);
+            if (elem) { CFArrayAppendValue(elems, elem); [elem release]; }
+            f92_nsPop(sc, kidBase);
+        }
+        f92_nsPop(sc, saved);
+        tag = [[_F84MetaTag alloc] initWithNS:ns prefix:px name:nm type:atype value:elems];
+        CFRelease(elems);
+    } else if (isStruct) {
+        CFMutableDictionaryRef fields = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        f92xnode *descNode = node;
+        int saved = sc->n;
+        f92_nsPush(sc, node);
+        if (onlyKid && !strcmp(kl, "Description")) {
+            descNode = onlyKid;
+            f92_nsPush(sc, onlyKid);
+        }
+        /* attributes of the Description become scalar fields */
+        for (int i = 0; i < descNode->nattrs; i++) {
+            const char *aqn = descNode->attrs[i].qname;
+            if (!strncmp(aqn, "xmlns", 5) || !strcmp(aqn, "rdf:about") || !strcmp(aqn, "rdf:parseType")) continue;
+            char ap[256], al[512];
+            f92_xsplitQName(aqn, ap, sizeof ap, al, sizeof al);
+            if (!ap[0]) continue;
+            const char *auri = f92_nsLookup(sc, ap);
+            if (!auri) { *failed = YES; break; }
+            if (descNode->attrs[i].value[0] == 0) continue;
+            CFStringRef av = f84_cstr(descNode->attrs[i].value);
+            CFStringRef ans = f84_cstr(auri);
+            CFStringRef apx = f84_cstr(ap);
+            CFStringRef anm = f84_cstr(al);
+            _F84MetaTag *ft = [[_F84MetaTag alloc] initWithNS:ans prefix:apx name:anm type:kCGImageMetadataTypeString value:av];
+            if (av) CFRelease(av); if (ans) CFRelease(ans); if (apx) CFRelease(apx);
+            if (ft) { if (anm) CFDictionarySetValue(fields, anm, ft); [ft release]; }
+            if (anm) CFRelease(anm);
+        }
+        for (int i = 0; !*failed && i < descNode->nkids; i++) {
+            _F84MetaTag *ft = f92_tagFromNode(descNode->kids[i], sc, failed);
+            if (ft) {
+                if (ft->_name) CFDictionarySetValue(fields, ft->_name, ft);
+                [ft release];
+            }
+        }
+        f92_nsPop(sc, saved);
+        tag = [[_F84MetaTag alloc] initWithNS:ns prefix:px name:nm type:kCGImageMetadataTypeStructure value:fields];
+        CFRelease(fields);
+    } else {
+        if (CFStringGetLength(node->text) == 0) {
+            /* host parser drops empty-valued properties */
+            if (ns) CFRelease(ns);
+            if (px) CFRelease(px);
+            if (nm) CFRelease(nm);
+            return nil;
+        }
+        CFStringRef kval = CFStringCreateCopy(NULL, node->text);
+        tag = [[_F84MetaTag alloc] initWithNS:ns prefix:px name:nm type:kCGImageMetadataTypeString value:kval];
+        if (kval) CFRelease(kval);
+    }
+    if (ns) CFRelease(ns);
+    if (px) CFRelease(px);
+    if (nm) CFRelease(nm);
+    return tag;
+}
+
+CGImageMetadataRef CGImageMetadataCreateFromXMPData(CFDataRef data)
+{
+    if (!data) return NULL;
+    CFIndex len = CFDataGetLength(data);
+    if (len < 10) return NULL;
+    const unsigned char *bytes = CFDataGetBytePtr(data);
+    if (memcmp(bytes, "<x:xmpmeta", 10) != 0) return NULL;
+    f92xparse x = { (const char *)bytes, (const char *)bytes + len, NO };
+    f92xnode *root = f92_xparseElem(&x);
+    if (x.failed || !root) { if (root) f92_xnodeFree(root); return NULL; }
+    char rp[256], rl[512];
+    f92_xsplitQName(root->qname, rp, sizeof rp, rl, sizeof rl);
+    if (strcmp(rl, "xmpmeta") != 0) { f92_xnodeFree(root); return NULL; }
+    _F84Metadata *md = [[_F84Metadata alloc] init];
+    BOOL failed = NO;
+    int added = 0;
+    f92nsscope sc = { NULL, 0, 0 };
+    f92_nsPush(&sc, root);
+    for (int i = 0; i < root->nkids && !failed; i++) {
+        f92xnode *rdf = root->kids[i];
+        char qp[256], ql[512];
+        f92_xsplitQName(rdf->qname, qp, sizeof qp, ql, sizeof ql);
+        if (strcmp(ql, "RDF") != 0) continue;
+        int savedR = sc.n;
+        f92_nsPush(&sc, rdf);
+        for (int j = 0; j < rdf->nkids && !failed; j++) {
+            f92xnode *desc = rdf->kids[j];
+            char dp[256], dl[512];
+            f92_xsplitQName(desc->qname, dp, sizeof dp, dl, sizeof dl);
+            if (strcmp(dl, "Description") != 0) continue;
+            int savedD = sc.n;
+            f92_nsPush(&sc, desc);
+            /* register packet namespaces */
+            for (int k = savedR; k < sc.n; k++) {
+                CFStringRef pfx = f84_cstr(sc.ents[k].prefix);
+                CFStringRef uri = f84_cstr(sc.ents[k].uri);
+                if (pfx && uri && sc.ents[k].prefix[0]) {
+                    if (![md->_prefixToNS objectForKey:(id)pfx]) [md->_prefixToNS setObject:(id)uri forKey:(id)pfx];
+                    if (![md->_nsToPrefixEver objectForKey:(id)uri]) [md->_nsToPrefixEver setObject:(id)pfx forKey:(id)uri];
+                }
+                if (pfx) CFRelease(pfx);
+                if (uri) CFRelease(uri);
+            }
+            for (int a = 0; a < desc->nattrs; a++) {
+                const char *aqn = desc->attrs[a].qname;
+                if (!strncmp(aqn, "xmlns", 5) || !strcmp(aqn, "rdf:about")) continue;
+                char ap[256], al[512];
+                f92_xsplitQName(aqn, ap, sizeof ap, al, sizeof al);
+                if (!ap[0]) continue;
+                const char *auri = f92_nsLookup(&sc, ap);
+                if (!auri) { failed = YES; break; }
+                if (desc->attrs[a].value[0] == 0) continue;
+                CFStringRef av = f84_cstr(desc->attrs[a].value);
+                CFStringRef ans = f84_cstr(auri);
+                CFStringRef apx = f84_cstr(ap);
+                CFStringRef anm = f84_cstr(al);
+                _F84MetaTag *ft = [[_F84MetaTag alloc] initWithNS:ans prefix:apx name:anm type:kCGImageMetadataTypeString value:av];
+                if (av) CFRelease(av); if (ans) CFRelease(ans); if (apx) CFRelease(apx);
+                if (ft) { [md->_tags addObject:ft]; [ft release]; added++; }
+                if (anm) CFRelease(anm);
+            }
+            for (int c = 0; c < desc->nkids && !failed; c++) {
+                _F84MetaTag *ft = f92_tagFromNode(desc->kids[c], &sc, &failed);
+                if (ft) { [md->_tags addObject:ft]; [ft release]; added++; }
+            }
+            f92_nsPop(&sc, savedD);
+        }
+        f92_nsPop(&sc, savedR);
+    }
+    /* scope leftovers are freed below via pop-to-0 pattern */
+    while (sc.n > 0) { sc.n--; free(sc.ents[sc.n].prefix); free(sc.ents[sc.n].uri); }
+    free(sc.ents);
+    f92_xnodeFree(root);
+    if (failed || added == 0) { [md release]; return NULL; }
+    _F84MetaTag *synth = [[_F84MetaTag alloc] initWithNS:kF92NSIIO prefix:(CFStringRef)@"iio" name:(CFStringRef)@"hasXMP" type:kCGImageMetadataTypeString value:(CFStringRef)@"True"];
+    if (synth) { [md->_tags addObject:synth]; [synth release]; }
+    return (CGImageMetadataRef)md;
+}
+
+/* ---------- enumeration ---------- */
+static void f92_enumChildren(_F84MetaTag *tag, CFStringRef parentPath, BOOL recursive, CGImageMetadataTagBlock block, BOOL *stop);
+static void f92_enumTag(_F84MetaTag *tag, CFStringRef path, BOOL recursive, CGImageMetadataTagBlock block, BOOL *stop)
+{
+    if (*stop || !block) return;
+    BOOL keep = block(path, (CGImageMetadataTagRef)tag);
+    if (!keep) { *stop = YES; return; }
+    if (recursive) f92_enumChildren(tag, path, recursive, block, stop);
+}
+static void f92_enumChildren(_F84MetaTag *tag, CFStringRef parentPath, BOOL recursive, CGImageMetadataTagBlock block, BOOL *stop)
+{
+    if (!tag || *stop) return;
+    char pp[1024] = "";
+    if (parentPath) CFStringGetCString(parentPath, pp, sizeof pp, kCFStringEncodingUTF8);
+    if (tag->_type == kCGImageMetadataTypeStructure && tag->_value && CFGetTypeID(tag->_value) == CFDictionaryGetTypeID()) {
+        CFIndex n = CFDictionaryGetCount((CFDictionaryRef)tag->_value);
+        if (n > 0 && n <= 512) {
+            CFStringRef *keys = (CFStringRef *)malloc(sizeof(CFStringRef) * n);
+            CFTypeRef *vals = (CFTypeRef *)malloc(sizeof(CFTypeRef) * n);
+            if (keys && vals) {
+                CFDictionaryGetKeysAndValues((CFDictionaryRef)tag->_value, (const void **)keys, (const void **)vals);
+                for (CFIndex i = 0; i < n && !*stop; i++) {
+                    _F84MetaTag *ft = (vals[i] && CFGetTypeID(vals[i]) == CGImageMetadataTagGetTypeID()) ? as_tag((CGImageMetadataTagRef)vals[i]) : nil;
+                    if (!ft) continue;
+                    char kb[512] = "";
+                    CFStringGetCString(keys[i], kb, sizeof kb, kCFStringEncodingUTF8);
+                    char childPath[1200];
+                    snprintf(childPath, sizeof childPath, "%s.%s", pp, kb);
+                    CFStringRef cps = f84_cstr(childPath);
+                    f92_enumTag(ft, cps, recursive, block, stop);
+                    if (cps) CFRelease(cps);
+                }
+            }
+            free(keys); free(vals);
+        }
+    } else if ((f92_isArrayType(tag->_type) || tag->_type == kCGImageMetadataTypeAlternateText) && tag->_value && CFGetTypeID(tag->_value) == CFArrayGetTypeID()) {
+        CFIndex n = CFArrayGetCount((CFArrayRef)tag->_value);
+        for (CFIndex i = 0; i < n && !*stop; i++) {
+            CFTypeRef e = CFArrayGetValueAtIndex((CFArrayRef)tag->_value, i);
+            _F84MetaTag *et = (e && CFGetTypeID(e) == CGImageMetadataTagGetTypeID()) ? as_tag((CGImageMetadataTagRef)e) : nil;
+            if (!et) continue;
+            char childPath[1200];
+            char nb[256] = "";
+            if (et->_name) CFStringGetCString(et->_name, nb, sizeof nb, kCFStringEncodingUTF8);
+            if (nb[0] == '[') snprintf(childPath, sizeof childPath, "%s%s", pp, nb);
+            else snprintf(childPath, sizeof childPath, "%s[%ld]", pp, (long)i);
+            CFStringRef cps = f84_cstr(childPath);
+            f92_enumTag(et, cps, recursive, block, stop);
+            if (cps) CFRelease(cps);
+        }
+    }
 }
 
 void CGImageMetadataEnumerateTagsUsingBlock(CGImageMetadataRef metadata, CFStringRef rootPath, CFDictionaryRef options, CGImageMetadataTagBlock block)
 {
-    (void)rootPath; (void)options;
     _F84Metadata *md = as_meta(metadata);
     if (!md || !block) return;
-    for (_F84MetaTag *t in md->_tags) {
-        char pb[64] = "", nb[128] = "", path[256];
-        if (t->_prefix) CFStringGetCString(t->_prefix, pb, sizeof pb, kCFStringEncodingUTF8);
-        if (t->_name) CFStringGetCString(t->_name, nb, sizeof nb, kCFStringEncodingUTF8);
-        snprintf(path, sizeof path, "%s:%s", pb, nb);
-        CFStringRef ps = CFStringCreateWithCString(NULL, path, kCFStringEncodingUTF8);
-        BOOL keep = block(ps, (CGImageMetadataTagRef)t);
-        if (ps) CFRelease(ps);
-        if (!keep) break;
+    BOOL recursive = NO;
+    if (options) {
+        CFBooleanRef rv = (CFBooleanRef)CFDictionaryGetValue(options, kCGImageMetadataEnumerateRecursively);
+        if (rv && CFBooleanGetValue(rv)) recursive = YES;
     }
+    BOOL stop = NO;
+    if (!rootPath || CFStringGetLength(rootPath) == 0) {
+        for (_F84MetaTag *t in md->_tags) {
+            if (stop) break;
+            char pb[128] = "", nb[256] = "", path[512];
+            if (t->_prefix) CFStringGetCString(t->_prefix, pb, sizeof pb, kCFStringEncodingUTF8);
+            if (t->_name) CFStringGetCString(t->_name, nb, sizeof nb, kCFStringEncodingUTF8);
+            snprintf(path, sizeof path, "%s:%s", pb, nb);
+            CFStringRef ps = f84_cstr(path);
+            f92_enumTag(t, ps, recursive, block, &stop);
+            if (ps) CFRelease(ps);
+        }
+        return;
+    }
+    f92comp comps[F92_MAXCOMP]; int n = 0;
+    if (!f92_parsePath(rootPath, comps, &n, NO)) return;
+    _F84MetaTag *root = f92_walk(md, nil, comps, n);
+    f92_freeComps(comps, n);
+    if (!root) return;
+    CFStringRef rp = (CFStringRef)CFRetain(rootPath);
+    f92_enumChildren(root, rp, recursive, block, &stop);
+    CFRelease(rp);
 }
 
 static void f84_rational_str(double v, char *buf, size_t cap)
@@ -2393,7 +4472,9 @@ CGImageMetadataRef CGImageMetadataCreateFromMetadataProperties(CFDictionaryRef p
         struct { const char *key; const char *tag; } rats[] = {
             {"ExposureTime", "ExposureTime"}, {"FNumber", "FNumber"}, {"FocalLength", "FocalLength"}};
         for (unsigned i = 0; i < sizeof rats / sizeof rats[0]; i++) {
-            CFNumberRef n = (CFNumberRef)CFDictionaryGetValue(exifd, CFStringCreateWithCString(NULL, rats[i].key, kCFStringEncodingUTF8));
+            CFStringRef key = CFStringCreateWithCString(NULL, rats[i].key, kCFStringEncodingUTF8);
+            CFNumberRef n = key ? (CFNumberRef)CFDictionaryGetValue(exifd, key) : NULL;
+            if (key) CFRelease(key);
             if (n) { double v = 0; CFNumberGetValue(n, kCFNumberDoubleType, &v);
                 f84_rational_str(v, buf, sizeof buf);
                 f84_meta_add(md, kCGImageMetadataNamespaceExif, "exif", rats[i].tag, 1, f84_cstr(buf)); }
@@ -2438,60 +4519,4 @@ CGImageMetadataRef CGImageMetadataCreateFromMetadataProperties(CFDictionaryRef p
         }
     }
     return (CGImageMetadataRef)md;
-}
-
-/* Unimplemented metadata mutation/XMP surface: logged, host-shaped nulls. */
-CGImageMetadataTagRef CGImageMetadataCopyTagWithPath(CGImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path)
-{
-    (void)metadata; (void)parent; (void)path;
-    EDEN_UNIMPL_LOG("ImageIO", CGImageMetadataCopyTagWithPath);
-    return NULL;
-}
-CFStringRef CGImageMetadataCopyStringValueWithPath(CGImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path)
-{
-    (void)metadata; (void)parent; (void)path;
-    EDEN_UNIMPL_LOG("ImageIO", CGImageMetadataCopyStringValueWithPath);
-    return NULL;
-}
-bool CGImageMetadataRegisterNamespaceForPrefix(CGMutableImageMetadataRef metadata, CFStringRef xmlns, CFStringRef prefix, CFErrorRef *err)
-{
-    (void)metadata; (void)xmlns; (void)prefix; (void)err;
-    EDEN_UNIMPL_LOG("ImageIO", CGImageMetadataRegisterNamespaceForPrefix);
-    return false;
-}
-bool CGImageMetadataSetTagWithPath(CGMutableImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path, CGImageMetadataTagRef tag)
-{
-    (void)metadata; (void)parent; (void)path; (void)tag;
-    EDEN_UNIMPL_LOG("ImageIO", CGImageMetadataSetTagWithPath);
-    return false;
-}
-bool CGImageMetadataSetValueWithPath(CGMutableImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path, CFTypeRef value)
-{
-    (void)metadata; (void)parent; (void)path; (void)value;
-    EDEN_UNIMPL_LOG("ImageIO", CGImageMetadataSetValueWithPath);
-    return false;
-}
-bool CGImageMetadataSetValueMatchingImageProperty(CGMutableImageMetadataRef metadata, CFStringRef dictionaryName, CFStringRef propertyName, CFTypeRef value)
-{
-    (void)metadata; (void)dictionaryName; (void)propertyName; (void)value;
-    EDEN_UNIMPL_LOG("ImageIO", CGImageMetadataSetValueMatchingImageProperty);
-    return false;
-}
-bool CGImageMetadataRemoveTagWithPath(CGMutableImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path)
-{
-    (void)metadata; (void)parent; (void)path;
-    EDEN_UNIMPL_LOG("ImageIO", CGImageMetadataRemoveTagWithPath);
-    return false;
-}
-CFDataRef CGImageMetadataCreateXMPData(CGImageMetadataRef metadata, CFDictionaryRef options)
-{
-    (void)metadata; (void)options;
-    EDEN_UNIMPL_LOG("ImageIO", CGImageMetadataCreateXMPData);
-    return NULL;
-}
-CGImageMetadataRef CGImageMetadataCreateFromXMPData(CFDataRef data)
-{
-    (void)data;
-    EDEN_UNIMPL_LOG("ImageIO", CGImageMetadataCreateFromXMPData);
-    return NULL;
 }
