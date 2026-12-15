@@ -135,6 +135,7 @@ LDFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN} --sysroot=${RAVYN_SDKROOT} \
 CFLAGS := ${CFLAGS:N*i386/endian.h}
 # XNU_KERNEL_PRIVATE + CONFIG_EMBEDDED match the embedded BCM2837 kernel (OSMetaClass.h:161/171): vtable padding 0. ravyn-arm64-private.h supplies C11 atomics for the private libkern/os headers (TARGET_OS_IPHONE=1 breaks this TU: SDK IOHIDEvent.h redefines the in-tree class).
 CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_BCM2837 -DCONFIG_EMBEDDED -DXNU_KERNEL_PRIVATE \
+	-F${RAVYN_SDKROOT}/System/Library/Frameworks \
 	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/ravyn-arm64-private.h \
 	-include${RAVYN_SDKROOT}/usr/include/arm/endian.h \
 	-include IOKit/IOInterrupts.h

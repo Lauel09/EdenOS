@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - K13 gate PASS: IOHIDFamily arm64 builds from tree (-F Frameworks in arm64 blocks, x86_64 untouched) + 17-kext sweep rebuilt/staged; K13-gate PASS, REQ-RUN cold 7/7 x2 (kernelcache 7df7ff16)
 ## 2026-12-15 - B55 gate PASS: Security breadth 14 (SecCertificateCopyValues full model + extension shapes, cert pubkey attrs, SecTrustCopyResult lazy-eval/StatusCodes, SecKeychainCreate/item round-trips, SecIdentity matched/pref store; 572-line host golden byte-equal, warm PASS x4)
 ## 2026-12-15 - C112 gate PASS: libsystem_c breadth 7 (passwd/grp, tty/pty, crypt/misc, wide-case under UTF-8 + built-in UTF-8 case-map fix; 378 C112 + 445 C110 checks, warm 12/12)
 ## 2026-12-15 - F81 gate PASS: CoreGraphics/Onyx2D offscreen breadth 5 (URL provider/consumer/source, all 28 blends exact, mask clip, interp/shadow/text/stroke/gradient/transparency; F70 170 + F74 123 + F81 57 strict checks, warm PASS)
