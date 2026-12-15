@@ -1,0 +1,35 @@
+F101 maxpx_png_16x10_max20 fin=1 w=20 h=12
+F101 maxpx_png_16x10_max17 fin=1 w=17 h=10
+F101 maxpx_png_16x10_max32 fin=1 w=32 h=20
+F101 maxpx_png_7x3_max10 fin=1 w=10 h=4
+F101 maxpx_png_7x3_max5 fin=1 w=5 h=2
+F101 maxpx_png_3x7_max10 fin=1 w=4 h=10
+F101 maxpx_png_10x10_max30 fin=1 w=30 h=30
+F101 maxpx_png_16x10_max0 fin=1 w=16 h=10
+F101 maxpx_png_16x10_maxneg fin=1 w=16 h=10
+F101 maxpx_png_16x10_maxstr fin=1 w=16 h=10
+F101 maxpx_jpg_16x10_max20 fin=1 w=20 h=12
+F101 maxpx_jpg_meta_16x10_max20 fin=1 w=20 h=12
+F101 copy_twice ok=1,1 fin=0,0 d0=841 d1=841 lB=-1
+F101 copy_after_fin ok=1,1 fin=1,0 d0=841 d1=841 lB=0
+F101 copy_count0 ok=1,1 fin=0,0 d0=841 d1=841 lB=-1
+F101 copy_count2 ok=0,0 fin=0,0 d0=0 d1=0 lB=-1
+F101 copy_srclen jpeg=841
+F101 copy_mismatch ok=0 err=-50 dom=NSOSStatusErrorDomain len0=1
+F101 afs_nil_jpeg fin=1 orient=6 dto=2026:01:02 03:04:05 w=16 h=10
+F101 afs_nil_png fin=1 orient=6 dto=2026:01:02 03:04:05 w=8 h=6
+F101 afs_nil_gif fin=1 orient=- dto=- w=10 h=16
+F101 thumb_maxneg img=1 w=16 h=10
+F101 sub_jpeg_3 img=1 w=8 h=5
+F101 sub_jpeg_5 img=1 w=4 h=2
+F101 sub_jpeg_8 img=1 w=2 h=1
+F101 sub_png_3 img=1 w=4 h=3
+F101 sub_png_8 img=1 w=8 h=6
+F101 sub_tiff_2 img=1 w=2 h=1
+F101 sub_tiff_4 img=1 w=4 h=3
+F101 count_jpeg_c2a1 fin=0 len0=1
+F101 count_png_c2a1 fin=1 len0=0
+F101 count_jpeg_c1a0 fin=0 len0=1
+F101 bgcolor_str fin=1 img=1 w=16 h=10
+F101 bgcolor_num fin=1 img=1 w=16 h=10
+F101 DONE

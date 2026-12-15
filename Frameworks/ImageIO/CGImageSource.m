@@ -1339,25 +1339,28 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     }
     if (!img) return nil;
     if (!isApng) img = [self normalizeImage:img index:index];
-    /* kCGImageSourceSubsampleFactor: JPEG 2/4/8, PNG 2/4, TIFF 2/4/8 */
+    /* kCGImageSourceSubsampleFactor: the host rounds the factor down to the
+       next power of two, then JPEG accepts 2/4/8, PNG 2/4 and TIFF only 2. */
     if (options) {
         CFNumberRef fn = (CFNumberRef)CFDictionaryGetValue(options, CFSTR("kCGImageSourceSubsampleFactor"));
-        if (fn) {
+        if (fn && CFGetTypeID(fn) == CFNumberGetTypeID()) {
             int factor = 0;
             CFNumberGetValue(fn, kCFNumberIntType, &factor);
+            int eff = 1;
+            while (eff * 2 <= factor) eff *= 2;
             CFStringRef type = _src ? [_src type] : _sigType;
             if (!type) type = _sigType;
             BOOL allowed = NO;
-            if (type && [(NSString *)type isEqualToString:@"public.jpeg"]) allowed = (factor == 2 || factor == 4 || factor == 8);
-            else if (type && [(NSString *)type isEqualToString:@"public.png"]) allowed = (factor == 2 || factor == 4);
-            else if (type && [(NSString *)type isEqualToString:@"public.tiff"]) allowed = (factor == 2 || factor == 4 || factor == 8);
-            if (allowed && factor > 1) {
+            if (type && [(NSString *)type isEqualToString:@"public.jpeg"]) allowed = (eff == 2 || eff == 4 || eff == 8);
+            else if (type && [(NSString *)type isEqualToString:@"public.png"]) allowed = (eff == 2 || eff == 4);
+            else if (type && [(NSString *)type isEqualToString:@"public.tiff"]) allowed = (eff == 2);
+            if (allowed && eff > 1) {
                 size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
-                size_t tw = w / (size_t)factor, th = h / (size_t)factor;
+                size_t tw = w / (size_t)eff, th = h / (size_t)eff;
                 if (!tw) tw = 1;
                 if (!th) th = 1;
                 BOOL isPng = type && [(NSString *)type isEqualToString:@"public.png"];
-                CGImageRef scaled = f84_scale_image(img, tw, th, isPng ? (size_t)factor : 0);
+                CGImageRef scaled = f84_scale_image(img, tw, th, isPng ? (size_t)eff : 0);
                 if (scaled) { CGImageRelease(img); img = scaled; }
             }
         }
@@ -2131,7 +2134,11 @@ CGImageRef CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef source, size_t i
     BOOL always = NO, transform = NO, maxpxPresent = NO;
     if (options) {
         CFNumberRef n = (CFNumberRef)CFDictionaryGetValue(options, kCGImageSourceThumbnailMaxPixelSize);
-        if (n) { maxpxPresent = YES; CFNumberGetValue(n, kCFNumberIntType, &maxpx); }
+        if (n) {
+            maxpxPresent = YES;
+            if (CFGetTypeID(n) == CFNumberGetTypeID()) CFNumberGetValue(n, kCFNumberIntType, &maxpx);
+            if (maxpx < 0) maxpx = 0; /* host: negative max behaves as unscaled */
+        }
         always = CFDictionaryGetValue(options, kCGImageSourceCreateThumbnailFromImageAlways) == kCFBooleanTrue;
         transform = CFDictionaryGetValue(options, kCGImageSourceCreateThumbnailWithTransform) == kCFBooleanTrue;
     }

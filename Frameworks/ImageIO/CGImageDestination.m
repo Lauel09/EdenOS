@@ -1042,12 +1042,12 @@ static CGImageRef f84_scale_to(CGImageRef img, size_t tw, size_t th)
     return out;
 }
 
-/* kCGImageDestinationImageMaxPixelSize: fit inside the box, floor dims. */
+/* kCGImageDestinationImageMaxPixelSize: fit inside the box, floor dims.
+   Host probe: smaller images are upscaled to the box as well. */
 static CGImageRef f84_scaled_maxpx(CGImageRef img, int maxpx)
 {
     size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
-    if (!maxpx || !w || !h) return NULL;
-    if ((int)w <= maxpx && (int)h <= maxpx) return NULL;
+    if (maxpx <= 0 || !w || !h) return NULL;
     double scale = (double)maxpx / (double)(w > h ? w : h);
     size_t tw = (size_t)(w * scale + 1e-9), th = (size_t)(h * scale + 1e-9);
     if (!tw) tw = 1;
@@ -1068,6 +1068,38 @@ static CGImageRef f84_flatten(CGImageRef img, CGColorRef bg)
     if (!ctx) { free(buf); return NULL; }
     CGContextSetFillColorWithColor(ctx, bg);
     CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
+    CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), img);
+    CGImageRef out = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    free(buf);
+    return out;
+}
+
+/* Render an image with its EXIF orientation baked in (destinations whose
+   format cannot store orientation, e.g. GIF, write the rotated pixels). */
+static CGImageRef f84_oriented_image(CGImageRef img, int orient)
+{
+    if (!img || orient <= 1 || orient > 8) return NULL;
+    size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
+    BOOL swap = (orient >= 5);
+    size_t ow = swap ? h : w, oh = swap ? w : h;
+    if (!ow || !oh) return NULL;
+    unsigned char *buf = calloc(ow * oh * 4, 1);
+    if (!buf) return NULL;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(buf, ow, oh, 8, ow * 4, cs, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(cs);
+    if (!ctx) { free(buf); return NULL; }
+    CGContextSetBlendMode(ctx, kCGBlendModeCopy);
+    switch (orient) {
+        case 2: CGContextTranslateCTM(ctx, w, 0); CGContextScaleCTM(ctx, -1, 1); break;
+        case 3: CGContextTranslateCTM(ctx, w, h); CGContextRotateCTM(ctx, M_PI); break;
+        case 4: CGContextTranslateCTM(ctx, 0, h); CGContextScaleCTM(ctx, 1, -1); break;
+        case 5: CGContextRotateCTM(ctx, -M_PI / 2); CGContextTranslateCTM(ctx, -h, 0); break;
+        case 6: CGContextTranslateCTM(ctx, 0, w); CGContextRotateCTM(ctx, -M_PI / 2); break;
+        case 7: CGContextTranslateCTM(ctx, h, w); CGContextRotateCTM(ctx, -M_PI / 2); CGContextScaleCTM(ctx, -1, 1); break;
+        case 8: CGContextTranslateCTM(ctx, h, 0); CGContextRotateCTM(ctx, M_PI / 2); break;
+    }
     CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), img);
     CGImageRef out = CGBitmapContextCreateImage(ctx);
     CGContextRelease(ctx);
@@ -1186,7 +1218,7 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
     CGImageRef scaled = NULL, flat = NULL;
     if (props) {
         CFNumberRef mp = (CFNumberRef)CFDictionaryGetValue(props, CFSTR("kCGImageDestinationImageMaxPixelSize"));
-        if (mp) {
+        if (mp && CFGetTypeID(mp) == CFNumberGetTypeID()) {
             int v = 0;
             CFNumberGetValue(mp, kCFNumberIntType, &v);
             if (v > 0) { scaled = f84_scaled_maxpx(image, v); if (scaled) img = scaled; }
@@ -1194,6 +1226,7 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
     }
     if (w->_mode == F29MODE_JPEG && props) {
         CGColorRef bg = (CGColorRef)CFDictionaryGetValue(props, CFSTR("kCGImageDestinationBackgroundColor"));
+        if (bg && CFGetTypeID(bg) != CGColorGetTypeID()) bg = NULL; /* host ignores non-CGColor values */
         CGImageAlphaInfo ai = CGImageGetAlphaInfo(img);
         BOOL realAlpha = (ai == kCGImageAlphaLast || ai == kCGImageAlphaPremultipliedLast ||
                           ai == kCGImageAlphaFirst || ai == kCGImageAlphaPremultipliedFirst);
@@ -1261,8 +1294,12 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
     } else if (w->_mode == F29MODE_TIFF) {
         if (w->_tiffDest) O2ImageDestinationAddImage(w->_tiffDest, (O2ImageRef)img, props);
     } else if (w->_mode == F29MODE_GIF) {
+        /* GIF cannot store orientation: the host bakes it into the pixels. */
+        int go = orientation_from_props(props, w);
+        CGImageRef oriented = go > 1 ? f84_oriented_image(img, go) : NULL;
+        CGImageRef gimg = oriented ? oriented : img;
         pixdata pd;
-        if (!extract_pixels(img, &pd)) { if (scaled) CGImageRelease(scaled); if (flat) CGImageRelease(flat); return; }
+        if (!extract_pixels(gimg, &pd)) { if (oriented) CGImageRelease(oriented); if (scaled) CGImageRelease(scaled); if (flat) CGImageRelease(flat); return; }
         CFMutableDataRef rgba = CFDataCreateMutable(NULL, pd.w * pd.h * 4);
         for (uint32_t i = 0; i < pd.w * pd.h; i++) {
             unsigned char px[4] = {0, 0, 0, 255};
@@ -1282,6 +1319,7 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
         [w->_gifDelays addObject:[NSNumber numberWithUnsignedShort:cs]];
         CFRelease(rgba);
         pixdata_free(&pd);
+        if (oriented) CGImageRelease(oriented);
     }
     if (scaled) CGImageRelease(scaled);
     if (flat) CGImageRelease(flat);
@@ -1439,7 +1477,11 @@ bool CGImageDestinationFinalize(CGImageDestinationRef dst)
         return false;
     }
     w->_finalized = YES;
-    BOOL countBad = (w->_declaredCount > 0 && (size_t)w->_added > w->_declaredCount);
+    /* Host probe: JPEG requires the declared count exactly (under-add fails
+       too); the other formats only fail when more images were added. */
+    BOOL countBad;
+    if (w->_mode == F29MODE_JPEG) countBad = (w->_declaredCount > 0 && (size_t)w->_added != w->_declaredCount);
+    else countBad = (w->_declaredCount > 0 && (size_t)w->_added > w->_declaredCount);
     BOOL jpegBad = (w->_mode == F29MODE_JPEG && w->_added > 1);
     BOOL ok = (w->_added > 0) && !countBad && !jpegBad;
     if (!ok) {
@@ -1557,9 +1599,19 @@ void CGImageDestinationAddImageFromSourceWithMetadata(CGImageDestinationRef dst,
     if (dest_is_wrapper(dst)) {
         CGImageRef img = CGImageSourceCreateImageAtIndex(source, index, NULL);
         if (img) {
+            /* Host probe: nil metadata keeps the source's own properties
+               (orientation, DateTimeOriginal). */
+            CFDictionaryRef sp = metadata ? NULL : CGImageSourceCopyPropertiesAtIndex(source, index, NULL);
+            CFMutableDictionaryRef merged = NULL;
+            if (sp) {
+                merged = [(NSDictionary *)sp mutableCopy];
+                if (options) [merged addEntriesFromDictionary:(NSDictionary *)options];
+            }
             f84exifextra extra;
             int orient = f84_extra_from_metadata(metadata, &extra);
-            dest_add_image_meta((_F29ImageDestination *)dst, img, options, metadata ? &extra : NULL, orient);
+            dest_add_image_meta((_F29ImageDestination *)dst, img, merged ? (CFDictionaryRef)merged : options, metadata ? &extra : NULL, orient);
+            if (merged) [merged release];
+            if (sp) CFRelease(sp);
             CGImageRelease(img);
         }
         return;
@@ -2239,7 +2291,10 @@ bool CGImageDestinationCopyImageSource(CGImageDestinationRef dst, CGImageSourceR
     if (!dst || !source) return false;
     BOOL isWrapper = dest_is_wrapper(dst);
     _F29ImageDestination *w = isWrapper ? (_F29ImageDestination *)dst : NULL;
-    if (w && w->_finalized) return false;
+    /* Host probe: a copy after finalize still appends; a JPEG destination
+       declared for more than one image fails the copy (other formats copy
+       fine with count 2). */
+    if (w && w->_mode == F29MODE_JPEG && w->_declaredCount > 1) return false;
     CFStringRef dstUti = w ? w->_uti : NULL;
     {
         /* Non-wrapper (Onyx2D) destinations: recover the UTI via source type
