@@ -377,6 +377,53 @@ typedef struct {
     BOOL hasICCP; const unsigned char *iccp; uint32_t iccpLen;
 } pnginfo;
 
+/* Uncompressed profile from an iCCP payload (name NUL, method, zlib data). */
+static unsigned char *iccp_profile_data(const unsigned char *data, uint32_t len, size_t *outLen)
+{
+    uint32_t zp = 0;
+    while (zp < len && data[zp]) zp++;
+    if (zp + 1 >= len) return NULL;
+    const unsigned char *zdata = data + zp + 2;
+    uint32_t zlen = len - zp - 2;
+    unsigned char *prof = malloc(1 << 20);
+    if (!prof) return NULL;
+    uLongf plen = 1 << 20;
+    if (uncompress(prof, &plen, zdata, zlen) != Z_OK || plen < 128) { free(prof); return NULL; }
+    *outLen = plen;
+    return prof;
+}
+
+static CGColorSpaceRef iccColorSpace(const unsigned char *prof, size_t len)
+{
+    if (prof == NULL || len < 128) return NULL;
+    CFDataRef d = CFDataCreate(NULL, prof, (CFIndex)len);
+    CGColorSpaceRef cs = d ? CGColorSpaceCreateWithICCData(d) : NULL;
+    if (d) CFRelease(d);
+    return cs;
+}
+
+static CGColorSpaceRef iccpColorSpace(const unsigned char *data, uint32_t len)
+{
+    size_t plen = 0;
+    unsigned char *prof = iccp_profile_data(data, len, &plen);
+    if (!prof) return NULL;
+    CGColorSpaceRef cs = iccColorSpace(prof, plen);
+    free(prof);
+    return cs;
+}
+
+/* The iCCP space only when its model fits the decoded samples; a profile
+   with the wrong model would describe the bitmap wrongly. */
+static CGColorSpaceRef png_icc_space(const pnginfo *info, BOOL gray)
+{
+    if (!info->hasICCP || info->iccp == NULL) return NULL;
+    CGColorSpaceRef cs = iccpColorSpace(info->iccp, info->iccpLen);
+    if (cs == NULL) return NULL;
+    CGColorSpaceModel want = gray ? kCGColorSpaceModelMonochrome : kCGColorSpaceModelRGB;
+    if (CGColorSpaceGetModel(cs) != want) { CGColorSpaceRelease(cs); return NULL; }
+    return cs;
+}
+
 static void parse_png(const unsigned char *p, CFIndex len, pnginfo *out)
 {
     memset(out, 0, sizeof *out);
@@ -762,6 +809,40 @@ static void parse_jpeg(const unsigned char *p, CFIndex len, jpeginfo *out)
     }
 }
 
+/* Assemble the APP2 ICC_PROFILE segments (sequence-numbered) into one
+   profile; an incomplete set is discarded like an unreadable profile. */
+static CFDataRef jpeg_icc_profile(const unsigned char *p, CFIndex len)
+{
+    const unsigned char *seg[256] = {0};
+    uint32_t segLen[256] = {0};
+    int count = -1, seen = 0;
+    if (len < 4 || p[0] != 0xFF || p[1] != 0xD8) return NULL;
+    CFIndex i = 2;
+    while (i + 4 <= len) {
+        if (p[i] != 0xFF) break;
+        unsigned char m = p[i + 1];
+        if (m == 0xFF) { i++; continue; }
+        if (m == 0xDA || m == 0xD9) break;
+        if (m == 0x01 || (m >= 0xD0 && m <= 0xD8)) { i += 2; continue; }
+        uint32_t sl = be16(p + i + 2);
+        if (sl < 2 || i + 2 + (CFIndex)sl > len) break;
+        if (m == 0xE2 && sl >= 16 && !memcmp(p + i + 4, "ICC_PROFILE\0", 12)) {
+            const unsigned char *s = p + i + 4;
+            int seq = s[12], n = s[13];
+            if (n > 0 && seq >= 1 && seq <= n && (count < 0 || count == n)) {
+                count = n;
+                if (!seg[seq - 1]) { seg[seq - 1] = s + 14; segLen[seq - 1] = sl - 16; seen++; }
+            }
+        }
+        i += 2 + sl;
+    }
+    if (count <= 0 || seen != count) return NULL;
+    CFMutableDataRef d = CFDataCreateMutable(NULL, 0);
+    if (!d) return NULL;
+    for (int k = 0; k < count; k++) CFDataAppendBytes(d, seg[k], segLen[k]);
+    return d;
+}
+
 /* ---------- GIF parsing ---------- */
 #define GIF_MAX_FRAMES 64
 typedef struct {
@@ -1062,8 +1143,8 @@ static CGImageRef f96_decode_png_partial(const unsigned char *p, CFIndex len, BO
                 d[channels] = 255;
             }
     }
-    CGColorSpaceRef cs = gray ? CGColorSpaceCreateDeviceGray()
-        : info.hasICCP ? CGColorSpaceCreateDeviceRGB() : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGColorSpaceRef cs = png_icc_space(&info, gray);
+    if (!cs) cs = gray ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     if (!cs) cs = gray ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB();
     CFDataRef bytes = CFDataCreate(NULL, pixels, (CFIndex)((size_t)info.height * pixRow));
     CGDataProviderRef dp = bytes ? CGDataProviderCreateWithCFData(bytes) : NULL;
@@ -1628,18 +1709,11 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     return img;
 }
 
-/* ICC profile 'desc' text from an iCCP chunk payload (name\0, comp, zlib). */
-static NSString *iccp_profile_name(const unsigned char *data, uint32_t len)
+/* ICC profile 'desc' text: mluc (UTF-16BE), textDescription (ASCII count at
+   offset 8, string at 12) or text. */
+static NSString *icc_profile_name(const unsigned char *prof, size_t plen)
 {
-    uint32_t zp = 0;
-    while (zp < len && data[zp]) zp++;
-    if (zp + 1 >= len) return nil;
-    const unsigned char *zdata = data + zp + 2; /* skip name NUL and compression byte */
-    uint32_t zlen = len - zp - 2;
-    unsigned char *prof = malloc(1 << 20);
-    if (!prof) return nil;
-    uLongf plen = 1 << 20;
-    if (uncompress(prof, &plen, zdata, zlen) != Z_OK || plen < 132) { free(prof); return nil; }
+    if (prof == NULL || plen < 132) return nil;
     NSString *result = nil;
     uint32_t ntags = be32(prof + 128);
     for (uint32_t i = 0; i < ntags && 132 + i * 12 + 12 <= plen; i++) {
@@ -1650,8 +1724,8 @@ static NSString *iccp_profile_name(const unsigned char *data, uint32_t len)
         const unsigned char *t = prof + off;
         if (!memcmp(t, "mluc", 4) && sz >= 28) {
             uint32_t nrec = be32(t + 8), recsz = be32(t + 12);
-            if (nrec >= 1 && recsz >= 12 && off + 28 + 12 <= plen) {
-                const unsigned char *r = t + 28;
+            if (nrec >= 1 && recsz >= 12 && off + 16 + 12 <= plen) {
+                const unsigned char *r = t + 16;
                 uint32_t roff = be32(r + 8), rlen = be32(r + 4);
                 if (roff + rlen <= sz && rlen >= 2) {
                     CFMutableDataRef md = CFDataCreateMutable(NULL, 0);
@@ -1667,13 +1741,27 @@ static NSString *iccp_profile_name(const unsigned char *data, uint32_t len)
                     CFRelease(md);
                 }
             }
+        } else if (!memcmp(t, "desc", 4) && sz >= 12) {
+            uint32_t count = be32(t + 8);
+            if (count > 0 && 12 + count <= sz)
+                result = [[NSString alloc] initWithBytes:t + 12 length:count encoding:NSASCIIStringEncoding];
         } else if (!memcmp(t, "text", 4) && sz >= 8) {
             result = [[NSString alloc] initWithBytes:t + 8 length:sz - 8 encoding:NSASCIIStringEncoding];
         }
         break;
     }
-    free(prof);
     return [result autorelease];
+}
+
+/* ICC profile 'desc' text from an iCCP chunk payload (name\0, comp, zlib). */
+static NSString *iccp_profile_name(const unsigned char *data, uint32_t len)
+{
+    size_t plen = 0;
+    unsigned char *prof = iccp_profile_data(data, len, &plen);
+    if (!prof) return nil;
+    NSString *result = icc_profile_name(prof, plen);
+    free(prof);
+    return result;
 }
 
 /* ----- property augmentation ----- */
@@ -1832,9 +1920,13 @@ static void apply_tiff_info(tiffinfo *ti, NSMutableDictionary *m)
             if ([pngd count]) [m setObject:pngd forKey:@"{PNG}"];
             if (info.ctype == 3 && ![m objectForKey:@"IsIndexed"])
                 [m setObject:[NSNumber numberWithBool:YES] forKey:@"IsIndexed"];
-            if (info.hasICCP && ![m objectForKey:@"ProfileName"]) {
+            if (info.hasICCP) {
+                /* The host names the space from the ICC desc tag, not from
+                   the iCCP chunk name the decoder reports; an unreadable
+                   profile has no name at all. */
                 NSString *pn = iccp_profile_name(info.iccp, info.iccpLen);
                 if (pn) [m setObject:pn forKey:@"ProfileName"];
+                else [m removeObjectForKey:@"ProfileName"];
             }
             if ((info.hasSRGB || info.hasPLTE || info.hasGama) && ![m objectForKey:@"ProfileName"])
                 [m setObject:@"sRGB IEC61966-2.1" forKey:@"ProfileName"];
@@ -1853,6 +1945,14 @@ static void apply_tiff_info(tiffinfo *ti, NSMutableDictionary *m)
             if (![m objectForKey:@"ColorModel"]) {
                 const char *cm = info.components == 1 ? "Gray" : info.components == 3 ? "RGB" : info.components == 4 ? "CMYK" : NULL;
                 if (cm) [m setObject:[NSString stringWithUTF8String:cm] forKey:@"ColorModel"];
+            }
+            if (info.hasICC) {
+                CFDataRef icc = jpeg_icc_profile(bytes, len);
+                if (icc && ![m objectForKey:@"ProfileName"]) {
+                    NSString *pn = icc_profile_name(CFDataGetBytePtr(icc), (size_t)CFDataGetLength(icc));
+                    if (pn) [m setObject:pn forKey:@"ProfileName"];
+                }
+                if (icc) CFRelease(icc);
             }
             if (info.components == 3 && ![m objectForKey:@"ProfileName"])
                 [m setObject:@"sRGB IEC61966-2.1" forKey:@"ProfileName"];
@@ -1999,13 +2099,15 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
             if (info.ctype == 0) {
                 CFMutableDataRef gray = CFDataCreateMutable(NULL, w * h * 2);
                 for (size_t i = 0; i < w * h; i++) CFDataAppendBytes(gray, rgba + i * 8, 2);
-                CGColorSpaceRef cs = CGColorSpaceCreateDeviceGray();
+                CGColorSpaceRef cs = png_icc_space(&info, YES);
+                if (!cs) cs = CGColorSpaceCreateDeviceGray();
                 result = recreate_image(img, 16, 16, w * 2, cs, (CGBitmapInfo)(kCGImageAlphaNone | order), gray);
                 CGColorSpaceRelease(cs); CFRelease(gray);
             } else if (info.ctype == 2) {
                 CFMutableDataRef rgb = CFDataCreateMutable(NULL, w * h * 6);
                 for (size_t i = 0; i < w * h; i++) CFDataAppendBytes(rgb, rgba + i * 8, 6);
-                CGColorSpaceRef cs = info.hasICCP ? CGColorSpaceCreateDeviceRGB() : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+                CGColorSpaceRef cs = png_icc_space(&info, NO);
+                if (!cs) cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
                 if (!cs) cs = CGColorSpaceCreateDeviceRGB();
                 result = recreate_image(img, 16, 48, w * 6, cs, (CGBitmapInfo)(kCGImageAlphaNone | order), rgb);
                 CGColorSpaceRelease(cs); CFRelease(rgb);
@@ -2015,37 +2117,53 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
                     unsigned char ga2[4] = { rgba[i * 8], rgba[i * 8 + 1], rgba[i * 8 + 6], rgba[i * 8 + 7] };
                     CFDataAppendBytes(ga, ga2, 4);
                 }
-                CGColorSpaceRef cs = CGColorSpaceCreateDeviceGray();
+                CGColorSpaceRef cs = png_icc_space(&info, YES);
+                if (!cs) cs = CGColorSpaceCreateDeviceGray();
                 result = recreate_image(img, 16, 32, w * 4, cs, (CGBitmapInfo)(kCGImageAlphaLast | order), ga);
                 CGColorSpaceRelease(cs); CFRelease(ga);
             }
         } else if (haveRGBA16 && info.ctype == 6) {
-            CGColorSpaceRef cs = info.hasICCP ? CGColorSpaceCreateDeviceRGB() : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            CGColorSpaceRef cs = png_icc_space(&info, NO);
+            if (!cs) cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
             if (!cs) cs = CGColorSpaceCreateDeviceRGB();
             result = recreate_image(img, CGImageGetBitsPerComponent(img), CGImageGetBitsPerPixel(img),
                                     CGImageGetBytesPerRow(img), cs, CGImageGetBitmapInfo(img), raw);
             CGColorSpaceRelease(cs);
         } else if (info.ctype == 2 && haveRGBA) {
             /* Host PNG decode carries the sRGB colour space (no iCCP). */
-            CGColorSpaceRef cs = info.hasICCP ? CGColorSpaceCreateDeviceRGB() : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            CGColorSpaceRef cs = png_icc_space(&info, NO);
+            if (!cs) cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
             if (!cs) cs = CGColorSpaceCreateDeviceRGB();
             result = recreate_image(img, 8, 32, w * 4, cs, (CGBitmapInfo)kCGImageAlphaNoneSkipLast, raw);
             CGColorSpaceRelease(cs);
         } else if (info.ctype == 6 && haveRGBA) {
-            CGColorSpaceRef cs = info.hasICCP ? CGColorSpaceCreateDeviceRGB() : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            CGColorSpaceRef cs = png_icc_space(&info, NO);
+            if (!cs) cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
             if (!cs) cs = CGColorSpaceCreateDeviceRGB();
             result = recreate_image(img, 8, 32, w * 4, cs, (CGBitmapInfo)(CGImageGetBitmapInfo(img) & kCGBitmapAlphaInfoMask), raw);
             CGColorSpaceRelease(cs);
         } else if (info.ctype == 0 && haveRGBA) {
             CFMutableDataRef gray = CFDataCreateMutable(NULL, w * h);
             for (size_t i = 0; i < w * h; i++) { unsigned char g = rgba[i * 4]; CFDataAppendBytes(gray, &g, 1); }
-            CGColorSpaceRef cs = CGColorSpaceCreateDeviceGray();
+            CGColorSpaceRef cs = png_icc_space(&info, YES);
+            if (!cs) cs = CGColorSpaceCreateDeviceGray();
             result = recreate_image(img, 8, 8, w, cs, (CGBitmapInfo)kCGImageAlphaNone, gray);
             CGColorSpaceRelease(cs); CFRelease(gray);
+        } else if (info.ctype == 0 && info.depth == 8 && CGImageGetBitsPerPixel(img) == 8) {
+            /* The PNG decoder keeps 8-bit gray as one sample per pixel. */
+            size_t bpr = CGImageGetBytesPerRow(img);
+            if (bpr >= w && rawlen >= (CFIndex)(bpr * h)) {
+                CGColorSpaceRef cs = png_icc_space(&info, YES);
+                if (cs) {
+                    result = recreate_image(img, 8, 8, bpr, cs, (CGBitmapInfo)kCGImageAlphaNone, raw);
+                    CGColorSpaceRelease(cs);
+                }
+            }
         } else if (info.ctype == 4 && haveRGBA) {
             CFMutableDataRef ga = CFDataCreateMutable(NULL, w * h * 2);
             for (size_t i = 0; i < w * h; i++) { unsigned char ga2[2] = { rgba[i * 4], rgba[i * 4 + 3] }; CFDataAppendBytes(ga, ga2, 2); }
-            CGColorSpaceRef cs = CGColorSpaceCreateDeviceGray();
+            CGColorSpaceRef cs = png_icc_space(&info, YES);
+            if (!cs) cs = CGColorSpaceCreateDeviceGray();
             result = recreate_image(img, 8, 16, w * 2, cs, (CGBitmapInfo)kCGImageAlphaLast, ga);
             CGColorSpaceRelease(cs); CFRelease(ga);
         } else if (info.ctype == 3 && haveRGBA && info.hasPLTE && info.plteCount > 0) {
@@ -2147,24 +2265,41 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
         return result;
     }
     if (type && [(NSString *)type isEqualToString:@"public.jpeg"]) {
-        /* Host JPEG decode carries the sRGB colour space (no ICC profile). */
         CGImageRef result = img;
         CGColorSpaceRef cur = CGImageGetColorSpace(img);
-        if (cur && CGColorSpaceGetModel(cur) == kCGColorSpaceModelRGB) {
-            jpeginfo ji; parse_jpeg(bytes, len, &ji);
-            if (!ji.hasICC) {
-                CGDataProviderRef prov = CGImageGetDataProvider(img);
-                CFDataRef raw = prov ? CGDataProviderCopyData(prov) : NULL;
-                if (raw) {
-                    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-                    if (!cs) cs = CGColorSpaceCreateDeviceRGB();
-                    result = recreate_image(img, CGImageGetBitsPerComponent(img), CGImageGetBitsPerPixel(img),
-                                            CGImageGetBytesPerRow(img), cs, CGImageGetBitmapInfo(img), raw);
-                    CGColorSpaceRelease(cs);
-                    CFRelease(raw);
-                }
+        int curModel = cur ? CGColorSpaceGetModel(cur) : -1;
+        jpeginfo ji; parse_jpeg(bytes, len, &ji);
+        CFDataRef icc = ji.hasICC ? jpeg_icc_profile(bytes, len) : NULL;
+        CGColorSpaceRef ics = icc ? iccColorSpace(CFDataGetBytePtr(icc), (size_t)CFDataGetLength(icc)) : NULL;
+        CGDataProviderRef prov = CGImageGetDataProvider(img);
+        CFDataRef raw = prov ? CGDataProviderCopyData(prov) : NULL;
+        if (raw && ics && CGColorSpaceGetModel(ics) == kCGColorSpaceModelMonochrome &&
+            ji.components == 1 && CGImageGetBitsPerComponent(img) == 8) {
+            /* The decoder expands gray JPEG to RGB; a gray profile plus a
+               one-component scan means the samples are true gray. */
+            size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
+            size_t bpp = CGImageGetBitsPerPixel(img) / 8;
+            if (bpp >= 1 && CFDataGetLength(raw) >= (CFIndex)(w * h * bpp)) {
+                CFMutableDataRef gray = CFDataCreateMutable(NULL, w * h);
+                const unsigned char *sp = CFDataGetBytePtr(raw);
+                for (size_t i = 0; i < w * h; i++) CFDataAppendBytes(gray, sp + i * bpp, 1);
+                result = recreate_image(img, 8, 8, w, ics, (CGBitmapInfo)kCGImageAlphaNone, gray);
+                CFRelease(gray);
+            }
+        } else if (raw && (curModel == kCGColorSpaceModelRGB || curModel == kCGColorSpaceModelMonochrome)) {
+            CGColorSpaceRef cs = NULL;
+            if (ics && CGColorSpaceGetModel(ics) == curModel) cs = (CGColorSpaceRef)CFRetain(ics);
+            else if (curModel == kCGColorSpaceModelRGB) cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            if (!cs && curModel == kCGColorSpaceModelRGB) cs = CGColorSpaceCreateDeviceRGB();
+            if (cs) {
+                result = recreate_image(img, CGImageGetBitsPerComponent(img), CGImageGetBitsPerPixel(img),
+                                        CGImageGetBytesPerRow(img), cs, CGImageGetBitmapInfo(img), raw);
+                CGColorSpaceRelease(cs);
             }
         }
+        if (raw) CFRelease(raw);
+        if (ics) CGColorSpaceRelease(ics);
+        if (icc) CFRelease(icc);
         return result;
     }
     return img;

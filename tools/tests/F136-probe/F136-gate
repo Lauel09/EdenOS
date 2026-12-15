@@ -1,0 +1,20 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+probe=${PROBE:-/usr/local/bin/f136-icc}
+gold=${GOLD:-/usr/local/share/f136-icc-golden.txt}
+dir=${TMPDIR:-/tmp}
+act=$dir/f136-icc-act.$$
+gated=$dir/f136-icc-gated.$$
+trap 'rm -f "$act" "$gated"' EXIT INT TERM
+[ -x "$probe" ] && [ -f "$gold" ] || { echo "F136-GATE FAIL missing probe or golden"; exit 1; }
+"$probe" 2>/dev/null | grep -v '^var ' > "$act" || true
+grep -v '^var ' "$gold" > "$gated"
+n=$(wc -l < "$gated" | tr -d ' ')
+if diff -q "$gated" "$act" >/dev/null 2>&1; then
+    echo "F136-GATE PASS checks=$n"
+else
+    d=$(diff "$gated" "$act" | grep -c '^[<>]' || true)
+    echo "F136-GATE FAIL diffs=$d checks=$n"
+    diff -u "$gated" "$act"
+    exit 1
+fi

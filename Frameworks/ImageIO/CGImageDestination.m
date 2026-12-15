@@ -482,6 +482,28 @@ static void append_iccp_chunk(CFMutableDataRef out)
     CFRelease(iccp);
 }
 
+/* iCCP chunk carrying the image's own profile (zlib-compressed here). */
+static void append_iccp_profile_chunk(CFMutableDataRef out, CFDataRef profile)
+{
+    if (!profile || CFDataGetLength(profile) <= 0) return;
+    uLongf bound = compressBound((uLong)CFDataGetLength(profile));
+    unsigned char *cb = malloc(bound);
+    if (!cb) return;
+    if (compress(cb, &bound, CFDataGetBytePtr(profile), (uLong)CFDataGetLength(profile)) != Z_OK) {
+        free(cb);
+        return;
+    }
+    CFMutableDataRef iccp = CFDataCreateMutable(NULL, 0);
+    buf_append(iccp, "ICC Profile", 11);
+    unsigned char zero = 0;
+    buf_append(iccp, &zero, 1); /* name terminator */
+    buf_append(iccp, &zero, 1); /* compression method 0 (zlib) */
+    buf_append(iccp, cb, bound);
+    append_chunk(out, "iCCP", CFDataGetBytePtr(iccp), (uint32_t)CFDataGetLength(iccp));
+    CFRelease(iccp);
+    free(cb);
+}
+
 /* Filtered+deflated IDAT payload for one pixdata frame (host rules:
    MSAD filter choice, zlib level 1, window sized to the stream). */
 static CFDataRef png_frame_idat(const pixdata *im)
@@ -550,7 +572,7 @@ static CFDataRef png_frame_idat(const pixdata *im)
 }
 
 static BOOL write_png_ex(CFMutableDataRef out, const pixdata *im, uint32_t dpiXpts, uint32_t dpiYpts, BOOL sRGB, int orientation,
-                         const f84exifextra *extra, BOOL share)
+                         const f84exifextra *extra, BOOL share, CFDataRef icc)
 {
     uint32_t dpiX = dpiXpts ? (uint32_t)lround(dpiXpts * 100.0 / 2.54) : 0;
     uint32_t dpiY = dpiYpts ? (uint32_t)lround(dpiYpts * 100.0 / 2.54) : 0;
@@ -565,10 +587,14 @@ static BOOL write_png_ex(CFMutableDataRef out, const pixdata *im, uint32_t dpiXp
     if (im->ctype == 2 || im->ctype == 6) {
         if (share) {
             append_iccp_chunk(out);
+        } else if (icc) {
+            append_iccp_profile_chunk(out, icc);
         } else {
             unsigned char srgb = 0;
             append_chunk(out, "sRGB", &srgb, 1);
         }
+    } else if (icc) {
+        append_iccp_profile_chunk(out, icc);
     }
     {
         CFMutableDataRef exif = CFDataCreateMutable(NULL, 0);
@@ -670,7 +696,8 @@ static BOOL write_gif2(CFMutableDataRef out, gifframe *frames, int nframes, cons
 
 /* ---------- JPEG post-processing ---------- */
 static BOOL transform_jpeg(CFMutableDataRef out, CFDataRef in, uint32_t imgW, uint32_t imgH, BOOL hasDPI, int orientation, BOOL sRGB,
-                           const f84exifextra *extra, const unsigned char *thumb, uint32_t thumbLen, CFDataRef xmpPacket)
+                           const f84exifextra *extra, const unsigned char *thumb, uint32_t thumbLen, CFDataRef xmpPacket,
+                           CFDataRef icc)
 {
     const unsigned char *p = CFDataGetBytePtr(in);
     CFIndex len = CFDataGetLength(in);
@@ -711,6 +738,26 @@ static BOOL transform_jpeg(CFMutableDataRef out, CFDataRef in, uint32_t imgW, ui
         buf_append(app1, mh, 4);
         buf_append(app1, xmpHdr, sizeof(xmpHdr));
         buf_append(app1, CFDataGetBytePtr(xmpPacket), CFDataGetLength(xmpPacket));
+    }
+    if (icc && CFDataGetLength(icc) > 0) {
+        /* APP2 ICC_PROFILE, split so each segment stays under 64 KiB. */
+        CFIndex total = CFDataGetLength(icc);
+        int chunks = (int)((total + 65518) / 65519);
+        if (chunks < 1) chunks = 1;
+        if (chunks <= 255) {
+            const unsigned char *ip = CFDataGetBytePtr(icc);
+            for (int k = 0; k < chunks; k++) {
+                CFIndex off = (CFIndex)k * 65519;
+                CFIndex n = total - off > 65519 ? 65519 : total - off;
+                uint32_t sl = (uint32_t)(2 + 14 + n);
+                unsigned char mh[4] = {0xFF, 0xE2, (unsigned char)(sl >> 8), (unsigned char)sl};
+                buf_append(app1, mh, 4);
+                buf_append(app1, "ICC_PROFILE\0", 12);
+                unsigned char seq[2] = {(unsigned char)(k + 1), (unsigned char)chunks};
+                buf_append(app1, seq, 2);
+                buf_append(app1, ip + off, n);
+            }
+        }
     }
     BOOL inserted = NO;
     buf_append(out, p, 2); /* SOI */
@@ -769,6 +816,7 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3 };
     BOOL hasExtra;
     BOOL share;
     BOOL srgb;
+    CFDataRef icc;
     double dpiXpts, dpiYpts;
     int orientation;
 }
@@ -779,6 +827,7 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3 };
 {
     pixdata_free(&pd);
     if (props) CFRelease(props);
+    if (icc) CFRelease(icc);
     [super dealloc];
 }
 @end
@@ -811,6 +860,7 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3 };
     f84exifextra _jpegExtra;
     BOOL _jpegHasExtra;
     CFDataRef _jpegXMP;
+    CFDataRef _jpegICC;
     O2ImageDestinationRef _tiffDest;
 }
 - (BOOL)sinkPut:(CFMutableDataRef)data;
@@ -832,6 +882,7 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3 };
     if (_uti) CFRelease(_uti);
     if (_thumbData) CFRelease(_thumbData);
     if (_jpegXMP) CFRelease(_jpegXMP);
+    if (_jpegICC) CFRelease(_jpegICC);
     [_tiffDest release];
     [_urlPath release];
     if (_setProps) CFRelease(_setProps);
@@ -1269,6 +1320,7 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
         fr->pd = pd;
         fr->props = props ? (CFDictionaryRef)CFRetain(props) : NULL;
         fr->srgb = color_space_is_srgb(CGImageGetColorSpace(img));
+        if (CGImageGetColorSpace(img)) fr->icc = CGColorSpaceCopyICCData(CGImageGetColorSpace(img));
         fr->dpiXpts = dpiXpts; fr->dpiYpts = dpiYpts;
         fr->orientation = metaOrientation > 0 ? metaOrientation : orientation_from_props(props, w);
         fr->share = props && CFDictionaryGetValue(props, CFSTR("kCGImageDestinationOptimizeColorForSharing")) == kCFBooleanTrue;
@@ -1279,6 +1331,8 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
     } else if (w->_mode == F29MODE_JPEG) {
         if (!w->_firstW) { w->_firstW = (uint32_t)CGImageGetWidth(img); w->_firstH = (uint32_t)CGImageGetHeight(img); }
         w->_jpegSRGB = color_space_is_srgb(CGImageGetColorSpace(img));
+        if (w->_jpegICC) { CFRelease(w->_jpegICC); w->_jpegICC = NULL; }
+        if (CGImageGetColorSpace(img)) w->_jpegICC = CGColorSpaceCopyICCData(CGImageGetColorSpace(img));
         w->_jpegOrientation = metaOrientation > 0 ? metaOrientation : orientation_from_props(props, w);
         if (metaExtra) { w->_jpegExtra = *metaExtra; w->_jpegHasExtra = YES; }
         else { f84_extra_from_props(props, &w->_jpegExtra); w->_jpegHasExtra = w->_jpegExtra.hasDTO; }
@@ -1421,7 +1475,10 @@ static BOOL write_apng(CFMutableDataRef out, NSArray *frames, int plays)
         append_chunk(out, "PLTE", im->palette, (uint32_t)im->paletteCount * 3);
     if (im->ctype == 2 || im->ctype == 6) {
         if (first->share) append_iccp_chunk(out);
+        else if (first->icc) append_iccp_profile_chunk(out, first->icc);
         else { unsigned char srgb = 0; append_chunk(out, "sRGB", &srgb, 1); }
+    } else if (first->icc) {
+        append_iccp_profile_chunk(out, first->icc);
     }
     {
         CFMutableDataRef exif = CFDataCreateMutable(NULL, 0);
@@ -1497,7 +1554,7 @@ bool CGImageDestinationFinalize(CGImageDestinationRef dst)
         if ([w->_pngFrames count] == 1) {
             _F84PixFrame *fr = [w->_pngFrames objectAtIndex:0];
             ok = write_png_ex(out, &fr->pd, (uint32_t)lround(fr->dpiXpts), (uint32_t)lround(fr->dpiYpts),
-                              fr->srgb, fr->orientation, fr->hasExtra ? &fr->extra : NULL, fr->share);
+                              fr->srgb, fr->orientation, fr->hasExtra ? &fr->extra : NULL, fr->share, fr->icc);
         } else if ([w->_pngFrames count] > 1) {
             int plays = 0;
             if (w->_setProps) {
@@ -1524,7 +1581,7 @@ bool CGImageDestinationFinalize(CGImageDestinationRef dst)
             thumbLen = (uint32_t)CFDataGetLength(w->_thumbData);
         }
         if (transform_jpeg(out, w->_temp, w->_firstW, w->_firstH, hasDPI, w->_jpegOrientation, w->_jpegSRGB,
-                           w->_jpegHasExtra ? &w->_jpegExtra : NULL, thumb, thumbLen, w->_jpegXMP)) {
+                           w->_jpegHasExtra ? &w->_jpegExtra : NULL, thumb, thumbLen, w->_jpegXMP, w->_jpegICC)) {
             ok = [w sinkPut:out];
         } else ok = NO;
         CFRelease(out);

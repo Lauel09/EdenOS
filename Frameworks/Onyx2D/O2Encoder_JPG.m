@@ -46,6 +46,14 @@ static void pack_argb8u_as_rgb8u(O2argb8u *imageRow,size_t width,uint8_t *rowbuf
 		*rowbuffer++=pixel.b;
 	}
 }
+
+static void pack_argb8u_as_gray8u(O2argb8u *imageRow,size_t width,uint8_t *rowbuffer)
+{
+	while (width--) {
+		O2argb8u pixel=*imageRow++;
+		*rowbuffer++=pixel.r;
+	}
+}
 void O2JPGEncoderWriteImage(O2JPGEncoderRef self,O2ImageRef image,CFDictionaryRef props) 
 {
 	NSDictionary *properties = (NSDictionary *)props;
@@ -53,6 +61,8 @@ void O2JPGEncoderWriteImage(O2JPGEncoderRef self,O2ImageRef image,CFDictionaryRe
 	unsigned long length = 0;
 	size_t width = O2ImageGetWidth(image);
 	size_t height = O2ImageGetHeight(image);
+	O2ColorSpaceRef colorSpace=O2ImageGetColorSpace(image);
+	bool gray=(colorSpace!=NULL && O2ColorSpaceGetModel(colorSpace)==kO2ColorSpaceModelMonochrome);
 	
 	uint8_t* outbuffer = NULL;
 	
@@ -65,8 +75,8 @@ void O2JPGEncoderWriteImage(O2JPGEncoderRef self,O2ImageRef image,CFDictionaryRe
 	
 	cinfo.image_width = width;
 	cinfo.image_height = height;
-	cinfo.input_components = 3;
-	cinfo.in_color_space = JCS_RGB;
+	cinfo.input_components = gray?1:3;
+	cinfo.in_color_space = gray?JCS_GRAYSCALE:JCS_RGB;
 
 	jpeg_set_defaults(&cinfo);
 
@@ -110,7 +120,10 @@ void O2JPGEncoderWriteImage(O2JPGEncoderRef self,O2ImageRef image,CFDictionaryRe
 		if(imageRow==NULL) {
 			imageRow=imageRowBuffer;
 		}
-		pack_argb8u_as_rgb8u(imageRow, width, rgbdata);
+		if(gray)
+			pack_argb8u_as_gray8u(imageRow, width, rgbdata);
+		else
+			pack_argb8u_as_rgb8u(imageRow, width, rgbdata);
 		
 		jpeg_write_scanlines(&cinfo, row_pointer, 1);
 	}

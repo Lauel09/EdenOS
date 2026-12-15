@@ -1,0 +1,150 @@
+png-rgb-p3
+png-rgb-p3 src count=1 type=public.png
+png-rgb-p3 props colorModel=RGB depth=8 profileName=Display P3 hasAlpha=-1
+png-rgb-p3 cs model=1 ncomp=3 icclen=536 icchash=37bb12a2367b7ae0
+var png-rgb-p3 cs-name name=kCGColorSpaceDisplayP3
+png-rgb-p3 enc-png ok=1
+png-rgb-p3 enc-png colorModel=RGB depth=8 profileName=Display P3 hasAlpha=-1
+png-rgb-p3 enc-png model=1 ncomp=3 icclen=536 icchash=37bb12a2367b7ae0
+var png-rgb-p3 enc-png-name name=kCGColorSpaceDisplayP3
+png-rgb-p3 enc-png exifCS=-100
+png-rgb-p3 enc-jpeg ok=1
+png-rgb-p3 enc-jpeg colorModel=RGB depth=8 profileName=Display P3 hasAlpha=-1
+png-rgb-p3 enc-jpeg model=1 ncomp=3 icclen=536 icchash=37bb12a2367b7ae0
+var png-rgb-p3 enc-jpeg-name name=kCGColorSpaceDisplayP3
+png-rgb-p3 enc-jpeg exifCS=-100
+png-rgb-adobe
+png-rgb-adobe src count=1 type=public.png
+png-rgb-adobe props colorModel=RGB depth=8 profileName=Adobe RGB (1998) hasAlpha=-1
+png-rgb-adobe cs model=1 ncomp=3 icclen=560 icchash=e8c620a94f2bfddf
+var png-rgb-adobe cs-name name=kCGColorSpaceAdobeRGB1998
+png-rgb-adobe enc-png ok=1
+png-rgb-adobe enc-png colorModel=RGB depth=8 profileName=Adobe RGB (1998) hasAlpha=-1
+png-rgb-adobe enc-png model=1 ncomp=3 icclen=560 icchash=e8c620a94f2bfddf
+var png-rgb-adobe enc-png-name name=kCGColorSpaceAdobeRGB1998
+png-rgb-adobe enc-png exifCS=-100
+png-rgb-adobe enc-jpeg ok=1
+png-rgb-adobe enc-jpeg colorModel=RGB depth=8 profileName=Adobe RGB (1998) hasAlpha=-1
+png-rgb-adobe enc-jpeg model=1 ncomp=3 icclen=560 icchash=e8c620a94f2bfddf
+var png-rgb-adobe enc-jpeg-name name=kCGColorSpaceAdobeRGB1998
+png-rgb-adobe enc-jpeg exifCS=-100
+png-gray
+png-gray src count=1 type=public.png
+png-gray props colorModel=Gray depth=8 profileName=Generic Gray Profile hasAlpha=-1
+png-gray cs model=0 ncomp=1 icclen=2020 icchash=81feb624cdb39102
+var png-gray cs-name name=kCGColorSpaceGenericGray
+png-gray enc-png ok=1
+png-gray enc-png colorModel=Gray depth=8 profileName=Generic Gray Profile hasAlpha=-1
+png-gray enc-png model=0 ncomp=1 icclen=2020 icchash=81feb624cdb39102
+var png-gray enc-png-name name=kCGColorSpaceGenericGray
+png-gray enc-png exifCS=-100
+png-gray enc-jpeg ok=1
+png-gray enc-jpeg colorModel=Gray depth=8 profileName=Generic Gray Profile hasAlpha=-1
+png-gray enc-jpeg model=0 ncomp=1 icclen=2020 icchash=81feb624cdb39102
+var png-gray enc-jpeg-name name=kCGColorSpaceGenericGray
+png-gray enc-jpeg exifCS=-100
+png-rgb-noicc
+png-rgb-noicc src count=1 type=public.png
+png-rgb-noicc props colorModel=RGB depth=8 profileName=(null) hasAlpha=-1
+var png-rgb-noicc cs model=1 ncomp=3 icclen=3144 icchash=5614e5c35a6d4122
+var png-rgb-noicc cs-name name=kCGColorSpaceSRGB
+png-rgb-noicc enc-png ok=1
+png-rgb-noicc enc-png colorModel=RGB depth=8 profileName=sRGB IEC61966-2.1 hasAlpha=-1
+var png-rgb-noicc enc-png model=1 ncomp=3 icclen=3144 icchash=5614e5c35a6d4122
+var png-rgb-noicc enc-png-name name=kCGColorSpaceSRGB
+png-rgb-noicc enc-png exifCS=1
+png-rgb-noicc enc-jpeg ok=1
+png-rgb-noicc enc-jpeg colorModel=RGB depth=8 profileName=sRGB IEC61966-2.1 hasAlpha=-1
+var png-rgb-noicc enc-jpeg model=1 ncomp=3 icclen=3144 icchash=5614e5c35a6d4122
+var png-rgb-noicc enc-jpeg-name name=kCGColorSpaceSRGB
+png-rgb-noicc enc-jpeg exifCS=1
+png-rgb-badicc
+png-rgb-badicc src count=1 type=public.png
+png-rgb-badicc props colorModel=RGB depth=8 profileName=(null) hasAlpha=-1
+var png-rgb-badicc cs model=1 ncomp=3 icclen=3144 icchash=5614e5c35a6d4122
+var png-rgb-badicc cs-name name=kCGColorSpaceSRGB
+png-rgb-badicc enc-png ok=1
+png-rgb-badicc enc-png colorModel=RGB depth=8 profileName=sRGB IEC61966-2.1 hasAlpha=-1
+var png-rgb-badicc enc-png model=1 ncomp=3 icclen=3144 icchash=5614e5c35a6d4122
+var png-rgb-badicc enc-png-name name=kCGColorSpaceSRGB
+png-rgb-badicc enc-png exifCS=1
+png-rgb-badicc enc-jpeg ok=1
+png-rgb-badicc enc-jpeg colorModel=RGB depth=8 profileName=sRGB IEC61966-2.1 hasAlpha=-1
+var png-rgb-badicc enc-jpeg model=1 ncomp=3 icclen=3144 icchash=5614e5c35a6d4122
+var png-rgb-badicc enc-jpeg-name name=kCGColorSpaceSRGB
+png-rgb-badicc enc-jpeg exifCS=1
+var png-rgb-srgbicc
+var png-rgb-srgbicc src count=1 type=public.png
+var png-rgb-srgbicc props colorModel=RGB depth=8 profileName=sRGB IEC61966-2.1 hasAlpha=-1
+var png-rgb-srgbicc cs model=1 ncomp=3 icclen=3144 icchash=5614e5c35a6d4122
+var png-rgb-srgbicc cs-name name=kCGColorSpaceSRGB
+var png-rgb-srgbicc enc-png ok=1
+var png-rgb-srgbicc enc-png colorModel=RGB depth=8 profileName=sRGB IEC61966-2.1 hasAlpha=-1
+var png-rgb-srgbicc enc-png model=1 ncomp=3 icclen=3144 icchash=5614e5c35a6d4122
+var png-rgb-srgbicc enc-png-name name=kCGColorSpaceSRGB
+var png-rgb-srgbicc enc-png exifCS=1
+var png-rgb-srgbicc enc-jpeg ok=1
+var png-rgb-srgbicc enc-jpeg colorModel=RGB depth=8 profileName=sRGB IEC61966-2.1 hasAlpha=-1
+var png-rgb-srgbicc enc-jpeg model=1 ncomp=3 icclen=3144 icchash=5614e5c35a6d4122
+var png-rgb-srgbicc enc-jpeg-name name=kCGColorSpaceSRGB
+var png-rgb-srgbicc enc-jpeg exifCS=1
+jpg-p3
+jpg-p3 src count=1 type=public.jpeg
+jpg-p3 props colorModel=RGB depth=8 profileName=Display P3 hasAlpha=-1
+jpg-p3 cs model=1 ncomp=3 icclen=536 icchash=37bb12a2367b7ae0
+var jpg-p3 cs-name name=kCGColorSpaceDisplayP3
+jpg-p3 enc-png ok=1
+jpg-p3 enc-png colorModel=RGB depth=8 profileName=Display P3 hasAlpha=-1
+jpg-p3 enc-png model=1 ncomp=3 icclen=536 icchash=37bb12a2367b7ae0
+var jpg-p3 enc-png-name name=kCGColorSpaceDisplayP3
+jpg-p3 enc-png exifCS=-100
+jpg-p3 enc-jpeg ok=1
+jpg-p3 enc-jpeg colorModel=RGB depth=8 profileName=Display P3 hasAlpha=-1
+jpg-p3 enc-jpeg model=1 ncomp=3 icclen=536 icchash=37bb12a2367b7ae0
+var jpg-p3 enc-jpeg-name name=kCGColorSpaceDisplayP3
+var jpg-p3 enc-jpeg exifCS=65535
+jpg-gray
+jpg-gray src count=1 type=public.jpeg
+jpg-gray props colorModel=Gray depth=8 profileName=Generic Gray Profile hasAlpha=-1
+jpg-gray cs model=0 ncomp=1 icclen=2020 icchash=81feb624cdb39102
+var jpg-gray cs-name name=kCGColorSpaceGenericGray
+jpg-gray enc-png ok=1
+jpg-gray enc-png colorModel=Gray depth=8 profileName=Generic Gray Profile hasAlpha=-1
+jpg-gray enc-png model=0 ncomp=1 icclen=2020 icchash=81feb624cdb39102
+var jpg-gray enc-png-name name=kCGColorSpaceGenericGray
+jpg-gray enc-png exifCS=-100
+jpg-gray enc-jpeg ok=1
+jpg-gray enc-jpeg colorModel=Gray depth=8 profileName=Generic Gray Profile hasAlpha=-1
+jpg-gray enc-jpeg model=0 ncomp=1 icclen=2020 icchash=81feb624cdb39102
+var jpg-gray enc-jpeg-name name=kCGColorSpaceGenericGray
+var jpg-gray enc-jpeg exifCS=65535
+jpg-noicc
+jpg-noicc src count=1 type=public.jpeg
+jpg-noicc props colorModel=RGB depth=8 profileName=sRGB IEC61966-2.1 hasAlpha=-1
+var jpg-noicc cs model=1 ncomp=3 icclen=3144 icchash=5614e5c35a6d4122
+var jpg-noicc cs-name name=kCGColorSpaceSRGB
+jpg-noicc enc-png ok=1
+jpg-noicc enc-png colorModel=RGB depth=8 profileName=sRGB IEC61966-2.1 hasAlpha=-1
+var jpg-noicc enc-png model=1 ncomp=3 icclen=3144 icchash=5614e5c35a6d4122
+var jpg-noicc enc-png-name name=kCGColorSpaceSRGB
+jpg-noicc enc-png exifCS=1
+jpg-noicc enc-jpeg ok=1
+jpg-noicc enc-jpeg colorModel=RGB depth=8 profileName=sRGB IEC61966-2.1 hasAlpha=-1
+var jpg-noicc enc-jpeg model=1 ncomp=3 icclen=3144 icchash=5614e5c35a6d4122
+var jpg-noicc enc-jpeg-name name=kCGColorSpaceSRGB
+var jpg-noicc enc-jpeg exifCS=1
+var jpg-srgbicc
+var jpg-srgbicc src count=1 type=public.jpeg
+var jpg-srgbicc props colorModel=RGB depth=8 profileName=sRGB IEC61966-2.1 hasAlpha=-1
+var jpg-srgbicc cs model=1 ncomp=3 icclen=3144 icchash=5614e5c35a6d4122
+var jpg-srgbicc cs-name name=kCGColorSpaceSRGB
+var jpg-srgbicc enc-png ok=1
+var jpg-srgbicc enc-png colorModel=RGB depth=8 profileName=sRGB IEC61966-2.1 hasAlpha=-1
+var jpg-srgbicc enc-png model=1 ncomp=3 icclen=3144 icchash=5614e5c35a6d4122
+var jpg-srgbicc enc-png-name name=kCGColorSpaceSRGB
+var jpg-srgbicc enc-png exifCS=1
+var jpg-srgbicc enc-jpeg ok=1
+var jpg-srgbicc enc-jpeg colorModel=RGB depth=8 profileName=sRGB IEC61966-2.1 hasAlpha=-1
+var jpg-srgbicc enc-jpeg model=1 ncomp=3 icclen=3144 icchash=5614e5c35a6d4122
+var jpg-srgbicc enc-jpeg-name name=kCGColorSpaceSRGB
+var jpg-srgbicc enc-jpeg exifCS=1
