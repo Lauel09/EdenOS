@@ -476,6 +476,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSString *)descriptionWithLocale:(NSDictionary *)locale {
+   if (locale == nil) return [self description];
    //NSUnimplementedMethod();
    return nil;
 }

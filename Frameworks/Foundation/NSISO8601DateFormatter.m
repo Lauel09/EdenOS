@@ -11,7 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static long long daysFromCivil(long long y, unsigned m, unsigned d) {
+static long long gregDaysFromCivil(long long y, unsigned m, unsigned d) {
     y -= m <= 2;
     long long era = (y >= 0 ? y : y - 399) / 400;
     unsigned yoe = (unsigned)(y - era * 400);
@@ -20,7 +20,7 @@ static long long daysFromCivil(long long y, unsigned m, unsigned d) {
     return era * 146097 + (long long)doe - 719468;
 }
 
-static void civilFromDays(long long z, long long *y, unsigned *m, unsigned *d) {
+static void gregCivilFromDays(long long z, long long *y, unsigned *m, unsigned *d) {
     z += 719468;
     long long era = (z >= 0 ? z : z - 146096) / 146097;
     unsigned doe = (unsigned)(z - era * 146097);
@@ -31,6 +31,39 @@ static void civilFromDays(long long z, long long *y, unsigned *m, unsigned *d) {
     *d = doy - (153 * mp + 2) / 5 + 1;
     *m = mp + (mp < 10 ? 3 : -9);
     *y = yy + (*m <= 2);
+}
+
+static long long julianDaysFromCivil(long long y, unsigned m, unsigned d) {
+    y -= m <= 2;
+    long long era = (y >= 0 ? y : y - 3) / 4;
+    unsigned yoe = (unsigned)(y - era * 4);
+    unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    unsigned doe = yoe * 365 + doy;
+    return era * 1461 + (long long)doe - 719470;
+}
+
+static void julianCivilFromDays(long long z, long long *y, unsigned *m, unsigned *d) {
+    z += 719470;
+    long long era = (z >= 0 ? z : z - 1460) / 1461;
+    unsigned doe = (unsigned)(z - era * 1461);
+    unsigned yoe = (doe - doe / 1460) / 365;
+    long long yy = (long long)yoe + era * 4;
+    unsigned doy = doe - 365 * yoe;
+    unsigned mp = (5 * doy + 2) / 153;
+    *d = doy - (153 * mp + 2) / 5 + 1;
+    *m = mp + (mp < 10 ? 3 : -9);
+    *y = yy + (*m <= 2);
+}
+
+static long long daysFromCivil(long long y, unsigned m, unsigned d) {
+    if (y > 1582 || (y == 1582 && (m > 10 || (m == 10 && d >= 15))))
+        return gregDaysFromCivil(y, m, d);
+    return julianDaysFromCivil(y, m, d);
+}
+
+static void civilFromDays(long long z, long long *y, unsigned *m, unsigned *d) {
+    if (z >= -141427) gregCivilFromDays(z, y, m, d);
+    else julianCivilFromDays(z, y, m, d);
 }
 
 static long long floorDiv(long long a, long long b) {
@@ -184,19 +217,32 @@ typedef struct {
     const char *p;
 } Cursor;
 
-static BOOL readInt(Cursor *c, int digits, long long *out) {
+static BOOL isDigitChar(char ch) { return ch >= '0' && ch <= '9'; }
+
+static int digitRunLen(const char *p) {
+    int n = 0;
+    while (isDigitChar(p[n])) n++;
+    return n;
+}
+
+static long long digitsValue(const char *p, int n) {
     long long v = 0;
-    for (int i = 0; i < digits; i++) {
-        if (c->p[i] < '0' || c->p[i] > '9') return NO;
-        v = v * 10 + (c->p[i] - '0');
-    }
-    c->p += digits;
-    *out = v;
+    for (int i = 0; i < n; i++) v = v * 10 + (p[i] - '0');
+    return v;
+}
+
+static BOOL readRun(Cursor *c, long long *out) {
+    int n = digitRunLen(c->p);
+    if (n == 0) return NO;
+    *out = digitsValue(c->p, n);
+    c->p += n;
     return YES;
 }
 
-static void skipChar(Cursor *c, char ch) {
-    if (*c->p == ch) c->p++;
+static BOOL requireChar(Cursor *c, char ch) {
+    if (*c->p != ch) return NO;
+    c->p++;
+    return YES;
 }
 
 - (NSDate *)dateFromString:(NSString *)string {
@@ -208,80 +254,136 @@ static void skipChar(Cursor *c, char ch) {
     const char *s = [string UTF8String];
     if (s == NULL) return nil;
     NSISO8601DateFormatOptions o = _formatOptions;
+    BOOL dash = (o & NSISO8601DateFormatWithDashSeparatorInDate) != 0;
+    BOOL colon = (o & NSISO8601DateFormatWithColonSeparatorInTime) != 0;
     Cursor cur = {s};
     while (*cur.p == ' ' || *cur.p == '\t' || *cur.p == '\n' || *cur.p == '\r') cur.p++;
-    long long year = 1970, month = 1, day = 1, hour = 0, min = 0, sec = 0, ms = 0;
-    long long week = 0, weekday = 1;
-    BOOL hasDate = NO, hasTime = NO, weekdayDate = NO;
+    long long year = 2000, month = 1, day = 1, hour = 0, min = 0, sec = 0, ms = 0;
+    long long week = 0, weekday = 1, ordinal = 1;
+    BOOL hasDate = NO, weekdayDate = NO, ordinalDate = NO;
 
     long long sign = 1;
     if (*cur.p == '-') { sign = -1; cur.p++; }
     if (o & NSISO8601DateFormatWithWeekOfYear) {
-        if (!(o & NSISO8601DateFormatWithYear))
-            return nil;
-        long long y;
-        if (!readInt(&cur, 4, &y)) return nil;
-        year = sign * y;
+        if (o & NSISO8601DateFormatWithYear) {
+            if (!readRun(&cur, &year)) return nil;
+            year *= sign;
+        }
+        if (dash && (o & NSISO8601DateFormatWithYear)) {
+            if (!requireChar(&cur, '-')) return nil;
+        }
+        if (!requireChar(&cur, 'W')) return nil;
         hasDate = YES;
         weekdayDate = YES;
-        skipChar(&cur, '-');
-        if (*cur.p != 'W' && *cur.p != 'w') return nil;
-        cur.p++;
-        if (!readInt(&cur, 2, &week)) return nil;
-        skipChar(&cur, '-');
         if (o & NSISO8601DateFormatWithDay) {
-            if (cur.p[0] >= '0' && cur.p[0] <= '9' && cur.p[1] >= '0' && cur.p[1] <= '9') {
-                if (!readInt(&cur, 2, &weekday)) return nil;
-            } else if (!readInt(&cur, 1, &weekday)) return nil;
+            if (dash) {
+                if (!readRun(&cur, &week)) return nil;
+                if (!requireChar(&cur, '-')) return nil;
+                if (!readRun(&cur, &weekday)) return nil;
+            } else {
+                int runLen = digitRunLen(cur.p);
+                if (runLen == 0) return nil;
+                char tsep = (o & NSISO8601DateFormatWithSpaceBetweenDateAndTime) ? ' ' : 'T';
+                if ((o & NSISO8601DateFormatWithTime) && cur.p[runLen] == tsep) {
+                    if (runLen < 3 || runLen - 2 > 2) return nil;
+                    week = digitsValue(cur.p, 2);
+                    weekday = digitsValue(cur.p + 2, runLen - 2);
+                    cur.p += runLen;
+                } else {
+                    int n = runLen < 4 ? runLen : 4;
+                    if (n < 3 && cur.p[n] == '\0') return nil;
+                    long long v = digitsValue(cur.p, n);
+                    cur.p += n;
+                    week = v / 100;
+                    weekday = v % 100;
+                }
+            }
         } else {
+            if (!readRun(&cur, &week)) return nil;
             weekday = 1;
         }
-    } else if (o & NSISO8601DateFormatWithYear) {
-        long long y;
-        if (!readInt(&cur, 4, &y)) return nil;
-        year = sign * y;
-        hasDate = YES;
+    } else if (dash) {
+        BOOL hasField = NO;
+        if (o & NSISO8601DateFormatWithYear) {
+            if (!readRun(&cur, &year)) return nil;
+            year *= sign;
+            hasField = YES;
+        }
         if (o & NSISO8601DateFormatWithMonth) {
-            skipChar(&cur, '-');
-            if (!readInt(&cur, 2, &month)) return nil;
+            if (hasField && !requireChar(&cur, '-')) return nil;
+            if (!readRun(&cur, &month)) return nil;
+            hasField = YES;
         }
         if (o & NSISO8601DateFormatWithDay) {
-            skipChar(&cur, '-');
-            if (o & NSISO8601DateFormatWithMonth) {
-                if (!readInt(&cur, 2, &day)) return nil;
+            if (hasField && !requireChar(&cur, '-')) return nil;
+            if (!(o & NSISO8601DateFormatWithMonth)) {
+                if (!readRun(&cur, &ordinal)) return nil;
+                ordinalDate = YES;
             } else {
-                long long doy;
-                if (!readInt(&cur, 3, &doy)) return nil;
-                long long jan1 = daysFromCivil(year, 1, 1);
-                long long backY;
-                unsigned backM, backD;
-                if (doy < 1 || doy > 366) return nil;
-                civilFromDays(jan1 + doy - 1, &backY, &backM, &backD);
-                if (backY != year) return nil;
-                month = backM;
-                day = backD;
+                if (!readRun(&cur, &day)) return nil;
             }
+            hasField = YES;
         }
-    } else if (o & NSISO8601DateFormatWithMonth) {
-        if (!readInt(&cur, 2, &month)) return nil;
-        hasDate = YES;
-        if (o & NSISO8601DateFormatWithDay) {
-            skipChar(&cur, '-');
-            if (!readInt(&cur, 2, &day)) return nil;
+        hasDate = hasField;
+    } else {
+        BOOL hasY = (o & NSISO8601DateFormatWithYear) != 0;
+        BOOL hasM = (o & NSISO8601DateFormatWithMonth) != 0;
+        BOOL hasD = (o & NSISO8601DateFormatWithDay) != 0;
+        if (hasY || hasM || hasD) {
+            const char *runStart = cur.p;
+            int L = digitRunLen(cur.p);
+            if (L == 0) return nil;
+            cur.p += L;
+            hasDate = YES;
+            if (hasY && hasM && hasD) {
+                if (L < 5) return nil;
+                year = sign * digitsValue(runStart, L - 4);
+                month = digitsValue(runStart + (L - 4), 2);
+                day = digitsValue(runStart + (L - 2), 2);
+            } else if (hasY && hasM) {
+                if (L < 3) return nil;
+                year = sign * digitsValue(runStart, L - 2);
+                month = digitsValue(runStart + (L - 2), 2);
+            } else if (hasY && hasD) {
+                if (L < 4) return nil;
+                year = sign * digitsValue(runStart, L - 3);
+                ordinal = digitsValue(runStart + (L - 3), 3);
+                ordinalDate = YES;
+            } else if (hasM && hasD) {
+                if (L < 3) return nil;
+                month = digitsValue(runStart, L - 2);
+                day = digitsValue(runStart + (L - 2), 2);
+            } else if (hasY) {
+                year = sign * digitsValue(runStart, L);
+            } else if (hasM) {
+                month = digitsValue(runStart, L);
+            } else {
+                ordinal = digitsValue(runStart, L);
+                ordinalDate = YES;
+            }
         }
     }
 
     if (o & NSISO8601DateFormatWithTime) {
         if (hasDate) {
-            if (*cur.p == 'T' || *cur.p == 't' || *cur.p == ' ') cur.p++;
-            else return nil;
+            char sep = (o & NSISO8601DateFormatWithSpaceBetweenDateAndTime) ? ' ' : 'T';
+            if (!requireChar(&cur, sep)) return nil;
         }
-        hasTime = YES;
-        if (!readInt(&cur, 2, &hour)) return nil;
-        skipChar(&cur, ':');
-        if (!readInt(&cur, 2, &min)) return nil;
-        skipChar(&cur, ':');
-        if (!readInt(&cur, 2, &sec)) return nil;
+        if (colon) {
+            if (!readRun(&cur, &hour)) return nil;
+            if (!requireChar(&cur, ':')) return nil;
+            if (!readRun(&cur, &min)) return nil;
+            if (!requireChar(&cur, ':')) return nil;
+            if (!readRun(&cur, &sec)) return nil;
+        } else {
+            const char *runStart = cur.p;
+            int L = digitRunLen(cur.p);
+            if (L < 5) return nil;
+            cur.p += L;
+            sec = digitsValue(runStart + (L - 2), 2);
+            min = digitsValue(runStart + (L - 4), 2);
+            hour = digitsValue(runStart, L - 4);
+        }
         if (*cur.p == '.') {
             if (!(o & NSISO8601DateFormatWithFractionalSeconds)) return nil;
             cur.p++;
@@ -306,34 +408,40 @@ static void skipChar(Cursor *c, char ch) {
             haveOffset = YES;
         } else if (*cur.p == '+' || *cur.p == '-') {
             long long osign = (*cur.p == '-') ? -1 : 1;
-            long long oh, om = 0;
+            long long oh = 0, om = 0;
             cur.p++;
-            if (!readInt(&cur, 2, &oh)) return nil;
-            skipChar(&cur, ':');
-            if (!readInt(&cur, 2, &om)) return nil;
+            const char *runStart = cur.p;
+            int L = digitRunLen(cur.p);
+            if (L == 0) return nil;
+            cur.p += L;
+            if (*cur.p == ':') {
+                oh = digitsValue(runStart, L);
+                cur.p++;
+                if (!readRun(&cur, &om)) return nil;
+            } else if (L <= 2) {
+                oh = digitsValue(runStart, L);
+            } else {
+                oh = digitsValue(runStart, L - 2);
+                om = digitsValue(runStart + (L - 2), 2);
+            }
             if (oh > 23 || om > 59) return nil;
             offset = osign * (oh * 3600 + om * 60);
             haveOffset = YES;
         }
     }
-    if (hour > 23 || min > 59 || sec > 59) return nil;
+    if (hour > 24 || min > 59 || sec > 59) return nil;
     long long days;
     if (weekdayDate) {
-        if (week < 1 || week > 53 || weekday < 1 || weekday > 7) return nil;
         long long jan4 = daysFromCivil(year, 1, 4);
         long long week1Monday = jan4 - ((long long)isoWeekday(jan4) - 1);
-        days = week1Monday + (week - 1) * 7 + (weekday - 1);
-        long long isoY;
-        unsigned isoW;
-        isoWeekDate(days, &isoY, &isoW);
-        if (isoY != year || isoW != (unsigned)week) return nil;
+        long long weekdayOffset = (weekday - 1) % 7;
+        if (weekdayOffset < 0) weekdayOffset += 7;
+        days = week1Monday + (week - 1) * 7 + weekdayOffset;
+    } else if (ordinalDate) {
+        days = daysFromCivil(year, 1, 1) + (ordinal - 1);
     } else {
         if (month < 1 || month > 12 || day < 1 || day > 31) return nil;
         days = daysFromCivil(year, (unsigned)month, (unsigned)day);
-        long long backY;
-        unsigned backM, backD;
-        civilFromDays(days, &backY, &backM, &backD);
-        if (backY != year || backM != (unsigned)month || backD != (unsigned)day) return nil;
     }
 
     NSTimeInterval interval = (NSTimeInterval)(days * 86400 + hour * 3600 + min * 60 + sec)

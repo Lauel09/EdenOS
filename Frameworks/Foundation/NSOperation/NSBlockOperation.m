@@ -12,14 +12,20 @@
 @implementation NSBlockOperation
 
 + (instancetype)blockOperationWithBlock:(void (^)(void))block {
-    NSBlockOperation *op = [[[self alloc] init] autorelease];
-    [op addExecutionBlock:block];
-    return op;
+    return [[[self alloc] initWithBlock:block] autorelease];
 }
 
 - (instancetype)init {
     self = [super init];
     if (self) _blocks = [[NSMutableArray alloc] init];
+    return self;
+}
+- (instancetype)initWithBlock:(void (^)(void))block {
+    if (block == nil)
+        [NSException raise:NSInvalidArgumentException
+            format:@"*** -[%@ initWithBlock:]: block is nil", NSStringFromClass([self class])];
+    self = [self init];
+    if (self) [self addExecutionBlock:block];
     return self;
 }
 - (void)dealloc {
@@ -30,7 +36,7 @@
 - (void)addExecutionBlock:(void (^)(void))block {
     if ([self isExecuting] || [self isFinished])
         [NSException raise:NSInvalidArgumentException
-            format:@"blocks cannot be added after the operation has started executing or finished"];
+            format:@"*** -[%@ addExecutionBlock:]: blocks cannot be added after the operation has started executing or finished", NSStringFromClass([self class])];
     void (^copied)(void) = Block_copy(block);
     [_blocks addObject:copied];
     Block_release(copied);

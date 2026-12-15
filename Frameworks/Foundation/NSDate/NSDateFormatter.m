@@ -735,10 +735,11 @@ NSString *NSStringWithDateFormatLocale(NSTimeInterval interval,NSString *format,
 
                     case 'z': {
                         NSInteger  secondsFromGMT = [timeZone secondsFromGMTForDate:[NSDate dateWithTimeIntervalSinceReferenceDate:interval]];
+                        NSInteger  absSeconds = secondsFromGMT < 0 ? -secondsFromGMT : secondsFromGMT;
                         [result appendString:[[[NSString allocWithZone:NULL] initWithFormat:@"%@%02d%02d",
-                                                                          (secondsFromGMT >= 0 ? @"+" : @""),
-                                                                          secondsFromGMT/3600,
-                                                                          (secondsFromGMT % 3600)/60] autorelease]];
+                                                                          (secondsFromGMT >= 0 ? @"+" : @"-"),
+                                                                          (int)(absSeconds/3600),
+                                                                          (int)((absSeconds % 3600)/60)] autorelease]];
                     }
                         break;
                 }
