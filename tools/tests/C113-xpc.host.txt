@@ -1,0 +1,23 @@
+C113-BEGIN
+C113 array_typed_local ok=1 wrong_arr_null=1 wrong_dict_null=1 empty_dict_count=0 empty_arr_count=10
+C113 dict_init count=1 a_null=1 b=two arr_count=2 arr1=1
+C113 strfmt_date fmt=-7-hi-42-1.500000-Z len=19 fmt2=v=9 date_in_window=1 date_is_date=1
+C113 shmem_local nonnull=1 is_shmem=1 map_len_ok=1 ptr_nonnull=1 typename=shmem zero_null=1 null_null=1 wrongtype_len=0 wrongtype_out_null=1
+C113 machsend_fd_local kr_ok=1 got_nonnull=1 got_eq=1 miss_null=1 fd_nonneg=1 fd_miss=-1 fd_wrong=-1
+C113 wire_extra got=1 arr=1 shm=1 shm_ack=1 mach=1 fds=1
+C113 conn_ids got=1 client_pid=0 client_euid=0 client_egid=0 client_asid=0 peer_pid_self=1 peer_euid=1 peer_egid=1 listener_pid_self=1 listener_euid=1 listener_name_null=1 client_name_null=1
+C113 activate early=0 got_after=1
+C113 endpoint_session nonnull=1 err0_null=1 desc=[Session<(anonymous)>(Active)] typename_unknown=1 async_got=1 async_ok=1 async_err_null=1 sync_ok=1 sync_err_null=1 send_err_null=1
+C113 endpoint_session_inactive nonnull=1 err_null=1 desc0=[Session<(anonymous)>(Inactive)] activate_ok=1 act_err_null=1 desc1=[Session<(anonymous)>(Active)]
+C113 invalidation fresh_null=1 lookup_got=1 lookup_reason_eq=1 cancel_reason_eq=1
+C113 invalidation_listener_death got=1 intr=1 inv=0 reason_null=1
+C113 peer_req_create ent=1 entm_bool=1 entm_str=1 entm_int=1 team_null=1 team_val=1 plat_null=1 plat_val=1 lwcr=1 lwcr_empty_null=1 lwcr_empty_rich=1 lwcr_empty_retry=0 lwcr_empty_desc_eq=1
+C113 set_peer_rcs codesign_valid=0 codesign_ident=0 codesign_and=0 codesign_garbage=22 codesign_empty=22 codesign_anchor_only=22 codesign_not=22 codesign_unbalanced=22 ent=0 ent_empty=0 team_null=0 plat_null=0 ent_match=0 lwcr=0 lwcr_empty=22 sess_valid=0 sess_invalid=22 listen_valid=0 listen_invalid=22
+C113 match_received got=1 team=0 team_err=1 plat=0 ent=0 lwcr=0 lwcr_err=1 entmatch=0
+C113 rich_error sess_null=1 err_nonnull=1 err_rich=1 retry=0 desc_eq=1 generic_eq=1 typename_rich=1 copy_new=1 copy_type_rich=1 copy_desc_eq=1
+C113 rich_error_xpcsvc sess_null=1 err_nonnull=1 desc_eq=1
+C113 session_missing inactive_nonnull=1 desc0=[Session<com.ravynos.c113.nope>(Inactive)] activate_ok=0 err_nonnull=1 err_retry=0 cancel_got=1 cancel_calls=1 cancel_rich=1 desc1=[Session<com.ravynos.c113.nope>(Canceled)]
+C113 session_cancelled_send send_err_nonnull=1 send_desc_eq=1 retry=0 async_got=1 async_called=1 async_reply_null=1 async_err_rich=1 sync_reply_null=1 sync_err_nonnull=1
+C113 listener_inactive nonnull=1 desc0=[Listener<com.ravynos.c113.nope>(Inactive)] desc1=[Listener<com.ravynos.c113.nope>(Canceled)]
+C113 dispatch_extra workitem_ran=1 cancelled_ran=0 notify=0 group_wait_timeout=1 label_eq=1
+C113-DONE fails=0

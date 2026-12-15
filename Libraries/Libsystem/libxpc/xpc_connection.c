@@ -176,6 +176,13 @@ xpc_connection_create(const char *name, dispatch_queue_t targetq)
 	asprintf(&qname, "com.ravynos.xpc.connection.sendq.%p", conn);
 	conn->xc_send_queue = dispatch_queue_create(qname, NULL);
 
+	/* Sends issued before the first resume/activate are held here
+	 * until activation (host probe C113); suspend() does not hold
+	 * sends, only receives. */
+	asprintf(&qname, "com.ravynos.xpc.connection.heldq.%p", conn);
+	conn->xc_held_queue = dispatch_queue_create(qname, NULL);
+	dispatch_suspend(conn->xc_held_queue);
+
 	/* Create recv queue */
 	asprintf(&qname, "com.ravynos.xpc.connection.recvq.%p", conn);
 	conn->xc_recv_queue = dispatch_queue_create(qname, NULL);
@@ -236,8 +243,12 @@ xpc_connection_create_mach_service(const char *name, dispatch_queue_t targetq,
 
 	if (transport->xt_lookup(name, &conn->xc_local_port, &conn->xc_remote_port) != 0) {
 		/* As on macOS, a missing service still yields a connection; its
-		 * handlers get XPC_ERROR_CONNECTION_INVALID. */
+		 * handlers get XPC_ERROR_CONNECTION_INVALID. Host probe
+		 * C113: its invalidation reason names the failed lookup
+		 * with ESRCH. */
 		conn->xc_flags |= XPC_CONNECTION_INVALID_STATE;
+		xpc_connection_set_invalidation_reason(conn,
+		    "failed at lookup with error 3 - No such process");
 	} else {
 		conn->xc_remote_owned = true;
 	}
@@ -322,6 +333,8 @@ xpc_connection_suspend(xpc_connection_t xconn)
 	}
 }
 
+static void xpc_connection_resume_held(struct xpc_connection *conn);
+
 void
 xpc_connection_resume(xpc_connection_t xconn)
 {
@@ -350,6 +363,7 @@ xpc_connection_resume(xpc_connection_t xconn)
 
 	if (conn->xc_flags & XPC_CONNECTION_INVALID_STATE) {
 		dispatch_resume(conn->xc_recv_queue);
+		xpc_connection_resume_held(conn);
 		xpc_retain((xpc_object_t)conn);
 		dispatch_async(conn->xc_target_queue ? conn->xc_target_queue :
 		    dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
@@ -398,6 +412,28 @@ xpc_connection_resume(xpc_connection_t xconn)
 	}
 
 	dispatch_resume(conn->xc_recv_queue);
+	xpc_connection_resume_held(conn);
+}
+
+static void
+xpc_connection_resume_held(struct xpc_connection *conn)
+{
+	if (conn->xc_held_queue == NULL)
+		return;
+	if (!atomic_exchange(&conn->xc_held_resumed, true))
+		dispatch_resume(conn->xc_held_queue);
+}
+
+static void
+xpc_connection_send_async(struct xpc_connection *conn, void (^work)(void))
+{
+	if (conn->xc_started) {
+		dispatch_async(conn->xc_send_queue, work);
+	} else {
+		dispatch_async(conn->xc_held_queue, ^{
+			dispatch_async(conn->xc_send_queue, work);
+		});
+	}
 }
 
 void
@@ -438,7 +474,7 @@ xpc_connection_send_message(xpc_connection_t xconn,
 	/* The caller may release the message as soon as this returns. */
 	xpc_retain(message);
 	xpc_retain((xpc_object_t)conn);
-	dispatch_async(conn->xc_send_queue, ^{
+	xpc_connection_send_async(conn, ^{
 		xpc_send((xpc_connection_t)conn, message, id);
 		xpc_release(message);
 		xpc_release((xpc_object_t)conn);
@@ -476,7 +512,7 @@ xpc_connection_send_message_with_reply(xpc_connection_t xconn,
 	xpc_retain(message);
 	xpc_retain((xpc_object_t)conn);
 	((struct xpc_object *)message)->xo_flags |= _XPC_EXPECTS_REPLY;
-	dispatch_async(conn->xc_send_queue, ^{
+	xpc_connection_send_async(conn, ^{
 		xpc_send((xpc_connection_t)conn, message, id);
 		((struct xpc_object *)message)->xo_flags &= ~_XPC_EXPECTS_REPLY;
 		xpc_release(message);
@@ -515,7 +551,7 @@ xpc_connection_send_barrier(xpc_connection_t xconn, dispatch_block_t barrier)
 	/* Host probe C111 barrier_flush: the barrier is enqueued, not
 	 * synchronous - it runs after prior sends when the send queue
 	 * gets to it, and the call returns first. */
-	dispatch_async(conn->xc_send_queue, barrier);
+	xpc_connection_send_async(conn, barrier);
 }
 
 void
@@ -542,6 +578,11 @@ xpc_connection_cancel(xpc_connection_t connection)
 	conn->xc_flags |= XPC_CONNECTION_CANCELLED |
 	    XPC_CONNECTION_INVALID_STATE;
 	pthread_mutex_unlock(&xpc_conn_lock);
+	/* Host probe C113: an explicit cancel is recorded as the
+	 * invalidation reason (a prior lookup failure keeps its own). */
+	xpc_connection_set_invalidation_reason(conn,
+	    "xpc_connection_cancel()");
+	xpc_connection_resume_held(conn);
 
 	/* Pending replies owned by this connection are invalid; replies
 	 * pending against its clients are interrupted (host probe). */
@@ -769,11 +810,35 @@ xpc_connection_destroy(struct xpc_connection *conn)
 	}
 #endif
 
+	xpc_connection_resume_held(conn);
 	dispatch_release(conn->xc_send_queue);
+	dispatch_release(conn->xc_held_queue);
 	dispatch_release(conn->xc_recv_queue);
 	dispatch_release(conn->xc_default_target_queue);
 	free((void *)conn->xc_name);
+	free(conn->xc_invalidation_reason);
 	free(conn);
+}
+
+void
+xpc_connection_set_invalidation_reason(struct xpc_connection *conn,
+    const char *reason)
+{
+	if (conn == NULL || reason == NULL)
+		return;
+	if (conn->xc_invalidation_reason != NULL)
+		return;
+	conn->xc_invalidation_reason = strdup(reason);
+}
+
+char *
+xpc_connection_copy_invalidation_reason(xpc_connection_t connection)
+{
+	struct xpc_connection *conn = (struct xpc_connection *)connection;
+
+	if (conn == NULL || conn->xc_invalidation_reason == NULL)
+		return (NULL);
+	return (strdup(conn->xc_invalidation_reason));
 }
 
 const char *

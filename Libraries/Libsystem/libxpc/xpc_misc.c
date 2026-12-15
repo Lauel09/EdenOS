@@ -38,6 +38,7 @@
 #include "xpc/xpc.h"
 #include "xpc/launchd.h"
 #include "xpc_internal.h"
+#include <Block.h>
 
 #define RECV_BUFFER_SIZE	65536
 
@@ -187,6 +188,70 @@ xpc_object_destroy(struct xpc_object *xo)
 				mach_port_deallocate(mach_task_self(), sh->port);
 #endif
 			free(sh);
+		}
+	}
+
+	if (xo->xo_xpc_type == _XPC_TYPE_RICH_ERROR) {
+		struct xpc_rich_error_state *st =
+		    (struct xpc_rich_error_state *)(uintptr_t)xo->xo_u.ptr;
+		if (st != NULL) {
+			free(st->desc);
+			free(st);
+		}
+	}
+
+	if (xo->xo_xpc_type == _XPC_TYPE_PEER_REQUIREMENT) {
+		struct xpc_peer_requirement_state *pr =
+		    (struct xpc_peer_requirement_state *)(uintptr_t)xo->xo_u.ptr;
+		if (pr != NULL) {
+			free(pr->str);
+			if (pr->value != NULL)
+				xpc_release(pr->value);
+			if (pr->lwcr != NULL)
+				xpc_release(pr->lwcr);
+			free(pr);
+		}
+	}
+
+	if (xo->xo_xpc_type == _XPC_TYPE_SESSION) {
+		struct xpc_session_state *ss =
+		    (struct xpc_session_state *)(uintptr_t)xo->xo_u.ptr;
+		if (ss != NULL) {
+			free(ss->name);
+			if (ss->queue != NULL)
+				dispatch_release(ss->queue);
+			if (ss->conn != NULL) {
+				if (ss->state == 1)
+					xpc_connection_cancel(ss->conn);
+				xpc_release(ss->conn);
+			}
+			if (ss->incoming_handler != NULL)
+				_Block_release(ss->incoming_handler);
+			if (ss->cancel_handler != NULL)
+				_Block_release(ss->cancel_handler);
+			if (ss->cancel_error != NULL)
+				xpc_release(ss->cancel_error);
+			if (ss->endpoint != NULL)
+				xpc_release(ss->endpoint);
+			free(ss);
+		}
+	}
+
+	if (xo->xo_xpc_type == _XPC_TYPE_LISTENER) {
+		struct xpc_listener_state *ls =
+		    (struct xpc_listener_state *)(uintptr_t)xo->xo_u.ptr;
+		if (ls != NULL) {
+			free(ls->name);
+			if (ls->queue != NULL)
+				dispatch_release(ls->queue);
+			if (ls->conn != NULL) {
+				if (ls->state == 1)
+					xpc_connection_cancel(ls->conn);
+				xpc_release(ls->conn);
+			}
+			if (ls->incoming_handler != NULL)
+				_Block_release(ls->incoming_handler);
+			free(ls);
 		}
 	}
 
@@ -395,6 +460,15 @@ xpc_copy_description_level(xpc_object_t obj, struct sbuf *sbuf, int level)
 	case _XPC_TYPE_CONNECTION:
 		sbuf_printf(sbuf, "<connection: %p>", obj);
 		break;
+
+	case _XPC_TYPE_RICH_ERROR: {
+		/* Host probe C113: generic description of a rich error. */
+		struct xpc_rich_error_state *st =
+		    (struct xpc_rich_error_state *)(uintptr_t)xo->xo_u.ptr;
+		sbuf_printf(sbuf, "Can Retry: %d. Description:\"%s\"",
+		    st && st->can_retry ? 1 : 0, st && st->desc ? st->desc : "");
+		break;
+	}
 
 	case _XPC_TYPE_NULL:
 		sbuf_printf(sbuf, "<null: %p>: null-object", obj);

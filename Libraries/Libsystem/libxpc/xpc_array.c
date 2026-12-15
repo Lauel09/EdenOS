@@ -337,6 +337,28 @@ xpc_array_get_string(xpc_object_t xarray, size_t index)
 	return (xpc_string_get_string_ptr(xotmp));
 }
 
+xpc_object_t
+xpc_array_get_array(xpc_object_t xarray, size_t index)
+{
+	struct xpc_object *xotmp;
+
+	xotmp = xpc_array_get_value(xarray, index);
+	if (xotmp == NULL || xotmp->xo_xpc_type != _XPC_TYPE_ARRAY)
+		return (NULL);
+	return (xotmp);
+}
+
+xpc_object_t
+xpc_array_get_dictionary(xpc_object_t xarray, size_t index)
+{
+	struct xpc_object *xotmp;
+
+	xotmp = xpc_array_get_value(xarray, index);
+	if (xotmp == NULL || xotmp->xo_xpc_type != _XPC_TYPE_DICTIONARY)
+		return (NULL);
+	return (xotmp);
+}
+
 int
 xpc_array_dup_fd(xpc_object_t array, size_t index)
 {

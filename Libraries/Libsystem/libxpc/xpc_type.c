@@ -69,6 +69,8 @@ xt _xpc_type_service;
 xt _xpc_type_service_instance;
 xt _xpc_type_session;
 xt _xpc_type_string_cache;
+xt _xpc_type_peer_requirement;
+xt _xpc_type_listener;
 xt _xpc_type_base;
 
 
@@ -121,6 +123,8 @@ static xpc_type_t xpc_typemap[] = {
 	&_xpc_type_service_instance,
 	&_xpc_type_session,
 	&_xpc_type_string_cache,
+	&_xpc_type_peer_requirement,
+	&_xpc_type_listener,
 	&_xpc_type_base
 };
 
@@ -157,6 +161,8 @@ static const char *xpc_typestr[] = {
 	"service instance",
 	"<unknown>",
 	"string cache",
+	"<unknown>",
+	"<unknown>",
 	"base"
 };
 
@@ -657,6 +663,15 @@ xpc_copy(xpc_object_t obj)
 		case _XPC_TYPE_MACH_SEND_ONCE:
 		case _XPC_TYPE_MACH_RECV:
 			return _xpc_prim_create(xo->xo_xpc_type, xo->xo_u, 1);
+
+		case _XPC_TYPE_RICH_ERROR: {
+			/* Host probe C113: copying a rich error creates a
+			 * new object with the same description/retry. */
+			struct xpc_rich_error_state *st =
+			    (struct xpc_rich_error_state *)(uintptr_t)xo->xo_u.ptr;
+			return (_xpc_rich_error_create(st ? st->desc : "",
+			    st ? st->can_retry : false));
+		}
 
 		case _XPC_TYPE_DICTIONARY:
 			xotmp = xpc_dictionary_create(NULL, NULL, 0);

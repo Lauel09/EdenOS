@@ -76,7 +76,9 @@
 #define _XPC_TYPE_SERVICE_INSTANCE	29
 #define _XPC_TYPE_SESSION		30
 #define _XPC_TYPE_STRING_CACHE		31
-#define _XPC_TYPE_BASE			32
+#define _XPC_TYPE_PEER_REQUIREMENT	32
+#define _XPC_TYPE_LISTENER		33
+#define _XPC_TYPE_BASE			34
 #define _XPC_TYPE_MAX			_XPC_TYPE_BASE
 
 #define	XPC_SEQID		"XPC sequence number"
@@ -207,6 +209,8 @@ struct xpc_connection {
 	dispatch_source_t	xc_recv_source;
 	xpc_port_t		xc_notify_port;	/* peer: dead-name port of its client */
 	dispatch_queue_t	xc_send_queue;
+	dispatch_queue_t	xc_held_queue;	/* sends before first resume (C113) */
+	_Atomic(bool)		xc_held_resumed;
 	dispatch_queue_t	xc_recv_queue;
 	dispatch_queue_t	xc_target_queue;
 	dispatch_queue_t	xc_default_target_queue;
@@ -223,6 +227,7 @@ struct xpc_connection {
 	bool			xc_connected;	/* a message was sent on this connection */
 	bool			xc_remote_owned;	/* owns the remote port send right */
 	bool			xc_local_port_released;
+	char *			xc_invalidation_reason; /* first reason wins (C113) */
 	struct xpc_connection * xc_parent;
     	struct xpc_credentials	xc_creds;
 	TAILQ_HEAD(, xpc_pending_call) xc_pending;
@@ -242,6 +247,44 @@ struct xpc_shmem_state {
 	mach_port_t port;
 #endif
 };
+
+struct xpc_rich_error_state {
+	char *		desc;
+	bool		can_retry;
+};
+
+struct xpc_session_state {
+	char *		name;		/* NULL prints as (anonymous) */
+	dispatch_queue_t queue;
+	xpc_connection_t conn;		/* retained; NULL while inactive */
+	void *		incoming_handler; /* copied block, may be NULL */
+	void *		cancel_handler;	/* copied block, may be NULL */
+	xpc_object_t	cancel_error;	/* retained rich error, may be NULL */
+	xpc_object_t	endpoint;	/* endpoint sessions: retained until activated */
+	int		state;		/* 0 inactive, 1 active, 2 canceled */
+	bool		adopted_conn;	/* conn was adopted, not created here */
+};
+
+struct xpc_listener_state {
+	char *		name;
+	dispatch_queue_t queue;
+	xpc_connection_t conn;		/* retained listener connection */
+	void *		incoming_handler; /* copied block, may be NULL */
+	int		state;		/* 0 inactive, 1 active, 2 canceled */
+};
+
+struct xpc_peer_requirement_state {
+	int		kind;		/* xpc_peer_requirement_kind below */
+	char *		str;		/* entitlement / signing identifier */
+	xpc_object_t	value;		/* entitlement-matches value (retained) */
+	xpc_object_t	lwcr;		/* lwcr dictionary (retained) */
+};
+
+#define XPC_PEER_REQUIREMENT_ENTITLEMENT_EXISTS	1
+#define XPC_PEER_REQUIREMENT_ENTITLEMENT_MATCHES	2
+#define XPC_PEER_REQUIREMENT_TEAM_IDENTITY	3
+#define XPC_PEER_REQUIREMENT_PLATFORM_IDENTITY	4
+#define XPC_PEER_REQUIREMENT_LWCR			5
 
 struct xpc_resource {
     	int			xr_type;
@@ -299,6 +342,10 @@ __private_extern__ struct xpc_transport *xpc_get_transport();
 __private_extern__ void xpc_set_transport(struct xpc_transport *);
 __private_extern__ struct xpc_object *_xpc_prim_create(int type, xpc_u value,
     size_t size);
+__private_extern__ xpc_object_t _xpc_rich_error_create(const char *desc,
+    bool can_retry);
+__private_extern__ void xpc_connection_set_invalidation_reason(
+    struct xpc_connection *conn, const char *reason);
 __private_extern__ struct xpc_object *_xpc_prim_create_flags(int type,
     xpc_u value, size_t size, uint16_t flags);
 __private_extern__ const char *_xpc_get_type_name(xpc_object_t obj);

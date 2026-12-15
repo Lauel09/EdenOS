@@ -445,7 +445,9 @@ xpc_dictionary_create(const char * const *keys, const xpc_object_t *values,
 	size_t i;
 	xpc_u val;
 
-	xo = _xpc_prim_create(_XPC_TYPE_DICTIONARY, val, count);
+	/* The size counts live entries; set_value maintains it (the
+	 * count argument is the initializer length, not the size). */
+	xo = _xpc_prim_create(_XPC_TYPE_DICTIONARY, val, 0);
 	
 	for (i = 0; i < count; i++)
 		xpc_dictionary_set_value(xo, keys[i], values[i]);

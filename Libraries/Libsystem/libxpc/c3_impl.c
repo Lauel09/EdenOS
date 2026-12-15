@@ -510,7 +510,8 @@ xpc_object_t xpc_inspect_copy_description(xpc_object_t o) { return xpc_copy_desc
 xpc_object_t xpc_inspect_copy_short_description(xpc_object_t o) { return xpc_copy_description(o); }
 xpc_object_t xpc_inspect_copy_description_local(xpc_object_t o) { return xpc_copy_description(o); }
 xpc_object_t xpc_inspect_copy_short_description_local(xpc_object_t o) { return xpc_copy_description(o); }
-xpc_object_t xpc_rich_error_copy_description(xpc_object_t o) { return xpc_copy_description(o); }
+/* Replaced by the C113 rich-error implementation at the end of this
+ * file (xpc_rich_error_copy_description). */
 
 /* ---- formatted string creation ---- */
 xpc_object_t
@@ -870,4 +871,1120 @@ xpc_coalition_copy_info(uint64_t cid, uint64_t flags)
 	/* Host probe11: cid 0 -> null object. Ravyn has no coalition
 	 * manager, so valid cids also yield the null object (documented). */
 	return xpc_null_create();
+}
+
+/* ---- C113: rich errors, peer requirements, sessions, listeners ----
+ * Sources: macOS 26 SDK xpc/session.h, listener.h, peer_requirement.h,
+ * rich_error.h, connection.h; host probes tools/tests/C113-xpc.c
+ * (out/C113 explore* during development). Eden records no peer
+ * entitlements or signing identities, so peer-requirement matching
+ * reports a mismatch with a rich error (the host result for the
+ * unsigned/ad-hoc peers a probe can create); see Docs/compat/C113.md. */
+
+typedef struct xpc_object *xpc_session_t;
+typedef struct xpc_object *xpc_listener_t;
+typedef struct xpc_object *xpc_peer_requirement_t;
+typedef struct xpc_object *xpc_rich_error_t;
+
+#define XPC113_SESSION_INACTIVE	1
+#define XPC113_LISTENER_INACTIVE 1
+
+xpc_object_t
+_xpc_rich_error_create(const char *desc, bool can_retry)
+{
+	struct xpc_rich_error_state *st;
+	xpc_u val;
+
+	st = calloc(1, sizeof(*st));
+	if (st == NULL)
+		return (NULL);
+	st->desc = strdup(desc != NULL ? desc : "");
+	st->can_retry = can_retry;
+	val.ptr = (uintptr_t)st;
+	return (_xpc_prim_create(_XPC_TYPE_RICH_ERROR, val, 1));
+}
+
+static struct xpc_rich_error_state *
+rich_state(xpc_object_t o)
+{
+	struct xpc_object *xo = o;
+
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_RICH_ERROR)
+		return (NULL);
+	return ((void *)(uintptr_t)xo->xo_u.ptr);
+}
+
+char *
+xpc_rich_error_copy_description(xpc_rich_error_t error)
+{
+	struct xpc_rich_error_state *st = rich_state((xpc_object_t)error);
+
+	if (st == NULL || st->desc == NULL)
+		return (NULL);
+	return (strdup(st->desc));
+}
+
+bool
+xpc_rich_error_can_retry(xpc_rich_error_t error)
+{
+	struct xpc_rich_error_state *st = rich_state((xpc_object_t)error);
+
+	return (st != NULL && st->can_retry);
+}
+
+static void
+rich_set_error(xpc_rich_error_t *error_out, xpc_object_t err)
+{
+	if (error_out != NULL)
+		*error_out = err;
+}
+
+static xpc_object_t
+rich_lookup_error(void)
+{
+	return (_xpc_rich_error_create(
+	    "Underlying connection was invalidated. Reason: "
+	    "failed at lookup with error 3 - No such process", false));
+}
+
+static xpc_object_t
+rich_from_conn_error(xpc_connection_t conn, xpc_object_t err)
+{
+	struct xpc_connection *c = (struct xpc_connection *)conn;
+	const char *reason = NULL;
+	char buf[512];
+
+	if (err == XPC_ERROR_CONNECTION_INVALID)
+		reason = "failed at lookup with error 3 - No such process";
+	else
+		reason = "connection interrupted";
+	if (c != NULL && c->xc_invalidation_reason != NULL)
+		reason = c->xc_invalidation_reason;
+	snprintf(buf, sizeof(buf),
+	    "Underlying connection was invalidated. Reason: %s", reason);
+	return (_xpc_rich_error_create(buf, false));
+}
+
+/* ---- peer requirements ---- */
+
+static bool
+xpc113_codesigning_valid(const char *req);
+
+/* LWCR dictionaries must be non-empty (host probe: the SDK-header
+ * $or example converts; an empty dictionary fails to convert). */
+static bool
+xpc113_lwcr_valid(xpc_object_t lwcr)
+{
+	struct xpc_object *xo = lwcr;
+
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_DICTIONARY)
+		return (false);
+	return (xpc_dictionary_get_count(lwcr) > 0);
+}
+
+static xpc_peer_requirement_t
+pr_create(int kind, const char *str, xpc_object_t value, xpc_object_t lwcr)
+{
+	struct xpc_peer_requirement_state *pr;
+	xpc_u val;
+
+	pr = calloc(1, sizeof(*pr));
+	if (pr == NULL)
+		return (NULL);
+	pr->kind = kind;
+	pr->str = str != NULL ? strdup(str) : NULL;
+	pr->value = value != NULL ? xpc_retain(value) : NULL;
+	pr->lwcr = lwcr != NULL ? xpc_retain(lwcr) : NULL;
+	val.ptr = (uintptr_t)pr;
+	return ((xpc_peer_requirement_t)_xpc_prim_create(
+	    _XPC_TYPE_PEER_REQUIREMENT, val, 1));
+}
+
+static struct xpc_peer_requirement_state *
+pr_state(xpc_peer_requirement_t req)
+{
+	struct xpc_object *xo = (struct xpc_object *)req;
+
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_PEER_REQUIREMENT)
+		return (NULL);
+	return ((void *)(uintptr_t)xo->xo_u.ptr);
+}
+
+xpc_peer_requirement_t
+xpc_peer_requirement_create_entitlement_exists(const char *entitlement,
+    xpc_rich_error_t *error_out)
+{
+	if (entitlement == NULL) {
+		rich_set_error(error_out, _xpc_rich_error_create(
+		    "Invalid entitlement", false));
+		return (NULL);
+	}
+	return (pr_create(XPC_PEER_REQUIREMENT_ENTITLEMENT_EXISTS,
+	    entitlement, NULL, NULL));
+}
+
+xpc_peer_requirement_t
+xpc_peer_requirement_create_entitlement_matches_value(
+    const char *entitlement, xpc_object_t value,
+    xpc_rich_error_t *error_out)
+{
+	struct xpc_object *xo = value;
+
+	/* SDK: only bool, string and int64 values are valid. */
+	if (entitlement == NULL || xo == NULL ||
+	    (xo->xo_xpc_type != _XPC_TYPE_BOOL &&
+	     xo->xo_xpc_type != _XPC_TYPE_STRING &&
+	     xo->xo_xpc_type != _XPC_TYPE_INT64)) {
+		rich_set_error(error_out, _xpc_rich_error_create(
+		    "Invalid entitlement value", false));
+		return (NULL);
+	}
+	return (pr_create(XPC_PEER_REQUIREMENT_ENTITLEMENT_MATCHES,
+	    entitlement, value, NULL));
+}
+
+xpc_peer_requirement_t
+xpc_peer_requirement_create_team_identity(const char *signing_identifier,
+    xpc_rich_error_t *error_out)
+{
+	(void)error_out;
+	return (pr_create(XPC_PEER_REQUIREMENT_TEAM_IDENTITY,
+	    signing_identifier, NULL, NULL));
+}
+
+xpc_peer_requirement_t
+xpc_peer_requirement_create_platform_identity(
+    const char *signing_identifier, xpc_rich_error_t *error_out)
+{
+	(void)error_out;
+	return (pr_create(XPC_PEER_REQUIREMENT_PLATFORM_IDENTITY,
+	    signing_identifier, NULL, NULL));
+}
+
+xpc_peer_requirement_t
+xpc_peer_requirement_create_lwcr(xpc_object_t lwcr,
+    xpc_rich_error_t *error_out)
+{
+	if (!xpc113_lwcr_valid(lwcr)) {
+		rich_set_error(error_out, _xpc_rich_error_create(
+		    "Unable to convert LWCR dictionary to LWCR data", false));
+		return (NULL);
+	}
+	return (pr_create(XPC_PEER_REQUIREMENT_LWCR, NULL, NULL, lwcr));
+}
+
+bool
+xpc_peer_requirement_match_received_message(
+    xpc_peer_requirement_t peer_requirement, xpc_object_t message,
+    xpc_rich_error_t *error_out)
+{
+	struct xpc_peer_requirement_state *pr = pr_state(peer_requirement);
+	const char *desc;
+
+	(void)message;
+	if (pr == NULL) {
+		rich_set_error(error_out, _xpc_rich_error_create(
+		    "Invalid peer requirement", false));
+		return (false);
+	}
+	/* Eden records no peer entitlements or signing identities, so no
+	 * requirement can be shown to match (host probes: unsigned peers
+	 * mismatch every requirement kind). */
+	switch (pr->kind) {
+	case XPC_PEER_REQUIREMENT_LWCR:
+		desc = "LWCR requirement doesn't match: Requirement not "
+		    "satisfied: Constraint not matched (1)";
+		break;
+	case XPC_PEER_REQUIREMENT_ENTITLEMENT_EXISTS:
+	case XPC_PEER_REQUIREMENT_ENTITLEMENT_MATCHES:
+		desc = "Peer does not possess the required entitlement";
+		break;
+	default:
+		desc = "Peer does not satisfy the required identity";
+		break;
+	}
+	rich_set_error(error_out, _xpc_rich_error_create(desc, false));
+	return (false);
+}
+
+/* ---- code-signing requirement string validation ----
+ * Host probe C113 return codes: valid expressions 0, everything else
+ * EINVAL (22). Grammar (observed): expr := term (("and"|"or") term)*,
+ * term := "(" expr ")" | anchor IDENT | identifier STRING |
+ * certificate ... | entitlement "[" STRING "]" ["=" STRING|NUMBER] |
+ * info "[" STRING "]" "=" STRING. Bare identifiers and "not" fail. */
+enum xpc113_tok { T_END, T_IDENT, T_STRING, T_NUMBER, T_LPAREN, T_RPAREN,
+    T_LBRACK, T_RBRACK, T_EQUAL, T_INVALID };
+
+struct xpc113_lexer {
+	const char *p;
+	enum xpc113_tok tok;
+	char text[128];
+};
+
+static void
+xpc113_next(struct xpc113_lexer *lx)
+{
+	const char *p = lx->p;
+
+	lx->text[0] = '\0';
+	while (*p == ' ' || *p == '\t')
+		p++;
+	if (*p == '\0') {
+		lx->tok = T_END;
+	} else if (*p == '(') {
+		lx->tok = T_LPAREN; p++;
+	} else if (*p == ')') {
+		lx->tok = T_RPAREN; p++;
+	} else if (*p == '[') {
+		lx->tok = T_LBRACK; p++;
+	} else if (*p == ']') {
+		lx->tok = T_RBRACK; p++;
+	} else if (*p == '=') {
+		lx->tok = T_EQUAL; p++;
+	} else if (*p == '"') {
+		size_t n = 0;
+		p++;
+		while (*p != '\0' && *p != '"') {
+			if (*p == '\\' && p[1] != '\0')
+				p++;
+			if (n + 1 < sizeof(lx->text))
+				lx->text[n++] = *p;
+			p++;
+		}
+		if (*p != '"') {
+			lx->tok = T_INVALID;
+		} else {
+			p++;
+			lx->tok = T_STRING;
+		}
+		lx->text[n] = '\0';
+	} else if ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') ||
+	    *p == '_' || *p == '$') {
+		size_t n = 0;
+		while ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') ||
+		    (*p >= '0' && *p <= '9') || *p == '_' || *p == '.' ||
+		    *p == '$' || *p == '-') {
+			if (n + 1 < sizeof(lx->text))
+				lx->text[n++] = *p;
+			p++;
+		}
+		lx->text[n] = '\0';
+		lx->tok = T_IDENT;
+	} else if (*p >= '0' && *p <= '9') {
+		size_t n = 0;
+		while ((*p >= '0' && *p <= '9') || *p == '.') {
+			if (n + 1 < sizeof(lx->text))
+				lx->text[n++] = *p;
+			p++;
+		}
+		lx->text[n] = '\0';
+		lx->tok = T_NUMBER;
+	} else {
+		lx->tok = T_INVALID;
+		p++;
+	}
+	lx->p = p;
+}
+
+static bool xpc113_parse_expr(struct xpc113_lexer *lx);
+
+static bool
+xpc113_parse_value(struct xpc113_lexer *lx)
+{
+	if (lx->tok != T_STRING && lx->tok != T_NUMBER)
+		return (false);
+	xpc113_next(lx);
+	return (true);
+}
+
+static bool
+xpc113_parse_primary(struct xpc113_lexer *lx)
+{
+	char kw[128];
+
+	if (lx->tok == T_LPAREN) {
+		xpc113_next(lx);
+		if (!xpc113_parse_expr(lx))
+			return (false);
+		if (lx->tok != T_RPAREN)
+			return (false);
+		xpc113_next(lx);
+		return (true);
+	}
+	if (lx->tok != T_IDENT)
+		return (false);
+	snprintf(kw, sizeof(kw), "%s", lx->text);
+	xpc113_next(lx);
+	if (strcmp(kw, "anchor") == 0) {
+		if (lx->tok != T_IDENT && lx->tok != T_STRING)
+			return (false);
+		xpc113_next(lx);
+		return (true);
+	}
+	if (strcmp(kw, "identifier") == 0) {
+		if (lx->tok != T_STRING)
+			return (false);
+		xpc113_next(lx);
+		return (true);
+	}
+	if (strcmp(kw, "certificate") == 0) {
+		bool any = false;
+		if (lx->tok == T_IDENT) {
+			xpc113_next(lx);
+			any = true;
+		}
+		if (lx->tok == T_LBRACK) {
+			xpc113_next(lx);
+			if (lx->tok != T_STRING && lx->tok != T_IDENT)
+				return (false);
+			xpc113_next(lx);
+			if (lx->tok != T_RBRACK)
+				return (false);
+			xpc113_next(lx);
+			any = true;
+		}
+		if (lx->tok == T_EQUAL) {
+			xpc113_next(lx);
+			if (!xpc113_parse_value(lx))
+				return (false);
+			any = true;
+		}
+		return (any);
+	}
+	if (strcmp(kw, "entitlement") == 0) {
+		if (lx->tok != T_LBRACK)
+			return (false);
+		xpc113_next(lx);
+		if (lx->tok != T_STRING)
+			return (false);
+		xpc113_next(lx);
+		if (lx->tok != T_RBRACK)
+			return (false);
+		xpc113_next(lx);
+		if (lx->tok == T_EQUAL) {
+			xpc113_next(lx);
+			return (xpc113_parse_value(lx));
+		}
+		return (true);
+	}
+	if (strcmp(kw, "info") == 0) {
+		if (lx->tok != T_LBRACK)
+			return (false);
+		xpc113_next(lx);
+		if (lx->tok != T_STRING)
+			return (false);
+		xpc113_next(lx);
+		if (lx->tok != T_RBRACK)
+			return (false);
+		xpc113_next(lx);
+		if (lx->tok != T_EQUAL)
+			return (false);
+		xpc113_next(lx);
+		return (xpc113_parse_value(lx));
+	}
+	return (false);
+}
+
+static bool
+xpc113_parse_and(struct xpc113_lexer *lx)
+{
+	if (!xpc113_parse_primary(lx))
+		return (false);
+	while (lx->tok == T_IDENT && strcmp(lx->text, "and") == 0) {
+		xpc113_next(lx);
+		if (!xpc113_parse_primary(lx))
+			return (false);
+	}
+	return (true);
+}
+
+static bool
+xpc113_parse_expr(struct xpc113_lexer *lx)
+{
+	if (!xpc113_parse_and(lx))
+		return (false);
+	while (lx->tok == T_IDENT && strcmp(lx->text, "or") == 0) {
+		xpc113_next(lx);
+		if (!xpc113_parse_and(lx))
+			return (false);
+	}
+	return (true);
+}
+
+static bool
+xpc113_codesigning_valid(const char *req)
+{
+	struct xpc113_lexer lx;
+
+	if (req == NULL || req[0] == '\0')
+		return (false);
+	lx.p = req;
+	xpc113_next(&lx);
+	if (!xpc113_parse_expr(&lx))
+		return (false);
+	return (lx.tok == T_END);
+}
+
+/* ---- set_peer_* on connections, sessions, listeners ----
+ * Host probes C113: 0 on success, EINVAL (22) for an invalid
+ * requirement. Eden records the requirement nowhere and never
+ * enforces it (freedom policy: no code-signing denials). */
+static int
+xpc113_lwcr_rc(xpc_object_t lwcr)
+{
+	return (xpc113_lwcr_valid(lwcr) ? 0 : 22 /* EINVAL */);
+}
+
+static int
+xpc113_entitlement_value_rc(xpc_object_t value)
+{
+	struct xpc_object *xo = value;
+
+	if (xo == NULL)
+		return (22);
+	if (xo->xo_xpc_type == _XPC_TYPE_BOOL ||
+	    xo->xo_xpc_type == _XPC_TYPE_STRING ||
+	    xo->xo_xpc_type == _XPC_TYPE_INT64)
+		return (0);
+	return (22);
+}
+
+int
+xpc_connection_set_peer_code_signing_requirement(xpc_connection_t connection,
+    const char *requirement)
+{
+	(void)connection;
+	return (xpc113_codesigning_valid(requirement) ? 0 : 22);
+}
+
+int
+xpc_connection_set_peer_entitlement_exists_requirement(
+    xpc_connection_t connection, const char *entitlement)
+{
+	(void)connection;
+	return (entitlement != NULL ? 0 : 22);
+}
+
+int
+xpc_connection_set_peer_entitlement_matches_value_requirement(
+    xpc_connection_t connection, const char *entitlement, xpc_object_t value)
+{
+	(void)connection;
+	if (entitlement == NULL)
+		return (22);
+	return (xpc113_entitlement_value_rc(value));
+}
+
+int
+xpc_connection_set_peer_team_identity_requirement(
+    xpc_connection_t connection, const char *signing_identifier)
+{
+	(void)connection; (void)signing_identifier;
+	return (0);
+}
+
+int
+xpc_connection_set_peer_platform_identity_requirement(
+    xpc_connection_t connection, const char *signing_identifier)
+{
+	(void)connection; (void)signing_identifier;
+	return (0);
+}
+
+int
+xpc_connection_set_peer_lightweight_code_requirement(
+    xpc_connection_t connection, xpc_object_t lwcr)
+{
+	(void)connection;
+	return (xpc113_lwcr_rc(lwcr));
+}
+
+void
+xpc_connection_set_peer_requirement(xpc_connection_t connection,
+    xpc_peer_requirement_t requirement)
+{
+	(void)connection; (void)requirement;
+}
+
+/* ---- sessions ---- */
+
+static struct xpc_session_state *
+sess_state(xpc_object_t sess)
+{
+	struct xpc_object *xo = sess;
+
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_SESSION)
+		return (NULL);
+	return ((void *)(uintptr_t)xo->xo_u.ptr);
+}
+
+static const char *
+sess_state_name(int state)
+{
+	return (state == 1 ? "Active" : state == 2 ? "Canceled" : "Inactive");
+}
+
+static xpc_object_t
+sess_alloc(const char *name, dispatch_queue_t queue)
+{
+	struct xpc_session_state *ss;
+	xpc_u val;
+
+	ss = calloc(1, sizeof(*ss));
+	if (ss == NULL)
+		return (NULL);
+	ss->name = name != NULL ? strdup(name) : NULL;
+	ss->queue = queue != NULL ? queue : dispatch_get_global_queue(
+		DISPATCH_QUEUE_PRIORITY_DEFAULT, 0);
+	dispatch_retain(ss->queue);
+	ss->state = 0;
+	val.ptr = (uintptr_t)ss;
+	return (_xpc_prim_create(_XPC_TYPE_SESSION, val, 1));
+}
+
+static void
+sess_invoke_cancel(xpc_object_t sess, struct xpc_session_state *ss,
+    xpc_object_t err)
+{
+	void (^handler)(xpc_rich_error_t);
+
+	if (ss == NULL || ss->cancel_handler == NULL)
+		return;
+	handler = ss->cancel_handler;
+	xpc_retain(sess);
+	dispatch_async(ss->queue, ^{
+		handler((xpc_rich_error_t)err);
+		xpc_release(sess);
+	});
+}
+
+static void
+sess_become_canceled(xpc_object_t sess, struct xpc_session_state *ss,
+    xpc_object_t err)
+{
+	if (ss->state == 2)
+		return;
+	ss->state = 2;
+	if (ss->cancel_error == NULL && err != NULL)
+		ss->cancel_error = xpc_retain(err);
+	if (ss->conn != NULL) {
+		xpc_connection_cancel(ss->conn);
+		xpc_release(ss->conn);
+		ss->conn = NULL;
+	}
+	sess_invoke_cancel(sess, ss,
+	    ss->cancel_error != NULL ? ss->cancel_error : err);
+}
+
+static void
+sess_wire_conn(xpc_object_t sess, struct xpc_session_state *ss,
+    xpc_connection_t conn)
+{
+	xpc_connection_set_event_handler(conn, ^(xpc_object_t e) {
+		struct xpc_session_state *st = sess_state(sess);
+		void (^handler)(xpc_object_t);
+
+		if (st == NULL)
+			return;
+		if (xpc_get_type(e) == XPC_TYPE_DICTIONARY) {
+			handler = st->incoming_handler;
+			if (handler != NULL)
+				handler(e);
+			return;
+		}
+		if (xpc_get_type(e) == XPC_TYPE_ERROR && st->state == 1) {
+			xpc_object_t err = rich_from_conn_error(st->conn, e);
+			sess_become_canceled(sess, st, err);
+			xpc_release(err);
+		}
+	});
+}
+
+/* Attempt activation: fabricate the underlying connection (named
+ * services) or adopt the endpoint connection. On failure the session
+ * is canceled with a rich error naming the lookup failure. */
+static bool
+sess_try_activate(xpc_object_t sess, struct xpc_session_state *ss,
+    bool from_endpoint, xpc_rich_error_t *error_out)
+{
+	xpc_connection_t conn = NULL;
+	xpc_object_t err;
+
+	if (ss->state == 2) {
+		rich_set_error(error_out, ss->cancel_error != NULL ?
+		    xpc_retain(ss->cancel_error) : rich_lookup_error());
+		return (false);
+	}
+	if (ss->state == 1)
+		return (true);
+	if (from_endpoint ||
+	    ((struct xpc_object *)sess)->xo_u.ptr != NULL && ss->endpoint != NULL) {
+		conn = xpc_connection_create_from_endpoint(
+		    (xpc_endpoint_t)ss->endpoint);
+		if (conn == NULL) {
+			err = rich_lookup_error();
+			sess_become_canceled(sess, ss, err);
+			rich_set_error(error_out, err);
+			return (false);
+		}
+		if (ss->endpoint != NULL) {
+			xpc_release(ss->endpoint);
+			ss->endpoint = NULL;
+		}
+	} else {
+		struct xpc_connection *c;
+
+		conn = xpc_connection_create_mach_service(ss->name, ss->queue, 0);
+		if (conn == NULL) {
+			err = rich_lookup_error();
+			sess_become_canceled(sess, ss, err);
+			rich_set_error(error_out, err);
+			return (false);
+		}
+		c = (struct xpc_connection *)conn;
+		if (c->xc_flags & XPC_CONNECTION_INVALID_STATE) {
+			err = rich_lookup_error();
+			xpc_release(conn);
+			sess_become_canceled(sess, ss, err);
+			rich_set_error(error_out, err);
+			return (false);
+		}
+	}
+	ss->conn = conn;
+	ss->state = 1;
+	sess_wire_conn(sess, ss, conn);
+	xpc_connection_resume(conn);
+	return (true);
+}
+
+static xpc_session_t
+sess_create_common(const char *name, dispatch_queue_t queue, uint64_t flags,
+    xpc_rich_error_t *error_out, xpc_endpoint_t endpoint)
+{
+	xpc_object_t sess = sess_alloc(name, queue);
+	struct xpc_session_state *ss;
+
+	if (sess == NULL)
+		return (NULL);
+	ss = sess_state(sess);
+	if (endpoint != NULL)
+		ss->endpoint = xpc_retain((xpc_object_t)endpoint);
+	if ((flags & XPC113_SESSION_INACTIVE) == 0) {
+		if (!sess_try_activate(sess, ss, endpoint != NULL, error_out)) {
+			xpc_release(sess);
+			return (NULL);
+		}
+	}
+	return ((xpc_session_t)sess);
+}
+
+xpc_session_t
+xpc_session_create_mach_service(const char *name, dispatch_queue_t target_queue,
+    uint64_t flags, xpc_rich_error_t *error_out)
+{
+	if (name == NULL) {
+		rich_set_error(error_out, rich_lookup_error());
+		return (NULL);
+	}
+	return (sess_create_common(name, target_queue, flags, error_out, NULL));
+}
+
+xpc_session_t
+xpc_session_create_xpc_service(const char *name, dispatch_queue_t target_queue,
+    uint64_t flags, xpc_rich_error_t *error_out)
+{
+	if (name == NULL) {
+		rich_set_error(error_out, rich_lookup_error());
+		return (NULL);
+	}
+	return (sess_create_common(name, target_queue, flags, error_out, NULL));
+}
+
+/* Host-probe-verified SPI (C113): endpoint sessions start active
+ * unless XPC_SESSION_CREATE_INACTIVE (1) is passed, then require
+ * xpc_session_activate(). */
+xpc_object_t
+xpc_session_create_xpc_endpoint(xpc_endpoint_t endpoint,
+    dispatch_queue_t queue, uint64_t flags, xpc_rich_error_t *error_out)
+{
+	if (endpoint == NULL) {
+		rich_set_error(error_out, rich_lookup_error());
+		return (NULL);
+	}
+	return (sess_create_common(NULL, queue, flags, error_out, endpoint));
+}
+
+bool
+xpc_session_activate(xpc_session_t session, xpc_rich_error_t *error_out)
+{
+	struct xpc_session_state *ss = sess_state((xpc_object_t)session);
+
+	if (ss == NULL) {
+		rich_set_error(error_out, rich_lookup_error());
+		return (false);
+	}
+	return (sess_try_activate((xpc_object_t)session, ss,
+	    ss->endpoint != NULL, error_out));
+}
+
+void
+xpc_session_cancel(xpc_session_t session)
+{
+	struct xpc_session_state *ss = sess_state((xpc_object_t)session);
+	xpc_object_t err;
+
+	if (ss == NULL || ss->state == 2)
+		return;
+	if (ss->cancel_error != NULL) {
+		err = ss->cancel_error;
+	} else {
+		err = _xpc_rich_error_create("Session was canceled by the caller",
+		    false);
+	}
+	sess_become_canceled((xpc_object_t)session, ss, err);
+	if (err != ss->cancel_error)
+		xpc_release(err);
+}
+
+char *
+xpc_session_copy_description(xpc_session_t session)
+{
+	struct xpc_session_state *ss = sess_state((xpc_object_t)session);
+	char *desc;
+
+	if (ss == NULL)
+		return (NULL);
+	if (asprintf(&desc, "Session<%s>(%s)",
+	    ss->name != NULL ? ss->name : "(anonymous)",
+	    sess_state_name(ss->state)) < 0)
+		return (NULL);
+	return (desc);
+}
+
+void
+xpc_session_set_incoming_message_handler(xpc_session_t session,
+    void (^handler)(xpc_object_t))
+{
+	struct xpc_session_state *ss = sess_state((xpc_object_t)session);
+
+	if (ss == NULL)
+		return;
+	if (ss->incoming_handler != NULL)
+		_Block_release(ss->incoming_handler);
+	ss->incoming_handler = handler != NULL ? _Block_copy(handler) : NULL;
+}
+
+void
+xpc_session_set_cancel_handler(xpc_session_t session,
+    void (^handler)(xpc_rich_error_t))
+{
+	struct xpc_session_state *ss = sess_state((xpc_object_t)session);
+
+	if (ss == NULL)
+		return;
+	if (ss->cancel_handler != NULL)
+		_Block_release(ss->cancel_handler);
+	ss->cancel_handler = handler != NULL ? _Block_copy(handler) : NULL;
+}
+
+void
+xpc_session_set_target_queue(xpc_session_t session,
+    dispatch_queue_t target_queue)
+{
+	struct xpc_session_state *ss = sess_state((xpc_object_t)session);
+
+	if (ss == NULL)
+		return;
+	if (ss->queue != NULL)
+		dispatch_release(ss->queue);
+	ss->queue = target_queue != NULL ? target_queue :
+	    dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0);
+	dispatch_retain(ss->queue);
+	if (ss->state == 1 && ss->conn != NULL)
+		xpc_connection_set_target_queue(ss->conn, ss->queue);
+}
+
+static xpc_object_t
+rich_canceled_error(void)
+{
+	return (_xpc_rich_error_create(
+	    "Attempting to send message using a canceled session", false));
+}
+
+xpc_rich_error_t
+xpc_session_send_message(xpc_session_t session, xpc_object_t message)
+{
+	struct xpc_session_state *ss = sess_state((xpc_object_t)session);
+
+	if (ss == NULL || ss->state != 1 || ss->conn == NULL)
+		return ((xpc_rich_error_t)rich_canceled_error());
+	{
+		struct xpc_connection *c = (struct xpc_connection *)ss->conn;
+
+		if (c->xc_flags & XPC_CONNECTION_INVALID_STATE)
+			return ((xpc_rich_error_t)rich_from_conn_error(ss->conn,
+			    XPC_ERROR_CONNECTION_INVALID));
+	}
+	xpc_connection_send_message(ss->conn, message);
+	return (NULL);
+}
+
+xpc_object_t
+xpc_session_send_message_with_reply_sync(xpc_session_t session,
+    xpc_object_t message, xpc_rich_error_t *error_out)
+{
+	struct xpc_session_state *ss = sess_state((xpc_object_t)session);
+	xpc_object_t reply;
+
+	if (ss == NULL || ss->state != 1 || ss->conn == NULL) {
+		rich_set_error(error_out, rich_canceled_error());
+		return (NULL);
+	}
+	reply = xpc_connection_send_message_with_reply_sync(ss->conn, message);
+	if (reply != NULL && xpc_get_type(reply) == XPC_TYPE_ERROR) {
+		rich_set_error(error_out,
+		    rich_from_conn_error(ss->conn, reply));
+		xpc_release(reply);
+		return (NULL);
+	}
+	return (reply);
+}
+
+void
+xpc_session_send_message_with_reply_async(xpc_session_t session,
+    xpc_object_t message, void (^reply_handler)(xpc_object_t, xpc_rich_error_t))
+{
+	struct xpc_session_state *ss = sess_state((xpc_object_t)session);
+
+	if (reply_handler == NULL)
+		return;
+	if (ss == NULL || ss->state != 1 || ss->conn == NULL) {
+		xpc_object_t err = rich_canceled_error();
+		dispatch_async(ss != NULL ? ss->queue :
+		    dispatch_get_global_queue(
+			DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+			reply_handler(NULL, (xpc_rich_error_t)err);
+			xpc_release(err);
+		});
+		return;
+	}
+	xpc_connection_send_message_with_reply(ss->conn, message, ss->queue,
+	    ^(xpc_object_t reply) {
+		if (reply != NULL && xpc_get_type(reply) == XPC_TYPE_DICTIONARY) {
+			reply_handler(reply, NULL);
+		} else {
+			xpc_object_t err = rich_from_conn_error(ss->conn, reply);
+			reply_handler(NULL, (xpc_rich_error_t)err);
+			xpc_release(err);
+		}
+	    });
+}
+
+int
+xpc_session_set_peer_code_signing_requirement(xpc_session_t session,
+    const char *requirement)
+{
+	(void)session;
+	return (xpc113_codesigning_valid(requirement) ? 0 : 22);
+}
+
+void
+xpc_session_set_peer_requirement(xpc_session_t session,
+    xpc_peer_requirement_t requirement)
+{
+	(void)session; (void)requirement;
+}
+
+/* ---- listeners ---- */
+
+static struct xpc_listener_state *
+listener_state(xpc_object_t listener)
+{
+	struct xpc_object *xo = listener;
+
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_LISTENER)
+		return (NULL);
+	return ((void *)(uintptr_t)xo->xo_u.ptr);
+}
+
+static const char *
+listener_state_name(int state)
+{
+	return (state == 1 ? "Active" : state == 2 ? "Canceled" : "Inactive");
+}
+
+static xpc_object_t
+rich_listener_error(void)
+{
+	return (_xpc_rich_error_create(
+	    "Unable to activate listener: failed at listener activation "
+	    "with error 1 - Operation not permitted", false));
+}
+
+static bool
+listener_try_activate(xpc_object_t listener,
+    struct xpc_listener_state *ls, xpc_rich_error_t *error_out)
+{
+	xpc_connection_t conn;
+	struct xpc_connection *c;
+
+	if (ls->state == 2)
+		return (false);
+	if (ls->state == 1)
+		return (true);
+	conn = xpc_connection_create_mach_service(ls->name, ls->queue,
+	    XPC_CONNECTION_MACH_SERVICE_LISTENER);
+	if (conn == NULL) {
+		xpc_object_t err = rich_listener_error();
+		ls->state = 2;
+		rich_set_error(error_out, err);
+		return (false);
+	}
+	c = (struct xpc_connection *)conn;
+	if (c->xc_flags & XPC_CONNECTION_INVALID_STATE) {
+		xpc_object_t err = rich_listener_error();
+		xpc_release(conn);
+		ls->state = 2;
+		rich_set_error(error_out, err);
+		return (false);
+	}
+	ls->conn = conn;
+	ls->state = 1;
+	xpc_connection_set_event_handler(conn, ^(xpc_object_t e) {
+		struct xpc_listener_state *st = listener_state(listener);
+		void (^handler)(xpc_session_t);
+		xpc_object_t sess;
+		struct xpc_session_state *ss;
+
+		if (st == NULL || xpc_get_type(e) != XPC_TYPE_CONNECTION)
+			return;
+		handler = st->incoming_handler;
+		if (handler == NULL)
+			return;
+		sess = sess_alloc(st->name, st->queue);
+		if (sess == NULL)
+			return;
+		ss = sess_state(sess);
+		ss->conn = xpc_retain(e);
+		ss->adopted_conn = true;
+		ss->state = 1;
+		sess_wire_conn(sess, ss, (xpc_connection_t)e);
+		handler((xpc_session_t)sess);
+		if (ss->state == 1 && ss->incoming_handler == NULL) {
+			/* SDK: the handler must set a message handler or
+			 * cancel the peer; host traps otherwise. Eden
+			 * cancels the peer session instead of trapping. */
+			xpc_session_cancel((xpc_session_t)sess);
+		} else if (ss->state == 1) {
+			xpc_connection_resume((xpc_connection_t)e);
+		}
+		xpc_release(sess);
+	});
+	xpc_connection_resume(conn);
+	return (true);
+}
+
+xpc_listener_t
+xpc_listener_create(const char *service, dispatch_queue_t target_queue,
+    uint64_t flags, void (^incoming_session_handler)(xpc_session_t),
+    xpc_rich_error_t *error_out)
+{
+	struct xpc_listener_state *ls;
+	xpc_object_t listener;
+	xpc_u val;
+
+	if (service == NULL) {
+		rich_set_error(error_out, rich_listener_error());
+		return (NULL);
+	}
+	ls = calloc(1, sizeof(*ls));
+	if (ls == NULL)
+		return (NULL);
+	ls->name = strdup(service);
+	ls->queue = target_queue != NULL ? target_queue :
+	    dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0);
+	dispatch_retain(ls->queue);
+	ls->incoming_handler = incoming_session_handler != NULL ?
+	    _Block_copy(incoming_session_handler) : NULL;
+	ls->state = 0;
+	val.ptr = (uintptr_t)ls;
+	listener = _xpc_prim_create(_XPC_TYPE_LISTENER, val, 1);
+	if (listener == NULL) {
+		free(ls->name);
+		free(ls);
+		return (NULL);
+	}
+	if ((flags & XPC113_LISTENER_INACTIVE) == 0) {
+		if (!listener_try_activate(listener, ls, error_out)) {
+			xpc_release(listener);
+			return (NULL);
+		}
+	}
+	return ((xpc_listener_t)listener);
+}
+
+bool
+xpc_listener_activate(xpc_listener_t listener, xpc_rich_error_t *error_out)
+{
+	struct xpc_listener_state *ls =
+	    listener_state((xpc_object_t)listener);
+
+	if (ls == NULL)
+		return (false);
+	return (listener_try_activate((xpc_object_t)listener, ls, error_out));
+}
+
+void
+xpc_listener_cancel(xpc_listener_t listener)
+{
+	struct xpc_listener_state *ls =
+	    listener_state((xpc_object_t)listener);
+
+	if (ls == NULL || ls->state == 2)
+		return;
+	ls->state = 2;
+	if (ls->conn != NULL) {
+		xpc_connection_cancel(ls->conn);
+		xpc_release(ls->conn);
+		ls->conn = NULL;
+	}
+}
+
+char *
+xpc_listener_copy_description(xpc_listener_t listener)
+{
+	struct xpc_listener_state *ls =
+	    listener_state((xpc_object_t)listener);
+	char *desc;
+
+	if (ls == NULL)
+		return (NULL);
+	if (asprintf(&desc, "Listener<%s>(%s)",
+	    ls->name != NULL ? ls->name : "(anonymous)",
+	    listener_state_name(ls->state)) < 0)
+		return (NULL);
+	return (desc);
+}
+
+void
+xpc_listener_reject_peer(xpc_session_t peer, const char *reason)
+{
+	(void)reason;
+	xpc_session_cancel(peer);
+}
+
+int
+xpc_listener_set_peer_code_signing_requirement(xpc_listener_t listener,
+    const char *requirement)
+{
+	(void)listener;
+	return (xpc113_codesigning_valid(requirement) ? 0 : 22);
+}
+
+void
+xpc_listener_set_peer_requirement(xpc_listener_t listener,
+    xpc_peer_requirement_t requirement)
+{
+	(void)listener; (void)requirement;
 }

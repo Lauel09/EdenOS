@@ -24,6 +24,7 @@
 #include "xpc/xpc.h"
 #include "xpc_internal.h"
 #include <stddef.h>
+#include <unistd.h>
 
 const char * const XPC_COALITION_INFO_KEY_NAME = "name";
 const char * const XPC_COALITION_INFO_KEY_BUNDLE_IDENTIFIER =
@@ -83,7 +84,8 @@ xpc_shmem_create(void *region, size_t length)
 	struct xpc_shmem_state *sh;
 	xpc_u val;
 
-	if (region == NULL)
+	/* Host probe C113: a zero-length (or NULL) region yields NULL. */
+	if (region == NULL || length == 0)
 		return NULL;
 	sh = calloc(1, sizeof(*sh));
 	if (sh == NULL)
@@ -99,6 +101,8 @@ xpc_shmem_create(void *region, size_t length)
 		    VM_PROT_READ | VM_PROT_WRITE, &sh->port,
 		    MACH_PORT_NULL) != KERN_SUCCESS)
 			sh->port = MACH_PORT_NULL;
+		else if (sz > 0)
+			sh->length = (size_t)sz;
 	}
 #endif
 	val.ptr = (uintptr_t)sh;
@@ -110,12 +114,20 @@ xpc_shmem_map(void *object, void **region)
 {
 	struct xpc_object *xo = object;
 	struct xpc_shmem_state *sh;
+	size_t pagesize, mapped_len;
 
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_SHMEM || region == NULL)
 		return 0;
 	sh = (struct xpc_shmem_state *)xo->xo_u.ptr;
 	if (sh == NULL)
 		return 0;
+	/* Host probe C113: the mapped length is the request rounded up
+	 * to a page (16 -> 16384 on this host), matching the Mach
+	 * mapping the kernel creates. */
+	pagesize = (size_t)getpagesize();
+	if (pagesize == 0)
+		pagesize = 4096;
+	mapped_len = ((sh->length + pagesize - 1) / pagesize) * pagesize;
 #ifdef __MACH__
 	if (sh->port != MACH_PORT_NULL && sh->length > 0) {
 		mach_vm_address_t addr = 0;
@@ -124,18 +136,19 @@ xpc_shmem_map(void *object, void **region)
 		    sh->port, 0, FALSE, VM_PROT_READ | VM_PROT_WRITE,
 		    VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_NONE) == KERN_SUCCESS) {
 			*region = (void *)(uintptr_t)addr;
-			return sh->length;
+			return mapped_len;
 		}
 	}
 #endif
 	if (sh->region == NULL)
 		return 0;
-	void *mapped = malloc(sh->length);
+	void *mapped = malloc(mapped_len);
 	if (mapped == NULL)
 		return 0;
+	memset(mapped, 0, mapped_len);
 	memcpy(mapped, sh->region, sh->length);
 	*region = mapped;
-	return sh->length;
+	return mapped_len;
 }
 
 /* Batch 7 SPIs — host probe D7-probe7.c. */
