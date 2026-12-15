@@ -20,10 +20,18 @@
 #define MAXDSIZ         (RLIM_INFINITY)         /* max data size */
 #endif
 #ifndef DFLSSIZ
+#ifdef __arm64__
+#define DFLSSIZ         (8*1024*1024 - 16*1024) /* initial stack size limit */
+#else
 #define DFLSSIZ         (1024*1024 - 16*1024)   /* initial stack size limit */
 #endif
+#endif
 #ifndef MAXSSIZ
+#ifdef __arm64__
+#define MAXSSIZ         (64*1024*1024)          /* max stack size */
+#else
 #define MAXSSIZ         (1024*1024)             /* max stack size */
+#endif
 #endif
 #ifndef DFLCSIZ
 #define DFLCSIZ         (0)                     /* initial core size limit */

@@ -96,4 +96,7 @@ options   INTERRUPT_MASKED_DEBUG=1			#      # <interrupt_masked_debug>
 
 options CONFIG_PGTRACE                                      # <pgtrace>
 options CONFIG_PGTRACE_NONKEXT                              # <pgtrace_nonkext>
+
+options     SYSV_SHM=1
+options     CONFIG_COREDUMP
 pseudo-device   pgtrace     1   init    pgtrace_dev_init    # <pgtrace_nonkext>
