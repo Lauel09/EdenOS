@@ -26,7 +26,7 @@ typedef uint16_t O2Glyph;
 #define O2FontLog(format, args...)
 #endif
 
-@class NSData;
+@class NSData, NSDictionary, NSArray;
 
 typedef enum {
     O2FontPlatformTypeGDI,
@@ -50,6 +50,7 @@ typedef enum {
     int _numberOfGlyphs;
     int *_advances;
     O2Glyph *_MacRomanEncoding;
+    NSDictionary *_variations;
 }
 
 // Font name mapping : platform specific font class may override
@@ -70,6 +71,13 @@ typedef enum {
 
 - (NSData *)copyTableForTag:(uint32_t)tag;
 - (NSArray *)copyTableTags;
+
+- (NSString *)copyPostScriptName;
+- (NSString *)copyFullName;
+- (NSDictionary *)copyVariations;
+- (NSArray *)copyVariationAxes;
+- (void)setVariations:(NSDictionary *)variations;
+- (O2Font *)copyWithVariations:(NSDictionary *)variations;
 
 - (O2Glyph)glyphWithGlyphName:(NSString *)name;
 - (O2Glyph)glyphForUnicode:(uint16_t)code;
@@ -111,6 +119,11 @@ NSString *O2FontCopyGlyphNameForGlyph(O2FontRef self, O2Glyph glyph);
 
 NSData *O2FontCopyTableForTag(O2FontRef self, uint32_t tag);
 NSArray *O2FontCopyTableTags(O2FontRef self);
+
+NSString *O2FontCopyPostScriptName(O2FontRef self);
+NSDictionary *O2FontCopyVariations(O2FontRef self);
+NSArray *O2FontCopyVariationAxes(O2FontRef self);
+O2FontRef O2FontCreateCopyWithVariations(O2FontRef self, NSDictionary *variations);
 
 uint16_t O2FontUnicodeForGlyphName(CFStringRef name);
 

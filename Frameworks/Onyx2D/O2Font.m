@@ -38,6 +38,7 @@ static NSArray *_preferredFontNames = nil;
 }
 
 -(void)dealloc {
+   [_variations release];
    [_name release];
     [_coveredCharSet release];
    if(_advances!=NULL)
@@ -56,6 +57,42 @@ static NSArray *_preferredFontNames = nil;
 -(NSArray *)copyTableTags {
    O2InvalidAbstractInvocation();
    return nil;
+}
+
+-(NSString *)copyPostScriptName {
+   return [_name copy];
+}
+
+-(NSString *)copyFullName {
+   return [_name copy];
+}
+
+-(NSDictionary *)copyVariations {
+   return [_variations copy];
+}
+
+-(NSArray *)copyVariationAxes {
+   return nil;
+}
+
+-(void)setVariations:(NSDictionary *)variations {
+   NSDictionary *old=_variations;
+   NSMutableDictionary *normalized=[NSMutableDictionary dictionary];
+   NSEnumerator *keys=[variations keyEnumerator];
+   NSString *key;
+
+   while((key=[keys nextObject])!=nil){
+    id value=[variations objectForKey:key];
+
+    if([key isKindOfClass:[NSString class]] && [value isKindOfClass:[NSNumber class]])
+     [normalized setObject:[NSNumber numberWithDouble:[value doubleValue]] forKey:key];
+   }
+   _variations=variations!=nil ? [normalized copy] : nil;
+   [old release];
+}
+
+-(O2Font *)copyWithVariations:(NSDictionary *)variations {
+   return [self retain];
 }
 
 -(O2Glyph)glyphWithGlyphName:(NSString *)name {
@@ -439,7 +476,7 @@ O2FontPlatformType O2FontGetPlatformType(O2Font *self) {
 }
 
 CFStringRef O2FontCopyFullName(O2FontRef self) {
-   return (CFStringRef)[self->_name copy];
+   return (CFStringRef)[self copyFullName];
 }
 
 int       O2FontGetUnitsPerEm(O2FontRef self) {
@@ -513,8 +550,30 @@ NSString *O2FontCopyGlyphNameForGlyph(O2FontRef self,O2Glyph glyph) {
    return [self copyGlyphNameForGlyph:glyph];
 }
 
+NSString *O2FontCopyPostScriptName(O2FontRef self) {
+   return [self copyPostScriptName];
+}
+
+NSDictionary *O2FontCopyVariations(O2FontRef self) {
+   return [self copyVariations];
+}
+
+NSArray *O2FontCopyVariationAxes(O2FontRef self) {
+   return [self copyVariationAxes];
+}
+
+O2FontRef O2FontCreateCopyWithVariations(O2FontRef self, NSDictionary *variations) {
+   if(self==NULL)
+    return NULL;
+   return [self copyWithVariations:variations];
+}
+
 NSData   *O2FontCopyTableForTag(O2FontRef self,uint32_t tag) {
    return [self copyTableForTag:(uint32_t)tag];
+}
+
+NSArray  *O2FontCopyTableTags(O2FontRef self) {
+   return [self copyTableTags];
 }
 
 uint16_t O2FontUnicodeForGlyphName(CFStringRef name){

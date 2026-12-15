@@ -1,0 +1,200 @@
+font Inter-Regular.ttf upem=2048 nglyphs=2926
+psname Inter-Regular.ttf Inter-Regular
+fullname Inter-Regular.ttf Inter Regular
+tags Inter-Regular.ttf GDEF GPOS GSUB OS/2 cmap cvt  fpgm gasp glyf head hhea hmtx loca maxp name post prep
+bbox Inter-Regular.ttf A g=2 ok=1 52.0000 0.0000 1309.0000 1490.0000
+bbox Inter-Regular.ttf g g=659 ok=1 104.0000 -442.0000 994.0000 1574.0000
+bbox Inter-Regular.ttf space g=1771 ok=1 0.0000 0.0000 0.0000 0.0000
+bbox-bad Inter-Regular.ttf g=2931 ok=1 0.0000 0.0000 0.0000 0.0000
+bbox-count0 Inter-Regular.ttf ok=1 1.0000 2.0000 3.0000 4.0000
+varaxes Inter-Regular.ttf null
+variations Inter-Regular.ttf null
+copyvar Inter-Regular.ttf Inter-Regular
+copyvar-static Inter-Regular.ttf ok
+variations copyvar-static-variations null
+cansubset Inter-Regular.ttf 1 1
+cansubset Inter-Regular.ttf 3 0
+cansubset Inter-Regular.ttf 42 1
+psenc2 Inter-Regular.ttf len=93 text=256 array 0 1 255 {1 index exch/.notdef put} for|dup 65 /A put|dup 66 /B put|dup 103 /g put||
+psenc Inter-Regular.ttf 0 len=68 fnv=1991480530725d64
+psenc Inter-Regular.ttf 0 first=256 array 0 1 255 {1 index exch/.notdef put} for
+font Inter-Bold.ttf upem=2048 nglyphs=2926
+psname Inter-Bold.ttf Inter-Bold
+fullname Inter-Bold.ttf Inter Bold
+tags Inter-Bold.ttf GDEF GPOS GSUB OS/2 cmap cvt  fpgm gasp glyf head hhea hmtx loca maxp name post prep
+bbox Inter-Bold.ttf A g=2 ok=1 49.0000 0.0000 1431.0000 1490.0000
+bbox Inter-Bold.ttf g g=659 ok=1 81.0000 -442.0000 1085.0000 1574.0000
+bbox Inter-Bold.ttf space g=1771 ok=1 0.0000 0.0000 0.0000 0.0000
+bbox-bad Inter-Bold.ttf g=2931 ok=1 0.0000 0.0000 0.0000 0.0000
+bbox-count0 Inter-Bold.ttf ok=1 1.0000 2.0000 3.0000 4.0000
+varaxes Inter-Bold.ttf null
+variations Inter-Bold.ttf null
+copyvar Inter-Bold.ttf Inter-Bold
+copyvar-static Inter-Bold.ttf ok
+variations copyvar-static-variations null
+cansubset Inter-Bold.ttf 1 1
+cansubset Inter-Bold.ttf 3 0
+cansubset Inter-Bold.ttf 42 1
+psenc2 Inter-Bold.ttf len=93 text=256 array 0 1 255 {1 index exch/.notdef put} for|dup 65 /A put|dup 66 /B put|dup 103 /g put||
+psenc Inter-Bold.ttf 0 len=68 fnv=1991480530725d64
+psenc Inter-Bold.ttf 0 first=256 array 0 1 255 {1 index exch/.notdef put} for
+font C059-Roman.ttf upem=2048 nglyphs=859
+psname C059-Roman.ttf C059-Roman
+fullname C059-Roman.ttf C059 Roman
+tags C059-Roman.ttf OS/2 PCLT cmap cvt  fpgm gasp glyf head hhea hmtx loca maxp name post prep
+bbox C059-Roman.ttf A g=36 ok=1 -16.0000 0.0000 1513.0000 1507.0000
+bbox C059-Roman.ttf g g=74 ok=1 47.0000 -416.0000 1063.0000 1430.0000
+bbox C059-Roman.ttf space g=3 ok=1 0.0000 0.0000 0.0000 0.0000
+bbox-bad C059-Roman.ttf g=864 ok=1 0.0000 0.0000 0.0000 0.0000
+bbox-count0 C059-Roman.ttf ok=1 1.0000 2.0000 3.0000 4.0000
+varaxes C059-Roman.ttf null
+variations C059-Roman.ttf null
+copyvar C059-Roman.ttf C059-Roman
+copyvar-static C059-Roman.ttf ok
+variations copyvar-static-variations null
+cansubset C059-Roman.ttf 1 1
+cansubset C059-Roman.ttf 3 0
+cansubset C059-Roman.ttf 42 1
+psenc2 C059-Roman.ttf len=93 text=256 array 0 1 255 {1 index exch/.notdef put} for|dup 65 /A put|dup 66 /B put|dup 103 /g put||
+psenc C059-Roman.ttf 0 len=68 fnv=1991480530725d64
+psenc C059-Roman.ttf 0 first=256 array 0 1 255 {1 index exch/.notdef put} for
+font NimbusMonoPS-Regular.ttf upem=2048 nglyphs=859
+psname NimbusMonoPS-Regular.ttf NimbusMonoPS-Regular
+fullname NimbusMonoPS-Regular.ttf Nimbus Mono PS
+tags NimbusMonoPS-Regular.ttf OS/2 PCLT cmap cvt  fpgm gasp glyf head hhea hmtx loca maxp name post prep
+bbox NimbusMonoPS-Regular.ttf A g=36 ok=1 8.0000 0.0000 1214.0000 1152.0000
+bbox NimbusMonoPS-Regular.ttf g g=74 ok=1 118.0000 -373.0000 1044.0000 1260.0000
+bbox NimbusMonoPS-Regular.ttf space g=3 ok=1 0.0000 0.0000 0.0000 0.0000
+bbox-bad NimbusMonoPS-Regular.ttf g=864 ok=1 0.0000 0.0000 0.0000 0.0000
+bbox-count0 NimbusMonoPS-Regular.ttf ok=1 1.0000 2.0000 3.0000 4.0000
+varaxes NimbusMonoPS-Regular.ttf null
+variations NimbusMonoPS-Regular.ttf null
+copyvar NimbusMonoPS-Regular.ttf NimbusMonoPS-Regular
+copyvar-static NimbusMonoPS-Regular.ttf ok
+variations copyvar-static-variations null
+cansubset NimbusMonoPS-Regular.ttf 1 1
+cansubset NimbusMonoPS-Regular.ttf 3 0
+cansubset NimbusMonoPS-Regular.ttf 42 1
+psenc2 NimbusMonoPS-Regular.ttf len=93 text=256 array 0 1 255 {1 index exch/.notdef put} for|dup 65 /A put|dup 66 /B put|dup 103 /g put||
+psenc NimbusMonoPS-Regular.ttf 0 len=68 fnv=1991480530725d64
+psenc NimbusMonoPS-Regular.ttf 0 first=256 array 0 1 255 {1 index exch/.notdef put} for
+font FontAwesome6Free-Solid-900.otf upem=512 nglyphs=1399
+psname FontAwesome6Free-Solid-900.otf FontAwesome6Free-Solid
+fullname FontAwesome6Free-Solid-900.otf Font Awesome 6 Free Solid
+tags FontAwesome6Free-Solid-900.otf CFF  GSUB OS/2 cmap head hhea hmtx maxp name post
+var bbox FontAwesome6Free-Solid-900.otf A g=0 ok=1 0.0000 -64.0000 384.0000 512.0000
+var bbox FontAwesome6Free-Solid-900.otf g g=30 ok=1 0.0000 -32.0000 450.0000 448.0000
+var bbox FontAwesome6Free-Solid-900.otf space g=1 ok=1 0.0000 0.0000 0.0000 0.0000
+bbox-bad FontAwesome6Free-Solid-900.otf g=1404 ok=1 0.0000 0.0000 0.0000 0.0000
+bbox-count0 FontAwesome6Free-Solid-900.otf ok=1 1.0000 2.0000 3.0000 4.0000
+varaxes FontAwesome6Free-Solid-900.otf null
+variations FontAwesome6Free-Solid-900.otf null
+copyvar FontAwesome6Free-Solid-900.otf FontAwesome6Free-Solid
+copyvar-static FontAwesome6Free-Solid-900.otf ok
+variations copyvar-static-variations null
+cansubset FontAwesome6Free-Solid-900.otf 1 1
+cansubset FontAwesome6Free-Solid-900.otf 3 0
+cansubset FontAwesome6Free-Solid-900.otf 42 0
+psenc2 FontAwesome6Free-Solid-900.otf len=64 text=256 array 0 1 255 {1 index exch/.notdef put} for|dup 103 /g put|
+psenc FontAwesome6Free-Solid-900.otf 0 len=197 fnv=efd69482bf4e399a
+psenc FontAwesome6Free-Solid-900.otf 0 first=256 array 0 1 255 {1 index exch/.notdef put} for
+font InterVariable.ttf upem=2048 nglyphs=2926
+psname InterVariable.ttf InterVariable
+fullname InterVariable.ttf Inter Variable Regular
+tags InterVariable.ttf GDEF GPOS GSUB HVAR MVAR OS/2 STAT avar cmap fvar glyf gvar head hhea hmtx loca maxp name post
+bbox InterVariable.ttf A g=2 ok=1 52.0000 0.0000 1309.0000 1490.0000
+bbox InterVariable.ttf g g=659 ok=1 104.0000 -442.0000 994.0000 1574.0000
+bbox InterVariable.ttf space g=1771 ok=1 0.0000 0.0000 0.0000 0.0000
+bbox-bad InterVariable.ttf g=2931 ok=1 0.0000 0.0000 0.0000 0.0000
+bbox-count0 InterVariable.ttf ok=1 1.0000 2.0000 3.0000 4.0000
+varaxes InterVariable.ttf n=2
+ kCGFontVariationAxisDefaultValue=num[type=6]=14 kCGFontVariationAxisMaxValue=num[type=6]=32 kCGFontVariationAxisMinValue=num[type=6]=14 kCGFontVariationAxisName=Optical size
+ kCGFontVariationAxisDefaultValue=num[type=6]=400 kCGFontVariationAxisMaxValue=num[type=6]=900 kCGFontVariationAxisMinValue=num[type=6]=100 kCGFontVariationAxisName=Weight
+variations InterVariable.ttf n=2 Optical size=num[type=6]=14 Weight=num[type=6]=400
+copyvar InterVariable.ttf InterVariable
+copyvar-wght700 InterVariable.ttf ok
+variations copyvar-wght700-variations n=2 Optical size=num[type=6]=14 Weight=num[type=6]=700
+var bbox copyvar-wght700-bboxA A g=2 ok=1 48.0000 0.0000 1433.0000 1490.0000
+copyvar-wght700-psname InterVariable.ttf InterVariable-Bold
+copyvar-case InterVariable.ttf Weight ok
+variations copyvar-case-variations n=2 Optical size=num[type=6]=14 Weight=num[type=6]=650
+copyvar-case-psname InterVariable.ttf InterVariable_opsz_wght28A0000
+var bbox copyvar-case-bboxA A g=2 ok=1 49.0000 0.0000 1412.0000 1490.0000
+copyvar-case InterVariable.ttf Optical size ok
+variations copyvar-case-variations n=2 Optical size=num[type=6]=17.5 Weight=num[type=6]=400
+copyvar-case-psname InterVariable.ttf InterVariable_opsz118000_wght
+var bbox copyvar-case-bboxA A g=2 ok=1 45.0000 0.0000 1308.0000 1490.0000
+copyvar-case InterVariable.ttf FOO ok
+variations copyvar-case-variations n=2 Optical size=num[type=6]=14 Weight=num[type=6]=400
+copyvar-case-psname InterVariable.ttf InterVariable
+var bbox copyvar-case-bboxA A g=2 ok=1 52.0000 0.0000 1309.0000 1490.0000
+copyvar-case InterVariable.ttf Weight ok
+variations copyvar-case-variations n=2 Optical size=num[type=6]=14 Weight=num[type=6]=1000
+copyvar-case-psname InterVariable.ttf InterVariable_opsz_wght3E80000
+var bbox copyvar-case-bboxA A g=2 ok=1 46.0000 0.0000 1536.0000 1490.0000
+copyvar-case InterVariable.ttf Weight ok
+variations copyvar-case-variations n=2 Optical size=num[type=6]=14 Weight=num[type=6]=400.5
+copyvar-case-psname InterVariable.ttf InterVariable_opsz_wght1908000
+var bbox copyvar-case-bboxA A g=2 ok=1 52.0000 0.0000 1310.0000 1490.0000
+copyvar-copy-copy InterVariable.ttf ok
+variations copyvar-copy-copy-variations n=2 Optical size=num[type=6]=17.5 Weight=num[type=6]=650
+copyvar-copy-copy-psname InterVariable.ttf InterVariable_opsz118000_wght28A0000
+copyvar-empty InterVariable.ttf ok
+copyvar-empty-psname InterVariable.ttf InterVariable
+cansubset InterVariable.ttf 1 1
+cansubset InterVariable.ttf 3 0
+cansubset InterVariable.ttf 42 1
+psenc2 InterVariable.ttf len=93 text=256 array 0 1 255 {1 index exch/.notdef put} for|dup 65 /A put|dup 66 /B put|dup 103 /g put||
+psenc InterVariable.ttf 0 len=68 fnv=1991480530725d64
+psenc InterVariable.ttf 0 first=256 array 0 1 255 {1 index exch/.notdef put} for
+font InterVariable-Italic.ttf upem=2048 nglyphs=2889
+psname InterVariable-Italic.ttf InterVariableItalic
+fullname InterVariable-Italic.ttf Inter Variable Italic Italic
+tags InterVariable-Italic.ttf GDEF GPOS GSUB HVAR MVAR OS/2 STAT avar cmap fvar glyf gvar head hhea hmtx loca maxp name post
+bbox InterVariable-Italic.ttf A g=2 ok=1 -41.0000 0.0000 1309.0000 1490.0000
+bbox InterVariable-Italic.ttf g g=628 ok=1 25.0000 -442.0000 1166.0000 1574.0000
+bbox InterVariable-Italic.ttf space g=1740 ok=1 0.0000 0.0000 0.0000 0.0000
+bbox-bad InterVariable-Italic.ttf g=2894 ok=1 0.0000 0.0000 0.0000 0.0000
+bbox-count0 InterVariable-Italic.ttf ok=1 1.0000 2.0000 3.0000 4.0000
+varaxes InterVariable-Italic.ttf n=2
+ kCGFontVariationAxisDefaultValue=num[type=6]=14 kCGFontVariationAxisMaxValue=num[type=6]=32 kCGFontVariationAxisMinValue=num[type=6]=14 kCGFontVariationAxisName=Optical size
+ kCGFontVariationAxisDefaultValue=num[type=6]=400 kCGFontVariationAxisMaxValue=num[type=6]=900 kCGFontVariationAxisMinValue=num[type=6]=100 kCGFontVariationAxisName=Weight
+variations InterVariable-Italic.ttf n=2 Optical size=num[type=6]=14 Weight=num[type=6]=400
+copyvar InterVariable-Italic.ttf InterVariableItalic
+copyvar-wght700 InterVariable-Italic.ttf ok
+variations copyvar-wght700-variations n=2 Optical size=num[type=6]=14 Weight=num[type=6]=700
+var bbox copyvar-wght700-bboxA A g=2 ok=1 -45.0000 0.0000 1433.0000 1490.0000
+copyvar-wght700-psname InterVariable-Italic.ttf InterVariableItalic-Bold
+copyvar-case InterVariable-Italic.ttf Weight ok
+variations copyvar-case-variations n=2 Optical size=num[type=6]=14 Weight=num[type=6]=650
+copyvar-case-psname InterVariable-Italic.ttf InterVariableItalic_opsz_wght28A0000
+var bbox copyvar-case-bboxA A g=2 ok=1 -44.0000 0.0000 1412.0000 1490.0000
+copyvar-case InterVariable-Italic.ttf Optical size ok
+variations copyvar-case-variations n=2 Optical size=num[type=6]=17.5 Weight=num[type=6]=400
+copyvar-case-psname InterVariable-Italic.ttf InterVariableItalic_opsz118000_wght
+var bbox copyvar-case-bboxA A g=2 ok=1 -47.0000 0.0000 1308.0000 1490.0000
+copyvar-case InterVariable-Italic.ttf FOO ok
+variations copyvar-case-variations n=2 Optical size=num[type=6]=14 Weight=num[type=6]=400
+copyvar-case-psname InterVariable-Italic.ttf InterVariableItalic
+var bbox copyvar-case-bboxA A g=2 ok=1 -41.0000 0.0000 1309.0000 1490.0000
+copyvar-case InterVariable-Italic.ttf Weight ok
+variations copyvar-case-variations n=2 Optical size=num[type=6]=14 Weight=num[type=6]=1000
+copyvar-case-psname InterVariable-Italic.ttf InterVariableItalic_opsz_wght3E80000
+var bbox copyvar-case-bboxA A g=2 ok=1 -47.0000 0.0000 1536.0000 1490.0000
+copyvar-case InterVariable-Italic.ttf Weight ok
+variations copyvar-case-variations n=2 Optical size=num[type=6]=14 Weight=num[type=6]=400.5
+copyvar-case-psname InterVariable-Italic.ttf InterVariableItalic_opsz_wght1908000
+var bbox copyvar-case-bboxA A g=2 ok=1 -41.0000 0.0000 1310.0000 1490.0000
+copyvar-copy-copy InterVariable-Italic.ttf ok
+variations copyvar-copy-copy-variations n=2 Optical size=num[type=6]=17.5 Weight=num[type=6]=650
+copyvar-copy-copy-psname InterVariable-Italic.ttf InterVariableItalic_opsz118000_wght28A0000
+copyvar-empty InterVariable-Italic.ttf ok
+copyvar-empty-psname InterVariable-Italic.ttf InterVariableItalic
+cansubset InterVariable-Italic.ttf 1 1
+cansubset InterVariable-Italic.ttf 3 0
+cansubset InterVariable-Italic.ttf 42 1
+psenc2 InterVariable-Italic.ttf len=93 text=256 array 0 1 255 {1 index exch/.notdef put} for|dup 65 /A put|dup 66 /B put|dup 103 /g put||
+psenc InterVariable-Italic.ttf 0 len=68 fnv=1991480530725d64
+psenc InterVariable-Italic.ttf 0 first=256 array 0 1 255 {1 index exch/.notdef put} for
+platformfont-null null
+F119-DONE

@@ -6,9 +6,14 @@
 #import <Foundation/NSData.h>
 #import <Foundation/NSCharacterSet.h>
 #import <Foundation/NSNumber.h>
+#import <CoreFoundation/CoreFoundation.h>
 #include <dirent.h>
+#include <stdio.h>
 #include <string.h>
+#include <math.h>
 #include FT_TRUETYPE_TABLES_H
+#include FT_MULTIPLE_MASTERS_H
+#include FT_SFNT_NAMES_H
 
 @implementation O2Font_freetype
 
@@ -46,7 +51,7 @@ FT_Library freeTypeLibrary;
     const char *postScript=FT_Get_Postscript_Name(_face);
 
     if(postScript!=NULL)
-     _name=[[NSString alloc] initWithUTF8String:postScript];
+     _name=(NSString *)CFStringCreateWithCString(NULL,postScript,kCFStringEncodingUTF8);
    }
    
    int i,numberOfCharMaps=_face->num_charmaps;
@@ -169,6 +174,284 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
    return [data retain];
 }
 
+static BOOL O2FontHasVariations(FT_Face face) {
+   return face!=NULL && (face->face_flags&FT_FACE_FLAG_MULTIPLE_MASTERS)!=0;
+}
+
+/* Values that cross the CGFont boundary must be real CF objects: Foundation
+   strings from formatting or dictionaries built with Foundation classes are
+   not toll-free bridged (the guest traps in CFGetTypeID), while CF objects
+   are NSCF subclasses and work as NSString/NSDictionary/NSArray too. */
+static void O2CFDictionarySetDouble(CFMutableDictionaryRef dict,CFStringRef key,double value) {
+   CFNumberRef number=CFNumberCreate(NULL,kCFNumberDoubleType,&value);
+
+   CFDictionarySetValue(dict,key,number);
+   CFRelease(number);
+}
+
+static NSString *O2FontSfntName(FT_Face face,FT_UInt nameID) {
+   FT_UInt count=FT_Get_Sfnt_Name_Count(face),i;
+   NSString *fallback=nil;
+
+   for(i=0;i<count;i++){
+    FT_SfntName name;
+
+    if(FT_Get_Sfnt_Name(face,i,&name)!=0 || name.name_id!=nameID)
+     continue;
+    if(name.platform_id==3 && (name.encoding_id==1 || name.encoding_id==10) && name.language_id==0x409){
+     NSUInteger units=name.string_len/2,k;
+     unichar *chars=NSZoneMalloc(NULL,sizeof(unichar)*(units?units:1));
+     CFStringRef result;
+
+     for(k=0;k<units;k++)
+      chars[k]=(unichar)((name.string[2*k]<<8)|name.string[2*k+1]);
+     result=CFStringCreateWithCharacters(NULL,chars,units);
+     NSZoneFree(NULL,chars);
+     return (NSString *)result;
+    }
+    if(fallback==nil && name.platform_id==1)
+     fallback=(NSString *)CFStringCreateWithBytes(NULL,name.string,name.string_len,kCFStringEncodingMacRoman,false);
+   }
+   return fallback;
+}
+
+/* FreeType synthesizes names for some registered axes ("OpticalSize")
+   while the host uses the fvar axis name from the font's name table
+   ("Optical size"), so prefer the font's own name. */
+static CFStringRef O2FontAxisName(FT_Face face,FT_UInt index,FT_Var_Axis *axis) {
+   CFStringRef name=nil;
+   FT_ULong length=0;
+
+   if(FT_Load_Sfnt_Table(face,FT_MAKE_TAG('f','v','a','r'),0,NULL,&length)==0 && length>=16){
+    unsigned char *table=NSZoneMalloc(NULL,length);
+
+    if(FT_Load_Sfnt_Table(face,FT_MAKE_TAG('f','v','a','r'),0,table,&length)==0){
+     FT_UInt axesOffset=(table[4]<<8)|table[5],count=(table[8]<<8)|table[9],size=(table[10]<<8)|table[11];
+
+     if(index<count && size>=20 && (axesOffset+(index+1)*size)<=length){
+      FT_UInt nameID=(table[axesOffset+index*size+18]<<8)|table[axesOffset+index*size+19];
+
+      name=(CFStringRef)O2FontSfntName(face,nameID);
+     }
+    }
+    NSZoneFree(NULL,table);
+   }
+   if(name==nil)
+    name=CFStringCreateWithCString(NULL,axis->name,kCFStringEncodingUTF8);
+   return name;
+}
+
+static long long O2FontAxisFixedValue(FT_Face face,FT_UInt index,FT_Var_Axis *axis,NSDictionary *variations) {
+   CFStringRef name=O2FontAxisName(face,index,axis);
+   NSNumber *value=[variations objectForKey:(NSString *)name];
+   long long fixed=value!=nil ? llround([value doubleValue]*65536.0) : axis->def;
+
+   CFRelease(name);
+   return fixed;
+}
+
+-(NSArray *)copyVariationAxes {
+   FT_MM_Var *mm=NULL;
+   CFMutableArrayRef result;
+
+   if(!O2FontHasVariations(_face) || FT_Get_MM_Var(_face,&mm)!=0 || mm==NULL)
+    return nil;
+   result=CFArrayCreateMutable(NULL,mm->num_axis,&kCFTypeArrayCallBacks);
+   {
+    FT_UInt i;
+
+    for(i=0;i<mm->num_axis;i++){
+     FT_Var_Axis *axis=&mm->axis[i];
+     CFMutableDictionaryRef entry=CFDictionaryCreateMutable(NULL,4,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks);
+     CFStringRef name=O2FontAxisName(_face,i,axis);
+
+     CFDictionarySetValue(entry,CFSTR("kCGFontVariationAxisName"),name);
+     CFRelease(name);
+     O2CFDictionarySetDouble(entry,CFSTR("kCGFontVariationAxisMinValue"),axis->minimum/65536.0);
+     O2CFDictionarySetDouble(entry,CFSTR("kCGFontVariationAxisMaxValue"),axis->maximum/65536.0);
+     O2CFDictionarySetDouble(entry,CFSTR("kCGFontVariationAxisDefaultValue"),axis->def/65536.0);
+     CFArrayAppendValue(result,entry);
+     CFRelease(entry);
+    }
+   }
+   FT_Done_MM_Var(freeTypeLibrary,mm);
+   return (NSArray *)result;
+}
+
+-(NSDictionary *)copyVariations {
+   FT_MM_Var *mm=NULL;
+   CFMutableDictionaryRef result;
+
+   if(!O2FontHasVariations(_face) || FT_Get_MM_Var(_face,&mm)!=0 || mm==NULL)
+    return nil;
+   result=CFDictionaryCreateMutable(NULL,mm->num_axis,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks);
+   {
+    FT_UInt i;
+
+    for(i=0;i<mm->num_axis;i++){
+     FT_Var_Axis *axis=&mm->axis[i];
+     CFStringRef name=O2FontAxisName(_face,i,axis);
+     NSNumber *value=[_variations objectForKey:(NSString *)name];
+
+     O2CFDictionarySetDouble(result,name,value!=nil ? [value doubleValue] : axis->def/65536.0);
+     CFRelease(name);
+    }
+   }
+   FT_Done_MM_Var(freeTypeLibrary,mm);
+   return (NSDictionary *)result;
+}
+
+-(void)applyVariationCoordinates {
+   FT_MM_Var *mm=NULL;
+   FT_Fixed *coords;
+   FT_UInt i;
+
+   if(!O2FontHasVariations(_face) || FT_Get_MM_Var(_face,&mm)!=0 || mm==NULL)
+    return;
+   coords=NSZoneMalloc(NULL,sizeof(FT_Fixed)*mm->num_axis);
+   for(i=0;i<mm->num_axis;i++){
+    FT_Var_Axis *axis=&mm->axis[i];
+    CFStringRef name=O2FontAxisName(_face,i,axis);
+    NSNumber *value=[_variations objectForKey:(NSString *)name];
+
+    coords[i]=value!=nil ? (FT_Fixed)llround([value doubleValue]*65536.0) : axis->def;
+    CFRelease(name);
+   }
+   FT_Set_Var_Design_Coordinates(_face,mm->num_axis,coords);
+   NSZoneFree(NULL,coords);
+   FT_Done_MM_Var(freeTypeLibrary,mm);
+}
+
+-(NSString *)copyPostScriptName {
+   FT_MM_Var *mm=NULL;
+   BOOL allDefault=YES;
+   FT_UInt i;
+
+   if(_variations==nil || !O2FontHasVariations(_face) || FT_Get_MM_Var(_face,&mm)!=0 || mm==NULL)
+    return [super copyPostScriptName];
+
+   for(i=0;i<mm->num_axis;i++){
+    if(O2FontAxisFixedValue(_face,i,&mm->axis[i],_variations)!=mm->axis[i].def)
+     allDefault=NO;
+   }
+   if(allDefault){
+    FT_Done_MM_Var(freeTypeLibrary,mm);
+    return [_name copy];
+   }
+   for(i=0;i<mm->num_namedstyles;i++){
+    FT_Var_Named_Style *style=&mm->namedstyle[i];
+    BOOL matches=YES;
+    FT_UInt j;
+
+    for(j=0;j<mm->num_axis;j++){
+     if(O2FontAxisFixedValue(_face,j,&mm->axis[j],_variations)!=style->coords[j]){
+      matches=NO;
+      break;
+     }
+    }
+    if(matches){
+     NSString *name=O2FontSfntName(_face,style->psid);
+     if(name!=nil){
+      FT_Done_MM_Var(freeTypeLibrary,mm);
+      return name;
+     }
+    }
+   }
+   {
+    char buffer[1024];
+    int used;
+    const char *base=[_name UTF8String];
+
+    used=snprintf(buffer,sizeof(buffer),"%s",base!=NULL ? base : "");
+    for(i=0;i<mm->num_axis;i++){
+     FT_Var_Axis *axis=&mm->axis[i];
+     long long fixed=O2FontAxisFixedValue(_face,i,axis,_variations);
+     char tag[5];
+
+     tag[0]=(char)(axis->tag>>24); tag[1]=(char)(axis->tag>>16);
+     tag[2]=(char)(axis->tag>>8); tag[3]=(char)axis->tag; tag[4]=0;
+     if(used<0 || used>=(int)sizeof(buffer))
+      break;
+     used+=snprintf(buffer+used,sizeof(buffer)-used,"_%s",tag);
+     if(fixed!=axis->def && used>=0 && used<(int)sizeof(buffer))
+      used+=snprintf(buffer+used,sizeof(buffer)-used,"%llX",fixed);
+    }
+    FT_Done_MM_Var(freeTypeLibrary,mm);
+    return (NSString *)CFStringCreateWithCString(NULL,buffer,kCFStringEncodingUTF8);
+   }
+}
+
+/* Host full name for variable fonts is the sfnt full name with the
+   subfamily appended ("Inter Variable" + "Regular"); static fonts use the
+   plain full name. */
+-(NSString *)copyFullName {
+   NSString *full=O2FontSfntName(_face,4);
+
+   if(full==nil)
+    return [super copyFullName];
+   if(O2FontHasVariations(_face)){
+    NSString *style=O2FontSfntName(_face,2);
+
+    if(style!=nil){
+     const char *fullCString=[full UTF8String];
+     const char *styleCString=[style UTF8String];
+     char buffer[512];
+     CFStringRef combined;
+
+     snprintf(buffer,sizeof(buffer),"%s %s",fullCString!=NULL ? fullCString : "",styleCString!=NULL ? styleCString : "");
+     combined=CFStringCreateWithCString(NULL,buffer,kCFStringEncodingUTF8);
+     [full release];
+     [style release];
+     return (NSString *)combined;
+    }
+   }
+   return full;
+}
+
+-(O2Font *)copyWithVariations:(NSDictionary *)variations {
+   O2Font_freetype *copy;
+   NSMutableDictionary *merged;
+
+   if(!O2FontHasVariations(_face))
+    return [self retain];
+   copy=[[O2Font_freetype alloc] initWithDataProvider:_provider];
+   merged=[NSMutableDictionary dictionary];
+   if(_variations!=nil)
+    [merged addEntriesFromDictionary:_variations];
+   if(variations!=nil){
+    NSEnumerator *keys=[variations keyEnumerator];
+    NSString *key;
+
+    while((key=[keys nextObject])!=nil){
+     if(![key isKindOfClass:[NSString class]])
+      continue;
+     if([variations objectForKey:key]!=nil && [[variations objectForKey:key] isKindOfClass:[NSNumber class]])
+      [merged setObject:[variations objectForKey:key] forKey:key];
+    }
+   }
+   {
+    FT_MM_Var *mm=NULL;
+    NSMutableDictionary *known=[NSMutableDictionary dictionary];
+
+    if(FT_Get_MM_Var(_face,&mm)==0 && mm!=NULL){
+     FT_UInt i;
+
+     for(i=0;i<mm->num_axis;i++){
+      CFStringRef name=O2FontAxisName(_face,i,&mm->axis[i]);
+      id value=[merged objectForKey:(NSString *)name];
+
+      if(value!=nil)
+       [known setObject:value forKey:(NSString *)name];
+      CFRelease(name);
+     }
+     FT_Done_MM_Var(freeTypeLibrary,mm);
+    }
+    [copy setVariations:known];
+   }
+   [copy applyVariationCoordinates];
+   return copy;
+}
+
 -(NSArray *)copyTableTags {
    NSMutableArray *result=[NSMutableArray array];
 
@@ -206,7 +489,7 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
     return nil;
    if(FT_Get_Glyph_Name(_face,glyph,buffer,sizeof(buffer))!=0)
     return nil;
-   return [[NSString alloc] initWithCString:buffer encoding:NSUTF8StringEncoding];
+   return (NSString *)CFStringCreateWithCString(NULL,buffer,kCFStringEncodingUTF8);
 }
 
 -(O2Glyph)glyphWithGlyphName:(NSString *)name {

@@ -18,6 +18,12 @@ typedef unsigned short CGFontIndex;
 
 typedef uint16_t CGGlyph;
 
+typedef CF_ENUM(int32_t, CGFontPostScriptFormat) {
+    kCGFontPostScriptFormatType1 = 1,
+    kCGFontPostScriptFormatType3 = 3,
+    kCGFontPostScriptFormatType42 = 42
+};
+
 COREGRAPHICS_EXPORT CGFontRef CGFontCreateWithFontName(CFStringRef name);
 COREGRAPHICS_EXPORT CGFontRef CGFontCreateWithDataProvider(CGDataProviderRef provider);
 COREGRAPHICS_EXPORT CGFontRef CGFontRetain(CGFontRef self);
@@ -42,3 +48,20 @@ COREGRAPHICS_EXPORT CFStringRef CGFontCopyGlyphNameForGlyph(CGFontRef self, CGGl
 
 COREGRAPHICS_EXPORT CFDataRef CGFontCopyTableForTag(CGFontRef self, uint32_t tag);
 COREGRAPHICS_EXPORT CFTypeID CGFontGetTypeID(void);
+
+COREGRAPHICS_EXPORT CFStringRef CGFontCopyPostScriptName(CGFontRef self);
+COREGRAPHICS_EXPORT CFArrayRef CGFontCopyTableTags(CGFontRef self);
+COREGRAPHICS_EXPORT bool CGFontGetGlyphBBoxes(CGFontRef self, const CGGlyph *glyphs, size_t count, CGRect *bboxes);
+
+COREGRAPHICS_EXPORT CFArrayRef CGFontCopyVariationAxes(CGFontRef self);
+COREGRAPHICS_EXPORT CFDictionaryRef CGFontCopyVariations(CGFontRef self);
+COREGRAPHICS_EXPORT CGFontRef CGFontCreateCopyWithVariations(CGFontRef self, CFDictionaryRef variations);
+COREGRAPHICS_EXPORT CGFontRef CGFontCreateWithPlatformFont(void *platformFontReference);
+
+COREGRAPHICS_EXPORT bool CGFontCanCreatePostScriptSubset(CGFontRef self, CGFontPostScriptFormat format);
+COREGRAPHICS_EXPORT CFDataRef CGFontCreatePostScriptEncoding(CGFontRef self, const CGGlyph encoding[256]);
+
+COREGRAPHICS_EXPORT const CFStringRef kCGFontVariationAxisName;
+COREGRAPHICS_EXPORT const CFStringRef kCGFontVariationAxisMinValue;
+COREGRAPHICS_EXPORT const CFStringRef kCGFontVariationAxisMaxValue;
+COREGRAPHICS_EXPORT const CFStringRef kCGFontVariationAxisDefaultValue;

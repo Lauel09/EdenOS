@@ -8,6 +8,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <CoreGraphics/CGFont.h>
 #import <Onyx2D/O2Font.h>
+#import <Foundation/NSData.h>
+#import <Foundation/NSArray.h>
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSString.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../Libraries/Libsystem/eden_unimpl.h"
 
 CGFontRef CGFontCreateWithFontName(CFStringRef name) {
    return O2FontCreateWithFontName((NSString *)name);
@@ -84,4 +92,119 @@ CFStringRef CGFontCopyGlyphNameForGlyph(CGFontRef self,CGGlyph glyph) {
 
 CFDataRef CGFontCopyTableForTag(CGFontRef self,uint32_t tag) {
    return (CFDataRef)O2FontCopyTableForTag(self,tag);
+}
+
+const CFStringRef kCGFontVariationAxisName = CFSTR("kCGFontVariationAxisName");
+const CFStringRef kCGFontVariationAxisMinValue = CFSTR("kCGFontVariationAxisMinValue");
+const CFStringRef kCGFontVariationAxisMaxValue = CFSTR("kCGFontVariationAxisMaxValue");
+const CFStringRef kCGFontVariationAxisDefaultValue = CFSTR("kCGFontVariationAxisDefaultValue");
+
+CFStringRef CGFontCopyPostScriptName(CGFontRef self) {
+   return (CFStringRef)O2FontCopyPostScriptName(self);
+}
+
+/* The host array holds the tags as raw integer values, not CF objects
+   (CFGetTypeID on an element traps), so build it with NULL callbacks. */
+CFArrayRef CGFontCopyTableTags(CGFontRef self) {
+   NSArray *tags=O2FontCopyTableTags(self);
+   CFIndex count,i;
+   const void **values;
+   CFArrayRef result;
+
+   if(tags==NULL)
+    return NULL;
+   count=[tags count];
+   values=malloc(sizeof(void *)*(count?count:1));
+   for(i=0;i<count;i++)
+    values[i]=(const void *)(uintptr_t)[[tags objectAtIndex:i] unsignedIntValue];
+   result=CFArrayCreate(NULL,values,count,NULL);
+   free(values);
+   [tags release];
+   return result;
+}
+
+bool CGFontGetGlyphBBoxes(CGFontRef self,const CGGlyph *glyphs,size_t count,CGRect *bboxes) {
+   size_t i;
+
+   if(self==NULL)
+    return false;
+   for(i=0;i<count;i++)
+    bboxes[i]=[(O2Font *)self inkBoundsForGlyph:glyphs[i]];
+   return true;
+}
+
+CFArrayRef CGFontCopyVariationAxes(CGFontRef self) {
+   return (CFArrayRef)O2FontCopyVariationAxes(self);
+}
+
+CFDictionaryRef CGFontCopyVariations(CGFontRef self) {
+   return (CFDictionaryRef)O2FontCopyVariations(self);
+}
+
+CGFontRef CGFontCreateCopyWithVariations(CGFontRef self,CFDictionaryRef variations) {
+   return O2FontCreateCopyWithVariations(self,(NSDictionary *)variations);
+}
+
+CGFontRef CGFontCreateWithPlatformFont(void *platformFontReference) {
+   (void)platformFontReference;
+   EDEN_UNIMPL_LOG("CoreGraphics", CGFontCreateWithPlatformFont);
+   return NULL;
+}
+
+bool CGFontCanCreatePostScriptSubset(CGFontRef self,CGFontPostScriptFormat format) {
+   NSData *glyf;
+
+   if(self==NULL)
+    return false;
+   switch(format){
+    case kCGFontPostScriptFormatType1:
+     return true;
+    case kCGFontPostScriptFormatType3:
+     return false;
+    case kCGFontPostScriptFormatType42:
+     glyf=(NSData *)O2FontCopyTableForTag(self,'glyf');
+     if(glyf==NULL)
+      return false;
+     [glyf release];
+     return true;
+    default:
+     return false;
+   }
+}
+
+/* Host format: the default .notdef fill line, then one "dup code /name put"
+   line per named glyph in code order. Only glyf-backed fonts get the final
+   blank line; CFF fonts end after the last dup line. */
+CFDataRef CGFontCreatePostScriptEncoding(CGFontRef self,const CGGlyph encoding[256]) {
+   NSMutableData *result=[NSMutableData data];
+   const char *head="256 array 0 1 255 {1 index exch/.notdef put} for\n";
+   NSData *glyf;
+   int code;
+
+   [result appendBytes:head length:strlen(head)];
+   for(code=0;code<256;code++){
+    CFStringRef name;
+    char line[512];
+    char nameBuffer[256];
+    int length;
+
+    if(encoding[code]==0)
+     continue;
+    name=CGFontCopyGlyphNameForGlyph(self,encoding[code]);
+    if(name==NULL)
+     continue;
+    if(!CFStringGetCString(name,nameBuffer,sizeof(nameBuffer),kCFStringEncodingUTF8)){
+     CFRelease(name);
+     continue;
+    }
+    CFRelease(name);
+    length=snprintf(line,sizeof(line),"dup %d /%s put\n",code,nameBuffer);
+    [result appendBytes:line length:length];
+   }
+   glyf=(NSData *)O2FontCopyTableForTag(self,'glyf');
+   if(glyf!=NULL){
+    [result appendBytes:"\n" length:1];
+    [glyf release];
+   }
+   return (CFDataRef)[result copy];
 }
