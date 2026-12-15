@@ -1,0 +1,59 @@
+pol.x509 p=1 type=1 name=basicX509 oidstr=1.2.840.113635.100.1.2 oid=0/9/03856850 val=0/0/00000000
+pol.x509 props=1 {SecPolicyOid=1.2.840.113635.100.1.2}
+pol.ssl.s p=1 type=1 name=sslServer oidstr=1.2.840.113635.100.1.3.1 oid=0/9/048569e3 val=0/0/00000000
+pol.ssl.s props=1 {SecPolicyOid=1.2.840.113635.100.1.3}
+pol.ssl.c p=1 type=1 name=sslClient oidstr=1.2.840.113635.100.1.3.2 oid=0/9/048569e3 val=0/11/431ceb26
+pol.ssl.c props=3 {SecPolicyClient=1,SecPolicyName=example.com,SecPolicyOid=1.2.840.113635.100.1.3}
+pol.ssl.s.host p=1 type=1 name=sslServer oidstr=1.2.840.113635.100.1.3.1 oid=0/9/048569e3 val=0/11/431ceb26
+pol.ssl.s.host props=2 {SecPolicyName=example.com,SecPolicyOid=1.2.840.113635.100.1.3}
+pol.rev0 p=0
+pol.rev p=1 type=1 name=revocation oidstr=1.2.840.113635.100.1.21 oid=0/9/fa855a25 val=0/0/00000000
+pol.rev props=1 {SecPolicyOid=1.2.840.113635.100.1.21}
+pol.oid.x509 p=1 type=1 name=basicX509 oidstr=1.2.840.113635.100.1.2 oid=0/9/03856850 val=0/0/00000000
+pol.oid.x509 props=1 {SecPolicyOid=1.2.840.113635.100.1.2}
+pol.oid.ssl p=0
+pol.oid.rev p=1 type=1 name=revocation oidstr=1.2.840.113635.100.1.21 oid=0/9/fa855a25 val=0/0/00000000
+pol.oid.rev props=1 {SecPolicyOid=1.2.840.113635.100.1.21}
+pol.oid.bad p=0
+pol.oid.sslbase p=1 type=1 name=sslServer oidstr=1.2.840.113635.100.1.3.1 oid=0/9/048569e3 val=0/0/00000000
+pol.oid.sslbase props=1 {SecPolicyOid=1.2.840.113635.100.1.3}
+pol.oid.ssl31 p=0
+pol.dict.ssl p=1 type=1 name=sslClient oidstr=1.2.840.113635.100.1.3.2 oid=0/9/048569e3 val=0/6/de8d1ad8
+pol.dict.ssl props=3 {SecPolicyClient=1,SecPolicyName=MyName,SecPolicyOid=1.2.840.113635.100.1.3}
+pol.dict.rev p=1 type=1 name=revocation oidstr=1.2.840.113635.100.1.21 oid=0/9/fa855a25 val=0/0/00000000
+pol.dict.rev props=1 {SecPolicyOid=1.2.840.113635.100.1.21}
+pol.dict.bad p=0
+pol.dict.ssl.srv p=1 type=1 name=sslServer oidstr=1.2.840.113635.100.1.3.1 oid=0/9/048569e3 val=0/6/de8d1ad8
+pol.dict.ssl.srv props=2 {SecPolicyName=MyName,SecPolicyOid=1.2.840.113635.100.1.3}
+pol.dict.ssl.host p=1 type=1 name=sslServer oidstr=1.2.840.113635.100.1.3.1 oid=0/9/048569e3 val=0/11/431ceb26
+pol.dict.ssl.host props=2 {SecPolicyName=example.com,SecPolicyOid=1.2.840.113635.100.1.3}
+pol.set name=Renamed
+pol.set props=1 {SecPolicyOid=1.2.840.113635.100.1.2}
+pol.setname.ssl val=0/0/00000000
+rnd.16 rc=0,0 changed=1 distinct=1
+rnd.nullref rc=0
+rnd.zero rc=0 untouched=1
+rnd.default nonnull=0
+dig.sha1 t=1 type=1 set=1 out=20/df67dc2a attr=(null) same=0
+dig.sha256 t=1 type=1 set=1 out=32/9224f3f5 attr=(null) same=0
+dig.sha384 t=1 type=1 set=1 out=48/757f2b58 attr=(null) same=0
+dig.md5 t=1 type=1 set=1 out=16/82149ae1 attr=(null) same=0
+dig.bogus t=0 err=6
+cert.type=1
+cert.summary=B45 Probe
+cert.cn st=0 v=B45 Probe
+cert.subjstr=CN=B45 Probe
+cert.normsubj=22/117af8e5
+cert.normiss=22/117af8e5
+cert.serial=20/5aff824f err=0
+cert.email st=0 n=0
+cert.country n=-1
+cert.company=(null)
+cert.dns n=-1
+trust.create st=0 t=1 count=1
+trust.result st=0 res=5
+trust.props n=1
+trust.p0 props=2 {error=CSSMERR_TP_NOT_TRUSTED,title=B45 Probe}
+trust.eval st=0 res=5
+trust.fetch st=0 v=0
+trust.verifytime=1

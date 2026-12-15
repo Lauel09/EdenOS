@@ -274,7 +274,9 @@ static SecPolicyRef policy_new(int kind, bool server, CFStringRef hostname) {
                        server ? CFSTR("1.2.840.113635.100.1.3.1") : CFSTR("1.2.840.113635.100.1.3.2");
     p->oidStr = xstrdup_cf(oidS);
     if (p->oidStr) {
-        p->oidDerLen = oid_str_to_der(p->oidStr, p->oidDer, (uint32_t)sizeof p->oidDer);
+        /* SecPolicyGetOID vends the base SSL OID even though the policy string carries the server/client suffix. */
+        const char *derSrc = kind == 1 ? "1.2.840.113635.100.1.3" : p->oidStr;
+        p->oidDerLen = oid_str_to_der(derSrc, p->oidDer, (uint32_t)sizeof p->oidDer);
         p->oid = CFStringCreateWithCString(kCFAllocatorDefault, p->oidStr, kCFStringEncodingUTF8);
     }
     const char *n = kind == 0 ? "basicX509" : kind == 1 ? (server ? "sslServer" : "sslClient") : kind == 2 ? "revocation" : NULL;
@@ -324,8 +326,6 @@ static int policy_kind_for_oid(CFTypeRef oid, bool *serverOut) {
     static const struct { const char *oid; int kind; bool server; } oids[] = {
         {"1.2.840.113635.100.1.2", 0, true},
         {"1.2.840.113635.100.1.3", 1, true},
-        {"1.2.840.113635.100.1.3.1", 1, true},
-        {"1.2.840.113635.100.1.3.2", 1, false},
         {"1.2.840.113635.100.1.21", 2, true},
     };
     if (serverOut) *serverOut = true;
@@ -368,7 +368,6 @@ SecPolicyRef SecPolicyCreateWithProperties(CFTypeRef policyIdentifier, CFDiction
     p->client = (kind == 1 && client);
     p->server = kind == 1 ? !p->client : server;
     p->revFlags = flags;
-    if (name) SecPolicySetName(p, name);
     return p;
 }
 OSStatus SecPolicyGetOID(SecPolicyRef policy, CSSM_OID *oid) {
@@ -735,7 +734,8 @@ OSStatus SecTrustEvaluate(SecTrustRef trust, SecTrustResultType *result) {
 
 OSStatus SecTrustGetTrustResult(SecTrustRef trust, SecTrustResultType *result) {
     if (!trust || !result) return ERR_PARAM;
-    *result = (SecTrustResultType)(trust->evaluated ? trust->evalResult : 0);
+    evaluate_trust(trust);
+    *result = (SecTrustResultType)trust->evalResult;
     return 0;
 }
 
@@ -857,7 +857,7 @@ CFDictionaryRef SecPolicyCopyProperties(SecPolicyRef policy) {
     if (p->magic != SEC_MAGIC_POLICY && CFGetTypeID(policy) != SecPolicyGetTypeID()) return NULL;
     CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     if (!d) return NULL;
-    const char *oids = p->oidStr ? p->oidStr : (p->kind == 1 ? "1.2.840.113635.100.1.3" : p->kind == 2 ? "1.2.840.113635.100.1.21" : "1.2.840.113635.100.1.2");
+    const char *oids = p->kind == 1 ? "1.2.840.113635.100.1.3" : p->oidStr ? p->oidStr : (p->kind == 2 ? "1.2.840.113635.100.1.21" : "1.2.840.113635.100.1.2");
     CFStringRef oid = CFStringCreateWithCString(kCFAllocatorDefault, oids, kCFStringEncodingUTF8);
     if (oid) { CFDictionarySetValue(d, kSecPolicyOid, oid); CFRelease(oid); }
     if (p->kind == 1 && p->hostname) {
@@ -901,7 +901,7 @@ static CFStringRef cert_title(SecCertificateRef cert) {
 static const char *trust_error_string(SecTrustRef t) {
     if (!t->evaluated || (t->evalStatus == 0 && (t->evalResult == 4 || t->evalResult == 1))) return "No error.";
     switch (t->evalStatus) {
-    case ERR_NOT_TRUSTED: return "Root certificate is not trusted.";
+    case ERR_NOT_TRUSTED: return "CSSMERR_TP_NOT_TRUSTED";
     case ERR_CREATE_CHAIN: return "Unable to build chain to root certificate.";
     case ERR_NAME_MISMATCH: return "Hostname mismatch.";
     case ERR_CERT_EXPIRED:
@@ -924,7 +924,8 @@ CFArrayRef SecTrustCopyProperties(SecTrustRef trust) {
         CFStringRef title = cert_title(t->chain[i]);
         if (title) { CFDictionarySetValue(d, CFSTR("title"), title); CFRelease(title); }
         if (i == 0) {
-            CFStringRef e = CFStringCreateWithCString(kCFAllocatorDefault, trust_error_string(t), kCFStringEncodingUTF8);
+            const char *es = trust_error_string(t);
+            CFStringRef e = es ? CFStringCreateWithCString(kCFAllocatorDefault, es, kCFStringEncodingUTF8) : NULL;
             if (e) { CFDictionarySetValue(d, CFSTR("error"), e); CFRelease(e); }
         }
         CFArrayAppendValue(out, d);
@@ -2365,6 +2366,11 @@ OSStatus SecPolicyGetValue(SecPolicyRef policy, CSSM_DATA *value) {
     if (p->magic != SEC_MAGIC_POLICY && CFGetTypeID(policy) != SecPolicyGetTypeID()) return ERR_PARAM;
     value->Length = 0;
     value->Data = NULL;
+    /* The legacy value is the SSL hostname (or name property) as UTF-8, vended for the life of the policy. */
+    if (p->kind == 1 && p->hostname) {
+        value->Data = (uint8_t *)p->hostname;
+        value->Length = strlen(p->hostname);
+    }
     return 0;
 }
 
