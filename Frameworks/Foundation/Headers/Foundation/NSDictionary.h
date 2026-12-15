@@ -9,7 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSObject.h>
 #import <Foundation/NSEnumerator.h>
 
-@class NSArray, NSURL;
+@class NSArray, NSURL, NSSet;
 
 @interface NSDictionary : NSObject <NSCoding, NSCopying, NSMutableCopying, NSFastEnumeration>
 
@@ -39,6 +39,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (void)getObjects:(id *)objects andKeys:(id *)keys;
 - (void)getObjects:(id *)objects andKeys:(id *)keys count:(NSUInteger)count;
 - (void)enumerateKeysAndObjectsUsingBlock:(void (^)(id key, id obj, BOOL *stop))block;
+- (void)enumerateKeysAndObjectsWithOptions:(NSUInteger)opts usingBlock:(void (^)(id key, id obj, BOOL *stop))block;
+- (NSSet *)keysOfEntriesPassingTest:(BOOL (^)(id key, id obj, BOOL *stop))predicate;
+- (NSSet *)keysOfEntriesWithOptions:(NSUInteger)opts passingTest:(BOOL (^)(id key, id obj, BOOL *stop))predicate;
+- (NSArray *)keysSortedByValueUsingComparator:(NSComparisonResult (^)(id obj1, id obj2))cmptr;
+- (NSArray *)keysSortedByValueWithOptions:(NSUInteger)opts usingComparator:(NSComparisonResult (^)(id obj1, id obj2))cmptr;
 
 - (BOOL)isEqualToDictionary:(NSDictionary *)dictionary;
 
