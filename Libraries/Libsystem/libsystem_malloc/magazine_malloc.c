@@ -1635,6 +1635,12 @@ szone_statistics_task(task_t task, vm_address_t zone_address,
 		s += mags[mag_index].mag_bytes_free_at_end;
 		t += mags[mag_index].mag_num_objects;
 		u += mags[mag_index].mag_num_bytes_in_objects;
+		/* mag_last_free is a cached free block, not in use. */
+		if (mags[mag_index].mag_last_free) {
+			size_t bytes = TINY_BYTES_FOR_MSIZE(mags[mag_index].mag_last_free_msize);
+			if (t) t--;
+			if (u >= bytes) u -= bytes;
+		}
 	}
 
 	err = reader(task, (vm_address_t)szone->small_rack.magazines, sizeof(magazine_t) * szone->small_rack.num_magazines, (void**)&mags);
@@ -1645,6 +1651,11 @@ szone_statistics_task(task_t task, vm_address_t zone_address,
 		s += mags[mag_index].mag_bytes_free_at_end;
 		t += mags[mag_index].mag_num_objects;
 		u += mags[mag_index].mag_num_bytes_in_objects;
+		if (mags[mag_index].mag_last_free) {
+			size_t bytes = SMALL_BYTES_FOR_MSIZE(mags[mag_index].mag_last_free_msize);
+			if (t) t--;
+			if (u >= bytes) u -= bytes;
+		}
 	}
 
 #if CONFIG_MEDIUM_ALLOCATOR
@@ -1654,6 +1665,11 @@ szone_statistics_task(task_t task, vm_address_t zone_address,
 			s += szone->medium_rack.magazines[mag_index].mag_bytes_free_at_end;
 			t += szone->medium_rack.magazines[mag_index].mag_num_objects;
 			u += szone->medium_rack.magazines[mag_index].mag_num_bytes_in_objects;
+			if (szone->medium_rack.magazines[mag_index].mag_last_free) {
+				size_t bytes = MEDIUM_BYTES_FOR_MSIZE(szone->medium_rack.magazines[mag_index].mag_last_free_msize);
+				if (t) t--;
+				if (u >= bytes) u -= bytes;
+			}
 		}
 	}
 #endif // CONFIG_MEDIUM_ALLOCATOR
