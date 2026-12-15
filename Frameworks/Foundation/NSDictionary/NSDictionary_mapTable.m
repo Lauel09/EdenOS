@@ -49,7 +49,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
        }
 
     id key=[keys[i] copy];
-    NSMapInsert(_table,key,objects[i]);
+    if(NSMapGet(_table,key)==nil)
+     NSMapInsert(_table,key,objects[i]);
     [key release];
    }
    return self;

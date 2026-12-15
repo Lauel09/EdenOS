@@ -37,6 +37,10 @@ NSString * const NSGregorianCalendar=@"gregorian";
 -initWithCalendarIdentifier:(NSString *)identifier {
    _identifier=[identifier copy];
    _timeZone=[[NSTimeZone defaultTimeZone] copy];
+   if([identifier isEqualToString:NSGregorianCalendar]){
+    _firstWeekday=1;
+    _minimumDaysInFirstWeek=1;
+   }
    return self;
 }
 
@@ -97,6 +101,8 @@ NSString * const NSGregorianCalendar=@"gregorian";
 }
 
 -(NSRange)rangeOfUnit:(NSCalendarUnit)unit inUnit:(NSCalendarUnit)inUnit forDate:(NSDate *)date {
+   if(unit==NSWeekdayCalendarUnit)
+    return NSMakeRange(1,7);
    NSUnimplementedMethod();
    return NSMakeRange(0,0);
 }
@@ -129,7 +135,7 @@ NSString * const NSGregorianCalendar=@"gregorian";
    if(flags&NSWeekCalendarUnit)
     NSUnimplementedMethod();
    if(flags&NSWeekdayCalendarUnit)
-    [result setWeekday:NSWeekdayFromTimeInterval(interval)];
+    [result setWeekday:NSWeekdayFromTimeInterval(interval)+1];
    if(flags&NSWeekdayOrdinalCalendarUnit)
     NSUnimplementedMethod();
 #if 0

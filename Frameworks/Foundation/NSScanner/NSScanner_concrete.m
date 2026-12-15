@@ -607,19 +607,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         NSAutoreleasePool *pool = [NSAutoreleasePool new];
         NSString    *subStr = [_string substringFromIndex:_location];
         
-        if([subStr length] < [string length]) {
-            _location = oldLocation;
-            [pool drain];
-            NSZoneFree(NULL, result);
-            return NO;
-        } 
-		
 		// Skip any leading char from the skip set
         unichar unicode=[_string characterAtIndex:_location];
 		if (scanStarted == NO && [_skipSet characterIsMember:unicode]) {
                  [pool drain];
            continue;
 	    } 
+		
+        if([subStr length] < [string length]) {
+            scanStarted = YES;
+            result[resultLength++] = unicode;
+            [pool drain];
+            continue;
+        } 
 		
 		if ([subStr compare:string options:compareOption range:range] == NSOrderedSame) {
             if (scanStarted) {
@@ -637,13 +637,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                     continue;
                 }
                 else {
-                    if (stringp != NULL)
-                        *stringp = [[NSString alloc] initWithCharacters:result length:resultLength];
-                    
+                    _location = oldLocation;
                     [pool drain];
-                    if (stringp != NULL) [*stringp autorelease];
                     NSZoneFree(NULL, result);
-                    return YES;
+                    return NO;
                 }
             }
         } else {

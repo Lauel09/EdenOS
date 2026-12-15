@@ -210,6 +210,7 @@ FOUNDATION_EXPORT const NSUInteger NSMaximumStringLength;
 - (const char *)UTF8String;
 
 - (NSString *)stringByReplacingPercentEscapesUsingEncoding:(NSStringEncoding)encoding;
+- (NSString *)stringByRemovingPercentEncoding;
 - (NSString *)stringByAddingPercentEscapesUsingEncoding:(NSStringEncoding)encoding;
 - (NSString *)stringByAddingPercentEncodingWithAllowedCharacters:(NSCharacterSet *)allowedCharacters;
 

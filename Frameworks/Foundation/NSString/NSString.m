@@ -22,6 +22,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
  All other methods should use at most the above methods, at least as a fallback. */
 
 #include <math.h>
+#include <limits.h>
 
 #include <unicode/unorm2.h>
 
@@ -929,17 +930,8 @@ static inline void reverseString(unichar *buf, NSUInteger len) {
     else {
         for(i=0;i<range.length;i++){
             if([set characterIsMember:buffer[i]]){
-                result.location=i;
-                
-                for(;i<range.length;i++)
-                    if(![set characterIsMember:buffer[i]])
-                        break;
-                
-                result.length=i-result.location;
-                result.location+=range.location;
                 NSZoneFree(NULL, buffer);
-                
-                return result;
+                return NSMakeRange(range.location+i, 1);
             }
         }
     }
@@ -1216,7 +1208,7 @@ static inline void reverseString(unichar *buf, NSUInteger len) {
 
 -(long long)longLongValue {
     NSUInteger pos,length=[self length];
-    int        sign=1;
+    int        sign=1,overflow=0;
     long long  value=0;
     
     if(length==0)
@@ -1229,25 +1221,36 @@ static inline void reverseString(unichar *buf, NSUInteger len) {
         if(unicode[pos]>' ')
             break;
     
+    if(pos>=length){
+        NSZoneFree(NULL, unicode);
+        return 0;
+    }
     
-    if(unicode[0]=='-'){
+    if(unicode[pos]=='-'){
         sign=-1;
         pos++;
     }
-    else if(unicode[0]=='+'){
+    else if(unicode[pos]=='+'){
         sign=1;
         pos++;
     }
     
     for(;pos<length;pos++){
+        int digit;
+        
         if(unicode[pos]<'0' || unicode[pos]>'9')
             break;
+        digit=unicode[pos]-'0';
         
-        value*=10;
-        value+=unicode[pos]-'0';
+        if(value > (LLONG_MAX-digit)/10)
+            overflow=1;
+        else
+            value=value*10+digit;
     }
     
     NSZoneFree(NULL, unicode);
+    if(overflow)
+        return sign<0 ? LLONG_MIN : LLONG_MAX;
     return sign*value;
 }
 
@@ -1271,6 +1274,10 @@ static inline void reverseString(unichar *buf, NSUInteger len) {
         if(unicode[pos]>' ')
             break;
     
+    if(pos>=length){
+        NSZoneFree(NULL, unicode);
+        return 0.0;
+    }
     
     if(unicode[pos]=='-'){
         sign=-1;
@@ -1308,10 +1315,10 @@ static inline void reverseString(unichar *buf, NSUInteger len) {
         double multiplier=1;
         int exponent = 0;
         int exponentSign = 1;
-        if (unicode[pos]=='-') {
+        if (pos<length && unicode[pos]=='-') {
             exponentSign=-1;
             pos++;
-        } else if(unicode[pos]=='+') {
+        } else if(pos<length && unicode[pos]=='+') {
             exponentSign=1;
             pos++;
         }
@@ -1808,6 +1815,52 @@ static NSString *NSNormalizedString(NSString *self, NSNormalizationForm2 form) {
         }
 	}
 	return string;
+}
+
+static int percentHexDigit(unsigned char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+-(NSString *)stringByRemovingPercentEncoding {
+    NSData *data = [self dataUsingEncoding: NSUTF8StringEncoding];
+    if (data == nil)
+        return nil;
+    NSUInteger length = [data length];
+    const unsigned char *bytes = [data bytes];
+    unsigned char *decoded = NSZoneMalloc(NULL, length + 1);
+    if (decoded == NULL)
+        return nil;
+    NSUInteger decodedLength = 0;
+    BOOL valid = YES;
+    for (NSUInteger i = 0; i < length; i++) {
+        unsigned char check = bytes[i];
+        int high, low;
+        if (check != '%') {
+            decoded[decodedLength++] = check;
+            continue;
+        }
+        if (i + 2 >= length) {
+            valid = NO;
+            break;
+        }
+        high = percentHexDigit(bytes[i + 1]);
+        low = percentHexDigit(bytes[i + 2]);
+        if (high < 0 || low < 0) {
+            valid = NO;
+            break;
+        }
+        decoded[decodedLength++] = (unsigned char)(high * 16 + low);
+        i += 2;
+    }
+    NSString *string = nil;
+    if (valid)
+        string = [[[NSString alloc] initWithBytes: decoded length: decodedLength
+                                    encoding: NSUTF8StringEncoding] autorelease];
+    NSZoneFree(NULL, decoded);
+    return string;
 }
 
 -(NSString *)stringByAddingPercentEscapesUsingEncoding:(NSStringEncoding)encoding {

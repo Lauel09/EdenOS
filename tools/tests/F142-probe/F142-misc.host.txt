@@ -1,0 +1,51 @@
+== str-int
+[  -42x] i=-42 ll=-42 f=-42 d=-42
+[9223372036854775808] i=2147483647 ll=9223372036854775807 f=9.22337e+18 d=9.22337e+18
+[-9223372036854775809] i=-2147483648 ll=-9223372036854775808 f=-9.22337e+18 d=-9.22337e+18
+[  +7] i=7 ll=7 f=7 d=7
+[  ] i=0 ll=0 f=0 d=0
+[] i=0 ll=0 f=0 d=0
+[12abc] i=12 ll=12 f=12 d=12
+[0x1f] i=0 ll=0 f=0 d=0
+[ 42] i=42 ll=42 f=42 d=42
+[3.9] i=3 ll=3 f=3.9 d=3.9
+[-2.5e3] i=-2 ll=-2 f=-2500 d=-2500
+[2147483648] i=2147483647 ll=2147483648 f=2.14748e+09 d=2.14748e+09
+[-2147483649] i=-2147483648 ll=-2147483649 f=-2.14748e+09 d=-2.14748e+09
+[9223372036854775807] i=2147483647 ll=9223372036854775807 f=9.22337e+18 d=9.22337e+18
+== str-cap
+[hello wORLD] cap=[Hello World]
+[hello wORLD foo] cap=[Hello World Foo]
+[o'brien x-y] cap=[O'brien X-Y]
+[foo-bar] cap=[Foo-Bar]
+[  a  b ] cap=[  A  B ]
+[école x] cap=[École X]
+[a1b c2D] cap=[A1B C2D]
+[] cap=[]
+[3rd place] cap=[3Rd Place]
+[x--y] cap=[X--Y]
+== charset-range
+s1=0,1
+s2=2,1
+back=4,1
+lim=4,1
+miss=1
+let=2,1
+== scanner-up
+a=1[aa ] loc=5
+b=0[(nil)] loc=5
+c=1[cc] loc=11 end=1
+d=0[(nil)] loc=0
+g=0[(nil)] loc=0
+== dict-dup
+dup=first n=1
+dup2=1 n=2 keys=a,b,
+mut=3 n=1
+== thread-name
+main=1 eq=1 nameNil=0 len=0 mnNil=0 mnLen=0
+set=[F142] main=[F142]
+== calendar
+fw=1 md=1
+wd=1 y=2001
+wdRange=1,7
+wdSun=1

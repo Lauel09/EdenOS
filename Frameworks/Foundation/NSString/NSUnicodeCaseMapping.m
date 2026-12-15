@@ -749,15 +749,20 @@ NSUInteger NSUnicodeFullLowercase(const unichar *src,NSUInteger length,unichar *
 
 void NSUnicodeToCapitalized(unichar *characters,NSUInteger length) {
    NSUInteger i;
-   unichar  prev=' ';
+   BOOL     inWord=NO;
 
    for(i=0;i<length;i++){
-    if(prev==' ')
-     characters[i]=_toUpperCase(characters[i]);
-    else
-     characters[i]=characters[i];
+    unichar character=characters[i];
 
-    prev=characters[i];
+    if(character=='\'')
+     continue;
+
+    if(u_isalpha((UChar32)character)){
+     characters[i]=inWord ? _toLowerCase(character) : _toUpperCase(character);
+     inWord=YES;
+    }
+    else
+     inWord=NO;
    }
 }
 

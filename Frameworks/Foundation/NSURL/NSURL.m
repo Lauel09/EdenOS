@@ -51,6 +51,31 @@ static void deallocScanner(urlScanner *scanner){
    NSZoneFree(NULL,scanner->part);
 }
 
+static BOOL isPercentHexDigit(unichar c){
+   return (c>='0' && c<='9') || (c>='a' && c<='f') || (c>='A' && c<='F');
+}
+
+/* Apple's NSURL percent-encodes a '%' that does not start a valid escape:
+   "http://x/%zz" round-trips as "http://x/%25zz" while -path stays "/%zz".
+   Host probe: F142-pct url-invalid. */
+static NSString *URLStringByEncodingInvalidPercents(NSString *string){
+   NSUInteger length=[string length];
+   unichar *chars=NSZoneMalloc(NULL,sizeof(unichar)*(length*3+1));
+   NSUInteger count=0;
+   for(NSUInteger i=0;i<length;i++){
+    unichar c=[string characterAtIndex:i];
+    if(c=='%' && !(i+2<length && isPercentHexDigit([string characterAtIndex:i+1]) &&
+                   isPercentHexDigit([string characterAtIndex:i+2]))){
+     chars[count++]='%'; chars[count++]='2'; chars[count++]='5';
+    }
+    else
+     chars[count++]=c;
+   }
+   NSString *result=[NSString stringWithCharacters:chars length:count];
+   NSZoneFree(NULL,chars);
+   return result;
+}
+
 static void beginPartScan(urlScanner *scanner){
    scanner->partLength=0;
    scanner->partPosition=scanner->position;
@@ -550,6 +575,7 @@ static BOOL scanURL(urlScanner *scanner,NSURL *url){
    // Apple's NSURL tolerates spaces in a URL string and percent-encodes them
    // in -absoluteString (host probe: urlhost).
    string = [string stringByReplacingOccurrencesOfString:@" " withString:@"%20"];
+   string = URLStringByEncodingInvalidPercents(string);
 
    initScanner(scanner,string);
 
@@ -1045,12 +1071,16 @@ static NSString * const Y3NSURLIsDirectoryKey = @"NSURLIsDirectoryKey";
 
 - (NSString *)lastPathComponent
 {
-    return [[self absoluteString] lastPathComponent];
+    NSString *path = [self path];
+    if (path == nil || [path length] <= 1) return @"";
+    return [path lastPathComponent];
 }
 
 - (NSString *)pathExtension
 {
-    return [[self absoluteString] pathExtension];
+    NSString *path = [self path];
+    if (path == nil || [path length] <= 1) return @"";
+    return [path pathExtension];
 }
 
 @end

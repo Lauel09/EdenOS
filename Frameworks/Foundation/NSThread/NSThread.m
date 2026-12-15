@@ -259,7 +259,7 @@ static void *nsThreadStartThread(void* t)
 }
 
 -(NSString *)name {
-	return _name;
+	return _name ? _name : @"";
 }
 
 -(void)setExecuting:(BOOL)executing

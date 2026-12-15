@@ -87,18 +87,29 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(NSString *)pathExtension {
    NSUInteger length=[self length];
    unichar  buffer[length];
-   NSInteger      i;
+   NSInteger      i,start=0;
 
    [self getCharacters:buffer];
 
    if(length>0 && ISSLASH(buffer[length-1]))
     length--;
 
-   for(i=length;--i>=0;){
-    if(ISSLASH(buffer[i]))
-     return @"";
-    if(buffer[i]=='.')
+   for(i=length;--i>=0;)
+    if(ISSLASH(buffer[i])){
+     start=i+1;
+     break;
+    }
+
+   for(i=length;--i>=start;){
+    if(buffer[i]=='.'){
+     NSInteger j;
+     if(i==start)
+      return @"";
+     for(j=i+1;j<(NSInteger)length;j++)
+      if(buffer[j]==' ')
+       return @"";
      return [NSString stringWithCharacters:buffer+i+1 length:(length-i)-1];
+    }
    }
 
    return @"";
