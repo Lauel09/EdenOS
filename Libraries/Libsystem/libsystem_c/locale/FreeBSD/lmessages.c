@@ -56,7 +56,8 @@ __messages_load_locale(const char *name, locale_t loc)
 	static struct __xlocale_st_messages *cache = NULL;
 
 	/* 'name' must be already checked. */
-	if (strcmp(name, "C") == 0 || strcmp(name, "POSIX") == 0) {
+	if (strcmp(name, "C") == 0 || strcmp(name, "POSIX") == 0 ||
+	    strncmp(name, "C.", 2) == 0) {
 		loc->_messages_using_locale = 0;
 		XL_RELEASE(loc->__lc_messages);
 		loc->__lc_messages = NULL;

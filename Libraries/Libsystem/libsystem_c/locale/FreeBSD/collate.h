@@ -36,32 +36,49 @@
 #endif /* !__LIBC__ */
 #include <limits.h>
 
-#define STR_LEN 10
+/* File-scope tag: a struct first named in a prototype parameter list would
+ * get prototype scope and be a different type from the one in
+ * xlocale_private.h. */
+struct __xlocale_st_collate;
+
+/*
+ * Apple Libc locale/FreeBSD/collate.h: the "DARWIN 1.0" LC_COLLATE format
+ * carries up to ten weights and 24-wide collating strings.  COLL_WEIGHTS_MAX
+ * comes from <sys/syslimits.h> as 2 (the legacy count); the internal tables
+ * here are sized for the modern format like Apple's.
+ * Apple: apple-oss-distributions/Libc/main/locale/FreeBSD/collate.h
+ */
+#if COLL_WEIGHTS_MAX < 10
+#undef COLL_WEIGHTS_MAX
+#define COLL_WEIGHTS_MAX 10
+#endif
+#define LEGACY_COLL_WEIGHTS_MAX 2
+#define COLLATE_STR_LEN 24
+#define LEGACY_COLLATE_STR_LEN 10
+#define STR_LEN COLLATE_STR_LEN
 #define TABLE_SIZE 100
 #define COLLATE_VERSION    "1.0\n"
 #define COLLATE_VERSION1_1 "1.1\n"
 #define COLLATE_VERSION1_1A "1.1A\n"
 #define COLLATE_VERSION1_2 "1.2\n"
 
-/* Apple Libc locale/FreeBSD/collate.h: newer "DARWIN 1.0" LC_COLLATE files.
- * Apple: apple-oss-distributions/Libc/main/locale/FreeBSD/collate.h */
 #define COLLATE_FMT_VERSION_LEN 12
 #define COLLATE_FMT_VERSION "DARWIN 1.0\n"
 #define XLOCALE_DEF_VERSION_LEN 12
-#define DARWIN_COLL_WEIGHTS 10
-#define DARWIN_COLLATE_STR_LEN 24
 
 /* see discussion in string/FreeBSD/strxfrm for this value */
-#define COLLATE_MAX_PRIORITY ((1 << 24) - 1)
+#define COLLATE_MAX_PRIORITY 0x7fffffff	/* max signed value */
 
 #define DIRECTIVE_UNDEF 0x00
 #define DIRECTIVE_FORWARD 0x01
 #define DIRECTIVE_BACKWARD 0x02
 #define DIRECTIVE_POSITION 0x04
+#define DIRECTIVE_UNDEFINED 0x08	/* special last weight for UNDEFINED */
 
 #define DIRECTIVE_DIRECTION_MASK (DIRECTIVE_FORWARD | DIRECTIVE_BACKWARD)
 
 #define COLLATE_SUBST_DUP 0x0001
+#define COLLATE_SUBST_PRIORITY 0x40000000	/* bit indicates subst table */
 
 #define IGNORE_EQUIV_CLASS 1
 
@@ -77,6 +94,23 @@ struct __collate_st_info {
 #endif
 	__int32_t undef_pri[COLL_WEIGHTS_MAX];
 	__int32_t subst_count[COLL_WEIGHTS_MAX];
+	__int32_t pri_count[COLL_WEIGHTS_MAX];
+	__int32_t chain_count;
+	__int32_t large_pri_count;
+};
+
+struct __collate_st_legacy_info {
+	__uint8_t directive[LEGACY_COLL_WEIGHTS_MAX];
+	__uint8_t flags;
+#if __DARWIN_BYTE_ORDER == __DARWIN_LITTLE_ENDIAN
+	__uint8_t directive_count:4;
+	__uint8_t chain_max_len:4;
+#else
+	__uint8_t chain_max_len:4;
+	__uint8_t directive_count:4;
+#endif
+	__int32_t undef_pri[LEGACY_COLL_WEIGHTS_MAX];
+	__int32_t subst_count[LEGACY_COLL_WEIGHTS_MAX];
 	__int32_t chain_count;
 	__int32_t large_pri_count;
 };
@@ -85,7 +119,7 @@ struct __collate_st_char_pri {
 	__int32_t pri[COLL_WEIGHTS_MAX];
 };
 struct __collate_st_chain_pri {
-	__darwin_wchar_t str[STR_LEN];
+	__darwin_wchar_t str[COLLATE_STR_LEN];
 	__int32_t pri[COLL_WEIGHTS_MAX];
 };
 struct __collate_st_large_char_pri {
@@ -94,7 +128,23 @@ struct __collate_st_large_char_pri {
 };
 struct __collate_st_subst {
 	__int32_t val;
-	__darwin_wchar_t str[STR_LEN];
+	__darwin_wchar_t str[COLLATE_STR_LEN];
+};
+
+struct __collate_st_legacy_char_pri {
+	__int32_t pri[LEGACY_COLL_WEIGHTS_MAX];
+};
+struct __collate_st_legacy_chain_pri {
+	__darwin_wchar_t str[LEGACY_COLLATE_STR_LEN];
+	__int32_t pri[LEGACY_COLL_WEIGHTS_MAX];
+};
+struct __collate_st_legacy_large_char_pri {
+	__int32_t val;
+	struct __collate_st_legacy_char_pri pri;
+};
+struct __collate_st_legacy_subst {
+	__int32_t val;
+	__darwin_wchar_t str[LEGACY_COLLATE_STR_LEN];
 };
 
 #ifndef __LIBC__
@@ -115,7 +165,12 @@ __darwin_wchar_t	*__collate_substitute(const __darwin_wchar_t *, int, locale_t);
 int	__collate_load_tables(const char *, locale_t);
 void	__collate_lookup_l(const __darwin_wchar_t *, int *, int *, int *, locale_t);
 void	__collate_lookup_which(const __darwin_wchar_t *, int *, int *, int, locale_t);
-void	__collate_xfrm(const __darwin_wchar_t *, __darwin_wchar_t **, locale_t);
+void	_collate_lookup_table(struct __xlocale_st_collate *, const __darwin_wchar_t *,
+	    int *, int *, int, const int **);
+size_t	_collate_wxfrm(struct __xlocale_st_collate *, const __darwin_wchar_t *,
+	    __darwin_wchar_t *, size_t);
+size_t	_collate_sxfrm(struct __xlocale_st_collate *, const __darwin_wchar_t *,
+	    char *, size_t);
 int	__collate_range_cmp(__darwin_wchar_t, __darwin_wchar_t, locale_t);
 size_t	__collate_collating_symbol(__darwin_wchar_t *, size_t, const char *, size_t, __darwin_mbstate_t *, locale_t);
 int	__collate_equiv_class(const char *, size_t, __darwin_mbstate_t *, locale_t);

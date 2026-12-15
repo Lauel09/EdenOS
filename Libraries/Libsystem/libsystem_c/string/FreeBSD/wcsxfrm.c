@@ -39,15 +39,16 @@ __FBSDID("$FreeBSD: src/lib/libc/string/wcsxfrm.c,v 1.3 2004/04/07 09:47:56 tjr 
 #include <errno.h>
 #include "collate.h"
 
-#define WCS_XFRM_OFFSET	1
-
 size_t
 wcsxfrm_l(wchar_t * __restrict dest, const wchar_t * __restrict src, size_t len,
     locale_t loc)
 {
 	size_t slen;
-	wchar_t *xf[2];
-	int sverrno;
+	int serrno;
+	struct __xlocale_st_collate *table;
+
+	NORMALIZE_LOCALE(loc);
+	table = loc->__lc_collate;
 
 	if (*src == L'\0') {
 		if (len != 0)
@@ -55,50 +56,29 @@ wcsxfrm_l(wchar_t * __restrict dest, const wchar_t * __restrict src, size_t len,
 		return (0);
 	}
 
-	NORMALIZE_LOCALE(loc);
-	if (loc->__collate_load_error) {
-		slen = wcslen(src);
-		if (len > 0) {
-			if (slen < len)
-				wcscpy(dest, src);
-			else {
-				wcsncpy(dest, src, len - 1);
-				dest[len - 1] = L'\0';
-			}
-		}
-		return (slen);
+	if (loc->__collate_load_error || table == NULL ||
+	    ((slen = _collate_wxfrm(table, src, dest, len)) == (size_t)-1))
+		goto error;
+
+	/* Add null termination at the correct location. */
+	if (len > slen) {
+		dest[slen] = 0;
+	} else if (len) {
+		dest[len-1] = 0;
 	}
 
-	__collate_xfrm(src, xf, loc);
+	return (slen);
 
-	slen = wcslen(xf[0]);
-	if (xf[1])
-		slen += wcslen(xf[1]) + 1;
-	if (len > 0) {
-		wchar_t *w = xf[0];
-		while (len > 1) {
-			if (!*w)
-				break;
-			*dest++ = *w++ + WCS_XFRM_OFFSET;
-			len--;
-		}
-		if ((w = xf[1]) != NULL) {
-			if (len > 1)
-				*dest++ = WCS_XFRM_OFFSET;
-			while (len > 1) {
-				if (!*w)
-					break;
-				*dest++ = *w++ + WCS_XFRM_OFFSET;
-				len--;
-			}
-		}
-		*dest = 0;
- 	}
-	sverrno = errno;
-	free(xf[0]);
-	free(xf[1]);
-	errno = sverrno;
- 
+error:
+	serrno = errno;
+	slen = wcslen(src);
+	if (slen < len)
+		(void) wcscpy(dest, src);
+	else if (len > 0) {
+		(void) wcsncpy(dest, src, len - 1);
+		dest[len - 1] = L'\0';
+	}
+	errno = serrno;
 	return (slen);
 }
 

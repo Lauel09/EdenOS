@@ -36,6 +36,17 @@
 #include <limits.h>
 #include <os/lock.h>
 #include "setlocale.h"
+
+/*
+ * The "DARWIN 1.0" LC_COLLATE format carries up to ten weights; the public
+ * <sys/syslimits.h> value (2) is the legacy count.  The collation structures
+ * below and in collate.h must agree, so widen before any is laid out.
+ * See collate.h.
+ */
+#if COLL_WEIGHTS_MAX < 10
+#undef COLL_WEIGHTS_MAX
+#define COLL_WEIGHTS_MAX 10
+#endif
 #include "collate.h"
 #include "runetype.h"
 #include "lmessages.h"

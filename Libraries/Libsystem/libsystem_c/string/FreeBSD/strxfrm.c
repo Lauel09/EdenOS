@@ -36,106 +36,62 @@ __FBSDID("$FreeBSD: src/lib/libc/string/strxfrm.c,v 1.17 2008/10/19 09:10:44 del
 #include <errno.h>
 #include "collate.h"
 
-/*
- * In the non-POSIX case, we transform each character into a string of
- * characters representing the character's priority.  Since char is usually
- * signed, we are limited by 7 bits per byte.  To avoid zero, we need to add
- * XFRM_OFFSET, so we can't use a full 7 bits.  For simplicity, we choose 6
- * bits per byte.  We choose 4 bytes per character as a good compromise
- * between maximum coverage and minimum size.  This gives 24 bits, or 16M
- * priorities.  So we choose COLLATE_MAX_PRIORITY to be (2^24 - 1).  This
- * this can be increased if more is needed.
- */
-
-#define	XFRM_BYTES	4
-#define	XFRM_OFFSET	('0')	/* make all printable characters */
-#define	XFRM_SHIFT	6
-#define	XFRM_MASK	((1 << XFRM_SHIFT) - 1)
-
-static void
-xfrm(unsigned char *p, int pri)
-{
-
-	p[3] = (pri & XFRM_MASK) + XFRM_OFFSET;
-	pri >>= XFRM_SHIFT;
-	p[2] = (pri & XFRM_MASK) + XFRM_OFFSET;
-	pri >>= XFRM_SHIFT;
-	p[1] = (pri & XFRM_MASK) + XFRM_OFFSET;
-	pri >>= XFRM_SHIFT;
-	p[0] = (pri & XFRM_MASK) + XFRM_OFFSET;
-}
-
 size_t
 strxfrm_l(char * __restrict dest, const char * __restrict src, size_t len,
     locale_t loc)
 {
 	size_t slen;
-	wchar_t *wcs, *xf[2];
-	int sverrno;
-
-	if (!*src && dest) {
-		if (len > 0)
-			*dest = '\0';
-		return 0;
-	}
+	size_t xlen;
+	wchar_t *wcs = NULL;
+	int serrno;
+	struct __xlocale_st_collate *table;
 
 	NORMALIZE_LOCALE(loc);
-	if (loc->__collate_load_error || (wcs = __collate_mbstowcs(src, loc)) == NULL)
-		return strlcpy(dest, src, len);
+	table = loc->__lc_collate;
 
-	__collate_xfrm(wcs, xf, loc);
+	if (!*src) {
+		if (len > 0)
+			*dest = '\0';
+		return (0);
+	}
 
-	slen = wcslen(xf[0]) * XFRM_BYTES;
-	if (xf[1])
-		slen += (wcslen(xf[1]) + 1) * XFRM_BYTES;
-	if (len > 0) {
-		wchar_t *w = xf[0];
-		int b = 0;
-		unsigned char buf[XFRM_BYTES];
-		unsigned char *bp;
-		while (len > 1) {
-			if (!b) {
-				if (!*w)
-					break;
-				xfrm(bp = buf, *w++);
-				b = XFRM_BYTES;
-			}
-			*dest++ = *(char *)bp++;
-			b--;
-			len--;
-		}
-		if ((w = xf[1]) != NULL) {
-			xfrm(bp = buf, 0);
-			b = XFRM_BYTES;
-			while (len > 1) {
-				if (!b)
-					break;
-				*dest++ = *(char *)bp++;
-				b--;
-				len--;
-			}
-			b = 0;
-			while (len > 1) {
-				if (!b) {
-					if (!*w)
-						break;
-					xfrm(bp = buf, *w++);
-					b = XFRM_BYTES;
-				}
-				*dest++ = *(char *)bp++;
-				b--;
-				len--;
-			}
-		}
-		*dest = 0;
- 	}
-	sverrno = errno;
+	/*
+	 * The conversion from multibyte to wide character strings is
+	 * strictly reducing (one byte of an mbs cannot expand to more
+	 * than one wide character.)
+	 */
+	slen = strlen(src);
+
+	if (loc->__collate_load_error || table == NULL)
+		goto error;
+
+	if ((wcs = malloc((slen + 1) * sizeof (wchar_t))) == NULL)
+		goto error;
+
+	if (mbstowcs_l(wcs, src, slen + 1, loc) == (size_t)-1)
+		goto error;
+
+	if ((xlen = _collate_sxfrm(table, wcs, dest, len)) == (size_t)-1)
+		goto error;
+
 	free(wcs);
-	free(xf[0]);
-	free(xf[1]);
-	errno = sverrno;
 
-	return slen;
+	if (len > xlen) {
+		dest[xlen] = 0;
+	} else if (len) {
+		dest[len-1] = 0;
+	}
+
+	return (xlen);
+
+error:
+	/* errno should be set to ENOMEM if malloc failed */
+	serrno = errno;
+	free(wcs);
+	strlcpy(dest, src, len);
+	errno = serrno;
+
+	return (slen);
 }
 
 size_t
