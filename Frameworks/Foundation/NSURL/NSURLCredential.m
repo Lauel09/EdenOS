@@ -18,12 +18,25 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _user=[user copy];
    _password=[password copy];
    _persistence=persistence;
+   _trust=NULL;
    return self;
+}
+
+-(instancetype)initWithTrust:(SecTrustRef)trust {
+   _trust=(trust!=NULL)?(SecTrustRef)CFRetain(trust):NULL;
+   _persistence=0;
+   return self;
+}
+
++(NSURLCredential *)credentialForTrust:(SecTrustRef)trust {
+   return [[[self alloc] initWithTrust:trust] autorelease];
 }
 
 -(void)dealloc {
    [_user release];
    [_password release];
+   if(_trust!=NULL)
+    CFRelease(_trust);
    [super dealloc];
 }
 

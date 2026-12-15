@@ -37,18 +37,26 @@
 #import <Foundation/NSPropertyList.h>
 #import "NSURLSessionMetrics_Private.h"
 #import <Foundation/NSURL.h>
+#import <Foundation/NSURLProtectionSpace.h>
+#import <Foundation/NSURLCredential.h>
+#import <Foundation/NSURLAuthenticationChallenge.h>
+#import <Foundation/NSNetServices.h>
 #import <Foundation/NSStream.h>
 #import <Foundation/NSInputStream.h>
 #import <Foundation/NSOutputStream.h>
 #import <Foundation/NSSocket.h>
 #import "NSStream/NSInputStream_socket.h"
 #import "NSStream/NSOutputStream_socket.h"
+#import <Security/SecureTransport.h>
+#import <Security/SecTrust.h>
+#import <Security/SecPolicy.h>
 #include <Block.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <netdb.h>
 #include <sys/socket.h>
@@ -90,6 +98,17 @@ enum { F47TaskKindData = 0, F47TaskKindUpload = 1, F47TaskKindDownload = 2, F47T
 
 @interface NSURLSessionStreamTask (F63Private)
 - (void)_setStreamHost:(NSString *)host port:(NSInteger)port;
+@end
+
+@interface NSURLSessionStreamTask (F73TLSPrivate)
+- (void)_setSecureFromStart:(BOOL)secure;
+- (NSError *)_startTLS;
+- (void)_stopTLS;
+- (void)_failStreamTLS:(NSError *)error;
+@end
+
+@interface NSURLSessionTask (F73TLSPrivate)
+- (BOOL)_proceedWithServerTrust:(SecTrustRef)trust;
 @end
 
 @interface NSURLSessionWebSocketTask (F63Private)
@@ -526,6 +545,28 @@ static NSURLSession *F47SharedSession = nil;
     return [[task retain] autorelease];
 }
 
+- (NSURLSessionStreamTask *)streamTaskWithNetService:(NSNetService *)service
+{
+    if (service == nil)
+        return nil;
+    NSString *host = [service hostName];
+    if (host != nil)
+        return [self streamTaskWithHostName:host port:[service port]];
+    // NSNetService resolution is a no-op off Windows (bonjour.m), so an
+    // unresolved service cannot be connected yet.
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"tcp://%@:%ld", [service name] != nil ? [service name] : @"service", (long)[service port]]];
+    NSURLSessionStreamTask *task = [[NSURLSessionStreamTask alloc] _initWithSession:self request:[NSURLRequest requestWithURL:url] kind:F47TaskKindStream];
+    [task _setStreamHost:nil port:0];
+    @synchronized(_tasks) {
+        [task _setTaskIdentifier:++_nextTaskIdentifier];
+        [_tasks addObject:task];
+    }
+    [self _taskCreated:task];
+    [task _finishWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCannotFindHost userInfo:nil]];
+    [task release];
+    return [[task retain] autorelease];
+}
+
 - (NSURLSessionWebSocketTask *)webSocketTaskWithURL:(NSURL *)url
 {
     return [self webSocketTaskWithRequest:[NSURLRequest requestWithURL:url]];
@@ -720,6 +761,67 @@ static NSURLSession *F47SharedSession = nil;
         Block_release(copied);
         [self release];
     }]];
+}
+
+/* Server-trust challenge for TLS. Runs on the stream/socket thread and waits
+   for the delegate's answer on the delegate queue (Apple asks there too). */
+- (BOOL)_proceedWithServerTrust:(SecTrustRef)trust
+{
+    NSURLSessionAuthChallengeDisposition disposition = NSURLSessionAuthChallengePerformDefaultHandling;
+    NSURLCredential *credential = nil;
+    if (trust != NULL) {
+        NSURL *url = [[self currentRequest] URL];
+        NSString *host = [url host];
+        NSString *protocol = [url scheme];
+        NSURLProtectionSpace *space = [[NSURLProtectionSpace alloc] initWithHost:host != nil ? host : @"" port:(int)[[url port] integerValue] protocol:protocol != nil ? protocol : @"https" realm:nil authenticationMethod:NSURLAuthenticationMethodServerTrust];
+        [space _setServerTrust:trust];
+        NSURLAuthenticationChallenge *challenge = [[NSURLAuthenticationChallenge alloc] initWithProtectionSpace:space proposedCredential:nil previousFailureCount:0 failureResponse:nil error:nil sender:nil];
+        NSCondition *condition = [[NSCondition alloc] init];
+        __block BOOL answered = NO;
+        __block NSURLSessionAuthChallengeDisposition answerDisposition = NSURLSessionAuthChallengePerformDefaultHandling;
+        __block NSURLCredential *answerCredential = nil;
+        [self _onDelegateQueue:^{
+            id taskDelegate = _delegate;
+            id sessionDelegate = [_session delegate];
+            void (^completion)(NSURLSessionAuthChallengeDisposition, NSURLCredential *) = ^(NSURLSessionAuthChallengeDisposition d, NSURLCredential *c) {
+                [condition lock];
+                answerDisposition = d;
+                answerCredential = [c retain];
+                answered = YES;
+                [condition broadcast];
+                [condition unlock];
+            };
+            if ([taskDelegate respondsToSelector:@selector(URLSession:task:didReceiveChallenge:completionHandler:)])
+                [taskDelegate URLSession:_session task:self didReceiveChallenge:challenge completionHandler:completion];
+            else if ([sessionDelegate respondsToSelector:@selector(URLSession:task:didReceiveChallenge:completionHandler:)])
+                [sessionDelegate URLSession:_session task:self didReceiveChallenge:challenge completionHandler:completion];
+            else if ([sessionDelegate respondsToSelector:@selector(URLSession:didReceiveChallenge:completionHandler:)])
+                [sessionDelegate URLSession:_session didReceiveChallenge:challenge completionHandler:completion];
+            else
+                completion(NSURLSessionAuthChallengePerformDefaultHandling, nil);
+        }];
+        [condition lock];
+        if (!answered)
+            [condition waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:30]];
+        [condition unlock];
+        disposition = answerDisposition;
+        credential = answerCredential;
+        [challenge release];
+        [space release];
+        [condition release];
+    }
+
+    BOOL proceed = NO;
+    if (disposition == NSURLSessionAuthChallengeUseCredential) {
+        proceed = YES;
+    } else if (disposition == NSURLSessionAuthChallengePerformDefaultHandling && trust != NULL) {
+        CFErrorRef error = NULL;
+        proceed = SecTrustEvaluateWithError(trust, &error) ? YES : NO;
+        if (error != NULL)
+            CFRelease(error);
+    }
+    [credential release];
+    return proceed;
 }
 
 - (void)resume
@@ -1078,7 +1180,8 @@ static NSURLSession *F47SharedSession = nil;
 /* ---- NSURLSessionStreamTask ---- */
 
 enum { F63StreamOpRead = 1, F63StreamOpWrite = 2, F63StreamOpCapture = 3,
-       F63StreamOpCloseWrite = 4, F63StreamOpCloseRead = 5, F63StreamOpSecure = 6 };
+       F63StreamOpCloseWrite = 4, F63StreamOpCloseRead = 5, F63StreamOpSecure = 6,
+       F63StreamOpInsecure = 7 };
 
 @interface NSURLSessionStreamTask (F63StreamPrivate)
 - (void)_streamThreadMain;
@@ -1104,7 +1207,140 @@ static void *F63StreamThreadEntry(void *arg)
     return NULL;
 }
 
+static OSStatus F73TLSReadCallback(SSLConnectionRef connection, void *data, size_t *dataLength)
+{
+    int fd = (int)(intptr_t)connection;
+    size_t want = *dataLength;
+    ssize_t got = read(fd, data, want);
+    if (got < 0) {
+        *dataLength = 0;
+        if (errno == EAGAIN || errno == EWOULDBLOCK)
+            return errSSLWouldBlock;
+        return errSSLClosedAbort;
+    }
+    if (got == 0) {
+        *dataLength = 0;
+        return errSSLClosedGraceful;
+    }
+    *dataLength = (size_t)got;
+    return (size_t)got < want ? errSSLWouldBlock : 0;
+}
+
+static OSStatus F73TLSWriteCallback(SSLConnectionRef connection, const void *data, size_t *dataLength)
+{
+    int fd = (int)(intptr_t)connection;
+    size_t want = *dataLength;
+    ssize_t sent = write(fd, data, want);
+    if (sent < 0) {
+        *dataLength = 0;
+        if (errno == EAGAIN || errno == EWOULDBLOCK)
+            return errSSLWouldBlock;
+        return errSSLClosedAbort;
+    }
+    *dataLength = (size_t)sent;
+    return (size_t)sent < want ? errSSLWouldBlock : 0;
+}
+
 @implementation NSURLSessionStreamTask
+
+- (void)_setSecureFromStart:(BOOL)secure
+{
+    _streamSecureFromStart = secure;
+}
+
+- (NSError *)_startTLS
+{
+    if (_streamSSL != NULL)
+        return nil;
+    if (_streamFD < 0)
+        return [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCannotConnectToHost userInfo:nil];
+    int flags = fcntl(_streamFD, F_GETFL, 0);
+    if (flags >= 0)
+        fcntl(_streamFD, F_SETFL, flags | O_NONBLOCK);
+    SSLContextRef context = SSLCreateContext(kCFAllocatorDefault, kSSLClientSide, kSSLStreamType);
+    if (context == NULL) {
+        if (flags >= 0)
+            fcntl(_streamFD, F_SETFL, flags);
+        return [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorSecureConnectionFailed userInfo:nil];
+    }
+    SSLSetIOFuncs(context, F73TLSReadCallback, F73TLSWriteCallback);
+    SSLSetConnection(context, (SSLConnectionRef)(intptr_t)_streamFD);
+    const char *host = [_streamHost UTF8String];
+    if (host != NULL)
+        SSLSetPeerDomainName(context, host, strlen(host));
+    SSLSetSessionOption(context, kSSLSessionOptionBreakOnServerAuth, true);
+    _streamSSL = context;
+    NSError *error = nil;
+    for (;;) {
+        if (_streamStopping) {
+            error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil];
+            break;
+        }
+        OSStatus status = SSLHandshake(context);
+        if (status == errSSLPeerAuthCompleted) {
+            SecTrustRef trust = NULL;
+            SSLCopyPeerTrust(context, &trust);
+            BOOL proceed = [self _proceedWithServerTrust:trust];
+            if (trust != NULL)
+                CFRelease(trust);
+            if (proceed)
+                continue;
+            error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorServerCertificateUntrusted userInfo:nil];
+            break;
+        }
+        if (status == errSSLWouldBlock) {
+            struct pollfd pfd;
+            pfd.fd = _streamFD;
+            pfd.events = POLLIN;
+            pfd.revents = 0;
+            poll(&pfd, 1, 100);
+            continue;
+        }
+        if (status == 0)
+            break;
+        fprintf(stderr, "F73TLS handshake status=%d\n", (int)status);
+        error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorSecureConnectionFailed userInfo:nil];
+        break;
+    }
+    if (error != nil) {
+        SSLDisposeContext(context);
+        _streamSSL = NULL;
+        if (flags >= 0)
+            fcntl(_streamFD, F_SETFL, flags);
+    }
+    return error;
+}
+
+- (void)_stopTLS
+{
+    if (_streamSSL == NULL)
+        return;
+    SSLContextRef context = (SSLContextRef)_streamSSL;
+    for (;;) {
+        OSStatus status = SSLClose(context);
+        if (status != errSSLWouldBlock)
+            break;
+        struct pollfd pfd;
+        pfd.fd = _streamFD;
+        pfd.events = POLLOUT;
+        pfd.revents = 0;
+        poll(&pfd, 1, 100);
+    }
+    SSLDisposeContext(context);
+    _streamSSL = NULL;
+    int flags = fcntl(_streamFD, F_GETFL, 0);
+    if (flags >= 0)
+        fcntl(_streamFD, F_SETFL, flags & ~O_NONBLOCK);
+}
+
+- (void)_failStreamTLS:(NSError *)error
+{
+    [_streamLock lock];
+    _streamStopping = YES;
+    [_streamLock broadcast];
+    [_streamLock unlock];
+    [self _finishWithError:error];
+}
 
 - (void)_setStreamHost:(NSString *)host port:(NSInteger)port
 {
@@ -1175,6 +1411,8 @@ static void *F63StreamThreadEntry(void *arg)
         return [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCannotConnectToHost userInfo:nil];
     _streamFD = fd;
     _streamConnected = YES;
+    if (_streamSecureFromStart)
+        return [self _startTLS];
     return nil;
 }
 
@@ -1253,8 +1491,14 @@ static void *F63StreamThreadEntry(void *arg)
             [self _noteReadClosed];
             [self _maybeFinishStream];
             break;
-        case F63StreamOpSecure:
-            fprintf(stderr, "NSURLSessionStreamTask startSecureConnection is not implemented\n");
+        case F63StreamOpSecure: {
+            NSError *error = [self _startTLS];
+            if (error != nil)
+                [self _failStreamTLS:error];
+            break;
+        }
+        case F63StreamOpInsecure:
+            [self _stopTLS];
             break;
     }
 }
@@ -1262,10 +1506,14 @@ static void *F63StreamThreadEntry(void *arg)
 - (void)_serviceQueuedWriteWhileReading
 {
     NSArray *op = nil;
+    NSUInteger index;
     [_streamLock lock];
-    if ([_streamOps count] > 0 && [[[_streamOps objectAtIndex:0] objectAtIndex:0] integerValue] == F63StreamOpWrite) {
-        op = [[_streamOps objectAtIndex:0] retain];
-        [_streamOps removeObjectAtIndex:0];
+    for (index = 0; index < [_streamOps count]; index++) {
+        if ([[[_streamOps objectAtIndex:index] objectAtIndex:0] integerValue] == F63StreamOpWrite) {
+            op = [[_streamOps objectAtIndex:index] retain];
+            [_streamOps removeObjectAtIndex:index];
+            break;
+        }
     }
     [_streamLock unlock];
     if (op != nil) {
@@ -1285,10 +1533,43 @@ static void *F63StreamThreadEntry(void *arg)
     NSError *error = nil;
     BOOL atEOF = NO;
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
+    uint8_t buf[8192];
     while ([data length] < minBytes && [data length] < maxBytes) {
         NSTimeInterval remain = [deadline timeIntervalSinceNow];
         if (remain <= 0) {
             error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:nil];
+            break;
+        }
+        if (_streamSSL != NULL) {
+            struct pollfd pfd;
+            pfd.fd = _streamFD;
+            pfd.events = POLLIN;
+            pfd.revents = 0;
+            int ready = poll(&pfd, 1, (int)((remain > 0.05 ? 0.05 : remain) * 1000));
+            if (ready == 0) {
+                [self _serviceQueuedWriteWhileReading];
+                continue;
+            }
+            if (ready < 0) {
+                error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNetworkConnectionLost userInfo:nil];
+                break;
+            }
+            NSUInteger want = maxBytes - [data length];
+            if (want > sizeof buf)
+                want = sizeof buf;
+            size_t processed = 0;
+            OSStatus status = SSLRead((SSLContextRef)_streamSSL, buf, want, &processed);
+            if (processed > 0)
+                [data appendBytes:buf length:processed];
+            if (status == 0)
+                continue;
+            if (status == errSSLWouldBlock)
+                continue;
+            if (status == errSSLClosedGraceful || status == errSSLClosedNoNotify) {
+                atEOF = YES;
+                break;
+            }
+            error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNetworkConnectionLost userInfo:nil];
             break;
         }
         struct pollfd pfd;
@@ -1304,7 +1585,6 @@ static void *F63StreamThreadEntry(void *arg)
             error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNetworkConnectionLost userInfo:nil];
             break;
         }
-        uint8_t buf[8192];
         NSUInteger want = maxBytes - [data length];
         if (want > sizeof buf)
             want = sizeof buf;
@@ -1314,6 +1594,8 @@ static void *F63StreamThreadEntry(void *arg)
             break;
         }
         if (n < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK)
+                continue;
             error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNetworkConnectionLost userInfo:nil];
             break;
         }
@@ -1339,6 +1621,28 @@ static void *F63StreamThreadEntry(void *arg)
             error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:nil];
             break;
         }
+        if (_streamSSL != NULL) {
+            struct pollfd pfd;
+            pfd.fd = _streamFD;
+            pfd.events = POLLOUT;
+            pfd.revents = 0;
+            int ready = poll(&pfd, 1, (int)((remain > 0.05 ? 0.05 : remain) * 1000));
+            if (ready == 0)
+                continue;
+            if (ready < 0) {
+                error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNetworkConnectionLost userInfo:nil];
+                break;
+            }
+            size_t processed = 0;
+            OSStatus status = SSLWrite((SSLContextRef)_streamSSL, bytes + sent, total - sent, &processed);
+            sent += processed;
+            if (status == 0)
+                continue;
+            if (status == errSSLWouldBlock)
+                continue;
+            error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNetworkConnectionLost userInfo:nil];
+            break;
+        }
         struct pollfd pfd;
         pfd.fd = _streamFD;
         pfd.events = POLLOUT;
@@ -1354,6 +1658,8 @@ static void *F63StreamThreadEntry(void *arg)
         }
         ssize_t n = send(_streamFD, bytes + sent, total - sent, 0);
         if (n <= 0) {
+            if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK))
+                continue;
             error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNetworkConnectionLost userInfo:nil];
             break;
         }
@@ -1517,7 +1823,9 @@ static void *F63StreamThreadEntry(void *arg)
 
 - (void)stopSecureConnection
 {
-    fprintf(stderr, "NSURLSessionStreamTask stopSecureConnection is not implemented\n");
+    NSArray *op = [[NSArray alloc] initWithObjects:[NSNumber numberWithInteger:F63StreamOpInsecure], nil];
+    [self _enqueueOp:op];
+    [op release];
 }
 
 @end
@@ -1679,12 +1987,9 @@ static F63WebSocketTransport *F63WebSocketTransportShared(void)
         [self _failWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorBadURL userInfo:nil]];
         return;
     }
-    if ([scheme isEqualToString:@"wss"]) {
-        fprintf(stderr, "NSURLSessionWebSocketTask wss is not implemented (no TLS)\n");
-        [self _failWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorUnsupportedURL userInfo:nil]];
-        return;
-    }
+    BOOL secure = [scheme isEqualToString:@"wss"];
     _streamTask = [[_session streamTaskWithHostName:host port:port] retain];
+    [_streamTask _setSecureFromStart:secure];
     [_streamTask setDelegate:(id)F63WebSocketTransportShared()];
     [_streamTask resume];
     [self _startHandshake];
@@ -1704,7 +2009,7 @@ static F63WebSocketTransport *F63WebSocketTransportShared(void)
     _webSocketKey = [F63Base64Encode(raw, sizeof raw) copy];
     NSInteger port = [[url port] integerValue];
     if (port == 0)
-        port = 80;
+        port = [[url scheme] isEqualToString:@"wss"] ? 443 : 80;
     NSMutableString *request = [NSMutableString stringWithFormat:
         @"GET %@ HTTP/1.1\r\nHost: %@:%ld\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: %@\r\nSec-WebSocket-Version: 13\r\n",
         path, [url host], (long)port, _webSocketKey];

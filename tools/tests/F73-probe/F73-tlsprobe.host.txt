@@ -1,0 +1,33 @@
+ANCHOR loaded=1
+STREAM task=1
+WAIT WRITE ok
+WAIT READ len=5 data=world eof=0 err=0
+WAIT delegate complete(NSURLErrorDomain/-999)
+WSS task=1 trust=1
+WAIT delegate open protocol=nil
+WAIT receive type=1 text=hello err=0
+WAIT send err=0
+WAIT receive type=1 text=echo-me err=0
+WAIT receive type=-1 text=nil err=NSPOSIXErrorDomain/57
+WAIT delegate close code=1000 reason=bye
+CLOSE code=1000 reason=set
+WAIT delegate complete(nil/0)
+WSS task=1 trust=0
+WAIT delegate complete(NSURLErrorDomain/-1202)
+EVENT challenge method=NSURLAuthenticationMethodServerTrust trust=1
+EVENT trust evaluate=1 err=0
+EVENT WRITE ok
+EVENT READ len=5 data=world eof=0 err=0
+EVENT delegate complete(NSURLErrorDomain/-999)
+EVENT challenge method=NSURLAuthenticationMethodServerTrust trust=1
+EVENT trust evaluate=1 err=0
+EVENT delegate open protocol=nil
+EVENT receive type=1 text=hello err=0
+EVENT send err=0
+EVENT receive type=1 text=echo-me err=0
+EVENT receive type=-1 text=nil err=NSPOSIXErrorDomain/57
+EVENT delegate close code=1000 reason=bye
+EVENT delegate complete(nil/0)
+EVENT challenge method=NSURLAuthenticationMethodServerTrust trust=1
+EVENT delegate complete(NSURLErrorDomain/-1202)
+F73-TLS DONE

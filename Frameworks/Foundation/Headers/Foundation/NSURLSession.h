@@ -3,7 +3,7 @@
 #import <Foundation/NSURLRequest.h>
 #import <Foundation/NSHTTPCookieStorage.h>
 
-@class NSArray, NSCachedURLResponse, NSCondition, NSData, NSDate, NSDateInterval, NSDictionary, NSError, NSHTTPURLResponse, NSInputStream, NSOutputStream, NSMutableArray, NSMutableData, NSNumber, NSOperationQueue, NSRunLoop, NSThread, NSProgress, NSURLAuthenticationChallenge, NSURLCache, NSURLCredential, NSURLCredentialStorage, NSHTTPCookieStorage, NSURL, NSURLConnection, NSURLResponse, NSURLSession, NSURLSessionStreamTask, NSURLSessionWebSocketTask, NSURLSessionConfiguration, NSURLSessionTask, NSURLSessionTaskMetrics, NSURLSessionTaskTransactionMetrics, NSURLSessionDataTask, NSURLSessionUploadTask, NSURLSessionDownloadTask;
+@class NSArray, NSCachedURLResponse, NSCondition, NSData, NSDate, NSDateInterval, NSDictionary, NSError, NSHTTPURLResponse, NSInputStream, NSOutputStream, NSMutableArray, NSMutableData, NSNumber, NSOperationQueue, NSRunLoop, NSThread, NSProgress, NSURLAuthenticationChallenge, NSURLCache, NSURLCredential, NSURLCredentialStorage, NSHTTPCookieStorage, NSURL, NSURLConnection, NSURLResponse, NSURLSession, NSURLSessionStreamTask, NSURLSessionWebSocketTask, NSURLSessionConfiguration, NSURLSessionTask, NSURLSessionTaskMetrics, NSURLSessionTaskTransactionMetrics, NSURLSessionDataTask, NSURLSessionUploadTask, NSURLSessionDownloadTask, NSNetService;
 
 FOUNDATION_EXPORT const int64_t NSURLSessionTransferSizeUnknown;
 
@@ -84,6 +84,7 @@ enum {
 - (NSURLSessionDownloadTask *)downloadTaskWithURL:(NSURL *)url;
 - (NSURLSessionDownloadTask *)downloadTaskWithResumeData:(NSData *)resumeData;
 - (NSURLSessionStreamTask *)streamTaskWithHostName:(NSString *)hostname port:(NSInteger)port;
+- (NSURLSessionStreamTask *)streamTaskWithNetService:(NSNetService *)service;
 - (NSURLSessionWebSocketTask *)webSocketTaskWithURL:(NSURL *)url;
 - (NSURLSessionWebSocketTask *)webSocketTaskWithURL:(NSURL *)url protocols:(NSArray *)protocols;
 - (NSURLSessionWebSocketTask *)webSocketTaskWithRequest:(NSURLRequest *)request;
@@ -178,6 +179,8 @@ enum {
     BOOL _streamReadClosed;
     BOOL _streamWriteClosed;
     void *_streamThread;
+    void *_streamSSL;
+    BOOL _streamSecureFromStart;
 }
 - (void)readDataOfMinLength:(NSUInteger)minBytes maxLength:(NSUInteger)maxBytes timeout:(NSTimeInterval)timeout completionHandler:(void (^)(NSData *data, BOOL atEOF, NSError *error))completionHandler;
 - (void)writeData:(NSData *)data timeout:(NSTimeInterval)timeout completionHandler:(void (^)(NSError *error))completionHandler;

@@ -40,4 +40,48 @@ FOUNDATION_EXPORT NSString *const NSPortDidBecomeInvalidNotification;
 - (void)handlePortMessage:(NSPortMessage *)portMessage;
 @end
 
+#ifndef NS_OPTIONS
+#define NS_OPTIONS(_type, _name) _type _name; enum
+#endif
+
+typedef NS_OPTIONS(NSUInteger, NSMachPortOptions) {
+    NSMachPortDeallocateNone = 0,
+    NSMachPortDeallocateSendRight = (1UL << 0),
+    NSMachPortDeallocateReceiveRight = (1UL << 1)
+};
+
+@protocol NSMachPortDelegate <NSObject>
+@optional
+- (void)handleMachMessage:(void *)msg;
+@optional
+- (void)handlePortMessage:(NSPortMessage *)portMessage;
+@end
+
+@interface NSMachPort : NSPort {
+    @private
+    unsigned int _machPort;
+    NSUInteger _options;
+    BOOL _valid;
+    BOOL _ownsRights;
+    BOOL _plainInit;
+    BOOL _hadSendRightAtWrap;
+    id _delegate;
+    NSMutableArray *_schedules;
+}
+
++ (NSPort *)portWithMachPort:(unsigned int)machPort;
++ (NSPort *)portWithMachPort:(unsigned int)machPort options:(NSMachPortOptions)options;
+- (instancetype)initWithMachPort:(unsigned int)machPort;
+- (instancetype)initWithMachPort:(unsigned int)machPort options:(NSMachPortOptions)options;
+
+- (void)setDelegate:(id <NSMachPortDelegate>)anObject;
+- (id <NSMachPortDelegate>)delegate;
+
+@property (readonly) unsigned int machPort;
+
+- (void)scheduleInRunLoop:(NSRunLoop *)runLoop forMode:(NSString *)mode;
+- (void)removeFromRunLoop:(NSRunLoop *)runLoop forMode:(NSString *)mode;
+
+@end
+
 #import <Foundation/NSSocketPort.h>

@@ -193,6 +193,7 @@ SRCS = 	NSFormatter.m \
 	NSConnection/NSPortMessage.m \
 	NSConnection/NSMessagePort.m \
 	NSConnection/NSPort.m \
+	NSConnection/NSMachPort.m \
 	NSNull.m \
 	NSHTTPCookie/NSHTTPCookieStorage.m \
 	NSHTTPCookie/NSHTTPCookie.m \
@@ -399,7 +400,7 @@ ACFLAGS = -mmacos-version-min=${MACOS_VERSION_MIN}
 LDFLAGS = --sysroot=${RAVYN_SDKROOT} -Wl,-current_version,1677.104.0 \
 	-Wl,-compatibility_version,300.0.0 -Xlinker -reexport-lobjc \
 	-F${RAVYN_SDKROOT}/System/Library/Frameworks \
-	-Wl,-reexport_framework,CoreFoundation -lSystem -licucore
+	-Wl,-reexport_framework,CoreFoundation -Wl,-framework,Security -lSystem -licucore
 
 .for file in NSProcessInfo NSStringsFileParser NSData NSNumberFormatter
 CFLAGS.${file}.o = -I${.CURDIR}/NSString

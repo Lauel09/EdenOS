@@ -1,0 +1,32 @@
+PORT class=NSMachPort valid=1 reserved=0 machNonzero=1
+ZERO portWithNil=1 initNil=1
+WRAPPED machEq=1 valid=1
+WRAPPED0 aliveAfterInvalidate=0
+WRAPPEDR aliveAfterInvalidate=0 machKept=1
+CREATED aliveAfterInvalidate=1
+COPY valid=1 machSame=1
+COPYINVALID valid=0 machSame=1
+HPORT msgid=4242 ncomp=2 sendSameCli=1 sendNil=0 recvSameSrv=1
+ COMP0 data class=OS_dispatch_data len=10 bytes=hello-mach
+ COMP1 port class=NSMachPort sameCli=1
+SEND1 ok=1 delivered=1
+HPORT msgid=43 ncomp=2 sendSameCli=1 sendNil=0 recvSameSrv=1
+ COMP0 data class=OS_dispatch_data len=10 bytes=hello-mach
+ COMP1 port class=NSMachPort sameCli=1
+SENDNILDATE ok=1 delivered=1
+HPORT msgid=44 ncomp=2 sendSameCli=0 sendNil=1 recvSameSrv=1
+ COMP0 data class=OS_dispatch_data len=10 bytes=hello-mach
+ COMP1 port class=NSMachPort sameCli=1
+SENDFROMSOCKET ok=1 delivered=1
+RESERVED exc name=NSPortSendException reason=[NSMachPort sendBeforeDate:] Cannot send ((ipc/send) invalid memory)
+HPORT msgid=46 ncomp=2 sendSameCli=1 sendNil=0 recvSameSrv=1
+ COMP0 data class=OS_dispatch_data len=10 bytes=hello-mach
+ COMP1 port class=NSMachPort sameCli=1
+TWICE ok=1 deliveredDelta=1
+REMOVED ok=1 deliveredDelta=0
+HMACH handled=1
+MACHWINS ok=1 delivered=1 portHandled=4
+INVALID notifCount=1 valid=0
+INVALID2 notifCount=1
+SENDINVALID exc name=NSInvalidSendPortException reason=[NSMachPort sendBeforeDate:] destination port invalid
+F73-MACH DONE

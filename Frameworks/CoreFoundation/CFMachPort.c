@@ -38,7 +38,6 @@
 
 #if INCLUDE_OBJC
 #include <Foundation/NSPort.h>
-typedef NSPort NSMachPort;
 #endif
 
 #define AVOID_WEAK_COLLECTIONS 1

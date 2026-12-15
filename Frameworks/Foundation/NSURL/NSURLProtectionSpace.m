@@ -8,6 +8,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSURLProtectionSpace.h>
 #import <Foundation/NSRaise.h>
 
+NSString * const NSURLAuthenticationMethodServerTrust = @"NSURLAuthenticationMethodServerTrust";
+
 @implementation NSURLProtectionSpace
 
 -initWithHost:(NSString *)host port:(int)port protocol:(NSString *)protocol realm:(NSString *)realm authenticationMethod:(NSString *)authenticationMethod {
@@ -17,6 +19,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _realm=[realm copy];
    _authenticationMethod=[authenticationMethod copy];
    _isProxy=NO;
+   _serverTrust=NULL;
    return self;
 }
 
@@ -27,6 +30,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _realm=[realm copy];
    _authenticationMethod=[authenticationMethod copy];
    _isProxy=YES;
+   _serverTrust=NULL;
    return self;
 }
 
@@ -35,6 +39,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [_protocol release];
    [_realm release];
    [_authenticationMethod release];
+   if(_serverTrust!=NULL)
+    CFRelease(_serverTrust);
    [super dealloc];
 }
 
@@ -74,6 +80,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(BOOL)isProxy {
    return _isProxy;
+}
+
+-(SecTrustRef)serverTrust {
+   return _serverTrust;
+}
+
+-(void)_setServerTrust:(SecTrustRef)trust {
+   if(_serverTrust!=NULL)
+    CFRelease(_serverTrust);
+   _serverTrust=(trust!=NULL)?(SecTrustRef)CFRetain(trust):NULL;
 }
 
 @end
