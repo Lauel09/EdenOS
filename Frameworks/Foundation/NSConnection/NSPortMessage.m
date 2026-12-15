@@ -9,15 +9,38 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSPort.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSRaise.h>
+#import <mach/message.h>
 
 @implementation NSPortMessage
 
 -initWithSendPort:(NSPort *)sendPort receivePort:(NSPort *)receivePort components:(NSArray *)components {
    _sendPort=[sendPort retain];
    _receivePort=[receivePort retain];
-   _components=[[NSMutableArray alloc] initWithArray:components];
+   _components=components != nil ? [[NSMutableArray alloc] initWithArray:components] : nil;
    _msgid=0;
    return self;
+}
+
+-initWithReceivePort:(NSPort *)receivePort sendPort:(NSPort *)sendPort components:(NSArray *)components {
+   return [self initWithSendPort:sendPort receivePort:receivePort components:components];
+}
+
+-initWithMachMessage:(void *)message {
+   id localPort = nil;
+   id remotePort = nil;
+   id components = nil;
+   unsigned int msgid = 0;
+   [NSMachPort parseMachMessage:message localPort:&localPort remotePort:&remotePort msgid:&msgid components:&components];
+   _sendPort=[remotePort retain];
+   _receivePort=[localPort retain];
+   _components=[components retain];
+   _msgid=msgid;
+   return self;
+}
+
+- (id)copyWithZone:(NSZone *)zone {
+   (void)zone;
+   return [self retain];
 }
 
 -(void)dealloc {

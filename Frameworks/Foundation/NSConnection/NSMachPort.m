@@ -26,12 +26,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct {
-    mach_msg_header_t header;
-    mach_msg_body_t body;
-    mach_msg_descriptor_t descriptors[1];
-} F73MachComplexMessage;
-
 static NSMutableDictionary *F73MachPortCache(void)
 {
     static NSMutableDictionary *cache = nil;
@@ -251,15 +245,71 @@ static NSMachPort *F73MachPortWrapperFor(unsigned int machPort)
 {
 }
 
-+ (id)parseMachMessage:(void *)message localPort:(id)local remotePort:(id)remote msgid:(NSUInteger *)msgid components:(id)components
++ (void)parseMachMessage:(void *)message localPort:(id *)localPort remotePort:(id *)remotePort msgid:(unsigned int *)msgid components:(id *)components
 {
-    (void)message;
-    (void)local;
-    (void)remote;
-    (void)msgid;
-    (void)components;
-    NSLog(@"[NSMachPort parseMachMessage:localPort:remotePort:msgid:components:] unimplemented");
-    return nil;
+    if (message == NULL)
+        [NSException raise:NSInternalInconsistencyException format:@"*** D.O. message received NULL msg"];
+    mach_msg_header_t *header = (mach_msg_header_t *)message;
+    *msgid = header->msgh_id;
+    *localPort = header->msgh_local_port != MACH_PORT_NULL ? F73MachPortWrapperFor(header->msgh_local_port) : nil;
+    *remotePort = header->msgh_remote_port != MACH_PORT_NULL ? F73MachPortWrapperFor(header->msgh_remote_port) : nil;
+    NSMutableArray *parsed = nil;
+    if ((header->msgh_bits & MACH_MSGH_BITS_COMPLEX) != 0 && header->msgh_size >= sizeof(mach_msg_header_t) + sizeof(mach_msg_body_t)) {
+        mach_msg_body_t *body = (mach_msg_body_t *)((char *)message + sizeof(mach_msg_header_t));
+        char *descPtr = (char *)body + sizeof(mach_msg_body_t);
+        char *end = (char *)message + header->msgh_size;
+        mach_msg_type_number_t i;
+        for (i = 0; i < body->msgh_descriptor_count; i++) {
+            if (descPtr + sizeof(mach_msg_type_descriptor_t) > end)
+                break;
+            mach_msg_descriptor_t *desc = (mach_msg_descriptor_t *)descPtr;
+            unsigned int type = desc->type.type;
+            if (type == MACH_MSG_OOL_DESCRIPTOR) {
+                if (descPtr + sizeof(mach_msg_ool_descriptor_t) > end)
+                    break;
+                if (parsed == nil)
+                    parsed = [NSMutableArray array];
+                dispatch_data_t data = NULL;
+                if (desc->out_of_line.size > 0) {
+                    void *copy = malloc(desc->out_of_line.size);
+                    if (copy != NULL) {
+                        memcpy(copy, desc->out_of_line.address, desc->out_of_line.size);
+                        data = dispatch_data_create(copy, desc->out_of_line.size, NULL, DISPATCH_DATA_DESTRUCTOR_FREE);
+                    }
+                } else {
+                    data = dispatch_data_create("", 0, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+                }
+                if (data != NULL)
+                    [parsed addObject:data];
+                descPtr += sizeof(mach_msg_ool_descriptor_t);
+            } else if (type == MACH_MSG_PORT_DESCRIPTOR) {
+                if (descPtr + sizeof(mach_msg_port_descriptor_t) > end)
+                    break;
+                if (parsed == nil)
+                    parsed = [NSMutableArray array];
+                NSPort *port = F73MachPortWrapperFor(desc->port.name);
+                if (port != nil)
+                    [parsed addObject:port];
+                descPtr += sizeof(mach_msg_port_descriptor_t);
+            } else if (type == MACH_MSG_OOL_PORTS_DESCRIPTOR) {
+                if (descPtr + sizeof(mach_msg_ool_ports_descriptor_t) > end)
+                    break;
+                if (parsed == nil)
+                    parsed = [NSMutableArray array];
+                mach_port_t *names = (mach_port_t *)desc->ool_ports.address;
+                mach_msg_size_t n;
+                for (n = 0; n < desc->ool_ports.count; n++) {
+                    NSPort *port = F73MachPortWrapperFor(names[n]);
+                    if (port != nil)
+                        [parsed addObject:port];
+                }
+                descPtr += sizeof(mach_msg_ool_ports_descriptor_t);
+            } else {
+                break;
+            }
+        }
+    }
+    *components = parsed;
 }
 
 - (id <NSMachPortDelegate>)delegate
@@ -413,78 +463,70 @@ static NSMachPort *F73MachPortWrapperFor(unsigned int machPort)
         [NSException raise:NSPortSendException format:@"[NSMachPort sendBeforeDate:] Cannot send ((ipc/send) invalid memory)"];
         return NO;
     }
-    NSMutableData *blob = [NSMutableData dataWithCapacity:64];
-    unsigned int magic = 0x4d37464d;
-    unsigned int msgid = (unsigned int)msgID;
-    unsigned int hasReply = 0;
-    NSMutableArray *portComponents = [NSMutableArray array];
+    BOOL hasReply = fromPort != nil && [fromPort isKindOfClass:[NSMachPort class]];
     NSUInteger i;
-    if (fromPort != nil && [fromPort isKindOfClass:[NSMachPort class]])
-        hasReply = 1;
+    NSUInteger descCount = 0;
+    NSUInteger descBytes = 0;
     for (i = 0; i < [components count]; i++) {
         id component = [components objectAtIndex:i];
-        if ([component isKindOfClass:[NSData class]]) {
-            unsigned char kind = 1;
-            unsigned int length = (unsigned int)[component length];
-            [blob appendBytes:&kind length:1];
-            [blob appendBytes:&length length:4];
-            [blob appendData:component];
+        if ([component isKindOfClass:[NSData class]] || strcmp(class_getName([component class]), "OS_dispatch_data") == 0) {
+            descCount++;
+            descBytes += sizeof(mach_msg_ool_descriptor_t);
         } else if ([component isKindOfClass:[NSMachPort class]]) {
-            unsigned char kind = 2;
-            unsigned int length = 0;
-            [blob appendBytes:&kind length:1];
-            [blob appendBytes:&length length:4];
-            [portComponents addObject:component];
+            descCount++;
+            descBytes += sizeof(mach_msg_port_descriptor_t);
         } else {
             NSLog(@"*** D.O. message send ignoring unknown component type '%s'", class_getName([component class]));
         }
     }
-    NSMutableData *wire = [NSMutableData dataWithCapacity:64];
-    [wire appendBytes:&magic length:4];
-    [wire appendBytes:&msgid length:4];
-    [wire appendBytes:&hasReply length:4];
-    [wire appendData:blob];
-
-    NSUInteger descCount = 1 + ((hasReply || [portComponents count] > 0) ? 1 : 0);
-    mach_msg_size_t msgSize = (mach_msg_size_t)(offsetof(F73MachComplexMessage, descriptors) + descCount * sizeof(mach_msg_descriptor_t));
+    NSMutableArray *oolCopies = [NSMutableArray array];
+    BOOL complex = descCount > 0;
+    mach_msg_size_t msgSize = (mach_msg_size_t)(sizeof(mach_msg_header_t) + (complex ? sizeof(mach_msg_body_t) : 0) + descBytes);
     void *buffer = calloc(1, msgSize);
     if (buffer == NULL)
         return NO;
-    F73MachComplexMessage *message = (F73MachComplexMessage *)buffer;
-    mach_msg_header_t *header = &message->header;
-    mach_msg_body_t *body = &message->body;
-    mach_msg_descriptor_t *descriptors = message->descriptors;
-    header->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, 0, 0, MACH_MSGH_BITS_COMPLEX);
+    mach_msg_header_t *header = (mach_msg_header_t *)buffer;
+    header->msgh_bits = MACH_MSGH_BITS_SET(MACH_MSG_TYPE_COPY_SEND, hasReply ? MACH_MSG_TYPE_COPY_SEND : 0, 0, complex ? MACH_MSGH_BITS_COMPLEX : 0);
     header->msgh_size = msgSize;
     header->msgh_remote_port = _machPort;
-    header->msgh_local_port = MACH_PORT_NULL;
+    header->msgh_local_port = hasReply ? [(NSMachPort *)fromPort machPort] : MACH_PORT_NULL;
     header->msgh_voucher_port = MACH_PORT_NULL;
-    header->msgh_id = 0;
-    body->msgh_descriptor_count = (mach_msg_type_number_t)descCount;
-    descriptors[0].out_of_line.address = [wire mutableBytes];
-    descriptors[0].out_of_line.size = (mach_msg_size_t)[wire length];
-    descriptors[0].out_of_line.deallocate = FALSE;
-    descriptors[0].out_of_line.copy = MACH_MSG_VIRTUAL_COPY;
-    descriptors[0].out_of_line.type = MACH_MSG_OOL_DESCRIPTOR;
-    mach_port_t *portNamesBuffer = NULL;
-    NSUInteger d = 1;
-    if (hasReply || [portComponents count] > 0) {
-        NSMutableArray *allPorts = [NSMutableArray array];
-        if (hasReply)
-            [allPorts addObject:[NSNumber numberWithUnsignedInt:[(NSMachPort *)fromPort machPort]]];
-        for (i = 0; i < [portComponents count]; i++)
-            [allPorts addObject:[NSNumber numberWithUnsignedInt:[[portComponents objectAtIndex:i] machPort]]];
-        mach_port_t *names = malloc(sizeof(mach_port_t) * [allPorts count]);
-        portNamesBuffer = names;
-        if (names != NULL) {
-            for (i = 0; i < [allPorts count]; i++)
-                names[i] = [[allPorts objectAtIndex:i] unsignedIntValue];
-            descriptors[d].ool_ports.address = names;
-            descriptors[d].ool_ports.count = (mach_msg_size_t)[allPorts count];
-            descriptors[d].ool_ports.disposition = MACH_MSG_TYPE_COPY_SEND;
-            descriptors[d].ool_ports.deallocate = FALSE;
-            descriptors[d].ool_ports.type = MACH_MSG_OOL_PORTS_DESCRIPTOR;
-            d++;
+    header->msgh_id = (mach_msg_id_t)msgID;
+    char *descPtr = (char *)buffer + sizeof(mach_msg_header_t);
+    if (complex) {
+        mach_msg_body_t *body = (mach_msg_body_t *)descPtr;
+        body->msgh_descriptor_count = (mach_msg_type_number_t)descCount;
+        descPtr += sizeof(mach_msg_body_t);
+    }
+    for (i = 0; i < [components count]; i++) {
+        id component = [components objectAtIndex:i];
+        mach_msg_descriptor_t *desc = (mach_msg_descriptor_t *)descPtr;
+        if ([component isKindOfClass:[NSData class]]) {
+            desc->out_of_line.address = (void *)[component bytes];
+            desc->out_of_line.size = (mach_msg_size_t)[component length];
+            desc->out_of_line.deallocate = FALSE;
+            desc->out_of_line.copy = MACH_MSG_VIRTUAL_COPY;
+            desc->out_of_line.type = MACH_MSG_OOL_DESCRIPTOR;
+            descPtr += sizeof(mach_msg_ool_descriptor_t);
+        } else if (strcmp(class_getName([component class]), "OS_dispatch_data") == 0) {
+            dispatch_data_t dd = (dispatch_data_t)component;
+            mach_msg_size_t length = (mach_msg_size_t)dispatch_data_get_size(dd);
+            void *copy = length > 0 ? malloc(length) : NULL;
+            if (length > 0 && copy != NULL)
+                dispatch_data_apply(dd, ^bool(dispatch_data_t region, size_t offset, const void *buffer, size_t size) { (void)region; memcpy((char *)copy + offset, buffer, size); return true; });
+            if (copy != NULL)
+                [oolCopies addObject:[NSValue valueWithPointer:copy]];
+            desc->out_of_line.address = copy;
+            desc->out_of_line.size = length;
+            desc->out_of_line.deallocate = FALSE;
+            desc->out_of_line.copy = MACH_MSG_VIRTUAL_COPY;
+            desc->out_of_line.type = MACH_MSG_OOL_DESCRIPTOR;
+            descPtr += sizeof(mach_msg_ool_descriptor_t);
+        } else if ([component isKindOfClass:[NSMachPort class]]) {
+            desc->port.name = [(NSMachPort *)component machPort];
+            desc->port.disposition = MACH_MSG_TYPE_COPY_SEND;
+            desc->port.type = MACH_MSG_PORT_DESCRIPTOR;
+            descPtr += sizeof(mach_msg_port_descriptor_t);
         }
     }
     mach_msg_option_t options = MACH_SEND_MSG;
@@ -495,7 +537,9 @@ static NSMachPort *F73MachPortWrapperFor(unsigned int machPort)
         options |= MACH_SEND_TIMEOUT;
     }
     kern_return_t kr = mach_msg(header, options, msgSize, 0, MACH_PORT_NULL, timeout, MACH_PORT_NULL);
-    free(portNamesBuffer);
+    NSUInteger c;
+    for (c = 0; c < [oolCopies count]; c++)
+        free([[oolCopies objectAtIndex:c] pointerValue]);
     free(buffer);
     return kr == KERN_SUCCESS;
 }
@@ -506,26 +550,24 @@ static NSMachPort *F73MachPortWrapperFor(unsigned int machPort)
         [_delegate handlePortMessage:portMessage];
 }
 
-- (BOOL)sendBeforeTime:(double)time streamData:(id)data components:(id)components from:(id)from msgid:(NSUInteger)msgid
+- (BOOL)sendBeforeTime:(double)time streamData:(void *)streamData components:(id)components from:(id)from msgid:(unsigned int)msgid
 {
-    if (data != nil) {
-        NSLog(@"[NSMachPort sendBeforeTime:streamData:components:from:msgid:] streamData unimplemented");
-        return NO;
-    }
+    id effective = components;
+    if (effective == nil && streamData != NULL)
+        effective = [NSArray arrayWithObject:(id)streamData];
     NSDate *date = [NSDate dateWithTimeIntervalSinceReferenceDate:time];
-    return [self sendBeforeDate:date msgid:msgid components:components from:from reserved:0];
+    return [self sendBeforeDate:date msgid:msgid components:effective from:from reserved:0];
 }
 
-+ (BOOL)sendBeforeTime:(double)time streamData:(id)data components:(id)components to:(id)port from:(id)from msgid:(NSUInteger)msgid reserved:(NSUInteger)reserved
++ (BOOL)sendBeforeTime:(double)time streamData:(id)data components:(id)components to:(id)port from:(id)from msgid:(unsigned int)msgid reserved:(NSUInteger)reserved
 {
-    if (data != nil) {
-        NSLog(@"[NSMachPort sendBeforeTime:streamData:components:to:from:msgid:reserved:] streamData unimplemented");
-        return NO;
-    }
+    id effective = components;
+    if (effective == nil && data != nil)
+        effective = [NSArray arrayWithObject:data];
     if (port == nil || ![port isKindOfClass:[NSMachPort class]])
         return NO;
     NSDate *date = [NSDate dateWithTimeIntervalSinceReferenceDate:time];
-    return [(NSMachPort *)port sendBeforeDate:date msgid:msgid components:components from:from reserved:reserved];
+    return [(NSMachPort *)port sendBeforeDate:date msgid:msgid components:effective from:from reserved:reserved];
 }
 
 - (void)_deliverMachMessage:(void *)msg size:(CFIndex)size
@@ -538,88 +580,7 @@ static NSMachPort *F73MachPortWrapperFor(unsigned int machPort)
         [delegate handleMachMessage:msg];
         return;
     }
-    mach_msg_header_t *header = (mach_msg_header_t *)msg;
-    if ((header->msgh_bits & MACH_MSGH_BITS_COMPLEX) == 0) {
-        fprintf(stderr, "NSMachPort: dropping undecodable Mach message\n");
-        return;
-    }
-    F73MachComplexMessage *complexMessage = (F73MachComplexMessage *)msg;
-    mach_msg_body_t *body = &complexMessage->body;
-    mach_msg_descriptor_t *descriptors = complexMessage->descriptors;
-    NSData *blobData = nil;
-    NSMutableArray *portNames = [NSMutableArray array];
-    if (body->msgh_descriptor_count > 0 && descriptors[0].out_of_line.type == MACH_MSG_OOL_DESCRIPTOR && descriptors[0].out_of_line.address != NULL) {
-        blobData = [NSData dataWithBytes:descriptors[0].out_of_line.address length:descriptors[0].out_of_line.size];
-        mach_msg_type_number_t i;
-        for (i = 1; i < body->msgh_descriptor_count; i++) {
-            if (descriptors[i].ool_ports.type == MACH_MSG_OOL_PORTS_DESCRIPTOR) {
-                mach_port_t *names = (mach_port_t *)descriptors[i].ool_ports.address;
-                mach_msg_size_t n;
-                for (n = 0; n < descriptors[i].ool_ports.count; n++)
-                    [portNames addObject:[NSNumber numberWithUnsignedInt:names[n]]];
-            }
-        }
-    }
-    if (blobData == nil || [blobData length] < 12) {
-        fprintf(stderr, "NSMachPort: dropping undecodable Mach message\n");
-        return;
-    }
-    const unsigned char *bytes = [blobData bytes];
-    unsigned int magic = 0;
-    unsigned int msgid = 0;
-    unsigned int hasReply = 0;
-    memcpy(&magic, bytes, 4);
-    memcpy(&msgid, bytes + 4, 4);
-    memcpy(&hasReply, bytes + 8, 4);
-    if (magic != 0x4d37464d) {
-        fprintf(stderr, "NSMachPort: dropping undecodable Mach message\n");
-        return;
-    }
-    NSUInteger portIndex = 0;
-    NSPort *sendPort = nil;
-    if (hasReply && portIndex < [portNames count]) {
-        sendPort = F73MachPortWrapperFor([[portNames objectAtIndex:portIndex] unsignedIntValue]);
-        portIndex++;
-    }
-    NSMutableArray *components = [NSMutableArray array];
-    NSUInteger pos = 12;
-    NSUInteger total = [blobData length];
-    while (pos + 5 <= total) {
-        unsigned char kind = bytes[pos];
-        unsigned int length = 0;
-        memcpy(&length, bytes + pos + 1, 4);
-        pos += 5;
-        if (pos + length > total)
-            break;
-        if (kind == 1) {
-            dispatch_data_t data = NULL;
-            if (length > 0) {
-                void *copy = malloc(length);
-                if (copy != NULL) {
-                    memcpy(copy, bytes + pos, length);
-                    data = dispatch_data_create(copy, length, NULL, DISPATCH_DATA_DESTRUCTOR_FREE);
-                }
-            } else {
-                data = dispatch_data_create("", 0, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
-            }
-            if (data != NULL)
-                [components addObject:data];
-            else if (length == 0)
-                [components addObject:[NSData data]];
-            else
-                [components addObject:[NSData dataWithBytes:bytes + pos length:length]];
-        } else if (kind == 2) {
-            if (portIndex < [portNames count]) {
-                NSPort *port = F73MachPortWrapperFor([[portNames objectAtIndex:portIndex] unsignedIntValue]);
-                portIndex++;
-                if (port != nil)
-                    [components addObject:port];
-            }
-        }
-        pos += length;
-    }
-    NSPortMessage *message = [[NSPortMessage alloc] initWithSendPort:sendPort receivePort:self components:components];
-    [message setMsgid:msgid];
+    NSPortMessage *message = [[NSPortMessage alloc] initWithMachMessage:msg];
     if (delegate != nil && [delegate respondsToSelector:@selector(handlePortMessage:)])
         [delegate handlePortMessage:message];
     [message release];

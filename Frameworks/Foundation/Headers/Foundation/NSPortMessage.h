@@ -17,6 +17,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 - initWithSendPort:(NSPort *)sendPort receivePort:(NSPort *)receivePort components:(NSArray *)components;
+- initWithReceivePort:(NSPort *)receivePort sendPort:(NSPort *)sendPort components:(NSArray *)components;
+- initWithMachMessage:(void *)message;
+- (id)copyWithZone:(struct _NSZone *)zone;
 
 - (uint32_t)msgid;
 - (NSArray *)components;
