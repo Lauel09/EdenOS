@@ -6,6 +6,8 @@ SRC=${DENIM_PKG:-$ROOT/tools/clt/xcrun}
 OUT=${1:-out/denim-xcrun}
 DENIM=${DENIM:-$HOME/denim/lang/target/release/denim}
 [ -x "$DENIM" ] || DENIM=$HOME/.local/bin/denim
+[ -x "$DENIM" ] || DENIM=$(command -v denim 2>/dev/null || true)
+[ -x "$DENIM" ] || { echo "missing denim compiler" >&2; exit 1; }
 PKG=$OUT/pkg
 rm -rf "$PKG"
 mkdir -p "$PKG"

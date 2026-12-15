@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // xcode-select(1): print or change the active developer directory.
+use std.args
 use std.fs
 use std.os
 use std.path
@@ -8,6 +9,22 @@ const CLT = "/Library/Developer/CommandLineTools"
 const LINK = "/var/db/xcode_select_link"
 const XCODE = "/Applications/Xcode.app/Contents/Developer"
 const VERSION = 1
+
+const USAGE = `Usage: xcode-select [options]
+
+Print or change the path to the active developer directory. This directory
+controls which tools are used for the Xcode command line tools (for example, 
+xcodebuild) as well as the BSD development commands (such as cc and make).
+
+Options:
+  -h, --help                  print this help message and exit
+  -p, --print-path            print the path of the active developer directory
+  -s <path>, --switch <path>  set the path for the active developer directory
+  --install                   open a dialog for installation of the command line developer tools
+  -v, --version               print the xcode-select version
+  -r, --reset                 reset to the default command line tools path`
+
+const ALREADY_INSTALLED = `xcode-select: note: Command line tools are already installed. Use "Software Update" in System Settings or the softwareupdate command line interface to install updates`
 
 enum Action {
     Help
@@ -18,20 +35,13 @@ enum Action {
     Switch
 }
 
+struct Parsed {
+    action: Action
+    switch_arg: string
+}
+
 fn usage() {
-    eprint("Usage: xcode-select [options]")
-    eprint("")
-    eprint("Print or change the path to the active developer directory. This directory")
-    eprint("controls which tools are used for the Xcode command line tools (for example, ")
-    eprint("xcodebuild) as well as the BSD development commands (such as cc and make).")
-    eprint("")
-    eprint("Options:")
-    eprint("  -h, --help                  print this help message and exit")
-    eprint("  -p, --print-path            print the path of the active developer directory")
-    eprint("  -s <path>, --switch <path>  set the path for the active developer directory")
-    eprint("  --install                   open a dialog for installation of the command line developer tools")
-    eprint("  -v, --version               print the xcode-select version")
-    eprint("  -r, --reset                 reset to the default command line tools path")
+    eprint(USAGE)
 }
 
 fn fail(msg: string) -> never {
@@ -52,21 +62,25 @@ fn is_dir(p: string) -> bool {
 }
 
 fn trim_nl(s: string) -> string {
-    b := []u8(s)
-    mut end := b.len
-    for end > 0 && b[end - 1] == '\n' {
-        end -= 1
+    mut out := s
+    for _ in 0..s.len {
+        if !out.ends_with("\n") {
+            break
+        }
+        out = out.trim_suffix("\n")
     }
-    return s[0..end]
+    return out
 }
 
 fn trim_slash(s: string) -> string {
-    b := []u8(s)
-    mut end := b.len
-    for end > 1 && b[end - 1] == '/' {
-        end -= 1
+    mut out := s
+    for _ in 0..s.len {
+        if out.len <= 1 || !out.ends_with("/") {
+            break
+        }
+        out = out.trim_suffix("/")
     }
-    return s[0..end]
+    return out
 }
 
 fn link_target() -> string {
@@ -79,13 +93,13 @@ fn link_target() -> string {
 
 fn print_path() {
     if v := os.var("DEVELOPER_DIR") {
-        if v.len > 0 {
+        if !v.is_empty() {
             print(v)
             return
         }
     }
     t := link_target()
-    if t.len > 0 {
+    if !t.is_empty() {
         print(t)
     } else if is_dir(XCODE) {
         print(XCODE)
@@ -102,22 +116,15 @@ fn require_root(msg: string) {
 
 fn switch_path(orig: string) {
     p := trim_slash(orig)
-    mut dev := ""
-    if is_dir("{p}/Contents/Developer") {
-        dev = "{p}/Contents/Developer"
-    } else if p == CLT {
-        dev = p
-    } else {
+    dev := if is_dir("{p}/Contents/Developer") then "{p}/Contents/Developer" else if p == CLT then p.clone() else ""
+    if dev.is_empty() {
         fail1("invalid developer directory '{orig}'")
     }
     require_root("--switch must be run as root (e.g. `sudo xcode-select --switch <xcode_folder_path>`).")
     _ := fs.mkdir_all(path.of(LINK).parent().str())
     _ := fs.remove(LINK)
-    switch fs.link(dev, LINK) {
-        case Ok():
-            return
-        case Err(_):
-            os.exit(1)
+    fs.link(dev, LINK) or _ {
+        os.exit(1)
     }
 }
 
@@ -128,56 +135,67 @@ fn reset_path() {
 
 fn install_tools() {
     if is_dir(CLT) {
-        eprint("xcode-select: note: Command line tools are already installed. Use \"Software Update\" in System Settings or the softwareupdate command line interface to install updates")
+        eprint(ALREADY_INSTALLED)
         os.exit(1)
     }
     eprint("xcode-select: error: no install dialog is available on this system; install the Command Line Tools package")
     os.exit(1)
 }
 
-fn main() {
-    all := os.args()
-    argv := if all.len > 0 then all[1..] else all
+fn parse_cli(argv: []string) -> Result[Parsed, args.Error] {
+    mut a := args.of(argv)
     mut seen := false
     mut action := Action.Help
-    mut arg := ""
-    mut i := 0
-    for i < argv.len {
-        a := argv[i]
+    mut switch_arg := ""
+
+    for arg := a.next()? {
         mut next := Action.Help
-        if a == "-h" || a == "--help" {
-            next = .Help
-        } else if a == "-p" || a == "--print-path" {
-            next = .Print
-        } else if a == "-v" || a == "--version" {
-            next = .Version
-        } else if a == "-r" || a == "--reset" {
-            next = .Reset
-        } else if a == "--install" {
-            next = .Install
-        } else if a == "-s" || a == "--switch" {
-            opt := a
-            i += 1
-            if i < argv.len {
-                arg = argv[i]
-            } else {
-                fail("missing argument to '{opt}'")
-            }
-            next = .Switch
-        } else {
-            fail("invalid argument '{a}'")
+        switch arg {
+            case .Flag(flag):
+                switch flag {
+                    case "-h", "--help":
+                        next = .Help
+                    case "-p", "--print-path":
+                        next = .Print
+                    case "-v", "--version":
+                        next = .Version
+                    case "-r", "--reset":
+                        next = .Reset
+                    case "--install":
+                        next = .Install
+                    case "-s", "--switch":
+                        val := a.value()?
+                        switch_arg = val.clone()
+                        next = .Switch
+                    default:
+                        return Err(.Unexpected(flag.clone()))
+                }
+            case .Word(word):
+                return Err(.Unexpected(word.clone()))
         }
         if seen {
             fail("cannot execute multiple actions")
         }
         seen = true
         action = next
-        i += 1
     }
+
     if !seen {
         fail("no command option given")
     }
-    switch action {
+    return Parsed{action: action, switch_arg: own switch_arg}
+}
+
+fn main() {
+    parsed := parse_cli(os.args()) or e {
+        switch e {
+            case .Missing(flag):
+                fail("missing argument to '{flag}'")
+            case .Unexpected(text):
+                fail("invalid argument '{text}'")
+        }
+    }
+    switch parsed.action {
         case .Help:
             usage()
         case .Print:
@@ -185,7 +203,7 @@ fn main() {
         case .Version:
             print("xcode-select version {VERSION}.")
         case .Switch:
-            switch_path(arg)
+            switch_path(parsed.switch_arg)
         case .Reset:
             reset_path()
         case .Install:
