@@ -9,5 +9,4 @@ Maintained by COORD. Free-model lanes leave hard architectural/kernel/multi-comp
 - **Live-sysroot R1–R9 ladder refresh cadence:** keep `../build/sysroot-arm64-good` refreshed whenever kernel/core-lib promotions accumulate significantly.
 
 ## Phase 2 — Networking, Security, Brew, Xcode CLT
-- **Real `configd` / `SystemConfiguration` dynamic store + `mDNSResponder` reliability (`B69`/`B72`):** `scutil --show` currently reports no `configd`, and `B69` DNS probes flake on `mDNSResponder` mute / no-DHCP boots. Needs a clean-room `configd` Mach service + deterministic DHCP→DNS→mDNSResponder wiring.
 - **Full `BREW-GATE` bottle corpus + unmodified `curl`/`git` HTTPS (`CANON.md` Phase 2 exit):** prove `brew install ripgrep jq git neovim python node` (prebuilt bottles only; `--build-from-source` is dropped) plus unmodified macOS `curl` and `git clone https://...` verifying against `/etc/ssl/cert.pem`.

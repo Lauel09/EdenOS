@@ -37,6 +37,9 @@
 #include <pwd.h>
 #include <sys/types.h>
 #include <sys/socket.h>
+#if defined(__RAVYNOS__)
+#include <sys/stat.h>
+#endif
 
 #if __APPLE__
 #undef daemon
@@ -145,6 +148,20 @@ mDNSlocal mStatus MainLoop(mDNS *m) // Loop until we quit.
 {
     sigset_t signals;
     mDNSBool gotData = mDNSfalse;
+#if defined(__RAVYNOS__)
+    struct stat resolv_st;
+    int resolv_seen = 0;
+    time_t last_resolv_mtime = 0;
+    off_t last_resolv_size = 0;
+    ino_t last_resolv_ino = 0;
+    if (stat(uDNS_SERVERS_FILE, &resolv_st) == 0)
+    {
+        resolv_seen = 1;
+        last_resolv_mtime = resolv_st.st_mtime;
+        last_resolv_size = resolv_st.st_size;
+        last_resolv_ino = resolv_st.st_ino;
+    }
+#endif
 
     mDNSPosixListenForSignalInEventLoop(SIGINT);
     mDNSPosixListenForSignalInEventLoop(SIGTERM);
@@ -171,16 +188,49 @@ mDNSlocal mStatus MainLoop(mDNS *m) // Loop until we quit.
 
         timeout.tv_sec = ticks / mDNSPlatformOneSecond;
         timeout.tv_usec = (ticks % mDNSPlatformOneSecond) * 1000000 / mDNSPlatformOneSecond;
+#if defined(__RAVYNOS__)
+        {
+            long max_wait = (m->DNSServers == mDNSNULL || !resolv_seen) ? 1 : 5;
+            if (timeout.tv_sec > max_wait)
+            {
+                timeout.tv_sec = max_wait;
+                timeout.tv_usec = 0;
+            }
+        }
+#endif
 
         (void) mDNSPosixRunEventLoopOnce(m, &timeout, &signals, &gotData);
 
+#if defined(__RAVYNOS__)
+        {
+            int need_reconfig = sigismember(&signals, SIGHUP) ? 1 : 0;
+            if (stat(uDNS_SERVERS_FILE, &resolv_st) == 0)
+            {
+                if (!resolv_seen ||
+                    resolv_st.st_mtime != last_resolv_mtime ||
+                    resolv_st.st_size != last_resolv_size ||
+                    resolv_st.st_ino != last_resolv_ino ||
+                    m->DNSServers == mDNSNULL)
+                {
+                    resolv_seen = 1;
+                    last_resolv_mtime = resolv_st.st_mtime;
+                    last_resolv_size = resolv_st.st_size;
+                    last_resolv_ino = resolv_st.st_ino;
+                    need_reconfig = 1;
+                }
+            }
+            if (need_reconfig)
+            {
+                mDNSPlatformPosixRefreshInterfaceList(m);
+                Reconfigure(m);
+            }
+        }
+#else
         if (sigismember(&signals, SIGHUP ))
         {
-#if defined(__RAVYNOS__)
-            mDNSPlatformPosixRefreshInterfaceList(m);
-#endif
             Reconfigure(m);
         }
+#endif
         if (sigismember(&signals, SIGUSR1)) DumpStateLog();
         // SIGPIPE happens when we try to write to a dead client; death should be detected soon in request_callback() and cleaned up.
         if (sigismember(&signals, SIGPIPE)) LogMsg("Received SIGPIPE - ignoring");
@@ -204,6 +254,19 @@ int main(int argc, char **argv)
     err = mDNS_Init(&mDNSStorage, &PlatformStorage, gRRCache, RR_CACHE_SIZE, mDNS_Init_AdvertiseLocalAddresses,
                     mDNS_StatusCallback, mDNS_Init_NoInitCallbackContext);
 
+#if defined(__RAVYNOS__)
+    // Install signal handlers before udsserver_init() writes PID_FILE so an
+    // early SIGHUP from ipconfigd cannot terminate the daemon with SIG_DFL.
+    if (mStatus_NoError == err)
+    {
+        mDNSPosixListenForSignalInEventLoop(SIGINT);
+        mDNSPosixListenForSignalInEventLoop(SIGTERM);
+        mDNSPosixListenForSignalInEventLoop(SIGUSR1);
+        mDNSPosixListenForSignalInEventLoop(SIGPIPE);
+        mDNSPosixListenForSignalInEventLoop(SIGHUP);
+    }
+#endif
+
     if (mStatus_NoError == err)
         err = udsserver_init(mDNSNULL, 0);
 
@@ -213,6 +276,7 @@ int main(int argc, char **argv)
 
     Reconfigure(&mDNSStorage);
 
+#if !defined(__RAVYNOS__)
     // Now that we're finished with anything privileged, switch over to running as "nobody"
     if (mStatus_NoError == err)
     {
@@ -234,6 +298,7 @@ int main(int argc, char **argv)
             LogMsg("WARNING: mdnsd continuing as root because user \"nobody\" does not exist");
         }
     }
+#endif
 
     if (mStatus_NoError == err)
         err = MainLoop(&mDNSStorage);

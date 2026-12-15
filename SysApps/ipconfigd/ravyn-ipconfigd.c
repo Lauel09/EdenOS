@@ -823,7 +823,7 @@ int main(void)
             if (sleep_s < LEASE_MIN_S)
                 sleep_s = LEASE_MIN_S;
         } else {
-            sleep_s = 10;
+            sleep_s = iface_has_inet(g_ifname) ? 10 : 2;
         }
         sleep(sleep_s);
         if (find_iface())

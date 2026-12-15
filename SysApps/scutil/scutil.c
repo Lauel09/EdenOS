@@ -17,8 +17,10 @@
 #include <fcntl.h>
 #include <getopt.h>
 #include <ifaddrs.h>
+#include <mach/mach.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <servers/bootstrap.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +32,7 @@
 #include <unistd.h>
 
 #include <dnsinfo.h>
+#include "config.h"
 
 /* dnsinfo_logging.h needs only the sockaddr formatter from SCPrivate.h; the
  * SDK has no SystemConfiguration, so skip that header and provide it. */
@@ -462,14 +465,219 @@ prefs_set(const char *pref, const char *value)
 }
 
 static void
+print_indent(int indent)
+{
+	int	i;
+
+	for (i = 0; i < indent; i++) putchar(' ');
+}
+
+static void
+sc_print_value(CFTypeRef obj, int indent)
+{
+	if (obj == NULL) {
+		printf("<null>\n");
+		return;
+	}
+	CFTypeID	tid = CFGetTypeID(obj);
+
+	if (tid == CFStringGetTypeID()) {
+		char	buf[1024];
+
+		if (CFStringGetCString((CFStringRef)obj, buf, sizeof(buf), kCFStringEncodingUTF8)) {
+			printf("%s\n", buf);
+		} else {
+			printf("<string>\n");
+		}
+	} else if (tid == CFNumberGetTypeID()) {
+		long long	v = 0;
+
+		if (CFNumberGetValue((CFNumberRef)obj, kCFNumberLongLongType, &v)) {
+			printf("%lld\n", v);
+		} else {
+			double	d = 0;
+
+			CFNumberGetValue((CFNumberRef)obj, kCFNumberDoubleType, &d);
+			printf("%g\n", d);
+		}
+	} else if (tid == CFBooleanGetTypeID()) {
+		printf("%s\n", CFBooleanGetValue((CFBooleanRef)obj) ? "TRUE" : "FALSE");
+	} else if (tid == CFArrayGetTypeID()) {
+		CFArrayRef	arr = (CFArrayRef)obj;
+		CFIndex		i, n = CFArrayGetCount(arr);
+
+		printf("<array> {\n");
+		for (i = 0; i < n; i++) {
+			print_indent(indent + 2);
+			printf("%ld : ", (long)i);
+			sc_print_value(CFArrayGetValueAtIndex(arr, i), indent + 2);
+		}
+		print_indent(indent);
+		printf("}\n");
+	} else if (tid == CFDictionaryGetTypeID()) {
+		CFDictionaryRef	dict = (CFDictionaryRef)obj;
+		CFIndex		i, n = CFDictionaryGetCount(dict);
+
+		printf("<dictionary> {\n");
+		if (n > 0) {
+			const void	**ks = malloc((size_t)n * sizeof(void *));
+			const void	**vs = malloc((size_t)n * sizeof(void *));
+
+			if (ks != NULL && vs != NULL) {
+				CFDictionaryGetKeysAndValues(dict, ks, vs);
+				for (i = 0; i < n; i++) {
+					char	kbuf[512];
+
+					print_indent(indent + 2);
+					if (CFGetTypeID(ks[i]) == CFStringGetTypeID() &&
+					    CFStringGetCString((CFStringRef)ks[i], kbuf, sizeof(kbuf), kCFStringEncodingUTF8)) {
+						printf("%s : ", kbuf);
+					} else {
+						printf("<key> : ");
+					}
+					sc_print_value(vs[i], indent + 2);
+				}
+			}
+			free(ks);
+			free(vs);
+		}
+		print_indent(indent);
+		printf("}\n");
+	} else if (tid == CFDataGetTypeID()) {
+		CFIndex	len = CFDataGetLength((CFDataRef)obj);
+
+		printf("<data> 0x(%ld bytes)\n", (long)len);
+	} else {
+		printf("<CFType %lu>\n", (unsigned long)tid);
+	}
+}
+
+static int
+dynamic_store_open(mach_port_t *session_out)
+{
+	const char	*svc = getenv("CONFIGD_SERVICE_NAME");
+	mach_port_t	server = MACH_PORT_NULL;
+	mach_port_t	session = MACH_PORT_NULL;
+	int		status = -1;
+	kern_return_t	kr;
+
+	if (svc == NULL || svc[0] == '\0') svc = SCD_SERVER;
+	kr = bootstrap_look_up(bootstrap_port, svc, &server);
+	if (kr != KERN_SUCCESS) {
+		fprintf(stderr, "scutil: could not reach %s (%s)\n", svc, bootstrap_strerror(kr));
+		return -1;
+	}
+	kr = configopen(server, "scutil", 6, NULL, 0, &session, &status);
+	mach_port_deallocate(mach_task_self(), server);
+	if (kr != KERN_SUCCESS || status != 0 || session == MACH_PORT_NULL) {
+		fprintf(stderr, "scutil: configopen failed (kr=%d status=%d)\n", kr, status);
+		return -1;
+	}
+	*session_out = session;
+	return 0;
+}
+
+static int
+dynamic_store_show(const char *key)
+{
+	mach_port_t		session = MACH_PORT_NULL;
+	xmlDataOut_t		data = NULL;
+	mach_msg_type_number_t	dataCnt = 0;
+	int			inst = 0, status = -1;
+	kern_return_t		kr;
+	CFDataRef		cfdata;
+	CFPropertyListRef	plist;
+
+	if (dynamic_store_open(&session) != 0) return 1;
+	kr = configget(session, key, (mach_msg_type_number_t)strlen(key),
+		       &data, &dataCnt, &inst, &status);
+	mach_port_deallocate(mach_task_self(), session);
+	if (kr != KERN_SUCCESS) {
+		fprintf(stderr, "scutil: configget failed (kr=%d)\n", kr);
+		return 1;
+	}
+	if (status != 0 || data == NULL || dataCnt == 0) {
+		if (data != NULL && dataCnt > 0) {
+			vm_deallocate(mach_task_self(), (vm_address_t)data, dataCnt);
+		}
+		fprintf(stderr, "  No such key\n");
+		return 1;
+	}
+	cfdata = CFDataCreateWithBytesNoCopy(NULL, (const UInt8 *)data, (CFIndex)dataCnt, kCFAllocatorNull);
+	plist = (cfdata != NULL)
+		? CFPropertyListCreateWithData(NULL, cfdata, kCFPropertyListImmutable, NULL, NULL)
+		: NULL;
+	if (cfdata != NULL) CFRelease(cfdata);
+	vm_deallocate(mach_task_self(), (vm_address_t)data, dataCnt);
+	if (plist == NULL) {
+		fprintf(stderr, "scutil: failed to decode value for %s\n", key);
+		return 1;
+	}
+	sc_print_value(plist, 0);
+	CFRelease(plist);
+	return 0;
+}
+
+static int
+dynamic_store_list(const char *pattern)
+{
+	mach_port_t		session = MACH_PORT_NULL;
+	xmlDataOut_t		data = NULL;
+	mach_msg_type_number_t	dataCnt = 0;
+	int			status = -1;
+	kern_return_t		kr;
+	CFDataRef		cfdata;
+	CFPropertyListRef	plist;
+	const char		*pat = (pattern != NULL && pattern[0] != '\0') ? pattern : ".*";
+
+	if (dynamic_store_open(&session) != 0) return 1;
+	kr = configlist(session, pat, (mach_msg_type_number_t)strlen(pat), 1,
+			&data, &dataCnt, &status);
+	mach_port_deallocate(mach_task_self(), session);
+	if (kr != KERN_SUCCESS || status != 0 || data == NULL || dataCnt == 0) {
+		if (data != NULL && dataCnt > 0) {
+			vm_deallocate(mach_task_self(), (vm_address_t)data, dataCnt);
+		}
+		fprintf(stderr, "scutil: configlist failed (kr=%d status=%d)\n", kr, status);
+		return 1;
+	}
+	cfdata = CFDataCreateWithBytesNoCopy(NULL, (const UInt8 *)data, (CFIndex)dataCnt, kCFAllocatorNull);
+	plist = (cfdata != NULL)
+		? CFPropertyListCreateWithData(NULL, cfdata, kCFPropertyListImmutable, NULL, NULL)
+		: NULL;
+	if (cfdata != NULL) CFRelease(cfdata);
+	vm_deallocate(mach_task_self(), (vm_address_t)data, dataCnt);
+	if (plist == NULL || CFGetTypeID(plist) != CFArrayGetTypeID()) {
+		if (plist != NULL) CFRelease(plist);
+		return 1;
+	}
+	{
+		CFArrayRef	arr = (CFArrayRef)plist;
+		CFIndex		i, n = CFArrayGetCount(arr);
+
+		for (i = 0; i < n; i++) {
+			char	buf[512];
+
+			if (CFStringGetCString((CFStringRef)CFArrayGetValueAtIndex(arr, i),
+					       buf, sizeof(buf), kCFStringEncodingUTF8)) {
+				printf("  subKey [%ld] = %s\n", (long)i, buf);
+			}
+		}
+	}
+	CFRelease(plist);
+	return 0;
+}
+
+static void
 usage(const char *prog)
 {
 	fprintf(stderr,
 		"usage: %s --dns\n"
 		"       %s --get ComputerName|HostName|LocalHostName\n"
 		"       %s --set ComputerName|HostName|LocalHostName [newval]\n"
-		"       %s --show dynamic-store-key\n",
-		prog, prog, prog, prog);
+		"       %s --show dynamic-store-key\n"
+		"       %s --list [regex-pattern]\n",
+		prog, prog, prog, prog, prog);
 	exit(1);
 }
 
@@ -481,6 +689,7 @@ main(int argc, char *argv[])
 		{ "get",  required_argument, NULL, 0 },
 		{ "set",  required_argument, NULL, 0 },
 		{ "show", required_argument, NULL, 0 },
+		{ "list", optional_argument, NULL, 0 },
 		{ NULL,   0,                 NULL, 0 }
 	};
 	int	opt, opti;
@@ -495,9 +704,10 @@ main(int argc, char *argv[])
 			} else if (!strcmp(longopts[opti].name, "set")) {
 				return prefs_set(optarg, (optind < argc) ? argv[optind] : NULL);
 			} else if (!strcmp(longopts[opti].name, "show")) {
-				fprintf(stderr,
-					"scutil: --show needs the dynamic store (configd), which is not available\n");
-				return 1;
+				return dynamic_store_show(optarg);
+			} else if (!strcmp(longopts[opti].name, "list")) {
+				const char *pat = optarg ? optarg : (optind < argc ? argv[optind] : ".*");
+				return dynamic_store_list(pat);
 			}
 			break;
 		default :
