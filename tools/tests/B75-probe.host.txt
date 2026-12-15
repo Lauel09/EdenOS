@@ -1,0 +1,13 @@
+session self st=0 sid_ok=1 stable=1
+session self root_bit_matches_euid=1
+session self null outs st=0
+session zero st=100022 sid=7 attrs=0xdead
+session -3 st=100022 sid=7 attrs=0xdead
+session zero null outs st=100022
+mds init cr=4 h=0xdead
+mds init funcs cr=4 h=0xdead
+mds init null cr=4
+mds terminate zero=-2147417855
+mds terminate invalid=-2147417855
+mds install invalid=-2147417855
+mds uninstall zero=-2147417855

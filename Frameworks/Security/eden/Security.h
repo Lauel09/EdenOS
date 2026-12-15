@@ -830,6 +830,25 @@ CSSM_RETURN CSSM_SetPrivilege(CSSM_PRIVILEGE Privilege);
 CSSM_RETURN CSSM_GetPrivilege(CSSM_PRIVILEGE *Privilege);
 CSSM_RETURN CSSM_ListAttachedModuleManagers(uint32_t *NumberOfModuleManagers, CSSM_GUID_PTR ModuleManagerGuids);
 void cssmPerror(const char *how, CSSM_RETURN error);
+
+/* AuthSession and MDS (macOS declares these in AuthSession.h / mds.h). */
+typedef uint32_t SecuritySessionId;
+typedef uint32_t SessionAttributeBits;
+typedef uint32_t MDS_HANDLE;
+typedef struct mds_funcs MDS_FUNCS, *MDS_FUNCS_PTR;
+enum {
+    sessionIsRoot = 0x0001,
+    sessionHasGraphicAccess = 0x0010,
+    sessionHasTTY = 0x0020,
+    sessionIsRemote = 0x1000,
+    noSecuritySession = 0,
+    callerSecuritySession = (SecuritySessionId)-1
+};
+OSStatus SessionGetInfo(SecuritySessionId session, SecuritySessionId *sessionId, SessionAttributeBits *attributes);
+CSSM_RETURN MDS_Initialize(const CSSM_GUID *pCallerGuid, const CSSM_MEMORY_FUNCS *pMemoryFunctions, MDS_FUNCS_PTR pDlFunctions, MDS_HANDLE *hMds);
+CSSM_RETURN MDS_Terminate(MDS_HANDLE MdsHandle);
+CSSM_RETURN MDS_Install(MDS_HANDLE MdsHandle);
+CSSM_RETURN MDS_Uninstall(MDS_HANDLE MdsHandle);
 SecKeyRef SecKeyDeriveFromPassword(CFStringRef password, CFDictionaryRef parameters, CFErrorRef *error);
 CFDataRef SecKeyWrapSymmetric(SecKeyRef keyToWrap, SecKeyRef wrappingKey, CFDictionaryRef parameters, CFErrorRef *error);
 SecKeyRef SecKeyUnwrapSymmetric(CFDataRef *keyToUnwrap, SecKeyRef unwrappingKey, CFDictionaryRef parameters, CFErrorRef *error);

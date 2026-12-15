@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - B75 gate PASS: Security breadth 29 (AuthSession SessionGetInfo from the audit token incl. root/TTY bits and foreign-id status, MDS invalid-handle context; 13-line host golden x2, warm 3/3 B75/B73/B71 gates; promoted Security 71a9dfce)
 ## 2026-12-15 - C148 gate PASS: libsystem_info breadth 7 (gai_strerror, hstrerror/herror, ether_aton/ntoa/line, RFC 2292/3542 inet6 option+routing helpers; 145-line host golden x2, warm 1/1 C148-CHECK PASS; promoted libsystem_info 1ec9dd66)
 ## 2026-12-15 - F125 gate PASS: Foundation breadth 16 (collection enumeration/filtering: NSIndexSet 13 selectors, NSSet/NSOrderedSet/NSArray additions; 70-line host golden, warm 10/10 incl 8 prior gates; promoted Foundation 68707edc)
 ## 2026-12-15 - F122 gate PASS: CoreText breadth 1 (CTFont/CTLine/CTRun/CTTypesetter metrics; 51-check host golden x2, warm 1/1 F122-GATE PASS; promoted CoreText 73b0b14d)
