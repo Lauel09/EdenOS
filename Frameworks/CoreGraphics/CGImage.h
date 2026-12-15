@@ -84,4 +84,26 @@ COREGRAPHICS_EXPORT CGColorRenderingIntent CGImageGetRenderingIntent(CGImageRef 
 
 COREGRAPHICS_EXPORT bool CGImageIsMask(CGImageRef self);
 COREGRAPHICS_EXPORT CGImageAlphaInfo CGImageGetAlphaInfo(CGImageRef self);
+
+/* SDK: CGImage.h (macOS 10.14+). */
+typedef CF_ENUM(uint32_t, CGImageByteOrderInfo) {
+    kCGImageByteOrderMask = 0x7000,
+    kCGImageByteOrderDefault = (0 << 12),
+    kCGImageByteOrder16Little = (1 << 12),
+    kCGImageByteOrder32Little = (2 << 12),
+    kCGImageByteOrder16Big = (3 << 12),
+    kCGImageByteOrder32Big = (4 << 12),
+};
+
+typedef CF_ENUM(uint32_t, CGImagePixelFormatInfo) {
+    kCGImagePixelFormatMask = 0xF0000,
+    kCGImagePixelFormatPacked = (0 << 16),
+    kCGImagePixelFormatRGB555 = (1 << 16),
+    kCGImagePixelFormatRGB565 = (2 << 16),
+    kCGImagePixelFormatRGB101010 = (3 << 16),
+    kCGImagePixelFormatRGBCIF10 = (4 << 16),
+};
+
+COREGRAPHICS_EXPORT CGImageByteOrderInfo CGImageGetByteOrderInfo(CGImageRef image);
+COREGRAPHICS_EXPORT CGImagePixelFormatInfo CGImageGetPixelFormatInfo(CGImageRef image);
 COREGRAPHICS_EXPORT CFTypeID CGImageGetTypeID(void);

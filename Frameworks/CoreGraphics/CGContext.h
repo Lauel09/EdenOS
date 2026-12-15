@@ -30,18 +30,6 @@ typedef enum {
 } CGTextEncoding;
 
 typedef enum {
-    kCGLineCapButt,
-    kCGLineCapRound,
-    kCGLineCapSquare,
-} CGLineCap;
-
-typedef enum {
-    kCGLineJoinMiter,
-    kCGLineJoinRound,
-    kCGLineJoinBevel,
-} CGLineJoin;
-
-typedef enum {
     kCGPathFill,
     kCGPathEOFill,
     kCGPathStroke,
@@ -281,6 +269,7 @@ COREGRAPHICS_EXPORT void CGContextShowTextAtPoint(CGContextRef context, CGFloat 
 COREGRAPHICS_EXPORT void CGContextDrawShading(CGContextRef context, CGShadingRef shading);
 COREGRAPHICS_EXPORT void CGContextDrawLinearGradient(CGContextRef context, CGGradientRef gradient, CGPoint startPoint, CGPoint endPoint, CGGradientDrawingOptions options);
 COREGRAPHICS_EXPORT void CGContextDrawRadialGradient(CGContextRef context, CGGradientRef gradient, CGPoint startPoint, CGFloat startRadius, CGPoint endPoint, CGFloat endRadius, CGGradientDrawingOptions options);
+COREGRAPHICS_EXPORT void CGContextDrawConicGradient(CGContextRef context, CGGradientRef gradient, CGPoint center, CGFloat angle);
 COREGRAPHICS_EXPORT void CGContextDrawImage(CGContextRef context, CGRect rect, CGImageRef image);
 COREGRAPHICS_EXPORT void CGContextDrawLayerAtPoint(CGContextRef context, CGPoint point, CGLayerRef layer);
 COREGRAPHICS_EXPORT void CGContextDrawLayerInRect(CGContextRef context, CGRect rect, CGLayerRef layer);

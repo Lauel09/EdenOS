@@ -105,6 +105,50 @@ bool CGAffineTransformEqualToTransform(CGAffineTransform t1, CGAffineTransform t
            t1.d == t2.d && t1.tx == t2.tx && t1.ty == t2.ty;
 }
 
+/* SDK: CGAffineTransform.h.  Decomposition and its inverse, host-measured
+   by tools/tests/F86: M = Rotation * ShearX * Scale, translation separate.
+   M = [[a,c],[b,d]]; sx = hypot(a,b) (sign flips when det < 0),
+   rotation = atan2(b,a) (+pi when sx < 0), sy = det/sx,
+   shear = (a*c + b*d) / (sx*sy). */
+CGAffineTransformComponents CGAffineTransformDecompose(CGAffineTransform transform) {
+    CGAffineTransformComponents out;
+    CGFloat a = transform.a, b = transform.b, c = transform.c, d = transform.d;
+    CGFloat det = a * d - b * c;
+    CGFloat sx = hypot(a, b);
+    if (det < 0) sx = -sx;
+    CGFloat rotation = atan2(b, a);
+    if (sx < 0) {
+        rotation += M_PI;
+        if (rotation > M_PI) rotation -= 2 * M_PI;
+    }
+    if (sx == 0) {
+        /* Degenerate first column: fall back to the second column. */
+        rotation = atan2(d, c) - M_PI / 2;
+        if (rotation > M_PI) rotation -= 2 * M_PI;
+        sx = 0;
+        out.scale.height = (det < 0 ? -1 : 1) * hypot(c, d);
+        out.horizontalShear = 0;
+    } else {
+        out.scale.height = det / sx;
+        out.horizontalShear = (a * c + b * d) / (sx * out.scale.height);
+    }
+    out.scale.width = sx;
+    out.rotation = rotation;
+    out.translation.dx = transform.tx;
+    out.translation.dy = transform.ty;
+    return out;
+}
+
+CGAffineTransform CGAffineTransformMakeWithComponents(CGAffineTransformComponents components) {
+    CGAffineTransform scale = CGAffineTransformMakeScale(components.scale.width, components.scale.height);
+    CGAffineTransform shear = CGAffineTransformMake(1, 0, components.horizontalShear, 1, 0, 0);
+    CGAffineTransform rotate = CGAffineTransformMakeRotation(components.rotation);
+    CGAffineTransform result = CGAffineTransformConcat(CGAffineTransformConcat(scale, shear), rotate);
+    result.tx = components.translation.dx;
+    result.ty = components.translation.dy;
+    return result;
+}
+
 /* Host-measured (tools/tests/F41): the bounding box of the four
    transformed corners, not a transform of origin and size. */
 CGRect CGRectApplyAffineTransform(CGRect rect, CGAffineTransform t) {

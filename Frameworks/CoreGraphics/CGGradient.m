@@ -252,3 +252,31 @@ void CGContextDrawRadialGradient(CGContextRef ctx, CGGradientRef grad, CGPoint s
     }
     CGContextRestoreGState(ctx);
 }
+
+/* SDK: CGContext.h (macOS 14+).  Angle 0 is the positive x axis and grows
+   toward positive y; the gradient locations span the full turn.  Same
+   per-pixel device-space evaluation as the radial sweep above. */
+void CGContextDrawConicGradient(CGContextRef ctx, CGGradientRef grad, CGPoint center, CGFloat angle) {
+    CGGradient *g = (CGGradient *)grad;
+    if (!ctx || !g || g->_count == 0) return;
+    CGAffineTransform m = CGContextGetCTM(ctx);
+    CGPoint dc = CGPointApplyAffineTransform(center, m);
+    CGFloat x0, y0, x1, y1; Z2DeviceBounds(ctx, &x0, &y0, &x1, &y1);
+    int ix0 = (int)floor(x0), iy0 = (int)floor(y0), ix1 = (int)ceil(x1), iy1 = (int)ceil(y1);
+    CGFloat comps[16];
+    CGContextSaveGState(ctx);
+    CGContextSetCTM(ctx, CGAffineTransformIdentity);
+    CGContextSetFillColorSpace(ctx, g->_colorSpace);
+    CGContextSetShouldAntialias(ctx, false);
+    for (int y = iy0; y < iy1; y++) for (int x = ix0; x < ix1; x++) {
+        CGFloat px = x + 0.5, py = y + 0.5;
+        CGFloat t = atan2(py - dc.y, px - dc.x) - angle;
+        while (t < 0) t += 2 * M_PI;
+        while (t >= 2 * M_PI) t -= 2 * M_PI;
+        t /= (2 * M_PI);
+        if (!Z2GradientColor(g, t, comps)) continue;
+        CGContextSetFillColor(ctx, comps);
+        CGContextFillRect(ctx, CGRectMake(x, y, 1, 1));
+    }
+    CGContextRestoreGState(ctx);
+}

@@ -24,6 +24,20 @@ typedef struct {
     CGPoint *points;
 } CGPathElement;
 
+/* Line cap/join styles (SDK: CGContext.h; declared here because
+   CGPathCreateCopyByStrokingPath in this header takes them). */
+typedef enum {
+    kCGLineCapButt,
+    kCGLineCapRound,
+    kCGLineCapSquare,
+} CGLineCap;
+
+typedef enum {
+    kCGLineJoinMiter,
+    kCGLineJoinRound,
+    kCGLineJoinBevel,
+} CGLineJoin;
+
 typedef void (*CGPathApplierFunction)(void *info, const CGPathElement *element);
 typedef void (^CGPathApplyBlock)(const CGPathElement *element);
 
@@ -44,6 +58,10 @@ COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopy(CGPathRef self);
 COREGRAPHICS_EXPORT CGMutablePathRef CGPathCreateMutableCopyByTransformingPath(CGPathRef path, const CGAffineTransform *transform);
 COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopyByTransformingPath(CGPathRef path, const CGAffineTransform *transform);
 COREGRAPHICS_EXPORT bool CGPathContainsPoint(CGPathRef self, const CGAffineTransform *xform, CGPoint point, bool evenOdd);
+COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopyByFlattening(CGPathRef path, CGFloat flatteningThreshold);
+COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopyByDashingPath(CGPathRef path, const CGAffineTransform *transform, CGFloat phase, const CGFloat *lengths, size_t count);
+COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopyByStrokingPath(CGPathRef path, const CGAffineTransform *transform, CGFloat lineWidth, CGLineCap lineCap, CGLineJoin lineJoin, CGFloat miterLimit);
+COREGRAPHICS_EXPORT bool CGPathIntersectsPath(CGPathRef path1, CGPathRef path2, bool evenOddFillRule);
 
 COREGRAPHICS_EXPORT CGMutablePathRef CGPathCreateMutable(void);
 COREGRAPHICS_EXPORT CGPathRef CGPathCreateWithRect(CGRect rect, const CGAffineTransform *transform);

@@ -586,7 +586,12 @@ static void O2SurfaceWrite_argb32f_to_CMYK8888(O2Surface *self,int x,int y,O2arg
     *scanline++=O2ByteFromFloat(1.0-rgba.r);
     *scanline++=O2ByteFromFloat(1.0-rgba.g);
     *scanline++=O2ByteFromFloat(1.0-rgba.b);
-    *scanline++=O2ByteFromFloat(0);
+    {
+       O2Float kmax = rgba.r;
+       if(rgba.g>kmax) kmax=rgba.g;
+       if(rgba.b>kmax) kmax=rgba.b;
+       *scanline++=O2ByteFromFloat(1.0-kmax);
+    }
    }
 }
 
@@ -939,17 +944,12 @@ static BOOL initFunctionsForParameters(O2Surface *self,size_t bitsPerComponent,s
         }
        }
        else if([colorSpace type]==kO2ColorSpaceModelCMYK){
-        switch(bitmapInfo&kO2BitmapByteOrderMask){
-         case kO2BitmapByteOrderDefault:
-         case kO2BitmapByteOrder16Little:
-         case kO2BitmapByteOrder32Little:
-          break;
-         
-         case kO2BitmapByteOrder16Big:
-         case kO2BitmapByteOrder32Big:
-          self->_writeargb32f=O2SurfaceWrite_argb32f_to_CMYK8888;
-         return YES;
-        }
+        /* 8-bit CMYK components are stored C,M,Y,K in every byte order;
+           the Default-order case previously left the writers unset and
+           crashed on first fill (F86). */
+        self->_writeargb32f=O2SurfaceWrite_argb32f_to_CMYK8888;
+        self->_writeargb8u=O2SurfaceWrite_argb8u_via_argb32f;
+        return YES;
        }
        break;
      }

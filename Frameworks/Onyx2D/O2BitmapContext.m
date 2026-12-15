@@ -38,10 +38,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    }
    [self initWithSurface:surface flipped:NO];
    [surface release];
+   _releaseCallback=releaseCallback;
+   _releaseInfo=releaseInfo;
+   _releaseData=bytes;
    return self;
 }
 
 -(void)dealloc {
+   if(_releaseCallback!=NULL)
+    _releaseCallback(_releaseInfo,_releaseData!=NULL?_releaseData:[_surface pixelBytes]);
    [_surface release];
    [super dealloc];
 }

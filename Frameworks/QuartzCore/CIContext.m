@@ -38,8 +38,8 @@ typedef struct {
  CGFloat _C1[4];
 } CIGradientColors;
 
-static void evaluate(void *info,const float *in, float *output) {
-   float         x=in[0];
+static void evaluate(void *info,const CGFloat *in, CGFloat *output) {
+   CGFloat         x=in[0];
    CIGradientColors *colors=info;
    int           i;
    

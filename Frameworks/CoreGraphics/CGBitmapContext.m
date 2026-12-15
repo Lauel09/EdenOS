@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreGraphics/CGBitmapContext.h>
 #import <Onyx2D/O2BitmapContext.h>
 #import <Onyx2D/O2ColorSpace.h>
+#include <stdlib.h>
 
 /* Pixel formats Apple refuses, measured on the host (tools/tests/F67): the
    remaining combinations keep their previous O2 behavior. */
@@ -101,6 +102,41 @@ CGContextRef CGBitmapContextCreate(void *bytes,size_t width,size_t height,size_t
     return NULL;
 
    return O2BitmapContextCreate(bytes,width,height,bitsPerComponent,bytesPerRow,colorSpace,bitmapInfo);
+}
+
+/* Apple: releaseCallback(releaseInfo, data, size) runs when the context is
+   freed.  O2BitmapContext's callback is (info, data); adapt and supply the
+   buffer size, freeing the adapter block after the app callback. */
+typedef struct {
+   CGBitmapContextReleaseDataCallback callback;
+   void *info;
+   size_t size;
+} F86BitmapReleaseWrap;
+
+static void F86BitmapReleaseAdapter(void *wrapInfo, void *data) {
+   F86BitmapReleaseWrap *wrap = (F86BitmapReleaseWrap *)wrapInfo;
+   if (wrap->callback != NULL)
+       wrap->callback(wrap->info, data, wrap->size);
+   free(wrap);
+}
+
+CGContextRef CGBitmapContextCreateWithData(void *data,size_t width,size_t height,size_t bitsPerComponent,size_t bytesPerRow,CGColorSpaceRef colorSpace,CGBitmapInfo bitmapInfo,CGBitmapContextReleaseDataCallback releaseCallback,void *releaseInfo) {
+   if(colorSpace==NULL)
+    return NULL;
+   size_t components=O2ColorSpaceGetNumberOfComponents(colorSpace);
+   CGImageAlphaInfo alpha=(CGImageAlphaInfo)(bitmapInfo&kCGBitmapAlphaInfoMask);
+   size_t bitsPerPixel=bitsPerComponent*components;
+   if(alpha!=kCGImageAlphaNone && alpha!=kCGImageAlphaOnly)
+    bitsPerPixel+=bitsPerComponent;
+   if(!CGBitmapInfoIsSupported(colorSpace,bitsPerComponent,bitsPerPixel,bitmapInfo))
+    return NULL;
+   if(releaseCallback==NULL)
+    return O2BitmapContextCreate(data,width,height,bitsPerComponent,bytesPerRow,colorSpace,bitmapInfo);
+   F86BitmapReleaseWrap *wrap = (F86BitmapReleaseWrap *)malloc(sizeof(F86BitmapReleaseWrap));
+   wrap->callback=releaseCallback;
+   wrap->info=releaseInfo;
+   wrap->size=(bytesPerRow!=0?bytesPerRow:(width*bitsPerPixel+7)/8)*height;
+   return O2BitmapContextCreateWithData(data,width,height,bitsPerComponent,bytesPerRow,colorSpace,bitmapInfo,F86BitmapReleaseAdapter,wrap);
 }
 
 void *CGBitmapContextGetData(CGContextRef self) {

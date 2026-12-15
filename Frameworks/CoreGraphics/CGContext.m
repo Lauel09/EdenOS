@@ -300,11 +300,14 @@ void CGContextSetPatternPhase(CGContextRef context,CGSize phase) {
 }
 
 void CGContextSetStrokePattern(CGContextRef context,CGPatternRef pattern,const CGFloat *components) {
+   /* Colored patterns pass NULL components (SDK); O2 defaults them. */
+   if (components == NULL) { O2ContextSetStrokePattern(context,pattern,NULL); return; }
    O2Float f[4]; Z2ConvertComponents(components, f, 4);
    O2ContextSetStrokePattern(context,pattern,f);
 }
 
 void CGContextSetFillPattern(CGContextRef context,CGPatternRef pattern,const CGFloat *components) {
+   if (components == NULL) { O2ContextSetFillPattern(context,pattern,NULL); return; }
    O2Float f[4]; Z2ConvertComponents(components, f, 4);
    O2ContextSetFillPattern(context,pattern,f);
 }

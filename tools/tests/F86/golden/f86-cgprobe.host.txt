@@ -1,0 +1,143 @@
+F86-CGPROBE v1
+F86-CGPROBE probe=ok
+affine make a=150 b=50 c=-25 d=120 tx=300 ty=400
+affine translation a=100 b=0 c=0 d=100 tx=250 ty=-325
+affine scale a=200 b=0 c=0 d=50 tx=0 ty=0
+affine rotation a=87 b=50 c=-50 d=87 tx=0 ty=0
+affine rotate a=139 b=78 c=-61 d=104 tx=300 ty=400
+affine scale-of a=300 b=100 c=-75 d=360 tx=300 ty=400
+affine translate-of a=150 b=50 c=-25 d=120 tx=475 ty=330
+affine concat a=108 b=116 c=-79 d=93 tx=72 ty=495
+affine invert a=62 b=-26 c=13 d=78 tx=-239 ty=-234
+affine invert singular a=0 b=0 c=0 d=0 tx=100 ty=100
+affine equal=1 notequal=0 isidentity=1 notidentity=0
+affine point x=525 y=860
+affine size w=225 h=460
+affine rect x=300 y=690 w=550 h=630
+rect union x=150 y=100 w=850 h=550
+rect intersection x=400 y=250 w=350 h=350
+rect intersection empty null
+rect inset x=200 y=150 w=500 h=600
+rect offset x=375 y=200 w=600 h=400
+rect integral x=100 y=200 w=400 h=600
+rect standardize x=200 y=400 w=300 h=200
+rect gets minx=150 miny=250 maxx=750 maxy=650 midx=450 midy=450 w=600 h=400
+rect contains pt=1 0 contains rect=1 intersects=1 empty=1 equal=1
+rect divide slice x=150 y=250 w=200 h=400
+rect divide rem x=350 y=250 w=400 h=400
+point equal=1 size equal=0 vector=150,-250
+point dict=1 point dict roundtrip x=350 y=450
+rect dict=1 rect dict roundtrip x=150 y=250 w=600 h=400
+size dict=1 size dict roundtrip w=700 h=800
+cs device-rgb exists=1 name=kCGColorSpaceDeviceRGB model=1 ncomp=3 base=null wide=0 hdr=0 tu2100=0 supp=1
+cs device-gray exists=1 name=kCGColorSpaceDeviceGray model=0 ncomp=1 base=null wide=0 hdr=0 tu2100=0 supp=1
+cs device-cmyk exists=1 name=kCGColorSpaceDeviceCMYK model=2 ncomp=4 base=null wide=0 hdr=0 tu2100=0 supp=1
+cs generic-rgb exists=1 name=kCGColorSpaceGenericRGB model=1 ncomp=3 base=null wide=0 hdr=0 tu2100=0 supp=1
+cs generic-gray exists=1 name=kCGColorSpaceGenericGray model=0 ncomp=1 base=null wide=0 hdr=0 tu2100=0 supp=1
+cs gamma22 exists=1 name=kCGColorSpaceGenericGrayGamma2_2 model=0 ncomp=1 base=null wide=0 hdr=0 tu2100=0 supp=1
+cs srgb exists=1 name=kCGColorSpaceSRGB model=1 ncomp=3 base=null wide=0 hdr=0 tu2100=0 supp=1
+cs cal-gray exists=1 name=(null) model=0 ncomp=1 base=null wide=0 hdr=0 tu2100=0 supp=1
+cs cal-rgb exists=1 name=(null) model=1 ncomp=3 base=null wide=0 hdr=0 tu2100=0 supp=1
+cs lab exists=1 name=(null) model=3 ncomp=3 base=null wide=0 hdr=0 tu2100=0 supp=1
+cs indexed exists=1 name=(null) model=5 ncomp=1 base=kCGColorSpaceDeviceRGB wide=0 hdr=0 tu2100=0 supp=0
+indexed table-count=2
+indexed table=ff000000ff00
+cs pattern exists=1 name=kCGColorSpaceColoredPattern model=6 ncomp=0 base=null wide=0 hdr=0 tu2100=0 supp=0
+color gray exists=1 ncomp=2 alpha=80 c0=25 c1=80
+color gamma22 exists=1 ncomp=2 alpha=80 c0=25 c1=80
+color generic-rgb exists=1 ncomp=4 alpha=80 c0=20 c1=40 c2=60 c3=80
+color generic-cmyk exists=1 ncomp=5 alpha=90 c0=20 c1=40 c2=60 c3=10 c4=90
+color srgb exists=1 ncomp=4 alpha=80 c0=20 c1=40 c2=60 c3=80
+color srgb-copy-alpha exists=1 ncomp=4 alpha=30 c0=20 c1=40 c2=60 c3=30
+color equal-copy=1 equal-other=0 equal-nullcs=1
+color lab exists=1 ncomp=4 alpha=100 c0=5000 c1=2000 c2=-3000 c3=100
+color cal-rgb exists=1 ncomp=4 alpha=100 c0=80 c1=30 c2=10 c3=100
+color cal-gray exists=1 ncomp=2 alpha=100 c0=50 c1=100
+color indexed1 exists=1 ncomp=2 alpha=100 c0=100 c1=100
+var conv fill lab digest=182bee45 nz=16 opaque=16 partial=0 asum=4080 bbox=0,0,3,3 reason=colorsync-profile-conversion-differs
+var conv fill cmyk digest=2cd6dae5 nz=16 opaque=0 partial=16 asum=3680 bbox=0,0,3,3 reason=colorsync-profile-conversion-differs
+var conv fill cal-rgb digest=f7d80de5 nz=16 opaque=16 partial=0 asum=4080 bbox=0,0,3,3 reason=colorsync-profile-conversion-differs
+conv fill cal-gray digest=d7561f45 nz=16 opaque=16 partial=0 asum=4080 bbox=0,0,3,3
+conv fill indexed digest=9ebccb45 nz=16 opaque=16 partial=0 asum=4080 bbox=0,0,3,3
+conv fill gray digest=8f478a05 nz=16 opaque=0 partial=16 asum=3264 bbox=0,0,3,3
+conv fill srgb digest=9a849de5 nz=16 opaque=0 partial=16 asum=3264 bbox=0,0,3,3
+color constant-white exists=1 ncomp=2 alpha=100 c0=100 c1=100
+color constant-black exists=1 ncomp=2 alpha=100 c0=0 c1=100
+color constant-clear exists=1 ncomp=2 alpha=0 c0=0 c1=0
+constant unknown=0
+gray ctx fill digest=95e5eac5 sum=1024 first=80808080
+var cmyk ctx fill digest=c810c7c5 sum=2656 first=3366991a
+var cmyk ctx fromcolor fill digest=34d290a5 sum=2392 first=2e5c8a17
+function exists=1 typeid=1
+var shading axial digest=e5bb43fe nz=221 opaque=221 partial=0 asum=56355 bbox=0,0,16,12 reason=host-shading-dither
+var shading radial digest=e884ecc1 nz=217 opaque=217 partial=0 asum=55335 bbox=0,0,16,12 reason=host-shading-dither
+pattern stencil exists=1 typeid=1
+pattern stencil digest=cd36bd85 nz=96 opaque=96 partial=0 asum=24480 bbox=0,1,13,12
+pattern stencil phase digest=e55cbd85 nz=96 opaque=96 partial=0 asum=24480 bbox=2,1,15,12
+var pattern colored digest=64a24d45 nz=192 opaque=192 partial=0 asum=48960 bbox=0,1,15,12 reason=host-colored-pattern-quirks
+gradient-colors exists=1
+var grad colors linear digest=8dfdc993 nz=221 opaque=221 partial=0 asum=56355 bbox=0,0,16,12 reason=host-gradient-dither
+var tiled image digest=fa649147 nz=221 opaque=221 partial=0 asum=56355 bbox=0,0,16,12 reason=host-tiled-resampling-kernel
+var raw tiled image ffff00ff 0000ffff 0000ffff 0000ffff 0000ffff 0f0ff0ff 1f1fe0ff 3f3fc0ff c0c03fff e0e01fff f0f00fff ffff00ff ffff00ff ffff00ff ffff00ff 0000ffff 0000ffff ffff00ff 0000ffff 0000ffff 0000ffff 0000ffff 0f0ff0ff 1f1fe0ff 3f3fc0ff c0c03fff e0e01fff f0f00fff ffff00ff ffff00ff ffff00ff ffff00ff 0000ffff 0000ffff 00ff00ff ff0000ff ff0000ff ff0000ff ff0000ff f00f00ff e01f00ff c03f00ff 3fc000ff 1fe000ff 0ff000ff 00ff00ff 00ff00ff 00ff00ff 00ff00ff ff0000ff ff0000ff 00ff00ff ff0000ff ff0000ff ff0000ff ff0000ff f00f00ff e01f00ff c03f00ff 3fc000ff 1fe000ff 0ff000ff 00ff00ff 00ff00ff 00ff00ff 00ff00ff ff0000ff ff0000ff 00ff00ff ff0000ff ff0000ff ff0000ff ff0000ff f00f00ff e01f00ff c03f00ff 3fc000ff 1fe000ff 0ff000ff 00ff00ff 00ff00ff 00ff00ff 00ff00ff ff0000ff ff0000ff 1fff00ff e0001fff e0001fff e0001fff e0001fff d30f1eff c71f1cff af3f18ff 50c007ff 38e003ff 2cf001ff 1fff00ff 1fff00ff 1fff00ff 1fff00ff e0001fff e0001fff 3fff00ff c0003fff c0003fff c0003fff c0003fff b70f3cff af1f38ff 9f3f30ff 60c00fff 50e007ff 48f003ff 3fff00ff 3fff00ff 3fff00ff 3fff00ff c0003fff c0003fff c0ff00ff 3f00c0ff 3f00c0ff 3f00c0ff 3f00c0ff 480fb4ff 501fa8ff 603f90ff 9fc030ff afe018ff b7f00cff c0ff00ff c0ff00ff c0ff00ff c0ff00ff 3f00c0ff 3f00c0ff e0ff00ff 1f00e0ff 1f00e0ff 1f00e0ff 1f00e0ff 2c0fd2ff 381fc4ff 503fa8ff afc038ff c7e01cff d3f00eff e0ff00ff e0ff00ff e0ff00ff e0ff00ff 1f00e0ff 1f00e0ff ffff00ff 0000ffff 0000ffff 0000ffff 0000ffff 0f0ff0ff 1f1fe0ff 3f3fc0ff c0c03fff e0e01fff f0f00fff ffff00ff ffff00ff ffff00ff ffff00ff 0000ffff 0000ffff ffff00ff 0000ffff 0000ffff 0000ffff 0000ffff 0f0ff0ff 1f1fe0ff 3f3fc0ff c0c03fff e0e01fff f0f00fff ffff00ff ffff00ff ffff00ff ffff00ff 0000ffff 0000ffff ffff00ff 0000ffff 0000ffff 0000ffff 0000ffff 0f0ff0ff 1f1fe0ff 3f3fc0ff c0c03fff e0e01fff f0f00fff ffff00ff ffff00ff ffff00ff ffff00ff 0000ffff 0000ffff 00ff00ff ff0000ff ff0000ff ff0000ff ff0000ff f00f00ff e01f00ff c03f00ff 3fc000ff 1fe000ff 0ff000ff 00ff00ff 00ff00ff 00ff00ff 00ff00ff ff0000ff ff0000ff
+layer exists=1 size=800,600 ctx=1
+layer at-point digest=fec04cad nz=48 opaque=12 partial=36 asum=10404 bbox=3,3,10,8
+var layer in-rect scaled digest=2d964e45 nz=192 opaque=192 partial=0 asum=48960 bbox=1,0,16,11 reason=host-layer-scale-interp
+image base exists=1 w=4 h=2 bpc=8 bpp=32 bpr=16 alpha=1 ismask=0
+image info present=1 1
+image pixelformat=0 byteorder=16384
+image mask ismask=1 alpha=0
+image with-mask exists=1
+var image with-mask draw digest=9a926df9 nz=6 opaque=2 partial=4 asum=977 bbox=0,0,3,1 reason=mask-sampling-under-fix
+var raw image with-mask draw ff0000ff 854321aa 002a002a 00000000 00000000 1e3c5555 aaaaaaaa 282828ff
+image masking-colors exists=0
+image masking-colors draw digest=dfde6ac5 nz=0 opaque=0 partial=0 asum=0 bbox=-1,-1,-1,-1
+image copy-gray exists=0 alpha=-1 model=-1
+image copy-gray draw digest=dfde6ac5 nz=0 opaque=0 partial=0 asum=0 bbox=-1,-1,-1,-1
+image png head=89504e470d0a1a0a
+image png source=1 count=1
+image png source-decoded exists=1
+var image png len=176 reason=png-encoder-len-differs
+image png-decoded exists=1 w=4 h=2
+image png-decoded draw digest=2c322076 nz=8 opaque=7 partial=1 asum=1913 bbox=0,0,3,1
+image jpeg head=ffd8ffe000104a46
+image jpeg source=1 count=1
+image jpeg source-decoded exists=1
+var image jpeg len=781 reason=jpeg-encoder-differs
+image jpeg-decoded exists=1 w=4 h=2
+var image jpeg-decoded draw digest=8c0e4eac nz=8 opaque=8 partial=0 asum=2040 bbox=0,0,3,1 reason=jpeg-encoder-differs
+path rounded bbox x=200 y=200 w=1300 h=900
+var path rounded fill digest=9e30da7b nz=117 opaque=117 partial=0 asum=29835 bbox=2,2,14,10 reason=curve-flattening-differs
+path ellipse bbox x=200 y=200 w=1300 h=900
+var path ellipse fill digest=f2669713 nz=105 opaque=105 partial=0 asum=26775 bbox=2,2,14,10 reason=curve-flattening-differs
+var ctx addlines fill digest=d327a39f nz=51 opaque=51 partial=0 asum=13005 bbox=2,3,13,9 reason=scanline-edge-rounding-differs
+var raw ctx addlines fill 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff 00000000 00000000 00000000 00000000 00000000 00000000 ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff ff0000ff 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 ff0000ff ff0000ff ff0000ff ff0000ff 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 ff0000ff ff0000ff 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+var ctx stroke-segments digest=d337a8d5 nz=24 opaque=24 partial=0 asum=6120 bbox=2,10,13,11 reason=host-analytic-coverage-vs-64-sample-grid
+ctx fill-rects digest=3508712f nz=59 opaque=59 partial=0 asum=15045 bbox=1,2,15,11
+var ctx stroke-rect-width digest=ffc6b15d nz=68 opaque=68 partial=0 asum=17340 bbox=2,2,13,10 reason=host-analytic-coverage-vs-64-sample-grid
+ctx gray fill digest=e3c9a1d5 nz=30 opaque=0 partial=30 asum=5730 bbox=2,6,7,10
+raw ctx gray fill 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 606060bf 606060bf 606060bf 606060bf 606060bf 606060bf 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 606060bf 606060bf 606060bf 606060bf 606060bf 606060bf 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 606060bf 606060bf 606060bf 606060bf 606060bf 606060bf 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 606060bf 606060bf 606060bf 606060bf 606060bf 606060bf 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 606060bf 606060bf 606060bf 606060bf 606060bf 606060bf 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+var ctx cmyk fill digest=0d7e4ad9 nz=30 opaque=30 partial=0 asum=7650 bbox=2,6,7,10 reason=colorsync-profile-conversion-differs
+var ctx setfillcolor digest=a1fbff1d nz=30 opaque=30 partial=0 asum=7650 bbox=2,6,7,10 reason=colorsync-profile-conversion-differs
+var raw ctx setfillcolor 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 4f93cbff 4f93cbff 4f93cbff 4f93cbff 4f93cbff 4f93cbff 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 4f93cbff 4f93cbff 4f93cbff 4f93cbff 4f93cbff 4f93cbff 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 4f93cbff 4f93cbff 4f93cbff 4f93cbff 4f93cbff 4f93cbff 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 4f93cbff 4f93cbff 4f93cbff 4f93cbff 4f93cbff 4f93cbff 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 4f93cbff 4f93cbff 4f93cbff 4f93cbff 4f93cbff 4f93cbff 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000 00000000
+var ctx setstrokecolor digest=0ed8d615 nz=68 opaque=68 partial=0 asum=17340 bbox=2,2,13,10 reason=host-analytic-coverage-vs-64-sample-grid
+opt decompose present=1 makewith present=1
+opt decompose scale=158,122 shear=12 rot=32 trans=300,400
+opt decompose remade a=150 b=50 c=-25 d=120 tx=300 ty=400
+opt makewith hand a=176 b=96 c=-78 d=299 tx=400 ty=500
+opt bitmapwithdata present=1
+opt bitmapwithdata ctx=1
+opt bitmapwithdata first=ff0000ff digest=9c7559a5
+opt bitmapwithdata released=4242
+opt pathcopy present=1 1 1 intersects=1
+opt path flatten bbox x=100 y=200 w=1500 h=600
+opt path flatten ops move=1 line=8 curve=0 close=0
+opt path dash bbox x=100 y=400 w=1500 h=0
+opt path dash ops move=4 line=4 curve=0 close=0
+opt path stroke bbox x=100 y=300 w=1500 h=200
+opt path intersects=1 0
+opt conic present=1
+var opt conic draw digest=599b4b07 nz=221 opaque=1 partial=220 asum=56135 bbox=0,0,16,12 reason=host-gradient-dither
+opt convinfo present=1 1
+opt convinfo created=1
+opt convinfo convert ok=0 dst=9,9
+F86-CGPROBE done

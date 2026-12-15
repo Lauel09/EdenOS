@@ -10,6 +10,7 @@ SRCS= \
 	CGSSymbols.c \
 	CGWindowInfo.m \
 	CGColor.m \
+	CGColorConversionInfo.m \
 	CGColorSpace.m \
 	CGContext.m \
 	CGDataConsumer.m \
