@@ -38,6 +38,7 @@ NSString * const NSDecimalNumberExactnessException=@"NSDecimalNumberExactnessExc
     _mantissa = mantissa;
     _exponent = exponent;
     _negative = flag;
+    _nan = NO;
     return self;
 }
 
@@ -63,6 +64,7 @@ NSString * const NSDecimalNumberExactnessException=@"NSDecimalNumberExactnessExc
     _mantissa = mantissa;
     _exponent = exponent;
     _negative = negative;
+    _nan = NO;
     return self;
 }
 
@@ -94,8 +96,12 @@ NSString * const NSDecimalNumberExactnessException=@"NSDecimalNumberExactnessExc
     return nil;
 }
 +(NSDecimalNumber *)notANumber {
-    NSUnimplementedMethod();
-    return nil;
+    static NSDecimalNumber *nan = nil;
+    if (nan == nil) {
+        nan = [[NSDecimalNumber alloc] initWithMantissa:0 exponent:0 isNegative:NO];
+        nan->_nan = YES;
+    }
+    return nan;
 }
 
 +(id <NSDecimalNumberBehaviors>)defaultBehavior {
@@ -111,6 +117,10 @@ NSString * const NSDecimalNumberExactnessException=@"NSDecimalNumberExactnessExc
         return [self doubleValue] < [other doubleValue] ? NSOrderedAscending :
                [self doubleValue] > [other doubleValue] ? NSOrderedDescending : NSOrderedSame;
     NSDecimalNumber *o = (NSDecimalNumber *)other;
+    if (_nan || o->_nan) {
+        if (_nan && o->_nan) return NSOrderedSame;
+        return _nan ? NSOrderedAscending : NSOrderedDescending;
+    }
     int16_t e = _exponent < o->_exponent ? _exponent : o->_exponent;
     __int128 a = (__int128)_mantissa, b = (__int128)o->_mantissa;
     int i;
@@ -128,6 +138,7 @@ NSString * const NSDecimalNumberExactnessException=@"NSDecimalNumberExactnessExc
 -(NSUInteger)hash {
     uint64_t m = _mantissa;
     int16_t e = _exponent;
+    if (_nan) return 0;
     while(m != 0 && m % 10 == 0) { m /= 10; e++; }
     return (NSUInteger)(m * 31 + (uint64_t)(e + 1000)) ^ (_negative ? 0x5bd1e995 : 0);
 }
@@ -150,6 +161,8 @@ NSString * const NSDecimalNumberExactnessException=@"NSDecimalNumberExactnessExc
 }
 
 -(NSDecimalNumber *)decimalNumberByAdding:(NSDecimalNumber *)other withBehavior:(id <NSDecimalNumberBehaviors>)behavior {
+    if (_nan || other->_nan)
+        [NSException raise:NSDecimalNumberOverflowException format:@"NSDecimalNumber overflow exception"];
     int16_t e = _exponent < other->_exponent ? _exponent : other->_exponent;
     int64_t a = (int64_t)_mantissa;
     int64_t b = (int64_t)other->_mantissa;
@@ -175,19 +188,31 @@ NSString * const NSDecimalNumberExactnessException=@"NSDecimalNumberExactnessExc
     return nil;
 }
 -(NSDecimalNumber *)decimalNumberByMultiplyingBy:(NSDecimalNumber *)other {
-    NSUnimplementedMethod();
-    return nil;
+    return [self decimalNumberByMultiplyingBy:other withBehavior:nil];
 }
 -(NSDecimalNumber *)decimalNumberByMultiplyingBy:(NSDecimalNumber *)other withBehavior:(id <NSDecimalNumberBehaviors>)behavior {
-    NSUnimplementedMethod();
-    return nil;
+    if (_nan || other->_nan)
+        [NSException raise:NSDecimalNumberOverflowException format:@"NSDecimalNumber overflow exception"];
+    __int128 product = (__int128)_mantissa * (__int128)other->_mantissa;
+    int exponent = (int)_exponent + (int)other->_exponent;
+    BOOL negative = (_negative != other->_negative);
+    while (product != 0 && product % 10 == 0) { product /= 10; exponent++; }
+    if (product > UINT64_MAX)
+        [NSException raise:NSDecimalNumberOverflowException format:@"NSDecimalNumber overflow exception"];
+    if (exponent > INT16_MAX || exponent < INT16_MIN)
+        [NSException raise:NSDecimalNumberOverflowException format:@"NSDecimalNumber overflow exception"];
+    return [NSDecimalNumber decimalNumberWithMantissa:(uint64_t)product
+                                             exponent:(int16_t)exponent
+                                           isNegative:negative];
 }
 -(NSDecimalNumber *)decimalNumberByDividingBy:(NSDecimalNumber *)other {
     return [self decimalNumberByDividingBy:other withBehavior:nil];
 }
 -(NSDecimalNumber *)decimalNumberByDividingBy:(NSDecimalNumber *)other withBehavior:(id <NSDecimalNumberBehaviors>)behavior {
+    if (_nan || other->_nan)
+        [NSException raise:NSDecimalNumberOverflowException format:@"NSDecimalNumber overflow exception"];
     if(other->_mantissa == 0)
-        [NSException raise:NSDecimalNumberDivideByZeroException format:@"division by zero"];
+        [NSException raise:NSDecimalNumberDivideByZeroException format:@"NSDecimalNumber divide by zero exception"];
     uint64_t m1 = _mantissa, m2 = other->_mantissa;
     int16_t e = _exponent - other->_exponent;
     BOOL neg = (_negative != other->_negative);
@@ -220,6 +245,7 @@ NSString * const NSDecimalNumberExactnessException=@"NSDecimalNumberExactnessExc
 
 -(NSString *)descriptionWithLocale:(NSDictionary *)locale {
     char digits[32], result[256];
+    if (_nan) return @"NaN";
     snprintf(digits, sizeof(digits), "%llu", (unsigned long long)_mantissa);
     size_t n = strlen(digits);
     size_t k = 0;
@@ -241,6 +267,12 @@ NSString * const NSDecimalNumberExactnessException=@"NSDecimalNumberExactnessExc
             size_t z; for (z = 0; z < frac - n; z++) result[k++] = '0';
             memcpy(result + k, digits, n); k += n;
         }
+    }
+    /* The host trims fraction trailing zeros (1.00 -> 1, 10.50 -> 10.5,
+       0e-5 -> 0); the integer part is never trimmed (100 stays 100). */
+    if (memchr(result, '.', k) != NULL) {
+        while (k > 0 && result[k - 1] == '0') k--;
+        if (k > 0 && result[k - 1] == '.') k--;
     }
     result[k] = 0;
     return [NSString stringWithUTF8String:result];

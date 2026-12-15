@@ -8,6 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/NSIndexPath.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSMutableString.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSSet.h>
 #import <Foundation/NSRaise.h>
@@ -93,13 +94,28 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 /** Note: Sorting an array of indexPaths using this comparison method results in an array representing nodes in depth-first traversal order. */
 - (NSComparisonResult) compare: (NSIndexPath*) otherObject {
-	int i;
-	for (i=0; i<_length; i++) {
+	NSUInteger i, common = _length < otherObject->_length ? _length : otherObject->_length;
+	for (i=0; i<common; i++) {
 		if (_indexes[i] != otherObject->_indexes[i]) {
 			return _indexes[i] < otherObject->_indexes[i] ? NSOrderedAscending : NSOrderedDescending;
 		}
 	}
-	return NSOrderedSame;
+	if (_length == otherObject->_length)
+		return NSOrderedSame;
+	return _length < otherObject->_length ? NSOrderedAscending : NSOrderedDescending;
+}
+
+- (NSString *) description {
+	NSMutableString *path = [NSMutableString string];
+	NSUInteger i;
+
+	for (i=0; i<_length; i++) {
+		if (i > 0)
+			[path appendString:@" - "];
+		[path appendFormat:@"%lu", (unsigned long)_indexes[i]];
+	}
+	return [NSString stringWithFormat:@"%@ {length = %lu, path = %@}",
+		[super description], (unsigned long)_length, path];
 }
 
 -copyWithZone:(NSZone*) zone {

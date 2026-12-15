@@ -1,0 +1,105 @@
+== kvc-path
+path=3
+== kvc-length
+length=3
+== kvc-missing
+missing=nil
+== kvc-count
+count=4
+== kvc-sum
+sum=10
+== kvc-avg
+avg=2.5
+== kvc-max
+max=4
+== kvc-min
+min=1
+== kvc-distinct
+distinct=(
+    1,
+    2,
+    3
+)
+== kvc-distinct-more
+n=3 sorted=(
+    a,
+    b,
+    c
+)
+== pred-quote-more
+q[0]=[SELF == "O'Brien"]
+q[1]=[SELF == "a\"b"]
+q[2]=[SELF == "a\\b"]
+q[3]=[SELF == "plain"]
+q[4]=[SELF == "a b"]
+q[5]=[SELF == "
+	"]
+q[6]=[SELF == ""]
+arr=[SELF IN {"a", "b c"}]
+== pred-block-more
+filter=2:2,3,
+ev=0,1
+sub=1
+copy=1 eval=1
+and=1,0
+== kvo-add
+added
+== kvo-set-direct
+log=value:1:0:5; ctx=1
+== kvo-set-kvc
+log=value:1:0:9; ctx=1
+== kvo-items
+items=items:2:(null):(
+    x
+);
+== inv-sig
+args=3 ret=i
+== inv-create
+created=1 sig=1
+== inv-set
+target=1 sel=1
+arg=41
+== inv-invoke
+ret=42
+== fmt-nil
+obj=[(null)] null=[<null>] str=[x]
+pad=[(null)] left=[(null)]
+padstr=[x] leftstr=[x]
+== fmt-locale
+dec=1,234,567.89
+parse=1234.5
+frac=3.14
+cur=$12.5
+== decimal-more
+mul=2.42 neg=-2.42 zero=0
+nanstr=NaN nandbl=1 naneq=1 naneqone=0 nancmp=-1
+nanmul=EXC NSDecimalNumberOverflowException
+nanadd=EXC NSDecimalNumberOverflowException
+== str-enc-lossy
+len=5 68 65 6c 6c 6f
+strict=1
+== data-desc
+d0={length = 0, bytes = 0x}
+d5={length = 5, bytes = 0x1011121314}
+d24={length = 24, bytes = 0x101112131415161718191a1b1c1d1e1f2021222324252627}
+d25={length = 25, bytes = 0x10111213 14151617 18191a1b 1c1d1e1f ... 21222324 25262728 }
+== value-desc
+pt=NSPoint: {1.5, -2.25}
+sz=NSSize: {3, 4}
+rc=NSRect: {{0.5, -1.5}, {2.25, 3.125}}
+rg=NSRange: {1234567890, 987654321}
+int={length = 4, bytes = 0x07000000}
+== indexpath-desc
+cmp=-1,1,0,1
+desc=<NSIndexPath: 0xP> {length = 2, path = 1 - 4}
+== notif-desc
+n1=NSConcreteNotification 0xP {name = N}
+n2=NSConcreteNotification 0xP {name = N; object = o}
+n3=NSConcreteNotification 0xP {name = N; object = (
+    1,
+    2
+); userInfo = {
+    k = v;
+}}
+== decimal-div0
+exc=NSDecimalNumberDivideByZeroException reason=NSDecimalNumber divide by zero exception

@@ -1,7 +1,10 @@
 // AAPCS64 mirror of msgSendv-Darwin_x86_64.s (lane A12, DarwinBoot D12).
 // NSobjc_msgSendv(self, sel, argSize, frame): frame[0]=self, frame[1]=sel,
-// frame[2..]=method args. Look up the IMP (LOOKUP_INIT|RESOLVER|NIL = 11,
-// matching the x86_64 file), marshal frame[0..7] into x0..x7 and frame[8..]
+// frame[2..]=method args. The class comes from object_getClass(self), never
+// from the raw isa word: with packed isa the raw word carries flag/magic bits
+// and is not a Class (F145: lookUpImpOrForward crashed on it). Look up the
+// IMP (LOOKUP_INIT|RESOLVER|NIL = 11, matching the x86_64 file), marshal
+// frame[0..7] into x0..x7 and frame[8..]
 // onto the stack, then call the IMP (blr, so the copied stack args and this
 // frame can be reclaimed before returning), or branch to __objc_msgForward
 // when the lookup returned nil (forwarding needs the same register/stack
@@ -18,7 +21,11 @@ _NSobjc_msgSendv:
 	mov	x29, sp
 	str	x2, [sp, #32]		// arg frame size
 	str	x3, [sp, #40]		// arg frame pointer
-	ldr	x2, [x0]		// isa
+	bl	_object_getClass	// x0 = Class (masks packed isa)
+	mov	x2, x0			// cls
+	ldr	x9, [sp, #40]		// frame
+	ldr	x0, [x9]		// inst
+	ldr	x1, [x9, #8]		// sel
 	mov	w3, #11
 	bl	_lookUpImpOrForward	// x0 = IMP (or nil)
 	str	x0, [sp, #48]		// save IMP across the marshal loads

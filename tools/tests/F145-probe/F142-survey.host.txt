@@ -1,0 +1,387 @@
+== str-format
+fmt=[x|-42|00042|3.14|é|ab|%|-7]
+== str-range
+ci=0,5
+bw=15,1
+miss=1
+empty=9223372036854775807,0
+== str-sub
+sub=[bcd][ef][ab] ch=f
+== str-components
+n=4 [a||b|] join=[a++b+]
+n=1 first=[x]
+== str-replace
+rep=[aXYcaXYc]
+repopt=[azcabc]
+trim=[hi]
+== str-compare
+sort=[A2,a1,a10,a2]
+ci=[a1,a10,a2,A2]
+num=1
+lit=-1
+== str-unicode
+e len=1 u8=2 ch=00e9
+d len=2 eq=0
+emoji len=2 u8=4
+round=[hé] 1
+bad=1
+== str-paths
+last=[c.txt] ext=[txt] del=[/a/b] delext=[/a/b/c]
+app=[/a/b/../c]
+std=[/a/b/d]
+abs=1,0
+== str-values
+int=-42 dbl=350 bool=1,1,1 ll=9223372036854775807
+== str-case
+cap=[Hello World] low=[école x] up=[ÉCOLE X]
+== arr-basic
+n=3 f=1 l=3 has=1 idx=2 miss=1
+m=[4,9,3]
+== arr-sort
+sel=[a,bb,ccc,dd]
+cmp=[a,bb,dd,ccc]
+desc=[c,b,a]
+== arr-filter
+ix=1,3 n=2
+f=[3,4,5]
+rev=[5,4,3,2,1]
+== arr-desc
+desc=(
+    a,
+    2,
+    "<null>"
+)
+single=(
+    7
+)
+empty=(
+)
+== dict-basic
+n=3 v=v2 miss=1
+keys=[k1,k2,k3]
+byval=[k1,k2,k3]
+== dict-mut
+n=3 x=a y=b
+n=1 keys=[y]
+== dict-dup
+dup=first n=1
+dup2=1 n=2
+== dict-block
+enum=[a=1,b=2,c=3]
+== set-basic
+n=3 member=2 has=0
+all=[1,2,3]
+m=[2,4,5]
+sub=0 eq=1 n=2
+== counted-set
+c1=3 c2=1 n=2 all=[1,2]
+after c1=2
+== ordered-set
+n=3 arr=[a,b,c] idx=1 last=2 set=[a,b,c]
+first=a last=c
+== num-basic
+i=42 s=42 desc=42
+neg=4294967289 dbl=3.5 bool=1 ch=-56
+bools=1,0
+== num-equal
+eq=1,1 cmp=1
+same=1
+edge=1,1
+== data-basic
+n=11 eq=1
+sub=[world]
+bytes=656c6c6f
+== data-mut
+[aXYde] n=5
+trim=[aXYde]
+== data-b64
+enc=,YQ==,YWI=,YWJj,aGVsbG8=,
+rt=hello 1
+bad=1
+== date-basic
+ti=1000000000 ref=21692800
+desc=2001-09-09 01:46:40 +0000
+now=1
+== date-compare
+cmp=-1 earlier=1 later=1 eq=1 delta=100
+== calendar
+y=2001 m=9 d=9 h=1 mi=46 wd=1
+back=999999960
+== url-basic
+abs=https://user@example.com:8080/a/b%20c?q=1#frag scheme=https host=example.com port=8080
+path=/a/b c q=q=1 f=frag last=b c ext=
+user=user
+== url-file
+file=1 path=/tmp/a b/c.txt abs=file:///tmp/a%20b/c.txt
+app=/tmp/a b/c.txt/d e last=d e
+del=/tmp/a b/c.txt
+== url-bad
+space=0 empty=0 pct=http://x/%25zz
+== file-basic
+mkdir=1
+write=1
+names=[a.txt,sub]
+size=5 type=NSFileTypeRegular
+exists=1 dir=1
+copy=1 move=1
+read=[hello]
+rm=1
+gone=1
+== file-handle
+all=[abXYef]
+part=[bXY]
+== pipe
+pipe=[ping]
+== json-parse
+e=1 n=2 b=0
+types=1,2.5,1,<null>,x
+y
+cls=1,1,1
+mut=1,1
+== json-invalid
+bad=[{"a":}] o=1 dom=NSCocoaErrorDomain code=3840
+bad=[[1,]] o=0 dom=(null) code=0
+bad=[] o=1 dom=NSCocoaErrorDomain code=3840
+bad=[tru] o=1 dom=NSCocoaErrorDomain code=3840
+frag0=1 code=3840
+frag1=123 e=0
+== json-write
+sorted={"k":["v",1,null]}
+pretty=[\n  1,\n  "x"\n]
+EXC NSInvalidArgumentException: Invalid type in JSON write (__NSTaggedDate)
+== json-roundtrip
+rt={"a":[true,false,null],"m":"q\"w","z":1}
+== plist-xml
+fmt=100 e=1 a=x b=42 c=2
+true=1 real=2.5
+== plist-write
+xml=1 e=1 head=<?xml version="1.0" encoding="UTF-8"?>
+back=1 fmt=100 eq=1
+bin=1 fmt=200 eq=1 magic=bp
+== plist-invalid
+bad=1 dom=NSCocoaErrorDomain code=3840
+== pred-basic
+100 fmt=age > 30 AND name BEGINSWITH "A"
+== pred-ops
+f=[SELF CONTAINS[cd] 'ap'] -> [Apple,apricot]
+f=[SELF BEGINSWITH 'A'] -> [Apple]
+f=[SELF IN {'Banana','Cherry'}] -> [Banana,Cherry]
+f=[SELF LIKE '*an*'] -> [Banana]
+f=[SELF MATCHES 'A.*'] -> [Apple]
+f=[NOT (SELF CONTAINS 'a')] -> [Apple,Cherry]
+f=[SELF == %@] -> [Banana]
+== pred-block
+block=[abc,abcd]
+and=1 or=1 not=1
+== regex-basic
+n=2 e=1
+all=0,3 g1=0,2 g2=0
+rep=[aa]
+num=2
+first=0
+== regex-opts
+ci=2
+anch=2
+dot=1
+bad=1 dom=NSCocoaErrorDomain code=2048
+== sortdesc
+sorted=Bob20,Cid30,Ann30,
+== indexset
+n=4 first=3 last=7 has6=1 gt3=5
+enum=3,5,6,7,
+passtest=3
+eq=1 has6=1
+== indexpath
+len=2 i0=2 i1=5 remove=2
+== value
+range=2,3 eq=1 typ={_NSRange=QQ}
+point=1.5,2.5
+rect=1,2,3,4
+== scanner
+i=1,42 d=1,3.5 h=1,31
+up=0,[(null)] str=1 end=0
+w=abc n=123 loc=6
+== charset
+ws=1,1,0
+letter=1,1 alnum=1
+range=0,1 inv=1
+== notif-basic
+name=X obj=o a=b desc=NSConcreteNotification 0xP {name = X; object = o; userInfo = {
+    a = b;
+}}
+blk user=v
+hits=1
+
+hits=1
+== kvc-basic
+path=3 length=3 missing=nil
+count=4 sum=10 avg=2.5 max=4 min=1
+distinct=(
+    3,
+    2,
+    1
+)
+== kvc-set
+k=x a=1 b=2
+== kvo-basic
+log=value:1:0:5;value:1:5:9; ctx=2
+after=value:1:0:5;value:1:5:9;
+items=value:1:0:5;value:1:5:9;items:2:(null):(
+    x
+);
+== kvo-remove-bad
+raise NSRangeException
+== invocation
+args=3 ret=i
+ret=42
+== operation
+order=12 deps=1
+== lock
+try=1,0 after=1 name=L
+rec=1 unlocked=1
+== thread
+main=1,1 null=1
+td=v
+name=0
+== attrs
+attr=v1 eff=1,1
+none=1
+enum=0-1:1;1-1:2;2-2:1;4-1:0;
+str=Hello len=5
+plain=1
+== fmt-number
+dec=1,234,567.89
+parse=1234.5
+frac=3.14
+cur=US$12.50
+== fmt-date
+str=2001-09-09 01:46:40
+parse=1000000000
+== decimal
+sum=3.3 cmp=-1
+mul=2.42 nan=1
+dec=1.1
+== exception
+caught F142Ex: bad 7 info=0
+finally
+made N R v
+== uuid
+str=E621E1F8-C36C-495A-93FC-0C247A3E6E5F
+eq=1
+random=1
+== str-values-more
+[12abc] i=12 f=12 d=12 ll=12 b=1
+[ 42] i=42 f=42 d=42 ll=42 b=1
+[-7x] i=-7 f=-7 d=-7 ll=-7 b=1
+[0xP] i=0 f=0 d=0 ll=0 b=0
+[3.9] i=3 f=3.9 d=3.9 ll=3 b=1
+[-2.5e3] i=-2 f=-2500 d=-2500 ll=-2 b=1
+[true] i=0 f=0 d=0 ll=0 b=1
+[YES] i=0 f=0 d=0 ll=0 b=1
+[2] i=2 f=2 d=2 ll=2 b=1
+[] i=0 f=0 d=0 ll=0 b=0
+[  ] i=0 f=0 d=0 ll=0 b=0
+[9223372036854775808] i=2147483647 f=9.22337e+18 d=9.22337e+18 ll=9223372036854775807 b=1
+
+== str-case-more
+up=[STRASSE] low=[strasse i̇] cap=[Hello World Foo]
+ci=0 cs=1 eq=0
+== str-enc
+u=6 a=0 a2=5
+back=1 len=5
+u16=12
+== arr-more
+sorted=1,2,3
+repl=9,2,3 sub=2-3
+cmp=9,3,2
+enum=0:9;1:2;
+== set-more
+union=1,2,3,4
+inter=3,4
+minus=0
+add=3
+== num-more
+eq=1 desc=1,65,1.5
+cmp=-1 hashEq=1
+== data-more
+len=5 desc={length = 5, bytes = 0xP}
+short=2
+
+short=2
+== indexset-more
+n=5 f=3 l=10 has=1,0
+after=4 gt=5
+== indexpath-more
+len=2 a=4 b=2
+add=3 rm=2 cmp=-1
+== value-more
+pt=1.5,-2.5 type={CGPoint=dd}
+range=2,5 eq=1
+rect=[NSRect: {{1, 2}, {3, 4}}]
+== dict-first
+set=b n=1
+keys=j,k
+== kvc-more
+distinct=(
+    a,
+    b
+)
+sum=4 count=3
+dict=x missing=1
+== notif-desc
+d=[NSConcreteNotification 0xP {name = N}]
+d2=[NSConcreteNotification 0xP {name = N; object = (
+    1,
+    2
+); userInfo = {
+    k = v;
+}}]
+ v;
+}}]
+ v;
+}}]
+== date-more
+add=1000003600 earlier=0 eq=1
+comp=2001-9-9
+== calendar-more
+fw=1 md=1
+wd=1 y=2001
+wdRange=1,7
+epoch=0
+== url-pct
+rm=[a b/c] bad=[(null)] inv=[AB]
+p=[/a b/c/d] q=[q=a%20b] abs=[https://x/a%20b/c%2Fd?q=a%20b]
+== scanner-more
+k=1[key] eq=1 v=1[value] n=1,7 loc=13 end=0
+empty=0,9
+== charset-range
+first=2,1
+last=4,1
+miss=1
+inv=1 bm=8192
+== json-write-more
+EXC NSInvalidArgumentException: Invalid type in JSON write (__NSTaggedDate)
+== pred-quote
+fmt=name == "O'Brien"
+q=SELF CONTAINS "a b"
+e=1
+== regex-more
+n=2 e=1
+m=1,5 g1=1,2 g2=3,3
+m=8,4 g1=8,3 g2=11,1
+tpl=[aa|bbb]
+esc=\$1 \\ x
+== file-more
+mk=1
+wr=1
+exists=1,0
+items=a.txt
+size=2 type=NSFileTypeRegular
+rm=1
+== decimal-more
+mul=2.42
+nan=1 str=NaN dbl=nan eq=1 cmp=-1
+EXC NSDecimalNumberDivideByZeroException: NSDecimalNumber divide by zero exception
+== thread-more
+main=1 eq=1 name=[] mn=[]
+set=[F142] mainName=[F142]

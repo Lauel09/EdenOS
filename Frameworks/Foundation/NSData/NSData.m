@@ -7,6 +7,8 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#include <stdio.h>
+
 #import <Foundation/NSData.h>
 #import <Foundation/NSKeyedUnarchiver.h>
 #import <Foundation/NSKeyedArchiver.h>
@@ -300,26 +302,33 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSString *)description {
-   const char *hex="0123456789ABCDEF";
-   const char *bytes=[self bytes];
-   NSUInteger    length=[self length];
-   NSUInteger    pos=0,i;
-   char       *cString;
-   NSString   *string=NSAutorelease(NSString_cStringNewWithCapacity(NULL,
-     1+length*2+(length/4)+1,&cString));
+   static const char hex[]="0123456789abcdef";
+   const unsigned char *bytes=[self bytes];
+   NSUInteger length=[self length];
+   BOOL truncated=(length>24);
+   int headerLength=snprintf(NULL,0,"{length = %lu, bytes = 0x",(unsigned long)length);
+   NSUInteger capacity=headerLength+(truncated?58:length*2)+1;
+   char *cString;
+   NSString *string=NSAutorelease(NSString_cStringNewWithCapacity(NULL,capacity,&cString));
+   NSUInteger pos=0,i;
 
-   cString[pos++]='<';
-   for(i=0;i<length;){
-    uint8_t byte=bytes[i];
+   /* Host format (F145 probe): all bytes below 25; above that the first 16
+      and last 8 bytes in groups of four, separated by "... ". */
+   snprintf(cString,capacity+1,"{length = %lu, bytes = 0x",(unsigned long)length);
+   pos=headerLength;
+   for(i=0;i<(truncated?24:length);i++){
+    NSUInteger index=(truncated && i>=16)?(length-8+i-16):i;
 
-    cString[pos++]=hex[byte>>4];
-    cString[pos++]=hex[byte&0x0F];
-    i++;
-
-    if((i%4)==0 && i<length)
+    cString[pos++]=hex[bytes[index]>>4];
+    cString[pos++]=hex[bytes[index]&0x0F];
+    if(truncated && (i%4)==3)
      cString[pos++]=' ';
+    if(truncated && i==15){
+     memcpy(cString+pos,"... ",4);
+     pos+=4;
+    }
    }
-   cString[pos++]='>';
+   cString[pos++]='}';
 
    return string;
 }

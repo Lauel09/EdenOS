@@ -350,13 +350,15 @@ static inline void appendFloat(NSStringBuffer *buffer,double value,
 
 static inline void appendObject(NSStringBuffer *buffer,id object,
   unichar fillChar,BOOL leftAdj,int fieldWidth){
+   /* %@ ignores field width, left-justification, fill and precision on the
+      host (F145-iso fmt-nil: %10@ -> x, %-10@ -> x, nil -> (null)). */
    if(object==nil)
-    appendCString(buffer,"*nil*",fillChar,leftAdj,fieldWidth);
+    appendCString(buffer,"(null)",0,NO,0);
    else {
     NSString *string=[object description];
     unibuffer ubuffer=NewUnibufferWithString(string);
 
-    appendCharacters(buffer,ubuffer.characters,ubuffer.length,fillChar,leftAdj,fieldWidth);
+    appendCharacters(buffer,ubuffer.characters,ubuffer.length,0,NO,0);
 
     FreeUnibuffer(ubuffer);
    }

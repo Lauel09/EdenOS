@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <string.h>
 
 #import <Foundation/NSValue.h>
+#import <Foundation/NSData.h>
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSAutoreleasePool-private.h>
 #import <Foundation/NSObjCRuntime.h>
@@ -185,6 +186,40 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(id)description
 {
-   return [NSString stringWithFormat:@"<%@, %s>", [super description], [self objCType]];
+   const char *type=[self objCType];
+
+   /* Host format (F145 probe): geometry types print as Name: {values} with
+      %g floats, NSRange with unsigned integers, every other type as the
+      byte dump NSData prints. */
+   if(strcmp(type,@encode(NSPoint))==0){
+    NSPoint value=[self pointValue];
+
+    return [NSString stringWithFormat:@"NSPoint: {%g, %g}",value.x,value.y];
+   }
+   if(strcmp(type,@encode(NSSize))==0){
+    NSSize value=[self sizeValue];
+
+    return [NSString stringWithFormat:@"NSSize: {%g, %g}",value.width,value.height];
+   }
+   if(strcmp(type,@encode(NSRect))==0){
+    NSRect value=[self rectValue];
+
+    return [NSString stringWithFormat:@"NSRect: {{%g, %g}, {%g, %g}}",
+      value.origin.x,value.origin.y,value.size.width,value.size.height];
+   }
+   if(strcmp(type,@encode(NSRange))==0){
+    NSRange value=[self rangeValue];
+
+    return [NSString stringWithFormat:@"NSRange: {%lu, %lu}",
+      (unsigned long)value.location,(unsigned long)value.length];
+   }
+
+   NSUInteger size,alignment;
+
+   NSGetSizeAndAlignment(type,&size,&alignment);
+   unsigned char *value=__builtin_alloca(size);
+   [self getValue:value];
+
+   return [[NSData dataWithBytes:value length:size] description];
 }
 @end

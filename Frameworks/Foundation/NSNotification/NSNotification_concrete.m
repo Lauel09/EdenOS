@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 // Original - Christopher Lloyd <cjwl@objc.net>
 #import <Foundation/NSNotification_concrete.h>
 #import <Foundation/NSString.h>
+#import <Foundation/NSMutableString.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSCoder.h>
 #import <Foundation/NSRaise.h>
@@ -56,6 +57,21 @@ NSNotification_concrete *NSNotification_concreteNew(NSZone *zone,
 
 -(NSDictionary *)userInfo {
    return _userInfo;
+}
+
+/* Host format (F145 probe): the concrete class name, the address, then
+   name/object/userInfo with the latter two omitted when nil. */
+-(NSString *)description {
+   NSMutableString *result=[NSMutableString stringWithFormat:
+     @"NSConcreteNotification %p {name = %@",self,_name];
+
+   if(_object!=nil)
+    [result appendFormat:@"; object = %@",_object];
+   if(_userInfo!=nil)
+    [result appendFormat:@"; userInfo = %@",_userInfo];
+   [result appendString:@"}"];
+
+   return result;
 }
 
 

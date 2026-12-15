@@ -6,7 +6,9 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSString.h>
+#import <Foundation/NSIndexSet.h>
 #import <Foundation/NSKeyValueCoding.h>
+#import <Foundation/NSKeyValueObserving.h>
 
 #import "NSKVCMutableArray.h"
 
@@ -89,10 +91,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 		((void (*)(id,SEL,id,int))insert)(proxyObject, insertSel, anObject, [self count]);
 	else
 	{
+		NSUInteger index=[self count];
+		NSIndexSet *indexes=[NSIndexSet indexSetWithIndex:index];
+		[proxyObject willChange:NSKeyValueChangeInsertion valuesAtIndexes:indexes forKey:key];
 		id target=[[self _representedObject] mutableCopy];
 		[target addObject:anObject];
 		[self _setRepresentedObject:target];
 		[target release];
+		[proxyObject didChange:NSKeyValueChangeInsertion valuesAtIndexes:indexes forKey:key];
 	}
 }
 
@@ -104,10 +110,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	}
 	else
 	{
+		NSIndexSet *indexes=[NSIndexSet indexSetWithIndex:index];
+		[proxyObject willChange:NSKeyValueChangeInsertion valuesAtIndexes:indexes forKey:key];
 		id target=[[self _representedObject] mutableCopy];
 		[target insertObject:anObject atIndex:index];
 		[self _setRepresentedObject:target];
 		[target release];
+		[proxyObject didChange:NSKeyValueChangeInsertion valuesAtIndexes:indexes forKey:key];
 	}
 }
 
@@ -117,10 +126,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 		((void (*)(id,SEL,int))remove)(proxyObject, removeSel, [self count]-1);
 	else
 	{
+		NSUInteger index=[self count]-1;
+		NSIndexSet *indexes=[NSIndexSet indexSetWithIndex:index];
+		[proxyObject willChange:NSKeyValueChangeRemoval valuesAtIndexes:indexes forKey:key];
 		id target=[[self _representedObject] mutableCopy];
 		[target removeLastObject];
 		[self _setRepresentedObject:target];
 		[target release];
+		[proxyObject didChange:NSKeyValueChangeRemoval valuesAtIndexes:indexes forKey:key];
 	}
 }
 
@@ -130,10 +143,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 		((void (*)(id,SEL,int))remove)(proxyObject, removeSel, index);
 	else
 	{
+		NSIndexSet *indexes=[NSIndexSet indexSetWithIndex:index];
+		[proxyObject willChange:NSKeyValueChangeRemoval valuesAtIndexes:indexes forKey:key];
 		id target=[[self _representedObject] mutableCopy];
 		[target removeObjectAtIndex:index];
 		[self _setRepresentedObject:target];
 		[target release];
+		[proxyObject didChange:NSKeyValueChangeRemoval valuesAtIndexes:indexes forKey:key];
 	}
 }
 
@@ -143,10 +159,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 		((void (*)(id,SEL,int,id))replace)(proxyObject, replaceSel, index, anObject);
 	else
 	{
+		NSIndexSet *indexes=[NSIndexSet indexSetWithIndex:index];
+		[proxyObject willChange:NSKeyValueChangeReplacement valuesAtIndexes:indexes forKey:key];
 		id target=[[self _representedObject] mutableCopy];
 		[target replaceObjectAtIndex:index withObject:anObject];
 		[self _setRepresentedObject:target];
 		[target release];
+		[proxyObject didChange:NSKeyValueChangeReplacement valuesAtIndexes:indexes forKey:key];
 	}
 }
 

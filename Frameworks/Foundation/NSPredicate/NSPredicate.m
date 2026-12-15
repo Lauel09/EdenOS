@@ -8,6 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <stdlib.h>
 #include <math.h>
 
+#import <Block.h>
 #import <Foundation/NSPredicate.h>
 #import <Foundation/NSCompoundPredicate.h>
 #import <Foundation/NSComparisonPredicate.h>
@@ -1468,6 +1469,44 @@ static NSPredicate *nextTopLevelPredicate(predicateScanner *scanner){
    return result;
 }
 
+@interface NSPredicate_block : NSPredicate {
+    BOOL (^_block)(id, NSDictionary *);
+}
+- initWithBlock:(BOOL (^)(id, NSDictionary *))block;
+@end
+
+@implementation NSPredicate_block
+
+-initWithBlock:(BOOL (^)(id, NSDictionary *))block {
+   _block=Block_copy(block);
+   return self;
+}
+
+-(void)dealloc {
+   if(_block!=NULL)
+    Block_release(_block);
+   [super dealloc];
+}
+
+-copyWithZone:(NSZone *)zone {
+   return [[NSPredicate_block allocWithZone:zone] initWithBlock:_block];
+}
+
+-(NSString *)predicateFormat {
+   return [NSString stringWithFormat:@"BLOCKPREDICATE(%p)", _block];
+}
+
+-(BOOL)evaluateWithObject:object {
+   return _block(object, nil);
+}
+
+-(void)encodeWithCoder:(NSCoder *)coder {
+   [NSException raise:NSInvalidArgumentException
+               format:@"NSPredicate_block cannot be encoded or decoded"];
+}
+
+@end
+
 @implementation NSPredicate
 
 -initWithCoder:(NSCoder *)coder {
@@ -1535,6 +1574,10 @@ static NSPredicate *nextTopLevelPredicate(predicateScanner *scanner){
 
 +(NSPredicate *)predicateWithValue:(BOOL)value {
    return [[[NSPredicate_BOOL allocWithZone:NULL] initWithBool:value] autorelease];
+}
+
++(NSPredicate *)predicateWithBlock:(BOOL (^)(id evaluatedObject, NSDictionary *bindings))block {
+   return [[[NSPredicate_block allocWithZone:NULL] initWithBlock:block] autorelease];
 }
 
 -(NSString *)predicateFormat {

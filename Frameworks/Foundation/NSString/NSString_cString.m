@@ -133,6 +133,7 @@ char *NSString_unicodeToAnyCString(NSStringEncoding encoding, const unichar *cha
         case NSMacOSRomanStringEncoding:
             return NSUnicodeToMacOSRoman(characters,length,lossy,resultLength,zone, zeroTerminate);
         case NSASCIIStringEncoding:
+            return NSUnicodeToASCII(characters,length,lossy,resultLength,zone, zeroTerminate);
         case NSISOLatin1StringEncoding:
             return NSUnicodeToISOLatin1(characters,length,lossy,resultLength,zone, zeroTerminate);
         case NSISOLatin2StringEncoding:

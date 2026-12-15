@@ -64,6 +64,50 @@ char *NSUnicodeToISOLatin1(const unichar *characters,NSUInteger length,
    return isolatin1;
 }
 
+char *NSUnicodeToASCII(const unichar *characters,NSUInteger length,
+  BOOL lossy,NSUInteger *resultLength,NSZone *zone,BOOL zeroTerminate) {
+   unichar *chars=NULL;
+   NSUInteger n=length,i,out=0;
+   char *ascii;
+
+   if(lossy){
+    NSString *string=[[NSString alloc] initWithCharacters:characters length:length];
+    NSString *decomposed=[string decomposedStringWithCanonicalMapping];
+
+    n=[decomposed length];
+    chars=NSZoneMalloc(NULL,sizeof(unichar)*(n+1));
+    [decomposed getCharacters:chars];
+    [string release];
+   }
+   else
+    chars=(unichar *)characters;
+
+   ascii=NSZoneMalloc(zone,sizeof(char)*(n + (zeroTerminate == YES ? 1 : 0)));
+
+   for(i=0;i<n;i++){
+    unichar c=chars[i];
+
+    if(c<128)
+     ascii[out++]=c;
+    else if(lossy && c>=0x300 && c<=0x36f)
+     continue; /* combining mark stripped by the host's lossy ASCII */
+    else if(lossy)
+     ascii[out++]='?';
+    else {
+     NSZoneFree(zone,ascii);
+     return NULL;
+    }
+   }
+   if(zeroTerminate == YES)
+        ascii[out++]='\0';
+   *resultLength=out;
+
+   if(lossy)
+    NSZoneFree(NULL,chars);
+
+   return ascii;
+}
+
 NSUInteger NSGetISOLatin1CStringWithMaxLength(const unichar *characters,NSUInteger length,
                                               NSUInteger *location,char *cString,NSUInteger maxLength,BOOL lossy)
 {

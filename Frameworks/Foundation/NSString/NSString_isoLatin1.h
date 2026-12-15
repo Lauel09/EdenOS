@@ -37,6 +37,11 @@ unichar *NSISOLatin1ToUnicode(const char *cString, NSUInteger length,
 char *NSUnicodeToISOLatin1(const unichar *characters, NSUInteger length,
     BOOL lossy, NSUInteger *resultLength, NSZone *zone, BOOL zeroTerminate);
 
+/* Strict 7-bit ASCII: unrepresentable characters fail unless lossy, in which
+   case each becomes '?'. Host-pinned by F145-iso str-enc-lossy. */
+char *NSUnicodeToASCII(const unichar *characters, NSUInteger length,
+    BOOL lossy, NSUInteger *resultLength, NSZone *zone, BOOL zeroTerminate);
+
 void NSString_isoLatin1Initialize(void);
 NSString *NSString_isoLatin1NewWithBytes(NSZone *zone,
     const char *bytes, NSUInteger length);

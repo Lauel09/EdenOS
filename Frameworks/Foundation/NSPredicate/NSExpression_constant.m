@@ -7,6 +7,44 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSExpression_constant.h"
 #import <Foundation/NSString.h>
+#import <Foundation/NSArray.h>
+
+/* Predicate-format rendering of a constant: strings are double-quoted with
+   backslash escaping, arrays are brace-delimited with each element rendered
+   the same way (host-pinned by F145-iso). */
+static NSString *constantDescription(id value) {
+   if (value == nil)
+    return @"nil";
+
+   if ([value isKindOfClass:[NSString class]]) {
+    NSMutableString *result = [NSMutableString stringWithString:@"\""];
+    NSUInteger i, length = [value length];
+
+    for (i = 0; i < length; i++) {
+     unichar c = [value characterAtIndex:i];
+     if (c == '"' || c == '\\')
+      [result appendString:@"\\"];
+     [result appendFormat:@"%C", c];
+    }
+    [result appendString:@"\""];
+    return result;
+   }
+
+   if ([value isKindOfClass:[NSArray class]]) {
+    NSMutableString *result = [NSMutableString stringWithString:@"{"];
+    NSUInteger i, count = [value count];
+
+    for (i = 0; i < count; i++) {
+     if (i > 0)
+      [result appendString:@", "];
+     [result appendString:constantDescription([value objectAtIndex:i])];
+    }
+    [result appendString:@"}"];
+    return result;
+   }
+
+   return [value description];
+}
 
 @implementation NSExpression_constant
 
@@ -30,11 +68,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSString *)description {
-   if(_value==nil)
-    return @"nil";
-    
-// FIX, strings should be quoted, others ?
-   return [_value description];
+   return constantDescription(_value);
 }
 
 @end

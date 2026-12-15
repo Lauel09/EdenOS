@@ -180,6 +180,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	return [NSNumber numberWithDouble:sum];
 }
 
+-(id)_kvo_operator_distinctUnionOfObjects:(NSString*)parameter
+{
+	NSArray* objects=[self valueForKeyPath:parameter];
+	NSMutableSet* distinct=[NSMutableSet set];
+	NSInteger count=[objects count];
+	NSInteger i;
+
+	for(i=0; i<count; i++)
+		[distinct addObject:[objects objectAtIndex:i]];
+	return [distinct allObjects];
+}
+
 
 -(void)setValue:(id)value forKey:(NSString*)key
 {
