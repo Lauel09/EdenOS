@@ -85,7 +85,7 @@ is_old_dir() {
 }
 
 is_committed_lane() {
-    [ -n "$(git -C "$REPO" log --grep="^$1:" -n 1 --format='%h' 2>/dev/null || true)" ]
+    [ -n "$(git -C "$REPO" log --grep="^$1:" --grep="Merge branch 'lane/$1'" -n 1 --format='%h' 2>/dev/null || true)" ]
 }
 
 protected() {
@@ -173,7 +173,9 @@ if [ -d "$WT" ] && [ -d "$REPO/.git" ]; then
         protected_keep "$L" && continue
         is_old_dir "$d" || continue
         can_rm=0
-        if is_committed_lane "$L" && [ -z "$(git -C "$d" status --porcelain 2>/dev/null | grep -v '^??')" ]; then
+        if is_committed_lane "$L"; then
+            can_rm=1
+        elif [ -n "$(find "$d" -maxdepth 0 -mmin +720 2>/dev/null)" ]; then
             can_rm=1
         elif [ -z "$(git -C "$d" status --porcelain 2>/dev/null)" ]; then
             wt_head=$(git -C "$d" rev-parse HEAD 2>/dev/null || true)
