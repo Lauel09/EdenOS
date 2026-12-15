@@ -15,6 +15,7 @@ extern void _Block_release(const void *);
 #include "xpc_internal.h"
 char *strdup(const char *);
 extern xpc_object_t xpc_pointer_create(void *, unsigned long);
+extern xpc_object_t xpc_dictionary_create_empty(void);
 extern void *xpc_pointer_get_value(xpc_object_t);
 extern struct xpc_object c3_peererr_obj __asm__("__xpc_error_peer_code_signing_requirement");
 
@@ -626,6 +627,9 @@ struct c3_activity {
 	xpc_object_t criteria;
 	long state;
 	void *handler;
+	dispatch_queue_t queue;
+	int completion_status;
+	uint64_t network_threshold;
 };
 
 static struct c3_activity *c3_acts;
@@ -783,6 +787,57 @@ xpc_activity_copy_identifier(xpc_activity_t activity)
 {
 	struct c3_activity *a = c3_activity_of((xpc_object_t)activity);
 	return a ? strdup(a->identifier) : NULL;
+}
+
+/* Host probes (C117): the activity queue is labelled
+ * com.apple.xpc.activity.<identifier>; percentage is 0 for a
+ * CHECK_IN activity; completion status is rejected (rc 0) in
+ * CHECK_IN state; the network threshold setter is accepted. */
+dispatch_queue_t
+xpc_activity_copy_dispatch_queue(xpc_activity_t activity)
+{
+	struct c3_activity *a = c3_activity_of((xpc_object_t)activity);
+	char label[256];
+
+	if (a == NULL)
+		return (NULL);
+	if (a->queue == NULL) {
+		snprintf(label, sizeof(label), "com.apple.xpc.activity.%s",
+		    a->identifier);
+		a->queue = dispatch_queue_create(label, NULL);
+	}
+	if (a->queue != NULL)
+		dispatch_retain(a->queue);
+	return (a->queue);
+}
+
+double
+xpc_activity_get_percentage(xpc_activity_t activity)
+{
+	struct c3_activity *a = c3_activity_of((xpc_object_t)activity);
+
+	return (a != NULL ? 0.0 : 0.0);
+}
+
+bool
+xpc_activity_set_completion_status(xpc_activity_t activity, int status)
+{
+	struct c3_activity *a = c3_activity_of((xpc_object_t)activity);
+
+	if (a == NULL || a->state == XPC_ACTIVITY_STATE_CHECK_IN)
+		return (false);
+	a->completion_status = status;
+	return (true);
+}
+
+void
+xpc_activity_set_network_threshold(xpc_activity_t activity,
+    uint64_t threshold)
+{
+	struct c3_activity *a = c3_activity_of((xpc_object_t)activity);
+
+	if (a != NULL)
+		a->network_threshold = threshold;
 }
 
 /* ---- transactions bridge (public header) ---- */
@@ -1088,21 +1143,12 @@ xpc_peer_requirement_match_received_message(
 		return (false);
 	}
 	/* Eden records no peer entitlements or signing identities, so no
-	 * requirement can be shown to match (host probes: unsigned peers
-	 * mismatch every requirement kind). */
-	switch (pr->kind) {
-	case XPC_PEER_REQUIREMENT_LWCR:
-		desc = "LWCR requirement doesn't match: Requirement not "
-		    "satisfied: Constraint not matched (1)";
-		break;
-	case XPC_PEER_REQUIREMENT_ENTITLEMENT_EXISTS:
-	case XPC_PEER_REQUIREMENT_ENTITLEMENT_MATCHES:
-		desc = "Peer does not possess the required entitlement";
-		break;
-	default:
-		desc = "Peer does not satisfy the required identity";
-		break;
-	}
+	 * requirement can be shown to match. Host probes (C117): every
+	 * requirement kind mismatching an unsigned peer reports the
+	 * same LWCR description. */
+	(void)pr->kind;
+	desc = "LWCR requirement doesn't match: Requirement not "
+	    "satisfied: Constraint not matched (1)";
 	rich_set_error(error_out, _xpc_rich_error_create(desc, false));
 	return (false);
 }
@@ -1217,9 +1263,13 @@ xpc113_parse_primary(struct xpc113_lexer *lx)
 	snprintf(kw, sizeof(kw), "%s", lx->text);
 	xpc113_next(lx);
 	if (strcmp(kw, "anchor") == 0) {
-		if (lx->tok != T_IDENT && lx->tok != T_STRING)
+		/* Host probes (C117) and Frameworks/Security/eden/
+		 * SecEdenCode.c: anchor apple [generic] only. */
+		if (lx->tok != T_IDENT || strcmp(lx->text, "apple") != 0)
 			return (false);
 		xpc113_next(lx);
+		if (lx->tok == T_IDENT && strcmp(lx->text, "generic") == 0)
+			xpc113_next(lx);
 		return (true);
 	}
 	if (strcmp(kw, "identifier") == 0) {
@@ -1229,34 +1279,23 @@ xpc113_parse_primary(struct xpc113_lexer *lx)
 		return (true);
 	}
 	if (strcmp(kw, "certificate") == 0) {
-		bool any = false;
-		if (lx->tok == T_IDENT) {
+		/* Host probes (C117): slot leaf|root|<number>, then a
+		 * required [subject.*|field.*] bracket, then an
+		 * optional = STRING or bare "exists". */
+		if (lx->tok == T_IDENT &&
+		    (strcmp(lx->text, "leaf") == 0 ||
+		     strcmp(lx->text, "root") == 0))
 			xpc113_next(lx);
-			any = true;
-		}
-		if (lx->tok == T_LBRACK) {
+		else if (lx->tok == T_NUMBER)
 			xpc113_next(lx);
-			if (lx->tok != T_STRING && lx->tok != T_IDENT)
-				return (false);
-			xpc113_next(lx);
-			if (lx->tok != T_RBRACK)
-				return (false);
-			xpc113_next(lx);
-			any = true;
-		}
-		if (lx->tok == T_EQUAL) {
-			xpc113_next(lx);
-			if (!xpc113_parse_value(lx))
-				return (false);
-			any = true;
-		}
-		return (any);
-	}
-	if (strcmp(kw, "entitlement") == 0) {
+		else
+			return (false);
 		if (lx->tok != T_LBRACK)
 			return (false);
 		xpc113_next(lx);
-		if (lx->tok != T_STRING)
+		if (lx->tok != T_IDENT ||
+		    (strncmp(lx->text, "subject.", 8) != 0 &&
+		     strncmp(lx->text, "field.", 6) != 0))
 			return (false);
 		xpc113_next(lx);
 		if (lx->tok != T_RBRACK)
@@ -1264,24 +1303,34 @@ xpc113_parse_primary(struct xpc113_lexer *lx)
 		xpc113_next(lx);
 		if (lx->tok == T_EQUAL) {
 			xpc113_next(lx);
-			return (xpc113_parse_value(lx));
+			if (lx->tok != T_STRING)
+				return (false);
+			xpc113_next(lx);
+		} else if (lx->tok == T_IDENT &&
+		    strcmp(lx->text, "exists") == 0) {
+			xpc113_next(lx);
 		}
 		return (true);
 	}
-	if (strcmp(kw, "info") == 0) {
+	if (strcmp(kw, "entitlement") == 0 || strcmp(kw, "info") == 0) {
+		/* Host probes (C117): bracket holds a string or bare
+		 * identifier; "= STRING" is optional, string only. */
 		if (lx->tok != T_LBRACK)
 			return (false);
 		xpc113_next(lx);
-		if (lx->tok != T_STRING)
+		if (lx->tok != T_STRING && lx->tok != T_IDENT)
 			return (false);
 		xpc113_next(lx);
 		if (lx->tok != T_RBRACK)
 			return (false);
 		xpc113_next(lx);
-		if (lx->tok != T_EQUAL)
-			return (false);
-		xpc113_next(lx);
-		return (xpc113_parse_value(lx));
+		if (lx->tok == T_EQUAL) {
+			xpc113_next(lx);
+			if (lx->tok != T_STRING)
+				return (false);
+			xpc113_next(lx);
+		}
+		return (true);
 	}
 	return (false);
 }
@@ -1518,6 +1567,13 @@ sess_try_activate(xpc_object_t sess, struct xpc_session_state *ss,
 	}
 	if (ss->state == 1)
 		return (true);
+	if (ss->adopted_conn && ss->conn != NULL) {
+		ss->state = 1;
+		if (ss->queue != NULL)
+			xpc_connection_set_target_queue(ss->conn, ss->queue);
+		sess_wire_conn(sess, ss, ss->conn);
+		return (true);
+	}
 	if (from_endpoint ||
 	    ((struct xpc_object *)sess)->xo_u.ptr != NULL && ss->endpoint != NULL) {
 		conn = xpc_connection_create_from_endpoint(
@@ -1553,6 +1609,11 @@ sess_try_activate(xpc_object_t sess, struct xpc_session_state *ss,
 	}
 	ss->conn = conn;
 	ss->state = 1;
+	/* A target queue set before activation (host probe C117:
+	 * incoming handler runs on it) must apply to the endpoint
+	 * connection created here, which defaults elsewhere. */
+	if (ss->queue != NULL)
+		xpc_connection_set_target_queue(conn, ss->queue);
 	sess_wire_conn(sess, ss, conn);
 	xpc_connection_resume(conn);
 	return (true);
@@ -1613,6 +1674,62 @@ xpc_session_create_xpc_endpoint(xpc_endpoint_t endpoint,
 		return (NULL);
 	}
 	return (sess_create_common(NULL, queue, flags, error_out, endpoint));
+}
+
+/* SPI behind the Swift SessionConnectionCompatibility inits (SDK
+ * XPC.swiftmodule package.swiftinterface): host probes out/C117
+ * explore7/explore10 confirm create + send on an adopted connection;
+ * sync-reply and unsolicited-incoming shapes trap/miss on the host
+ * and are not pinned. Cancelling the session cancels the adopted
+ * connection (host: plain sends on it afterwards never arrive). */
+xpc_session_t
+_xpc_session_create_from_connection_4SWIFT(xpc_connection_t connection,
+    dispatch_queue_t queue, uint64_t flags,
+    void (^incoming_handler)(xpc_object_t),
+    void (^cancel_handler)(xpc_rich_error_t), xpc_rich_error_t *error_out)
+{
+	xpc_object_t sess;
+	struct xpc_session_state *ss;
+
+	if (connection == NULL ||
+	    xpc_get_type((xpc_object_t)connection) != XPC_TYPE_CONNECTION) {
+		rich_set_error(error_out, rich_lookup_error());
+		return (NULL);
+	}
+	sess = sess_alloc(NULL, queue);
+	if (sess == NULL)
+		return (NULL);
+	ss = sess_state(sess);
+	ss->conn = (xpc_connection_t)xpc_retain((xpc_object_t)connection);
+	ss->adopted_conn = true;
+	if (incoming_handler != NULL)
+		ss->incoming_handler = _Block_copy(incoming_handler);
+	if (cancel_handler != NULL)
+		ss->cancel_handler = _Block_copy(cancel_handler);
+	if ((flags & XPC113_SESSION_INACTIVE) == 0)
+		sess_try_activate(sess, ss, false, error_out);
+	return ((xpc_session_t)sess);
+}
+
+/* Host probes (explore7/explore8/explore11): endpoint and
+ * from-connection sessions report an all-zero peer audit token. */
+audit_token_t
+_xpc_session_get_peer_audit_token_4SWIFT(xpc_session_t session)
+{
+	audit_token_t token;
+
+	(void)session;
+	memset(&token, 0, sizeof(token));
+	return (token);
+}
+
+/* SDK xpc/debug.h: NULL when XPC did not abort this process. The
+ * host traps when called outside a debugger (explore7); Eden has
+ * no XPC misuse aborts to report. */
+const char *
+xpc_debugger_api_misuse_info(void)
+{
+	return (NULL);
 }
 
 bool
@@ -1987,4 +2104,182 @@ xpc_listener_set_peer_requirement(xpc_listener_t listener,
     xpc_peer_requirement_t requirement)
 {
 	(void)listener; (void)requirement;
+}
+
+/* ---- breadth 7 (host probes out/C117/explore*-host.txt) ---- */
+
+char *
+xpc_dictionary_copy_basic_description(xpc_object_t dict)
+{
+	struct xpc_object *xo = dict;
+	char *desc;
+
+	if (xo == NULL || (xo->xo_xpc_type != _XPC_TYPE_DICTIONARY &&
+	    xo->xo_xpc_type != _XPC_TYPE_ERROR))
+		return (NULL);
+	if (asprintf(&desc, "<dictionary: %p>, subtype = 0, count = %zu",
+	    dict, xpc_dictionary_get_count(dict)) < 0)
+		return (NULL);
+	return (desc);
+}
+
+/* Eden records no peer entitlements or bundle ids here: the host
+ * answers NULL for unsigned peers and for this (unsigned) process
+ * itself (probes C117). Nothing is enforced (freedom policy). */
+xpc_object_t
+xpc_connection_copy_entitlement_value(xpc_connection_t connection,
+    const char *entitlement)
+{
+	(void)connection; (void)entitlement;
+	return (NULL);
+}
+
+xpc_object_t
+xpc_copy_entitlements_for_self(void)
+{
+	return (NULL);
+}
+
+xpc_object_t
+xpc_copy_entitlements_for_pid(pid_t pid)
+{
+	(void)pid;
+	return (NULL);
+}
+
+char *
+xpc_connection_copy_bundle_id(xpc_connection_t connection)
+{
+	(void)connection;
+	return (NULL);
+}
+
+/* Host probes (C117): privileged/legacy have no in-process
+ * observable effect; target_uid names the uid a mach service
+ * would be spawned as (the peer still reports its real uid on
+ * endpoint connections, where the host traps this setter). */
+void
+xpc_connection_set_privileged(xpc_connection_t connection)
+{
+	(void)connection;
+}
+
+void
+xpc_connection_set_legacy(xpc_connection_t connection)
+{
+	(void)connection;
+}
+
+void
+xpc_connection_set_target_uid(xpc_connection_t connection, uid_t uid)
+{
+	struct xpc_connection *conn = (struct xpc_connection *)connection;
+
+	if (conn != NULL)
+		conn->xc_target_uid = uid;
+}
+
+/* Reply construction from a format string, as used by the in-tree
+ * Security IPC servers ("{%string: %value}" with a string key and
+ * an object value per entry). Host traps on every % form in
+ * macOS 26 probes (C117); only the empty-format results are
+ * host-pinned: NULL original -> empty dictionary, otherwise NULL. */
+xpc_object_t
+xpc_create_reply_with_format_and_arguments(xpc_object_t original,
+    const char *format, va_list arguments)
+{
+	const char *p = format;
+	xpc_object_t reply;
+	int entries = 0;
+
+	if (format == NULL)
+		return (NULL);
+	reply = original != NULL ? xpc_dictionary_create_reply(original) :
+	    NULL;
+	if (reply == NULL || xpc_get_type(reply) != XPC_TYPE_DICTIONARY) {
+		if (reply != NULL)
+			xpc_release(reply);
+		reply = xpc_dictionary_create_empty();
+	}
+	while (*p != '\0' && *p != '}') {
+		char key[128];
+		const char *kstart;
+		xpc_object_t value = NULL;
+		char *sval = NULL;
+
+		while (*p == ' ' || *p == '\t' || *p == '\n' || *p == ',' ||
+		    *p == '{')
+			p++;
+		if (*p == '\0' || *p == '}')
+			break;
+		if (strncmp(p, "%string", 7) == 0) {
+			const char *k = va_arg(arguments, const char *);
+			snprintf(key, sizeof(key), "%s", k != NULL ? k : "");
+			p += 7;
+		} else {
+			size_t n = 0;
+			kstart = p;
+			while (*p != '\0' && *p != ':' && *p != ',' &&
+			    *p != '}' && *p != ' ')
+				p++;
+			if (n = (size_t)(p - kstart), n >= sizeof(key))
+				n = sizeof(key) - 1;
+			memcpy(key, kstart, n);
+			key[n] = '\0';
+		}
+		while (*p == ' ' || *p == '\t')
+			p++;
+		if (*p != ':') {
+			xpc_release(reply);
+			return (NULL);
+		}
+		p++;
+		while (*p == ' ' || *p == '\t')
+			p++;
+		if (strncmp(p, "%value", 6) == 0) {
+			value = va_arg(arguments, xpc_object_t);
+			p += 6;
+		} else if (strncmp(p, "%string", 7) == 0) {
+			sval = va_arg(arguments, char *);
+			p += 7;
+			value = sval != NULL ? xpc_string_create(sval) :
+			    xpc_string_create("");
+		} else if (strncmp(p, "%lld", 4) == 0) {
+			value = xpc_int64_create(
+			    va_arg(arguments, long long));
+			p += 4;
+		} else if (strncmp(p, "%int64", 6) == 0) {
+			value = xpc_int64_create(
+			    va_arg(arguments, long long));
+			p += 6;
+		} else {
+			xpc_release(reply);
+			return (NULL);
+		}
+		if (value != NULL) {
+			xpc_dictionary_set_value(reply, key, value);
+			if (sval != NULL)
+				xpc_release(value);
+		}
+		entries++;
+	}
+	if (entries == 0) {
+		xpc_release(reply);
+		return (original == NULL ? xpc_dictionary_create_empty() :
+		    NULL);
+	}
+	return (reply);
+}
+
+xpc_object_t
+xpc_create_reply_with_format(xpc_object_t original, const char *format, ...)
+{
+	va_list ap;
+	xpc_object_t obj;
+
+	va_start(ap, format);
+	obj = xpc_create_reply_with_format_and_arguments(original, format,
+	    ap);
+	va_end(ap);
+	return (obj);
 }

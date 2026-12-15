@@ -216,6 +216,7 @@ struct xpc_connection {
 	dispatch_queue_t	xc_default_target_queue;
 	int			xc_suspend_count;
 	int			xc_transaction_count;
+	uid_t			xc_target_uid;	/* set_target_uid (C117) */
 	uint64_t		xc_flags;
 	volatile _Atomic(uint64_t)	xc_last_id;
 	void *			xc_context;

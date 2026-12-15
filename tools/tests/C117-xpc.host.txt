@@ -1,0 +1,13 @@
+C117-BEGIN
+C117 dict_basic basic_ok=1 empty_ok=1 err_ok=1
+C117 reply_empty nullorig_dict=1 nullorig_count=0 localorig_null=1
+C117 entitlement_queries got=1 peer_euid_self=1 peer_pid_self=1 peer_ent_null=1 peer_bundle_null=1 client_ent_null=1 client_bundle_null=1 self_null=1 pid_self_null=1 pid0_null=1 pid_bad_null=1
+C117 codesign_grammar valid_all0=1 invalid_all22=1 valid_count=15 invalid_count=20
+C117 match_descs got=1 allmatch0=1 alldesc_eq=1 allretry0=1
+C117 activity_extra got=1 act_nonnull=1 queue_nonnull=1 label_eq=1 pct_int=0 comp0_rc=0 comp1_rc=0 after_thresh=1
+C117 transactions try_after_begin_rc=0 clean_child_exited0=1
+C117 transactions2 interrupt_child_exited0=1
+C117 cancel_edges reason_eq=1 double_cancel_reason_eq=1 cancel_before_resume_reason_eq=1 sync_reply_is_invalid=1
+C117 session_tq sess_nonnull=1 send_err_null=1 handler_got=1 handler_ran=1 on_session_queue=1
+C117 setters got=1 peer_euid_self=1 peer_pid_self=1 mach_conn_nonnull=1 mach_set_target_uid_survived=1
+C117-DONE fails=0
