@@ -1,0 +1,609 @@
+fgetpath.dot r=0 eq_cwd=1
+fgetpath.file r=0 suffix=1
+fgetpath.unlinked r=0 suffix=1
+fgetpath.badfd r=-1 errno=9
+fgetpath.nullbuf r=-1 errno=14
+procpidpath.self errno=0 eq=1 r_eq_len=1
+procpidpath.tiny r=0 errno=12
+procpidpath.badpid r=0 errno=3
+procpidpath.nopid r=0 errno=3
+procpidpath.null r=0 errno=12
+galb.read calls=1 total=3 last=3 final=0 errno=0
+galb.small n=-1 errno=34
+galb.file n=-1 errno=20
+galb.badfd n=-1 errno=9
+copyfile.all r=0 errno=0 content=1 mode_eq=1
+copyfile.excl r=-1 errno=17
+copyfile.missing r=-1 errno=2
+copyfile.data r=0 errno=0 content=1
+copyfile.fcopy r=0 errno=0 content=1
+clonefile.basic r=0 errno=0 content=1 mode_eq=1
+clonefile.exist r=-1 errno=17
+clonefile.missing r=-1 errno=2
+clonefile.badflag r=-1 errno=22
+clonefileat.basic r=0 errno=0 content=1
+fclonefileat.basic r=0 errno=0 content=1
+spawnattr.init r=0
+spawnattr.getflags0 r=0 fl=0
+spawnattr.setflags r=0
+spawnattr.getflags1 r=0 eq=1
+spawnattr.pgroup r=0 eq=1
+spawnattr.sigmask r=0 eq=1
+spawnattr.sigdefault r=0 eq=1
+spawnattr.launch_null r=22 errno=0
+spawnattr.launch_v=0 r=0
+spawnattr.launch_v=1 r=0
+spawnattr.launch_v=2 r=0
+spawnattr.launch_v=4294967295 r=0
+spawnattr.crash_null r=22 errno=0
+spawnattr.crash_v=0 r=0
+spawnattr.crash_v=1 r=0
+spawnattr.crash_v=2 r=0
+spawnattr.crash_v=4294967295 r=0
+spawnattr.setarchpref r=0 count=2
+spawnattr.getarchpref r=0 count=2 eq=1
+spawnattr.setarchpref0 r=0 count=0
+spawnattr.getarchpref0 r=0 count=0
+spawnattr.setarchpref_bad r=0 count=1
+spawnattr.destroyed r=22 errno=0
+spawnattr.null_setflags r=22 errno=0
+spawnattr2.disable_ptrauth.null r=22 errno=0
+spawnattr2.disable_ptrauth.v=0 r=0 errno=0
+spawnattr2.disable_ptrauth.v=1 r=0 errno=0
+spawnattr2.disable_ptrauth.v=2 r=0 errno=0
+spawnattr2.disable_ptrauth.v=18446744073709551615 r=0 errno=0
+spawnattr2.alt_rosetta.null r=22 errno=0
+spawnattr2.alt_rosetta.v=0 r=0 errno=0
+spawnattr2.alt_rosetta.v=1 r=0 errno=0
+spawnattr2.alt_rosetta.v=2 r=0 errno=0
+spawnattr2.alt_rosetta.v=18446744073709551615 r=0 errno=0
+spawnattr2.conclave_id.null r=22 errno=0
+spawnattr2.conclave_id.v=0 skipped host_sigsegv
+spawnattr2.conclave_id.v=1 skipped host_sigsegv
+spawnattr2.conclave_id.v=2 skipped host_sigsegv
+spawnattr2.conclave_id.v=18446744073709551615 skipped host_sigsegv
+spawnattr2.conclave_mem.null r=22 errno=0
+spawnattr2.conclave_mem.v=0 r=0 errno=0
+spawnattr2.conclave_mem.v=1 r=0 errno=0
+spawnattr2.conclave_mem.v=2 r=0 errno=0
+spawnattr2.conclave_mem.v=18446744073709551615 r=0 errno=0
+spawnattr2.crash_deadline.null r=22 errno=0
+spawnattr2.crash_deadline.v=0 r=0 errno=0
+spawnattr2.crash_deadline.v=1 r=0 errno=0
+spawnattr2.crash_deadline.v=2 r=0 errno=0
+spawnattr2.crash_deadline.v=18446744073709551615 r=0 errno=0
+spawnattr2.crash_count.null r=22 errno=0
+spawnattr2.crash_count.v=0 r=0 errno=0
+spawnattr2.crash_count.v=1 r=0 errno=0
+spawnattr2.crash_count.v=2 r=0 errno=0
+spawnattr2.crash_count.v=18446744073709551615 r=0 errno=0
+spawnattr2.filedesc_limit.null r=22 errno=0
+spawnattr2.filedesc_limit.v=0 r=0 errno=0
+spawnattr2.filedesc_limit.v=1 r=0 errno=0
+spawnattr2.filedesc_limit.v=2 r=0 errno=0
+spawnattr2.filedesc_limit.v=18446744073709551615 r=0 errno=0
+spawnattr2.kqworkloop.null r=22 errno=0
+spawnattr2.kqworkloop.v=0 r=0 errno=0
+spawnattr2.kqworkloop.v=1 r=0 errno=0
+spawnattr2.kqworkloop.v=2 r=0 errno=0
+spawnattr2.kqworkloop.v=18446744073709551615 r=0 errno=0
+spawnattr2.platform.null r=22 errno=0
+spawnattr2.platform.v=0 r=0 errno=0
+spawnattr2.platform.v=1 r=0 errno=0
+spawnattr2.platform.v=2 r=0 errno=0
+spawnattr2.platform.v=18446744073709551615 r=0 errno=0
+spawnattr2.portlimits.null r=22 errno=0
+spawnattr2.portlimits.v=0 r=0 errno=0
+spawnattr2.portlimits.v=1 r=0 errno=0
+spawnattr2.portlimits.v=2 r=0 errno=0
+spawnattr2.portlimits.v=18446744073709551615 r=0 errno=0
+spawnattr2.ptrauth_port.null r=22 errno=0
+spawnattr2.ptrauth_port.v=0 r=0 errno=0
+spawnattr2.ptrauth_port.v=1 r=0 errno=0
+spawnattr2.ptrauth_port.v=2 r=0 errno=0
+spawnattr2.ptrauth_port.v=18446744073709551615 r=0 errno=0
+spawnattr2.subsystem_root.null r=22 errno=0
+spawnattr2.subsystem_root.v=0 skipped host_sigsegv
+spawnattr2.subsystem_root.v=1 skipped host_sigsegv
+spawnattr2.subsystem_root.v=2 skipped host_sigsegv
+spawnattr2.subsystem_root.v=18446744073709551615 skipped host_sigsegv
+spawnattr2.sec_shims.null r=22 errno=0
+spawnattr2.sec_shims.v=0 r=0 errno=0
+spawnattr2.sec_shims.v=1 r=0 errno=0
+spawnattr2.sec_shims.v=2 r=0 errno=0
+spawnattr2.sec_shims.v=18446744073709551615 r=0 errno=0
+spawnattr2.dataless.null r=22 errno=0
+spawnattr2.dataless.v=0 r=0 errno=0
+spawnattr2.dataless.v=1 r=0 errno=0
+spawnattr2.dataless.v=2 r=0 errno=0
+spawnattr2.dataless.v=18446744073709551615 r=0 errno=0
+spawnfile.init r=0
+spawnfile.close_badfd r=9 errno=0
+spawnfile.dup2_badfd r=9 errno=0
+spawnfile.fchdir_badfd r=9 errno=0
+spawnfile.inherit_badfd r=9 errno=0
+spawnfile.open_ok r=0 errno=0
+spawnfile.destroyed r=22 errno=0
+spawnfile.spawn r=0 errno=0
+spawnfile.apply open=1 cwd=1 stdin_closed=1 exit=1
+spawnapply.pgid r=0 errno=0
+spawnapply.pgid child_exit=0
+fcntl.rdadvise r=0 errno=0
+fcntl.nocache r=0 errno=0
+fcntl.prealloc r=0 errno=0 flags=0x2 bytes=4096
+fcntl.fullfsync r=0 errno=0
+fcntl.getnosigpipe r=0 errno=0
+fcntl.setnosigpipe r=0 errno=0
+fcntl.getprot r=3 errno=0
+fcntl.setprot r=-1 errno=22
+fcntl.dupfd_cloexec ok=1 cloexec=1
+fcntl.setlk r=0 errno=0
+fcntl.getlk_self r=0 type=2 errno=0
+fcntl.getpath r=0 suffix=1
+attrlist.get r=0 errno=0
+attrlist.getbuf len_gt0=1 ret_eq=1 objtype=1 name_ok=1
+attrlist.small r=-1 errno=34
+attrlist.missing r=-1 errno=2
+attrlist.nullpath r=-1 errno=14
+attrlist.fget r=0 errno=0
+attrlist.fget_badfd r=-1 errno=9
+proc.bsd r_eq_size=1 pid_eq=1 errno=0
+proc.task r_eq_size=1 errno=0
+proc.badflavor r=0 errno=22
+proc.badpid r=0 errno=3
+proc.null r=0 errno=12
+proc.name r_gt0=1 eq=1 errno=0
+proc.name_badpid r=0 errno=3
+aio.write r=0 errno=0
+aio.suspend r=0 errno=0
+aio.write_error e=0
+aio.write_return r=3
+aio.read r=0 errno=0
+aio.read_suspend r=0 errno=0
+aio.read_error e=0
+aio.read_return r=3 content=1
+aio.suspend_empty r=-1 errno=22
+aio.write_null r=-1 errno=35
+aio.return_null r=-1 errno=22
+names.shm_nolead ok=0 errno=2
+names.shm_create ok=1 errno=0
+names.shm_unlink r=0 errno=0
+names.shm_unlink2 r=-1 errno=2
+names.sem_nolead ok=1 errno=0
+names.sem_unlink_missing r=-1 errno=2
+names.sem_open_missing ok=0 errno=2
+mmap.anon ok=1
+mmap.mprotect r=0 errno=0
+mmap.madvise r=0 errno=0
+mmap.msync r=0 errno=0
+mmap.mincore r=0 resident=1 errno=0
+mmap.madvise_bad r=-1 errno=22
+mmap.munmap_zero r=-1 errno=22
+mmap.munmap r=0 errno=0
+mmap.mincore_gone r=0 errno=0
+ulock.wake_none r=-1 errno=2
+ulock.wait_timeout0 r=-1 errno=60
+ulock.wait_mismatch r=0 errno=0
+ulock.wake_all_none r=-1 errno=2
+pipe.create r=0 errno=0
+pipe.getfd rd=0 wr=0
+pipe.setfl_nonblock r=0 errno=0
+pipe.read_empty r=-1 errno=35
+pipe.fionread r=0 n=5 errno=0
+pipe.fionread2 r=0 n=3 errno=0
+pipe.winsize r=-1 errno=25
+selpoll.poll_empty r=0 errno=0
+selpoll.poll_read r=1 revents_in=1 errno=0
+selpoll.poll_badfd r=1 nval=1 errno=0
+selpoll.select_empty r=0 errno=0
+selpoll.select_read r=1 isset=1 errno=0
+selpoll.select_neg r=-1 errno=22
+selpoll.kqueue ok=1
+selpoll.kevent r=1 filter_read=1 data5=1 errno=0
+selpoll.kevent_badfd r=1 error=1 data=9 errno=0
+sig.action r=0 old_dfl=1 errno=0
+sig.action_bad r=-1 errno=22
+sig.block r=0 pending=0
+sig.raise_blocked flag=0
+sig.unblock flag=1
+sig.kill0 r=0 errno=0
+sig.kill_badsig r=-1 errno=22
+sig.kill_nopid r=-1 errno=3
+procfd.vnode r_eq_size=1 suffix=1 errno=0
+procfd.badfd r=0 errno=9
+proc.fds r_gt0=1 mult=1 errno=0
+proc.rusage r=0 errno=0
+renamex.basic r=0 errno=0
+renamex.excl_exist r=-1 errno=17
+renamex.missing r=-1 errno=2
+renamex.swap r=0 errno=0 b_is_a=1 c_is_b=1
+renamex.badflag r=-1 errno=22
+iop.get_disk_thread v=0 errno=0
+iop.set_throttle r=0 errno=0
+iop.get2 v=3
+iop.set_badtype r=-1 errno=22
+iop.get_badscope v=-1 errno=22
+iop.set_badpolicy r=-1 errno=22
+times.monotonic r=0 ns_ok=1 inc=1
+times.realtime r=0 ns_ok=1
+times.uptime r=0 ns_ok=1
+times.cpu r=0 ns_ok=1
+times.bad r=-1 errno=22
+times.res r=0 ok=1 errno=0
+times.gettimeofday r=0 us_ok=1 errno=0
+times.nanosleep0 r=0 errno=60
+times.mach_abs_gt0=1
+times.timebase kr=0 ok=1
+times.wait_until=0
+spawnp.call r=0 errno=0
+spawnp.child exit=0
+spawnp.missing r=2 errno=0
+csm.proc v=0 r=0 errno=0
+csm.thread v=0 r=0 errno=0
+csm.proc v=1 r=0 errno=0
+csm.thread v=1 r=0 errno=0
+csm.proc v=2 r=0 errno=0
+csm.thread v=2 r=0 errno=0
+csm.proc v=3 r=0 errno=0
+csm.thread v=3 r=0 errno=0
+csm.proc v=7 r=0 errno=0
+csm.thread v=7 r=0 errno=0
+csm.proc v=8 r=22 errno=0
+csm.thread v=8 r=22 errno=0
+csm.proc v=4294967295 r=22 errno=0
+csm.thread v=4294967295 r=22 errno=0
+csm.proc_no_smt r=0 errno=0
+csm.thread_no_smt r=0 errno=0
+misc.kdebug_abs t_eq=1
+misc.kdebug_cont t_eq=1
+misc.kdebug_abs t_eq=1
+misc.kdebug_cont t_eq=1
+misc.kdebug_abs t_eq=1
+misc.kdebug_cont t_eq=1
+misc.kdebug_abs t_eq=1
+misc.kdebug_cont t_eq=1
+misc.prio_encode e=0x520200
+misc.prio_encode2 e=0x0
+misc.prio_encode3 e=0x100000
+misc.prio_encode4 e=0x6ff00
+misc.prio p=0x0 qos=0x0 relpri=0 overide=0x0 is_pth=0
+misc.prio p=0x1 qos=0x0 relpri=0 overide=0x0 is_pth=0
+misc.prio p=0x35 qos=0x0 relpri=0 overide=0x0 is_pth=0
+misc.prio p=0x100 qos=0x0 relpri=0 overide=0x0 is_pth=0
+misc.prio p=0xffffffff qos=0x0 relpri=0 overide=0x0 is_pth=1
+misc.prio p=0x60100 qos=0x6 relpri=2 overide=0x0 is_pth=0
+misc.prio p=0x6ff00 qos=0x6 relpri=0 overide=0x0 is_pth=0
+misc.prio p=0x10001 qos=0x1 relpri=1 overide=0x0 is_pth=0
+spawnfa2.close_neg r=9 errno=0
+spawnfa2.dup2_neg r=9 errno=0
+spawnfa2.open_neg r=9 errno=0
+spawnfa2.chdir_null signal=11
+spawnfa2.after_destroy r=22 errno=0
+spawnfa2.order r=0 exit=0
+spawnfa2.order_report ok=1
+spawnfa2.fchdir_ok r=0 errno=0
+spawnfa2.fchdir r=0 exit=0
+spawnfa2.fchdir_report cwd_sub=1 stdout_file=1 stdin_closed=0
+
+spawnfa2.chdir_missing r=2 exit=-99
+spawnfa2.open_missing r=2 exit=-99
+spawnfa2.cloexec r=0 exit=0
+spawnfa2.cloexec_report closed=1
+spawnfa2.inherit_ok r=0 errno=0
+spawnfa2.inherit r=0 exit=0
+spawnfa2.inherit_report open=1
+spawnfa2.dup2_same r=0 errno=0
+cwd_sub=0 stdout_file=1 stdin_closed=0
+spawnfa2.dup2_same_spawn r=0 exit=0
+spawnfa2.double_close r=9 exit=-99
+spawnfa2.double_close_report closed=0
+spawnattr3.pgroup0 r=0 v=0 errno=0
+spawnattr3.sigmask0 r=0 empty=1
+spawnattr3.sigdefault0 r=0 empty=1
+spawnattr3.setflags_all r=0 errno=0
+spawnattr3.getflags_all r=0 eq=0
+spawnattr3.badflags_spawn r=0 exit=0
+blk1=1 blk2=0 ign1=0 dfl1=1 dfl2=0 pgrp_self=1
+spawnattr3.combo r=0 exit=0
+blk1=0 blk2=1 ign1=1 dfl1=0 dfl2=0 pgrp_self=0
+spawnattr3.nomask r=0 exit=0
+spawnattr3.pgroup_neg r=22 exit=-99
+spawnattr3.missing r=2 pid0=1 errno=0
+spawnattr3.getflags_null r=22 errno=0
+spawnattr3.getpgroup_null r=22 errno=0
+spawnattr3.setpgroup_null r=22 errno=0
+spawnattr3.setsigmask_null r=22 errno=0
+spawnattr3.getsigmask_null r=22 errno=0
+spawnattr3.addclose_null r=22 errno=0
+proc2.taskall r_eq_size=1 pid_eq=1 rss_gt0=1 errno=0
+proc2.shortbsd r_eq_size=1 ppid_gt0=1 errno=0
+proc2.vnode r_eq_size=1 cwd_suffix=1 errno=0
+proc2.arch r_eq_size=1 arm64=1 errno=0
+proc2.wq r_eq_size=0 errno=3
+proc2.region r_eq_size=1 prot_ne0=1 share_le4=1 errno=0
+proc2.threads r_gt0=1 mult4=1 errno=0
+proc2.thread r_eq_size=0 state_le4=1 maxpri_gt0=0 errno=3
+proc2.path r0=1 slash=1 errno=0
+proc2.listfds_query r_gt0=1 mult=1 errno=0
+proc2.short r=0 errno=12
+proc2.pid0 r_eq_size=0 pid=0 errno=1
+proc2.badflavor r=0 errno=22
+proc2.nopid r=0 errno=3
+fdinfo2.vnode r_eq_size=1 rdonly=0 errno=0
+fdinfo2.short r=0 errno=12
+fdinfo2.badflavor r=0 errno=22
+fdinfo2.wrongflavor r=0 errno=38
+fdinfo2.closed r=0 errno=9
+fdinfo2.pipe r_eq_size=1 handle_ne0=1 peer_ne0=1 errno=0
+fdinfo2.socket r_eq_size=1 unix=1 stream=1 errno=0
+fdinfo2.kqueue r_eq_size=1 errno=0
+fdinfo2.fileports r_ge0=1 mult=1 errno=0
+sig2.block_all r=0 errno=0
+sig2.blocked kill=0 stop=0 usr1=1 usr2=1
+sig2.badhow r=-1 errno=22
+sig2.add_neg r=0 errno=0
+sig2.add_0 r=0 errno=0
+sig2.del_bad r=0 errno=0
+sig2.member_bad r=0 errno=0
+sig2.pending usr2=1
+sig2.kill_action r=-1 errno=22
+sig2.bad_action r=-1 errno=22
+sig2.altstack_get r=0 disabled=1
+sig2.altstack_small r=-1 errno=12
+sig2.altstack_disable r=-1
+sig2.pending_null r=0 errno=0
+sig2.suspend r=-1 errno=4 flag=1
+sig2.consumed usr2=1
+mach.alloc kr=0 name_ne0=1
+mach.insert kr=0
+mach.insert_badtype kr=17
+mach.refs1 kr=0 n=1
+mach.modup kr=0 kr2=0 n=2
+mach.moddown kr=0 kr2=0 n=0
+mach.modtoo_far kr=17
+mach.extract kr=0 poly_ne0=1 type_send=1
+mach.dealloc kr=17 kr2=0 n=0
+mach.dealloc_null kr=0
+mach.dealloc_bad kr=15
+mach.type kr=0 recv=1 send=0
+mach.set_alloc kr=0
+mach.move_in kr=0 kr2=0 set_type=1
+mach.move_out kr=0
+mach.move_bad kr=15
+mach.getattr kr=0 cnt=1 qlimit_gt0=1
+mach.setattr kr=0 kr2=0 qlimit5=1
+mach.ctx0 kr=0 v0=1
+mach.ctx kr=0 kr2=0 v42=1
+mach.names kr=0 count_gt0=1 eq=1 found=1
+mach.alloc_dead kr=0 name_ne0=1
+mach.destroy kr=0
+mach.after_destroy kr=15
+mach.destroy_set kr=0
+clock2.monotonic r=0 ns_ok=1 errno=0
+clock2.monotonic.res r=0 ns_ok=1 errno=0
+clock2.monotonic_raw r=0 ns_ok=1 errno=0
+clock2.monotonic_raw.res r=0 ns_ok=1 errno=0
+clock2.monotonic_raw_approx r=0 ns_ok=1 errno=0
+clock2.monotonic_raw_approx.res r=0 ns_ok=1 errno=0
+clock2.uptime_raw r=0 ns_ok=1 errno=0
+clock2.uptime_raw.res r=0 ns_ok=1 errno=0
+clock2.uptime_raw_approx r=0 ns_ok=1 errno=0
+clock2.uptime_raw_approx.res r=0 ns_ok=1 errno=0
+clock2.process_cpu r=0 ns_ok=1 errno=0
+clock2.process_cpu.res r=0 ns_ok=1 errno=0
+clock2.thread_cpu r=0 ns_ok=1 errno=0
+clock2.thread_cpu.res r=0 ns_ok=1 errno=0
+clock2.cpu_inc r=0 inc=1
+clock2.res_null signal=11
+clock2.set_mono r=-1 errno=22
+clock2.nanosleep_big r=-1 errno=22
+clock2.nanosleep_neg r=-1 errno=22
+clock2.gettime_null signal=11
+clock2.sleep_null r=-1 errno=22
+clock2.setitimer r=0 errno=0
+clock2.sleep_intr r=-1 errno=4 rem_gt0=1
+clock2.itimer_disarm old_gt0=0
+clock2.getitimer r=0 zero=1 errno=0
+clock2.cont_gt0=1
+mktimer.create name_ne0=1
+mktimer.arm kr=0
+mktimer.cancel kr=0 res_gt0=1
+mktimer.cancel2 kr=0
+mktimer.destroy kr=0
+mktimer.arm_dead kr=15
+c178.machmsg.port kr=0 id_eq=1 disp_send=1 name_ne0=1 size_eq=1 cnt_eq=1
+c178.machmsg.refs_before n=2
+c178.machmsg.move kr=0 disp_send=1 refs_after=2
+c178.machmsg.refs_final n=1
+c178.machmsg.ool kr=0 addr_ne0=1 size_eq=1 content=1 type=1
+c178.machmsg.oolp kr=268435466 addr_ne0=0 count2=0 disp_send=0 type=0
+c178.machmsg.nodest kr=268435459
+c178.machmsg.rcv_timeout kr=268451843
+c178.machmsg.send_small kr=268435464
+c178.machmsg.queue kr=0
+c178.machmsg.rcv_large kr=268451844
+c178.machmsg.rcv_after kr=0 id_eq=1
+c178.machmsg.destroy_before kr=0 n=2
+c178.machmsg.destroy_after n=1
+c178.machmsg.overwrite kr=0 id_eq=1
+c178.task.basic kr=0 cnt_eq=1 vsize_gt0=1 rss_gt0=1 rss_le_vsize=1
+c178.task.vm kr=0 cnt_eq=1 pagesize_eq=1 phys_gt0=1 rss_le_vsize=1 comp_le_phys=1
+c178.task.abs kr=0 cnt_eq=1 thr_user_le_total=1 thr_sys_le_total=1
+c178.task.thtimes kr=0 cnt_eq=1 us_ge0=1
+c178.task.audit kr=0 cnt_eq=1 pid_eq=1 euid_eq=1 asid_gt0=1
+c178.task.badflavor kr=4
+c178.task.smallcnt kr=4 cnt=1
+c178.task.null kr=268435459
+c178.task.threads kr=0 n_ge1=1 n_le8=1
+c178.thread.basic kr=0 cnt_eq=1 state_le4=1 suspend0=1 sleep_ge0=1 policy_le5=1
+c178.thread.id kr=0 cnt_eq=1 tid_ne0=1
+c178.thread.ext kr=0 cnt_eq=1 state_le4=1 pri_gt0=1
+c178.thread.badflavor kr=4
+c178.thread.null kr=268435459
+c178.thread.state kr=0 cnt_eq=1 pc_ne0=1 sp_ne0=1 el0=1
+c178.thread.exc kr=0 cnt_eq=1
+c178.vm.alloc kr=0 addr_ne0=1
+c178.vm.region kr=0 cnt_eq=1 region_le=1 size_ge=1 rw=1 obj_ne0=0
+c178.vm.recurse kr=0 cnt_eq=1 size_ge=1 refcount_gt0=1
+c178.vm.stack kr=0 region_le=1 size_ge_page=1 read=1 obj_ne0=0 cnt_eq=1
+c178.vm.file kr=0 read=1 obj_ne0=0
+c178.vm.badflavor kr=4
+c178.vm.entry kr=0 entry_ne0=1 size_ge=1
+c178.vm.map kr=0 alias_read=1
+c178.vm.alias original_sees=1
+c178.vm.map_region kr=0 obj_ne0=0
+c178.vm.protect kr=0 rdonly=1
+c178.vm.protect_restore kr=0
+c178.vm.fixed_busy kr=3
+c178.vm.dealloc0 kr=0
+c178.vm.dealloc kr=0
+c178.vm.gone kr=0
+c178.vm.dealloc_bad kr=0
+c178.sem.init r=-1 errno=78
+c178.sem.init_pshared r=-1 errno=78
+c178.sem.open ok=1 errno=0
+c178.sem.open_excl ok=0 errno=17
+c178.sem.value1 r=-1 v1=0
+c178.sem.trywait r=0 errno=0
+c178.sem.trywait2 r=-1 errno=35
+c178.sem.post2 r=0 getvalue=-1 v_ge1=0
+c178.sem.wait r=0
+c178.sem.timedwait missing
+c178.sem.wait_intr r=-1 errno=4
+c178.sem.flag g_flag=1
+c178.sem.open_max ok=1 errno=0
+c178.sem.post_max r=0 errno=0
+c178.sem.open_missing ok=0 errno=2
+c178.sem.unlink_missing r=-1 errno=2
+c178.sem.name_long ok=0 errno=63
+c178.kq.create ge0=1
+c178.kq.user_add r=0 errno=0
+c178.kq.user_trigger r=0
+c178.kq.user_wait n=1 filter=1 fflags=0x0
+c178.kq.read n=1 filter=1 data1=1
+c178.kq.write n=1 filter=1 data_gt0=1
+c178.kq.badfd n=1 err=1 data_ebadf=1
+c178.kq.del_missing n=1 err=1 data_enoent=1
+c178.kq.signal n=1 filter=1 data1=1
+c178.kq.timer n=1 filter=1 data_gt0=1
+c178.kq.proc n=1 filter=1 exit=1
+c178.kq.vnode n=1 filter=1 del=1
+c178.kq.noevents n=0
+c178.kq.timeout n=0
+c178.shm.create ok=1 errno=0
+c178.shm.excl ok=0 errno=17
+c178.shm.trunc r=0 errno=0
+c178.shm.stat r=0 size_eq=1
+c178.shm.trunc_neg r=-1 errno=22
+c178.shm.map ok=1
+c178.shm.map2 ok=1 sees=1
+c178.shm.msync r=0 errno=0
+c178.shm.map_off ok=0 errno=22
+c178.shm.map_zero ok=0 errno=22
+c178.shm.unlink r=0 errno=0
+c178.shm.gone ok=0 errno=2
+c178.shm.name_long ok=0 errno=63
+c178.shm.anon_shared ok=1
+c178.spawn.chdir2 r=0 exit=0
+c178.spawn.chdir2_file exists=1
+c178.spawn.fchdir_open r=0 exit=0
+c178.spawn.fchdir_file exists=1
+c178.spawn.open_twice r=0 exit=0
+c178.spawn.open_twice_files a_empty=1 b_nonempty=1
+c178.spawn.close_bad r=0 exit=0
+c178.spawn.close_bad_file exists=1
+c178.spawn.stdin_open r=0 exit=0
+c178.spawn.stdin_report cwd_sub=0 stdout_file=1 stdin_closed=0
+
+c178.spawn.append r=0 exit=0
+c178.spawn.append_report prefix=1 has_stdout=1
+c178.spawn.cloexec_default r=0 exit=0
+c178.spawn.cloexec_report closed=1
+c178.spawn.setsid r=0 exit=0
+c178.spawn.setsid_report sid_self=1 pgrp_self=1
+
+c178.spawn.suspended r=0 pid_ne0=1
+c178.spawn.suspended_status r_eq=1 stopped=1
+c178.spawn.suspended_exit exited=1 code=0
+c178.spawn.resetids r=0 exit=0
+c178.spawn.setexec exited=1 code=0
+c178.spawn.setexec_file nonempty=1
+c185.machmsg.trailer_seqno kr=0 id_eq=1 size_gt_base=1
+c185.machmsg.trailer_audit kr=0 size_ge_seqno=1
+c185.machmsg.send_timeout kr=0 kr2=268435460
+c185.machmsg.rcv_timeout2 kr=0 kr2=268451843
+c185.machmsg.too_large kr=268451844 kr2=268451843 kr3=268451844 kr4=0 id_eq=1
+c185.machmsg.ool2 kr=0 a=1 b=1 sz=1
+c185.machmsg.dead_send kr=268435459
+c185.port.kobject kr=0 type_ne0=1 addr_ne0=0
+c185.port.construct kr=0 name_ne0=1 kr2=0 ctx_eq=1
+c185.port.destruct kr=0
+c185.port.req_nosenders kr=-300 prev_null=1
+c185.port.nosenders_msg kr=268451843 id_eq=0 size_eq=0
+c185.port.deadname_msg kr=268451843 req=-300 kr2=0 id_eq=0 size_ge=0
+c185.port.set_status kr=0 cnt1=1 member_eq=1
+c185.port.space_info kr=0 table_gt0=1 tcnt_eq=1 tree_eq=1
+c185.port.peek kr=0 seq_gt0=0 size_eq=0 id_eq=1 tr_eq=1
+c185.port.peek_recv kr=0 id_eq=1
+c185.port.guard kr=0 kr2=0 ctx_eq=1
+c185.port.unguard kr=0
+c185.port.mscount kr=0
+c185.port.send_once kr=13 kr2=0 type_so=0
+c185.port.send_once_drop kr=17
+c185.port.alloc_qos kr=0 name_ne0=1
+c185.port.rename_busy kr=-303 name_exists=0
+c185.port.extract_recv kr=0 poly_ne0=1 type_recv=1
+c185.port.after_extract kr=0 type=0x30000
+c185.task.events kr=0 cnt_eq=1
+c185.task.dyld kr=0 cnt_eq=1
+c185.task.kernelmem kr=0 cnt_eq=1
+c185.task.power kr=0 cnt_eq=0
+c185.thread.sched_ts kr=0 cnt_gt0=1
+c185.thread.sched_rr kr=28 cnt_gt0=1
+c185.thread.sched_fifo kr=28 cnt_gt0=1
+c185.thread.neon kr=0 cnt_eq=1
+c185.thread.debug kr=0 cnt_eq=1
+c185.thread.policy kr=0 cnt_eq=1 getdefault=0
+c185.mem.entry kr=0 entry_ne0=1 size_ge=1
+c185.mem.object kr=0 obj_ne0=1
+c185.mem.remap kr=0 addr_ne0=1 content=1
+c185.mem.remap_alias shared=1
+c185.mem.vm_remap kr=0 addr_ne0=1
+c185.mem.vm_remap_copy independent=1
+c185.mem.read kr=0 size_eq=1 content=1
+c185.mem.write kr=0 back=1
+c185.mem.msync kr=0
+c185.mem.page_query kr=0 disp_ge0=1 refs_gt0=1
+c185.mem.behavior kr=0
+c185.mem.inherit kr=0
+c185.mem.protect kr=0 kr2=0
+c185.host.pagesize kr=0 eq_getpagesize=1
+c185.host.basic kr=0 cnt_eq=1 mem_gt0=1 cpu_gt0=1
+c185.host.vm64 kr=0 cnt_eq=1 wire_gt0=1
+c185.host.clock_ports kr=0 kr2=0 rt_ne0=1 cal_ne0=1
+c185.host.time_rt kr=0 sec_gt0=1 nsec_lt1e9=1
+c185.host.time_cal kr=0 sec_gt0=1 nsec_lt1e9=1
+c185.host.clock_attr kr=0 cnt_gt0=1 res_gt0=1
+c185.host.timebase kr=0 numer_gt0=1 denom_gt0=1
+c185.host.wait_until kr=0 reached=1
+c185.host.cont_time gt0=1
+c185.host.clock_sleep kr=5
+c185.host.gettimeofday r=0 nondecr=1
+c185.host.getres r=0 res_gt0=1
+c185.host.errstr invalid=1 nonempty=1
+c185.host.errtype mach=0
+c185.sem2.open ok=1
+c185.sem2.child wait_exit=0
+c185.sem2.post r=0 r2=-1 v_ge1=0
+c185.kq2.create ge0=1
+c185.kq2.user_add r=0
+c185.kq2.user_trigger r=1 filter=-10 data=0
+c185.kq2.user_clear n=0
+c185.kq2.timer_oneshot n=1 filter=-7
+c185.kq2.timeout n=0 elapsed_ge=1
+c185.kq2.receipt_badfd n=1 err=1 data_ebadf=1
+c185.kq2.sock_read n=1 filter=-1 data_gt0=1
+c185.kq2.vnode_delete n=1 fflags=1
+c185.kq2.disabled n=0
+c185.kq2.enabled n=1
+c185.kq2.closed r=-1 errno_ebadf=1
