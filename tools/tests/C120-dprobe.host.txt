@@ -1,0 +1,73 @@
+c120.db.btree_open=1
+c120.db.put1=0
+c120.db.put_dup=0
+c120.db.get=0 val=v1y size=4
+c120.db.get_missing=1
+c120.db.del=0
+c120.db.get_deleted=1
+c120.db.seq_empty=1
+c120.db.close=0
+c120.db.hash_open=1
+c120.db.hash_put=0
+c120.db.hash_get=0 val=1
+c120.db.hash_close=0
+c120.db.bad_type=1 errno=22
+c120.dbm.open=1
+c120.dbm.insert=0
+c120.dbm.insert_dup=1
+c120.dbm.replace=0
+c120.dbm.fetch=ptr=1 size=2 val=v2
+c120.dbm.fetch_missing=ptr=0 size=0
+c120.dbm.iter_count=2
+c120.dbm.delete=0
+c120.dbm.error=0
+c120.dbm.clearerr=0
+c120.statvfs.tmp=0 errno=0
+c120.statvfs.namemax=255
+c120.statvfs.shape=bsize_pos=1 frsize_pos=1 blocks_pos=1 bfree_le=1
+c120.fstatvfs.tmp=0 errno=0
+c120.fstatvfs.namemax_eq=1
+c120.fstatvfs.shape=bsize_pos=1 frsize_pos=1
+c120.sort.psort=13579
+c120.sort.qsort_b_0=1
+c120.sort.qsort_b_1=3
+c120.sort.qsort_b_2=5
+c120.sort.qsort_b_3=7
+c120.sort.qsort_b_4=9
+c120.utime.set=0 errno=0
+c120.utime.st=atime=1000000 mtime=2000000
+c120.utime.null=0
+c120.utime.null_now=atime_gt=1 mtime_gt=1
+c120.lutimes.set=0
+c120.lutimes.link_st=atime=1000000 mtime=2000000
+c120.lutimes.target_mtime_kept=1
+c120.utime.missing=-1 errno=2
+c120.peer.socketpair=0
+c120.peer.getpeereid=0
+c120.peer.same_user=1
+c120.peer.badfd=-1 errno=9
+c120.sockatmark.fresh=0 errno=0
+c120.lockf.lock=0
+c120.lockf.child_tlock_errno=35
+c120.lockf.unlock=0
+c120.lockf.child_after_errno=0
+c120.exec.selfpath=1
+c120.exec.wait3_pid_ok=1
+c120.exec.wait3_exited=1 code=7
+c120.exec.wait3_maxrss_pos=1
+c120.exec.execv_exited=1 code=7
+c120.exec.execle_exited=1 code=7
+c120.exec.execlp_exited=1 code=7
+c120.exec.execvP_exited=1 code=7
+c120.exec.missing_exited=1 errno_code=2
+c120.cxa.pipe=0
+c120.cxa.order=h3h2h1 len=6
+c120.assert.child=signaled=1 signo=6
+c120.x_np.filesec=1
+c120.x_np.set_mode_dir=0
+c120.x_np.mkdirx=0
+c120.x_np.dir_mode=755 isdir=1
+c120.x_np.mkfifox=0
+c120.x_np.fifo_mode=640 isfifo=1
+c120.x_np.chmodx=0
+c120.x_np.file_mode=4755
