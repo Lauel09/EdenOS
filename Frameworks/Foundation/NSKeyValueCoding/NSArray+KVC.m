@@ -229,6 +229,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 	}
 }
 
+- (void)removeObserver:(NSObject *)observer fromObjectsAtIndexes:(NSIndexSet *)indexes forKeyPath:(NSString *)keyPath context:(void *)context
+{
+	NSUInteger idx=[indexes firstIndex];
+	while(idx!=NSNotFound)
+	{
+		[[self objectAtIndex:idx] removeObserver:observer
+									  forKeyPath:keyPath
+										 context:context];
+		idx=[indexes indexGreaterThanIndex:idx];
+	}
+}
+
 -(void)addObserver:(id)observer forKeyPath:(NSString*)keyPath options:(NSKeyValueObservingOptions)options context:(void*)context;
 {
 	if([object_getClass(self) instanceMethodForSelector:_cmd]==[NSArray instanceMethodForSelector:_cmd])

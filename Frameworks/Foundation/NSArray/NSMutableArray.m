@@ -18,6 +18,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSSortDescriptor.h>
 #import <Foundation/NSIndexSet.h>
 #import <Foundation/NSRaiseException.h>
+#import <Foundation/NSOrderedCollectionDifference.h>
+#import <Foundation/NSOrderedCollectionChange.h>
 
 #import "NSMutableArray_concrete.h"
 
@@ -533,6 +535,31 @@ static NSComparisonResult compareObjectsUsingDescriptors(id A, id B, void *descr
     if(![predicate evaluateWithObject:check])
      [self removeObjectAtIndex:count];
    }
+}
+
+-(void)sortUsingComparator:(NSComparator)comparator {
+   [self sortWithOptions:0 usingComparator:comparator];
+}
+
+-(void)sortWithOptions:(NSSortOptions)options usingComparator:(NSComparator)comparator {
+   NSArray *original=[self copy];
+   NSArray *sorted=[original sortedArrayWithOptions:options usingComparator:comparator];
+   [original release];
+   [self setArray:sorted];
+}
+
+-(void)applyDifference:(NSOrderedCollectionDifference *)difference {
+   NSMutableIndexSet *removalIndexes=[NSMutableIndexSet indexSet];
+   for(NSOrderedCollectionChange *change in [difference removals])
+    [removalIndexes addIndex:[change index]];
+
+   NSUInteger index=[removalIndexes lastIndex];
+   while(index!=NSNotFound){
+    [self removeObjectAtIndex:index];
+    index=[removalIndexes indexLessThanIndex:index];
+   }
+   for(NSOrderedCollectionChange *change in [difference insertions])
+    [self insertObject:[change object] atIndex:[change index]];
 }
 
 @end

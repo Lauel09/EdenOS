@@ -40,6 +40,7 @@ enum {
     NSOrderedSame = 0,
     NSOrderedDescending = 1
 };
+typedef NSComparisonResult (^NSComparator)(id obj1, id obj2);
 
 #define NSNotFound NSIntegerMax
 #include <objc/NSObject.h>

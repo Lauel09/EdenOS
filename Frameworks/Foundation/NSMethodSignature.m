@@ -156,4 +156,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return _types[index];
 }
 
+-(NSUInteger)_argumentOffsetAtIndex:(NSUInteger)index {
+   NSUInteger offset=0;
+   NSUInteger i;
+
+   if(index>=_numberOfArguments)
+    return NSNotFound;
+
+   for(i=0;i<index;i++){
+    NSUInteger align;
+    NSUInteger naturalSize;
+    NSUInteger promotedSize;
+
+    NSGetSizeAndAlignment(_types[i],&naturalSize,&align);
+    promotedSize=((naturalSize+sizeof(NSUInteger)-1)/sizeof(NSUInteger))*sizeof(NSUInteger);
+    offset+=promotedSize;
+   }
+   return offset;
+}
+
 @end

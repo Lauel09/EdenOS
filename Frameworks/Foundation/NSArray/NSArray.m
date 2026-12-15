@@ -6,6 +6,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <sys/param.h>
+#include <stdlib.h>
 
 #import <Foundation/NSArray.h>
 #import <Foundation/NSOrderedSet.h>
@@ -24,6 +25,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSIndexSet.h>
 #import <Foundation/NSURL.h>
 #import <Foundation/NSRaiseException.h>
+#import <Foundation/NSError.h>
+#import <Foundation/FoundationErrors.h>
+#import <Foundation/NSOrderedCollectionDifference.h>
+#import <Foundation/NSOrderedCollectionChange.h>
+#import <Foundation/NSFileManager.h>
 
 #import "NSArray_placeholder.h"
 #import "NSArray_concrete.h"
@@ -34,6 +40,80 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 @interface NSKeyedArchiver (PrivateToContainers)
 - (void)encodeArray:(NSArray *)array forKey:(NSString *)key;
 @end
+
+/* Myers difference following the algorithm published in Swift's
+   stdlib/public/core/Diffing.swift (Apache-2.0 with Runtime Library
+   Exception): forward descent with a strict V[k-1] < V[k+1] tie-break,
+   x over the argument (old, removals) and y over the receiver (new,
+   insertions), then Swift's backtracking. Host-pinned in out/F134. */
+static void F134Diff(id *old, NSUInteger n, id *new, NSUInteger m,
+                     BOOL (^equivalent)(id, id),
+                     BOOL *matchedOld, BOOL *matchedNew)
+{
+    NSUInteger maxd = n + m;
+    NSInteger off = (NSInteger)maxd;
+    NSInteger vlen = 2 * (NSInteger)maxd + 3;
+    NSInteger *v = calloc((size_t)vlen, sizeof(NSInteger));
+    NSInteger **trace = calloc(maxd + 1, sizeof(NSInteger *));
+    NSUInteger found = 0;
+    BOOL done = NO;
+
+    for (NSUInteger d = 0; d <= maxd && !done; d++) {
+        NSInteger base = -(NSInteger)d - 1;
+        NSInteger slen = 2 * (NSInteger)d + 3;
+        NSInteger *slice = calloc((size_t)slen, sizeof(NSInteger));
+        trace[d] = slice;
+        if (d > 0)
+            for (NSInteger k = -(NSInteger)(d - 1); k <= (NSInteger)(d - 1); k++)
+                slice[k - base] = v[k + off];
+        for (NSInteger k = -(NSInteger)d; k <= (NSInteger)d; k += 2) {
+            NSInteger x;
+            if (k == -(NSInteger)d || (k != (NSInteger)d && v[k - 1 + off] < v[k + 1 + off]))
+                x = v[k + 1 + off];
+            else
+                x = v[k - 1 + off] + 1;
+            NSInteger y = x - k;
+            while (x < (NSInteger)n && y < (NSInteger)m && equivalent(old[x], new[y])) {
+                x++; y++;
+            }
+            v[k + off] = x;
+            if (x >= (NSInteger)n && y >= (NSInteger)m) {
+                found = d;
+                done = YES;
+                break;
+            }
+        }
+    }
+
+    NSInteger x = (NSInteger)n, y = (NSInteger)m;
+    for (NSInteger d = (NSInteger)found; d > 0; d--) {
+        NSInteger *vv = trace[d];
+        NSInteger base = -d - 1;
+        NSInteger k = x - y;
+        NSInteger pk;
+        if (k == -d || (k != d && vv[k - 1 - base] < vv[k + 1 - base]))
+            pk = k + 1;
+        else
+            pk = k - 1;
+        NSInteger px = vv[pk - base];
+        NSInteger py = px - pk;
+        while (x > px && y > py) {
+            x--; y--;
+            matchedOld[x] = YES;
+            matchedNew[y] = YES;
+        }
+        x = px;
+        y = py;
+    }
+    while (x > 0 && y > 0) {
+        x--; y--;
+        matchedOld[x] = YES;
+        matchedNew[y] = YES;
+    }
+    for (NSUInteger d = 0; d <= found; d++) free(trace[d]);
+    free(trace);
+    free(v);
+}
 
 
 @implementation NSArray 
@@ -98,6 +178,35 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     return nil;
    }
    return [self initWithContentsOfFile:[url path]];
+}
+
+-(instancetype)initWithContentsOfURL:(NSURL *)url error:(NSError **)error {
+   if(![url isFileURL]){
+    if(error!=NULL)
+     *error=[NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnknownError userInfo:nil];
+    [self dealloc];
+    return nil;
+   }
+   NSString *path=[url path];
+   NSData *data=[NSData dataWithContentsOfFile:path];
+   if(data==nil){
+    if(error!=NULL){
+     BOOL exists=[[NSFileManager defaultManager] fileExistsAtPath:path];
+     *error=[NSError errorWithDomain:NSCocoaErrorDomain
+                               code:(exists?NSFileReadUnknownError:NSFileReadNoSuchFileError)
+                           userInfo:nil];
+    }
+    [self dealloc];
+    return nil;
+   }
+   id contents=[NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL];
+   if(![contents isKindOfClass:[NSArray class]]){
+    if(error!=NULL)
+     *error=[NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadCorruptFileError userInfo:nil];
+    [self dealloc];
+    return nil;
+   }
+   return [self initWithArray:contents];
 }
 
 -initWithObjects:(id *)objects count:(NSUInteger)count {
@@ -191,6 +300,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 +arrayWithContentsOfURL:(NSURL *)url {
    return [[[self allocWithZone:NULL] initWithContentsOfURL:url] autorelease];
+}
+
++arrayWithContentsOfURL:(NSURL *)url error:(NSError **)error {
+   return [[[self allocWithZone:NULL] initWithContentsOfURL:url error:error] autorelease];
 }
 
 +arrayWithObject:object {
@@ -611,6 +724,25 @@ static void F113MergeSort(id *objects, id *buffer, NSUInteger low, NSUInteger hi
 	}
 }
 
+-(BOOL)writeToURL:(NSURL *)aURL error:(NSError **)error {
+	BOOL result;
+	if ([aURL isFileURL])
+		result=[self writeToFile:[aURL path] atomically:YES];
+	else
+		result=NO;
+	if(!result && error!=NULL){
+		NSInteger code;
+		if(![aURL isFileURL])
+			code=NSFileWriteUnsupportedSchemeError;
+		else if(![[NSFileManager defaultManager] fileExistsAtPath:[[aURL path] stringByDeletingLastPathComponent]])
+			code=NSFileNoSuchFileError;
+		else
+			code=NSFileWriteUnknownError;
+		*error=[NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:nil];
+	}
+	return result;
+}
+
 
 -(void)makeObjectsPerformSelector:(SEL)selector {
 	NSInteger i, count = [self count];
@@ -708,6 +840,107 @@ static void F113MergeSort(id *objects, id *buffer, NSUInteger low, NSUInteger hi
 	state->mutationsPtr=(unsigned long *)self;
 
 	return numObjects;
+}
+
+-(NSOrderedCollectionDifference *)differenceFromArray:(NSArray *)other {
+   return [self differenceFromArray:other withOptions:0];
+}
+
+-(NSOrderedCollectionDifference *)differenceFromArray:(NSArray *)other
+                                          withOptions:(NSOrderedCollectionDifferenceCalculationOptions)options {
+   return [self differenceFromArray:other withOptions:options usingEquivalenceTest:nil];
+}
+
+-(NSOrderedCollectionDifference *)differenceFromArray:(NSArray *)other
+                                          withOptions:(NSOrderedCollectionDifferenceCalculationOptions)options
+                                 usingEquivalenceTest:(BOOL (^)(id, id))block {
+   NSUInteger n=[self count], m=[other count];
+   id *a=malloc(sizeof(id)*(n?n:1));
+   id *b=malloc(sizeof(id)*(m?m:1));
+   BOOL *matchedA=calloc(n?n:1,sizeof(BOOL));
+   BOOL *matchedB=calloc(m?m:1,sizeof(BOOL));
+   NSUInteger *assocA=malloc(sizeof(NSUInteger)*(n?n:1));
+   NSUInteger *assocB=malloc(sizeof(NSUInteger)*(m?m:1));
+   NSUInteger i, j;
+
+   [self getObjects:a];
+   [other getObjects:b];
+   for(i=0;i<n;i++) assocA[i]=NSNotFound;
+   for(j=0;j<m;j++) assocB[j]=NSNotFound;
+
+   BOOL (^equivalent)(id, id);
+   if(block!=nil)
+    equivalent=block;
+   else
+    equivalent=^BOOL(id oldObject, id newObject){ return [oldObject isEqual:newObject]; };
+
+   F134Diff(b, m, a, n, equivalent, matchedB, matchedA);
+
+   if(options & NSOrderedCollectionDifferenceCalculationInferMoves){
+    for(j=0;j<m;j++){
+     NSUInteger i2, removalCount=0, insertionCount=0, insertion=NSNotFound;
+     if(matchedB[j]) continue;
+     for(i2=0;i2<m;i2++)
+      if(!matchedB[i2] && [b[j] isEqual:b[i2]]) removalCount++;
+     if(removalCount!=1) continue;
+     for(i2=0;i2<n;i2++){
+      if(matchedA[i2]) continue;
+      if(equivalent(b[j], a[i2])){ insertionCount++; insertion=i2; }
+     }
+     if(insertionCount==1){
+      assocB[j]=insertion;
+      assocA[insertion]=j;
+     }
+    }
+   }
+
+   NSMutableArray *changes=[NSMutableArray array];
+   for(j=0;j<m;j++){
+    if(matchedB[j]) continue;
+    id object=(options & NSOrderedCollectionDifferenceCalculationOmitRemovedObjects)?nil:b[j];
+    [changes addObject:[NSOrderedCollectionChange changeWithObject:object
+                                                              type:NSCollectionChangeRemove
+                                                             index:j
+                                                   associatedIndex:assocB[j]]];
+   }
+   for(i=0;i<n;i++){
+    if(matchedA[i]) continue;
+    id object=(options & NSOrderedCollectionDifferenceCalculationOmitInsertedObjects)?nil:a[i];
+    [changes addObject:[NSOrderedCollectionChange changeWithObject:object
+                                                              type:NSCollectionChangeInsert
+                                                             index:i
+                                                   associatedIndex:assocA[i]]];
+   }
+
+   free(a); free(b); free(matchedA); free(matchedB); free(assocA); free(assocB);
+   return [[[NSOrderedCollectionDifference alloc] initWithInsertIndexes:nil
+                                                       insertedObjects:nil
+                                                         removeIndexes:nil
+                                                        removedObjects:nil
+                                                    additionalChanges:changes] autorelease];
+}
+
+-(NSArray *)arrayByApplyingDifference:(NSOrderedCollectionDifference *)difference {
+   NSMutableArray *result=[[self mutableCopy] autorelease];
+   NSArray *removals=[difference removals];
+   NSArray *insertions=[difference insertions];
+   NSUInteger count=[removals count];
+   NSMutableIndexSet *removalIndexes=[NSMutableIndexSet indexSet];
+
+   for(NSUInteger i=0;i<count;i++){
+    NSUInteger index=[[removals objectAtIndex:i] index];
+    if(index>=[result count])
+     return nil;
+    [removalIndexes addIndex:index];
+   }
+   [result removeObjectsAtIndexes:removalIndexes];
+   for(NSOrderedCollectionChange *change in insertions){
+    NSUInteger index=[change index];
+    if(index>[result count])
+     return nil;
+    [result insertObject:[change object] atIndex:index];
+   }
+   return [NSArray arrayWithArray:result];
 }
 
 @end

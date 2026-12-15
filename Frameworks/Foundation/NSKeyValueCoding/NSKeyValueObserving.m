@@ -186,6 +186,23 @@ static NSKeyObserver *keyObserverForObserverAndKeyPath(id object,id observer,NSS
    return nil;
 }
 
+static NSKeyObserver *keyObserverForObserverAndKeyPathAndContext(id object,id observer,NSString *path,void *context){
+   NSKVOInfoPerObject *observationInfo=[object observationInfo];
+   NSString           *restOfPath;
+   NSString           *key=_NSKVOSplitKeyPath(path,&restOfPath);
+
+   NSArray *observers=[observationInfo keyObserversForKey:key];
+
+   for(NSKeyObserver *check in observers){
+    NSKeyPathObserver *keyPathObserver=[check keyPathObserver];
+
+    if([keyPathObserver observer]==observer && [[keyPathObserver keyPath] isEqualToString:path] && [keyPathObserver context]==context)
+     return check;
+   }
+
+   return nil;
+}
+
 
 static NSKeyObserver *addKeyPathObserverToObject(id object,NSString *path,NSKeyPathObserver *keyPathObserver);
 
@@ -302,6 +319,15 @@ static void pruneKeyObserver(NSKeyObserver *keyObserver){
 
 -(void)removeObserver:observer forKeyPath:(NSString *)keyPath {
    NSKeyObserver *keyObserver=keyObserverForObserverAndKeyPath(self,observer,keyPath);
+
+   pruneKeyObserver(keyObserver);
+}
+
+-(void)removeObserver:observer forKeyPath:(NSString *)keyPath context:(void *)context {
+   NSKeyObserver *keyObserver=keyObserverForObserverAndKeyPathAndContext(self,observer,keyPath,context);
+
+   if(keyObserver==nil)
+    [NSException raise:NSRangeException format:@"Cannot remove an observer %@ for the key path \"%@\" from %@ because it is not registered as an observer.",observer,keyPath,self];
 
    pruneKeyObserver(keyObserver);
 }
@@ -610,7 +636,7 @@ static SEL selectorForKeyPathsForValuesAffecting(NSString *key){
 	BOOL shouldNotify = [self _hasObserverForKey:key];\
 	if (shouldNotify) [self willChangeValueForKey:key]; \
 	typedef id (*sender)(id obj, SEL selector, type value); \
-	sender implementation=(sender)[[self superclass] instanceMethodForSelector:_cmd]; \
+	sender implementation=(sender)[class_getSuperclass(object_getClass(self)) instanceMethodForSelector:_cmd]; \
 	(void)*implementation(self, _cmd, value); \
 	if (shouldNotify) [self didChangeValueForKey:key]; \
 	[key release]; \
@@ -651,7 +677,7 @@ CHANGE_DECLARATION(SEL)
 		[self willChangeValueForKey:key];
 	}
 	typedef id (*sender)(id obj, SEL selector, id object, id key);
-	sender implementation=(sender)[[self superclass] instanceMethodForSelector:_cmd];
+	sender implementation=(sender)[class_getSuperclass(object_getClass(self)) instanceMethodForSelector:_cmd];
 	implementation(self, _cmd, object, key);
 	if (shouldNotify) {
 		[self didChangeValueForKey:key];
@@ -664,7 +690,7 @@ CHANGE_DECLARATION(SEL)
 		[self willChangeValueForKey:key];
 	}
 	typedef id (*sender)(id obj, SEL selector, id key);
-	sender implementation=(sender)[[self superclass] instanceMethodForSelector:_cmd];
+	sender implementation=(sender)[class_getSuperclass(object_getClass(self)) instanceMethodForSelector:_cmd];
 	implementation(self, _cmd, key);
 	if (shouldNotify) {
 		[self didChangeValueForKey:key];
@@ -687,7 +713,7 @@ CHANGE_DECLARATION(SEL)
 
 	[self willChange:NSKeyValueChangeInsertion valuesAtIndexes:[NSIndexSet indexSetWithIndex:index] forKey:key];
 	typedef id (*sender)(id obj, SEL selector, id value, NSInteger index);
-	sender implementation=(sender)[[self superclass] instanceMethodForSelector:_cmd];
+	sender implementation=(sender)[class_getSuperclass(object_getClass(self)) instanceMethodForSelector:_cmd];
 	(void)*implementation(self, _cmd, object, index);
 	[self didChange:NSKeyValueChangeInsertion valuesAtIndexes:[NSIndexSet indexSetWithIndex:index] forKey:key];
 	[key release];
@@ -708,7 +734,7 @@ CHANGE_DECLARATION(SEL)
     
 	[self willChange:NSKeyValueChangeInsertion valuesAtIndexes:indexes forKey:key];
 	typedef id (*sender)(id obj, SEL selector, NSArray* value, NSIndexSet* indexes);
-	sender implementation=(sender)[[self superclass] instanceMethodForSelector:_cmd];
+	sender implementation=(sender)[class_getSuperclass(object_getClass(self)) instanceMethodForSelector:_cmd];
 	(void)*implementation(self, _cmd, objects, indexes);
 	[self didChange:NSKeyValueChangeInsertion valuesAtIndexes:indexes forKey:key];
 	[key release];
@@ -735,7 +761,7 @@ CHANGE_DECLARATION(SEL)
     NSString *key=[[NSString allocWithZone:NULL] initWithCString:sel];
     [self willChange:NSKeyValueChangeInsertion valuesAtIndexes:[NSIndexSet indexSetWithIndex:idx] forKey:key];
     typedef id (*sender)(id obj, SEL selector, id value);
-    sender implementation=(sender)[[self superclass] instanceMethodForSelector:_cmd];
+    sender implementation=(sender)[class_getSuperclass(object_getClass(self)) instanceMethodForSelector:_cmd];
     (void)*implementation(self, _cmd, object);
     [self didChange:NSKeyValueChangeInsertion valuesAtIndexes:[NSIndexSet indexSetWithIndex:idx] forKey:key];
     [key release];
@@ -756,7 +782,7 @@ CHANGE_DECLARATION(SEL)
     
     [self willChangeValueForKey:key withSetMutation:NSKeyValueUnionSetMutation usingObjects:objects];
 	typedef id (*sender)(id obj, SEL selector, NSSet* objects);
-	sender implementation=(sender)[[self superclass] instanceMethodForSelector:_cmd];
+	sender implementation=(sender)[class_getSuperclass(object_getClass(self)) instanceMethodForSelector:_cmd];
 	(void)*implementation(self, _cmd, objects);
     [self didChangeValueForKey:key withSetMutation:NSKeyValueUnionSetMutation usingObjects:objects];
 	[key release];
@@ -783,7 +809,7 @@ CHANGE_DECLARATION(SEL)
     NSString *key=[[NSString allocWithZone:NULL] initWithCString:sel];
     [self willChange:NSKeyValueChangeRemoval valuesAtIndexes:[NSIndexSet indexSetWithIndex:idx] forKey:key];
     typedef id (*sender)(id obj, SEL selector, id value);
-    sender implementation=(sender)[[self superclass] instanceMethodForSelector:_cmd];
+    sender implementation=(sender)[class_getSuperclass(object_getClass(self)) instanceMethodForSelector:_cmd];
     (void)*implementation(self, _cmd, object);
     [self didChange:NSKeyValueChangeRemoval valuesAtIndexes:[NSIndexSet indexSetWithIndex:idx] forKey:key];
     [key release];
@@ -804,7 +830,7 @@ CHANGE_DECLARATION(SEL)
     
     [self willChangeValueForKey:key withSetMutation:NSKeyValueMinusSetMutation usingObjects:objects];
 	typedef id (*sender)(id obj, SEL selector, NSSet* objects);
-	sender implementation=(sender)[[self superclass] instanceMethodForSelector:_cmd];
+	sender implementation=(sender)[class_getSuperclass(object_getClass(self)) instanceMethodForSelector:_cmd];
 	(void)*implementation(self, _cmd, objects);
     [self didChangeValueForKey:key withSetMutation:NSKeyValueMinusSetMutation usingObjects:objects];
 	[key release];
@@ -823,7 +849,7 @@ CHANGE_DECLARATION(SEL)
 	NSString *key=[[NSString allocWithZone:NULL] initWithCString:sel];
 	[self willChange:NSKeyValueChangeRemoval valuesAtIndexes:[NSIndexSet indexSetWithIndex:index] forKey:key];
 	typedef id (*sender)(id obj, SEL selector, int index);
-	sender implementation=(sender)[[self superclass] instanceMethodForSelector:_cmd];
+	sender implementation=(sender)[class_getSuperclass(object_getClass(self)) instanceMethodForSelector:_cmd];
 	(void)*implementation(self, _cmd, index);
 	[self didChange:NSKeyValueChangeRemoval valuesAtIndexes:[NSIndexSet indexSetWithIndex:index] forKey:key];
 	[key release];
@@ -842,7 +868,7 @@ CHANGE_DECLARATION(SEL)
 	NSString *key=[[NSString allocWithZone:NULL] initWithCString:sel];
 	[self willChange:NSKeyValueChangeRemoval valuesAtIndexes:indexes forKey:key];
 	typedef id (*sender)(id obj, SEL selector, NSIndexSet* indexes);
-	sender implementation=(sender)[[self superclass] instanceMethodForSelector:_cmd];
+	sender implementation=(sender)[class_getSuperclass(object_getClass(self)) instanceMethodForSelector:_cmd];
 	(void)*implementation(self, _cmd, indexes);
 	[self didChange:NSKeyValueChangeRemoval valuesAtIndexes:indexes forKey:key];
 	[key release];
@@ -861,7 +887,7 @@ CHANGE_DECLARATION(SEL)
 	NSString *key=[[NSString allocWithZone:NULL] initWithCString:sel];
 	[self willChange:NSKeyValueChangeReplacement valuesAtIndexes:[NSIndexSet indexSetWithIndex:index] forKey:key];
 	typedef id (*sender)(id obj, SEL selector, int index, id object);
-	sender implementation=(sender)[[self superclass] instanceMethodForSelector:_cmd];
+	sender implementation=(sender)[class_getSuperclass(object_getClass(self)) instanceMethodForSelector:_cmd];
 	(void)*implementation(self, _cmd, index, object);
 	[self didChange:NSKeyValueChangeReplacement valuesAtIndexes:[NSIndexSet indexSetWithIndex:index] forKey:key];
 	[key release];

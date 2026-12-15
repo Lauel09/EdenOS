@@ -9,8 +9,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSObject.h>
 #import <Foundation/NSRange.h>
 #import <Foundation/NSEnumerator.h>
+#import <Foundation/NSOrderedCollectionDifference.h>
 
-@class NSString, NSDictionary, NSPredicate, NSIndexSet, NSURL, HIDEvent, NSData;
+@class NSString, NSDictionary, NSPredicate, NSIndexSet, NSURL, HIDEvent, NSData, NSError;
 
 @interface NSArray <HIDEvent> : NSObject <NSCopying, NSMutableCopying, NSCoding, NSFastEnumeration>
 
@@ -18,12 +19,14 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - initWithArray:(NSArray *)array copyItems:(BOOL)copyItems;
 - initWithContentsOfFile:(NSString *)path;
 - initWithContentsOfURL:(NSURL *)url;
+- (instancetype)initWithContentsOfURL:(NSURL *)url error:(NSError **)error;
 - initWithObjects:(id *)objects count:(NSUInteger)count;
 - initWithObjects:object, ...;
 
 + array;
 + arrayWithContentsOfFile:(NSString *)path;
 + arrayWithContentsOfURL:(NSURL *)url;
++ (NSArray *)arrayWithContentsOfURL:(NSURL *)url error:(NSError **)error;
 + arrayWithObject:object;
 + arrayWithObjects:object, ...;
 
@@ -73,6 +76,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)atomically;
 - (BOOL)writeToURL:(NSURL *)aURL atomically:(BOOL)atomically;
+- (BOOL)writeToURL:(NSURL *)aURL error:(NSError **)error;
+
+- (NSOrderedCollectionDifference *)differenceFromArray:(NSArray *)other;
+- (NSOrderedCollectionDifference *)differenceFromArray:(NSArray *)other
+                                           withOptions:(NSOrderedCollectionDifferenceCalculationOptions)options;
+- (NSOrderedCollectionDifference *)differenceFromArray:(NSArray *)other
+                                           withOptions:(NSOrderedCollectionDifferenceCalculationOptions)options
+                                  usingEquivalenceTest:(BOOL (^)(id obj1, id obj2))block;
+- (NSArray *)arrayByApplyingDifference:(NSOrderedCollectionDifference *)difference;
 
 - (void)makeObjectsPerformSelector:(SEL)selector;
 - (void)makeObjectsPerformSelector:(SEL)selector withObject:object;

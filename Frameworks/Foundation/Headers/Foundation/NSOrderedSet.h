@@ -5,8 +5,6 @@
 
 @class NSArray, NSMutableArray, NSSet, NSString, NSIndexSet, NSCoder;
 
-typedef NSComparisonResult (^NSComparator)(id obj1, id obj2);
-
 @interface NSOrderedSet : NSObject <NSCopying, NSMutableCopying, NSSecureCoding, NSFastEnumeration> {
     NSMutableArray *_objects;
 }

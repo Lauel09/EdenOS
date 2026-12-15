@@ -49,6 +49,7 @@ typedef NSUInteger NSKeyValueSetMutationKind;
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)changeDict context:(void *)context;
 - (void)addObserver:(id)observer forKeyPath:(NSString *)keyPath options:(NSKeyValueObservingOptions)options context:(void *)context;
 - (void)removeObserver:(id)observer forKeyPath:(NSString *)keyPath;
+- (void)removeObserver:(id)observer forKeyPath:(NSString *)keyPath context:(void *)context;
 
 - (void)willChangeValueForKey:(NSString *)key;
 - (void)didChangeValueForKey:(NSString *)key;
@@ -64,6 +65,7 @@ typedef NSUInteger NSKeyValueSetMutationKind;
 @interface NSArray (KeyValueObserving)
 - (void)addObserver:(NSObject *)observer toObjectsAtIndexes:(NSIndexSet *)indexes forKeyPath:(NSString *)keyPath options:(NSKeyValueObservingOptions)options context:(void *)context;
 - (void)removeObserver:(NSObject *)observer fromObjectsAtIndexes:(NSIndexSet *)indexes forKeyPath:(NSString *)keyPath;
+- (void)removeObserver:(NSObject *)observer fromObjectsAtIndexes:(NSIndexSet *)indexes forKeyPath:(NSString *)keyPath context:(void *)context;
 @end
 
 @protocol NSKeyValueObserver
