@@ -19,6 +19,7 @@ enum {
     CGFloat _unitsPerEm;
     CGGlyph **_twoLevel;
     NSDictionary *_variation;
+    NSString *_uiUsage;
 }
 
 - initWithFont:(CGFontRef)font size:(CGFloat)size;
@@ -46,6 +47,7 @@ enum {
 - (void)getGlyphs:(CGGlyph *)glyphs forCharacters:(const unichar *)characters length:(unsigned)length;
 
 - (void)getAdvancements:(CGSize *)advancements forGlyphs:(const CGGlyph *)glyphs count:(unsigned)count;
+- (CFStringRef)copyStringForGlyph:(CGGlyph)glyph;
 - (CGRect)inkBoundsForGlyph:(CGGlyph)glyph;
 
 - (CGPathRef)createPathForGlyph:(CGGlyph)glyph transform:(CGAffineTransform *)xform;
@@ -54,5 +56,7 @@ enum {
 
 - (NSDictionary *)variation;
 - (void)setVariation:(NSDictionary *)variation;
+- (NSString *)uiUsage;
+- (void)setUIUsage:(NSString *)usage;
 
 @end

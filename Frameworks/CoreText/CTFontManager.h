@@ -84,4 +84,12 @@ void CTFontManagerSetAutoActivationSetting(CFStringRef bundleIdentifier, CTFontM
 CORETEXT_EXPORT
 CTFontManagerAutoActivationSetting CTFontManagerGetAutoActivationSetting(CFStringRef bundleIdentifier);
 
+CORETEXT_EXPORT const CFStringRef kCTFontManagerAvailableFontURLsAddedKey;
+CORETEXT_EXPORT const CFStringRef kCTFontManagerAvailableFontURLsRemovedKey;
+CORETEXT_EXPORT const CFStringRef kCTFontManagerErrorFontAssetNameKey;
+CORETEXT_EXPORT const CFStringRef kCTFontManagerErrorFontDescriptorsKey;
+
+CORETEXT_EXPORT void CTFontManagerEnableSystemVisibleFonts(bool enable);
+CORETEXT_EXPORT bool CTFontManagerSystemVisibleFontsEnabled(void);
+
 #endif

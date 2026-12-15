@@ -533,3 +533,21 @@ CGFontRef _EdenCTFontManagerCopyFontForName(CFStringRef name) {
     }
     return NULL;
 }
+
+const CFStringRef kCTFontManagerAvailableFontURLsAddedKey = (CFStringRef)@"CTFontManagerAvailableFontURLsAdded";
+const CFStringRef kCTFontManagerAvailableFontURLsRemovedKey = (CFStringRef)@"CTFontManagerAvailableFontURLsRemoved";
+const CFStringRef kCTFontManagerErrorFontAssetNameKey = (CFStringRef)@"CTFontManagerErrorFontAssetNameKey";
+const CFStringRef kCTFontManagerErrorFontDescriptorsKey = (CFStringRef)@"CTFontManagerErrorFontDescriptors";
+
+/* Host-measured: the getter is false until the first Enable call and true
+   afterwards, whichever argument that call passed. */
+static bool _EdenSystemVisibleFontsEnabled = false;
+
+void CTFontManagerEnableSystemVisibleFonts(bool enable) {
+    (void)enable;
+    _EdenSystemVisibleFontsEnabled = true;
+}
+
+bool CTFontManagerSystemVisibleFontsEnabled(void) {
+    return _EdenSystemVisibleFontsEnabled;
+}

@@ -27,7 +27,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 -(void)dealloc {
    CGFontRelease(_font);
    [_variation release];
+   [_uiUsage release];
    [super dealloc];
+}
+
+-(NSString *)uiUsage {
+   return _uiUsage;
+}
+
+-(void)setUIUsage:(NSString *)usage {
+   usage=[usage retain];
+   [_uiUsage release];
+   _uiUsage=usage;
 }
 
 -(CFStringRef)copyName {
@@ -176,6 +187,29 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     advancements[i].width=((CGFloat)advances[i]/(CGFloat)_unitsPerEm)*_size;
     advancements[i].height=0;
    }
+}
+
+/* Reverse of getGlyphs: the MacRoman table first (ASCII and Latin-1), then
+   direct Unicode lookups.  Host probe: .notdef and unmapped glyphs give "". */
+-(CFStringRef)copyStringForGlyph:(CGGlyph)glyph {
+   if(glyph==0)
+    return CFStringCreateWithCharacters(NULL,NULL,0);
+   O2Encoding *enc=[(O2Font *)_font createEncodingForTextEncoding:kO2EncodingMacRoman];
+   if(enc){
+    O2Glyph encGlyphs[256]; unichar encUnicode[256];
+    [enc getGlyphs:encGlyphs];
+    [enc getUnicode:encUnicode];
+    [enc release];
+    for(int j=0;j<256;j++)
+     if(encGlyphs[j]==glyph)
+      return CFStringCreateWithCharacters(NULL,&encUnicode[j],1);
+   }
+   for(uint32_t c=0x100;c<=0xFFFF;c++){
+    unichar u=(unichar)c;
+    if([(O2Font *)_font glyphForUnicode:u]==glyph)
+     return CFStringCreateWithCharacters(NULL,&u,1);
+   }
+   return CFStringCreateWithCharacters(NULL,NULL,0);
 }
 
 -(CGRect)inkBoundsForGlyph:(CGGlyph)glyph {
