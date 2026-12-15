@@ -1,4 +1,5 @@
 #!/bin/sh
+# EdenOS test-request runner (warm persistent VM or cold baseline-clone boot).
 set -u
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -10,8 +11,6 @@ BASE=${REQ_BASELINE:-$BUILD/sysroot-arm64-good}
 SYS=${REQ_SYSROOT:-$BUILD/sysroot-arm64}
 WT_BASE=${WT_BASE:-$ROOT/../wt}
 COORD=${REQ_COORD:-$ROOT/../coord}
-# Warm path (H2/H3 warm VM): userspace-only requests run in one persistent
-# baseline guest instead of a cold mkimage + boot. REQ_WARM=0 disables it.
 REQ_WARM=${REQ_WARM:-1}
 WARM_STATE=${REQ_WARM_STATE:-$ROOT/out/warmvm-req}
 WARM_IDLE_S=${REQ_WARM_IDLE_S:-1800}
@@ -22,6 +21,8 @@ DRY=0
 KEEP=0
 NEXT=0
 FORCE=0
+_claim=
+_mt=
 
 usage() {
     echo "usage: req-run.sh <LANE> [--round N] [--dry] [--keep] [--force]" >&2
@@ -46,10 +47,48 @@ done
 case "$ROUND" in ''|*[!0-9]*) usage ;; esac
 
 note() { echo "REQ-RUN: $*" >&2; }
-die() { _rc=$1; shift; echo "REQ-RUN: $*" >&2; exit "$_rc"; }
+die() {
+    _rc=$1; shift
+    echo "REQ-RUN: $*" >&2
+    if [ "${DRY:-0}" != 1 ] && [ -n "${_claim:-}" ] && [ -d "$_claim" ] && [ ! -f "$_claim/done" ]; then
+        _dnow=$(date '+%Y-%m-%d %H:%M:%S %Z')
+        mkdir -p "$FLEET/test-results"
+        {
+            printf '\n## REQ-RUN %s r%s FAIL %s\n' "$LANE" "$ROUND" "$_dnow"
+            printf -- '- req: ../fleet/test-requests/%s.md mtime=%s tester=%s\n' "$LANE" "$_mt" "$TESTER"
+            printf -- '- error: %s\n' "$*"
+        } >> "$FLEET/test-results/$LANE.md"
+        printf 'DIE %s %s\n' "$_rc" "$_dnow" > "$_claim/done" 2>/dev/null || true
+    fi
+    exit "$_rc"
+}
 
 file_mtime() {
     stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo 0
+}
+
+file_perm() {
+    stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1" 2>/dev/null || echo 755
+}
+
+file_size() {
+    stat -f %z "$1" 2>/dev/null || stat -c %s "$1" 2>/dev/null || echo 0
+}
+
+sha256_file() {
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$1" 2>/dev/null | cut -d' ' -f1
+    else
+        sha256sum "$1" 2>/dev/null | cut -d' ' -f1
+    fi
+}
+
+sha256_stdin16() {
+    if command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 | cut -c1-16
+    else
+        sha256sum | cut -c1-16
+    fi
 }
 
 extract_block() {
@@ -88,9 +127,42 @@ val() {
     if [ -f "$1/$2" ]; then sed -n 1p "$1/$2"; else printf '%s' "${3:-}"; fi
 }
 
+claim_is_done() {
+    _cd=$1; _cl=$2; _cmt=$3
+    [ -f "$_cd/done" ] && return 0
+    if [ -f "$FLEET/test-results/$_cl.md" ] && grep -qE "mtime=$_cmt([[:space:]]|\$)" "$FLEET/test-results/$_cl.md" 2>/dev/null; then
+        printf 'DONE historical\n' > "$_cd/done" 2>/dev/null || true
+        return 0
+    fi
+    return 1
+}
+
+reap_stale_claim() {
+    _rc_dir=$1; _rc_lane=$2; _rc_mt=$3
+    [ -d "$_rc_dir" ] || return 0
+    claim_is_done "$_rc_dir" "$_rc_lane" "$_rc_mt" && return 1
+    _opid=$(awk '{print $2; exit}' "$_rc_dir/owner" 2>/dev/null || true)
+    if [ -n "$_opid" ]; then
+        kill -0 "$_opid" 2>/dev/null && return 1
+        _otester=$(awk '{print $1; exit}' "$_rc_dir/owner" 2>/dev/null || echo unknown)
+        note "reaping stale claim $(basename "$_rc_dir") (dead $_otester pid $_opid)"
+        rm -rf "$_rc_dir"
+        return 0
+    fi
+    _cage=$(( $(date +%s) - $(file_mtime "$_rc_dir") ))
+    if [ "$_cage" -gt 15 ]; then
+        note "reaping orphan claim $(basename "$_rc_dir") (missing owner, age ${_cage}s)"
+        rm -rf "$_rc_dir"
+        return 0
+    fi
+    return 1
+}
+
 claim_dir() {
     _lane=$1; _mt=$2; _root=$3; _force=$4
+    mkdir -p "$_root"
     _c="$_root/$_lane-$_mt"
+    reap_stale_claim "$_c" "$_lane" "$_mt" || true
     if [ -d "$_c" ]; then
         [ "$_force" = 1 ] || return 1
         rm -rf "$_c"
@@ -108,7 +180,9 @@ pick_next() {
         [ -n "$_blk" ] || continue
         printf '%s\n' "$_blk" | grep -Eq '^ready:[[:space:]]*no[[:space:]]*$' && continue
         _mt=$(file_mtime "$_f")
-        [ -d "$FLEET/claims/$_l-$_mt" ] && continue
+        if [ -d "$FLEET/claims/$_l-$_mt" ]; then
+            reap_stale_claim "$FLEET/claims/$_l-$_mt" "$_l" "$_mt" || continue
+        fi
         printf '%s %s\n' "$_mt" "$_f"
     done | sort -n | head -1
 }
@@ -126,7 +200,6 @@ else
     _mt=$(file_mtime "$_req")
 fi
 
-# H1 isolation: a lane with its own worktree/sysroot is resolved there.
 LROOT=$ROOT
 [ -d "$WT_BASE/$LANE" ] && LROOT="$WT_BASE/$LANE"
 if [ -z "${REQ_SYSROOT:-}" ] && [ -d "$BUILD/sysroot-$LANE" ]; then SYS="$BUILD/sysroot-$LANE"; fi
@@ -183,7 +256,7 @@ if [ -f "$WORK/parsed/artifacts" ]; then
             case "$_src" in /*) ;; *) _src="$LROOT/$_src" ;; esac
         fi
         [ -e "$_src" ] || [ -L "$_src" ] || die 1 "$LANE: artifact source missing: $_src ($_path)"
-        _got=$(shasum -a 256 "$_src" | cut -d' ' -f1)
+        _got=$(sha256_file "$_src")
         case "$_got" in
             "$_sha"*) ;;
             *) die 1 "$LANE: artifact sha mismatch $_path want=$_sha got=$_got src=$_src" ;;
@@ -212,7 +285,7 @@ fi
 
 cold_prep() {
     rm -rf "$CLONE"
-    cp -cR "$BASE" "$CLONE" 2>/dev/null || cp -R "$BASE" "$CLONE" || die 1 "clone failed: $BASE -> $CLONE"
+    cp -cR "$BASE" "$CLONE" 2>/dev/null || cp --reflink=auto -a "$BASE" "$CLONE" 2>/dev/null || cp -R "$BASE" "$CLONE" || die 1 "clone failed: $BASE -> $CLONE"
     while IFS="$(printf '\t')" read -r _path _src; do
         [ -n "$_path" ] || continue
         _dst="$CLONE/$_path"
@@ -221,7 +294,7 @@ cold_prep() {
         if [ -L "$_src" ]; then
             ln -s "$(readlink "$_src")" "$_dst"
         else
-            cp -c "$_src" "$_dst" 2>/dev/null || cp -p "$_src" "$_dst" || die 1 "$LANE: overlay copy failed: $_path"
+            cp -c "$_src" "$_dst" 2>/dev/null || cp --reflink=auto -p "$_src" "$_dst" 2>/dev/null || cp -p "$_src" "$_dst" || die 1 "$LANE: overlay copy failed: $_path"
         fi
     done < "$WORK/art.list"
     if [ -f "$WORK/parsed/remove" ]; then
@@ -237,11 +310,11 @@ cold_prep() {
     fi
 }
 
-# ---- warm path (H2/H3 persistent baseline guest) ---------------------------
 WLOCK="$COORD/warmlock"
 WRUN() { WARMVM_STATE="$WARM_STATE" WARMVM_SYSROOT="$BASE" python3 -I "$ROOT/tools/warmvm/run" "$@"; }
 warm_lock() {
     _dl=$(( $(date +%s) + ${1:-1800} ))
+    mkdir -p "$COORD"
     until mkdir "$WLOCK" 2>/dev/null; do
         _o=$(awk '{print $2; exit}' "$WLOCK/owner" 2>/dev/null)
         if [ -n "$_o" ] && ! kill -0 "$_o" 2>/dev/null; then rm -rf "$WLOCK"; continue; fi
@@ -251,7 +324,6 @@ warm_lock() {
     printf '%s %s %s\n' "$TESTER" "$$" "$LANE" > "$WLOCK/owner"
 }
 warm_unlock() { rm -rf "$WLOCK"; }
-# Stop an idle warm VM so it does not hold a bootslot (and heat) for nothing.
 warm_idle_stop() {
     [ -f "$WARM_STATE/state.json" ] || return 0
     _lu=$(file_mtime "$WARM_STATE/last-use")
@@ -262,7 +334,6 @@ warm_idle_stop() {
     WRUN stop >/dev/null 2>&1
     warm_unlock
 }
-# Prints why a request needs a cold boot; prints nothing if the warm path fits.
 warm_ineligible() {
     [ "$REQ_WARM" = 1 ] || { echo "REQ_WARM=0"; return; }
     [ "$(val "$WORK/parsed" warm auto)" != no ] || { echo "request says warm: no"; return; }
@@ -276,9 +347,6 @@ warm_ineligible() {
     [ ! -f "$WORK/parsed/remove" ] || { echo "remove: set"; return; }
     while IFS="$(printf '\t')" read -r _path _src; do
         [ -n "$_path" ] || continue
-        # Note: /usr/sbin/* and /usr/libexec/* CLI probes run on the warm overlay;
-        # daemons already running at boot are not replaced in-memory unless restarted
-        # by the probe or run cold (warm: no / REQ_WARM=0).
         case "/${_path#/}" in
             /System/Library/Kernels/*|/System/Library/Extensions/*|*.kext|*.kext/*|\
             /sbin/launchd|/sbin/init|/sbin/mount*|/usr/libexec/warmvm-agent|\
@@ -289,13 +357,15 @@ warm_ineligible() {
     done < "$WORK/art.list"
 }
 q1() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
-# rc 0: probes ran (GATE_RC set); rc 1: warm infra problem, WARM_WHY set, use cold.
 run_warm() {
     _wl="$OUT/warm.log"; : > "$_wl"
     warm_lock 1800 || { WARM_WHY="warm lock busy"; return 1; }
-    _want=$( { shasum -a 256 "$BASE/System/Library/Kernels/kernel" "$BASE/System/Library/Kernels/kernelcache" \
-                 "$BASE/usr/libexec/warmvm-agent" 2>/dev/null | cut -d' ' -f1
-               cat "$ROOT/tools/warmvm/agent/com.ravyn.warmvm.agent.plist" "$ROOT/tools/warmvm/boot.sh"; } | shasum -a 256 | cut -c1-16)
+    _want=$( {
+        for _bf in "$BASE/System/Library/Kernels/kernel" "$BASE/System/Library/Kernels/kernelcache" "$BASE/usr/libexec/warmvm-agent"; do
+            [ -f "$_bf" ] && sha256_file "$_bf"
+        done
+        cat "$ROOT/tools/warmvm/agent/com.ravyn.warmvm.agent.plist" "$ROOT/tools/warmvm/boot.sh"
+    } | sha256_stdin16 )
     _have=$(cat "$WARM_STATE/image/.reqstamp" 2>/dev/null || echo none)
     if [ "$_want" != "$_have" ]; then
         note "warm: building image from baseline (stamp $_want, had $_have)"
@@ -311,8 +381,6 @@ run_warm() {
     touch "$WARM_STATE/last-use"
     _g="/private/tmp/.warmvm/req-$LANE"
     _h="$WORK/warm"; rm -rf "$_h"; mkdir -p "$_h"
-    # install: copy new files beside the originals, back the originals up, then
-    # rename into place (a rename never leaves a path missing for a live process)
     printf '#!/bin/sh\nset -e\n' > "$_h/stage.sh"
     printf '#!/bin/sh\nset -e\n' > "$_h/swap.sh"
     printf '#!/bin/sh\nrc=0\n' > "$_h/restore.sh"
@@ -325,7 +393,7 @@ run_warm() {
             echo "rm -f $_qn; ln -s $(q1 "$(readlink "$_src")") $_qn" >> "$_h/stage.sh"
         else
             WRUN put "$_src" "$_g/a$_i" >> "$_wl" 2>&1 || { WRUN stop >> "$_wl" 2>&1; warm_unlock; WARM_WHY="warm put failed ($_path)"; return 1; }
-            echo "cp $_g/a$_i $_qn; chmod $(stat -f %Lp "$_src") $_qn" >> "$_h/stage.sh"
+            echo "cp $_g/a$_i $_qn; chmod $(file_perm "$_src") $_qn" >> "$_h/stage.sh"
         fi
         echo "if [ -L $_q ]; then ln -s \"\$(readlink $_q)\" $_qb; elif [ -e $_q ]; then cp -p $_q $_qb; fi" >> "$_h/stage.sh"
         echo "mv -f $_qn $_q" >> "$_h/swap.sh"
@@ -336,12 +404,11 @@ run_warm() {
         WRUN put "$_h/$_f" "$_g/$_f" >> "$_wl" 2>&1 || { WRUN stop >> "$_wl" 2>&1; warm_unlock; WARM_WHY="warm put failed ($_f)"; return 1; }
     done
     WRUN put "$WORK/gate-cmds.sh" "$_g/gate-cmds.sh" >> "$_wl" 2>&1 || { WRUN stop >> "$_wl" 2>&1; warm_unlock; WARM_WHY="warm put failed (gate-cmds)"; return 1; }
-    _c0=$(stat -f %z "$WARM_STATE/serial.log" 2>/dev/null || echo 0)
+    _c0=$(file_size "$WARM_STATE/serial.log")
     if ! WRUN --timeout=300 guest:/bin/sh "$_g/stage.sh" >> "$_wl" 2>&1; then
         WRUN stop >> "$_wl" 2>&1; warm_unlock; WARM_WHY="warm staging failed (see warm.log)"; return 1
     fi
     if ! WRUN --timeout=120 guest:/bin/sh "$_g/swap.sh" >> "$_wl" 2>&1; then
-        # a broken system library can stop mv itself; the snapshot disk resets on stop
         WRUN stop >> "$_wl" 2>&1; warm_unlock; WARM_WHY="warm swap failed (artifact breaks basic tools?)"; return 1
     fi
     note "warm: probes running (timeout ${TS}s)"
@@ -477,10 +544,12 @@ fi
 
 _w=$((T3 - T0))
 _now=$(date '+%Y-%m-%d %H:%M:%S %Z')
+mkdir -p "$FLEET/test-results"
+_ksha=$(sha256_file "$BASE/System/Library/Kernels/kernel" | cut -c1-16)
 {
     printf '\n## REQ-RUN %s r%s %s %s\n' "$LANE" "$ROUND" "$VERDICT" "$_now"
     printf -- '- req: ../fleet/test-requests/%s.md mtime=%s tester=%s\n' "$LANE" "$_mt" "$TESTER"
-    printf -- '- baseline: ../build/sysroot-arm64-good kernel=%s\n' "$(shasum -a 256 "$BASE/System/Library/Kernels/kernel" 2>/dev/null | cut -c1-16)"
+    printf -- '- baseline: ../build/sysroot-arm64-good kernel=%s\n' "$_ksha"
     printf -- '- path: %s%s\n' "$PATHMODE" "${WARM_WHY:+ (cold because: $WARM_WHY)}"
     printf -- '- artifacts overlaid: %s\n' "$NART"
     printf -- '- probes: %s/%s matched%s\n' "$NOK" "$NPROBES" "${WHY:+; why: $WHY}"
@@ -492,6 +561,10 @@ _now=$(date '+%Y-%m-%d %H:%M:%S %Z')
 printf '| REQ-%s-r%s (%s) | %s | baseline clone + %s artifacts | not run | not run | not run | req-run %s: %s/%s probes%s | R9 |\n' \
     "$LANE" "$ROUND" "$TESTER" "$(date '+%Y-%m-%d %H:%M')" "$NART" "$VERDICT" "$NOK" "$NPROBES" "${WHY:+ ($WHY)}" \
     >> "$FLEET/test-results/SUMMARY.md"
+
+if [ "$DRY" != 1 ] && [ -n "${_claim:-}" ] && [ -d "$_claim" ]; then
+    printf '%s %s\n' "$VERDICT" "$_now" > "$_claim/done" 2>/dev/null || true
+fi
 
 [ "$KEEP" = 1 ] || rm -rf "$CLONE"
 
