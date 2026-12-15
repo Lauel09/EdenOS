@@ -1107,13 +1107,11 @@ extern void _vproc_transaction_begin(void);
 extern void _vproc_transaction_end(void);
 
 static int xpc_tx_depth;
-static bool xpc_tx_interrupted;
 
 void
 xpc_transaction_begin(void)
 {
 	xpc_tx_depth++;
-	xpc_tx_interrupted = false;
 	_vproc_transaction_begin();
 }
 
@@ -1125,13 +1123,14 @@ xpc_transaction_end(void)
 	_vproc_transaction_end();
 }
 
-/* Host probes (C117): with no transaction outstanding (or clean
- * exit interrupted), try_exit_clean exits the process with
- * status 0; while a transaction is open it returns false. */
+/* Host probes (C117, C199): try_exit_clean exits the process with
+ * status 0 when no transaction is outstanding; while one is open it
+ * returns false. interrupt_clean_exit does not change that (C199
+ * host probe: interrupt then try still exits). */
 bool
 xpc_transaction_try_exit_clean(void)
 {
-	if (xpc_tx_depth == 0 && !xpc_tx_interrupted)
+	if (xpc_tx_depth == 0)
 		exit(0);
 	return (false);
 }
@@ -1145,7 +1144,8 @@ xpc_transaction_exit_clean(void)
 void
 xpc_transaction_interrupt_clean_exit(void)
 {
-	xpc_tx_interrupted = true;
+	/* No deferred clean exit exists to interrupt: try_exit_clean
+	 * decides immediately (host probe C199). */
 }
 
 static void
