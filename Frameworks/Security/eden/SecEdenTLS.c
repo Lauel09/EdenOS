@@ -1084,6 +1084,22 @@ OSStatus SSLGetPeerDomainName(SSLContextRef context, char *peerName, size_t *pee
     return 0;
 }
 
+OSStatus SSLCopyRequestedPeerNameLength(SSLContextRef context, size_t *peerNameLen) {
+    if (!is_ssl_ctx(context) || !peerNameLen) return ERR_PARAM2;
+    *peerNameLen = context->peerDomain ? strlen(context->peerDomain) : 0;
+    return 0;
+}
+
+OSStatus SSLCopyRequestedPeerName(SSLContextRef context, char *peerName, size_t *peerNameLen) {
+    if (!is_ssl_ctx(context) || !peerNameLen) return ERR_PARAM2;
+    size_t need = context->peerDomain ? strlen(context->peerDomain) : 0;
+    if (!peerName) { *peerNameLen = need; return errSSLBufferOverflow; }
+    if (*peerNameLen < need) return errSSLBufferOverflow;
+    if (need) memcpy(peerName, context->peerDomain, need);
+    *peerNameLen = need;
+    return 0;
+}
+
 OSStatus SSLSetCertificate(SSLContextRef context, CFArrayRef certRefs) {
     if (!is_ssl_ctx(context)) return ERR_PARAM2;
     if (context->clientCerts) CFRelease(context->clientCerts);

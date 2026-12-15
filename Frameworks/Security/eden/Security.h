@@ -434,6 +434,8 @@ typedef struct __SecKeychain *SecKeychainRef;
 OSStatus SecItemImport(CFDataRef importedData, CFStringRef fileNameOrExtension, SecExternalFormat *inputFormat, SecExternalItemType *itemType, SecItemImportExportFlags flags, const SecItemImportExportKeyParameters *keyParams, SecKeychainRef importKeychain, CFArrayRef *outItems);
 OSStatus SecPKCS12Import(CFDataRef pkcs12_data, CFDictionaryRef options, CFArrayRef *items);
 OSStatus SecItemExport(CFTypeRef secItemOrArray, SecExternalFormat outputFormat, SecItemImportExportFlags flags, const SecItemImportExportKeyParameters *keyParams, CFDataRef *exportedData);
+OSStatus SecKeychainItemExport(CFTypeRef keychainItemOrArray, SecExternalFormat outputFormat, SecItemImportExportFlags flags, const SecItemImportExportKeyParameters *keyParams, CFDataRef *exportedData);
+OSStatus SecKeychainItemImport(CFDataRef importedData, CFStringRef originalFileName, SecExternalFormat *inputFormat, SecExternalItemType *itemType, SecItemImportExportFlags flags, const SecItemImportExportKeyParameters *keyParams, SecKeychainRef importKeychain, CFArrayRef *outItems);
 
 typedef struct SSLContext *SSLContextRef;
 typedef void *SSLConnectionRef;
@@ -521,6 +523,8 @@ OSStatus SSLSetIOFuncs(SSLContextRef context, SSLReadFunction readFunc, SSLWrite
 OSStatus SSLSetPeerDomainName(SSLContextRef context, const char *peerName, size_t peerNameLen);
 OSStatus SSLGetPeerDomainNameLength(SSLContextRef context, size_t *peerNameLen);
 OSStatus SSLGetPeerDomainName(SSLContextRef context, char *peerName, size_t *peerNameLen);
+OSStatus SSLCopyRequestedPeerNameLength(SSLContextRef ctx, size_t *peerNameLen);
+OSStatus SSLCopyRequestedPeerName(SSLContextRef context, char *peerName, size_t *peerNameLen);
 OSStatus SSLSetCertificate(SSLContextRef context, CFArrayRef certRefs);
 OSStatus SSLSetSessionOption(SSLContextRef context, SSLSessionOption option, Boolean value);
 OSStatus SSLGetSessionOption(SSLContextRef context, SSLSessionOption option, Boolean *value);
@@ -736,6 +740,59 @@ OSStatus SecKeyGetCSPHandle(SecKeyRef key, CSSM_CSP_HANDLE *cspHandle);
 typedef uint32_t CSSM_ALGORITHMS;
 typedef uint32_t CSSM_CC_HANDLE;
 typedef uint32_t CSSM_KEYUSE;
+
+/* CSSM module bootstrap (macOS declares these in cssmtype.h / cssmapi.h). */
+typedef int32_t CSSM_RETURN;
+typedef intptr_t CSSM_INTPTR;
+typedef CSSM_INTPTR CSSM_HANDLE, *CSSM_HANDLE_PTR;
+typedef CSSM_HANDLE CSSM_MODULE_HANDLE, *CSSM_MODULE_HANDLE_PTR;
+typedef size_t CSSM_SIZE;
+typedef struct cssm_guid { uint32_t Data1; uint16_t Data2; uint16_t Data3; uint8_t Data4[8]; } CSSM_GUID, *CSSM_GUID_PTR;
+typedef struct cssm_version { uint32_t Major; uint32_t Minor; } CSSM_VERSION, *CSSM_VERSION_PTR;
+typedef uint32_t CSSM_SERVICE_MASK;
+typedef CSSM_SERVICE_MASK CSSM_SERVICE_TYPE;
+typedef uint32_t CSSM_ATTACH_FLAGS;
+typedef uint32_t CSSM_KEY_HIERARCHY;
+typedef uint32_t CSSM_PVC_MODE;
+typedef uint32_t CSSM_PRIVILEGE_SCOPE;
+typedef uint64_t CSSM_PRIVILEGE;
+typedef struct cssm_subservice_uid { CSSM_GUID Guid; CSSM_VERSION Version; uint32_t SubserviceId; CSSM_SERVICE_TYPE SubserviceType; } CSSM_SUBSERVICE_UID, *CSSM_SUBSERVICE_UID_PTR;
+typedef struct cssm_memory_funcs {
+    void *(*malloc_func)(CSSM_SIZE size, void *allocref);
+    void (*free_func)(void *memblock, void *allocref);
+    void *(*realloc_func)(void *memblock, CSSM_SIZE size, void *allocref);
+    void *(*calloc_func)(uint32_t num, CSSM_SIZE size, void *allocref);
+    void *AllocRef;
+} CSSM_MEMORY_FUNCS, *CSSM_MEMORY_FUNCS_PTR;
+typedef CSSM_MEMORY_FUNCS CSSM_API_MEMORY_FUNCS;
+typedef CSSM_API_MEMORY_FUNCS *CSSM_API_MEMORY_FUNCS_PTR;
+typedef void (*CSSM_PROC_ADDR)(void);
+typedef char CSSM_STRING[68];
+typedef struct cssm_func_name_addr { CSSM_STRING Name; CSSM_PROC_ADDR Address; } CSSM_FUNC_NAME_ADDR, *CSSM_FUNC_NAME_ADDR_PTR;
+typedef CSSM_RETURN (*CSSM_API_ModuleEventHandler)(const CSSM_GUID *ModuleGuid, void *AppNotifyCallbackCtx, uint32_t SubserviceId, CSSM_SERVICE_TYPE ServiceType, uint32_t EventType);
+enum {
+    CSSM_KEY_HIERARCHY_NONE = 0,
+    CSSM_PVC_NONE = 0,
+    CSSM_PRIVILEGE_SCOPE_NONE = 0,
+    CSSM_SERVICE_CSSM = 0x1,
+    CSSM_SERVICE_CSP = 0x2,
+    CSSM_SERVICE_DL = 0x4,
+    CSSM_SERVICE_CL = 0x8,
+    CSSM_SERVICE_TP = 0x10
+};
+extern const CSSM_GUID gGuidCssm, gGuidAppleFileDL, gGuidAppleCSP, gGuidAppleCSPDL, gGuidAppleX509CL, gGuidAppleX509TP;
+CSSM_RETURN CSSM_Init(const CSSM_VERSION *Version, CSSM_PRIVILEGE_SCOPE Scope, const CSSM_GUID *CallerGuid, CSSM_KEY_HIERARCHY KeyHierarchy, CSSM_PVC_MODE *PvcPolicy, const void *Reserved);
+CSSM_RETURN CSSM_Terminate(void);
+CSSM_RETURN CSSM_ModuleLoad(const CSSM_GUID *ModuleGuid, CSSM_KEY_HIERARCHY KeyHierarchy, CSSM_API_ModuleEventHandler AppNotifyCallback, void *AppNotifyCallbackCtx);
+CSSM_RETURN CSSM_ModuleUnload(const CSSM_GUID *ModuleGuid, CSSM_API_ModuleEventHandler AppNotifyCallback, void *AppNotifyCallbackCtx);
+CSSM_RETURN CSSM_ModuleAttach(const CSSM_GUID *ModuleGuid, const CSSM_VERSION *Version, const CSSM_API_MEMORY_FUNCS *MemoryFuncs, uint32_t SubserviceID, CSSM_SERVICE_TYPE SubServiceType, CSSM_ATTACH_FLAGS AttachFlags, CSSM_KEY_HIERARCHY KeyHierarchy, CSSM_FUNC_NAME_ADDR *FunctionTable, uint32_t NumFunctionTable, const void *Reserved, CSSM_MODULE_HANDLE_PTR NewModuleHandle);
+CSSM_RETURN CSSM_ModuleDetach(CSSM_MODULE_HANDLE ModuleHandle);
+CSSM_RETURN CSSM_GetAPIMemoryFunctions(CSSM_MODULE_HANDLE AddInHandle, CSSM_API_MEMORY_FUNCS_PTR AppMemoryFuncs);
+CSSM_RETURN CSSM_GetModuleGUIDFromHandle(CSSM_MODULE_HANDLE ModuleHandle, CSSM_GUID_PTR ModuleGUID);
+CSSM_RETURN CSSM_GetSubserviceUIDFromHandle(CSSM_MODULE_HANDLE ModuleHandle, CSSM_SUBSERVICE_UID_PTR SubserviceUID);
+CSSM_RETURN CSSM_SetPrivilege(CSSM_PRIVILEGE Privilege);
+CSSM_RETURN CSSM_GetPrivilege(CSSM_PRIVILEGE *Privilege);
+CSSM_RETURN CSSM_ListAttachedModuleManagers(uint32_t *NumberOfModuleManagers, CSSM_GUID_PTR ModuleManagerGuids);
 SecKeyRef SecKeyDeriveFromPassword(CFStringRef password, CFDictionaryRef parameters, CFErrorRef *error);
 CFDataRef SecKeyWrapSymmetric(SecKeyRef keyToWrap, SecKeyRef wrappingKey, CFDictionaryRef parameters, CFErrorRef *error);
 SecKeyRef SecKeyUnwrapSymmetric(CFDataRef *keyToUnwrap, SecKeyRef unwrappingKey, CFDictionaryRef parameters, CFErrorRef *error);

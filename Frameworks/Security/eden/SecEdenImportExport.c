@@ -206,10 +206,15 @@ static int buf_tlv(Buf *out, uint8_t tag, const Buf *content) {
     return buf_put(out, &tag, 1) && buf_len(out, content->len) && buf_put(out, content->p, content->len);
 }
 
+static int buf_tlv_indef(Buf *out, uint8_t tag, const Buf *content) {
+    static const uint8_t eoc[2] = { 0, 0 };
+    return buf_put(out, &tag, 1) && buf_put(out, "\x80", 1) && buf_put(out, content->p, content->len) && buf_put(out, eoc, 2);
+}
+
 static CFDataRef pkcs7_export(CFArrayRef items) {
     static const uint8_t signedDataOid[] = { 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02 };
     static const uint8_t dataOid[] = { 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x01 };
-    Buf certs = { 0 }, sd = { 0 }, alg = { 0 }, ci = { 0 }, wrap = { 0 }, outer = { 0 };
+    Buf certs = { 0 }, ci = { 0 }, sd = { 0 }, oid = { 0 }, wrap1 = { 0 }, wrap2 = { 0 }, outer = { 0 };
     CFDataRef out = NULL;
     uint8_t one = 1;
     for (CFIndex i = 0; i < CFArrayGetCount(items); i++) {
@@ -221,24 +226,27 @@ static CFDataRef pkcs7_export(CFArrayRef items) {
         CFRelease(der);
         if (!ok) goto done;
     }
-    if (!buf_put(&sd, "\x02\x01", 2) || !buf_put(&sd, &one, 1)) goto done;
-    if (!buf_tlv(&sd, 0x31, &alg)) goto done;          // digestAlgorithms
-    if (!buf_put(&ci, "\x06\x09", 2) || !buf_put(&ci, dataOid, sizeof dataOid)) goto done;
-    Buf ciSeq = { 0 };
-    if (!buf_tlv(&ciSeq, 0x30, &ci) || !buf_put(&sd, ciSeq.p, ciSeq.len)) { free(ciSeq.p); goto done; }
+    if (!buf_put(&oid, "\x06\x09", 2) || !buf_put(&oid, dataOid, sizeof dataOid)) goto done;
+    Buf os = { 0 }, oct = { 0 }, ciSeq = { 0 };
+    if (!buf_tlv_indef(&os, 0x24, &oct) || !buf_tlv_indef(&oct, 0xa0, &os)) { free(os.p); free(oct.p); goto done; }
+    free(os.p);
+    if (!buf_put(&ci, oid.p, oid.len) || !buf_put(&ci, oct.p, oct.len)) { free(oct.p); goto done; }
+    free(oct.p);
+    if (!buf_tlv_indef(&ciSeq, 0x30, &ci)) { free(ciSeq.p); goto done; }
+    if (!buf_put(&sd, "\x02\x01", 2) || !buf_put(&sd, &one, 1)) { free(ciSeq.p); goto done; }
+    if (!buf_put(&sd, "\x31\x00", 2)) { free(ciSeq.p); goto done; }
+    if (!buf_put(&sd, ciSeq.p, ciSeq.len)) { free(ciSeq.p); goto done; }
     free(ciSeq.p);
-    if (certs.len && !buf_tlv(&sd, 0xa0, &certs)) goto done;  // certificates
-    if (!buf_tlv(&sd, 0x31, &alg)) goto done;          // signerInfos
+    if (certs.len && !buf_tlv(&sd, 0xa0, &certs)) goto done;
+    if (!buf_put(&sd, "\x31\x00", 2)) goto done;
     Buf sdSeq = { 0 };
-    if (!buf_tlv(&sdSeq, 0x30, &sd) || !buf_tlv(&wrap, 0xa0, &sdSeq)) { free(sdSeq.p); goto done; }
+    if (!buf_tlv_indef(&sdSeq, 0x30, &sd) || !buf_tlv_indef(&wrap1, 0xa0, &sdSeq)) { free(sdSeq.p); goto done; }
     free(sdSeq.p);
     if (!buf_put(&outer, "\x06\x09", 2) || !buf_put(&outer, signedDataOid, sizeof signedDataOid)) goto done;
-    if (!buf_put(&outer, wrap.p, wrap.len)) goto done;
-    Buf final = { 0 };
-    if (buf_tlv(&final, 0x30, &outer)) out = CFDataCreate(kCFAllocatorDefault, final.p, (CFIndex)final.len);
-    free(final.p);
+    if (!buf_put(&outer, wrap1.p, wrap1.len)) goto done;
+    if (buf_tlv_indef(&wrap2, 0x30, &outer)) out = CFDataCreate(kCFAllocatorDefault, wrap2.p, (CFIndex)wrap2.len);
 done:
-    free(certs.p); free(sd.p); free(alg.p); free(ci.p); free(wrap.p); free(outer.p);
+    free(certs.p); free(ci.p); free(sd.p); free(oid.p); free(wrap1.p); free(wrap2.p); free(outer.p);
     return out;
 }
 
@@ -1525,15 +1533,30 @@ OSStatus SecItemExport(CFTypeRef secItemOrArray, SecExternalFormat outputFormat,
         return IE_ERR_UNSUPPORTED_FORMAT;
     }
     if (CFGetTypeID(secItemOrArray) == SecCertificateGetTypeID()) {
-        if (outputFormat != kSecFormatX509Cert && outputFormat != kSecFormatUnknown) return IE_ERR_UNSUPPORTED_FORMAT;
+        if (outputFormat == kSecFormatOpenSSL || outputFormat == kSecFormatWrappedOpenSSL || outputFormat == kSecFormatSSH)
+            return IE_ERR_PARAM;
         CFDataRef der = SecCertificateCopyData((SecCertificateRef)secItemOrArray);
         if (!der) return IE_ERR_DECODE;
-        if (flags & kSecItemPemArmour) {
+        if (outputFormat == kSecFormatPKCS7) {
+            CFArrayRef arr = CFArrayCreate(kCFAllocatorDefault, (const void **)&secItemOrArray, 1, &kCFTypeArrayCallBacks);
+            if (!arr) { CFRelease(der); return IE_ERR_ALLOCATE; }
+            CFDataRef out = pkcs7_export(arr);
+            CFRelease(arr);
+            CFRelease(der);
+            if (!out) return IE_ERR_DECODE;
+            *exportedData = out;
+            return 0;
+        }
+        if (outputFormat == kSecFormatPEMSequence || (flags & kSecItemPemArmour)) {
             CFDataRef pem = pem_encode("CERTIFICATE", der);
             CFRelease(der);
             if (!pem) return IE_ERR_ALLOCATE;
             *exportedData = pem;
             return 0;
+        }
+        if (outputFormat != kSecFormatX509Cert && outputFormat != kSecFormatUnknown) {
+            CFRelease(der);
+            return IE_ERR_UNSUPPORTED_FORMAT;
         }
         *exportedData = der;
         return 0;
@@ -1557,4 +1580,12 @@ OSStatus SecItemExport(CFTypeRef secItemOrArray, SecExternalFormat outputFormat,
         return 0;
     }
     return IE_ERR_UNSUPPORTED_FORMAT;
+}
+
+OSStatus SecKeychainItemExport(CFTypeRef keychainItemOrArray, SecExternalFormat outputFormat, SecItemImportExportFlags flags, const SecItemImportExportKeyParameters *keyParams, CFDataRef *exportedData) {
+    return SecItemExport(keychainItemOrArray, outputFormat, flags, keyParams, exportedData);
+}
+
+OSStatus SecKeychainItemImport(CFDataRef importedData, CFStringRef originalFileName, SecExternalFormat *inputFormat, SecExternalItemType *itemType, SecItemImportExportFlags flags, const SecItemImportExportKeyParameters *keyParams, SecKeychainRef importKeychain, CFArrayRef *outItems) {
+    return SecItemImport(importedData, originalFileName, inputFormat, itemType, flags, keyParams, importKeychain, outItems);
 }
