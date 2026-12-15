@@ -7,7 +7,9 @@
 #import <CoreGraphics/CGDataProvider.h>
 #import <Foundation/Foundation.h>
 #include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
+#include <unistd.h>
 
 const CFStringRef kCTFontManagerBundleIdentifier = (CFStringRef)@"CTFontManagerBundleIdentifier";
 const CFStringRef kCTFontManagerErrorDomain = (CFStringRef)@"com.apple.CoreText.CTFontManagerErrorDomain";
@@ -447,6 +449,171 @@ bool CTFontManagerUnregisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope
     return all;
 }
 
+/* ---- blocks-based registration (macOS 10.15) ---- */
+
+static CFErrorRef _EdenCreateFontManagerError(CFIndex code, CFStringRef domain, CFTypeRef item, CFStringRef itemKey, CFStringRef description, CFStringRef reason) {
+    CFMutableDictionaryRef info = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    /* Apple's errors carry a CFArray of the failing URLs/descriptors, not the
+       item itself (CTFontManager.h: "Each error will contain a CFArray"). */
+    if (item && itemKey) {
+        CFArrayRef items = CFArrayCreate(NULL, (const void **)&item, 1, &kCFTypeArrayCallBacks);
+        if (items) {
+            CFDictionarySetValue(info, itemKey, items);
+            CFRelease(items);
+        }
+    }
+    if (description) CFDictionarySetValue(info, CFSTR("NSLocalizedDescription"), description);
+    if (reason) CFDictionarySetValue(info, CFSTR("NSLocalizedFailureReason"), reason);
+    CFErrorRef error = CFErrorCreate(NULL, domain, code, info);
+    CFRelease(info);
+    return error;
+}
+
+static void _EdenAppendFontManagerError(CFMutableArrayRef errors, CFIndex code, CFStringRef domain, CFTypeRef item, CFStringRef itemKey) {
+    CFStringRef description = NULL, reason = NULL;
+    if (CFEqual(domain, kCTFontManagerErrorDomain)) {
+        switch (code) {
+            case kCTFontManagerErrorFileNotFound:
+                description = CFSTR("The file does not exist at the specified URL.");
+                reason = CFSTR("Font registration was unsuccessful.");
+                break;
+            case kCTFontManagerErrorUnrecognizedFormat:
+                description = CFSTR("The file is not a recognized or supported font file format.");
+                reason = CFSTR("Font registration was unsuccessful.");
+                break;
+            case kCTFontManagerErrorAlreadyRegistered:
+                description = CFSTR("The file has already been registered in the specified scope.");
+                reason = CFSTR("Font registration was unsuccessful.");
+                break;
+            case kCTFontManagerErrorNotRegistered:
+                description = CFSTR("The file is not registered in the specified scope.");
+                reason = CFSTR("Font unregistration was unsuccessful.");
+                break;
+            default:
+                break;
+        }
+    }
+    CFErrorRef error = _EdenCreateFontManagerError(code, domain, item, itemKey, description, reason);
+    if (error) {
+        CFArrayAppendValue(errors, error);
+        CFRelease(error);
+    }
+}
+
+/* Host probe: errors come one per input item, in input order; a repeated URL
+   registers on the first pass and reports already-registered on the second. */
+static void _EdenRegisterFontPath(NSString *path, CFTypeRef item, CFStringRef itemKey, CFMutableArrayRef errors) {
+    initState();
+    if (path != nil && [sRegisteredURLs containsObject:path]) {
+        _EdenAppendFontManagerError(errors, kCTFontManagerErrorAlreadyRegistered, kCTFontManagerErrorDomain, item, itemKey);
+        return;
+    }
+    if (path == nil || access([path fileSystemRepresentation], F_OK) != 0) {
+        _EdenAppendFontManagerError(errors, kCTFontManagerErrorFileNotFound, kCTFontManagerErrorDomain, item, itemKey);
+        return;
+    }
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    unsigned *offsets = NULL;
+    int faces = data ? faceOffsets((CFDataRef)data, &offsets) : 0;
+    free(offsets);
+    if (faces <= 0) {
+        _EdenAppendFontManagerError(errors, kCTFontManagerErrorUnrecognizedFormat, kCTFontManagerErrorDomain, item, itemKey);
+        return;
+    }
+    [sRegisteredURLs addObject:path];
+}
+
+static void _EdenUnregisterFontPath(NSString *path, CFTypeRef item, CFStringRef itemKey, CFMutableArrayRef errors) {
+    initState();
+    if (path != nil && [sRegisteredURLs containsObject:path]) {
+        [sRegisteredURLs removeObject:path];
+        return;
+    }
+    _EdenAppendFontManagerError(errors, kCTFontManagerErrorNotRegistered, kCTFontManagerErrorDomain, item, itemKey);
+}
+
+static void _EdenAppendURLOrDescriptor(CFMutableArrayRef errors, CFTypeRef item, CFStringRef itemKey, bool unregister) {
+    CFURLRef url = NULL;
+    if (itemKey == kCTFontManagerErrorFontDescriptorsKey) {
+        CTFontDescriptorRef descriptor = (CTFontDescriptorRef)item;
+        url = descriptor ? (CFURLRef)CTFontDescriptorCopyAttribute(descriptor, kCTFontURLAttribute) : NULL;
+        if (url == NULL) {
+            _EdenAppendFontManagerError(errors, kCTFontManagerErrorInsufficientInfo, kCTFontManagerErrorDomain, item, itemKey);
+            return;
+        }
+    } else if (itemKey == kCTFontManagerErrorFontURLsKey) {
+        url = (CFURLRef)CFRetain(item);
+    }
+    if (url == NULL) return;
+    /* In the guest CFURLGetString(NSURL) has no file:// prefix even for file
+       URLs, so fall back to NSURL -isFileURL there (same reason as
+       _EdenCopyFontURLPath). */
+    CFStringRef string = CFURLGetString(url);
+    bool isFile = string != NULL && CFStringHasPrefix(string, CFSTR("file://"));
+    if (!isFile && [(id)url respondsToSelector:@selector(isFileURL)]) isFile = [(id)url isFileURL] ? true : false;
+    if (!isFile) {
+        /* Host probe: one non-file URL yields an invalid-data error and a
+           parameter error, each carrying the URL. */
+        _EdenAppendFontManagerError(errors, kCTFontManagerErrorInvalidFontData, kCTFontManagerErrorDomain, item, itemKey);
+        _EdenAppendFontManagerError(errors, -50, kCFErrorDomainOSStatus, item, itemKey);
+        CFRelease(url);
+        return;
+    }
+    NSString *path = _EdenCopyFontURLPath(url);
+    if (unregister) _EdenUnregisterFontPath(path, item, itemKey, errors);
+    else _EdenRegisterFontPath(path, item, itemKey, errors);
+    CFRelease(url);
+}
+
+static void _EdenRegisterOrUnregisterItems(CFArrayRef items, CTFontManagerScope scope, bool unregister, CFStringRef itemKey, bool (^handler)(CFArrayRef, bool)) {
+    initState();
+    if (items == NULL) return;
+    CFIndex count = CFArrayGetCount(items);
+    if (count == 0 && itemKey == kCTFontManagerErrorFontDescriptorsKey) {
+        /* Host probe: an empty descriptor array never calls the handler. */
+        return;
+    }
+    CFMutableArrayRef errors = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    if (count == 0) {
+        /* Host probe: an empty URL array reports EINVAL once. */
+        _EdenAppendFontManagerError(errors, EINVAL, kCFErrorDomainPOSIX, NULL, NULL);
+    } else if (scope == kCTFontManagerScopeProcess || unregister) {
+        for (CFIndex i = 0; i < count; i++)
+            _EdenAppendURLOrDescriptor(errors, CFArrayGetValueAtIndex(items, i), itemKey, unregister);
+    } else if (scope == kCTFontManagerScopeNone) {
+        for (CFIndex i = 0; i < count; i++)
+            _EdenAppendFontManagerError(errors, -50, kCFErrorDomainOSStatus, CFArrayGetValueAtIndex(items, i), itemKey);
+    } else {
+        static int warned = 0;
+        if (!warned) { warned = 1; fprintf(stderr, "[EDEN-UNIMPL] CTFontManager registration scope=%u\n", (unsigned)scope); }
+        for (CFIndex i = 0; i < count; i++)
+            _EdenAppendFontManagerError(errors, kCTFontManagerErrorUnsupportedScope, kCTFontManagerErrorDomain, CFArrayGetValueAtIndex(items, i), itemKey);
+    }
+    if (handler) handler(errors, true);
+    CFRelease(errors);
+}
+
+void CTFontManagerRegisterFontURLs(CFArrayRef fontURLs, CTFontManagerScope scope, bool enabled, bool (^registrationHandler)(CFArrayRef errors, bool done)) {
+    /* Host probe: process-scope matching ignores enabled (a disabled
+       registration still resolves and CTFontManagerGetScopeForURL says
+       process). */
+    (void)enabled;
+    _EdenRegisterOrUnregisterItems(fontURLs, scope, false, kCTFontManagerErrorFontURLsKey, registrationHandler);
+}
+
+void CTFontManagerUnregisterFontURLs(CFArrayRef fontURLs, CTFontManagerScope scope, bool (^registrationHandler)(CFArrayRef errors, bool done)) {
+    _EdenRegisterOrUnregisterItems(fontURLs, scope, true, kCTFontManagerErrorFontURLsKey, registrationHandler);
+}
+
+void CTFontManagerRegisterFontDescriptors(CFArrayRef fontDescriptors, CTFontManagerScope scope, bool enabled, bool (^registrationHandler)(CFArrayRef errors, bool done)) {
+    (void)enabled;
+    _EdenRegisterOrUnregisterItems(fontDescriptors, scope, false, kCTFontManagerErrorFontDescriptorsKey, registrationHandler);
+}
+
+void CTFontManagerUnregisterFontDescriptors(CFArrayRef fontDescriptors, CTFontManagerScope scope, bool (^registrationHandler)(CFArrayRef errors, bool done)) {
+    _EdenRegisterOrUnregisterItems(fontDescriptors, scope, true, kCTFontManagerErrorFontDescriptorsKey, registrationHandler);
+}
+
 bool CTFontManagerRegisterGraphicsFont(CGFontRef font, CFErrorRef *error) {
     (void)error;
     if (font == NULL) return false;
@@ -480,9 +647,12 @@ void CTFontManagerEnableFontDescriptors(CFArrayRef descriptors, bool enable) {
 }
 
 CTFontManagerScope CTFontManagerGetScopeForURL(CFURLRef fontURL) {
-    (void)fontURL;
-    /* The host logs "NOT IMPLEMENTED - GetFontScope" and returns 0. */
-    fprintf(stderr, "[EDEN-UNIMPL] CTFontManagerGetScopeForURL\n");
+    /* Host probe: process scope for a URL registered by any API (even a
+       disabled registration), none otherwise. */
+    if (fontURL == NULL) return kCTFontManagerScopeNone;
+    initState();
+    NSString *path = _EdenCopyFontURLPath(fontURL);
+    if (path != nil && [sRegisteredURLs containsObject:path]) return kCTFontManagerScopeProcess;
     return kCTFontManagerScopeNone;
 }
 
