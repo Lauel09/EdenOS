@@ -364,6 +364,25 @@ xpc_connection_resume(xpc_connection_t xconn)
 		}
 		return;
 	}
+
+	/* xpc_connection_create(name) defers the Mach lookup to the
+	 * first resume (the host connects lazily); without a port the
+	 * receive source cannot be created. A failed lookup takes the
+	 * INVALID_STATE branch below, as create_mach_service does. */
+	if (conn->xc_local_port == 0 && conn->xc_name != NULL &&
+	    conn->xc_parent == NULL &&
+	    !(conn->xc_flags & (XPC_CONNECTION_MACH_SERVICE_LISTENER |
+	    XPC_CONNECTION_INVALID_STATE))) {
+		if (transport->xt_lookup(conn->xc_name,
+		    &conn->xc_local_port, &conn->xc_remote_port) != 0) {
+			conn->xc_flags |= XPC_CONNECTION_INVALID_STATE;
+			xpc_connection_set_invalidation_reason(conn,
+			    "failed at lookup with error 3 - No such process");
+		} else {
+			conn->xc_remote_owned = true;
+		}
+	}
+
 	conn->xc_started = 1;
 
 	if (conn->xc_flags & XPC_CONNECTION_INVALID_STATE) {
@@ -970,12 +989,34 @@ xpc_endpoint_create(xpc_connection_t connection)
 	}
 }
 
+static bool
+xpc119_in_service_context(void)
+{
+	const char *svc = getenv("XPC_SERVICE_NAME");
+	char exe_path[1024];
+	uint32_t exe_size = sizeof(exe_path);
+
+	/* "0" is the value launchd sets for ordinary processes (host
+	 * probe: xpc_is_xpcservice stays false there). */
+	if (svc != NULL && strcmp(svc, "0") != 0)
+		return (true);
+	return (_NSGetExecutablePath(exe_path, &exe_size) == 0 &&
+	    strstr(exe_path, ".xpc/") != NULL);
+}
+
+/* Host probe (out/C119 explore): a directly-run (non-service)
+ * process reports false. Uses the same service-context stand-in
+ * as xpc_main below. */
+bool
+xpc_is_xpcservice(void)
+{
+	return (xpc119_in_service_context());
+}
+
 void
 xpc_main(xpc_connection_handler_t handler)
 {
-	char exe_path[1024];
-	uint32_t exe_size = sizeof(exe_path);
-	bool in_service = getenv("XPC_SERVICE_NAME") != NULL;
+	bool in_service = xpc119_in_service_context();
 
 	(void)handler;
 	/* Host probes (C117 explore12): a direct run (not launched by
@@ -985,10 +1026,6 @@ xpc_main(xpc_connection_handler_t handler)
 	 * the .xpc executable path / service env var stands in for
 	 * the launchd-spawned context so real services still enter
 	 * dispatch_main, while plain binaries match the host abort. */
-	if (!in_service &&
-	    _NSGetExecutablePath(exe_path, &exe_size) == 0 &&
-	    strstr(exe_path, ".xpc/") != NULL)
-		in_service = true;
 	if (!in_service) {
 		fprintf(stderr,
 		    "An XPC Service cannot be run directly.\n");

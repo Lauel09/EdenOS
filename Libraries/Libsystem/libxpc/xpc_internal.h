@@ -262,6 +262,7 @@ struct xpc_session_state {
 	void *		cancel_handler;	/* copied block, may be NULL */
 	xpc_object_t	cancel_error;	/* retained rich error, may be NULL */
 	xpc_object_t	endpoint;	/* endpoint sessions: retained until activated */
+	xpc_object_t	self;		/* self-retain while the wire block can run */
 	int		state;		/* 0 inactive, 1 active, 2 canceled */
 	bool		adopted_conn;	/* conn was adopted, not created here */
 };

@@ -153,6 +153,8 @@ mach_create_client_source(xpc_port_t port, void *context, dispatch_queue_t tq)
 
 	ret = dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV,
 	    (uintptr_t)mp, 0, tq);
+	if (ret == NULL)
+		return (NULL);
 
 	dispatch_set_context(ret, context);
 	dispatch_source_set_event_handler_f(ret, xpc_connection_recv_message);

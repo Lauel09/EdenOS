@@ -944,6 +944,19 @@ typedef struct xpc_object *xpc_rich_error_t;
 #define XPC113_SESSION_INACTIVE	1
 #define XPC113_LISTENER_INACTIVE 1
 
+/* Host probes (out/C119 explore3/4/5): setter/activate calls on an
+ * active or cancelled session or listener trap with SIGTRAP. */
+static void
+xpc119_misuse_trap(void)
+{
+#if defined(__arm64__) || defined(__aarch64__)
+	__asm__ volatile("brk #0");
+#elif defined(__x86_64__)
+	__asm__ volatile("int3");
+#endif
+	abort();
+}
+
 xpc_object_t
 _xpc_rich_error_create(const char *desc, bool can_retry)
 {
@@ -1542,10 +1555,23 @@ sess_wire_conn(xpc_object_t sess, struct xpc_session_state *ss,
 				handler(e);
 			return;
 		}
-		if (xpc_get_type(e) == XPC_TYPE_ERROR && st->state == 1) {
-			xpc_object_t err = rich_from_conn_error(st->conn, e);
-			sess_become_canceled(sess, st, err);
-			xpc_release(err);
+		if (xpc_get_type(e) == XPC_TYPE_ERROR) {
+			xpc_object_t self;
+
+			if (st->state == 1) {
+				xpc_object_t err =
+				    rich_from_conn_error(st->conn, e);
+				sess_become_canceled(sess, st, err);
+				xpc_release(err);
+			}
+			/* The connection delivers at most one final
+			 * error, so this block cannot run again: drop
+			 * the self-retain that kept the session alive
+			 * for it. */
+			self = st->self;
+			st->self = NULL;
+			if (self != NULL)
+				xpc_release(self);
 		}
 	});
 }
@@ -1569,6 +1595,10 @@ sess_try_activate(xpc_object_t sess, struct xpc_session_state *ss,
 		return (true);
 	if (ss->adopted_conn && ss->conn != NULL) {
 		ss->state = 1;
+		/* The wire block captures the session raw; this retain
+		 * keeps it alive until the connection's final error. */
+		if (ss->self == NULL)
+			ss->self = xpc_retain(sess);
 		if (ss->queue != NULL)
 			xpc_connection_set_target_queue(ss->conn, ss->queue);
 		sess_wire_conn(sess, ss, ss->conn);
@@ -1609,6 +1639,8 @@ sess_try_activate(xpc_object_t sess, struct xpc_session_state *ss,
 	}
 	ss->conn = conn;
 	ss->state = 1;
+	if (ss->self == NULL)
+		ss->self = xpc_retain(sess);
 	/* A target queue set before activation (host probe C117:
 	 * incoming handler runs on it) must apply to the endpoint
 	 * connection created here, which defaults elsewhere. */
@@ -1741,6 +1773,8 @@ xpc_session_activate(xpc_session_t session, xpc_rich_error_t *error_out)
 		rich_set_error(error_out, rich_lookup_error());
 		return (false);
 	}
+	if (ss->state != 0)
+		xpc119_misuse_trap();
 	return (sess_try_activate((xpc_object_t)session, ss,
 	    ss->endpoint != NULL, error_out));
 }
@@ -1787,6 +1821,8 @@ xpc_session_set_incoming_message_handler(xpc_session_t session,
 
 	if (ss == NULL)
 		return;
+	if (ss->state == 1)
+		xpc119_misuse_trap();
 	if (ss->incoming_handler != NULL)
 		_Block_release(ss->incoming_handler);
 	ss->incoming_handler = handler != NULL ? _Block_copy(handler) : NULL;
@@ -1800,6 +1836,8 @@ xpc_session_set_cancel_handler(xpc_session_t session,
 
 	if (ss == NULL)
 		return;
+	if (ss->state == 1)
+		xpc119_misuse_trap();
 	if (ss->cancel_handler != NULL)
 		_Block_release(ss->cancel_handler);
 	ss->cancel_handler = handler != NULL ? _Block_copy(handler) : NULL;
@@ -1813,6 +1851,8 @@ xpc_session_set_target_queue(xpc_session_t session,
 
 	if (ss == NULL)
 		return;
+	if (ss->state == 1)
+		xpc119_misuse_trap();
 	if (ss->queue != NULL)
 		dispatch_release(ss->queue);
 	ss->queue = target_queue != NULL ? target_queue :
@@ -1936,38 +1976,30 @@ rich_listener_error(void)
 {
 	return (_xpc_rich_error_create(
 	    "Unable to activate listener: failed at listener activation "
-	    "with error 1 - Operation not permitted", false));
+	    "with error 141 - Reentrancy avoided", false));
 }
 
+/* Create (once) the backing listener connection: a Mach-service
+ * listener connection for named listeners, a plain anonymous
+ * listener connection otherwise (host probes out/C119 explore2:
+ * anonymous listeners activate and serve endpoint clients). The
+ * connection is not resumed until activation. */
 static bool
-listener_try_activate(xpc_object_t listener,
-    struct xpc_listener_state *ls, xpc_rich_error_t *error_out)
+listener_ensure_conn(xpc_object_t listener,
+    struct xpc_listener_state *ls)
 {
 	xpc_connection_t conn;
-	struct xpc_connection *c;
 
-	if (ls->state == 2)
-		return (false);
-	if (ls->state == 1)
+	if (ls->conn != NULL)
 		return (true);
-	conn = xpc_connection_create_mach_service(ls->name, ls->queue,
-	    XPC_CONNECTION_MACH_SERVICE_LISTENER);
-	if (conn == NULL) {
-		xpc_object_t err = rich_listener_error();
-		ls->state = 2;
-		rich_set_error(error_out, err);
+	if (ls->name != NULL)
+		conn = xpc_connection_create_mach_service(ls->name, ls->queue,
+		    XPC_CONNECTION_MACH_SERVICE_LISTENER);
+	else
+		conn = xpc_connection_create(NULL, ls->queue);
+	if (conn == NULL)
 		return (false);
-	}
-	c = (struct xpc_connection *)conn;
-	if (c->xc_flags & XPC_CONNECTION_INVALID_STATE) {
-		xpc_object_t err = rich_listener_error();
-		xpc_release(conn);
-		ls->state = 2;
-		rich_set_error(error_out, err);
-		return (false);
-	}
 	ls->conn = conn;
-	ls->state = 1;
 	xpc_connection_set_event_handler(conn, ^(xpc_object_t e) {
 		struct xpc_listener_state *st = listener_state(listener);
 		void (^handler)(xpc_session_t);
@@ -1985,25 +2017,56 @@ listener_try_activate(xpc_object_t listener,
 		ss = sess_state(sess);
 		ss->conn = xpc_retain(e);
 		ss->adopted_conn = true;
-		ss->state = 1;
-		sess_wire_conn(sess, ss, (xpc_connection_t)e);
+		/* The peer session is inactive while the handler runs
+		 * (SDK listener.h): the handler sets its message
+		 * handler (or cancels it) before returning. */
 		handler((xpc_session_t)sess);
-		if (ss->state == 1 && ss->incoming_handler == NULL) {
+		if (ss->state == 2) {
+			/* Cancelled or rejected inside the handler. */
+		} else if (ss->incoming_handler == NULL) {
 			/* SDK: the handler must set a message handler or
 			 * cancel the peer; host traps otherwise. Eden
 			 * cancels the peer session instead of trapping. */
 			xpc_session_cancel((xpc_session_t)sess);
-		} else if (ss->state == 1) {
+		} else {
+			sess_try_activate(sess, ss, false, NULL);
 			xpc_connection_resume((xpc_connection_t)e);
 		}
 		xpc_release(sess);
 	});
-	xpc_connection_resume(conn);
 	return (true);
 }
 
-xpc_listener_t
-xpc_listener_create(const char *service, dispatch_queue_t target_queue,
+static bool
+listener_try_activate(xpc_object_t listener,
+    struct xpc_listener_state *ls, xpc_rich_error_t *error_out)
+{
+	struct xpc_connection *c;
+
+	if (ls->state == 2)
+		return (false);
+	if (ls->state == 1)
+		return (true);
+	if (!listener_ensure_conn(listener, ls)) {
+		xpc_object_t err = rich_listener_error();
+		ls->state = 2;
+		rich_set_error(error_out, err);
+		return (false);
+	}
+	c = (struct xpc_connection *)ls->conn;
+	if (c->xc_flags & XPC_CONNECTION_INVALID_STATE) {
+		xpc_object_t err = rich_listener_error();
+		ls->state = 2;
+		rich_set_error(error_out, err);
+		return (false);
+	}
+	ls->state = 1;
+	xpc_connection_resume(ls->conn);
+	return (true);
+}
+
+static xpc_listener_t
+listener_create_common(const char *service, dispatch_queue_t target_queue,
     uint64_t flags, void (^incoming_session_handler)(xpc_session_t),
     xpc_rich_error_t *error_out)
 {
@@ -2011,14 +2074,14 @@ xpc_listener_create(const char *service, dispatch_queue_t target_queue,
 	xpc_object_t listener;
 	xpc_u val;
 
-	if (service == NULL) {
-		rich_set_error(error_out, rich_listener_error());
-		return (NULL);
-	}
+	/* Host probes (out/C119 explore4/5): a NULL incoming handler
+	 * traps at creation, named and anonymous alike. */
+	if (incoming_session_handler == NULL)
+		xpc119_misuse_trap();
 	ls = calloc(1, sizeof(*ls));
 	if (ls == NULL)
 		return (NULL);
-	ls->name = strdup(service);
+	ls->name = service != NULL ? strdup(service) : NULL;
 	ls->queue = target_queue != NULL ? target_queue :
 	    dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0);
 	dispatch_retain(ls->queue);
@@ -2041,6 +2104,47 @@ xpc_listener_create(const char *service, dispatch_queue_t target_queue,
 	return ((xpc_listener_t)listener);
 }
 
+xpc_listener_t
+xpc_listener_create(const char *service, dispatch_queue_t target_queue,
+    uint64_t flags, void (^incoming_session_handler)(xpc_session_t),
+    xpc_rich_error_t *error_out)
+{
+	if (service == NULL) {
+		rich_set_error(error_out, rich_listener_error());
+		return (NULL);
+	}
+	return (listener_create_common(service, target_queue, flags,
+	    incoming_session_handler, error_out));
+}
+
+/* SPI behind the Swift XPCListener(targetQueue:options:
+ * incomingSessionHandler:) init (SDK XPC.swiftmodule
+ * package.swiftinterface). Host probes (out/C119 explore2/5):
+ * (queue, flags, handler, error_out) creates a listener described
+ * as Listener<(anonymous)>(Active|Inactive) that serves endpoint
+ * clients. */
+xpc_listener_t
+xpc_listener_create_anonymous(dispatch_queue_t target_queue,
+    uint64_t flags, void (^incoming_session_handler)(xpc_session_t),
+    xpc_rich_error_t *error_out)
+{
+	return (listener_create_common(NULL, target_queue, flags,
+	    incoming_session_handler, error_out));
+}
+
+/* Host probes (out/C119 explore2/3): vendored for inactive and
+ * cancelled listeners too. */
+xpc_endpoint_t
+xpc_listener_create_endpoint(xpc_listener_t listener)
+{
+	struct xpc_listener_state *ls =
+	    listener_state((xpc_object_t)listener);
+
+	if (ls == NULL || !listener_ensure_conn((xpc_object_t)listener, ls))
+		return (NULL);
+	return (xpc_endpoint_create(ls->conn));
+}
+
 bool
 xpc_listener_activate(xpc_listener_t listener, xpc_rich_error_t *error_out)
 {
@@ -2049,6 +2153,8 @@ xpc_listener_activate(xpc_listener_t listener, xpc_rich_error_t *error_out)
 
 	if (ls == NULL)
 		return (false);
+	if (ls->state != 0)
+		xpc119_misuse_trap();
 	return (listener_try_activate((xpc_object_t)listener, ls, error_out));
 }
 
@@ -2061,11 +2167,29 @@ xpc_listener_cancel(xpc_listener_t listener)
 	if (ls == NULL || ls->state == 2)
 		return;
 	ls->state = 2;
-	if (ls->conn != NULL) {
+	if (ls->conn != NULL)
 		xpc_connection_cancel(ls->conn);
-		xpc_release(ls->conn);
-		ls->conn = NULL;
-	}
+	/* The connection reference is kept (released when the
+	 * listener object is destroyed) so xpc_listener_create_endpoint
+	 * still vends an endpoint, as on the host. */
+}
+
+void
+xpc_listener_set_incoming_session_handler(xpc_listener_t listener,
+    void (^handler)(xpc_session_t))
+{
+	struct xpc_listener_state *ls =
+	    listener_state((xpc_object_t)listener);
+
+	if (ls == NULL)
+		return;
+	/* Host probes (out/C119 explore3/5): replacing the handler on
+	 * an inactive listener works; on an active one it traps. */
+	if (ls->state == 1)
+		xpc119_misuse_trap();
+	if (ls->incoming_handler != NULL)
+		_Block_release(ls->incoming_handler);
+	ls->incoming_handler = handler != NULL ? _Block_copy(handler) : NULL;
 }
 
 char *
@@ -2087,7 +2211,16 @@ xpc_listener_copy_description(xpc_listener_t listener)
 void
 xpc_listener_reject_peer(xpc_session_t peer, const char *reason)
 {
+	struct xpc_session_state *ss = sess_state((xpc_object_t)peer);
+
 	(void)reason;
+	/* Queue an interruption for the client before tearing the peer
+	 * down: xpc_session_cancel flushes the held send queue, and the
+	 * client's pending reply then fails with INTERRUPTED (the host
+	 * returns NULL from the sync send with a rich error). */
+	if (ss != NULL && ss->conn != NULL && ss->state != 2)
+		xpc_connection_send_message(ss->conn,
+		    xpc_dictionary_create(NULL, NULL, 0));
 	xpc_session_cancel(peer);
 }
 

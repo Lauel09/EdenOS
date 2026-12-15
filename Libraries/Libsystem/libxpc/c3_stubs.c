@@ -251,10 +251,7 @@ long xpc_impersonate_user(void) { EDEN_UNIMPL_LOG("libxpc", xpc_impersonate_user
 long xpc_init_services(void) { EDEN_UNIMPL_LOG("libxpc", xpc_init_services); return 0; }
 long xpc_install_remote_hooks(void) { EDEN_UNIMPL_LOG("libxpc", xpc_install_remote_hooks); return 0; }
 long xpc_is_system_session(void) { EDEN_UNIMPL_LOG("libxpc", xpc_is_system_session); return 0; }
-long xpc_is_xpcservice(void) { EDEN_UNIMPL_LOG("libxpc", xpc_is_xpcservice); return 0; }
-long xpc_listener_create_anonymous(void) { EDEN_UNIMPL_LOG("libxpc", xpc_listener_create_anonymous); return 0; }
-long xpc_listener_create_endpoint(void) { EDEN_UNIMPL_LOG("libxpc", xpc_listener_create_endpoint); return 0; }
-long xpc_listener_set_incoming_session_handler(void) { EDEN_UNIMPL_LOG("libxpc", xpc_listener_set_incoming_session_handler); return 0; }
+
 long xpc_make_serialization(void) { EDEN_UNIMPL_LOG("libxpc", xpc_make_serialization); return 0; }
 long xpc_make_serialization_with_ool(void) { EDEN_UNIMPL_LOG("libxpc", xpc_make_serialization_with_ool); return 0; }
 long xpc_pipe_create_reply_from_port(void) { EDEN_UNIMPL_LOG("libxpc", xpc_pipe_create_reply_from_port); return 0; }
