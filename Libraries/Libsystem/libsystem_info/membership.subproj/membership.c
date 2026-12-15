@@ -710,7 +710,6 @@ mbr_check_service_membership(const uuid_t user, const char *servicename, int *is
 #endif
 }
 
-#ifdef DS_AVAILABLE
 static char *
 ConvertBytesToDecimal(char *buffer, unsigned long long value)
 {
@@ -731,13 +730,11 @@ ConvertBytesToDecimal(char *buffer, unsigned long long value)
 
 	return temp;
 }
-#endif
 
 LIBINFO_EXPORT
 int
 mbr_sid_to_string(const nt_sid_t *sid, char *string)
 {
-#ifdef DS_AVAILABLE
 	char *current = string;
 	long long temp = 0;
 	int i;
@@ -766,16 +763,12 @@ mbr_sid_to_string(const nt_sid_t *sid, char *string)
 	}
 
 	return 0;
-#else
-	return EIO;
-#endif
 }
 
 LIBINFO_EXPORT
 int
 mbr_string_to_sid(const char *string, nt_sid_t *sid)
 {
-#ifdef DS_AVAILABLE
 	char *current = (char *)string+2;
 	int count = 0;
 	long long temp;
@@ -809,9 +802,6 @@ mbr_string_to_sid(const char *string, nt_sid_t *sid)
 	sid->sid_authcount = count;
 
 	return 0;
-#else
-	return EIO;
-#endif
 }
 
 int
