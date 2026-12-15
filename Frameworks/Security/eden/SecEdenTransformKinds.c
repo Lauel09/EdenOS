@@ -435,7 +435,9 @@ static SecTransformInstanceBlock codec_factory(CFStringRef name, SecTransformRef
                 });
         }
         SecTransformSetDataAction(ref, kSecTransformActionProcessData, ^CFTypeRef(CFTypeRef value) {
-            CFDataRef d = (CFDataRef)value;
+            /* The host codecs only take CFData input; any other type yields
+               empty output instead of being reinterpreted as data. */
+            CFDataRef d = value && CFGetTypeID(value) == CFDataGetTypeID() ? (CFDataRef)value : NULL;
             const unsigned char *in = d ? CFDataGetBytePtr(d) : NULL;
             size_t n = d ? (size_t)CFDataGetLength(d) : 0;
             if (ckind == K_ENC_BASE64 || ckind == K_ENC_BASE32) {

@@ -44,6 +44,7 @@ extern OSStatus SecTrustCreateWithCertificates(CFTypeRef, CFTypeRef, SecTrustRef
 #define ERR_CS_STATIC_NOT_FOUND -67068
 #define ERR_CS_UNSIGNED -67062
 #define ERR_CS_REQ_INVALID -67052
+#define ERR_CS_REQ_FAILED -67050
 #define ERR_CS_RESOURCES_NOT_FOUND -67056
 #define ERR_CS_UNIMPLEMENTED -67072
 #define ERR_CS_SIGNATURE_INVALID -67045
@@ -1726,11 +1727,72 @@ OSStatus SecCodeCheckValidityWithErrors(SecCodeRef code, uint32_t flags, SecRequ
     }
     return st;
 }
+/* Requirement matching against a parsed signature: 1 match, 0 no match,
+   -1 an expression Eden cannot decide yet. Cert, anchor and Info.plist
+   expressions only match when their subject exists on the code. */
+static int rexpr_match(RExpr *e, SliceInfo *ch) {
+    if (!e) return 0;
+    switch (e->kind) {
+    case R_TRUE: return 1;
+    case R_FALSE: return 0;
+    case R_AND: {
+        int l = rexpr_match(e->l, ch), r = rexpr_match(e->r, ch);
+        if (l == 0 || r == 0) return 0;
+        return (l < 0 || r < 0) ? -1 : 1;
+    }
+    case R_OR: {
+        int l = rexpr_match(e->l, ch), r = rexpr_match(e->r, ch);
+        if (l == 1 || r == 1) return 1;
+        return (l < 0 || r < 0) ? -1 : 0;
+    }
+    case R_NOT: {
+        int l = rexpr_match(e->l, ch);
+        return l < 0 ? -1 : !l;
+    }
+    case R_IDENT:
+        return ch->identifier && e->str && strcmp(ch->identifier, e->str) == 0 ? 1 : 0;
+    case R_CDHASH: {
+        int tl = trunc_len(ch);
+        if (tl <= 0 || !e->data || e->dataLen != (uint32_t)tl) return 0;
+        return memcmp(ch->fullHash, e->data, (size_t)tl) == 0 ? 1 : 0;
+    }
+    case R_ANCHOR_APPLE: case R_ANCHOR_TRUSTED: case R_ANCHOR_GENERIC:
+    case R_CERT_GENERIC: case R_CERT_FIELD: case R_NOTARIZED:
+        return 0;
+    case R_INFO:
+        return -1;
+    default:
+        return -1;
+    }
+}
 OSStatus SecStaticCodeCheckValidity(SecStaticCodeRef code, uint32_t flags, SecRequirementRef req) {
-    (void)flags; (void)req;
+    (void)flags;
     if (!code || code->magic != STATIC_MAGIC) return ERR_CS_INVALID_OBJECT;
     if (!path_exists(code->url)) return ERR_CS_STATIC_NOT_FOUND;
-    return 0;
+    if (req && CFGetTypeID(req) != SecRequirementGetTypeID()) return ERR_CS_INVALID_OBJECT;
+    uint8_t *data = NULL;
+    size_t len = 0;
+    if (!load_file(code->url, &data, &len)) return ERR_CS_UNSIGNED;
+    SigInfo si;
+    parse_signature(data, len, &si);
+    free(data);
+    if (si.chosen < 0) { sig_free(&si); return ERR_CS_UNSIGNED; }
+    OSStatus st = 0;
+    if (req) {
+        struct __SecRequirement *r = (struct __SecRequirement *)req;
+        const uint8_t *blob = r->blob ? CFDataGetBytePtr(r->blob) : NULL;
+        CFIndex blen = r->blob ? CFDataGetLength(r->blob) : 0;
+        RExpr *e = (blob && blen > 0) ? rexpr_from_blob(blob, (size_t)blen) : NULL;
+        if (!e) {
+            st = ERR_CS_REQ_INVALID;
+        } else {
+            int m = rexpr_match(e, &si.slices[si.chosen]);
+            if (m != 1) st = ERR_CS_REQ_FAILED;
+            rexpr_free(e);
+        }
+    }
+    sig_free(&si);
+    return st;
 }
 OSStatus SecStaticCodeCheckValidityWithErrors(SecStaticCodeRef code, uint32_t flags, SecRequirementRef req, CFErrorRef *errors) {
     OSStatus st = SecStaticCodeCheckValidity(code, flags, req);

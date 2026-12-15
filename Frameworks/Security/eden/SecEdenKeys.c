@@ -691,7 +691,7 @@ SecKeyRef SecKeyCreateWithData(CFDataRef keyData, CFDictionaryRef attributes, CF
         if (!k) k = parse_spki_rsa_public(data, len);
         if (!k) k = parse_pkcs8(data, len);
     }
-    if (!k && len > 0 && data[0] == 0x04) {
+    if (!k && !(ktype && str_has_prefix(ktype, "42")) && len > 0 && data[0] == 0x04) {
         static const CFIndex coords[3] = {32, 48, 66};
         if (wantPriv) {
             for (int ci = 0; ci < 3 && !k; ci++) {
@@ -710,7 +710,7 @@ SecKeyRef SecKeyCreateWithData(CFDataRef keyData, CFDictionaryRef attributes, CF
                 }
             }
         }
-        if (!k) {
+        if (!k && !wantPriv) {
             for (int ci = 0; ci < 3 && !k; ci++) {
                 CFIndex c = coords[ci];
                 if (len != 1 + 2 * c) continue;
@@ -727,18 +727,16 @@ SecKeyRef SecKeyCreateWithData(CFDataRef keyData, CFDictionaryRef attributes, CF
             }
         }
     }
-    if (!k && (ktype && str_has_prefix(ktype, "73")) && (len == 32 || len == 48 || len == 66)) {
-        int curve = ec_curve_for_coord(len);
-        k = key_new();
-        if (k) {
-            struct __SecKey *kk = (struct __SecKey *)k;
-            kk->kind = 2; kk->keyClass = 1; kk->ecCurve = curve; kk->ecCoordLen = len;
-            kk->ecPriv = dupb(data, len);
-            kk->ecX = malloc(len); kk->ecY = malloc(len);
-            if (!kk->ecPriv || !kk->ecX || !kk->ecY || !sec_ec_pubkey(curve, kk->ecPriv, kk->ecX, kk->ecY)) { CFRelease(k); k = NULL; }
-        }
+    if (k) {
+        /* The declared key type and class must describe the parsed key:
+           the host rejects an EC key asked for as RSA (and vice versa) and
+           a public point asked for as private. */
+        struct __SecKey *kk = (struct __SecKey *)k;
+        bool typeMismatch =
+            (ktype && str_has_prefix(ktype, "42") && kk->kind != 1) ||
+            (ktype && str_has_prefix(ktype, "73") && kk->kind != 2);
+        if (typeMismatch || (wantPriv && kk->keyClass != 1)) { CFRelease(k); k = NULL; }
     }
-    (void)ktype;
     if (k) { ((struct __SecKey *)k)->permanent = true; key_registry_add(k); }
     if (!k && error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
     return k;
@@ -861,7 +859,9 @@ CFDictionaryRef SecKeyCopyAttributes(SecKeyRef key) {
     CFDictionarySetValue(d, CFSTR("modi"), kCFBooleanTrue);
     CFDictionarySetValue(d, CFSTR("next"), kCFBooleanFalse);
     CFDictionarySetValue(d, CFSTR("snrc"), kCFBooleanFalse);
-    CFDictionarySetValue(d, CFSTR("priv"), priv ? kCFBooleanTrue : kCFBooleanFalse);
+    /* The host reports kSecAttrIsPrivate true for every asymmetric key it
+       hands out, public ones included (imported or certificate-backed). */
+    CFDictionarySetValue(d, CFSTR("priv"), kCFBooleanTrue);
     if (k->fromCert) {
         CFDictionarySetValue(d, kSecAttrIsPermanent, kCFBooleanTrue);
         CFDictionarySetValue(d, CFSTR("priv"), kCFBooleanTrue);
