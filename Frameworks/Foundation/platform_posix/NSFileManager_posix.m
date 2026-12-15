@@ -501,6 +501,10 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
 }
 
 -(const char *)fileSystemRepresentationWithPath:(NSString *)path {
+    NSUInteger i, length = [path length];
+    for (i = 0; i < length; i++)
+        if ([path characterAtIndex:i] > 0x7f)
+            return [[path decomposedStringWithCanonicalMapping] cStringUsingEncoding:NSUTF8StringEncoding];
     return [path cStringUsingEncoding:NSUTF8StringEncoding];
 }
 

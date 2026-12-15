@@ -211,11 +211,13 @@ FOUNDATION_EXPORT const NSUInteger NSMaximumStringLength;
 
 - (NSString *)stringByReplacingPercentEscapesUsingEncoding:(NSStringEncoding)encoding;
 - (NSString *)stringByAddingPercentEscapesUsingEncoding:(NSStringEncoding)encoding;
+- (NSString *)stringByAddingPercentEncodingWithAllowedCharacters:(NSCharacterSet *)allowedCharacters;
 
 - (NSString *)stringByTrimmingCharactersInSet:(NSCharacterSet *)set;
 
 - (const char *)cStringUsingEncoding:(NSStringEncoding)encoding;
 - (BOOL)getCString:(char *)cString maxLength:(NSUInteger)maxLength encoding:(NSStringEncoding)encoding;
+- (BOOL)getFileSystemRepresentation:(char *)buffer maxLength:(NSUInteger)maxLength;
 
 - (NSString *)description;
 
@@ -226,6 +228,7 @@ FOUNDATION_EXPORT const NSUInteger NSMaximumStringLength;
     remainingRange:(NSRange *)remainingRange;
 - (void)getCString:(char *)buffer maxLength:(NSUInteger)maxLength;
 - (void)getCString:(char *)buffer;
+- (void)enumerateLinesUsingBlock:(void (^)(NSString *line, BOOL *stop))block;
 
 - (NSUInteger)cStringLength;
 - (const char *)cString;

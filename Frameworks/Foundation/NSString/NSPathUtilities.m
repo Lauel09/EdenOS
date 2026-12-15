@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSPathUtilities.h>
 #import <Foundation/NSFileManager.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSData.h>
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSPlatform.h>
 #import <Foundation/NSRaise.h>
@@ -108,32 +109,35 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 {
     NSUInteger selfLength = [self length];
 
-    if (selfLength == 0){
-        if (other) {
-            return [NSString stringWithString:other];
-        } else {
-            return @"";
-        }
-    }
+    if (selfLength == 0)
+        return other ? other : @"";
+
+    NSUInteger baseEnd = selfLength;
+    while (baseEnd > 0 && ISSLASH([self characterAtIndex:baseEnd - 1]))
+        baseEnd--;
+    if (baseEnd == 0)
+        baseEnd = 1;
 
     NSUInteger otherLength = [other length];
-    NSUInteger totalLength = selfLength + 1 + otherLength;
-    unichar characters[totalLength];
+    if (otherLength == 0)
+        return [self substringToIndex:baseEnd];
 
-    [self getCharacters:characters];
-    NSUInteger p = selfLength;
-    while (--p > 0 && ISSLASH(characters[p]));
-    if (!ISSLASH(characters[p])) {
-        ++p;
-    }
-    characters[p] = SLASH;
-    NSUInteger q = 0;
-    while (q < otherLength && ISSLASH([other characterAtIndex:q])) {
-        q++;
-    }
-    [other getCharacters:characters + p + 1 range:NSMakeRange(q, otherLength - q)];
+    NSUInteger otherStart = 0;
+    while (otherStart < otherLength && ISSLASH([other characterAtIndex:otherStart]))
+        otherStart++;
+    NSUInteger otherEnd = otherLength;
+    while (otherEnd > otherStart && ISSLASH([other characterAtIndex:otherEnd - 1]))
+        otherEnd--;
 
-    return [NSString stringWithCharacters:characters length:p + 1 - q + otherLength];
+    if (otherEnd == otherStart)
+        return [self substringToIndex:baseEnd];
+
+    NSString *base = [self substringToIndex:baseEnd];
+    NSString *tail = [other substringWithRange:NSMakeRange(otherStart, otherEnd - otherStart)];
+
+    if (ISSLASH([self characterAtIndex:baseEnd - 1]))
+        return [base stringByAppendingString:tail];
+    return [base stringByAppendingFormat:@"/%@", tail];
 }
 
 
@@ -309,6 +313,127 @@ extern char *NSString_unicodeToAnyCString(NSStringEncoding encoding,
 
 -(const char *)fileSystemRepresentation {
    return [[NSFileManager defaultManager] fileSystemRepresentationWithPath:self];
+}
+
+-(BOOL)getFileSystemRepresentation:(char *)buffer maxLength:(NSUInteger)maxLength {
+   NSData *data=[[self decomposedStringWithCanonicalMapping] dataUsingEncoding:NSUTF8StringEncoding];
+   NSUInteger length=[data length];
+
+   if(buffer==NULL || maxLength==0 || length==0 || length+1>maxLength)
+    return NO;
+
+   memcpy(buffer,[data bytes],length);
+   buffer[length]='\0';
+   return YES;
+}
+
+-(NSArray *)stringsByAppendingPaths:(NSArray *)paths {
+   NSUInteger i,count=[paths count];
+   NSMutableArray *result=[NSMutableArray arrayWithCapacity:count];
+
+   for(i=0;i<count;i++)
+    [result addObject:[self stringByAppendingPathComponent:[paths objectAtIndex:i]]];
+
+   return result;
+}
+
+-(NSUInteger)completePathIntoString:(NSString **)outputName caseSensitive:(BOOL)caseSensitive matchesIntoArray:(NSArray **)outputArray filterTypes:(NSArray *)filterTypes {
+   NSUInteger length=[self length];
+
+   if(length==0){
+    if(outputName!=NULL)
+     *outputName=nil;
+    if(outputArray!=NULL)
+     *outputArray=[NSArray array];
+    return 0;
+   }
+
+   NSString *parent,*partial;
+   if(ISSLASH([self characterAtIndex:length-1])){
+    NSUInteger end=length;
+    while(end>0 && ISSLASH([self characterAtIndex:end-1]))
+     end--;
+    parent=(end>0)?[self substringToIndex:end]:@"/";
+    partial=@"";
+   }
+   else {
+    parent=[self stringByDeletingLastPathComponent];
+    partial=[self lastPathComponent];
+   }
+
+   NSArray *names=[[NSFileManager defaultManager] contentsOfDirectoryAtPath:([parent length]>0)?parent:@"." error:NULL];
+   NSMutableArray *matches=[NSMutableArray array];
+   NSUInteger i,j,count=[names count];
+
+   for(i=0;i<count;i++){
+    NSString *name=[names objectAtIndex:i];
+    BOOL matchesPrefix;
+
+    if([partial length]==0)
+     matchesPrefix=YES;
+    else if(caseSensitive)
+     matchesPrefix=[name hasPrefix:partial];
+    else
+     matchesPrefix=[name rangeOfString:partial options:(NSCaseInsensitiveSearch|NSAnchoredSearch)].location!=NSNotFound;
+
+    if(!matchesPrefix)
+     continue;
+
+    if(filterTypes!=nil && [filterTypes count]>0){
+     NSString *extension=[name pathExtension];
+     BOOL matchesType=NO;
+
+     for(j=0;j<[filterTypes count];j++)
+      if([extension caseInsensitiveCompare:[filterTypes objectAtIndex:j]]==NSOrderedSame){
+       matchesType=YES;
+       break;
+      }
+
+     if(!matchesType)
+      continue;
+    }
+
+    [matches addObject:name];
+   }
+
+   NSMutableArray *paths=[NSMutableArray arrayWithCapacity:[matches count]];
+   for(i=0;i<[matches count];i++){
+    NSString *name=[matches objectAtIndex:i];
+
+    if([parent length]==0)
+     [paths addObject:name];
+    else
+     [paths addObject:[parent stringByAppendingPathComponent:name]];
+   }
+
+   NSString *common=nil;
+   if([paths count]>0){
+    common=[paths objectAtIndex:0];
+
+    for(i=1;i<[paths count];i++){
+     NSString *other=[paths objectAtIndex:i];
+     NSUInteger max=[common length]<[other length]?[common length]:[other length];
+     NSUInteger position=0;
+
+     while(position<max){
+      NSString *a=[common substringWithRange:NSMakeRange(position,1)];
+      NSString *b=[other substringWithRange:NSMakeRange(position,1)];
+
+      if(caseSensitive ? ![a isEqualToString:b] : [a caseInsensitiveCompare:b]!=NSOrderedSame)
+       break;
+      position++;
+     }
+
+     common=[common substringToIndex:position];
+    }
+   }
+
+   if(outputName!=NULL)
+    *outputName=common;
+   if(outputArray!=NULL)
+    *outputArray=paths;
+
+   return [paths count];
 }
 
 -(const uint16_t *)fileSystemRepresentationW {

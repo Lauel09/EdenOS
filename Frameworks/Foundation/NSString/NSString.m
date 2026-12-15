@@ -23,6 +23,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #include <math.h>
 
+#include <unicode/unorm2.h>
+
 #include <CoreFoundation/CFString.h>
 
 #import <Foundation/NSString.h>
@@ -1531,24 +1533,62 @@ static inline void reverseString(unichar *buf, NSUInteger len) {
    return NSMakeRange(0,0);
 }
 
+typedef enum {
+   NSNormalizationNFC,
+   NSNormalizationNFD,
+   NSNormalizationNFKC,
+   NSNormalizationNFKD
+} NSNormalizationForm2;
+
+static NSString *NSNormalizedString(NSString *self, NSNormalizationForm2 form) {
+   UErrorCode status = U_ZERO_ERROR;
+   const UNormalizer2 *normalizer;
+
+   switch (form) {
+      case NSNormalizationNFC: normalizer = unorm2_getNFCInstance(&status); break;
+      case NSNormalizationNFD: normalizer = unorm2_getNFDInstance(&status); break;
+      case NSNormalizationNFKC: normalizer = unorm2_getNFKCInstance(&status); break;
+      default: normalizer = unorm2_getNFKDInstance(&status); break;
+   }
+   if (U_FAILURE(status))
+      return nil;
+
+   NSUInteger length = [self length];
+   if (length == 0)
+      return @"";
+
+   unichar *chars = NSZoneMalloc(NULL, length * sizeof(unichar));
+   [self getCharacters:chars];
+   int32_t needed = unorm2_normalize(normalizer, chars, (int32_t)length, NULL, 0, &status);
+   if (status != U_BUFFER_OVERFLOW_ERROR && U_FAILURE(status)) {
+      NSZoneFree(NULL, chars);
+      return nil;
+   }
+   status = U_ZERO_ERROR;
+   unichar *resultChars = NSZoneMalloc(NULL, (needed + 1) * sizeof(unichar));
+   int32_t used = unorm2_normalize(normalizer, chars, (int32_t)length, resultChars, needed + 1, &status);
+   NSString *result = nil;
+   if (U_SUCCESS(status))
+      result = [NSString stringWithCharacters:resultChars length:used];
+   NSZoneFree(NULL, resultChars);
+   NSZoneFree(NULL, chars);
+   return result;
+}
+
 -(NSString *)precomposedStringWithCanonicalMapping {
-   NSUnimplementedMethod();
-   return 0;
+   return NSNormalizedString(self, NSNormalizationNFC);
 }
 
 -(NSString *)decomposedStringWithCanonicalMapping {
-   NSUnimplementedMethod();
-   return 0;
+   return NSNormalizedString(self, NSNormalizationNFD);
 }
 
 -(NSString *)precomposedStringWithCompatibilityMapping {
-   NSUnimplementedMethod();
-   return 0;
+   return NSNormalizedString(self, NSNormalizationNFKC);
 }
 
 -(NSString *)decomposedStringWithCompatibilityMapping {
-   NSUnimplementedMethod();
-   return 0;
+   return NSNormalizedString(self, NSNormalizationNFKD);
 }
 
 -(NSString *)description {
@@ -1798,6 +1838,53 @@ static inline void reverseString(unichar *buf, NSUInteger len) {
         string = [[[NSString alloc] initWithBytes:result length:resultLength encoding:NSASCIIStringEncoding] autorelease];
     }
     return string;
+}
+
+-(NSString *)stringByAddingPercentEncodingWithAllowedCharacters:(NSCharacterSet *)allowedCharacters {
+    static const char hex[]="0123456789ABCDEF";
+    NSData *utf8=[self dataUsingEncoding:NSUTF8StringEncoding];
+    const unsigned char *bytes=[utf8 bytes];
+    NSUInteger i,length=[utf8 length];
+    NSMutableData *result=[NSMutableData dataWithCapacity:length];
+
+    for(i=0;i<length;i++){
+        unsigned char code=bytes[i];
+
+        if(code<0x80 && [allowedCharacters characterIsMember:(unichar)code]){
+            [result appendBytes:&code length:1];
+        }
+        else {
+            char escaped[3];
+            escaped[0]='%';
+            escaped[1]=hex[(code>>4)&0xF];
+            escaped[2]=hex[code&0xF];
+            [result appendBytes:escaped length:3];
+        }
+    }
+    return [[[NSString alloc] initWithBytes:[result bytes] length:[result length] encoding:NSASCIIStringEncoding] autorelease];
+}
+
+-(void)enumerateLinesUsingBlock:(void (^)(NSString *line, BOOL *stop))block {
+    NSUInteger length=[self length];
+    NSUInteger start=0,i;
+    BOOL stop=NO;
+
+    if(length==0)
+        return;
+
+    for(i=0;i<length && !stop;i++){
+        unichar code=[self characterAtIndex:i];
+        BOOL separator=(code=='\n' || code=='\r' || code==0x2028 || code==0x2029 || code==0x0085);
+
+        if(separator){
+            block([self substringWithRange:NSMakeRange(start,i-start)],&stop);
+            if(code=='\r' && i+1<length && [self characterAtIndex:i+1]=='\n')
+                i++;
+            start=i+1;
+        }
+    }
+    if(start<length && !stop)
+        block([self substringWithRange:NSMakeRange(start,length-start)],&stop);
 }
 
 -(NSString *)stringByTrimmingCharactersInSet:(NSCharacterSet *)set {

@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+umask 022
+export LANG=en_IN.UTF-8
+out=/tmp/F118-probe.$$
+/usr/local/bin/F118-probe > "$out" 2>&1
+status=$?
+if [ $status -ne 0 ]; then
+    echo "F118-probe FAIL exit=$status"
+    head -n 80 "$out"
+    rm -f "$out"
+    exit 1
+fi
+if diff -u /usr/local/share/f118/F118-probe.host.txt "$out"; then
+    echo "F118-GATE PASS"
+    rm -f "$out"
+    exit 0
+fi
+echo "F118-GATE FAIL"
+rm -f "$out"
+exit 1

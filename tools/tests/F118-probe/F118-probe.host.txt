@@ -1,0 +1,56 @@
+L1 empty: 
+L2 abc: [abc]
+L3 ab_n_cd: [ab] [cd]
+L4 trailing_nl: [ab] [cd]
+L5 blank_mid: [a] [] [b]
+L6 crlf_cr: [a] [b] [c]
+L7 only_nl: []
+L8 ls_ps: [a] [b] [c]
+L9 nel: [a] [b]
+L10 trailing_cr: [a]
+L14 only_crlf: []
+L15 crlf_ab: [a] [b]
+F8 max0 ok=0
+R1 abc fsr=abc
+R2 cafe fsr hex=63616665cc81
+N1 nfc hex=636166c3a9
+N2 nfd hex=63616665cc81
+N3 nfkc hex=6669
+N4 nfkd hex=6669
+N5 hangul_nfc hex=eab080
+N6 hangul_nfd hex=e18492e185a1e186ab
+N7 empty nfd len=0
+L11 crlf_pair: [a] [] [b]
+L12 stop: [a] [b] [c]
+L13 stop_after_first: [a]
+F1 abc ok=1 hex=61626300
+F2 cafe ok=1 hex=63616665cc8100
+F3 cafe_nfd ok=1 hex=63616665cc8100
+F4 emoji ok=1 hex=f09f98807800
+F5 max3 ok=0
+F6 max4 ok=1 hex=61626300
+F7 empty ok=0 hex=
+P1 basic: a%20b%2Fc%3F%64%3D%C3%A9%F0%9F%98%80
+P2 empty: 
+P3 all_allowed: abc-._~
+P7 nonascii_allowed: a%C3%A9b
+P8 reserved_allowed: %61%%32%30%62
+P9 nul hex=6125303062 len=5
+P10 space_allowed: %61 %62
+S1 empty: 
+S2 tmp_x: dir/tmp dir/x
+S3 trailing: a/b a
+S4 abs: a/b
+S5 dbl_slash: a/b
+S6 root_x: /x
+S7 root_empty: /
+S8 empty_abs: /x
+S9 other_trail: a/b
+S10 other_slash: a
+S11 other_dbl: a/b
+K1 n=2 out=<TMP>/alpha matches=<TMP>/alpha.txt <TMP>/alphabet.txt
+K2 n=1 out=<TMP>/bravo.txt matches=<TMP>/bravo.txt
+K3 n=7 out=<TMP>/ matches=<TMP>/Alpha2.txt <TMP>/adir <TMP>/alpha.txt <TMP>/alphabet.txt <TMP>/bravo.txt <TMP>/bravo2.dat <TMP>/sub
+K4 n=0 out=(nil) count=0
+I1 write=1
+I2 readback: [line1\nline2\n]
