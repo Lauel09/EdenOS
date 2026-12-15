@@ -32,6 +32,9 @@
 #include <unistd.h>
 #include <sys/bsm/audit.h>
 #include <bsm/libbsm.h>
+#ifdef __MACH__
+#include <mach/mach.h>
+#endif
 #include "xpc/xpc.h"
 #include "xpc_internal.h"
 
@@ -581,7 +584,8 @@ xpc_type_get_name(xpc_type_t type)
 	for (i = 0; i < sizeof(xpc_typemap) / sizeof(xpc_typemap[0]); i++)
 		if (xpc_typemap[i] == type)
 			return (xpc_typestr[i]);
-	return ("unknown");
+	/* Host probe C150: an unknown type pointer names as "<unknown>". */
+	return ("<unknown>");
 }
 
 bool
@@ -674,6 +678,7 @@ xpc_copy(xpc_object_t obj)
 		case _XPC_TYPE_STRING:
 		case _XPC_TYPE_DATA:
 		case _XPC_TYPE_ENDPOINT:
+		case _XPC_TYPE_POINTER:
 			return (xpc_retain(obj));
 
 		case _XPC_TYPE_FD:
@@ -687,6 +692,32 @@ xpc_copy(xpc_object_t obj)
 			/* Host probe C136: xpc_copy(mach_send) is the same
 			 * object (retained). */
 			return (xpc_retain(obj));
+
+		case _XPC_TYPE_SHMEM: {
+			/* Host probe C150: copying a shmem object yields a new
+			 * shmem object over the same memory (not equal to the
+			 * original, maps the same bytes). */
+			struct xpc_shmem_state *sh =
+			    (struct xpc_shmem_state *)(uintptr_t)xo->xo_u.ptr;
+			struct xpc_shmem_state *nsh = calloc(1, sizeof(*nsh));
+			xpc_u nval;
+
+			if (nsh == NULL)
+				return (NULL);
+			if (sh != NULL) {
+				nsh->region = sh->region;
+				nsh->length = sh->length;
+#ifdef __MACH__
+				nsh->port = sh->port;
+				if (nsh->port != MACH_PORT_NULL)
+					mach_port_mod_refs(mach_task_self(),
+					    nsh->port, MACH_PORT_RIGHT_SEND, 1);
+#endif
+			}
+			nval.ptr = (uintptr_t)nsh;
+			return (_xpc_prim_create(_XPC_TYPE_SHMEM, nval,
+			    sizeof(*nsh)));
+		}
 
 		case _XPC_TYPE_RICH_ERROR: {
 			/* Host probe C113: copying a rich error creates a

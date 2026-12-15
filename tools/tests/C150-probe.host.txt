@@ -1,0 +1,43 @@
+C150 type_names: null bool int64 uint64 double date data string uuid array dictionary error fd
+C150 type_name_unknown: [<unknown>]
+C150 strerror -1: [Unknown error: -1]
+C150 strerror 0: [Undefined error: 0]
+C150 strerror 1: [Operation not permitted]
+C150 strerror 2: [No such file or directory]
+C150 strerror 3: [No such process]
+C150 strerror 4: [Interrupted system call]
+C150 strerror 5: [Input/output error]
+C150 strerror 6: [Device not configured]
+C150 strerror 7: [Argument list too long]
+C150 strerror 8: [Exec format error]
+C150 strerror 106: [Interface output queue is full]
+C150 copy null: null=0 type=null equal=1 hash_eq=1
+C150 copy bool: null=0 type=bool equal=1 hash_eq=1
+C150 copy int64: null=0 type=int64 equal=1 hash_eq=1
+C150 copy uint64: null=0 type=uint64 equal=1 hash_eq=1
+C150 copy double: null=0 type=double equal=1 hash_eq=1
+C150 copy date: null=0 type=date equal=1 hash_eq=1
+C150 copy data: null=0 type=data equal=1 hash_eq=1
+C150 copy string: null=0 type=string equal=1 hash_eq=1
+C150 copy uuid: null=0 type=uuid equal=1 hash_eq=1
+C150 copy array: null=0 type=array equal=1 hash_eq=1
+C150 copy dictionary: null=0 type=dictionary equal=1 hash_eq=1
+C150 copy error_invalid: null=0 type=dictionary equal=0
+C150 copy fd: null=0 type=fd equal=0
+C150 copy connection: null=1
+C150 copy pointer: null=0 type=pointer equal=1 hash_eq=1
+C150 error key: [XPCErrorDescription]
+C150 error invalid: type=error count=1 desc=[Connection invalid] self=1 other=0
+C150 error interrupted: type=error count=1 desc=[Connection interrupted] self=1 other=0
+C150 error termination: type=error count=1 desc=[Termination imminent] self=1 other=0
+C150 shmem create: nonnull=1 aligned=1 ge16=1
+C150 shmem map: nonnull=1 len_eq=1 aligned=1 first=A last=A
+C150 shmem write: through=1
+C150 shmem map2: nonnull=1 len_eq=1 distinct=1 through=1
+C150 shmem equal: self=1 other=0
+C150 shmem copy: null=0 type=shmem equal_orig=0 len_eq=1
+C150 shmem copy map: nonnull=1 len_eq=1 first=B
+C150 shmem copy write: through=1
+C150 shmem map_non: len=0 untouched=1
+C150 shmem invalid: null=1 zero=1
+C150-END cases=5

@@ -317,22 +317,12 @@ xpc_release(xpc_object_t obj)
 	xpc_object_destroy(xo);
 }
 
-static const char *xpc_errors[] = {
-	"No Error Found",
-	"No Memory",
-	"Invalid Argument",
-	"No Such Process",
-	"BAD ERROR",
-	"Input/output error"
-};
-
 const char *
 xpc_strerror(int error)
 {
-
-	if (error < 0 || (size_t)error >= sizeof(xpc_errors) / sizeof(xpc_errors[0]))
-		return "BAD ERROR";
-	return (xpc_errors[error]);
+	/* Host probe C150: xpc_strerror is plain strerror text, including the
+	 * "Undefined error: 0" and "Unknown error: <n>" forms. */
+	return (strerror(error));
 }
 
 char *
