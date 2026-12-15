@@ -97,9 +97,10 @@ kdebug_timestamp_from_absolute(uint64_t t)
 extern uint64_t mach_continuous_time(void);
 
 uint64_t
-kdebug_timestamp_from_continuous(void)
+kdebug_timestamp_from_continuous(uint64_t t)
 {
-	return mach_continuous_time();
+	/* Host probe: identity for every input (0, 1, 12345, UINT64_MAX). */
+	return t;
 }
 
 extern unsigned int mach_task_self_;
@@ -979,38 +980,48 @@ mach_msg2_trap(void)
 	return 0;
 }
 
-uint64_t
-mach_msg_priority_encode(void)
+/* Apple: xnu osfmk/mach/message.h (PRIVATE) inline definitions. */
+unsigned int
+mach_msg_priority_encode(uint8_t override_qos, uint8_t qos, int relpri)
 {
-	EDEN_UNIMPL_LOG("libsystem_kernel", mach_msg_priority_encode);
-	return 0;
+	unsigned int pri = 0;
+
+	if (qos > 0 && qos <= 6) {
+		pri |= (unsigned int)qos << 16;
+		pri |= (unsigned int)(uint8_t)(relpri - 1) << 8;
+	}
+	if (override_qos > 0 && override_qos <= 6) {
+		pri |= (unsigned int)override_qos << 20;
+	}
+	return pri;
 }
 
-uint64_t
-mach_msg_priority_is_pthread_priority(void)
+int
+mach_msg_priority_is_pthread_priority(unsigned int pri)
 {
-	EDEN_UNIMPL_LOG("libsystem_kernel", mach_msg_priority_is_pthread_priority);
-	return 0;
+	return (pri & 0xff) == 0xff;
 }
 
-uint64_t
-mach_msg_priority_overide_qos(void)
+uint8_t
+mach_msg_priority_overide_qos(unsigned int pri)
 {
-	EDEN_UNIMPL_LOG("libsystem_kernel", mach_msg_priority_overide_qos);
-	return 0;
+	pri = (pri >> 20) & 0xf;
+	return (uint8_t)(pri <= 6 ? pri : 0);
 }
 
-uint64_t
-mach_msg_priority_qos(void)
+uint8_t
+mach_msg_priority_qos(unsigned int pri)
 {
-	EDEN_UNIMPL_LOG("libsystem_kernel", mach_msg_priority_qos);
-	return 0;
+	pri = (pri >> 16) & 0xf;
+	return (uint8_t)(pri <= 6 ? pri : 0);
 }
 
-uint64_t
-mach_msg_priority_relpri(void)
+int
+mach_msg_priority_relpri(unsigned int pri)
 {
-	EDEN_UNIMPL_LOG("libsystem_kernel", mach_msg_priority_relpri);
+	if (mach_msg_priority_qos(pri) != 0) {
+		return (int)(int8_t)(pri >> 8) + 1;
+	}
 	return 0;
 }
 
