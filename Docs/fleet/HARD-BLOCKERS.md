@@ -6,7 +6,6 @@ Maintained by COORD. Free-model lanes leave hard architectural/kernel/multi-comp
 - None currently open (H-harness hardening landed in `7c5f45608`).
 
 ## Phase 1 — XNU / Mach / dyld / libSystem
-- **HFS `VNOP_CLONEFILE` (`K5`):** `clonefile(2)`/`fclonefileat(2)` currently return `ENOTSUP` on the root HFS volume (`C123` verified syscall validation, kernel FS vnop remains unimplemented).
 - **Live-sysroot R1–R9 ladder refresh cadence:** keep `../build/sysroot-arm64-good` refreshed whenever kernel/core-lib promotions accumulate significantly.
 
 ## Phase 2 — Networking, Security, Brew, Xcode CLT

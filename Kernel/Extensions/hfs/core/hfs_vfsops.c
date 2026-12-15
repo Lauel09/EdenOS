@@ -4368,6 +4368,7 @@ hfs_vfs_getattr(struct mount *mp, struct vfs_attr *fsap, __unused vfs_context_t 
 			VOL_CAP_INT_VOL_RENAME |
 			VOL_CAP_INT_ADVLOCK |
 			VOL_CAP_INT_FLOCK |
+			VOL_CAP_INT_CLONE |
 #if VOL_CAP_INT_RENAME_EXCL
 			VOL_CAP_INT_RENAME_EXCL |
 #endif
@@ -4430,6 +4431,7 @@ hfs_vfs_getattr(struct mount *mp, struct vfs_attr *fsap, __unused vfs_context_t 
 			VOL_CAP_INT_ADVLOCK |
 			VOL_CAP_INT_FLOCK |
 			VOL_CAP_INT_MANLOCK |
+			VOL_CAP_INT_CLONE |
 #if VOL_CAP_INT_RENAME_EXCL
 			VOL_CAP_INT_RENAME_EXCL |
 #endif

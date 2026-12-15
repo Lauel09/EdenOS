@@ -7416,6 +7416,483 @@ hfs_vnop_fsync(struct vnop_fsync_args *ap)
 	return (error);
 }
 
+#define HFS_CLONE_IOBUF_SIZE (64 * 1024)
+#define HFS_CLONE_DIRBUF_SIZE (8 * 1024)
+#define HFS_CLONE_MAX_DEPTH 64
+#define HFS_CLONE_MAX_XATTR_LIST (1024 * 1024)
+
+static int
+hfs_clone_xattrs(struct vnode *fvp, struct vnode *tvp, vfs_context_t ctx)
+{
+	size_t listsize = 0;
+	char *listbuf = NULL;
+	char *p, *end;
+	uio_t uio = NULL;
+	int error;
+
+	struct vnop_listxattr_args la = {
+		.a_desc = &vnop_listxattr_desc,
+		.a_vp = fvp,
+		.a_uio = NULL,
+		.a_size = &listsize,
+		.a_options = XATTR_NOSECURITY,
+		.a_context = ctx,
+	};
+	error = hfs_vnop_listxattr(&la);
+	if (error || listsize == 0)
+		return (error == ENOTSUP ? 0 : error);
+	if (listsize > HFS_CLONE_MAX_XATTR_LIST)
+		return (E2BIG);
+
+	listbuf = hfs_malloc(listsize);
+	if (listbuf == NULL)
+		return (ENOMEM);
+
+	uio = uio_create(1, 0, UIO_SYSSPACE, UIO_READ);
+	if (uio == NULL) {
+		hfs_free(listbuf, listsize);
+		return (ENOMEM);
+	}
+	uio_addiov(uio, CAST_USER_ADDR_T(listbuf), listsize);
+	size_t list_dummy = 0;
+	la.a_uio = uio;
+	la.a_size = &list_dummy;
+	error = hfs_vnop_listxattr(&la);
+	size_t filled = listsize - (size_t)uio_resid(uio);
+	uio_free(uio);
+	if (error) {
+		hfs_free(listbuf, listsize);
+		return (error);
+	}
+
+	p = listbuf;
+	end = listbuf + filled;
+	while (p < end) {
+		size_t namelen = strnlen(p, (size_t)(end - p));
+		if (namelen == 0 || p + namelen >= end)
+			break;
+		const char *name = p;
+		p += namelen + 1;
+
+		size_t valsize = 0;
+		struct vnop_getxattr_args ga = {
+			.a_desc = &vnop_getxattr_desc,
+			.a_vp = fvp,
+			.a_name = name,
+			.a_uio = NULL,
+			.a_size = &valsize,
+			.a_options = XATTR_NOSECURITY,
+			.a_context = ctx,
+		};
+		error = hfs_vnop_getxattr(&ga);
+		if (error == ENOATTR) {
+			error = 0;
+			continue;
+		}
+		if (error)
+			break;
+
+		void *valbuf = NULL;
+		if (valsize > 0) {
+			valbuf = hfs_malloc(valsize);
+			if (valbuf == NULL) {
+				error = ENOMEM;
+				break;
+			}
+			uio_t guio = uio_create(1, 0, UIO_SYSSPACE, UIO_READ);
+			if (guio == NULL) {
+				hfs_free(valbuf, valsize);
+				error = ENOMEM;
+				break;
+			}
+			uio_addiov(guio, CAST_USER_ADDR_T(valbuf), valsize);
+			size_t val_dummy = 0;
+			ga.a_uio = guio;
+			ga.a_size = &val_dummy;
+			error = hfs_vnop_getxattr(&ga);
+			size_t got = valsize - (size_t)uio_resid(guio);
+			uio_free(guio);
+			if (error) {
+				hfs_free(valbuf, valsize);
+				if (error == ENOATTR) {
+					error = 0;
+					continue;
+				}
+				break;
+			}
+			uio_t suio = uio_create(1, 0, UIO_SYSSPACE, UIO_WRITE);
+			if (suio == NULL) {
+				hfs_free(valbuf, valsize);
+				error = ENOMEM;
+				break;
+			}
+			uio_addiov(suio, CAST_USER_ADDR_T(valbuf), got);
+			struct vnop_setxattr_args sa = {
+				.a_desc = &vnop_setxattr_desc,
+				.a_vp = tvp,
+				.a_name = name,
+				.a_uio = suio,
+				.a_options = XATTR_NOSECURITY,
+				.a_context = ctx,
+			};
+			error = hfs_vnop_setxattr(&sa);
+			uio_free(suio);
+			hfs_free(valbuf, valsize);
+			if (error)
+				break;
+		} else {
+			char zero = 0;
+			uio_t suio = uio_create(1, 0, UIO_SYSSPACE, UIO_WRITE);
+			if (suio == NULL) {
+				error = ENOMEM;
+				break;
+			}
+			uio_addiov(suio, CAST_USER_ADDR_T(&zero), 0);
+			struct vnop_setxattr_args sa = {
+				.a_desc = &vnop_setxattr_desc,
+				.a_vp = tvp,
+				.a_name = name,
+				.a_uio = suio,
+				.a_options = XATTR_NOSECURITY,
+				.a_context = ctx,
+			};
+			error = hfs_vnop_setxattr(&sa);
+			uio_free(suio);
+			if (error)
+				break;
+		}
+	}
+
+	hfs_free(listbuf, listsize);
+	return (error);
+}
+
+static int
+hfs_clone_vnode(struct vnode *fvp, struct vnode *tdvp, struct vnode **tvpp,
+                struct componentname *cnp, struct vnode_attr *vap,
+                uint32_t flags, vfs_context_t ctx, int depth)
+{
+	enum vtype vt = vnode_vtype(fvp);
+	struct vnode *tvp = NULLVP;
+	struct vnode_attr src_va;
+	int error = 0;
+
+	if (depth > HFS_CLONE_MAX_DEPTH)
+		return (ELOOP);
+	if (vt != VREG && vt != VLNK && vt != VDIR)
+		return (ENOTSUP);
+
+	VATTR_INIT(&src_va);
+	VATTR_WANTED(&src_va, va_data_size);
+	VATTR_WANTED(&src_va, va_modify_time);
+	VATTR_WANTED(&src_va, va_create_time);
+	struct vnop_getattr_args src_ga = {
+		.a_desc = &vnop_getattr_desc,
+		.a_vp = fvp,
+		.a_vap = &src_va,
+		.a_context = ctx,
+	};
+	error = hfs_vnop_getattr(&src_ga);
+	if (error)
+		return (error);
+
+	if (vt == VREG) {
+		struct vnop_create_args ca = {
+			.a_desc = &vnop_create_desc,
+			.a_dvp = tdvp,
+			.a_vpp = &tvp,
+			.a_cnp = cnp,
+			.a_vap = vap,
+			.a_context = ctx,
+		};
+		error = hfs_vnop_create(&ca);
+		if (error)
+			return (error);
+
+		off_t total = (off_t)src_va.va_data_size;
+		if (total > 0) {
+			void *iobuf = hfs_malloc(HFS_CLONE_IOBUF_SIZE);
+			if (iobuf == NULL) {
+				error = ENOMEM;
+			} else {
+				off_t off = 0;
+				while (off < total && error == 0) {
+					size_t chunk = (size_t)MIN((off_t)HFS_CLONE_IOBUF_SIZE, total - off);
+					uio_t ruio = uio_create(1, off, UIO_SYSSPACE, UIO_READ);
+					if (ruio == NULL) {
+						error = ENOMEM;
+						break;
+					}
+					uio_addiov(ruio, CAST_USER_ADDR_T(iobuf), chunk);
+					struct vnop_read_args ra = {
+						.a_desc = &vnop_read_desc,
+						.a_vp = fvp,
+						.a_uio = ruio,
+						.a_ioflag = IO_NOAUTH,
+						.a_context = ctx,
+					};
+					error = hfs_vnop_read(&ra);
+					size_t got = chunk - (size_t)uio_resid(ruio);
+					uio_free(ruio);
+					if (error || got == 0)
+						break;
+
+					uio_t wuio = uio_create(1, off, UIO_SYSSPACE, UIO_WRITE);
+					if (wuio == NULL) {
+						error = ENOMEM;
+						break;
+					}
+					uio_addiov(wuio, CAST_USER_ADDR_T(iobuf), got);
+					struct vnop_write_args wa = {
+						.a_desc = &vnop_write_desc,
+						.a_vp = tvp,
+						.a_uio = wuio,
+						.a_ioflag = IO_NOAUTH,
+						.a_context = ctx,
+					};
+					error = hfs_vnop_write(&wa);
+					uio_free(wuio);
+					off += (off_t)got;
+				}
+				hfs_free(iobuf, HFS_CLONE_IOBUF_SIZE);
+			}
+		}
+	} else if (vt == VLNK) {
+		char *target = hfs_malloc(MAXPATHLEN + 1);
+		if (target == NULL)
+			return (ENOMEM);
+		uio_t luio = uio_create(1, 0, UIO_SYSSPACE, UIO_READ);
+		if (luio == NULL) {
+			hfs_free(target, MAXPATHLEN + 1);
+			return (ENOMEM);
+		}
+		uio_addiov(luio, CAST_USER_ADDR_T(target), MAXPATHLEN);
+		struct vnop_readlink_args rla = {
+			.a_desc = &vnop_readlink_desc,
+			.a_vp = fvp,
+			.a_uio = luio,
+			.a_context = ctx,
+		};
+		error = hfs_vnop_readlink(&rla);
+		size_t linklen = MAXPATHLEN - (size_t)uio_resid(luio);
+		uio_free(luio);
+		if (error) {
+			hfs_free(target, MAXPATHLEN + 1);
+			return (error);
+		}
+		target[linklen] = '\0';
+		struct vnop_symlink_args sla = {
+			.a_desc = &vnop_symlink_desc,
+			.a_dvp = tdvp,
+			.a_vpp = &tvp,
+			.a_cnp = cnp,
+			.a_vap = vap,
+			.a_target = target,
+			.a_context = ctx,
+		};
+		error = hfs_vnop_symlink(&sla);
+		hfs_free(target, MAXPATHLEN + 1);
+		if (error)
+			return (error);
+	} else {
+		struct vnop_mkdir_args ma = {
+			.a_desc = &vnop_mkdir_desc,
+			.a_dvp = tdvp,
+			.a_vpp = &tvp,
+			.a_cnp = cnp,
+			.a_vap = vap,
+			.a_context = ctx,
+		};
+		error = hfs_vnop_mkdir(&ma);
+		if (error)
+			return (error);
+
+		char *dirbuf = hfs_malloc(HFS_CLONE_DIRBUF_SIZE);
+		if (dirbuf == NULL) {
+			error = ENOMEM;
+		} else {
+			off_t doff = 0;
+			int eofflag = 0;
+			while (!eofflag && error == 0) {
+				uio_t duio = uio_create(1, doff, UIO_SYSSPACE, UIO_READ);
+				if (duio == NULL) {
+					error = ENOMEM;
+					break;
+				}
+				uio_addiov(duio, CAST_USER_ADDR_T(dirbuf), HFS_CLONE_DIRBUF_SIZE);
+				int numdirent = 0;
+				struct vnop_readdir_args rda = {
+					.a_desc = &vnop_readdir_desc,
+					.a_vp = fvp,
+					.a_uio = duio,
+					.a_flags = 0,
+					.a_eofflag = &eofflag,
+					.a_numdirent = &numdirent,
+					.a_context = ctx,
+				};
+				error = hfs_vnop_readdir(&rda);
+				size_t bytes = HFS_CLONE_DIRBUF_SIZE - (size_t)uio_resid(duio);
+				doff = uio_offset(duio);
+				uio_free(duio);
+				if (error || bytes == 0)
+					break;
+
+				size_t pos = 0;
+				while (pos + sizeof(struct dirent) - sizeof(((struct dirent *)0)->d_name) <= bytes && error == 0) {
+					struct dirent *de = (struct dirent *)(void *)(dirbuf + pos);
+					if (de->d_reclen == 0 || pos + de->d_reclen > bytes)
+						break;
+					pos += de->d_reclen;
+					if (de->d_namlen == 0)
+						continue;
+					if ((de->d_namlen == 1 && de->d_name[0] == '.') ||
+					    (de->d_namlen == 2 && de->d_name[0] == '.' && de->d_name[1] == '.'))
+						continue;
+
+					struct componentname child_cnp;
+					bzero(&child_cnp, sizeof(child_cnp));
+					child_cnp.cn_nameiop = LOOKUP;
+					child_cnp.cn_flags = ISLASTCN;
+					child_cnp.cn_pnbuf = de->d_name;
+					child_cnp.cn_pnlen = de->d_namlen + 1;
+					child_cnp.cn_nameptr = de->d_name;
+					child_cnp.cn_namelen = de->d_namlen;
+
+					struct vnode *child_fvp = NULLVP;
+					struct vnop_lookup_args lka = {
+						.a_desc = &vnop_lookup_desc,
+						.a_dvp = fvp,
+						.a_vpp = &child_fvp,
+						.a_cnp = &child_cnp,
+						.a_context = ctx,
+					};
+					error = hfs_vnop_lookup(&lka);
+					if (error)
+						break;
+
+					struct vnode_attr child_src, child_dst;
+					VATTR_INIT(&child_src);
+					VATTR_WANTED(&child_src, va_uid);
+					VATTR_WANTED(&child_src, va_gid);
+					VATTR_WANTED(&child_src, va_mode);
+					VATTR_WANTED(&child_src, va_flags);
+					struct vnop_getattr_args cga = {
+						.a_desc = &vnop_getattr_desc,
+						.a_vp = child_fvp,
+						.a_vap = &child_src,
+						.a_context = ctx,
+					};
+					error = hfs_vnop_getattr(&cga);
+					if (error == 0) {
+						VATTR_INIT(&child_dst);
+						VATTR_SET(&child_dst, va_type, vnode_vtype(child_fvp));
+						VATTR_SET(&child_dst, va_mode, child_src.va_mode);
+						if (flags & VNODE_CLONEFILE_NOOWNERCOPY) {
+							VATTR_SET(&child_dst, va_uid, kauth_cred_getuid(vfs_context_ucred(ctx)));
+							VATTR_SET(&child_dst, va_gid, kauth_cred_getgid(vfs_context_ucred(ctx)));
+						} else {
+							VATTR_SET(&child_dst, va_uid, child_src.va_uid);
+							VATTR_SET(&child_dst, va_gid, child_src.va_gid);
+						}
+						VATTR_SET(&child_dst, va_flags, child_src.va_flags & ~(UF_DATAVAULT | SF_RESTRICTED));
+						child_cnp.cn_nameiop = CREATE;
+						struct vnode *child_tvp = NULLVP;
+						error = hfs_clone_vnode(child_fvp, tvp, &child_tvp, &child_cnp, &child_dst, flags, ctx, depth + 1);
+						if (child_tvp != NULLVP)
+							vnode_put(child_tvp);
+					}
+					vnode_put(child_fvp);
+				}
+			}
+			hfs_free(dirbuf, HFS_CLONE_DIRBUF_SIZE);
+		}
+	}
+
+	if (error == 0)
+		error = hfs_clone_xattrs(fvp, tvp, ctx);
+
+	if (error == 0) {
+		struct vnode_attr ts_va;
+		VATTR_INIT(&ts_va);
+		if (VATTR_IS_SUPPORTED(&src_va, va_modify_time))
+			VATTR_SET(&ts_va, va_modify_time, src_va.va_modify_time);
+		if (VATTR_IS_SUPPORTED(&src_va, va_create_time))
+			VATTR_SET(&ts_va, va_create_time, src_va.va_create_time);
+		if (ts_va.va_active != 0) {
+			struct vnop_setattr_args sa = {
+				.a_desc = &vnop_setattr_desc,
+				.a_vp = tvp,
+				.a_vap = &ts_va,
+				.a_context = ctx,
+			};
+			(void)hfs_vnop_setattr(&sa);
+		}
+		*tvpp = tvp;
+		return (0);
+	}
+
+	if (tvp != NULLVP) {
+		if (vt == VDIR) {
+			struct vnop_rmdir_args rma = {
+				.a_desc = &vnop_rmdir_desc,
+				.a_dvp = tdvp,
+				.a_vp = tvp,
+				.a_cnp = cnp,
+				.a_context = ctx,
+			};
+			(void)hfs_vnop_rmdir(&rma);
+		} else {
+			struct vnop_remove_args rma = {
+				.a_desc = &vnop_remove_desc,
+				.a_dvp = tdvp,
+				.a_vp = tvp,
+				.a_cnp = cnp,
+				.a_flags = 0,
+				.a_context = ctx,
+			};
+			(void)hfs_vnop_remove(&rma);
+		}
+		vnode_put(tvp);
+	}
+	*tvpp = NULLVP;
+	return (error);
+}
+
+static int
+hfs_vnop_clonefile(struct vnop_clonefile_args *ap)
+{
+	struct vnode *fvp = ap->a_fvp;
+	struct vnode *tdvp = ap->a_dvp;
+	struct hfsmount *hfsmp = VTOHFS(tdvp);
+
+	if (hfsmp->hfs_flags & HFS_READ_ONLY)
+		return (EROFS);
+	if (VTOVCB(tdvp)->vcbSigWord != kHFSPlusSigWord)
+		return (ENOTSUP);
+
+	if (vnode_isdir(fvp)) {
+		struct vnode *cur = tdvp;
+		struct vnode *owned = NULLVP;
+		for (int i = 0; i < 256 && cur != NULLVP; i++) {
+			if (cur == fvp) {
+				if (owned != NULLVP)
+					vnode_put(owned);
+				return (EINVAL);
+			}
+			struct vnode *par = vnode_getparent(cur);
+			if (owned != NULLVP)
+				vnode_put(owned);
+			owned = par;
+			cur = par;
+		}
+		if (owned != NULLVP)
+			vnode_put(owned);
+	}
+
+	return hfs_clone_vnode(fvp, tdvp, ap->a_vpp, ap->a_cnp, ap->a_vap,
+	                       ap->a_flags, ap->a_context, 0);
+}
+
 int (**hfs_vnodeop_p)(void *);
 
 #define VOPFUNC int (*)(void *)
@@ -7548,6 +8025,7 @@ const struct vnodeopv_entry_desc hfs_vnodeop_entries[] = {
 #endif
     { &vnop_getattrlistbulk_desc, (VOPFUNC)hfs_vnop_getattrlistbulk },	/* getattrlistbulk */
 	{ &vnop_mnomap_desc, (VOPFUNC)hfs_vnop_mnomap },
+    { &vnop_clonefile_desc, (VOPFUNC)hfs_vnop_clonefile },		/* clonefile */
     { NULL, (VOPFUNC)NULL }
 };
 
