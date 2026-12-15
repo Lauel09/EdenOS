@@ -465,4 +465,4 @@ struct __xlocale_st_runelocale _DefaultRuneXLocale __attribute__((section("__DAT
     },
 };
 
-_RuneLocale *_CurrentRuneLocale = &_DefaultRuneXLocale._CurrentRuneLocale;
+_RuneLocale *_CurrentRuneLocale = &_DefaultRuneLocale;

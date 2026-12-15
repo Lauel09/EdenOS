@@ -1,0 +1,74 @@
+c120.cap.cgetent_ret=0
+c120.cap.buf="term1|first term:\x09:am:mi:li#24:co#80:str=hello:bd@:xx#5:bl=^G:"
+c120.cap.flag_am=1
+c120.cap.flag_mi=1
+c120.cap.flag_missing=0
+c120.cap.li_colon=0
+c120.cap.li_hash=1
+c120.cap.bd_excluded=0
+c120.cap.xx_hash=1
+c120.cap.cgetnum_li=0 num=24
+c120.cap.cgetnum_co=0 num=80
+c120.cap.cgetnum_str=-1 num=4242
+c120.cap.cgetnum_missing=-1 num=4242
+c120.cap.cgetstr_str=5
+c120.cap.str_val="hello"
+c120.cap.cgetstr_bl_ret=1 byte=7 len=1
+c120.cap.cgetustr_bl_ret=2 bytes=5e47 len=2
+c120.cap.cgetstr_missing=-1 ptrnull=1
+c120.cap.cgetmatch_t1=0
+c120.cap.cgetmatch_t2=-1
+c120.cap.cgetmatch_alias=0
+c120.cap.cgetent_missing=-1 bufnull=1
+c120.cap.cgetent_nofile=-1 bufnull=1
+c120.cap.cgetset_t1=0
+c120.cap.cgetfirst_ret=0 buf_unchanged=1
+c120.cap.cgetnext_ret=1
+c120.cap.cgetnext_buf="term2|second:\x09:li#99:"
+c120.cap.cgetnext2_ret=0 buf_unchanged=1
+c120.cap.cgetclose=0
+c120.subopt.alpha=0 val=1 arg=alpha
+c120.subopt.beta=1 valnull=1 arg=beta
+c120.subopt.gamma=2 val=xyz arg=gamma
+c120.subopt.exhausted=-1 val=null
+c120.subopt.unknown=-1 val=5 arg=unknown
+c120.link.ntoa_plain="0.1a.2b.3c.4d.5e"
+c120.link.ntoa_named="eth0:0.1a.2b"
+c120.link.ntoa_empty=""
+c120.link.addr_6=nlen=1 alen=5 bytes=1a,2b,3c,4d,5e,
+c120.link.addr_named=nlen=3 alen=3 bytes=aa,bb,cc,
+c120.link.addr_hexname=nlen=2 alen=3 bytes=10,20,30,
+c120.link.addr_two=nlen=1 alen=2 bytes=00,00,
+c120.link.addr_roll=nlen=1 alen=11 bytes=01,02,03,04,05,06,07,08,09,0a,0b,
+c120.sig.sys_nerr=108
+c120.sig.sys_siglist_1=Hangup
+c120.sig.sys_siglist_2=Interrupt
+c120.sig.sys_siglist_9=Killed
+c120.sig.sys_siglist_last=31 User defined signal 2
+c120.oldsig.block_old=0 int=0 term=0
+c120.oldsig.blocked=11
+c120.oldsig.setmask_ret_blocked=11
+c120.oldsig.after_restore=00
+c120.oldsig.sighold=0
+c120.oldsig.after_sighold=1
+c120.oldsig.sigrelse=0
+c120.oldsig.after_sigrelse=0
+c120.oldsig.sigignore=0
+c120.oldsig.usr1_ign=1
+c120.oldsig.sigvec=0 old_dfl=1
+c120.oldsig.sigvec_now_ign=1
+c120.oldsig.sigvec_bad=-1 errno=22
+c120.oldsig.siginterrupt_on=0
+c120.oldsig.restart_after_on=0
+c120.oldsig.siginterrupt_off=0
+c120.oldsig.restart_after_off=1
+c120.nsget.argc_ok=1
+c120.nsget.progname_base="C120-cprobe"
+c120.nsget.environ_path=1 nonnull=1
+c120.rune.current_nonnull=1
+c120.rune.default_nonnull=1
+c120.rune.same_obj=1
+c120.rune.magic="RuneMagANONE"
+c120.rune.encoding="NONE"
+c120.rune.invalid=65533
+c120.rune.mb_cur_max=1

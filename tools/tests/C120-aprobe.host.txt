@@ -1,0 +1,145 @@
+c120.acl.init0_nonnull=1
+c120.acl.initneg_nonnull=0
+c120.acl.init1000_nonnull=0
+c120.acl.init3_nonnull=1
+c120.acl.create=0 entry=1
+c120.acl.gettag0=0 tag=0
+c120.acl.settag_allow=0
+c120.acl.tag_allow=1
+c120.acl.settag_bogus=-1
+c120.acl.tag_after_bogus=1
+c120.acl.settag_deny=0
+c120.acl.tag_deny=2
+c120.acl.getpermset=0 nonnull=1
+c120.acl.addperm_read=0
+c120.acl.addperm_write=0
+c120.acl.addperm_bogus=-1 errno=22
+c120.acl.perms_rwx=110
+c120.acl.getmask=0 mask=6
+c120.acl.delperm_write=0
+c120.acl.perm_write_after=0
+c120.acl.setmask6=0
+c120.acl.mask6=6
+c120.acl.mask6_perms=1100
+c120.acl.maxmask=0 mask=103ffe
+c120.acl.clearperms=0
+c120.acl.perms_after_clear=00
+c120.acl.setpermset=0
+c120.acl.text_allow_noperm=[!#acl 1\nuser:00000000-0000-0000-0000-000000000000:::allow\n] lenp=58
+c120.acl.size_1entry=68
+c120.acl.valid=0
+c120.acl.setqual=0
+c120.acl.getqual=501
+c120.acl.getflagset=0 nonnull=1
+c120.acl.flag_noinherit0=0
+c120.acl.addflag_noinherit=0
+c120.acl.flag_noinherit1=1
+c120.acl.flag_fileinherit0=0
+c120.acl.addflag_bogus=0
+c120.acl.getflag_bogus=1
+c120.acl.delflag=0
+c120.acl.flag_after_del=0
+c120.acl.clearflags=0
+c120.acl.setflagset=0
+c120.acl.create2=0
+c120.acl.copy_entry=0
+c120.acl.copy_entry_tag=1
+c120.acl.copy_entry_nullsrc=-1
+c120.acl.size_2entry=92
+c120.acl.get_first=0 is_e=1
+c120.acl.get_last=0 is_e2=1
+c120.acl.delete_entry=0
+c120.acl.size_after_delete=68
+c120.acl.valid_after_delete=0
+c120.acl.create_np.idx-1=-1 entry=0 errno=34 size=44
+c120.acl.create_np.idx0=0 entry=1 errno=0 size=68
+c120.acl.create_np.idx1=-1 entry=0 errno=34 size=44
+c120.acl.create_np.idx2=-1 entry=0 errno=34 size=44
+c120.acl.create_np.idx3=-1 entry=0 errno=34 size=44
+c120.acl.seq0=0
+c120.acl.seq1=0 entry=1 size=92
+c120.acl.seq2=0 size=116 valid=0
+c120.acl.seq_text=[!#acl 1\n] lenp=8
+c120.acl.size_null=-1
+c120.acl.valid_null=-1
+c120.acl.text_null=null
+c120.acl.fromtext_null=1
+c120.acl.fromtext_empty=1
+c120.acl.fromtext_bogus=1
+c120.acl.fromtext_groupword=1
+c120.acl.calc_mask_null=-1
+c120.acl.delete_def_tmp=-1 errno=45
+c120.acl.delete_def_missing=-1 errno=45
+c120.acl.make_text=[!#acl 1\nuser:00000000-0000-0000-0000-000000000000:::allow:read,execute\n] lenp=71
+c120.acl.dup_nonnull=1
+c120.acl.dup_text=[!#acl 1\nuser:00000000-0000-0000-0000-000000000000:::allow:read,execute\n] lenp=71
+c120.acl.roundtrip_nonnull=1
+c120.acl.roundtrip_text=[!#acl 1\nuser:00000000-0000-0000-0000-000000000000:::allow:read,execute\n] lenp=71
+c120.acl.copy_ext_ret=68
+c120.acl.copy_ext_bytes=68:012cc16d0000000000000000000000000000000000000000000000000000000000000000000000010000000000000000
+c120.acl.copy_ext_tiny4=-1
+c120.acl.copy_ext_zero=-1
+c120.acl.copy_ext_nullbuf=-1
+c120.acl.copy_int_nonnull=1
+c120.acl.copy_int_text=[!#acl 1\nuser:00000000-0000-0000-0000-000000000000:::allow:read,execute\n] lenp=71
+c120.acl.copy_ext_native_ret=68
+c120.acl.copy_int_native_nonnull=1
+c120.acl.copy_int_native_text=[!#acl 1\nuser:00000000-0000-0000-0000-000000000000:::allow:read,execute\n] lenp=71
+c120.acl.get_file_missing=1 errno=2
+c120.acl.get_file_bogustype=1 errno=22
+c120.acl.set_file_missing=-1 errno=2
+c120.acl.get_link_missing=1 errno=2
+c120.acl.set_link_missing=-1 errno=2
+c120.acl.valid_file_missing=-1 errno=45
+c120.acl.valid_fd_bad=-1 errno=45
+c120.acl.get_fd_bad=1 errno=9
+c120.acl.set_fd_bad=-1 errno=9
+c120.filesec.init_nonnull=1
+c120.filesec.get_mode_unset=-1 errno=2
+c120.filesec.query_mode_unset=0 valid=0
+c120.filesec.set_mode=0
+c120.filesec.query_mode_set=0 valid=16
+c120.filesec.get_mode=0 mode=644
+c120.filesec.set_owner=0
+c120.filesec.get_owner=0 eq=1
+c120.filesec.set_group=0
+c120.filesec.get_group=0 eq=1
+c120.filesec.set_uuid=0
+c120.filesec.get_uuid=0 eq=1
+c120.filesec.set_grpuuid=0
+c120.filesec.get_grpuuid=0 eq=1
+c120.filesec.get_bogusprop=-1 errno=22
+c120.filesec.set_bogusprop=-1 errno=22
+c120.filesec.query_bogusprop=-1 errno=22
+c120.filesec.unset_mode=0
+c120.filesec.get_mode_after_unset=-1 errno=2
+c120.filesec.dup_nonnull=1
+c120.filesec.dup_owner=0 eq=1
+c120.filesec.set_acl=0
+c120.filesec.get_acl=0 nonnull=1
+c120.filesec.acl_text=[!#acl 1\nuser:00000000-0000-0000-0000-000000000000:::allow:read,execute\n] lenp=71
+c120.filesec.get_acl_allocsize=0 size_eq=1
+c120.filesec.set_acl_remove=0
+c120.filesec.get_acl_removed=0 is_sentinel=1
+c120.filesec.unset_acl=0
+c120.statx.mkstemp_ok=1
+c120.statx.statx=0
+c120.statx.mode=600
+c120.statx.out_mode=0 full=100600
+c120.statx.fstatx=0
+c120.statx.fstatx_mode=600
+c120.statx.lstatx=0
+c120.statx.nullfs=0
+c120.statx.missing=-1 errno=2
+c120.xnp.mkdirx=0
+c120.xnp.mkdirx_mode=1
+c120.xnp.mkfifox=0
+c120.xnp.mkfifox_mode=1
+c120.xnp.chmodx=0
+c120.xnp.chmodx_mode=4755
+c120.xnp.fchmodx=0
+c120.xnp.fchmodx_mode=4755
+c120.umaskx.old=22
+c120.umaskx.now=27
+c120.umaskx.null_old=22
+c120.umaskx.null_now=0
