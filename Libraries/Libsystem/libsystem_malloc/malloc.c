@@ -1562,6 +1562,10 @@ malloc_zone_memalign(malloc_zone_t *zone, size_t alignment, size_t size)
 		return NULL;
 	}
 	ptr = zone->memalign(zone, alignment, size);
+	if (ptr == NULL) {
+		// The macOS allocator leaks ENOMEM from the failed mapping here.
+		errno = ENOMEM;
+	}
 
 	if (malloc_logger) {
 		malloc_logger(MALLOC_LOG_TYPE_ALLOCATE | MALLOC_LOG_TYPE_HAS_ZONE, (uintptr_t)zone, (uintptr_t)size, 0, (uintptr_t)ptr, 0);
@@ -1698,8 +1702,15 @@ malloc(size_t size)
 void *
 aligned_alloc(size_t alignment, size_t size)
 {
-	if (alignment < sizeof(void *) || !powerof2(alignment) || /* those are implementation requirements */
-			(size & (alignment - 1)) != 0) { /* C11 requires size to be a multiple of alignment */
+	if (alignment < sizeof(void *) || !powerof2(alignment)) { /* those are implementation requirements */
+		errno = EINVAL;
+		return NULL;
+	}
+	if (size > MALLOC_ABSOLUTE_MAX_SIZE) {
+		errno = ENOMEM;
+		return NULL;
+	}
+	if ((size & (alignment - 1)) != 0) { /* C11 requires size to be a multiple of alignment */
 		errno = EINVAL;
 		return NULL;
 	}
