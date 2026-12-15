@@ -1,0 +1,182 @@
+F82 n n0 created=1
+F82 n n0 refs w=1 m=1
+F82 n n0 vol kr=0 old=0 w=1 m=1
+F82 n n0 empty kr=0 old=1 w=2 m=2 b=00,00,00
+F82 n n0 locked lock=0 purge=0 old=2 unlock=0 seed=0,0
+F82 n n0 vol-empty kr=0 old=2 now=2
+F82 n n0 port-alive keep=0
+F82 u u0 created=1 cats=2
+F82 u u0 use=0,3,1 inuse=0,1,1
+F82 u u0 cats c0=1 c1=1 any0=1 any1=1 use=4 inuse=1
+F82 u u0 cat1 c0=1 c1=1 any0=1 any1=1 use=3
+F82 u u0 cat0 c0=1 c1=0 any0=0 any1=1 use=1 inuse=1
+F82 u u0 wrap c1=1 use=2
+F82 u u0 under c0=0 use=0 inuse=0
+F82 l l0 created=1
+F82 l l0 opt4 lock=0 seed=1 unlock=0 useed=1
+F82 l l0 opt8 lock=0 seed=2 unlock=0 useed=2
+F82 l l0 opt80000000 lock=0 seed=3 unlock=0 useed=3
+F82 l l0 optffffffff lock=0 seed=3 unlock=0 useed=3
+F82 l l0 avoid lock=0 seed=4 unlock=0 useed=4
+F82 l l0 ro-combo lock=0 unlock=0 seed=4
+F82 l l0 wr-ro lock=0 unlock=e00002c2
+F82 l l0 wr-release unlock=0 seed=5
+F82 l l0 plane lock=0 seed=5 unlock=0 useed=5 seedpl=5
+F82 l l0 plane5 lock=0 seed=6 unlock=0 useed=6 seedpl=6
+F82 l l0 empty-ro lock=0 unlock=0
+F82 p p0 created=1
+F82 p p0 planes=3 alloc=65536
+F82 p p0 p0 w=32 h=16 bpe=1 bpr=128 off=0 sz=8192 rel=0 ew=1 eh=1
+F82 p p0 p1 w=16 h=8 bpe=1 bpr=128 off=16384 sz=8192 rel=16384 ew=1 eh=1
+F82 p p0 p2 w=8 h=4 bpe=1 bpr=128 off=32768 sz=8192 rel=32768 ew=1 eh=1
+F82 p p0 p3 w=0 h=0 bpe=0 bpr=0 off=0 sz=0 base=0
+F82 p p0 p99 w=0 h=0 bpe=0 bpr=0 off=0 sz=0 base=0
+F82 p p0 ext=0,0,0,0
+F82 p p1 created=1
+F82 p p1 ext=3,5,7,9
+F82 r r0 created=1
+F82 r r0 alive=200,200
+F82 r r0 create mism=0,0
+F82 x kIOSurfacePlaneComponentBitDepths max=0 align=1
+F82 x kIOSurfacePlaneComponentBitOffsets max=0 align=1
+F82 x kIOSurfacePlaneComponentNames max=0 align=1
+F82 x kIOSurfacePlaneComponentTypes max=0 align=1
+F82 x kIOSurfacePlaneComponentRanges max=0 align=1
+F82 x kIOSurfaceAlphaChannelIsOpaque max=0 align=1
+F82 x kIOSurfaceAlphaChannelMode max=0 align=1
+F82 x kIOSurfaceAlphaChannelMode_PremultipliedAlpha max=0 align=1
+F82 x kIOSurfaceAlphaChannelMode_StraightAlpha max=0 align=1
+F82 x kIOSurfaceBufferTileFormat max=0 align=1
+F82 x kIOSurfaceBufferTileMode max=0 align=1
+F82 x kIOSurfaceChromaLocationBottomField max=0 align=1
+F82 x kIOSurfaceChromaLocationTopField max=0 align=1
+F82 x kIOSurfaceChromaLocation_Bottom max=0 align=1
+F82 x kIOSurfaceChromaLocation_BottomLeft max=0 align=1
+F82 x kIOSurfaceChromaLocation_Center max=0 align=1
+F82 x kIOSurfaceChromaLocation_DV420 max=0 align=1
+F82 x kIOSurfaceChromaLocation_Left max=0 align=1
+F82 x kIOSurfaceChromaLocation_Top max=0 align=1
+F82 x kIOSurfaceChromaLocation_TopLeft max=0 align=1
+F82 x kIOSurfaceChromaSubsampling max=0 align=1
+F82 x kIOSurfaceChromaSubsampling_411 max=0 align=1
+F82 x kIOSurfaceChromaSubsampling_420 max=0 align=1
+F82 x kIOSurfaceChromaSubsampling_422 max=0 align=1
+F82 x kIOSurfaceClassName max=0 align=1
+F82 x kIOSurfaceCleanAperture max=0 align=1
+F82 x kIOSurfaceCleanApertureHeight max=0 align=1
+F82 x kIOSurfaceCleanApertureHorizontalOffset max=0 align=1
+F82 x kIOSurfaceCleanApertureVerticalOffset max=0 align=1
+F82 x kIOSurfaceCleanApertureWidth max=0 align=1
+F82 x kIOSurfaceClientAddress max=0 align=1
+F82 x kIOSurfaceClientAddressOffset max=0 align=1
+F82 x kIOSurfaceClientAddressRanges max=0 align=1
+F82 x kIOSurfaceClientDirection max=0 align=1
+F82 x kIOSurfaceColorPrimaries max=0 align=1
+F82 x kIOSurfaceColorPrimaries_DCI_P3 max=0 align=1
+F82 x kIOSurfaceColorPrimaries_EBU_3213 max=0 align=1
+F82 x kIOSurfaceColorPrimaries_ITU_R_2020 max=0 align=1
+F82 x kIOSurfaceColorPrimaries_ITU_R_709_2 max=0 align=1
+F82 x kIOSurfaceColorPrimaries_JEDEC_P22 max=0 align=1
+F82 x kIOSurfaceColorPrimaries_P3_D65 max=0 align=1
+F82 x kIOSurfaceColorPrimaries_SMPTE_C max=0 align=1
+F82 x kIOSurfaceColorSpaceID max=0 align=1
+F82 x kIOSurfaceContentLightLevelInfo max=0 align=1
+F82 x kIOSurfaceCreationProperties max=0 align=1
+F82 x kIOSurfaceDecoderTimes max=0 align=1
+F82 x kIOSurfaceDefaultAttachments max=0 align=1
+F82 x kIOSurfaceDefaultBulkAttachments max=0 align=1
+F82 x kIOSurfaceDisplayDitherCbThresholds max=0 align=1
+F82 x kIOSurfaceDisplayDitherCrThresholds max=0 align=1
+F82 x kIOSurfaceDisplayDitherThresholds max=0 align=1
+F82 x kIOSurfaceDisplayDitherYThresholds max=0 align=1
+F82 x kIOSurfaceDisplayMaskRectangle max=0 align=1
+F82 x kIOSurfaceDisplayMaskRectangle_RectangleHeight max=0 align=1
+F82 x kIOSurfaceDisplayMaskRectangle_RectangleLeft max=0 align=1
+F82 x kIOSurfaceDisplayMaskRectangle_RectangleTop max=0 align=1
+F82 x kIOSurfaceDisplayMaskRectangle_RectangleWidth max=0 align=1
+F82 x kIOSurfaceDisplayMaskRectangle_ReferenceRasterHeight max=0 align=1
+F82 x kIOSurfaceDisplayMaskRectangle_ReferenceRasterWidth max=0 align=1
+F82 x kIOSurfaceDisplayTimes max=0 align=1
+F82 x kIOSurfaceDolbyVisionRPUData max=0 align=1
+F82 x kIOSurfaceEDRFactor max=0 align=1
+F82 x kIOSurfaceEnableStatistics max=0 align=1
+F82 x kIOSurfaceEncoderTimes max=0 align=1
+F82 x kIOSurfaceFieldCount max=0 align=1
+F82 x kIOSurfaceFieldDetail max=0 align=1
+F82 x kIOSurfaceFieldDetail_SpatialFirstLineEarly max=0 align=1
+F82 x kIOSurfaceFieldDetail_SpatialFirstLineLate max=0 align=1
+F82 x kIOSurfaceFieldDetail_TemporalBottomFirst max=0 align=1
+F82 x kIOSurfaceFieldDetail_TemporalTopFirst max=0 align=1
+F82 x kIOSurfaceGPUGlobalRO max=0 align=1
+F82 x kIOSurfaceGPUTimes max=0 align=1
+F82 x kIOSurfaceGammaLevel max=0 align=1
+F82 x kIOSurfaceHDRImageStatisticsInfoFiltered max=0 align=1
+F82 x kIOSurfaceHDRImageStatisticsInfoRaw max=0 align=1
+F82 x kIOSurfaceHDRImageStatisticsInfoTransferFunction max=0 align=1
+F82 x kIOSurfaceHDRImageStatisticsInfo_Average max=0 align=1
+F82 x kIOSurfaceHDRImageStatisticsInfo_Maximum max=0 align=1
+F82 x kIOSurfaceHDRImageStatisticsInfo_Minimum max=0 align=1
+F82 x kIOSurfaceHorizontalDisparityAdjustment max=0 align=1
+F82 x kIOSurfaceHostOnly max=0 align=1
+F82 x kIOSurfaceIsPrivate max=0 align=1
+F82 x kIOSurfaceMapCacheAttribute max=0 align=1
+F82 x kIOSurfaceMasteringDisplayColorVolume max=0 align=1
+F82 x kIOSurfaceMemoryPoolCacheModeSwitchEnabled max=0 align=1
+F82 x kIOSurfaceMemoryPoolEntitlement max=0 align=1
+F82 x kIOSurfaceMemoryPoolZeroFillEnabled max=0 align=1
+F82 x kIOSurfaceMemoryRegion max=0 align=1
+F82 x kIOSurfaceMetalSharedTexture max=0 align=1
+F82 x kIOSurfacePixelAspectRatio max=0 align=1
+F82 x kIOSurfacePixelAspectRatioHorizontalSpacing max=0 align=1
+F82 x kIOSurfacePixelAspectRatioVerticalSpacing max=0 align=1
+F82 x kIOSurfacePixelCastingAllowed max=0 align=1
+F82 x kIOSurfacePlaneBytesPerRowOfCompressedTileHeaderGroups max=0 align=1
+F82 x kIOSurfacePlaneCompressedTileDataRegionOffset max=0 align=1
+F82 x kIOSurfacePlaneCompressedTileHeaderRegionOffset max=0 align=1
+F82 x kIOSurfacePlaneExtendedPixelsOnBottom max=0 align=1
+F82 x kIOSurfacePlaneExtendedPixelsOnLeft max=0 align=1
+F82 x kIOSurfacePlaneExtendedPixelsOnRight max=0 align=1
+F82 x kIOSurfacePlaneExtendedPixelsOnTop max=0 align=1
+F82 x kIOSurfacePlaneHTPCPredictionSelector max=0 align=1
+F82 x kIOSurfacePlaneHTPCVerticalHeaderGroupingMode max=0 align=1
+F82 x kIOSurfacePlaneHeightInCompressedTiles max=0 align=1
+F82 x kIOSurfacePlaneHorizontalPixelOffsetWithinCompressedTileArray max=0 align=1
+F82 x kIOSurfacePlaneVerticalPixelOffsetWithinCompressedTileArray max=0 align=1
+F82 x kIOSurfacePlaneWidthInCompressedTiles max=0 align=1
+F82 x kIOSurfacePreallocPages max=0 align=1
+F82 x kIOSurfacePrefetchPages max=0 align=1
+F82 x kIOSurfacePrefixForUnrecognizedColorPrimariesCodePoint max=0 align=1
+F82 x kIOSurfacePrefixForUnrecognizedTransferFunctionCodePoint max=0 align=1
+F82 x kIOSurfacePrefixForUnrecognizedYCbCrMatrixCodePoint max=0 align=1
+F82 x kIOSurfaceProhibitUseCount max=0 align=1
+F82 x kIOSurfaceResetDefaultAttachmentsWhenNotInUse max=0 align=1
+F82 x kIOSurfaceScalerTimes max=0 align=1
+F82 x kIOSurfaceSceneIllumination max=0 align=1
+F82 x kIOSurfaceSuperbuffer max=0 align=1
+F82 x kIOSurfaceTimingInfo max=0 align=1
+F82 x kIOSurfaceTouchEventTimes max=0 align=1
+F82 x kIOSurfaceTransferFunction max=0 align=1
+F82 x kIOSurfaceTransferFunction_ARIB_STD_B67_HLG max=0 align=1
+F82 x kIOSurfaceTransferFunction_ITU_R_2020 max=0 align=1
+F82 x kIOSurfaceTransferFunction_ITU_R_2100_HLG max=0 align=1
+F82 x kIOSurfaceTransferFunction_ITU_R_709_2 max=0 align=1
+F82 x kIOSurfaceTransferFunction_Linear max=0 align=1
+F82 x kIOSurfaceTransferFunction_SMPTE_240M_1995 max=0 align=1
+F82 x kIOSurfaceTransferFunction_SMPTE_ST_2084_PQ max=0 align=1
+F82 x kIOSurfaceTransferFunction_SMPTE_ST_428_1 max=0 align=1
+F82 x kIOSurfaceTransferFunction_UseGamma max=0 align=1
+F82 x kIOSurfaceTransferFunction_aYCC max=0 align=1
+F82 x kIOSurfaceTransferFunction_sRGB max=0 align=1
+F82 x kIOSurfaceType max=0 align=1
+F82 x kIOSurfaceUseReserve max=0 align=1
+F82 x kIOSurfaceVersatileSenselArrayPattern max=0 align=1
+F82 x kIOSurfaceYCbCrMatrix max=0 align=1
+F82 x kIOSurfaceYCbCrMatrix_IPT_String max=0 align=1
+F82 x kIOSurfaceYCbCrMatrix_ITU_R_2020_String max=0 align=1
+F82 x kIOSurfaceYCbCrMatrix_ITU_R_2100_ICtCp_String max=0 align=1
+F82 x kIOSurfaceYCbCrMatrix_ITU_R_601_4_String max=0 align=1
+F82 x kIOSurfaceYCbCrMatrix_ITU_R_709_2_String max=0 align=1
+F82 x kIOSurfaceYCbCrMatrix_Identity_String max=0 align=1
+F82 x kIOSurfaceYCbCrMatrix_SMPTE_240M_1995_String max=0 align=1
+F82 g g0 created=1
+F82 g g0 port=1 use=0 inuse=1

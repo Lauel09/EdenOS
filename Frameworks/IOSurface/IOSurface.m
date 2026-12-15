@@ -321,7 +321,7 @@ static void Z2Finalize(CFTypeRef cf) {
     Z2RegistryRemove(s);
     if (s->_kernel) Z2KernelReleaseRef(s);
     else if (s->_store) {
-        if (--s->_store->refs <= 0) { free(s->_store->buf); free(s->_store); }
+        if (__atomic_sub_fetch(&s->_store->refs, 1, __ATOMIC_ACQ_REL) <= 0) { free(s->_store->buf); free(s->_store); }
     } else if (s->_buf) free(s->_buf);
     if (s->_planeDicts) CFRelease(s->_planeDicts);
     if (s->_values) CFRelease(s->_values);
@@ -351,6 +351,7 @@ static void Z2RegisterFace(void) {
 }
 static CFTypeID Z2TypeID(void) { pthread_once(&z2Once, Z2InitType); Z2RegisterFace(); return z2TypeID; }
 
+static pthread_mutex_t z2RegLock = PTHREAD_MUTEX_INITIALIZER;
 static CFMutableArrayRef Z2Registry(void) {
     static CFMutableArrayRef a = NULL;
     if (!a) {
@@ -359,14 +360,42 @@ static CFMutableArrayRef Z2Registry(void) {
     }
     return a;
 }
+/* Host: create, lookup and release are safe from several threads at once;
+   the registry array is not, so every access holds z2RegLock. */
+static void Z2RegistryAdd(__IOSurface *s) {
+    pthread_mutex_lock(&z2RegLock);
+    CFArrayAppendValue(Z2Registry(), s);
+    pthread_mutex_unlock(&z2RegLock);
+}
+static int Z2RegistryHas(__IOSurface *s) {
+    pthread_mutex_lock(&z2RegLock);
+    CFIndex n = CFArrayGetCount(Z2Registry());
+    int found = 0;
+    for (CFIndex i = 0; i < n; i++)
+        if ((IOSurfaceRef)CFArrayGetValueAtIndex(Z2Registry(), i) == s) { found = 1; break; }
+    pthread_mutex_unlock(&z2RegLock);
+    return found;
+}
+static __IOSurface *Z2RegistryFind(IOSurfaceID id) {
+    pthread_mutex_lock(&z2RegLock);
+    __IOSurface *found = NULL;
+    CFIndex n = CFArrayGetCount(Z2Registry());
+    for (CFIndex i = 0; i < n; i++) {
+        __IOSurface *s = (__IOSurface *)CFArrayGetValueAtIndex(Z2Registry(), i);
+        if (s->_id == id) { found = (__IOSurface *)CFRetain(s); break; }
+    }
+    pthread_mutex_unlock(&z2RegLock);
+    return found;
+}
 static CFMutableDictionaryRef Z2PortRegistry(void) {
     static CFMutableDictionaryRef d = NULL;
     if (!d) d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     return d;
 }
+/* Host: IDs are unique even when several threads create at once. */
 static IOSurfaceID Z2NextID(void) {
     static IOSurfaceID next = 1;
-    return next++;
+    return __atomic_fetch_add(&next, 1, __ATOMIC_RELAXED);
 }
 static long long Z2Num(CFDictionaryRef d, CFStringRef k, long long def) {
     CFTypeRef v = d ? CFDictionaryGetValue(d, k) : NULL;
@@ -386,14 +415,11 @@ static int Z2Bool(CFDictionaryRef d, CFStringRef k, int def) {
 }
 static int Z2Valid(IOSurfaceRef s) {
     if (s == NULL) return 0;
-    CFIndex n = CFArrayGetCount(Z2Registry());
-    for (CFIndex i = 0; i < n; i++) if ((IOSurfaceRef)CFArrayGetValueAtIndex(Z2Registry(), i) == s) return 1;
-    return 0;
+    return Z2RegistryHas((__IOSurface *)s);
 }
 /* Fallback wrappers of the same surface share state through Z2Store, like
    the kernel object behind several IOSurfaceRefs on Apple. */
 static uint32_t *Z2SeedP(__IOSurface *s) { return s->_store ? &s->_store->seed : &s->_seed; }
-static int32_t *Z2UseP(__IOSurface *s) { return s->_store ? &s->_store->useCount : &s->_useCount; }
 static uint32_t *Z2ReadP(__IOSurface *s) { return s->_store ? &s->_store->readLocks : &s->_readLocks; }
 static uint32_t *Z2WriteP(__IOSurface *s) { return s->_store ? &s->_store->writeLocks : &s->_writeLocks; }
 static uint32_t *Z2PurgeP(__IOSurface *s) { return s->_store ? &s->_store->purge : &s->_purge; }
@@ -416,12 +442,13 @@ static io_connect_t Z2Conn(void) {
     return z2Conn;
 }
 static void Z2RegistryRemove(__IOSurface *s) {
+    pthread_mutex_lock(&z2RegLock);
     CFMutableArrayRef reg = Z2Registry();
-    if (!reg) return;
     CFIndex n = CFArrayGetCount(reg);
     for (CFIndex i = 0; i < n; i++) {
-        if ((__IOSurface *)CFArrayGetValueAtIndex(reg, i) == s) { CFArrayRemoveValueAtIndex(reg, i); return; }
+        if ((__IOSurface *)CFArrayGetValueAtIndex(reg, i) == s) { CFArrayRemoveValueAtIndex(reg, i); break; }
     }
+    pthread_mutex_unlock(&z2RegLock);
 }
 struct Z2MapEnt { uint64_t kid; void *addr; size_t size; int refs; };
 static struct Z2MapEnt z2Maps[64];
@@ -432,14 +459,17 @@ static struct Z2MapEnt *Z2MapFind(uint64_t kid) {
 }
 static int Z2KernelMap(__IOSurface *s) {
     if (!s->_kid) return 0;
+    pthread_mutex_lock(&z2RegLock);
     struct Z2MapEnt *e = Z2MapFind(s->_kid);
     if (e) {
         e->refs++;
         s->_map = e->addr;
         s->_mapSize = e->size;
         s->_buf = (unsigned char *)e->addr;
+        pthread_mutex_unlock(&z2RegLock);
         return 1;
     }
+    pthread_mutex_unlock(&z2RegLock);
     io_connect_t c = Z2Conn();
     if (!c) return 0;
     mach_vm_address_t addr = 0;
@@ -449,17 +479,20 @@ static int Z2KernelMap(__IOSurface *s) {
     s->_map = (void *)addr;
     s->_mapSize = (size_t)sz;
     s->_buf = (unsigned char *)addr;
+    pthread_mutex_lock(&z2RegLock);
     if (z2MapCount < 64) {
         e = &z2Maps[z2MapCount++];
         e->kid = s->_kid; e->addr = (void *)addr; e->size = (size_t)sz; e->refs = 1;
     }
+    pthread_mutex_unlock(&z2RegLock);
     return 1;
 }
 static void Z2KernelReleaseRef(__IOSurface *s) {
     io_connect_t c = (z2Conn && z2ConnPid == getpid()) ? z2Conn : 0;
-    struct Z2MapEnt *e = Z2MapFind(s->_kid);
     int lastMap = 0;
     void *mapAddr = s->_map;
+    pthread_mutex_lock(&z2RegLock);
+    struct Z2MapEnt *e = Z2MapFind(s->_kid);
     if (e) {
         if (--e->refs <= 0) {
             lastMap = 1;
@@ -467,6 +500,7 @@ static void Z2KernelReleaseRef(__IOSurface *s) {
             *e = z2Maps[--z2MapCount];
         }
     }
+    pthread_mutex_unlock(&z2RegLock);
     if (c) {
         if (lastMap && mapAddr) IOConnectUnmapMemory64(c, (uint32_t)s->_kid, mach_task_self(), (mach_vm_address_t)mapAddr);
         uint64_t in = s->_kid;
@@ -612,7 +646,7 @@ static IOSurfaceRef Z2NewKernel(const W8SurfaceInfo *info, uint64_t kid) {
             Z2MetaRead(s);
         }
     }
-    CFArrayAppendValue(Z2Registry(), s);
+    Z2RegistryAdd(s);
     return (IOSurfaceRef)s;
 }
 static CFMutableDictionaryRef Z2UseCounts(void) {
@@ -653,8 +687,6 @@ static int32_t Z2CountAdd(CFMutableDictionaryRef d, uint64_t key, int32_t delta,
     if (oldp) *oldp = old;
     return out;
 }
-static int32_t Z2LocalUseGet(uint64_t kid) { return Z2CountGet(Z2UseCounts(), kid << 2); }
-static int32_t Z2LocalUseAdd(uint64_t kid, int32_t d, int32_t *oldp) { return Z2CountAdd(Z2UseCounts(), kid << 2, d, oldp); }
 /* Host-measured: lock state is surface state (an unlock without a matching
    lock fails with 0xE00002C2, from any ref).  The baseline kext does not
    track it (mUnlock always succeeds), so the framework keeps the per-ID
@@ -690,15 +722,6 @@ static int32_t Z2CatAdd(__IOSurface *s, uint32_t cat, int32_t d, int32_t *oldp) 
     __atomic_store_n(&s->_catUse[cat], n, __ATOMIC_RELAXED);
     if (oldp) *oldp = old;
     return n;
-}
-static void Z2FallbackUseAdd(int32_t *p, int32_t d) {
-    int32_t cur = __atomic_load_n(p, __ATOMIC_RELAXED);
-    for (;;) {
-        int32_t n = cur + d;
-        if (n < 0) n = 0;
-        if (n == cur) return;
-        if (__atomic_compare_exchange_n(p, &cur, n, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) return;
-    }
 }
 static kern_return_t Z2CallOut1(uint32_t sel, uint64_t in0, uint64_t *out0) {
     io_connect_t c = Z2Conn();
@@ -1012,7 +1035,7 @@ IOSurfaceRef IOSurfaceCreate(CFDictionaryRef properties) {
     if (s == NULL) return NULL;
     s->_planeDicts = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
     if (!Z2FillSurface(s, properties)) { CFRelease(s); return NULL; }
-    CFArrayAppendValue(Z2Registry(), s);
+    Z2RegistryAdd(s);
     return (IOSurfaceRef)s;
 }
 
@@ -1042,11 +1065,11 @@ static IOSurfaceRef Z2Wrapper(__IOSurface *s) {
     if (s->_kernel) {
         if (!Z2KernelMap(n)) { CFRelease(n); return NULL; }
     } else if (s->_store) {
-        s->_store->refs++;
+        __atomic_add_fetch(&s->_store->refs, 1, __ATOMIC_RELAXED);
         n->_store = s->_store;
         n->_buf = s->_store->buf;
     }
-    CFArrayAppendValue(Z2Registry(), n);
+    Z2RegistryAdd(n);
     return (IOSurfaceRef)n;
 }
 
@@ -1055,11 +1078,8 @@ IOSurfaceRef IOSurfaceLookup(IOSurfaceID csid) {
     /* Host: an in-process lookup returns a ref that sees the local
        surface's planes, attachments and bytes.  Only a surface this
        process does not hold needs the kernel registry (cross-process). */
-    CFIndex n = CFArrayGetCount(Z2Registry());
-    for (CFIndex i = 0; i < n; i++) {
-        IOSurfaceRef s = (IOSurfaceRef)CFArrayGetValueAtIndex(Z2Registry(), i);
-        if (((__IOSurface *)s)->_id == csid) return Z2Wrapper((__IOSurface *)s);
-    }
+    __IOSurface *held = Z2RegistryFind(csid);
+    if (held) { IOSurfaceRef w = Z2Wrapper(held); CFRelease(held); return w; }
     {
         io_connect_t conn = Z2Conn();
         if (conn) {
@@ -1454,26 +1474,32 @@ size_t IOSurfaceGetPropertyMaximum(CFStringRef p) {
         CFEqual(p, kIOSurfacePlaneWidth) || CFEqual(p, kIOSurfacePlaneHeight)) return 16384;
     return 0;
 }
+/* Host-measured (macOS 26, 2026-12-15): the per-process use count is the
+   sum of the category counts, a plain increment/decrement is category 0,
+   and a 0->1 or 1->0 total transition moves the global in-use count. */
+static int32_t Z2LocalUseTotal(__IOSurface *s) {
+    return Z2CatGet(s, 0) + Z2CatGet(s, 1);
+}
+static void Z2UseAdd(__IOSurface *s, uint32_t cat, int32_t d) {
+    int32_t before = Z2LocalUseTotal(s);
+    Z2CatAdd(s, cat, d, NULL);
+    int32_t after = Z2LocalUseTotal(s);
+    if (s->_kernel) {
+        if (before == 0 && after > 0) Z2CallOut1(kW8SelIncUse, s->_kid, NULL);
+        else if (before > 0 && after == 0) Z2CallOut1(kW8SelDecUse, s->_kid, NULL);
+    }
+}
 void IOSurfaceIncrementUseCount(IOSurfaceRef b) {
     if (!Z2Valid(b)) return;
-    __IOSurface *s = (__IOSurface *)b;
-    if (s->_kernel) {
-        int32_t old = 0;
-        if (Z2LocalUseAdd(s->_kid, 1, &old) == 1 && old == 0) Z2CallOut1(kW8SelIncUse, s->_kid, NULL);
-    } else Z2FallbackUseAdd(Z2UseP(s), 1);
+    Z2UseAdd((__IOSurface *)b, 0, 1);
 }
 void IOSurfaceDecrementUseCount(IOSurfaceRef b) {
     if (!Z2Valid(b)) return;
-    __IOSurface *s = (__IOSurface *)b;
-    if (s->_kernel) {
-        int32_t old = 0;
-        if (Z2LocalUseAdd(s->_kid, -1, &old) == 0 && old > 0) Z2CallOut1(kW8SelDecUse, s->_kid, NULL);
-    } else Z2FallbackUseAdd(Z2UseP(s), -1);
+    Z2UseAdd((__IOSurface *)b, 0, -1);
 }
 int32_t IOSurfaceGetUseCount(IOSurfaceRef b) {
     if (!Z2Valid(b)) return 0;
-    __IOSurface *s = (__IOSurface *)b;
-    return s->_kernel ? Z2LocalUseGet(s->_kid) : *Z2UseP(s);
+    return Z2LocalUseTotal((__IOSurface *)b);
 }
 Boolean IOSurfaceIsInUse(IOSurfaceRef b) {
     if (!Z2Valid(b)) return FALSE;
@@ -1484,10 +1510,8 @@ Boolean IOSurfaceIsInUse(IOSurfaceRef b) {
     if (s->_kernel) {
         uint64_t out = 0;
         if (Z2CallOut1(kW8SelGetGlobalUse, s->_kid, &out) == KERN_SUCCESS && out > 0) return TRUE;
-        if (Z2LocalUseGet(s->_kid) > 0) return TRUE;
-    } else if (*Z2UseP(s) > 0) {
-        return TRUE;
     }
+    if (Z2LocalUseTotal(s) > 0) return TRUE;
     return portHeld ? TRUE : FALSE;
 }
 Boolean IOSurfaceAllowsPixelSizeCasting(IOSurfaceRef b) {
@@ -1525,12 +1549,8 @@ IOSurfaceRef IOSurfaceLookupFromXPCObject(xpc_object_t xobj) {
         if (kr == KERN_SUCCESS) return Z2NewKernel(&info, id);
         return NULL;
     }
-    CFIndex n = CFArrayGetCount(Z2Registry());
-    for (CFIndex i = 0; i < n; i++) {
-        IOSurfaceRef s = (IOSurfaceRef)CFArrayGetValueAtIndex(Z2Registry(), i);
-        if (((__IOSurface *)s)->_id == (IOSurfaceID)id) return (IOSurfaceRef)CFRetain(s);
-    }
-    return NULL;
+    __IOSurface *held = Z2RegistryFind((IOSurfaceID)id);
+    return (IOSurfaceRef)held;
 #else
     (void)xobj;
     return NULL;
@@ -1654,15 +1674,11 @@ void *IOSurfaceGetBaseAddressOfCompressedTileHeaderRegionOfSliceAndPlane(IOSurfa
 size_t IOSurfaceGetNumberOfUseCountCategories(void) { return 2; }
 void IOSurfaceIncrementUseCountForCategory(IOSurfaceRef b, uint32_t category) {
     if (!Z2Valid(b) || category > 1) return;
-    Z2CatAdd((__IOSurface *)b, category, 1, NULL);
-    IOSurfaceIncrementUseCount(b);
+    Z2UseAdd((__IOSurface *)b, category, 1);
 }
 void IOSurfaceDecrementUseCountForCategory(IOSurfaceRef b, uint32_t category) {
     if (!Z2Valid(b) || category > 1) return;
-    __IOSurface *s = (__IOSurface *)b;
-    int32_t old = 0;
-    Z2CatAdd(s, category, -1, &old);
-    if (old > 0) IOSurfaceDecrementUseCount(b);
+    Z2UseAdd((__IOSurface *)b, category, -1);
 }
 Boolean IOSurfaceIsInUseForCategory(IOSurfaceRef b, uint32_t category) {
     if (!Z2Valid(b) || category > 1) return FALSE;
@@ -1758,7 +1774,7 @@ static BOOL Z2Adopt(__IOSurface *dst, IOSurfaceRef ref) {
     if (src->_kernel) {
         if (!Z2KernelMap(dst)) return NO;
     } else if (src->_store) {
-        src->_store->refs++;
+        __atomic_add_fetch(&src->_store->refs, 1, __ATOMIC_RELAXED);
         dst->_store = src->_store;
         dst->_buf = src->_store->buf;
     } else if (src->_buf) {
@@ -1791,7 +1807,7 @@ static id Z2Autoreleased(CFTypeRef v) {
     __IOSurface *s = (__IOSurface *)self;
     if (Z2Valid((IOSurfaceRef)self) && s->_buf) return self;
     if (!Z2FillSurface(s, (CFDictionaryRef)properties)) { CFRelease(self); return nil; }
-    CFArrayAppendValue(Z2Registry(), (IOSurfaceRef)self);
+    Z2RegistryAdd((__IOSurface *)self);
     return self;
 }
 - (instancetype)initWithSurfaceID:(IOSurfaceID)surfaceID {
@@ -1800,7 +1816,7 @@ static id Z2Autoreleased(CFTypeRef v) {
     IOSurfaceRef r = IOSurfaceLookup(surfaceID);
     if (!r || !Z2Adopt(s, r)) { if (r) CFRelease(r); CFRelease(self); return nil; }
     CFRelease(r);
-    CFArrayAppendValue(Z2Registry(), (IOSurfaceRef)self);
+    Z2RegistryAdd((__IOSurface *)self);
     return self;
 }
 - (instancetype)initWithMachPort:(mach_port_t)port {
@@ -1809,7 +1825,7 @@ static id Z2Autoreleased(CFTypeRef v) {
     IOSurfaceRef r = IOSurfaceLookupFromMachPort(port);
     if (!r || !Z2Adopt(s, r)) { if (r) CFRelease(r); CFRelease(self); return nil; }
     CFRelease(r);
-    CFArrayAppendValue(Z2Registry(), (IOSurfaceRef)self);
+    Z2RegistryAdd((__IOSurface *)self);
     return self;
 }
 - (id)retain { return (id)CFRetain((CFTypeRef)self); }
