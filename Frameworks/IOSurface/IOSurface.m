@@ -304,6 +304,9 @@ typedef struct __IOSurface {
     mach_port_t _ports[4];
     IOSurfaceID _parentID;
     uint32_t _cacheMode;
+    uint64_t _prot;
+    int _sysMem;
+    int _disp;
     int32_t _catUse[2];
     uint64_t _ts[5];
     uint64_t _ycbcr;
@@ -350,6 +353,20 @@ static void Z2RegisterFace(void) {
 #endif
 }
 static CFTypeID Z2TypeID(void) { pthread_once(&z2Once, Z2InitType); Z2RegisterFace(); return z2TypeID; }
+
+/* Host-proven callable signature (void -> CFTypeID, nonzero, stable,
+   distinct from the surface type ID).  NotifierCreate/SetDispatchQueue
+   signatures are not exposed by the SDK headers (INFO_NEEDED, F83.md). */
+static const CFRuntimeClass Z2NotifierClass = {
+    0, "IOSurfaceNotifier", NULL, NULL, NULL, NULL, NULL, NULL, NULL
+};
+static CFTypeID z2NotifierTypeID = _kCFRuntimeNotATypeID;
+static pthread_once_t z2NotifierOnce = PTHREAD_ONCE_INIT;
+static void Z2InitNotifierType(void) { z2NotifierTypeID = _CFRuntimeRegisterClass(&Z2NotifierClass); }
+CFTypeID IOSurfaceNotifierGetTypeID(void) {
+    pthread_once(&z2NotifierOnce, Z2InitNotifierType);
+    return z2NotifierTypeID;
+}
 
 static pthread_mutex_t z2RegLock = PTHREAD_MUTEX_INITIALIZER;
 static CFMutableArrayRef Z2Registry(void) {
@@ -918,6 +935,8 @@ static BOOL Z2FillSurface(__IOSurface *s, CFDictionaryRef properties) {
     if ((w == 0 || h == 0) && (w != h || allocv < 0)) return NO;
     if (planeInfo && CFGetTypeID(planeInfo) != CFArrayGetTypeID()) planeInfo = NULL;
     if (planeInfo && (CFArrayGetCount((CFArrayRef)planeInfo) == 0 || w == 0 || h == 0)) return NO;
+    /* Host-measured (macOS 26): at most 20 planes; 21 or more fails. */
+    if (planeInfo && CFArrayGetCount((CFArrayRef)planeInfo) > 20) return NO;
     if (!s->_planeDicts) s->_planeDicts = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
     s->_id = Z2NextID();
     s->_width = w; s->_height = h; s->_bpe = bpe;
@@ -934,6 +953,19 @@ static BOOL Z2FillSurface(__IOSurface *s, CFDictionaryRef properties) {
         if (cm > 0x900u) return NO;
         s->_cacheMode = cm;
     }
+    /* Host-measured (macOS 26): protection options accept 0..15; the low
+       three bits expand cumulatively (bit2 set fills 0b111, bit1 fills
+       0b011) and bit3 passes through.  SysMemOnly/IsDisplayable echo the
+       creation booleans. */
+    {
+        long long pv = Z2Num(properties, kIOSurfaceProtectionOptions, 0);
+        if (pv < 0 || pv > 15) return NO;
+        uint64_t lo = (uint64_t)pv & 7u;
+        uint64_t filled = (lo & 4) ? 7 : (lo & 2) ? 3 : (lo & 1) ? 1 : 0;
+        s->_prot = ((uint64_t)pv & 8u) | filled;
+    }
+    s->_sysMem = Z2Bool(properties, kIOSurfaceSysMemOnly, 0);
+    s->_disp = Z2Bool(properties, kIOSurfaceIsDisplayable, 0);
     s->_bpr = bprv >= 0 ? (size_t)bprv : (w ? Z2DefaultBPR(w, ew, bpe) : 0);
     if (bprv >= 0 && s->_bpr < w * bpe) return NO;
     size_t total = s->_offset + s->_bpr * h;
@@ -1055,6 +1087,7 @@ static IOSurfaceRef Z2Wrapper(__IOSurface *s) {
     n->_kid = s->_kid; n->_kernel = s->_kernel; n->_kplanes = s->_kplanes;
     n->_meta = s->_meta; n->_metaCap = s->_metaCap; n->_metaSeq = s->_metaSeq;
     n->_parentID = s->_parentID; n->_cacheMode = s->_cacheMode;
+    n->_prot = s->_prot; n->_sysMem = s->_sysMem; n->_disp = s->_disp;
     n->_catUse[0] = s->_catUse[0]; n->_catUse[1] = s->_catUse[1];
     for (int i = 0; i < 5; i++) n->_ts[i] = s->_ts[i];
     n->_ycbcr = s->_ycbcr;
@@ -1112,8 +1145,9 @@ kern_return_t IOSurfaceLock(IOSurfaceRef buffer, IOSurfaceLockOptions options, u
             }
         }
     }
-    if (!ro) (*Z2SeedP(s))++;
-    if (ro) (*Z2ReadP(s))++; else (*Z2WriteP(s))++;
+    if (!ro) __atomic_add_fetch(Z2SeedP(s), 1, __ATOMIC_RELAXED);
+    if (ro) __atomic_add_fetch(Z2ReadP(s), 1, __ATOMIC_RELAXED);
+    else __atomic_add_fetch(Z2WriteP(s), 1, __ATOMIC_RELAXED);
     if (seed) *seed = *Z2SeedP(s);
     return KERN_SUCCESS;
 }
@@ -1135,8 +1169,8 @@ kern_return_t IOSurfaceUnlock(IOSurfaceRef buffer, IOSurfaceLockOptions options,
         return KERN_SUCCESS;
     }
     uint32_t *cnt = ro ? Z2ReadP(s) : Z2WriteP(s);
-    if (*cnt == 0) return Z2_ERR_INVALID;
-    (*cnt)--;
+    uint32_t prev = __atomic_fetch_sub(cnt, 1, __ATOMIC_RELAXED);
+    if (prev == 0) { __atomic_add_fetch(cnt, 1, __ATOMIC_RELAXED); return Z2_ERR_INVALID; }
     if (seed) *seed = *Z2SeedP(s);
     return KERN_SUCCESS;
 }
@@ -1580,12 +1614,12 @@ uint64_t IOSurfaceGetTraceID(IOSurfaceRef b) {
     return Z2Valid(b) ? (uint64_t)((__IOSurface *)b)->_id : 0;
 }
 uint64_t IOSurfaceGetProtectionOptions(IOSurfaceRef b) {
-    (void)b;
-    return 0;
+    return Z2Valid(b) ? ((__IOSurface *)b)->_prot : 0;
 }
-/* Host: TRUE only for options == 0 (and only for a non-NULL surface). */
+/* Host: TRUE iff every requested bit is in the surface's expanded options. */
 Boolean IOSurfaceSupportsProtectionOptions(IOSurfaceRef b, uint64_t options) {
-    return (b != NULL && options == 0) ? TRUE : FALSE;
+    if (!Z2Valid(b)) return FALSE;
+    return (options & ~((__IOSurface *)b)->_prot) == 0 ? TRUE : FALSE;
 }
 int IOSurfaceGetCacheMode(IOSurfaceRef b) {
     return Z2Valid(b) ? (int)((__IOSurface *)b)->_cacheMode : 0;
@@ -1595,12 +1629,10 @@ Boolean IOSurfaceIsTiled(IOSurfaceRef b) {
     return FALSE;
 }
 Boolean IOSurfaceIsSysMemOnly(IOSurfaceRef b) {
-    (void)b;
-    return FALSE;
+    return Z2Valid(b) ? (Boolean)((__IOSurface *)b)->_sysMem : FALSE;
 }
 Boolean IOSurfaceIsDisplayable(IOSurfaceRef b) {
-    (void)b;
-    return FALSE;
+    return Z2Valid(b) ? (Boolean)((__IOSurface *)b)->_disp : FALSE;
 }
 Boolean IOSurfaceIsMetalSharedTexture(IOSurfaceRef b) {
     (void)b;
@@ -1758,6 +1790,7 @@ static BOOL Z2Adopt(__IOSurface *dst, IOSurfaceRef ref) {
     dst->_kid = src->_kid; dst->_kernel = src->_kernel; dst->_kplanes = src->_kplanes;
     dst->_meta = src->_meta; dst->_metaCap = src->_metaCap; dst->_metaSeq = src->_metaSeq;
     dst->_parentID = src->_parentID; dst->_cacheMode = src->_cacheMode;
+    dst->_prot = src->_prot; dst->_sysMem = src->_sysMem; dst->_disp = src->_disp;
     dst->_catUse[0] = src->_catUse[0]; dst->_catUse[1] = src->_catUse[1];
     for (int i = 0; i < 5; i++) dst->_ts[i] = src->_ts[i];
     dst->_ycbcr = src->_ycbcr;
