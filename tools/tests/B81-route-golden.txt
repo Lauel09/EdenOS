@@ -1,0 +1,33 @@
+## route -n get 127.0.0.1
+   route to: 127.0.0.1
+destination: 127.0.0.1
+  interface: lo0
+      flags: <FLAGS>
+ recvpipe  sendpipe  ssthresh  rtt,msec    rttvar  hopcount      mtu     expire
+   99999     99999         9         9         9         9     99999         9 
+## rc=0
+## route -n get -inet6 ::1
+   route to: ::1
+destination: ::1
+  interface: lo0
+      flags: <FLAGS>
+ recvpipe  sendpipe  ssthresh  rtt,msec    rttvar  hopcount      mtu     expire
+       9         9         9         9         9         9     99999         9 
+## rc=0
+## route -n get ::1
+route: bad address: ::1
+## rc=68
+## route -n foo
+route: bad keyword: foo
+usage: route [-dnqtv] command [[modifiers] args]
+## rc=64
+## route -n get -bogus 127.0.0.1
+route: bad keyword: bogus
+usage: route [-dnqtv] command [[modifiers] args]
+## rc=64
+## route -n get -inet6 bogus::1
+bogus::1: nodename nor servname provided, or not known
+## rc=1
+## route 
+usage: route [-dnqtv] command [[modifiers] args]
+## rc=64

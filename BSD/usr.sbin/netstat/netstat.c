@@ -1,17 +1,21 @@
 /* SPDX-License-Identifier: MPL-2.0
  *
- * netstat -- routing table report in Apple's netstat(1) display format.
+ * netstat -- routing table and interface reports in Apple's netstat(1)
+ * display format.
  *
- * Format reference: Apple network_cmds netstat.tproj (route.c), studied as
- * published APSL-2.0 source; every byte of the output is pinned by a host
- * probe (tools/tests/B78-probe.sh) against the macOS netstat binary.
- * Routing data comes from the public NET_RT_DUMP2 sysctl (rt_msghdr2).
+ * Format reference: Apple network_cmds netstat.tproj (route.c, if.c),
+ * studied as published APSL-2.0 source; every byte of the output is pinned
+ * by host probes (tools/tests/B78-probe.sh, B81-probe.sh) against the macOS
+ * netstat binary. Routing data comes from the public NET_RT_DUMP2 sysctl
+ * (rt_msghdr2), interface data from NET_RT_IFLIST2 (if_msghdr2, ifa_msghdr,
+ * ifma_msghdr2).
  */
 #include <sys/param.h>
 #include <sys/socket.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
 
+#include <net/ethernet.h>
 #include <net/if.h>
 #include <net/if_dl.h>
 #include <net/if_types.h>
@@ -23,6 +27,7 @@
 #include <err.h>
 #include <errno.h>
 #include <netdb.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,8 +44,9 @@
 
 #define C(x)	((x) & 0xff)
 
-static int aflag, iflag, nflag, rflag, Wflag;
+static int aflag, bflag, dflag, iflag, nflag, rflag, tflag, Wflag;
 static int af = AF_UNSPEC;
+static const char *ifname;
 
 /*
  * Flags legend, same bit order as Apple's netstat.
@@ -551,6 +557,300 @@ again:
 	return 0;
 }
 
+/*
+ * Interface report (-i): one row per interface and per configured address,
+ * from the NET_RT_IFLIST2 routing dump.
+ */
+static void
+show_stat(int width, uint64_t value, int show)
+{
+	if (show)
+		printf("%*llu", width, (unsigned long long)value);
+	else
+		printf("%*s", width, "-");
+}
+
+static void
+pr_ifhdr(void)
+{
+	printf("%-10.10s %-5.5s %-13.13s %-15.15s %8.8s %5.5s",
+	    "Name", "Mtu", "Network", "Address", "Ipkts", "Ierrs");
+	if (bflag)
+		printf(" %10.10s", "Ibytes");
+	printf(" %8.8s %5.5s", "Opkts", "Oerrs");
+	if (bflag)
+		printf(" %10.10s", "Obytes");
+	printf(" %5s", "Coll");
+	if (tflag)
+		printf(" %s", "Time");
+	if (dflag)
+		printf(" %s", "Drop");
+	putchar('\n');
+}
+
+static void
+multipr(int family, char *buf, char *lim)
+{
+	char *next;
+	char ntop[INET6_ADDRSTRLEN];
+
+	for (next = buf; next < lim; ) {
+		struct ifma_msghdr2 *ifmam = (struct ifma_msghdr2 *)(void *)next;
+		struct sockaddr *rti_info[RTAX_MAX];
+		struct sockaddr *sa;
+		const char *fmt = NULL;
+
+		next += ifmam->ifmam_msglen;
+		if (ifmam->ifmam_type == RTM_IFINFO2)
+			break;
+		else if (ifmam->ifmam_type != RTM_NEWMADDR2)
+			continue;
+		get_rtaddrs(ifmam->ifmam_addrs, (struct sockaddr *)(ifmam + 1),
+		    rti_info);
+		sa = rti_info[RTAX_IFA];
+		if (sa->sa_family != family)
+			continue;
+		switch (sa->sa_family) {
+		case AF_INET: {
+			struct sockaddr_in *sin = (struct sockaddr_in *)sa;
+
+			fmt = routename(sin->sin_addr.s_addr);
+			break;
+		}
+		case AF_INET6: {
+			struct sockaddr_in6 sin6;
+
+			memcpy(&sin6, sa, sizeof(sin6));
+			if (IN6_IS_ADDR_LINKLOCAL(&sin6.sin6_addr) ||
+			    IN6_IS_ADDR_MC_NODELOCAL(&sin6.sin6_addr) ||
+			    IN6_IS_ADDR_MC_LINKLOCAL(&sin6.sin6_addr)) {
+				sin6.sin6_scope_id = ntohs(*(u_int16_t *)
+				    &sin6.sin6_addr.s6_addr[2]);
+				sin6.sin6_addr.s6_addr[2] = 0;
+				sin6.sin6_addr.s6_addr[3] = 0;
+			}
+			printf("%23s %-19.19s(refs: %d)\n", "",
+			    inet_ntop(AF_INET6, &sin6.sin6_addr, ntop,
+			    sizeof(ntop)), ifmam->ifmam_refcount);
+			break;
+		}
+		case AF_LINK: {
+			struct sockaddr_dl *sdl = (struct sockaddr_dl *)sa;
+
+			switch (sdl->sdl_type) {
+			case IFT_ETHER:
+			case IFT_FDDI:
+				fmt = ether_ntoa((struct ether_addr *)LLADDR(sdl));
+				break;
+			}
+			break;
+		}
+		}
+		if (fmt != NULL)
+			printf("%23s %s\n", "", fmt);
+	}
+}
+
+static int
+intpr(void)
+{
+	int mib[6];
+	char *buf = NULL, *lim, *next;
+	size_t len;
+	unsigned int ifindex = 0;
+	struct if_msghdr *ifm;
+	struct sockaddr *rti_info[RTAX_MAX];
+	char name[32];
+	uint64_t ipackets = 0, opackets = 0, ibytes = 0, obytes = 0;
+	uint64_t ierrors = 0, oerrors = 0, collisions = 0;
+	uint32_t mtu = 0;
+	int timer = 0, drops = 0;
+	struct sockaddr *sa = NULL;
+	int network_layer, link_layer;
+
+	if (ifname != NULL)
+		ifindex = if_nametoindex(ifname);
+
+	mib[0] = CTL_NET;
+	mib[1] = PF_ROUTE;
+	mib[2] = 0;
+	mib[3] = 0;
+	mib[4] = NET_RT_IFLIST2;
+	mib[5] = 0;
+	if (sysctl(mib, 6, NULL, &len, NULL, 0) < 0) {
+		warn("sysctl: net.route.0.0.iflist2 estimate");
+		return -1;
+	}
+	if ((buf = malloc(len)) == NULL) {
+		warn("malloc(%lu)", (unsigned long)len);
+		return -1;
+	}
+	if (sysctl(mib, 6, buf, &len, NULL, 0) < 0) {
+		warn("sysctl: net.route.0.0.iflist2");
+		free(buf);
+		return -1;
+	}
+
+	pr_ifhdr();
+	lim = buf + len;
+	for (next = buf; next < lim; ) {
+		ifm = (struct if_msghdr *)(void *)next;
+		if (ifm->ifm_msglen == 0)
+			break;
+		next += ifm->ifm_msglen;
+		network_layer = 0;
+		link_layer = 0;
+		if (ifm->ifm_type == RTM_IFINFO2) {
+			struct if_msghdr2 *if2m = (struct if_msghdr2 *)ifm;
+			struct sockaddr_dl *sdl =
+			    (struct sockaddr_dl *)(if2m + 1);
+			char *cp;
+
+			if (ifname != NULL && if2m->ifm_index != ifindex)
+				continue;
+			memcpy(name, sdl->sdl_data,
+			    MIN(sizeof(name) - 1, sdl->sdl_nlen));
+			name[MIN(sizeof(name) - 1, sdl->sdl_nlen)] = '\0';
+			cp = name + strlen(name);
+			if ((if2m->ifm_flags & IFF_UP) == 0)
+				*cp++ = '*';
+			*cp = '\0';
+
+			opackets = if2m->ifm_data.ifi_opackets;
+			ipackets = if2m->ifm_data.ifi_ipackets;
+			obytes = if2m->ifm_data.ifi_obytes;
+			ibytes = if2m->ifm_data.ifi_ibytes;
+			oerrors = if2m->ifm_data.ifi_oerrors;
+			ierrors = if2m->ifm_data.ifi_ierrors;
+			collisions = if2m->ifm_data.ifi_collisions;
+			mtu = if2m->ifm_data.ifi_mtu;
+			timer = if2m->ifm_timer;
+			drops = if2m->ifm_snd_drops;
+
+			get_rtaddrs(if2m->ifm_addrs,
+			    (struct sockaddr *)(if2m + 1), rti_info);
+			sa = rti_info[RTAX_IFP];
+		} else if (ifm->ifm_type == RTM_NEWADDR) {
+			struct ifa_msghdr *ifam = (struct ifa_msghdr *)ifm;
+
+			if (ifname != NULL && ifam->ifam_index != ifindex)
+				continue;
+			get_rtaddrs(ifam->ifam_addrs,
+			    (struct sockaddr *)(ifam + 1), rti_info);
+			sa = rti_info[RTAX_IFA];
+		} else
+			continue;
+
+		printf("%-10.10s %-5u ", name, mtu);
+		if (sa == NULL) {
+			printf("%-13.13s %-15.15s ", "none", "none");
+		} else {
+			switch (sa->sa_family) {
+			case AF_UNSPEC:
+				printf("%-13.13s %-15.15s ", "none", "none");
+				break;
+			case AF_INET: {
+				struct sockaddr_in *sin = (struct sockaddr_in *)sa;
+				struct sockaddr_in mask;
+
+				memset(&mask, 0, sizeof(mask));
+				if (rti_info[RTAX_NETMASK] != NULL)
+					memcpy(&mask, rti_info[RTAX_NETMASK],
+					    ((struct sockaddr_in *)
+					    rti_info[RTAX_NETMASK])->sin_len);
+				printf("%-13.13s ", netname(
+				    sin->sin_addr.s_addr & mask.sin_addr.s_addr,
+				    ntohl(mask.sin_addr.s_addr)));
+				printf("%-15.15s ",
+				    routename(sin->sin_addr.s_addr));
+				network_layer = 1;
+				break;
+			}
+			case AF_INET6: {
+				struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)sa;
+				struct sockaddr *mask = rti_info[RTAX_NETMASK];
+				char ntop[INET6_ADDRSTRLEN];
+
+				printf("%-11.11s ", netname6(sin6, mask));
+				printf("%-17.17s ", inet_ntop(AF_INET6,
+				    &sin6->sin6_addr, ntop, sizeof(ntop)));
+				network_layer = 1;
+				break;
+			}
+			case AF_LINK: {
+				struct sockaddr_dl *sdl = (struct sockaddr_dl *)sa;
+				char linknum[10];
+				u_char *cp = (u_char *)LLADDR(sdl);
+				int n = sdl->sdl_alen;
+				int m;
+
+				snprintf(linknum, sizeof(linknum), "<Link#%d>",
+				    sdl->sdl_index);
+				m = printf("%-11.11s ", linknum);
+				while (--n >= 0)
+					m += printf("%02x%c", *cp++ & 0xff,
+					    n > 0 ? ':' : ' ');
+				m = 30 - m;
+				while (m-- > 0)
+					putchar(' ');
+				link_layer = 1;
+				break;
+			}
+			default: {
+				u_char *cp = (u_char *)sa->sa_data;
+				int n = sa->sa_len - offsetof(struct sockaddr,
+				    sa_data);
+				int m;
+
+				while (n > 0 && cp[n - 1] == 0)
+					n--;
+				m = printf("(%d)", sa->sa_family);
+				while (--n >= 0)
+					m += printf("%02x%c", *cp++ & 0xff,
+					    n > 0 ? ':' : ' ');
+				m = 30 - m;
+				while (m-- > 0)
+					putchar(' ');
+				link_layer = 1;
+				break;
+			}
+			}
+		}
+
+		show_stat(8, ipackets, link_layer | network_layer);
+		putchar(' ');
+		show_stat(5, ierrors, link_layer);
+		putchar(' ');
+		if (bflag) {
+			show_stat(10, ibytes, link_layer | network_layer);
+			putchar(' ');
+		}
+		show_stat(8, opackets, link_layer | network_layer);
+		putchar(' ');
+		show_stat(5, oerrors, link_layer);
+		putchar(' ');
+		if (bflag) {
+			show_stat(10, obytes, link_layer | network_layer);
+			putchar(' ');
+		}
+		show_stat(5, collisions, link_layer);
+		if (tflag) {
+			putchar(' ');
+			show_stat(3, timer, link_layer);
+		}
+		if (dflag) {
+			putchar(' ');
+			show_stat(3, drops, link_layer);
+		}
+		putchar('\n');
+
+		if (aflag && sa != NULL)
+			multipr(sa->sa_family, next, lim);
+	}
+	free(buf);
+	return 0;
+}
+
 static void
 usage(void)
 {
@@ -604,8 +904,18 @@ main(int argc, char *argv[])
 			}
 			af = fam;
 			break;
+		case 'b':
+			bflag = 1;
+			break;
+		case 'd':
+			dflag = 1;
+			break;
 		case 'i':
 			iflag = 1;
+			break;
+		case 'I':
+			iflag = 1;
+			ifname = optarg;
 			break;
 		case 'n':
 			nflag = 1;
@@ -616,13 +926,13 @@ main(int argc, char *argv[])
 		case 'r':
 			rflag = 1;
 			break;
+		case 't':
+			tflag = 1;
+			break;
 		case 'W':
 			Wflag = 1;
 			break;
-		case 'b':
-		case 'd':
 		case 'g':
-		case 'I':
 		case 'l':
 		case 'm':
 		case 'M':
@@ -630,7 +940,6 @@ main(int argc, char *argv[])
 		case 'R':
 		case 's':
 		case 'S':
-		case 't':
 		case 'u':
 		case 'v':
 		case 'w':
@@ -642,18 +951,10 @@ main(int argc, char *argv[])
 			usage();
 		}
 	}
-	argc -= optind;
-	argv += optind;
-	if (argc > 0) {
-		fprintf(stderr, "netstat: extra argument %s\n", argv[0]);
-		exit(1);
-	}
+	if (iflag)
+		return intpr() < 0 ? 1 : 0;
 	if (rflag)
 		return routepr() < 0 ? 1 : 0;
-	if (iflag) {
-		fprintf(stderr, "netstat: interface listing is not implemented\n");
-		return 1;
-	}
 	fprintf(stderr, "netstat: socket listing is not implemented\n");
 	return 1;
 }
