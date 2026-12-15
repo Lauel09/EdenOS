@@ -646,9 +646,15 @@ startover:
 		proc_fdunlock(p);
 		return error;
 	}
+#if defined(__arm64__)
+	if (new < 0 ||
+	    (rlim_t)new >= p->p_rlimit[RLIMIT_NOFILE].rlim_cur ||
+	    new >= maxfilesperproc) {
+#else
 	if (new < 0 ||
 	    (rlim_t)new >= p->p_rlimit[RLIMIT_NOFILE].rlim_cur ||
 	    new >= maxfiles) {
+#endif
 		fp_drop(p, old, fp, 1);
 		proc_fdunlock(p);
 		return EBADF;
@@ -874,8 +880,13 @@ fcntl_nocancel(proc_t p, struct fcntl_nocancel_args *uap, int32_t *retval)
 		}
 		newmin = CAST_DOWN_EXPLICIT(int, uap->arg); /* arg is an int, so we won't lose bits */
 		AUDIT_ARG(value32, newmin);
+#if defined(__arm64__)
+		if ((u_int)newmin >= p->p_rlimit[RLIMIT_NOFILE].rlim_cur ||
+		    newmin >= maxfilesperproc) {
+#else
 		if ((u_int)newmin >= p->p_rlimit[RLIMIT_NOFILE].rlim_cur ||
 		    newmin >= maxfiles) {
+#endif
 			error = EINVAL;
 			goto out;
 		}
@@ -3443,7 +3454,11 @@ fdalloc(proc_t p, int want, int *result)
 	proc_fdlock_assert(p, LCK_MTX_ASSERT_OWNED);
 #endif
 
+#if defined(__arm64__)
+	lim = min((int)p->p_rlimit[RLIMIT_NOFILE].rlim_cur, maxfilesperproc);
+#else
 	lim = min((int)p->p_rlimit[RLIMIT_NOFILE].rlim_cur, maxfiles);
+#endif
 	for (;;) {
 		last = min(fdp->fd_nfiles, lim);
 		if ((i = want) < fdp->fd_freefile) {
@@ -3540,7 +3555,11 @@ fdavail(proc_t p, int n)
 	char *flags;
 	int i, lim;
 
+#if defined(__arm64__)
+	lim = min((int)p->p_rlimit[RLIMIT_NOFILE].rlim_cur, maxfilesperproc);
+#else
 	lim = min((int)p->p_rlimit[RLIMIT_NOFILE].rlim_cur, maxfiles);
+#endif
 	if ((i = lim - fdp->fd_nfiles) > 0 && (n -= i) <= 0) {
 		return 1;
 	}

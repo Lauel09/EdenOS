@@ -1,0 +1,98 @@
+ok ctl.osrevision
+val.osrevision 199506
+ok ctl.posix1version
+ok ctl.ngroups
+ok ctl.job_control
+ok ctl.saved_ids
+ok ctl.securelevel
+val.securelevel 0
+val.aiomax 90
+val.aioprocmax 16
+val.aiothreads 4
+val.coredump 1
+val.sugid_coredump 0
+ok ctl.netboot
+ok ctl.safeboot
+val.safeboot 0
+ok ctl.speculative_reads_disabled
+val.speculative_reads_disabled 0
+ok ctl.argmax
+val.perproc 61440 val.maxfiles 122880
+ok ctl.maxfiles_relation
+val.ostype [Darwin]
+ok ctl.ostype_darwin
+val.hw_machine [arm64]
+ok ctl.hw_machine_arm64
+val.absent kern.maxpartitions rc -1 errno 2 val -999
+ok ctl.absent_maxpartitions
+val.absent kern.osreldate rc -1 errno 2 val -999
+ok ctl.absent_osreldate
+val.absent kern.shreg_privatizable rc -1 errno 2 val -999
+ok ctl.absent_shreg_privatizable
+val.absent kern.nx_protection rc -1 errno 2 val -999
+ok ctl.absent_nx_protection
+val.hostid 0
+val.maxproc 4000 val.maxprocperuid 2666
+val.maxvnodes 251931
+val.hw_ncpu 10
+ok sysconf.argmax
+ok sysconf.ngroups_max
+ok sysconf.version
+ok sysconf.version_eq_ctl
+ok sysconf.saved_ids
+val.sc_aio_max 90
+ok sysconf.aio_eq_ctl
+ok sysconf.clk_tck
+val.rlim_nofile_cur 1048576
+ok sysconf.open_max_eq_cur
+ok sysconf.stream_max_eq_cur
+ok sysconf.child_max_eq_nproc_cur
+val.hw_pagesize 16384 val.getpagesize 16384
+ok sysconf.pagesize_eq_hw
+val.sc_job_control 200112
+val.sc_2_version 200112
+val.sc_xopen_version 600
+val.sc_xopen_unix 1
+val.sc_pass_max 128
+val.sc_tty_name_max 255
+val.sc_host_name_max 255
+val.sc_login_name_max 255
+val.sc_symloop_max 32
+val.sc_thread_threads_max -1
+val.sc_thread_destructor_iterations 4
+val.sc_thread_keys_max 512
+val.sc_thread_stack_min 16384
+val.sc_sem_value_max 32767
+val.sc_xopen_crypt 1
+val.sc_xopen_enh_i18n 1
+val.sc_xopen_shm 1
+val.sc_xopen_legacy -1
+val.sc_xopen_realtime -1
+val.sc_aio_prio_delta_max -1
+val.fd_setrlimit rc 0 errno 0 target 92160
+val.fd_cur 92160 dt 61440
+ok fd.dt_eq_perproc
+ok fd.cur_raised
+ok fd.open_src
+val.dup2_perproc_minus1 rc 61439 errno 0
+ok fd.dup2_perproc_minus1_ok
+val.dup2_perproc rc -1 errno 9
+ok fd.dup2_perproc_ebadf
+val.dup2_target rc -1 errno 9
+ok fd.dup2_target_ebadf
+val.dupfd_perproc_minus1 rc 61439 errno 0
+ok fd.dupfd_perproc_minus1_ok
+val.dupfd_perproc rc -1 errno 22
+ok fd.dupfd_perproc_einval
+val.dupfd_target rc -1 errno 22
+ok fd.dupfd_target_einval
+val.fd_fill occupied 61440 fail_at 61440 errno 9
+ok fd.fill_first_fail_at_perproc
+ok fd.fill_occupied_eq_perproc
+ok fdavail.socketpair
+val.fdsend3 send 1 recv 1 errno 0
+ok fdavail.send3_ok
+ok fdavail.send3_count
+val.fdsend20 send 1 recv -1 errno 40
+ok fdavail.send20_emsgsize
+K15-DONE fails=0
