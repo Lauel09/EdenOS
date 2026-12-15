@@ -27,7 +27,9 @@ typedef enum {
     NSBeginsWithPredicateOperatorType,
     NSEndsWithPredicateOperatorType,
     NSInPredicateOperatorType,
-    NSCustomSelectorPredicateOperatorType
+    NSCustomSelectorPredicateOperatorType,
+    NSContainsPredicateOperatorType = 99,
+    NSBetweenPredicateOperatorType = 100
 } NSPredicateOperatorType;
 
 enum {

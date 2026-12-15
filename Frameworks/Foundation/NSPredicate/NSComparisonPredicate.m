@@ -17,6 +17,27 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSRegularExpression.h>
 #import <Foundation/NSTextCheckingResult.h>
 #import "NSExpression_operator.h"
+#include <stdlib.h>
+
+static BOOL edenIsCombiningMark(unichar c) {
+    return (c >= 0x0300 && c <= 0x036F) || (c >= 0x1AB0 && c <= 0x1AFF) ||
+           (c >= 0x1DC0 && c <= 0x1DFF) || (c >= 0x20D0 && c <= 0x20FF) ||
+           (c >= 0xFE20 && c <= 0xFE2F);
+}
+
+static NSString *foldDiacritics(NSString *string) {
+    NSString *decomposed = [string decomposedStringWithCanonicalMapping];
+    NSUInteger length = [decomposed length];
+    unichar *buffer = malloc(length * sizeof(unichar));
+    [decomposed getCharacters:buffer];
+    NSUInteger kept = 0;
+    for (NSUInteger i = 0; i < length; i++)
+        if (!edenIsCombiningMark(buffer[i]))
+            buffer[kept++] = buffer[i];
+    NSString *result = [NSString stringWithCharacters:buffer length:kept];
+    free(buffer);
+    return [result precomposedStringWithCanonicalMapping];
+}
 
 static BOOL edenLikeMatch(NSString *string, NSString *pattern) {
     NSUInteger s = 0, p = 0, starP = NSNotFound, starS = 0;
@@ -159,6 +180,10 @@ static BOOL edenLikeMatch(NSString *string, NSString *pattern) {
     case NSInPredicateOperatorType:
      operator=@"IN";
      break;
+
+    case NSContainsPredicateOperatorType:
+     operator=@"CONTAINS";
+     break;
     
     // FIX, not right
     case NSCustomSelectorPredicateOperatorType:
@@ -296,6 +321,35 @@ static BOOL edenLikeMatch(NSString *string, NSString *pattern) {
      [NSException raise:NSInvalidArgumentException format:@"IN operator requires a collection or string on the right, got %@", [rightResult class]];
      return NO;
      
+    case NSContainsPredicateOperatorType: {
+     if ([leftResult isKindOfClass:[NSString class]]) {
+      if (![rightResult isKindOfClass:[NSString class]])
+       [NSException raise:NSInvalidArgumentException format:@"CONTAINS with a string on the left requires a string on the right, got %@", [rightResult class]];
+      if ([rightResult length] == 0)
+       return NO;
+      NSString *haystack = leftResult, *needle = rightResult;
+      if (_options & NSDiacriticInsensitivePredicateOption) {
+       haystack = foldDiacritics(haystack);
+       needle = foldDiacritics(needle);
+      }
+      if ([haystack rangeOfString:needle options:compareOptions].location != NSNotFound)
+       return YES;
+      if (!(_options & NSDiacriticInsensitivePredicateOption))
+       return ([[haystack precomposedStringWithCanonicalMapping]
+                rangeOfString:[needle precomposedStringWithCanonicalMapping]
+                options:compareOptions].location != NSNotFound) ? YES : NO;
+      return NO;
+     }
+     if ([leftResult isKindOfClass:[NSArray class]] || [leftResult isKindOfClass:[NSSet class]])
+      return [leftResult containsObject:rightResult];
+     if ([leftResult isKindOfClass:[NSDictionary class]])
+      return [[leftResult allValues] containsObject:rightResult];
+     if ([leftResult isKindOfClass:[NSNull class]])
+      return NO;
+     [NSException raise:NSInvalidArgumentException format:@"CONTAINS requires a string or collection on the left, got %@", [leftResult class]];
+     return NO;
+    }
+
     case NSCustomSelectorPredicateOperatorType:{
       BOOL (*function)(id,SEL,id)=(BOOL (*)(id,SEL,id))[leftResult methodForSelector:_customSelector];
       

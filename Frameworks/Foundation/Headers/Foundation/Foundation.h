@@ -83,6 +83,8 @@
 #import <Foundation/NSCalendarDate.h>
 #import <Foundation/NSCharacterSet.h>
 #import <Foundation/NSClassDescription.h>
+#import <Foundation/NSComparisonPredicate.h>
+#import <Foundation/NSCompoundPredicate.h>
 #import <Foundation/NSCoder.h>
 #import <Foundation/NSCountedSet.h>
 #import <Foundation/NSData.h>
