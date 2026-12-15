@@ -1652,7 +1652,9 @@ malloc_set_zone_name(malloc_zone_t *z, const char *name)
 
 	mprotect(z, sizeof(malloc_zone_t), PROT_READ | PROT_WRITE);
 	if (z->zone_name) {
-		free((char *)z->zone_name);
+		// Free via the owning zone: it may already be unregistered
+		// (malloc_destroy_zone is documented to follow malloc_zone_unregister).
+		malloc_zone_free(z, (char *)z->zone_name);
 		z->zone_name = NULL;
 	}
 	if (name) {
