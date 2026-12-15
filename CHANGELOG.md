@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - C134 gate PASS: libsystem_malloc breadth 4 (valloc allocates whole kernel pages for every size 0..8MB+1, page-aligned; szone_free_definite_size consults the small/medium region hash before free_large so ambiguous page-multiple blocks are not mis-dispatched; 36-check host golden x2, warm 6/6 incl C130/C114)
 ## 2026-12-15 - F117 gate PASS: ImageIO breadth 12 (GIF animation surface: per-index canvas compositing, disposal 2/3, AlphaLast vs NoneSkipLast, 1/100 s delays; Onyx2D GIF transparent-index fix; 25-check host golden x2, warm 7/7 incl F110/F104/F101/F96/F92/F84; promoted ImageIO 66d3cb25 + Onyx2D 90ec6241)
 ## 2026-12-15 - D1 gate PASS: xcode-select CLI in strict Denim (24 proved checks, 0 runtime checks: -p/-s/-r/-v/-h/--install, DEVELOPER_DIR precedence, /var/db/xcode_select_link, CLT default; host-identical usage/messages; cold gate PASS, promoted usr/bin/xcode-select 1ca20f70)
 ## 2026-12-15 - B68 gate PASS: Security breadth 25 (SecPolicyCreate + policy properties/value/OID accessors, 84 kSecPolicyCheck* keys; 215-check host golden x2, warm 12/12 incl B31/B56-B62/B64/B65/B66; promoted Security 8992adce)

@@ -179,6 +179,31 @@ szone_free_definite_size(szone_t *szone, void *ptr, size_t size)
 		malloc_zone_error(szone->debug_flags, true, "Non-aligned pointer %p being freed (2)\n", ptr);
 		return;
 	}
+
+	/*
+	 * valloc()/memalign() hand out page-aligned large blocks that can be
+	 * below the small/medium thresholds; dispatching those by size alone
+	 * would corrupt the rack.  Only ambiguous (page-aligned, page-multiple)
+	 * sizes pay for the region lookup.
+	 */
+	if (size <= MEDIUM_LIMIT_THRESHOLD &&
+	    ((uintptr_t)ptr & (vm_page_quanta_size - 1)) == 0 &&
+	    (size & (vm_page_quanta_size - 1)) == 0) {
+		if (size <= SMALL_LIMIT_THRESHOLD) {
+			if (!small_region_for_ptr_no_lock(&szone->small_rack, ptr)) {
+				free_large(szone, ptr);
+				return;
+			}
+		}
+#if CONFIG_MEDIUM_ALLOCATOR
+		if (size > SMALL_LIMIT_THRESHOLD && szone->is_medium_engaged &&
+		    !medium_region_for_ptr_no_lock(&szone->medium_rack, ptr)) {
+			free_large(szone, ptr);
+			return;
+		}
+#endif
+	}
+
 	if (size <= SMALL_LIMIT_THRESHOLD) {
 		if (SMALL_META_INDEX_FOR_PTR(ptr) >= NUM_SMALL_BLOCKS) {
 			malloc_zone_error(szone->debug_flags, true, "Pointer %p to metadata being freed (2)\n", ptr);
@@ -279,15 +304,17 @@ void *
 szone_valloc(szone_t *szone, size_t size)
 {
 	void *ptr;
+	size_t num_kernel_pages;
 
-	if (size <= MEDIUM_LIMIT_THRESHOLD) {
-		ptr = szone_memalign(szone, vm_page_quanta_size, size);
-	} else {
-		size_t num_kernel_pages;
-
-		num_kernel_pages = round_page_quanta(size) >> vm_page_quanta_shift;
-		ptr = large_malloc(szone, num_kernel_pages, 0, 0);
+	/* valloc() has always returned whole kernel pages on macOS: the host
+	 * gives round_page(max(size,1)) for every size (tools/tests/C134-probe,
+	 * sizes 0..8MB+1).  The old small/medium path returned a sub-page
+	 * allocation for small sizes and a non-page-multiple for 16K+1. */
+	if (size > SIZE_MAX - (vm_page_quanta_size - 1)) {
+		return NULL;
 	}
+	num_kernel_pages = round_page_quanta(size ? size : 1) >> vm_page_quanta_shift;
+	ptr = large_malloc(szone, num_kernel_pages, 0, 0);
 
 #if DEBUG_MALLOC
 	if (LOG(szone, ptr)) {
