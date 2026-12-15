@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - C140 gate PASS: libxpc breadth 6 (typed getter defaults: double getters return NaN for missing/non-double; xpc_equal value equality with no pointer shortcut, NaN != NaN, -0.0 == 0.0, fd/error by identity; 7-check host golden, warm 4/4 incl C136/C125/C40; promoted libxpc b92245e6)
 ## 2026-12-15 - F121 gate PASS: Foundation breadth 15 (NSFileManager URL/directory/attribute interop, NSURL file helpers, filesystem representation; host-pinned st_dev/statfs numbers and error codes 262/516/260; 2-run host golden, warm 9/9 incl F118/F113/F98/F98b/F94/F93/F73/F53; promoted Foundation 430f97e7)
 ## 2026-12-15 - C139 gate PASS: libdispatch breadth 13 (31-check differential probe: data sources, timers, semaphores, groups, targets, barriers, IO water marks, main-queue drain; no divergence, no source change; warm 8/8 incl C135/C129/C127/C119/C117; C139-dispatch 95faee8a, golden c8a2a230)
 ## 2026-12-15 - B72 gate PASS: scutil --dns parity (macOS resolver shape from dns_configuration_copy + dnsinfo printer, --get/--set preferences.plist, --show configd-unavailable; 8/8 guest checks r3/r5; promoted scutil 9394fc1f, probe 6474825e, golden 62ee482f)

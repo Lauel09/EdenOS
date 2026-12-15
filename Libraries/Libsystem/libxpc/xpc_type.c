@@ -591,8 +591,8 @@ xpc_equal(xpc_object_t x1, xpc_object_t x2)
 
 	xo1 = x1;
 	xo2 = x2;
-	if (xo1 == xo2)
-		return (true);
+	/* No pointer-identity shortcut: the host compares by value, so a NaN
+	 * is not equal to itself, even inside a container (host probe C140). */
 	if (xo1 == NULL || xo2 == NULL)
 		return (false);
 	if (xo1->xo_xpc_type != xo2->xo_xpc_type)
@@ -647,9 +647,8 @@ xpc_equal(xpc_object_t x1, xpc_object_t x2)
 		return (xo1->xo_port == xo2->xo_port);
 	case _XPC_TYPE_FD:
 		/* SDK xpc_fd_create: pointer equality is the only valid test
-		 * between file descriptor objects; the early xo1 == xo2 check
-		 * above is that test. */
-		return (false);
+		 * between file descriptor objects (host probe C136/C140). */
+		return (xo1 == xo2);
 	default:
 		return (xo1->xo_u.ui == xo2->xo_u.ui);
 	}

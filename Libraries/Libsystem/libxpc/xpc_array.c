@@ -27,6 +27,7 @@
 
 #include <sys/types.h>
 #include <string.h>
+#include <math.h>
 #include <xpc/xpc.h>
 #include "xpc_internal.h"
 
@@ -288,15 +289,11 @@ xpc_array_get_double(xpc_object_t xarray, size_t index)
 	struct xpc_object *xotmp;
 
 	xotmp = xpc_array_get_value(xarray, index);
-	if (xotmp == NULL)
-		return (0);
-	/* Host probe C111: like the dictionary getter, the array double
-	 * getter reinterprets the raw value bits without a type check. */
-	{
-		double d;
-		memcpy(&d, &xotmp->xo_u.ui, sizeof(d));
-		return (d);
-	}
+	/* Host probe C140: like the dictionary getter, a non-double value
+	 * reads back as NaN. */
+	if (xotmp == NULL || xotmp->xo_xpc_type != _XPC_TYPE_DOUBLE)
+		return (NAN);
+	return (xotmp->xo_d);
 }
 
 int64_t

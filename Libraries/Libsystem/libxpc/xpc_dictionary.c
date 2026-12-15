@@ -28,6 +28,7 @@
 
 #include <sys/types.h>
 #include <string.h>
+#include <math.h>
 #ifdef __MACH__
 #include <mach/mach.h>
 #include <mach/message.h>
@@ -478,13 +479,12 @@ double
 xpc_dictionary_get_double(xpc_object_t xdict, const char *key)
 {
 	xpc_object_t xo = xpc_dictionary_get_value(xdict, key);
-	struct xpc_object *raw = xo;
-	double d;
 
-	if (xo == NULL)
-		return (0);
-	memcpy(&d, &raw->xo_u.ui, sizeof(d));
-	return (d);
+	/* Host probe C140: any value that is not a double, including a
+	 * missing key, reads back as NaN (never 0 or raw bits). */
+	if (xo == NULL || ((struct xpc_object *)xo)->xo_xpc_type != _XPC_TYPE_DOUBLE)
+		return (NAN);
+	return (xpc_double_get_value(xo));
 }
 
 void
