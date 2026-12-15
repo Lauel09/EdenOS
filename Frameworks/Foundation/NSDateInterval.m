@@ -2,12 +2,33 @@
 #import <Foundation/NSDateInterval.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSString.h>
+#import <objc/runtime.h>
+
+@interface _NSConcreteDateInterval : NSDateInterval
+@end
+
+@implementation _NSConcreteDateInterval
+@end
 
 @implementation NSDateInterval
 
++ (instancetype)allocWithZone:(NSZone *)zone {
+    if (self == [NSDateInterval class])
+        return NSAllocateObject([_NSConcreteDateInterval class], 0, zone);
+    return [super allocWithZone:zone];
+}
+
 - (instancetype)init {
     NSDate *now = [NSDate date];
-    return [self initWithStartDate:now endDate:now];
+    Class cls = [self class];
+    if (cls == [NSDateInterval class] || cls == [_NSConcreteDateInterval class])
+        return [self initWithStartDate:now endDate:now];
+    self = [super init];
+    if (self) {
+        _startDate = [now copy];
+        _endDate = [now copy];
+    }
+    return self;
 }
 
 - (instancetype)initWithStartDate:(NSDate *)startDate duration:(NSTimeInterval)duration {
@@ -20,6 +41,10 @@
 }
 
 - (instancetype)initWithStartDate:(NSDate *)startDate endDate:(NSDate *)endDate {
+    Class cls = [self class];
+    if (cls != [NSDateInterval class] && cls != [_NSConcreteDateInterval class])
+        [NSException raise:NSInvalidArgumentException
+                    format:@"*** -initWithStartDate:endDate: only defined for abstract class.  Define -[%s initWithStartDate:endDate:]!", class_getName(cls)];
     if (startDate == nil)
         [NSException raise:NSInternalInconsistencyException format:@"Invalid parameter not satisfying: startDate != nil"];
     if (endDate == nil)
@@ -89,11 +114,12 @@
 }
 
 - (id)copyWithZone:(NSZone *)zone {
-    return [[NSDateInterval allocWithZone:zone] initWithStartDate:_startDate endDate:_endDate];
+    return [self retain];
 }
 
 - (NSString *)description {
-    return [NSString stringWithFormat:@"[%@, %@]", _startDate, _endDate];
+    return [NSString stringWithFormat:@"<%@: %p> (Start Date) %@ + (Duration) %f seconds = (End Date) %@",
+            [self class], self, _startDate, [self duration], _endDate];
 }
 
 + (BOOL)supportsSecureCoding { return YES; }

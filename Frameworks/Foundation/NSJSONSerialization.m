@@ -16,6 +16,9 @@
 #import <Foundation/NSMutableArray.h>
 #import <Foundation/NSMutableDictionary.h>
 #import <Foundation/NSMutableString.h>
+#import <Foundation/NSInputStream.h>
+#import <Foundation/NSOutputStream.h>
+#import <Foundation/NSStream.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -171,7 +174,7 @@ static id jobject(JReader *r) {
     for (;;) {
         jws(r);
         if (r->pos >= r->len) { jfail(r, @"Unexpected end of file during JSON parse.", 0); return nil; }
-        if (r->p[r->pos] != '"') { jfail(r, @"Invalid value", r->pos); return nil; }
+        if (r->p[r->pos] != '"') { jfail(r, @"No string key for value in object", r->pos); return nil; }
         NSString *key = jstring(r);
         if (key == nil) return nil;
         /* Dictionary keys must be immutable even with NSJSONReadingMutableLeaves:
@@ -525,6 +528,50 @@ static BOOL isValidJSONValue(id obj, NSUInteger depth) {
         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:3840 userInfo:info];
     }
     return nil;
+}
+
++ (id)JSONObjectWithStream:(NSInputStream *)stream options:(NSJSONReadingOptions)opt
+                     error:(NSError **)error {
+    if (stream == nil)
+        [NSException raise:NSInvalidArgumentException
+                    format:@"*** +[NSJSONSerialization JSONObjectWithStream:options:error:]: stream parameter is nil"];
+    NSStreamStatus st = [stream streamStatus];
+    if (st == NSStreamStatusNotOpen || st == NSStreamStatusClosed || st == NSStreamStatusError)
+        [NSException raise:NSInvalidArgumentException
+                    format:@"*** +[NSJSONSerialization JSONObjectWithStream:options:error:]: stream is not open for reading"];
+    NSMutableData *data = [NSMutableData data];
+    unsigned char buf[4096];
+    for (;;) {
+        NSInteger n = [stream read:buf maxLength:sizeof(buf)];
+        if (n <= 0) break;
+        [data appendBytes:buf length:(NSUInteger)n];
+    }
+    return [self JSONObjectWithData:data options:opt error:error];
+}
+
++ (NSInteger)writeJSONObject:(id)obj toStream:(NSOutputStream *)stream
+                     options:(NSJSONWritingOptions)opt error:(NSError **)error {
+    if (stream == nil)
+        [NSException raise:NSInvalidArgumentException
+                    format:@"*** +[NSJSONSerialization writeJSONObject:toStream:options:error:]: stream is not open for writing"];
+    NSStreamStatus st = [stream streamStatus];
+    if (st == NSStreamStatusNotOpen || st == NSStreamStatusClosed || st == NSStreamStatusError)
+        [NSException raise:NSInvalidArgumentException
+                    format:@"*** +[NSJSONSerialization writeJSONObject:toStream:options:error:]: stream is not open for writing"];
+    BOOL container = [obj isKindOfClass:[NSArray class]] || [obj isKindOfClass:[NSDictionary class]];
+    if (!container && !(opt & NSJSONWritingFragmentsAllowed))
+        [NSException raise:NSInvalidArgumentException
+                    format:@"*** +[NSJSONSerialization writeJSONObject:toStream:options:error:]: Invalid top-level type in JSON write"];
+    NSData *data = [self dataWithJSONObject:obj options:opt error:error];
+    if (data == nil) return -1;
+    const unsigned char *bytes = [data bytes];
+    NSUInteger len = [data length], off = 0;
+    while (off < len) {
+        NSInteger n = [stream write:bytes + off maxLength:len - off];
+        if (n <= 0) return -1;
+        off += (NSUInteger)n;
+    }
+    return (NSInteger)len;
 }
 
 @end

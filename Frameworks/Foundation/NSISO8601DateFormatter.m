@@ -4,6 +4,8 @@
 #import <Foundation/NSDate.h>
 #import <Foundation/NSTimeZone.h>
 #import <Foundation/NSCoder.h>
+#import <Foundation/NSError.h>
+#import <Foundation/NSDictionary.h>
 #include <stdio.h>
 #include <math.h>
 #include <stdlib.h>
@@ -51,6 +53,10 @@ static void isoWeekDate(long long z, long long *isoYear, unsigned *week) {
     *isoYear = y;
     *week = (unsigned)(floorDiv(thursday - daysFromCivil(y, 1, 1), 7) + 1);
 }
+
+@interface NSISO8601DateFormatter (ISO8601Private)
+- (NSDate *)_dateFromString:(NSString *)string consumed:(NSUInteger *)consumed;
+@end
 
 @implementation NSISO8601DateFormatter
 
@@ -105,8 +111,10 @@ static void isoWeekDate(long long z, long long *isoYear, unsigned *week) {
                 [result appendFormat:@"%04lld", isoY];
             if (sep && (result.length > 0)) [result appendFormat:@"%c", sep];
             [result appendFormat:@"W%02u", week];
-            if (o & NSISO8601DateFormatWithDay)
+            if (o & NSISO8601DateFormatWithDay) {
+                if (sep) [result appendFormat:@"%c", sep];
                 [result appendFormat:@"%02u", isoWeekday(days)];
+            }
         } else {
             BOOL first = YES;
             if (o & NSISO8601DateFormatWithYear) {
@@ -166,8 +174,10 @@ static void isoWeekDate(long long z, long long *isoYear, unsigned *week) {
 
 - (NSString *)stringForObjectValue:(id)obj {
     if ([obj isKindOfClass:[NSDate class]]) return [self stringFromDate:obj];
-    fprintf(stderr, "NSISO8601DateFormatter: unsupported object %s\n", obj ? object_getClassName(obj) : "(nil)");
     return nil;
+}
+
+- (void)updateFormatter {
 }
 
 typedef struct {
@@ -190,11 +200,16 @@ static void skipChar(Cursor *c, char ch) {
 }
 
 - (NSDate *)dateFromString:(NSString *)string {
+    return [self _dateFromString:string consumed:NULL];
+}
+
+- (NSDate *)_dateFromString:(NSString *)string consumed:(NSUInteger *)consumed {
     if (string == nil) return nil;
     const char *s = [string UTF8String];
     if (s == NULL) return nil;
     NSISO8601DateFormatOptions o = _formatOptions;
     Cursor cur = {s};
+    while (*cur.p == ' ' || *cur.p == '\t' || *cur.p == '\n' || *cur.p == '\r') cur.p++;
     long long year = 1970, month = 1, day = 1, hour = 0, min = 0, sec = 0, ms = 0;
     long long week = 0, weekday = 1;
     BOOL hasDate = NO, hasTime = NO, weekdayDate = NO;
@@ -301,8 +316,6 @@ static void skipChar(Cursor *c, char ch) {
             haveOffset = YES;
         }
     }
-    if (*cur.p != '\0') return nil;
-
     if (hour > 23 || min > 59 || sec > 59) return nil;
     long long days;
     if (weekdayDate) {
@@ -331,7 +344,50 @@ static void skipChar(Cursor *c, char ch) {
         NSDate *probe = [NSDate dateWithTimeIntervalSince1970:interval];
         interval -= (NSTimeInterval)[_timeZone secondsFromGMTForDate:probe];
     }
+    if (consumed != NULL) *consumed = (NSUInteger)(cur.p - s);
     return [NSDate dateWithTimeIntervalSince1970:interval];
+}
+
+- (BOOL)getObjectValue:(id *)object forString:(NSString *)string errorDescription:(NSString **)error {
+    if (string == nil || [string length] == 0) {
+        if (object != NULL) *object = nil;
+        return YES;
+    }
+    NSDate *date = [self dateFromString:string];
+    if (date == nil) {
+        if (error != NULL)
+            *error = [NSString stringWithFormat:@"The value \u201C%@\u201D is invalid.", string];
+        return NO;
+    }
+    if (object != NULL) *object = date;
+    return YES;
+}
+
+- (BOOL)getObjectValue:(id *)object forString:(NSString *)string range:(NSRange *)range error:(NSError **)error {
+    if (string == nil || [string length] == 0) {
+        if (object != NULL) *object = nil;
+        return YES;
+    }
+    NSUInteger len = [string length];
+    NSRange r = (range != NULL) ? *range : NSMakeRange(0, len);
+    NSDate *date = nil;
+    NSUInteger consumed = 0;
+    if (r.location < len) {
+        NSUInteger subLen = r.length;
+        if (subLen > len - r.location) subLen = len - r.location;
+        NSString *sub = [string substringWithRange:NSMakeRange(r.location, subLen)];
+        date = [self _dateFromString:sub consumed:&consumed];
+    }
+    if (date == nil) {
+        if (error != NULL) {
+            NSDictionary *info = [NSDictionary dictionaryWithObject:string forKey:@"NSInvalidValue"];
+            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:2048 userInfo:info];
+        }
+        return NO;
+    }
+    if (object != NULL) *object = date;
+    if (range != NULL) *range = NSMakeRange(r.location, consumed);
+    return YES;
 }
 
 + (BOOL)supportsSecureCoding { return YES; }

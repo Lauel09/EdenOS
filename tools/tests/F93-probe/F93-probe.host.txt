@@ -1,0 +1,68 @@
+f93 iso opts=1907 tzOff=0 str0=1970-01-01T00:00:00Z str1=2020-02-29T00:00:00Z strNil=(nil)
+f93 iso responds update=1 getErr=1 getRange=1
+f93 iso update=ok str=1970-01-01T00:00:00Z
+f93 iso df [1970-01-01T00:00:00Z] -> 0.000
+f93 iso df [1970-01-01T00:00:00Zx] -> 0.000
+f93 iso df [ 1970-01-01T00:00:00Z] -> 0.000
+f93 iso df [	1970-01-01T00:00:00Z] -> 0.000
+f93 iso df [XX1970-01-01T00:00:00Z] -> (nil)
+f93 iso df [] -> (nil)
+f93 iso df [x] -> (nil)
+f93 iso week str=1970-W01-04T00:00:00Z back=0.000
+f93 iso frac str=2020-02-29T00:00:00.500Z back=1582934400.500
+f93 iso getErr [1970-01-01T00:00:00Z] ok=1 objNil=0 objSent=0 ti=0.000 err=ERRSENT
+f93 iso getErr [1970-01-01T01:00:00+01:00] ok=1 objNil=0 objSent=0 ti=0.000 err=ERRSENT
+f93 iso getErr [hello] ok=0 objNil=0 objSent=1 ti=-99999.000 err=The value “hello” is invalid.
+f93 iso getErr [] ok=1 objNil=1 objSent=0 ti=-99999.000 err=ERRSENT
+f93 iso getErr [1970-01-01] ok=0 objNil=0 objSent=1 ti=-99999.000 err=The value “1970-01-01” is invalid.
+f93 iso getErr [1970-01-01T00:00:00Zx] ok=1 objNil=0 objSent=0 ti=0.000 err=ERRSENT
+f93 iso getErr [ 1970-01-01T00:00:00Z] ok=1 objNil=0 objSent=0 ti=0.000 err=ERRSENT
+f93 iso getErr [1970-01-01T00:00:00.500Z] ok=0 objNil=0 objSent=1 ti=-99999.000 err=The value “1970-01-01T00:00:00.500Z” is invalid.
+f93 iso getErrNil ok=1 objNil=1 errNil=0
+f93 iso getErrNullErr ok=0 objNil=1
+f93 iso getRange full ok=1 objSent=0 objNil=0 ti=0.000 errTouched=0 errDom=- errCode=-1 errLoc=- invalid=- rangeOut={0,20}
+f93 iso getRange exactMid ok=1 objSent=0 objNil=0 ti=0.000 errTouched=0 errDom=- errCode=-1 errLoc=- invalid=- rangeOut={2,20}
+f93 iso getRange trailingWhole ok=1 objSent=0 objNil=0 ti=0.000 errTouched=0 errDom=- errCode=-1 errLoc=- invalid=- rangeOut={0,20}
+f93 iso getRange leadSpaceWhole ok=1 objSent=0 objNil=0 ti=0.000 errTouched=0 errDom=- errCode=-1 errLoc=- invalid=- rangeOut={0,21}
+f93 iso getRange twoDates ok=1 objSent=0 objNil=0 ti=0.000 errTouched=0 errDom=- errCode=-1 errLoc=- invalid=- rangeOut={0,20}
+f93 iso getRange oobLen ok=1 objSent=0 objNil=0 ti=0.000 errTouched=0 errDom=- errCode=-1 errLoc=- invalid=- rangeOut={0,20}
+f93 iso getRange invalid ok=0 objSent=1 objNil=0 ti=-99999.000 errTouched=1 errDom=NSCocoaErrorDomain errCode=2048 errLoc=The value “hello” is invalid. invalid=hello rangeOut={0,5}
+f93 iso getRange midSlice ok=0 objSent=1 objNil=0 ti=-99999.000 errTouched=1 errDom=NSCocoaErrorDomain errCode=2048 errLoc=The value “1970-01-01T00:00:00Z” is invalid. invalid=1970-01-01T00:00:00Z rangeOut={5,10}
+f93 iso getRange emptyRange ok=0 objSent=1 objNil=0 ti=-99999.000 errTouched=1 errDom=NSCocoaErrorDomain errCode=2048 errLoc=The value “1970-01-01T00:00:00Z” is invalid. invalid=1970-01-01T00:00:00Z rangeOut={0,0}
+f93 iso getRange badLoc ok=0 objSent=1 objNil=0 ti=-99999.000 errTouched=1 errDom=NSCocoaErrorDomain errCode=2048 errLoc=The value “1970-01-01T00:00:00Z” is invalid. invalid=1970-01-01T00:00:00Z rangeOut={50,3}
+f93 iso getRange locEqLen ok=0 objSent=1 objNil=0 ti=-99999.000 errTouched=1 errDom=NSCocoaErrorDomain errCode=2048 errLoc=The value “1970-01-01T00:00:00Z” is invalid. invalid=1970-01-01T00:00:00Z rangeOut={20,0}
+f93 iso getRange emptyStr ok=1 objSent=0 objNil=1 ti=-99999.000 errTouched=0 errDom=- errCode=-1 errLoc=- invalid=- rangeOut={3,2}
+f93 iso getRange nilStr ok=1 objSent=0 objNil=1 ti=-99999.000 errTouched=0 errDom=- errCode=-1 errLoc=- invalid=- rangeOut={3,2}
+f93 iso getRange nullRange ok=1 objSent=0 objNil=0 ti=0.000 errTouched=0 errDom=- errCode=-1 errLoc=- invalid=- rangeOut={0,20}
+f93 iso getRange nullErrFail ok=0 objSent=1 objNil=0 ti=-99999.000 errTouched=0 errDom=- errCode=-1 errLoc=- invalid=- rangeOut={0,3}
+f93 iso stringFor date=1970-01-01T00:00:00Z str=(nil) num=(nil) nil=(nil)
+f93 iso tzNil off=0 str=1970-01-01T00:00:00Z
+f93 iso classNilTz=1970-01-01T00:00:00Z classNilDate=(nil)
+f93 err2048 loc=The value “hello” is invalid.
+f93 err2048nil loc=The value is invalid.
+f93 di conc=_NSConcreteDateInterval super=NSDateInterval
+f93 di allocZone=_NSConcreteDateInterval alloc=_NSConcreteDateInterval zoneIsConc=1
+f93 di init class=_NSConcreteDateInterval start=100.000 end=160.250 dur=60.250000 equal=1 hashEq=1 classForCoder=_NSConcreteDateInterval
+f93 di desc=<_NSConcreteDateInterval: 0xPTR> (Start Date) 1970-01-01 00:01:40 +0000 + (Duration) 60.250000 seconds = (End Date) 1970-01-01 00:02:40 +0000
+f93 di descZero=<_NSConcreteDateInterval: 0xPTR> (Start Date) 1970-01-01 00:01:40 +0000 + (Duration) 0.000000 seconds = (End Date) 1970-01-01 00:01:40 +0000
+f93 di copySame=1 copyClass=_NSConcreteDateInterval
+f93 di subInit exc=NSInvalidArgumentException reason=*** -initWithStartDate:endDate: only defined for abstract class.  Define -[F93SubInterval initWithStartDate:endDate:]!
+f93 di subPlain class=F93SubInterval
+f93 di arch class=_NSConcreteDateInterval equal=1 dur=60.250
+f93 json writeMem n=7 errNil=1 data={"a":1}
+f93 json writeBad n=16 errNil=1 data={"a":"x\u0001y"}
+f93 json writeFrag n=2 data=42
+f93 json writeScalarUnopened exc=NSInvalidArgumentException reason=*** +[NSJSONSerialization writeJSONObject:toStream:options:error:]: stream is not open for writing
+f93 json writeScalar exc=NSInvalidArgumentException reason=*** +[NSJSONSerialization writeJSONObject:toStream:options:error:]: Invalid top-level type in JSON write
+f93 json writeNil exc=NSInvalidArgumentException reason=*** +[NSJSONSerialization writeJSONObject:toStream:options:error:]: stream is not open for writing
+f93 json writeScalarNil exc=NSInvalidArgumentException reason=*** +[NSJSONSerialization writeJSONObject:toStream:options:error:]: stream is not open for writing
+f93 json readMem a=1 errNil=1
+f93 json readMem2 objNil=1 errDom=NSCocoaErrorDomain errCode=3840 debug=Unable to parse empty data.
+f93 json readBad objNil=1 errDom=NSCocoaErrorDomain errCode=3840 debug=No string key for value in object around line 1, column 1.
+f93 json readNil exc=NSInvalidArgumentException reason=*** +[NSJSONSerialization JSONObjectWithStream:options:error:]: stream parameter is nil
+f93 json readUnopened exc=NSInvalidArgumentException reason=*** +[NSJSONSerialization JSONObjectWithStream:options:error:]: stream is not open for reading
+f93 json readFrag val=42 errNil=1
+f93 json file n=16 errNil=1 count=2 first=1 second=two
+f93 json status unopened=0
+f93 json status opened=2
+f93 json status closed=6

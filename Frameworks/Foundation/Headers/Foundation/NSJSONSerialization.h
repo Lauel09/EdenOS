@@ -5,7 +5,7 @@
  */
 #import <Foundation/NSObject.h>
 
-@class NSData, NSString, NSError;
+@class NSData, NSString, NSError, NSInputStream, NSOutputStream;
 
 typedef NSUInteger NSJSONWritingOptions;
 enum {
@@ -30,5 +30,9 @@ enum {
                          error:(NSError **)error;
 + (id)JSONObjectWithData:(NSData *)data options:(NSJSONReadingOptions)opt
                    error:(NSError **)error;
++ (id)JSONObjectWithStream:(NSInputStream *)stream options:(NSJSONReadingOptions)opt
+                     error:(NSError **)error;
++ (NSInteger)writeJSONObject:(id)obj toStream:(NSOutputStream *)stream
+                     options:(NSJSONWritingOptions)opt error:(NSError **)error;
 
 @end

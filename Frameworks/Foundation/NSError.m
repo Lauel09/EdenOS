@@ -84,6 +84,13 @@ NSString * const NSRecoveryAttempterErrorKey=@"NSRecoveryAttempterErrorKey";
          case 1: return @"The operation couldn’t be completed. (Cocoa error 1.)";
          case 4: return @"The file doesn’t exist.";
          case 5: return @"The file couldn’t be saved.";
+         case 2048: {
+            NSString *ld = [_userInfo objectForKey:NSLocalizedDescriptionKey];
+            if (ld != nil) return ld;
+            id v = [_userInfo objectForKey:@"NSInvalidValue"];
+            if (v != nil) return [NSString stringWithFormat:@"The value “%@” is invalid.", v];
+            return @"The value is invalid.";
+         }
          default: break;
       }
    }
