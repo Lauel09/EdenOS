@@ -331,7 +331,7 @@ void O2BlendSpanColorDodge_ffff(O2argb32f *src,O2argb32f *dst,int length){
     O2Float dc[3]={O2BlendUnpremult(d.r,d.a),O2BlendUnpremult(d.g,d.a),O2BlendUnpremult(d.b,d.a)};
     O2Float bc[3];
 
-    bc[0]=(dc[0]<=0.0f)?0.0f:(sc[0]>=1.0f)?1.0f:RI_MIN(1.0f,dc[0]/(1.0f-sc[0])); bc[1]=(dc[1]<=0.0f)?0.0f:(sc[1]>=1.0f)?1.0f:RI_MIN(1.0f,dc[1]/(1.0f-sc[1])); bc[2]=(dc[2]<=0.0f)?0.0f:(sc[2]>=1.0f)?1.0f:RI_MIN(1.0f,dc[2]/(1.0f-sc[2]));
+    bc[0]=(dc[0]<=0.0f)?0.0f:(sc[0]>=1.0f)?1.0f:dc[0]/(1.0f-sc[0]); bc[1]=(dc[1]<=0.0f)?0.0f:(sc[1]>=1.0f)?1.0f:dc[1]/(1.0f-sc[1]); bc[2]=(dc[2]<=0.0f)?0.0f:(sc[2]>=1.0f)?1.0f:dc[2]/(1.0f-sc[2]);
     r.r=O2BlendComposite(s.a,d.a,s.r,d.r,bc[0]);
     r.g=O2BlendComposite(s.a,d.a,s.g,d.g,bc[1]);
     r.b=O2BlendComposite(s.a,d.a,s.b,d.b,bc[2]);
@@ -350,7 +350,7 @@ void O2BlendSpanColorBurn_ffff(O2argb32f *src,O2argb32f *dst,int length){
     O2Float dc[3]={O2BlendUnpremult(d.r,d.a),O2BlendUnpremult(d.g,d.a),O2BlendUnpremult(d.b,d.a)};
     O2Float bc[3];
 
-    bc[0]=(dc[0]>=1.0f)?1.0f:(sc[0]<=0.0f)?0.0f:1.0f-RI_MIN(1.0f,(1.0f-dc[0])/sc[0]); bc[1]=(dc[1]>=1.0f)?1.0f:(sc[1]<=0.0f)?0.0f:1.0f-RI_MIN(1.0f,(1.0f-dc[1])/sc[1]); bc[2]=(dc[2]>=1.0f)?1.0f:(sc[2]<=0.0f)?0.0f:1.0f-RI_MIN(1.0f,(1.0f-dc[2])/sc[2]);
+    bc[0]=(dc[0]>=1.0f)?1.0f:(sc[0]<=0.0f)?0.0f:1.0f-(1.0f-dc[0])/sc[0]; bc[1]=(dc[1]>=1.0f)?1.0f:(sc[1]<=0.0f)?0.0f:1.0f-(1.0f-dc[1])/sc[1]; bc[2]=(dc[2]>=1.0f)?1.0f:(sc[2]<=0.0f)?0.0f:1.0f-(1.0f-dc[2])/sc[2];
     r.r=O2BlendComposite(s.a,d.a,s.r,d.r,bc[0]);
     r.g=O2BlendComposite(s.a,d.a,s.g,d.g,bc[1]);
     r.b=O2BlendComposite(s.a,d.a,s.b,d.b,bc[2]);
@@ -687,7 +687,7 @@ void O2BlendSpanPlusDarker_ffff(O2argb32f *src,O2argb32f *dst,int length){
     O2Float dc[3]={O2BlendUnpremult(d.r,d.a),O2BlendUnpremult(d.g,d.a),O2BlendUnpremult(d.b,d.a)};
     O2Float bc[3];
 
-    bc[0]=RI_MAX(0.0f,dc[0]+sc[0]-1.0f); bc[1]=RI_MAX(0.0f,dc[1]+sc[1]-1.0f); bc[2]=RI_MAX(0.0f,dc[2]+sc[2]-1.0f);
+    bc[0]=dc[0]+sc[0]-1.0f; bc[1]=dc[1]+sc[1]-1.0f; bc[2]=dc[2]+sc[2]-1.0f;
     r.r=O2BlendComposite(s.a,d.a,s.r,d.r,bc[0]);
     r.g=O2BlendComposite(s.a,d.a,s.g,d.g,bc[1]);
     r.b=O2BlendComposite(s.a,d.a,s.b,d.b,bc[2]);

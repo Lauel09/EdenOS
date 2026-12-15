@@ -65,6 +65,8 @@ CGPoint CGContextGetPathCurrentPoint(CGContextRef context) {
 }
 
 CGRect CGContextGetPathBoundingBox(CGContextRef context) {
+   if (O2ContextIsPathEmpty(context))
+       return CGRectNull;
    return O2ContextGetPathBoundingBox(context);
 }
 

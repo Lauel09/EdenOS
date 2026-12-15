@@ -24,8 +24,20 @@
 }
 @end
 
+/* Host probe (F143): ColorSync returns NULL for a device space (no profile to
+   convert from) and for an identity pair (the same space); any other named
+   pair returns an info. */
+static bool isDeviceSpace(CGColorSpaceRef space) {
+    CFStringRef name = CGColorSpaceCopyName(space);
+    if (name == NULL) return false;
+    bool device = CFStringHasPrefix(name, CFSTR("kCGColorSpaceDevice"));
+    CFRelease(name);
+    return device;
+}
+
 CGColorConversionInfoRef CGColorConversionInfoCreate(CGColorSpaceRef src, CGColorSpaceRef dst) {
     if (src == NULL || dst == NULL) return NULL;
+    if (src == dst || isDeviceSpace(src) || isDeviceSpace(dst)) return NULL;
     CGColorConversionInfo *self = [CGColorConversionInfo alloc];
     self->_src = (CGColorSpaceRef)CFRetain(src);
     self->_dst = (CGColorSpaceRef)CFRetain(dst);

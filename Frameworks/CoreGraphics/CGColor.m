@@ -28,7 +28,12 @@ CGColorRef CGColorCreate(CGColorSpaceRef colorSpace,const CGFloat *components) {
 }
 
 CGColorRef CGColorCreateGenericGray(CGFloat gray,CGFloat a) {
-   return O2ColorCreateGenericGrayWithCGFloat(gray,a);
+   /* Host: the color's space is kCGColorSpaceGenericGray, not DeviceGray
+      (F143 probe: csColorGray prints name=kCGColorSpaceGenericGray). */
+   CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceGenericGray);
+   CGColorRef result = CGColorCreate(space, (CGFloat[]){ gray, a });
+   CGColorSpaceRelease(space);
+   return result;
 }
 
 CGColorRef CGColorCreateGenericRGB(CGFloat r,CGFloat g,CGFloat b,CGFloat a) {

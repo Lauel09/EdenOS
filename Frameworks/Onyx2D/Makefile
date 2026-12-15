@@ -224,6 +224,7 @@ LDFLAGS += ${.OBJDIR}/jpeg/libjpeg.a ${.OBJDIR}/png/libpng.a \
 	-F${SYSROOT_DIR}/System/Library/Frameworks \
 	-framework CoreFoundation -framework Foundation -lz
 
+.ORDER: libpng.a freetype
 lib${FRAMEWORK}.a: libjpeg.a libpng.a libtiff.a freetype
 
 libjpeg.a:

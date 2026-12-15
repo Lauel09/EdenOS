@@ -245,17 +245,33 @@ void O2PathAddArc(O2MutablePathRef self,const O2AffineTransform *matrix,O2Float 
     O2PathAddLineToPoint(self,matrix,start.x,start.y);
 
    remainder=sweep;
+   double ca=cos(angle), sa=sin(angle);
    while(remainder>1e-6){
     double step=(remainder>M_PI_2)?M_PI_2:remainder;
     double k=4.0/3.0*tan(step/4.0)*radius;
-    double a=angle, b=angle+dir*step;
-    double x0=x+radius*cos(a), y0=y+radius*sin(a);
-    double x1=x+radius*cos(b), y1=y+radius*sin(b);
-    O2Point cp1=O2PointMake(x0-dir*k*sin(a),y0+dir*k*cos(a));
-    O2Point cp2=O2PointMake(x1+dir*k*sin(b),y1-dir*k*cos(b));
+    double cb, sb;
+
+    if(fabs(step-M_PI_2)<1e-12){
+     /* Host: quadrant points are exact, so an axis-aligned arc bbox is
+        exactly center+/-radius (F143 host probe pathBboxArc). */
+     cb=-dir*sa;
+     sb=dir*ca;
+    }
+    else {
+     double b=angle+dir*step;
+     cb=cos(b);
+     sb=sin(b);
+    }
+
+    double x0=x+radius*ca, y0=y+radius*sa;
+    double x1=x+radius*cb, y1=y+radius*sb;
+    O2Point cp1=O2PointMake(x0-dir*k*sa,y0+dir*k*ca);
+    O2Point cp2=O2PointMake(x1+dir*k*sb,y1-dir*k*cb);
 
     O2PathAddCurveToPoint(self,matrix,cp1.x,cp1.y,cp2.x,cp2.y,x1,y1);
-    angle=b;
+    ca=cb;
+    sa=sb;
+    angle+=dir*step;
     remainder-=step;
    }
 }

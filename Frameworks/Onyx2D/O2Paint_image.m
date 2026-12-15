@@ -249,6 +249,10 @@ ONYX2D_STATIC int stencil(O2Paint *selfX,int x,int y,O2argb32f *span,int length)
 -initWithImage:(O2Image *)image mask:(O2ImageRef)mask mode:(O2SurfaceMode)mode paint:(O2Paint *)paint interpolationQuality:(O2InterpolationQuality)interpolationQuality surfaceToImage:(O2AffineTransform)surfaceToImage surfaceToMask:(O2AffineTransform)surfaceToMask {
    bool integerTranslate=FALSE;
    bool floatTranslate=FALSE;
+   /* Magnifying or 1:1: the host's Low filter equals High (measured, out/F143
+      downprobe/fracprobe). Only minification gives Low a wider kernel. */
+   bool magnify=surfaceToImage.a*surfaceToImage.a+surfaceToImage.b*surfaceToImage.b<=1.0 &&
+                surfaceToImage.c*surfaceToImage.c+surfaceToImage.d*surfaceToImage.d<=1.0;
    
    O2PaintInitWithTransform(self,surfaceToImage);
    
@@ -285,7 +289,14 @@ ONYX2D_STATIC int stencil(O2Paint *selfX,int x,int y,O2argb32f *span,int length)
        break;
 
       case kO2InterpolationLow:
-      
+       if(magnify){
+        if(integerTranslate)
+         _paint_largb8u_PRE=O2PaintReadIntegerTranslateSpan_largb8u_PRE;
+        else
+         _paint_largb8u_PRE=O2PaintReadResampledHighSpan_largb8u_PRE;
+        _paint_largb32f_PRE=O2PaintReadResampledHighSpan_largb32f_PRE;
+        break;
+       }
        if(integerTranslate)
         _paint_largb8u_PRE=O2PaintReadIntegerTranslateSpan_largb8u_PRE;
        else if(floatTranslate)

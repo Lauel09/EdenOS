@@ -25,7 +25,7 @@ libfreetype.a:
 		-DZLIB_LIBRARIES="-lz" \
 		-DPNG_LIBRARY="-L${.OBJDIR:H}/png -lpng" \
 		-DPNG_PNG_INCLUDE_DIR="${.OBJDIR:H}/png"
-	${MAKE} -C ${.OBJDIR}
+	env -u MAKEFLAGS -u MFLAGS -u MAKELEVEL cmake --build ${.OBJDIR}
 
 install:
 includes:
