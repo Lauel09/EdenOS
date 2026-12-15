@@ -1,0 +1,372 @@
+c168.strerror.0=s=Undefined error: 0 errno=0
+c168.strerror.1=s=Operation not permitted errno=0
+c168.strerror.2=s=No such file or directory errno=0
+c168.strerror.3=s=No such process errno=0
+c168.strerror.4=s=Interrupted system call errno=0
+c168.strerror.5=s=Input/output error errno=0
+c168.strerror.6=s=Device not configured errno=0
+c168.strerror.7=s=Argument list too long errno=0
+c168.strerror.8=s=Exec format error errno=0
+c168.strerror.9=s=Bad file descriptor errno=0
+c168.strerror.10=s=No child processes errno=0
+c168.strerror.11=s=Resource deadlock avoided errno=0
+c168.strerror.12=s=Cannot allocate memory errno=0
+c168.strerror.13=s=Permission denied errno=0
+c168.strerror.14=s=Bad address errno=0
+c168.strerror.15=s=Block device required errno=0
+c168.strerror.16=s=Resource busy errno=0
+c168.strerror.17=s=File exists errno=0
+c168.strerror.18=s=Cross-device link errno=0
+c168.strerror.19=s=Operation not supported by device errno=0
+c168.strerror.20=s=Not a directory errno=0
+c168.strerror.21=s=Is a directory errno=0
+c168.strerror.22=s=Invalid argument errno=0
+c168.strerror.23=s=Too many open files in system errno=0
+c168.strerror.24=s=Too many open files errno=0
+c168.strerror.25=s=Inappropriate ioctl for device errno=0
+c168.strerror.26=s=Text file busy errno=0
+c168.strerror.27=s=File too large errno=0
+c168.strerror.28=s=No space left on device errno=0
+c168.strerror.29=s=Illegal seek errno=0
+c168.strerror.30=s=Read-only file system errno=0
+c168.strerror.31=s=Too many links errno=0
+c168.strerror.32=s=Broken pipe errno=0
+c168.strerror.33=s=Numerical argument out of domain errno=0
+c168.strerror.34=s=Result too large errno=0
+c168.strerror.35=s=Resource temporarily unavailable errno=0
+c168.strerror.36=s=Operation now in progress errno=0
+c168.strerror.37=s=Operation already in progress errno=0
+c168.strerror.38=s=Socket operation on non-socket errno=0
+c168.strerror.39=s=Destination address required errno=0
+c168.strerror.40=s=Message too long errno=0
+c168.strerror.41=s=Protocol wrong type for socket errno=0
+c168.strerror.42=s=Protocol not available errno=0
+c168.strerror.43=s=Protocol not supported errno=0
+c168.strerror.44=s=Socket type not supported errno=0
+c168.strerror.45=s=Operation not supported errno=0
+c168.strerror.46=s=Protocol family not supported errno=0
+c168.strerror.47=s=Address family not supported by protocol family errno=0
+c168.strerror.48=s=Address already in use errno=0
+c168.strerror.49=s=Can't assign requested address errno=0
+c168.strerror.50=s=Network is down errno=0
+c168.strerror.51=s=Network is unreachable errno=0
+c168.strerror.52=s=Network dropped connection on reset errno=0
+c168.strerror.53=s=Software caused connection abort errno=0
+c168.strerror.54=s=Connection reset by peer errno=0
+c168.strerror.55=s=No buffer space available errno=0
+c168.strerror.56=s=Socket is already connected errno=0
+c168.strerror.57=s=Socket is not connected errno=0
+c168.strerror.58=s=Can't send after socket shutdown errno=0
+c168.strerror.59=s=Too many references: can't splice errno=0
+c168.strerror.60=s=Operation timed out errno=0
+c168.strerror.61=s=Connection refused errno=0
+c168.strerror.62=s=Too many levels of symbolic links errno=0
+c168.strerror.63=s=File name too long errno=0
+c168.strerror.64=s=Host is down errno=0
+c168.strerror.65=s=No route to host errno=0
+c168.strerror.66=s=Directory not empty errno=0
+c168.strerror.67=s=Too many processes errno=0
+c168.strerror.68=s=Too many users errno=0
+c168.strerror.69=s=Disc quota exceeded errno=0
+c168.strerror.70=s=Stale NFS file handle errno=0
+c168.strerror.71=s=Too many levels of remote in path errno=0
+c168.strerror.72=s=RPC struct is bad errno=0
+c168.strerror.73=s=RPC version wrong errno=0
+c168.strerror.74=s=RPC prog. not avail errno=0
+c168.strerror.75=s=Program version wrong errno=0
+c168.strerror.76=s=Bad procedure for program errno=0
+c168.strerror.77=s=No locks available errno=0
+c168.strerror.78=s=Function not implemented errno=0
+c168.strerror.79=s=Inappropriate file type or format errno=0
+c168.strerror.80=s=Authentication error errno=0
+c168.strerror.81=s=Need authenticator errno=0
+c168.strerror.82=s=Device power is off errno=0
+c168.strerror.83=s=Device error errno=0
+c168.strerror.84=s=Value too large to be stored in data type errno=0
+c168.strerror.85=s=Bad executable (or shared library) errno=0
+c168.strerror.86=s=Bad CPU type in executable errno=0
+c168.strerror.87=s=Shared library version mismatch errno=0
+c168.strerror.88=s=Malformed Mach-o file errno=0
+c168.strerror.89=s=Operation canceled errno=0
+c168.strerror.90=s=Identifier removed errno=0
+c168.strerror.91=s=No message of desired type errno=0
+c168.strerror.92=s=Illegal byte sequence errno=0
+c168.strerror.93=s=Attribute not found errno=0
+c168.strerror.94=s=Bad message errno=0
+c168.strerror.95=s=EMULTIHOP (Reserved) errno=0
+c168.strerror.96=s=No message available on STREAM errno=0
+c168.strerror.97=s=ENOLINK (Reserved) errno=0
+c168.strerror.98=s=No STREAM resources errno=0
+c168.strerror.99=s=Not a STREAM errno=0
+c168.strerror.100=s=Protocol error errno=0
+c168.strerror.101=s=STREAM ioctl timeout errno=0
+c168.strerror.102=s=Operation not supported on socket errno=0
+c168.strerror.103=s=Policy not found errno=0
+c168.strerror.104=s=State not recoverable errno=0
+c168.strerror.105=s=Previous owner died errno=0
+c168.strerror.106=s=Interface output queue is full errno=0
+c168.strerror.neg=s=Unknown error: -1 errno=22
+c168.strerror.big=s=Unknown error: 32767 errno=22
+c168.strerror.1000=s=Unknown error: 1000 errno=22
+c168.strerror_r.0=rc=34 b=Undefin
+c168.strerror_r.2=rc=34 b=No such
+c168.strerror_r.100=rc=34 b=Protoco
+c168.strsignal.0=s=Unknown signal: 0
+c168.strsignal.1=s=Hangup: 1
+c168.strsignal.2=s=Interrupt: 2
+c168.strsignal.3=s=Quit: 3
+c168.strsignal.4=s=Illegal instruction: 4
+c168.strsignal.5=s=Trace/BPT trap: 5
+c168.strsignal.6=s=Abort trap: 6
+c168.strsignal.7=s=EMT trap: 7
+c168.strsignal.8=s=Floating point exception: 8
+c168.strsignal.9=s=Killed: 9
+c168.strsignal.10=s=Bus error: 10
+c168.strsignal.11=s=Segmentation fault: 11
+c168.strsignal.12=s=Bad system call: 12
+c168.strsignal.13=s=Broken pipe: 13
+c168.strsignal.14=s=Alarm clock: 14
+c168.strsignal.15=s=Terminated: 15
+c168.strsignal.16=s=Urgent I/O condition: 16
+c168.strsignal.17=s=Suspended (signal): 17
+c168.strsignal.18=s=Suspended: 18
+c168.strsignal.19=s=Continued: 19
+c168.strsignal.20=s=Child exited: 20
+c168.strsignal.21=s=Stopped (tty input): 21
+c168.strsignal.22=s=Stopped (tty output): 22
+c168.strsignal.23=s=I/O possible: 23
+c168.strsignal.24=s=Cputime limit exceeded: 24
+c168.strsignal.25=s=Filesize limit exceeded: 25
+c168.strsignal.26=s=Virtual timer expired: 26
+c168.strsignal.27=s=Profiling timer expired: 27
+c168.strsignal.28=s=Window size changes: 28
+c168.strsignal.29=s=Information request: 29
+c168.strsignal.30=s=User defined signal 1: 30
+c168.strsignal.31=s=User defined signal 2: 31
+c168.strsignal.32=s=Unknown signal: 32
+c168.strmode.0=m=?--------- 
+c168.strmode.1=m=?--------x 
+c168.strmode.2=m=?-------w- 
+c168.strmode.3=m=?-------wx 
+c168.strmode.4=m=?------r-- 
+c168.strmode.5=m=?------r-x 
+c168.strmode.6=m=?------rw- 
+c168.strmode.7=m=?------rwx 
+c168.strmode.8=m=?-----x--- 
+c168.strmode.9=m=?-----x--x 
+c168.strmode.10=m=?-----x-w- 
+c168.strmode.11=m=?-----x-wx 
+c168.strmode.12=m=?-----xr-- 
+c168.strmode.13=m=?-----xr-x 
+c168.strmode.14=m=?-----xrw- 
+c168.strmode.15=m=?-----xrwx 
+c168.strmode.suid=m=-rwsr-xr-x 
+c168.strmode.sticky=m=drwxrwxrwt 
+c168.strnlen=a=0 b=3 c=3
+c168.memmem=empty=1 mid=1 miss=-1 long=-1 ov=1
+c168.strnstr=hit=6 limit=-1 empty=0 miss=1
+c168.strsep.0=tokens=4 hit=-1 end=1
+c168.strsep.1=tokens=4 hit=-1 end=1
+c168.strtok_r=t=c,c,c next=1rest=
+c168.strlcpy.0=rc=0 b0=1
+c168.strlcpy.1=rc=8 b=abcdefg
+c168.strlcat.0=rc=5 b=abc
+c168.strlcat.1=rc=8 b=abcde
+c168.stpncpy=ret=2 pad=0
+c168.memccpy=hit=2 c=0 miss=1
+c168.snprintf.0=rc=14 b=[010|0||+5| 5]
+c168.snprintf.1=rc=23 b=[   ab|x    |-0042|abc]
+c168.snprintf.2=rc=29 b=[44|4464|-9|1099511627776|ff]
+c168.snprintf.3=rc=31 b=[0x1p+0|0x1p+0|2.|0e+00|0.0001]
+c168.snprintf.4=rc=26 b=[    -1.500|1.234e+03 |+0]
+c168.snprintf.5=rc0=3
+c168.snprintf.6=rc=3 n=3
+c168.snprintf.7=rc=5 b=[m|m]
+c168.snprintf.8=rc=16 b=[ab|    7|7    ]
+c168.snprintf.9=rc=8 b=[Z|wide]
+c168.sscanf.0=rc=2 a=12 c=34 s=? u=0
+c168.sscanf.1=rc=1 a=12 c=2 s=? u=0
+c168.sscanf.2=rc=1 a=-1 c=-1 s=abc u=0
+c168.sscanf.3=rc=2 a=-1 c=-1 s=a u=0
+c168.sscanf.4=rc=-1 a=-1 c=-1 s=? u=0
+c168.sscanf.5=rc=-1 a=-1 c=-1 s=? u=0
+c168.sscanf.6=rc=1 a=16 c=-1 s=? u=0
+c168.sscanf.7=rc=1 a=-1 c=-1 s=? u=4294967295
+c168.fmemopen.0=getc=104 tell=1 eof=0
+c168.fmemopen.1=put=97 tell=1flush=1 x=0
+c168.fmemopen.2=seek=1buf=aZ
+c168.fmemopen.3=tell=8 x=1
+c168.memstream.0=sz=3 p=abc
+c168.memstream.1=sz=2 p=aZc
+c168.memstream.2=sz=3 p=a
+c168.memstream.3=sz=5 p=abcde
+c168.getdelim=n=3,2,-1 line= cap=4
+c168.fgetln=a=4:one\ntwo b=3:two c=0 eof=1
+c168.ungetc.0=a=120 b=81 c=81 tell=1
+c168.ungetc.1=a=81 b=81 c=-1 tell=0
+c168.ungetc.2=a=-1 b=-1 c=-1 tell=0
+c168.ungetc.3=a=120 b=81 c=0 tell=1
+c168.stdio_flags=eof0=0 err0=0eof1=1 err1=0eof2=0 err2=0seek=0
+c168.fread_write=w=6r=2 b=abcdefshort=0 eof=1size0=0
+c168.fwide.0=before=-1byte=97 after=-1
+c168.fwide.1=before=-1wide=195 after=-1
+c168.fwide.2=before=-1set=-1
+c168.fdopen_pipe=c=104 c2=105 eof=0
+c168.fnmatch.0=0
+c168.fnmatch.1=0
+c168.fnmatch.2=1
+c168.fnmatch.3=0
+c168.fnmatch.4=1
+c168.fnmatch.5=0
+c168.fnmatch.6=0
+c168.fnmatch.7=1
+c168.fnmatch.8=0
+c168.fnmatch.9=1
+c168.fnmatch.10=0
+c168.fnmatch.11=1
+c168.fnmatch.12=0
+c168.fnmatch.13=0
+c168.fnmatch.14=0
+c168.glob.0=rc=0 n=2 e0=b e1=b
+c168.glob.1=rc=-3 n=0nc=0 n=1 tail=zzz
+c168.glob.2=rc=0 n=2 slash=0
+c168.glob.3=rc=0 n=2
+c168.glob.4=rc=-3 n=0
+c168.glob.5=rc=0 n=2
+c168.glob.6=rc=0 n=2
+c168.regcomp.0=rc=7 e=brackets ([ ]) not balanced
+c168.regcomp.1=rc=8 e=parentheses not balanced
+c168.regcomp.2=rc=13 e=repetition-operator operand invalid
+c168.regcomp.3=rc=0
+c168.regcomp.4=rc=10 e=invalid repetition count(s)
+c168.regcomp.5=rc=5 e=trailing backslash (\\)
+c168.regcomp.6=rc=5 e=trailing backslash (\\)
+c168.regcomp.7=rc=11 e=invalid character range
+c168.regcomp.8=rc=13 e=repetition-operator operand invalid
+c168.regcomp.9=rc=8 e=parentheses not balanced
+c168.regexec.0=rc=0 m=2,6 -1,-1 -1,-1
+c168.regexec.1=rc=1 m=-2,0 -2,0 -2,0
+c168.regexec.2=rc=0 m=2,3 -1,-1 -1,-1
+c168.regexec.3=rc=1 m=-2,0 -2,0 -2,0
+c168.regexec.4=rc=0 m=1,2 -1,-1 -1,-1
+c168.regexec.5=rc=0 m=1,2 1,2 -1,-1
+c168.regexec.6=rc=1 m=-2,0 -2,0 -2,0
+c168.regexec.7=rc=0 m=0,3 -1,-1 -1,-1
+c168.regexec.8=rc=0 m=0,0 -1,-1 -1,-1
+c168.regexec.9=comp=14
+c168.regexec.10=rc=0 m=1,2 -1,-1 -1,-1
+c168.regexec.11=rc=1 m=-2,0 -2,0 -2,0
+c168.regexec.12=rc=0 m=2,3
+c168.regexec.13=rc=0 m=2,4 -1,-1 -1,-1
+c168.regexec.14=comp=13
+c168.strftime.0=b=Sun Sunday Sep September Sun Sep  9 01:46:40 2001 20 09 09/09/01  9
+c168.strftime.1=b=2001-09-09 01 2001 Sep 01 01 252  1  1
+c168.strftime.2=b=09 46 \n AM P 01:46:40 AM 01:46 1000000000 40
+c168.strftime.3=b=\t 01:46:40 7 36 36 0 36 09/09/01 01:46:40
+c168.strftime.4=b=01 2001 +0000 UTC %
+c168.strftime.5=b=UTC +0000
+c168.strftime.6=b=1000000000
+c168.strftime.7=b=Sun Sep  9 01:46:40 2001 09/09/01 01:46:40
+c168.strftime.8=b=10d|10d| 9|09
+c168.strftime.9=b=UTC
+c168.strftime.10=b=EST5EDT,M3.2.0,M11.1.0
+c168.strftime_tz.0=b=1970-01-01 00:00:00 +0000 UTC 001 00 00 01s=0
+c168.strftime_tz.1=b=2001-09-08 21:46:40 -0400 EDT 251 35 36 36s=1000000000
+c168.strftime_tz.2=b=2023-11-14 17:13:20 -0500 EST 318 46 46 46s=1700000000
+c168.strftime_tz.3=b=2024-03-10 13:30:00 +0530 +0530 070 10 10 10s=1710057600
+c168.strftime_size=0 rc=0 b0=X1 rc=0 b0=22 rc=0 b0=23 rc=0 b0=24 rc=0 b0=2trunc rc=0 b=20
+c168.strptime.0=ok=1 off=19 y=124 m=1 d=29 H=12 M=34 S=56 j=59 wd=4 isdst=0
+c168.strptime.1=ok=1 off=10 y=123 m=10 d=14 H=22 M=13 S=20 j=317 wd=2 isdst=0
+c168.strptime.2=ok=1 off=5 y=69 m=11 d=31 H=23 M=59 S=59 j=364 wd=3 isdst=0
+c168.strptime.3=ok=1 off=3 y=0 m=0 d=0 H=0 M=0 S=0 j=0 wd=0 isdst=0
+c168.strptime.4=ok=1 off=8 y=124 m=1 d=29 H=0 M=0 S=0 j=59 wd=4 isdst=0
+c168.strptime.5=ok=1 off=10 y=124 m=2 d=17 H=0 M=0 S=0 j=76 wd=0 isdst=0
+c168.strptime.6=ok=1 off=10 y=124 m=0 d=2 H=0 M=0 S=0 j=1 wd=2 isdst=0
+c168.strptime.7=ok=0 off=-1 y=124 m=0 d=0 H=0 M=0 S=0 j=0 wd=0 isdst=0
+c168.strptime.8=ok=1 off=0 y=0 m=0 d=0 H=0 M=0 S=0 j=0 wd=0 isdst=0
+c168.strptime.9=ok=0 off=-1 y=0 m=0 d=0 H=0 M=0 S=0 j=0 wd=0 isdst=0
+c168.strptime_raw=ok=1 off=10 isdst=-1431655766 zone=0 gmtoff=-6148914691236517206 raw=aaaaaaaaaaaaaaaaaaaaaaaa1d000000010000007c000000040000003b000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0000000000000000
+c168.time.0=t=946684800
+c168.time.1=t=1739149200 y=125 m=1 d=10 H=1
+c168.time.2=t=951782400 yday=59 wday=2
+c168.time.3=y=69 m=11 d=31
+c168.time.4=b=1970-01-01 00:00:00
+c168.time.5=y=100 m=1 d=29
+c168.time.6=diff=60
+c168.asctime=b=Sun Jan  2 03:04:05 2000\n
+c168.ctime=b=Thu Jan  1 00:00:00 1970\n
+c168.setlocale.0=p=Ccodeset=US-ASCII mb=1
+c168.setlocale.1=p=POSIXcodeset=US-ASCII mb=1
+c168.setlocale.2=p=C.UTF-8codeset=UTF-8 mb=4
+c168.setlocale.3=p=en_US.UTF-8codeset=UTF-8 mb=4
+c168.setlocale.4=p=(null)
+c168.setlocale.5=p=UTF-8codeset=UTF-8 mb=4
+c168.setlocale.6=p=Ccodeset=US-ASCII mb=1
+c168.localeconv.C=dp= ts= gr= cs= mdp= mts= mgr= ps= ns=frac=127,127 iprec=127 icurr=127 nprec=127 ncurr=127 pcs=127 psep=127 ncs=127 nsep=127
+c168.localeconv.US=dp=- ts=- gr=- cs=- mdp=- mts=- mgr=- ps=- ns=-frac=2,2 iprec=1 icurr=1 nprec=1 ncurr=1 pcs=1 psep=0 ncs=1 nsep=0
+c168.nl_langinfo.0=i=0 p=US-ASCII
+c168.nl_langinfo.1=i=1 p=%a %b %e %X %Y
+c168.nl_langinfo.2=i=2 p=%m/%d/%Y
+c168.nl_langinfo.3=i=3 p=%H:%M:%S
+c168.nl_langinfo.4=i=4 p=%I:%M:%S %p
+c168.nl_langinfo.5=i=5 p=AM
+c168.nl_langinfo.6=i=6 p=PM
+c168.nl_langinfo.7=i=7 p=Sunday
+c168.nl_langinfo.8=i=13 p=Saturday
+c168.nl_langinfo.9=i=14 p=Sun
+c168.nl_langinfo.10=i=20 p=Sat
+c168.nl_langinfo.11=i=21 p=January
+c168.nl_langinfo.12=i=32 p=December
+c168.nl_langinfo.13=i=33 p=Jan
+c168.nl_langinfo.14=i=44 p=Dec
+c168.nl_langinfo.15=i=50 p=.
+c168.nl_langinfo.16=i=51 p=,
+c168.nl_langinfo.17=i=56 p=-$
+c168.nl_langinfo.18=i=52 p=^(([yY]([eE][sS])?)|([yY]))
+c168.nl_langinfo.19=i=53 p=^(([nN]([oO])?)|([nN]))
+c168.nl_langinfo.20=i=45 p=
+c168.nl_langinfo.21=i=47 p=
+c168.nl_langinfo.22=i=49 p=
+c168.xlocale.0=dp= cs=nl=US-ASCIIft=Monday AMdup=1after=1
+c168.xlocale.1=dp=$ cs=$nl=UTF-8ft=Monday AMdup=1after=1
+c168.mbrtowc.0=rc=1 wc=0x61 errno=0
+c168.mbrtowc.1=rc=1 wc=0xc3 errno=0
+c168.mbrtowc.2=rc=1 wc=0xc3 errno=0
+c168.mbrtowc.3=rc=1 wc=0xff errno=0
+c168.mbrtowc.4=rc=0 wc=0 errno=0
+c168.mbrtowc.5=rc=1 wc=0xc0 errno=0
+c168.mbrtowc.6=rc=1 wc=0xed errno=0
+c168.mbrtowc.7=rc=1 wc=0xf4 errno=0
+c168.wcrtomb.0=rc=1 b=aXXXXXXX errno=0
+c168.wcrtomb.1=rc=1 b=\xe9XXXXXXX errno=0
+c168.wcrtomb.2=rc=-1 b=XXXXXXXX errno=92
+c168.wcrtomb.3=rc=-1 b=XXXXXXXX errno=92
+c168.wcrtomb.4=rc=-1 b=XXXXXXXX errno=92
+c168.wcwidth.0=cp=0 w=0 iw=0 wd=0 al=0 pr=0
+c168.wcwidth.1=cp=0x1 w=-1 iw=0 wd=0 al=0 pr=0
+c168.wcwidth.2=cp=0x7f w=-1 iw=0 wd=0 al=0 pr=0
+c168.wcwidth.3=cp=0x80 w=-1 iw=0 wd=0 al=0 pr=0
+c168.wcwidth.4=cp=0xad w=-1 iw=0 wd=0 al=0 pr=0
+c168.wcwidth.5=cp=0x300 w=-1 iw=0 wd=0 al=0 pr=0
+c168.wcwidth.6=cp=0x1100 w=-1 iw=0 wd=0 al=0 pr=0
+c168.wcwidth.7=cp=0x2e80 w=-1 iw=0 wd=0 al=0 pr=0
+c168.wcwidth.8=cp=0x303f w=-1 iw=0 wd=0 al=0 pr=0
+c168.wcwidth.9=cp=0x4e00 w=-1 iw=0 wd=0 al=0 pr=0
+c168.wcwidth.10=cp=0xac00 w=-1 iw=0 wd=0 al=0 pr=0
+c168.wcwidth.11=cp=0xfe0f w=-1 iw=0 wd=0 al=0 pr=0
+c168.wcwidth.12=cp=0xff01 w=-1 iw=0 wd=0 al=0 pr=0
+c168.wcwidth.13=cp=0x1f600 w=-1 iw=0 wd=0 al=0 pr=0
+c168.wcwidth.14=cp=0x200b w=-1 iw=0 wd=0 al=0 pr=0
+c168.wcwidth.15=cp=0x488 w=-1 iw=0 wd=0 al=0 pr=0
+c168.mbsrtowcs.0=rc=0 w=0,0,0 rest=1mb=1 mblen=1
+c168.mbsrtowcs.1=rc=4 w=0x61,0xc3,0xa9 rest=1mb=1 mblen=1
+c168.newlocale_mask.0=ok=1 errno=0 q=en_US.UTF-8
+c168.newlocale_mask.1=ok=1 errno=0 q=en_US.UTF-8
+c168.newlocale_mask.2=ok=1 errno=0 q=en_US.UTF-8
+c168.newlocale_mask.3=ok=1 errno=0 q=en_US.UTF-8
+c168.newlocale_mask.4=ok=1 errno=0 q=en_US.UTF-8
+c168.newlocale_mask.5=ok=1 errno=0 q=en_US.UTF-8
+c168.newlocale_mask.6=ok=1 errno=0 q=en_US.UTF-8
+c168.ctype_l=c=1,0,65 u=1,1,201
+c168.mbrlen=a=1b=1c=1
+c168.abi=tm=56 isdst=32 gmtoff=40 zone=48 mbs=128 lconv=96

@@ -48,6 +48,8 @@ pthread_key_t __locale_key = (pthread_key_t)-1;
 extern int __collate_load_tables(const char *, locale_t);
 extern int __detect_path_locale(void);
 extern const char *__get_locale_env(int);
+extern int __is_builtin_utf8_name(const char *);
+extern int __setbuiltinutf8(locale_t);
 extern int __messages_load_locale(const char *, locale_t);
 extern int __monetary_load_locale(const char *, locale_t);
 extern int __numeric_load_locale(const char *, locale_t);
@@ -188,7 +190,16 @@ _modifylocale(locale_t loc, int mask, __const char *locale)
 					}
 				}
 				if (strcmp(enc, loc->__lc_ctype->__ctype_encoding) != 0) {
-					if ((ret = __setrunelocale(enc, loc)) != 0) {
+					/*
+					 * The image ships no locale files; the
+					 * UTF-8 locales are built in, like
+					 * setlocale does.
+					 */
+					if (__is_builtin_utf8_name(enc))
+						ret = __setbuiltinutf8(loc);
+					else
+						ret = __setrunelocale(enc, loc);
+					if (ret != 0) {
 						errno = ret;
 						return -1;
 					}
