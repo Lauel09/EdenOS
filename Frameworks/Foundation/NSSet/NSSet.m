@@ -318,6 +318,42 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return NO;
 }
 
+-(void)enumerateObjectsWithOptions:(NSEnumerationOptions)options usingBlock:(void (^)(id obj, BOOL *stop))block {
+   NSArray *objects=[self allObjects];
+   BOOL stop=NO;
+
+   if (options & NSEnumerationReverse) {
+    NSInteger i=[objects count];
+    while (i > 0 && !stop) {
+     i--;
+     block([objects objectAtIndex:i], &stop);
+    }
+   }
+   else {
+    NSUInteger i, count=[objects count];
+    for (i = 0; i < count && !stop; i++)
+     block([objects objectAtIndex:i], &stop);
+   }
+}
+
+-(void)enumerateObjectsUsingBlock:(void (^)(id obj, BOOL *stop))block {
+   [self enumerateObjectsWithOptions:0 usingBlock:block];
+}
+
+-(NSSet *)objectsWithOptions:(NSEnumerationOptions)options passingTest:(BOOL (^)(id obj, BOOL *stop))predicate {
+   NSMutableSet *result=[NSMutableSet set];
+
+   [self enumerateObjectsWithOptions:options usingBlock:^(id obj, BOOL *stop) {
+    if (predicate(obj, stop))
+     [result addObject:obj];
+   }];
+   return [NSSet setWithSet:result];
+}
+
+-(NSSet *)objectsPassingTest:(BOOL (^)(id obj, BOOL *stop))predicate {
+   return [self objectsWithOptions:0 passingTest:predicate];
+}
+
 -(void)makeObjectsPerformSelector:(SEL)selector {
    NSEnumerator *state=[self objectEnumerator];
    id            object;

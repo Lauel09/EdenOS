@@ -7,25 +7,6 @@
 
 typedef NSComparisonResult (^NSComparator)(id obj1, id obj2);
 
-typedef NSUInteger NSEnumerationOptions;
-enum {
-    NSEnumerationConcurrent = (1UL << 0),
-    NSEnumerationReverse = (1UL << 1)
-};
-
-typedef NSUInteger NSSortOptions;
-enum {
-    NSSortConcurrent = (1UL << 0),
-    NSSortStable = (1UL << 4)
-};
-
-typedef NSUInteger NSBinarySearchingOptions;
-enum {
-    NSBinarySearchingFirstEqual = (1UL << 8),
-    NSBinarySearchingLastEqual = (1UL << 9),
-    NSBinarySearchingInsertionIndex = (1UL << 10)
-};
-
 @interface NSOrderedSet : NSObject <NSCopying, NSMutableCopying, NSSecureCoding, NSFastEnumeration> {
     NSMutableArray *_objects;
 }
@@ -55,7 +36,14 @@ enum {
 @property (readonly, strong) NSSet *set;
 - (void)enumerateObjectsUsingBlock:(void (^)(id obj, NSUInteger idx, BOOL *stop))block;
 - (void)enumerateObjectsWithOptions:(NSEnumerationOptions)opts usingBlock:(void (^)(id obj, NSUInteger idx, BOOL *stop))block;
+- (void)enumerateObjectsAtIndexes:(NSIndexSet *)indexes options:(NSEnumerationOptions)opts usingBlock:(void (^)(id obj, NSUInteger idx, BOOL *stop))block;
 - (NSUInteger)indexOfObjectPassingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate;
+- (NSUInteger)indexOfObjectWithOptions:(NSEnumerationOptions)opts passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate;
+- (NSUInteger)indexOfObjectAtIndexes:(NSIndexSet *)indexes options:(NSEnumerationOptions)opts passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate;
+- (NSIndexSet *)indexesOfObjectsPassingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate;
+- (NSIndexSet *)indexesOfObjectsWithOptions:(NSEnumerationOptions)opts passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate;
+- (NSIndexSet *)indexesOfObjectsAtIndexes:(NSIndexSet *)indexes options:(NSEnumerationOptions)opts passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate;
+- (NSArray *)sortedArrayUsingDescriptors:(NSArray *)descriptors;
 - (NSArray *)sortedArrayUsingComparator:(NSComparator)cmptr;
 - (NSArray *)sortedArrayWithOptions:(NSSortOptions)opts usingComparator:(NSComparator)cmptr;
 - (NSUInteger)indexOfObject:(id)object inSortedRange:(NSRange)range options:(NSBinarySearchingOptions)opts usingComparator:(NSComparator)cmp;
@@ -68,13 +56,21 @@ enum {
 + (instancetype)orderedSetWithObjects:(const id [])objects count:(NSUInteger)cnt;
 + (instancetype)orderedSetWithObjects:(id)firstObj, ...;
 + (instancetype)orderedSetWithOrderedSet:(NSOrderedSet *)set;
++ (instancetype)orderedSetWithOrderedSet:(NSOrderedSet *)set range:(NSRange)range copyItems:(BOOL)flag;
 + (instancetype)orderedSetWithArray:(NSArray *)array;
++ (instancetype)orderedSetWithArray:(NSArray *)array range:(NSRange)range copyItems:(BOOL)flag;
 + (instancetype)orderedSetWithSet:(NSSet *)set;
++ (instancetype)orderedSetWithSet:(NSSet *)set copyItems:(BOOL)flag;
 - (instancetype)initWithObject:(id)object;
 - (instancetype)initWithObjects:(id)firstObj, ...;
 - (instancetype)initWithOrderedSet:(NSOrderedSet *)set;
+- (instancetype)initWithOrderedSet:(NSOrderedSet *)set copyItems:(BOOL)flag;
+- (instancetype)initWithOrderedSet:(NSOrderedSet *)set range:(NSRange)range copyItems:(BOOL)flag;
 - (instancetype)initWithArray:(NSArray *)array;
+- (instancetype)initWithArray:(NSArray *)array copyItems:(BOOL)flag;
+- (instancetype)initWithArray:(NSArray *)array range:(NSRange)range copyItems:(BOOL)flag;
 - (instancetype)initWithSet:(NSSet *)set;
+- (instancetype)initWithSet:(NSSet *)set copyItems:(BOOL)flag;
 
 @end
 
@@ -101,5 +97,15 @@ enum {
 - (void)intersectSet:(NSSet *)other;
 - (void)minusSet:(NSSet *)other;
 - (void)unionSet:(NSSet *)other;
++ (instancetype)orderedSetWithCapacity:(NSUInteger)numItems;
+- (void)setObject:(id)obj atIndexedSubscript:(NSUInteger)idx;
+- (void)replaceObjectsInRange:(NSRange)range withObjects:(const id [])objects count:(NSUInteger)count;
+- (void)replaceObjectsAtIndexes:(NSIndexSet *)indexes withObjects:(NSArray *)objects;
+- (void)removeObject:(id)object;
+- (void)removeObjectsInArray:(NSArray *)array;
+- (void)sortUsingComparator:(NSComparator)cmptr;
+- (void)sortWithOptions:(NSSortOptions)opts usingComparator:(NSComparator)cmptr;
+- (void)sortRange:(NSRange)range options:(NSSortOptions)opts usingComparator:(NSComparator)cmptr;
+- (void)sortUsingDescriptors:(NSArray *)descriptors;
 
 @end

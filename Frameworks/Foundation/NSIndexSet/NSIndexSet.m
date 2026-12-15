@@ -263,6 +263,150 @@ static NSUInteger positionOfRangeLessThanOrEqualToLocation(NSRange *ranges,NSUIn
    return (_ranges[first].location<NSMaxRange(range))?YES:NO;
 }
 
+static NSUInteger saturatedMaxRange(NSRange range) {
+   NSUInteger max = range.location + range.length;
+   if (max < range.location)
+    return NSNotFound;
+   return max;
+}
+
+-(NSUInteger)countOfIndexesInRange:(NSRange)range {
+   NSUInteger result = 0;
+   NSUInteger max = saturatedMaxRange(range);
+   NSInteger i;
+
+   for (i = 0; i < _length; i++) {
+    NSUInteger low = _ranges[i].location;
+    NSUInteger high = saturatedMaxRange(_ranges[i]);
+
+    if (low < range.location)
+     low = range.location;
+    if (high > max)
+     high = max;
+    if (high > low)
+     result += high - low;
+   }
+   return result;
+}
+
+-(void)enumerateIndexesInRange:(NSRange)range options:(NSEnumerationOptions)options usingBlock:(void (^)(NSUInteger idx, BOOL *stop))block {
+   BOOL reverse = (options & NSEnumerationReverse) != 0;
+   NSUInteger max = saturatedMaxRange(range);
+   NSInteger i;
+
+   if (reverse) {
+    for (i = _length - 1; i >= 0; i--) {
+     NSUInteger low = _ranges[i].location;
+     NSUInteger high = saturatedMaxRange(_ranges[i]);
+     BOOL stop = NO;
+
+     if (low < range.location)
+      low = range.location;
+     if (high > max)
+      high = max;
+     while (high > low && !stop) {
+      high--;
+      block(high, &stop);
+     }
+     if (stop)
+      return;
+    }
+   }
+   else {
+    for (i = 0; i < _length; i++) {
+     NSUInteger low = _ranges[i].location;
+     NSUInteger high = saturatedMaxRange(_ranges[i]);
+     BOOL stop = NO;
+
+     if (low < range.location)
+      low = range.location;
+     if (high > max)
+      high = max;
+     while (low < high && !stop) {
+      block(low, &stop);
+      low++;
+     }
+     if (stop)
+      return;
+    }
+   }
+}
+
+-(void)enumerateIndexesUsingBlock:(void (^)(NSUInteger idx, BOOL *stop))block {
+   [self enumerateIndexesInRange:NSMakeRange(0, NSNotFound) options:0 usingBlock:block];
+}
+
+-(void)enumerateIndexesWithOptions:(NSEnumerationOptions)options usingBlock:(void (^)(NSUInteger idx, BOOL *stop))block {
+   [self enumerateIndexesInRange:NSMakeRange(0, NSNotFound) options:options usingBlock:block];
+}
+
+-(void)enumerateRangesInRange:(NSRange)range options:(NSEnumerationOptions)options usingBlock:(void (^)(NSRange range, BOOL *stop))block {
+   BOOL reverse = (options & NSEnumerationReverse) != 0;
+   NSUInteger max = saturatedMaxRange(range);
+   NSInteger i;
+
+   for (i = reverse ? _length - 1 : 0; reverse ? i >= 0 : i < _length; i += reverse ? -1 : 1) {
+    NSUInteger low = _ranges[i].location;
+    NSUInteger high = saturatedMaxRange(_ranges[i]);
+    BOOL stop = NO;
+
+    if (low < range.location)
+     low = range.location;
+    if (high > max)
+     high = max;
+    if (low < high)
+     block(NSMakeRange(low, high - low), &stop);
+    if (stop)
+     return;
+   }
+}
+
+-(void)enumerateRangesUsingBlock:(void (^)(NSRange range, BOOL *stop))block {
+   [self enumerateRangesInRange:NSMakeRange(0, NSNotFound) options:0 usingBlock:block];
+}
+
+-(void)enumerateRangesWithOptions:(NSEnumerationOptions)options usingBlock:(void (^)(NSRange range, BOOL *stop))block {
+   [self enumerateRangesInRange:NSMakeRange(0, NSNotFound) options:options usingBlock:block];
+}
+
+-(NSUInteger)indexInRange:(NSRange)range options:(NSEnumerationOptions)options passingTest:(BOOL (^)(NSUInteger idx, BOOL *stop))predicate {
+   __block NSUInteger result = NSNotFound;
+
+   [self enumerateIndexesInRange:range options:options usingBlock:^(NSUInteger idx, BOOL *stop) {
+    if (predicate(idx, stop)) {
+     result = idx;
+     *stop = YES;
+    }
+   }];
+   return result;
+}
+
+-(NSUInteger)indexPassingTest:(BOOL (^)(NSUInteger idx, BOOL *stop))predicate {
+   return [self indexInRange:NSMakeRange(0, NSNotFound) options:0 passingTest:predicate];
+}
+
+-(NSUInteger)indexWithOptions:(NSEnumerationOptions)options passingTest:(BOOL (^)(NSUInteger idx, BOOL *stop))predicate {
+   return [self indexInRange:NSMakeRange(0, NSNotFound) options:options passingTest:predicate];
+}
+
+-(NSIndexSet *)indexesInRange:(NSRange)range options:(NSEnumerationOptions)options passingTest:(BOOL (^)(NSUInteger idx, BOOL *stop))predicate {
+   NSMutableIndexSet *result = [NSMutableIndexSet indexSet];
+
+   [self enumerateIndexesInRange:range options:options usingBlock:^(NSUInteger idx, BOOL *stop) {
+    if (predicate(idx, stop))
+     [result addIndex:idx];
+   }];
+   return result;
+}
+
+-(NSIndexSet *)indexesPassingTest:(BOOL (^)(NSUInteger idx, BOOL *stop))predicate {
+   return [self indexesInRange:NSMakeRange(0, NSNotFound) options:0 passingTest:predicate];
+}
+
+-(NSIndexSet *)indexesWithOptions:(NSEnumerationOptions)options passingTest:(BOOL (^)(NSUInteger idx, BOOL *stop))predicate {
+   return [self indexesInRange:NSMakeRange(0, NSNotFound) options:options passingTest:predicate];
+}
+
 -(NSString *)description {
    NSMutableString *result=[NSMutableString string];
    NSInteger i;

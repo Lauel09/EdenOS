@@ -10,7 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSRange.h>
 #import <Foundation/NSEnumerator.h>
 
-@class NSString, NSDictionary, NSPredicate, NSIndexSet, NSURL, HIDEvent;
+@class NSString, NSDictionary, NSPredicate, NSIndexSet, NSURL, HIDEvent, NSData;
 
 @interface NSArray <HIDEvent> : NSObject <NSCopying, NSMutableCopying, NSCoding, NSFastEnumeration>
 
@@ -66,6 +66,10 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - (NSArray *)sortedArrayUsingSelector:(SEL)selector;
 - (NSArray *)sortedArrayUsingFunction:(NSInteger (*)(id, id, void *))function
                               context:(void *)context;
+- (NSArray *)sortedArrayUsingFunction:(NSInteger (*)(id, id, void *))function
+                              context:(void *)context
+                                 hint:(NSData *)hint;
+- (NSArray *)pathsMatchingExtensions:(NSArray *)filterTypes;
 
 - (BOOL)writeToFile:(NSString *)path atomically:(BOOL)atomically;
 - (BOOL)writeToURL:(NSURL *)aURL atomically:(BOOL)atomically;

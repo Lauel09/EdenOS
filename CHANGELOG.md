@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - F125 gate PASS: Foundation breadth 16 (collection enumeration/filtering: NSIndexSet 13 selectors, NSSet/NSOrderedSet/NSArray additions; 70-line host golden, warm 10/10 incl 8 prior gates; promoted Foundation 68707edc)
 ## 2026-12-15 - F122 gate PASS: CoreText breadth 1 (CTFont/CTLine/CTRun/CTTypesetter metrics; 51-check host golden x2, warm 1/1 F122-GATE PASS; promoted CoreText 73b0b14d)
 ## 2026-12-15 - F124 gate PASS: CoreGraphics ICC/ColorSync color spaces (9 host-imported symbols, 6 ICC profiles + edge inputs; 118-line host golden, warm 1/1 F124-GATE PASS; promoted CoreGraphics 5259b026)
 ## 2026-12-15 - B74 gate PASS: networking CLI survey + dscacheutil host slice (macOS-shaped dscacheutil -q host -a name/-h; netstat/route/arp/host ranked absent; 4-case host golden x2, warm 1/1 B74-GATE PASS 4/4; promoted dscacheutil 1d39ff95)

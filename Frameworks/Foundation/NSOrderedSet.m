@@ -75,6 +75,15 @@
 + (instancetype)orderedSetWithSet:(NSSet *)set {
     return [[[self alloc] initWithSet:set] autorelease];
 }
++ (instancetype)orderedSetWithOrderedSet:(NSOrderedSet *)set range:(NSRange)range copyItems:(BOOL)flag {
+    return [[[self alloc] initWithOrderedSet:set range:range copyItems:flag] autorelease];
+}
++ (instancetype)orderedSetWithArray:(NSArray *)array range:(NSRange)range copyItems:(BOOL)flag {
+    return [[[self alloc] initWithArray:array range:range copyItems:flag] autorelease];
+}
++ (instancetype)orderedSetWithSet:(NSSet *)set copyItems:(BOOL)flag {
+    return [[[self alloc] initWithSet:set copyItems:flag] autorelease];
+}
 
 - (instancetype)init {
     self = [super init];
@@ -121,6 +130,28 @@
 }
 - (instancetype)initWithSet:(NSSet *)set {
     return [self initWithArray:[set allObjects]];
+}
+- (instancetype)initWithArray:(NSArray *)array copyItems:(BOOL)flag {
+    if (!flag) return [self initWithArray:array];
+    NSMutableArray *copies = [NSMutableArray arrayWithCapacity:[array count]];
+    for (id o in array) {
+        id c = [o copyWithZone:NULL];
+        [copies addObject:c];
+        [c release];
+    }
+    return [self initWithArray:copies];
+}
+- (instancetype)initWithArray:(NSArray *)array range:(NSRange)range copyItems:(BOOL)flag {
+    return [self initWithArray:[array subarrayWithRange:range] copyItems:flag];
+}
+- (instancetype)initWithOrderedSet:(NSOrderedSet *)set copyItems:(BOOL)flag {
+    return [self initWithArray:[set array] copyItems:flag];
+}
+- (instancetype)initWithOrderedSet:(NSOrderedSet *)set range:(NSRange)range copyItems:(BOOL)flag {
+    return [self initWithArray:[[set array] subarrayWithRange:range] copyItems:flag];
+}
+- (instancetype)initWithSet:(NSSet *)set copyItems:(BOOL)flag {
+    return [self initWithArray:[set allObjects] copyItems:flag];
 }
 
 - (void)dealloc {
@@ -204,6 +235,53 @@
         if (predicate([_objects objectAtIndex:i], i, &stop)) return i;
     }
     return NSNotFound;
+}
+- (void)enumerateObjectsAtIndexes:(NSIndexSet *)indexes options:(NSEnumerationOptions)opts usingBlock:(void (^)(id obj, NSUInteger idx, BOOL *stop))block {
+    BOOL stop = NO;
+    if (opts & NSEnumerationReverse) {
+        NSUInteger i = [indexes lastIndex];
+        while (i != NSNotFound && !stop) {
+            block([_objects objectAtIndex:i], i, &stop);
+            i = [indexes indexLessThanIndex:i];
+        }
+    } else {
+        for (NSUInteger i = [indexes firstIndex]; i != NSNotFound && !stop; i = [indexes indexGreaterThanIndex:i])
+            block([_objects objectAtIndex:i], i, &stop);
+    }
+}
+- (NSUInteger)indexOfObjectWithOptions:(NSEnumerationOptions)opts passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
+    __block NSUInteger result = NSNotFound;
+    [self enumerateObjectsWithOptions:opts usingBlock:^(id obj, NSUInteger idx, BOOL *stop) {
+        if (predicate(obj, idx, stop)) { result = idx; *stop = YES; }
+    }];
+    return result;
+}
+- (NSUInteger)indexOfObjectAtIndexes:(NSIndexSet *)indexes options:(NSEnumerationOptions)opts passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
+    __block NSUInteger result = NSNotFound;
+    [self enumerateObjectsAtIndexes:indexes options:opts usingBlock:^(id obj, NSUInteger idx, BOOL *stop) {
+        if (predicate(obj, idx, stop)) { result = idx; *stop = YES; }
+    }];
+    return result;
+}
+- (NSIndexSet *)indexesOfObjectsWithOptions:(NSEnumerationOptions)opts passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
+    NSMutableIndexSet *result = [NSMutableIndexSet indexSet];
+    [self enumerateObjectsWithOptions:opts usingBlock:^(id obj, NSUInteger idx, BOOL *stop) {
+        if (predicate(obj, idx, stop)) [result addIndex:idx];
+    }];
+    return result;
+}
+- (NSIndexSet *)indexesOfObjectsPassingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
+    return [self indexesOfObjectsWithOptions:0 passingTest:predicate];
+}
+- (NSIndexSet *)indexesOfObjectsAtIndexes:(NSIndexSet *)indexes options:(NSEnumerationOptions)opts passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
+    NSMutableIndexSet *result = [NSMutableIndexSet indexSet];
+    [self enumerateObjectsAtIndexes:indexes options:opts usingBlock:^(id obj, NSUInteger idx, BOOL *stop) {
+        if (predicate(obj, idx, stop)) [result addIndex:idx];
+    }];
+    return result;
+}
+- (NSArray *)sortedArrayUsingDescriptors:(NSArray *)descriptors {
+    return [_objects sortedArrayUsingDescriptors:descriptors];
 }
 
 - (NSArray *)sortedArrayUsingComparator:(NSComparator)cmptr {
@@ -399,6 +477,62 @@
 }
 - (void)unionSet:(NSSet *)other {
     for (id o in other) [self addObject:o];
+}
++ (instancetype)orderedSetWithCapacity:(NSUInteger)numItems {
+    return [[[self alloc] initWithCapacity:numItems] autorelease];
+}
+- (void)setObject:(id)obj atIndexedSubscript:(NSUInteger)idx {
+    if ([_objects indexOfObject:obj] != NSNotFound) return;
+    [_objects replaceObjectAtIndex:idx withObject:obj];
+}
+- (void)removeObject:(id)object {
+    [_objects removeObject:object];
+}
+- (void)removeObjectsInArray:(NSArray *)array {
+    for (id o in array) [_objects removeObject:o];
+}
+- (void)replaceObjectsInRange:(NSRange)range withObjects:(const id [])objects count:(NSUInteger)count {
+    [_objects removeObjectsInRange:range];
+    NSUInteger at = range.location;
+    for (NSUInteger i = 0; i < count; i++) {
+        if (objects[i] == nil || [_objects containsObject:objects[i]]) continue;
+        [_objects insertObject:objects[i] atIndex:at++];
+    }
+}
+- (void)replaceObjectsAtIndexes:(NSIndexSet *)indexes withObjects:(NSArray *)objects {
+    NSUInteger idx = [indexes firstIndex];
+    for (NSUInteger i = 0; i < [objects count] && idx != NSNotFound; i++) {
+        id o = [objects objectAtIndex:i];
+        NSUInteger existing = [_objects indexOfObject:o];
+        if (existing != NSNotFound && existing != idx) {
+            [_objects removeObjectAtIndex:existing];
+            if (existing < idx) idx--;
+        }
+        [_objects replaceObjectAtIndex:idx withObject:o];
+        idx = [indexes indexGreaterThanIndex:idx];
+    }
+}
+- (void)sortRange:(NSRange)range options:(NSSortOptions)opts usingComparator:(NSComparator)cmptr {
+    NSUInteger end = range.location + range.length;
+    for (NSUInteger i = range.location + 1; i < end; i++) {
+        id value = [[_objects objectAtIndex:i] retain];
+        NSUInteger j = i;
+        while (j > range.location && cmptr([_objects objectAtIndex:j - 1], value) == NSOrderedDescending) {
+            [_objects replaceObjectAtIndex:j withObject:[_objects objectAtIndex:j - 1]];
+            j--;
+        }
+        [_objects replaceObjectAtIndex:j withObject:value];
+        [value release];
+    }
+}
+- (void)sortWithOptions:(NSSortOptions)opts usingComparator:(NSComparator)cmptr {
+    [self sortRange:NSMakeRange(0, [_objects count]) options:opts usingComparator:cmptr];
+}
+- (void)sortUsingComparator:(NSComparator)cmptr {
+    [self sortWithOptions:0 usingComparator:cmptr];
+}
+- (void)sortUsingDescriptors:(NSArray *)descriptors {
+    [_objects setArray:[_objects sortedArrayUsingDescriptors:descriptors]];
 }
 - (Class)classForCoder { return [NSMutableOrderedSet class]; }
 

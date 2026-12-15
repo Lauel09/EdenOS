@@ -51,6 +51,25 @@
 #define CF_RETURNS_RETAINED __attribute__((cf_returns_retained))
 #endif
 
+typedef NSUInteger NSEnumerationOptions;
+enum {
+    NSEnumerationConcurrent = (1UL << 0),
+    NSEnumerationReverse = (1UL << 1)
+};
+
+typedef NSUInteger NSSortOptions;
+enum {
+    NSSortConcurrent = (1UL << 0),
+    NSSortStable = (1UL << 4)
+};
+
+typedef NSUInteger NSBinarySearchingOptions;
+enum {
+    NSBinarySearchingFirstEqual = (1UL << 8),
+    NSBinarySearchingLastEqual = (1UL << 9),
+    NSBinarySearchingInsertionIndex = (1UL << 10)
+};
+
 #if __OBJC__
 @class NSString;
 const char *NSGetSizeAndAlignment(const char *type, NSUInteger *size, NSUInteger *alignment);

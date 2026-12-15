@@ -9,6 +9,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/NSArray.h>
 #import <Foundation/NSOrderedSet.h>
+#import <Foundation/NSPathUtilities.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSData.h>
@@ -441,6 +442,25 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [array sortUsingFunction:function context:context];
 
    return array;
+}
+
+-(NSArray *)sortedArrayUsingFunction:(NSComparisonResult (*)(id, id, void *))function
+   context:(void *)context hint:(NSData *)hint {
+   return [self sortedArrayUsingFunction:function context:context];
+}
+
+-(NSArray *)pathsMatchingExtensions:(NSArray *)filterTypes {
+   NSMutableArray *result=[NSMutableArray array];
+   NSEnumerator *state=[self objectEnumerator];
+   NSString *path;
+
+   while((path=[state nextObject])!=nil){
+    NSString *extension=[path pathExtension];
+
+    if([extension length]>0 && [filterTypes containsObject:extension])
+     [result addObject:path];
+   }
+   return result;
 }
 
 static void F113MergeSort(id *objects, id *buffer, NSUInteger low, NSUInteger high,
