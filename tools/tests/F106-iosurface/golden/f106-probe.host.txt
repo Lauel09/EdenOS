@@ -1,0 +1,75 @@
+F106 CLS found=1
+F106 A f0=<IOSurface: 0xA>|    id =  0xA |    width =  16 |    height =  8 |    pixelFormat =  BGRA |    NAME
+F106 A f1=<IOSurface: 0xA>|     id =  0xA |     width =  16 |     height =  8 |     pixelFormat =  BGRA |     NAME
+F106 A f2=<IOSurface: 0xA>|      id =  0xA |      width =  16 |      height =  8 |      pixelFormat =  BGRA |      NAME
+F106 A f3=<IOSurface: 0xA>|       id =  0xA |       width =  16 |       height =  8 |       pixelFormat =  BGRA |       NAME
+F106 A f4=<IOSurface: 0xA>|        id =  0xA |        width =  16 |        height =  8 |        pixelFormat =  BGRA |        NAME
+F106 A f8=<IOSurface: 0xA>|            id =  0xA |            width =  16 |            height =  8 |            pixelFormat =  BGRA |            NAME
+F106 A f16=<IOSurface: 0xA>|                    id =  0xA |                    width =  16 |                    height =  8 |                    pixelFormat =  BGRA |                    NAME
+F106 A f64=<IOSurface: 0xA>|                                                                    id =  0xA |                                                                    width =  16 |                                                                    height =  8 |                                                                    pixelFormat =  BGRA |                                                                    NAME
+F106 A f255=<IOSurface: 0xA>|                                                                                                                                                                                                                                                                   id =  0xA |                                                                                                                                                                                                                                                                   width =  16 |                                                                                                                                                                                                                                                                   height =  8 |                                                                                                                                                                                                                                                                   pixelFormat =  BGRA |                                                                                                                                                                                                                                                                   NAME
+F106 A desceq=1
+F106 B nil=nil
+F106 B empty=nil
+F106 B str=EXC:NSInvalidArgumentException
+F106 B arr=EXC:NSInvalidArgumentException
+F106 B num=EXC:NSInvalidArgumentException
+F106 B data=EXC:NSInvalidArgumentException
+F106 B null=EXC:NSInvalidArgumentException
+F106 B date=EXC:NSInvalidArgumentException
+F106 B id0=nil
+F106 B idmax=nil
+F106 B nullport=nil
+F106 B deadport=nil
+F106 B bogusport=nil
+F106 C class-self=1 member=1 kind-ns=1 kind-io=1 cftype=1
+F106 C hashz=1 hashstable=1 eqself=1 eqother=0 hasheqother=0
+F106 C resp encodeWithCoder:=1
+F106 C resp initWithCoder:=1
+F106 C resp hash=1
+F106 C resp isEqual:=1
+F106 C resp description=1
+F106 C resp setAttachment:forKey:=1
+F106 C resp allAttachments=1
+F106 C resp removeAllAttachments=1
+F106 C resp newWiringAssertion=1
+F106 C resp formattedDescription:=1
+F106 C resp lockWithOptions:seed:=1
+F106 C resp setPurgeable:oldState:=1
+F106 C copy=EXC:NSInvalidArgumentException
+F106 C mcopy=EXC:NSInvalidArgumentException
+F106 C arch=EXC:NSInvalidArgumentException
+F106 D def cnt=3
+F106 D def k0=CreationProperties
+F106 D def k1=HorizontalDisparityAdjustment
+F106 D def k2=IOSurfaceName
+F106 D def name-isstr=1 cp-isdict=1
+F106 D def hdaval=0
+F106 D get sk str=1 num=0 bool=0 arr=0 dict=0 data=0 date=0 null=0
+F106 D get sk strval=hello
+F106 D get nk str=0 num=1 bool=0 arr=0 dict=0 data=0 date=0 null=0
+F106 D get nk numval=42
+F106 D get ak str=0 num=0 bool=0 arr=1 dict=0 data=0 date=0 null=0
+F106 D get ak arrcnt=2 e0=a e1=b
+F106 D get dk str=0 num=0 bool=0 arr=0 dict=1 data=0 date=0 null=0
+F106 D get dk dictcnt=1
+F106 D get datak str=0 num=0 bool=0 arr=0 dict=0 data=1 date=0 null=0
+F106 D get datak datalen=2 bytes=0102
+F106 D get datek str=0 num=0 bool=0 arr=0 dict=0 data=0 date=1 null=0
+F106 D get datek date=-978306200
+F106 D get boolk str=0 num=0 bool=1 arr=0 dict=0 data=0 date=0 null=0
+F106 D get boolk boolval=1
+F106 D get nullk str=0 num=0 bool=0 arr=0 dict=0 data=0 date=0 null=1
+F106 D typed cnt=11 name=typed width=16
+F106 D setall cnt=13 sa=1 width=16
+F106 D cross c2o=7 o2c=ystr
+F106 D rmnil=ok
+F106 E p0 w=64 h=32 bpr=128 bpe=1 ew=1 eh=1 base=1
+F106 E p1 w=32 h=16 bpr=128 bpe=2 ew=1 eh=1 base=1
+F106 E p2=EXC:NSRangeException
+F106 E basediff=1
+F106 E plain=EXC:NSGenericException
+F106 F c0=0
+F106 F new=1 c1=1 cls=IOSurfaceWiringAssertion kind=1 resp-init=1
+F106 F init2=1 c2=2
+F106 F after=0
