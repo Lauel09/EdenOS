@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+probe=${PROBE:-/usr/local/bin/f132-apng}
+gold=${GOLD:-/usr/local/share/f132-apng-golden.txt}
+act=/tmp/f132-apng-act.$$
+trap 'rm -f "$act"' EXIT INT TERM
+[ -x "$probe" ] && [ -f "$gold" ] || { echo "F132A-GATE FAIL missing probe or golden"; exit 1; }
+"$probe" 2>/dev/null > "$act" || true
+n=$(wc -l < "$gold" | tr -d ' ')
+if diff -q "$gold" "$act" >/dev/null 2>&1; then
+    echo "F132A-GATE PASS checks=$n"
+else
+    d=$(diff "$gold" "$act" | grep -c '^[<>]' || true)
+    echo "F132A-GATE FAIL diffs=$d checks=$n"
+    diff -u "$gold" "$act"
+    exit 1
+fi

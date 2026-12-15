@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - F132 gate PASS: ImageIO breadth 17 (APNG sequence-number rule: fatal fcTL seq collapse, bad fdAT skips one frame, zlib failure blanks the rest; Exif ColorSpace 0xA001=1 iff sRGB-named, explicit input ignored; 86+22-check host golden x2, warm r4 PASS F132E 22/22 + F132A 86/86; promoted ImageIO 0a3e5ca8)
 ## 2026-12-15 - C166 gate PASS: libsystem_pthread breadth 3 (survey of the remaining pthread surface: 1012-line fork-per-case host golden, warm C166-SURVEY lines=1012 diffs=0; pthread_jit_write_protect_np stays a logged EDEN-UNIMPL no-op, no source change)
 ## 2026-12-15 - B82 gate PASS: security CLI (BSD/usr.bin/security: find-identity/find-certificate/verify-cert/create-keypair against the Keychain API; ca-certificates post-install exits 0; 0.5s host golden, warm B82-PROBE PASS; promoted /usr/bin/security 6e55a905)
 ## 2026-12-15 - B83 gate PASS: Security breadth 33 (SecInferLabelFromX509Name exactly host-pinned: last printable CN, else first OU/O/email, else any printable field; BER tags 12/19/20/21/22/26/27/28/30; exact OID length+bytes; 23-line host golden x2, warm B83-CHECK PASS 1/1; promoted Security 873249be)

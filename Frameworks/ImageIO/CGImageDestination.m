@@ -669,7 +669,7 @@ static BOOL write_gif2(CFMutableDataRef out, gifframe *frames, int nframes, cons
 }
 
 /* ---------- JPEG post-processing ---------- */
-static BOOL transform_jpeg(CFMutableDataRef out, CFDataRef in, uint32_t imgW, uint32_t imgH, BOOL hasDPI, int orientation,
+static BOOL transform_jpeg(CFMutableDataRef out, CFDataRef in, uint32_t imgW, uint32_t imgH, BOOL hasDPI, int orientation, BOOL sRGB,
                            const f84exifextra *extra, const unsigned char *thumb, uint32_t thumbLen, CFDataRef xmpPacket)
 {
     const unsigned char *p = CFDataGetBytePtr(in);
@@ -693,7 +693,7 @@ static BOOL transform_jpeg(CFMutableDataRef out, CFDataRef in, uint32_t imgW, ui
     CFMutableDataRef app1 = CFDataCreateMutable(NULL, 0);
     {
         buf_append(app1, "Exif\0\0", 6);
-        build_exif2(app1, sofW, sofH, 0, 0, NO, orientation, extra, thumb, thumbLen, extra != NULL);
+        build_exif2(app1, sofW, sofH, 0, 0, sRGB, orientation, extra, thumb, thumbLen, extra != NULL);
         CFIndex payloadLen = CFDataGetLength(app1);
         CFMutableDataRef withHdr = CFDataCreateMutable(NULL, 0);
         unsigned char soi[2] = {0xFF, 0xE1};
@@ -803,6 +803,7 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3 };
     CFDictionaryRef _setProps;
     BOOL _finalized;
     BOOL _jpegHasDPI;
+    BOOL _jpegSRGB;
     int _jpegOrientation;
     int _added;
     BOOL _embedThumb;
@@ -1277,6 +1278,7 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
         [fr release];
     } else if (w->_mode == F29MODE_JPEG) {
         if (!w->_firstW) { w->_firstW = (uint32_t)CGImageGetWidth(img); w->_firstH = (uint32_t)CGImageGetHeight(img); }
+        w->_jpegSRGB = color_space_is_srgb(CGImageGetColorSpace(img));
         w->_jpegOrientation = metaOrientation > 0 ? metaOrientation : orientation_from_props(props, w);
         if (metaExtra) { w->_jpegExtra = *metaExtra; w->_jpegHasExtra = YES; }
         else { f84_extra_from_props(props, &w->_jpegExtra); w->_jpegHasExtra = w->_jpegExtra.hasDTO; }
@@ -1521,7 +1523,7 @@ bool CGImageDestinationFinalize(CGImageDestinationRef dst)
             thumb = CFDataGetBytePtr(w->_thumbData);
             thumbLen = (uint32_t)CFDataGetLength(w->_thumbData);
         }
-        if (transform_jpeg(out, w->_temp, w->_firstW, w->_firstH, hasDPI, w->_jpegOrientation,
+        if (transform_jpeg(out, w->_temp, w->_firstW, w->_firstH, hasDPI, w->_jpegOrientation, w->_jpegSRGB,
                            w->_jpegHasExtra ? &w->_jpegExtra : NULL, thumb, thumbLen, w->_jpegXMP)) {
             ok = [w sinkPut:out];
         } else ok = NO;

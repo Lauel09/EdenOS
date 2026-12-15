@@ -428,6 +428,10 @@ static BOOL apng_frame_closed(const unsigned char *p, CFIndex len, unsigned inde
 #define APNG_MAX_FRAMES 128
 typedef struct {
     BOOL ok;
+    /* Host sequence-number rule: an fcTL whose sequence number exceeds the
+       number of fcTL+fdAT chunks before it collapses the animation to one
+       frame (count 1); a bad fdAT sequence only loses that frame's data. */
+    BOOL fatal;
     uint32_t width, height;
     int depth, ctype, interlace;
     uint32_t numFrames, numPlays;
@@ -440,6 +444,7 @@ static void parse_apng(const unsigned char *p, CFIndex len, apnginfo *out)
     memset(out, 0, sizeof *out);
     if (len < 8 || memcmp(p, "\x89PNG\r\n\x1a\n", 8)) return;
     CFIndex pos = 8;
+    uint32_t seqChunks = 0, seqNext = 0;
     while (pos + 12 <= len) {
         uint32_t clen = be32(p + pos);
         const unsigned char *type = p + pos + 4;
@@ -451,14 +456,26 @@ static void parse_apng(const unsigned char *p, CFIndex len, apnginfo *out)
         } else if (!memcmp(type, "acTL", 4) && clen >= 8) {
             out->numFrames = be32(data); out->numPlays = be32(data + 4);
         } else if (!memcmp(type, "fcTL", 4) && clen >= 26) {
-            if (out->frameCount < APNG_MAX_FRAMES) {
-                out->frameNum[out->frameCount] = be16(data + 20);
-                out->frameDen[out->frameCount] = be16(data + 22);
+            uint32_t seq = be32(data);
+            if (!out->fatal && seq > seqChunks) out->fatal = YES;
+            if (!out->fatal) {
+                if (out->frameCount < APNG_MAX_FRAMES) {
+                    out->frameNum[out->frameCount] = be16(data + 20);
+                    out->frameDen[out->frameCount] = be16(data + 22);
+                }
+                out->frameCount++;
+                seqNext = seq + 1;
             }
-            out->frameCount++;
+            seqChunks++;
+        } else if (!memcmp(type, "fdAT", 4) && clen >= 4) {
+            uint32_t seq = be32(data);
+            if (!out->fatal && seq == seqNext) seqNext = seq + 1;
+            seqChunks++;
         } else if (!memcmp(type, "IEND", 4)) break;
         pos += 12 + clen;
     }
+    /* Host FrameInfo keeps a single entry once the sequence is fatal. */
+    if (out->fatal && out->frameCount > 1) out->frameCount = 1;
     out->ok = (out->width && out->height && out->numFrames > 0) ? YES : NO;
 }
 
@@ -500,6 +517,8 @@ static CGImageRef apng_decode_image(const unsigned char *p, CFIndex len, unsigne
     unsigned char trnsAlpha[256]; BOOL hasTRNS = NO; memset(trnsAlpha, 255, sizeof trnsAlpha);
     apngframe frames[64]; int nframes = 0;
     BOOL seenFcTL = NO, frame0UsesIDAT = NO, seenIDAT = NO;
+    BOOL fatal = NO;
+    uint32_t seqChunks = 0, seqNext = 0;
     CFIndex pos = 8;
     CGImageRef result = NULL;
     unsigned char *canvas = NULL, *snapshot = NULL, *prevRow = NULL, *curRow = NULL;
@@ -519,7 +538,9 @@ static CGImageRef apng_decode_image(const unsigned char *p, CFIndex len, unsigne
         } else if (!memcmp(type, "acTL", 4) && clen >= 8) {
             /* presence already established by caller */
         } else if (!memcmp(type, "fcTL", 4) && clen >= 26) {
-            if (nframes < 64) {
+            uint32_t seq = be32(data);
+            if (seq > seqChunks) fatal = YES;
+            if (!fatal && nframes < 64) {
                 apngframe *f = &frames[nframes];
                 memset(f, 0, sizeof *f);
                 f->w = be32(data + 4); f->h = be32(data + 8);
@@ -527,16 +548,24 @@ static CGImageRef apng_decode_image(const unsigned char *p, CFIndex len, unsigne
                 f->dispose = data[24]; f->blend = data[25];
                 if (!seenFcTL && !seenIDAT) frame0UsesIDAT = YES;
                 nframes++;
+                seqNext = seq + 1;
             }
+            seqChunks++;
             seenFcTL = YES;
         } else if (!memcmp(type, "IDAT", 4)) {
             seenIDAT = YES;
             if (frame0UsesIDAT && nframes == 1) apng_zappend(&frames[0], data, clen);
         } else if (!memcmp(type, "fdAT", 4) && clen >= 4) {
-            if (nframes > 0) apng_zappend(&frames[nframes - 1], data + 4, clen - 4);
+            uint32_t seq = be32(data);
+            if (!fatal && nframes > 0 && seq == seqNext) {
+                apng_zappend(&frames[nframes - 1], data + 4, clen - 4);
+                seqNext = seq + 1;
+            }
+            seqChunks++;
         } else if (!memcmp(type, "IEND", 4)) break;
         pos += 12 + clen;
     }
+    if (fatal && index >= 1) goto done;
     int channels = ctype == 0 ? 1 : ctype == 2 ? 3 : ctype == 3 ? 1 : ctype == 4 ? 2 : ctype == 6 ? 4 : 0;
     if (!W || !H || depth != 8 || interlace != 0 || !channels || (int)index >= nframes) goto done;
     if (ctype == 3 && !palCount) goto done;
@@ -561,11 +590,32 @@ static CGImageRef apng_decode_image(const unsigned char *p, CFIndex len, unsigne
         /* decode this frame's filtered rows */
         size_t rowBytes = (size_t)f->w * channels;
         size_t need = (rowBytes + 1) * f->h;
-        unsigned char *raw = malloc(need ? need : 1);
-        if (!raw) goto done;
-        uLongf rawLen = (uLongf)need;
-        int zr = uncompress(raw, &rawLen, f->zdata, (uLong)f->zlen);
-        if (zr != Z_OK) { free(raw); goto done; }
+        unsigned char *raw = NULL;
+        if (f->zlen > 0) {
+            raw = malloc(need ? need : 1);
+            if (!raw) goto done;
+            uLongf rawLen = (uLongf)need;
+            int zr = uncompress(raw, &rawLen, f->zdata, (uLong)f->zlen);
+            if (zr != Z_OK) {
+                /* Host yields a blank canvas for the failing frame and for
+                   every later frame. */
+                free(raw);
+                memset(canvas, 0, (size_t)W * H * 4);
+                break;
+            }
+        }
+        if (!raw) {
+            /* A frame with no data composites as a fully transparent source:
+               SOURCE clears the rect, OVER leaves it. */
+            if (f->blend != 1)
+                for (uint32_t yy = 0; yy < f->h; yy++)
+                    for (uint32_t xx = 0; xx < f->w; xx++) {
+                        uint32_t cx = f->x + xx, cy = f->y + yy;
+                        if (cx < W && cy < H) memset(canvas + ((size_t)cy * W + cx) * 4, 0, 4);
+                    }
+            prevDispose = f->dispose; prevX = f->x; prevY = f->y; prevW = f->w; prevH = f->h;
+            continue;
+        }
         memset(prevRow, 0, rowBytes);
         for (uint32_t yy = 0; yy < f->h; yy++) {
             const unsigned char *srcRow = raw + (size_t)yy * (rowBytes + 1);
@@ -642,12 +692,14 @@ static CGImageRef apng_decode_image(const unsigned char *p, CFIndex len, unsigne
             if (out) for (size_t i = 0; i < (size_t)W * H; i++) { out[i * 2] = canvas[i * 4]; out[i * 2 + 1] = canvas[i * 4 + 3]; }
             bi = (CGBitmapInfo)kCGImageAlphaLast;
         } else if (ctype == 2) {
-            cs = CGColorSpaceCreateDeviceRGB();
+            cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            if (!cs) cs = CGColorSpaceCreateDeviceRGB();
             /* Host APNG frames are RGBA with alpha=Last even for an RGB
                IHDR (apng fixture): the animation canvas carries alpha. */
             bi = (CGBitmapInfo)kCGImageAlphaLast;
         } else {
-            cs = CGColorSpaceCreateDeviceRGB();
+            cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            if (!cs) cs = CGColorSpaceCreateDeviceRGB();
             bi = (CGBitmapInfo)((ctype == 3 && !hasTRNS) ? kCGImageAlphaNoneSkipLast : kCGImageAlphaLast);
         }
         if (out && cs) {
@@ -674,6 +726,7 @@ done:
 typedef struct {
     BOOL hasSOF; int precision; uint32_t width, height; int components;
     BOOL hasJFIF; int jfifMajor, jfifMinor, jfifUnit; uint32_t jfifX, jfifY;
+    BOOL hasICC;
     BOOL hasExif; tiffinfo exif;
 } jpeginfo;
 
@@ -699,6 +752,8 @@ static void parse_jpeg(const unsigned char *p, CFIndex len, jpeginfo *out)
         } else if (marker == 0xE1 && segdata >= 6 && !memcmp(seg, "Exif\0\0", 6)) {
             out->hasExif = YES;
             parse_tiff(seg + 6, segdata - 6, &out->exif);
+        } else if (marker == 0xE2 && segdata >= 12 && !memcmp(seg, "ICC_PROFILE\0", 12)) {
+            out->hasICC = YES;
         } else if ((marker == 0xC0 || marker == 0xC1 || marker == 0xC2) && segdata >= 6) {
             out->hasSOF = YES;
             out->precision = seg[0]; out->height = be16(seg + 1); out->width = be16(seg + 3); out->components = seg[5];
@@ -1278,7 +1333,7 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     if (_data) {
         apnginfo ai;
         parse_apng(CFDataGetBytePtr(_data), CFDataGetLength(_data), &ai);
-        if (ai.ok) return ai.numFrames;
+        if (ai.ok) return ai.fatal ? 1 : ai.numFrames;
         if (_sigType && [(NSString *)_sigType isEqualToString:@"public.tiff"]) {
             int np = parse_tiff_pages(CFDataGetBytePtr(_data), (uint32_t)CFDataGetLength(_data), NULL, 0);
             unsigned sc = _src ? [_src count] : 0;
@@ -1394,7 +1449,7 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
             return CFDictionaryCreate(NULL, NULL, NULL, 0,
                 &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     }
-    if (isApng && index >= ai.numFrames) return nil;
+    if (isApng && index >= (ai.fatal ? 1 : ai.numFrames)) return nil;
     if (!isApng && index >= [self count]) return nil;
     CFDictionaryRef base = (_src && index < [_src count]) ? [_src copyPropertiesAtIndex:index options:options] : NULL;
     CFDictionaryRef aug = [self augmentProperties:base index:index fileLevel:NO];
@@ -1491,7 +1546,8 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     CGDataProviderRef dp = CGDataProviderCreateWithCFData(out);
     CFRelease(out);
     if (!dp) return NULL;
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (!cs) cs = CGColorSpaceCreateDeviceRGB();
     CGImageRef result = CGImageCreate(W, H, 8, 32, W * 4, cs,
         (CGBitmapInfo)(anyTrans ? kCGImageAlphaLast : kCGImageAlphaNoneSkipLast),
         dp, NULL, false, kCGRenderingIntentDefault);
@@ -1515,14 +1571,17 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     }
     CGImageRef img = nil;
     BOOL isApng = NO;
+    apnginfo ai;
     if (_data) {
-        apnginfo ai;
         parse_apng(CFDataGetBytePtr(_data), CFDataGetLength(_data), &ai);
         isApng = ai.ok;
     }
     if (isApng) {
         img = apng_decode_image(CFDataGetBytePtr(_data), CFDataGetLength(_data), index);
         if (img) return img;
+        /* A sequence-number error leaves the host with only frame 0 (and no
+           static image at all when fcTL0 itself was rejected). */
+        if (ai.fatal) return nil;
     }
     if (_src && index < [_src count]) {
         /* pass options through except subsample (handled below) */
@@ -1946,7 +2005,8 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
             } else if (info.ctype == 2) {
                 CFMutableDataRef rgb = CFDataCreateMutable(NULL, w * h * 6);
                 for (size_t i = 0; i < w * h; i++) CFDataAppendBytes(rgb, rgba + i * 8, 6);
-                CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+                CGColorSpaceRef cs = info.hasICCP ? CGColorSpaceCreateDeviceRGB() : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+                if (!cs) cs = CGColorSpaceCreateDeviceRGB();
                 result = recreate_image(img, 16, 48, w * 6, cs, (CGBitmapInfo)(kCGImageAlphaNone | order), rgb);
                 CGColorSpaceRelease(cs); CFRelease(rgb);
             } else {
@@ -1959,6 +2019,12 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
                 result = recreate_image(img, 16, 32, w * 4, cs, (CGBitmapInfo)(kCGImageAlphaLast | order), ga);
                 CGColorSpaceRelease(cs); CFRelease(ga);
             }
+        } else if (haveRGBA16 && info.ctype == 6) {
+            CGColorSpaceRef cs = info.hasICCP ? CGColorSpaceCreateDeviceRGB() : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            if (!cs) cs = CGColorSpaceCreateDeviceRGB();
+            result = recreate_image(img, CGImageGetBitsPerComponent(img), CGImageGetBitsPerPixel(img),
+                                    CGImageGetBytesPerRow(img), cs, CGImageGetBitmapInfo(img), raw);
+            CGColorSpaceRelease(cs);
         } else if (info.ctype == 2 && haveRGBA) {
             /* Host PNG decode carries the sRGB colour space (no iCCP). */
             CGColorSpaceRef cs = info.hasICCP ? CGColorSpaceCreateDeviceRGB() : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -2035,7 +2101,8 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
                 }
             }
         }
-        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        if (!cs) cs = CGColorSpaceCreateDeviceRGB();
         BOOL transparent = ((int)index < info.frameCount) ? info.frameTrans[index] : NO;
         CGBitmapInfo bi = (CGBitmapInfo)(transparent ? kCGImageAlphaLast : kCGImageAlphaNoneSkipLast);
         CGImageRef result = recreate_image(img, 8, 32, w * 4, cs, bi, raw);
@@ -2077,6 +2144,27 @@ static CGImageRef recreate_image(CGImageRef img, size_t bpc, size_t bpp, size_t 
                                            CGImageGetBytesPerRow(img), CGImageGetColorSpace(img),
                                            (CGBitmapInfo)(kCGImageAlphaNoneSkipLast | order), raw);
         CFRelease(raw);
+        return result;
+    }
+    if (type && [(NSString *)type isEqualToString:@"public.jpeg"]) {
+        /* Host JPEG decode carries the sRGB colour space (no ICC profile). */
+        CGImageRef result = img;
+        CGColorSpaceRef cur = CGImageGetColorSpace(img);
+        if (cur && CGColorSpaceGetModel(cur) == kCGColorSpaceModelRGB) {
+            jpeginfo ji; parse_jpeg(bytes, len, &ji);
+            if (!ji.hasICC) {
+                CGDataProviderRef prov = CGImageGetDataProvider(img);
+                CFDataRef raw = prov ? CGDataProviderCopyData(prov) : NULL;
+                if (raw) {
+                    CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+                    if (!cs) cs = CGColorSpaceCreateDeviceRGB();
+                    result = recreate_image(img, CGImageGetBitsPerComponent(img), CGImageGetBitsPerPixel(img),
+                                            CGImageGetBytesPerRow(img), cs, CGImageGetBitmapInfo(img), raw);
+                    CGColorSpaceRelease(cs);
+                    CFRelease(raw);
+                }
+            }
+        }
         return result;
     }
     return img;

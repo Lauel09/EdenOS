@@ -1,0 +1,22 @@
+F132E jpg-srgb-none ok=1 exifCS=1 pxd=8 pyd=6
+F132E jpg-devrgb-none ok=1 exifCS=-1 pxd=8 pyd=6
+F132E jpg-gray-none ok=1 exifCS=-1 pxd=8 pyd=6
+F132E png-srgb-none ok=1 exifCS=1 pxd=8 pyd=6
+F132E png-devrgb-none ok=1 exifCS=-1 pxd=8 pyd=6
+F132E png-gray-none ok=1 exifCS=-1 pxd=8 pyd=6
+F132E jpg-exifcs0 ok=1 exifCS=1 pxd=8 pyd=6
+F132E png-exifcs0 ok=1 exifCS=1 pxd=8 pyd=6
+F132E rt-jpg-jpg ok=1 exifCS=1 pxd=16 pyd=10
+F132E rt-jpg-png ok=1 exifCS=1 pxd=16 pyd=10
+F132E rt-jpg6-jpg ok=1 exifCS=1 pxd=16 pyd=10
+F132E rt-png16rgb-jpg ok=1 exifCS=1 pxd=8 pyd=6
+F132E rt-png16rgb-png ok=1 exifCS=1 pxd=8 pyd=6
+F132E rt-png16rgba-png ok=1 exifCS=1 pxd=8 pyd=6
+F132E rt-pngalpha-png ok=1 exifCS=1 pxd=8 pyd=6
+F132E rt-pngexif-jpg ok=1 exifCS=1 pxd=8 pyd=6
+F132E rt-pngexif-png ok=1 exifCS=1 pxd=8 pyd=6
+F132E rt-apng-png ok=1 exifCS=1 pxd=8 pyd=6
+F132E rt-apng2-png ok=1 exifCS=1 pxd=4 pyd=3
+F132E rt-gif3-png ok=1 exifCS=1 pxd=8 pyd=6
+F132E rt-gif3-jpg ok=1 exifCS=1 pxd=8 pyd=6
+F132E DONE
