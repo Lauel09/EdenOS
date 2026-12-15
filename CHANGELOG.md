@@ -1,4 +1,8 @@
 # Changelog
+## 2026-12-15 - F83 gate PASS: IOSurface breadth 7 (20-plane cap, ProtectionOptions 0..15 cumulative expansion, SysMemOnly/IsDisplayable echo, atomic seed/lock counts, NotifierTypeID; 41 host-golden checks, warm 1/1 twice)
+## 2026-12-15 - F80 gate PASS: ImageIO breadth 4 (incremental status/properties, GIF/APNG frame metadata, PNG/TIFF/BMP destination matrix, direct provider; 349 host-golden checks, warm 1/1)
+## 2026-12-15 - C111 gate PASS: libxpc breadth 5 (peer cancel-recreate, once-only reply + INTERRUPTED semantics, endpoint edges, exact xpc_hash/copy; host-golden byte-equal, warm 4/4)
+## 2026-12-15 - B54 gate PASS: Security breadth 13 (SSL policy OID base, SecPolicyGetValue hostname/Name, SecTrustGetTrustResult evaluates, not-trusted property error; 59-line host golden line-identical, warm 1/1 twice)
 ## 2026-12-15 - K12 gate PASS: kernel rebuilt no export-filter, IONetworking/IOPCI arm64 header glue, kc-check/filter-noop gates; integration boot PASS 7/7 cold
 ## 2026-12-15 - C110 gate PASS: libsystem_c breadth 6 (getline/strfmon/fts/regex/ACL-text probes; 521 host-golden checks, warm 9/9, no source change needed)
 ## 2026-12-15 - F82 gate PASS: IOSurface breadth 6 (purgeable/use-count/lock semantics, 3-plane layout, lookup races, max/align 141 keys; 182 host-golden checks, warm 1/1)
