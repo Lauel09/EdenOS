@@ -132,12 +132,21 @@ static NSInteger keySort(id key1, id key2, void *context)
    }
 }
 
+static BOOL _NSPropertyListIsCollection(id object) {
+   return [object isKindOfClass:objc_lookUpClass("NSArray")]
+       || [object isKindOfClass:objc_lookUpClass("NSDictionary")];
+}
+
 -(void)encodeArray:(NSArray *)array indent:(NSInteger)indent {
    NSInteger i,count=[array count];
 
    [_data appendBytes:"(\n" length:2];
    for(i=0;i<count;i++){
     [self encodeIndent:indent];
+    // Host layout: a nested collection's bracket line gets an extra
+    // 4*indent spaces beyond the element indent. Host probe: F98 nestprobe.
+    if (_NSPropertyListIsCollection([array objectAtIndex:i]))
+     [self encodeIndent:indent];
     [self encodePropertyList:[array objectAtIndex:i] indent:indent+1];
     if(i+1<count)
      [_data appendBytes:",\n" length:2];
@@ -160,6 +169,8 @@ static NSInteger keySort(id key1, id key2, void *context)
     [self encodeIndent:indent];
     [self encodeString:[key description] escape:YES];
     [_data appendBytes:" = " length:3];
+    if (_NSPropertyListIsCollection([dictionary objectForKey:key]))
+     [self encodeIndent:indent];
     [self encodePropertyList:[dictionary objectForKey:key] indent:indent+1];
     [_data appendBytes:";\n" length:2];
    }
@@ -228,9 +239,27 @@ static NSInteger keySort(id key1, id key2, void *context)
 }
 
 +(NSString *)stringWithPropertyList:plist {
+   return [self stringWithPropertyList:plist indent:0];
+}
+
+-(NSData *)dataForPropertyList:plist indent:(NSInteger)indent {
+   [self encodePropertyList:plist escape:YES indent:indent+1];
+   return _data;
+}
+
++(NSString *)stringWithPropertyList:plist indent:(NSInteger)indent {
    NSPropertyListWriter_vintage *writer=[[self alloc] init];
-   NSData               *data=[writer dataForRootObject:plist];
-   NSString             *result=[[[NSString allocWithZone:NULL] initWithData:data encoding:NSASCIIStringEncoding] autorelease];
+   NSData               *data=[writer dataForPropertyList:plist indent:indent];
+   NSString             *body=[[[NSString allocWithZone:NULL] initWithData:data encoding:NSASCIIStringEncoding] autorelease];
+   NSString             *result=body;
+
+   if (indent > 0) {
+      NSMutableString *prefix=[NSMutableString stringWithCapacity:indent*4];
+      NSInteger i;
+      for (i=0;i<indent;i++)
+       [prefix appendString:@"    "];
+      result=[prefix stringByAppendingString:body];
+   }
 
    [writer release];
 

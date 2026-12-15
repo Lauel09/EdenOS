@@ -20,6 +20,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     NSFileManager *fm;
     NSMutableArray *list;
     BOOL (^errorHandler)(NSURL *url, NSError *error);
+    NSUInteger level;
+    BOOL enumeratingPostOrder;
 }
 
 - initWithPath:(NSString *)path;

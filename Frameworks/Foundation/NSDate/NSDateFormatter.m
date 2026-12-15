@@ -28,6 +28,15 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreFoundation/CoreFoundation.h>
 extern const CFStringRef kCFDateFormatterTimeZoneKey;
 
+/* Eden stock ICU en_001/en_IN day periods are lowercase am/pm; Apple
+   ICU returns AM/PM (host probe: out/F98 explore7 amSymbol). */
+static void EdenApplyAppleAMPMSymbols(CFDateFormatterRef fmt, NSString *ident) {
+    if ([ident hasPrefix:@"en_001"] || [ident hasPrefix:@"en_IN"]) {
+        CFDateFormatterSetProperty(fmt, kCFDateFormatterAMSymbol, CFSTR("AM"));
+        CFDateFormatterSetProperty(fmt, kCFDateFormatterPMSymbol, CFSTR("PM"));
+    }
+}
+
 @implementation NSDateFormatter
 
 -initWithDateFormat:(NSString *)format allowNaturalLanguage:(BOOL)flag {
@@ -114,6 +123,11 @@ extern const CFStringRef kCFDateFormatterTimeZoneKey;
         if (dfmt) CFRelease(dfmt);
         if (tfmt) CFRelease(tfmt);
     }
+    if ([ident hasPrefix:@"ja"] && [result length] > 0) {
+        /* Apple ja Full date pattern has a space before the weekday;
+           Eden ICU data does not (host probe: out/F98 explore7). */
+        result = [result stringByReplacingOccurrencesOfString:@"\u65e5EEEE" withString:@"\u65e5 EEEE"];
+    }
     if (loc != (CFLocaleRef)CFLocaleGetSystem()) CFRelease(loc);
     return result;
 }
@@ -197,6 +211,7 @@ extern const CFStringRef kCFDateFormatterTimeZoneKey;
    CFDateFormatterRef fmt = CFDateFormatterCreate(NULL, loc, ds, ts);
    if ([format length] > 0)
       CFDateFormatterSetFormat(fmt, (CFStringRef)format);
+   EdenApplyAppleAMPMSymbols(fmt, ident);
 
    CFTimeZoneRef tz = NULL;
    NSString *tzName = nil;
@@ -244,6 +259,7 @@ extern const CFStringRef kCFDateFormatterTimeZoneKey;
     CFDateFormatterRef fmt = CFDateFormatterCreate(NULL, loc, ds, ts);
     if ([format length] > 0)
         CFDateFormatterSetFormat(fmt, (CFStringRef)format);
+    EdenApplyAppleAMPMSymbols(fmt, ident);
 
     NSString *tzName = nil;
     if ([_tz respondsToSelector:@selector(name)])
@@ -523,6 +539,19 @@ NSInteger NSMillisecondsFromTimeInterval(NSTimeInterval interval){ // 0-999
     return milli;
 }
 
+/* Calendar-format locale normalization (host probe: out/F98 explore3/4):
+   nil, an empty dictionary, or an NSLocale use the user-defaults
+   dictionary; a non-empty dictionary is used as-is; any other non-nil
+   type raises NSInvalidArgumentException. */
+static NSDictionary *NSCalendarFormatLocaleDictionary(id locale) {
+    if ([locale isKindOfClass:[NSDictionary class]] && [(NSDictionary *)locale count] > 0)
+        return (NSDictionary *)locale;
+    if (locale == nil || [locale isKindOfClass:[NSDictionary class]] || [locale isKindOfClass:[NSLocale class]])
+        return [[NSUserDefaults standardUserDefaults] dictionaryRepresentation];
+    [NSException raise:NSInvalidArgumentException format:@"invalid locale argument of type %@", NSStringFromClass([locale class])];
+    return nil;
+}
+
 NSString *NSStringWithDateFormatLocale(NSTimeInterval interval,NSString *format,NSDictionary *locale,NSTimeZone *timeZone) {
     NSUInteger         pos,fmtLength=[format length];
     unichar          fmtBuffer[fmtLength],unicode;
@@ -542,8 +571,7 @@ NSString *NSStringWithDateFormatLocale(NSTimeInterval interval,NSString *format,
 #else
     interval=NSMoveIntervalFromTimeZoneToGMT(interval,timeZone);
 #endif
-    if (locale == nil)
-        locale = [[NSUserDefaults standardUserDefaults] dictionaryRepresentation];
+    locale = NSCalendarFormatLocaleDictionary(locale);
 
     [format getCharacters:fmtBuffer];
 
@@ -823,9 +851,7 @@ NSDate *NSDateWithStringDateFormatLocale(NSString *string, NSString *format, NSD
         return nil;
     }
 
-    if (locale == nil) {
-        locale = [[NSUserDefaults standardUserDefaults] dictionaryRepresentation];
-    }
+    locale = NSCalendarFormatLocaleDictionary(locale);
 
     monthNames = [locale objectForKey:NSMonthNameArray];
     shortMonthNames = [locale objectForKey:NSShortMonthNameArray];

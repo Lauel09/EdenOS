@@ -476,14 +476,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSString *)descriptionWithLocale:(NSDictionary *)locale {
-   if (locale == nil) return [self description];
-   //NSUnimplementedMethod();
-   return nil;
+   // Host ignores the locale (elements use -description).
+   // Host probe: out/F98 explore4.
+   return [self description];
 }
 
 -(NSString *)descriptionWithLocale:(NSDictionary *)locale indent:(NSUInteger)indent {
-   //NSUnimplementedMethod();
-   return nil;
+   return [NSPropertyListWriter_vintage stringWithPropertyList:self indent:(NSInteger)indent];
 }
 
 -(NSArray *)filteredArrayUsingPredicate:(NSPredicate *)predicate {

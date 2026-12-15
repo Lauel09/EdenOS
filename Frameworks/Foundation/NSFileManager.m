@@ -214,6 +214,10 @@ stringByAppendingPathComponent:[files objectAtIndex:x]] paths:paths];
 }
 
 -(NSDirectoryEnumerator *)enumeratorAtPath:(NSString *)path {
+    // Host probe (out/F98 explore5/6): a nonexistent path yields nil;
+    // an existing file yields a non-nil enumerator that yields nothing.
+    if (path == nil || ![self fileExistsAtPath:path])
+        return nil;
     return [[[NSConcreteDirectoryEnumerator alloc] initWithPath: path] autorelease];
 }
 

@@ -55,7 +55,11 @@ static NSMapTable *_nameToTransformer=NULL;
 }
 
 +(BOOL)allowsReverseTransformation {
-   return NO;
+   return YES;
+}
+
+-init {
+   return [super init];
 }
 
 -transformedValue:value {

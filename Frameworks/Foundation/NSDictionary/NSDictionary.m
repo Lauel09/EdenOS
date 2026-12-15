@@ -486,8 +486,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSString *)descriptionWithLocale:locale indent:(NSUInteger)indent {
-   NSUnimplementedMethod();
-   return [self description];
+   return [NSPropertyListWriter_vintage stringWithPropertyList:self indent:(NSInteger)indent];
 }
 
 

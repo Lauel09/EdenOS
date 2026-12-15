@@ -11,6 +11,7 @@
 #import <Foundation/NSDate.h>
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSPlatform.h>
+#import <Foundation/NSString.h>
 
 @implementation NSCondition
 
@@ -21,6 +22,17 @@
 {
 	if (self == [NSCondition class]) self = [[NSPlatform currentPlatform] conditionClass];
 	return NSAllocateObject( self, 0, zone );
+}
+
+- (id) init;
+{
+	return [super init];
+}
+
+- (NSString *) description;
+{
+	return [NSString stringWithFormat:@"<NSCondition: %p>{name = %@}", self,
+	        name?[NSString stringWithFormat:@"'%@'",name]:@"nil"];
 }
 
 - (void) dealloc;
