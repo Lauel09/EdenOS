@@ -36,25 +36,40 @@
 /* enable enforcement by default */
 static int csr_allow_all = 0;
 
+/* The arm/arm64 boot protocol has no CSR fields in boot_args (embedded
+ * layout); only the Intel boot_args carry flags and csrActiveConfig. */
+#if defined(__arm64__) || defined(__arm__)
+#define CSR_BOOT_ARGS_CONFIG 0
+#else
+#define CSR_BOOT_ARGS_CONFIG 1
+#endif
+
 void
 csr_init(void)
 {
+#if CSR_BOOT_ARGS_CONFIG
 	boot_args *args = (boot_args *)PE_state.bootArgs;
 	if (args->flags & kBootArgsFlagCSRBoot) {
 		/* special booter; allow everything */
 		csr_allow_all = 1;
 	}
+#endif
 }
 
 int
 csr_get_active_config(csr_config_t *config)
 {
+#if CSR_BOOT_ARGS_CONFIG
 	boot_args *args = (boot_args *)PE_state.bootArgs;
 	if (args->flags & kBootArgsFlagCSRActiveConfig) {
 		*config = args->csrActiveConfig & CSR_VALID_FLAGS;
-	} else {
-		*config = 0;
+		return 0;
 	}
+#endif
+	/* Eden (FREEDOM): a booter that provides no configuration means
+	 * nothing is restricted; Apple's default of 0 would enforce
+	 * SIP/rootless. */
+	*config = CSR_VALID_FLAGS;
 
 	return 0;
 }
@@ -62,10 +77,21 @@ csr_get_active_config(csr_config_t *config)
 int
 csr_check(csr_config_t mask)
 {
+#if CSR_BOOT_ARGS_CONFIG
 	boot_args *args = (boot_args *)PE_state.bootArgs;
+
+	if (!(args->flags & kBootArgsFlagCSRActiveConfig)) {
+		/* Eden (FREEDOM): no booter configuration means nothing is
+		 * restricted, including device configuration; masks asking
+		 * for bits outside CSR_VALID_FLAGS are still refused as on
+		 * Apple's kernel. */
+		return (mask & ~CSR_VALID_FLAGS) ? EPERM : 0;
+	}
+
 	if (mask & CSR_ALLOW_DEVICE_CONFIGURATION) {
 		return (args->flags & kBootArgsFlagCSRConfigMode) ? 0 : EPERM;
 	}
+#endif
 
 	csr_config_t config;
 	int ret = csr_get_active_config(&config);

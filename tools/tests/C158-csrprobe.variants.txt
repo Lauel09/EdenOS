@@ -1,0 +1,13 @@
+csr.untrusted_kex rc=-1 errno=1	FREEDOM: Eden never enforces SIP/rootless, the guest kernel answers 0 (allowed) for every valid CSR flag
+csr.fs rc=-1 errno=1	FREEDOM: Eden never enforces SIP/rootless, the guest kernel answers 0 (allowed) for every valid CSR flag
+csr.task_for_pid rc=-1 errno=1	FREEDOM: Eden never enforces SIP/rootless, the guest kernel answers 0 (allowed) for every valid CSR flag
+csr.debugger rc=-1 errno=1	FREEDOM: Eden never enforces SIP/rootless, the guest kernel answers 0 (allowed) for every valid CSR flag
+csr.internal rc=-1 errno=1	FREEDOM: Eden never enforces SIP/rootless, the guest kernel answers 0 (allowed) for every valid CSR flag
+csr.dtrace rc=-1 errno=1	FREEDOM: Eden never enforces SIP/rootless, the guest kernel answers 0 (allowed) for every valid CSR flag
+csr.nvram rc=-1 errno=1	FREEDOM: Eden never enforces SIP/rootless, the guest kernel answers 0 (allowed) for every valid CSR flag
+csr.device_config rc=-1 errno=1	FREEDOM: Eden never enforces SIP/rootless, the guest kernel answers 0 (allowed) for every valid CSR flag
+csr.recovery_os rc=-1 errno=1	FREEDOM: Eden never enforces SIP/rootless, the guest kernel answers 0 (allowed) for every valid CSR flag
+csr.unapproved_kex rc=-1 errno=1	FREEDOM: Eden never enforces SIP/rootless, the guest kernel answers 0 (allowed) for every valid CSR flag
+csr.exec_policy rc=-1 errno=1	FREEDOM: Eden never enforces SIP/rootless, the guest kernel answers 0 (allowed) for every valid CSR flag
+csr.all rc=-1 errno=1	FREEDOM: Eden never enforces SIP/rootless, the guest kernel answers 0 (allowed) for every valid CSR flag
+csr.get rc=0 errno=0 zero=1 valid=1 all=0	FREEDOM: Eden reports CSR_VALID_FLAGS as active (all allowed), so zero=0 and all=1
