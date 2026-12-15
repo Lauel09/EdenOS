@@ -205,7 +205,7 @@ static stbi_uc *bmp_load(int *x, int *y, int *comp, int req_comp)
    get16le(); // discard reserved
    offset = get32le();
    hsz = get32le();
-   if (hsz != 12 && hsz != 40 && hsz != 56 && hsz != 108) return ep("unknown BMP", "BMP type not supported: unknown");
+   if (hsz != 12 && hsz != 40 && hsz != 56 && hsz != 108 && hsz != 124) return ep("unknown BMP", "BMP type not supported: unknown");
    failure_reason = "bad BMP";
    if (hsz == 12) {
       img_x = get16le();
@@ -263,7 +263,7 @@ static stbi_uc *bmp_load(int *x, int *y, int *comp, int req_comp)
                return NULL;
          }
       } else {
-         assert(hsz == 108);
+         assert(hsz == 108 || hsz == 124);
          mr = get32le();
          mg = get32le();
          mb = get32le();
@@ -271,6 +271,9 @@ static stbi_uc *bmp_load(int *x, int *y, int *comp, int req_comp)
          get32le(); // discard color space
          for (i=0; i < 12; ++i)
             get32le(); // discard color space parameters
+         if (hsz == 124)
+            for (i=0; i < 4; ++i)
+               get32le(); // discard intent, profile data/size, reserved
       }
       if (bpp < 16)
          psize = (offset - 14 - hsz) >> 2;

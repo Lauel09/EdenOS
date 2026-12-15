@@ -136,7 +136,7 @@ static BOOL extract_pixels(CGImageRef img, pixdata *out)
     CGBitmapInfo bitmapInfo = CGImageGetBitmapInfo(img);
     CGColorSpaceRef cs = CGImageGetColorSpace(img);
     CGColorSpaceModel model = cs ? CGColorSpaceGetModel(cs) : kCGColorSpaceModelUnknown;
-    if (bpc != 8 || !w || !h) return draw_rgba(img, out);
+    if (!w || !h) return draw_rgba(img, out);
     CGDataProviderRef prov = CGImageGetDataProvider(img);
     CFDataRef raw = prov ? CGDataProviderCopyData(prov) : NULL;
     if (!raw) return draw_rgba(img, out);
@@ -190,6 +190,8 @@ static BOOL extract_pixels(CGImageRef img, pixdata *out)
                 }
             ok = YES;
         }
+    } else if (bpc != 8) {
+        /* unsupported sample size: fall back to the RGBA draw below */
     } else if (model == kCGColorSpaceModelUnknown && bpp == 8 && alpha == kCGImageAlphaOnly) {
         /* alpha-only: the host writes gray+alpha with a zero gray channel */
         out->rows = malloc(w * h * 2);
