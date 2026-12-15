@@ -996,6 +996,64 @@ CGAffineTransform CTRunGetTextMatrix(CTRunRef runRef) {
     return CGAffineTransformIdentity;
 }
 
+/* SDK CTRun.h: a range length of 0 continues from the start index to the
+   end of the run. */
+static void _EdenRunRangeFromStart(CTRunRef runRef, CFRange range, CFRange *resolved) {
+    _EdenCTRun *run = (_EdenCTRun *)runRef;
+    *resolved = range;
+    if (run == NULL) { resolved->location = 0; resolved->length = 0; return; }
+    if (resolved->location < 0) resolved->location = 0;
+    if ((NSUInteger)resolved->location > run->_glyphCount) resolved->location = (CFIndex)run->_glyphCount;
+    if (resolved->length == 0) resolved->length = (CFIndex)run->_glyphCount - resolved->location;
+    if (resolved->length < 0) resolved->length = 0;
+    if (resolved->location + resolved->length > (CFIndex)run->_glyphCount)
+        resolved->length = (CFIndex)run->_glyphCount - resolved->location;
+}
+
+void CTRunGetBaseAdvancesAndOrigins(CTRunRef runRef, CFRange range, CGSize *advancesBuffer, CGPoint *originsBuffer) {
+    _EdenCTRun *run = (_EdenCTRun *)runRef;
+    if (!run) return;
+    CFRange r;
+    _EdenRunRangeFromStart(runRef, range, &r);
+    CGFloat prefix = 0;
+    /* Base advances precede the range too: origins are displacements from
+       the position those advances reach. */
+    if (run->_advances)
+        for (CFIndex i = 0; i < r.location && (NSUInteger)i < run->_glyphCount; i++)
+            prefix += run->_advances[i].width;
+    for (CFIndex i = 0; i < r.length; i++) {
+        NSUInteger idx = (NSUInteger)(r.location + i);
+        if (advancesBuffer && run->_advances) advancesBuffer[i] = run->_advances[idx];
+        else if (advancesBuffer) advancesBuffer[i] = CGSizeZero;
+        if (originsBuffer) {
+            CGPoint origin = CGPointZero;
+            if (run->_positions) {
+                origin.x = run->_positions[idx].x - prefix;
+                origin.y = run->_positions[idx].y;
+            }
+            originsBuffer[i] = origin;
+        }
+        if (run->_advances) prefix += run->_advances[idx].width;
+    }
+}
+
+void CTRunDraw(CTRunRef runRef, CGContextRef ctx, CFRange range) {
+    _EdenCTRun *run = (_EdenCTRun *)runRef;
+    if (!run || !ctx || !run->_glyphs || !run->_advances || !run->_font) return;
+    CFRange r;
+    _EdenRunRangeFromStart(runRef, range, &r);
+    if (r.length <= 0) return;
+    CGContextSaveGState(ctx);
+    if (run->_color) CGContextSetFillColorWithColor(ctx, run->_color);
+    CGFontRef cgFont = [(KTFont *)run->_font cgFont];
+    if (cgFont) CGContextSetFont(ctx, cgFont);
+    CGContextSetFontSize(ctx, CTFontGetSize(run->_font));
+    if (run->_positions && r.location > 0)
+        CGContextTranslateCTM(ctx, run->_positions[r.location].x, run->_positions[r.location].y);
+    CGContextShowGlyphsWithAdvances(ctx, run->_glyphs + r.location, run->_advances + r.location, (unsigned)r.length);
+    CGContextRestoreGState(ctx);
+}
+
 /* ---- single-line geometry ---- */
 
 static void _EdenLineGlyphs(_EdenCTLine *line, unichar **charsOut, CGGlyph **glyphsOut, CGSize **advOut, NSUInteger *nOut) {
@@ -1018,6 +1076,20 @@ CGFloat CTLineGetOffsetForStringIndex(CTLineRef lineRef, CFIndex charIndex, CGFl
     free(chars); free(glyphs); free(adv);
     return off;
 }
+
+#if defined(__BLOCKS__)
+void CTLineEnumerateCaretOffsets(CTLineRef lineRef, void (^block)(double offset, CFIndex charIndex, bool leadingEdge, bool *stop)) {
+    _EdenCTLine *line = (_EdenCTLine *)lineRef;
+    if (!line || !block || !line->_string) return;
+    CFIndex len = (CFIndex)[line->_string length];
+    BOOL stop = NO;
+    for (CFIndex i = 0; i < len && !stop; i++) {
+        block((double)CTLineGetOffsetForStringIndex(lineRef, i, NULL), i, true, &stop);
+        if (stop) break;
+        block((double)CTLineGetOffsetForStringIndex(lineRef, i + 1, NULL), i, false, &stop);
+    }
+}
+#endif
 
 CFIndex CTLineGetStringIndexForPosition(CTLineRef lineRef, CGPoint position) {
     _EdenCTLine *line = (_EdenCTLine *)lineRef;
@@ -1196,11 +1268,16 @@ static const CFArrayCallBacks _EdenNoRetainArrayCallBacks = {0, NULL, NULL, NULL
 @interface _EdenCTFramesetter : NSObject {
 @public
     CFAttributedStringRef _string;
+    CTTypesetterRef _typesetter;
 }
 @end
 
 @implementation _EdenCTFramesetter
--(void)dealloc { if (_string) CFRelease(_string); [super dealloc]; }
+-(void)dealloc {
+    if (_string) CFRelease(_string);
+    if (_typesetter) CFRelease(_typesetter);
+    [super dealloc];
+}
 @end
 
 static CFIndex _EdenLayOutLines(CFAttributedStringRef str, CFRange range, CGFloat maxWidth,
@@ -1311,6 +1388,16 @@ CTFramesetterRef CTFramesetterCreateWithAttributedString(CFAttributedStringRef s
     return (CTFramesetterRef)fs;
 }
 
+CTFramesetterRef CTFramesetterCreateWithTypesetter(CTTypesetterRef typesetter) {
+    if (!typesetter) return NULL;
+    CFAttributedStringRef string = _EdenCTTypesetterGetString(typesetter);
+    if (!string) return NULL;
+    _EdenCTFramesetter *fs = [[_EdenCTFramesetter alloc] init];
+    fs->_string = (CFAttributedStringRef)CFRetain(string);
+    fs->_typesetter = (CTTypesetterRef)CFRetain(typesetter);
+    return (CTFramesetterRef)fs;
+}
+
 CTFramesetterRef CTFramesetterRetain(CTFramesetterRef ref) { return ref ? (CTFramesetterRef)[(id)ref retain] : NULL; }
 void CTFramesetterRelease(CTFramesetterRef ref) { if (ref) [(id)ref release]; }
 CTFrameRef CTFrameRetain(CTFrameRef ref) { return ref ? (CTFrameRef)[(id)ref retain] : NULL; }
@@ -1319,8 +1406,25 @@ void CTFrameRelease(CTFrameRef ref) { if (ref) [(id)ref release]; }
 CTTypesetterRef CTFramesetterGetTypesetter(CTFramesetterRef framesetterRef) {
     _EdenCTFramesetter *fs = (_EdenCTFramesetter *)framesetterRef;
     if (fs == NULL) return NULL;
-    /* SDK: the caller must not release the returned typesetter. */
+    /* SDK: the caller must not release the returned typesetter. A
+       framesetter created from a typesetter returns that same object. */
+    if (fs->_typesetter) return fs->_typesetter;
     return (CTTypesetterRef)[(id)CTTypesetterCreateWithAttributedString(fs->_string) autorelease];
+}
+
+void CTFrameDraw(CTFrameRef frameRef, CGContextRef ctx) {
+    _EdenCTFrame *frame = (_EdenCTFrame *)frameRef;
+    if (!frame || !ctx || !frame->_lines) return;
+    CFIndex n = frame->_count;
+    if (n > CFArrayGetCount(frame->_lines)) n = CFArrayGetCount(frame->_lines);
+    for (CFIndex i = 0; i < n; i++) {
+        CTLineRef line = (CTLineRef)CFArrayGetValueAtIndex(frame->_lines, i);
+        if (!line) continue;
+        CGContextSaveGState(ctx);
+        if (frame->_origins) CGContextTranslateCTM(ctx, frame->_origins[i].x, frame->_origins[i].y);
+        CTLineDraw(line, ctx);
+        CGContextRestoreGState(ctx);
+    }
 }
 
 CGSize CTFramesetterSuggestFrameSizeWithConstraints(CTFramesetterRef framesetterRef, CFRange stringRange,

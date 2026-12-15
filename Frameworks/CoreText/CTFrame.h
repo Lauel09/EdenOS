@@ -28,3 +28,4 @@ CORETEXT_EXPORT CFDictionaryRef CTFrameGetFrameAttributes(CTFrameRef frame);
 CORETEXT_EXPORT CTFrameRef CTFrameRetain(CTFrameRef frame);
 CORETEXT_EXPORT void CTFrameRelease(CTFrameRef frame);
 CORETEXT_EXPORT CFStringRef CTFrameCopyVisibleString(CTFrameRef frame);
+CORETEXT_EXPORT void CTFrameDraw(CTFrameRef frame, CGContextRef context);

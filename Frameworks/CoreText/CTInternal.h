@@ -75,6 +75,10 @@ BOOL _EdenCTRunDelegateIsDelegate(CFTypeRef obj);
 /* A CTFont object (KTFont) regardless of the CF type-ID bridge. */
 BOOL _EdenCTFontIsFont(CFTypeRef obj);
 
+/* Attributed string owned by a typesetter (borrowed), or NULL. */
+struct __CTTypesetter;
+CFAttributedStringRef _EdenCTTypesetterGetString(struct __CTTypesetter *typesetter);
+
 /* Attributes a ruby annotation was created with, or NULL. */
 CFDictionaryRef _EdenCTRubyAnnotationGetAttributes(CTRubyAnnotationRef rubyAnnotation);
 BOOL _EdenCTRubyAnnotationIsRuby(CFTypeRef obj);
