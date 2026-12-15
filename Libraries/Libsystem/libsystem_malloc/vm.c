@@ -99,7 +99,7 @@ mvm_allocate_pages(size_t size, unsigned char align, uint32_t debug_flags,
 	if (add_postlude_guard_page || add_prelude_guard_page) {
 		if (add_prelude_guard_page && align > vm_page_quanta_shift) {
 			/* <rdar://problem/16601499> alignment greater than pagesize needs more work */
-			allocation_size += (1 << align) + vm_page_quanta_size;
+			allocation_size += ((mach_vm_size_t)1 << align) + vm_page_quanta_size;
 		} else {
 			allocation_size += add_prelude_guard_page && add_postlude_guard_page ?
 					2 * vm_page_quanta_size : vm_page_quanta_size;
@@ -168,9 +168,9 @@ retry:
 			 * |leading|gp|                  alloc                  |gp| t |
 			 * |-----------------------------------------------------------|
 			 */
-			uintptr_t alignaddr = ((addr + vm_page_quanta_size) + (1 << align) - 1) & ~((1 << align) - 1);
+			uintptr_t alignaddr = ((addr + vm_page_quanta_size) + ((uintptr_t)1 << align) - 1) & ~(((uintptr_t)1 << align) - 1);
 			size_t leading = alignaddr - addr - vm_page_quanta_size;
-			size_t trailing = (1 << align) - vm_page_quanta_size - leading;
+			size_t trailing = ((uintptr_t)1 << align) - vm_page_quanta_size - leading;
 
 			/* Unmap the excess area. */
 			kr = mach_vm_deallocate(mach_task_self(), addr, leading);

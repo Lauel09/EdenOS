@@ -647,7 +647,7 @@ szone_memalign(szone_t *szone, size_t alignment, size_t size)
 		return NULL;
 	} else {
 		return large_malloc(szone, num_kernel_pages,
-				MAX(vm_page_quanta_shift, __builtin_ctz((unsigned)alignment)), 0);
+				MAX(vm_page_quanta_shift, (unsigned)__builtin_ctzll(alignment)), 0);
 	}
 	/* NOTREACHED */
 	__builtin_unreachable();
