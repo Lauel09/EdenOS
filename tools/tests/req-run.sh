@@ -183,8 +183,13 @@ pick_next() {
         if [ -d "$FLEET/claims/$_l-$_mt" ]; then
             reap_stale_claim "$FLEET/claims/$_l-$_mt" "$_l" "$_mt" || continue
         fi
-        printf '%s %s\n' "$_mt" "$_f"
-    done | sort -n | head -1
+        _pri=2
+        case "$_l" in
+            HB-*|HB_*) _pri=0 ;;
+            K[0-9]*|H[0-9]*) _pri=1 ;;
+        esac
+        printf '%s %s %s\n' "$_pri" "$_mt" "$_f"
+    done | sort -k1,1n -k2,2n | head -1 | sed 's/^[0-9]* //'
 }
 
 if [ "$NEXT" = 1 ]; then
