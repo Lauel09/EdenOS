@@ -695,6 +695,7 @@ typedef struct {
     BOOL frameTrans[GIF_MAX_FRAMES];
     BOOL frameHasDelay[GIF_MAX_FRAMES];
     int frameDelayCs[GIF_MAX_FRAMES];
+    int frameDisposal[GIF_MAX_FRAMES];
     BOOL frameHasRect[GIF_MAX_FRAMES];
     uint32_t frameX[GIF_MAX_FRAMES], frameY[GIF_MAX_FRAMES], frameW[GIF_MAX_FRAMES], frameH[GIF_MAX_FRAMES];
     BOOL hasLoop; int loopCount;
@@ -711,7 +712,7 @@ static void parse_gif(const unsigned char *p, CFIndex len, gifinfo *out)
     unsigned char packed = p[10];
     out->hasGlobalColorMap = (packed & 0x80) ? YES : NO;
     if (packed & 0x80) i += 3 * (1 << ((packed & 7) + 1));
-    BOOL pendTrans = NO, pendDelay = NO; int pendDelayCs = 0;
+    BOOL pendTrans = NO, pendDelay = NO; int pendDelayCs = 0; int pendDisposal = 0;
     while (i < len) {
         unsigned char b = p[i];
         if (b == 0x3B) break;
@@ -721,6 +722,7 @@ static void parse_gif(const unsigned char *p, CFIndex len, gifinfo *out)
             if (label == 0xF9) {
                 if (i < len && p[i] == 4 && i + 5 <= len) {
                     pendTrans = (p[i + 1] & 1) ? YES : NO;
+                    pendDisposal = (p[i + 1] >> 2) & 7;
                     pendDelay = YES;
                     pendDelayCs = p[i + 2] | (p[i + 3] << 8);
                 }
@@ -757,9 +759,10 @@ static void parse_gif(const unsigned char *p, CFIndex len, gifinfo *out)
                 out->frameTrans[f] = pendTrans;
                 out->frameHasDelay[f] = pendDelay;
                 out->frameDelayCs[f] = pendDelayCs;
+                out->frameDisposal[f] = pendDisposal;
             }
             out->frameCount++;
-            pendTrans = NO; pendDelay = NO;
+            pendTrans = NO; pendDelay = NO; pendDisposal = 0;
             unsigned char ip = p[i + 9];
             i += 10;
             if (ip & 0x80) i += 3 * (1 << ((ip & 7) + 1));
@@ -1309,6 +1312,81 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     return [self createImageAtIndex:index options:options normalize:YES];
 }
 
+/* GIF frames are rectangles over the logical screen: composite frames
+   0..index with each frame's disposal, transparent pixels keeping the
+   canvas. Returns the canvas with AlphaLast when anything stays
+   transparent, NoneSkipLast otherwise (host-observed formats). */
+- (CGImageRef)createGifCanvasAtIndex:(unsigned)index
+{
+    gifinfo info;
+    parse_gif(CFDataGetBytePtr(_data), CFDataGetLength(_data), &info);
+    if (!info.ok || !info.width || !info.height) return NULL;
+    size_t W = info.width, H = info.height;
+    unsigned char *canvas = calloc(W * H * 4, 1);
+    unsigned char *snap = calloc(W * H * 4, 1);
+    if (!canvas || !snap) { free(canvas); free(snap); return NULL; }
+    unsigned frames = [_src count];
+    BOOL frameHadTrans = NO;
+    for (unsigned f = 0; f <= index && f < frames; f++) {
+        CGImageRef fr = [_src createImageAtIndex:f options:NULL];
+        if (!fr) break;
+        size_t fw = CGImageGetWidth(fr), fh = CGImageGetHeight(fr);
+        CGDataProviderRef prov = CGImageGetDataProvider(fr);
+        CFDataRef raw = prov ? CGDataProviderCopyData(prov) : NULL;
+        int fx = 0, fy = 0;
+        int disp = 0;
+        if ((int)f < info.frameCount) {
+            fx = (int)info.frameX[f]; fy = (int)info.frameY[f];
+            disp = info.frameDisposal[f];
+            if (info.frameTrans[f]) frameHadTrans = YES;
+        }
+        if (disp == 3) memcpy(snap, canvas, W * H * 4);
+        if (raw && CFDataGetLength(raw) >= (CFIndex)(fw * fh * 4)) {
+            const unsigned char *px = CFDataGetBytePtr(raw);
+            for (size_t y = 0; y < fh; y++) {
+                for (size_t x = 0; x < fw; x++) {
+                    int cx = fx + (int)x, cy = fy + (int)y;
+                    if (cx < 0 || cy < 0 || cx >= (int)W || cy >= (int)H) continue;
+                    const unsigned char *s = px + (y * fw + x) * 4;
+                    if (!s[3]) continue;
+                    unsigned char *d = canvas + ((size_t)cy * W + cx) * 4;
+                    d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = 255;
+                }
+            }
+        }
+        if (raw) CFRelease(raw);
+        CGImageRelease(fr);
+        if (disp == 2) {
+            for (size_t y = 0; y < fh; y++) {
+                for (size_t x = 0; x < fw; x++) {
+                    int cx = fx + (int)x, cy = fy + (int)y;
+                    if (cx < 0 || cy < 0 || cx >= (int)W || cy >= (int)H) continue;
+                    memset(canvas + ((size_t)cy * W + cx) * 4, 0, 4);
+                }
+            }
+        } else if (disp == 3) {
+            memcpy(canvas, snap, W * H * 4);
+        }
+    }
+    BOOL anyTrans = frameHadTrans;
+    if (!anyTrans)
+        for (size_t i = 0; i < W * H; i++)
+            if (canvas[i * 4 + 3] != 255) { anyTrans = YES; break; }
+    CFDataRef out = CFDataCreate(NULL, canvas, W * H * 4);
+    free(canvas); free(snap);
+    if (!out) return NULL;
+    CGDataProviderRef dp = CGDataProviderCreateWithCFData(out);
+    CFRelease(out);
+    if (!dp) return NULL;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGImageRef result = CGImageCreate(W, H, 8, 32, W * 4, cs,
+        (CGBitmapInfo)(anyTrans ? kCGImageAlphaLast : kCGImageAlphaNoneSkipLast),
+        dp, NULL, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(cs);
+    CGDataProviderRelease(dp);
+    return result;
+}
+
 - (CGImageRef)createImageAtIndex:(unsigned)index options:(CFDictionaryRef)options normalize:(BOOL)normalize
 {
     if (_jpegWedge) return nil;
@@ -1318,6 +1396,10 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     if (_sigType && [(NSString *)_sigType isEqualToString:@"public.jpeg"] && _data && !f96_jpeg_has_sos(_data)) return nil;
     if (f96_is_gif_type(_sigType) && _data && f96_gif_avail_frames(_data) == 0) return nil;
     [self rebuild];
+    if (f96_is_gif_type(_sigType) && _src && _data) {
+        CGImageRef canvas = [self createGifCanvasAtIndex:index];
+        if (canvas) return canvas;
+    }
     CGImageRef img = nil;
     BOOL isApng = NO;
     if (_data) {

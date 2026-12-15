@@ -71,7 +71,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    ColorMapObject *colorMap=_gif->SColorMap;
    if(colorMap==NULL)
     colorMap=gifImage->ImageDesc.ColorMap;
-   int             bgColorIndex=(_gif->SColorMap==NULL)?-1:_gif->SBackGroundColor;
+   int             transparentIndex=-1;
+   for(int e=0;e<gifImage->ExtensionBlockCount;e++){
+    ExtensionBlock *block=gifImage->ExtensionBlocks+e;
+    if(block->Function==0xF9 && block->ByteCount>=4 && (block->Bytes[0]&1))
+     transparentIndex=(unsigned char)block->Bytes[3];
+   }
    int             colorCount=colorMap->ColorCount;
    GifColorType   *colorLUT=colorMap->Colors;
    unsigned char  *gifRaster=gifImage->RasterBits;
@@ -95,7 +100,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     for(c=0;c<width;c++){
      unsigned char colorIndex=*gifRaster;
      
-     if(colorIndex==bgColorIndex){
+     if(colorIndex==transparentIndex){
       scanline->a=0;
       scanline->r=0;
       scanline->g=0;
