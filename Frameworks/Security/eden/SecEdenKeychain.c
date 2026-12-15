@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include <errno.h>
 #include <unistd.h>
+#include <time.h>
 
 #define ERR_PARAM -50
 #define ERR_UNIMPL -4
@@ -1388,8 +1389,8 @@ OSStatus SecItemDelete(CFDictionaryRef query) {
 }
 
 SecIdentityRef SecIdentityCopyPreferred(CFStringRef name, CFArrayRef keyUsage, CFArrayRef validIssuers) {
-    (void)name; (void)keyUsage; (void)validIssuers;
-    return NULL;
+    (void)keyUsage; (void)validIssuers;
+    return sec_identity_preferred_lookup(name);
 }
 
 static SecKeychainRef kc_new(const char *path) {
@@ -1439,8 +1440,9 @@ OSStatus SecKeychainOpen(const char *pathName, SecKeychainRef *keychain) {
 }
 
 OSStatus SecKeychainCreate(const char *pathName, uint32_t passwordLength, const void *password, bool promptUser, void *initialAccess, SecKeychainRef *keychain) {
-    (void)passwordLength; (void)password; (void)promptUser; (void)initialAccess;
+    (void)promptUser; (void)initialAccess;
     if (!keychain) return ERR_PARAM;
+    if (!promptUser && passwordLength == 0) return ERR_PARAM;
     char *path = NULL;
     if (pathName) path = malloc(strlen(pathName) + 1);
     if (path) strcpy(path, pathName);
@@ -1641,9 +1643,20 @@ OSStatus SecKeychainAddInternetPassword(SecKeychainRef keychain, uint32_t server
     return st;
 }
 
+static bool cfstr_to_buf(CFStringRef s, char *buf, size_t n);
+static CFIndex store_find_index(CFMutableArrayRef items, struct __SecKeychainItem *it);
 OSStatus SecKeychainItemCopyContent(SecKeychainItemRef itemRef, uint32_t *itemClass, SecKeychainAttributeList *attrList, uint32_t *length, void **outData) {
     if (!itemRef || ((struct __SecKeychainItem *)itemRef)->magic != ITEM_MAGIC) return ERR_PARAM;
     struct __SecKeychainItem *it = (struct __SecKeychainItem *)itemRef;
+    if (it->kcpath) {
+        char path[1024];
+        if (cfstr_to_buf(it->kcpath, path, sizeof path)) {
+            CFMutableArrayRef items = load_store(path);
+            CFIndex idx = store_find_index(items, it);
+            CFRelease(items);
+            if (idx < 0) return -67701;
+        }
+    }
     if (itemClass) {
         CFTypeRef c = CFDictionaryGetValue(it->attrs, kSecClass);
         uint32_t v = 0;
@@ -1673,6 +1686,18 @@ OSStatus SecKeychainItemCopyContent(SecKeychainItemRef itemRef, uint32_t *itemCl
                 if (dl) memcpy(copy, CFDataGetBytePtr(v), (size_t)dl);
                 attrList->attr[i].data = copy;
                 attrList->attr[i].length = (uint32_t)dl;
+            } else if (v && CFGetTypeID(v) == CFDateGetTypeID()) {
+                CFAbsoluteTime at = CFDateGetAbsoluteTime((CFDateRef)v) + kCFAbsoluteTimeIntervalSince1970;
+                time_t secs = (time_t)at;
+                struct tm tmv;
+                gmtime_r(&secs, &tmv);
+                char tmp[32];
+                snprintf(tmp, sizeof tmp, "%04d%02d%02d%02d%02d%02dZ", tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec);
+                size_t nl = strlen(tmp);
+                char *copy = malloc(nl + 1);
+                if (copy) memcpy(copy, tmp, nl + 1);
+                attrList->attr[i].data = copy;
+                attrList->attr[i].length = (uint32_t)(nl + 1);
             } else {
                 attrList->attr[i].data = NULL;
                 attrList->attr[i].length = 0;

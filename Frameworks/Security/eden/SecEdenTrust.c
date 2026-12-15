@@ -643,12 +643,12 @@ static void evaluate_core(SecTrustRef t) {
     int64_t epoch = (int64_t)(cfnow + 978307200.0);
     bool allowExpired = (t->options & 0x1u) != 0;
     bool allowExpiredRoot = (t->options & 0x8u) != 0;
+    t->temporalFail = false;
     for (CFIndex i = 0; i < t->chainCount; i++) {
         SecCertificateRef c = t->chain[i];
         bool isAnchor = t->chainComplete && i == t->chainCount - 1;
         if (allowExpired || (isAnchor && allowExpiredRoot)) continue;
-        if (epoch < c->notBefore) { fail_trust(t, ERR_CERT_NOT_YET, 5); return; }
-        if (epoch > c->notAfter) { fail_trust(t, ERR_CERT_EXPIRED, 5); return; }
+        if (epoch < c->notBefore || epoch > c->notAfter) { t->temporalFail = true; break; }
     }
     if (!t->chainComplete) {
         SecCertificateRef leaf = t->chainCount > 0 ? t->chain[0] : NULL;
@@ -659,6 +659,7 @@ static void evaluate_core(SecTrustRef t) {
         fail_trust(t, (selfIssuedLeaf || selfIssuedRoot) ? ERR_NOT_TRUSTED : ERR_CREATE_CHAIN, 5);
         return;
     }
+    if (t->temporalFail) { fail_trust(t, ERR_CERT_EXPIRED, 5); return; }
     for (CFIndex i = 1; i < t->chainCount; i++) {
         SecCertificateRef issuer = t->chain[i];
         if (issuer->hasBC && !issuer->isCA) { fail_trust(t, ERR_NO_BASIC_CONSTRAINTS_CA, 5); return; }
@@ -703,6 +704,7 @@ static void evaluate_trust(SecTrustRef t) {
     if (t->evaluated) return;
     evaluate_core(t);
     t->evaluated = true;
+    t->evalAbsTime = CFAbsoluteTimeGetCurrent();
     /* Only recoverable failures can be overridden by exceptions (SecPolicyChecks.list). */
     if (t->evalResult == 5 && t->exceptions && t->chainCount > 0 && t->chain[0]->der) {
         SecCertificateRef leaf0 = t->chain[0];
@@ -934,24 +936,51 @@ CFArrayRef SecTrustCopyProperties(SecTrustRef trust) {
     return out;
 }
 
+static int trust_status_code(OSStatus st) {
+    switch (st) {
+    case ERR_NOT_TRUSTED: return -2147409622;
+    case ERR_CERT_EXPIRED:
+    case ERR_CERT_NOT_YET: return -2147409654;
+    default: return (int)st;
+    }
+}
+
 CFDictionaryRef SecTrustCopyResult(SecTrustRef trust) {
     if (!trust) return NULL;
     struct __SecTrust *t = (struct __SecTrust *)trust;
     if (t->magic != SEC_MAGIC_TRUST && CFGetTypeID(trust) != SecTrustGetTypeID()) return NULL;
+    evaluate_trust(trust);
     CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     if (!d) return NULL;
-    int value = t->evaluated ? t->evalResult : 0;
+    int value = (int)t->evalResult;
     CFNumberRef v = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &value);
     if (v) { CFDictionarySetValue(d, CFSTR("TrustResultValue"), v); CFRelease(v); }
+    CFDateRef edate = CFDateCreate(kCFAllocatorDefault, t->evalAbsTime);
+    if (edate) { CFDictionarySetValue(d, CFSTR("TrustEvaluationDate"), edate); CFRelease(edate); }
     CFMutableArrayRef details = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
     if (details) {
-        CFIndex n = t->evaluated ? (t->chainCount > 0 ? t->chainCount : 1) : 0;
-        bool failed = t->evaluated && (t->evalStatus != 0 || (t->evalResult != 4 && t->evalResult != 1));
+        CFIndex n = t->chainCount > 0 ? t->chainCount : 1;
         for (CFIndex i = 0; i < n; i++) {
             CFMutableDictionaryRef dd = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
             if (!dd) continue;
-            if (i == 0 && failed) {
-                CFDictionarySetValue(dd, CFSTR("AnchorTrusted"), kCFBooleanFalse);
+            if (i == 0 && t->evalStatus != 0) {
+                CFMutableArrayRef codes = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+                if (codes) {
+                    if (t->temporalFail) {
+                        int c = -2147409654;
+                        CFNumberRef cn = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &c);
+                        if (cn) { CFArrayAppendValue(codes, cn); CFRelease(cn); }
+                    }
+                    if (!t->chainComplete || !t->temporalFail) {
+                        int c = trust_status_code(t->evalStatus);
+                        CFNumberRef cn = CFNumberCreate(kCFAllocatorDefault, kCFNumberIntType, &c);
+                        if (cn) { CFArrayAppendValue(codes, cn); CFRelease(cn); }
+                    }
+                    CFDictionarySetValue(dd, CFSTR("StatusCodes"), codes);
+                    CFRelease(codes);
+                }
+                if (!t->chainComplete) CFDictionarySetValue(dd, CFSTR("AnchorTrusted"), kCFBooleanFalse);
+                if (t->temporalFail) CFDictionarySetValue(dd, CFSTR("TemporalValidity"), kCFBooleanFalse);
             }
             CFArrayAppendValue(details, dd);
             CFRelease(dd);

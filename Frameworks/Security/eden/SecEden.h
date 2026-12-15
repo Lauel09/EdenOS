@@ -157,6 +157,8 @@ struct __SecTrust {
     bool evaluated;
     OSStatus evalStatus;
     CFIndex evalResult;
+    bool temporalFail;
+    double evalAbsTime;
     uint32_t options;
     bool fetchSet;
     bool fetchAllowed;
@@ -249,6 +251,8 @@ int sec_rsa_public_op(const uint8_t *n, CFIndex nlen, const uint8_t *e, CFIndex 
 int sec_rsa_pkcs1_verify(const uint8_t *n, CFIndex nlen, const uint8_t *e, CFIndex elen, int hashAlg, const uint8_t *hash, CFIndex hlen, const uint8_t *sig, CFIndex siglen);
 SecKeyRef sec_key_create_from_cert(SecCertificateRef cert);
 SecCertificateRef sec_identity_cert(SecIdentityRef identity);
+SecIdentityRef sec_identity_preferred_lookup(CFStringRef name);
+bool sec_key_registry_find_matching(SecCertificateRef cert, SecKeyRef *outKey);
 SecCertificateRef SecTrustGetCertificateAtIndex(SecTrustRef trust, CFIndex ix);
 CFStringRef SecCertificateCopySubjectSummary(SecCertificateRef certificate);
 extern CFStringRef kSecClass, kSecReturnRef, kSecReturnData, kSecReturnAttributes, kSecReturnPersistentRef;

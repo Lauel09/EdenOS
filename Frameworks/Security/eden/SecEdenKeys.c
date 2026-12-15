@@ -39,6 +39,7 @@ struct __SecKey {
     CFIndex ecCoordLen;
     uint8_t *ecPriv;
     bool permanent;
+    bool fromCert;
 };
 
 struct __SecIdentity {
@@ -122,7 +123,7 @@ SecKeyRef sec_key_create_from_cert(SecCertificateRef cert) {
     if (!cert) return NULL;
     SecKeyRef k = key_new();
     if (!k) return NULL;
-    k->permanent = true;
+    k->fromCert = true;
     if (cert->spkiType == 1 && cert->rsaN && cert->rsaE) {
         k->kind = 1;
         k->n = dupb(cert->rsaN, cert->rsaNLen); k->nLen = cert->rsaNLen;
@@ -353,6 +354,30 @@ CFDataRef SecKeyCopyExternalRepresentation(SecKeyRef key, CFErrorRef *error) {
 
 OSStatus SecItemCopyMatching(CFDictionaryRef query, CFTypeRef *result);
 
+static bool key_matches_cert(SecKeyRef key, SecCertificateRef cert);
+static CFMutableArrayRef key_registry(void) {
+    static CFMutableArrayRef reg = NULL;
+    if (!reg) reg = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    return reg;
+}
+
+static void key_registry_add(SecKeyRef key) {
+    CFMutableArrayRef reg = key_registry();
+    if (reg && key) CFArrayAppendValue(reg, key);
+}
+
+bool sec_key_registry_find_matching(SecCertificateRef cert, SecKeyRef *outKey) {
+    if (!cert || !outKey) return false;
+    *outKey = NULL;
+    CFMutableArrayRef reg = key_registry();
+    if (!reg) return false;
+    for (CFIndex i = 0; i < CFArrayGetCount(reg); i++) {
+        SecKeyRef k = (SecKeyRef)CFArrayGetValueAtIndex(reg, i);
+        if (k && key_matches_cert(k, cert)) { *outKey = (SecKeyRef)CFRetain(k); return true; }
+    }
+    return false;
+}
+
 static SecIdentityRef identity_new(SecCertificateRef cert, SecKeyRef key) {
     ensure_types();
     SecIdentityRef id = (SecIdentityRef)_CFRuntimeCreateInstance(kCFAllocatorDefault, identityTypeID, sizeof(struct __SecIdentity) - sizeof(SecRuntimeBase), NULL);
@@ -393,6 +418,16 @@ OSStatus SecIdentityCreateWithCertificate(CFTypeRef keychainOrArray, SecCertific
     *identity = NULL;
     if (!cert) return -25304;
     (void)keychainOrArray;
+    {
+        SecKeyRef regKey = NULL;
+        if (sec_key_registry_find_matching(cert, &regKey)) {
+            SecIdentityRef id = identity_new(cert, regKey);
+            CFRelease(regKey);
+            if (!id) return ERR_PARAM;
+            *identity = id;
+            return 0;
+        }
+    }
     CFMutableDictionaryRef q = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     if (!q) return ERR_PARAM;
     CFDictionarySetValue(q, kSecClass, kSecClassKey);
@@ -449,7 +484,7 @@ CFStringRef SecCertificateCopyLongDescription(CFAllocatorRef alloc, SecCertifica
     (void)alloc;
     if (error) *error = NULL;
     if (!cert) {
-        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
+        if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, -25304, NULL);
         return NULL;
     }
     return SecCertificateCopySubjectSummary(cert);
@@ -690,7 +725,7 @@ SecKeyRef SecKeyCreateWithData(CFDataRef keyData, CFDictionaryRef attributes, CF
         }
     }
     (void)ktype;
-    if (k) ((struct __SecKey *)k)->permanent = true;
+    if (k) { ((struct __SecKey *)k)->permanent = true; key_registry_add(k); }
     if (!k && error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, ERR_PARAM, NULL);
     return k;
 }
@@ -789,7 +824,27 @@ CFDictionaryRef SecKeyCopyAttributes(SecKeyRef key) {
     CFDictionarySetValue(d, CFSTR("modi"), kCFBooleanTrue);
     CFDictionarySetValue(d, CFSTR("next"), kCFBooleanFalse);
     CFDictionarySetValue(d, CFSTR("snrc"), kCFBooleanFalse);
-    CFDictionarySetValue(d, CFSTR("priv"), kCFBooleanTrue);
+    CFDictionarySetValue(d, CFSTR("priv"), priv ? kCFBooleanTrue : kCFBooleanFalse);
+    if (k->fromCert) {
+        CFDictionarySetValue(d, kSecAttrCanEncrypt, kCFBooleanFalse);
+        CFDictionarySetValue(d, kSecAttrCanDecrypt, kCFBooleanFalse);
+        CFDictionarySetValue(d, kSecAttrCanVerify, kCFBooleanFalse);
+        CFDictionarySetValue(d, kSecAttrCanWrap, kCFBooleanFalse);
+        if (k->kind == 1 && k->e && k->n) {
+            CFDataRef ed = CFDataCreate(kCFAllocatorDefault, k->e, k->eLen);
+            if (ed) { CFDictionarySetValue(d, CFSTR("_rsae"), ed); CFRelease(ed); }
+            if (k->nLen > 0 && (k->n[0] & 0x80)) {
+                uint8_t *mb = malloc((size_t)k->nLen + 1);
+                if (mb) { mb[0] = 0; memcpy(mb + 1, k->n, (size_t)k->nLen);
+                    CFDataRef md = CFDataCreate(kCFAllocatorDefault, mb, k->nLen + 1);
+                    if (md) { CFDictionarySetValue(d, CFSTR("_rsam"), md); CFRelease(md); }
+                    free(mb); }
+            } else {
+                CFDataRef md = CFDataCreate(kCFAllocatorDefault, k->n, k->nLen);
+                if (md) { CFDictionarySetValue(d, CFSTR("_rsam"), md); CFRelease(md); }
+            }
+        }
+    }
     CFDictionarySetValue(d, CFSTR("vyrc"), kCFBooleanFalse);
     CFDataRef ext = SecKeyCopyExternalRepresentation(key, NULL);
     if (ext) {
@@ -1997,24 +2052,63 @@ SecKeyRef SecKeyCreateFromData(CFDictionaryRef parameters, CFDataRef keyData, CF
     return NULL;
 }
 
-/* B35: SecIdentity preference accessors (no preference store in Eden). */
+/* B55: SecIdentity preferences (in-process store, mirroring host per-app URI scope). */
+static CFMutableDictionaryRef identity_pref_store(bool legacy) {
+    static CFMutableDictionaryRef preferredStore = NULL;
+    static CFMutableDictionaryRef legacyStore = NULL;
+    if (legacy) {
+        if (!legacyStore) legacyStore = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        return legacyStore;
+    }
+    if (!preferredStore) preferredStore = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    return preferredStore;
+}
+
+static OSStatus identity_pref_set(bool legacy, SecIdentityRef identity, CFStringRef name, uint32_t keyUsage, CFArrayRef keyUsageArray) {
+    (void)keyUsageArray;
+    if (!name) return ERR_PARAM;
+    CFStringRef key = name;
+    CFStringRef ownedKey = NULL;
+    if (legacy) {
+        ownedKey = CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("%@#%u"), name, (unsigned)keyUsage);
+        key = ownedKey;
+    }
+    CFMutableDictionaryRef store = key ? identity_pref_store(legacy) : NULL;
+    OSStatus st = 0;
+    if (!store) st = ERR_PARAM;
+    else if (!identity) CFDictionaryRemoveValue(store, key);
+    else CFDictionarySetValue(store, key, identity);
+    if (ownedKey) CFRelease(ownedKey);
+    return st;
+}
+
+SecIdentityRef sec_identity_preferred_lookup(CFStringRef name) {
+    if (!name) return NULL;
+    CFMutableDictionaryRef store = identity_pref_store(false);
+    CFTypeRef v = store ? CFDictionaryGetValue(store, name) : NULL;
+    return v ? (SecIdentityRef)CFRetain(v) : NULL;
+}
+
 OSStatus SecIdentityCopyPreference(CFStringRef name, uint32_t keyUsage, CFArrayRef validIssuers, SecIdentityRef *identity) {
-    (void)name; (void)keyUsage; (void)validIssuers;
-    if (identity) *identity = NULL;
-    sec_unimpl_once("SecIdentityCopyPreference");
-    return ERR_NOT_FOUND;
+    (void)validIssuers;
+    if (!identity) return ERR_PARAM;
+    *identity = NULL;
+    if (!name) return ERR_PARAM;
+    CFStringRef key = CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("%@#%u"), name, (unsigned)keyUsage);
+    CFMutableDictionaryRef store = identity_pref_store(true);
+    CFTypeRef v = key && store ? CFDictionaryGetValue(store, key) : NULL;
+    if (key) CFRelease(key);
+    if (!v) return ERR_NOT_FOUND;
+    *identity = (SecIdentityRef)CFRetain(v);
+    return 0;
 }
 
 OSStatus SecIdentitySetPreference(SecIdentityRef identity, CFStringRef name, uint32_t keyUsage) {
-    (void)identity; (void)name; (void)keyUsage;
-    sec_unimpl_once("SecIdentitySetPreference");
-    return ERR_UNIMPL;
+    return identity_pref_set(true, identity, name, keyUsage, NULL);
 }
 
 OSStatus SecIdentitySetPreferred(SecIdentityRef identity, CFStringRef name, CFArrayRef keyUsage) {
-    (void)identity; (void)name; (void)keyUsage;
-    sec_unimpl_once("SecIdentitySetPreferred");
-    return ERR_UNIMPL;
+    return identity_pref_set(false, identity, name, 0, keyUsage);
 }
 
 OSStatus SecIdentityCopySystemIdentity(CFStringRef domain, SecIdentityRef *idRef, CFStringRef *actualDomain) {
