@@ -163,11 +163,12 @@ dispatch_mach_notify_no_senders(mach_port_t port, uint32_t mscnt)
 	return 0;
 }
 
-__attribute__((visibility("default"))) void
-dispatch_allow_send_signals(int allow)
+__attribute__((visibility("default"))) int
+dispatch_allow_send_signals(int preserve_signum)
 {
-	(void)allow;
+	(void)preserve_signum;
 	EDEN_UNIMPL_LOG("libdispatch", dispatch_allow_send_signals);
+	return 0;
 }
 
 static __thread unsigned dispatch_tls_qos_override;

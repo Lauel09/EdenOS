@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - C127 gate PASS: libdispatch breadth 10 (serial executor surface, dispatch_allow_send_signals SDK signature fix in spi_shims.c; 5/5 probes warm twice incl xpc regressions; libdispatch b0e23b09 promoted)
 ## 2026-12-15 - F105 gate PASS: CoreGraphics/Onyx2D offscreen breadth 7 (PDF interpreter + writer: 1-based page numbers, re operator rect fields, page box defaults, /Rotate, GetDrawingTransform; 57 checks warm, F70/F74/F81/F86 green; Onyx2D ff5d8cbd + CoreGraphics 5e2ccadc promoted)
 ## 2026-12-15 - F109 gate PASS: IOSurface breadth 16 (Mach-port face: special-port rejection in Z2LookupFromMachPort, send-only right from IOSurfaceCreateMachPort, stored-value ownership; 17-line host golden x3, warm 8/8 incl F106/F102/F97/F95/F91/F89/F87)
 ## 2026-12-15 - B65 gate PASS: Security breadth 23 (126 Security CFString constants with exact values, cssmPerror matrix, SSLSetEncryptionCertificate, SSLSetDatagramHelloCookie; host golden x2, warm 10/10 incl B64/B62/B61/B60/B59/B58/B57/B56/B31; Security promoted)
