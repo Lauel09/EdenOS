@@ -85,6 +85,11 @@ static int qtn_file_set_flags(__unused void *x, __unused uint32_t flags) { retur
 #include "copyfile_private.h"
 #include "xattr_flags.h"
 
+/* value from the macOS SDK copyfile.h; older ravynOS SDK headers lack it */
+#ifndef COPYFILE_STATE_FORBID_CROSS_MOUNT
+#define COPYFILE_STATE_FORBID_CROSS_MOUNT 14
+#endif
+
 #define XATTR_ROOT_INSTALLED_NAME "com.apple.root.installed"
 
 enum cfInternalFlags {
@@ -95,6 +100,7 @@ enum cfInternalFlags {
 	cfSrcSupportsCProtect     = 1 << 4, /* set if src supports MNT_CPROTECT */
 	cfDstProtSupportValid     = 1 << 5, /* set if cfDstSupportsCProtect is valid */
 	cfDstSupportsCProtect     = 1 << 6, /* set if dst supports MNT_CPROTECT */
+	cfForbidCrossMount        = 1 << 7, /* COPYFILE_STATE_FORBID_CROSS_MOUNT */
 };
 
 #define COPYFILE_MNT_CPROTECT_MASK (cfSrcProtSupportValid | cfSrcSupportsCProtect | cfDstProtSupportValid | cfDstSupportsCProtect)
@@ -1092,6 +1098,22 @@ static int copyfile_clone(copyfile_state_t state)
 }
 
 /*
+ * True when both paths resolve to the same inode on the same device.
+ * Copying a file onto itself (or over a hard link to it) is a no-op,
+ * as on macOS.
+ */
+static bool copyfile_paths_identical(const char *src, const char *dst)
+{
+	struct stat src_sb, dst_sb;
+
+	if (src == NULL || dst == NULL)
+		return false;
+	if (stat(src, &src_sb) == -1 || stat(dst, &dst_sb) == -1)
+		return false;
+	return src_sb.st_dev == dst_sb.st_dev && src_sb.st_ino == dst_sb.st_ino;
+}
+
+/*
  * the original copyfile() routine; this copies a source file to a destination
  * file.  Note that because we need to set the names in the state variable, this
  * is not just the same as opening the two files, and then calling fcopyfile().
@@ -1147,6 +1169,17 @@ int copyfile(const char *src, const char *dst, copyfile_state_t state, copyfile_
 
 	COPYFILE_SET_FNAME(src, s);
 	COPYFILE_SET_FNAME(dst, s);
+
+	if (!(s->flags & COPYFILE_CHECK)) {
+		if (copyfile_paths_identical(src, dst)) {
+			if (s->flags & COPYFILE_EXCL) {
+				s->err = EEXIST;
+				goto error_exit;
+			}
+			ret = 0;
+			goto exit;
+		}
+	}
 
 	if (s->flags & COPYFILE_RECURSIVE) {
 		ret = copytree(s);
@@ -3126,6 +3159,9 @@ int copyfile_state_get(copyfile_state_t s, uint32_t flag, void *ret)
 		case COPYFILE_STATE_WAS_CLONED:
 			*(bool *)ret = s->was_cloned;
 			break;
+		case COPYFILE_STATE_FORBID_CROSS_MOUNT:
+			*(bool *)ret = (s->internal_flags & cfForbidCrossMount) != 0;
+			break;
 		default:
 			errno = EINVAL;
 			ret = NULL;
@@ -3206,6 +3242,10 @@ int copyfile_state_set(copyfile_state_t s, uint32_t flag, const void * thing)
 			s->copyIntent = *(xattr_operation_intent_t*)thing;
 			break;
 #endif
+		case COPYFILE_STATE_FORBID_CROSS_MOUNT:
+			if (*(const bool *)thing)
+				s->internal_flags |= cfForbidCrossMount;
+			break;
 		default:
 			errno = EINVAL;
 			return -1;
