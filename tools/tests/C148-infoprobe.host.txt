@@ -1,0 +1,145 @@
+G ADDRFAMILY val=1 msg=Address family for nodename not supported
+G AGAIN val=2 msg=Temporary failure in name resolution
+G BADFLAGS val=3 msg=Invalid value for ai_flags
+G FAIL val=4 msg=Non-recoverable failure in name resolution
+G FAMILY val=5 msg=ai_family not supported
+G MEMORY val=6 msg=Memory allocation failure
+G NODATA val=7 msg=No address associated with nodename
+G NONAME val=8 msg=nodename nor servname provided, or not known
+G SERVICE val=9 msg=servname not supported for ai_socktype
+G SOCKTYPE val=10 msg=ai_socktype not supported
+G SYSTEM val=11 msg=System error
+G BADHINTS val=12 msg=Bad hints
+G PROTOCOL val=13 msg=ai_protocol not supported
+G OVERFLOW val=14 msg=argument buffer overflow
+G zero msg=Unknown error
+G unknown msg=Unknown error
+G negative msg=Unknown error
+H hstrerror -2 msg=Resolver internal error
+H hstrerror -1 msg=Resolver internal error
+H hstrerror 0 msg=Resolver Error 0 (no error)
+H hstrerror 1 msg=Unknown host
+H hstrerror 2 msg=Host name lookup failure
+H hstrerror 3 msg=Unknown server error
+H hstrerror 4 msg=No address associated with name
+H hstrerror 5 msg=Unknown resolver error
+H hstrerror 6 msg=Unknown resolver error
+H hstrerror 16 msg=Unknown resolver error
+H hstrerror 255 msg=Unknown resolver error
+H herror ctx=prog h_errno=1 out=prog:\x20Unknown\x20host\x0a
+H herror ctx=(empty) h_errno=2 out=Host\x20name\x20lookup\x20failure\x0a
+H herror ctx=(null) h_errno=0 out=Resolver\x20Error\x200\x20(no\x20error)\x0a
+H herror ctx=x h_errno=3 out=x:\x20Unknown\x20server\x20error\x0a
+H herror ctx=x h_errno=4 out=x:\x20No\x20address\x20associated\x20with\x20name\x0a
+H herror ctx=x h_errno=5 out=x:\x20Unknown\x20resolver\x20error\x0a
+H herror ctx=x h_errno=6 out=x:\x20Unknown\x20resolver\x20error\x0a
+E aton 0:1:2:3:4:5 => 0:1:2:3:4:5
+E aton ff:ff:ff:ff:ff:ff => ff:ff:ff:ff:ff:ff
+E aton 8:0:20:1:17:c8 => 8:0:20:1:17:c8
+E aton 08:00:2b:01:02:03 => 8:0:2b:1:2:3
+E aton \x201:2:3:4:5:6 => 1:2:3:4:5:6
+E aton 1:2:3:4:5:6:7 => 1:2:3:4:5:6
+E aton 1:2:3:4:5 => NULL
+E aton  => NULL
+E aton zz:1:2:3:4:5 => NULL
+E aton 1:2:3:4:5:1ff => 1:2:3:4:5:ff
+E aton 0x1:0x2:0x3:0x4:0x5:0x6 => 1:2:3:4:5:6
+E aton 1::2:3:4:5 => NULL
+E aton 1:2:3:4:5:6x => 1:2:3:4:5:6
+E ntoa pat0 => 0:0:0:0:0:0
+E ntoa pat1 => ff:ff:ff:ff:ff:ff
+E ntoa pat2 => 0:1:2:ab:cd:ef
+E ntoa pat3 => a:b:c:d:e:f
+E line 8:0:20:1:17:c8\x20krypton r=0 addr=0800200117c8 host=krypton
+E line 1:2:3:4:5:6\x20host\x20extra r=0 addr=010203040506 host=host
+E line 1:2:3:4:5:6 r=1 addr=000000000000 host=
+E line bad\x20line\x20here r=6 addr=000000000000 host=
+E line  r=8 addr=000000000000 host=
+E line 1:2:3:4:5:6\x20 r=1 addr=000000000000 host=
+O0 space n0=20 n1=20 n5=20 n8=28 n9=28 n16=36 n40=60
+O1 init dst r=0 cmsgtype=50
+O1 init hop2292 r=-1 cmsgtype=-1
+O1 init type0 r=-1 nonnull=0
+O hop init type=49 r=0 nonnull=1 len=12 level=41
+O hop cmsgtype=49
+O hop append pad1 r=0 len=20
+O hop append padn r=0 len=28
+O hop append ra r=0 len=36
+O hop append jumbo r=0 len=44
+O hop append multx3 r=-1 len=44
+O hop append plusy9 r=-1 len=44
+O hop alloc nonnull=1 len=52
+O hop hdrlen=4 data=000400010300000001000104000000000502aabb01020000c2040000010001000100630212340100
+O hop next 0 type=0 len=0
+O hop next 1 type=1 len=3
+O hop next 2 type=1 len=0
+O hop next 3 type=1 len=4
+O hop next 4 type=5 len=2
+O hop next 5 type=1 len=2
+O hop next 6 type=194 len=4
+O hop next 7 type=1 len=0
+O hop next 8 type=1 len=0
+O hop next 9 type=99 len=2
+O hop next 10 type=1 len=0
+O hop next 11 r=-1 null=1
+O hop find jumbo r=0 type=194
+O hop find 0x63 r=0 type=99
+O hop find none r=-1 null=1
+O7 badtype skipped init=-1
+D0 init len0=-1 len7=-1
+D0 init len40 r=2 hdrlen=4
+D1 append jumbo off=8 nonnull=1
+D1 setval n=4
+D2 append 0x63 off=13 nonnull=1
+D3 append type1=-1 len256=-1 align3=-1 align8len4=-1
+D4 finish=16 data=0004c204000000016303deadbe010100000000000000000000000000000000000000000000000000
+D5 next 0 off=8 type=194 len=4
+D5 next 1 off=13 type=99 len=3
+D5 next 2 end
+D6 find jumbo off=8 len=4 nonnull=1
+D7 getval n=4 v=01000000
+D6 find 0x63 off=13 len=3 nonnull=1 data=deadbe
+D6 find none off=-1 null=1
+D8 init16=2 append_toobig=-1
+R0 space seg0=0 seg1=36 seg2=52 seg5=100 seg23=388 seg24=0
+R0 space type99=0
+R1 init nonnull=1 len=20 level=41 type=24
+R1 hdr nxt=0 len=0 type=0 segleft=0
+R2 add a1 r=0 len=36 segments=1
+R2 add a2 r=0 len=52 segments=2
+R2 add a3 r=0 len=68 segments=3
+R3 add strict r=-1 len=68
+R3 add flags7 r=-1
+R4 getaddr -1 NULL
+R4 getaddr 0 NULL
+R4 getaddr 1 a2
+R4 getaddr 2 a3
+R4 getaddr 3 other
+R5 getflags -1 = -1
+R5 getflags 0 = 0
+R5 getflags 1 = 0
+R5 getflags 2 = 0
+R5 getflags 3 = 0
+R6 lasthop loose r=0
+R6 getflags seg0=0 seg2=0
+R6 lasthop strict r=-1
+R7 add_more ok=20 segleft=23 segments=23 getaddr24=NULL
+R8 init type99 nonnull=0
+S0 space seg-1=0 seg0=8 seg1=24 seg2=40 seg5=88 seg127=2040 seg128=0 type99=0
+S1 init nonnull=1 nxt=0 len=6 type=0 segleft=0
+S1 init short=0 segneg=0 type99=0
+S2 add a1 r=0 segleft=1
+S2 add a2a3 r=0 segleft=3 segments=3
+S3 add overflow r=-1 segleft=3
+S4 getaddr -1 NULL
+S4 getaddr 0 a1
+S4 getaddr 1 a2
+S4 getaddr 2 a3
+S4 getaddr 3 NULL
+S4 getaddr 4 NULL
+S5 reverse r=0 segleft=3
+S5 rev addr 0 a3
+S5 rev addr 1 a2
+S5 rev addr 2 a1
+S6 inplace r=0 segleft=3 first=a3
+S7 segments empty=3
