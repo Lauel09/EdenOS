@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - F87 gate PASS: IOSurface breadth 9 (align 32-bit wrap, alloc/plane fit geometry, typed-value key, live wiring count, task-port lookup; 149-line host golden, warm PASS x2)
 ## 2026-12-15 - F73 gate PASS: Foundation breadth 8 (wss:// TLS NSURLSession stream secure connections + real Mach-backed NSMachPort; REQ-RUN cold r3 PASS + warm r4 2/2 incl F53-gate)
 ## 2026-12-15 - K14 gate PASS: kernel sysconf ARG_MAX=1048576 + getdtablesize min(cur,maxfilesperproc) (arm64-guarded, x86_64 untouched; REQ-RUN cold 8/8 x2, ladder R1-R9 PASS, kernel 95188a0f)
 ## 2026-12-15 - B56 gate PASS: Security breadth 15 (SecTrustCopyResult multi-failure collection, CopyValues extension tails, SecKeyGenerateSymmetric/CreateFromData symmetric keys, SecIdentity sentinel -25300; 1978-line host golden, warm PASS x2)
