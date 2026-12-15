@@ -1248,6 +1248,11 @@ tiny_free_no_lock(rack_t *rack, magazine_t *tiny_mag_ptr, mag_index_t mag_index,
 	// Check that the region cookie is intact.
 	region_check_cookie(region, &REGION_COOKIE_FOR_TINY_REGION(region));
 
+	// Host-pinned: macOS zeroes freed blocks up to ZERO_ON_FREE_LIMIT.
+	if (!(rack->debug_flags & MALLOC_DO_SCRIBBLE) && original_size <= ZERO_ON_FREE_LIMIT) {
+		memset(ptr, 0, original_size);
+	}
+
 	// We try to coalesce this block with the preceeding one
 	previous = tiny_previous_preceding_free(ptr, &previous_msize);
 	if (previous) {
@@ -2407,6 +2412,8 @@ free_tiny(rack_t *rack, void *ptr, region_t tiny_region, size_t known_size,
 
 			if ((rack->debug_flags & MALLOC_DO_SCRIBBLE) && msize) {
 				memset(ptr, SCRABBLE_BYTE, TINY_BYTES_FOR_MSIZE(msize));
+			} else if (msize && TINY_BYTES_FOR_MSIZE(msize) <= ZERO_ON_FREE_LIMIT) {
+				memset(ptr, 0, TINY_BYTES_FOR_MSIZE(msize));
 			}
 
 			tiny_mag_ptr->mag_last_free = ptr;

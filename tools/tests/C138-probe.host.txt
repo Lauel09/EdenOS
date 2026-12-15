@@ -1,0 +1,14 @@
+c138.zero.100=1
+c138.zero.1000=1
+c138.zero.4000=1
+c138.zero.8192=1
+c138.keep.8193=1
+c138.keep.12000=1
+c138.keep.20000=1
+c138.definite.zero=1
+c138.definite.keep=1
+c138.reuse.1000=1
+c138.batch.free=1,4
+c138.calloc=1
+c138.zone.check=1
+C138-DONE n=13

@@ -111,6 +111,13 @@
 #define VM_COPY_THRESHOLD (2 * 1024 * 1024)
 
 /*
+ * Host-pinned (C138): macOS zeroes freed blocks whose size class is at most
+ * this many bytes; larger blocks keep their contents. Measured on the macOS
+ * host: a 8192-byte class is zeroed, a 10240-byte class is not.
+ */
+#define ZERO_ON_FREE_LIMIT (8 * 1024)
+
+/*
  * <rdar://problem/6881926&27190324> Extremely old versions of Microsoft Word
  * (and, subsequently, versions of Adobe apps) required the Leopard behaviour
  * where LARGE allocations were zero-filled prior to returning them to the
