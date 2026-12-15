@@ -1,0 +1,4 @@
+C117MORE-BEGIN
+C117MORE main_direct alive=0 sig=6 msg_eq=1
+C117MORE act_criteria got=1 nonnull=0
+C117MORE-DONE

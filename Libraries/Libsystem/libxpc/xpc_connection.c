@@ -27,6 +27,9 @@
  */
 
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <mach-o/dyld.h>
 #include <sys/bsm/audit.h>
 #include <bsm/libbsm.h>
 #include <errno.h>
@@ -35,6 +38,8 @@
 #include <pthread.h>
 #include <Block.h>
 #include "xpc_internal.h"
+
+extern char *strstr(const char *, const char *);
 
 #define XPC_CONNECTION_NEXT_ID(conn) (atomic_fetch_add(&conn->xc_last_id, 1))
 
@@ -968,7 +973,27 @@ xpc_endpoint_create(xpc_connection_t connection)
 void
 xpc_main(xpc_connection_handler_t handler)
 {
+	char exe_path[1024];
+	uint32_t exe_size = sizeof(exe_path);
+	bool in_service = getenv("XPC_SERVICE_NAME") != NULL;
 
+	(void)handler;
+	/* Host probes (C117 explore12): a direct run (not launched by
+	 * launchd as a service) prints the message to stderr and
+	 * aborts, even with XPC_SERVICE_NAME set or inside a .xpc
+	 * bundle path. Eden has no launchd-service marker in libxpc;
+	 * the .xpc executable path / service env var stands in for
+	 * the launchd-spawned context so real services still enter
+	 * dispatch_main, while plain binaries match the host abort. */
+	if (!in_service &&
+	    _NSGetExecutablePath(exe_path, &exe_size) == 0 &&
+	    strstr(exe_path, ".xpc/") != NULL)
+		in_service = true;
+	if (!in_service) {
+		fprintf(stderr,
+		    "An XPC Service cannot be run directly.\n");
+		abort();
+	}
 	dispatch_main();
 }
 
@@ -976,16 +1001,46 @@ xpc_main(xpc_connection_handler_t handler)
 extern void _vproc_transaction_begin(void);
 extern void _vproc_transaction_end(void);
 
+static int xpc_tx_depth;
+static bool xpc_tx_interrupted;
+
 void
 xpc_transaction_begin(void)
 {
+	xpc_tx_depth++;
+	xpc_tx_interrupted = false;
 	_vproc_transaction_begin();
 }
 
 void
 xpc_transaction_end(void)
 {
+	if (xpc_tx_depth > 0)
+		xpc_tx_depth--;
 	_vproc_transaction_end();
+}
+
+/* Host probes (C117): with no transaction outstanding (or clean
+ * exit interrupted), try_exit_clean exits the process with
+ * status 0; while a transaction is open it returns false. */
+bool
+xpc_transaction_try_exit_clean(void)
+{
+	if (xpc_tx_depth == 0 && !xpc_tx_interrupted)
+		exit(0);
+	return (false);
+}
+
+void
+xpc_transaction_exit_clean(void)
+{
+	exit(0);
+}
+
+void
+xpc_transaction_interrupt_clean_exit(void)
+{
+	xpc_tx_interrupted = true;
 }
 
 static void

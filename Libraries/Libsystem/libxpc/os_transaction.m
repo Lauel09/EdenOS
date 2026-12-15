@@ -21,6 +21,7 @@
 	char *_description;
 	uint64_t _timestamp;
 	vproc_transaction_t _vt;
+	void *_ra;
 }
 @end
 
@@ -50,6 +51,7 @@ os_transaction_create(const char *description)
 			memcpy(t->_description, description, n);
 	}
 	t->_timestamp = mach_absolute_time();
+	t->_ra = __builtin_return_address(0);
 	t->_vt = vproc_transaction_begin(NULL);
 	return (os_transaction_t)t;
 }
@@ -58,6 +60,30 @@ const char *
 os_transaction_get_description(os_transaction_t transaction)
 {
 	return transaction ? ((OS_os_transaction *)transaction)->_description : NULL;
+}
+
+/* Host probe (C117): a copy of the creation description. */
+char *
+os_transaction_copy_description(os_transaction_t transaction)
+{
+	const char *d = os_transaction_get_description(transaction);
+	char *copy;
+	size_t n;
+
+	if (d == NULL)
+		return (NULL);
+	n = strlen(d) + 1;
+	copy = malloc(n);
+	if (copy != NULL)
+		memcpy(copy, d, n);
+	return (copy);
+}
+
+void *
+os_transaction_get_ra(os_transaction_t transaction)
+{
+	return (transaction != NULL ?
+	    ((OS_os_transaction *)transaction)->_ra : NULL);
 }
 
 uint64_t
