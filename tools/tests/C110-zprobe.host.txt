@@ -1,0 +1,29 @@
+c110.jmp.size=jmp=192 sigjmp=196
+c110.setjmp.0=n=0
+c110.setjmp.5=n=1
+c110.setjmp.zero.0=n=0
+c110.setjmp.zero.1=n=2
+c110.sigsetjmp.0=
+c110.sigsetjmp.7=
+c110.atexit.order=[321] status=0
+c110.popen=[hi] status=0
+c110.system=status=3
+c110.hcreate=1
+c110.hsearch.enter=ok=1
+c110.hsearch.find=data=1
+c110.hsearch.miss=null=1
+c110.radixsort=apple banana fig kiwi pear
+c110.sradixsort=a1 a2 b1 b2 c0
+c110.insque=[123]
+c110.remque=[13]
+c110.lfind.hit=off=2
+c110.lfind.miss=null=1
+c110.lsearch.add=off=3 n=4
+c110.setenv=0
+c110.setenv.get=one
+c110.setenv.over=0
+c110.setenv.over.get=one
+c110.putenv=0
+c110.putenv.get=put
+c110.unsetenv=0
+c110.unsetenv.get=null=1

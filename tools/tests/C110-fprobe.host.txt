@@ -1,0 +1,124 @@
+c110.fts.phys.0=. D lvl=0 mode=0000700
+c110.fts.phys.1=./a D lvl=1 mode=0000755
+c110.fts.phys.2=./a/f1 F lvl=2 mode=0000644
+c110.fts.phys.3=./a/f2 F lvl=2 mode=0000644
+c110.fts.phys.4=./a DP lvl=1 mode=0000000
+c110.fts.phys.5=./b D lvl=1 mode=0000755
+c110.fts.phys.6=./b/sub D lvl=2 mode=0000755
+c110.fts.phys.7=./b/sub/g F lvl=3 mode=0000644
+c110.fts.phys.8=./b/sub DP lvl=2 mode=0000000
+c110.fts.phys.9=./b DP lvl=1 mode=0000000
+c110.fts.phys.10=./link SL lvl=1 mode=0000755
+c110.fts.phys.11=./zfile F lvl=1 mode=0000644
+c110.fts.phys.12=. DP lvl=0 mode=0000000
+c110.fts.phys=closed=1
+c110.fts.logical.0=. D lvl=0 mode=0000700
+c110.fts.logical.1=./a D lvl=1 mode=0000755
+c110.fts.logical.2=./a/f1 F lvl=2 mode=0000644
+c110.fts.logical.3=./a/f2 F lvl=2 mode=0000644
+c110.fts.logical.4=./a DP lvl=1 mode=0000000
+c110.fts.logical.5=./b D lvl=1 mode=0000755
+c110.fts.logical.6=./b/sub D lvl=2 mode=0000755
+c110.fts.logical.7=./b/sub/g F lvl=3 mode=0000644
+c110.fts.logical.8=./b/sub DP lvl=2 mode=0000000
+c110.fts.logical.9=./b DP lvl=1 mode=0000000
+c110.fts.logical.10=./link F lvl=1 mode=0000644
+c110.fts.logical.11=./zfile F lvl=1 mode=0000644
+c110.fts.logical.12=. DP lvl=0 mode=0000000
+c110.fts.logical=closed=1
+c110.fts.seedot.0=. D lvl=0 mode=0000700
+c110.fts.seedot.1=./. DOT lvl=1 mode=0000000
+c110.fts.seedot.2=./.. DOT lvl=1 mode=0000000
+c110.fts.seedot.3=./a D lvl=1 mode=0000755
+c110.fts.seedot.4=./a/. DOT lvl=2 mode=0000000
+c110.fts.seedot.5=./a/.. DOT lvl=2 mode=0000000
+c110.fts.seedot.6=./a/f1 F lvl=2 mode=0000644
+c110.fts.seedot.7=./a/f2 F lvl=2 mode=0000644
+c110.fts.seedot.8=./a DP lvl=1 mode=0000000
+c110.fts.seedot.9=./b D lvl=1 mode=0000755
+c110.fts.seedot.10=./b/. DOT lvl=2 mode=0000000
+c110.fts.seedot.11=./b/.. DOT lvl=2 mode=0000000
+c110.fts.seedot.12=./b/sub D lvl=2 mode=0000755
+c110.fts.seedot.13=./b/sub/. DOT lvl=3 mode=0000000
+c110.fts.seedot.14=./b/sub/.. DOT lvl=3 mode=0000000
+c110.fts.seedot.15=./b/sub/g F lvl=3 mode=0000644
+c110.fts.seedot.16=./b/sub DP lvl=2 mode=0000000
+c110.fts.seedot.17=./b DP lvl=1 mode=0000000
+c110.fts.seedot.18=./link SL lvl=1 mode=0000755
+c110.fts.seedot.19=./zfile F lvl=1 mode=0000644
+c110.fts.seedot.20=. DP lvl=0 mode=0000000
+c110.fts.seedot=closed=1
+c110.fts.nostat.0=. D lvl=0 mode=0000000
+c110.fts.nostat.1=./a D lvl=1 mode=0000000
+c110.fts.nostat.2=./a/f1 NSOK lvl=2 mode=0000000
+c110.fts.nostat.3=./a/f2 NSOK lvl=2 mode=0000000
+c110.fts.nostat.4=./a DP lvl=1 mode=0000000
+c110.fts.nostat.5=./b D lvl=1 mode=0000000
+c110.fts.nostat.6=./b/sub D lvl=2 mode=0000000
+c110.fts.nostat.7=./b/sub/g NSOK lvl=3 mode=0000000
+c110.fts.nostat.8=./b/sub DP lvl=2 mode=0000000
+c110.fts.nostat.9=./b DP lvl=1 mode=0000000
+c110.fts.nostat.10=./link NSOK lvl=1 mode=0000000
+c110.fts.nostat.11=./zfile NSOK lvl=1 mode=0000000
+c110.fts.nostat.12=. DP lvl=0 mode=0000000
+c110.fts.nostat=closed=1
+c110.fts.children.dir.0=.
+c110.fts.children.entry.0.0=a D
+c110.fts.children.entry.0.1=b D
+c110.fts.children.entry.0.2=link SL
+c110.fts.children.entry.0.3=zfile F
+c110.fts.children.dir.1=./a
+c110.fts.children.entry.1.0=f1 F
+c110.fts.children.entry.1.1=f2 F
+c110.fts.set.a=r=0
+c110.fts.children.closed=1
+c110.rp.file=ret=ok errno=0 [/a/f1]
+c110.rp.buf=ret=ok errno=0 [/a/f1]
+c110.rp.link=ret=ok errno=0 [/a/f1]
+c110.rp.dir=ret=ok errno=0 [/a]
+c110.rp.dirslash=ret=ok errno=0 [/a]
+c110.rp.dslash=ret=ok errno=0 [/a/f1]
+c110.rp.dots=ret=ok errno=0 [/a/f2]
+c110.rp.missing=ret=null errno=2 []
+c110.rp.empty=ret=null errno=2 []
+c110.rp.notdir=ret=ok errno=0 []
+c110.rp.abs=ret=ok errno=0 [/]
+c110.rp.dotdot=ret=ok errno=0 []
+c110.gd.full=2020-01-02 03:04:05 wd=4 yd=1 dst=0 tz=0
+c110.gd.words=2020-01-02 03:04:05 wd=4 yd=1 dst=0 tz=0
+c110.gd.time=2026-12-15 23:59:58 wd=2 yd=348 dst=0 tz=0
+c110.gd.bad=null err=7
+c110.gd.empty=null err=7
+c110.gd.nomask=null err=1
+c110.we.doofs=r=0 errno=0 c=2
+c110.we.doofs.w.0=[(null)]
+c110.we.doofs.w.1=[(null)]
+c110.we.doofs.w.2=[(null)]
+c110.we.doofs.w.3=[a]
+c110.we.doofs.w.4=[b]
+c110.we.append1=r=0 errno=0 c=1
+c110.we.append1.w.0=[a]
+c110.we.append2=r=0 errno=0 c=3
+c110.we.append2.w.0=[a]
+c110.we.append2.w.1=[b]
+c110.we.append2.w.2=[c]
+c110.we.reuse1=r=0 errno=0 c=3
+c110.we.reuse1.w.0=[a]
+c110.we.reuse1.w.1=[b]
+c110.we.reuse1.w.2=[c]
+c110.we.reuse2=r=0 errno=0 c=1
+c110.we.reuse2.w.0=[d]
+c110.we.nocmd.dollar=r=3 errno=0 c=0
+c110.we.nocmd.tick=r=3 errno=0 c=0
+c110.we.undef=r=2 errno=0 c=0
+c110.we.var=r=0 errno=0 c=1
+c110.we.var.w.0=[hello/hello]
+c110.we.quote=r=0 errno=0 c=3
+c110.we.quote.w.0=[a b]
+c110.we.quote.w.1=[c d]
+c110.we.quote.w.2=[e f]
+c110.we.badchar.semi=r=1 errno=0 c=0
+c110.we.badchar.amp=r=1 errno=0 c=0
+c110.we.badchar.pipe=r=1 errno=0 c=0
+c110.we.badchar.lt=r=1 errno=0 c=0
+c110.we.badchar.brace=r=1 errno=0 c=0

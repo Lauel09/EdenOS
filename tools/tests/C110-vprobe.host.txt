@@ -1,0 +1,49 @@
+c110.memstream.partial=size=3 [abc]
+c110.memstream.final=size=4 [aXYz]
+c110.fmemopen.w=16:68656c6c6f0051515151515151515151
+c110.fmemopen.a=12:68656c6c6f2b2b0051515151
+c110.fmemopen.r=[hel]
+c110.setvbuf.bf=0
+c110.setvbuf.bf.data=[full]
+c110.setvbuf.nbf=0
+c110.setvbuf.nbf.data=[full-raw] size=8
+c110.setvbuf.lbf=0
+c110.setvbuf.lbf.data=[full-rawline\n]
+c110.funopen.open=ok=1
+c110.funopen.write=n=3 w=1 s=0
+c110.funopen.seek=0
+c110.funopen.read=n=3 [abc]
+c110.funopen.close=c=1 r=1 w=1 s=1
+c110.fwide.init=1
+c110.fwide.after=1
+c110.fwide.set=1
+c110.wmemstream=len=2
+c110.fgetpos.get=97
+c110.fgetpos.set=0
+c110.fgetpos.after=97
+c110.ungetc.1=90
+c110.ungetc.2=89
+c110.ungetc.read=Y
+c110.dprintf.ret=5
+c110.dprintf.data=[d 5 m]
+c110.getopt_long=[a::2 b:val:4 L:x:6 O:y:7 F::8 ] optind=8
+c110.getopt_long.abbrev=[L:z:2 F::3 ] optind=3
+c110.qsort_r=calls>0=1 order=1234567
+c110.heapsort=1234567
+c110.bsearch.hit=off=4
+c110.bsearch.miss=null=1
+c110.tfind.hit=8
+c110.tfind.miss=null=1
+c110.twalk.0=1 lvl=1
+c110.twalk.1=2 lvl=2
+c110.twalk.2=5 lvl=0
+c110.twalk.3=8 lvl=1
+c110.twalk.4=9 lvl=2
+c110.scandir.n=3
+c110.scandir.0=a
+c110.scandir.1=b
+c110.scandir.2=d
+c110.scandir.nosort=6
+c110.spawn.ret=0
+c110.spawn.status=0
+c110.spawn.out=[hi]

@@ -1,0 +1,59 @@
+c110.getline.mixed.0=2:610a
+c110.getline.mixed.1=3:62620a
+c110.getline.mixed.2=3:636363
+c110.getline.mixed.3=i=3 r=-1 errno=0 eof=1 err=0 cap=4
+c110.getdelim.colon.0=1:3a
+c110.getdelim.colon.1=1:3a
+c110.getdelim.colon.2=2:783a
+c110.getdelim.colon.3=2:797a
+c110.getdelim.colon.4=i=4 r=-1 errno=0 eof=1 err=0 cap=4
+c110.getline.nul.0=4:6100620a
+c110.getline.nul.1=2:6300
+c110.getline.nul.2=i=2 r=-1 errno=0 eof=1 err=0 cap=8
+c110.getline.empty.0=1:00
+c110.getline.empty.1=i=1 r=-1 errno=0 eof=1 err=0 cap=2
+c110.getline.grow.r=r=17 errno=0 cap=32
+c110.getline.grow.hex=17:303132333435363738396162636465660a
+c110.getline.presized.r=r=17 errno=0 cap=32
+c110.getline.presized.hex=17:303132333435363738396162636465660a
+c110.getline.n0.r=r=2 errno=0 cap=4
+c110.getline.n0.hex=2:780a
+c110.getline.wronly=r=-1 errno=9 err=1
+c110.strtok_r.0=a
+c110.strtok_r.1=b
+c110.strtok_r.2=c
+c110.strtok_r.end=next=0
+c110.strsep.0=a
+c110.strsep.1=
+c110.strsep.2=b
+c110.strsep.3=
+c110.strsep.end=p=1
+c110.strsep.empty=tok= next=1
+c110.strnlen.short=3
+c110.strnlen.long=3
+c110.stpncpy=off=2 tail=000000 ab
+c110.strndup=abc
+c110.memccpy.hit=off=4 c=d
+c110.memccpy.miss=null=1
+c110.strlcpy.size0=3
+c110.strlcpy.size1=3 s=
+c110.strlcpy.trunc=8 s=abcd
+c110.strlcat.trunc=8 s=abcd
+c110.strlcat.size0=1 s=ab
+c110.strmode.0755=?rwxr-xr-x 
+c110.strmode.file=-rw-r--r-- 
+c110.strmode.sock=lrwxrwxrwx 
+c110.strmode.0=?--------- 
+c110.strerror.0=Undefined error: 0
+c110.strerror.1=Operation not permitted
+c110.strerror.2=No such file or directory
+c110.strerror.22=Invalid argument
+c110.strerror.34=Result too large
+c110.strerror.86=Bad CPU type in executable
+c110.strsignal.1=Hangup: 1
+c110.strsignal.2=Interrupt: 2
+c110.strsignal.11=Segmentation fault: 11
+c110.strsignal.15=Terminated: 15
+c110.strsignal.31=User defined signal 2: 31
+c110.strerror.unknown=Unknown error: 4096
+c110.strsignal.unknown=Unknown signal: 4096

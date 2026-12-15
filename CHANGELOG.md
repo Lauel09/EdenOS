@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - C110 gate PASS: libsystem_c breadth 6 (getline/strfmon/fts/regex/ACL-text probes; 521 host-golden checks, warm 9/9, no source change needed)
 ## 2026-12-15 - F82 gate PASS: IOSurface breadth 6 (purgeable/use-count/lock semantics, 3-plane layout, lookup races, max/align 141 keys; 182 host-golden checks, warm 1/1)
 ## 2026-12-15 - C108 gate PASS: libxpc breadth 4 (peer connection destruction, cancel serialization, sync send-with-reply, endpoint transfer, activity CHECK_IN; host-golden xpc probe 4/4 warm)
 ## 2026-12-15 - F79 gate PASS: IOSurface breadth 5 (creation matrix, lock edges, lookup paths, purge states, property max/align 47 keys, compressed planes; 174 host-golden checks, warm 1/1)

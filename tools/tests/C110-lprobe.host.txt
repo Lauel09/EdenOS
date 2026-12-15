@@ -1,0 +1,35 @@
+c110.loc.obj.C=ok=1
+c110.loc.global.utf8=[UTF-8] [UTF-8]
+c110.global.iswalpha=1
+c110.global.mbrtowc=2
+c110.global.mbstowcs=1
+c110.global.codeset=UTF-8
+c110.global.wcwidth=1
+c110.global.wctomb.x=2
+c110.global.wctomb=2:c3a9
+c110.l.iswalpha=0
+c110.l.iswdigit=1
+c110.l.iswspace=1
+c110.l.iswpunct=1
+c110.l.towupper=e9
+c110.l.wcwidth=-1
+c110.l.isalpha=1
+c110.l.isdigit=1
+c110.l.toupper=A
+c110.l.strcoll=1
+c110.l.strxfrm=3
+c110.l.strtod=1.50
+c110.l.strtol=42
+c110.l.strcasecmp=1
+c110.l.codeset=US-ASCII
+c110.l.radix=.
+c110.l.crncystr=
+c110.l.dtfmt=%a %b %e %H:%M:%S %Y
+c110.l.strfmon=r=7 errno=0 [1234.56]
+c110.l.mbrtowc=1
+c110.l.mbstowcs=1
+c110.loc.global.c=[C]
+c110.c.printf.group=[1234567]
+c110.c.remote.code=US-ASCII
+c110.c.iswalpha=0
+c110.c.mbrtowc=1
