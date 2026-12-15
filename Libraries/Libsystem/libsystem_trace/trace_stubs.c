@@ -7,6 +7,8 @@
 #include <unistd.h>
 #include <mach/mach_time.h>
 #include <sys/uio.h>
+#include <sys/sysctl.h>
+#include <sys/time.h>
 
 void
 RTBinIndexForType(void)
@@ -218,17 +220,28 @@ _os_trace_fdscandir_b(void)
 const void *
 _os_trace_get_boot_uuid(void)
 {
-    /* Host probe: returns a pointer to 16 stable boot-uuid bytes.  The
-     * guest has no host uuid source; seed once from time/pid. */
+    /* Host probe: the first 16 bytes of the kern.bootsessionuuid string
+     * (ASCII), stable across processes; a boottime-seeded fallback when the
+     * sysctl is absent. */
     static unsigned char uuid[16];
     static int ready;
     if (!ready) {
-        uint64_t x = mach_absolute_time()
-            ^ ((uint64_t)(uintptr_t)&uuid)
-            ^ ((uint64_t)getpid() << 32);
-        for (int i = 0; i < 16; i++) {
-            x = x * 6364136223846793005ULL + 1442695040888963407ULL;
-            uuid[i] = (unsigned char)(x >> 56);
+        char str[64];
+        size_t n = sizeof(str);
+        if (sysctlbyname("kern.bootsessionuuid", str, &n, NULL, 0) == 0
+            && n > 16) {
+            memcpy(uuid, str, 16);
+        } else {
+            struct timeval bt;
+            size_t bn = sizeof(bt);
+            uint64_t x = ((uint64_t)getpid() << 32)
+                ^ (uint64_t)(uintptr_t)&uuid;
+            if (sysctlbyname("kern.boottime", &bt, &bn, NULL, 0) == 0)
+                x = ((uint64_t)bt.tv_sec << 32) ^ (uint64_t)bt.tv_usec;
+            for (int i = 0; i < 16; i++) {
+                x = x * 6364136223846793005ULL + 1442695040888963407ULL;
+                uuid[i] = (unsigned char)(x >> 56);
+            }
         }
         ready = 1;
     }

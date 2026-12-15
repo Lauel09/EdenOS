@@ -86,6 +86,7 @@ extern bool os_log_type_enabled(os_log_t oslog, os_log_type_t type);
 extern bool os_signpost_enabled(os_log_t log);
 
 void _libtrace_emit(struct os_log_s* log, os_log_type_t type, const char* msg);
+bool _libtrace_dt_mode(void);
 void _libtrace_expand(const char* format, const uint8_t* buf, uint32_t size,
     int saved_errno, bool show_private, char* out, size_t outsz);
 

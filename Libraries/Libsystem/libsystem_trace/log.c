@@ -348,8 +348,6 @@ uint8_t* os_log_pack_fill(void* pack,
     return payload;
 }
 
-static bool log_dt_mode(void);
-
 void os_log_pack_send(os_log_pack_t pack,
     os_log_t log,
     os_log_type_t type)
@@ -359,7 +357,7 @@ void os_log_pack_send(os_log_pack_t pack,
     const char *fmt = pack->olp_format;
     char msg[4096];
     _libtrace_expand(fmt, (const uint8_t *)(fmt + strlen(fmt) + 1),
-        2048, errno, log_dt_mode(), msg, sizeof(msg));
+        2048, errno, _libtrace_dt_mode(), msg, sizeof(msg));
     _libtrace_emit((struct os_log_s *)log, type, msg);
 }
 
@@ -418,15 +416,15 @@ load_le(const uint8_t* p, uint16_t n)
     return v;
 }
 
-static bool
-log_dt_mode(void)
+__attribute__((visibility("hidden")))
+bool
+_libtrace_dt_mode(void)
 {
     static int cached = -1;
-    if (cached < 0) {
-        const char* e = getenv("OS_ACTIVITY_DT_MODE");
-        cached = (e && *e && strcmp(e, "0") && strcasecmp(e, "NO")
-            && strcasecmp(e, "false")) ? 1 : 0;
-    }
+    if (cached < 0)
+        /* Host: the variable's presence enables debug output, whatever its
+         * value (even "" or "0"); unset disables it. */
+        cached = getenv("OS_ACTIVITY_DT_MODE") ? 1 : 0;
     return cached != 0;
 }
 
@@ -556,6 +554,45 @@ log_append(char** o, char* end, const char* s, size_t n)
     *o += n;
 }
 
+static void
+log_appendf(char** o, char* end, const char* fmt, ...)
+{
+    size_t avail = (size_t)(end - *o) + 1;
+    va_list ap;
+    int n;
+
+    va_start(ap, fmt);
+    n = vsnprintf(*o, avail, fmt, ap);
+    va_end(ap);
+    if (n <= 0)
+        return;
+    if ((size_t)n >= avail)
+        *o = end;
+    else
+        *o += n;
+}
+
+/* Render one string argument with its printf spec.  Host os_log ignores a
+ * zero precision on %s ("%.0s" prints the whole string), so drop it. */
+static void
+log_append_string(char** o, char* end, const char* spec, const char* str)
+{
+    char spec2[64];
+    char fmt2[80];
+    size_t n;
+
+    if (!str) {
+        log_appendf(o, end, "(null)");
+        return;
+    }
+    snprintf(spec2, sizeof(spec2), "%s", spec);
+    n = strlen(spec2);
+    if (n >= 2 && spec2[n - 1] == '0' && spec2[n - 2] == '.')
+        spec2[n - 2] = '\0';
+    snprintf(fmt2, sizeof(fmt2), "%ss", spec2);
+    log_appendf(o, end, fmt2, str);
+}
+
 __attribute__((visibility("hidden")))
 void
 _libtrace_expand(const char* format, const uint8_t* buf, uint32_t size,
@@ -578,46 +615,56 @@ _libtrace_expand(const char* format, const uint8_t* buf, uint32_t size,
             continue;
         }
         const char* p = f + 1;
-        bool annot_private = false, annot_public = false;
+        char ann[96];
+        ann[0] = '\0';
         if (*p == '{') {
             const char* e = strchr(p, '}');
             if (e) {
-                char ann[96];
                 size_t n = (size_t)(e - p - 1);
                 if (n >= sizeof(ann))
                     n = sizeof(ann) - 1;
                 memcpy(ann, p + 1, n);
                 ann[n] = '\0';
-                if (strstr(ann, "private"))
-                    annot_private = true;
-                if (strstr(ann, "public"))
-                    annot_public = true;
                 p = e + 1;
             }
         }
+        bool annot_private = strstr(ann, "private") != NULL;
+        bool annot_public = strstr(ann, "public") != NULL;
+        bool annot_errno = strstr(ann, "errno") != NULL;
+        bool annot_bool = strstr(ann, "BOOL") != NULL;
 
+        /* printf spec with flags, width/precision (resolving '*'), no length */
         char spec[64];
         size_t si = 0;
+        bool has_prec = false, prec_star = false;
         spec[si++] = '%';
-        while (*p && strchr("-+ #0'", *p) && si < 48)
+        while (*p && strchr("-+ #0'", *p) && si < 40)
             spec[si++] = *p++;
-        bool star_width = false, star_prec = false;
-        if (*p == '*') {
-            star_width = true;
-            p++;
-        } else {
-            while (isdigit((unsigned char)*p) && si < 52)
-                spec[si++] = *p++;
-        }
-        if (*p == '.') {
-            spec[si++] = '.';
-            p++;
+        for (int part = 0; part < 2; part++) {
             if (*p == '*') {
-                star_prec = true;
+                uint8_t d = 0;
+                uint16_t vs = 0;
+                const uint8_t* v = have_args
+                    ? log_argbuf_next(&a, &d, &vs) : NULL;
+                int sv = v ? (int)(int32_t)load_le(v, vs) : 0;
+                if (si < 50)
+                    si += (size_t)snprintf(spec + si, sizeof(spec) - si,
+                        "%d", sv);
                 p++;
+                if (part == 1)
+                    prec_star = true;
             } else {
-                while (isdigit((unsigned char)*p) && si < 56)
+                while (isdigit((unsigned char)*p) && si < 52) {
+                    if (part == 1)
+                        has_prec = true;
                     spec[si++] = *p++;
+                }
+            }
+            if (part == 0) {
+                if (*p != '.')
+                    break;
+                spec[si++] = '.';
+                p++;
             }
         }
         char lenmod[3] = { 0 };
@@ -628,23 +675,17 @@ _libtrace_expand(const char* format, const uint8_t* buf, uint32_t size,
         f = p;
         spec[si] = '\0';
 
-        int star_values[2] = { 0, 0 };
-        for (int s = 0; s < 2; s++) {
-            if ((s == 0 && star_width) || (s == 1 && star_prec)) {
-                uint8_t d = 0;
-                uint16_t vs = 0;
-                const uint8_t* v = have_args ? log_argbuf_next(&a, &d, &vs) : NULL;
-                star_values[s] = v ? (int)(int32_t)load_le(v, vs) : 0;
-                char tmp[16];
-                snprintf(tmp, sizeof(tmp), "%d", star_values[s]);
-                log_append(&o, end, tmp, strlen(tmp));
-            }
-        }
-
         uint8_t desc = 0;
         uint16_t vsize = 0;
         const uint8_t* value = NULL;
-        if (have_args)
+        /* clang encodes a %s precision as an extra int argument (host arg
+         * buffer dump: "%.3s" -> [int 3][string]); '*' already consumed it. */
+        if (have_args && conv == 's' && has_prec && !prec_star) {
+            uint8_t pd = 0;
+            uint16_t pv = 0;
+            (void)log_argbuf_next(&a, &pd, &pv);
+        }
+        if (have_args && conv != 'm')
             value = log_argbuf_next(&a, &desc, &vsize);
         uint8_t type = desc >> 4;
         bool priv = (desc & 0x1) != 0;
@@ -653,49 +694,56 @@ _libtrace_expand(const char* format, const uint8_t* buf, uint32_t size,
         else if (annot_private)
             priv = true;
 
-        char piece[1024];
-        piece[0] = '\0';
         if (conv == 'm') {
-            snprintf(piece, sizeof(piece), "%s", strerror(saved_errno));
-        } else if (!value && conv != 's' && conv != '@' && conv != 'p') {
-            snprintf(piece, sizeof(piece), "<decode: missing>");
-        } else if (type == 2 || (type == 4 && vsize == 4)) {
+            log_appendf(&o, end, "%s", strerror(saved_errno));
+            continue;
+        }
+        if (!value && conv != 's' && conv != '@' && conv != 'p') {
+            log_appendf(&o, end, "<decode: missing>");
+            continue;
+        }
+        if (annot_errno && (conv == 'd' || conv == 'i')) {
+            int n = (int)load_le(value, vsize);
+            /* Host: "[N: strerror(N)]", with 0 rendered as Success. */
+            log_appendf(&o, end, "[%d: %s]", n,
+                n == 0 ? "Success" : strerror(n));
+            continue;
+        }
+        if (annot_bool && (conv == 'd' || conv == 'i')) {
+            log_appendf(&o, end, "%s", load_le(value, vsize) ? "YES" : "NO");
+            continue;
+        }
+        if (type == 2 || (type == 4 && vsize == 4)) {
             /* string: clang stores a pointer, the XNU encoder an arginfo */
-            const char* str = NULL;
-            if (vsize == 8 || vsize == 4) {
-                if (type == 2 && vsize == 8)
-                    str = (const char*)(uintptr_t)load_le(value, 8);
-                else
-                    str = NULL;
-            }
-            if (priv && !show_private) {
-                snprintf(piece, sizeof(piece), "<private>");
-            } else if (!str) {
-                snprintf(piece, sizeof(piece), "(null)");
-            } else {
-                snprintf(piece, sizeof(piece), "%.*s", (int)sizeof(piece) - 1, str);
-            }
+            const char* str = (type == 2 && vsize == 8)
+                ? (const char*)(uintptr_t)load_le(value, 8) : NULL;
+            if (priv && !show_private)
+                log_appendf(&o, end, "<private>");
+            else
+                log_append_string(&o, end, spec, str);
         } else if (type == 4) {
             char tmp[512];
-            log_object_description((id)(uintptr_t)load_le(value, vsize), tmp, sizeof(tmp));
+            log_object_description((id)(uintptr_t)(value
+                ? load_le(value, vsize) : 0), tmp, sizeof(tmp));
             if (priv && !show_private)
-                snprintf(piece, sizeof(piece), "<private>");
+                log_appendf(&o, end, "<private>");
             else
-                snprintf(piece, sizeof(piece), "%s", tmp);
+                log_appendf(&o, end, "%s", tmp);
         } else if (type == 3 || conv == 'p') {
             if (priv && !show_private)
-                snprintf(piece, sizeof(piece), "<private>");
+                log_appendf(&o, end, "<private>");
             else
-                snprintf(piece, sizeof(piece), "0x%llx",
-                    (unsigned long long)load_le(value, vsize));
+                log_appendf(&o, end, "0x%llx",
+                    (unsigned long long)(value ? load_le(value, vsize) : 0));
         } else if (conv == 's') {
-            const char* str = value ? (const char*)(uintptr_t)load_le(value, vsize) : NULL;
+            const char* str = value
+                ? (const char*)(uintptr_t)load_le(value, vsize) : NULL;
             if (priv && !show_private)
-                snprintf(piece, sizeof(piece), "<private>");
+                log_appendf(&o, end, "<private>");
             else
-                snprintf(piece, sizeof(piece), "%s", str ? str : "(null)");
+                log_append_string(&o, end, spec, str);
         } else if (conv == 'c') {
-            snprintf(piece, sizeof(piece), "%c", (int)load_le(value, vsize));
+            log_appendf(&o, end, "%c", (int)load_le(value, vsize));
         } else if (strchr("diouxX", conv)) {
             uint64_t raw = load_le(value, vsize);
             if (vsize < 8 && (conv == 'd' || conv == 'i')) {
@@ -705,29 +753,40 @@ _libtrace_expand(const char* format, const uint8_t* buf, uint32_t size,
             char fmt2[80];
             snprintf(fmt2, sizeof(fmt2), "%sll%c", spec, conv);
             if (conv == 'd' || conv == 'i')
-                snprintf(piece, sizeof(piece), fmt2, (long long)raw);
+                log_appendf(&o, end, fmt2, (long long)raw);
             else
-                snprintf(piece, sizeof(piece), fmt2, (unsigned long long)raw);
+                log_appendf(&o, end, fmt2, (unsigned long long)raw);
         } else if (strchr("fFeEgGaA", conv)) {
             double d;
             uint64_t raw = load_le(value, vsize);
             memcpy(&d, &raw, sizeof(d));
             char fmt2[80];
             snprintf(fmt2, sizeof(fmt2), "%s%c", spec, conv);
-            snprintf(piece, sizeof(piece), fmt2, d);
+            log_appendf(&o, end, fmt2, d);
         } else if (conv == '@') {
             char tmp[512];
-            log_object_description((id)(uintptr_t)load_le(value, vsize), tmp, sizeof(tmp));
+            log_object_description((id)(uintptr_t)load_le(value, vsize),
+                tmp, sizeof(tmp));
             if (priv && !show_private)
-                snprintf(piece, sizeof(piece), "<private>");
+                log_appendf(&o, end, "<private>");
             else
-                snprintf(piece, sizeof(piece), "%s", tmp);
+                log_appendf(&o, end, "%s", tmp);
         } else {
-            snprintf(piece, sizeof(piece), "<decode: %%%c>", conv ? conv : '?');
+            log_appendf(&o, end, "<decode: %%%c>", conv ? conv : '?');
         }
-        log_append(&o, end, piece, strlen(piece));
     }
     *o = '\0';
+}
+
+/* libsystem_asl's syslog(3) shim calls os_log_with_args() back into this
+ * library, so emitting from inside an emit would recurse without bound.
+ * Drop nested emits; the outer call already reports the message. */
+static pthread_once_t emit_guard_once = PTHREAD_ONCE_INIT;
+static pthread_key_t emit_guard_key;
+static void
+emit_guard_init(void)
+{
+    (void)pthread_key_create(&emit_guard_key, NULL);
 }
 
 __attribute__((visibility("hidden")))
@@ -738,8 +797,17 @@ _libtrace_emit(struct os_log_s* log, os_log_type_t type, const char* msg)
         ? log->subsystem : getprogname();
     const char* category = (log && log->category && *log->category)
         ? log->category : "default";
+    /* Host DT output prints the category bracket only when the handle has a
+     * category at all: OS_LOG_DEFAULT prints none, an empty category prints
+     * "[]".  Subsystems are never shown. */
+    const char* dt_category = (log && log->category) ? log->category : NULL;
 
-    if (log_dt_mode()) {
+    pthread_once(&emit_guard_once, emit_guard_init);
+    if (pthread_getspecific(emit_guard_key))
+        return;
+    pthread_setspecific(emit_guard_key, (void*)1);
+
+    if (_libtrace_dt_mode()) {
         struct timespec now;
         struct tm tm;
         clock_gettime(CLOCK_REALTIME, &now);
@@ -747,10 +815,11 @@ _libtrace_emit(struct os_log_s* log, os_log_type_t type, const char* msg)
         char ts[32], zone[8];
         strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tm);
         strftime(zone, sizeof(zone), "%z", &tm);
-        if (category != NULL && strcmp(category, "default"))
+        if (dt_category)
             fprintf(stderr, "%s.%06d%s %s[%d:%llu] [%s] %s\n", ts,
                 (int)(now.tv_nsec / 1000), zone, getprogname(), getpid(),
-                (unsigned long long)(uintptr_t)pthread_self(), category, msg);
+                (unsigned long long)(uintptr_t)pthread_self(), dt_category,
+                msg);
         else
             fprintf(stderr, "%s.%06d%s %s[%d:%llu] %s\n", ts,
                 (int)(now.tv_nsec / 1000), zone, getprogname(), getpid(),
@@ -760,6 +829,7 @@ _libtrace_emit(struct os_log_s* log, os_log_type_t type, const char* msg)
         ravyn_syslog_legacy(LOG_USER | _typeToPriority(type),
             "[%s] %s/%s: %s", _typeToStr(type), subsystem, category, msg);
     }
+    pthread_setspecific(emit_guard_key, NULL);
 }
 
 static void
@@ -804,7 +874,7 @@ void __os_log_impl(void* dso,
     if (!format)
         return;
     char msg[4096];
-    _libtrace_expand(format, buffer, buffer_size, errno, log_dt_mode(),
+    _libtrace_expand(format, buffer, buffer_size, errno, _libtrace_dt_mode(),
         msg, sizeof(msg));
     _libtrace_emit((struct os_log_s*)log, type, msg);
 }

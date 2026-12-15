@@ -41,36 +41,21 @@
 
 extern struct os_log_s _os_log_disabled;
 
-/* Host (SDK os/signpost.h): ids are unique within the scope of the log
- * handle; a disabled log yields OS_SIGNPOST_ID_NULL.  Per-log counter
- * starting at 1 (host probe); the handle table is a guest-side registry. */
-struct signpost_id_counter {
-    os_log_t log;
-    uint64_t next;
-};
-static struct signpost_id_counter signpost_counters[64];
+/* Host (SDK os/signpost.h): ids come from one process-wide counter shared by
+ * every log handle (host probe: first handle 1,2 then another handle 3); a
+ * disabled or NULL log yields OS_SIGNPOST_ID_NULL. */
+static uint64_t next_signpost_id;
 static pthread_mutex_t signpost_id_lock = PTHREAD_MUTEX_INITIALIZER;
 
 os_signpost_id_t
 os_signpost_id_generate(os_log_t log)
 {
+    uint64_t id;
+
     if (!log || log == (os_log_t)&_os_log_disabled)
         return 0;
     pthread_mutex_lock(&signpost_id_lock);
-    struct signpost_id_counter *slot = &signpost_counters[0];
-    for (unsigned i = 0; i < 64; i++) {
-        if (!signpost_counters[i].log) {
-            slot = &signpost_counters[i];
-            break;
-        }
-        if (signpost_counters[i].log == log) {
-            slot = &signpost_counters[i];
-            break;
-        }
-    }
-    if (slot->log != log)
-        slot->log = log;
-    uint64_t id = ++slot->next;
+    id = ++next_signpost_id;
     pthread_mutex_unlock(&signpost_id_lock);
     return id;
 }
@@ -116,8 +101,7 @@ signpost_emit(os_log_t log, os_signpost_type_t type, os_signpost_id_t spid,
     if (!format)
         format = "";
     _libtrace_expand(format, buf, size, errno, true, msg, sizeof(msg));
-    const char *dt = getenv("OS_ACTIVITY_DT_MODE");
-    if (dt && *dt && strcmp(dt, "0"))
+    if (_libtrace_dt_mode())
         return;
     snprintf(line, sizeof(line), "%s: %s", name ? name : "", msg);
     /* Host DT mode does not print signposts to stderr; they go to the trace
