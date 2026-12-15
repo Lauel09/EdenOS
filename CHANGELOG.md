@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - C133 gate PASS: libxpc breadth 4 (XML plist decoding parity: entities, integer/real prefix scan, self-closing rules, base64 quads, civil-days dates, dict key self-close, trailing-garbage rejection, depth guard 512, UTF-16 BOM; 113-case byte-equal host golden, C125 62/62 + C40 28/28 regressions green, warm 3/3; promoted libxpc 7b2c0003)
 ## 2026-12-15 - F116 gate PASS: QuartzCore breadth 3 (CALayer/CAShapeLayer/CAGradientLayer/CATransaction/CAMediaTiming, 146 host facts, 36 documented variants; warm 3/3 incl F86; promoted QuartzCore 811ecd18)
 ## 2026-12-15 - C131 gate PASS: libsystem_notify breadth 4 (159-check probe: 6 token kinds x self/daemon, fork/xproc state, suspend_pid; C83 regression gate via multiset comparator; no library change; warm 2/2 x4)
 ## 2026-12-15 - F114 gate PASS: IOSurface breadth 17 (28 artifacts, 9/9 warm probes incl F109/F106/F102/F97/F95/F91/F89/F87)

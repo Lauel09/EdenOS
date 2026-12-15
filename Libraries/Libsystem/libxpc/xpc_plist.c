@@ -76,6 +76,62 @@ xp_skip_trivia(struct xp_cur *c)
 	}
 }
 
+/*
+ * Encodes one code point; matches the host's encoder, which handles up to
+ * 0x1FFFFF (4-byte form) and appends nothing above that.
+ */
+static size_t
+xp_utf8_encode(uint32_t cp, char *out)
+{
+	if (cp < 0x80) {
+		out[0] = (char)cp;
+		return 1;
+	}
+	if (cp < 0x800) {
+		out[0] = (char)(0xc0 | (cp >> 6));
+		out[1] = (char)(0x80 | (cp & 0x3f));
+		return 2;
+	}
+	if (cp < 0x10000) {
+		out[0] = (char)(0xe0 | (cp >> 12));
+		out[1] = (char)(0x80 | ((cp >> 6) & 0x3f));
+		out[2] = (char)(0x80 | (cp & 0x3f));
+		return 3;
+	}
+	if (cp <= 0x1fffff) {
+		out[0] = (char)(0xf0 | (cp >> 18));
+		out[1] = (char)(0x80 | ((cp >> 12) & 0x3f));
+		out[2] = (char)(0x80 | ((cp >> 6) & 0x3f));
+		out[3] = (char)(0x80 | (cp & 0x3f));
+		return 4;
+	}
+	return 0;
+}
+
+/*
+ * Numeric character reference, matching the host decoder: digits are their
+ * value, hex letters map to 0-5 (A-F -> c-'A', an Apple quirk the host
+ * probe pins), anything else contributes 0.
+ */
+static uint32_t
+xp_numeric_ref(const char *s, const char *e, bool hex)
+{
+	uint32_t v = 0;
+
+	for (const char *q = s; q < e; q++) {
+		unsigned d = 0;
+		if (*q >= '0' && *q <= '9') {
+			d = (unsigned)(*q - '0');
+		} else if (hex) {
+			char u = (char)toupper((unsigned char)*q);
+			if (u >= 'A' && u <= 'F')
+				d = (unsigned)(u - 'A');
+		}
+		v = v * (hex ? 16 : 10) + d;
+	}
+	return v;
+}
+
 static char *
 xp_decode_text(const char *start, const char *end, size_t *out_len)
 {
@@ -115,16 +171,12 @@ xp_decode_text(const char *start, const char *end, size_t *out_len)
 					out[len++] = '"'; p = semi + 1; continue;
 				} else if (elen == 4 && memcmp(p + 1, "apos", 4) == 0) {
 					out[len++] = '\''; p = semi + 1; continue;
-				} else if (elen >= 2 && p[1] == '#') {
-					char num[16];
-					size_t nlen = elen - 1 < sizeof(num) - 1 ? elen - 1 : sizeof(num) - 1;
-					memcpy(num, p + 2, nlen);
-					num[nlen] = '\0';
-					unsigned long cp = (num[0] == 'x' || num[0] == 'X')
-					    ? strtoul(num + 1, NULL, 16)
-					    : strtoul(num, NULL, 10);
-					if (cp > 0 && cp < 0x80) {
-						out[len++] = (char)cp;
+				} else if (elen >= 1 && p[1] == '#') {
+					bool hex = elen >= 2 && (p[2] == 'x' || p[2] == 'X');
+					const char *ds = p + (hex ? 3 : 2);
+					if (ds < semi) {
+						uint32_t cp = xp_numeric_ref(ds, semi, hex);
+						len += xp_utf8_encode(cp, out + len);
 						p = semi + 1;
 						continue;
 					}
@@ -179,35 +231,139 @@ xp_b64_val(unsigned char ch)
 	return -1;
 }
 
+/*
+ * Base64 as the host decoder does it: whitespace is skipped, '=' pads a
+ * quad, only complete quads produce bytes (a trailing partial quad is
+ * dropped), and a non-base64 character fails the whole <data>.
+ */
 static xpc_object_t
 xp_decode_b64(const char *s, size_t slen)
 {
 	uint8_t *buf = malloc((slen / 4) * 3 + 4);
 	size_t out = 0;
-	uint32_t acc = 0;
-	int bits = 0;
+	unsigned quad[4];
+	int nq = 0, pad = 0;
 
 	if (buf == NULL)
 		return NULL;
 	for (size_t i = 0; i < slen; i++) {
 		unsigned char ch = (unsigned char)s[i];
-		if (ch <= ' ' || ch == '=')
+		if (ch <= ' ')
 			continue;
-		int v = xp_b64_val(ch);
-		if (v < 0) {
-			free(buf);
-			return NULL;
+		if (ch == '=') {
+			quad[nq++] = 0;
+			pad++;
+		} else {
+			int v = xp_b64_val(ch);
+			if (v < 0) {
+				free(buf);
+				return NULL;
+			}
+			quad[nq++] = (unsigned)v;
 		}
-		acc = (acc << 6) | (uint32_t)v;
-		bits += 6;
-		if (bits >= 8) {
-			bits -= 8;
-			buf[out++] = (uint8_t)((acc >> bits) & 0xff);
+		if (nq == 4) {
+			unsigned v = (quad[0] << 18) | (quad[1] << 12) |
+			    (quad[2] << 6) | quad[3];
+			buf[out++] = (uint8_t)(v >> 16);
+			if (pad < 2)
+				buf[out++] = (uint8_t)(v >> 8);
+			if (pad < 1)
+				buf[out++] = (uint8_t)v;
+			nq = 0;
+			pad = 0;
 		}
 	}
 	xpc_object_t obj = xpc_data_create(buf, out);
 	free(buf);
 	return obj;
+}
+
+static int
+xp_two_digits(const char **pp, int *out)
+{
+	const char *p = *pp;
+	int v = 0, n = 0;
+
+	while (n < 2 && *p >= '0' && *p <= '9') {
+		v = v * 10 + (*p - '0');
+		p++;
+		n++;
+	}
+	if (n == 0)
+		return 0;
+	*pp = p;
+	*out = v;
+	return 1;
+}
+
+/*
+ * Days since 1970-01-01 of the proleptic Gregorian date (mathematically
+ * normalized, so day 0 or Feb 30 roll like the host's CF calendar does).
+ */
+static int64_t
+xp_days_from_civil(int64_t y, unsigned m, unsigned d)
+{
+	y -= m <= 2;
+	int64_t era = (y >= 0 ? y : y - 399) / 400;
+	unsigned yoe = (unsigned)(y - era * 400);
+	unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+	unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+	return era * 146097 + (int64_t)doe - 719468;
+}
+
+/*
+ * <date> as the host parses it: optional '-' and up to 4 year digits, then
+ * 1-2 digit fields; range checks on month (1-12), day (0-31), hour (0-23),
+ * minute (0-59), second (0-60); anything after the 'Z' is ignored; a value
+ * that does not fit in int64 nanoseconds becomes the epoch date.
+ */
+static xpc_object_t
+xp_parse_date(const char *s)
+{
+	const char *p = s;
+	int year = 0, month, day, hour, minute, second;
+	int nd = 0;
+	bool neg = false;
+
+	if (*p == '-') {
+		neg = true;
+		p++;
+	}
+	while (*p >= '0' && *p <= '9' && nd < 4) {
+		year = year * 10 + (*p - '0');
+		p++;
+		nd++;
+	}
+	if (nd == 0 || *p++ != '-')
+		return NULL;
+	if (!xp_two_digits(&p, &month) || *p++ != '-')
+		return NULL;
+	if (!xp_two_digits(&p, &day) || *p++ != 'T')
+		return NULL;
+	if (!xp_two_digits(&p, &hour) || *p++ != ':')
+		return NULL;
+	if (!xp_two_digits(&p, &minute) || *p++ != ':')
+		return NULL;
+	if (!xp_two_digits(&p, &second) || *p != 'Z')
+		return NULL;
+	if (neg)
+		year = -year;
+	if (month < 1 || month > 12)
+		return NULL;
+	if (day < 0 || day > 31)
+		return NULL;
+	if (hour < 0 || hour > 23)
+		return NULL;
+	if (minute < 0 || minute > 59)
+		return NULL;
+	if (second < 0 || second > 60)
+		return NULL;
+
+	int64_t days = xp_days_from_civil(year, (unsigned)month, 1) + day - 1;
+	int64_t t = days * 86400 + hour * 3600 + minute * 60 + second;
+	if (t < -9223372036LL || t > 9223372036LL)
+		return xpc_date_create(0);
+	return xpc_date_create(t * 1000000000LL);
 }
 
 static xpc_object_t xp_parse_value(struct xp_cur *c);
@@ -257,23 +413,20 @@ xp_parse_value(struct xp_cur *c)
 	char tag[32];
 	bool self_close = false;
 
-	if (c->depth > 64)
+	if (c->depth > 512)
 		return NULL;
 	if (!xp_read_open_tag(c, tag, sizeof(tag), &self_close))
 		return NULL;
 
 	if (strcmp(tag, "true") == 0) {
-		if (!self_close && !xp_starts(c, "</true>"))
-			return NULL;
+		/* The host accepts only the self-closing form. */
 		if (!self_close)
-			c->p += 7;
+			return NULL;
 		return xpc_bool_create(true);
 	}
 	if (strcmp(tag, "false") == 0) {
-		if (!self_close && !xp_starts(c, "</false>"))
-			return NULL;
 		if (!self_close)
-			c->p += 8;
+			return NULL;
 		return xpc_bool_create(false);
 	}
 	if (strcmp(tag, "string") == 0) {
@@ -292,10 +445,9 @@ xp_parse_value(struct xp_cur *c)
 		char *s = NULL;
 		if (!xp_read_tag_body(c, "integer", &s, NULL))
 			return NULL;
-		char *ep = NULL;
-		errno = 0;
-		long long v = strtoll(s, &ep, 0);
-		xpc_object_t obj = (ep != s && *ep == '\0' && errno == 0) ? xpc_int64_create((int64_t)v) : NULL;
+		/* The host uses a plain base-10 scan: "0x1f" -> 0, "4x" -> 4,
+		 * overflow saturates, and no characters at all -> 0. */
+		xpc_object_t obj = xpc_int64_create((int64_t)strtoll(s, NULL, 10));
 		free(s);
 		return obj;
 	}
@@ -305,15 +457,15 @@ xp_parse_value(struct xp_cur *c)
 		char *s = NULL;
 		if (!xp_read_tag_body(c, "real", &s, NULL))
 			return NULL;
-		char *ep = NULL;
-		double d = strtod(s, &ep);
-		xpc_object_t obj = (ep != s && *ep == '\0') ? xpc_double_create(d) : NULL;
+		xpc_object_t obj = xpc_double_create(strtod(s, NULL));
 		free(s);
 		return obj;
 	}
 	if (strcmp(tag, "data") == 0) {
+		/* The host rejects the self-closing form; empty <data></data>
+		 * is an empty data object. */
 		if (self_close)
-			return xpc_data_create("", 0);
+			return NULL;
 		char *s = NULL;
 		size_t slen = 0;
 		if (!xp_read_tag_body(c, "data", &s, &slen))
@@ -328,20 +480,7 @@ xp_parse_value(struct xp_cur *c)
 		char *s = NULL;
 		if (!xp_read_tag_body(c, "date", &s, NULL))
 			return NULL;
-		struct tm tm;
-		memset(&tm, 0, sizeof(tm));
-		int y = 0, mo = 0, d = 0, h = 0, mi = 0, se = 0;
-		xpc_object_t obj = NULL;
-		if (sscanf(s, "%d-%d-%dT%d:%d:%dZ", &y, &mo, &d, &h, &mi, &se) == 6) {
-			tm.tm_year = y - 1900;
-			tm.tm_mon = mo - 1;
-			tm.tm_mday = d;
-			tm.tm_hour = h;
-			tm.tm_min = mi;
-			tm.tm_sec = se;
-			time_t t = timegm(&tm);
-			obj = xpc_date_create((int64_t)t * 1000000000LL);
-		}
+		xpc_object_t obj = xp_parse_date(s);
 		free(s);
 		return obj;
 	}
@@ -389,15 +528,14 @@ xp_parse_value(struct xp_cur *c)
 				c->depth--;
 				return dict;
 			}
-			if (!xp_read_open_tag(c, ktag, sizeof(ktag), &kself) || strcmp(ktag, "key") != 0) {
+			if (!xp_read_open_tag(c, ktag, sizeof(ktag), &kself) ||
+			    strcmp(ktag, "key") != 0 || kself) {
 				c->depth--;
 				xpc_release(dict);
 				return NULL;
 			}
 			char *key = NULL;
-			if (kself) {
-				key = calloc(1, 1);
-			} else if (!xp_read_tag_body(c, "key", &key, NULL)) {
+			if (!xp_read_tag_body(c, "key", &key, NULL)) {
 				c->depth--;
 				xpc_release(dict);
 				return NULL;
@@ -419,34 +557,99 @@ xp_parse_value(struct xp_cur *c)
 	return NULL;
 }
 
+/*
+ * UTF-16 XML plists: the host accepts a BOM-marked UTF-16LE/BE document.
+ * Surrogate pairs become one 4-byte sequence; an unpaired surrogate is
+ * replaced with U+FFFD (not host-pinned).
+ */
+static char *
+xp_utf16_to_utf8(const uint8_t *buf, size_t length, size_t *out_len)
+{
+	bool le = buf[0] == 0xff;
+	size_t n = (length - 2) / 2;
+	char *out = malloc(length * 2 + 1);
+	size_t o = 0;
+
+	if (out == NULL)
+		return NULL;
+	for (size_t i = 0; i < n; i++) {
+		const uint8_t *q = buf + 2 + 2 * i;
+		uint16_t u = le ? (uint16_t)(q[0] | (q[1] << 8))
+		    : (uint16_t)((q[0] << 8) | q[1]);
+		uint32_t cp = u;
+		if (u >= 0xd800 && u <= 0xdbff && i + 1 < n) {
+			const uint8_t *r = q + 2;
+			uint16_t u2 = le ? (uint16_t)(r[0] | (r[1] << 8))
+			    : (uint16_t)((r[0] << 8) | r[1]);
+			if (u2 >= 0xdc00 && u2 <= 0xdfff) {
+				cp = 0x10000 + ((uint32_t)(u - 0xd800) << 10) +
+				    (u2 - 0xdc00);
+				i++;
+			} else {
+				cp = 0xfffd;
+			}
+		} else if (u >= 0xd800 && u <= 0xdfff) {
+			cp = 0xfffd;
+		}
+		o += xp_utf8_encode(cp, out + o);
+	}
+	out[o] = '\0';
+	*out_len = o;
+	return out;
+}
+
 xpc_object_t
 xpc_create_from_plist(uint8_t *buf, size_t length)
 {
 	struct xp_cur c;
 	char tag[32];
 	bool self_close = false;
+	char *utf8 = NULL;
 
 	if (buf == NULL || length == 0)
 		return NULL;
 	if (length >= 8 && memcmp(buf, "bplist00", 8) == 0)
 		return xpc_create_from_bplist(buf, length);
+	if (length >= 2 && ((buf[0] == 0xff && buf[1] == 0xfe) ||
+	    (buf[0] == 0xfe && buf[1] == 0xff))) {
+		size_t n = 0;
+		utf8 = xp_utf16_to_utf8(buf, length, &n);
+		if (utf8 == NULL)
+			return NULL;
+		buf = (uint8_t *)utf8;
+		length = n;
+	}
 	c.p = (const char *)buf;
 	c.end = (const char *)buf + length;
 	c.depth = 0;
 	if ((size_t)(c.end - c.p) >= 3 && (unsigned char)c.p[0] == 0xef &&
 	    (unsigned char)c.p[1] == 0xbb && (unsigned char)c.p[2] == 0xbf)
 		c.p += 3;
-	if (!xp_read_open_tag(&c, tag, sizeof(tag), &self_close) || strcmp(tag, "plist") != 0)
-		return NULL;
-	if (self_close)
-		return NULL;
-	xpc_object_t root = xp_parse_value(&c);
-	if (root == NULL)
-		return NULL;
-	if (!xp_skip_trivia(&c) || !xp_starts(&c, "</plist>")) {
-		xpc_release(root);
+	if (!xp_read_open_tag(&c, tag, sizeof(tag), &self_close) || strcmp(tag, "plist") != 0) {
+		free(utf8);
 		return NULL;
 	}
+	if (self_close) {
+		free(utf8);
+		return NULL;
+	}
+	xpc_object_t root = xp_parse_value(&c);
+	if (root == NULL) {
+		free(utf8);
+		return NULL;
+	}
+	if (!xp_skip_trivia(&c) || !xp_starts(&c, "</plist>")) {
+		xpc_release(root);
+		free(utf8);
+		return NULL;
+	}
+	c.p += 8;
+	if (!xp_skip_trivia(&c) || c.p != c.end) {
+		xpc_release(root);
+		free(utf8);
+		return NULL;
+	}
+	free(utf8);
 	return root;
 }
 
