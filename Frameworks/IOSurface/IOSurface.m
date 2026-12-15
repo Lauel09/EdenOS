@@ -390,7 +390,7 @@ static CFHashCode Z2Hash(CFTypeRef cf) { return (CFHashCode)((__IOSurface *)cf)-
 /* Host-measured (macOS 26): CFCopyDescription and the ObjC -description both
    print this one format; the address and id are process values, the rest is
    the surface's. */
-static CFStringRef Z2CreateDescription(IOSurfaceRef ref) {
+static CFStringRef Z2CreateDescriptionFlags(IOSurfaceRef ref, uint64_t flags) {
     int valid = Z2Valid(ref);
     __IOSurface *s = valid ? (__IOSurface *)ref : NULL;
     uint32_t pf = s ? s->_pixfmt : 0;
@@ -407,11 +407,23 @@ static CFStringRef Z2CreateDescription(IOSurfaceRef ref) {
     CFTypeRef nv = (s && s->_values) ? CFDictionaryGetValue(s->_values, kIOSurfaceName) : NULL;
     if (nv && CFGetTypeID(nv) == CFStringGetTypeID() &&
         CFStringGetCString((CFStringRef)nv, namebuf, sizeof(namebuf), kCFStringEncodingUTF8)) name = namebuf;
-    return CFStringCreateWithFormat(kCFAllocatorDefault, NULL,
-        CFSTR("<IOSurface: %p>\n    id =  0x%08x \n    width =  %lu \n    height =  %lu \n    pixelFormat =  %4.4s \n    name =  %s"),
-        ref, s ? (unsigned)s->_id : 0, (unsigned long)(s ? s->_width : 0),
-        (unsigned long)(s ? s->_height : 0), pfbuf, name);
+    /* Host-measured (macOS 26): formattedDescription: indents every body
+       line by 3 + flags spaces (plus the format's own leading space);
+       absurd flags hang the host (excluded). */
+    size_t ind = 3 + (size_t)flags;
+    if (ind > 4096) ind = 4096;
+    char *indent = (char *)malloc(ind + 1);
+    if (!indent) return CFSTR("<IOSurface>");
+    memset(indent, ' ', ind);
+    indent[ind] = 0;
+    CFStringRef out = CFStringCreateWithFormat(kCFAllocatorDefault, NULL,
+        CFSTR("<IOSurface: %p>\n%s id =  0x%08x \n%s width =  %lu \n%s height =  %lu \n%s pixelFormat =  %4.4s \n%s name =  %s"),
+        ref, indent, s ? (unsigned)s->_id : 0, indent, (unsigned long)(s ? s->_width : 0),
+        indent, (unsigned long)(s ? s->_height : 0), indent, pfbuf, indent, name);
+    free(indent);
+    return out;
 }
+static CFStringRef Z2CreateDescription(IOSurfaceRef ref) { return Z2CreateDescriptionFlags(ref, 0); }
 static CFStringRef Z2CopyFormattingDesc(CFTypeRef cf, CFDictionaryRef formatOptions) {
     (void)formatOptions;
     return Z2CreateDescription((IOSurfaceRef)cf);
@@ -2898,6 +2910,11 @@ static id Z2Autoreleased(CFTypeRef v) {
 + (BOOL)supportsSecureCoding { return YES; }
 + (uint32_t)numberOfUseCountCategories { return (uint32_t)IOSurfaceGetNumberOfUseCountCategories(); }
 - (instancetype)initWithProperties:(NSDictionary *)properties {
+    /* Host-measured: any non-nil, non-dictionary argument raises
+       NSInvalidArgumentException (the host sends objectForKey: to it). */
+    if (properties && CFGetTypeID((CFTypeRef)properties) != CFDictionaryGetTypeID())
+        [NSException raise:NSInvalidArgumentException format:@"-[%s objectForKey:]: unrecognized selector sent to instance",
+            class_getName([properties class])];
     __IOSurface *s = (__IOSurface *)self;
     if (Z2Valid((IOSurfaceRef)self) && s->_buf) return self;
     if (!Z2FillSurface(s, (CFDictionaryRef)properties, NULL)) { CFRelease(self); return nil; }
@@ -2932,7 +2949,9 @@ static id Z2Autoreleased(CFTypeRef v) {
 - (NSString *)description {
     return [(NSString *)Z2CreateDescription((IOSurfaceRef)self) autorelease];
 }
-- (NSString *)formattedDescription:(uint64_t)flags { (void)flags; return [self description]; }
+- (NSString *)formattedDescription:(uint64_t)flags {
+    return [(NSString *)Z2CreateDescriptionFlags((IOSurfaceRef)self, flags) autorelease];
+}
 - (void)encodeWithCoder:(NSCoder *)coder {
     (void)coder;
     [NSException raise:NSInvalidArgumentException format:@"This object may only be encoded by an NSXPCCoder."];
