@@ -483,9 +483,9 @@ ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self,O2ColorRef color,O
     size_t    count=O2ColorGetNumberOfComponents(color);
     const float *components=O2ColorGetComponents(color);
     O2ColorSpaceRef surfaceSpace=O2ImageGetColorSpace([(O2BitmapContext *)self surface]);
-    O2Float   converted[4];
+    O2Float   converted[8];
 
-    if(O2ColorSpaceConvertComponents(O2ColorGetColorSpace(color),components,count,surfaceSpace,converted,4)){
+    if(O2ColorSpaceConvertComponents(O2ColorGetColorSpace(color),components,count,surfaceSpace,converted,8)){
      BOOL hasAlpha=count>O2ColorSpaceGetNumberOfComponents(O2ColorGetColorSpace(color));
 
      components=converted;
@@ -494,6 +494,12 @@ ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self,O2ColorRef color,O
 
     if(count==2)
      result=[[O2Paint_color alloc] initWithGray:components[0]  alpha:components[1] surfaceToPaintTransform:surfaceToPaintMatrix];
+    else if(count==5 && (O2ColorSpaceGetModel(surfaceSpace)==kO2ColorSpaceModelCMYK ||
+                         O2ColorSpaceGetModel(O2ColorGetColorSpace(color))==kO2ColorSpaceModelCMYK))
+     /* CMYK components reach the RGB paint pipeline as (1-c)(1-k) etc.;
+        the CMYK surface writer converts back (host profile conversion
+        differs in detail, F86 var lines). */
+     result=[[O2Paint_color alloc] initWithRed:(1-components[0])*(1-components[3]) green:(1-components[1])*(1-components[3]) blue:(1-components[2])*(1-components[3]) alpha:components[4] surfaceToPaintTransform:surfaceToPaintMatrix];
     else if(count==4)
      result=[[O2Paint_color alloc] initWithRed:components[0] green:components[1] blue:components[2] alpha:components[3] surfaceToPaintTransform:surfaceToPaintMatrix];
     else

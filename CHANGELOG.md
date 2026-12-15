@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - F86 gate PASS: CoreGraphics/Onyx2D offscreen breadth 6 (affine/geometry, colorspace conversion + ColorSync info, patterns/shadings/CGFunction, CGLayer/tiled draws, image mask/decode, path/context ops; host golden 132 lines x2 identical, warm PASS 5/5 checks=112 incl F70/F74/F81; promoted Onyx2D 09cbafae + CoreGraphics f195cc07)
 ## 2026-12-15 - C112 gate PASS: libsystem_c breadth 7 (passwd/grp, tty/pty, crypt/misc, wide-case under UTF-8 + built-in UTF-8 case-map fix; 378 C112 + 445 C110 checks, warm 12/12)
 ## 2026-12-15 - F81 gate PASS: CoreGraphics/Onyx2D offscreen breadth 5 (URL provider/consumer/source, all 28 blends exact, mask clip, interp/shadow/text/stroke/gradient/transparency; F70 170 + F74 123 + F81 57 strict checks, warm PASS)
 ## 2026-12-15 - F83 gate PASS: IOSurface breadth 7 (20-plane cap, ProtectionOptions 0..15 cumulative expansion, SysMemOnly/IsDisplayable echo, atomic seed/lock counts, NotifierTypeID; 41 host-golden checks, warm 1/1 twice)

@@ -84,6 +84,7 @@ O2ColorSpaceRef O2ColorSpaceCreateDeviceRGB(void) {
    O2ColorSpaceRef self=[O2ColorSpace allocWithZone:NULL];
    self->_type=kO2ColorSpaceModelRGB;
    self->_isPlatformRGB=NO;
+   O2ColorSpaceSetProfile(self,kO2ColorSpaceProfileSRGB);
    return self;
 }
 
@@ -108,6 +109,8 @@ BOOL O2ColorSpaceIsPlatformRGB(O2ColorSpaceRef self) {
 }
 
 size_t O2ColorSpaceGetNumberOfComponents(O2ColorSpaceRef self) {
+   if(self==nil)
+    return 0;
    switch(self->_type){
    
     case kO2ColorSpaceModelMonochrome:
@@ -139,6 +142,8 @@ size_t O2ColorSpaceGetNumberOfComponents(O2ColorSpaceRef self) {
 }
 
 O2ColorSpaceModel O2ColorSpaceGetModel(O2ColorSpaceRef self) {
+   if(self==nil)
+    return (O2ColorSpaceModel)-1;
    return self->_type;
 }
 
@@ -211,7 +216,14 @@ static BOOL profileIsRGB(O2ColorSpaceProfile profile) {
 }
 
 static BOOL profileIsGray(O2ColorSpaceProfile profile) {
-   return profile == kO2ColorSpaceProfileGray || profile == kO2ColorSpaceProfileLinearGray;
+   return profile == kO2ColorSpaceProfileGray || profile == kO2ColorSpaceProfileGrayGamma22 ||
+          profile == kO2ColorSpaceProfileLinearGray;
+}
+
+static double grayGamma(O2ColorSpaceProfile profile) {
+   if (profile == kO2ColorSpaceProfileGrayGamma22) return 2.2;
+   if (profile == kO2ColorSpaceProfileLinearGray) return 1.0;
+   return 1.8; /* GenericGray / DeviceGray host TRC gamma (F86 host measure) */
 }
 
 static BOOL profileIsLinear(O2ColorSpaceProfile profile) {
@@ -249,10 +261,119 @@ BOOL O2ColorSpaceConvertComponents(O2ColorSpaceRef source, const O2Float *source
    BOOL hasAlpha = sourceCount > sourceComponentsCount;
    size_t i;
 
+   if (destinationCount < destinationComponentsCount + (hasAlpha ? 1 : 0))
+    return NO;
+
+   {
+      O2ColorSpaceModel sourceModel = O2ColorSpaceGetModel(source);
+      O2ColorSpaceModel destinationModel = O2ColorSpaceGetModel(destination);
+
+      if (sourceModel == kO2ColorSpaceModelIndexed && [source isKindOfClass:[O2ColorSpace_indexed class]]) {
+         O2ColorSpace_indexed *indexed = (O2ColorSpace_indexed *)source;
+         O2ColorSpaceRef base = [indexed baseColorSpace];
+         size_t baseCount = O2ColorSpaceGetNumberOfComponents(base);
+         O2Float baseComps[16];
+         long index = lround(sourceComponents[0]);
+         const unsigned char *palette = [indexed paletteBytes];
+         if (index < 0) index = 0;
+         if (index > (long)[indexed hival]) index = [indexed hival];
+         for (i = 0; i < baseCount && i < 16; i++)
+          baseComps[i] = palette[index * baseCount + i] / 255.0f;
+         if (hasAlpha)
+          baseComps[baseCount] = sourceComponents[sourceComponentsCount];
+         return O2ColorSpaceConvertComponents(base, baseComps, baseCount + (hasAlpha ? 1 : 0),
+                                              destination, destinationComponents, destinationCount);
+      }
+
+      if (sourceModel == kO2ColorSpaceModelCMYK && destinationModel == kO2ColorSpaceModelCMYK) {
+         for (i = 0; i < 4 && i < destinationCount; i++)
+          destinationComponents[i] = sourceComponents[i];
+         if (hasAlpha)
+          destinationComponents[4] = sourceComponents[sourceComponentsCount];
+         return YES;
+      }
+
+      if (sourceModel == kO2ColorSpaceModelCMYK && destinationModel == kO2ColorSpaceModelRGB) {
+         double c = sourceComponents[0], m = sourceComponents[1];
+         double y = sourceComponents[2], k = sourceComponents[3];
+         destinationComponents[0] = (O2Float)((1.0 - c) * (1.0 - k));
+         destinationComponents[1] = (O2Float)((1.0 - m) * (1.0 - k));
+         destinationComponents[2] = (O2Float)((1.0 - y) * (1.0 - k));
+         if (hasAlpha)
+          destinationComponents[3] = sourceComponents[sourceComponentsCount];
+         return YES;
+      }
+
+      if ([source isKindOfClass:[O2ColorSpace_calibrated class]] &&
+          destinationModel == kO2ColorSpaceModelRGB) {
+         O2ColorSpace_calibrated *cal = (O2ColorSpace_calibrated *)source;
+         const O2Float *gamma = [cal gamma];
+         if (sourceModel == kO2ColorSpaceModelMonochrome) {
+            double g = gamma[0] != 0 ? gamma[0] : 1.0;
+            O2Float enc = (O2Float)encodeSRGB(pow(fmax((double)sourceComponents[0], 0.0), g));
+            for (i = 0; i < 3; i++)
+             destinationComponents[i] = enc;
+            if (hasAlpha)
+             destinationComponents[3] = sourceComponents[sourceComponentsCount];
+            return YES;
+         }
+         {
+            /* RGB -> XYZ via the stored matrix, then XYZ -> linear sRGB. */
+            static const double xyzToLinearSRGB[9] = {
+                3.2404542, -1.5371385, -0.4985314,
+               -0.9692660,  1.8760108,  0.0415560,
+                0.0556434, -0.2040259,  1.0572252,
+            };
+            const O2Float *matrix = [cal matrix];
+            double linear[3];
+            double xyz[3];
+            for (i = 0; i < 3; i++) {
+               double g = gamma[i] != 0 ? gamma[i] : 1.0;
+               linear[i] = pow(fmax((double)sourceComponents[i], 0.0), g);
+            }
+            for (i = 0; i < 3; i++)
+             xyz[i] = matrix[i * 3] * linear[0] + matrix[i * 3 + 1] * linear[1] + matrix[i * 3 + 2] * linear[2];
+            for (i = 0; i < 3; i++) {
+               double v = xyzToLinearSRGB[i * 3] * xyz[0] + xyzToLinearSRGB[i * 3 + 1] * xyz[1] + xyzToLinearSRGB[i * 3 + 2] * xyz[2];
+               destinationComponents[i] = (O2Float)encodeSRGB(v);
+            }
+            if (hasAlpha)
+             destinationComponents[3] = sourceComponents[sourceComponentsCount];
+            return YES;
+         }
+      }
+
+      if ([source isKindOfClass:[O2ColorSpace_lab class]] &&
+          destinationModel == kO2ColorSpaceModelRGB) {
+         O2ColorSpace_lab *lab = (O2ColorSpace_lab *)source;
+         const O2Float *white = [lab whitePoint];
+         double L = sourceComponents[0], a = sourceComponents[1], b = sourceComponents[2];
+         double fy = (L + 16.0) / 116.0;
+         double fx = fy + a / 500.0;
+         double fz = fy - b / 200.0;
+         const double eps = 216.0 / 24389.0;
+         const double kappa = 24389.0 / 27.0;
+         double xr = fx * fx * fx > eps ? fx * fx * fx : (116.0 * fx - 16.0) / kappa;
+         double yr = L > kappa * eps ? fy * fy * fy : L / kappa;
+         double zr = fz * fz * fz > eps ? fz * fz * fz : (116.0 * fz - 16.0) / kappa;
+         static const double xyzToLinearSRGB[9] = {
+             3.2404542, -1.5371385, -0.4985314,
+            -0.9692660,  1.8760108,  0.0415560,
+             0.0556434, -0.2040259,  1.0572252,
+         };
+         double xyz[3] = {xr * white[0], yr * white[1], zr * white[2]};
+         for (i = 0; i < 3; i++) {
+            double v = xyzToLinearSRGB[i * 3] * xyz[0] + xyzToLinearSRGB[i * 3 + 1] * xyz[1] + xyzToLinearSRGB[i * 3 + 2] * xyz[2];
+            destinationComponents[i] = (O2Float)encodeSRGB(v);
+         }
+         if (hasAlpha)
+          destinationComponents[3] = sourceComponents[sourceComponentsCount];
+         return YES;
+      }
+   }
+
    if (sourceProfile == kO2ColorSpaceProfileUnknown ||
        destinationProfile == kO2ColorSpaceProfileUnknown)
-    return NO;
-   if (destinationCount < destinationComponentsCount + (hasAlpha ? 1 : 0))
     return NO;
 
    if (sourceProfile == destinationProfile || (profileIsGray(sourceProfile) && profileIsGray(destinationProfile))) {
@@ -263,10 +384,25 @@ BOOL O2ColorSpaceConvertComponents(O2ColorSpaceRef source, const O2Float *source
       return YES;
    }
 
-   if (profileIsGray(sourceProfile) && profileIsRGB(destinationProfile)) {
-      O2Float gray = sourceComponents[0];
+   if (profileIsGray(destinationProfile) && profileIsRGB(sourceProfile)) {
+      /* RGB -> gray (luma of linear-light values, recollected with the
+         destination gray TRC). */
+      double linear[3];
       for (i = 0; i < 3; i++)
-       destinationComponents[i] = gray;
+       linear[i] = profileIsLinear(sourceProfile) ? sourceComponents[i] : decodeSRGB(sourceComponents[i]);
+      double lum = 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+      double g = grayGamma(destinationProfile);
+      destinationComponents[0] = (O2Float)(g == 1.0 ? lum : pow(fmax(lum, 0.0), 1.0 / g));
+      if (hasAlpha)
+       destinationComponents[1] = sourceComponents[sourceComponentsCount];
+      return YES;
+   }
+
+   if (profileIsGray(sourceProfile) && profileIsRGB(destinationProfile)) {
+      double linear = pow(fmax((double)sourceComponents[0], 0.0), grayGamma(sourceProfile));
+      O2Float enc = (O2Float)encodeSRGB(linear);
+      for (i = 0; i < 3; i++)
+       destinationComponents[i] = enc;
       if (hasAlpha)
        destinationComponents[3] = sourceComponents[sourceComponentsCount];
       return YES;
@@ -313,6 +449,59 @@ BOOL O2ColorSpaceConvertComponents(O2ColorSpaceRef source, const O2Float *source
 }
 
 @end
+
+@implementation O2ColorSpace_calibrated
+
+- initWithWhitePoint:(const O2Float *)white blackPoint:(const O2Float *)black gamma:(const O2Float *)gamma matrix:(const O2Float *)matrix isGray:(BOOL)isGray {
+   int i;
+   _type = isGray ? kO2ColorSpaceModelMonochrome : kO2ColorSpaceModelRGB;
+   _isGray = isGray;
+   for (i = 0; i < 3; i++) {
+      _white[i] = white ? white[i] : 0;
+      _black[i] = black ? black[i] : 0;
+      _gamma[i] = gamma ? gamma[i] : 1.0f;
+   }
+   for (i = 0; i < 9; i++)
+      _matrix[i] = matrix ? matrix[i] : 0;
+   return self;
+}
+
+- (const O2Float *)whitePoint { return _white; }
+- (const O2Float *)gamma { return _gamma; }
+- (const O2Float *)matrix { return _matrix; }
+
+@end
+
+O2ColorSpaceRef O2ColorSpaceCreateCalibratedGray(const O2Float whitePoint[3], const O2Float blackPoint[3], O2Float gamma) {
+   O2Float g[3] = {gamma, gamma, gamma};
+   return [[O2ColorSpace_calibrated alloc] initWithWhitePoint:whitePoint blackPoint:blackPoint gamma:g matrix:NULL isGray:YES];
+}
+
+O2ColorSpaceRef O2ColorSpaceCreateCalibratedRGB(const O2Float whitePoint[3], const O2Float blackPoint[3], const O2Float gamma[3], const O2Float matrix[9]) {
+   return [[O2ColorSpace_calibrated alloc] initWithWhitePoint:whitePoint blackPoint:blackPoint gamma:gamma matrix:matrix isGray:NO];
+}
+
+@implementation O2ColorSpace_lab
+
+- initWithWhitePoint:(const O2Float *)white blackPoint:(const O2Float *)black range:(const O2Float *)range {
+   int i;
+   _type = kO2ColorSpaceModelLab;
+   for (i = 0; i < 3; i++) {
+      _white[i] = white ? white[i] : 0;
+      _black[i] = black ? black[i] : 0;
+   }
+   for (i = 0; i < 4; i++)
+      _range[i] = range ? range[i] : 0;
+   return self;
+}
+
+- (const O2Float *)whitePoint { return _white; }
+
+@end
+
+O2ColorSpaceRef O2ColorSpaceCreateLab(const O2Float whitePoint[3], const O2Float blackPoint[3], const O2Float range[4]) {
+   return [[O2ColorSpace_lab alloc] initWithWhitePoint:whitePoint blackPoint:blackPoint range:range];
+}
 
 @implementation O2ColorSpace_indexed
 

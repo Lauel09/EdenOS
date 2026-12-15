@@ -9,6 +9,41 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreGraphics/CGFunction.h>
 #import <Onyx2D/O2Function.h>
 #import "CGConversions.h"
+#include <stdlib.h>
+#include <stdio.h>
+
+/* Apple calls evaluate with CGFloat (double) arrays; O2Function calls back
+   with float*.  Adapt so binaries built against the Apple SDK work. */
+typedef struct {
+    void *appInfo;
+    void (*evaluate)(void *, const CGFloat *, CGFloat *);
+    void (*releaseInfo)(void *);
+    size_t inCount;
+    size_t outCount;
+} F86FunctionWrap;
+
+static void F86FunctionEvaluate(void *info, const float *in, float *out) {
+    F86FunctionWrap *wrap = (F86FunctionWrap *)info;
+    size_t nIn = wrap->inCount < 32 ? wrap->inCount : 32;
+    size_t nOut = wrap->outCount < 32 ? wrap->outCount : 32;
+    if (wrap->evaluate == NULL) {
+        fprintf(stderr, "[EDEN-UNIMPL] CGFunction evaluate callback missing\n");
+        for (size_t i = 0; i < nOut; i++) out[i] = 0;
+        return;
+    }
+    CGFloat cin[32], cout[32];
+    for (size_t i = 0; i < nIn; i++) cin[i] = in[i];
+    for (size_t i = 0; i < nOut; i++) cout[i] = 0;
+    wrap->evaluate(wrap->appInfo, cin, cout);
+    for (size_t i = 0; i < nOut; i++) out[i] = (float)cout[i];
+}
+
+static void F86FunctionRelease(void *info) {
+    F86FunctionWrap *wrap = (F86FunctionWrap *)info;
+    if (wrap->releaseInfo != NULL)
+        wrap->releaseInfo(wrap->appInfo);
+    free(wrap);
+}
 
 CGFunctionRef CGFunctionRetain(CGFunctionRef self) {
    return O2FunctionRetain(self);
@@ -26,5 +61,17 @@ CGFunctionRef CGFunctionCreate(void *info,size_t domainDimension,const CGFloat *
    const O2Float *od=NULL,*orr=NULL;
    if (domain != NULL) { O2ConvertCGFloatArray(domain,d,domainDimension*2>16?16:domainDimension*2); od=d; }
    if (range  != NULL) { O2ConvertCGFloatArray(range,r,rangeDimension*2>16?16:rangeDimension*2); orr=r; }
-   return O2FunctionCreate(info,domainDimension,od,rangeDimension,orr,O2FunctionCallbacksFromCG(callbacks));
+   F86FunctionWrap *wrap = (F86FunctionWrap *)calloc(1, sizeof(F86FunctionWrap));
+   wrap->appInfo = info;
+   wrap->inCount = domainDimension;
+   wrap->outCount = rangeDimension;
+   O2FunctionCallbacks ocbs;
+   ocbs.version = 0;
+   ocbs.evaluate = F86FunctionEvaluate;
+   ocbs.releaseInfo = F86FunctionRelease;
+   if (callbacks != NULL) {
+       wrap->evaluate = callbacks->evaluate;
+       wrap->releaseInfo = callbacks->releaseInfo;
+   }
+   return O2FunctionCreate(wrap,domainDimension,od,rangeDimension,orr,&ocbs);
 }

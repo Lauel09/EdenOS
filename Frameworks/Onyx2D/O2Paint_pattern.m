@@ -41,10 +41,9 @@ ONYX2D_STATIC int o2pattern_largb8u_PRE(O2Paint *selfX,int x,int y,O2argb8u *spa
 
 ONYX2D_STATIC int o2pattern_largb32f_PRE(O2Paint *selfX,int x,int y,O2argb32f *span,int length){
    O2Paint_pattern *self=(O2Paint_pattern *)selfX;
-   int i;
-   
-   for(i=0;i<length;i++)
-    span[i]=O2argb32fInit(1,0,0,1);
+   O2Image         *image=self->_image;
+
+   O2ImageReadPatternSpan_largb32f_PRE(image,x,y,span,length,self->m_surfaceToPaintMatrix,kO2PatternTilingNoDistortion);
 
    return length;
 }
@@ -58,9 +57,12 @@ static int O2PaintReadPremultipliedPatternSpan(O2Paint *selfX,int x,int y,O2argb
 }
 #endif
 
--initWithImage:(O2Image *)image surfaceToPaintTransform:(O2AffineTransform)xform phase:(O2Size)phase {   
-//   O2PaintInitWithTransform(self,O2AffineTransformMakeTranslation(phase.width,phase.height));
-   O2PaintInitWithTransform(self,O2AffineTransformIdentity);
+-initWithImage:(O2Image *)image surfaceToPaintTransform:(O2AffineTransform)xform phase:(O2Size)phase {
+   /* The caller-supplied transform maps device to pattern space; the
+      pattern phase then shifts the pattern origin in paint space, i.e.
+      device points sample the cell at (point - phase). */
+   O2AffineTransform m=O2AffineTransformConcat(xform,O2AffineTransformMakeTranslation(-phase.width,-phase.height));
+   O2PaintInitWithTransform(self,m);
    _paint_largb8u_PRE=o2pattern_largb8u_PRE;
    _paint_largb32f_PRE=o2pattern_largb32f_PRE;
    _image=[image retain];

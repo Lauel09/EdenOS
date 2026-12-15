@@ -237,8 +237,14 @@ static O2ColorSpaceProfile colorProfileForName(const char *name) {
         return kO2ColorSpaceProfileLinearSRGB;
     if (strcmp(name, "kCGColorSpaceLinearDisplayP3") == 0 || strcmp(name, "kCGColorSpaceExtendedLinearDisplayP3") == 0)
         return kO2ColorSpaceProfileLinearDisplayP3;
-    if (strcmp(name, "kCGColorSpaceGenericGray") == 0 || strcmp(name, "kCGColorSpaceGenericGrayGamma2_2") == 0 ||
+    if (strcmp(name, "kCGColorSpaceGenericGrayGamma2_2") == 0)
+        return kO2ColorSpaceProfileGrayGamma22;
+    if (strcmp(name, "kCGColorSpaceGenericGray") == 0 ||
         strcmp(name, "kCGColorSpaceExtendedGray") == 0)
+        return kO2ColorSpaceProfileGray;
+    if (strcmp(name, "kCGColorSpaceDeviceRGB") == 0)
+        return kO2ColorSpaceProfileSRGB;
+    if (strcmp(name, "kCGColorSpaceDeviceGray") == 0)
         return kO2ColorSpaceProfileGray;
     if (strcmp(name, "kCGColorSpaceLinearGray") == 0 || strcmp(name, "kCGColorSpaceExtendedLinearGray") == 0)
         return kO2ColorSpaceProfileLinearGray;
@@ -353,6 +359,14 @@ static CGColorSpaceRef variantCreate(CGColorSpaceRef space, BOOL extended, BOOL 
 static CFStringRef deviceName(CGColorSpaceRef space) {
     if ([space isKindOfClass:[CGColorSpace_extra class]])
         return NULL;
+    /* Calibrated/Lab/DeviceN spaces have no name on the host (F86 measured:
+       CGColorSpaceCreateCalibratedGray/RGB names are (null)), even though
+       their models match the device models. */
+    if ([space isKindOfClass:[O2ColorSpace_calibrated class]] ||
+        [space isKindOfClass:[O2ColorSpace_lab class]] ||
+        [space isKindOfClass:[O2ColorSpace_DeviceN class]] ||
+        [space isKindOfClass:[O2ColorSpace_indexed class]])
+        return NULL;
     switch (O2ColorSpaceGetModel(space)) {
     case 0:
         return CFSTR("kCGColorSpaceDeviceGray");
@@ -360,6 +374,9 @@ static CFStringRef deviceName(CGColorSpaceRef space) {
         return CFSTR("kCGColorSpaceDeviceRGB");
     case 2:
         return CFSTR("kCGColorSpaceDeviceCMYK");
+    case 6: /* kCGColorSpaceModelPattern: SDK names (host-measured, F86) */
+        return [space baseColorSpace] != nil ? CFSTR("kCGColorSpacePattern")
+                                             : CFSTR("kCGColorSpaceColoredPattern");
     default:
         return NULL;
     }
@@ -588,18 +605,29 @@ bool CGColorSpaceIsWideGamutRGB(CGColorSpaceRef self) {
 }
 
 CGColorSpaceRef CGColorSpaceCreateCalibratedGray(const CGFloat whitePoint[3], const CGFloat blackPoint[3], CGFloat gamma) {
-    (void)whitePoint; (void)blackPoint; (void)gamma;
-    return [[CGColorSpace_extra alloc] initWithModel:kO2ColorSpaceModelMonochrome];
+    /* Apple stores the colorimetry; conversion uses it (Onyx2D calibrated
+       space, F86).  CGFloat (double) arrays convert elementwise to O2Float. */
+    O2Float w[3], b[3];
+    for (int i = 0; i < 3; i++) { w[i] = (O2Float)(whitePoint ? whitePoint[i] : 0); b[i] = (O2Float)(blackPoint ? blackPoint[i] : 0); }
+    return O2ColorSpaceCreateCalibratedGray(w, b, (O2Float)gamma);
 }
 
 CGColorSpaceRef CGColorSpaceCreateCalibratedRGB(const CGFloat whitePoint[3], const CGFloat blackPoint[3], const CGFloat gamma[3], const CGFloat matrix[9]) {
-    (void)whitePoint; (void)blackPoint; (void)gamma; (void)matrix;
-    return [[CGColorSpace_extra alloc] initWithModel:kO2ColorSpaceModelRGB];
+    O2Float w[3], b[3], g[3], m[9];
+    for (int i = 0; i < 3; i++) {
+        w[i] = (O2Float)(whitePoint ? whitePoint[i] : 0);
+        b[i] = (O2Float)(blackPoint ? blackPoint[i] : 0);
+        g[i] = (O2Float)(gamma ? gamma[i] : 0);
+    }
+    for (int i = 0; i < 9; i++) m[i] = (O2Float)(matrix ? matrix[i] : 0);
+    return O2ColorSpaceCreateCalibratedRGB(w, b, g, m);
 }
 
 CGColorSpaceRef CGColorSpaceCreateLab(const CGFloat whitePoint[3], const CGFloat blackPoint[3], const CGFloat range[4]) {
-    (void)whitePoint; (void)blackPoint; (void)range;
-    return [[CGColorSpace_extra alloc] initWithModel:kO2ColorSpaceModelLab];
+    O2Float w[3], b[3], r[4];
+    for (int i = 0; i < 3; i++) { w[i] = (O2Float)(whitePoint ? whitePoint[i] : 0); b[i] = (O2Float)(blackPoint ? blackPoint[i] : 0); }
+    for (int i = 0; i < 4; i++) r[i] = (O2Float)(range ? range[i] : 0);
+    return O2ColorSpaceCreateLab(w, b, r);
 }
 
 static CGColorSpaceRef namedFromCString(const char *name) {

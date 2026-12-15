@@ -33,7 +33,7 @@ typedef enum {
 } O2ColorSpaceModel;
 
 /* Colorimetry of a color space, when it is a known standard space. Device
-   spaces have no profile: no conversion is applied to or from them. */
+   RGB is sRGB and Device Gray has the generic-gray TRC (host-measured). */
 typedef enum {
     kO2ColorSpaceProfileUnknown,
     kO2ColorSpaceProfileSRGB,
@@ -41,6 +41,7 @@ typedef enum {
     kO2ColorSpaceProfileDisplayP3,
     kO2ColorSpaceProfileLinearDisplayP3,
     kO2ColorSpaceProfileGray,
+    kO2ColorSpaceProfileGrayGamma22,
     kO2ColorSpaceProfileLinearGray,
 } O2ColorSpaceProfile;
 
@@ -61,6 +62,9 @@ O2ColorSpaceRef O2ColorSpaceCreateDeviceRGB(void);
 O2ColorSpaceRef O2ColorSpaceCreateDeviceCMYK(void);
 O2ColorSpaceRef O2ColorSpaceCreatePattern(O2ColorSpaceRef baseSpace);
 O2ColorSpaceRef O2ColorSpaceCreateDeviceN(const char **names, O2ColorSpaceRef alternateSpace, O2FunctionRef tintTransform);
+O2ColorSpaceRef O2ColorSpaceCreateCalibratedGray(const O2Float whitePoint[3], const O2Float blackPoint[3], O2Float gamma);
+O2ColorSpaceRef O2ColorSpaceCreateCalibratedRGB(const O2Float whitePoint[3], const O2Float blackPoint[3], const O2Float gamma[3], const O2Float matrix[9]);
+O2ColorSpaceRef O2ColorSpaceCreateLab(const O2Float whitePoint[3], const O2Float blackPoint[3], const O2Float range[4]);
 
 O2ColorSpaceRef O2ColorSpaceCreatePlatformRGB(void);
 BOOL O2ColorSpaceIsPlatformRGB(O2ColorSpaceRef self);
@@ -93,6 +97,32 @@ BOOL O2ColorSpaceConvertComponents(O2ColorSpaceRef source, const O2Float *source
 - (O2ColorSpaceRef)baseColorSpace;
 - (unsigned)hival;
 - (const unsigned char *)paletteBytes;
+
+@end
+
+@interface O2ColorSpace_calibrated : O2ColorSpace {
+    O2Float _white[3];
+    O2Float _black[3];
+    O2Float _gamma[3];
+    O2Float _matrix[9];
+    BOOL _isGray;
+}
+
+- initWithWhitePoint:(const O2Float *)white blackPoint:(const O2Float *)black gamma:(const O2Float *)gamma matrix:(const O2Float *)matrix isGray:(BOOL)isGray;
+- (const O2Float *)whitePoint;
+- (const O2Float *)gamma;
+- (const O2Float *)matrix;
+
+@end
+
+@interface O2ColorSpace_lab : O2ColorSpace {
+    O2Float _white[3];
+    O2Float _black[3];
+    O2Float _range[4];
+}
+
+- initWithWhitePoint:(const O2Float *)white blackPoint:(const O2Float *)black range:(const O2Float *)range;
+- (const O2Float *)whitePoint;
 
 @end
 

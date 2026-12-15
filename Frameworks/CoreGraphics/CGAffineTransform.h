@@ -35,6 +35,17 @@ COREGRAPHICS_EXPORT CGAffineTransform CGAffineTransformRotate(CGAffineTransform 
 COREGRAPHICS_EXPORT CGAffineTransform CGAffineTransformScale(CGAffineTransform xform, CGFloat scalex, CGFloat scaley);
 COREGRAPHICS_EXPORT CGAffineTransform CGAffineTransformTranslate(CGAffineTransform xform, CGFloat tx, CGFloat ty);
 
+/* SDK: CGAffineTransform.h (macOS 13+).  Layout matches the Apple struct. */
+typedef struct CGAffineTransformComponents {
+    CGSize scale;
+    CGFloat horizontalShear;
+    CGFloat rotation;
+    CGVector translation;
+} CGAffineTransformComponents;
+
+COREGRAPHICS_EXPORT CGAffineTransformComponents CGAffineTransformDecompose(CGAffineTransform transform);
+COREGRAPHICS_EXPORT CGAffineTransform CGAffineTransformMakeWithComponents(CGAffineTransformComponents components);
+
 COREGRAPHICS_EXPORT CGPoint CGPointApplyAffineTransform(CGPoint point, CGAffineTransform xform);
 COREGRAPHICS_EXPORT CGSize CGSizeApplyAffineTransform(CGSize size, CGAffineTransform xform);
 COREGRAPHICS_EXPORT bool CGAffineTransformEqualToTransform(CGAffineTransform t1, CGAffineTransform t2);

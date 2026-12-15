@@ -103,6 +103,10 @@ O2ColorRef O2ColorCreate(O2ColorSpaceRef colorSpace,const O2Float *components) {
 
 O2ColorRef O2ColorCreateGenericGrayWithCGFloat(CGFloat gray,CGFloat a) {
    O2ColorSpaceRef cs=O2ColorSpaceCreateDeviceGray();
+   /* Host: CGColorCreateGenericGray's space is kCGColorSpaceGenericGray,
+      whose TRC is gamma 1.8; SetGrayFillColor uses a plain device gray
+      (no conversion, host probe F86/F70 gray-half-in-srgb). */
+   O2ColorSpaceSetProfile(cs,kO2ColorSpaceProfileGray);
    CGFloat components[2]={gray,a};
    O2ColorRef result=O2ColorInitWithColorSpaceAndCGFloatComponents([O2Color alloc],cs,nil,components);
    O2ColorSpaceRelease(cs);

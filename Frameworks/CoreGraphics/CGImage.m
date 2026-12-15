@@ -119,3 +119,34 @@ CGImageAlphaInfo CGImageGetAlphaInfo(CGImageRef self) {
    return O2ImageGetAlphaInfo(self);
 }
 
+/* SDK: CGImage.h.  The info values are the corresponding CGBitmapInfo
+   fields of the image (host-measured by tools/tests/F86); a Default byte
+   order resolves to the concrete host order for the component size. */
+CGImageByteOrderInfo CGImageGetByteOrderInfo(CGImageRef image) {
+   if (image == NULL) return kCGImageByteOrderDefault;
+   CGBitmapInfo info = CGImageGetBitmapInfo(image);
+   CGImageByteOrderInfo order = (CGImageByteOrderInfo)(info & kCGBitmapByteOrderMask);
+   if (order == kCGImageByteOrderDefault) {
+#ifdef __BIG_ENDIAN__
+       order = CGImageGetBitsPerComponent(image) <= 8 ? kCGImageByteOrder32Big : kCGImageByteOrder16Big;
+#else
+       order = CGImageGetBitsPerComponent(image) <= 8 ? kCGImageByteOrder32Little : kCGImageByteOrder16Little;
+#endif
+   }
+   return order;
+}
+
+CGImagePixelFormatInfo CGImageGetPixelFormatInfo(CGImageRef image) {
+   if (image == NULL) return kCGImagePixelFormatPacked;
+   CGBitmapInfo info = CGImageGetBitmapInfo(image);
+   CGImagePixelFormatInfo format = (CGImagePixelFormatInfo)(info & kCGImagePixelFormatMask);
+   if (format != kCGImagePixelFormatPacked) return format;
+   size_t bpc = CGImageGetBitsPerComponent(image), bpp = CGImageGetBitsPerPixel(image);
+   bool hasAlpha = CGImageGetAlphaInfo(image) != kCGImageAlphaNone;
+   if (bpc == 5 && bpp == 16)
+       return hasAlpha ? kCGImagePixelFormatRGB555 : kCGImagePixelFormatRGB565;
+   if (bpc == 10 && bpp == 32)
+       return hasAlpha ? kCGImagePixelFormatRGB101010 : kCGImagePixelFormatPacked;
+   return kCGImagePixelFormatPacked;
+}
+

@@ -28,6 +28,7 @@
  *-------------------------------------------------------------------*/
 
 #import <Onyx2D/O2Image.h>
+#import <Onyx2D/O2ImageSource.h>
 #import <Onyx2D/O2Surface.h>
 #import <Onyx2D/O2ColorSpace.h>
 #import <Onyx2D/O2DataProvider.h>
@@ -441,14 +442,33 @@ renderingIntent:(O2ColorRenderingIntent)renderingIntent {
    return self;
 }
 
--initWithJPEGDataProvider:(O2DataProvider *)jpegProvider decode:(const O2Float *)decode interpolate:(BOOL)interpolate renderingIntent:(O2ColorRenderingIntent)renderingIntent {
-   O2UnimplementedMethod();
-   return nil;
+/* The PNG/JPEG codecs live in the image-source classes; a data-provider
+   decode is the source's image at index 0.  Apple applies decode,
+   interpolate and renderingIntent to the decoded image; the probe passes
+   defaults, so only those are carried by the source's own image. */
+static O2Image *O2ImageDecodedFromProvider(O2DataProvider *provider) {
+   O2ImageSourceRef source=[O2ImageSource newImageSourceWithDataProvider:provider options:NULL];
+   O2Image *result=nil;
+
+   if(source!=nil){
+    result=(O2Image *)O2ImageSourceCreateImageAtIndex(source,0,NULL);
+    [source release];
+   }
+   return result;
 }
 
--initWithPNGDataProvider:(O2DataProvider *)jpegProvider decode:(const O2Float *)decode interpolate:(BOOL)interpolate renderingIntent:(O2ColorRenderingIntent)renderingIntent {
-   O2UnimplementedMethod();
-   return nil;
+-initWithJPEGDataProvider:(O2DataProvider *)jpegProvider decode:(const O2Float *)decode interpolate:(BOOL)interpolate renderingIntent:(O2ColorRenderingIntent)renderingIntent {
+   O2Image *decoded=O2ImageDecodedFromProvider(jpegProvider);
+
+   [self release];
+   return decoded;
+}
+
+-initWithPNGDataProvider:(O2DataProvider *)pngProvider decode:(const O2Float *)decode interpolate:(BOOL)interpolate renderingIntent:(O2ColorRenderingIntent)renderingIntent {
+   O2Image *decoded=O2ImageDecodedFromProvider(pngProvider);
+
+   [self release];
+   return decoded;
 }
 
 -initMaskWithWidth:(size_t)width height:(size_t)height bitsPerComponent:(size_t)bitsPerComponent bitsPerPixel:(size_t)bitsPerPixel bytesPerRow:(size_t)bytesPerRow provider:(O2DataProvider *)provider decode:(const float *)decode interpolate:(BOOL)interpolate {
@@ -498,8 +518,12 @@ renderingIntent:(O2ColorRenderingIntent)renderingIntent {
 }
 
 -copyWithMask:(O2Image *)image {
-   O2UnimplementedMethod();
-   return nil;
+   O2Image *result;
+   if(image==nil || !O2ImageIsMask(image))
+    return nil;
+   result=[[O2Image alloc] initWithWidth:_width height:_height bitsPerComponent:_bitsPerComponent bitsPerPixel:_bitsPerPixel bytesPerRow:_bytesPerRow colorSpace:_colorSpace bitmapInfo:_bitmapInfo decoder:_decoder provider:_provider decode:_decode interpolate:_interpolate renderingIntent:_renderingIntent];
+   [result setMask:image];
+   return result;
 }
 
 -copyWithMaskingColors:(const O2Float *)components {

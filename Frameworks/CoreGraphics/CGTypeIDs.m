@@ -24,6 +24,7 @@
 #import <CoreGraphics/CGPDFDocument.h>
 #import <CoreGraphics/CGPDFPage.h>
 #import <CoreGraphics/CGRenderingBufferProvider.h>
+#import <CoreGraphics/CGColorConversionInfo.h>
 #include <pthread.h>
 
 static const CFRuntimeClass kCGColorSpaceClass = {.className = "CGColorSpace"};
@@ -42,10 +43,11 @@ static const CFRuntimeClass kCGShadingClass = {.className = "CGShading"};
 static const CFRuntimeClass kCGPDFDocumentClass = {.className = "CGPDFDocument"};
 static const CFRuntimeClass kCGPDFPageClass = {.className = "CGPDFPage"};
 static const CFRuntimeClass kCGRenderingBufferProviderClass = {.className = "CGRenderingBufferProvider"};
+static const CFRuntimeClass kCGColorConversionInfoClass = {.className = "CGColorConversionInfo"};
 
 static CFTypeID sColorSpace, sColor, sPath, sImage, sContext, sDataProvider,
     sDataConsumer, sFont, sFunction, sGradient, sLayer, sPattern, sShading,
-    sPDFDocument, sPDFPage, sRenderingBufferProvider;
+    sPDFDocument, sPDFPage, sRenderingBufferProvider, sColorConversionInfo;
 static pthread_once_t sOnce = PTHREAD_ONCE_INIT;
 
 static void registerTypes(void) {
@@ -65,6 +67,7 @@ static void registerTypes(void) {
     sPDFDocument = _CFRuntimeRegisterClass(&kCGPDFDocumentClass);
     sPDFPage = _CFRuntimeRegisterClass(&kCGPDFPageClass);
     sRenderingBufferProvider = _CFRuntimeRegisterClass(&kCGRenderingBufferProviderClass);
+    sColorConversionInfo = _CFRuntimeRegisterClass(&kCGColorConversionInfoClass);
 }
 
 #define CG_TYPE_ID(var) do { pthread_once(&sOnce, registerTypes); return var; } while (0)
@@ -85,3 +88,4 @@ CFTypeID CGShadingGetTypeID(void) { CG_TYPE_ID(sShading); }
 CFTypeID CGPDFDocumentGetTypeID(void) { CG_TYPE_ID(sPDFDocument); }
 CFTypeID CGPDFPageGetTypeID(void) { CG_TYPE_ID(sPDFPage); }
 CFTypeID CGRenderingBufferProviderGetTypeID(void) { CG_TYPE_ID(sRenderingBufferProvider); }
+CFTypeID CGColorConversionInfoGetTypeID(void) { CG_TYPE_ID(sColorConversionInfo); }

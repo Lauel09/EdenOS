@@ -52,6 +52,21 @@ CGColorRef CGColorCreateCopyWithAlpha(CGColorRef self,CGFloat a) {
 }
 
 bool CGColorEqualToColor(CGColorRef self,CGColorRef other) {
+   /* Host (F86): colors in different named spaces are not equal even with
+      identical components (sRGB vs Generic RGB).  O2 equality is by model
+      only, so also require the same space name when both spaces have one. */
+   if (self != NULL && other != NULL) {
+       CGColorSpaceRef s1 = CGColorGetColorSpace(self);
+       CGColorSpaceRef s2 = CGColorGetColorSpace(other);
+       if (s1 != s2) {
+           CFStringRef n1 = s1 ? CGColorSpaceGetName(s1) : NULL;
+           CFStringRef n2 = s2 ? CGColorSpaceGetName(s2) : NULL;
+           if (n1 != NULL && n2 != NULL && !CFEqual(n1, n2))
+               return false;
+           if ((n1 == NULL) != (n2 == NULL))
+               return false;
+       }
+   }
    return O2ColorEqualToColor(self,other);
 }
 
