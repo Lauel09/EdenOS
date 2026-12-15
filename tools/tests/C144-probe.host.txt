@@ -1,0 +1,87 @@
+C144 scalars:
+null => <null: 0xADDR>: null-object
+bool-true => <bool: 0xADDR>: true
+bool-false => <bool: 0xADDR>: false
+int-neg => <int64: 0xADDR>: -7
+int-min => <int64: 0xADDR>: -9223372036854775808
+int-max => <int64: 0xADDR>: 9223372036854775807
+uint-0 => <uint64: 0xADDR>: 0
+uint-max => <uint64: 0xADDR>: 18446744073709551615
+dbl-1.5 => <double: 0xADDR>: 1.500000
+dbl-neg0 => <double: 0xADDR>: -0.000000
+dbl-nan => <double: 0xADDR>: nan
+dbl-inf => <double: 0xADDR>: inf
+dbl-0.1 => <double: 0xADDR>: 0.100000
+dbl-min => <double: 0xADDR>: 0.000000
+uuid => <uuid: 0xADDR> 01020304-0506-0708-090A-0B0C0D0E0F10
+C144 dates:
+date-0 => <date: 0xADDR> Thu Jan 01 00:00:00 1970 UTC (approx)
+date-1 => <date: 0xADDR> Thu Jan 01 00:00:00 1970 UTC (approx)
+date-2 => <date: 0xADDR> Thu Jan 01 00:00:00 1970 UTC (approx)
+date-3 => <date: 0xADDR> Thu Jan 01 00:00:01 1970 UTC (approx)
+date-4 => <date: 0xADDR> Fri Feb 13 23:31:30 2009 UTC (approx)
+date-5 => <date: 0xADDR> Sun Jul 21 23:34:33 2554 UTC (approx)
+date-6 => <date: 0xADDR> Sun Jul 21 23:34:32 2554 UTC (approx)
+date-7 => <date: 0xADDR> Fri Apr 11 23:47:16 2262 UTC (approx)
+date-8 => <date: 0xADDR> Fri Apr 11 23:47:16 2262 UTC (approx)
+C144 strings:
+str => <string: 0xADDR> { string cache = 0xADDR, length = 1, contents = "s" }
+str-empty => <string: 0xADDR> { string cache = 0xADDR, length = 0, contents = "" }
+str-utf8 => <string: 0xADDR> { string cache = 0xADDR, length = 9, contents = "héllo☃" }
+str-raw => <string: 0xADDR> { string cache = 0xADDR, length = 10, contents = "a"b\c
+d	e" }
+C144 data:
+data-0 => <data: 0xADDR>: { length = 0 bytes, contents = 0x }
+data-2 => <data: 0xADDR>: { length = 2 bytes, contents = 0x7879 }
+data-20 => <data: 0xADDR>: { length = 20 bytes, contents = 0x000102030405060708090a0b0c0d0e0f10111213 }
+C144 array:
+array-empty => <array: 0xADDR> { count = 0, capacity = 8, contents =
+}
+array-3 => <array: 0xADDR> { count = 3, capacity = 8, contents =
+	0: <string: 0xADDR> { string cache = 0xADDR, length = 1, contents = "x" }
+	1: <int64: 0xADDR>: 5
+	2: <double: 0xADDR>: 2.500000
+}
+C144 array-capacity:
+capacity-0 => <array: 0xADDR> { count = 0, capacity = 8, contents =
+capacity-1 => <array: 0xADDR> { count = 1, capacity = 8, contents =
+capacity-8 => <array: 0xADDR> { count = 8, capacity = 8, contents =
+capacity-9 => <array: 0xADDR> { count = 9, capacity = 16, contents =
+capacity-16 => <array: 0xADDR> { count = 16, capacity = 16, contents =
+capacity-17 => <array: 0xADDR> { count = 17, capacity = 32, contents =
+capacity-33 => <array: 0xADDR> { count = 33, capacity = 64, contents =
+capacity-100 => <array: 0xADDR> { count = 100, capacity = 128, contents =
+C144 dictionary:
+dict-empty => <dictionary: 0xADDR> { count = 0, transaction: 0, voucher = 0xADDR, contents =
+}
+dict-one => <dictionary: 0xADDR> { count = 1, transaction: 0, voucher = 0xADDR, contents =
+	"n" => <int64: 0xADDR>: -3
+}
+dict-three =>
+| 	"b" => <bool: 0xADDR>: true
+| 	"key" => <string: 0xADDR> { string cache = 0xADDR, length = 1, contents = "v" }
+| 	"n" => <int64: 0xADDR>: -3
+| <dictionary: 0xADDR> { count = 3, transaction: 0, voucher = 0xADDR, contents =
+| }
+C144 dictionary-keys:
+dict-keys =>
+| 	"a
+| 	"a	b" => <null: 0xADDR>: null-object
+| 	"a"b" => <null: 0xADDR>: null-object
+| 	"a\b" => <null: 0xADDR>: null-object
+| 	"eq=key" => <null: 0xADDR>: null-object
+| 	"hé" => <null: 0xADDR>: null-object
+| 	"sp ace" => <null: 0xADDR>: null-object
+| <dictionary: 0xADDR> { count = 7, transaction: 0, voucher = 0xADDR, contents =
+| b" => <null: 0xADDR>: null-object
+| }
+C144 nested:
+nested => <dictionary: 0xADDR> { count = 1, transaction: 0, voucher = 0xADDR, contents =
+	"arr" => <array: 0xADDR> { count = 1, capacity = 8, contents =
+		0: <dictionary: 0xADDR> { count = 2, transaction: 0, voucher = 0xADDR, contents =
+			"deep" => <int64: 0xADDR>: 1
+			"bytes" => <data: 0xADDR>: { length = 2 bytes, contents = 0x6162 }
+		}
+	}
+}
+C144-END cases=9

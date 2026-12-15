@@ -36,6 +36,7 @@
 #include <pthread.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <time.h>
 #include "xpc/xpc.h"
 #include "xpc/launchd.h"
 #include "xpc_internal.h"
@@ -436,10 +437,19 @@ xpc_copy_description_level(xpc_object_t obj, struct sbuf *sbuf, int level)
 		    xpc_double_get_value(obj));
 		break;
 
-	case _XPC_TYPE_DATE:
-		sbuf_printf(sbuf, "<date: %p>: %llu", obj,
-		    (unsigned long long)xpc_date_get_value(obj));
+	case _XPC_TYPE_DATE: {
+		/* Host probe C144: the ns value is divided as unsigned
+		 * before localtime; a negative date renders in 2554. */
+		time_t secs = (time_t)((uint64_t)xo->xo_int / 1000000000ULL);
+		struct tm tm;
+		char datebuf[64] = "";
+
+		if (localtime_r(&secs, &tm) != NULL)
+			strftime(datebuf, sizeof(datebuf),
+			    "%a %b %d %H:%M:%S %Y %Z", &tm);
+		sbuf_printf(sbuf, "<date: %p> %s (approx)", obj, datebuf);
 		break;
+	}
 
 	case _XPC_TYPE_DATA: {
 		const void *bytes = xpc_data_get_bytes_ptr(obj);
