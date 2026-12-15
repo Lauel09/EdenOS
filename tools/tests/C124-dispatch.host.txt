@@ -1,0 +1,25 @@
+C124 io_path_read PASS total=26 match=1 maxchunk_le_high=1 wait=0
+C124 io_write_low_water PASS written=5 calls=1 err=0 read=5 match=1 wait=0
+C124 io_barrier PASS seen_at_barrier=4 len=8 match=1 wait=0
+C124 io_descriptor PASS fd_valid=1 nonblock_ok=1
+C124 io_with_io PASS len=6 match=1 inner_err=0 wait=0
+C124 io_interval PASS total=10 wait=0
+C124 wl_inactive PASS order=123 label=1
+C124 wl_active PASS ran=1 wait=0
+C124 wl_serial PASS overlap_observed=1 wait=0
+C124 src_proc PASS fired=1 data=0x80000000 handle=1 testcancel=1 wait=0
+C124 src_vnode PASS fired=1 write_bit=1 testcancel=1 wait=0
+C124 src_data_add PASS total=7 wait=0
+C124 src_data_or PASS total=7 wait=0
+C124 src_data_replace PASS last=7 wait=0
+C124 src_timer_cancel PASS testcancel_before=0 after=1 fires=1 wait=0
+C124 block_qos PASS class=17 want=17 wait=0
+C124 block_perform PASS ran=1 qos_set=1
+C124 block_cancel PASS before=0 after=1 ran=0 wait=0
+C124 queue_finalizer PASS finalized=1
+C124 assert_queue PASS survived=1
+C124 assert_wrong CRASH
+C124 assert_barrier PASS survived=1
+C124 current_queue PASS same=1 label=c124.cq
+C124 barrier_aw PASS order=ACD
+C124 barrier_aw_f PASS order=AFTT barrier_after_a=1
