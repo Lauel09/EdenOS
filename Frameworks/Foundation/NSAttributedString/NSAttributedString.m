@@ -16,6 +16,56 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import "NSAttributedString_placeholder.h"
 
+static BOOL F144EqualValues(id a, id b) {
+   if(a==b)
+    return YES;
+   if(a==nil || b==nil)
+    return NO;
+   return [a isEqual:b];
+}
+
+/* Longest run around location whose attribute dictionary (or, when attrName
+   is set, whose value for that attribute) equals the one at location,
+   clipped to bound. */
+static NSRange F144LongestRun(NSAttributedString *self, NSUInteger location,
+   NSRange effective, NSRange bound, NSString *attrName) {
+   NSDictionary *attributes=[self attributesAtIndex:location effectiveRange:NULL];
+   id value=(attrName!=nil)?[attributes objectForKey:attrName]:nil;
+   NSUInteger limit=NSMaxRange(bound);
+   NSUInteger start=MAX(effective.location,bound.location);
+   NSUInteger end=MIN(NSMaxRange(effective),limit);
+
+   while(end<limit){
+    NSRange next;
+    NSDictionary *nextAttributes=[self attributesAtIndex:end effectiveRange:&next];
+    BOOL same=(attrName!=nil)?F144EqualValues(value,[nextAttributes objectForKey:attrName])
+                            :[nextAttributes isEqualToDictionary:attributes];
+    NSUInteger nextEnd;
+
+    if(!same)
+     break;
+    nextEnd=MIN(NSMaxRange(next),limit);
+    if(nextEnd<=end)
+     break;
+    end=nextEnd;
+   }
+   while(start>bound.location){
+    NSRange previous;
+    NSDictionary *previousAttributes=[self attributesAtIndex:start-1 effectiveRange:&previous];
+    BOOL same=(attrName!=nil)?F144EqualValues(value,[previousAttributes objectForKey:attrName])
+                            :[previousAttributes isEqualToDictionary:attributes];
+    NSUInteger previousStart;
+
+    if(!same)
+     break;
+    previousStart=MAX(previous.location,bound.location);
+    if(previousStart>=start)
+     break;
+    start=previousStart;
+   }
+   return NSMakeRange(start,end-start);
+}
+
 @implementation NSAttributedString
 
 +allocWithZone:(NSZone *)zone {
@@ -162,6 +212,96 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     location=NSMaxRange(effectiveRange);
    }
    return result;
+}
+
+-(void)enumerateAttributesInRange:(NSRange)range options:(NSAttributedStringEnumerationOptions)opts usingBlock:(void (^)(NSDictionary *attrs, NSRange range, BOOL *stop))block {
+   NSUInteger length=[self length];
+   BOOL reverse=(opts&NSAttributedStringEnumerationReverse)!=0;
+   BOOL longest=(opts&NSAttributedStringEnumerationLongestEffectiveRangeNotRequired)==0;
+   NSRange bound;
+
+   if(range.location>length)
+    return;
+   bound=NSMakeRange(range.location,MIN(NSMaxRange(range),length)-range.location);
+   if(bound.length==0)
+    return;
+
+   if(!reverse){
+    NSUInteger location=bound.location;
+    while(location<NSMaxRange(bound)){
+     NSRange effective=NSMakeRange(0,0);
+     NSDictionary *attributes=[self attributesAtIndex:location effectiveRange:&effective];
+     NSRange run=(longest)?F144LongestRun(self,location,effective,bound,nil):effective;
+     BOOL stop=NO;
+
+     run=NSIntersectionRange(run,NSMakeRange(location,NSMaxRange(bound)-location));
+     block(attributes,run,&stop);
+     if(stop)
+      return;
+     location=(NSMaxRange(run)>location)?NSMaxRange(run):location+1;
+    }
+   }
+   else {
+    NSUInteger end=NSMaxRange(bound);
+    while(end>bound.location){
+     NSRange effective=NSMakeRange(0,0);
+     NSDictionary *attributes=[self attributesAtIndex:end-1 effectiveRange:&effective];
+     NSRange run=(longest)?F144LongestRun(self,end-1,effective,NSMakeRange(bound.location,end-bound.location),nil):effective;
+     BOOL stop=NO;
+
+     run=NSIntersectionRange(run,NSMakeRange(bound.location,end-bound.location));
+     block(attributes,run,&stop);
+     if(stop)
+      return;
+     end=(run.location<end)?run.location:end-1;
+    }
+   }
+}
+
+-(void)enumerateAttribute:(NSString *)attrName inRange:(NSRange)range options:(NSAttributedStringEnumerationOptions)opts usingBlock:(void (^)(id value, NSRange range, BOOL *stop))block {
+   NSUInteger length=[self length];
+   BOOL reverse=(opts&NSAttributedStringEnumerationReverse)!=0;
+   BOOL longest=(opts&NSAttributedStringEnumerationLongestEffectiveRangeNotRequired)==0;
+   NSRange bound;
+
+   if(range.location>length)
+    return;
+   bound=NSMakeRange(range.location,MIN(NSMaxRange(range),length)-range.location);
+   if(bound.length==0)
+    return;
+
+   if(!reverse){
+    NSUInteger location=bound.location;
+    while(location<NSMaxRange(bound)){
+     NSRange effective=NSMakeRange(0,0);
+     NSDictionary *attributes=[self attributesAtIndex:location effectiveRange:&effective];
+     NSRange run=(longest)?F144LongestRun(self,location,effective,bound,attrName):effective;
+     id value=[attributes objectForKey:attrName];
+     BOOL stop=NO;
+
+     run=NSIntersectionRange(run,NSMakeRange(location,NSMaxRange(bound)-location));
+     block(value,run,&stop);
+     if(stop)
+      return;
+     location=(NSMaxRange(run)>location)?NSMaxRange(run):location+1;
+    }
+   }
+   else {
+    NSUInteger end=NSMaxRange(bound);
+    while(end>bound.location){
+     NSRange effective=NSMakeRange(0,0);
+     NSDictionary *attributes=[self attributesAtIndex:end-1 effectiveRange:&effective];
+     NSRange run=(longest)?F144LongestRun(self,end-1,effective,NSMakeRange(bound.location,end-bound.location),attrName):effective;
+     id value=[attributes objectForKey:attrName];
+     BOOL stop=NO;
+
+     run=NSIntersectionRange(run,NSMakeRange(bound.location,end-bound.location));
+     block(value,run,&stop);
+     if(stop)
+      return;
+     end=(run.location<end)?run.location:end-1;
+    }
+   }
 }
 
 - (NSString*)description
