@@ -1,0 +1,68 @@
+designTrait isstr=1 val=NSCTFontUIFontDesignTrait
+designDefault isstr=1 val=NSCTFontUIFontDesignDefault
+designSerif isstr=1 val=NSCTFontUIFontDesignSerif
+designAlternate isstr=1 val=NSCTFontUIFontDesignCompact
+designRounded isstr=1 val=NSCTFontUIFontDesignRounded
+designMonospaced isstr=1 val=NSCTFontUIFontDesignMonospaced
+cscXS isstr=1 val=UICTContentSizeCategoryXS
+cscS isstr=1 val=UICTContentSizeCategoryS
+cscM isstr=1 val=UICTContentSizeCategoryM
+cscL isstr=1 val=UICTContentSizeCategoryL
+cscXL isstr=1 val=UICTContentSizeCategoryXL
+cscXXL isstr=1 val=UICTContentSizeCategoryXXL
+cscXXXL isstr=1 val=UICTContentSizeCategoryXXXL
+cscAccM isstr=1 val=UICTContentSizeCategoryAccessibilityM
+cscAccL isstr=1 val=UICTContentSizeCategoryAccessibilityL
+cscAccXL isstr=1 val=UICTContentSizeCategoryAccessibilityXL
+cscAccXXL isstr=1 val=UICTContentSizeCategoryAccessibilityXXL
+cscAccXXXL isstr=1 val=UICTContentSizeCategoryAccessibilityXXXL
+featSampleTextKey isstr=1 val=CTFeatureSampleText
+featTooltipTextKey isstr=1 val=CTFeatureTooltipText
+imposedGlyph isstr=1 val=CTImposedGlyph
+descLanguageAttr isstr=1 val=CTFontDescriptorLanguageAttribute
+designLanguagesAttr isstr=1 val=NSCTFontDesignLanguagesAttribute
+marketingNameKey isstr=1 val=CTFontMarketingName
+preferredFamilyKey isstr=1 val=CTFontPreferredFamilyName
+preferredSubFamilyKey isstr=1 val=CTFontPreferredSubFamilyName
+syntheticFamilyKey isstr=1 val=CTFontSyntheticFamilyName
+syntheticNameKey isstr=1 val=CTFontSyntheticName
+paletteAttr isstr=1 val=CTFontPaletteAttribute
+paletteColorsAttr isstr=1 val=CTFontPaletteColorsAttribute
+langSysListAttr isstr=1 val=CTFontLangSysListAttribute
+opticalPointSizesAttr isstr=1 val=CTFontOpticalPointSizesAttribute
+allowCellularAttr isstr=1 val=CTFontAllowCellularDownloadAttribute
+weights -0.80000001192092896 -0.60000002384185791 -0.40000000596046448 0 0.23000000417232513 0.30000001192092896 0.40000000596046448 0.56000000238418579 0.62000000476837158
+widths -0.5 -0.40000000000000002 -0.29999999999999999 -0.20000000000000001 -0.10000000000000001 0 0.10000000000000001 0.20000000000000001 0.29999999999999999 0.40000000000000002
+font-nonnull=1
+runs=1 glyphs=5
+bao 0 adv=17.8711,0 org=0,0
+bao 1 adv=14.0977,0 org=0,0
+bao 2 adv=6.04688,0 org=0,0
+bao 3 adv=6.04688,0 org=0,0
+bao 4 adv=14.4961,0 org=0,0
+bao-part adv0=14.0977,0 org0=0,0 adv1=6.04688 org1=0,0
+bao-from2 adv0=6.04688 org0=0,0 adv2=14.4961
+bao-null-ok
+bao-nullrun-ok
+caret 0 off=0 idx=0 lead=1
+caret 1 off=17.8711 idx=0 lead=0
+caret 2 off=17.8711 idx=1 lead=1
+caret 3 off=31.9688 idx=1 lead=0
+caret 4 off=31.9688 idx=2 lead=1
+caret 5 off=38.0156 idx=2 lead=0
+caret 6 off=38.0156 idx=3 lead=1
+caret 7 off=44.0625 idx=3 lead=0
+caret 8 off=44.0625 idx=4 lead=1
+caret 9 off=58.5586 idx=4 lead=0
+caret-total=10
+caretstop 0 off=0 idx=0 lead=1
+caretstop 1 off=17.8711 idx=0 lead=0
+caretstop-total=2
+fs-nonnull=1 getts-same=1
+fs-nullts=1
+frame-lines=1
+rundraw inkFull-pos=1 inkPart-pos=1 inkFrom2-pos=1 full-gt-part=1 full-gt-from2=1
+rundraw-null-ok
+framedraw ink-pos=1
+framedraw-null-ok
+done

@@ -33,6 +33,11 @@ const CFStringRef kCTTypesetterOptionForcedEmbeddingLevel = (CFStringRef)@"CTTyp
 
 CFTypeID CTTypesetterGetTypeID(void) { return (CFTypeID)_EdenCTTypesetterTypeID; }
 
+CFAttributedStringRef _EdenCTTypesetterGetString(CTTypesetterRef typesetter) {
+    if (typesetter == NULL) return NULL;
+    return (CFAttributedStringRef)[(_EdenCTTypesetter *)typesetter string];
+}
+
 CTTypesetterRef CTTypesetterCreateWithAttributedString(CFAttributedStringRef string) {
     return CTTypesetterCreateWithAttributedStringAndOptions(string, NULL);
 }

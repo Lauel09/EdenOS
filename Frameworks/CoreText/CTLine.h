@@ -44,6 +44,8 @@ CORETEXT_EXPORT const CFIndex *CTRunGetStringIndicesPtr(CTRunRef run);
 CORETEXT_EXPORT double CTRunGetTypographicBounds(CTRunRef run, CFRange range, CGFloat *ascent, CGFloat *descent, CGFloat *leading);
 CORETEXT_EXPORT CGRect CTRunGetImageBounds(CTRunRef run, CGContextRef context, CFRange range);
 CORETEXT_EXPORT CGAffineTransform CTRunGetTextMatrix(CTRunRef run);
+CORETEXT_EXPORT void CTRunGetBaseAdvancesAndOrigins(CTRunRef run, CFRange range, CGSize *advancesBuffer, CGPoint *originsBuffer);
+CORETEXT_EXPORT void CTRunDraw(CTRunRef run, CGContextRef context, CFRange range);
 
 CORETEXT_EXPORT CFIndex CTLineGetGlyphCount(CTLineRef line);
 CORETEXT_EXPORT CFArrayRef CTLineGetGlyphRuns(CTLineRef line);
@@ -74,3 +76,6 @@ CORETEXT_EXPORT CTLineRef CTLineCreateJustifiedLine(CTLineRef line, CGFloat just
 CORETEXT_EXPORT CGFloat CTLineGetOffsetForStringIndex(CTLineRef line, CFIndex charIndex, CGFloat *secondaryOffset);
 CORETEXT_EXPORT CFIndex CTLineGetStringIndexForPosition(CTLineRef line, CGPoint position);
 CORETEXT_EXPORT bool CTLineIsRightToLeft(CTLineRef line);
+#if defined(__BLOCKS__)
+CORETEXT_EXPORT void CTLineEnumerateCaretOffsets(CTLineRef line, void (^block)(double offset, CFIndex charIndex, bool leadingEdge, bool *stop));
+#endif
