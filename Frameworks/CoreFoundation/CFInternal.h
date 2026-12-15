@@ -304,6 +304,9 @@ CF_PRIVATE uint64_t __CFTSRToNanoseconds(uint64_t tsr);
 
 extern CFStringRef __CFCopyFormattingDescription(CFTypeRef cf, CFDictionaryRef formatOptions);
 
+/* Property-list style description used by CFArray/CFDictionary/CFDate. */
+CF_PRIVATE CFStringRef __CFPropertyListCopyDescription(CFTypeRef obj);
+
 /* Enhanced string formatting support
  */
 CF_PRIVATE CFDictionaryRef _CFStringGetFormatSpecifierConfiguration(CFStringRef aFormatString);

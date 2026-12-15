@@ -102,7 +102,7 @@ static CFHashCode __CFDictionaryHash(CFTypeRef cf) {
 }
 
 static CFStringRef __CFDictionaryCopyDescription(CFTypeRef cf) {
-    return __CFBasicHashCopyDescription((CFBasicHashRef)cf);
+    return __CFPropertyListCopyDescription(cf);
 }
 
 static void __CFDictionaryDeallocate(CFTypeRef cf) {

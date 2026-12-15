@@ -115,9 +115,35 @@ static CFHashCode __CFDateHash(CFTypeRef cf) {
     return (CFHashCode)(float)floor(date->_time);
 }
 
+/* Broken-down GMT components; the host prints CFDate descriptions in GMT
+   with the sub-second part floored (pinned in tools/tests/F115-probe). */
+static void __CFDateGetGMTComponents(CFAbsoluteTime at, int *year, int *month, int *day, int *hour, int *minute, int *second) {
+    long long secs = (long long)floor(at) + 978307200LL;
+    long long days = secs / 86400;
+    long long rem = secs % 86400;
+    if (rem < 0) { rem += 86400; days -= 1; }
+    *hour = (int)(rem / 3600);
+    *minute = (int)((rem % 3600) / 60);
+    *second = (int)(rem % 60);
+    long long z = days + 719468;
+    long long era = (z >= 0 ? z : z - 146096) / 146097;
+    unsigned doe = (unsigned)(z - era * 146097);
+    unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    long long y = (long long)yoe + era * 400;
+    unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    unsigned mp = (5 * doy + 2) / 153;
+    unsigned d = doy - (153 * mp + 2) / 5 + 1;
+    unsigned m = mp < 10 ? mp + 3 : mp - 9;
+    *year = (int)(y + (m <= 2));
+    *month = (int)m;
+    *day = (int)d;
+}
+
 static CFStringRef __CFDateCopyDescription(CFTypeRef cf) {
     CFDateRef date = (CFDateRef)cf;
-    return CFStringCreateWithFormat(CFGetAllocator(date), NULL, CFSTR("<CFDate %p [%p]>{time = %0.09g}"), cf, CFGetAllocator(date), date->_time);
+    int year, month, day, hour, minute, second;
+    __CFDateGetGMTComponents(date->_time, &year, &month, &day, &hour, &minute, &second);
+    return CFStringCreateWithFormat(CFGetAllocator(date), NULL, CFSTR("%04d-%02d-%02d %02d:%02d:%02d +0000"), year, month, day, hour, minute, second);
 }
 
 static CFTypeID __kCFDateTypeID = _kCFRuntimeNotATypeID;

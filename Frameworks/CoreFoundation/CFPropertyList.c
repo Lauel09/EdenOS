@@ -899,7 +899,7 @@ static void skipInlineDTD(_CFXMLPlistParseInfo *pInfo) {
             pInfo->curr ++;
             return;
         } else {
-            pInfo->error = __CFPropertyListCreateError(kCFPropertyListReadCorruptError, CFSTR("Encountered unexpected character %c on line %d while parsing inline DTD"), ch, lineNumber(pInfo));
+            pInfo->error = __CFPropertyListCreateError(kCFPropertyListReadCorruptError, CFSTR("Encountered unexpected character %c on line %d while parsing DTD"), ch, lineNumber(pInfo));
             return;
         }
     }
@@ -3144,3 +3144,182 @@ CFPropertyListRef CFPropertyListCreateDeepCopy(CFAllocatorRef allocator, CFPrope
     return result;
 }
 
+
+/* Property-list style descriptions, as used by CFArray/CFDictionary/CFDate
+   CFCopyDescription and CFShow.  Formats are pinned against the host in
+   tools/tests/F115-probe/F115-probe.m. */
+
+static void _descPlistAppendIndent(CFMutableStringRef str, CFIndex count) {
+    for (CFIndex i = 0; i < count; i++) CFStringAppend(str, CFSTR(" "));
+}
+
+static Boolean _descPlistStringNeedsQuotes(CFStringRef s) {
+    CFIndex len = CFStringGetLength(s);
+    if (len == 0) return true;
+    CFStringInlineBuffer buf;
+    CFStringInitInlineBuffer(s, &buf, CFRangeMake(0, len));
+    for (CFIndex i = 0; i < len; i++) {
+        UniChar c = __CFStringGetCharacterFromInlineBufferQuick(&buf, i);
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) return true;
+    }
+    return false;
+}
+
+static void _descPlistAppendString(CFMutableStringRef str, CFStringRef s) {
+    if (!_descPlistStringNeedsQuotes(s)) {
+        CFStringAppend(str, s);
+        return;
+    }
+    CFStringAppend(str, CFSTR("\""));
+    CFIndex len = CFStringGetLength(s);
+    CFStringInlineBuffer buf;
+    CFStringInitInlineBuffer(s, &buf, CFRangeMake(0, len));
+    for (CFIndex i = 0; i < len; i++) {
+        UniChar c = __CFStringGetCharacterFromInlineBufferQuick(&buf, i);
+        switch (c) {
+        case '"': CFStringAppend(str, CFSTR("\\\"")); break;
+        case '\\': CFStringAppend(str, CFSTR("\\\\")); break;
+        case '\n': CFStringAppend(str, CFSTR("\\n")); break;
+        case '\t': CFStringAppend(str, CFSTR("\\t")); break;
+        default:
+            if (c < 128) {
+                CFStringAppendCharacters(str, &c, 1);
+            } else {
+                CFStringAppendFormat(str, NULL, CFSTR("\\U%04x"), (unsigned)c);
+            }
+            break;
+        }
+    }
+    CFStringAppend(str, CFSTR("\""));
+}
+
+static void _descPlistAppendNumber(CFMutableStringRef str, CFNumberRef num) {
+    switch (_CFNumberGetType2(num)) {
+    case kCFNumberFloat32Type:
+    case kCFNumberFloat64Type:
+    case kCFNumberCGFloatType: {
+        double d = 0.0;
+        CFNumberGetValue(num, kCFNumberDoubleType, &d);
+        CFStringAppendFormat(str, NULL, CFSTR("%.16g"), d);
+        break;
+    }
+    default: {
+        long long v = 0;
+        CFNumberGetValue(num, kCFNumberLongLongType, &v);
+        CFStringAppendFormat(str, NULL, CFSTR("%lld"), v);
+        break;
+    }
+    }
+}
+
+static void _descPlistAppendData(CFMutableStringRef str, CFDataRef data) {
+    CFIndex len = CFDataGetLength(data);
+    const UInt8 *bytes = CFDataGetBytePtr(data);
+    CFStringAppendFormat(str, NULL, CFSTR("{length = %ld, bytes = 0x"), (long)len);
+    if (len <= 24) {
+        for (CFIndex i = 0; i < len; i++) CFStringAppendFormat(str, NULL, CFSTR("%02x"), bytes[i]);
+    } else {
+        for (CFIndex i = 0; i < 16; i++) {
+            if (i > 0 && i % 4 == 0) CFStringAppend(str, CFSTR(" "));
+            CFStringAppendFormat(str, NULL, CFSTR("%02x"), bytes[i]);
+        }
+        CFStringAppend(str, CFSTR(" ... "));
+        for (CFIndex i = len - 8; i < len; i++) {
+            if (i > len - 8 && (i - (len - 8)) % 4 == 0) CFStringAppend(str, CFSTR(" "));
+            CFStringAppendFormat(str, NULL, CFSTR("%02x"), bytes[i]);
+        }
+        CFStringAppend(str, CFSTR(" "));
+    }
+    CFStringAppend(str, CFSTR("}"));
+}
+
+typedef enum {
+    _kDescPlistIndentNone,
+    _kDescPlistIndentFirstLine,
+    _kDescPlistIndentFirstLineContainer,
+} _CFDescPlistIndentMode;
+
+static void _descPlistAppendObject(CFMutableStringRef str, CFTypeRef obj, CFIndex level, CFIndex arrayAncestors, _CFDescPlistIndentMode mode);
+
+static void _descPlistAppendArray(CFMutableStringRef str, CFArrayRef array, CFIndex level, CFIndex arrayAncestors, _CFDescPlistIndentMode mode) {
+    CFIndex count = CFArrayGetCount(array);
+    if (mode != _kDescPlistIndentNone) {
+        _descPlistAppendIndent(str, 4 * level + (mode == _kDescPlistIndentFirstLineContainer ? 4 * arrayAncestors : 0));
+    }
+    CFStringAppend(str, CFSTR("(\n"));
+    for (CFIndex i = 0; i < count; i++) {
+        CFTypeRef elem = CFArrayGetValueAtIndex(array, i);
+        CFTypeID elemType = elem ? CFGetTypeID(elem) : 0;
+        Boolean elemIsContainer = elem && (elemType == CFArrayGetTypeID() || elemType == CFDictionaryGetTypeID());
+        _descPlistAppendObject(str, elem, level + 1, arrayAncestors + 1, elemIsContainer ? _kDescPlistIndentFirstLineContainer : _kDescPlistIndentFirstLine);
+        CFStringAppend(str, i + 1 < count ? CFSTR(",\n") : CFSTR("\n"));
+    }
+    _descPlistAppendIndent(str, 4 * level);
+    CFStringAppend(str, CFSTR(")"));
+}
+
+static void _descPlistAppendDictionary(CFMutableStringRef str, CFDictionaryRef dict, CFIndex level, CFIndex arrayAncestors, _CFDescPlistIndentMode mode) {
+    CFIndex count = CFDictionaryGetCount(dict);
+    if (mode != _kDescPlistIndentNone) {
+        _descPlistAppendIndent(str, 4 * level + (mode == _kDescPlistIndentFirstLineContainer ? 4 * arrayAncestors : 0));
+    }
+    CFStringAppend(str, CFSTR("{\n"));
+    if (count > 0) {
+        STACK_BUFFER_DECL(const void *, keys, count);
+        STACK_BUFFER_DECL(const void *, values, count);
+        CFDictionaryGetKeysAndValues(dict, keys, values);
+        for (CFIndex i = 0; i < count; i++) {
+            _descPlistAppendObject(str, keys[i], level + 1, arrayAncestors, _kDescPlistIndentFirstLine);
+            CFStringAppend(str, CFSTR(" = "));
+            CFTypeID valueType = values[i] ? CFGetTypeID(values[i]) : 0;
+            Boolean valueIsContainer = values[i] && (valueType == CFArrayGetTypeID() || valueType == CFDictionaryGetTypeID());
+            _descPlistAppendObject(str, values[i], level + 1, arrayAncestors, valueIsContainer ? _kDescPlistIndentFirstLineContainer : _kDescPlistIndentNone);
+            CFStringAppend(str, CFSTR(";\n"));
+        }
+    }
+    _descPlistAppendIndent(str, 4 * level);
+    CFStringAppend(str, CFSTR("}"));
+}
+
+static void _descPlistAppendObject(CFMutableStringRef str, CFTypeRef obj, CFIndex level, CFIndex arrayAncestors, _CFDescPlistIndentMode mode) {
+    if (obj == NULL) {
+        if (mode != _kDescPlistIndentNone) _descPlistAppendIndent(str, 4 * level);
+        CFStringAppend(str, CFSTR("(null)"));
+        return;
+    }
+    CFTypeID type = CFGetTypeID(obj);
+    if (type == CFArrayGetTypeID()) {
+        _descPlistAppendArray(str, (CFArrayRef)obj, level, arrayAncestors, mode);
+        return;
+    }
+    if (type == CFDictionaryGetTypeID()) {
+        _descPlistAppendDictionary(str, (CFDictionaryRef)obj, level, arrayAncestors, mode);
+        return;
+    }
+    if (mode != _kDescPlistIndentNone) _descPlistAppendIndent(str, 4 * level);
+    if (type == CFStringGetTypeID()) {
+        _descPlistAppendString(str, (CFStringRef)obj);
+    } else if (type == CFNumberGetTypeID()) {
+        _descPlistAppendNumber(str, (CFNumberRef)obj);
+    } else if (type == CFBooleanGetTypeID()) {
+        CFStringAppend(str, CFBooleanGetValue((CFBooleanRef)obj) ? CFSTR("1") : CFSTR("0"));
+    } else if (type == CFDataGetTypeID()) {
+        _descPlistAppendData(str, (CFDataRef)obj);
+    } else if (type == CFDateGetTypeID()) {
+        CFStringRef desc = CFCopyDescription(obj);
+        _descPlistAppendString(str, desc);
+        CFRelease(desc);
+    } else {
+        CFStringRef desc = CFCopyDescription(obj);
+        if (desc) {
+            CFStringAppend(str, desc);
+            CFRelease(desc);
+        }
+    }
+}
+
+CF_PRIVATE CFStringRef __CFPropertyListCopyDescription(CFTypeRef obj) {
+    CFMutableStringRef result = CFStringCreateMutable(kCFAllocatorSystemDefault, 0);
+    _descPlistAppendObject(result, obj, 0, 0, _kDescPlistIndentFirstLine);
+    return result;
+}

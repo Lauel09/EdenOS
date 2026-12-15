@@ -282,38 +282,7 @@ static CFHashCode __CFArrayHash(CFTypeRef cf) {
 }
 
 static CFStringRef __CFArrayCopyDescription(CFTypeRef cf) {
-    CFArrayRef array = (CFArrayRef)cf;
-    CFMutableStringRef result;
-    const CFArrayCallBacks *cb;
-    CFAllocatorRef allocator;
-    CFIndex idx, cnt;
-    cnt = __CFArrayGetCount(array);
-    allocator = CFGetAllocator(array);
-    result = CFStringCreateMutable(allocator, 0);
-    switch (__CFArrayGetType(array)) {
-    case __kCFArrayImmutable:
-	CFStringAppendFormat(result, NULL, CFSTR("<CFArray %p [%p]>{type = immutable, count = %lu, values = (%s"), cf, allocator, (unsigned long)cnt, cnt ? "\n" : "");
-	break;
-    case __kCFArrayDeque:
-	CFStringAppendFormat(result, NULL, CFSTR("<CFArray %p [%p]>{type = mutable-small, count = %lu, values = (%s"), cf, allocator, (unsigned long)cnt, cnt ? "\n" : "");
-	break;
-    }
-    cb = __CFArrayGetCallBacks(array);
-    for (idx = 0; idx < cnt; idx++) {
-	CFStringRef desc = NULL;
-	const void *val = __CFArrayGetBucketAtIndex(array, idx)->_item;
-	if (NULL != cb->copyDescription) {
-	    desc = (CFStringRef)INVOKE_CALLBACK1(cb->copyDescription, val);
-	}
-	if (NULL != desc) {
-	    CFStringAppendFormat(result, NULL, CFSTR("\t%lu : %@\n"), (unsigned long)idx, desc);
-	    CFRelease(desc);
-	} else {
-	    CFStringAppendFormat(result, NULL, CFSTR("\t%lu : <%p>\n"), (unsigned long)idx, val);
-	}
-    }
-    CFStringAppend(result, CFSTR(")}"));
-    return result;
+    return __CFPropertyListCopyDescription(cf);
 }
 
 
