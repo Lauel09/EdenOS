@@ -16,7 +16,16 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    _font=CGFontRetain(font);
    _unitsPerEm=CGFontGetUnitsPerEm(_font);
    _size=size;
+   _matrix=CGAffineTransformIdentity;
    return self;
+}
+
+-(void)setMatrix:(CGAffineTransform)matrix {
+   _matrix=matrix;
+}
+
+-(CGAffineTransform)matrix {
+   return _matrix;
 }
 
 -initWithUIFontType:(CTFontUIFontType)uiFontType size:(CGFloat)size language:(NSString *)language {

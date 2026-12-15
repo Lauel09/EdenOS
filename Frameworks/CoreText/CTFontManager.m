@@ -8,6 +8,7 @@
 #import <Foundation/Foundation.h>
 #include <dirent.h>
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -722,6 +723,83 @@ CGFontRef _EdenCTFontManagerCopyFontForName(CFStringRef name) {
         if (match) return CGFontRetain(font);
     }
     return NULL;
+}
+
+/* Symbolic bold/italic bits and OS/2 weight class of one face, read from the
+   sfnt tables so a face of a collection resolves too. */
+static void _EdenFaceTraits(CFDataRef data, unsigned face, unsigned *weightOut, unsigned *bitsOut) {
+    unsigned weight = 400, bits = 0, off, len;
+    const unsigned char *p = CFDataGetBytePtr(data);
+    if (faceTable(data, face, "OS/2", &off, &len) && len >= 64) {
+        const unsigned char *o = p + off;
+        weight = r16(o + 4);
+        unsigned fs = r16(o + 62);
+        if (fs & (1 << 0)) bits |= kCTFontTraitItalic;
+        if (fs & (1 << 5)) bits |= kCTFontTraitBold;
+    }
+    if (faceTable(data, face, "head", &off, &len) && len >= 46) {
+        unsigned style = r16(p + off + 44);
+        if (style & 1) bits |= kCTFontTraitBold;
+        if (style & 2) bits |= kCTFontTraitItalic;
+    }
+    if (weight >= 600) bits |= kCTFontTraitBold;
+    if (weightOut) *weightOut = weight;
+    if (bitsOut) *bitsOut = bits;
+}
+
+/* Host-measured: a family request resolves to the face that has every wanted
+   bold/italic bit, fewest extra bits, then the weight trait nearest the
+   target, then the PostScript name. Families come from the installed and
+   process-registered files. */
+CGFontRef _EdenCTFontManagerCopyFontForFamilyAndTraits(CFStringRef family, CTFontSymbolicTraits traits, double target) {
+    if (family == NULL) return NULL;
+    initState();
+    unsigned want = (unsigned)traits & (kCTFontTraitBold | kCTFontTraitItalic);
+    NSMutableArray *paths = [NSMutableArray arrayWithArray:_EdenCopyInstalledFontPaths()];
+    [paths addObjectsFromArray:sRegisteredURLs];
+    NSData *bestData = nil;
+    unsigned bestFace = 0;
+    int bestExtra = 0;
+    double bestDistance = 0;
+    CFStringRef bestName = NULL;
+    for (NSString *path in paths) {
+        NSData *data = [NSData dataWithContentsOfFile:path];
+        if (data == nil) continue;
+        unsigned *offsets = NULL;
+        int count = faceOffsets((CFDataRef)data, &offsets);
+        for (int i = 0; i < count; i++) {
+            CFStringRef fam = copyFamilyName((CFDataRef)data, offsets[i]);
+            bool match = fam != NULL && CFEqual(fam, family);
+            if (fam) CFRelease(fam);
+            if (!match) continue;
+            unsigned weight = 400, bits = 0;
+            _EdenFaceTraits((CFDataRef)data, offsets[i], &weight, &bits);
+            bits &= (kCTFontTraitBold | kCTFontTraitItalic);
+            if ((bits & want) != want) continue;
+            int extra = __builtin_popcount(bits & ~want);
+            double distance = fabs(_EdenWeightTrait(weight) - target);
+            CFStringRef name = copyPostScriptName((CFDataRef)data, offsets[i]);
+            bool better = bestName == NULL || extra < bestExtra ||
+                (extra == bestExtra && (distance < bestDistance ||
+                 (distance == bestDistance && name != NULL && CFStringCompare(name, bestName, 0) == kCFCompareLessThan)));
+            if (better) {
+                if (bestName) CFRelease(bestName);
+                bestName = name;
+                name = NULL;
+                if (bestData) [bestData release];
+                bestData = [data retain];
+                bestFace = offsets[i];
+                bestExtra = extra;
+                bestDistance = distance;
+            }
+            if (name) CFRelease(name);
+        }
+        free(offsets);
+    }
+    CGFontRef result = bestData ? createCGFont((CFDataRef)bestData, bestFace) : NULL;
+    if (bestName) CFRelease(bestName);
+    if (bestData) [bestData release];
+    return result;
 }
 
 const CFStringRef kCTFontManagerAvailableFontURLsAddedKey = (CFStringRef)@"CTFontManagerAvailableFontURLsAdded";

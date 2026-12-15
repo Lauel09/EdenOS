@@ -1,0 +1,41 @@
+reg-count: 5
+name-family: Inter-Regular
+name-exact: Inter-Medium
+matrix-default: 1.000 0.000 0.000 1.000 0.000 0.000
+matrix-translation: 1.000 0.000 0.000 1.000 0.000 0.000
+matrix-scale: 2.000 0.000 0.000 3.000 0.000 0.000
+matrix-skew: 1.000 0.500 0.250 1.000 0.000 0.000
+copy-attr-size0: 17
+copy-attr-size22: 22
+copy-attr-matrix: 2.000 0.000 0.000 3.000 0.000 0.000
+copy-attr-matrix-null: 2.000 0.000 0.000 3.000 0.000 0.000
+family-same: Inter-Regular
+family-bold: Inter-Bold
+family-medium: Inter-Medium
+family-size: 21
+family-matrix: 0.500 0.250 -0.250 0.500 0.000 0.000
+family-unknown-null: 1
+sym-bold: Inter-Bold
+sym-bold-bits: 2
+sym-italic: Inter-Italic
+sym-bolditalic: Inter-BoldItalic
+sym-bolditalic-bits: 3
+sym-from-italic-bold: Inter-BoldItalic
+sym-from-italic-bold-bits: 3
+sym-mask-only-bold: Inter-Bold
+sym-clear: Inter-Regular
+sym-condensed-null: 1
+sym-size: 21
+sym-matrix-inherit: 2.000 0.000 0.000 3.000 0.000 0.000
+desc-family-count: 1
+desc-family-name: Inter-Regular
+desc-family-bold-name: Inter-Bold
+desc-family-unknown-null: 1
+desc-sym-count: 2
+desc-sym-name: Inter-Bold
+desc-sym-size: 17
+desc-sym-condensed-null: 1
+descfont-family-trait: Inter-Bold
+descfont-family-only: Inter-Regular
+descfont-name-trait: Inter-Regular
+done
