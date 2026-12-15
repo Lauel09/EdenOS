@@ -1,5 +1,6 @@
 # ifconfig -- clean-room read-only reporter matching Apple's ifconfig(8)
-# display format for lo0.  Apple: network_cmds/ifconfig; host probe macOS 26.
+# display format (named interface and -a listing).  Apple: network_cmds/
+# ifconfig; host probe macOS 26.
 MK_WERROR = no
 SUBDIR =
 PROG = ifconfig

@@ -15,11 +15,15 @@
 #include <netinet6/in6_var.h>
 #include <netinet6/nd6.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/types.h>
 #include <unistd.h>
+
+/* Pseudo address family: "link", "ether", "lladdr" print no address lines. */
+#define F_LINK (-1)
 
 struct bit {
 	unsigned int mask;
@@ -93,6 +97,33 @@ static const struct bit in6_bits[] = {
 	{ IN6_IFF_SECURED, "secured" },
 	{ 0, NULL }
 };
+
+static void
+usage(void)
+{
+	fprintf(stderr,
+	    "usage: ifconfig [-C] [-L] interface address_family [address [dest_address]]\n"
+	    "                [parameters]\n"
+	    "       ifconfig interface create\n"
+	    "       ifconfig -a [-C] [-L] [-d] [-m] [-u] [-v] [address_family]\n"
+	    "       ifconfig -l [-d] [-u] [address_family]\n"
+	    "       ifconfig [-C] [-L] [-d] [-m] [-u] [-v]\n"
+	    "       ifconfig -X pattern [-C] [-L] [-a] [-d] [-d] [-m] [-u] [-v] [address_family]\n");
+	exit(1);
+}
+
+static int
+parse_family(const char *s)
+{
+	if (strcmp(s, "inet") == 0)
+		return AF_INET;
+	if (strcmp(s, "inet6") == 0)
+		return AF_INET6;
+	if (strcmp(s, "link") == 0 || strcmp(s, "ether") == 0 ||
+	    strcmp(s, "lladdr") == 0)
+		return F_LINK;
+	return 0;
+}
 
 static void
 print_bits(const char *label, unsigned int v, const struct bit *t)
@@ -229,54 +260,13 @@ print_nd6(const char *name)
 	close(s6);
 }
 
-int
-main(int argc, char **argv)
+static void
+print_interface(int s, const char *name, int family, unsigned short fallback,
+    struct ifaddrs *ifap)
 {
-	const char *name = (argc > 1) ? argv[1] : "lo0";
-	struct ifaddrs *ifap, *ifa, *first = NULL;
+	struct ifaddrs *ifa, *first = NULL;
 	struct ifreq ifr;
-	int s;
 
-	s = socket(AF_INET, SOCK_DGRAM, 0);
-	if (s < 0)
-		err(1, "socket");
-
-	memset(&ifr, 0, sizeof(ifr));
-	strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
-
-	/* Apple ifconfig(8): `ifconfig lo0 up [address]` marks the interface
-	 * up and (optionally) assigns its IPv4 address.  The single-user guest
-	 * boots with lo0 down, so loopback tools need this first. */
-	if (argc > 2 && strcmp(argv[2], "up") == 0) {
-		if (ioctl(s, SIOCGIFFLAGS, &ifr) < 0)
-			err(1, "SIOCGIFFLAGS %s", name);
-		ifr.ifr_flags |= IFF_UP | IFF_RUNNING;
-		if (ioctl(s, SIOCSIFFLAGS, &ifr) < 0)
-			err(1, "SIOCSIFFLAGS %s", name);
-		if (argc > 3) {
-			struct sockaddr_in a;
-			memset(&ifr, 0, sizeof(ifr));
-			strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
-			memset(&a, 0, sizeof(a));
-			a.sin_family = AF_INET;
-			a.sin_len = sizeof(a);
-			a.sin_addr.s_addr = inet_addr(argv[3]);
-			memcpy(&ifr.ifr_addr, &a, sizeof(a));
-			if (ioctl(s, SIOCSIFADDR, &ifr) < 0)
-				err(1, "SIOCSIFADDR %s", name);
-		}
-		close(s);
-		return 0;
-	}
-
-	if (ioctl(s, SIOCGIFFLAGS, &ifr) < 0) {
-		if (errno == ENXIO || errno == ENODEV)
-			errx(1, "interface %s does not exist", name);
-		err(1, "SIOCGIFFLAGS %s", name);
-	}
-
-	if (getifaddrs(&ifap) != 0)
-		err(1, "getifaddrs");
 	for (ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
 		if (strcmp(ifa->ifa_name, name) == 0) {
 			first = ifa;
@@ -286,7 +276,7 @@ main(int argc, char **argv)
 
 	printf("%s: ", name);
 	print_bits("flags", first != NULL ? (unsigned int)first->ifa_flags :
-	    (unsigned short)ifr.ifr_flags, iff_bits);
+	    fallback, iff_bits);
 	memset(&ifr, 0, sizeof(ifr));
 	strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
 	if (ioctl(s, SIOCGIFMETRIC, &ifr) == 0 && ifr.ifr_metric != 0)
@@ -308,14 +298,219 @@ main(int argc, char **argv)
 	for (ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
 		if (strcmp(ifa->ifa_name, name) != 0 || ifa->ifa_addr == NULL)
 			continue;
-		if (ifa->ifa_addr->sa_family == AF_INET)
-			print_inet(ifa);
-		else if (ifa->ifa_addr->sa_family == AF_INET6)
-			print_inet6(ifa);
+		if (ifa->ifa_addr->sa_family == AF_INET) {
+			if (family == 0 || family == AF_INET)
+				print_inet(ifa);
+		} else if (ifa->ifa_addr->sa_family == AF_INET6) {
+			if (family == 0 || family == AF_INET6)
+				print_inet6(ifa);
+		}
 	}
 
-	print_nd6(name);
+	if (family == 0 || family == AF_INET6)
+		print_nd6(name);
+}
 
+static int
+seen_before(struct ifaddrs *head, struct ifaddrs *cur)
+{
+	struct ifaddrs *p;
+
+	for (p = head; p != NULL && p != cur; p = p->ifa_next)
+		if (strcmp(p->ifa_name, cur->ifa_name) == 0)
+			return 1;
+	return 0;
+}
+
+static int
+selected(const struct ifaddrs *ifa, int uflag, int dflag)
+{
+	if (uflag && !(ifa->ifa_flags & IFF_UP))
+		return 0;
+	if (dflag && (ifa->ifa_flags & IFF_UP))
+		return 0;
+	return 1;
+}
+
+static int
+list_names(int uflag, int dflag)
+{
+	struct ifaddrs *ifap, *ifa;
+	int first = 1;
+
+	if (getifaddrs(&ifap) != 0)
+		err(1, "getifaddrs");
+	for (ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
+		if (seen_before(ifap, ifa) || !selected(ifa, uflag, dflag))
+			continue;
+		printf("%s%s", first ? "" : " ", ifa->ifa_name);
+		first = 0;
+	}
+	printf("\n");
+	freeifaddrs(ifap);
+	return 0;
+}
+
+static int
+list_detail(int family, int uflag, int dflag)
+{
+	struct ifaddrs *ifap, *ifa;
+	int s;
+
+	s = socket(AF_INET, SOCK_DGRAM, 0);
+	if (s < 0)
+		err(1, "socket");
+	if (getifaddrs(&ifap) != 0)
+		err(1, "getifaddrs");
+	for (ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
+		if (seen_before(ifap, ifa) || !selected(ifa, uflag, dflag))
+			continue;
+		print_interface(s, ifa->ifa_name, family, ifa->ifa_flags, ifap);
+	}
+	freeifaddrs(ifap);
+	close(s);
+	return 0;
+}
+
+int
+main(int argc, char **argv)
+{
+	const char *name;
+	struct ifaddrs *ifap;
+	struct ifreq ifr;
+	int aflag = 0, Cflag = 0, dflag = 0, lflag = 0, Lflag = 0;
+	int mflag = 0, uflag = 0, vflag = 0, family = 0;
+	char *xpattern = NULL;
+	int ch, s;
+
+	while ((ch = getopt(argc, argv, "aCdlmuvLX:")) != -1) {
+		switch (ch) {
+		case 'a':
+			aflag = 1;
+			break;
+		case 'C':
+			Cflag = 1;
+			break;
+		case 'd':
+			dflag = 1;
+			break;
+		case 'l':
+			lflag = 1;
+			break;
+		case 'L':
+			Lflag = 1;
+			break;
+		case 'm':
+			mflag = 1;
+			break;
+		case 'u':
+			uflag = 1;
+			break;
+		case 'v':
+			vflag = 1;
+			break;
+		case 'X':
+			xpattern = optarg;
+			break;
+		default:
+			usage();
+		}
+	}
+	argc -= optind;
+	argv += optind;
+
+	if ((dflag && uflag) || (aflag && lflag))
+		usage();
+	if (Cflag) {
+		warnx("-C not implemented");
+		return 1;
+	}
+	if (Lflag) {
+		warnx("-L not implemented");
+		return 1;
+	}
+	if (xpattern != NULL) {
+		warnx("-X not implemented");
+		return 1;
+	}
+	/* -m and -v only add media/verbose detail lines, which are not
+	 * printed at all; accept them without changing the report. */
+	(void)mflag;
+	(void)vflag;
+
+	if (lflag) {
+		if (argc > 0) {
+			family = parse_family(argv[0]);
+			if (family == 0 || argc > 1)
+				usage();
+		}
+		/* Apple's -l ignores the address family. */
+		return list_names(uflag, dflag);
+	}
+
+	if (aflag || argc == 0) {
+		if (argc > 0) {
+			family = parse_family(argv[0]);
+			if (family == 0 || argc > 1)
+				usage();
+		}
+		return list_detail(family, uflag, dflag);
+	}
+
+	name = argv[0];
+	argc--;
+	argv++;
+	if (argc > 0) {
+		family = parse_family(argv[0]);
+		if (family != 0) {
+			argc--;
+			argv++;
+		}
+	}
+
+	s = socket(AF_INET, SOCK_DGRAM, 0);
+	if (s < 0)
+		err(1, "socket");
+
+	memset(&ifr, 0, sizeof(ifr));
+	strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
+
+	/* Apple ifconfig(8): `ifconfig lo0 up [address]` marks the interface
+	 * up and (optionally) assigns its IPv4 address.  The single-user guest
+	 * boots with lo0 down, so loopback tools need this first. */
+	if (argc > 0 && strcmp(argv[0], "up") == 0) {
+		if (ioctl(s, SIOCGIFFLAGS, &ifr) < 0)
+			err(1, "SIOCGIFFLAGS %s", name);
+		ifr.ifr_flags |= IFF_UP | IFF_RUNNING;
+		if (ioctl(s, SIOCSIFFLAGS, &ifr) < 0)
+			err(1, "SIOCSIFFLAGS %s", name);
+		if (argc > 1) {
+			struct sockaddr_in a;
+			memset(&ifr, 0, sizeof(ifr));
+			strncpy(ifr.ifr_name, name, IFNAMSIZ - 1);
+			memset(&a, 0, sizeof(a));
+			a.sin_family = AF_INET;
+			a.sin_len = sizeof(a);
+			a.sin_addr.s_addr = inet_addr(argv[1]);
+			memcpy(&ifr.ifr_addr, &a, sizeof(a));
+			if (ioctl(s, SIOCSIFADDR, &ifr) < 0)
+				err(1, "SIOCSIFADDR %s", name);
+		}
+		close(s);
+		return 0;
+	}
+
+	if (ioctl(s, SIOCGIFFLAGS, &ifr) < 0) {
+		if (errno == ENXIO || errno == ENODEV)
+			errx(1, "interface %s does not exist", name);
+		err(1, "SIOCGIFFLAGS %s", name);
+	}
+	if (argc > 0)
+		errx(1, "%s: bad value", argv[0]);
+
+	if (getifaddrs(&ifap) != 0)
+		err(1, "getifaddrs");
+	print_interface(s, name, family, ifr.ifr_flags, ifap);
 	freeifaddrs(ifap);
 	close(s);
 	return 0;
