@@ -33,6 +33,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/sockio.h>
 #include <sys/types.h>
 #include <time.h>
@@ -48,6 +49,7 @@
 struct dhcp_lease {
     struct in_addr ip, mask, gw, dns[3];
     int ndns;
+    char domain[64];
     struct in_addr server;
     unsigned lease_s;
 };
@@ -218,6 +220,7 @@ static int dhcp_parse(const unsigned char *pkt, size_t len,
     memset(&lease->gw, 0, sizeof(lease->gw));
     memset(lease->dns, 0, sizeof(lease->dns));
     lease->ndns = 0;
+    lease->domain[0] = '\0';
     lease->lease_s = 0;
     memcpy(&lease->server, pkt + 20, 4);
     *msgtype = 0;
@@ -252,6 +255,12 @@ static int dhcp_parse(const unsigned char *pkt, size_t len,
             lease->ndns = n;
             break;
         }
+        case 15:
+            if (olen > 0 && olen < sizeof(lease->domain)) {
+                memcpy(lease->domain, pkt + i + 2, olen);
+                lease->domain[olen] = '\0';
+            }
+            break;
         case 51:
             if (olen >= 4) {
                 uint32_t t;
@@ -655,49 +664,80 @@ static int dns_usable(struct in_addr server)
     return ok;
 }
 
-static void notify_mdnsresponder(void)
+static int notify_mdnsresponder(void)
 {
     FILE *p = fopen("/var/run/mDNSResponder.pid", "r");
     long pid = 0;
+    int ok = 0;
 
     if (!p)
-        return;
+        return 0;
     if (fscanf(p, "%ld", &pid) == 1 && pid > 1)
-        kill((pid_t)pid, SIGHUP);
+        ok = kill((pid_t)pid, SIGHUP) == 0;
     fclose(p);
+    return ok;
+}
+
+/* The daemon may still be starting when the lease arrives; retry so a
+ * lo0-only startup is refreshed once en0 is configured. */
+static void notify_mdnsresponder_retry(void)
+{
+    int i;
+
+    for (i = 0; i < 30; i++) {
+        if (notify_mdnsresponder())
+            return;
+        sleep(1);
+    }
+    logmsg("ravyn-ipconfigd: mDNSResponder did not take the reload");
 }
 
 static void write_resolv(const struct dhcp_lease *lease)
 {
-    FILE *f;
-    int i, good = 0;
-    int usable[3] = { 0, 0, 0 };
+    char tmp[] = "/etc/resolv.conf.XXXXXX";
+    char list[64];
+    int fd, i, good = 0, off = 0;
 
     if (lease->ndns == 0)
         return;
     for (i = 0; i < lease->ndns; i++) {
-        usable[i] = dns_usable(lease->dns[i]);
-        if (usable[i])
+        if (dns_usable(lease->dns[i]))
             good++;
+        off += snprintf(list + off, sizeof(list) - (size_t)off, "%s%s",
+                        off ? "," : "", inet_ntoa(lease->dns[i]));
+        if ((size_t)off >= sizeof(list))
+            off = (int)sizeof(list) - 1;
     }
-    f = fopen("/etc/resolv.conf", "w");
-    if (!f) {
-        logmsg("ravyn-ipconfigd: /etc/resolv.conf write failed errno=%d %s",
+    fd = mkstemp(tmp);
+    if (fd < 0) {
+        logmsg("ravyn-ipconfigd: /etc/resolv.conf temp failed errno=%d %s",
                errno, strerror(errno));
         return;
     }
-    if (good == 0) {
-        logmsg("ravyn-ipconfigd: no DHCP DNS server answered, writing "
-               "documented public fallbacks");
-        fprintf(f, "nameserver 8.8.8.8\n");
-        fprintf(f, "nameserver 1.1.1.1\n");
-    } else {
+    {
+        FILE *f = fdopen(fd, "w");
+
+        if (!f) {
+            close(fd);
+            unlink(tmp);
+            return;
+        }
         for (i = 0; i < lease->ndns; i++)
-            if (usable[i])
-                fprintf(f, "nameserver %s\n", inet_ntoa(lease->dns[i]));
+            fprintf(f, "nameserver %s\n", inet_ntoa(lease->dns[i]));
+        if (lease->domain[0])
+            fprintf(f, "search %s\n", lease->domain);
+        fchmod(fd, 0644);
+        if (fclose(f) != 0 || rename(tmp, "/etc/resolv.conf") != 0) {
+            logmsg("ravyn-ipconfigd: /etc/resolv.conf install failed errno=%d %s",
+                   errno, strerror(errno));
+            unlink(tmp);
+            return;
+        }
     }
-    fclose(f);
-    notify_mdnsresponder();
+    logmsg("ravyn-ipconfigd: resolv.conf nameserver=%s domain=%s "
+           "answered=%d/%d", list, lease->domain[0] ? lease->domain : "-",
+           good, lease->ndns);
+    notify_mdnsresponder_retry();
 }
 
 static int run_dhcp(struct dhcp_lease *lease)
