@@ -1,0 +1,277 @@
+## netstat -s -p tcp
+tcp:
+	N packet sent
+		N data packet (N byt)
+		N data packet (N byt) retransmitted
+		N resend initiated by MTU discovery
+		N ack-only packet (N delayed)
+		N URG only packet
+		N window prob packet
+		N window updat packet
+		N control packet
+		N data packet sent after flow control
+		N challeng ACK sent du to unexpected SYN
+		N challeng ACK sent du to unexpected RST
+		N challeng ACK sent du to unexpected RST
+		N checksummed in softwar
+			N segment (N byt) over IPvN
+			N segment (N byt) over IPvN
+	N packet received
+		N ack (for N byt)
+		N duplicat ack
+		N ack for unsent data
+		N packet (N byt) received in-sequenc
+		N completely duplicat packet (N byt)
+		N old duplicat packet
+		N received packet dropped du to low memory
+		N packet with som dup. data (N byt duped)
+		N out-of-order packet (N byt)
+		N packet (N byt) of data after window
+		N window prob
+		N window updat packet
+		N packet recovered after los
+		N packet received after clos
+		N bad reset
+		N discarded for bad checksum
+		N checksummed in softwar
+			N segment (N byt) over IPvN
+			N segment (N byt) over IPvN
+		N discarded for bad header offset field
+		N discarded becaus packet too short
+	N connection request
+	N connection accept
+	N bad connection attempt
+	N listen queu overflow
+	N connection established (including accept)
+	N connection closed (including N drop)
+		N connection updated cached RTT on clos
+		N connection updated cached RTT varianc on clos
+		N connection updated cached ssthresh on clos
+		N connection initialized RTT from rout cach
+		N connection initialized RTT varianc from rout cach
+		N connection initialized ssthresh from rout cach
+	N embryonic connection dropped
+	N segment updated rtt (of N attempt)
+	N retransmit timeout
+		N connection dropped by rexmit timeout
+		N connection dropped after retransmitting FIN
+		N unnecessary packet retransmission
+	N persist timeout
+		N connection dropped by persist timeout
+	N keepaliv timeout
+		N keepaliv prob sent
+		N connection dropped by keepaliv
+		N connection dropped by keepaliv offload
+	N correct ACK header prediction
+	N correct data packet header prediction
+	N SACK recovery episod
+	N segment rexmit in SACK recovery episod
+	N byt rexmit in SACK recovery episod
+	N SACK option (SACK block) received
+	N SACK option (SACK block) sent
+	N SACK scoreboard overflow
+	N limited transmit don
+	N early retransmit don
+	N tim cumulativ ack advanced along with SACK
+	N prob timeout
+		N tim retransmit timeout triggered after prob
+		N tim prob packet wer sent for an interfac
+		N tim couldn't send prob packet for an interfac
+		N tim fast recovery after tail los
+		N tim recovered last packet 
+		N SACK based rescu retransmit
+	N client connection attempted to negotiat ECN
+		N client connection successfully negotiated ECN
+		N tim graceful fallback to Non-ECN connection
+		N tim lost ECN negotiating SYN, followed by retransmission
+		N server connection attempted to negotiat ECN
+		N server connection successfully negotiated ECN
+		N tim lost ECN negotiating SYN-ACK, followed by retransmission
+		N tim received congestion experienced (CE) notification
+		N tim CWR wa sent in respons to ECE
+		N tim sent ECE notification
+		N connection received CE atleast onc
+		N connection received ECE atleast onc
+		N connection using ECN hav seen packet los but no CE
+		N connection using ECN hav seen packet los and CE
+		N connection using ECN received CE but no packet los
+		N connection fell back to non-ECN du to SYN-los
+		N connection fell back to non-ECN du to reordering
+		N connection fell back to non-ECN du to excessiv CE-marking
+		N connection fell back caused by connection drop du to RST
+		N connection fell back du to drop after multipl retransmit 
+	N tim packet reordering wa detected on a connection
+		N tim transmitted packet wer reordered
+		N tim fast recovery wa delayed to handl reordering
+		N tim retransmission wa avoided by delaying recovery
+	N retransmission du to tail los
+	N tim DSACK option wa sent
+		N tim DSACK option wa received
+		N tim recovered from bad retransmission using DSACK
+		N tim ignored DSACK du to ack los
+		N tim ignored old DSACK option
+	N tim PMTU Blackhol detection, siz reverted
+	N connection wer dropped after long sleep
+	N tim a TFO-cooki ha been announced
+	N SYN with data and a valid TFO-cooki hav been received
+	N SYN with TFO-cooki-request received
+	N tim an invalid TFO-cooki ha been received
+	N tim w requested a TFO-cooki
+		N tim th peer announced a TFO-cooki
+	N tim w combined SYN with data and a TFO-cooki
+		N tim our SYN with data ha been acknowledged
+	N tim a connection-attempt with TFO fell back to regular TCP
+	N tim a TFO-connection blackhol'd
+	N tim a TFO-cooki w sent wa wrong
+	N tim did not received a TFO-cooki w asked for
+	N tim TFO got disabled du to heuristicsn
+	N tim TFO got blackholed in th sending direction
+	N tim maximum segment siz wa changed to default
+	N tim maximum segment siz wa changed to medium
+	N tim maximum segment siz wa changed to low
+	N timer drift les or equal to N m
+	N timer drift les or equal to N m
+	N timer drift les or equal to N m
+	N timer drift les or equal to N m
+	N timer drift les or equal to N m
+	N timer drift les or equal to N m
+	N timer drift les or equal to N m
+	N timer drift les or equal to N m
+	N timer drift greater than to N m
+	N tim could not reply to packet
+	N successful extraction of entry
+	N syncach entry aborted
+	N SYN cooki sent
+	N SYN cooki received
+	N open TCP socket
+## rc=0
+## netstat -s -p udp
+udp:
+	N datagram received
+		N with incomplet header
+		N with bad data length field
+		N with bad checksum
+		N with no checksum
+		N checksummed in softwar
+			N datagram (N byt) over IPvN
+			N datagram (N byt) over IPvN
+		N dropped du to no socket
+		N broadcast/multicast datagram undelivered
+		N IPvN multicast datagram undelivered
+		N tim multicast sourc filter matched
+		N dropped du to full socket buffer
+		N not for hashed pcb
+		N delivered
+	N datagram output
+		N checksummed in softwar
+			N datagram (N byt) over IPvN
+			N datagram (N byt) over IPvN
+	N open UDP socket
+## rc=0
+## netstat -s -p ip
+ip:
+	N total packet received
+		N bad header checksum
+		N header (N byt) checksummed in softwar
+		N with siz smaller than minimum
+		N with data siz < data length
+		N with data siz > data length
+			N packet forced to softwar checksum
+		N with ip length > max ip packet siz
+		N with header length < data siz
+		N with data length < header length
+		N with bad option
+		N with incorrect version number
+		N fragment received
+			N dropped (dup or out of spac)
+			N dropped after timeout
+			N reassembled ok
+		N packet for thi host
+		N packet for unknown/unsupported protocol
+		N packet forwarded (N packet fast forwarded)
+		N packet not forwardabl
+		N packet received for unknown multicast group
+		N redirect sent
+		N input packet not chained du to collision
+		N input packet processed in a chain
+		N input packet unabl to chain
+		N input packet chain processed with length greater than N
+		N input packet chain processed with length greater than N
+		N input packet did not go through list processing path
+		N input packet that passed th weak ES interfac addres match
+		N input packet with no interfac addres match
+	N packet sent from thi host
+		N packet sent with fabricated ip header
+		N output packet dropped du to no buf, etc.
+		N output packet discarded du to no rout
+		N output datagram fragmented
+		N fragment created
+		N datagram that can't b fragmented
+		N tunneling packet that can't find gif
+		N datagram with bad addres in header
+		N packet dropped du to no buf for control data
+		N packet dropped du to NECP policy
+		N header (N byt) checksummed in softwar
+	N open raw IP socket
+## rc=0
+## netstat -s -p icmp
+icmp:
+	N call to icmp_error
+	N error not generated 'cuz old messag wa icmp
+	N messag with bad cod field
+	N messag < minimum length
+	N bad checksum
+	N messag with bad length
+	N multicast echo request ignored
+	N multicast timestamp request ignored
+	N messag respons generated
+	ICMP addres mask respons ar disabled
+## rc=0
+## netstat -s -p igmp
+igmp:
+	N messag received
+	N messag received with too few byt
+	N messag received with wrong TTL
+	N messag received with bad checksum
+	N VN/VN membership query received
+	N VN membership query received
+	N membership query received with invalid field()
+	N general query received
+	N group query received
+	N group-sourc query received
+	N group-sourc query dropped
+	N membership report received
+	N membership report received with invalid field()
+	N membership report received for group to which w belong
+	N VN report received without Router Alert
+	N membership report sent
+## rc=0
+## netstat -s -p bogus
+netstat: bogu: unknown or uninstrumented protocol
+## rc=1
+## netstat -s -f bogus
+netstat: bogu: unknown addres family
+## rc=1
+## netstat -Z
+netstat: illegal option -- Z
+Usag:	netstat [-AaLlnW] [-f addres_family | -p protocol]
+	netstat [-giln] [-f addres_family]
+	netstat -i | -I interfac [-w wait] [-abdgRtS]
+	netstat - [-] [-f addres_family | -p protocol] [-w wait]
+	netstat -i | -I interfac - [-f addres_family | -p protocol]
+	netstat -m [-m]
+	netstat -r [-Aaln] [-f addres_family]
+	netstat -r [-]
+## rc=1
+## netstat -f bogus
+netstat: bogu: unknown addres family
+## rc=1
+## netstat -l -p bogus
+netstat: bogu: unknown or uninstrumented protocol
+## rc=1
+## netstat -A -p bogus
+netstat: bogu: unknown or uninstrumented protocol
+## rc=1
+## netstat -i -I nosuch0
+Nam       Mtu   Network       Addres            Ipkt Ierr    Opkt Oerr  Coll
+## rc=0
