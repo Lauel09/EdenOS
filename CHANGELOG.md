@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - F115 gate PASS: CoreFoundation breadth (plist-style CFCopyDescription for CFArray/CFDictionary/CFDate, XML inline-DTD error wording; 226-line host golden x2, warm 2/2 incl F94; promoted CF 67fa2566)
 ## 2026-12-15 - C136 gate PASS: libxpc breadth 5 (fd dup+CLOEXEC/pointer equality/copy-survives-original; Mach send +1 mint, get borrowed, recv right moved, container ownership, error copy as plain dict; 18-check host golden x2, warm 3/3 incl C125/C40; promoted libxpc 5a907e9b)
 ## 2026-12-15 - C135 gate PASS: libdispatch breadth 12 (mach channel recv trailer is the 68-byte max trailer: DISPATCH_MACH_RCV_TRAILER AV + dispatch_mach_trailer_t = mach_msg_max_trailer_t; 10 host-probed areas, warm 7/7 incl C127/C129/C119/C117; promoted libdispatch 296653fe)
 ## 2026-12-15 - B70 gate PASS: Security breadth 26 (69 kSecAsn1* structural templates as host-pinned data, symbol superset of B68; 393/393 host lines x2, warm 13/13 incl B68/B66/B65/B64/B62/B61/B60/B59/B58/B57/B56/B31; promoted Security 69b1a8ba)
