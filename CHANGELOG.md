@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - F130 gate PASS: ImageIO breadth 16 (APNG frame facts: RGB IHDR frames report alpha=Last like the host, OVER blending truncates the exact double formula instead of rounding; 25-check host golden x2, warm 1/1 F130A-gate 25/25; promoted ImageIO 3b91a256)
 ## 2026-12-15 - F129 gate PASS: Foundation breadth 17 (NSFileAttributes getters + fileSize longLongValue, URL/error plist init/write, shared key sets; NSSharedKeySet dedupe and NSNotFound for absent keys; host golden x2, warm 11/11 incl 8 prior gates; promoted Foundation 6788533b, CoreFoundation 30aac905)
 ## 2026-12-15 - C157 gate PASS: libsystem_info membership conversions (mbr_sid_to_string / mbr_string_to_sid / mbr_uuid_to_string without DS_AVAILABLE guards, since they use no directory-service API; 41-check host golden x2, warm 3/3 C157-CHECK PASS 41; promoted libsystem_info 8f9b1882)
 ## 2026-12-15 - C154 gate PASS: libsystem_malloc breadth 8 (malloc_get_all_zones initializes the allocator before reading the zone list, so a fresh dlopened instance returns the registered zones like the host; 12-check host golden x2, warm 1/1 C154-PASS 12/12; promoted libsystem_malloc 50b26329)

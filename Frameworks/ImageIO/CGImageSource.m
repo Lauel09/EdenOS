@@ -604,15 +604,17 @@ static CGImageRef apng_decode_image(const unsigned char *p, CFIndex len, unsigne
                     } else { rgba[0] = sp[0]; rgba[1] = sp[1]; rgba[2] = sp[2]; rgba[3] = sp[3]; }
                     unsigned char *dp = canvas + ((size_t)cy * W + cx) * 4;
                     if (f->blend == 1) {
+                        /* Host truncates the OVER result (apng2 frame 1: 9.96 -> 9,
+                           14.94 -> 14), it does not round. */
                         double sa = rgba[3] / 255.0, da = dp[3] / 255.0;
                         double oa = sa + da * (1 - sa);
                         if (oa <= 0) { dp[0] = dp[1] = dp[2] = dp[3] = 0; }
                         else {
                             for (int k = 0; k < 3; k++) {
                                 double oc = (rgba[k] * sa + dp[k] * da * (1 - sa)) / oa;
-                                long v = lround(oc); dp[k] = (unsigned char)(v > 255 ? 255 : v < 0 ? 0 : v);
+                                dp[k] = (unsigned char)(oc > 255 ? 255 : oc < 0 ? 0 : oc);
                             }
-                            dp[3] = (unsigned char)lround(oa * 255);
+                            dp[3] = (unsigned char)(oa * 255);
                         }
                     } else {
                         memcpy(dp, rgba, 4);
@@ -641,7 +643,9 @@ static CGImageRef apng_decode_image(const unsigned char *p, CFIndex len, unsigne
             bi = (CGBitmapInfo)kCGImageAlphaLast;
         } else if (ctype == 2) {
             cs = CGColorSpaceCreateDeviceRGB();
-            bi = (CGBitmapInfo)kCGImageAlphaNoneSkipLast;
+            /* Host APNG frames are RGBA with alpha=Last even for an RGB
+               IHDR (apng fixture): the animation canvas carries alpha. */
+            bi = (CGBitmapInfo)kCGImageAlphaLast;
         } else {
             cs = CGColorSpaceCreateDeviceRGB();
             bi = (CGBitmapInfo)((ctype == 3 && !hasTRNS) ? kCGImageAlphaNoneSkipLast : kCGImageAlphaLast);

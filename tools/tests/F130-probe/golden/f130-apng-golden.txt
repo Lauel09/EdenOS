@@ -1,0 +1,25 @@
+F130A MARK apng-apng
+F130A SRC apng count=3 type=1
+F130A FILE apng frames=3 loop=2 cw=8 ch=6
+F130A PROP apng.0 hasalpha=1 depth=8 pw=8 ph=6 delay=0.1 udelay=0.1 interlace=0
+F130A IMG apng.0 w=8 h=6 bpc=8 bpp=32 alpha=3 order=0 hash=8cbe20ff03c0c88b raw=192:8cbe20ff03c0c88b
+F130A PROP apng.1 hasalpha=1 depth=8 pw=8 ph=6 delay=0.05 udelay=0.05 interlace=0
+F130A IMG apng.1 w=8 h=6 bpc=8 bpp=32 alpha=3 order=0 hash=e7a43339cbec5b7b raw=192:e7a43339cbec5b7b
+F130A MARK apng-apng2
+F130A SRC apng2 count=4 type=1
+F130A FILE apng2 frames=4 loop=7 cw=4 ch=3
+F130A PROP apng2.0 hasalpha=1 depth=8 pw=4 ph=3 delay=0.5 udelay=0.5 interlace=0
+F130A IMG apng2.0 w=4 h=3 bpc=8 bpp=32 alpha=3 order=0 hash=78f126b225e475c3 raw=48:78f126b225e475c3
+F130A PROP apng2.1 hasalpha=1 depth=8 pw=4 ph=3 delay=0.25 udelay=0.25 interlace=0
+F130A IMG apng2.1 w=4 h=3 bpc=8 bpp=32 alpha=3 order=0 hash=c1c5db3a6418488b raw=48:c1c5db3a6418488b
+F130A PROP apng2.2 hasalpha=1 depth=8 pw=4 ph=3 delay=0.05 udelay=0.05 interlace=0
+F130A IMG apng2.2 w=4 h=3 bpc=8 bpp=32 alpha=3 order=0 hash=ab2da9e9adb3bbc3 raw=48:ab2da9e9adb3bbc3
+F130A PROP apng2.3 hasalpha=1 depth=8 pw=4 ph=3 delay=0.3 udelay=0.3 interlace=0
+F130A IMG apng2.3 w=4 h=3 bpc=8 bpp=32 alpha=3 order=0 hash=fb78bac5073bf983 raw=48:fb78bac5073bf983
+F130A MARK apng-apng00
+F130A SRC apng00 count=2 type=1
+F130A FILE apng00 frames=2 loop=0 cw=4 ch=3
+F130A PROP apng00.0 hasalpha=1 depth=8 pw=4 ph=3 delay=0.5 udelay=0.5 interlace=0
+F130A IMG apng00.0 w=4 h=3 bpc=8 bpp=32 alpha=3 order=0 hash=78f126b225e475c3 raw=48:78f126b225e475c3
+F130A PROP apng00.1 hasalpha=1 depth=8 pw=4 ph=3 delay=0.05 udelay=0 interlace=0
+F130A IMG apng00.1 w=4 h=3 bpc=8 bpp=32 alpha=3 order=0 hash=ab2da9e9adb3bbc3 raw=48:ab2da9e9adb3bbc3
