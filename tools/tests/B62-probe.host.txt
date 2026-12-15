@@ -1,0 +1,102 @@
+c.padnone='SecPaddingNoneKey'
+c.padpkcs1='SecPaddingPKCS1Key'
+c.padpkcs5='SecPaddingPKCS5Key'
+c.padpkcs7='SecPaddingPKCS7Key'
+c.padoaep='OAEPPadding'
+c.modenone='SecModeNoneKey'
+c.modeecb='SecModeECBKey'
+c.modecbc='SecModeCBCKey'
+c.modecfb='SecModeCFBKey'
+c.modeofb='SecModeOFBKey'
+c.encryptkey='SecEncryptKey'
+c.padding='SecPaddingKey'
+c.iv='SecIVKey'
+c.mode='SecEncryptionMode'
+c.oaepmsglen='OAEPMessageLength'
+c.oaepencparams='OAEPEncodingParameters'
+c.oaepmgf='OAEPMGF1DigestAlgo'
+c.keyattr='KEY'
+c.sigattr='Signature'
+c.inputis='InputIs'
+c.inputplain='PlainText'
+c.inputdigest='Digest'
+c.inputraw='Raw'
+aeskey=1
+enc create=1  err=none
+aes.ecb.none exec=1  err=none
+  out len=16 1c5061ce4973a7c227fbf568058eaab2
+enc create=1  err=none
+aes.ecb.p7 exec=1  err=none
+  out len=16 f26e45f8f83c202f3e04453ed1b378c7
+enc create=1  err=none
+aes.cbc.p7.iv exec=1  err=none
+  out len=32 3ecaced585f104d8124812f7df2397bc6ba64969e7de8a3a1964ee6e6e9caa8c
+enc create=1  err=none
+aes.def exec=1  err=none
+  out len=16 f26e45f8f83c202f3e04453ed1b378c7
+enc create=1  err=none
+dec create=1  err=none
+aes.dec.none exec=1  err=none
+  out len=16 0102030405060708090a0b0c0d0e0f10
+dec create=1  err=none
+aes.dec.p7.bad exec=0  err=os:-2147415994
+enc create=1  err=none
+dec create=1  err=none
+aes.dec.p7 exec=1  err=none
+  out len=5 68656c6c6f
+aesgen=1
+enc create=1  err=none
+aes.gen.ct.len=16
+dec create=1  err=none
+aes.gen.rt same=1
+rsa=1 pub=1
+enc create=1  err=none
+rsa.oaep exec=1 ctlen=256  err=none
+enc create=1  err=none
+dec create=1  err=none
+rsa.oaep.rt exec=1  err=none
+  out len=5 68656c6c6f
+enc create=1  err=none
+rsa.pkcs1 exec=0  err=os:-2147415748
+enc create=1  err=none
+rsa.none exec=0  err=os:-2147415807
+enc create=1  err=none
+rsa.privkey exec=0  err=xf:2
+dec create=1  err=none
+rsa.dec.garbage exec=0  err=os:-2147415748
+enc create=1  err=none
+enc.nullkey exec=0  err=xf:3
+dec create=1  err=none
+dec.nullkey exec=0  err=xf:3
+rsa=1 pub=1
+sign.digest256 create=1  err=none
+sign.digest256 exec=1  err=none
+  sig len=256 3957681a9f5bbe535a6b45bca83dc67bd453ebf9950b109115648a6716e24e81382b68a2cc172918f1f8001f7286306d667469211b562276d1ec10cbf9e60a12b576bd0373204471ffd48917e6c690bd23a88a8c139a98219b07d3fbcafd47836fb37501d6075a8f6a82896f498a26bfd5a76157114b70ea0396d2d0747828ce0a20d2584bd0c43d82250444fcba00257ecbaf432ac37205209b08fb41a7a42a73f025edd46fb1b52c97c7800d9036aef0db49acf87abb1e021ce5c2cf104e7308af0e648bb1cae3913778c8610e634c07dd4d2cc8664ecbfde9942fa2744fe3e6d05187e0e5d2914074644bfab71f4afd6c46bb78b630df3ec9c40ad34d2a16
+sign.digest1 create=1  err=none
+sign.digest1 exec=1  err=none
+  sig len=256 2e5952039bcc2c1758cb6617d0587f337778c600923a3477b588a203a9a3a20fbd69551c564d26fd283d527d2dd593104c8c599e63dfef230bc55bd25efe070602d132b7af557cdbf542f8dded8aeef0f757d510d57c6f846811522645aed7a776404c3555d8788262b7dcd2e2c2dfa70996561675d453be48860ee3ed17e5469fce17fb1bb4f5a35284ce0ce5c52395ce8007ea1814a5050fe00a51ea390e0f8e896fd4e84ae20786c3f058ea606073a264ff336d31565009dd97ea332746637370153768c617e8562b578a519b5b7720a1bb2399cdbe6661ca270b2008a8b3784b77ae474573407f6104eec24e97efee7943658f74c88ed1e71f4a9329c5ac
+sign.msg256 create=1  err=none
+sign.msg256 exec=1  err=none
+  sig len=256 1a707f1e17c8fb18eef613c3e6d87d8ede5cc30059c8a47517ef77591ab6c0417df9767b633f8922a35677f53722c9877a0cbc56a5fa344e7474b12281a9d223d2292f870429d7a555fb6aee4c30fe5d6d3c8caa0430b49dd707436523a0e29ad4974cca3f4adfeec951a51e848b4ce56ba579d8787ffaad740a08110d392aeae348f7b30f1efed41f1b4b3804b4d0a87827dd6a73d0589834168f6de9a5cea937d5e16801c350e95aa757c9a52e29f66f6352056a1dcfef3443fff191ff7871855116824d9d45696d6d2037d76533469a658c3bb645fa2ceff680d300582f4ba2f5c13e4d02b2b18a4d516fb2ab258c6f1292eef4d2ddd04467de8bc37c0c3e
+sign.msg1 create=1  err=none
+sign.msg1 exec=1  err=none
+  sig len=256 2a4ff0d0bdd0933373c2a6cf1491ceeb0c8620954d4b4610da66fd83a2a8da4da5b5988325e25b6f5e60bff0eeb97f07ebef936ba011e0d3519bdebf7a6d6254fd8e3f1a7f8ffa7d758171b468ce65c909414444b58236ffb8d7cc1c181bd8f05f3238ea807617e0ec40fd8e47ab8677633c4481bf365325c63d683fc0f547246f1db91a7649209bd79a865de48306aeb3d77ebfe19be784cf15e6b748b00bee56a6a9f2ced1892b4d42a64173002fe73cbd11739da24589b9c12fc5d1e6bcc0fe8087ea4b9f9c54af7710d223d8d3d7391a5e905a698de77fe2292b494e14c610e0c68fb560eb0e1997549051482a774d259a0fbe1e278d15a7d1fc65f38bcd
+sign.raw create=1  err=none
+sign.raw exec=1  err=none
+  sig len=256 5fad479d9aaf7459d3c27e0ec9a2ab0b3b03c92aa61e644ac5bb65ced96367f01c9b7128f27e10df855c96595924bc6c6d415583e1c5530b22373c2325702041540d3a96dbae50fbec65d780455b8e3f9b365b11f329cf6ff92285c13b49341c26f728fa71b393b7e60fe26817fe602a393433cb993029df1072aa928a082279f37e1b96cbc350539f898e9e51324dd03f43bda8e89fca94320ac197c1e8e523ba84f0971ce5ebbee1620df52270c91e596491ada2798ee7d97181eba23b85e824a02f119b2d849f60beda5cbd84e017ad5898421936f2a0f37bf9a191a6822adfc5f5324c2d6029aa59a1d31d42499730359925edc645175d7894c0d3fe5de0
+sign.def create=1  err=none
+sign.def exec=1  err=none
+  sig len=256 03b2e13ca63a8558adf54ec9b8af042ca157f2a6687bdaace50e7b7b6c2a4f63830eaac7eaa71ae83f07c45439240b99ba80f843103e8104528cfd407a4287748431d7b8eb85514b177909f99ee25caa839d036d6a45606ed26a72488a285dbf022c9f0fbe681e9102733f854a4c7549e1a272760edd279dee420c27f687dd967ea2a1c52c31745a0ff1295c026e682a4b064c53dba103a481e2eac07641247efdb8c0dc1f4982229752d441918f6efad8e628c2d00f559c0f9f58ce1defe376d1dbf346168d947da6a1c81e15e98cf09a1f7951811c16052cb3fca3003dc8ea4aed9e82d64d2fd5fd891757c1428aefc576a93f124af81eea9c6ed23bd86d66
+sign.nullkey create=1  err=none
+sign.nullkey exec=0  err=xf:14
+verify.ok create=1  err=none
+verify.ok exec=1  err=none
+  bool=1
+verify.bad create=1  err=none
+verify.bad exec=1  err=none
+  bool=0
+verify.garbage create=1  err=none
+verify.garbage exec=1  err=none
+  bool=0
+verify.nullkey create=1  err=none
+verify.nullkey exec=0  err=xf:14
