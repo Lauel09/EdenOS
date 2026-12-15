@@ -1,0 +1,113 @@
+C182 data: len=7 ptr=1 full=7 ok=1 part=3 pok=1 off7=0 off8=0 zero=0 empty_len=0 empty_ptr=0 nondata_len=0 nondata_ptr=0 nondata_get=0
+C182 array: count=11 s=s gv=1 gi=-5 gu=7 gb=1 gd=2.5 gd_str_nan=1 gdate=1000 guuid=80 gdata=2 gdata_ok=1 ga=1 gdict=1 gs_int=1 gi_str=0
+C182 array apply: all=0 visits=3 sum=3
+C182 array set: count=11 s0=R s1=S
+C182 array create: count=2 i=1 s=z
+C182 array set prim: b=1 i=-9 u=9 d=0.25
+C182 dict empty: count=0 v=1 s=1 i=0 dnan=1 data=1
+C182 dict: count=11 s=S s_on_i=1 i=-5 i_on_s=0 u=7 b=1 d=2.5 d_on_s_nan=1 t=1000 y=96 xlen=2 xok=1 a=1 o=1 a_on_s=1
+C182 dict dup: count=11 s=T
+C182 dict remove: count=10 v=1
+C182 dict apply: all=0 visits=3
+C182 dict create: count=1 a=1 b_null=1
+C182 equal prim: str=1 str_hash=1 i_u=0 i_u_hash=1 i_b=0 i_b_hash=0 null=1
+C182 copy prim: str_same=1 i_same=1 null_same=1 data_same=1
+C182 copy array: same=0 equal=1
+C182 copy array mut: orig=3 copy=4 equal=0
+C182 equal dict: eq=1 hash=1 copy_eq=1 copy_same=0
+C182 equal cross: arr_dict=0 arr_int=0 str_data=0
+C182 copy conn: copy_same=0 equal_other=0 equal_self=1
+C182 error: type=error is_error=1 equal_self=1 equal_other=0 equal_str=0 copy_same=0 hash_self=1 count=1 desc_type=string desc=Connection invalid term_type=error
+C182 reply local: create=0
+C182 reply msg1: w=0 peer_expects=0 r1=1 r2=0 got=1 ok=1 rc_null=0 gc_null=0
+C182 reply msg2: w=0 peer_expects=0 reply=0
+C182 reply sync: type=dictionary ok=4
+C182 reply msg3: w=0 got=1 type=error inv=0 intr=1
+C182 reply sync cancelled: type=error inv=1 intr=0
+C182 conn name: listener_null=1 named=1 from_ep_null=1 ctx=1 target_w=0 on_target=1
+C182 conn pre-resume: w=0 seen=1
+C182 conn cancel-pre: w=0 err=1 inv=1
+C182 conn replace: w=1 h1=0 h2=0
+C182 conn barrier: w=0,0 a=1 b=1 b_at_barrier=1
+C182 pipe: bogus_null=1 from_port=1
+C186 sv-type-names: null bool int64 uint64 double date data string uuid array dictionary error connection endpoint
+C186 sv-null-type: null=1 name=-
+C186 sv-null-equal-obj: eq=0
+C186 sv-null-retain-release: ok=1
+C186 sv-null-getters: arr=0 dict=0 data=0 str=0 bool=0 i64=0
+C186 sv-am-int: i_on_s=0 u_on_neg=0 i_on_arr=0 u_on_dbl=0
+C186 sv-am-float: d_on_i=0 b_on_i=0 d_on_s_nan=0 b_on_s=0
+C186 sv-am-date-uuid: date_on_s=0 uuid_on_s=0 date_on_arr=0 uuid_on_date=0
+C186 sv-am-ptr: strptr_on_i=0 strlen_on_i=0 dataptr_on_i=0 datalen_on_i=0 getbytes_on_s=0
+C186 sv-am-fd: dup_ok=0 m1=1
+C186 sv-dict-apply-types: ns=1 ni=1
+C186 sv-arr-create-null: count=2 i0=1
+C186 sv-arr-create-empty-equal: eq=1
+C186 sv-dict-dup-keys: count=1 k=2
+C186 sv-dict-empty-key: count=1 s=v
+C186 sv-dict-get-conn-local: remote_null=1 conn_null=1
+C186 sv-str-empty: len=0 ptr=1 empty=1
+C186 sv-str-format: s=7/x/1.5 len=7
+C186 sv-str-utf8: len=6 bytes=6
+C186 sv-data-null0: null=0 len=0 ptr=0
+C186 sv-data-dispatch: len=5 n=5 ok=1
+C186 sv-prim-copy: b=1 i=1 u=1 d=1 t=1 y=1 a=0 o=0
+C186 sv-equal-matrix: b_i=0 u_d=0 i_d=0 s_i=0 t_i=0 a_o=0 err_null=0
+C186 sv-hash-rel: b_u=0 u_d=0 i_d=0 s_i=0 empty_ao=1
+C186 sv-err-apply: n=1 k=XPCErrorDescription tn=string
+C186 sv-err-desc: inv=Connection invalid intr=Connection interrupted term=Termination imminent
+C186 sv-conn-activate: w=0 peer_got=1
+C186 sv-fd: obj=1 dup_ok=1 dup_valid=1 dict_dup_ok=1 miss_m1=1
+C186 sv-get-data-null-len: arr=1 dict=1
+C186 sv-dict-set-data-null: count=1 len=0
+C186 sv-date-now: type=date pos=1
+C186 sv-date-uuid-getters: uuid_first=0 date=1234
+C191 shmem-local: obj=1 type=shmem len_page=1 map_page=1 pre=1 write=1
+C191 shmem-null: n0=1 z=1
+C191 data-edges: last=1 at=0 past=0 huge=0 zptr=0 zlen=0 one=1 hash_eq=1
+C191 str-edges: emoji_len=4 emoji_strlen=4 fmt_empty_len=0 fmt_empty_ptr=1 long_len=4096 long_strlen=4096
+C191 uuid-edges: t=uuid zero=1 ff_last=255 eq=1 hash=1 copy_same=1
+C191 err-keys: get=Connection invalid str=Connection invalid count=1
+C191 conn-named-invalid: w=0 err=1 inv=1 intr=0 desc=Connection invalid
+C191 conn-creds: c_zero=1 cname_null=1 l_self=1 lname_null=1
+C191 conn-activate-peer: w=0 peer_got=1
+C191 shmem-conn: w=0 got=1 plen_page=1 pget_eq=1 content=1 shared=1
+C191 ser-roundtrip: w=0 count=11 types=string/int64/uint64/double/bool/date/uuid/data/null/array/dictionary s=hé i=-3 u=18446744073709551615 d=1.5 b=0 t=123456789 y=64 xok=1 xlen=5 n=1 a0=one o=1
+C191 ser-fd: w=0 got=1 read=1 val=hi
+C191 ser-endpoint: w=0,0 got=1 type=endpoint roundtrip=1
+C191 conn-cancel-edges: reply_err=1 inv=1 name_null=1 reason=xpc_connection_cancel()
+C191 conn-suspend-inbound: w1=0 w2=1 w3=0 n=2
+C191 reply-interrupted-sync: type=error intr=1 inv=0
+C191 conn-double-cancel: same=1 r1=xpc_connection_cancel() r2=xpc_connection_cancel()
+C191 endpoint-edges: t=endpoint eq=1 hash_eq=1 copy_same=1 cp_eq=1 desc_null=0
+C191 session-edges: act=1 w=0 incoming=1 send_err=0 send2=Attempting to send message using a canceled session desc=Session<(anonymous)>(Inactive)|Session<(anonymous)>(Active)|Session<(anonymous)>(Canceled) cancel=[Session manually canceled retry=0]
+C191 ser-set-connection: w=0 type=endpoint ep=1
+C191 ser-empty: w=0 types=null/dictionary/array/data/string eq_null=1 eq_bool=0 dt=1 dlen=0 alen=0 olen=0 slen=0
+C191 ser-mixed: w=0 types=111 read=2 vals=ACB sender=D
+C191 reply-rich: w=0 got=1 dok=1 yok=1 fok=1 val=R!
+C191 conn-token: l_self=1 c_zero=1
+C191 dict-keys: count=3 utf8=v empty=7 long=L miss=1
+C191 data-wire-big: w=0 len=1048576 sumok=1
+C191 named-cancel-name: ok1=1 n2_null=0 n2_eq=1
+C193 ser-numbers: w=0 imin=-9223372036854775808 imax=9223372036854775807 umax=18446744073709551615 nan=1 pinf=1 ninf=1 nz=1 tenth=0.10000000000000001 bt=1 bf=0 d0=0 dneg=-86400 dmax=9223372036854775807
+C193 ser-nested: w=0 count=4 t0=dictionary a0c=2 a0s=s a0i=1 e1c=0 d2c=0 k2=deep
+C193 ser-deep: w=0 depth=32 leaf_type=string leaf=leaf
+C193 ser-array-types: w=0 count=12 types=string,int64,uint64,double,bool,date,uuid,data,null,dictionary,array,fd i1=-7 s0=s0 d3=-2.5 fd=1
+C193 ser-big-dict: w=0 count=512 sum=392448 k0=0 k511=1533
+C193 copy-nested: same=0 eq1=1 hash_eq=1 eq_after=0 cval=5 orig_n=2 copy_n=1
+C193 conn-activate: w=0 got=1 val=42
+C193 conn-suspend-depth: w1=0 w2=1 w3=1 w4=0 w5=0 n=3
+C193 conn-peer-cancel: w1=0 served=1 reply_type=error is_err=1 known=1
+C193 conn-reply-async-cancel: w=0 got=1 type=error is_err=1 known=1
+C193 conn-creds-peer: w=0 pid_self=1 euid_self=1 egid_self=1 pid_nz=1 tok_pid=1 tok_uid=1 tok_nz=1
+C193 rich-errors: a1=1 a2=1 reply=- cancel=[Session manually canceled] cret=0 create=[-]:-1 activate1=[-]:-1 send-canceled=[Attempting to send message using a canceled session]:0 reply-canceled=[Attempting to send message using a canceled session]:0
+C193 dd-basic: len=5 ptr=1 n=3 out=ell ok=1 na=5 all=hello freed=0
+C193 dd-concat: len=7 n=5 out=cdefg ok=1
+C193 dd-empty: len=0 ptr=0 n=0 t=data
+C193 dd-dict: same=1 t=data len=6 p_ok=1
+C193 dd-wire: w=0 len=8192 ok=1
+C193 fd-kinds: reg=1 pipe=1 sock=1 null=1 dir=1 neg_null=0 t=fd
+C193 fd-dup: d1=1 d2=1 distinct=1 n=2 buf=xy shared=1 eq_self=1 eq_other=0
+C193 fd-wire: w=0 ok1=1 r1=abc ok2=1 r2=def
+C193 fd-missing: miss=-1 miss_val_null=1 t=fd dup_ok=1 dup_miss=1
+C193-END cases=89
