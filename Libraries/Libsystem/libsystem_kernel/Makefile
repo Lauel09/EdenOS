@@ -304,8 +304,12 @@ ${.OBJDIR}/libmach.a: ${MACH_DEFS}
 	BUILT_PRODUCTS_DIR=${.OBJDIR} \
 	${DEVELOPER_DIR_ENV} PATH="${PATH}:${TOOLS}" \
 	CFLAGS="${CFLAGS}" ${XNU}/libsyscall/xcodescripts/mach_install_mig.sh
+# mig leaves the OOL-ports descriptor's copy field uninitialized, and the
+# kernel rejects anything but PHYSICAL/VIRTUAL copy with MACH_SEND_INVALID_TYPE
+# (ipc_kmsg.c ipc_kmsg_copyin_ool_ports_descriptor).  Initialize it.
 	set -e; for f in ${.OBJDIR}/obj/*User.c; \
 	do \
+	    sed -E -e 's|^([[:space:]]*)([A-Za-z_][A-Za-z0-9_]*->[A-Za-z0-9_]+\.)(type = MACH_MSG_OOL_PORTS_DESCRIPTOR;)|\1\2\3 \2copy = MACH_MSG_PHYSICAL_COPY;|' $$f > $$f.new && mv $$f.new $$f; \
 	    ${CC} ${CFLAGS} -o $$f.o -c $$f; \
 	done
 	${AR} rcs ${.TARGET} ${.OBJDIR}/obj/*.o
