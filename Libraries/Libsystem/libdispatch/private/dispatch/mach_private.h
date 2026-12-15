@@ -162,7 +162,7 @@ DISPATCH_ENUM(dispatch_mach_send_flags, unsigned long,
  * Trailer type of mach message received by dispatch mach channels
  */
 
-typedef mach_msg_context_trailer_t dispatch_mach_trailer_t;
+typedef mach_msg_max_trailer_t dispatch_mach_trailer_t;
 
 /*!
  * @constant DISPATCH_MACH_RECEIVE_MAX_INLINE_MESSAGE_SIZE
