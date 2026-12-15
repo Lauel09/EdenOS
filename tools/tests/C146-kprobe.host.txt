@@ -1,0 +1,67 @@
+C146-BEGIN
+err.stable_ptr eq=1
+err.success_keeps val=55
+err.fail_sets fd_neg=1 errno=2
+err.after_mkstemp errno=11 fd_pos=1
+err.fork_child val=22
+err.fork_parent val=11
+err.thread_val val=33 addr_diff=1
+err.thread_parent val=11
+sel.zero rc=0 errno=0
+sel.neg rc=-1 errno=22
+sel.timeout rc=0 errno=0 tv_zero=0
+sel.pipe_empty rc=0 errno=0 isset=0
+sel.pipe_read rc=1 errno=0 isset=1
+sel.badtimeout rc=-1 errno=22
+mach.task_self nonzero=1
+mach.is_self self=1 null=0
+mach.pid_for_task kr=0 pid_eq=1
+mach.host_self nonzero=1
+mach.ports_lookup kr=0 count_pos=1 null=0
+mach.ports_reg1 kr=0
+mach.ports_lookup1 kr=0 count_pos=1 first_nonzero=1
+mach.page_size pow2=1 eq_sysconf=1 kernel_ge=1
+mach.thread_policy_std kr=0 count=0 default=0
+mem.mmap ok=1
+mem.mlock rc=0 errno=0
+mem.munlock rc=0 errno=0
+mem.mlock_null rc=0 errno=0
+mem.mlock_zero rc=0 errno=0
+ru.self rc=0 errno=0 utime_valid=1 maxrss_pos=1
+ru.bad rc=-1 errno=22
+ru.child rc=0 errno=0 exit=7 maxrss_nonneg=1
+it.bad_set rc=-1 errno=22
+it.bad_get rc=-1 errno=22
+it.roundtrip rc=0 errno=0 get_rc=0 sec_in=1 usec_pos=1
+it.disarm zero=1
+fs.nocache_on rc=0 errno=0
+fs.nocache_off rc=0 errno=0
+fs.rdadvise rc=0 errno=0
+fs.badcmd rc=-1 errno=25
+fs.badpath rc=-1 errno=2
+fs.fullfsync rc=0 errno=0
+fd.tablesize pos=1 ge256=1
+fd.tablesize_le_rlimit le=1
+wait4 ok=1 errno=0 exit=9 maxrss_nonneg=1
+sp.attr_flags_default rc=0 v=0
+sp.attr_flags_roundtrip rc=0 eq=1
+sp.attr_setflags_null rc=22
+sp.attr_getflags_null rc=22
+sp.attr_pgroup rc=0 eq=1
+sp.attr_sigmask rc=0 eq=1
+sp.attr_sigdefault rc=0 eq=1
+sp.fa_init rc=0
+sp.fa_addclose_neg rc=9
+sp.fa_adddup2_same rc=0
+sp.fa_addfchdir_bad rc=0
+sp.exec_missing rc=2 errno=0
+sp.spawnp_missing rc=2 errno=0
+sp.effect rc=0 exit=5
+sp.order_chdir_open rc=0 exit=0
+sp.open_missing rc=2 errno=0
+csr.fs rc=-1 errno=1
+csr.task_for_pid rc=-1 errno=1
+csops.status rc=0 errno=0 flags_nonzero=1
+csops.badcmd rc=-1 errno=22
+csops.pid0 rc=0 errno=0
+C146-END rc=0
