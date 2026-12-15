@@ -376,7 +376,11 @@ int
 getdtablesize(proc_t p, __unused struct getdtablesize_args *uap, int32_t *retval)
 {
 	proc_fdlock_spin(p);
+#if defined(__arm64__)
+	*retval = min((int)p->p_rlimit[RLIMIT_NOFILE].rlim_cur, maxfilesperproc);
+#else
 	*retval = min((int)p->p_rlimit[RLIMIT_NOFILE].rlim_cur, maxfiles);
+#endif
 	proc_fdunlock(p);
 
 	return 0;

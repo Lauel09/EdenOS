@@ -72,7 +72,11 @@
  * Note: CHILD_MAX *must* be less than hard_maxproc, which is set at
  * compile time; you *cannot* set it higher than the hard limit!!
  */
+#if defined(__arm64__)
+#define ARG_MAX            (1024 * 1024) /* max bytes for an exec function */
+#else
 #define ARG_MAX            (256 * 1024) /* max bytes for an exec function */
+#endif
 #if !defined(_POSIX_C_SOURCE) || defined(_DARWIN_C_SOURCE)
 #define CHILD_MAX                  266  /* max simultaneous processes */
 #define GID_MAX            2147483647U  /* max value for a gid_t (2^31-2) */

@@ -1,0 +1,16 @@
+val.argmax_ctl 1048576
+val.sysconf 1048576
+val.perproc 61440
+val.maxfiles 122880
+ok argmax.sysconf_eq_sysctl
+ok argmax.sysctl_eq_host
+val.exec300k_errno 0
+ok exec.300k_ok
+val.exec1100k_errno 7
+ok exec.1100k_e2big
+val.dt_default 61440 cur 1048576 hard 9223372036854775807
+ok dt.default_eq_min_cur_perproc
+val.setrlimit_mid rc 0 errno 0 target 92160 uid 501
+val.dt_raised 61440 cur 92160
+ok dt.raised_eq_min_cur_perproc
+K14-DONE fails=0
