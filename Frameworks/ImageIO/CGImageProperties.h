@@ -657,4 +657,34 @@ extern const CFStringRef kCGImagePropertyWebPLoopCount;
 extern const CFStringRef kCGImagePropertyWebPUnclampedDelayTime;
 extern const CFStringRef kCGImagePropertyWidth;
 
+/* Possible int values for kCGImagePropertyTIFFOrientation / kCGImagePropertyOrientation
+   (SDK: CGImageProperties.h CGImagePropertyOrientation). */
+typedef CF_CLOSED_ENUM(uint32_t, CGImagePropertyOrientation) {
+    kCGImagePropertyOrientationUp = 1,
+    kCGImagePropertyOrientationUpMirrored,
+    kCGImagePropertyOrientationDown,
+    kCGImagePropertyOrientationDownMirrored,
+    kCGImagePropertyOrientationLeftMirrored,
+    kCGImagePropertyOrientationRight,
+    kCGImagePropertyOrientationRightMirrored,
+    kCGImagePropertyOrientationLeft
+};
+
+/* Possible int values for kCGImagePropertyTGACompression
+   (SDK: CGImageProperties.h CGImagePropertyTGACompression). */
+typedef CF_CLOSED_ENUM(uint32_t, CGImagePropertyTGACompression) {
+    kCGImageTGACompressionNone = 0,
+    kCGImageTGACompressionRLE
+};
+
+/* Possible values for kCGImagePropertyPNGCompressionFilter
+   (SDK: CGImageProperties.h IMAGEIO_PNG_* filter flags). */
+#define IMAGEIO_PNG_NO_FILTERS   0x00
+#define IMAGEIO_PNG_FILTER_NONE  0x08
+#define IMAGEIO_PNG_FILTER_SUB   0x10
+#define IMAGEIO_PNG_FILTER_UP    0x20
+#define IMAGEIO_PNG_FILTER_AVG   0x40
+#define IMAGEIO_PNG_FILTER_PAETH 0x80
+#define IMAGEIO_PNG_ALL_FILTERS  (IMAGEIO_PNG_FILTER_NONE | IMAGEIO_PNG_FILTER_SUB | IMAGEIO_PNG_FILTER_UP | IMAGEIO_PNG_FILTER_AVG | IMAGEIO_PNG_FILTER_PAETH)
+
 #endif

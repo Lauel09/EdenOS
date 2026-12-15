@@ -1,0 +1,153 @@
+F107 en orient Up=1 UpMirrored=2 Down=3 DownMirrored=4 LeftMirrored=5 Right=6 RightMirrored=7 Left=8
+F107 en tga None=0 RLE=1
+F107 en mdtype Invalid=-1 Default=0 String=1 Unordered=2 Ordered=3 AltArray=4 AltText=5 Struct=6
+F107 en mderr Unknown=0 UnsupportedFormat=1 BadArgument=2 ConflictingArguments=3 PrefixConflict=4
+F107 en status UnexpectedEOF=-5 InvalidData=-4 UnknownType=-3 ReadingHeader=-2 Incomplete=-1 Complete=0
+F107 en anim ParameterError=-22140 CorruptInputImage=-22141 UnsupportedFormat=-22142 IncompleteInputImage=-22143 AllocationFailure=-22144
+F107 en pngfilter none=0x8 sub=0x10 up=0x20 avg=0x40 paeth=0x80 all=0xf8 no=0x0
+F107 MARK one
+F107 one setv tiff:Make=1
+F107 one xmp=<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="XMP Core 6.0.0">\n   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n      <rdf:Description rdf:about=""\n            xmlns:tiff="http://ns.adobe.com/tiff/1.0/">\n         <tiff:Make>Apple</tiff:Make>\n      </rdf:Description>\n   </rdf:RDF>\n</x:xmpmeta>\n
+F107 MARK order
+F107 order setv tiff:Model=1
+F107 order setv tiff:Make=1
+F107 order setv xmp:CreatorTool=1
+F107 order setv exif:FNumber=1
+F107 order qstr tiff:Model=M2
+F107 order qstr tiff:Make=A1
+F107 order qstr xmp:CreatorTool=tool
+F107 order qstr exif:FNumber=2.8
+F107 MARK scalars
+F107 scalars setv xmp:Rating=1
+F107 scalars setv exif:ExposureTime=1
+F107 scalars setv xmp:FlagT=1
+F107 scalars setv xmp:FlagF=1
+F107 scalars setv xmp:Label=1
+F107 scalars qstr xmp:Rating=5
+F107 scalars qstr exif:ExposureTime=0.0080000000000000002
+F107 scalars qstr xmp:FlagT=True
+F107 scalars qstr xmp:FlagF=False
+F107 scalars qstr xmp:Label=
+F107 MARK escape
+F107 escape setv xmp:Label=1
+F107 escape setv xmp:City=1
+F107 escape setv xmp:Uni=1
+F107 escape xmp=<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="XMP Core 6.0.0">\n   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n      <rdf:Description rdf:about=""\n            xmlns:xmp="http://ns.adobe.com/xap/1.0/">\n         <xmp:Label>a&lt;b&gt;&amp;"q"'apos</xmp:Label>\n         <xmp:City>line1&#xA;line2&#x9;tab&#xD;cr</xmp:City>\n         <xmp:Uni>café €</xmp:Uni>\n      </rdf:Description>\n   </rdf:RDF>\n</x:xmpmeta>\n
+F107 MARK struct
+F107 struct setv exif:Flash.Fired=1
+F107 struct setv exif:Flash.RedEyeMode=1
+F107 struct setv exif:Flash.Mode=1
+F107 struct xmp=<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="XMP Core 6.0.0">\n   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n      <rdf:Description rdf:about=""\n            xmlns:exif="http://ns.adobe.com/exif/1.0/">\n         <exif:Flash rdf:parseType="Resource">\n            <exif:Fired>yes</exif:Fired>\n            <exif:RedEyeMode>2</exif:RedEyeMode>\n            <exif:Mode>auto</exif:Mode>\n         </exif:Flash>\n      </rdf:Description>\n   </rdf:RDF>\n</x:xmpmeta>\n
+F107 MARK arrays
+F107 arr setv dc:subject[0]=1
+F107 arr setv dc:subject[1]=1
+F107 arr setv dc:subject[2]=1
+F107 arr xmp=<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="XMP Core 6.0.0">\n   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n      <rdf:Description rdf:about=""\n            xmlns:dc="http://purl.org/dc/elements/1.1/">\n         <dc:subject>\n            <rdf:Seq>\n               <rdf:li>alpha</rdf:li>\n               <rdf:li>beta</rdf:li>\n               <rdf:li>gamma</rdf:li>\n            </rdf:Seq>\n         </dc:subject>\n      </rdf:Description>\n   </rdf:RDF>\n</x:xmpmeta>\n
+F107 MARK alt
+F107 alt setv dc:description[x-default]=1
+F107 alt setv dc:description[en]=1
+F107 alt setv dc:description[de]=1
+F107 alt xmp=<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="XMP Core 6.0.0">\n   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n      <rdf:Description rdf:about=""\n            xmlns:dc="http://purl.org/dc/elements/1.1/">\n         <dc:description>\n            <rdf:Alt>\n               <rdf:li xml:lang="x-default">english</rdf:li>\n               <rdf:li xml:lang="en">hello en</rdf:li>\n               <rdf:li xml:lang="de">hallo</rdf:li>\n            </rdf:Alt>\n         </dc:description>\n      </rdf:Description>\n   </rdf:RDF>\n</x:xmpmeta>\n
+F107 MARK qual
+F107 qual setv foo:product=1
+F107 qual setv foo:product?bar:manufacturer=1
+F107 qual xmp=<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="XMP Core 6.0.0">\n   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n      <rdf:Description rdf:about=""\n            xmlns:foo="http://example.com/foo/">\n         <foo:product>widget</foo:product>\n      </rdf:Description>\n   </rdf:RDF>\n</x:xmpmeta>\n
+F107 MARK register
+F107 reg setv foo:bar=1
+F107 reg setv foo:Bar=1
+F107 reg setv unreg:thing=0
+F107 reg xmp=<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="XMP Core 6.0.0">\n   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n      <rdf:Description rdf:about=""\n            xmlns:foo="http://example.com/foo/"\n            xmlns:foo_1_="http://example.com/other/">\n         <foo:bar>baz</foo:bar>\n         <foo_1_:Bar>case2</foo_1_:Bar>\n      </rdf:Description>\n   </rdf:RDF>\n</x:xmpmeta>\n
+F107 MARK props
+F107 props setvm DateTimeOriginal=2031:02:03 04:05:06 rc=1
+F107 props setvm FNumber=2.8 rc=1
+F107 props setvm Orientation=6 rc=1
+F107 props setvm Latitude=v1 rc=1
+F107 props setvm LatitudeRef=v1 rc=1
+F107 props setvm Longitude=v1 rc=1
+F107 props setvm LongitudeRef=v1 rc=1
+F107 props setvm Altitude=v1 rc=1
+F107 props setvm AltitudeRef=v1 rc=1
+F107 props setvm TimeStamp=v1 rc=1
+F107 props setvm DateStamp=v1 rc=1
+F107 props setvm Speed=v1 rc=1
+F107 props setvm SpeedRef=v1 rc=1
+F107 props setvm ImgDirection=v1 rc=1
+F107 props setvm ImgDirectionRef=v1 rc=1
+F107 props setvm DestBearing=v1 rc=1
+F107 props setvm DestBearingRef=v1 rc=1
+F107 props setvm DestDistance=v1 rc=1
+F107 props setvm DestDistanceRef=v1 rc=1
+F107 props setvm DestLatitude=v1 rc=1
+F107 props setvm DestLatitudeRef=v1 rc=1
+F107 props setvm DestLongitude=v1 rc=1
+F107 props setvm DestLongitudeRef=v1 rc=1
+F107 props setvm ProcessingMethod=v1 rc=1
+F107 props setvm AreaInformation=v1 rc=1
+F107 props setvm MapDatum=v1 rc=1
+F107 props setvm MeasureMode=v1 rc=1
+F107 props setvm Satellites=v1 rc=1
+F107 props setvm Status=v1 rc=1
+F107 props setvm Track=v1 rc=1
+F107 props setvm TrackRef=v1 rc=1
+F107 props setvm DOP=v1 rc=1
+F107 props setvm Differential=v1 rc=1
+F107 props setvm HPositioningError=v1 rc=1
+F107 props setvm GPSVersion=v1 rc=1
+F107 props qstr exif:FNumber=2.8
+F107 props qstr photoshop:DateCreated=2031:02:03 04:05:06
+F107 props qstr tiff:Orientation=6
+F107 props tag exif:FNumber=2.8
+F107 props tag exif:GPSAltitude=v1
+F107 props tag exif:GPSAltitudeRef=v1
+F107 props tag exif:GPSAreaInformation=v1
+F107 props tag exif:GPSDOP=v1
+F107 props tag exif:GPSDestBearing=v1
+F107 props tag exif:GPSDestBearingRef=v1
+F107 props tag exif:GPSDestDistance=v1
+F107 props tag exif:GPSDestDistanceRef=v1
+F107 props tag exif:GPSDestLatitude=v1
+F107 props tag exif:GPSDestLatitudeRef=v1
+F107 props tag exif:GPSDestLongitude=v1
+F107 props tag exif:GPSDestLongitudeRef=v1
+F107 props tag exif:GPSDifferential=v1
+F107 props tag exif:GPSHPositioningError=v1
+F107 props tag exif:GPSImgDirection=v1
+F107 props tag exif:GPSImgDirectionRef=v1
+F107 props tag exif:GPSLatitude=v1
+F107 props tag exif:GPSLatitudeRef=v1
+F107 props tag exif:GPSLongitude=v1
+F107 props tag exif:GPSLongitudeRef=v1
+F107 props tag exif:GPSMapDatum=v1
+F107 props tag exif:GPSMeasureMode=v1
+F107 props tag exif:GPSProcessingMethod=v1
+F107 props tag exif:GPSSatellites=v1
+F107 props tag exif:GPSSpeed=v1
+F107 props tag exif:GPSSpeedRef=v1
+F107 props tag exif:GPSStatus=v1
+F107 props tag exif:GPSTimeStamp=v1
+F107 props tag exif:GPSTrack=v1
+F107 props tag exif:GPSTrackRef=v1
+F107 props tag exif:GPSVersionID=v1
+F107 props tag photoshop:DateCreated=2031:02:03 04:05:06
+F107 props tag tiff:Orientation=6
+F107 MARK empty
+F107 empty xmp=NULL
+F107 MARK tagcreate
+F107 tagcreate set=1
+F107 tagcreate seq=1
+F107 tagcreate xmp=<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="XMP Core 6.0.0">\n   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n      <rdf:Description rdf:about=""\n            xmlns:xmp="http://ns.adobe.com/xap/1.0/">\n         <xmp:BagTag>\n            <rdf:Bag>\n               <rdf:li>one</rdf:li>\n               <rdf:li>two</rdf:li>\n            </rdf:Bag>\n         </xmp:BagTag>\n         <xmp:SeqTag>\n            <rdf:Seq>\n               <rdf:li>one</rdf:li>\n               <rdf:li>two</rdf:li>\n            </rdf:Seq>\n         </xmp:SeqTag>\n      </rdf:Description>\n   </rdf:RDF>\n</x:xmpmeta>\n
+F107 MARK roundtrip
+F107 rt_bag parse=1
+F107 rt_bag xmp=<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="XMP Core 6.0.0">\n   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n      <rdf:Description rdf:about=""\n            xmlns:dc="http://purl.org/dc/elements/1.1/">\n         <dc:subject>\n            <rdf:Bag>\n               <rdf:li>one</rdf:li>\n               <rdf:li>two</rdf:li>\n            </rdf:Bag>\n         </dc:subject>\n      </rdf:Description>\n   </rdf:RDF>\n</x:xmpmeta>\n
+F107 rt_alt parse=1
+F107 rt_alt xmp=<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="XMP Core 6.0.0">\n   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n      <rdf:Description rdf:about=""\n            xmlns:dc="http://purl.org/dc/elements/1.1/">\n         <dc:title>\n            <rdf:Alt>\n               <rdf:li xml:lang="en">e</rdf:li>\n               <rdf:li xml:lang="de">hallo</rdf:li>\n            </rdf:Alt>\n         </dc:title>\n      </rdf:Description>\n   </rdf:RDF>\n</x:xmpmeta>\n
+F107 rt_alt elem[0] name=[0] value=e
+F107 rt_alt elem[1] name=[1] value=hallo
+F107 rt_alt qstr dc:title[en]=e
+F107 rt_alt qstr dc:title[de]=hallo
+F107 rt_struct parse=1
+F107 rt_struct xmp=<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="XMP Core 6.0.0">\n   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n      <rdf:Description rdf:about=""\n            xmlns:exif="http://ns.adobe.com/exif/1.0/">\n         <exif:Flash rdf:parseType="Resource">\n            <exif:Fired>True</exif:Fired>\n            <exif:Mode>2</exif:Mode>\n         </exif:Flash>\n      </rdf:Description>\n   </rdf:RDF>\n</x:xmpmeta>\n
+F107 rt_esc parse=1
+F107 rt_esc xmp=<x:xmpmeta xmlns:x="adobe:ns:meta/" x:xmptk="XMP Core 6.0.0">\n   <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">\n      <rdf:Description rdf:about=""\n            xmlns:xmp="http://ns.adobe.com/xap/1.0/">\n         <xmp:Label>a&amp;b&lt;c&gt;d"e</xmp:Label>\n      </rdf:Description>\n   </rdf:RDF>\n</x:xmpmeta>\n
+F107 rt_bad parse=0
+F107 rt_notxmp parse=0
