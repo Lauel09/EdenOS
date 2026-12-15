@@ -19,6 +19,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSURL.h>
 #import <Foundation/NSPathUtilities.h>
 #include <errno.h>
+#include <stdio.h>
 
 NSString * const NSFileType = @"NSFileType";
 NSString * const NSFileTypeRegular = @"NSFileTypeRegular";
@@ -83,6 +84,10 @@ NSString * const NSFileSystemFreeSize=@"NSFileSystemFreeSize";
 }
 -(NSArray *)contentsOfDirectoryAtPath:(NSString *)path error:(NSError **)error {
    //NSUnimplementedMethod();
+   return 0;
+}
+-(NSArray *)contentsOfDirectoryAtURL:(NSURL *)url includingPropertiesForKeys:(NSArray *)keys options:(NSDirectoryEnumerationOptions)mask error:(NSError **)error {
+   fprintf(stderr, "NSFileManager: contentsOfDirectoryAtURL: unimplemented on this platform\n");
    return 0;
 }
 -(BOOL)copyItemAtPath:(NSString *)fromPath toPath:(NSString *)toPath error:(NSError **)error {

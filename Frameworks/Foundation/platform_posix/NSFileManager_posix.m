@@ -13,6 +13,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSPathUtilities.h>
 #import <Foundation/NSThread.h>
+#import <Foundation/NSURL.h>
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSThread-Private.h>
 #import <Foundation/NSRaiseException.h>
@@ -24,6 +25,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/param.h>
+#include <sys/mount.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <pwd.h>
@@ -33,6 +35,22 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <errno.h>
 
 static NSError *NSFileManagerErrorForErrno(int err, BOOL writing);
+
+static void NSFileManagerCollectSubpaths(NSFileManager *manager, NSString *path, NSString *base, NSMutableArray *result) {
+    NSArray *names = [manager directoryContentsAtPath:path];
+    NSUInteger i, count = [names count];
+
+    for (i = 0; i < count; i++) {
+        NSString *name = [names objectAtIndex:i];
+        NSString *relative = [base stringByAppendingPathComponent:name];
+        NSString *full = [path stringByAppendingPathComponent:name];
+        struct stat statBuf;
+
+        [result addObject:relative];
+        if (lstat([full fileSystemRepresentation], &statBuf) == 0 && S_ISDIR(statBuf.st_mode))
+            NSFileManagerCollectSubpaths(manager, full, relative, result);
+    }
+}
 
 @implementation NSFileManager(posix)
 
@@ -85,6 +103,31 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing);
 
     closedir(dirp);
     
+    return result;
+}
+
+-(NSArray *)contentsOfDirectoryAtURL:(NSURL *)url includingPropertiesForKeys:(NSArray *)keys options:(NSDirectoryEnumerationOptions)mask error:(NSError **)error {
+    NSString *path = [url path];
+    NSArray *names = [self contentsOfDirectoryAtPath:path error:error];
+    NSMutableArray *result;
+    NSUInteger i, count;
+
+    if (names == nil)
+        return nil;
+
+    result = [NSMutableArray array];
+    count = [names count];
+    for (i = 0; i < count; i++) {
+        NSString *name = [names objectAtIndex:i];
+        NSString *fullPath;
+        BOOL isDirectory = NO;
+
+        if ((mask & NSDirectoryEnumerationSkipsHiddenFiles) && [name hasPrefix:@"."])
+            continue;
+        fullPath = [path stringByAppendingPathComponent:name];
+        [self fileExistsAtPath:fullPath isDirectory:&isDirectory];
+        [result addObject:[NSURL fileURLWithPath:fullPath isDirectory:isDirectory]];
+    }
     return result;
 }
 
@@ -391,6 +434,25 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
 }
 
 
+-(NSDictionary *)attributesOfFileSystemForPath:(NSString *)path error:(NSError **)error {
+    struct statfs statfsBuf;
+    struct stat statBuf;
+
+    if (path == nil || statfs([path fileSystemRepresentation], &statfsBuf) != 0 || stat([path fileSystemRepresentation], &statBuf) != 0) {
+        if (error != NULL)
+            *error = NSFileManagerErrorForErrno(path == nil ? ENOENT : errno, NO);
+        return nil;
+    }
+
+    return [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSNumber numberWithLongLong:(long long)statfsBuf.f_blocks * statfsBuf.f_bsize], NSFileSystemSize,
+        [NSNumber numberWithLongLong:(long long)statfsBuf.f_bavail * statfsBuf.f_bsize], NSFileSystemFreeSize,
+        [NSNumber numberWithUnsignedLongLong:statfsBuf.f_files], NSFileSystemNodes,
+        [NSNumber numberWithUnsignedLongLong:statfsBuf.f_ffree], NSFileSystemFreeNodes,
+        [NSNumber numberWithLongLong:(long long)statBuf.st_dev], NSFileSystemNumber,
+        nil];
+}
+
 // Apple: -attributesOfItemAtPath:error: is the public API and must return
 // the file attributes (including NSFileSize).  The base NSFileManager stub
 // returned nil, so callers could never read a file's size.
@@ -523,6 +585,38 @@ static NSError *NSFileManagerErrorForErrno(int err, BOOL writing) {
     destination[bytes] = 0;
 
     return [NSString stringWithCString:destination encoding:NSUTF8StringEncoding];
+}
+
+-(NSString *)stringWithFileSystemRepresentation:(const char *)string length:(NSUInteger)length {
+    if (string == NULL)
+        return nil;
+    return [[[NSString alloc] initWithBytes:string length:length encoding:NSUTF8StringEncoding] autorelease];
+}
+
+-(NSArray *)subpathsOfDirectoryAtPath:(NSString *)path error:(NSError **)error {
+    NSMutableArray *result;
+
+    if (path == nil || ![self fileExistsAtPath:path]) {
+        if (error != NULL)
+            *error = NSFileManagerErrorForErrno(ENOENT, NO);
+        return nil;
+    }
+    if (![self _isDirectory:path])
+        return [NSArray array];
+
+    result = [NSMutableArray array];
+    NSFileManagerCollectSubpaths(self, path, @"", result);
+    return result;
+}
+
+-(BOOL)linkItemAtPath:(NSString *)fromPath toPath:(NSString *)toPath error:(NSError **)error {
+    if (link([fromPath fileSystemRepresentation], [toPath fileSystemRepresentation]) != 0) {
+        int err = errno;
+        if (error != NULL)
+            *error = NSFileManagerErrorForErrno(err, err == EEXIST);
+        return NO;
+    }
+    return YES;
 }
 
 @end

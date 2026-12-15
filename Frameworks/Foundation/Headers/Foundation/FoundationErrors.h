@@ -14,6 +14,7 @@ enum {
     NSFileReadInvalidFileNameError = 258,
     NSFileReadCorruptFileError = 259,
     NSFileReadNoSuchFileError = 260,
+    NSFileReadUnsupportedSchemeError = 262,
 
     NSFileWriteUnknownError = 512,
     NSFileWriteNoPermissionError = 513,

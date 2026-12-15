@@ -48,6 +48,8 @@ FOUNDATION_EXPORT NSString *const NSFileDeviceIdentifier;
 FOUNDATION_EXPORT NSString *const NSFileSystemNumber;
 FOUNDATION_EXPORT NSString *const NSFileSystemSize;
 FOUNDATION_EXPORT NSString *const NSFileSystemFreeSize;
+FOUNDATION_EXPORT NSString *const NSFileSystemNodes;
+FOUNDATION_EXPORT NSString *const NSFileSystemFreeNodes;
 FOUNDATION_EXPORT NSString *NSFileTypeForHFSTypeCode(unsigned int hfsFileTypeCode);
 
 @interface NSFileManager : NSObject
@@ -63,6 +65,7 @@ FOUNDATION_EXPORT NSString *NSFileTypeForHFSTypeCode(unsigned int hfsFileTypeCod
 - (NSArray *)componentsToDisplayForPath:(NSString *)path;
 - (BOOL)contentsEqualAtPath:(NSString *)path1 andPath:(NSString *)path2;
 - (NSArray *)contentsOfDirectoryAtPath:(NSString *)path error:(NSError **)error;
+- (NSArray *)contentsOfDirectoryAtURL:(NSURL *)url includingPropertiesForKeys:(NSArray *)keys options:(NSDirectoryEnumerationOptions)mask error:(NSError **)error;
 - (BOOL)copyItemAtPath:(NSString *)fromPath toPath:(NSString *)toPath error:(NSError **)error;
 - (NSString *)destinationOfSymbolicLinkAtPath:(NSString *)path error:(NSError **)error;
 

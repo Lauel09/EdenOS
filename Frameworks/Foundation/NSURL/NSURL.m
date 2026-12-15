@@ -12,6 +12,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSRaise.h>
 #include <stdlib.h>
 #include <limits.h>
+#include <unistd.h>
+#include <errno.h>
 
 NSString * const NSURLFileScheme=@"file";
 
@@ -512,6 +514,28 @@ static BOOL scanURL(urlScanner *scanner,NSURL *url){
 	return [self initWithScheme: NSURLFileScheme host: nil path:path];
 }
 
+-initFileURLWithPath:(NSString *)path isDirectory:(BOOL)isDirectory {
+	if (path == nil || [path length] == 0) {
+		[self dealloc];
+		return nil;
+	}
+	if (![path isAbsolutePath])
+		path = [[[NSFileManager defaultManager] currentDirectoryPath] stringByAppendingPathComponent:path];
+	if (isDirectory) {
+		if (![path hasSuffix:@"/"])
+			path = [path stringByAppendingString:@"/"];
+	}
+	else {
+		while ([path length] > 1 && [path hasSuffix:@"/"])
+			path = [path substringToIndex:[path length] - 1];
+	}
+	return [self initFileURLWithPath:path];
+}
+
++fileURLWithPath:(NSString *)path isDirectory:(BOOL)isDirectory {
+   return [[[self alloc] initFileURLWithPath:path isDirectory:isDirectory] autorelease];
+}
+
 -initWithString:(NSString *)string {
    return [self initWithString:string relativeToURL:nil];
 }
@@ -857,6 +881,29 @@ static NSMutableString *AssembleResourceSpecifier( NSMutableString *result, NSSt
 
 -(BOOL)isFileURL {
    return [_scheme isEqualToString:NSURLFileScheme];
+}
+
+-(BOOL)getFileSystemRepresentation:(char *)buffer maxLength:(NSUInteger)maxLength {
+   return [[self path] getFileSystemRepresentation:buffer maxLength:maxLength];
+}
+
+-(BOOL)checkResourceIsReachableAndReturnError:(NSError **)error {
+   if (![self isFileURL]) {
+      if (error != NULL)
+         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnsupportedSchemeError userInfo:nil];
+      return NO;
+   }
+   const char *path = [[self path] fileSystemRepresentation];
+   if (path != NULL && access(path, F_OK) == 0)
+      return YES;
+   if (error != NULL) {
+      int err = (path == NULL) ? ENOENT : errno;
+      NSInteger code = NSFileReadUnknownError;
+      if (err == ENOENT || err == ENOTDIR) code = NSFileReadNoSuchFileError;
+      else if (err == EACCES || err == EPERM) code = NSFileReadNoPermissionError;
+      *error = [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:nil];
+   }
+   return NO;
 }
 
 -(NSURL *)standardizedURL {

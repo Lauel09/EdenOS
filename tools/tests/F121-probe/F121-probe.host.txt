@@ -1,0 +1,45 @@
+url.file.abs: file://<TMP>/d1/a.txt
+url.file.path: <TMP>/d1/a.txt
+url.dir.abs: file://<TMP>/d1/
+url.dir.path: <TMP>/d1
+url.dirNo.abs: file://<TMP>/d1
+url.fileYes.abs: file://<TMP>/d1/a.txt/
+url.dir.isfileurl: YES
+url.rel.abs: file://<CWD>/relname
+url.trailing.abs: file://<TMP>/d1
+url.empty.abs: nil
+url.empty.path: nil
+fsr.nfc.exact: YES tail=2f63616665cc8100
+fsr.nfc.small: NO
+fsr.nfc.zero: NO
+fsr.empty: NO
+fsr.file: YES tail=2f64312f612e74787400
+reach.file: YES err=nil
+reach.dir: YES err=nil
+reach.missing: NO err=NSCocoaErrorDomain 260
+reach.http: NO err=NSCocoaErrorDomain 262
+contents.dir: [.h.txt:F:? a.txt:F:? b.dat:F:? sub:S:?]
+contents.dir.keys: [.h.txt:F:N a.txt:F:N b.dat:F:N sub:S:D]
+contents.dir.nohidden: [a.txt:F:? b.dat:F:? sub:S:?]
+contents.dir.norecurse: [.h.txt:F:? a.txt:F:? b.dat:F:? sub:S:?]
+contents.empty: []
+contents.missing: nil err=NSCocoaErrorDomain 260
+contents.file: nil err=NSCocoaErrorDomain 256
+contents.rel: nil err=NSCocoaErrorDomain 260
+fsattrs.dir: [NSFileSystemFreeNodes=N NSFileSystemFreeSize=N NSFileSystemNodes=N NSFileSystemNumber=N NSFileSystemSize=N]
+fsattrs.file: [NSFileSystemFreeNodes=N NSFileSystemFreeSize=N NSFileSystemNodes=N NSFileSystemNumber=N NSFileSystemSize=N]
+fsattrs.missing: nil err=NSCocoaErrorDomain 260
+sfr.ascii: abc
+sfr.zero: 
+sfr.nfd: 00650301
+sfr.nul: a
+sfr.bad: nil
+subpaths.d1: [.h.txt a.txt b.dat sub sub/c.txt]
+subpaths.empty: []
+subpaths.missing: nil err=NSCocoaErrorDomain 260
+subpaths.file: []
+subpaths.link: []
+link.ok: YES err=nil
+link.refcount: refcount=2 size=4
+link.exists: NO err=NSCocoaErrorDomain 516
+link.missing: NO err=NSCocoaErrorDomain 260
