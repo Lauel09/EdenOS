@@ -249,7 +249,13 @@ xpc_pipe_routine(xpc_pipe_t pipe, xpc_object_t msg, xpc_object_t *reply)
         xpc_port_t src;
         uint64_t rid;
         struct xpc_credentials creds;
-        if (xpc_pipe_send(msg, id, (xpc_port_t)local, (xpc_port_t)remote) != 0)
+        /* With a reply port the peer may build a reply for this message
+         * (xpc_dictionary_create_reply); the marker is wire state only. */
+        if (reply != NULL)
+            ((struct xpc_object *)msg)->xo_flags |= _XPC_EXPECTS_REPLY;
+        int sret = xpc_pipe_send(msg, id, (xpc_port_t)local, (xpc_port_t)remote);
+        ((struct xpc_object *)msg)->xo_flags &= ~_XPC_EXPECTS_REPLY;
+        if (sret != 0)
             return EPIPE; /* host: dead service send reports EPIPE */
         if (reply == NULL)
             return 0;
@@ -359,7 +365,13 @@ _xpc_pipe_interface_routine(xpc_pipe_t pipe, uint64_t routine, xpc_object_t msg,
     }
     id = __atomic_add_fetch(&next_id, 1, __ATOMIC_RELAXED);
     b14_client_log("B14CLI routine send local=%x remote=%x id=%llu routine=%llu\n", local, remote, (unsigned long long)id, (unsigned long long)routine);
+    /* The peer may only build a reply for a message that asks for one
+     * (xpc_dictionary_create_reply); the flag is wire state, not a
+     * lasting property of the caller's object. */
+    if (reply != NULL)
+        ((struct xpc_object *)payload)->xo_flags |= _XPC_EXPECTS_REPLY;
     ret = xpc_pipe_send(payload, id, (xpc_port_t)local, (xpc_port_t)remote);
+    ((struct xpc_object *)payload)->xo_flags &= ~_XPC_EXPECTS_REPLY;
     if (payload != msg)
         xpc_release(payload);
     if (ret != 0) {

@@ -17,6 +17,7 @@ SRCS = mpack.c \
 	xpc_pipe.c \
 	xpc_plist.c \
 	xpc_type.c \
+	xpc_bplist.c \
 	xpc_runtime.c \
 	transports/mach.c \
 	os_transaction.m

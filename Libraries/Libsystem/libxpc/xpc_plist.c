@@ -11,6 +11,7 @@
 
 #include "xpc/xpc.h"
 #include "xpc/launchd.h"
+#include "xpc_internal.h"
 #include "../eden_unimpl.h"
 
 void *xpc_create_from_plist_with_string_cache(const void *buf, size_t length,
@@ -427,10 +428,8 @@ xpc_create_from_plist(uint8_t *buf, size_t length)
 
 	if (buf == NULL || length == 0)
 		return NULL;
-	if (length >= 8 && memcmp(buf, "bplist00", 8) == 0) {
-		EDEN_UNIMPL_LOG("libxpc", xpc_create_from_plist_bplist00);
-		return NULL;
-	}
+	if (length >= 8 && memcmp(buf, "bplist00", 8) == 0)
+		return xpc_create_from_bplist(buf, length);
 	c.p = (const char *)buf;
 	c.end = (const char *)buf + length;
 	c.depth = 0;
