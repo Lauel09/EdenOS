@@ -46,6 +46,7 @@ extern OSStatus SecTrustCreateWithCertificates(CFTypeRef, CFTypeRef, SecTrustRef
 #define ERR_CS_REQ_INVALID -67052
 #define ERR_CS_RESOURCES_NOT_FOUND -67056
 #define ERR_CS_UNIMPLEMENTED -67072
+#define ERR_CS_SIGNATURE_INVALID -67045
 #define ERR_CF_UNKNOWN -4960
 #define ERR_GUEST_PID_MISSING 100003
 #define CODE_MAGIC 0x5ec00031u
@@ -92,11 +93,15 @@ struct __SecCode {
     CFURLRef url;
     pid_t pid;
     bool kernelGuest;
+    CFDataRef detached;
+    CFDataRef detachedRep;
 };
 struct __SecStaticCode {
     SecRuntimeBase base;
     uint32_t magic;
     CFURLRef url;
+    CFDataRef detached;
+    CFDataRef detachedRep;
 };
 struct __SecRequirement {
     SecRuntimeBase base;
@@ -115,10 +120,14 @@ static pthread_once_t typesOnce = PTHREAD_ONCE_INIT;
 static void code_finalize(CFTypeRef cf) {
     struct __SecCode *c = (struct __SecCode *)cf;
     if (c->url) CFRelease(c->url);
+    if (c->detached) CFRelease(c->detached);
+    if (c->detachedRep) CFRelease(c->detachedRep);
 }
 static void static_finalize(CFTypeRef cf) {
     struct __SecStaticCode *c = (struct __SecStaticCode *)cf;
     if (c->url) CFRelease(c->url);
+    if (c->detached) CFRelease(c->detached);
+    if (c->detachedRep) CFRelease(c->detachedRep);
 }
 static void req_finalize(CFTypeRef cf) {
     struct __SecRequirement *r = (struct __SecRequirement *)cf;
@@ -1605,6 +1614,109 @@ OSStatus SecStaticCodeCheckValidityWithErrors(SecStaticCodeRef code, uint32_t fl
         *errors = (st == 0) ? NULL : CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, st, NULL);
     }
     return st;
+}
+/* Detached signature attachment. Records the caller's data on the code
+   object (the host keeps the same reference, also when the structure check
+   below fails) and checks the SuperBlob structure exactly as the host does.
+   It performs no signature validation and no trust decision (FREEDOM). */
+static bool superblob_ok(const uint8_t *p, size_t avail, uint32_t magic) {
+    if (avail < 12 || be32(p) != magic) return false;
+    uint32_t length = be32(p + 4);
+    uint32_t count = be32(p + 8);
+    if (length > avail) return false;
+    if (count > (length - 12) / 8) return false;
+    size_t ixLimit = 12 + (size_t)count * 8;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t off = be32(p + 16 + 8 * (size_t)i);
+        if (!off) continue;
+        if (off < ixLimit || off + 8 > length) return false;
+        uint32_t blen = be32(p + off + 4);
+        if (off + blen > length) return false;
+    }
+    return true;
+}
+static bool superblob_has_ok(const uint8_t *p, size_t avail, uint32_t type) {
+    uint32_t length = be32(p + 4);
+    uint32_t count = be32(p + 8);
+    for (uint32_t i = 0; i < count; i++) {
+        if (be32(p + 12 + 8 * (size_t)i) != type) continue;
+        uint32_t off = be32(p + 16 + 8 * (size_t)i);
+        if (!off) return false;
+        return superblob_ok(p + off, (size_t)length - off, 0xfade0cc0);
+    }
+    return false;
+}
+static bool native_cpu_of_url(CFURLRef url, uint32_t *cpu) {
+    uint8_t *data = NULL;
+    size_t len = 0;
+    if (!url || !load_file(url, &data, &len)) return false;
+    SigInfo si;
+    bool ok = false;
+    if (parse_signature(data, len, &si) && si.nslices > 0) {
+        int best = -1, bestRank = 100;
+        for (int i = 0; i < si.nslices; i++) {
+            int rank = 50;
+#if defined(__arm64__)
+            if (si.slices[i].cpu == CPU_TYPE_ARM64) rank = ((si.slices[i].sub & 0xff) == 2) ? 0 : 1;
+#elif defined(__x86_64__)
+            if (si.slices[i].cpu == CPU_TYPE_X86_64) rank = 0;
+#else
+            rank = 0;
+#endif
+            if (rank < bestRank) { bestRank = rank; best = i; }
+        }
+        if (best >= 0) { *cpu = si.slices[best].cpu; ok = true; }
+    }
+    sig_free(&si);
+    free(data);
+    return ok;
+}
+static bool detached_signature_ok(CFDataRef sig, CFURLRef url) {
+    CFIndex n = CFDataGetLength(sig);
+    const uint8_t *p = (const uint8_t *)CFDataGetBytePtr(sig);
+    if (!p || n < 4) return false;
+    uint32_t magic = be32(p);
+    if (magic == 0xfade0cc0) return superblob_ok(p, (size_t)n, magic);
+    if (magic != 0xfade0cc1) return false;
+    if (!superblob_ok(p, (size_t)n, magic)) return false;
+    char path[4096];
+    struct stat sb;
+    bool isDir = url_to_path(url, path, sizeof path) && stat(path, &sb) == 0 && S_ISDIR(sb.st_mode);
+    uint32_t cpu = 0;
+    if (!native_cpu_of_url(url, &cpu)) {
+        if (!isDir) return false;
+        return superblob_has_ok(p, (size_t)n, 0);
+    }
+    return superblob_has_ok(p, (size_t)n, cpu) && superblob_has_ok(p, (size_t)n, 0);
+}
+OSStatus SecCodeSetDetachedSignature(SecStaticCodeRef codeRef, CFDataRef signature, SecCSFlags flags) {
+    if (flags) return ERR_CS_INVALID_FLAGS;
+    CFURLRef url = NULL;
+    bool isCode = false;
+    if (!code_url_of(codeRef, &url, &isCode) || !url) return ERR_CS_INVALID_OBJECT;
+    CFDataRef *slot, *repSlot;
+    if (((struct __SecCode *)codeRef)->magic == CODE_MAGIC) {
+        slot = &((struct __SecCode *)codeRef)->detached;
+        repSlot = &((struct __SecCode *)codeRef)->detachedRep;
+    } else {
+        slot = &((struct __SecStaticCode *)codeRef)->detached;
+        repSlot = &((struct __SecStaticCode *)codeRef)->detachedRep;
+    }
+    if (!signature) {
+        if (*slot) { CFRelease(*slot); *slot = NULL; }
+        if (*repSlot) { CFRelease(*repSlot); *repSlot = NULL; }
+        return 0;
+    }
+    CFDataRef old = *slot;
+    CFRetain(signature);
+    *slot = signature;
+    if (old) CFRelease(old);
+    if (!detached_signature_ok(signature, url)) return ERR_CS_SIGNATURE_INVALID;
+    old = *repSlot;
+    CFRetain(signature);
+    *repSlot = signature;
+    if (old) CFRelease(old);
+    return 0;
 }
 OSStatus SecCodeCopySigningInformation(SecStaticCodeRef code, SecCSFlags flags, CFDictionaryRef *info) {
     if (!code || !info) return ERR_CS_INVALID_OBJECT;

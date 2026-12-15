@@ -1,0 +1,28 @@
+create ls st=0 code=1
+garbage4 st=-67045
+cc0 empty st=0
+rc after set=3
+cc0 empty again st=0
+rc after set again=3
+clear st=0 rc=1
+clear again st=0 rc=1
+flags -1 st=-67070
+flags 2 st=-67070
+rc after flag errors=1
+cc0 len12 count1 st=-67045
+cc0 len20 ix20 st=-67045
+cc0 len28 ok st=0
+cc0 len28 ix22 st=-67045
+cc0 null slot st=0
+cc1 native+global st=0
+cc1 other+global st=-67045
+cc1 native only st=-67045
+cc1 bad sub magic st=-67045
+null code st=-67071
+null code data st=-67071
+null code flags st=-67070
+copyself st=0 dyn=1
+dyn null st=0
+dyn cc0 st=0
+dyn cc1 st=0
+after dyn release rc=1
