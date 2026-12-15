@@ -19,11 +19,11 @@ void CGPDFPageRelease(CGPDFPageRef self) {
 }
 
 CGRect CGPDFPageGetBoxRect(CGPDFPageRef self,CGPDFBox box) {
-   CGRect result=CGRectZero;
+   CGRect result=CGRectNull;
    O2Rect rect;
 
    /* O2Rect holds O2Float; writing it into a CGRect would garble it. */
-   if([self getRect:&rect forBox:box]){
+   if([self getRect:&rect forBox:(O2PDFBox)box]){
     result.origin.x=rect.origin.x;
     result.origin.y=rect.origin.y;
     result.size.width=rect.size.width;

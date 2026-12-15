@@ -140,7 +140,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
     
     if(strcmp(type,"Page")==0){
      if(pagesOffset==pageNumber)
-      return [O2PDFPage pdfPageWithDocument:self pageNumber:pageNumber dictionary:check];
+      return [O2PDFPage pdfPageWithDocument:self pageNumber:pagesOffset+1 dictionary:check];
       
      pagesOffset++;
     }

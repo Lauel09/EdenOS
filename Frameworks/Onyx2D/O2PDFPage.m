@@ -86,8 +86,15 @@ BOOL O2PDFGetPageArrayForKey(O2PDFPage *page,const char *key,O2PDFArray **arrayp
    
    if(string==NULL)
     return NO;
-   if(!O2PDFGetPageArrayForKey(self,string,&array))
-    return NO;
+   if(!O2PDFGetPageArrayForKey(self,string,&array)){
+    /* The host defaults a missing box: CropBox to MediaBox, the other
+       optional boxes to CropBox. */
+    if(box==kO2PDFMediaBox)
+     return NO;
+    if(box==kO2PDFCropBox)
+     return [self getRect:rect forBox:kO2PDFMediaBox];
+    return [self getRect:rect forBox:kO2PDFCropBox];
+   }
    
    if(![array getNumbers:&numbers count:&count])
     return NO;
@@ -108,19 +115,65 @@ BOOL O2PDFGetPageArrayForKey(O2PDFPage *page,const char *key,O2PDFArray **arrayp
 }
 
 -(int)rotationAngle {
+   O2PDFObject *object;
+   O2PDFInteger value;
+
+   if(O2PDFGetPageObjectForKey(self,"Rotate",&object) &&
+      [object checkForType:kO2PDFObjectTypeInteger value:&value])
+    return (int)value;
    return 0;
 }
 
 
 O2AffineTransform O2PDFPageGetDrawingTransform(O2PDFPageRef self,O2PDFBox box,O2Rect rect,int clockwiseDegrees,bool preserveAspectRatio) {
    O2AffineTransform result=O2AffineTransformIdentity;
-   O2Rect boxRect;
-   
-   if([self getRect:&boxRect forBox:box]){   
-    result=O2AffineTransformTranslate(result,-boxRect.origin.x,-boxRect.origin.y);
-    result=O2AffineTransformTranslate(result,rect.origin.x,rect.origin.y);
-    result=O2AffineTransformScale(result,rect.size.width/boxRect.size.width,rect.size.height/boxRect.size.height);
+   O2Rect boxRect,mediaRect;
+   O2Float ra=1,rb=0,rc=0,rd=1;
+   O2Float sx,sy,bcx,bcy,cx,cy;
+   int rotation;
+
+   if(![self getRect:&boxRect forBox:box])
+    return result;
+   if([self getRect:&mediaRect forBox:kO2PDFMediaBox])
+    boxRect=O2RectIntersection(boxRect,mediaRect);
+
+   rotation=([self rotationAngle]+clockwiseDegrees)%360;
+   if(rotation<0)
+    rotation+=360;
+   rotation-=rotation%90;
+
+   O2Float rotWidth=boxRect.size.width,rotHeight=boxRect.size.height;
+   if(rotation==90 || rotation==270){
+    O2Float swap=rotWidth; rotWidth=rotHeight; rotHeight=swap;
    }
+
+   sx=rotWidth>0 ? rect.size.width/rotWidth : 0;
+   sy=rotHeight>0 ? rect.size.height/rotHeight : 0;
+   if(sx>1) sx=1;
+   if(sy>1) sy=1;
+   if(preserveAspectRatio){
+    O2Float scale=sx<sy?sx:sy;
+    sx=scale; sy=scale;
+   }
+
+   switch(rotation){
+    case 90:  ra=0; rb=-1; rc=1; rd=0; break;
+    case 180: ra=-1; rb=0; rc=0; rd=-1; break;
+    case 270: ra=0; rb=1; rc=-1; rd=0; break;
+    default: break;
+   }
+
+   result.a=sx*ra;
+   result.b=sy*rb;
+   result.c=sx*rc;
+   result.d=sy*rd;
+
+   bcx=boxRect.origin.x+boxRect.size.width/2;
+   bcy=boxRect.origin.y+boxRect.size.height/2;
+   cx=rect.origin.x+rect.size.width/2;
+   cy=rect.origin.y+rect.size.height/2;
+   result.tx=cx-(result.a*bcx+result.c*bcy);
+   result.ty=cy-(result.b*bcx+result.d*bcy);
 
    return result;
 }
