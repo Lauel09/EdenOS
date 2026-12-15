@@ -1,6 +1,7 @@
 # Fleet notes index
 Read Docs/fleet/STATE.md first, then these. Protocol: [notes-protocol](notes-protocol.md).
 - [Notes protocol](notes-protocol.md) — where/how any model records notes (this folder only)
+- [Hard blockers](../HARD-BLOCKERS.md) — live list of Phase 0–5 blockers needing a smarter model (maintained by COORD)
 - [Coordinator role](coordinator-role.md) — delegate, verify cheaply, silent, stay in lane
 - [Fleet operations](fleet-operations.md) — size, engines/models, isolation, heat, cost
 - [CANON](canon.md) — Docs/CANON.md phases 0-5; frozen items
