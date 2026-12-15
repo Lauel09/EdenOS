@@ -829,6 +829,7 @@ CSSM_RETURN CSSM_GetSubserviceUIDFromHandle(CSSM_MODULE_HANDLE ModuleHandle, CSS
 CSSM_RETURN CSSM_SetPrivilege(CSSM_PRIVILEGE Privilege);
 CSSM_RETURN CSSM_GetPrivilege(CSSM_PRIVILEGE *Privilege);
 CSSM_RETURN CSSM_ListAttachedModuleManagers(uint32_t *NumberOfModuleManagers, CSSM_GUID_PTR ModuleManagerGuids);
+const char *cssmErrorString(CSSM_RETURN error);
 void cssmPerror(const char *how, CSSM_RETURN error);
 
 /* AuthSession and MDS (macOS declares these in AuthSession.h / mds.h). */

@@ -201,18 +201,28 @@ CSSM_RETURN CSSM_ListAttachedModuleManagers(uint32_t *NumberOfModuleManagers, CS
     return 0;
 }
 
-void cssmPerror(const char *how, CSSM_RETURN error) {
-    const char *text = NULL;
-    if (error == 0) {
-        text = "No error.";
-    } else {
-        switch (error) {
-#define X(v, s) case v: text = s; break;
-            B65_CSSM_ERRORS(X)
-#undef X
-        default: break;
-        }
+/* errSecErrnoBase/Limit (SDK cssmapple.h): the host maps this range
+ * through strerror() before looking at any CSSM table. */
+#define ERRNO_BASE 100000
+#define ERRNO_LIMIT 100255
+
+const char *cssmErrorString(CSSM_RETURN error) {
+    static _Thread_local char buf[300];
+    if (error >= ERRNO_BASE && error <= ERRNO_LIMIT) {
+        snprintf(buf, sizeof buf, "UNIX[%s]", strerror((int)error - ERRNO_BASE));
+        return buf;
     }
-    if (text) fprintf(stderr, "%s: %s\n", how, text);
-    else fprintf(stderr, "%s: unknown error %d=%lx\n", how, (int)error, (unsigned long)(long)(int)error);
+    if (error == 0) return "No error.";
+    switch (error) {
+#define X(v, s) case v: return s;
+        B65_CSSM_ERRORS(X)
+#undef X
+    default:
+        snprintf(buf, sizeof buf, "unknown error %ld=%lx", (long)error, (long)error);
+        return buf;
+    }
+}
+
+void cssmPerror(const char *how, CSSM_RETURN error) {
+    fprintf(stderr, "%s: %s\n", how ? how : "error", cssmErrorString(error));
 }
