@@ -468,30 +468,27 @@ void VGPathDoCap(O2AffineTransform pathToSurface, O2Context_builtin *context,Str
 		O2Float t = step;
 		O2Point u0 = Vector2Normalize(Vector2Subtract(v.ccw,v.p));
 		O2Point u1 = Vector2Normalize(Vector2Subtract(v.cw,v.p));
-		O2Point prev = ccwt;
-		O2DContextAddEdge(context,cwt, ccwt);
+        O2Point vp=O2PointApplyAffineTransform(v.p,pathToSurface);
+        //the mirrored cap must mirror the chord and the starting point too, or the polygon is not closed in order
+        O2Point chordStart = mirrorArc ? Vector2Subtract(Vector2MultiplyByFloat(vp,2.0f),cwt) : cwt;
+        O2Point chordEnd = mirrorArc ? Vector2Subtract(Vector2MultiplyByFloat(vp,2.0f),ccwt) : ccwt;
+		O2Point prev = chordEnd;
+		O2DContextAddEdge(context,chordStart, chordEnd);
         int j;
         
 		for(j=1;j<samples;j++){
-#if 1
-        O2Point vp=O2PointApplyAffineTransform(v.p,pathToSurface);
 		O2Point   next=O2PointApplyAffineTransformNoTranslate(Vector2MultiplyByFloat(circularLerpWithDirection(u0, u1, t) , strokeWidth * 0.5f),pathToSurface);
 
         next=Vector2Add(vp,next);
 
         if(mirrorArc)
          next=Vector2Subtract(Vector2MultiplyByFloat(vp,2.0f),next);
-        
-#else
-			O2Point next = Vector2Add(v.p , Vector2MultiplyByFloat(circularLerpWithDirection(u0, u1, t) , strokeWidth * 0.5f));
-			next = O2PointApplyAffineTransform(next,pathToSurface);
-#endif
 
 			O2DContextAddEdge(context,prev, next);
 			prev = next;
 			t += step;
 		}
-		O2DContextAddEdge(context,prev, cwt);
+		O2DContextAddEdge(context,prev, chordStart);
 		break;
 	}
 
@@ -622,14 +619,14 @@ void VGPathStroke(VGPath *self,O2AffineTransform pathToSurface, O2Context_builti
 
 	BOOL dashing = YES;
 
-	if( dashPatternSize & 1 )
-		dashPatternSize--;	//odd number of dash pattern entries, discard the last one
 	O2Float dashPatternLength = 0.0f;
     int     i;
 	for(i=0;i<dashPatternSize;i++)
 		dashPatternLength += RI_MAX(dashPattern[i], 0.0f);
 	if(!dashPatternSize || dashPatternLength == 0.0f )
 		dashing = NO;
+	if( dashPatternSize & 1 )
+		dashPatternLength *= 2.0f;	//an odd pattern is repeated twice per cycle
 	dashPatternLength = RI_MIN(dashPatternLength, RI_FLOAT_MAX);
 
 	//walk along the path
@@ -724,10 +721,7 @@ void VGPathStroke(VGPath *self,O2AffineTransform pathToSurface, O2Context_builti
 								if(nextDash >= v1.pathLength)
 									break;
 
-								if( d & 1 )
-									inDash = YES;
-								else
-									inDash = NO;
+								inDash = !inDash;
 								d = (d+1) % dashPatternSize;
 							}
 							v1.inDash = inDash;
@@ -756,7 +750,17 @@ void VGPathStroke(VGPath *self,O2AffineTransform pathToSurface, O2Context_builti
 					else
 					{	//join two segments
 						RI_ASSERT(v0.inDash == v1.inDash);
-						if( v0.inDash )
+						//a dash stop exactly on the vertex ends the dash there: Core Graphics
+						//caps it instead of joining, and the next dash starts at the vertex
+						if( inDash && fabsf(nextDash - v1.pathLength) <= 0.001f )
+						{
+							VGPathDoCap(pathToSurface, context, v0, strokeWidth, capStyle, NO);
+							inDash = NO;
+							d = (d+1) % dashPatternSize;
+							nextDash += RI_MAX(dashPattern[d], 0.0f);
+							v1.inDash = inDash;
+						}
+						else if( v0.inDash )
 							VGPathDoJoin(pathToSurface, context, v0, v1, strokeWidth, joinStyle, miterLimit);
 					}
 				}
@@ -775,8 +779,10 @@ void VGPathStroke(VGPath *self,O2AffineTransform pathToSurface, O2Context_builti
 						//loop dash events until the next vertex event
 						//zero length dashes are handled as a special case since if they hit the vertex,
 						//we want to include their starting point to this segment already in order to generate a join
+						//zero dashes at the end of an open subpath have no join and draw nothing
 						int numDashStops = 0;
-						while(nextDash < v1.pathLength || (nextDash <= v1.pathLength && dashPattern[(d+1) % dashPatternSize] == 0.0f))
+						BOOL lastOpenEnd = !(v.flags & CLOSE_SUBPATH) && ((i + 1 >= self->_vertexCount) || (self->_vertices[i + 1].flags & IMPLICIT_CLOSE_SUBPATH));
+						while(nextDash < v1.pathLength || (nextDash <= v1.pathLength && dashPattern[(d+1) % dashPatternSize] == 0.0f && !lastOpenEnd))
 						{
 							O2Float edgeLength = v1.pathLength - v0.pathLength;
 							O2Float ratio = 0.0f;
@@ -790,6 +796,10 @@ void VGPathStroke(VGPath *self,O2AffineTransform pathToSurface, O2Context_builti
 
 							if( inDash )
 							{	//stroke from prevDashVertex -> nextDashVertex
+								//a zero-length dash lying exactly on the end of an open path is not drawn (Core Graphics)
+								BOOL atPathEnd = (i == self->_vertexCount - 1) && !(v.flags & CLOSE_SUBPATH);
+								if( !(atPathEnd && nextDash >= v1.pathLength && RI_MAX(dashPattern[d], 0.0f) == 0.0f) )
+								{
 								if( numDashStops )
 								{	//prevDashVertex is not the start vertex of the segment, cap it (start vertex has already been joined or capped)
 									StrokeVertex vi = prevDashVertex;
@@ -800,19 +810,11 @@ void VGPathStroke(VGPath *self,O2AffineTransform pathToSurface, O2Context_builti
 								}
 								VGPathInterpolateStroke(pathToSurface, context, prevDashVertex, nextDashVertex, strokeWidth);
 								VGPathDoCap(pathToSurface, context, nextDashVertex, strokeWidth, capStyle, NO);	//end cap
+								}
 							}
 							prevDashVertex = nextDashVertex;
 
-							if( d & 1 )
-							{	//dash starts
-								RI_ASSERT(!inDash);
-								inDash = YES;
-							}
-							else
-							{	//dash ends
-								RI_ASSERT(inDash);
-								inDash = NO;
-							}
+							inDash = !inDash;
 							d = (d+1) % dashPatternSize;
 							nextDash += RI_MAX(dashPattern[d], 0.0f);
 							numDashStops++;
@@ -840,21 +842,16 @@ void VGPathStroke(VGPath *self,O2AffineTransform pathToSurface, O2Context_builti
 			}
 
 			if((v.flags & END_SEGMENT) && (v.flags & CLOSE_SUBPATH))
-			{	//join start and end of the current subpath
-				if( v1.inDash && vs.inDash )
-					VGPathDoJoin(pathToSurface, context, v1, vs, strokeWidth, joinStyle, miterLimit);
-				else
-				{	//both start and end are not in dash, cap them
-					if( v1.inDash )
-						VGPathDoCap(pathToSurface, context, v1, strokeWidth, capStyle, NO);	//end cap
-					if( vs.inDash )
-					{
-						StrokeVertex vi = vs;
-						vi.t = Vector2Negate(vi.t);
-						RI_SWAP(&vi.ccw.x, &vi.cw.x);
-						RI_SWAP(&vi.ccw.y, &vi.cw.y);
-						VGPathDoCap(pathToSurface, context, vi, strokeWidth, capStyle, YES);	//start cap
-					}
+			{	//dashed closed subpath: Core Graphics caps at the closure, it never joins
+				if( v1.inDash )
+					VGPathDoCap(pathToSurface, context, v1, strokeWidth, capStyle, NO);	//end cap
+				if( vs.inDash )
+				{
+					StrokeVertex vi = vs;
+					vi.t = Vector2Negate(vi.t);
+					RI_SWAP(&vi.ccw.x, &vi.cw.x);
+					RI_SWAP(&vi.ccw.y, &vi.cw.y);
+					VGPathDoCap(pathToSurface, context, vi, strokeWidth, capStyle, YES);	//start cap
 				}
 			}
 
@@ -1075,7 +1072,9 @@ void VGPathAddEdge(VGPath *self,O2Point p0, O2Point p1, O2Point t0, O2Point t1, 
 void VGPathAddEndPath(VGPath *self,O2Point p0, O2Point p1, BOOL subpathHasGeometry, unsigned int flags){
 	if(!subpathHasGeometry)
 	{	//single vertex
-		O2Point t=O2PointMake(1.0f,0.0f);
+		//a point-only subpath has no direction; Core Graphics caps it along the
+		//diagonal, so a square cap comes out as a diamond, not an axis-aligned box
+		O2Point t=Vector2Normalize(O2PointMake(1.0f,1.0f));
 		VGPathAddEdge(self,p0, p1, t, t, START_SEGMENT | START_SUBPATH, END_SEGMENT | END_SUBPATH);
 		VGPathAddEdge(self,p0, p1, Vector2Negate(t), Vector2Negate(t), IMPLICIT_CLOSE_SUBPATH | START_SEGMENT, IMPLICIT_CLOSE_SUBPATH | END_SEGMENT);
 		return;
