@@ -387,6 +387,36 @@ typedef struct __SecIdentitySearch *SecIdentitySearchRef;
 OSStatus SecIdentitySearchCreate(CFTypeRef keychainOrArray, uint32_t keyUsage, SecIdentitySearchRef *searchRef);
 OSStatus SecIdentitySearchCreateWithPolicy(SecPolicyRef policy, CFStringRef idString, uint32_t keyUsage, CFTypeRef keychainOrArray, Boolean returnOnlyValidIdentities, SecIdentitySearchRef *searchRef);
 OSStatus SecIdentitySearchCopyNext(SecIdentitySearchRef searchRef, SecIdentityRef *identity);
+
+/* SecProtocol object wrappers and option defaults (SecProtocolTypes.h/SecProtocolOptions.h subset). */
+typedef struct sec_protocol_options *sec_protocol_options_t;
+typedef struct sec_certificate *sec_certificate_t;
+typedef struct sec_trust *sec_trust_t;
+typedef struct sec_identity *sec_identity_t;
+typedef uint16_t tls_protocol_version_t;
+enum {
+    tls_protocol_version_TLSv10 = 0x0301,
+    tls_protocol_version_TLSv11 = 0x0302,
+    tls_protocol_version_TLSv12 = 0x0303,
+    tls_protocol_version_TLSv13 = 0x0304,
+    tls_protocol_version_DTLSv10 = 0xFEFF,
+    tls_protocol_version_DTLSv12 = 0xFEFD
+};
+void *sec_retain(void *obj);
+void sec_release(void *obj);
+sec_certificate_t sec_certificate_create(SecCertificateRef certificate);
+SecCertificateRef sec_certificate_copy_ref(sec_certificate_t certificate);
+sec_trust_t sec_trust_create(SecTrustRef trust);
+SecTrustRef sec_trust_copy_ref(sec_trust_t trust);
+sec_identity_t sec_identity_create(SecIdentityRef identity);
+sec_identity_t sec_identity_create_with_certificates(SecIdentityRef identity, CFArrayRef certificates);
+SecIdentityRef sec_identity_copy_ref(sec_identity_t identity);
+CFArrayRef sec_identity_copy_certificates_ref(sec_identity_t identity);
+tls_protocol_version_t sec_protocol_options_get_default_min_tls_protocol_version(void);
+tls_protocol_version_t sec_protocol_options_get_default_max_tls_protocol_version(void);
+tls_protocol_version_t sec_protocol_options_get_default_min_dtls_protocol_version(void);
+tls_protocol_version_t sec_protocol_options_get_default_max_dtls_protocol_version(void);
+bool sec_protocol_options_are_equal(sec_protocol_options_t optionsA, sec_protocol_options_t optionsB);
 CFStringRef SecCertificateCopyLongDescription(CFAllocatorRef alloc, SecCertificateRef certificate, CFErrorRef *error);
 CFStringRef SecCertificateCopyShortDescription(CFAllocatorRef alloc, SecCertificateRef certificate, CFErrorRef *error);
 CFDataRef SecCertificateCopyNormalizedIssuerSequence(SecCertificateRef certificate);

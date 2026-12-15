@@ -1,0 +1,51 @@
+log x nonnull 1
+log x cached 1
+log x distinct 1
+log x case 1
+log cf matches 1
+log null logging 1
+log cf null logging 1
+log empty distinct 1
+log empty cached 1
+log latin1 matches 1
+log enabled 1
+log disabled enabled 0
+log disabled char 1
+log disabled cf cached 1
+log disabled fresh char 1
+log disabled fresh cf 1
+log reenabled enabled 1
+log reenabled char 1
+log reenabled fresh 1
+log reenabled fresh cf 1
+internal 0
+tls default 771 772
+dtls default 65277 65277
+options equal null 1
+retain start 1
+retain after 2
+retain end 1
+cert nonnull 1
+cert create null 1
+cert copy null 1
+cert wrap nonnull 1
+cert rc create 2
+cert copy identical 1
+cert rc copy 3
+cert rc copy release 2
+cert rc wrapper release 1
+trust create null 1
+trust copy null 1
+trust status 0
+trust rc start 1
+trust wrap nonnull 1
+trust rc create 2
+trust copy identical 1
+trust rc copy 3
+trust rc copy release 2
+trust rc wrapper release 1
+identity create null 1
+identity certs null 1
+identity copy null 1
+identity certs copy null 1
+identity certs array null 1
