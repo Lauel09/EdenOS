@@ -1,0 +1,55 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+probe=${PROBE:-/usr/local/bin/f110-imageprobe}
+gold=${GOLD:-/usr/local/share/f110-imageprobe-golden.txt}
+act=/tmp/f110-act.$$
+trap 'rm -f "$act"' EXIT INT TERM
+if [ ! -x "$probe" ] || [ ! -f "$gold" ]; then
+    echo "F110-GATE FAIL missing probe or golden"
+    exit 1
+fi
+"$probe" 2>/dev/null | grep '^F110 ' > "$act" || true
+awk -v act="$act" -v tol=8 -v tolScale=32 '
+function num(line, key,   n, a, i) {
+    n = split(line, a, " ")
+    for (i = 1; i <= n; i++) if (index(a[i], key) == 1) return substr(a[i], length(key) + 1) + 0
+    return -1
+}
+function cmp(gl, al, t,   gf, af, i, gp, ap, c) {
+    split(gl, gf, " "); split(al, af, " ")
+    if (length(gf) != length(af)) return 0
+    for (i in gf) {
+        if (gf[i] ~ /^mean=/) {
+            split(substr(gf[i], 6), gp, ","); split(substr(af[i], 6), ap, ",")
+            for (c = 1; c <= 4; c++)
+                if (gp[c] - ap[c] > t || ap[c] - gp[c] > t) return 0
+        } else if (gf[i] != af[i]) return 0
+    }
+    return 1
+}
+BEGIN { while ((getline l < act) > 0) { sub(/\r$/, "", l); A[++na] = l } }
+{ G[++ng] = $0 }
+END {
+    bad = 0; shown = 0
+    if (ng != na) { print "F110-GATE linecount host=" ng " guest=" na; bad = 1 }
+    for (i = 1; i <= ng; i++) {
+        t = tol
+        if (G[i] ~ /^F110 src\.[^ ]+\.img0 /) {
+            fx = substr(G[i], 10); sub(/\..*/, "", fx)
+            bw[fx] = num(G[i], "w="); bh[fx] = num(G[i], "h=")
+        }
+        if (G[i] ~ /^F110 thumb\./) {
+            fx = substr(G[i], 12); sub(/\..*/, "", fx)
+            w = num(G[i], "w="); h = num(G[i], "h=")
+            # The host thumbnail resampler is not the CGContext High model our
+            # scaler was measured from: means of scaled thumbnails differ by up
+            # to 22 on hard-edge fixtures, so they get their own tolerance.
+            if ((w != bw[fx] || h != bh[fx]) && (w != bh[fx] || h != bw[fx])) t = tolScale
+        }
+        if (i <= na && cmp(G[i], A[i], t)) continue
+        if (shown < 200) print "F110-GATE DIFF host=[" G[i] "] guest=[" (i <= na ? A[i] : "(missing)") "]"
+        shown++; bad = 1
+    }
+    if (bad) { print "F110-GATE FAIL"; exit 1 }
+    print "F110-GATE PASS checks=" ng
+}' "$gold"
