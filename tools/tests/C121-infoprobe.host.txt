@@ -1,0 +1,58 @@
+I pw_root nonnull=1 uid0=1 gid0=1
+I pw_byid nonnull=1 same_name=1 uid0=1
+I gr_byid nonnull=1 roundtrip_gid0=1 gid0=1
+M uid0_to_uuid rc=0 uuid=FFFFEEEE-DDDD-CCCC-BBBB-AAAA00000000
+M uid0_uuid_to_id rc=0 id=0 type=0
+M gid0_to_uuid rc=0 uuid=ABCDEFAB-CDEF-ABCD-EFAB-CDEF00000000
+M gid0_uuid_to_id rc=0 id=0 type=1
+M uuid_to_string_zero rc=0 str=00000000-0000-0000-0000-000000000000
+M string_to_uuid rc=0 canon_rc=0 str=12345678-ABCD-EF01-2345-6789ABCDEF01
+M string_to_uuid_bad rc=-1
+M translate_null_ident rc=5
+M translate_null_result rc=5
+M translate_size0 rc=5
+S module_file nonnull=1 name_file=1 vers=1
+S item_valid_null valid=0
+S user_root nonnull=1 valid=1
+S item_retain same=1
+S user_uid0 nonnull=1 valid=1
+S user_missing null=1
+S group nonnull=1 valid=1 byname_valid=1
+S host_localhost nonnull=1 herr=0
+S service_http_tcp nonnull=1
+S protocol_tcp nonnull=1
+S list_add nonnull=1 next_same=1 next_end=1
+S list_reset next_same=1
+S stdmac_colon=[aa:bb:cc:dd:ee:ff]
+S stdmac_dash_null=1
+S stdmac_dot_null=1
+S stdmac_bad_null=1
+R herror s=prog err=0 out=[prog: Resolver Error 0 (no error)$]
+R herror s=prog err=1 out=[prog: Unknown host$]
+R herror s=prog err=2 out=[prog: Host name lookup failure$]
+R herror s=prog err=3 out=[prog: Unknown server error$]
+R herror s=prog err=4 out=[prog: No address associated with name$]
+R herror s=prog err=5 out=[prog: Unknown resolver error$]
+R herror s=prog err=100 out=[prog: Unknown resolver error$]
+R herror s=prog err=-1 out=[prog: Resolver internal error$]
+R herror s=(empty) err=1 out=[Unknown host$]
+R herror s=(null) err=1 out=[Unknown host$]
+R hstrerror_neg=[Resolver internal error]
+R hstrerror_5=[Unknown resolver error]
+R hstrerror_100=[Unknown resolver error]
+R gai_strerror_-12=[Unknown error]
+R gai_strerror_-8=[Unknown error]
+R gai_strerror_-1=[Unknown error]
+R gai_strerror_15=[Unknown error]
+R gai_strerror_100=[Unknown error]
+R ipnode_byname nonnull=1 hname_localhost=1
+R ipnode_byaddr nonnull=1 hname_localhost=1
+R nameinfo_nofqdn rc=0 host_localhost=1 serv_80=1
+R nameinfo_unknown_flag rc=0 host_localhost=1 serv_80=1
+R nameinfo_namereqd rc=0 host_localhost=1
+R gai_numericserv_http rc=8
+R gai_numerichost rc=0
+R gai_numerichost_name rc=8
+E ether_line rc=0 ntoa=0:1:2:3:4:5 host_same=1
+E ether_line_bad rc=6
+F getifmaddrs rc=0
