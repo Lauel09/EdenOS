@@ -365,6 +365,24 @@ void
 xpc_connection_resume(xpc_connection_t connection);
 
 /*!
+ * @function xpc_connection_activate
+ * Activates the connection. Connections must be activated before they will
+ * send or receive any messages.
+ *
+ * @param connection
+ * The connection object which is to be manipulated.
+ *
+ * @discussion
+ * Calling xpc_connection_activate() on an active connection has no effect.
+ * For backward compatibility, xpc_connection_resume() on an inactive and not
+ * otherwise suspended connection has the same effect.
+ */
+__OSX_AVAILABLE_STARTING(__MAC_10_12, __IPHONE_10_0)
+XPC_EXPORT XPC_NONNULL_ALL
+void
+xpc_connection_activate(xpc_connection_t connection);
+
+/*!
  * @function xpc_connection_send_message
  * Sends a message over the connection to the destination service.
  * 
@@ -554,6 +572,22 @@ __OSX_AVAILABLE_STARTING(__MAC_10_7, __IPHONE_5_0)
 XPC_EXPORT XPC_NONNULL_ALL
 void
 xpc_connection_cancel(xpc_connection_t connection);
+
+/*!
+ * @function xpc_connection_copy_invalidation_reason
+ * Returns a description of why the connection was invalidated.
+ *
+ * @param connection
+ * The connection object to inspect.
+ *
+ * @result
+ * NULL if the connection has not been invalidated, otherwise a description
+ * for why the connection was invalidated.
+ */
+__OSX_AVAILABLE_STARTING(__MAC_10_12, __IPHONE_15_0)
+XPC_EXPORT XPC_NONNULL1 XPC_WARN_RESULT
+char *
+xpc_connection_copy_invalidation_reason(xpc_connection_t connection);
 
 /*!
  * @function xpc_connection_get_name

@@ -168,6 +168,7 @@ struct xpc_frame_header {
 #define XPC_CONNECTION_CANCELLED	(1ULL << 61)
 #define XPC_CONNECTION_ERROR_SENT	(1ULL << 60)
 #define XPC_CONNECTION_SEND_ERROR_SENT	(1ULL << 59)
+#define XPC_CONNECTION_INVALID_SENT	(1ULL << 58)
 struct xpc_object {
 	void *			isa;
 	uint8_t			xo_xpc_type;
@@ -198,6 +199,14 @@ struct xpc_pending_call {
 	dispatch_queue_t	xp_queue;
 	xpc_handler_t		xp_handler;
 	TAILQ_ENTRY(xpc_pending_call) xp_link;
+};
+
+/* An event that arrived while its connection was suspended (host probe
+ * C174 susp: a suspended connection delivers nothing until it resumes). */
+struct xpc_deferred_event {
+	xpc_object_t		de_obj;
+	uint64_t		de_id;
+	TAILQ_ENTRY(xpc_deferred_event) de_link;
 };
 
 struct xpc_credentials {
@@ -242,6 +251,7 @@ struct xpc_connection {
 	struct xpc_connection * xc_parent;
     	struct xpc_credentials	xc_creds;
 	TAILQ_HEAD(, xpc_pending_call) xc_pending;
+	TAILQ_HEAD(, xpc_deferred_event) xc_deferred;
 	TAILQ_HEAD(, xpc_connection) xc_peers;
 	TAILQ_ENTRY(xpc_connection) xc_link;
 	/* In-process peers of an endpoint listener: the client side of a

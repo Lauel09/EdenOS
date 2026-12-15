@@ -143,6 +143,29 @@ xpc_alloc_local_port(xpc_port_t *out)
 }
 #endif
 
+/* A listener belongs to this process, so its credentials are this
+ * process's: the host reports its own pid/uid/gid and audit session for it
+ * (host probe C174 rt compares them with the peer's). */
+static void
+xpc_connection_set_self_credentials(struct xpc_connection *conn)
+{
+	conn->xc_creds.xc_remote_pid = getpid();
+	conn->xc_creds.xc_remote_euid = geteuid();
+	conn->xc_creds.xc_remote_guid = getegid();
+#ifdef __MACH__
+	{
+		audit_token_t tok;
+		mach_msg_type_number_t cnt = TASK_AUDIT_TOKEN_COUNT;
+
+		if (task_info(mach_task_self(), TASK_AUDIT_TOKEN,
+		    (task_info_t)&tok, &cnt) == KERN_SUCCESS) {
+			conn->xc_creds.xc_audit_token = tok;
+			conn->xc_creds.xc_remote_asid = (au_asid_t)tok.val[6];
+		}
+	}
+#endif
+}
+
 extern void *OBJC_CLASS_$_OS_xpc_object __asm__("_OBJC_CLASS_$_OS_xpc_object");
 
 xpc_connection_t
@@ -165,15 +188,13 @@ xpc_connection_create(const char *name, dispatch_queue_t targetq)
 	if (name != NULL && name[0] != '\0')
 		conn->xc_name = strdup(name);
 	if (name == NULL) {
-		/* Anonymous listener: it belongs to this process, and the host
-		 * reports this process's pid/uid/gid for it. */
-		conn->xc_creds.xc_remote_pid = getpid();
-		conn->xc_creds.xc_remote_euid = geteuid();
-		conn->xc_creds.xc_remote_guid = getegid();
+		/* Anonymous listener: it belongs to this process. */
+		xpc_connection_set_self_credentials(conn);
 	}
 	TAILQ_INIT(&conn->xc_peers);
 	TAILQ_INIT(&conn->xc_clients);
 	TAILQ_INIT(&conn->xc_pending);
+	TAILQ_INIT(&conn->xc_deferred);
 	/* A new connection is inactive until the first xpc_connection_resume. */
 	conn->xc_suspend_count = 1;
 
@@ -231,11 +252,9 @@ xpc_connection_create_mach_service(const char *name, dispatch_queue_t targetq,
 	conn->xc_flags = flags;
 
 	if (flags & XPC_CONNECTION_MACH_SERVICE_LISTENER) {
-		/* A listener belongs to this process: the host reports this
-		 * process's pid/uid/gid for it (named and anonymous alike). */
-		conn->xc_creds.xc_remote_pid = getpid();
-		conn->xc_creds.xc_remote_euid = geteuid();
-		conn->xc_creds.xc_remote_guid = getegid();
+		/* A listener belongs to this process (named and anonymous
+		 * alike). */
+		xpc_connection_set_self_credentials(conn);
 		if (transport->xt_listen(name, &conn->xc_local_port) != 0) {
 			/* As on macOS: a listener for a service launchd
 			 * does not know still exists; resume delivers
@@ -326,12 +345,15 @@ void
 xpc_connection_suspend(xpc_connection_t xconn)
 {
 	struct xpc_connection *conn;
+	int count;
 
 	conn = (struct xpc_connection *)xconn;
 	if (conn == NULL || (conn->xc_flags & XPC_CONNECTION_CANCELLED))
 		return;
-	conn->xc_suspend_count++;
-	if (conn->xc_suspend_count == 1 && conn->xc_recv_source != NULL &&
+	pthread_mutex_lock(&xpc_conn_lock);
+	count = ++conn->xc_suspend_count;
+	pthread_mutex_unlock(&xpc_conn_lock);
+	if (count == 1 && conn->xc_recv_source != NULL &&
 	    !conn->xc_source_suspended) {
 		dispatch_suspend(conn->xc_recv_source);
 		conn->xc_source_suspended = true;
@@ -339,6 +361,7 @@ xpc_connection_suspend(xpc_connection_t xconn)
 }
 
 static void xpc_connection_resume_held(struct xpc_connection *conn);
+static void xpc_connection_drain_deferred(struct xpc_connection *conn);
 
 void
 xpc_connection_resume(xpc_connection_t xconn)
@@ -346,15 +369,17 @@ xpc_connection_resume(xpc_connection_t xconn)
 	struct xpc_transport *transport = xpc_get_transport();
 	struct xpc_connection *conn;
 	dispatch_source_t src = NULL;
+	int count;
 
 	debugf("connection=%p", xconn);
 	conn = (struct xpc_connection *)xconn;
 	if (conn == NULL || (conn->xc_flags & XPC_CONNECTION_CANCELLED))
 		return;
 
-	if (conn->xc_suspend_count > 0)
-		conn->xc_suspend_count--;
-	if (conn->xc_suspend_count > 0)
+	pthread_mutex_lock(&xpc_conn_lock);
+	count = conn->xc_suspend_count > 0 ? --conn->xc_suspend_count : 0;
+	pthread_mutex_unlock(&xpc_conn_lock);
+	if (count > 0)
 		return;
 
 	if (conn->xc_started) {
@@ -362,6 +387,7 @@ xpc_connection_resume(xpc_connection_t xconn)
 			dispatch_resume(conn->xc_recv_source);
 			conn->xc_source_suspended = false;
 		}
+		xpc_connection_drain_deferred(conn);
 		return;
 	}
 
@@ -437,6 +463,7 @@ xpc_connection_resume(xpc_connection_t xconn)
 
 	dispatch_resume(conn->xc_recv_queue);
 	xpc_connection_resume_held(conn);
+	xpc_connection_drain_deferred(conn);
 }
 
 static void
@@ -624,9 +651,11 @@ xpc_connection_cancel(xpc_connection_t connection)
 	/* As on macOS: the cancelled connection observes CONNECTION_INVALID.
 	 * Its peers are cancelled the same way (INVALID); its in-process
 	 * clients observe INTERRUPTED, exactly as a remote peer does when the
-	 * Mach port goes away. */
+	 * Mach port goes away. The INVALID event is terminal and uses its own
+	 * flag: a client that already saw INTERRUPTED still gets it (host
+	 * probe C174 cancel2). */
 	if (conn->xc_handler != NULL &&
-	    xpc_connection_claim_flag(conn, XPC_CONNECTION_ERROR_SENT)) {
+	    xpc_connection_claim_flag(conn, XPC_CONNECTION_INVALID_SENT)) {
 		xpc_retain((xpc_object_t)conn);
 		dispatch_async(conn->xc_target_queue, ^{
 			xpc_handler_t handler = conn->xc_handler;
@@ -682,6 +711,7 @@ xpc_connection_cancel(xpc_connection_t connection)
 		xpc_connection_fail_pending(client,
 		    XPC_ERROR_CONNECTION_INTERRUPTED);
 		if (client->xc_handler != NULL &&
+		    (client->xc_flags & XPC_CONNECTION_INVALID_SENT) == 0 &&
 		    xpc_connection_claim_flag(client,
 			XPC_CONNECTION_ERROR_SENT)) {
 			xpc_retain((xpc_object_t)client);
@@ -743,10 +773,17 @@ xpc_connection_destroy(struct xpc_connection *conn)
 {
 	struct xpc_connection *peer, *client;
 	struct xpc_pending_call *call;
+	struct xpc_deferred_event *ev;
 	dispatch_source_t src;
 	TAILQ_HEAD(, xpc_connection) dead_peers;
 
 	TAILQ_INIT(&dead_peers);
+
+	while ((ev = TAILQ_FIRST(&conn->xc_deferred)) != NULL) {
+		TAILQ_REMOVE(&conn->xc_deferred, ev, de_link);
+		xpc_release(ev->de_obj);
+		free(ev);
+	}
 
 	pthread_mutex_lock(&xpc_conn_lock);
 	if (conn->xc_parent != NULL) {
@@ -920,7 +957,8 @@ xpc_connection_get_audit_token(xpc_connection_t xconn, audit_token_t *token)
 		return;
 	conn = (struct xpc_connection *)xconn;
 	/* The peer's audit token arrives with each Mach message and is kept
-	 * in xc_creds; zero before the first message (host probe). */
+	 * in xc_creds; a listener carries this process's own token (host
+	 * probe C174 rt). */
 	*token = conn->xc_creds.xc_audit_token;
 }
 
@@ -1304,6 +1342,24 @@ xpc_connection_dispatch_callback(struct xpc_connection *conn,
 {
 	struct xpc_pending_call *call, *found = NULL;
 
+	/* A suspended connection delivers nothing until it resumes; events
+	 * queue in arrival order (host probe C174 susp). Peers share their
+	 * listener's receive source, so suspending the source alone cannot
+	 * hold their events. */
+	pthread_mutex_lock(&xpc_conn_lock);
+	if (conn->xc_suspend_count > 0) {
+		struct xpc_deferred_event *ev = malloc(sizeof(*ev));
+
+		if (ev != NULL) {
+			ev->de_obj = xpc_retain(result);
+			ev->de_id = id;
+			TAILQ_INSERT_TAIL(&conn->xc_deferred, ev, de_link);
+			pthread_mutex_unlock(&xpc_conn_lock);
+			return;
+		}
+	}
+	pthread_mutex_unlock(&xpc_conn_lock);
+
 	if (xpc_get_type(result) == XPC_TYPE_DICTIONARY &&
 	    !(((struct xpc_object *)result)->xo_flags & _XPC_IMMORTAL))
 		((struct xpc_object *)result)->xo_remote_conn =
@@ -1359,6 +1415,28 @@ xpc_connection_dispatch_callback(struct xpc_connection *conn,
 	}
 }
 
+/* Deliver events deferred while suspended, in arrival order, stopping if
+ * the connection is suspended again. */
+static void
+xpc_connection_drain_deferred(struct xpc_connection *conn)
+{
+	struct xpc_deferred_event *ev;
+
+	for (;;) {
+		pthread_mutex_lock(&xpc_conn_lock);
+		if (conn->xc_suspend_count > 0 ||
+		    (ev = TAILQ_FIRST(&conn->xc_deferred)) == NULL) {
+			pthread_mutex_unlock(&xpc_conn_lock);
+			return;
+		}
+		TAILQ_REMOVE(&conn->xc_deferred, ev, de_link);
+		pthread_mutex_unlock(&xpc_conn_lock);
+		xpc_connection_dispatch_callback(conn, ev->de_obj, ev->de_id);
+		xpc_release(ev->de_obj);
+		free(ev);
+	}
+}
+
 void
 xpc_connection_recv_message(void *context)
 {
@@ -1390,6 +1468,7 @@ xpc_connection_recv_message(void *context)
 			return;
 		xpc_connection_fail_pending(conn, XPC_ERROR_CONNECTION_INTERRUPTED);
 		if (conn->xc_handler != NULL &&
+		    (conn->xc_flags & XPC_CONNECTION_INVALID_SENT) == 0 &&
 		    xpc_connection_claim_flag(conn, XPC_CONNECTION_ERROR_SENT)) {
 			xpc_retain((xpc_object_t)conn);
 			dispatch_async(conn->xc_target_queue, ^{

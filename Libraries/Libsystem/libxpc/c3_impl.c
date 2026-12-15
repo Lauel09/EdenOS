@@ -343,12 +343,12 @@ xpc_dictionary_get_connection(xpc_object_t xdict, const char *key)
 		return NULL;
 	if (xo->xo_xpc_type == _XPC_TYPE_CONNECTION)
 		return obj;
-	/* Host probe C111 set_conn_transfer: an endpoint received over
-	 * the wire vends a connection; a locally stored endpoint (not
-	 * retained from the wire, xo_remote_conn set) does not. */
+	/* Host probe C174 dictconn: a locally stored endpoint (its creator is
+	 * still attached) yields no connection, but an endpoint that arrived
+	 * over the wire yields the connection the message came in on - even
+	 * when the endpoint belongs to an unrelated listener. */
 	if (xo->xo_xpc_type == _XPC_TYPE_ENDPOINT && xo->xo_remote_conn == NULL)
-		return (xpc_object_t)xpc_connection_create_from_endpoint(
-		    (xpc_endpoint_t)obj);
+		return ((struct xpc_object *)xdict)->xo_remote_conn;
 	return NULL;
 }
 
@@ -536,13 +536,13 @@ xpc_endpoint_compare(xpc_endpoint_t a, xpc_endpoint_t b)
 extern void xpc_connection_resume(xpc_connection_t xconn);
 
 void
-xpc_connection_activate(xpc_object_t connection)
+xpc_connection_activate(xpc_connection_t connection)
 {
 	/* Host activate() starts receiving (resume semantics). Ravyn
 	 * create() leaves the recv queue suspended with no source, so a
 	 * no-op activate silently drops all traffic (guest xpcecho FAIL). */
 	if (connection != NULL)
-		xpc_connection_resume((xpc_connection_t)connection);
+		xpc_connection_resume(connection);
 }
 
 void

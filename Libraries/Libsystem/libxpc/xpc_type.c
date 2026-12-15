@@ -657,8 +657,12 @@ xpc_equal(xpc_object_t x1, xpc_object_t x2)
 		return (equal);
 	}
 	case _XPC_TYPE_ENDPOINT:
-	case _XPC_TYPE_CONNECTION:
 		return (xo1->xo_port == xo2->xo_port);
+	case _XPC_TYPE_CONNECTION:
+		/* Host probe C174 conn_equal: two distinct connections to the
+		 * same endpoint are not equal; a connection equals itself and
+		 * its copy (which is the same object, retained). */
+		return (xo1 == xo2);
 	case _XPC_TYPE_FD:
 		/* SDK xpc_fd_create: pointer equality is the only valid test
 		 * between file descriptor objects (host probe C136/C140). */

@@ -1,0 +1,14 @@
+C174 props: conn=connection ep=endpoint pid_self=1 euid_self=1 egid_self=1 name_null=1 ctx=1 ctx_client_null=1
+C174 ep: same=1 twin=1 other=1 copy_same=1 equal=1 hash_eq=1
+C174 inval: fresh_null=1
+C174 rt: rc=0 got=42 pid_self=1 euid_self=1 egid_self=1 name_null=1 asid_same=1 remote_same=1
+C174 sync: type=dictionary n=7
+C174 susp: first=0 early=1 late=0 count=2
+C174 cancel: rc0=0 rc1=0 errs=1 desc=Connection interrupted
+C174 cancel2: rc2=0 errs=2 desc=Connection invalid inval=xpc_connection_cancel()
+C174 cancel3: send_ok=1 errs=2
+C174 two: r1=0 r2=0 conns=2 msgs=2 peers_distinct=1 conn_equal=0
+C174 dictconn pre: reply_null=1 remote_null=1
+C174 dictconn: rc=0 reply=1 remote_peer=1 getconn_peer=1 reply_remote_peer=1
+C174 act: rc=0 got=5
+C174-END cases=8
