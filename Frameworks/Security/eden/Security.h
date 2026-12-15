@@ -832,6 +832,12 @@ CSSM_RETURN CSSM_ListAttachedModuleManagers(uint32_t *NumberOfModuleManagers, CS
 const char *cssmErrorString(CSSM_RETURN error);
 void cssmPerror(const char *how, CSSM_RETURN error);
 
+/* Host name and IP address classification (macOS declares these in
+ * SecFramework.h). */
+bool SecFrameworkIsDNSName(CFStringRef string);
+bool SecFrameworkIsIPAddress(CFStringRef string);
+CFDataRef SecFrameworkCopyIPAddressData(CFStringRef string);
+
 /* AuthSession and MDS (macOS declares these in AuthSession.h / mds.h). */
 typedef uint32_t SecuritySessionId;
 typedef uint32_t SessionAttributeBits;
