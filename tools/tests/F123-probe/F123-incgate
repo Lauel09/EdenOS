@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+probe=${PROBE:-/usr/local/bin/f123-incjpeg}
+gold=${GOLD:-/usr/local/share/f123-incjpeg-golden.txt}
+act=/tmp/f123-incjpeg-act.$$
+trap 'rm -f "$act"' EXIT INT TERM
+[ -x "$probe" ] && [ -f "$gold" ] || { echo "F123J-GATE FAIL missing probe or golden"; exit 1; }
+"$probe" 2>/dev/null > "$act" || true
+if diff -q "$gold" "$act" >/dev/null 2>&1; then
+    echo "F123J-GATE PASS checks=$(wc -l < "$gold")"
+else
+    echo "F123J-GATE FAIL diffs=$(diff "$gold" "$act" | grep -c '^[<>]') checks=$(wc -l < "$gold")"
+    diff -u "$gold" "$act" | sed -n '3,200p'
+    exit 1
+fi

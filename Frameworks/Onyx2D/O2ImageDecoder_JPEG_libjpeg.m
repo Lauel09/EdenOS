@@ -13,13 +13,16 @@ struct jpeg_error_mgr err;
 jmp_buf jmp; // Additional info about where to go on error
 } o2jpg_error_mgr;
 
+// Apple's ImageIO stays silent on truncated JPEG data (host golden:
+// tools/tests/F123-probe), while libjpeg's default prints to stderr.
+static void o2output_message(j_common_ptr cinfo)
+{
+}
+
 // Use libjpeg to do the decoding
 static void o2error_exit(j_common_ptr cinfo)
 {
 	o2jpg_error_mgr *o2err = (o2jpg_error_mgr *)cinfo->err;
-    
-	// Doesn't hurt to display what went wrong
-	(*cinfo->err->output_message)(cinfo);
 	
 	// Jump to our error handling code
 	longjmp(o2err->jmp, 1);
@@ -35,6 +38,7 @@ static unsigned char *stbi_jpeg_load_from_memory(const uint8_t const *buffer, in
 	cinfo.err = jpeg_std_error(&jerr.err);
 	// Use our own exit routine - we don't want to exit the app when something goes wrong
 	jerr.err.error_exit = o2error_exit;
+	jerr.err.output_message = o2output_message;
 	// We need to use setjmp since the error exit method must no return
 	if (setjmp(jerr.jmp)) {
 		// Do some cleaning and return an empty image
@@ -193,7 +197,7 @@ static unsigned char *stbi_jpeg_load_from_memory(const uint8_t const *buffer, in
 -(void)dealloc {
     [_dataProvider release];
     [_colorSpace release];
-    CFRelease(_pixelData);
+    if (_pixelData) CFRelease(_pixelData);
     [super dealloc];
 }
 
