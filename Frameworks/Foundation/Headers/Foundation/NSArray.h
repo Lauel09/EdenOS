@@ -78,6 +78,18 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 - (NSArray *)sortedArrayUsingDescriptors:(NSArray *)descriptors;
 - (NSArray *)filteredArrayUsingPredicate:(NSPredicate *)predicate;
+
+- (void)enumerateObjectsUsingBlock:(void (^)(id obj, NSUInteger idx, BOOL *stop))block;
+- (void)enumerateObjectsWithOptions:(NSUInteger)opts usingBlock:(void (^)(id obj, NSUInteger idx, BOOL *stop))block;
+- (void)enumerateObjectsAtIndexes:(NSIndexSet *)indexes options:(NSUInteger)opts usingBlock:(void (^)(id obj, NSUInteger idx, BOOL *stop))block;
+- (NSUInteger)indexOfObjectPassingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate;
+- (NSUInteger)indexOfObjectWithOptions:(NSUInteger)opts passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate;
+- (NSUInteger)indexOfObjectAtIndexes:(NSIndexSet *)indexes options:(NSUInteger)opts passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate;
+- (NSIndexSet *)indexesOfObjectsPassingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate;
+- (NSIndexSet *)indexesOfObjectsWithOptions:(NSUInteger)opts passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate;
+- (NSIndexSet *)indexesOfObjectsAtIndexes:(NSIndexSet *)indexes options:(NSUInteger)opts passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate;
+- (NSArray *)sortedArrayUsingComparator:(NSComparisonResult (^)(id obj1, id obj2))cmptr;
+- (NSArray *)sortedArrayWithOptions:(NSUInteger)opts usingComparator:(NSComparisonResult (^)(id obj1, id obj2))cmptr;
 @end
 
 #import <Foundation/NSMutableArray.h>

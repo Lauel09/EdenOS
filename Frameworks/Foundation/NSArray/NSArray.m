@@ -8,6 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <sys/param.h>
 
 #import <Foundation/NSArray.h>
+#import <Foundation/NSOrderedSet.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSData.h>
@@ -440,6 +441,141 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    [array sortUsingFunction:function context:context];
 
    return array;
+}
+
+static void F113MergeSort(id *objects, id *buffer, NSUInteger low, NSUInteger high,
+   NSComparator comparator) {
+   NSUInteger middle, left, right, out;
+
+   if (high - low < 2)
+    return;
+
+   middle = low + (high - low) / 2;
+   F113MergeSort(objects, buffer, low, middle, comparator);
+   F113MergeSort(objects, buffer, middle, high, comparator);
+
+   left = low;
+   right = middle;
+   out = low;
+   while (left < middle && right < high) {
+    if (comparator(objects[right], objects[left]) == NSOrderedAscending)
+     buffer[out++] = objects[right++];
+    else
+     buffer[out++] = objects[left++];
+   }
+   while (left < middle)
+    buffer[out++] = objects[left++];
+   while (right < high)
+    buffer[out++] = objects[right++];
+   for (out = low; out < high; out++)
+    objects[out] = buffer[out];
+}
+
+-(void)enumerateObjectsUsingBlock:(void (^)(id obj, NSUInteger idx, BOOL *stop))block {
+   [self enumerateObjectsWithOptions:0 usingBlock:block];
+}
+
+-(void)enumerateObjectsWithOptions:(NSEnumerationOptions)options usingBlock:(void (^)(id obj, NSUInteger idx, BOOL *stop))block {
+   NSUInteger i, count = [self count];
+   BOOL stop = NO;
+
+   if (options & NSEnumerationReverse) {
+    i = count;
+    while (i > 0 && !stop) {
+     i--;
+     block([self objectAtIndex:i], i, &stop);
+    }
+   } else {
+    for (i = 0; i < count && !stop; i++)
+     block([self objectAtIndex:i], i, &stop);
+   }
+}
+
+-(void)enumerateObjectsAtIndexes:(NSIndexSet *)indexes options:(NSEnumerationOptions)options usingBlock:(void (^)(id obj, NSUInteger idx, BOOL *stop))block {
+   NSUInteger capacity = [indexes count];
+   BOOL stop = NO;
+
+   if (capacity > 0) {
+    NSUInteger buffer[capacity];
+    NSUInteger i, count = [indexes getIndexes:buffer maxCount:capacity inIndexRange:NULL];
+
+    if (options & NSEnumerationReverse) {
+     i = count;
+     while (i > 0 && !stop) {
+      i--;
+      block([self objectAtIndex:buffer[i]], buffer[i], &stop);
+     }
+    } else {
+     for (i = 0; i < count && !stop; i++)
+      block([self objectAtIndex:buffer[i]], buffer[i], &stop);
+    }
+   }
+}
+
+-(NSUInteger)indexOfObjectPassingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
+   return [self indexOfObjectWithOptions:0 passingTest:predicate];
+}
+
+-(NSUInteger)indexOfObjectWithOptions:(NSEnumerationOptions)options passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
+   __block NSUInteger result = NSNotFound;
+
+   [self enumerateObjectsWithOptions:options usingBlock:^(id obj, NSUInteger idx, BOOL *stop) {
+    if (predicate(obj, idx, stop)) {
+     result = idx;
+     *stop = YES;
+    }
+   }];
+   return result;
+}
+
+-(NSUInteger)indexOfObjectAtIndexes:(NSIndexSet *)indexes options:(NSEnumerationOptions)options passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
+   __block NSUInteger result = NSNotFound;
+
+   [self enumerateObjectsAtIndexes:indexes options:options usingBlock:^(id obj, NSUInteger idx, BOOL *stop) {
+    if (predicate(obj, idx, stop)) {
+     result = idx;
+     *stop = YES;
+    }
+   }];
+   return result;
+}
+
+-(NSIndexSet *)indexesOfObjectsPassingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
+   return [self indexesOfObjectsWithOptions:0 passingTest:predicate];
+}
+
+-(NSIndexSet *)indexesOfObjectsWithOptions:(NSEnumerationOptions)options passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
+   NSMutableIndexSet *result = [NSMutableIndexSet indexSet];
+
+   [self enumerateObjectsWithOptions:options usingBlock:^(id obj, NSUInteger idx, BOOL *stop) {
+    if (predicate(obj, idx, stop))
+     [result addIndex:idx];
+   }];
+   return result;
+}
+
+-(NSIndexSet *)indexesOfObjectsAtIndexes:(NSIndexSet *)indexes options:(NSEnumerationOptions)options passingTest:(BOOL (^)(id obj, NSUInteger idx, BOOL *stop))predicate {
+   NSMutableIndexSet *result = [NSMutableIndexSet indexSet];
+
+   [self enumerateObjectsAtIndexes:indexes options:options usingBlock:^(id obj, NSUInteger idx, BOOL *stop) {
+    if (predicate(obj, idx, stop))
+     [result addIndex:idx];
+   }];
+   return result;
+}
+
+-(NSArray *)sortedArrayUsingComparator:(NSComparator)comparator {
+   return [self sortedArrayWithOptions:0 usingComparator:comparator];
+}
+
+-(NSArray *)sortedArrayWithOptions:(NSSortOptions)options usingComparator:(NSComparator)comparator {
+   NSUInteger count = [self count];
+   id *objects = __builtin_alloca(sizeof(id) * (count ? count : 1));
+   id *buffer = __builtin_alloca(sizeof(id) * (count ? count : 1));
+
+   [self getObjects:objects];
+   F113MergeSort(objects, buffer, 0, count, comparator);
+   return [NSArray arrayWithObjects:objects count:count];
 }
 
 -(BOOL)writeToFile:(NSString *)path atomically:(BOOL)atomically {

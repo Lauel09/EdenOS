@@ -8,6 +8,8 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSOrderedSet.h>
+#import <Foundation/NSSet.h>
 #import <Foundation/NSData.h>
 #import <Foundation/NSMutableDictionary_mapTable.h>
 #import <Foundation/NSDictionary_mapTable.h>
@@ -350,6 +352,53 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
    while(!stop && (key=[state nextObject])!=nil)
     block(key,[self objectForKey:key],&stop);
+}
+
+-(void)enumerateKeysAndObjectsWithOptions:(NSEnumerationOptions)options usingBlock:(void (^)(id key, id obj, BOOL *stop))block {
+   BOOL stop=NO;
+   NSArray *keys=[self allKeys];
+   NSUInteger i, count=[keys count];
+
+   if(options&NSEnumerationReverse){
+    i=count;
+    while(i>0 && !stop){
+     id key;
+
+     i--;
+     key=[keys objectAtIndex:i];
+     block(key,[self objectForKey:key],&stop);
+    }
+   } else {
+    for(i=0;i<count && !stop;i++){
+     id key=[keys objectAtIndex:i];
+
+     block(key,[self objectForKey:key],&stop);
+    }
+   }
+}
+
+-(NSSet *)keysOfEntriesPassingTest:(BOOL (^)(id key, id obj, BOOL *stop))predicate {
+   return [self keysOfEntriesWithOptions:0 passingTest:predicate];
+}
+
+-(NSSet *)keysOfEntriesWithOptions:(NSEnumerationOptions)options passingTest:(BOOL (^)(id key, id obj, BOOL *stop))predicate {
+   NSMutableSet *result=[NSMutableSet set];
+
+   [self enumerateKeysAndObjectsWithOptions:options usingBlock:^(id key, id obj, BOOL *stop) {
+    if(predicate(key,obj,stop))
+     [result addObject:key];
+   }];
+   return result;
+}
+
+-(NSArray *)keysSortedByValueUsingComparator:(NSComparator)comparator {
+   return [self keysSortedByValueWithOptions:0 usingComparator:comparator];
+}
+
+-(NSArray *)keysSortedByValueWithOptions:(NSSortOptions)options usingComparator:(NSComparator)comparator {
+   return [[self allKeys] sortedArrayWithOptions:options usingComparator:^NSComparisonResult(id key1, id key2) {
+    return comparator([self objectForKey:key1],[self objectForKey:key2]);
+   }];
 }
 
 -(NSUInteger)hash {
