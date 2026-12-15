@@ -1,0 +1,216 @@
+F89 A IOSurfaceAllocSize max=0 align=1 ap100=100
+F89 A IOSurfaceWidth max=16384 align=1 ap100=100
+F89 A IOSurfaceHeight max=16384 align=1 ap100=100
+F89 A IOSurfaceBytesPerRow max=32768 align=128 ap100=128
+F89 A IOSurfaceBytesPerElement max=0 align=1 ap100=100
+F89 A IOSurfaceElementWidth max=0 align=1 ap100=100
+F89 A IOSurfaceElementHeight max=0 align=1 ap100=100
+F89 A IOSurfaceOffset max=0 align=16384 ap100=16384
+F89 A IOSurfacePlaneInfo max=0 align=1 ap100=100
+F89 A IOSurfacePlaneWidth max=16384 align=1 ap100=100
+F89 A IOSurfacePlaneHeight max=16384 align=1 ap100=100
+F89 A IOSurfacePlaneBytesPerRow max=32768 align=128 ap100=128
+F89 A IOSurfacePlaneOffset max=0 align=16384 ap100=16384
+F89 A IOSurfacePlaneSize max=0 align=1 ap100=100
+F89 A IOSurfacePlaneBase max=0 align=16384 ap100=16384
+F89 A IOSurfacePlaneBitsPerElement max=0 align=1 ap100=100
+F89 A IOSurfacePlaneBytesPerElement max=0 align=1 ap100=100
+F89 A IOSurfacePlaneElementWidth max=0 align=1 ap100=100
+F89 A IOSurfacePlaneElementHeight max=0 align=1 ap100=100
+F89 A IOSurfaceCacheMode max=0 align=1 ap100=100
+F89 A IOSurfaceIsGlobal max=0 align=1 ap100=100
+F89 A IOSurfacePixelFormat max=0 align=1 ap100=100
+F89 A IOSurfacePixelSizeCastingAllowed max=0 align=1 ap100=100
+F89 A IOSurfaceName max=0 align=1 ap100=100
+F89 A IOSurfaceSubsampling max=0 align=1 ap100=100
+F89 A IOSurfaceColorSpace max=0 align=1 ap100=100
+F89 A IOSurfaceProtectionOptions max=0 align=1 ap100=100
+F89 A IOSurfaceSliceCount max=0 align=1 ap100=100
+F89 A IOSurfaceProhibitUseCount max=0 align=1 ap100=100
+F89 A IOSurfaceBufferTileFormat max=0 align=1 ap100=100
+F89 A IOSurfacePlaneCompressionType max=0 align=1 ap100=100
+F89 A NoSuchKeyXYZ max=0 align=1 ap100=100
+F89 B regnz=0 regstable=1 regdistinct=0 tracen=1 tracestable=1 tracedistinct=1 traceeqid=0,0 parent0=1
+F89 B regnull=0 tracenull=0
+F89 B child regnz=0 tracen=1 parent=1 regsame=1 tracesame=0
+F89 C cm0 created=1 getcm=0
+F89 C cm1 created=1 getcm=0
+F89 C cm2 created=1 getcm=0
+F89 C cm5 created=1 getcm=0
+F89 C cm256 created=1 getcm=256
+F89 C cm512 created=1 getcm=512
+F89 C cm1280 created=1 getcm=1280
+F89 C cm1536 created=1 getcm=1536
+F89 C cm4096 created=1 getcm=0
+F89 C cmneg created=0 getcm=0
+F89 C cmhuge created=0 getcm=0
+F89 C pfBGRA created=1 pf=42475241
+F89 C pfstr created=1 pf=00000000
+F89 C pfdef=00000000 tiled=0 tilefmt=0 prohibit=0
+F89 C tile7 created=1 tiled=0 tilefmt=7 prohibit=0
+F89 C global created=1 copyisbool=0 copyval=0 namehas=1
+F89 D plain ctw=0 bptd=0 footprint=0
+F89 D comp0 created=1 ctw=0 bptd=0 footprint=0
+F89 D toplevel created=1 ctw=0 footprint=0
+F89 F null cm=0 tiled=0 tilefmt=0 prohibit=0 slice=0 regnz=0 parent=0 addr0=0 ctw=0 bptd=0 footprint=0 subs=0 pf=00000000 bpe=0 ew=0 pc=0
+F89 G lp1 kr=0 seed=1 globalseed=1 planeseed1=1 planeseed0=1
+F89 G lp1again kr=0 seed=2 globalseed=2
+F89 G up1 kr=0 seed=2 globalseed=2
+F89 G up0mismatch kr=0 seed=2
+F89 G lp99 kr=0 seed=3
+F89 G lpnull kr=e00002c2 seed=77
+F89 G up1b kr=0 seed=3 globalseed=3
+F89 H cats=2 use0=0 inuse=0
+F89 H cat1inc use=1 inuse=1 cat=0,1 anyother1=0 anyother0=1
+F89 H plaindec use=1 inuse=1 cat=0,1
+F89 H plaindec2 use=1 inuse=1 cat=0,1
+F89 H cat1dec use=0 inuse=0
+F89 H cat1dec2 use=0 inuse=0
+F89 H inc use=1
+F89 H decwrongcat use=1 inuse=1 cat=1,0
+F89 J wneg created=0 w=0
+F89 J w0 created=0 w=0
+F89 J w1 created=1 w=1
+F89 J whuge created=1 w=100000
+F89 J wdouble created=1 w=16
+F89 J wbool created=0 w=0
+F89 J hneg created=0
+F89 J bprneg created=0 bpr=0
+F89 J ew0 created=0 ew=0
+F89 J offneg created=0 alloc=0 baseoff=-1
+F89 K lookup0=0 lookupmax=0 lookupself=1
+F89 K all IOSurfaceWidth present=0 isnum=0 num=-999
+F89 K all IOSurfaceHeight present=0 isnum=0 num=-999
+F89 K all IOSurfaceBytesPerRow present=0 isnum=0 num=-999
+F89 K all IOSurfaceBytesPerElement present=0 isnum=0 num=-999
+F89 K all IOSurfaceAllocSize present=0 isnum=0 num=-999
+F89 K all IOSurfacePixelFormat present=0 isnum=0 num=-999
+F89 K all IOSurfaceCacheMode present=0 isnum=0 num=-999
+F89 K all IOSurfaceIsGlobal present=0 isnum=0 num=-999
+F89 K all IOSurfaceName present=1 isnum=0 num=-999
+F89 K all IOSurfaceOffset present=0 isnum=0 num=-999
+F89 K all CreationProperties present=1 isnum=0 num=-999
+F89 K all IOSurfacePlaneInfo present=0 isnum=0 num=-999
+F89 K all HorizontalDisparityAdjustment present=1 isnum=1 num=0
+F89 K allcount=3
+F89 L objnz=1 lookupid=1
+F89 L nullobj=0
+F89 L lookupstr=0
+F89 L lookuparr=0
+F89 L lookupnullobj=0
+F89 L lookupNULL=0
+F89 M IOSurfacePixelFormat-str has=1 isstr=1 num=-999 isbool=0 isnull=0
+F89 M IOSurfacePixelFormat-bool has=1 isstr=0 num=-999 isbool=1 isnull=0
+F89 M IOSurfacePixelFormat-num9 has=1 isstr=0 num=9 isbool=0 isnull=0
+F89 M IOSurfaceCacheMode-str has=1 isstr=1 num=-999 isbool=0 isnull=0
+F89 M IOSurfaceCacheMode-bool has=1 isstr=0 num=-999 isbool=1 isnull=0
+F89 M IOSurfaceCacheMode-num9 has=1 isstr=0 num=9 isbool=0 isnull=0
+F89 M IOSurfaceSubsampling-str has=1 isstr=1 num=-999 isbool=0 isnull=0
+F89 M IOSurfaceSubsampling-bool has=1 isstr=0 num=-999 isbool=1 isnull=0
+F89 M IOSurfaceSubsampling-num9 has=1 isstr=0 num=9 isbool=0 isnull=0
+F89 M IOSurfaceProtectionOptions-str has=1 isstr=1 num=-999 isbool=0 isnull=0
+F89 M IOSurfaceProtectionOptions-bool has=1 isstr=0 num=-999 isbool=1 isnull=0
+F89 M IOSurfaceProtectionOptions-num9 has=1 isstr=0 num=9 isbool=0 isnull=0
+F89 M IOSurfaceSliceCount-str has=1 isstr=1 num=-999 isbool=0 isnull=0
+F89 M IOSurfaceSliceCount-bool has=1 isstr=0 num=-999 isbool=1 isnull=0
+F89 M IOSurfaceSliceCount-num9 has=1 isstr=0 num=9 isbool=0 isnull=0
+F89 M IOSurfaceProhibitUseCount-str has=1 isstr=1 num=-999 isbool=0 isnull=0
+F89 M IOSurfaceProhibitUseCount-bool has=1 isstr=0 num=-999 isbool=1 isnull=0
+F89 M IOSurfaceProhibitUseCount-num9 has=1 isstr=0 num=9 isbool=0 isnull=0
+F89 M IOSurfaceBufferTileFormat-str has=1 isstr=1 num=-999 isbool=0 isnull=0
+F89 M IOSurfaceBufferTileFormat-bool has=1 isstr=0 num=-999 isbool=1 isnull=0
+F89 M IOSurfaceBufferTileFormat-num9 has=1 isstr=0 num=9 isbool=0 isnull=0
+F89 M IOSurfaceIsGlobal-str has=1 isstr=1 num=-999 isbool=0 isnull=0
+F89 M IOSurfaceIsGlobal-bool has=1 isstr=0 num=-999 isbool=1 isnull=0
+F89 M IOSurfaceIsGlobal-num9 has=1 isstr=0 num=9 isbool=0 isnull=0
+F89 M IOSurfaceYCbCrMatrix-str has=0 isstr=0 num=-999 isbool=0 isnull=0
+F89 M IOSurfaceYCbCrMatrix-bool has=0 isstr=0 num=-999 isbool=0 isnull=0
+F89 M IOSurfaceYCbCrMatrix-num9 has=0 isstr=0 num=-999 isbool=0 isnull=0
+F89 M IOSurfaceContentHeadroom-str has=1 isstr=1 num=-999 isbool=0 isnull=0
+F89 M IOSurfaceContentHeadroom-bool has=1 isstr=0 num=-999 isbool=1 isnull=0
+F89 M IOSurfaceContentHeadroom-num9 has=1 isstr=0 num=9 isbool=0 isnull=0
+F89 N created=0 off0=0 off1=0 base0rel=-1 base1rel=-1 alloc=0
+F89 N plainoff created=1 alloc=32768
+F89 O wonly created=0 planes=0 alloc=0 w=0 h=0
+F89 O honly created=0 planes=0 alloc=0
+F89 O bpronly created=0 planes=0 alloc=0 bpr=0
+F89 O empty created=0 planes=0 alloc=0
+F89 O allocw created=0 planes=0 alloc=0 w=0 h=0
+F89 B2 lookup tracesame=1 regsame=1
+F89 B2 machport tracesame=1
+F89 B2 xpc tracesame=1
+F89 B2 dimless tracen=1 traceeqid=0 regnz=0
+F89 B2 global regnz=0 tracen=1
+F89 J2 ew2p32p2 created=0 ew=0 eh=0 bpr=0 alloc=0
+F89 J2 eh2p32p2 created=0 ew=0 eh=0 bpr=0 alloc=0
+F89 J2 bprneg1 created=0 ew=0 eh=0 bpr=0 alloc=0
+F89 J2 allocneg1 created=0 ew=0 eh=0 bpr=0 alloc=0
+F89 J2 offneg1 created=0 ew=0 eh=0 bpr=0 alloc=0
+F89 J2 bpeneg1 created=0 ew=0 eh=0 bpr=0 alloc=0
+F89 J2 pbprneg1 created=0
+F89 J2 poffneg1 created=0
+F89 J2 pszneg1 created=0
+F89 J2 pewhuge created=0 pew=0
+F89 J2 pew255 created=1 pew=255
+F89 J2 peh255 created=1 peh=255
+F89 J2 pew256 created=0 pew=0
+F89 J2 peh256 created=0 peh=0
+F89 J2 ew255 created=1 ew=255
+F89 J2 eh255 created=1 eh=255
+F89 J2 ew256 created=0 ew=0
+F89 J2 eh256 created=0 eh=0
+F89 Y create300 created=1
+F89 Y create300 kr=0 get=0 copyhas=0 isstr=0 str=[-]
+F89 Y createstr created=1
+F89 Y createstr kr=0 get=0 copyhas=0 isstr=0 str=[-]
+F89 Y set0 kr=0 get=0 copyhas=0 isstr=0 str=[-]
+F89 Y set1 kr=0 get=1 copyhas=1 isstr=1 str=[ITU_R_709_2]
+F89 Y set2 kr=0 get=2 copyhas=0 isstr=0 str=[-]
+F89 Y set6 kr=0 get=6 copyhas=1 isstr=1 str=[ITU_R_601_4]
+F89 Y set7 kr=0 get=7 copyhas=1 isstr=1 str=[SMPTE_240M_1995]
+F89 Y set9 kr=0 get=9 copyhas=1 isstr=1 str=[ITU_R_2020]
+F89 Y set11 kr=0 get=11 copyhas=1 isstr=1 str=[DCI_P3]
+F89 Y set12 kr=0 get=12 copyhas=1 isstr=1 str=[P3_D65]
+F89 Y set14 kr=0 get=14 copyhas=1 isstr=1 str=[ITU_R_2100_ICtCp]
+F89 Y set44 kr=0 get=44 copyhas=1 isstr=1 str=[YCbCrMatrix#44]
+F89 Y set255 kr=0 get=255 copyhas=1 isstr=1 str=[YCbCrMatrix#255]
+F89 Y set256 kr=0 get=0 copyhas=0 isstr=0 str=[-]
+F89 Y seq300 kr=0 get=44 copyhas=1 isstr=1 str=[YCbCrMatrix#44]
+F89 Y seq300-setvalue9 kr=0 get=44 copyhas=1 isstr=1 str=[YCbCrMatrix#44]
+F89 Y seq300-setvalues6 kr=0 get=44 copyhas=1 isstr=1 str=[YCbCrMatrix#44]
+F89 Y allhas=1 count=4
+F89 Y seq-removed kr=0 get=0 copyhas=0 isstr=0 str=[-]
+F89 Y seq44then0 kr=0 get=0 copyhas=0 isstr=0 str=[-]
+F89 T shared nz=1 stable=1 wiring nz=1 stable=1 notifier nz=1 stable=1 surface nz=1 stable=1 distinct=1
+F89 E2 created=1 extpix=3,5,0,11
+F89 E2 extpix99=0,0,0,0
+F89 E2 toplevel created=1 extpix=3,0,0,0
+F89 COMP created=1 ncomp=3
+F89 COMP c0 name=1 type=1 range=1 depth=8 off=0
+F89 COMP c1 name=2 type=2 range=2 depth=16 off=8
+F89 COMP c2 name=3 type=3 range=3 depth=32 off=16
+F89 COMP c3 name=0 type=0 range=0 depth=0 off=0
+F89 COMP plane99 ncomp=0 name=0 depth=0
+F89 COMP2 created=0 n=0 d0=0 d1=0 d2=0
+F89 COMPv d255 created=1 n=1 d0=255
+F89 COMPv d256 created=0 n=0 d0=0
+F89 COMPv dneg created=0 n=0 d0=0
+F89 COMPv dbig created=0 n=0 d0=0
+F89 COMPv dzero created=1 n=1 d0=0
+F89 COMPv dstr created=1 n=1 d0=0
+F89 COMPv dbool created=1 n=1 d0=0
+F89 COMPv namesbig created=0
+F89 P class=1
+F89 P initnil obj=0
+F89 P initempty obj=0
+F89 P initprops obj=1 w=16 h=8 alloc=16384
+F89 P attach=1
+F89 P attachnil-stays=1
+F89 P attachnilkey exc=NSInvalidArgumentException
+F89 P getnilkey=1
+F89 P allcount=4
+F89 P allcopy=1
+F89 P setallnil count=4
+F89 P fmtdesc1 width=1 has16=1
+F89 P ts=12345
+F89 P lock kr=0,0 seed=1

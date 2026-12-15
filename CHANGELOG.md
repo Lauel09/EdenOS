@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - F89 gate PASS: IOSurface breadth 10 (real trace ID distinct from surface ID, byte-bounded element dims + explicit-negative creation rejects, YCbCrMatrix key protection/value mirror, extended-pixels Top=0 + plain fallback, SharedEvent/WiringAssertion GetTypeID, ObjC nil-attachment edges; 216-line host golden, warm PASS 2/2 incl F87-gate 149/149)
 ## 2026-12-15 - F78 gate PASS: CoreText breadth 6 (plural descriptor matching NULL, justified-line glyph distribution, hhea lineGap leading fallback; 210 checks vs host golden, warm PASS 1/1, exports=317)
 ## 2026-12-15 - F87 gate PASS: IOSurface breadth 9 (align 32-bit wrap, alloc/plane fit geometry, typed-value key, live wiring count, task-port lookup; 149-line host golden, warm PASS x2)
 ## 2026-12-15 - F73 gate PASS: Foundation breadth 8 (wss:// TLS NSURLSession stream secure connections + real Mach-backed NSMachPort; REQ-RUN cold r3 PASS + warm r4 2/2 incl F53-gate)

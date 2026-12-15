@@ -356,4 +356,8 @@ kern_return_t IOSurfaceSetIndexedTimestamp(IOSurfaceRef buffer, uint64_t index, 
 void IOSurfaceGetExtendedPixelsOfPlane(IOSurfaceRef buffer, size_t planeIndex, uint32_t *left, uint32_t *right, uint32_t *top, uint32_t *bottom);
 kern_return_t IOSurfaceGetYCbCrMatrix(IOSurfaceRef buffer, uint64_t *outMatrix);
 kern_return_t IOSurfaceSetYCbCrMatrix(IOSurfaceRef buffer, uint64_t matrix);
+/* F89: host-probed GetTypeID entry points (zero-arg, nonzero/stable). */
+CFTypeID IOSurfaceNotifierGetTypeID(void);
+CFTypeID IOSurfaceSharedEventGetTypeID(void);
+CFTypeID IOSurfaceWiringAssertionGetTypeID(void);
 #endif
