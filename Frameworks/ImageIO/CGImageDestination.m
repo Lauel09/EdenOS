@@ -72,6 +72,8 @@ const CFStringRef kCGImageDestinationMergeMetadata = (CFStringRef)@"kCGImageDest
 const CFStringRef kCGImageDestinationDateTime = (CFStringRef)@"kCGImageDestinationDateTime";
 const CFStringRef kCGImageDestinationOrientation = (CFStringRef)@"kCGImageDestinationOrientation";
 const CFStringRef kCGImageDestinationPreserveGainMap = (CFStringRef)@"kCGImageDestinationPreserveGainMap";
+const CFStringRef kCGImageMetadataShouldExcludeXMP = (CFStringRef)@"kCGImageMetadataShouldExcludeXMP";
+const CFStringRef kCGImageMetadataShouldExcludeGPS = (CFStringRef)@"kCGImageMetadataShouldExcludeGPS";
 
 CFTypeID CGImageDestinationGetTypeID(void)
 {
@@ -668,7 +670,7 @@ static BOOL write_gif2(CFMutableDataRef out, gifframe *frames, int nframes, cons
 
 /* ---------- JPEG post-processing ---------- */
 static BOOL transform_jpeg(CFMutableDataRef out, CFDataRef in, uint32_t imgW, uint32_t imgH, BOOL hasDPI, int orientation,
-                           const f84exifextra *extra, const unsigned char *thumb, uint32_t thumbLen)
+                           const f84exifextra *extra, const unsigned char *thumb, uint32_t thumbLen, CFDataRef xmpPacket)
 {
     const unsigned char *p = CFDataGetBytePtr(in);
     CFIndex len = CFDataGetLength(in);
@@ -701,6 +703,14 @@ static BOOL transform_jpeg(CFMutableDataRef out, CFDataRef in, uint32_t imgW, ui
         buf_append(withHdr, CFDataGetBytePtr(app1), payloadLen);
         CFRelease(app1);
         app1 = withHdr;
+    }
+    if (xmpPacket && CFDataGetLength(xmpPacket) > 0 && CFDataGetLength(xmpPacket) < 65000) {
+        static const char xmpHdr[] = "http://ns.adobe.com/xap/1.0/";
+        CFIndex pl = (CFIndex)sizeof(xmpHdr) + CFDataGetLength(xmpPacket);
+        unsigned char mh[4] = {0xFF, 0xE1, (unsigned char)((pl + 2) >> 8), (unsigned char)(pl + 2)};
+        buf_append(app1, mh, 4);
+        buf_append(app1, xmpHdr, sizeof(xmpHdr));
+        buf_append(app1, CFDataGetBytePtr(xmpPacket), CFDataGetLength(xmpPacket));
     }
     BOOL inserted = NO;
     buf_append(out, p, 2); /* SOI */
@@ -749,7 +759,7 @@ static BOOL transform_jpeg(CFMutableDataRef out, CFDataRef in, uint32_t imgW, ui
 
 /* ---------- destination wrapper ---------- */
 enum { F29SINK_DATA = 0, F29SINK_CONSUMER = 1, F29SINK_URL = 2 };
-enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2 };
+enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2, F29MODE_TIFF = 3 };
 
 @interface _F84PixFrame : NSObject {
     @public
@@ -799,6 +809,8 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2 };
     CFDataRef _thumbData;
     f84exifextra _jpegExtra;
     BOOL _jpegHasExtra;
+    CFDataRef _jpegXMP;
+    O2ImageDestinationRef _tiffDest;
 }
 - (BOOL)sinkPut:(CFMutableDataRef)data;
 @end
@@ -818,6 +830,8 @@ enum { F29MODE_PNG = 0, F29MODE_JPEG = 1, F29MODE_GIF = 2 };
     [_pngFrames release];
     if (_uti) CFRelease(_uti);
     if (_thumbData) CFRelease(_thumbData);
+    if (_jpegXMP) CFRelease(_jpegXMP);
+    [_tiffDest release];
     [_urlPath release];
     if (_setProps) CFRelease(_setProps);
     [super dealloc];
@@ -883,6 +897,9 @@ static _F29ImageDestination *new_dest(int mode, int sinkKind, CFTypeRef sink, CF
     } else if (mode == F29MODE_JPEG) {
         self->_temp = CFDataCreateMutable(NULL, 0);
         self->_jpegDest = O2ImageDestinationCreateWithData(self->_temp, uti, count, options);
+    } else if (mode == F29MODE_TIFF) {
+        self->_temp = CFDataCreateMutable(NULL, 0);
+        self->_tiffDest = O2ImageDestinationCreateWithData(self->_temp, CFSTR("public.tiff"), count, options);
     } else {
         self->_gifFramesData = [[NSMutableArray alloc] init];
         self->_gifFramesDims = [[NSMutableArray alloc] init];
@@ -1241,6 +1258,8 @@ static void dest_add_image_meta(_F29ImageDestination *w, CGImageRef image, CFDic
                 O2ImageDestinationAddImage(w->_jpegDest, (O2ImageRef)img, props);
             }
         }
+    } else if (w->_mode == F29MODE_TIFF) {
+        if (w->_tiffDest) O2ImageDestinationAddImage(w->_tiffDest, (O2ImageRef)img, props);
     } else if (w->_mode == F29MODE_GIF) {
         pixdata pd;
         if (!extract_pixels(img, &pd)) { if (scaled) CGImageRelease(scaled); if (flat) CGImageRelease(flat); return; }
@@ -1281,6 +1300,7 @@ CGImageDestinationRef CGImageDestinationCreateWithData(CFMutableDataRef data, CF
     if (uti_is(type, "public.png")) return (CGImageDestinationRef)new_dest(F29MODE_PNG, F29SINK_DATA, data, NULL, type, imageCount, options);
     if (uti_is(type, "public.jpeg")) return (CGImageDestinationRef)new_dest(F29MODE_JPEG, F29SINK_DATA, data, NULL, type, imageCount, options);
     if (uti_is(type, "com.compuserve.gif")) return (CGImageDestinationRef)new_dest(F29MODE_GIF, F29SINK_DATA, data, NULL, type, imageCount, options);
+    if (uti_is(type, "public.tiff")) return (CGImageDestinationRef)new_dest(F29MODE_TIFF, F29SINK_DATA, data, NULL, type, imageCount, options);
     return (CGImageDestinationRef)O2ImageDestinationCreateWithData(data, type, imageCount, options);
 }
 
@@ -1290,6 +1310,7 @@ CGImageDestinationRef CGImageDestinationCreateWithDataConsumer(CGDataConsumerRef
     if (uti_is(type, "public.png")) return (CGImageDestinationRef)new_dest(F29MODE_PNG, F29SINK_CONSUMER, consumer, NULL, type, imageCount, options);
     if (uti_is(type, "public.jpeg")) return (CGImageDestinationRef)new_dest(F29MODE_JPEG, F29SINK_CONSUMER, consumer, NULL, type, imageCount, options);
     if (uti_is(type, "com.compuserve.gif")) return (CGImageDestinationRef)new_dest(F29MODE_GIF, F29SINK_CONSUMER, consumer, NULL, type, imageCount, options);
+    if (uti_is(type, "public.tiff")) return (CGImageDestinationRef)new_dest(F29MODE_TIFF, F29SINK_CONSUMER, consumer, NULL, type, imageCount, options);
     return (CGImageDestinationRef)O2ImageDestinationCreateWithDataConsumer((O2DataConsumerRef)consumer, type, imageCount, options);
 }
 
@@ -1299,6 +1320,7 @@ CGImageDestinationRef CGImageDestinationCreateWithURL(CFURLRef url, CFStringRef 
     if (uti_is(type, "public.png")) return (CGImageDestinationRef)new_dest(F29MODE_PNG, F29SINK_URL, NULL, url, type, imageCount, options);
     if (uti_is(type, "public.jpeg")) return (CGImageDestinationRef)new_dest(F29MODE_JPEG, F29SINK_URL, NULL, url, type, imageCount, options);
     if (uti_is(type, "com.compuserve.gif")) return (CGImageDestinationRef)new_dest(F29MODE_GIF, F29SINK_URL, NULL, url, type, imageCount, options);
+    if (uti_is(type, "public.tiff")) return (CGImageDestinationRef)new_dest(F29MODE_TIFF, F29SINK_URL, NULL, url, type, imageCount, options);
     return (CGImageDestinationRef)O2ImageDestinationCreateWithURL(url, type, imageCount, options);
 }
 
@@ -1306,6 +1328,7 @@ void CGImageDestinationSetProperties(CGImageDestinationRef dst, CFDictionaryRef 
 {
     if (dest_is_wrapper(dst)) {
         _F29ImageDestination *w = (_F29ImageDestination *)dst;
+        if (w->_added > 0) return; /* host ignores properties set after an image was added */
         if (w->_setProps) CFRelease(w->_setProps);
         w->_setProps = properties ? (CFDictionaryRef)CFRetain(properties) : NULL;
         return;
@@ -1454,10 +1477,12 @@ bool CGImageDestinationFinalize(CGImageDestinationRef dst)
             thumbLen = (uint32_t)CFDataGetLength(w->_thumbData);
         }
         if (transform_jpeg(out, w->_temp, w->_firstW, w->_firstH, hasDPI, w->_jpegOrientation,
-                           w->_jpegHasExtra ? &w->_jpegExtra : NULL, thumb, thumbLen)) {
+                           w->_jpegHasExtra ? &w->_jpegExtra : NULL, thumb, thumbLen, w->_jpegXMP)) {
             ok = [w sinkPut:out];
         } else ok = NO;
         CFRelease(out);
+    } else if (w->_mode == F29MODE_TIFF) {
+        ok = w->_tiffDest ? (O2ImageDestinationFinalize(w->_tiffDest) ? [w sinkPut:w->_temp] : NO) : NO;
     } else if (w->_mode == F29MODE_GIF) {
         int nf = (int)[w->_gifFramesData count];
         if (nf > 0) {
@@ -1545,76 +1570,915 @@ void CGImageDestinationAddImageFromSourceWithMetadata(CGImageDestinationRef dst,
     }
 }
 
+/* ---------- F96: CopyImageSource options (host-probed semantics) ---------- */
+#include <time.h>
+#include <ctype.h>
+
+typedef struct { uint16_t tag, type; uint32_t count; unsigned char *data; uint32_t dlen; } f96ent;
+typedef struct { f96ent *e; int n, cap; } f96ifd;
+
+static uint32_t f96_typesize(uint16_t t)
+{
+    static const unsigned char sz[13] = {0, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8};
+    return t <= 12 ? sz[t] : 1;
+}
+static uint16_t f96_rd16(const unsigned char *p, int le) { return le ? (uint16_t)(p[0] | (p[1] << 8)) : (uint16_t)((p[0] << 8) | p[1]); }
+static uint32_t f96_rd32(const unsigned char *p, int le) { return le ? (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24) : ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
+static void f96_wr16(unsigned char *p, uint16_t v, int le) { if (le) { p[0] = (unsigned char)v; p[1] = (unsigned char)(v >> 8); } else { p[0] = (unsigned char)(v >> 8); p[1] = (unsigned char)v; } }
+static void f96_wr32(unsigned char *p, uint32_t v, int le) { if (le) { p[0] = (unsigned char)v; p[1] = (unsigned char)(v >> 8); p[2] = (unsigned char)(v >> 16); p[3] = (unsigned char)(v >> 24); } else { p[0] = (unsigned char)(v >> 24); p[1] = (unsigned char)(v >> 16); p[2] = (unsigned char)(v >> 8); p[3] = (unsigned char)v; } }
+
+static void f96_ifd_add(f96ifd *ifd, uint16_t tag, uint16_t type, uint32_t count, const unsigned char *data, uint32_t dlen)
+{
+    if (ifd->n == ifd->cap) { ifd->cap = ifd->cap ? ifd->cap * 2 : 16; ifd->e = realloc(ifd->e, (size_t)ifd->cap * sizeof(f96ent)); }
+    f96ent *e = &ifd->e[ifd->n++];
+    e->tag = tag; e->type = type; e->count = count; e->dlen = dlen;
+    e->data = malloc(dlen ? dlen : 1);
+    if (dlen && data) memcpy(e->data, data, dlen);
+}
+static void f96_ifd_free(f96ifd *ifd)
+{
+    for (int i = 0; i < ifd->n; i++) free(ifd->e[i].data);
+    free(ifd->e); ifd->e = NULL; ifd->n = ifd->cap = 0;
+}
+static f96ent *f96_ifd_find(f96ifd *ifd, uint16_t tag)
+{
+    for (int i = 0; i < ifd->n; i++) if (ifd->e[i].tag == tag) return &ifd->e[i];
+    return NULL;
+}
+static void f96_ifd_set(f96ifd *ifd, uint16_t tag, uint16_t type, uint32_t count, const unsigned char *data, uint32_t dlen)
+{
+    f96ent *e = f96_ifd_find(ifd, tag);
+    if (e) {
+        unsigned char *nd = malloc(dlen ? dlen : 1);
+        if (dlen && data) memcpy(nd, data, dlen);
+        free(e->data); e->data = nd; e->type = type; e->count = count; e->dlen = dlen;
+    } else f96_ifd_add(ifd, tag, type, count, data, dlen);
+}
+static void f96_ifd_remove(f96ifd *ifd, uint16_t tag)
+{
+    for (int i = 0; i < ifd->n; i++) if (ifd->e[i].tag == tag) {
+        free(ifd->e[i].data);
+        memmove(&ifd->e[i], &ifd->e[i + 1], (size_t)(ifd->n - i - 1) * sizeof(f96ent));
+        ifd->n--; return;
+    }
+}
+static BOOL f96_parse_ifd(const unsigned char *p, CFIndex len, int le, uint32_t off, f96ifd *out, uint32_t *nextOut)
+{
+    if (off + 2 > (uint32_t)len) return NO;
+    uint16_t cnt = f96_rd16(p + off, le);
+    if (off + 2 + (uint32_t)cnt * 12 + 4 > (uint32_t)len) return NO;
+    for (int i = 0; i < cnt; i++) {
+        const unsigned char *e = p + off + 2 + (uint32_t)i * 12;
+        uint16_t tag = f96_rd16(e, le), type = f96_rd16(e + 2, le);
+        uint32_t count = f96_rd32(e + 4, le);
+        uint64_t total = (uint64_t)count * f96_typesize(type);
+        if (total > (1u << 24)) return NO;
+        const unsigned char *data;
+        if (total <= 4) data = e + 8;
+        else {
+            uint32_t voff = f96_rd32(e + 8, le);
+            if (voff + total > (uint64_t)len) return NO;
+            data = p + voff;
+        }
+        f96_ifd_add(out, tag, type, count, data, (uint32_t)total);
+    }
+    if (nextOut) *nextOut = f96_rd32(p + off + 2 + (uint32_t)cnt * 12, le);
+    return YES;
+}
+static uint32_t f96_ifd_extsize(f96ifd *ifd)
+{
+    uint32_t s = 0;
+    for (int i = 0; i < ifd->n; i++) if (ifd->e[i].dlen > 4) s += ifd->e[i].dlen;
+    return s;
+}
+static void f96_ifd_sort(f96ifd *ifd)
+{
+    for (int i = 0; i < ifd->n; i++) for (int j = i + 1; j < ifd->n; j++)
+        if (ifd->e[j].tag < ifd->e[i].tag) { f96ent t = ifd->e[i]; ifd->e[i] = ifd->e[j]; ifd->e[j] = t; }
+}
+static void f96_write_ifd(CFMutableDataRef out, f96ifd *ifd, int le, uint32_t extOff, uint32_t nextOff)
+{
+    unsigned char tmp[4];
+    f96_wr16(tmp, (uint16_t)ifd->n, le); buf_append(out, tmp, 2);
+    uint32_t cur = extOff;
+    for (int i = 0; i < ifd->n; i++) {
+        f96ent *e = &ifd->e[i];
+        unsigned char hdr[12];
+        f96_wr16(hdr, e->tag, le); f96_wr16(hdr + 2, e->type, le); f96_wr32(hdr + 4, e->count, le);
+        if (e->dlen <= 4) {
+            memset(hdr + 8, 0, 4);
+            if (e->dlen) memcpy(hdr + 8, e->data, e->dlen);
+        } else { f96_wr32(hdr + 8, cur, le); cur += e->dlen; }
+        buf_append(out, hdr, 12);
+    }
+    f96_wr32(tmp, nextOff, le); buf_append(out, tmp, 4);
+}
+static void f96_write_ext(CFMutableDataRef out, f96ifd *ifd)
+{
+    for (int i = 0; i < ifd->n; i++) if (ifd->e[i].dlen > 4) buf_append(out, ifd->e[i].data, ifd->e[i].dlen);
+}
+
+/* Value-only in-place patch: returns a patched copy when every requested
+   edit fits an existing entry of identical size (host patches such cases
+   byte-identically), else NULL to fall back to a rebuild. */
+static CFMutableDataRef f96_tiff_patch_inplace(CFDataRef tiff, int le, int orient, const char *dtStr, const char *dtoStr, BOOL dropGPS)
+{
+    const unsigned char *p = (const unsigned char *)CFDataGetBytePtr(tiff);
+    CFIndex len = CFDataGetLength(tiff);
+    uint32_t ifd0Off = f96_rd32(p + 4, le);
+    if (ifd0Off + 2 > (uint32_t)len) return NULL;
+    struct patch { uint16_t tag; const unsigned char *data; uint32_t dlen; uint16_t type; uint32_t count; } patches[3];
+    int np = 0;
+    unsigned char orientVal[2];
+    if (orient > 0) { f96_wr16(orientVal, (uint16_t)orient, le); patches[np++] = (struct patch){0x0112, orientVal, 2, 3, 1}; }
+    if (dtStr) patches[np++] = (struct patch){0x0132, (const unsigned char *)dtStr, (uint32_t)strlen(dtStr) + 1, 2, (uint32_t)strlen(dtStr) + 1};
+    if (dtoStr) patches[np++] = (struct patch){0x9003, (const unsigned char *)dtoStr, (uint32_t)strlen(dtoStr) + 1, 2, (uint32_t)strlen(dtoStr) + 1};
+    if (dropGPS) {
+        uint16_t cnt = f96_rd16(p + ifd0Off, le);
+        if (ifd0Off + 2 + (uint32_t)cnt * 12 + 4 > (uint32_t)len) return NULL;
+        for (int i = 0; i < cnt; i++) if (f96_rd16(p + ifd0Off + 2 + i * 12, le) == 0x8825) return NULL;
+    }
+    CFMutableDataRef out = CFDataCreateMutable(NULL, len);
+    CFDataAppendBytes(out, p, len);
+    unsigned char *op = (unsigned char *)CFDataGetMutableBytePtr(out);
+    uint32_t exifOff = 0;
+    uint16_t cnt0 = f96_rd16(p + ifd0Off, le);
+    if (ifd0Off + 2 + (uint32_t)cnt0 * 12 + 4 > (uint32_t)len) { CFRelease(out); return NULL; }
+    for (int i = 0; i < cnt0; i++) {
+        const unsigned char *e = p + ifd0Off + 2 + i * 12;
+        uint16_t tag = f96_rd16(e, le);
+        if (tag == 0x8769 && f96_rd16(e + 2, le) == 4 && f96_rd32(e + 4, le) == 1) exifOff = f96_rd32(e + 8, le);
+    }
+    for (int i = 0; i < np; i++) {
+        uint16_t wantTag = patches[i].tag;
+        BOOL found = NO;
+        uint16_t cnt = cnt0; uint32_t base = ifd0Off;
+        BOOL usable = YES;
+        if (wantTag == 0x9003) {
+            if (!exifOff) usable = NO;
+            else { cnt = f96_rd16(p + exifOff, le); base = exifOff; }
+        }
+        if (usable && base + 2 + (uint32_t)cnt * 12 + 4 > (uint32_t)len) { CFRelease(out); return NULL; }
+        if (usable) for (int j = 0; j < cnt; j++) {
+            const unsigned char *e = p + base + 2 + j * 12;
+            if (f96_rd16(e, le) != wantTag) continue;
+            uint16_t type = f96_rd16(e + 2, le);
+            uint32_t count = f96_rd32(e + 4, le);
+            if (type != patches[i].type || count != patches[i].count) { CFRelease(out); return NULL; }
+            uint32_t voff = (patches[i].dlen <= 4) ? (base + 2 + j * 12 + 8) : f96_rd32(e + 8, le);
+            if (voff + patches[i].dlen > (uint32_t)len) { CFRelease(out); return NULL; }
+            memcpy(op + voff, patches[i].data, patches[i].dlen);
+            found = YES;
+            break;
+        }
+        if (!found) { CFRelease(out); return NULL; }
+    }
+    (void)dtoStr;
+    return out;
+}
+
+/* Rebuild a TIFF payload (JPEG APP1 EXIF / PNG eXIf) applying edits. */
+static CFMutableDataRef f96_tiff_edit(CFDataRef tiff, int orient, const char *dtStr, const char *dtoStr, BOOL dropGPS, BOOL forceRebuild)
+{
+    const unsigned char *p = (const unsigned char *)CFDataGetBytePtr(tiff);
+    CFIndex len = CFDataGetLength(tiff);
+    if (len < 8) return NULL;
+    int le;
+    if (p[0] == 'I' && p[1] == 'I') le = 1;
+    else if (p[0] == 'M' && p[1] == 'M') le = 0;
+    else return NULL;
+    if (f96_rd16(p + 2, le) != 42) return NULL;
+    if (!forceRebuild) {
+        CFMutableDataRef patched = f96_tiff_patch_inplace(tiff, le, orient, dtStr, dtoStr, dropGPS);
+        if (patched) return patched;
+    }
+    f96ifd ifd0 = {0}, exif = {0}, gps = {0}, ifd1 = {0};
+    BOOL hasExif = NO, hasGPS = NO, hasIfd1 = NO;
+    uint32_t next0 = 0;
+    if (!f96_parse_ifd(p, len, le, f96_rd32(p + 4, le), &ifd0, &next0)) { f96_ifd_free(&ifd0); return NULL; }
+    {
+        f96ent *e = f96_ifd_find(&ifd0, 0x8769);
+        if (e && e->type == 4 && e->count == 1 && e->dlen >= 4) hasExif = f96_parse_ifd(p, len, le, f96_rd32(e->data, le), &exif, NULL);
+    }
+    {
+        f96ent *e = f96_ifd_find(&ifd0, 0x8825);
+        if (e && e->type == 4 && e->count == 1 && e->dlen >= 4) hasGPS = f96_parse_ifd(p, len, le, f96_rd32(e->data, le), &gps, NULL);
+    }
+    if (next0) hasIfd1 = f96_parse_ifd(p, len, le, next0, &ifd1, NULL);
+    unsigned char *thumb = NULL; uint32_t thumbLen = 0;
+    if (hasIfd1) {
+        f96ent *to = f96_ifd_find(&ifd1, 0x0201), *tl = f96_ifd_find(&ifd1, 0x0202);
+        if (to && tl && to->dlen >= 4 && tl->dlen >= 4) {
+            uint32_t off = f96_rd32(to->data, le), tl2 = f96_rd32(tl->data, le);
+            if (tl2 > 0 && off + tl2 <= (uint32_t)len) { thumbLen = tl2; thumb = malloc(tl2); memcpy(thumb, p + off, tl2); }
+        }
+    }
+    if (orient > 0) { unsigned char v[2]; f96_wr16(v, (uint16_t)orient, le); f96_ifd_set(&ifd0, 0x0112, 3, 1, v, 2); }
+    if (dtStr) f96_ifd_set(&ifd0, 0x0132, 2, (uint32_t)strlen(dtStr) + 1, (const unsigned char *)dtStr, (uint32_t)strlen(dtStr) + 1);
+    if (dtoStr) { f96_ifd_set(&exif, 0x9003, 2, (uint32_t)strlen(dtoStr) + 1, (const unsigned char *)dtoStr, (uint32_t)strlen(dtoStr) + 1); hasExif = YES; }
+    if (dropGPS) { f96_ifd_remove(&ifd0, 0x8825); hasGPS = NO; }
+    if (hasExif) { unsigned char z[4] = {0, 0, 0, 0}; f96_ifd_set(&ifd0, 0x8769, 4, 1, z, 4); }
+    if (hasGPS) { unsigned char z[4] = {0, 0, 0, 0}; f96_ifd_set(&ifd0, 0x8825, 4, 1, z, 4); }
+    f96_ifd_sort(&ifd0); f96_ifd_sort(&exif); f96_ifd_sort(&gps); f96_ifd_sort(&ifd1);
+    uint32_t ext0Off = 8 + 2 + 12 * (uint32_t)ifd0.n + 4;
+    uint32_t exifOff = ext0Off + f96_ifd_extsize(&ifd0);
+    uint32_t ext1Off = exifOff + (hasExif ? 2 + 12 * (uint32_t)exif.n + 4 : 0);
+    uint32_t gpsOff = ext1Off + (hasExif ? f96_ifd_extsize(&exif) : 0);
+    uint32_t ext2Off = gpsOff + (hasGPS ? 2 + 12 * (uint32_t)gps.n + 4 : 0);
+    uint32_t ifd1Off = ext2Off + (hasGPS ? f96_ifd_extsize(&gps) : 0);
+    uint32_t ext3Off = ifd1Off + (hasIfd1 ? 2 + 12 * (uint32_t)ifd1.n + 4 : 0);
+    uint32_t thumbOff = ext3Off + (hasIfd1 ? f96_ifd_extsize(&ifd1) : 0);
+    {
+        f96ent *e;
+        if (hasExif && (e = f96_ifd_find(&ifd0, 0x8769))) f96_wr32(e->data, exifOff, le);
+        if (hasGPS && (e = f96_ifd_find(&ifd0, 0x8825))) f96_wr32(e->data, gpsOff, le);
+        if (thumb && (e = f96_ifd_find(&ifd1, 0x0201))) f96_wr32(e->data, thumbOff, le);
+    }
+    CFMutableDataRef out = CFDataCreateMutable(NULL, 0);
+    {
+        unsigned char hdr[8];
+        hdr[0] = le ? 'I' : 'M'; hdr[1] = le ? 'I' : 'M';
+        f96_wr16(hdr + 2, 42, le); f96_wr32(hdr + 4, 8, le);
+        buf_append(out, hdr, 8);
+    }
+    f96_write_ifd(out, &ifd0, le, ext0Off, hasIfd1 ? ifd1Off : 0);
+    f96_write_ext(out, &ifd0);
+    if (hasExif) { f96_write_ifd(out, &exif, le, ext1Off, 0); f96_write_ext(out, &exif); }
+    else if (hasGPS) { /* ext1Off already accounts */ }
+    if (hasGPS) { f96_write_ifd(out, &gps, le, ext2Off, 0); f96_write_ext(out, &gps); }
+    if (hasIfd1) { f96_write_ifd(out, &ifd1, le, ext3Off, 0); f96_write_ext(out, &ifd1); }
+    if (thumb) buf_append(out, thumb, thumbLen);
+    free(thumb);
+    f96_ifd_free(&ifd0); f96_ifd_free(&exif); f96_ifd_free(&gps); f96_ifd_free(&ifd1);
+    return out;
+}
+
+static void f96_append_xmp_seg(CFMutableDataRef out, CFDataRef packet)
+{
+    static const char hdrStr[] = "http://ns.adobe.com/xap/1.0/";
+    CFIndex pl = (CFIndex)sizeof(hdrStr) + CFDataGetLength(packet);
+    unsigned char mh[4] = {0xFF, 0xE1, (unsigned char)((pl + 2) >> 8), (unsigned char)(pl + 2)};
+    buf_append(out, mh, 4);
+    buf_append(out, hdrStr, sizeof(hdrStr));
+    buf_append(out, CFDataGetBytePtr(packet), CFDataGetLength(packet));
+}
+
+static CFMutableDataRef f96_jpeg_surgery(CFDataRef raw, int orient, const char *dtStr, const char *dtoStr, BOOL dropGPS, BOOL dropXMP, CFDataRef newXMP, BOOL forceRebuild)
+{
+    const unsigned char *p = (const unsigned char *)CFDataGetBytePtr(raw);
+    CFIndex len = CFDataGetLength(raw);
+    if (len < 4 || p[0] != 0xFF || p[1] != 0xD8) return NULL;
+    CFMutableDataRef out = CFDataCreateMutable(NULL, 0);
+    buf_append(out, p, 2);
+    BOOL seenExif = NO, insertedXMP = NO;
+    uint32_t sofW = 0, sofH = 0;
+    CFIndex i = 2;
+    while (i + 4 <= len) {
+        if (p[i] != 0xFF) break;
+        unsigned char m = p[i + 1];
+        if (m == 0xDA) break;
+        if (m == 0x01 || (m >= 0xD0 && m <= 0xD8)) { buf_append(out, p + i, 2); i += 2; continue; }
+        uint32_t sl = ((uint32_t)p[i + 2] << 8) | p[i + 3];
+        if (sl < 2 || i + 2 + sl > (uint32_t)len) break;
+        const unsigned char *payload = p + i + 4;
+        uint32_t payLen = sl - 2;
+        if ((m == 0xC0 || m == 0xC1 || m == 0xC2) && payLen >= 6) {
+            sofH = ((uint32_t)payload[1] << 8) | payload[2];
+            sofW = ((uint32_t)payload[3] << 8) | payload[4];
+        }
+        BOOL isExif = (m == 0xE1 && payLen >= 6 && !memcmp(payload, "Exif\0\0", 6));
+        BOOL isXMP = (m == 0xE1 && payLen >= 29 && !memcmp(payload, "http://ns.adobe.com/xap/1.0/\0", 29));
+        if (isExif) {
+            CFDataRef tiff = CFDataCreate(NULL, payload + 6, (CFIndex)payLen - 6);
+            CFMutableDataRef edited = tiff ? f96_tiff_edit(tiff, orient, dtStr, dtoStr, dropGPS, forceRebuild) : NULL;
+            if (tiff) CFRelease(tiff);
+            if (edited) {
+                CFIndex pl = 6 + CFDataGetLength(edited);
+                unsigned char mh[4] = {0xFF, 0xE1, (unsigned char)((pl + 2) >> 8), (unsigned char)(pl + 2)};
+                buf_append(out, mh, 4);
+                buf_append(out, "Exif\0\0", 6);
+                buf_append(out, CFDataGetBytePtr(edited), CFDataGetLength(edited));
+                CFRelease(edited);
+            } else buf_append(out, p + i, sl + 2);
+            seenExif = YES;
+            if (newXMP && !insertedXMP && CFDataGetLength(newXMP) < 65000) { f96_append_xmp_seg(out, newXMP); insertedXMP = YES; }
+        } else if (isXMP) {
+            if (newXMP || dropXMP) { /* replaced or dropped */ }
+            else buf_append(out, p + i, sl + 2);
+        } else buf_append(out, p + i, sl + 2);
+        i += 2 + sl;
+    }
+    if (!seenExif && (orient > 0 || dtStr || dtoStr)) {
+        CFMutableDataRef app1 = CFDataCreateMutable(NULL, 0);
+        buf_append(app1, "Exif\0\0", 6);
+        f84exifextra extra; memset(&extra, 0, sizeof extra);
+        if (dtoStr) { snprintf(extra.dto, sizeof extra.dto, "%s", dtoStr); extra.hasDTO = YES; }
+        build_exif2(app1, sofW, sofH, 0, 0, NO, orient > 0 ? orient : 1, dtoStr ? &extra : NULL, NULL, 0, dtoStr != NULL);
+        CFIndex pl = CFDataGetLength(app1);
+        unsigned char mh[4] = {0xFF, 0xE1, (unsigned char)((pl + 2) >> 8), (unsigned char)(pl + 2)};
+        buf_append(out, mh, 4);
+        buf_append(out, CFDataGetBytePtr(app1), pl);
+        CFRelease(app1);
+        seenExif = YES;
+    }
+    if (newXMP && !insertedXMP && CFDataGetLength(newXMP) < 65000) f96_append_xmp_seg(out, newXMP);
+    if (i < len) buf_append(out, p + i, len - i);
+    return out;
+}
+
+static CFMutableDataRef f96_png_surgery(CFDataRef raw, int orient, BOOL dropGPS, BOOL dropXMP, BOOL forceRebuild)
+{
+    const unsigned char *p = (const unsigned char *)CFDataGetBytePtr(raw);
+    CFIndex len = CFDataGetLength(raw);
+    static const unsigned char sig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    if (len < 8 || memcmp(p, sig, 8)) return NULL;
+    BOOL hasExif = NO;
+    for (CFIndex i = 8; i + 8 <= len; ) {
+        uint32_t L = ((uint32_t)p[i] << 24) | ((uint32_t)p[i + 1] << 16) | ((uint32_t)p[i + 2] << 8) | p[i + 3];
+        if (i + 12 + L > (uint32_t)len) return NULL;
+        if (!memcmp(p + i + 4, "eXIf", 4)) hasExif = YES;
+        i += 12 + L;
+    }
+    CFMutableDataRef out = CFDataCreateMutable(NULL, 0);
+    buf_append(out, sig, 8);
+    CFIndex i = 8;
+    BOOL insertedExif = NO;
+    while (i + 8 <= len) {
+        uint32_t L = ((uint32_t)p[i] << 24) | ((uint32_t)p[i + 1] << 16) | ((uint32_t)p[i + 2] << 8) | p[i + 3];
+        if (i + 12 + L > (uint32_t)len) { CFRelease(out); return NULL; }
+        const unsigned char *type = p + i + 4;
+        const unsigned char *data = p + i + 8;
+        if (!memcmp(type, "eXIf", 4)) {
+            CFDataRef tiff = CFDataCreate(NULL, data, (CFIndex)L);
+            CFMutableDataRef edited = tiff ? f96_tiff_edit(tiff, orient, NULL, NULL, dropGPS, forceRebuild) : NULL;
+            if (edited) { append_chunk(out, "eXIf", CFDataGetBytePtr(edited), (uint32_t)CFDataGetLength(edited)); CFRelease(edited); }
+            else append_chunk(out, "eXIf", data, L);
+            if (tiff) CFRelease(tiff);
+            insertedExif = YES;
+        } else if (dropXMP && !memcmp(type, "iTXt", 4) && L >= 20 && !memcmp(data, "XML:com.adobe.xmp", 17)) {
+            /* dropped */
+        } else {
+            append_chunk(out, (const char *)type, data, L);
+            if (!hasExif && orient > 0 && !insertedExif && !memcmp(type, "IHDR", 4) && L >= 8) {
+                uint32_t w = ((uint32_t)data[0] << 24) | ((uint32_t)data[1] << 16) | ((uint32_t)data[2] << 8) | data[3];
+                uint32_t h = ((uint32_t)data[4] << 24) | ((uint32_t)data[5] << 16) | ((uint32_t)data[6] << 8) | data[7];
+                CFMutableDataRef ex = CFDataCreateMutable(NULL, 0);
+                build_exif2(ex, w, h, 0, 0, NO, orient, NULL, NULL, 0, NO);
+                append_chunk(out, "eXIf", CFDataGetBytePtr(ex), (uint32_t)CFDataGetLength(ex));
+                CFRelease(ex);
+                insertedExif = YES;
+            }
+        }
+        i += 12 + L;
+        if (!memcmp(type, "IEND", 4)) break;
+    }
+    return out;
+}
+
+static CFStringRef f96_cstr(const char *s) { return CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8); }
+
+static void f96_remove_gps_tags(CGMutableImageMetadataRef md)
+{
+    static const char *const names[] = {
+        "GPSLatitude", "GPSLongitude", "GPSVersionID", "GPSTimeStamp", "GPSDateStamp", "GPSAltitude",
+        "GPSAltitudeRef", "GPSImgDirection", "GPSImgDirectionRef", "GPSDestLatitude", "GPSDestLongitude",
+        "GPSSpeed", "GPSSpeedRef", "GPSTrack", "GPSTrackRef", "GPSStatus", "GPSMeasureMode", "GPSDOP",
+        "GPSMapDatum", "GPSDestBearing", "GPSDestBearingRef", "GPSDestDistance", "GPSDestDistanceRef",
+        "GPSProcessingMethod", "GPSSurveyMeasurementMode", "GPSDifferential", NULL};
+    for (int i = 0; names[i]; i++) {
+        char path[96];
+        snprintf(path, sizeof path, "exif:%s", names[i]);
+        CFStringRef pth = f96_cstr(path);
+        if (pth) { CGImageMetadataRemoveTagWithPath(md, NULL, pth); CFRelease(pth); }
+    }
+}
+
+static CGMutableImageMetadataRef f96_merged_metadata(CGImageMetadataRef srcMd, CGImageMetadataRef md, BOOL dropGPS, CGImageSourceRef source)
+{
+    CGMutableImageMetadataRef out = srcMd ? CGImageMetadataCreateMutableCopy(srcMd) : CGImageMetadataCreateMutable();
+    if (!out) return NULL;
+    CFArrayRef tags = md ? CGImageMetadataCopyTags(md) : NULL;
+    if (tags) {
+        for (CFIndex i = 0; i < CFArrayGetCount(tags); i++) {
+            CGImageMetadataTagRef t = (CGImageMetadataTagRef)CFArrayGetValueAtIndex(tags, i);
+            CFStringRef prefix = CGImageMetadataTagCopyPrefix(t);
+            CFStringRef name = CGImageMetadataTagCopyName(t);
+            CFTypeRef value = CGImageMetadataTagCopyValue(t);
+            char pb[64] = "", nb[128] = "";
+            if (prefix) CFStringGetCString(prefix, pb, sizeof pb, kCFStringEncodingUTF8);
+            if (name) CFStringGetCString(name, nb, sizeof nb, kCFStringEncodingUTF8);
+            if (dropGPS && !strcmp(pb, "exif") && !strncmp(nb, "GPS", 3)) {
+                /* skipped below by merged-source GPS removal */
+            } else if (!strcmp(pb, "tiff") && !strcmp(nb, "Artist")) {
+                /* host: source dc:creator (array) wins over md tiff:Artist;
+                   guest source metadata stores it as tiff:Artist */
+                CFStringRef pthA = f96_cstr("tiff:Artist");
+                CGImageMetadataTagRef exA = pthA ? CGImageMetadataCopyTagWithPath(out, NULL, pthA) : NULL;
+                if (pthA) CFRelease(pthA);
+                if (!exA) {
+                    CFStringRef pthD = f96_cstr("dc:creator");
+                    exA = pthD ? CGImageMetadataCopyTagWithPath(out, NULL, pthD) : NULL;
+                    if (pthD) CFRelease(pthD);
+                }
+                if (!exA && source) {
+                    CFDictionaryRef sp = CGImageSourceCopyPropertiesAtIndex(source, 0, NULL);
+                    CFDictionaryRef td2 = sp ? (CFDictionaryRef)CFDictionaryGetValue(sp, CFSTR("{TIFF}")) : NULL;
+                    if (td2 && CFDictionaryGetValue(td2, CFSTR("Artist"))) exA = (CGImageMetadataTagRef)kCFNull;
+                    if (sp) CFRelease(sp);
+                }
+                if (exA && exA != (CGImageMetadataTagRef)kCFNull) CFRelease(exA);
+                /* when exA existed the tag is skipped; otherwise fall through via value check below */
+                if (!exA && value) {
+                    const char *tpb = "dc", *tnb = "creator", *tns = "http://purl.org/dc/elements/1.1/";
+                    char path[256];
+                    snprintf(path, sizeof path, "%s:%s", tpb, tnb);
+                    CFStringRef pth = f96_cstr(path);
+                    CFStringRef nsS = f96_cstr(tns), pxS = f96_cstr(tpb), nmS = f96_cstr(tnb);
+                    CGImageMetadataTagRef newTag = CGImageMetadataTagCreate(nsS, pxS, nmS, CGImageMetadataTagGetType(t), value);
+                    if (pth && newTag) CGImageMetadataSetTagWithPath(out, NULL, pth, newTag);
+                    if (newTag) CFRelease(newTag);
+                    if (nsS) CFRelease(nsS); if (pxS) CFRelease(pxS); if (nmS) CFRelease(nmS);
+                    if (pth) CFRelease(pth);
+                }
+            } else if (value) {
+                const char *tpb = pb, *tnb = nb, *tns = NULL;
+                if (!strcmp(pb, "tiff") && !strcmp(nb, "Software")) { tpb = "xmp"; tnb = "CreatorTool"; tns = "http://ns.adobe.com/xap/1.0/"; }
+                else if (!strcmp(pb, "tiff") && !strcmp(nb, "Artist")) { tpb = "dc"; tnb = "creator"; tns = "http://purl.org/dc/elements/1.1/"; }
+                else if (!strcmp(pb, "tiff") && !strcmp(nb, "DateTime")) { tpb = "xmp"; tnb = "ModifyDate"; tns = "http://ns.adobe.com/xap/1.0/"; }
+                char path[256];
+                snprintf(path, sizeof path, "%s:%s", tpb, tnb);
+                CFStringRef pth = f96_cstr(path);
+                BOOL isArr = NO, exists = NO;
+                if (pth) {
+                    CGImageMetadataTagRef ex = CGImageMetadataCopyTagWithPath(out, NULL, pth);
+                    if (ex) {
+                        exists = YES;
+                        CFTypeRef ev = CGImageMetadataTagCopyValue(ex);
+                        if (ev && CFGetTypeID(ev) == CFArrayGetTypeID()) isArr = YES;
+                        if (ev) CFRelease(ev);
+                        CFRelease(ex);
+                    }
+                }
+                if (!(exists && isArr)) {
+                    CGImageMetadataTagRef useTag = t, newTag = NULL;
+                    if (tns) {
+                        CFStringRef nsS = f96_cstr(tns), pxS = f96_cstr(tpb), nmS = f96_cstr(tnb);
+                        newTag = CGImageMetadataTagCreate(nsS, pxS, nmS, CGImageMetadataTagGetType(t), value);
+                        if (newTag) useTag = newTag;
+                        if (nsS) CFRelease(nsS); if (pxS) CFRelease(pxS); if (nmS) CFRelease(nmS);
+                    }
+                    if (pth) CGImageMetadataSetTagWithPath(out, NULL, pth, useTag);
+                    if (newTag) CFRelease(newTag);
+                }
+                if (pth) CFRelease(pth);
+            }
+            if (prefix) CFRelease(prefix);
+            if (name) CFRelease(name);
+            if (value) CFRelease(value);
+        }
+        CFRelease(tags);
+    }
+    if (dropGPS) f96_remove_gps_tags(out);
+    return out;
+}
+
+typedef struct {
+    BOOL hasOpts, hasMd, merge, exclXMP, exclGPS, hasDT, hasOrient;
+    char dtStr[32];
+    int orient;
+} f96copyopts;
+
+static BOOL f96_dt_valid(int Y, int Mo, int D, int h, int mi, int se, char outStr[32])
+{
+    if (Mo < 1 || Mo > 12 || D < 1 || D > 31 || h < 0 || h > 23 || mi < 0 || mi > 59 || se < 0 || se > 59) return NO;
+    snprintf(outStr, 32, "%04d:%02d:%02d %02d:%02d:%02d", Y, Mo, D, h, mi, se);
+    return YES;
+}
+static BOOL f96_parse_dt(const char *s, char outStr[32])
+{
+    int Y, Mo, D, h = 0, mi = 0, se = 0, n = 0;
+    if (sscanf(s, "%4d:%2d:%2d %2d:%2d:%2d%n", &Y, &Mo, &D, &h, &mi, &se, &n) == 6) {
+        const char *r = s + n; if (*r == 'Z') r++;
+        return *r == 0 && f96_dt_valid(Y, Mo, D, h, mi, se, outStr);
+    }
+    if (sscanf(s, "%4d-%2d-%2dT%2d:%2d:%2d%n", &Y, &Mo, &D, &h, &mi, &se, &n) == 6) {
+        const char *r = s + n;
+        if (*r == 'Z') r++;
+        else if (*r == '+' || *r == '-') { r++; int a, b; if (sscanf(r, "%2d:%2d", &a, &b) == 2) r += 5; }
+        return *r == 0 && f96_dt_valid(Y, Mo, D, h, mi, se, outStr);
+    }
+    if (sscanf(s, "%4d:%2d:%2d%n", &Y, &Mo, &D, &n) == 3 && s[n] == 0)
+        return f96_dt_valid(Y, Mo, D, 0, 0, 0, outStr);
+    if (sscanf(s, "%4d-%2d-%2d%n", &Y, &Mo, &D, &n) == 3 && s[n] == 0)
+        return f96_dt_valid(Y, Mo, D, 0, 0, 0, outStr);
+    return NO;
+}
+/* Returns 0 ok, else CGImageMetadata error code (1/2/3). */
+static int f96_parse_copy_options(CFDictionaryRef options, f96copyopts *co)
+{
+    memset(co, 0, sizeof *co);
+    if (!options) return 0;
+    co->hasOpts = YES;
+    CFTypeID mdType = CGImageMetadataGetTypeID();
+    CFIndex n = CFDictionaryGetCount(options);
+    CFTypeRef *keys = malloc(sizeof(CFTypeRef) * (n ? n : 1));
+    CFTypeRef *vals = malloc(sizeof(CFTypeRef) * (n ? n : 1));
+    CFDictionaryGetKeysAndValues(options, keys, vals);
+    int err = 0;
+    for (CFIndex i = 0; i < n && !err; i++) {
+        CFStringRef k = (CFStringRef)keys[i];
+        CFTypeRef v = vals[i];
+        if (CFEqual(k, kCGImageDestinationMetadata)) {
+            if (!v || CFGetTypeID(v) != mdType) err = kCGImageMetadataErrorBadArgument;
+            else co->hasMd = YES;
+        } else if (CFEqual(k, kCGImageDestinationMergeMetadata)) {
+            if (v == kCFBooleanTrue) co->merge = YES;
+            else if (v != kCFBooleanFalse) err = kCGImageMetadataErrorBadArgument;
+        } else if (CFEqual(k, kCGImageMetadataShouldExcludeXMP)) {
+            if (v == kCFBooleanTrue) co->exclXMP = YES;
+        } else if (CFEqual(k, kCGImageMetadataShouldExcludeGPS)) {
+            if (v == kCFBooleanTrue) co->exclGPS = YES;
+        } else if (CFEqual(k, kCGImageDestinationDateTime)) {
+            char buf[128];
+            if (v && CFGetTypeID(v) == CFStringGetTypeID() && CFStringGetCString((CFStringRef)v, buf, sizeof buf, kCFStringEncodingUTF8) && f96_parse_dt(buf, co->dtStr)) co->hasDT = YES;
+            else if (v && CFGetTypeID(v) == CFDateGetTypeID()) {
+                time_t t = (time_t)(CFDateGetAbsoluteTime((CFDateRef)v) + kCFAbsoluteTimeIntervalSince1970);
+                struct tm tmv;
+                if (localtime_r(&t, &tmv)) { strftime(co->dtStr, sizeof co->dtStr, "%Y:%m:%d %H:%M:%S", &tmv); co->hasDT = YES; }
+                else err = kCGImageMetadataErrorBadArgument;
+            } else err = kCGImageMetadataErrorBadArgument;
+        } else if (CFEqual(k, kCGImageDestinationOrientation)) {
+            long ov = -1;
+            if (v && CFGetTypeID(v) == CFNumberGetTypeID()) {
+                double dv = 0;
+                if (CFNumberGetValue((CFNumberRef)v, kCFNumberDoubleType, &dv)) ov = (long)dv;
+            } else if (v && CFGetTypeID(v) == CFStringGetTypeID()) {
+                char buf[64];
+                if (CFStringGetCString((CFStringRef)v, buf, sizeof buf, kCFStringEncodingUTF8)) {
+                    char *end = NULL;
+                    long parsed = strtol(buf, &end, 10);
+                    if (end && *end == 0 && end != buf) ov = parsed;
+                }
+            }
+            if (ov >= 1 && ov <= 8) { co->hasOrient = YES; co->orient = (int)ov; }
+            else err = kCGImageMetadataErrorBadArgument;
+        } else err = kCGImageMetadataErrorBadArgument;
+    }
+    free(keys); free(vals);
+    if (err) return err;
+    if (co->hasMd && (co->hasDT || co->hasOrient)) return kCGImageMetadataErrorConflictingArguments;
+    if ((co->hasDT || co->hasOrient) && co->exclGPS) return kCGImageMetadataErrorConflictingArguments;
+    if (co->merge && !co->hasMd) return kCGImageMetadataErrorBadArgument;
+    if (co->hasOpts && !co->hasMd && !co->exclXMP && !co->exclGPS && !co->hasDT && !co->hasOrient)
+        return kCGImageMetadataErrorBadArgument;
+    return 0;
+}
+
+static void f96_copy_error(CFErrorRef *err, int code)
+{
+    if (!err) return;
+    CFStringRef desc = CFStringCreateWithCString(NULL, "The operation couldn\xE2\x80\x99t be completed. (kCFErrorDomainCGImageMetadata error -50)", kCFStringEncodingUTF8);
+    CFStringRef keys[1] = { kCFErrorDescriptionKey };
+    CFTypeRef vals[1] = { desc };
+    CFDictionaryRef info = CFDictionaryCreate(NULL, (const void **)keys, (const void **)vals, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    *err = CFErrorCreate(NULL, kCFErrorDomainCGImageMetadata, code, info);
+    if (info) CFRelease(info);
+    if (desc) CFRelease(desc);
+}
+
+/* In-place TIFF file patch (IFD0 entries only); NULL when a required
+   edit cannot be applied same-length. Metadata string patches are
+   best-effort (applied only when the existing entry has the same length). */
+static CFMutableDataRef f96_tiff_file_patch(CFDataRef raw, int orient, const char *dtStr, CGImageMetadataRef mdObj)
+{
+    const unsigned char *p = (const unsigned char *)CFDataGetBytePtr(raw);
+    CFIndex len = CFDataGetLength(raw);
+    if (len < 8) return NULL;
+    int le;
+    if (p[0] == 'I' && p[1] == 'I') le = 1;
+    else if (p[0] == 'M' && p[1] == 'M') le = 0;
+    else return NULL;
+    if (f96_rd16(p + 2, le) != 42) return NULL;
+    uint32_t ifd0Off = f96_rd32(p + 4, le);
+    if (ifd0Off + 2 > (uint32_t)len) return NULL;
+    uint16_t cnt = f96_rd16(p + ifd0Off, le);
+    if (ifd0Off + 2 + (uint32_t)cnt * 12 + 4 > (uint32_t)len) return NULL;
+    typedef struct { uint16_t tag; unsigned char buf[64]; uint32_t dlen; uint16_t type; BOOL required; } tpatch;
+    tpatch patches[16];
+    int np = 0;
+    if (orient > 0 && np < 16) {
+        patches[np].tag = 0x0112; patches[np].type = 3; patches[np].dlen = 2; patches[np].required = YES;
+        f96_wr16(patches[np].buf, (uint16_t)orient, le); np++;
+    }
+    if (dtStr && np < 16) {
+        patches[np].tag = 0x0132; patches[np].type = 2; patches[np].dlen = (uint32_t)strlen(dtStr) + 1; patches[np].required = YES;
+        memcpy(patches[np].buf, dtStr, patches[np].dlen); np++;
+    }
+    if (mdObj) {
+        static const struct { const char *name; uint16_t tag; } map2[] = {
+            {"Software", 0x0131}, {"Artist", 0x013B}, {"Make", 0x010F}, {"Model", 0x0110},
+            {"Copyright", 0x8298}, {"ImageDescription", 0x010E}, {"DateTime", 0x0132}, {NULL, 0}};
+        CFArrayRef tags = CGImageMetadataCopyTags(mdObj);
+        if (tags) {
+            for (CFIndex i = 0; i < CFArrayGetCount(tags) && np < 16; i++) {
+                CGImageMetadataTagRef tg = (CGImageMetadataTagRef)CFArrayGetValueAtIndex(tags, i);
+                CFStringRef px = CGImageMetadataTagCopyPrefix(tg), nm = CGImageMetadataTagCopyName(tg);
+                CFTypeRef vv = CGImageMetadataTagCopyValue(tg);
+                char pb[64] = "", nb[128] = "";
+                if (px) CFStringGetCString(px, pb, sizeof pb, kCFStringEncodingUTF8);
+                if (nm) CFStringGetCString(nm, nb, sizeof nb, kCFStringEncodingUTF8);
+                if (!strcmp(pb, "tiff") && vv && CFGetTypeID(vv) == CFStringGetTypeID()) {
+                    for (int m = 0; map2[m].name; m++) if (!strcmp(nb, map2[m].name)) {
+                        char vb[64] = "";
+                        CFStringGetCString((CFStringRef)vv, vb, sizeof vb, kCFStringEncodingUTF8);
+                        patches[np].tag = map2[m].tag; patches[np].type = 2;
+                        patches[np].dlen = (uint32_t)strlen(vb) + 1; patches[np].required = NO;
+                        if (patches[np].dlen <= sizeof patches[np].buf) { memcpy(patches[np].buf, vb, patches[np].dlen); np++; }
+                        break;
+                    }
+                }
+                if (px) CFRelease(px); if (nm) CFRelease(nm); if (vv) CFRelease(vv);
+            }
+            CFRelease(tags);
+        }
+    }
+    CFMutableDataRef out = CFDataCreateMutable(NULL, len);
+    CFDataAppendBytes(out, p, len);
+    unsigned char *op = (unsigned char *)CFDataGetMutableBytePtr(out);
+    for (int i = 0; i < np; i++) {
+        BOOL found = NO;
+        for (int j = 0; j < cnt; j++) {
+            const unsigned char *e = p + ifd0Off + 2 + j * 12;
+            if (f96_rd16(e, le) != patches[i].tag) continue;
+            uint16_t type = f96_rd16(e + 2, le);
+            uint32_t count = f96_rd32(e + 4, le);
+            if (type != patches[i].type || count * f96_typesize(type) != patches[i].dlen) continue;
+            uint32_t voff = (patches[i].dlen <= 4) ? (ifd0Off + 2 + j * 12 + 8) : f96_rd32(e + 8, le);
+            if (voff + patches[i].dlen > (uint32_t)len) continue;
+            memcpy(op + voff, patches[i].buf, patches[i].dlen);
+            found = YES;
+            break;
+        }
+        if (!found && patches[i].required) { CFRelease(out); return NULL; }
+    }
+    return out;
+}
+
+static CFDataRef f96_source_raw(CGImageSourceRef source)
+{
+    id sw = (id)source;
+    if (!sw || ![sw respondsToSelector:@selector(f84RawData)]) return NULL;
+    typedef CFDataRef (*f96RawFn)(id, SEL);
+    return ((f96RawFn)[sw methodForSelector:@selector(f84RawData)])(sw, @selector(f84RawData));
+}
+
+
 bool CGImageDestinationCopyImageSource(CGImageDestinationRef dst, CGImageSourceRef source, CFDictionaryRef options, CFErrorRef *err)
 {
     if (err) *err = NULL;
     if (!dst || !source) return false;
-    if (!dest_is_wrapper(dst)) {
-        EDEN_UNIMPL_LOG("ImageIO", CGImageDestinationCopyImageSource);
-        return false;
+    BOOL isWrapper = dest_is_wrapper(dst);
+    _F29ImageDestination *w = isWrapper ? (_F29ImageDestination *)dst : NULL;
+    if (w && w->_finalized) return false;
+    CFStringRef dstUti = w ? w->_uti : NULL;
+    {
+        /* Non-wrapper (Onyx2D) destinations: recover the UTI via source type
+           matching below only applies to wrappers; Onyx2D dests are created
+           for listed types and report types through the source compare. */
     }
-    _F29ImageDestination *w = (_F29ImageDestination *)dst;
-    if (w->_finalized) return false;
     CFStringRef stype = CGImageSourceGetType(source);
-    if (!stype || !w->_uti || !CFEqual(stype, w->_uti)) {
-        if (err) {
-            CFStringRef desc = CFStringCreateWithCString(NULL,
-                "The operation couldn\xE2\x80\x99t be completed. (OSStatus error -50 - image destination UTType does not match image source UTType)",
-                kCFStringEncodingUTF8);
-            CFStringRef keys[1] = { kCFErrorDescriptionKey };
-            CFTypeRef vals[1] = { desc };
-            CFDictionaryRef info = CFDictionaryCreate(NULL, (const void **)keys, (const void **)vals, 1,
-                                                      &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-            *err = CFErrorCreate(NULL, CFSTR("NSOSStatusErrorDomain"), -50, info);
-            CFRelease(info);
-            CFRelease(desc);
+    if (w) {
+        if (!stype || !dstUti || !CFEqual(stype, dstUti)) {
+            if (err) {
+                CFStringRef desc = CFStringCreateWithCString(NULL,
+                    "The operation couldn\xE2\x80\x99t be completed. (OSStatus error -50 - image destination UTType does not match image source UTType)",
+                    kCFStringEncodingUTF8);
+                CFStringRef keys[1] = { kCFErrorDescriptionKey };
+                CFTypeRef vals[1] = { desc };
+                CFDictionaryRef info = CFDictionaryCreate(NULL, (const void **)keys, (const void **)vals, 1,
+                                                          &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                *err = CFErrorCreate(NULL, CFSTR("NSOSStatusErrorDomain"), -50, info);
+                CFRelease(info);
+                CFRelease(desc);
+            }
+            return false;
         }
-        return false;
     }
-    CFTypeRef metaOpt = options ? CFDictionaryGetValue(options, CFSTR("kCGImageDestinationMetadata")) : NULL;
-    if (metaOpt) {
-        Class mc = NSClassFromString(@"_F84Metadata");
-        if (!mc || ![(id)metaOpt isKindOfClass:mc]) return false;
+    f96copyopts co;
+    int perr = f96_parse_copy_options(options, &co);
+    if (perr) { f96_copy_error(err, perr); return false; }
+    BOOL isGIF = stype && CFEqual(stype, CFSTR("com.compuserve.gif"));
+    if (co.hasOpts && isGIF) { f96_copy_error(err, kCGImageMetadataErrorUnsupportedFormat); return false; }
+    if (!isWrapper) {
+        /* Onyx2D destination (e.g. TIFF): transcode with adjusted properties. */
+        if (!dstUti && stype && CFEqual(stype, CFSTR("public.tiff"))) dstUti = CFSTR("public.tiff");
         CGImageRef img = CGImageSourceCreateImageAtIndex(source, 0, NULL);
         if (!img) return false;
-        f84exifextra extra;
-        int orient = f84_extra_from_metadata((CGImageMetadataRef)metaOpt, &extra);
-        {
-            CFDictionaryRef sp = CGImageSourceCopyPropertiesAtIndex(source, 0, NULL);
-            CFDictionaryRef jd = sp ? (CFDictionaryRef)CFDictionaryGetValue(sp, CFSTR("{JFIF}")) : NULL;
-            if (jd) {
-                CFNumberRef jx = (CFNumberRef)CFDictionaryGetValue(jd, CFSTR("XDensity"));
-                CFNumberRef jy = (CFNumberRef)CFDictionaryGetValue(jd, CFSTR("YDensity"));
-                CFNumberRef ju = (CFNumberRef)CFDictionaryGetValue(jd, CFSTR("DensityUnit"));
-                if (jx && jy) {
-                    CFNumberGetValue(jx, kCFNumberIntType, &extra.jfifX);
-                    CFNumberGetValue(jy, kCFNumberIntType, &extra.jfifY);
-                    extra.jfifUnit = 0;
-                    if (ju) CFNumberGetValue(ju, kCFNumberIntType, &extra.jfifUnit);
-                    extra.hasJFIF = YES;
+        CFMutableDictionaryRef props = NULL;
+        CFDictionaryRef sp = CGImageSourceCopyPropertiesAtIndex(source, 0, NULL);
+        if (sp) { props = [(NSDictionary *)sp mutableCopy]; CFRelease(sp); }
+        if (!props) props = [[NSMutableDictionary alloc] init];
+        if (co.hasMd) {
+            f84exifextra extra;
+            int mo = f84_extra_from_metadata((CGImageMetadataRef)CFDictionaryGetValue(options, kCGImageDestinationMetadata), &extra);
+            (void)mo;
+            if (!co.merge) {
+                CFMutableDictionaryRef td = [[NSMutableDictionary alloc] init];
+                CGImageMetadataRef md = (CGImageMetadataRef)CFDictionaryGetValue(options, kCGImageDestinationMetadata);
+                CFArrayRef tags = md ? CGImageMetadataCopyTags(md) : NULL;
+                if (tags) {
+                    for (CFIndex i = 0; i < CFArrayGetCount(tags); i++) {
+                        CGImageMetadataTagRef tg = (CGImageMetadataTagRef)CFArrayGetValueAtIndex(tags, i);
+                        CFStringRef px = CGImageMetadataTagCopyPrefix(tg), nm = CGImageMetadataTagCopyName(tg);
+                        CFTypeRef vv = CGImageMetadataTagCopyValue(tg);
+                        char pb[64] = "", nb[128] = "";
+                        if (px) CFStringGetCString(px, pb, sizeof pb, kCFStringEncodingUTF8);
+                        if (nm) CFStringGetCString(nm, nb, sizeof nb, kCFStringEncodingUTF8);
+                        if (!strcmp(pb, "tiff") && vv && CFGetTypeID(vv) == CFStringGetTypeID()) {
+                            char vb[256] = "";
+                            CFStringGetCString((CFStringRef)vv, vb, sizeof vb, kCFStringEncodingUTF8);
+                            NSString *key = [NSString stringWithUTF8String:nb];
+                            if (!strcmp(nb, "Orientation")) [td setObject:[NSNumber numberWithInt:atoi(vb)] forKey:key];
+                            else [td setObject:[NSString stringWithUTF8String:vb] forKey:key];
+                        }
+                        if (px) CFRelease(px); if (nm) CFRelease(nm); if (vv) CFRelease(vv);
+                    }
+                    CFRelease(tags);
                 }
+                [props removeObjectForKey:@"{Exif}"];
+                [props removeObjectForKey:@"{GPS}"];
+                [props removeObjectForKey:@"{IPTC}"];
+                [props removeObjectForKey:@"{JFIF}"];
+                [props setObject:td forKey:@"{TIFF}"];
+                [td release];
             }
-            if (sp) CFRelease(sp);
         }
-        dest_add_image_meta(w, img, NULL, &extra, orient);
+        if (co.hasOrient || co.hasDT) {
+            NSMutableDictionary *td = [[(NSDictionary *)[props objectForKey:@"{TIFF}"] mutableCopy] autorelease];
+            if (!td) td = [NSMutableDictionary dictionary];
+            if (co.hasOrient) [td setObject:[NSNumber numberWithInt:co.orient] forKey:@"Orientation"];
+            if (co.hasDT) [td setObject:[NSString stringWithUTF8String:co.dtStr] forKey:@"DateTime"];
+            [props setObject:td forKey:@"{TIFF}"];
+            if (co.hasDT) {
+                NSMutableDictionary *ed = [[(NSDictionary *)[props objectForKey:@"{Exif}"] mutableCopy] autorelease];
+                if (!ed) ed = [NSMutableDictionary dictionary];
+                [ed setObject:[NSString stringWithUTF8String:co.dtStr] forKey:@"DateTimeOriginal"];
+                [props setObject:ed forKey:@"{Exif}"];
+            }
+        }
+        if (co.exclGPS) { [props removeObjectForKey:@"{GPS}"]; }
+        O2ImageDestinationAddImage((O2ImageDestinationRef)dst, (O2ImageRef)img, (CFDictionaryRef)props);
         CGImageRelease(img);
-        return CGImageDestinationFinalize(dst);
+        [props release];
+        return O2ImageDestinationFinalize((O2ImageDestinationRef)dst) ? true : false;
     }
-    /* no metadata requested: host copies the encoded data verbatim */
-    id sw = (id)source;
-    if (![sw respondsToSelector:@selector(f84RawData)]) {
-        EDEN_UNIMPL_LOG("ImageIO", CGImageDestinationCopyImageSource);
-        return false;
+    /* Wrapper destinations (JPEG/PNG/GIF). */
+    CFDataRef raw = f96_source_raw(source);
+    BOOL haveRaw = raw && CFDataGetLength(raw) > 0;
+    BOOL ok = false;
+    if (!co.hasOpts) {
+        /* host copies the encoded data verbatim */
+        if (!haveRaw) { EDEN_UNIMPL_LOG("ImageIO", CGImageDestinationCopyImageSource); if (raw) CFRelease(raw); return false; }
+        w->_finalized = YES;
+        if (!w->_added) w->_added = 1;
+        ok = [w sinkPut:(CFMutableDataRef)raw];
+        if (raw) CFRelease(raw);
+        if (w->_file) { fclose(w->_file); w->_file = NULL; }
+        return ok ? true : false;
     }
-    typedef CFDataRef (*f84RawFn)(id, SEL);
-    CFDataRef raw = ((f84RawFn)[sw methodForSelector:@selector(f84RawData)])(sw, @selector(f84RawData));
-    if (!raw || CFDataGetLength(raw) == 0) { if (raw) CFRelease(raw); return false; }
-    w->_finalized = YES;
-    if (!w->_added) w->_added = 1;
-    BOOL ok = [w sinkPut:(CFMutableDataRef)raw];
-    CFRelease(raw);
-    if (w->_file) { fclose(w->_file); w->_file = NULL; }
-    return ok ? true : false;
+    CGImageMetadataRef mdObj = co.hasMd ? (CGImageMetadataRef)CFDictionaryGetValue(options, kCGImageDestinationMetadata) : NULL;
+    if (w->_mode == F29MODE_JPEG) {
+        if (co.hasMd && !co.merge) {
+            if (co.exclXMP) {
+                CGImageRef img = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+                if (!img) { if (raw) CFRelease(raw); return false; }
+                dest_add_image_meta(w, img, NULL, NULL, 0);
+                CGImageRelease(img);
+                if (raw) CFRelease(raw);
+                return CGImageDestinationFinalize(dst);
+            }
+            CGImageRef img = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+            if (!img) { if (raw) CFRelease(raw); return false; }
+            f84exifextra extra;
+            int orient = f84_extra_from_metadata(mdObj, &extra);
+            {
+                CFDictionaryRef sp = CGImageSourceCopyPropertiesAtIndex(source, 0, NULL);
+                CFDictionaryRef jd = sp ? (CFDictionaryRef)CFDictionaryGetValue(sp, CFSTR("{JFIF}")) : NULL;
+                if (jd) {
+                    CFNumberRef jx = (CFNumberRef)CFDictionaryGetValue(jd, CFSTR("XDensity"));
+                    CFNumberRef jy = (CFNumberRef)CFDictionaryGetValue(jd, CFSTR("YDensity"));
+                    CFNumberRef ju = (CFNumberRef)CFDictionaryGetValue(jd, CFSTR("DensityUnit"));
+                    if (jx && jy) {
+                        CFNumberGetValue(jx, kCFNumberIntType, &extra.jfifX);
+                        CFNumberGetValue(jy, kCFNumberIntType, &extra.jfifY);
+                        extra.jfifUnit = 0;
+                        if (ju) CFNumberGetValue(ju, kCFNumberIntType, &extra.jfifUnit);
+                        extra.hasJFIF = YES;
+                    }
+                }
+                if (sp) CFRelease(sp);
+            }
+            if (w->_jpegXMP) { CFRelease(w->_jpegXMP); w->_jpegXMP = NULL; }
+            w->_jpegXMP = CGImageMetadataCreateXMPData(mdObj, NULL);
+            dest_add_image_meta(w, img, NULL, &extra, orient);
+            CGImageRelease(img);
+            if (raw) CFRelease(raw);
+            return CGImageDestinationFinalize(dst);
+        }
+        if (!haveRaw) { EDEN_UNIMPL_LOG("ImageIO", CGImageDestinationCopyImageSource); return false; }
+        CFMutableDataRef out = NULL;
+        if (co.hasMd && co.merge) {
+            CGImageMetadataRef srcMd = CGImageSourceCopyMetadataAtIndex(source, 0, NULL);
+            CGMutableImageMetadataRef merged = f96_merged_metadata(srcMd, mdObj, co.exclGPS, source);
+            if (srcMd) CFRelease(srcMd);
+            CFDataRef xmp = NULL;
+            if (!co.exclXMP && merged) xmp = CGImageMetadataCreateXMPData(merged, NULL);
+            f84exifextra extra;
+            f84_extra_from_metadata(mdObj, &extra);
+            const char *dto = (co.exclXMP || !extra.hasDTO) ? NULL : extra.dto;
+            out = f96_jpeg_surgery(raw, 0, NULL, dto, co.exclGPS, co.exclXMP, xmp, co.exclXMP);
+            if (xmp) CFRelease(xmp);
+            if (merged) CFRelease(merged);
+        } else if (co.exclXMP && !co.hasDT && !co.hasOrient) {
+            /* strip everything: plain re-encode with no metadata */
+            CGImageRef img = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+            if (!img) { if (raw) CFRelease(raw); return false; }
+            dest_add_image_meta(w, img, NULL, NULL, 0);
+            CGImageRelease(img);
+            if (raw) CFRelease(raw);
+            return CGImageDestinationFinalize(dst);
+        } else if (co.exclGPS && !co.hasMd && !co.hasDT && !co.hasOrient && !co.exclXMP) {
+            /* host: XMP-only rewrite without GPS */
+            CGImageMetadataRef srcMd = CGImageSourceCopyMetadataAtIndex(source, 0, NULL);
+            CGMutableImageMetadataRef stripped = srcMd ? CGImageMetadataCreateMutableCopy(srcMd) : NULL;
+            if (srcMd) CFRelease(srcMd);
+            if (stripped) f96_remove_gps_tags(stripped);
+            w->_jpegXMP = stripped ? CGImageMetadataCreateXMPData(stripped, NULL) : NULL;
+            if (stripped) CFRelease(stripped);
+            CGImageRef img = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+            if (!img) { if (raw) CFRelease(raw); if (w->_jpegXMP) { CFRelease(w->_jpegXMP); w->_jpegXMP = NULL; } return false; }
+            f84exifextra noextra; memset(&noextra, 0, sizeof noextra);
+            dest_add_image_meta(w, img, NULL, &noextra, 0);
+            CGImageRelease(img);
+            if (raw) CFRelease(raw);
+            return CGImageDestinationFinalize(dst);
+        } else {
+            out = f96_jpeg_surgery(raw, co.hasOrient ? co.orient : 0, (co.hasDT && !co.hasOrient) ? co.dtStr : NULL, (co.hasDT && !co.hasOrient) ? co.dtStr : NULL, co.exclGPS, co.exclXMP, NULL, NO); /* host: Orientation wins over DateTime */
+        }
+        if (!out) { EDEN_UNIMPL_LOG("ImageIO", CGImageDestinationCopyImageSource); if (raw) CFRelease(raw); return false; }
+        w->_finalized = YES;
+        if (!w->_added) w->_added = 1;
+        ok = [w sinkPut:out];
+        CFRelease(out);
+        if (w->_file) { fclose(w->_file); w->_file = NULL; }
+        if (raw) CFRelease(raw);
+        return ok ? true : false;
+    }
+    if (w->_mode == F29MODE_TIFF) {
+        if (!haveRaw) { EDEN_UNIMPL_LOG("ImageIO", CGImageDestinationCopyImageSource); return false; }
+        CFMutableDataRef out = f96_tiff_file_patch(raw, co.hasOrient ? co.orient : 0, (co.hasDT && !co.hasOrient) ? co.dtStr : NULL, (co.hasMd && !co.merge) ? mdObj : NULL);
+        if (raw) CFRelease(raw);
+        if (!out) {
+            CGImageRef img = CGImageSourceCreateImageAtIndex(source, 0, NULL);
+            if (!img) return false;
+            CFDictionaryRef sp = CGImageSourceCopyPropertiesAtIndex(source, 0, NULL);
+            CFMutableDictionaryRef props = sp ? [(NSDictionary *)sp mutableCopy] : [[NSMutableDictionary alloc] init];
+            if (sp) CFRelease(sp);
+            if (co.hasOrient || co.hasDT) {
+                NSMutableDictionary *td = [[(NSDictionary *)[props objectForKey:@"{TIFF}"] mutableCopy] autorelease];
+                if (!td) td = [NSMutableDictionary dictionary];
+                if (co.hasOrient) [td setObject:[NSNumber numberWithInt:co.orient] forKey:@"Orientation"];
+                if (co.hasDT && !co.hasOrient) [td setObject:[NSString stringWithUTF8String:co.dtStr] forKey:@"DateTime"];
+                [props setObject:td forKey:@"{TIFF}"];
+            }
+            if (co.exclGPS) [props removeObjectForKey:@"{GPS}"];
+            dest_add_image_meta(w, img, (CFDictionaryRef)props, NULL, co.hasOrient ? co.orient : 0);
+            CGImageRelease(img);
+            [props release];
+            return CGImageDestinationFinalize(dst);
+        }
+        w->_finalized = YES;
+        if (!w->_added) w->_added = 1;
+        ok = [w sinkPut:out];
+        CFRelease(out);
+        if (w->_file) { fclose(w->_file); w->_file = NULL; }
+        return ok ? true : false;
+    }
+    if (w->_mode == F29MODE_PNG) {
+        if (!haveRaw) { EDEN_UNIMPL_LOG("ImageIO", CGImageDestinationCopyImageSource); return false; }
+        CFMutableDataRef out = f96_png_surgery(raw, co.hasOrient ? co.orient : 0, co.exclGPS, co.exclXMP, co.hasMd);
+        if (raw) CFRelease(raw);
+        if (!out) { EDEN_UNIMPL_LOG("ImageIO", CGImageDestinationCopyImageSource); return false; }
+        w->_finalized = YES;
+        if (!w->_added) w->_added = 1;
+        ok = [w sinkPut:out];
+        CFRelease(out);
+        if (w->_file) { fclose(w->_file); w->_file = NULL; }
+        return ok ? true : false;
+    }
+    if (raw) CFRelease(raw);
+    EDEN_UNIMPL_LOG("ImageIO", CGImageDestinationCopyImageSource);
+    return false;
 }
 
 void CGImageDestinationAddAuxiliaryDataInfo(CGImageDestinationRef dst, CFStringRef auxiliaryImageDataType, CFDictionaryRef auxiliaryDataInfoDictionary)

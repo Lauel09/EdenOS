@@ -122,13 +122,13 @@ static int32_t f84_animate_with_source(CGImageSourceRef source, CFDictionaryRef 
     st->_calls = 0;
     if (options) {
         CFNumberRef n = (CFNumberRef)CFDictionaryGetValue(options, kCGImageAnimationStartIndex);
-        if (n) { long v = 0; CFNumberGetValue(n, kCFNumberLongType, &v); st->_hasStart = YES; if (v > 0) st->_startIndex = (size_t)v; }
+        if (n) { long v = 0; CFNumberGetValue(n, kCFNumberLongType, &v); if (v >= 0) { st->_hasStart = YES; st->_startIndex = (size_t)v; } }
         n = (CFNumberRef)CFDictionaryGetValue(options, kCGImageAnimationLoopCount);
         if (n) {
             long plays = 1;
             CFNumberGetValue(n, kCFNumberLongType, &plays);
-            if (plays < 1) plays = 1;
-            st->_framesLeft = plays * (long)count;
+            if (plays == 0) plays = 1;
+            if (plays > 0) st->_framesLeft = plays * (long)count;
         }
     }
     double firstDelay = f84_frame_delay(source, st->_startIndex % count);
@@ -139,7 +139,8 @@ static int32_t f84_animate_with_source(CGImageSourceRef source, CFDictionaryRef 
 
 int32_t CGAnimateImageDataWithBlock(CFDataRef data, CFDictionaryRef options, CGImageSourceAnimationBlock block)
 {
-    if (!data || !block) return -22140;
+    if (!data) return -50;
+    if (!block) return -22140;
     CGImageSourceRef source = CGImageSourceCreateWithData(data, NULL);
     if (!source) return -22141;
     int32_t rc = f84_animate_with_source(source, options, block);
