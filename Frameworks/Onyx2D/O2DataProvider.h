@@ -8,6 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/NSObject.h>
 #import <Foundation/NSRange.h>
+#import <CoreFoundation/CFURL.h>
 #import <Onyx2D/O2Geometry.h>
 
 @class NSData, NSInputStream, NSURL;
@@ -56,7 +57,7 @@ typedef struct {
     O2DataProviderDirectCallbacks _directCallbacks;
 }
 
-- initWithURL:(NSURL *)url;
+- initWithURL:(CFURLRef)url;
 - initWithBytes:(const void *)bytes length:(size_t)length;
 - initWithData:(NSData *)data;
 - initWithDirectInfo:(void *)info size:(off_t)size callbacks:(const O2DataProviderDirectCallbacks *)callbacks;
@@ -64,7 +65,10 @@ typedef struct {
 
 O2DataProviderRef O2DataProviderCreateWithData(void *info, const void *data, size_t size, O2DataProviderReleaseDataCallback releaseCallback);
 O2DataProviderRef O2DataProviderCreateWithCFData(CFDataRef data);
-O2DataProviderRef O2DataProviderCreateWithURL(NSURL *url);
+O2DataProviderRef O2DataProviderCreateWithURL(CFURLRef url);
+/* File URLs only: the guest CFURL is not an NSURL, so URL handling must
+   stay on CF APIs.  Returns NO for a non-file URL or an unrepresentable path. */
+BOOL O2URLGetFileSystemPath(CFURLRef url, char *buffer, size_t bufferSize);
 O2DataProviderRef O2DataProviderCreateWithFilename(const char *pathCString);
 O2DataProviderRef O2DataProviderCreateDirect(void *info, off_t size, const O2DataProviderDirectCallbacks *callbacks);
 O2DataProviderRef O2DataProviderCreateSequential(void *info, const O2DataProviderSequentialCallbacks *callbacks);

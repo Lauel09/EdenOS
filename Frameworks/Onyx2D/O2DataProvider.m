@@ -12,7 +12,79 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSStream.h>
 #import <Foundation/NSURL.h>
 #import <Foundation/NSValue.h>
+#import <CoreFoundation/CFString.h>
+#import <limits.h>
+#import <stdio.h>
 #import <string.h>
+
+static int O2HexValue(char c) {
+   if (c >= '0' && c <= '9') return c - '0';
+   if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+   if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+   return -1;
+}
+
+BOOL O2URLGetFileSystemPath(CFURLRef url, char *buffer, size_t bufferSize) {
+   CFStringRef scheme;
+   CFStringRef path;
+   BOOL result;
+
+   if (url == NULL || buffer == NULL || bufferSize == 0)
+      return NO;
+
+   scheme = CFURLCopyScheme(url);
+   if (scheme == NULL)
+      return NO;
+   result = (CFStringCompare(scheme, CFSTR("file"), kCFCompareCaseInsensitive) == kCFCompareEqualTo);
+   CFRelease(scheme);
+   if (!result)
+      return NO;
+
+   /* CFURLCopyPath first: CFURLCopyFileSystemPath takes the canonical-file
+      fast path, which faults on CFURLCreate... URLs in the guest. */
+   path = CFURLCopyPath(url);
+   if (path == NULL)
+      path = CFURLCopyFileSystemPath(url, kCFURLPOSIXPathStyle);
+   if (path == NULL)
+      return NO;
+   result = CFStringGetCString(path, buffer, bufferSize, kCFStringEncodingUTF8);
+   CFRelease(path);
+   if (!result)
+      return NO;
+
+   {
+    char *read = buffer;
+    char *write = buffer;
+
+    while (*read != 0) {
+     int high = (read[0] == '%') ? O2HexValue(read[1]) : -1;
+     int low = (high >= 0) ? O2HexValue(read[2]) : -1;
+
+     if (high >= 0 && low >= 0) {
+      *write++ = (char)(high * 16 + low);
+      read += 3;
+     } else
+      *write++ = *read++;
+    }
+    *write = 0;
+   }
+   return YES;
+}
+
+static NSData *O2DataWithContentsOfFile(const char *path) {
+   FILE *file = fopen(path, "rb");
+   NSMutableData *data;
+   unsigned char bytes[8192];
+   size_t length;
+
+   if (file == NULL)
+      return nil;
+   data = [NSMutableData data];
+   while ((length = fread(bytes, 1, sizeof bytes, file)) > 0)
+    [data appendBytes:bytes length:length];
+   fclose(file);
+   return data;
+}
 
 @implementation O2DataProvider
 
@@ -44,13 +116,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
    return self;
 }
 
--initWithURL:(NSURL *)url {
-   NSData *data=[[NSData alloc] initWithContentsOfURL:url];
-   id      result=[self initWithData:data];
-   
-   [data release];
-   
-   return result;
+-initWithURL:(CFURLRef)url {
+   char path[PATH_MAX];
+   NSData *data;
+
+   if (!O2URLGetFileSystemPath(url, path, sizeof path)) {
+    NSLog(@"[EDEN-UNIMPL] O2DataProvider initWithURL: only file URLs are supported");
+    [self release];
+    return nil;
+   }
+   if ((data = O2DataWithContentsOfFile(path)) == nil) {
+    [self release];
+    return nil;
+   }
+   return [self initWithData:data];
 }
 
 -initWithDirectInfo:(void *)info size:(off_t)size callbacks:(const O2DataProviderDirectCallbacks *)callbacks {
@@ -81,7 +160,7 @@ O2DataProviderRef O2DataProviderCreateWithCFData(CFDataRef data) {
    return [[O2DataProvider alloc] initWithData:(NSData *)data];
 }
 
-O2DataProviderRef O2DataProviderCreateWithURL(NSURL *url) {
+O2DataProviderRef O2DataProviderCreateWithURL(CFURLRef url) {
    return [[O2DataProvider alloc] initWithURL:url];
 }
 

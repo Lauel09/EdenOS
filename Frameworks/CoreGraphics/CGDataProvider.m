@@ -23,7 +23,7 @@ CGDataProviderRef CGDataProviderCreateWithCFData(CFDataRef data) {
 }
 
 CGDataProviderRef CGDataProviderCreateWithURL(CFURLRef url) {
-   return O2DataProviderCreateWithURL((NSURL *)url);
+   return O2DataProviderCreateWithURL(url);
 }
 
 CGDataProviderRef CGDataProviderCreateWithFilename(const char *filename) {

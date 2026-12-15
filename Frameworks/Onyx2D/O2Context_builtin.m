@@ -246,6 +246,28 @@ static void O2CompositeHardShadow(O2Surface *dst,O2Surface *src,O2ColorRef color
     O2ColorRelease(shadowColor);
    }
 
+   if(shadowState->_alpha<1.0f && O2ImageGetBitsPerComponent(_surface)==8){
+    O2Surface *layerSurface=O2LayerGetSurface(layer);
+    size_t lw=O2ImageGetWidth(layerSurface),lh=O2ImageGetHeight(layerSurface);
+    unsigned alpha=(unsigned)(shadowState->_alpha*255.0f+0.5f);
+    O2argb8u *row=__builtin_alloca(lw*sizeof(O2argb8u));
+    size_t x,y;
+
+    for(y=0;y<lh;y++){
+     O2argb8u *span=layerSurface->_read_argb8u(layerSurface,0,(int)y,row,(int)lw);
+
+     if(span==NULL)
+      span=row;
+     for(x=0;x<lw;x++){
+      row[x].a=(uint8_t)(((unsigned)span[x].a*alpha+127)/255);
+      row[x].r=(uint8_t)(((unsigned)span[x].r*alpha+127)/255);
+      row[x].g=(uint8_t)(((unsigned)span[x].g*alpha+127)/255);
+      row[x].b=(uint8_t)(((unsigned)span[x].b*alpha+127)/255);
+     }
+     O2SurfaceWriteSpan_argb8u_PRE(layerSurface,0,(int)y,row,(int)lw);
+    }
+   }
+
    O2ContextDrawLayerInRect(self,O2RectMake(0,0,size.width,size.height),layer);
    O2LayerRelease(layer);
 }
@@ -276,20 +298,57 @@ void O2ContextDeviceClipToEvenOddPath_builtin(O2Context_builtin *self,O2Path *pa
    O2ContextClipViewportToPath(self,path);
 }
 
+static uint8_t O2SampleMaskGray(O2Image *image,int x,int y) {
+   uint8_t value=0;
+   int width=(int)O2ImageGetWidth(image),height=(int)O2ImageGetHeight(image);
+
+   if(width<=0 || height<=0)
+    return 0;
+   if(x<0) x=0;
+   if(y<0) y=0;
+   if(x>=width) x=width-1;
+   if(y>=height) y=height-1;
+   if(image->_read_a8u!=NULL)
+    image->_read_a8u(image,x,y,&value,1);
+   else
+    O2Image_read_a8u_src_argb8u(image,x,y,&value,1);
+   return value;
+}
+
+static void O2RenderClipMaskSurface(O2Surface *surface,O2Image *mask,O2Rect rect,O2AffineTransform transform) {
+   size_t width=O2ImageGetWidth(surface),height=O2ImageGetHeight(surface);
+   int imageWidth=(int)O2ImageGetWidth(mask),imageHeight=(int)O2ImageGetHeight(mask);
+   O2AffineTransform inverse=O2AffineTransformInvert(transform);
+   O2argb8u *row=__builtin_alloca(width*sizeof(O2argb8u));
+   size_t x,y;
+
+   if(imageWidth<=0 || imageHeight<=0 || rect.size.width<=0 || rect.size.height<=0)
+    return;
+
+   for(y=0;y<height;y++){
+    for(x=0;x<width;x++){
+     O2Point userPoint=O2PointApplyAffineTransform(O2PointMake((O2Float)x+0.5f,(O2Float)y+0.5f),inverse);
+     double fx=((double)userPoint.x-(double)rect.origin.x)/(double)rect.size.width*(double)imageWidth-0.5;
+     double fy=(double)imageHeight-1.0-(((double)userPoint.y-(double)rect.origin.y)/(double)rect.size.height*(double)imageHeight-0.5);
+     int x0=(int)floor(fx),y0=(int)floor(fy);
+     double tx=fx-(double)x0,ty=fy-(double)y0;
+     double top=(double)O2SampleMaskGray(mask,x0,y0)*(1.0-tx)+(double)O2SampleMaskGray(mask,x0+1,y0)*tx;
+     double bottom=(double)O2SampleMaskGray(mask,x0,y0+1)*(1.0-tx)+(double)O2SampleMaskGray(mask,x0+1,y0+1)*tx;
+     double value=top*(1.0-ty)+bottom*ty;
+     uint8_t gray=(uint8_t)(value+0.5);
+
+     row[x].a=gray; row[x].r=gray; row[x].g=gray; row[x].b=gray;
+    }
+    O2SurfaceWriteSpan_argb8u_PRE(surface,0,(int)y,row,(int)width);
+   }
+}
+
 -(void)clipToState:(O2ClipState *)clipState {
    O2GState *gState=O2ContextCurrentGState(self);
    NSArray *phases=[O2GStateClipState(gState) clipPhases];
    int      i,count=[phases count];
-   BOOL     hasMaskPhase=NO;
 
    O2ContextDeviceClipReset_builtin(self);
-
-   for(i=0;i<count;i++){
-    O2ClipPhase *phase=[phases objectAtIndex:i];
-
-    if(O2ClipPhasePhaseType(phase)==O2ClipPhaseMask)
-     hasMaskPhase=YES;
-   }
 
    for(i=0;i<count;i++){
     O2ClipPhase *phase=[phases objectAtIndex:i];
@@ -315,7 +374,7 @@ void O2ContextDeviceClipToEvenOddPath_builtin(O2Context_builtin *self,O2Path *pa
 
    [_clipContext release];
    _clipContext=nil;
-   if(count>0 && !hasMaskPhase){
+   if(count>0){
     O2Surface *maskSurface=[self createSurfaceWithWidth:O2ImageGetWidth(_surface) height:O2ImageGetHeight(_surface)];
     size_t mw=O2ImageGetWidth(_surface), mh=O2ImageGetHeight(_surface);
 
@@ -323,6 +382,31 @@ void O2ContextDeviceClipToEvenOddPath_builtin(O2Context_builtin *self,O2Path *pa
     [maskSurface release];
     for(i=0;i<count;i++){
      O2ClipPhase *phase=[phases objectAtIndex:i];
+
+     if(O2ClipPhasePhaseType(phase)==O2ClipPhaseMask){
+      O2Surface *phaseSurface=[self createSurfaceWithWidth:mw height:mh];
+      O2argb8u *phBuf=__builtin_alloca(mw*sizeof(O2argb8u));
+      O2argb8u *outBuf=__builtin_alloca(mw*sizeof(O2argb8u));
+      size_t x,y;
+
+      O2RenderClipMaskSurface(phaseSurface,(O2Image *)O2ClipPhaseObject(phase),O2ClipPhaseRect(phase),O2ClipPhaseTransform(phase));
+      for(y=0;y<mh;y++){
+       O2argb8u *ph=phaseSurface->_read_argb8u(phaseSurface,0,(int)y,phBuf,(int)mw);
+       O2argb8u *msk=maskSurface->_read_argb8u(maskSurface,0,(int)y,outBuf,(int)mw);
+
+       if(ph==NULL) ph=phBuf;
+       if(msk==NULL) msk=outBuf;
+       for(x=0;x<mw;x++){
+        unsigned a=(i==0)?(unsigned)ph[x].a:(unsigned)((unsigned)msk[x].a*ph[x].a/255);
+
+        outBuf[x].a=a; outBuf[x].r=a; outBuf[x].g=a; outBuf[x].b=a;
+       }
+       O2SurfaceWriteSpan_argb8u_PRE(maskSurface,0,(int)y,outBuf,(int)mw);
+      }
+      [phaseSurface release];
+      continue;
+     }
+
      O2Context_builtin *targetCtx=_clipContext;
      O2Surface *targetSurface=maskSurface;
 

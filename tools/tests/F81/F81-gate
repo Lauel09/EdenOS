@@ -1,0 +1,47 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+# F81 gate: the guest probe output must equal the macOS host golden line by
+# line.  var lines are not gated; the first line reports a bitstring of which
+# var lines match the host exactly (1 = match), so one warm run measures all.
+probe=/usr/local/bin/f81-cgprobe
+gold=/usr/local/share/f81-cgprobe.host.txt
+act=/tmp/f81-act.$$
+raw=/tmp/f81-raw.$$
+err=/tmp/f81-err.$$
+trap 'rm -f "$act" "$raw" "$err"' EXIT INT TERM
+if [ ! -x "$probe" ] || [ ! -f "$gold" ]; then
+    echo "F81-GATE FAIL missing probe or golden"
+    exit 1
+fi
+rc=0
+"$probe" > "$raw" 2>"$err" || rc=$?
+grep -v '^F81-CGPROBE' "$raw" | awk 'NF' > "$act" || true
+awk -v act="$act" -v rc="$rc" '
+BEGIN { while ((getline l < act) > 0) A[++n] = l; eqs = "" }
+$0 ~ /^(F81-CGPROBE|$)/ { next }
+{ G[++m] = $0 }
+END {
+    bad = 0
+    if (m != n) {
+        printf "F81-GATE LINE host=%d guest=%d\n", m, n
+        if (n < m) printf "F81-GATE STOPPED before host line %d [%s]\n", n + 1, G[n + 1]
+        bad = 1
+    }
+    vi = 0
+    for (i = 1; i <= m && i <= n; i++) {
+        if (G[i] ~ /^var /) {
+            vi++
+            hg = substr(G[i], 5)
+            ag = (A[i] ~ /^var /) ? substr(A[i], 5) : A[i]
+            eqs = eqs (hg == ag ? "1" : "0")
+            continue
+        }
+        if (G[i] == A[i]) continue
+        printf "F81-GATE DIFF host=[%s] guest=[%s]\n", G[i], A[i]
+        bad = 1
+    }
+    printf "F81-MEASURE n=%d eq=%s\n", vi, eqs
+    printf "F81-CGPROBE probe-rc=%d\n", rc
+    if (bad) { print "F81-GATE FAIL"; exit 1 }
+    printf "F81-GATE PASS checks=%d\n", m - vi
+}' "$gold"

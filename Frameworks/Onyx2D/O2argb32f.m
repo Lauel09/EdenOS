@@ -27,6 +27,7 @@
  *-------------------------------------------------------------------*/
 
 #import <Onyx2D/O2argb32f.h>
+#import <math.h>
 
 /*-------------------------------------------------------------------*//*!
 * \brief	Applies paint, image drawing, masking and blending at pixel (x,y).
@@ -198,35 +199,88 @@ void O2BlendSpanScreen_ffff(O2argb32f *src,O2argb32f *dst,int length){
    }
 }
 
-void O2BlendSpanOverlay_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
+
+static inline O2Float O2BlendUnpremult(O2Float component,O2Float alpha) {
+   return (alpha>0.0f)?component/alpha:0.0f;
+}
+
+static inline O2Float O2BlendComposite(O2Float sa,O2Float da,O2Float sc,O2Float dc,O2Float blend) {
+   return (1.0f-sa)*dc + (1.0f-da)*sc + sa*da*blend;
+}
+
+static inline O2Float O2BlendLum(O2Float r,O2Float g,O2Float b) {
+   return 0.3f*r + 0.59f*g + 0.11f*b;
+}
+
+static inline O2Float O2BlendSat(O2Float r,O2Float g,O2Float b) {
+   O2Float mx=RI_MAX(r,RI_MAX(g,b));
+   O2Float mn=RI_MIN(r,RI_MIN(g,b));
+   return mx-mn;
+}
+
+static void O2BlendSetSat(O2Float c[3],O2Float saturation) {
+   O2Float mn=RI_MIN(c[0],RI_MIN(c[1],c[2]));
+   O2Float mx=RI_MAX(c[0],RI_MAX(c[1],c[2]));
    int i;
-   
+
+   if(mx>mn){
+    O2Float mid=0.0f;
+    for(i=0;i<3;i++)
+     if(c[i]!=mn && c[i]!=mx)
+      mid=c[i];
+    mid=((mid-mn)*saturation)/(mx-mn);
+    for(i=0;i<3;i++){
+     if(c[i]==mx)
+      c[i]=saturation;
+     else if(c[i]==mn)
+      c[i]=0.0f;
+     else
+      c[i]=mid;
+    }
+   } else {
+    c[0]=c[1]=c[2]=0.0f;
+   }
+}
+
+static void O2BlendSetLum(O2Float c[3],O2Float lum) {
+   O2Float delta=lum-O2BlendLum(c[0],c[1],c[2]);
+   O2Float mn,mx,l,cur;
+   int i;
+
+   for(i=0;i<3;i++)
+    c[i]+=delta;
+
+   mn=RI_MIN(c[0],RI_MIN(c[1],c[2]));
+   mx=RI_MAX(c[0],RI_MAX(c[1],c[2]));
+   l=O2BlendLum(c[0],c[1],c[2]);
+   if(mn<0.0f){
+    for(i=0;i<3;i++)
+     c[i]=l+((c[i]-l)*l)/(l-mn);
+   }
+   cur=O2BlendLum(c[0],c[1],c[2]);
+   mx=RI_MAX(c[0],RI_MAX(c[1],c[2]));
+   if(mx>1.0f){
+    for(i=0;i<3;i++)
+     c[i]=cur+((c[i]-cur)*(1.0f-cur))/(mx-cur);
+   }
+}
+
+void O2BlendSpanOverlay_ffff(O2argb32f *src,O2argb32f *dst,int length){
+   int i;
+
    for(i=0;i<length;i++){
     O2argb32f s=src[i];
     O2argb32f d=dst[i];
     O2argb32f r;
-    
-    O2Float max=RI_MAX(s.r,RI_MAX(s.g,s.b));
-    O2Float min=RI_MIN(s.r,RI_MIN(s.g,s.b));
-    O2Float lum=(max+min)/2*(1.0-d.a);
-    if(lum<=0.5)
-     r.r = s.r * (1.0f - d.a + d.r) + d.r * (1.0f - s.a);
-    else
-     r.r = s.r + d.r - s.r*d.r;
+    O2Float sc[3]={O2BlendUnpremult(s.r,s.a),O2BlendUnpremult(s.g,s.a),O2BlendUnpremult(s.b,s.a)};
+    O2Float dc[3]={O2BlendUnpremult(d.r,d.a),O2BlendUnpremult(d.g,d.a),O2BlendUnpremult(d.b,d.a)};
+    O2Float bc[3];
 
-    if(lum<=0.5)
-     r.g = s.g * (1.0f - d.a + d.g) + d.g * (1.0f - s.a);
-    else
-     r.g = s.g + d.g - s.g*d.g;
-        
-    if(lum<=0.5)
-     r.b = s.b * (1.0f - d.a + d.b) + d.b * (1.0f - s.a);
-    else
-     r.b = s.b + d.b - s.b*d.b;
-
-    r.a = s.a + d.a * (1.0f - s.a);
-
+    bc[0]=(dc[0]<=0.5f)?2.0f*dc[0]*sc[0]:1.0f-2.0f*(1.0f-dc[0])*(1.0f-sc[0]); bc[1]=(dc[1]<=0.5f)?2.0f*dc[1]*sc[1]:1.0f-2.0f*(1.0f-dc[1])*(1.0f-sc[1]); bc[2]=(dc[2]<=0.5f)?2.0f*dc[2]*sc[2]:1.0f-2.0f*(1.0f-dc[2])*(1.0f-sc[2]);
+    r.r=O2BlendComposite(s.a,d.a,s.r,d.r,bc[0]);
+    r.g=O2BlendComposite(s.a,d.a,s.g,d.g,bc[1]);
+    r.b=O2BlendComposite(s.a,d.a,s.b,d.b,bc[2]);
+    r.a=s.a+d.a*(1.0f-s.a);
     src[i]=r;
    }
 }
@@ -267,88 +321,78 @@ void O2BlendSpanLighten_ffff(O2argb32f *src,O2argb32f *dst,int length){
    }
 }
 void O2BlendSpanColorDodge_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
    int i;
-   
+
    for(i=0;i<length;i++){
     O2argb32f s=src[i];
     O2argb32f d=dst[i];
     O2argb32f r;
+    O2Float sc[3]={O2BlendUnpremult(s.r,s.a),O2BlendUnpremult(s.g,s.a),O2BlendUnpremult(s.b,s.a)};
+    O2Float dc[3]={O2BlendUnpremult(d.r,d.a),O2BlendUnpremult(d.g,d.a),O2BlendUnpremult(d.b,d.a)};
+    O2Float bc[3];
 
-    r.r=(s.r==1.0f)?1.0f:RI_MIN(1.0f,d.r/(1.0f-s.r));
-    r.g=(s.g==1.0f)?1.0f:RI_MIN(1.0f,d.g/(1.0f-s.g));
-    r.b=(s.b==1.0f)?1.0f:RI_MIN(1.0f,d.b/(1.0f-s.b));
-
-    r.a = s.a + d.a * (1.0f - s.a);
+    bc[0]=(dc[0]<=0.0f)?0.0f:(sc[0]>=1.0f)?1.0f:RI_MIN(1.0f,dc[0]/(1.0f-sc[0])); bc[1]=(dc[1]<=0.0f)?0.0f:(sc[1]>=1.0f)?1.0f:RI_MIN(1.0f,dc[1]/(1.0f-sc[1])); bc[2]=(dc[2]<=0.0f)?0.0f:(sc[2]>=1.0f)?1.0f:RI_MIN(1.0f,dc[2]/(1.0f-sc[2]));
+    r.r=O2BlendComposite(s.a,d.a,s.r,d.r,bc[0]);
+    r.g=O2BlendComposite(s.a,d.a,s.g,d.g,bc[1]);
+    r.b=O2BlendComposite(s.a,d.a,s.b,d.b,bc[2]);
+    r.a=s.a+d.a*(1.0f-s.a);
     src[i]=r;
    }
 }
 void O2BlendSpanColorBurn_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
    int i;
-   
+
    for(i=0;i<length;i++){
     O2argb32f s=src[i];
     O2argb32f d=dst[i];
     O2argb32f r;
+    O2Float sc[3]={O2BlendUnpremult(s.r,s.a),O2BlendUnpremult(s.g,s.a),O2BlendUnpremult(s.b,s.a)};
+    O2Float dc[3]={O2BlendUnpremult(d.r,d.a),O2BlendUnpremult(d.g,d.a),O2BlendUnpremult(d.b,d.a)};
+    O2Float bc[3];
 
-    r.r=(s.r==0)?0:1.0-RI_MIN(1.0,(1.0-d.r)/s.r);
-    r.g=(s.g==0)?0:1.0-RI_MIN(1.0,(1.0-d.g)/s.g);
-    r.b=(s.b==0)?0:1.0-RI_MIN(1.0,(1.0-d.b)/s.b);
-    r.a = s.a + d.a * (1.0f - s.a);
+    bc[0]=(dc[0]>=1.0f)?1.0f:(sc[0]<=0.0f)?0.0f:1.0f-RI_MIN(1.0f,(1.0f-dc[0])/sc[0]); bc[1]=(dc[1]>=1.0f)?1.0f:(sc[1]<=0.0f)?0.0f:1.0f-RI_MIN(1.0f,(1.0f-dc[1])/sc[1]); bc[2]=(dc[2]>=1.0f)?1.0f:(sc[2]<=0.0f)?0.0f:1.0f-RI_MIN(1.0f,(1.0f-dc[2])/sc[2]);
+    r.r=O2BlendComposite(s.a,d.a,s.r,d.r,bc[0]);
+    r.g=O2BlendComposite(s.a,d.a,s.g,d.g,bc[1]);
+    r.b=O2BlendComposite(s.a,d.a,s.b,d.b,bc[2]);
+    r.a=s.a+d.a*(1.0f-s.a);
     src[i]=r;
    }
 }
 void O2BlendSpanHardLight_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
    int i;
-   
+
    for(i=0;i<length;i++){
     O2argb32f s=src[i];
     O2argb32f d=dst[i];
-    O2argb32f r=d;
-    
+    O2argb32f r;
+    O2Float sc[3]={O2BlendUnpremult(s.r,s.a),O2BlendUnpremult(s.g,s.a),O2BlendUnpremult(s.b,s.a)};
+    O2Float dc[3]={O2BlendUnpremult(d.r,d.a),O2BlendUnpremult(d.g,d.a),O2BlendUnpremult(d.b,d.a)};
+    O2Float bc[3];
 
-    if(s.r<=0.5){
-     s.r*=2;
-     r.r = s.r * (1.0f - d.a + d.r) + d.r * (1.0f - s.a);
-    }
-    else {
-     s.r=2*s.r-1;
-     r.r = s.r + d.r - s.r*d.r;
-    }
-    
-    if(s.g<=0.5){
-     s.g*=2;
-     r.g = s.g * (1.0f - d.a + d.g) + d.g * (1.0f - s.a);
-    }
-    else {
-     s.g=2*s.g-1;
-     r.g = s.g + d.g - s.g*d.g;
-    }
-    
-    if(s.b<=0.5){
-     s.b*=2;
-     r.b = s.b * (1.0f - d.a + d.b) + d.b * (1.0f - s.a);
-    }
-    else {
-     s.b=2*s.b-1;
-     r.b = s.b + d.b - s.b*d.b;
-    }
-    
-    r.a = s.a + d.a * (1.0f - s.a);
+    bc[0]=(sc[0]<=0.5f)?2.0f*dc[0]*sc[0]:1.0f-2.0f*(1.0f-dc[0])*(1.0f-sc[0]); bc[1]=(sc[1]<=0.5f)?2.0f*dc[1]*sc[1]:1.0f-2.0f*(1.0f-dc[1])*(1.0f-sc[1]); bc[2]=(sc[2]<=0.5f)?2.0f*dc[2]*sc[2]:1.0f-2.0f*(1.0f-dc[2])*(1.0f-sc[2]);
+    r.r=O2BlendComposite(s.a,d.a,s.r,d.r,bc[0]);
+    r.g=O2BlendComposite(s.a,d.a,s.g,d.g,bc[1]);
+    r.b=O2BlendComposite(s.a,d.a,s.b,d.b,bc[2]);
+    r.a=s.a+d.a*(1.0f-s.a);
     src[i]=r;
    }
 }
 void O2BlendSpanSoftLight_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
    int i;
-   
+
    for(i=0;i<length;i++){
-    //O2argb32f s=src[i];
+    O2argb32f s=src[i];
     O2argb32f d=dst[i];
-    O2argb32f r=d;
-    
+    O2argb32f r;
+    O2Float sc[3]={O2BlendUnpremult(s.r,s.a),O2BlendUnpremult(s.g,s.a),O2BlendUnpremult(s.b,s.a)};
+    O2Float dc[3]={O2BlendUnpremult(d.r,d.a),O2BlendUnpremult(d.g,d.a),O2BlendUnpremult(d.b,d.a)};
+    O2Float bc[3];
+
+    bc[0]=(1.0f-2.0f*sc[0])*dc[0]*dc[0]+2.0f*sc[0]*dc[0]; bc[1]=(1.0f-2.0f*sc[1])*dc[1]*dc[1]+2.0f*sc[1]*dc[1]; bc[2]=(1.0f-2.0f*sc[2])*dc[2]*dc[2]+2.0f*sc[2]*dc[2];
+    r.r=O2BlendComposite(s.a,d.a,s.r,d.r,bc[0]);
+    r.g=O2BlendComposite(s.a,d.a,s.g,d.g,bc[1]);
+    r.b=O2BlendComposite(s.a,d.a,s.b,d.b,bc[2]);
+    r.a=s.a+d.a*(1.0f-s.a);
     src[i]=r;
    }
 }
@@ -385,66 +429,92 @@ void O2BlendSpanExclusion_ffff(O2argb32f *src,O2argb32f *dst,int length){
    }
 }
 void O2BlendSpanHue_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
+
    int i;
-   
+
    for(i=0;i<length;i++){
     O2argb32f s=src[i];
     O2argb32f d=dst[i];
     O2argb32f r;
-    
-    O2Float sh,ss,sl;
-    O2Float dh,ds,dl;
-        
-    RGBToHSL(s.r,s.g,s.b,&sh,&ss,&sl);
-    RGBToHSL(d.r,d.g,d.b,&dh,&ds,&dl);
-    HSLToRGB(sh,ds,dl,&r.r,&r.g,&r.b);
-    r.a = s.a + d.a * (1.0f - s.a);
+    O2Float sc[3]={O2BlendUnpremult(s.r,s.a),O2BlendUnpremult(s.g,s.a),O2BlendUnpremult(s.b,s.a)};
+    O2Float dc[3]={O2BlendUnpremult(d.r,d.a),O2BlendUnpremult(d.g,d.a),O2BlendUnpremult(d.b,d.a)};
+    O2Float bc[3]={sc[0],sc[1],sc[2]};
+
+    O2BlendSetSat(bc,O2BlendSat(dc[0],dc[1],dc[2]));
+    O2BlendSetLum(bc,O2BlendLum(dc[0],dc[1],dc[2]));
+    r.r=O2BlendComposite(s.a,d.a,s.r,d.r,bc[0]);
+    r.g=O2BlendComposite(s.a,d.a,s.g,d.g,bc[1]);
+    r.b=O2BlendComposite(s.a,d.a,s.b,d.b,bc[2]);
+    r.a=s.a+d.a*(1.0f-s.a);
     src[i]=r;
    }
+
 }
 void O2BlendSpanSaturation_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
+
    int i;
-   
+
    for(i=0;i<length;i++){
     O2argb32f s=src[i];
     O2argb32f d=dst[i];
     O2argb32f r;
-    
-    O2Float sh,ss,sl;
-    O2Float dh,ds,dl;
-        
-    RGBToHSL(s.r,s.g,s.b,&sh,&ss,&sl);
-    RGBToHSL(d.r,d.g,d.b,&dh,&ds,&dl);
-    HSLToRGB(dh,ss,dl,&r.r,&r.g,&r.b);
-    r.a = s.a + d.a * (1.0f - s.a);
+    O2Float sc[3]={O2BlendUnpremult(s.r,s.a),O2BlendUnpremult(s.g,s.a),O2BlendUnpremult(s.b,s.a)};
+    O2Float dc[3]={O2BlendUnpremult(d.r,d.a),O2BlendUnpremult(d.g,d.a),O2BlendUnpremult(d.b,d.a)};
+    O2Float bc[3]={sc[0],sc[1],sc[2]};
+
+    bc[0]=dc[0]; bc[1]=dc[1]; bc[2]=dc[2];
+    O2BlendSetSat(bc,O2BlendSat(sc[0],sc[1],sc[2]));
+    O2BlendSetLum(bc,O2BlendLum(dc[0],dc[1],dc[2]));
+    r.r=O2BlendComposite(s.a,d.a,s.r,d.r,bc[0]);
+    r.g=O2BlendComposite(s.a,d.a,s.g,d.g,bc[1]);
+    r.b=O2BlendComposite(s.a,d.a,s.b,d.b,bc[2]);
+    r.a=s.a+d.a*(1.0f-s.a);
     src[i]=r;
    }
+
 }
 void O2BlendSpanColor_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
+
    int i;
-   
+
    for(i=0;i<length;i++){
-    //O2argb32f s=src[i];
+    O2argb32f s=src[i];
     O2argb32f d=dst[i];
-    O2argb32f r=d;
-    
+    O2argb32f r;
+    O2Float sc[3]={O2BlendUnpremult(s.r,s.a),O2BlendUnpremult(s.g,s.a),O2BlendUnpremult(s.b,s.a)};
+    O2Float dc[3]={O2BlendUnpremult(d.r,d.a),O2BlendUnpremult(d.g,d.a),O2BlendUnpremult(d.b,d.a)};
+    O2Float bc[3]={sc[0],sc[1],sc[2]};
+
+    O2BlendSetLum(bc,O2BlendLum(dc[0],dc[1],dc[2]));
+    r.r=O2BlendComposite(s.a,d.a,s.r,d.r,bc[0]);
+    r.g=O2BlendComposite(s.a,d.a,s.g,d.g,bc[1]);
+    r.b=O2BlendComposite(s.a,d.a,s.b,d.b,bc[2]);
+    r.a=s.a+d.a*(1.0f-s.a);
     src[i]=r;
    }
+
 }
 void O2BlendSpanLuminosity_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
+
    int i;
-   
+
    for(i=0;i<length;i++){
-    //O2argb32f s=src[i];
+    O2argb32f s=src[i];
     O2argb32f d=dst[i];
-    O2argb32f r=d;
-    
+    O2argb32f r;
+    O2Float sc[3]={O2BlendUnpremult(s.r,s.a),O2BlendUnpremult(s.g,s.a),O2BlendUnpremult(s.b,s.a)};
+    O2Float dc[3]={O2BlendUnpremult(d.r,d.a),O2BlendUnpremult(d.g,d.a),O2BlendUnpremult(d.b,d.a)};
+    O2Float bc[3]={sc[0],sc[1],sc[2]};
+
+    bc[0]=dc[0]; bc[1]=dc[1]; bc[2]=dc[2];
+    O2BlendSetLum(bc,O2BlendLum(sc[0],sc[1],sc[2]));
+    r.r=O2BlendComposite(s.a,d.a,s.r,d.r,bc[0]);
+    r.g=O2BlendComposite(s.a,d.a,s.g,d.g,bc[1]);
+    r.b=O2BlendComposite(s.a,d.a,s.b,d.b,bc[2]);
+    r.a=s.a+d.a*(1.0f-s.a);
     src[i]=r;
    }
+
 }
 
 void O2BlendSpanClear_ffff(O2argb32f *src,O2argb32f *dst,int length){
@@ -607,21 +677,21 @@ void O2BlendSpanXOR_ffff(O2argb32f *src,O2argb32f *dst,int length){
 }
 
 void O2BlendSpanPlusDarker_ffff(O2argb32f *src,O2argb32f *dst,int length){
-// broken
    int i;
-   
+
    for(i=0;i<length;i++){
     O2argb32f s=src[i];
     O2argb32f d=dst[i];
     O2argb32f r;
-    
-#if 1
-// Doc.s say:  R = MAX(0, (1 - D) + (1 - S)). No workie.
-    r.r = RI_MAX(0,(1-d.r)+(1-s.r));
-    r.g = RI_MAX(0,(1-d.g)+(1-s.g));
-    r.b = RI_MAX(0,(1-d.b)+(1-s.b));
-    r.a = RI_MAX(0,(1-d.a)+(1-s.a));
-#endif
+    O2Float sc[3]={O2BlendUnpremult(s.r,s.a),O2BlendUnpremult(s.g,s.a),O2BlendUnpremult(s.b,s.a)};
+    O2Float dc[3]={O2BlendUnpremult(d.r,d.a),O2BlendUnpremult(d.g,d.a),O2BlendUnpremult(d.b,d.a)};
+    O2Float bc[3];
+
+    bc[0]=RI_MAX(0.0f,dc[0]+sc[0]-1.0f); bc[1]=RI_MAX(0.0f,dc[1]+sc[1]-1.0f); bc[2]=RI_MAX(0.0f,dc[2]+sc[2]-1.0f);
+    r.r=O2BlendComposite(s.a,d.a,s.r,d.r,bc[0]);
+    r.g=O2BlendComposite(s.a,d.a,s.g,d.g,bc[1]);
+    r.b=O2BlendComposite(s.a,d.a,s.b,d.b,bc[2]);
+    r.a=s.a+d.a*(1.0f-s.a);
     src[i]=r;
    }
 }

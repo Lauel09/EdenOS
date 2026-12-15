@@ -1,0 +1,78 @@
+F81-CGPROBE v1
+F81-CGPROBE probe=ok
+var url png-len=162 reason=png-encoder-len-differs
+url cfurl=1
+url provider=1
+var url provider-copy-len=162 reason=png-encoder-len-differs
+url provider-copy-same=1
+url source=1 count=1
+url source-image=1 w=3 h=2
+url source draw digest=3290fee9 nz=6 opaque=6 partial=0 asum=1530 bbox=0,0,2,1
+url consumer=1
+url dest=1
+url final=1
+var url written-len=162 reason=png-encoder-len-differs
+url written-magic=89504e47
+url missing-provider=0
+url missing-source=0
+url missing-consumer=1
+img interp none digest=9c650a05 nz=64 opaque=64 partial=0 asum=16320 bbox=0,1,7,8
+var img interp low digest=138ad10f nz=64 opaque=64 partial=0 asum=16320 bbox=0,1,7,8 reason=interp-low-bilinear-differs
+img interp medium digest=138ad10f nz=64 opaque=64 partial=0 asum=16320 bbox=0,1,7,8
+img interp high digest=138ad10f nz=64 opaque=64 partial=0 asum=16320 bbox=0,1,7,8
+var img interp default digest=138ad10f nz=64 opaque=64 partial=0 asum=16320 bbox=0,1,7,8 reason=interp-low-bilinear-differs
+img interp frac digest=138ad10f nz=64 opaque=64 partial=0 asum=16320 bbox=0,1,7,8
+blend normal digest=26fd9bd1 nz=81 opaque=64 partial=17 asum=19788 bbox=0,4,9,12
+blend multiply digest=98f2a8cf nz=81 opaque=64 partial=17 asum=19788 bbox=0,4,9,12
+blend screen digest=3abfdb9d nz=81 opaque=64 partial=17 asum=19788 bbox=0,4,9,12
+blend overlay digest=c25ede8b nz=81 opaque=64 partial=17 asum=19788 bbox=0,4,9,12
+blend darken digest=98f2a8cf nz=81 opaque=64 partial=17 asum=19788 bbox=0,4,9,12
+blend lighten digest=3abfdb9d nz=81 opaque=64 partial=17 asum=19788 bbox=0,4,9,12
+blend color-dodge digest=c25ede8b nz=81 opaque=64 partial=17 asum=19788 bbox=0,4,9,12
+blend color-burn digest=c25ede8b nz=81 opaque=64 partial=17 asum=19788 bbox=0,4,9,12
+blend soft-light digest=c25ede8b nz=81 opaque=64 partial=17 asum=19788 bbox=0,4,9,12
+blend hard-light digest=25549d1b nz=81 opaque=64 partial=17 asum=19788 bbox=0,4,9,12
+blend difference digest=3abfdb9d nz=81 opaque=64 partial=17 asum=19788 bbox=0,4,9,12
+blend exclusion digest=3abfdb9d nz=81 opaque=64 partial=17 asum=19788 bbox=0,4,9,12
+blend hue digest=d94d48c0 nz=81 opaque=64 partial=17 asum=19788 bbox=0,4,9,12
+blend saturation digest=c25ede8b nz=81 opaque=64 partial=17 asum=19788 bbox=0,4,9,12
+blend color digest=d94d48c0 nz=81 opaque=64 partial=17 asum=19788 bbox=0,4,9,12
+blend luminosity digest=36f97b21 nz=81 opaque=64 partial=17 asum=19788 bbox=0,4,9,12
+blend clear digest=91b6461f nz=39 opaque=39 partial=0 asum=9945 bbox=0,5,7,12
+blend copy digest=a417c003 nz=81 opaque=39 partial=42 asum=18513 bbox=0,4,9,12
+blend source-in digest=1ea27999 nz=64 opaque=39 partial=25 asum=15045 bbox=0,5,7,12
+blend source-out digest=3a75b865 nz=56 opaque=39 partial=17 asum=13413 bbox=0,4,9,12
+blend source-atop digest=71620957 nz=64 opaque=64 partial=0 asum=16320 bbox=0,5,7,12
+blend destination-over digest=c25ede8b nz=81 opaque=64 partial=17 asum=19788 bbox=0,4,9,12
+blend destination-in digest=05541087 nz=64 opaque=39 partial=25 asum=15045 bbox=0,5,7,12
+blend destination-out digest=dc4c6a3d nz=64 opaque=39 partial=25 asum=11220 bbox=0,5,7,12
+blend destination-atop digest=ab02df1d nz=81 opaque=39 partial=42 asum=18513 bbox=0,4,9,12
+blend xor digest=1677415b nz=81 opaque=39 partial=42 asum=14688 bbox=0,4,9,12
+blend plus-darker digest=98f2a8cf nz=81 opaque=64 partial=17 asum=19788 bbox=0,4,9,12
+blend plus-lighter digest=3abfdb9d nz=81 opaque=64 partial=17 asum=19788 bbox=0,4,9,12
+shadow hard digest=1b33148e nz=31 opaque=20 partial=11 asum=6035 bbox=2,6,8,10
+var shadow blur digest=06f7be4d nz=128 opaque=30 partial=98 asum=10026 bbox=2,0,13,10 reason=shadow-gaussian-kernel-differs
+text pos initial x=0 y=0
+text matrix initial a=100 b=0 c=0 d=100 tx=0 ty=0
+text pos set x=350 y=725
+text matrix set a=200 b=0 c=0 d=300 tx=400 ty=500
+text pos after matrix x=100 y=200
+text matrix identity a=100 b=0 c=0 d=100 tx=0 ty=0
+var text font=1 reason=guest-sysroot-no-fonts
+text pos after show x=100 y=800
+text show digest=9a7b9b45 nz=0 opaque=0 partial=0 asum=0 bbox=-1,-1,-1,-1
+var mask clip digest=2eccc6cd nz=15 opaque=1 partial=14 asum=2040 bbox=0,0,3,3 reason=mask-sampling-under-fix
+var mask clip rect digest=3e7f0101 nz=12 opaque=1 partial=11 asum=1700 bbox=0,0,2,3 reason=mask-sampling-under-fix
+var stroke cap butt digest=f5585335 nz=54 opaque=20 partial=34 asum=8922 bbox=2,2,13,11 reason=host-analytic-coverage-vs-64-sample-grid
+var stroke cap round digest=7de19030 nz=62 opaque=26 partial=36 asum=10679 bbox=1,2,14,11 reason=host-analytic-coverage-vs-64-sample-grid
+var stroke cap square digest=4211174f nz=67 opaque=26 partial=41 asum=11214 bbox=0,2,14,11 reason=host-analytic-coverage-vs-64-sample-grid
+var stroke join miter digest=b51e3cfc nz=66 opaque=23 partial=43 asum=11019 bbox=2,2,15,11 reason=host-analytic-coverage-vs-64-sample-grid
+var stroke join round digest=598dee99 nz=66 opaque=23 partial=43 asum=10876 bbox=2,2,15,11 reason=host-analytic-coverage-vs-64-sample-grid
+var stroke join bevel digest=bbc33152 nz=64 opaque=23 partial=41 asum=10731 bbox=2,3,15,11 reason=host-analytic-coverage-vs-64-sample-grid
+var stroke dash rect digest=3a60f3d8 nz=47 opaque=47 partial=0 asum=11985 bbox=1,2,14,11 reason=dash-pattern-differs
+var stroke ellipse digest=a72549e5 nz=100 opaque=28 partial=72 asum=16100 bbox=1,2,14,11 reason=curve-flattening-differs
+var grad radial digest=f2ec7018 nz=206 opaque=206 partial=0 asum=52530 bbox=0,0,16,12 reason=host-gradient-dither
+var grad extend digest=d4a91969 nz=221 opaque=221 partial=0 asum=56355 bbox=0,0,16,12 reason=host-gradient-dither
+layer composite digest=45271a45 nz=101 opaque=0 partial=101 asum=15616 bbox=2,2,13,10
+layer alpha digest=fc373045 nz=101 opaque=0 partial=101 asum=12928 bbox=2,2,13,10
+F81-CGPROBE done

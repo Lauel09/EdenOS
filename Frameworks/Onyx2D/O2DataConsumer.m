@@ -1,7 +1,10 @@
 #import <Onyx2D/O2DataConsumer.h>
+#import <Onyx2D/O2DataProvider.h>
 #import <Onyx2D/O2Exceptions.h>
 #import <Foundation/NSURL.h>
 #import <Foundation/NSFileManager.h>
+#import <limits.h>
+#import <stdio.h>
 
 @implementation O2DataConsumer
 
@@ -20,25 +23,16 @@ static void O2DataConsumerDataReleaseInfoCallback(void *info)
 
 static size_t O2DataConsumerFilePutBytesCallback(void *info, const void *buffer, size_t count)
 {
-	NSFileHandle *handle = (NSFileHandle *)info;
-	NSData *data = [NSData dataWithBytes:buffer length:count];
-	@try {
-		[handle writeData:data];
-	}
-	@catch (NSException * e) {
-		NSLog(@"%@: writing error : %@", handle, e);
-		count = 0;
-	}
-	@finally {
-	}
-	return count;
+	FILE *file = (FILE *)info;
+	size_t written = fwrite(buffer, 1, count, file);
+	return written;
 }
 
 static void O2DataConsumerFileReleaseInfoCallback(void *info)
 {
-	 NSFileHandle *handle = (NSFileHandle *)info;
-	 [handle closeFile];
-	 [handle release];
+	FILE *file = (FILE *)info;
+	if (file != NULL)
+		fclose(file);
 }
 
 
@@ -63,26 +57,25 @@ static void O2DataConsumerFileReleaseInfoCallback(void *info)
 	return [self initWithInfo:data callbacks:&callbacks];
 }
 
--initWithURL:(NSURL *)url 
+-initWithURL:(CFURLRef)url 
 {
-	if ([url isFileURL]) {
-		NSString *path = [url path];
-		// Create the file and get an handle on it
-		[[NSFileManager defaultManager] createFileAtPath:path contents:nil attributes:nil];
-		NSFileHandle *fileHandle = [NSFileHandle fileHandleForWritingAtPath:path];
-		
-		O2DataConsumerCallbacks callbacks = { 
-			O2DataConsumerFilePutBytesCallback,
-			O2DataConsumerFileReleaseInfoCallback
-		};
-		[fileHandle retain]; // Will be released by the release callback
-		return [self initWithInfo:fileHandle callbacks:&callbacks];
-	} else {
-		NSLog(@"O2DataConsumerCreateWithURL: %@ is not a file URL", url);
+	char path[PATH_MAX];
+	FILE *file;
+	O2DataConsumerCallbacks callbacks;
+
+	if (!O2URLGetFileSystemPath(url, path, sizeof path)) {
+		NSLog(@"[EDEN-UNIMPL] O2DataConsumer initWithURL: only file URLs are supported");
 		[self release];
 		return nil;
 	}
-	return self;
+	file = fopen(path, "wb");
+	if (file == NULL) {
+		[self release];
+		return nil;
+	}
+	callbacks.putBytes = O2DataConsumerFilePutBytesCallback;
+	callbacks.releaseConsumer = O2DataConsumerFileReleaseInfoCallback;
+	return [self initWithInfo:file callbacks:&callbacks];
 }
 
 -(void)dealloc {
@@ -115,7 +108,7 @@ O2DataConsumerRef O2DataConsumerCreateWithCFData(CFMutableDataRef data) {
 }
 
 O2DataConsumerRef O2DataConsumerCreateWithURL(CFURLRef url) {
-	return [[O2DataConsumer alloc] initWithURL:(NSURL *)url];
+	return [[O2DataConsumer alloc] initWithURL:url];
 }
 
 O2DataConsumerRef O2DataConsumerRetain(O2DataConsumerRef self) {
