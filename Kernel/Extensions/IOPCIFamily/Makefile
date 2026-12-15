@@ -58,7 +58,7 @@ CFLAGS.IOPCIDevice.o = -include${.CURDIR}/iig_shims.h
 # EXTERNAL_HEADERS/TargetConditionals.h:160).
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 # CONFIG_EMBEDDED matches the embedded BCM2837 kernel (OSMetaClass.h:161): vtable padding 0.
-CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_BCM2837 -DCONFIG_EMBEDDED \
+CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED \
 	-I${RAVYN_SDKROOT}/System/Library/Frameworks/Kernel.framework/Versions/A/PrivateHeaders \
 	-I${RAVYN_SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders \
 	-include IOKit/IOInterrupts.h

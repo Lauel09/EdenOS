@@ -91,7 +91,7 @@ CFLAGS := ${CFLAGS:N*fcntl.h}
 CFLAGS := ${CFLAGS:N*attr.h}
 # CONFIG_EMBEDDED + ravyn-arm64-embedded.h (TARGET_OS_IPHONE=1) match the embedded BCM2837 kernel (OSMetaClass.h:161/171): vtable padding 0.
 # ravyn-arm64-config.h (last -include) turns QUOTA off (the kernel has no quota option) and pre-includes hfs_encodings.h so its declarations survive TARGET_OS_IPHONE=1.
-CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_BCM2837 -DCONFIG_EMBEDDED \
+CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED \
 	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/ravyn-arm64-embedded.h \
 	-include sys/types.h \
 	-include${ROOT_SOURCE_DIR}/Kernel/xnu/bsd/sys/disk.h \

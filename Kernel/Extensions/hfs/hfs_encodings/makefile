@@ -40,7 +40,7 @@ CFLAGS := ${CFLAGS:N*disk.h}
 CFLAGS := ${CFLAGS:N*fcntl.h}
 CFLAGS := ${CFLAGS:N*attr.h}
 # XNU_KERNEL_PRIVATE + CONFIG_EMBEDDED match the embedded BCM2837 kernel (OSMetaClass.h:161/171): vtable padding 0. ravyn-arm64-private.h supplies C11 atomics for the private libkern/os headers (TARGET_OS_IPHONE=1 would hide this header's own declarations).
-CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_BCM2837 -DCONFIG_EMBEDDED -DXNU_KERNEL_PRIVATE \
+CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED -DXNU_KERNEL_PRIVATE \
 	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/ravyn-arm64-private.h \
 	-include sys/types.h \
 	-include${ROOT_SOURCE_DIR}/Kernel/xnu/bsd/sys/disk.h \

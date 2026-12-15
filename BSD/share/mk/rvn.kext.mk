@@ -14,9 +14,12 @@ SDKROOT = ${RAVYN_SDKROOT}
 SRCS += kmod_info.c
 OBJS = ${SRCS:C/\..*$/.o/}
 
-CFLAGS += -DKERNEL --sysroot=${SDKROOT} -I${SDKROOT}/usr/include \
-	-I${SDKROOT}/usr/local/include -I${SDKROOT}/usr/local/include/kernel
-CXXFLAGS += -fapple-kext ${CFLAGS}
+KFW_HDRS = ${SDKROOT}/System/Library/Frameworks/Kernel.framework/Versions/A
+SFW_PRIV = ${SDKROOT}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders
+CFLAGS := -DKERNEL -I${SDKROOT}/usr/local/include/kernel \
+	-I${KFW_HDRS}/PrivateHeaders -I${KFW_HDRS}/Headers -I${SFW_PRIV} \
+	${CFLAGS} --sysroot=${SDKROOT} -I${SDKROOT}/usr/local/include \
+	-I${SDKROOT}/usr/include
 LDFLAGS += -nostdlib -Wl,-bundle -Wl,-undefined,dynamic_lookup \
 	-Wl,-kext -Wl,-segalign,0x1000
 
@@ -37,10 +40,12 @@ CFLAGS += -DKERNEL_PRIVATE
 LDFLAGS += -L${SDKROOT}/usr/local/lib/kernel -lkmod
 .endif
 
-.if defined(MACOS_VERSION_MIN)
+MACOS_VERSION_MIN ?= 10.15
+.if "${MACOS_VERSION_MIN}" != ""
 CFLAGS += -mmacos-version-min=${MACOS_VERSION_MIN}
 LDFLAGS += -mmacos-version-min=${MACOS_VERSION_MIN}
 .endif
+CXXFLAGS := -fapple-kext -nostdinc++ ${CXXFLAGS} ${CFLAGS}
 
 .if defined(MAIN_FUNCTION)
 MAIN_FUNCTION_DECL = extern kern_return_t ${MAIN_FUNCTION}(kmod_info_t *ki, void *data);

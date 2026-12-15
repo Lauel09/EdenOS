@@ -74,6 +74,15 @@ fi
 # kernel libs below include <pexpert/arm64/board_config.h> from it.
 eval ${GMAKE} OBJROOT=${OBJ} DSTROOT=${SDK} SYMROOT=${OBJ}/sym BUILD_STATIC_LINK=1 installhdrs
 
+# Stage Libsystem private pthread headers (qos.h, qos_private.h, priority_private.h)
+# into the arm64 kernel SDK so pthread.kext builds cleanly without external KDK shims.
+for _PTH_DST in \
+    "${SDK}/System/Library/Frameworks/Kernel.framework/Versions/A/PrivateHeaders/pthread" \
+    "${SDK}/System/Library/Frameworks/System.framework/Versions/B/PrivateHeaders/pthread"; do
+  mkdir -p "${_PTH_DST}"
+  cp -f "${REPO}"/Libraries/Libsystem/private/pthread/*.h "${_PTH_DST}/"
+done
+
 VEN=${REPO}/Libraries/Libsystem/libdispatch/src/firehose
 # arm64 libfirehose_kernel: Libraries/libfirehose_kernel/hack.s is x86_64-only
 # (#error Unsupported platform), so generate its arm64 equivalent here instead

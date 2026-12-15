@@ -93,7 +93,7 @@ SRCS += \
 	IOHIDFamily/IOHIDEventService.cpp
 
 CSTD = none
-CXXSTD = none
+CXXSTD = gnu++98
 
 SLF = /System/Library/Frameworks
 CFLAGS = -Wno-implicit-int-conversion -Wno-sign-conversion \
@@ -146,7 +146,7 @@ SUBDIR = IOHIDSystem
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
 CFLAGS := ${CFLAGS:N*i386/endian.h}
 # XNU_KERNEL_PRIVATE + CONFIG_EMBEDDED match the embedded BCM2837 kernel (OSMetaClass.h:161/171): vtable padding 0. ravyn-arm64-private.h supplies C11 atomics + kqueue_id_t for the private/EXPORT_HDRS headers (TARGET_OS_IPHONE=1 breaks IOHIDSystem.cpp: SDK IOHIDEvent.h redefines the in-tree class).
-CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_BCM2837 -DCONFIG_EMBEDDED -DXNU_KERNEL_PRIVATE \
+CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED -DXNU_KERNEL_PRIVATE \
 	-F${RAVYN_SDKROOT}/System/Library/Frameworks \
 	-I${ROOT_SOURCE_DIR}/Kernel/xnu/iokit \
 	-include${ROOT_SOURCE_DIR}/Kernel/Extensions/ravyn-arm64-private.h \

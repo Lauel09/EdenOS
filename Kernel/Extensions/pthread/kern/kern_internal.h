@@ -36,6 +36,7 @@
 #ifdef KERNEL
 struct ksyn_waitq_element;
 #include <stdatomic.h>
+#include <pexpert/pexpert.h>
 #include <kern/thread_call.h>
 #include <kern/kcdata.h>
 #include <sys/pthread_shims.h>
@@ -52,8 +53,8 @@ struct ksyn_waitq_element;
 #include "kern/synch_internal.h"
 #include "kern/workqueue_internal.h"
 #include "kern/kern_trace.h"
-#include "pthread/qos.h"
-#include "private/qos_private.h"
+#include <pthread/qos.h>
+#include <pthread/qos_private.h>
 
 /* pthread userspace SPI feature checking, these constants are returned from bsdthread_register,
  * as a bitmask, to inform userspace of the supported feature set. Old releases of OS X return

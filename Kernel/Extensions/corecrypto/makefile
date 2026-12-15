@@ -59,14 +59,17 @@ SUBDIR =
 # XNU_KERNEL_PRIVATE (unlike i386) using IOInterruptHandler from
 # IOKit/IOInterrupts.h, which not every TU includes first; force it.
 .if "${TARGET_ARCH}" == "arm64" || "${TARGET_ARCH}" == "aarch64"
-CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_BCM2837
+CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT}
 LDFLAGS += --target=aarch64-apple-darwin19
 # 12377 kernel ABI headers (xnu-published, APSL): crypto_functions_t gained
 # random/digest/hmac groups. XNU12377_HDRS is prepended so it wins over the
 # SDK and the Kernel/xnu copies; ccrandom.c implements the random group.
-.if defined(XNU12377_HDRS)
-CFLAGS := -DCORE_CRYPTO_12377_ABI -I${XNU12377_HDRS} ${CFLAGS}
+.if defined(XNU_TARGET_12377)
+CFLAGS := -DCORE_CRYPTO_12377_ABI ${CFLAGS}
 SRCS += algorithms/ccrandom.c
+.endif
+.if defined(XNU12377_HDRS)
+CFLAGS := -I${XNU12377_HDRS} ${CFLAGS}
 .endif
 .endif
 

@@ -38,7 +38,7 @@ CFLAGS += -DMACH_KERNEL_PRIVATE=1 -DXNU_KERNEL_PRIVATE=1
 # Prepend in-tree libkern so OSMetaClass.h comes from there, not the SDK
 # Kernel.framework copy (which has no XNU_KERNEL_PRIVATE/CONFIG_EMBEDDED branch).
 CFLAGS := -I${ROOT_SOURCE_DIR}/Kernel/xnu/libkern ${CFLAGS}
-CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_BCM2837 -DCONFIG_EMBEDDED
+CFLAGS += --target=aarch64-apple-darwin19 -DARM64_BOARD_CONFIG_${MACHINE_CONFIG:UQEMU_VIRT} -DCONFIG_EMBEDDED
 LDFLAGS += --target=aarch64-apple-darwin19
 .endif
 
