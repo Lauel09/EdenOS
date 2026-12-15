@@ -9,8 +9,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreGraphics/CGColorSpace.h>
 #import <Onyx2D/O2ColorSpace.h>
 #import <CoreFoundation/CFString.h>
+#import <CoreFoundation/CFData.h>
 #include <pthread.h>
+#include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+#include "../Libraries/Libsystem/eden_unimpl.h"
 
 /* Named system color spaces. Onyx2D has device spaces only, so each name
    maps to the device space of the same model; the name, model, component
@@ -172,6 +176,71 @@ const CFStringRef kCGColorSpaceAttachment_CICP_data = CFSTR("kCGColorSpaceAttach
 - (BOOL)isExtended { return _extended; }
 - (BOOL)isLinearized { return _linearized; }
 @end
+
+/* An ICC-based space keeps the profile bytes: CopyICCData returns them
+   unchanged and the property list round trip is the data itself. The model
+   comes from the ICC header color space signature. */
+@interface CGColorSpace_icc : O2ColorSpace {
+    CFDataRef _data;
+    size_t _ncomp;
+    CGFloat *_range;
+    O2ColorSpaceRef _alt;
+}
+- (id)initWithData:(CFDataRef)data model:(O2ColorSpaceModel)model components:(size_t)n
+             range:(const CGFloat *)range alternate:(O2ColorSpaceRef)alt;
+- (CFDataRef)iccData;
+@end
+
+@implementation CGColorSpace_icc
+- (id)initWithData:(CFDataRef)data model:(O2ColorSpaceModel)model components:(size_t)n
+             range:(const CGFloat *)range alternate:(O2ColorSpaceRef)alt {
+    self = [super init];
+    if (self) {
+        _type = model;
+        _data = (CFDataRef)CFRetain(data);
+        _ncomp = n;
+        if (range != NULL && n > 0) {
+            _range = (CGFloat *)malloc(sizeof(CGFloat) * 2 * n);
+            if (_range != NULL)
+                memcpy(_range, range, sizeof(CGFloat) * 2 * n);
+        }
+        _alt = alt != NULL ? O2ColorSpaceRetain(alt) : NULL;
+    }
+    return self;
+}
+- (void)dealloc {
+    if (_data != NULL)
+        CFRelease(_data);
+    free(_range);
+    if (_alt != NULL)
+        O2ColorSpaceRelease(_alt);
+    [super dealloc];
+}
+- (CFDataRef)iccData { return _data; }
+@end
+
+/* ICC.1 header facts: profile size at offset 0, 'acsp' at 36, color space
+   signature at 16. Returns the model, -1 for invalid data, -2 for a valid
+   profile whose signature this build does not handle. */
+static int iccModel(CFDataRef data, size_t *components) {
+    if (data == NULL || CFGetTypeID(data) != CFDataGetTypeID())
+        return -1;
+    CFIndex length = CFDataGetLength(data);
+    const UInt8 *bytes = CFDataGetBytePtr(data);
+    if (length < 128)
+        return -1;
+    uint32_t size = ((uint32_t)bytes[0] << 24) | ((uint32_t)bytes[1] << 16) |
+                    ((uint32_t)bytes[2] << 8) | bytes[3];
+    if (size < 128 || (uint64_t)size > (uint64_t)length)
+        return -1;
+    if (memcmp(bytes + 36, "acsp", 4) != 0)
+        return -1;
+    if (memcmp(bytes + 16, "GRAY", 4) == 0) { *components = 1; return kO2ColorSpaceModelMonochrome; }
+    if (memcmp(bytes + 16, "RGB ", 4) == 0) { *components = 3; return kO2ColorSpaceModelRGB; }
+    if (memcmp(bytes + 16, "CMYK", 4) == 0) { *components = 4; return kO2ColorSpaceModelCMYK; }
+    if (memcmp(bytes + 16, "Lab ", 4) == 0) { *components = 3; return kO2ColorSpaceModelLab; }
+    return -2;
+}
 
 typedef struct {
     const CFStringRef *key;
@@ -357,7 +426,8 @@ static CGColorSpaceRef variantCreate(CGColorSpaceRef space, BOOL extended, BOOL 
 }
 
 static CFStringRef deviceName(CGColorSpaceRef space) {
-    if ([space isKindOfClass:[CGColorSpace_extra class]])
+    if ([space isKindOfClass:[CGColorSpace_extra class]] ||
+        [space isKindOfClass:[CGColorSpace_icc class]])
         return NULL;
     /* Calibrated/Lab/DeviceN spaces have no name on the host (F86 measured:
        CGColorSpaceCreateCalibratedGray/RGB names are (null)), even though
@@ -669,4 +739,85 @@ CGColorSpaceRef CGColorSpaceCreateCopyWithStandardRange(CGColorSpaceRef space) {
         }
     }
     return (CGColorSpaceRef)O2ColorSpaceRetain(space);
+}
+
+CGColorSpaceRef CGColorSpaceCreateWithICCData(CFTypeRef data) {
+    size_t components = 0;
+    int model = iccModel((CFDataRef)data, &components);
+    if (model == -2) {
+        EDEN_UNIMPL_LOG("CoreGraphics", CGColorSpaceCreateWithICCData);
+        return NULL;
+    }
+    if (model < 0)
+        return NULL;
+    return [[CGColorSpace_icc alloc] initWithData:(CFDataRef)data model:(O2ColorSpaceModel)model
+                                      components:components range:NULL alternate:NULL];
+}
+
+CGColorSpaceRef CGColorSpaceCreateWithICCProfile(CFDataRef data) {
+    return CGColorSpaceCreateWithICCData(data);
+}
+
+CGColorSpaceRef CGColorSpaceCreateICCBased(size_t nComponents, const CGFloat *range, CGDataProviderRef profile, CGColorSpaceRef alternate) {
+    O2ColorSpaceModel model;
+    switch (nComponents) {
+    case 1:
+        model = kO2ColorSpaceModelMonochrome;
+        break;
+    case 3:
+        model = kO2ColorSpaceModelRGB;
+        break;
+    case 4:
+        model = kO2ColorSpaceModelCMYK;
+        break;
+    default:
+        return NULL;
+    }
+    if (profile == NULL)
+        return NULL;
+    CFDataRef data = CGDataProviderCopyData(profile);
+    if (data == NULL)
+        return NULL;
+    CGColorSpaceRef space = [[CGColorSpace_icc alloc] initWithData:data model:model
+                                                       components:nComponents range:range alternate:alternate];
+    CFRelease(data);
+    return space;
+}
+
+CGColorSpaceRef CGColorSpaceCreateWithColorSyncProfile(ColorSyncProfileRef profile, CFDictionaryRef options) {
+    /* ColorSync profiles are opaque CF objects in the ColorSync framework,
+       which does not hand out their ICC bytes here. */
+    if (profile == NULL)
+        return NULL;
+    EDEN_UNIMPL_LOG("CoreGraphics", CGColorSpaceCreateWithColorSyncProfile);
+    return NULL;
+}
+
+CFDataRef CGColorSpaceCopyICCData(CGColorSpaceRef space) {
+    if (space != NULL && [space isKindOfClass:[CGColorSpace_icc class]])
+        return (CFDataRef)CFRetain([(CGColorSpace_icc *)space iccData]);
+    return NULL;
+}
+
+CFDataRef CGColorSpaceCopyICCProfile(CGColorSpaceRef space) {
+    return CGColorSpaceCopyICCData(space);
+}
+
+CFPropertyListRef CGColorSpaceCopyPropertyList(CGColorSpaceRef space) {
+    if (space == NULL)
+        return NULL;
+    if ([space isKindOfClass:[CGColorSpace_icc class]])
+        return (CFPropertyListRef)CFRetain([(CGColorSpace_icc *)space iccData]);
+    return (CFPropertyListRef)CGColorSpaceCopyName(space);
+}
+
+CGColorSpaceRef CGColorSpaceCreateWithPropertyList(CFPropertyListRef plist) {
+    if (plist == NULL)
+        return NULL;
+    CFTypeID type = CFGetTypeID(plist);
+    if (type == CFStringGetTypeID())
+        return CGColorSpaceCreateWithName((CFStringRef)plist);
+    if (type == CFDataGetTypeID())
+        return CGColorSpaceCreateWithICCData(plist);
+    return NULL;
 }
