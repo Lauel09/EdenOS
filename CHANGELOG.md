@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - C138 gate PASS: libsystem_malloc breadth 5 (zero-on-free for small/tiny size classes up to the host-pinned 8 KiB limit incl magazine cache paths, MALLOC_DO_SCRIBBLE exempt; 13-check host golden x2, warm 7/7 incl C134/C130/C114; promoted dylib 869a2fb0)
 ## 2026-12-15 - D2 gate PASS: xcrun CLI in strict Denim (63 proved checks, 0 runtime; host-identical behavior, 48-line host golden x2; package at tools/clt/xcrun; cold 2/2 incl D1; promoted xcrun 259b47d5)
 ## 2026-12-15 - B69 gate PASS: guest DNS bring-up (DHCP resolver 10.0.2.3 from lease, atomic /etc/resolv.conf + dnsinfo, mDNSResponder on the NIC, bounded getaddrinfo example.com 24 ms, gethostbyname 19 ms; r1/r2/r3 cold PASS; promoted ipconfigd e5df52f4)
 ## 2026-12-15 - F115 gate PASS: CoreFoundation breadth (plist-style CFCopyDescription for CFArray/CFDictionary/CFDate, XML inline-DTD error wording; 226-line host golden x2, warm 2/2 incl F94; promoted CF 67fa2566)
