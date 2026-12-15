@@ -25,6 +25,8 @@ def repo_file(path):
 
 def load_categories():
     cat = ['Cn'] * MAX
+    up = {}
+    lo = {}
     first = None
     for ln in repo_file(UNICODE_DATA).splitlines():
         f = ln.split(';')
@@ -39,7 +41,11 @@ def load_categories():
                 cat[x] = c
         else:
             cat[cp] = c
-    return cat
+            if len(f) > 12 and f[12]:
+                up[cp] = int(f[12], 16)
+            if len(f) > 13 and f[13]:
+                lo[cp] = int(f[13], 16)
+    return cat, up, lo
 
 
 def load_widths():
@@ -59,9 +65,60 @@ def load_widths():
     return eaw
 
 
+# Case mappings postdate the host kernel's Unicode version; the host
+# (towupper/towlower dump, tools/tests/C112-cprobe host facts in
+# Docs/compat/C112.md) has no mapping for these codepoints.
+CASE_EXCLUDE = [(0x19B, 0x19B), (0x264, 0x264), (0x1C89, 0x1C8A),
+                (0xA7CB, 0xA7CF), (0xA7D2, 0xA7D5), (0xA7DA, 0xA7DC),
+                (0x10D50, 0x10D65), (0x10D70, 0x10D85),
+                (0x16EA0, 0x16EB8), (0x16EBB, 0x16ED3)]
+# Host-probe adjustments to vendored UnicodeData simple mappings:
+# digraph titlecase letters do not lowercase on the host, and the
+# Greek tonos capitals pair differently in the host's Unicode version.
+CASE_LOWER_ADJUST = {0x1C5: 0x1C5, 0x1C8: 0x1C8, 0x1CB: 0x1CB,
+                     0x1F2: 0x1F2, 0x38D: 0x3CD, 0x38E: 0x3CE,
+                     0x38F: 0x3CF}
+
+
+def case_maps(up_in, lo_in):
+    def excluded(cp):
+        return any(a <= cp <= b for a, b in CASE_EXCLUDE)
+
+    up = {}
+    lo = {}
+    for cp in range(MAX):
+        if excluded(cp):
+            continue
+        if up_in.get(cp, cp) != cp:
+            up[cp] = up_in[cp]
+        if lo_in.get(cp, cp) != cp:
+            lo[cp] = lo_in[cp]
+    for cp, v in CASE_LOWER_ADJUST.items():
+        if v == cp:
+            lo.pop(cp, None)
+        else:
+            lo[cp] = v
+    return up, lo
+
+
+def case_ranges(mapping, lo_bound):
+    out = []
+    for cp in range(lo_bound, MAX):
+        tgt = mapping.get(cp, cp)
+        if tgt == cp:
+            continue
+        delta = tgt - cp
+        if out and out[-1][1] == cp - 1 and out[-1][2] == delta:
+            out[-1][1] = cp
+        else:
+            out.append([cp, cp, delta])
+    return [(a, b, a + d) for a, b, d in out]
+
+
 def main():
-    cat = load_categories()
+    cat, up_in, lo_in = load_categories()
     eaw = load_widths()
+    up_map, lo_map = case_maps(up_in, lo_in)
 
     def classify(cp):
         c = cat[cp]
@@ -138,6 +195,22 @@ def main():
     for i in range(0, 0x80, 8):
         out.append('\t' + ', '.join('0x%08X' % x for x in direct[i:i + 8]) + ',\n')
     out.append('};\n')
+    out.append('/* Case maps for 0x80..0xFF; the direct tables hold 0x00..0xFF. */\n')
+    out.append('static const __darwin_rune_t utf8_upper_direct[0x80] = {\n')
+    direct_up = [up_map.get(cp, cp) for cp in range(0x80, 0x100)]
+    for i in range(0, 0x80, 8):
+        out.append('\t' + ', '.join('0x%04X' % x for x in direct_up[i:i + 8]) + ',\n')
+    out.append('};\n')
+    out.append('static const __darwin_rune_t utf8_lower_direct[0x80] = {\n')
+    direct_lo = [lo_map.get(cp, cp) for cp in range(0x80, 0x100)]
+    for i in range(0, 0x80, 8):
+        out.append('\t' + ', '.join('0x%04X' % x for x in direct_lo[i:i + 8]) + ',\n')
+    out.append('};\n')
+    for nm, mp in (('utf8_upper_ext', up_map), ('utf8_lower_ext', lo_map)):
+        out.append('static const struct {\n\t__darwin_rune_t min, max, map;\n} %s[] = {\n' % nm)
+        for a, b, m in case_ranges(mp, 0x100):
+            out.append('\t{ 0x%04X, 0x%04X, 0x%04X },\n' % (a, b, m))
+        out.append('};\n')
 
     src = open(TARGET).read()
     begin = '/* BEGIN GENERATED UTF-8 RUNE DATA */'
@@ -146,7 +219,7 @@ def main():
     post = src.split(end)[1]
     with open(TARGET, 'w') as f:
         f.write(pre + begin + '\n' + ''.join(out) + end + post)
-    print('ranges=%d direct_nonzero=%d' % (len(ranges), sum(1 for x in direct if x)))
+    print('ranges=%d direct_nonzero=%d case_up=%d case_lo=%d' % (len(ranges), sum(1 for x in direct if x), len(up_map), len(lo_map)))
 
 
 main()

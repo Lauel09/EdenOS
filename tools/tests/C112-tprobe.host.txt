@@ -1,0 +1,68 @@
+c112.openpty.rc=0
+c112.openpty.name_prefix=1
+c112.pty.isatty_m=1
+c112.pty.isatty_s=1
+c112.pty.ttyname_eq_openpty=1
+c112.pty.ptsname_eq_openpty=1
+c112.pty.ttyname_eq_ptsname=1
+c112.pty.winsz_rc=0
+c112.pty.winsz_row=33
+c112.pty.winsz_col=111
+c112.pty.tcgetattr_rc=0
+c112.pty.termios_icanon=1
+c112.pty.termios_echo=1
+c112.pty.termios_cs8=1
+c112.ttyname.master_null=1
+c112.ttyname.master_errno=0
+c112.ttyname.badfd_null=1
+c112.ttyname.badfd_errno=9
+c112.ttyname.null_null=1
+c112.ttyname.null_errno=25
+c112.ttyname.null_isatty=0
+c112.ttyname_r.slave.rc=0
+c112.ttyname_r.slave.eq=1
+c112.ttyname_r.small.rc=34
+c112.ttyname_r.null.rc=25
+c112.ttyname_r.master.rc=34
+c112.ttyname_r.badfd.rc=9
+c112.ptsname.slave_null=1
+c112.ptsname.slave_errno=25
+c112.ptsname.null_null=1
+c112.ptsname.null_errno=19
+c112.ptsname_r.master.rc=0
+c112.ptsname_r.master.eq=1
+c112.ptsname_r.small.rc=-1
+c112.ptsname_r.small.errno=34
+c112.ptsname_r.slave.rc=-1
+c112.ptsname_r.slave.errno=25
+c112.ptsname_r.null.rc=-1
+c112.ptsname_r.null.errno=19
+c112.grantpt.master=0
+c112.unlockpt.master=0
+c112.grantpt.slave.rc=-1
+c112.grantpt.slave.errno=25
+c112.unlockpt.slave.rc=-1
+c112.unlockpt.slave.errno=25
+c112.isatty.badfd=0
+c112.isatty.badfd_errno=9
+c112.isatty.regfile=0
+c112.isatty.pipe_r=0
+c112.isatty.pipe_w=0
+c112.ctermid.buf_content_eq_static=1
+c112.ctermid.val="/dev/tty"
+c112.ctermid.static=1
+c112.posix_openpt.nonneg=1
+c112.posix_openpt.ptsname_prefix=1
+c112.posix_openpt.grant=0
+c112.posix_openpt.unlock=0
+c112.posix_openpt.badflags=1
+c112.ctty.login_tty=sig=0 noctty_slot=0 loginrc=0 isatty0=1 ttyname0eq=1 slot=0
+c112.forkpty.parent_nonneg=1
+c112.forkpty.child_report=ok
+c112.forkpty.child_exit=7
+c112.daemon.mkdtemp_ok=1
+c112.daemon.11=sig=0 r=0 cwd_root=0 cwd_tmp=1 null012=000 tty1=0
+c112.daemon.00=sig=0 r=0 cwd_root=1 cwd_tmp=0 null012=111 tty1=0
+c112.daemon.01=sig=0 r=0 cwd_root=1 cwd_tmp=0 null012=000 tty1=0
+c112.daemon.10=sig=0 r=0 cwd_root=0 cwd_tmp=1 null012=111 tty1=0
+c112.daemon.57=sig=0 r=0 cwd_root=0 cwd_tmp=1 null012=000 tty1=0
