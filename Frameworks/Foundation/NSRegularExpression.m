@@ -11,6 +11,7 @@
 #import <Foundation/NSValue.h>
 #import <Foundation/NSRange.h>
 #import <Foundation/NSError.h>
+#import <Foundation/NSException.h>
 #import <Foundation/NSTextCheckingResult.h>
 #import <Foundation/NSZone.h>
 #include <unicode/uregex.h>
@@ -175,7 +176,7 @@ static int32_t A8ICUOptions(NSRegularExpressionOptions options) {
     return match == nil ? NSMakeRange(NSNotFound, 0) : [match range];
 }
 
-static NSString *A8ExpandTemplate(NSString *templ, NSTextCheckingResult *match, NSString *source) {
+static NSString *A8ExpandTemplate(NSString *templ, NSTextCheckingResult *match, NSString *source, NSInteger offset) {
     NSMutableString *out = [NSMutableString stringWithCapacity:[templ length]];
     NSUInteger i, n = [templ length];
     for (i = 0; i < n; i++) {
@@ -198,14 +199,36 @@ static NSString *A8ExpandTemplate(NSString *templ, NSTextCheckingResult *match, 
                 continue;
             }
             NSRange r = [match rangeAtIndex:index];
-            if (r.location != NSNotFound && NSMaxRange(r) <= [source length])
-                [out appendString:[source substringWithRange:r]];
+            if (r.location != NSNotFound)
+                [out appendString:[source substringWithRange:
+                    NSMakeRange(r.location + offset, r.length)]];
             i = j - 1;
         } else {
             [out appendFormat:@"%C", c];
         }
     }
     return out;
+}
+
+- (NSString *)replacementStringForResult:(NSTextCheckingResult *)result
+    inString:(NSString *)string offset:(NSInteger)offset template:(NSString *)templ
+{
+    if (result == nil || string == nil || templ == nil)
+        [NSException raise:NSInvalidArgumentException format:
+            @"*** -[NSRegularExpression replacementStringForResult:inString:offset:template:]: nil argument"];
+    return A8ExpandTemplate(templ, result, string, offset);
+}
+
++ (NSString *)escapedTemplateForString:(NSString *)string {
+    NSMutableString *result = [NSMutableString stringWithCapacity:[string length]];
+    NSUInteger i, length = [string length];
+    for (i = 0; i < length; i++) {
+        unichar c = [string characterAtIndex:i];
+        if (c == '\\' || c == '$')
+            [result appendString:@"\\"];
+        [result appendFormat:@"%C", c];
+    }
+    return result;
 }
 
 - (NSString *)stringByReplacingMatchesInString:(NSString *)string
@@ -218,7 +241,7 @@ static NSString *A8ExpandTemplate(NSString *templ, NSTextCheckingResult *match, 
         NSRange r = [match range];
         if (r.location > cursor)
             [result appendString:[string substringWithRange:NSMakeRange(cursor, r.location - cursor)]];
-        [result appendString:A8ExpandTemplate(templ, match, string)];
+        [result appendString:A8ExpandTemplate(templ, match, string, 0)];
         cursor = r.location + r.length;
     }
     if (cursor < [string length])

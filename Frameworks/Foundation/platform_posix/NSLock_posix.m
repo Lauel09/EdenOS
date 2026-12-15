@@ -42,5 +42,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
                          self, _cmd, @"pthread_mutex_lock() returned -1");
 }
 
+-(BOOL)tryLock {
+    return pthread_mutex_trylock(&_mutex) == 0;
+}
+
 @end
 #endif

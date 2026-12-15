@@ -50,6 +50,7 @@ enum {
 - (NSUInteger)numberOfCaptureGroups;
 
 + (NSString *)escapedPatternForString:(NSString *)string;
++ (NSString *)escapedTemplateForString:(NSString *)string;
 
 - (NSArray *)matchesInString:(NSString *)string options:(NSMatchingOptions)options
     range:(NSRange)range;
@@ -61,6 +62,8 @@ enum {
     options:(NSMatchingOptions)options range:(NSRange)range;
 - (NSString *)stringByReplacingMatchesInString:(NSString *)string
     options:(NSMatchingOptions)options range:(NSRange)range withTemplate:(NSString *)templ;
+- (NSString *)replacementStringForResult:(NSTextCheckingResult *)result
+    inString:(NSString *)string offset:(NSInteger)offset template:(NSString *)templ;
 - (void)replaceMatchesInString:(NSMutableString *)string
     options:(NSMatchingOptions)options range:(NSRange)range withTemplate:(NSString *)templ;
 @end
