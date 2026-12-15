@@ -1,4 +1,7 @@
 # Changelog
+## 2026-12-15 - F114 gate PASS: IOSurface breadth 17 (28 artifacts, 9/9 warm probes incl F109/F106/F102/F97/F95/F91/F89/F87)
+## 2026-12-15 - F112 gate PASS: CoreText breadth 12 (41-check host gate, exports=644, warm 7/7 incl F108/F103/F101/F96/F92/F84; promoted CoreText 496f5394)
+## 2026-12-15 - B67 gate PASS: Homebrew/CLT breadth 7 (xcode-select + xcrun SDK resolution, host golden; cold req-run PASS)
 ## 2026-12-15 - F111 gate PASS: CG/Onyx2D offscreen breadth 8 (7 CGPath region ops: normalize/union/intersect/subtract/symmetric-difference, line variants, separate components; 61-check host golden x2, 38075 randomized membership checks 0 mismatches, warm 7/7 incl F70/F74/F81/F86/F105; promoted CoreGraphics dc2dbbd7)
 ## 2026-12-15 - C130 gate PASS: libsystem_malloc breadth 3 (63 host-pinned checks: zone queries/stats/check, realloc/dealloc edges, aligned alloc, zone create/name/unregister/destroy, batch, purgeable, fork, 4-thread stress, MallocScribble/NanoZone; malloc_set_zone_name now frees via its owning zone; warm 5/5 incl C114; promoted dylib 94eb0838)
 ## 2026-12-15 - F113 gate PASS: Foundation breadth 13 (block-based NSArray/NSDictionary enumeration, passing-test, comparator sort; host golden x2, warm 7/7 incl F98/F98b/F94/F93/F73/F53; promoted Foundation 6a572860)
