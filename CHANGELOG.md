@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - B71 gate PASS: Security breadth 27 (SecCodeSigner surface: 32 parameter keys, type/identity/flags/platform-runtime/exemption checks, AddSignature argument checks; 98-line host golden x2, warm 14/14 incl B70/B68/B66/B65/B64/B62/B61/B60/B59/B58/B57/B56/B31; promoted Security aa65f67d)
 ## 2026-12-15 - C141 gate PASS: libsystem_malloc breadth 6 (szone_realloc large-block resolution via region hash, skips small/medium in-place paths for valloc/memalign blocks; 14-check host golden x2, warm 8/8 incl C138/C134/C130/C114; promoted libsystem_malloc 28874b2f)
 ## 2026-12-15 - C137 gate PASS: libsystem_trace/os_log breadth 2 (OS_ACTIVITY_MODE matrix, mode mask/sticky, type enablement, DT suppression, signpost disable/NULL zeros; 150-check host golden x2, cold 3/3 incl C132/C98/C91; promoted libsystem_trace 732b4a7b)
 ## 2026-12-15 - C138 gate PASS: libsystem_malloc breadth 5 (zero-on-free for small/tiny size classes up to the host-pinned 8 KiB limit incl magazine cache paths, MALLOC_DO_SCRIBBLE exempt; 13-check host golden x2, warm 7/7 incl C134/C130/C114; promoted dylib 869a2fb0)
