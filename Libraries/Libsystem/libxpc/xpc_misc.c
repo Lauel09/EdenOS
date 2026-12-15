@@ -149,6 +149,12 @@ xpc_object_destroy(struct xpc_object *xo)
 		return;
 	}
 
+	if (xo->xo_xpc_type == _XPC_TYPE_DATA &&
+	    (xo->xo_flags & _XPC_OWNS_DISPATCH)) {
+		dispatch_release((dispatch_data_t)xo->xo_remote_conn);
+		xo->xo_remote_conn = NULL;
+	}
+
 	if (xo->xo_remote_conn != NULL)
 		xpc_release((xpc_object_t)xo->xo_remote_conn);
 

@@ -161,6 +161,7 @@ struct xpc_frame_header {
 #define _XPC_EXPECTS_REPLY 0x10	/* received message: the sender waits for a reply */
 #define _XPC_ENDPOINT_OWNS_PORT 0x20	/* endpoint owns its port send right */
 #define _XPC_PORT_OWNS 0x40	/* mach-send/recv object owns its port right */
+#define _XPC_OWNS_DISPATCH 0x80	/* data from dispatch: xo_remote_conn is the mapped data */
 /* xc_flags bit (above the public XPC_CONNECTION_MACH_SERVICE_* flags): the
  * named service was not found. */
 #define XPC_CONNECTION_INVALID_STATE	(1ULL << 62)	/* exported global object: never freed */

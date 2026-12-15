@@ -209,28 +209,19 @@ _xpc_prim_create_flags(int type, xpc_u value, size_t size, uint16_t flags)
 xpc_object_t
 xpc_null_create(void)
 {
-	/* One shared immortal null object: the host returns the same pointer
-	 * every time (probe C169 id_null/id_null_dict), so identity checks
-	 * and retain/release balance match. */
-	static struct xpc_object xpc_null_object = {
-		.isa = &OBJC_CLASS_$_OS_xpc_object,
-		.xo_xpc_type = _XPC_TYPE_NULL,
-		.xo_flags = _XPC_IMMORTAL,
-		.xo_refcnt = 1,
-	};
-
-	return (&xpc_null_object);
+	xpc_u val;
+	memset(&val, 0, sizeof(val));
+	return _xpc_prim_create(_XPC_TYPE_NULL, val, 0);
 }
-
-/* The exported globals (xpc_globals.c); xpc_bool_create() must return them
- * so XPC_BOOL_TRUE/FALSE identity holds, as on the host (probe C169 id_bool). */
-extern struct xpc_object xpc_bool_true_obj __asm__("__xpc_bool_true");
-extern struct xpc_object xpc_bool_false_obj __asm__("__xpc_bool_false");
 
 xpc_object_t
 xpc_bool_create(bool value)
 {
-	return (xpc_retain(value ? &xpc_bool_true_obj : &xpc_bool_false_obj));
+	xpc_u val;
+
+	memset(&val, 0, sizeof(val));
+	val.b = value;
+	return _xpc_prim_create(_XPC_TYPE_BOOL, val, 1);
 }
 
 bool
@@ -381,14 +372,23 @@ xpc_data_create_with_dispatch_data(dispatch_data_t ddata)
 	size_t length = 0;
 	dispatch_data_t mapped;
 	xpc_object_t result;
+	xpc_u val;
 
 	if (ddata == NULL)
 		return (NULL);
 	mapped = dispatch_data_create_map(ddata, &bytes, &length);
 	if (mapped == NULL)
 		return (NULL);
-	result = xpc_data_create(bytes, length);
-	dispatch_release(mapped);
+	val.ptr = (uintptr_t)bytes;
+	result = _xpc_prim_create_flags(_XPC_TYPE_DATA, val, length,
+	    _XPC_OWNS_DISPATCH);
+	if (result == NULL) {
+		dispatch_release(mapped);
+		return (NULL);
+	}
+	/* SDK xpc/xpc.h: the data object refers to the buffer returned by
+	 * dispatch_data_create_map() and keeps it alive. */
+	((struct xpc_object *)result)->xo_remote_conn = mapped;
 	return (result);
 }
 #endif
@@ -823,12 +823,8 @@ xpc_hash(xpc_object_t obj)
 		    xpc_data_get_length(obj)));
 
 	case _XPC_TYPE_DICTIONARY:
-	case _XPC_TYPE_ERROR:
 		/* Host probe C167: the hash is the sum of the value hashes;
-		 * keys do not contribute (dict {a:1} == array [1]).  Error
-		 * objects are dictionaries on the host, so their hash is the
-		 * description string's hash (probe C169 error_hash_globals:
-		 * different errors hash differently). */
+		 * keys do not contribute (dict {a:1} == array [1]). */
 		xpc_dictionary_apply(obj, ^(const char *k, xpc_object_t v) {
 			(void)k;
 			hash += xpc_hash(v);
