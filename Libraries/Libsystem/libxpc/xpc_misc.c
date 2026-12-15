@@ -504,6 +504,153 @@ xpc_copy_description_level(xpc_object_t obj, struct sbuf *sbuf, int level)
 	}
 }
 
+/* Host probe C156: clean prints scalars bare (no quotes, no type prefix),
+ * container keys unquoted and null as NULL; short abbreviates only a
+ * top-level array to its count. fd/shmem keep the full form. */
+static void
+xpc_copy_description_clean_level(xpc_object_t obj, struct sbuf *sbuf,
+    int level)
+{
+	struct xpc_object *xo = obj;
+
+	if (obj == NULL) {
+		sbuf_printf(sbuf, "NULL");
+		return;
+	}
+
+	switch (xo->xo_xpc_type) {
+	case _XPC_TYPE_NULL:
+		sbuf_printf(sbuf, "NULL");
+		break;
+
+	case _XPC_TYPE_BOOL:
+		sbuf_printf(sbuf, "%s",
+		    xpc_bool_get_value(obj) ? "true" : "false");
+		break;
+
+	case _XPC_TYPE_INT64:
+		sbuf_printf(sbuf, "%lld", (long long)xpc_int64_get_value(obj));
+		break;
+
+	case _XPC_TYPE_UINT64:
+		sbuf_printf(sbuf, "%llu",
+		    (unsigned long long)xpc_uint64_get_value(obj));
+		break;
+
+	case _XPC_TYPE_DOUBLE:
+		sbuf_printf(sbuf, "%f", xpc_double_get_value(obj));
+		break;
+
+	case _XPC_TYPE_STRING:
+		sbuf_printf(sbuf, "%s", xpc_string_get_string_ptr(obj));
+		break;
+
+	case _XPC_TYPE_DATA: {
+		const void *bytes = xpc_data_get_bytes_ptr(obj);
+		size_t len = xpc_data_get_length(obj);
+		size_t i;
+
+		sbuf_printf(sbuf, "0x");
+		for (i = 0; i < len; i++)
+			sbuf_printf(sbuf, "%02x",
+			    ((const unsigned char *)bytes)[i]);
+		break;
+	}
+
+	case _XPC_TYPE_UUID: {
+		const uint8_t *u = xpc_uuid_get_bytes(obj);
+
+		sbuf_printf(sbuf, "%02X%02X%02X%02X-%02X%02X-%02X%02X-"
+		    "%02X%02X-%02X%02X%02X%02X%02X%02X",
+		    u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7],
+		    u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]);
+		break;
+	}
+
+	case _XPC_TYPE_DATE: {
+		time_t secs = (time_t)((uint64_t)xo->xo_int / 1000000000ULL);
+		struct tm tm;
+		char datebuf[64] = "";
+
+		if (localtime_r(&secs, &tm) != NULL)
+			strftime(datebuf, sizeof(datebuf),
+			    "%a %b %d %H:%M:%S %Y %Z", &tm);
+		sbuf_printf(sbuf, "%s", datebuf);
+		break;
+	}
+
+	case _XPC_TYPE_ARRAY: {
+		size_t count = xpc_array_get_count(obj);
+		size_t capacity = 8;
+
+		while (capacity < count)
+			capacity *= 2;
+		sbuf_printf(sbuf, "[<capacity = %zu>\n", capacity);
+		xpc_array_apply(xo, ^(size_t idx, xpc_object_t v) {
+			xpc_desc_indent(sbuf, level + 1);
+			sbuf_printf(sbuf, "%zu: ", idx);
+			xpc_copy_description_clean_level(v, sbuf, level + 1);
+			sbuf_printf(sbuf, "\n");
+			return ((bool)true);
+		});
+		xpc_desc_indent(sbuf, level);
+		sbuf_printf(sbuf, "]");
+		break;
+	}
+
+	case _XPC_TYPE_DICTIONARY:
+	case _XPC_TYPE_ERROR:
+		sbuf_printf(sbuf, "{\n");
+		xpc_dictionary_apply(xo, ^(const char *k, xpc_object_t v) {
+			xpc_desc_indent(sbuf, level + 1);
+			sbuf_printf(sbuf, "%s => ", k);
+			xpc_copy_description_clean_level(v, sbuf, level + 1);
+			sbuf_printf(sbuf, "\n");
+			return ((bool)true);
+		});
+		xpc_desc_indent(sbuf, level);
+		sbuf_printf(sbuf, "}");
+		break;
+
+	default:
+		xpc_copy_description_level(obj, sbuf, level);
+		break;
+	}
+}
+
+char *
+xpc_copy_clean_description(xpc_object_t obj)
+{
+	char *result;
+	struct sbuf *sbuf;
+
+	sbuf = sbuf_new_auto();
+	xpc_copy_description_clean_level(obj, sbuf, 0);
+	sbuf_finish(sbuf);
+	result = strdup(sbuf_data(sbuf));
+	sbuf_delete(sbuf);
+
+	return (result);
+}
+
+char *
+xpc_copy_short_description(xpc_object_t obj)
+{
+	struct xpc_object *xo = obj;
+	char *result;
+	struct sbuf *sbuf;
+
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_ARRAY)
+		return (xpc_copy_clean_description(obj));
+	sbuf = sbuf_new_auto();
+	sbuf_printf(sbuf, "[<count = %zu>]", xpc_array_get_count(obj));
+	sbuf_finish(sbuf);
+	result = strdup(sbuf_data(sbuf));
+	sbuf_delete(sbuf);
+
+	return (result);
+}
+
 struct _launch_data {
 	uint64_t type;
 	union {

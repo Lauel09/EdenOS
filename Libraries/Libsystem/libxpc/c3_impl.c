@@ -559,13 +559,13 @@ _xpc_connection_set_event_handler_f(xpc_object_t connection, void *handler,
 }
 
 /* ---- descriptions ---- */
-xpc_object_t xpc_copy_clean_description(xpc_object_t o) { return xpc_copy_description(o); }
-xpc_object_t xpc_copy_short_description(xpc_object_t o) { return xpc_copy_description(o); }
+/* Host probe C156: the inspect variants return NULL for every plain
+ * object; clean and short live in xpc_misc.c next to the full form. */
 xpc_object_t xpc_copy_debug_description(xpc_object_t o) { return xpc_copy_description(o); }
-xpc_object_t xpc_inspect_copy_description(xpc_object_t o) { return xpc_copy_description(o); }
-xpc_object_t xpc_inspect_copy_short_description(xpc_object_t o) { return xpc_copy_description(o); }
-xpc_object_t xpc_inspect_copy_description_local(xpc_object_t o) { return xpc_copy_description(o); }
-xpc_object_t xpc_inspect_copy_short_description_local(xpc_object_t o) { return xpc_copy_description(o); }
+xpc_object_t xpc_inspect_copy_description(xpc_object_t o) { (void)o; return NULL; }
+xpc_object_t xpc_inspect_copy_short_description(xpc_object_t o) { (void)o; return NULL; }
+xpc_object_t xpc_inspect_copy_description_local(xpc_object_t o) { (void)o; return NULL; }
+xpc_object_t xpc_inspect_copy_short_description_local(xpc_object_t o) { (void)o; return NULL; }
 /* Replaced by the C113 rich-error implementation at the end of this
  * file (xpc_rich_error_copy_description). */
 
