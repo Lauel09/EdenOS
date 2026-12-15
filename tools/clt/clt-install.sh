@@ -151,9 +151,11 @@ _ver=$(sed -n 's/.*<string>\(26[0-9.]*\)<\/string>.*/\1/p' \
 printf '{"Version":"%s","CanonicalName":"macosx","DisplayName":"macOS %s"}\n' \
 	"$_ver" "$_ver" > "$SDKDIR/SDKSettings.json"
 
-log "xcrun and the /usr/bin proxies"
+log "xcrun, xcode-select and the /usr/bin proxies"
 cp -f "$SELF_DIR/xcrun.sh" "$ROOT/usr/bin/xcrun"
 chmod 755 "$ROOT/usr/bin/xcrun"
+cp -f "$SELF_DIR/xcode-select.sh" "$ROOT/usr/bin/xcode-select"
+chmod 755 "$ROOT/usr/bin/xcode-select"
 for t in clang cc ld ar ranlib nm strip dsymutil; do
 	cp -f "$SELF_DIR/tool-proxy.sh" "$ROOT/usr/bin/$t"
 	chmod 755 "$ROOT/usr/bin/$t"
@@ -163,7 +165,8 @@ if [ -n "$GMAKE" ]; then
 	[ -x "$GMAKE" ] || die "gmake $GMAKE is not executable"
 	cp -f "$GMAKE" "$ROOT/usr/bin/gmake"
 	cp -f "$GMAKE" "$ROOT/usr/bin/make"
-	chmod 755 "$ROOT/usr/bin/gmake" "$ROOT/usr/bin/make"
+	cp -f "$GMAKE" "$CBIN/make"
+	chmod 755 "$ROOT/usr/bin/gmake" "$ROOT/usr/bin/make" "$CBIN/make"
 fi
 if [ -n "$INSTALL" ]; then
 	[ -x "$INSTALL" ] || die "install $INSTALL is not executable"
