@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - C137 gate PASS: libsystem_trace/os_log breadth 2 (OS_ACTIVITY_MODE matrix, mode mask/sticky, type enablement, DT suppression, signpost disable/NULL zeros; 150-check host golden x2, cold 3/3 incl C132/C98/C91; promoted libsystem_trace 732b4a7b)
 ## 2026-12-15 - C138 gate PASS: libsystem_malloc breadth 5 (zero-on-free for small/tiny size classes up to the host-pinned 8 KiB limit incl magazine cache paths, MALLOC_DO_SCRIBBLE exempt; 13-check host golden x2, warm 7/7 incl C134/C130/C114; promoted dylib 869a2fb0)
 ## 2026-12-15 - D2 gate PASS: xcrun CLI in strict Denim (63 proved checks, 0 runtime; host-identical behavior, 48-line host golden x2; package at tools/clt/xcrun; cold 2/2 incl D1; promoted xcrun 259b47d5)
 ## 2026-12-15 - B69 gate PASS: guest DNS bring-up (DHCP resolver 10.0.2.3 from lease, atomic /etc/resolv.conf + dnsinfo, mDNSResponder on the NIC, bounded getaddrinfo example.com 24 ms, gethostbyname 19 ms; r1/r2/r3 cold PASS; promoted ipconfigd e5df52f4)

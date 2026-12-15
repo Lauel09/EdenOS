@@ -43,16 +43,24 @@ extern struct os_log_s _os_log_disabled;
 
 /* Host (SDK os/signpost.h): ids come from one process-wide counter shared by
  * every log handle (host probe: first handle 1,2 then another handle 3); a
- * disabled or NULL log yields OS_SIGNPOST_ID_NULL. */
+ * disabled or NULL log yields OS_SIGNPOST_ID_NULL, and so does
+ * OS_ACTIVITY_MODE=disable for every signpost entry point. */
 static uint64_t next_signpost_id;
 static pthread_mutex_t signpost_id_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static bool
+signpost_disabled(os_log_t log)
+{
+    return !log || log == (os_log_t)&_os_log_disabled
+        || (os_trace_get_mode() & 256);
+}
 
 os_signpost_id_t
 os_signpost_id_generate(os_log_t log)
 {
     uint64_t id;
 
-    if (!log || log == (os_log_t)&_os_log_disabled)
+    if (signpost_disabled(log))
         return 0;
     pthread_mutex_lock(&signpost_id_lock);
     id = ++next_signpost_id;
@@ -72,10 +80,12 @@ signpost_mix(uint64_t x)
 os_signpost_id_t
 os_signpost_id_make_with_pointer(os_log_t log, const void *ptr)
 {
-    /* Host probe: stable per pointer, distinct for distinct pointers, and
-     * identical across log handles for the same pointer.  The exact hash
-     * is private; the probe compares these properties, not the value. */
-    (void)log;
+    /* Host probe: 0 for a NULL/disabled log or disable mode; otherwise
+     * stable per pointer (even NULL), distinct for distinct pointers and
+     * identical across enabled log handles.  The exact hash is private; the
+     * probe compares these properties, not the value. */
+    if (signpost_disabled(log))
+        return 0;
     uint64_t h = signpost_mix((uint64_t)(uintptr_t)ptr);
     return h ? h : 1;
 }
@@ -83,10 +93,7 @@ os_signpost_id_make_with_pointer(os_log_t log, const void *ptr)
 bool
 os_signpost_enabled(os_log_t log)
 {
-    /* Host probe: NULL and OS_LOG_DISABLED are disabled. */
-    if (!log || log == (os_log_t)&_os_log_disabled)
-        return false;
-    return true;
+    return !signpost_disabled(log);
 }
 
 static void

@@ -43,6 +43,11 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <pthread.h>
+#include <time.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 #include <syslog.h>
 /* Apple ships two syslog(3) symbols (libsystem_asl): the default
  * `syslog$DARWIN_EXTSN` routes through os_log (which is where we are), while
@@ -162,14 +167,58 @@ os_log_shim_enabled(os_log_t log, os_log_type_t type)
     return true;
 }
 
+static int trace_mode = -1;
+
+static int
+trace_mode_init(void)
+{
+    const char* m = getenv("OS_ACTIVITY_MODE");
+    if (m && strcmp(m, "disable") == 0)
+        return 256;
+    if (m && strcmp(m, "debug") == 0)
+        return 3;
+    if (m && strcmp(m, "info") == 0)
+        return 1;
+    return 0;
+}
+
+long
+os_trace_get_mode(void)
+{
+    int m = __atomic_load_n(&trace_mode, __ATOMIC_RELAXED);
+    if (m < 0) {
+        m = trace_mode_init();
+        __atomic_store_n(&trace_mode, m, __ATOMIC_RELAXED);
+    }
+    return m;
+}
+
+void
+os_trace_set_mode(long mode)
+{
+    /* Host probe: the value is masked to 24 bits (a fresh 257 stays 257,
+     * -1 reads back 0xffffff) and a mode of 256 or more is sticky: later
+     * calls are ignored (256 then 2 stays 256). */
+    int cur = (int)os_trace_get_mode();
+    if (cur >= 256)
+        return;
+    __atomic_store_n(&trace_mode, (int)(mode & 0xFFFFFF), __ATOMIC_RELAXED);
+}
+
 bool os_log_type_enabled(os_log_t log, os_log_type_t type)
 {
     /* Host probe: NULL, OS_LOG_DISABLED and OS_LOG_NULL enable nothing;
-     * otherwise DEBUG is off by default, every other level is on. */
+     * OS_ACTIVITY_MODE=disable disables every level, debug enables DEBUG
+     * (os_trace_set_mode follows the same mode), every other level is on. */
     if (!log || log == (os_log_t)&_os_log_disabled ||
         log == (os_log_t)&_os_log_null)
         return false;
-    return type != OS_LOG_TYPE_DEBUG;
+    long mode = os_trace_get_mode();
+    if (mode & 256)
+        return false;
+    if (type == OS_LOG_TYPE_DEBUG)
+        return (mode & 2) != 0;
+    return true;
 }
 
 bool
@@ -808,23 +857,26 @@ _libtrace_emit(struct os_log_s* log, os_log_type_t type, const char* msg)
     pthread_setspecific(emit_guard_key, (void*)1);
 
     if (_libtrace_dt_mode()) {
-        struct timespec now;
-        struct tm tm;
-        clock_gettime(CLOCK_REALTIME, &now);
-        localtime_r(&now.tv_sec, &tm);
-        char ts[32], zone[8];
-        strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tm);
-        strftime(zone, sizeof(zone), "%z", &tm);
-        if (dt_category)
-            fprintf(stderr, "%s.%06d%s %s[%d:%llu] [%s] %s\n", ts,
-                (int)(now.tv_nsec / 1000), zone, getprogname(), getpid(),
-                (unsigned long long)(uintptr_t)pthread_self(), dt_category,
-                msg);
-        else
-            fprintf(stderr, "%s.%06d%s %s[%d:%llu] %s\n", ts,
-                (int)(now.tv_nsec / 1000), zone, getprogname(), getpid(),
-                (unsigned long long)(uintptr_t)pthread_self(), msg);
-        fflush(stderr);
+        /* Host probe: OS_ACTIVITY_MODE=disable suppresses DT output too. */
+        if (!(os_trace_get_mode() & 256)) {
+            struct timespec now;
+            struct tm tm;
+            clock_gettime(CLOCK_REALTIME, &now);
+            localtime_r(&now.tv_sec, &tm);
+            char ts[32], zone[8];
+            strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tm);
+            strftime(zone, sizeof(zone), "%z", &tm);
+            if (dt_category)
+                fprintf(stderr, "%s.%06d%s %s[%d:%llu] [%s] %s\n", ts,
+                    (int)(now.tv_nsec / 1000), zone, getprogname(), getpid(),
+                    (unsigned long long)(uintptr_t)pthread_self(), dt_category,
+                    msg);
+            else
+                fprintf(stderr, "%s.%06d%s %s[%d:%llu] %s\n", ts,
+                    (int)(now.tv_nsec / 1000), zone, getprogname(), getpid(),
+                    (unsigned long long)(uintptr_t)pthread_self(), msg);
+            fflush(stderr);
+        }
     } else {
         ravyn_syslog_legacy(LOG_USER | _typeToPriority(type),
             "[%s] %s/%s: %s", _typeToStr(type), subsystem, category, msg);
@@ -1402,8 +1454,6 @@ void os_log_backtrace_serialize_to_blob(void) { _os_log_stub_null("os_log_backtr
  * no-op surface: debug disabled, info enabled, mode 256, set_mode has no
  * observable effect.  os_trace_get_type traps on the host under the
  * no-arg ABI: INFO_NEEDED (kept in trace_stubs.c, logged). */
-bool os_trace_debug_enabled(void) { return false; }
+bool os_trace_debug_enabled(void) { return (os_trace_get_mode() & 2) != 0; }
 bool os_trace_info_enabled(void) { return true; }
-long os_trace_get_mode(void) { return 256; }
-void os_trace_set_mode(long mode) { (void)mode; }
 
