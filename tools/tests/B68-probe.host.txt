@@ -1,0 +1,215 @@
+null,null,null=null
+oid,null,null=null
+null,name,null=null
+null,null,opts=null
+oid,name,null=null
+oid,null,opts=ok typeid_eq=1 oidrc=0 oid=2a864886f763640103 oidstr=1.2.840.113635.100.1.3 name=(null) compat=1.2.840.113635.100.1.3 props={SecPolicyOid=1.2.840.113635.100.1.3}
+oid,name,opts=ok typeid_eq=1 oidrc=0 oid=2a864886f763640103 oidstr=1.2.840.113635.100.1.3 name=sslServer compat=1.2.840.113635.100.1.3 props={SecPolicyOid=1.2.840.113635.100.1.3}
+equal.same=1 1 hash.same=1 1
+equal.namenull=1 1
+equal.namediff=0 0
+opts.after_external_mutate={SecPolicyName=second.example, SecPolicyOid=1.2.840.113635.100.1.3}
+opts.after_set={SecPolicyName=second.example, SecPolicyOid=1.2.840.113635.100.1.3}
+opts.after_input_release={SecPolicyName=second.example, SecPolicyOid=1.2.840.113635.100.1.3}
+sethost={SecPolicyName=host.example, SecPolicyOid=1.2.840.113635.100.1.3} sethost.getvalue rc=0 len=12 data=686f73742e6578616d706c65
+sethost.null={SecPolicyName=host.example, SecPolicyOid=1.2.840.113635.100.1.3}
+props.x509=ok typeid_eq=1 oidrc=0 oid=2a864886f763640102 oidstr=1.2.840.113635.100.1.2 name=basicX509 compat=1.2.840.113635.100.1.2 props={SecPolicyOid=1.2.840.113635.100.1.2}
+props.sslserver=ok typeid_eq=1 oidrc=0 oid=2a864886f763640103 oidstr=1.2.840.113635.100.1.3.1 name=sslServer compat=1.2.840.113635.100.1.3 props={SecPolicyName=example.com, SecPolicyOid=1.2.840.113635.100.1.3}
+props.sslclient=ok typeid_eq=1 oidrc=0 oid=2a864886f763640103 oidstr=1.2.840.113635.100.1.3.2 name=sslClient compat=1.2.840.113635.100.1.3 props={SecPolicyClient=true, SecPolicyOid=1.2.840.113635.100.1.3}
+props.sslserver.noname=ok typeid_eq=1 oidrc=0 oid=2a864886f763640103 oidstr=1.2.840.113635.100.1.3.1 name=sslServer compat=1.2.840.113635.100.1.3 props={SecPolicyOid=1.2.840.113635.100.1.3}
+props.rev0=null
+props.rev7=ok typeid_eq=1 oidrc=0 oid=2a864886f763640115 oidstr=1.2.840.113635.100.1.21 name=revocation compat=1.2.840.113635.100.1.21 props={SecPolicyOid=1.2.840.113635.100.1.21}
+props.create.ssl.named=ok typeid_eq=1 oidrc=0 oid=2a864886f763640103 oidstr=1.2.840.113635.100.1.3 name=sslServer compat=1.2.840.113635.100.1.3 props={SecPolicyOid=1.2.840.113635.100.1.3}
+props.create.x509.named=ok typeid_eq=1 oidrc=0 oid=2a864886f763640102 oidstr=1.2.840.113635.100.1.2 name=basicX509 compat=1.2.840.113635.100.1.2 props={SecPolicyOid=1.2.840.113635.100.1.2}
+oidmap.0=(null)
+oidmap.1=(null)
+oidmap.2=1.2.840.113635.100.1.2
+oidmap.3=1.2.840.113635.100.1.3
+oidmap.4=(null)
+oidmap.5=(null)
+oidmap.6=1.2.840.113635.100.1.21
+oidmap.7=1.2.840.113635.100.1.21
+oidmap.8=1.2.840.113635.100.1.8
+oidmap.9=1.2.840.113635.100.1.9
+oidmap.10=1.2.840.113635.100.1.10
+oidmap.11=1.2.840.113635.100.1.11
+oidmap.12=1.2.840.113635.100.1.12
+oidmap.13=(null)
+oidmap.14=1.2.840.113635.100.1.14
+oidmap.15=1.2.840.113635.100.1.15
+oidmap.16=1.2.840.113635.100.1.16
+oidmap.17=1.2.840.113635.100.1.17
+oidmap.18=1.2.840.113635.100.1.18
+oidmap.19=1.2.840.113635.100.1.19
+oidmap.20=1.2.840.113635.100.1.20
+oidmap.21=1.2.840.113635.100.1.21
+oidmap.22=1.2.840.113635.100.1.22
+oidmap.23=1.2.840.113635.100.1.23
+oidmap.24=1.2.840.113635.100.1.24
+oidmap.25=1.2.840.113635.100.1.25
+oidmap.26=1.2.840.113635.100.1.26
+oidmap.27=1.2.840.113635.100.1.27
+oidmap.28=(null)
+oidmap.29=(null)
+oidmap.30=(null)
+oidmap.31=(null)
+oidmap.32=(null)
+oidmap.33=(null)
+oidmap.34=1.2.840.113635.100.1.34
+oidmap.35=(null)
+oidmap.36=(null)
+oidmap.37=(null)
+oidmap.38=(null)
+oidmap.39=(null)
+oidmap.40=1.2.840.113635.100.1.40
+oidmap.41=(null)
+oidmap.42=(null)
+oidmap.43=(null)
+oidmap.44=(null)
+oidmap.45=(null)
+oidmap.46=(null)
+oidmap.47=(null)
+oidmap.48=(null)
+oidmap.49=(null)
+oidmap.50=(null)
+oidmap.51=(null)
+oidmap.52=(null)
+oidmap.53=(null)
+oidmap.54=(null)
+oidmap.55=(null)
+oidmap.56=(null)
+oidmap.57=(null)
+oidmap.58=(null)
+oidmap.59=(null)
+oidmap.60=(null)
+oidmap.61=(null)
+oidmap.62=(null)
+oidmap.63=(null)
+oidmap.64=(null)
+oidmap.65=(null)
+oidmap.66=(null)
+oidmap.67=(null)
+oidmap.68=(null)
+oidmap.69=(null)
+oidmap.70=(null)
+oidmap.71=(null)
+oidmap.72=(null)
+oidmap.73=(null)
+oidmap.74=(null)
+oidmap.75=(null)
+oidmap.76=(null)
+oidmap.77=(null)
+oidmap.78=(null)
+oidmap.79=(null)
+oidmap.80=(null)
+oidmap.1.2.840.113635.100.1.21.1=(null)
+oidmap.1.2.840.113635.100.1.21.2=(null)
+oidmap.1.2.840.113549.1.1.1=(null)
+oidmap.2.5.29.15=(null)
+oidmap.1.2.3.4=(null)
+oidmap.null=(null)
+props.null=(null)
+gets.oid.null=-50
+gets.oid.nulloid=-50 len=0
+typeid.eq=1
+equal.ssl.same=1
+compat.sslserver=1.2.840.113635.100.1.3
+compat.sslclient=1.2.840.113635.100.1.3
+compat.x509=1.2.840.113635.100.1.2
+compat.rev=1.2.840.113635.100.1.21
+generic.bogus.oidstr=1.2.3.4.5 generic.bogus.oidrc=-67585 len=0 compat=1.2.3.4.5
+generic.bogus.sethost={SecPolicyName=g.example, SecPolicyOid=1.2.3.4.5}
+generic.suffix.compat=1.2.840.113635.100.1.3.9 props={SecPolicyClient=true, SecPolicyOid=1.2.840.113635.100.1.3.9}
+x509.withhost.props={SecPolicyName=x.example, SecPolicyOid=1.2.840.113635.100.1.2}
+multi.props={SecPolicyName=eap.example, SecPolicyOid=1.2.840.113635.100.1.2} multi.getvalue rc=0 len=11 data=6561702e6578616d706c65
+getvalue.null=-50
+getvalue.basic rc=0 len=0 data=0x0
+getvalue.generic.noname rc=0 len=0
+privoid.sslServer rc=0 len=9 oid=2a864886f763640103
+privoid.sslClient rc=0 len=9 oid=2a864886f763640103
+privoid.basicX509 rc=0 len=9 oid=2a864886f763640102
+privoid.revocation rc=0 len=9 oid=2a864886f763640115
+privoid.SMIME rc=0 len=9 oid=2a864886f763640108
+privoid.eapServer rc=0 len=9 oid=2a864886f763640109
+check.AnchorApple=AnchorApple
+check.AnchorSHA256=AnchorSHA256
+check.AnchorTrusted=AnchorTrusted
+check.BasicCertificateProcessing=BasicCertificateProcessing
+check.BasicConstraints=BasicConstraints
+check.BasicConstraintsCA=BasicConstraintsCA
+check.BasicConstraintsPathLen=BasicConstraintsPathLen
+check.BlackListedKey=BlackListedKey
+check.BlackListedLeaf=BlackListedLeaf
+check.CAspkiSHA256=CAspkiSHA256
+check.CertificatePolicy=CertificatePolicy
+check.ChainLength=ChainLength
+check.CriticalExtensions=CriticalExtensions
+check.CTRequired=CTRequired
+check.DuplicateExtension=DuplicateExtension
+check.EAPTrustedServerNames=EAPTrustedServerNames
+check.Email=Email
+check.EmailProtectionEKU=EmailProtectionEKU
+check.ExtendedKeyUsage=ExtendedKeyUsage
+check.ExtendedValidation=ExtendedValidation
+check.GrayListedKey=GrayListedKey
+check.GrayListedLeaf=GrayListedLeaf
+check.IdLinkage=IdLinkage
+check.IntermediateCountry=IntermediateCountry
+check.IntermediateEKU=IntermediateEKU
+check.IntermediateMarkerOid=IntermediateMarkerOid
+check.IntermediateMarkerOidWithoutValueCheck=IntermediateMarkerOidWithoutValueCheck
+check.IntermediateOrganization=IntermediateOrganization
+check.IntermediateSPKISHA256=IntermediateSPKISHA256
+check.IssuerCommonName=IssuerCommonName
+check.IssuerCommonNamePrefix=IssuerCommonNamePrefix
+check.IssuerNameConstraints=IssuerNameConstraints
+check.IssuerPolicyConstraints=IssuerPolicyConstraints
+check.KeySize=KeySize
+check.KeyUsage=KeyUsage
+check.LeafMarkerOid=LeafMarkerOid
+check.LeafMarkerOidWithoutValueCheck=LeafMarkerOidWithoutValueCheck
+check.LeafMarkersProdAndQA=LeafMarkersProdAndQA
+check.LeafSPKISHA256=LeafSPKISHA256
+check.MarkRepresentation=MarkRepresentation
+check.MissingIntermediate=MissingIntermediate
+check.NameConstraints=NameConstraints
+check.NonEmptySubject=NonEmptySubject
+check.NoNetworkAccess=NoNetworkAccess
+check.NonTlsCTRequired=NonTlsCTRequired
+check.NotCA=NotCA
+check.NotValidBefore=NotValidBefore
+check.OtherTrustValidityPeriod=OtherTrustValidityPeriod
+check.PinningRequired=PinningRequired
+check.PolicyConstraints=PolicyConstraints
+check.QWAC=QWAC
+check.Revocation=Revocation
+check.RevocationAny=AnyRevocationMethod
+check.RevocationCRL=CRL
+check.RevocationDbIgnored=RevocationDbIgnored
+check.RevocationIfTrusted=RevocationIfTrusted
+check.RevocationOCSP=OCSP
+check.RevocationOnline=RevocationOnline
+check.RevocationResponseRequired=RevocationResponseRequired
+check.RootMarkerOid=RootMarkerOid
+check.ServerAuthEKU=ServerAuthEKU
+check.SignatureHashAlgorithms=SignatureHashAlgorithms
+check.SinglePurposeChainEKU=SinglePurposeChainEKU
+check.SSLHostname=SSLHostname
+check.SubjectCommonName=SubjectCommonName
+check.SubjectCommonNamePrefix=SubjectCommonNamePrefix
+check.SubjectCommonNameTEST=SubjectCommonNameTEST
+check.SubjectOrganization=SubjectOrganization
+check.SubjectOrganizationalUnit=SubjectOrganizationalUnit
+check.SystemTrustedCTRequired=SystemTrustedCTRequired
+check.SystemTrustedWeakHash=SystemTrustedWeakHash
+check.SystemTrustedWeakKey=SystemTrustedWeakKey
+check.SystemTrustValidityPeriod=SystemTrustValidityPeriod
+check.TemporalValidity=TemporalValidity
+check.UnparseableExtension=UnparseableExtension
+check.URI=URI
+check.UsageConstraints=UsageConstraints
+check.ValidityPeriodMaximums=ValidityPeriodMaximums
+check.ValidLeaf=ValidLeaf
+check.ValidRoot=ValidRoot
+check.WeakKeySize=WeakKeySize
+check.WeakSignature=WeakSignature

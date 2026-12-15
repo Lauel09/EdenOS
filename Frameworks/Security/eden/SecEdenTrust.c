@@ -58,6 +58,21 @@ static void policy_finalize(CFTypeRef cf) {
     if (p->options) CFRelease(p->options);
 }
 
+/* Equality and hashing follow the published SecPolicy implementation: the
+ * name takes part only when both policies have one. */
+static Boolean policy_equal(CFTypeRef cf1, CFTypeRef cf2) {
+    struct __SecPolicy *a = (struct __SecPolicy *)cf1, *b = (struct __SecPolicy *)cf2;
+    if (a->name && b->name)
+        return CFEqual(a->oid, b->oid) && CFEqual(a->name, b->name) && CFEqual(a->options, b->options);
+    return CFEqual(a->oid, b->oid) && CFEqual(a->options, b->options);
+}
+
+static CFHashCode policy_hash(CFTypeRef cf) {
+    struct __SecPolicy *p = (struct __SecPolicy *)cf;
+    if (p->name) return CFHash(p->oid) + CFHash(p->name) + CFHash(p->options);
+    return CFHash(p->oid) + CFHash(p->options);
+}
+
 static void trust_free_evidence(struct __SecTrust *t) {
     for (int i = 0; i < 16; i++) { free(t->statusCodes[i]); t->statusCodes[i] = NULL; }
     free(t->statusEvidence);
@@ -113,7 +128,7 @@ static CFHashCode cert_hash(CFTypeRef cf) {
 
 static void register_types(void) {
     static const SecRuntimeClass certClass = {0, "SecCertificate", NULL, NULL, cert_finalize, cert_equal, cert_hash, NULL, NULL, NULL, NULL, 0};
-    static const SecRuntimeClass policyClass = {0, "SecPolicy", NULL, NULL, policy_finalize, NULL, NULL, NULL, NULL, NULL, NULL, 0};
+    static const SecRuntimeClass policyClass = {0, "SecPolicy", NULL, NULL, policy_finalize, policy_equal, policy_hash, NULL, NULL, NULL, NULL, 0};
     static const SecRuntimeClass trustClass = {0, "SecTrust", NULL, NULL, trust_finalize, NULL, NULL, NULL, NULL, NULL, NULL, 0};
     certTypeID = _CFRuntimeRegisterClass(&certClass);
     policyTypeID = _CFRuntimeRegisterClass(&policyClass);
@@ -281,6 +296,8 @@ static SecPolicyRef policy_new(int kind, bool server, CFStringRef hostname) {
     p->server = server;
     p->client = !server && kind == 1;
     p->hostname = xstrdup_cf(hostname);
+    p->options = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    if (p->options && hostname) CFDictionarySetValue((CFMutableDictionaryRef)p->options, CFSTR("SSLHostname"), hostname);
     CFStringRef oidS = kind == 0 ? CFSTR("1.2.840.113635.100.1.2") :
                        kind == 2 ? CFSTR("1.2.840.113635.100.1.21") :
                        server ? CFSTR("1.2.840.113635.100.1.3.1") : CFSTR("1.2.840.113635.100.1.3.2");
@@ -323,7 +340,7 @@ void SecPolicySetOptionsValue(SecPolicyRef policy, CFStringRef key, CFTypeRef va
     if (!policy || !key) return;
     struct __SecPolicy *p = (struct __SecPolicy *)policy;
     if (!p->options) p->options = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    if (p->options) CFDictionarySetValue(p->options, key, value);
+    if (p->options) CFDictionarySetValue((CFMutableDictionaryRef)p->options, key, value);
 }
 
 SecPolicyRef SecPolicyCreateBasicX509(void) { return policy_new(0, false, NULL); }
@@ -382,13 +399,158 @@ SecPolicyRef SecPolicyCreateWithProperties(CFTypeRef policyIdentifier, CFDiction
     p->revFlags = flags;
     return p;
 }
+/* Policy OID registry, pinned by tools/tests/B68-probe.host.txt. Apple's
+ * published SecPolicy sources carry the same entries: the revocation OCSP
+ * and CRL OIDs canonicalize to the revocation policy OID. */
+static const struct { const char *in; const char *out; } policyOidMap[] = {
+    {"1.2.840.113635.100.1.2", "1.2.840.113635.100.1.2"},
+    {"1.2.840.113635.100.1.3", "1.2.840.113635.100.1.3"},
+    {"1.2.840.113635.100.1.6", "1.2.840.113635.100.1.21"},
+    {"1.2.840.113635.100.1.7", "1.2.840.113635.100.1.21"},
+    {"1.2.840.113635.100.1.8", "1.2.840.113635.100.1.8"},
+    {"1.2.840.113635.100.1.9", "1.2.840.113635.100.1.9"},
+    {"1.2.840.113635.100.1.10", "1.2.840.113635.100.1.10"},
+    {"1.2.840.113635.100.1.11", "1.2.840.113635.100.1.11"},
+    {"1.2.840.113635.100.1.12", "1.2.840.113635.100.1.12"},
+    {"1.2.840.113635.100.1.14", "1.2.840.113635.100.1.14"},
+    {"1.2.840.113635.100.1.15", "1.2.840.113635.100.1.15"},
+    {"1.2.840.113635.100.1.16", "1.2.840.113635.100.1.16"},
+    {"1.2.840.113635.100.1.17", "1.2.840.113635.100.1.17"},
+    {"1.2.840.113635.100.1.18", "1.2.840.113635.100.1.18"},
+    {"1.2.840.113635.100.1.19", "1.2.840.113635.100.1.19"},
+    {"1.2.840.113635.100.1.20", "1.2.840.113635.100.1.20"},
+    {"1.2.840.113635.100.1.21", "1.2.840.113635.100.1.21"},
+    {"1.2.840.113635.100.1.22", "1.2.840.113635.100.1.22"},
+    {"1.2.840.113635.100.1.23", "1.2.840.113635.100.1.23"},
+    {"1.2.840.113635.100.1.24", "1.2.840.113635.100.1.24"},
+    {"1.2.840.113635.100.1.25", "1.2.840.113635.100.1.25"},
+    {"1.2.840.113635.100.1.26", "1.2.840.113635.100.1.26"},
+    {"1.2.840.113635.100.1.27", "1.2.840.113635.100.1.27"},
+    {"1.2.840.113635.100.1.34", "1.2.840.113635.100.1.34"},
+    {"1.2.840.113635.100.1.40", "1.2.840.113635.100.1.40"},
+};
+#define POLICY_OID_MAP_COUNT (sizeof policyOidMap / sizeof policyOidMap[0])
+
+/* Legacy private policy names accepted by the OID lookup. */
+static const struct { const char *name; const char *oid; } policyNameMap[] = {
+    {"basicX509", "1.2.840.113635.100.1.2"},
+    {"sslServer", "1.2.840.113635.100.1.3"},
+    {"sslClient", "1.2.840.113635.100.1.3"},
+    {"SMIME", "1.2.840.113635.100.1.8"},
+    {"eapServer", "1.2.840.113635.100.1.9"},
+    {"eapClient", "1.2.840.113635.100.1.9"},
+    {"revocation", "1.2.840.113635.100.1.21"},
+};
+#define POLICY_NAME_MAP_COUNT (sizeof policyNameMap / sizeof policyNameMap[0])
+
+static CFStringRef policyOidStrings[POLICY_OID_MAP_COUNT];
+static pthread_once_t policyOidOnce = PTHREAD_ONCE_INIT;
+static void policy_oid_strings_init(void) {
+    for (size_t i = 0; i < POLICY_OID_MAP_COUNT; i++)
+        policyOidStrings[i] = CFStringCreateWithCString(kCFAllocatorDefault, policyOidMap[i].out, kCFStringEncodingUTF8);
+}
+
+static bool der_to_oid_str(const uint8_t *d, size_t n, char *out, size_t cap) {
+    if (!d || n < 1 || cap < 8) return false;
+    unsigned a = d[0] / 40, b = d[0] % 40;
+    if (a > 2) { a = 2; b = d[0] - 80; }
+    size_t len = (size_t)snprintf(out, cap, "%u.%u", a, b);
+    uint64_t v = 0;
+    bool pending = false;
+    for (size_t i = 1; i < n; i++) {
+        if (v > (UINT64_MAX >> 7)) return false;
+        v = (v << 7) | (d[i] & 0x7f);
+        pending = true;
+        if (!(d[i] & 0x80)) {
+            if (len >= cap) return false;
+            int w = snprintf(out + len, cap - len, ".%llu", (unsigned long long)v);
+            if (w < 0 || (size_t)w >= cap - len) return false;
+            len += (size_t)w;
+            v = 0;
+            pending = false;
+        }
+    }
+    return !pending;
+}
+
+static bool policy_der_for_string(CFStringRef s, uint8_t *out, uint32_t cap, uint32_t *len) {
+    char buf[512];
+    if (!s || !CFStringGetCString(s, buf, sizeof buf, kCFStringEncodingUTF8)) return false;
+    const char *canon = NULL;
+    for (size_t i = 0; i < POLICY_NAME_MAP_COUNT && !canon; i++)
+        if (strcmp(buf, policyNameMap[i].name) == 0) canon = policyNameMap[i].oid;
+    for (size_t i = 0; i < POLICY_OID_MAP_COUNT && !canon; i++)
+        if (strcmp(buf, policyOidMap[i].in) == 0) canon = policyOidMap[i].out;
+    if (!canon) return false;
+    *len = oid_str_to_der(canon, out, cap);
+    return *len > 0;
+}
+
+CFStringRef SecPolicyGetStringForOID(CSSM_OID *oid) {
+    if (!oid || !oid->Data) return NULL;
+    char buf[512];
+    if (!der_to_oid_str(oid->Data, oid->Length, buf, sizeof buf)) return NULL;
+    pthread_once(&policyOidOnce, policy_oid_strings_init);
+    for (size_t i = 0; i < POLICY_OID_MAP_COUNT; i++)
+        if (strcmp(buf, policyOidMap[i].in) == 0) return policyOidStrings[i];
+    return NULL;
+}
+
 OSStatus SecPolicyGetOID(SecPolicyRef policy, CSSM_OID *oid) {
     if (!policy || !oid) return ERR_PARAM;
     struct __SecPolicy *p = (struct __SecPolicy *)policy;
     if (p->magic != SEC_MAGIC_POLICY && CFGetTypeID(policy) != SecPolicyGetTypeID()) return ERR_PARAM;
-    oid->Length = p->oidDerLen;
-    oid->Data = p->oidDerLen ? p->oidDer : NULL;
+    if (p->oidDerLen) {
+        oid->Length = p->oidDerLen;
+        oid->Data = p->oidDer;
+        return 0;
+    }
+    uint32_t len = 0;
+    if (!policy_der_for_string(p->oid, p->oidDer, (uint32_t)sizeof p->oidDer, &len)) return -67585;
+    p->oidDerLen = len;
+    oid->Length = len;
+    oid->Data = p->oidDer;
     return 0;
+}
+
+/* Generic policy constructor: Apple's published SecPolicyCreate requires both
+ * an OID and an options dictionary, keeps the caller's dictionary (so later
+ * mutations are visible), and leaves the OID string untouched. */
+SecPolicyRef SecPolicyCreate(CFStringRef oid, CFStringRef name, CFDictionaryRef options) {
+    if (!oid || !options) return NULL;
+    ensure_types();
+    SecPolicyRef p = (SecPolicyRef)_CFRuntimeCreateInstance(kCFAllocatorDefault, policyTypeID, sizeof(struct __SecPolicy) - sizeof(SecRuntimeBase), NULL);
+    if (!p) return NULL;
+    p->magic = SEC_MAGIC_POLICY;
+    p->kind = -1;
+    p->server = true;
+    p->oid = CFStringCreateCopy(kCFAllocatorDefault, oid);
+    p->oidStr = xstrdup_cf(oid);
+    if (name) p->name = CFStringCreateCopy(kCFAllocatorDefault, name);
+    p->options = (CFDictionaryRef)CFRetain(options);
+    if (p->oidStr) {
+        if (strcmp(p->oidStr, "1.2.840.113635.100.1.2") == 0) p->kind = 0;
+        else if (strcmp(p->oidStr, "1.2.840.113635.100.1.3") == 0) p->kind = 1;
+        else if (strcmp(p->oidStr, "1.2.840.113635.100.1.21") == 0) p->kind = 2;
+    }
+    return p;
+}
+
+void SecPolicySetSSLHostname(SecPolicyRef policy, CFStringRef hostname) {
+    if (!policy || !hostname) return;
+    struct __SecPolicy *p = (struct __SecPolicy *)policy;
+    SecPolicySetOptionsValue(policy, CFSTR("SSLHostname"), hostname);
+    char *s = xstrdup_cf(hostname);
+    if (s) { free(p->hostname); p->hostname = s; }
+}
+
+CFStringRef SecPolicyGetCompatibilityOidString(SecPolicyRef policy) {
+    if (!policy) return NULL;
+    struct __SecPolicy *p = (struct __SecPolicy *)policy;
+    if (p->oidStr && (strcmp(p->oidStr, "1.2.840.113635.100.1.3.1") == 0 ||
+                      strcmp(p->oidStr, "1.2.840.113635.100.1.3.2") == 0))
+        return CFSTR("1.2.840.113635.100.1.3");
+    return p->oid;
 }
 
 static bool is_cert_obj(CFTypeRef o) { return sec_is_cert(o); }
@@ -1059,16 +1221,24 @@ CFDictionaryRef SecPolicyCopyProperties(SecPolicyRef policy) {
     if (!policy) return NULL;
     struct __SecPolicy *p = (struct __SecPolicy *)policy;
     if (p->magic != SEC_MAGIC_POLICY && CFGetTypeID(policy) != SecPolicyGetTypeID()) return NULL;
+    if (!p->oid) return NULL;
     CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     if (!d) return NULL;
-    const char *oids = p->kind == 1 ? "1.2.840.113635.100.1.3" : p->oidStr ? p->oidStr : (p->kind == 2 ? "1.2.840.113635.100.1.21" : "1.2.840.113635.100.1.2");
-    CFStringRef oid = CFStringCreateWithCString(kCFAllocatorDefault, oids, kCFStringEncodingUTF8);
-    if (oid) { CFDictionarySetValue(d, kSecPolicyOid, oid); CFRelease(oid); }
-    if (p->kind == 1 && p->hostname) {
-        CFStringRef hn = CFStringCreateWithCString(kCFAllocatorDefault, p->hostname, kCFStringEncodingUTF8);
-        if (hn) { CFDictionarySetValue(d, kSecPolicyName, hn); CFRelease(hn); }
+    CFStringRef oidStr = p->kind == 1 ? CFSTR("1.2.840.113635.100.1.3") : p->oid;
+    CFDictionarySetValue(d, kSecPolicyOid, oidStr);
+    CFStringRef nameKey = NULL;
+    if (p->options) {
+        if (CFDictionaryContainsKey(p->options, CFSTR("SSLHostname"))) nameKey = CFSTR("SSLHostname");
+        else if (CFDictionaryContainsKey(p->options, CFSTR("EAPTrustedServerNames"))) nameKey = CFSTR("EAPTrustedServerNames");
+        else if (CFDictionaryContainsKey(p->options, CFSTR("Email"))) nameKey = CFSTR("Email");
     }
-    if (p->kind == 1 && p->client) CFDictionarySetValue(d, CFSTR("SecPolicyClient"), kCFBooleanTrue);
+    if (nameKey) {
+        CFTypeRef nv = CFDictionaryGetValue(p->options, nameKey);
+        if (nv) CFDictionarySetValue(d, kSecPolicyName, nv);
+    }
+    if (p->name && (CFEqual(p->name, CFSTR("sslClient")) || CFEqual(p->name, CFSTR("ipsecClient")) ||
+                    CFEqual(p->name, CFSTR("eapClient"))))
+        CFDictionarySetValue(d, kSecPolicyClient, kCFBooleanTrue);
     return d;
 }
 
@@ -2846,13 +3016,34 @@ OSStatus SecPolicyGetValue(SecPolicyRef policy, CSSM_DATA *value) {
     if (!policy || !value) return ERR_PARAM;
     struct __SecPolicy *p = (struct __SecPolicy *)policy;
     if (p->magic != SEC_MAGIC_POLICY && CFGetTypeID(policy) != SecPolicyGetTypeID()) return ERR_PARAM;
-    value->Length = 0;
-    value->Data = NULL;
-    /* The legacy value is the SSL hostname (or name property) as UTF-8, vended for the life of the policy. */
-    if (p->kind == 1 && p->hostname) {
-        value->Data = (uint8_t *)p->hostname;
-        value->Length = strlen(p->hostname);
+    CFDictionaryRef options = p->options;
+    if (!options || CFGetTypeID(options) != CFDictionaryGetTypeID()) return ERR_PARAM;
+    CFTypeRef name = NULL;
+    if (CFDictionaryGetValueIfPresent(options, CFSTR("SSLHostname"), (const void **)&name) && name) {
+    } else if (CFDictionaryGetValueIfPresent(options, CFSTR("EAPTrustedServerNames"), (const void **)&name) && name) {
+    } else if (CFDictionaryGetValueIfPresent(options, CFSTR("Email"), (const void **)&name) && name) {
     }
+    if (name && CFGetTypeID(name) == CFArrayGetTypeID()) name = CFArrayGetValueAtIndex((CFArrayRef)name, 0);
+    if (name && CFGetTypeID(name) == CFStringGetTypeID()) {
+        CFIndex max = CFStringGetMaximumSizeForEncoding(CFStringGetLength((CFStringRef)name), kCFStringEncodingUTF8) + 1;
+        char *buf = malloc((size_t)max);
+        if (buf && CFStringGetCString((CFStringRef)name, buf, max, kCFStringEncodingUTF8)) {
+            CFDataRef data = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)buf, (CFIndex)strlen(buf));
+            free(buf);
+            if (data) {
+                /* Keep the buffer alive with the policy, as the old API contract promises. */
+                CFDictionarySetValue((CFMutableDictionaryRef)options, CFSTR("policy_data"), data);
+                value->Data = (uint8_t *)CFDataGetBytePtr(data);
+                value->Length = (size_t)CFDataGetLength(data);
+                CFRelease(data);
+                return 0;
+            }
+        } else {
+            free(buf);
+        }
+    }
+    value->Data = NULL;
+    value->Length = 0;
     return 0;
 }
 
@@ -2869,6 +3060,7 @@ OSStatus SecPolicySetProperties(SecPolicyRef policy, CFDictionaryRef properties)
     if (nv && CFGetTypeID(nv) == CFStringGetTypeID() && p->kind == 1) {
         char *s = xstrdup_cf((CFStringRef)nv);
         if (s) { free(p->hostname); p->hostname = s; }
+        SecPolicySetOptionsValue(policy, CFSTR("SSLHostname"), nv);
     }
     CFTypeRef cv = CFDictionaryGetValue(properties, CFSTR("SecPolicyClient"));
     if (cv && CFGetTypeID(cv) == CFBooleanGetTypeID()) p->client = CFBooleanGetValue((CFBooleanRef)cv);

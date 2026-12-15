@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: MPL-2.0
+/* B68: kSecPolicyCheck* option keys missing from eden. Values are host-pinned
+ * by tools/tests/B68-probe.host.txt (two identical host runs). */
+#ifndef B68_POLICY_CHECKS_H
+#define B68_POLICY_CHECKS_H
+
+#define B68_CHECKS(X) \
+    X(AnchorApple) \
+    X(AnchorSHA256) \
+    X(AnchorTrusted) \
+    X(BasicCertificateProcessing) \
+    X(BasicConstraints) \
+    X(BasicConstraintsCA) \
+    X(BasicConstraintsPathLen) \
+    X(BlackListedKey) \
+    X(BlackListedLeaf) \
+    X(CAspkiSHA256) \
+    X(CertificatePolicy) \
+    X(ChainLength) \
+    X(CriticalExtensions) \
+    X(CTRequired) \
+    X(DuplicateExtension) \
+    X(EAPTrustedServerNames) \
+    X(Email) \
+    X(EmailProtectionEKU) \
+    X(ExtendedKeyUsage) \
+    X(ExtendedValidation) \
+    X(GrayListedKey) \
+    X(GrayListedLeaf) \
+    X(IdLinkage) \
+    X(IntermediateCountry) \
+    X(IntermediateEKU) \
+    X(IntermediateMarkerOid) \
+    X(IntermediateMarkerOidWithoutValueCheck) \
+    X(IntermediateOrganization) \
+    X(IntermediateSPKISHA256) \
+    X(IssuerCommonName) \
+    X(IssuerCommonNamePrefix) \
+    X(IssuerNameConstraints) \
+    X(IssuerPolicyConstraints) \
+    X(KeySize) \
+    X(KeyUsage) \
+    X(LeafMarkerOid) \
+    X(LeafMarkerOidWithoutValueCheck) \
+    X(LeafMarkersProdAndQA) \
+    X(LeafSPKISHA256) \
+    X(MarkRepresentation) \
+    X(MissingIntermediate) \
+    X(NameConstraints) \
+    X(NonEmptySubject) \
+    X(NoNetworkAccess) \
+    X(NonTlsCTRequired) \
+    X(NotCA) \
+    X(NotValidBefore) \
+    X(OtherTrustValidityPeriod) \
+    X(PinningRequired) \
+    X(PolicyConstraints) \
+    X(QWAC) \
+    X(Revocation) \
+    X(RevocationAny) \
+    X(RevocationCRL) \
+    X(RevocationDbIgnored) \
+    X(RevocationIfTrusted) \
+    X(RevocationOCSP) \
+    X(RevocationOnline) \
+    X(RevocationResponseRequired) \
+    X(RootMarkerOid) \
+    X(ServerAuthEKU) \
+    X(SignatureHashAlgorithms) \
+    X(SinglePurposeChainEKU) \
+    X(SSLHostname) \
+    X(SubjectCommonName) \
+    X(SubjectCommonNamePrefix) \
+    X(SubjectCommonNameTEST) \
+    X(SubjectOrganization) \
+    X(SubjectOrganizationalUnit) \
+    X(SystemTrustedCTRequired) \
+    X(SystemTrustedWeakHash) \
+    X(SystemTrustedWeakKey) \
+    X(SystemTrustValidityPeriod) \
+    X(TemporalValidity) \
+    X(UnparseableExtension) \
+    X(URI) \
+    X(UsageConstraints) \
+    X(ValidityPeriodMaximums) \
+    X(ValidLeaf) \
+    X(ValidRoot) \
+    X(WeakKeySize) \
+    X(WeakSignature) 
+
+#endif

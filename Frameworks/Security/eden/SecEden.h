@@ -141,7 +141,7 @@ struct __SecPolicy {
     bool client;
     CFStringRef oid;
     CFStringRef name;
-    CFMutableDictionaryRef options;
+    CFDictionaryRef options;
 };
 
 struct __SecTrust {
