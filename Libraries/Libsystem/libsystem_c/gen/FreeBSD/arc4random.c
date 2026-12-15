@@ -109,6 +109,8 @@ arc4random_uniform(uint32_t upper_bound)
 {
 	uint64_t rand;
 
+	if (upper_bound < 2)
+		return 0;
 	arc4_init();
 	ccrng_uniform(rng, upper_bound, &rand);
 
