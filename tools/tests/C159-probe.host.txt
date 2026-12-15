@@ -1,0 +1,21 @@
+C159 container count: string=0 int=0 bool=0 null=0 array3=0 error=1 empty=0
+C159 container value: string=0 array=0 error=0 missing=0
+C159 container remote: string=0 array=0 missing=0
+C159 getters bool: int=0 str=0 null=0 missing=0 right=1
+C159 getters int64: bool=0 str=0 uint=0 null=0 missing=0 right=-7
+C159 getters uint64: int=0 str=0 null=0 missing=0 right=42
+C159 getters double: int=nan str=nan null=nan missing=nan right=1.500000
+C159 getters date: str=0 null=0 missing=0 right=42
+C159 getters string: int=0 data=0 null=0 missing=0 right=hi
+C159 getters data: str=0 len=0 null=0 len=0 missing=0 len=0 nolen=1
+C159 getters uuid: str=0 null=0 missing=0 right=1
+C159 getters array: dict=0 str=0 null=0 missing=0 right=1
+C159 getters dictionary: arr=0 str=0 null=0 missing=0 right=1
+C159 getters dup_fd: str=-1 null=-1 missing=-1
+C159 data bytes: full=6 rest=4 at_end=0 past=0 zero=0 empty=0 str=0
+C159 data miscast: len=0 ptr=0 empty_len=0
+C159 set: count1=1 v1=1 remove count=0 get=0 noop count=0 replace count=1 v2=2
+C159 create-null: count=1 a=9 b=0
+C159 apply key=k val=5
+C159 apply: stopped=0 seen=1 all=1 seen2=1
+C159-END cases=5

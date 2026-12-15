@@ -673,6 +673,11 @@ xpc_dictionary_get_value(xpc_object_t xdict, const char *key)
 	struct xpc_dict_pair *pair;
 
 	xo = xdict;
+	/* Host probe C159: a non-dictionary has no entries; only dictionary
+	 * and error objects (a one-pair dictionary on both) may be read. */
+	if (xo == NULL || (xo->xo_xpc_type != _XPC_TYPE_DICTIONARY &&
+	    xo->xo_xpc_type != _XPC_TYPE_ERROR))
+		return (NULL);
 	head = &xo->xo_dict;
 
 	TAILQ_FOREACH(pair, head, xo_link) {
@@ -689,6 +694,11 @@ xpc_dictionary_get_count(xpc_object_t xdict)
 	struct xpc_object *xo;
 
 	xo = xdict;
+	/* SDK xpc/xpc.h: 0 if the object is not a dictionary; an error
+	 * object reports its one entry (host probe C159). */
+	if (xo == NULL || (xo->xo_xpc_type != _XPC_TYPE_DICTIONARY &&
+	    xo->xo_xpc_type != _XPC_TYPE_ERROR))
+		return (0);
 	return (xo->xo_size);
 }
 
