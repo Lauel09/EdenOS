@@ -7,7 +7,7 @@ INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 
 SRCS = CTFont.m KTFont.m CTLine.m CTFontDescriptor.m CTFontTraits.m CTStringAttributes.m \
 	CTParagraphStyle.m CTTextTab.m CTGlyphInfo.m CTRunDelegate.m CTTypesetter.m CTFontCollection.m CTFontManager.m \
-	CTRubyAnnotation.m
+	CTRubyAnnotation.m KTShaping.m
 HEADERS = CoreText.h CoreTextExport.h CTFont.h KTFont.h CTLine.h CTFrame.h CTFramesetter.h \
 	CTFontDescriptor.h CTFontTraits.h CTStringAttributes.h CTParagraphStyle.h CTTextTab.h \
 	CTGlyphInfo.h CTRunDelegate.h CTTypesetter.h CTFontCollection.h CTFontManager.h \

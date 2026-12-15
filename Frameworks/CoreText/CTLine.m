@@ -17,9 +17,11 @@
 #import <CoreText/CTTextTab.h>
 #import <CoreText/CTInternal.h>
 #import "KTFont.h"
+#import "KTShaping.h"
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <stdlib.h>
 
 static CFAttributedStringRef _EdenAttrString(NSString *str, CTFontRef font, CGColorRef color);
 static CGFloat _EdenMeasureString(NSString *str, CTFontRef font, CGColorRef color);
@@ -98,6 +100,50 @@ static CTFontRef _EdenFontAt(_EdenCTLine *line, CFIndex index) {
     return line->_font;
 }
 
+/* kCTKernAttributeName of one character: NO when the key is absent (default
+   kerning), YES with 0 for no kerning, or YES with a tracking value in points
+   (host-measured: the font's GPOS kerning still applies, plus the value on
+   every glyph advance). */
+static BOOL _EdenKernValue(_EdenCTLine *line, NSUInteger index, double *value) {
+    *value = 0;
+    if (line->_attributed == NULL) return NO;
+    CFTypeRef v = CFAttributedStringGetAttribute(line->_attributed, (CFIndex)index, kCTKernAttributeName, NULL);
+    if (v == NULL || CFGetTypeID(v) != CFNumberGetTypeID()) return NO;
+    return CFNumberGetValue((CFNumberRef)v, kCFNumberDoubleType, value) ? YES : NO;
+}
+
+/* OpenType shaping of the line's glyphs: GPOS 'kern' pair adjustments per
+   same-font run (the host shapes each run with its own font), skipped for a
+   kern attribute of 0. GSUB (ligature) substitution is not applied; the
+   default and kCTLigatureAttributeName 0/1 runs on the probe fonts make no
+   GSUB substitution on the host either. */
+static void _EdenApplyShaping(_EdenCTLine *line, const CGGlyph *glyphs, CGSize *adv, NSUInteger n) {
+    int *adjustments = malloc(n * sizeof(int));
+    if (adjustments == NULL) return;
+    NSUInteger start = 0;
+    while (start < n) {
+        CTFontRef font = _EdenFontAt(line, (CFIndex)start);
+        if (font == NULL) font = line->_font;
+        NSUInteger end = start + 1;
+        while (end < n && _EdenFontAt(line, (CFIndex)end) == font) end++;
+        NSUInteger count = end - start;
+        for (NSUInteger i = 0; i < count; i++) adjustments[i] = 0;
+        unsigned upem = font ? CTFontGetUnitsPerEm(font) : 0;
+        double scale = upem > 0 ? (double)CTFontGetSize(font) / (double)upem : 0;
+        KTGetGPOSKerning([(KTFont *)font cgFont], glyphs + start, (unsigned)count, adjustments);
+        for (NSUInteger i = 0; i < count; i++) {
+            double value;
+            BOOL explicitKern = _EdenKernValue(line, start + i, &value);
+            double delta = (double)adjustments[i] * scale;
+            if (explicitKern && value == 0) delta = 0;
+            if (explicitKern && value != 0) delta += value;
+            adv[start + i].width += (CGFloat)delta;
+        }
+        start = end;
+    }
+    free(adjustments);
+}
+
 static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph **glyphsOut, CGSize **advOut, NSUInteger *nOut) {
     NSUInteger n = [line->_string length];
     *charsOut = NULL; *glyphsOut = NULL; *advOut = NULL; *nOut = n;
@@ -114,6 +160,7 @@ static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph 
             [(KTFont *)font getGlyphs:&glyphs[i] forCharacters:&c length:1];
             [(KTFont *)font getAdvancements:&adv[i] forGlyphs:&glyphs[i] count:1];
         }
+        _EdenApplyShaping(line, glyphs, adv, n);
         /* Tabs resolve against the paragraph style's tab stops (a left stop
            puts the next segment at the stop, a right stop ends it there, a
            center stop centers it; host probe), falling back to the default
@@ -851,8 +898,20 @@ CGRect CTLineGetBoundsWithOptions(CTLineRef lineRef, CTLineBoundsOptions options
     CGFloat leading = (options & kCTLineBoundsExcludeTypographicLeading) ? 0 : line->_leading;
     CGFloat width = line->_width;
     /* Host probe: with no optical bounds the fallback is the typographic
-       bounds without the trailing whitespace width. */
-    if (options & kCTLineBoundsUseOpticalBounds) width -= line->_trailingWhitespace;
+       bounds without the trailing whitespace width, and without the tracking
+       of the last visible glyph (the visible extent ends at its ink, so a
+       kCTKernAttributeName value added after it is padding, not width). */
+    if (options & kCTLineBoundsUseOpticalBounds) {
+        width -= line->_trailingWhitespace;
+        NSUInteger last = [line->_string length];
+        while (last > 0) {
+            unichar c = [line->_string characterAtIndex:last - 1];
+            if (c != ' ' && c != '\t') break;
+            last--;
+        }
+        double kern = 0;
+        if (last > 0 && _EdenKernValue(line, last - 1, &kern)) width -= (CGFloat)kern;
+    }
     CGRect rect = CGRectMake(0, -line->_descent, width, line->_ascent + line->_descent + leading);
     if (options & kCTLineBoundsIncludeLanguageExtents) {
         /* Host-measured padding around the typographic bounds (constant per
