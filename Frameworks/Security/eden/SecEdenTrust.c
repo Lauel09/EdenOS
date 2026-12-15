@@ -1870,7 +1870,27 @@ static void ac_der_utf8(CFMutableDataRef d, CFStringRef s) {
     }
     free(buf);
 }
-static int ac_cmp_keys(const void *a, const void *b) { return CFStringCompare(*(CFStringRef const *)a, *(CFStringRef const *)b, 0) == kCFCompareGreaterThan ? 1 : -1; }
+static int ac_key_rank(CFStringRef k) {
+    /* Host order of the access-control constraint keys (probe: two identical
+     * host runs); unknown keys sort after these, lexicographically. */
+    static const char *order[] = {
+        "oe", "odel", "od", "cbio", "cup", "pkofn", "pbioc", "pbioh",
+        "oa", "ock", "okd", "osgn", "cpo", "dacl", "prp"
+    };
+    char buf[64];
+    if (!k || CFGetTypeID(k) != CFStringGetTypeID()) return 1000;
+    if (!CFStringGetCString(k, buf, sizeof buf, kCFStringEncodingUTF8)) return 1000;
+    for (unsigned i = 0; i < sizeof order / sizeof order[0]; i++)
+        if (strcmp(buf, order[i]) == 0) return (int)i;
+    return 1000;
+}
+static int ac_cmp_keys(const void *a, const void *b) {
+    CFStringRef ka = *(CFStringRef const *)a, kb = *(CFStringRef const *)b;
+    int ra = ac_key_rank(ka), rb = ac_key_rank(kb);
+    if (ra != rb) return ra < rb ? -1 : 1;
+    CFComparisonResult r = CFStringCompare(ka, kb, 0);
+    return r == kCFCompareLessThan ? -1 : (r == kCFCompareGreaterThan ? 1 : 0);
+}
 static void ac_der_value(CFMutableDataRef d, CFTypeRef v);
 static void ac_der_entry(CFMutableDataRef d, CFStringRef k, CFTypeRef v) {
     if (!k || !v) return;
@@ -1999,6 +2019,7 @@ static CFMutableDictionaryRef ac_constraints_for_flags(uint64_t flags) {
     if (!c) return NULL;
     bool pk = ac_flags(flags, 1ull << 30);
     bool bio = ac_flags(flags, (1ull << 1) | (1ull << 3));
+    bool biocur = ac_flags(flags, 1ull << 3);
     bool cup = ac_flags(flags, 1ull << 4);
     bool up = ac_flags(flags, 1ull << 0);
     bool pw = ac_flags(flags, 1ull << 31);
@@ -2024,6 +2045,7 @@ static CFMutableDictionaryRef ac_constraints_for_flags(uint64_t flags) {
             CFMutableDictionaryRef cb = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
             CFDataRef empty = CFDataCreate(kCFAllocatorDefault, NULL, 0);
             CFDictionarySetValue(cb, CFSTR("pbioc"), empty);
+            if (biocur) CFDictionarySetValue(cb, CFSTR("pbioh"), empty);
             CFRelease(empty);
             CFDictionarySetValue(od, CFSTR("cbio"), cb);
             CFRelease(cb);

@@ -44,6 +44,7 @@ struct __SecKey {
     bool symFromData;
     bool permanent;
     bool fromCert;
+    bool ecGenerated;
 };
 
 struct __SecIdentity {
@@ -114,6 +115,7 @@ static SecKeyRef key_copy_public_inner(struct __SecKey *src) {
         k->kind = 2;
         k->ecCurve = src->ecCurve;
         k->ecCoordLen = src->ecCoordLen;
+        k->ecGenerated = src->ecGenerated;
         k->ecX = dupb(src->ecX, src->ecCoordLen);
         k->ecY = dupb(src->ecY, src->ecCoordLen);
         if (!k->ecX || !k->ecY) { CFRelease(k); return NULL; }
@@ -221,6 +223,7 @@ SecKeyRef SecKeyCreateDuplicate(SecKeyRef key) {
     dst->permanent = src->permanent;
     dst->ecCurve = src->ecCurve;
     dst->ecCoordLen = src->ecCoordLen;
+    dst->ecGenerated = src->ecGenerated;
     if (src->n) { dst->n = dupb(src->n, src->nLen); dst->nLen = src->nLen; }
     if (src->e) { dst->e = dupb(src->e, src->eLen); dst->eLen = src->eLen; }
     if (src->d) { dst->d = dupb(src->d, src->dLen); dst->dLen = src->dLen; }
@@ -785,6 +788,7 @@ SecKeyRef SecKeyCreateRandomKey(CFDictionaryRef parameters, CFErrorRef *error) {
         if (!k) return NULL;
         struct __SecKey *kk = (struct __SecKey *)k;
         kk->kind = 2; kk->keyClass = 1; kk->permanent = perm; kk->ecCurve = curve;
+        kk->ecGenerated = true;
         kk->ecCoordLen = sec_ec_coord_len(curve);
         kk->ecPriv = malloc(kk->ecCoordLen);
         kk->ecX = malloc(kk->ecCoordLen); kk->ecY = malloc(kk->ecCoordLen);
@@ -1220,7 +1224,16 @@ size_t SecKeyGetBlockSize(SecKeyRef key) {
     if (!is_key_obj(key)) return 0;
     struct __SecKey *k = (struct __SecKey *)key;
     if (k->kind == 1) return (size_t)k->nLen;
-    if (k->kind == 2) return (size_t)k->ecCoordLen;
+    if (k->kind == 2) {
+        /* Host probe: keys made by SecKeyCreateRandomKey (and their public
+         * copies) report the maximum DER ECDSA signature length (P-256 72,
+         * P-384 104, P-521 141); keys created from data or a certificate
+         * report the coordinate length. */
+        if (!k->ecGenerated) return (size_t)k->ecCoordLen;
+        size_t content = 2 * ((size_t)k->ecCoordLen + 3);
+        size_t lenbytes = content < 128 ? 1 : (content < 256 ? 2 : 3);
+        return 1 + lenbytes + content;
+    }
     if (k->kind == 3) return (size_t)k->symLen;
     return 0;
 }
