@@ -108,25 +108,44 @@ CTFontDescriptorRef CTFontDescriptorCreateCopyWithAttributes(CTFontDescriptorRef
     return (CTFontDescriptorRef)copy;
 }
 
+/* Host probe: the family copy is the matched descriptor of the family with the
+   original font's style, carrying only the PostScript name; NULL when the
+   family has no such face. */
 CTFontDescriptorRef CTFontDescriptorCreateCopyWithFamily(CTFontDescriptorRef original, CFStringRef family) {
     _EdenCTFontDescriptor *desc = (_EdenCTFontDescriptor *)original;
     if (desc == NULL || family == NULL) return NULL;
-    _EdenCTFontDescriptor *copy = [[_EdenCTFontDescriptor alloc] initWithAttributes:(CFDictionaryRef)[desc attributes]];
-    [copy setAttribute:(id)family forKey:kCTFontFamilyNameAttribute];
-    [copy setURL:[desc url]];
-    [copy setFormat:[desc format]];
-    return (CTFontDescriptorRef)copy;
+    CTFontRef font = CTFontCreateWithFontDescriptor(original, 0, NULL);
+    if (font == NULL) return NULL;
+    CTFontRef copy = CTFontCreateCopyWithFamily(font, 0, NULL, family);
+    CFRelease(font);
+    if (copy == NULL) return NULL;
+    CFStringRef name = CTFontCopyPostScriptName(copy);
+    CFRelease(copy);
+    if (name == NULL) return NULL;
+    NSDictionary *attrs = [NSDictionary dictionaryWithObject:(id)name forKey:(id)kCTFontNameAttribute];
+    CFRelease(name);
+    _EdenCTFontDescriptor *result = [[_EdenCTFontDescriptor alloc] initWithAttributes:(CFDictionaryRef)attrs];
+    [result setURL:[desc url]];
+    [result setFormat:[desc format]];
+    return (CTFontDescriptorRef)result;
 }
 
+/* Host probe: the original attributes are kept and the PostScript name of the
+   face with the wanted traits replaces the name; NULL when no such face. */
 CTFontDescriptorRef CTFontDescriptorCreateCopyWithSymbolicTraits(CTFontDescriptorRef original, CTFontSymbolicTraits symTraitValue, CTFontSymbolicTraits symTraitMask) {
     _EdenCTFontDescriptor *desc = (_EdenCTFontDescriptor *)original;
     if (desc == NULL) return NULL;
     CTFontRef font = CTFontCreateWithFontDescriptor(original, 0, NULL);
     if (font == NULL) return NULL;
-    CTFontSymbolicTraits have = CTFontGetSymbolicTraits(font);
+    CTFontRef copy = CTFontCreateCopyWithSymbolicTraits(font, 0, NULL, symTraitValue, symTraitMask);
     CFRelease(font);
-    if ((have & symTraitMask) != (symTraitValue & symTraitMask)) return NULL;
-    return CTFontDescriptorCreateCopyWithAttributes(original, NULL);
+    if (copy == NULL) return NULL;
+    CFStringRef name = CTFontCopyPostScriptName(copy);
+    CFRelease(copy);
+    if (name == NULL) return NULL;
+    NSDictionary *attrs = [NSDictionary dictionaryWithObject:(id)name forKey:(id)kCTFontNameAttribute];
+    CFRelease(name);
+    return CTFontDescriptorCreateCopyWithAttributes(original, (CFDictionaryRef)attrs);
 }
 
 CTFontDescriptorRef CTFontDescriptorCreateCopyWithVariation(CTFontDescriptorRef original, CFNumberRef variationIdentifier, CGFloat variationValue) {

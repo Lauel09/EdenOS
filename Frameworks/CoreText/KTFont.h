@@ -20,10 +20,14 @@ enum {
     CGGlyph **_twoLevel;
     NSDictionary *_variation;
     NSString *_uiUsage;
+    CGAffineTransform _matrix;
 }
 
 - initWithFont:(CGFontRef)font size:(CGFloat)size;
 - initWithUIFontType:(CTFontUIFontType)uiFontType size:(CGFloat)size language:(NSString *)language;
+
+- (void)setMatrix:(CGAffineTransform)matrix;
+- (CGAffineTransform)matrix;
 
 - (CFStringRef)copyName;
 - (CGFloat)pointSize;

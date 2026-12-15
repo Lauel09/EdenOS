@@ -282,7 +282,7 @@ CTFontSymbolicTraits CTFontGetSymbolicTraits(CTFontRef font) {
 }
 
 /* Normalized weight trait, measured on the host per OS/2 weight class. */
-static double _EdenWeightTrait(unsigned weight) {
+double _EdenWeightTrait(unsigned weight) {
     static const struct { unsigned weight; double value; } table[] = {
         { 50, -0.75 }, { 100, -0.6 }, { 200, -0.4 }, { 300, -0.23 }, { 400, 0.0 },
         { 500, 0.2 }, { 600, 0.3 }, { 700, 0.4 }, { 800, 0.6 }, { 900, 0.8 }, { 1000, 1.0 },
@@ -369,9 +369,15 @@ CFStringRef CTFontGetTextStyle(CTFontRef font) {
 /* ---- creation ---- */
 
 CTFontRef CTFontCreateWithGraphicsFont(CGFontRef cgFont, CGFloat size, CGAffineTransform *xform, id attributes) {
-    (void)xform; (void)attributes;
+    (void)attributes;
     if (cgFont == NULL) return NULL;
-    return [[KTFont alloc] initWithFont:cgFont size:size];
+    KTFont *font = [[KTFont alloc] initWithFont:cgFont size:size];
+    if (xform != NULL) {
+        CGAffineTransform m = *xform;
+        m.tx = 0; m.ty = 0;
+        [font setMatrix:m];
+    }
+    return (CTFontRef)font;
 }
 
 CTFontRef CTFontCreateWithName(CFStringRef name, CGFloat size, CGAffineTransform *matrix) {
@@ -379,26 +385,58 @@ CTFontRef CTFontCreateWithName(CFStringRef name, CGFloat size, CGAffineTransform
 }
 
 CTFontRef CTFontCreateWithNameAndOptions(CFStringRef name, CGFloat size, CGAffineTransform *matrix, CTFontOptions options) {
-    (void)matrix;
     if (name == NULL) return NULL;
     if (options != 0) {
         static int warned = 0;
         if (!warned) { warned = 1; fprintf(stderr, "[EDEN-UNIMPL] CTFontCreateWithNameAndOptions options=0x%x ignored\n", (unsigned)options); }
     }
     CGFontRef cgFont = _EdenCTFontManagerCopyFontForName(name);
+    if (cgFont == NULL) cgFont = _EdenCTFontManagerCopyFontForFamilyAndTraits(name, 0, 0.0);
     if (cgFont == NULL) cgFont = CGFontCreateWithFontName(name);
     if (cgFont == NULL) return NULL;
-    CTFontRef font = [[KTFont alloc] initWithFont:cgFont size:size];
+    KTFont *font = [[KTFont alloc] initWithFont:cgFont size:size];
     CGFontRelease(cgFont);
-    return font;
+    if (matrix != NULL) {
+        CGAffineTransform m = *matrix;
+        m.tx = 0; m.ty = 0;
+        [font setMatrix:m];
+    }
+    return (CTFontRef)font;
 }
 
 CTFontRef CTFontCreateWithFontDescriptor(CTFontDescriptorRef descriptor, CGFloat size, CGAffineTransform *matrix) {
     return CTFontCreateWithFontDescriptorAndOptions(descriptor, size, matrix, 0);
 }
 
+/* Symbolic bits and weight target carried by a descriptor's traits attribute. */
+static void _EdenDescriptorTraits(CTFontDescriptorRef descriptor, CTFontSymbolicTraits *symbolic, double *weight, bool *hasWeight) {
+    if (symbolic) *symbolic = 0;
+    if (weight) *weight = 0;
+    if (hasWeight) *hasWeight = false;
+    _EdenCTFontDescriptor *desc = (_EdenCTFontDescriptor *)descriptor;
+    if (desc == NULL) return;
+    id traits = [desc attributeForKey:kCTFontTraitsAttribute];
+    if (![traits isKindOfClass:[NSDictionary class]]) return;
+    NSDictionary *t = (NSDictionary *)traits;
+    id sym = [t objectForKey:(id)kCTFontSymbolicTrait];
+    if ([sym isKindOfClass:[NSNumber class]] && symbolic) *symbolic = (CTFontSymbolicTraits)[sym unsignedIntValue];
+    id w = [t objectForKey:(id)kCTFontWeightTrait];
+    if ([w isKindOfClass:[NSNumber class]]) {
+        if (weight) *weight = [w doubleValue];
+        if (hasWeight) *hasWeight = true;
+    }
+}
+
+/* Resolves a family request to a face; the caller sets the matrix. */
+static CTFontRef _EdenCreateFontForFamily(CFStringRef family, CTFontSymbolicTraits traits, double weight, CGFloat size) {
+    CGFontRef cg = _EdenCTFontManagerCopyFontForFamilyAndTraits(family, traits, weight);
+    if (cg == NULL) return NULL;
+    KTFont *font = [[KTFont alloc] initWithFont:cg size:size];
+    CGFontRelease(cg);
+    return (CTFontRef)font;
+}
+
 CTFontRef CTFontCreateWithFontDescriptorAndOptions(CTFontDescriptorRef descriptor, CGFloat size, CGAffineTransform *matrix, CTFontOptions options) {
-    (void)matrix;
     _EdenCTFontDescriptor *desc = (_EdenCTFontDescriptor *)descriptor;
     if (desc == NULL) return NULL;
     if (options != 0) {
@@ -416,10 +454,27 @@ CTFontRef CTFontCreateWithFontDescriptorAndOptions(CTFontDescriptorRef descripto
         font = [[KTFont alloc] initWithFont:(CGFontRef)[desc sourceCGFont] size:size];
     else {
         id name = [desc attributeForKey:kCTFontNameAttribute];
-        if (name == nil) name = [desc attributeForKey:kCTFontFamilyNameAttribute];
-        if (name == nil) name = [desc attributeForKey:kCTFontDisplayNameAttribute];
-        if (![name isKindOfClass:[NSString class]]) name = @"Helvetica";
-        font = CTFontCreateWithName((CFStringRef)name, size, NULL);
+        if (name == nil) {
+            id family = [desc attributeForKey:kCTFontFamilyNameAttribute];
+            if (family == nil) family = [desc attributeForKey:kCTFontDisplayNameAttribute];
+            if ([family isKindOfClass:[NSString class]]) {
+                CTFontSymbolicTraits symbolic = 0;
+                double weight = 0;
+                bool hasWeight = false;
+                _EdenDescriptorTraits(descriptor, &symbolic, &weight, &hasWeight);
+                if (!hasWeight) weight = (symbolic & kCTFontTraitBold) ? 0.4 : 0.0;
+                font = _EdenCreateFontForFamily((CFStringRef)family, symbolic, weight, size);
+            }
+        }
+        if (font == NULL) {
+            if (![name isKindOfClass:[NSString class]]) name = @"Helvetica";
+            font = CTFontCreateWithName((CFStringRef)name, size, NULL);
+        }
+    }
+    if (font != NULL && matrix != NULL) {
+        CGAffineTransform m = *matrix;
+        m.tx = 0; m.ty = 0;
+        [(KTFont *)font setMatrix:m];
     }
     id variation = [desc attributeForKey:kCTFontVariationAttribute];
     if (font != NULL && [variation isKindOfClass:[NSDictionary class]]) [(KTFont *)font setVariation:variation];
@@ -436,6 +491,8 @@ CTFontRef CTFontCreateCopyWithAttributes(CTFontRef font, CGFloat size, CGAffineT
     KTFont *kt = (KTFont *)font;
     if (kt == NULL) return NULL;
     CGFloat useSize = size > 0 ? size : CTFontGetSize(font);
+    CGAffineTransform m = matrix ? *matrix : [kt matrix];
+    m.tx = 0; m.ty = 0;
     /* No name override: clone the underlying CGFont directly. Going through
        CGFontCreateWithFontName fails for data-provider fonts, which are not
        installed under their PostScript name (host probe: font-copy-size). */
@@ -445,8 +502,8 @@ CTFontRef CTFontCreateCopyWithAttributes(CTFontRef font, CGFloat size, CGAffineT
     if (overrideName == nil && overrideFamily == nil) {
         CGFontRef cg = [kt cgFont];
         if (cg != NULL) {
-            (void)matrix;
             KTFont *copy = [[KTFont alloc] initWithFont:cg size:useSize];
+            [copy setMatrix:m];
             NSDictionary *variation = [kt variation];
             id add = attrDesc ? [attrDesc attributeForKey:kCTFontVariationAttribute] : nil;
             if ([add isKindOfClass:[NSDictionary class]]) {
@@ -456,7 +513,7 @@ CTFontRef CTFontCreateCopyWithAttributes(CTFontRef font, CGFloat size, CGAffineT
                 variation = merged;
             }
             if ([variation isKindOfClass:[NSDictionary class]]) [copy setVariation:variation];
-            return copy;
+            return (CTFontRef)copy;
         }
     }
     CTFontDescriptorRef base = CTFontCopyFontDescriptor(font);
@@ -466,21 +523,51 @@ CTFontRef CTFontCreateCopyWithAttributes(CTFontRef font, CGFloat size, CGAffineT
     if (attrs) CFRelease(attrs);
     CFRelease(base);
     if (merged == NULL) return NULL;
-    CTFontRef result = CTFontCreateWithFontDescriptor(merged, useSize, matrix);
+    CTFontRef result = CTFontCreateWithFontDescriptor(merged, useSize, &m);
     CFRelease(merged);
     return result;
 }
 
+/* Host-measured: the wanted bold/italic bits are applied on top of the font's
+   own bits through the mask; a family with no such face gives NULL. */
 CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size, CGAffineTransform *matrix, CTFontSymbolicTraits symTraitValue, CTFontSymbolicTraits symTraitMask) {
-    if (font == NULL) return NULL;
+    KTFont *kt = (KTFont *)font;
+    if (kt == NULL) return NULL;
+    CGFloat useSize = size > 0 ? size : CTFontGetSize(font);
     CTFontSymbolicTraits have = CTFontGetSymbolicTraits(font);
-    if ((have & symTraitMask) != (symTraitValue & symTraitMask)) return NULL;
-    return CTFontCreateCopyWithAttributes(font, size, matrix, NULL);
+    CTFontSymbolicTraits want = (have & ~symTraitMask) | (symTraitValue & symTraitMask);
+    /* Host probe: a trait the family cannot provide (e.g. condensed for Inter)
+       makes the copy NULL; only bold/italic are matched to a face. */
+    if ((want & ~have & ~(CTFontSymbolicTraits)(kCTFontTraitBold | kCTFontTraitItalic)) != 0) return NULL;
+    CTFontRef result = NULL;
+    CFStringRef family = CTFontCopyFamilyName(font);
+    if (family) {
+        double target = (want & kCTFontTraitBold) ? 0.4 : 0.0;
+        result = _EdenCreateFontForFamily(family, want, target, useSize);
+        CFRelease(family);
+    }
+    if (result == NULL) {
+        if (want != have) return NULL;
+        return CTFontCreateCopyWithAttributes(font, useSize, matrix, NULL);
+    }
+    CGAffineTransform m = matrix ? *matrix : [kt matrix];
+    m.tx = 0; m.ty = 0;
+    [(KTFont *)result setMatrix:m];
+    return result;
 }
 
+/* Host-measured: same size and traits as the original font, resolved in the
+   named family; NULL when the family or a matching face is absent. */
 CTFontRef CTFontCreateCopyWithFamily(CTFontRef font, CGFloat size, CGAffineTransform *matrix, CFStringRef family) {
-    if (font == NULL || family == NULL) return NULL;
-    return CTFontCreateWithName(family, size > 0 ? size : CTFontGetSize(font), matrix);
+    KTFont *kt = (KTFont *)font;
+    if (kt == NULL || family == NULL) return NULL;
+    CGFloat useSize = size > 0 ? size : CTFontGetSize(font);
+    CTFontRef result = _EdenCreateFontForFamily(family, CTFontGetSymbolicTraits(font), CTFontGetWeight(font), useSize);
+    if (result == NULL) return NULL;
+    CGAffineTransform m = matrix ? *matrix : [kt matrix];
+    m.tx = 0; m.ty = 0;
+    [(KTFont *)result setMatrix:m];
+    return result;
 }
 
 /* CTFontCreateForString / WithLanguage are implemented after
@@ -587,8 +674,12 @@ CFStringRef CTFontCopyLocalizedName(CTFontRef font, CFStringRef nameKey, CFStrin
 /* ---- metrics ---- */
 
 CGAffineTransform CTFontGetMatrix(CTFontRef font) {
-    (void)font;
-    return CGAffineTransformIdentity;
+    KTFont *kt = (KTFont *)font;
+    if (kt == NULL) return CGAffineTransformIdentity;
+    /* Host probe: the stored matrix without its translation. */
+    CGAffineTransform m = [kt matrix];
+    m.tx = 0; m.ty = 0;
+    return m;
 }
 
 CFCharacterSetRef CTFontCopyCharacterSet(CTFontRef font) {

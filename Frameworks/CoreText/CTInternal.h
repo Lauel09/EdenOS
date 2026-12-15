@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MPL-2.0 */
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CGFont.h>
+#import <CoreText/CTFontTraits.h>
 #import <CoreText/CTRunDelegate.h>
 #import <CoreText/CTRubyAnnotation.h>
 
@@ -63,6 +64,14 @@ enum {
 /* Process-scoped font registry hook: returns a +1 CGFont for a name
    registered through CTFontManager, or NULL. */
 CGFontRef _EdenCTFontManagerCopyFontForName(CFStringRef name);
+
+/* Best face of a family for the wanted symbolic traits (bold/italic bits)
+   and normalized weight target; a +1 CGFont or NULL. Searches the installed
+   and process-registered faces. */
+CGFontRef _EdenCTFontManagerCopyFontForFamilyAndTraits(CFStringRef family, CTFontSymbolicTraits traits, double weight);
+
+/* Normalized kCTFontWeightTrait value for an OS/2 weight class. */
+double _EdenWeightTrait(unsigned weight);
 
 /* Installed faces matching every family/name attribute in the query
    attributes; NULL when nothing matches (host: plural descriptor matching).
