@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - B69 gate PASS: guest DNS bring-up (DHCP resolver 10.0.2.3 from lease, atomic /etc/resolv.conf + dnsinfo, mDNSResponder on the NIC, bounded getaddrinfo example.com 24 ms, gethostbyname 19 ms; r1/r2/r3 cold PASS; promoted ipconfigd e5df52f4)
 ## 2026-12-15 - F115 gate PASS: CoreFoundation breadth (plist-style CFCopyDescription for CFArray/CFDictionary/CFDate, XML inline-DTD error wording; 226-line host golden x2, warm 2/2 incl F94; promoted CF 67fa2566)
 ## 2026-12-15 - C136 gate PASS: libxpc breadth 5 (fd dup+CLOEXEC/pointer equality/copy-survives-original; Mach send +1 mint, get borrowed, recv right moved, container ownership, error copy as plain dict; 18-check host golden x2, warm 3/3 incl C125/C40; promoted libxpc 5a907e9b)
 ## 2026-12-15 - C135 gate PASS: libdispatch breadth 12 (mach channel recv trailer is the 68-byte max trailer: DISPATCH_MACH_RCV_TRAILER AV + dispatch_mach_trailer_t = mach_msg_max_trailer_t; 10 host-probed areas, warm 7/7 incl C127/C129/C119/C117; promoted libdispatch 296653fe)
