@@ -28,6 +28,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <unistd.h>
 #include <IOKit/IOKitLib.h>
 #include "W8IOSurfaceABI.h"
@@ -526,7 +527,9 @@ static CFTypeRef Z2SerVal(CFTypeRef v) {
         return (CFTypeRef)a;
     }
     if (t == CFDictionaryGetTypeID()) {
-        CFMutableDictionaryRef d = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, (CFDictionaryRef)v);
+        /* Host-measured (F97): keys serialize like values, so a date/uuid/
+           url/null key becomes the placeholder string, not the raw key. */
+        CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
         if (!d) return (CFTypeRef)CFRetain(v);
         CFIndex cnt = CFDictionaryGetCount((CFDictionaryRef)v);
         const void **keys = (const void **)malloc(sizeof(void *) * (cnt ? cnt : 1));
@@ -534,8 +537,11 @@ static CFTypeRef Z2SerVal(CFTypeRef v) {
         if (keys && vals) {
             CFDictionaryGetKeysAndValues((CFDictionaryRef)v, keys, vals);
             for (CFIndex i = 0; i < cnt; i++) {
+                CFTypeRef sk = Z2SerVal((CFTypeRef)keys[i]);
                 CFTypeRef e = Z2SerVal((CFTypeRef)vals[i]);
-                if (e) { CFDictionarySetValue(d, keys[i], e); CFRelease(e); }
+                if (sk && e) CFDictionarySetValue(d, sk, e);
+                if (sk) CFRelease(sk);
+                if (e) CFRelease(e);
             }
         }
         free(keys); free(vals);
@@ -544,6 +550,52 @@ static CFTypeRef Z2SerVal(CFTypeRef v) {
     return (CFTypeRef)CFStringCreateWithFormat(NULL, NULL,
         CFSTR("<string>typeID 0x%lx not serializable</string>"), (unsigned long)t);
 }
+/* Host-measured (F97): a stored value is dropped (creation fails) when any
+   nested dictionary key is not string/null/date/uuid/url/surface, or when
+   container nesting exceeds the limit (62 from a value root, 63 from the
+   creation dictionary root).  Scalars never fail on depth. */
+static int Z2ValOKD(CFTypeRef v, int depth, int maxDepth) {
+    if (!v) return 1;
+    CFTypeID t = CFGetTypeID(v);
+    if (t == CFArrayGetTypeID()) {
+        if (depth > maxDepth) return 0;
+        for (CFIndex i = 0; i < CFArrayGetCount((CFArrayRef)v); i++)
+            if (!Z2ValOKD(CFArrayGetValueAtIndex((CFArrayRef)v, i), depth + 1, maxDepth)) return 0;
+        return 1;
+    }
+    if (t == CFSetGetTypeID()) {
+        if (depth > maxDepth) return 0;
+        CFIndex cnt = CFSetGetCount((CFSetRef)v);
+        const void **vals = (const void **)malloc(sizeof(void *) * (cnt ? cnt : 1));
+        int ok = 1;
+        if (vals) {
+            CFSetGetValues((CFSetRef)v, vals);
+            for (CFIndex i = 0; i < cnt && ok; i++) ok = Z2ValOKD((CFTypeRef)vals[i], depth + 1, maxDepth);
+        }
+        free(vals);
+        return ok;
+    }
+    if (t == CFDictionaryGetTypeID()) {
+        if (depth > maxDepth) return 0;
+        CFIndex cnt = CFDictionaryGetCount((CFDictionaryRef)v);
+        const void **keys = (const void **)malloc(sizeof(void *) * (cnt ? cnt : 1));
+        const void **vals = (const void **)malloc(sizeof(void *) * (cnt ? cnt : 1));
+        int ok = 1;
+        if (keys && vals) {
+            CFDictionaryGetKeysAndValues((CFDictionaryRef)v, keys, vals);
+            for (CFIndex i = 0; i < cnt && ok; i++) {
+                CFTypeID kt = keys[i] ? CFGetTypeID((CFTypeRef)keys[i]) : 0;
+                ok = kt == CFStringGetTypeID() || kt == CFNullGetTypeID() || kt == CFDateGetTypeID() ||
+                    kt == CFUUIDGetTypeID() || kt == CFURLGetTypeID() || kt == Z2TypeID();
+                if (ok) ok = Z2ValOKD((CFTypeRef)vals[i], depth + 1, maxDepth);
+            }
+        }
+        free(keys); free(vals);
+        return ok;
+    }
+    return 1;
+}
+static int Z2ValOK(CFTypeRef v) { return Z2ValOKD(v, 1, 62); }
 /* Host-measured: HorizontalDisparityAdjustment stores an SInt32 number of
    the (int16_t) truncation of the numeric value.  The double conversion
    saturates like arm64 fcvtzs: positive overflow and +inf give INT64_MAX
@@ -727,11 +779,26 @@ static CFMutableDictionaryRef Z2MetaTag(const char *tag, CFTypeRef val) {
 }
 static CFTypeRef Z2MetaEnc(CFTypeRef v, int depth) {
     if (!v) return NULL;
-    if (depth > 64) return Z2SerVal(v);
     if (v == kCFNull) { CFMutableDictionaryRef d = Z2MetaTag("null", NULL); return d ? (CFTypeRef)d : (CFTypeRef)CFRetain(v); }
     CFTypeID t = CFGetTypeID(v);
-    if (t == CFStringGetTypeID() || t == CFNumberGetTypeID() || t == CFBooleanGetTypeID() || t == CFDataGetTypeID())
+    if (t == CFStringGetTypeID() || t == CFBooleanGetTypeID() || t == CFDataGetTypeID())
         return (CFTypeRef)CFRetain(v);
+    if (t == CFNumberGetTypeID()) {
+        /* Host-measured (F97): NaN/inf/-0.0 round-trip the meta sync, so
+           encode them bit-exact instead of relying on the plist writer. */
+        double dv = 0;
+        if (CFNumberGetValue((CFNumberRef)v, kCFNumberDoubleType, &dv) &&
+            (isnan(dv) || isinf(dv) || (dv == 0 && signbit(dv)))) {
+            uint64_t bits = 0;
+            memcpy(&bits, &dv, sizeof(bits));
+            CFDataRef data = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)&bits, sizeof(bits));
+            CFMutableDictionaryRef d = data ? Z2MetaTag("numd", data) : NULL;
+            if (data) CFRelease(data);
+            if (d) return (CFTypeRef)d;
+        }
+        return (CFTypeRef)CFRetain(v);
+    }
+    if (depth > 128) return Z2SerVal(v);
     if (t == CFArrayGetTypeID()) {
         CFMutableArrayRef a = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
         if (!a) return (CFTypeRef)CFRetain(v);
@@ -804,7 +871,7 @@ static CFTypeRef Z2MetaEnc(CFTypeRef v, int depth) {
     return Z2SerVal(v);
 }
 static CFTypeRef Z2MetaDec(CFTypeRef v, int depth) {
-    if (!v || depth > 64) return v ? (CFTypeRef)CFRetain(v) : NULL;
+    if (!v || depth > 128) return v ? (CFTypeRef)CFRetain(v) : NULL;
     CFTypeID t = CFGetTypeID(v);
     if (t == CFArrayGetTypeID()) {
         CFMutableArrayRef a = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
@@ -822,6 +889,13 @@ static CFTypeRef Z2MetaDec(CFTypeRef v, int depth) {
     char tag[16] = "";
     if (!CFStringGetCString((CFStringRef)tv, tag, sizeof(tag), kCFStringEncodingUTF8)) return (CFTypeRef)CFRetain(v);
     if (!strcmp(tag, "null")) return (CFTypeRef)CFRetain(kCFNull);
+    if (!strcmp(tag, "numd") && val && CFGetTypeID(val) == CFDataGetTypeID() && CFDataGetLength((CFDataRef)val) == (CFIndex)sizeof(uint64_t)) {
+        uint64_t bits = 0; double dv = 0;
+        memcpy(&bits, CFDataGetBytePtr((CFDataRef)val), sizeof(bits));
+        memcpy(&dv, &bits, sizeof(dv));
+        CFNumberRef n = CFNumberCreate(kCFAllocatorDefault, kCFNumberDoubleType, &dv);
+        return n ? (CFTypeRef)n : (CFTypeRef)CFRetain(v);
+    }
     if (!strcmp(tag, "dict") && val && CFGetTypeID(val) == CFArrayGetTypeID()) {
         CFMutableDictionaryRef d = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
         if (!d) return (CFTypeRef)CFRetain(v);
@@ -1251,7 +1325,13 @@ static CFMutableDictionaryRef Z2NewValues(CFDictionaryRef properties, size_t w, 
             CFDictionaryGetKeysAndValues(properties, keys, vals);
             for (CFIndex i = 0; i < cnt; i++) {
                 CFTypeRef sv = Z2SerVal((CFTypeRef)vals[i]);
-                if (sv) { CFDictionarySetValue(cp, keys[i], sv); CFRelease(sv); }
+                CFTypeRef sk = Z2SerVal((CFTypeRef)keys[i]);
+                if (sv && sk) {
+                    if (sk != (CFTypeRef)keys[i]) CFDictionaryRemoveValue(cp, keys[i]);
+                    CFDictionarySetValue(cp, sk, sv);
+                }
+                if (sv) CFRelease(sv);
+                if (sk) CFRelease(sk);
             }
         }
         free(keys); free(vals);
@@ -1275,6 +1355,7 @@ static CFMutableDictionaryRef Z2NewValues(CFDictionaryRef properties, size_t w, 
 }
 
 static BOOL Z2FillSurface(__IOSurface *s, CFDictionaryRef properties, __IOSurface *parent) {
+    if (properties && !Z2ValOKD((CFTypeRef)properties, 1, 63)) return NO;
     if (!s->_shared) s->_shared = Z2SharedNew();
     if (!parent && !s->_backing) s->_backing = Z2BackingNew();
     long long wv = Z2Num(properties, kIOSurfaceWidth, 0);
@@ -1884,43 +1965,52 @@ static int Z2StrInList(CFTypeRef v, const char *const *list) {
     for (int i = 0; list[i]; i++) if (!strcmp(buf, list[i])) return 1;
     return 0;
 }
-/* Host-measured (F95): the ColorPrimaries/TransferFunction setters send
-   length to the value; non-string, non-data values raise
-   NSInvalidArgumentException (unrecognized selector) and store nothing,
-   while CFData answers length and is dropped silently.  Reproduced by
-   sending length the same way. */
+static void Z2RaiseInvalidArg(CFStringRef reason) {
+#if defined(__OBJC__) && __has_include(<objc/runtime.h>)
+    {
+        typedef id (*Z2Send3)(id, SEL, id, id, id);
+        typedef void (*Z2Send0)(id, SEL);
+        Class cls = objc_getClass("NSException");
+        if (cls) {
+            id e = ((Z2Send3)(void *)objc_msgSend)((id)cls, sel_registerName("exceptionWithName:reason:userInfo:"),
+                                                   (id)@"NSInvalidArgumentException", (id)reason, nil);
+            if (e) ((Z2Send0)(void *)objc_msgSend)(e, sel_registerName("raise"));
+            return;
+        }
+    }
+#endif
+    fprintf(stderr, "[EDEN-UNIMPL] sniff value rejected\n");
+    abort();
+}
+/* Host-measured (F95/F97): the ColorPrimaries/TransferFunction setters
+   send length to non-string values; known CF types without length raise
+   NSInvalidArgumentException, CFData and other objects drop silently when
+   (int64)length is below the prefix length (15 ColorPrimaries, 17
+   TransferFunction) and raise at or above it. */
 static void Z2SniffLength(CFStringRef key, CFTypeRef value) {
     if (!value) return;
-    if (!Z2KeyIs(key, CFSTR("IOSurfaceColorPrimaries")) && !Z2KeyIs(key, CFSTR("IOSurfaceTransferFunction"))) return;
+    int isCP = Z2KeyIs(key, CFSTR("IOSurfaceColorPrimaries"));
+    if (!isCP && !Z2KeyIs(key, CFSTR("IOSurfaceTransferFunction"))) return;
+    long long limit = isCP ? 15 : 17;
     CFTypeID t = CFGetTypeID(value);
-    if (t == CFStringGetTypeID() || t == CFDataGetTypeID()) return;
-    /* Known CF types other than string/data have no length method on the
-       host.  Raise the same NSInvalidArgumentException explicitly instead
-       of sending length, so guest CF objects (not ObjC-dispatched the
-       same way) classify identically and deterministically. */
+    if (t == CFStringGetTypeID()) return;
+    if (t == CFDataGetTypeID()) {
+        if ((long long)CFDataGetLength((CFDataRef)value) >= limit)
+            Z2RaiseInvalidArg((CFStringRef)@"value does not respond to length");
+        return;
+    }
     if (value == kCFNull || t == CFNumberGetTypeID() || t == CFBooleanGetTypeID() ||
         t == CFArrayGetTypeID() || t == CFDictionaryGetTypeID() || t == CFSetGetTypeID() ||
         t == CFDateGetTypeID() || t == CFUUIDGetTypeID() || t == CFURLGetTypeID()) {
-#if defined(__OBJC__) && __has_include(<objc/runtime.h>)
-        {
-            typedef id (*Z2Send3)(id, SEL, id, id, id);
-            typedef void (*Z2Send0)(id, SEL);
-            Class cls = objc_getClass("NSException");
-            if (cls) {
-                id e = ((Z2Send3)(void *)objc_msgSend)((id)cls, sel_registerName("exceptionWithName:reason:userInfo:"),
-                                                       (id)@"NSInvalidArgumentException", (id)@"value does not respond to length", nil);
-                if (e) ((Z2Send0)(void *)objc_msgSend)(e, sel_registerName("raise"));
-                return;
-            }
-        }
-#endif
-        fprintf(stderr, "[EDEN-UNIMPL] sniff value does not respond to length\n");
-        abort();
+        Z2RaiseInvalidArg((CFStringRef)@"value does not respond to length");
+        return;
     }
 #if defined(__OBJC__) && __has_include(<objc/runtime.h>)
     {
         typedef unsigned long (*Z2LenFn)(id, SEL);
-        (void)((Z2LenFn)(void *)objc_msgSend)((id)value, sel_registerName("length"));
+        unsigned long len = ((Z2LenFn)(void *)objc_msgSend)((id)value, sel_registerName("length"));
+        if ((long long)len >= limit)
+            Z2RaiseInvalidArg((CFStringRef)@"value does not respond to length");
     }
 #else
     (void)value;
@@ -1991,6 +2081,7 @@ void IOSurfaceSetValue(IOSurfaceRef b, CFStringRef key, CFTypeRef value) {
     if (!Z2Valid(b) || !key) return;
     if (Z2KeyIs(key, CFSTR("CreationProperties"))) return;
     if (!Z2ValueTypeOK(key, value)) return;
+    if (!Z2ValOK(value)) return;
     __IOSurface *s = (__IOSurface *)b;
     if (s->_kernel) Z2MetaRead(s);
     if (Z2CSIDClear(key, value)) {
@@ -2025,6 +2116,7 @@ static void Z2SetOne(const void *key, const void *value, void *ctx) {
     __IOSurface *s = (__IOSurface *)ctx;
     if (Z2KeyIs((CFStringRef)key, CFSTR("CreationProperties"))) return;
     if (!Z2ValueTypeOK((CFStringRef)key, (CFTypeRef)value)) return;
+    if (!Z2ValOK((CFTypeRef)value)) return;
     if (Z2CSIDClear((CFStringRef)key, (CFTypeRef)value)) {
         CFDictionaryRemoveValue(s->_values, key);
         return;
@@ -2032,11 +2124,34 @@ static void Z2SetOne(const void *key, const void *value, void *ctx) {
     CFTypeRef stored = Z2StoredValue(s, (CFStringRef)key, (CFTypeRef)value);
     if (stored) { CFDictionarySetValue(s->_values, key, stored); CFRelease(stored); }
 }
+/* Host-measured (F97): typed keys apply first (a sniff raise propagates
+   with no arbitrary keys stored); arbitrary keys store only when every
+   value in the dictionary passes the value gate. */
+static int Z2IsTypedKey(CFStringRef key) {
+    return Z2KeyIs(key, CFSTR("IOSurfaceColorPrimaries")) || Z2KeyIs(key, CFSTR("IOSurfaceTransferFunction")) ||
+        Z2KeyIs(key, CFSTR("IOSurfaceChromaSubsampling")) || Z2KeyIs(key, CFSTR("IOSurfaceFieldDetail")) ||
+        Z2KeyIs(key, CFSTR("HorizontalDisparityAdjustment")) || Z2KeyIs(key, CFSTR("IOSurfaceFieldCount")) ||
+        Z2KeyIs(key, CFSTR("IOSurfaceColorSpaceID")) || Z2KeyIs(key, kIOSurfaceName) ||
+        Z2KeyIs(key, kIOSurfaceYCbCrMatrix) || Z2KeyIs(key, CFSTR("CreationProperties"));
+}
+static void Z2SetOneTyped(const void *key, const void *value, void *ctx) {
+    if (Z2IsTypedKey((CFStringRef)key)) Z2SetOne(key, value, ctx);
+}
+static void Z2SetOneArb(const void *key, const void *value, void *ctx) {
+    if (!Z2IsTypedKey((CFStringRef)key)) Z2SetOne(key, value, ctx);
+}
+static void Z2CheckArb(const void *key, const void *value, void *ctx) {
+    (void)key;
+    if (!Z2ValOK((CFTypeRef)value)) *(int *)ctx = 1;
+}
 void IOSurfaceSetValues(IOSurfaceRef b, CFDictionaryRef kv) {
     if (!Z2Valid(b) || !kv) return;
     __IOSurface *s = (__IOSurface *)b;
     if (s->_kernel) Z2MetaRead(s);
-    CFDictionaryApplyFunction(kv, Z2SetOne, s);
+    CFDictionaryApplyFunction(kv, Z2SetOneTyped, s);
+    int arbBad = 0;
+    CFDictionaryApplyFunction(kv, Z2CheckArb, &arbBad);
+    if (!arbBad) CFDictionaryApplyFunction(kv, Z2SetOneArb, s);
     if (s->_kernel) Z2MetaWrite(s);
 }
 CFDictionaryRef IOSurfaceCopyAllValues(IOSurfaceRef b) {

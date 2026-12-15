@@ -1,0 +1,80 @@
+F97 LEN CP0 len=0 stored=none
+F97 LEN CP6 len=6 stored=none
+F97 LEN CP14 len=14 stored=none
+F97 LEN CP15 len=15 EXC NSInvalidArgumentException
+F97 LEN CP100 len=100 EXC NSInvalidArgumentException
+F97 LEN CPmax64 len=9223372036854775807 EXC NSInvalidArgumentException
+F97 LEN CP2^63 len=9223372036854775808 stored=none
+F97 LEN CPall1 len=18446744073709551615 stored=none
+F97 LEN TF16 len=16 stored=none
+F97 LEN TF17 len=17 EXC NSInvalidArgumentException
+F97 LEN CPdata14 len=14 stored=none
+F97 LEN CPdata15 len=15 EXC NSInvalidArgumentException
+F97 LEN TFdata16 len=16 stored=none
+F97 LEN TFdata17 len=17 EXC NSInvalidArgumentException
+F97 LEN nolenCP EXC NSInvalidArgumentException
+F97 LEN lenraiseCP EXC NSRangeException
+F97 LEN CS100 len=100 stored=none
+F97 LEN mutstr-cp stored=string eq=1
+F97 LEN mutstr-srgb canon=1
+F97 LEN mutstr-longCP stored=none
+F97 VAL nk-top local=none wrap=none
+F97 VAL nk-inarray local=none wrap=none
+F97 VAL nk-indict local=none wrap=none
+F97 VAL nk-inset local=none wrap=none
+F97 KEY bool local=none lval=none wrap=none wval=none
+F97 KEY null local=dict lval=string wrap=dict wval=string
+F97 KEY date local=dict lval=string wrap=dict wval=string
+F97 KEY uuid local=dict lval=string wrap=dict wval=string
+F97 KEY url local=dict lval=string wrap=dict wval=string
+F97 KEY number local=none lval=none wrap=none wval=none
+F97 KEY data local=none lval=none wrap=none wval=none
+F97 KEY array local=none lval=none wrap=none wval=none
+F97 KEY dict local=none lval=none wrap=none wval=none
+F97 KEY surface local=dict lval=string wrap=dict wval=string
+F97 KEY datepre local=dict valbydate=none cnt=1
+F97 KEY nullpre local=dict valbynull=none cnt=1
+F97 DEP arr62 local=array ldepth=62 lbottom=string wrap=array wdepth=62
+F97 DEP arr63 local=none ldepth=0 lbottom=none wrap=none wdepth=0
+F97 DEP dict62 local=dict ldepth=0 lbottom=dict wrap=dict wdepth=0
+F97 DEP dict63 local=none ldepth=0 lbottom=none wrap=none wdepth=0
+F97 DEP setarr61 local=set ldepth=0 lbottom=set wrap=set wdepth=0
+F97 DEP setarr62 local=none ldepth=0 lbottom=none wrap=none wdepth=0
+F97 VAL mut local=array cnt=2 e1=dict wrap=array cnt=2 e1=dict
+F97 VAL name-deep63 stored=string
+F97 SVX HDA typed=number num=-31072 bad=none
+F97 SVX CSID typed=number num=9 bad=none
+F97 SVX FieldCount typed=number num=9 bad=none
+F97 SVX Name typed=string num=-999999 bad=none
+F97 SVX WidthKey typed=none num=-999999 bad=none
+F97 SVX CS typed=string num=-999999 bad=none
+F97 SVX CustGood typed=none num=-999999 bad=none
+F97 SVX allvalid ok=string cp=string
+F97 SVX raise EXC NSInvalidArgumentException
+F97 SVX raise-nostore ok=none
+F97 SVX name-deep63 name=string ok=none
+F97 CRE deep62 created=1 cpval=array
+F97 CRE deep63 created=0 cpval=none
+F97 CRE nkdict created=0 cpval=none
+F97 CRE CP-nkdict created=0 cpval=none
+F97 CRE CP-deep80 created=0 cpval=none
+F97 CRE HDA-nkdict created=0 cpval=none
+F97 CRE plane-nk created=0
+F97 CRE topnumkey created=0
+F97 CRE datekey created=1 cpcnt=5 valbydate=none
+F97 CRE deep62wrap created=1 winner=array wdepth=62
+F97 CRE mskey created=1
+F97 CRE child-nkdict created=0
+F97 CRE child-deep63 created=0
+F97 CRE child-deep62 created=1
+F97 NUM nan local=number nan=1 inf=0 negzero=0 type=6 wrap=number nan=1 inf=0 negzero=0 type=6
+F97 NUM pinf local=number nan=0 inf=1 negzero=0 type=6 wrap=number nan=0 inf=1 negzero=0 type=6
+F97 NUM ninf local=number nan=0 inf=1 negzero=0 type=6 wrap=number nan=0 inf=1 negzero=0 type=6
+F97 NUM negzero local=number nan=0 inf=0 negzero=1 type=6 wrap=number nan=0 inf=0 negzero=1 type=6
+F97 NUM dbl15 local=number nan=0 inf=0 negzero=0 type=6 wrap=number nan=0 inf=0 negzero=0 type=6
+F97 NUM nanf32 local=number nan=1 inf=0 negzero=0 wrap=number nan=1 inf=0 negzero=0
+F97 NUM arrnan local=number nan=1 inf=0 negzero=0 wrap=number nan=1 inf=0 negzero=0
+F97 NUM cpnans created=1 wrap=number nan=1 inf=0 negzero=0
+F97 NUM surfasval local=surface sameid=1 wrap=surface
+F97 COM validnz=1,1 eq=1
+F97 COM seq null=1 str=1 bool=1 valid=1 nulleq=1

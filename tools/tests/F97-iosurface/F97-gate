@@ -1,0 +1,39 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+probe=/usr/local/bin/f97-probe
+gold=/usr/local/share/f97-golden.txt
+act=/tmp/f97-act.$$
+raw=/tmp/f97-raw.$$
+err=/tmp/f97-err.$$
+trap 'rm -f "$act" "$raw" "$err"' EXIT INT TERM
+if [ ! -x "$probe" ] || [ ! -f "$gold" ]; then
+    echo "F97-GATE FAIL missing probe or golden"
+    exit 1
+fi
+"$probe" > "$raw" 2> "$err"
+grep '^F97 ' "$raw" > "$act" || true
+awk '!/^F97/ && NR <= 8' "$raw"
+grep '^F97X' "$raw" || true
+echo "F97-DIAG lines=$(wc -l < "$act" | tr -d ' ') last=$(awk 'END{print}' "$act")"
+if grep -i -q "cannot contain" "$err" || grep -i -q "property list" "$err"; then
+    echo "F97-GATE FAIL plist diagnostic on stderr"
+    grep -i "cannot contain\|property list" "$err" | head -3
+    exit 1
+fi
+if ! awk -v act="$act" '
+BEGIN { while ((getline l < act) > 0) A[++n] = l }
+{ G[++m] = $0 }
+END {
+    bad = 0
+    if (m != n) { printf "F97-GATE FAIL linecount host=%d guest=%d\n", m, n; bad = 1 }
+    for (i = 1; i <= m && i <= n; i++) {
+        if (G[i] == A[i]) continue
+        printf "F97-GATE DIFF host=[%s] guest=[%s]\n", G[i], A[i]
+        bad = 1
+    }
+    exit bad
+}' "$gold"; then
+    echo "F97-GATE FAIL golden"
+    exit 1
+fi
+echo "F97-GATE PASS checks=$(wc -l < "$act" | tr -d ' ')"
