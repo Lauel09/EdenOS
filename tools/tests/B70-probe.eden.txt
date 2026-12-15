@@ -1,0 +1,393 @@
+T kSecAsn1AccessDescriptionTemplate
+{kind=0x10 off=0 size=32 sub=null}
+{kind=0x6 off=0 size=0 sub=null}
+{kind=0x400 off=16 size=0 sub=null}
+{end}
+T kSecAsn1AlgorithmIDTemplate
+{kind=0x10 off=0 size=32 sub=null}
+{kind=0x6 off=0 size=0 sub=null}
+{kind=0x500 off=16 size=0 sub=null}
+{end}
+T kSecAsn1AttributeTemplate
+{kind=0x10 off=0 size=24 sub=null}
+{kind=0x6 off=0 size=0 sub=null}
+{kind=0x2011 off=16 size=0 sub=&kSecAsn1AnyTemplate}
+{end}
+T kSecAsn1AuthorityInfoAccessTemplate
+{kind=0x2010 off=0 size=8 sub=&kSecAsn1AccessDescriptionTemplate}
+T kSecAsn1AuthorityKeyIdTemplate
+{kind=0x10 off=0 size=32 sub=null}
+{kind=0x1180 off=0 size=0 sub=&kSecAsn1OctetStringTemplate}
+{kind=0x1a1 off=8 size=0 sub=&kSecAsn1SequenceOfAnyTemplate}
+{kind=0x182 off=16 size=0 sub=#0}
+{end}
+T kSecAsn1BasicConstraintsTemplate
+{kind=0x10 off=0 size=32 sub=null}
+{kind=0x101 off=0 size=0 sub=null}
+{kind=0x102 off=16 size=0 sub=null}
+{end}
+T kSecAsn1CRLDistributionPointsTemplate
+{kind=0x2010 off=0 size=0 sub=&kSecAsn1DistributionPointTemplate}
+T kSecAsn1CertExtensionTemplate
+{kind=0x10 off=0 size=48 sub=null}
+{kind=0x6 off=0 size=0 sub=null}
+{kind=0x101 off=16 size=0 sub=null}
+{kind=0x4 off=32 size=0 sub=null}
+{end}
+T kSecAsn1CertPoliciesTemplate
+{kind=0x2010 off=0 size=0 sub=&kSecAsn1PolicyInformationTemplate}
+T kSecAsn1DHAlgorithmIdentifierX942Template
+{kind=0x10 off=0 size=88 sub=null}
+{kind=0x6 off=0 size=0 sub=null}
+{kind=0x800 off=16 size=0 sub=&kSecAsn1DHDomainParamsX942Template}
+{end}
+T kSecAsn1DHDomainParamsX942Template
+{kind=0x10 off=0 size=72 sub=null}
+{kind=0x2 off=0 size=0 sub=null}
+{kind=0x2 off=16 size=0 sub=null}
+{kind=0x2 off=32 size=0 sub=null}
+{kind=0x102 off=48 size=0 sub=null}
+{kind=0x1100 off=64 size=0 sub=&kSecAsn1DHValidationParamsTemplate}
+{end}
+T kSecAsn1DHParameterBlockTemplate
+{kind=0x10 off=0 size=64 sub=null}
+{kind=0x6 off=0 size=0 sub=null}
+{kind=0x800 off=16 size=0 sub=&kSecAsn1DHParameterTemplate}
+{end}
+T kSecAsn1DHParameterTemplate
+{kind=0x10 off=0 size=48 sub=null}
+{kind=0x2 off=0 size=0 sub=null}
+{kind=0x2 off=16 size=0 sub=null}
+{kind=0x102 off=32 size=0 sub=null}
+{end}
+T kSecAsn1DHPrivateKeyPKCS8Template
+{kind=0x10 off=0 size=128 sub=null}
+{kind=0x2 off=0 size=0 sub=null}
+{kind=0x800 off=16 size=0 sub=&kSecAsn1DHAlgorithmIdentifierX942Template}
+{kind=0x4 off=104 size=0 sub=null}
+{kind=0x1a0 off=120 size=0 sub=&kSecAsn1SetOfAttributeTemplate}
+{end}
+T kSecAsn1DHPrivateKeyTemplate
+{kind=0x10 off=0 size=80 sub=null}
+{kind=0x6 off=0 size=0 sub=null}
+{kind=0x800 off=16 size=0 sub=&kSecAsn1DHParameterTemplate}
+{kind=0x2 off=64 size=0 sub=null}
+{end}
+T kSecAsn1DHPublicKeyX509Template
+{kind=0x10 off=0 size=104 sub=null}
+{kind=0x800 off=0 size=0 sub=&kSecAsn1DHAlgorithmIdentifierX942Template}
+{kind=0x3 off=88 size=0 sub=null}
+{end}
+T kSecAsn1DHValidationParamsTemplate
+{kind=0x10 off=0 size=32 sub=null}
+{kind=0x3 off=0 size=0 sub=null}
+{kind=0x2 off=16 size=0 sub=null}
+{end}
+T kSecAsn1DSAAlgParamsBSAFETemplate
+{kind=0x10 off=0 size=64 sub=null}
+{kind=0x2 off=0 size=0 sub=null}
+{kind=0x2 off=16 size=0 sub=null}
+{kind=0x2 off=32 size=0 sub=null}
+{kind=0x2 off=48 size=0 sub=null}
+{end}
+T kSecAsn1DSAAlgParamsTemplate
+{kind=0x10 off=0 size=48 sub=null}
+{kind=0x2 off=0 size=0 sub=null}
+{kind=0x2 off=16 size=0 sub=null}
+{kind=0x2 off=32 size=0 sub=null}
+{end}
+T kSecAsn1DSAAlgorithmIdBSAFETemplate
+{kind=0x10 off=0 size=80 sub=null}
+{kind=0x6 off=0 size=0 sub=null}
+{kind=0x800 off=16 size=0 sub=&kSecAsn1DSAAlgParamsBSAFETemplate}
+{end}
+T kSecAsn1DSAAlgorithmIdX509Template
+{kind=0x10 off=0 size=24 sub=null}
+{kind=0x6 off=0 size=0 sub=null}
+{kind=0x1100 off=16 size=0 sub=&kSecAsn1DSAAlgParamsTemplate}
+{end}
+T kSecAsn1DSAPrivateKeyBSAFETemplate
+{kind=0x10 off=0 size=112 sub=null}
+{kind=0x2 off=0 size=0 sub=null}
+{kind=0x800 off=16 size=0 sub=&kSecAsn1DSAAlgorithmIdBSAFETemplate}
+{kind=0x4 off=96 size=0 sub=null}
+{end}
+T kSecAsn1DSAPrivateKeyOctsTemplate
+{kind=0x10 off=0 size=16 sub=null}
+{kind=0x2 off=0 size=0 sub=null}
+{end}
+T kSecAsn1DSAPrivateKeyOpensslTemplate
+{kind=0x10 off=0 size=96 sub=null}
+{kind=0x2 off=0 size=0 sub=null}
+{kind=0x2 off=16 size=0 sub=null}
+{kind=0x2 off=32 size=0 sub=null}
+{kind=0x2 off=48 size=0 sub=null}
+{kind=0x2 off=64 size=0 sub=null}
+{kind=0x2 off=80 size=0 sub=null}
+{end}
+T kSecAsn1DSAPrivateKeyPKCS8Template
+{kind=0x10 off=0 size=64 sub=null}
+{kind=0x2 off=0 size=0 sub=null}
+{kind=0x800 off=16 size=0 sub=&kSecAsn1DSAAlgorithmIdX509Template}
+{kind=0x4 off=40 size=0 sub=null}
+{kind=0x1a0 off=56 size=0 sub=&kSecAsn1SetOfAttributeTemplate}
+{end}
+T kSecAsn1DSAPublicKeyBSAFETemplate
+{kind=0x10 off=0 size=96 sub=null}
+{kind=0x800 off=0 size=0 sub=&kSecAsn1DSAAlgorithmIdBSAFETemplate}
+{kind=0x3 off=80 size=0 sub=null}
+{end}
+T kSecAsn1DSAPublicKeyX509Template
+{kind=0x10 off=0 size=40 sub=null}
+{kind=0x800 off=0 size=0 sub=&kSecAsn1DSAAlgorithmIdX509Template}
+{kind=0x3 off=24 size=0 sub=null}
+{end}
+T kSecAsn1DSASignatureTemplate
+{kind=0x10 off=0 size=32 sub=null}
+{kind=0x2 off=0 size=0 sub=null}
+{kind=0x2 off=16 size=0 sub=null}
+{end}
+T kSecAsn1DigestInfoTemplate
+{kind=0x10 off=0 size=48 sub=null}
+{kind=0x800 off=0 size=0 sub=&kSecAsn1AlgorithmIDTemplate}
+{kind=0x4 off=32 size=0 sub=null}
+{end}
+T kSecAsn1DistPointFullNameTemplate
+{kind=0xa0 off=0 size=0 sub=&kSecAsn1SequenceOfAnyTemplate}
+T kSecAsn1DistributionPointTemplate
+{kind=0x10 off=0 size=32 sub=null}
+{kind=0x3a0 off=0 size=0 sub=&kSecAsn1PointerToAnyTemplate}
+{kind=0x181 off=8 size=0 sub=&kSecAsn1BitStringTemplate}
+{kind=0x1a2 off=24 size=0 sub=&kSecAsn1SequenceOfAnyTemplate}
+{end}
+T kSecAsn1ECDSAPrivateKeyInfoTemplate
+{kind=0x10 off=0 size=64 sub=null}
+{kind=0x2 off=0 size=0 sub=null}
+{kind=0x4 off=16 size=0 sub=null}
+{kind=0x3a0 off=32 size=0 sub=&kSecAsn1ObjectIDTemplate}
+{kind=0x3a1 off=48 size=0 sub=&kSecAsn1BitStringTemplate}
+{end}
+T kSecAsn1EncryptedPrivateKeyInfoTemplate
+{kind=0x10 off=0 size=48 sub=null}
+{kind=0x800 off=0 size=0 sub=&kSecAsn1AlgorithmIDTemplate}
+{kind=0x4 off=32 size=0 sub=null}
+{end}
+T kSecAsn1GenNameOtherNameTemplate
+{kind=0xa0 off=0 size=32 sub=#1}
+T kSecAsn1IssuingDistributionPointTemplate
+{kind=0x10 off=0 size=40 sub=null}
+{kind=0x3a0 off=0 size=0 sub=&kSecAsn1PointerToAnyTemplate}
+{kind=0x1181 off=8 size=0 sub=#2}
+{kind=0x1182 off=16 size=0 sub=#2}
+{kind=0x1183 off=24 size=0 sub=#3}
+{kind=0x1184 off=32 size=0 sub=#2}
+{end}
+T kSecAsn1NameConstraintsTemplate
+{kind=0x10 off=0 size=16 sub=null}
+{kind=0x3a0 off=0 size=0 sub=#4}
+{kind=0x3a1 off=8 size=0 sub=#4}
+{end}
+T kSecAsn1OCSPBasicResponseTemplate
+{kind=0x10 off=0 size=72 sub=null}
+{kind=0x400 off=0 size=0 sub=null}
+{kind=0x800 off=16 size=0 sub=&kSecAsn1AlgorithmIDTemplate}
+{kind=0x3 off=48 size=0 sub=null}
+{kind=0x3a0 off=64 size=0 sub=&kSecAsn1SequenceOfAnyTemplate}
+{end}
+T kSecAsn1OCSPCertIDTemplate
+{kind=0x10 off=0 size=80 sub=null}
+{kind=0x800 off=0 size=0 sub=&kSecAsn1AlgorithmIDTemplate}
+{kind=0x4 off=32 size=0 sub=null}
+{kind=0x4 off=48 size=0 sub=null}
+{kind=0x800002 off=64 size=0 sub=null}
+{end}
+T kSecAsn1OCSPCertStatusGoodTemplate
+{kind=0x1080 off=0 size=0 sub=&kSecAsn1NullTemplate}
+T kSecAsn1OCSPCertStatusRevokedTemplate
+{kind=0x10a1 off=0 size=0 sub=&kSecAsn1OCSPRevokedInfoTemplate}
+T kSecAsn1OCSPCertStatusUnknownTemplate
+{kind=0x82 off=0 size=0 sub=&kSecAsn1NullTemplate}
+T kSecAsn1OCSPDRepliesTemplate
+{kind=0x10 off=0 size=24 sub=null}
+{kind=0x2 off=0 size=0 sub=null}
+{kind=0x2010 off=16 size=0 sub=&kSecAsn1OCSPDReplyTemplate}
+{end}
+T kSecAsn1OCSPDReplyTemplate
+{kind=0x10 off=0 size=32 sub=null}
+{kind=0x400 off=0 size=0 sub=null}
+{kind=0x400 off=16 size=0 sub=null}
+{end}
+T kSecAsn1OCSPDRequestTemplate
+{kind=0x10 off=0 size=56 sub=null}
+{kind=0x3a0 off=0 size=0 sub=#5}
+{kind=0x3a1 off=8 size=0 sub=#5}
+{kind=0x4 off=16 size=0 sub=null}
+{kind=0x3a2 off=32 size=0 sub=#6}
+{kind=0x3a3 off=40 size=0 sub=#7}
+{kind=0x3a4 off=48 size=0 sub=#8}
+{end}
+T kSecAsn1OCSPDRequestsTemplate
+{kind=0x10 off=0 size=24 sub=null}
+{kind=0x2 off=0 size=0 sub=null}
+{kind=0x2010 off=16 size=0 sub=&kSecAsn1OCSPDRequestTemplate}
+{end}
+T kSecAsn1OCSPRequestTemplate
+{kind=0x10 off=0 size=88 sub=null}
+{kind=0x800 off=0 size=0 sub=&kSecAsn1OCSPCertIDTemplate}
+{kind=0x3a0 off=80 size=0 sub=&kSecAsn1SequenceOfCertExtensionTemplate}
+{end}
+T kSecAsn1OCSPResponderIDAsKeyTemplate
+{kind=0x2a2 off=0 size=0 sub=&kSecAsn1OctetStringTemplate}
+T kSecAsn1OCSPResponderIDAsNameTemplate
+{kind=0x2a1 off=0 size=0 sub=&kSecAsn1AnyTemplate}
+T kSecAsn1OCSPResponseBytesTemplate
+{kind=0x10 off=0 size=32 sub=null}
+{kind=0x6 off=0 size=0 sub=null}
+{kind=0x4 off=16 size=0 sub=null}
+{end}
+T kSecAsn1OCSPResponseDataTemplate
+{kind=0x10 off=0 size=56 sub=null}
+{kind=0x3a0 off=0 size=0 sub=#9}
+{kind=0x400 off=8 size=0 sub=&kSecAsn1AnyTemplate}
+{kind=0x18 off=24 size=0 sub=null}
+{kind=0x2010 off=40 size=0 sub=&kSecAsn1OCSPSingleResponseTemplate}
+{kind=0x3a1 off=48 size=0 sub=&kSecAsn1SequenceOfCertExtensionTemplate}
+{end}
+T kSecAsn1OCSPResponseTemplate
+{kind=0x10 off=0 size=24 sub=null}
+{kind=0xa off=0 size=0 sub=null}
+{kind=0x3a0 off=16 size=0 sub=#10}
+{end}
+T kSecAsn1OCSPRevokedInfoTemplate
+{kind=0x10 off=0 size=24 sub=null}
+{kind=0x18 off=0 size=0 sub=null}
+{kind=0x3a0 off=16 size=0 sub=#11}
+{end}
+T kSecAsn1OCSPSignatureTemplate
+{kind=0x10 off=0 size=56 sub=null}
+{kind=0x800 off=0 size=0 sub=&kSecAsn1AlgorithmIDTemplate}
+{kind=0x3 off=32 size=0 sub=null}
+{kind=0x3a0 off=48 size=0 sub=&kSecAsn1SequenceOfAnyTemplate}
+{end}
+T kSecAsn1OCSPSingleResponseTemplate
+{kind=0x10 off=0 size=128 sub=null}
+{kind=0x800 off=0 size=0 sub=&kSecAsn1OCSPCertIDTemplate}
+{kind=0x400 off=80 size=0 sub=&kSecAsn1AnyTemplate}
+{kind=0x18 off=96 size=0 sub=null}
+{kind=0x3a0 off=112 size=0 sub=#12}
+{kind=0x3a1 off=120 size=0 sub=&kSecAsn1SequenceOfCertExtensionTemplate}
+{end}
+T kSecAsn1OtherNameTemplate
+{kind=0xa0 off=0 size=24 sub=&kSecAsn1AnyTemplate}
+T kSecAsn1PolicyConstraintsTemplate
+{kind=0x10 off=0 size=32 sub=null}
+{kind=0x180 off=0 size=0 sub=&kSecAsn1IntegerTemplate}
+{kind=0x181 off=16 size=0 sub=&kSecAsn1IntegerTemplate}
+{end}
+T kSecAsn1PolicyInformationTemplate
+{kind=0x10 off=0 size=24 sub=null}
+{kind=0x6 off=0 size=0 sub=null}
+{kind=0x2110 off=16 size=0 sub=&kSecAsn1PolicyQualifierTemplate}
+{end}
+T kSecAsn1PolicyMappingsTemplate
+{kind=0x2010 off=0 size=0 sub=#13}
+T kSecAsn1PolicyQualifierTemplate
+{kind=0x10 off=0 size=32 sub=null}
+{kind=0x6 off=0 size=0 sub=null}
+{kind=0x400 off=16 size=0 sub=null}
+{end}
+T kSecAsn1PrivateKeyInfoTemplate
+{kind=0x10 off=0 size=72 sub=null}
+{kind=0x2 off=0 size=0 sub=null}
+{kind=0x800 off=16 size=0 sub=&kSecAsn1AlgorithmIDTemplate}
+{kind=0x4 off=48 size=0 sub=null}
+{kind=0x1a0 off=64 size=0 sub=&kSecAsn1SetOfAttributeTemplate}
+{end}
+T kSecAsn1QC_StatementTemplate
+{kind=0x10 off=0 size=32 sub=null}
+{kind=0x6 off=0 size=0 sub=null}
+{kind=0x500 off=16 size=0 sub=null}
+{end}
+T kSecAsn1QC_StatementsTemplate
+{kind=0x2010 off=0 size=8 sub=&kSecAsn1QC_StatementTemplate}
+T kSecAsn1RSAPrivateKeyPKCS1Template
+{kind=0x10 off=0 size=144 sub=null}
+{kind=0x2 off=0 size=0 sub=null}
+{kind=0x2 off=16 size=0 sub=null}
+{kind=0x2 off=32 size=0 sub=null}
+{kind=0x2 off=48 size=0 sub=null}
+{kind=0x2 off=64 size=0 sub=null}
+{kind=0x2 off=80 size=0 sub=null}
+{kind=0x2 off=96 size=0 sub=null}
+{kind=0x2 off=112 size=0 sub=null}
+{kind=0x2 off=128 size=0 sub=null}
+{end}
+T kSecAsn1RSAPublicKeyPKCS1Template
+{kind=0x10 off=0 size=32 sub=null}
+{kind=0x2 off=0 size=0 sub=null}
+{kind=0x2 off=16 size=0 sub=null}
+{end}
+T kSecAsn1SemanticsInformationTemplate
+{kind=0x10 off=0 size=16 sub=null}
+{kind=0x1100 off=0 size=0 sub=&kSecAsn1ObjectIDTemplate}
+{kind=0x1100 off=8 size=0 sub=&kSecAsn1SequenceOfAnyTemplate}
+{end}
+T kSecAsn1SequenceOfCertExtensionTemplate
+{kind=0x2010 off=0 size=0 sub=&kSecAsn1CertExtensionTemplate}
+T kSecAsn1SetOfAttributeTemplate
+{kind=0x2011 off=0 size=0 sub=&kSecAsn1AttributeTemplate}
+T kSecAsn1SignedCertOrCRLTemplate
+{kind=0x10 off=0 size=48 sub=null}
+{kind=0x400 off=0 size=0 sub=null}
+{kind=0x400 off=16 size=0 sub=null}
+{kind=0x3 off=32 size=0 sub=null}
+{end}
+T kSecAsn1SubjectPublicKeyInfoTemplate
+{kind=0x10 off=0 size=48 sub=null}
+{kind=0x800 off=0 size=0 sub=&kSecAsn1AlgorithmIDTemplate}
+{kind=0x3 off=32 size=0 sub=null}
+{end}
+A#0
+{kind=0x800002 off=0 size=16 sub=null}
+A#1
+{kind=0x10 off=0 size=32 sub=null}
+{kind=0x6 off=0 size=0 sub=null}
+{kind=0x400 off=16 size=0 sub=null}
+{end}
+A#2
+{kind=0x101 off=0 size=16 sub=null}
+A#3
+{kind=0x103 off=0 size=16 sub=null}
+A#4
+{kind=0x2010 off=0 size=0 sub=#14}
+A#5
+{kind=0x1000 off=0 size=0 sub=&kSecAsn1BooleanTemplate}
+A#6
+{kind=0x41000 off=0 size=0 sub=&kSecAsn1OctetStringTemplate}
+A#7
+{kind=0x1000 off=0 size=0 sub=#15}
+A#8
+{kind=0x2010 off=0 size=0 sub=#15}
+A#9
+{kind=0x1000 off=0 size=0 sub=&kSecAsn1IntegerTemplate}
+A#10
+{kind=0x1000 off=0 size=0 sub=&kSecAsn1OCSPResponseBytesTemplate}
+A#11
+{kind=0x1000 off=0 size=0 sub=#16}
+A#12
+{kind=0x1000 off=0 size=0 sub=&kSecAsn1GeneralizedTimeTemplate}
+A#13
+{kind=0x10 off=0 size=32 sub=null}
+{kind=0x6 off=0 size=0 sub=null}
+{kind=0x6 off=16 size=0 sub=null}
+{end}
+A#14
+{kind=0x10 off=0 size=40 sub=null}
+{kind=0x10 off=0 size=0 sub=&kSecAsn1SequenceOfAnyTemplate}
+{kind=0x2 off=8 size=0 sub=null}
+{kind=0x102 off=24 size=0 sub=null}
+{end}
+A#15
+{kind=0x40016 off=0 size=16 sub=null}
+A#16
+{kind=0xa off=0 size=16 sub=null}
