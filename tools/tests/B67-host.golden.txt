@@ -1,0 +1,39 @@
+B67-STAGE xcode-select
+B67-XS xs-print rc=0 cksum=1335102290 first=/Library/Developer/CommandLineTools
+B67-XS xs-print-long rc=0 cksum=1335102290 first=/Library/Developer/CommandLineTools
+B67-XS xs-print-devenv rc=0 cksum=2800740234 first=/tmp
+B67-XS xs-print-devenv-empty rc=0 cksum=1335102290 first=/Library/Developer/CommandLineTools
+B67-XS xs-version rc=0 cksum=911846164 first=xcode-select version 2412.
+B67-XS xs-help rc=0 cksum=223496685 first=Usage: xcode-select [options]
+B67-XS xs-help-long rc=0 cksum=223496685 first=Usage: xcode-select [options]
+B67-XS xs-noargs rc=1 cksum=2716794864 first=xcode-select: error: no command option given
+B67-XS xs-badarg rc=1 cksum=2951876469 first=xcode-select: error: invalid argument '-x'
+B67-XS xs-multi rc=1 cksum=2194255383 first=xcode-select: error: cannot execute multiple actions
+B67-XS xs-switch-missing rc=1 cksum=3303025675 first=xcode-select: error: missing argument to '-s'
+B67-XS xs-switch-long-missing rc=1 cksum=3033441033 first=xcode-select: error: missing argument to '--switch'
+B67-XS xs-switch-invalid rc=1 cksum=1870211154 first=xcode-select: error: invalid developer directory '/nonexistent'
+B67-XS xs-switch-invalid-tmp rc=1 cksum=3030635927 first=xcode-select: error: invalid developer directory '/tmp'
+B67-XS xs-print-extra rc=1 cksum=939145306 first=xcode-select: error: invalid argument 'extra'
+B67-XS xs-install rc=1 cksum=3214275079 first=xcode-select: note: Command line tools are already installed. Use "Software Update" in System Settings or the softwareupdate command line interface to install updates
+B67-STAGE xcrun
+B67-XS xc-sdk-path rc=0 cksum=3898615411 first=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
+B67-XS xc-sdk-alias rc=0 cksum=3898615411 first=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
+B67-XS xc-sdk-version rc=0 cksum=3992564058 first=26.0
+B67-XS xc-sdk-version-alias rc=0 cksum=3992564058 first=26.0
+B67-XS xc-sdk-version-exact rc=0 cksum=3898615411 first=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
+B67-XC xc-sdk-bad rc=1 first=xcrun: error: SDK "nosuch" cannot be located
+B67-XS xc-sdkroot rc=0 cksum=2800740234 first=/tmp
+B67-XS xc-sdkroot-version rc=1 cksum=2695674039 first=xcrun: error: unable to read SDK settings for '/tmp'
+B67-XS xc-toolchain rc=0 cksum=1631076539 first=/Library/Developer/CommandLineTools/Toolchains/XcodeDefault.xctoolchain
+B67-XS xc-platform-path rc=1 cksum=1258838593 first=xcrun: error: unable to lookup item 'PlatformPath' from command line tools installation
+B67-XS xc-platform-version rc=1 cksum=1418009489 first=xcrun: error: unable to lookup item 'PlatformVersion' from command line tools installation
+B67-XS xc-find-clang rc=0 cksum=782271403 first=/Library/Developer/CommandLineTools/usr/bin/clang
+B67-XS xc-find-make rc=0 cksum=1930603891 first=/Library/Developer/CommandLineTools/usr/bin/make
+B67-XS xc-find-xcrun rc=72 cksum=2158048484 first=xcrun: error: unable to find utility "xcrun", not a developer tool or in PATH
+B67-XS xc-find-bad rc=72 cksum=4266028584 first=xcrun: error: unable to find utility "nosuchtool", not a developer tool or in PATH
+B67-XS xc-version rc=0 cksum=233449225 first=xcrun version 72.
+B67-XS xc-help rc=0 cksum=3423056641 first=Usage: xcrun [options] <tool name> ... arguments ...
+B67-XS xc-badopt rc=64 cksum=861423142 first=xcrun: error: unrecognized option: --badopt
+B67-XS xc-sdk-missing-arg rc=64 cksum=4043552895 first=xcrun: error: argument to '--sdk' is missing
+B67-XS xc-devenv-bad rc=1 cksum=2894467848 first=xcrun: error: invalid DEVELOPER_DIR path (/tmp), missing xcrun at: /tmp/usr/bin/xcrun
+B67-DONE
