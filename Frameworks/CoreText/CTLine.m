@@ -502,9 +502,9 @@ static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, NSUI
    visual order for a right-to-left run (host-measured: the RTL run reports
    decreasing string indices and left-to-right positions). */
 -(void)measure {
-    _ascent = CTFontGetAscent(_font);
-    _descent = CTFontGetDescent(_font);
-    _leading = CTFontGetLeading(_font);
+    _ascent = _font ? CTFontGetAscent(_font) : 0;
+    _descent = _font ? CTFontGetDescent(_font) : 0;
+    _leading = _font ? CTFontGetLeading(_font) : 0;
     NSUInteger count = [_string length];
     for (NSUInteger i = 0; i < count; i++) {
         CTFontRef font = _EdenFontAt(self, (CFIndex)i);
@@ -600,8 +600,7 @@ static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, NSUI
     if (n > 0 && glyphs && adv) {
         _EdenBuildRuns(self, glyphs, adv, n);
     } else {
-        const void *runPtr = _run;
-        _runs = CFArrayCreate(NULL, &runPtr, 1, &kCFTypeArrayCallBacks);
+        _runs = CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks);
     }
     free(chars); free(glyphs); free(adv);
 }
@@ -686,7 +685,7 @@ static _EdenCTLine *_EdenCTLineAlloc(CFAttributedStringRef attributed) {
         colorObj = (id)CFAttributedStringGetAttribute(attributed, 0, kCTForegroundColorAttributeName, NULL);
     }
     if (fontObj) line->_font = (CTFontRef)[(id)fontObj retain];
-    else {
+    else if (CFAttributedStringGetLength(attributed) > 0) {
         static int warned = 0;
         if (!warned) { warned = 1; fprintf(stderr, "[EDEN-UNIMPL] CTLineCreateWithAttributedString no CTFont attr, using Helvetica 12\n"); }
         line->_font = CTFontCreateWithName((CFStringRef)@"Helvetica", 12, NULL);
@@ -802,21 +801,59 @@ double CTLineGetTrailingWhitespaceWidth(CTLineRef lineRef) {
     return line ? (double)line->_trailingWhitespace : 0;
 }
 
+/* Union of the per-run image bounds; each run measures its glyphs with its
+   own font, and run positions are already line-absolute. */
+static CGRect _EdenLineImageBounds(_EdenCTLine *line, CGContextRef ctx) {
+    CFIndex n = line->_runs ? CFArrayGetCount(line->_runs) : 0;
+    CGRect u = CGRectNull;
+    for (CFIndex i = 0; i < n; i++) {
+        CGRect r = CTRunGetImageBounds((CTRunRef)CFArrayGetValueAtIndex(line->_runs, i), ctx, CFRangeMake(0, 0));
+        if (CGRectIsNull(r)) continue;
+        u = CGRectIsNull(u) ? r : CGRectUnion(u, r);
+    }
+    if (CGRectIsNull(u)) return CGRectZero;
+    return u;
+}
+
 CGRect CTLineGetImageBounds(CTLineRef lineRef, CGContextRef ctx) {
     _EdenCTLine *line = (_EdenCTLine *)lineRef;
-    if (!line || !line->_run) return CGRectNull;
-    return CTRunGetImageBounds((CTRunRef)line->_run, ctx, CFRangeMake(0, 0));
+    if (!line) return CGRectNull;
+    if (!line->_run || line->_run->_glyphCount == 0) return CGRectZero;
+    return _EdenLineImageBounds(line, ctx);
 }
 
 CGRect CTLineGetBoundsWithOptions(CTLineRef lineRef, CTLineBoundsOptions options) {
     _EdenCTLine *line = (_EdenCTLine *)lineRef;
     if (!line) return CGRectNull;
-    if (options & (kCTLineBoundsUseGlyphPathBounds | kCTLineBoundsUseOpticalBounds)) {
-        if (!line->_run) return CGRectNull;
-        return CTRunGetImageBounds((CTRunRef)line->_run, NULL, CFRangeMake(0, 0));
+    if (options & kCTLineBoundsUseGlyphPathBounds) {
+        if (!line->_run || line->_run->_glyphCount == 0) return CGRectZero;
+        return _EdenLineImageBounds(line, NULL);
+    }
+    if ((options & kCTLineBoundsUseOpticalBounds) && line->_font &&
+        [(KTFont *)line->_font hasOpticalBounds] && line->_run && line->_run->_glyphCount > 0) {
+        /* Host probe (tools/tests/F122-probe): a font without optical bounds
+           falls back to the typographic bounds, so this path only runs when
+           the font carries them. */
+        CGRect unionRect = CGRectNull;
+        CFIndex n = line->_run->_glyphCount;
+        CGRect *rects = malloc((size_t)n * sizeof(CGRect));
+        if (rects) {
+            CTFontGetOpticalBoundsForGlyphs(line->_font, line->_run->_glyphs, rects, n, 0);
+            for (CFIndex i = 0; i < n; i++) {
+                CGFloat x = line->_run->_positions ? line->_run->_positions[i].x : 0;
+                CGRect r = CGRectOffset(rects[i], x, 0);
+                unionRect = CGRectIsNull(unionRect) ? r : CGRectUnion(unionRect, r);
+            }
+            free(rects);
+        }
+        if (!CGRectIsNull(unionRect)) return unionRect;
     }
     CGFloat leading = (options & kCTLineBoundsExcludeTypographicLeading) ? 0 : line->_leading;
-    CGRect rect = CGRectMake(0, -line->_descent, line->_width, line->_ascent + line->_descent + leading);
+    CGFloat width = line->_width;
+    /* Host probe: with no optical bounds the fallback is the typographic
+       bounds without the trailing whitespace width. */
+    if (options & kCTLineBoundsUseOpticalBounds) width -= line->_trailingWhitespace;
+    CGRect rect = CGRectMake(0, -line->_descent, width, line->_ascent + line->_descent + leading);
     if (options & kCTLineBoundsIncludeLanguageExtents) {
         /* Host-measured padding around the typographic bounds (constant per
            point of size for every font tested): left 0.186524, right 0.112001,
@@ -942,8 +979,8 @@ const CGPoint *CTRunGetPositionsPtr(CTRunRef runRef) {
 }
 
 const CGSize *CTRunGetAdvancesPtr(CTRunRef runRef) {
-    (void)runRef;
-    return NULL;
+    _EdenCTRun *run = (_EdenCTRun *)runRef;
+    return run ? run->_advances : NULL;
 }
 
 const CFIndex *CTRunGetStringIndicesPtr(CTRunRef runRef) {

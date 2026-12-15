@@ -56,6 +56,7 @@ enum {
 
 - (CGPathRef)createPathForGlyph:(CGGlyph)glyph transform:(CGAffineTransform *)xform;
 - (CGFloat)defaultLineHeightForFont;
+- (BOOL)hasOpticalBounds;
 - (CGFontRef)cgFont;
 
 - (NSDictionary *)variation;

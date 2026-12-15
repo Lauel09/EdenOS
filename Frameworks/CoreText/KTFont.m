@@ -63,8 +63,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(CGRect)boundingRect {
-   O2InvalidAbstractInvocation();
-   return CGRectZero;
+   CGRect bbox=CGFontGetFontBBox(_font);
+   CGFloat scale=_unitsPerEm>0 ? _size/_unitsPerEm : 0;
+   return CGRectMake(bbox.origin.x*scale,bbox.origin.y*scale,bbox.size.width*scale,bbox.size.height*scale);
 }
 
 -(CGFloat)ascender {
@@ -98,13 +99,23 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(CGFloat)underlineThickness {
-   O2InvalidAbstractInvocation();
-   return 0;
+   int16_t value=0;
+   CFDataRef post=CGFontCopyTableForTag(_font,'post');
+   if(post){
+    if(CFDataGetLength(post)>=12) value=(int16_t)((((const uint8_t *)CFDataGetBytePtr(post))[10]<<8)|((const uint8_t *)CFDataGetBytePtr(post))[11]);
+    CFRelease(post);
+   }
+   return _unitsPerEm>0 ? ((CGFloat)value/_unitsPerEm)*_size : 0;
 }
 
 -(CGFloat)underlinePosition {
-   O2InvalidAbstractInvocation();
-   return 0;
+   int16_t value=0;
+   CFDataRef post=CGFontCopyTableForTag(_font,'post');
+   if(post){
+    if(CFDataGetLength(post)>=12) value=(int16_t)((((const uint8_t *)CFDataGetBytePtr(post))[8]<<8)|((const uint8_t *)CFDataGetBytePtr(post))[9]);
+    CFRelease(post);
+   }
+   return _unitsPerEm>0 ? ((CGFloat)value/_unitsPerEm)*_size : 0;
 }
 
 -(CGFloat)italicAngle {
@@ -141,6 +152,13 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 -(CGFontRef)cgFont {
    return _font;
+}
+
+-(BOOL)hasOpticalBounds {
+   CFDataRef opbd=CGFontCopyTableForTag(_font,'opbd');
+   if(opbd==NULL) return NO;
+   CFRelease(opbd);
+   return YES;
 }
 
 -(NSDictionary *)variation {
