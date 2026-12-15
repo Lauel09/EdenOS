@@ -700,6 +700,15 @@ glob2(Char *pathbuf, Char *pathend, Char *pathend_last, Char *pattern,
 			*pathend = EOS;
 			if (g_lstat(pathbuf, &sb, pglob, loc))
 				return (0);
+			/*
+			 * A trailing slash in the pattern must match a directory.
+			 * Do not rely on lstat alone: a kernel that resolves the
+			 * slash through a symlink to a non-directory reports the
+			 * target's type instead of failing with ENOTDIR.
+			 */
+			if (pathend > pathbuf && UNPROT(pathend[-1]) == SEP &&
+			    !S_ISDIR(sb.st_mode))
+				return (0);
 
 			if ((pglob->gl_flags & GLOB_LIMIT) &&
 			    limit->l_stat_cnt++ >= GLOB_LIMIT_STAT) {
