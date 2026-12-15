@@ -970,12 +970,14 @@ res_vinit_from_file(res_state statp, int preinit, char *resconf_file)
 			if (*cp == '.') dots++;
 		}
 
+#ifndef __RAVYNOS__
 		/* Back up over any trailing dots and cut them out of the name */
 		for (cp--; (cp >= statp->defdname) && (*cp == '.'); cp--)
 		{
 			*cp = '\0';
 			dots--;
 		}
+#endif
 
 		cp = statp->defdname;
 		while (pp < statp->dnsrch + MAXDFLSRCH)
@@ -1097,9 +1099,11 @@ res_setoptions(res_state statp, const char *options, const char *source)
 			statp->options |= RES_USE_EDNS0;
 		}
 #endif
+#ifndef __RAVYNOS__
 		else if (!strncmp(cp, "a6", sizeof("a6") - 1)) {
 			statp->options |= RES_USE_A6;
 		}
+#endif
 		else if (!strncmp(cp, "dname", sizeof("dname") - 1)) {
 			statp->options |= RES_USE_DNAME;
 		}
