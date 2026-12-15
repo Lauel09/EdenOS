@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: MPL-2.0
+// xcode-select(1): print or change the active developer directory.
+use std.fs
+use std.os
+use std.path
+
+const CLT = "/Library/Developer/CommandLineTools"
+const LINK = "/var/db/xcode_select_link"
+const XCODE = "/Applications/Xcode.app/Contents/Developer"
+const VERSION = 1
+
+enum Action {
+    Help
+    Print
+    Version
+    Reset
+    Install
+    Switch
+}
+
+fn usage() {
+    eprint("Usage: xcode-select [options]")
+    eprint("")
+    eprint("Print or change the path to the active developer directory. This directory")
+    eprint("controls which tools are used for the Xcode command line tools (for example, ")
+    eprint("xcodebuild) as well as the BSD development commands (such as cc and make).")
+    eprint("")
+    eprint("Options:")
+    eprint("  -h, --help                  print this help message and exit")
+    eprint("  -p, --print-path            print the path of the active developer directory")
+    eprint("  -s <path>, --switch <path>  set the path for the active developer directory")
+    eprint("  --install                   open a dialog for installation of the command line developer tools")
+    eprint("  -v, --version               print the xcode-select version")
+    eprint("  -r, --reset                 reset to the default command line tools path")
+}
+
+fn fail(msg: string) -> never {
+    eprint("xcode-select: error: {msg}")
+    usage()
+    os.exit(1)
+}
+
+fn fail1(msg: string) -> never {
+    eprint("xcode-select: error: {msg}")
+    os.exit(1)
+}
+
+fn is_dir(p: string) -> bool {
+    rp := fs.real_path(p) or { return false }
+    info := fs.stat(rp) or { return false }
+    return info.kind == .Folder
+}
+
+fn trim_nl(s: string) -> string {
+    b := []u8(s)
+    mut end := b.len
+    for end > 0 && b[end - 1] == '\n' {
+        end -= 1
+    }
+    return s[0..end]
+}
+
+fn trim_slash(s: string) -> string {
+    b := []u8(s)
+    mut end := b.len
+    for end > 1 && b[end - 1] == '/' {
+        end -= 1
+    }
+    return s[0..end]
+}
+
+fn link_target() -> string {
+    info := fs.stat(LINK) or { return "" }
+    if info.kind == .Link {
+        return trim_nl(fs.read_link(LINK) or "").clone()
+    }
+    return trim_nl(fs.read(LINK) or "").clone()
+}
+
+fn print_path() {
+    if v := os.var("DEVELOPER_DIR") {
+        if v.len > 0 {
+            print(v)
+            return
+        }
+    }
+    t := link_target()
+    if t.len > 0 {
+        print(t)
+    } else if is_dir(XCODE) {
+        print(XCODE)
+    } else {
+        print(CLT)
+    }
+}
+
+fn require_root(msg: string) {
+    if os.euid() != 0 {
+        fail1(msg)
+    }
+}
+
+fn switch_path(orig: string) {
+    p := trim_slash(orig)
+    mut dev := ""
+    if is_dir("{p}/Contents/Developer") {
+        dev = "{p}/Contents/Developer"
+    } else if p == CLT {
+        dev = p
+    } else {
+        fail1("invalid developer directory '{orig}'")
+    }
+    require_root("--switch must be run as root (e.g. `sudo xcode-select --switch <xcode_folder_path>`).")
+    _ := fs.mkdir_all(path.of(LINK).parent().str())
+    _ := fs.remove(LINK)
+    switch fs.link(dev, LINK) {
+        case Ok():
+            return
+        case Err(_):
+            os.exit(1)
+    }
+}
+
+fn reset_path() {
+    require_root("--reset must be run as root (e.g. `sudo xcode-select --reset`).")
+    _ := fs.remove(LINK)
+}
+
+fn install_tools() {
+    if is_dir(CLT) {
+        eprint("xcode-select: note: Command line tools are already installed. Use \"Software Update\" in System Settings or the softwareupdate command line interface to install updates")
+        os.exit(1)
+    }
+    eprint("xcode-select: error: no install dialog is available on this system; install the Command Line Tools package")
+    os.exit(1)
+}
+
+fn main() {
+    all := os.args()
+    argv := if all.len > 0 then all[1..] else all
+    mut seen := false
+    mut action := Action.Help
+    mut arg := ""
+    mut i := 0
+    for i < argv.len {
+        a := argv[i]
+        mut next := Action.Help
+        if a == "-h" || a == "--help" {
+            next = .Help
+        } else if a == "-p" || a == "--print-path" {
+            next = .Print
+        } else if a == "-v" || a == "--version" {
+            next = .Version
+        } else if a == "-r" || a == "--reset" {
+            next = .Reset
+        } else if a == "--install" {
+            next = .Install
+        } else if a == "-s" || a == "--switch" {
+            opt := a
+            i += 1
+            if i < argv.len {
+                arg = argv[i]
+            } else {
+                fail("missing argument to '{opt}'")
+            }
+            next = .Switch
+        } else {
+            fail("invalid argument '{a}'")
+        }
+        if seen {
+            fail("cannot execute multiple actions")
+        }
+        seen = true
+        action = next
+        i += 1
+    }
+    if !seen {
+        fail("no command option given")
+    }
+    switch action {
+        case .Help:
+            usage()
+        case .Print:
+            print_path()
+        case .Version:
+            print("xcode-select version {VERSION}.")
+        case .Switch:
+            switch_path(arg)
+        case .Reset:
+            reset_path()
+        case .Install:
+            install_tools()
+    }
+}
