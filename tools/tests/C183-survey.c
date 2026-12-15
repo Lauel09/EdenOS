@@ -1,0 +1,2627 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/*
+ * C183: libsystem_c breadth 5 survey.
+ *
+ * Fork-per-case differential survey: C177's families (iconv, mbstate,
+ * stdio, memstream, %n$, scansets, TZ edges, glob, wordexp, realpath,
+ * syslog, err, dbm) plus the C183 families regex/regcomp flags,
+ * ctype/locale tables, wcwidth, qsort_r/tsearch, fts/nftw, fnmatch
+ * FNM_*, float printf rounding, scanf %%m, mkstemp modes,
+ * ttyname_r/ptsname, sysconf/pathconf/confstr and wordexp WRDE_NOCMD.
+ * Without arguments it prints c183.<case>=<value> lines for the libc it is
+ * linked against (the macOS host golden).  With "--check <golden>" it
+ * compares one by one:
+ *   C183-DIFF <case> host=<golden> guest=<value>
+ *   C183-CHECK PASS|FAIL n=<golden lines> matched=<n> diffs=<n> skipped=<n>
+ */
+#include <dirent.h>
+#include <err.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <glob.h>
+#include <iconv.h>
+#include <limits.h>
+#include <locale.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <time.h>
+#include <unistd.h>
+#include <wchar.h>
+#include <wordexp.h>
+#include <syslog.h>
+#include <ctype.h>
+#include <float.h>
+#include <fnmatch.h>
+#include <fts.h>
+#include <ftw.h>
+#include <math.h>
+#include <regex.h>
+#include <search.h>
+#include <termios.h>
+#include <util.h>
+
+/*
+ * dbm(3): the macOS 26 SDK no longer ships dbm.h, but libSystem and
+ * libsystem_c still export the classic BSD API (db/hash/FreeBSD/ndbm.c).
+ */
+typedef struct { char *dptr; int dsize; } datum;
+typedef struct __db DBM;
+#define DBM_INSERT  0
+#define DBM_REPLACE 1
+extern DBM *dbm_open(const char *, int, mode_t);
+extern void dbm_close(DBM *);
+extern int dbm_store(DBM *, datum, datum, int);
+extern datum dbm_fetch(DBM *, datum);
+extern int dbm_delete(DBM *, datum);
+extern datum dbm_firstkey(DBM *);
+extern datum dbm_nextkey(DBM *);
+extern int dbm_error(DBM *);
+extern int dbm_clearerr(DBM *);
+extern int dbm_dirfno(DBM *);
+
+#define MAXCASES 512
+#define MAXRES 8192
+
+struct c183_case {
+	const char *name;
+	void (*fn)(int);
+	int arg;
+};
+
+static struct c183_case c183_cases[MAXCASES];
+static int c183_ncases;
+static char c183_res[MAXRES];
+static size_t c183_resn;
+static char c183_wd[PATH_MAX];
+
+static void
+r(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+
+static void
+r(const char *fmt, ...)
+{
+	va_list ap;
+	int n;
+
+	if (c183_resn >= sizeof(c183_res) - 1)
+		return;
+	va_start(ap, fmt);
+	n = vsnprintf(c183_res + c183_resn, sizeof(c183_res) - c183_resn, fmt, ap);
+	va_end(ap);
+	if (n > 0)
+		c183_resn += (size_t)n < sizeof(c183_res) - c183_resn
+		    ? (size_t)n : sizeof(c183_res) - c183_resn - 1;
+}
+
+static const char *
+esc(const char *s)
+{
+	static char bufs[8][1024];
+	static int slot;
+	char *out = bufs[slot = (slot + 1) & 7];
+	size_t o = 0;
+
+	if (!s)
+		return "(null)";
+	for (; *s && o < 1024 - 8; s++) {
+		unsigned char c = (unsigned char)*s;
+
+		if (c == '\\' || c == '=')
+			out[o++] = '\\', out[o++] = (char)c;
+		else if (c == '\n')
+			out[o++] = '\\', out[o++] = 'n';
+		else if (c == '\t')
+			out[o++] = '\\', out[o++] = 't';
+		else if (c < 0x20 || c >= 0x7f)
+			o += (size_t)snprintf(out + o, 1024 - o, "\\x%02x", c);
+		else
+			out[o++] = (char)c;
+	}
+	out[o] = 0;
+	return out;
+}
+
+/* length-aware escape for buffers holding NUL bytes */
+static const char *
+escb(const void *p, size_t n)
+{
+	static char bufs[4][4096];
+	static int slot;
+	char *out = bufs[slot = (slot + 1) & 3];
+	const unsigned char *s = p;
+	size_t i, o = 0;
+
+	if (!p)
+		return "(null)";
+	for (i = 0; i < n && o < 4096 - 8; i++) {
+		unsigned char c = s[i];
+
+		if (c == '\\' || c == '=')
+			out[o++] = '\\', out[o++] = (char)c;
+		else if (c == '\n')
+			out[o++] = '\\', out[o++] = 'n';
+		else if (c == '\t')
+			out[o++] = '\\', out[o++] = 't';
+		else if (c < 0x20 || c >= 0x7f)
+			o += (size_t)snprintf(out + o, 4096 - o, "\\x%02x", c);
+		else
+			out[o++] = (char)c;
+	}
+	out[o] = 0;
+	return out;
+}
+
+static void
+add(const char *name, void (*fn)(int), int arg)
+{
+	if (c183_ncases >= MAXCASES)
+		return;
+	c183_cases[c183_ncases].name = name;
+	c183_cases[c183_ncases].fn = fn;
+	c183_cases[c183_ncases].arg = arg;
+	c183_ncases++;
+}
+
+static void
+addf(const char *prefix, int idx, void (*fn)(int))
+{
+	char name[64];
+
+	snprintf(name, sizeof(name), "%s.%d", prefix, idx);
+	add(strdup(name), fn, idx);
+}
+
+/* ---------------- shared helpers ---------------- */
+
+static char c183_dir[PATH_MAX];
+static char c183_cwd[PATH_MAX];
+
+static const char *
+mkcase(void)
+{
+	snprintf(c183_dir, sizeof(c183_dir), "%s/cXXXXXX", c183_wd);
+	if (!mkdtemp(c183_dir))
+		return NULL;
+	if (chdir(c183_dir) != 0)
+		return NULL;
+	if (!getcwd(c183_cwd, sizeof(c183_cwd)))
+		return NULL;
+	return c183_dir;
+}
+
+static void
+rmrf(const char *path)
+{
+	DIR *d = opendir(path);
+	struct dirent *e;
+
+	if (d) {
+		while ((e = readdir(d)) != NULL) {
+			char p[PATH_MAX];
+			struct stat st;
+
+			if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0)
+				continue;
+			snprintf(p, sizeof(p), "%s/%s", path, e->d_name);
+			if (lstat(p, &st) == 0 && S_ISDIR(st.st_mode))
+				rmrf(p);
+			else
+				unlink(p);
+		}
+		closedir(d);
+	}
+	rmdir(path);
+}
+
+static void
+touch(const char *name)
+{
+	FILE *f = fopen(name, "w");
+
+	if (f)
+		fclose(f);
+}
+
+/* strip the case directory prefix from an absolute path */
+static const char *
+rel(const char *p)
+{
+	static char bufs[4][PATH_MAX];
+	static int slot;
+	char *out = bufs[slot = (slot + 1) & 3];
+	size_t n = strlen(c183_cwd);
+
+	if (p && strncmp(p, c183_cwd, n) == 0)
+		snprintf(out, sizeof(bufs[0]), "@%s", p + n);
+	else
+		snprintf(out, sizeof(bufs[0]), "%s", p ? p : "(null)");
+	return out;
+}
+
+/* ---------------- iconv ---------------- */
+
+static const struct icase {
+	const char *to, *from, *in;
+	size_t inlen;
+} icases[] = {
+	{ "ISO-8859-1", "UTF-8", "h\xc3\xa9", 3 },
+	{ "UTF-8", "ISO-8859-1", "h\xe9", 2 },
+	{ "US-ASCII", "UTF-8", "\xc3\xa9", 2 },
+	{ "US-ASCII//IGNORE", "UTF-8", "a\xc3\xa9z", 4 },
+	{ "US-ASCII//TRANSLIT", "UTF-8", "\xc3\xa9", 2 },
+	{ "UTF-16LE", "UTF-8", "A\xc3\xa9", 3 },
+	{ "UTF-8", "UTF-16LE", "A\x00\xe9\x00", 4 },
+	{ "UTF-16", "UTF-8", "A", 1 },
+	{ "UTF-8", "UTF-32LE", "A\x00\x00\x00\xe9\x00\x00\x00", 8 },
+	{ "EUC-JP", "UTF-8", "\xe3\x81\x82", 3 },
+	{ "NO-SUCH-ENC", "UTF-8", "a", 1 },
+	{ "UTF-8", "UTF-8", "abc", 3 },
+};
+
+static void
+case_iconv(int i)
+{
+	const struct icase *c = &icases[i];
+	char out[64], *ip, *op;
+	size_t il, ol, ret;
+	int e, cl;
+
+	memset(out, 0, sizeof out);
+	ip = (char *)c->in;
+	il = c->inlen;
+	op = out;
+	ol = sizeof out - 1;
+	errno = 0;
+	iconv_t cd = iconv_open(c->to, c->from);
+
+	if (cd == (iconv_t)-1) {
+		r("open_errno=%d", errno);
+		return;
+	}
+	ret = iconv(cd, &ip, &il, &op, &ol);
+	e = errno;
+	r("ret=%lld il=%zu out=", (long long)(ssize_t)ret, il);
+	r("%s errno=%d oleft=%zu", escb(out, (size_t)(op - out)), e, ol);
+	if (i == 11) {
+		op = out;
+		ol = sizeof out - 1;
+		errno = 0;
+		ret = iconv(cd, NULL, NULL, &op, &ol);
+		r(" reset=%lld errno=%d", (long long)(ssize_t)ret, errno);
+	}
+	errno = 0;
+	cl = iconv_close(cd);
+	r(" close=%d errno=%d", cl, errno);
+}
+
+/* ---------------- stateful mbrtowc / wcrtomb ---------------- */
+
+static void
+wp(const wchar_t *w, size_t n)
+{
+	size_t i;
+
+	r(" wc=");
+	for (i = 0; i < n; i++)
+		r("%lx,", (unsigned long)w[i]);
+}
+
+static void
+case_mbstate(int i)
+{
+	mbstate_t st;
+	wchar_t wc, wa[8];
+	char buf[16];
+	size_t n;
+	const char *src;
+	int e;
+
+	memset(&st, 0, sizeof st);
+	memset(buf, 0, sizeof buf);
+	wc = 0xdead;
+	switch (i) {
+	case 0:
+		errno = 0;
+		n = mbrtowc(&wc, "\xc3\xa9", 2, &st);
+		r("ret=%lld wc=%lx errno=%d", (long long)(ssize_t)n, (unsigned long)wc, errno);
+		break;
+	case 1:
+		n = mbrtowc(&wc, "\xc3", 1, &st);
+		r("a=%lld", (long long)(ssize_t)n);
+		n = mbrtowc(&wc, "\xa9", 1, &st);
+		r(" b=%lld wc=%lx", (long long)(ssize_t)n, (unsigned long)wc);
+		break;
+	case 2:
+		errno = 0;
+		n = mbrtowc(&wc, "\xff", 1, &st);
+		r("ret=%lld wc=%lx errno=%d", (long long)(ssize_t)n, (unsigned long)wc, errno);
+		break;
+	case 3:
+		errno = 0;
+		n = mbrtowc(&wc, "\xc0\xaf", 2, &st);
+		r("ret=%lld errno=%d", (long long)(ssize_t)n, errno);
+		break;
+	case 4:
+		n = mbrtowc(&wc, "\xc3", 1, &st);
+		r("ret=%lld", (long long)(ssize_t)n);
+		break;
+	case 5:
+		n = mbrtowc(&wc, "\0", 1, &st);
+		r("ret=%lld wc=%lx", (long long)(ssize_t)n, (unsigned long)wc);
+		break;
+	case 6:
+		n = mbrlen("\xc3\xa9", 2, &st);
+		r("ret=%lld", (long long)(ssize_t)n);
+		break;
+	case 7:
+		src = "a\xc3\xa9";
+		n = mbsrtowcs(wa, &src, 8, &st);
+		r("ret=%lld src=%s", (long long)(ssize_t)n, src ? rel(src) : "(null)");
+		wp(wa, n);
+		break;
+	case 8:
+		src = "a\xc3\xa9";
+		memset(wa, 0, sizeof wa);
+		n = mbsrtowcs(wa, &src, 2, &st);
+		r("ret=%lld off=%ld", (long long)(ssize_t)n, (long)(src - "a\xc3\xa9"));
+		wp(wa, 2);
+		break;
+	case 9:
+		src = "a\xff";
+		memset(wa, 0, sizeof wa);
+		errno = 0;
+		n = mbsrtowcs(wa, &src, 8, &st);
+		r("ret=%lld off=%ld errno=%d", (long long)(ssize_t)n,
+		    src ? (long)(src - "a\xff") : -1L, errno);
+		break;
+	case 10:
+		n = wcrtomb(buf, 0x00e9, &st);
+		r("ret=%lld buf=", (long long)(ssize_t)n);
+		r("%s", escb(buf, n == (size_t)-1 ? 0 : n));
+		break;
+	case 11:
+		n = wcrtomb(buf, 0, &st);
+		r("ret=%lld buf=", (long long)(ssize_t)n);
+		r("%s", escb(buf, n == (size_t)-1 ? 0 : n));
+		break;
+	case 12:
+		src = "abc";
+		n = mbsrtowcs(wa, &src, 3, &st);
+		r("ret=%lld end=%d", (long long)(ssize_t)n, src == NULL);
+		break;
+	default:
+		e = 0;
+		(void)e;
+		r("nocase");
+	}
+}
+
+/* ---------------- stdio buffering and locking ---------------- */
+
+static void
+case_stdio(int i)
+{
+	char b[32];
+	FILE *f = NULL;
+	int a, c, d, x, y;
+	size_t n;
+
+	memset(b, 'Q', sizeof b);
+	switch (i) {
+	case 0:
+		f = fmemopen(b, sizeof b, "w");
+		a = setvbuf(f, NULL, _IONBF, 0);
+		c = setvbuf(f, NULL, _IOLBF, 0);
+		d = setvbuf(f, NULL, _IOFBF, 0);
+		r("nbf=%d lbf=%d fbf=%d", a, c, d);
+		break;
+	case 1:
+		f = fmemopen(b, sizeof b, "w");
+		fputc('x', f);
+		errno = 0;
+		a = setvbuf(f, NULL, _IONBF, 0);
+		r("after_io=%d errno=%d", a, errno);
+		break;
+	case 2:
+		f = fmemopen(b, sizeof b, "w");
+		fwrite("abc", 1, 3, f);
+		r("tell=%ld", ftell(f));
+		fflush(f);
+		r(" flushed=%ld buf=%s", ftell(f), esc(b));
+		break;
+	case 3:
+		f = fmemopen(b, sizeof b, "w");
+		fputc('z', f);
+		fflush(f);
+		r("buf=%s tell=%ld", esc(b), ftell(f));
+		break;
+	case 4:
+		f = fmemopen("abc", 3, "r");
+		x = fgetc(f);
+		a = ungetc('Z', f);
+		c = ungetc('Y', f);
+		y = fgetc(f);
+		r("x=%c u1=%c u2=%c y=%c", x, a < 0 ? '?' : a, c < 0 ? '?' : c, y);
+		break;
+	case 5:
+		f = fmemopen("a", 1, "r");
+		r("ungetc_eof=%d", ungetc(EOF, f));
+		break;
+	case 6:
+		f = fmemopen("ab", 2, "r");
+		n = fread(b, 1, 4, f);
+		r("n=%zu feof=%d ferror=%d", n, feof(f), ferror(f));
+		break;
+	case 7:
+		f = fmemopen(b, sizeof b, "w");
+		flockfile(f);
+		a = ftrylockfile(f);
+		if (a == 0)
+			funlockfile(f);
+		funlockfile(f);
+		r("ftry=%d", a);
+		break;
+	case 8:
+		f = fmemopen(b, sizeof b, "w+");
+		putc_unlocked('h', f);
+		putc_unlocked('i', f);
+		rewind(f);
+		a = getc_unlocked(f);
+		c = getc_unlocked(f);
+		d = getc_unlocked(f);
+		r("a=%c b=%c eof=%d", a, c, d);
+		break;
+	case 9:
+		f = fmemopen(b, sizeof b, "w");
+		a = fwide(f, 0);
+		c = fwide(f, 1);
+		d = fwide(f, 0);
+		r("query=%d set1=%d query2=%d", a, c, d);
+		break;
+	case 10:
+		f = fmemopen(b, sizeof b, "w+");
+		fputs("xyz", f);
+		fpos_t pos;
+		a = fgetpos(f, &pos);
+		rewind(f);
+		fgetc(f);
+		c = fsetpos(f, &pos);
+		d = fgetc(f);
+		r("getpos=%d setpos=%d at=%d eof=%d", a, c, d, d == EOF);
+		break;
+	case 11:
+		f = fmemopen("a", 1, "r");
+		while (fgetc(f) != EOF)
+			;
+		a = feof(f);
+		clearerr(f);
+		c = feof(f);
+		d = ferror(f);
+		r("feof=%d clear=%d ferror=%d", a, c, d);
+		break;
+	default:
+		r("nocase");
+	}
+	if (f)
+		fclose(f);
+}
+
+/* ---------------- memstreams ---------------- */
+
+static void
+case_memstream(int i)
+{
+	char *buf = NULL;
+	size_t sz = 0;
+	wchar_t *wbuf = NULL;
+	size_t wsz = 0;
+	char b[32];
+	FILE *f = NULL;
+	size_t n;
+
+	switch (i) {
+	case 0:
+		f = open_memstream(&buf, &sz);
+		fputs("abc", f);
+		fflush(f);
+		r("buf=%s sz=%zu tell=%ld nul=%d", escb(buf, sz), sz, ftell(f),
+		    buf[sz] == 0);
+		break;
+	case 1:
+		f = open_memstream(&buf, &sz);
+		fputs("abc", f);
+		fflush(f);
+		fseek(f, 1, SEEK_SET);
+		fwrite("XY", 1, 2, f);
+		fflush(f);
+		r("buf=%s sz=%zu tell=%ld", escb(buf, sz), sz, ftell(f));
+		break;
+	case 2:
+		f = open_memstream(&buf, &sz);
+		fputs("abc", f);
+		fseek(f, 0, SEEK_END);
+		fputc('Z', f);
+		r("close=%d", fclose(f));
+		f = NULL;
+		r(" buf=%s sz=%zu", escb(buf, sz), sz);
+		break;
+	case 3:
+		f = open_memstream(&buf, &sz);
+		fseek(f, 5, SEEK_SET);
+		fputc('Q', f);
+		fflush(f);
+		r("buf=%s sz=%zu tell=%ld", escb(buf, sz), sz, ftell(f));
+		break;
+	case 4:
+		f = open_memstream(&buf, &sz);
+		r("n=%d", fprintf(f, "%d-%s-%.2f", 7, "x", 2.5));
+		fflush(f);
+		r(" buf=%s sz=%zu", escb(buf, sz), sz);
+		break;
+	case 5:
+		f = open_memstream(&buf, &sz);
+		n = fwrite("a\0b", 1, 3, f);
+		fflush(f);
+		r("n=%zu buf=%s sz=%zu nul=%d", n, escb(buf, sz), sz, buf[sz] == 0);
+		break;
+	case 6:
+		f = open_memstream(&buf, &sz);
+		r("initial_null=%d", buf == NULL);
+		fputs("q", f);
+		fflush(f);
+		r(" after=%s sz=%zu", escb(buf, sz), sz);
+		break;
+	case 7:
+		f = open_memstream(&buf, &sz);
+		fwrite("hello", 1, 5, f);
+		r("close=%d", fclose(f));
+		f = NULL;
+		r(" buf=%s sz=%zu", escb(buf, sz), sz);
+		break;
+	case 8:
+		f = open_wmemstream(&wbuf, &wsz);
+		fputws(L"a\xe9", f);
+		fflush(f);
+		r("wsz=%zu tell=%ld cp=", wsz, ftell(f));
+		for (n = 0; n < wsz; n++)
+			r("%lx,", (unsigned long)wbuf[n]);
+		break;
+	case 9:
+		f = open_wmemstream(&wbuf, &wsz);
+		fwprintf(f, L"%lc%ls", L'\u4e2d', L"xy");
+		fflush(f);
+		r("wsz=%zu cp=", wsz);
+		for (n = 0; n < wsz; n++)
+			r("%lx,", (unsigned long)wbuf[n]);
+		break;
+	case 10:
+		f = fmemopen("hello", 5, "r");
+		n = fread(b, 1, 8, f);
+		r("n=%zu b=%s eof=%d next=%d", n, escb(b, n), feof(f), fgetc(f));
+		break;
+	case 11:
+		memset(b, 'Q', sizeof b);
+		f = fmemopen(b, 8, "w");
+		fputs("abc", f);
+		fflush(f);
+		r("buf=%s tell=%ld", escb(b, 8), ftell(f));
+		break;
+	case 12:
+		memset(b, 'Q', sizeof b);
+		f = fmemopen(b, 4, "w");
+		fwrite("abcd", 1, 4, f);
+		fflush(f);
+		r("buf=%s tell=%ld", escb(b, 5), ftell(f));
+		break;
+	case 13:
+		memcpy(b, "hi\0XX", 6);
+		f = fmemopen(b, 6, "a");
+		r("tell0=%ld", ftell(f));
+		fputs("jk", f);
+		fflush(f);
+		r(" buf=%s tell=%ld", escb(b, 6), ftell(f));
+		break;
+	case 14:
+		memcpy(b, "hello", 5);
+		f = fmemopen(b, 5, "r+");
+		fwrite("XY", 1, 2, f);
+		fflush(f);
+		r("buf=%s tell=%ld", escb(b, 6), ftell(f));
+		break;
+	case 15:
+		memset(b, 0, sizeof b);
+		f = fmemopen(b, 8, "w+");
+		fputs("xyz", f);
+		rewind(f);
+		n = fread(b, 1, 8, f);
+		r("n=%zu b=%s", n, escb(b, n));
+		break;
+	case 16:
+		errno = 0;
+		f = fmemopen(NULL, 8, "w");
+		r("nullbuf=%s errno=%d", f ? "stream" : "NULL", errno);
+		break;
+	default:
+		r("nocase");
+	}
+	if (f)
+		fclose(f);
+	free(buf);
+	free(wbuf);
+}
+
+/* ---------------- printf positional ---------------- */
+
+static void
+case_printf_pos(int i)
+{
+	char b[128];
+	int n, cnt;
+
+	cnt = -1;
+	switch (i) {
+	case 0: n = snprintf(b, sizeof b, "%2$d %1$d", 10, 20); break;
+	case 1: n = snprintf(b, sizeof b, "%1$d %1$d", 5); break;
+	case 2: n = snprintf(b, sizeof b, "%1$*2$d", 42, 6); break;
+	case 3: n = snprintf(b, sizeof b, "%2$s-%1$s", "a", "b"); break;
+	case 4: n = snprintf(b, sizeof b, "%1$.*2$f", 3.14159, 2); break;
+	case 5: n = snprintf(b, sizeof b, "%3$c%2$c%1$c", 'c', 'b', 'a'); break;
+	case 6: {
+		char p1[32], p2[32], tmp[128];
+		int m;
+
+		n = snprintf(tmp, sizeof tmp, "%1$p %1$p", (void *)b);
+		m = sscanf(tmp, "%31s %31s", p1, p2);
+		r("n=%d fields=%d same=%d len=%zu", n, m,
+		    strcmp(p1, p2) == 0, strlen(p1));
+		return;
+	}
+	case 7: n = snprintf(b, sizeof b, "%1$hhd %1$hd", 300); break;
+	case 8: n = snprintf(b, sizeof b, "%2$d%%%1$d", 1, 2); break;
+	case 9:
+		n = snprintf(b, sizeof b, "abc%1$n", &cnt);
+		r("cnt=%d ", cnt);
+		break;
+	case 10: n = snprintf(b, sizeof b, "%1$-8.3s|", "abcdef"); break;
+	default: r("nocase"); return;
+	}
+	r("n=%d out=%s", n, esc(b));
+}
+
+/* ---------------- scanf scansets ---------------- */
+
+static void
+case_scanf(int i)
+{
+	char s[32], t[32];
+	int d, n, ret;
+
+	d = -1;
+	strcpy(s, "(init)");
+	strcpy(t, "(init)");
+	switch (i) {
+	case 0: ret = sscanf("abc123", "%[a-z]%d", s, &d); break;
+	case 1: ret = sscanf("abc", "%[^0-9]", s); break;
+	case 2: ret = sscanf("a]b", "%[]a]", s); break;
+	case 3: ret = sscanf("a-c", "%[a-c]", s); break;
+	case 4: ret = sscanf("xyz", "%[a-c]", s); break;
+	case 5: ret = sscanf("abcdef", "%3[a-f]", s); break;
+	case 6: ret = sscanf("abc,def", "%[^,],%s", s, t); break;
+	case 7: n = -1; ret = sscanf("abc", "%*[a-c]%n", &n); r("n=%d ", n); break;
+	case 8: n = -1; ret = sscanf("ab", "%[a-z]%n", s, &n); break;
+	case 9: {
+		wchar_t w[8];
+		memset(w, 0, sizeof w);
+		ret = sscanf("abc", "%l[abc]", w);
+		r("ret=%d w=", ret);
+		for (n = 0; n < 8 && w[n]; n++)
+			r("%lx,", (unsigned long)w[n]);
+		return;
+	}
+	case 10: {
+		FILE *f = fmemopen("12,ab", 5, "r");
+		ret = fscanf(f, "%d,%[a-z]", &d, s);
+		fclose(f);
+		break;
+	}
+	case 11: ret = sscanf("ab]c", "%[^]]", s); break;
+	case 12: ret = sscanf("x y", "%3c", s); s[3] = 0; break;
+	case 13: ret = sscanf(" 42", "%d%%", &d); break;
+	default: r("nocase"); return;
+	}
+	r("ret=%d s=%s t=%s d=%d", ret, esc(s), esc(t), d);
+}
+
+/* ---------------- strftime / strptime / TZ ---------------- */
+
+static const char *const tznames[] = {
+	"UTC0", "EST5EDT", "<+0530>-5:30", "GMT0BST,M3.5.0/1,M10.5.0", "PST8PDT",
+};
+
+static void
+tzsetstr(const char *tz)
+{
+	setenv("TZ", tz, 1);
+	tzset();
+}
+
+static void
+tmprint(const struct tm *t)
+{
+	r(" %04d-%02d-%02d %02d:%02d:%02d wd=%d yd=%d isdst=%d off=%ld",
+	    t->tm_year + 1900, t->tm_mon + 1, t->tm_mday, t->tm_hour,
+	    t->tm_min, t->tm_sec, t->tm_wday, t->tm_yday, t->tm_isdst,
+	    (long)t->tm_gmtoff);
+}
+
+static void
+case_tz(int i)
+{
+	char out[256];
+
+	if (i < 10) {
+		const char *tz = tznames[i / 2];
+		time_t when = (i % 2) ? (time_t)1700000000 : (time_t)1710000000;
+		struct tm *t;
+
+		tzsetstr(tz);
+		t = localtime(&when);
+		r("tz=%s when=%lld", tz, (long long)when);
+		tmprint(t);
+	} else if (i < 16) {
+		struct tm t;
+		static const char *const fmts[] = {
+			"%Y-%m-%d %H:%M:%S",
+			"%Z %z %s",
+			"%c %x %X",
+			"%j %U %W %e %k %l %P %p",
+			"%a %A %b %B %h",
+			"%+ %E %O %G %g %V %u",
+		};
+		size_t n;
+
+		tzsetstr("EST5EDT");
+		memset(&t, 0, sizeof t);
+		t.tm_year = 124; t.tm_mon = 0; t.tm_mday = 15;
+		t.tm_hour = 12; t.tm_min = 34; t.tm_sec = 56;
+		t.tm_wday = 1; t.tm_yday = 14; t.tm_isdst = 0;
+		n = strftime(out, sizeof out, fmts[i - 10], &t);
+		r("fmt=%s n=%zu out=%s", esc(fmts[i - 10]), n, esc(out));
+	} else if (i < 21) {
+		static const struct { const char *in, *fmt; } pt[] = {
+			{ "2024-01-15 12:34:56 +0530", "%Y-%m-%d %H:%M:%S %z" },
+			{ "Mon Jan 15 12:34:56 EST 2024", "%a %b %d %H:%M:%S %Z %Y" },
+			{ "2024-015", "%Y-%j" },
+			{ "15/01/2024 12:34 PM", "%d/%m/%Y %I:%M %p" },
+			{ "garbage", "%Y-%m-%d" },
+		};
+		struct tm t;
+		char *end;
+
+		tzsetstr("EST5EDT");
+		memset(&t, 0, sizeof t);
+		end = strptime(pt[i - 16].in, pt[i - 16].fmt, &t);
+		r("in=%s fmt=%s end=%s", esc(pt[i - 16].in), esc(pt[i - 16].fmt),
+		    end ? "ok" : "NULL");
+		if (end)
+			r(" used=%ld", (long)(end - pt[i - 16].in));
+		tmprint(&t);
+	} else {
+		struct tm t;
+		int isdst = (i - 21) % 3 - 1;
+		int spring = (i - 21) < 3;
+		time_t tt;
+
+		tzsetstr("EST5EDT");
+		memset(&t, 0, sizeof t);
+		t.tm_year = 124;
+		t.tm_mon = spring ? 2 : 10;
+		t.tm_mday = spring ? 10 : 3;
+		t.tm_hour = spring ? 2 : 1;
+		t.tm_min = 30;
+		t.tm_isdst = isdst;
+		tt = mktime(&t);
+		r("isdst_in=%d epoch=%lld", isdst, (long long)tt);
+		tmprint(&t);
+	}
+}
+
+/* ---------------- glob ---------------- */
+
+static void
+case_glob(int i)
+{
+	glob_t g;
+	int ret, j;
+	char pat[64];
+
+	if (!mkcase()) {
+		r("mkcase failed");
+		return;
+	}
+	touch("a");
+	touch("b.txt");
+	touch("c d");
+	touch(".hidden");
+	touch("[ab]");
+	mkdir("sub", 0755);
+	touch("sub/x");
+	mkdir("home", 0755);
+	touch("home/f1");
+	symlink("a", "link");
+	memset(&g, 0, sizeof g);
+	switch (i) {
+	case 0: ret = glob("*", 0, NULL, &g); break;
+	case 1: ret = glob("a*", 0, NULL, &g); break;
+	case 2: ret = glob("nomatch*", 0, NULL, &g); break;
+	case 3: ret = glob("nomatch*", GLOB_NOCHECK, NULL, &g); break;
+	case 4: ret = glob(".*", 0, NULL, &g); break;
+	case 5: ret = glob("*", GLOB_MARK, NULL, &g); break;
+	case 6: ret = glob("*/", 0, NULL, &g); break;
+	case 7: ret = glob("a*", GLOB_NOSORT, NULL, &g); break;
+	case 8:
+		glob("a*", 0, NULL, &g);
+		ret = glob("*", GLOB_APPEND, NULL, &g);
+		break;
+	case 9:
+		g.gl_offs = 2;
+		ret = glob("a*", GLOB_DOOFFS, NULL, &g);
+		break;
+	case 10: ret = glob("\\[ab\\]", 0, NULL, &g); break;
+	case 11: ret = glob("\\[ab\\]", GLOB_NOESCAPE, NULL, &g); break;
+	case 12: {
+		char home[PATH_MAX];
+		snprintf(home, sizeof home, "%s/home", c183_cwd);
+		setenv("HOME", home, 1);
+		ret = glob("~/*", GLOB_TILDE, NULL, &g);
+		break;
+	}
+	case 13: {
+		char home[PATH_MAX];
+		snprintf(home, sizeof home, "%s/home", c183_cwd);
+		setenv("HOME", home, 1);
+		ret = glob("~", GLOB_TILDE, NULL, &g);
+		break;
+	}
+	case 14:
+#ifdef GLOB_BRACE
+		ret = glob("{a,b.txt}", GLOB_BRACE, NULL, &g);
+#else
+		ret = 99;
+#endif
+		break;
+	case 15: ret = glob("[", 0, NULL, &g); break;
+	default: r("nocase"); return;
+	}
+	r("ret=%d pathc=%zu", ret, g.gl_pathc);
+	for (j = 0; j < (int)g.gl_pathc; j++)
+		r(" [%d]=%s", j, g.gl_pathv[j] ? rel(g.gl_pathv[j]) : "(null)");
+	globfree(&g);
+}
+
+/* ---------------- trailing slash / symlink resolution ---------------- */
+
+static void
+stype(const struct stat *st)
+{
+	if (S_ISDIR(st->st_mode))
+		r(" type=dir");
+	else if (S_ISLNK(st->st_mode))
+		r(" type=lnk");
+	else if (S_ISREG(st->st_mode))
+		r(" type=reg");
+	else
+		r(" type=%o", st->st_mode & S_IFMT);
+}
+
+static void
+case_nameslash(int i)
+{
+	struct stat st;
+	glob_t g;
+	int ret, j;
+
+	if (!mkcase()) {
+		r("mkcase failed");
+		return;
+	}
+	mkdir("sd", 0755);
+	touch("sf");
+	symlink("sf", "lf");
+	symlink("sd", "ld");
+	symlink("nope", "lb");
+	memset(&st, 0, sizeof st);
+	errno = 0;
+	switch (i) {
+	case 0: ret = lstat("ld/", &st); break;
+	case 1: ret = lstat("lb/", &st); break;
+	case 2: ret = lstat("sf/", &st); break;
+	case 3: ret = chdir("lf/"); break;
+	case 4: {
+		memset(&g, 0, sizeof g);
+		ret = glob("*/", 0, NULL, &g);
+		r("ret=%d n=%zu", ret, g.gl_pathc);
+		for (j = 0; j < (int)g.gl_pathc; j++)
+			r(" [%d]=%s", j, rel(g.gl_pathv[j]));
+		globfree(&g);
+		return;
+	}
+	case 5: {
+		memset(&g, 0, sizeof g);
+		ret = glob("lf/", 0, NULL, &g);
+		r("ret=%d n=%zu", ret, g.gl_pathc);
+		globfree(&g);
+		return;
+	}
+	case 6: ret = lstat("ld/x", &st); break;
+	case 7: ret = mkdir("sf/x", 0755); break;
+	default: r("nocase"); return;
+	}
+	r("ret=%d errno=%d", ret, errno);
+	if (ret == 0 && S_ISDIR(st.st_mode))
+		r(" type=dir");
+	else if (ret == 0)
+		stype(&st);
+}
+
+/* ---------------- wordexp ---------------- */
+
+static void
+wordprint(const wordexp_t *w)
+{
+	size_t j;
+
+	r(" count=%zu offs=%zu", w->we_wordc, w->we_offs);
+	for (j = 0; j < w->we_wordc + w->we_offs; j++)
+		r(" [%zu]=%s", j, w->we_wordv[j] ? esc(w->we_wordv[j]) : "(null)");
+	r(" end=%d", w->we_wordv[w->we_wordc + w->we_offs] == NULL);
+}
+
+static void
+case_wordexp(int i)
+{
+	wordexp_t w;
+	int ret;
+
+	memset(&w, 0, sizeof w);
+	if (i == 7)
+		w.we_offs = 2;
+	ret = -1;
+	switch (i) {
+	case 0: ret = wordexp("a b  c", &w, 0); break;
+	case 1: ret = wordexp("$C183A", &w, 0); break;
+	case 2: ret = wordexp("'$C183A'", &w, 0); break;
+	case 3: ret = wordexp("\"$C183A\"", &w, 0); break;
+	case 4: ret = wordexp("$C183B", &w, 0); break;
+	case 5: ret = wordexp("$C183_UNSET", &w, 0); break;
+	case 6: ret = wordexp("$C183_UNSET", &w, WRDE_UNDEF); break;
+	case 7: ret = wordexp("a b", &w, WRDE_DOOFFS); break;
+	case 8:
+		wordexp("x y", &w, 0);
+		ret = wordexp("z", &w, WRDE_APPEND);
+		break;
+	case 9: ret = wordexp("`echo hi`", &w, WRDE_NOCMD); break;
+	case 10: ret = wordexp("~/sub", &w, 0); break;
+	case 11: ret = wordexp("a\\ b", &w, 0); break;
+	case 12:
+		wordexp("a b", &w, 0);
+		ret = wordexp("c", &w, WRDE_REUSE);
+		break;
+	case 13: ret = wordexp("$C183A$C183A", &w, 0); break;
+	default: r("nocase"); return;
+	}
+	r("ret=%d", ret);
+	if (ret == 0)
+		wordprint(&w);
+	if (ret == 0 || ret == WRDE_APPEND)
+		wordfree(&w);
+}
+
+/* ---------------- realpath ---------------- */
+
+static void
+case_realpath(int i)
+{
+	char *res = NULL;
+	int e;
+
+	if (!mkcase()) {
+		r("mkcase failed");
+		return;
+	}
+	touch("a");
+	mkdir("sub", 0755);
+	touch("sub/x");
+	symlink("a", "link");
+	symlink("nope", "broken");
+	errno = 0;
+	switch (i) {
+	case 0: res = realpath("a", NULL); break;
+	case 1: res = realpath("./sub/../a", NULL); break;
+	case 2: res = realpath("link", NULL); break;
+	case 3: res = realpath("broken", NULL); break;
+	case 4: res = realpath("", NULL); break;
+	case 5: res = realpath(".", NULL); break;
+	case 6: res = realpath("sub//x", NULL); break;
+	case 7: {
+		char buf[PATH_MAX];
+		res = realpath("sub/x", buf);
+		break;
+	}
+	case 8: res = realpath("sub/", NULL); break;
+	case 9: res = realpath("no/such/deep/path", NULL); break;
+	default: r("nocase"); return;
+	}
+	e = errno;
+	r("res=%s errno=%d", res ? rel(res) : "(null)", e);
+	if (i != 7)
+		free(res);
+}
+
+/* ---------------- syslog ---------------- */
+
+static void
+case_syslog(int i)
+{
+	int old, cur;
+
+	switch (i) {
+	case 0:
+		old = setlogmask(LOG_UPTO(LOG_WARNING));
+		cur = setlogmask(0);
+		r("old=%d cur=%d want=%d", old, cur, LOG_UPTO(LOG_WARNING));
+		break;
+	case 1:
+		setlogmask(LOG_MASK(LOG_ERR));
+		cur = setlogmask(0);
+		r("mask=%d cur=%d", LOG_MASK(LOG_ERR), cur);
+		break;
+	case 2:
+		openlog("c183", LOG_PID | LOG_NDELAY, LOG_USER);
+		closelog();
+		r("mask=%d", setlogmask(LOG_UPTO(LOG_DEBUG)));
+		break;
+	default:
+		r("nocase");
+	}
+}
+
+/* ---------------- err / warn ---------------- */
+
+static void
+case_err(int i)
+{
+	errno = 0;
+	switch (i) {
+	case 0: warn("warn %d", 1); break;
+	case 1: warnx("warnx %s", "x"); break;
+	case 2: errno = EACCES; warn("e"); break;
+	case 3: errno = ENOENT; warn("%s", "f"); break;
+	case 4: errx(3, "errx %d", 7); break;
+	case 5: errno = EINVAL; err(4, "err %s", "v"); break;
+	case 6: warn("zero"); break;
+	case 7: warnx(""); break;
+	case 8: warnx("%s=%d", "a", 2); break;
+	case 9: errno = ERANGE; warnx("wx"); break;
+	case 10: errx(1, "multi\nline"); break;
+	default: r("nocase"); break;
+	}
+}
+
+/* ---------------- dbm ---------------- */
+
+static void
+case_dbm(int i)
+{
+	char path[PATH_MAX];
+	DBM *db;
+	datum k, v, got;
+	int ret;
+
+	snprintf(path, sizeof path, "%s/db%d", c183_wd, i);
+	k.dptr = "k1"; k.dsize = 2;
+	v.dptr = "v1"; v.dsize = 2;
+	errno = 0;
+	switch (i) {
+	case 0:
+		db = dbm_open(path, O_CREAT | O_RDWR, 0644);
+		ret = dbm_store(db, k, v, DBM_INSERT);
+		got = dbm_fetch(db, k);
+		r("store=%d got=%.*s", ret, got.dsize, got.dptr ? got.dptr : "");
+		dbm_close(db);
+		break;
+	case 1:
+		db = dbm_open(path, O_CREAT | O_RDWR, 0644);
+		got = dbm_fetch(db, k);
+		r("dptr=%d dsize=%d", got.dptr != NULL, got.dsize);
+		dbm_close(db);
+		break;
+	case 2:
+		db = dbm_open(path, O_CREAT | O_RDWR, 0644);
+		dbm_store(db, k, v, DBM_INSERT);
+		ret = dbm_store(db, k, v, DBM_INSERT);
+		r("dup_insert=%d", ret);
+		dbm_close(db);
+		break;
+	case 3:
+		db = dbm_open(path, O_CREAT | O_RDWR, 0644);
+		dbm_store(db, k, v, DBM_INSERT);
+		v.dptr = "v2";
+		ret = dbm_store(db, k, v, DBM_REPLACE);
+		got = dbm_fetch(db, k);
+		r("replace=%d got=%.*s", ret, got.dsize, got.dptr ? got.dptr : "");
+		dbm_close(db);
+		break;
+	case 4:
+		db = dbm_open(path, O_CREAT | O_RDWR, 0644);
+		dbm_store(db, k, v, DBM_INSERT);
+		ret = dbm_delete(db, k);
+		got = dbm_fetch(db, k);
+		r("del=%d dptr=%d", ret, got.dptr != NULL);
+		dbm_close(db);
+		break;
+	case 5:
+		db = dbm_open(path, O_CREAT | O_RDWR, 0644);
+		ret = dbm_delete(db, k);
+		r("del_missing=%d", ret);
+		dbm_close(db);
+		break;
+	case 6:
+		db = dbm_open(path, O_CREAT | O_RDWR, 0644);
+		dbm_store(db, k, v, DBM_INSERT);
+		dbm_close(db);
+		db = dbm_open(path, O_RDONLY, 0);
+		got = dbm_fetch(db, k);
+		r("ro=%.*s", got.dsize, got.dptr ? got.dptr : "");
+		dbm_close(db);
+		break;
+	case 7: {
+		char keys[8][16];
+		int nk = 0, j, m;
+		db = dbm_open(path, O_CREAT | O_RDWR, 0644);
+		for (j = 0; j < 5; j++) {
+			char *kp = strdup("xxxx");
+			snprintf(kp, 5, "k%d", j);
+			k.dptr = kp; k.dsize = 2;
+			v.dptr = kp; v.dsize = 2;
+			dbm_store(db, k, v, DBM_INSERT);
+		}
+		k = dbm_firstkey(db);
+		m = 0;
+		while (k.dptr != NULL && m < 8) {
+			snprintf(keys[nk], sizeof keys[0], "%.*s", k.dsize, k.dptr);
+			nk++;
+			k = dbm_nextkey(db);
+			m++;
+		}
+		for (j = 1; j < nk; j++) {
+			char t[16];
+			int h = j;
+			strcpy(t, keys[j]);
+			while (h > 0 && strcmp(keys[h - 1], t) > 0) {
+				strcpy(keys[h], keys[h - 1]);
+				h--;
+			}
+			strcpy(keys[h], t);
+		}
+		r("nkeys=%d", nk);
+		for (j = 0; j < nk; j++)
+			r(" %s", keys[j]);
+		dbm_close(db);
+		break;
+	}
+	case 8:
+		db = dbm_open(path, O_CREAT | O_RDWR, 0644);
+		k.dptr = "ek"; k.dsize = 2;
+		v.dptr = ""; v.dsize = 0;
+		ret = dbm_store(db, k, v, DBM_INSERT);
+		got = dbm_fetch(db, k);
+		r("store=%d dptr=%d dsize=%d", ret, got.dptr != NULL, got.dsize);
+		dbm_close(db);
+		break;
+	case 9:
+		db = dbm_open(path, O_CREAT | O_RDWR, 0644);
+		r("dirfno=%d err=%d clear=%d", dbm_dirfno(db) >= 0,
+		    dbm_error(db), dbm_clearerr(db));
+		dbm_close(db);
+		break;
+	case 10:
+		db = dbm_open(path, O_RDONLY, 0);
+		r("open=%s errno=%d", db ? "ok" : "NULL", errno);
+		if (db)
+			dbm_close(db);
+		break;
+	default:
+		r("nocase");
+	}
+}
+
+/* ---------------- C183 families: regex flags ---------------- */
+
+static void
+regshow(const char *pat, int cflags, const char *str, int eflags, int nsub)
+{
+	regex_t re;
+	regmatch_t pm[8];
+	char err[256];
+	int rc, i;
+
+	memset(&re, 0, sizeof re);
+	for (i = 0; i < 8; i++)
+		pm[i].rm_so = pm[i].rm_eo = -2;
+	rc = regcomp(&re, pat, cflags);
+	if (rc != 0) {
+		regerror(rc, &re, err, sizeof err);
+		r("comp=%d(%s)", rc, esc(err));
+		return;
+	}
+	r("comp=0 nsub=%ld", (long)re.re_nsub);
+	rc = regexec(&re, str, (size_t)nsub, pm, eflags);
+	if (rc == 0) {
+		r(" exec=0");
+		for (i = 0; i < nsub; i++)
+			r(" m%d=%ld,%ld", i, (long)pm[i].rm_so, (long)pm[i].rm_eo);
+	} else {
+		regerror(rc, &re, err, sizeof err);
+		r(" exec=%d(%s)", rc, esc(err));
+	}
+	regfree(&re);
+}
+
+static void
+case_regex(int i)
+{
+	regex_t re;
+	regmatch_t pm[2];
+	char buf[16];
+	size_t need, n4;
+
+	switch (i) {
+	case 0: regshow("a(b|c)+d", REG_EXTENDED, "xxabcbcdyy", 0, 4); break;
+	case 1: regshow("a\\(b\\)c", 0, "zabc", 0, 2); break;
+	case 2: regshow("HeLLo", REG_ICASE, "hello", 0, 1); break;
+	case 3: regshow("a+", REG_EXTENDED | REG_NOSUB, "aaa", 0, 4); break;
+	case 4: regshow("^b", REG_EXTENDED, "a\nb", 0, 1); break;
+	case 5: regshow("^b", REG_EXTENDED | REG_NEWLINE, "a\nb", 0, 1); break;
+	case 6: regshow("a.b", REG_EXTENDED, "a\nb", 0, 1); break;
+	case 7: regshow("a.b", REG_EXTENDED | REG_NEWLINE, "a\nb", 0, 1); break;
+	case 8: regshow("^b", REG_EXTENDED, "b", REG_NOTBOL, 1); break;
+	case 9: regshow("a$", REG_EXTENDED, "a", REG_NOTEOL, 1); break;
+	case 10:
+		memset(&re, 0, sizeof re);
+		regcomp(&re, "b+", REG_EXTENDED);
+		pm[0].rm_so = 4;
+		pm[0].rm_eo = 7;
+		pm[1].rm_so = pm[1].rm_eo = -2;
+		r("startend=%d m0=%ld,%ld m1=%ld,%ld",
+		    regexec(&re, "xxbbbyy", 1, pm, REG_STARTEND),
+		    (long)pm[0].rm_so, (long)pm[0].rm_eo,
+		    (long)pm[1].rm_so, (long)pm[1].rm_eo);
+		regfree(&re);
+		break;
+	case 11: regshow("(", REG_EXTENDED, "", 0, 1); break;
+	case 12: regshow("[", REG_EXTENDED, "", 0, 1); break;
+	case 13: regshow("*", REG_EXTENDED, "", 0, 1); break;
+	case 14: regshow("a{1,", REG_EXTENDED, "a{1,", 0, 1); break;
+	case 15: regshow("\\", REG_EXTENDED, "\\", 0, 1); break;
+	case 16:
+		memset(&re, 0, sizeof re);
+		regcomp(&re, "a", 0);
+		memset(buf, 'x', sizeof buf);
+		need = regerror(REG_NOMATCH, &re, NULL, 0);
+		n4 = regerror(REG_NOMATCH, &re, buf, 4);
+		r("nomatch need=%zu n4=%zu buf=%s", need, n4, esc(buf));
+		memset(buf, 'x', sizeof buf);
+		need = regerror(REG_BADPAT, &re, NULL, 0);
+		n4 = regerror(REG_BADPAT, &re, buf, sizeof buf);
+		r(" badpat need=%zu n=%zu buf=%s", need, n4, esc(buf));
+		regfree(&re);
+		break;
+	case 17: regshow("[[:alpha:]]+", REG_EXTENDED, "ab12cd", 0, 2); break;
+	case 18: regshow("[]a]+", REG_EXTENDED, "]aab", 0, 1); break;
+	case 19: regshow("(a)\\1", REG_EXTENDED, "aa", 0, 2); break;
+	case 20: regshow("[^]]+", REG_EXTENDED, "a]b", 0, 1); break;
+	case 21: regshow("a[^x]*b", REG_EXTENDED, "a\nb", 0, 1); break;
+	case 22: regshow("a[^x]*b", REG_EXTENDED | REG_NEWLINE, "a\nb", 0, 1); break;
+	case 23: regshow("", REG_EXTENDED, "abc", 0, 1); break;
+	case 24: regshow("(a|ab)(c|bcd)(d*)", REG_EXTENDED, "abcd", 0, 4); break;
+	case 25: regshow("[A-Z]+", REG_ICASE, "abc", 0, 1); break;
+	case 26: regshow("a|", REG_EXTENDED, "zzz", 0, 1); break;
+	case 27: regshow("x{2,3}", REG_EXTENDED, "xxxx", 0, 1); break;
+	case 28: regshow("^a$", REG_EXTENDED | REG_NEWLINE, "a\nb", 0, 1); break;
+	case 29:
+		memset(&re, 0, sizeof re);
+		regcomp(&re, "^b", REG_EXTENDED);
+		pm[0].rm_so = 1;
+		pm[0].rm_eo = 2;
+		pm[1].rm_so = pm[1].rm_eo = -2;
+		r("snb=%d m0=%ld,%ld", regexec(&re, "ab", 1, pm,
+		    REG_STARTEND | REG_NOTBOL), (long)pm[0].rm_so,
+		    (long)pm[0].rm_eo);
+		regfree(&re);
+		break;
+	default: r("nocase"); break;
+	}
+}
+
+/* ---------------- ctype / locale tables ---------------- */
+
+static const char *const ctype_names[] = {
+	"upper", "lower", "alpha", "digit", "xdigit", "space",
+	"blank", "cntrl", "punct", "print", "graph",
+};
+
+static int
+ctype_class(int cls, int c)
+{
+	switch (cls) {
+	case 0: return isupper(c) != 0;
+	case 1: return islower(c) != 0;
+	case 2: return isalpha(c) != 0;
+	case 3: return isdigit(c) != 0;
+	case 4: return isxdigit(c) != 0;
+	case 5: return isspace(c) != 0;
+	case 6: return isblank(c) != 0;
+	case 7: return iscntrl(c) != 0;
+	case 8: return ispunct(c) != 0;
+	case 9: return isprint(c) != 0;
+	case 10: return isgraph(c) != 0;
+	}
+	return 0;
+}
+
+static void
+case_ctype(int i)
+{
+	unsigned char bits[32];
+	int c, j;
+
+	if (i < 11) {
+		memset(bits, 0, sizeof bits);
+		for (c = 0; c < 256; c++)
+			if (ctype_class(i, c))
+				bits[c >> 3] |= 1 << (c & 7);
+		r("%s=", ctype_names[i]);
+		for (j = 0; j < 32; j++)
+			r("%02x", bits[j]);
+		r(" eof=%d", ctype_class(i, EOF));
+	} else if (i == 11) {
+		for (c = 0; c < 256; c++)
+			r("%02x", tolower(c));
+		r(" eof=%d", tolower(EOF));
+	} else if (i == 12) {
+		for (c = 0; c < 256; c++)
+			r("%02x", toupper(c));
+		r(" eof=%d", toupper(EOF));
+	} else {
+		r("all=%s ctype=%s", esc(setlocale(LC_ALL, NULL)),
+		    esc(setlocale(LC_CTYPE, NULL)));
+		r(" posix=%s", esc(setlocale(LC_ALL, "POSIX")));
+		r(" back=%s", esc(setlocale(LC_ALL, "C")));
+	}
+}
+
+/* ---------------- wcwidth ---------------- */
+
+static void
+case_wcwidth(int i)
+{
+	static const long cps[] = {
+		0, 1, 0x7f, 0x80, 0x9f, 0xa0, 0xad, 0x300, 0x301, 0x1100,
+		0x115f, 0x1160, 0x200b, 0x200d, 0x2028, 0x3000, 0x4e00,
+		0xac00, 0xff01, 0xff61, 0x1f600, 0x1f1e6, 0xe000, 0xd800,
+		0x10ffff, 0x110000, -1
+	};
+	int n = (int)(sizeof cps / sizeof cps[0]);
+
+	if (i < n) {
+		r("U+%lx=%d", cps[i] < 0 ? 0xffffffffUL : (unsigned long)cps[i],
+		    wcwidth((wchar_t)cps[i]));
+	} else if (i == n) {
+		r("str=%d", wcswidth(L"abc", 3));
+	} else if (i == n + 1) {
+		static const wchar_t s[] = { 'a', 0x300, 'b' };
+		r("comb=%d", wcswidth(s, 3));
+	} else if (i == n + 2) {
+		static const wchar_t s[] = { 'a', (wchar_t)-1, 'b' };
+		r("inv=%d", wcswidth(s, 3));
+	} else {
+		r("empty=%d", wcswidth(L"", 0));
+	}
+}
+
+/* ---------------- qsort_r / tsearch ---------------- */
+
+struct sr_ctx {
+	int mul;
+};
+
+static int
+sr_cmp(void *thunk, const void *a, const void *b)
+{
+	const struct sr_ctx *c = thunk;
+	int x = *(const int *)a, y = *(const int *)b;
+
+	return c->mul * (x > y ? 1 : x < y ? -1 : 0);
+}
+
+static int
+int_cmp(const void *a, const void *b)
+{
+	int x = *(const int *)a, y = *(const int *)b;
+
+	return x > y ? 1 : x < y ? -1 : 0;
+}
+
+static int
+str_cmp(const void *a, const void *b)
+{
+	return strcmp(*(const char *const *)a, *(const char *const *)b);
+}
+
+static int
+tree_cmp(const void *a, const void *b)
+{
+	int x = *(const int *)a, y = *(const int *)b;
+
+	return x > y ? 1 : x < y ? -1 : 0;
+}
+
+static void
+case_sortr(int i)
+{
+	struct sr_ctx ctx;
+	int v[8], j;
+	static const int init[8] = { 5, 3, 9, 1, 7, 2, 8, 6 };
+
+	switch (i) {
+	case 0:
+	case 1:
+		memcpy(v, init, sizeof v);
+		ctx.mul = i == 0 ? 1 : -1;
+		qsort_r(v, 8, sizeof v[0], &ctx, sr_cmp);
+		for (j = 0; j < 8; j++)
+			r("%d ", v[j]);
+		break;
+	case 2: {
+		const char *s[5] = { "pear", "apple", "fig", "banana", "cherry" };
+		qsort(s, 5, sizeof s[0], str_cmp);
+		for (j = 0; j < 5; j++)
+			r("%s ", s[j]);
+		break;
+	}
+	case 3:
+		qsort(v, 0, sizeof v[0], int_cmp);
+		r("zero");
+		break;
+	case 4:
+		v[0] = 42;
+		qsort(v, 1, sizeof v[0], int_cmp);
+		r("one=%d", v[0]);
+		break;
+	default:
+		r("nocase");
+		break;
+	}
+}
+
+static void
+tree_walk(const void *nodep, VISIT which, int depth)
+{
+	int k = **(int *const *)nodep;
+
+	r(" %d:%d:%d", (int)which, depth, k);
+}
+
+static void
+case_tsearch(int i)
+{
+	void *root = NULL;
+	int keys[] = { 5, 3, 8, 1, 4, 9, 7 };
+	int j, look;
+	int *p;
+
+	switch (i) {
+	case 0:
+		for (j = 0; j < 7; j++) {
+			p = tsearch(&keys[j], &root, tree_cmp);
+			if (p != &keys[j])
+				r(" dup%d", j);
+		}
+		r("root=%d", root != NULL);
+		twalk(root, tree_walk);
+		break;
+	case 1:
+		for (j = 0; j < 7; j++)
+			tsearch(&keys[j], &root, tree_cmp);
+		look = 5;
+		p = tsearch(&look, &root, tree_cmp);
+		r("same=%d", p == &keys[0]);
+		break;
+	case 2:
+		for (j = 0; j < 7; j++)
+			tsearch(&keys[j], &root, tree_cmp);
+		look = 4;
+		r("f4=%d", tfind(&look, &root, tree_cmp) != NULL);
+		look = 6;
+		r(" f6=%d", tfind(&look, &root, tree_cmp) != NULL);
+		break;
+	case 3:
+		for (j = 0; j < 7; j++)
+			tsearch(&keys[j], &root, tree_cmp);
+		look = 3;
+		r("del=%d root=%d", tdelete(&look, &root, tree_cmp) != NULL,
+		    root != NULL);
+		twalk(root, tree_walk);
+		r(" again=%d", tdelete(&look, &root, tree_cmp) == NULL);
+		break;
+	case 4:
+		for (j = 0; j < 7; j++)
+			tsearch(&keys[j], &root, tree_cmp);
+		for (j = 0; j < 7; j++) {
+			look = keys[j];
+			tdelete(&look, &root, tree_cmp);
+		}
+		r("empty=%d", root == NULL);
+		break;
+	default:
+		r("nocase");
+		break;
+	}
+}
+
+/* ---------------- fts ---------------- */
+
+static void
+mktree(void)
+{
+	if (!mkcase())
+		return;
+	mkdir("top", 0755);
+	touch("top/a.txt");
+	mkdir("top/d1", 0755);
+	touch("top/d1/b.txt");
+	mkdir("top/d1/sub", 0755);
+	touch("top/d1/sub/c.txt");
+	symlink("d1", "top/link");
+	symlink("../a.txt", "top/flink");
+	symlink("nope", "top/broken");
+}
+
+static int
+fts_cmp(const FTSENT **a, const FTSENT **b)
+{
+	return strcmp((*a)->fts_name, (*b)->fts_name);
+}
+
+static void
+fts_walk(int opts, int skip, int follow, int children)
+{
+	char *paths[2];
+	FTS *fts;
+	FTSENT *e;
+	int rv;
+
+	paths[0] = "top";
+	paths[1] = NULL;
+	errno = 0;
+	fts = fts_open(paths, opts, fts_cmp);
+	if (!fts) {
+		r("open=NULL errno=%d", errno);
+		return;
+	}
+	r("open=ok");
+	if (children) {
+		int n = 0;
+		FTSENT *c;
+
+		e = fts_read(fts);
+		r(" first=%d", e ? e->fts_info : -1);
+		for (c = fts_children(fts, 0); c; c = c->fts_link) {
+			r(" c%d=%s:%d", n++, c->fts_name, c->fts_info);
+			if (n > 12)
+				break;
+		}
+	} else {
+		while ((e = fts_read(fts)) != NULL) {
+			r(" [%d]%s lvl=%d", e->fts_info, rel(e->fts_path),
+			    e->fts_level);
+			if (skip && e->fts_info == FTS_D &&
+			    strcmp(e->fts_name, "d1") == 0)
+				r(" skip=%d", fts_set(fts, e, FTS_SKIP));
+			if (follow && e->fts_info == FTS_SL &&
+			    strcmp(e->fts_name, "flink") == 0)
+				r(" foll=%d", fts_set(fts, e, FTS_FOLLOW));
+		}
+	}
+	r(" errno=%d", errno);
+	rv = fts_close(fts);
+	r(" close=%d", rv);
+}
+
+static void
+case_fts(int i)
+{
+	char *paths[2];
+
+	switch (i) {
+	case 0:
+		mktree();
+		fts_walk(FTS_PHYSICAL, 0, 0, 0);
+		break;
+	case 1:
+		mktree();
+		fts_walk(FTS_LOGICAL, 0, 0, 0);
+		break;
+	case 2:
+		mktree();
+		fts_walk(FTS_PHYSICAL | FTS_NOSTAT, 0, 0, 0);
+		break;
+	case 3:
+		mktree();
+		fts_walk(FTS_PHYSICAL, 1, 0, 0);
+		break;
+	case 4:
+		mktree();
+		fts_walk(FTS_PHYSICAL, 0, 1, 0);
+		break;
+	case 5:
+		mktree();
+		fts_walk(FTS_PHYSICAL, 0, 0, 1);
+		break;
+	case 6:
+		mkcase();
+		paths[0] = "nope";
+		paths[1] = NULL;
+		errno = 0;
+		r("open=%d errno=%d", fts_open(paths, FTS_PHYSICAL, fts_cmp) != NULL,
+		    errno);
+		break;
+	case 7:
+		mkcase();
+		paths[0] = NULL;
+		errno = 0;
+		r("empty=%d errno=%d",
+		    fts_open(paths, FTS_PHYSICAL, fts_cmp) != NULL, errno);
+		break;
+	case 8: {
+		FTSENT *e;
+		FTS *fts;
+
+		mktree();
+		paths[0] = "top/broken";
+		paths[1] = NULL;
+		fts = fts_open(paths, FTS_LOGICAL, fts_cmp);
+		if (!fts) {
+			r("logopen=NULL errno=%d", errno);
+			break;
+		}
+		while ((e = fts_read(fts)) != NULL)
+			r(" [%d]%s", e->fts_info, rel(e->fts_path));
+		r(" errno=%d", errno);
+		fts_close(fts);
+		break;
+	}
+	case 9:
+		mktree();
+		fts_walk(FTS_PHYSICAL | FTS_NOCHDIR, 0, 0, 0);
+		break;
+	case 10:
+		mktree();
+		fts_walk(FTS_PHYSICAL | FTS_NOSTAT, 0, 0, 1);
+		break;
+	default:
+		r("nocase");
+		break;
+	}
+}
+
+/* ---------------- nftw ---------------- */
+
+static char nftw_lines[64][256];
+static int nftw_nlines;
+static const char *nftw_stop;
+
+static int
+nftw_cb(const char *path, const struct stat *st, int type, struct FTW *f)
+{
+	(void)st;
+	if (nftw_nlines < 64)
+		snprintf(nftw_lines[nftw_nlines++], 256,
+		    "%d lvl=%d base=%d %s", type, f->level, f->base, path);
+	if (nftw_stop && strstr(path, nftw_stop))
+		return 7;
+	return 0;
+}
+
+static void
+nftw_run(const char *path, int flags, int nopen, const char *stop)
+{
+	int j, k, rc;
+	char t[256];
+
+	nftw_nlines = 0;
+	nftw_stop = stop;
+	errno = 0;
+	rc = nftw(path, nftw_cb, nopen, flags);
+	r("rc=%d errno=%d n=%d", rc, errno, nftw_nlines);
+	for (j = 1; j < nftw_nlines; j++) {
+		strcpy(t, nftw_lines[j]);
+		for (k = j; k > 0 && strcmp(nftw_lines[k - 1], t) > 0; k--)
+			strcpy(nftw_lines[k], nftw_lines[k - 1]);
+		strcpy(nftw_lines[k], t);
+	}
+	for (j = 0; j < nftw_nlines; j++)
+		r(" |%s", nftw_lines[j]);
+}
+
+static void
+case_nftw(int i)
+{
+	mktree();
+	switch (i) {
+	case 0: nftw_run("top", 0, 10, NULL); break;
+	case 1: nftw_run("top", FTW_PHYS, 10, NULL); break;
+	case 2: nftw_run("top", FTW_DEPTH, 10, NULL); break;
+	case 3: nftw_run("top", FTW_DEPTH | FTW_PHYS, 10, NULL); break;
+	case 4: nftw_run("top", FTW_CHDIR | FTW_PHYS, 10, NULL); break;
+	case 5: nftw_run("top", FTW_PHYS, 10, "top"); break;
+	case 6: nftw_run("nope", FTW_PHYS, 10, NULL); break;
+	case 7: nftw_run("top", FTW_PHYS, 1, NULL); break;
+	case 8: nftw_run("top", FTW_MOUNT | FTW_PHYS, 10, NULL); break;
+	default: r("nocase"); break;
+	}
+}
+
+/* ---------------- fnmatch ---------------- */
+
+static const struct fmcase {
+	const char *pat, *str;
+	int flags;
+} fmcases[] = {
+	{ "*", "a/b", 0 },
+	{ "*", "a/b", FNM_PATHNAME },
+	{ "?", "/", FNM_PATHNAME },
+	{ "?", "/", 0 },
+	{ "[a-z]", "q", 0 },
+	{ "[!a-z]", "q", 0 },
+	{ "[]]", "]", 0 },
+	{ "[[:digit:]]", "7", 0 },
+	{ "[[:digit:]]", "x", 0 },
+	{ "\\*", "*", 0 },
+	{ "\\*", "*", FNM_NOESCAPE },
+	{ "*", ".foo", 0 },
+	{ "*", ".foo", FNM_PERIOD },
+	{ "?", ".", FNM_PERIOD },
+	{ "a/*", "a/.b", FNM_PATHNAME | FNM_PERIOD },
+	{ "AbC", "abc", FNM_CASEFOLD },
+	{ "foo", "foo/bar", FNM_LEADING_DIR },
+	{ "[", "a", 0 },
+	{ "a\\", "a\\", 0 },
+	{ "", "", 0 },
+	{ "", "a", 0 },
+	{ "a*b*c", "aXXbYYc", 0 },
+	{ "a**b", "ab", FNM_PATHNAME },
+	{ "[^a]", "b", 0 },
+	{ "[a-]", "-", 0 },
+	{ "a[/]b", "a/b", FNM_PATHNAME },
+	{ "a[/]b", "a/b", 0 },
+	{ "a[!b]c", "abc", 0 },
+	{ "a[!b]c", "axc", 0 },
+	{ "\\[ab\\]", "[ab]", 0 },
+	{ "\\[ab\\]", "[ab]", FNM_NOESCAPE },
+	{ "*/*", "a/b/c", FNM_PATHNAME },
+	{ "[[:space:]]", "\t", 0 },
+	{ "[[:space:]]", "x", 0 },
+	{ "a?c", "a/c", FNM_PATHNAME },
+	{ "a/*/b", "a//b", FNM_PATHNAME },
+};
+
+static void
+case_fnm(int i)
+{
+	const struct fmcase *c = &fmcases[i];
+
+	r("ret=%d", fnmatch(c->pat, c->str, c->flags));
+}
+
+/* ---------------- float printf rounding ---------------- */
+
+static const struct fcase {
+	double v;
+	const char *fmt;
+} fcases[] = {
+	{ 0.1, "%.17g" },
+	{ 0.1, "%.20g" },
+	{ 1.0 / 3.0, "%.17g" },
+	{ 0.1 + 0.2, "%.17g" },
+	{ 0.5, "%.0f" },
+	{ 1.5, "%.0f" },
+	{ 2.5, "%.0f" },
+	{ 0.25, "%.1f" },
+	{ 0.35, "%.1f" },
+	{ 1.005, "%.2f" },
+	{ 1e23, "%.17g" },
+	{ 1e-300, "%.17g" },
+	{ 5e-324, "%.17g" },
+	{ DBL_MAX, "%.17g" },
+	{ DBL_MIN, "%.17g" },
+	{ -0.0, "%g" },
+	{ -0.0, "%.0f" },
+	{ 1.0 / 0.0, "%f" },
+	{ -1.0 / 0.0, "%f" },
+	{ 0.0 / 0.0, "%f" },
+	{ 1.0 / 0.0, "%+f" },
+	{ 123456789.0, "%.2f" },
+	{ 1e300, "%.0f" },
+	{ 0.1, "%a" },
+	{ 1.0, "%a" },
+	{ 255.5, "%#.0f" },
+	{ 0.0001, "%e" },
+	{ 1e-5, "%g" },
+	{ 1234567.0, "%g" },
+	{ 9007199254740993.0, "%.0f" },
+	{ 2.2250738585072011e-308, "%.17g" },
+};
+
+static void
+case_ffmt(int i)
+{
+	char buf[256];
+	double back;
+
+	if (i < (int)(sizeof fcases / sizeof fcases[0])) {
+		snprintf(buf, sizeof buf, fcases[i].fmt, fcases[i].v);
+		r("%s=%s", fcases[i].fmt, buf);
+	} else if (i == (int)(sizeof fcases / sizeof fcases[0])) {
+		static const char *const strs[] = {
+			"0.1", "1e999", "-1e999", "0x1.8p1", "nan",
+			"1.7976931348623157e308", "4.9406564584124654e-324",
+			"  +3.5xyz", "1,5",
+		};
+		int j;
+
+		for (j = 0; j < (int)(sizeof strs / sizeof strs[0]); j++) {
+			char *end = NULL;
+			errno = 0;
+			back = strtod(strs[j], &end);
+			snprintf(buf, sizeof buf, "%.17g", back);
+			r(" [%d]=%s errno=%d end=%s", j, buf, errno,
+			    esc(end ? end : "(null)"));
+		}
+	} else {
+		double d = strtod("0.1", NULL);
+
+		snprintf(buf, sizeof buf, "%.17g", d);
+		back = strtod(buf, NULL);
+		r("roundtrip=%d", back == d);
+		d = strtod("1.005", NULL);
+		snprintf(buf, sizeof buf, "%.2f", d);
+		r(" f005=%s", buf);
+	}
+}
+
+/* ---------------- scanf %m ---------------- */
+
+static void
+case_scanfm(int i)
+{
+	char *p = NULL, *q = NULL;
+	int ret = -1;
+
+	switch (i) {
+	case 0: ret = sscanf("hello world", "%ms", &p); break;
+	case 1: ret = sscanf("abc123", "%m[a-z]", &p); break;
+	case 2: ret = sscanf("x", "%mc", &p); break;
+	case 3: ret = sscanf("k=v", "%m[^=]=%ms", &p, &q); break;
+	case 4: ret = sscanf("", "%ms", &p); break;
+	case 5: ret = sscanf("12 34", "%ms %ms", &p, &q); break;
+	case 6: ret = sscanf("abc", "%m[0-9]", &p); break;
+	case 7: ret = sscanf("a b", "%m[a-z]%*[ ]%m[a-z]", &p, &q); break;
+	default: r("nocase"); return;
+	}
+	r("ret=%d p=%s", ret, p ? esc(p) : "(null)");
+	if (q)
+		r(" q=%s", esc(q));
+	free(p);
+	free(q);
+}
+
+/* ---------------- mkstemp / mkstemps / mkdtemp ---------------- */
+
+static void
+case_mktemp(int i)
+{
+	char t[64], t2[64];
+	struct stat st;
+	int fd;
+
+	if (!mkcase()) {
+		r("mkcase failed");
+		return;
+	}
+	switch (i) {
+	case 0:
+		strcpy(t, "mkXXXXXX");
+		fd = mkstemp(t);
+		if (fd < 0 || fstat(fd, &st) != 0) {
+			r("fd=%d errno=%d", fd, errno);
+			break;
+		}
+		r("fd=%d len=%zu pre=%d mode=%o reg=%d nlink=%d",
+		    fd >= 0, strlen(t), strncmp(t, "mk", 2) == 0,
+		    st.st_mode & 07777, S_ISREG(st.st_mode), st.st_nlink);
+		close(fd);
+		break;
+	case 1:
+		strcpy(t, "mkXXXXXX");
+		strcpy(t2, "mkXXXXXX");
+		{
+			int f1 = mkstemp(t), f2 = mkstemp(t2);
+			r("f1=%d f2=%d diff=%d", f1 >= 0, f2 >= 0,
+			    strcmp(t, t2) != 0);
+			if (f1 >= 0) close(f1);
+			if (f2 >= 0) close(f2);
+		}
+		break;
+	case 2:
+		strcpy(t, "preXXXXXX.suf");
+		fd = mkstemps(t, 4);
+		r("fd=%d suffix=%s", fd >= 0, t + strlen(t) - 4);
+		if (fd >= 0) close(fd);
+		break;
+	case 3:
+		strcpy(t, "dtXXXXXX");
+		r("dir=%s", mkdtemp(t) ? "ok" : "NULL");
+		if (stat(t, &st) == 0)
+			r(" mode=%o isdir=%d", st.st_mode & 07777, S_ISDIR(st.st_mode));
+		break;
+	case 4:
+		strcpy(t, "abc");
+		fd = mkstemp(t);
+		r("fd=%d errno=%d tmpl=%s", fd >= 0, errno, t);
+		break;
+	case 5:
+		strcpy(t, "/no/such/dir/XXXXXX");
+		fd = mkstemp(t);
+		r("fd=%d errno=%d", fd, errno);
+		break;
+	case 6: {
+		mode_t old = umask(077);
+
+		strcpy(t, "umXXXXXX");
+		fd = mkstemp(t);
+		if (fd >= 0 && fstat(fd, &st) == 0)
+			r("mode=%o", st.st_mode & 07777);
+		umask(old);
+		if (fd >= 0) close(fd);
+		break;
+	}
+	case 7:
+		strcpy(t, "moXXXXXX");
+		fd = mkostemp(t, O_CLOEXEC);
+		r("fd=%d cloexec=%d", fd >= 0,
+		    fd >= 0 ? (fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0 : -1);
+		if (fd >= 0) close(fd);
+		break;
+	case 8:
+		strcpy(t, "aoXXXXXX.suf");
+		fd = mkostemps(t, 4, O_APPEND);
+		r("fd=%d append=%d", fd >= 0,
+		    fd >= 0 ? (fcntl(fd, F_GETFL) & O_APPEND) != 0 : -1);
+		if (fd >= 0) close(fd);
+		break;
+	default:
+		r("nocase");
+		break;
+	}
+}
+
+/* ---------------- ttyname_r / ptsname ---------------- */
+
+static void
+normdev(const char *in, char *out, size_t cap)
+{
+	size_t o = 0;
+
+	for (; *in && o + 1 < cap; in++) {
+		if (*in >= '0' && *in <= '9')
+			out[o++] = '#';
+		else
+			out[o++] = *in;
+	}
+	out[o] = 0;
+}
+
+static void
+case_tty(int i)
+{
+	char buf[256], n1[256], n2[256], n3[256];
+	int m = -1, s = -1, tfd, ret;
+
+	switch (i) {
+	case 0:
+		errno = 0;
+		memset(buf, 0, sizeof buf);
+		tfd = open("/dev/null", O_RDWR);
+		ret = ttyname_r(tfd, buf, sizeof buf);
+		r("ret=%d errno=%d name=%s", ret, errno, esc(buf));
+		close(tfd);
+		errno = 0;
+		ret = ttyname_r(99, buf, sizeof buf);
+		r(" bad=%d errno=%d", ret, errno);
+		break;
+	case 1:
+		errno = 0;
+		tfd = open("/dev/null", O_RDWR);
+		r("name=%s errno=%d", ttyname(tfd) ? "ptr" : "NULL", errno);
+		close(tfd);
+		break;
+	case 2:
+		errno = 0;
+		m = posix_openpt(O_RDWR | O_NOCTTY);
+		if (m < 0) {
+			r("openpt=%d errno=%d", m, errno);
+			break;
+		}
+		r("openpt=ok grant=%d unlock=%d", grantpt(m), unlockpt(m));
+		errno = 0;
+		{
+			const char *pn = ptsname(m);
+			normdev(pn ? pn : "(null)", n1, sizeof n1);
+			r(" pts=%s errno=%d", n1, errno);
+		}
+		memset(buf, 0, sizeof buf);
+		errno = 0;
+		ret = ptsname_r(m, buf, sizeof buf);
+		normdev(buf, n2, sizeof n2);
+		r(" pts_r=%d errno=%d name=%s", ret, errno, n2);
+		errno = 0;
+		ret = ptsname_r(m, buf, 4);
+		r(" small=%d errno=%d", ret, errno);
+		errno = 0;
+		ret = ptsname_r(99, buf, sizeof buf);
+		r(" bad=%d errno=%d", ret, errno);
+		close(m);
+		break;
+	case 3:
+		m = posix_openpt(O_RDWR | O_NOCTTY);
+		if (m < 0) {
+			r("openpt=%d errno=%d", m, errno);
+			break;
+		}
+		grantpt(m);
+		unlockpt(m);
+		s = open(ptsname(m), O_RDWR | O_NOCTTY);
+		r("slave=%d isatty=%d", s >= 0, s >= 0 ? isatty(s) : -1);
+		if (s >= 0) {
+			memset(buf, 0, sizeof buf);
+			ret = ttyname_r(s, buf, sizeof buf);
+			normdev(buf, n1, sizeof n1);
+			r(" tty_r=%d errno=%d name=%s eq=%d", ret, errno, n1,
+			    strcmp(buf, ptsname(m)) == 0);
+			errno = 0;
+			ret = ttyname_r(s, buf, 4);
+			r(" small=%d errno=%d", ret, errno);
+			close(s);
+		}
+		close(m);
+		break;
+	case 4: {
+		int sm = -1, ms = -1;
+
+		if (openpty(&ms, &sm, NULL, NULL, NULL) != 0) {
+			r("openpty=-1 errno=%d", errno);
+			break;
+		}
+		r("openpty=0 isatty=%d,%d", isatty(ms), isatty(sm));
+		ttyname_r(sm, buf, sizeof buf);
+		normdev(buf, n2, sizeof n2);
+		normdev(ptsname(ms), n3, sizeof n3);
+		r(" eq=%d name=%s", strcmp(n2, n3) == 0, n2);
+		close(ms);
+		close(sm);
+		break;
+	}
+	default:
+		r("nocase");
+		break;
+	}
+}
+
+/* ---------------- sysconf / pathconf / confstr ---------------- */
+
+static const struct sccase {
+	const char *name;
+	int id;
+} sccases[] = {
+	{ "_SC_ARG_MAX", _SC_ARG_MAX },
+	{ "_SC_CLK_TCK", _SC_CLK_TCK },
+	{ "_SC_PAGESIZE", _SC_PAGESIZE },
+	{ "_SC_TZNAME_MAX", _SC_TZNAME_MAX },
+	{ "_SC_VERSION", _SC_VERSION },
+	{ "_SC_IOV_MAX", _SC_IOV_MAX },
+	{ "_SC_LOGIN_NAME_MAX", _SC_LOGIN_NAME_MAX },
+	{ "_SC_HOST_NAME_MAX", _SC_HOST_NAME_MAX },
+	{ "_SC_LINE_MAX", _SC_LINE_MAX },
+	{ "_SC_NGROUPS_MAX", _SC_NGROUPS_MAX },
+	{ "_SC_SYMLOOP_MAX", _SC_SYMLOOP_MAX },
+	{ "_SC_MONOTONIC_CLOCK", _SC_MONOTONIC_CLOCK },
+	{ "_SC_MQ_OPEN_MAX", _SC_MQ_OPEN_MAX },
+	{ "_SC_2_VERSION", _SC_2_VERSION },
+	{ "_SC_2_C_BIND", _SC_2_C_BIND },
+	{ "_SC_XOPEN_VERSION", _SC_XOPEN_VERSION },
+	{ "_SC_RE_DUP_MAX", _SC_RE_DUP_MAX },
+	{ "_SC_COLL_WEIGHTS_MAX", _SC_COLL_WEIGHTS_MAX },
+	{ "_SC_EXPR_NEST_MAX", _SC_EXPR_NEST_MAX },
+	{ "_SC_BC_BASE_MAX", _SC_BC_BASE_MAX },
+};
+
+static void
+pc_path(const char *path)
+{
+	static const struct pccase {
+		const char *name;
+		int id;
+	} pcs[] = {
+		{ "_PC_LINK_MAX", _PC_LINK_MAX },
+		{ "_PC_MAX_CANON", _PC_MAX_CANON },
+		{ "_PC_MAX_INPUT", _PC_MAX_INPUT },
+		{ "_PC_NAME_MAX", _PC_NAME_MAX },
+		{ "_PC_PATH_MAX", _PC_PATH_MAX },
+		{ "_PC_PIPE_BUF", _PC_PIPE_BUF },
+		{ "_PC_CHOWN_RESTRICTED", _PC_CHOWN_RESTRICTED },
+		{ "_PC_NO_TRUNC", _PC_NO_TRUNC },
+		{ "_PC_VDISABLE", _PC_VDISABLE },
+	};
+	int j;
+
+	r("path=%s", path);
+	for (j = 0; j < (int)(sizeof pcs / sizeof pcs[0]); j++) {
+		long v;
+
+		errno = 0;
+		v = pathconf(path, pcs[j].id);
+		r(" %s=%ld e=%d", pcs[j].name, v, errno);
+	}
+}
+
+static void
+case_conf(int i)
+{
+	int pfd[2];
+
+	if (i < (int)(sizeof sccases / sizeof sccases[0])) {
+		long v;
+
+		if (sccases[i].id == _SC_TZNAME_MAX &&
+		    access("/var/db/timezone/zoneinfo", F_OK) != 0) {
+			r("SKIP no /var/db/timezone/zoneinfo");
+			return;
+		}
+		errno = 0;
+		v = sysconf(sccases[i].id);
+		r("%s=%ld e=%d", sccases[i].name, v, errno);
+		return;
+	}
+	switch (i - (int)(sizeof sccases / sizeof sccases[0])) {
+	case 0:
+		errno = 0;
+		r("bad=%ld e=%d", sysconf((int)99999), errno);
+		break;
+	case 1:
+		pc_path("/");
+		break;
+	case 2:
+		pc_path("/dev/null");
+		break;
+	case 3:
+		pc_path("/tmp");
+		break;
+	case 4:
+		if (pipe(pfd) != 0) {
+			r("pipe errno=%d", errno);
+			break;
+		}
+		errno = 0;
+		r("pipe pbuf=%ld e=%d", fpathconf(pfd[0], _PC_PIPE_BUF), errno);
+		errno = 0;
+		r(" pipe canon=%ld e=%d", fpathconf(pfd[0], _PC_MAX_CANON), errno);
+		close(pfd[0]);
+		close(pfd[1]);
+		break;
+	case 5:
+		errno = 0;
+		r("badfd=%ld e=%d", fpathconf(-1, _PC_NAME_MAX), errno);
+		break;
+	case 6:
+		errno = 0;
+		r("badid=%ld e=%d", pathconf("/", (int)99999), errno);
+		break;
+	case 7:
+		errno = 0;
+		r("cspath=%s e=%d", esc(confstr(_CS_PATH, NULL, 0) ? "(need)" : "(0)"), errno);
+		{
+			char cb[512];
+			size_t n = confstr(_CS_PATH, cb, sizeof cb);
+
+			r(" val=%s n=%zu", esc(cb), n);
+		}
+		break;
+	case 8:
+		errno = 0;
+		r("badconf=%zu e=%d", confstr((int)99999, NULL, 0), errno);
+		break;
+	default:
+		r("nocase");
+		break;
+	}
+}
+
+/* ---------------- wordexp WRDE_NOCMD ---------------- */
+
+static void
+case_wcnocmd(int i)
+{
+	static const struct wcase {
+		const char *s;
+		int flags;
+	} wcases[] = {
+		{ "echo $(date)", WRDE_NOCMD },
+		{ "echo `date`", WRDE_NOCMD },
+		{ "echo $((1+2))", WRDE_NOCMD },
+		{ "a$(echo b)c", WRDE_NOCMD },
+		{ "a b", WRDE_NOCMD },
+		{ "$C183_UNSET", WRDE_NOCMD | WRDE_UNDEF },
+		{ "\"$(date)\"", WRDE_NOCMD },
+		{ "x`y`z", WRDE_NOCMD },
+	};
+	wordexp_t w;
+	int ret;
+
+	memset(&w, 0, sizeof w);
+	ret = wordexp(wcases[i].s, &w, wcases[i].flags);
+	r("ret=%d", ret);
+	if (ret == 0)
+		wordprint(&w);
+	if (ret == 0 || ret == WRDE_APPEND)
+		wordfree(&w);
+}
+
+
+/* ---------------- hsearch / lsearch ---------------- */
+
+static void
+case_hsearch(int i)
+{
+	ENTRY e, *p;
+
+	switch (i) {
+	case 0:
+		r("create=%d", hcreate(8));
+		e.key = "k1";
+		e.data = "v1";
+		p = hsearch(e, ENTER);
+		r(" enter=%d", p && strcmp(p->data, "v1") == 0);
+		e.key = "k1";
+		e.data = "v2";
+		p = hsearch(e, ENTER);
+		r(" dup=%d", p && strcmp(p->data, "v1") == 0);
+		e.key = "k2";
+		p = hsearch(e, FIND);
+		r(" find2=%d", p != NULL);
+		e.key = "k1";
+		p = hsearch(e, FIND);
+		r(" find1=%d", p && strcmp(p->data, "v1") == 0);
+		break;
+	case 1:
+		r("create=%d", hcreate(8));
+		e.key = "x";
+		e.data = NULL;
+		errno = 0;
+		p = hsearch(e, FIND);
+		r(" find=%d errno=%d", p != NULL, errno);
+		break;
+	case 2:
+		errno = 0;
+		r("create0=%d errno=%d", hcreate(0), errno);
+		break;
+	default:
+		r("nocase");
+		break;
+	}
+}
+
+static void
+case_lsearch(int i)
+{
+	int arr[6] = { 10, 20, 30, 20, 50, 0 };
+	size_t n = 5;
+	int key = 20, *p;
+
+	switch (i) {
+	case 0:
+		p = lfind(&key, arr, &n, sizeof arr[0], tree_cmp);
+		r("find=%d idx=%d n=%zu", p != NULL, p ? (int)(p - arr) : -1, n);
+		break;
+	case 1:
+		key = 40;
+		p = lfind(&key, arr, &n, sizeof arr[0], tree_cmp);
+		r("find=%d n=%zu", p != NULL, n);
+		break;
+	case 2:
+		key = 42;
+		p = lsearch(&key, arr, &n, sizeof arr[0], tree_cmp);
+		r("add=%d n=%zu last=%d", p != NULL, n, arr[n - 1]);
+		break;
+	default:
+		r("nocase");
+		break;
+	}
+}
+
+/* ---------------- wordexp general ---------------- */
+
+static void
+case_wexp2(int i)
+{
+	static const struct w2case {
+		const char *s, *ifs;
+		int flags, offs;
+	} w2[] = {
+		{ "a:b", ":", 0, 0 },
+		{ "'' x", NULL, 0, 0 },
+		{ "a'b", NULL, 0, 0 },
+		{ "a\\", NULL, 0, 0 },
+		{ "'`x`'", NULL, WRDE_NOCMD, 0 },
+		{ "~", NULL, WRDE_NOCMD, 0 },
+		{ "${C183A}x", NULL, 0, 0 },
+		{ "${C183UNSET:-def}", NULL, 0, 0 },
+		{ "", NULL, 0, 0 },
+		{ "a b", NULL, WRDE_DOOFFS, 3 },
+	};
+	wordexp_t w;
+	int ret;
+
+	if (i >= (int)(sizeof w2 / sizeof w2[0])) {
+		r("nocase");
+		return;
+	}
+	setenv("C183A", "v v", 1);
+	if (w2[i].ifs)
+		setenv("IFS", w2[i].ifs, 1);
+	else
+		unsetenv("IFS");
+	memset(&w, 0, sizeof w);
+	w.we_offs = w2[i].offs;
+	ret = wordexp(w2[i].s, &w, w2[i].flags);
+	r("ret=%d", ret);
+	if (ret == 0)
+		wordprint(&w);
+	if (ret == 0 || ret == WRDE_APPEND)
+		wordfree(&w);
+	unsetenv("IFS");
+}
+
+/* ---------------- main ---------------- */
+
+static int
+run_case(const struct c183_case *c, char *out, size_t cap)
+{
+	int fds[2], st;
+	pid_t p;
+	size_t n = 0;
+	ssize_t k;
+
+	fflush(NULL);
+	if (pipe(fds) != 0)
+		return -1;
+	p = fork();
+	if (p < 0)
+		return -1;
+	if (p == 0) {
+		close(fds[0]);
+		dup2(fds[1], 1);
+		dup2(fds[1], 2);
+		close(fds[1]);
+		alarm(5);
+		c183_resn = 0;
+		c183_res[0] = 0;
+		errno = 0;
+		c->fn(c->arg);
+		(void)!write(1, c183_res, strlen(c183_res));
+		_exit(0);
+	}
+	close(fds[1]);
+	while (n < cap - 1 && (k = read(fds[0], out + n, cap - 1 - n)) > 0)
+		n += (size_t)k;
+	out[n] = 0;
+	close(fds[0]);
+	waitpid(p, &st, 0);
+	if (WIFSIGNALED(st)) {
+		snprintf(out, cap, "CRASH sig=%d", WTERMSIG(st));
+	} else {
+		char *q;
+
+		/* the golden format is one line per case: escape newlines */
+		for (q = out; *q; q++) {
+			if (*q != '\n')
+				continue;
+			if (n + 1 < cap - 1) {
+				memmove(q + 2, q + 1, strlen(q + 1) + 1);
+				*q++ = '\\';
+				*q = 'n';
+				n++;
+			} else {
+				*q = '?';
+			}
+		}
+		if (n == 0)
+			snprintf(out, cap, "EMPTY");
+		else if (WIFEXITED(st) && WEXITSTATUS(st) != 0 && n < cap - 16)
+			snprintf(out + n, cap - n, " exit=%d", WEXITSTATUS(st));
+	}
+	return 0;
+}
+
+int
+main(int argc, char **argv)
+{
+	int i, check = argc >= 3 && strcmp(argv[1], "--check") == 0;
+	int n = 0, matched = 0, diffs = 0, skipped = 0;
+
+	setlocale(LC_ALL, "C");
+	unsetenv("LANG");
+	unsetenv("LC_ALL");
+	setenv("TZ", "UTC", 1);
+	tzset();
+	setenv("C183A", "v v", 1);
+	setenv("C183B", "", 1);
+	unsetenv("C183_UNSET");
+	setenv("HOME", "/c183home", 1);
+	snprintf(c183_wd, sizeof(c183_wd), "/tmp/c183.XXXXXX");
+	if (!mkdtemp(c183_wd)) {
+		fprintf(stderr, "C183: cannot create work dir\n");
+		return 2;
+	}
+
+	for (i = 0; i < (int)(sizeof icases / sizeof icases[0]); i++)
+		addf("iconv", i, case_iconv);
+	for (i = 0; i < 13; i++)
+		addf("mbstate", i, case_mbstate);
+	for (i = 0; i < 12; i++)
+		addf("stdio", i, case_stdio);
+	for (i = 0; i < 17; i++)
+		addf("memstream", i, case_memstream);
+	for (i = 0; i < 11; i++)
+		addf("printf_pos", i, case_printf_pos);
+	for (i = 0; i < 14; i++)
+		addf("scanf", i, case_scanf);
+	for (i = 0; i < 27; i++)
+		addf("tz", i, case_tz);
+	for (i = 0; i < 16; i++)
+		addf("glob", i, case_glob);
+	for (i = 0; i < 8; i++)
+		addf("nameslash", i, case_nameslash);
+	for (i = 0; i < 14; i++)
+		addf("wordexp", i, case_wordexp);
+	for (i = 0; i < 10; i++)
+		addf("realpath", i, case_realpath);
+	for (i = 0; i < 3; i++)
+		addf("syslog", i, case_syslog);
+	for (i = 0; i < 11; i++)
+		addf("err", i, case_err);
+	for (i = 0; i < 11; i++)
+		addf("dbm", i, case_dbm);
+	for (i = 0; i < 30; i++)
+		addf("reg", i, case_regex);
+	for (i = 0; i < 14; i++)
+		addf("ctype", i, case_ctype);
+	for (i = 0; i < 31; i++)
+		addf("wcwidth", i, case_wcwidth);
+	for (i = 0; i < 5; i++)
+		addf("sortr", i, case_sortr);
+	for (i = 0; i < 5; i++)
+		addf("tsearch", i, case_tsearch);
+	for (i = 0; i < 11; i++)
+		addf("fts", i, case_fts);
+	for (i = 0; i < 9; i++)
+		addf("nftw", i, case_nftw);
+	for (i = 0; i < (int)(sizeof fmcases / sizeof fmcases[0]); i++)
+		addf("fnm", i, case_fnm);
+	for (i = 0; i < (int)(sizeof fcases / sizeof fcases[0]) + 2; i++)
+		addf("ffmt", i, case_ffmt);
+	for (i = 0; i < 8; i++)
+		addf("scanfm", i, case_scanfm);
+	for (i = 0; i < 9; i++)
+		addf("mktemp", i, case_mktemp);
+	for (i = 0; i < 5; i++)
+		addf("tty", i, case_tty);
+	for (i = 0; i < 29; i++)
+		addf("conf", i, case_conf);
+	for (i = 0; i < 8; i++)
+		addf("wcnocmd", i, case_wcnocmd);
+	for (i = 0; i < 3; i++)
+		addf("hsearch", i, case_hsearch);
+	for (i = 0; i < 3; i++)
+		addf("lsearch", i, case_lsearch);
+	for (i = 0; i < 10; i++)
+		addf("wexp2", i, case_wexp2);
+
+	if (!check) {
+		for (i = 0; i < c183_ncases; i++) {
+			char out[MAXRES];
+
+			run_case(&c183_cases[i], out, sizeof out);
+			printf("c183.%s=%s\n", c183_cases[i].name, out);
+		}
+		rmrf(c183_wd);
+		return 0;
+	}
+
+	{
+		FILE *f = fopen(argv[2], "r");
+		char line[8192];
+
+		if (!f) {
+			fprintf(stderr, "C183: cannot open golden %s\n", argv[2]);
+			rmrf(c183_wd);
+			return 2;
+		}
+		while (fgets(line, sizeof line, f)) {
+			char *eq = strchr(line, '=');
+			const char *host;
+			char out[MAXRES];
+			int j, found = 0;
+
+			line[strcspn(line, "\r\n")] = 0;
+			if (line[0] == '#' || !eq)
+				continue;
+			*eq = 0;
+			host = eq + 1;
+			n++;
+			for (j = 0; j < c183_ncases; j++) {
+				char key[128];
+
+				snprintf(key, sizeof key, "c183.%s", c183_cases[j].name);
+				if (strcmp(key, line) != 0)
+					continue;
+				found = 1;
+				if (strncmp(host, "CRASH", 5) == 0) {
+					skipped++;
+					break;
+				}
+				run_case(&c183_cases[j], out, sizeof out);
+				if (strncmp(out, "SKIP", 4) == 0) {
+					skipped++;
+					printf("C183-SKIP %s host=%s guest=%s\n",
+					    c183_cases[j].name, host, out);
+				} else if (strcmp(out, host) == 0)
+					matched++;
+				else {
+					diffs++;
+					printf("C183-DIFF %s host=%s guest=%s\n",
+					    c183_cases[j].name, host, out);
+				}
+				break;
+			}
+			if (!found) {
+				diffs++;
+				printf("C183-DIFF %s host=%s guest=(missing)\n", line, host);
+			}
+		}
+		fclose(f);
+	}
+	n -= skipped;
+	printf("C183-CHECK %s n=%d matched=%d diffs=%d skipped=%d\n",
+	    diffs == 0 ? "PASS" : "FAIL", n, matched, diffs, skipped);
+	rmrf(c183_wd);
+	return diffs == 0 ? 0 : 1;
+}

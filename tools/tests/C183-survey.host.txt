@@ -1,0 +1,428 @@
+c183.iconv.0=ret=0 il=0 out=h\xe9 errno=0 oleft=61 close=0 errno=0
+c183.iconv.1=ret=0 il=0 out=h\xc3\xa9 errno=0 oleft=60 close=0 errno=0
+c183.iconv.2=ret=-1 il=2 out= errno=92 oleft=63 close=0 errno=0
+c183.iconv.3=ret=1 il=0 out=az errno=0 oleft=61 close=0 errno=0
+c183.iconv.4=ret=1 il=0 out='e errno=0 oleft=61 close=0 errno=0
+c183.iconv.5=ret=0 il=0 out=A\x00\xe9\x00 errno=0 oleft=59 close=0 errno=0
+c183.iconv.6=ret=0 il=0 out=A\xc3\xa9 errno=0 oleft=60 close=0 errno=0
+c183.iconv.7=ret=0 il=0 out=\xfe\xff\x00A errno=0 oleft=59 close=0 errno=0
+c183.iconv.8=ret=0 il=0 out=A\xc3\xa9 errno=0 oleft=60 close=0 errno=0
+c183.iconv.9=ret=0 il=0 out=\xa4\xa2 errno=0 oleft=61 close=0 errno=0
+c183.iconv.10=open_errno=22
+c183.iconv.11=ret=0 il=0 out=abc errno=0 oleft=60 reset=0 errno=0 close=0 errno=0
+c183.mbstate.0=ret=1 wc=c3 errno=0
+c183.mbstate.1=a=1 b=1 wc=a9
+c183.mbstate.2=ret=1 wc=ff errno=0
+c183.mbstate.3=ret=1 errno=0
+c183.mbstate.4=ret=1
+c183.mbstate.5=ret=0 wc=0
+c183.mbstate.6=ret=1
+c183.mbstate.7=ret=3 src=(null) wc=61,c3,a9,
+c183.mbstate.8=ret=2 off=2 wc=61,c3,
+c183.mbstate.9=ret=2 off=-1 errno=0
+c183.mbstate.10=ret=1 buf=\xe9
+c183.mbstate.11=ret=1 buf=\x00
+c183.mbstate.12=ret=3 end=0
+c183.stdio.0=nbf=0 lbf=0 fbf=0
+c183.stdio.1=after_io=0 errno=0
+c183.stdio.2=tell=3 flushed=3 buf=abc
+c183.stdio.3=buf=z tell=1
+c183.stdio.4=x=a u1=Z u2=Y y=Y
+c183.stdio.5=ungetc_eof=-1
+c183.stdio.6=n=2 feof=1 ferror=0
+c183.stdio.7=ftry=0
+c183.stdio.8=a=h b=i eof=-1
+c183.stdio.9=query=0 set1=1 query2=1
+c183.stdio.10=getpos=0 setpos=0 at=-1 eof=1
+c183.stdio.11=feof=1 clear=0 ferror=0
+c183.memstream.0=buf=abc sz=3 tell=3 nul=1
+c183.memstream.1=buf=aXY sz=3 tell=3
+c183.memstream.2=close=0 buf=abcZ sz=4
+c183.memstream.3=buf=\x00\x00\x00\x00\x00Q sz=6 tell=6
+c183.memstream.4=n=8 buf=7-x-2.50 sz=8
+c183.memstream.5=n=3 buf=a\x00b sz=3 nul=1
+c183.memstream.6=initial_null=0 after=q sz=1
+c183.memstream.7=close=0 buf=hello sz=5
+c183.memstream.8=wsz=2 tell=2 cp=61,e9,
+c183.memstream.9=wsz=0 cp=
+c183.memstream.10=n=5 b=hello eof=1 next=-1
+c183.memstream.11=buf=abc\x00QQQQ tell=3
+c183.memstream.12=buf=abcdQ tell=4
+c183.memstream.13=tell0=2 buf=hijk\x00\x00 tell=4
+c183.memstream.14=buf=XY\x00lo\x00 tell=2
+c183.memstream.15=n=3 b=xyz
+c183.memstream.16=nullbuf=NULL errno=22
+c183.printf_pos.0=n=5 out=20 10
+c183.printf_pos.1=n=3 out=5 5
+c183.printf_pos.2=n=6 out=    42
+c183.printf_pos.3=n=3 out=b-a
+c183.printf_pos.4=n=4 out=3.14
+c183.printf_pos.5=n=3 out=abc
+c183.printf_pos.6=n=23 fields=2 same=1 len=11
+c183.printf_pos.7=n=6 out=44 300
+c183.printf_pos.8=n=3 out=2%1
+c183.printf_pos.9=cnt=3 n=3 out=abc
+c183.printf_pos.10=n=9 out=abc     |
+c183.scanf.0=ret=2 s=abc t=(init) d=123
+c183.scanf.1=ret=1 s=abc t=(init) d=-1
+c183.scanf.2=ret=1 s=a] t=(init) d=-1
+c183.scanf.3=ret=1 s=a t=(init) d=-1
+c183.scanf.4=ret=0 s=(init) t=(init) d=-1
+c183.scanf.5=ret=1 s=abc t=(init) d=-1
+c183.scanf.6=ret=2 s=abc t=def d=-1
+c183.scanf.7=n=3 ret=0 s=(init) t=(init) d=-1
+c183.scanf.8=ret=1 s=ab t=(init) d=-1
+c183.scanf.9=ret=1 w=61,62,63,
+c183.scanf.10=ret=2 s=ab t=(init) d=12
+c183.scanf.11=ret=1 s=ab t=(init) d=-1
+c183.scanf.12=ret=1 s=x y t=(init) d=-1
+c183.scanf.13=ret=1 s=(init) t=(init) d=42
+c183.tz.0=tz=UTC0 when=1710000000 2024-03-09 16:00:00 wd=6 yd=68 isdst=0 off=0
+c183.tz.1=tz=UTC0 when=1700000000 2023-11-14 22:13:20 wd=2 yd=317 isdst=0 off=0
+c183.tz.2=tz=EST5EDT when=1710000000 2024-03-09 11:00:00 wd=6 yd=68 isdst=0 off=-18000
+c183.tz.3=tz=EST5EDT when=1700000000 2023-11-14 17:13:20 wd=2 yd=317 isdst=0 off=-18000
+c183.tz.4=tz=<+0530>-5:30 when=1710000000 2024-03-09 21:30:00 wd=6 yd=68 isdst=0 off=19800
+c183.tz.5=tz=<+0530>-5:30 when=1700000000 2023-11-15 03:43:20 wd=3 yd=318 isdst=0 off=19800
+c183.tz.6=tz=GMT0BST,M3.5.0/1,M10.5.0 when=1710000000 2024-03-09 16:00:00 wd=6 yd=68 isdst=0 off=0
+c183.tz.7=tz=GMT0BST,M3.5.0/1,M10.5.0 when=1700000000 2023-11-14 22:13:20 wd=2 yd=317 isdst=0 off=0
+c183.tz.8=tz=PST8PDT when=1710000000 2024-03-09 08:00:00 wd=6 yd=68 isdst=0 off=-28800
+c183.tz.9=tz=PST8PDT when=1700000000 2023-11-14 14:13:20 wd=2 yd=317 isdst=0 off=-28800
+c183.tz.10=fmt=%Y-%m-%d %H:%M:%S n=19 out=2024-01-15 12:34:56
+c183.tz.11=fmt=%Z %z %s n=20 out=EST -0500 1705340096
+c183.tz.12=fmt=%c %x %X n=42 out=Mon Jan 15 12:34:56 2024 01/15/24 12:34:56
+c183.tz.13=fmt=%j %U %W %e %k %l %P %p n=23 out=015 02 03 15 12 12 P PM
+c183.tz.14=fmt=%a %A %b %B %h n=26 out=Mon Monday Jan January Jan
+c183.tz.15=fmt=%+ %E %O %G %g %V %u n=43 out=Mon Jan 15 12:34:56 EST 2024   2024 24 03 1
+c183.tz.16=in=2024-01-15 12:34:56 +0530 fmt=%Y-%m-%d %H:%M:%S %z end=ok used=25 2024-01-15 02:04:56 wd=1 yd=14 isdst=0 off=-18000
+c183.tz.17=in=Mon Jan 15 12:34:56 EST 2024 fmt=%a %b %d %H:%M:%S %Z %Y end=ok used=28 2024-01-15 12:34:56 wd=1 yd=14 isdst=0 off=0
+c183.tz.18=in=2024-015 fmt=%Y-%j end=ok used=8 2024-01-15 00:00:00 wd=1 yd=14 isdst=0 off=0
+c183.tz.19=in=15/01/2024 12:34 PM fmt=%d/%m/%Y %I:%M %p end=ok used=19 2024-01-15 12:34:00 wd=1 yd=14 isdst=0 off=0
+c183.tz.20=in=garbage fmt=%Y-%m-%d end=NULL 1900-01-00 00:00:00 wd=0 yd=0 isdst=0 off=0
+c183.tz.21=isdst_in=-1 epoch=1710055800 2024-03-10 03:30:00 wd=0 yd=69 isdst=1 off=-14400
+c183.tz.22=isdst_in=0 epoch=1710055800 2024-03-10 03:30:00 wd=0 yd=69 isdst=1 off=-14400
+c183.tz.23=isdst_in=1 epoch=1710052200 2024-03-10 01:30:00 wd=0 yd=69 isdst=0 off=-18000
+c183.tz.24=isdst_in=-1 epoch=1730611800 2024-11-03 01:30:00 wd=0 yd=307 isdst=1 off=-14400
+c183.tz.25=isdst_in=0 epoch=1730615400 2024-11-03 01:30:00 wd=0 yd=307 isdst=0 off=-18000
+c183.tz.26=isdst_in=1 epoch=1730611800 2024-11-03 01:30:00 wd=0 yd=307 isdst=1 off=-14400
+c183.glob.0=ret=0 pathc=7 [0]=[ab] [1]=a [2]=b.txt [3]=c d [4]=home [5]=link [6]=sub
+c183.glob.1=ret=0 pathc=1 [0]=a
+c183.glob.2=ret=-3 pathc=0
+c183.glob.3=ret=0 pathc=1 [0]=nomatch*
+c183.glob.4=ret=0 pathc=3 [0]=. [1]=.. [2]=.hidden
+c183.glob.5=ret=0 pathc=7 [0]=[ab] [1]=a [2]=b.txt [3]=c d [4]=home/ [5]=link [6]=sub/
+c183.glob.6=ret=0 pathc=2 [0]=home/ [1]=sub/
+c183.glob.7=ret=0 pathc=1 [0]=a
+c183.glob.8=ret=0 pathc=8 [0]=a [1]=[ab] [2]=a [3]=b.txt [4]=c d [5]=home [6]=link [7]=sub
+c183.glob.9=ret=0 pathc=1 [0]=(null)
+c183.glob.10=ret=0 pathc=1 [0]=[ab]
+c183.glob.11=ret=-3 pathc=0
+c183.glob.12=ret=0 pathc=1 [0]=@/home/f1
+c183.glob.13=ret=0 pathc=1 [0]=@/home
+c183.glob.14=ret=0 pathc=2 [0]=a [1]=b.txt
+c183.glob.15=ret=-3 pathc=0
+c183.nameslash.0=ret=0 errno=0 type=dir
+c183.nameslash.1=ret=-1 errno=2
+c183.nameslash.2=ret=-1 errno=20
+c183.nameslash.3=ret=-1 errno=20
+c183.nameslash.4=ret=0 n=2 [0]=ld/ [1]=sd/
+c183.nameslash.5=ret=-3 n=0
+c183.nameslash.6=ret=-1 errno=2
+c183.nameslash.7=ret=-1 errno=20
+c183.wordexp.0=ret=0 count=3 offs=0 [0]=a [1]=b [2]=c end=1
+c183.wordexp.1=ret=0 count=2 offs=0 [0]=v [1]=v end=1
+c183.wordexp.2=ret=0 count=1 offs=0 [0]=$C183A end=1
+c183.wordexp.3=ret=0 count=1 offs=0 [0]=v v end=1
+c183.wordexp.4=ret=0 count=0 offs=0 end=1
+c183.wordexp.5=ret=0 count=0 offs=0 end=1
+c183.wordexp.6=ret=2
+c183.wordexp.7=ret=0 count=2 offs=2 [0]=(null) [1]=(null) [2]=a [3]=b end=1
+c183.wordexp.8=ret=0 count=3 offs=0 [0]=x [1]=y [2]=z end=1
+c183.wordexp.9=ret=3
+c183.wordexp.10=ret=0 count=1 offs=0 [0]=/c183home/sub end=1
+c183.wordexp.11=ret=0 count=1 offs=0 [0]=a b end=1
+c183.wordexp.12=ret=0 count=1 offs=0 [0]=c end=1
+c183.wordexp.13=ret=0 count=3 offs=0 [0]=v [1]=vv [2]=v end=1
+c183.realpath.0=res=@/a errno=0
+c183.realpath.1=res=@/a errno=0
+c183.realpath.2=res=@/a errno=0
+c183.realpath.3=res=(null) errno=2
+c183.realpath.4=res=(null) errno=2
+c183.realpath.5=res=@ errno=0
+c183.realpath.6=res=@/sub/x errno=0
+c183.realpath.7=res=@/sub/x errno=0
+c183.realpath.8=res=@/sub errno=0
+c183.realpath.9=res=(null) errno=2
+c183.syslog.0=old=63 cur=31 want=31
+c183.syslog.1=mask=8 cur=8
+c183.syslog.2=mask=63
+c183.err.0=C183-survey: warn 1: Undefined error: 0\n
+c183.err.1=C183-survey: warnx x\n
+c183.err.2=C183-survey: e: Permission denied\n
+c183.err.3=C183-survey: f: No such file or directory\n
+c183.err.4=C183-survey: errx 7\n exit=3
+c183.err.5=C183-survey: err v: Invalid argument\n exit=4
+c183.err.6=C183-survey: zero: Undefined error: 0\n
+c183.err.7=C183-survey: \n
+c183.err.8=C183-survey: a=2\n
+c183.err.9=C183-survey: wx\n
+c183.err.10=C183-survey: multi\nline\n exit=1
+c183.dbm.0=store=0 got=v1
+c183.dbm.1=dptr=0 dsize=0
+c183.dbm.2=dup_insert=1
+c183.dbm.3=replace=0 got=v2
+c183.dbm.4=del=0 dptr=0
+c183.dbm.5=del_missing=-1
+c183.dbm.6=ro=v1
+c183.dbm.7=nkeys=5 k0 k1 k2 k3 k4
+c183.dbm.8=store=0 dptr=1 dsize=0
+c183.dbm.9=dirfno=1 err=0 clear=0
+c183.dbm.10=open=NULL errno=2
+c183.reg.0=comp=0 nsub=1 exec=0 m0=2,8 m1=6,7 m2=-1,-1 m3=-1,-1
+c183.reg.1=comp=0 nsub=1 exec=0 m0=1,4 m1=2,3
+c183.reg.2=comp=0 nsub=0 exec=0 m0=0,5
+c183.reg.3=comp=0 nsub=0 exec=0 m0=-2,-2 m1=-2,-2 m2=-2,-2 m3=-2,-2
+c183.reg.4=comp=0 nsub=0 exec=1(regexec() failed to match)
+c183.reg.5=comp=0 nsub=0 exec=0 m0=2,3
+c183.reg.6=comp=0 nsub=0 exec=0 m0=0,3
+c183.reg.7=comp=0 nsub=0 exec=1(regexec() failed to match)
+c183.reg.8=comp=0 nsub=0 exec=1(regexec() failed to match)
+c183.reg.9=comp=0 nsub=0 exec=1(regexec() failed to match)
+c183.reg.10=startend=0 m0=4,5 m1=-2,-2
+c183.reg.11=comp=8(parentheses not balanced)
+c183.reg.12=comp=7(brackets ([ ]) not balanced)
+c183.reg.13=comp=13(repetition-operator operand invalid)
+c183.reg.14=comp=9(braces not balanced)
+c183.reg.15=comp=5(trailing backslash (\\))
+c183.reg.16=nomatch need=26 n4=26 buf=reg badpat need=27 n=27 buf=invalid regular
+c183.reg.17=comp=0 nsub=0 exec=0 m0=0,2 m1=-1,-1
+c183.reg.18=comp=0 nsub=0 exec=0 m0=0,3
+c183.reg.19=comp=0 nsub=1 exec=1(regexec() failed to match)
+c183.reg.20=comp=0 nsub=0 exec=0 m0=0,1
+c183.reg.21=comp=0 nsub=0 exec=0 m0=0,3
+c183.reg.22=comp=0 nsub=0 exec=1(regexec() failed to match)
+c183.reg.23=comp=14(empty (sub)expression)
+c183.reg.24=comp=0 nsub=3 exec=0 m0=0,4 m1=0,2 m2=2,3 m3=3,4
+c183.reg.25=comp=0 nsub=0 exec=1(regexec() failed to match)
+c183.reg.26=comp=14(empty (sub)expression)
+c183.reg.27=comp=0 nsub=0 exec=0 m0=0,3
+c183.reg.28=comp=0 nsub=0 exec=0 m0=0,1
+c183.reg.29=snb=1 m0=1,2
+c183.ctype.0=upper=0000000000000000feffff070000000000000000000000000000000000000000 eof=0
+c183.ctype.1=lower=000000000000000000000000feffff0700000000000000000000000000000000 eof=0
+c183.ctype.2=alpha=0000000000000000feffff07feffff0700000000000000000000000000000000 eof=0
+c183.ctype.3=digit=000000000000ff03000000000000000000000000000000000000000000000000 eof=0
+c183.ctype.4=xdigit=000000000000ff037e0000007e00000000000000000000000000000000000000 eof=0
+c183.ctype.5=space=003e000001000000000000000000000000000000000000000000000000000000 eof=0
+c183.ctype.6=blank=0002000001000000000000000000000000000000000000000000000000000000 eof=0
+c183.ctype.7=cntrl=ffffffff00000000000000000000008000000000000000000000000000000000 eof=0
+c183.ctype.8=punct=00000000feff00fc010000f80100007800000000000000000000000000000000 eof=0
+c183.ctype.9=print=00000000ffffffffffffffffffffff7f00000000000000000000000000000000 eof=0
+c183.ctype.10=graph=00000000feffffffffffffffffffff7f00000000000000000000000000000000 eof=0
+c183.ctype.11=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f406162636465666768696a6b6c6d6e6f707172737475767778797a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff eof=-1
+c183.ctype.12=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f604142434445464748494a4b4c4d4e4f505152535455565758595a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff eof=-1
+c183.ctype.13=all=C ctype=C posix=POSIX back=C
+c183.wcwidth.0=U+0=0
+c183.wcwidth.1=U+1=-1
+c183.wcwidth.2=U+7f=-1
+c183.wcwidth.3=U+80=-1
+c183.wcwidth.4=U+9f=-1
+c183.wcwidth.5=U+a0=-1
+c183.wcwidth.6=U+ad=-1
+c183.wcwidth.7=U+300=-1
+c183.wcwidth.8=U+301=-1
+c183.wcwidth.9=U+1100=-1
+c183.wcwidth.10=U+115f=-1
+c183.wcwidth.11=U+1160=-1
+c183.wcwidth.12=U+200b=-1
+c183.wcwidth.13=U+200d=-1
+c183.wcwidth.14=U+2028=-1
+c183.wcwidth.15=U+3000=-1
+c183.wcwidth.16=U+4e00=-1
+c183.wcwidth.17=U+ac00=-1
+c183.wcwidth.18=U+ff01=-1
+c183.wcwidth.19=U+ff61=-1
+c183.wcwidth.20=U+1f600=-1
+c183.wcwidth.21=U+1f1e6=-1
+c183.wcwidth.22=U+e000=-1
+c183.wcwidth.23=U+d800=-1
+c183.wcwidth.24=U+10ffff=-1
+c183.wcwidth.25=U+110000=-1
+c183.wcwidth.26=U+ffffffff=-1
+c183.wcwidth.27=str=3
+c183.wcwidth.28=comb=-1
+c183.wcwidth.29=inv=-1
+c183.wcwidth.30=empty=0
+c183.sortr.0=1 2 3 5 6 7 8 9 
+c183.sortr.1=9 8 7 6 5 3 2 1 
+c183.sortr.2=apple banana cherry fig pear 
+c183.sortr.3=zero
+c183.sortr.4=one=42
+c183.tsearch.0= dup0 dup1 dup2 dup3 dup4 dup5 dup6root=1 0:0:5 0:1:3 3:2:1 1:1:3 3:2:4 2:1:3 1:0:5 0:1:8 3:2:7 1:1:8 3:2:9 2:1:8 2:0:5
+c183.tsearch.1=same=0
+c183.tsearch.2=f4=1 f6=0
+c183.tsearch.3=del=1 root=1 0:0:5 0:1:4 3:2:1 1:1:4 2:1:4 1:0:5 0:1:8 3:2:7 1:1:8 3:2:9 2:1:8 2:0:5 again=1
+c183.tsearch.4=empty=1
+c183.fts.0=open=ok [1]top lvl=0 [8]top/a.txt lvl=1 [12]top/broken lvl=1 [1]top/d1 lvl=1 [8]top/d1/b.txt lvl=2 [1]top/d1/sub lvl=2 [8]top/d1/sub/c.txt lvl=3 [6]top/d1/sub lvl=2 [6]top/d1 lvl=1 [12]top/flink lvl=1 [12]top/link lvl=1 [6]top lvl=0 errno=0 close=0
+c183.fts.1=open=ok [1]top lvl=0 [8]top/a.txt lvl=1 [13]top/broken lvl=1 [1]top/d1 lvl=1 [8]top/d1/b.txt lvl=2 [1]top/d1/sub lvl=2 [8]top/d1/sub/c.txt lvl=3 [6]top/d1/sub lvl=2 [6]top/d1 lvl=1 [13]top/flink lvl=1 [1]top/link lvl=1 [8]top/link/b.txt lvl=2 [1]top/link/sub lvl=2 [8]top/link/sub/c.txt lvl=3 [6]top/link/sub lvl=2 [6]top/link lvl=1 [6]top lvl=0 errno=0 close=0
+c183.fts.2=open=ok [1]top lvl=0 [11]top/a.txt lvl=1 [11]top/broken lvl=1 [1]top/d1 lvl=1 [11]top/d1/b.txt lvl=2 [1]top/d1/sub lvl=2 [11]top/d1/sub/c.txt lvl=3 [6]top/d1/sub lvl=2 [6]top/d1 lvl=1 [11]top/flink lvl=1 [11]top/link lvl=1 [6]top lvl=0 errno=0 close=0
+c183.fts.3=open=ok [1]top lvl=0 [8]top/a.txt lvl=1 [12]top/broken lvl=1 [1]top/d1 lvl=1 skip=0 [6]top/d1 lvl=1 [12]top/flink lvl=1 [12]top/link lvl=1 [6]top lvl=0 errno=0 close=0
+c183.fts.4=open=ok [1]top lvl=0 [8]top/a.txt lvl=1 [12]top/broken lvl=1 [1]top/d1 lvl=1 [8]top/d1/b.txt lvl=2 [1]top/d1/sub lvl=2 [8]top/d1/sub/c.txt lvl=3 [6]top/d1/sub lvl=2 [6]top/d1 lvl=1 [12]top/flink lvl=1 foll=0 [13]top/flink lvl=1 [12]top/link lvl=1 [6]top lvl=0 errno=0 close=0
+c183.fts.5=open=ok first=1 c0=a.txt:8 c1=broken:12 c2=d1:1 c3=flink:12 c4=link:12 errno=0 close=0
+c183.fts.6=open=1 errno=2
+c183.fts.7=empty=1 errno=0
+c183.fts.8= [13]top/broken errno=0
+c183.fts.9=open=ok [1]top lvl=0 [8]top/a.txt lvl=1 [12]top/broken lvl=1 [1]top/d1 lvl=1 [8]top/d1/b.txt lvl=2 [1]top/d1/sub lvl=2 [8]top/d1/sub/c.txt lvl=3 [6]top/d1/sub lvl=2 [6]top/d1 lvl=1 [12]top/flink lvl=1 [12]top/link lvl=1 [6]top lvl=0 errno=0 close=0
+c183.fts.10=open=ok first=1 c0=a.txt:11 c1=broken:11 c2=d1:1 c3=flink:11 c4=link:11 errno=0 close=0
+c183.nftw.0=rc=0 errno=0 n=12 |0 lvl=1 base=4 top/a.txt |0 lvl=2 base=7 top/d1/b.txt |0 lvl=2 base=9 top/link/b.txt |0 lvl=3 base=11 top/d1/sub/c.txt |0 lvl=3 base=13 top/link/sub/c.txt |1 lvl=0 base=0 top |1 lvl=1 base=4 top/d1 |1 lvl=1 base=4 top/link |1 lvl=2 base=7 top/d1/sub |1 lvl=2 base=9 top/link/sub |6 lvl=1 base=4 top/broken |6 lvl=1 base=4 top/flink
+c183.nftw.1=rc=0 errno=0 n=9 |0 lvl=1 base=4 top/a.txt |0 lvl=2 base=7 top/d1/b.txt |0 lvl=3 base=11 top/d1/sub/c.txt |1 lvl=0 base=0 top |1 lvl=1 base=4 top/d1 |1 lvl=2 base=7 top/d1/sub |5 lvl=1 base=4 top/broken |5 lvl=1 base=4 top/flink |5 lvl=1 base=4 top/link
+c183.nftw.2=rc=0 errno=0 n=12 |0 lvl=1 base=4 top/a.txt |0 lvl=2 base=7 top/d1/b.txt |0 lvl=2 base=9 top/link/b.txt |0 lvl=3 base=11 top/d1/sub/c.txt |0 lvl=3 base=13 top/link/sub/c.txt |3 lvl=0 base=0 top |3 lvl=1 base=4 top/d1 |3 lvl=1 base=4 top/link |3 lvl=2 base=7 top/d1/sub |3 lvl=2 base=9 top/link/sub |6 lvl=1 base=4 top/broken |6 lvl=1 base=4 top/flink
+c183.nftw.3=rc=0 errno=0 n=9 |0 lvl=1 base=4 top/a.txt |0 lvl=2 base=7 top/d1/b.txt |0 lvl=3 base=11 top/d1/sub/c.txt |3 lvl=0 base=0 top |3 lvl=1 base=4 top/d1 |3 lvl=2 base=7 top/d1/sub |5 lvl=1 base=4 top/broken |5 lvl=1 base=4 top/flink |5 lvl=1 base=4 top/link
+c183.nftw.4=rc=0 errno=0 n=9 |0 lvl=1 base=4 top/a.txt |0 lvl=2 base=7 top/d1/b.txt |0 lvl=3 base=11 top/d1/sub/c.txt |1 lvl=0 base=0 top |1 lvl=1 base=4 top/d1 |1 lvl=2 base=7 top/d1/sub |5 lvl=1 base=4 top/broken |5 lvl=1 base=4 top/flink |5 lvl=1 base=4 top/link
+c183.nftw.5=rc=7 errno=0 n=1 |1 lvl=0 base=0 top
+c183.nftw.6=rc=-1 errno=2 n=0
+c183.nftw.7=rc=0 errno=0 n=9 |0 lvl=1 base=4 top/a.txt |0 lvl=2 base=7 top/d1/b.txt |0 lvl=3 base=11 top/d1/sub/c.txt |1 lvl=0 base=0 top |1 lvl=1 base=4 top/d1 |1 lvl=2 base=7 top/d1/sub |5 lvl=1 base=4 top/broken |5 lvl=1 base=4 top/flink |5 lvl=1 base=4 top/link
+c183.nftw.8=rc=0 errno=0 n=9 |0 lvl=1 base=4 top/a.txt |0 lvl=2 base=7 top/d1/b.txt |0 lvl=3 base=11 top/d1/sub/c.txt |1 lvl=0 base=0 top |1 lvl=1 base=4 top/d1 |1 lvl=2 base=7 top/d1/sub |5 lvl=1 base=4 top/broken |5 lvl=1 base=4 top/flink |5 lvl=1 base=4 top/link
+c183.fnm.0=ret=0
+c183.fnm.1=ret=1
+c183.fnm.2=ret=1
+c183.fnm.3=ret=0
+c183.fnm.4=ret=0
+c183.fnm.5=ret=1
+c183.fnm.6=ret=0
+c183.fnm.7=ret=0
+c183.fnm.8=ret=1
+c183.fnm.9=ret=0
+c183.fnm.10=ret=1
+c183.fnm.11=ret=0
+c183.fnm.12=ret=1
+c183.fnm.13=ret=1
+c183.fnm.14=ret=1
+c183.fnm.15=ret=0
+c183.fnm.16=ret=0
+c183.fnm.17=ret=2
+c183.fnm.18=ret=0
+c183.fnm.19=ret=0
+c183.fnm.20=ret=1
+c183.fnm.21=ret=0
+c183.fnm.22=ret=0
+c183.fnm.23=ret=0
+c183.fnm.24=ret=0
+c183.fnm.25=ret=1
+c183.fnm.26=ret=0
+c183.fnm.27=ret=1
+c183.fnm.28=ret=0
+c183.fnm.29=ret=0
+c183.fnm.30=ret=1
+c183.fnm.31=ret=1
+c183.fnm.32=ret=0
+c183.fnm.33=ret=1
+c183.fnm.34=ret=1
+c183.fnm.35=ret=0
+c183.ffmt.0=%.17g=0.10000000000000001
+c183.ffmt.1=%.20g=0.10000000000000000555
+c183.ffmt.2=%.17g=0.33333333333333331
+c183.ffmt.3=%.17g=0.30000000000000004
+c183.ffmt.4=%.0f=0
+c183.ffmt.5=%.0f=2
+c183.ffmt.6=%.0f=2
+c183.ffmt.7=%.1f=0.2
+c183.ffmt.8=%.1f=0.3
+c183.ffmt.9=%.2f=1.00
+c183.ffmt.10=%.17g=9.9999999999999992e+22
+c183.ffmt.11=%.17g=1e-300
+c183.ffmt.12=%.17g=4.9406564584124654e-324
+c183.ffmt.13=%.17g=1.7976931348623157e+308
+c183.ffmt.14=%.17g=2.2250738585072014e-308
+c183.ffmt.15=%g=-0
+c183.ffmt.16=%.0f=-0
+c183.ffmt.17=%f=inf
+c183.ffmt.18=%f=-inf
+c183.ffmt.19=%f=nan
+c183.ffmt.20=%+f=+inf
+c183.ffmt.21=%.2f=123456789.00
+c183.ffmt.22=%.0f=100000000000000005250476025520442024870446858110815915491585411551180245798890819578637137508044786404370444383288387817694252323536043057564479218478670698284838720092657580373783023379478809005936895323497079994508111903896764088007465274278014249457925
+c183.ffmt.23=%a=0x1.999999999999ap-4
+c183.ffmt.24=%a=0x1p+0
+c183.ffmt.25=%#.0f=256.
+c183.ffmt.26=%e=1.000000e-04
+c183.ffmt.27=%g=1e-05
+c183.ffmt.28=%g=1.23457e+06
+c183.ffmt.29=%.0f=9007199254740992
+c183.ffmt.30=%.17g=2.2250738585072009e-308
+c183.ffmt.31= [0]=0.10000000000000001 errno=0 end= [1]=inf errno=34 end= [2]=-inf errno=34 end= [3]=3 errno=0 end= [4]=nan errno=0 end= [5]=1.7976931348623157e+308 errno=0 end= [6]=4.9406564584124654e-324 errno=34 end= [7]=3.5 errno=0 end=xyz [8]=1 errno=0 end=,5
+c183.ffmt.32=roundtrip=1 f005=1.00
+c183.scanfm.0=ret=0 p=(null)
+c183.scanfm.1=ret=0 p=(null)
+c183.scanfm.2=ret=0 p=(null)
+c183.scanfm.3=ret=0 p=(null)
+c183.scanfm.4=ret=0 p=(null)
+c183.scanfm.5=ret=0 p=(null)
+c183.scanfm.6=ret=0 p=(null)
+c183.scanfm.7=ret=0 p=(null)
+c183.mktemp.0=fd=1 len=8 pre=1 mode=600 reg=1 nlink=1
+c183.mktemp.1=f1=1 f2=1 diff=1
+c183.mktemp.2=fd=1 suffix=.suf
+c183.mktemp.3=dir=ok mode=700 isdir=1
+c183.mktemp.4=fd=1 errno=0 tmpl=abc
+c183.mktemp.5=fd=-1 errno=2
+c183.mktemp.6=mode=600
+c183.mktemp.7=fd=1 cloexec=1
+c183.mktemp.8=fd=1 append=1
+c183.tty.0=ret=25 errno=25 name= bad=9 errno=9
+c183.tty.1=name=NULL errno=25
+c183.tty.2=openpt=ok grant=0 unlock=0 pts=/dev/ttys### errno=0 pts_r=0 errno=0 name=/dev/ttys### small=-1 errno=34 bad=-1 errno=9
+c183.tty.3=slave=1 isatty=1 tty_r=0 errno=0 name=/dev/ttys### eq=1 small=34 errno=0
+c183.tty.4=openpty=0 isatty=1,1 eq=1 name=/dev/ttys###
+c183.conf.0=_SC_ARG_MAX=1048576 e=0
+c183.conf.1=_SC_CLK_TCK=100 e=0
+c183.conf.2=_SC_PAGESIZE=16384 e=0
+c183.conf.3=_SC_TZNAME_MAX=255 e=0
+c183.conf.4=_SC_VERSION=200112 e=0
+c183.conf.5=_SC_IOV_MAX=1024 e=0
+c183.conf.6=_SC_LOGIN_NAME_MAX=255 e=0
+c183.conf.7=_SC_HOST_NAME_MAX=255 e=0
+c183.conf.8=_SC_LINE_MAX=2048 e=0
+c183.conf.9=_SC_NGROUPS_MAX=16 e=0
+c183.conf.10=_SC_SYMLOOP_MAX=32 e=0
+c183.conf.11=_SC_MONOTONIC_CLOCK=-1 e=0
+c183.conf.12=_SC_MQ_OPEN_MAX=-1 e=0
+c183.conf.13=_SC_2_VERSION=200112 e=0
+c183.conf.14=_SC_2_C_BIND=200112 e=0
+c183.conf.15=_SC_XOPEN_VERSION=600 e=0
+c183.conf.16=_SC_RE_DUP_MAX=255 e=0
+c183.conf.17=_SC_COLL_WEIGHTS_MAX=2 e=0
+c183.conf.18=_SC_EXPR_NEST_MAX=32 e=0
+c183.conf.19=_SC_BC_BASE_MAX=99 e=0
+c183.conf.20=bad=-1 e=22
+c183.conf.21=path=/ _PC_LINK_MAX=32767 e=0 _PC_MAX_CANON=-1 e=22 _PC_MAX_INPUT=-1 e=22 _PC_NAME_MAX=255 e=0 _PC_PATH_MAX=1024 e=0 _PC_PIPE_BUF=512 e=0 _PC_CHOWN_RESTRICTED=200112 e=0 _PC_NO_TRUNC=200112 e=0 _PC_VDISABLE=-1 e=22
+c183.conf.22=path=/dev/null _PC_LINK_MAX=32767 e=0 _PC_MAX_CANON=1024 e=0 _PC_MAX_INPUT=1024 e=0 _PC_NAME_MAX=-1 e=22 _PC_PATH_MAX=-1 e=22 _PC_PIPE_BUF=512 e=0 _PC_CHOWN_RESTRICTED=200112 e=0 _PC_NO_TRUNC=-1 e=22 _PC_VDISABLE=255 e=0
+c183.conf.23=path=/tmp _PC_LINK_MAX=32767 e=0 _PC_MAX_CANON=-1 e=22 _PC_MAX_INPUT=-1 e=22 _PC_NAME_MAX=255 e=0 _PC_PATH_MAX=1024 e=0 _PC_PIPE_BUF=512 e=0 _PC_CHOWN_RESTRICTED=200112 e=0 _PC_NO_TRUNC=200112 e=0 _PC_VDISABLE=-1 e=22
+c183.conf.24=pipe pbuf=512 e=0 pipe canon=-1 e=22
+c183.conf.25=badfd=-1 e=9
+c183.conf.26=badid=-1 e=22
+c183.conf.27=cspath=(need) e=0 val=/usr/bin:/bin:/usr/sbin:/sbin n=30
+c183.conf.28=badconf=0 e=22
+c183.wcnocmd.0=ret=3
+c183.wcnocmd.1=ret=3
+c183.wcnocmd.2=ret=0 count=2 offs=0 [0]=echo [1]=3 end=1
+c183.wcnocmd.3=ret=3
+c183.wcnocmd.4=ret=0 count=2 offs=0 [0]=a [1]=b end=1
+c183.wcnocmd.5=ret=2
+c183.wcnocmd.6=ret=3
+c183.wcnocmd.7=ret=3
+c183.hsearch.0=create=1 enter=1 dup=1 find2=0 find1=1
+c183.hsearch.1=create=1 find=0 errno=0
+c183.hsearch.2=create0=1 errno=0
+c183.lsearch.0=find=1 idx=1 n=5
+c183.lsearch.1=find=0 n=5
+c183.lsearch.2=add=1 n=6 last=42
+c183.wexp2.0=ret=0 count=1 offs=0 [0]=a:b end=1
+c183.wexp2.1=ret=0 count=2 offs=0 [0]= [1]=x end=1
+c183.wexp2.2=ret=6
+c183.wexp2.3=ret=6
+c183.wexp2.4=ret=0 count=1 offs=0 [0]=`x` end=1
+c183.wexp2.5=ret=0 count=1 offs=0 [0]=/c183home end=1
+c183.wexp2.6=ret=0 count=2 offs=0 [0]=v [1]=vx end=1
+c183.wexp2.7=ret=0 count=1 offs=0 [0]=def end=1
+c183.wexp2.8=ret=0 count=0 offs=0 end=1
+c183.wexp2.9=ret=0 count=2 offs=3 [0]=(null) [1]=(null) [2]=(null) [3]=a [4]=b end=1
