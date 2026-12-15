@@ -33,6 +33,7 @@ SRCS= \
 	CGPDFDocument.m \
 	CGPDFPage.m \
 	CGPath.m \
+	CGPathOps.m \
 	CGPattern.m \
 	CGShading.m \
 	CGRenderingBufferProvider.m \

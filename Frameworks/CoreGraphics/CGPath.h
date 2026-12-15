@@ -8,6 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <CoreGraphics/CoreGraphicsExport.h>
 #import <CoreFoundation/CFBase.h>
+#import <CoreFoundation/CFArray.h>
 #import <CoreGraphics/CGGeometry.h>
 #import <CoreGraphics/CGAffineTransform.h>
 
@@ -62,6 +63,14 @@ COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopyByFlattening(CGPathRef path, CGFlo
 COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopyByDashingPath(CGPathRef path, const CGAffineTransform *transform, CGFloat phase, const CGFloat *lengths, size_t count);
 COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopyByStrokingPath(CGPathRef path, const CGAffineTransform *transform, CGFloat lineWidth, CGLineCap lineCap, CGLineJoin lineJoin, CGFloat miterLimit);
 COREGRAPHICS_EXPORT bool CGPathIntersectsPath(CGPathRef path1, CGPathRef path2, bool evenOddFillRule);
+COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopyByNormalizing(CGPathRef path, bool evenOddFillRule);
+COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopyByUnioningPath(CGPathRef path, CGPathRef maskPath, bool evenOddFillRule);
+COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopyByIntersectingPath(CGPathRef path, CGPathRef maskPath, bool evenOddFillRule);
+COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopyBySubtractingPath(CGPathRef path, CGPathRef maskPath, bool evenOddFillRule);
+COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopyBySymmetricDifferenceOfPath(CGPathRef path, CGPathRef maskPath, bool evenOddFillRule);
+COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopyOfLineByIntersectingPath(CGPathRef path, CGPathRef maskPath, bool evenOddFillRule);
+COREGRAPHICS_EXPORT CGPathRef CGPathCreateCopyOfLineBySubtractingPath(CGPathRef path, CGPathRef maskPath, bool evenOddFillRule);
+COREGRAPHICS_EXPORT CFArrayRef CGPathCreateSeparateComponents(CGPathRef path, bool evenOddFillRule);
 
 COREGRAPHICS_EXPORT CGMutablePathRef CGPathCreateMutable(void);
 COREGRAPHICS_EXPORT CGPathRef CGPathCreateWithRect(CGRect rect, const CGAffineTransform *transform);
