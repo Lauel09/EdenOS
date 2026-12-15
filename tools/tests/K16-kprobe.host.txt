@@ -1,0 +1,77 @@
+val.euid 501
+val.dflt.0 cur 9223372036854775807 max 9223372036854775807
+val.dflt.1 cur 9223372036854775807 max 9223372036854775807
+val.dflt.2 cur 9223372036854775807 max 9223372036854775807
+val.dflt.3 cur 8372224 max 67092480
+val.dflt.4 cur 0 max 9223372036854775807
+val.dflt.5 cur 9223372036854775807 max 9223372036854775807
+val.dflt.6 cur 9223372036854775807 max 9223372036854775807
+val.dflt.7 cur 2666 max 2666
+val.dflt.8 cur 1048576 max 9223372036854775807
+ok dflt.cpu_inf
+ok dflt.fsize_inf
+ok dflt.data_inf
+ok dflt.as_inf
+ok dflt.memlock_inf
+ok dflt.core_0_inf
+ok dflt.stack_cur
+ok dflt.stack_max
+ok dflt.nofile_max_inf
+val.nofile_cur 1048576
+ok dflt.rss_alias_eq_as
+val.perproc 61440 maxfiles 122880 peruid 2666 maxproc 4000
+ok rel.nproc_cur_eq_peruid
+ok rel.nproc_max_ge_cur
+ok rel.maxproc_ge_peruid
+ok rel.maxfiles_ge_perproc
+ok getbad.9_einval
+ok getbad.10_einval
+ok getbad.neg1_einval
+ok setbad.9_einval
+val.set_cur_gt_max rc -1 errno 22
+ok seterr.cur_gt_max_einval
+ok seterr.cur_gt_max_posix_einval
+val.nofile_raise rc 0 cur 62464
+ok nofile.raise_above_perproc_sticks
+ok nofile.dt_eq_perproc
+val.nofile_posix_raise rc 0 errno 0 cur 62464
+ok nofile.posix_raise_sticks
+ok nofile.restore
+val.nproc_set rc 0 errno 0 cur 2666 max 2666
+ok nproc.set_peruid_sticks
+val.stack_posix_huge rc -1 errno 1 root 0
+ok stack.posix_huge_eperm_nonroot
+val.stack_huge rc -1 errno 1 cur 8372224 max 67092480 root 0
+ok stack.huge_eperm_nonroot
+val.stack_grow rc 0 errno 0
+ok stack.grow_to_max_ok
+ok stack.restore_cur
+ok data.set_inf_sticks
+ok cpu.set_cur_3600
+ok cpu.restore_inf
+ok memlock.set_cur_1m
+ok memlock.restore_inf
+ok as.set_cur_1tb
+ok as.restore_inf
+ok core.set_cur_1m
+ok core.restore_0
+val.coredump rc 0 errno 0 val 1
+ok ctl.coredump_registered
+val.sugid_coredump rc 0 errno 0 val 0
+ok ctl.sugid_coredump_registered
+ok ctl.coredumpunit_absent
+ok ctl.corecount_absent
+val.sysv kern.sysv.shmmin rc 0 errno 2 val 1
+val.sysv kern.sysv.shmmax rc 0 errno 2 val 4194304
+val.sysv kern.sysv.shmmni rc 0 errno 2 val 32
+val.sysv kern.sysv.shmseg rc 0 errno 2 val 8
+val.sysv kern.sysv.shmall rc 0 errno 2 val 1024
+ok sysv.consistent
+val.sc_xopen_shm 1 errno 0
+ok sysconf.xopen_shm_consistent
+val.corefile rc 0 errno 0 [/cores/core.%P]
+ok ctl.corefile_present
+ok fsize.set_both_1m
+val.fsize_raise_over_max rc -1 errno 22
+ok fsize.raise_cur_over_max_einval
+K16-DONE fails=0
