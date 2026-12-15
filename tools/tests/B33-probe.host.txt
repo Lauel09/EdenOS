@@ -20,55 +20,60 @@ policy.withprops st=0 oid=2a864886f763640103 props.keys=SecPolicyName,SecPolicyO
 policy.constants basic=1.2.840.113635.100.1.2 ssl=1.2.840.113635.100.1.3 rev=1.2.840.113635.100.1.21
 policy.getoid.nullout st=-50
 policy.getoid.null st=-50
-good.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-good-nononly.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-good-ssl.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-good-ssl-www.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-good-ssl-nohost.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-badhost.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-expired.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-expired-far.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-expired-allow.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-boundary-at.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-boundary-after.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-boundary-at-before.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-boundary-pre.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-notyet.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-untrusted-anchor.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-untrusted-anchor-nononly.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-no-anchors.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-self-untrusted.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-self-anchored.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-ca-leaf-ssl.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=B28 Test CA
-ca-leaf-ssl-leafiCA.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=B28 Test CA
-multi-policy.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-leaf-only-anchor.create=0 ok=0 err=-26276 result=0 gst=0 count=1 chain=example.test
-legacy.good st=0 r=0
-legacy.expired st=0 r=0
-legacy.expired.cssmrc=0
-exc.fail.result=0 cookie=1
-exc.reuse.set=0 result=0
+good.create=0 ok=1 err=0 result=4 gst=0 count=2 chain=example.test,B28 Test CA
+good-nononly.create=0 ok=1 err=0 result=4 gst=0 count=2 chain=example.test,B28 Test CA
+good-ssl.create=0 ok=1 err=0 result=4 gst=0 count=2 chain=example.test,B28 Test CA
+good-ssl-www.create=0 ok=1 err=0 result=4 gst=0 count=2 chain=example.test,B28 Test CA
+good-ssl-nohost.create=0 ok=1 err=0 result=4 gst=0 count=2 chain=example.test,B28 Test CA
+badhost.create=0 ok=0 err=-67602 result=5 gst=0 count=2 chain=example.test,B28 Test CA
+expired.create=0 ok=0 err=-67818 result=5 gst=0 count=2 chain=example.test,B28 Test CA
+expired-far.create=0 ok=0 err=-67818 result=5 gst=0 count=2 chain=example.test,B28 Test CA
+expired-allow.create=0 ok=1 err=0 result=1 gst=0 count=2 chain=example.test,B28 Test CA
+boundary-at.create=0 ok=1 err=0 result=4 gst=0 count=2 chain=example.test,B28 Test CA
+boundary-after.create=0 ok=0 err=-67818 result=5 gst=0 count=2 chain=example.test,B28 Test CA
+boundary-at-before.create=0 ok=1 err=0 result=4 gst=0 count=2 chain=example.test,B28 Test CA
+boundary-pre.create=0 ok=0 err=-67818 result=5 gst=0 count=2 chain=example.test,B28 Test CA
+notyet.create=0 ok=0 err=-67818 result=5 gst=0 count=2 chain=example.test,B28 Test CA
+untrusted-anchor.create=0 ok=0 err=-67843 result=5 gst=0 count=2 chain=example.test,B28 Test CA
+untrusted-anchor-nononly.create=0 ok=0 err=-67843 result=5 gst=0 count=2 chain=example.test,B28 Test CA
+no-anchors.create=0 ok=0 err=-67843 result=5 gst=0 count=2 chain=example.test,B28 Test CA
+self-untrusted.create=0 ok=0 err=-67843 result=5 gst=0 count=1 chain=example.test
+self-anchored.create=0 ok=1 err=0 result=4 gst=0 count=1 chain=example.test
+ca-leaf-ssl.create=0 ok=0 err=-67901 result=5 gst=0 count=1 chain=B28 Test CA
+ca-leaf-ssl-leafiCA.create=0 ok=0 err=-67901 result=5 gst=0 count=1 chain=B28 Test CA
+multi-policy.create=0 ok=1 err=0 result=4 gst=0 count=2 chain=example.test,B28 Test CA
+leaf-only-anchor.create=0 ok=1 err=0 result=4 gst=0 count=2 chain=example.test,B28 Test CA
+legacy.good st=0 r=4
+legacy.expired st=0 r=5
+legacy.expired.cssmrc=-2147409654
+exc.fail.result=5 cookie=1
+exc.reuse.set=1 result=1
 exc.reuse.cookie=1
-exc.clear.set=1
-exc.clear.result=0
+exc.clear.set=0
+exc.clear.result=5
 exc.mismatch.set=0
 exc.garbage.set=1
-exc.good.result=0 cookie=1
-pre.props.count=1
-pre.props[0].keys=error,title title=example.test error=No error.
-pre.result.value=0 details=0 keys=TrustResultDetails,TrustResultValue
-good.props.count=1
+exc.good.result=4 cookie=1
+pre.props.count=2
+pre.props[0].keys=error,title title=example.test error=CSSMERR_TP_NOT_TRUSTED
+pre.props[1].keys=title title=B28 Test CA error=(null)
+pre.result.value=5 details=2 keys=TrustEvaluationDate,TrustResultDetails,TrustResultValue
+good.props.count=2
 good.props[0].keys=error,title title=example.test error=No error.
-good.result.value=0 details=0 keys=TrustResultDetails,TrustResultValue
-badhost.props.count=1
-badhost.props[0].keys=error,title title=example.test error=No error.
-badhost.result.value=0 details=0 keys=TrustResultDetails,TrustResultValue
-expired.props.count=1
-expired.props[0].keys=error,title title=example.test error=No error.
-expired.result.value=0 details=0 keys=TrustResultDetails,TrustResultValue
-untrusted.props.count=1
-untrusted.props[0].keys=error,title title=example.test error=No error.
-untrusted.result.value=0 details=0 keys=TrustResultDetails,TrustResultValue
+good.props[1].keys=title title=B28 Test CA error=(null)
+good.result.value=4 details=2 keys=TrustEvaluationDate,TrustResultDetails,TrustResultValue
+badhost.props.count=2
+badhost.props[0].keys=error,title title=example.test error=Host name mismatch
+badhost.props[1].keys=title title=B28 Test CA error=(null)
+badhost.result.value=5 details=2 keys=TrustEvaluationDate,TrustResultDetails,TrustResultValue
+expired.props.count=2
+expired.props[0].keys=error,title title=example.test error=CSSMERR_TP_CERT_EXPIRED
+expired.props[1].keys=title title=B28 Test CA error=(null)
+expired.result.value=5 details=2 keys=TrustEvaluationDate,TrustResultDetails,TrustResultValue
+untrusted.props.count=2
+untrusted.props[0].keys=error,title title=example.test error=CSSMERR_TP_NOT_TRUSTED
+untrusted.props[1].keys=title title=B28 Test CA error=(null)
+untrusted.result.value=5 details=2 keys=TrustEvaluationDate,TrustResultDetails,TrustResultValue
 summary.ca=B28 Test CA
 summary.leaf=example.test
 summary.self=example.test

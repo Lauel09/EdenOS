@@ -699,15 +699,18 @@ static void evaluate_core(SecTrustRef t) {
         SecCertificateRef c = t->chain[i];
         bool isAnchor = t->chainComplete && i == t->chainCount - 1;
         if (allowExpired || (isAnchor && allowExpiredRoot)) continue;
-        if (epoch < c->notBefore || epoch > c->notAfter) { t->temporalFail = true; break; }
+        if (epoch < c->notBefore || epoch > c->notAfter) {
+            t->temporalFail = true;
+            add_fail(t, i, "TemporalValidity", -2147409654, ERR_CERT_EXPIRED, SUBTYPE_EXPIRED);
+        }
     }
-    if (t->temporalFail) add_fail(t, 0, "TemporalValidity", -2147409654, ERR_CERT_EXPIRED, SUBTYPE_EXPIRED);
     if (!t->chainComplete) {
         SecCertificateRef leaf = t->chainCount > 0 ? t->chain[0] : NULL;
         bool selfIssuedLeaf = leaf && name_equal(leaf->subject, leaf->subjectLen, leaf->issuer, leaf->issuerLen);
         SecCertificateRef last = t->chainCount > 0 ? t->chain[t->chainCount - 1] : NULL;
         bool selfIssuedRoot = last && name_equal(last->subject, last->subjectLen, last->issuer, last->issuerLen);
-        if (selfIssuedLeaf || selfIssuedRoot) add_fail(t, 0, "AnchorTrusted", -2147409622, ERR_NOT_TRUSTED, SUBTYPE_TRUST);
+        CFIndex anchorIx = t->chainCount > 0 ? t->chainCount - 1 : 0;
+        if (selfIssuedLeaf || selfIssuedRoot) add_fail(t, anchorIx, "AnchorTrusted", -2147409622, ERR_NOT_TRUSTED, SUBTYPE_TRUST);
         else add_fail(t, 0, "MissingIntermediate", -2147409622, ERR_CREATE_CHAIN, SUBTYPE_TRUST);
     }
     for (CFIndex i = 1; i < t->chainCount; i++) {
@@ -768,17 +771,67 @@ static void evaluate_core(SecTrustRef t) {
     }
 }
 
+static bool cert_sha1_matches(SecCertificateRef c, CFTypeRef digestVal) {
+    if (!c || !c->der || !digestVal || CFGetTypeID(digestVal) != CFDataGetTypeID()) return false;
+    if (CFDataGetLength((CFDataRef)digestVal) != 20) return false;
+    uint8_t md[20];
+    CC_SHA1(CFDataGetBytePtr(c->der), (uint32_t)CFDataGetLength(c->der), md);
+    return memcmp(md, CFDataGetBytePtr((CFDataRef)digestVal), 20) == 0;
+}
+
+static bool apply_exceptions(struct __SecTrust *t, bool *hasStored) {
+    *hasStored = false;
+    if (!t->exceptions) return false;
+    CFPropertyListRef pl = CFPropertyListCreateWithData(kCFAllocatorDefault, t->exceptions, kCFPropertyListImmutable, NULL, NULL);
+    if (!pl || CFGetTypeID(pl) != CFArrayGetTypeID()) { if (pl) CFRelease(pl); return false; }
+    CFArrayRef arr = (CFArrayRef)pl;
+    *hasStored = CFArrayGetCount(arr) > 0;
+    CFIndex lim = t->chainCount < CFArrayGetCount(arr) ? t->chainCount : CFArrayGetCount(arr);
+    for (CFIndex i = 0; i < lim; i++) {
+        CFTypeRef ev = CFArrayGetValueAtIndex(arr, i);
+        if (!ev || CFGetTypeID(ev) != CFDictionaryGetTypeID()) continue;
+        CFDictionaryRef e = (CFDictionaryRef)ev;
+        CFTypeRef sha = CFDictionaryGetValue(e, CFSTR("SHA1Digest"));
+        if (sha && !cert_sha1_matches(t->chain[i], sha)) continue;
+        int w = 0;
+        for (int r = 0; r < t->failCount[i]; r++) {
+            CFStringRef nm = CFStringCreateWithCString(kCFAllocatorDefault, t->fails[i][r].name, kCFStringEncodingUTF8);
+            CFTypeRef v = nm ? CFDictionaryGetValue(e, nm) : NULL;
+            bool excepted = v && CFGetTypeID(v) == CFBooleanGetTypeID() && !CFBooleanGetValue((CFBooleanRef)v);
+            if (nm) CFRelease(nm);
+            if (!excepted) t->fails[i][w++] = t->fails[i][r];
+        }
+        t->failCount[i] = w;
+    }
+    CFRelease(pl);
+    return true;
+}
+
 static void evaluate_trust(SecTrustRef t) {
     if (t->evaluated) return;
     evaluate_core(t);
     t->evaluated = true;
     t->evalAbsTime = CFAbsoluteTimeGetCurrent();
-    /* Only recoverable failures can be overridden by exceptions (SecPolicyChecks.list). */
-    if (t->evalResult == 5 && t->exceptions && t->chainCount > 0 && t->chain[0]->der) {
-        SecCertificateRef leaf0 = t->chain[0];
-        if (CFDataGetLength(t->exceptions) == CFDataGetLength(leaf0->der) &&
-            memcmp(CFDataGetBytePtr(t->exceptions), CFDataGetBytePtr(leaf0->der), CFDataGetLength(leaf0->der)) == 0) {
-            t->evalResult = 1;
+    bool hasStored = false;
+    if (t->chainCount > 0) apply_exceptions(t, &hasStored);
+    if (t->chainCount > 0) {
+        int bestSubtype = 99;
+        t->evalStatus = 0;
+        bool anyFail = false;
+        for (CFIndex ci = 0; ci < t->chainCount && ci < 16; ci++) {
+            for (int fi = 0; fi < t->failCount[ci]; fi++) {
+                anyFail = true;
+                if (t->fails[ci][fi].subtype < bestSubtype) {
+                    bestSubtype = t->fails[ci][fi].subtype;
+                    t->evalStatus = t->fails[ci][fi].status;
+                }
+            }
+        }
+        if (!anyFail) {
+            t->evalStatus = 0;
+            t->evalResult = (hasStored || (t->options & (1u | 8u | 64u))) ? 1 : 4;
+        } else {
+            t->evalResult = 5;
         }
     }
 }
@@ -787,7 +840,7 @@ bool SecTrustEvaluateWithError(SecTrustRef trust, CFErrorRef *error) {
     if (error) *error = NULL;
     if (!trust) return false;
     evaluate_trust(trust);
-    if (trust->evalStatus == 0 && trust->evalResult == 4) return true;
+    if (trust->evalStatus == 0 && (trust->evalResult == 4 || trust->evalResult == 1)) return true;
     if (error) *error = CFErrorCreate(kCFAllocatorDefault, kCFErrorDomainOSStatus, trust->evalStatus, NULL);
     return false;
 }
@@ -816,7 +869,9 @@ CFAbsoluteTime SecTrustGetVerifyTime(SecTrustRef trust) {
 
 OSStatus SecTrustSetOptions(SecTrustRef trust, SecTrustOptionFlags options) {
     if (!trust) return ERR_PARAM;
-    trust->options = options;
+    uint32_t triggerBits = 1u | 8u | 64u;
+    uint32_t preserved = (options & triggerBits) ? 0 : (trust->options & triggerBits);
+    trust->options = options | preserved;
     trust->evaluated = false;
     return 0;
 }
@@ -840,27 +895,94 @@ static SecCertificateRef trust_leaf_cert(SecTrustRef t) {
 }
 
 CFDataRef SecTrustCopyExceptions(SecTrustRef trust) {
-    if (!trust || !trust->evaluated || trust->evalResult != 5) return NULL;
-    SecCertificateRef leaf = trust_leaf_cert(trust);
-    if (!leaf || !leaf->der) return NULL;
-    return CFDataCreateCopy(kCFAllocatorDefault, leaf->der);
+    if (!trust) return NULL;
+    struct __SecTrust *t = (struct __SecTrust *)trust;
+    CFDataRef savedExceptions = t->exceptions;
+    t->exceptions = NULL;
+    uint32_t savedOptions = t->options;
+    t->options &= ~(1u | 8u | 64u);
+    t->evaluated = false;
+    evaluate_trust(t);
+    CFDataRef result = NULL;
+    if (t->chainCount > 0) {
+        static const char *const checkOrder[] = {
+            "SSLHostname", "TemporalValidity", "KeyUsage", "ExtendedKeyUsage",
+            "BasicConstraintsCA", "BasicConstraintsPathLen",
+            "AnchorTrusted", "MissingIntermediate",
+            "OtherTrustValidityPeriod", "ServerAuthEKU",
+        };
+        CFMutableArrayRef exceptions = CFArrayCreateMutable(kCFAllocatorDefault, (CFIndex)t->chainCount, &kCFTypeArrayCallBacks);
+        if (exceptions) {
+            for (CFIndex ix = 0; ix < t->chainCount; ix++) {
+                CFMutableDictionaryRef exception;
+                if (ix == 0 || t->failCount[ix] > 0) {
+                    exception = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                    if (exception) {
+                        for (size_t oi = 0; oi < sizeof checkOrder / sizeof checkOrder[0]; oi++) {
+                            for (int fi = 0; fi < t->failCount[ix]; fi++) {
+                                if (strcmp(t->fails[ix][fi].name, checkOrder[oi])) continue;
+                                CFStringRef nm = CFStringCreateWithCString(kCFAllocatorDefault, t->fails[ix][fi].name, kCFStringEncodingUTF8);
+                                if (nm) { CFDictionarySetValue(exception, nm, kCFBooleanFalse); CFRelease(nm); }
+                            }
+                        }
+                        SecCertificateRef cert = t->chain[ix];
+                        if (cert && cert->der) {
+                            uint8_t md[20];
+                            CC_SHA1(CFDataGetBytePtr(cert->der), (uint32_t)CFDataGetLength(cert->der), md);
+                            CFDataRef digest = CFDataCreate(kCFAllocatorDefault, md, 20);
+                            if (digest) { CFDictionarySetValue(exception, CFSTR("SHA1Digest"), digest); CFRelease(digest); }
+                        }
+                    }
+                } else {
+                    exception = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+                }
+                if (exception) { CFArrayAppendValue(exceptions, exception); CFRelease(exception); }
+            }
+            while (CFArrayGetCount(exceptions) > 1) {
+                CFIndex lastIx = CFArrayGetCount(exceptions) - 1;
+                CFDictionaryRef last = (CFDictionaryRef)CFArrayGetValueAtIndex(exceptions, lastIx);
+                if (!last || CFGetTypeID(last) != CFDictionaryGetTypeID() || CFDictionaryGetCount(last) > 0) break;
+                CFArrayRemoveValueAtIndex(exceptions, lastIx);
+            }
+            result = CFPropertyListCreateData(kCFAllocatorDefault, exceptions, kCFPropertyListBinaryFormat_v1_0, 0, NULL);
+            CFRelease(exceptions);
+        }
+    }
+    t->exceptions = savedExceptions;
+    t->options = savedOptions;
+    t->evaluated = false;
+    return result;
 }
 
 bool SecTrustSetExceptions(SecTrustRef trust, CFDataRef exceptions) {
     if (!trust) return false;
-    if (!exceptions) {
-        if (trust->exceptions) { CFRelease(trust->exceptions); trust->exceptions = NULL; }
-        trust->evaluated = false;
-        return true;
+    struct __SecTrust *t = (struct __SecTrust *)trust;
+    bool hadStored = t->exceptions != NULL;
+    CFArrayRef parsed = NULL;
+    if (exceptions) {
+        CFPropertyListRef pl = CFPropertyListCreateWithData(kCFAllocatorDefault, exceptions, kCFPropertyListImmutable, NULL, NULL);
+        if (pl && CFGetTypeID(pl) == CFArrayGetTypeID()) parsed = (CFArrayRef)pl;
+        else if (pl) CFRelease(pl);
     }
-    SecCertificateRef leaf = trust_leaf_cert(trust);
-    if (!leaf || !leaf->der) return false;
-    if (CFDataGetLength(exceptions) != CFDataGetLength(leaf->der)) return false;
-    if (memcmp(CFDataGetBytePtr(exceptions), CFDataGetBytePtr(leaf->der), CFDataGetLength(leaf->der)) != 0) return false;
-    if (trust->exceptions) CFRelease(trust->exceptions);
-    trust->exceptions = CFDataCreateCopy(kCFAllocatorDefault, exceptions);
-    trust->evaluated = false;
-    return trust->exceptions != NULL;
+    if (parsed) {
+        if (t->exceptions) CFRelease(t->exceptions);
+        t->exceptions = CFDataCreateCopy(kCFAllocatorDefault, exceptions);
+        t->evaluated = false;
+        bool valid = false;
+        SecCertificateRef leaf = trust_leaf_cert(t);
+        if (leaf && CFArrayGetCount(parsed) > 0) {
+            CFTypeRef e0 = CFArrayGetValueAtIndex(parsed, 0);
+            if (e0 && CFGetTypeID(e0) == CFDictionaryGetTypeID()) {
+                CFTypeRef sha = CFDictionaryGetValue((CFDictionaryRef)e0, CFSTR("SHA1Digest"));
+                valid = sha && cert_sha1_matches(leaf, sha);
+            }
+        }
+        CFRelease(parsed);
+        return valid;
+    }
+    if (t->exceptions) { CFRelease(t->exceptions); t->exceptions = NULL; }
+    t->evaluated = false;
+    return !hadStored;
 }
 
 OSStatus SecTrustSetSignedCertificateTimestamps(SecTrustRef trust, CFArrayRef sctArray) {
@@ -968,14 +1090,80 @@ static CFStringRef cert_title(SecCertificateRef cert) {
     return CFStringCreateWithCString(kCFAllocatorDefault, "", kCFStringEncodingUTF8);
 }
 
-static const char *trust_error_string(SecTrustRef t) {
-    if (!t->evaluated || (t->evalStatus == 0 && (t->evalResult == 4 || t->evalResult == 1))) return "No error.";
-    switch (t->evalStatus) {
-    case ERR_NOT_TRUSTED: return "CSSMERR_TP_NOT_TRUSTED";
-    case ERR_CREATE_CHAIN: return "Unable to build chain to root certificate.";
-    case ERR_NAME_MISMATCH: return "Hostname mismatch.";
-    case ERR_CERT_EXPIRED:
-    case ERR_CERT_NOT_YET: return "One or more certificates have expired or are not valid yet.";
+static int cssm_priority(int code) {
+    switch (code) {
+    case -2147409652: case -2147408842: return 1;
+    case -2147408894: case -2147408840: case -2147408841:
+    case -2147408892: case -2147409643: case -2147408895: return 2;
+    case -2147409654: return 3;
+    case -2147409622: case -2147408849: return 4;
+    default: return 5;
+    }
+}
+
+static int trust_cssm_code(struct __SecTrust *t) {
+    if (!t->evaluated || t->evalResult == 1 || t->evalResult == 4) return 0;
+    static const char *const codeOrder[] = {
+        "SSLHostname", "TemporalValidity", "KeyUsage", "ExtendedKeyUsage",
+        "BasicConstraintsCA", "BasicConstraintsPathLen",
+        "AnchorTrusted", "MissingIntermediate",
+        "ServerAuthEKU", "OtherTrustValidityPeriod",
+    };
+    int bestCode = 0;
+    int bestPri = 0xFF;
+    for (CFIndex ci = 0; ci < t->chainCount && ci < 16; ci++) {
+        if (t->failCount[ci] == 0) continue;
+        CFMutableDictionaryRef checkdict = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        if (!checkdict) continue;
+        for (size_t oi = 0; oi < sizeof codeOrder / sizeof codeOrder[0]; oi++) {
+            for (int fi = 0; fi < t->failCount[ci]; fi++) {
+                if (strcmp(t->fails[ci][fi].name, codeOrder[oi])) continue;
+                CFStringRef nm = CFStringCreateWithCString(kCFAllocatorDefault, t->fails[ci][fi].name, kCFStringEncodingUTF8);
+                if (nm) { CFDictionarySetValue(checkdict, nm, kCFBooleanFalse); CFRelease(nm); }
+            }
+        }
+        const void *keys[8];
+        CFIndex nkeys = CFDictionaryGetCount(checkdict);
+        if (nkeys > 8) nkeys = 8;
+        CFDictionaryGetKeysAndValues(checkdict, keys, NULL);
+        for (CFIndex ki = 0; ki < nkeys; ki++) {
+            char buf[96];
+            if (!CFStringGetCString((CFStringRef)keys[ki], buf, sizeof buf, kCFStringEncodingUTF8)) continue;
+            int code = (int)t->evalStatus;
+            for (int fi = 0; fi < t->failCount[ci]; fi++) {
+                if (!strcmp(t->fails[ci][fi].name, buf)) { code = t->fails[ci][fi].cssmCode; break; }
+            }
+            int pri = cssm_priority(code);
+            if (pri < bestPri) { bestPri = pri; bestCode = code; }
+        }
+        CFRelease(checkdict);
+        if (bestPri == 1) break;
+    }
+    return bestCode;
+}
+
+static const char *trust_error_string(SecTrustRef trust) {
+    struct __SecTrust *t = (struct __SecTrust *)trust;
+    if (!t->evaluated) return "No error.";
+    switch (trust_cssm_code(t)) {
+    case 0: return "No error.";
+    case -2147409654: return "CSSMERR_TP_CERT_EXPIRED";
+    case -2147409622: return "CSSMERR_TP_NOT_TRUSTED";
+    case -2147408896: return "Host name mismatch";
+    case -2147408889: return "Invalid Extended Key Usage for policy";
+    case -2147409651: return "CSSMERR_TP_CERT_SUSPENDED";
+    case -2147408890: return "Invalid Key Usage for policy";
+    case -2147408893: return "Invalid BasicConstraints.CA";
+    case -2147408887: return "PathLengthConstraint exceeded";
+    case -2147409652: return "CSSMERR_TP_CERT_REVOKED";
+    case -2147408842: return "Trust Setting: deny";
+    case -2147408894: return "Basic Constraints extension required per policy, but not present";
+    case -2147408840: return "Unknown critical Qualified Cert Statement ID";
+    case -2147408841: return "Invalid empty SubjectName";
+    case -2147408892: return "Invalid Authority Key ID";
+    case -2147409643: return "CSSMERR_TP_INVALID_CERTIFICATE";
+    case -2147408895: return "Non-understood extension with Critical flag true";
+    case -2147408849: return "Illegal cert chain length for Code Signing";
     default: return "Policy requirements not met.";
     }
 }
@@ -984,7 +1172,7 @@ CFArrayRef SecTrustCopyProperties(SecTrustRef trust) {
     if (!trust) return NULL;
     struct __SecTrust *t = (struct __SecTrust *)trust;
     if (t->magic != SEC_MAGIC_TRUST && CFGetTypeID(trust) != SecTrustGetTypeID()) return NULL;
-    build_chain(trust);
+    evaluate_trust(t);
     CFMutableArrayRef out = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
     if (!out) return NULL;
     CFIndex n = t->chainCount > 0 ? t->chainCount : 0;
@@ -2591,7 +2779,8 @@ OSStatus SecTrustGetResult(SecTrustRef trust, SecTrustResultType *result, CFArra
     if (!trust) return ERR_PARAM;
     struct __SecTrust *t = (struct __SecTrust *)trust;
     if (t->magic != SEC_MAGIC_TRUST && CFGetTypeID(trust) != SecTrustGetTypeID()) return ERR_PARAM;
-    if (result) *result = (SecTrustResultType)(t->evaluated ? t->evalResult : 0);
+    evaluate_trust(t);
+    if (result) *result = (SecTrustResultType)t->evalResult;
     if (certChain) {
         build_chain(t);
         CFMutableArrayRef a = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
@@ -2617,7 +2806,7 @@ OSStatus SecTrustGetCssmResult(SecTrustRef trust, CSSM_TP_VERIFY_CONTEXT_RESULT_
 OSStatus SecTrustGetCssmResultCode(SecTrustRef trust, OSStatus *resultCode) {
     if (!trust || !resultCode) return ERR_PARAM;
     struct __SecTrust *t = (struct __SecTrust *)trust;
-    *resultCode = t->evaluated ? t->evalStatus : 0;
+    *resultCode = t->evaluated ? trust_cssm_code(t) : 0;
     return 0;
 }
 
