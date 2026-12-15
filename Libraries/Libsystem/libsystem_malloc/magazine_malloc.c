@@ -810,8 +810,11 @@ szone_good_size(szone_t *szone, size_t size)
 
 	// Check for integer overflow on the size, since unlike the two cases above,
 	// there is no upper bound on allocation size at this point.
-	if (size > round_page_quanta(size)) {
-		return (size_t)(-1LL);
+	size_t rounded = round_page_quanta(size);
+	if (rounded < size) {
+		// Rounding overflowed: the host returns the size unchanged
+		// (tools/tests/C187-probe, sizes near SIZE_MAX).
+		return size;
 	}
 
 #if DEBUG_MALLOC
@@ -822,7 +825,7 @@ szone_good_size(szone_t *szone, size_t size)
 		malloc_report(ASL_LEVEL_INFO, "szone_good_size() invariant broken %y\n", size);
 	}
 #endif
-	return round_page_quanta(size);
+	return rounded;
 }
 
 boolean_t
