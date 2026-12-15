@@ -412,7 +412,7 @@ if [ "$PATHMODE" = cold ]; then
     cold_prep
     note "boot: GATE_MODE=$MODE smp=$SMP timeout=${TS}s boot_args=${BA:-<none>} extra_qemu=${EQ:-<none>} qmp=${QMP:-<none>}"
     ( cd "$ROOT" && GATE_OUT="$OUT" GATE_MODE="$MODE" GATE_SYSROOT="$CLONE" GATE_BOOT_ARGS="$BA" \
-        GATE_SMP="$SMP" GATE_TIMEOUT_S="$TS" GATE_DRIVER_TIMEOUT_S="$TS" \
+        GATE_SMP="$SMP" GATE_TIMEOUT_S="$TS" GATE_DRIVER_TIMEOUT_S="$TS" GATE_CMD_TIMEOUT_S="$TS" \
         GATE_HFS_FREE_MB="$HF" \
         GATE_EXTRA_QEMU="$EQ" GATE_QMP_SCRIPT="$QMP" \
         sh tools/tests/A64-gate-boot.sh ) > "$OUT/gate-boot.log" 2>&1

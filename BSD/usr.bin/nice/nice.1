@@ -1,0 +1,49 @@
+.Dd December 15, 2026
+.Dt NICE 1
+.Os
+.Sh NAME
+.Nm nice
+.Nd execute a utility with an altered scheduling priority
+.Sh SYNOPSIS
+.Nm
+.Op Fl n Ar increment
+.Ar utility
+.Op Ar argument ...
+.Nm
+.Op Fl Ar increment
+.Ar utility
+.Op Ar argument ...
+.Sh DESCRIPTION
+.Nm
+runs
+.Ar utility
+at a lower scheduling priority.
+The priority is raised by
+.Ar increment
+(default 10), a value from -20 (highest priority) to 20 (lowest).
+Only the superuser may specify a negative increment.
+.Pp
+The options are as follows:
+.Bl -tag -width Ds
+.It Fl n Ar increment
+Use
+.Ar increment
+as the priority adjustment.
+.It Fl Ar increment
+Legacy form of
+.Fl n Ar increment .
+.El
+.Pp
+The exit status of
+.Nm
+is the exit status of
+.Ar utility ,
+127 if it could not be executed, or 1 on a usage error.
+.Sh EXAMPLES
+.Bl -tag -width Ds
+.It Li "nice -n 5 make"
+Build at a lower priority.
+.El
+.Sh SEE ALSO
+.Xr renice 8 ,
+.Xr setpriority 2

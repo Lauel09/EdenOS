@@ -1,0 +1,24 @@
+B51-HOST machine arm64
+B51-HOST os 26.0
+B51-HOST brew-prefix /opt/homebrew
+B51-HOST brew-version Homebrew 7.0.21-67-gad2b960
+B51-HOST rg-version ripgrep 16.0.0
+B51-HOST clt-clang yes
+B51-HOST sdk yes
+B51-FIX n 1:alpha foo|3:gamma foo bar|
+B51-FIX count 2|
+B51-FIX files a.txt|b.c|
+B51-FIX word alpha foo|gamma foo bar|
+B51-FIX icase alpha foo|
+B51-FIX glob ./b.c:int foo;|
+B51-FIX invert beta bar|
+B51-FIX noheading ./a.txt:1:alpha foo|./a.txt:3:gamma foo bar|./b.c:1:int foo;|./c.md:1:foo|
+B51-FIX rc-nomatch 1
+B51-FIX rc-badregex 2
+B51-NICE inc5 5
+B51-NICE default 10
+B51-NICE usage-rc 1
+B51-NICE badinc-rc 1
+B51-NICE notfound-rc 127
+B51-NICE zero-rc 0
+B51-DONE
