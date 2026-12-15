@@ -61,6 +61,8 @@ xpc_array_set_value(xpc_object_t xarray, size_t index, xpc_object_t value)
 	size_t i;
 
 	xo = xarray;
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_ARRAY)
+		return;
 	arr = &xo->xo_array;
 	i = 0;
 
@@ -93,6 +95,8 @@ xpc_array_append_value(xpc_object_t xarray, xpc_object_t value)
 	struct xpc_array_head *arr;
 	
 	xo = xarray;
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_ARRAY)
+		return;
 	arr = &xo->xo_array;
 
 	TAILQ_INSERT_TAIL(arr, (struct xpc_object *)value, xo_link);
@@ -109,6 +113,8 @@ xpc_array_get_value(xpc_object_t xarray, size_t index)
 	size_t i;
 
 	xo = xarray;
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_ARRAY)
+		return (NULL);
 	arr = &xo->xo_array;
 	i = 0;
 
@@ -129,6 +135,8 @@ xpc_array_get_count(xpc_object_t xarray)
 	struct xpc_object *xo;
 
 	xo = xarray;
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_ARRAY)
+		return (0);
 	return (xo->xo_size);
 }
 
@@ -375,6 +383,8 @@ xpc_array_apply(xpc_object_t xarray, xpc_array_applier_t applier)
 
 	i = 0;
 	xo = xarray;
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_ARRAY)
+		return (false);
 	arr = &xo->xo_array;
 
 	TAILQ_FOREACH(xotmp, arr, xo_link) {
