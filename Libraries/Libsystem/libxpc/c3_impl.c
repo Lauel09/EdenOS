@@ -237,12 +237,12 @@ typedef bool (*c3_dict_applier_f_t)(const char *, xpc_object_t, void *);
 bool
 xpc_array_apply_f(xpc_object_t xarray, void *context, c3_array_applier_f_t applier)
 {
-	struct xpc_object *xo = xarray, *xotmp;
-	size_t i = 0;
+	struct xpc_object *xo = xarray;
+	size_t i;
 	if (xo == NULL || applier == NULL)
 		return false;
-	TAILQ_FOREACH(xotmp, &xo->xo_array, xo_link)
-		(void)applier(i++, xotmp, context);
+	for (i = 0; i < xo->xo_size; i++)
+		(void)applier(i, xo->xo_array.items[i], context);
 	return false; /* host probe: applier's bool return is ignored */
 }
 
@@ -262,20 +262,14 @@ xpc_dictionary_apply_f(xpc_object_t xdict, void *context, c3_dict_applier_f_t ap
 void
 xpc_array_set_pointer(xpc_object_t xarray, size_t index, void *pointer)
 {
-	xpc_object_t obj = pointer ? xpc_pointer_create(pointer, 0) : NULL;
 	struct xpc_object *xo = xarray, *cur;
-	size_t i = 0;
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_ARRAY)
 		return;
-	TAILQ_FOREACH(cur, &xo->xo_array, xo_link) {
-		if (i++ == index) {
-			cur->xo_xpc_type = _XPC_TYPE_POINTER;
-			cur->xo_u.ptr = (uintptr_t)pointer;
-			return;
-		}
-	}
-	/* host aborts out-of-range; ravyn no-ops (documented divergence) */
-	(void)obj;
+	if (index >= xo->xo_size)
+		return; /* host aborts; ravyn no-ops (documented divergence) */
+	cur = xo->xo_array.items[index];
+	cur->xo_xpc_type = _XPC_TYPE_POINTER;
+	cur->xo_u.ptr = (uintptr_t)pointer;
 }
 
 void *

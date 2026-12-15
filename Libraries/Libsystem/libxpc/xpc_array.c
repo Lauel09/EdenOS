@@ -36,10 +36,10 @@ xpc_array_create(const xpc_object_t *objects, size_t count)
 {
 	struct xpc_object *xo;
 	size_t i;
-	xpc_u val;
+	xpc_u val = { 0 };
 
 	xo = _xpc_prim_create(_XPC_TYPE_ARRAY, val, 0);
-	
+
 	for (i = 0; i < count; i++)
 		xpc_array_append_value(xo, objects[i]);
 
@@ -56,50 +56,46 @@ xpc_array_create_empty(void)
 void
 xpc_array_set_value(xpc_object_t xarray, size_t index, xpc_object_t value)
 {
-	struct xpc_object *xo, *xotmp, *xotmp2;
-	struct xpc_array_head *arr;
-	size_t i;
+	struct xpc_object *xo, *old;
 
 	xo = xarray;
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_ARRAY)
 		return;
-	arr = &xo->xo_array;
-	i = 0;
 
 	if (index == XPC_ARRAY_APPEND)
 		return xpc_array_append_value(xarray, value);
 
-	if (index >= (size_t)xo->xo_size)
+	if (index >= xo->xo_size)
 		return;
 
-	TAILQ_FOREACH_SAFE(xotmp, arr, xo_link, xotmp2) {
-		if (i++ == index) {
-			xpc_retain(value);
-			/* TAILQ_INSERT_BEFORE has the same argument order
-			 * in macOS and FreeBSD queue.h; INSERT_AFTER does
-			 * not (head, elm, listelm) vs (head, listelm, elm),
-			 * which corrupted the list in the guest. */
-			TAILQ_INSERT_BEFORE(xotmp,
-			    (struct xpc_object *)value, xo_link);
-			TAILQ_REMOVE(arr, xotmp, xo_link);
-			xpc_release(xotmp);
-			break;
-		}
-	}
+	xpc_retain(value);
+	old = xo->xo_array.items[index];
+	xo->xo_array.items[index] = value;
+	xpc_release(old);
 }
 	
 void
 xpc_array_append_value(xpc_object_t xarray, xpc_object_t value)
 {
 	struct xpc_object *xo;
-	struct xpc_array_head *arr;
-	
+	struct xpc_array_state *arr;
+	struct xpc_object **items;
+	size_t cap;
+
 	xo = xarray;
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_ARRAY)
 		return;
 	arr = &xo->xo_array;
 
-	TAILQ_INSERT_TAIL(arr, (struct xpc_object *)value, xo_link);
+	if (xo->xo_size == arr->capacity) {
+		cap = arr->capacity == 0 ? 8 : arr->capacity * 2;
+		items = realloc(arr->items, cap * sizeof(*items));
+		if (items == NULL)
+			return;
+		arr->items = items;
+		arr->capacity = cap;
+	}
+	arr->items[xo->xo_size] = value;
 	xpc_retain(value);
 	xo->xo_size++;
 }
@@ -108,25 +104,14 @@ xpc_array_append_value(xpc_object_t xarray, xpc_object_t value)
 xpc_object_t
 xpc_array_get_value(xpc_object_t xarray, size_t index)
 {
-	struct xpc_object *xo, *xotmp;
-	struct xpc_array_head *arr;
-	size_t i;
+	struct xpc_object *xo;
 
 	xo = xarray;
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_ARRAY)
 		return (NULL);
-	arr = &xo->xo_array;
-	i = 0;
-
 	if (index >= xo->xo_size)
 		return (NULL);
-	
-	TAILQ_FOREACH(xotmp, arr, xo_link) {
-		if (i++ == index)
-			return (xotmp);
-	}
-
-	return (NULL);
+	return (xo->xo_array.items[index]);
 }
 
 size_t
@@ -377,18 +362,15 @@ xpc_array_dup_fd(xpc_object_t array, size_t index)
 bool
 xpc_array_apply(xpc_object_t xarray, xpc_array_applier_t applier)
 {
-	struct xpc_object *xo, *xotmp;
-	struct xpc_array_head *arr;
+	struct xpc_object *xo;
 	size_t i;
 
-	i = 0;
 	xo = xarray;
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_ARRAY)
 		return (false);
-	arr = &xo->xo_array;
 
-	TAILQ_FOREACH(xotmp, arr, xo_link) {
-		if (!applier(i++, xotmp))
+	for (i = 0; i < xo->xo_size; i++) {
+		if (!applier(i, xo->xo_array.items[i]))
 			return (false);
 	}
 

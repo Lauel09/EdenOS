@@ -203,9 +203,6 @@ _xpc_prim_create_flags(int type, xpc_u value, size_t size, uint16_t flags)
 	if (type == _XPC_TYPE_DICTIONARY)
 		TAILQ_INIT(&xo->xo_dict);
 
-	if (type == _XPC_TYPE_ARRAY)
-		TAILQ_INIT(&xo->xo_array);
-
 	return (xo);
 }
 
@@ -817,16 +814,19 @@ xpc_hash(xpc_object_t obj)
 		    xpc_data_get_length(obj)));
 
 	case _XPC_TYPE_DICTIONARY:
+		/* Host probe C167: the hash is the sum of the value hashes;
+		 * keys do not contribute (dict {a:1} == array [1]). */
 		xpc_dictionary_apply(obj, ^(const char *k, xpc_object_t v) {
-			hash ^= xpc_data_hash((const uint8_t *)k, strlen(k));
-			hash ^= xpc_hash(v);
+			(void)k;
+			hash += xpc_hash(v);
 			return ((bool)true);
 		});
 		return (hash);
 
 	case _XPC_TYPE_ARRAY:
 		xpc_array_apply(obj, ^(size_t idx, xpc_object_t v) {
-			hash ^= xpc_hash(v);
+			(void)idx;
+			hash += xpc_hash(v);
 			return ((bool)true);
 		});
 		return (hash);

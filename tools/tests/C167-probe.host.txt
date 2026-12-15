@@ -1,0 +1,61 @@
+C167 rt_null: otype=null ctype=null id=1 eq=1 eqr=1 heq=1
+C167 rt_bool_true: otype=bool ctype=bool id=1 eq=1 eqr=1 heq=1
+C167 rt_bool_false: otype=bool ctype=bool id=1 eq=1 eqr=1 heq=1
+C167 rt_int64_neg: otype=int64 ctype=int64 id=1 eq=1 eqr=1 heq=1 h=001aeb8e0d67d674 hc=001aeb8e0d67d674
+C167 rt_int64_zero: otype=int64 ctype=int64 id=1 eq=1 eqr=1 heq=1 h=0000000000001505 hc=0000000000001505
+C167 rt_int64_max: otype=int64 ctype=int64 id=1 eq=1 eqr=1 heq=1 h=001aed24e3f2edfd hc=001aed24e3f2edfd
+C167 rt_int64_min: otype=int64 ctype=int64 id=1 eq=1 eqr=1 heq=1 h=0000000000001505 hc=0000000000001505
+C167 rt_uint64_max: otype=uint64 ctype=uint64 id=1 eq=1 eqr=1 heq=1 h=001aed24e3f2ee7d hc=001aed24e3f2ee7d
+C167 rt_double: otype=double ctype=double id=1 eq=1 eqr=1 heq=1 h=0000000000001505 hc=0000000000001505
+C167 rt_double_nan: otype=double ctype=double id=1 eq=0 eqr=0 heq=1 h=0000000000001505 hc=0000000000001505
+C167 rt_double_negzero: otype=double ctype=double id=1 eq=1 eqr=1 heq=1 h=0000000000001505 hc=0000000000001505
+C167 rt_double_bits: otype=double ctype=double id=1 eq=1 eqr=1 heq=1 h=001ae85dbb151969 hc=001ae85dbb151969
+C167 rt_date: otype=date ctype=date id=1 eq=1 eqr=1 heq=1 h=001ae3ecd0106438 hc=001ae3ecd0106438
+C167 rt_date_neg: otype=date ctype=date id=1 eq=1 eqr=1 heq=1 h=001aed24e3f2ee7d hc=001aed24e3f2ee7d
+C167 rt_string_empty: otype=string ctype=string id=1 eq=1 eqr=1 heq=1 h=0000000000001505 hc=0000000000001505
+C167 rt_string_utf8: otype=string ctype=string id=1 eq=1 eqr=1 heq=1 h=79de3ab80bb713b2 hc=79de3ab80bb713b2
+C167 rt_string_long: otype=string ctype=string id=1 eq=1 eqr=1 heq=1 h=6b9d2aa22396e669 hc=6b9d2aa22396e669
+C167 rt_data_empty: otype=data ctype=data id=1 eq=1 eqr=1 heq=1 h=0000000000000000 hc=0000000000000000
+C167 rt_data_nul: otype=data ctype=data id=1 eq=1 eqr=1 heq=1 h=000000000002b606 hc=000000000002b606
+C167 rt_data_big: otype=data ctype=data id=1 eq=1 eqr=1 heq=1 h=f720abfaa5e5662f hc=f720abfaa5e5662f
+C167 rt_uuid: otype=uuid ctype=uuid id=1 eq=1 eqr=1 heq=1 h=3c5d208b955c637d hc=3c5d208b955c637d
+C167 rt_uuid_nul: otype=uuid ctype=uuid id=1 eq=1 eqr=1 heq=1 h=0000000000596a68 hc=0000000000596a68
+C167 rt_array_empty: otype=array ctype=array id=0 eq=1 eqr=1 heq=1 h=0000000000000000 hc=0000000000000000
+C167 rt_array_mixed: otype=array ctype=array id=0 eq=1 eqr=1 heq=1 h=000000000b8e30d3 hc=000000000b8e30d3
+C167 rt_dict_empty: otype=dictionary ctype=dictionary id=0 eq=1 eqr=1 heq=1 h=0000000000000000 hc=0000000000000000
+C167 rt_dict_hashable: otype=dictionary ctype=dictionary id=0 eq=1 eqr=1 heq=1 h=001af377ec99db8b hc=001af377ec99db8b
+C167 rt_dict_nested: otype=dictionary ctype=dictionary id=0 eq=1 eqr=1 heq=1
+C167 rt_dict_deep: otype=dictionary ctype=dictionary id=0 eq=1 eqr=1 heq=1 h=00000000005415f0 hc=00000000005415f0
+C167 rt_fd: otype=fd ctype=fd id=0 eq=0 eqr=0 heq=1
+C167 eq_int_uint: eq=0 eqr=0 h1=000000000002b5a6 h2=000000000002b5a6
+C167 eq_int_bool: eq=0
+C167 eq_double_int: eq=0
+C167 eq_nan_same_obj: eq=0 eq_copy=0
+C167 eq_nan_two: eq=0
+C167 eq_negzero: eq=1 eqr=1 h1=0000000000001505 h2=0000000000001505
+C167 eq_string_data: eq=0
+C167 eq_string_utf8: eq=1
+C167 eq_dict_order: eq=1 eqr=1
+C167 eq_dict_diffkey: eq=0
+C167 eq_dict_missing: eq=0
+C167 eq_array_order: eq=0
+C167 eq_null_xpcnull: eq=0 eqr=0
+C167 eq_fd_copy: eq=0 eqr=0
+C167 eq_self_nan_container: eq_self=0 eq_copy=0
+C167 eq_int_date: eq=0
+C167 hash_dict_order: heq=1 h=0000000000056b4d h2=0000000000056b4d
+C167 hash_dict_keys: heq=1 h=0000000000056b4d h2=0000000000056b4d
+C167 hash_array_order: heq=1 h=0000000000056b4d h2=0000000000056b4d
+C167 hash_array_dict_same: heq=1 harr=0000000000056b4d hdict=0000000000056b4d
+C167 hash_scalars_zero: int=0000000000001505 uint=0000000000001505 dbl=0000000000001505 date=0000000000001505 str=0000000000001505 data=0000000000000000
+C167 hash_bool_relations: t_ne_f=1 t_eq_arr=1 t_eq_dict=1
+C167 hash_null_relations: ne_int=1 n_eq_arr=1 n_eq_dict=1
+C167 hash_string_data: str=000000000b885c8b data=000000000b885c8b
+C167 hash_string_data_empty: str=0000000000001505 data=0000000000000000
+C167 hash_data_interior_nul: nul1=000000000002b606 nul2=000000000002b606 full=000000000b885c8b
+C167 hash_data_big: h=f720abfaa5e5662f h_nul=f720abfaa5e5662f h_last=f720abfaa5e5662f
+C167 hash_empty: arr=0000000000000000 dict=0000000000000000
+C167 copy_elem_identity: str_id=1 arr_id=0 eq=1
+C167 copy_string_identity: id=1 eq=1
+C167 copy_data_identity: id=1 eq=1
+C167-END cases=60

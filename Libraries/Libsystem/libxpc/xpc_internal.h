@@ -104,7 +104,15 @@ struct xpc_resource;
 struct xpc_credentials;
 
 TAILQ_HEAD(xpc_dict_head, xpc_dict_pair);
-TAILQ_HEAD(xpc_array_head, xpc_object);
+
+/* Array membership is a heap vector, not a TAILQ threaded through the
+ * elements: one object may live in several arrays at once (the host
+ * retains, it does not relink), and a per-object link cannot represent
+ * that.  count is xo_size. */
+struct xpc_array_state {
+	struct xpc_object **items;
+	size_t capacity;
+};
 
 typedef void *xpc_port_t;
 typedef void (*xpc_transport_init_t)();
@@ -124,7 +132,7 @@ typedef dispatch_source_t (*xpc_transport_create_source)(xpc_port_t,
 
 typedef union {
 	struct xpc_dict_head dict;
-	struct xpc_array_head array;
+	struct xpc_array_state array;
 	uint64_t ui;
 	int64_t i;
 	char *str;

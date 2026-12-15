@@ -77,17 +77,13 @@ xpc_dictionary_destroy(struct xpc_object *dict)
 }
 
 static void
-xpc_array_destroy(struct xpc_object *dict)
+xpc_array_destroy(struct xpc_object *array)
 {
-	struct xpc_object *p, *ptmp;
-	struct xpc_array_head *head;
+	size_t i;
 
-	head = &dict->xo_array;
-
-	TAILQ_FOREACH_SAFE(p, head, xo_link, ptmp) {
-		TAILQ_REMOVE(head, p, xo_link);
-		xpc_release(p);
-	}
+	for (i = 0; i < array->xo_size; i++)
+		xpc_release(array->xo_array.items[i]);
+	free(array->xo_array.items);
 }
 
 static int
