@@ -175,11 +175,18 @@ mpack2xpc_extension_r(int8_t type, const char *data, size_t len,
 		return (_xpc_prim_create_flags(_XPC_TYPE_ENDPOINT, val, 0,
 		    _XPC_ENDPOINT_OWNS_PORT));
 	case XPC_MPACK_EXT_MACH_SEND:
-		return (_xpc_prim_create(_XPC_TYPE_MACH_SEND, val, 0));
 	case XPC_MPACK_EXT_MACH_SEND_ONCE:
-		return (_xpc_prim_create(_XPC_TYPE_MACH_SEND_ONCE, val, 0));
-	case XPC_MPACK_EXT_MACH_RECV:
-		return (_xpc_prim_create(_XPC_TYPE_MACH_RECV, val, 0));
+	case XPC_MPACK_EXT_MACH_RECV: {
+		/* The received right is owned by the object. */
+		xpc_object_t xo;
+		int xt = type == XPC_MPACK_EXT_MACH_SEND ? _XPC_TYPE_MACH_SEND :
+		    type == XPC_MPACK_EXT_MACH_SEND_ONCE ? _XPC_TYPE_MACH_SEND_ONCE :
+		    _XPC_TYPE_MACH_RECV;
+		xo = _xpc_prim_create(xt, val, 0);
+		if (xo != NULL)
+			((struct xpc_object *)xo)->xo_flags |= _XPC_PORT_OWNS;
+		return xo;
+	}
 	case XPC_MPACK_EXT_FD:
 		return (_xpc_prim_create(_XPC_TYPE_FD, val, 0));
 	}
@@ -557,12 +564,13 @@ xpc_dictionary_set_mach_recv(xpc_object_t xdict, const char *key,
     mach_port_t port)
 {
 	struct xpc_object *xotmp;
-	xpc_u val;
 
-	val.port = port;
-	xotmp = _xpc_prim_create(_XPC_TYPE_MACH_RECV, val, 0);
-
-	xpc_dictionary_set_value(xdict, key, xotmp);
+	/* The receive right is moved into the object (host probe C136). */
+	xotmp = (struct xpc_object *)xpc_mach_recv_create(port);
+	if (xotmp != NULL) {
+		xpc_dictionary_set_value(xdict, key, xotmp);
+		xpc_release(xotmp);
+	}
 }
 
 void
@@ -570,12 +578,13 @@ xpc_dictionary_set_mach_send(xpc_object_t xdict, const char *key,
     mach_port_t port)
 {
 	struct xpc_object *xotmp;
-	xpc_u val;
 
-	val.port = port;
-	xotmp = _xpc_prim_create(_XPC_TYPE_MACH_SEND, val, 0);
-
-	xpc_dictionary_set_value(xdict, key, xotmp);
+	/* A send right is copied into the object (host probe C136). */
+	xotmp = (struct xpc_object *)xpc_mach_send_create(port);
+	if (xotmp != NULL) {
+		xpc_dictionary_set_value(xdict, key, xotmp);
+		xpc_release(xotmp);
+	}
 }
 
 mach_port_t

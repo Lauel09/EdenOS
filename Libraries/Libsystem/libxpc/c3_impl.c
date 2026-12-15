@@ -381,7 +381,18 @@ c3_prim_port(int type, mach_port_t port)
 xpc_object_t
 xpc_mach_send_create(mach_port_t port)
 {
-	return c3_prim_port(_XPC_TYPE_MACH_SEND, port);
+	xpc_object_t xo;
+
+	/* Host probe C136: creating a send object mints a send right (the
+	 * caller keeps its own); get_right is borrowed, copy_right mints. */
+	if (port != MACH_PORT_NULL &&
+	    mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_SEND,
+	    1) != KERN_SUCCESS)
+		port = MACH_PORT_NULL;
+	xo = c3_prim_port(_XPC_TYPE_MACH_SEND, port);
+	if (xo != NULL && port != MACH_PORT_NULL)
+		((struct xpc_object *)xo)->xo_flags |= _XPC_PORT_OWNS;
+	return xo;
 }
 
 xpc_object_t
@@ -395,64 +406,108 @@ mach_port_t
 xpc_mach_send_copy_right(xpc_object_t object)
 {
 	struct xpc_object *xo = object;
-	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_MACH_SEND)
+
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_MACH_SEND ||
+	    xo->xo_port == MACH_PORT_NULL)
 		return MACH_PORT_NULL;
-	return xo->xo_u.port; /* no new right minted (documented) */
+	if (mach_port_mod_refs(mach_task_self(), xo->xo_port,
+	    MACH_PORT_RIGHT_SEND, 1) != KERN_SUCCESS)
+		return MACH_PORT_NULL;
+	return xo->xo_port;
 }
 
 mach_port_t
 xpc_mach_send_get_right(xpc_object_t object)
 {
-	return xpc_mach_send_copy_right(object);
+	struct xpc_object *xo = object;
+
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_MACH_SEND)
+		return MACH_PORT_NULL;
+	return xo->xo_port; /* borrowed (host probe C136: no ref minted) */
 }
 
 xpc_object_t
 xpc_mach_send_once_create(mach_port_t port)
 {
-	return c3_prim_port(_XPC_TYPE_MACH_SEND_ONCE, port);
+	xpc_object_t xo = c3_prim_port(_XPC_TYPE_MACH_SEND_ONCE, port);
+
+	/* A send-once right cannot be copied: the object takes ownership. */
+	if (xo != NULL && port != MACH_PORT_NULL)
+		((struct xpc_object *)xo)->xo_flags |= _XPC_PORT_OWNS;
+	return xo;
 }
 
 mach_port_t
 xpc_mach_send_once_extract_right(xpc_object_t object)
 {
 	struct xpc_object *xo = object;
+	mach_port_t port;
+
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_MACH_SEND_ONCE)
 		return MACH_PORT_NULL;
-	return xo->xo_u.port;
+	port = xo->xo_port;
+	xo->xo_port = MACH_PORT_NULL;
+	xo->xo_flags &= ~_XPC_PORT_OWNS;
+	return port;
+}
+
+mach_port_t
+xpc_mach_send_extract_right(xpc_object_t object)
+{
+	struct xpc_object *xo = object;
+	mach_port_t port;
+
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_MACH_SEND)
+		return MACH_PORT_NULL;
+	port = xo->xo_port;
+	xo->xo_port = MACH_PORT_NULL;
+	xo->xo_flags &= ~_XPC_PORT_OWNS;
+	return port;
 }
 
 xpc_object_t
 xpc_mach_recv_create(mach_port_t port)
 {
-	return c3_prim_port(_XPC_TYPE_MACH_RECV, port);
+	xpc_object_t xo = c3_prim_port(_XPC_TYPE_MACH_RECV, port);
+
+	/* Host probe C136: the receive right is moved into the object
+	 * (releasing it destroys the port). */
+	if (xo != NULL && port != MACH_PORT_NULL)
+		((struct xpc_object *)xo)->xo_flags |= _XPC_PORT_OWNS;
+	return xo;
 }
 
 mach_port_t
 xpc_mach_recv_extract_right(xpc_object_t object)
 {
 	struct xpc_object *xo = object;
+	mach_port_t port;
+
 	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_MACH_RECV)
 		return MACH_PORT_NULL;
-	return xo->xo_u.port;
+	port = xo->xo_port;
+	xo->xo_port = MACH_PORT_NULL;
+	xo->xo_flags &= ~_XPC_PORT_OWNS;
+	return port;
 }
 
 void
 xpc_array_set_mach_send(xpc_object_t xarray, size_t index, mach_port_t port)
 {
-	xpc_object_t xo = c3_prim_port(_XPC_TYPE_MACH_SEND, port);
+	xpc_object_t xo = xpc_mach_send_create(port);
 
-	if (xo != NULL)
+	if (xo != NULL) {
 		xpc_array_set_value(xarray, index, xo);
+		xpc_release(xo);
+	}
 }
 
 mach_port_t
 xpc_array_copy_mach_send(xpc_object_t xarray, size_t index)
 {
 	xpc_object_t obj = xpc_array_get_value(xarray, index);
-	struct xpc_object *xo = obj;
-	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_MACH_SEND)
-		return MACH_PORT_NULL;
-	return xo->xo_u.port;
+
+	return xpc_mach_send_copy_right(obj);
 }
 
 xpc_object_t

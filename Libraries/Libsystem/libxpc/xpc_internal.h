@@ -152,6 +152,7 @@ struct xpc_frame_header {
 #define _XPC_OWNS_BYTES 0x8	/* xo_ptr was allocated by the object */
 #define _XPC_EXPECTS_REPLY 0x10	/* received message: the sender waits for a reply */
 #define _XPC_ENDPOINT_OWNS_PORT 0x20	/* endpoint owns its port send right */
+#define _XPC_PORT_OWNS 0x40	/* mach-send/recv object owns its port right */
 /* xc_flags bit (above the public XPC_CONNECTION_MACH_SERVICE_* flags): the
  * named service was not found. */
 #define XPC_CONNECTION_INVALID_STATE	(1ULL << 62)	/* exported global object: never freed */
@@ -339,6 +340,9 @@ struct xpc_service {
 #define xo_port xo_u.port
 #define xo_array xo_u.array
 #define xo_dict xo_u.dict
+
+extern xpc_object_t xpc_mach_send_create(mach_port_t port);
+extern xpc_object_t xpc_mach_recv_create(mach_port_t port);
 
 __private_extern__ struct xpc_transport *xpc_get_transport();
 __private_extern__ void xpc_set_transport(struct xpc_transport *);

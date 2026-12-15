@@ -201,11 +201,15 @@ xpc_create_from_serialization(const void *data, size_t length, void *error)
 void
 xpc_dictionary_set_fd(xpc_object_t dict, const char *key, int fd)
 {
-	xpc_u val;
+	xpc_object_t xo;
 
 	if (dict == NULL || key == NULL)
 		return;
-	val.fd = fd;
-	xpc_dictionary_set_value(dict, key,
-	    _xpc_prim_create(_XPC_TYPE_FD, val, sizeof(fd)));
+	/* SDK xpc_fd_create semantics: the object owns a dup, so the caller
+	 * may close fd right after this call (host probe C136). */
+	xo = xpc_fd_create(fd);
+	if (xo != NULL) {
+		xpc_dictionary_set_value(dict, key, xo);
+		xpc_release(xo);
+	}
 }

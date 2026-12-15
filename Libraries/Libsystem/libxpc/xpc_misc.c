@@ -35,6 +35,7 @@
 #include <syslog.h>
 #include <pthread.h>
 #include <fcntl.h>
+#include <unistd.h>
 #include "xpc/xpc.h"
 #include "xpc/launchd.h"
 #include "xpc_internal.h"
@@ -167,6 +168,29 @@ xpc_object_destroy(struct xpc_object *xo)
 	if (xo->xo_xpc_type == _XPC_TYPE_STRING &&
 	    (xo->xo_flags & _XPC_OWNS_BYTES))
 		free((void *)xo->xo_str);
+
+	if (xo->xo_xpc_type == _XPC_TYPE_FD && xo->xo_fd >= 0)
+		close(xo->xo_fd);
+
+#ifdef __MACH__
+	/* Only a right this object acquired (minted or received) is
+	 * released; extraction clears the port and the flag. */
+	if ((xo->xo_flags & _XPC_PORT_OWNS) && xo->xo_port != MACH_PORT_NULL) {
+		switch (xo->xo_xpc_type) {
+		case _XPC_TYPE_MACH_SEND:
+			mach_port_deallocate(mach_task_self(), xo->xo_port);
+			break;
+		case _XPC_TYPE_MACH_SEND_ONCE:
+			mach_port_mod_refs(mach_task_self(), xo->xo_port,
+			    MACH_PORT_RIGHT_SEND_ONCE, -1);
+			break;
+		case _XPC_TYPE_MACH_RECV:
+			mach_port_mod_refs(mach_task_self(), xo->xo_port,
+			    MACH_PORT_RIGHT_RECEIVE, -1);
+			break;
+		}
+	}
+#endif
 
 	if (xo->xo_xpc_type == _XPC_TYPE_ENDPOINT) {
 #ifdef __MACH__

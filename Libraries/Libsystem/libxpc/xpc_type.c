@@ -28,6 +28,8 @@
 #include <sys/types.h>
 #include <time.h>
 #include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <sys/bsm/audit.h>
 #include <bsm/libbsm.h>
 #include "xpc/xpc.h"
@@ -431,7 +433,18 @@ xpc_object_t
 xpc_fd_create(int fd)
 {
 	xpc_u val;
+	int dupfd;
 
+	/* SDK xpc_fd_create: "performs the equivalent of a dup(2)" and returns
+	 * NULL for an invalid descriptor; the host still boxes -1 as an
+	 * invalid descriptor object (xpc_fd_dup on it returns -1). */
+	if (fd >= 0) {
+		dupfd = dup(fd);
+		if (dupfd < 0)
+			return (NULL);
+		(void)fcntl(dupfd, F_SETFD, FD_CLOEXEC);
+		fd = dupfd;
+	}
 	val.fd = fd;
 	return _xpc_prim_create(_XPC_TYPE_FD, val, 1);
 }
@@ -440,15 +453,16 @@ int
 xpc_fd_dup(xpc_object_t xfd)
 {
 	struct xpc_object *xo;
+	int fd;
 
 	xo = xfd;
-	if (xo == NULL)
+	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_FD || xo->xo_fd < 0)
 		return -1;
 
-	if (xo->xo_xpc_type == _XPC_TYPE_FD)
-		return dup(xo->xo_fd);
-
-	return (-1);
+	fd = dup(xo->xo_fd);
+	if (fd >= 0)
+		(void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+	return (fd);
 }
 
 xpc_object_t
@@ -631,6 +645,11 @@ xpc_equal(xpc_object_t x1, xpc_object_t x2)
 	case _XPC_TYPE_ENDPOINT:
 	case _XPC_TYPE_CONNECTION:
 		return (xo1->xo_port == xo2->xo_port);
+	case _XPC_TYPE_FD:
+		/* SDK xpc_fd_create: pointer equality is the only valid test
+		 * between file descriptor objects; the early xo1 == xo2 check
+		 * above is that test. */
+		return (false);
 	default:
 		return (xo1->xo_u.ui == xo2->xo_u.ui);
 	}
@@ -659,10 +678,16 @@ xpc_copy(xpc_object_t obj)
 			return (xpc_retain(obj));
 
 		case _XPC_TYPE_FD:
+			/* SDK xpc_fd_create: a copy is not equal to the
+			 * original; the copy owns a dup of the descriptor. */
+			return (xpc_fd_create(xo->xo_fd));
+
 		case _XPC_TYPE_MACH_SEND:
 		case _XPC_TYPE_MACH_SEND_ONCE:
 		case _XPC_TYPE_MACH_RECV:
-			return _xpc_prim_create(xo->xo_xpc_type, xo->xo_u, 1);
+			/* Host probe C136: xpc_copy(mach_send) is the same
+			 * object (retained). */
+			return (xpc_retain(obj));
 
 		case _XPC_TYPE_RICH_ERROR: {
 			/* Host probe C113: copying a rich error creates a
@@ -674,6 +699,9 @@ xpc_copy(xpc_object_t obj)
 		}
 
 		case _XPC_TYPE_DICTIONARY:
+		case _XPC_TYPE_ERROR:
+			/* Host probe C136: copying an error yields a plain
+			 * dictionary with the same XPCErrorDescription. */
 			xotmp = xpc_dictionary_create(NULL, NULL, 0);
 			xpc_dictionary_apply(obj, ^(const char *k, xpc_object_t v) {
 			    xpc_dictionary_set_value(xotmp, k, xpc_copy(v));
