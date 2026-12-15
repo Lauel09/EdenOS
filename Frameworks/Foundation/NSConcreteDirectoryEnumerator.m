@@ -45,6 +45,31 @@ static BOOL isPackagePath(NSString *path)
            [extensions containsObject:[path pathExtension]];
 }
 
+/* Marker queued in list: yields its path again as the post-order
+   duplicate of a directory (NSDirectoryEnumerationIncludesDirectoriesPostOrder). */
+@interface NSDirectoryEnumeratorPostMarker : NSObject {
+	NSString *_path;
+}
+- (id)initWithPath:(NSString *)path;
+- (NSString *)path;
+@end
+
+@implementation NSDirectoryEnumeratorPostMarker
+- (id)initWithPath:(NSString *)path
+{
+	if ((self = [super init])) {
+		_path = [path retain];
+	}
+	return self;
+}
+- (NSString *)path { return _path; }
+- (void)dealloc
+{
+	[_path release];
+	[super dealloc];
+}
+@end
+
 @implementation NSConcreteDirectoryEnumerator
 
 - (void) skipDescendents
@@ -84,7 +109,11 @@ static BOOL isPackagePath(NSString *path)
 
 - (NSString*) description
 {
-	return [NSString stringWithFormat: @"%@, to enumerate: %@", [super description], list];
+	NSMutableArray *visible = [NSMutableArray array];
+	for (id item in list)
+		if (![item isKindOfClass:[NSDirectoryEnumeratorPostMarker class]])
+			[visible addObject:item];
+	return [NSString stringWithFormat: @"%@, to enumerate: %@", [super description], visible];
 }
 
 - (id)initWithPath: (NSString*)aPath options: (NSUInteger)mask errorHandler: (BOOL (^)(NSURL *url, NSError *error))handler
@@ -95,6 +124,8 @@ static BOOL isPackagePath(NSString *path)
 
         startPath = [aPath copy];
         options = mask;
+        level = 1;
+        enumeratingPostOrder = NO;
         fm = [[NSFileManager defaultManager] retain];
 	errorHandler = handler ? Block_copy(handler) : NULL;
         contents = visibleContents(fm, aPath, mask, &error);
@@ -120,6 +151,7 @@ static BOOL isPackagePath(NSString *path)
 {
     if ((self = [self initWithPath:[url path] options:mask errorHandler:handler])) {
         startURL = [url retain];
+        level = 0;
     }
     return self;
 }
@@ -143,15 +175,31 @@ static BOOL isPackagePath(NSString *path)
 	lastFileAttributes = [attrs retain];
 }
 
+- (NSUInteger) level
+{
+	return level;
+}
+
+- (BOOL) isEnumeratingDirectoryPostOrder
+{
+	return enumeratingPostOrder;
+}
+
 - (id) nextObject
 {
 	NSString* result = nil;
-	if ([[lastFileAttributes fileType] isEqualToString: NSFileTypeDirectory]) {
+	BOOL isPostYield = NO;
+	BOOL postOrderMode = (options & NSDirectoryEnumerationIncludesDirectoriesPostOrder) != 0;
+
+	/* Host probe (out/F98 F98-probe golden): in post-order mode a
+	   directory is yielded twice (pre, then post after its contents);
+	   SkipsSubdirectoryDescendants and skipDescendants still apply. */
+	if (!enumeratingPostOrder &&
+	    [[lastFileAttributes fileType] isEqualToString: NSFileTypeDirectory]) {
 		BOOL descend = !skipDescendents &&
-		    !(options & NSDirectoryEnumerationSkipsSubdirectoryDescendants);
-		if (descend && (options & NSDirectoryEnumerationSkipsPackageDescendants) &&
-		    isPackagePath(lastFilePath))
-			descend = NO;
+		    !(options & NSDirectoryEnumerationSkipsSubdirectoryDescendants) &&
+		    !((options & NSDirectoryEnumerationSkipsPackageDescendants) &&
+		      isPackagePath(lastFilePath));
 		if (descend) {
 			// Add all files in the directory to the list,
 			// after making them relative to the lastFilePath:
@@ -163,9 +211,12 @@ static BOOL isPackagePath(NSString *path)
 			    ![self _reportError:dirError relativePath:lastFilePath]) {
 				[list removeAllObjects];
 				skipDescendents = NO;
+				level = (startURL != nil) ? 0 : 1;
+				enumeratingPostOrder = NO;
 				return nil;
 			}
 
+			NSUInteger inserted = 0;
 			if ([dirContent count]) {
 				NSEnumerator* dirContentEnumerator = [dirContent reverseObjectEnumerator];
 				NSString* filename;
@@ -173,17 +224,42 @@ static BOOL isPackagePath(NSString *path)
 				while ((filename = [dirContentEnumerator nextObject])) {
 					NSString* filePath = [lastFilePath stringByAppendingPathComponent: filename];
 					[list insertObject: filePath atIndex: 0];
+					inserted++;
 				}
 			}
+			if (postOrderMode)
+				[list insertObject:[[[NSDirectoryEnumeratorPostMarker alloc] initWithPath:lastFilePath] autorelease]
+					     atIndex:inserted];
+		}
+		else if (postOrderMode) {
+			[list insertObject:[[[NSDirectoryEnumeratorPostMarker alloc] initWithPath:lastFilePath] autorelease]
+				     atIndex:0];
 		}
 	}
 
 	if ([list count] > 0) {
-		result = [[[list objectAtIndex: 0] retain] autorelease];
+		id head = [[list objectAtIndex: 0] retain];
 		[list removeObjectAtIndex: 0];
+		if ([head isKindOfClass:[NSDirectoryEnumeratorPostMarker class]]) {
+			result = [[(NSDirectoryEnumeratorPostMarker *)head path] retain];
+			isPostYield = YES;
+			[head release];
+		}
+		else {
+			result = head;
+		}
+		result = [result autorelease];
 	}
 
-	if (result) [self setLastFilePath: result];
+	if (result) {
+		[self setLastFilePath: result];
+		level = [[result pathComponents] count];
+		enumeratingPostOrder = isPostYield;
+	}
+	else {
+		level = (startURL != nil) ? 0 : 1;
+		enumeratingPostOrder = NO;
+	}
 	skipDescendents = NO;
 
 	if (result && startURL != nil) {

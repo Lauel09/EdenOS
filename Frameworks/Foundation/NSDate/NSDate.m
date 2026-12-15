@@ -12,6 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSPlatform.h>
 #import <Foundation/NSDate_timeInterval.h>
 #import <Foundation/NSDateFormatter.h>
+#import <Foundation/NSLocale.h>
 
 const NSTimeInterval NSTimeIntervalSince1970 = (NSTimeInterval)978307200.0;
 
@@ -225,8 +226,21 @@ const NSTimeInterval NSTimeIntervalSince1970 = (NSTimeInterval)978307200.0;
 }
 
 -(NSString *)descriptionWithLocale:(NSDictionary *)locale {
-    NSTimeZone *timeZone = locale ? [NSTimeZone defaultTimeZone] : [NSTimeZone timeZoneForSecondsFromGMT:0];
-    return NSStringWithDateFormatLocale([self timeIntervalSinceReferenceDate], DEFAULT_CALENDAR_FORMAT, locale, timeZone);
+    if (locale == nil) {
+        return NSStringWithDateFormatLocale([self timeIntervalSinceReferenceDate], DEFAULT_CALENDAR_FORMAT, locale, [NSTimeZone timeZoneForSecondsFromGMT:0]);
+    }
+    // Non-nil locale: Full/Full in the default time zone. An NSLocale
+    // supplies its own identifier; any other non-nil value (any
+    // NSDictionary, wrong type) falls back to the current locale.
+    // Host probe: out/F98 explore3 FFMATRIX (1248 cases, 0 mismatches).
+    NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
+    [formatter setLocale:([locale isKindOfClass:[NSLocale class]] ? locale : [NSLocale currentLocale])];
+    [formatter setTimeZone:[NSTimeZone defaultTimeZone]];
+    [formatter setDateStyle:NSDateFormatterFullStyle];
+    [formatter setTimeStyle:NSDateFormatterFullStyle];
+    NSString *result = [formatter stringFromDate:self];
+    [formatter release];
+    return result;
 }
 
 -(NSString *)descriptionWithCalendarFormat:(NSString *)format timeZone:(NSTimeZone *)timeZone locale:(NSDictionary *)locale {

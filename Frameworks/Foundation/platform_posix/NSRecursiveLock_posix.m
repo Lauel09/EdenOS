@@ -94,9 +94,15 @@
     return _numberOfLocks!=0;
 }
 
+-(BOOL)isLocking
+{
+    return _numberOfLocks!=0;
+}
+
 -(id)description
 {
-    return [NSString stringWithFormat:@"(%@, name %@, locked %i times", [super description], _name, _numberOfLocks];
+    return [NSString stringWithFormat:@"<NSRecursiveLock: %p>{recursion count = %i, name = %@}", self,
+            _numberOfLocks, _name?[NSString stringWithFormat:@"'%@'",_name]:@"nil"];
 }
 @end
 #endif

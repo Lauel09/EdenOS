@@ -10,6 +10,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSLock.h>
 #import <Foundation/NSPlatform.h>
 #import <Foundation/NSRaise.h>
+#import <Foundation/NSString.h>
 
 @implementation NSLock
 
@@ -46,6 +47,12 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
         [_name release];
         _name=[value retain];
     }
+}
+
+-(NSString *)description
+{
+    return [NSString stringWithFormat:@"<NSLock: %p>{name = %@}", self,
+            _name?[NSString stringWithFormat:@"'%@'",_name]:@"nil"];
 }
 
 -(void)lock {

@@ -1,0 +1,24 @@
+vt.init.desc=[<NSValueTransformer: 0xPTR>]
+vt.init.class=NSValueTransformer reverse=1
+vt.fwd=[x]
+vt.rev=[x]
+vt.fwdNil=[(nil)]
+inv.init nonnil=0
+inv.withInv nonnil=1 invSet=1
+lock.desc0=[<NSLock: 0xPTR>{name = nil}]
+lock.desc1=[<NSLock: 0xPTR>{name = 'L1'}]
+rlock.desc0=[<NSRecursiveLock: 0xPTR>{recursion count = 0, name = 'R1'}]
+rlock.isLocking0=0
+rlock.desc1=[<NSRecursiveLock: 0xPTR>{recursion count = 1, name = 'R1'}]
+rlock.isLocking1=1
+rlock.desc2=[<NSRecursiveLock: 0xPTR>{recursion count = 2, name = 'R1'}]
+rlock.isLocking2=1
+rlock.isLocking3=1
+rlock.isLocking4=0
+cond.init.desc=[<NSCondition: 0xPTR>{name = nil}]
+cond.desc1=[<NSCondition: 0xPTR>{name = 'C1'}]
+cond.lockcycle ok
+condlock.init cond=0
+condlock.init.desc=[<NSConditionLock: 0xPTR>{condition = 0, name = nil}]
+condlock.init5 cond=5
+condlock.desc5=[<NSConditionLock: 0xPTR>{condition = 5, name = nil}]

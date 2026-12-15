@@ -161,6 +161,11 @@ NSString * const NSInvocationOperationCancelledException = @"NSInvocationOperati
 
 @implementation NSInvocationOperation
 
+-init {
+   [self release];
+   return nil;
+}
+
 -initWithInvocation:(NSInvocation *)invocation {
    if([super init]==nil)
     return nil;

@@ -339,25 +339,33 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 }
 
 -(NSString *)description {
-   NSMutableString *result=[NSMutableString string];
-   id objects=[self objectEnumerator];
-   id next;
-   NSInteger i,count=[self count];
-
-   [result appendFormat:@"<%@: 0x%x> (",object_getClass(self),self];
-   for(i=0;(next=[objects nextObject])!=nil;i++){
-    [result appendFormat:@"%@",next];
-    if(i+1<count)
-     [result appendFormat:@", "];
-   }
-
-   [result appendFormat:@")"];
-
-   return result;
+   return [self descriptionWithLocale:nil];
 }
 
 -(NSString *)descriptionWithLocale:(NSDictionary *)locale {
-   return nil;
+   // Host format "{(\n    elem,\n...)}" (empty: "{(\n)}"); a non-nil
+   // locale is forwarded to elements responding to it.
+   // Host probe: out/F98 explore4/setprobe.
+   NSMutableString *result=[NSMutableString stringWithString:@"{(\n"];
+   id objects=[self objectEnumerator];
+   id next;
+   BOOL first=YES;
+
+   while((next=[objects nextObject])!=nil){
+    if (!first)
+     [result appendString:@",\n"];
+    first=NO;
+    [result appendString:@"    "];
+    if (locale != nil && [next respondsToSelector:@selector(descriptionWithLocale:)])
+     [result appendString:[next descriptionWithLocale:locale]];
+    else
+     [result appendString:[next description]];
+   }
+   if (!first)
+    [result appendString:@"\n"];
+   [result appendString:@")}"];
+
+   return result;
 }
 
 -(NSSet *)filteredSetUsingPredicate:(NSPredicate *)predicate {

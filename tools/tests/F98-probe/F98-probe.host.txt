@@ -1,0 +1,312 @@
+gmt0.nil=[1970-01-01 00:00:00 +0000]
+gmt0.empty=[Thursday, 1 January 1970 at 12:00:00 AM Greenwich Mean Time]
+gmt0.current=[Thursday, 1 January 1970 at 12:00:00 AM Greenwich Mean Time]
+gmt0.enUS=[Thursday, January 1, 1970 at 12:00:00 AM Greenwich Mean Time]
+gmt0.enGB=[Thursday, 1 January 1970 at 00:00:00 Greenwich Mean Time]
+gmt0.en001=[Thursday, 1 January 1970 at 12:00:00 AM Greenwich Mean Time]
+gmt0.deDE=[Donnerstag, 1. Januar 1970 um 00:00:00 Mittlere Greenwich-Zeit]
+gmt0.frFR=[jeudi 1 janvier 1970 à 00:00:00 heure moyenne de Greenwich]
+gmt0.jaJP=[1970年1月1日 木曜日 0時00分00秒 グリニッジ標準時]
+gmt0.posix=[Thursday, January 1, 1970 at 12:00:00 AM Greenwich Mean Time]
+gmt0.custom=[Thursday, 1 January 1970 at 12:00:00 AM Greenwich Mean Time]
+gmt0.dictId=[Thursday, 1 January 1970 at 12:00:00 AM Greenwich Mean Time]
+gmt0.userRepr=[Thursday, 1 January 1970 at 12:00:00 AM Greenwich Mean Time]
+gmt0.wrongStr=[Thursday, 1 January 1970 at 12:00:00 AM Greenwich Mean Time]
+gmt0.wrongNum=[Thursday, 1 January 1970 at 12:00:00 AM Greenwich Mean Time]
+gmt0.wrongArr=[Thursday, 1 January 1970 at 12:00:00 AM Greenwich Mean Time]
+gmtPM.nil=[2020-07-01 15:04:05 +0000]
+gmtPM.empty=[Wednesday, 1 July 2020 at 3:04:05 PM Greenwich Mean Time]
+gmtPM.current=[Wednesday, 1 July 2020 at 3:04:05 PM Greenwich Mean Time]
+gmtPM.enUS=[Wednesday, July 1, 2020 at 3:04:05 PM Greenwich Mean Time]
+gmtPM.enGB=[Wednesday, 1 July 2020 at 15:04:05 Greenwich Mean Time]
+gmtPM.en001=[Wednesday, 1 July 2020 at 3:04:05 PM Greenwich Mean Time]
+gmtPM.deDE=[Mittwoch, 1. Juli 2020 um 15:04:05 Mittlere Greenwich-Zeit]
+gmtPM.frFR=[mercredi 1 juillet 2020 à 15:04:05 heure moyenne de Greenwich]
+gmtPM.jaJP=[2020年7月1日 水曜日 15時04分05秒 グリニッジ標準時]
+gmtPM.posix=[Wednesday, July 1, 2020 at 3:04:05 PM Greenwich Mean Time]
+gmtPM.custom=[Wednesday, 1 July 2020 at 3:04:05 PM Greenwich Mean Time]
+gmtPM.dictId=[Wednesday, 1 July 2020 at 3:04:05 PM Greenwich Mean Time]
+gmtPM.userRepr=[Wednesday, 1 July 2020 at 3:04:05 PM Greenwich Mean Time]
+gmtPM.wrongStr=[Wednesday, 1 July 2020 at 3:04:05 PM Greenwich Mean Time]
+gmtPM.wrongNum=[Wednesday, 1 July 2020 at 3:04:05 PM Greenwich Mean Time]
+gmtPM.wrongArr=[Wednesday, 1 July 2020 at 3:04:05 PM Greenwich Mean Time]
+plus530.nil=[1970-01-01 00:00:00 +0000]
+plus530.empty=[Thursday, 1 January 1970 at 5:30:00 AM GMT+05:30]
+plus530.enUS=[Thursday, January 1, 1970 at 5:30:00 AM GMT+05:30]
+plus530.deDE=[Donnerstag, 1. Januar 1970 um 05:30:00 GMT+05:30]
+minus5.nil=[1970-01-01 00:00:00 +0000]
+minus5.empty=[Wednesday, 31 December 1969 at 7:00:00 PM GMT-05:00]
+minus5.enUS=[Wednesday, December 31, 1969 at 7:00:00 PM GMT-05:00]
+calFmtAB.nil=[Thursday January 1 1970]
+calFmtAB.posix=[Thursday January 1 1970]
+calFmtAB.de=[Thursday January 1 1970]
+calFmtAB.empty=[Thursday January 1 1970]
+calFmtAB.custom=[WD4 MO0 1 1970]
+calDate.desc=[Thursday|January|1970]
+calDate.nil=[Thursday|January|1970]
+calDate.empty=[Thursday|January|1970]
+calDate.posix=[Thursday|January|1970]
+calDate.de=[Thursday|January|1970]
+calDate.custom=[WD4|MO0|1970]
+calDate.wrongNum EXC NSInvalidArgumentException
+arr.plain=[(
+    "1970-01-01 00:00:00 +0000",
+    str,
+    42,
+        (
+        "1970-01-01 00:00:00 +0000"
+    ),
+        {
+        k = "1970-01-01 00:00:00 +0000";
+    }
+)]
+arr.nil=[(
+    "1970-01-01 00:00:00 +0000",
+    str,
+    42,
+        (
+        "1970-01-01 00:00:00 +0000"
+    ),
+        {
+        k = "1970-01-01 00:00:00 +0000";
+    }
+)]
+arr.empty=[(
+    "1970-01-01 00:00:00 +0000",
+    str,
+    42,
+        (
+        "1970-01-01 00:00:00 +0000"
+    ),
+        {
+        k = "1970-01-01 00:00:00 +0000";
+    }
+)]
+arr.posix=[(
+    "1970-01-01 00:00:00 +0000",
+    str,
+    42,
+        (
+        "1970-01-01 00:00:00 +0000"
+    ),
+        {
+        k = "1970-01-01 00:00:00 +0000";
+    }
+)]
+arr.de=[(
+    "1970-01-01 00:00:00 +0000",
+    str,
+    42,
+        (
+        "1970-01-01 00:00:00 +0000"
+    ),
+        {
+        k = "1970-01-01 00:00:00 +0000";
+    }
+)]
+arr.wrong=[(
+    "1970-01-01 00:00:00 +0000",
+    str,
+    42,
+        (
+        "1970-01-01 00:00:00 +0000"
+    ),
+        {
+        k = "1970-01-01 00:00:00 +0000";
+    }
+)]
+arr.indent0=[(
+    "1970-01-01 00:00:00 +0000",
+    str,
+    42,
+        (
+        "1970-01-01 00:00:00 +0000"
+    ),
+        {
+        k = "1970-01-01 00:00:00 +0000";
+    }
+)]
+arr.indent1=[    (
+        "1970-01-01 00:00:00 +0000",
+        str,
+        42,
+                (
+            "1970-01-01 00:00:00 +0000"
+        ),
+                {
+            k = "1970-01-01 00:00:00 +0000";
+        }
+    )]
+arr.indent2=[        (
+            "1970-01-01 00:00:00 +0000",
+            str,
+            42,
+                        (
+                "1970-01-01 00:00:00 +0000"
+            ),
+                        {
+                k = "1970-01-01 00:00:00 +0000";
+            }
+        )]
+arr.indent1posix=[    (
+        "1970-01-01 00:00:00 +0000",
+        str,
+        42,
+                (
+            "1970-01-01 00:00:00 +0000"
+        ),
+                {
+            k = "1970-01-01 00:00:00 +0000";
+        }
+    )]
+arrEmpty.nil=[(
+)]
+arrEmpty.indent2=[        (
+        )]
+dict.plain=[{
+    d = "1970-01-01 00:00:00 +0000";
+    n = 42;
+    s = v;
+}]
+dict.nil=[{
+    d = "1970-01-01 00:00:00 +0000";
+    n = 42;
+    s = v;
+}]
+dict.empty=[{
+    d = "1970-01-01 00:00:00 +0000";
+    n = 42;
+    s = v;
+}]
+dict.posix=[{
+    d = "1970-01-01 00:00:00 +0000";
+    n = 42;
+    s = v;
+}]
+dict.indent0=[{
+    d = "1970-01-01 00:00:00 +0000";
+    n = 42;
+    s = v;
+}]
+dict.indent1=[    {
+        d = "1970-01-01 00:00:00 +0000";
+        n = 42;
+        s = v;
+    }]
+dict.indent2=[        {
+            d = "1970-01-01 00:00:00 +0000";
+            n = 42;
+            s = v;
+        }]
+dictEmpty.nil=[{
+}]
+dictEmpty.indent2=[        {
+        }]
+setDate.plain=[{(
+    1970-01-01 00:00:00 +0000
+)}]
+setDate.nil=[{(
+    1970-01-01 00:00:00 +0000
+)}]
+setDate.empty=[{(
+    Thursday, 1 January 1970 at 12:00:00 AM Greenwich Mean Time
+)}]
+setDate.posix=[{(
+    Thursday, January 1, 1970 at 12:00:00 AM Greenwich Mean Time
+)}]
+setDate.de=[{(
+    Donnerstag, 1. Januar 1970 um 00:00:00 Mittlere Greenwich-Zeit
+)}]
+setDate.wrong=[{(
+    Thursday, 1 January 1970 at 12:00:00 AM Greenwich Mean Time
+)}]
+setStr.nil=[{(
+    hi
+)}]
+setStr.posix=[{(
+    hi
+)}]
+setNum.posix=[{(
+    42
+)}]
+setEmpty.plain=[{(
+)}]
+setEmpty.nil=[{(
+)}]
+setEmpty.empty=[{(
+)}]
+pathEmpty before level=1 post=0
+pathEmpty after level=1 post=0
+pathPlain before level=1 post=0
+pathPlain after level=1 post=0
+pathPlain 1:0:.hid
+pathPlain 1:0:a
+pathPlain 1:0:empty
+pathPlain 2:0:a/b
+pathPlain 2:0:a/f.txt
+pathPlain 3:0:a/b/g.txt
+pathSkipA before level=1 post=0
+pathSkipA after level=1 post=0
+pathSkipA 1:0:.hid
+pathSkipA 1:0:a
+pathSkipA 1:0:empty
+urlEmpty before level=0 post=0
+urlEmpty after level=0 post=0
+urlEmptyPost before level=0 post=0
+urlEmptyPost after level=0 post=0
+urlPlain before level=0 post=0
+urlPlain after level=0 post=0
+urlPlain 1:0:/F98-tree98/.hid
+urlPlain 1:0:/F98-tree98/a
+urlPlain 1:0:/F98-tree98/empty
+urlPlain 2:0:/F98-tree98/a/b
+urlPlain 2:0:/F98-tree98/a/f.txt
+urlPlain 3:0:/F98-tree98/a/b/g.txt
+urlPost before level=0 post=0
+urlPost after level=0 post=0
+urlPost 1:0:/F98-tree98/.hid
+urlPost 1:0:/F98-tree98/a
+urlPost 1:0:/F98-tree98/empty
+urlPost 1:1:/F98-tree98/a
+urlPost 1:1:/F98-tree98/empty
+urlPost 2:0:/F98-tree98/a/b
+urlPost 2:0:/F98-tree98/a/f.txt
+urlPost 2:1:/F98-tree98/a/b
+urlPost 3:0:/F98-tree98/a/b/g.txt
+urlPostSkipHidden before level=0 post=0
+urlPostSkipHidden after level=0 post=0
+urlPostSkipHidden 1:0:/F98-tree98/a
+urlPostSkipHidden 1:0:/F98-tree98/empty
+urlPostSkipHidden 1:1:/F98-tree98/a
+urlPostSkipHidden 1:1:/F98-tree98/empty
+urlPostSkipHidden 2:0:/F98-tree98/a/b
+urlPostSkipHidden 2:0:/F98-tree98/a/f.txt
+urlPostSkipHidden 2:1:/F98-tree98/a/b
+urlPostSkipHidden 3:0:/F98-tree98/a/b/g.txt
+urlPostSkipSubdir before level=0 post=0
+urlPostSkipSubdir after level=0 post=0
+urlPostSkipSubdir 1:0:/F98-tree98/.hid
+urlPostSkipSubdir 1:0:/F98-tree98/a
+urlPostSkipSubdir 1:0:/F98-tree98/empty
+urlPostSkipSubdir 1:1:/F98-tree98/a
+urlPostSkipSubdir 1:1:/F98-tree98/empty
+urlSkipSubdir before level=0 post=0
+urlSkipSubdir after level=0 post=0
+urlSkipSubdir 1:0:/F98-tree98/.hid
+urlSkipSubdir 1:0:/F98-tree98/a
+urlSkipSubdir 1:0:/F98-tree98/empty
+urlPostSkipA before level=0 post=0
+urlPostSkipA after level=0 post=0
+urlPostSkipA 1:0:/F98-tree98/.hid
+urlPostSkipA 1:0:/F98-tree98/a
+urlPostSkipA 1:0:/F98-tree98/empty
+urlPostSkipA 1:1:/F98-tree98/a
+urlPostSkipA 1:1:/F98-tree98/empty
+pathNope nonnil=0
+pathFile nonnil=1 nextNil=1
+urlNope nonnil=1 level=0 nextNil=1 err=NSCocoaErrorDomain:260
+urlFile nonnil=1 nextNil=1
+pathFA obj=empty level=1 faType=NSFileTypeDirectory dirAttrType=NSFileTypeDirectory
+pathFA found=1
+urlFA obj=empty faNil=1 dirAttrNil=1 level=1
+urlFA found=1

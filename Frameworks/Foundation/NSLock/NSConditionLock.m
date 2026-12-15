@@ -8,6 +8,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <Foundation/NSConditionLock.h>
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSPlatform.h>
+#import <Foundation/NSString.h>
 
 @implementation NSConditionLock
 
@@ -18,9 +19,19 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
       return NSAllocateObject(self,0,zone);
 }
 
+-init {
+   return [super init];
+}
+
 -initWithCondition:(NSInteger)condition {
    NSUnimplementedMethod();
    return self;
+}
+
+-(NSString *)description
+{
+    return [NSString stringWithFormat:@"<NSConditionLock: %p>{condition = %ld, name = %@}", self,
+            (long)[self condition], _name?[NSString stringWithFormat:@"'%@'",_name]:@"nil"];
 }
 
 -(void)dealloc
