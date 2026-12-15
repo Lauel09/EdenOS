@@ -174,3 +174,7 @@ CORETEXT_EXPORT CFArrayRef CTFontCopyVariationAxes(CTFontRef font);
 CORETEXT_EXPORT CFDictionaryRef CTFontCopyVariation(CTFontRef font);
 CORETEXT_EXPORT CFArrayRef CTFontCopyFeatures(CTFontRef font);
 CORETEXT_EXPORT CFArrayRef CTFontCopyFeatureSettings(CTFontRef font);
+CORETEXT_EXPORT bool CTFontHasFeatureWithTypeAndSelector(CTFontRef font, uint32_t featureType, uint32_t featureSelector);
+CORETEXT_EXPORT bool CTFontHasFeatureSettingWithTypeAndSelector(CTFontRef font, uint32_t featureType, uint32_t featureSelector);
+CORETEXT_EXPORT CFIndex CTFontGetLigatureCaretPositions(CTFontRef font, CGGlyph glyph, CGFloat *positions, CFIndex maxPositions);
+CORETEXT_EXPORT CFDictionaryRef CTFontCopyVariantsOfGlyph(CTFontRef font, CGGlyph glyph);

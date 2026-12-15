@@ -73,3 +73,4 @@ CORETEXT_EXPORT CTLineRef CTLineCreateTruncatedLine(CTLineRef line, double width
 CORETEXT_EXPORT CTLineRef CTLineCreateJustifiedLine(CTLineRef line, CGFloat justificationFactor, double justificationWidth);
 CORETEXT_EXPORT CGFloat CTLineGetOffsetForStringIndex(CTLineRef line, CFIndex charIndex, CGFloat *secondaryOffset);
 CORETEXT_EXPORT CFIndex CTLineGetStringIndexForPosition(CTLineRef line, CGPoint position);
+CORETEXT_EXPORT bool CTLineIsRightToLeft(CTLineRef line);

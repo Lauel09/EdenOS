@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - F90 gate PASS: CoreText breadth 7 (justified-line space/tab distribution, ruby inter-char pin, CTFontCopyFeatures OT->AAT derivation, 6 new exports; 166 checks vs host golden, warm PASS 1/1, exports=323)
 ## 2026-12-15 - F78 gate PASS: CoreText breadth 6 (plural descriptor matching NULL, justified-line glyph distribution, hhea lineGap leading fallback; 210 checks vs host golden, warm PASS 1/1, exports=317)
 ## 2026-12-15 - F87 gate PASS: IOSurface breadth 9 (align 32-bit wrap, alloc/plane fit geometry, typed-value key, live wiring count, task-port lookup; 149-line host golden, warm PASS x2)
 ## 2026-12-15 - F73 gate PASS: Foundation breadth 8 (wss:// TLS NSURLSession stream secure connections + real Mach-backed NSMachPort; REQ-RUN cold r3 PASS + warm r4 2/2 incl F53-gate)

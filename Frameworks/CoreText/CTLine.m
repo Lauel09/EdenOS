@@ -62,7 +62,7 @@ static CGFloat _EdenMeasureString(NSString *str, CTFontRef font, CGColorRef colo
     CFIndex _offset;
     CFIndex _rangeLength;
     BOOL _justified;
-    CGFloat _justDelta;
+    CGFloat _justTarget;
 }
 @end
 
@@ -152,13 +152,135 @@ static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph 
             }
             pos += adv[i].width;
         }
-        /* Justification spreads its extra width over the gaps between
-           glyphs with weights 1/2 at the two ends and 1 in between (host
-           probe), so the line width is exactly the requested one. */
+        /* Justification (host probe, tools/tests/F90-probe): trailing spaces
+           are trimmed (advance 0); with a tab present only the segment after
+           the last tab is justified (needs >= 2 glyphs). Spaces first absorb
+           extra width up to a pool of 0.5em per space glyph (shrink pool
+           -11/256em per space), weighted SS=2/SL=1 within space runs. The
+           rest spreads over gaps (LL=2, SS=2, SL=1, LS=0) with letter-letter
+           gaps capped at +37/128em and floored at -11/128em, excess going to
+           the space gaps. Space-space gaps above 1em (below -11/128em when
+           shrinking) transfer up to cap/sumRunWeights to their run's last
+           space. The last glyph keeps its advance. */
         if (line->_justified && n > 0) {
-            for (NSUInteger i = 0; i < n; i++) {
-                CGFloat weight = (i == 0 || i + 1 == n) ? 0.5 : 1.0;
-                adv[i].width += line->_justDelta * weight;
+            NSInteger lastTab = -1;
+            for (NSUInteger i = 0; i < n; i++) if (chars[i] == '\t') lastTab = (NSInteger)i;
+            NSUInteger segStart = lastTab >= 0 ? (NSUInteger)lastTab + 1 : 0;
+            BOOL doJustify = YES;
+            if (lastTab >= 0 && n - segStart < 2) doJustify = NO;
+            if (doJustify) {
+                NSInteger trimEnd = (NSInteger)n - 1;
+                while (trimEnd >= (NSInteger)segStart && chars[trimEnd] == ' ') trimEnd--;
+                if (trimEnd < (NSInteger)segStart || trimEnd == (NSInteger)segStart) {
+                    doJustify = NO;
+                } else {
+                    CGFloat prefix = 0, segNat = 0;
+                    for (NSUInteger i = 0; i < segStart; i++) prefix += adv[i].width;
+                    for (NSUInteger i = segStart; i <= (NSUInteger)trimEnd; i++) segNat += adv[i].width;
+                    CGFloat E = (line->_justTarget - prefix) - segNat;
+                    NSUInteger m = (NSUInteger)trimEnd - segStart + 1;
+                    CGFloat *exp = calloc(m, sizeof(CGFloat));
+                    CGFloat *sizes = calloc(m, sizeof(CGFloat));
+                    if (exp && sizes) {
+                        for (NSUInteger k = 0; k < m; k++) {
+                            CTFontRef f = _EdenFontAt(line, (CFIndex)(segStart + k));
+                            sizes[k] = f ? CTFontGetSize(f) : 12;
+                        }
+                        if (E != 0) {
+                            double poolUp = 0, poolDn = 0;
+                            for (NSUInteger k = 0; k < m; k++) if (chars[segStart + k] == ' ') {
+                                poolUp += 0.5 * sizes[k];
+                                poolDn -= (11.0 / 256.0) * sizes[k];
+                            }
+                            CGFloat a1 = E > 0 ? (E < poolUp ? E : (CGFloat)poolUp)
+                                         : (E > poolDn ? E : (CGFloat)poolDn);
+                            CGFloat a2 = E - a1;
+                            double wSpace = 0, wAll = 0;
+                            NSUInteger nLL = 0;
+                            for (NSUInteger k = 0; k + 1 < m; k++) {
+                                BOOL curSpace = chars[segStart + k] == ' ';
+                                BOOL nxtSpace = chars[segStart + k + 1] == ' ';
+                                double w;
+                                if (curSpace) { w = nxtSpace ? 2.0 : 1.0; wSpace += w; }
+                                else if (nxtSpace) w = 0.0;
+                                else { w = 2.0; nLL++; }
+                                wAll += w;
+                            }
+                            if (a1 != 0 && wSpace > 0) {
+                                for (NSUInteger k = 0; k + 1 < m; k++) {
+                                    if (chars[segStart + k] != ' ') continue;
+                                    double w = chars[segStart + k + 1] == ' ' ? 2.0 : 1.0;
+                                    exp[k] += (CGFloat)(a1 * w / wSpace);
+                                }
+                            }
+                            if (a2 != 0) {
+                                if (wSpace == 0) {
+                                    if (nLL > 0) {
+                                        CGFloat share = a2 / (CGFloat)nLL;
+                                        for (NSUInteger k = 0; k + 1 < m; k++) {
+                                            BOOL curSpace = chars[segStart + k] == ' ';
+                                            BOOL nxtSpace = chars[segStart + k + 1] == ' ';
+                                            if (!curSpace && !nxtSpace) exp[k] += share;
+                                        }
+                                    } else {
+                                        for (NSUInteger k = 0; k + 1 < m; k++) exp[k] += a2 / (CGFloat)(m - 1);
+                                    }
+                                } else if (wAll > 0) {
+                                    CGFloat excess = 0;
+                                    for (NSUInteger k = 0; k + 1 < m; k++) {
+                                        BOOL curSpace = chars[segStart + k] == ' ';
+                                        BOOL nxtSpace = chars[segStart + k + 1] == ' ';
+                                        double w = curSpace ? (nxtSpace ? 2.0 : 1.0) : (nxtSpace ? 0.0 : 2.0);
+                                        CGFloat share = (CGFloat)(a2 * w / wAll);
+                                        if (!curSpace && !nxtSpace) {
+                                            CGFloat cap = (CGFloat)(37.0 / 128.0) * sizes[k];
+                                            CGFloat flr = (CGFloat)(-11.0 / 128.0) * sizes[k];
+                                            if (share > cap) { excess += share - cap; share = cap; }
+                                            else if (share < flr) { excess += share - flr; share = flr; }
+                                        }
+                                        exp[k] += share;
+                                    }
+                                    if (excess != 0) {
+                                        for (NSUInteger k = 0; k + 1 < m; k++) {
+                                            if (chars[segStart + k] != ' ') continue;
+                                            double w = chars[segStart + k + 1] == ' ' ? 2.0 : 1.0;
+                                            exp[k] += (CGFloat)(excess * w / wSpace);
+                                        }
+                                    }
+                                }
+                            }
+                            /* SS transfer within space runs of length >= 2. */
+                            for (NSUInteger k = 0; k + 1 < m; ) {
+                                if (chars[segStart + k] != ' ') { k++; continue; }
+                                NSUInteger runStart = k;
+                                while (k < m && chars[segStart + k] == ' ') k++;
+                                NSUInteger runEnd = k - 1;
+                                NSUInteger L = runEnd - runStart + 1;
+                                if (L < 2 || runEnd + 1 >= m) continue;
+                                double sumW = 2.0 * (double)L - 1.0;
+                                NSUInteger slGap = runEnd;
+                                for (NSUInteger g = runStart; g < runEnd; g++) {
+                                    CGFloat capLL = (CGFloat)(37.0 / 128.0) * sizes[g];
+                                    CGFloat flrLL = (CGFloat)(-11.0 / 128.0) * sizes[g];
+                                    if (exp[g] > sizes[g]) {
+                                        CGFloat mv = exp[g] - sizes[g];
+                                        CGFloat mx = (CGFloat)(capLL / sumW);
+                                        if (mv > mx) mv = mx;
+                                        exp[g] -= mv; exp[slGap] += mv;
+                                    } else if (exp[g] < flrLL) {
+                                        CGFloat mv = flrLL - exp[g];
+                                        CGFloat mx = (CGFloat)(-flrLL / sumW);
+                                        if (mv > mx) mv = mx;
+                                        exp[g] += mv; exp[slGap] -= mv;
+                                    }
+                                }
+                            }
+                        }
+                        for (NSUInteger k = 0; k + 1 < m; k++) adv[segStart + k].width += exp[k];
+                        for (NSUInteger i = (NSUInteger)trimEnd + 1; i < n; i++) adv[i].width = 0;
+                    }
+                    free(exp); free(sizes);
+                }
             }
         }
         /* A run delegate replaces the advance of every character it covers
@@ -1017,24 +1139,23 @@ CTLineRef CTLineCreateTruncatedLine(CTLineRef lineRef, double width, CTLineTrunc
 
 /* Host probe: factor <= 0 leaves the line untouched; factor >= 1 sets the
    width to justificationWidth exactly (also when squishing); partial factors
-   interpolate between the line width and justificationWidth. The extra width
-   is spread over the gaps between glyphs, the last glyph keeping its
-   advance. */
+   interpolate between the line width and justificationWidth. A non-positive
+   target width returns NULL. Distribution is in _EdenAdvancesForLine. */
 CTLineRef CTLineCreateJustifiedLine(CTLineRef lineRef, CGFloat justificationFactor, double justificationWidth) {
     _EdenCTLine *line = (_EdenCTLine *)lineRef;
     if (line == NULL) return NULL;
     if (justificationFactor <= 0) return (CTLineRef)[(id)line retain];
+    CGFloat target = justificationFactor >= 1
+        ? (CGFloat)justificationWidth
+        : line->_width + justificationFactor * ((CGFloat)justificationWidth - line->_width);
+    if (target <= 0) return NULL;
     _EdenCTLine *just = _EdenCTLineAlloc(line->_attributed);
     if (just == NULL) return NULL;
     just->_offset = line->_offset;
     just->_rangeLength = line->_rangeLength;
-    NSUInteger n = [just->_string length];
-    if (n > 1) {
-        CGFloat target = justificationFactor >= 1
-            ? (CGFloat)justificationWidth
-            : line->_width + justificationFactor * ((CGFloat)justificationWidth - line->_width);
+    if ([just->_string length] > 1) {
         just->_justified = YES;
-        just->_justDelta = (target - line->_width) / (CGFloat)(n - 1);
+        just->_justTarget = target;
     }
     [just measure];
     return (CTLineRef)just;
@@ -1053,6 +1174,7 @@ static const CFArrayCallBacks _EdenNoRetainArrayCallBacks = {0, NULL, NULL, NULL
     CFDictionaryRef _attrs;
     CFRange _stringRange;
     CFRange _visibleRange;
+    CFAttributedStringRef _string;
 }
 @end
 
@@ -1066,6 +1188,7 @@ static const CFArrayCallBacks _EdenNoRetainArrayCallBacks = {0, NULL, NULL, NULL
     if (_origins) free(_origins);
     if (_path) CGPathRelease(_path);
     if (_attrs) CFRelease(_attrs);
+    if (_string) CFRelease(_string);
     [super dealloc];
 }
 @end
@@ -1292,6 +1415,7 @@ CTFrameRef CTFramesetterCreateFrame(CTFramesetterRef framesetterRef, CFRange str
     frame->_path = path ? CGPathCreateCopy(path) : NULL;
     frame->_attrs = frameAttributes ? (CFDictionaryRef)CFRetain(frameAttributes) : NULL;
     frame->_stringRange = stringRange;
+    frame->_string = (CFAttributedStringRef)CFRetain(fs->_string);
     if (n > 0) {
         CFRange first = CTLineGetStringRange((CTLineRef)CFArrayGetValueAtIndex(lines, 0));
         CFRange last = CTLineGetStringRange((CTLineRef)CFArrayGetValueAtIndex(lines, n - 1));
@@ -1314,4 +1438,27 @@ void CTFrameGetLineOrigins(CTFrameRef frameRef, CFRange range, CGPoint origins[]
 CGPathRef CTFrameGetPath(CTFrameRef frameRef) { _EdenCTFrame *f = (_EdenCTFrame *)frameRef; return f ? f->_path : NULL; }
 CFRange CTFrameGetStringRange(CTFrameRef frameRef) { _EdenCTFrame *f = (_EdenCTFrame *)frameRef; return f ? f->_stringRange : CFRangeMake(0, 0); }
 CFRange CTFrameGetVisibleStringRange(CTFrameRef frameRef) { _EdenCTFrame *f = (_EdenCTFrame *)frameRef; return f ? f->_visibleRange : CFRangeMake(0, 0); }
+
+/* Host probe: the substring of the frame's attributed string over its
+   visible range. */
+CFStringRef CTFrameCopyVisibleString(CTFrameRef frameRef) {
+    _EdenCTFrame *f = (_EdenCTFrame *)frameRef;
+    if (f == NULL || f->_string == NULL) return NULL;
+    CFAttributedStringRef as = f->_string;
+    CFStringRef full = CFAttributedStringGetString(as);
+    CFIndex len = CFAttributedStringGetLength(as);
+    CFRange r = f->_visibleRange;
+    if (r.location < 0) r.location = 0;
+    if (r.location > len) r.location = len;
+    if (r.length < 0 || r.location + r.length > len) r.length = len - r.location;
+    return CFStringCreateWithSubstring(NULL, full, r);
+}
+
+/* Host probe: YES when the line's base direction (first strong character)
+   is right-to-left. */
+bool CTLineIsRightToLeft(CTLineRef lineRef) {
+    _EdenCTLine *line = (_EdenCTLine *)lineRef;
+    if (line == NULL || line->_string == nil) return false;
+    return _EdenStringIsRightToLeft(line->_string);
+}
 CFDictionaryRef CTFrameGetFrameAttributes(CTFrameRef frameRef) { _EdenCTFrame *f = (_EdenCTFrame *)frameRef; return f ? f->_attrs : NULL; }

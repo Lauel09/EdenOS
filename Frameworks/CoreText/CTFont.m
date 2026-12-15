@@ -7,6 +7,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <CoreText/CTFont.h>
+#import <CoreText/CTFontManager.h>
 #import <CoreText/CTInternal.h>
 #import "KTFont.h"
 #import <Onyx2D/O2Font.h>
@@ -374,38 +375,8 @@ CTFontRef CTFontCreateCopyWithFamily(CTFontRef font, CGFloat size, CGAffineTrans
     return CTFontCreateWithName(family, size > 0 ? size : CTFontGetSize(font), matrix);
 }
 
-CTFontRef CTFontCreateForString(CTFontRef currentFont, CFStringRef string, CFRange range) {
-    return CTFontCreateForStringWithLanguage(currentFont, string, range, NULL);
-}
-
-CTFontRef CTFontCreateForStringWithLanguage(CTFontRef currentFont, CFStringRef string, CFRange range, CFStringRef language) {
-    if (currentFont == NULL || string == NULL) return NULL;
-    CFIndex length = CFStringGetLength(string);
-    if (range.location < 0) range.location = 0;
-    if (range.length <= 0 || range.location + range.length > length) range.length = length - range.location;
-    /* Use the font's cascade list first (the documented fallback order). */
-    CTFontDescriptorRef desc = CTFontCopyFontDescriptor(currentFont);
-    CFArrayRef cascade = desc ? (CFArrayRef)CTFontDescriptorCopyAttribute(desc, kCTFontCascadeListAttribute) : NULL;
-    if (desc) CFRelease(desc);
-    if (cascade && CFGetTypeID(cascade) == CFArrayGetTypeID()) {
-        for (CFIndex i = 0; i < CFArrayGetCount(cascade); i++) {
-            CTFontDescriptorRef d = (CTFontDescriptorRef)CFArrayGetValueAtIndex(cascade, i);
-            CTFontRef candidate = CTFontCreateWithFontDescriptor(d, CTFontGetSize(currentFont), NULL);
-            if (candidate == NULL) continue;
-            bool covers = true;
-            for (CFIndex j = 0; j < range.length && covers; j++) {
-                UniChar u = CFStringGetCharacterAtIndex(string, range.location + j);
-                CGGlyph g = 0;
-                if (!CTFontGetGlyphsForCharacters(candidate, &u, &g, 1) || g == 0) covers = false;
-            }
-            if (covers) { if (cascade) CFRelease(cascade); return candidate; }
-            CFRelease(candidate);
-        }
-    }
-    if (cascade) CFRelease(cascade);
-    (void)language;
-    return (CTFontRef)CFRetain(currentFont);
-}
+/* CTFontCreateForString / WithLanguage are implemented after
+   CTFontCopyNameForGlyph (host-pinned cascade semantics). */
 
 /* ---- descriptor interop ---- */
 
@@ -602,6 +573,151 @@ CFStringRef CTFontCopyNameForGlyph(CTFontRef font, CGGlyph glyph) {
     return CGFontCopyGlyphNameForGlyph([kt cgFont], glyph);
 }
 
+/* Ligature caret positions from the GDEF LigCaretList (host probe:
+   Avestan glyph 72 format-1 caret 906 units returns 906*size/upem; the
+   return value is the total caret count even when the buffer is smaller).
+   Format 2/3 carets have no host example on this machine and contribute
+   their x/value field scaled the same way. */
+CFIndex CTFontGetLigatureCaretPositions(CTFontRef font, CGGlyph glyph, CGFloat *positions, CFIndex maxPositions) {
+    KTFont *kt = (KTFont *)font;
+    if (kt == NULL || [kt cgFont] == NULL) return 0;
+    CGFloat size = CTFontGetSize(font);
+    CGFloat upem = CTFontGetUnitsPerEm(font);
+    if (upem <= 0) return 0;
+    CFDataRef data = CGFontCopyTableForTag([kt cgFont], 'GDEF');
+    if (data == NULL) return 0;
+    const unsigned char *p = CFDataGetBytePtr(data);
+    CFIndex len = CFDataGetLength(data);
+    CFIndex result = 0;
+    if (len >= 12) {
+        unsigned ligOff = (p[8] << 8) | p[9];
+        if (ligOff != 0 && (CFIndex)ligOff + 4 <= len) {
+            const unsigned char *lig = p + ligOff;
+            unsigned covOff = (lig[0] << 8) | lig[1];
+            unsigned ligCount = (lig[2] << 8) | lig[3];
+            const unsigned char *cov = lig + covOff;
+            if (cov >= p && cov + 4 <= p + len) {
+                unsigned fmt = (cov[0] << 8) | cov[1];
+                CFIndex glyphIndex = -1;
+                if (fmt == 1) {
+                    unsigned n = (cov[2] << 8) | cov[3];
+                    for (unsigned i = 0; i < n && cov + 4 + (CFIndex)i * 2 + 2 <= p + len; i++) {
+                        if (((cov[4 + i * 2] << 8) | cov[5 + i * 2]) == glyph) { glyphIndex = i; break; }
+                    }
+                } else if (fmt == 2) {
+                    unsigned nr = (cov[2] << 8) | cov[3];
+                    CFIndex idx = 0;
+                    for (unsigned i = 0; i < nr; i++) {
+                        const unsigned char *r = cov + 4 + (CFIndex)i * 6;
+                        if (r + 6 > p + len) break;
+                        unsigned a = (r[0] << 8) | r[1], b = (r[2] << 8) | r[3];
+                        if (glyph < a) break;
+                        if (glyph <= b) { glyphIndex = idx + (glyph - a); break; }
+                        idx += b - a + 1;
+                    }
+                }
+                if (glyphIndex >= 0 && glyphIndex < ligCount && lig + 4 + glyphIndex * 2 + 2 <= p + len) {
+                    unsigned goff = (lig[4 + glyphIndex * 2] << 8) | lig[5 + glyphIndex * 2];
+                    const unsigned char *lg = lig + goff;
+                    if (goff != 0 && lg >= p && lg + 2 <= p + len) {
+                        unsigned compCount = (lg[0] << 8) | lg[1];
+                        for (unsigned i = 0; i < compCount; i++) {
+                            const unsigned char *offp = lg + 2 + (CFIndex)i * 2;
+                            if (offp + 2 > p + len) break;
+                            unsigned coff = (offp[0] << 8) | offp[1];
+                            if (coff == 0) continue;
+                            const unsigned char *cv = lg + coff;
+                            if (cv + 4 > p + len) continue;
+                            unsigned cfmt = (cv[0] << 8) | cv[1];
+                            int32_t value = 0;
+                            if (cfmt == 1) value = (int16_t)((cv[2] << 8) | cv[3]);
+                            else if (cfmt == 2 && cv + 6 <= p + len) value = (int16_t)((cv[2] << 8) | cv[3]);
+                            else if (cfmt == 3 && cv + 4 <= p + len) value = (int16_t)((cv[2] << 8) | cv[3]);
+                            else continue;
+                            if (positions && result < maxPositions)
+                                positions[result] = value * size / upem;
+                            result++;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    CFRelease(data);
+    return result;
+}
+
+static BOOL _EdenFontCoversChars(CTFontRef font, const unichar *chars, CFIndex count) {
+    if (font == NULL) return NO;
+    CFCharacterSetRef set = CTFontCopyCharacterSet(font);
+    if (set == NULL) return NO;
+    BOOL ok = YES;
+    for (CFIndex i = 0; i < count; i++) {
+        if (!CFCharacterSetIsCharacterMember(set, chars[i])) { ok = NO; break; }
+    }
+    CFRelease(set);
+    return ok;
+}
+
+/* Host probe: a range the current font covers (including empty) returns
+   the current font itself; an out-of-bounds range returns NULL; otherwise
+   the first installed/registered font covering the whole range wins (the
+   host's cascade preference among several covering fonts is internal and
+   INFO_NEEDED, Docs/compat/F90.md). */
+static CTFontRef _EdenCreateForString(CTFontRef currentFont, CFStringRef string, CFRange range) {
+    if (currentFont == NULL || string == NULL) return NULL;
+    CFIndex total = CFStringGetLength(string);
+    if (range.location < 0 || range.length < 0 || range.location + range.length > total) return NULL;
+    if (range.length == 0) return (CTFontRef)[(id)currentFont retain];
+    unichar *chars = malloc((size_t)range.length * sizeof(unichar));
+    if (chars == NULL) return NULL;
+    CFStringGetCharacters(string, range, chars);
+    CTFontRef result = NULL;
+    if (_EdenFontCoversChars(currentFont, chars, range.length)) {
+        result = (CTFontRef)[(id)currentFont retain];
+    } else {
+        CGFloat size = CTFontGetSize(currentFont);
+        CFArrayRef urls = CTFontManagerCopyAvailableFontURLs();
+        CTFontRef firstCharFont = NULL;
+        if (urls != NULL) {
+            for (CFIndex i = 0; i < CFArrayGetCount(urls) && result == NULL; i++) {
+                CFURLRef url = (CFURLRef)CFArrayGetValueAtIndex(urls, i);
+                CFArrayRef descs = CTFontManagerCreateFontDescriptorsFromURL(url);
+                if (descs == NULL) continue;
+                for (CFIndex d = 0; d < CFArrayGetCount(descs) && result == NULL; d++) {
+                    CTFontDescriptorRef desc = (CTFontDescriptorRef)CFArrayGetValueAtIndex(descs, d);
+                    CTFontRef cand = CTFontCreateWithFontDescriptor(desc, size, NULL);
+                    if (cand == NULL) continue;
+                    if (_EdenFontCoversChars(cand, chars, range.length)) result = cand;
+                    else {
+                        if (firstCharFont == NULL && _EdenFontCoversChars(cand, chars, 1)) firstCharFont = cand;
+                        else CFRelease(cand);
+                    }
+                }
+                CFRelease(descs);
+            }
+            CFRelease(urls);
+        }
+        if (result == NULL) result = firstCharFont;
+        else if (firstCharFont != NULL) CFRelease(firstCharFont);
+        if (result == NULL) {
+            static int warned = 0;
+            if (!warned) { warned = 1; fprintf(stderr, "[EDEN-UNIMPL] CTFontCreateForString no installed font covers range\n"); }
+        }
+    }
+    free(chars);
+    return result;
+}
+
+CTFontRef CTFontCreateForString(CTFontRef currentFont, CFStringRef string, CFRange range) {
+    return _EdenCreateForString(currentFont, string, range);
+}
+
+CTFontRef CTFontCreateForStringWithLanguage(CTFontRef currentFont, CFStringRef string, CFRange range, CFStringRef language) {
+    (void)language;
+    return _EdenCreateForString(currentFont, string, range);
+}
+
 CGRect CTFontGetBoundingRectsForGlyphs(CTFontRef font, CTFontOrientation orientation, const CGGlyph *glyphs, CGRect *boundingRects, CFIndex count) {
     KTFont *kt = (KTFont *)font;
     if (kt == NULL || glyphs == NULL || count <= 0) return CGRectNull;
@@ -793,12 +909,591 @@ bool CTFontHasTable(CTFontRef font, CTFontTableTag tag) {
     return true;
 }
 
+/* OpenType -> AAT feature derivation for CTFontCopyFeatures, fitted to host
+   output across fonts (Inter, SFHebrew, Arial, Times, Verdana, Georgia,
+   Courier New, Trebuchet, KefaIII, STIXTwoText): a synthetic type-0 entry
+   leads, typed entries follow by type id with selectors sorted by id, then
+   untyped entries (cvNN, dnom, numr, salt) in GSUB order. Fonts with an AAT
+   'feat' table take Apple's AAT path instead (INFO_NEEDED, see
+   Docs/compat/F90.md) and return NULL here. */
+typedef struct {
+    const unsigned char *p;
+    CFIndex len;
+} _EdenOTTable;
+
+static unsigned _EdenOTU16(_EdenOTTable t, CFIndex off) {
+    if (off < 0 || off + 2 > t.len) return 0;
+    return (t.p[off] << 8) | t.p[off + 1];
+}
+
+typedef struct {
+    uint32_t tag;
+    unsigned nameID;
+    CFIndex featureOff;
+    CFIndex listBase;
+} _EdenOTFeature;
+
+static int _EdenReadOTFeatures(_EdenOTTable t, _EdenOTFeature **out) {
+    *out = NULL;
+    if (t.len < 10) return -1;
+    unsigned listOff = _EdenOTU16(t, 6);
+    if (listOff + 2 > (unsigned)t.len) return -1;
+    unsigned count = _EdenOTU16(t, listOff);
+    if (count == 0) return 0;
+    _EdenOTFeature *feats = calloc(count, sizeof(_EdenOTFeature));
+    if (feats == NULL) return -1;
+    CFIndex base = listOff;
+    int n = 0;
+    for (unsigned i = 0; i < count; i++) {
+        CFIndex r = base + 2 + (CFIndex)i * 6;
+        if (r + 6 > t.len) break;
+        uint32_t tag = ((uint32_t)_EdenOTU16(t, r) << 16) | _EdenOTU16(t, r + 2);
+        unsigned foff = _EdenOTU16(t, r + 4);
+        CFIndex featPos = base + foff;
+        unsigned nameID = 0;
+        if (foff != 0 && featPos + 4 <= t.len) {
+            unsigned poff = _EdenOTU16(t, featPos);
+            if (poff != 0 && featPos + poff + 4 <= t.len)
+                nameID = _EdenOTU16(t, featPos + poff + 2);
+        }
+        feats[n].tag = tag;
+        feats[n].nameID = nameID;
+        feats[n].featureOff = featPos;
+        feats[n].listBase = base;
+        n++;
+    }
+    *out = feats;
+    return n;
+}
+
+static unsigned _EdenOTCoverageCount(_EdenOTTable t, CFIndex covPos) {
+    unsigned fmt = _EdenOTU16(t, covPos);
+    if (fmt == 1) return _EdenOTU16(t, covPos + 2);
+    if (fmt == 2) {
+        unsigned ranges = _EdenOTU16(t, covPos + 2);
+        unsigned total = 0;
+        for (unsigned i = 0; i < ranges; i++) {
+            CFIndex r = covPos + 4 + (CFIndex)i * 6;
+            unsigned a = _EdenOTU16(t, r), b = _EdenOTU16(t, r + 2);
+            if (b >= a) total += b - a + 1;
+        }
+        return total;
+    }
+    return 0;
+}
+
+/* Max alternates over the type-3 sets of one lookup, or 0 when not type 3.
+   A few fonts carry a glyph-count word before the AlternateSetOffsets
+   array; both layouts are tried and the sane one wins. */
+static unsigned _EdenOTAlternateMax(_EdenOTTable t, CFIndex subPos) {
+    unsigned covOff = _EdenOTU16(t, subPos + 2);
+    unsigned glyphs = _EdenOTCoverageCount(t, subPos + covOff);
+    if (glyphs == 0 || glyphs > 65535) return 0;
+    unsigned best = 0;
+    for (int attempt = 0; attempt < 2; attempt++) {
+        CFIndex arr = subPos + 4 + attempt * 2;
+        unsigned mx = 0;
+        BOOL ok = YES;
+        for (unsigned g = 0; g < glyphs && ok; g++) {
+            unsigned off = _EdenOTU16(t, arr + (CFIndex)g * 2);
+            if (off == 0) continue;
+            unsigned cnt = _EdenOTU16(t, subPos + off);
+            if (cnt == 0 || cnt > 256) ok = NO;
+            else if (cnt > mx) mx = cnt;
+        }
+        if (ok) { best = mx; break; }
+    }
+    return best;
+}
+
+/* Selector count for 'aalt': max alternates across its lookups (type 3),
+   or 1 for a plain substitution lookup. */
+static unsigned _EdenAaltMaxAlternates(_EdenOTTable gsub, _EdenOTFeature *feats, int nFeats) {
+    unsigned best = 0;
+    unsigned lookupListOff = _EdenOTU16(gsub, 8);
+    if (lookupListOff + 2 > (unsigned)gsub.len) return 1;
+    unsigned lookupCount = _EdenOTU16(gsub, lookupListOff);
+    for (int i = 0; i < nFeats; i++) {
+        if (feats[i].tag != 'aalt') continue;
+        CFIndex fp = feats[i].featureOff;
+        unsigned nLk = _EdenOTU16(gsub, fp + 2);
+        for (unsigned j = 0; j < nLk; j++) {
+            unsigned li = _EdenOTU16(gsub, fp + 4 + (CFIndex)j * 2);
+            if (li >= lookupCount) continue;
+            CFIndex lkPos = (CFIndex)lookupListOff + _EdenOTU16(gsub, lookupListOff + 2 + (CFIndex)li * 2);
+            unsigned ltype = _EdenOTU16(gsub, lkPos);
+            unsigned nSub = _EdenOTU16(gsub, lkPos + 4);
+            if (ltype == 1) { if (best < 1) best = 1; continue; }
+            if (ltype != 3) continue;
+            for (unsigned s = 0; s < nSub; s++) {
+                CFIndex subPos = lkPos + _EdenOTU16(gsub, lkPos + 6 + (CFIndex)s * 2);
+                unsigned mx = _EdenOTAlternateMax(gsub, subPos);
+                if (mx > best) best = mx;
+            }
+        }
+    }
+    return best ? best : 1;
+}
+
+static void _EdenFeatAddSel(NSMutableArray *typeSels, uint32_t sel, NSString *name, BOOL isDefault) {
+    for (NSDictionary *d in typeSels) {
+        if ([[d objectForKey:@"id"] unsignedIntValue] == sel) return;
+    }
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    [d setObject:[NSNumber numberWithUnsignedInt:sel] forKey:@"id"];
+    [d setObject:name forKey:@"name"];
+    if (isDefault) [d setObject:[NSNumber numberWithBool:YES] forKey:@"def"];
+    [typeSels addObject:d];
+}
+
+static uint32_t _EdenTag4(const char *a, const char *b, const char *c, const char *d) {
+    return ((uint32_t)(unsigned char)a[0] << 24) | ((uint32_t)(unsigned char)b[0] << 16) |
+           ((uint32_t)(unsigned char)c[0] << 8) | (unsigned char)d[0];
+}
+#define EDEN_TAG(s) _EdenTag4(s, s+1, s+2, s+3)
+
+typedef struct {
+    uint32_t type;
+    const char *name;
+    BOOL exclusive;
+} _EdenFeatTypeInfo;
+
+static const _EdenFeatTypeInfo _EdenFeatTypes[] = {
+    {0, "All Typographic Features", NO},
+    {1, "Ligatures", NO},
+    {6, "Number Spacing", YES},
+    {10, "Vertical Position", YES},
+    {11, "Contextual Fractional Forms", YES},
+    {14, "Typographic Extras", NO},
+    {17, "Alternates", YES},
+    {21, "Number Case", YES},
+    {22, "Text Spacing", YES},
+    {33, "Case-Sensitive Layout", NO},
+    {35, "Alternative Stylistic Sets", NO},
+    {36, "Contextual Alternates", NO},
+    {37, "Lower Case", YES},
+    {38, "Upper Case", YES},
+};
+
+static const _EdenFeatTypeInfo *_EdenFeatTypeInfoFor(uint32_t type) {
+    for (unsigned i = 0; i < sizeof(_EdenFeatTypes) / sizeof(_EdenFeatTypes[0]); i++)
+        if (_EdenFeatTypes[i].type == type) return &_EdenFeatTypes[i];
+    return NULL;
+}
+
 CFArrayRef CTFontCopyFeatures(CTFontRef font) {
     CTFontDescriptorRef desc = CTFontCopyFontDescriptor(font);
     if (desc == NULL) return NULL;
-    CFArrayRef features = (CFArrayRef)CTFontDescriptorCopyAttribute(desc, kCTFontFeaturesAttribute);
+    CFArrayRef attrFeatures = (CFArrayRef)CTFontDescriptorCopyAttribute(desc, kCTFontFeaturesAttribute);
     CFRelease(desc);
-    return features;
+    if (attrFeatures != NULL) return attrFeatures;
+
+    KTFont *kt = (KTFont *)font;
+    CGFontRef cgFont = kt ? [kt cgFont] : NULL;
+    if (cgFont == NULL) return NULL;
+
+    CFDataRef featData = CGFontCopyTableForTag(cgFont, 'feat');
+    if (featData != NULL) {
+        CFRelease(featData);
+        static int warned = 0;
+        if (!warned) { warned = 1; fprintf(stderr, "[EDEN-UNIMPL] CTFontCopyFeatures AAT 'feat' table fonts\n"); }
+        return NULL;
+    }
+
+    CFDataRef gsubData = CGFontCopyTableForTag(cgFont, 'GSUB');
+    CFDataRef gposData = CGFontCopyTableForTag(cgFont, 'GPOS');
+    if (gsubData == NULL && gposData == NULL) return NULL;
+
+    _EdenOTTable gsub = {gsubData ? CFDataGetBytePtr(gsubData) : NULL, gsubData ? CFDataGetLength(gsubData) : 0};
+    _EdenOTTable gpos = {gposData ? CFDataGetBytePtr(gposData) : NULL, gposData ? CFDataGetLength(gposData) : 0};
+    _EdenOTFeature *gFeats = NULL, *pFeats = NULL;
+    int nG = gsubData ? _EdenReadOTFeatures(gsub, &gFeats) : 0;
+    int nP = gposData ? _EdenReadOTFeatures(gpos, &pFeats) : 0;
+    if (nG < 0) nG = 0;
+    if (nP < 0) nP = 0;
+
+    NSMutableDictionary *typed = [NSMutableDictionary dictionary];
+    NSMutableArray *untyped = [NSMutableArray array];
+    NSMutableSet *seenUntyped = [NSMutableSet set];
+
+    void (^addSel)(uint32_t, uint32_t, NSString *, BOOL) = ^(uint32_t type, uint32_t sel, NSString *name, BOOL isDefault) {
+        NSNumber *key = [NSNumber numberWithUnsignedInt:type];
+        NSMutableArray *sels = [typed objectForKey:key];
+        if (sels == nil) { sels = [NSMutableArray array]; [typed setObject:sels forKey:key]; }
+        _EdenFeatAddSel(sels, sel, name, isDefault);
+    };
+    void (^addUntyped)(uint32_t, NSString *) = ^(uint32_t tag, NSString *name) {
+        NSNumber *key = [NSNumber numberWithUnsignedInt:tag];
+        if ([seenUntyped containsObject:key]) return;
+        [seenUntyped addObject:key];
+        NSMutableDictionary *e = [NSMutableDictionary dictionary];
+        [e setObject:name forKey:@"name"];
+        NSMutableArray *sels = [NSMutableArray array];
+        _EdenFeatAddSel(sels, 0, @"Off", YES);
+        _EdenFeatAddSel(sels, 1, @"On", NO);
+        [e setObject:sels forKey:@"sels"];
+        [untyped addObject:e];
+    };
+
+    unsigned aaltMax = _EdenAaltMaxAlternates(gsub, gFeats, nG);
+
+    for (int pass = 0; pass < 2; pass++) {
+        _EdenOTFeature *feats = pass ? pFeats : gFeats;
+        int nf = pass ? nP : nG;
+        for (int i = 0; i < nf; i++) {
+            uint32_t tag = feats[i].tag;
+            if (tag == EDEN_TAG("liga")) addSel(1, 2, @"Common Ligatures", YES);
+            else if (tag == EDEN_TAG("dlig")) addSel(1, 4, @"Rare Ligatures", NO);
+            else if (tag == EDEN_TAG("tnum")) addSel(6, 0, @"Monospaced Numbers", NO);
+            else if (tag == EDEN_TAG("pnum")) addSel(6, 1, @"Proportional Numbers", NO);
+            else if (tag == EDEN_TAG("sups")) addSel(10, 1, @"Superiors/Superscripts", NO);
+            else if (tag == EDEN_TAG("subs")) addSel(10, 2, @"Inferiors/Subscripts", NO);
+            else if (tag == EDEN_TAG("ordn")) addSel(10, 3, @"Ordinals", NO);
+            else if (tag == EDEN_TAG("sinf")) addSel(10, 4, @"Scientific Inferiors", NO);
+            else if (tag == EDEN_TAG("frac")) { addSel(11, 0, @"No Fractional Forms", YES); addSel(11, 2, @"Diagonal", NO); }
+            else if (tag == EDEN_TAG("zero")) addSel(14, 4, @"Slashed Zero", NO);
+            else if (tag == EDEN_TAG("onum")) addSel(21, 0, @"Old-Style Figures", NO);
+            else if (tag == EDEN_TAG("lnum")) addSel(21, 1, @"Lining Figures", NO);
+            else if (tag == EDEN_TAG("kern") && pass == 1) { addSel(22, 7, @"Default", YES); addSel(22, 8, @"No Kerning", NO); }
+            else if (tag == EDEN_TAG("case")) addSel(33, 0, @"Capital Forms", NO);
+            else if (tag == EDEN_TAG("cpsp") && pass == 1) addSel(33, 2, @"Capital Spacing", NO);
+            else if (tag == EDEN_TAG("calt")) addSel(36, 0, @"Contextual Alternates", YES);
+            else if (tag == EDEN_TAG("smcp")) { addSel(37, 0, @"Default", YES); addSel(37, 1, @"Small Capitals", NO); }
+            else if (tag == EDEN_TAG("c2sc")) { addSel(38, 0, @"Default", YES); addSel(38, 1, @"Small Capitals", NO); }
+            else if (tag == EDEN_TAG("aalt")) {
+                addSel(17, 0, @"No Alternates", YES);
+                for (unsigned a = 1; a <= aaltMax; a++)
+                    addSel(17, a, [NSString stringWithFormat:@"Alternate %u", a], NO);
+            }
+            else if (pass == 0 && (tag >> 24) == 'c' && ((tag >> 16) & 0xFF) == 'v' &&
+                     ((tag >> 8) & 0xFF) >= '0' && ((tag >> 8) & 0xFF) <= '9' && (tag & 0xFF) >= '0' && (tag & 0xFF) <= '9') {
+                /* cvNN untyped entries keep GSUB feature order (host). */
+                CFStringRef nm = feats[i].nameID && feats[i].nameID != 0xFFFF ? _EdenCopyNameEntryRaw(cgFont, feats[i].nameID) : NULL;
+                NSString *name = nm ? [NSString stringWithString:(NSString *)nm]
+                                    : [NSString stringWithFormat:@"Character Variant %u", (unsigned)(((tag >> 8) & 0xFF) - '0') * 10 + ((tag & 0xFF) - '0')];
+                if (nm) CFRelease(nm);
+                addUntyped(tag, name);
+            }
+            else if (tag == EDEN_TAG("dnom") && pass == 0) addUntyped(tag, @"Denominators");
+            else if (tag == EDEN_TAG("numr") && pass == 0) addUntyped(tag, @"Numerators");
+            else if (tag == EDEN_TAG("salt") && pass == 0) addUntyped(tag, @"Stylistic Alternates");
+        }
+    }
+    /* ssNN / cvNN need digit parsing; do a dedicated GSUB pass. */
+    for (int i = 0; i < nG; i++) {
+        uint32_t tag = gFeats[i].tag;
+        unsigned hi = (tag >> 24) & 0xFF, lo = (tag >> 16) & 0xFF;
+        unsigned d1 = (tag >> 8) & 0xFF, d2 = tag & 0xFF;
+        BOOL digits = d1 >= '0' && d1 <= '9' && d2 >= '0' && d2 <= '9';
+        if (!digits) continue;
+        unsigned nn = (d1 - '0') * 10 + (d2 - '0');
+        if (hi == 's' && lo == 's' && nn >= 1 && nn <= 20) {
+            CFStringRef nm = gFeats[i].nameID && gFeats[i].nameID != 0xFFFF ? _EdenCopyNameEntryRaw(cgFont, gFeats[i].nameID) : NULL;
+            NSString *name = nm ? [NSString stringWithString:(NSString *)nm] : [NSString stringWithFormat:@"Stylistic Set %u", nn];
+            if (nm) CFRelease(nm);
+            addSel(35, 2 * nn, name, NO);
+        }
+        /* cvNN untyped entries are emitted in GSUB order in the main pass. */
+    }
+
+    /* Synthetic default selectors on a few types. */
+    if ([typed objectForKey:[NSNumber numberWithUnsignedInt:6]])
+        addSel(6, 4, @"Default", YES);
+    if ([typed objectForKey:[NSNumber numberWithUnsignedInt:10]])
+        addSel(10, 0, @"Normal Vertical Position", YES);
+    if ([typed objectForKey:[NSNumber numberWithUnsignedInt:21]])
+        addSel(21, 2, @"Default", YES);
+
+    CFMutableArrayRef result = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    void (^emitTyped)(uint32_t) = ^(uint32_t type) {
+        const _EdenFeatTypeInfo *info = _EdenFeatTypeInfoFor(type);
+        NSMutableArray *sels = [typed objectForKey:[NSNumber numberWithUnsignedInt:type]];
+        if (sels == nil || info == NULL) return;
+        /* Manual insertion sort: Eden NSArray has no sortedArrayUsingComparator:. */
+        NSMutableArray *sorted = [NSMutableArray arrayWithArray:sels];
+        for (NSUInteger si = 1; si < [sorted count]; si++) {
+            id obj = [sorted objectAtIndex:si];
+            unsigned ov = [[obj objectForKey:@"id"] unsignedIntValue];
+            NSUInteger sj = si;
+            while (sj > 0 && [[[sorted objectAtIndex:sj - 1] objectForKey:@"id"] unsignedIntValue] > ov) {
+                [sorted replaceObjectAtIndex:sj withObject:[sorted objectAtIndex:sj - 1]];
+                sj--;
+            }
+            [sorted replaceObjectAtIndex:sj withObject:obj];
+        }
+        CFMutableDictionaryRef entry = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        uint32_t tval = type;
+        CFNumberRef tnum = CFNumberCreate(NULL, kCFNumberSInt32Type, &tval);
+        if (tnum) { CFDictionarySetValue(entry, kCTFontFeatureTypeIdentifierKey, tnum); CFRelease(tnum); }
+        CFStringRef tname = CFStringCreateWithCString(NULL, info->name, kCFStringEncodingUTF8);
+        if (tname) { CFDictionarySetValue(entry, kCTFontFeatureTypeNameKey, tname); CFRelease(tname); }
+        if (info->exclusive) CFDictionarySetValue(entry, kCTFontFeatureTypeExclusiveKey, kCFBooleanTrue);
+        CFMutableArrayRef selArr = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        for (NSDictionary *sd in sorted) {
+            CFMutableDictionaryRef sdict = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            uint32_t sid = [[sd objectForKey:@"id"] unsignedIntValue];
+            CFNumberRef snum = CFNumberCreate(NULL, kCFNumberSInt32Type, &sid);
+            if (snum) { CFDictionarySetValue(sdict, kCTFontFeatureSelectorIdentifierKey, snum); CFRelease(snum); }
+            CFDictionarySetValue(sdict, kCTFontFeatureSelectorNameKey, (CFStringRef)[sd objectForKey:@"name"]);
+            if ([sd objectForKey:@"def"]) CFDictionarySetValue(sdict, kCTFontFeatureSelectorDefaultKey, kCFBooleanTrue);
+            CFArrayAppendValue(selArr, sdict);
+            CFRelease(sdict);
+        }
+        CFDictionarySetValue(entry, kCTFontFeatureTypeSelectorsKey, selArr);
+        CFRelease(selArr);
+        CFArrayAppendValue(result, entry);
+        CFRelease(entry);
+    };
+
+    /* type 0 is synthetic in the OT derivation path. */
+    {
+        NSMutableArray *s0 = [NSMutableArray array];
+        _EdenFeatAddSel(s0, 0, @"On", YES);
+        [typed setObject:s0 forKey:[NSNumber numberWithUnsignedInt:0]];
+        emitTyped(0);
+    }
+    for (unsigned i = 0; i < sizeof(_EdenFeatTypes) / sizeof(_EdenFeatTypes[0]); i++) {
+        uint32_t type = _EdenFeatTypes[i].type;
+        if (type == 0) continue;
+        emitTyped(type);
+    }
+    for (NSDictionary *e in untyped) {
+        CFMutableDictionaryRef entry = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        CFDictionarySetValue(entry, kCTFontFeatureTypeNameKey, (CFStringRef)[e objectForKey:@"name"]);
+        CFDictionarySetValue(entry, kCTFontFeatureTypeExclusiveKey, kCFBooleanTrue);
+        CFMutableArrayRef selArr = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        for (NSDictionary *sd in [e objectForKey:@"sels"]) {
+            CFMutableDictionaryRef sdict = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            CFDictionarySetValue(sdict, kCTFontFeatureSelectorNameKey, (CFStringRef)[sd objectForKey:@"name"]);
+            if ([sd objectForKey:@"def"]) CFDictionarySetValue(sdict, kCTFontFeatureSelectorDefaultKey, kCFBooleanTrue);
+            CFArrayAppendValue(selArr, sdict);
+            CFRelease(sdict);
+        }
+        CFDictionarySetValue(entry, kCTFontFeatureTypeSelectorsKey, selArr);
+        CFRelease(selArr);
+        CFArrayAppendValue(result, entry);
+        CFRelease(entry);
+    }
+
+    free(gFeats); free(pFeats);
+    if (gsubData) CFRelease(gsubData);
+    if (gposData) CFRelease(gposData);
+    return result;
+}
+
+/* ---- CTFontCopyVariantsOfGlyph (host probe, Inter) ----
+   Keys are variant glyph ids reachable from the base glyph through GSUB
+   single/alternate substitution lookups (ligature and multiple-subst
+   lookups contribute no variants). Each value lists one descriptor per
+   modeled feature producing that variant, in GSUB feature order: typed
+   features carry CTFeatureTypeIdentifier/SelectorIdentifier, cvNN/dnom/
+   numr/salt carry only tag+value, other features (aalt, locl, ...) add the
+   glyph with no descriptor. */
+
+static CFIndex _EdenOTCoverageIndex(_EdenOTTable t, CFIndex covPos, unsigned glyph) {
+    unsigned fmt = _EdenOTU16(t, covPos);
+    if (fmt == 1) {
+        unsigned n = _EdenOTU16(t, covPos + 2);
+        for (unsigned i = 0; i < n; i++)
+            if (_EdenOTU16(t, covPos + 4 + (CFIndex)i * 2) == glyph) return (CFIndex)i;
+    } else if (fmt == 2) {
+        unsigned nr = _EdenOTU16(t, covPos + 2);
+        CFIndex idx = 0;
+        for (unsigned i = 0; i < nr; i++) {
+            unsigned a = _EdenOTU16(t, covPos + 4 + (CFIndex)i * 6);
+            unsigned b = _EdenOTU16(t, covPos + 6 + (CFIndex)i * 6);
+            if (glyph < a) break;
+            if (glyph <= b) return idx + (glyph - a);
+            idx += b - a + 1;
+        }
+    }
+    return -1;
+}
+
+static unsigned _EdenOTClassForGlyph(_EdenOTTable t, CFIndex cdPos, unsigned glyph) {
+    unsigned fmt = _EdenOTU16(t, cdPos);
+    if (fmt == 1) {
+        unsigned start = _EdenOTU16(t, cdPos + 2);
+        unsigned count = _EdenOTU16(t, cdPos + 4);
+        if (glyph >= start && glyph < start + count)
+            return _EdenOTU16(t, cdPos + 6 + (CFIndex)(glyph - start) * 2);
+    } else if (fmt == 2) {
+        unsigned nr = _EdenOTU16(t, cdPos + 2);
+        for (unsigned i = 0; i < nr; i++) {
+            unsigned a = _EdenOTU16(t, cdPos + 4 + (CFIndex)i * 6);
+            unsigned b = _EdenOTU16(t, cdPos + 6 + (CFIndex)i * 6);
+            unsigned c = _EdenOTU16(t, cdPos + 8 + (CFIndex)i * 6);
+            if (glyph >= a && glyph <= b) return c;
+        }
+    }
+    return 0;
+}
+
+/* Outputs of one GSUB lookup for the base glyph (types 1 and 3 only). */
+static NSArray *_EdenLookupOutputs(_EdenOTTable gsub, CFIndex lookupPos, unsigned glyph) {
+    NSMutableArray *out = [NSMutableArray array];
+    if (gsub.p == NULL) return out;
+    unsigned ltype = _EdenOTU16(gsub, lookupPos);
+    unsigned nSub = _EdenOTU16(gsub, lookupPos + 4);
+    for (unsigned s = 0; s < nSub; s++) {
+        CFIndex subPos = lookupPos + _EdenOTU16(gsub, lookupPos + 6 + (CFIndex)s * 2);
+        if (subPos + 4 > gsub.len) continue;
+        unsigned fmt = _EdenOTU16(gsub, subPos);
+        CFIndex covIdx = _EdenOTCoverageIndex(gsub, subPos + _EdenOTU16(gsub, subPos + 2), glyph);
+        if (covIdx < 0) continue;
+        if (ltype == 1) {
+            unsigned result = 0;
+            BOOL have = NO;
+            if (fmt == 1) {
+                int16_t delta = (int16_t)_EdenOTU16(gsub, subPos + 4);
+                result = (unsigned)((int)glyph + delta) & 0xFFFF;
+                have = YES;
+            } else if (fmt == 2) {
+                /* SingleSubst fmt2: substituteGlyphs[] indexed by coverage index. */
+                CFIndex arrPos = subPos + 6 + covIdx * 2;
+                if (covIdx < _EdenOTU16(gsub, subPos + 4) && arrPos + 2 <= gsub.len) { result = _EdenOTU16(gsub, arrPos); have = YES; }
+            }
+            if (have && result != glyph) [out addObject:[NSNumber numberWithUnsignedInt:result]];
+        } else if (ltype == 3 && fmt == 1) {
+            unsigned covCount = _EdenOTCoverageCount(gsub, subPos + _EdenOTU16(gsub, subPos + 2));
+            for (int attempt = 0; attempt < 2; attempt++) {
+                CFIndex arr = subPos + 4 + attempt * 2;
+                BOOL ok = YES;
+                for (unsigned g = 0; g < covCount && ok; g++) {
+                    unsigned off = _EdenOTU16(gsub, arr + (CFIndex)g * 2);
+                    if (off == 0) continue;
+                    unsigned cnt = _EdenOTU16(gsub, subPos + off);
+                    if (cnt == 0 || cnt > 256) ok = NO;
+                }
+                if (!ok) continue;
+                unsigned off = _EdenOTU16(gsub, arr + covIdx * 2);
+                if (off == 0) break;
+                unsigned cnt = _EdenOTU16(gsub, subPos + off);
+                for (unsigned k = 0; k < cnt; k++) {
+                    unsigned v = _EdenOTU16(gsub, subPos + off + 2 + (CFIndex)k * 2);
+                    if (v != glyph) [out addObject:[NSNumber numberWithUnsignedInt:v]];
+                }
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+/* Descriptor template per GSUB tag: typed (type+selector), untyped, omit. */
+static int _EdenVariantDescriptorKind(uint32_t tag, uint32_t *typeOut, uint32_t *selOut) {
+    *typeOut = 0; *selOut = 0;
+    if (tag == EDEN_TAG("liga")) { *typeOut = 1; *selOut = 2; return 1; }
+    if (tag == EDEN_TAG("dlig")) { *typeOut = 1; *selOut = 4; return 1; }
+    if (tag == EDEN_TAG("tnum")) { *typeOut = 6; *selOut = 0; return 1; }
+    if (tag == EDEN_TAG("pnum")) { *typeOut = 6; *selOut = 1; return 1; }
+    if (tag == EDEN_TAG("sups")) { *typeOut = 10; *selOut = 1; return 1; }
+    if (tag == EDEN_TAG("subs")) { *typeOut = 10; *selOut = 2; return 1; }
+    if (tag == EDEN_TAG("ordn")) { *typeOut = 10; *selOut = 3; return 1; }
+    if (tag == EDEN_TAG("sinf")) { *typeOut = 10; *selOut = 4; return 1; }
+    if (tag == EDEN_TAG("frac")) { *typeOut = 11; *selOut = 2; return 1; }
+    if (tag == EDEN_TAG("zero")) { *typeOut = 14; *selOut = 4; return 1; }
+    if (tag == EDEN_TAG("onum")) { *typeOut = 21; *selOut = 0; return 1; }
+    if (tag == EDEN_TAG("lnum")) { *typeOut = 21; *selOut = 1; return 1; }
+    if (tag == EDEN_TAG("case")) { *typeOut = 33; *selOut = 0; return 1; }
+    if (tag == EDEN_TAG("calt")) { *typeOut = 36; *selOut = 0; return 1; }
+    if (tag == EDEN_TAG("smcp")) { *typeOut = 37; *selOut = 1; return 1; }
+    if (tag == EDEN_TAG("c2sc")) { *typeOut = 38; *selOut = 1; return 1; }
+    unsigned hi = (tag >> 24) & 0xFF, lo = (tag >> 16) & 0xFF;
+    unsigned d1 = (tag >> 8) & 0xFF, d2 = tag & 0xFF;
+    if (d1 >= '0' && d1 <= '9' && d2 >= '0' && d2 <= '9') {
+        unsigned nn = (d1 - '0') * 10 + (d2 - '0');
+        if (hi == 's' && lo == 's' && nn >= 1 && nn <= 20) { *typeOut = 35; *selOut = 2 * nn; return 1; }
+        if (hi == 'c' && lo == 'v') return 2;
+    }
+    if (tag == EDEN_TAG("dnom") || tag == EDEN_TAG("numr") || tag == EDEN_TAG("salt")) return 2;
+    return 0;
+}
+
+CFDictionaryRef CTFontCopyVariantsOfGlyph(CTFontRef font, CGGlyph glyph) {
+    KTFont *kt = (KTFont *)font;
+    if (kt == NULL || [kt cgFont] == NULL) return NULL;
+    CFMutableDictionaryRef result = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFDataRef gsubData = CGFontCopyTableForTag([kt cgFont], 'GSUB');
+    if (gsubData == NULL) return result;
+    _EdenOTTable gsub = {CFDataGetBytePtr(gsubData), CFDataGetLength(gsubData)};
+
+    unsigned lookupListOff = _EdenOTU16(gsub, 8);
+    unsigned lookupCount = _EdenOTU16(gsub, lookupListOff);
+    NSMutableArray *lookupOutputs = [NSMutableArray array];
+    for (unsigned i = 0; i < lookupCount; i++) {
+        CFIndex lp = (CFIndex)lookupListOff + _EdenOTU16(gsub, lookupListOff + 2 + (CFIndex)i * 2);
+        [lookupOutputs addObject:_EdenLookupOutputs(gsub, lp, glyph)];
+    }
+
+    NSMutableDictionary *variants = [NSMutableDictionary dictionary];
+    void (^noteVariant)(NSNumber *) = ^(NSNumber *v) {
+        if ([variants objectForKey:v] == nil) [variants setObject:[NSMutableArray array] forKey:v];
+    };
+    /* Host: only feature-referenced lookups contribute variants; orphan
+       lookups are excluded (Inter f->650/651, x->1539 absent on host). */
+    unsigned listOff = _EdenOTU16(gsub, 6);
+    unsigned featCount = _EdenOTU16(gsub, listOff);
+
+    for (unsigned i = 0; i < featCount; i++) {
+        CFIndex rec = (CFIndex)listOff + 2 + (CFIndex)i * 6;
+        uint32_t tag = ((uint32_t)_EdenOTU16(gsub, rec) << 16) | _EdenOTU16(gsub, rec + 2);
+        CFIndex fp = (CFIndex)listOff + _EdenOTU16(gsub, rec + 4);
+        uint32_t dtype = 0, dsel = 0;
+        int kind = _EdenVariantDescriptorKind(tag, &dtype, &dsel);
+        unsigned nl = _EdenOTU16(gsub, fp + 2);
+        for (unsigned j = 0; j < nl; j++) {
+            unsigned li = _EdenOTU16(gsub, fp + 4 + (CFIndex)j * 2);
+            if (li >= lookupCount) continue;
+            for (NSNumber *v in [lookupOutputs objectAtIndex:li]) {
+                noteVariant(v);
+                if (kind == 0) continue;
+                NSMutableArray *descs = [variants objectForKey:v];
+                /* Eden stringWithCharacters: mis-decodes in the guest; build via C string. */
+                char tagBuf[5] = {(char)(tag >> 24), (char)(tag >> 16), (char)(tag >> 8), (char)tag, 0};
+                NSString *tagStr = [(NSString *)CFStringCreateWithCString(NULL, tagBuf, kCFStringEncodingASCII) autorelease];
+                BOOL dup = NO;
+                for (NSDictionary *d in descs)
+                    if ([[d objectForKey:@"tag"] isEqualToString:tagStr]) { dup = YES; break; }
+                if (dup) continue;
+                NSMutableDictionary *desc = [NSMutableDictionary dictionary];
+                [desc setObject:tagStr forKey:@"tag"];
+                if (kind == 1) {
+                    [desc setObject:[NSNumber numberWithUnsignedInt:dtype] forKey:@"type"];
+                    [desc setObject:[NSNumber numberWithUnsignedInt:dsel] forKey:@"sel"];
+                }
+                [descs addObject:desc];
+            }
+        }
+    }
+
+    for (NSNumber *v in variants) {
+        uint32_t gv = [v unsignedIntValue];
+        CFNumberRef key = CFNumberCreate(NULL, kCFNumberSInt32Type, &gv);
+        CFMutableArrayRef arr = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        int32_t one = 1;
+        CFNumberRef valueOne = CFNumberCreate(NULL, kCFNumberSInt32Type, &one);
+        for (NSDictionary *d in [variants objectForKey:v]) {
+            CFMutableDictionaryRef desc = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            CFDictionarySetValue(desc, CFSTR("CTFeatureOpenTypeTag"), (CFStringRef)[d objectForKey:@"tag"]);
+            CFDictionarySetValue(desc, CFSTR("CTFeatureOpenTypeValue"), valueOne);
+            if ([d objectForKey:@"type"]) {
+                uint32_t tv = [[d objectForKey:@"type"] unsignedIntValue];
+                uint32_t sv = [[d objectForKey:@"sel"] unsignedIntValue];
+                CFNumberRef tn = CFNumberCreate(NULL, kCFNumberSInt32Type, &tv);
+                CFNumberRef sn = CFNumberCreate(NULL, kCFNumberSInt32Type, &sv);
+                if (tn) { CFDictionarySetValue(desc, CFSTR("CTFeatureTypeIdentifier"), tn); CFRelease(tn); }
+                if (sn) { CFDictionarySetValue(desc, CFSTR("CTFeatureSelectorIdentifier"), sn); CFRelease(sn); }
+            }
+            CFArrayAppendValue(arr, desc);
+            CFRelease(desc);
+        }
+        if (valueOne) CFRelease(valueOne);
+        if (key) { CFDictionarySetValue(result, key, arr); CFRelease(key); }
+        CFRelease(arr);
+    }
+    CFRelease(gsubData);
+    return result;
 }
 
 CFArrayRef CTFontCopyFeatureSettings(CTFontRef font) {
@@ -807,6 +1502,57 @@ CFArrayRef CTFontCopyFeatureSettings(CTFontRef font) {
     CFArrayRef settings = (CFArrayRef)CTFontDescriptorCopyAttribute(desc, kCTFontFeatureSettingsAttribute);
     CFRelease(desc);
     return settings;
+}
+
+static bool _EdenFeatureListHas(CFArrayRef list, uint32_t type, uint32_t selector, bool typedEntries) {
+    if (list == NULL) return false;
+    CFIndex count = CFArrayGetCount(list);
+    for (CFIndex i = 0; i < count; i++) {
+        CFTypeRef item = CFArrayGetValueAtIndex(list, i);
+        if (item == NULL || CFGetTypeID(item) != CFDictionaryGetTypeID()) continue;
+        CFDictionaryRef d = (CFDictionaryRef)item;
+        CFTypeRef tv = CFDictionaryGetValue(d, kCTFontFeatureTypeIdentifierKey);
+        uint32_t tval = 0;
+        if (tv && CFGetTypeID(tv) == CFNumberGetTypeID()) CFNumberGetValue(tv, kCFNumberSInt32Type, &tval);
+        else continue;
+        if (tval != type) continue;
+        CFTypeRef sv = CFDictionaryGetValue(d, kCTFontFeatureSelectorIdentifierKey);
+        if (sv && CFGetTypeID(sv) == CFNumberGetTypeID()) {
+            uint32_t sval = 0;
+            CFNumberGetValue(sv, kCFNumberSInt32Type, &sval);
+            if (sval == selector) return true;
+            continue;
+        }
+        if (!typedEntries) continue;
+        CFArrayRef sels = (CFArrayRef)CFDictionaryGetValue(d, kCTFontFeatureTypeSelectorsKey);
+        if (sels == NULL) continue;
+        for (CFIndex j = 0; j < CFArrayGetCount(sels); j++) {
+            CFTypeRef selItem = CFArrayGetValueAtIndex(sels, j);
+            if (selItem == NULL || CFGetTypeID(selItem) != CFDictionaryGetTypeID()) continue;
+            CFTypeRef idv = CFDictionaryGetValue((CFDictionaryRef)selItem, kCTFontFeatureSelectorIdentifierKey);
+            uint32_t sval = 0;
+            if (idv && CFGetTypeID(idv) == CFNumberGetTypeID() && CFNumberGetValue(idv, kCFNumberSInt32Type, &sval) && sval == selector)
+                return true;
+        }
+    }
+    return false;
+}
+
+/* Host probe (dlsym, signature confirmed against CTFontCopyFeatures
+   output): searches the font's feature list for a type/selector pair. */
+bool CTFontHasFeatureWithTypeAndSelector(CTFontRef font, uint32_t featureType, uint32_t featureSelector) {
+    CFArrayRef feats = CTFontCopyFeatures(font);
+    bool found = _EdenFeatureListHas(feats, featureType, featureSelector, true);
+    if (feats) CFRelease(feats);
+    return found;
+}
+
+/* Host probe: same search over the font's enabled feature settings. */
+bool CTFontHasFeatureSettingWithTypeAndSelector(CTFontRef font, uint32_t featureType, uint32_t featureSelector) {
+    CFArrayRef settings = CTFontCopyFeatureSettings(font);
+    bool found = _EdenFeatureListHas(settings, featureType, featureSelector, false);
+    if (settings) CFRelease(settings);
+    return found;
 }
 
 uint32_t CTGetCoreTextVersion(void) {

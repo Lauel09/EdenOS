@@ -6,6 +6,7 @@
 #import <CoreGraphics/CGFont.h>
 #import <CoreGraphics/CGDataProvider.h>
 #import <Foundation/Foundation.h>
+#include <dirent.h>
 #include <stdio.h>
 
 const CFStringRef kCTFontManagerBundleIdentifier = (CFStringRef)@"CTFontManagerBundleIdentifier";
@@ -23,8 +24,18 @@ static NSMutableDictionary *sAutoActivation; // bundle id or @"" -> NSNumber
    (NSURL answers -relativeString); the path is converted to a real
    NSString so Foundation never sees a bridged cast. */
 static NSString *_EdenCopyFontURLPath(CFURLRef url) {
-    CFStringRef string = url ? CFURLGetString(url) : NULL;
-    if (string == NULL || !CFStringHasPrefix(string, CFSTR("file://"))) return nil;
+    if (url == NULL) return nil;
+    CFStringRef string = CFURLGetString(url);
+    if (string == NULL || !CFStringHasPrefix(string, CFSTR("file://"))) {
+        /* Eden CFURLGetString(NSURL) yields no file:// string (guest probe:
+           no SFHebrew.ttf suffix); NSURL -path works there. CFURLCopyFileSystemPath
+           aborts on Eden NSURL, so do not use it. */
+        if ([(id)url respondsToSelector:@selector(path)]) {
+            id p = [(id)url path];
+            if ([p isKindOfClass:[NSString class]] && [(NSString *)p length] > 0) return p;
+        }
+        return nil;
+    }
     CFIndex length = CFStringGetLength(string) - 7;
     if (length <= 0) return nil;
     CFStringRef escaped = CFStringCreateWithSubstring(NULL, string, CFRangeMake(7, length));
@@ -254,9 +265,19 @@ static bool fontFileExtension(NSString *path) {
 
 /* Names of every face in every font file under the standard directories. */
 static void collectInstalled(bool wantFamilies, bool wantURLs, NSMutableArray *names, NSMutableArray *urls) {
-    NSFileManager *fm = [NSFileManager defaultManager];
     for (NSString *dir in fontDirectories()) {
-        NSArray *files = [fm contentsOfDirectoryAtPath:dir error:NULL];
+        /* Eden NSFileManager contentsOfDirectoryAtPath: is unimplemented (nil);
+           list with POSIX readdir instead. */
+        NSMutableArray *files = [NSMutableArray array];
+        DIR *dh = opendir([dir UTF8String]);
+        if (dh != NULL) {
+            struct dirent *ent;
+            while ((ent = readdir(dh)) != NULL) {
+                if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+                [files addObject:[NSString stringWithUTF8String:ent->d_name]];
+            }
+            closedir(dh);
+        }
         for (NSString *file in files) {
             NSString *path = [dir stringByAppendingPathComponent:file];
             if (!fontFileExtension(path)) continue;
