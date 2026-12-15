@@ -4,13 +4,16 @@
 # developer-tool proxies into a ravynOS root (sysroot or image root).
 #
 #   clt-install.sh <root> [--toolchain DIR] [--sdk DIR] [--host-sdk DIR]
-#                  [--gmake FILE] [--install FILE]
+#                  [--gmake FILE] [--install FILE] [--no-denim]
 #
 # The CLT tree lives at /Library/Developer/CommandLineTools like on macOS:
 # clang, ld, ar, ranlib, nm, strip, dsymutil and an SDK whose headers are the
-# live /usr/include.  /usr/bin/{clang,xcrun,ld,ar,ranlib,nm,strip,dsymutil}
-# are xcrun-style proxies into that tree, and make/install are staged when
-# their built binaries are given.  Host-pinned by tools/tests/B63-probe.sh.
+# live /usr/include.  /usr/bin/xcrun and /usr/bin/xcode-select are the Denim
+# implementations when the Denim compiler is available; --no-denim (or no
+# compiler) stages the shell proxies instead.  The other /usr/bin developer
+# tools (clang, ld, ar, ranlib, nm, strip, dsymutil) are xcrun-style proxies
+# into the tree, and make/install are staged when their built binaries are
+# given.  Host-pinned by tools/tests/B63-probe.sh and D4-probe.sh.
 set -eu
 
 die() { echo "clt-install: FAIL $*" >&2; exit 1; }
@@ -30,6 +33,7 @@ SDK=$BUILD/Developer/Platforms/ravynOS.platform/Developer/SDKs/ravynOS-arm64.sdk
 HOST_SDK=${HOST_SDK:-/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk}
 GMAKE=
 INSTALL=
+NO_DENIM=0
 while [ $# -gt 0 ]; do
 	case $1 in
 	--toolchain) TOOLCHAIN=$2; shift 2 ;;
@@ -37,6 +41,7 @@ while [ $# -gt 0 ]; do
 	--host-sdk) HOST_SDK=$2; shift 2 ;;
 	--gmake) GMAKE=$2; shift 2 ;;
 	--install) INSTALL=$2; shift 2 ;;
+	--no-denim) NO_DENIM=1; shift ;;
 	*) die "unknown option $1" ;;
 	esac
 done
@@ -152,9 +157,36 @@ printf '{"Version":"%s","CanonicalName":"macosx","DisplayName":"macOS %s"}\n' \
 	"$_ver" "$_ver" > "$SDKDIR/SDKSettings.json"
 
 log "xcrun, xcode-select and the /usr/bin proxies"
-cp -f "$SELF_DIR/xcrun.sh" "$ROOT/usr/bin/xcrun"
+DENIM=${DENIM:-$HOME/denim/lang/target/release/denim}
+[ -x "$DENIM" ] || DENIM=$HOME/.local/bin/denim
+DENIM_TMP=
+cleanup_denim() { [ -z "$DENIM_TMP" ] || rm -rf "$DENIM_TMP"; }
+trap cleanup_denim EXIT
+denim_tool() {
+	[ "$NO_DENIM" = 0 ] && [ -x "$DENIM" ] || return 1
+	[ -n "$DENIM_TMP" ] || DENIM_TMP=$(mktemp -d "${TMPDIR:-/tmp}/clt-denim.XXXXXX") || return 1
+	DENIM=$DENIM sh "$SELF_DIR/denim-$1.sh" "$DENIM_TMP/$1" >"$DENIM_TMP/$1.log" 2>&1 || {
+		tail -3 "$DENIM_TMP/$1.log" >&2
+		return 1
+	}
+	[ -x "$DENIM_TMP/$1/$1" ] || return 1
+	printf '%s\n' "$DENIM_TMP/$1/$1"
+}
+if _tool=$(denim_tool xcrun); then
+	cp -f "$_tool" "$ROOT/usr/bin/xcrun"
+	log "xcrun: Denim"
+else
+	cp -f "$SELF_DIR/xcrun.sh" "$ROOT/usr/bin/xcrun"
+	log "xcrun: shell proxy"
+fi
 chmod 755 "$ROOT/usr/bin/xcrun"
-cp -f "$SELF_DIR/xcode-select.sh" "$ROOT/usr/bin/xcode-select"
+if _tool=$(denim_tool xcode-select); then
+	cp -f "$_tool" "$ROOT/usr/bin/xcode-select"
+	log "xcode-select: Denim"
+else
+	cp -f "$SELF_DIR/xcode-select.sh" "$ROOT/usr/bin/xcode-select"
+	log "xcode-select: shell proxy"
+fi
 chmod 755 "$ROOT/usr/bin/xcode-select"
 for t in clang cc ld ar ranlib nm strip dsymutil; do
 	cp -f "$SELF_DIR/tool-proxy.sh" "$ROOT/usr/bin/$t"
