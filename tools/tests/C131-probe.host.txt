@@ -1,0 +1,161 @@
+c131.fork.reg=st=0 tokpos=1
+c131.fork.child=exit=0 chk=2/-7 get=2/0 valid=0
+cancel=2 valid=0
+
+c131.fork.parent=st=0 ck=1 valid=1
+c131.fork.parent_get=st=0 val=99
+c131.xp.reg=st=0 tokpos=1
+c131.xp.first=st=0 ck=1
+c131.xp.child=reg=0 get0=0 val=0 set=0 post=0
+c131.xp.parent_get=st=0 val=777
+c131.xp.parent_check=ck=1
+c131.xp.reget=reg=0 get=0 val=0
+c131.fd.reg=st=0 fdpos=1
+c131.fd.fstat=st=0 isfifo=1
+c131.fd.n3=n=3 vtok=1 vtok2=1
+c131.fd.n1=n=1 vtok=1
+c131.port.reg=st=0 portpos=1
+c131.port.type=st=0 recv=1
+c131.port.n2=n=2 idmatch=1
+c131.sig.reg=st=0
+c131.sig.got=n=1
+c131.susp.reg=st=0
+c131.susp.s1=0
+c131.susp.while=n=0
+c131.susp.r1=0
+c131.susp.after1=n=1
+c131.susp.after2=n=1
+c131.childpost=child=post=0 n=1 vtok=1
+c131.self.m.chk=reg st=0 tokpos=1
+c131.self.m.chk=get0 st=0 val=0
+c131.self.m.chk=set st=0
+c131.self.m.chk=get1 st=0 val=1234
+c131.self.m.chk=peek st=0 val=1
+c131.self.m.chk=check st=0 ck=1
+c131.self.m.chk=susp st=0
+c131.self.m.chk=res st=0
+c131.self.m.chk=cancel st=0
+c131.self.m.chk=checkX st=2 ck=-7 valid=0
+c131.self.m.pln=reg st=0 tokpos=1
+c131.self.m.pln=get0 st=0 val=0
+c131.self.m.pln=set st=0
+c131.self.m.pln=get1 st=0 val=1234
+c131.self.m.pln=peek st=0 val=1
+c131.self.m.pln=check st=0 ck=1
+c131.self.m.pln=susp st=0
+c131.self.m.pln=res st=0
+c131.self.m.pln=cancel st=0
+c131.self.m.pln=checkX st=2 ck=-7 valid=0
+c131.self.m.sig=reg st=0 tokpos=1
+c131.self.m.sig=get0 st=0 val=0
+c131.self.m.sig=set st=0
+c131.self.m.sig=get1 st=0 val=1234
+c131.self.m.sig=peek st=0 val=1
+c131.self.m.sig=check st=0 ck=1
+c131.self.m.sig=susp st=0
+c131.self.m.sig=res st=0
+c131.self.m.sig=cancel st=0
+c131.self.m.sig=checkX st=2 ck=-7 valid=0
+c131.self.m.fd=reg st=0 tokpos=1
+c131.self.m.fd=get0 st=0 val=0
+c131.self.m.fd=set st=0
+c131.self.m.fd=get1 st=0 val=1234
+c131.self.m.fd=peek st=0 val=1
+c131.self.m.fd=check st=0 ck=1
+c131.self.m.fd=susp st=0
+c131.self.m.fd=res st=0
+c131.self.m.fd=cancel st=0
+c131.self.m.fd=checkX st=2 ck=-7 valid=0
+c131.self.m.port=reg st=0 tokpos=1
+c131.self.m.port=get0 st=0 val=0
+c131.self.m.port=set st=0
+c131.self.m.port=get1 st=0 val=1234
+c131.self.m.port=peek st=0 val=1
+c131.self.m.port=check st=0 ck=1
+c131.self.m.port=susp st=0
+c131.self.m.port=res st=0
+c131.self.m.port=cancel st=0
+c131.self.m.port=checkX st=2 ck=-7 valid=0
+c131.self.m.disp=reg st=0 tokpos=1
+c131.self.m.disp=get0 st=0 val=0
+c131.self.m.disp=set st=0
+c131.self.m.disp=get1 st=0 val=1234
+c131.self.m.disp=peek st=0 val=1
+c131.self.m.disp=check st=0 ck=1
+c131.self.m.disp=susp st=0
+c131.self.m.disp=res st=0
+c131.self.m.disp=cancel st=0
+c131.self.m.disp=checkX st=2 ck=-7 valid=0
+c131.self.end=1
+c131.dmn.m.chk=reg st=0 tokpos=1
+c131.dmn.m.chk=get0 st=0 val=0
+c131.dmn.m.chk=set st=0
+c131.dmn.m.chk=get1 st=0 val=1234
+c131.dmn.m.chk=peek st=0 val=1
+c131.dmn.m.chk=check st=0 ck=1
+c131.dmn.m.chk=susp st=0
+c131.dmn.m.chk=res st=0
+c131.dmn.m.chk=cancel st=0
+c131.dmn.m.chk=checkX st=2 ck=-7 valid=0
+c131.dmn.m.pln=reg st=0 tokpos=1
+c131.dmn.m.pln=get0 st=0 val=0
+c131.dmn.m.pln=set st=0
+c131.dmn.m.pln=get1 st=0 val=1234
+c131.dmn.m.pln=peek st=6 val=333
+c131.dmn.m.pln=check st=0 ck=1
+c131.dmn.m.pln=susp st=0
+c131.dmn.m.pln=res st=0
+c131.dmn.m.pln=cancel st=0
+c131.dmn.m.pln=checkX st=2 ck=-7 valid=0
+c131.dmn.m.sig=reg st=0 tokpos=1
+c131.dmn.m.sig=get0 st=0 val=0
+c131.dmn.m.sig=set st=0
+c131.dmn.m.sig=get1 st=0 val=1234
+c131.dmn.m.sig=peek st=6 val=333
+c131.dmn.m.sig=check st=0 ck=1
+c131.dmn.m.sig=susp st=0
+c131.dmn.m.sig=res st=0
+c131.dmn.m.sig=cancel st=0
+c131.dmn.m.sig=checkX st=2 ck=-7 valid=0
+c131.dmn.m.fd=reg st=0 tokpos=1
+c131.dmn.m.fd=get0 st=0 val=0
+c131.dmn.m.fd=set st=0
+c131.dmn.m.fd=get1 st=0 val=1234
+c131.dmn.m.fd=peek st=6 val=333
+c131.dmn.m.fd=check st=0 ck=1
+c131.dmn.m.fd=susp st=0
+c131.dmn.m.fd=res st=0
+c131.dmn.m.fd=cancel st=0
+c131.dmn.m.fd=checkX st=2 ck=-7 valid=0
+c131.dmn.m.port=reg st=0 tokpos=1
+c131.dmn.m.port=get0 st=0 val=0
+c131.dmn.m.port=set st=0
+c131.dmn.m.port=get1 st=0 val=1234
+c131.dmn.m.port=peek st=6 val=333
+c131.dmn.m.port=check st=0 ck=1
+c131.dmn.m.port=susp st=0
+c131.dmn.m.port=res st=0
+c131.dmn.m.port=cancel st=0
+c131.dmn.m.port=checkX st=2 ck=-7 valid=0
+c131.dmn.m.disp=reg st=0 tokpos=1
+c131.dmn.m.disp=get0 st=0 val=0
+c131.dmn.m.disp=set st=0
+c131.dmn.m.disp=get1 st=0 val=1234
+c131.dmn.m.disp=peek st=6 val=333
+c131.dmn.m.disp=check st=0 ck=1
+c131.dmn.m.disp=susp st=0
+c131.dmn.m.disp=res st=0
+c131.dmn.m.disp=cancel st=0
+c131.dmn.m.disp=checkX st=2 ck=-7 valid=0
+c131.multi.reg=st=0 t1valid=1 t2valid=1
+c131.multi.set1=0
+c131.multi.get2=st=0 val=4242
+c131.multi.cancel1=0
+c131.multi.t2after=st=0 ck=0 valid=1
+c131.multi.t2post=ck=1
+c131.spid.reg=st=0
+c131.spid.susp=0
+c131.spid.while=n=0
+c131.spid.res=0
+c131.spid.after=n=1
+c131.end=1
