@@ -145,28 +145,10 @@ CGPDFDictionaryRef CGPDFDocumentGetInfo(CGPDFDocumentRef self) {
 }
 
 static CGRect documentBox(CGPDFDocumentRef self, int pageNumber, int box) {
-   static const char *names[5] = { "MediaBox", "CropBox", "BleedBox", "TrimBox", "ArtBox" };
-   CGRect result = CGRectZero;
-   O2PDFPage *page = [self pageAtNumber:pageNumber];
-   CGPDFDictionaryRef dictionary;
-   CGPDFArrayRef array;
-   CGPDFReal numbers[4];
-   if (page == nil)
-    return result;
-   dictionary = CGPDFPageGetDictionary(page);
-   if (dictionary == NULL || box < 0 || box > 4 ||
-       !CGPDFDictionaryGetArray(dictionary, names[box], &array))
-    return result;
-   for (size_t i = 0; i < 4; i++)
-    if (!CGPDFArrayGetNumber(array, i, &numbers[i]))
-     return result;
-   /* The host fills the CGRect fields with the four array numbers as-is
-      (origin=(n0,n1), size=(n2,n3)), it does not convert corners to size. */
-   result.origin.x = numbers[0];
-   result.origin.y = numbers[1];
-   result.size.width = numbers[2];
-   result.size.height = numbers[3];
-   return result;
+   CGPDFPageRef page = CGPDFDocumentGetPage(self, pageNumber);
+   if (page == NULL || box < 0 || box > 4)
+    return CGRectZero;
+   return CGPDFPageGetBoxRect(page, (CGPDFBox)box);
 }
 
 CGRect CGPDFDocumentGetMediaBox(CGPDFDocumentRef self, int pageNumber) { return documentBox(self, pageNumber, 0); }
