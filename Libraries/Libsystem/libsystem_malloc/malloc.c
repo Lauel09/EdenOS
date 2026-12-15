@@ -2129,6 +2129,7 @@ malloc_zone_batch_free(malloc_zone_t *zone, void **to_be_freed, unsigned num)
 kern_return_t
 malloc_get_all_zones(task_t task, memory_reader_t reader, vm_address_t **addresses, unsigned *count)
 {
+	_malloc_initialize_once();
 	// Note that the 2 following addresses are not correct if the address of the target is different from your own.  This notably
 	// occurs if the address of System.framework is slid (e.g. different than at B & I )
 	vm_address_t remote_malloc_zones = (vm_address_t)&malloc_zones;
