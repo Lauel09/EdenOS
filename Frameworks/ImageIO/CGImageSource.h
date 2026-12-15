@@ -55,4 +55,25 @@ CFStringRef CGImageSourceGetTypeWithURL(CFURLRef url);
 CFStringRef CGImageSourceGetTypeWithExtension(CFStringRef extension);
 CFArrayRef CGImageSourceCopyTypeExtensions(void);
 
+extern const CFStringRef kCGImageAuxiliaryDataInfoColorSpace;
+extern const CFStringRef kCGImageAuxiliaryDataInfoData;
+extern const CFStringRef kCGImageAuxiliaryDataInfoDataDescription;
+extern const CFStringRef kCGImageAuxiliaryDataInfoMetadata;
+extern const CFStringRef kCGImageAuxiliaryDataTypeDisparity;
+extern const CFStringRef kCGImageAuxiliaryDataTypeHDRGainMap;
+extern const CFStringRef kCGImageAuxiliaryDataTypeISOGainMap;
+extern const CFStringRef kCGImageAuxiliaryDataTypePortraitEffectsMatte;
+extern const CFStringRef kCGImageAuxiliaryDataTypeSemanticSegmentationGlassesMatte;
+extern const CFStringRef kCGImageAuxiliaryDataTypeSemanticSegmentationHairMatte;
+extern const CFStringRef kCGImageAuxiliaryDataTypeSemanticSegmentationSkinMatte;
+extern const CFStringRef kCGImageAuxiliaryDataTypeSemanticSegmentationSkyMatte;
+extern const CFStringRef kCGImageAuxiliaryDataTypeSemanticSegmentationTeethMatte;
+extern const CFStringRef kCGImageProviderPreferredTileHeight;
+extern const CFStringRef kCGImageProviderPreferredTileWidth;
+extern const CFStringRef kCGImageSourceDecodeRequest;
+extern const CFStringRef kCGImageSourceDecodeRequestOptions;
+extern const CFStringRef kCGImageSourceDecodeToHDR;
+extern const CFStringRef kCGImageSourceDecodeToSDR;
+extern const CFStringRef kCGImageSourceGenerateImageSpecificLumaScaling;
+
 #endif

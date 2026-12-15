@@ -4,7 +4,7 @@ INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 SUBDIR =
 MK_WERROR = no
 
-SRCS= ImageIO.m CGImageSource.m CGImageDestination.m CGImageProperties.m CGImageAnimation.m
+SRCS= ImageIO.m CGImageSource.m CGImageDestination.m CGImageProperties.m CGImageConstants.m CGImageAnimation.m
 
 HEADERS= \
 	ImageIO.h \

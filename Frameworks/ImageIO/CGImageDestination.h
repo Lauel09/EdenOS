@@ -24,4 +24,19 @@ bool CGImageDestinationCopyImageSource(CGImageDestinationRef dst, CGImageSourceR
 void CGImageDestinationAddAuxiliaryDataInfo(CGImageDestinationRef dst, CFStringRef auxiliaryImageDataType, CFDictionaryRef auxiliaryDataInfoDictionary);
 CFArrayRef CGImageDestinationCopyImageFormats(void);
 
+extern const CFStringRef kCGImageDestinationEncodeAlternateColorSpace;
+extern const CFStringRef kCGImageDestinationEncodeBaseColorSpace;
+extern const CFStringRef kCGImageDestinationEncodeBaseIsSDR;
+extern const CFStringRef kCGImageDestinationEncodeBasePixelFormatRequest;
+extern const CFStringRef kCGImageDestinationEncodeGainMapPixelFormatRequest;
+extern const CFStringRef kCGImageDestinationEncodeGainMapSubsampleFactor;
+extern const CFStringRef kCGImageDestinationEncodeGenerateGainMapWithBaseImage;
+extern const CFStringRef kCGImageDestinationEncodeIsBaseImage;
+extern const CFStringRef kCGImageDestinationEncodeRequest;
+extern const CFStringRef kCGImageDestinationEncodeRequestOptions;
+extern const CFStringRef kCGImageDestinationEncodeToISOGainmap;
+extern const CFStringRef kCGImageDestinationEncodeToISOHDR;
+extern const CFStringRef kCGImageDestinationEncodeTonemapMode;
+extern const CFStringRef kCGImageDestinationEncodeToSDR;
+
 #endif
