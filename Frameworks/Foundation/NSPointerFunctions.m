@@ -241,4 +241,8 @@ static NSUInteger F37Memory(NSUInteger options) {
     _usesWeakReadAndWriteBarriers = flag;
 }
 
+- (NSPointerFunctionsOptions)f131_options {
+    return _options;
+}
+
 @end

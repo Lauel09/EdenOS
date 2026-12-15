@@ -8,16 +8,20 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 #import <Foundation/NSObjCRuntime.h>
 #import <Foundation/NSZone.h>
+#import <Foundation/NSPointerFunctions.h>
+#import <Foundation/NSEnumerator.h>
 
-@class NSArray;
+@class NSArray, NSSet, NSHashTable;
 
-typedef struct NSHashTable NSHashTable;
+typedef NSUInteger NSHashTableOptions;
 
-typedef struct {
-    NSHashTable *table;
-    NSUInteger i;
-    struct NSHashBucket *j;
-} NSHashEnumerator;
+enum {
+    NSHashTableStrongMemory = NSPointerFunctionsStrongMemory,
+    NSHashTableZeroingWeakMemory = NSPointerFunctionsZeroingWeakMemory,
+    NSHashTableCopyIn = NSPointerFunctionsCopyIn,
+    NSHashTableObjectPointerPersonality = NSPointerFunctionsObjectPointerPersonality,
+    NSHashTableWeakMemory = NSPointerFunctionsWeakMemory,
+};
 
 typedef struct {
     NSUInteger (*hash)(NSHashTable *table, const void *);
@@ -26,6 +30,51 @@ typedef struct {
     void (*release)(NSHashTable *table, void *);
     NSString *(*describe)(NSHashTable *table, const void *);
 } NSHashTableCallBacks;
+
+@interface NSHashTable : NSObject <NSCopying, NSSecureCoding, NSFastEnumeration> {
+@public
+    NSHashTableCallBacks *callBacks;
+    NSUInteger count;
+    NSUInteger nBuckets;
+    struct NSHashBucket **buckets;
+    NSPointerFunctions *functions;
+    void **keys;
+    NSUInteger capacity;
+    NSUInteger options;
+}
+
+- (instancetype)initWithOptions:(NSPointerFunctionsOptions)options capacity:(NSUInteger)initialCapacity;
+- (instancetype)initWithPointerFunctions:(NSPointerFunctions *)functions capacity:(NSUInteger)initialCapacity;
+
++ (NSHashTable *)hashTableWithOptions:(NSPointerFunctionsOptions)options;
++ (id)hashTableWithWeakObjects;
++ (NSHashTable *)weakObjectsHashTable;
+
+@property (readonly, copy) NSPointerFunctions *pointerFunctions;
+@property (readonly) NSUInteger count;
+- (id)member:(id)object;
+- (NSEnumerator *)objectEnumerator;
+- (void)addObject:(id)object;
+- (void)removeObject:(id)object;
+- (void)removeAllObjects;
+@property (readonly, copy) NSArray *allObjects;
+@property (readonly) id anyObject;
+- (BOOL)containsObject:(id)anObject;
+- (BOOL)intersectsHashTable:(NSHashTable *)other;
+- (BOOL)isEqualToHashTable:(NSHashTable *)other;
+- (BOOL)isSubsetOfHashTable:(NSHashTable *)other;
+- (void)intersectHashTable:(NSHashTable *)other;
+- (void)unionHashTable:(NSHashTable *)other;
+- (void)minusHashTable:(NSHashTable *)other;
+@property (readonly, copy) NSSet *setRepresentation;
+
+@end
+
+typedef struct {
+    NSHashTable *table;
+    NSUInteger i;
+    struct NSHashBucket *j;
+} NSHashEnumerator;
 
 FOUNDATION_EXPORT const NSHashTableCallBacks NSIntHashCallBacks;
 FOUNDATION_EXPORT const NSHashTableCallBacks NSNonOwnedPointerHashCallBacks;
