@@ -1,4 +1,5 @@
 # Changelog
+## 2026-12-15 - C149 gate PASS: libsystem_c breadth 14 (289 differential checks: string/memory edges, stdio buffering/errors, locale/multibyte/wcwidth, time conversions, regex, glob, fnmatch, wordexp; warm 3/3 sprobe 120, tprobe 82, gprobe 87; documented strcoll collation-weight limitation)
 ## 2026-12-15 - C147 gate PASS: libsystem_malloc breadth 7 (szone_memalign truncated 64-bit alignments via __builtin_ctz(unsigned) - now ctzll; vm.c guard-page math uses uintptr_t/mach_vm_size_t shifts; 128-check host golden x2, warm 2/2 C147 128/128 + C141 14/14; promoted libsystem_malloc)
 ## 2026-12-15 - C150 gate PASS: libxpc breadth 8 (type names, xpc_strerror=strerror, xpc_copy across all public types incl. shmem/pointer, XPC_ERROR_* globals, shmem create/map/equality; 42-check host golden x2, warm 1/1 x3 testers; promoted libxpc bc97bdb4)
 ## 2026-12-15 - B75 gate PASS: Security breadth 29 (AuthSession SessionGetInfo from the audit token incl. root/TTY bits and foreign-id status, MDS invalid-handle context; 13-line host golden x2, warm 3/3 B75/B73/B71 gates; promoted Security 71a9dfce)
