@@ -11,6 +11,7 @@
 unsigned char *CC_SHA1(const void *data, uint32_t len, unsigned char *md);
 
 #define ERR_PARAM -50
+#define ERR_INTERNAL -26276
 #define ERR_UNIMPLEMENTED -4
 #define ERR_CREATE_CHAIN -25318
 #define ERR_NOT_TRUSTED -67843
@@ -211,17 +212,17 @@ CFDataRef SecCertificateCopySubjectSequence(SecCertificateRef cert) {
 }
 
 OSStatus SecCertificateCopyCommonName(SecCertificateRef cert, CFStringRef *cn) {
+    static const uint8_t oid_cn[] = {0x55,0x04,0x03};
     if (!cert) return ERR_PARAM;
-    if (!cn) return 0;
-    if (!cert->cn) { *cn = NULL; return ERR_NOT_FOUND; }
-    *cn = CFStringCreateWithCString(kCFAllocatorDefault, cert->cn, kCFStringEncodingUTF8);
-    return *cn ? 0 : ERR_PARAM;
-}
-
-CFStringRef SecCertificateCopySubjectSummary(SecCertificateRef cert) {
-    if (!cert) return NULL;
-    if (cert->cn) return CFStringCreateWithCString(kCFAllocatorDefault, cert->cn, kCFStringEncodingUTF8);
-    return CFStringCreateWithCString(kCFAllocatorDefault, "", kCFStringEncodingUTF8);
+    if (!cert->subject) return ERR_INTERNAL;
+    CFArrayRef names = sec_dn_copy_values(cert->subject, cert->subjectLen, oid_cn, sizeof oid_cn);
+    if (!names || CFArrayGetCount(names) == 0) {
+        if (names) CFRelease(names);
+        return ERR_INTERNAL;
+    }
+    if (cn) *cn = CFRetain(CFArrayGetValueAtIndex(names, CFArrayGetCount(names) - 1));
+    CFRelease(names);
+    return 0;
 }
 
 CFDataRef SecCertificateCopySerialNumberData(SecCertificateRef cert, CFErrorRef *error) {
@@ -248,13 +249,9 @@ CFDateRef SecCertificateCopyNotValidAfterDate(SecCertificateRef cert) {
 }
 
 OSStatus SecCertificateCopyEmailAddresses(SecCertificateRef cert, CFArrayRef *emailAddresses) {
-    if (!sec_is_cert(cert) || !emailAddresses) return ERR_PARAM;
-    CFMutableArrayRef a = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
-    if (!a) return ERR_PARAM;
-    for (int i = 0; i < cert->sanEmailCount; i++) {
-        CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, cert->sanEmails[i], kCFStringEncodingUTF8);
-        if (s) { CFArrayAppendValue(a, s); CFRelease(s); }
-    }
+    if (!cert || !emailAddresses) return ERR_PARAM;
+    CFArrayRef a = SecCertificateCopyRFC822Names(cert);
+    if (!a) a = CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
     *emailAddresses = a;
     return 0;
 }

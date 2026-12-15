@@ -8,6 +8,10 @@ unsigned char *CC_SHA256(const void *data, uint32_t len, unsigned char *md);
 unsigned char *CC_SHA384(const void *data, uint32_t len, unsigned char *md);
 unsigned char *CC_SHA512(const void *data, uint32_t len, unsigned char *md);
 
+CFArrayRef SecCertificateCopyDNSNames(SecCertificateRef cert);
+CFArrayRef SecCertificateCopyRFC822Names(SecCertificateRef cert);
+bool SecFrameworkIsDNSName(CFStringRef string);
+
 #define HASH_SHA1 1
 #define HASH_SHA256 2
 #define HASH_SHA384 3
@@ -67,6 +71,10 @@ static const uint8_t OID_EKU_SGC_MS[] = {0x2b,0x06,0x01,0x04,0x01,0x82,0x37,0x0a
 static const uint8_t OID_EKU_SGC_NS[] = {0x60,0x86,0x48,0x01,0x86,0xf8,0x42,0x04,0x01};
 static const uint8_t OID_SAN[] = {0x55,0x1d,0x11};
 static const uint8_t OID_CN[] = {0x55,0x04,0x03};
+static const uint8_t OID_OU[] = {0x55,0x04,0x0b};
+static const uint8_t OID_O[] = {0x55,0x04,0x0a};
+static const uint8_t OID_DESC[] = {0x55,0x04,0x0d};
+static const uint8_t OID_EMAIL[] = {0x2a,0x86,0x48,0x86,0xf7,0x0d,0x01,0x09,0x01};
 static const uint8_t OID_ECDSA_SHA1[] = {0x2a,0x86,0x48,0xce,0x3d,0x04,0x01};
 static const uint8_t OID_ECDSA_SHA256[] = {0x2a,0x86,0x48,0xce,0x3d,0x04,0x03,0x02};
 static const uint8_t OID_ECDSA_SHA384[] = {0x2a,0x86,0x48,0xce,0x3d,0x04,0x03,0x03};
@@ -1331,6 +1339,107 @@ CFArrayRef sec_dn_copy_values(const uint8_t *name, CFIndex len, const uint8_t *o
     return arr;
 }
 
+typedef void (*dn_ava_cb)(void *ctx, const uint8_t *oid, CFIndex oidlen,
+    int tag, const uint8_t *val, CFIndex vallen);
+
+static void sec_dn_walk(const uint8_t *name, CFIndex len, void *ctx, dn_ava_cb cb) {
+    if (!name) return;
+    Cur top = { name, name + len };
+    int tag; const uint8_t *ct; CFIndex cl; const uint8_t *wh; CFIndex wl;
+    if (!rd_expect(&top, 0x30, &ct, &cl, &wh, &wl)) return;
+    Cur rdns = { ct, ct + cl };
+    while (rd_tlv(&rdns, &tag, &ct, &cl, &wh, &wl)) {
+        if (tag != 0x31) continue;
+        Cur avas = { ct, ct + cl };
+        int at; const uint8_t *ac; CFIndex al; const uint8_t *aw; CFIndex awl;
+        while (rd_tlv(&avas, &at, &ac, &al, &aw, &awl)) {
+            if (at != 0x30) continue;
+            Cur ava = { ac, ac + al };
+            const uint8_t *ao; CFIndex aol;
+            if (!rd_expect(&ava, 0x06, &ao, &aol, &wh, &wl)) continue;
+            int vt; const uint8_t *vc; CFIndex vl; const uint8_t *vw; CFIndex vwl;
+            if (!rd_tlv(&ava, &vt, &vc, &vl, &vw, &vwl)) continue;
+            cb(ctx, ao, aol, vt, vc, vl);
+        }
+    }
+}
+
+enum { SUM_NONE, SUM_PRINTABLE, SUM_ORG, SUM_OU, SUM_CN };
+
+typedef struct {
+    int type;
+    CFStringRef summary;
+    CFStringRef description;
+} dn_summary;
+
+static void dn_summary_ava(void *ctx, const uint8_t *oid, CFIndex oidlen,
+    int tag, const uint8_t *val, CFIndex vallen) {
+    dn_summary *s = ctx;
+    int stype = SUM_PRINTABLE;
+    CFStringRef str = NULL;
+    if (oid_eq(oid, oidlen, OID_CN, sizeof OID_CN)) stype = SUM_CN;
+    else if (oid_eq(oid, oidlen, OID_OU, sizeof OID_OU)) stype = SUM_OU;
+    else if (oid_eq(oid, oidlen, OID_O, sizeof OID_O)) stype = SUM_ORG;
+    else if (oid_eq(oid, oidlen, OID_DESC, sizeof OID_DESC)) {
+        str = dn_value_to_string(tag, val, vallen);
+        if (str) {
+            if (s->description) {
+                CFStringRef nd = CFStringCreateWithFormat(kCFAllocatorDefault, NULL,
+                    CFSTR("%@, %@"), str, s->description);
+                CFRelease(s->description);
+                s->description = nd;
+            } else {
+                s->description = CFRetain(str);
+            }
+            stype = SUM_PRINTABLE;
+        }
+    }
+    if (s->type <= stype) {
+        if (!str) str = dn_value_to_string(tag, val, vallen);
+        if (str) {
+            if (s->type == stype && s->summary) {
+                CFStringRef ns = CFStringCreateWithFormat(kCFAllocatorDefault, NULL,
+                    CFSTR("%@, %@"), str, s->summary);
+                CFRelease(s->summary);
+                s->summary = ns;
+                CFRelease(str);
+            } else {
+                if (s->summary) CFRelease(s->summary);
+                s->summary = str;
+                s->type = stype;
+            }
+        }
+    }
+}
+
+CFStringRef SecCertificateCopySubjectSummary(SecCertificateRef cert) {
+    if (!cert || !cert->subject) return NULL;
+    dn_summary s = { SUM_NONE, NULL, NULL };
+    sec_dn_walk(cert->subject, cert->subjectLen, &s, dn_summary_ava);
+    CFStringRef result = s.summary;
+    if (s.description) {
+        if (s.type == SUM_CN && result) {
+            CFStringRef ns = CFStringCreateWithFormat(kCFAllocatorDefault, NULL,
+                CFSTR("%@ (%@)"), result, s.description);
+            CFRelease(result);
+            result = ns;
+        }
+        CFRelease(s.description);
+    }
+    if (!result) {
+        CFArrayRef names = SecCertificateCopyRFC822Names(cert);
+        if (!names) names = SecCertificateCopyDNSNames(cert);
+        if (names) {
+            if (CFArrayGetCount(names) > 0) {
+                result = (CFStringRef)CFArrayGetValueAtIndex(names, 0);
+                if (result) CFRetain(result);
+            }
+            CFRelease(names);
+        }
+    }
+    return result;
+}
+
 static bool ext_oid_matches(const uint8_t *oid, CFIndex oidlen, CFTypeRef want) {
     if (!want) return false;
     if (CFGetTypeID(want) == CFDataGetTypeID()) {
@@ -1425,7 +1534,21 @@ static CFArrayRef string_array(char **list, int n) {
 
 CFArrayRef SecCertificateCopyDNSNames(SecCertificateRef cert) {
     if (!cert) return NULL;
-    return string_array(cert->sanDns, cert->sanCount);
+    CFArrayRef san = string_array(cert->sanDns, cert->sanCount);
+    if (san && CFArrayGetCount(san) > 0) return san;
+    if (san) CFRelease(san);
+    CFArrayRef cns = sec_dn_copy_values(cert->subject, cert->subjectLen, OID_CN, sizeof OID_CN);
+    if (!cns) return NULL;
+    CFMutableArrayRef a = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (a) {
+        for (CFIndex i = 0; i < CFArrayGetCount(cns); i++) {
+            CFStringRef s = (CFStringRef)CFArrayGetValueAtIndex(cns, i);
+            if (SecFrameworkIsDNSName(s)) CFArrayAppendValue(a, s);
+        }
+    }
+    CFRelease(cns);
+    if (a && CFArrayGetCount(a) == 0) { CFRelease(a); a = NULL; }
+    return a;
 }
 
 CFArrayRef SecCertificateCopyIPAddresses(SecCertificateRef cert) {
@@ -1435,7 +1558,20 @@ CFArrayRef SecCertificateCopyIPAddresses(SecCertificateRef cert) {
 
 CFArrayRef SecCertificateCopyRFC822Names(SecCertificateRef cert) {
     if (!cert) return NULL;
-    return string_array(cert->sanEmails, cert->sanEmailCount);
+    CFMutableArrayRef a = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    if (!a) return NULL;
+    for (int i = 0; i < cert->sanEmailCount; i++) {
+        CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, cert->sanEmails[i], kCFStringEncodingUTF8);
+        if (s) { CFArrayAppendValue(a, s); CFRelease(s); }
+    }
+    CFArrayRef subj = sec_dn_copy_values(cert->subject, cert->subjectLen, OID_EMAIL, sizeof OID_EMAIL);
+    if (subj) {
+        for (CFIndex i = 0; i < CFArrayGetCount(subj); i++)
+            CFArrayAppendValue(a, CFArrayGetValueAtIndex(subj, i));
+        CFRelease(subj);
+    }
+    if (CFArrayGetCount(a) == 0) { CFRelease(a); return NULL; }
+    return a;
 }
 
 CFArrayRef SecCertificateCopyCommonNames(SecCertificateRef cert) {
