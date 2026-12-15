@@ -77,6 +77,16 @@ devname_r(dev_t dev, mode_t type, char *buf, int len)
 
 	strcpy(_buf, _PATH_DEV);
 
+	(void)type;	/* host ignores the type argument (C115 host probe) */
+
+	/* Host synthesizes "console" for device 0 (C115 host probe). */
+	if (dev == 0) {
+		if (len <= 8)
+			return (NULL);
+		strcpy(buf, "console");
+		return (buf);
+	}
+
 	if ((dp = opendir(_PATH_DEV)) == NULL) 
 		return (NULL);
 
@@ -86,8 +96,6 @@ devname_r(dev_t dev, mode_t type, char *buf, int len)
 		if (lstat(_buf, &sb))
 			continue;
 		if (dev != sb.st_rdev)
-			continue;
-		if (type != (sb.st_mode & S_IFMT))
 			continue;
 		if (dirp->d_namlen + 1 > len)
 			break;
