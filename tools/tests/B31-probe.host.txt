@@ -21,17 +21,17 @@ ca.precert=len502:308201f2a003020102021422
 ca.skid=len20:347e9f8380e44b8b243a1262201375294fd36f01
 ca.sha1=len20:7b1e4a1a25cb657a76b05750abd82efd8cfd3bf7
 ca.sha256=len32:5dca725d5131579f6b3f8fb7afe6670def704ae33dcdbed2e6d60978ea3e850d
-ca.short=NULL
-ca.long=NULL
+ca.short="B28 Test CA"
+ca.long="B28 Test CA"
 ca.getdata st=0 len=782
 ca.gettype st=0 t=3
-ca.getsubject st=-50 p=0
-ca.getissuer st=-50 p=0
-ca.getalgid st=-50
-ca.getclhandle st=-50 h=0
+ca.getsubject st=0 p=1
+ca.getissuer st=0 p=1
+ca.getalgid st=0
+ca.getclhandle st=0 h=1
 ca.copypubkey k=1
 ca.copypubkey.ios k=1
-ca.copypubkey.legacy st=-50 k=0
+ca.copypubkey.legacy st=0 k=1
 ca.createfromdata st=0 eq=1
 leaf.nic=len39:30253114301206035504030c
 leaf.nsc=len40:30263115301306035504030c
@@ -56,17 +56,17 @@ leaf.precert=len615:30820263a003020102021458
 leaf.skid=len20:ea68da01897006a72d3b450ca684d2ad5ca71d13
 leaf.sha1=len20:30d0e40ccb5d1e906208e1a8c1bade9862e0cb5b
 leaf.sha256=len32:311f4c27a2314ae197515782fd5093e67879bb17b31a368a7695568bd6e0c9aa
-leaf.short=NULL
-leaf.long=NULL
+leaf.short="example.test"
+leaf.long="example.test"
 leaf.getdata st=0 len=895
 leaf.gettype st=0 t=3
-leaf.getsubject st=-50 p=0
-leaf.getissuer st=-50 p=0
-leaf.getalgid st=-50
-leaf.getclhandle st=-50 h=0
+leaf.getsubject st=0 p=1
+leaf.getissuer st=0 p=1
+leaf.getalgid st=0
+leaf.getclhandle st=0 h=1
 leaf.copypubkey k=1
 leaf.copypubkey.ios k=1
-leaf.copypubkey.legacy st=-50 k=0
+leaf.copypubkey.legacy st=0 k=1
 leaf.createfromdata st=0 eq=1
 self.nic=len40:30263115301306035504030c
 self.nsc=len40:30263115301306035504030c
@@ -91,17 +91,17 @@ self.precert=len581:30820241a003020102021459
 self.skid=len20:ea68da01897006a72d3b450ca684d2ad5ca71d13
 self.sha1=len20:19bcae45d85fe32110d9e72645ba3375e43cf124
 self.sha256=len32:e3cd21cf319f9bda0579ad748d5371bbe500151e2c455c5f3383e66c281eff96
-self.short=NULL
-self.long=NULL
+self.short="example.test"
+self.long="example.test"
 self.getdata st=0 len=861
 self.gettype st=0 t=3
-self.getsubject st=-50 p=0
-self.getissuer st=-50 p=0
-self.getalgid st=-50
-self.getclhandle st=-50 h=0
+self.getsubject st=0 p=1
+self.getissuer st=0 p=1
+self.getalgid st=0
+self.getclhandle st=0 h=1
 self.copypubkey k=1
 self.copypubkey.ios k=1
-self.copypubkey.legacy st=-50 k=0
+self.copypubkey.legacy st=0 k=1
 self.createfromdata st=0 eq=1
 == cert null ==
 null.nic=NULL
@@ -118,17 +118,17 @@ policy.getvalue.null st=-50
 trust.create st=0
 trust.setanchors st=0
 trust.copyinput st=0 n=2
-trust.getresult st=0 r=0
+trust.getresult st=0 r=4
 trust.getcssmresult st=-67585
 trust.getcssmresultcode st=0 rc=0
 trust.getkeychainsallowed st=0 v=1
 trust.setkeychainsallowed st=0
 trust.setkeychains st=0
 trust.setparameters st=0
-trust.copyinfo p=0
+trust.copyinfo p=1
 trust.isexpiredonly=0
 trust.copyextended st=0 p=1
-trust.evaluate st=0 r=0
+trust.evaluate st=0 r=4
 trust.failure=""
 trust.copyinput2 st=0 n=2
 trust.copyinput.null st=-50
@@ -137,7 +137,6 @@ tapp.create st=0 p=1
 tapp.copydata st=0 =len8:2f62696e2f6c7300
 tapp.setdata st=100002
 tapp.copyreq st=0 p=1
-tapp.validate st=-2147415734
+tapp.validate st=0
 tapp.creategroup st=0 p=1
-trustsettings.createext st=-25291
-trustsettings.importext st=-25262
+trustsettings.createext st=0 len=266

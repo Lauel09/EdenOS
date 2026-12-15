@@ -1,0 +1,138 @@
+good.gtr.pre st=0 r=4
+good.cssmrc.pre st=0 code=0
+good.cssmres.pre st=-67585 resnull=1 ressent=0
+good.getresult.pre st=0 r=4 chain=2/2 status=2
+good.cnt.pre n=2
+good.gtr.aftercnt st=0 r=4
+good.eval st=0 r=4
+good.gtr.post st=0 r=4
+good.cssmrc.post st=0 code=0
+good.cssmres.post st=-67585 resnull=1 ressent=0
+good.getresult.post st=0 r=4 chain=2/2 status=2
+good.gtr.afterneeds st=0 r=4
+good.cssmrc.afterneeds st=0 code=0
+good.getresult.afterneeds st=0 r=4 chain=2/2 status=2
+expired.gtr.pre st=0 r=5
+expired.cssmrc.pre st=0 code=-2147409654
+expired.cssmres.pre st=-67585 resnull=1 ressent=0
+expired.getresult.pre st=0 r=5 chain=2/2 status=2
+expired.cnt.pre n=2
+expired.gtr.aftercnt st=0 r=5
+expired.eval st=0 r=5
+expired.gtr.post st=0 r=5
+expired.cssmrc.post st=0 code=-2147409654
+expired.cssmres.post st=-67585 resnull=1 ressent=0
+expired.getresult.post st=0 r=5 chain=2/2 status=2
+expired.gtr.afterneeds st=0 r=5
+expired.cssmrc.afterneeds st=0 code=-2147409654
+expired.getresult.afterneeds st=0 r=5 chain=2/2 status=2
+nyet.gtr.pre st=0 r=5
+nyet.cssmrc.pre st=0 code=-2147409654
+nyet.cssmres.pre st=-67585 resnull=1 ressent=0
+nyet.getresult.pre st=0 r=5 chain=2/2 status=2
+nyet.cnt.pre n=2
+nyet.gtr.aftercnt st=0 r=5
+nyet.eval st=0 r=5
+nyet.gtr.post st=0 r=5
+nyet.cssmrc.post st=0 code=-2147409654
+nyet.cssmres.post st=-67585 resnull=1 ressent=0
+nyet.getresult.post st=0 r=5 chain=2/2 status=2
+nyet.gtr.afterneeds st=0 r=5
+nyet.cssmrc.afterneeds st=0 code=-2147409654
+nyet.getresult.afterneeds st=0 r=5 chain=2/2 status=2
+untrusted.gtr.pre st=0 r=5
+untrusted.cssmrc.pre st=0 code=-2147409622
+untrusted.cssmres.pre st=-67585 resnull=1 ressent=0
+untrusted.getresult.pre st=0 r=5 chain=2/2 status=2
+untrusted.cnt.pre n=2
+untrusted.gtr.aftercnt st=0 r=5
+untrusted.eval st=0 r=5
+untrusted.gtr.post st=0 r=5
+untrusted.cssmrc.post st=0 code=-2147409622
+untrusted.cssmres.post st=-67585 resnull=1 ressent=0
+untrusted.getresult.post st=0 r=5 chain=2/2 status=2
+untrusted.gtr.afterneeds st=0 r=5
+untrusted.cssmrc.afterneeds st=0 code=-2147409622
+untrusted.getresult.afterneeds st=0 r=5 chain=2/2 status=2
+missing.gtr.pre st=0 r=5
+missing.cssmrc.pre st=0 code=-2147409622
+missing.cssmres.pre st=-67585 resnull=1 ressent=0
+missing.getresult.pre st=0 r=5 chain=2/1 status=2
+missing.cnt.pre n=1
+missing.gtr.aftercnt st=0 r=5
+missing.eval st=0 r=5
+missing.gtr.post st=0 r=5
+missing.cssmrc.post st=0 code=-2147409622
+missing.cssmres.post st=-67585 resnull=1 ressent=0
+missing.getresult.post st=0 r=5 chain=2/1 status=2
+missing.gtr.afterneeds st=0 r=5
+missing.cssmrc.afterneeds st=0 code=-2147409622
+missing.getresult.afterneeds st=0 r=5 chain=2/1 status=2
+badhost.gtr.pre st=0 r=5
+badhost.cssmrc.pre st=0 code=-2147408896
+badhost.cssmres.pre st=-67585 resnull=1 ressent=0
+badhost.getresult.pre st=0 r=5 chain=2/2 status=2
+badhost.cnt.pre n=2
+badhost.gtr.aftercnt st=0 r=5
+badhost.eval st=0 r=5
+badhost.gtr.post st=0 r=5
+badhost.cssmrc.post st=0 code=-2147408896
+badhost.cssmres.post st=-67585 resnull=1 ressent=0
+badhost.getresult.post st=0 r=5 chain=2/2 status=2
+badhost.gtr.afterneeds st=0 r=5
+badhost.cssmrc.afterneeds st=0 code=-2147408896
+badhost.getresult.afterneeds st=0 r=5 chain=2/2 status=2
+caleafssl.gtr.pre st=0 r=5
+caleafssl.cssmrc.pre st=0 code=-2147408896
+caleafssl.cssmres.pre st=-67585 resnull=1 ressent=0
+caleafssl.getresult.pre st=0 r=5 chain=2/1 status=2
+caleafssl.cnt.pre n=1
+caleafssl.gtr.aftercnt st=0 r=5
+caleafssl.eval st=0 r=5
+caleafssl.gtr.post st=0 r=5
+caleafssl.cssmrc.post st=0 code=-2147408896
+caleafssl.cssmres.post st=-67585 resnull=1 ressent=0
+caleafssl.getresult.post st=0 r=5 chain=2/1 status=2
+caleafssl.gtr.afterneeds st=0 r=5
+caleafssl.cssmrc.afterneeds st=0 code=-2147408896
+caleafssl.getresult.afterneeds st=0 r=5 chain=2/1 status=2
+status.good st=0 r=4 n=2 stnull=0
+status.good[0] bits=0x4 idx=0 ncodes=0 code0=-9999 code1=-9999 dlzero=1 uniqnull=1
+status.good[1] bits=0x1c idx=0 ncodes=0 code0=-9999 code1=-9999 dlzero=1 uniqnull=1
+status.expired st=0 r=5 n=2 stnull=0
+status.expired[0] bits=0x5 idx=0 ncodes=1 code0=-2147409654 code1=-9999 dlzero=1 uniqnull=1
+status.expired[1] bits=0x1c idx=0 ncodes=0 code0=-9999 code1=-9999 dlzero=1 uniqnull=1
+status.nyet st=0 r=5 n=2 stnull=0
+status.nyet[0] bits=0x6 idx=0 ncodes=1 code0=-2147409654 code1=-9999 dlzero=1 uniqnull=1
+status.nyet[1] bits=0x1e idx=0 ncodes=1 code0=-2147409654 code1=-9999 dlzero=1 uniqnull=1
+status.untrusted st=0 r=5 n=2 stnull=0
+status.untrusted[0] bits=0x4 idx=0 ncodes=0 code0=-9999 code1=-9999 dlzero=1 uniqnull=1
+status.untrusted[1] bits=0x14 idx=0 ncodes=1 code0=-2147409622 code1=-9999 dlzero=1 uniqnull=1
+status.missing st=0 r=5 n=1 stnull=0
+status.missing[0] bits=0x4 idx=0 ncodes=1 code0=-2147409622 code1=-9999 dlzero=1 uniqnull=1
+status.badhost st=0 r=5 n=2 stnull=0
+status.badhost[0] bits=0x4 idx=0 ncodes=1 code0=-2147408896 code1=-9999 dlzero=1 uniqnull=1
+status.badhost[1] bits=0x1c idx=0 ncodes=0 code0=-9999 code1=-9999 dlzero=1 uniqnull=1
+status.caleafssl st=0 r=5 n=1 stnull=0
+status.caleafssl[0] bits=0x1c idx=0 ncodes=3 code0=-2147408896 code1=-2147409651 dlzero=1 uniqnull=1
+status.expbadhost st=0 r=5 n=2 stnull=0
+status.expbadhost[0] bits=0x5 idx=0 ncodes=2 code0=-2147408896 code1=-2147409654 dlzero=1 uniqnull=1
+status.expbadhost[1] bits=0x1c idx=0 ncodes=0 code0=-9999 code1=-9999 dlzero=1 uniqnull=1
+b31.create st=0
+b31.setanchors st=0
+b31.getresult.pre st=0 r=4 chain=2/2 status=2
+b31.cssmres.pre st=-67585 resnull=1 ressent=0
+b31.cssmrc.pre st=0 code=0
+b31.evaluate st=0 r=4
+b31.getresult.post st=0 r=4 chain=2/2 status=2
+b31.cssmres.post st=-67585 resnull=1 ressent=0
+b31.cssmrc.post st=0 code=0
+null.gtr.nulltrust st=-50 r=99
+null.gtr.nullout st=-50
+null.cssmrc.nulltrust st=-50 code=777
+null.cssmrc.nullout st=-50
+null.cssmres.nulltrust st=-67585 ressent=0
+null.cssmres.nullout st=-67585
+null.getresult.nulltrust st=-50 r=99
+null.getresult.nullouts st=0
+null.getresult.allnull st=-50 r=99

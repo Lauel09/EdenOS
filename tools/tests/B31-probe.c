@@ -175,7 +175,7 @@ static void cert_section(void) {
         CSSM_X509_ALGORITHM_IDENTIFIER *alg = NULL;
         printf("%s.getalgid st=%d\n", names[i], (int)SecCertificateGetAlgorithmID(c, &alg));
         CSSM_CL_HANDLE clh = 0;
-        printf("%s.getclhandle st=%d h=%lu\n", names[i], (int)SecCertificateGetCLHandle(c, &clh), (unsigned long)clh);
+        printf("%s.getclhandle st=%d h=%d\n", names[i], (int)SecCertificateGetCLHandle(c, &clh), clh != 0);
         SecKeyRef pk = SecCertificateCopyPublicKey_1(c);
         printf("%s.copypubkey k=%d\n", names[i], pk != NULL);
         SecKeyRef pk1 = SecCertificateCopyPublicKey_ios(c);

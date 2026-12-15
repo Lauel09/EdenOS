@@ -118,7 +118,7 @@ policy.getvalue.null st=-50
 trust.create st=0
 trust.setanchors st=0
 trust.copyinput st=0 n=2
-trust.getresult st=0 r=0
+trust.getresult st=0 r=4
 trust.getcssmresult st=-67585
 trust.getcssmresultcode st=0 rc=0
 trust.getkeychainsallowed st=0 v=1

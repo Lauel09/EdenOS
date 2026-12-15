@@ -178,6 +178,8 @@ struct __SecTrust {
     bool keychainsAllowedSet;
     CFStringRef pinningPolicyName;
     CFArrayRef trustedLogs;
+    void *statusEvidence;
+    int32_t *statusCodes[16];
 };
 
 typedef uint32_t SecTrustOptionFlags;

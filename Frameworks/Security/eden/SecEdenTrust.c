@@ -53,8 +53,15 @@ static void policy_finalize(CFTypeRef cf) {
     if (p->options) CFRelease(p->options);
 }
 
+static void trust_free_evidence(struct __SecTrust *t) {
+    for (int i = 0; i < 16; i++) { free(t->statusCodes[i]); t->statusCodes[i] = NULL; }
+    free(t->statusEvidence);
+    t->statusEvidence = NULL;
+}
+
 static void trust_finalize(CFTypeRef cf) {
     struct __SecTrust *t = (struct __SecTrust *)cf;
+    trust_free_evidence(t);
     if (t->certs) CFRelease(t->certs);
     if (t->policies) CFRelease(t->policies);
     if (t->anchors) CFRelease(t->anchors);
@@ -2775,6 +2782,83 @@ OSStatus SecTrustCopyInputCertificates(SecTrustRef trust, CFArrayRef *certificat
     return *certificates ? 0 : ERR_PARAM;
 }
 
+struct EdenTrustEvidence {
+    uint32_t statusBits;
+    uint32_t numStatusCodes;
+    int32_t *statusCodes;
+    uint32_t index;
+    uint32_t reserved;
+    unsigned char dlDbHandle[16];
+    void *uniqueRecord;
+};
+
+#ifdef __LP64__
+_Static_assert(sizeof(struct EdenTrustEvidence) == 48, "evidence size");
+_Static_assert(offsetof(struct EdenTrustEvidence, statusCodes) == 8, "evidence codes");
+_Static_assert(offsetof(struct EdenTrustEvidence, index) == 16, "evidence index");
+_Static_assert(offsetof(struct EdenTrustEvidence, dlDbHandle) == 24, "evidence dldb");
+_Static_assert(offsetof(struct EdenTrustEvidence, uniqueRecord) == 40, "evidence unique");
+#endif
+
+static bool cert_in_array(CFArrayRef a, SecCertificateRef c) {
+    if (!a || !c) return false;
+    CFIndex n = CFArrayGetCount(a);
+    for (CFIndex i = 0; i < n; i++) if (CFArrayGetValueAtIndex(a, i) == (CFTypeRef)c) return true;
+    return false;
+}
+
+static void trust_build_evidence(struct __SecTrust *t) {
+    trust_free_evidence(t);
+    if (!t->chain || t->chainCount <= 0) return;
+    CFIndex n = t->chainCount > 16 ? 16 : t->chainCount;
+    struct EdenTrustEvidence *ev = calloc((size_t)n, sizeof *ev);
+    if (!ev) return;
+    static const char *const checkOrder[] = {
+        "SSLHostname", "TemporalValidity", "KeyUsage", "ExtendedKeyUsage",
+        "BasicConstraintsCA", "BasicConstraintsPathLen",
+        "AnchorTrusted", "MissingIntermediate",
+        "OtherTrustValidityPeriod", "ServerAuthEKU",
+    };
+    for (CFIndex i = 0; i < n; i++) {
+        SecCertificateRef c = t->chain[i];
+        uint32_t bits = 0;
+        if (cert_in_array(t->certs, c)) bits |= 0x4u;
+        if (i == t->chainCount - 1 && t->chainComplete) bits |= 0x8u;
+        if (c && name_equal(c->subject, c->subjectLen, c->issuer, c->issuerLen)) bits |= 0x10u;
+        int nc = i < 16 ? t->failCount[i] : 0;
+        int32_t *codes = NULL;
+        if (nc > 0) {
+            codes = malloc(sizeof(int32_t) * (size_t)nc);
+            if (codes) {
+                int w = 0;
+                for (size_t oi = 0; oi < sizeof checkOrder / sizeof checkOrder[0]; oi++) {
+                    for (int fi = 0; fi < nc; fi++) {
+                        if (strcmp(t->fails[i][fi].name, checkOrder[oi])) continue;
+                        codes[w++] = t->fails[i][fi].cssmCode;
+                        if (!strcmp(t->fails[i][fi].name, "TemporalValidity") && c) {
+                            double cfnow = t->verifyDate ? CFDateGetAbsoluteTime(t->verifyDate) : CFAbsoluteTimeGetCurrent();
+                            int64_t epoch = (int64_t)(cfnow + 978307200.0);
+                            bits |= epoch < c->notBefore ? 0x2u : 0x1u;
+                        }
+                    }
+                }
+                for (int fi = 0; fi < nc; fi++) {
+                    bool listed = false;
+                    for (size_t oi = 0; oi < sizeof checkOrder / sizeof checkOrder[0]; oi++) if (!strcmp(t->fails[i][fi].name, checkOrder[oi])) listed = true;
+                    if (!listed) codes[w++] = t->fails[i][fi].cssmCode;
+                }
+                nc = w;
+            } else nc = 0;
+        }
+        t->statusCodes[i] = codes;
+        ev[i].statusBits = bits;
+        ev[i].numStatusCodes = (uint32_t)nc;
+        ev[i].statusCodes = codes;
+        ev[i].index = 0;
+    }
+    t->statusEvidence = ev;
+}
+
 OSStatus SecTrustGetResult(SecTrustRef trust, SecTrustResultType *result, CFArrayRef *certChain, CSSM_TP_APPLE_EVIDENCE_INFO **statusChain) {
     if (!trust) return ERR_PARAM;
     struct __SecTrust *t = (struct __SecTrust *)trust;
@@ -2787,7 +2871,11 @@ OSStatus SecTrustGetResult(SecTrustRef trust, SecTrustResultType *result, CFArra
         for (CFIndex i = 0; a && i < t->chainCount; i++) CFArrayAppendValue(a, t->chain[i]);
         *certChain = a;
     }
-    if (statusChain) *statusChain = NULL;
+    if (statusChain) {
+        build_chain(t);
+        trust_build_evidence(t);
+        *statusChain = (CSSM_TP_APPLE_EVIDENCE_INFO *)t->statusEvidence;
+    }
     return 0;
 }
 
@@ -2798,15 +2886,17 @@ OSStatus SecTrustGetTPHandle(SecTrustRef trust, CSSM_TP_HANDLE *handle) {
 }
 
 OSStatus SecTrustGetCssmResult(SecTrustRef trust, CSSM_TP_VERIFY_CONTEXT_RESULT_PTR *result) {
-    if (!trust || !result) return ERR_PARAM;
-    *result = NULL;
+    (void)trust;
+    if (result) *result = NULL;
     return -67585;
 }
 
 OSStatus SecTrustGetCssmResultCode(SecTrustRef trust, OSStatus *resultCode) {
     if (!trust || !resultCode) return ERR_PARAM;
     struct __SecTrust *t = (struct __SecTrust *)trust;
-    *resultCode = t->evaluated ? trust_cssm_code(t) : 0;
+    if (t->magic != SEC_MAGIC_TRUST && CFGetTypeID(trust) != SecTrustGetTypeID()) return ERR_PARAM;
+    evaluate_trust(t);
+    *resultCode = trust_cssm_code(t);
     return 0;
 }
 

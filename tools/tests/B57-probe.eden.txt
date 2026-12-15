@@ -610,7 +610,7 @@ cert.getclh.null st=-25304
 trust.create=0
 trust.gettph st=-67585 h=0
 trust.getcssmresult st=-67585 res=0
-trust.getcssmcode st=0 code=0
+trust.getcssmcode st=0 code=-2147409622
 policy.setvalue st=-50
 policy.gettp st=-67585 h=0
 mkid key=1 err=0
