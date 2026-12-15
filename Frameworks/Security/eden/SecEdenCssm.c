@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "SecEden.h"
 #include "Security.h"
+#include "B65CssmErrors.h"
 #include <string.h>
+#include <stdio.h>
 
 #define CSSM_ERR_INVALID_POINTER 4
 #define CSSM_ERR_INVALID_ADDIN_HANDLE (-2147417855)
@@ -197,4 +199,20 @@ CSSM_RETURN CSSM_ListAttachedModuleManagers(uint32_t *NumberOfModuleManagers, CS
     if (!NumberOfModuleManagers) return CSSM_ERR_INVALID_POINTER;
     *NumberOfModuleManagers = 0;
     return 0;
+}
+
+void cssmPerror(const char *how, CSSM_RETURN error) {
+    const char *text = NULL;
+    if (error == 0) {
+        text = "No error.";
+    } else {
+        switch (error) {
+#define X(v, s) case v: text = s; break;
+            B65_CSSM_ERRORS(X)
+#undef X
+        default: break;
+        }
+    }
+    if (text) fprintf(stderr, "%s: %s\n", how, text);
+    else fprintf(stderr, "%s: unknown error %d=%lx\n", how, (int)error, (unsigned long)(long)(int)error);
 }

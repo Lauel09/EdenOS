@@ -88,6 +88,9 @@ struct SSLContext {
     CFDataRef alpnSelected;
     CFArrayRef trustedRoots;
     Boolean trustedRootsReplace;
+    SecCertificateRef encryptionCert;
+    uint8_t *helloCookie;
+    size_t helloCookieLen;
     uint8_t *peerID;
     size_t peerIDLen;
     int hsState;
@@ -143,6 +146,8 @@ static void ssl_finalize(CFTypeRef cf) {
     if (c->alpnList) CFRelease(c->alpnList);
     if (c->alpnSelected) CFRelease(c->alpnSelected);
     if (c->trustedRoots) CFRelease(c->trustedRoots);
+    if (c->encryptionCert) CFRelease(c->encryptionCert);
+    free(c->helloCookie);
     free(c->peerID);
     free(c->hsBuf);
     free(c->inBuf);
@@ -1503,6 +1508,30 @@ OSStatus SSLSetTrustedRoots(SSLContextRef context, CFArrayRef trustedRoots, Bool
 OSStatus SSLCopyTrustedRoots(SSLContextRef context, CFArrayRef *trustedRoots) {
     if (!is_ssl_ctx(context) || !trustedRoots) return ERR_PARAM2;
     *trustedRoots = context->trustedRoots ? (CFArrayRef)CFRetain(context->trustedRoots) : NULL;
+    return 0;
+}
+
+OSStatus SSLSetEncryptionCertificate(SSLContextRef context, SecCertificateRef certRef) {
+    if (!is_ssl_ctx(context)) return ERR_PARAM2;
+    if (context->encryptionCert) CFRelease(context->encryptionCert);
+    context->encryptionCert = certRef ? (SecCertificateRef)CFRetain(certRef) : NULL;
+    return 0;
+}
+
+OSStatus SSLSetDatagramHelloCookie(SSLContextRef dtlsContext, const void *cookie, size_t cookieLen) {
+    if (!is_ssl_ctx(dtlsContext)) return ERR_PARAM2;
+    if (!is_dtls_ctx(dtlsContext)) return ERR_PARAM2;
+    if (cookieLen > 32) return ERR_PARAM2;
+    if (cookieLen && !cookie) return ERR_PARAM2;
+    uint8_t *copy = NULL;
+    if (cookieLen) {
+        copy = malloc(cookieLen);
+        if (!copy) return -108;
+        memcpy(copy, cookie, cookieLen);
+    }
+    free(dtlsContext->helloCookie);
+    dtlsContext->helloCookie = copy;
+    dtlsContext->helloCookieLen = cookieLen;
     return 0;
 }
 
