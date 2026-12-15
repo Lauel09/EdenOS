@@ -805,7 +805,13 @@ send_next_ns: ;
 	if (v_circuit == 0)
 	{
 		/* used datagrams */
+#ifdef __RAVYNOS__
+		/* Host behaviour: no server reached -> ECONNREFUSED, silence
+		 * after a wait -> ETIMEDOUT. */
+		if (gotsomewhere == 0)
+#else
 		if (gotsomewhere != 0)
+#endif
 		{
 			errno = ECONNREFUSED;
 			return DNS_RES_STATUS_CONNECTION_REFUSED;

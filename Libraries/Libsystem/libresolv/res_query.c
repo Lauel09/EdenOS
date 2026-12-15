@@ -597,7 +597,11 @@ res_nquery_soa_min(res_state statp, const char *name, int class, int type, u_cha
 	oflags = statp->_flags;
 
 again:
+	/* The host Mac keeps h_errno from the caller (e.g. res_nsearch's
+	 * HOST_NOT_FOUND) when the query succeeds; only failures set it. */
+#ifndef __RAVYNOS__
 	__h_errno_set(statp, 0);
+#endif
 	hp->rcode = ns_r_noerror;	/* default */
 
 #ifdef DEBUG
