@@ -1,0 +1,129 @@
+## netstat -m
+N/N mbufs in use:
+N/N mbuf 2KB clusters in use
+N/N mbuf 4KB clusters in use
+N/N mbuf 16KB clusters in use
+N KB allocated to network (N.N% in use)
+## rc=0
+## netstat -mm
+class        buf   active   ctotal    total cache   cached uncached    memory
+name        size     bufs     bufs     bufs state     bufs     bufs     usage
+---------- ----- -------- -------- -------- ----- -------- -------- ---------
+mbuf N N N N on N N N
+cl N N N N on N N N
+bigcl N N N N on N N N
+16kcl N N N N on N N N
+mbuf_cl N N N N on N N N
+mbuf_bigcl N N N N on N N N
+mbuf_16kcl N N N N on N N N
+
+N/N mbufs in use:
+N/N mbuf 2KB clusters in use
+N/N mbuf 4KB clusters in use
+N/N mbuf 16KB clusters in use
+N KB allocated to network (N.N% in use)
+## rc=0
+## netstat -mmm
+class        buf   active   ctotal    total cache   cached uncached    memory
+name        size     bufs     bufs     bufs state     bufs     bufs     usage
+---------- ----- -------- -------- -------- ----- -------- -------- ---------
+mbuf N N N N on N N N
+cl N N N N on N N N
+bigcl N N N N on N N N
+16kcl N N N N on N N N
+mbuf_cl N N N N on N N N
+mbuf_bigcl N N N N on N N N
+mbuf_16kcl N N N N on N N N
+
+class        waiter   notify    purge   wretry  nwretry  failure
+name          count    count    count    count    count    count
+---------- -------- -------- -------- -------- -------- --------
+mbuf N N N N N N
+cl N N N N N N
+bigcl N N N N N N
+16kcl N N N N N N
+mbuf_cl N N N N N N
+mbuf_bigcl N N N N N N
+mbuf_16kcl N N N N N N
+
+N/N mbufs in use:
+N/N mbuf 2KB clusters in use
+N/N mbuf 4KB clusters in use
+N/N mbuf 16KB clusters in use
+N KB allocated to network (N.N% in use)
+## rc=0
+## netstat -mmmm
+mbuf leak detection is not enabled in the kernel.
+class        buf   active   ctotal    total cache   cached uncached    memory
+name        size     bufs     bufs     bufs state     bufs     bufs     usage
+---------- ----- -------- -------- -------- ----- -------- -------- ---------
+mbuf N N N N on N N N
+cl N N N N on N N N
+bigcl N N N N on N N N
+16kcl N N N N on N N N
+mbuf_cl N N N N on N N N
+mbuf_bigcl N N N N on N N N
+mbuf_16kcl N N N N on N N N
+
+class        waiter   notify    purge   wretry  nwretry  failure
+name          count    count    count    count    count    count
+---------- -------- -------- -------- -------- -------- --------
+mbuf N N N N N N
+cl N N N N N N
+bigcl N N N N N N
+16kcl N N N N N N
+mbuf_cl N N N N N N
+mbuf_bigcl N N N N N N
+mbuf_16kcl N N N N N N
+
+N/N mbufs in use:
+N/N mbuf 2KB clusters in use
+N/N mbuf 4KB clusters in use
+N/N mbuf 16KB clusters in use
+N KB allocated to network (N.N% in use)
+## rc=0
+## netstat -w 1
+            input        (Total)           output
+   packets  errs      bytes    packets  errs      bytes colls
+ N N N N N N N
+ N N N N N N N
+## rc=killed
+## netstat -I lo0 -w 1
+ input (loN) output
+   packets  errs      bytes    packets  errs      bytes colls
+ N N N N N N N
+ N N N N N N N
+## rc=killed
+## netstat -d -w 1
+            input        (Total)           output
+   packets  errs      bytes    packets  errs      bytes colls drops
+ N N N N N N N N
+ N N N N N N N N
+## rc=killed
+## netstat -w 1 -s -p udp
+udp:
+	N datagram received
+		N with incomplet header
+		N with bad data length field
+		N with bad checksum
+		N with no checksum
+		N checksummed in softwar
+			N datagram (N byt) over IPvN
+			N datagram (N byt) over IPvN
+		N dropped du to no socket
+		N broadcast/multicast datagram undelivered
+		N IPvN multicast datagram undelivered
+		N tim multicast sourc filter matched
+		N dropped du to full socket buffer
+		N not for hashed pcb
+		N delivered
+	N datagram output
+		N checksummed in softwar
+			N datagram (N byt) over IPvN
+			N datagram (N byt) over IPvN
+	N open UDP socket
+## repeated
+## rc=killed
+## netstat -w 1 -s -p bogus
+netstat: bogus: unknown or uninstrumented protocol
+## rc=1

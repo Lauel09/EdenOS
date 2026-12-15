@@ -14,6 +14,7 @@
 #include <sys/socket.h>
 #include <sys/sysctl.h>
 #include <sys/time.h>
+#include <sys/mbuf.h>
 
 #include <net/ethernet.h>
 #include <net/if.h>
@@ -58,7 +59,7 @@
 #define C(x)	((x) & 0xff)
 
 static int aflag, bflag, dflag, iflag, nflag, rflag, tflag, Wflag;
-static int sflag, lflag, Lflag, Aflag;
+static int sflag, lflag, Lflag, Aflag, mflag, interval;
 static int af = AF_UNSPEC;
 static const char *ifname;
 static const char *proto_name;
@@ -864,6 +865,121 @@ intpr(void)
 	}
 	free(buf);
 	return 0;
+}
+
+/*
+ * Interval display (-w wait): one summary line per interval, summed
+ * over every interface (or only the -I one), as Apple's netstat if.c.
+ */
+struct ifsum {
+	uint64_t ipackets, ierrors, ibytes;
+	uint64_t opackets, oerrors, obytes;
+	uint64_t collisions, drops;
+};
+
+static int
+ifsum_read(struct ifsum *s, unsigned int ifindex)
+{
+	int mib[6];
+	char *buf = NULL, *lim, *next;
+	size_t len;
+	struct if_msghdr *ifm;
+
+	memset(s, 0, sizeof(*s));
+	mib[0] = CTL_NET;
+	mib[1] = PF_ROUTE;
+	mib[2] = 0;
+	mib[3] = 0;
+	mib[4] = NET_RT_IFLIST2;
+	mib[5] = 0;
+	if (sysctl(mib, 6, NULL, &len, NULL, 0) < 0) {
+		warn("sysctl: net.route.0.0.iflist2 estimate");
+		return -1;
+	}
+	if ((buf = malloc(len)) == NULL) {
+		warn("malloc(%lu)", (unsigned long)len);
+		return -1;
+	}
+	if (sysctl(mib, 6, buf, &len, NULL, 0) < 0) {
+		warn("sysctl: net.route.0.0.iflist2");
+		free(buf);
+		return -1;
+	}
+	lim = buf + len;
+	for (next = buf; next < lim; ) {
+		struct if_msghdr2 *if2m;
+
+		ifm = (struct if_msghdr *)(void *)next;
+		if (ifm->ifm_msglen == 0)
+			break;
+		next += ifm->ifm_msglen;
+		if (ifm->ifm_type != RTM_IFINFO2)
+			continue;
+		if2m = (struct if_msghdr2 *)ifm;
+		if (ifindex != 0 && if2m->ifm_index != ifindex)
+			continue;
+		s->ipackets += if2m->ifm_data.ifi_ipackets;
+		s->ierrors += if2m->ifm_data.ifi_ierrors;
+		s->ibytes += if2m->ifm_data.ifi_ibytes;
+		s->opackets += if2m->ifm_data.ifi_opackets;
+		s->oerrors += if2m->ifm_data.ifi_oerrors;
+		s->obytes += if2m->ifm_data.ifi_obytes;
+		s->collisions += if2m->ifm_data.ifi_collisions;
+		s->drops += if2m->ifm_snd_drops;
+	}
+	free(buf);
+	return 0;
+}
+
+static int
+intpr_interval(void)
+{
+	struct ifsum cur, prev;
+	char mid[IFNAMSIZ + 3];
+	unsigned int ifindex = 0;
+	int first = 1, line = 0;
+
+	snprintf(mid, sizeof(mid), "(Total)");
+	if (ifname != NULL && (ifindex = if_nametoindex(ifname)) != 0)
+		snprintf(mid, sizeof(mid), "(%.*s)", IFNAMSIZ, ifname);
+
+banner:
+	printf("%17s %14s %16s\n", "input", mid, "output");
+	printf("%10s %5s %10s ", "packets", "errs", "bytes");
+	printf("%10s %5s %10s %5s", "packets", "errs", "bytes", "colls");
+	if (dflag)
+		printf(" %5.5s", "drops");
+	putchar('\n');
+	fflush(stdout);
+
+	for (;;) {
+		if (ifsum_read(&cur, ifindex) < 0)
+			return 1;
+		if (!first) {
+			printf("%10llu %5llu %10llu ",
+			    (unsigned long long)(cur.ipackets - prev.ipackets),
+			    (unsigned long long)(cur.ierrors - prev.ierrors),
+			    (unsigned long long)(cur.ibytes - prev.ibytes));
+			printf("%10llu %5llu %10llu %5llu",
+			    (unsigned long long)(cur.opackets - prev.opackets),
+			    (unsigned long long)(cur.oerrors - prev.oerrors),
+			    (unsigned long long)(cur.obytes - prev.obytes),
+			    (unsigned long long)(cur.collisions -
+			    prev.collisions));
+			if (dflag)
+				printf(" %5llu", (unsigned long long)
+				    (cur.drops - prev.drops));
+			putchar('\n');
+			fflush(stdout);
+			if (++line == 21) {
+				line = 0;
+				goto banner;
+			}
+		}
+		prev = cur;
+		first = 0;
+		sleep((unsigned int)interval);
+	}
 }
 
 /*
@@ -1722,6 +1838,353 @@ sock_display(void)
 	return ret;
 }
 
+/*
+ * Mbuf statistics (-m).  Data comes from the public kern.ipc sysctls
+ * (mbstat, mb_stat, njclbytes); the report follows Apple's netstat(1)
+ * mbuf.c display, pinned by tools/tests/B91-netstat-probe.sh.
+ */
+struct mbtype {
+	int mt_type;
+	const char *mt_name;
+};
+
+static const struct mbtype mbtypes[] = {
+	{ MT_DATA, "data" },
+	{ MT_OOBDATA, "oob data" },
+	{ MT_CONTROL, "ancillary data" },
+	{ MT_HEADER, "packet headers" },
+	{ MT_SOCKET, "socket structures" },
+	{ MT_PCB, "protocol control blocks" },
+	{ MT_RTABLE, "routing table entries" },
+	{ MT_HTABLE, "IMP host table entries" },
+	{ MT_ATABLE, "address resolution tables" },
+	{ MT_FTABLE, "fragment reassembly queue headers" },
+	{ MT_SONAME, "socket names and addresses" },
+	{ MT_SOOPTS, "socket options" },
+	{ MT_RIGHTS, "access rights" },
+	{ MT_IFADDR, "interface addresses" },
+	{ MT_TAG, "packet tags" },
+	{ 0, NULL }
+};
+
+#define MBPR_TYPES	(sizeof(((struct mbstat *)0)->m_mtypes) / sizeof(u_short))
+
+static const char *
+mbpr_state(int state)
+{
+	switch (state) {
+	case MCS_DISABLED:
+		return "dis";
+	case MCS_ONLINE:
+		return "on";
+	case MCS_PURGING:
+		return "purge";
+	case MCS_OFFLINE:
+		return "off";
+	default:
+		return "?";
+	}
+}
+
+static const char *
+mbpr_mem(uint32_t bytes)
+{
+	static char buf[33];
+	double mem = bytes;
+
+	if (mem < 1024)
+		snprintf(buf, sizeof(buf), "%d", (int)mem);
+	else if ((mem /= 1024) < 1024)
+		snprintf(buf, sizeof(buf), "%.1f KB", mem);
+	else
+		snprintf(buf, sizeof(buf), "%.1f MB", mem / 1024);
+	return buf;
+}
+
+/*
+ * Mbuf tag statistics (-mmm), after Apple's mbpr_tag_stats.  The struct
+ * is private to the kernel headers; its layout and the type-name list
+ * come from Apple's XNU bsd/sys/mbuf.h.
+ */
+struct b91_m_tag_stats {
+	uint32_t mts_id;
+	uint16_t mts_type;
+	uint16_t mts_len;
+	uint64_t mts_alloc_count;
+	uint64_t mts_alloc_failed;
+	uint64_t mts_free_count;
+};
+
+static const char *const tag_type_names[] = {
+	"other", "dummynet", "ipfilt", "encap", "inet6", "ipsec",
+	"cfil_udp", "pf_reass", "aqm", "drvaux"
+};
+
+static void
+mbpr_tag_stats(void)
+{
+	struct b91_m_tag_stats *stats;
+	size_t len = 0, count;
+	unsigned int i;
+
+	if (sysctlbyname("kern.ipc.mb_tag_stats", NULL, &len, NULL, 0) != 0)
+		return;
+	count = len / sizeof(*stats);
+	if (count == 0)
+		return;
+	if ((stats = calloc(count, sizeof(*stats))) == NULL)
+		return;
+	if (sysctlbyname("kern.ipc.mb_tag_stats", stats, &len, NULL, 0)
+	    != 0) {
+		free(stats);
+		return;
+	}
+	printf("\nmbuf tags:\n");
+	printf("%12s %12s %12s %12s %12s\n",
+	    "type", "len", "alloc", "failed", "free");
+	printf("%16.16s %12.12s %12.12s %12.12s %12.12s\n",
+	    "--------------------", "--------------------",
+	    "--------------------", "--------------------",
+	    "--------------------");
+	for (i = 0; i < count; i++) {
+		char str[20];
+
+		if (i < sizeof(tag_type_names) /
+		    sizeof(tag_type_names[0]))
+			snprintf(str, sizeof(str), "%s (%u)",
+			    tag_type_names[i], i);
+		else
+			snprintf(str, sizeof(str), "%u (%u)", i, i);
+		printf("%16.16s %12u %12llu %12llu %12llu\n", str,
+		    stats[i].mts_len,
+		    (unsigned long long)stats[i].mts_alloc_count,
+		    (unsigned long long)stats[i].mts_alloc_failed,
+		    (unsigned long long)stats[i].mts_free_count);
+	}
+	free(stats);
+}
+
+static int
+mbpr(void)
+{
+	struct mbstat mbstat;
+	mb_stat_t *mb_stat = NULL;
+	mb_class_stat_t *cp;
+	const struct mbtype *mp;
+	unsigned int njclbytes = 0;
+	unsigned long totmem = 0, totfree = 0, totmbufs, totused, totreturned = 0;
+	double totpct;
+	uint32_t m_msize, m_mbufs = 0, m_clfree = 0, m_bigclfree = 0;
+	uint32_t m_mbufclfree = 0, m_mbufbigclfree = 0;
+	uint32_t m_16kclusters = 0, m_16kclfree = 0, m_mbuf16kclfree = 0;
+	char seen[MBPR_TYPES];
+	size_t len, mbs_stride;
+	void *raw;
+	int i;
+
+	memset(&mbstat, 0, sizeof(mbstat));
+	memset(seen, 0, sizeof(seen));
+	/*
+	 * The kernel may return a mbstat larger than this header knows
+	 * (later fields are appended); read its size first and keep the
+	 * prefix we understand.
+	 */
+	len = 0;
+	if (sysctlbyname("kern.ipc.mbstat", NULL, &len, NULL, 0) < 0) {
+		warn("sysctl: kern.ipc.mbstat");
+		return -1;
+	}
+	if ((raw = calloc(1, len)) == NULL) {
+		fprintf(stderr, "Error allocating %lu bytes for sysctl data\n",
+		    (u_long)len);
+		return -1;
+	}
+	if (sysctlbyname("kern.ipc.mbstat", raw, &len, NULL, 0) < 0) {
+		warn("sysctl: kern.ipc.mbstat");
+		free(raw);
+		return -1;
+	}
+	memcpy(&mbstat, raw, MIN(len, sizeof(mbstat)));
+	free(raw);
+	len = 0;
+	if (sysctlbyname("kern.ipc.mb_stat", NULL, &len, NULL, 0) < 0) {
+		fprintf(stderr, "Error retrieving length for kern.ipc.mb_stat\n");
+		return -1;
+	}
+	if ((mb_stat = calloc(1, len)) == NULL) {
+		fprintf(stderr, "Error allocating %lu bytes for sysctl data\n",
+		    (u_long)len);
+		return -1;
+	}
+	if (sysctlbyname("kern.ipc.mb_stat", mb_stat, &len, NULL, 0) < 0) {
+		fprintf(stderr, "Error %d getting kern.ipc.mb_stat\n", errno);
+		free(mb_stat);
+		return -1;
+	}
+	if (mb_stat->mbs_cnt == 0) {
+		fprintf(stderr, "Invalid mbuf class count (%d)\n",
+		    mb_stat->mbs_cnt);
+		free(mb_stat);
+		return -1;
+	}
+	/*
+	 * mb_class_stat has grown over time; the class array stride is
+	 * whatever the kernel's sysctl length says.  The fields read here
+	 * keep their offsets across those versions.
+	 */
+	mbs_stride = (len - offsetof(mb_stat_t, mbs_class)) / mb_stat->mbs_cnt;
+	if (mbs_stride < offsetof(mb_class_stat_t, mbcl_mc_cached) +
+	    sizeof(((mb_class_stat_t *)0)->mbcl_mc_cached)) {
+		fprintf(stderr, "Invalid mbuf class size (%lu)\n",
+		    (u_long)mbs_stride);
+		free(mb_stat);
+		return -1;
+	}
+	if (mflag > 3) {
+		len = 0;
+		if (sysctlbyname("kern.ipc.mleak_table", NULL, &len, NULL,
+		    0) < 0)
+			fprintf(stderr, "mbuf leak detection is not "
+			    "enabled in the kernel.\n");
+		else
+			fprintf(stderr, "netstat: mbuf leak detection "
+			    "table is not implemented\n");
+	}
+	len = sizeof(njclbytes);
+	if (sysctlbyname("kern.ipc.njclbytes", &njclbytes, &len, NULL, 0) < 0)
+		njclbytes = 0;
+
+	m_msize = mbstat.m_msize;
+	for (i = 0; i < (int)mb_stat->mbs_cnt; i++) {
+		cp = (mb_class_stat_t *)(void *)((char *)mb_stat->mbs_class +
+		    i * mbs_stride);
+		if (cp->mbcl_size == m_msize)
+			m_mbufs = cp->mbcl_active;
+		else if (cp->mbcl_size == mbstat.m_mclbytes)
+			m_clfree = cp->mbcl_total - cp->mbcl_active;
+		else if (cp->mbcl_size == mbstat.m_bigmclbytes)
+			m_bigclfree = cp->mbcl_total - cp->mbcl_active;
+		else if (cp->mbcl_size == njclbytes) {
+			m_16kclfree = cp->mbcl_total - cp->mbcl_active;
+			m_16kclusters = cp->mbcl_total;
+		} else if (cp->mbcl_size == (m_msize + mbstat.m_mclbytes))
+			m_mbufclfree = cp->mbcl_total - cp->mbcl_active;
+		else if (cp->mbcl_size == (m_msize + mbstat.m_bigmclbytes))
+			m_mbufbigclfree = cp->mbcl_total - cp->mbcl_active;
+		else if (cp->mbcl_size == (m_msize + njclbytes))
+			m_mbuf16kclfree = cp->mbcl_total - cp->mbcl_active;
+	}
+	m_clfree += m_mbufclfree;
+	m_bigclfree += m_mbufbigclfree;
+	m_16kclfree += m_mbuf16kclfree;
+
+	cp = (mb_class_stat_t *)(void *)mb_stat->mbs_class;
+	for (i = 0; i < (int)mb_stat->mbs_cnt; i++, cp = (mb_class_stat_t *)
+	    (void *)((char *)cp + mbs_stride)) {
+		uint32_t mem = cp->mbcl_ctotal * cp->mbcl_size;
+
+		totmem += mem;
+		totreturned += cp->mbcl_release_cnt;
+		totfree += (cp->mbcl_mc_cached + cp->mbcl_infree) *
+		    cp->mbcl_size;
+		if (mflag > 1) {
+			if (i == 0)
+				printf("class        buf   active   "
+				    "ctotal    total cache   cached uncached"
+				    "    memory\nname        size     bufs"
+				    "     bufs     bufs state     bufs"
+				    "     bufs     usage\n---------- "
+				    "----- -------- -------- -------- "
+				    "----- -------- -------- ---------\n");
+			printf("%-10s %5u %8u %8u %8u %5s %8u %8u %9s\n",
+			    cp->mbcl_cname, cp->mbcl_size,
+			    cp->mbcl_active, cp->mbcl_ctotal,
+			    cp->mbcl_total, mbpr_state(cp->mbcl_mc_state),
+			    cp->mbcl_mc_cached, cp->mbcl_infree,
+			    mbpr_mem(mem));
+		}
+	}
+
+	cp = (mb_class_stat_t *)(void *)mb_stat->mbs_class;
+	for (i = 0; i < (int)mb_stat->mbs_cnt; i++, cp = (mb_class_stat_t *)
+	    (void *)((char *)cp + mbs_stride)) {
+		if (mflag > 2) {
+			if (i == 0)
+				printf("\nclass        waiter   notify"
+				    "    purge   wretry  nwretry  failure\n"
+				    "name          count    count    count"
+				    "    count    count    count\n"
+				    "---------- -------- -------- --------"
+				    " -------- -------- --------\n");
+			printf("%-10s %8u %8llu %8llu %8u %8u %8llu\n",
+			    cp->mbcl_cname, cp->mbcl_mc_waiter_cnt,
+			    (unsigned long long)cp->mbcl_notified,
+			    (unsigned long long)cp->mbcl_purge_cnt,
+			    cp->mbcl_mc_wretry_cnt, cp->mbcl_mc_nwretry_cnt,
+			    (unsigned long long)cp->mbcl_fail_cnt);
+		}
+	}
+	if (mflag > 1)
+		putchar('\n');
+
+	totmbufs = 0;
+	for (mp = mbtypes; mp->mt_name; mp++)
+		totmbufs += mbstat.m_mtypes[mp->mt_type];
+	if (totmbufs > m_mbufs)
+		totmbufs = m_mbufs;
+	printf("%lu/%u mbufs in use:\n", totmbufs, m_mbufs);
+	for (mp = mbtypes; mp->mt_name; mp++)
+		if (mbstat.m_mtypes[mp->mt_type]) {
+			seen[mp->mt_type] = 1;
+			printf("\t%u mbufs allocated to %s\n",
+			    mbstat.m_mtypes[mp->mt_type], mp->mt_name);
+		}
+	seen[MT_FREE] = 1;
+	for (i = 0; i < (int)MBPR_TYPES; i++)
+		if (!seen[i] && mbstat.m_mtypes[i])
+			printf("\t%u mbufs allocated to <mbuf type %d>\n",
+			    mbstat.m_mtypes[i], i);
+	if (m_mbufs > totmbufs)
+		printf("\t%lu mbufs allocated to caches\n", m_mbufs - totmbufs);
+	printf("%u/%u mbuf 2KB clusters in use\n",
+	    (unsigned int)(mbstat.m_clusters - m_clfree),
+	    (unsigned int)mbstat.m_clusters);
+	printf("%u/%u mbuf 4KB clusters in use\n",
+	    (unsigned int)(mbstat.m_bigclusters - m_bigclfree),
+	    (unsigned int)mbstat.m_bigclusters);
+	printf("%u/%u mbuf %uKB clusters in use\n",
+	    m_16kclusters - m_16kclfree, m_16kclusters, njclbytes / 1024);
+
+	totused = totmem - totfree;
+	if (totmem == 0)
+		totpct = 0;
+	else if (totused < (ULONG_MAX / 100))
+		totpct = (totused * 100) / (double)totmem;
+	else {
+		unsigned long totmem1 = totmem / 100;
+		unsigned long totused1 = totused / 100;
+
+		totpct = (totused1 * 100) / (double)totmem1;
+	}
+	printf("%lu KB allocated to network (%.1f%% in use)\n",
+	    totmem / 1024, totpct);
+	if (totreturned > 0)
+		printf("%lu KB returned to the system\n", totreturned / 1024);
+
+	if (mbstat.m_drops > 0)
+		printf("%u requests for memory denied\n", mbstat.m_drops);
+	if (mbstat.m_wait > 0)
+		printf("%u requests for memory delayed\n", mbstat.m_wait);
+	if (mbstat.m_drain > 0)
+		printf("%u calls to drain routines\n", mbstat.m_drain);
+
+	if (mflag > 2)
+		mbpr_tag_stats();
+
+	free(mb_stat);
+	return 0;
+}
+
 static void
 usage(void)
 {
@@ -1795,6 +2258,9 @@ main(int argc, char *argv[])
 		case 'L':
 			Lflag++;
 			break;
+		case 'm':
+			mflag++;
+			break;
 		case 'n':
 			nflag = 1;
 			break;
@@ -1813,21 +2279,46 @@ main(int argc, char *argv[])
 		case 'W':
 			Wflag = 1;
 			break;
+		case 'w':
+			interval = atoi(optarg);
+			iflag = 1;
+			break;
 		case 'g':
-		case 'm':
 		case 'M':
 		case 'q':
 		case 'R':
 		case 'S':
 		case 'u':
 		case 'v':
-		case 'w':
 		case 'x':
 		case 'z':
 			fprintf(stderr, "netstat: -%c is not implemented\n", ch);
 			exit(1);
 		default:
 			usage();
+		}
+	}
+	if (mflag) {
+		mbpr();
+		return 0;
+	}
+	if (interval > 0 && iflag) {
+		const struct protox *tp;
+
+		if (!sflag || proto_name == NULL)
+			return intpr_interval();
+		for (tp = protox; tp->name != NULL; tp++)
+			if (strcmp(tp->name, proto_name) == 0)
+				break;
+		if (tp->name == NULL) {
+			warnx("%s: unknown or uninstrumented protocol",
+			    proto_name);
+			return 1;
+		}
+		for (;;) {
+			stats_display();
+			fflush(stdout);
+			sleep((unsigned int)interval);
 		}
 	}
 	if (sflag)

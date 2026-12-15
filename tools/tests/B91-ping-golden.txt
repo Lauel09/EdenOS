@@ -1,0 +1,148 @@
+## ping 
+usage: ping [-AaDdfnoQqRrv] [-c count] [-G sweepmaxsize]
+            [-g sweepminsize] [-h sweepincrsize] [-i wait]
+            [-l preload] [-M mask | time] [-m ttl] [-p pattern]
+            [-S src_addr] [-s packetsize] [-t timeout][-W waittime]
+            [-z tos] host
+       ping [-AaDdfLnoQqRrv] [-c count] [-I iface] [-i wait]
+            [-l preload] [-M mask | time] [-m ttl] [-p pattern] [-S src_addr]
+            [-s packetsize] [-T ttl] [-t timeout] [-W waittime]
+            [-z tos] mcast-group
+Apple specific options (to be specified before mcast-group or host like all options)
+            -b boundif           # bind the socket to the interface
+            -k traffic_class     # set traffic class socket option
+            -K net_service_type  # set traffic class socket options
+            --apple-connect      # call connect(2) in the socket
+            --apple-time         # display current time
+            --apple-print-id     # display echo ID
+            --apple-print-req    # display echo request
+## rc=64
+## ping -Z 127.0.0.1
+ping: invalid option -- Z
+usage: ping [-AaDdfnoQqRrv] [-c count] [-G sweepmaxsize]
+            [-g sweepminsize] [-h sweepincrsize] [-i wait]
+            [-l preload] [-M mask | time] [-m ttl] [-p pattern]
+            [-S src_addr] [-s packetsize] [-t timeout][-W waittime]
+            [-z tos] host
+       ping [-AaDdfLnoQqRrv] [-c count] [-I iface] [-i wait]
+            [-l preload] [-M mask | time] [-m ttl] [-p pattern] [-S src_addr]
+            [-s packetsize] [-T ttl] [-t timeout] [-W waittime]
+            [-z tos] mcast-group
+Apple specific options (to be specified before mcast-group or host like all options)
+            -b boundif           # bind the socket to the interface
+            -k traffic_class     # set traffic class socket option
+            -K net_service_type  # set traffic class socket options
+            --apple-connect      # call connect(2) in the socket
+            --apple-time         # display current time
+            --apple-print-id     # display echo ID
+            --apple-print-req    # display echo request
+## rc=64
+## ping -c x 127.0.0.1
+ping: invalid count of packets to transmit: `x'
+## rc=64
+## ping -c
+ping: option requires an argument -- c
+usage: ping [-AaDdfnoQqRrv] [-c count] [-G sweepmaxsize]
+            [-g sweepminsize] [-h sweepincrsize] [-i wait]
+            [-l preload] [-M mask | time] [-m ttl] [-p pattern]
+            [-S src_addr] [-s packetsize] [-t timeout][-W waittime]
+            [-z tos] host
+       ping [-AaDdfLnoQqRrv] [-c count] [-I iface] [-i wait]
+            [-l preload] [-M mask | time] [-m ttl] [-p pattern] [-S src_addr]
+            [-s packetsize] [-T ttl] [-t timeout] [-W waittime]
+            [-z tos] mcast-group
+Apple specific options (to be specified before mcast-group or host like all options)
+            -b boundif           # bind the socket to the interface
+            -k traffic_class     # set traffic class socket option
+            -K net_service_type  # set traffic class socket options
+            --apple-connect      # call connect(2) in the socket
+            --apple-time         # display current time
+            --apple-print-id     # display echo ID
+            --apple-print-req    # display echo request
+## rc=64
+## ping -s 70000 127.0.0.1
+ping: packet size too large: 70000 > 65507
+## rc=64
+## ping -t x 127.0.0.1
+ping: invalid timeout: `x'
+## rc=64
+## ping -W x 127.0.0.1
+ping: invalid timing interval: `x'
+## rc=64
+## ping -p zz 127.0.0.1
+ping: patterns must be specified as hex digits
+## rc=64
+## ping -k abc 127.0.0.1
+ping: bad traffic class: `abc'
+## rc=64
+## ping -K abc 127.0.0.1
+ping: bad network service type: `abc'
+## rc=64
+## ping -b nosuch0 -c 1 127.0.0.1
+ping: bad interface name
+## rc=1
+## ping -M bogus 127.0.0.1
+ping: invalid message: `b'
+## rc=64
+## ping -m 300 -c 1 127.0.0.1
+ping: invalid TTL: `300'
+## rc=64
+## ping -h 100 -c 1 127.0.0.1
+ping: Maximum sweep size must be specified
+## rc=64
+## ping -c 3 127.0.0.1
+PING 127.0.0.1 (127.0.0.1): 56 data bytes
+64 bytes from 127.0.0.1: icmp_seq=N ttl=64 time=N ms
+64 bytes from 127.0.0.1: icmp_seq=N ttl=64 time=N ms
+64 bytes from 127.0.0.1: icmp_seq=N ttl=64 time=N ms
+
+--- 127.0.0.1 ping statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping -c 1 -q 127.0.0.1
+PING 127.0.0.1 (127.0.0.1): 56 data bytes
+
+--- 127.0.0.1 ping statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping -c 1 nosuch.invalid
+ping: cannot resolve nosuch.invalid: Unknown host
+## rc=68
+## ping6 
+usage: ping6 [-DdfHmnNoqrRtvwW] [-a addrtype] [-b bufsiz] [-c count]
+             [-g gateway] [-h hoplimit] [-I interface] [-i wait] [-l preload]
+             [-p pattern] [-S sourceaddr] [-s packetsize] [-z tclass] [-k traffic_class] [-K net_service_type] [hops ...] host
+Apple specific options (to be specified before hops or host like all options)
+            -b boundif           # bind the socket to the interface
+            -k traffic_class     # set traffic class socket option
+            -K net_service_type  # set traffic class socket options
+            --apple-connect      # call connect(2) in the socket
+            --apple-time         # display current time
+            --apple-print-id     # display echo ID
+            --apple-print-req    # display echo request
+## rc=1
+## ping6 -c x ::1
+ping6: illegal number of packets -- x
+## rc=1
+## ping6 -c 3 ::1
+PING6(56=40+8+8 bytes) ::1 --> ::1
+16 bytes from ::1, icmp_seq=N hlim=64 time=N ms
+16 bytes from ::1, icmp_seq=N hlim=64 time=N ms
+16 bytes from ::1, icmp_seq=N hlim=64 time=N ms
+
+--- ::1 ping6 statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping6 -c 1 -q ::1
+PING6(56=40+8+8 bytes) ::1 --> ::1
+
+--- ::1 ping6 statistics ---
+N packets transmitted, N packets received, N% packet loss
+round-trip min/avg/max/stddev = N/N/N/N ms
+## rc=0
+## ping6 -c 1 nosuch.invalid
+ping6: getaddrinfo -- nodename nor servname provided, or not known
+## rc=1
