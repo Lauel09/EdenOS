@@ -412,6 +412,7 @@ void *
 szone_realloc(szone_t *szone, void *ptr, size_t new_size)
 {
 	size_t old_size, new_good_size, valid_size;
+	boolean_t ptr_is_large;
 	void *new_ptr;
 
 #if DEBUG_MALLOC
@@ -434,6 +435,26 @@ szone_realloc(szone_t *szone, void *ptr, size_t new_size)
 	if (!old_size) {
 		malloc_zone_error(szone->debug_flags, true, "pointer %p being reallocated was not allocated\n", ptr);
 		return NULL;
+	}
+
+	/*
+	 * valloc()/memalign() hand out page-aligned large blocks whose size can
+	 * sit below the small/medium thresholds.  The in-place paths below pick
+	 * the rack by size alone, so they must not see such a block.  Only
+	 * ambiguous (page-aligned, page-multiple) sizes pay for the lookup.
+	 */
+	ptr_is_large = false;
+	if (old_size <= MEDIUM_LIMIT_THRESHOLD &&
+	    ((uintptr_t)ptr & (vm_page_quanta_size - 1)) == 0 &&
+	    (old_size & (vm_page_quanta_size - 1)) == 0) {
+		if (old_size <= SMALL_LIMIT_THRESHOLD) {
+			ptr_is_large = (small_region_for_ptr_no_lock(&szone->small_rack, ptr) == NULL);
+		}
+#if CONFIG_MEDIUM_ALLOCATOR
+		if (!ptr_is_large && old_size > SMALL_LIMIT_THRESHOLD && szone->is_medium_engaged) {
+			ptr_is_large = (medium_region_for_ptr_no_lock(&szone->medium_rack, ptr) == NULL);
+		}
+#endif // CONFIG_MEDIUM_ALLOCATOR
 	}
 
 	new_good_size = szone_good_size(szone, new_size);
@@ -475,7 +496,7 @@ szone_realloc(szone_t *szone, void *ptr, size_t new_size)
 		 * try to reallocate in-place.
 		 */
 	} else if (new_good_size <= SMALL_LIMIT_THRESHOLD) {
-		if (TINY_LIMIT_THRESHOLD < old_size && old_size <= SMALL_LIMIT_THRESHOLD) {
+		if (!ptr_is_large && TINY_LIMIT_THRESHOLD < old_size && old_size <= SMALL_LIMIT_THRESHOLD) {
 			if (new_good_size <= (old_size >> 1)) {
 				return small_try_shrink_in_place(&szone->small_rack, ptr, old_size, new_good_size);
 			} else if (new_good_size <= old_size) {
@@ -493,7 +514,7 @@ szone_realloc(szone_t *szone, void *ptr, size_t new_size)
 
 #if CONFIG_MEDIUM_ALLOCATOR
 	} else if (szone->is_medium_engaged && new_good_size <= MEDIUM_LIMIT_THRESHOLD) {
-		if (SMALL_LIMIT_THRESHOLD < old_size && old_size <= MEDIUM_LIMIT_THRESHOLD) {
+		if (!ptr_is_large && SMALL_LIMIT_THRESHOLD < old_size && old_size <= MEDIUM_LIMIT_THRESHOLD) {
 			if (new_good_size <= (old_size >> 1)) {
 				return medium_try_shrink_in_place(&szone->medium_rack, ptr, old_size, new_good_size);
 			} else if (new_good_size <= old_size) {
