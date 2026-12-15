@@ -3,4 +3,6 @@
 #import <ImageIO/CGImageSource.h>
 #import <ImageIO/CGImageDestination.h>
 #import <ImageIO/CGImageProperties.h>
+#import <ImageIO/CGImageMetadata.h>
+#import <ImageIO/CGImageAnimation.h>
 #endif

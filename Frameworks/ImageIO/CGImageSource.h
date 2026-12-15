@@ -2,6 +2,7 @@
 #define IMAGEIO_CGIMAGESOURCE_H 1
 #import <CoreGraphics/CGImageSource.h>
 #import <CoreGraphics/CGDataProvider.h>
+#import <ImageIO/CGImageMetadata.h>
 
 typedef enum {
     kCGImageStatusUnexpectedEOF = -5,
@@ -21,7 +22,14 @@ extern const CFStringRef kCGImageSourceCreateThumbnailFromImageAlways;
 extern const CFStringRef kCGImageSourceThumbnailMaxPixelSize;
 extern const CFStringRef kCGImageSourceCreateThumbnailWithTransform;
 
+extern const CFStringRef kCGImageSourceShouldCacheImmediately;
+extern const CFStringRef kCGImageSourceSubsampleFactor;
+extern const CFStringRef kCGImageAuxiliaryDataTypeDepth;
+CGImageMetadataRef CGImageSourceCopyMetadataAtIndex(CGImageSourceRef source, size_t index, CFDictionaryRef options);
+
 CGImageSourceRef CGImageSourceCreateWithDataProvider(CGDataProviderRef provider, CFDictionaryRef options);
+CGImageSourceRef CGImageSourceCreateWithData(CFDataRef data, CFDictionaryRef options);
+CGImageSourceRef CGImageSourceCreateWithURL(CFURLRef url, CFDictionaryRef options);
 CGImageSourceRef CGImageSourceCreateIncremental(CFDictionaryRef options);
 void CGImageSourceUpdateData(CGImageSourceRef source, CFDataRef data, bool final);
 void CGImageSourceUpdateDataProvider(CGImageSourceRef source, CGDataProviderRef provider, bool final);
@@ -32,5 +40,19 @@ CGImageSourceStatus CGImageSourceGetStatus(CGImageSourceRef source);
 CGImageSourceStatus CGImageSourceGetStatusAtIndex(CGImageSourceRef source, size_t index);
 CGImageRef CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef source, size_t index, CFDictionaryRef options);
 size_t CGImageSourceGetPrimaryImageIndex(CGImageSourceRef source);
+size_t CGImageSourceGetCount(CGImageSourceRef source);
+CFStringRef CGImageSourceGetType(CGImageSourceRef source);
+CFDictionaryRef CGImageSourceCopyPropertiesAtIndex(CGImageSourceRef source, size_t index, CFDictionaryRef options);
+CGImageRef CGImageSourceCreateImageAtIndex(CGImageSourceRef source, size_t index, CFDictionaryRef options);
+void CGImageSourceRemoveCacheAtIndex(CGImageSourceRef source, size_t index);
+CFDictionaryRef CGImageSourceCopyAuxiliaryDataInfoAtIndex(CGImageSourceRef source, size_t index, CFStringRef auxiliaryImageDataType);
+CFDictionaryRef CGImageSourceCopyAuxiliaryDataInfoAtIndexWithOptions(CGImageSourceRef source, size_t index, CFStringRef auxiliaryImageDataType, CFDictionaryRef options);
+bool CGImageSourceCanAnimate(CGImageSourceRef source);
+int32_t CGImageSourceSetAllowableTypes(CFArrayRef allowableTypes);
+CFStringRef CGImageSourceGetTypeWithData(CFDataRef data);
+CFStringRef CGImageSourceGetTypeWithDataProvider(CGDataProviderRef provider);
+CFStringRef CGImageSourceGetTypeWithURL(CFURLRef url);
+CFStringRef CGImageSourceGetTypeWithExtension(CFStringRef extension);
+CFArrayRef CGImageSourceCopyTypeExtensions(void);
 
 #endif

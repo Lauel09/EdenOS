@@ -4,13 +4,15 @@ INSTALL_NAME_DIR = ${SLF}/${FRAMEWORK}.framework/Versions/${FMWK_VERSION}
 SUBDIR =
 MK_WERROR = no
 
-SRCS= ImageIO.m CGImageSource.m CGImageDestination.m CGImageProperties.m
+SRCS= ImageIO.m CGImageSource.m CGImageDestination.m CGImageProperties.m CGImageAnimation.m
 
 HEADERS= \
 	ImageIO.h \
 	CGImageSource.h \
 	CGImageDestination.h \
-	CGImageProperties.h
+	CGImageProperties.h \
+	CGImageMetadata.h \
+	CGImageAnimation.h
 
 RESOURCES=Info.plist
 CFLAGS+= -I${.CURDIR:H} -I${ROOT_SOURCE_DIR}/Libraries/zlib -fblocks -Wno-implicit-function-declaration

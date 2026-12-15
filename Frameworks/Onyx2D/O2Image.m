@@ -110,6 +110,22 @@ ONYX2D_STATIC BOOL initFunctionsForRGBColorSpace(O2Image *self,size_t bitsPerCom
 
     case 16:
      switch(bitsPerPixel){
+      case 48:
+       switch(bitmapInfo&kO2BitmapAlphaInfoMask){
+        case kO2ImageAlphaNone:
+         switch(bitmapInfo&kO2BitmapByteOrderMask){
+          case kO2BitmapByteOrder16Little:
+          case kO2BitmapByteOrder32Little:
+           self->_read_argb32f=O2ImageRead_RGB48LE_to_argb32f;
+           break;
+          default:
+           self->_read_argb32f=O2ImageRead_RGB48BE_to_argb32f;
+           break;
+         }
+         self->_read_argb8u=O2ImageRead_argb32f_to_argb8u;
+         return YES;
+       }
+       break;
       case 64:
        switch(bitmapInfo&kO2BitmapAlphaInfoMask){
         case kO2ImageAlphaLast:
@@ -930,6 +946,46 @@ O2argb32f *O2ImageRead_RGBA64LE_to_argb32f(O2Image *self,int x,int y,O2argb32f *
     result.g=shortLittleToFloat(scanline); scanline+=2;
     result.b=shortLittleToFloat(scanline); scanline+=2;
     result.a=shortLittleToFloat(scanline); scanline+=2;
+    *span++=result;
+   }
+   return NULL;
+}
+
+O2argb32f *O2ImageRead_RGB48BE_to_argb32f(O2Image *self,int x,int y,O2argb32f *span,int length){
+   const uint8_t *scanline = scanlineAtY(self,y);
+   int i;
+
+   if(scanline==NULL)
+    return NULL;
+
+   scanline+=x*6;
+   for(i=0;i<length;i++){
+    O2argb32f result;
+
+    result.r=shortBigToFloat(scanline); scanline+=2;
+    result.g=shortBigToFloat(scanline); scanline+=2;
+    result.b=shortBigToFloat(scanline); scanline+=2;
+    result.a=1.0f;
+    *span++=result;
+   }
+   return NULL;
+}
+
+O2argb32f *O2ImageRead_RGB48LE_to_argb32f(O2Image *self,int x,int y,O2argb32f *span,int length){
+   const uint8_t *scanline = scanlineAtY(self,y);
+   int i;
+
+   if(scanline==NULL)
+    return NULL;
+
+   scanline+=x*6;
+   for(i=0;i<length;i++){
+    O2argb32f result;
+
+    result.r=shortLittleToFloat(scanline); scanline+=2;
+    result.g=shortLittleToFloat(scanline); scanline+=2;
+    result.b=shortLittleToFloat(scanline); scanline+=2;
+    result.a=1.0f;
     *span++=result;
    }
    return NULL;

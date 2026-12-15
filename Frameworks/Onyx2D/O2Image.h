@@ -229,6 +229,8 @@ O2argb32f *O2ImageRead_argb32fLittle_to_argb32f(O2Image *self, int x, int y, O2a
 O2argb32f *O2ImageRead_argb32fBig_to_argb32f(O2Image *self, int x, int y, O2argb32f *span, int length);
 O2argb32f *O2ImageRead_RGBA64BE_to_argb32f(O2Image *self, int x, int y, O2argb32f *span, int length);
 O2argb32f *O2ImageRead_RGBA64LE_to_argb32f(O2Image *self, int x, int y, O2argb32f *span, int length);
+O2argb32f *O2ImageRead_RGB48BE_to_argb32f(O2Image *self, int x, int y, O2argb32f *span, int length);
+O2argb32f *O2ImageRead_RGB48LE_to_argb32f(O2Image *self, int x, int y, O2argb32f *span, int length);
 O2argb32f *O2ImageRead_G16BE_to_argb32f(O2Image *self, int x, int y, O2argb32f *span, int length);
 O2argb32f *O2ImageRead_G16LE_to_argb32f(O2Image *self, int x, int y, O2argb32f *span, int length);
 O2argb32f *O2ImageRead_G32fBE_to_argb32f(O2Image *self, int x, int y, O2argb32f *span, int length);

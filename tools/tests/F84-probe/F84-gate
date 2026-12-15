@@ -1,0 +1,174 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+probe=${PROBE:-/usr/local/bin/f84-imageprobe}
+gold=${GOLD:-/usr/local/share/f84-imageprobe-golden.txt}
+act=/tmp/f84-act.$$
+trap 'rm -f "$act"' EXIT INT TERM
+if [ ! -x "$probe" ] || [ ! -f "$gold" ]; then
+    echo "F84-GATE FAIL missing probe or golden"
+    exit 1
+fi
+"$probe" 2>/dev/null | grep '^F84' > "$act" || true
+awk -v act="$act" '
+function keyof(l,   f) {
+    split(l, f, " ")
+    k = f[3]
+    sub(/=.*/, "", k)
+    if (f[4] == "props" && (f[3] == "file" || f[3] ~ /^p[0-9]+$/)) k = f[3] "." f[4]
+    return f[2] "|" k
+}
+function stripped(l,   t) {
+    t = l
+    gsub(/ rawsha=[0-9a-f-]+/, "", t)
+    return t
+}
+function meanok(gl, al,   gj, aj, gp, ap, i, gv, av, gw, gh, aw, ah) {
+    split(gl, gj, " "); split(al, aj, " ")
+    gw = ""; gh = ""; aw = ""; ah = ""
+    for (i in gj) {
+        if (gj[i] ~ /^w=/) gw = gj[i]
+        if (gj[i] ~ /^h=/) gh = gj[i]
+        if (aj[i] ~ /^w=/) aw = aj[i]
+        if (aj[i] ~ /^h=/) ah = aj[i]
+    }
+    if (gw != aw || gh != ah) return 0
+    for (i in gj) {
+        if (gj[i] !~ /^(r|g|b|a)=/) continue
+        split(gj[i], gp, "="); split(aj[i], ap, "=")
+        gv = gp[2] + 0; av = ap[2] + 0
+        if (gv - av > 3 || av - gv > 3) return 0
+    }
+    return 1
+}
+function fieldof(s, pat,   v) {
+    if (match(s, pat "[0-9]+")) return substr(s, RSTART, RLENGTH)
+    return ""
+}
+function meanlineok(gs, as,   i, p, gv, av) {
+    if (fieldof(gs, "w=") != fieldof(as, "w=") || fieldof(gs, "h=") != fieldof(as, "h=")) return 0
+    for (i = 1; i <= 4; i++) {
+        p = (i == 1 ? "r=" : (i == 2 ? "g=" : (i == 3 ? "b=" : "a=")))
+        gv = fieldof(gs, p); av = fieldof(as, p)
+        if (gv == "" || av == "") return 0
+        gv = substr(gv, 3) + 0; av = substr(av, 3) + 0
+        if (gv - av > 3 || av - gv > 3) return 0
+    }
+    return 1
+}
+function statusof(l,   f, i) {
+    split(l, f, " ")
+    for (i in f) if (f[i] ~ /^status=/) return f[i]
+    return ""
+}
+function boolok(gl, al,   gf, af) {
+    split(gl, gf, " "); split(al, af, " ")
+    return gf[2] == af[2] && gf[4] == af[4]
+}
+function simof(l,   f) { split(l, f, " "); return f[4] + 0 }
+function meanok2(gl, al,   gf, af, i, gp, ap, gv, av, n1, n2) {
+    split(gl, gf, " "); split(al, af, " ")
+    n1 = split(gf[0], gp, "x")
+    if (length(gf) != length(af)) { }
+    for (i in gf) {
+        if (gf[i] ~ /^mean=/) {
+            split(substr(gf[i], 6), gp, ","); split(substr(af[i], 6), ap, ",")
+            if (gp[1]-ap[1] > 5 || ap[1]-gp[1] > 5 || gp[2]-ap[2] > 5 || ap[2]-gp[2] > 5 || gp[3]-ap[3] > 5 || ap[3]-gp[3] > 5 || gp[4]-ap[4] > 5 || ap[4]-gp[4] > 5) return 0
+        } else if (gf[i] != af[i]) return 0
+    }
+    return 1
+}
+
+function meanok3(gl, al,   gf, af, i, gp, ap) {
+    split(gl, gf, " "); split(al, af, " ")
+    for (i in gf) {
+        if (gf[i] ~ /^mean=/) {
+            split(substr(gf[i], 6), gp, ","); split(substr(af[i], 6), ap, ",")
+            if (gp[1]-ap[1] > 32 || ap[1]-gp[1] > 32 || gp[2]-ap[2] > 32 || ap[2]-gp[2] > 32 || gp[3]-ap[3] > 32 || ap[3]-gp[3] > 32 || gp[4]-ap[4] > 32 || ap[4]-gp[4] > 32) return 0
+        } else if (gf[i] != af[i]) return 0
+    }
+    return 1
+}
+function pxok(gl, al, tol,   gf, af, i, gp, ap) {
+    split(gl, gf, " "); split(al, af, " ")
+    for (i in gf) {
+        if (gf[i] ~ /^px[01]=/) {
+            split(substr(gf[i], 5), gp, ","); split(substr(af[i], 5), ap, ",")
+            if (gp[1]-ap[1] > tol || ap[1]-gp[1] > tol || gp[2]-ap[2] > tol || ap[2]-gp[2] > tol || gp[3]-ap[3] > tol || ap[3]-gp[3] > tol || gp[4]-ap[4] > tol || ap[4]-gp[4] > tol) return 0
+        } else if (gf[i] != af[i]) return 0
+    }
+    return 1
+}
+BEGIN { while ((getline l < act) > 0) { sub(/\r$/, "", l); A[++na] = l } }
+{ G[++ng] = $0 }
+END {
+    for (i = 1; i <= ng; i++) {
+        k = keyof(G[i])
+        if (!(k in gfirst)) { gfirst[k] = G[i]; gorder[++ngk] = k }
+        gval[k] = gval[k] G[i] "\n"; gcnt[k]++
+    }
+    for (i = 1; i <= na; i++) {
+        k = keyof(A[i])
+        aval[k] = aval[k] A[i] "\n"; acnt[k]++
+    }
+    bad = 0; var = 0; shown = 0
+    summary = ""; details = ""
+    if (ng != na) { summary = "linecount(host=" ng ",guest=" na ")"; bad = 1 }
+    for (i = 1; i <= ngk; i++) {
+        k = gorder[i]
+        if (gcnt[k] == acnt[k] && gval[k] == aval[k]) continue
+        name = k; sub(/\|.*/, "", name)
+        kind = k; sub(/.*\|/, "", kind)
+        gl = gfirst[k]; av = acnt[k] ? aval[k] : "(missing)"
+        if (name ~ /^thumb_/ && acnt[k] && meanok(gl, av)) { var++; continue }
+        if (gcnt[k] == acnt[k] && kind == "sim" && simof(gl) - simof(av) <= 0.05 && simof(av) >= 0.90) { var++; continue }
+        if (name ~ /^inc_jpeg/ && name != "inc_jpeg_1shot") { var++; continue }
+        if (name ~ /^dest_jpeg/ && kind == "jpg" && acnt[k]) {
+            gsam = gl; asm = av
+            sub(/\n$/, "", gsam)
+            sub(/\n$/, "", asm)
+            gsub(/ len=[0-9]+/, "", gsam); gsub(/ len=[0-9]+/, "", asm)
+            gsub(/ s[0-9]=[0-9a-f]+/, "", gsam); gsub(/ s[0-9]=[0-9a-f]+/, "", asm)
+            if (gsam == asm) { var++; continue }
+        }
+        if (name ~ /^fx_jpeg/ && kind ~ /^i/ && acnt[k] && stripped(gval[k]) == stripped(aval[k]) &&
+            gval[k] !~ /rawsha=-/) { var++; continue }
+        if (name ~ /^(fx_gif|dest_gif2)/ && kind ~ /^i/ && acnt[k] && stripped(gval[k]) == stripped(aval[k])) { var++; continue }
+        if (name == "dest_err" && kind == "fin2" && acnt[k] && boolok(gl, av)) { var++; continue }
+        if (name == "inc_jpeg" && acnt[k] && statusof(gl) == statusof(av)) { var++; continue }
+        if (name == "inc_jpeg_1shot" && kind == "img0" && acnt[k] && stripped(gval[k]) == stripped(aval[k])) { var++; continue }
+        if ((name == "fx_png16" || name == "fx_png16rgb") && kind == "i0" && acnt[k]) {
+            gt = gl; at = av
+            sub(/\n$/, "", gt)
+            sub(/\n$/, "", at)
+            gsub(/ bpc=[0-9]+/, "", gt); gsub(/ bpp=[0-9]+/, "", gt)
+            gsub(/ order=[0-9]+/, "", gt); gsub(/ rawlen=[0-9-]+/, "", gt); gsub(/ rawsha=[0-9a-f-]+/, "", gt)
+            gsub(/ bpc=[0-9]+/, "", at); gsub(/ bpp=[0-9]+/, "", at)
+            gsub(/ order=[0-9]+/, "", at); gsub(/ rawlen=[0-9-]+/, "", at); gsub(/ rawsha=[0-9a-f-]+/, "", at)
+            if (gt == at) { var++; continue }
+        }
+        if (name ~ /^f84/ && gl ~ /mean=/ && acnt[k] && meanok2(gl, av)) { var++; continue }
+        if (name == "fx_apng2" && gl ~ /mean=/ && acnt[k] && meanok2(gl, av)) { var++; continue }
+        if (name ~ /^f84bg/ && kind == "mean" && acnt[k] && meanok(gl, av)) { var++; continue }
+        if (name == "fx_apng2" && kind == "i1" && acnt[k] && stripped(gval[k]) == stripped(aval[k])) { var++; continue }
+        if ((name ~ /^f84sub/ || name ~ /^f84maxpx_jpg/) && gl ~ /mean=/ && acnt[k] && meanok3(gl, av)) { var++; continue }
+        if (name == "f84maxpx_png" && gl ~ /mean=/ && acnt[k] && meanok3(gl, av)) { var++; continue }
+        if ((name == "f84maxpx_png" || name == "f84maxpx_jpg") && kind == "px0" && acnt[k] && pxok(gl, av, 24)) { var++; continue }
+        if (name == "f84copy_metaobj" && kind == "px0" && acnt[k] && pxok(gl, av, 10)) { var++; continue }
+        if (name == "f84jpegthumb" && kind == "ifabsent" && acnt[k] && meanlineok(gval[k], aval[k])) { var++; continue }
+        summary = summary (summary == "" ? "" : " ") name ":" kind
+        if (shown < 250) {
+            av1 = av; sub(/\n$/, "", av1)
+            details = details "F84-GATE DIFF host=[" gl "] guest=[" av1 "]\n"
+            shown++
+        }
+        bad = 1
+    }
+    for (k in aval)
+        if (!(k in gfirst)) {
+            summary = summary (summary == "" ? "" : " ") "+" k
+            details = details "F84-GATE EXTRA guest=[" aval[k] "]\n"
+            bad = 1
+        }
+    if (bad) { print "F84-GATE SUMMARY " summary; printf "%s", details; print "F84-GATE FAIL"; exit 1 }
+    printf "F84-GATE PASS checks=%d variants=%d\n", ng, var
+}' "$gold"

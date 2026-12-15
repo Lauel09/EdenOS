@@ -23,6 +23,9 @@
 #import <Foundation/NSObjCRuntime.h>
 #import <Onyx2D/O2ImageSource.h>
 #import <Onyx2D/O2ColorSpace.h>
+#import <ImageIO/CGImageMetadata.h>
+#include "../../Libraries/Libsystem/eden_unimpl.h"
+#include <zlib.h>
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
@@ -35,6 +38,32 @@ const CFStringRef kCGImageSourceCreateThumbnailFromImageIfAbsent = (CFStringRef)
 const CFStringRef kCGImageSourceCreateThumbnailFromImageAlways = (CFStringRef)@"kCGImageSourceCreateThumbnailFromImageAlways";
 const CFStringRef kCGImageSourceThumbnailMaxPixelSize = (CFStringRef)@"kCGImageSourceThumbnailMaxPixelSize";
 const CFStringRef kCGImageSourceCreateThumbnailWithTransform = (CFStringRef)@"kCGImageSourceCreateThumbnailWithTransform";
+const CFStringRef kCGImageAuxiliaryDataTypeDepth = (CFStringRef)@"kCGImageAuxiliaryDataTypeDepth";
+const CFStringRef kCGImageSourceSubsampleFactor = (CFStringRef)@"kCGImageSourceSubsampleFactor";
+const CFStringRef kCGImageSourceShouldCacheImmediately = (CFStringRef)@"kCGImageSourceShouldCacheImmediately";
+const CFStringRef kCGImageMetadataNamespaceExif = (CFStringRef)@"http://ns.adobe.com/exif/1.0/";
+const CFStringRef kCGImageMetadataNamespaceExifAux = (CFStringRef)@"http://ns.adobe.com/exif/1.0/aux/";
+const CFStringRef kCGImageMetadataNamespaceExifEX = (CFStringRef)@"http://cipa.jp/exif/1.0/";
+const CFStringRef kCGImageMetadataNamespaceDublinCore = (CFStringRef)@"http://purl.org/dc/elements/1.1/";
+const CFStringRef kCGImageMetadataNamespaceIPTCCore = (CFStringRef)@"http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/";
+const CFStringRef kCGImageMetadataNamespaceIPTCExtension = (CFStringRef)@"http://iptc.org/std/Iptc4xmpExt/2008-02-29/";
+const CFStringRef kCGImageMetadataNamespacePhotoshop = (CFStringRef)@"http://ns.adobe.com/photoshop/1.0/";
+const CFStringRef kCGImageMetadataNamespaceTIFF = (CFStringRef)@"http://ns.adobe.com/tiff/1.0/";
+const CFStringRef kCGImageMetadataNamespaceXMPBasic = (CFStringRef)@"http://ns.adobe.com/xap/1.0/";
+const CFStringRef kCGImageMetadataNamespaceXMPRights = (CFStringRef)@"http://ns.adobe.com/xap/1.0/rights/";
+const CFStringRef kCGImageMetadataPrefixExif = (CFStringRef)@"exif";
+const CFStringRef kCGImageMetadataPrefixExifAux = (CFStringRef)@"aux";
+const CFStringRef kCGImageMetadataPrefixExifEX = (CFStringRef)@"exifEX";
+const CFStringRef kCGImageMetadataPrefixDublinCore = (CFStringRef)@"dc";
+const CFStringRef kCGImageMetadataPrefixIPTCCore = (CFStringRef)@"Iptc4xmpCore";
+const CFStringRef kCGImageMetadataPrefixIPTCExtension = (CFStringRef)@"Iptc4xmpExt";
+const CFStringRef kCGImageMetadataPrefixPhotoshop = (CFStringRef)@"photoshop";
+const CFStringRef kCGImageMetadataPrefixTIFF = (CFStringRef)@"tiff";
+const CFStringRef kCGImageMetadataPrefixXMPBasic = (CFStringRef)@"xmp";
+const CFStringRef kCGImageMetadataPrefixXMPRights = (CFStringRef)@"xmpRights";
+const CFStringRef kCGImageMetadataEnumerateRecursively = (CFStringRef)@"kCGImageMetadataEnumerateRecursively";
+const CFStringRef kCFErrorDomainCGImageMetadata = (CFStringRef)@"kCFErrorDomainCGImageMetadata";
+
 
 /* ---------- small helpers ---------- */
 static uint32_t be32(const unsigned char *p) { return ((uint32_t)p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]; }
@@ -60,9 +89,32 @@ typedef struct {
     BOOL hasWidth; uint32_t width;
     BOOL hasHeight; uint32_t height;
     BOOL hasBits; int bits;
+    /* F84: string tags, GPS, raw rationals, next IFD, strip layout */
+    BOOL hasMake; char make[64];
+    BOOL hasModel; char model[64];
+    BOOL hasSoftware; char software[64];
+    BOOL hasDateTime; char datetime_[64];
+    BOOL hasArtist; char artist[64];
+    BOOL hasDesc; char desc[160];
+    BOOL hasCopyright; char copyright_[64];
+    BOOL hasGpsVer; unsigned char gpsVer[4];
+    BOOL hasLatRef; char latRef[4];
+    BOOL hasLonRef; char lonRef[4];
+    BOOL hasLat; double lat[3];
+    BOOL hasLon; double lon[3];
+    BOOL hasExpRat; uint32_t expNum, expDen;
+    BOOL hasFNumRat; uint32_t fnumNum, fnumDen;
+    BOOL hasFocalRat; uint32_t focalNum, focalDen;
+    uint32_t nextIfd;
+    BOOL hasSPP; int spp;
+    BOOL hasPlanar; int planar;
+    BOOL hasRPS; uint32_t rowsPerStrip;
+    uint32_t stripOff[64];
+    uint32_t stripBytes[64];
+    int nStrips;
 } tiffinfo;
 
-static void parse_tiff(const unsigned char *p, uint32_t len, tiffinfo *out)
+static void parse_tiff_at(const unsigned char *p, uint32_t len, uint32_t ifd0, tiffinfo *out)
 {
     memset(out, 0, sizeof *out);
     if (len < 8) return;
@@ -73,11 +125,10 @@ static void parse_tiff(const unsigned char *p, uint32_t len, tiffinfo *out)
     #define U16(o) (be ? (uint16_t)(((p)[o] << 8) | (p)[(o)+1]) : (uint16_t)((p)[o] | ((p)[(o)+1] << 8)))
     #define U32(o) (be ? be32(p + (o)) : (uint32_t)((p)[o] | ((p)[(o)+1] << 8) | ((p)[(o)+2] << 16) | ((p)[(o)+3] << 24)))
     if (U16(2) != 42) return;
-    uint32_t ifd0 = U32(4);
-    uint32_t exifIfd = 0;
-    for (int pass = 0; pass < 2; pass++) {
-        uint32_t off = pass == 0 ? ifd0 : exifIfd;
-        if (off == 0 || off + 2 > len) break;
+    uint32_t exifIfd = 0, gpsIfd = 0;
+    for (int pass = 0; pass < 3; pass++) {
+        uint32_t off = pass == 0 ? ifd0 : pass == 1 ? exifIfd : gpsIfd;
+        if (off == 0 || off + 2 > len) { if (pass == 1) continue; break; }
         uint32_t n = U16(off);
         if (n > 128) break;
         for (uint32_t i = 0; i < n; i++) {
@@ -86,6 +137,7 @@ static void parse_tiff(const unsigned char *p, uint32_t len, tiffinfo *out)
             uint16_t tag = U16(e), type = U16(e + 2);
             uint32_t valoff = U32(e + 8);
             if (pass == 0 && tag == 0x8769) { exifIfd = valoff; continue; }
+            if (pass == 0 && tag == 0x8825) { gpsIfd = valoff; continue; }
             if (tag == 0x0112 && type == 3) { out->hasOrientation = YES; out->orientation = U16(e + 8); }
             else if (tag == 0x011A && type == 5 && valoff + 8 <= len) { uint32_t d = U32(valoff + 4); out->hasXRes = YES; out->xres = d ? (double)U32(valoff) / d : 0; }
             else if (tag == 0x011B && type == 5 && valoff + 8 <= len) { uint32_t d = U32(valoff + 4); out->hasYRes = YES; out->yres = d ? (double)U32(valoff) / d : 0; }
@@ -93,8 +145,8 @@ static void parse_tiff(const unsigned char *p, uint32_t len, tiffinfo *out)
             else if (pass == 1 && tag == 0xA001 && type == 3) { out->hasColorSpace = YES; out->colorSpace = U16(e + 8); }
             else if (pass == 1 && tag == 0xA002) { out->hasPixelX = YES; out->pixelX = valoff; }
             else if (pass == 1 && tag == 0xA003) { out->hasPixelY = YES; out->pixelY = valoff; }
-            else if (tag == 0x829A && type == 5 && valoff + 8 <= len) { uint32_t d = U32(valoff + 4); out->hasExposure = YES; out->exposure = d ? (double)U32(valoff) / d : 0; }
-            else if (tag == 0x829D && type == 5 && valoff + 8 <= len) { uint32_t d = U32(valoff + 4); out->hasFNumber = YES; out->fnumber = d ? (double)U32(valoff) / d : 0; }
+            else if (tag == 0x829A && type == 5 && valoff + 8 <= len) { uint32_t d = U32(valoff + 4); out->hasExposure = YES; out->exposure = d ? (double)U32(valoff) / d : 0; out->hasExpRat = YES; out->expNum = U32(valoff); out->expDen = d; }
+            else if (tag == 0x829D && type == 5 && valoff + 8 <= len) { uint32_t d = U32(valoff + 4); out->hasFNumber = YES; out->fnumber = d ? (double)U32(valoff) / d : 0; out->hasFNumRat = YES; out->fnumNum = U32(valoff); out->fnumDen = d; }
             else if (tag == 0x8827 && type == 3) { out->hasISO = YES; out->iso = U16(e + 8); }
             else if (tag == 0x9000 && type == 7 && U32(e + 4) >= 4) {
                 uint32_t cnt = U32(e + 4);
@@ -115,7 +167,7 @@ static void parse_tiff(const unsigned char *p, uint32_t len, tiffinfo *out)
                     out->hasDTO = YES;
                 }
             }
-            else if (tag == 0x920A && type == 5 && valoff + 8 <= len) { uint32_t d = U32(valoff + 4); out->hasFocal = YES; out->focal = d ? (double)U32(valoff) / d : 0; }
+            else if (tag == 0x920A && type == 5 && valoff + 8 <= len) { uint32_t d = U32(valoff + 4); out->hasFocal = YES; out->focal = d ? (double)U32(valoff) / d : 0; out->hasFocalRat = YES; out->focalNum = U32(valoff); out->focalDen = d; }
             else if (tag == 0x0103 && type == 3) { out->hasCompression = YES; out->compression = U16(e + 8); }
             else if (tag == 0x0106 && type == 3) { out->hasPhotometric = YES; out->photometric = U16(e + 8); }
             else if (tag == 0x0100 && type == 3) { out->hasWidth = YES; out->width = U16(e + 8); }
@@ -124,10 +176,189 @@ static void parse_tiff(const unsigned char *p, uint32_t len, tiffinfo *out)
                 out->hasBits = YES;
                 out->bits = U32(e + 4) <= 2 ? U16(e + 8) : (valoff < len ? U16(valoff) : U16(e + 8));
             }
+            else if (pass == 0 && type == 2 && tag != 0x9003) {
+                /* ASCII string tags: Make/Model/Software/DateTime/Artist/Description/Copyright */
+                char *dst = NULL; size_t cap = 0; BOOL *has = NULL;
+                if (tag == 0x010F) { dst = out->make; cap = sizeof out->make; has = &out->hasMake; }
+                else if (tag == 0x0110) { dst = out->model; cap = sizeof out->model; has = &out->hasModel; }
+                else if (tag == 0x0131) { dst = out->software; cap = sizeof out->software; has = &out->hasSoftware; }
+                else if (tag == 0x0132) { dst = out->datetime_; cap = sizeof out->datetime_; has = &out->hasDateTime; }
+                else if (tag == 0x013B) { dst = out->artist; cap = sizeof out->artist; has = &out->hasArtist; }
+                else if (tag == 0x010E) { dst = out->desc; cap = sizeof out->desc; has = &out->hasDesc; }
+                else if (tag == 0x8298) { dst = out->copyright_; cap = sizeof out->copyright_; has = &out->hasCopyright; }
+                if (dst) {
+                    uint32_t cnt = U32(e + 4);
+                    const unsigned char *v = (cnt <= 4) ? p + e + 8 : (valoff < len ? p + valoff : NULL);
+                    if (v && (cnt <= 4 || valoff < len)) {
+                        uint32_t avail = (cnt <= 4) ? 4 : (len - valoff);
+                        uint32_t nn = cnt < cap ? cnt : (uint32_t)cap - 1;
+                        if (nn > avail) nn = avail;
+                        memcpy(dst, v, nn); dst[nn] = 0;
+                        while (nn > 0 && dst[nn - 1] == 0) dst[--nn] = 0;
+                        *has = YES;
+                    }
+                }
+            }
+            else if (pass == 0 && (tag == 0x0111 || tag == 0x0117) && (type == 3 || type == 4)) {
+                uint32_t cnt = U32(e + 4);
+                const unsigned char *v = (cnt * (type == 3 ? 2 : 4) <= 4) ? p + e + 8 : (valoff < len ? p + valoff : NULL);
+                if (v) {
+                    uint32_t avail = (cnt * (type == 3 ? 2 : 4) <= 4) ? 4 : (len - valoff);
+                    uint32_t nmax = cnt < 64 ? cnt : 64;
+                    for (uint32_t k = 0; k < nmax; k++) {
+                        uint32_t vo;
+                        if (type == 3) { if (k * 2 + 2 > avail) break; vo = U16((uint32_t)(v - p) + k * 2); }
+                        else { if (k * 4 + 4 > avail) break; vo = U32((uint32_t)(v - p) + k * 4); }
+                        if (tag == 0x0111) out->stripOff[k] = vo;
+                        else out->stripBytes[k] = vo;
+                    }
+                    if (tag == 0x0111) out->nStrips = (int)(cnt < 64 ? cnt : 64);
+                }
+            }
+            else if (pass == 0 && tag == 0x0115 && type == 3) { out->hasSPP = YES; out->spp = U16(e + 8); }
+            else if (pass == 0 && tag == 0x011C && type == 3) { out->hasPlanar = YES; out->planar = U16(e + 8); }
+            else if (pass == 0 && tag == 0x0116 && (type == 3 || type == 4)) { out->hasRPS = YES; out->rowsPerStrip = (type == 3) ? U16(e + 8) : valoff; }
+            else if (pass == 2 && tag == 0 && type == 1 && U32(e + 4) >= 4) {
+                out->hasGpsVer = YES;
+                for (int k = 0; k < 4; k++) out->gpsVer[k] = p[e + 8 + k];
+            }
+            else if (pass == 2 && tag == 1 && type == 2) {
+                uint32_t cnt = U32(e + 4);
+                const unsigned char *v = cnt <= 4 ? p + e + 8 : (valoff < len ? p + valoff : NULL);
+                if (v) { uint32_t nn = cnt < 3 ? cnt : 3; memcpy(out->latRef, v, nn); out->latRef[nn] = 0; out->hasLatRef = YES; }
+            }
+            else if (pass == 2 && tag == 3 && type == 2) {
+                uint32_t cnt = U32(e + 4);
+                const unsigned char *v = cnt <= 4 ? p + e + 8 : (valoff < len ? p + valoff : NULL);
+                if (v) { uint32_t nn = cnt < 3 ? cnt : 3; memcpy(out->lonRef, v, nn); out->lonRef[nn] = 0; out->hasLonRef = YES; }
+            }
+            else if (pass == 2 && (tag == 2 || tag == 4) && type == 5 && valoff + 24 <= len) {
+                double *dst = tag == 2 ? out->lat : out->lon;
+                for (int k = 0; k < 3; k++) { uint32_t d = U32(valoff + k * 8 + 4); dst[k] = d ? (double)U32(valoff + k * 8) / d : 0; }
+                if (tag == 2) out->hasLat = YES; else out->hasLon = YES;
+            }
         }
+        if (pass == 0 && off + 2 + n * 12 + 4 <= len) out->nextIfd = U32(off + 2 + n * 12);
     }
     #undef U16
     #undef U32
+}
+
+static void parse_tiff(const unsigned char *p, uint32_t len, tiffinfo *out)
+{
+    if (len >= 8 && ((p[0] == 'M' && p[1] == 'M') || (p[0] == 'I' && p[1] == 'I'))) {
+        int be = (p[0] == 'M');
+        uint32_t first = be ? be32(p + 4) : (uint32_t)(p[4] | (p[5] << 8) | (p[6] << 16) | ((uint32_t)p[7] << 24));
+        parse_tiff_at(p, len, first, out);
+    } else {
+        memset(out, 0, sizeof *out);
+    }
+}
+
+/* Walk the IFD chain; returns page count (capped at maxOut written). */
+static int parse_tiff_pages(const unsigned char *p, uint32_t len, tiffinfo *pages, int maxOut)
+{
+    if (len < 8 || !((p[0] == 'M' && p[1] == 'M') || (p[0] == 'I' && p[1] == 'I'))) return 0;
+    int be = (p[0] == 'M');
+    uint32_t off = be ? be32(p + 4) : (uint32_t)(p[4] | (p[5] << 8) | (p[6] << 16) | ((uint32_t)p[7] << 24));
+    int count = 0;
+    while (off && off + 2 <= len && count < 64) {
+        tiffinfo ti;
+        parse_tiff_at(p, len, off, &ti);
+        if (pages && count < maxOut) pages[count] = ti;
+        count++;
+        off = ti.nextIfd;
+    }
+    return count;
+}
+
+/* Embedded JPEG thumbnail from IFD1 of an EXIF/TIFF header (JPEG/PNG eXIf). */
+static BOOL tiff_embedded_thumb(const unsigned char *p, uint32_t len, const unsigned char **thumb, uint32_t *thumbLen)
+{
+    tiffinfo ti;
+    parse_tiff(p, len, &ti);
+    uint32_t ifd1 = ti.nextIfd;
+    if (!ifd1 || ifd1 + 2 > len) return NO;
+    int be = (p[0] == 'M');
+    #define TU16(o) (be ? (uint16_t)(((p)[o] << 8) | (p)[(o)+1]) : (uint16_t)((p)[o] | ((p)[(o)+1] << 8)))
+    #define TU32(o) (be ? be32(p + (o)) : (uint32_t)((p)[o] | ((p)[(o)+1] << 8) | ((p)[(o)+2] << 16) | ((p)[(o)+3] << 24)))
+    uint32_t n = TU16(ifd1);
+    if (n > 128) return NO;
+    uint32_t off = 0, tlen = 0;
+    BOOL hasOff = NO, hasLen = NO;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t e = ifd1 + 2 + i * 12;
+        if (e + 12 > len) break;
+        uint16_t tag = TU16(e), type = TU16(e + 2);
+        if (tag == 0x0201) { off = (type == 3) ? TU16(e + 8) : TU32(e + 8); hasOff = YES; }
+        else if (tag == 0x0202) { tlen = (type == 3) ? TU16(e + 8) : TU32(e + 8); hasLen = YES; }
+    }
+    #undef TU16
+    #undef TU32
+    if (!hasOff || !hasLen || off + 2 > len || off + tlen > len || tlen < 4) return NO;
+    if (p[off] != 0xFF || p[off + 1] != 0xD8) return NO;
+    *thumb = p + off;
+    *thumbLen = tlen;
+    return YES;
+}
+
+/* Minimal uncompressed strip TIFF page decode (8-bit samples), used for
+   pages beyond the first when the engine does not surface them. */
+static CGImageRef decode_tiff_page(const unsigned char *p, uint32_t len, unsigned index)
+{
+    tiffinfo pages[16];
+    int np = parse_tiff_pages(p, len, pages, 16);
+    if (np <= 0 || (int)index >= np) return NULL;
+    tiffinfo *ti = &pages[index];
+    if (!ti->hasWidth || !ti->hasHeight || ti->width == 0 || ti->height == 0) return NULL;
+    if (ti->hasBits && ti->bits != 8) return NULL;
+    if (ti->hasCompression && ti->compression != 1) return NULL;
+    if (ti->hasPlanar && ti->planar == 2) return NULL;
+    int spp = ti->hasSPP ? ti->spp : (ti->hasPhotometric && ti->photometric == 1 ? 1 : 3);
+    if (spp < 1 || spp > 4) return NULL;
+    if (!ti->nStrips) return NULL;
+    uint32_t W = ti->width, H = ti->height;
+    uint32_t rps = ti->hasRPS && ti->rowsPerStrip ? ti->rowsPerStrip : H;
+    unsigned char *rows = calloc((size_t)W * H * spp, 1);
+    if (!rows) return NULL;
+    for (int s = 0; s < ti->nStrips; s++) {
+        uint32_t off = ti->stripOff[s];
+        uint32_t y0 = (uint32_t)s * rps;
+        if (y0 >= H) break;
+        uint32_t rowsHere = rps < H - y0 ? rps : H - y0;
+        size_t need = (size_t)W * rowsHere * spp;
+        if (off > len || need > len - off) { free(rows); return NULL; }
+        memcpy(rows + (size_t)y0 * W * spp, p + off, need);
+    }
+    CGImageRef result = NULL;
+    if (spp == 1) {
+        CFDataRef imm = CFDataCreate(NULL, rows, (size_t)W * H);
+        CGDataProviderRef dp = CGDataProviderCreateWithCFData(imm);
+        CFRelease(imm);
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceGray();
+        if (dp) { result = CGImageCreate(W, H, 8, 8, W, cs, (CGBitmapInfo)kCGImageAlphaNone, dp, NULL, false, kCGRenderingIntentDefault); CGDataProviderRelease(dp); }
+        CGColorSpaceRelease(cs);
+    } else {
+        unsigned char *rgba = malloc((size_t)W * H * 4);
+        if (rgba) {
+            for (size_t i = 0; i < (size_t)W * H; i++) {
+                const unsigned char *sp = rows + i * spp;
+                if (spp == 2) { rgba[i*4] = rgba[i*4+1] = rgba[i*4+2] = sp[0]; rgba[i*4+3] = sp[1]; }
+                else if (spp == 3) { rgba[i*4] = sp[0]; rgba[i*4+1] = sp[1]; rgba[i*4+2] = sp[2]; rgba[i*4+3] = 255; }
+                else { memcpy(rgba + i * 4, sp, 4); }
+            }
+            CFDataRef imm = CFDataCreate(NULL, rgba, (size_t)W * H * 4);
+            CGDataProviderRef dp = CGDataProviderCreateWithCFData(imm);
+            CFRelease(imm);
+            CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+            CGBitmapInfo bi = (CGBitmapInfo)(spp == 4 || spp == 2 ? kCGImageAlphaLast : kCGImageAlphaNoneSkipLast);
+            if (dp) { result = CGImageCreate(W, H, 8, 32, (size_t)W * 4, cs, bi, dp, NULL, false, kCGRenderingIntentDefault); CGDataProviderRelease(dp); }
+            CGColorSpaceRelease(cs);
+            free(rgba);
+        }
+    }
+    free(rows);
+    return result;
 }
 
 /* ---------- PNG chunk parsing ---------- */
@@ -142,6 +373,7 @@ typedef struct {
     BOOL hasPhys; uint32_t physX, physY; int physUnit;
     BOOL hasCHRM; double chrm[8];
     const unsigned char *exif; uint32_t exifLen;
+    BOOL hasICCP; const unsigned char *iccp; uint32_t iccpLen;
 } pnginfo;
 
 static void parse_png(const unsigned char *p, CFIndex len, pnginfo *out)
@@ -168,6 +400,7 @@ static void parse_png(const unsigned char *p, CFIndex len, pnginfo *out)
             out->hasCHRM = YES;
             for (int i = 0; i < 8; i++) out->chrm[i] = be32(data + i * 4) / 100000.0;
         } else if (!memcmp(type, "eXIf", 4)) { out->exif = data; out->exifLen = clen; }
+        else if (!memcmp(type, "iCCP", 4) && clen > 3) { out->hasICCP = YES; out->iccp = data; out->iccpLen = clen; }
         else if (!memcmp(type, "IEND", 4)) break;
         pos += 12 + clen;
     }
@@ -217,6 +450,203 @@ static double apng_delay_raw(uint32_t num, uint32_t den)
     return den ? (double)num / (double)den : (double)num / 100.0;
 }
 static double apng_delay_clamped(double raw) { return raw < 0.05 ? 0.05 : raw; }
+
+/* Full APNG frame compositing (host-matched): frame rects, SOURCE/OVER
+   blending and NONE/BACKGROUND/PREVIOUS disposal over a transparent
+   canvas. 8-bit non-interlaced images only; anything else returns NULL
+   and the caller falls back to the static decode. */
+typedef struct {
+    uint32_t w, h, x, y;
+    int dispose, blend;
+    unsigned char *zdata; size_t zlen, zcap;
+} apngframe;
+
+static BOOL apng_zappend(apngframe *f, const unsigned char *data, size_t len)
+{
+    if (f->zlen + len > f->zcap) {
+        size_t nc = (f->zlen + len) * 2 + 64;
+        unsigned char *nb = realloc(f->zdata, nc);
+        if (!nb) return NO;
+        f->zdata = nb; f->zcap = nc;
+    }
+    memcpy(f->zdata + f->zlen, data, len);
+    f->zlen += len;
+    return YES;
+}
+
+static CGImageRef apng_decode_image(const unsigned char *p, CFIndex len, unsigned index)
+{
+    if (len < 8 || memcmp(p, "\x89PNG\r\n\x1a\n", 8)) return NULL;
+    uint32_t W = 0, H = 0; int depth = 0, ctype = -1, interlace = 0;
+    unsigned char palette[256 * 3]; int palCount = 0;
+    unsigned char trnsAlpha[256]; BOOL hasTRNS = NO; memset(trnsAlpha, 255, sizeof trnsAlpha);
+    apngframe frames[64]; int nframes = 0;
+    BOOL seenFcTL = NO, frame0UsesIDAT = NO, seenIDAT = NO;
+    CFIndex pos = 8;
+    CGImageRef result = NULL;
+    unsigned char *canvas = NULL, *snapshot = NULL, *prevRow = NULL, *curRow = NULL;
+    while (pos + 12 <= len) {
+        uint32_t clen = be32(p + pos);
+        const unsigned char *type = p + pos + 4;
+        const unsigned char *data = p + pos + 8;
+        if (pos + 12 + (CFIndex)clen > len) break;
+        if (!memcmp(type, "IHDR", 4) && clen >= 13) {
+            W = be32(data); H = be32(data + 4); depth = data[8]; ctype = data[9]; interlace = data[12];
+        } else if (!memcmp(type, "PLTE", 4)) {
+            palCount = clen / 3 > 256 ? 256 : (int)(clen / 3);
+            memcpy(palette, data, (size_t)palCount * 3);
+        } else if (!memcmp(type, "tRNS", 4) && ctype == 3) {
+            uint32_t na = clen < 256 ? clen : 256;
+            memcpy(trnsAlpha, data, na); hasTRNS = YES;
+        } else if (!memcmp(type, "acTL", 4) && clen >= 8) {
+            /* presence already established by caller */
+        } else if (!memcmp(type, "fcTL", 4) && clen >= 26) {
+            if (nframes < 64) {
+                apngframe *f = &frames[nframes];
+                memset(f, 0, sizeof *f);
+                f->w = be32(data + 4); f->h = be32(data + 8);
+                f->x = be32(data + 12); f->y = be32(data + 16);
+                f->dispose = data[24]; f->blend = data[25];
+                if (!seenFcTL && !seenIDAT) frame0UsesIDAT = YES;
+                nframes++;
+            }
+            seenFcTL = YES;
+        } else if (!memcmp(type, "IDAT", 4)) {
+            seenIDAT = YES;
+            if (frame0UsesIDAT && nframes == 1) apng_zappend(&frames[0], data, clen);
+        } else if (!memcmp(type, "fdAT", 4) && clen >= 4) {
+            if (nframes > 0) apng_zappend(&frames[nframes - 1], data + 4, clen - 4);
+        } else if (!memcmp(type, "IEND", 4)) break;
+        pos += 12 + clen;
+    }
+    int channels = ctype == 0 ? 1 : ctype == 2 ? 3 : ctype == 3 ? 1 : ctype == 4 ? 2 : ctype == 6 ? 4 : 0;
+    if (!W || !H || depth != 8 || interlace != 0 || !channels || (int)index >= nframes) goto done;
+    if (ctype == 3 && !palCount) goto done;
+    canvas = calloc((size_t)W * H * 4, 1);
+    snapshot = malloc((size_t)W * H * 4);
+    prevRow = malloc((size_t)W * channels);
+    curRow = malloc((size_t)W * channels);
+    if (!canvas || !snapshot || !prevRow || !curRow) goto done;
+    int prevDispose = 0; uint32_t prevX = 0, prevY = 0, prevW = 0, prevH = 0;
+    for (int fi = 0; fi <= (int)index; fi++) {
+        apngframe *f = &frames[fi];
+        if (fi > 0) {
+            if (prevDispose == 1) {
+                for (uint32_t yy = prevY; yy < prevY + prevH && yy < H; yy++)
+                    for (uint32_t xx = prevX; xx < prevX + prevW && xx < W; xx++)
+                        memset(canvas + ((size_t)yy * W + xx) * 4, 0, 4);
+            } else if (prevDispose == 2) {
+                memcpy(canvas, snapshot, (size_t)W * H * 4);
+            }
+        }
+        if (f->dispose == 2) memcpy(snapshot, canvas, (size_t)W * H * 4);
+        /* decode this frame's filtered rows */
+        size_t rowBytes = (size_t)f->w * channels;
+        size_t need = (rowBytes + 1) * f->h;
+        unsigned char *raw = malloc(need ? need : 1);
+        if (!raw) goto done;
+        uLongf rawLen = (uLongf)need;
+        int zr = uncompress(raw, &rawLen, f->zdata, (uLong)f->zlen);
+        if (zr != Z_OK) { free(raw); goto done; }
+        memset(prevRow, 0, rowBytes);
+        for (uint32_t yy = 0; yy < f->h; yy++) {
+            const unsigned char *srcRow = raw + (size_t)yy * (rowBytes + 1);
+            int filter = srcRow[0];
+            const unsigned char *in = srcRow + 1;
+            for (size_t i = 0; i < rowBytes; i++) {
+                int a = i >= (size_t)channels ? curRow[i - channels] : 0;
+                int b = prevRow[i];
+                int c = i >= (size_t)channels ? prevRow[i - channels] : 0;
+                int pr = 0;
+                switch (filter) {
+                    case 1: pr = a; break;
+                    case 2: pr = b; break;
+                    case 3: pr = (a + b) >> 1; break;
+                    case 4: { int pp = a + b - c, pa = abs(pp - a), pb = abs(pp - b), pc = abs(pp - c);
+                              pr = (pa <= pb && pa <= pc) ? a : (pb <= pc ? b : c); break; }
+                    default: pr = 0; break;
+                }
+                curRow[i] = (unsigned char)(in[i] + pr);
+            }
+            uint32_t cy = f->y + yy;
+            if (cy < H) {
+                for (uint32_t xx = 0; xx < f->w; xx++) {
+                    uint32_t cx = f->x + xx;
+                    if (cx >= W) continue;
+                    const unsigned char *sp = curRow + (size_t)xx * channels;
+                    unsigned char rgba[4];
+                    if (ctype == 0) { rgba[0] = rgba[1] = rgba[2] = sp[0]; rgba[3] = 255; }
+                    else if (ctype == 4) { rgba[0] = rgba[1] = rgba[2] = sp[0]; rgba[3] = sp[1]; }
+                    else if (ctype == 2) { rgba[0] = sp[0]; rgba[1] = sp[1]; rgba[2] = sp[2]; rgba[3] = 255; }
+                    else if (ctype == 3) {
+                        unsigned idx = sp[0];
+                        if (idx >= (unsigned)palCount) { rgba[0] = rgba[1] = rgba[2] = 0; }
+                        else { rgba[0] = palette[idx * 3]; rgba[1] = palette[idx * 3 + 1]; rgba[2] = palette[idx * 3 + 2]; }
+                        rgba[3] = trnsAlpha[idx];
+                    } else { rgba[0] = sp[0]; rgba[1] = sp[1]; rgba[2] = sp[2]; rgba[3] = sp[3]; }
+                    unsigned char *dp = canvas + ((size_t)cy * W + cx) * 4;
+                    if (f->blend == 1) {
+                        double sa = rgba[3] / 255.0, da = dp[3] / 255.0;
+                        double oa = sa + da * (1 - sa);
+                        if (oa <= 0) { dp[0] = dp[1] = dp[2] = dp[3] = 0; }
+                        else {
+                            for (int k = 0; k < 3; k++) {
+                                double oc = (rgba[k] * sa + dp[k] * da * (1 - sa)) / oa;
+                                long v = lround(oc); dp[k] = (unsigned char)(v > 255 ? 255 : v < 0 ? 0 : v);
+                            }
+                            dp[3] = (unsigned char)lround(oa * 255);
+                        }
+                    } else {
+                        memcpy(dp, rgba, 4);
+                    }
+                }
+            }
+            memcpy(prevRow, curRow, rowBytes);
+        }
+        free(raw);
+        prevDispose = f->dispose; prevX = f->x; prevY = f->y; prevW = f->w; prevH = f->h;
+    }
+    {
+        CFMutableDataRef cdata = CFDataCreateMutable(NULL, 0);
+        CGColorSpaceRef cs = NULL;
+        CGBitmapInfo bi = 0; size_t bpc = 8, bpp = 32, bpr = (size_t)W * 4;
+        unsigned char *out = canvas;
+        if (ctype == 0) {
+            cs = CGColorSpaceCreateDeviceGray();
+            out = malloc((size_t)W * H); bpp = 8; bpr = W;
+            if (out) for (size_t i = 0; i < (size_t)W * H; i++) out[i] = canvas[i * 4];
+            bi = (CGBitmapInfo)kCGImageAlphaNone;
+        } else if (ctype == 4) {
+            cs = CGColorSpaceCreateDeviceGray();
+            out = malloc((size_t)W * H * 2); bpp = 16; bpr = (size_t)W * 2;
+            if (out) for (size_t i = 0; i < (size_t)W * H; i++) { out[i * 2] = canvas[i * 4]; out[i * 2 + 1] = canvas[i * 4 + 3]; }
+            bi = (CGBitmapInfo)kCGImageAlphaLast;
+        } else if (ctype == 2) {
+            cs = CGColorSpaceCreateDeviceRGB();
+            bi = (CGBitmapInfo)kCGImageAlphaNoneSkipLast;
+        } else {
+            cs = CGColorSpaceCreateDeviceRGB();
+            bi = (CGBitmapInfo)((ctype == 3 && !hasTRNS) ? kCGImageAlphaNoneSkipLast : kCGImageAlphaLast);
+        }
+        if (out && cs) {
+            CFDataAppendBytes(cdata, out, bpr * H);
+            CFDataRef imm = CFDataCreate(NULL, CFDataGetBytePtr(cdata), CFDataGetLength(cdata));
+            CGDataProviderRef dp = CGDataProviderCreateWithCFData(imm);
+            CFRelease(imm);
+            if (dp) {
+                result = CGImageCreate(W, H, bpc, bpp, bpr, cs, bi, dp, NULL, false, kCGRenderingIntentDefault);
+                CGDataProviderRelease(dp);
+            }
+        }
+        if (cs) CGColorSpaceRelease(cs);
+        CFRelease(cdata);
+        if (out && out != canvas) free(out);
+    }
+done:
+    for (int i = 0; i < nframes; i++) free(frames[i].zdata);
+    free(canvas); free(snapshot); free(prevRow); free(curRow);
+    return result;
+}
 
 /* ---------- JPEG segment parsing ---------- */
 typedef struct {
@@ -359,6 +789,7 @@ static void parse_gif(const unsigned char *p, CFIndex len, gifinfo *out)
 }
 - (void)setData:(CFDataRef)data increment:(int)mode;
 - (void)rebuild;
+- (CFDataRef)f84RawData;
 - (CFDictionaryRef)augmentProperties:(CFDictionaryRef)props index:(unsigned)index fileLevel:(BOOL)fileLevel;
 - (CGImageRef)normalizeImage:(CGImageRef)img index:(unsigned)index;
 @end
@@ -382,7 +813,94 @@ static void append_synthetic_iend_if_png(CFMutableDataRef data)
     CFDataAppendBytes(data, iend, 12);
 }
 
+/* Scale an 8-bit image, preserving colour space and bitmap info.
+   factor != 0: average factor x factor blocks anchored at the origin
+   (host PNG subsample; remainder rows/columns dropped). */
+static CGImageRef f84_scale_image(CGImageRef img, size_t tw, size_t th, size_t factor)
+{
+    size_t bpc = CGImageGetBitsPerComponent(img), bpp = CGImageGetBitsPerPixel(img);
+    size_t sw = CGImageGetWidth(img), sh = CGImageGetHeight(img);
+    if (bpc != 8 || !tw || !th || !sw || !sh) return NULL;
+    if (tw > sw || th > sh) {
+        size_t bytesPerPx0 = bpp / 8;
+        if (!bytesPerPx0) return NULL;
+        unsigned char *buf0 = calloc(tw * th * bytesPerPx0, 1);
+        if (!buf0) return NULL;
+        CGColorSpaceRef cs0 = CGImageGetColorSpace(img);
+        CGContextRef ctx0 = CGBitmapContextCreate(buf0, tw, th, bpc, tw * bytesPerPx0, cs0, CGImageGetBitmapInfo(img));
+        if (!ctx0) { free(buf0); return NULL; }
+        CGContextSetInterpolationQuality(ctx0, kCGInterpolationHigh);
+        CGContextSetBlendMode(ctx0, kCGBlendModeCopy);
+        CGContextDrawImage(ctx0, CGRectMake(0, 0, tw, th), img);
+        CGImageRef out0 = CGBitmapContextCreateImage(ctx0);
+        CGContextRelease(ctx0);
+        free(buf0);
+        return out0;
+    }
+    size_t bytesPerPx = bpp / 8;
+    if (!bytesPerPx) return NULL;
+    CGColorSpaceRef cs = CGImageGetColorSpace(img);
+    CGBitmapInfo bi = CGImageGetBitmapInfo(img);
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    if (!rgb) return NULL;
+    unsigned char *srcbuf = calloc(sw * sh * 4, 1);
+    if (!srcbuf) { CGColorSpaceRelease(rgb); return NULL; }
+    CGContextRef sctx = CGBitmapContextCreate(srcbuf, sw, sh, 8, sw * 4, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    if (!sctx) { free(srcbuf); CGColorSpaceRelease(rgb); return NULL; }
+    CGContextSetBlendMode(sctx, kCGBlendModeCopy);
+    CGContextDrawImage(sctx, CGRectMake(0, 0, sw, sh), img);
+    CGContextRelease(sctx);
+    unsigned char *boxed = calloc(tw * th * 4, 1);
+    if (!boxed) { free(srcbuf); CGColorSpaceRelease(rgb); return NULL; }
+    for (size_t dy = 0; dy < th; dy++) {
+        size_t y0 = factor ? dy * factor : dy * sh / th;
+        size_t y1 = factor ? y0 + factor : (dy + 1) * sh / th;
+        if (y1 <= y0) y1 = y0 + 1;
+        if (y1 > sh) y1 = sh;
+        for (size_t dx = 0; dx < tw; dx++) {
+            size_t x0 = factor ? dx * factor : dx * sw / tw;
+            size_t x1 = factor ? x0 + factor : (dx + 1) * sw / tw;
+            if (x1 <= x0) x1 = x0 + 1;
+            if (x1 > sw) x1 = sw;
+            unsigned sum[4] = {0, 0, 0, 0};
+            size_t cnt = 0;
+            for (size_t yy = y0; yy < y1; yy++)
+                for (size_t xx = x0; xx < x1; xx++) {
+                    const unsigned char *px = srcbuf + (yy * sw + xx) * 4;
+                    for (int c = 0; c < 4; c++) sum[c] += px[c];
+                    cnt++;
+                }
+            unsigned char *op = boxed + (dy * tw + dx) * 4;
+            for (int c = 0; c < 4; c++) op[c] = (unsigned char)((sum[c] + cnt / 2) / cnt);
+        }
+    }
+    free(srcbuf);
+    /* Provider does not copy its bytes: boxed must outlive boxedImg. */
+    CGDataProviderRef ndp = CGDataProviderCreateWithData(NULL, boxed, tw * th * 4, NULL);
+    CGImageRef boxedImg = ndp ? CGImageCreate(tw, th, 8, 32, tw * 4, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big, ndp, NULL, false, kCGRenderingIntentDefault) : NULL;
+    if (ndp) CGDataProviderRelease(ndp);
+    unsigned char *dstbuf = calloc(tw * th * bytesPerPx, 1);
+    if (!dstbuf || !boxedImg) { free(dstbuf); free(boxed); if (boxedImg) CGImageRelease(boxedImg); CGColorSpaceRelease(rgb); return NULL; }
+    CGContextRef dctx = CGBitmapContextCreate(dstbuf, tw, th, bpc, tw * bytesPerPx, cs, bi);
+    if (!dctx) { free(dstbuf); CGImageRelease(boxedImg); free(boxed); CGColorSpaceRelease(rgb); return NULL; }
+    CGContextSetBlendMode(dctx, kCGBlendModeCopy);
+    CGContextDrawImage(dctx, CGRectMake(0, 0, tw, th), boxedImg);
+    CGImageRelease(boxedImg);
+    free(boxed);
+    CGImageRef out = CGBitmapContextCreateImage(dctx);
+    CGContextRelease(dctx);
+    free(dstbuf);
+    CGColorSpaceRelease(rgb);
+    return out;
+}
+
 @implementation _F29ImageSource
+
+- (CFDataRef)f84RawData
+{
+    [self rebuild];
+    return _data ? (CFDataRef)CFRetain(_data) : NULL;
+}
 
 - (void)dealloc
 {
@@ -393,15 +911,26 @@ static void append_synthetic_iend_if_png(CFMutableDataRef data)
     [super dealloc];
 }
 
+static CFArrayRef g_allowableTypes = NULL;
+static BOOL f84_type_allowed(CFStringRef type)
+{
+    if (!g_allowableTypes || CFArrayGetCount(g_allowableTypes) == 0) return YES;
+    for (CFIndex i = 0; i < CFArrayGetCount(g_allowableTypes); i++)
+        if (CFEqual(CFArrayGetValueAtIndex(g_allowableTypes, i), type)) return YES;
+    return NO;
+}
+
 static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
 {
-    if (len >= 12 && !memcmp(p, "\x89PNG\r\n\x1a\n", 8)) return CFSTR("public.png");
-    if (len >= 2 && p[0] == 0xFF && p[1] == 0xD8) return CFSTR("public.jpeg");
-    if (len >= 6 && !memcmp(p, "GIF8", 4)) return CFSTR("com.compuserve.gif");
-    if (len >= 4 && ((p[0] == 'I' && p[1] == 'I' && p[2] == 42 && p[3] == 0) ||
-                     (p[0] == 'M' && p[1] == 'M' && p[2] == 0 && p[3] == 42))) return CFSTR("public.tiff");
-    if (len >= 2 && p[0] == 'B' && p[1] == 'M') return CFSTR("com.microsoft.bmp");
-    return NULL;
+    CFStringRef t = NULL;
+    if (len >= 12 && !memcmp(p, "\x89PNG\r\n\x1a\n", 8)) t = CFSTR("public.png");
+    else if (len >= 2 && p[0] == 0xFF && p[1] == 0xD8) t = CFSTR("public.jpeg");
+    else if (len >= 6 && !memcmp(p, "GIF8", 4)) t = CFSTR("com.compuserve.gif");
+    else if (len >= 4 && ((p[0] == 'I' && p[1] == 'I' && p[2] == 42 && p[3] == 0) ||
+                     (p[0] == 'M' && p[1] == 'M' && p[2] == 0 && p[3] == 42))) t = CFSTR("public.tiff");
+    else if (len >= 2 && p[0] == 'B' && p[1] == 'M') t = CFSTR("com.microsoft.bmp");
+    if (t && !f84_type_allowed(t)) return NULL;
+    return t;
 }
 
 - (void)setData:(CFDataRef)data increment:(int)mode
@@ -453,6 +982,11 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
         apnginfo ai;
         parse_apng(CFDataGetBytePtr(_data), CFDataGetLength(_data), &ai);
         if (ai.ok) return ai.numFrames;
+        if (_sigType && [(NSString *)_sigType isEqualToString:@"public.tiff"]) {
+            int np = parse_tiff_pages(CFDataGetBytePtr(_data), (uint32_t)CFDataGetLength(_data), NULL, 0);
+            unsigned sc = _src ? [_src count] : 0;
+            if (np > (int)sc) return (unsigned)np;
+        }
     }
     if (_src) return [_src count];
     return _sigType ? 1 : 0;
@@ -515,7 +1049,7 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     if (_incremental && !_final && ![self canDecodeAtIndex:(unsigned)index])
         return CFDictionaryCreate(NULL, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     if (isApng && index >= ai.numFrames) return nil;
-    if (!isApng && index >= [_src count]) return nil;
+    if (!isApng && index >= [self count]) return nil;
     CFDictionaryRef base = (_src && index < [_src count]) ? [_src copyPropertiesAtIndex:index options:options] : NULL;
     CFDictionaryRef aug = [self augmentProperties:base index:index fileLevel:NO];
     if (!isApng) return aug;
@@ -543,17 +1077,109 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
 - (CGImageRef)createImageAtIndex:(unsigned)index options:(CFDictionaryRef)options
 {
     [self rebuild];
-    if (!_src) return nil;
-    if (index >= [_src count]) return nil;
-    CGImageRef img = [_src createImageAtIndex:index options:options];
-    if (!img) return img;
-    return [self normalizeImage:img index:index];
+    CGImageRef img = nil;
+    BOOL isApng = NO;
+    if (_data) {
+        apnginfo ai;
+        parse_apng(CFDataGetBytePtr(_data), CFDataGetLength(_data), &ai);
+        isApng = ai.ok;
+    }
+    if (isApng) {
+        img = apng_decode_image(CFDataGetBytePtr(_data), CFDataGetLength(_data), index);
+        if (img) return img;
+    }
+    if (_src && index < [_src count]) {
+        /* pass options through except subsample (handled below) */
+        img = [_src createImageAtIndex:index options:options];
+    }
+    if (!img && _data && _sigType && [(NSString *)_sigType isEqualToString:@"public.tiff"]) {
+        img = decode_tiff_page(CFDataGetBytePtr(_data), (uint32_t)CFDataGetLength(_data), index);
+        if (img) {
+            /* host TIFF decode: RGBA NoneSkipLast via normalize path below */
+            img = [self normalizeImage:img index:index];
+        }
+    }
+    if (!img) return nil;
+    if (!isApng) img = [self normalizeImage:img index:index];
+    /* kCGImageSourceSubsampleFactor: JPEG 2/4/8, PNG 2/4, TIFF 2/4/8 */
+    if (options) {
+        CFNumberRef fn = (CFNumberRef)CFDictionaryGetValue(options, CFSTR("kCGImageSourceSubsampleFactor"));
+        if (fn) {
+            int factor = 0;
+            CFNumberGetValue(fn, kCFNumberIntType, &factor);
+            CFStringRef type = _src ? [_src type] : _sigType;
+            if (!type) type = _sigType;
+            BOOL allowed = NO;
+            if (type && [(NSString *)type isEqualToString:@"public.jpeg"]) allowed = (factor == 2 || factor == 4 || factor == 8);
+            else if (type && [(NSString *)type isEqualToString:@"public.png"]) allowed = (factor == 2 || factor == 4);
+            else if (type && [(NSString *)type isEqualToString:@"public.tiff"]) allowed = (factor == 2 || factor == 4 || factor == 8);
+            if (allowed && factor > 1) {
+                size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
+                size_t tw = w / (size_t)factor, th = h / (size_t)factor;
+                if (!tw) tw = 1;
+                if (!th) th = 1;
+                BOOL isPng = type && [(NSString *)type isEqualToString:@"public.png"];
+                CGImageRef scaled = f84_scale_image(img, tw, th, isPng ? (size_t)factor : 0);
+                if (scaled) { CGImageRelease(img); img = scaled; }
+            }
+        }
+    }
+    return img;
+}
+
+/* ICC profile 'desc' text from an iCCP chunk payload (name\0, comp, zlib). */
+static NSString *iccp_profile_name(const unsigned char *data, uint32_t len)
+{
+    uint32_t zp = 0;
+    while (zp < len && data[zp]) zp++;
+    if (zp + 1 >= len) return nil;
+    const unsigned char *zdata = data + zp + 2; /* skip name NUL and compression byte */
+    uint32_t zlen = len - zp - 2;
+    unsigned char *prof = malloc(1 << 20);
+    if (!prof) return nil;
+    uLongf plen = 1 << 20;
+    if (uncompress(prof, &plen, zdata, zlen) != Z_OK || plen < 132) { free(prof); return nil; }
+    NSString *result = nil;
+    uint32_t ntags = be32(prof + 128);
+    for (uint32_t i = 0; i < ntags && 132 + i * 12 + 12 <= plen; i++) {
+        const unsigned char *e = prof + 132 + i * 12;
+        if (memcmp(e, "desc", 4)) continue;
+        uint32_t off = be32(e + 4), sz = be32(e + 8);
+        if (off + 8 > plen || sz < 8) continue;
+        const unsigned char *t = prof + off;
+        if (!memcmp(t, "mluc", 4) && sz >= 28) {
+            uint32_t nrec = be32(t + 8), recsz = be32(t + 12);
+            if (nrec >= 1 && recsz >= 12 && off + 28 + 12 <= plen) {
+                const unsigned char *r = t + 28;
+                uint32_t roff = be32(r + 8), rlen = be32(r + 4);
+                if (roff + rlen <= sz && rlen >= 2) {
+                    CFMutableDataRef md = CFDataCreateMutable(NULL, 0);
+                    /* UTF-16BE -> UTF-8 */
+                    for (uint32_t k = 0; k + 1 < rlen; k += 2) {
+                        uint16_t ch = (t[roff + k] << 8) | t[roff + k + 1];
+                        if (ch < 0x80) { unsigned char c = (unsigned char)ch; if (c) CFDataAppendBytes(md, &c, 1); }
+                        else if (ch < 0x800) { unsigned char b2[2] = { (unsigned char)(0xC0 | (ch >> 6)), (unsigned char)(0x80 | (ch & 63)) }; CFDataAppendBytes(md, b2, 2); }
+                        else { unsigned char b3[3] = { (unsigned char)(0xE0 | (ch >> 12)), (unsigned char)(0x80 | ((ch >> 6) & 63)), (unsigned char)(0x80 | (ch & 63)) }; CFDataAppendBytes(md, b3, 3); }
+                    }
+                    CFDataAppendBytes(md, (const unsigned char *)"", 1);
+                    result = [[NSString alloc] initWithUTF8String:(const char *)CFDataGetBytePtr(md)];
+                    CFRelease(md);
+                }
+            }
+        } else if (!memcmp(t, "text", 4) && sz >= 8) {
+            result = [[NSString alloc] initWithBytes:t + 8 length:sz - 8 encoding:NSASCIIStringEncoding];
+        }
+        break;
+    }
+    free(prof);
+    return [result autorelease];
 }
 
 /* ----- property augmentation ----- */
 static void apply_tiff_info(tiffinfo *ti, NSMutableDictionary *m)
 {
-    if (ti->hasOrientation || ti->hasXRes || ti->hasYRes || ti->hasResUnit || ti->hasCompression || ti->hasPhotometric) {
+    if (ti->hasOrientation || ti->hasXRes || ti->hasYRes || ti->hasResUnit || ti->hasCompression || ti->hasPhotometric ||
+        ti->hasMake || ti->hasModel || ti->hasSoftware || ti->hasDateTime || ti->hasArtist || ti->hasDesc || ti->hasCopyright) {
         NSMutableDictionary *td = [[(NSDictionary *)[m objectForKey:@"{TIFF}"] mutableCopy] autorelease];
         if (!td) td = [NSMutableDictionary dictionary];
         if (ti->hasOrientation) [td setObject:[NSNumber numberWithInt:ti->orientation] forKey:@"Orientation"];
@@ -562,7 +1188,42 @@ static void apply_tiff_info(tiffinfo *ti, NSMutableDictionary *m)
         if (ti->hasYRes) [td setObject:[NSNumber numberWithDouble:ti->yres] forKey:@"YResolution"];
         if (ti->hasCompression) [td setObject:[NSNumber numberWithInt:ti->compression] forKey:@"Compression"];
         if (ti->hasPhotometric) [td setObject:[NSNumber numberWithInt:ti->photometric] forKey:@"PhotometricInterpretation"];
+        if (ti->hasMake) [td setObject:[NSString stringWithUTF8String:ti->make] forKey:@"Make"];
+        if (ti->hasModel) [td setObject:[NSString stringWithUTF8String:ti->model] forKey:@"Model"];
+        if (ti->hasSoftware) [td setObject:[NSString stringWithUTF8String:ti->software] forKey:@"Software"];
+        if (ti->hasDateTime) [td setObject:[NSString stringWithUTF8String:ti->datetime_] forKey:@"DateTime"];
+        if (ti->hasArtist) [td setObject:[NSString stringWithUTF8String:ti->artist] forKey:@"Artist"];
+        if (ti->hasDesc) [td setObject:[NSString stringWithUTF8String:ti->desc] forKey:@"ImageDescription"];
+        if (ti->hasCopyright) [td setObject:[NSString stringWithUTF8String:ti->copyright_] forKey:@"Copyright"];
         [m setObject:td forKey:@"{TIFF}"];
+    }
+    if (ti->hasOrientation && ![m objectForKey:@"Orientation"])
+        [m setObject:[NSNumber numberWithInt:ti->orientation] forKey:@"Orientation"];
+    if (ti->hasDesc && ![m objectForKey:@"{IPTC}"]) {
+        NSMutableDictionary *ip = [NSMutableDictionary dictionary];
+        [ip setObject:[NSString stringWithUTF8String:ti->desc] forKey:@"Caption/Abstract"];
+        [m setObject:ip forKey:@"{IPTC}"];
+    }
+    if (ti->hasGpsVer || ti->hasLatRef || ti->hasLat || ti->hasLonRef || ti->hasLon) {
+        NSMutableDictionary *gd = [[(NSDictionary *)[m objectForKey:@"{GPS}"] mutableCopy] autorelease];
+        if (!gd) gd = [NSMutableDictionary dictionary];
+        if (ti->hasGpsVer) {
+            [gd setObject:[NSArray arrayWithObjects:
+                [NSNumber numberWithInt:ti->gpsVer[0]], [NSNumber numberWithInt:ti->gpsVer[1]],
+                [NSNumber numberWithInt:ti->gpsVer[2]], [NSNumber numberWithInt:ti->gpsVer[3]], nil]
+                forKey:@"GPSVersion"];
+        }
+        if (ti->hasLatRef) [gd setObject:[NSString stringWithUTF8String:ti->latRef] forKey:@"LatitudeRef"];
+        if (ti->hasLat) {
+            char b[64]; snprintf(b, sizeof b, "%g", ti->lat[0] + ti->lat[1] / 60.0 + ti->lat[2] / 3600.0);
+            [gd setObject:[NSString stringWithUTF8String:b] forKey:@"Latitude"];
+        }
+        if (ti->hasLonRef) [gd setObject:[NSString stringWithUTF8String:ti->lonRef] forKey:@"LongitudeRef"];
+        if (ti->hasLon) {
+            char b[64]; snprintf(b, sizeof b, "%g", ti->lon[0] + ti->lon[1] / 60.0 + ti->lon[2] / 3600.0);
+            [gd setObject:[NSString stringWithUTF8String:b] forKey:@"Longitude"];
+        }
+        [m setObject:gd forKey:@"{GPS}"];
     }
     if (ti->hasColorSpace || ti->hasPixelX || ti->hasPixelY || ti->hasExposure || ti->hasFNumber ||
         ti->hasISO || ti->hasDTO || ti->hasExifVersion || ti->hasFocal) {
@@ -670,6 +1331,10 @@ static void apply_tiff_info(tiffinfo *ti, NSMutableDictionary *m)
             if ([pngd count]) [m setObject:pngd forKey:@"{PNG}"];
             if (info.ctype == 3 && ![m objectForKey:@"IsIndexed"])
                 [m setObject:[NSNumber numberWithBool:YES] forKey:@"IsIndexed"];
+            if (info.hasICCP && ![m objectForKey:@"ProfileName"]) {
+                NSString *pn = iccp_profile_name(info.iccp, info.iccpLen);
+                if (pn) [m setObject:pn forKey:@"ProfileName"];
+            }
             if ((info.hasSRGB || info.hasPLTE || info.hasGama) && ![m objectForKey:@"ProfileName"])
                 [m setObject:@"sRGB IEC61966-2.1" forKey:@"ProfileName"];
             if (info.exif) {
@@ -752,8 +1417,11 @@ static void apply_tiff_info(tiffinfo *ti, NSMutableDictionary *m)
             }
         }
     } else if (type && [(NSString *)type isEqualToString:@"public.tiff"]) {
-        if (fileLevel || index != 0) goto done;
-        tiffinfo ti; parse_tiff(bytes, len, &ti);
+        if (fileLevel) goto done;
+        tiffinfo pages[16]; tiffinfo ti;
+        int npages = parse_tiff_pages(bytes, (uint32_t)len, pages, 16);
+        if (npages > 0 && (int)index < npages) ti = pages[index];
+        else parse_tiff(bytes, len, &ti);
         if (ti.hasWidth) [m setObject:[NSNumber numberWithUnsignedInt:ti.width] forKey:@"PixelWidth"];
         if (ti.hasHeight) [m setObject:[NSNumber numberWithUnsignedInt:ti.height] forKey:@"PixelHeight"];
         if (ti.hasBits) [m setObject:[NSNumber numberWithInt:ti.bits] forKey:@"Depth"];
@@ -764,6 +1432,8 @@ static void apply_tiff_info(tiffinfo *ti, NSMutableDictionary *m)
             [m setObject:[NSNumber numberWithLongLong:lround(ti.xres * mul)] forKey:@"DPIWidth"];
             [m setObject:[NSNumber numberWithLongLong:lround(ti.yres * mul)] forKey:@"DPIHeight"];
         }
+        if (!ti.hasXRes) [m removeObjectForKey:@"DPIWidth"];
+        if (!ti.hasYRes) [m removeObjectForKey:@"DPIHeight"];
     } else if (type && [(NSString *)type isEqualToString:@"com.microsoft.bmp"]) {
         if (fileLevel || index != 0) goto done;
         if (len >= 54) {
@@ -1184,11 +1854,33 @@ static void apply_exif_orientation(CGContextRef ctx, int orient, size_t w, size_
     }
 }
 
+static BOOL jpeg_exif_tiff(const unsigned char *p, CFIndex len, const unsigned char **tiff, uint32_t *tiffLen)
+{
+    if (len < 4 || p[0] != 0xFF || p[1] != 0xD8) return NO;
+    CFIndex i = 2;
+    while (i + 4 <= len) {
+        if (p[i] != 0xFF) break;
+        unsigned char marker = p[i + 1];
+        if (marker == 0xFF) { i++; continue; }
+        if (marker == 0xDA || marker == 0xD9) break;
+        if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8)) { i += 2; continue; }
+        uint32_t seglen = be16(p + i + 2);
+        if (seglen < 2 || i + 2 + (CFIndex)seglen > len) break;
+        uint32_t segdata = seglen - 2;
+        const unsigned char *seg = p + i + 4;
+        if (marker == 0xE1 && segdata >= 6 && !memcmp(seg, "Exif\0\0", 6)) {
+            *tiff = seg + 6;
+            *tiffLen = segdata - 6;
+            return YES;
+        }
+        i += 2 + seglen;
+    }
+    return NO;
+}
+
 CGImageRef CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef source, size_t index, CFDictionaryRef options)
 {
     _F29ImageSource *w = as_wrapper(source);
-    CGImageRef img = CGImageSourceCreateImageAtIndex(source, index, NULL);
-    if (!img) return NULL;
     int maxpx = 0;
     BOOL always = NO, transform = NO;
     if (options) {
@@ -1197,6 +1889,8 @@ CGImageRef CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef source, size_t i
         always = CFDictionaryGetValue(options, kCGImageSourceCreateThumbnailFromImageAlways) == kCFBooleanTrue;
         transform = CFDictionaryGetValue(options, kCGImageSourceCreateThumbnailWithTransform) == kCFBooleanTrue;
     }
+    CGImageRef img = CGImageSourceCreateImageAtIndex(source, index, NULL);
+    if (!img) return NULL;
     size_t w0 = CGImageGetWidth(img), h0 = CGImageGetHeight(img);
     int orient = 1;
     if (transform && w) {
@@ -1213,6 +1907,35 @@ CGImageRef CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef source, size_t i
     BOOL swap = (orient >= 5 && orient <= 8);
     size_t dw = swap ? h0 : w0, dh = swap ? w0 : h0;
     if (!maxpx || (!always && dw <= (size_t)maxpx && dh <= (size_t)maxpx)) {
+        /* host thumbnails are RGBA NoneSkipLast even when unscaled */
+        if (CGImageGetBitsPerComponent(img) == 8 && CGImageGetBitsPerPixel(img) == 32 &&
+            (CGImageGetBitmapInfo(img) & kCGBitmapAlphaInfoMask) != kCGImageAlphaNoneSkipLast) {
+            size_t iw = CGImageGetWidth(img), ih = CGImageGetHeight(img);
+            CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+            CGContextRef rctx = rgb ? CGBitmapContextCreate(NULL, iw, ih, 8, 0, rgb, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big) : NULL;
+            if (rctx) {
+                CGContextSetBlendMode(rctx, kCGBlendModeCopy);
+                CGContextDrawImage(rctx, CGRectMake(0, 0, iw, ih), img);
+                unsigned char *rb = (unsigned char *)CGBitmapContextGetData(rctx);
+                size_t rbpr = CGBitmapContextGetBytesPerRow(rctx);
+                if (rb && rbpr) {
+                    unsigned char *packed = calloc(iw * ih * 4, 1);
+                    if (packed) {
+                        for (size_t yy = 0; yy < ih; yy++)
+                            memcpy(packed + yy * iw * 4, rb + yy * rbpr, iw * 4);
+                        CGDataProviderRef ndp = CGDataProviderCreateWithData(NULL, packed, iw * ih * 4, NULL);
+                        CGImageRef rimg = ndp ? CGImageCreate(iw, ih, 8, 32, iw * 4, rgb, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder32Big, ndp, NULL, false, kCGRenderingIntentDefault) : NULL;
+                        if (ndp) CGDataProviderRelease(ndp);
+                        /* Provider does not copy: packed intentionally leaked for rimg lifetime. */
+                        CGContextRelease(rctx);
+                        if (rgb) CGColorSpaceRelease(rgb);
+                        if (rimg) { CGImageRelease(img); return rimg; }
+                    }
+                }
+                CGContextRelease(rctx);
+            }
+            if (rgb) CGColorSpaceRelease(rgb);
+        }
         return img;
     }
     double scale = (double)maxpx / (double)(dw > dh ? dw : dh);
@@ -1258,4 +1981,517 @@ size_t CGImageSourceGetPrimaryImageIndex(CGImageSourceRef source)
 {
     (void)source;
     return 0;
+}
+
+void CGImageSourceRemoveCacheAtIndex(CGImageSourceRef source, size_t index)
+{
+    (void)index;
+    _F29ImageSource *w = as_wrapper(source);
+    if (w) w->_decodedTried = NO;
+}
+
+CFDictionaryRef CGImageSourceCopyAuxiliaryDataInfoAtIndex(CGImageSourceRef source, size_t index, CFStringRef auxiliaryImageDataType)
+{
+    (void)source; (void)index; (void)auxiliaryImageDataType;
+    return NULL;
+}
+
+CFDictionaryRef CGImageSourceCopyAuxiliaryDataInfoAtIndexWithOptions(CGImageSourceRef source, size_t index, CFStringRef auxiliaryImageDataType, CFDictionaryRef options)
+{
+    (void)source; (void)index; (void)auxiliaryImageDataType; (void)options;
+    return NULL;
+}
+
+bool CGImageSourceCanAnimate(CGImageSourceRef source)
+{
+    _F29ImageSource *w = as_wrapper(source);
+    if (!w || !w->_data || CFDataGetLength(w->_data) == 0) return false;
+    if (w->_sigType && [(NSString *)w->_sigType isEqualToString:@"com.compuserve.gif"]) return true;
+    apnginfo ai;
+    parse_apng(CFDataGetBytePtr(w->_data), CFDataGetLength(w->_data), &ai);
+    return ai.ok ? true : false;
+}
+
+int32_t CGImageSourceSetAllowableTypes(CFArrayRef allowableTypes)
+{
+    if (g_allowableTypes) CFRelease(g_allowableTypes);
+    g_allowableTypes = allowableTypes ? (CFArrayRef)CFRetain(allowableTypes) : NULL;
+    return 0;
+}
+
+CFStringRef CGImageSourceGetTypeWithData(CFDataRef data)
+{
+    if (!data || CFDataGetLength(data) == 0) return NULL;
+    CFStringRef t = sniff_type(CFDataGetBytePtr(data), CFDataGetLength(data));
+    if (!t || !f84_type_allowed(t)) return NULL;
+    return t;
+}
+
+CFStringRef CGImageSourceGetTypeWithDataProvider(CGDataProviderRef provider)
+{
+    if (!provider) return NULL;
+    CFDataRef data = CGDataProviderCopyData(provider);
+    CFStringRef t = data ? CGImageSourceGetTypeWithData(data) : NULL;
+    if (data) CFRelease(data);
+    return t;
+}
+
+CFStringRef CGImageSourceGetTypeWithURL(CFURLRef url)
+{
+    if (!url) return NULL;
+    CFDataRef data = read_url_bytes(url);
+    CFStringRef t = data ? CGImageSourceGetTypeWithData(data) : NULL;
+    if (data) CFRelease(data);
+    return t;
+}
+
+CFStringRef CGImageSourceGetTypeWithExtension(CFStringRef extension)
+{
+    if (!extension) return NULL;
+    char buf[64];
+    if (!CFStringGetCString(extension, buf, sizeof buf, kCFStringEncodingUTF8)) return NULL;
+    for (char *c = buf; *c; c++) if (*c >= 'A' && *c <= 'Z') *c += 32;
+    struct { const char *ext; const char *uti; } map[] = {
+        {"png", "public.png"}, {"jpg", "public.jpeg"}, {"jpeg", "public.jpeg"},
+        {"gif", "com.compuserve.gif"}, {"tif", "public.tiff"}, {"tiff", "public.tiff"},
+        {"bmp", "com.microsoft.bmp"}, {"heic", "public.heic"}, {"heics", "public.heics"},
+        {"heif", "public.heif"}, {"avif", "public.avif"}, {"avis", "public.avis"},
+        {"webp", "org.webmproject.webp"}, {"ico", "com.microsoft.ico"},
+        {"icns", "com.apple.icns"}, {"pdf", "com.adobe.pdf"}, {"svg", "public.svg-image"},
+        {"jxl", "public.jpeg-xl"}, {"jp2", "public.jpeg-2000"}, {"dds", "com.microsoft.dds"},
+        {"tga", "com.truevision.tga-image"}, {"exr", "com.ilm.openexr-image"},
+        {"hdr", "public.radiance"}, {"pbm", "public.pbm"}, {"astc", "org.khronos.astc"},
+        {"ktx", "org.khronos.ktx"}, {"ktx2", "org.khronos.ktx2"}, {"dng", "com.adobe.raw-image"},
+        {"cr2", "com.canon.cr2-raw-image"}, {"nef", "com.nikon.raw-image"},
+        {"arw", "com.sony.arw-raw-image"}, {"orf", "com.olympus.or-raw-image"},
+        {"rw2", "com.panasonic.raw-image"}, {"pef", "com.pentax.raw-image"},
+        {"raf", "com.fuji.raw-image"}, {"srw", "com.samsung.raw-image"},
+        {"x3f", "com.sigma.raw-image"}, {"fff", "com.hasselblad.fff-raw-image"},
+        {"iiq", "com.phaseone.raw-image"}, {"rwl", "com.leica.rwl-raw-image"},
+        {"dicom", "org.nema.dicom"}, {"dcm", "org.nema.dicom"}, {"mpo", "public.mpo-image"},
+        {"sgi", "com.sgi.sgi-image"}, {"pvr", "public.pvr"}, {"pict", "com.apple.pict"},
+        {"psd", "com.adobe.photoshop-image"}, {"cur", "com.microsoft.cur"},
+        {"atx", "com.apple.atx"}, {"avci", "public.avci"},
+    };
+    for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++)
+        if (!strcmp(buf, map[i].ext)) {
+            CFStringRef t = CFStringCreateWithCString(NULL, map[i].uti, kCFStringEncodingUTF8);
+            return t ? (CFStringRef)CFBridgingRelease(t) : NULL;
+        }
+    return NULL;
+}
+
+CFArrayRef CGImageSourceCopyTypeExtensions(void)
+{
+    static const char *const exts[] = {
+        "png", "jpg", "jpeg", "gif", "tif", "tiff", "bmp", "heic", "heics", "heif",
+        "avif", "avis", "webp", "ico", "icns", "pdf", "svg", "jxl", "jp2", "dds",
+        "tga", "exr", "hdr", "pbm", "astc", "ktx", "ktx2", "dng", "cr2", "nef",
+        "arw", "orf", "rw2", "pef", "raf", "srw", "x3f", "fff", "iiq", "rwl",
+        "dicom", "dcm", "mpo", "sgi", "pvr", "pict", "psd", "cur", "atx", "avci", NULL
+    };
+    CFMutableArrayRef result = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    for (int i = 0; exts[i]; i++) {
+        CFStringRef s = CFStringCreateWithCString(NULL, exts[i], kCFStringEncodingUTF8);
+        if (s) { CFArrayAppendValue(result, s); CFRelease(s); }
+    }
+    return result;
+}
+
+/* ---------- CGImageMetadata (subset built from parsed TIFF/EXIF) ---------- */
+@interface _F84MetaTag : NSObject {
+    @public
+    CFStringRef _ns, _prefix, _name;
+    int _type;
+    CFTypeRef _value;
+}
+- (id)initWithNS:(CFStringRef)ns prefix:(CFStringRef)prefix name:(CFStringRef)name type:(int)type value:(CFTypeRef)value;
+@end
+
+@implementation _F84MetaTag
+- (id)initWithNS:(CFStringRef)ns prefix:(CFStringRef)prefix name:(CFStringRef)name type:(int)type value:(CFTypeRef)value
+{
+    self = [super init];
+    if (self) {
+        _ns = ns ? (CFStringRef)CFRetain(ns) : NULL;
+        _prefix = prefix ? (CFStringRef)CFRetain(prefix) : NULL;
+        _name = name ? (CFStringRef)CFRetain(name) : NULL;
+        _type = type;
+        _value = value ? (CFTypeRef)CFRetain(value) : NULL;
+    }
+    return self;
+}
+- (void)dealloc
+{
+    if (_ns) CFRelease(_ns);
+    if (_prefix) CFRelease(_prefix);
+    if (_name) CFRelease(_name);
+    if (_value) CFRelease(_value);
+    [super dealloc];
+}
+@end
+
+@interface _F84Metadata : NSObject {
+    @public
+    NSMutableArray *_tags;
+}
+@end
+
+@implementation _F84Metadata
+- (id)init
+{
+    self = [super init];
+    if (self) _tags = [[NSMutableArray alloc] init];
+    return self;
+}
+- (void)dealloc { [_tags release]; [super dealloc]; }
+@end
+
+static CFStringRef f84_cstr(const char *s) { return CFStringCreateWithCString(NULL, s, kCFStringEncodingUTF8); }
+
+static void f84_meta_add(_F84Metadata *md, CFStringRef ns, const char *prefix, const char *name, int type, CFTypeRef value)
+{
+    CFStringRef px = f84_cstr(prefix), nm = f84_cstr(name);
+    _F84MetaTag *t = [[_F84MetaTag alloc] initWithNS:ns prefix:px name:nm type:type value:value];
+    if (px) CFRelease(px);
+    if (nm) CFRelease(nm);
+    if (value) CFRelease(value);
+    if (t) { [md->_tags addObject:t]; [t release]; }
+}
+
+static _F84Metadata *f84_meta_from_tiffinfo(tiffinfo *ti)
+{
+    _F84Metadata *md = [[_F84Metadata alloc] init];
+    char buf[128];
+    if (ti->hasOrientation) {
+        snprintf(buf, sizeof buf, "%d", ti->orientation);
+        f84_meta_add(md, kCGImageMetadataNamespaceTIFF, "tiff", "Orientation", 1, f84_cstr(buf));
+    }
+    if (ti->hasExpRat && ti->expDen) {
+        snprintf(buf, sizeof buf, "%u/%u", ti->expNum, ti->expDen);
+        f84_meta_add(md, kCGImageMetadataNamespaceExif, "exif", "ExposureTime", 1, f84_cstr(buf));
+    }
+    if (ti->hasFNumRat && ti->fnumDen) {
+        snprintf(buf, sizeof buf, "%u/%u", ti->fnumNum, ti->fnumDen);
+        f84_meta_add(md, kCGImageMetadataNamespaceExif, "exif", "FNumber", 1, f84_cstr(buf));
+    }
+    if (ti->hasFocalRat && ti->focalDen) {
+        snprintf(buf, sizeof buf, "%u/%u", ti->focalNum, ti->focalDen);
+        f84_meta_add(md, kCGImageMetadataNamespaceExif, "exif", "FocalLength", 1, f84_cstr(buf));
+    }
+    if (ti->hasISO) {
+        snprintf(buf, sizeof buf, "%d", ti->iso);
+        CFStringRef subPx = f84_cstr("exif"), subNm = f84_cstr("[0]"), subVal = f84_cstr(buf);
+        _F84MetaTag *sub = [[_F84MetaTag alloc] initWithNS:kCGImageMetadataNamespaceExif
+            prefix:subPx name:subNm type:1 value:subVal];
+        if (subPx) CFRelease(subPx);
+        if (subNm) CFRelease(subNm);
+        if (subVal) CFRelease(subVal);
+        CFMutableArrayRef arr = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+        if (sub) { CFArrayAppendValue(arr, sub); [sub release]; }
+        f84_meta_add(md, kCGImageMetadataNamespaceExif, "exif", "ISOSpeedRatings", 3, arr);
+        f84_meta_add(md, kCGImageMetadataNamespaceExifEX, "exifEX", "PhotographicSensitivity", 1, f84_cstr(buf));
+    }
+    if (ti->hasExifVersion) {
+        char vb[5] = { (char)ti->exifVersion[0], (char)ti->exifVersion[1], (char)ti->exifVersion[2], (char)ti->exifVersion[3], 0 };
+        f84_meta_add(md, kCGImageMetadataNamespaceExif, "exif", "ExifVersion", 1, f84_cstr(vb));
+    }
+    if (ti->hasDTO) {
+        char vb[64]; snprintf(vb, sizeof vb, "%s", ti->dto);
+        for (int i = 0; vb[i] && i < 10; i++) if (vb[i] == ':') vb[i] = '-';
+        if (vb[10] == ' ') vb[10] = 'T';
+        f84_meta_add(md, kCGImageMetadataNamespacePhotoshop, "photoshop", "DateCreated", 1, f84_cstr(vb));
+    }
+    return md;
+}
+
+static _F84MetaTag *as_tag(CGImageMetadataTagRef tag)
+{
+    if (!tag) return nil;
+    id t = (id)tag;
+    return [t isKindOfClass:[_F84MetaTag class]] ? (_F84MetaTag *)t : nil;
+}
+static _F84Metadata *as_meta(CGImageMetadataRef md)
+{
+    if (!md) return nil;
+    id m = (id)md;
+    return [m isKindOfClass:[_F84Metadata class]] ? (_F84Metadata *)m : nil;
+}
+
+CGImageMetadataRef CGImageSourceCopyMetadataAtIndex(CGImageSourceRef source, size_t index, CFDictionaryRef options)
+{
+    (void)options;
+    _F29ImageSource *w = as_wrapper(source);
+    if (!w) return NULL;
+    [w rebuild];
+    if (index >= [w count]) return NULL;
+    tiffinfo ti;
+    memset(&ti, 0, sizeof ti);
+    if ((int)index < 64 && w->_data && CFDataGetLength(w->_data) > 0) {
+        const unsigned char *bytes = CFDataGetBytePtr(w->_data);
+        CFIndex len = CFDataGetLength(w->_data);
+        CFStringRef type = w->_src ? [w->_src type] : w->_sigType;
+        if (type && [(NSString *)type isEqualToString:@"public.jpeg"]) {
+            jpeginfo ji; parse_jpeg(bytes, len, &ji);
+            if (ji.hasExif) ti = ji.exif;
+        } else if (type && [(NSString *)type isEqualToString:@"public.png"]) {
+            pnginfo pi; parse_png(bytes, len, &pi);
+            if (index == 0 && pi.exif) parse_tiff(pi.exif, pi.exifLen, &ti);
+        } else if (type && [(NSString *)type isEqualToString:@"public.tiff"]) {
+            tiffinfo pages[16];
+            int np = parse_tiff_pages(bytes, (uint32_t)len, pages, 16);
+            if (np > 0 && (int)index < np) ti = pages[index];
+        }
+    }
+    return (CGImageMetadataRef)f84_meta_from_tiffinfo(&ti);
+}
+
+CFTypeID CGImageMetadataGetTypeID(void)
+{
+    static CFTypeID tid = 0;
+    if (!tid) { id o = [[_F84Metadata alloc] init]; tid = CFGetTypeID((CFTypeRef)o); [o release]; }
+    return tid;
+}
+CFTypeID CGImageMetadataTagGetTypeID(void)
+{
+    static CFTypeID tid = 0;
+    if (!tid) {
+        CFStringRef ns = (CFStringRef)@"x", px = (CFStringRef)@"x", nm = (CFStringRef)@"x", vv = (CFStringRef)@"x";
+        id o = [[_F84MetaTag alloc] initWithNS:ns prefix:px name:nm type:1 value:vv];
+        tid = CFGetTypeID((CFTypeRef)o);
+        [o release];
+    }
+    return tid;
+}
+
+CGMutableImageMetadataRef CGImageMetadataCreateMutable(void)
+{
+    return (CGMutableImageMetadataRef)[[_F84Metadata alloc] init];
+}
+
+CGMutableImageMetadataRef CGImageMetadataCreateMutableCopy(CGImageMetadataRef metadata)
+{
+    _F84Metadata *src = as_meta(metadata);
+    if (!src) return NULL;
+    _F84Metadata *copy = [[_F84Metadata alloc] init];
+    [copy->_tags addObjectsFromArray:src->_tags];
+    return (CGMutableImageMetadataRef)copy;
+}
+
+CFArrayRef CGImageMetadataCopyTags(CGImageMetadataRef metadata)
+{
+    _F84Metadata *md = as_meta(metadata);
+    if (!md) return NULL;
+    return (CFArrayRef)[md->_tags copy];
+}
+
+CGImageMetadataTagRef CGImageMetadataTagCreate(CFStringRef xmlns, CFStringRef prefix, CFStringRef name, CGImageMetadataType type, CFTypeRef value)
+{
+    return (CGImageMetadataTagRef)[[_F84MetaTag alloc] initWithNS:xmlns prefix:prefix name:name type:(int)type value:value];
+}
+
+CFStringRef CGImageMetadataTagCopyNamespace(CGImageMetadataTagRef tag)
+{
+    _F84MetaTag *t = as_tag(tag);
+    return (t && t->_ns) ? (CFStringRef)CFRetain(t->_ns) : NULL;
+}
+CFStringRef CGImageMetadataTagCopyPrefix(CGImageMetadataTagRef tag)
+{
+    _F84MetaTag *t = as_tag(tag);
+    return (t && t->_prefix) ? (CFStringRef)CFRetain(t->_prefix) : NULL;
+}
+CFStringRef CGImageMetadataTagCopyName(CGImageMetadataTagRef tag)
+{
+    _F84MetaTag *t = as_tag(tag);
+    return (t && t->_name) ? (CFStringRef)CFRetain(t->_name) : NULL;
+}
+CFTypeRef CGImageMetadataTagCopyValue(CGImageMetadataTagRef tag)
+{
+    _F84MetaTag *t = as_tag(tag);
+    return (t && t->_value) ? (CFTypeRef)CFRetain(t->_value) : NULL;
+}
+CGImageMetadataType CGImageMetadataTagGetType(CGImageMetadataTagRef tag)
+{
+    _F84MetaTag *t = as_tag(tag);
+    return t ? (CGImageMetadataType)t->_type : kCGImageMetadataTypeInvalid;
+}
+CFArrayRef CGImageMetadataTagCopyQualifiers(CGImageMetadataTagRef tag)
+{
+    (void)tag;
+    return NULL;
+}
+
+CGImageMetadataTagRef CGImageMetadataCopyTagMatchingImageProperty(CGImageMetadataRef metadata, CFStringRef dictionaryName, CFStringRef propertyName)
+{
+    _F84Metadata *md = as_meta(metadata);
+    if (!md || !dictionaryName || !propertyName) return NULL;
+    char dict[64] = "";
+    CFStringGetCString(dictionaryName, dict, sizeof dict, kCFStringEncodingUTF8);
+    char wantPrefix[64] = "";
+    const char *d = dict;
+    if (d[0] == '{') d++;
+    size_t dl = strlen(d);
+    if (dl && d[dl - 1] == '}') dl--;
+    if (dl >= sizeof wantPrefix) dl = sizeof wantPrefix - 1;
+    memcpy(wantPrefix, d, dl); wantPrefix[dl] = 0;
+    for (char *c = wantPrefix; *c; c++) if (*c >= 'A' && *c <= 'Z') *c += 32;
+    for (_F84MetaTag *t in md->_tags) {
+        if (!t->_prefix || !t->_name) continue;
+        char pb[64] = "", nb[128] = "";
+        CFStringGetCString(t->_prefix, pb, sizeof pb, kCFStringEncodingUTF8);
+        for (char *c = pb; *c; c++) if (*c >= 'A' && *c <= 'Z') *c += 32;
+        CFStringGetCString(t->_name, nb, sizeof nb, kCFStringEncodingUTF8);
+        char prop[128] = "";
+        CFStringGetCString(propertyName, prop, sizeof prop, kCFStringEncodingUTF8);
+        if (!strcmp(pb, wantPrefix) && !strcmp(nb, prop)) return (CGImageMetadataTagRef)CFRetain(t);
+    }
+    return NULL;
+}
+
+void CGImageMetadataEnumerateTagsUsingBlock(CGImageMetadataRef metadata, CFStringRef rootPath, CFDictionaryRef options, CGImageMetadataTagBlock block)
+{
+    (void)rootPath; (void)options;
+    _F84Metadata *md = as_meta(metadata);
+    if (!md || !block) return;
+    for (_F84MetaTag *t in md->_tags) {
+        char pb[64] = "", nb[128] = "", path[256];
+        if (t->_prefix) CFStringGetCString(t->_prefix, pb, sizeof pb, kCFStringEncodingUTF8);
+        if (t->_name) CFStringGetCString(t->_name, nb, sizeof nb, kCFStringEncodingUTF8);
+        snprintf(path, sizeof path, "%s:%s", pb, nb);
+        CFStringRef ps = CFStringCreateWithCString(NULL, path, kCFStringEncodingUTF8);
+        BOOL keep = block(ps, (CGImageMetadataTagRef)t);
+        if (ps) CFRelease(ps);
+        if (!keep) break;
+    }
+}
+
+static void f84_rational_str(double v, char *buf, size_t cap)
+{
+    if (v <= 0) { snprintf(buf, cap, "0/1"); return; }
+    for (int den = 1; den <= 1000; den++) {
+        double num = v * den;
+        long rn = lround(num);
+        if (rn >= 0 && fabs(num - rn) < 1e-6) { snprintf(buf, cap, "%ld/%d", rn, den); return; }
+    }
+    snprintf(buf, cap, "%g/1", v);
+}
+
+CGImageMetadataRef CGImageMetadataCreateFromMetadataProperties(CFDictionaryRef properties)
+{
+    _F84Metadata *md = [[_F84Metadata alloc] init];
+    if (!properties) return (CGImageMetadataRef)md;
+    char buf[128];
+    CFDictionaryRef tiffd = (CFDictionaryRef)CFDictionaryGetValue(properties, CFSTR("{TIFF}"));
+    if (tiffd) {
+        CFNumberRef n = (CFNumberRef)CFDictionaryGetValue(tiffd, CFSTR("Orientation"));
+        if (n) { int v = 0; CFNumberGetValue(n, kCFNumberIntType, &v);
+            snprintf(buf, sizeof buf, "%d", v);
+            f84_meta_add(md, kCGImageMetadataNamespaceTIFF, "tiff", "Orientation", 1, f84_cstr(buf)); }
+    }
+    CFDictionaryRef exifd = (CFDictionaryRef)CFDictionaryGetValue(properties, CFSTR("{Exif}"));
+    if (exifd) {
+        struct { const char *key; const char *tag; } rats[] = {
+            {"ExposureTime", "ExposureTime"}, {"FNumber", "FNumber"}, {"FocalLength", "FocalLength"}};
+        for (unsigned i = 0; i < sizeof rats / sizeof rats[0]; i++) {
+            CFNumberRef n = (CFNumberRef)CFDictionaryGetValue(exifd, CFStringCreateWithCString(NULL, rats[i].key, kCFStringEncodingUTF8));
+            if (n) { double v = 0; CFNumberGetValue(n, kCFNumberDoubleType, &v);
+                f84_rational_str(v, buf, sizeof buf);
+                f84_meta_add(md, kCGImageMetadataNamespaceExif, "exif", rats[i].tag, 1, f84_cstr(buf)); }
+        }
+        CFArrayRef iso = (CFArrayRef)CFDictionaryGetValue(exifd, CFSTR("ISOSpeedRatings"));
+        if (iso && CFArrayGetCount(iso) > 0) {
+            CFNumberRef n = (CFNumberRef)CFArrayGetValueAtIndex(iso, 0);
+            int v = 0; if (n) CFNumberGetValue(n, kCFNumberIntType, &v);
+            snprintf(buf, sizeof buf, "%d", v);
+            CFStringRef subPx = f84_cstr("exif"), subNm = f84_cstr("[0]"), subVal = f84_cstr(buf);
+            _F84MetaTag *sub = [[_F84MetaTag alloc] initWithNS:kCGImageMetadataNamespaceExif
+                prefix:subPx name:subNm type:1 value:subVal];
+            if (subPx) CFRelease(subPx);
+            if (subNm) CFRelease(subNm);
+            if (subVal) CFRelease(subVal);
+            CFMutableArrayRef arr = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+            if (sub) { CFArrayAppendValue(arr, sub); [sub release]; }
+            f84_meta_add(md, kCGImageMetadataNamespaceExif, "exif", "ISOSpeedRatings", 3, arr);
+            f84_meta_add(md, kCGImageMetadataNamespaceExifEX, "exifEX", "PhotographicSensitivity", 1, f84_cstr(buf));
+        }
+        CFStringRef dto = (CFStringRef)CFDictionaryGetValue(exifd, CFSTR("DateTimeOriginal"));
+        if (dto) {
+            char vb[64] = "";
+            CFStringGetCString(dto, vb, sizeof vb, kCFStringEncodingUTF8);
+            f84_meta_add(md, kCGImageMetadataNamespaceExif, "exif", "DateTimeOriginal", 1, f84_cstr(vb));
+            char pb[64]; snprintf(pb, sizeof pb, "%s", vb);
+            for (int i = 0; pb[i] && i < 10; i++) if (pb[i] == ':') pb[i] = '-';
+            if (pb[10] == ' ') pb[10] = 'T';
+            f84_meta_add(md, kCGImageMetadataNamespacePhotoshop, "photoshop", "DateCreated", 1, f84_cstr(pb));
+        }
+        CFArrayRef ev = (CFArrayRef)CFDictionaryGetValue(exifd, CFSTR("ExifVersion"));
+        if (ev && CFArrayGetCount(ev) > 0) {
+            char vb[16]; int o = 0;
+            if (CFArrayGetCount(ev) == 3) vb[o++] = '0';
+            for (CFIndex i = 0; i < CFArrayGetCount(ev) && o < 14; i++) {
+                CFNumberRef n = (CFNumberRef)CFArrayGetValueAtIndex(ev, i);
+                int v = 0; if (n) CFNumberGetValue(n, kCFNumberIntType, &v);
+                if (v >= 0 && v <= 9) vb[o++] = (char)('0' + v);
+            }
+            vb[o] = 0;
+            f84_meta_add(md, kCGImageMetadataNamespaceExif, "exif", "ExifVersion", 1, f84_cstr(vb));
+        }
+    }
+    return (CGImageMetadataRef)md;
+}
+
+/* Unimplemented metadata mutation/XMP surface: logged, host-shaped nulls. */
+CGImageMetadataTagRef CGImageMetadataCopyTagWithPath(CGImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path)
+{
+    (void)metadata; (void)parent; (void)path;
+    EDEN_UNIMPL_LOG("ImageIO", CGImageMetadataCopyTagWithPath);
+    return NULL;
+}
+CFStringRef CGImageMetadataCopyStringValueWithPath(CGImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path)
+{
+    (void)metadata; (void)parent; (void)path;
+    EDEN_UNIMPL_LOG("ImageIO", CGImageMetadataCopyStringValueWithPath);
+    return NULL;
+}
+bool CGImageMetadataRegisterNamespaceForPrefix(CGMutableImageMetadataRef metadata, CFStringRef xmlns, CFStringRef prefix, CFErrorRef *err)
+{
+    (void)metadata; (void)xmlns; (void)prefix; (void)err;
+    EDEN_UNIMPL_LOG("ImageIO", CGImageMetadataRegisterNamespaceForPrefix);
+    return false;
+}
+bool CGImageMetadataSetTagWithPath(CGMutableImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path, CGImageMetadataTagRef tag)
+{
+    (void)metadata; (void)parent; (void)path; (void)tag;
+    EDEN_UNIMPL_LOG("ImageIO", CGImageMetadataSetTagWithPath);
+    return false;
+}
+bool CGImageMetadataSetValueWithPath(CGMutableImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path, CFTypeRef value)
+{
+    (void)metadata; (void)parent; (void)path; (void)value;
+    EDEN_UNIMPL_LOG("ImageIO", CGImageMetadataSetValueWithPath);
+    return false;
+}
+bool CGImageMetadataSetValueMatchingImageProperty(CGMutableImageMetadataRef metadata, CFStringRef dictionaryName, CFStringRef propertyName, CFTypeRef value)
+{
+    (void)metadata; (void)dictionaryName; (void)propertyName; (void)value;
+    EDEN_UNIMPL_LOG("ImageIO", CGImageMetadataSetValueMatchingImageProperty);
+    return false;
+}
+bool CGImageMetadataRemoveTagWithPath(CGMutableImageMetadataRef metadata, CGImageMetadataTagRef parent, CFStringRef path)
+{
+    (void)metadata; (void)parent; (void)path;
+    EDEN_UNIMPL_LOG("ImageIO", CGImageMetadataRemoveTagWithPath);
+    return false;
+}
+CFDataRef CGImageMetadataCreateXMPData(CGImageMetadataRef metadata, CFDictionaryRef options)
+{
+    (void)metadata; (void)options;
+    EDEN_UNIMPL_LOG("ImageIO", CGImageMetadataCreateXMPData);
+    return NULL;
+}
+CGImageMetadataRef CGImageMetadataCreateFromXMPData(CFDataRef data)
+{
+    (void)data;
+    EDEN_UNIMPL_LOG("ImageIO", CGImageMetadataCreateFromXMPData);
+    return NULL;
 }
