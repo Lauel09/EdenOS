@@ -413,7 +413,8 @@ xp_parse_value(struct xp_cur *c)
 	char tag[32];
 	bool self_close = false;
 
-	if (c->depth > 512)
+	/* Host probe C162: 4096 nested containers parse, 4500 do not. */
+	if (c->depth > 4096)
 		return NULL;
 	if (!xp_read_open_tag(c, tag, sizeof(tag), &self_close))
 		return NULL;
@@ -608,7 +609,9 @@ xpc_create_from_plist(uint8_t *buf, size_t length)
 
 	if (buf == NULL || length == 0)
 		return NULL;
-	if (length >= 8 && memcmp(buf, "bplist00", 8) == 0)
+	/* The host checks only the "bplist0" version prefix: bplist01..0X
+	 * parse, bplist10 and later do not (host probe C162). */
+	if (length >= 8 && memcmp(buf, "bplist0", 7) == 0)
 		return xpc_create_from_bplist(buf, length);
 	if (length >= 2 && ((buf[0] == 0xff && buf[1] == 0xfe) ||
 	    (buf[0] == 0xfe && buf[1] == 0xff))) {
@@ -633,21 +636,31 @@ xpc_create_from_plist(uint8_t *buf, size_t length)
 		free(utf8);
 		return NULL;
 	}
-	xpc_object_t root = xp_parse_value(&c);
-	if (root == NULL) {
-		free(utf8);
-		return NULL;
-	}
-	if (!xp_skip_trivia(&c) || !xp_starts(&c, "</plist>")) {
-		xpc_release(root);
-		free(utf8);
-		return NULL;
-	}
-	c.p += 8;
-	if (!xp_skip_trivia(&c) || c.p != c.end) {
-		xpc_release(root);
-		free(utf8);
-		return NULL;
+	/* Host probe C162: values are parsed until </plist> and the last one
+	 * wins (<true/><false/> -> false); bytes after </plist> are ignored
+	 * (trailing junk, NUL, whitespace, comment or PI are accepted). */
+	xpc_object_t root = NULL;
+	for (;;) {
+		if (!xp_skip_trivia(&c)) {
+			free(utf8);
+			if (root != NULL)
+				xpc_release(root);
+			return NULL;
+		}
+		if (xp_starts(&c, "</plist>")) {
+			c.p += 8;
+			break;
+		}
+		xpc_object_t v = xp_parse_value(&c);
+		if (v == NULL) {
+			free(utf8);
+			if (root != NULL)
+				xpc_release(root);
+			return NULL;
+		}
+		if (root != NULL)
+			xpc_release(root);
+		root = v;
 	}
 	free(utf8);
 	return root;

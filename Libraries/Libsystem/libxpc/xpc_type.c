@@ -581,6 +581,10 @@ xpc_type_get_name(xpc_type_t type)
 {
 	size_t i;
 
+	/* Host probe C162: xpc_type_get_name(xpc_get_type(NULL)) is
+	 * "<unknown>". */
+	if (type == NULL)
+		return ("<unknown>");
 	for (i = 0; i < sizeof(xpc_typemap) / sizeof(xpc_typemap[0]); i++)
 		if (xpc_typemap[i] == type)
 			return (xpc_typestr[i]);

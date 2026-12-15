@@ -22,7 +22,9 @@
 #include "xpc_internal.h"
 
 #define BP_TRAILER_SIZE	32
-#define BP_MAX_DEPTH	64
+/* Host probe C162: the host parses 10000 nested containers and fails at
+ * 20000; the cap is a stack-safety limit, deeper than any real plist. */
+#define BP_MAX_DEPTH	10000
 /* 2001-01-01T00:00:00Z in seconds since 1970 */
 #define BP_EPOCH_OFFSET	978307200.0
 #define BP_NSEC_PER_SEC	1000000000.0
@@ -134,12 +136,6 @@ bp_dict(struct bp_reader *r, uint64_t count, const uint8_t *p, int depth)
 			return NULL;
 		}
 		const char *ks = xpc_string_get_string_ptr(key);
-		/* the host rejects a repeated key */
-		if (xpc_dictionary_get_value(dict, ks) != NULL) {
-			xpc_release(key);
-			xpc_release(dict);
-			return NULL;
-		}
 		xpc_object_t v = bp_object(r,
 		    bp_be(vals + i * r->ref_size, r->ref_size), depth + 1);
 		if (v == NULL) {
@@ -147,6 +143,7 @@ bp_dict(struct bp_reader *r, uint64_t count, const uint8_t *p, int depth)
 			xpc_release(dict);
 			return NULL;
 		}
+		/* Host probe C162: a repeated key keeps the last value. */
 		xpc_dictionary_set_value(dict, ks, v);
 		xpc_release(key);
 		xpc_release(v);
@@ -163,7 +160,17 @@ bp_utf16_string(const uint8_t *p, uint64_t nchars)
 		return NULL;
 	char *o = s;
 
-	for (uint64_t i = 0; i < nchars; i++) {
+	/* Host probe C162: leading UTF-16 BOM units are stripped; a leading
+	 * byte-swapped BOM (U+FFFE) is rejected. */
+	uint64_t i = 0;
+	while (i < nchars &&
+	    (((uint32_t)p[2 * i] << 8) | p[2 * i + 1]) == 0xfeff)
+		i++;
+	if (i < nchars &&
+	    (((uint32_t)p[2 * i] << 8) | p[2 * i + 1]) == 0xfffe)
+		goto bad;
+
+	for (; i < nchars; i++) {
 		uint32_t c = ((uint32_t)p[2 * i] << 8) | p[2 * i + 1];
 		if (c >= 0xd800 && c <= 0xdbff) {
 			if (i + 1 >= nchars)
