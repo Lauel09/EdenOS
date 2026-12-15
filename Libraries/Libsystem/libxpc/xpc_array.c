@@ -26,6 +26,7 @@
  */
 
 #include <sys/types.h>
+#include <string.h>
 #include <xpc/xpc.h>
 #include "xpc_internal.h"
 
@@ -71,8 +72,12 @@ xpc_array_set_value(xpc_object_t xarray, size_t index, xpc_object_t value)
 	TAILQ_FOREACH_SAFE(xotmp, arr, xo_link, xotmp2) {
 		if (i++ == index) {
 			xpc_retain(value);
-			TAILQ_INSERT_AFTER(arr, (struct xpc_object *)value,
-			    xotmp, xo_link);
+			/* TAILQ_INSERT_BEFORE has the same argument order
+			 * in macOS and FreeBSD queue.h; INSERT_AFTER does
+			 * not (head, elm, listelm) vs (head, listelm, elm),
+			 * which corrupted the list in the guest. */
+			TAILQ_INSERT_BEFORE(xotmp,
+			    (struct xpc_object *)value, xo_link);
 			TAILQ_REMOVE(arr, xotmp, xo_link);
 			xpc_release(xotmp);
 			break;
@@ -133,7 +138,9 @@ xpc_array_set_bool(xpc_object_t xarray, size_t index, bool value)
 
 	xo = xarray;
 	xotmp = xpc_bool_create(value);
-	return (xpc_array_set_value(xarray, index, xotmp));
+	xpc_array_set_value(xarray, index, xotmp);
+	xpc_release(xotmp);
+	return (void)0;
 }
 
 
@@ -144,7 +151,9 @@ xpc_array_set_int64(xpc_object_t xarray, size_t index, int64_t value)
 
 	xo = xarray;
 	xotmp = xpc_int64_create(value);
-	return (xpc_array_set_value(xarray, index, xotmp));
+	xpc_array_set_value(xarray, index, xotmp);
+	xpc_release(xotmp);
+	return (void)0;
 }
 
 void
@@ -154,7 +163,9 @@ xpc_array_set_uint64(xpc_object_t xarray, size_t index, uint64_t value)
 
 	xo = xarray;
 	xotmp = xpc_uint64_create(value);
-	return (xpc_array_set_value(xarray, index, xotmp));
+	xpc_array_set_value(xarray, index, xotmp);
+	xpc_release(xotmp);
+	return (void)0;
 }
 
 void
@@ -164,7 +175,9 @@ xpc_array_set_double(xpc_object_t xarray, size_t index, double value)
 
 	xo = xarray;
 	xotmp = xpc_double_create(value);
-	return (xpc_array_set_value(xarray, index, xotmp));
+	xpc_array_set_value(xarray, index, xotmp);
+	xpc_release(xotmp);
+	return (void)0;
 }
 
 void
@@ -174,7 +187,9 @@ xpc_array_set_date(xpc_object_t xarray, size_t index, int64_t value)
 
 	xo = xarray;
 	xotmp = xpc_date_create(value);
-	return (xpc_array_set_value(xarray, index, xotmp));
+	xpc_array_set_value(xarray, index, xotmp);
+	xpc_release(xotmp);
+	return (void)0;
 }
 
 void
@@ -185,7 +200,9 @@ xpc_array_set_data(xpc_object_t xarray, size_t index, const void *data,
 
 	xo = xarray;
 	xotmp = xpc_data_create(data, length);
-	return (xpc_array_set_value(xarray, index, xotmp));
+	xpc_array_set_value(xarray, index, xotmp);
+	xpc_release(xotmp);
+	return (void)0;
 }
 
 void
@@ -195,7 +212,9 @@ xpc_array_set_string(xpc_object_t xarray, size_t index, const char *string)
 
 	xo = xarray;
 	xotmp = xpc_string_create(string);
-	return (xpc_array_set_value(xarray, index, xotmp));
+	xpc_array_set_value(xarray, index, xotmp);
+	xpc_release(xotmp);
+	return (void)0;
 }
 
 void
@@ -205,7 +224,9 @@ xpc_array_set_uuid(xpc_object_t xarray, size_t index, const uuid_t value)
 
 	xo = xarray;
 	xotmp = xpc_uuid_create(value);
-	return (xpc_array_set_value(xarray, index, xotmp));
+	xpc_array_set_value(xarray, index, xotmp);
+	xpc_release(xotmp);
+	return (void)0;
 }
 
 void
@@ -213,8 +234,10 @@ xpc_array_set_fd(xpc_object_t xarray, size_t index, int value)
 {
 	xpc_object_t xotmp = xpc_fd_create(value);
 
-	if (xotmp != NULL)
+	if (xotmp != NULL) {
 		xpc_array_set_value(xarray, index, xotmp);
+		xpc_release(xotmp);
+	}
 }
 
 void
@@ -226,8 +249,10 @@ xpc_array_set_connection(xpc_object_t xarray, size_t index,
 	if (xarray == NULL || value == NULL)
 		return;
 	endpoint = xpc_endpoint_create(value);
-	if (endpoint != NULL)
+	if (endpoint != NULL) {
 		xpc_array_set_value(xarray, index, (xpc_object_t)endpoint);
+		xpc_release((xpc_object_t)endpoint);
+	}
 }
 
 bool
@@ -263,7 +288,15 @@ xpc_array_get_double(xpc_object_t xarray, size_t index)
 	struct xpc_object *xotmp;
 
 	xotmp = xpc_array_get_value(xarray, index);
-	return (xpc_double_get_value(xotmp));
+	if (xotmp == NULL)
+		return (0);
+	/* Host probe C111: like the dictionary getter, the array double
+	 * getter reinterprets the raw value bits without a type check. */
+	{
+		double d;
+		memcpy(&d, &xotmp->xo_u.ui, sizeof(d));
+		return (d);
+	}
 }
 
 int64_t
@@ -281,7 +314,8 @@ xpc_array_get_data(xpc_object_t xarray, size_t index, size_t *length)
 	struct xpc_object *xotmp;
 
 	xotmp = xpc_array_get_value(xarray, index);
-	*length = xpc_data_get_length(xotmp);
+	if (length != NULL)
+		*length = xpc_data_get_length(xotmp);
 	return (xpc_data_get_bytes_ptr(xotmp));
 }
 

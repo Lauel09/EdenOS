@@ -238,6 +238,8 @@ xpc_connection_create_mach_service(const char *name, dispatch_queue_t targetq,
 		/* As on macOS, a missing service still yields a connection; its
 		 * handlers get XPC_ERROR_CONNECTION_INVALID. */
 		conn->xc_flags |= XPC_CONNECTION_INVALID_STATE;
+	} else {
+		conn->xc_remote_owned = true;
 	}
 
 	return ((xpc_connection_t)conn);
@@ -259,13 +261,13 @@ xpc_connection_create_from_endpoint(xpc_endpoint_t endpoint)
 	if (xpc_alloc_local_port(&conn->xc_local_port) != 0)
 		return (NULL);
 	/* The connection owns its own send right on the endpoint's port;
-	 * the endpoint keeps its own (see xpc_endpoint_create). */
+	 * the endpoint keeps its own (see xpc_endpoint_create). Failure
+	 * to acquire one (dead listener port) still vends a connection,
+	 * as on the host: its sends simply fail (C111 endpoint_edges). */
 	if (mach_port_mod_refs(mach_task_self(),
 	    (mach_port_t)(uintptr_t)xo->xo_u.ui, MACH_PORT_RIGHT_SEND, 1)
-	    != KERN_SUCCESS) {
-		xpc_release((xpc_object_t)conn);
-		return (NULL);
-	}
+	    == KERN_SUCCESS)
+		conn->xc_remote_owned = true;
 #endif
 	conn->xc_remote_port = (xpc_port_t)(uintptr_t)xo->xo_u.ui;
 	if (xo->xo_remote_conn != NULL) {
@@ -406,8 +408,13 @@ xpc_connection_send_message(xpc_connection_t xconn,
 	uint64_t id;
 
 	conn = (struct xpc_connection *)xconn;
+	conn->xc_connected = true;
 	if (conn->xc_flags & XPC_CONNECTION_INVALID_STATE) {
+		/* Host probe C111 cancel_sends: after a cancel already
+		 * delivered CONNECTION_INVALID, later sends do not
+		 * deliver it again. */
 		if (conn->xc_handler != NULL &&
+		    (conn->xc_flags & XPC_CONNECTION_ERROR_SENT) == 0 &&
 		    xpc_connection_claim_flag(conn,
 			XPC_CONNECTION_SEND_ERROR_SENT)) {
 			xpc_retain((xpc_object_t)conn);
@@ -447,6 +454,7 @@ xpc_connection_send_message_with_reply(xpc_connection_t xconn,
 	uint64_t id;
 
 	conn = (struct xpc_connection *)xconn;
+	conn->xc_connected = true;
 	if (conn->xc_flags & XPC_CONNECTION_INVALID_STATE) {
 		xpc_handler_t h = (xpc_handler_t)Block_copy(handler);
 		dispatch_async(targetq ? targetq :
@@ -504,7 +512,10 @@ xpc_connection_send_barrier(xpc_connection_t xconn, dispatch_block_t barrier)
 	struct xpc_connection *conn;
 
 	conn = (struct xpc_connection *)xconn;
-	dispatch_sync(conn->xc_send_queue, barrier);
+	/* Host probe C111 barrier_flush: the barrier is enqueued, not
+	 * synchronous - it runs after prior sends when the send queue
+	 * gets to it, and the call returns first. */
+	dispatch_async(conn->xc_send_queue, barrier);
 }
 
 void
@@ -517,10 +528,15 @@ xpc_connection_cancel(xpc_connection_t connection)
 
 	if (connection == NULL)
 		return;
+	/* Hold a reference across the cancel: cancelling the receive
+	 * source can destroy the connection (via its cancel handler)
+	 * while this call is still using it (C111 peer_recreate). */
+	xpc_retain(connection);
 	conn = (struct xpc_connection *)connection;
 	pthread_mutex_lock(&xpc_conn_lock);
 	if (conn->xc_flags & XPC_CONNECTION_CANCELLED) {
 		pthread_mutex_unlock(&xpc_conn_lock);
+		xpc_release(connection);
 		return;
 	}
 	conn->xc_flags |= XPC_CONNECTION_CANCELLED |
@@ -591,6 +607,13 @@ xpc_connection_cancel(xpc_connection_t connection)
 		struct xpc_connection *client = clients[i];
 
 		client->xc_flags |= XPC_CONNECTION_INVALID_STATE;
+		/* Host probe C111 client_err_on_listener_cancel: a client
+		 * that never sent anything is not connected yet and gets
+		 * no error when the listener dies. */
+		if (!client->xc_connected) {
+			xpc_release((xpc_object_t)client);
+			continue;
+		}
 		xpc_connection_fail_pending(client,
 		    XPC_ERROR_CONNECTION_INTERRUPTED);
 		if (client->xc_handler != NULL &&
@@ -611,12 +634,14 @@ xpc_connection_cancel(xpc_connection_t connection)
 #ifdef MACH
 	/* Release the send right the listener holds, so peers waiting on the
 	 * port receive the no-senders notification. A peer shares this port
-	 * with its listener and must not release it. */
+	 * with its listener and must not release it. The release runs on
+	 * the send queue so sends queued before the cancel still go out
+	 * first (C111 set_conn_transfer). */
 	if (!conn->xc_is_peer && conn->xc_parent == NULL &&
 	    conn->xc_local_port != 0 && !conn->xc_local_port_released) {
 		mach_port_t port = (mach_port_t)conn->xc_local_port;
 		conn->xc_local_port_released = true;
-		dispatch_async(conn->xc_recv_queue, ^{
+		dispatch_async(conn->xc_send_queue, ^{
 			/* Only the receive right is released here: the port
 			 * dies (peers get their dead-name notification) and
 			 * send rights others hold stay valid until they
@@ -627,6 +652,7 @@ xpc_connection_cancel(xpc_connection_t connection)
 		});
 	}
 #endif
+	xpc_release(connection);
 }
 
 /* Release the source's reference when it is the only one left: cancelling
@@ -736,7 +762,7 @@ xpc_connection_destroy(struct xpc_connection *conn)
 		    (mach_port_t)conn->xc_notify_port);
 		conn->xc_notify_port = 0;
 	}
-	if (conn->xc_remote_port != 0) {
+	if (conn->xc_remote_port != 0 && conn->xc_remote_owned) {
 		(void)mach_port_deallocate(mach_task_self(),
 		    (mach_port_t)conn->xc_remote_port);
 		conn->xc_remote_port = 0;
@@ -850,19 +876,23 @@ xpc_endpoint_create(xpc_connection_t connection)
 	 * (and same-task) peers connect via create_from_endpoint; sending
 	 * an endpoint through mpack to another process needs Mach right
 	 * transfer in xpc_pipe (INFO_NEEDED, Docs/compat/F1.md). */
-#ifdef MACH
-	/* The endpoint owns its own send right, released when it is
-	 * destroyed: a receiver of the endpoint may outlive it, and a
-	 * connection made from it deallocates only its own right. */
-	if (mach_port_mod_refs(mach_task_self(),
-	    (mach_port_t)conn->xc_local_port, MACH_PORT_RIGHT_SEND, 1)
-	    != KERN_SUCCESS)
-		return (NULL);
-#endif
 	val.ui = (uint64_t)(uintptr_t)conn->xc_local_port;
 	{
-		xpc_endpoint_t ep = (xpc_endpoint_t)_xpc_prim_create(
-		    _XPC_TYPE_ENDPOINT, val, 1);
+		uint16_t flags = 0;
+#ifdef MACH
+		/* The endpoint owns its own send right, released when it
+		 * is destroyed: a receiver of the endpoint may outlive
+		 * it, and a connection made from it deallocates only
+		 * its own right. Acquiring that right can fail for a
+		 * cancelled listener's dead port; the host still vends
+		 * an endpoint then (C111 endpoint_edges). */
+		if (mach_port_mod_refs(mach_task_self(),
+		    (mach_port_t)conn->xc_local_port, MACH_PORT_RIGHT_SEND, 1)
+		    == KERN_SUCCESS)
+			flags |= _XPC_ENDPOINT_OWNS_PORT;
+#endif
+		xpc_endpoint_t ep = (xpc_endpoint_t)_xpc_prim_create_flags(
+		    _XPC_TYPE_ENDPOINT, val, 1, flags);
 		if (ep != NULL)
 			((struct xpc_object *)ep)->xo_remote_conn =
 			    xpc_retain(connection);
@@ -907,9 +937,13 @@ xpc_send(xpc_connection_t xconn, xpc_object_t message, uint64_t id)
 		debugf("send failed: %s", strerror(errno));
 		/* A message that cannot be sent fails its waiting reply
 		 * instead of leaving it pending forever: a sync send would
-		 * otherwise block with no one to wake it. */
+		 * otherwise block with no one to wake it. A connection
+		 * with no remote port at all (a listener) reports
+		 * INTERRUPTED, as on the host (C111 send_on_listener). */
 		if (!(((struct xpc_object *)message)->xo_flags & _XPC_IS_REPLY))
 			xpc_connection_fail_call(conn, id,
+			    (uintptr_t)conn->xc_remote_port == 0 ?
+			    XPC_ERROR_CONNECTION_INTERRUPTED :
 			    XPC_ERROR_CONNECTION_INVALID);
 	}
 }
@@ -1027,6 +1061,7 @@ xpc_connection_new_peer(void *context, xpc_port_t local, xpc_port_t remote, disp
 #endif
 	peer->xc_local_port = local;
 	peer->xc_remote_port = remote;
+	peer->xc_remote_owned = true;	/* send right transferred by the recv */
 	peer->xc_recv_source = src;
 #ifdef MACH
 	if (src == NULL)
@@ -1117,6 +1152,13 @@ xpc_connection_dispatch_callback(struct xpc_connection *conn,
 		((struct xpc_object *)result)->xo_remote_conn =
 		    xpc_retain((xpc_object_t)conn);
 
+	/* Host probe C111 reply_plain: a plain (non-reply) dictionary
+	 * arriving while replies are outstanding goes to the event
+	 * handler and fails the waiting replies with INTERRUPTED. */
+	if (!(((struct xpc_object *)result)->xo_flags & _XPC_IS_REPLY))
+		xpc_connection_fail_pending(conn,
+		    XPC_ERROR_CONNECTION_INTERRUPTED);
+
 	pthread_mutex_lock(&xpc_pending_lock);
 	TAILQ_FOREACH(call, &conn->xc_pending, xp_link) {
 		if (call->xp_id == id) {
@@ -1181,10 +1223,14 @@ xpc_connection_recv_message(void *context)
 		return;
 
 	if (err == 0) {
-		/* The peer's port died: deliver INTERRUPTED, then stop. */
+		/* The peer's port died: deliver INTERRUPTED, then stop.
+		 * A never-connected client (nothing sent yet) gets no
+		 * error, as on the host (C111 client_err_on_listener_cancel). */
 		conn->xc_flags |= XPC_CONNECTION_INVALID_STATE;
 		if (conn->xc_recv_source != NULL)
 			dispatch_source_cancel(conn->xc_recv_source);
+		if (!conn->xc_connected)
+			return;
 		xpc_connection_fail_pending(conn, XPC_ERROR_CONNECTION_INTERRUPTED);
 		if (conn->xc_handler != NULL &&
 		    xpc_connection_claim_flag(conn, XPC_CONNECTION_ERROR_SENT)) {

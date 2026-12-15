@@ -310,7 +310,9 @@ xpc_dictionary_set_date(xpc_object_t xdict, const char *key, int64_t value)
 {
 	if (xdict == NULL || key == NULL)
 		return;
-	xpc_dictionary_set_value(xdict, key, xpc_date_create(value));
+	xpc_object_t xotmp = xpc_date_create(value);
+	xpc_dictionary_set_value(xdict, key, xotmp);
+	xpc_release(xotmp);
 }
 
 int64_t
@@ -331,8 +333,10 @@ xpc_dictionary_set_connection(xpc_object_t xdict, const char *key,
 	/* SDK: stores an endpoint for the connection, which is what
 	 * travels across processes (see xpc2mpack ENDPOINT case). */
 	endpoint = xpc_endpoint_create(connection);
-	if (endpoint != NULL)
+	if (endpoint != NULL) {
 		xpc_dictionary_set_value(xdict, key, (xpc_object_t)endpoint);
+		xpc_release((xpc_object_t)endpoint);
+	}
 }
 
 xpc_object_t
@@ -340,9 +344,17 @@ xpc_dictionary_get_connection(xpc_object_t xdict, const char *key)
 {
 	xpc_object_t obj = xpc_dictionary_get_value(xdict, key);
 	struct xpc_object *xo = obj;
-	if (xo == NULL || xo->xo_xpc_type != _XPC_TYPE_CONNECTION)
+	if (xo == NULL)
 		return NULL;
-	return obj;
+	if (xo->xo_xpc_type == _XPC_TYPE_CONNECTION)
+		return obj;
+	/* Host probe C111 set_conn_transfer: an endpoint received over
+	 * the wire vends a connection; a locally stored endpoint (not
+	 * retained from the wire, xo_remote_conn set) does not. */
+	if (xo->xo_xpc_type == _XPC_TYPE_ENDPOINT && xo->xo_remote_conn == NULL)
+		return (xpc_object_t)xpc_connection_create_from_endpoint(
+		    (xpc_endpoint_t)obj);
+	return NULL;
 }
 
 bool
@@ -351,7 +363,9 @@ xpc_dictionary_expects_reply(xpc_object_t xdict)
 	struct xpc_object *xo = xdict;
 	if (xo == NULL)
 		return false;
-	return (xo->xo_flags & _XPC_IS_REPLY) != 0;
+	/* Host probe C111 reply_once: true on a with-reply request,
+	 * false on a one-way message and on the reply itself. */
+	return (xo->xo_flags & _XPC_EXPECTS_REPLY) != 0;
 }
 
 /* ---- mach rights ---- */
@@ -815,7 +829,8 @@ xpc_endpoint_create_bs_from_port(mach_port_t port)
 	if (port == MACH_PORT_NULL)
 		return (NULL);
 	val.ui = (uint64_t)(uintptr_t)port;
-	return ((xpc_endpoint_t)_xpc_prim_create(_XPC_TYPE_ENDPOINT, val, 0));
+	return ((xpc_endpoint_t)_xpc_prim_create_flags(_XPC_TYPE_ENDPOINT,
+	    val, 0, _XPC_ENDPOINT_OWNS_PORT));
 }
 
 xpc_endpoint_t

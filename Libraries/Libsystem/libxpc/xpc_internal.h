@@ -149,6 +149,7 @@ struct xpc_frame_header {
 #define _XPC_IS_REPLY 0x4	/* from xpc_dictionary_create_reply() */
 #define _XPC_OWNS_BYTES 0x8	/* xo_ptr was allocated by the object */
 #define _XPC_EXPECTS_REPLY 0x10	/* received message: the sender waits for a reply */
+#define _XPC_ENDPOINT_OWNS_PORT 0x20	/* endpoint owns its port send right */
 /* xc_flags bit (above the public XPC_CONNECTION_MACH_SERVICE_* flags): the
  * named service was not found. */
 #define XPC_CONNECTION_INVALID_STATE	(1ULL << 62)	/* exported global object: never freed */
@@ -219,6 +220,8 @@ struct xpc_connection {
 	bool			xc_source_active; /* recv source holds a ref */
 	bool			xc_source_suspended;
 	bool			xc_is_peer;
+	bool			xc_connected;	/* a message was sent on this connection */
+	bool			xc_remote_owned;	/* owns the remote port send right */
 	bool			xc_local_port_released;
 	struct xpc_connection * xc_parent;
     	struct xpc_credentials	xc_creds;

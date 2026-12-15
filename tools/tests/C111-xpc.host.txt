@@ -1,0 +1,42 @@
+C111 scalars_local imin=-9223372036854775808 imax=9223372036854775807 ineg=-1 umax=18446744073709551615 uzero=0 bt=1 bf=0 dzbits=0000000000000000 dnzbits=8000000000000000 d15bits=3ff8000000000000 signnz=1 isnan=1 signnan=0 isinf=1 signinf=0 isninf=1 dtmin=-9223372036854775808 dtneg=-1 dtmax=9223372036854775807 uuidok=1 empty_nonnull=1 emptylen=0
+C111 scalar_wrongtype i_on_s=1 u_on_i=1 b_on_i=1 d_on_i=0 dt_on_i=1 i_on_dt=1 u_on_dt=1 s_on_i=1 data_on_i_null=1 data_on_i_len=0 uuid_on_s=1 dict_on_s=1 arr_on_s=1 miss_i=0 miss_s=1 prim_i_on_b=0 prim_b_on_i=1 prim_d_on_i=1 prim_dt_on_i=0 prim_u_on_dt=0 prim_slen_on_i=0 arr_s_on_i=1 arr_i_on_s=0 arr_b_on_i=1 arr_dt_on_i=0 arrdata_len=0 d_on_u42=0 d_on_dt99=0 d_on_b1=0 d_on_s0=0 arr_d_on_i42=0
+C111 equal_hash nan_eq=0 negzzero_eq=1 i_u42_eq=0 i_dt42_eq=0 h_i42=1 h_u42=1 h_i256=1 h_dt123=1 h_d15=1 h_str=1 h_data_a0b=1 h_emptydata0=1 h_uuidpat=1 hash_bt_consistent=1 hash_bf_consistent=1 hash_str_consistent=1 hash_data_consistent=1 hash_uuid_consistent=1 eq_str=1 eq_data=1 eq_emptydata=1 eq_null=1 eq_uuid=1 eq_dict_order=1 hash_dict_consistent=1 eq_array=1 hash_array_consistent=1 eq_self=1 eq_nullobj=1
+C111 copy_semantics fail_mask=0 same_mask=255 dict_ok=1 array_ok=1
+C111 copy_exotic fd_nonnull=1 fd_is_fd=1 fd_same=0 ep_nonnull=1 ep_is_ep=1 ep_same=1 conn_nonnull=0 conn_is_conn=0 null_nonnull=1 null_is_null=1 null_same=1
+C111 data_edges copy_ok=1 off_end=0 off_beyond=0 clip=2 clip_ok=1 zero=0 empty_nonnull=1 empty_len=0 empty2_len=0 ddempty_len=0 ddcat_len=5 ddcat_ok=1
+C111 depth_wide_local dict128_ok=1 arr1000_count=1000 arr1000_sum=499500 dict300_count=300 dict300_last=299 longstr_len=70000
+C111 dict_ops dup_count=1 dup_val=2
+C111 dict_ops_null removed_count=0 removed=1 absent_count=0
+C111 array_ops array_ok=1 count=3 g0=10 g1=99 g2=30
+C111 apply_early dapply_ret=0 dapply_seen=1 aapply_ret=0 aapply_seen=1
+C111 desc_checks has_key=1 has_str=1 has_int=1 has_true=1 bool_true=1 int_has=1
+C111 array_get_data_null_len nonnull=1 ok=1
+C111 scalars_wire got=1 ok=1
+C111 depth_wire got=1 ddepth=64 adepth=32 leaf=9
+C111 wide_wire got=1 sum=124750 dcount=200 vlast=199
+C111 data_wire got=1 small_ok=1 mid_ok=1 large_ok=1
+C111 longkey_wire got=1 done=1 val=77
+C111 longstr_wire done=1 len=70000 tail_ok=1
+C111 peer_recreate msg1=1 err_inv1=1 fin1=1 msg2_on_new_peer=1 peers=2
+C111 peer_recreate_sync msg1=1 err1=1 peers=2 reply_ok=1
+C111 reply_queue explicit_got=1 on_explicit=1 nullq_got=1 on_target_nullq=0
+C111 reply_once oneway_got=1 oneway_reply=0 exp_oneway=0 srvreply_got=1 first=1 second=0 exp_req=1 remote_req=1 remote_reply=1 client_got=1 client_exp_reply=0 client_remote_reply=1 client_reply2=0
+C111 reply_plain ev_dict=1 ev_got=1 dict_before=0 err_before=1 reply_after_cancel=1 dict_total=0 err_total=1 inv_total=0 intr_total=1
+C111 reply_twice got=1 reply_calls=1 ev_dict=0 ev_err=0 second=0
+C111 reply_outoforder g1=1 tag1=1 g2=1 tag2=2
+C111 reply_lifetime got=1 held_ok=1
+C111 sync_never_resumed early=0 early_finished=0 late=1 ok=1
+C111 async_never_resumed early=0 early_calls=0 late=1 calls=1
+C111 cancel_sends ev_got=1 ev_invalid=1 ev_other=0 ev_dict=0 async_got=1 async_invalid=1 sync_got=1 sync_invalid=1
+C111 barrier_flush barrier_final=1 server_msgs=6
+C111 suspend_resume after_suspend=0 after_one=0 after_two=1
+C111 target_queue got1=1 on_q2=1 got2=1 on_q2_after_null=0
+C111 cancel_before_resume ev_invalid=1 ev_other=0
+C111 client_err_on_listener_cancel got=0 inv=0 intr=0 other=0
+C111 endpoint_edges distinct=1 got1=1 got2=1 peers=2 msgs=4 ep3=1 c3=1 sync_err=1 sync_dead=1
+C111 set_conn_transfer local_is_conn=0 local_is_ep=1 local_getconn=0 local_same=0 got=1 wire_conn=0 wire_ep=1 getconn=1 createconn=1 arr_ep=1 arr_createconn=1 back=1
+C111 send_on_listener got=1 late=1 is_err=1 is_inv=0 is_intr=1 ev_err=0 ev_inv=0
+C111 machservice_edges reply_got=1 reply_inv=1 reply_other=0
+C111 activity_extra got=1 checkin=1 defer=1 set_checkin=0 set_defer=0 set_done=0 state_after=0 crit_nonnull=0 crit_dict=0 crit_checkin=0 ident_ok=1
+C111 publisher_symbol create_sym=1 fire_sym=1
+C111-DONE fails=0

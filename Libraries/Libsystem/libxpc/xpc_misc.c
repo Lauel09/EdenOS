@@ -111,6 +111,11 @@ xpc_pack(struct xpc_object *xo, void **buf, uint64_t id, size_t *size,
 	header->version = XPC_PROTOCOL_VERSION;
 	if (xo->xo_flags & _XPC_EXPECTS_REPLY)
 		header->spare[0] = 1;
+	/* Internal wire bit (both ends are this library): marks a true
+	 * reply so the receiver can tell it from a plain dictionary
+	 * (host probe C111 reply_plain). */
+	if (xo->xo_flags & _XPC_IS_REPLY)
+		header->spare[0] |= 2;
 
 	memcpy(ret + sizeof(*header), packed, packed_size);
 	*buf = ret;
@@ -164,9 +169,12 @@ xpc_object_destroy(struct xpc_object *xo)
 
 	if (xo->xo_xpc_type == _XPC_TYPE_ENDPOINT) {
 #ifdef __MACH__
-		/* The endpoint owns one send right (xpc_endpoint_create,
-		 * or the right received with the message). */
-		if (xo->xo_port != MACH_PORT_NULL)
+		/* Deallocate only a send right this object actually
+		 * acquired (xpc_endpoint_create may fail to acquire one
+		 * from a dead listener port yet still vend an endpoint,
+		 * as on the host). */
+		if ((xo->xo_flags & _XPC_ENDPOINT_OWNS_PORT) &&
+		    xo->xo_port != MACH_PORT_NULL)
 			mach_port_deallocate(mach_task_self(), xo->xo_port);
 #endif
 	}
@@ -584,6 +592,8 @@ xpc_pipe_receive(xpc_port_t local, xpc_port_t *remote, xpc_object_t *result,
 	((struct xpc_object *)*result)->xo_wire_id = header->id;
 	if (header->spare[0] & 1)
 		((struct xpc_object *)*result)->xo_flags |= _XPC_EXPECTS_REPLY;
+	if (header->spare[0] & 2)
+		((struct xpc_object *)*result)->xo_flags |= _XPC_IS_REPLY;
 
 	/* The sender's audit token travels with the message; callers such as
 	 * launchctl verify the reply really came from launchd (PID 1). */

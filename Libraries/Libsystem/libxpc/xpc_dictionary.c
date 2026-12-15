@@ -172,7 +172,8 @@ mpack2xpc_extension_r(int8_t type, const char *data, size_t len,
 	}
 	switch (type) {
 	case XPC_MPACK_EXT_ENDPOINT:
-		return (_xpc_prim_create(_XPC_TYPE_ENDPOINT, val, 0));
+		return (_xpc_prim_create_flags(_XPC_TYPE_ENDPOINT, val, 0,
+		    _XPC_ENDPOINT_OWNS_PORT));
 	case XPC_MPACK_EXT_MACH_SEND:
 		return (_xpc_prim_create(_XPC_TYPE_MACH_SEND, val, 0));
 	case XPC_MPACK_EXT_MACH_SEND_ONCE:
@@ -219,7 +220,9 @@ mpack2xpc_r(const mpack_node_t node, struct xpc_resource *res, size_t nres,
 		break;
 
 	case mpack_type_str:
-		val.str = mpack_node_cstr_alloc(node, 65536);
+		/* Host probe C111: strings and keys well past the old
+		 * fixed caps (64K string, 1K key) arrive intact. */
+		val.str = mpack_node_cstr_alloc(node, (size_t)-1);
 		xotmp = xpc_string_create(val.str);
 		free(val.str);
 		break;
@@ -242,11 +245,15 @@ mpack2xpc_r(const mpack_node_t node, struct xpc_resource *res, size_t nres,
 		xotmp = xpc_dictionary_create(NULL, NULL, 0);
 		for (i = 0; i < mpack_node_map_count(node); i++) {
 			char *key = mpack_node_cstr_alloc(
-			    mpack_node_map_key_at(node, i), 1024);
+			    mpack_node_map_key_at(node, i), (size_t)-1);
 			xpc_object_t value = mpack2xpc_r(
 			    mpack_node_map_value_at(node, i), res, nres, next);
-			xpc_dictionary_set_value(xotmp, key, value);
-			free(key);
+			if (key != NULL) {
+				xpc_dictionary_set_value(xotmp, key, value);
+				free(key);
+			} else if (value != NULL) {
+				xpc_release(value);
+			}
 		}
 		break;
 
@@ -454,17 +461,29 @@ xpc_dictionary_create_empty(void)
 	return (xpc_dictionary_create(NULL, NULL, 0));
 }
 
-/* A7: public XPC API (SDK: xpc/xpc.h:2444, 2189). */
+/* A7: public XPC API (SDK: xpc/xpc.h:2444, 2189).
+ * Host probe C111 scalar_wrongtype: unlike the other primitive getters,
+ * the dictionary double getter does not type-check or convert - a
+ * non-double value reads back as its raw bits reinterpreted. */
 double
 xpc_dictionary_get_double(xpc_object_t xdict, const char *key)
 {
-	return (xpc_double_get_value(xpc_dictionary_get_value(xdict, key)));
+	xpc_object_t xo = xpc_dictionary_get_value(xdict, key);
+	struct xpc_object *raw = xo;
+	double d;
+
+	if (xo == NULL)
+		return (0);
+	memcpy(&d, &raw->xo_u.ui, sizeof(d));
+	return (d);
 }
 
 void
 xpc_dictionary_set_double(xpc_object_t xdict, const char *key, double value)
 {
-	xpc_dictionary_set_value(xdict, key, xpc_double_create(value));
+	xpc_object_t xotmp = xpc_double_create(value);
+	xpc_dictionary_set_value(xdict, key, xotmp);
+	xpc_release(xotmp);
 }
 
 /* A7: public XPC API (SDK: xpc/xpc.h:2537, 2282). */
@@ -504,11 +523,18 @@ xpc_dictionary_create_reply(xpc_object_t original)
 		return (NULL);
 
 	/* The reply travels under the request's sequence id, which is how the
-	 * sender's xpc_connection_send_message_with_reply() matches it. */
+	 * sender's xpc_connection_send_message_with_reply() matches it.
+	 * SDK (xpc/xpc.h xpc_dictionary_create_reply): a second call on the
+	 * same dictionary returns NULL, and the reply dictionary itself
+	 * reports the remote connection (host probe C111 reply_once). */
+	xo_orig->xo_flags &= ~_XPC_EXPECTS_REPLY;
 	reply = xpc_dictionary_create(NULL, NULL, 0);
 	if (reply != NULL) {
 		reply->xo_flags |= _XPC_IS_REPLY;
 		reply->xo_wire_id = xo_orig->xo_wire_id;
+		if (xo_orig->xo_remote_conn != NULL)
+			reply->xo_remote_conn = xpc_retain(
+			    (xpc_object_t)xo_orig->xo_remote_conn);
 	}
 	return (reply);
 }
@@ -663,6 +689,7 @@ xpc_dictionary_set_bool(xpc_object_t xdict, const char *key, bool value)
 	xo = xdict;
 	xotmp = xpc_bool_create(value);
 	xpc_dictionary_set_value(xdict, key, xotmp);
+	xpc_release(xotmp);
 }
 
 void
@@ -673,6 +700,7 @@ xpc_dictionary_set_int64(xpc_object_t xdict, const char *key, int64_t value)
 	xo = xdict;
 	xotmp = xpc_int64_create(value);
 	xpc_dictionary_set_value(xdict, key, xotmp);
+	xpc_release(xotmp);
 }
 
 void
@@ -682,7 +710,8 @@ xpc_dictionary_set_uint64(xpc_object_t xdict, const char *key, uint64_t value)
 
 	xo = xdict;
 	xotmp = xpc_uint64_create(value);
-	xpc_dictionary_set_value(xdict, key, xotmp); 
+	xpc_dictionary_set_value(xdict, key, xotmp);
+	xpc_release(xotmp);
 }
 
 void
@@ -694,6 +723,8 @@ xpc_dictionary_set_string(xpc_object_t xdict, const char *key,
 	xo = xdict;
 	xotmp = xpc_string_create(value);
 	xpc_dictionary_set_value(xdict, key, xotmp);
+	if (xotmp != NULL)
+		xpc_release(xotmp);
 }
 
 /*

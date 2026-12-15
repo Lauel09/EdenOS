@@ -202,6 +202,7 @@ xpc_object_t
 xpc_null_create(void)
 {
 	xpc_u val;
+	memset(&val, 0, sizeof(val));
 	return _xpc_prim_create(_XPC_TYPE_NULL, val, 0);
 }
 
@@ -210,6 +211,7 @@ xpc_bool_create(bool value)
 {
 	xpc_u val;
 
+	memset(&val, 0, sizeof(val));
 	val.b = value;
 	return _xpc_prim_create(_XPC_TYPE_BOOL, val, 1);
 }
@@ -632,10 +634,12 @@ xpc_object_t
 xpc_copy(xpc_object_t obj)
 {
 	struct xpc_object *xo, *xotmp;
-	const void *newdata;
 
 	xo = obj;
 	switch (xo->xo_xpc_type) {
+		/* Host probe C111 copy_semantics/copy_exotic: immutable
+		 * value types (and endpoints) copy by retaining the same
+		 * object; only containers are deep-copied. */
 		case _XPC_TYPE_BOOL:
 		case _XPC_TYPE_INT64:
 		case _XPC_TYPE_UINT64:
@@ -643,17 +647,16 @@ xpc_copy(xpc_object_t obj)
 		case _XPC_TYPE_DOUBLE:
 		case _XPC_TYPE_NULL:
 		case _XPC_TYPE_UUID:
-		case _XPC_TYPE_ENDPOINT:
-			return _xpc_prim_create(xo->xo_xpc_type, xo->xo_u, 1);
-
 		case _XPC_TYPE_STRING:
-			return xpc_string_create(
-			    xpc_string_get_string_ptr(xo));
-
 		case _XPC_TYPE_DATA:
-			newdata = xpc_data_get_bytes_ptr(obj);
-			return (xpc_data_create(newdata,
-			    xpc_data_get_length(obj)));
+		case _XPC_TYPE_ENDPOINT:
+			return (xpc_retain(obj));
+
+		case _XPC_TYPE_FD:
+		case _XPC_TYPE_MACH_SEND:
+		case _XPC_TYPE_MACH_SEND_ONCE:
+		case _XPC_TYPE_MACH_RECV:
+			return _xpc_prim_create(xo->xo_xpc_type, xo->xo_u, 1);
 
 		case _XPC_TYPE_DICTIONARY:
 			xotmp = xpc_dictionary_create(NULL, NULL, 0);
@@ -676,15 +679,23 @@ xpc_copy(xpc_object_t obj)
 	return (0);
 }
 
+/* Host-pinned (C111 hashprobe): djb2 forward over the bytes, stopping
+ * at the first NUL byte; a NULL buffer hashes to 0. Both supported
+ * arches are little-endian, matching the host byte order. */
 static size_t
 xpc_data_hash(const uint8_t *data, size_t length)
 {
-    size_t hash = 5381;
+	size_t hash = 5381;
+	size_t i;
 
-    while (length--)
-        hash = ((hash << 5) + hash) + data[length];
-
-    return (hash);
+	if (data == NULL)
+		return (0);
+	for (i = 0; i < length; i++) {
+		if (data[i] == 0)
+			break;
+		hash = hash * 33 + data[i];
+	}
+	return (hash);
 }
 
 size_t
@@ -696,9 +707,25 @@ xpc_hash(xpc_object_t obj)
 	xo = obj;
 	switch (xo->xo_xpc_type) {
 	case _XPC_TYPE_BOOL:
+		return (xpc_data_hash((const uint8_t *)&xo->xo_bool, 1));
+
 	case _XPC_TYPE_INT64:
-	case _XPC_TYPE_UINT64:
 	case _XPC_TYPE_DATE:
+		return (xpc_data_hash((const uint8_t *)&xo->xo_int,
+		    sizeof(xo->xo_int)));
+
+	case _XPC_TYPE_UINT64:
+		return (xpc_data_hash((const uint8_t *)&xo->xo_uint,
+		    sizeof(xo->xo_uint)));
+
+	case _XPC_TYPE_DOUBLE:
+		return (xpc_data_hash((const uint8_t *)&xo->xo_d,
+		    sizeof(xo->xo_d)));
+
+	case _XPC_TYPE_UUID:
+		return (xpc_data_hash((const uint8_t *)xo->xo_uuid,
+		    sizeof(xo->xo_uuid)));
+
 	case _XPC_TYPE_ENDPOINT:
 		return ((size_t)xo->xo_u.ui);
 
