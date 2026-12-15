@@ -264,10 +264,8 @@ static unsigned _EdenMacStyle(const CGFontRef cgFont) {
     return style;
 }
 
-CTFontSymbolicTraits CTFontGetSymbolicTraits(CTFontRef font) {
-    KTFont *kt = (KTFont *)font;
-    if (kt == NULL) return 0;
-    CGFontRef cg = [kt cgFont];
+CTFontSymbolicTraits _EdenSymbolicTraitsForCGFont(CGFontRef cg) {
+    if (cg == NULL) return 0;
     unsigned short weight = 400, fsSelection = 0, familyClass = 0;
     _EdenOS2(cg, &weight, NULL, &fsSelection, &familyClass, NULL);
     CTFontSymbolicTraits traits = (CTFontSymbolicTraits)((familyClass >> 8) << 28);
@@ -277,6 +275,12 @@ CTFontSymbolicTraits CTFontGetSymbolicTraits(CTFontRef font) {
     return traits;
 }
 
+CTFontSymbolicTraits CTFontGetSymbolicTraits(CTFontRef font) {
+    KTFont *kt = (KTFont *)font;
+    if (kt == NULL) return 0;
+    return _EdenSymbolicTraitsForCGFont([kt cgFont]);
+}
+
 /* Normalized weight trait, measured on the host per OS/2 weight class. */
 static double _EdenWeightTrait(unsigned weight) {
     static const struct { unsigned weight; double value; } table[] = {
@@ -284,15 +288,15 @@ static double _EdenWeightTrait(unsigned weight) {
         { 500, 0.2 }, { 600, 0.3 }, { 700, 0.4 }, { 800, 0.6 }, { 900, 0.8 }, { 1000, 1.0 },
     };
     const int count = sizeof(table) / sizeof(table[0]);
-    if (weight <= table[0].weight) return table[0].value;
+    if (weight <= table[0].weight) return (double)(float)table[0].value;
     for (int i = 1; i < count; i++) {
         if (weight <= table[i].weight) {
             double span = (double)(table[i].weight - table[i - 1].weight);
             double t = (weight - table[i - 1].weight) / span;
-            return table[i - 1].value + t * (table[i].value - table[i - 1].value);
+            return (double)(float)(table[i - 1].value + t * (table[i].value - table[i - 1].value));
         }
     }
-    return table[count - 1].value;
+    return (double)(float)table[count - 1].value;
 }
 
 CFDictionaryRef CTFontCopyTraits(CTFontRef font) {
@@ -311,6 +315,55 @@ CFDictionaryRef CTFontCopyTraits(CTFontRef font) {
         [NSNumber numberWithDouble:slant], (id)kCTFontSlantTrait,
         nil];
     return (CFDictionaryRef)[traits retain];
+}
+
+/* Host-measured: GetWeight/GetWidth return the same normalized values as the
+   kCTFontWeightTrait/kCTFontWidthTrait entries of CTFontCopyTraits. */
+CGFloat CTFontGetWeight(CTFontRef font) {
+    CFDictionaryRef traits = CTFontCopyTraits(font);
+    if (traits == NULL) return 0;
+    NSNumber *weight = (NSNumber *)CFDictionaryGetValue(traits, kCTFontWeightTrait);
+    CGFloat value = weight ? (CGFloat)[weight doubleValue] : 0;
+    CFRelease(traits);
+    return value;
+}
+
+CGFloat CTFontGetWidth(CTFontRef font) {
+    CFDictionaryRef traits = CTFontCopyTraits(font);
+    if (traits == NULL) return 0;
+    NSNumber *width = (NSNumber *)CFDictionaryGetValue(traits, kCTFontWidthTrait);
+    CGFloat value = width ? (CGFloat)[width doubleValue] : 0;
+    CFRelease(traits);
+    return value;
+}
+
+CFStringRef CTFontCopyStringForGlyph(CTFontRef font, CGGlyph glyph) {
+    KTFont *kt = (KTFont *)font;
+    if (kt == NULL) return CFStringCreateWithCharacters(NULL, NULL, 0);
+    return [kt copyStringForGlyph:glyph];
+}
+
+/* Host-measured: the largest advance over every glyph of the font. */
+CGFloat CTFontGetMaximumAdvance(CTFontRef font) {
+    KTFont *kt = (KTFont *)font;
+    if (kt == NULL) return 0;
+    unsigned count = [kt numberOfGlyphs];
+    if (count == 0) return 0;
+    CGGlyph *glyphs = malloc(count * sizeof(CGGlyph));
+    CGSize *advances = malloc(count * sizeof(CGSize));
+    if (glyphs == NULL || advances == NULL) { free(glyphs); free(advances); return 0; }
+    for (unsigned i = 0; i < count; i++) glyphs[i] = (CGGlyph)i;
+    [kt getAdvancements:advances forGlyphs:glyphs count:count];
+    CGFloat maximum = 0;
+    for (unsigned i = 0; i < count; i++) if (advances[i].width > maximum) maximum = advances[i].width;
+    free(glyphs); free(advances);
+    return maximum;
+}
+
+CFStringRef CTFontGetTextStyle(CTFontRef font) {
+    KTFont *kt = (KTFont *)font;
+    if (kt == NULL) return NULL;
+    return (CFStringRef)[kt uiUsage];
 }
 
 /* ---- creation ---- */
@@ -370,6 +423,8 @@ CTFontRef CTFontCreateWithFontDescriptorAndOptions(CTFontDescriptorRef descripto
     }
     id variation = [desc attributeForKey:kCTFontVariationAttribute];
     if (font != NULL && [variation isKindOfClass:[NSDictionary class]]) [(KTFont *)font setVariation:variation];
+    id usage = [desc attributeForKey:kCTFontDescriptorTextStyleAttribute];
+    if (font != NULL && [usage isKindOfClass:[NSString class]]) [(KTFont *)font setUIUsage:usage];
     return font;
 }
 
@@ -442,6 +497,8 @@ CTFontDescriptorRef CTFontCopyFontDescriptor(CTFontRef font) {
     [attrs setObject:[NSNumber numberWithDouble:CTFontGetSize(font)] forKey:(id)kCTFontSizeAttribute];
     NSDictionary *variation = [kt variation];
     if ([variation isKindOfClass:[NSDictionary class]]) [attrs setObject:variation forKey:(id)kCTFontVariationAttribute];
+    NSString *usage = [kt uiUsage];
+    if (usage) [attrs setObject:usage forKey:(id)kCTFontDescriptorTextStyleAttribute];
     _EdenCTFontDescriptor *result = [[_EdenCTFontDescriptor alloc] initWithAttributes:(CFDictionaryRef)attrs];
     [result setSourceCGFont:[kt cgFont]];
     return (CTFontDescriptorRef)result;
@@ -1611,3 +1668,215 @@ bool CTFontHasFeatureSettingWithTypeAndSelector(CTFontRef font, uint32_t feature
 uint32_t CTGetCoreTextVersion(void) {
     return 0x000d0000;
 }
+
+const CFStringRef kCTFontAssetFontInfoKey = (CFStringRef)@"FontInfo4";
+const CFStringRef kCTFontAssetType = (CFStringRef)@"com.apple.MobileAsset.Font8";
+const CFStringRef kCTFontCSSFamilyCursive = (CFStringRef)@"cursive";
+const CFStringRef kCTFontCSSFamilyEmoji = (CFStringRef)@"emoji";
+const CFStringRef kCTFontCSSFamilyFangSong = (CFStringRef)@"fangsong";
+const CFStringRef kCTFontCSSFamilyFantasy = (CFStringRef)@"fantasy";
+const CFStringRef kCTFontCSSFamilyMonospace = (CFStringRef)@"monospace";
+const CFStringRef kCTFontCSSFamilyMonospaceUI = (CFStringRef)@"ui-monospace";
+const CFStringRef kCTFontCSSFamilyRoundedUI = (CFStringRef)@"ui-rounded";
+const CFStringRef kCTFontCSSFamilySansSerif = (CFStringRef)@"sans-serif";
+const CFStringRef kCTFontCSSFamilySerif = (CFStringRef)@"serif";
+const CFStringRef kCTFontCSSFamilySerifUI = (CFStringRef)@"ui-serif";
+const CFStringRef kCTFontCSSFamilySystemUI = (CFStringRef)@"system-ui";
+const CFStringRef kCTFontCSSWeightAttribute = (CFStringRef)@"CTFontCSSWeightAttribute";
+const CFStringRef kCTFontCSSWidthAttribute = (CFStringRef)@"CTFontCSSWidthAttribute";
+const CFStringRef kCTFontCacheGlyphImagesAttribute = (CFStringRef)@"CTFontCacheGlyphImagesAttribute";
+const CFStringRef kCTFontCodableVariationAttribute = (CFStringRef)@"NSCTFontCodableVariationAttribute";
+const CFStringRef kCTFontCompatibleFullNameKey = (CFStringRef)@"CTFontCompatibleFullName";
+const CFStringRef kCTFontComponentListAttribute = (CFStringRef)@"NSCTFontComponentListAttribute";
+const CGFloat kCTFontDefaultWeights[9] = { (CGFloat)(float)(-0.8), (CGFloat)(float)(-0.6), (CGFloat)(float)(-0.4), 0, (CGFloat)(float)(0.23), (CGFloat)(float)(0.3), (CGFloat)(float)(0.4), (CGFloat)(float)(0.56), (CGFloat)(float)(0.62) };
+const CFStringRef kCTFontDescriptorMatchingCancelDownloadHandler = (CFStringRef)@"CTFontDescriptorMatchingCancelDownloadHandler";
+const CFStringRef kCTFontDescriptorMatchingEstimatedSecondsRemaining = (CFStringRef)@"CTFontDescriptorMatchingEstimatedSecondsRemaining";
+const CFStringRef kCTFontDescriptorMatchingLocalizedDescription = (CFStringRef)@"CTFontDescriptorMatchingLocalizedDescription";
+const CFStringRef kCTFontDescriptorMatchingLocalizedFamilyName = (CFStringRef)@"CTFontDescriptorMatchingLocalizedFamilyName";
+const CFStringRef kCTFontDescriptorMatchingProcessedAssetCount = (CFStringRef)@"CTFontDescriptorMatchingProcessedAssetCount";
+const CFStringRef kCTFontDescriptorMatchingTotalAssetCount = (CFStringRef)@"CTFontDescriptorMatchingTotalAssetCount";
+const CFStringRef kCTFontDescriptorTextStyleAttribute = (CFStringRef)@"NSCTFontUIUsageAttribute";
+const CFStringRef kCTFontDescriptorTextStyleBlack = (CFStringRef)@"CTFontBlackUsage";
+const CFStringRef kCTFontDescriptorTextStyleBlackItalic = (CFStringRef)@"CTFontBlackItalicUsage";
+const CFStringRef kCTFontDescriptorTextStyleBold = (CFStringRef)@"CTFontBoldUsage";
+const CFStringRef kCTFontDescriptorTextStyleBoldItalic = (CFStringRef)@"CTFontBoldItalicUsage";
+const CFStringRef kCTFontDescriptorTextStyleEmphasized = (CFStringRef)@"CTFontEmphasizedUsage";
+const CFStringRef kCTFontDescriptorTextStyleEmphasizedOblique = (CFStringRef)@"CTFontEmphasizedObliqueUsage";
+const CFStringRef kCTFontDescriptorTextStyleHeavy = (CFStringRef)@"CTFontHeavyUsage";
+const CFStringRef kCTFontDescriptorTextStyleHeavyItalic = (CFStringRef)@"CTFontHeavyItalicUsage";
+const CFStringRef kCTFontDescriptorTextStyleLight = (CFStringRef)@"CTFontLightUsage";
+const CFStringRef kCTFontDescriptorTextStyleLightItalic = (CFStringRef)@"CTFontLightItalicUsage";
+const CFStringRef kCTFontDescriptorTextStyleMedium = (CFStringRef)@"CTFontMediumUsage";
+const CFStringRef kCTFontDescriptorTextStyleMediumItalic = (CFStringRef)@"CTFontMediumItalicUsage";
+const CFStringRef kCTFontDescriptorTextStyleOblique = (CFStringRef)@"CTFontObliqueUsage";
+const CFStringRef kCTFontDescriptorTextStyleRegular = (CFStringRef)@"CTFontRegularUsage";
+const CFStringRef kCTFontDescriptorTextStyleSemibold = (CFStringRef)@"CTFontDemiUsage";
+const CFStringRef kCTFontDescriptorTextStyleSemiboldItalic = (CFStringRef)@"CTFontDemiItalicUsage";
+const CFStringRef kCTFontDescriptorTextStyleThin = (CFStringRef)@"CTFontThinUsage";
+const CFStringRef kCTFontDescriptorTextStyleThinAlways = (CFStringRef)@"CTFontTextStyleThin";
+const CFStringRef kCTFontDescriptorTextStyleThinItalic = (CFStringRef)@"CTFontThinItalicUsage";
+const CFStringRef kCTFontDescriptorTextStyleUltraLight = (CFStringRef)@"CTFontUltraLightUsage";
+const CFStringRef kCTFontDescriptorTextStyleUltraLightAlways = (CFStringRef)@"CTFontTextStyleUltraLight";
+const CFStringRef kCTFontDescriptorTextStyleUltraLightItalic = (CFStringRef)@"CTFontUltraLightItalicUsage";
+const CFStringRef kCTFontDownloadableStubAttribute = (CFStringRef)@"CTFontDownloadableStubAttribute";
+const CFStringRef kCTFontEmojiMLUpscalingTimeoutAttribute = (CFStringRef)@"CTFontEmojiMLUpscalingTimeoutAttribute";
+const CFStringRef kCTFontFallbackOptionAttribute = (CFStringRef)@"NSCTFontFallbackOptionAttribute";
+const CFStringRef kCTFontFeatureSampleTextNameIDKey = (CFStringRef)@"CTFontFeatureSampleTextNameID";
+const CFStringRef kCTFontFeatureSelectorNameIDKey = (CFStringRef)@"CTFeatureSelectorNameID";
+const CFStringRef kCTFontFeatureTooltipTextNameIDKey = (CFStringRef)@"CTFontFeatureTooltipTextNameID";
+const CFStringRef kCTFontFeatureTypeNameIDKey = (CFStringRef)@"CTFeatureTypeNameID";
+const CFStringRef kCTFontGradeTrait = (CFStringRef)@"NSCTFontGradeTrait";
+const CFStringRef kCTFontIgnoreLegibilityWeightAttribute = (CFStringRef)@"CTFontIgnoreLegibilityWeightAttribute";
+const CFStringRef kCTFontIgnoreScriptAnalysisAttribute = (CFStringRef)@"CTFontIgnoreScriptAnalysisAttribute";
+const CFStringRef kCTFontLanguageAwareLineHeightRatioAttribute = (CFStringRef)@"CTFontLanguageAwareLineHeightRatioAttribute";
+const CFStringRef kCTFontLegibilityWeightAttribute = (CFStringRef)@"CTFontLegibilityWeightAttribute";
+const CFStringRef kCTFontLineSpacingOverrideAttribute = (CFStringRef)@"CTFontLineSpacingOverrideAttribute";
+const CFStringRef kCTFontPostScriptNameAttribute = (CFStringRef)@"NSCTFontPostScriptNameAttribute";
+const CFStringRef kCTFontQuickdrawEncodingKey = (CFStringRef)@"NSCTFontQuickdrawFamilyEncoding";
+const CFStringRef kCTFontQuickdrawFamilyIdentifierKey = (CFStringRef)@"NSCTFontQuickdrawFamilyIdentifier";
+const CFStringRef kCTFontQuickdrawFamilyNameKey = (CFStringRef)@"NSCTFontQuickdrawFamilyName";
+const CFStringRef kCTFontQuickdrawStyleKey = (CFStringRef)@"NSCTFontQuickdrawFamilyStyle";
+const CFStringRef kCTFontReferenceURLAttribute = (CFStringRef)@"NSCTFontReferenceURLAttribute";
+const CFStringRef kCTFontRegistrationUserInfoAttribute = (CFStringRef)@"CTFontRegistrationUserInfoAttribute";
+const CFStringRef kCTFontSearchDomainAttribute = (CFStringRef)@"NSCTFontDomainAttribute";
+const CFStringRef kCTFontShapingGlyphsAttribute = (CFStringRef)@"CTFontShapingGlyphsAttribute";
+const CFStringRef kCTFontSizeCategoryAttribute = (CFStringRef)@"NSCTFontSizeCategoryAttribute";
+const CFStringRef kCTFontSystemAlternate = (CFStringRef)@"CTFontSystemUIAlternateRegular";
+const CFStringRef kCTFontSystemAlternateBlack = (CFStringRef)@"CTFontSystemUIAlternateBlack";
+const CFStringRef kCTFontSystemAlternateBlackItalic = (CFStringRef)@"CTFontSystemUIAlternateBlackItalic";
+const CFStringRef kCTFontSystemAlternateBold = (CFStringRef)@"CTFontSystemUIAlternateBold";
+const CFStringRef kCTFontSystemAlternateBoldItalic = (CFStringRef)@"CTFontSystemUIAlternateBoldItalic";
+const CFStringRef kCTFontSystemAlternateDemi = (CFStringRef)@"CTFontSystemUIAlternateSemiBold";
+const CFStringRef kCTFontSystemAlternateDemiItalic = (CFStringRef)@"CTFontSystemUIAlternateSemiBoldItalic";
+const CFStringRef kCTFontSystemAlternateHeavy = (CFStringRef)@"CTFontSystemUIAlternateHeavy";
+const CFStringRef kCTFontSystemAlternateHeavyItalic = (CFStringRef)@"CTFontSystemUIAlternateHeavyItalic";
+const CFStringRef kCTFontSystemAlternateItalic = (CFStringRef)@"CTFontSystemUIAlternateItalic";
+const CFStringRef kCTFontSystemAlternateLight = (CFStringRef)@"CTFontSystemUIAlternateLight";
+const CFStringRef kCTFontSystemAlternateLightItalic = (CFStringRef)@"CTFontSystemUIAlternateLightItalic";
+const CFStringRef kCTFontSystemAlternateMedium = (CFStringRef)@"CTFontSystemUIAlternateMedium";
+const CFStringRef kCTFontSystemAlternateMediumItalic = (CFStringRef)@"CTFontSystemUIAlternateMediumItalic";
+const CFStringRef kCTFontSystemAlternateThin = (CFStringRef)@"CTFontSystemUIAlternateThin";
+const CFStringRef kCTFontSystemAlternateThinItalic = (CFStringRef)@"CTFontSystemUIAlternateThinItalic";
+const CFStringRef kCTFontSystemAlternateUltraLight = (CFStringRef)@"CTFontSystemUIAlternateUltraLight";
+const CFStringRef kCTFontSystemAlternateUltraLightItalic = (CFStringRef)@"CTFontSystemUIAlternateUltraLightItalic";
+const CFStringRef kCTFontSystemCondensed = (CFStringRef)@"CTFontSystemUICondensedRegular";
+const CFStringRef kCTFontSystemCondensedBlack = (CFStringRef)@"CTFontSystemUICondensedBlack";
+const CFStringRef kCTFontSystemCondensedBold = (CFStringRef)@"CTFontSystemUICondensedBold";
+const CFStringRef kCTFontSystemCondensedDemi = (CFStringRef)@"CTFontSystemUICondensedSemiBold";
+const CFStringRef kCTFontSystemCondensedHeavy = (CFStringRef)@"CTFontSystemUICondensedHeavy";
+const CFStringRef kCTFontSystemCondensedLight = (CFStringRef)@"CTFontSystemUICondensedLight";
+const CFStringRef kCTFontSystemCondensedMedium = (CFStringRef)@"CTFontSystemUICondensedMedium";
+const CFStringRef kCTFontSystemCondensedThin = (CFStringRef)@"CTFontSystemUICondensedThin";
+const CFStringRef kCTFontSystemCondensedUltraLight = (CFStringRef)@"CTFontSystemUICondensedUltraLight";
+const CFStringRef kCTFontSystemCore = (CFStringRef)@"CTFontSystemUICoreRegular";
+const CFStringRef kCTFontSystemCoreBlack = (CFStringRef)@"CTFontSystemUICoreBlack";
+const CFStringRef kCTFontSystemCoreBlackItalic = (CFStringRef)@"CTFontSystemUICoreBlackItalic";
+const CFStringRef kCTFontSystemCoreBold = (CFStringRef)@"CTFontSystemUICoreBold";
+const CFStringRef kCTFontSystemCoreBoldItalic = (CFStringRef)@"CTFontSystemUICoreBoldItalic";
+const CFStringRef kCTFontSystemCoreCondensed = (CFStringRef)@"CTFontSystemUICoreCondensedRegular";
+const CFStringRef kCTFontSystemCoreCondensedBlack = (CFStringRef)@"CTFontSystemUICoreCondensedBlack";
+const CFStringRef kCTFontSystemCoreCondensedBold = (CFStringRef)@"CTFontSystemUICoreCondensedBold";
+const CFStringRef kCTFontSystemCoreCondensedDemi = (CFStringRef)@"CTFontSystemUICoreCondensedSemiBold";
+const CFStringRef kCTFontSystemCoreCondensedHeavy = (CFStringRef)@"CTFontSystemUICoreCondensedHeavy";
+const CFStringRef kCTFontSystemCoreCondensedLight = (CFStringRef)@"CTFontSystemUICoreCondensedLight";
+const CFStringRef kCTFontSystemCoreCondensedMedium = (CFStringRef)@"CTFontSystemUICoreCondensedMedium";
+const CFStringRef kCTFontSystemCoreCondensedThin = (CFStringRef)@"CTFontSystemUICoreCondensedThin";
+const CFStringRef kCTFontSystemCoreCondensedUltraLight = (CFStringRef)@"CTFontSystemUICoreCondensedUltraLight";
+const CFStringRef kCTFontSystemCoreDemi = (CFStringRef)@"CTFontSystemUICoreSemiBold";
+const CFStringRef kCTFontSystemCoreDemiItalic = (CFStringRef)@"CTFontSystemUICoreSemiBoldItalic";
+const CFStringRef kCTFontSystemCoreHeavy = (CFStringRef)@"CTFontSystemUICoreHeavy";
+const CFStringRef kCTFontSystemCoreHeavyItalic = (CFStringRef)@"CTFontSystemUICoreHeavyItalic";
+const CFStringRef kCTFontSystemCoreItalic = (CFStringRef)@"CTFontSystemUICoreItalic";
+const CFStringRef kCTFontSystemCoreLight = (CFStringRef)@"CTFontSystemUICoreLight";
+const CFStringRef kCTFontSystemCoreLightItalic = (CFStringRef)@"CTFontSystemUICoreLightItalic";
+const CFStringRef kCTFontSystemCoreMedium = (CFStringRef)@"CTFontSystemUICoreMedium";
+const CFStringRef kCTFontSystemCoreMediumItalic = (CFStringRef)@"CTFontSystemUICoreMediumItalic";
+const CFStringRef kCTFontSystemCoreThin = (CFStringRef)@"CTFontSystemUICoreThin";
+const CFStringRef kCTFontSystemCoreThinItalic = (CFStringRef)@"CTFontSystemUICoreThinItalic";
+const CFStringRef kCTFontSystemCoreUltraLight = (CFStringRef)@"CTFontSystemUICoreUltraLight";
+const CFStringRef kCTFontSystemCoreUltraLightItalic = (CFStringRef)@"CTFontSystemUICoreUltraLightItalic";
+const CFStringRef kCTFontSystemPreferredSizeBold = (CFStringRef)@"UICTFontTextStylePreferredSizeBold";
+const CFStringRef kCTFontSystemPreferredSizeRegular = (CFStringRef)@"UICTFontTextStylePreferredSizeRegular";
+const CFStringRef kCTFontTargetEnvironmentAttribute = (CFStringRef)@"NSCTFontTargetEnvironmentAttribute";
+const CFStringRef kCTFontTextStylePlatformAttribute = (CFStringRef)@"NSCTFontTextStylePlatformAttribute";
+const CFStringRef kCTFontTextStyleTraitsAttribute = (CFStringRef)@"NSCTFontTextStyleTraitsAttribute";
+const CFStringRef kCTFontTrackAttribute = (CFStringRef)@"NSCTFontTrackAttribute";
+const CFStringRef kCTFontUIFontDesignCompact = (CFStringRef)@"NSCTFontUIFontDesignCompact";
+const CFStringRef kCTFontUIFontDesignCompactRounded = (CFStringRef)@"NSCTFontUIFontDesignCompactRounded";
+const CFStringRef kCTFontUIFontDesignCompactSoft = (CFStringRef)@"NSCTFontUIFontDesignCompactSoft";
+const CFStringRef kCTFontUIFontDesignCore = (CFStringRef)@"NSCTFontUIFontDesignCore";
+const CFStringRef kCTFontUIFontDesignSoft = (CFStringRef)@"NSCTFontUIFontDesignSoft";
+const CFStringRef kCTFontUnscaledTrackingAttribute = (CFStringRef)@"NSCTFontUnscaledTrackingAttribute";
+const CFStringRef kCTFontUserInstalledAttribute = (CFStringRef)@"NSCTFontUserInstalledAttribute";
+const CFStringRef kCTFontValidationActivationInfo = (CFStringRef)@"activationinfo";
+const CFStringRef kCTFontValidationFontMD5 = (CFStringRef)@"md5";
+const CFStringRef kCTFontValidationOptionActivationInfoKeep = (CFStringRef)@"activationinforetain";
+const CFStringRef kCTFontValidationOptionDynamicActivationInfo = (CFStringRef)@"getactivationinto";
+const CFStringRef kCTFontValidationOptionDynamicGlyphTests = (CFStringRef)@"performglyphtests";
+const CFStringRef kCTFontValidationOptionFontSummaryOnly = (CFStringRef)@"fontsummary";
+const CFStringRef kCTFontValidationOptionGenerateFontChecksum = (CFStringRef)@"generatechecksum";
+const CFStringRef kCTFontValidationOptionIgnoreDumpFiles = (CFStringRef)@"ignoredumpfiles";
+const CFStringRef kCTFontValidationOptionIgnoreErrors = (CFStringRef)@"ignoreerrors";
+const CFStringRef kCTFontValidationOptionRulesList = (CFStringRef)@"ruleslist";
+const CFStringRef kCTFontValidationOptionRunDynamic = (CFStringRef)@"dynamic";
+const CFStringRef kCTFontValidationOptionSkipDuplicateFontCheck = (CFStringRef)@"skipduplicates";
+const CFStringRef kCTFontValidationOverallResult = (CFStringRef)@"overallresult";
+const CFStringRef kCTFontValidationPostScriptName = (CFStringRef)@"fontname";
+const CFStringRef kCTFontValidationResults = (CFStringRef)@"results";
+const CFStringRef kCTFontValidationRuleAuthor = (CFStringRef)@"author";
+const CFStringRef kCTFontValidationRuleComponents = (CFStringRef)@"components";
+const CFStringRef kCTFontValidationRuleCoverage = (CFStringRef)@"coverage";
+const CFStringRef kCTFontValidationRuleDescription = (CFStringRef)@"testdescription";
+const CFStringRef kCTFontValidationRuleFormat = (CFStringRef)@"format";
+const CFStringRef kCTFontValidationRuleName = (CFStringRef)@"testname";
+const CFStringRef kCTFontValidationRulePriority = (CFStringRef)@"priority";
+const CFStringRef kCTFontValidationRuleResult = (CFStringRef)@"result";
+const CFStringRef kCTFontValidationRuleSeverity = (CFStringRef)@"severity";
+const CFStringRef kCTFontValidationRuleVersion = (CFStringRef)@"version";
+const CFStringRef kCTFontValidationTestsFailed = (CFStringRef)@"fail";
+const CFStringRef kCTFontValidationTestsPassed = (CFStringRef)@"pass";
+const CFStringRef kCTFontValidationTestsRun = (CFStringRef)@"run";
+const CFStringRef kCTFontValidationTestsWarned = (CFStringRef)@"warn";
+const CGFloat kCTFontWidthExtraCondensed = -0.3;
+const CFStringRef kCTFontWildcardNameMatchAttribute = (CFStringRef)@"CTFontWildcardNameMatchAttribute";
+const CFStringRef kCTFontWildcardNameMatchKeyName = (CFStringRef)@"CTFontWildcardNameMatchKeyName";
+const CFStringRef kCTFontWildcardNameMatchKeyString = (CFStringRef)@"CTFontWildcardNameMatchKeyString";
+const CFStringRef kCTFontWildcardNameMatchKeyType = (CFStringRef)@"CTFontWildcardNameMatchKeyType";
+const CFStringRef kCTUIFontTextStyleBody = (CFStringRef)@"UICTFontTextStyleBody";
+const CFStringRef kCTUIFontTextStyleCallout = (CFStringRef)@"UICTFontTextStyleCallout";
+const CFStringRef kCTUIFontTextStyleCaption1 = (CFStringRef)@"UICTFontTextStyleCaption1";
+const CFStringRef kCTUIFontTextStyleCaption2 = (CFStringRef)@"UICTFontTextStyleCaption2";
+const CFStringRef kCTUIFontTextStyleCaption3 = (CFStringRef)@"UICTFontTextStyleCaption3";
+const CFStringRef kCTUIFontTextStyleEmphasizedBody = (CFStringRef)@"UICTFontTextStyleEmphasizedBody";
+const CFStringRef kCTUIFontTextStyleEmphasizedExtraLargeTitle = (CFStringRef)@"UICTFontTextStyleEmphasizedExtraLargeTitle";
+const CFStringRef kCTUIFontTextStyleEmphasizedExtraLargeTitle2 = (CFStringRef)@"UICTFontTextStyleEmphasizedExtraLargeTitle2";
+const CFStringRef kCTUIFontTextStyleExtraLargeTitle = (CFStringRef)@"UICTFontTextStyleExtraLargeTitle";
+const CFStringRef kCTUIFontTextStyleExtraLargeTitle2 = (CFStringRef)@"UICTFontTextStyleExtraLargeTitle2";
+const CFStringRef kCTUIFontTextStyleFootnote = (CFStringRef)@"UICTFontTextStyleFootnote";
+const CFStringRef kCTUIFontTextStyleFootnote1 = (CFStringRef)@"UICTFontTextStyleFootnote";
+const CFStringRef kCTUIFontTextStyleFootnote2 = (CFStringRef)@"UICTFontTextStyleFootnote2";
+const CFStringRef kCTUIFontTextStyleHeadline = (CFStringRef)@"UICTFontTextStyleHeadline";
+const CFStringRef kCTUIFontTextStyleHeadline1 = (CFStringRef)@"UICTFontTextStyleHeadline1";
+const CFStringRef kCTUIFontTextStyleHeadline2 = (CFStringRef)@"UICTFontTextStyleHeadline2";
+const CFStringRef kCTUIFontTextStyleHeadline3 = (CFStringRef)@"UICTFontTextStyleHeadline3";
+const CFStringRef kCTUIFontTextStyleItalicBody = (CFStringRef)@"UICTFontTextStyleItalicBody";
+const CFStringRef kCTUIFontTextStyleSection1 = (CFStringRef)@"UICTFontTextStyleSection1";
+const CFStringRef kCTUIFontTextStyleSection2 = (CFStringRef)@"UICTFontTextStyleSection2";
+const CFStringRef kCTUIFontTextStyleSection3 = (CFStringRef)@"UICTFontTextStyleSection3";
+const CFStringRef kCTUIFontTextStyleShortBody = (CFStringRef)@"UICTFontTextStyleShortBody";
+const CFStringRef kCTUIFontTextStyleShortCaption1 = (CFStringRef)@"UICTFontTextStyleShortCaption1";
+const CFStringRef kCTUIFontTextStyleShortFootnote = (CFStringRef)@"UICTFontTextStyleShortFootnote";
+const CFStringRef kCTUIFontTextStyleShortHeadline = (CFStringRef)@"UICTFontTextStyleShortHeadline";
+const CFStringRef kCTUIFontTextStyleShortSubhead = (CFStringRef)@"UICTFontTextStyleShortSubhead";
+const CFStringRef kCTUIFontTextStyleSubhead = (CFStringRef)@"UICTFontTextStyleSubhead";
+const CFStringRef kCTUIFontTextStyleSubhead1 = (CFStringRef)@"UICTFontTextStyleSubhead1";
+const CFStringRef kCTUIFontTextStyleSubhead2 = (CFStringRef)@"UICTFontTextStyleSubhead2";
+const CFStringRef kCTUIFontTextStyleSubtitle1 = (CFStringRef)@"UICTFontTextStyleSubtitle1";
+const CFStringRef kCTUIFontTextStyleSubtitle2 = (CFStringRef)@"UICTFontTextStyleSubtitle2";
+const CFStringRef kCTUIFontTextStyleSubtitle3 = (CFStringRef)@"UICTFontTextStyleSubtitle3";
+const CFStringRef kCTUIFontTextStyleTallBody = (CFStringRef)@"UICTFontTextStyleTallBody";
+const CFStringRef kCTUIFontTextStyleTitle0 = (CFStringRef)@"UICTFontTextStyleTitle0";
+const CFStringRef kCTUIFontTextStyleTitle1 = (CFStringRef)@"UICTFontTextStyleTitle1";
+const CFStringRef kCTUIFontTextStyleTitle2 = (CFStringRef)@"UICTFontTextStyleTitle2";
+const CFStringRef kCTUIFontTextStyleTitle3 = (CFStringRef)@"UICTFontTextStyleTitle3";
+const CFStringRef kCTUIFontTextStyleTitle4 = (CFStringRef)@"UICTFontTextStyleTitle4";

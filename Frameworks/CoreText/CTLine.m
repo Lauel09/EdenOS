@@ -864,6 +864,10 @@ size_t CTRunGetGlyphCount(CTRunRef runRef) {
     _EdenCTRun *run = (_EdenCTRun *)runRef;
     return run ? run->_glyphCount : 0;
 }
+CTFontRef CTRunGetFont(CTRunRef runRef) {
+    _EdenCTRun *run = (_EdenCTRun *)runRef;
+    return run ? run->_font : NULL;
+}
 CFRange CTRunGetStringRange(CTRunRef runRef) {
     _EdenCTRun *run = (_EdenCTRun *)runRef;
     return run ? run->_range : CFRangeMake(0, 0);

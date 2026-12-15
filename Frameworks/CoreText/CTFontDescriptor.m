@@ -283,3 +283,19 @@ CFTypeRef CTFontDescriptorCopyLocalizedAttribute(CTFontDescriptorRef descriptor,
     if (language) *language = value ? (CFStringRef)[@"en" retain] : NULL;
     return value;
 }
+
+CTFontSymbolicTraits CTFontDescriptorGetSymbolicTraits(CTFontDescriptorRef descriptor) {
+    _EdenCTFontDescriptor *desc = (_EdenCTFontDescriptor *)descriptor;
+    if (desc == NULL) return 0;
+    id traits = [desc attributeForKey:kCTFontTraitsAttribute];
+    if ([traits isKindOfClass:[NSDictionary class]]) {
+        id symbolic = [(NSDictionary *)traits objectForKey:(id)kCTFontSymbolicTrait];
+        if ([symbolic isKindOfClass:[NSNumber class]])
+            return (CTFontSymbolicTraits)[symbolic unsignedIntValue];
+    }
+    CTFontRef font = CTFontCreateWithFontDescriptor(descriptor, 0, NULL);
+    if (font == NULL) return 0;
+    CTFontSymbolicTraits result = CTFontGetSymbolicTraits(font);
+    CFRelease(font);
+    return result;
+}

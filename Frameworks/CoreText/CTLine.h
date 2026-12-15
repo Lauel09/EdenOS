@@ -19,6 +19,7 @@ CORETEXT_EXPORT CTLineRef CTLineRetain(CTLineRef line);
 CORETEXT_EXPORT void CTLineRelease(CTLineRef line);
 
 CORETEXT_EXPORT size_t CTRunGetGlyphCount(CTRunRef run);
+CORETEXT_EXPORT CTFontRef CTRunGetFont(CTRunRef run);
 CORETEXT_EXPORT CFRange CTRunGetStringRange(CTRunRef run);
 CORETEXT_EXPORT CFDictionaryRef CTRunGetAttributes(CTRunRef run);
 CORETEXT_EXPORT CTRunRef CTRunRetain(CTRunRef run);

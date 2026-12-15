@@ -346,3 +346,6 @@ CFArrayRef CTFontCollectionCopyFontAttributes(CTFontCollectionRef collection, CF
     (void)options;
     return dicts;
 }
+
+const CFStringRef kCTFontCollectionIncludeInvisibleFontsOption = (CFStringRef)@"NSCTFontCollectionIncludeInvisibleFontsOption";
+const CFStringRef kCTFontCollectionIncludeStubFontsOption = (CFStringRef)@"NSCTFontCollectionIncludeStubFontsOption";
