@@ -314,6 +314,40 @@ static int KTApplyMarkBase(KTGPos *p, CFIndex sub, unsigned pos, unsigned flags,
     return 1;
 }
 
+/* MarkLigPos format 1: like MarkBase, but the target is a ligature glyph and
+   the anchor comes from one component record of its LigatureAttach. The mark
+   that follows the ligature attaches to its last component. */
+static int KTApplyMarkLig(KTGPos *p, CFIndex sub, unsigned pos, unsigned flags, unsigned markSet) {
+    KTOTTable t = p->t;
+    CFIndex markCoverage = sub + KTOTU16(t, sub + 2);
+    CFIndex ligCoverage = sub + KTOTU16(t, sub + 4);
+    unsigned classCount = KTOTU16(t, sub + 6);
+    CFIndex markArray = sub + KTOTU16(t, sub + 8);
+    CFIndex ligArray = sub + KTOTU16(t, sub + 10);
+    CFIndex markIndex = KTOTCoverageIndex(t, markCoverage, p->glyphs[pos]);
+    if (markIndex < 0) return 0;
+    unsigned ligPos;
+    if (!KTGPOSPrev(p, pos, flags, markSet, &ligPos)) return 0;
+    CFIndex ligIndex = KTOTCoverageIndex(t, ligCoverage, p->glyphs[ligPos]);
+    if (ligIndex < 0) return 0;
+    unsigned ligCount = KTOTU16(t, ligArray);
+    if ((unsigned)ligIndex >= ligCount) return 0;
+    CFIndex attach = ligArray + KTOTU16(t, ligArray + 2 + ligIndex * 2);
+    unsigned compCount = KTOTU16(t, attach);
+    if (compCount == 0) return 0;
+    unsigned comp = compCount - 1;
+    unsigned markClass = KTOTU16(t, markArray + 2 + markIndex * 4);
+    if (markClass >= classCount) return 0;
+    int markX, markY, baseX, baseY;
+    unsigned markOffset = KTOTU16(t, markArray + 2 + markIndex * 4 + 2);
+    if (markOffset == 0 || !KTAnchor(t, markArray + markOffset, &markX, &markY)) return 0;
+    unsigned baseOffset = KTOTU16(t, attach + 2 + (comp * classCount + markClass) * 2);
+    if (baseOffset == 0 || !KTAnchor(t, attach + baseOffset, &baseX, &baseY))
+        return KTAttachMarkFallback(p, pos, ligPos);
+    KTAttachMark(p, pos, ligPos, baseX, baseY, markX, markY);
+    return 1;
+}
+
 /* MarkMarkPos format 1: the target is the previous mark covered by the
    Mark2 coverage (a mark not in it stops the search, as in MarkBase). */
 static int KTApplyMarkMark(KTGPos *p, CFIndex sub, unsigned pos, unsigned flags, unsigned markSet) {
@@ -445,9 +479,7 @@ static int KTGPOSApplySubtable(KTGPos *p, CFIndex sub, unsigned type, unsigned p
         KTGPOSUnimplemented(type, KTOTU16(p->t, sub));
         return 0;
     case 4: return KTApplyMarkBase(p, sub, pos, flags, markSet);
-    case 5:
-        KTGPOSUnimplemented(type, KTOTU16(p->t, sub));
-        return 0;
+    case 5: return KTApplyMarkLig(p, sub, pos, flags, markSet);
     case 6: return KTApplyMarkMark(p, sub, pos, flags, markSet);
     case 7:
     case 8:
