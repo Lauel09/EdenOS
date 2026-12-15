@@ -34,10 +34,12 @@ static CGFloat _EdenMeasureString(NSString *str, CTFontRef font, CGColorRef colo
     NSUInteger _glyphCount;
     CGGlyph *_glyphs;
     CGSize *_advances;
+    CGSize *_publicAdvances;
     CGPoint *_positions;
     CFIndex *_indices;
     CTRunStatus _status;
     int _level;
+    CGFloat _originX;
     CGFloat _width, _ascent, _descent, _leading;
 }
 @end
@@ -46,7 +48,7 @@ static CGFloat _EdenMeasureString(NSString *str, CTFontRef font, CGColorRef colo
 -(void)dealloc {
     if (_font) [(id)_font release];
     if (_color) CGColorRelease(_color);
-    free(_glyphs); free(_advances); free(_positions); free(_indices);
+    free(_glyphs); free(_advances); free(_publicAdvances); free(_positions); free(_indices);
     [super dealloc];
 }
 @end
@@ -124,11 +126,13 @@ static int _EdenLigatureLevel(_EdenCTLine *line, NSUInteger index) {
 }
 
 /* Shapes one same-font run: GSUB substitutions (a ligature shrinks the count),
-   then GPOS 'kern' pair adjustments and the kCTKernAttributeName tracking,
-   skipped for a kern attribute of 0. glyphs/clusters/adv hold count entries;
-   returns the new count. */
+   then GPOS positioning ('kern', 'mark', 'mkmk') and the kCTKernAttributeName
+   tracking, skipped for a kern attribute of 0 (GPOS 'kern' is off as well, so
+   the mark offsets are placed against the unkerned pen). glyphs/clusters/adv/
+   offs/attached hold count entries; returns the new count. */
 static unsigned _EdenShapeRun(_EdenCTLine *line, NSUInteger start, NSUInteger count,
-                              CGGlyph *glyphs, unsigned *clusters, CGSize *adv) {
+                              CGGlyph *glyphs, unsigned *clusters, CGSize *adv, CGPoint *offs,
+                              unsigned char *attached) {
     CTFontRef font = _EdenFontAt(line, (CFIndex)start);
     if (font == NULL) font = line->_font;
     if (font == NULL) return (unsigned)count;
@@ -137,17 +141,24 @@ static unsigned _EdenShapeRun(_EdenCTLine *line, NSUInteger start, NSUInteger co
     unsigned n = KTApplyGSUB([(KTFont *)font cgFont], glyphs, clusters, (unsigned)count,
                              _EdenLigatureLevel(line, start));
     [(KTFont *)font getAdvancements:adv forGlyphs:glyphs count:n];
-    int *adjustments = n > 0 ? calloc(n, sizeof(int)) : NULL;
+    KTGPOSAdjustment *adjustments = n > 0 ? calloc(n, sizeof(KTGPOSAdjustment)) : NULL;
     if (adjustments) {
-        KTGetGPOSKerning([(KTFont *)font cgFont], glyphs, n, adjustments);
+        double runKern = 0;
+        int kernEnabled = !(_EdenKernValue(line, start, &runKern) && runKern == 0);
+        KTGetGPOSAdjustmentsWithKern([(KTFont *)font cgFont], glyphs, n, adjustments, kernEnabled);
         for (unsigned i = 0; i < n; i++) {
             double value;
             BOOL explicitKern = _EdenKernValue(line, clusters[i], &value);
-            double delta = (double)adjustments[i] * scale;
+            double delta = (double)adjustments[i].xAdvance * scale;
             if (explicitKern && value == 0) delta = 0;
             if (explicitKern && value != 0) delta += value;
             adv[i].width += (CGFloat)delta;
             adv[i].height = 0;
+            if (offs) {
+                offs[i].x += (CGFloat)(adjustments[i].xPlacement * scale);
+                offs[i].y += (CGFloat)(adjustments[i].yPlacement * scale);
+            }
+            if (attached) attached[i] = (unsigned char)(adjustments[i].attached != 0);
         }
         free(adjustments);
     }
@@ -155,19 +166,23 @@ static unsigned _EdenShapeRun(_EdenCTLine *line, NSUInteger start, NSUInteger co
 }
 
 static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph **glyphsOut, CGSize **advOut,
-                                 unsigned **clustersOut, NSUInteger *nOut, CGSize **charAdvOut) {
+                                 CGPoint **offsOut, unsigned **clustersOut, NSUInteger *nOut, CGSize **charAdvOut,
+                                 unsigned char **attachedOut, CGSize **charNomOut) {
     NSUInteger n = [line->_string length];
-    *charsOut = NULL; *glyphsOut = NULL; *advOut = NULL; *clustersOut = NULL; *charAdvOut = NULL; *nOut = 0;
+    *charsOut = NULL; *glyphsOut = NULL; *advOut = NULL; *offsOut = NULL; *clustersOut = NULL; *charAdvOut = NULL; *nOut = 0;
+    *attachedOut = NULL; *charNomOut = NULL;
     if (n == 0 || line->_font == NULL) return;
     unichar *chars = malloc(n * sizeof(unichar));
     CGGlyph *charGlyphs = malloc(n * sizeof(CGGlyph));
     CGSize *charWidths = calloc(n, sizeof(CGSize));
     CGGlyph *glyphs = malloc(n * sizeof(CGGlyph));
     CGSize *glyphAdv = calloc(n, sizeof(CGSize));
+    CGPoint *glyphOffs = calloc(n, sizeof(CGPoint));
     unsigned *clusters = malloc(n * sizeof(unsigned));
     CGSize *charAdv = calloc(n, sizeof(CGSize));
     CGSize *shapedAdv = calloc(n, sizeof(CGSize));
-    if (chars && charGlyphs && charWidths && glyphs && glyphAdv && clusters && charAdv && shapedAdv) {
+    unsigned char *attached = calloc(n, 1);
+    if (chars && charGlyphs && charWidths && glyphs && glyphAdv && glyphOffs && clusters && charAdv && shapedAdv && attached) {
         [line->_string getCharacters:chars range:NSMakeRange(0, n)];
         for (NSUInteger i = 0; i < n; i++) {
             CTFontRef font = _EdenFontAt(line, (CFIndex)i);
@@ -188,7 +203,7 @@ static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph 
                 clusters[m + k] = (unsigned)(start + k);
                 glyphAdv[m + k] = charWidths[start + k];
             }
-            m += _EdenShapeRun(line, start, count, glyphs + m, clusters + m, glyphAdv + m);
+            m += _EdenShapeRun(line, start, count, glyphs + m, clusters + m, glyphAdv + m, glyphOffs + m, attached + m);
             start = end;
         }
         for (NSUInteger g = 0; g < m; g++) charAdv[clusters[g]].width += glyphAdv[g].width;
@@ -382,13 +397,13 @@ static void _EdenAdvancesForLine(_EdenCTLine *line, unichar **charsOut, CGGlyph 
             glyphAdv[g].width += delta;
             glyphAdv[g].height = 0;
         }
-        free(charGlyphs); free(charWidths); free(shapedAdv);
-        *charsOut = chars; *glyphsOut = glyphs; *advOut = glyphAdv;
-        *clustersOut = clusters; *nOut = m; *charAdvOut = adv;
+        free(charGlyphs); free(shapedAdv);
+        *charsOut = chars; *glyphsOut = glyphs; *advOut = glyphAdv; *offsOut = glyphOffs;
+        *clustersOut = clusters; *nOut = m; *charAdvOut = adv; *attachedOut = attached; *charNomOut = charWidths;
         return;
     }
-    free(chars); free(charGlyphs); free(charWidths); free(glyphs); free(glyphAdv);
-    free(clusters); free(charAdv); free(shapedAdv);
+    free(chars); free(charGlyphs); free(charWidths); free(glyphs); free(glyphAdv); free(glyphOffs);
+    free(clusters); free(charAdv); free(shapedAdv); free(attached);
 }
 
 /* Direction of the first strong character (a minimal bidi class subset:
@@ -492,7 +507,8 @@ static void _EdenReorderRuns(NSMutableArray *runs) {
    indices and left-to-right positions; runs are listed in visual order). A
    line that needs no split keeps the single whole-line run, so existing
    single-run behavior is unchanged. */
-static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, unsigned *clusters, NSUInteger n) {
+static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, CGPoint *off, unsigned *clusters,
+                           unsigned char *attached, NSUInteger n) {
     if (line->_runs) { CFRelease(line->_runs); line->_runs = NULL; }
     NSUInteger charCount = [line->_string length];
     int *levels = charCount > 0 ? malloc(charCount * sizeof(int)) : NULL;
@@ -529,12 +545,18 @@ static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, unsi
         NSUInteger charEnd = end < n ? clusters[end] : charCount;
         run->_range = CFRangeMake((CFIndex)charStart, (CFIndex)(charEnd - charStart));
         run->_level = lvl;
+        /* Bit 16 is private in the host's CTRunStatus: it is set exactly on runs
+           holding a GPOS-attached mark (11 host cases, public bits 0-2 only). */
         run->_status = (lvl & 1) ? kCTRunStatusRightToLeft : kCTRunStatusNoStatus;
+        if (attached)
+            for (NSUInteger i = start; i < end; i++)
+                if (attached[i]) { run->_status |= (CTRunStatus)16; break; }
         run->_font = font ? (CTFontRef)[(id)font retain] : NULL;
         run->_color = line->_color ? (CGColorRef)CGColorRetain(line->_color) : NULL;
         run->_glyphCount = cnt;
         run->_glyphs = malloc(cnt * sizeof(CGGlyph));
         run->_advances = malloc(cnt * sizeof(CGSize));
+        run->_publicAdvances = malloc(cnt * sizeof(CGSize));
         run->_positions = malloc(cnt * sizeof(CGPoint));
         run->_indices = malloc(cnt * sizeof(CFIndex));
         for (NSUInteger i = start; i < end; i++) {
@@ -542,11 +564,13 @@ static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, unsi
             if (run->_glyphs) run->_glyphs[j] = glyphs[i];
             if (run->_advances) run->_advances[j] = adv[i];
             if (run->_indices) run->_indices[j] = (CFIndex)clusters[i];
+            if (run->_positions) run->_positions[j] = off ? off[i] : CGPointZero;
         }
         if (lvl & 1) {
             for (NSUInteger a = 0, b = cnt - 1; a < b; a++, b--) {
                 CGGlyph g = run->_glyphs[a]; run->_glyphs[a] = run->_glyphs[b]; run->_glyphs[b] = g;
                 CGSize s = run->_advances[a]; run->_advances[a] = run->_advances[b]; run->_advances[b] = s;
+                CGPoint o = run->_positions[a]; run->_positions[a] = run->_positions[b]; run->_positions[b] = o;
                 CFIndex ix = run->_indices[a]; run->_indices[a] = run->_indices[b]; run->_indices[b] = ix;
             }
         }
@@ -580,11 +604,18 @@ static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, unsi
     CGFloat x = 0;
     for (_EdenCTRun *run in runs) {
         CGFloat pos = x;
+        run->_originX = x;
         for (NSUInteger j = 0; j < run->_glyphCount; j++) {
-            if (run->_positions) run->_positions[j] = CGPointMake(pos, 0);
+            CGPoint o = run->_positions ? run->_positions[j] : CGPointZero;
+            if (run->_positions) run->_positions[j] = CGPointMake(pos + o.x, o.y);
             pos += run->_advances ? run->_advances[j].width : 0;
         }
         run->_width = pos - x;
+        for (NSUInteger j = 0; j < run->_glyphCount; j++) {
+            if (run->_publicAdvances == NULL || run->_positions == NULL) break;
+            CGFloat next = j + 1 < run->_glyphCount ? run->_positions[j + 1].x : pos;
+            run->_publicAdvances[j] = CGSizeMake(next - run->_positions[j].x, 0);
+        }
         x = pos;
     }
     CFMutableArrayRef array = CFArrayCreateMutable(NULL, (CFIndex)[runs count], &kCFTypeArrayCallBacks);
@@ -610,8 +641,9 @@ static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, unsi
         if (l > _leading) _leading = l;
     }
     _run->_ascent = _ascent; _run->_descent = _descent; _run->_leading = _leading;
-    unichar *chars; CGGlyph *glyphs; CGSize *adv; unsigned *clusters; NSUInteger n; CGSize *charAdv;
-    _EdenAdvancesForLine(self, &chars, &glyphs, &adv, &clusters, &n, &charAdv);
+    unichar *chars; CGGlyph *glyphs; CGSize *adv; CGPoint *offs; unsigned *clusters; NSUInteger n; CGSize *charAdv;
+    unsigned char *attached; CGSize *charNom;
+    _EdenAdvancesForLine(self, &chars, &glyphs, &adv, &offs, &clusters, &n, &charAdv, &attached, &charNom);
     _run->_glyphCount = n;
     _width = 0;
     _trailingWhitespace = 0;
@@ -624,19 +656,29 @@ static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, unsi
         }
         BOOL rtl = _EdenStringIsRightToLeft(_string);
         _run->_status = rtl ? kCTRunStatusRightToLeft : kCTRunStatusNoStatus;
+        if (attached)
+            for (NSUInteger i = 0; i < n; i++)
+                if (attached[i]) { _run->_status |= (CTRunStatus)16; break; }
         _run->_glyphs = malloc(n * sizeof(CGGlyph));
         _run->_advances = malloc(n * sizeof(CGSize));
+        _run->_publicAdvances = malloc(n * sizeof(CGSize));
         _run->_positions = malloc(n * sizeof(CGPoint));
         _run->_indices = malloc(n * sizeof(CFIndex));
         CGFloat pos = 0;
         for (NSUInteger i = 0; i < n; i++) {
             NSUInteger j = rtl ? n - 1 - i : i;
+            CGPoint o = offs ? offs[j] : CGPointZero;
             if (_run->_glyphs) _run->_glyphs[i] = glyphs[j];
             if (_run->_advances) _run->_advances[i] = adv[j];
             if (_run->_indices) _run->_indices[i] = (CFIndex)clusters[j];
-            if (_run->_positions) { _run->_positions[i] = CGPointMake(pos, 0); pos += adv[j].width; }
+            if (_run->_positions) { _run->_positions[i] = CGPointMake(pos + o.x, o.y); pos += adv[j].width; }
         }
         _run->_width = pos;
+        for (NSUInteger i = 0; i < n; i++) {
+            if (_run->_publicAdvances == NULL || _run->_positions == NULL) break;
+            CGFloat next = i + 1 < n ? _run->_positions[i + 1].x : pos;
+            _run->_publicAdvances[i] = CGSizeMake(next - _run->_positions[i].x, 0);
+        }
     }
     /* Run delegate and ruby annotations change the line metrics even though
        the line keeps a single run: the delegate's ascent/descent join the
@@ -693,11 +735,11 @@ static void _EdenBuildRuns(_EdenCTLine *line, CGGlyph *glyphs, CGSize *adv, unsi
         _run->_leading = _leading;
     }
     if (n > 0 && glyphs && adv) {
-        _EdenBuildRuns(self, glyphs, adv, clusters, n);
+        _EdenBuildRuns(self, glyphs, adv, offs, clusters, attached, n);
     } else {
         _runs = CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks);
     }
-    free(chars); free(glyphs); free(adv); free(clusters); free(charAdv);
+    free(chars); free(glyphs); free(adv); free(offs); free(clusters); free(charAdv); free(attached); free(charNom);
 }
 @end
 
@@ -936,7 +978,8 @@ CGRect CTLineGetBoundsWithOptions(CTLineRef lineRef, CTLineBoundsOptions options
             CTFontGetOpticalBoundsForGlyphs(line->_font, line->_run->_glyphs, rects, n, 0);
             for (CFIndex i = 0; i < n; i++) {
                 CGFloat x = line->_run->_positions ? line->_run->_positions[i].x : 0;
-                CGRect r = CGRectOffset(rects[i], x, 0);
+                CGFloat y = line->_run->_positions ? line->_run->_positions[i].y : 0;
+                CGRect r = CGRectOffset(rects[i], x, y);
                 unionRect = CGRectIsNull(unionRect) ? r : CGRectUnion(unionRect, r);
             }
             free(rects);
@@ -961,6 +1004,18 @@ CGRect CTLineGetBoundsWithOptions(CTLineRef lineRef, CTLineBoundsOptions options
         if (last > 0 && _EdenKernValue(line, last - 1, &kern)) width -= (CGFloat)kern;
     }
     CGRect rect = CGRectMake(0, -line->_descent, width, line->_ascent + line->_descent + leading);
+    /* Host-measured: the typographic box grows with the glyph origins' vertical
+       offsets (marks): ascent by the topmost +y, descent by the lowest -y. */
+    if (line->_run && line->_run->_positions) {
+        CGFloat minY = 0, maxY = 0;
+        for (NSUInteger i = 0; i < line->_run->_glyphCount; i++) {
+            CGFloat y = line->_run->_positions[i].y;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+        }
+        rect.origin.y += minY;
+        rect.size.height += maxY - minY;
+    }
     if (options & kCTLineBoundsIncludeLanguageExtents) {
         /* Host-measured padding around the typographic bounds (constant per
            point of size for every font tested): left 0.186524, right 0.112001,
@@ -1057,13 +1112,17 @@ void CTRunGetPositions(CTRunRef runRef, CFRange range, CGPoint *buffer) {
         buffer[i] = run->_positions[r.location + i];
 }
 
+/* Public advances are the deltas between successive glyph origins, so a mark
+   whose origin moved away from the pen shows a negative or inflated advance
+   (host-measured: they always sum to the run width). Base advances are the
+   pen advances behind CTRunGetBaseAdvancesAndOrigins. */
 void CTRunGetAdvances(CTRunRef runRef, CFRange range, CGSize *buffer) {
     _EdenCTRun *run = (_EdenCTRun *)runRef;
-    if (!run || !buffer || !run->_advances) return;
+    if (!run || !buffer || !run->_publicAdvances) return;
     CFRange r;
     _EdenRunRange(runRef, range, &r);
     for (CFIndex i = 0; i < r.length && (NSUInteger)(r.location + i) < run->_glyphCount; i++)
-        buffer[i] = run->_advances[r.location + i];
+        buffer[i] = run->_publicAdvances[r.location + i];
 }
 
 void CTRunGetStringIndices(CTRunRef runRef, CFRange range, CFIndex *buffer) {
@@ -1087,7 +1146,7 @@ const CGPoint *CTRunGetPositionsPtr(CTRunRef runRef) {
 
 const CGSize *CTRunGetAdvancesPtr(CTRunRef runRef) {
     _EdenCTRun *run = (_EdenCTRun *)runRef;
-    return run ? run->_advances : NULL;
+    return run ? run->_publicAdvances : NULL;
 }
 
 const CFIndex *CTRunGetStringIndicesPtr(CTRunRef runRef) {
@@ -1163,9 +1222,11 @@ void CTRunGetBaseAdvancesAndOrigins(CTRunRef runRef, CFRange range, CGSize *adva
     if (!run) return;
     CFRange r;
     _EdenRunRangeFromStart(runRef, range, &r);
-    CGFloat prefix = 0;
     /* Base advances precede the range too: origins are displacements from
-       the position those advances reach. */
+       the position those advances reach, counted from the run's pen start in
+       line coordinates (host-measured: the second run of a line reports 0,0
+       origins, not its 40.97 line offset). */
+    CGFloat prefix = run->_originX;
     if (run->_advances)
         for (CFIndex i = 0; i < r.location && (NSUInteger)i < run->_glyphCount; i++)
             prefix += run->_advances[i].width;
@@ -1187,7 +1248,7 @@ void CTRunGetBaseAdvancesAndOrigins(CTRunRef runRef, CFRange range, CGSize *adva
 
 void CTRunDraw(CTRunRef runRef, CGContextRef ctx, CFRange range) {
     _EdenCTRun *run = (_EdenCTRun *)runRef;
-    if (!run || !ctx || !run->_glyphs || !run->_advances || !run->_font) return;
+    if (!run || !ctx || !run->_glyphs || !run->_publicAdvances || !run->_font) return;
     CFRange r;
     _EdenRunRangeFromStart(runRef, range, &r);
     if (r.length <= 0) return;
@@ -1198,43 +1259,97 @@ void CTRunDraw(CTRunRef runRef, CGContextRef ctx, CFRange range) {
     CGContextSetFontSize(ctx, CTFontGetSize(run->_font));
     if (run->_positions && r.location > 0)
         CGContextTranslateCTM(ctx, run->_positions[r.location].x, run->_positions[r.location].y);
-    CGContextShowGlyphsWithAdvances(ctx, run->_glyphs + r.location, run->_advances + r.location, (unsigned)r.length);
+    CGContextShowGlyphsWithAdvances(ctx, run->_glyphs + r.location, run->_publicAdvances + r.location, (unsigned)r.length);
     CGContextRestoreGState(ctx);
 }
 
 /* ---- single-line geometry ---- */
 
 static void _EdenLineGlyphs(_EdenCTLine *line, unichar **charsOut, CGGlyph **glyphsOut, CGSize **advOut,
-                            unsigned **clustersOut, NSUInteger *nOut, CGSize **charAdvOut) {
-    _EdenAdvancesForLine(line, charsOut, glyphsOut, advOut, clustersOut, nOut, charAdvOut);
+                            unsigned **clustersOut, NSUInteger *nOut, CGSize **charAdvOut, CGSize **charNomOut) {
+    CGPoint *offs = NULL;
+    unsigned char *attached = NULL;
+    _EdenAdvancesForLine(line, charsOut, glyphsOut, advOut, &offs, clustersOut, nOut, charAdvOut, &attached, charNomOut);
+    free(offs);
+    free(attached);
+}
+
+static int _EdenCharIsMark(_EdenCTLine *line, unichar *chars, NSUInteger i) {
+    CTFontRef f = _EdenFontAt(line, (CFIndex)i);
+    if (f == NULL) f = line->_font;
+    if (f == NULL || chars == NULL) return 0;
+    unichar c = chars[i];
+    CGGlyph cg = 0;
+    [(KTFont *)f getGlyphs:&cg forCharacters:&c length:1];
+    return KTGlyphIsMark([(KTFont *)f cgFont], cg);
+}
+
+static int _EdenGlyphIsMark(_EdenCTLine *line, CGGlyph *glyphs, unsigned *clusters, NSUInteger g) {
+    if (glyphs == NULL || clusters == NULL) return 0;
+    CTFontRef f = _EdenFontAt(line, (CFIndex)clusters[g]);
+    if (f == NULL) f = line->_font;
+    if (f == NULL) return 0;
+    return KTGlyphIsMark([(KTFont *)f cgFont], glyphs[g]);
+}
+
+/* Nominal advance of the characters one glyph covers: the pre-GSUB character
+   advances, combining marks counting 0 (host-measured caret model). */
+static CGFloat _EdenClusterNominal(_EdenCTLine *line, unichar *chars, CGSize *charNom, unsigned *clusters,
+                                   NSUInteger n, NSUInteger charCount, NSUInteger g) {
+    if (charNom == NULL || clusters == NULL || g >= n) return 0;
+    NSUInteger c0 = clusters[g];
+    NSUInteger c1 = (g + 1 < n) ? clusters[g + 1] : charCount;
+    CGFloat sum = 0;
+    for (NSUInteger c = c0; c < c1 && c < charCount; c++)
+        if (!_EdenCharIsMark(line, chars, c)) sum += charNom[c].width;
+    return sum;
 }
 
 CGFloat CTLineGetOffsetForStringIndex(CTLineRef lineRef, CFIndex charIndex, CGFloat *secondaryOffset) {
     _EdenCTLine *line = (_EdenCTLine *)lineRef;
     if (!line) return 0;
-    unichar *chars; CGGlyph *glyphs; CGSize *adv; unsigned *clusters; NSUInteger n; CGSize *charAdv;
-    _EdenLineGlyphs(line, &chars, &glyphs, &adv, &clusters, &n, &charAdv);
+    unichar *chars; CGGlyph *glyphs; CGSize *adv; unsigned *clusters; NSUInteger n; CGSize *charAdv; CGSize *charNom;
+    _EdenLineGlyphs(line, &chars, &glyphs, &adv, &clusters, &n, &charAdv, &charNom);
     NSUInteger charCount = [line->_string length];
     if (charIndex < 0) charIndex = 0;
     if ((NSUInteger)charIndex > charCount) charIndex = (CFIndex)charCount;
+    NSUInteger s = (NSUInteger)charIndex;
     CGFloat off = 0;
-    for (NSUInteger g = 0; g < n; g++) {
-        NSUInteger c0 = clusters[g];
-        NSUInteger c1 = (g + 1 < n) ? clusters[g + 1] : charCount;
-        if (c1 <= c0) c1 = c0 + 1;
-        if ((NSUInteger)charIndex >= c1) { off += adv[g].width; continue; }
-        /* Inside a ligature the host spreads the cluster's advance evenly
-           over its characters (host probe: "heart" 17 pt offsets 0, 3.4,
-           6.8, 10.2, 13.6, 17). */
-        if ((NSUInteger)charIndex > c0)
-            off += adv[g].width * (CGFloat)(charIndex - (CFIndex)c0) / (CGFloat)(c1 - c0);
-        break;
+    CGFloat total = 0;
+    for (NSUInteger g = 0; g < n; g++) total += adv ? adv[g].width : 0;
+    /* Host-measured caret model: past the end the caret is at the line width.
+       A combining mark has no caret of its own: it takes the start of the next
+       non-mark glyph (0 when none follows). Any other character at a glyph's
+       start sits halfway between the glyph's position and where the previous
+       glyph would end unkerned. Inside a multi-character cluster the host
+       spreads the glyph's advance evenly over its characters. */
+    if (s >= charCount || n == 0) {
+        off = total;
+    } else if (_EdenCharIsMark(line, chars, s)) {
+        NSUInteger t = n;
+        for (NSUInteger g = 0; g < n; g++)
+            if (clusters[g] >= s && !_EdenGlyphIsMark(line, glyphs, clusters, g)) { t = g; break; }
+        if (t < n) {
+            for (NSUInteger g = 0; g < t; g++) off += adv[g].width;
+            if (t > 0) off += (_EdenClusterNominal(line, chars, charNom, clusters, n, charCount, t - 1) - adv[t - 1].width) / 2;
+        }
+    } else {
+        NSUInteger g = n;
+        for (NSUInteger i = 0; i < n; i++) { if (clusters[i] <= s) g = i; else break; }
+        if (g < n) {
+            for (NSUInteger i = 0; i < g; i++) off += adv[i].width;
+            NSUInteger c0 = clusters[g];
+            NSUInteger c1 = (g + 1 < n) ? clusters[g + 1] : charCount;
+            if (c1 <= c0) c1 = c0 + 1;
+            if (s > c0) off += adv[g].width * (CGFloat)(s - c0) / (CGFloat)(c1 - c0);
+            else if (g > 0) off += (_EdenClusterNominal(line, chars, charNom, clusters, n, charCount, g - 1) - adv[g - 1].width) / 2;
+        }
     }
     /* An RTL line is laid out from the right edge: the caret offset of a
        string index is the line width minus the logical prefix. */
     if (_EdenStringIsRightToLeft(line->_string)) off = line->_width - off;
     if (secondaryOffset) *secondaryOffset = off;
-    free(chars); free(glyphs); free(adv); free(clusters); free(charAdv);
+    free(chars); free(glyphs); free(adv); free(clusters); free(charAdv); free(charNom);
     return off;
 }
 
@@ -1255,16 +1370,16 @@ void CTLineEnumerateCaretOffsets(CTLineRef lineRef, void (^block)(double offset,
 CFIndex CTLineGetStringIndexForPosition(CTLineRef lineRef, CGPoint position) {
     _EdenCTLine *line = (_EdenCTLine *)lineRef;
     if (!line) return 0;
-    unichar *chars; CGGlyph *glyphs; CGSize *adv; unsigned *clusters; NSUInteger n; CGSize *charAdv;
-    _EdenLineGlyphs(line, &chars, &glyphs, &adv, &clusters, &n, &charAdv);
+    unichar *chars; CGGlyph *glyphs; CGSize *adv; unsigned *clusters; NSUInteger n; CGSize *charAdv; CGSize *charNom;
+    _EdenLineGlyphs(line, &chars, &glyphs, &adv, &clusters, &n, &charAdv, &charNom);
     CGFloat x = 0;
     CFIndex result = (CFIndex)[line->_string length];
     for (NSUInteger i = 0; i < n && adv; i++) {
         CGFloat w = adv[i].width;
-        if (position.x < x + w / 2) { result = (CFIndex)clusters[i]; break; }
+        if (w > 0 && position.x < x + w / 2) { result = (CFIndex)clusters[i]; break; }
         x += w;
     }
-    free(chars); free(glyphs); free(adv); free(clusters); free(charAdv);
+    free(chars); free(glyphs); free(adv); free(clusters); free(charAdv); free(charNom);
     return line->_offset + result;
 }
 
