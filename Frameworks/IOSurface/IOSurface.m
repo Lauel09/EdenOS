@@ -344,6 +344,7 @@ typedef struct __IOSurface {
 static CFTypeID Z2TypeID(void);
 static CFMutableArrayRef Z2Registry(void);
 static CFMutableDictionaryRef Z2PortRegistry(void);
+static int Z2Valid(IOSurfaceRef s);
 
 static void Z2RegistryRemove(__IOSurface *s);
 static void Z2KernelReleaseRef(__IOSurface *s);
@@ -386,8 +387,38 @@ static Boolean Z2Equal(CFTypeRef a, CFTypeRef b) {
     return a && b && ((__IOSurface *)a)->_id == ((__IOSurface *)b)->_id;
 }
 static CFHashCode Z2Hash(CFTypeRef cf) { return (CFHashCode)((__IOSurface *)cf)->_id; }
+/* Host-measured (macOS 26): CFCopyDescription and the ObjC -description both
+   print this one format; the address and id are process values, the rest is
+   the surface's. */
+static CFStringRef Z2CreateDescription(IOSurfaceRef ref) {
+    int valid = Z2Valid(ref);
+    __IOSurface *s = valid ? (__IOSurface *)ref : NULL;
+    uint32_t pf = s ? s->_pixfmt : 0;
+    char pfbuf[16];
+    if ((pf >> 24 & 0xff) >= 0x20 && (pf >> 24 & 0xff) < 0x7f &&
+        (pf >> 16 & 0xff) >= 0x20 && (pf >> 16 & 0xff) < 0x7f &&
+        (pf >> 8 & 0xff) >= 0x20 && (pf >> 8 & 0xff) < 0x7f &&
+        (pf & 0xff) >= 0x20 && (pf & 0xff) < 0x7f)
+        snprintf(pfbuf, sizeof(pfbuf), "%c%c%c%c", (pf >> 24) & 0xff, (pf >> 16) & 0xff, (pf >> 8) & 0xff, pf & 0xff);
+    else
+        snprintf(pfbuf, sizeof(pfbuf), "%u", (unsigned)pf);
+    const char *name = "";
+    char namebuf[128] = "";
+    CFTypeRef nv = (s && s->_values) ? CFDictionaryGetValue(s->_values, kIOSurfaceName) : NULL;
+    if (nv && CFGetTypeID(nv) == CFStringGetTypeID() &&
+        CFStringGetCString((CFStringRef)nv, namebuf, sizeof(namebuf), kCFStringEncodingUTF8)) name = namebuf;
+    return CFStringCreateWithFormat(kCFAllocatorDefault, NULL,
+        CFSTR("<IOSurface: %p>\n    id =  0x%08x \n    width =  %lu \n    height =  %lu \n    pixelFormat =  %4.4s \n    name =  %s"),
+        ref, s ? (unsigned)s->_id : 0, (unsigned long)(s ? s->_width : 0),
+        (unsigned long)(s ? s->_height : 0), pfbuf, name);
+}
+static CFStringRef Z2CopyFormattingDesc(CFTypeRef cf, CFDictionaryRef formatOptions) {
+    (void)formatOptions;
+    return Z2CreateDescription((IOSurfaceRef)cf);
+}
+static CFStringRef Z2CopyDebugDesc(CFTypeRef cf) { return Z2CreateDescription((IOSurfaceRef)cf); }
 static const CFRuntimeClass Z2SurfaceClass = {
-    0, "IOSurface", NULL, NULL, Z2Finalize, Z2Equal, Z2Hash, NULL, NULL
+    0, "IOSurface", NULL, NULL, Z2Finalize, Z2Equal, Z2Hash, Z2CopyFormattingDesc, Z2CopyDebugDesc
 };
 
 static CFTypeID z2TypeID = _kCFRuntimeNotATypeID;
@@ -2899,22 +2930,7 @@ static id Z2Autoreleased(CFTypeRef v) {
 - (BOOL)isEqual:(id)other { return (BOOL)CFEqual((CFTypeRef)self, (CFTypeRef)other); }
 - (unsigned)_cfTypeID { return (unsigned)IOSurfaceGetTypeID(); }
 - (NSString *)description {
-    IOSurfaceRef ref = (IOSurfaceRef)self;
-    uint32_t pf = IOSurfaceGetPixelFormat(ref);
-    char pfbuf[16];
-    if (((pf >> 24) & 0xff) >= 0x20 && ((pf >> 24) & 0xff) < 0x7f &&
-        ((pf >> 16) & 0xff) >= 0x20 && ((pf >> 16) & 0xff) < 0x7f &&
-        ((pf >> 8) & 0xff) >= 0x20 && ((pf >> 8) & 0xff) < 0x7f &&
-        (pf & 0xff) >= 0x20 && (pf & 0xff) < 0x7f)
-        snprintf(pfbuf, sizeof(pfbuf), "%c%c%c%c", (pf >> 24) & 0xff, (pf >> 16) & 0xff, (pf >> 8) & 0xff, pf & 0xff);
-    else
-        snprintf(pfbuf, sizeof(pfbuf), "%u", (unsigned)pf);
-    const char *name = "";
-    CFTypeRef nv = Z2Valid(ref) ? CFDictionaryGetValue(((__IOSurface *)ref)->_values, kIOSurfaceName) : NULL;
-    char namebuf[128] = "";
-    if (nv && CFGetTypeID(nv) == CFStringGetTypeID() && CFStringGetCString((CFStringRef)nv, namebuf, sizeof(namebuf), kCFStringEncodingUTF8)) name = namebuf;
-    return [NSString stringWithFormat:@"<IOSurface: %p>\n    id =  0x%08x \n    width =  %zu \n    height =  %zu \n    pixelFormat =  %4.4s \n    name =  %s",
-        self, (unsigned)IOSurfaceGetID(ref), IOSurfaceGetWidth(ref), IOSurfaceGetHeight(ref), pfbuf, name];
+    return [(NSString *)Z2CreateDescription((IOSurfaceRef)self) autorelease];
 }
 - (NSString *)formattedDescription:(uint64_t)flags { (void)flags; return [self description]; }
 - (void)encodeWithCoder:(NSCoder *)coder {

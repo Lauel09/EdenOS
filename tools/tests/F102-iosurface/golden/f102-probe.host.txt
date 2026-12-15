@@ -1,0 +1,39 @@
+F102 CLS found=1
+F102 A obj=1 kind=1
+F102 A props alloc=16384 w=16 h=8 pf=BGRA bpr=128 bpe=4 ew=1 eh=1 seed=0 planes=0 base=1 cast=1
+F102 A idnz=1 pfnz=1
+F102 A wrap ok=1 sameid=1 eq=1
+F102 A byid0=0
+F102 A byidbogus=0
+F102 A byport ok=1 sameid=1
+F102 A byportnull=0
+F102 A child ok=1 diffid=1 hasparent=1
+F102 A wire count0=0
+F102 A wire obj=1 count1=1
+F102 A wire after=0
+F102 B planar obj=1 planes=2
+F102 B p0 w=64 h=32 bpe=1 base=1
+F102 B p1 w=32 h=16 bpe=2 base=1
+F102 B p2 exc=NSRangeException
+F102 B dim obj=1 alloc=4096 w=0 h=0 bpe=1 planes=0 base=1
+F102 C use init=0,0
+F102 C use inc=1,1
+F102 C use dec=0,0
+F102 C cat0 n=1 c0=1 c1=0 a0=0 a1=1
+F102 C cat2 exc=NSInvalidArgumentException
+F102 D purge vol kr=0 old=0
+F102 D purge keep kr=0 old=1
+F102 D purge nonvol kr=0 old=1
+F102 D purge empty kr=0 old=0
+F102 E lock kr=0 seed=1 prop=1
+F102 E unlock kr=0 seed=1
+F102 E mismatch kr=e00002c2
+F102 F ts t0=777 t4=0
+F102 F cats=2
+F102 F spi reg=0 tracen z=1 prot=0 sup0=1 disp=0 sysmem=0
+F102 G cfdesc=<IOSurface: 0xA>|    id =  0xA |    width =  16 |    height =  8 |    pixelFormat =  BGRA |    NAME
+F102 G objdesc=<IOSurface: 0xA>|    id =  0xA |    width =  16 |    height =  8 |    pixelFormat =  BGRA |    NAME
+F102 G same=1
+F102 G fmtsame=1
+F102 G cftype-diff=1 eqself=1 eqstr=0 hashself=1
+F102 H cfdesc [<IOSurface: 0xA>|    id =  0xA |    width =  16 |    height =  8 |    pixelFormat =  BGRA |    NAME]
