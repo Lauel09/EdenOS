@@ -1,0 +1,1318 @@
+// SPDX-License-Identifier: MPL-2.0
+// C182 probe: libxpc accessor edges, copy/equal depth, error objects, reply
+// and connection edges with an in-process peer, and safe xpc_pipe boundaries.
+// Each case runs in a forked child with an alarm, so a hang or crash is one
+// line instead of losing the run. Values only - no addresses, ports, pids or
+// fds are printed. Host golden: C182-probe.host.txt.
+#include <xpc/xpc.h>
+#include <dispatch/dispatch.h>
+#include <fcntl.h>
+#include <mach/mach.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+/* SPI exported by both Apple libxpc and Eden libxpc. */
+typedef xpc_object_t xpc_pipe_t;
+extern const char *xpc_type_get_name(xpc_type_t);
+extern bool xpc_dictionary_expects_reply(xpc_object_t);
+extern xpc_connection_t xpc_dictionary_get_connection(xpc_object_t);
+extern xpc_pipe_t xpc_pipe_create(const char *, uint64_t);
+extern xpc_pipe_t xpc_pipe_create_from_port(mach_port_t, uint64_t);
+extern void xpc_pipe_invalidate(xpc_pipe_t);
+
+static dispatch_queue_t
+mkq(void)
+{
+    return dispatch_queue_create("c182.probe", NULL);
+}
+
+static int
+wait_ms(dispatch_semaphore_t sem, long ms)
+{
+    dispatch_time_t t = dispatch_time(DISPATCH_TIME_NOW, ms * 1000000LL);
+    return dispatch_semaphore_wait(sem, t) == 0 ? 0 : 1;
+}
+
+static const char *
+tname(xpc_object_t o)
+{
+    return xpc_type_get_name(xpc_get_type(o));
+}
+
+static void
+arr_add(xpc_object_t a, xpc_object_t v)
+{
+    xpc_array_append_value(a, v);
+    xpc_release(v);
+}
+
+static void
+case_data(void)
+{
+    uint8_t b[8];
+    xpc_object_t d = xpc_data_create("abc\0def", 7);
+    xpc_object_t e = xpc_data_create("", 0);
+    xpc_object_t s = xpc_string_create("str");
+    size_t full, part, off7, off8, zero, nd;
+
+    memset(b, 0xAA, sizeof(b));
+    full = xpc_data_get_bytes(d, b, 0, sizeof(b));
+    int ok = memcmp(b, "abc\0def", 7) == 0;
+    memset(b, 0, sizeof(b));
+    part = xpc_data_get_bytes(d, b, 2, 3);
+    int pok = memcmp(b, "c\0d", 3) == 0;
+    off7 = xpc_data_get_bytes(d, b, 7, sizeof(b));
+    off8 = xpc_data_get_bytes(d, b, 8, sizeof(b));
+    zero = xpc_data_get_bytes(d, b, 0, 0);
+    nd = xpc_data_get_bytes(s, b, 0, sizeof(b));
+    printf("C182 data: len=%zu ptr=%d full=%zu ok=%d part=%zu pok=%d "
+        "off7=%zu off8=%zu zero=%zu empty_len=%zu empty_ptr=%d "
+        "nondata_len=%zu nondata_ptr=%d nondata_get=%zu\n",
+        xpc_data_get_length(d), xpc_data_get_bytes_ptr(d) != NULL, full, ok,
+        part, pok, off7, off8, zero, xpc_data_get_length(e),
+        xpc_data_get_bytes_ptr(e) != NULL, xpc_data_get_length(s),
+        xpc_data_get_bytes_ptr(s) != NULL, nd);
+    xpc_release(d);
+    xpc_release(e);
+    xpc_release(s);
+}
+
+static void
+case_array(void)
+{
+    uint8_t uu[16];
+    xpc_object_t a = xpc_array_create(NULL, 0);
+    size_t dl = 0;
+    const void *dp;
+    const uint8_t *gp;
+    __block size_t visits = 0, sum = 0;
+
+    for (int i = 0; i < 16; i++)
+        uu[i] = (uint8_t)(0x50 + i);
+    arr_add(a, xpc_string_create("s"));
+    arr_add(a, xpc_int64_create(-5));
+    arr_add(a, xpc_uint64_create(7));
+    arr_add(a, xpc_bool_create(true));
+    arr_add(a, xpc_double_create(2.5));
+    arr_add(a, xpc_date_create(1000));
+    arr_add(a, xpc_uuid_create(uu));
+    arr_add(a, xpc_data_create("xy", 2));
+    arr_add(a, xpc_null_create());
+    arr_add(a, xpc_array_create(NULL, 0));
+    arr_add(a, xpc_dictionary_create(NULL, NULL, 0));
+    dp = xpc_array_get_data(a, 7, &dl);
+    gp = xpc_array_get_uuid(a, 6);
+    printf("C182 array: count=%zu s=%s gv=%d gi=%lld gu=%llu gb=%d "
+        "gd=%.17g gd_str_nan=%d gdate=%lld guuid=%d gdata=%zu gdata_ok=%d "
+        "ga=%d gdict=%d gs_int=%d gi_str=%lld\n",
+        xpc_array_get_count(a), xpc_array_get_string(a, 0),
+        xpc_array_get_value(a, 0) != NULL, (long long)xpc_array_get_int64(a, 1),
+        (unsigned long long)xpc_array_get_uint64(a, 2),
+        (int)xpc_array_get_bool(a, 3), xpc_array_get_double(a, 4),
+        isnan(xpc_array_get_double(a, 0)), (long long)xpc_array_get_date(a, 5),
+        gp != NULL ? (int)gp[0] : -1, dl,
+        dp != NULL && memcmp(dp, "xy", 2) == 0,
+        xpc_array_get_array(a, 9) != NULL,
+        xpc_array_get_dictionary(a, 10) != NULL,
+        xpc_array_get_string(a, 1) == NULL,
+        (long long)xpc_array_get_int64(a, 0));
+    bool all = xpc_array_apply(a, ^bool(size_t i, xpc_object_t o) {
+        (void)o;
+        visits++;
+        sum += i;
+        return i < 2;
+    });
+    printf("C182 array apply: all=%d visits=%zu sum=%zu\n", (int)all, visits,
+        sum);
+
+    xpc_object_t r = xpc_string_create("R");
+    xpc_array_set_value(a, 0, r);
+    xpc_release(r);
+    xpc_array_set_string(a, 1, "S");
+    printf("C182 array set: count=%zu s0=%s s1=%s\n", xpc_array_get_count(a),
+        xpc_array_get_string(a, 0), xpc_array_get_string(a, 1));
+
+    xpc_object_t vals[2] = { xpc_int64_create(1), xpc_string_create("z") };
+    xpc_object_t a2 = xpc_array_create(vals, 2);
+    xpc_release(vals[0]);
+    xpc_release(vals[1]);
+    printf("C182 array create: count=%zu i=%lld s=%s\n",
+        xpc_array_get_count(a2), (long long)xpc_array_get_int64(a2, 0),
+        xpc_array_get_string(a2, 1));
+
+    xpc_object_t a3 = xpc_array_create(NULL, 0);
+    for (int i = 0; i < 4; i++) {
+        xpc_object_t z = xpc_null_create();
+        arr_add(a3, z);
+    }
+    xpc_array_set_bool(a3, 0, true);
+    xpc_array_set_int64(a3, 1, -9);
+    xpc_array_set_uint64(a3, 2, 9);
+    xpc_array_set_double(a3, 3, 0.25);
+    printf("C182 array set prim: b=%d i=%lld u=%llu d=%.17g\n",
+        (int)xpc_array_get_bool(a3, 0), (long long)xpc_array_get_int64(a3, 1),
+        (unsigned long long)xpc_array_get_uint64(a3, 2),
+        xpc_array_get_double(a3, 3));
+    xpc_release(a3);
+    xpc_release(a2);
+    xpc_release(a);
+}
+
+static void
+case_dict(void)
+{
+    uint8_t uu[16];
+    xpc_object_t d = xpc_dictionary_create(NULL, NULL, 0);
+    __block size_t visits = 0;
+
+    for (int i = 0; i < 16; i++)
+        uu[i] = (uint8_t)(0x60 + i);
+    printf("C182 dict empty: count=%zu v=%d s=%d i=%lld dnan=%d data=%d\n",
+        xpc_dictionary_get_count(d),
+        xpc_dictionary_get_value(d, "k") == NULL,
+        xpc_dictionary_get_string(d, "k") == NULL,
+        (long long)xpc_dictionary_get_int64(d, "k"),
+        isnan(xpc_dictionary_get_double(d, "k")),
+        xpc_dictionary_get_data(d, "k", NULL) == NULL);
+
+    xpc_dictionary_set_string(d, "s", "S");
+    xpc_dictionary_set_int64(d, "i", -5);
+    xpc_dictionary_set_uint64(d, "u", 7);
+    xpc_dictionary_set_bool(d, "b", true);
+    xpc_dictionary_set_double(d, "d", 2.5);
+    xpc_dictionary_set_date(d, "t", 1000);
+    xpc_dictionary_set_uuid(d, "y", uu);
+    xpc_dictionary_set_data(d, "x", "xy", 2);
+    xpc_dictionary_set_value(d, "n", xpc_null_create());
+    xpc_dictionary_set_value(d, "a", xpc_array_create(NULL, 0));
+    xpc_dictionary_set_value(d, "o", xpc_dictionary_create(NULL, NULL, 0));
+    size_t dl = 0;
+    const void *dp = xpc_dictionary_get_data(d, "x", &dl);
+    const uint8_t *yp = xpc_dictionary_get_uuid(d, "y");
+    printf("C182 dict: count=%zu s=%s s_on_i=%d i=%lld i_on_s=%lld u=%llu "
+        "b=%d d=%.17g d_on_s_nan=%d t=%lld y=%d xlen=%zu xok=%d a=%d o=%d "
+        "a_on_s=%d\n",
+        xpc_dictionary_get_count(d), xpc_dictionary_get_string(d, "s"),
+        xpc_dictionary_get_string(d, "i") == NULL,
+        (long long)xpc_dictionary_get_int64(d, "i"),
+        (long long)xpc_dictionary_get_int64(d, "s"),
+        (unsigned long long)xpc_dictionary_get_uint64(d, "u"),
+        (int)xpc_dictionary_get_bool(d, "b"), xpc_dictionary_get_double(d, "d"),
+        isnan(xpc_dictionary_get_double(d, "s")),
+        (long long)xpc_dictionary_get_date(d, "t"),
+        yp != NULL ? (int)yp[0] : -1, dl, dp != NULL && memcmp(dp, "xy", 2) == 0,
+        xpc_dictionary_get_array(d, "a") != NULL,
+        xpc_dictionary_get_dictionary(d, "o") != NULL,
+        xpc_dictionary_get_array(d, "s") == NULL);
+
+    xpc_dictionary_set_string(d, "s", "T");
+    printf("C182 dict dup: count=%zu s=%s\n", xpc_dictionary_get_count(d),
+        xpc_dictionary_get_string(d, "s"));
+    xpc_dictionary_set_value(d, "s", NULL);
+    printf("C182 dict remove: count=%zu v=%d\n", xpc_dictionary_get_count(d),
+        xpc_dictionary_get_value(d, "s") == NULL);
+
+    bool all = xpc_dictionary_apply(d, ^bool(const char *k, xpc_object_t o) {
+        (void)k;
+        (void)o;
+        visits++;
+        return visits < 3;
+    });
+    printf("C182 dict apply: all=%d visits=%zu\n", (int)all, visits);
+
+    const char *keys[2] = { "a", "b" };
+    xpc_object_t vals[2] = { xpc_int64_create(1), NULL };
+    xpc_object_t d2 = xpc_dictionary_create(keys, vals, 2);
+    xpc_release(vals[0]);
+    printf("C182 dict create: count=%zu a=%lld b_null=%d\n",
+        xpc_dictionary_get_count(d2),
+        (long long)xpc_dictionary_get_int64(d2, "a"),
+        xpc_dictionary_get_value(d2, "b") == NULL);
+    xpc_release(d2);
+    xpc_release(d);
+}
+
+static void
+case_copy_equal(void)
+{
+    xpc_object_t s1 = xpc_string_create("hello");
+    xpc_object_t s2 = xpc_string_create("hello");
+    xpc_object_t i1 = xpc_int64_create(1);
+    xpc_object_t u1 = xpc_uint64_create(1);
+    xpc_object_t bt = xpc_bool_create(true);
+    xpc_object_t n1 = xpc_null_create();
+    xpc_object_t da = xpc_data_create("ab", 2);
+
+    printf("C182 equal prim: str=%d str_hash=%d i_u=%d i_u_hash=%d i_b=%d "
+        "i_b_hash=%d null=%d\n",
+        (int)xpc_equal(s1, s2), xpc_hash(s1) == xpc_hash(s2),
+        (int)xpc_equal(i1, u1), xpc_hash(i1) == xpc_hash(u1),
+        (int)xpc_equal(i1, bt), xpc_hash(i1) == xpc_hash(bt),
+        (int)xpc_equal(n1, xpc_null_create()));
+    printf("C182 copy prim: str_same=%d i_same=%d null_same=%d data_same=%d\n",
+        xpc_copy(s1) == s1, xpc_copy(i1) == i1, xpc_copy(n1) == n1,
+        xpc_copy(da) == da);
+
+    xpc_object_t a1 = xpc_array_create(NULL, 0);
+    arr_add(a1, xpc_int64_create(1));
+    arr_add(a1, xpc_string_create("a"));
+    xpc_object_t in1 = xpc_array_create(NULL, 0);
+    arr_add(in1, xpc_int64_create(2));
+    arr_add(a1, in1);
+    xpc_object_t a2 = xpc_copy(a1);
+    printf("C182 copy array: same=%d equal=%d\n", a2 == a1,
+        (int)xpc_equal(a1, a2));
+    arr_add(a2, xpc_int64_create(9));
+    printf("C182 copy array mut: orig=%zu copy=%zu equal=%d\n",
+        xpc_array_get_count(a1), xpc_array_get_count(a2),
+        (int)xpc_equal(a1, a2));
+
+    xpc_object_t d1 = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_object_t d2 = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_int64(d1, "k", 1);
+    xpc_dictionary_set_int64(d1, "x", 2);
+    xpc_dictionary_set_int64(d2, "x", 2);
+    xpc_dictionary_set_int64(d2, "k", 1);
+    xpc_object_t dc = xpc_copy(d1);
+    printf("C182 equal dict: eq=%d hash=%d copy_eq=%d copy_same=%d\n",
+        (int)xpc_equal(d1, d2), xpc_hash(d1) == xpc_hash(d2),
+        (int)xpc_equal(d1, dc), dc == d1);
+    printf("C182 equal cross: arr_dict=%d arr_int=%d str_data=%d\n",
+        (int)xpc_equal(a1, d1), (int)xpc_equal(a1, i1),
+        (int)xpc_equal(s1, xpc_data_create("hello", 5)));
+
+    dispatch_queue_t q = mkq();
+    xpc_connection_t c = xpc_connection_create(NULL, q);
+    xpc_connection_t c2 = xpc_connection_create(NULL, q);
+    printf("C182 copy conn: copy_same=%d equal_other=%d equal_self=%d\n",
+        xpc_copy(c) == c, (int)xpc_equal(c, c2), (int)xpc_equal(c, c));
+    /* Releasing a never-resumed connection traps on the host; leak them. */
+    xpc_release(dc);
+    xpc_release(d2);
+    xpc_release(d1);
+    xpc_release(a2);
+    xpc_release(a1);
+    xpc_release(da);
+    xpc_release(n1);
+    xpc_release(bt);
+    xpc_release(u1);
+    xpc_release(i1);
+    xpc_release(s2);
+    xpc_release(s1);
+}
+
+static void
+case_errors(void)
+{
+    xpc_object_t e = (xpc_object_t)XPC_ERROR_CONNECTION_INVALID;
+    xpc_object_t e2 = (xpc_object_t)XPC_ERROR_CONNECTION_INTERRUPTED;
+    xpc_type_t t = xpc_get_type(e);
+    const char *desc = xpc_dictionary_get_string(e, "XPCErrorDescription");
+
+    printf("C182 error: type=%s is_error=%d equal_self=%d equal_other=%d "
+        "equal_str=%d copy_same=%d hash_self=%d count=%zu desc_type=%s "
+        "desc=%s term_type=%s\n",
+        xpc_type_get_name(t), t == XPC_TYPE_ERROR, (int)xpc_equal(e, e),
+        (int)xpc_equal(e, e2),
+        (int)xpc_equal(e, xpc_string_create("Connection invalid")),
+        xpc_copy(e) == e, xpc_hash(e) == xpc_hash((xpc_object_t)XPC_ERROR_CONNECTION_INVALID),
+        xpc_dictionary_get_count(e),
+        tname(xpc_dictionary_get_value(e, "XPCErrorDescription")),
+        desc != NULL ? desc : "-",
+        xpc_type_get_name(xpc_get_type((xpc_object_t)XPC_ERROR_TERMINATION_IMMINENT)));
+}
+
+static void
+case_reply(void)
+{
+    dispatch_queue_t q = mkq();
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    __block int peer_expects = -1, peer_r1 = 0, peer_r2 = 0;
+    __block int want2_expects = -1;
+    __block int got1 = 0, rc1 = -1, gc1 = -1;
+    __block uint64_t ok1 = 0;
+    __block int got3 = 0, inv3 = 0, intr3 = 0;
+    __block const char *tn3 = "-";
+
+    xpc_connection_t l = xpc_connection_create(NULL, q);
+    xpc_connection_set_event_handler(l, ^(xpc_object_t ev) {
+        if (xpc_get_type(ev) != XPC_TYPE_CONNECTION)
+            return;
+        xpc_connection_t p = (xpc_connection_t)ev;
+        xpc_connection_set_event_handler(p, ^(xpc_object_t m) {
+            if (xpc_get_type(m) != XPC_TYPE_DICTIONARY)
+                return;
+            uint64_t want = xpc_dictionary_get_uint64(m, "want");
+            if (want == 1) {
+                xpc_object_t r1 = xpc_dictionary_create_reply(m);
+                xpc_object_t r2 = xpc_dictionary_create_reply(m);
+                peer_expects = xpc_dictionary_expects_reply(m);
+                peer_r1 = r1 != NULL;
+                peer_r2 = r2 != NULL;
+                if (r2 != NULL)
+                    xpc_release(r2);
+                if (r1 != NULL) {
+                    xpc_dictionary_set_uint64(r1, "ok", 1);
+                    xpc_connection_send_message(
+                        xpc_dictionary_get_remote_connection(m), r1);
+                    xpc_release(r1);
+                }
+            } else if (want == 2) {
+                want2_expects = xpc_dictionary_expects_reply(m);
+                peer_r2 = xpc_dictionary_create_reply(m) != NULL;
+                dispatch_semaphore_signal(sem);
+            } else if (want == 3) {
+                xpc_connection_cancel(p);
+            } else if (want == 4) {
+                xpc_object_t r = xpc_dictionary_create_reply(m);
+                if (r != NULL) {
+                    xpc_dictionary_set_uint64(r, "ok", 4);
+                    xpc_connection_send_message(
+                        xpc_dictionary_get_remote_connection(m), r);
+                    xpc_release(r);
+                }
+            }
+        });
+        xpc_connection_resume(p);
+    });
+    xpc_connection_resume(l);
+    xpc_endpoint_t ep = xpc_endpoint_create(l);
+    xpc_connection_t c = xpc_connection_create_from_endpoint(ep);
+    xpc_connection_set_event_handler(c, ^(xpc_object_t ev) { (void)ev; });
+    xpc_connection_resume(c);
+
+    xpc_object_t local = xpc_dictionary_create(NULL, NULL, 0);
+    printf("C182 reply local: create=%d\n",
+        xpc_dictionary_create_reply(local) != NULL);
+
+    xpc_object_t m1 = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_uint64(m1, "want", 1);
+    xpc_connection_send_message_with_reply(c, m1, q, ^(xpc_object_t r) {
+        if (xpc_get_type(r) == XPC_TYPE_DICTIONARY) {
+            got1 = 1;
+            ok1 = xpc_dictionary_get_uint64(r, "ok");
+            rc1 = xpc_dictionary_get_remote_connection(r) == NULL;
+            gc1 = xpc_dictionary_get_connection(r) == NULL;
+        }
+        dispatch_semaphore_signal(sem);
+    });
+    int w1 = wait_ms(sem, 5000);
+    printf("C182 reply msg1: w=%d peer_expects=%d r1=%d r2=%d got=%d ok=%llu "
+        "rc_null=%d gc_null=%d\n", w1, peer_expects, peer_r1, peer_r2, got1,
+        (unsigned long long)ok1, rc1, gc1);
+
+    xpc_object_t m2 = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_uint64(m2, "want", 2);
+    xpc_connection_send_message(c, m2);
+    int w2 = wait_ms(sem, 5000);
+    printf("C182 reply msg2: w=%d peer_expects=%d reply=%d\n", w2,
+        want2_expects, peer_r2);
+
+    xpc_object_t m4 = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_uint64(m4, "want", 4);
+    xpc_object_t r4 = xpc_connection_send_message_with_reply_sync(c, m4);
+    printf("C182 reply sync: type=%s ok=%llu\n", tname(r4),
+        (unsigned long long)(xpc_get_type(r4) == XPC_TYPE_DICTIONARY ?
+        xpc_dictionary_get_uint64(r4, "ok") : 0));
+    if (r4 != NULL)
+        xpc_release(r4);
+
+    xpc_object_t m3 = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_uint64(m3, "want", 3);
+    xpc_connection_send_message_with_reply(c, m3, q, ^(xpc_object_t r) {
+        got3 = 1;
+        tn3 = tname(r);
+        inv3 = xpc_equal(r, (xpc_object_t)XPC_ERROR_CONNECTION_INVALID);
+        intr3 = xpc_equal(r, (xpc_object_t)XPC_ERROR_CONNECTION_INTERRUPTED);
+        dispatch_semaphore_signal(sem);
+    });
+    int w3 = wait_ms(sem, 5000);
+    printf("C182 reply msg3: w=%d got=%d type=%s inv=%d intr=%d\n", w3, got3,
+        tn3, inv3, intr3);
+
+    xpc_connection_cancel(c);
+    xpc_object_t m5 = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_object_t r5 = xpc_connection_send_message_with_reply_sync(c, m5);
+    printf("C182 reply sync cancelled: type=%s inv=%d intr=%d\n", tname(r5),
+        (int)xpc_equal(r5, (xpc_object_t)XPC_ERROR_CONNECTION_INVALID),
+        (int)xpc_equal(r5, (xpc_object_t)XPC_ERROR_CONNECTION_INTERRUPTED));
+    if (r5 != NULL)
+        xpc_release(r5);
+
+    xpc_release(m5);
+    xpc_release(m3);
+    xpc_release(m4);
+    xpc_release(m2);
+    xpc_release(m1);
+    xpc_release(local);
+    xpc_release(c);
+    xpc_release(ep);
+    xpc_release(l);
+}
+
+static void
+case_conn_target(void)
+{
+    dispatch_queue_t q = mkq();
+    dispatch_queue_t tq = dispatch_queue_create("c182.target", NULL);
+    static int sentinel;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    __block int on_target = -1;
+
+    dispatch_queue_set_specific(tq, "c182key", &sentinel, NULL);
+    xpc_connection_t l = xpc_connection_create(NULL, q);
+    xpc_connection_set_event_handler(l, ^(xpc_object_t ev) {
+        if (xpc_get_type(ev) != XPC_TYPE_CONNECTION)
+            return;
+        xpc_connection_t p = (xpc_connection_t)ev;
+        xpc_connection_set_event_handler(p, ^(xpc_object_t m) {
+            if (xpc_get_type(m) != XPC_TYPE_DICTIONARY)
+                return;
+            xpc_connection_t rc = xpc_dictionary_get_remote_connection(m);
+            if (rc != NULL)
+                xpc_connection_send_message(rc, m);
+        });
+        xpc_connection_resume(p);
+    });
+    xpc_connection_resume(l);
+
+    xpc_connection_t named =
+        xpc_connection_create("com.eden.c182.nonexistent", q);
+    const char *nm = xpc_connection_get_name(named);
+    xpc_endpoint_t ep = xpc_endpoint_create(l);
+    xpc_connection_t c = xpc_connection_create_from_endpoint(ep);
+    printf("C182 conn name: listener_null=%d named=%d from_ep_null=%d",
+        xpc_connection_get_name(l) == NULL,
+        nm != NULL && strcmp(nm, "com.eden.c182.nonexistent") == 0,
+        xpc_connection_get_name(c) == NULL);
+    xpc_connection_set_context(c, &sentinel);
+    printf(" ctx=%d", xpc_connection_get_context(c) == &sentinel);
+    xpc_connection_set_target_queue(c, tq);
+    xpc_connection_set_event_handler(c, ^(xpc_object_t ev) {
+        if (xpc_get_type(ev) == XPC_TYPE_DICTIONARY) {
+            on_target = dispatch_get_specific("c182key") == &sentinel;
+            dispatch_semaphore_signal(sem);
+        }
+    });
+    xpc_connection_resume(c);
+    xpc_object_t m = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_uint64(m, "k", 1);
+    xpc_connection_send_message(c, m);
+    int w = wait_ms(sem, 5000);
+    printf(" target_w=%d on_target=%d\n", w, on_target);
+    xpc_release(m);
+    xpc_release(c);
+    xpc_release(ep);
+    xpc_release(l);
+    /* named was never resumed: releasing it traps on the host. */
+}
+
+static void
+case_conn_lifecycle(void)
+{
+    dispatch_queue_t q = mkq();
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    __block int pre_seen = 0, a_seen = 0, b_seen = 0, b_at_barrier = -1;
+    __block int barrier_flag = 0;
+    __block int inv_err = -1, inv_eq = -1;
+    __block int lh1 = 0, lh2 = 0;
+
+    xpc_connection_t l = xpc_connection_create(NULL, q);
+    xpc_connection_set_event_handler(l, ^(xpc_object_t ev) {
+        if (xpc_get_type(ev) != XPC_TYPE_CONNECTION)
+            return;
+        xpc_connection_t p = (xpc_connection_t)ev;
+        xpc_connection_set_event_handler(p, ^(xpc_object_t m) {
+            if (xpc_get_type(m) != XPC_TYPE_DICTIONARY)
+                return;
+            uint64_t k = xpc_dictionary_get_uint64(m, "k");
+            if (k == 1)
+                pre_seen++;
+            else if (k == 2)
+                a_seen++;
+            else if (k == 3) {
+                b_seen++;
+                b_at_barrier = barrier_flag;
+            }
+            dispatch_semaphore_signal(sem);
+        });
+        xpc_connection_resume(p);
+    });
+    xpc_connection_resume(l);
+    xpc_endpoint_t ep = xpc_endpoint_create(l);
+
+    xpc_connection_t c1 = xpc_connection_create_from_endpoint(ep);
+    xpc_connection_set_event_handler(c1, ^(xpc_object_t ev) { (void)ev; });
+    xpc_object_t m1 = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_uint64(m1, "k", 1);
+    xpc_connection_send_message(c1, m1);
+    xpc_connection_resume(c1);
+    int w1 = wait_ms(sem, 5000);
+    printf("C182 conn pre-resume: w=%d seen=%d\n", w1, pre_seen);
+
+    xpc_connection_t c2 = xpc_connection_create_from_endpoint(ep);
+    xpc_connection_set_event_handler(c2, ^(xpc_object_t ev) {
+        inv_err = xpc_get_type(ev) == XPC_TYPE_ERROR;
+        inv_eq = xpc_equal(ev, (xpc_object_t)XPC_ERROR_CONNECTION_INVALID);
+        dispatch_semaphore_signal(sem);
+    });
+    xpc_connection_cancel(c2);
+    xpc_connection_resume(c2);
+    int w2 = wait_ms(sem, 2000);
+    printf("C182 conn cancel-pre: w=%d err=%d inv=%d\n", w2, inv_err, inv_eq);
+
+    xpc_connection_t l2 = xpc_connection_create(NULL, q);
+    xpc_connection_set_event_handler(l2, ^(xpc_object_t ev) { lh1++; });
+    xpc_connection_set_event_handler(l2, ^(xpc_object_t ev) {
+        lh2++;
+        if (xpc_get_type(ev) == XPC_TYPE_CONNECTION) {
+            xpc_connection_t p = (xpc_connection_t)ev;
+            xpc_connection_set_event_handler(p, ^(xpc_object_t m) {
+                (void)m;
+            });
+            xpc_connection_resume(p);
+        }
+        dispatch_semaphore_signal(sem);
+    });
+    xpc_connection_resume(l2);
+    xpc_endpoint_t ep2 = xpc_endpoint_create(l2);
+    xpc_connection_t c5 = xpc_connection_create_from_endpoint(ep2);
+    xpc_connection_set_event_handler(c5, ^(xpc_object_t ev) { (void)ev; });
+    xpc_connection_resume(c5);
+    int w3 = wait_ms(sem, 5000);
+    printf("C182 conn replace: w=%d h1=%d h2=%d\n", w3, lh1, lh2);
+
+    xpc_connection_t c4 = xpc_connection_create_from_endpoint(ep);
+    xpc_connection_set_event_handler(c4, ^(xpc_object_t ev) { (void)ev; });
+    xpc_connection_resume(c4);
+    xpc_object_t ma = xpc_dictionary_create(NULL, NULL, 0);
+    xpc_dictionary_set_uint64(ma, "k", 2);
+    xpc_connection_send_message(c4, ma);
+    xpc_connection_send_barrier(c4, ^{
+        barrier_flag = 1;
+        xpc_object_t mb = xpc_dictionary_create(NULL, NULL, 0);
+        xpc_dictionary_set_uint64(mb, "k", 3);
+        xpc_connection_send_message(c4, mb);
+        xpc_release(mb);
+    });
+    int w4a = wait_ms(sem, 5000);
+    int w4b = wait_ms(sem, 5000);
+    printf("C182 conn barrier: w=%d,%d a=%d b=%d b_at_barrier=%d\n", w4a, w4b,
+        a_seen, b_seen, b_at_barrier);
+
+    xpc_release(ma);
+    xpc_release(c4);
+    xpc_release(c5);
+    xpc_release(ep2);
+    xpc_release(l2);
+    xpc_release(c2);
+    xpc_release(c1);
+    xpc_release(m1);
+    xpc_release(ep);
+    xpc_release(l);
+}
+
+static void
+case_pipe(void)
+{
+    xpc_pipe_t p = xpc_pipe_create("com.eden.c182.nonexistent", 0);
+    mach_port_t rp = MACH_PORT_NULL;
+    int from_port = -1;
+
+    printf("C182 pipe: bogus_null=%d", p == NULL);
+    if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
+        &rp) == KERN_SUCCESS) {
+        mach_port_insert_right(mach_task_self(), rp, rp,
+            MACH_MSG_TYPE_MAKE_SEND);
+        xpc_pipe_t p2 = xpc_pipe_create_from_port(rp, 0);
+        from_port = p2 != NULL;
+        if (p2 != NULL)
+            xpc_pipe_invalidate(p2);
+        mach_port_mod_refs(mach_task_self(), rp, MACH_PORT_RIGHT_SEND, -1);
+        mach_port_mod_refs(mach_task_self(), rp, MACH_PORT_RIGHT_RECEIVE, -1);
+    }
+    printf(" from_port=%d\n", from_port);
+}
+
+/* ---- C186 fork-per-case survey -------------------------------------- */
+
+/* Each entry runs alone in its fork (see main), prints one deterministic
+ * "C186 <name>: <values>" line, and leaks its objects: the child _exit()s. */
+
+static void
+sv_type_names(void)
+{
+    dispatch_queue_t q = mkq();
+    uint8_t uu[16] = { 0 };
+    xpc_object_t o[] = {
+        xpc_null_create(), xpc_bool_create(true), xpc_int64_create(1),
+        xpc_uint64_create(1), xpc_double_create(1.0), xpc_date_create(0),
+        xpc_data_create("x", 1), xpc_string_create("x"), xpc_uuid_create(uu),
+        xpc_array_create_empty(), xpc_dictionary_create_empty(),
+        (xpc_object_t)XPC_ERROR_CONNECTION_INVALID,
+        xpc_connection_create(NULL, q),
+    };
+    size_t n = sizeof(o) / sizeof(o[0]);
+
+    printf("C186 sv-type-names:");
+    for (size_t i = 0; i < n; i++)
+        printf(" %s", xpc_type_get_name(xpc_get_type(o[i])));
+    printf(" %s\n", xpc_type_get_name(xpc_get_type(xpc_endpoint_create(o[n - 1]))));
+}
+
+static void
+sv_null_type(void)
+{
+    xpc_type_t t = xpc_get_type(NULL);
+
+    printf("C186 sv-null-type: null=%d name=%s\n", t == NULL,
+        t != NULL ? xpc_type_get_name(t) : "-");
+}
+
+static void
+sv_null_copy(void)
+{
+    xpc_object_t c = xpc_copy(NULL);
+
+    printf("C186 sv-null-copy: null=%d type=%s\n", c == NULL,
+        c != NULL ? tname(c) : "-");
+}
+
+static void
+sv_null_equal_null(void)
+{
+    printf("C186 sv-null-equal-null: eq=%d\n", (int)xpc_equal(NULL, NULL));
+}
+
+static void
+sv_null_equal_obj(void)
+{
+    printf("C186 sv-null-equal-obj: eq=%d\n",
+        (int)xpc_equal(NULL, xpc_string_create("x")));
+}
+
+static void
+sv_null_hash(void)
+{
+    printf("C186 sv-null-hash: zero=%d eq_self=%d\n", xpc_hash(NULL) == 0,
+        xpc_hash(NULL) == xpc_hash(NULL));
+}
+
+static void
+sv_null_retain_release(void)
+{
+    xpc_retain(NULL);
+    xpc_release(NULL);
+    printf("C186 sv-null-retain-release: ok=1\n");
+}
+
+static void
+sv_null_getters(void)
+{
+    printf("C186 sv-null-getters: arr=%zu dict=%zu data=%zu str=%zu "
+        "bool=%d i64=%lld\n", xpc_array_get_count(NULL),
+        xpc_dictionary_get_count(NULL), xpc_data_get_length(NULL),
+        xpc_string_get_length(NULL), (int)xpc_bool_get_value(NULL),
+        (long long)xpc_int64_get_value(NULL));
+}
+
+static void
+sv_am_int(void)
+{
+    printf("C186 sv-am-int: i_on_s=%lld u_on_neg=%llu i_on_arr=%lld "
+        "u_on_dbl=%llu\n", (long long)xpc_int64_get_value(xpc_string_create("s")),
+        (unsigned long long)xpc_uint64_get_value(xpc_int64_create(-5)),
+        (long long)xpc_int64_get_value(xpc_array_create_empty()),
+        (unsigned long long)xpc_uint64_get_value(xpc_double_create(1.5)));
+}
+
+static void
+sv_am_float(void)
+{
+    xpc_object_t s = xpc_string_create("s");
+
+    printf("C186 sv-am-float: d_on_i=%.17g b_on_i=%d d_on_s_nan=%d b_on_s=%d\n",
+        xpc_double_get_value(xpc_int64_create(1)),
+        (int)xpc_bool_get_value(xpc_int64_create(1)),
+        isnan(xpc_double_get_value(s)), (int)xpc_bool_get_value(s));
+}
+
+static void
+sv_am_date_uuid(void)
+{
+    printf("C186 sv-am-date-uuid: date_on_s=%lld uuid_on_s=%d date_on_arr=%lld "
+        "uuid_on_date=%d\n",
+        (long long)xpc_date_get_value(xpc_string_create("s")),
+        xpc_uuid_get_bytes(xpc_string_create("s")) != NULL,
+        (long long)xpc_date_get_value(xpc_array_create_empty()),
+        xpc_uuid_get_bytes(xpc_date_create(0)) != NULL);
+}
+
+static void
+sv_am_ptr(void)
+{
+    uint8_t b[4] = { 0 };
+    xpc_object_t i = xpc_int64_create(1);
+
+    printf("C186 sv-am-ptr: strptr_on_i=%d strlen_on_i=%zu dataptr_on_i=%d "
+        "datalen_on_i=%zu getbytes_on_s=%zu\n",
+        xpc_string_get_string_ptr(i) != NULL, xpc_string_get_length(i),
+        xpc_data_get_bytes_ptr(i) != NULL, xpc_data_get_length(i),
+        xpc_data_get_bytes(xpc_string_create("s"), b, 0, sizeof(b)));
+}
+
+static void
+sv_am_fd(void)
+{
+    int f = xpc_fd_dup(xpc_string_create("s"));
+
+    printf("C186 sv-am-fd: dup_ok=%d m1=%d\n", f >= 0, f == -1);
+}
+
+static void
+sv_am_container(void)
+{
+    xpc_object_t a = xpc_array_create_empty();
+    xpc_object_t d = xpc_dictionary_create_empty();
+
+    printf("C186 sv-am-container: arr_count_d=%zu dict_count_a=%zu "
+        "arr_get_s=%d dict_get_a=%d dict_str_on_arr=%d\n",
+        xpc_array_get_count(d), xpc_dictionary_get_count(a),
+        xpc_array_get_value(xpc_string_create("s"), 0) != NULL,
+        xpc_dictionary_get_value(a, "k") != NULL,
+        xpc_dictionary_get_string(a, "k") != NULL);
+}
+
+static void
+sv_arr_apply_dict(void)
+{
+    __block int n = 0;
+    bool all = xpc_array_apply(xpc_dictionary_create_empty(),
+        ^bool(size_t i, xpc_object_t o) { (void)i; (void)o; n++; return true; });
+
+    printf("C186 sv-arr-apply-dict: all=%d n=%d\n", (int)all, n);
+}
+
+static void
+sv_dict_apply_arr(void)
+{
+    __block int n = 0;
+    bool all = xpc_dictionary_apply(xpc_array_create_empty(),
+        ^bool(const char *k, xpc_object_t o) { (void)k; (void)o; n++; return true; });
+
+    printf("C186 sv-dict-apply-arr: all=%d n=%d\n", (int)all, n);
+}
+
+static void
+sv_dict_apply_types(void)
+{
+    xpc_object_t d = xpc_dictionary_create_empty();
+    __block int ns = 0, ni = 0;
+
+    xpc_dictionary_set_string(d, "s", "v");
+    xpc_dictionary_set_int64(d, "i", 1);
+    xpc_dictionary_apply(d, ^bool(const char *k, xpc_object_t o) {
+        if (strcmp(k, "s") == 0 && xpc_get_type(o) == XPC_TYPE_STRING)
+            ns++;
+        if (strcmp(k, "i") == 0 && xpc_get_type(o) == XPC_TYPE_INT64)
+            ni++;
+        return true;
+    });
+    printf("C186 sv-dict-apply-types: ns=%d ni=%d\n", ns, ni);
+}
+
+static void
+sv_arr_oob(void)
+{
+    xpc_object_t a = xpc_array_create_empty();
+
+    arr_add(a, xpc_int64_create(1));
+    printf("C186 sv-arr-oob: v1=%d v2=%d str=%d i64=%lld\n",
+        xpc_array_get_value(a, 1) != NULL, xpc_array_get_value(a, 2) != NULL,
+        xpc_array_get_string(a, 1) != NULL,
+        (long long)xpc_array_get_int64(a, 1));
+}
+
+static void
+sv_arr_huge(void)
+{
+    xpc_object_t a = xpc_array_create_empty();
+
+    arr_add(a, xpc_int64_create(1));
+    printf("C186 sv-arr-huge: v=%d\n",
+        xpc_array_get_value(a, SIZE_MAX) != NULL);
+}
+
+static void
+sv_arr_set_append(void)
+{
+    xpc_object_t a = xpc_array_create_empty();
+
+    xpc_array_set_int64(a, 0, 5);
+    printf("C186 sv-arr-set-append: count=%zu i0=%lld\n",
+        xpc_array_get_count(a), (long long)xpc_array_get_int64(a, 0));
+}
+
+static void
+sv_arr_set_far(void)
+{
+    xpc_object_t a = xpc_array_create_empty();
+
+    xpc_array_set_int64(a, 3, 5);
+    printf("C186 sv-arr-set-far: count=%zu\n", xpc_array_get_count(a));
+}
+
+static void
+sv_arr_create_null(void)
+{
+    xpc_object_t v[2] = { xpc_int64_create(1), NULL };
+    xpc_object_t a = xpc_array_create(v, 2);
+
+    printf("C186 sv-arr-create-null: count=%zu i0=%lld\n",
+        xpc_array_get_count(a), (long long)xpc_array_get_int64(a, 0));
+}
+
+static void
+sv_arr_create_empty_equal(void)
+{
+    printf("C186 sv-arr-create-empty-equal: eq=%d\n",
+        (int)xpc_equal(xpc_array_create(NULL, 0), xpc_array_create_empty()));
+}
+
+static void
+sv_dict_null_key_get(void)
+{
+    xpc_object_t d = xpc_dictionary_create_empty();
+
+    printf("C186 sv-dict-null-key-get: v=%d s=%d i64=%lld\n",
+        xpc_dictionary_get_value(d, NULL) != NULL,
+        xpc_dictionary_get_string(d, NULL) != NULL,
+        (long long)xpc_dictionary_get_int64(d, NULL));
+}
+
+static void
+sv_dict_null_key_set(void)
+{
+    xpc_object_t d = xpc_dictionary_create_empty();
+
+    xpc_dictionary_set_value(d, NULL, xpc_int64_create(1));
+    printf("C186 sv-dict-null-key-set: count=%zu\n",
+        xpc_dictionary_get_count(d));
+}
+
+static void
+sv_dict_dup_keys(void)
+{
+    const char *keys[2] = { "k", "k" };
+    xpc_object_t vals[2] = { xpc_int64_create(1), xpc_int64_create(2) };
+    xpc_object_t d = xpc_dictionary_create(keys, vals, 2);
+
+    printf("C186 sv-dict-dup-keys: count=%zu k=%lld\n",
+        xpc_dictionary_get_count(d),
+        (long long)xpc_dictionary_get_int64(d, "k"));
+}
+
+static void
+sv_dict_empty_key(void)
+{
+    xpc_object_t d = xpc_dictionary_create_empty();
+
+    xpc_dictionary_set_string(d, "", "v");
+    printf("C186 sv-dict-empty-key: count=%zu s=%s\n",
+        xpc_dictionary_get_count(d), xpc_dictionary_get_string(d, ""));
+}
+
+static void
+sv_dict_get_conn_local(void)
+{
+    xpc_object_t d = xpc_dictionary_create_empty();
+
+    printf("C186 sv-dict-get-conn-local: remote_null=%d conn_null=%d\n",
+        xpc_dictionary_get_remote_connection(d) == NULL,
+        xpc_dictionary_get_connection(d) == NULL);
+}
+
+static void
+sv_str_empty(void)
+{
+    xpc_object_t s = xpc_string_create("");
+
+    printf("C186 sv-str-empty: len=%zu ptr=%d empty=%d\n",
+        xpc_string_get_length(s), xpc_string_get_string_ptr(s) != NULL,
+        xpc_string_get_string_ptr(s) != NULL &&
+        xpc_string_get_string_ptr(s)[0] == 0);
+}
+
+static void
+sv_str_format(void)
+{
+    xpc_object_t s = xpc_string_create_with_format("%d/%s/%.1f", 7, "x", 1.5);
+
+    printf("C186 sv-str-format: s=%s len=%zu\n", xpc_string_get_string_ptr(s),
+        xpc_string_get_length(s));
+}
+
+static void
+sv_str_utf8(void)
+{
+    xpc_object_t s = xpc_string_create("h\xc3\xa9llo");
+
+    printf("C186 sv-str-utf8: len=%zu bytes=%zu\n", xpc_string_get_length(s),
+        strlen("h\xc3\xa9llo"));
+}
+
+static void
+sv_data_null0(void)
+{
+    xpc_object_t d = xpc_data_create(NULL, 0);
+
+    printf("C186 sv-data-null0: null=%d len=%zu ptr=%d\n", d == NULL,
+        d != NULL ? xpc_data_get_length(d) : 0,
+        d != NULL && xpc_data_get_bytes_ptr(d) != NULL);
+}
+
+static void
+sv_data_null4(void)
+{
+    xpc_object_t d = xpc_data_create(NULL, 4);
+
+    printf("C186 sv-data-null4: null=%d len=%zu\n", d == NULL,
+        d != NULL ? xpc_data_get_length(d) : 0);
+}
+
+static void
+sv_data_dispatch(void)
+{
+    char *buf = malloc(5);
+    memcpy(buf, "abcde", 5);
+    dispatch_data_t dd =
+        dispatch_data_create(buf, 5, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+    xpc_object_t d = xpc_data_create_with_dispatch_data(dd);
+    uint8_t b[8] = { 0 };
+    size_t n = xpc_data_get_bytes(d, b, 0, sizeof(b));
+
+    printf("C186 sv-data-dispatch: len=%zu n=%zu ok=%d\n",
+        xpc_data_get_length(d), n, n == 5 && memcmp(b, "abcde", 5) == 0);
+}
+
+static void
+sv_prim_copy(void)
+{
+    uint8_t uu[16] = { 1 };
+    xpc_object_t b = xpc_bool_create(true);
+    xpc_object_t i = xpc_int64_create(1);
+    xpc_object_t u = xpc_uint64_create(1);
+    xpc_object_t d = xpc_double_create(1.0);
+    xpc_object_t t = xpc_date_create(5);
+    xpc_object_t y = xpc_uuid_create(uu);
+    xpc_object_t a = xpc_array_create_empty();
+    xpc_object_t o = xpc_dictionary_create_empty();
+
+    printf("C186 sv-prim-copy: b=%d i=%d u=%d d=%d t=%d y=%d a=%d o=%d\n",
+        xpc_copy(b) == b, xpc_copy(i) == i, xpc_copy(u) == u,
+        xpc_copy(d) == d, xpc_copy(t) == t, xpc_copy(y) == y,
+        xpc_copy(a) == a, xpc_copy(o) == o);
+}
+
+static void
+sv_prim_ident(void)
+{
+    printf("C186 sv-prim-ident: null=%d bool=%d int=%d uint=%d dbl=%d "
+        "date=%d str=%d\n", xpc_null_create() == xpc_null_create(),
+        xpc_bool_create(true) == xpc_bool_create(true),
+        xpc_int64_create(1) == xpc_int64_create(1),
+        xpc_uint64_create(1) == xpc_uint64_create(1),
+        xpc_double_create(1.0) == xpc_double_create(1.0),
+        xpc_date_create(1) == xpc_date_create(1),
+        xpc_string_create("x") == xpc_string_create("x"));
+}
+
+static void
+sv_equal_matrix(void)
+{
+    printf("C186 sv-equal-matrix: b_i=%d u_d=%d i_d=%d s_i=%d t_i=%d a_o=%d "
+        "err_null=%d\n",
+        (int)xpc_equal(xpc_bool_create(true), xpc_int64_create(1)),
+        (int)xpc_equal(xpc_uint64_create(1), xpc_double_create(1.0)),
+        (int)xpc_equal(xpc_int64_create(1), xpc_double_create(1.0)),
+        (int)xpc_equal(xpc_string_create("1"), xpc_int64_create(1)),
+        (int)xpc_equal(xpc_date_create(0), xpc_int64_create(0)),
+        (int)xpc_equal(xpc_array_create_empty(),
+            xpc_dictionary_create_empty()),
+        (int)xpc_equal((xpc_object_t)XPC_ERROR_CONNECTION_INVALID,
+            xpc_null_create()));
+}
+
+static void
+sv_hash_rel(void)
+{
+    printf("C186 sv-hash-rel: b_u=%d u_d=%d i_d=%d s_i=%d empty_ao=%d\n",
+        xpc_hash(xpc_bool_create(true)) == xpc_hash(xpc_uint64_create(1)),
+        xpc_hash(xpc_uint64_create(1)) == xpc_hash(xpc_double_create(1.0)),
+        xpc_hash(xpc_int64_create(1)) == xpc_hash(xpc_double_create(1.0)),
+        xpc_hash(xpc_string_create("1")) == xpc_hash(xpc_int64_create(1)),
+        xpc_hash(xpc_array_create_empty()) ==
+        xpc_hash(xpc_dictionary_create_empty()));
+}
+
+static void
+sv_err_apply(void)
+{
+    __block int n = 0;
+    __block const char *k1 = "-";
+    __block const char *tn1 = "-";
+
+    xpc_dictionary_apply((xpc_object_t)XPC_ERROR_CONNECTION_INVALID,
+        ^bool(const char *k, xpc_object_t v) {
+        n++;
+        if (n == 1) {
+            k1 = k;
+            tn1 = xpc_type_get_name(xpc_get_type(v));
+        }
+        return true;
+    });
+    printf("C186 sv-err-apply: n=%d k=%s tn=%s\n", n, k1, tn1);
+}
+
+static void
+sv_err_desc(void)
+{
+    printf("C186 sv-err-desc: inv=%s intr=%s term=%s\n",
+        xpc_dictionary_get_string(
+            (xpc_object_t)XPC_ERROR_CONNECTION_INVALID, "XPCErrorDescription"),
+        xpc_dictionary_get_string(
+            (xpc_object_t)XPC_ERROR_CONNECTION_INTERRUPTED,
+            "XPCErrorDescription"),
+        xpc_dictionary_get_string(
+            (xpc_object_t)XPC_ERROR_TERMINATION_IMMINENT,
+            "XPCErrorDescription"));
+}
+
+static void
+sv_conn_handler_null(void)
+{
+    dispatch_queue_t q = mkq();
+    xpc_connection_t c = xpc_connection_create(NULL, q);
+
+    xpc_connection_set_event_handler(c, NULL);
+    printf("C186 sv-conn-handler-null: ok=1\n");
+}
+
+static void
+sv_endpoint_null(void)
+{
+    printf("C186 sv-endpoint-null: null=%d\n",
+        xpc_endpoint_create(NULL) == NULL);
+}
+
+static void
+sv_conn_activate(void)
+{
+    dispatch_queue_t q = mkq();
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    __block int got = 0;
+
+    xpc_connection_t l = xpc_connection_create(NULL, q);
+    xpc_connection_set_event_handler(l, ^(xpc_object_t ev) {
+        if (xpc_get_type(ev) != XPC_TYPE_CONNECTION)
+            return;
+        xpc_connection_t p = (xpc_connection_t)ev;
+        xpc_connection_set_event_handler(p, ^(xpc_object_t m) {
+            if (xpc_get_type(m) == XPC_TYPE_DICTIONARY) {
+                got = 1;
+                xpc_connection_send_message(p, m);
+            }
+        });
+        xpc_connection_resume(p);
+    });
+    xpc_connection_activate(l);
+    xpc_endpoint_t ep = xpc_endpoint_create(l);
+    xpc_connection_t c = xpc_connection_create_from_endpoint(ep);
+    xpc_connection_set_event_handler(c, ^(xpc_object_t ev) {
+        if (xpc_get_type(ev) == XPC_TYPE_DICTIONARY)
+            dispatch_semaphore_signal(sem);
+    });
+    xpc_connection_resume(c);
+    xpc_connection_send_message(c, xpc_dictionary_create_empty());
+    printf("C186 sv-conn-activate: w=%d peer_got=%d\n", wait_ms(sem, 3000),
+        got);
+}
+
+static void
+sv_fd(void)
+{
+    int fd = open("/dev/null", O_RDONLY);
+    if (fd < 0) {
+        printf("C186 sv-fd: open_fail\n");
+        return;
+    }
+    xpc_object_t o = xpc_fd_create(fd);
+    int dup = xpc_fd_dup(o);
+    xpc_object_t d = xpc_dictionary_create_empty();
+    xpc_dictionary_set_fd(d, "f", fd);
+    int dup2 = xpc_dictionary_dup_fd(d, "f");
+
+    printf("C186 sv-fd: obj=%d dup_ok=%d dup_valid=%d dict_dup_ok=%d "
+        "miss_m1=%d\n", o != NULL, dup >= 0,
+        dup >= 0 && fcntl(dup, F_GETFD) >= 0, dup2 >= 0,
+        xpc_dictionary_dup_fd(d, "nope") == -1);
+}
+
+static void
+sv_get_data_null_len(void)
+{
+    xpc_object_t a = xpc_array_create_empty();
+    xpc_object_t d = xpc_dictionary_create_empty();
+
+    arr_add(a, xpc_data_create("xy", 2));
+    xpc_dictionary_set_data(d, "k", "xy", 2);
+    printf("C186 sv-get-data-null-len: arr=%d dict=%d\n",
+        xpc_array_get_data(a, 0, NULL) != NULL,
+        xpc_dictionary_get_data(d, "k", NULL) != NULL);
+}
+
+static void
+sv_dict_set_data_null(void)
+{
+    xpc_object_t d = xpc_dictionary_create_empty();
+
+    xpc_dictionary_set_data(d, "k", NULL, 0);
+    xpc_object_t v = xpc_dictionary_get_value(d, "k");
+    printf("C186 sv-dict-set-data-null: count=%zu len=%zu\n",
+        xpc_dictionary_get_count(d),
+        v != NULL ? xpc_data_get_length(v) : 0);
+}
+
+static void
+sv_date_now(void)
+{
+    xpc_object_t d = xpc_date_create_from_current();
+
+    printf("C186 sv-date-now: type=%s pos=%d\n", tname(d),
+        xpc_date_get_value(d) > 0);
+}
+
+static void
+sv_uuid_null(void)
+{
+    xpc_object_t y = xpc_uuid_create(NULL);
+
+    printf("C186 sv-uuid-null: null=%d\n", y == NULL);
+}
+
+static void
+sv_date_uuid_getters(void)
+{
+    uint8_t uu[16];
+    for (int i = 0; i < 16; i++)
+        uu[i] = (uint8_t)i;
+    const uint8_t *p = xpc_uuid_get_bytes(xpc_uuid_create(uu));
+
+    printf("C186 sv-date-uuid-getters: uuid_first=%d date=%lld\n",
+        p != NULL ? (int)p[0] : -1,
+        (long long)xpc_date_get_value(xpc_date_create(1234)));
+}
+
+static struct {
+    const char *name;
+    void (*fn)(void);
+} checks[] = {
+    { "data", case_data },
+    { "array", case_array },
+    { "dict", case_dict },
+    { "copy-equal", case_copy_equal },
+    { "errors", case_errors },
+    { "reply", case_reply },
+    { "conn-target", case_conn_target },
+    { "conn-lifecycle", case_conn_lifecycle },
+    { "pipe", case_pipe },
+    { "sv-type-names", sv_type_names },
+    { "sv-null-type", sv_null_type },
+    { "sv-null-equal-obj", sv_null_equal_obj },
+    { "sv-null-retain-release", sv_null_retain_release },
+    { "sv-null-getters", sv_null_getters },
+    { "sv-am-int", sv_am_int },
+    { "sv-am-float", sv_am_float },
+    { "sv-am-date-uuid", sv_am_date_uuid },
+    { "sv-am-ptr", sv_am_ptr },
+    { "sv-am-fd", sv_am_fd },
+    { "sv-dict-apply-types", sv_dict_apply_types },
+    { "sv-arr-create-null", sv_arr_create_null },
+    { "sv-arr-create-empty-equal", sv_arr_create_empty_equal },
+    { "sv-dict-dup-keys", sv_dict_dup_keys },
+    { "sv-dict-empty-key", sv_dict_empty_key },
+    { "sv-dict-get-conn-local", sv_dict_get_conn_local },
+    { "sv-str-empty", sv_str_empty },
+    { "sv-str-format", sv_str_format },
+    { "sv-str-utf8", sv_str_utf8 },
+    { "sv-data-null0", sv_data_null0 },
+    { "sv-data-dispatch", sv_data_dispatch },
+    { "sv-prim-copy", sv_prim_copy },
+    { "sv-equal-matrix", sv_equal_matrix },
+    { "sv-hash-rel", sv_hash_rel },
+    { "sv-err-apply", sv_err_apply },
+    { "sv-err-desc", sv_err_desc },
+    { "sv-conn-activate", sv_conn_activate },
+    { "sv-fd", sv_fd },
+    { "sv-get-data-null-len", sv_get_data_null_len },
+    { "sv-dict-set-data-null", sv_dict_set_data_null },
+    { "sv-date-now", sv_date_now },
+    { "sv-date-uuid-getters", sv_date_uuid_getters },
+};
+
+/* Kept for the record, not gated: the host traps (SIGTRAP assert or SIGSEGV)
+ * on most of these, and the others pin only object identity of primitive
+ * creates, which is an implementation detail ours does not share. See
+ * Docs/compat/C186.md. */
+static struct {
+    const char *name;
+    void (*fn)(void);
+} unpinned[] = {
+    { "sv-prim-ident", sv_prim_ident },
+    { "sv-null-copy", sv_null_copy },
+    { "sv-null-equal-null", sv_null_equal_null },
+    { "sv-null-hash", sv_null_hash },
+    { "sv-am-container", sv_am_container },
+    { "sv-arr-apply-dict", sv_arr_apply_dict },
+    { "sv-dict-apply-arr", sv_dict_apply_arr },
+    { "sv-arr-oob", sv_arr_oob },
+    { "sv-arr-huge", sv_arr_huge },
+    { "sv-arr-set-append", sv_arr_set_append },
+    { "sv-arr-set-far", sv_arr_set_far },
+    { "sv-dict-null-key-get", sv_dict_null_key_get },
+    { "sv-dict-null-key-set", sv_dict_null_key_set },
+    { "sv-data-null4", sv_data_null4 },
+    { "sv-conn-handler-null", sv_conn_handler_null },
+    { "sv-endpoint-null", sv_endpoint_null },
+    { "sv-uuid-null", sv_uuid_null },
+};
+
+int
+main(void)
+{
+    (void)unpinned;
+    setvbuf(stdout, NULL, _IONBF, 0);
+    for (size_t i = 0; i < sizeof(checks) / sizeof(checks[0]); i++) {
+        fflush(stdout);
+        pid_t p = fork();
+
+        if (p == 0) {
+            alarm(20);
+            checks[i].fn();
+            fflush(stdout);
+            _exit(0);
+        }
+        int st = 0;
+
+        waitpid(p, &st, 0);
+        if (WIFSIGNALED(st))
+            printf("C186 %s: CRASH sig=%d\n", checks[i].name, WTERMSIG(st));
+    }
+    printf("C186-END cases=%zu\n", sizeof(checks) / sizeof(checks[0]));
+    return 0;
+}
