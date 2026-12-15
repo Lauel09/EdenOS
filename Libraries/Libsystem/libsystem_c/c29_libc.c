@@ -92,10 +92,12 @@ stravis(char **outp, const char *src, int flags)
 	char *dst;
 	int ret;
 
-	if (outp == NULL || src == NULL) {
+	if (outp == NULL) {
 		errno = EFAULT;
 		return -1;
 	}
+	if (src == NULL)
+		src = "";
 	len = strlen(src);
 	dst = (char *)malloc(len * 4 + 1);
 	if (dst == NULL) {

@@ -77,13 +77,20 @@ devname_r(dev_t dev, mode_t type, char *buf, int len)
 
 	strcpy(_buf, _PATH_DEV);
 
-	(void)type;	/* host ignores the type argument (C115 host probe) */
-
-	/* Host synthesizes "console" for device 0 (C115 host probe). */
+	/* Host (probed): dev 0 with exact S_IFCHR/S_IFDIR names
+	 * "console"/"."; any other type is NULL. */
 	if (dev == 0) {
-		if (len <= 8)
+		const char *name;
+
+		if (type == S_IFCHR)
+			name = "console";
+		else if (type == S_IFDIR)
+			name = ".";
+		else
 			return (NULL);
-		strcpy(buf, "console");
+		if (len < (int)strlen(name) + 1)
+			return (NULL);
+		strcpy(buf, name);
 		return (buf);
 	}
 

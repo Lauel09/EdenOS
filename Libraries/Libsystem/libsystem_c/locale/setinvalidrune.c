@@ -63,5 +63,7 @@ setinvalidrune(ir)
 		new->_CurrentRuneLocale.__invalid_rune = ir;
 		XL_RELEASE(loc->__lc_ctype);
 		loc->__lc_ctype = new;
+		if (loc == &__global_locale)
+			_CurrentRuneLocale = &new->_CurrentRuneLocale;
 	}
 }
