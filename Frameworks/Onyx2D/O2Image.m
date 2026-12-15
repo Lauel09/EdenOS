@@ -950,6 +950,9 @@ O2argb32f *O2ImageRead_RGBA64BE_to_argb32f(O2Image *self,int x,int y,O2argb32f *
     result.g=shortBigToFloat(scanline); scanline+=2;
     result.b=shortBigToFloat(scanline); scanline+=2;
     result.a=shortBigToFloat(scanline); scanline+=2;
+    if((self->_bitmapInfo&kO2BitmapAlphaInfoMask)==kO2ImageAlphaLast){
+     result.r*=result.a; result.g*=result.a; result.b*=result.a;
+    }
     *span++=result;
    }
    return NULL;
@@ -970,6 +973,9 @@ O2argb32f *O2ImageRead_RGBA64LE_to_argb32f(O2Image *self,int x,int y,O2argb32f *
     result.g=shortLittleToFloat(scanline); scanline+=2;
     result.b=shortLittleToFloat(scanline); scanline+=2;
     result.a=shortLittleToFloat(scanline); scanline+=2;
+    if((self->_bitmapInfo&kO2BitmapAlphaInfoMask)==kO2ImageAlphaLast){
+     result.r*=result.a; result.g*=result.a; result.b*=result.a;
+    }
     *span++=result;
    }
    return NULL;

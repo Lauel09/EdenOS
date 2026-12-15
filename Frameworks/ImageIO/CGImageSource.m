@@ -985,6 +985,7 @@ static BOOL f96_type_blocked(CFDataRef data)
     BOOL _jpegWedge;
     BOOL _firstChunkSeen;
 }
+- (CGImageRef)createImageAtIndex:(unsigned)index options:(CFDictionaryRef)options normalize:(BOOL)normalize;
 - (void)setData:(CFDataRef)data increment:(int)mode;
 - (void)rebuild;
 - (CFDataRef)f84RawData;
@@ -1305,6 +1306,11 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
 
 - (CGImageRef)createImageAtIndex:(unsigned)index options:(CFDictionaryRef)options
 {
+    return [self createImageAtIndex:index options:options normalize:YES];
+}
+
+- (CGImageRef)createImageAtIndex:(unsigned)index options:(CFDictionaryRef)options normalize:(BOOL)normalize
+{
     if (_jpegWedge) return nil;
     if (_incremental && !_final && f96_is_gif_type(_sigType) && index >= (unsigned)f96_gif_avail_frames(_data)) return nil;
     /* Truncated streams the host reports as undecodable: never hand
@@ -1332,13 +1338,13 @@ static CFStringRef sniff_type(const unsigned char *p, CFIndex len)
     }
     if (!img && _data && _sigType && [(NSString *)_sigType isEqualToString:@"public.tiff"]) {
         img = decode_tiff_page(CFDataGetBytePtr(_data), (uint32_t)CFDataGetLength(_data), index);
-        if (img) {
+        if (img && normalize) {
             /* host TIFF decode: RGBA NoneSkipLast via normalize path below */
             img = [self normalizeImage:img index:index];
         }
     }
     if (!img) return nil;
-    if (!isApng) img = [self normalizeImage:img index:index];
+    if (!isApng && normalize) img = [self normalizeImage:img index:index];
     /* kCGImageSourceSubsampleFactor: the host rounds the factor down to the
        next power of two, then JPEG accepts 2/4/8, PNG 2/4 and TIFF only 2. */
     if (options) {
@@ -2127,15 +2133,54 @@ static BOOL jpeg_exif_tiff(const unsigned char *p, CFIndex len, const unsigned c
     return NO;
 }
 
+static CGImageRef render_thumbnail(CGImageRef img, size_t w0, size_t h0,
+                                   size_t dw, size_t dh, size_t tw, size_t th,
+                                   int orient, CGBitmapInfo fmt, size_t bpc)
+{
+    size_t row = tw * 4 * bpc / 8;
+    unsigned char *buf = calloc(th, row);
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = buf ? CGBitmapContextCreate(buf, tw, th, bpc, row, cs, fmt) : NULL;
+    CGColorSpaceRelease(cs);
+    if (!ctx) { free(buf); return NULL; }
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    CGContextSetBlendMode(ctx, kCGBlendModeCopy);
+    CGContextSaveGState(ctx);
+    CGContextScaleCTM(ctx, (CGFloat)tw / (CGFloat)dw, (CGFloat)th / (CGFloat)dh);
+    apply_exif_orientation(ctx, orient, w0, h0);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, w0, h0), img);
+    CGContextRestoreGState(ctx);
+    CGImageRef out = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    free(buf);
+    return out;
+}
+
+/* Host thumbnail format (measured for JPEG/GIF/APNG/PNG16): 8bpc renders
+   to XRGB, or ARGB when the normalized image carries alpha; 16bpc renders
+   to RGBX/RGBA in host byte order. */
+static CGBitmapInfo thumbnail_format(CGImageRef raw, CGImageAlphaInfo alpha, size_t *bpcOut)
+{
+    size_t bpc = CGImageGetBitsPerComponent(raw);
+    BOOL hasAlpha = alpha == kCGImageAlphaLast || alpha == kCGImageAlphaFirst ||
+                    alpha == kCGImageAlphaPremultipliedLast || alpha == kCGImageAlphaPremultipliedFirst;
+    *bpcOut = bpc;
+    if (bpc == 16)
+        return (CGBitmapInfo)((hasAlpha ? kCGImageAlphaPremultipliedLast : kCGImageAlphaNoneSkipLast) |
+                              kCGBitmapByteOrder16Host);
+    if (bpc == 8)
+        return (CGBitmapInfo)(hasAlpha ? kCGImageAlphaPremultipliedFirst : kCGImageAlphaNoneSkipFirst);
+    return CGImageGetBitmapInfo(raw);
+}
+
 CGImageRef CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef source, size_t index, CFDictionaryRef options)
 {
     _F29ImageSource *w = as_wrapper(source);
     int maxpx = 0;
-    BOOL always = NO, transform = NO, maxpxPresent = NO;
+    BOOL always = NO, transform = NO;
     if (options) {
         CFNumberRef n = (CFNumberRef)CFDictionaryGetValue(options, kCGImageSourceThumbnailMaxPixelSize);
         if (n) {
-            maxpxPresent = YES;
             if (CFGetTypeID(n) == CFNumberGetTypeID()) CFNumberGetValue(n, kCFNumberIntType, &maxpx);
             if (maxpx < 0) maxpx = 0; /* host: negative max behaves as unscaled */
         }
@@ -2145,6 +2190,7 @@ CGImageRef CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef source, size_t i
     CGImageRef img = CGImageSourceCreateImageAtIndex(source, index, NULL);
     if (!img) return NULL;
     size_t w0 = CGImageGetWidth(img), h0 = CGImageGetHeight(img);
+    CGImageAlphaInfo alpha0 = CGImageGetAlphaInfo(img);
     int orient = 1;
     if (transform && w) {
         CFDictionaryRef p = [w copyPropertiesAtIndex:(unsigned)index options:NULL];
@@ -2159,66 +2205,29 @@ CGImageRef CGImageSourceCreateThumbnailAtIndex(CGImageSourceRef source, size_t i
     }
     BOOL swap = (orient >= 5 && orient <= 8);
     size_t dw = swap ? h0 : w0, dh = swap ? w0 : h0;
-    if (always && !maxpxPresent) return img; /* host: raw decoded image */
-    /* Host renders unscaled thumbnails through the same renderer as
-       scaled ones (alpha NoneSkipFirst); only the case above returns
-       the decoded image untouched. */
-    BOOL nativeRender = (!maxpx || (!always && dw <= (size_t)maxpx && dh <= (size_t)maxpx));
-    double scale = nativeRender ? 1 : (double)maxpx / (double)(dw > dh ? dw : dh);
+    /* Host: Always with no max pixel size returns the normalized image. */
+    if (maxpx == 0 && always) return img;
+    CGImageRelease(img);
+    /* Our GIF decoder zeroes background-colour pixels; normalize restores
+       them (the host's raw thumbnail keeps the background colour). */
+    BOOL gif = w && w->_sigType && CFEqual((CFStringRef)w->_sigType, CFSTR("com.compuserve.gif"));
+    CGImageRef raw = w ? [w createImageAtIndex:(unsigned)index options:NULL normalize:gif] : NULL;
+    if (!raw) return CGImageSourceCreateImageAtIndex(source, index, NULL);
+    size_t bpc = 0;
+    CGBitmapInfo fmt = thumbnail_format(raw, alpha0, &bpc);
+    BOOL rotate = (transform && orient >= 2 && orient <= 8);
+    BOOL needScale = (maxpx > 0 && (dw > (size_t)maxpx || dh > (size_t)maxpx));
+    if (!needScale && !rotate &&
+        CGImageGetBitsPerComponent(raw) == bpc && CGImageGetBitmapInfo(raw) == fmt)
+        return raw;
+    double scale = (double)maxpx / (double)(dw > dh ? dw : dh);
     if (scale > 1) scale = 1;
-    size_t tw = (size_t)lround(dw * scale), th = (size_t)lround(dh * scale);
+    size_t tw = needScale ? (size_t)rint(dw * scale) : dw;
+    size_t th = needScale ? (size_t)rint(dh * scale) : dh;
     if (!tw) tw = 1;
     if (!th) th = 1;
-    unsigned char *buf = calloc(tw * th * 4, 1);
-    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = buf ? CGBitmapContextCreate(buf, tw, th, 8, tw * 4, cs,
-        kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big) : NULL;
-    CGColorSpaceRelease(cs);
-    if (!ctx) { free(buf); CGImageRelease(img); return NULL; }
-    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
-    CGContextSetBlendMode(ctx, kCGBlendModeCopy);
-    CGContextSaveGState(ctx);
-    CGContextScaleCTM(ctx, (CGFloat)tw / (CGFloat)dw, (CGFloat)th / (CGFloat)dh);
-    apply_exif_orientation(ctx, orient, w0, h0);
-    CGContextDrawImage(ctx, CGRectMake(0, 0, w0, h0), img);
-    CGContextRestoreGState(ctx);
-    CGImageRef out = CGBitmapContextCreateImage(ctx);
-    if (nativeRender && out) {
-        /* Host unscaled thumbnails report alpha NoneSkipFirst; the
-           renderer's premultiplied-last image is recast explicitly
-           (RGBA premultiplied samples -> ARGB order). */
-        CGDataProviderRef prov = CGImageGetDataProvider(out);
-        CFDataRef raw = prov ? CGDataProviderCopyData(prov) : NULL;
-        size_t srcRow = CGImageGetBytesPerRow(out);
-        if (raw && srcRow >= tw * 4 && CFDataGetLength(raw) >= (CFIndex)(srcRow * th)) {
-            const unsigned char *sp = (const unsigned char *)CFDataGetBytePtr(raw);
-            unsigned char *shuf = malloc(tw * th * 4);
-            if (shuf) {
-                for (size_t yy = 0; yy < th; yy++)
-                    for (size_t xx = 0; xx < tw; xx++) {
-                        const unsigned char *s = sp + yy * srcRow + xx * 4;
-                        unsigned char *d = shuf + (yy * tw + xx) * 4;
-                        d[0] = s[3]; d[1] = s[0]; d[2] = s[1]; d[3] = s[2];
-                    }
-                CFDataRef imm = CFDataCreate(NULL, shuf, (CFIndex)(tw * th * 4));
-                free(shuf);
-                CGDataProviderRef dp2 = imm ? CGDataProviderCreateWithCFData(imm) : NULL;
-                if (dp2) {
-                    CGColorSpaceRef ocs = CGImageGetColorSpace(out);
-                    CGColorSpaceRef fallbackCs = ocs ? NULL : CGColorSpaceCreateDeviceRGB();
-                    CGImageRef fixed = CGImageCreate(tw, th, 8, 32, tw * 4, ocs ? ocs : fallbackCs, kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Big, dp2, NULL, false, kCGRenderingIntentDefault);
-                    if (fallbackCs) CGColorSpaceRelease(fallbackCs);
-                    CGDataProviderRelease(dp2);
-                    if (fixed) { CGImageRelease(out); out = fixed; }
-                }
-                if (imm) CFRelease(imm);
-            }
-        }
-        if (raw) CFRelease(raw);
-    }
-    CGContextRelease(ctx);
-    free(buf);
-    CGImageRelease(img);
+    CGImageRef out = render_thumbnail(raw, w0, h0, dw, dh, tw, th, rotate ? orient : 1, fmt, bpc);
+    CGImageRelease(raw);
     return out;
 }
 
